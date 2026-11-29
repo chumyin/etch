@@ -5,10 +5,10 @@ package desktop
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"slices"
 	"sync"
 
-	"github.com/ekesti/etch/internal/appfile"
 	"github.com/ekesti/etch/internal/host"
 	"github.com/ekesti/etch/internal/platform"
 )
@@ -54,7 +54,7 @@ func NotificationsSupported() bool {
 func NewNotification(opts NotificationOptions) *Notification {
 	id := opts.ID
 	if id == "" {
-		id = "etch-" + appfile.RandomText()
+		id = "etch-" + rand.Text()
 	}
 	opts.Image = slices.Clone(opts.Image)
 	if opts.Sender != nil {

@@ -1,12 +1,12 @@
 package etch
 
 import (
+	"crypto/rand"
 	"errors"
 	"image"
 	"image/draw"
 	"slices"
 
-	"github.com/ekesti/etch/internal/appfile"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/transfer"
 )
@@ -67,7 +67,7 @@ func (w *Window) startDataDragPrepared(data transfer.Data, local any, options tr
 	if operations == transfer.None {
 		return errors.New("etch: no supported drag operation")
 	}
-	src := &dataSource{w: w, token: appfile.RandomText(), data: data.Snapshot(), local: local, done: options.Done, operations: operations}
+	src := &dataSource{w: w, token: rand.Text(), data: data.Snapshot(), local: local, done: options.Done, operations: operations}
 	activeDataDrag = src
 	req := platform.DragRequest{Data: src.data, Session: src.token, Operations: operations,
 		X: x, Y: y, Preview: pix, Width: width, Height: height,

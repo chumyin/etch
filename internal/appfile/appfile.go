@@ -3,7 +3,6 @@
 package appfile
 
 import (
-	"crypto/rand"
 	"errors"
 	"io"
 	"io/fs"
@@ -14,9 +13,6 @@ import (
 	"syscall"
 	"time"
 )
-
-// RandomText returns 26 random base32 characters (128 bits).
-func RandomText() string { return rand.Text() }
 
 // Replace renames from over to, its sibling, retrying while Windows reports
 // it in use: a read by Read does not block it, only another program holding
