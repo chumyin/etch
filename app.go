@@ -230,12 +230,19 @@ func (a *Application) prepareQuit() bool {
 		return false
 	}
 	a.quitting = true
-	for _, w := range Windows() {
-		if !w.close() {
-			a.quitting = false
-			fire(&a.onQuitCanceled)
-			return false
+	aborted := false
+	withWindowsSnapshot(func(list []*Window) {
+		for _, w := range list {
+			if !w.close() {
+				aborted = true
+				return
+			}
 		}
+	})
+	if aborted {
+		a.quitting = false
+		fire(&a.onQuitCanceled)
+		return false
 	}
 	will := &QuitEvent{}
 	fire1(&a.onWillQuit, will)

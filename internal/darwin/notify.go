@@ -14,8 +14,12 @@ import (
 // running from a bundle with an identifier.
 
 var (
-	mainQueueMu sync.Mutex
-	mainQueue   []func()
+	mainQueue struct {
+		mu   sync.Mutex
+		buf  []func()
+		head int
+		n    int
+	}
 	// Registered by NewNotification so apps without senders do not link Intents.
 	prepareCommunication func(*Backend, *platform.Notification, id, func(error)) bool
 )
@@ -33,10 +37,25 @@ func (b *Backend) runOnMain(fn func()) {
 // post runs fn on the main thread after the current event, even when
 // called there.
 func (b *Backend) post(fn func()) {
-	mainQueueMu.Lock()
-	mainQueue = append(mainQueue, fn)
-	mainQueueMu.Unlock()
-	b.Signal()
+	mainQueue.mu.Lock()
+	if mainQueue.n == len(mainQueue.buf) {
+		newCap := max(len(mainQueue.buf)*2, 16)
+		grown := make([]func(), newCap)
+		if mainQueue.n > 0 {
+			copied := copy(grown, mainQueue.buf[mainQueue.head:])
+			copy(grown[copied:], mainQueue.buf[:mainQueue.head])
+		}
+		mainQueue.buf = grown
+		mainQueue.head = 0
+	}
+	tail := (mainQueue.head + mainQueue.n) % len(mainQueue.buf)
+	mainQueue.buf[tail] = fn
+	mainQueue.n++
+	first := mainQueue.n == 1
+	mainQueue.mu.Unlock()
+	if first {
+		b.Signal()
+	}
 }
 
 // drainMainQueue runs the functions posted, one at a time, as loop.drain
@@ -44,16 +63,21 @@ func (b *Backend) post(fn func()) {
 // does (drawSoon), leaves those behind it to that loop, signaled again.
 func drainMainQueue() {
 	for {
-		mainQueueMu.Lock()
-		if len(mainQueue) == 0 {
-			mainQueueMu.Unlock()
+		mainQueue.mu.Lock()
+		if mainQueue.n == 0 {
+			if len(mainQueue.buf) > 64 {
+				mainQueue.buf = nil
+				mainQueue.head = 0
+			}
+			mainQueue.mu.Unlock()
 			return
 		}
-		fn := mainQueue[0]
-		mainQueue[0] = nil
-		mainQueue = mainQueue[1:]
-		more := len(mainQueue) > 0
-		mainQueueMu.Unlock()
+		fn := mainQueue.buf[mainQueue.head]
+		mainQueue.buf[mainQueue.head] = nil
+		mainQueue.head = (mainQueue.head + 1) % len(mainQueue.buf)
+		mainQueue.n--
+		more := mainQueue.n > 0
+		mainQueue.mu.Unlock()
 		if more {
 			theBackend.Signal()
 		}

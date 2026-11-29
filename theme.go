@@ -105,6 +105,9 @@ func (t *ThemeModule) SetSource(s ThemeSource) {
 		if !App.initialized {
 			return
 		}
+		t.mu.Lock()
+		t.prefsOK = false
+		t.mu.Unlock()
 		t.apply()
 		updateBackgrounds()
 		contentThemeChanged()

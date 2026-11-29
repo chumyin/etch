@@ -90,7 +90,9 @@ func (w *Window) Center() { w.do(platform.Window.Center) }
 // SetTitle sets the native window title.
 func (w *Window) SetTitle(title string) {
 	w.do(func(n platform.Window) {
+		w.stateMu.Lock()
 		w.title = title
+		w.stateMu.Unlock()
 		w.applyTitle(n)
 	})
 }
@@ -98,7 +100,12 @@ func (w *Window) SetTitle(title string) {
 // Title returns the window title, without the mark of an edited document
 // (see SetDocumentEdited).
 func (w *Window) Title() string {
-	return get(w, func(platform.Window) string { return w.title })
+	w.stateMu.RLock()
+	defer w.stateMu.RUnlock()
+	if w.destroyed.Load() {
+		return ""
+	}
+	return w.title
 }
 
 // SetRepresentedFile tells which file the window shows, "" for none. On

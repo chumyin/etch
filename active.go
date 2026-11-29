@@ -1,7 +1,5 @@
 package etch
 
-import "slices"
-
 // A window is drawn as active while the user's input goes to it, as native
 // apps tell which of their windows has it: macOS fades a sidebar's
 // material and the accent of selections and controls to gray in the
@@ -39,14 +37,16 @@ func scheduleActive() {
 // those that changed. Main thread only.
 func updateActive() {
 	activeScheduled = false
-	windows.Lock()
-	list, focused := slices.Clone(windows.list), windows.focused
-	windows.Unlock()
-	for _, w := range list {
-		if w.native != nil {
-			w.setActive(w.drawnActive(focused))
+	withWindowsSnapshot(func(list []*Window) {
+		windows.Lock()
+		focused := windows.focused
+		windows.Unlock()
+		for _, w := range list {
+			if w.native != nil {
+				w.setActive(w.drawnActive(focused))
+			}
 		}
-	}
+	})
 }
 
 // drawnActive reports whether w is drawn as active while focused has the

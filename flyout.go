@@ -257,8 +257,13 @@ func (w *Window) placeFlyout() {
 // again, which keeps them next to their anchors and in the work area.
 // Main thread only.
 func (w *Window) placeFlyouts() {
-	var flyouts []*Window
 	windows.Lock()
+	hasFlyouts := windows.flyouts > 0
+	if !hasFlyouts {
+		windows.Unlock()
+		return
+	}
+	var flyouts []*Window
 	for _, x := range windows.list {
 		if x.parent == w && x.flyout != nil {
 			flyouts = append(flyouts, x)

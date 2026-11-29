@@ -29,7 +29,8 @@ type Backend struct {
 	// window procedure while they are destroyed.
 	exiting bool
 
-	signaled atomic.Bool
+	signaled       atomic.Bool
+	postedSignaled atomic.Bool
 	// posted are the functions post runs on the main thread.
 	postedMu sync.Mutex
 	posted   []func()
@@ -184,16 +185,27 @@ func (b *Backend) post(fn func()) {
 	b.postedMu.Lock()
 	b.posted = append(b.posted, fn)
 	b.postedMu.Unlock()
-	postMessage(b.appHwnd, wmAppRun, 0, 0)
+	if b.appHwnd != 0 && b.postedSignaled.CompareAndSwap(false, true) {
+		postMessage(b.appHwnd, wmAppRun, 0, 0)
+	}
 }
 
 func (b *Backend) runPosted() {
+	b.postedSignaled.Store(false)
 	b.postedMu.Lock()
 	posted := b.posted
 	b.posted = nil
 	b.postedMu.Unlock()
 	for _, fn := range posted {
 		fn()
+	}
+	clear(posted)
+	if cap(posted) <= 64 {
+		b.postedMu.Lock()
+		if b.posted == nil {
+			b.posted = posted[:0]
+		}
+		b.postedMu.Unlock()
 	}
 }
 

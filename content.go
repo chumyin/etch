@@ -368,14 +368,16 @@ func (w *Window) detachContent() {
 // Main thread only.
 func contentLocaleChanged() {
 	locale, region, rtl := App.Locale(), App.Region(), appRightToLeft()
-	for _, w := range Windows() {
-		if c := w.conn; c != nil {
-			c.Env.Locale, c.Env.Region, c.Env.RightToLeft = locale, region, rtl
-			if c.EnvChanged != nil {
-				c.EnvChanged(c.Env)
+	withWindowsSnapshot(func(list []*Window) {
+		for _, w := range list {
+			if c := w.conn; c != nil {
+				c.Env.Locale, c.Env.Region, c.Env.RightToLeft = locale, region, rtl
+				if c.EnvChanged != nil {
+					c.EnvChanged(c.Env)
+				}
 			}
 		}
-	}
+	})
 }
 
 // contentThemeChanged tells the Contents of the windows that the system
@@ -383,14 +385,16 @@ func contentLocaleChanged() {
 func contentThemeChanged() {
 	th := backend().Theme()
 	dark, prefs, uiFont, fontRendering := th.IsDark(), th.Preferences(), th.UIFont(), th.FontRendering()
-	for _, w := range Windows() {
-		if c := w.conn; c != nil {
-			c.Env.Dark, c.Env.Preferences, c.Env.UIFont, c.Env.FontRendering = dark, prefs, uiFont, fontRendering
-			if c.EnvChanged != nil {
-				c.EnvChanged(c.Env)
+	withWindowsSnapshot(func(list []*Window) {
+		for _, w := range list {
+			if c := w.conn; c != nil {
+				c.Env.Dark, c.Env.Preferences, c.Env.UIFont, c.Env.FontRendering = dark, prefs, uiFont, fontRendering
+				if c.EnvChanged != nil {
+					c.EnvChanged(c.Env)
+				}
 			}
 		}
-	}
+	})
 }
 
 // placeViews positions and clips embedded native/plugin views inside the

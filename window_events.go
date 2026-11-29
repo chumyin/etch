@@ -99,11 +99,14 @@ func (h *windowHandler) Closed() {
 			break
 		}
 	}
+	if w.flyout != nil {
+		windows.flyouts--
+	}
 	if windows.focused == w {
 		windows.focused = nil
 		scheduleActive()
 	}
-	children := []*Window{}
+	var children []*Window
 	for _, x := range windows.list {
 		if x.parent == w {
 			children = append(children, x)

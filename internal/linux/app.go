@@ -236,6 +236,14 @@ func (b *Backend) drainPosts() {
 	for _, fn := range posts {
 		fn()
 	}
+	clear(posts)
+	if cap(posts) <= 64 {
+		b.postMu.Lock()
+		if b.posts == nil {
+			b.posts = posts[:0]
+		}
+		b.postMu.Unlock()
+	}
 }
 
 func (b *Backend) Step() { gMainContextIteration(0, true) }

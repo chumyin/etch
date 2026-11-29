@@ -58,6 +58,7 @@ type Backend struct {
 	stepping       int
 	quitAfterModal bool
 	running        atomic.Bool
+	signaled       atomic.Bool
 
 	// orderingChildren tells that child windows are being ordered above
 	// their parent, or out with it (child_window.go): what AppKit tells
@@ -183,6 +184,9 @@ func (b *Backend) Init(h platform.AppHandler, opts platform.AppOptions) error {
 }
 
 var dispatchCallback = purego.NewCallback(func(info uintptr) {
+	if theBackend != nil {
+		theBackend.signaled.Store(false)
+	}
 	withPool(func() {
 		drainMainQueue()
 		theBackend.h.Dispatch()
@@ -211,7 +215,7 @@ func (b *Backend) Quit() {
 }
 
 func (b *Backend) Signal() {
-	if b.source != 0 {
+	if b.source != 0 && b.signaled.CompareAndSwap(false, true) {
 		purego.SyscallN(cfRunLoopSourceSignalFn, b.source)
 		purego.SyscallN(cfRunLoopWakeUpFn, b.mainLoop)
 	}

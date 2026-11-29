@@ -346,8 +346,26 @@ type Window struct {
 var windows struct {
 	sync.Mutex
 	nextID  int
+	flyouts int
 	list    []*Window
 	focused *Window
+}
+
+var windowSnapshotPool = sync.Pool{
+	New: func() any { return new([]*Window) },
+}
+
+func withWindowsSnapshot(fn func([]*Window)) {
+	bp := windowSnapshotPool.Get().(*[]*Window)
+	windows.Lock()
+	buf := append((*bp)[:0], windows.list...)
+	windows.Unlock()
+	defer func() {
+		clear(buf)
+		*bp = buf[:0]
+		windowSnapshotPool.Put(bp)
+	}()
+	fn(buf)
 }
 
 // focusCount counts the times a window took the keyboard
@@ -437,14 +455,16 @@ func (w *Window) vibrancyTintColor() *platform.Color {
 // updateBackgrounds gives windows with a light and a dark background the
 // one of the current appearance. Main thread only.
 func updateBackgrounds() {
-	for _, w := range Windows() {
-		if bg := w.background; w.native != nil && bg != nil && bg.light != bg.dark {
-			w.native.SetBackgroundColor(*w.backgroundColor())
+	withWindowsSnapshot(func(list []*Window) {
+		for _, w := range list {
+			if bg := w.background; w.native != nil && bg != nil && bg.light != bg.dark {
+				w.native.SetBackgroundColor(*w.backgroundColor())
+			}
+			if tint := w.vibrancyTint; w.native != nil && tint != nil && tint.light != tint.dark {
+				w.native.SetVibrancyTint(w.vibrancyTintColor())
+			}
 		}
-		if tint := w.vibrancyTint; w.native != nil && tint != nil && tint.light != tint.dark {
-			w.native.SetVibrancyTint(w.vibrancyTintColor())
-		}
-	}
+	})
 }
 
 func newWindow(opts WindowOptions, bg, tint *background, flyout *flyoutOptions) *Window {
@@ -502,6 +522,9 @@ func newWindow(opts WindowOptions, bg, tint *background, flyout *flyoutOptions) 
 
 	windows.Lock()
 	windows.list = append(windows.list, w)
+	if w.flyout != nil {
+		windows.flyouts++
+	}
 	windows.Unlock()
 
 	fire1(&App.onWindowCreated, w)
