@@ -49,7 +49,6 @@ var (
 	PackageInfo         func() (platform.PackageInfo, bool)
 	SetPackageMeta      func(name, version, id, schemes, exts string)
 	IsPackaged          func() bool
-	IsDev               func() bool
 	MenuSnapshot        func(menu any) *platform.Menu
 	StartDir            func() string
 	StartExe            func() string

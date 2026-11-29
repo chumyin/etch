@@ -38,12 +38,6 @@ func TestMain(m *testing.M) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	}
-	if dir := os.Getenv("ETCH_TEST_CRASH_LOG"); dir != "" {
-		// Helper process for TestCrashLog: a packaged app that panics.
-		App.SetPath(PathLogs, dir)
-		logCrashes()
-		panic("etch test crash")
-	}
 	fb = fake.New()
 	backendOnce.Do(func() { theBackend = fb })
 	if os.Getenv("ETCH_TEST_STUCK_QUIT") == "1" {

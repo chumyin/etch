@@ -54,7 +54,6 @@ func init() {
 		packageURLSchemes, packageFileExtensions = schemes, exts
 	}
 	host.IsPackaged = App.IsPackaged
-	host.IsDev = IsDev
 	host.MenuSnapshot = func(mAny any) *platform.Menu {
 		if m, ok := mAny.(*Menu); ok {
 			return m.snapshot()

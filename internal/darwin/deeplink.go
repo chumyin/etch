@@ -18,7 +18,7 @@ func (a appController) RegisterURLScheme(scheme, id, name string) error {
 	withPool(func() {
 		bundle := send(class("NSBundle"), "mainBundle")
 		if !declaresScheme(bundle, scheme) {
-			err = fmt.Errorf("etch: the app does not declare the URL scheme %q: list it in urlSchemes in etch.json", scheme)
+			err = fmt.Errorf("etch: the app does not declare the URL scheme %q in CFBundleURLTypes", scheme)
 			return
 		}
 		if status := lsSetDefaultHandlerForURLScheme(nsString(scheme), send(bundle, "bundleIdentifier")); status != 0 {

@@ -27,14 +27,11 @@ const (
 	// PathLogs is where the application should write logs. It is created on
 	// first use.
 	PathLogs PathName = "logs"
-	// PathResources is the directory of the files the app ships with: the
-	// contents of the project's resources directory, with those of its
-	// directories for the app's platform (such as resources/darwin-arm64)
-	// merged in, and the resources listed in etch.json, which
-	// `etch dev` and `etch build` copy there. It is Contents/Resources in a
-	// macOS app bundle and the executable's directory elsewhere. Under
-	// `go run` and `go test`, whose executables are temporary, it is the
-	// resources directory in the working directory, as it is.
+	// PathResources is the directory of the bundled resource files shipped
+	// with the app: Contents/Resources in a macOS app bundle and the
+	// executable's directory elsewhere. Under `go run` and `go test`, whose
+	// executables are temporary, it is the resources directory in the
+	// working directory.
 	PathResources PathName = "resources"
 	PathTemp      PathName = "temp"
 	PathExe       PathName = "exe"

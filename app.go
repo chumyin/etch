@@ -98,7 +98,6 @@ func (a *Application) Run() error {
 	}
 	a.running = true
 	a.mu.Unlock()
-	logCrashes()
 
 	b := backend()
 	if err := b.Init(appHandler{}, platform.AppOptions{
@@ -608,8 +607,8 @@ func (a *Application) OnDidResignActive(fn func()) (off func()) {
 }
 
 // OnOpenURL is called when the application is asked to open a URL of a
-// scheme it handles: one listed in urlSchemes in etch.json or registered
-// with RegisterURLScheme. Register it before Run to receive the URL the app
+// scheme it handles: one declared by the app bundle or registered with
+// RegisterURLScheme. Register it before Run to receive the URL the app
 // was launched with. On Windows and Linux, where a URL starts a new
 // instance of the app, use RequestSingleInstanceLock so that the first
 // instance gets the URLs of later ones.
@@ -617,8 +616,8 @@ func (a *Application) OnOpenURL(fn func(url string)) (off func()) {
 	return a.onOpenURL.add(fn, false)
 }
 
-// OnOpenFile is called when a file is opened with the application: one of
-// the types of fileAssociations in etch.json opened from the file manager,
+// OnOpenFile is called when a file is opened with the application: one
+// associated with the application in the OS bundle/registry,
 // a file dropped on the Dock icon (macOS), or one passed on the command
 // line. Register it before Run to receive the files the app was launched
 // with; on Windows and Linux, RequestSingleInstanceLock makes the first

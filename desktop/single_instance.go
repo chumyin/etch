@@ -41,9 +41,6 @@ type secondInstanceMessage struct {
 
 // RequestSingleInstanceLock ensures only a single instance of the app runs.
 func RequestSingleInstanceLock() bool {
-	if os.Getenv("ETCH_GENERATE") != "" {
-		return true
-	}
 	singleInstance.Lock()
 	defer singleInstance.Unlock()
 	if singleInstance.lock != nil {

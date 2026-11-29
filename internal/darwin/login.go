@@ -39,7 +39,7 @@ func mainAppService() id {
 func bundlePath() (string, error) {
 	path := goString(send(send(class("NSBundle"), "mainBundle"), "bundlePath"))
 	if !strings.HasSuffix(path, ".app") {
-		return "", errors.New("etch: starting at login needs an app bundle; run the app with etch dev or build it with etch build")
+		return "", errors.New("etch: starting at login requires running inside a macOS .app bundle")
 	}
 	return path, nil
 }
