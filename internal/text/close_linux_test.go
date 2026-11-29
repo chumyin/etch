@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/ekesti/etch/internal/wait"
+	"github.com/ekesti/etch/internal/testwait"
 )
 
 // Systems New makes, as each Tester's window does, give back their Pango
@@ -43,7 +43,7 @@ func TestNewSystemsReleaseFontMaps(t *testing.T) {
 	}
 	t.Logf("%d threads before, %d with %d Systems", before, threads(t), systems)
 	clear(alive)
-	wait.Until(t, "the threads of unreachable Systems' font maps ending", func() bool {
+	testwait.Until(t, "the threads of unreachable Systems' font maps ending", func() bool {
 		return settled() <= before+systems/10
 	})
 	t.Logf("%d threads once they are unreachable", threads(t))

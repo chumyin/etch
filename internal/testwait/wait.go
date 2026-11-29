@@ -1,4 +1,4 @@
-// Package wait is how Etch's tests wait for what happens elsewhere: on
+// Package testwait is how Etch's tests wait for what happens elsewhere: on
 // the main thread, in another goroutine or process, in the window system
 // or the file system. They wait until it happened, never for a time.
 //
@@ -11,7 +11,7 @@
 // waits for takes that long when the code is right. A wait that reaches
 // it found a bug (an event lost to a race, a deadlock, a condition that
 // can't become true), and the fix is in the code or the condition.
-package wait
+package testwait
 
 import (
 	"context"

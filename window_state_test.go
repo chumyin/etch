@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/wait"
+	"github.com/ekesti/etch/internal/testwait"
 )
 
 func TestWindowState(t *testing.T) {
@@ -52,7 +52,7 @@ func TestWindowState(t *testing.T) {
 	captured := func(key string, want WindowState) {
 		t.Helper()
 		var got WindowState
-		if !wait.Poll(func() bool {
+		if !testwait.Poll(func() bool {
 			got = onMainValue(func() WindowState { return windowStates.byKey[key] })
 			return got == want
 		}) {

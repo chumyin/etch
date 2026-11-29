@@ -15,7 +15,7 @@ import (
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/wait"
+	"github.com/ekesti/etch/internal/testwait"
 )
 
 func TestGlobalShortcut(t *testing.T) {
@@ -32,7 +32,7 @@ func TestGlobalShortcut(t *testing.T) {
 	host.OnMain(func() { fb.PressHotkey("CmdOrCtrl+Shift+K") })
 	select {
 	case <-pressed:
-	case <-time.After(wait.Guard):
+	case <-time.After(testwait.Guard):
 		t.Error("shortcut callback not called")
 	}
 	GlobalShortcut.Unregister("CmdOrCtrl+Shift+K")
@@ -174,7 +174,7 @@ func TestSingleInstanceLockAndForward(t *testing.T) {
 		if !slices.Contains(args, "--from-second") || !slices.Contains(args, "instance") {
 			t.Errorf("forwarded args = %q", args)
 		}
-	case <-time.After(wait.Guard):
+	case <-time.After(testwait.Guard):
 		t.Fatal("OnSecondInstance not called")
 	}
 	select {
@@ -182,7 +182,7 @@ func TestSingleInstanceLockAndForward(t *testing.T) {
 		if u != "etch-test://open?x=1" {
 			t.Errorf("OnOpenURL got %q", u)
 		}
-	case <-time.After(wait.Guard):
+	case <-time.After(testwait.Guard):
 		t.Fatal("OnOpenURL not called for the forwarded URL")
 	}
 }

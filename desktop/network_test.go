@@ -7,7 +7,7 @@ import (
 
 	"github.com/ekesti/etch/internal/host"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/wait"
+	"github.com/ekesti/etch/internal/testwait"
 )
 
 func TestNetwork(t *testing.T) {
@@ -31,7 +31,7 @@ func TestNetwork(t *testing.T) {
 		mainOK = mainOK && host.IsMainThread()
 	})
 	defer off()
-	wait.Until(t, "the backend asked to watch the network", func() bool { return host.OnMainValue(func() bool { return fb.WatchingNetwork }) })
+	testwait.Until(t, "the backend asked to watch the network", func() bool { return host.OnMainValue(func() bool { return fb.WatchingNetwork }) })
 
 	// The status when watching started is the one changes are told from,
 	// and a report that changes nothing calls no listener.

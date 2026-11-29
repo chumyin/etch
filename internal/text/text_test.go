@@ -15,7 +15,7 @@ import (
 	"weak"
 
 	"github.com/ekesti/etch/internal/atlas"
-	"github.com/ekesti/etch/internal/wait"
+	"github.com/ekesti/etch/internal/testwait"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goitalic"
 	"golang.org/x/image/font/gofont/gomedium"
@@ -2130,7 +2130,7 @@ func TestFontOfKeptLayoutOutlivesFlush(t *testing.T) {
 	if e.fontCount() != 0 || len(e.released) != 0 {
 		t.Fatalf("%d fonts kept, %d released as the System let go of them", e.fontCount(), len(e.released))
 	}
-	wait.Until(t, "the fonts nothing refers to released", func() bool {
+	testwait.Until(t, "the fonts nothing refers to released", func() bool {
 		runtime.GC()
 		s.EndFrame()
 		return len(e.released) == int(e.made)-1
@@ -2142,7 +2142,7 @@ func TestFontOfKeptLayoutOutlivesFlush(t *testing.T) {
 		t.Fatalf("the kept layout's font is %d, was %d", got, native)
 	}
 	runtime.KeepAlive(kept)
-	wait.Until(t, "the kept layout's font released", func() bool {
+	testwait.Until(t, "the kept layout's font released", func() bool {
 		runtime.GC()
 		s.EndFrame()
 		return e.released[native]
@@ -2230,12 +2230,12 @@ func TestNewSystemClosesEngine(t *testing.T) {
 		s.Layout(Params{Text: "Held", Style: Style{Size: 14}})
 	}()
 	native := kept.Lines[0].Glyphs[0].Font.native
-	wait.Until(t, "the engine of the unreachable System closed", func() bool {
+	testwait.Until(t, "the engine of the unreachable System closed", func() bool {
 		runtime.GC()
 		closed, _ := rec.read()
 		return closed
 	})
-	wait.Until(t, "the fonts nothing refers to released", func() bool {
+	testwait.Until(t, "the fonts nothing refers to released", func() bool {
 		runtime.GC()
 		_, released := rec.read()
 		return len(released) == made-1
@@ -2244,7 +2244,7 @@ func TestNewSystemClosesEngine(t *testing.T) {
 		t.Fatal("the font of the layout kept past its System was released")
 	}
 	runtime.KeepAlive(kept)
-	wait.Until(t, "the kept layout's font released", func() bool {
+	testwait.Until(t, "the kept layout's font released", func() bool {
 		runtime.GC()
 		_, released := rec.read()
 		return released[native]
@@ -2266,7 +2266,7 @@ func TestNewSystemsUnreachable(t *testing.T) {
 		systems = append(systems, weak.Make(s))
 		kept = append(kept, l)
 	}
-	wait.Until(t, "the Systems New made unreachable", func() bool {
+	testwait.Until(t, "the Systems New made unreachable", func() bool {
 		runtime.GC()
 		return !slices.ContainsFunc(systems, func(w weak.Pointer[System]) bool { return w.Value() != nil })
 	})

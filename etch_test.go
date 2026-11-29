@@ -23,7 +23,7 @@ import (
 
 	"github.com/ekesti/etch/internal/fake"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/wait"
+	"github.com/ekesti/etch/internal/testwait"
 	"github.com/ekesti/etch/transfer"
 )
 
@@ -709,7 +709,7 @@ func TestThemePreferences(t *testing.T) {
 		if p != want {
 			t.Errorf("Preferences from another goroutine = %+v, want %+v", p, want)
 		}
-	case <-time.After(wait.Guard):
+	case <-time.After(testwait.Guard):
 		t.Fatal("Preferences from another goroutine hung")
 	}
 }
@@ -1096,7 +1096,7 @@ func TestDockMenuAndRelaunch(t *testing.T) {
 	App.Relaunch("--after-restart")
 	select {
 	case <-canceled:
-	case <-time.After(wait.Guard):
+	case <-time.After(testwait.Guard):
 		t.Fatal("Relaunch did not start quitting")
 	}
 	if onMainValue(func() bool { return App.relaunch || App.relaunchArgs != nil }) {
