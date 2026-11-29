@@ -1,9 +1,9 @@
 package platform
 
 import (
-	"github.com/ekesti/etch/transfer"
 	"image"
-	"time"
+
+	"github.com/ekesti/etch/transfer"
 )
 
 // Surface is the drawing area of a window created with
@@ -79,25 +79,6 @@ type WideGamutSurface interface {
 	WideGamut() bool
 }
 
-// GlassPlacement is where a surface shows the system's glass
-// (Surface.PlaceGlass), under its content, in DIPs from its top left.
-type GlassPlacement struct {
-	// ID identifies the element showing the glass from one frame to the
-	// next.
-	ID uint64
-	// Frame is the glass's box; Clip the part of it that shows.
-	Frame, Clip RectF
-	// Radii are the corners of the hole the content leaves, clockwise
-	// from the top left, and CornerRadius the one the glass view takes,
-	// where it takes one.
-	Radii        [4]float64
-	CornerRadius float64
-	// Style is NSGlassEffectView's style: 0 regular, 1 clear.
-	Style int
-	// Tint colors the glass, nil for none.
-	Tint *Color
-}
-
 // ViewSurface is a Surface that hosts embedded native views under it
 // (package native, shown with ui.NativeView). macOS's surfaces are.
 type ViewSurface interface {
@@ -109,48 +90,6 @@ type ViewSurface interface {
 	// content's last frame shows them, in the order it painted them, and
 	// hides the others.
 	PlaceViews(views []ViewPlacement)
-}
-
-// GlassSurface is a Surface that draws the system's glass under its
-// content, as macOS 26's NSGlassEffectView does, where the content leaves a
-// hole.
-type GlassSurface interface {
-	// NativeGlassSupported reports whether the system's glass is available.
-	NativeGlassSupported() bool
-	// PlaceGlass shows the glass where the content's last frame shows it,
-	// and hides the rest.
-	PlaceGlass(places []GlassPlacement)
-}
-
-// OverlayPlacement is a solid rounded-rectangle overlay placed above the
-// surface by the OS compositor, clipped in surface coordinates (DIPs from
-// the surface's top left), with optional declarative opacity pulsing.
-type OverlayPlacement struct {
-	// ID identifies the overlay from one frame to the next.
-	ID uint64
-	// Frame is the unclipped rounded rectangle in surface DIPs; Clip is its
-	// visible intersection with active rectangular clips and the surface.
-	Frame, Clip  RectF
-	CornerRadius float64
-	Color        Color
-	Opacity      float32
-	PulseStart   time.Time
-	PulseDelay   time.Duration
-	PulsePeriod  time.Duration
-	PulseMin     float32
-	PulseMax     float32
-}
-
-// OverlaySurface is a Surface that composes solid rounded-rectangle overlays
-// above its drawn content via the OS compositor, with optional declarative
-// opacity animations that run without surface wakeups.
-type OverlaySurface interface {
-	// CompositorOverlaysSupported reports whether compositor overlays and
-	// their declarative animations are supported on this surface.
-	CompositorOverlaysSupported() bool
-	// PlaceOverlays shows the given overlays above the surface and removes any
-	// no longer listed.
-	PlaceOverlays(places []OverlayPlacement)
 }
 
 // MaterialSurface is a Surface whose window can show a material

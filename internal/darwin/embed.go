@@ -98,9 +98,6 @@ func (s *surface) PlaceViews(views []platform.ViewPlacement) {
 			}
 		}
 		s.stackViews(shown)
-		if len(s.glassShown) > 0 {
-			s.stackGlass(s.glassShown, true)
-		}
 	})
 }
 

@@ -529,9 +529,6 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 		if w.b.badge != "" {
 			w.applyBadge() // drawn at the new DPI
 		}
-		if w.surface != nil && len(w.surface.lastOverlays) > 0 {
-			w.surface.PlaceOverlays(w.surface.lastOverlays)
-		}
 		return 0, true
 	case wmNCCalcSize:
 		if w.captionless() && wp != 0 && !w.fullScreen {

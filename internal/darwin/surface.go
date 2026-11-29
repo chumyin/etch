@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"image"
 	pngenc "image/png"
-	"slices"
 	"strings"
 	"structs"
 	"sync"
@@ -208,25 +207,6 @@ type surface struct {
 	// placed are where the content shows the window's embedded views under
 	// it (embed.go).
 	placed []platform.ViewPlacement
-	// glass are the system's glass views by element, under the content
-	// and above embedded views; glassShown is their order, bottom to top.
-	glass      map[uint64]id
-	glassState map[uint64]glassMeta
-	glassGen   uint64
-	glassShown []id
-	// overlays are Core Animation compositor layers placed above the surface.
-	overlays   map[uint64]*overlayLayer
-	overlayGen uint64
-}
-
-type glassMeta struct {
-	gen        uint64
-	lastHeight float64
-	frame      platform.RectF
-	radius     float64
-	style      int
-	hasTint    bool
-	tint       platform.Color
 }
 
 func (w *window) createSurface(content NSRect) {
@@ -292,133 +272,10 @@ func (s *surface) destroy() {
 		s.link = 0
 	}
 	s.destroyAccess()
-	for _, v := range s.glass {
-		send(v, "removeFromSuperview")
-		release(v)
-	}
-	s.glass = nil
-	s.glassState = nil
-	s.glassShown = nil
-	s.destroyOverlays()
 	send(s.view, "removeTrackingArea:", uintptr(s.tracking))
 	release(s.tracking)
 	delete(s.w.b.bySurface, s.view)
 	release(s.view)
-}
-
-var (
-	nativeGlassOnce sync.Once
-	nativeGlassOK   bool
-)
-
-// NativeGlassSupported reports whether the system has Liquid Glass.
-func (s *surface) NativeGlassSupported() bool {
-	nativeGlassOnce.Do(func() { nativeGlassOK = hasClass("NSGlassEffectView") })
-	return nativeGlassOK
-}
-
-// PlaceGlass shows the system's glass where the content shows it: under
-// the surface, above the web views, so that the content paints its
-// children and border over it.
-func (s *surface) PlaceGlass(places []platform.GlassPlacement) {
-	host := s.w
-	if host.closed {
-		return
-	}
-	if len(places) == 0 && len(s.glass) == 0 {
-		return
-	}
-	height := msgRect(host.view, sel("bounds")).Size.Height
-	if s.glass == nil {
-		s.glass = map[uint64]id{}
-		s.glassState = map[uint64]glassMeta{}
-	}
-	s.glassGen++
-	gen := s.glassGen
-	s.glassShown = s.glassShown[:0]
-	withPool(func() {
-		for _, p := range places {
-			if p.Clip.W <= 0 || p.Clip.H <= 0 {
-				continue
-			}
-			v := s.glass[p.ID]
-			created := false
-			if v == 0 {
-				v = msgInitRect(sendSel0(class("NSGlassEffectView"), sel("alloc")), sel("initWithFrame:"), NSRect{})
-				s.glass[p.ID] = v
-				created = true
-			}
-			var tint platform.Color
-			hasTint := p.Tint != nil
-			if hasTint {
-				tint = *p.Tint
-			}
-			meta, hasMeta := s.glassState[p.ID]
-			if created || !hasMeta || meta.lastHeight != height || meta.frame != p.Frame || meta.style != p.Style || meta.radius != p.CornerRadius || meta.hasTint != hasTint || (hasTint && meta.tint != tint) {
-				f := p.Frame
-				msgSetRect(v, sel("setFrame:"), NSRect{Origin: NSPoint{f.X, height - f.Y - f.H}, Size: NSSize{f.W, f.H}})
-				sendSel1(v, sel("setStyle:"), uintptr(p.Style))
-				msgSetFloat(v, sel("setCornerRadius:"), p.CornerRadius)
-				if !hasTint {
-					sendSel1(v, sel("setTintColor:"), 0)
-				} else {
-					sendSel1(v, sel("setTintColor:"), uintptr(nsColor(tint)))
-				}
-				sendSel1(v, sel("setHidden:"), 0)
-			}
-			s.glassState[p.ID] = glassMeta{
-				gen:        gen,
-				lastHeight: height,
-				frame:      p.Frame,
-				radius:     p.CornerRadius,
-				style:      p.Style,
-				hasTint:    hasTint,
-				tint:       tint,
-			}
-			s.glassShown = append(s.glassShown, v)
-		}
-		for id, v := range s.glass {
-			if s.glassState[id].gen != gen {
-				sendSel0(v, sel("removeFromSuperview"))
-				release(v)
-				delete(s.glass, id)
-				delete(s.glassState, id)
-			}
-		}
-		s.stackGlass(s.glassShown, false)
-	})
-}
-
-// stackGlass puts the glass views shown in the order the content painted
-// them, under the surface and above the web views, unless they are.
-func (s *surface) stackGlass(shown []id, force bool) {
-	if len(shown) == 0 {
-		return
-	}
-	if !force {
-		subviews := send(s.w.view, "subviews")
-		n := sendInt(subviews, "count")
-		at := 0
-		for i := range n {
-			v := send(subviews, "objectAtIndex:", uintptr(i))
-			if slices.Contains(shown, v) {
-				if at >= len(shown) || v != shown[at] {
-					at = -1
-					break
-				}
-				at++
-			}
-		}
-		if at == len(shown) {
-			return
-		}
-	}
-	for _, v := range shown {
-		retain(v)
-		send(v, "removeFromSuperview")
-		send(s.w.view, "addSubview:positioned:relativeTo:", uintptr(v), nsWindowBelow, uintptr(s.view))
-		release(v)
-	}
 }
 
 // Surface returns the surface of a window created with
