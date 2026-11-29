@@ -1,0 +1,210 @@
+package etch
+
+import "github.com/ekesti/etch/internal/platform"
+
+// OnClose is called when the window is about to close. Call
+// e.PreventDefault to keep it open, except when the OS ends the session
+// (see Application.OnBeforeQuit): the window closes then all the same.
+func (w *Window) OnClose(fn func(e *CloseEvent)) (off func()) { return w.onClose.add(fn, false) }
+
+// OnClosed is called after the window has been closed.
+func (w *Window) OnClosed(fn func()) (off func()) { return w.onClosed.add(fn, false) }
+
+// OnFocus is called when the window gains focus.
+func (w *Window) OnFocus(fn func()) (off func()) { return w.onFocus.add(fn, false) }
+
+// OnBlur is called when the window loses focus.
+func (w *Window) OnBlur(fn func()) (off func()) { return w.onBlur.add(fn, false) }
+
+// OnShow is called when the window is shown.
+func (w *Window) OnShow(fn func()) (off func()) { return w.onShow.add(fn, false) }
+
+// OnHide is called when the window is hidden.
+func (w *Window) OnHide(fn func()) (off func()) { return w.onHide.add(fn, false) }
+
+// OnReadyToShow is called once, when the window's Content presented its
+// first frame. Create the window with Hidden and call Show here to avoid
+// a visual flash; hidden windows draw their first frame while hidden.
+func (w *Window) OnReadyToShow(fn func()) (off func()) { return w.onReadyToShow.add(fn, false) }
+
+// OnResize is called after the window was resized.
+func (w *Window) OnResize(fn func()) (off func()) { return w.onResize.add(fn, false) }
+
+// OnFileDrop is called when files, for example from Finder or Explorer, are
+// dropped on the window without being consumed by an element drop target,
+// with X and Y in DIPs.
+func (w *Window) OnFileDrop(fn func(e *FileDropEvent)) (off func()) {
+	return w.onFileDrop.add(fn, false)
+}
+
+// OnMove is called after the window was moved.
+func (w *Window) OnMove(fn func()) (off func()) { return w.onMove.add(fn, false) }
+
+// OnMaximize is called when the window is maximized.
+func (w *Window) OnMaximize(fn func()) (off func()) { return w.onMaximize.add(fn, false) }
+
+// OnUnmaximize is called when the window leaves the maximized state.
+func (w *Window) OnUnmaximize(fn func()) (off func()) { return w.onUnmaximize.add(fn, false) }
+
+// OnMinimize is called when the window is minimized.
+func (w *Window) OnMinimize(fn func()) (off func()) { return w.onMinimize.add(fn, false) }
+
+// OnRestore is called when the window is restored from minimized.
+func (w *Window) OnRestore(fn func()) (off func()) { return w.onRestore.add(fn, false) }
+
+// OnEnterFullScreen is called when the window entered full screen.
+func (w *Window) OnEnterFullScreen(fn func()) (off func()) {
+	return w.onEnterFullScreen.add(fn, false)
+}
+
+// OnLeaveFullScreen is called when the window left full screen.
+func (w *Window) OnLeaveFullScreen(fn func()) (off func()) {
+	return w.onLeaveFullScreen.add(fn, false)
+}
+
+func (w *Window) readyToShow() {
+	if w.readyShow {
+		return
+	}
+	w.readyShow = true
+	fire(&w.onReadyToShow)
+}
+
+// windowHandler receives native window events.
+type windowHandler struct{ w *Window }
+
+func (h *windowHandler) ShouldClose() bool {
+	e := &CloseEvent{Window: h.w}
+	fire1(&h.w.onClose, e)
+	if !e.prevented {
+		h.w.closeState()
+	}
+	return !e.prevented
+}
+
+func (h *windowHandler) Closed() {
+	w := h.w
+	if w.native == nil {
+		return
+	}
+	w.cancelDataDrag()
+	w.detachContent()
+	w.native = nil
+	w.destroyed.Store(true)
+
+	windows.Lock()
+	for i, x := range windows.list {
+		if x == w {
+			windows.list = append(windows.list[:i:i], windows.list[i+1:]...)
+			break
+		}
+	}
+	if windows.focused == w {
+		windows.focused = nil
+		scheduleActive()
+	}
+	children := []*Window{}
+	for _, x := range windows.list {
+		if x.parent == w {
+			children = append(children, x)
+		}
+	}
+	windows.Unlock()
+
+	// Children close with their parent, which reports the last window
+	// once they are all gone.
+	closingParents++
+	for _, c := range children {
+		c.destroy()
+	}
+	closingParents--
+
+	fire(&w.onClosed)
+	if closingParents == 0 && !hasWindows() {
+		App.lastWindowClosed()
+	}
+}
+
+// closingParents counts the windows closing their children (main thread
+// only).
+var closingParents int
+
+func (h *windowHandler) Focused() {
+	windows.Lock()
+	windows.focused = h.w
+	windows.Unlock()
+	focusCount++
+	h.w.focusKnown, h.w.focusedAt = true, focusCount
+	scheduleActive()
+	fire(&h.w.onFocus)
+}
+
+func (h *windowHandler) Blurred() {
+	windows.Lock()
+	if windows.focused == h.w {
+		windows.focused = nil
+	}
+	windows.Unlock()
+	scheduleActive()
+	fire(&h.w.onBlur)
+}
+
+func (h *windowHandler) MenuItemClicked(id int) {
+	if h.w.native != nil {
+		menuItemClicked(id, h.w)
+	}
+}
+
+func (h *windowHandler) ThumbButtonClicked(id int) {
+	if h.w.native != nil && h.w.thumbClick != nil && id >= 0 && id < len(h.w.thumbButtons) {
+		h.w.thumbClick(id)
+	}
+}
+
+func (w *Window) refreshContentCorners() {
+	if c := w.conn; c != nil {
+		if r := w.contentCorners(); c.Env.ContentCorners != r {
+			c.Env.ContentCorners = r
+			if c.EnvChanged != nil {
+				c.EnvChanged(c.Env)
+			}
+		}
+	}
+}
+
+func (h *windowHandler) Resized()   { h.w.stateChanged(); h.w.placeFlyouts(); fire(&h.w.onResize) }
+func (h *windowHandler) Moved()     { h.w.stateChanged(); h.w.placeFlyouts(); fire(&h.w.onMove) }
+func (h *windowHandler) Minimized() { h.w.stateChanged(); fire(&h.w.onMinimize) }
+func (h *windowHandler) Restored()  { h.w.stateChanged(); fire(&h.w.onRestore) }
+func (h *windowHandler) Maximized() {
+	h.w.stateChanged()
+	h.w.refreshContentCorners()
+	fire(&h.w.onMaximize)
+}
+func (h *windowHandler) Unmaximized() {
+	h.w.stateChanged()
+	h.w.refreshContentCorners()
+	fire(&h.w.onUnmaximize)
+}
+func (h *windowHandler) EnteredFullScreen() {
+	h.w.stateChanged()
+	h.w.refreshContentCorners()
+	fire(&h.w.onEnterFullScreen)
+}
+func (h *windowHandler) LeftFullScreen() {
+	h.w.stateChanged()
+	h.w.refreshContentCorners()
+	fire(&h.w.onLeaveFullScreen)
+}
+func (h *windowHandler) TitleBarChanged() {
+	if c := h.w.conn; c != nil {
+		if h.w.hiddenTitleBar && h.w.native != nil {
+			c.Env.TitleBar = h.w.native.TitleBar()
+		} else {
+			c.Env.TitleBar = platform.TitleBar{}
+		}
+		if c.EnvChanged != nil {
+			c.EnvChanged(c.Env)
+		}
+	}
+}
