@@ -11,11 +11,6 @@ import (
 	"github.com/ekesti/etch/transfer"
 )
 
-// DragOptions configures a native data source. See package transfer for
-// representations, lazy providers and copy/move operations.
-type DragOptions = transfer.DragOptions
-type DragResult = transfer.Result
-
 var errDragBusy = errors.New("etch: a native data drag is already active")
 
 // dataSource is the core's one live native drag. Main thread only. Its
@@ -40,7 +35,7 @@ var activeDataDrag *dataSource
 // element's DragData in package ui to start after the movement threshold.
 // It is safe from any goroutine. An immediate validation error starts no
 // session and does not call Done.
-func (w *Window) StartDataDrag(data transfer.Data, options DragOptions) error {
+func (w *Window) StartDataDrag(data transfer.Data, options transfer.DragOptions) error {
 	pix, width, height := dragImage(options.Preview)
 	return onMainValue(func() error { return w.startDataDragPrepared(data, nil, options, -1, -1, pix, width, height) })
 }
@@ -49,12 +44,12 @@ func (w *Window) StartDataDrag(data transfer.Data, options DragOptions) error {
 // safe from any goroutine and does nothing when the window has no drag.
 func (w *Window) CancelDataDrag() { onMain(func() { w.cancelDataDrag() }) }
 
-func (w *Window) startDataDrag(data transfer.Data, local any, options DragOptions, x, y float64) error {
+func (w *Window) startDataDrag(data transfer.Data, local any, options transfer.DragOptions, x, y float64) error {
 	pix, width, height := dragImage(options.Preview)
 	return w.startDataDragPrepared(data, local, options, x, y, pix, width, height)
 }
 
-func (w *Window) startDataDragPrepared(data transfer.Data, local any, options DragOptions, x, y float64, pix []byte, width, height int) error {
+func (w *Window) startDataDragPrepared(data transfer.Data, local any, options transfer.DragOptions, x, y float64, pix []byte, width, height int) error {
 	if w.native == nil {
 		return errDestroyed
 	}
