@@ -1,7 +1,9 @@
 package etch
 
 import (
+	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -10,6 +12,7 @@ import (
 
 	"golang.org/x/text/language"
 
+	"github.com/ekesti/etch/internal/appfile"
 	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/platform"
 )
@@ -402,6 +405,52 @@ func saveLocale(tag string) {
 	if !backend().App().SaveLocale(tag) {
 		writeLocaleFile(tag)
 	}
+}
+
+const localeFile = "locale"
+
+func localeFilePath() (string, error) {
+	App.mu.Lock()
+	dir := App.paths[PathUserData]
+	App.mu.Unlock()
+	if dir == "" {
+		d, _, err := defaultPath(PathUserData)
+		if err != nil {
+			return "", err
+		}
+		dir = d
+	}
+	return filepath.Join(dir, localeFile), nil
+}
+
+func readLocaleFile() string {
+	path, err := localeFilePath()
+	if err != nil {
+		return ""
+	}
+	data, err := appfile.Read(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func writeLocaleFile(tag string) {
+	path, err := localeFilePath()
+	if err != nil {
+		return
+	}
+	if tag == "" {
+		_ = os.Remove(path)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	_ = appfile.Write(path, func(w io.Writer) error {
+		_, err := io.WriteString(w, tag+"\n")
+		return err
+	})
 }
 
 // regionOf returns the formats of the system, with sensible defaults when omitted.
