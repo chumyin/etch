@@ -63,30 +63,24 @@ var (
 	DeliverArgs         func(args []string, wd string)
 	URLArgs             func(args []string) []string
 	HandleScheme        func(scheme string) bool
-	ClipboardBusy       func() bool
 	RefreshMenus        func()
 	MakeTrayAnchor      func(native func() (platform.Tray, bool)) any
 	SetWindowThumbBar   func(win any, buttons []platform.ThumbButton, onClick func(int)) error
 	WindowThumbButtons  func(win any) []platform.ThumbButton
-	FlushNotifications  func()
 
 	// Testing hooks registered by package etch.
-	SetTestBackend             func(platform.Backend)
-	SetStopGrace               func(time.Duration)
-	FireQuitHook               func()
-	DrainLoop                  func()
-	SetReadyForTest            func(bool) []func()
-	SetClipboardStoppedForTest func(bool)
+	SetTestBackend func(platform.Backend)
+	SetStopGrace   func(time.Duration)
+	FireQuitHook   func()
 
 	// Extension hooks registered by outer package (desktop).
-	PowerEvent               func(event string)
-	NetworkChanged           func(platform.NetworkStatus)
-	HotkeyPressed            func(id int)
-	HotkeyBound              func(id int, keys string)
-	NotificationClicked      func(id string)
-	HandlesScheme            func(scheme string) bool
-	RecentMenuEntries        func() []MenuEntry
-	AfterClipboardOperations func()
+	PowerEvent          func(event string)
+	NetworkChanged      func(platform.NetworkStatus)
+	HotkeyPressed       func(id int)
+	HotkeyBound         func(id int, keys string)
+	NotificationClicked func(id string)
+	HandlesScheme       func(scheme string) bool
+	RecentMenuEntries   func() []MenuEntry
 )
 
 // OnMainValue runs fn on the main thread and returns its result.

@@ -71,9 +71,11 @@ func (l *clipboardLifetime) release() {
 
 var clipboardProviding, clipboardStopped bool
 
-// host.AfterClipboardOperations runs once no clipboard operation is under way.
+// clipboardChanges runs once no clipboard operation is under way.
 var clipboardOperations int
 var clipboardReleases []func()
+
+func clipboardBusy() bool { return clipboardStopped || clipboardOperations != 0 }
 
 func queueClipboardRelease(fn func()) {
 	if !postMain(fn) {
@@ -97,9 +99,7 @@ func withClipboardOperation(fn func()) {
 			for _, release := range pending {
 				queueClipboardRelease(release)
 			}
-			if host.AfterClipboardOperations != nil {
-				host.AfterClipboardOperations()
-			}
+			clipboardChanges.afterOperation()
 		}
 	}()
 	fn()

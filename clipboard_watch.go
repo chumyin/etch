@@ -1,11 +1,7 @@
-//go:build !js
-
-package desktop
-
-import "github.com/ekesti/etch/internal/host"
+package etch
 
 type clipboardChangeWatch struct {
-	listeners             host.Listeners[func()]
+	listeners             listeners[func()]
 	stop                  func()
 	generation            uint64
 	dirty, queued, firing bool
@@ -14,11 +10,11 @@ type clipboardChangeWatch struct {
 
 var clipboardChanges clipboardChangeWatch
 
-// WatchClipboard registers fn to run on the main thread after the system
-// clipboard changes; off removes the listener and stops observation when none remain.
-func WatchClipboard(fn func()) (off func()) {
+// Watch registers fn to run on the main thread after the system clipboard
+// changes; off removes the listener and stops observation when none remain.
+func (ClipboardModule) Watch(fn func()) (off func()) {
 	w := &clipboardChanges
-	remove := w.listeners.Add(fn, false)
+	remove := w.listeners.add(fn, false)
 	w.update()
 	return func() {
 		remove()
@@ -27,28 +23,28 @@ func WatchClipboard(fn func()) (off func()) {
 }
 
 func (w *clipboardChangeWatch) update() {
-	if !host.IsReady() {
-		host.WhenReady(w.sync)
+	if !App.IsReady() {
+		App.WhenReady(w.sync)
 		return
 	}
-	host.OnMain(w.sync)
+	onMain(w.sync)
 }
 
 func (w *clipboardChangeWatch) sync() {
-	if host.ClipboardBusy() {
+	if clipboardBusy() {
 		return
 	}
 	if !w.hooked {
 		w.hooked = true
-		host.OnQuit(w.close)
+		App.OnQuit(w.close)
 	}
-	switch n := w.listeners.Len(); {
+	switch n := w.listeners.len(); {
 	case n == 0 && w.stop != nil:
 		w.halt()
 	case n != 0 && w.stop == nil:
 		w.generation++
 		generation := w.generation
-		stop, err := host.Backend().Clipboard().WatchChanges(func() {
+		stop, err := backend().Clipboard().WatchChanges(func() {
 			if generation == w.generation {
 				w.dirty = true
 				w.schedule()
@@ -66,17 +62,17 @@ func (w *clipboardChangeWatch) afterOperation() {
 }
 
 func (w *clipboardChangeWatch) schedule() {
-	if !w.dirty || w.queued || w.firing || host.ClipboardBusy() || w.stop == nil {
+	if !w.dirty || w.queued || w.firing || clipboardBusy() || w.stop == nil {
 		return
 	}
 	w.queued = true
 	generation := w.generation
-	host.PostMain(func() {
+	postMain(func() {
 		if generation != w.generation {
 			return
 		}
 		w.queued = false
-		if host.ClipboardBusy() || w.firing {
+		if clipboardBusy() || w.firing {
 			return
 		}
 		w.dirty, w.firing = false, true

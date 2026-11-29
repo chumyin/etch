@@ -73,7 +73,6 @@ func init() {
 	host.DeliverArgs = deliverArgs
 	host.URLArgs = urlArgs
 	host.HandleScheme = handlesScheme
-	host.ClipboardBusy = func() bool { return clipboardStopped || clipboardOperations != 0 }
 	host.RefreshMenus = updateRecentMenus
 	host.MakeTrayAnchor = func(native func() (platform.Tray, bool)) any {
 		return &TrayAnchor{get: native}
@@ -85,18 +84,6 @@ func init() {
 	}
 	host.SetStopGrace = func(d time.Duration) { stopGrace = d }
 	host.FireQuitHook = func() { fire(&App.onQuit) }
-	host.DrainLoop = loop.drain
-	host.SetReadyForTest = func(ready bool) []func() {
-		App.mu.Lock()
-		defer App.mu.Unlock()
-		App.ready = ready
-		pending := App.whenReady
-		if ready {
-			App.whenReady = nil
-		}
-		return pending
-	}
-	host.SetClipboardStoppedForTest = func(stopped bool) { clipboardStopped = stopped }
 }
 
 var (

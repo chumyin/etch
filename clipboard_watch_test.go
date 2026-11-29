@@ -1,39 +1,46 @@
-//go:build !js
-
-package desktop
+package etch
 
 import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/host"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/transfer"
 )
 
 func watchClipboard(t *testing.T, fn func()) func() {
 	t.Helper()
-	off := WatchClipboard(fn)
+	off := Clipboard.Watch(fn)
 	t.Cleanup(off)
 	return off
 }
 
-func drainClipboardChanges() { host.OnMain(host.DrainLoop) }
+func drainClipboardChanges() { onMain(loop.drain) }
+
+func setReadyForClipboardTest(ready bool) []func() {
+	App.mu.Lock()
+	defer App.mu.Unlock()
+	App.ready = ready
+	pending := App.whenReady
+	if ready {
+		App.whenReady = nil
+	}
+	return pending
+}
 
 func TestClipboardChangesSharedWatchAndNoReads(t *testing.T) {
-	t.Cleanup(etch.Clipboard.Clear)
+	t.Cleanup(Clipboard.Clear)
 	var reads, calls atomic.Int32
-	if err := etch.Clipboard.Write(transfer.New(transfer.NewItem(transfer.Lazy(transfer.Text, func() ([]byte, error) {
+	if err := Clipboard.Write(transfer.New(transfer.NewItem(transfer.Lazy(transfer.Text, func() ([]byte, error) {
 		reads.Add(1)
 		return []byte("private"), nil
 	})))); err != nil {
 		t.Fatal(err)
 	}
-	starts := host.OnMainValue(func() int { return fb.ClipboardWatchStarts })
-	stops := host.OnMainValue(func() int { return fb.ClipboardWatchStops })
+	starts := onMainValue(func() int { return fb.ClipboardWatchStarts })
+	stops := onMainValue(func() int { return fb.ClipboardWatchStops })
 	notify := func() {
-		if !host.IsMainThread() {
+		if !isMainThread() {
 			t.Error("callback outside main thread")
 		}
 		calls.Add(1)
@@ -43,7 +50,7 @@ func TestClipboardChangesSharedWatchAndNoReads(t *testing.T) {
 	if calls.Load() != 0 || reads.Load() != 0 {
 		t.Fatal("subscribing read or reported existing contents")
 	}
-	host.OnMain(func() {
+	onMain(func() {
 		fb.EmitClipboardChange()
 		fb.EmitClipboardChange()
 	})
@@ -53,13 +60,13 @@ func TestClipboardChangesSharedWatchAndNoReads(t *testing.T) {
 	}
 	one()
 	one()
-	host.OnMain(func() { fb.EmitClipboardChange() })
+	onMain(func() { fb.EmitClipboardChange() })
 	drainClipboardChanges()
 	if calls.Load() != 3 {
 		t.Fatalf("remaining listener: %d", calls.Load())
 	}
 	two()
-	host.OnMain(func() {
+	onMain(func() {
 		if fb.ClipboardWatchStarts-starts != 1 || fb.ClipboardWatchStops-stops != 1 {
 			t.Error("listeners did not share one native watch")
 		}
@@ -72,7 +79,7 @@ func TestClipboardChangesSharedWatchAndNoReads(t *testing.T) {
 }
 
 func TestClipboardChangesCanReadAndWriteWithoutReentry(t *testing.T) {
-	t.Cleanup(etch.Clipboard.Clear)
+	t.Cleanup(Clipboard.Clear)
 	var calls int
 	inCallback := false
 	watchClipboard(t, func() {
@@ -86,19 +93,19 @@ func TestClipboardChangesCanReadAndWriteWithoutReentry(t *testing.T) {
 		if calls > 1 {
 			want = "second"
 		}
-		b, err := etch.Clipboard.ReadFormat(transfer.Text)
+		b, err := Clipboard.ReadFormat(transfer.Text)
 		if err != nil || string(b) != want {
 			t.Errorf("read in callback: %q, %v", b, err)
 		}
 		if calls == 1 {
-			etch.Clipboard.WriteText("second")
-			host.DrainLoop() // a nested native modal loop must not reenter fn
+			Clipboard.WriteText("second")
+			loop.drain() // a nested native modal loop must not reenter fn
 		}
 	})
 	// In one call: the callback's nested loop runs what is posted meanwhile.
-	host.OnMain(func() {
-		etch.Clipboard.WriteText("first")
-		host.DrainLoop()
+	onMain(func() {
+		Clipboard.WriteText("first")
+		loop.drain()
 		if calls != 2 {
 			t.Errorf("want two settled changes, got %d", calls)
 		}
@@ -106,14 +113,14 @@ func TestClipboardChangesCanReadAndWriteWithoutReentry(t *testing.T) {
 }
 
 func TestClipboardChangesWaitForNativeOperation(t *testing.T) {
-	t.Cleanup(etch.Clipboard.Clear)
+	t.Cleanup(Clipboard.Clear)
 	var calls int
 	var inProvider bool
-	if err := etch.Clipboard.Write(transfer.New(transfer.NewItem(transfer.Lazy(transfer.Text, func() ([]byte, error) {
+	if err := Clipboard.Write(transfer.New(transfer.NewItem(transfer.Lazy(transfer.Text, func() ([]byte, error) {
 		inProvider = true
-		host.DrainLoop()
+		loop.drain()
 		fb.EmitClipboardChange()
-		host.DrainLoop()
+		loop.drain()
 		if calls != 0 {
 			t.Error("callback ran from the nested loop")
 		}
@@ -123,19 +130,19 @@ func TestClipboardChangesWaitForNativeOperation(t *testing.T) {
 	}
 	watchClipboard(t, func() {
 		calls++
-		if host.ClipboardBusy() {
+		if clipboardBusy() {
 			t.Error("callback ran inside a native clipboard operation")
 		}
 	})
-	host.OnMain(func() {
+	onMain(func() {
 		fb.EmitClipboardChange() // queue before the native operation starts
-		_, _ = etch.Clipboard.ReadFormat(transfer.Text)
+		_, _ = Clipboard.ReadFormat(transfer.Text)
 	})
 	if !inProvider {
 		t.Fatal("lazy provider did not run")
 	}
 	drainClipboardChanges()
-	host.OnMain(func() {
+	onMain(func() {
 		if calls != 1 {
 			t.Errorf("deferred changes = %d", calls)
 		}
@@ -146,17 +153,17 @@ func TestClipboardChangesCancelQueuedAndRestart(t *testing.T) {
 	var old, current atomic.Int32
 	off := watchClipboard(t, func() { old.Add(1) })
 	var next func()
-	host.OnMain(func() {
+	onMain(func() {
 		fb.EmitClipboardChange()
 		off()
-		next = WatchClipboard(func() { current.Add(1) })
+		next = Clipboard.Watch(func() { current.Add(1) })
 	})
 	t.Cleanup(next)
 	drainClipboardChanges()
 	if old.Load() != 0 || current.Load() != 0 {
 		t.Fatal("a stale event crossed a watch restart")
 	}
-	host.OnMain(func() { fb.EmitClipboardChange() })
+	onMain(func() { fb.EmitClipboardChange() })
 	drainClipboardChanges()
 	if current.Load() != 1 {
 		t.Fatal("restarted watch missed the next change")
@@ -172,7 +179,7 @@ func TestClipboardChangesCancelFromCallback(t *testing.T) {
 		offSecond()
 	})
 	offSecond = watchClipboard(t, func() { second.Add(1) })
-	host.OnMain(func() { fb.EmitClipboardChange() })
+	onMain(func() { fb.EmitClipboardChange() })
 	drainClipboardChanges()
 	if first.Load() != 1 || second.Load() != 0 {
 		t.Fatal("a listener heard a change after the last ones were removed")
@@ -183,11 +190,11 @@ func TestClipboardChangesCancelFromCallback(t *testing.T) {
 // uncalled, and the next listener asks it again.
 func TestClipboardChangesUnobservable(t *testing.T) {
 	var calls atomic.Int32
-	host.OnMain(func() { fb.ClipboardWatchError = platform.ErrUnsupported })
-	starts := host.OnMainValue(func() int { return fb.ClipboardWatchStarts })
-	off := WatchClipboard(func() { calls.Add(1) })
+	onMain(func() { fb.ClipboardWatchError = platform.ErrUnsupported })
+	starts := onMainValue(func() int { return fb.ClipboardWatchStarts })
+	off := Clipboard.Watch(func() { calls.Add(1) })
 	t.Cleanup(off)
-	host.OnMain(func() {
+	onMain(func() {
 		fb.EmitClipboardChange()
 		if fb.ClipboardWatchStarts != starts {
 			t.Error("a failed watch counts as started")
@@ -199,7 +206,7 @@ func TestClipboardChangesUnobservable(t *testing.T) {
 		t.Fatal("a listener heard a clipboard nobody watches")
 	}
 	watchClipboard(t, func() { calls.Add(1) })
-	host.OnMain(func() { fb.EmitClipboardChange() })
+	onMain(func() { fb.EmitClipboardChange() })
 	drainClipboardChanges()
 	if calls.Load() != 2 {
 		t.Fatalf("listeners heard %d changes once the backend watched, want 2", calls.Load())
@@ -209,8 +216,8 @@ func TestClipboardChangesUnobservable(t *testing.T) {
 func TestClipboardChangesShutdown(t *testing.T) {
 	var calls atomic.Int32
 	off := watchClipboard(t, func() { calls.Add(1) })
-	stops := host.OnMainValue(func() int { return fb.ClipboardWatchStops })
-	host.OnMain(func() {
+	stops := onMainValue(func() int { return fb.ClipboardWatchStops })
+	onMain(func() {
 		fb.EmitClipboardChange()
 		clipboardChanges.close() // the cleanup the app runs when it quits (App.OnQuit)
 		if fb.ClipboardWatchStops-stops != 1 {
@@ -222,11 +229,11 @@ func TestClipboardChangesShutdown(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatal("callback survived shutdown cleanup")
 	}
-	host.OnMain(func() {
-		host.SetClipboardStoppedForTest(true)
-		defer host.SetClipboardStoppedForTest(false)
+	onMain(func() {
+		clipboardStopped = true
+		defer func() { clipboardStopped = false }()
 		starts := fb.ClipboardWatchStarts
-		WatchClipboard(func() {})()
+		Clipboard.Watch(func() {})()
 		if fb.ClipboardWatchStarts != starts {
 			t.Error("a listener added after shutdown started a native watch")
 		}
@@ -236,16 +243,16 @@ func TestClipboardChangesShutdown(t *testing.T) {
 // Watching touches nothing the clipboard holds, so a provider, which may
 // not read or write the clipboard, may add a listener.
 func TestClipboardChangesFromProvider(t *testing.T) {
-	t.Cleanup(etch.Clipboard.Clear)
+	t.Cleanup(Clipboard.Clear)
 	var calls atomic.Int32
 	var off func()
-	if err := etch.Clipboard.Write(transfer.New(transfer.NewItem(transfer.Lazy(transfer.Text, func() ([]byte, error) {
-		off = WatchClipboard(func() { calls.Add(1) })
+	if err := Clipboard.Write(transfer.New(transfer.NewItem(transfer.Lazy(transfer.Text, func() ([]byte, error) {
+		off = Clipboard.Watch(func() { calls.Add(1) })
 		return []byte("text"), nil
 	})))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := etch.Clipboard.ReadFormat(transfer.Text); err != nil {
+	if _, err := Clipboard.ReadFormat(transfer.Text); err != nil {
 		t.Fatal(err)
 	}
 	if off == nil {
@@ -254,7 +261,7 @@ func TestClipboardChangesFromProvider(t *testing.T) {
 	t.Cleanup(off)
 	drainClipboardChanges()
 	before := calls.Load()
-	host.OnMain(func() { fb.EmitClipboardChange() })
+	onMain(func() { fb.EmitClipboardChange() })
 	drainClipboardChanges()
 	if calls.Load() != before+1 {
 		t.Fatalf("a listener added by a provider heard %d changes, want 1", calls.Load()-before)
@@ -265,13 +272,13 @@ func TestClipboardChangesFromProvider(t *testing.T) {
 // is watched for once it is.
 func TestClipboardChangesBeforeReady(t *testing.T) {
 	var calls atomic.Int32
-	starts := host.OnMainValue(func() int { return fb.ClipboardWatchStarts })
-	host.SetReadyForTest(false)
-	off := WatchClipboard(func() { calls.Add(1) })
+	starts := onMainValue(func() int { return fb.ClipboardWatchStarts })
+	setReadyForClipboardTest(false)
+	off := Clipboard.Watch(func() { calls.Add(1) })
 	t.Cleanup(off)
 	// What the app does when it finishes launching.
-	pending := host.SetReadyForTest(true)
-	host.OnMain(func() {
+	pending := setReadyForClipboardTest(true)
+	onMain(func() {
 		if fb.ClipboardWatchStarts != starts {
 			t.Error("the native watch started before the app was ready")
 		}

@@ -3,7 +3,7 @@
 // Package desktop provides OS-level desktop integrations for Etch apps:
 // system tray icons, global shortcuts, desktop notifications, shell helpers,
 // power and network monitoring, keychain secrets, login items, deep-link URL
-// registration, recent documents, single-instance locking, clipboard watching,
+// registration, recent documents, single-instance locking,
 // Windows jump lists, and taskbar thumbnail toolbars.
 package desktop
 
@@ -20,5 +20,4 @@ func init() {
 	host.NotificationClicked = notificationClicked
 	host.HandlesScheme = handlesRegisteredScheme
 	host.RecentMenuEntries = recentMenuEntries
-	host.AfterClipboardOperations = clipboardChanges.afterOperation
 }
