@@ -1393,16 +1393,8 @@ func (w *Window) OnReadyToShow(fn func()) (off func()) { return w.onReadyToShow.
 func (w *Window) OnResize(fn func()) (off func()) { return w.onResize.add(fn, false) }
 
 // OnFileDrop is called when files, for example from Finder or Explorer, are
-// dropped on the page, with their paths. The app's own pages also get them,
-// through onFileDrop of etch-runtime. In a window showing native UI, it
-// gets the files no element takes (ui.Element.DroppedFiles), with X and Y
-// in DIPs.
-//
-// The page's own drag and drop keeps working: drop events still reach it
-// with the File objects, and drags that start in the page are left alone.
-// Only where the page does not handle dragged files are they accepted, so
-// that dropping them there reaches OnFileDrop instead of replacing the page
-// with the file.
+// dropped on the window without being consumed by an element drop target,
+// with X and Y in DIPs.
 func (w *Window) OnFileDrop(fn func(e *FileDropEvent)) (off func()) {
 	return w.onFileDrop.add(fn, false)
 }
@@ -1553,12 +1545,4 @@ func (h *windowHandler) TitleBarChanged() {
 			c.EnvChanged(c.Env)
 		}
 	}
-}
-
-// filesDropped tells OnFileDrop listeners about dropped files.
-func (w *Window) filesDropped(paths []string, x, y int) {
-	if len(paths) == 0 {
-		return
-	}
-	fire1(&w.onFileDrop, &FileDropEvent{Paths: paths, X: x, Y: y})
 }

@@ -171,9 +171,7 @@ type Font struct {
 	CapHeight float32
 
 	native uintptr // the engine's font
-	// data is what an engine keeps of the font in Go, which lives as long
-	// as the Font: the canvas engine's CSS font and its glyphs' texts.
-	data any
+	data   any     // engine-specific Go data retained with the Font
 	// shaded fonts' glyphs differ by the shade of the text; thin ones are
 	// too thin for antialiasing (GlyphImage.Thin). The engine draws the
 	// glyphs of fonts that thicken thicker for Thick. color ones draw

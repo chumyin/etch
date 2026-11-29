@@ -35,7 +35,6 @@ type Backend struct {
 
 	menuTarget id
 	menuItems  map[int][]id
-	appMenu    []int
 
 	trays       map[id]*tray
 	hotkeys     map[int]uintptr

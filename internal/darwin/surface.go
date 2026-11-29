@@ -1184,9 +1184,6 @@ func stringOf(obj id) string {
 	return goString(obj)
 }
 
-// utf16Len returns the length of s in UTF-16 code units, as NSRanges count.
-func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
-
 // runesBefore converts a UTF-16 offset in s into a rune offset.
 func runesBefore(s string, units int) int {
 	u := utf16.Encode([]rune(s))

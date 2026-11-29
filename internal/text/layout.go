@@ -460,9 +460,6 @@ type System struct {
 	closeNow func()
 	// fonts caches the font of each style.
 	fonts map[Style]*Font
-	// watchers hear of the fonts that loaded in the background, in
-	// browsers (WatchFonts).
-	watchers map[*func()]func()
 
 	// Layouts are kept by recency within a memory budget, not by how
 	// many frames a scrolling window has drawn.

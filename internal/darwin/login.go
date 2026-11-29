@@ -3,22 +3,18 @@
 package darwin
 
 import (
-	"bytes"
-	"encoding/xml"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
+
+	"github.com/ekesti/etch/internal/platform"
 )
 
-// Starting at login: on macOS 13 and later the app is a login item of the
-// user through SMAppService (System Settings > General > Login Items); on
-// macOS 12 a launch agent opens it. Both need an app bundle.
+// Starting at login uses SMAppService (macOS 13+, System Settings > General >
+// Login Items), which requires running from a signed/bundled .app.
 
 // SMAppService statuses.
 const (
@@ -47,13 +43,12 @@ func bundlePath() (string, error) {
 func (a appController) SetOpenAtLogin(open bool, appID, name, arg string) error {
 	var err error
 	withPool(func() {
-		var app string
-		if app, err = bundlePath(); err != nil {
+		if _, err = bundlePath(); err != nil {
 			return
 		}
 		svc := mainAppService()
 		if svc == 0 {
-			err = setLaunchAgent(open, appID, app, arg)
+			err = platform.ErrUnsupported
 			return
 		}
 		if !open && sendInt(svc, "status") == smNotRegistered {
@@ -83,10 +78,7 @@ func (a appController) OpenAtLogin(appID, name, arg string) bool {
 		}
 		if svc := mainAppService(); svc != 0 {
 			ok = sendInt(svc, "status") == smEnabled
-			return
 		}
-		_, err := os.Stat(launchAgentPath(appID))
-		ok = err == nil
 	})
 	return ok
 }
@@ -105,49 +97,4 @@ func launchedAsLoginItem() bool {
 	}
 	prop := send(ev, "paramDescriptorForKeyword:", keyAEPropData)
 	return prop != 0 && uint32(send(prop, "enumCodeValue")) == keyAELaunchedAsLogInItem
-}
-
-func launchAgentPath(appID string) string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Library", "LaunchAgents", appID+".plist")
-}
-
-// setLaunchAgent adds or removes a launch agent that opens the app at
-// login.
-func setLaunchAgent(open bool, appID, app, arg string) error {
-	path := launchAgentPath(appID)
-	if !open {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
-	}
-	esc := func(s string) string {
-		var b bytes.Buffer
-		_ = xml.EscapeText(&b, []byte(s))
-		return b.String()
-	}
-	plist := `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Label</key>
-	<string>` + esc(appID) + `</string>
-	<key>ProgramArguments</key>
-	<array>
-		<string>/usr/bin/open</string>
-		<string>-a</string>
-		<string>` + esc(app) + `</string>
-		<string>--args</string>
-		<string>` + esc(arg) + `</string>
-	</array>
-	<key>RunAtLoad</key>
-	<true/>
-</dict>
-</plist>
-`
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, []byte(plist), 0o644)
 }

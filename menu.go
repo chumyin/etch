@@ -187,9 +187,6 @@ type MenuItem struct {
 	// in the language the app shows for as long as the app gives the item
 	// no label of its own (relabelMenus).
 	roleLabel string
-	// native is the backend's number of an item of a web view's own
-	// context menu (ContextMenuEvent), 0 for the app's items.
-	native int
 }
 
 // Menu is a list of menu items used as application menu, window menu,

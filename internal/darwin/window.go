@@ -40,10 +40,7 @@ const (
 	presentationAutoHideToolbar = 1 << 11
 )
 
-var (
-	errInvalidImage = errors.New("etch: invalid image data")
-	errClosed       = errors.New("etch: window has been closed")
-)
+var errInvalidImage = errors.New("etch: invalid image data")
 
 type window struct {
 	b        *Backend
@@ -125,7 +122,6 @@ type window struct {
 	// auxiliary tells that SetVisibleOnAllWorkspaces made a window that
 	// cannot go full screen an auxiliary of full-screen Spaces, to undo.
 	auxiliary     bool
-	programmatic  bool
 	closed        bool
 	sheet         bool
 	trafficLights *platform.Point
