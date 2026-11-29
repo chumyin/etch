@@ -1,0 +1,167 @@
+package etch
+
+import (
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/ekesti/etch/internal/host"
+	"github.com/ekesti/etch/internal/platform"
+)
+
+// Build metadata injected via -ldflags -X for packaged executables (Linux) and
+// declared URL schemes / file associations.
+var (
+	packageName           string
+	packageVersion        string
+	packageIdentifier     string
+	packageURLSchemes     string
+	packageFileExtensions string
+)
+
+var (
+	startDir, _ = os.Getwd()
+	startExe, _ = os.Executable()
+)
+
+var bundleInfo = sync.OnceValues(func() (platform.PackageInfo, bool) { return backend().App().Package() })
+
+func packageInfo() (platform.PackageInfo, bool) {
+	if info, ok := bundleInfo(); ok {
+		return info, true
+	}
+	if packageIdentifier != "" {
+		return platform.PackageInfo{Name: packageName, Version: packageVersion, Identifier: packageIdentifier}, true
+	}
+	return platform.PackageInfo{}, false
+}
+
+func isURLScheme(s string) bool {
+	for i, c := range []byte(s) {
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if !letter && (i == 0 || (c < '0' || c > '9') && c != '+' && c != '-' && c != '.') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+func handlesScheme(scheme string) bool {
+	scheme = strings.ToLower(scheme)
+	for _, s := range strings.Split(packageURLSchemes, ",") {
+		if s != "" && strings.EqualFold(s, scheme) {
+			return true
+		}
+	}
+	return host.HandlesScheme != nil && host.HandlesScheme(scheme)
+}
+
+func urlArgs(args []string) []string {
+	var urls []string
+	for _, a := range args {
+		if scheme, _, ok := strings.Cut(a, ":"); ok && len(scheme) > 1 && isURLScheme(scheme) && handlesScheme(scheme) {
+			urls = append(urls, a)
+		}
+	}
+	return urls
+}
+
+func fileArgs(args []string, wd string) []string {
+	if packageFileExtensions == "" {
+		return nil
+	}
+	exts := strings.Split(packageFileExtensions, ",")
+	var files []string
+	for _, a := range args {
+		p := a
+		if u, err := url.Parse(a); err == nil && u.Scheme == "file" {
+			p = filepath.FromSlash(u.Path)
+			if runtime.GOOS == "windows" {
+				p = strings.TrimPrefix(p, `\`)
+			}
+		}
+		if !slices.Contains(exts, strings.TrimPrefix(strings.ToLower(filepath.Ext(p)), ".")) {
+			continue
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(wd, p)
+		}
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
+			files = append(files, p)
+		}
+	}
+	return files
+}
+
+func deliverArgs(args []string, wd string) {
+	for _, u := range urlArgs(args) {
+		fire1(&App.onOpenURL, u)
+	}
+	for _, f := range fileArgs(args, wd) {
+		fire1(&App.onOpenFile, f)
+	}
+}
+
+var launch struct {
+	sync.Mutex
+	done bool
+	fns  []func()
+}
+
+func launchArgs() {
+	deliverArgs(os.Args[1:], startDir)
+	launch.Lock()
+	launch.done = true
+	fns := launch.fns
+	launch.fns = nil
+	launch.Unlock()
+	for _, fn := range fns {
+		fn()
+	}
+}
+
+func relaunchArguments() []string {
+	if App.relaunchArgs != nil {
+		return App.relaunchArgs
+	}
+	return os.Args[1:]
+}
+
+func relaunchNow() {
+	args := relaunchArguments()
+	if runtime.GOOS == "darwin" {
+		if openBundle(args) {
+			return
+		}
+	}
+	cmd := exec.Command(startExe, args...)
+	cmd.Dir = startDir
+	if runtime.GOOS != "windows" {
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	}
+	if cmd.Start() == nil {
+		_ = cmd.Process.Release()
+	}
+}
+
+func openBundle(args []string) bool {
+	exe := startExe
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	bundle := filepath.Dir(filepath.Dir(filepath.Dir(exe)))
+	if !strings.HasSuffix(bundle, ".app") {
+		return false
+	}
+	cmdArgs := []string{"-n", bundle}
+	if len(args) > 0 {
+		cmdArgs = append(cmdArgs, "--args")
+		cmdArgs = append(cmdArgs, args...)
+	}
+	return exec.Command("/usr/bin/open", cmdArgs...).Run() == nil
+}

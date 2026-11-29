@@ -1,0 +1,151 @@
+//go:build !js
+
+package desktop
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+
+	"github.com/ekesti/etch/internal/appfile"
+	"github.com/ekesti/etch/internal/host"
+)
+
+var recentDocs struct {
+	sync.Mutex
+	loaded bool
+	paths  []string
+}
+
+const maxRecentDocuments = 10
+
+func recentFile() (string, error) {
+	dir, err := host.AppPath(host.PathUserData)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "recent-documents.json"), nil
+}
+
+func loadRecentLocked() error {
+	if recentDocs.loaded {
+		return nil
+	}
+	f, err := recentFile()
+	if err != nil {
+		return err
+	}
+	data, err := appfile.Read(f)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("etch: documents: cannot read %s: %w", f, err)
+	}
+	recentDocs.loaded = true
+	if err == nil {
+		_ = json.Unmarshal(data, &recentDocs.paths)
+	}
+	return nil
+}
+
+// AddRecentDocument records path as a recently opened document.
+func AddRecentDocument(path string) error {
+	host.NeedsApp("AddRecentDocument")
+	if path == "" {
+		return errors.New("etch: AddRecentDocument needs a path")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	return addRecentDocument(abs)
+}
+
+func addRecentDocument(path string) error {
+	recentDocs.Lock()
+	err := loadRecentLocked()
+	if err == nil {
+		paths := slices.DeleteFunc(slices.Clone(recentDocs.paths), func(p string) bool { return p == path })
+		paths = slices.Insert(paths, 0, path)
+		if len(paths) > maxRecentDocuments {
+			paths = paths[:maxRecentDocuments]
+		}
+		recentDocs.paths = paths
+		err = saveRecentLocked()
+	}
+	recentDocs.Unlock()
+	return errors.Join(err, host.OnMainValue(func() error { return host.Backend().App().AddRecentDocument(path) }))
+}
+
+// ClearRecentDocuments clears RecentDocuments, Open Recent menus, and system recent entries.
+func ClearRecentDocuments() error {
+	host.NeedsApp("ClearRecentDocuments")
+	recentDocs.Lock()
+	recentDocs.loaded = true
+	recentDocs.paths = nil
+	err := saveRecentLocked()
+	recentDocs.Unlock()
+	return errors.Join(err, host.OnMainValue(func() error { return host.Backend().App().ClearRecentDocuments() }))
+}
+
+// RecentDocuments returns recently opened documents (up to 10, newest first).
+func RecentDocuments() []string {
+	recentDocs.Lock()
+	_ = loadRecentLocked()
+	paths := slices.Clone(recentDocs.paths)
+	recentDocs.Unlock()
+	return slices.DeleteFunc(paths, func(p string) bool {
+		_, err := os.Stat(p)
+		return errors.Is(err, os.ErrNotExist)
+	})
+}
+
+func saveRecentLocked() error {
+	if host.RefreshMenus != nil {
+		host.PostMain(host.RefreshMenus)
+	}
+	f, err := recentFile()
+	if err != nil {
+		return err
+	}
+	paths := recentDocs.paths
+	return appfile.Write(f, func(w io.Writer) error { return json.MarshalWrite(w, paths) })
+}
+
+func recentMenuEntries() []host.MenuEntry {
+	var entries []host.MenuEntry
+	for _, p := range RecentDocuments() {
+		entries = append(entries, host.MenuEntry{
+			Label:   filepath.Base(p),
+			ToolTip: p,
+			Click: func() {
+				if host.FireOpenFile != nil {
+					host.FireOpenFile(p)
+				}
+			},
+		})
+	}
+	if len(entries) > 0 {
+		entries = append(entries, host.MenuEntry{Label: "-"})
+	}
+	clearLabel := "Clear Menu"
+	if host.ClearRecentLabel != nil {
+		clearLabel = host.ClearRecentLabel()
+	}
+	return append(entries, host.MenuEntry{
+		Label:    clearLabel,
+		Disabled: len(entries) == 0,
+		Click: func() {
+			go func() {
+				if err := ClearRecentDocuments(); err != nil {
+					log.Printf("etch: recent documents: %v", err)
+				}
+			}()
+		},
+	})
+}

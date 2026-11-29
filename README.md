@@ -19,4 +19,6 @@ Nix environment and formatter are defined in [`flake.nix`](flake.nix).
 
 Copyright © 2026 Yu (Ekesti Labs)
 
-- **Source code:** [Apache-2.0](LICENSE).
+Copyright © 2026 MyGo contributors
+
+- **Source code:** [Apache-2.0](LICENSE); derived platform, text, and shell substrate from MyGo under MIT.
