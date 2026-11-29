@@ -45,15 +45,9 @@ func (w *Window) attachContent(ct Content) {
 				}
 				return w.native.TitleBar()
 			}(),
-			Active: w.active,
-			ContentCorners: func() float64 {
-				if fn := w.contentCorners(); fn != nil {
-					return fn()
-				}
-				return 0
-			}(),
+			Active:         w.active,
+			ContentCorners: w.contentCorners(),
 		},
-		ContentCorners: w.contentCorners(),
 		Clipboard:      backend().Clipboard(),
 		StartDataDrag:  w.startDataDrag,
 		CancelDataDrag: w.cancelDataDrag,
@@ -67,21 +61,7 @@ func (w *Window) attachContent(ct Content) {
 				w.native.TitleBarDoubleClicked()
 			}
 		},
-		Escape:        w.escape,
-		IsDark:        func() bool { return backend().Theme().IsDark() },
-		Preferences:   func() platform.Preferences { return backend().Theme().Preferences() },
-		Locale:        func() string { return App.Locale() },
-		RightToLeft:   appRightToLeft,
-		Region:        func() content.Region { return App.Region() },
-		UIFont:        func() string { return backend().Theme().UIFont() },
-		FontRendering: func() platform.FontRendering { return backend().Theme().FontRendering() },
-		TitleBar: func() platform.TitleBar {
-			if !w.hiddenTitleBar || w.native == nil {
-				return platform.TitleBar{}
-			}
-			return w.native.TitleBar()
-		},
-		Active: func() bool { return w.active },
+		Escape: w.escape,
 		OpenURL: func(url string, done func(error)) {
 			// The system may take a while, as Windows' shell does: not
 			// in the frame.
@@ -383,8 +363,6 @@ func (w *Window) detachContent() {
 	}
 }
 
-// contentThemeChanged tells the Contents of the windows that the system
-// appearance changed. Main thread only.
 // contentLocaleChanged tells the windows of native UI that the language
 // the app shows or the regional formats changed, which they draw anew.
 // Main thread only.
@@ -393,9 +371,6 @@ func contentLocaleChanged() {
 	for _, w := range Windows() {
 		if c := w.conn; c != nil {
 			c.Env.Locale, c.Env.Region, c.Env.RightToLeft = locale, region, rtl
-			if c.LocaleChanged != nil {
-				c.LocaleChanged()
-			}
 			if c.EnvChanged != nil {
 				c.EnvChanged(c.Env)
 			}
@@ -403,15 +378,14 @@ func contentLocaleChanged() {
 	}
 }
 
+// contentThemeChanged tells the Contents of the windows that the system
+// appearance changed. Main thread only.
 func contentThemeChanged() {
 	th := backend().Theme()
 	dark, prefs, uiFont, fontRendering := th.IsDark(), th.Preferences(), th.UIFont(), th.FontRendering()
 	for _, w := range Windows() {
 		if c := w.conn; c != nil {
 			c.Env.Dark, c.Env.Preferences, c.Env.UIFont, c.Env.FontRendering = dark, prefs, uiFont, fontRendering
-			if c.ThemeChanged != nil {
-				c.ThemeChanged()
-			}
 			if c.EnvChanged != nil {
 				c.EnvChanged(c.Env)
 			}

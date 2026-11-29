@@ -13,18 +13,15 @@ func newBackend() platform.Backend { return win.New() }
 
 // contentCorners returns the radius, in DIPs, that a transparent frameless
 // window rounds its own corners to on Windows 10 (Windows 11 rounds natively).
-func (w *Window) contentCorners() func() float64 {
+func (w *Window) contentCorners() float64 {
 	if !w.transparent || !w.frameless || w.cornerRadius <= 0 {
-		return nil
+		return 0
 	}
-	r := float64(w.cornerRadius)
-	return func() float64 {
-		nw := w.native
-		if nw == nil || nw.CornerRadius() != 0 || nw.IsMaximized() || nw.IsFullScreen() {
-			return 0
-		}
-		return r
+	nw := w.native
+	if nw == nil || nw.CornerRadius() != 0 || nw.IsMaximized() || nw.IsFullScreen() {
+		return 0
 	}
+	return float64(w.cornerRadius)
 }
 
 // knownFolder is the Windows known folder of a user's folder, "" when none.

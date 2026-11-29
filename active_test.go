@@ -24,7 +24,13 @@ type activeContent struct {
 
 func (c *activeContent) AttachContent(conn *content.Conn) {
 	c.conn = conn
-	conn.ActiveChanged = func() { c.changes = append(c.changes, conn.Active()) }
+	prev := conn.Env.Active
+	conn.EnvChanged = func(env content.Env) {
+		if env.Active != prev {
+			prev = env.Active
+			c.changes = append(c.changes, env.Active)
+		}
+	}
 }
 
 // active reports whether w is drawn as active, once the update its focus
@@ -37,7 +43,7 @@ func TestWindowActiveFollowsFocus(t *testing.T) {
 	content := &activeContent{}
 	a, fa := testWindow(t, WindowOptions{Content: content})
 	b, fb := testWindow(t, WindowOptions{})
-	if !active(a) || !active(b) || !content.conn.Active() {
+	if !active(a) || !active(b) || !content.conn.Env.Active {
 		t.Fatal("windows that never had the keyboard start inactive")
 	}
 	onMain(fa.Focus)

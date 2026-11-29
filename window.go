@@ -1523,23 +1523,31 @@ func (h *windowHandler) ThumbButtonClicked(id int) {
 	}
 }
 
+func (w *Window) refreshContentCorners() {
+	if c := w.conn; c != nil {
+		if r := w.contentCorners(); c.Env.ContentCorners != r {
+			c.Env.ContentCorners = r
+			if c.EnvChanged != nil {
+				c.EnvChanged(c.Env)
+			}
+		}
+	}
+}
+
 func (h *windowHandler) Resized()           { h.w.stateChanged(); h.w.placeFlyouts(); fire(&h.w.onResize) }
 func (h *windowHandler) Moved()             { h.w.stateChanged(); h.w.placeFlyouts(); fire(&h.w.onMove) }
 func (h *windowHandler) Minimized()         { h.w.stateChanged(); fire(&h.w.onMinimize) }
 func (h *windowHandler) Restored()          { h.w.stateChanged(); fire(&h.w.onRestore) }
-func (h *windowHandler) Maximized()         { h.w.stateChanged(); fire(&h.w.onMaximize) }
-func (h *windowHandler) Unmaximized()       { h.w.stateChanged(); fire(&h.w.onUnmaximize) }
-func (h *windowHandler) EnteredFullScreen() { h.w.stateChanged(); fire(&h.w.onEnterFullScreen) }
-func (h *windowHandler) LeftFullScreen()    { h.w.stateChanged(); fire(&h.w.onLeaveFullScreen) }
+func (h *windowHandler) Maximized()         { h.w.stateChanged(); h.w.refreshContentCorners(); fire(&h.w.onMaximize) }
+func (h *windowHandler) Unmaximized()       { h.w.stateChanged(); h.w.refreshContentCorners(); fire(&h.w.onUnmaximize) }
+func (h *windowHandler) EnteredFullScreen() { h.w.stateChanged(); h.w.refreshContentCorners(); fire(&h.w.onEnterFullScreen) }
+func (h *windowHandler) LeftFullScreen()    { h.w.stateChanged(); h.w.refreshContentCorners(); fire(&h.w.onLeaveFullScreen) }
 func (h *windowHandler) TitleBarChanged() {
 	if c := h.w.conn; c != nil {
 		if h.w.hiddenTitleBar && h.w.native != nil {
 			c.Env.TitleBar = h.w.native.TitleBar()
 		} else {
 			c.Env.TitleBar = platform.TitleBar{}
-		}
-		if c.TitleBarChanged != nil {
-			c.TitleBarChanged()
 		}
 		if c.EnvChanged != nil {
 			c.EnvChanged(c.Env)

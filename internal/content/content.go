@@ -47,12 +47,6 @@ type Conn struct {
 	// TitleBarDoubleClicked does what a double click on a title bar does.
 	StartDrag             func()
 	TitleBarDoubleClicked func()
-	// ContentCorners, where it is not nil, returns the radius, in DIPs,
-	// that the content cuts its frames' corners to, as the system keeps
-	// the window's square (a transparent frameless window with a
-	// CornerRadius on Windows 10), or 0 while they are square anyway
-	// (maximized, full screen). Each frame asks it. Main thread only.
-	ContentCorners func() float64
 	// Escape is called with an Escape that no element or shortcut of the
 	// content handled, which closes a flyout.
 	Escape func()
@@ -60,29 +54,6 @@ type Conn struct {
 	// registry. local never leaves the process.
 	StartDataDrag  func(transfer.Data, any, transfer.DragOptions, float64, float64) error
 	CancelDataDrag func()
-	// IsDark reports the system's dark appearance, and Preferences the
-	// settings of the desktop that controls follow, which ThemeChanged
-	// tells changes of as well.
-	IsDark      func() bool
-	Preferences func() platform.Preferences
-	// Locale returns the language the app shows (App.Locale), and Region
-	// the user's regional formats, which LocaleChanged tells changes of.
-	Locale func() string
-	Region func() Region
-	// RightToLeft reports whether the content is laid out right to left,
-	// as the app's language reads, unless overridden; nil is left to right.
-	RightToLeft func() bool
-	// UIFont returns the family of the desktop's interface font where the
-	// system's text stack does not know it (Linux), else "".
-	UIFont func() string
-	// FontRendering returns how the desktop's settings say to rasterize
-	// text where the system's text stack does not know them (Linux).
-	FontRendering func() platform.FontRendering
-	// TitleBar returns the room the window controls take in a window with
-	// a hidden title bar, zero in other windows.
-	TitleBar func() platform.TitleBar
-	// Active reports whether the window is drawn as active; nil is active.
-	Active func() bool
 	// OpenURL opens a link in the default browser, and gives done, unless
 	// nil, what came of it on the main thread.
 	OpenURL func(url string, done func(error))
@@ -123,15 +94,6 @@ type Conn struct {
 	// window. It reports whether the content takes dragged files, as
 	// WindowHandler.SurfaceEvent does.
 	Event func(ev platform.SurfaceEvent) bool
-	// ThemeChanged is called when the system appearance changes, and
-	// TitleBarChanged when TitleBar does.
-	ThemeChanged    func()
-	TitleBarChanged func()
-	// ActiveChanged is called when Active changed.
-	ActiveChanged func()
-	// LocaleChanged is called when Locale or Region changed, for the
-	// content to build its frame anew.
-	LocaleChanged func()
 	// EnvChanged is called whenever Env updates.
 	EnvChanged func(Env)
 	// Capture renders the content as it is now into premultiplied RGBA.
