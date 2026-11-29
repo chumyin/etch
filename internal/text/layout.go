@@ -769,7 +769,6 @@ func (s *System) start(e engine) {
 		r := s.rendering
 		f.setFontRendering(r[0], r[1], r[2])
 	}
-	s.hearFontLoads()
 }
 
 // maxFonts is how many Fonts an engine keeps before the System lets them

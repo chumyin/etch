@@ -1,5 +1,3 @@
-//go:build !js
-
 package etch
 
 import "testing"

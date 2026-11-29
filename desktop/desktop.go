@@ -1,5 +1,3 @@
-//go:build !js
-
 // Package desktop provides OS-level desktop integrations for Etch apps:
 // system tray icons, global shortcuts, desktop notifications, shell helpers,
 // power and network monitoring, keychain secrets, login items, deep-link URL
