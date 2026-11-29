@@ -9,32 +9,29 @@ import (
 	"math"
 	"slices"
 
+	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/surface"
 	"github.com/ekesti/etch/transfer"
 )
 
-// Content is what a window shows in place of a web page: a user interface
-// Etch draws itself, on the GPU where it can. Package ui provides it:
-//
-//	etch.NewWindow(etch.WindowOptions{Title: "Counter", Content: ui.View(counter.View)})
+// Content is what a window shows: a user interface rendered by Etch.
 type Content interface {
 	// AttachContent connects the content to its window. NewWindow calls it
 	// on the main thread; only Etch's own packages implement it.
-	AttachContent(conn *surface.Conn)
+	AttachContent(conn *content.Conn)
 }
 
 // attachContent connects the window's Content to its surface. Main thread
 // only.
-func (w *Window) attachContent(content Content) {
+func (w *Window) attachContent(ct Content) {
 	s := w.native.Surface()
 	if s == nil {
 		panic("etch: the backend " + backend().Name() + " created no surface for the window's Content")
 	}
-	w.conn = &surface.Conn{
+	w.conn = &content.Conn{
 		Surface: s,
 		Window:  w,
-		Env: surface.Env{
+		Env: content.Env{
 			Dark:          backend().Theme().IsDark(),
 			Preferences:   backend().Theme().Preferences(),
 			Locale:        App.Locale(),
@@ -75,7 +72,7 @@ func (w *Window) attachContent(content Content) {
 		Preferences:   func() platform.Preferences { return backend().Theme().Preferences() },
 		Locale:        func() string { return App.Locale() },
 		RightToLeft:   appRightToLeft,
-		Region:        func() surface.Region { return App.Region() },
+		Region:        func() content.Region { return App.Region() },
 		UIFont:        func() string { return backend().Theme().UIFont() },
 		FontRendering: func() platform.FontRendering { return backend().Theme().FontRendering() },
 		TitleBar: func() platform.TitleBar {
@@ -120,14 +117,14 @@ func (w *Window) attachContent(content Content) {
 				}
 			})
 		},
-		Flyout: func(spec surface.FlyoutSpec, content surface.Content) surface.Flyout {
-			return w.contentFlyout(spec, content)
+		Flyout: func(spec content.FlyoutSpec, ct content.Content) content.Flyout {
+			return w.contentFlyout(spec, ct)
 		},
 	}
 	if f := w.fit; f != nil && f.native != nil && w.flyout != nil {
 		f.native(w, w.conn)
 	}
-	content.AttachContent(w.conn)
+	ct.AttachContent(w.conn)
 }
 
 // contentMenu returns the items of a context menu of the Content, whose
@@ -173,10 +170,10 @@ func hexColor(c *platform.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A)
 }
 
-// contentFlyout opens a flyout for the window's Content (surface.Conn.Flyout):
+// contentFlyout opens a flyout for the window's Content (content.Conn.Flyout):
 // a focusable flyout of the window, or of the flyout spec.Parent, that fits
 // its content and casts the system's shadow, hidden until shown.
-func (w *Window) contentFlyout(spec surface.FlyoutSpec, content surface.Content) surface.Flyout {
+func (w *Window) contentFlyout(spec content.FlyoutSpec, ct content.Content) content.Flyout {
 	parent := w
 	if p, ok := spec.Parent.(*flyoutOfContent); ok {
 		parent = p.w
@@ -201,7 +198,7 @@ func (w *Window) contentFlyout(spec surface.FlyoutSpec, content surface.Content)
 		Vibrancy:     material,
 		CornerRadius: int(math.Round(spec.Radius)),
 		FadeIn:       spec.FadeIn,
-		Content:      content,
+		Content:      ct,
 	})
 	return &flyoutOfContent{f}
 }

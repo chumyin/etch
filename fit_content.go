@@ -3,8 +3,8 @@ package etch
 import (
 	"math"
 
+	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/surface"
 )
 
 // fitContent tracks sizing state for FlyoutOptions.FitContent windows whose
@@ -15,7 +15,7 @@ type fitContent struct {
 	width, height float64
 	// native connects a flyout's native UI to it (connectFit), and show
 	// sizes it to that UI before it shows (fitBeforeShow).
-	native   func(w *Window, c *surface.Conn)
+	native   func(w *Window, c *content.Conn)
 	show     func(w *Window)
 	measured bool
 }
@@ -49,8 +49,8 @@ func (f *fitContent) fit(w, h float64, maxHeight int) (platform.Size, bool) {
 }
 
 // connectFit has a flyout's native UI tell the size of its content
-// (surface.Conn.ContentSize) as it lays it out. Main thread only.
-func (w *Window) connectFit(c *surface.Conn) {
+// (content.Conn.ContentSize) as it lays it out. Main thread only.
+func (w *Window) connectFit(c *content.Conn) {
 	c.FitWidth, c.ContentSize = w.fitWidths, w.fitNative
 }
 

@@ -5,8 +5,8 @@ package etch
 import (
 	"testing"
 
+	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/fake"
-	"github.com/ekesti/etch/internal/surface"
 )
 
 func testFlyout(t *testing.T, opts FlyoutOptions) (*Window, *fake.Window) {
@@ -20,11 +20,11 @@ func testFlyout(t *testing.T, opts FlyoutOptions) (*Window, *fake.Window) {
 // activeContent is a Content that records what its window tells of its
 // active state.
 type activeContent struct {
-	conn    *surface.Conn
+	conn    *content.Conn
 	changes []bool
 }
 
-func (c *activeContent) AttachContent(conn *surface.Conn) {
+func (c *activeContent) AttachContent(conn *content.Conn) {
 	c.conn = conn
 	conn.ActiveChanged = func() { c.changes = append(c.changes, conn.Active()) }
 }

@@ -1,7 +1,6 @@
-// Package surface connects the content of a window that Etch draws itself
-// (package ui) to the window (package etch), without either importing the
-// other's internals.
-package surface
+// Package content connects a window's retained UI content to package etch
+// without either importing the other's internals.
+package content
 
 import (
 	"time"
@@ -68,13 +67,10 @@ type Conn struct {
 	Preferences func() platform.Preferences
 	// Locale returns the language the app shows (App.Locale), and Region
 	// the user's regional formats, which LocaleChanged tells changes of.
-	// They cost nothing: the content may read them every frame.
 	Locale func() string
 	Region func() Region
 	// RightToLeft reports whether the content is laid out right to left,
-	// as the app's language reads (i18n.Direction of App.Locale), unless
-	// the window says otherwise; nil is left to right. The content reads
-	// it as it builds each frame: call Changed after it changes.
+	// as the app's language reads, unless overridden; nil is left to right.
 	RightToLeft func() bool
 	// UIFont returns the family of the desktop's interface font where the
 	// system's text stack does not know it (Linux), else "".
@@ -85,9 +81,7 @@ type Conn struct {
 	// TitleBar returns the room the window controls take in a window with
 	// a hidden title bar, zero in other windows.
 	TitleBar func() platform.TitleBar
-	// Active reports whether the window is drawn as active, as the window
-	// the user's input goes to (see ui.Context.WindowActive), which
-	// ActiveChanged tells changes of; nil is active. It costs nothing.
+	// Active reports whether the window is drawn as active; nil is active.
 	Active func() bool
 	// OpenURL opens a link in the default browser, and gives done, unless
 	// nil, what came of it on the main thread.
@@ -109,28 +103,20 @@ type Conn struct {
 	// the item chosen, if one is.
 	PopupMenu func(m *platform.Menu, x, y float64, chosen func(id int))
 	// Flyout opens a flyout of the window, or of a flyout it opened,
-	// showing content, placed as spec says and hidden until shown: the
-	// panels of the menus package ui draws in flyouts (ui.FlyoutMenus).
-	// It is nil where the window opens none.
+	// showing content, placed as spec says and hidden until shown.
 	Flyout func(spec FlyoutSpec, content Content) Flyout
 	// PlaceViews shows the window's embedded views where the content's
 	// last frame shows them.
 	PlaceViews func(views []platform.ViewPlacement)
 	// ContentSize, set by a window that takes its content's size
 	// (etch.FlyoutOptions.FitContent), nil in others, hears the size
-	// the content takes, in DIPs, as a frame laid out at the window's
-	// size measures it and when it changed: its max-content width within
-	// the bounds FitWidth returns (0 for none), and its height at that
-	// width. It is called while the frame builds: the window resizes
-	// after it, and the frame that follows lays the content out at the
-	// size it took.
+	// the content takes, in DIPs.
 	ContentSize func(width, height float64)
 	FitWidth    func() (min, max float64)
 	// Fit, set by the content where ContentSize is, builds and lays out
 	// at once the frame the content waits to draw, if one waits, as in a
 	// hidden window, which tells ContentSize the size it takes if that
-	// changed, and reports whether it did build one. The window calls
-	// it before it shows, to show at that size.
+	// changed, and reports whether it did build one.
 	Fit func() bool
 
 	// Event receives the surface's events, and Focus and Blur of the
@@ -154,19 +140,15 @@ type Conn struct {
 	Detach func()
 }
 
-// Content is implemented by package ui.
+// Content is implemented by retained UI roots attached to a window.
 type Content interface {
 	AttachContent(conn *Conn)
 }
 
 // FlyoutSpec places a flyout Conn.Flyout opens: against Anchor, a
-// rectangle in DIPs of the content area of Parent, a flyout Conn.Flyout
-// returned, or of the window when Parent is nil, on the side and along
-// it as Placement names (etch.Placement), Gap DIPs from it. It sizes to
-// its content, takes the keyboard as a menu does when shown so, and
-// casts the system's shadow; with Material, the system's material of
-// menus shows behind its content where the platform has one, its corners
-// cut to Radius DIPs.
+// rectangle in DIPs of the content area of Parent (a flyout Conn.Flyout
+// returned, or of the window when Parent is nil), on the side and along
+// it as Placement names (etch.Placement), Gap DIPs from it.
 type FlyoutSpec struct {
 	Parent    Flyout
 	Anchor    [4]float64 // x, y, width, height
@@ -193,8 +175,7 @@ type Flyout interface {
 	OnClose(fn func())
 }
 
-// EmbeddedView is an embedded platform or plugin view which package ui
-// places.
+// EmbeddedView is an embedded platform view placed by content.
 type EmbeddedView interface {
 	// SurfaceView returns the view's native side when it is of the window
 	// of conn and not destroyed, else nil. Main thread only.

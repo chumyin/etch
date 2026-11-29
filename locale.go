@@ -10,15 +10,15 @@ import (
 
 	"golang.org/x/text/language"
 
+	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/surface"
 )
 
 // The locale model tracks the active application language, RTL direction,
 // and user regional format preferences.
 
 // Region is the user's regional formats (App.Region).
-type Region = surface.Region
+type Region = content.Region
 
 // localeState is what the app knows of its languages. Guarded by mu but
 // shown, which the main thread sets and every goroutine reads.

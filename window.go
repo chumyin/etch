@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/surface"
 )
 
 // TitleBarStyle selects how the title bar of a framed window looks.
@@ -309,7 +309,7 @@ type Window struct {
 	// long as the window is open (#1281). conn connects it to the native
 	// surface (main thread only).
 	content      bool
-	conn         *surface.Conn
+	conn         *content.Conn
 	invalidating atomic.Bool
 
 	// native is only accessed on the main thread; nil once destroyed.
