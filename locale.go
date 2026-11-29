@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/text/language"
+
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/surface"
 )
@@ -57,19 +59,17 @@ var locales localeState
 // PreferredLanguages returns the languages the user reads, most preferred
 // first, as normalized BCP 47 tags, e.g. ["zh-Hans-CN", "en-GB"]: on
 // macOS the languages of System Settings, on Windows the display
-// languages, on Linux LANGUAGE, then the locale of messages (LC_ALL,
-// LC_MESSAGES, LANG), in a browser navigator.languages. The language the
-// app chose (SetLocale) never changes them.
+// languages, and on Linux LANGUAGE, then the locale of messages (LC_ALL,
+// LC_MESSAGES, LANG). The language the app chose (SetLocale) never changes
+// them.
 func (a *Application) PreferredLanguages() []string {
 	return slices.Clone(a.shownLocale().preferred)
 }
 
 // SetLanguages sets the languages the app is written in, its own
-// language first, which the app falls back to: those the app's texts are
-// translated to, e.g. "en", "de", "zh-Hans". Locale picks among them. By
-// default they are the languages of the catalogs of the app (package
-// i18n), and English alone without any. It panics on a tag that names no
-// language.
+// language first, which the app falls back to: e.g. "en", "de",
+// "zh-Hans". Locale picks among them; by default the only language is
+// English ("en"). It panics on a tag that names no language.
 func (a *Application) SetLanguages(tags ...string) {
 	out := make([]string, 0, len(tags))
 	for _, t := range tags {
@@ -107,11 +107,7 @@ func appLanguages(set []string) []string {
 // Locale returns the language the app shows, as a tag of the languages
 // it is written in (SetLanguages), e.g. "zh-Hans": the one the user reads
 // best of them, or the one SetLocale chose, else the app's own language.
-// The app's own texts, Etch's controls and menus, the text engine and the
-// pages (etch.locale) all show it.
-//
-// Before Etch 0.5 it was the user's preferred language whatever the app
-// is written in; PreferredLanguages reports those now.
+// Etch's controls, menus, and the text engine all follow it.
 func (a *Application) Locale() string {
 	return a.shownLocale().locale
 }
@@ -119,20 +115,16 @@ func (a *Application) Locale() string {
 // SetLocale makes the app show the language of tag, a BCP 47 tag such as
 // "de" or "zh-Hant-TW", of those it is written in, or "" to follow the
 // user's languages again, which is the default. The app shows it at once:
-// windows of native UI draw anew, menus say their items in it, pages hear
-// the etch:locale event and those loaded later start with it, and
-// OnLocaleChanged listeners are called. It is kept for the next launches:
-// on macOS as the app's language in its defaults, which System Settings
-// shows and AppKit and WebKit say their own texts in from the next launch,
-// in browsers in localStorage, elsewhere in a file in PathUserData. The
-// ETCH_LOCALE environment variable (`etch dev -lang`) chooses the language
-// for one run and keeps nothing.
+// menus update their items, native UI surfaces receive the locale update,
+// and OnLocaleChanged listeners are called. It is kept for the next
+// launches: on macOS in the app's defaults (which System Settings shows),
+// and elsewhere in a file in PathUserData. The ETCH_LOCALE environment
+// variable overrides the language for one run without saving it.
 //
-// The pseudo locales en-XA and ar-XB are always shown, to test what
-// translations would do. SetLocale panics on a tag that names no language.
-// It is safe from any goroutine; calls made before the main thread gets to
-// them show the last tag only. While ETCH_LOCALE is set, calls made before
-// the app is ready change nothing.
+// The pseudo locales en-XA and ar-XB are always shown. SetLocale panics
+// on a tag that names no language. It is safe from any goroutine; calls
+// made before the main thread gets to them show the last tag only. While
+// ETCH_LOCALE is set, calls made before the app is ready change nothing.
 func (a *Application) SetLocale(tag string) {
 	normalized := ""
 	if strings.TrimSpace(tag) != "" {
@@ -175,10 +167,9 @@ func (a *Application) SetLocale(tag string) {
 // language menu's "System" item apart from the language the system
 // resolves to, and reports the tag kept even where the app is not written
 // in it and shows another. It is the language saved in an earlier run
-// until SetLocale chooses another. While the ETCH_LOCALE environment
-// variable (`etch dev -lang`) is set, it is that language, until
-// SetLocale chooses another as the app runs, for that run. The pseudo
-// locales en-XA and ar-XB are reported as they are.
+// until SetLocale chooses another. While ETCH_LOCALE is set, it is that
+// language, until SetLocale chooses another as the app runs, for that run.
+// The pseudo locales en-XA and ar-XB are reported as they are.
 //
 // It is safe from any goroutine. Off the main thread it waits for it, so
 // that it reports the SetLocale calls made before it, from any goroutine,
@@ -217,9 +208,9 @@ func (a *Application) OnLocaleChanged(fn func(locale string)) (off func()) {
 // have them, with the changes the user made: the locale of the formats,
 // which may be another language's than the app's (an English app reading
 // German dates for a reader in Germany), the first day of the week and
-// the hour cycle. macOS, Windows and browsers report changes while the
-// app runs (OnRegionChanged); Linux reads the environment (LC_TIME,
-// LC_ALL, LANG) once.
+// the hour cycle. macOS and Windows report changes while the app runs
+// (OnRegionChanged); Linux reads the environment (LC_TIME, LC_ALL, LANG)
+// once.
 func (a *Application) Region() Region {
 	return a.shownLocale().region
 }
@@ -325,8 +316,7 @@ func (a *Application) updateLocale(tell bool) {
 
 // appRightToLeft reports whether the app is laid out right to left: as the
 // language it shows is written, unless ETCH_DIRECTION ("rtl" or "ltr")
-// lays it out otherwise, to try a layout without translating the app.
-// Native UI, the pages (etch.dir) and the backend's widgets agree.
+// overrides it for layout testing.
 func appRightToLeft() bool {
 	switch os.Getenv("ETCH_DIRECTION") {
 	case "rtl":
@@ -434,98 +424,74 @@ func regionOf(r platform.Region, preferred []string) Region {
 // regionLocale normalizes the locale of regional formats, whose region
 // the "rg" key of macOS's locales changes: en_US@rg=gbzzzz -> en-GB.
 func regionLocale(locale string) string {
-	if i := strings.IndexByte(locale, '@'); i >= 0 {
+	basePart, kwPart, hasKW := strings.Cut(locale, "@")
+	if hasKW {
 		var rg string
-		for _, kw := range strings.Split(locale[i+1:], ";") {
+		for _, kw := range strings.Split(kwPart, ";") {
 			if k, v, ok := strings.Cut(kw, "="); ok && strings.EqualFold(k, "rg") {
 				rg = v
+				break
 			}
 		}
-		base := normalizeLocale(locale[:i])
-		if len(rg) >= 2 && base != "" {
-			lang := base
-			if r := regionCode(base); r != "" {
-				lang = strings.TrimSuffix(base, "-"+r)
-			}
-			if n := normalizeLocale(lang + "-" + strings.ToUpper(rg[:2])); n != "" {
-				return n
+		if len(rg) >= 2 {
+			if baseTag, ok := parseLocaleTag(basePart); ok {
+				if reg, err := language.ParseRegion(rg[:2]); err == nil {
+					b, _ := baseTag.Base()
+					s, conf := baseTag.Script()
+					var parts []any
+					parts = append(parts, b)
+					if conf == language.Exact {
+						parts = append(parts, s)
+					}
+					parts = append(parts, reg)
+					if tag, err := language.Compose(parts...); err == nil {
+						return tag.String()
+					}
+				}
 			}
 		}
-		locale = locale[:i]
 	}
-	return normalizeLocale(locale)
+	return normalizeLocale(basePart)
 }
 
 // regionCode returns the region of a normalized tag, as "GB" of "en-GB",
 // or "" without one.
 func regionCode(tag string) string {
-	parts := strings.Split(tag, "-")
-	for _, p := range parts[1:] {
-		if len(p) == 2 && p[0] >= 'A' && p[0] <= 'Z' || len(p) == 3 && p[0] >= '0' && p[0] <= '9' {
-			return p
-		}
+	t, ok := parseLocaleTag(tag)
+	if !ok {
+		return ""
+	}
+	if r, conf := t.Region(); conf != language.No {
+		return r.String()
 	}
 	return ""
 }
 
-func normalizeLocale(s string) string {
+func parseLocaleTag(s string) (language.Tag, bool) {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexAny(s, ".@"); i >= 0 {
 		s = s[:i]
 	}
-	s = strings.ReplaceAll(s, "_", "-")
 	switch strings.ToLower(s) {
 	case "", "c", "posix":
+		return language.Und, false
+	}
+	tag, err := language.Parse(s)
+	if err != nil || tag == language.Und {
+		return language.Und, false
+	}
+	if _, conf := tag.Base(); conf == language.No {
+		return language.Und, false
+	}
+	return tag, true
+}
+
+func normalizeLocale(s string) string {
+	tag, ok := parseLocaleTag(s)
+	if !ok {
 		return ""
 	}
-	parts := strings.Split(s, "-")
-	for i, p := range parts {
-		if p == "" {
-			return ""
-		}
-		switch {
-		case i == 0:
-			lo := strings.ToLower(p)
-			if len(lo) < 2 || len(lo) > 8 || !isASCIIAlpha(lo) {
-				return ""
-			}
-			switch lo {
-			case "iw":
-				lo = "he"
-			case "in":
-				lo = "id"
-			}
-			parts[0] = lo
-		case len(p) == 4 && isASCIIAlpha(p):
-			parts[i] = strings.ToUpper(p[:1]) + strings.ToLower(p[1:])
-		case len(p) == 2 && isASCIIAlpha(p):
-			parts[i] = strings.ToUpper(p)
-		case len(p) == 3 && isASCIIDigits(p):
-			parts[i] = p
-		default:
-			parts[i] = strings.ToLower(p)
-		}
-	}
-	return strings.Join(parts, "-")
-}
-
-func isASCIIAlpha(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
-			return false
-		}
-	}
-	return s != ""
-}
-
-func isASCIIDigits(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return s != ""
+	return tag.String()
 }
 
 func isPseudoLocale(tag string) bool {
@@ -536,47 +502,45 @@ func isRTLLocale(tag string) bool {
 	if strings.EqualFold(tag, "ar-XB") {
 		return true
 	}
-	lo := strings.ToLower(tag)
-	base, _, _ := strings.Cut(lo, "-")
-	switch base {
+	t, ok := parseLocaleTag(tag)
+	if !ok {
+		return false
+	}
+	if s, conf := t.Script(); conf == language.Exact {
+		return s.String() == "Arab" || s.String() == "Hebr" || s.String() == "Syrc" || s.String() == "Thaa"
+	}
+	base, _ := t.Base()
+	switch base.String() {
 	case "ar", "he", "fa", "ur", "ps", "sd", "ug", "yi", "ckb", "dv":
 		return true
-	case "ku":
-		return strings.Contains(lo, "-arab")
 	}
 	return false
 }
 
 func matchLocale(want, supported []string) string {
+	if len(supported) == 0 {
+		return ""
+	}
+	var supTags []language.Tag
+	supIdx := make([]int, 0, len(supported))
+	for i, s := range supported {
+		if t, ok := parseLocaleTag(s); ok {
+			supTags = append(supTags, t)
+			supIdx = append(supIdx, i)
+		}
+	}
+	if len(supTags) == 0 {
+		return ""
+	}
+	matcher := language.NewMatcher(supTags)
 	for _, w := range want {
-		nw := normalizeLocale(w)
-		if nw == "" {
+		wt, ok := parseLocaleTag(w)
+		if !ok {
 			continue
 		}
-		for _, s := range supported {
-			if strings.EqualFold(nw, s) {
-				return s
-			}
-		}
-		// Prefer Hans/Hant script match for Chinese region subtags.
-		if strings.HasPrefix(strings.ToLower(nw), "zh-") {
-			wantScript := "-hans"
-			lo := strings.ToLower(nw)
-			if strings.Contains(lo, "-hant") || strings.HasPrefix(lo, "zh-tw") || strings.HasPrefix(lo, "zh-hk") || strings.HasPrefix(lo, "zh-mo") {
-				wantScript = "-hant"
-			}
-			for _, s := range supported {
-				if strings.Contains(strings.ToLower(s), wantScript) {
-					return s
-				}
-			}
-		}
-		wBase, _, _ := strings.Cut(nw, "-")
-		for _, s := range supported {
-			sBase, _, _ := strings.Cut(s, "-")
-			if strings.EqualFold(wBase, sBase) {
-				return s
-			}
+		_, idx, conf := matcher.Match(wt)
+		if conf != language.No {
+			return supported[supIdx[idx]]
 		}
 	}
 	return ""
