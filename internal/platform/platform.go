@@ -108,13 +108,6 @@ type Backend interface {
 	// returned: it reads the disk, which the core does off the main thread.
 	Applications() ([]Application, error)
 
-	// ReplaceFile replaces the file at target with the file at
-	// replacement, in the same directory, keeping what the system keeps of
-	// the target's metadata (permissions, owner, extended attributes,
-	// creation date); replacement is gone afterwards. It may be called
-	// before Init, from any goroutine.
-	ReplaceFile(target, replacement string) error
-
 	// NewTray makes a tray icon. id is TrayOptions.ID, which Linux needs
 	// as the icon is made; the other backends take it through Tray.SetID.
 	NewTray(id string, h TrayHandler) (Tray, error)

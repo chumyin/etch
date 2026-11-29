@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/ekesti/etch/internal/platform"
@@ -91,9 +90,6 @@ type Backend struct {
 	// WatchingNetwork whether Network.Watch was called.
 	Online, Metered bool
 	WatchingNetwork bool
-	// ReplaceFileHook, when set, replaces files in place of ReplaceFile,
-	// as a system that fails halfway would.
-	ReplaceFileHook func(target, replacement string) error
 	// URLSchemes are the registered URL schemes, by scheme: "id name".
 	URLSchemes map[string]string
 	// LoginItem is the command that starts the app at login: "id name arg".
@@ -1624,24 +1620,4 @@ func (b *Backend) SetSecretError(err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.secretError = err
-}
-
-func (b *Backend) ReplaceFile(target, replacement string) error {
-	if b.ReplaceFileHook != nil {
-		return b.ReplaceFileHook(target, replacement)
-	}
-	if info, err := os.Stat(target); err == nil {
-		if err := os.Chmod(replacement, info.Mode().Perm()); err != nil {
-			return err
-		}
-	}
-	for attempt := 0; ; attempt++ {
-		err := os.Rename(replacement, target)
-		// ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
-		inUse := errors.Is(err, syscall.Errno(5)) || errors.Is(err, syscall.Errno(32)) || errors.Is(err, syscall.Errno(33))
-		if err == nil || runtime.GOOS != "windows" || !inUse || attempt == 9 {
-			return err
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 }
