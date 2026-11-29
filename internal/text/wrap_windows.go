@@ -66,7 +66,7 @@ func (e *dwrite) wrapWhole(text []rune, style Style, width float32) []shapedLine
 	// As shapeText wraps.
 	limit := float64(width) + 1e-3
 	var lines []shapedLine
-	mark := len(e.shapeScratch.lines)
+	mark := len(e.lines)
 	for start := 0; start < n; {
 		end, pen, plain := start, w.pens[start], true
 		last := rune(0) // the last character of the last word that fits

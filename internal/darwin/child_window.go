@@ -267,7 +267,7 @@ func (w *window) applyLevel() {
 // in full screen, or attached itself, so that it goes to the parent's
 // Space; then its own child windows.
 func (w *window) attach() {
-	if w.attached || !w.isChild() || !(w.parent.childrenAttached || w.parent.attached) ||
+	if w.attached || !w.isChild() || (!w.parent.childrenAttached && !w.parent.attached) ||
 		!w.onScreen() || !w.parent.onScreen() {
 		return
 	}

@@ -1225,7 +1225,7 @@ func keyAndPosition(vk, lp uintptr, release bool, modifiers platform.Modifiers) 
 	if lp&(1<<24) == 0 {
 		physical = platform.KeyForScancode(uint16(lp >> 16 & 0xFF))
 	}
-	if k == platform.KeyUnknown && !(release && physical != platform.KeyUnknown) && !platform.KeyByPosition(k, physical, modifiers) {
+	if k == platform.KeyUnknown && (!release || physical == platform.KeyUnknown) && !platform.KeyByPosition(k, physical, modifiers) {
 		return k, physical, false
 	}
 	return k, physical, true

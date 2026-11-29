@@ -28,8 +28,8 @@ func (e *dwrite) shapeNumber(text []rune, style Style, spans []Span, width float
 	n := len(text)
 	glyphs := e.glyphRoom(n)
 	f.put(text, glyphs)
-	line := shapedLine{end: n, runs: e.addRun(len(e.shapeScratch.runs), shapedRun{font: one, end: n, glyphs: glyphs})}
-	lines := e.addLine(len(e.shapeScratch.lines), line)
+	line := shapedLine{end: n, runs: e.addRun(len(e.runs), shapedRun{font: one, end: n, glyphs: glyphs})}
+	lines := e.addLine(len(e.lines), line)
 	if shaped := f.check(lines, text, style, width, func() []shapedLine {
 		return e.shapeText(text, style, nil, width, false, false)
 	}); shaped != nil {

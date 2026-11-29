@@ -1128,7 +1128,7 @@ const (
 // lines last typeset under key the change leaves is taken (long_darwin.go).
 func (e *coreText) typesetWindows(key longKey, text []rune, spans []Span, attributed uintptr, n int, width float32, breaks []bool, wholeWords, keepWords bool, index []int, italic bool) []shapedLine {
 	var lines, head, laid, tail []shapedLine
-	mark := len(e.shapeScratch.lines)
+	mark := len(e.lines)
 	base := 0
 	var rest func(int) []shapedLine
 	delta := 0
@@ -1232,7 +1232,7 @@ func lineCount(typesetter uintptr, base, start, n int, width float32, breaks []b
 // wholeWords and there is none to go back to.
 func (e *coreText) typesetLines(typesetter uintptr, n int, width float32, breaks []bool, wholeWords, keepWords bool, index []int, italic bool) []shapedLine {
 	var lines []shapedLine
-	mark := len(e.shapeScratch.lines)
+	mark := len(e.lines)
 	for start := 0; start < n; {
 		count := lineCount(typesetter, 0, start, n, width, breaks, wholeWords, keepWords, index)
 		line := ct.typesetterCreateLine(typesetter, cfRange{start, count})
@@ -1417,7 +1417,7 @@ func (e *coreText) line(line uintptr, index []int, n int, italic bool) shapedLin
 	r := ct.lineGetStringRange(line)
 	sl := shapedLine{start: at(r.location), end: at(r.location + r.length)}
 	runs := ct.lineGetGlyphRuns(line)
-	mark := len(e.shapeScratch.runs)
+	mark := len(e.runs)
 	for i := range ct.arrayGetCount(runs) {
 		run := ct.arrayGetValueAtIndex(runs, i)
 		rr := ct.runGetStringRange(run)

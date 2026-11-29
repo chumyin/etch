@@ -373,27 +373,3 @@ func (s *surface) cancelPendingDrop() {
 		gObjectUnref(d.context)
 	}
 }
-func (s *surface) fileDragOver(x, y float64) bool {
-	return s.send(platform.SurfaceEvent{Kind: platform.FileDragOver, X: x, Y: y})
-}
-func (s *surface) dropFiles(x, y float64, paths []string) bool {
-	return s.send(platform.SurfaceEvent{Kind: platform.FileDrop, X: x, Y: y, Files: paths})
-}
-func selectionPaths(sel ptr) []string {
-	uris := gtkSelectionDataGetUris(sel)
-	if uris == 0 {
-		return nil
-	}
-	defer gStrfreev(uris)
-	var paths []string
-	for i := uintptr(0); ; i++ {
-		uri := field[ptr](uris, i*8)
-		if uri == 0 {
-			break
-		}
-		if p := takeStr(gFilenameFromURI(cs(goStr(uri)), 0, 0)); p != "" {
-			paths = append(paths, p)
-		}
-	}
-	return paths
-}

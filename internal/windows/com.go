@@ -25,26 +25,10 @@ func comCall(obj uintptr, i int, args ...uintptr) uintptr {
 	return r
 }
 
-var floatMethods sync.Map // method entry → func(uintptr, float64) uintptr
-
-// comCallFloat calls method i of obj, which takes a double. syscall does
-// not pass floating point arguments on ARM64, purego does, as for
-// DirectWrite in internal/text.
-func comCallFloat(obj uintptr, i int, f float64) uintptr {
-	fn := *(*uintptr)(unsafe.Add(native(*(*uintptr)(native(obj))), i*int(unsafe.Sizeof(uintptr(0)))))
-	m, ok := floatMethods.Load(fn)
-	if !ok {
-		var call func(uintptr, float64) uintptr
-		purego.RegisterFunc(&call, fn)
-		m, _ = floatMethods.LoadOrStore(fn, call)
-	}
-	return m.(func(uintptr, float64) uintptr)(obj, f)
-}
-
 var float32Methods sync.Map // method entry → func(uintptr, float32) uintptr
 
-// comCallFloat32 calls method i of obj, which takes a float, as
-// comCallFloat does.
+// comCallFloat32 calls method i of obj, which takes a float. syscall does
+// not pass floating point arguments on ARM64; purego does.
 func comCallFloat32(obj uintptr, i int, f float32) uintptr {
 	fn := *(*uintptr)(unsafe.Add(native(*(*uintptr)(native(obj))), i*int(unsafe.Sizeof(uintptr(0)))))
 	m, ok := float32Methods.Load(fn)

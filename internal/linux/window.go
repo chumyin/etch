@@ -67,9 +67,8 @@ type window struct {
 	// (initOverlay), which never takes the keyboard by itself.
 	overlay bool
 
-	closed       bool
-	programmatic bool
-	keepAbove    bool
+	closed    bool
+	keepAbove bool
 	// ignoreMouse passes pointer events through the window to whatever is
 	// beneath it (SetIgnoreMouseEvents), and inputRegion through all of
 	// it but its rectangles, in DIPs from the top-left corner of the

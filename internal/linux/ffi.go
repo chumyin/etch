@@ -111,7 +111,6 @@ func mustBind(lib ptr, fn any, name string) {
 var (
 	gFree                          func(p ptr)
 	gErrorFree                     func(e ptr)
-	gStrfreev                      func(v ptr)
 	gFilenameFromURI               func(uri *byte, hostname, gerr ptr) ptr
 	gErrorNewLiteral               func(domain uint32, code int32, msg *byte) ptr
 	gQuarkFromString               func(s *byte) uint32
@@ -243,8 +242,6 @@ var (
 )
 
 type gdkRectangle struct{ X, Y, Width, Height int32 }
-
-type gdkRGBA struct{ R, G, B, A float64 }
 
 type gdkGeometry struct {
 	MinWidth, MinHeight, MaxWidth, MaxHeight   int32
@@ -382,7 +379,6 @@ var (
 	gtkSelectionDataGetData             func(sd ptr) ptr
 	gtkSelectionDataGetLength           func(sd ptr) int32
 	gtkSelectionDataFree                func(sd ptr)
-	gtkSelectionDataGetUris             func(sd ptr) ptr
 	gtkSettingsGetDefault               func() ptr
 	gtkSettingsResetProperty            func(settings ptr, name *byte)
 	gtkOverlayNew                       func() ptr
@@ -420,7 +416,6 @@ var (
 	gtkRecentInfoUnref          func(info ptr)
 	gGetApplicationName         func() ptr
 	gtkRecentManagerRemoveItem  func(manager ptr, uri *byte, gerr ptr) bool
-	gtkRecentManagerHasItem     func(manager ptr, uri *byte) bool
 	cairoSurfaceDestroy         func(s ptr)
 
 	appIndicatorNew            func(id, icon *byte, category int32) ptr
@@ -460,7 +455,6 @@ func load() error {
 	g := libGLib
 	mustBind(g, &gFree, "g_free")
 	mustBind(g, &gErrorFree, "g_error_free")
-	mustBind(g, &gStrfreev, "g_strfreev")
 	mustBind(g, &gFilenameFromURI, "g_filename_from_uri")
 	mustBind(g, &gErrorNewLiteral, "g_error_new_literal")
 	mustBind(g, &gQuarkFromString, "g_quark_from_string")
@@ -717,7 +711,6 @@ func load() error {
 	mustBind(t, &gtkClipboardWaitForTargets, "gtk_clipboard_wait_for_targets")
 	mustBind(t, &gtkClipboardClear, "gtk_clipboard_clear")
 	mustBind(t, &gtkSelectionDataGetData, "gtk_selection_data_get_data")
-	mustBind(t, &gtkSelectionDataGetUris, "gtk_selection_data_get_uris")
 	mustBind(t, &gtkSelectionDataGetLength, "gtk_selection_data_get_length")
 	mustBind(t, &gtkSelectionDataFree, "gtk_selection_data_free")
 	mustBind(t, &gtkSettingsGetDefault, "gtk_settings_get_default")

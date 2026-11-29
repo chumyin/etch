@@ -354,7 +354,7 @@ func loadPango() error {
 	bind(cairo, &l.cairoShowGlyphs, "cairo_show_glyphs")
 	bind(cairo, &l.cairoVersion, "cairo_version")
 	if len(missing) > 0 {
-		return fmt.Errorf("Pango or cairo lacks %s", strings.Join(missing, ", "))
+		return fmt.Errorf("pango or cairo lacks %s", strings.Join(missing, ", "))
 	}
 	// Optional: Pango 1.44 and later, and what adding fonts needs.
 	missing = nil

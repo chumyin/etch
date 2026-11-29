@@ -1611,9 +1611,9 @@ func (s *System) paragraph(out []Line, p Params, spans []Span, runes []rune, sta
 			width = 0
 		}
 		shaped = s.breakLines(text, p.Style, spans, width, indent, rtl, p.NoBreakWords, hy)
-		if p.Balance && width > 0 && len(shaped) > 1 && !(maxLines > 0 && len(shaped) > maxLines) {
+		if p.Balance && width > 0 && len(shaped) > 1 && (maxLines <= 0 || len(shaped) <= maxLines) {
 			shaped = s.balance(text, p, spans, width, indent, rtl, hy, shaped)
-		} else if p.Pretty && s.pretty != nil && width > 0 && len(shaped) > 1 && !(maxLines > 0 && len(shaped) > maxLines) {
+		} else if p.Pretty && s.pretty != nil && width > 0 && len(shaped) > 1 && (maxLines <= 0 || len(shaped) <= maxLines) {
 			shaped = s.pretty(s, text, p, spans, width, indent, rtl, hy, shaped)
 		}
 	}
