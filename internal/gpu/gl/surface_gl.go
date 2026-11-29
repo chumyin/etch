@@ -23,10 +23,7 @@ const (
 	glRGBA               = 0x1908
 	glUnpackAlignment    = 0x0CF5
 	glUnpackRowLength    = 0x0CF2
-	glPackAlignment      = 0x0D05
-	glInfoLogLength      = 0x8B84
 	glVersion            = 0x1F02
-	glRenderer           = 0x1F01
 	glFramebuffer        = 0x8D40
 	glColorAttachment0   = 0x8CE0
 	glFramebufferBinding = 0x8CA6
