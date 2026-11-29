@@ -86,7 +86,17 @@ func (w *window) applyTaskbar() {
 // SetProgressBar calls do not rebuild the toolbar's icons or call
 // ThumbBarAddButtons again.
 func (w *window) applyProgress(tl uintptr) {
-	flags := map[string]uintptr{"normal": tbpfNormal, "indeterminate": tbpfIndeterminate, "paused": tbpfPaused, "error": tbpfError}[w.progress.state]
+	var flags uintptr
+	switch w.progress.state {
+	case "normal":
+		flags = tbpfNormal
+	case "indeterminate":
+		flags = tbpfIndeterminate
+	case "paused":
+		flags = tbpfPaused
+	case "error":
+		flags = tbpfError
+	}
 	comCall(tl, tbSetProgressState, w.hwnd, flags)
 	if flags != tbpfNoProgress && flags != tbpfIndeterminate {
 		const total = 10000

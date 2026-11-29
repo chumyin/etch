@@ -85,8 +85,15 @@ func (w *window) createPopover(content NSRect) {
 // is not flipped, or the button of a tray's status item. view is 0 when
 // there is none.
 func (w *window) popoverAnchor() (view id, r NSRect, edge uint) {
-	// NSRectEdge
-	edge = map[platform.Side]uint{platform.SideBottom: 1, platform.SideTop: 3, platform.SideRight: 2, platform.SideLeft: 0}[w.flyout.Side]
+	// NSRectEdge: left=0, bottom=1, right=2, top=3
+	switch w.flyout.Side {
+	case platform.SideBottom:
+		edge = 1
+	case platform.SideRight:
+		edge = 2
+	case platform.SideTop:
+		edge = 3
+	}
 	if t, ok := w.flyout.Tray.(*tray); ok {
 		if t.item == 0 {
 			return 0, r, edge

@@ -762,13 +762,32 @@ func performRole(role MenuRole, win *Window) {
 	case RoleClose:
 		win.close()
 	case RoleUndo, RoleRedo, RoleCut, RoleCopy, RolePaste, RoleDelete, RoleSelectAll, RolePasteAndMatchStyle:
-		cmd := map[MenuRole]string{
-			RoleUndo: "undo", RoleRedo: "redo", RoleCut: "cut", RoleCopy: "copy", RolePaste: "paste",
-			RoleDelete: "delete", RoleSelectAll: "selectAll", RolePasteAndMatchStyle: "pasteAndMatchStyle",
-		}[role]
-		win.contentCommand(cmd)
+		win.contentCommand(editRoleCommand(role))
 	case RoleBold, RoleItalic, RoleUnderline, RoleStrikethrough, RoleAlignLeft, RoleAlignCenter, RoleAlignRight:
 		win.contentCommand(string(role))
+	}
+}
+
+func editRoleCommand(role MenuRole) string {
+	switch role {
+	case RoleUndo:
+		return "undo"
+	case RoleRedo:
+		return "redo"
+	case RoleCut:
+		return "cut"
+	case RoleCopy:
+		return "copy"
+	case RolePaste:
+		return "paste"
+	case RoleDelete:
+		return "delete"
+	case RoleSelectAll:
+		return "selectAll"
+	case RolePasteAndMatchStyle:
+		return "pasteAndMatchStyle"
+	default:
+		return ""
 	}
 }
 

@@ -616,19 +616,6 @@ func cursorHandle(c platform.Cursor) uintptr {
 	if h, ok := surfaceCursors[c]; ok {
 		return h
 	}
-	ids := map[platform.Cursor]uintptr{
-		platform.CursorDefault: 32512, platform.CursorPointer: 32649, platform.CursorText: 32513,
-		platform.CursorMove: 32646, platform.CursorResizeEW: 32644, platform.CursorResizeNS: 32645,
-		platform.CursorResizeNWSE: 32642, platform.CursorResizeNESW: 32643, platform.CursorNotAllowed: 32648,
-		platform.CursorCrosshair: 32515, platform.CursorGrab: 32649, platform.CursorGrabbing: 32646,
-		// Windows has no cursors of one direction, of columns and rows, or
-		// for vertical text: those of both directions and the I-beam.
-		platform.CursorResizeN: 32645, platform.CursorResizeS: 32645, platform.CursorResizeE: 32644,
-		platform.CursorResizeW: 32644, platform.CursorResizeColumn: 32644, platform.CursorResizeRow: 32645,
-		platform.CursorVerticalText: 32513,
-		platform.CursorProgress:     32650, platform.CursorWait: 32514, platform.CursorHelp: 32651, // IDC_APPSTARTING, IDC_WAIT, IDC_HELP
-		platform.CursorAllScroll: 32646, platform.CursorNoDrop: 32648, // IDC_SIZEALL, IDC_NO
-	}
 	if c == platform.CursorNone {
 		surfaceCursors[c] = 0 // SetCursor(NULL) hides it
 		return 0
@@ -637,13 +624,40 @@ func cursorHandle(c platform.Cursor) uintptr {
 		surfaceCursors[c] = h
 		return h
 	}
-	id, ok := ids[c]
-	if !ok {
-		id = 32512
-	}
-	h, _, _ := procLoadCursorW.Call(0, id)
+	h, _, _ := procLoadCursorW.Call(0, cursorResourceID(c))
 	surfaceCursors[c] = h
 	return h
+}
+
+func cursorResourceID(c platform.Cursor) uintptr {
+	switch c {
+	case platform.CursorPointer, platform.CursorGrab:
+		return 32649
+	case platform.CursorText, platform.CursorVerticalText:
+		return 32513
+	case platform.CursorMove, platform.CursorGrabbing, platform.CursorAllScroll:
+		return 32646 // IDC_SIZEALL
+	case platform.CursorResizeEW, platform.CursorResizeE, platform.CursorResizeW, platform.CursorResizeColumn:
+		return 32644
+	case platform.CursorResizeNS, platform.CursorResizeN, platform.CursorResizeS, platform.CursorResizeRow:
+		return 32645
+	case platform.CursorResizeNWSE:
+		return 32642
+	case platform.CursorResizeNESW:
+		return 32643
+	case platform.CursorNotAllowed, platform.CursorNoDrop:
+		return 32648 // IDC_NO
+	case platform.CursorCrosshair:
+		return 32515
+	case platform.CursorProgress:
+		return 32650 // IDC_APPSTARTING
+	case platform.CursorWait:
+		return 32514 // IDC_WAIT
+	case platform.CursorHelp:
+		return 32651 // IDC_HELP
+	default:
+		return 32512
+	}
 }
 
 func (s *surface) SetTextInput(t platform.TextInputState) {

@@ -1,6 +1,7 @@
 package etch
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -550,8 +551,8 @@ func (w *Window) platformOptions(o *WindowOptions) *platform.WindowOptions {
 		Title:                  o.Title,
 		X:                      x,
 		Y:                      y,
-		Width:                  or(o.Width, 800),
-		Height:                 or(o.Height, 600),
+		Width:                  cmp.Or(o.Width, 800),
+		Height:                 cmp.Or(o.Height, 600),
 		Center:                 center,
 		UseContentSize:         o.UseContentSize,
 		MinSize:                platform.Size{Width: o.MinWidth, Height: o.MinHeight},
@@ -616,14 +617,6 @@ func overFlyout(bounds platform.Rect, size platform.Size) (x, y int) {
 		r.Y = max(min(r.Y, wa.Y+wa.Height-r.Height), wa.Y)
 	}
 	return r.X, r.Y
-}
-
-func or[T comparable](v, fallback T) T {
-	var zero T
-	if v == zero {
-		return fallback
-	}
-	return v
 }
 
 // Windows returns all open windows in creation order.

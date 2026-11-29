@@ -1,6 +1,7 @@
 package etch
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/ekesti/etch/internal/platform"
@@ -186,8 +187,8 @@ func NewFlyout(opts FlyoutOptions) *Window {
 		}
 	}
 	return createWindow("NewFlyout", WindowOptions{
-		Width:             or(opts.Width, 200),
-		Height:            or(opts.Height, 200),
+		Width:             cmp.Or(opts.Width, 200),
+		Height:            cmp.Or(opts.Height, 200),
 		UseContentSize:    true,
 		Frameless:         true,
 		Transparent:       true,

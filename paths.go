@@ -154,18 +154,9 @@ func userDir(home string, name PathName) string {
 	if dir := knownFolder(name); dir != "" {
 		return dir
 	}
-	folder := map[PathName]string{
-		PathDesktop: "Desktop", PathDocuments: "Documents", PathDownloads: "Downloads",
-		PathMusic: "Music", PathPictures: "Pictures", PathVideos: "Videos",
-	}[name]
-	if runtime.GOOS == "darwin" && name == PathVideos {
-		folder = "Movies"
-	}
+	folder := userFolderName(name)
 	if runtime.GOOS == "linux" {
-		key := map[PathName]string{
-			PathDesktop: "XDG_DESKTOP_DIR", PathDocuments: "XDG_DOCUMENTS_DIR", PathDownloads: "XDG_DOWNLOAD_DIR",
-			PathMusic: "XDG_MUSIC_DIR", PathPictures: "XDG_PICTURES_DIR", PathVideos: "XDG_VIDEOS_DIR",
-		}[name]
+		key := xdgUserDirKey(name)
 		if v := os.Getenv(key); v != "" {
 			return strings.Replace(v, "$HOME", home, 1)
 		}
@@ -185,4 +176,45 @@ func userDir(home string, name PathName) string {
 		}
 	}
 	return filepath.Join(home, folder)
+}
+
+func userFolderName(name PathName) string {
+	switch name {
+	case PathDesktop:
+		return "Desktop"
+	case PathDocuments:
+		return "Documents"
+	case PathDownloads:
+		return "Downloads"
+	case PathMusic:
+		return "Music"
+	case PathPictures:
+		return "Pictures"
+	case PathVideos:
+		if runtime.GOOS == "darwin" {
+			return "Movies"
+		}
+		return "Videos"
+	default:
+		return ""
+	}
+}
+
+func xdgUserDirKey(name PathName) string {
+	switch name {
+	case PathDesktop:
+		return "XDG_DESKTOP_DIR"
+	case PathDocuments:
+		return "XDG_DOCUMENTS_DIR"
+	case PathDownloads:
+		return "XDG_DOWNLOAD_DIR"
+	case PathMusic:
+		return "XDG_MUSIC_DIR"
+	case PathPictures:
+		return "XDG_PICTURES_DIR"
+	case PathVideos:
+		return "XDG_VIDEOS_DIR"
+	default:
+		return ""
+	}
 }
