@@ -716,8 +716,8 @@ func (b *Backend) showNotification(n *platform.Notification) error {
 	if n.Silent {
 		hints = append(hints, gVariantNewDictEntry(gVariantNewString(cs("suppress-sound")), gVariantNewVariant(gVariantNewBoolean(true))))
 	}
-	if len(n.Image) > 0 && notificationImageHint != nil {
-		if hint := notificationImageHint(n.Image); hint != 0 {
+	if len(n.Image) > 0 {
+		if hint := imageHint(n.Image); hint != 0 {
 			hints = append(hints, hint)
 		}
 	}

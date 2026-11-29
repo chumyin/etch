@@ -606,7 +606,7 @@ func (b *Backend) drawItem(hwnd uintptr, l *menuLook, d *drawItemStruct) {
 		}
 		if l.icons {
 			box := toPx(platform.MenuIconSize, dpi)
-			if ic := l.icon; ic != nil && drawMenuIcon != nil {
+			if ic := l.icon; ic != nil {
 				// A template icon in the text's color; one in color
 				// faded when the item is disabled.
 				opacity := 1.0
@@ -619,7 +619,7 @@ func (b *Backend) drawItem(hwnd uintptr, l *menuLook, d *drawItemStruct) {
 				if layout, _, _ := procGetLayout.Call(dc); layout&layoutRTL != 0 {
 					at = r.Right - x - box
 				}
-				drawMenuIcon(img.px, r.Right-r.Left, ic, at, r.Top+(r.Bottom-r.Top-box)/2, box, dibColor(fore), opacity)
+				drawItemIcon(img.px, r.Right-r.Left, ic, at, r.Top+(r.Bottom-r.Top-box)/2, box, dibColor(fore), opacity)
 			}
 			x += toPx(menuIconColumn, dpi)
 		}

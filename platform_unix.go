@@ -13,7 +13,6 @@ import (
 func quitOnSignals() {
 	ch := make(chan os.Signal, 1)
 	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGTERM} {
-		// Keep signals ignored by the parent, e.g. SIGINT for background jobs.
 		if !signal.Ignored(s) {
 			signal.Notify(ch, s)
 		}

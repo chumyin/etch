@@ -22,23 +22,6 @@ import (
 // Until the taskbar button exists nothing reaches the shell; the buttons
 // wait for TaskbarButtonCreated.
 
-// thumbSet, thumbApply and thumbClicked are the toolbar's code, linked when
-// the app first sets one (LinkThumbBars): SetThumbBar, applyTaskbar and the
-// window proc run in every app, and only call them.
-var (
-	thumbSet     func(*window, []platform.ThumbButton) error
-	thumbApply   func(*window)
-	thumbClicked func(*window, uint16)
-)
-
-// LinkThumbBars links the code of the thumbnail toolbar, when the app
-// first sets one.
-func LinkThumbBars() {
-	thumbSet = (*window).setThumbBar
-	thumbApply = (*window).applyThumbBar
-	thumbClicked = (*window).thumbButtonClicked
-}
-
 // More ITaskbarList3 vtable indices and a thumbnail toolbar button's
 // masks, flags and notification (ShObjIdl_core.h).
 const (
@@ -92,10 +75,9 @@ func (b *thumbButton) setFlags(disabled, hidden bool) {
 	}
 }
 
-// SetThumbBar sets the window's thumbnail toolbar; its body is thumbSet,
-// so apps without one don't carry it.
+// SetThumbBar sets the window's thumbnail toolbar.
 func (w *window) SetThumbBar(buttons []platform.ThumbButton) error {
-	return thumbSet(w, buttons)
+	return w.setThumbBar(buttons)
 }
 
 // setThumbBar keeps the buttons and, when the shell has the taskbar button,

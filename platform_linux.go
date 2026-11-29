@@ -1,4 +1,4 @@
-//go:build linux && !android && (amd64 || arm64) && !android
+//go:build linux && !android && (amd64 || arm64)
 
 package etch
 
@@ -8,5 +8,3 @@ import (
 )
 
 func newBackend() platform.Backend { return linux.New() }
-
-func linkMenuIcons() { linux.LinkMenuIcons() }

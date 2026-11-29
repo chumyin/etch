@@ -8,14 +8,6 @@ import (
 	"github.com/ekesti/etch/internal/platform"
 )
 
-// notificationImageHint is imageHint once LinkNotificationImages links
-// it: the backend's methods are linked into every app, and only call it.
-var notificationImageHint func(image []byte) ptr
-
-// LinkNotificationImages links the code of notifications' images, when
-// the app first makes a notification with one.
-func LinkNotificationImages() { notificationImageHint = imageHint }
-
 var (
 	notifyImageOnce sync.Once
 

@@ -57,9 +57,6 @@ func NewNotification(opts NotificationOptions) *Notification {
 		id = "etch-" + appfile.RandomText()
 	}
 	opts.Image = slices.Clone(opts.Image)
-	if len(opts.Image) > 0 {
-		linkNotificationImages()
-	}
 	if opts.Sender != nil {
 		sender := *opts.Sender
 		sender.Name = cmp.Or(sender.Name, opts.Title)

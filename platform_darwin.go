@@ -8,5 +8,3 @@ import (
 )
 
 func newBackend() platform.Backend { return darwin.New() }
-
-func linkMenuIcons() { darwin.LinkMenuIcons() }

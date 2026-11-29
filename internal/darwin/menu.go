@@ -400,10 +400,10 @@ func applyItemState(item id, it *platform.MenuItem) {
 	if it.Type != platform.MenuItemSeparator {
 		applyItemSubtitle(item, it)
 	}
-	if it.Type != platform.MenuItemSeparator && menuImage != nil {
+	if it.Type != platform.MenuItemSeparator {
 		var img id
 		if it.Icon != nil {
-			img = menuImage(it.Icon)
+			img = iconImage(it.Icon)
 		}
 		if send(item, "image") != img {
 			send(item, "setImage:", uintptr(img))
@@ -1102,8 +1102,8 @@ func updateKeepOpenView(view id, it *platform.MenuItem, tab float64) (relayout b
 	}
 	if icon := send(view, "viewWithTag:", menuViewIcon); icon != 0 {
 		var image id
-		if it.Icon != nil && menuImage != nil {
-			image = menuImage(it.Icon)
+		if it.Icon != nil {
+			image = iconImage(it.Icon)
 		}
 		send(icon, "setImage:", uintptr(image))
 		send(icon, "setHidden:", boolArg(image == 0))
@@ -1332,13 +1332,6 @@ func setMenuBadgeColors(view id) {
 	}
 	send(field, "setTextColor:", uintptr(keepOpenBadgeTextColor(style)))
 }
-
-// menuImage is iconImage once LinkMenuIcons links it, when the app first
-// gives a menu item an icon.
-var menuImage func(ic *platform.MenuIcon) id
-
-// LinkMenuIcons links the code of the icons of menu items.
-func LinkMenuIcons() { menuImage = iconImage }
 
 // iconImage returns the NSImage of an icon, made once and released once
 // no snapshot holds the icon: AppKit draws it at 16 points, keeping its

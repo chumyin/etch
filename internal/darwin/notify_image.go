@@ -8,15 +8,6 @@ import (
 	"unsafe"
 )
 
-// attachNotificationImage is attachImage once LinkNotificationImages
-// links it: the backend's methods are linked into every app, and only
-// call it.
-var attachNotificationImage func(content id, image []byte, done func(error)) func(error)
-
-// LinkNotificationImages links the code of notifications' images, when
-// the app first makes a notification with one.
-func LinkNotificationImages() { attachNotificationImage = attachImage }
-
 // attachImage gives a notification's content its image, as an attachment,
 // which UserNotifications makes only of a file, its format told by its
 // extension. The system moves the file into its own store as it adds the

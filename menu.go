@@ -548,7 +548,6 @@ func NewMenuIcon(data []byte, template bool) (*MenuIcon, error) {
 	if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
 		return nil, err
 	}
-	linkMenuIcons()
 	menuMu.Lock()
 	defer menuMu.Unlock()
 	return &MenuIcon{menuIcon(data, template)}, nil

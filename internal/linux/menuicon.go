@@ -18,14 +18,6 @@ import (
 // "icon-data" property of the items exported (a PNG), which the parser of
 // GTK menus would not give a check item.
 
-// setMenuItemIcon is setItemIcon once LinkMenuIcons links it: the
-// backend's methods are linked into every app, and only call it.
-var setMenuItemIcon func(n *nativeItem, ic *platform.MenuIcon)
-
-// LinkMenuIcons links the code of the icons of menu items, when the app
-// first gives an item one.
-func LinkMenuIcons() { setMenuItemIcon = setItemIcon }
-
 var (
 	menuIconOnce sync.Once
 

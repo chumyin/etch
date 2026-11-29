@@ -526,8 +526,8 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 			r = w.placing
 		}
 		procSetWindowPos.Call(w.hwnd, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), swpNoZOrder|swpNoActivate)
-		if badgeApply != nil && w.b.badge != "" {
-			badgeApply(w) // drawn at the new DPI
+		if w.b.badge != "" {
+			w.applyBadge() // drawn at the new DPI
 		}
 		if w.surface != nil && len(w.surface.lastOverlays) > 0 {
 			w.surface.PlaceOverlays(w.surface.lastOverlays)
@@ -572,8 +572,8 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 		return 0, false
 	case wmCommand:
 		if hiword(wp) == thbnClicked && lp == 0 { // a thumbnail toolbar button
-			if thumbClicked != nil {
-				thumbClicked(w, loword(wp))
+			if len(w.thumb.buttons) > 0 {
+				w.thumbButtonClicked(loword(wp))
 			}
 			return 0, true
 		}

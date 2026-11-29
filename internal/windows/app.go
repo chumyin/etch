@@ -542,11 +542,8 @@ func (a appController) Unhide() {
 func (a appController) IsHidden() bool { return len(a.b.hidden) > 0 }
 func (a appController) SetBadge(label string) {
 	a.b.badge = label
-	if badgeApply == nil {
-		return
-	}
 	for _, w := range a.b.windows {
-		badgeApply(w)
+		w.applyBadge()
 	}
 }
 

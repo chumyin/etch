@@ -158,8 +158,6 @@ func TestMenuKeepOpenView(t *testing.T) {
 func TestMenuKeepOpenSubtitleAndIcon(t *testing.T) {
 	load()
 	registerMenuTarget()
-	LinkMenuIcons()
-	defer func() { menuImage = nil }()
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
 	if err != nil {
 		t.Fatal(err)
@@ -679,8 +677,6 @@ func TestMenuKeepOpenHiddenRowRelayouts(t *testing.T) {
 func TestMenuKeepOpenFirstIconShiftsLabels(t *testing.T) {
 	load()
 	registerMenuTarget()
-	LinkMenuIcons()
-	defer func() { menuImage = nil }()
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
 	if err != nil {
 		t.Fatal(err)

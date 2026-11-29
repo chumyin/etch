@@ -268,10 +268,10 @@ func buildItem(it *platform.MenuItem, accel ptr, owner, windowID int, bar bool) 
 	}
 	applyState(item, it, check)
 	n := nativeItem{owner: owner, item: item, check: check, windowID: windowID, disabled: !it.Enabled, bar: bar}
-	if it.Icon != nil && it.Type != platform.MenuItemSeparator && !bar && setMenuItemIcon != nil {
+	if it.Icon != nil && it.Type != platform.MenuItemSeparator && !bar {
 		n.icon = it.Icon
 		if windowID != 0 {
-			setMenuItemIcon(&n, it.Icon) // a tray's once its menu is exported
+			setItemIcon(&n, it.Icon) // a tray's once its menu is exported
 		}
 	}
 	itemsByID[it.ID] = append(itemsByID[it.ID], n)
@@ -450,9 +450,9 @@ func (b *Backend) UpdateMenuItem(it *platform.MenuItem) {
 			} else {
 				gtkMenuItemSetLabel(n.item, cs(it.LabelWithSubtitleAndBadge()))
 			}
-			if it.Icon != n.icon && !n.bar && setMenuItemIcon != nil {
+			if it.Icon != n.icon && !n.bar {
 				n.icon = it.Icon
-				setMenuItemIcon(n, it.Icon)
+				setItemIcon(n, it.Icon)
 			}
 		}
 		applyState(n.item, it, n.check)
@@ -790,7 +790,7 @@ func (t *tray) SetMenu(m *platform.Menu) {
 	for _, list := range itemsByID {
 		for _, n := range list {
 			if n.owner == t.owner && n.icon != nil {
-				setMenuItemIcon(&n, n.icon)
+				setItemIcon(&n, n.icon)
 			}
 		}
 	}

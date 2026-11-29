@@ -502,8 +502,8 @@ func (b *Backend) showNotification(n *platform.Notification) error {
 	if n.Silent {
 		d.InfoFlags |= niifNoSound
 	}
-	if len(n.Image) > 0 && notificationIcon != nil {
-		if t.balloon = notificationIcon(n.Image, dpiOf(b.appHwnd)); t.balloon != 0 {
+	if len(n.Image) > 0 {
+		if t.balloon = balloonIcon(n.Image, dpiOf(b.appHwnd)); t.balloon != 0 {
 			d.BalloonIcon = t.balloon
 			d.InfoFlags |= niifLargeIcon
 		}

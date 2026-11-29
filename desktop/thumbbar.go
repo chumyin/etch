@@ -52,7 +52,6 @@ func SetThumbBar(win *etch.Window, buttons []ThumbButton) error {
 			Hidden:   b.Hidden,
 		}
 	}
-	host.OnMain(linkThumbBars)
 	return host.SetWindowThumbBar(win, native, func(id int) {
 		if id >= 0 && id < len(updated) && updated[id].Click != nil {
 			updated[id].Click(&updated[id], win)

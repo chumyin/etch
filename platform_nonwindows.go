@@ -2,5 +2,6 @@
 
 package etch
 
-// knownFolder is "" where the system keeps no known folders.
+func (w *Window) contentCorners() func() float64 { return nil }
+
 func knownFolder(PathName) string { return "" }

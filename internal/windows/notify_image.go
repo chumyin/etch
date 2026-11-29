@@ -10,14 +10,6 @@ import (
 	"github.com/ekesti/etch/internal/platform"
 )
 
-// notificationIcon is balloonIcon once LinkNotificationImages links it:
-// the backend's methods are linked into every app, and only call it.
-var notificationIcon func(image []byte, dpi int) uintptr
-
-// LinkNotificationImages links the code of notifications' images, when
-// the app first makes a notification with one.
-func LinkNotificationImages() { notificationIcon = balloonIcon }
-
 // balloonIcon makes the icon a balloon shows of a notification's image in
 // place of the tray's: a large one (NIIF_LARGE_ICON), which a balloon
 // draws the size of an icon (SM_CXICON), but the toast Windows 10 and

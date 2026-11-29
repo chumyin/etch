@@ -87,8 +87,6 @@ func TestMenuBadgeTitle(t *testing.T) {
 // in the same column as the items without one.
 func TestMenuBadgeIconColumn(t *testing.T) {
 	load()
-	LinkMenuIcons()
-	defer func() { menuImage = nil }()
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
 	if err != nil {
 		t.Fatal(err)

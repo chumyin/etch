@@ -45,18 +45,6 @@ type iconKey struct {
 
 const noTint = 1 << 24
 
-// menuIconBitmap and drawMenuIcon are the code of the icons, which
-// LinkMenuIcons links: the backend's methods are linked into every app,
-// and only call them.
-var (
-	menuIconBitmap func(ic *platform.MenuIcon, dpi int, tint uint32) uintptr
-	drawMenuIcon   func(px []uint32, stride int32, ic *platform.MenuIcon, x, y, box int32, tint uint32, opacity float64)
-)
-
-// LinkMenuIcons links the code of the icons of menu items, when the app
-// first gives an item one.
-func LinkMenuIcons() { menuIconBitmap, drawMenuIcon = iconBitmap, drawItemIcon }
-
 // drawItemIcon draws an icon over an item's pixels (drawIcon), a template
 // one in the color tint.
 func drawItemIcon(px []uint32, stride int32, ic *platform.MenuIcon, x, y, box int32, tint uint32, opacity float64) {
@@ -206,10 +194,7 @@ func setItemBitmap(menu uintptr, item uint32, byPosition bool, bmp uintptr) {
 // addBitmap makes the bitmap of an icon for a menu of owner, which frees it
 // as it drops its items.
 func (t *menuTable) addBitmap(owner int, ic *platform.MenuIcon, dpi int, tint uint32) uintptr {
-	if menuIconBitmap == nil {
-		return 0
-	}
-	bmp := menuIconBitmap(ic, dpi, tint)
+	bmp := iconBitmap(ic, dpi, tint)
 	if bmp != 0 {
 		if t.bitmaps == nil {
 			t.bitmaps = map[uintptr]int{}

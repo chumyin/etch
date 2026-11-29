@@ -675,9 +675,6 @@ func (d *Dock) Menu() *Menu {
 // Linux on the launcher entry where the dock supports it.
 func (d *Dock) SetBadge(text string) {
 	needsApp("App.Dock.SetBadge")
-	if text != "" {
-		linkBadges()
-	}
 	onMain(func() { backend().App().SetBadge(text) })
 }
 

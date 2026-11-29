@@ -74,11 +74,11 @@ func (w *window) applyTaskbar() {
 		return
 	}
 	w.applyProgress(tl)
-	if thumbApply != nil {
-		thumbApply(w)
+	if len(w.thumb.buttons) > 0 {
+		w.applyThumbBar()
 	}
-	if badgeApply != nil && w.b.badge != "" {
-		badgeApply(w)
+	if w.b.badge != "" {
+		w.applyBadge()
 	}
 }
 
@@ -176,14 +176,6 @@ func (w *window) freeIcons() {
 // a small icon at the window's DPI, as the overlays of Teams and
 // Chromium's web apps are. A count past 99 shows as 99+, which still
 // reads in 16 pixels; screen readers read the whole text.
-
-// badgeApply is applyBadge, linked when the app first sets a badge
-// (LinkBadges): SetBadge, applyTaskbar and the window proc run in every
-// app, and only call it.
-var badgeApply func(*window)
-
-// LinkBadges links the code of badges, when the app first sets one.
-func LinkBadges() { badgeApply = (*window).applyBadge }
 
 // badgeRed is the disc's color, a DIB pixel: Windows 11's critical fill
 // (SystemFillColorCritical).
