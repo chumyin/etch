@@ -3,9 +3,14 @@
 package windows
 
 import (
+	"bytes"
+	"image"
+	"image/draw"
+	"image/png"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/menuicon"
+	xdraw "golang.org/x/image/draw"
+
 	"github.com/ekesti/etch/internal/platform"
 )
 
@@ -20,11 +25,17 @@ const (
 	menuIconColumn = platform.MenuIconSize + 12 // the icon, and the gap after it
 )
 
+// menuImage holds premultiplied 0xAARRGGBB pixels (matching 32-bit Windows DIBs).
+type menuImage struct {
+	W, H int
+	Px   []uint32
+}
+
 // iconPixels is what an icon is decoded to, once (MenuIcon.Native), with
-// its pixels at the sizes and in the colors menus asked for.
+// its scaled/tinted bitmaps cached by (box, tint).
 type iconPixels struct {
-	img   *menuicon.Image
-	sized map[iconKey]*menuicon.Image
+	rgba  *image.RGBA
+	sized map[iconKey]*menuImage
 }
 
 type iconKey struct {
@@ -57,13 +68,19 @@ func drawItemIcon(px []uint32, stride int32, ic *platform.MenuIcon, x, y, box in
 // iconAt returns the pixels of an icon fit to a box of box pixels, a
 // template one in the color tint (0xRRGGBB), or nil for an image that
 // cannot be decoded.
-func iconAt(ic *platform.MenuIcon, box int32, tint uint32) *menuicon.Image {
+func iconAt(ic *platform.MenuIcon, box int32, tint uint32) *menuImage {
 	p, _ := ic.Native(func() any {
-		img, err := menuicon.Decode(ic.PNG)
+		src, err := png.Decode(bytes.NewReader(ic.PNG))
 		if err != nil {
 			return nil
 		}
-		return &iconPixels{img: img, sized: map[iconKey]*menuicon.Image{}}
+		b := src.Bounds()
+		rgba, ok := src.(*image.RGBA)
+		if !ok || b.Min.X != 0 || b.Min.Y != 0 {
+			rgba = image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+			draw.Draw(rgba, rgba.Bounds(), src, b.Min, draw.Src)
+		}
+		return &iconPixels{rgba: rgba, sized: map[iconKey]*menuImage{}}
 	}).(*iconPixels)
 	if p == nil || box <= 0 {
 		return nil
@@ -75,18 +92,41 @@ func iconAt(ic *platform.MenuIcon, box int32, tint uint32) *menuicon.Image {
 	if img := p.sized[k]; img != nil {
 		return img
 	}
-	w, h := platform.FitIcon(p.img.W, p.img.H, int(box))
-	img := p.img.Scale(w, h)
-	if tint != noTint {
-		img = img.Tint(tint)
+	sb := p.rgba.Bounds()
+	w, h := platform.FitIcon(sb.Dx(), sb.Dy(), int(box))
+	scaled := p.rgba
+	if w != sb.Dx() || h != sb.Dy() {
+		scaled = image.NewRGBA(image.Rect(0, 0, w, h))
+		xdraw.BiLinear.Scale(scaled, scaled.Bounds(), p.rgba, sb, xdraw.Src, nil)
 	}
+	img := menuImageFromRGBA(scaled, tint)
 	p.sized[k] = img
 	return img
 }
 
+func menuImageFromRGBA(rgba *image.RGBA, tint uint32) *menuImage {
+	w, h := rgba.Bounds().Dx(), rgba.Bounds().Dy()
+	out := &menuImage{W: w, H: h, Px: make([]uint32, w*h)}
+	cr, cg, cb := tint>>16&0xFF, tint>>8&0xFF, tint&0xFF
+	for y := range h {
+		row := rgba.Pix[y*rgba.Stride:]
+		dst := out.Px[y*w:]
+		for x := range w {
+			r, g, b, a := uint32(row[4*x]), uint32(row[4*x+1]), uint32(row[4*x+2]), uint32(row[4*x+3])
+			if tint != noTint {
+				r = (cr*a + 127) / 255
+				g = (cg*a + 127) / 255
+				b = (cb*a + 127) / 255
+			}
+			dst[x] = a<<24 | r<<16 | g<<8 | b
+		}
+	}
+	return out
+}
+
 // drawIcon draws an icon's pixels over those of an opaque bitmap of width
 // stride, centered in the box of box pixels at x, y, at an opacity.
-func drawIcon(px []uint32, stride int32, img *menuicon.Image, x, y, box int32, opacity float64) {
+func drawIcon(px []uint32, stride int32, img *menuImage, x, y, box int32, opacity float64) {
 	x += (box - int32(img.W)) / 2
 	y += (box - int32(img.H)) / 2
 	height := int32(len(px)) / stride
@@ -101,10 +141,26 @@ func drawIcon(px []uint32, stride int32, img *menuicon.Image, x, y, box int32, o
 				continue
 			}
 			if p := img.Px[int(sy)*img.W+int(sx)]; p>>24 != 0 {
-				px[dy*stride+dx] = menuicon.Over(p, px[dy*stride+dx], opacity)
+				px[dy*stride+dx] = overOpaquePixel(p, px[dy*stride+dx], opacity)
 			}
 		}
 	}
+}
+
+func overOpaquePixel(src, dst uint32, opacity float64) uint32 {
+	a := float64(src>>24) / 255 * opacity
+	mix := func(shift uint) uint32 {
+		s, d := float64(src>>shift&0xFF)*opacity, float64(dst>>shift&0xFF)
+		v := s + d*(1-a)
+		if v <= 0 {
+			return 0
+		}
+		if v >= 255 {
+			return 255 << shift
+		}
+		return uint32(v+0.5) << shift
+	}
+	return mix(16) | mix(8) | mix(0)
 }
 
 // iconBitmap makes the bitmap of an item of Windows 10's menus: a 32-bit

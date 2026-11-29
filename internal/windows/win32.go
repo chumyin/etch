@@ -233,14 +233,7 @@ var (
 	procGetDpiForMonitor = shcore.NewProc("GetDpiForMonitor")
 
 	// advapi32
-	procRegOpenKeyExW    = advapi32.NewProc("RegOpenKeyExW")
-	procRegQueryValueExW = advapi32.NewProc("RegQueryValueExW")
-	procRegCloseKey      = advapi32.NewProc("RegCloseKey")
-	procRegCreateKeyExW  = advapi32.NewProc("RegCreateKeyExW")
-	procRegSetValueExW   = advapi32.NewProc("RegSetValueExW")
-	procRegDeleteValueW  = advapi32.NewProc("RegDeleteValueW")
-	procRegDeleteTreeW   = advapi32.NewProc("RegDeleteTreeW")
-	procRegEnumKeyExW    = advapi32.NewProc("RegEnumKeyExW")
+	procRegDeleteTreeW = advapi32.NewProc("RegDeleteTreeW")
 
 	// ntdll
 	procRtlGetVersion = ntdll.NewProc("RtlGetVersion")
@@ -735,25 +728,4 @@ func commonControl(name string) uintptr {
 	cname := append([]byte(name), 0)
 	p, _, _ := procGetProcAddress.Call(h, uintptr(unsafe.Pointer(&cname[0])))
 	return p
-}
-
-const (
-	hkeyCurrentUser  = 0x80000001
-	hkeyLocalMachine = 0x80000002
-	keyQueryValue    = 0x0001
-)
-
-// regDWORD reads a DWORD value, reporting whether it exists.
-func regDWORD(root uintptr, path, name string) (uint32, bool) {
-	var key uintptr
-	if r, _, _ := procRegOpenKeyExW.Call(root, uintptr(unsafe.Pointer(u16(path))), 0, keyQueryValue, uintptr(unsafe.Pointer(&key))); r != 0 {
-		return 0, false
-	}
-	defer procRegCloseKey.Call(key)
-	var typ, v uint32
-	size := uint32(4)
-	if r, _, _ := procRegQueryValueExW.Call(key, uintptr(unsafe.Pointer(u16(name))), 0, uintptr(unsafe.Pointer(&typ)), uintptr(unsafe.Pointer(&v)), uintptr(unsafe.Pointer(&size))); r != 0 {
-		return 0, false
-	}
-	return v, true
 }

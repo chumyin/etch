@@ -4,6 +4,7 @@ package windows
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"unsafe"
+
+	"golang.org/x/sys/windows/registry"
 )
 
 func TestMain(m *testing.M) {
@@ -63,14 +66,13 @@ func TestMain(m *testing.M) {
 // anything. Preserve the types and raw data too, even for non-DWORD values.
 func saveRecycleBinSettings(t *testing.T, path string) error {
 	t.Helper()
-	var key uintptr
-	r, _, _ := procRegOpenKeyExW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(u16(path))), 0, keyQueryValue, uintptr(unsafe.Pointer(&key)))
-	missing := syscall.Errno(r) == syscall.ERROR_FILE_NOT_FOUND || syscall.Errno(r) == syscall.ERROR_PATH_NOT_FOUND
-	if r != 0 && !missing {
-		return fmt.Errorf("RegOpenKeyEx(%s): %w", path, syscall.Errno(r))
+	key, err := registry.OpenKey(hkeyCurrentUser, path, registry.QUERY_VALUE)
+	missing := errors.Is(err, registry.ErrNotExist)
+	if err != nil && !missing {
+		return fmt.Errorf("OpenKey(%s): %w", path, err)
 	}
 	if !missing {
-		defer procRegCloseKey.Call(key)
+		defer key.Close()
 	}
 	values := []struct {
 		name string
@@ -80,21 +82,21 @@ func saveRecycleBinSettings(t *testing.T, path string) error {
 	if !missing {
 		for i := range values {
 			v := &values[i]
-			var size uint32
-			r, _, _ := procRegQueryValueExW.Call(key, uintptr(unsafe.Pointer(u16(v.name))), 0, uintptr(unsafe.Pointer(&v.kind)), 0, uintptr(unsafe.Pointer(&size)))
-			if syscall.Errno(r) == syscall.ERROR_FILE_NOT_FOUND {
+			size, kind, err := key.GetValue(v.name, nil)
+			if errors.Is(err, registry.ErrNotExist) {
 				continue
 			}
-			if r != 0 {
-				return fmt.Errorf("RegQueryValueEx(%s): %w", v.name, syscall.Errno(r))
+			if err != nil {
+				return fmt.Errorf("GetValue(%s): %w", v.name, err)
 			}
+			v.kind = kind
 			v.data = make([]byte, size)
 			if size > 0 {
-				r, _, _ = procRegQueryValueExW.Call(key, uintptr(unsafe.Pointer(u16(v.name))), 0, uintptr(unsafe.Pointer(&v.kind)), uintptr(unsafe.Pointer(&v.data[0])), uintptr(unsafe.Pointer(&size)))
-				if r != 0 {
-					return fmt.Errorf("RegQueryValueEx(%s): %w", v.name, syscall.Errno(r))
+				n, kind, err := key.GetValue(v.name, v.data)
+				if err != nil {
+					return fmt.Errorf("GetValue(%s): %w", v.name, err)
 				}
-				v.data = v.data[:size]
+				v.kind, v.data = kind, v.data[:n]
 			}
 		}
 	}
@@ -121,17 +123,21 @@ func saveRecycleBinSettings(t *testing.T, path string) error {
 }
 
 func writeRegistryValue(path, name string, kind uint32, data []byte) error {
-	var key uintptr
-	if r, _, _ := procRegCreateKeyExW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(u16(path))), 0, 0, 0, keySetValue, 0, uintptr(unsafe.Pointer(&key)), 0); r != 0 {
-		return fmt.Errorf("RegCreateKeyEx(%s): %w", path, syscall.Errno(r))
+	key, _, err := registry.CreateKey(hkeyCurrentUser, path, registry.SET_VALUE)
+	if err != nil {
+		return fmt.Errorf("CreateKey(%s): %w", path, err)
 	}
-	defer procRegCloseKey.Call(key)
-	var p *byte
-	if len(data) > 0 {
-		p = &data[0]
+	defer key.Close()
+	switch kind {
+	case registry.DWORD:
+		if len(data) == 4 {
+			return key.SetDWordValue(name, binary.LittleEndian.Uint32(data))
+		}
+	case registry.BINARY:
+		return key.SetBinaryValue(name, data)
 	}
-	if r, _, _ := procRegSetValueExW.Call(key, uintptr(unsafe.Pointer(u16(name))), 0, uintptr(kind), uintptr(unsafe.Pointer(p)), uintptr(len(data))); r != 0 {
-		return fmt.Errorf("RegSetValueEx(%s): %w", name, syscall.Errno(r))
+	if err := key.SetBinaryValue(name, data); err != nil {
+		return fmt.Errorf("SetValue(%s): %w", name, err)
 	}
 	return nil
 }

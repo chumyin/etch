@@ -6,79 +6,95 @@ import (
 	"fmt"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows/registry"
 )
 
-// Registry access for the settings of the current user.
+// Registry access for the settings of the current user and system.
 
 const (
-	keySetValue = 0x0002
-	regSz       = 1
+	hkeyCurrentUser  = registry.CURRENT_USER
+	hkeyLocalMachine = registry.LOCAL_MACHINE
 )
 
-// regGet reads a string value, reporting whether it exists.
-func regGet(root uintptr, path, name string) (string, bool) {
-	data, ok := regGetBytes(root, path, name)
-	if !ok {
-		return "", false
+// regDWORD reads a DWORD value, reporting whether it exists.
+func regDWORD(root registry.Key, path, name string) (uint32, bool) {
+	k, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
+	if err != nil {
+		return 0, false
 	}
-	buf := make([]uint16, len(data)/2)
-	for i := range buf {
-		buf[i] = uint16(data[2*i]) | uint16(data[2*i+1])<<8
+	defer k.Close()
+	v, _, err := k.GetIntegerValue(name)
+	if err != nil {
+		return 0, false
 	}
-	return syscall.UTF16ToString(buf), true
+	return uint32(v), true
 }
 
-// regGetBytes reads a value as it is stored, reporting whether it exists.
-func regGetBytes(root uintptr, path, name string) ([]byte, bool) {
-	var key uintptr
-	if r, _, _ := procRegOpenKeyExW.Call(root, uintptr(unsafe.Pointer(u16(path))), 0, keyQueryValue, uintptr(unsafe.Pointer(&key))); r != 0 {
+// regGet reads a string value, reporting whether it exists.
+func regGet(root registry.Key, path, name string) (string, bool) {
+	k, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
+	if err != nil {
+		return "", false
+	}
+	defer k.Close()
+	s, _, err := k.GetStringValue(name)
+	if err != nil {
+		return "", false
+	}
+	return s, true
+}
+
+// regGetBytes reads a value as raw bytes, reporting whether it exists.
+func regGetBytes(root registry.Key, path, name string) ([]byte, bool) {
+	k, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
+	if err != nil {
 		return nil, false
 	}
-	defer procRegCloseKey.Call(key)
-	var size uint32
-	if r, _, _ := procRegQueryValueExW.Call(key, uintptr(unsafe.Pointer(u16(name))), 0, 0, 0, uintptr(unsafe.Pointer(&size))); r != 0 {
+	defer k.Close()
+	n, _, err := k.GetValue(name, nil)
+	if err != nil {
 		return nil, false
 	}
-	data := make([]byte, size)
-	if size > 0 {
-		if r, _, _ := procRegQueryValueExW.Call(key, uintptr(unsafe.Pointer(u16(name))), 0, 0, uintptr(unsafe.Pointer(&data[0])), uintptr(unsafe.Pointer(&size))); r != 0 {
+	data := make([]byte, n)
+	if n > 0 {
+		n, _, err = k.GetValue(name, data)
+		if err != nil {
 			return nil, false
 		}
 	}
-	return data[:size], true
+	return data[:n], true
 }
 
 // regSet writes a string value, creating the key.
-func regSet(root uintptr, path, name, value string) error {
-	var key uintptr
-	if r, _, _ := procRegCreateKeyExW.Call(root, uintptr(unsafe.Pointer(u16(path))), 0, 0, 0, keySetValue, 0, uintptr(unsafe.Pointer(&key)), 0); r != 0 {
-		return fmt.Errorf("etch: cannot create registry key %s: %w", path, syscall.Errno(r))
+func regSet(root registry.Key, path, name, value string) error {
+	k, _, err := registry.CreateKey(root, path, registry.SET_VALUE)
+	if err != nil {
+		return fmt.Errorf("etch: cannot create registry key %s: %w", path, err)
 	}
-	defer procRegCloseKey.Call(key)
-	data := u16(value)
-	size := (len(syscall.StringToUTF16(value))) * 2 // with the terminating NUL
-	if r, _, _ := procRegSetValueExW.Call(key, uintptr(unsafe.Pointer(u16(name))), 0, regSz, uintptr(unsafe.Pointer(data)), uintptr(size)); r != 0 {
-		return fmt.Errorf("etch: cannot write registry value %s\\%s: %w", path, name, syscall.Errno(r))
+	defer k.Close()
+	if err := k.SetStringValue(name, value); err != nil {
+		return fmt.Errorf("etch: cannot write registry value %s\\%s: %w", path, name, err)
 	}
 	return nil
 }
 
 // regDeleteValue removes a value; a missing one is not an error.
-func regDeleteValue(root uintptr, path, name string) error {
-	var key uintptr
-	if r, _, _ := procRegOpenKeyExW.Call(root, uintptr(unsafe.Pointer(u16(path))), 0, keySetValue, uintptr(unsafe.Pointer(&key))); r != 0 {
+func regDeleteValue(root registry.Key, path, name string) error {
+	k, err := registry.OpenKey(root, path, registry.SET_VALUE)
+	if err != nil {
 		return nil
 	}
-	defer procRegCloseKey.Call(key)
-	if r, _, _ := procRegDeleteValueW.Call(key, uintptr(unsafe.Pointer(u16(name)))); r != 0 && syscall.Errno(r) != syscall.ERROR_FILE_NOT_FOUND {
-		return fmt.Errorf("etch: cannot delete registry value %s\\%s: %w", path, name, syscall.Errno(r))
+	defer k.Close()
+	if err := k.DeleteValue(name); err != nil && err != registry.ErrNotExist {
+		return fmt.Errorf("etch: cannot delete registry value %s\\%s: %w", path, name, err)
 	}
 	return nil
 }
 
 // regDeleteTree removes a key and everything in it.
-func regDeleteTree(root uintptr, path string) error {
-	if r, _, _ := procRegDeleteTreeW.Call(root, uintptr(unsafe.Pointer(u16(path)))); r != 0 && syscall.Errno(r) != syscall.ERROR_FILE_NOT_FOUND {
+func regDeleteTree(root registry.Key, path string) error {
+	if r, _, _ := procRegDeleteTreeW.Call(uintptr(root), uintptr(unsafe.Pointer(u16(path)))); r != 0 && syscall.Errno(r) != syscall.ERROR_FILE_NOT_FOUND {
 		return fmt.Errorf("etch: cannot delete registry key %s: %w", path, syscall.Errno(r))
 	}
 	return nil
