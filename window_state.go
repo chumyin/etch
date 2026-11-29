@@ -6,9 +6,9 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -115,14 +115,9 @@ func (f stateFile) SaveWindowStates(states map[string]WindowState) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(states, jsontext.WithIndent("  "))
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(path+".tmp", data, 0o644); err != nil {
-		return err
-	}
-	return appfile.Replace(path+".tmp", path)
+	return appfile.Write(path, func(w io.Writer) error {
+		return json.MarshalWrite(w, states, jsontext.WithIndent("  "))
+	})
 }
 
 // restoreWindowState applies the state saved under key to p, if the

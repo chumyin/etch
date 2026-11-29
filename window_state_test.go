@@ -113,7 +113,10 @@ func TestWindowState(t *testing.T) {
 
 	// A save that fails, as when Windows cannot replace a file that another
 	// program has open, keeps the states for the next one.
-	if err := os.Mkdir(file+".tmp", 0o755); err != nil { // no temporary file can be written
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file, 0o755); err != nil { // replace over target directory fails
 		t.Fatal(err)
 	}
 	want := WindowState{X: 1, Y: 2, Width: 300, Height: 200}
@@ -126,7 +129,7 @@ func TestWindowState(t *testing.T) {
 	if !kept {
 		t.Error("a failed save drops the states")
 	}
-	if err := os.Remove(file + ".tmp"); err != nil {
+	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
 	onMain(saveWindowStates)

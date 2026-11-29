@@ -93,13 +93,10 @@ func Write(path string, write func(io.Writer) error) error {
 
 func createSibling(path string) (*os.File, error) {
 	dir, base := filepath.Split(path)
-	for range 10 {
-		f, err := os.OpenFile(filepath.Join(dir, "."+base+"."+RandomText()[:8]+".tmp"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
-		if !errors.Is(err, fs.ErrExist) {
-			return f, err
-		}
+	if dir == "" {
+		dir = "."
 	}
-	return nil, errors.New("etch: cannot create a temporary file next to " + path)
+	return os.CreateTemp(dir, "."+base+".*.tmp")
 }
 
 func writeAndSync(f *os.File, write func(io.Writer) error) error {

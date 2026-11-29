@@ -3,6 +3,7 @@
 package etch
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,7 +57,8 @@ func writeLocaleFile(tag string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
-	if err := os.WriteFile(path+".tmp", []byte(tag+"\n"), 0o644); err == nil {
-		_ = appfile.Replace(path+".tmp", path)
-	}
+	_ = appfile.Write(path, func(w io.Writer) error {
+		_, err := io.WriteString(w, tag+"\n")
+		return err
+	})
 }
