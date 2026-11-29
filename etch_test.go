@@ -4,7 +4,6 @@ package etch
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"image/color"
@@ -772,28 +771,6 @@ func TestThemeWindowButtons(t *testing.T) {
 	}
 	if b := defaultWindowButtons("darwin"); !slices.Equal(b.Start, []string{"close", "minimize", "maximize"}) {
 		t.Errorf("defaultWindowButtons(darwin) = %+v", b)
-	}
-}
-
-func TestThemePreferencesJSON(t *testing.T) {
-	for _, tt := range []struct {
-		p    ThemePreferences
-		json string
-	}{
-		{ThemePreferences{TextScale: 1}, `{"accent":null,"reduceMotion":false,"reduceTransparency":false,"highContrast":false,"textScale":1}`},
-		{ThemePreferences{Accent: color.NRGBA{R: 255, G: 128, A: 255}, ReduceMotion: true, ReduceTransparency: true, HighContrast: true, TextScale: 1.5},
-			`{"accent":"#ff8000","reduceMotion":true,"reduceTransparency":true,"highContrast":true,"textScale":1.5}`},
-		{ThemePreferences{Accent: color.NRGBA{R: 255, G: 128, A: 128}, TextScale: 1}, `{"accent":"#ff800080","reduceMotion":false,"reduceTransparency":false,"highContrast":false,"textScale":1}`},
-	} {
-		b, err := json.Marshal(tt.p)
-		if err != nil || string(b) != tt.json {
-			t.Errorf("Marshal(%+v) = %s, %v, want %s", tt.p, b, err, tt.json)
-			continue
-		}
-		var back ThemePreferences
-		if err := json.Unmarshal(b, &back); err != nil || back != tt.p {
-			t.Errorf("Unmarshal(%s) = %+v, %v, want %+v", b, back, err, tt.p)
-		}
 	}
 }
 

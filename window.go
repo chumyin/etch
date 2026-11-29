@@ -210,8 +210,8 @@ type WindowState struct {
 	Y          int  `json:"y"`
 	Width      int  `json:"width"`
 	Height     int  `json:"height"`
-	Maximized  bool `json:"maximized,omitempty"`
-	FullScreen bool `json:"fullScreen,omitempty"`
+	Maximized  bool `json:"maximized,omitzero"`
+	FullScreen bool `json:"fullScreen,omitzero"`
 	// PixelX, PixelY, PixelWidth and PixelHeight are the normal bounds in
 	// the screen's pixels, which Windows keeps: where displays have
 	// different scales, X and Y change with the scales, and earlier

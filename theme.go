@@ -1,7 +1,6 @@
 package etch
 
 import (
-	"encoding/json/v2"
 	"fmt"
 	"image/color"
 	"log"
@@ -82,55 +81,6 @@ func themePreferences(p platform.Preferences) ThemePreferences {
 		prefs.TextScale = 1
 	}
 	return prefs
-}
-
-type themePreferencesJSON struct {
-	Accent             *string `json:"accent"`
-	ReduceMotion       bool    `json:"reduceMotion"`
-	ReduceTransparency bool    `json:"reduceTransparency"`
-	HighContrast       bool    `json:"highContrast"`
-	TextScale          float64 `json:"textScale"`
-}
-
-// MarshalJSON encodes the preferences with Accent as "#rrggbb"
-// ("#rrggbbaa" when not opaque), or null where the desktop has none.
-func (p ThemePreferences) MarshalJSON() ([]byte, error) {
-	v := themePreferencesJSON{
-		ReduceMotion:       p.ReduceMotion,
-		ReduceTransparency: p.ReduceTransparency,
-		HighContrast:       p.HighContrast,
-		TextScale:          p.TextScale,
-	}
-	if c := p.Accent; c.A != 0 {
-		s := fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
-		if c.A != 255 {
-			s += fmt.Sprintf("%02x", c.A)
-		}
-		v.Accent = &s
-	}
-	return json.Marshal(v)
-}
-
-// UnmarshalJSON decodes what MarshalJSON encodes.
-func (p *ThemePreferences) UnmarshalJSON(b []byte) error {
-	var v themePreferencesJSON
-	if err := json.Unmarshal(b, &v); err != nil {
-		return err
-	}
-	*p = ThemePreferences{
-		ReduceMotion:       v.ReduceMotion,
-		ReduceTransparency: v.ReduceTransparency,
-		HighContrast:       v.HighContrast,
-		TextScale:          v.TextScale,
-	}
-	if v.Accent != nil {
-		c, err := parseColor(*v.Accent)
-		if err != nil {
-			return err
-		}
-		p.Accent = color.NRGBA{R: c.R, G: c.G, B: c.B, A: c.A}
-	}
-	return nil
 }
 
 // Source returns the appearance override.

@@ -3,7 +3,6 @@
 package desktop
 
 import (
-	"encoding/json/v2"
 	"testing"
 
 	"github.com/ekesti/etch/internal/host"
@@ -54,14 +53,5 @@ func TestNetwork(t *testing.T) {
 	host.OnMain(func() { fb.EmitNetwork(platform.NetworkStatus{Metered: true}) })
 	if len(got) != len(want) {
 		t.Errorf("changes after off = %+v, want %+v", got, want)
-	}
-}
-
-// TestNetworkStatusJSON checks the status's JSON, which pages get through
-// an event.
-func TestNetworkStatusJSON(t *testing.T) {
-	b, err := json.Marshal(NetworkStatus{Online: true, Metered: true})
-	if err != nil || string(b) != `{"online":true,"metered":true}` {
-		t.Errorf("JSON = %s, %v", b, err)
 	}
 }

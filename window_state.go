@@ -3,7 +3,8 @@
 package etch
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io/fs"
 	"maps"
@@ -114,7 +115,7 @@ func (f stateFile) SaveWindowStates(states map[string]WindowState) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(states, "", "  ")
+	data, err := json.Marshal(states, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
 	}

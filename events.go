@@ -30,9 +30,9 @@ type QuitEvent struct {
 
 // FileDropEvent is passed to Window.OnFileDrop listeners.
 type FileDropEvent struct {
-	Paths []string `json:"paths"`
-	X     int      `json:"x"`
-	Y     int      `json:"y"`
+	Paths []string
+	X     int
+	Y     int
 }
 
 type listeners[F any] struct{ host.Listeners[F] }

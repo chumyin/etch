@@ -23,8 +23,8 @@ var Network = &NetworkModule{}
 
 // NetworkStatus is the state of the computer's network connection.
 type NetworkStatus struct {
-	Online  bool `json:"online"`
-	Metered bool `json:"metered"`
+	Online  bool
+	Metered bool
 }
 
 // Status returns the computer's current network state.
