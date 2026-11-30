@@ -129,4 +129,11 @@ func TestSlabAllocUpdatePatchFreeCoalescing(t *testing.T) {
 	if len(s.Primitives()) != capBefore {
 		t.Fatalf("slab grew unnecessarily from %d to %d despite coalesced free block", capBefore, len(s.Primitives()))
 	}
+
+	// Freeing all remaining chunks trims active slab length back to 0 without losing backing cap.
+	s.FreeChunk(c3)
+	s.FreeChunk(c4)
+	if st := s.Stats(); st.SlabCapacity != 0 || st.FreeBlocks != 0 || st.LiveChunks != 0 {
+		t.Fatalf("after freeing all chunks: Stats = %+v, want SlabCapacity=0 FreeBlocks=0 LiveChunks=0", st)
+	}
 }

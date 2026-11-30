@@ -117,6 +117,12 @@ func (d *DamageTracker) ResetHistory() {
 	d.histCount = 0
 }
 
+// HasPending reports whether damage has been recorded for the current
+// uncommitted frame.
+func (d *DamageTracker) HasPending() bool {
+	return d.curFull || d.curLen > 0
+}
+
 // ExpandForBlur expands any current-frame damage intersecting a blur region by
 // ceil(3*Radius) clamped to the viewport, iterating until multi-region
 // propagation converges or the frame escalates to full damage.

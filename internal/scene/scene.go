@@ -42,6 +42,9 @@ type Scene struct {
 	prevViewport image.Rectangle
 	prevSlabPtr  *Primitive
 	prevSlabCap  int
+	prevLayerVer uint64
+	prevParamVer uint64
+	prevSlabVer  uint64
 	hasCompiled  bool
 }
 

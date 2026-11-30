@@ -61,6 +61,32 @@ type FramePlan struct {
 // visible chunks into paint order, partitions draw batches, emits OS
 // compositor candidates, and returns the Scene's reused FramePlan.
 func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) *FramePlan {
+	layerVer := s.layers.Version()
+	paramVer := s.params.Version()
+	slabVer := s.slab.Stats().Version
+	if s.hasCompiled &&
+		viewport == s.prevViewport &&
+		scale == s.prevScale &&
+		layerVer == s.prevLayerVer &&
+		paramVer == s.prevParamVer &&
+		slabVer == s.prevSlabVer &&
+		len(s.pendingRemovals) == 0 &&
+		!s.damage.HasPending() {
+		s.damage.CommitFrame()
+		damageRects, fullDamage := s.damage.DamageForBufferAge(bufferAge)
+		s.plan.BufferAge = bufferAge
+		s.plan.SlabDirty = nil
+		s.plan.ParamDirty = nil
+		s.plan.LayersDirty = false
+		s.plan.SlabReallocated = false
+		s.plan.DamageRects = damageRects
+		s.plan.FullDamage = fullDamage
+		s.plan.Stats.DirtyPrimitives = 0
+		s.plan.Stats.DirtyParams = 0
+		s.plan.Stats.DamageRectCount = len(damageRects)
+		return &s.plan
+	}
+
 	s.damage.SetViewport(viewport)
 	if viewport != s.prevViewport || scale != s.prevScale {
 		if scale != s.prevScale {
@@ -150,6 +176,9 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 			DamageRectCount: len(damageRects),
 		},
 	}
+	s.prevLayerVer = s.layers.Version()
+	s.prevParamVer = s.params.Version()
+	s.prevSlabVer = slabStats.Version
 	s.hasCompiled = true
 	return &s.plan
 }
@@ -483,7 +512,18 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 		hasBounds := visible && sl.localBounds.W > 0 && sl.localBounds.H > 0
 		if hasBounds {
 			worldBounds = TransformRect(layer.Transform, sl.localBounds)
+			if layer.ClipTier() != ClipNone {
+				clipRect := arrToRect(layer.ClipBounds)
+				if clipRect.W > 0 && clipRect.H > 0 {
+					worldBounds = intersectRectF(worldBounds, clipRect)
+				} else {
+					worldBounds = platform.RectF{}
+				}
+				hasBounds = worldBounds.W > 0 && worldBounds.H > 0
+			}
 		}
+		// Keep chunks whose clipped worldBounds are non-empty, or chunks without geometric bounds when visible.
+		chunkVisible := visible && sl.count > 0 && (hasBounds || sl.localBounds.W <= 0 || sl.localBounds.H <= 0)
 
 		paramHit := (sl.paramMask[0]&dirtyParamMask[0] | sl.paramMask[1]&dirtyParamMask[1]) != 0
 		if sl.dirty || s.layerDirty[sl.layer] || paramHit || sl.layerMovedDirty {
@@ -498,7 +538,7 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 		sl.prevWorldBounds = worldBounds
 		sl.hasPrevBounds = hasBounds
 
-		if visible && sl.count > 0 {
+		if chunkVisible {
 			s.chunkOrder = append(s.chunkOrder, uint32(idx))
 			if hasBounds {
 				s.layerChunks[sl.layer] = unionRectF(s.layerChunks[sl.layer], worldBounds)

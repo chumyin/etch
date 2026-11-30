@@ -511,3 +511,51 @@ func TestCompileBatchPartitioningAndPaintOrder(t *testing.T) {
 		t.Fatalf("batch[4] = %+v, want 1 color glyph", plan.Batches[4])
 	}
 }
+
+func TestCompileClippedOffscreenCullingAndScaleReset(t *testing.T) {
+	sc := NewScene(nil)
+	clipLayer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerClipRect,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 200, H: 100},
+	})
+	vis := sc.AllocChunk(clipLayer, 1, []Primitive{
+		InlineRectPrimitive(clipLayer, 10, 10, 40, 40, [4]float32{}, 0, PackRGBA8(1, 2, 3, 255)),
+	})
+	offscreen := sc.AllocChunk(clipLayer, 2, []Primitive{
+		InlineRectPrimitive(clipLayer, 10, 500, 40, 40, [4]float32{}, 0, PackRGBA8(4, 5, 6, 255)),
+	})
+
+	vp := image.Rect(0, 0, 800, 600)
+	plan := sc.Compile(vp, 1, 1)
+	if plan.Stats.VisibleChunks != 1 || len(plan.Batches) != 1 || plan.Batches[0].ChunkID != vis {
+		t.Fatalf("expected only clipped visible chunk emitted, got VisibleChunks=%d batches=%+v", plan.Stats.VisibleChunks, plan.Batches)
+	}
+
+	// Scroll offscreen chunk into the visible clip viewport; it must appear and damage inside clipBounds.
+	_ = offscreen
+	sc.Layers().SetTransform(clipLayer, TranslateTransform(0, -450))
+	sc.Layers().SetClip(clipLayer, LayerClipRect, platform.RectF{X: 0, Y: 450, W: 200, H: 100}, [4]float32{}, 0)
+	plan = sc.Compile(vp, 1, 1)
+	if plan.Stats.VisibleChunks != 1 || len(plan.Batches) != 1 || plan.Batches[0].ChunkID != offscreen {
+		t.Fatalf("expected offscreen chunk scrolled into view, got VisibleChunks=%d batches=%+v", plan.Stats.VisibleChunks, plan.Batches)
+	}
+
+	// Idle frame at bufferAge=2 preserves previous frame damage via idle fast-path, then bufferAge=1 clears.
+	planIdle2 := sc.Compile(vp, 1, 2)
+	if len(planIdle2.DamageRects) == 0 || planIdle2.FullDamage {
+		t.Fatalf("bufferAge=2 idle fast-path should retain prior frame damage, got full=%v rects=%+v", planIdle2.FullDamage, planIdle2.DamageRects)
+	}
+	planIdle1 := sc.Compile(vp, 1, 1)
+	if len(planIdle1.DamageRects) != 0 || planIdle1.FullDamage {
+		t.Fatalf("bufferAge=1 idle fast-path should report 0 damage, got full=%v rects=%+v", planIdle1.FullDamage, planIdle1.DamageRects)
+	}
+
+	// DPI scale transition must invalidate buffer-age history and report FullDamage=true even for bufferAge=2.
+	planDPI := sc.Compile(vp, 2, 2)
+	if !planDPI.FullDamage {
+		t.Fatal("scale change 1 -> 2 must reset buffer-age history and report FullDamage=true")
+	}
+}

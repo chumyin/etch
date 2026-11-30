@@ -172,6 +172,15 @@ func (s *Slab) freeRange(start, capLen uint32) {
 		s.freeRanges[idx-1].Count += s.freeRanges[idx].Count
 		s.freeRanges = slices.Delete(s.freeRanges, idx, idx+1)
 	}
+	// Trim any trailing free block off the active slab length while preserving backing cap.
+	for n := len(s.freeRanges); n > 0; n = len(s.freeRanges) {
+		last := s.freeRanges[n-1]
+		if last.Start+last.Count != uint32(len(s.prims)) {
+			break
+		}
+		s.prims = s.prims[:last.Start]
+		s.freeRanges = s.freeRanges[:n-1]
+	}
 }
 
 func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, mask [2]uint64) {
