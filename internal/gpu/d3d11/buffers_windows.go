@@ -25,6 +25,7 @@ type dynamicStructuredBuf struct {
 	capElems int
 	stride   uint32
 	synced   bool
+	mapped   D3D11_MAPPED_SUBRESOURCE
 }
 
 func (b *dynamicStructuredBuf) ensure(d3dDev uintptr, needElems int) error {
@@ -48,7 +49,7 @@ func (b *dynamicStructuredBuf) ensure(d3dDev uintptr, needElems int) error {
 		StructureByteStride: b.stride,
 	}
 	var buf uintptr
-	if hr := comCall(d3dDev, vtblID3D11DeviceCreateBuffer, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&buf))); comFailed(hr) || buf == 0 {
+	if hr := comCall3(d3dDev, vtblID3D11DeviceCreateBuffer, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&buf))); comFailed(hr) || buf == 0 {
 		return hresultErr("CreateBuffer(Structured)", hr)
 	}
 
@@ -58,7 +59,7 @@ func (b *dynamicStructuredBuf) ensure(d3dDev uintptr, needElems int) error {
 		Params:        [4]uint32{0, uint32(newCap), 0, 0},
 	}
 	var srv uintptr
-	if hr := comCall(d3dDev, vtblID3D11DeviceCreateShaderResourceView, buf, uintptr(unsafe.Pointer(&srvDesc)), uintptr(unsafe.Pointer(&srv))); comFailed(hr) || srv == 0 {
+	if hr := comCall3(d3dDev, vtblID3D11DeviceCreateShaderResourceView, buf, uintptr(unsafe.Pointer(&srvDesc)), uintptr(unsafe.Pointer(&srv))); comFailed(hr) || srv == 0 {
 		comRelease(buf)
 		return hresultErr("CreateShaderResourceView(Buffer)", hr)
 	}
@@ -74,13 +75,15 @@ func (b *dynamicStructuredBuf) upload(d3dCtx uintptr, src unsafe.Pointer, elemCo
 		b.synced = true
 		return nil
 	}
-	var mapped D3D11_MAPPED_SUBRESOURCE
-	if hr := comCall(d3dCtx, vtblID3D11DeviceContextMap, b.buf, 0, d3d11MapWriteDiscard, 0, uintptr(unsafe.Pointer(&mapped))); comFailed(hr) {
+	b.mapped = D3D11_MAPPED_SUBRESOURCE{}
+	if hr := comCall5(d3dCtx, vtblID3D11DeviceContextMap, b.buf, 0, d3d11MapWriteDiscard, 0, uintptr(unsafe.Pointer(&b.mapped))); comFailed(hr) {
 		return hresultErr("Map(StructuredBuffer)", hr)
 	}
-	nBytes := elemCount * int(b.stride)
-	copy(unsafe.Slice((*byte)(nativePtr(mapped.PData)), nBytes), unsafe.Slice((*byte)(src), nBytes))
-	comCall(d3dCtx, vtblID3D11DeviceContextUnmap, b.buf, 0)
+	if b.mapped.PData != 0 {
+		nBytes := elemCount * int(b.stride)
+		copy(unsafe.Slice((*byte)(nativePtr(b.mapped.PData)), nBytes), unsafe.Slice((*byte)(src), nBytes))
+	}
+	comCall2(d3dCtx, vtblID3D11DeviceContextUnmap, b.buf, 0)
 	b.synced = true
 	return nil
 }
@@ -97,6 +100,7 @@ func (b *dynamicStructuredBuf) destroy() {
 type dynamicConstBuf struct {
 	buf       uintptr
 	byteWidth uint32
+	mapped    D3D11_MAPPED_SUBRESOURCE
 }
 
 func (c *dynamicConstBuf) ensure(d3dDev uintptr, byteWidth uint32) error {
@@ -115,7 +119,7 @@ func (c *dynamicConstBuf) ensure(d3dDev uintptr, byteWidth uint32) error {
 		CPUAccessFlags: d3d11CPUAccessWrite,
 	}
 	var buf uintptr
-	if hr := comCall(d3dDev, vtblID3D11DeviceCreateBuffer, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&buf))); comFailed(hr) || buf == 0 {
+	if hr := comCall3(d3dDev, vtblID3D11DeviceCreateBuffer, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&buf))); comFailed(hr) || buf == 0 {
 		return hresultErr("CreateBuffer(ConstantBuffer)", hr)
 	}
 	c.buf = buf
@@ -127,12 +131,14 @@ func (c *dynamicConstBuf) update(d3dCtx uintptr, src unsafe.Pointer, byteWidth u
 	if c.buf == 0 || src == nil || byteWidth == 0 {
 		return nil
 	}
-	var mapped D3D11_MAPPED_SUBRESOURCE
-	if hr := comCall(d3dCtx, vtblID3D11DeviceContextMap, c.buf, 0, d3d11MapWriteDiscard, 0, uintptr(unsafe.Pointer(&mapped))); comFailed(hr) {
+	c.mapped = D3D11_MAPPED_SUBRESOURCE{}
+	if hr := comCall5(d3dCtx, vtblID3D11DeviceContextMap, c.buf, 0, d3d11MapWriteDiscard, 0, uintptr(unsafe.Pointer(&c.mapped))); comFailed(hr) {
 		return hresultErr("Map(ConstantBuffer)", hr)
 	}
-	copy(unsafe.Slice((*byte)(nativePtr(mapped.PData)), byteWidth), unsafe.Slice((*byte)(src), byteWidth))
-	comCall(d3dCtx, vtblID3D11DeviceContextUnmap, c.buf, 0)
+	if c.mapped.PData != 0 {
+		copy(unsafe.Slice((*byte)(nativePtr(c.mapped.PData)), byteWidth), unsafe.Slice((*byte)(src), byteWidth))
+	}
+	comCall2(d3dCtx, vtblID3D11DeviceContextUnmap, c.buf, 0)
 	return nil
 }
 
@@ -261,6 +267,8 @@ type textureStore struct {
 	atlasPages [3][maxTrackedAtlasPages]gpuAtlasPage
 	images     map[uint16]gpuImageTex
 
+	boxScratch D3D11_BOX
+
 	frameUploaded uint64
 	frameCopies   uint32
 }
@@ -354,12 +362,15 @@ func (s *textureStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, rect 
 	if slot.tex == 0 {
 		return
 	}
+	if rect.Min.X < 0 || rect.Min.Y < 0 || rect.Max.X > slot.w || rect.Max.Y > slot.h {
+		return
+	}
 	rw, rh := rect.Dx(), rect.Dy()
 	rowBytes := rw * slot.bpp
 	if stride < rowBytes || len(pix) < (rh-1)*stride+rowBytes {
 		return
 	}
-	box := D3D11_BOX{
+	s.boxScratch = D3D11_BOX{
 		Left:   uint32(rect.Min.X),
 		Top:    uint32(rect.Min.Y),
 		Front:  0,
@@ -367,12 +378,12 @@ func (s *textureStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, rect 
 		Bottom: uint32(rect.Max.Y),
 		Back:   1,
 	}
-	comCall(
+	comCall6(
 		s.d3dCtx,
 		vtblID3D11DeviceContextUpdateSubresource,
 		slot.tex,
 		0,
-		uintptr(unsafe.Pointer(&box)),
+		uintptr(unsafe.Pointer(&s.boxScratch)),
 		uintptr(unsafe.Pointer(&pix[0])),
 		uintptr(stride),
 		0,
@@ -399,6 +410,13 @@ func (s *textureStore) atlasSRV(kind scene.AtlasKind, page uint16) uintptr {
 		return 0
 	}
 	return s.atlasPages[kind][page].srv
+}
+
+func (s *textureStore) imageSRV(imageID uint16) uintptr {
+	if imageID == 0 {
+		return 0
+	}
+	return s.images[imageID].srv
 }
 
 func (s *textureStore) ensureImage(cache *gpu.ImageCache, imageID uint16, curFrame uint64) uintptr {
@@ -444,7 +462,7 @@ func (s *textureStore) ensureImage(cache *gpu.ImageCache, imageID uint16, curFra
 
 	rowBytes := entry.Width * entry.Format.BytesPerPixel()
 	if entry.Stride >= rowBytes && len(entry.Pix) >= (entry.Height-1)*entry.Stride+rowBytes {
-		box := D3D11_BOX{
+		s.boxScratch = D3D11_BOX{
 			Left:   0,
 			Top:    0,
 			Front:  0,
@@ -452,12 +470,12 @@ func (s *textureStore) ensureImage(cache *gpu.ImageCache, imageID uint16, curFra
 			Bottom: uint32(entry.Height),
 			Back:   1,
 		}
-		comCall(
+		comCall6(
 			s.d3dCtx,
 			vtblID3D11DeviceContextUpdateSubresource,
 			gt.tex,
 			0,
-			uintptr(unsafe.Pointer(&box)),
+			uintptr(unsafe.Pointer(&s.boxScratch)),
 			uintptr(unsafe.Pointer(&entry.Pix[0])),
 			uintptr(entry.Stride),
 			0,
@@ -482,7 +500,7 @@ func createShaderTexture2D(d3dDev uintptr, fmtDXGI uint32, w, h int) (tex, srv u
 		Usage:      d3d11UsageDefault,
 		BindFlags:  d3d11BindShaderResource,
 	}
-	if hr := comCall(d3dDev, vtblID3D11DeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&tex))); comFailed(hr) || tex == 0 {
+	if hr := comCall3(d3dDev, vtblID3D11DeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&tex))); comFailed(hr) || tex == 0 {
 		return 0, 0, hresultErr("CreateTexture2D(SRV)", hr)
 	}
 	srvDesc := D3D11_SHADER_RESOURCE_VIEW_DESC{
@@ -490,7 +508,7 @@ func createShaderTexture2D(d3dDev uintptr, fmtDXGI uint32, w, h int) (tex, srv u
 		ViewDimension: d3d11SRVDimensionTexture2D,
 		Params:        [4]uint32{0, 1, 0, 0},
 	}
-	if hr := comCall(d3dDev, vtblID3D11DeviceCreateShaderResourceView, tex, uintptr(unsafe.Pointer(&srvDesc)), uintptr(unsafe.Pointer(&srv))); comFailed(hr) || srv == 0 {
+	if hr := comCall3(d3dDev, vtblID3D11DeviceCreateShaderResourceView, tex, uintptr(unsafe.Pointer(&srvDesc)), uintptr(unsafe.Pointer(&srv))); comFailed(hr) || srv == 0 {
 		comRelease(tex)
 		return 0, 0, hresultErr("CreateShaderResourceView(Texture2D)", hr)
 	}

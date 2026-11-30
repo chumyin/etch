@@ -4,6 +4,7 @@ package d3d11
 
 import (
 	"fmt"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -27,17 +28,55 @@ func nativePtr(addr uintptr) unsafe.Pointer {
 	return *(*unsafe.Pointer)(unsafe.Pointer(&addr))
 }
 
-// comCall invokes method slot of COM object obj. Pointers passed as uintptr
-// stay live until the call returns via go:uintptrescapes.
-//
-//go:uintptrescapes
-func comCall(obj uintptr, slot int, args ...uintptr) uintptr {
+func comVtblFn(obj uintptr, slot int) uintptr {
 	vtbl := *(*uintptr)(nativePtr(obj))
-	fn := *(*uintptr)(unsafe.Add(nativePtr(vtbl), slot*int(unsafe.Sizeof(uintptr(0)))))
-	var a [16]uintptr
-	a[0] = obj
-	n := copy(a[1:], args)
-	r, _, _ := syscall.SyscallN(fn, a[:n+1]...)
+	return *(*uintptr)(unsafe.Add(nativePtr(vtbl), slot*int(unsafe.Sizeof(uintptr(0)))))
+}
+
+func comCall0(obj uintptr, slot int) uintptr {
+	r, _, _ := syscall.SyscallN(comVtblFn(obj, slot), obj)
+	return r
+}
+
+//go:uintptrescapes
+func comCall1(obj uintptr, slot int, a0 uintptr) uintptr {
+	r, _, _ := syscall.SyscallN(comVtblFn(obj, slot), obj, a0)
+	return r
+}
+
+//go:uintptrescapes
+func comCall2(obj uintptr, slot int, a0, a1 uintptr) uintptr {
+	r, _, _ := syscall.SyscallN(comVtblFn(obj, slot), obj, a0, a1)
+	return r
+}
+
+//go:uintptrescapes
+func comCall3(obj uintptr, slot int, a0, a1, a2 uintptr) uintptr {
+	r, _, _ := syscall.SyscallN(comVtblFn(obj, slot), obj, a0, a1, a2)
+	return r
+}
+
+//go:uintptrescapes
+func comCall4(obj uintptr, slot int, a0, a1, a2, a3 uintptr) uintptr {
+	r, _, _ := syscall.SyscallN(comVtblFn(obj, slot), obj, a0, a1, a2, a3)
+	return r
+}
+
+//go:uintptrescapes
+func comCall5(obj uintptr, slot int, a0, a1, a2, a3, a4 uintptr) uintptr {
+	r, _, _ := syscall.SyscallN(comVtblFn(obj, slot), obj, a0, a1, a2, a3, a4)
+	return r
+}
+
+//go:uintptrescapes
+func comCall6(obj uintptr, slot int, a0, a1, a2, a3, a4, a5 uintptr) uintptr {
+	r, _, _ := syscall.SyscallN(comVtblFn(obj, slot), obj, a0, a1, a2, a3, a4, a5)
+	return r
+}
+
+//go:uintptrescapes
+func comCall8(obj uintptr, slot int, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) uintptr {
+	r, _, _ := syscall.SyscallN(comVtblFn(obj, slot), obj, a0, a1, a2, a3, a4, a5, a6, a7)
 	return r
 }
 
@@ -51,13 +90,13 @@ func hresultErr(what string, hr uintptr) error {
 
 func comAddRef(obj uintptr) {
 	if obj != 0 {
-		comCall(obj, vtblIUnknownAddRef)
+		comCall0(obj, vtblIUnknownAddRef)
 	}
 }
 
 func comRelease(obj uintptr) {
 	if obj != 0 {
-		comCall(obj, vtblIUnknownRelease)
+		comCall0(obj, vtblIUnknownRelease)
 	}
 }
 
@@ -66,7 +105,7 @@ func comQueryInterface(obj uintptr, iid *GUID) uintptr {
 		return 0
 	}
 	var out uintptr
-	if comFailed(comCall(obj, vtblIUnknownQueryInterface, uintptr(unsafe.Pointer(iid)), uintptr(unsafe.Pointer(&out)))) {
+	if comFailed(comCall2(obj, vtblIUnknownQueryInterface, uintptr(unsafe.Pointer(iid)), uintptr(unsafe.Pointer(&out)))) {
 		return 0
 	}
 	return out
@@ -105,10 +144,10 @@ func d3dCompile(src, entry, target string) ([]byte, error) {
 	if comFailed(hr) {
 		msg := ""
 		if errBlob != 0 {
-			ptr := comCall(errBlob, vtblID3DBlobGetBufferPointer)
-			sz := comCall(errBlob, vtblID3DBlobGetBufferSize)
+			ptr := comCall0(errBlob, vtblID3DBlobGetBufferPointer)
+			sz := comCall0(errBlob, vtblID3DBlobGetBufferSize)
 			if ptr != 0 && sz > 0 {
-				msg = string(unsafe.Slice((*byte)(nativePtr(ptr)), int(sz)))
+				msg = strings.TrimRight(string(unsafe.Slice((*byte)(nativePtr(ptr)), int(sz))), "\x00")
 			}
 		}
 		if codeBlob != 0 {
@@ -124,8 +163,8 @@ func d3dCompile(src, entry, target string) ([]byte, error) {
 	}
 	defer comRelease(codeBlob)
 
-	ptr := comCall(codeBlob, vtblID3DBlobGetBufferPointer)
-	sz := comCall(codeBlob, vtblID3DBlobGetBufferSize)
+	ptr := comCall0(codeBlob, vtblID3DBlobGetBufferPointer)
+	sz := comCall0(codeBlob, vtblID3DBlobGetBufferSize)
 	if ptr == 0 || sz == 0 {
 		return nil, fmt.Errorf("d3d11: D3DCompile(%s, %s) returned empty bytecode", entry, target)
 	}

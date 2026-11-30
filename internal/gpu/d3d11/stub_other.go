@@ -41,6 +41,12 @@ func (*Device) Close() {}
 // Trim trims driver-allocated GPU memory (no-op on non-Windows platforms).
 func (*Device) Trim() {}
 
+// IsLost reports whether the device has been lost (always false on non-Windows platforms).
+func (*Device) IsLost() bool { return false }
+
+// MarkLost records device loss and returns 0 on non-Windows platforms.
+func (*Device) MarkLost() uintptr { return 0 }
+
 // Caps returns the Direct3D 11 backend identifier on non-Windows platforms.
 func (*Renderer) Caps() gpu.Caps { return gpu.Caps{Backend: gpu.BackendD3D11} }
 

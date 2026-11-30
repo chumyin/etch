@@ -223,6 +223,7 @@ func TestVtableSlots(t *testing.T) {
 		{"ID3D11Device::CreateDepthStencilState", vtblID3D11DeviceCreateDepthStencilState, 21},
 		{"ID3D11Device::CreateRasterizerState", vtblID3D11DeviceCreateRasterizerState, 22},
 		{"ID3D11Device::CreateSamplerState", vtblID3D11DeviceCreateSamplerState, 23},
+		{"ID3D11Device::GetDeviceRemovedReason", vtblID3D11DeviceGetDeviceRemovedReason, 39},
 		{"ID3D11DeviceContext::VSSetConstantBuffers", vtblID3D11DeviceContextVSSetConstantBuffers, 7},
 		{"ID3D11DeviceContext::PSSetShaderResources", vtblID3D11DeviceContextPSSetShaderResources, 8},
 		{"ID3D11DeviceContext::PSSetShader", vtblID3D11DeviceContextPSSetShader, 9},
@@ -232,17 +233,21 @@ func TestVtableSlots(t *testing.T) {
 		{"ID3D11DeviceContext::Map", vtblID3D11DeviceContextMap, 14},
 		{"ID3D11DeviceContext::Unmap", vtblID3D11DeviceContextUnmap, 15},
 		{"ID3D11DeviceContext::PSSetConstantBuffers", vtblID3D11DeviceContextPSSetConstantBuffers, 16},
+		{"ID3D11DeviceContext::IASetInputLayout", vtblID3D11DeviceContextIASetInputLayout, 17},
 		{"ID3D11DeviceContext::DrawInstanced", vtblID3D11DeviceContextDrawInstanced, 21},
+		{"ID3D11DeviceContext::IASetPrimitiveTopology", vtblID3D11DeviceContextIASetPrimitiveTopology, 24},
 		{"ID3D11DeviceContext::OMSetRenderTargets", vtblID3D11DeviceContextOMSetRenderTargets, 33},
 		{"ID3D11DeviceContext::OMSetBlendState", vtblID3D11DeviceContextOMSetBlendState, 35},
 		{"ID3D11DeviceContext::OMSetDepthStencilState", vtblID3D11DeviceContextOMSetDepthStencilState, 36},
 		{"ID3D11DeviceContext::RSSetState", vtblID3D11DeviceContextRSSetState, 43},
 		{"ID3D11DeviceContext::RSSetViewports", vtblID3D11DeviceContextRSSetViewports, 44},
 		{"ID3D11DeviceContext::RSSetScissorRects", vtblID3D11DeviceContextRSSetScissorRects, 45},
+		{"ID3D11DeviceContext::CopySubresourceRegion", vtblID3D11DeviceContextCopySubresourceRegion, 46},
 		{"ID3D11DeviceContext::CopyResource", vtblID3D11DeviceContextCopyResource, 47},
 		{"ID3D11DeviceContext::UpdateSubresource", vtblID3D11DeviceContextUpdateSubresource, 48},
 		{"ID3D11DeviceContext::ClearRenderTargetView", vtblID3D11DeviceContextClearRenderTargetView, 50},
 		{"ID3D11DeviceContext::ClearDepthStencilView", vtblID3D11DeviceContextClearDepthStencilView, 53},
+		{"ID3D11DeviceContext::ClearState", vtblID3D11DeviceContextClearState, 110},
 		{"ID3D11DeviceContext::Flush", vtblID3D11DeviceContextFlush, 111},
 		{"IDCompositionDevice::Commit", vtblIDCompositionDeviceCommit, 3},
 		{"IDCompositionDevice::CreateTargetForHwnd", vtblIDCompositionDeviceCreateTargetForHwnd, 6},
@@ -257,14 +262,61 @@ func TestVtableSlots(t *testing.T) {
 	}
 }
 
+func TestD3D11ConstantsAndDeviceRemoved(t *testing.T) {
+	consts := []struct {
+		name string
+		got  uint32
+		want uint32
+	}{
+		{"D3D11_RESOURCE_MISC_BUFFER_STRUCTURED", d3d11ResourceMiscBufferStructured, 0x40},
+		{"D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST", d3d11PrimitiveTopologyTriangleList, 4},
+		{"D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP", d3d11PrimitiveTopologyTriangleStrip, 5},
+		{"D3D11_BLEND_ZERO", d3d11BlendZero, 1},
+		{"D3D11_BLEND_ONE", d3d11BlendOne, 2},
+		{"D3D11_BLEND_OP_ADD", d3d11BlendOpAdd, 1},
+		{"D3D11_COMPARISON_NEVER", d3d11ComparisonNever, 1},
+		{"D3D11_COMPARISON_EQUAL", d3d11ComparisonEqual, 3},
+		{"D3D11_COMPARISON_ALWAYS", d3d11ComparisonAlways, 8},
+		{"D3D11_STENCIL_OP_KEEP", d3d11StencilOpKeep, 1},
+		{"D3D11_STENCIL_OP_REPLACE", d3d11StencilOpReplace, 3},
+		{"DXGI_ERROR_DEVICE_REMOVED", dxgiErrorDeviceRemoved, 0x887A0005},
+		{"DXGI_ERROR_DEVICE_HUNG", dxgiErrorDeviceHung, 0x887A0006},
+		{"DXGI_ERROR_DEVICE_RESET", dxgiErrorDeviceReset, 0x887A0007},
+		{"DXGI_ERROR_DRIVER_INTERNAL_ERROR", dxgiErrorDriverInternalError, 0x887A0020},
+	}
+	for _, tc := range consts {
+		if tc.got != tc.want {
+			t.Errorf("%s = %#x, want %#x", tc.name, tc.got, tc.want)
+		}
+	}
+
+	for _, hr := range []uintptr{
+		dxgiErrorDeviceRemoved,
+		dxgiErrorDeviceHung,
+		dxgiErrorDeviceReset,
+		dxgiErrorDriverInternalError,
+	} {
+		if !IsDeviceRemoved(hr) {
+			t.Errorf("IsDeviceRemoved(%#x) = false, want true", uint32(hr))
+		}
+	}
+	for _, hr := range []uintptr{0, 1, 0x80070057} {
+		if IsDeviceRemoved(hr) {
+			t.Errorf("IsDeviceRemoved(%#x) = true, want false", uint32(hr))
+		}
+	}
+}
+
 func TestEmbeddedHLSLShaderEntryPoints(t *testing.T) {
 	if len(shaderSource) == 0 {
 		t.Fatal("embedded shaders.hlsl is empty")
 	}
 	entries := []string{
 		"vs_quad",
+		"vs_sdf",
 		"vs_shadow",
 		"vs_fullscreen",
+		"ps_sdf",
 		"ps_rect",
 		"ps_shadow",
 		"ps_glyph_mask",
@@ -283,6 +335,21 @@ func TestEmbeddedHLSLShaderEntryPoints(t *testing.T) {
 			t.Errorf("shaders.hlsl missing entry point %q", entry)
 		}
 	}
+	if strings.Contains(shaderSource, "tex0.Sample(") {
+		t.Error("shaders.hlsl still calls tex0.Sample(...) instead of tex0.SampleLevel(..., 0.0)")
+	}
+	if !strings.Contains(shaderSource, "float4 ps_stencil_write(QuadOut input) : SV_Target") {
+		t.Error("shaders.hlsl ps_stencil_write must return float4 : SV_Target")
+	}
+	if !strings.Contains(shaderSource, "static const float2 kQuadCorners[4]") {
+		t.Error("shaders.hlsl missing file-scope kQuadCorners[4]")
+	}
+	if !strings.Contains(shaderSource, "static const float2 kFullscreenPos[3]") {
+		t.Error("shaders.hlsl missing file-scope kFullscreenPos[3]")
+	}
+	if !strings.Contains(shaderSource, "qp.x > 0.0 && qp.y > 0.0") {
+		t.Error("shaders.hlsl sd_rounded_box missing sqrt-free interior/edge branch")
+	}
 }
 
 func TestNonWindowsStubBehavior(t *testing.T) {
@@ -300,6 +367,10 @@ func TestNonWindowsStubBehavior(t *testing.T) {
 	}
 	if _, err := NewOffscreenRenderer(nil, 64, 64, 1); !errors.Is(err, platform.ErrUnsupported) {
 		t.Errorf("NewOffscreenRenderer() err = %v, want ErrUnsupported", err)
+	}
+	var dev Device
+	if dev.IsLost() || dev.MarkLost() != 0 {
+		t.Error("stub Device.IsLost/MarkLost unexpected non-zero")
 	}
 	var r Renderer
 	if got := r.Caps(); got.Backend != gpu.BackendD3D11 {

@@ -202,7 +202,7 @@ const (
 	d3d11CPUAccessRead  = 0x20000
 
 	// D3D11_RESOURCE_MISC_FLAG
-	d3d11ResourceMiscBufferStructured = 0x80
+	d3d11ResourceMiscBufferStructured = 0x40
 
 	// D3D11_MAP
 	d3d11MapRead         = 1
@@ -223,7 +223,8 @@ const (
 	d3d11ClearStencil = 0x2
 
 	// D3D11_PRIMITIVE_TOPOLOGY
-	d3d11PrimitiveTopologyTriangleList = 4
+	d3d11PrimitiveTopologyTriangleList  = 4
+	d3d11PrimitiveTopologyTriangleStrip = 5
 
 	// D3D11_BLEND
 	d3d11BlendZero        = 1
@@ -261,7 +262,24 @@ const (
 	// D3DCOMPILE flags
 	d3dCompileEnableStrictness   = 1 << 11
 	d3dCompileOptimizationLevel3 = 1 << 15
+
+	// DXGI device loss HRESULTs
+	dxgiErrorDeviceRemoved       = 0x887A0005
+	dxgiErrorDeviceHung          = 0x887A0006
+	dxgiErrorDeviceReset         = 0x887A0007
+	dxgiErrorDriverInternalError = 0x887A0020
 )
+
+// IsDeviceRemoved reports whether hr indicates DXGI device removal, hang, reset,
+// or internal driver failure requiring device recreation.
+func IsDeviceRemoved(hr uintptr) bool {
+	switch uint32(hr) {
+	case dxgiErrorDeviceRemoved, dxgiErrorDeviceHung, dxgiErrorDeviceReset, dxgiErrorDriverInternalError:
+		return true
+	default:
+		return false
+	}
+}
 
 // DXGI_RATIONAL represents a rational number for display refresh rates.
 type DXGI_RATIONAL struct {
@@ -301,7 +319,6 @@ type DXGI_SWAP_CHAIN_DESC1 struct {
 // DXGI_PRESENT_PARAMETERS describes dirty rectangles and scroll info for Present1 (32 B on 64-bit).
 type DXGI_PRESENT_PARAMETERS struct {
 	DirtyRectsCount uint32
-	_               uint32
 	PDirtyRects     uintptr
 	PScrollRect     uintptr
 	PScrollOffset   uintptr

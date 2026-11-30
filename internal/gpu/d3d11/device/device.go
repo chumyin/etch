@@ -9,34 +9,51 @@ package device
 
 import (
 	"fmt"
+	"sync"
 	"syscall"
 	"unsafe"
 )
 
-var procD3D11CreateDevice = syscall.NewLazyDLL(SystemDir() + `\d3d11.dll`).NewProc("D3D11CreateDevice")
+var (
+	sysDirOnce sync.Once
+	sysDirVal  string
+
+	procD3D11CreateDevice = syscall.NewLazyDLL(SystemDir() + `\d3d11.dll`).NewProc("D3D11CreateDevice")
+)
 
 // SystemDir returns the system directory, which system DLLs load from,
 // never from the application directory or the search path.
 func SystemDir() string {
-	buf := make([]uint16, 260)
-	n, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetSystemDirectoryW").Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-	if n == 0 || int(n) > len(buf) {
-		return `C:\Windows\System32`
-	}
-	return syscall.UTF16ToString(buf[:n])
+	sysDirOnce.Do(func() {
+		var buf [260]uint16
+		n, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetSystemDirectoryW").Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		if n == 0 || int(n) >= len(buf) {
+			sysDirVal = `C:\Windows\System32`
+			return
+		}
+		sysDirVal = syscall.UTF16ToString(buf[:n])
+	})
+	return sysDirVal
 }
 
 // New creates a Direct3D 11 device and its immediate context, on the GPU
 // or, when there is none, with Windows' software rasterizer (WARP), which
 // software reports. The caller releases the device and the context.
 func New() (device, context uintptr, software bool, err error) {
-	return create(0, hardware, warp)
+	return create(0, fl11And10, hardware, warp)
+}
+
+// NewFeatureLevel11 creates a Direct3D 11 device and immediate context
+// requiring Feature Level 11_0 (0xb000) for Shader Model 5.0 shaders, falling
+// back from hardware to WARP if the GPU only supports Feature Level 10_x.
+func NewFeatureLevel11() (device, context uintptr, software bool, err error) {
+	return create(0, fl11Only, hardware, warp)
 }
 
 // NewOnGPU is New for a device on the GPU only: it fails where New would
 // make one with WARP.
 func NewOnGPU() (device, context uintptr, err error) {
-	device, context, _, err = create(0, hardware)
+	device, context, _, err = create(0, fl11And10, hardware)
 	return device, context, err
 }
 
@@ -45,20 +62,24 @@ func NewOnGPU() (device, context uintptr, err error) {
 // GPU has it, else as New.
 func NewForVideo() (device, context uintptr, software bool, err error) {
 	const videoSupport = 0x800
-	if d, c, sw, err := create(videoSupport, hardware, warp); err == nil {
+	if d, c, sw, err := create(videoSupport, fl11And10, hardware, warp); err == nil {
 		return d, c, sw, nil
 	}
-	return create(0, hardware, warp)
+	return create(0, fl11And10, hardware, warp)
 }
+
+var (
+	fl11And10 = []uint32{0xb000, 0xa100, 0xa000} // 11_0, 10_1, 10_0
+	fl11Only  = []uint32{0xb000}                 // 11_0
+)
 
 // The drivers create tries, in order.
 const hardware, warp = 1, 5
 
-func create(flags uintptr, drivers ...uintptr) (device, context uintptr, software bool, err error) {
+func create(flags uintptr, levels []uint32, drivers ...uintptr) (device, context uintptr, software bool, err error) {
 	if err := procD3D11CreateDevice.Find(); err != nil {
 		return 0, 0, false, err
 	}
-	levels := []uint32{0xb000, 0xa100, 0xa000} // 11_0, 10_1, 10_0
 	const bgraSupport = 0x20
 	var hr uintptr
 	for _, driver := range drivers {

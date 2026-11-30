@@ -82,12 +82,27 @@ type Renderer struct {
 	dirtyScratch   [32]image.Rectangle
 	dirtyRects     []image.Rectangle
 	presentScratch [32]D3D11_RECT
+	presentParams  DXGI_PRESENT_PARAMETERS
 	fu             FrameUniforms
 	bu             BlurUniforms
 	du             drawUniforms
+	clearZero      [4]float32
+	vpScratch      D3D11_VIEWPORT
+	scissorScratch D3D11_RECT
+	srvScratch     uintptr
+	nullSRV        uintptr
+	rtvScratch     uintptr
+	vsCBs          [3]uintptr
+	psCBs          [2]uintptr
+	vsSRVs         [2]uintptr
+	psSRVs         [3]uintptr
+	samplerScratch uintptr
+	mappedScratch  D3D11_MAPPED_SUBRESOURCE
+	blurSrcBox     D3D11_BOX
 	lastBaseInst   uint32
 	hasLastBase    bool
 
+	resizeErr       error
 	fullDamage      bool
 	frameEncoded    bool
 	waitedFrame     bool
@@ -221,10 +236,13 @@ func (r *Renderer) initSwapChain() error {
 
 	var sc1 uintptr
 	if r.composed {
-		if err := procDCompositionCreateDevice.Find(); err != nil {
-			return fmt.Errorf("d3d11: dcomp.dll unavailable: %w", err)
+		dcompDev, err := r.dev.acquireDCompDevice()
+		if err != nil {
+			return err
 		}
-		hr := comCall(
+		r.dcompDev = dcompDev
+
+		hr := comCall4(
 			r.dev.dxgiFactory2,
 			vtblIDXGIFactory2CreateSwapChainForComposition,
 			r.dev.d3dDev,
@@ -237,35 +255,23 @@ func (r *Renderer) initSwapChain() error {
 		}
 		r.swapChain1 = sc1
 
-		dxgiDev := comQueryInterface(r.dev.d3dDev, &IID_IDXGIDevice)
-		if dxgiDev == 0 {
-			return fmt.Errorf("d3d11: IDXGIDevice query failed")
-		}
-		var dcompDev uintptr
-		hr, _, _ = procDCompositionCreateDevice.Call(dxgiDev, uintptr(unsafe.Pointer(&IID_IDCompositionDevice)), uintptr(unsafe.Pointer(&dcompDev)))
-		comRelease(dxgiDev)
-		if comFailed(hr) || dcompDev == 0 {
-			return hresultErr("DCompositionCreateDevice", hr)
-		}
-		r.dcompDev = dcompDev
-
-		if hr := comCall(r.dcompDev, vtblIDCompositionDeviceCreateTargetForHwnd, r.hwnd, 1, uintptr(unsafe.Pointer(&r.dcompTarget))); comFailed(hr) {
+		if hr := comCall3(r.dcompDev, vtblIDCompositionDeviceCreateTargetForHwnd, r.hwnd, 1, uintptr(unsafe.Pointer(&r.dcompTarget))); comFailed(hr) {
 			return hresultErr("IDCompositionDevice::CreateTargetForHwnd", hr)
 		}
-		if hr := comCall(r.dcompDev, vtblIDCompositionDeviceCreateVisual, uintptr(unsafe.Pointer(&r.dcompVisual))); comFailed(hr) {
+		if hr := comCall1(r.dcompDev, vtblIDCompositionDeviceCreateVisual, uintptr(unsafe.Pointer(&r.dcompVisual))); comFailed(hr) {
 			return hresultErr("IDCompositionDevice::CreateVisual", hr)
 		}
-		if hr := comCall(r.dcompVisual, vtblIDCompositionVisualSetContent, r.swapChain1); comFailed(hr) {
+		if hr := comCall1(r.dcompVisual, vtblIDCompositionVisualSetContent, r.swapChain1); comFailed(hr) {
 			return hresultErr("IDCompositionVisual::SetContent", hr)
 		}
-		if hr := comCall(r.dcompTarget, vtblIDCompositionTargetSetRoot, r.dcompVisual); comFailed(hr) {
+		if hr := comCall1(r.dcompTarget, vtblIDCompositionTargetSetRoot, r.dcompVisual); comFailed(hr) {
 			return hresultErr("IDCompositionTarget::SetRoot", hr)
 		}
-		if hr := comCall(r.dcompDev, vtblIDCompositionDeviceCommit); comFailed(hr) {
+		if hr := comCall0(r.dcompDev, vtblIDCompositionDeviceCommit); comFailed(hr) {
 			return hresultErr("IDCompositionDevice::Commit", hr)
 		}
 	} else {
-		hr := comCall(
+		hr := comCall6(
 			r.dev.dxgiFactory2,
 			vtblIDXGIFactory2CreateSwapChainForHwnd,
 			r.dev.d3dDev,
@@ -279,13 +285,13 @@ func (r *Renderer) initSwapChain() error {
 			return hresultErr("CreateSwapChainForHwnd", hr)
 		}
 		r.swapChain1 = sc1
-		comCall(r.dev.dxgiFactory2, vtblIDXGIFactoryMakeWindowAssociation, r.hwnd, dxgiMWANoAltEnter)
+		comCall2(r.dev.dxgiFactory2, vtblIDXGIFactoryMakeWindowAssociation, r.hwnd, dxgiMWANoAltEnter)
 	}
 
 	r.swapChain2 = comQueryInterface(r.swapChain1, &IID_IDXGISwapChain2)
 	if r.swapChain2 != 0 {
-		comCall(r.swapChain2, vtblIDXGISwapChain2SetMaximumFrameLatency, maxSwapChainLatency)
-		r.waitableObj = comCall(r.swapChain2, vtblIDXGISwapChain2GetFrameLatencyWaitableObject)
+		comCall1(r.swapChain2, vtblIDXGISwapChain2SetMaximumFrameLatency, maxSwapChainLatency)
+		r.waitableObj = comCall0(r.swapChain2, vtblIDXGISwapChain2GetFrameLatencyWaitableObject)
 	}
 	return nil
 }
@@ -315,29 +321,35 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 	if height <= 0 {
 		height = 1
 	}
+
+	r.dev.ctxMu.Lock()
 	if scale > 0 {
 		r.scale = scale
 	}
-	if width == r.width && height == r.height && r.targetRTV != 0 {
+	if width == r.width && height == r.height && r.targetRTV != 0 && r.resizeErr == nil {
+		r.dev.ctxMu.Unlock()
 		return
 	}
 
-	r.dev.ctxMu.Lock()
-	defer r.dev.ctxMu.Unlock()
-
+	r.frameEncoded = false
+	r.needFullPresent = true
 	r.width = width
 	r.height = height
+	r.resizeErr = nil
 	r.releaseTargetViews()
 	r.releaseBlurPyramid()
 	r.releaseStencil()
 	comRelease(r.readbackTex)
 	r.readbackTex = 0
 
+	var lost bool
 	if !r.isOffscreen && r.swapChain1 != 0 {
-		// Unbind views before ResizeBuffers as required by DXGI.
-		comCall(r.dev.d3dCtx, vtblID3D11DeviceContextOMSetRenderTargets, 0, 0, 0)
-		comCall(r.dev.d3dCtx, vtblID3D11DeviceContextFlush)
-		hr := comCall(
+		// Unbind all views and flush before ResizeBuffers as required by DXGI.
+		if r.dev.d3dCtx != 0 && !r.dev.closed.Load() {
+			comCall0(r.dev.d3dCtx, vtblID3D11DeviceContextClearState)
+			comCall0(r.dev.d3dCtx, vtblID3D11DeviceContextFlush)
+		}
+		hr := comCall5(
 			r.swapChain1,
 			vtblIDXGISwapChainResizeBuffers,
 			0,
@@ -346,11 +358,29 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 			dxgiFormatUnknown,
 			dxgiSwapChainFlagFrameLatencyWaitableObject,
 		)
-		if !comFailed(hr) {
-			r.needFullPresent = true
+		if comFailed(hr) {
+			if IsDeviceRemoved(hr) {
+				r.dev.markLostLocked()
+				lost = true
+			}
+			r.resizeErr = hresultErr("IDXGISwapChain::ResizeBuffers", hr)
+			r.dev.ctxMu.Unlock()
+			if lost {
+				r.dev.invalidateShared()
+			}
+			return
 		}
 	}
-	_ = r.createTargetViews()
+	if err := r.createTargetViews(); err != nil {
+		if r.dev.lost.Load() {
+			lost = true
+		}
+		r.resizeErr = err
+	}
+	r.dev.ctxMu.Unlock()
+	if lost {
+		r.dev.invalidateShared()
+	}
 }
 
 // SetResidency trims transient GPU resources according to tier and invokes
@@ -358,25 +388,25 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 	r.dev.ctxMu.Lock()
 	r.residency = tier
+	if tier >= platform.ResidencyTier1A {
+		r.releaseBlurPyramid()
+		r.releaseBlurSource()
+	}
+	if tier >= platform.ResidencyTier1B {
+		r.releaseStencil()
+	}
 	switch tier {
-	case platform.ResidencyTier1A:
-		r.releaseBlurPyramid()
 	case platform.ResidencyTier1B:
-		r.releaseBlurPyramid()
 		if r.store != nil {
 			r.store.releaseColdImages(r.frameSeq.Load(), 60)
 		}
 	case platform.ResidencyHidden:
-		r.releaseBlurPyramid()
-		r.releaseStencil()
 		comRelease(r.readbackTex)
 		r.readbackTex = 0
 		if r.store != nil {
 			r.store.releaseAllImages()
 		}
 	case platform.ResidencyLowMemory:
-		r.releaseBlurPyramid()
-		r.releaseStencil()
 		comRelease(r.readbackTex)
 		r.readbackTex = 0
 		if r.store != nil {
@@ -387,15 +417,22 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 	}
 	r.dev.ctxMu.Unlock()
 
-	if tier == platform.ResidencyTier1B || tier == platform.ResidencyHidden || tier == platform.ResidencyLowMemory {
+	if tier >= platform.ResidencyTier1B {
 		r.dev.Trim()
 	}
 }
 
 // Destroy releases all Renderer-owned D3D11, DXGI, and DirectComposition objects.
 func (r *Renderer) Destroy() {
+	if r == nil {
+		return
+	}
 	if r.dev != nil {
 		r.dev.ctxMu.Lock()
+		if r.dev.d3dCtx != 0 && !r.dev.closed.Load() {
+			comCall0(r.dev.d3dCtx, vtblID3D11DeviceContextClearState)
+			comCall0(r.dev.d3dCtx, vtblID3D11DeviceContextFlush)
+		}
 	}
 	r.releaseTargetViews()
 	r.releaseBlurPyramid()
@@ -411,6 +448,15 @@ func (r *Renderer) Destroy() {
 	if r.waitableObj != 0 {
 		procCloseHandle.Call(r.waitableObj)
 		r.waitableObj = 0
+	}
+	if r.dcompDev != 0 {
+		if r.dcompVisual != 0 {
+			comCall1(r.dcompVisual, vtblIDCompositionVisualSetContent, 0)
+		}
+		if r.dcompTarget != 0 {
+			comCall1(r.dcompTarget, vtblIDCompositionTargetSetRoot, 0)
+		}
+		comCall0(r.dcompDev, vtblIDCompositionDeviceCommit)
 	}
 	comRelease(r.dcompVisual)
 	r.dcompVisual = 0
@@ -430,15 +476,21 @@ func (r *Renderer) Destroy() {
 
 // BeginFrame ensures render target dimensions match plan.Viewport before Render.
 func (r *Renderer) BeginFrame(plan *scene.FramePlan, _ gpu.Resources) error {
+	if r.dev.closed.Load() {
+		return fmt.Errorf("d3d11: device is closed")
+	}
+	if r.dev.IsLost() {
+		return r.dev.lostError()
+	}
 	if plan == nil {
-		return nil
+		return r.resizeErr
 	}
 	if !plan.Viewport.Empty() && (plan.Viewport.Dx() != r.width || plan.Viewport.Dy() != r.height) {
 		r.Resize(plan.Viewport.Dx(), plan.Viewport.Dy(), plan.Scale)
 	} else if plan.Scale > 0 {
 		r.scale = plan.Scale
 	}
-	return nil
+	return r.resizeErr
 }
 
 // Render encodes atlas sync, structured buffer uploads, B5 backdrop blur,
@@ -461,8 +513,49 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		scale = 1
 	}
 
+	// Read wait handle safely under lock, then wait outside ctxMu.
+	r.dev.ctxMu.Lock()
+	if r.dev.closed.Load() {
+		r.dev.ctxMu.Unlock()
+		return stats, fmt.Errorf("d3d11: device is closed")
+	}
+	if r.dev.lost.Load() {
+		err := r.dev.lostError()
+		r.dev.ctxMu.Unlock()
+		return stats, err
+	}
+	if r.resizeErr != nil {
+		err := r.resizeErr
+		r.dev.ctxMu.Unlock()
+		return stats, err
+	}
+	var waitObj uintptr
+	if !r.isOffscreen && r.waitableObj != 0 && !r.waitedFrame {
+		waitObj = r.waitableObj
+	}
+	r.dev.ctxMu.Unlock()
+
+	waited := false
+	if waitObj != 0 {
+		r1, _, _ := procWaitForSingleObjectEx.Call(waitObj, 1000, 0)
+		waited = (r1 == 0) // WAIT_OBJECT_0
+	}
+
 	r.dev.ctxMu.Lock()
 	defer r.dev.ctxMu.Unlock()
+
+	if r.dev.closed.Load() {
+		return stats, fmt.Errorf("d3d11: device is closed")
+	}
+	if r.dev.lost.Load() {
+		return stats, r.dev.lostError()
+	}
+	if r.resizeErr != nil {
+		return stats, r.resizeErr
+	}
+	if waited && r.waitableObj == waitObj {
+		r.waitedFrame = true
+	}
 
 	if r.residency != platform.ResidencyActive {
 		r.residency = platform.ResidencyActive
@@ -476,33 +569,34 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	frame := r.frameSeq.Add(1)
 	r.frameEncoded = false
 
-	// Determine clamped damage rects (B3).
+	// Determine clamped damage rects (B3), promoting full damage before clear/draw
+	// so Render and Present1 always agree.
 	fullRect := image.Rect(0, 0, r.width, r.height)
 	r.dirtyRects = r.dirtyScratch[:0]
-	fullDamage := plan.FullDamage || plan.BufferAge == 0
-	if fullDamage {
-		r.dirtyRects = append(r.dirtyRects, fullRect)
-		stats.FullDamage = true
-	} else {
+	fullDamage := plan.FullDamage || plan.BufferAge == 0 || r.needFullPresent
+	if !fullDamage {
 		for _, dr := range plan.DamageRects {
 			clamped := dr.Intersect(fullRect)
-			if !clamped.Empty() {
-				r.dirtyRects = append(r.dirtyRects, clamped)
+			if clamped.Empty() {
+				continue
 			}
+			if clamped == fullRect || len(r.dirtyRects) >= len(r.presentScratch) {
+				fullDamage = true
+				break
+			}
+			r.dirtyRects = append(r.dirtyRects, clamped)
 		}
-		if len(r.dirtyRects) == 0 {
+		if !fullDamage && len(r.dirtyRects) == 0 {
 			stats.EncodeNS = time.Since(start).Nanoseconds()
 			return stats, nil
 		}
 	}
+	if fullDamage {
+		r.dirtyRects = append(r.dirtyRects[:0], fullRect)
+		stats.FullDamage = true
+	}
 	r.fullDamage = fullDamage
 	stats.DamageRects = uint32(len(r.dirtyRects))
-
-	// Wait on swap chain frame-latency object before touching backbuffer.
-	if !r.isOffscreen && r.waitableObj != 0 && !r.waitedFrame {
-		procWaitForSingleObjectEx.Call(r.waitableObj, 1000, 1)
-		r.waitedFrame = true
-	}
 
 	// Sync dynamic structured buffers and GPU textures.
 	if err := r.slabs.sync(r.dev.d3dCtx, plan); err != nil {
@@ -510,9 +604,14 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 	r.store.beginFrame()
 	r.atlasSync.Sync(res, r.store)
+	var prevImgID uint16
 	for i := range plan.Batches {
 		if plan.Batches[i].Shader == scene.ShaderImage {
-			r.store.ensureImage(res.Images, uint16(plan.Batches[i].AtlasPage), frame)
+			imgID := uint16(plan.Batches[i].AtlasPage)
+			if imgID != prevImgID {
+				r.store.ensureImage(res.Images, imgID, frame)
+				prevImgID = imgID
+			}
 		}
 	}
 
@@ -538,17 +637,10 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		return stats, err
 	}
 
-	r.bindMainRenderTarget()
+	r.bindMainRenderTarget(needStencil)
 	if r.stencilDSV != 0 && needStencil {
-		comCall(ctx, vtblID3D11DeviceContextClearDepthStencilView, r.stencilDSV, d3d11ClearStencil, 0, 0)
+		comCall4(ctx, vtblID3D11DeviceContextClearDepthStencilView, r.stencilDSV, d3d11ClearStencil, 0, 0)
 	}
-	if fullDamage {
-		var zero [4]float32
-		comCall(ctx, vtblID3D11DeviceContextClearRenderTargetView, r.targetRTV, uintptr(unsafe.Pointer(&zero[0])))
-	} else {
-		r.clearDirtyRects()
-	}
-
 	r.bindFrameState()
 
 	var boundVS, boundPS, boundBlend, boundDSS, boundSRV uintptr
@@ -556,13 +648,21 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	var lastScissor D3D11_RECT
 	var stencilRef uint8
 
-	for i := range plan.Batches {
+	if fullDamage {
+		comCall2(ctx, vtblID3D11DeviceContextClearRenderTargetView, r.targetRTV, uintptr(unsafe.Pointer(&r.clearZero[0])))
+	} else {
+		r.clearDirtyRects(&boundVS, &boundPS, &boundBlend, &boundDSS, &hasScissor, &lastScissor)
+	}
+
+	for i := 0; i < len(plan.Batches); {
 		batch := plan.Batches[i]
 		if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
+			i++
 			continue
 		}
 		layer := plan.Layers[batch.LayerID]
 		if !layer.Visible() || layer.Opacity <= 0 {
+			i++
 			continue
 		}
 
@@ -570,6 +670,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		if batch.Clip != scene.ClipNone {
 			cb := layer.ClipBounds
 			if cb[2] <= 0 || cb[3] <= 0 {
+				i++
 				continue
 			}
 			batchClip = image.Rect(
@@ -579,6 +680,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				int(math.Ceil(float64((cb[1]+cb[3])*scale))),
 			).Intersect(fullRect)
 			if batchClip.Empty() {
+				i++
 				continue
 			}
 		}
@@ -588,61 +690,76 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			endIdx := startIdx + int(batch.Range.Count)
 			for pIdx := startIdx; pIdx < endIdx && pIdx < len(plan.Primitives); pIdx++ {
 				p := plan.Primitives[pIdx]
-				if err := r.encodeBackdropBlur(p, layer, plan.Params, scale, batchClip); err != nil {
+				rendered, err := r.encodeBackdropBlur(p, layer, plan.Params, scale, batchClip, fullRect, needStencil)
+				if err != nil {
 					return stats, err
 				}
-				stats.BlurPasses++
-				stats.Draws++
-				stats.Instances++
-				r.bindMainRenderTarget()
-				r.bindFrameState()
-				boundVS, boundPS, boundBlend, boundDSS, boundSRV = 0, 0, 0, 0, 0
-				hasScissor = false
+				if rendered {
+					stats.BlurPasses++
+					stats.Draws++
+					stats.Instances++
+					boundVS = r.dev.vsFullscreen
+					boundPS = r.dev.psBackdropComposite
+					boundBlend = r.dev.blendPremul
+					boundDSS = r.dev.dssDisabled
+					boundSRV = r.blurMips[0].srv
+					hasScissor = false
+				}
 			}
+			i++
 			continue
 		}
 
-		var srv uintptr
-		switch batch.Shader {
-		case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderGlyphSubpixel:
-			srv = r.store.atlasSRV(batch.AtlasKind, uint16(batch.AtlasPage))
-		case scene.ShaderClipMask:
-			srv = r.store.atlasSRV(scene.AtlasShape, uint16(batch.AtlasPage))
-		case scene.ShaderImage:
-			srv = r.store.ensureImage(res.Images, uint16(batch.AtlasPage), frame)
-		}
-		if (batch.Shader == scene.ShaderGlyphMask || batch.Shader == scene.ShaderGlyphColor ||
-			batch.Shader == scene.ShaderGlyphSubpixel || batch.Shader == scene.ShaderImage ||
-			batch.Shader == scene.ShaderClipMask) && srv == 0 {
+		srv := r.batchSRV(batch)
+		if batchRequiresSRV(batch.Shader) && srv == 0 {
+			i++
 			continue
 		}
 
-		if err := r.setBaseInstance(batch.Range.Start); err != nil {
+		// Coalesce contiguous compatible batches (same shader+SRV, or matching
+		// LayerID+Clip SDF rect/shadow batches via unified vs_sdf/ps_sdf).
+		rangeStart := batch.Range.Start
+		rangeCount := batch.Range.Count
+		nextIdx := i + 1
+		for nextIdx < len(plan.Batches) {
+			nb := plan.Batches[nextIdx]
+			if !r.canCoalesceBatch(plan, batch, srv, rangeStart+rangeCount, nb) {
+				break
+			}
+			rangeCount += nb.Range.Count
+			nextIdx++
+		}
+		i = nextIdx
+
+		if err := r.setBaseInstance(rangeStart); err != nil {
 			return stats, err
 		}
 
 		if batch.Clip == scene.ClipStencil && r.stencilDSV != 0 {
 			if stencilRef == 255 {
-				comCall(ctx, vtblID3D11DeviceContextClearDepthStencilView, r.stencilDSV, d3d11ClearStencil, 0, 0)
+				comCall4(ctx, vtblID3D11DeviceContextClearDepthStencilView, r.stencilDSV, d3d11ClearStencil, 0, 0)
 				stencilRef = 0
 			}
 			stencilRef++
 
-			vsQuad := r.dev.vs["vs_quad"]
-			psStencil := r.dev.ps["ps_stencil_write"]
-			if vsQuad != boundVS {
-				comCall(ctx, vtblID3D11DeviceContextVSSetShader, vsQuad, 0, 0)
-				boundVS = vsQuad
+			vsStencil := r.dev.vsQuad
+			if isSDFShader(batch.Shader) {
+				vsStencil = r.dev.vsSDF
+			}
+			psStencil := r.dev.psStencilWrite
+			if vsStencil != boundVS {
+				comCall3(ctx, vtblID3D11DeviceContextVSSetShader, vsStencil, 0, 0)
+				boundVS = vsStencil
 			}
 			if psStencil != boundPS {
-				comCall(ctx, vtblID3D11DeviceContextPSSetShader, psStencil, 0, 0)
+				comCall3(ctx, vtblID3D11DeviceContextPSSetShader, psStencil, 0, 0)
 				boundPS = psStencil
 			}
 			if r.dev.blendNoColorWrite != boundBlend {
-				comCall(ctx, vtblID3D11DeviceContextOMSetBlendState, r.dev.blendNoColorWrite, 0, 0xFFFFFFFF)
+				comCall3(ctx, vtblID3D11DeviceContextOMSetBlendState, r.dev.blendNoColorWrite, 0, 0xFFFFFFFF)
 				boundBlend = r.dev.blendNoColorWrite
 			}
-			comCall(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssStencilWrite, uintptr(stencilRef))
+			comCall2(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssStencilWrite, uintptr(stencilRef))
 			boundDSS = r.dev.dssStencilWrite
 
 			for _, dr := range r.dirtyRects {
@@ -652,35 +769,37 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				}
 				sc := rectToD3D11(area)
 				if !hasScissor || sc != lastScissor {
-					comCall(ctx, vtblID3D11DeviceContextRSSetScissorRects, 1, uintptr(unsafe.Pointer(&sc)))
+					r.scissorScratch = sc
+					comCall2(ctx, vtblID3D11DeviceContextRSSetScissorRects, 1, uintptr(unsafe.Pointer(&r.scissorScratch)))
 					lastScissor = sc
 					hasScissor = true
 				}
-				comCall(ctx, vtblID3D11DeviceContextDrawInstanced, 6, uintptr(batch.Range.Count), 0, 0)
+				comCall4(ctx, vtblID3D11DeviceContextDrawInstanced, 4, uintptr(rangeCount), 0, 0)
 			}
 
-			comCall(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssStencilTest, uintptr(stencilRef))
+			comCall2(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssStencilTest, uintptr(stencilRef))
 			boundDSS = r.dev.dssStencilTest
 		} else if boundDSS != r.dev.dssDisabled {
-			comCall(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssDisabled, 0)
+			comCall2(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssDisabled, 0)
 			boundDSS = r.dev.dssDisabled
 		}
 
 		vs, ps, blend := r.dev.shaderPairForClass(batch.Shader)
 		if vs != boundVS {
-			comCall(ctx, vtblID3D11DeviceContextVSSetShader, vs, 0, 0)
+			comCall3(ctx, vtblID3D11DeviceContextVSSetShader, vs, 0, 0)
 			boundVS = vs
 		}
 		if ps != boundPS {
-			comCall(ctx, vtblID3D11DeviceContextPSSetShader, ps, 0, 0)
+			comCall3(ctx, vtblID3D11DeviceContextPSSetShader, ps, 0, 0)
 			boundPS = ps
 		}
 		if blend != boundBlend {
-			comCall(ctx, vtblID3D11DeviceContextOMSetBlendState, blend, 0, 0xFFFFFFFF)
+			comCall3(ctx, vtblID3D11DeviceContextOMSetBlendState, blend, 0, 0xFFFFFFFF)
 			boundBlend = blend
 		}
 		if srv != 0 && srv != boundSRV {
-			comCall(ctx, vtblID3D11DeviceContextPSSetShaderResources, 3, 1, uintptr(unsafe.Pointer(&srv)))
+			r.srvScratch = srv
+			comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 3, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 			boundSRV = srv
 		}
 
@@ -691,13 +810,14 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			}
 			sc := rectToD3D11(area)
 			if !hasScissor || sc != lastScissor {
-				comCall(ctx, vtblID3D11DeviceContextRSSetScissorRects, 1, uintptr(unsafe.Pointer(&sc)))
+				r.scissorScratch = sc
+				comCall2(ctx, vtblID3D11DeviceContextRSSetScissorRects, 1, uintptr(unsafe.Pointer(&r.scissorScratch)))
 				lastScissor = sc
 				hasScissor = true
 			}
-			comCall(ctx, vtblID3D11DeviceContextDrawInstanced, 6, uintptr(batch.Range.Count), 0, 0)
+			comCall4(ctx, vtblID3D11DeviceContextDrawInstanced, 4, uintptr(rangeCount), 0, 0)
 			stats.Draws++
-			stats.Instances += batch.Range.Count
+			stats.Instances += rangeCount
 		}
 	}
 
@@ -708,6 +828,56 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	return stats, nil
 }
 
+func (r *Renderer) batchSRV(batch scene.DrawBatch) uintptr {
+	switch batch.Shader {
+	case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderGlyphSubpixel:
+		return r.store.atlasSRV(batch.AtlasKind, uint16(batch.AtlasPage))
+	case scene.ShaderClipMask:
+		return r.store.atlasSRV(scene.AtlasShape, uint16(batch.AtlasPage))
+	case scene.ShaderImage:
+		return r.store.imageSRV(uint16(batch.AtlasPage))
+	default:
+		return 0
+	}
+}
+
+func batchRequiresSRV(s scene.ShaderClass) bool {
+	return s == scene.ShaderGlyphMask || s == scene.ShaderGlyphColor ||
+		s == scene.ShaderGlyphSubpixel || s == scene.ShaderImage ||
+		s == scene.ShaderClipMask
+}
+
+func isSDFShader(s scene.ShaderClass) bool {
+	return s == scene.ShaderRect || s == scene.ShaderShadow
+}
+
+func (r *Renderer) canCoalesceBatch(
+	plan *scene.FramePlan,
+	base scene.DrawBatch,
+	baseSRV uintptr,
+	expectedStart uint32,
+	nb scene.DrawBatch,
+) bool {
+	if nb.Range.Count == 0 || nb.Range.Start != expectedStart || int(nb.LayerID) >= len(plan.Layers) {
+		return false
+	}
+	nl := plan.Layers[nb.LayerID]
+	if !nl.Visible() || nl.Opacity <= 0 || nb.Shader == scene.ShaderBackdropBlur {
+		return false
+	}
+	if nb.Shader != base.Shader {
+		if !(isSDFShader(base.Shader) && isSDFShader(nb.Shader)) {
+			return false
+		}
+	} else if batchRequiresSRV(nb.Shader) && r.batchSRV(nb) != baseSRV {
+		return false
+	}
+	if base.Clip == scene.ClipNone && nb.Clip == scene.ClipNone {
+		return true
+	}
+	return nb.LayerID == base.LayerID && nb.Clip == base.Clip
+}
+
 // Present submits the rendered frame via DXGI Present1 (with dirty rects when
 // partial damage applies) or flushes the offscreen context.
 func (r *Renderer) Present(host platform.RenderHost) error {
@@ -715,31 +885,51 @@ func (r *Renderer) Present(host platform.RenderHost) error {
 		return nil
 	}
 	r.dev.ctxMu.Lock()
-	defer r.dev.ctxMu.Unlock()
+	if r.dev.closed.Load() {
+		r.dev.ctxMu.Unlock()
+		return fmt.Errorf("d3d11: device is closed")
+	}
+	if r.dev.lost.Load() {
+		err := r.dev.lostError()
+		r.dev.ctxMu.Unlock()
+		return err
+	}
 
 	r.frameEncoded = false
 	if r.isOffscreen {
-		comCall(r.dev.d3dCtx, vtblID3D11DeviceContextFlush)
+		comCall0(r.dev.d3dCtx, vtblID3D11DeviceContextFlush)
+		r.dev.ctxMu.Unlock()
 		return nil
 	}
 	if r.swapChain1 == 0 {
+		r.dev.ctxMu.Unlock()
 		return nil
 	}
 
-	var params DXGI_PRESENT_PARAMETERS
+	r.presentParams = DXGI_PRESENT_PARAMETERS{}
 	if !r.needFullPresent && !r.fullDamage && len(r.dirtyRects) > 0 && len(r.dirtyRects) <= len(r.presentScratch) {
 		for i, dr := range r.dirtyRects {
 			r.presentScratch[i] = rectToD3D11(dr)
 		}
-		params.DirtyRectsCount = uint32(len(r.dirtyRects))
-		params.PDirtyRects = uintptr(unsafe.Pointer(&r.presentScratch[0]))
+		r.presentParams.DirtyRectsCount = uint32(len(r.dirtyRects))
+		r.presentParams.PDirtyRects = uintptr(unsafe.Pointer(&r.presentScratch[0]))
 	}
-	hr := comCall(r.swapChain1, vtblIDXGISwapChain1Present1, 1, 0, uintptr(unsafe.Pointer(&params)))
+	hr := comCall3(r.swapChain1, vtblIDXGISwapChain1Present1, 1, 0, uintptr(unsafe.Pointer(&r.presentParams)))
 	r.waitedFrame = false
 	if comFailed(hr) {
+		lost := false
+		if IsDeviceRemoved(hr) {
+			r.dev.markLostLocked()
+			lost = true
+		}
+		r.dev.ctxMu.Unlock()
+		if lost {
+			r.dev.invalidateShared()
+		}
 		return hresultErr("IDXGISwapChain1::Present1", hr)
 	}
 	r.needFullPresent = false
+	r.dev.ctxMu.Unlock()
 
 	if host != nil && !r.firstSent {
 		r.firstSent = true
@@ -762,62 +952,76 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 
 	r.dev.ctxMu.Lock()
 	defer r.dev.ctxMu.Unlock()
+	if r.dev.closed.Load() || r.dev.lost.Load() {
+		return stride, r.width, r.height, false
+	}
 
 	if err := r.ensureReadbackTexture(); err != nil {
 		return stride, r.width, r.height, false
 	}
 
 	ctx := r.dev.d3dCtx
-	comCall(ctx, vtblID3D11DeviceContextCopyResource, r.readbackTex, r.targetTex)
+	comCall2(ctx, vtblID3D11DeviceContextCopyResource, r.readbackTex, r.targetTex)
 
-	var mapped D3D11_MAPPED_SUBRESOURCE
-	if hr := comCall(ctx, vtblID3D11DeviceContextMap, r.readbackTex, 0, d3d11MapRead, 0, uintptr(unsafe.Pointer(&mapped))); comFailed(hr) {
+	r.mappedScratch = D3D11_MAPPED_SUBRESOURCE{}
+	if hr := comCall5(ctx, vtblID3D11DeviceContextMap, r.readbackTex, 0, d3d11MapRead, 0, uintptr(unsafe.Pointer(&r.mappedScratch))); comFailed(hr) {
+		if IsDeviceRemoved(hr) {
+			r.dev.markLostLocked()
+		}
 		return stride, r.width, r.height, false
 	}
-	srcPitch := int(mapped.RowPitch)
-	if srcPitch >= stride {
-		src := unsafe.Slice((*byte)(nativePtr(mapped.PData)), srcPitch*r.height)
-		for y := 0; y < r.height; y++ {
-			copy(dst[y*stride:(y+1)*stride], src[y*srcPitch:y*srcPitch+stride])
-		}
+	srcPitch := int(r.mappedScratch.RowPitch)
+	if r.mappedScratch.PData == 0 || srcPitch < stride {
+		comCall2(ctx, vtblID3D11DeviceContextUnmap, r.readbackTex, 0)
+		return stride, r.width, r.height, false
 	}
-	comCall(ctx, vtblID3D11DeviceContextUnmap, r.readbackTex, 0)
+	src := unsafe.Slice((*byte)(nativePtr(r.mappedScratch.PData)), (r.height-1)*srcPitch+stride)
+	for y := 0; y < r.height; y++ {
+		copy(dst[y*stride:(y+1)*stride], src[y*srcPitch:y*srcPitch+stride])
+	}
+	comCall2(ctx, vtblID3D11DeviceContextUnmap, r.readbackTex, 0)
 	r.frameEncoded = false
 	return stride, r.width, r.height, true
 }
 
-func (r *Renderer) bindMainRenderTarget() {
+func (r *Renderer) bindMainRenderTarget(useStencil bool) {
 	ctx := r.dev.d3dCtx
-	var nullSRV uintptr
-	comCall(ctx, vtblID3D11DeviceContextPSSetShaderResources, 3, 1, uintptr(unsafe.Pointer(&nullSRV)))
-	comCall(ctx, vtblID3D11DeviceContextOMSetRenderTargets, 1, uintptr(unsafe.Pointer(&r.targetRTV)), r.stencilDSV)
-	vp := D3D11_VIEWPORT{
+	r.nullSRV = 0
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 3, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
+	dsv := uintptr(0)
+	if useStencil {
+		dsv = r.stencilDSV
+	}
+	r.rtvScratch = r.targetRTV
+	comCall3(ctx, vtblID3D11DeviceContextOMSetRenderTargets, 1, uintptr(unsafe.Pointer(&r.rtvScratch)), dsv)
+	r.vpScratch = D3D11_VIEWPORT{
 		Width:    float32(r.width),
 		Height:   float32(r.height),
 		MaxDepth: 1,
 	}
-	comCall(ctx, vtblID3D11DeviceContextRSSetViewports, 1, uintptr(unsafe.Pointer(&vp)))
-	comCall(ctx, vtblID3D11DeviceContextRSSetState, r.dev.rsScissor)
+	comCall2(ctx, vtblID3D11DeviceContextRSSetViewports, 1, uintptr(unsafe.Pointer(&r.vpScratch)))
+	comCall1(ctx, vtblID3D11DeviceContextRSSetState, r.dev.rsScissor)
 }
 
 func (r *Renderer) bindFrameState() {
 	ctx := r.dev.d3dCtx
-	comCall(ctx, vtblID3D11DeviceContextIASetInputLayout, 0)
-	comCall(ctx, vtblID3D11DeviceContextIASetPrimitiveTopology, d3d11PrimitiveTopologyTriangleList)
+	comCall1(ctx, vtblID3D11DeviceContextIASetInputLayout, 0)
+	comCall1(ctx, vtblID3D11DeviceContextIASetPrimitiveTopology, d3d11PrimitiveTopologyTriangleStrip)
 
-	vsCBs := [3]uintptr{r.slabs.frameCB.buf, 0, r.slabs.drawCB.buf}
-	comCall(ctx, vtblID3D11DeviceContextVSSetConstantBuffers, 0, 3, uintptr(unsafe.Pointer(&vsCBs[0])))
+	r.vsCBs = [3]uintptr{r.slabs.frameCB.buf, 0, r.slabs.drawCB.buf}
+	comCall3(ctx, vtblID3D11DeviceContextVSSetConstantBuffers, 0, 3, uintptr(unsafe.Pointer(&r.vsCBs[0])))
 
-	psCBs := [2]uintptr{r.slabs.frameCB.buf, r.slabs.blurCB.buf}
-	comCall(ctx, vtblID3D11DeviceContextPSSetConstantBuffers, 0, 2, uintptr(unsafe.Pointer(&psCBs[0])))
+	r.psCBs = [2]uintptr{r.slabs.frameCB.buf, r.slabs.blurCB.buf}
+	comCall3(ctx, vtblID3D11DeviceContextPSSetConstantBuffers, 0, 2, uintptr(unsafe.Pointer(&r.psCBs[0])))
 
-	vsSRVs := [2]uintptr{r.slabs.prims.srv, r.slabs.layers.srv}
-	comCall(ctx, vtblID3D11DeviceContextVSSetShaderResources, 0, 2, uintptr(unsafe.Pointer(&vsSRVs[0])))
+	r.vsSRVs = [2]uintptr{r.slabs.prims.srv, r.slabs.layers.srv}
+	comCall3(ctx, vtblID3D11DeviceContextVSSetShaderResources, 0, 2, uintptr(unsafe.Pointer(&r.vsSRVs[0])))
 
-	psSRVs := [3]uintptr{r.slabs.prims.srv, r.slabs.layers.srv, r.slabs.params.srv}
-	comCall(ctx, vtblID3D11DeviceContextPSSetShaderResources, 0, 3, uintptr(unsafe.Pointer(&psSRVs[0])))
+	r.psSRVs = [3]uintptr{r.slabs.prims.srv, r.slabs.layers.srv, r.slabs.params.srv}
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 0, 3, uintptr(unsafe.Pointer(&r.psSRVs[0])))
 
-	comCall(ctx, vtblID3D11DeviceContextPSSetSamplers, 0, 1, uintptr(unsafe.Pointer(&r.dev.samplerLinear)))
+	r.samplerScratch = r.dev.samplerLinear
+	comCall3(ctx, vtblID3D11DeviceContextPSSetSamplers, 0, 1, uintptr(unsafe.Pointer(&r.samplerScratch)))
 	r.hasLastBase = false
 }
 
@@ -834,18 +1038,24 @@ func (r *Renderer) setBaseInstance(base uint32) error {
 	return nil
 }
 
-func (r *Renderer) clearDirtyRects() {
+func (r *Renderer) clearDirtyRects(boundVS, boundPS, boundBlend, boundDSS *uintptr, hasScissor *bool, lastScissor *D3D11_RECT) {
 	ctx := r.dev.d3dCtx
-	comCall(ctx, vtblID3D11DeviceContextIASetInputLayout, 0)
-	comCall(ctx, vtblID3D11DeviceContextIASetPrimitiveTopology, d3d11PrimitiveTopologyTriangleList)
-	comCall(ctx, vtblID3D11DeviceContextVSSetShader, r.dev.vs["vs_fullscreen"], 0, 0)
-	comCall(ctx, vtblID3D11DeviceContextPSSetShader, r.dev.ps["ps_clear"], 0, 0)
-	comCall(ctx, vtblID3D11DeviceContextOMSetBlendState, r.dev.blendDisabled, 0, 0xFFFFFFFF)
-	comCall(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssDisabled, 0)
+	comCall3(ctx, vtblID3D11DeviceContextVSSetShader, r.dev.vsFullscreen, 0, 0)
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShader, r.dev.psClear, 0, 0)
+	comCall3(ctx, vtblID3D11DeviceContextOMSetBlendState, r.dev.blendDisabled, 0, 0xFFFFFFFF)
+	comCall2(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssDisabled, 0)
+	*boundVS = r.dev.vsFullscreen
+	*boundPS = r.dev.psClear
+	*boundBlend = r.dev.blendDisabled
+	*boundDSS = r.dev.dssDisabled
+
 	for _, dr := range r.dirtyRects {
 		sc := rectToD3D11(dr)
-		comCall(ctx, vtblID3D11DeviceContextRSSetScissorRects, 1, uintptr(unsafe.Pointer(&sc)))
-		comCall(ctx, vtblID3D11DeviceContextDraw, 3, 0)
+		r.scissorScratch = sc
+		comCall2(ctx, vtblID3D11DeviceContextRSSetScissorRects, 1, uintptr(unsafe.Pointer(&r.scissorScratch)))
+		*lastScissor = sc
+		*hasScissor = true
+		comCall2(ctx, vtblID3D11DeviceContextDraw, 3, 0)
 	}
 }
 
@@ -855,18 +1065,33 @@ func (r *Renderer) encodeBackdropBlur(
 	params []scene.ParamEntry,
 	scale float32,
 	batchClip image.Rectangle,
-) error {
-	if err := r.ensureBlurPyramid(); err != nil {
-		return err
-	}
-	srcSRV := r.targetSRV
-	if srcSRV == 0 {
-		if err := r.ensureBlurSourceCopy(); err != nil {
-			return err
+	fullRect image.Rectangle,
+	useStencil bool,
+) (bool, error) {
+	var compROI image.Rectangle
+	for _, dr := range r.dirtyRects {
+		area := batchClip.Intersect(dr)
+		if !area.Empty() {
+			compROI = compROI.Union(area)
 		}
-		comCall(r.dev.d3dCtx, vtblID3D11DeviceContextOMSetRenderTargets, 0, 0, 0)
-		comCall(r.dev.d3dCtx, vtblID3D11DeviceContextCopyResource, r.blurSrcTex, r.targetTex)
-		srcSRV = r.blurSrcSRV
+	}
+	if compROI.Empty() {
+		return false, nil
+	}
+
+	wx := layer.Transform[0]*p.Bounds[0] + layer.Transform[2]*p.Bounds[1] + layer.Transform[4]
+	wy := layer.Transform[1]*p.Bounds[0] + layer.Transform[3]*p.Bounds[1] + layer.Transform[5]
+	if scene.IsAxisAligned(layer.Transform) {
+		blurBox := image.Rect(
+			int(math.Floor(float64(wx*scale))),
+			int(math.Floor(float64(wy*scale))),
+			int(math.Ceil(float64((wx+p.Bounds[2])*scale))),
+			int(math.Ceil(float64((wy+p.Bounds[3])*scale))),
+		)
+		compROI = compROI.Intersect(blurBox)
+		if compROI.Empty() {
+			return false, nil
+		}
 	}
 
 	radiusPx := max(p.Extra[0]*scale, 0)
@@ -878,11 +1103,48 @@ func (r *Renderer) encodeBackdropBlur(
 		levels = 3
 	}
 
+	if err := r.ensureBlurPyramid(levels); err != nil {
+		return false, err
+	}
+
+	halo := max(int(math.Ceil(float64(radiusPx)))*2, 4<<uint(levels)) + 4
+	blurROI := image.Rect(compROI.Min.X-halo, compROI.Min.Y-halo, compROI.Max.X+halo, compROI.Max.Y+halo).Intersect(fullRect)
+	if blurROI.Empty() {
+		return false, nil
+	}
+
 	ctx := r.dev.d3dCtx
-	vsFS := r.dev.vs["vs_fullscreen"]
-	psDown := r.dev.ps["ps_blur_downsample"]
-	psUp := r.dev.ps["ps_blur_upsample"]
-	psComp := r.dev.ps["ps_backdrop_composite"]
+	srcSRV := r.targetSRV
+	if srcSRV == 0 {
+		if err := r.ensureBlurSourceCopy(); err != nil {
+			return false, err
+		}
+		comCall3(ctx, vtblID3D11DeviceContextOMSetRenderTargets, 0, 0, 0)
+		copyROI := blurROI.Inset(-2).Intersect(fullRect)
+		if copyROI == fullRect {
+			comCall2(ctx, vtblID3D11DeviceContextCopyResource, r.blurSrcTex, r.targetTex)
+		} else {
+			r.blurSrcBox = D3D11_BOX{
+				Left:   uint32(copyROI.Min.X),
+				Top:    uint32(copyROI.Min.Y),
+				Front:  0,
+				Right:  uint32(copyROI.Max.X),
+				Bottom: uint32(copyROI.Max.Y),
+				Back:   1,
+			}
+			comCall8(ctx, vtblID3D11DeviceContextCopySubresourceRegion,
+				r.blurSrcTex, 0, uintptr(copyROI.Min.X), uintptr(copyROI.Min.Y), 0,
+				r.targetTex, 0, uintptr(unsafe.Pointer(&r.blurSrcBox)),
+			)
+		}
+		srcSRV = r.blurSrcSRV
+	}
+
+	// Bind shared fullscreen blur pipeline state once for all pyramid passes.
+	comCall3(ctx, vtblID3D11DeviceContextVSSetShader, r.dev.vsFullscreen, 0, 0)
+	comCall3(ctx, vtblID3D11DeviceContextOMSetBlendState, r.dev.blendDisabled, 0, 0xFFFFFFFF)
+	comCall2(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssDisabled, 0)
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShader, r.dev.psBlurDownsample, 0, 0)
 
 	srcW, srcH := r.width, r.height
 	for lvl := 0; lvl < levels; lvl++ {
@@ -891,22 +1153,27 @@ func (r *Renderer) encodeBackdropBlur(
 			TexelX: 0.5 / float32(srcW),
 			TexelY: 0.5 / float32(srcH),
 		}
-		if err := r.runFullscreenFilter(mip.rtv, mip.w, mip.h, vsFS, psDown, srcSRV); err != nil {
-			return err
+		mipROI := scaleBlurROI(blurROI, lvl+1, mip.w, mip.h)
+		if err := r.runFullscreenFilterPass(mip.rtv, mip.w, mip.h, mipROI, srcSRV); err != nil {
+			return false, err
 		}
 		srcSRV = mip.srv
 		srcW, srcH = mip.w, mip.h
 	}
 
-	for lvl := levels - 1; lvl > 0; lvl-- {
-		srcMip := r.blurMips[lvl]
-		dstMip := r.blurMips[lvl-1]
-		r.bu = BlurUniforms{
-			TexelX: 0.5 / float32(srcMip.w),
-			TexelY: 0.5 / float32(srcMip.h),
-		}
-		if err := r.runFullscreenFilter(dstMip.rtv, dstMip.w, dstMip.h, vsFS, psUp, srcMip.srv); err != nil {
-			return err
+	if levels > 1 {
+		comCall3(ctx, vtblID3D11DeviceContextPSSetShader, r.dev.psBlurUpsample, 0, 0)
+		for lvl := levels - 1; lvl > 0; lvl-- {
+			srcMip := r.blurMips[lvl]
+			dstMip := r.blurMips[lvl-1]
+			r.bu = BlurUniforms{
+				TexelX: 0.5 / float32(srcMip.w),
+				TexelY: 0.5 / float32(srcMip.h),
+			}
+			dstROI := scaleBlurROI(blurROI, lvl, dstMip.w, dstMip.h)
+			if err := r.runFullscreenFilterPass(dstMip.rtv, dstMip.w, dstMip.h, dstROI, srcMip.srv); err != nil {
+				return false, err
+			}
 		}
 	}
 
@@ -915,8 +1182,6 @@ func (r *Renderer) encodeBackdropBlur(
 	if p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0 {
 		hasTint = 1
 	}
-	wx := layer.Transform[0]*p.Bounds[0] + layer.Transform[2]*p.Bounds[1] + layer.Transform[4]
-	wy := layer.Transform[1]*p.Bounds[0] + layer.Transform[3]*p.Bounds[1] + layer.Transform[5]
 	r.bu = BlurUniforms{
 		BoundsPx: [4]float32{wx * scale, wy * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
 		RadiiPx:  [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
@@ -925,57 +1190,61 @@ func (r *Renderer) encodeBackdropBlur(
 		HasTint:  hasTint,
 	}
 	if err := r.slabs.blurCB.update(ctx, unsafe.Pointer(&r.bu), uint32(unsafe.Sizeof(r.bu))); err != nil {
-		return err
+		return false, err
 	}
 
-	r.bindMainRenderTarget()
-	comCall(ctx, vtblID3D11DeviceContextIASetInputLayout, 0)
-	comCall(ctx, vtblID3D11DeviceContextIASetPrimitiveTopology, d3d11PrimitiveTopologyTriangleList)
-	comCall(ctx, vtblID3D11DeviceContextVSSetShader, vsFS, 0, 0)
-	comCall(ctx, vtblID3D11DeviceContextPSSetShader, psComp, 0, 0)
-	comCall(ctx, vtblID3D11DeviceContextPSSetConstantBuffers, 1, 1, uintptr(unsafe.Pointer(&r.slabs.blurCB.buf)))
-	comCall(ctx, vtblID3D11DeviceContextPSSetShaderResources, 3, 1, uintptr(unsafe.Pointer(&r.blurMips[0].srv)))
-	comCall(ctx, vtblID3D11DeviceContextPSSetSamplers, 0, 1, uintptr(unsafe.Pointer(&r.dev.samplerLinear)))
-	comCall(ctx, vtblID3D11DeviceContextOMSetBlendState, r.dev.blendPremul, 0, 0xFFFFFFFF)
-	comCall(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssDisabled, 0)
+	r.bindMainRenderTarget(useStencil)
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShader, r.dev.psBackdropComposite, 0, 0)
+	r.srvScratch = r.blurMips[0].srv
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 3, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+	comCall3(ctx, vtblID3D11DeviceContextOMSetBlendState, r.dev.blendPremul, 0, 0xFFFFFFFF)
 
 	for _, dr := range r.dirtyRects {
 		area := batchClip.Intersect(dr)
 		if area.Empty() {
 			continue
 		}
-		sc := rectToD3D11(area)
-		comCall(ctx, vtblID3D11DeviceContextRSSetScissorRects, 1, uintptr(unsafe.Pointer(&sc)))
-		comCall(ctx, vtblID3D11DeviceContextDraw, 3, 0)
+		r.scissorScratch = rectToD3D11(area)
+		comCall2(ctx, vtblID3D11DeviceContextRSSetScissorRects, 1, uintptr(unsafe.Pointer(&r.scissorScratch)))
+		comCall2(ctx, vtblID3D11DeviceContextDraw, 3, 0)
 	}
-	return nil
+	return true, nil
 }
 
-func (r *Renderer) runFullscreenFilter(dstRTV uintptr, dstW, dstH int, vs, ps, srcSRV uintptr) error {
+func scaleBlurROI(roi image.Rectangle, shift, mipW, mipH int) D3D11_RECT {
+	const mipPad = 2
+	roundMask := (1 << uint(shift)) - 1
+	l := max((roi.Min.X>>uint(shift))-mipPad, 0)
+	t := max((roi.Min.Y>>uint(shift))-mipPad, 0)
+	r := min(((roi.Max.X+roundMask)>>uint(shift))+mipPad, mipW)
+	b := min(((roi.Max.Y+roundMask)>>uint(shift))+mipPad, mipH)
+	if r <= l {
+		r = min(l+1, mipW)
+	}
+	if b <= t {
+		b = min(t+1, mipH)
+	}
+	return D3D11_RECT{Left: int32(l), Top: int32(t), Right: int32(r), Bottom: int32(b)}
+}
+
+func (r *Renderer) runFullscreenFilterPass(dstRTV uintptr, dstW, dstH int, sc D3D11_RECT, srcSRV uintptr) error {
 	ctx := r.dev.d3dCtx
 	if err := r.slabs.blurCB.update(ctx, unsafe.Pointer(&r.bu), uint32(unsafe.Sizeof(r.bu))); err != nil {
 		return err
 	}
-	var nullSRV uintptr
-	comCall(ctx, vtblID3D11DeviceContextPSSetShaderResources, 3, 1, uintptr(unsafe.Pointer(&nullSRV)))
-	comCall(ctx, vtblID3D11DeviceContextOMSetRenderTargets, 1, uintptr(unsafe.Pointer(&dstRTV)), 0)
+	r.nullSRV = 0
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 3, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
+	r.rtvScratch = dstRTV
+	comCall3(ctx, vtblID3D11DeviceContextOMSetRenderTargets, 1, uintptr(unsafe.Pointer(&r.rtvScratch)), 0)
 
-	vp := D3D11_VIEWPORT{Width: float32(dstW), Height: float32(dstH), MaxDepth: 1}
-	sc := D3D11_RECT{Right: int32(dstW), Bottom: int32(dstH)}
-	comCall(ctx, vtblID3D11DeviceContextRSSetViewports, 1, uintptr(unsafe.Pointer(&vp)))
-	comCall(ctx, vtblID3D11DeviceContextRSSetScissorRects, 1, uintptr(unsafe.Pointer(&sc)))
-	comCall(ctx, vtblID3D11DeviceContextRSSetState, r.dev.rsScissor)
+	r.vpScratch = D3D11_VIEWPORT{Width: float32(dstW), Height: float32(dstH), MaxDepth: 1}
+	r.scissorScratch = sc
+	comCall2(ctx, vtblID3D11DeviceContextRSSetViewports, 1, uintptr(unsafe.Pointer(&r.vpScratch)))
+	comCall2(ctx, vtblID3D11DeviceContextRSSetScissorRects, 1, uintptr(unsafe.Pointer(&r.scissorScratch)))
 
-	comCall(ctx, vtblID3D11DeviceContextIASetInputLayout, 0)
-	comCall(ctx, vtblID3D11DeviceContextIASetPrimitiveTopology, d3d11PrimitiveTopologyTriangleList)
-	comCall(ctx, vtblID3D11DeviceContextVSSetShader, vs, 0, 0)
-	comCall(ctx, vtblID3D11DeviceContextPSSetShader, ps, 0, 0)
-	comCall(ctx, vtblID3D11DeviceContextPSSetConstantBuffers, 1, 1, uintptr(unsafe.Pointer(&r.slabs.blurCB.buf)))
-	comCall(ctx, vtblID3D11DeviceContextPSSetShaderResources, 3, 1, uintptr(unsafe.Pointer(&srcSRV)))
-	comCall(ctx, vtblID3D11DeviceContextPSSetSamplers, 0, 1, uintptr(unsafe.Pointer(&r.dev.samplerLinear)))
-	comCall(ctx, vtblID3D11DeviceContextOMSetBlendState, r.dev.blendDisabled, 0, 0xFFFFFFFF)
-	comCall(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssDisabled, 0)
-	comCall(ctx, vtblID3D11DeviceContextDraw, 3, 0)
+	r.srvScratch = srcSRV
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 3, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+	comCall2(ctx, vtblID3D11DeviceContextDraw, 3, 0)
 	return nil
 }
 
@@ -991,11 +1260,17 @@ func (r *Renderer) createTargetViews() error {
 			Usage:      d3d11UsageDefault,
 			BindFlags:  d3d11BindRenderTarget | d3d11BindShaderResource,
 		}
-		if hr := comCall(r.dev.d3dDev, vtblID3D11DeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&r.targetTex))); comFailed(hr) || r.targetTex == 0 {
+		if hr := comCall3(r.dev.d3dDev, vtblID3D11DeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&r.targetTex))); comFailed(hr) || r.targetTex == 0 {
+			if IsDeviceRemoved(hr) {
+				r.dev.markLostLocked()
+			}
 			return hresultErr("CreateTexture2D(Offscreen)", hr)
 		}
 	} else {
-		if hr := comCall(r.swapChain1, vtblIDXGISwapChainGetBuffer, 0, uintptr(unsafe.Pointer(&IID_ID3D11Texture2D)), uintptr(unsafe.Pointer(&r.targetTex))); comFailed(hr) || r.targetTex == 0 {
+		if hr := comCall3(r.swapChain1, vtblIDXGISwapChainGetBuffer, 0, uintptr(unsafe.Pointer(&IID_ID3D11Texture2D)), uintptr(unsafe.Pointer(&r.targetTex))); comFailed(hr) || r.targetTex == 0 {
+			if IsDeviceRemoved(hr) {
+				r.dev.markLostLocked()
+			}
 			return hresultErr("IDXGISwapChain::GetBuffer", hr)
 		}
 	}
@@ -1004,7 +1279,10 @@ func (r *Renderer) createTargetViews() error {
 		Format:        r.pixelFmt,
 		ViewDimension: d3d11RTVDimensionTexture2D,
 	}
-	if hr := comCall(r.dev.d3dDev, vtblID3D11DeviceCreateRenderTargetView, r.targetTex, uintptr(unsafe.Pointer(&rtvDesc)), uintptr(unsafe.Pointer(&r.targetRTV))); comFailed(hr) || r.targetRTV == 0 {
+	if hr := comCall3(r.dev.d3dDev, vtblID3D11DeviceCreateRenderTargetView, r.targetTex, uintptr(unsafe.Pointer(&rtvDesc)), uintptr(unsafe.Pointer(&r.targetRTV))); comFailed(hr) || r.targetRTV == 0 {
+		if IsDeviceRemoved(hr) {
+			r.dev.markLostLocked()
+		}
 		r.releaseTargetViews()
 		return hresultErr("CreateRenderTargetView", hr)
 	}
@@ -1016,7 +1294,7 @@ func (r *Renderer) createTargetViews() error {
 	}
 	// Swap chain backbuffers on some drivers may disallow SRV creation; blur falls back to blurSrcTex.
 	var srv uintptr
-	if hr := comCall(r.dev.d3dDev, vtblID3D11DeviceCreateShaderResourceView, r.targetTex, uintptr(unsafe.Pointer(&srvDesc)), uintptr(unsafe.Pointer(&srv))); !comFailed(hr) {
+	if hr := comCall3(r.dev.d3dDev, vtblID3D11DeviceCreateShaderResourceView, r.targetTex, uintptr(unsafe.Pointer(&srvDesc)), uintptr(unsafe.Pointer(&srv))); !comFailed(hr) {
 		r.targetSRV = srv
 	}
 	return nil
@@ -1026,11 +1304,15 @@ func (r *Renderer) releaseTargetViews() {
 	comRelease(r.targetSRV)
 	comRelease(r.targetRTV)
 	comRelease(r.targetTex)
-	comRelease(r.blurSrcSRV)
-	comRelease(r.blurSrcTex)
 	r.targetSRV = 0
 	r.targetRTV = 0
 	r.targetTex = 0
+	r.releaseBlurSource()
+}
+
+func (r *Renderer) releaseBlurSource() {
+	comRelease(r.blurSrcSRV)
+	comRelease(r.blurSrcTex)
 	r.blurSrcSRV = 0
 	r.blurSrcTex = 0
 }
@@ -1063,7 +1345,7 @@ func (r *Renderer) ensureStencil() {
 		BindFlags:  d3d11BindDepthStencil,
 	}
 	var tex uintptr
-	if hr := comCall(r.dev.d3dDev, vtblID3D11DeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&tex))); comFailed(hr) || tex == 0 {
+	if hr := comCall3(r.dev.d3dDev, vtblID3D11DeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&tex))); comFailed(hr) || tex == 0 {
 		return
 	}
 	dsvDesc := D3D11_DEPTH_STENCIL_VIEW_DESC{
@@ -1071,7 +1353,7 @@ func (r *Renderer) ensureStencil() {
 		ViewDimension: d3d11DSVDimensionTexture2D,
 	}
 	var dsv uintptr
-	if hr := comCall(r.dev.d3dDev, vtblID3D11DeviceCreateDepthStencilView, tex, uintptr(unsafe.Pointer(&dsvDesc)), uintptr(unsafe.Pointer(&dsv))); comFailed(hr) || dsv == 0 {
+	if hr := comCall3(r.dev.d3dDev, vtblID3D11DeviceCreateDepthStencilView, tex, uintptr(unsafe.Pointer(&dsvDesc)), uintptr(unsafe.Pointer(&dsv))); comFailed(hr) || dsv == 0 {
 		comRelease(tex)
 		return
 	}
@@ -1086,8 +1368,9 @@ func (r *Renderer) releaseStencil() {
 	r.stencilTex = 0
 }
 
-func (r *Renderer) ensureBlurPyramid() error {
-	for i := range blurPyramidLevels {
+func (r *Renderer) ensureBlurPyramid(levels int) error {
+	limit := min(max(levels, 1), blurPyramidLevels)
+	for i := 0; i < limit; i++ {
 		if r.blurMips[i].tex != 0 {
 			continue
 		}
@@ -1104,16 +1387,16 @@ func (r *Renderer) ensureBlurPyramid() error {
 			BindFlags:  d3d11BindRenderTarget | d3d11BindShaderResource,
 		}
 		var tex, rtv, srv uintptr
-		if hr := comCall(r.dev.d3dDev, vtblID3D11DeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&tex))); comFailed(hr) || tex == 0 {
+		if hr := comCall3(r.dev.d3dDev, vtblID3D11DeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&tex))); comFailed(hr) || tex == 0 {
 			return hresultErr("CreateTexture2D(BlurMip)", hr)
 		}
 		rtvDesc := D3D11_RENDER_TARGET_VIEW_DESC{Format: r.pixelFmt, ViewDimension: d3d11RTVDimensionTexture2D}
-		if hr := comCall(r.dev.d3dDev, vtblID3D11DeviceCreateRenderTargetView, tex, uintptr(unsafe.Pointer(&rtvDesc)), uintptr(unsafe.Pointer(&rtv))); comFailed(hr) || rtv == 0 {
+		if hr := comCall3(r.dev.d3dDev, vtblID3D11DeviceCreateRenderTargetView, tex, uintptr(unsafe.Pointer(&rtvDesc)), uintptr(unsafe.Pointer(&rtv))); comFailed(hr) || rtv == 0 {
 			comRelease(tex)
 			return hresultErr("CreateRenderTargetView(BlurMip)", hr)
 		}
 		srvDesc := D3D11_SHADER_RESOURCE_VIEW_DESC{Format: r.pixelFmt, ViewDimension: d3d11SRVDimensionTexture2D, Params: [4]uint32{0, 1, 0, 0}}
-		if hr := comCall(r.dev.d3dDev, vtblID3D11DeviceCreateShaderResourceView, tex, uintptr(unsafe.Pointer(&srvDesc)), uintptr(unsafe.Pointer(&srv))); comFailed(hr) || srv == 0 {
+		if hr := comCall3(r.dev.d3dDev, vtblID3D11DeviceCreateShaderResourceView, tex, uintptr(unsafe.Pointer(&srvDesc)), uintptr(unsafe.Pointer(&srv))); comFailed(hr) || srv == 0 {
 			comRelease(rtv)
 			comRelease(tex)
 			return hresultErr("CreateShaderResourceView(BlurMip)", hr)
@@ -1147,7 +1430,7 @@ func (r *Renderer) ensureReadbackTexture() error {
 		CPUAccessFlags: d3d11CPUAccessRead,
 	}
 	var tex uintptr
-	if hr := comCall(r.dev.d3dDev, vtblID3D11DeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&tex))); comFailed(hr) || tex == 0 {
+	if hr := comCall3(r.dev.d3dDev, vtblID3D11DeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&tex))); comFailed(hr) || tex == 0 {
 		return hresultErr("CreateTexture2D(Staging)", hr)
 	}
 	r.readbackTex = tex
