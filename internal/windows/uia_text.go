@@ -525,20 +525,33 @@ func initTextRanges() {
 		cb(func(this, p uintptr) uintptr { // Clone
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
-			r := rangeOf(this)
+			r, hr := live(this)
+			if r == nil {
+				*(*uintptr)(native(p)) = 0
+				return hr
+			}
 			return outRange(p, newTextRange(r.e, r.start, r.end))
 		}),
 		cb(func(this, q, p uintptr) uintptr { // Compare
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
-			r, o := rangeOf(this), other(q)
+			r, hr := live(this)
+			if r == nil {
+				setBool(p, false)
+				return hr
+			}
+			o := other(q)
 			setBool(p, o != nil && o.e == r.e && o.start == r.start && o.end == r.end)
 			return sOK
 		}),
 		cb(func(this, ep, q, qep, p uintptr) uintptr { // CompareEndpoints
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
-			r, o := rangeOf(this), other(q)
+			r, hr := live(this)
+			if r == nil {
+				return hr
+			}
+			o := other(q)
 			if o == nil {
 				return eInvalidArg
 			}

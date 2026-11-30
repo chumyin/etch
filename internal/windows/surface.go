@@ -184,6 +184,9 @@ type surface struct {
 	// window's own pixels with GDI (PresentPixels), rather than presented
 	// by a GPU renderer's swap chain.
 	pixels bool
+	// cachedDPI caches GetDpiForWindow across input events; 0 falls back
+	// to dpiOf(s.w.hwnd).
+	cachedDPI int
 	// drawn tells that the content's first frame reached the surface
 	// (FirstFrame), and cloaked that DWM keeps the window out of sight
 	// until a frame shows in it (cloak). hiddenFrame tells that the first
@@ -216,7 +219,7 @@ func registerSurfaceClass() {
 
 func newSurface(w *window) *surface {
 	registerSurfaceClass()
-	s := &surface{w: w}
+	s := &surface{w: w, cachedDPI: dpiOf(w.hwnd)}
 	s.hwnd = createWindow(0, surfaceClass, "", wsChild|wsVisible|wsClipSiblings, 0, 0, 0, 0, w.hwnd)
 	if s.hwnd == 0 {
 		return nil
@@ -237,7 +240,12 @@ func (s *surface) fit() {
 	procSetWindowPos.Call(s.hwnd, 0, 0, 0, uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), swpNoZOrder|swpNoActivate)
 }
 
-func (s *surface) dpi() int { return dpiOf(s.w.hwnd) }
+func (s *surface) dpi() int {
+	if s.cachedDPI > 0 {
+		return s.cachedDPI
+	}
+	return dpiOf(s.w.hwnd)
+}
 
 func (s *surface) toDIP(v int32) float64 { return float64(v) * 96 / float64(s.dpi()) }
 

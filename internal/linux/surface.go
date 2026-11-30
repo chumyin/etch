@@ -9,7 +9,6 @@ import (
 	"os"
 	"sync"
 	"unicode/utf8"
-	"unsafe"
 
 	"github.com/ebitengine/purego"
 
@@ -78,11 +77,8 @@ var (
 	gdkWindowPeekChildren       func(w ptr) ptr
 	gdkWindowGetUserData        func(w ptr, data *ptr)
 	gdkEventGetSourceDevice     func(e ptr) ptr
-	gdkDeviceGetSource          func(d ptr) int32
-	gdkEventGetAxis             func(e ptr, use int32, value *float64) bool
-	gtkWidgetGetFrameClock      func(w ptr) ptr
-	gdkFrameClockCurrentTimings func(clock ptr) ptr
-	gdkFrameTimingsRefresh      func(t ptr) int64
+	gdkDeviceGetSource      func(d ptr) int32
+	gdkEventGetAxis         func(e ptr, use int32, value *float64) bool
 
 	cbSurfaceDraw, cbSurfaceSize, cbSurfaceRealize, cbSurfaceButton ptr
 	cbSurfaceMotion, cbSurfaceLeave, cbSurfaceScroll, cbSurfaceKey  ptr
@@ -128,9 +124,6 @@ func loadSurface() {
 		mustBind(d, &gdkEventGetSourceDevice, "gdk_event_get_source_device")
 		mustBind(d, &gdkDeviceGetSource, "gdk_device_get_source")
 		mustBind(d, &gdkEventGetAxis, "gdk_event_get_axis")
-		mustBind(t, &gtkWidgetGetFrameClock, "gtk_widget_get_frame_clock")
-		mustBind(d, &gdkFrameClockCurrentTimings, "gdk_frame_clock_get_current_timings")
-		mustBind(d, &gdkFrameTimingsRefresh, "gdk_frame_timings_get_refresh_interval")
 		// GtkGLArea came in GTK 3.16.
 		if !bind(t, &gtkGLAreaNew, "gtk_gl_area_new") || !bind(t, &gtkGLAreaSetRequiredVersion, "gtk_gl_area_set_required_version") ||
 			!bind(t, &gtkGLAreaSetHasAlpha, "gtk_gl_area_set_has_alpha") || !bind(t, &gtkGLAreaGetError, "gtk_gl_area_get_error") ||
@@ -556,99 +549,6 @@ func (s *surface) refreshMilliHz() int32 {
 		return 0
 	}
 	return max(gdkMonitorGetRefreshRate(m), 0)
-}
-
-// paceFrameClock tells GTK's frame clock how often the monitor showing the
-// area refreshes, in the timings of the frame being drawn: the clock waits
-// that long after a frame before the next (gdk/gdkframeclockidle.c), and
-// 1/60 s while no frame's timings tell it. GDK tells it only from the
-// compositor: on Wayland in the frame callback of a paint it commits
-// itself, which it never asks for when it composites the window with
-// OpenGL, as eglSwapBuffers commits, and on X11 from a compositor sending
-// _NET_WM_FRAME_TIMINGS. Without, the GtkGLArea drew 60 frames a second
-// on a 165 Hz display under Niri, as on X11 without a compositor
-// (#1219). Each frame asks the monitor again, which follows the window to
-// another; one whose rate is unknown keeps the clock's 60 Hz, and a
-// compositor's rate arriving later replaces this one. Uncapped, it tells
-// uncappedInterval instead.
-func (s *surface) paceFrameClock() {
-	clock := gtkWidgetGetFrameClock(s.area)
-	if clock == 0 {
-		return
-	}
-	t := gdkFrameClockCurrentTimings(clock)
-	if t == 0 || gdkFrameTimingsRefresh(t) != 0 {
-		return
-	}
-	us := refreshInterval(s.refreshMilliHz())
-	if pacing.Uncapped {
-		us = uncappedInterval
-	}
-	if us > 0 {
-		setRefreshInterval(t, us, gdkFrameTimingsRefresh)
-	}
-}
-
-// uncappedInterval is the refresh interval paceFrameClock tells GTK's
-// frame clock while frames are uncapped (ETCH_UNCAPPED), in microseconds:
-// the least that is not unknown (0, which the clock takes as 1/60 s), so
-// that the clock starts the next frame as soon as the last was painted,
-// after the events that came meanwhile, as its timer of 0 ms runs below
-// them. A compositor that tells when frames show (presentation times, as
-// an X11 compositor sending _NET_WM_FRAME_TIMINGS does) or holds the clock
-// until it took the last (Wayland's frame callbacks, which GDK asks for
-// frames drawn in memory), still paces it.
-const uncappedInterval = 1
-
-// refreshInterval returns the time between refreshes of a display of mhz
-// millihertz in microseconds, as GDK computes it from a Wayland output's
-// rate, 0 for an unknown rate.
-func refreshInterval(mhz int32) int64 {
-	if mhz <= 0 {
-		return 0
-	}
-	return 1_000_000_000 / int64(mhz)
-}
-
-// refreshIntervalOffsets are where GdkFrameTimings, which GDK keeps
-// private, may hold refresh_interval: after smoothed_frame_time, which
-// GTK 3.24.24 added, else in its place.
-var refreshIntervalOffsets = [...]uintptr{56, 48}
-
-// refreshIntervalAt is the offset of the timings' refresh_interval, once
-// a write there read back through its getter; -1 once none did.
-var refreshIntervalAt int
-
-// setRefreshInterval sets the refresh interval of frame timings t, which
-// get (gdk_frame_timings_get_refresh_interval) reads as 0, to us, reporting
-// whether it did: at the first offset whose write get reads back. A field
-// holding a value is not the interval, and one that held 0 gets 0 back
-// when get did not see the write.
-func setRefreshInterval(t ptr, us int64, get func(t ptr) int64) bool {
-	offsets := refreshIntervalOffsets[:]
-	switch {
-	case refreshIntervalAt < 0:
-		return false
-	case refreshIntervalAt > 0:
-		offsets = []uintptr{uintptr(refreshIntervalAt)}
-	}
-	base := *(*unsafe.Pointer)(unsafe.Pointer(&t))
-	for _, off := range offsets {
-		f := (*int64)(unsafe.Add(base, off))
-		if *f != 0 {
-			continue
-		}
-		*f = us
-		if get(t) == us {
-			refreshIntervalAt = int(off)
-			return true
-		}
-		*f = 0
-	}
-	if refreshIntervalAt == 0 {
-		refreshIntervalAt = -1
-	}
-	return false
 }
 
 func (s *surface) PresentPixels(pix []byte, stride, width, height int) {
@@ -1110,7 +1010,6 @@ func initSurfaceCallbacks() {
 		if s.drawsGL() {
 			return false
 		}
-		s.paceFrameClock()
 		s.cr = cr
 		// The frame the tick callback drew, unless GTK resized the area
 		// since; else GTK asked for this draw by itself, and the content
@@ -1141,7 +1040,6 @@ func initSurfaceCallbacks() {
 			return false
 		}
 		s.again, s.ticking, s.staged.pix = false, true, nil
-		s.paceFrameClock()
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame})
 		s.ticking = false
 		if !s.again {
@@ -1191,7 +1089,6 @@ func initSurfaceCallbacks() {
 			return false
 		}
 		s.rendering, s.rendered, s.inMemory = true, true, false
-		s.paceFrameClock()
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame})
 		s.rendering = false
 		if s.renderAgain {
@@ -1252,7 +1149,7 @@ func initSurfaceCallbacks() {
 			s.send(platform.SurfaceEvent{Kind: kind, Key: k, Mods: mods})
 			return true
 		}
-		button, ok := map[uint32]int{1: 0, 2: 2, 3: 1}[n]
+		button, ok := mouseButton(n)
 		if !ok {
 			return true
 		}
@@ -1403,4 +1300,17 @@ func initSurfaceCallbacks() {
 			s.send(platform.SurfaceEvent{Kind: platform.TextComposition})
 		}
 	})
+}
+
+func mouseButton(n uint32) (int, bool) {
+	switch n {
+	case 1:
+		return 0, true
+	case 2:
+		return 2, true
+	case 3:
+		return 1, true
+	default:
+		return 0, false
+	}
 }

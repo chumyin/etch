@@ -526,6 +526,9 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 			r = w.placing
 		}
 		procSetWindowPos.Call(w.hwnd, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), swpNoZOrder|swpNoActivate)
+		if w.surface != nil {
+			w.surface.cachedDPI = dpiOf(w.hwnd)
+		}
 		if w.b.badge != "" {
 			w.applyBadge() // drawn at the new DPI
 		}

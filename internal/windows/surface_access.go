@@ -1097,13 +1097,16 @@ func initUIA() {
 		}),
 		cb(func(this, p uintptr) uintptr { // GetRuntimeId
 			uiaMu.Lock()
-			defer uiaMu.Unlock()
 			e, hr := live(this)
+			var id []int32
+			if e != nil {
+				id = e.runtimeID()
+			}
+			uiaMu.Unlock()
 			*(*uintptr)(native(p)) = 0
 			if e == nil {
 				return hr
 			}
-			id := e.runtimeID()
 			if id == nil {
 				return sOK
 			}
@@ -1117,15 +1120,28 @@ func initUIA() {
 		}),
 		cb(func(this, p uintptr) uintptr { // get_BoundingRectangle
 			uiaMu.Lock()
-			defer uiaMu.Unlock()
 			e, hr := live(this)
-			*(*uiaRect)(native(p)) = uiaRect{}
 			if e == nil {
+				uiaMu.Unlock()
+				*(*uiaRect)(native(p)) = uiaRect{}
 				return hr
 			}
-			if !e.root { // the root's window gives the root's
-				*(*uiaRect)(native(p)) = e.screenRect()
+			root := e.root
+			var b platform.RectF
+			var s *surface
+			if !root && e.tree != nil {
+				s = e.tree.s
+				b = e.n.Bounds
 			}
+			uiaMu.Unlock()
+			if root || s == nil { // the root's window gives the root's
+				*(*uiaRect)(native(p)) = uiaRect{}
+				return sOK
+			}
+			var origin point
+			procClientToScreen.Call(s.hwnd, uintptr(unsafe.Pointer(&origin)))
+			scale := float64(s.dpi()) / 96
+			*(*uiaRect)(native(p)) = uiaRect{float64(origin.X) + b.X*scale, float64(origin.Y) + b.Y*scale, b.W * scale, b.H * scale}
 			return sOK
 		}),
 		cb(func(this, p uintptr) uintptr { // GetEmbeddedFragmentRoots
@@ -1233,7 +1249,11 @@ func initUIA() {
 		cb(func(this, p uintptr) uintptr { // get_ToggleState
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
-			*(*int32)(native(p)) = toggleState(uiaOf(this).n)
+			e, hr := live(this)
+			if e == nil {
+				return hr
+			}
+			*(*int32)(native(p)) = toggleState(e.n)
 			return sOK
 		}),
 	)
@@ -1269,7 +1289,12 @@ func initUIA() {
 		cb(func(this, p uintptr) uintptr { // get_IsSelected
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
-			setBool(p, selected(uiaOf(this)))
+			e, hr := live(this)
+			if e == nil {
+				setBool(p, false)
+				return hr
+			}
+			setBool(p, selected(e))
 			return sOK
 		}),
 		cb(func(this, p uintptr) uintptr { // get_SelectionContainer
@@ -1336,7 +1361,12 @@ func initUIA() {
 		return cb(func(this, p uintptr) uintptr {
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
-			setFloat(p, get(uiaOf(this).n))
+			e, hr := live(this)
+			if e == nil {
+				setFloat(p, 0)
+				return hr
+			}
+			setFloat(p, get(e.n))
 			return sOK
 		})
 	}
@@ -1346,7 +1376,12 @@ func initUIA() {
 		cb(func(this, p uintptr) uintptr { // get_IsReadOnly
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
-			n := uiaOf(this).n
+			e, hr := live(this)
+			if e == nil {
+				setBool(p, false)
+				return hr
+			}
+			n := e.n
 			setBool(p, n.Actions&platform.ActionIncrement == 0 || n.States&platform.AccessReadOnly != 0)
 			return sOK
 		}),
@@ -1379,14 +1414,28 @@ func initUIA() {
 		}),
 		cb(func(this, p uintptr) uintptr { // get_Value
 			uiaMu.Lock()
-			defer uiaMu.Unlock()
-			*(*uintptr)(native(p)) = bstr(uiaOf(this).n.Value)
+			e, hr := live(this)
+			var val string
+			if e != nil {
+				val = e.n.Value
+			}
+			uiaMu.Unlock()
+			if e == nil {
+				*(*uintptr)(native(p)) = 0
+				return hr
+			}
+			*(*uintptr)(native(p)) = bstr(val)
 			return sOK
 		}),
 		cb(func(this, p uintptr) uintptr { // get_IsReadOnly
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
-			n := uiaOf(this).n
+			e, hr := live(this)
+			if e == nil {
+				setBool(p, false)
+				return hr
+			}
+			n := e.n
 			setBool(p, n.Actions&platform.ActionSetValue == 0 || n.States&platform.AccessReadOnly != 0)
 			return sOK
 		}),
@@ -1422,7 +1471,11 @@ func initUIA() {
 		cb(func(this, p uintptr) uintptr { // get_ExpandCollapseState
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
-			*(*int32)(native(p)) = expandState(uiaOf(this).n)
+			e, hr := live(this)
+			if e == nil {
+				return hr
+			}
+			*(*int32)(native(p)) = expandState(e.n)
 			return sOK
 		}),
 	)
