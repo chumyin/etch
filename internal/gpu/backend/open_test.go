@@ -92,6 +92,13 @@ func TestOpenOffscreenBackends(t *testing.T) {
 			if err != nil {
 				t.Fatalf("OpenOffscreen(%q): %v", pref, err)
 			}
+			wantBackend := gpu.BackendMetal
+			if pref == "vulkan" {
+				wantBackend = gpu.BackendVulkan
+			}
+			if got := r.Caps().Backend; got != wantBackend {
+				t.Fatalf("OpenOffscreen(%q) backend = %v, want %v", pref, got, wantBackend)
+			}
 			if _, err := r.Render(plan, gpu.Resources{}); err != nil {
 				t.Fatalf("Render(%q): %v", pref, err)
 			}

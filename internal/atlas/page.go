@@ -227,14 +227,16 @@ func (p *Page) put(x, y, w, h int, src []byte, stride int, stage *stagingRing) {
 			i := ((y+h)*p.W + x) * bpp
 			clear(p.Pix[i:][:r.Dx()*bpp])
 		}
-	} else if stage != nil {
-		stage.appendRect(p.ID, p.gen, r, w, h, bpp, src, stride)
-	}
-
-	p.version++
-	p.log = append(p.log, atlasChange{p.version, r})
-	if len(p.log) > atlasLog {
-		p.log = append(p.log[:0], p.log[len(p.log)-atlasLog/2:]...)
+		p.version++
+		p.log = append(p.log, atlasChange{p.version, r})
+		if len(p.log) > atlasLog {
+			p.log = append(p.log[:0], p.log[len(p.log)-atlasLog/2:]...)
+		}
+	} else {
+		if stage != nil {
+			stage.appendRect(p.ID, p.gen, r, w, h, bpp, src, stride)
+		}
+		p.version++
 	}
 }
 

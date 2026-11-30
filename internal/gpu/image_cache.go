@@ -28,17 +28,22 @@ func (f ImageFormat) BytesPerPixel() int {
 
 // ImageEntry holds CPU-retained pixels and lifecycle metadata for an image ID.
 type ImageEntry struct {
-	ID         uint16
+	Pix        []byte
+	Generation uint64
+	LastFrame  uint64
+	ByteSize   uint64
 	Width      int
 	Height     int
 	Stride     int
-	Format     ImageFormat
-	Generation uint64
-	LastFrame  uint64
 	Pinned     int32
+	ID         uint16
+	Format     ImageFormat
 	Volatile   bool
-	ByteSize   uint64
-	Pix        []byte
+}
+
+type evictedItem struct {
+	id  uint16
+	gen uint64
 }
 
 type lruNode struct {
@@ -79,12 +84,17 @@ func NewImageCache(budgetBytes uint64) *ImageCache {
 	}
 }
 
-// SetOnEvict registers a callback invoked (outside internal locks? No: inside lock?
-// Wait: invoke synchronously on mutation — keep callback lightweight such as setting a dirty bit).
+// SetOnEvict registers a callback invoked after internal eviction locks are released.
 func (c *ImageCache) SetOnEvict(fn func(id uint16, gen uint64)) {
 	c.mu.Lock()
 	c.onEvict = fn
 	c.mu.Unlock()
+}
+
+func notifyEvict(fn func(uint16, uint64), ev []evictedItem) {
+	for _, it := range ev {
+		fn(it.id, it.gen)
+	}
 }
 
 // Budget returns the configured maximum cache size in bytes.
@@ -134,9 +144,10 @@ func (c *ImageCache) Put(id uint16, width, height, stride int, format ImageForma
 		return 0
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	var evBuf [16]evictedItem
+	ev := evBuf[:0]
 
+	c.mu.Lock()
 	gen := c.nextGen
 	c.nextGen++
 	byteSize := uint64(minStride * height)
@@ -165,7 +176,7 @@ func (c *ImageCache) Put(id uint16, width, height, stride int, format ImageForma
 	e.Format = format
 	e.Generation = gen
 	e.ByteSize = byteSize
-	if cap(e.Pix) >= int(byteSize) {
+	if cap(e.Pix) >= int(byteSize) && cap(e.Pix) <= int(byteSize)*2 {
 		e.Pix = e.Pix[:byteSize]
 	} else {
 		e.Pix = make([]byte, byteSize)
@@ -178,7 +189,17 @@ func (c *ImageCache) Put(id uint16, width, height, stride int, format ImageForma
 		}
 	}
 	c.usedBytes += byteSize
-	c.evictOverflowLocked(id)
+	var evOut *[]evictedItem
+	if c.onEvict != nil {
+		evOut = &ev
+	}
+	c.evictOverflowLocked(id, evOut)
+	fn := c.onEvict
+	c.mu.Unlock()
+
+	if fn != nil && len(ev) > 0 {
+		notifyEvict(fn, ev)
+	}
 	return gen
 }
 
@@ -214,7 +235,7 @@ func (c *ImageCache) Get(id uint16, frame uint64) (ImageEntry, bool) {
 	e := c.nodes[idx].entry
 	c.mu.RUnlock()
 
-	if frame != 0 && (e.Volatile || e.LastFrame == 0 || (frame > e.LastFrame && frame-e.LastFrame >= 16)) {
+	if frame != 0 && (e.Volatile || e.LastFrame == 0 || (frame > e.LastFrame && frame-e.LastFrame >= 16+uint64(id&15))) {
 		c.Touch(id, frame)
 		e.LastFrame = frame
 		e.Volatile = false
@@ -255,12 +276,20 @@ func (c *ImageCache) Unpin(id uint16) bool {
 // Delete removes id immediately.
 func (c *ImageCache) Delete(id uint16) bool {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	idx, ok := c.index[id]
 	if !ok {
+		c.mu.Unlock()
 		return false
 	}
-	c.removeNodeLocked(idx)
+	var item evictedItem
+	hasEvict := c.onEvict != nil
+	item = c.removeNodeLocked(idx)
+	c.compactEmptyLocked()
+	fn := c.onEvict
+	c.mu.Unlock()
+	if hasEvict && fn != nil {
+		fn(item.id, item.gen)
+	}
 	return true
 }
 
@@ -287,9 +316,20 @@ func (c *ImageCache) MarkColdVolatile(curFrame, maxAge uint64) (marked int, byte
 // TrimTo evicts LRU unpinned entries (preferring volatile entries first) until
 // UsedBytes <= targetBytes or no unpinned entries remain.
 func (c *ImageCache) TrimTo(targetBytes uint64) (evicted int, reclaimed uint64) {
+	var evBuf [16]evictedItem
+	ev := evBuf[:0]
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.trimToLocked(targetBytes, 0)
+	var evOut *[]evictedItem
+	if c.onEvict != nil {
+		evOut = &ev
+	}
+	evicted, reclaimed = c.trimToLocked(targetBytes, 0, evOut)
+	fn := c.onEvict
+	c.mu.Unlock()
+	if fn != nil && len(ev) > 0 {
+		notifyEvict(fn, ev)
+	}
+	return evicted, reclaimed
 }
 
 // SetResidency applies tiered cache policy:
@@ -298,11 +338,17 @@ func (c *ImageCache) TrimTo(targetBytes uint64) (evicted int, reclaimed uint64) 
 //   - Hidden: mark all unpinned entries volatile and trim to 25% budget
 //   - LowMemory: flush all unpinned entries immediately
 func (c *ImageCache) SetResidency(tier platform.ResidencyTier, curFrame uint64) (evicted int, reclaimed uint64) {
+	var evBuf [16]evictedItem
+	ev := evBuf[:0]
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	var evOut *[]evictedItem
+	if c.onEvict != nil {
+		evOut = &ev
+	}
 
 	switch tier {
 	case platform.ResidencyActive, platform.ResidencyTier1A:
+		c.mu.Unlock()
 		return 0, 0
 	case platform.ResidencyTier1B:
 		for cur := c.tail; cur >= 0; cur = c.nodes[cur].prev {
@@ -312,7 +358,7 @@ func (c *ImageCache) SetResidency(tier platform.ResidencyTier, curFrame uint64) 
 				c.volatileAmt += e.ByteSize
 			}
 		}
-		return c.trimToLocked(c.budget/2, 0)
+		evicted, reclaimed = c.trimToLocked(c.budget/2, 0, evOut)
 	case platform.ResidencyHidden:
 		for cur := c.tail; cur >= 0; cur = c.nodes[cur].prev {
 			e := &c.nodes[cur].entry
@@ -321,69 +367,92 @@ func (c *ImageCache) SetResidency(tier platform.ResidencyTier, curFrame uint64) 
 				c.volatileAmt += e.ByteSize
 			}
 		}
-		return c.trimToLocked(c.budget/4, 0)
+		evicted, reclaimed = c.trimToLocked(c.budget/4, 0, evOut)
 	case platform.ResidencyLowMemory:
-		return c.trimToLocked(0, 0)
+		evicted, reclaimed = c.trimToLocked(0, 0, evOut)
 	default:
+		c.mu.Unlock()
 		return 0, 0
 	}
+	fn := c.onEvict
+	c.mu.Unlock()
+	if fn != nil && len(ev) > 0 {
+		notifyEvict(fn, ev)
+	}
+	return evicted, reclaimed
 }
 
-func (c *ImageCache) evictOverflowLocked(keepID uint16) {
+func (c *ImageCache) evictOverflowLocked(keepID uint16, evOut *[]evictedItem) {
 	if c.usedBytes <= c.budget {
 		return
 	}
-	c.trimToLocked(c.budget, keepID)
+	c.trimToLocked(c.budget, keepID, evOut)
 }
 
-func (c *ImageCache) trimToLocked(targetBytes uint64, skipID uint16) (evicted int, reclaimed uint64) {
-	// Pass 1: reclaim Volatile unpinned LRU entries first.
-	cur := c.tail
-	for c.usedBytes > targetBytes && cur >= 0 {
-		prev := c.nodes[cur].prev
-		e := &c.nodes[cur].entry
-		if e.ID != skipID && e.Pinned == 0 && e.Volatile {
-			sz := e.ByteSize
-			c.removeNodeLocked(cur)
-			evicted++
-			reclaimed += sz
+func (c *ImageCache) trimToLocked(targetBytes uint64, skipID uint16, evOut *[]evictedItem) (evicted int, reclaimed uint64) {
+	// Pass 1: reclaim Volatile unpinned LRU entries first when any are present.
+	if c.volatileAmt > 0 {
+		cur := c.tail
+		for c.usedBytes > targetBytes && cur >= 0 {
+			prev := c.nodes[cur].prev
+			e := &c.nodes[cur].entry
+			if e.ID != skipID && e.Pinned == 0 && e.Volatile {
+				sz := e.ByteSize
+				item := c.removeNodeLocked(cur)
+				if evOut != nil {
+					*evOut = append(*evOut, item)
+				}
+				evicted++
+				reclaimed += sz
+			}
+			cur = prev
 		}
-		cur = prev
 	}
 	// Pass 2: reclaim remaining unpinned LRU entries.
-	cur = c.tail
+	cur := c.tail
 	for c.usedBytes > targetBytes && cur >= 0 {
 		prev := c.nodes[cur].prev
 		e := &c.nodes[cur].entry
 		if e.ID != skipID && e.Pinned == 0 {
 			sz := e.ByteSize
-			c.removeNodeLocked(cur)
+			item := c.removeNodeLocked(cur)
+			if evOut != nil {
+				*evOut = append(*evOut, item)
+			}
 			evicted++
 			reclaimed += sz
 		}
 		cur = prev
 	}
+	c.compactEmptyLocked()
 	return evicted, reclaimed
 }
 
-func (c *ImageCache) removeNodeLocked(idx int32) {
+func (c *ImageCache) compactEmptyLocked() {
+	if len(c.index) == 0 && cap(c.nodes) > 64 {
+		c.nodes = nil
+		c.freeList = nil
+		c.head = -1
+		c.tail = -1
+		c.index = make(map[uint16]int32, 64)
+	}
+}
+
+func (c *ImageCache) removeNodeLocked(idx int32) evictedItem {
 	n := &c.nodes[idx]
-	id := n.entry.ID
-	gen := n.entry.Generation
+	item := evictedItem{id: n.entry.ID, gen: n.entry.Generation}
 	sz := n.entry.ByteSize
 	c.usedBytes -= sz
 	if n.entry.Volatile {
 		c.volatileAmt -= sz
 	}
 	c.evictions++
-	delete(c.index, id)
+	delete(c.index, item.id)
 	c.unlink(idx)
 	n.entry = ImageEntry{}
 	n.inUse = false
 	c.freeList = append(c.freeList, idx)
-	if c.onEvict != nil {
-		c.onEvict(id, gen)
-	}
+	return item
 }
 
 func (c *ImageCache) allocNode() int32 {

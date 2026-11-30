@@ -27,9 +27,9 @@ type SyncStats struct {
 type pageSyncState struct {
 	gen     uint64
 	version uint64
-	w       int
-	h       int
-	bpp     int
+	w       int32
+	h       int32
+	bpp     uint8
 	active  bool
 }
 
@@ -66,13 +66,12 @@ func (s *AtlasSync) Sync(res Resources, uploader AtlasUploader) SyncStats {
 	if res.ShapeAtlas != nil {
 		st := s.SyncKind(scene.AtlasShape, res.ShapeAtlas, uploader)
 		total.add(st)
+	} else if res.A8Masks != nil {
+		st := s.SyncKind(scene.AtlasShape, res.A8Masks, uploader)
+		total.add(st)
 	}
 	if res.ColorAtlas != nil {
 		st := s.SyncKind(scene.AtlasColor, res.ColorAtlas, uploader)
-		total.add(st)
-	}
-	if res.A8Masks != nil && res.A8Masks != res.ShapeAtlas {
-		st := s.SyncKind(scene.AtlasShape, res.A8Masks, uploader)
 		total.add(st)
 	}
 	return total
@@ -120,7 +119,10 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 
 		gen := p.Generation()
 		ver := p.Version()
-		needEnsure := !ps.active || ps.gen != gen || ps.w != p.W || ps.h != p.H || ps.bpp != p.BPP
+		needEnsure := !ps.active || ps.gen != gen || int(ps.w) != p.W || int(ps.h) != p.H || int(ps.bpp) != p.BPP
+		if !needEnsure && ps.version == ver {
+			continue
+		}
 		if needEnsure {
 			uploader.EnsurePage(kind, p.ID, p.W, p.H, p.BPP, gen)
 		}
@@ -131,9 +133,9 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 			ps.active = true
 			ps.gen = gen
 			ps.version = ver
-			ps.w = p.W
-			ps.h = p.H
-			ps.bpp = p.BPP
+			ps.w = int32(p.W)
+			ps.h = int32(p.H)
+			ps.bpp = uint8(p.BPP)
 			continue
 		}
 
@@ -168,9 +170,9 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 		ps.active = true
 		ps.gen = gen
 		ps.version = ver
-		ps.w = p.W
-		ps.h = p.H
-		ps.bpp = p.BPP
+		ps.w = int32(p.W)
+		ps.h = int32(p.H)
+		ps.bpp = uint8(p.BPP)
 	}
 
 	if pa.PendingUploads() > 0 {
@@ -178,9 +180,15 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 			if u.Rect.Empty() {
 				return
 			}
-			bpp := 1
-			if pg := pa.Page(u.Page); pg != nil && pg.BPP > 0 {
-				bpp = pg.BPP
+			bpp := 0
+			if int(u.Page) < len(ks.pages) && ks.pages[u.Page].active {
+				bpp = int(ks.pages[u.Page].bpp)
+			}
+			if bpp <= 0 {
+				bpp = 1
+				if pg := pa.Page(u.Page); pg != nil && pg.BPP > 0 {
+					bpp = pg.BPP
+				}
 			}
 			uploader.UploadRect(kind, u.Page, u.Rect, u.Pix, u.Stride)
 			stats.PartialRects++
