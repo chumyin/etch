@@ -63,6 +63,7 @@ type chunkSlot struct {
 	alive           bool
 	dirty           bool
 	hasBlur         bool
+	hasGradient     bool
 	hasPrevBounds   bool
 	wasVisible      bool
 	localBounds     platform.RectF
@@ -186,13 +187,16 @@ func (s *Slab) freeRange(start, capLen uint32) {
 	}
 }
 
-func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, mask [2]uint64, hasBlur bool) {
+func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, mask [2]uint64, hasBlur, hasGradient bool) {
 	first := true
 	for i := range prims {
 		p := &prims[i]
 		p.LayerID = layer
 		if p.Kind == PrimBackdropBlur && p.Extra[0] > 0 && p.Bounds[2] > 0 && p.Bounds[3] > 0 {
 			hasBlur = true
+		}
+		if p.Flags&PrimFlagGradient != 0 {
+			hasGradient = true
 		}
 		if p.ParamID != 0 && p.Flags&PrimFlagInlineColor == 0 {
 			w, bit := paramBloomBit(p.ParamID)
@@ -213,7 +217,7 @@ func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, 
 			bounds = unionRectF(bounds, lb)
 		}
 	}
-	return bounds, mask, hasBlur
+	return bounds, mask, hasBlur, hasGradient
 }
 
 func unionRectF(a, b platform.RectF) platform.RectF {
@@ -254,7 +258,7 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 	if count > 0 {
 		copy(s.prims[start:start+count], prims)
 	}
-	bounds, mask, hasBlur := computeChunkMeta(s.prims[start:start+count], layer)
+	bounds, mask, hasBlur, hasGradient := computeChunkMeta(s.prims[start:start+count], layer)
 	s.slots[idx] = chunkSlot{
 		gen:         gen,
 		start:       start,
@@ -265,6 +269,7 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 		alive:       true,
 		dirty:       true,
 		hasBlur:     hasBlur,
+		hasGradient: hasGradient,
 		localBounds: bounds,
 		paramMask:   mask,
 		atlasRefs:   prevRefs,
@@ -311,11 +316,12 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		if newCount < oldCount {
 			clear(s.prims[int(sl.start)+newCount : int(sl.start)+oldCount])
 		}
-		bounds, mask, hasBlur := computeChunkMeta(s.prims[sl.start:int(sl.start)+newCount], sl.layer)
+		bounds, mask, hasBlur, hasGradient := computeChunkMeta(s.prims[sl.start:int(sl.start)+newCount], sl.layer)
 		sl.count = uint32(newCount)
 		sl.localBounds = bounds
 		sl.paramMask = mask
 		sl.hasBlur = hasBlur
+		sl.hasGradient = hasGradient
 		sl.dirty = true
 		if newCount > 0 {
 			s.dirty = append(s.dirty, SlabRange{Start: sl.start, Count: uint32(newCount)})
@@ -325,13 +331,14 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		allocCap := chunkAllocCap(newCount)
 		start := s.allocRange(allocCap)
 		copy(s.prims[start:int(start)+newCount], prims)
-		bounds, mask, hasBlur := computeChunkMeta(s.prims[start:int(start)+newCount], sl.layer)
+		bounds, mask, hasBlur, hasGradient := computeChunkMeta(s.prims[start:int(start)+newCount], sl.layer)
 		sl.start = start
 		sl.cap = allocCap
 		sl.count = uint32(newCount)
 		sl.localBounds = bounds
 		sl.paramMask = mask
 		sl.hasBlur = hasBlur
+		sl.hasGradient = hasGradient
 		sl.dirty = true
 		s.dirty = append(s.dirty, SlabRange{Start: start, Count: uint32(newCount)})
 	}
@@ -341,7 +348,8 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 	return true
 }
 
-// PatchPrimitive overwrites one 64-byte primitive inside chunk id in place.
+// PatchPrimitive overwrites one 64-byte primitive inside chunk id in place,
+// avoiding an O(N) chunk rescan when bounds and parameter references stay unchanged.
 func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 	sl := s.slotFor(id)
 	if sl == nil || primIdx < 0 || primIdx >= int(sl.count) {
@@ -354,14 +362,89 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 		s.batchMetaDirty = true
 	}
 	s.prims[pos] = p
-	bounds, mask, hasBlur := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
-	sl.localBounds = bounds
-	sl.paramMask = mask
-	sl.hasBlur = hasBlur
+	fastOK := oldP.Kind == p.Kind &&
+		oldP.ParamID == p.ParamID &&
+		oldP.ExtraParamID == p.ExtraParamID &&
+		(oldP.Flags&PrimFlagInlineColor) == (p.Flags&PrimFlagInlineColor) &&
+		(oldP.Flags&PrimFlagGradient) == (p.Flags&PrimFlagGradient) &&
+		p.LocalBounds() == oldP.LocalBounds()
+	if fastOK && p.Kind == PrimBackdropBlur {
+		fastOK = (p.Extra[0] > 0) == (oldP.Extra[0] > 0)
+	}
+	if !fastOK {
+		bounds, mask, hasBlur, hasGradient := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
+		sl.localBounds = bounds
+		sl.paramMask = mask
+		sl.hasBlur = hasBlur
+		sl.hasGradient = hasGradient
+	}
 	sl.dirty = true
 	s.dirty = append(s.dirty, SlabRange{Start: pos, Count: 1})
 	s.version++
 	return true
+}
+
+// Compact defragments live chunks into a contiguous prefix of the primitive slab,
+// releasing internal fragmentation holes, bumping the slab generation, and
+// scheduling a full slab range re-upload.
+func (s *Slab) Compact() bool {
+	if len(s.freeRanges) == 0 {
+		return false
+	}
+	var liveIndices []int
+	for i := range s.slots {
+		if s.slots[i].alive {
+			liveIndices = append(liveIndices, i)
+		}
+	}
+	slices.SortFunc(liveIndices, func(a, b int) int {
+		if s.slots[a].start < s.slots[b].start {
+			return -1
+		}
+		if s.slots[a].start > s.slots[b].start {
+			return 1
+		}
+		return 0
+	})
+	writePos := uint32(0)
+	for _, idx := range liveIndices {
+		sl := &s.slots[idx]
+		newCap := chunkAllocCap(int(sl.count))
+		if sl.count > 0 && sl.start != writePos {
+			copy(s.prims[writePos:writePos+sl.count], s.prims[sl.start:sl.start+sl.count])
+		}
+		if newCap > sl.count {
+			clear(s.prims[writePos+sl.count : writePos+newCap])
+		}
+		sl.start = writePos
+		sl.cap = newCap
+		sl.dirty = true
+		writePos += newCap
+	}
+	if int(writePos) < len(s.prims) {
+		clear(s.prims[writePos:])
+	}
+	s.prims = s.prims[:writePos]
+	s.freeRanges = s.freeRanges[:0]
+	s.dirty = s.dirty[:0]
+	if writePos > 0 {
+		s.dirty = append(s.dirty, SlabRange{Start: 0, Count: writePos})
+	}
+	s.gen++
+	s.version++
+	s.batchMetaDirty = true
+	return true
+}
+
+// ChunksForLayer appends every live ChunkID assigned to layer into dst.
+func (s *Slab) ChunksForLayer(layer LayerID, dst []ChunkID) []ChunkID {
+	for idx := range s.slots {
+		sl := &s.slots[idx]
+		if sl.alive && sl.layer == layer {
+			dst = append(dst, makeChunkID(uint32(idx), sl.gen))
+		}
+	}
+	return dst
 }
 
 // SetChunkLayer reassigns a chunk's layer and z-order, updating slab primitives in place.

@@ -26,6 +26,7 @@ type ParamTable struct {
 	alive      []bool
 	free       []ParamID
 	dirtyFlags []bool
+	dirtyBits  []uint64
 	dirtyIDs   []ParamID
 	dirtyMask  [2]uint64
 	rangesBuf  []ParamRange
@@ -38,6 +39,7 @@ func NewParamTable() *ParamTable {
 		entries:    make([]ParamEntry, 1, 32),
 		alive:      make([]bool, 1, 32),
 		dirtyFlags: make([]bool, 1, 32),
+		dirtyBits:  make([]uint64, 1, 4),
 	}
 }
 
@@ -55,6 +57,9 @@ func (p *ParamTable) Alloc(entry ParamEntry) (ParamID, bool) {
 		p.entries = append(p.entries, ParamEntry{})
 		p.alive = append(p.alive, false)
 		p.dirtyFlags = append(p.dirtyFlags, false)
+		if word := int(id) >> 6; word >= len(p.dirtyBits) {
+			p.dirtyBits = append(p.dirtyBits, 0)
+		}
 	}
 	p.alive[id] = true
 	p.entries[id] = entry
@@ -127,6 +132,15 @@ func (p *ParamTable) Entries() []ParamEntry { return p.entries }
 // DirtyMask returns the 128-bit bloom mask over mutated ParamIDs since ClearDirty.
 func (p *ParamTable) DirtyMask() [2]uint64 { return p.dirtyMask }
 
+// IsDirty reports exact dirtiness of id since the last DrainDirtyRanges.
+func (p *ParamTable) IsDirty(id ParamID) bool {
+	w := int(id) >> 6
+	if w >= len(p.dirtyBits) {
+		return false
+	}
+	return (p.dirtyBits[w] & (uint64(1) << (uint(id) & 63))) != 0
+}
+
 // Version increments on any mutation.
 func (p *ParamTable) Version() uint64 { return p.version }
 
@@ -139,6 +153,8 @@ func (p *ParamTable) markDirty(id ParamID) {
 	p.version++
 	w, bit := paramBloomBit(id)
 	p.dirtyMask[w] |= bit
+	bw := int(id) >> 6
+	p.dirtyBits[bw] |= uint64(1) << (uint(id) & 63)
 	if !p.dirtyFlags[id] {
 		p.dirtyFlags[id] = true
 		p.dirtyIDs = append(p.dirtyIDs, id)
@@ -170,6 +186,7 @@ func (p *ParamTable) DrainDirtyRanges() []ParamRange {
 	p.rangesBuf = out
 	p.dirtyIDs = p.dirtyIDs[:0]
 	p.dirtyMask = [2]uint64{}
+	clear(p.dirtyBits)
 	return out
 }
 
@@ -180,4 +197,5 @@ func (p *ParamTable) ClearDirty() {
 	}
 	p.dirtyIDs = p.dirtyIDs[:0]
 	p.dirtyMask = [2]uint64{}
+	clear(p.dirtyBits)
 }

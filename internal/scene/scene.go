@@ -10,20 +10,26 @@ import (
 // multi-buffered DamageTracker, compiling them into a reused FramePlan with
 // zero heap allocations in steady state.
 type Scene struct {
-	layers *LayerTable
-	params *ParamTable
-	slab   *Slab
-	damage *DamageTracker
+	layers  *LayerTable
+	params  *ParamTable
+	brushes *BrushTable
+	slab    *Slab
+	damage  *DamageTracker
 
-	prevLayers     []LayerGPU
-	resolvedLayers []LayerGPU
-	layerInMotion  []bool
-	layerDirty     []bool
-	layerZ         []int32
-	layerParent    []LayerID
-	layerVisited   []uint8
-	layerOrder     []LayerID
-	layerChunks    []platform.RectF
+	prevLayers      []LayerGPU
+	resolvedLayers  []LayerGPU
+	prevClips       []ClipNodeGPU
+	clips           []ClipNodeGPU
+	clipHead        []uint16
+	layerInMotion   []bool
+	layerDirty      []bool
+	layerDirtySpans []ParamRange
+	layerZ          []int32
+	layerParent     []LayerID
+	layerVisited    []uint8
+	layerOrder      []LayerID
+	layerChunks     []platform.RectF
+	prevLayerChunks []platform.RectF
 
 	// Reusable scratch buffers for cycle-safe topological sort.
 	topoPath    []LayerID
@@ -47,6 +53,7 @@ type Scene struct {
 	prevSlabGen  uint64
 	prevLayerVer uint64
 	prevParamVer uint64
+	prevBrushVer uint64
 	prevSlabVer  uint64
 	hasCompiled  bool
 }
@@ -56,10 +63,12 @@ func NewScene(pinner AtlasPinner) *Scene {
 	return &Scene{
 		layers:          NewLayerTable(),
 		params:          NewParamTable(),
+		brushes:         NewBrushTable(),
 		slab:            NewSlab(pinner),
 		damage:          NewDamageTracker(),
 		prevLayers:      make([]LayerGPU, 0, 16),
 		resolvedLayers:  make([]LayerGPU, 0, 16),
+		clipHead:        make([]uint16, 0, 16),
 		layerInMotion:   make([]bool, 0, 16),
 		layerDirty:      make([]bool, 0, 16),
 		layerZ:          make([]int32, 0, 16),
@@ -67,6 +76,7 @@ func NewScene(pinner AtlasPinner) *Scene {
 		layerVisited:    make([]uint8, 0, 16),
 		layerOrder:      make([]LayerID, 0, 16),
 		layerChunks:     make([]platform.RectF, 0, 16),
+		prevLayerChunks: make([]platform.RectF, 0, 16),
 		topoPath:        make([]LayerID, 0, 16),
 		topoIDs:         make([]LayerID, 0, 16),
 		firstChild:      make([]int32, 0, 16),
@@ -93,6 +103,9 @@ func (s *Scene) Layers() *LayerTable { return s.layers }
 
 // Params returns the Scene's retained ParamTable.
 func (s *Scene) Params() *ParamTable { return s.params }
+
+// Brushes returns the Scene's retained BrushTable.
+func (s *Scene) Brushes() *BrushTable { return s.brushes }
 
 // Slab returns the Scene's retained primitive Slab.
 func (s *Scene) Slab() *Slab { return s.slab }
@@ -132,4 +145,44 @@ func (s *Scene) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 // SetChunkAtlasRefs updates the retained atlas page pins held by chunk id.
 func (s *Scene) SetChunkAtlasRefs(id ChunkID, refs []AtlasRef) bool {
 	return s.slab.SetChunkAtlasRefs(id, refs)
+}
+
+// FreeLayerSubtree recursively frees root and all descendant layers along with
+// every primitive chunk attached to those layers (queueing damage removals and
+// unpinning their atlas page refs). Returns the count of freed layers.
+func (s *Scene) FreeLayerSubtree(root LayerID) int {
+	n := s.layers.Len()
+	if root == 0 || int(root) >= n || !s.layers.slots[root].alive {
+		return 0
+	}
+	inSubtree := make([]bool, n)
+	inSubtree[root] = true
+	for changed := true; changed; {
+		changed = false
+		for i := 1; i < n; i++ {
+			if !s.layers.slots[i].alive || inSubtree[i] {
+				continue
+			}
+			p := s.layers.slots[i].desc.Parent
+			if int(p) < n && inSubtree[p] {
+				inSubtree[i] = true
+				changed = true
+			}
+		}
+	}
+	var chunkBuf []ChunkID
+	freed := 0
+	for i := 1; i < n; i++ {
+		if !inSubtree[i] {
+			continue
+		}
+		chunkBuf = s.slab.ChunksForLayer(LayerID(i), chunkBuf[:0])
+		for _, cid := range chunkBuf {
+			s.FreeChunk(cid)
+		}
+		if s.layers.Free(LayerID(i)) {
+			freed++
+		}
+	}
+	return freed
 }

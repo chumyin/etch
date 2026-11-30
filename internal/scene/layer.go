@@ -23,13 +23,17 @@ const (
 	LayerClipA8Mask
 	// LayerPromoted emits a platform.CompositorLayer candidate for OS compositor promotion.
 	LayerPromoted
+	// LayerIsolate establishes an offscreen/isolated compositing group for descendants.
+	LayerIsolate
 )
 
 // GPU-side flags packed inside LayerGPU.Flags (low 3 bits store ClipTier).
 const (
-	LayerGPUClipTierMask uint16 = 0x7
-	LayerGPUFlagVisible  uint16 = 1 << 3
-	LayerGPUFlagSnapText uint16 = 1 << 4
+	LayerGPUClipTierMask     uint16 = 0x7
+	LayerGPUFlagVisible      uint16 = 1 << 3
+	LayerGPUFlagSnapText     uint16 = 1 << 4
+	LayerGPUFlagHasClipChain uint16 = 1 << 5
+	LayerGPUFlagIsolate      uint16 = 1 << 6
 )
 
 // LayerGPU is a resolved, 64-byte pointer-free per-layer GPU uniform block.
@@ -51,6 +55,12 @@ func (g LayerGPU) Visible() bool { return g.Flags&LayerGPUFlagVisible != 0 }
 
 // SnapText reports whether settled text snapping is active on this layer.
 func (g LayerGPU) SnapText() bool { return g.Flags&LayerGPUFlagSnapText != 0 }
+
+// HasClipChain reports whether ClipAux indexes a FramePlan.Clips head node.
+func (g LayerGPU) HasClipChain() bool { return g.Flags&LayerGPUFlagHasClipChain != 0 }
+
+// Isolated reports whether this layer is marked as an isolated compositing group.
+func (g LayerGPU) Isolated() bool { return g.Flags&LayerGPUFlagIsolate != 0 }
 
 // LayerDesc holds authoring properties for one retained LayerTable slot (100% pointer-free).
 type LayerDesc struct {
@@ -83,6 +93,7 @@ type layerSlot struct {
 type LayerTable struct {
 	slots     []layerSlot
 	free      []LayerID
+	freeHead  int
 	dirty     bool
 	version   uint64
 	structure bool
@@ -119,9 +130,17 @@ func (t *LayerTable) Alloc(desc LayerDesc) (LayerID, bool) {
 		desc.Transform = IdentityTransform()
 	}
 	var id LayerID
-	if n := len(t.free); n > 0 {
-		id = t.free[n-1]
-		t.free = t.free[:n-1]
+	if t.freeHead < len(t.free) {
+		id = t.free[t.freeHead]
+		t.freeHead++
+		if t.freeHead == len(t.free) {
+			t.free = t.free[:0]
+			t.freeHead = 0
+		} else if t.freeHead > 64 && t.freeHead*2 >= len(t.free) {
+			n := copy(t.free, t.free[t.freeHead:])
+			t.free = t.free[:n]
+			t.freeHead = 0
+		}
 	} else {
 		if len(t.slots) >= int(^LayerID(0)) {
 			return 0, false

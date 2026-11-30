@@ -30,6 +30,8 @@ const (
 	PlanHasImages
 	PlanHasClipMask
 	PlanHasSubpixel
+	PlanHasGradients
+	PlanHasClipChains
 )
 
 // CompileStats summarizes scene complexity, batching, and incremental churn
@@ -55,10 +57,15 @@ type FramePlan struct {
 	Flags            PlanFlags
 	Primitives       []Primitive
 	Layers           []LayerGPU
+	Clips            []ClipNodeGPU
 	Params           []ParamEntry
+	Brushes          []BrushGPU
 	SlabDirty        []SlabRange
 	ParamDirty       []ParamRange
+	BrushDirty       []ParamRange
+	LayerDirty       []ParamRange
 	LayersDirty      bool
+	ClipsDirty       bool
 	SlabReallocated  bool
 	Batches          []DrawBatch
 	CompositorLayers []platform.CompositorLayer
@@ -74,12 +81,14 @@ type FramePlan struct {
 func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) *FramePlan {
 	layerVer := s.layers.Version()
 	paramVer := s.params.Version()
+	brushVer := s.brushes.Version()
 	slabVer := s.slab.Stats().Version
 	if s.hasCompiled &&
 		viewport == s.prevViewport &&
 		scale == s.prevScale &&
 		layerVer == s.prevLayerVer &&
 		paramVer == s.prevParamVer &&
+		brushVer == s.prevBrushVer &&
 		slabVer == s.prevSlabVer &&
 		len(s.pendingRemovals) == 0 &&
 		!s.damage.HasPending() {
@@ -90,7 +99,10 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.plan.Flags = s.planFlags
 		s.plan.SlabDirty = nil
 		s.plan.ParamDirty = nil
+		s.plan.BrushDirty = nil
+		s.plan.LayerDirty = nil
 		s.plan.LayersDirty = false
+		s.plan.ClipsDirty = false
 		s.plan.SlabReallocated = false
 		s.plan.DamageRects = damageRects
 		s.plan.DamageUnion = damageUnion
@@ -131,6 +143,14 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 
 	needRebuildOrder := !s.hasCompiled || structDirty || s.slab.orderDirty
 	visibilityChanged := s.gatherChunkDamageAndOrder(scale, dirtyParamMask, needRebuildOrder)
+	if !promotedDirty {
+		for _, id := range s.layerOrder {
+			if s.layers.slots[id].desc.Flags&LayerPromoted != 0 && s.layerChunks[id] != s.prevLayerChunks[id] {
+				promotedDirty = true
+				break
+			}
+		}
+	}
 	s.collectBlurRegions(scale)
 
 	s.damage.ExpandForBlur(s.blurRegions)
@@ -149,8 +169,15 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.emitCompositorLayers()
 	}
 
+	layerDirtySpans := s.collectLayerDirtySpans(nLayers)
+	clipsDirty := !s.hasCompiled || !slices.Equal(s.clips, s.prevClips)
+	if clipsDirty {
+		s.prevClips = append(s.prevClips[:0], s.clips...)
+	}
+
 	slabDirty := s.slab.DrainDirtyRanges()
 	paramDirty := s.params.DrainDirtyRanges()
+	brushDirty := s.brushes.DrainDirtyRanges()
 	s.slab.ClearDirty()
 	s.layers.ClearDirty()
 
@@ -173,10 +200,15 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		Flags:            s.planFlags,
 		Primitives:       prims,
 		Layers:           s.resolvedLayers[:nLayers],
+		Clips:            s.clips,
 		Params:           s.params.Entries(),
+		Brushes:          s.brushes.Entries(),
 		SlabDirty:        slabDirty,
 		ParamDirty:       paramDirty,
+		BrushDirty:       brushDirty,
+		LayerDirty:       layerDirtySpans,
 		LayersDirty:      layersDirty,
+		ClipsDirty:       clipsDirty,
 		SlabReallocated:  slabReallocated,
 		Batches:          s.batches,
 		CompositorLayers: s.compLayers,
@@ -196,9 +228,35 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	}
 	s.prevLayerVer = s.layers.Version()
 	s.prevParamVer = s.params.Version()
+	s.prevBrushVer = s.brushes.Version()
 	s.prevSlabVer = slabStats.Version
 	s.hasCompiled = true
 	return &s.plan
+}
+
+func (s *Scene) collectLayerDirtySpans(n int) []ParamRange {
+	out := s.layerDirtySpans[:0]
+	var cur ParamRange
+	hasCur := false
+	for i := range n {
+		dirty := !s.hasCompiled || i >= len(s.prevLayers) || s.resolvedLayers[i] != s.prevLayers[i]
+		if dirty {
+			if !hasCur {
+				cur = ParamRange{Start: uint32(i), Count: 1}
+				hasCur = true
+			} else {
+				cur.Count++
+			}
+		} else if hasCur {
+			out = append(out, cur)
+			hasCur = false
+		}
+	}
+	if hasCur {
+		out = append(out, cur)
+	}
+	s.layerDirtySpans = out
+	return out
 }
 
 func (s *Scene) ensureLayerScratch(n int) {
@@ -223,12 +281,29 @@ func (s *Scene) ensureLayerScratch(n int) {
 	}
 	clear(s.layerDirty)
 
+	if cap(s.prevLayerChunks) < n {
+		s.prevLayerChunks = make([]platform.RectF, n)
+	} else {
+		s.prevLayerChunks = s.prevLayerChunks[:n]
+	}
+	clear(s.prevLayerChunks)
+	copy(s.prevLayerChunks, s.layerChunks)
+
 	if cap(s.layerChunks) < n {
 		s.layerChunks = make([]platform.RectF, n)
 	} else {
 		s.layerChunks = s.layerChunks[:n]
 	}
 	clear(s.layerChunks)
+
+	if cap(s.clipHead) < n {
+		s.clipHead = make([]uint16, n)
+	} else {
+		s.clipHead = s.clipHead[:n]
+	}
+	for i := range s.clipHead {
+		s.clipHead[i] = ClipNodeNone
+	}
 }
 
 func (s *Scene) rebuildLayerOrder() {
@@ -353,6 +428,7 @@ func (s *Scene) rebuildLayerOrder() {
 func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDirty *bool) (clipTiersChanged, promotedDirty bool) {
 	slots := s.layers.slots
 	hasPromotedNow := len(s.compLayers) > 0
+	s.clips = s.clips[:0]
 	for _, id := range s.layerOrder {
 		slot := &slots[id]
 		desc := slot.desc
@@ -381,6 +457,9 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		if visible {
 			flags |= LayerGPUFlagVisible
 		}
+		if desc.Flags&LayerIsolate != 0 {
+			flags |= LayerGPUFlagIsolate
+		}
 		if !inMotion && desc.Flags&LayerSnapOnSettle != 0 && IsAxisAligned(wt) {
 			if scale > 0 {
 				inv := float64(scale)
@@ -399,8 +478,7 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 			if e, ok := s.params.Get(desc.OpacityParam); ok {
 				op *= e.Scalars[0]
 			}
-			w, bit := paramBloomBit(desc.OpacityParam)
-			opacityParamDirty = (dirtyParamMask[w] & bit) != 0
+			opacityParamDirty = s.params.IsDirty(desc.OpacityParam)
 		}
 		if op < 0 {
 			op = 0
@@ -408,8 +486,12 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 			op = 1
 		}
 
-		tier, clipBounds, clipRadii, clipAux := classifyLayerClip(id, desc, wt, pGPU)
+		tier, clipBounds, clipRadii, clipAux, hasChain, clipHead := s.resolveLayerClip(id, desc, wt, pGPU)
+		s.clipHead[id] = clipHead
 		flags |= uint16(tier) & LayerGPUClipTierMask
+		if hasChain {
+			flags |= LayerGPUFlagHasClipChain
+		}
 
 		gpu := LayerGPU{
 			Transform:  wt,
@@ -436,6 +518,45 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		}
 	}
 	return clipTiersChanged, promotedDirty
+}
+
+func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (tier ClipTier, bounds, radii [4]float32, aux uint16, hasChain bool, head uint16) {
+	tier, bounds, radii, aux = classifyLayerClip(id, desc, wt, pGPU)
+	hasA8 := desc.Flags&LayerClipA8Mask != 0
+	hasRounded := desc.Flags&LayerClipRounded != 0
+	hasRect := desc.Flags&LayerClipRect != 0
+	parentHead := ClipNodeNone
+	if id != 0 {
+		parentHead = s.clipHead[s.layerParent[id]]
+	}
+	if !hasA8 && !hasRounded && !hasRect {
+		if id != 0 && pGPU.HasClipChain() {
+			return tier, bounds, radii, parentHead, true, parentHead
+		}
+		return tier, bounds, radii, aux, false, parentHead
+	}
+	nodeTier := ClipScissor
+	switch {
+	case hasA8:
+		nodeTier = ClipA8Mask
+	case hasRounded:
+		nodeTier = ClipRoundedSDF
+	}
+	inv, okInv := InvertTransform(wt)
+	idx := uint16(len(s.clips))
+	s.clips = append(s.clips, ClipNodeGPU{
+		InvXform:    inv,
+		Bounds:      rectToArr(desc.ClipBounds),
+		Radii:       desc.ClipRadii,
+		ParentIndex: parentHead,
+		Tier:        uint16(nodeTier),
+		Aux:         desc.ClipMaskSlot,
+	})
+	head = idx
+	if okInv && (parentHead != ClipNodeNone || !IsAxisAligned(wt)) {
+		return tier, bounds, radii, head, true, head
+	}
+	return tier, bounds, radii, aux, false, head
 }
 
 func classifyLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (ClipTier, [4]float32, [4]float32, uint16) {
@@ -517,6 +638,30 @@ func classifyLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU
 	return ClipStencil, rectToArr(wc), [4]float32{}, 0
 }
 
+func (s *Scene) chunkHasDirtyParamOrBrush(sl *chunkSlot, dirtyParamMask [2]uint64, hasAnyDirtyParam, hasAnyDirtyBrush bool) bool {
+	paramCandidate := hasAnyDirtyParam && (sl.paramMask[0]&dirtyParamMask[0]|sl.paramMask[1]&dirtyParamMask[1]) != 0
+	brushCandidate := hasAnyDirtyBrush && sl.hasGradient
+	if !paramCandidate && !brushCandidate {
+		return false
+	}
+	end := sl.start + sl.count
+	for i := sl.start; i < end; i++ {
+		p := &s.slab.prims[i]
+		if paramCandidate {
+			if p.ParamID != 0 && p.Flags&PrimFlagInlineColor == 0 && s.params.IsDirty(p.ParamID) {
+				return true
+			}
+			if p.ExtraParamID != 0 && s.params.IsDirty(p.ExtraParamID) {
+				return true
+			}
+		}
+		if brushCandidate && p.Flags&PrimFlagGradient != 0 && s.brushes.IsDirty(BrushID(p.AuxID)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint64, rebuildOrder bool) (visibilityChanged bool) {
 	if rebuildOrder {
 		s.chunkOrder = s.chunkOrder[:0]
@@ -525,6 +670,7 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 	layerSlots := s.layers.slots
 	nLayers := len(s.resolvedLayers)
 	hasAnyDirtyParam := (dirtyParamMask[0] | dirtyParamMask[1]) != 0
+	hasAnyDirtyBrush := s.brushes.HasDirty()
 
 	for idx := range slots {
 		sl := &slots[idx]
@@ -554,10 +700,8 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 			worldBounds = sl.prevWorldBounds
 			hasBounds = sl.hasPrevBounds
 			chunkVisible = sl.wasVisible
-			if hasAnyDirtyParam && hasBounds {
-				if (sl.paramMask[0]&dirtyParamMask[0] | sl.paramMask[1]&dirtyParamMask[1]) != 0 {
-					s.damage.AddRect(worldBounds, scale)
-				}
+			if hasBounds && s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush) {
+				s.damage.AddRect(worldBounds, scale)
 			}
 		} else {
 			visible := layer.Visible() && layer.Opacity > 0
@@ -573,7 +717,7 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 			}
 			chunkVisible = visible && clipOK && sl.count > 0 && (hasBounds || sl.localBounds.W <= 0 || sl.localBounds.H <= 0)
 
-			paramHit := hasAnyDirtyParam && (sl.paramMask[0]&dirtyParamMask[0]|sl.paramMask[1]&dirtyParamMask[1]) != 0
+			paramHit := s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush)
 			if sl.dirty || s.layerDirty[sl.layer] || paramHit {
 				if sl.hasPrevBounds {
 					s.damage.AddRect(sl.prevWorldBounds, scale)
@@ -745,6 +889,12 @@ func (s *Scene) emitBatches() {
 		clip := layer.ClipTier()
 		if clip != ClipNone && (layer.ClipBounds[2] <= 0 || layer.ClipBounds[3] <= 0) {
 			continue
+		}
+		if sl.hasGradient {
+			s.planFlags |= PlanHasGradients
+		}
+		if layer.HasClipChain() {
+			s.planFlags |= PlanHasClipChains
 		}
 		runStart := sl.start
 		runShader, runKind, runPage := normalizeBatchKey(prims[runStart])

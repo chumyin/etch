@@ -718,3 +718,109 @@ func TestCompileCrossLayerCoalescingAndFlags(t *testing.T) {
 		t.Fatalf("ResetSwapchainHistory failed: full=%v rects=%+v", plan.FullDamage, plan.DamageRects)
 	}
 }
+
+func TestSceneClipChainsBrushesExactParamsSubtreeAndCompact(t *testing.T) {
+	sc := NewScene(nil)
+	vp := image.Rect(0, 0, 400, 300)
+
+	// 1. Nested rounded clip + rotated child clip -> ClipNodeGPU chain with LayerGPUFlagHasClipChain.
+	outer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerClipRounded | LayerIsolate,
+		Opacity:    1,
+		Transform:  TranslateTransform(10, 10),
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 200, H: 150},
+		ClipRadii:  [4]float32{8, 8, 8, 8},
+	})
+	inner, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     outer,
+		Flags:      LayerVisible | LayerClipRect,
+		Opacity:    1,
+		Transform:  Transform2D{0.8660254, 0.5, -0.5, 0.8660254, 50, 20},
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 80, H: 40},
+	})
+	bid, _ := sc.Brushes().Alloc(BrushGPU{
+		Kind:   BrushLinearGradient,
+		P1:     [2]float32{60, 0},
+		Color0: [4]float32{1, 0, 0, 1},
+		Color1: [4]float32{0, 1, 0, 1},
+		Stops:  [2]float32{0, 1},
+	})
+	cGrad := sc.AllocChunk(inner, 0, []Primitive{
+		GradientRectPrimitive(inner, 0, 0, 60, 30, [4]float32{4, 4, 4, 4}, 0, bid, 0),
+	})
+
+	// 2. Promoted layer whose chunk bounds change must update CompositorLayers without LayerDesc changes.
+	promo, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:         0,
+		Flags:          LayerVisible | LayerPromoted,
+		Opacity:        1,
+		Transform:      IdentityTransform(),
+		CompositorKind: platform.CompositorVibrancy,
+	})
+	cPromo := sc.AllocChunk(promo, 0, []Primitive{
+		InlineRectPrimitive(promo, 200, 10, 40, 20, [4]float32{}, 0, PackRGBA8(10, 20, 30, 255)),
+	})
+
+	// 3. Exact ParamTable bitset non-collision for ParamID 1 vs 129 (same bit mod 128).
+	var pids []ParamID
+	for len(pids) < 130 {
+		pid, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+		pids = append(pids, pid)
+	}
+	pid1, pid129 := pids[0], pids[128]
+	lExact, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, Opacity: 1})
+	sc.AllocChunk(lExact, 0, []Primitive{
+		RectPrimitive(lExact, 10, 200, 30, 30, [4]float32{}, 0, pid1, 0),
+	})
+
+	plan := sc.Compile(vp, 1, 1)
+	if plan.Flags&PlanHasGradients == 0 || plan.Flags&PlanHasClipChains == 0 {
+		t.Fatalf("missing gradient/clipchain flags: %v", plan.Flags)
+	}
+	if !plan.ClipsDirty || len(plan.Clips) < 2 {
+		t.Fatalf("expected >= 2 ClipNodeGPU entries, got %d dirty=%v", len(plan.Clips), plan.ClipsDirty)
+	}
+	if !plan.Layers[outer].Isolated() || !plan.Layers[inner].HasClipChain() {
+		t.Fatalf("unexpected resolved layer flags: outer=%+v inner=%+v", plan.Layers[outer], plan.Layers[inner])
+	}
+	if len(plan.LayerDirty) == 0 || len(plan.BrushDirty) == 0 {
+		t.Fatalf("expected non-empty LayerDirty/BrushDirty: layers=%+v brush=%+v", plan.LayerDirty, plan.BrushDirty)
+	}
+	if len(plan.CompositorLayers) != 1 || plan.CompositorLayers[0].Rect != (platform.RectF{X: 200, Y: 10, W: 40, H: 20}) {
+		t.Fatalf("unexpected initial CompositorLayers: %+v", plan.CompositorLayers)
+	}
+
+	// Mutating pid129 (unused by lExact) must produce zero screen damage!
+	sc.Params().SetColor(pid129, [4]float32{0.5, 0.5, 0.5, 1})
+	plan = sc.Compile(vp, 1, 1)
+	if len(plan.DamageRects) != 0 || plan.FullDamage {
+		t.Fatalf("ParamID 129 falsely damaged ParamID 1 chunk: rects=%+v full=%v", plan.DamageRects, plan.FullDamage)
+	}
+
+	// Mutating promoted chunk bounds alone must update CompositorLayers[0].Rect.
+	sc.UpdateChunk(cPromo, []Primitive{
+		InlineRectPrimitive(promo, 200, 10, 80, 50, [4]float32{}, 0, PackRGBA8(10, 20, 30, 255)),
+	})
+	plan = sc.Compile(vp, 1, 1)
+	if len(plan.CompositorLayers) != 1 || plan.CompositorLayers[0].Rect != (platform.RectF{X: 200, Y: 10, W: 80, H: 50}) {
+		t.Fatalf("promoted chunk bounds change did not refresh CompositorLayers: %+v", plan.CompositorLayers)
+	}
+
+	// FreeLayerSubtree removes outer + inner + cGrad cleanly.
+	if freed := sc.FreeLayerSubtree(outer); freed != 2 {
+		t.Fatalf("FreeLayerSubtree(outer) freed %d layers, want 2", freed)
+	}
+	if sc.Slab().ChunkPrimitives(cGrad) != nil {
+		t.Fatal("cGrad survived FreeLayerSubtree")
+	}
+
+	// Slab.Compact reclaims hole left by cGrad and preserves live chunks.
+	if !sc.Slab().Compact() {
+		t.Fatal("expected Slab.Compact() to report compaction after FreeLayerSubtree")
+	}
+	plan = sc.Compile(vp, 1, 1)
+	if !plan.SlabReallocated && len(plan.SlabDirty) == 0 {
+		t.Fatal("expected SlabDirty/reallocation info after Compact")
+	}
+}

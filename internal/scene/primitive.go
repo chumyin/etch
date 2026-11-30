@@ -42,6 +42,12 @@ const (
 	PrimFlagSnapText
 	// PrimFlagHairline renders borders cleanly at hairline widths.
 	PrimFlagHairline
+	// PrimFlagGradient evaluates BrushTable[AuxID] as the fill for PrimRect.
+	PrimFlagGradient
+	// PrimFlagNormalizedUV interprets UVOrRadii on PrimImage as normalized [0, 1] UVs rather than texels.
+	PrimFlagNormalizedUV
+	// PrimFlagFilterNearest selects nearest-neighbor sampling on PrimImage.
+	PrimFlagFilterNearest
 )
 
 // ShaderClass groups primitives by GPU pipeline state permutation.
@@ -121,6 +127,35 @@ func InlineRectPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, bo
 	}
 }
 
+// InlineRectPrimitiveBorder builds a rounded rectangle using a literal RGBA8 fill
+// and a parameterized border stroke (ExtraParamID).
+func InlineRectPrimitiveBorder(layer LayerID, x, y, w, h float32, radii [4]float32, borderWidth float32, fillRGBA uint32, borderParam ParamID) Primitive {
+	return Primitive{
+		Kind:         PrimRect,
+		Flags:        PrimFlagInlineColor,
+		LayerID:      layer,
+		ExtraParamID: borderParam,
+		InlineColor:  fillRGBA,
+		Bounds:       [4]float32{x, y, w, h},
+		UVOrRadii:    radii,
+		Extra:        [4]float32{borderWidth},
+	}
+}
+
+// GradientRectPrimitive builds a rounded/bordered rectangle filled by BrushTable[brush].
+func GradientRectPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, borderWidth float32, brush BrushID, borderParam ParamID) Primitive {
+	return Primitive{
+		Kind:         PrimRect,
+		Flags:        PrimFlagGradient,
+		LayerID:      layer,
+		AuxID:        uint16(brush),
+		ExtraParamID: borderParam,
+		Bounds:       [4]float32{x, y, w, h},
+		UVOrRadii:    radii,
+		Extra:        [4]float32{borderWidth},
+	}
+}
+
 // GlyphPrimitive builds a retained glyph/mask Primitive referencing an atlas page.
 func GlyphPrimitive(layer LayerID, atlasKind AtlasKind, page uint16, x, y, w, h, u, v, uw, vh float32, flags PrimitiveFlags, colorParam ParamID) Primitive {
 	return Primitive{
@@ -135,7 +170,7 @@ func GlyphPrimitive(layer LayerID, atlasKind AtlasKind, page uint16, x, y, w, h,
 	}
 }
 
-// ImagePrimitive builds a textured quad Primitive backed by imageID.
+// ImagePrimitive builds a textured quad Primitive backed by imageID with a uniform corner radius.
 func ImagePrimitive(layer LayerID, imageID uint16, x, y, w, h, u, v, uw, vh, radius float32, tintParam ParamID) Primitive {
 	return Primitive{
 		Kind:      PrimImage,
@@ -144,7 +179,21 @@ func ImagePrimitive(layer LayerID, imageID uint16, x, y, w, h, u, v, uw, vh, rad
 		AuxID:     imageID,
 		Bounds:    [4]float32{x, y, w, h},
 		UVOrRadii: [4]float32{u, v, uw, vh},
-		Extra:     [4]float32{radius},
+		Extra:     [4]float32{radius, radius, radius, radius},
+	}
+}
+
+// ImagePrimitiveRounded builds a textured quad Primitive with per-corner radii and sampling flags.
+func ImagePrimitiveRounded(layer LayerID, imageID uint16, x, y, w, h, u, v, uw, vh float32, radii [4]float32, tintParam ParamID, flags PrimitiveFlags) Primitive {
+	return Primitive{
+		Kind:      PrimImage,
+		Flags:     flags,
+		LayerID:   layer,
+		ParamID:   tintParam,
+		AuxID:     imageID,
+		Bounds:    [4]float32{x, y, w, h},
+		UVOrRadii: [4]float32{u, v, uw, vh},
+		Extra:     radii,
 	}
 }
 
@@ -239,6 +288,23 @@ func MulTransform(parent, child Transform2D) Transform2D {
 // and non-negative axis scales (a >= 0 && d >= 0).
 func IsAxisAligned(t Transform2D) bool {
 	return t[1] == 0 && t[2] == 0 && t[0] >= 0 && t[3] >= 0
+}
+
+// InvertTransform computes the exact inverse of 2D affine matrix t, returning
+// false when t is singular.
+func InvertTransform(t Transform2D) (Transform2D, bool) {
+	det := float64(t[0])*float64(t[3]) - float64(t[1])*float64(t[2])
+	if math.Abs(det) < 1e-12 {
+		return Transform2D{}, false
+	}
+	invDet := 1.0 / det
+	a := float64(t[3]) * invDet
+	b := -float64(t[1]) * invDet
+	c := -float64(t[2]) * invDet
+	d := float64(t[0]) * invDet
+	tx := -(a*float64(t[4]) + c*float64(t[5]))
+	ty := -(b*float64(t[4]) + d*float64(t[5]))
+	return Transform2D{float32(a), float32(b), float32(c), float32(d), float32(tx), float32(ty)}, true
 }
 
 // TransformRect computes the tight axis-aligned bounding box of r under t.

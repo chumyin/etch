@@ -14,6 +14,12 @@ func TestGPUStructSizes(t *testing.T) {
 	if got := unsafe.Sizeof(LayerGPU{}); got != 64 {
 		t.Fatalf("sizeof(LayerGPU) = %d, want exact 64", got)
 	}
+	if got := unsafe.Sizeof(ClipNodeGPU{}); got != 64 {
+		t.Fatalf("sizeof(ClipNodeGPU) = %d, want exact 64", got)
+	}
+	if got := unsafe.Sizeof(BrushGPU{}); got != 64 {
+		t.Fatalf("sizeof(BrushGPU) = %d, want exact 64", got)
+	}
 	if got := unsafe.Sizeof(ParamEntry{}); got != 32 {
 		t.Fatalf("sizeof(ParamEntry) = %d, want exact 32", got)
 	}
@@ -126,5 +132,55 @@ func TestLayerAndParamTablesZeroAlloc(t *testing.T) {
 	freeRanges := pt.DrainDirtyRanges()
 	if len(freeRanges) != 1 || freeRanges[0] != (ParamRange{Start: uint32(pid2), Count: 1}) {
 		t.Fatalf("Free DrainDirtyRanges = %+v, want [{%d 1}]", freeRanges, pid2)
+	}
+}
+
+func TestLayerFIFOAndBrushAndInvertTransform(t *testing.T) {
+	lt := NewLayerTable()
+	a, _ := lt.Alloc(LayerDesc{Flags: LayerVisible, Opacity: 1})
+	b, _ := lt.Alloc(LayerDesc{Flags: LayerVisible, Opacity: 1})
+	c, _ := lt.Alloc(LayerDesc{Flags: LayerVisible, Opacity: 1})
+	lt.Free(a)
+	lt.Free(b)
+	_ = c
+	next, ok := lt.Alloc(LayerDesc{Flags: LayerVisible, Opacity: 1})
+	if !ok || next != a {
+		t.Fatalf("LayerTable FIFO alloc = %d, want %d (first freed)", next, a)
+	}
+	next2, ok2 := lt.Alloc(LayerDesc{Flags: LayerVisible, Opacity: 1})
+	if !ok2 || next2 != b {
+		t.Fatalf("LayerTable second FIFO alloc = %d, want %d", next2, b)
+	}
+
+	bt := NewBrushTable()
+	bid, ok := bt.Alloc(BrushGPU{
+		Kind:   BrushLinearGradient,
+		P0:     [2]float32{0, 0},
+		P1:     [2]float32{100, 0},
+		Color0: [4]float32{1, 0, 0, 1},
+		Color1: [4]float32{0, 0, 1, 1},
+		Stops:  [2]float32{0, 1},
+	})
+	if !ok || !bt.IsDirty(bid) {
+		t.Fatalf("BrushTable.Alloc = (%d, %v), dirty=%v", bid, ok, bt.IsDirty(bid))
+	}
+	if br := bt.DrainDirtyRanges(); len(br) != 1 || br[0] != (ParamRange{Start: uint32(bid), Count: 1}) {
+		t.Fatalf("Brush DrainDirtyRanges = %+v", br)
+	}
+	if bt.IsDirty(bid) {
+		t.Fatal("Brush still dirty after DrainDirtyRanges")
+	}
+
+	tr := MulTransform(TranslateTransform(12, 34), Transform2D{0, 2, -2, 0, 5, -3})
+	inv, ok := InvertTransform(tr)
+	if !ok {
+		t.Fatal("InvertTransform failed")
+	}
+	id := MulTransform(tr, inv)
+	if id[0] < 0.999 || id[3] < 0.999 || id[1] > 0.001 || id[1] < -0.001 || id[4] > 0.001 || id[4] < -0.001 {
+		t.Fatalf("tr * inv = %+v, want identity", id)
+	}
+	if _, ok := InvertTransform(Transform2D{0, 0, 0, 0, 1, 1}); ok {
+		t.Fatal("singular matrix inverted unexpectedly")
 	}
 }
