@@ -634,8 +634,8 @@ func (d *Device) initPipelineResources() error {
 				return err
 			}
 			for _, cls := range []scene.ShaderClass{
-				scene.ShaderRect, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
-				scene.ShaderGlyphSubpixel, scene.ShaderImage, scene.ShaderShadow,
+				scene.ShaderSDF, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
+				scene.ShaderGlyphSubpixel, scene.ShaderImage,
 				scene.ShaderClipMask,
 			} {
 				if _, err := d.pipeline(psoKindForClass(cls), fm, st); err != nil {
@@ -773,14 +773,12 @@ func psoKindForClass(c scene.ShaderClass) psoKind {
 		return psoGlyphSubpixel
 	case scene.ShaderImage:
 		return psoImage
-	case scene.ShaderShadow:
-		return psoShadow
 	case scene.ShaderBackdropBlur:
 		return psoBackdropComposite
 	case scene.ShaderClipMask:
 		return psoClipMask
 	default:
-		return psoRect
+		return psoRectShadow
 	}
 }
 

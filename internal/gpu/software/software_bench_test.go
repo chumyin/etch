@@ -57,11 +57,12 @@ func BenchmarkSoftwareRenderPartialDamage(b *testing.B) {
 	sc, res := buildBenchScene1080p()
 	plan := sc.Compile(image.Rect(0, 0, 1920, 1080), 1, 0)
 	host := &zeroAllocHost{}
-	r := NewRenderer(1920, 1080, 1)
+	r := NewHostRenderer(host)
+	r.Resize(1920, 1080, 1)
 	defer r.Destroy()
 
 	_, _ = r.Render(plan, res)
-	_ = r.Present(host)
+	_ = r.Present()
 
 	partial := *plan
 	partial.FullDamage = false
@@ -72,7 +73,7 @@ func BenchmarkSoftwareRenderPartialDamage(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _ = r.Render(&partial, res)
-		_ = r.Present(host)
+		_ = r.Present()
 	}
 }
 

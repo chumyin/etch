@@ -67,9 +67,6 @@ func (s *AtlasSync) Sync(res Resources, uploader AtlasUploader) SyncStats {
 	if res.ShapeAtlas != nil {
 		st := s.SyncKind(scene.AtlasShape, res.ShapeAtlas, uploader)
 		total.add(st)
-	} else if res.A8Masks != nil {
-		st := s.SyncKind(scene.AtlasShape, res.A8Masks, uploader)
-		total.add(st)
 	}
 	if res.ColorAtlas != nil {
 		st := s.SyncKind(scene.AtlasColor, res.ColorAtlas, uploader)

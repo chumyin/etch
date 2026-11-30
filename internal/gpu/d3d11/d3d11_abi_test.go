@@ -376,13 +376,10 @@ func TestNonWindowsStubBehavior(t *testing.T) {
 	if got := r.Caps(); got.Backend != gpu.BackendD3D11 {
 		t.Errorf("Caps().Backend = %v, want BackendD3D11", got.Backend)
 	}
-	if err := r.BeginFrame(nil, gpu.Resources{}); !errors.Is(err, platform.ErrUnsupported) {
-		t.Errorf("BeginFrame() err = %v, want ErrUnsupported", err)
-	}
 	if _, err := r.Render(nil, gpu.Resources{}); !errors.Is(err, platform.ErrUnsupported) {
 		t.Errorf("Render() err = %v, want ErrUnsupported", err)
 	}
-	if err := r.Present(nil); !errors.Is(err, platform.ErrUnsupported) {
+	if err := r.Present(); !errors.Is(err, platform.ErrUnsupported) {
 		t.Errorf("Present() err = %v, want ErrUnsupported", err)
 	}
 	if _, _, _, ok := r.Readback(nil); ok {

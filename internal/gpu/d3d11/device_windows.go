@@ -473,7 +473,7 @@ func (d *Device) shaderPairForClass(c scene.ShaderClass) (vs, ps, blend uintptr)
 		return d.vsQuad, d.psImage, d.blendPremul
 	case scene.ShaderClipMask:
 		return d.vsQuad, d.psClipMask, d.blendPremul
-	case scene.ShaderRect, scene.ShaderShadow:
+	case scene.ShaderSDF:
 		return d.vsSDF, d.psSDF, d.blendPremul
 	default:
 		return d.vsSDF, d.psSDF, d.blendPremul

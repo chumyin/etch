@@ -17,6 +17,7 @@ type Scene struct {
 
 	prevLayers     []LayerGPU
 	resolvedLayers []LayerGPU
+	layerInMotion  []bool
 	layerDirty     []bool
 	layerZ         []int32
 	layerParent    []LayerID
@@ -36,12 +37,14 @@ type Scene struct {
 	pendingRemovals []platform.RectF
 	batches         []DrawBatch
 	compLayers      []platform.CompositorLayer
+	fullDamageBuf   [1]image.Rectangle
+	damageOut       []image.Rectangle
+	planFlags       PlanFlags
 	plan            FramePlan
 
 	prevScale    float32
 	prevViewport image.Rectangle
-	prevSlabPtr  *Primitive
-	prevSlabCap  int
+	prevSlabGen  uint64
 	prevLayerVer uint64
 	prevParamVer uint64
 	prevSlabVer  uint64
@@ -57,6 +60,7 @@ func NewScene(pinner AtlasPinner) *Scene {
 		damage:          NewDamageTracker(),
 		prevLayers:      make([]LayerGPU, 0, 16),
 		resolvedLayers:  make([]LayerGPU, 0, 16),
+		layerInMotion:   make([]bool, 0, 16),
 		layerDirty:      make([]bool, 0, 16),
 		layerZ:          make([]int32, 0, 16),
 		layerParent:     make([]LayerID, 0, 16),
@@ -73,7 +77,15 @@ func NewScene(pinner AtlasPinner) *Scene {
 		pendingRemovals: make([]platform.RectF, 0, 16),
 		batches:         make([]DrawBatch, 0, 64),
 		compLayers:      make([]platform.CompositorLayer, 0, 8),
+		damageOut:       make([]image.Rectangle, 0, maxDamageRects),
 	}
+}
+
+// ResetSwapchainHistory invalidates prior frame damage history and marks the next
+// compiled frame as FullDamage (e.g. after swapchain/surface recreation).
+func (s *Scene) ResetSwapchainHistory() {
+	s.damage.ResetHistory()
+	s.damage.MarkFull()
 }
 
 // Layers returns the Scene's retained LayerTable.

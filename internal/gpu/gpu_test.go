@@ -66,6 +66,18 @@ func TestImageCacheBudgetPinAndResidency(t *testing.T) {
 	if len(evictedIDs) != 1 || evictedIDs[0] != 2 {
 		t.Fatalf("unexpected evicted callback list: %v", evictedIDs)
 	}
+	if cache.EvictEpoch() == 0 || cache.Has(2, 0) || !cache.Has(1, g1) || cache.Has(1, g1+1) {
+		t.Fatalf("EvictEpoch/Has mismatch: epoch=%d has2=%v has1=%v", cache.EvictEpoch(), cache.Has(2, 0), cache.Has(1, g1))
+	}
+	snap1, ok := cache.Get(1, 11)
+	if !ok {
+		t.Fatal("missing entry 1")
+	}
+	prevPix := snap1.Pix
+	g1New := cache.Put(1, 10, 10, 40, FormatRGBA8Premul, make([]byte, 400))
+	if !cache.Has(1, g1New) || cache.Has(1, g1) || prevPix[0] != 0xAB {
+		t.Fatalf("Put overwrite mutated previous snapshot or gen mismatch")
+	}
 
 	// Tier1B marks cold unpinned entries volatile; LowMemory flushes unpinned.
 	cache.Touch(3, 1)

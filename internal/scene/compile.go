@@ -10,18 +10,27 @@ import (
 	"github.com/ekesti/etch/internal/platform"
 )
 
-// DrawBatch represents one contiguous GPU draw span emitted from a visible
-// retained chunk with uniform pipeline state and texture binding.
+// DrawBatch represents one contiguous GPU draw span emitted from visible
+// retained primitives with uniform pipeline state and texture binding.
 type DrawBatch struct {
-	LayerID   LayerID
-	ChunkID   ChunkID
 	Range     SlabRange
+	LayerID   LayerID
+	AtlasPage atlas.PageID
 	Shader    ShaderClass
 	Clip      ClipTier
 	AtlasKind AtlasKind
-	AtlasPage atlas.PageID
-	ZOrder    int32
 }
+
+// PlanFlags summarizes frame-level pipeline requirements detected during Compile.
+type PlanFlags uint16
+
+const (
+	PlanHasBlur PlanFlags = 1 << iota
+	PlanHasStencil
+	PlanHasImages
+	PlanHasClipMask
+	PlanHasSubpixel
+)
 
 // CompileStats summarizes scene complexity, batching, and incremental churn
 // observed during FramePlan compilation.
@@ -43,6 +52,7 @@ type FramePlan struct {
 	Viewport         image.Rectangle
 	Scale            float32
 	BufferAge        int
+	Flags            PlanFlags
 	Primitives       []Primitive
 	Layers           []LayerGPU
 	Params           []ParamEntry
@@ -53,6 +63,7 @@ type FramePlan struct {
 	Batches          []DrawBatch
 	CompositorLayers []platform.CompositorLayer
 	DamageRects      []image.Rectangle
+	DamageUnion      image.Rectangle
 	FullDamage       bool
 	Stats            CompileStats
 }
@@ -73,13 +84,16 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		len(s.pendingRemovals) == 0 &&
 		!s.damage.HasPending() {
 		s.damage.CommitFrame()
-		damageRects, fullDamage := s.damage.DamageForBufferAge(bufferAge)
+		rawRects, rawFull := s.damage.DamageForBufferAge(bufferAge)
+		damageRects, damageUnion, fullDamage := s.finalizeDamage(viewport, rawRects, rawFull)
 		s.plan.BufferAge = bufferAge
+		s.plan.Flags = s.planFlags
 		s.plan.SlabDirty = nil
 		s.plan.ParamDirty = nil
 		s.plan.LayersDirty = false
 		s.plan.SlabReallocated = false
 		s.plan.DamageRects = damageRects
+		s.plan.DamageUnion = damageUnion
 		s.plan.FullDamage = fullDamage
 		s.plan.Stats.DirtyPrimitives = 0
 		s.plan.Stats.DirtyParams = 0
@@ -121,7 +135,8 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 
 	s.damage.ExpandForBlur(s.blurRegions)
 	s.damage.CommitFrame()
-	damageRects, fullDamage := s.damage.DamageForBufferAge(bufferAge)
+	rawRects, rawFull := s.damage.DamageForBufferAge(bufferAge)
+	damageRects, damageUnion, fullDamage := s.finalizeDamage(viewport, rawRects, rawFull)
 
 	needSort := needRebuildOrder || visibilityChanged
 	if needSort {
@@ -140,17 +155,6 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	s.layers.ClearDirty()
 
 	prims := s.slab.Primitives()
-	var slabPtr *Primitive
-	slabCap := cap(prims)
-	if len(prims) > 0 {
-		slabPtr = &prims[0]
-	}
-	slabReallocated := len(prims) > 0 && (slabPtr != s.prevSlabPtr || slabCap != s.prevSlabCap)
-	if len(prims) > 0 {
-		s.prevSlabPtr = slabPtr
-		s.prevSlabCap = slabCap
-	}
-
 	if cap(s.prevLayers) < nLayers {
 		s.prevLayers = make([]LayerGPU, nLayers)
 	} else {
@@ -159,10 +163,14 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	copy(s.prevLayers, s.resolvedLayers[:nLayers])
 
 	slabStats := s.slab.Stats()
+	slabReallocated := slabStats.Generation != s.prevSlabGen
+	s.prevSlabGen = slabStats.Generation
+
 	s.plan = FramePlan{
 		Viewport:         viewport,
 		Scale:            scale,
 		BufferAge:        bufferAge,
+		Flags:            s.planFlags,
 		Primitives:       prims,
 		Layers:           s.resolvedLayers[:nLayers],
 		Params:           s.params.Entries(),
@@ -173,6 +181,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		Batches:          s.batches,
 		CompositorLayers: s.compLayers,
 		DamageRects:      damageRects,
+		DamageUnion:      damageUnion,
 		FullDamage:       fullDamage,
 		Stats: CompileStats{
 			LiveChunks:      slabStats.LiveChunks,
@@ -199,6 +208,13 @@ func (s *Scene) ensureLayerScratch(n int) {
 		s.resolvedLayers = s.resolvedLayers[:n]
 	}
 	clear(s.resolvedLayers)
+
+	if cap(s.layerInMotion) < n {
+		s.layerInMotion = make([]bool, n)
+	} else {
+		s.layerInMotion = s.layerInMotion[:n]
+	}
+	clear(s.layerInMotion)
 
 	if cap(s.layerDirty) < n {
 		s.layerDirty = make([]bool, n)
@@ -356,19 +372,14 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		}
 
 		inMotion := desc.Flags&LayerInMotion != 0
-		if id != 0 && pGPU.Flags&LayerGPUFlagInMotion != 0 {
+		if id != 0 && s.layerInMotion[s.layerParent[id]] {
 			inMotion = true
 		}
+		s.layerInMotion[id] = inMotion
 
 		var flags uint16
 		if visible {
 			flags |= LayerGPUFlagVisible
-		}
-		if inMotion {
-			flags |= LayerGPUFlagInMotion
-		}
-		if desc.Flags&LayerBackdropBlur != 0 {
-			flags |= LayerGPUFlagBackdrop
 		}
 		if !inMotion && desc.Flags&LayerSnapOnSettle != 0 && IsAxisAligned(wt) {
 			if scale > 0 {
@@ -550,20 +561,17 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 			}
 		} else {
 			visible := layer.Visible() && layer.Opacity > 0
-			hasBounds = visible && sl.localBounds.W > 0 && sl.localBounds.H > 0
+			clipOK := layer.ClipTier() == ClipNone || (layer.ClipBounds[2] > 0 && layer.ClipBounds[3] > 0)
+			hasBounds = visible && clipOK && sl.localBounds.W > 0 && sl.localBounds.H > 0
 			if hasBounds {
 				worldBounds = TransformRect(layer.Transform, sl.localBounds)
 				if layer.ClipTier() != ClipNone {
 					clipRect := arrToRect(layer.ClipBounds)
-					if clipRect.W > 0 && clipRect.H > 0 {
-						worldBounds = intersectRectF(worldBounds, clipRect)
-					} else {
-						worldBounds = platform.RectF{}
-					}
+					worldBounds = intersectRectF(worldBounds, clipRect)
 					hasBounds = worldBounds.W > 0 && worldBounds.H > 0
 				}
 			}
-			chunkVisible = visible && sl.count > 0 && (hasBounds || sl.localBounds.W <= 0 || sl.localBounds.H <= 0)
+			chunkVisible = visible && clipOK && sl.count > 0 && (hasBounds || sl.localBounds.W <= 0 || sl.localBounds.H <= 0)
 
 			paramHit := hasAnyDirtyParam && (sl.paramMask[0]&dirtyParamMask[0]|sl.paramMask[1]&dirtyParamMask[1]) != 0
 			if sl.dirty || s.layerDirty[sl.layer] || paramHit {
@@ -587,7 +595,7 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 			if rebuildOrder {
 				s.chunkOrder = append(s.chunkOrder, uint32(idx))
 			}
-			if hasBounds && layerSlots[sl.layer].desc.Flags&(LayerBackdropBlur|LayerPromoted) != 0 {
+			if hasBounds && layerSlots[sl.layer].desc.Flags&LayerPromoted != 0 {
 				s.layerChunks[sl.layer] = unionRectF(s.layerChunks[sl.layer], worldBounds)
 			}
 		}
@@ -611,32 +619,41 @@ func (s *Scene) collectBlurRegions(scale float32) {
 	if effScale <= 0 {
 		effScale = 1
 	}
-	slots := s.layers.slots
-	for _, id := range s.layerOrder {
-		gpu := s.resolvedLayers[id]
-		if !gpu.Visible() || gpu.Opacity <= 0 {
+	slots := s.slab.slots
+	prims := s.slab.prims
+	for _, idx := range s.chunkOrder {
+		sl := &slots[idx]
+		if !sl.hasBlur {
 			continue
 		}
-		desc := slots[id].desc
-		if desc.Flags&LayerBackdropBlur == 0 || desc.BlurRadius <= 0 {
+		layer := s.resolvedLayers[sl.layer]
+		if !layer.Visible() || layer.Opacity <= 0 {
 			continue
 		}
-		var r platform.RectF
-		if desc.ClipBounds.W > 0 && desc.ClipBounds.H > 0 {
-			r = TransformRect(gpu.Transform, desc.ClipBounds)
-		} else {
-			r = s.layerChunks[id]
+		clipTier := layer.ClipTier()
+		clipRect := arrToRect(layer.ClipBounds)
+		end := sl.start + sl.count
+		for i := sl.start; i < end; i++ {
+			p := prims[i]
+			if p.Kind != PrimBackdropBlur || !(p.Extra[0] > 0) {
+				continue
+			}
+			lb := p.LocalBounds()
+			if lb.W <= 0 || lb.H <= 0 {
+				continue
+			}
+			r := TransformRect(layer.Transform, lb)
+			if clipTier != ClipNone {
+				r = intersectRectF(r, clipRect)
+			}
+			if r.W <= 0 || r.H <= 0 {
+				continue
+			}
+			s.blurRegions = append(s.blurRegions, BlurRegion{
+				Bounds: rectFToPixelRect(r, effScale),
+				Radius: p.Extra[0] * effScale,
+			})
 		}
-		if r.W <= 0 || r.H <= 0 {
-			continue
-		}
-		if s.layerDirty[id] && s.layerChunks[id].W <= 0 {
-			s.damage.AddRect(r, scale)
-		}
-		s.blurRegions = append(s.blurRegions, BlurRegion{
-			Bounds: rectFToPixelRect(r, effScale),
-			Radius: desc.BlurRadius * effScale,
-		})
 	}
 }
 
@@ -659,8 +676,64 @@ func (s *Scene) sortChunkOrder() {
 	})
 }
 
+func normalizeBatchKey(p Primitive) (sh ShaderClass, ak AtlasKind, ap atlas.PageID) {
+	sh = p.ShaderClass()
+	switch sh {
+	case ShaderGlyphMask, ShaderGlyphColor, ShaderGlyphSubpixel:
+		return sh, p.AtlasKind, atlas.PageID(p.AuxID)
+	case ShaderClipMask:
+		return sh, AtlasShape, atlas.PageID(p.AuxID)
+	case ShaderImage:
+		return sh, 0, atlas.PageID(p.AuxID)
+	default:
+		// ShaderSDF and ShaderBackdropBlur sample no external texture/atlas page.
+		return sh, 0, 0
+	}
+}
+
+func (s *Scene) appendBatch(layer LayerID, clip ClipTier, start, count uint32, sh ShaderClass, ak AtlasKind, ap atlas.PageID) {
+	switch clip {
+	case ClipStencil:
+		s.planFlags |= PlanHasStencil
+	case ClipA8Mask:
+		s.planFlags |= PlanHasClipMask
+	}
+	switch sh {
+	case ShaderBackdropBlur:
+		s.planFlags |= PlanHasBlur
+	case ShaderImage:
+		s.planFlags |= PlanHasImages
+	case ShaderClipMask:
+		s.planFlags |= PlanHasClipMask
+	case ShaderGlyphSubpixel:
+		s.planFlags |= PlanHasSubpixel
+	}
+
+	if n := len(s.batches); n > 0 && sh != ShaderBackdropBlur {
+		prev := &s.batches[n-1]
+		if prev.Range.Start+prev.Range.Count == start &&
+			prev.Shader == sh &&
+			prev.Clip == clip &&
+			prev.AtlasKind == ak &&
+			prev.AtlasPage == ap &&
+			(clip == ClipNone || prev.LayerID == layer) {
+			prev.Range.Count += count
+			return
+		}
+	}
+	s.batches = append(s.batches, DrawBatch{
+		Range:     SlabRange{Start: start, Count: count},
+		LayerID:   layer,
+		AtlasPage: ap,
+		Shader:    sh,
+		Clip:      clip,
+		AtlasKind: ak,
+	})
+}
+
 func (s *Scene) emitBatches() {
 	s.batches = s.batches[:0]
+	s.planFlags = 0
 	prims := s.slab.prims
 	slots := s.slab.slots
 	for _, idx := range s.chunkOrder {
@@ -668,47 +741,57 @@ func (s *Scene) emitBatches() {
 		if sl.count == 0 {
 			continue
 		}
-		clip := s.resolvedLayers[sl.layer].ClipTier()
-		chunkID := makeChunkID(idx, sl.gen)
+		layer := s.resolvedLayers[sl.layer]
+		clip := layer.ClipTier()
+		if clip != ClipNone && (layer.ClipBounds[2] <= 0 || layer.ClipBounds[3] <= 0) {
+			continue
+		}
 		runStart := sl.start
-		p0 := prims[runStart]
-		runShader := p0.ShaderClass()
-		runKind := p0.AtlasKind
-		runPage := atlas.PageID(p0.AuxID)
+		runShader, runKind, runPage := normalizeBatchKey(prims[runStart])
 		end := sl.start + sl.count
 		for i := runStart + 1; i < end; i++ {
-			p := prims[i]
-			sh := p.ShaderClass()
-			ak := p.AtlasKind
-			ap := atlas.PageID(p.AuxID)
-			if sh != runShader || ak != runKind || ap != runPage {
-				s.batches = append(s.batches, DrawBatch{
-					LayerID:   sl.layer,
-					ChunkID:   chunkID,
-					Range:     SlabRange{Start: runStart, Count: i - runStart},
-					Shader:    runShader,
-					Clip:      clip,
-					AtlasKind: runKind,
-					AtlasPage: runPage,
-					ZOrder:    sl.zOrder,
-				})
+			sh, ak, ap := normalizeBatchKey(prims[i])
+			if sh == ShaderBackdropBlur || runShader == ShaderBackdropBlur || sh != runShader || ak != runKind || ap != runPage {
+				s.appendBatch(sl.layer, clip, runStart, i-runStart, runShader, runKind, runPage)
 				runStart = i
 				runShader = sh
 				runKind = ak
 				runPage = ap
 			}
 		}
-		s.batches = append(s.batches, DrawBatch{
-			LayerID:   sl.layer,
-			ChunkID:   chunkID,
-			Range:     SlabRange{Start: runStart, Count: end - runStart},
-			Shader:    runShader,
-			Clip:      clip,
-			AtlasKind: runKind,
-			AtlasPage: runPage,
-			ZOrder:    sl.zOrder,
-		})
+		s.appendBatch(sl.layer, clip, runStart, end-runStart, runShader, runKind, runPage)
 	}
+}
+
+func (s *Scene) finalizeDamage(viewport image.Rectangle, rawRects []image.Rectangle, rawFull bool) ([]image.Rectangle, image.Rectangle, bool) {
+	if viewport.Empty() {
+		return nil, image.Rectangle{}, rawFull
+	}
+	if rawFull {
+		s.fullDamageBuf[0] = viewport
+		return s.fullDamageBuf[:1], viewport, true
+	}
+	out := s.damageOut[:0]
+	var union image.Rectangle
+	for _, dr := range rawRects {
+		clamped := dr.Intersect(viewport)
+		if clamped.Empty() {
+			continue
+		}
+		if clamped == viewport {
+			s.damageOut = out[:0]
+			s.fullDamageBuf[0] = viewport
+			return s.fullDamageBuf[:1], viewport, true
+		}
+		out = append(out, clamped)
+		if union.Empty() {
+			union = clamped
+		} else {
+			union = union.Union(clamped)
+		}
+	}
+	s.damageOut = out
+	return out, union, false
 }
 
 func (s *Scene) emitCompositorLayers() {

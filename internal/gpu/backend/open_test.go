@@ -46,8 +46,8 @@ func TestOpenSoftwareAndFallback(t *testing.T) {
 		r.Destroy()
 	}
 
-	// Missing native handles under auto/metal/vulkan/d3d11 cleanly falls back to software.
-	for _, pref := range []string{"", "auto", "metal", "vulkan", "d3d11"} {
+	// Missing native handles under auto cleanly falls back to software.
+	for _, pref := range []string{"", "auto"} {
 		r, err := OpenWithPreference(host, pref)
 		if err != nil {
 			t.Fatalf("OpenWithPreference(%q): %v", pref, err)
@@ -56,6 +56,23 @@ func TestOpenSoftwareAndFallback(t *testing.T) {
 			t.Fatalf("OpenWithPreference(%q) without native handle = %v, want software", pref, got)
 		}
 		r.Destroy()
+	}
+
+	// Explicit hardware or unknown preferences fail fast without silent software fallback.
+	for _, pref := range []string{"metal", "vulkan", "d3d11", "bogus"} {
+		r, err := OpenWithPreference(host, pref)
+		if err == nil {
+			if r != nil {
+				r.Destroy()
+			}
+			t.Fatalf("OpenWithPreference(%q) with missing handle/unknown pref succeeded, want error", pref)
+		}
+	}
+	if _, err := OpenWithPreference(nil, "metal"); err == nil {
+		t.Fatal("OpenWithPreference(nil, metal) succeeded, want error")
+	}
+	if _, err := OpenOffscreen("unknown_backend", 32, 32, 1); err == nil {
+		t.Fatal("OpenOffscreen(unknown_backend) succeeded, want error")
 	}
 
 	// Nil host also falls back cleanly.

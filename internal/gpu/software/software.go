@@ -30,6 +30,7 @@ func init() {
 // premultiplied RGBA8, converted to BGRA8 only inside damaged regions for
 // platform.RenderHost / platform.DamageHost presentation.
 type Renderer struct {
+	host   platform.RenderHost
 	width  int
 	height int
 	scale  float32
@@ -51,10 +52,27 @@ type Renderer struct {
 	frameSeq       atomic.Uint64
 }
 
-// NewRenderer creates a CPU software Renderer sized to width x height physical pixels.
+// NewRenderer creates an offscreen CPU software Renderer sized to width x height physical pixels.
 func NewRenderer(width, height int, scale float32) *Renderer {
 	r := &Renderer{}
 	r.Resize(width, height, scale)
+	return r
+}
+
+// NewHostRenderer creates a CPU software Renderer bound to host for Present().
+func NewHostRenderer(host platform.RenderHost) *Renderer {
+	r := &Renderer{host: host}
+	if host != nil {
+		dw, dh, ds := host.Size()
+		if ds <= 0 {
+			ds = 1
+		}
+		w := max(int(math.Round(dw*ds)), 1)
+		h := max(int(math.Round(dh*ds)), 1)
+		r.Resize(w, h, float32(ds))
+	} else {
+		r.Resize(1, 1, 1)
+	}
 	return r
 }
 
@@ -138,19 +156,6 @@ func (r *Renderer) Destroy() {
 	r.presentValid = false
 	r.width = 0
 	r.height = 0
-}
-
-// BeginFrame validates target dimensions against plan.Viewport before rendering.
-func (r *Renderer) BeginFrame(plan *scene.FramePlan, _ gpu.Resources) error {
-	if plan == nil {
-		return nil
-	}
-	if !plan.Viewport.Empty() && (plan.Viewport.Dx() != r.width || plan.Viewport.Dy() != r.height) {
-		r.Resize(plan.Viewport.Dx(), plan.Viewport.Dy(), plan.Scale)
-	} else if plan.Scale > 0 {
-		r.scale = plan.Scale
-	}
-	return nil
 }
 
 // Render executes plan into the persistent RGBA8 framebuffer, clipping work to
@@ -312,8 +317,9 @@ func firstOpaqueBackgroundCover(plan *scene.FramePlan, scale float32, width, hei
 }
 
 // Present converts damaged regions (or full buffer) to premultiplied BGRA8 and
-// presents to host via DamageHost when supported or RenderHost.PresentPixels.
-func (r *Renderer) Present(host platform.RenderHost) error {
+// presents to the configured RenderHost via DamageHost when supported or PresentPixels.
+func (r *Renderer) Present() error {
+	host := r.host
 	if host == nil || r.width <= 0 || r.height <= 0 || len(r.buf) == 0 {
 		return nil
 	}
@@ -1753,7 +1759,7 @@ func (r *Renderer) drawClipMask(p *scene.Primitive, pl *preparedLayer, params []
 	if uw <= 0 || vh <= 0 {
 		return
 	}
-	pa := res.ClipMaskAtlas()
+	pa := res.ShapeAtlas
 	if pa == nil {
 		return
 	}

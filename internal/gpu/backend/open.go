@@ -5,6 +5,7 @@
 package backend
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"strings"
@@ -15,25 +16,28 @@ import (
 )
 
 // Open returns the best available gpu.Renderer for host, honoring ETCH_GPU
-// ("auto", "software"/"0", "metal", "vulkan", "d3d11"). Failures initializing
-// a hardware backend fall back cleanly to software.Renderer.
+// ("auto", "software"/"0", "metal", "vulkan", "d3d11"). When preference is
+// empty or "auto", hardware init failures fall back cleanly to software.Renderer.
 func Open(host platform.RenderHost) (gpu.Renderer, error) {
 	return OpenWithPreference(host, os.Getenv("ETCH_GPU"))
 }
 
-// OpenWithPreference selects a gpu.Renderer for host given an explicit backend
-// preference string, falling back to software.Renderer when unavailable.
+// OpenWithPreference selects a gpu.Renderer for host given a backend preference
+// string. Auto falls back to software on failure; explicit hardware or unknown
+// preferences return an error when unavailable or failing to initialize.
 func OpenWithPreference(host platform.RenderHost, pref string) (gpu.Renderer, error) {
-	mode := normalizePreference(pref)
-	if mode == "software" || host == nil {
+	mode, ok := normalizePreference(pref)
+	if !ok {
+		return nil, fmt.Errorf("gpu/backend: unknown backend preference %q", pref)
+	}
+	if mode == "software" || (mode == "auto" && host == nil) {
 		return openSoftware(host), nil
 	}
 	return openPlatform(host, mode)
 }
 
 // OpenOffscreen creates an offscreen gpu.Renderer (supporting ReadbackRenderer)
-// for the requested preference ("auto", "software", "metal", "vulkan", "d3d11"),
-// falling back to software.Renderer cleanly when unavailable.
+// for the requested preference ("auto", "software", "metal", "vulkan", "d3d11").
 func OpenOffscreen(pref string, width, height int, scale float32) (gpu.Renderer, error) {
 	if width <= 0 {
 		width = 1
@@ -44,25 +48,30 @@ func OpenOffscreen(pref string, width, height int, scale float32) (gpu.Renderer,
 	if scale <= 0 {
 		scale = 1
 	}
-	mode := normalizePreference(pref)
+	mode, ok := normalizePreference(pref)
+	if !ok {
+		return nil, fmt.Errorf("gpu/backend: unknown backend preference %q", pref)
+	}
 	if mode == "software" {
 		return software.NewRenderer(width, height, scale), nil
 	}
 	return openPlatformOffscreen(mode, width, height, scale)
 }
 
-func normalizePreference(pref string) string {
+func normalizePreference(pref string) (mode string, valid bool) {
 	switch strings.ToLower(strings.TrimSpace(pref)) {
+	case "", "auto":
+		return "auto", true
 	case "0", "false", "off", "no", "none", "sw", "cpu", "software":
-		return "software"
+		return "software", true
 	case "mtl", "metal":
-		return "metal"
+		return "metal", true
 	case "vk", "vulkan":
-		return "vulkan"
+		return "vulkan", true
 	case "dx11", "d3d11", "direct3d":
-		return "d3d11"
+		return "d3d11", true
 	default:
-		return "auto"
+		return "", false
 	}
 }
 
@@ -78,6 +87,9 @@ func hostPhysicalSize(host platform.RenderHost) (w, h int, scale float32) {
 }
 
 func openSoftware(host platform.RenderHost) gpu.Renderer {
+	if host != nil {
+		return software.NewHostRenderer(host)
+	}
 	w, h, scale := hostPhysicalSize(host)
 	return software.NewRenderer(w, h, scale)
 }

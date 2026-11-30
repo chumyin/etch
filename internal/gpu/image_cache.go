@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/ekesti/etch/internal/platform"
 )
@@ -61,6 +62,7 @@ type ImageCache struct {
 	usedBytes   uint64
 	nextGen     uint64
 	evictions   uint64
+	evictEpoch  atomic.Uint64
 	onEvict     func(id uint16, gen uint64)
 	index       map[uint16]int32
 	nodes       []lruNode
@@ -121,6 +123,21 @@ func (c *ImageCache) Evictions() uint64 {
 	return e
 }
 
+// EvictEpoch returns a monotonic counter incremented on every removal/eviction,
+// letting GPU backends skip dead-texture map sweeps in steady state.
+func (c *ImageCache) EvictEpoch() uint64 {
+	return c.evictEpoch.Load()
+}
+
+// Has reports whether id is currently resident (and matches gen when gen != 0).
+func (c *ImageCache) Has(id uint16, gen uint64) bool {
+	c.mu.RLock()
+	idx, ok := c.index[id]
+	match := ok && (gen == 0 || c.nodes[idx].entry.Generation == gen)
+	c.mu.RUnlock()
+	return match
+}
+
 // Len returns the number of resident image entries.
 func (c *ImageCache) Len() int {
 	c.mu.RLock()
@@ -176,11 +193,8 @@ func (c *ImageCache) Put(id uint16, width, height, stride int, format ImageForma
 	e.Format = format
 	e.Generation = gen
 	e.ByteSize = byteSize
-	if cap(e.Pix) >= int(byteSize) && cap(e.Pix) <= int(byteSize)*2 {
-		e.Pix = e.Pix[:byteSize]
-	} else {
-		e.Pix = make([]byte, byteSize)
-	}
+	// Always allocate a fresh slice so concurrent snapshots returned by Get are never mutated in place.
+	e.Pix = make([]byte, byteSize)
 	if stride == minStride {
 		copy(e.Pix, pix[:byteSize])
 	} else {
@@ -447,6 +461,7 @@ func (c *ImageCache) removeNodeLocked(idx int32) evictedItem {
 		c.volatileAmt -= sz
 	}
 	c.evictions++
+	c.evictEpoch.Add(1)
 	delete(c.index, item.id)
 	c.unlink(idx)
 	n.entry = ImageEntry{}

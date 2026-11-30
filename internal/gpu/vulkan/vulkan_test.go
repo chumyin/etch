@@ -95,7 +95,7 @@ func buildParityScene(w, h int) (*scene.Scene, gpu.Resources) {
 	clipMaskPrim := scene.Primitive{
 		Kind:      scene.PrimClipMask,
 		AtlasKind: scene.AtlasShape,
-		Flags:     scene.PrimFlagPremultiplied,
+		Flags:     0,
 		LayerID:   subLayer,
 		AuxID:     uint16(mSlot.Page),
 		Bounds:    [4]float32{34, 34, 8, 8},
@@ -255,7 +255,7 @@ func TestVulkanPartialDamageEquivalence(t *testing.T) {
 	if _, err := rPartial.Render(plan1, res); err != nil {
 		t.Fatal(err)
 	}
-	if err := rPartial.Present(nil); err != nil {
+	if err := rPartial.Present(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -343,7 +343,7 @@ func TestVulkanResidencyAndResizeRecovery(t *testing.T) {
 	if _, err := vk.Render(planResized, res); err != nil {
 		t.Fatal(err)
 	}
-	if err := vk.Present(nil); err != nil {
+	if err := vk.Present(); err != nil {
 		t.Fatal(err)
 	}
 	if errs := dev.ValidationErrors(); errs != 0 {
@@ -368,7 +368,7 @@ func TestVulkanSteadyFrameZeroAllocs(t *testing.T) {
 		if _, err := vk.Render(plan, res); err != nil {
 			t.Fatal(err)
 		}
-		_ = vk.Present(nil)
+		_ = vk.Present()
 	}
 
 	planSteady := *plan
@@ -381,7 +381,7 @@ func TestVulkanSteadyFrameZeroAllocs(t *testing.T) {
 
 	allocs := testing.AllocsPerRun(15, func() {
 		_, _ = vk.Render(&planSteady, res)
-		_ = vk.Present(nil)
+		_ = vk.Present()
 	})
 	if !raceDetectorEnabled && allocs != 0 {
 		t.Fatalf("steady Vulkan Render+Present allocated %.1f times/run (want 0)", allocs)
@@ -448,7 +448,7 @@ func TestVulkanStagingGrowthDescReuseAndLazyStencil(t *testing.T) {
 	if _, err := vk.Render(scNoStencil.Compile(image.Rect(0, 0, w, h), 1, 0), gpu.Resources{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := vk.Present(nil); err != nil {
+	if err := vk.Present(); err != nil {
 		t.Fatal(err)
 	}
 	if vk.stencilTex.img != 0 {
@@ -481,7 +481,7 @@ func TestVulkanStagingGrowthDescReuseAndLazyStencil(t *testing.T) {
 	if _, err := vk.Render(planStencil, gpu.Resources{ColorAtlas: pa}); err != nil {
 		t.Fatal(err)
 	}
-	if err := vk.Present(nil); err != nil {
+	if err := vk.Present(); err != nil {
 		t.Fatal(err)
 	}
 	if vk.stencilTex.img == 0 {

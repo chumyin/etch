@@ -42,20 +42,17 @@ const (
 	PrimFlagSnapText
 	// PrimFlagHairline renders borders cleanly at hairline widths.
 	PrimFlagHairline
-	// PrimFlagPremultiplied marks premultiplied alpha color inputs.
-	PrimFlagPremultiplied
 )
 
 // ShaderClass groups primitives by GPU pipeline state permutation.
 type ShaderClass uint8
 
 const (
-	ShaderRect ShaderClass = iota
+	ShaderSDF ShaderClass = iota
 	ShaderGlyphMask
 	ShaderGlyphColor
 	ShaderGlyphSubpixel
 	ShaderImage
-	ShaderShadow
 	ShaderBackdropBlur
 	ShaderClipMask
 )
@@ -102,7 +99,6 @@ func PackRGBA8(r, g, b, a uint8) uint32 {
 func RectPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, borderWidth float32, fillParam, borderParam ParamID) Primitive {
 	return Primitive{
 		Kind:         PrimRect,
-		Flags:        PrimFlagPremultiplied,
 		LayerID:      layer,
 		ParamID:      fillParam,
 		ExtraParamID: borderParam,
@@ -116,7 +112,7 @@ func RectPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, borderWi
 func InlineRectPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, borderWidth float32, rgba uint32) Primitive {
 	return Primitive{
 		Kind:        PrimRect,
-		Flags:       PrimFlagInlineColor | PrimFlagPremultiplied,
+		Flags:       PrimFlagInlineColor,
 		LayerID:     layer,
 		InlineColor: rgba,
 		Bounds:      [4]float32{x, y, w, h},
@@ -130,7 +126,7 @@ func GlyphPrimitive(layer LayerID, atlasKind AtlasKind, page uint16, x, y, w, h,
 	return Primitive{
 		Kind:      PrimGlyph,
 		AtlasKind: atlasKind,
-		Flags:     flags | PrimFlagPremultiplied,
+		Flags:     flags,
 		LayerID:   layer,
 		ParamID:   colorParam,
 		AuxID:     page,
@@ -143,7 +139,6 @@ func GlyphPrimitive(layer LayerID, atlasKind AtlasKind, page uint16, x, y, w, h,
 func ImagePrimitive(layer LayerID, imageID uint16, x, y, w, h, u, v, uw, vh, radius float32, tintParam ParamID) Primitive {
 	return Primitive{
 		Kind:      PrimImage,
-		Flags:     PrimFlagPremultiplied,
 		LayerID:   layer,
 		ParamID:   tintParam,
 		AuxID:     imageID,
@@ -157,7 +152,6 @@ func ImagePrimitive(layer LayerID, imageID uint16, x, y, w, h, u, v, uw, vh, rad
 func ShadowPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, blur, spread float32, colorParam ParamID) Primitive {
 	return Primitive{
 		Kind:      PrimShadow,
-		Flags:     PrimFlagPremultiplied,
 		LayerID:   layer,
 		ParamID:   colorParam,
 		Bounds:    [4]float32{x, y, w, h},
@@ -190,14 +184,12 @@ func (p Primitive) ShaderClass() ShaderClass {
 		return ShaderGlyphMask
 	case PrimImage:
 		return ShaderImage
-	case PrimShadow:
-		return ShaderShadow
 	case PrimBackdropBlur:
 		return ShaderBackdropBlur
 	case PrimClipMask:
 		return ShaderClipMask
 	default:
-		return ShaderRect
+		return ShaderSDF
 	}
 }
 

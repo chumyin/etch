@@ -47,6 +47,7 @@ type Renderer struct {
 	cs  callScratch
 
 	isOffscreen bool
+	host        platform.RenderHost
 	wsi         vkSwapchainState
 	colorFmt    uint32
 	wideGamut   bool
@@ -148,6 +149,7 @@ func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
 		cs.call3(dev.ip.destroySurfaceKHR, dev.inst, uintptr(surf), 0)
 		return nil, err
 	}
+	r.host = host
 	r.wsi.surface = surf
 	if err := r.rebuildSwapchain(uint32(physW), uint32(physH)); err != nil {
 		r.Destroy()
@@ -442,19 +444,6 @@ func stencilAspectMask(fmt uint32) vkFlags {
 	return vkImageAspectStencilBit
 }
 
-// BeginFrame ensures attachments match plan.Viewport before Render.
-func (r *Renderer) BeginFrame(plan *scene.FramePlan, _ gpu.Resources) error {
-	if plan == nil {
-		return nil
-	}
-	if !plan.Viewport.Empty() && (plan.Viewport.Dx() != r.width || plan.Viewport.Dy() != r.height) {
-		r.Resize(plan.Viewport.Dx(), plan.Viewport.Dy(), plan.Scale)
-	} else if plan.Scale > 0 {
-		r.scale = plan.Scale
-	}
-	return nil
-}
-
 // Render records atlas uploads (B1), UMA slab sync, B5 blur passes, B3 partial
 // damage, and instanced draw calls onto the triple-buffered command buffer.
 func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameStats, error) {
@@ -480,13 +469,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		r.residency = platform.ResidencyActive
 	}
 
-	needStencil := false
-	for i := range plan.Batches {
-		if plan.Batches[i].Clip == scene.ClipStencil && plan.Batches[i].Range.Count > 0 {
-			needStencil = true
-			break
-		}
-	}
+	needStencil := plan.Flags&scene.PlanHasStencil != 0
 	if needStencil {
 		r.ensureStencilAttachment()
 	}
@@ -581,7 +564,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	r.slabs.syncSlot(slotIdx, plan)
 	r.store.beginUploads(cmd, slotIdx)
 	r.atlasSync.Sync(res, r.store)
-	if res.Images != nil {
+	if res.Images != nil && plan.Flags&scene.PlanHasImages != 0 {
 		for i := range plan.Batches {
 			if plan.Batches[i].Shader == scene.ShaderImage {
 				r.store.prepareImage(uint16(plan.Batches[i].AtlasPage), res.Images, frame)
@@ -738,43 +721,6 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		start := batch.Range.Start
 		count := batch.Range.Count
 		shader := batch.Shader
-		mixedRectShadow := false
-		if shader == scene.ShaderRect || shader == scene.ShaderShadow {
-			j := i + 1
-			for j < len(plan.Batches) {
-				next := &plan.Batches[j]
-				if next.Range.Count == 0 ||
-					(next.Shader != scene.ShaderRect && next.Shader != scene.ShaderShadow) ||
-					next.LayerID != batch.LayerID ||
-					next.Clip != batch.Clip ||
-					next.Range.Start != start+count {
-					break
-				}
-				if next.Shader != shader {
-					mixedRectShadow = true
-				}
-				count += next.Range.Count
-				j++
-			}
-			i = j - 1
-		} else {
-			j := i + 1
-			for j < len(plan.Batches) {
-				next := &plan.Batches[j]
-				if next.Range.Count == 0 ||
-					next.Shader != shader ||
-					next.LayerID != batch.LayerID ||
-					next.Clip != batch.Clip ||
-					next.AtlasKind != batch.AtlasKind ||
-					next.AtlasPage != batch.AtlasPage ||
-					next.Range.Start != start+count {
-					break
-				}
-				count += next.Range.Count
-				j++
-			}
-			i = j - 1
-		}
 
 		var texDS vkDescriptorSet
 		switch shader {
@@ -792,9 +738,6 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		}
 
 		kind := psoKindForClass(shader)
-		if mixedRectShadow {
-			kind = psoRectShadow
-		}
 
 		drawStMode := stBase
 		if batch.Clip == scene.ClipStencil && stencilVW != 0 {
@@ -897,7 +840,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 // Present finishes recording, submits the Vulkan command buffer onto the shared
 // graphics queue, and presents the swapchain image (when WSI-backed) or waits
 // cleanly on the offscreen fence when headless.
-func (r *Renderer) Present(host platform.RenderHost) error {
+func (r *Renderer) Present() error {
 	if r.curCmd == 0 {
 		return nil
 	}
@@ -962,9 +905,9 @@ func (r *Renderer) Present(host platform.RenderHost) error {
 		}
 		r.slotPending[slot] = false
 	}
-	if host != nil && !r.firstSent {
+	if r.host != nil && !r.firstSent {
 		r.firstSent = true
-		host.FirstFrame()
+		r.host.FirstFrame()
 	}
 	return nil
 }
@@ -981,7 +924,7 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 	}
 
 	if r.curCmd != 0 {
-		if err := r.Present(nil); err != nil {
+		if err := r.Present(); err != nil {
 			return 0, 0, 0, false
 		}
 	}

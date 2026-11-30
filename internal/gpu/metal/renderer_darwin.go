@@ -47,6 +47,7 @@ type Renderer struct {
 	cs  callScratch
 
 	isOffscreen bool
+	host        platform.RenderHost
 	metalLayer  id // CAMetalLayer when presenting to a host view
 	pixelFmt    uint64
 	wideGamut   bool
@@ -157,6 +158,7 @@ func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
 	r := &Renderer{
 		dev:           dev,
 		isOffscreen:   false,
+		host:          host,
 		metalLayer:    layer,
 		pixelFmt:      pixelFmt,
 		wideGamut:     wide,
@@ -331,19 +333,6 @@ func (r *Renderer) Destroy() {
 	}
 }
 
-// BeginFrame ensures dimensions match plan.Viewport before Render.
-func (r *Renderer) BeginFrame(plan *scene.FramePlan, _ gpu.Resources) error {
-	if plan == nil {
-		return nil
-	}
-	if !plan.Viewport.Empty() && (plan.Viewport.Dx() != r.width || plan.Viewport.Dy() != r.height) {
-		r.Resize(plan.Viewport.Dx(), plan.Viewport.Dy(), plan.Scale)
-	} else if plan.Scale > 0 {
-		r.scale = plan.Scale
-	}
-	return nil
-}
-
 func (r *Renderer) endPool(pool uintptr) {
 	r.cs.poolPop(pool)
 	runtime.UnlockOSThread()
@@ -421,22 +410,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		r.inflightDrawables[slotIdx] = 0
 	}
 
-	// Single scan over plan.Batches for blur (B2), stencil attachment, and images.
-	needBlur := false
-	needStencil := false
-	hasImages := false
-	for i := range plan.Batches {
-		b := &plan.Batches[i]
-		switch b.Shader {
-		case scene.ShaderBackdropBlur:
-			needBlur = true
-		case scene.ShaderImage:
-			hasImages = true
-		}
-		if b.Clip == scene.ClipStencil {
-			needStencil = true
-		}
-	}
+	needBlur := plan.Flags&scene.PlanHasBlur != 0
+	needStencil := plan.Flags&scene.PlanHasStencil != 0
+	hasImages := plan.Flags&scene.PlanHasImages != 0
 	r.curNeedBlur = needBlur
 	if needStencil {
 		r.ensureStencilAttachment()
@@ -668,29 +644,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			continue
 		}
 
-		// Coalesce contiguous compatible batches (including Rect+Shadow via psoRectShadow)
-		// into a single drawPrimitivesInstanced call.
 		runStart := batch.Range.Start
 		runCount := batch.Range.Count
-		for i+1 < len(plan.Batches) {
-			next := plan.Batches[i+1]
-			if next.Range.Count == 0 ||
-				next.Range.Start != runStart+runCount ||
-				next.Shader == scene.ShaderBackdropBlur ||
-				psoKindForClass(next.Shader) != kind ||
-				next.Clip != batch.Clip ||
-				(batch.Clip != scene.ClipNone && next.LayerID != batch.LayerID) ||
-				(tex != 0 && (next.AtlasKind != batch.AtlasKind || next.AtlasPage != batch.AtlasPage)) ||
-				int(next.LayerID) >= len(plan.Layers) {
-				break
-			}
-			nextLayer := plan.Layers[next.LayerID]
-			if !nextLayer.Visible() || nextLayer.Opacity <= 0 {
-				break
-			}
-			runCount += next.Range.Count
-			i++
-		}
 
 		if batch.Clip == scene.ClipStencil && !encHasStencil {
 			r.cs.msg0(enc, selEndEncoding)
@@ -815,7 +770,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 
 // Present commits the encoded frame (presenting CAMetalLayer drawable on live
 // hosts or executing the offscreen command buffer cleanly).
-func (r *Renderer) Present(host platform.RenderHost) error {
+func (r *Renderer) Present() error {
 	if r.curCmd == 0 {
 		return nil
 	}
@@ -839,9 +794,9 @@ func (r *Renderer) Present(host platform.RenderHost) error {
 		r.inflightCmds[r.curSlot] = cmd
 		r.inflightDrawables[r.curSlot] = drawable
 	}
-	if host != nil && !r.firstSent {
+	if r.host != nil && !r.firstSent {
 		r.firstSent = true
-		host.FirstFrame()
+		r.host.FirstFrame()
 	}
 	return nil
 }
@@ -859,7 +814,7 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 	}
 
 	if r.curCmd != 0 {
-		_ = r.Present(nil)
+		_ = r.Present()
 	}
 
 	runtime.LockOSThread()

@@ -74,7 +74,7 @@ func (d *DamageTracker) AddRect(r platform.RectF, scale float32) {
 		return
 	}
 	s := float64(scale)
-	if s < 1 || math.IsNaN(s) {
+	if !(s > 0) {
 		s = 1
 	}
 	minX := int(math.Floor(r.X * s))
@@ -125,22 +125,33 @@ func (d *DamageTracker) HasPending() bool {
 	return d.curFull || d.curLen > 0
 }
 
-// ExpandForBlur expands any current-frame damage intersecting a blur region by
-// ceil(3*Radius) clamped to the viewport, iterating until multi-region
-// propagation converges or the frame escalates to full damage.
+// ExpandForBlur expands any current-frame damage within ceil(3*Radius) of a blur
+// region across the affected portion of the blur region, propagating output across
+// distinct blur regions without self-feedback or heap allocations.
 func (d *DamageTracker) ExpandForBlur(regions []BlurRegion) {
 	if d.curFull || d.curLen == 0 || len(regions) == 0 {
 		return
 	}
-	var fired [32]uint64
 	hasVP := !d.viewport.Empty()
-	maxIters := len(regions) + 1
-	for iter := 0; iter < maxIters && !d.curFull; iter++ {
-		changed := false
+
+	const maxFrontier = 32
+	type frontierItem struct {
+		rect image.Rectangle
+		src  int16
+	}
+	var curBuf, nextBuf [maxFrontier]frontierItem
+	curLen := min(d.curLen, maxFrontier)
+	for i := 0; i < curLen; i++ {
+		curBuf[i] = frontierItem{rect: d.curBuf[i], src: -1}
+	}
+
+	maxRounds := len(regions)
+	if maxRounds > 8 {
+		maxRounds = 8
+	}
+	for round := 0; round < maxRounds && curLen > 0 && !d.curFull; round++ {
+		nextLen := 0
 		for idx, reg := range regions {
-			if idx < len(fired)*64 && fired[idx/64]&(uint64(1)<<(idx%64)) != 0 {
-				continue
-			}
 			if !(reg.Radius > 0) {
 				continue
 			}
@@ -155,37 +166,41 @@ func (d *DamageTracker) ExpandForBlur(regions []BlurRegion) {
 			if pad <= 0 {
 				continue
 			}
-			var snap [maxDamageRects]image.Rectangle
-			snapLen := d.curLen
-			copy(snap[:snapLen], d.curBuf[:snapLen])
 
-			regionHit := false
-			for i := 0; i < snapLen; i++ {
-				inter := snap[i].Intersect(regBounds)
-				if inter.Empty() {
+			for i := 0; i < curLen; i++ {
+				item := curBuf[i]
+				if int(item.src) == idx {
 					continue
 				}
-				regionHit = true
-				halo := inter.Inset(-pad)
-				if hasVP {
-					halo = halo.Intersect(d.viewport)
+				halo := item.rect.Inset(-pad).Intersect(regBounds)
+				if halo.Empty() || rectInAny(halo, d.curBuf[:d.curLen]) {
+					continue
 				}
-				if !halo.In(snap[i]) {
-					d.AddPixelRect(halo)
-					changed = true
-				}
+				d.AddPixelRect(halo)
 				if d.curFull {
 					return
 				}
-			}
-			if regionHit && idx < len(fired)*64 {
-				fired[idx/64] |= uint64(1) << (idx % 64)
+				if nextLen < maxFrontier {
+					nextBuf[nextLen] = frontierItem{rect: halo, src: int16(idx)}
+					nextLen++
+				}
 			}
 		}
-		if !changed {
+		if nextLen == 0 {
 			return
 		}
+		copy(curBuf[:nextLen], nextBuf[:nextLen])
+		curLen = nextLen
 	}
+}
+
+func rectInAny(r image.Rectangle, list []image.Rectangle) bool {
+	for i := range list {
+		if r.In(list[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // CommitFrame pushes the current frame's damage into the circular history ring

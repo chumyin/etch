@@ -17,6 +17,9 @@ func TestGPUStructSizes(t *testing.T) {
 	if got := unsafe.Sizeof(ParamEntry{}); got != 32 {
 		t.Fatalf("sizeof(ParamEntry) = %d, want exact 32", got)
 	}
+	if got := unsafe.Sizeof(DrawBatch{}); got != 16 {
+		t.Fatalf("sizeof(DrawBatch) = %d, want exact 16", got)
+	}
 }
 
 func TestTransformAndBounds(t *testing.T) {
@@ -41,8 +44,8 @@ func TestTransformAndBounds(t *testing.T) {
 	}
 
 	sh := ShadowPrimitive(0, 10, 20, 40, 30, [4]float32{4, 4, 4, 4}, 2, 1, 1)
-	if sh.ShaderClass() != ShaderShadow {
-		t.Fatalf("ShaderClass = %v, want ShaderShadow", sh.ShaderClass())
+	if sh.ShaderClass() != ShaderSDF {
+		t.Fatalf("ShaderClass = %v, want ShaderSDF", sh.ShaderClass())
 	}
 	if b := sh.LocalBounds(); b != (platform.RectF{X: 3, Y: 13, W: 54, H: 44}) {
 		t.Fatalf("Shadow LocalBounds = %+v, want {3 13 54 44}", b)

@@ -50,18 +50,13 @@ func (*Device) MarkLost() uintptr { return 0 }
 // Caps returns the Direct3D 11 backend identifier on non-Windows platforms.
 func (*Renderer) Caps() gpu.Caps { return gpu.Caps{Backend: gpu.BackendD3D11} }
 
-// BeginFrame returns platform.ErrUnsupported on non-Windows platforms.
-func (*Renderer) BeginFrame(_ *scene.FramePlan, _ gpu.Resources) error {
-	return platform.ErrUnsupported
-}
-
 // Render returns platform.ErrUnsupported on non-Windows platforms.
 func (*Renderer) Render(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
 	return gpu.FrameStats{}, platform.ErrUnsupported
 }
 
 // Present returns platform.ErrUnsupported on non-Windows platforms.
-func (*Renderer) Present(_ platform.RenderHost) error { return platform.ErrUnsupported }
+func (*Renderer) Present() error { return platform.ErrUnsupported }
 
 // Resize updates render target dimensions (no-op on non-Windows platforms).
 func (*Renderer) Resize(_, _ int, _ float32) {}

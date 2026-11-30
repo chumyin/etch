@@ -160,12 +160,19 @@ func TestDamageTrackerAddRectConservativeScale(t *testing.T) {
 		t.Fatalf("scaled AddRect: got %v full=%v, want [(20,41)-(31,51)]", rects, full)
 	}
 
-	// Scale < 1 clamps to 1.
+	// Fractional scale < 1 scales accurately; non-positive scale falls back to 1.
 	d.AddRect(platform.RectF{X: 5.7, Y: 6.2, W: 2.1, H: 3.1}, 0.5)
 	d.CommitFrame()
 	rects, full = d.DamageForBufferAge(1)
+	if full || len(rects) != 1 || rects[0] != image.Rect(2, 3, 4, 5) {
+		t.Fatalf("fractional scale AddRect: got %v full=%v, want [(2,3)-(4,5)]", rects, full)
+	}
+
+	d.AddRect(platform.RectF{X: 5.7, Y: 6.2, W: 2.1, H: 3.1}, 0)
+	d.CommitFrame()
+	rects, full = d.DamageForBufferAge(1)
 	if full || len(rects) != 1 || rects[0] != image.Rect(5, 6, 8, 10) {
-		t.Fatalf("clamped scale AddRect: got %v full=%v, want [(5,6)-(8,10)]", rects, full)
+		t.Fatalf("zero scale AddRect: got %v full=%v, want [(5,6)-(8,10)]", rects, full)
 	}
 }
 
@@ -214,11 +221,28 @@ func TestDamageTrackerExpandForBlur(t *testing.T) {
 	if full || len(rects) == 0 {
 		t.Fatalf("chained ExpandForBlur: got rects=%v full=%v", rects, full)
 	}
-	// First region (0..200) expands [130,140]x[50,60] to [100,170]x[20,90],
-	// intersecting second region (150..350) on [150,170]x[20,90] -> halo reaches x=200.
-	wantUnion := image.Rect(100, 0, 200, 120)
-	if !containsRect(rects, wantUnion) {
-		t.Fatalf("chained ExpandForBlur: got %v, want %v", rects, wantUnion)
+	// [130,140]x[50,60] expands inside (0,0,200,200) -> [100,170]x[20,90],
+	// and also affects chained[0] (150,0,350,200) -> reaches [150,200]x[20,120].
+	var cover image.Rectangle
+	for _, r := range rects {
+		if cover.Empty() {
+			cover = r
+		} else {
+			cover = cover.Union(r)
+		}
+	}
+	wantAffected := image.Rect(100, 0, 200, 120)
+	if !wantAffected.In(cover) {
+		t.Fatalf("chained ExpandForBlur: union %v (rects=%v) does not cover %v", cover, rects, wantAffected)
+	}
+
+	// Damage just outside a blur region (within pad=30) must expand into the blur region.
+	d.AddPixelRect(image.Rect(210, 50, 220, 60))
+	d.ExpandForBlur([]BlurRegion{{Bounds: image.Rect(0, 0, 200, 200), Radius: 10}})
+	d.CommitFrame()
+	rects, full = d.DamageForBufferAge(1)
+	if full || !containsRect(rects, image.Rect(180, 20, 200, 90)) {
+		t.Fatalf("outside-but-near ExpandForBlur: got rects=%v full=%v, want affected strip [(180,20)-(200,90)]", rects, full)
 	}
 }
 

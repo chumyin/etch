@@ -85,7 +85,7 @@ func BenchmarkVulkanEncodeSteadyFrame1000Prims(b *testing.B) {
 	plan := sc.Compile(image.Rect(0, 0, 1920, 1080), 1, 0)
 	for range maxInFlight {
 		_, _ = r.Render(plan, res)
-		_ = r.Present(nil)
+		_ = r.Present()
 	}
 
 	steady := *plan
@@ -142,7 +142,7 @@ func BenchmarkVulkanAtlasUploadB1(b *testing.B) {
 	for range maxInFlight {
 		pa.Put(slot, rgba, 256)
 		_, _ = r.Render(plan, res)
-		_ = r.Present(nil)
+		_ = r.Present()
 	}
 
 	b.SetBytes(int64(len(rgba)))
@@ -185,14 +185,14 @@ func BenchmarkVulkanBackdropBlurB5(b *testing.B) {
 	plan := sc.Compile(image.Rect(0, 0, 1280, 720), 1, 0)
 	for range maxInFlight {
 		_, _ = r.Render(plan, gpu.Resources{})
-		_ = r.Present(nil)
+		_ = r.Present()
 	}
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _ = r.Render(plan, gpu.Resources{})
-		_ = r.Present(nil)
+		_ = r.Present()
 	}
 }
 
@@ -215,7 +215,7 @@ func BenchmarkVulkanResidencyCycle(b *testing.B) {
 	sc, res := buildVulkanBenchScene1000()
 	plan := sc.Compile(image.Rect(0, 0, 256, 256), 1, 0)
 	_, _ = r.Render(plan, res)
-	_ = r.Present(nil)
+	_ = r.Present()
 
 	b.ReportAllocs()
 	b.ResetTimer()

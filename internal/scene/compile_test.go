@@ -46,7 +46,10 @@ func TestCompileIdleZeroAllocs(t *testing.T) {
 
 	vp := image.Rect(0, 0, 800, 600)
 	plan1 := sc.Compile(vp, 1, 1)
-	if !plan1.FullDamage || len(plan1.Batches) != 2 || len(plan1.CompositorLayers) != 1 {
+	if !plan1.FullDamage || len(plan1.DamageRects) != 1 || plan1.DamageRects[0] != vp || plan1.DamageUnion != vp {
+		t.Fatalf("initial compile full damage canonicalization mismatch: full=%v rects=%+v union=%v", plan1.FullDamage, plan1.DamageRects, plan1.DamageUnion)
+	}
+	if len(plan1.Batches) != 2 || len(plan1.CompositorLayers) != 1 {
 		t.Fatalf("initial compile unexpected: full=%v batches=%d comp=%d", plan1.FullDamage, len(plan1.Batches), len(plan1.CompositorLayers))
 	}
 	if !plan1.SlabReallocated {
@@ -426,12 +429,11 @@ func TestCompileCompositorAndBackdropBlur(t *testing.T) {
 	})
 	blurLayer, _ := sc.Layers().Alloc(LayerDesc{
 		Parent:     0,
-		Flags:      LayerVisible | LayerBackdropBlur,
+		Flags:      LayerVisible | LayerClipRect,
 		ZOrder:     2,
 		Opacity:    1,
 		Transform:  IdentityTransform(),
 		ClipBounds: platform.RectF{X: 100, Y: 100, W: 140, H: 140},
-		BlurRadius: 10,
 	})
 	_ = vibLayer
 	_ = nativeLayer
@@ -445,6 +447,9 @@ func TestCompileCompositorAndBackdropBlur(t *testing.T) {
 
 	vp := image.Rect(0, 0, 800, 600)
 	plan := sc.Compile(vp, 1, 1)
+	if plan.Flags&PlanHasBlur == 0 {
+		t.Fatalf("expected PlanHasBlur flag set, got %v", plan.Flags)
+	}
 	if plan.Stats.PromotedLayers != 2 || len(plan.CompositorLayers) != 2 {
 		t.Fatalf("PromotedLayers = %d, len=%d, want 2", plan.Stats.PromotedLayers, len(plan.CompositorLayers))
 	}
@@ -463,12 +468,20 @@ func TestCompileCompositorAndBackdropBlur(t *testing.T) {
 		t.Fatalf("unexpected second CompositorLayer: %+v (c0.ZOrder=%d)", c1, c0.ZOrder)
 	}
 
-	// Editing a background quad overlapping blurLayer must expand damage by blur radius.
+	// Editing a background quad overlapping blur primitive must expand damage by blur radius.
 	sc.PatchPrimitive(bgChunk, 0, InlineRectPrimitive(0, 150, 150, 10, 10, [4]float32{}, 0, PackRGBA8(255, 255, 0, 255)))
 	plan = sc.Compile(vp, 1, 1)
 	wantExpanded := image.Rect(140, 140, 170, 170)
 	if !damageCovers(plan.DamageRects, wantExpanded) {
 		t.Fatalf("backdrop blur did not expand damage to %v, got %+v", wantExpanded, plan.DamageRects)
+	}
+
+	// Neighbor damage outside blur primitive bounds (but within 3*radius=30) also expands into the blur region.
+	sc.PatchPrimitive(bgChunk, 0, InlineRectPrimitive(0, 245, 150, 10, 10, [4]float32{}, 0, PackRGBA8(255, 0, 255, 255)))
+	plan = sc.Compile(vp, 1, 1)
+	wantNeighborStrip := image.Rect(215, 120, 240, 190)
+	if !damageCovers(plan.DamageRects, wantNeighborStrip) {
+		t.Fatalf("nearby backdrop edit did not expand damage into blur region %v, got %+v", wantNeighborStrip, plan.DamageRects)
 	}
 }
 
@@ -491,6 +504,9 @@ func TestCompileBatchPartitioningAndPaintOrder(t *testing.T) {
 	})
 
 	plan := sc.Compile(image.Rect(0, 0, 800, 600), 1, 1)
+	if plan.Flags&PlanHasImages == 0 {
+		t.Fatalf("expected PlanHasImages flag set, got %v", plan.Flags)
+	}
 	if len(plan.Batches) != 5 {
 		t.Fatalf("BatchCount = %d, want 5: %+v", len(plan.Batches), plan.Batches)
 	}
@@ -498,8 +514,8 @@ func TestCompileBatchPartitioningAndPaintOrder(t *testing.T) {
 	if plan.Batches[0].LayerID != layerB || plan.Batches[0].Shader != ShaderImage || plan.Batches[0].AtlasPage != atlas.PageID(7) {
 		t.Fatalf("batch[0] = %+v, want layerB image page 7", plan.Batches[0])
 	}
-	if plan.Batches[1].LayerID != layerA || plan.Batches[1].Shader != ShaderRect || plan.Batches[1].Range.Count != 2 {
-		t.Fatalf("batch[1] = %+v, want 2 rects", plan.Batches[1])
+	if plan.Batches[1].LayerID != layerA || plan.Batches[1].Shader != ShaderSDF || plan.Batches[1].Range.Count != 2 {
+		t.Fatalf("batch[1] = %+v, want 2 SDF prims", plan.Batches[1])
 	}
 	if plan.Batches[2].Shader != ShaderGlyphMask || plan.Batches[2].AtlasPage != 1 || plan.Batches[2].Range.Count != 2 {
 		t.Fatalf("batch[2] = %+v, want 2 mask glyphs page 1", plan.Batches[2])
@@ -530,16 +546,17 @@ func TestCompileClippedOffscreenCullingAndScaleReset(t *testing.T) {
 
 	vp := image.Rect(0, 0, 800, 600)
 	plan := sc.Compile(vp, 1, 1)
-	if plan.Stats.VisibleChunks != 1 || len(plan.Batches) != 1 || plan.Batches[0].ChunkID != vis {
+	visRange, _ := sc.Slab().ChunkRange(vis)
+	if plan.Stats.VisibleChunks != 1 || len(plan.Batches) != 1 || plan.Batches[0].Range != visRange {
 		t.Fatalf("expected only clipped visible chunk emitted, got VisibleChunks=%d batches=%+v", plan.Stats.VisibleChunks, plan.Batches)
 	}
 
 	// Scroll offscreen chunk into the visible clip viewport; it must appear and damage inside clipBounds.
-	_ = offscreen
+	offRange, _ := sc.Slab().ChunkRange(offscreen)
 	sc.Layers().SetTransform(clipLayer, TranslateTransform(0, -450))
 	sc.Layers().SetClip(clipLayer, LayerClipRect, platform.RectF{X: 0, Y: 450, W: 200, H: 100}, [4]float32{}, 0)
 	plan = sc.Compile(vp, 1, 1)
-	if plan.Stats.VisibleChunks != 1 || len(plan.Batches) != 1 || plan.Batches[0].ChunkID != offscreen {
+	if plan.Stats.VisibleChunks != 1 || len(plan.Batches) != 1 || plan.Batches[0].Range != offRange {
 		t.Fatalf("expected offscreen chunk scrolled into view, got VisibleChunks=%d batches=%+v", plan.Stats.VisibleChunks, plan.Batches)
 	}
 
@@ -612,6 +629,8 @@ func TestSceneCachedBatchInvalidation(t *testing.T) {
 	c2 := sc.AllocChunk(lSub, 2, []Primitive{
 		InlineRectPrimitive(lSub, 80, 10, 40, 40, [4]float32{}, 0, PackRGBA8(1, 2, 3, 255)),
 	})
+	r1, _ := sc.Slab().ChunkRange(c1)
+	r2, _ := sc.Slab().ChunkRange(c2)
 
 	p := sc.Compile(vp, 1, 0)
 	if len(p.Batches) != 2 {
@@ -621,7 +640,7 @@ func TestSceneCachedBatchInvalidation(t *testing.T) {
 	// 1. Transform scroll only: cached batches preserve order, layersDirty=true.
 	sc.Layers().SetTransform(lSub, Transform2D{1, 0, 0, 1, 0, -25})
 	p = sc.Compile(vp, 1, 1)
-	if !p.LayersDirty || len(p.Batches) != 2 || p.Batches[0].ChunkID != c1 || p.Batches[1].ChunkID != c2 {
+	if !p.LayersDirty || len(p.Batches) != 2 || p.Batches[0].Range != r1 || p.Batches[1].Range != r2 {
 		t.Fatalf("transform-only cached batches corrupted: %+v", p.Batches)
 	}
 
@@ -632,11 +651,11 @@ func TestSceneCachedBatchInvalidation(t *testing.T) {
 		t.Fatalf("color patch corrupted batches/damage: batches=%d damage=%v", len(p.Batches), p.DamageRects)
 	}
 
-	// 3. PatchPrimitive changing ShaderClass triggers batch re-emit.
+	// 3. PatchPrimitive changing Rect -> Shadow still uses unified ShaderSDF.
 	sc.PatchPrimitive(c2, 0, ShadowPrimitive(lSub, 80, 10, 40, 40, [4]float32{}, 4, 0, pColor))
 	p = sc.Compile(vp, 1, 1)
-	if p.Batches[1].Shader != ShaderShadow {
-		t.Fatalf("expected batch[1] ShaderShadow after patch, got %v", p.Batches[1].Shader)
+	if p.Batches[1].Shader != ShaderSDF {
+		t.Fatalf("expected batch[1] ShaderSDF after shadow patch, got %v", p.Batches[1].Shader)
 	}
 
 	// 4. Visibility toggle hides then restores batches accurately.
@@ -654,7 +673,48 @@ func TestSceneCachedBatchInvalidation(t *testing.T) {
 	// 5. ZOrder flip re-sorts batches cleanly.
 	sc.SetChunkLayer(c1, lSub, 10)
 	p = sc.Compile(vp, 1, 1)
-	if len(p.Batches) != 2 || p.Batches[0].ChunkID != c2 || p.Batches[1].ChunkID != c1 {
+	if len(p.Batches) != 2 || p.Batches[0].Range != r2 || p.Batches[1].Range != r1 {
 		t.Fatalf("z-order reorder failed: %+v", p.Batches)
+	}
+}
+
+func TestCompileCrossLayerCoalescingAndFlags(t *testing.T) {
+	sc := NewScene(nil)
+	l1, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, ZOrder: 1, Opacity: 1})
+	l2, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, ZOrder: 2, Opacity: 1})
+	pColor, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.5, 0.5, 0.5, 1}})
+
+	// 4 primitives fills exact chunkAllocCap(4)=4 so next chunk is contiguous in slab.
+	var fourRects [4]Primitive
+	for i := range fourRects {
+		fourRects[i] = InlineRectPrimitive(l1, float32(i*20), 10, 15, 15, [4]float32{}, 0, PackRGBA8(1, 2, 3, 255))
+	}
+	sc.AllocChunk(l1, 0, fourRects[:])
+	sc.AllocChunk(l2, 0, []Primitive{
+		ShadowPrimitive(l2, 10, 30, 40, 20, [4]float32{4, 4, 4, 4}, 4, 0, pColor),
+		GlyphPrimitive(l2, AtlasColor, 1, 10, 60, 12, 12, 0, 0, 12, 12, PrimFlagSubpixel, pColor),
+	})
+
+	vp := image.Rect(0, 0, 400, 300)
+	plan := sc.Compile(vp, 1, 1)
+	if plan.Flags&PlanHasSubpixel == 0 {
+		t.Fatalf("expected PlanHasSubpixel flag, got %v", plan.Flags)
+	}
+	// Four l1 rects [0..4) and one l2 shadow [4..5) are both ClipNone + ShaderSDF + contiguous -> 1 batch of count 5!
+	if len(plan.Batches) != 2 || plan.Batches[0].Shader != ShaderSDF || plan.Batches[0].Range != (SlabRange{Start: 0, Count: 5}) {
+		t.Fatalf("expected cross-layer ShaderSDF coalescing [0..5), got %+v", plan.Batches)
+	}
+
+	// Changing l2 to ClipScissor must split l1 (ClipNone) from l2 (ClipScissor).
+	sc.Layers().SetClip(l2, LayerClipRect, platform.RectF{X: 0, Y: 0, W: 200, H: 200}, [4]float32{}, 0)
+	plan = sc.Compile(vp, 1, 1)
+	if len(plan.Batches) != 3 {
+		t.Fatalf("expected ClipScissor split into 3 batches, got %+v", plan.Batches)
+	}
+
+	sc.ResetSwapchainHistory()
+	plan = sc.Compile(vp, 1, 2)
+	if !plan.FullDamage || len(plan.DamageRects) != 1 || plan.DamageRects[0] != vp {
+		t.Fatalf("ResetSwapchainHistory failed: full=%v rects=%+v", plan.FullDamage, plan.DamageRects)
 	}
 }

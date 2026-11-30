@@ -36,6 +36,7 @@ type Renderer struct {
 	dev *Device
 
 	isOffscreen bool
+	host        platform.RenderHost
 	composed    bool
 	hwnd        uintptr
 	pixelFmt    uint32
@@ -149,6 +150,7 @@ func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
 	r := &Renderer{
 		dev:             dev,
 		isOffscreen:     false,
+		host:            host,
 		composed:        nat.Composed,
 		hwnd:            nat.HWND,
 		pixelFmt:        dxgiFormatB8G8R8A8Unorm,
@@ -474,25 +476,6 @@ func (r *Renderer) Destroy() {
 	}
 }
 
-// BeginFrame ensures render target dimensions match plan.Viewport before Render.
-func (r *Renderer) BeginFrame(plan *scene.FramePlan, _ gpu.Resources) error {
-	if r.dev.closed.Load() {
-		return fmt.Errorf("d3d11: device is closed")
-	}
-	if r.dev.IsLost() {
-		return r.dev.lostError()
-	}
-	if plan == nil {
-		return r.resizeErr
-	}
-	if !plan.Viewport.Empty() && (plan.Viewport.Dx() != r.width || plan.Viewport.Dy() != r.height) {
-		r.Resize(plan.Viewport.Dx(), plan.Viewport.Dy(), plan.Scale)
-	} else if plan.Scale > 0 {
-		r.scale = plan.Scale
-	}
-	return r.resizeErr
-}
-
 // Render encodes atlas sync, structured buffer uploads, B5 backdrop blur,
 // partial-damage scissor clear/draw, and stencil-clipped batches.
 func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameStats, error) {
@@ -604,24 +587,20 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 	r.store.beginFrame()
 	r.atlasSync.Sync(res, r.store)
-	var prevImgID uint16
-	for i := range plan.Batches {
-		if plan.Batches[i].Shader == scene.ShaderImage {
-			imgID := uint16(plan.Batches[i].AtlasPage)
-			if imgID != prevImgID {
-				r.store.ensureImage(res.Images, imgID, frame)
-				prevImgID = imgID
+	if res.Images != nil && plan.Flags&scene.PlanHasImages != 0 {
+		var prevImgID uint16
+		for i := range plan.Batches {
+			if plan.Batches[i].Shader == scene.ShaderImage {
+				imgID := uint16(plan.Batches[i].AtlasPage)
+				if imgID != prevImgID {
+					r.store.ensureImage(res.Images, imgID, frame)
+					prevImgID = imgID
+				}
 			}
 		}
 	}
 
-	needStencil := false
-	for i := range plan.Batches {
-		if plan.Batches[i].Clip == scene.ClipStencil {
-			needStencil = true
-			break
-		}
-	}
+	needStencil := plan.Flags&scene.PlanHasStencil != 0
 	if needStencil {
 		r.ensureStencil()
 	}
@@ -716,20 +695,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			continue
 		}
 
-		// Coalesce contiguous compatible batches (same shader+SRV, or matching
-		// LayerID+Clip SDF rect/shadow batches via unified vs_sdf/ps_sdf).
 		rangeStart := batch.Range.Start
 		rangeCount := batch.Range.Count
-		nextIdx := i + 1
-		for nextIdx < len(plan.Batches) {
-			nb := plan.Batches[nextIdx]
-			if !r.canCoalesceBatch(plan, batch, srv, rangeStart+rangeCount, nb) {
-				break
-			}
-			rangeCount += nb.Range.Count
-			nextIdx++
-		}
-		i = nextIdx
+		i++
 
 		if err := r.setBaseInstance(rangeStart); err != nil {
 			return stats, err
@@ -743,7 +711,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			stencilRef++
 
 			vsStencil := r.dev.vsQuad
-			if isSDFShader(batch.Shader) {
+			if batch.Shader == scene.ShaderSDF {
 				vsStencil = r.dev.vsSDF
 			}
 			psStencil := r.dev.psStencilWrite
@@ -847,40 +815,9 @@ func batchRequiresSRV(s scene.ShaderClass) bool {
 		s == scene.ShaderClipMask
 }
 
-func isSDFShader(s scene.ShaderClass) bool {
-	return s == scene.ShaderRect || s == scene.ShaderShadow
-}
-
-func (r *Renderer) canCoalesceBatch(
-	plan *scene.FramePlan,
-	base scene.DrawBatch,
-	baseSRV uintptr,
-	expectedStart uint32,
-	nb scene.DrawBatch,
-) bool {
-	if nb.Range.Count == 0 || nb.Range.Start != expectedStart || int(nb.LayerID) >= len(plan.Layers) {
-		return false
-	}
-	nl := plan.Layers[nb.LayerID]
-	if !nl.Visible() || nl.Opacity <= 0 || nb.Shader == scene.ShaderBackdropBlur {
-		return false
-	}
-	if nb.Shader != base.Shader {
-		if !(isSDFShader(base.Shader) && isSDFShader(nb.Shader)) {
-			return false
-		}
-	} else if batchRequiresSRV(nb.Shader) && r.batchSRV(nb) != baseSRV {
-		return false
-	}
-	if base.Clip == scene.ClipNone && nb.Clip == scene.ClipNone {
-		return true
-	}
-	return nb.LayerID == base.LayerID && nb.Clip == base.Clip
-}
-
 // Present submits the rendered frame via DXGI Present1 (with dirty rects when
 // partial damage applies) or flushes the offscreen context.
-func (r *Renderer) Present(host platform.RenderHost) error {
+func (r *Renderer) Present() error {
 	if !r.frameEncoded {
 		return nil
 	}
@@ -931,9 +868,9 @@ func (r *Renderer) Present(host platform.RenderHost) error {
 	r.needFullPresent = false
 	r.dev.ctxMu.Unlock()
 
-	if host != nil && !r.firstSent {
+	if r.host != nil && !r.firstSent {
 		r.firstSent = true
-		host.FirstFrame()
+		r.host.FirstFrame()
 	}
 	return nil
 }

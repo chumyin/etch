@@ -95,7 +95,7 @@ func buildParityScene(w, h int) (*scene.Scene, gpu.Resources) {
 	clipMaskPrim := scene.Primitive{
 		Kind:      scene.PrimClipMask,
 		AtlasKind: scene.AtlasShape,
-		Flags:     scene.PrimFlagPremultiplied,
+		Flags:     0,
 		LayerID:   subLayer,
 		AuxID:     uint16(mSlot.Page),
 		Bounds:    [4]float32{34, 34, 8, 8},
@@ -247,7 +247,7 @@ func TestMetalPartialDamageEquivalence(t *testing.T) {
 	if _, err := rPartial.Render(plan1, res); err != nil {
 		t.Fatal(err)
 	}
-	if err := rPartial.Present(nil); err != nil {
+	if err := rPartial.Present(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -351,7 +351,7 @@ func TestMetalSteadyFrameZeroAllocs(t *testing.T) {
 		if _, err := mtl.Render(plan, res); err != nil {
 			t.Fatal(err)
 		}
-		_ = mtl.Present(nil)
+		_ = mtl.Present()
 	}
 
 	planSteady := *plan
@@ -364,7 +364,7 @@ func TestMetalSteadyFrameZeroAllocs(t *testing.T) {
 
 	allocs := testing.AllocsPerRun(15, func() {
 		_, _ = mtl.Render(&planSteady, res)
-		_ = mtl.Present(nil)
+		_ = mtl.Present()
 	})
 	if !raceDetectorEnabled && allocs != 0 {
 		t.Fatalf("steady Metal Render+Present allocated %.1f times/run (want 0)", allocs)

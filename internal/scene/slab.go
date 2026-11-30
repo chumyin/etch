@@ -62,6 +62,7 @@ type chunkSlot struct {
 	zOrder          int32
 	alive           bool
 	dirty           bool
+	hasBlur         bool
 	hasPrevBounds   bool
 	wasVisible      bool
 	localBounds     platform.RectF
@@ -185,11 +186,14 @@ func (s *Slab) freeRange(start, capLen uint32) {
 	}
 }
 
-func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, mask [2]uint64) {
+func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, mask [2]uint64, hasBlur bool) {
 	first := true
 	for i := range prims {
 		p := &prims[i]
 		p.LayerID = layer
+		if p.Kind == PrimBackdropBlur && p.Extra[0] > 0 && p.Bounds[2] > 0 && p.Bounds[3] > 0 {
+			hasBlur = true
+		}
 		if p.ParamID != 0 && p.Flags&PrimFlagInlineColor == 0 {
 			w, bit := paramBloomBit(p.ParamID)
 			mask[w] |= bit
@@ -209,7 +213,7 @@ func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, 
 			bounds = unionRectF(bounds, lb)
 		}
 	}
-	return bounds, mask
+	return bounds, mask, hasBlur
 }
 
 func unionRectF(a, b platform.RectF) platform.RectF {
@@ -250,7 +254,7 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 	if count > 0 {
 		copy(s.prims[start:start+count], prims)
 	}
-	bounds, mask := computeChunkMeta(s.prims[start:start+count], layer)
+	bounds, mask, hasBlur := computeChunkMeta(s.prims[start:start+count], layer)
 	s.slots[idx] = chunkSlot{
 		gen:         gen,
 		start:       start,
@@ -260,6 +264,7 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 		zOrder:      zOrder,
 		alive:       true,
 		dirty:       true,
+		hasBlur:     hasBlur,
 		localBounds: bounds,
 		paramMask:   mask,
 		atlasRefs:   prevRefs,
@@ -306,10 +311,11 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		if newCount < oldCount {
 			clear(s.prims[int(sl.start)+newCount : int(sl.start)+oldCount])
 		}
-		bounds, mask := computeChunkMeta(s.prims[sl.start:int(sl.start)+newCount], sl.layer)
+		bounds, mask, hasBlur := computeChunkMeta(s.prims[sl.start:int(sl.start)+newCount], sl.layer)
 		sl.count = uint32(newCount)
 		sl.localBounds = bounds
 		sl.paramMask = mask
+		sl.hasBlur = hasBlur
 		sl.dirty = true
 		if newCount > 0 {
 			s.dirty = append(s.dirty, SlabRange{Start: sl.start, Count: uint32(newCount)})
@@ -319,12 +325,13 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		allocCap := chunkAllocCap(newCount)
 		start := s.allocRange(allocCap)
 		copy(s.prims[start:int(start)+newCount], prims)
-		bounds, mask := computeChunkMeta(s.prims[start:int(start)+newCount], sl.layer)
+		bounds, mask, hasBlur := computeChunkMeta(s.prims[start:int(start)+newCount], sl.layer)
 		sl.start = start
 		sl.cap = allocCap
 		sl.count = uint32(newCount)
 		sl.localBounds = bounds
 		sl.paramMask = mask
+		sl.hasBlur = hasBlur
 		sl.dirty = true
 		s.dirty = append(s.dirty, SlabRange{Start: start, Count: uint32(newCount)})
 	}
@@ -347,9 +354,10 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 		s.batchMetaDirty = true
 	}
 	s.prims[pos] = p
-	bounds, mask := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
+	bounds, mask, hasBlur := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
 	sl.localBounds = bounds
 	sl.paramMask = mask
+	sl.hasBlur = hasBlur
 	sl.dirty = true
 	s.dirty = append(s.dirty, SlabRange{Start: pos, Count: 1})
 	s.version++
@@ -381,15 +389,22 @@ func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 }
 
 // SetChunkAtlasRefs updates the retained atlas page pins held by chunk id,
-// pinning new references before unpinning replaced ones.
+// pinning new references before unpinning replaced ones. If any new reference
+// fails to pin, newly acquired pins are rolled back and false is returned.
 func (s *Slab) SetChunkAtlasRefs(id ChunkID, refs []AtlasRef) bool {
 	sl := s.slotFor(id)
 	if sl == nil {
 		return false
 	}
 	if s.pinner != nil {
-		for _, r := range refs {
-			s.pinner.PinPage(r.Kind, r.Page, r.Gen)
+		for i, r := range refs {
+			if !s.pinner.PinPage(r.Kind, r.Page, r.Gen) {
+				for j := 0; j < i; j++ {
+					prev := refs[j]
+					s.pinner.UnpinPage(prev.Kind, prev.Page, prev.Gen)
+				}
+				return false
+			}
 		}
 		for _, old := range sl.atlasRefs {
 			s.pinner.UnpinPage(old.Kind, old.Page, old.Gen)

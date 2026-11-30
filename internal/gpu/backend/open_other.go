@@ -3,15 +3,24 @@
 package backend
 
 import (
+	"fmt"
+	"runtime"
+
 	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/platform"
 )
 
-func openPlatform(host platform.RenderHost, _ string) (gpu.Renderer, error) {
-	return openSoftware(host), nil
+func openPlatform(host platform.RenderHost, mode string) (gpu.Renderer, error) {
+	if mode == "auto" {
+		return openSoftware(host), nil
+	}
+	return nil, fmt.Errorf("gpu/backend: backend %q is not supported on %s", mode, runtime.GOOS)
 }
 
-func openPlatformOffscreen(_ string, width, height int, scale float32) (gpu.Renderer, error) {
-	return software.NewRenderer(width, height, scale), nil
+func openPlatformOffscreen(mode string, width, height int, scale float32) (gpu.Renderer, error) {
+	if mode == "auto" {
+		return software.NewRenderer(width, height, scale), nil
+	}
+	return nil, fmt.Errorf("gpu/backend: backend %q is not supported on %s", mode, runtime.GOOS)
 }

@@ -7,15 +7,20 @@ import (
 )
 
 type spyPinner struct {
-	pins   map[AtlasRef]int
-	unpins int
+	pins    map[AtlasRef]int
+	unpins  int
+	failRef *AtlasRef
 }
 
 func (p *spyPinner) PinPage(kind AtlasKind, page atlas.PageID, gen uint64) bool {
+	ref := AtlasRef{Kind: kind, Page: page, Gen: gen}
+	if p.failRef != nil && *p.failRef == ref {
+		return false
+	}
 	if p.pins == nil {
 		p.pins = map[AtlasRef]int{}
 	}
-	p.pins[AtlasRef{Kind: kind, Page: page, Gen: gen}]++
+	p.pins[ref]++
 	return true
 }
 
@@ -102,6 +107,17 @@ func TestSlabAllocUpdatePatchFreeCoalescing(t *testing.T) {
 	s.SetChunkAtlasRefs(c1, []AtlasRef{refA, refB})
 	if pinner.pins[refA] != 1 || pinner.pins[refB] != 1 {
 		t.Fatalf("pins after swap = %+v", pinner.pins)
+	}
+
+	// Failed PinPage rolls back partial new pins and leaves previous refs intact.
+	refFail := AtlasRef{Kind: AtlasShape, Page: 9, Gen: 99}
+	pinner.failRef = &refFail
+	if s.SetChunkAtlasRefs(c1, []AtlasRef{refA, refFail}) {
+		t.Fatal("SetChunkAtlasRefs succeeded despite failing PinPage")
+	}
+	pinner.failRef = nil
+	if pinner.pins[refA] != 1 || pinner.pins[refB] != 1 || pinner.pins[refFail] != 0 {
+		t.Fatalf("failed SetChunkAtlasRefs mutated pins: %+v", pinner.pins)
 	}
 
 	// Freeing adjacent c1 and c2 coalesces into 1 free block, and rejects stale IDs.

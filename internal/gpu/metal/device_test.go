@@ -23,8 +23,8 @@ func TestDevicePSOCacheMultiFormat(t *testing.T) {
 	formats := []uint64{mtlPixelFormatBGRA8Unorm, mtlPixelFormatRGBA8Unorm, mtlPixelFormatRGBA16Float}
 	for _, pf := range formats {
 		for _, cls := range []scene.ShaderClass{
-			scene.ShaderRect, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
-			scene.ShaderGlyphSubpixel, scene.ShaderImage, scene.ShaderShadow,
+			scene.ShaderSDF, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
+			scene.ShaderGlyphSubpixel, scene.ShaderImage,
 			scene.ShaderBackdropBlur, scene.ShaderClipMask,
 		} {
 			pso1, err := dev.pipelineForClass(cls, pf, mtlPixelFormatStencil8)

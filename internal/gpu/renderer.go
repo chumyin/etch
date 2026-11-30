@@ -12,12 +12,10 @@ type Resources struct {
 	MaskAtlas  *atlas.PagedAtlas
 	ShapeAtlas *atlas.PagedAtlas
 	ColorAtlas *atlas.PagedAtlas
-	A8Masks    *atlas.PagedAtlas // falls back to ShapeAtlas when nil
 	Images     *ImageCache
 }
 
-// AtlasFor returns the PagedAtlas backing kind, falling back to ShapeAtlas for
-// ClipA8Mask slots when A8Masks is unset.
+// AtlasFor returns the PagedAtlas backing kind.
 func (r Resources) AtlasFor(kind scene.AtlasKind) *atlas.PagedAtlas {
 	switch kind {
 	case scene.AtlasMask:
@@ -31,19 +29,6 @@ func (r Resources) AtlasFor(kind scene.AtlasKind) *atlas.PagedAtlas {
 	}
 }
 
-// ClipMaskAtlas returns the atlas storing complex A8 clip masks.
-func (r Resources) ClipMaskAtlas() *atlas.PagedAtlas {
-	if r.A8Masks != nil {
-		return r.A8Masks
-	}
-	return r.ShapeAtlas
-}
-
-// Presenter presents a finished rendered frame onto a platform.RenderHost.
-type Presenter interface {
-	Present(host platform.RenderHost) error
-}
-
 // ReadbackRenderer is an optional interface for backends supporting CPU pixel
 // readback (primarily software reference rendering and headless GPU parity tests).
 // Pixels are returned in premultiplied RGBA8 order when possible; ReadbackBGRA
@@ -54,10 +39,9 @@ type ReadbackRenderer interface {
 
 // Renderer executes compiled scene.FramePlan command streams on CPU or GPU.
 type Renderer interface {
-	Presenter
 	Caps() Caps
-	BeginFrame(plan *scene.FramePlan, res Resources) error
 	Render(plan *scene.FramePlan, res Resources) (FrameStats, error)
+	Present() error
 	Resize(width, height int, scale float32)
 	SetResidency(tier platform.ResidencyTier)
 	Destroy()

@@ -21,19 +21,15 @@ const (
 	LayerClipRounded
 	// LayerClipA8Mask uses ClipMaskSlot in ShapeAtlas for arbitrary complex Bezier clipping.
 	LayerClipA8Mask
-	// LayerBackdropBlur applies frosted background sampling with BlurRadius across the layer clip/bounds.
-	LayerBackdropBlur
 	// LayerPromoted emits a platform.CompositorLayer candidate for OS compositor promotion.
 	LayerPromoted
 )
 
 // GPU-side flags packed inside LayerGPU.Flags (low 3 bits store ClipTier).
 const (
-	LayerGPUClipTierMask  uint16 = 0x7
-	LayerGPUFlagVisible   uint16 = 1 << 3
-	LayerGPUFlagSnapText  uint16 = 1 << 4
-	LayerGPUFlagBackdrop  uint16 = 1 << 5
-	LayerGPUFlagInMotion  uint16 = 1 << 6
+	LayerGPUClipTierMask uint16 = 0x7
+	LayerGPUFlagVisible  uint16 = 1 << 3
+	LayerGPUFlagSnapText uint16 = 1 << 4
 )
 
 // LayerGPU is a resolved, 64-byte pointer-free per-layer GPU uniform block.
@@ -67,7 +63,6 @@ type LayerDesc struct {
 	ClipBounds   platform.RectF
 	ClipRadii    [4]float32
 	ClipMaskSlot uint16
-	BlurRadius   float32
 
 	// Promotion hints used when Flags&LayerPromoted != 0.
 	CompositorKind     platform.CompositorLayerKind
@@ -161,6 +156,12 @@ func (t *LayerTable) Free(id LayerID) bool {
 func (t *LayerTable) Set(id LayerID, desc LayerDesc) bool {
 	if int(id) >= len(t.slots) || !t.slots[id].alive {
 		return false
+	}
+	if desc.Opacity < 0 {
+		desc.Opacity = 0
+	}
+	if desc.Transform == (Transform2D{}) {
+		desc.Transform = IdentityTransform()
 	}
 	if id == 0 {
 		desc.Parent = 0

@@ -87,7 +87,7 @@ func buildTestScene(w, h int) (*scene.Scene, gpu.Resources, scene.ChunkID) {
 	clipMaskPrim := scene.Primitive{
 		Kind:      scene.PrimClipMask,
 		AtlasKind: scene.AtlasShape,
-		Flags:     scene.PrimFlagPremultiplied,
+		Flags:     0,
 		LayerID:   subLayer,
 		AuxID:     uint16(mSlot.Page),
 		Bounds:    [4]float32{44, 46, 8, 8},
@@ -130,9 +130,17 @@ func newFakeHost(w, h int) *fake.Surface {
 
 type zeroAllocHost struct {
 	fake.Surface
+	w, h        float64
 	damageCalls int
 	frames      int
 	first       int
+}
+
+func (h *zeroAllocHost) Size() (float64, float64, float64) {
+	if h.w > 0 && h.h > 0 {
+		return h.w, h.h, 1
+	}
+	return 64, 64, 1
 }
 
 func (h *zeroAllocHost) Caps() platform.HostCaps {
@@ -150,7 +158,8 @@ func TestSoftwareAllPrimitivesAndHostPresent(t *testing.T) {
 	sc, res, _ := buildTestScene(w, h)
 	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
 
-	r := NewRenderer(w, h, 1)
+	host := newFakeHost(w, h)
+	r := NewHostRenderer(host)
 	defer r.Destroy()
 
 	stats, err := r.Render(plan, res)
@@ -161,8 +170,7 @@ func TestSoftwareAllPrimitivesAndHostPresent(t *testing.T) {
 		t.Fatalf("unexpected FrameStats: %+v", stats)
 	}
 
-	host := newFakeHost(w, h)
-	if err := r.Present(host); err != nil {
+	if err := r.Present(); err != nil {
 		t.Fatalf("Present failed: %v", err)
 	}
 	if host.FirstFrames() != 1 {
@@ -243,11 +251,12 @@ func TestSoftwareSteadyFrameZeroAllocs(t *testing.T) {
 	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
 	host := &zeroAllocHost{}
 
-	r := NewRenderer(w, h, 1)
+	r := NewHostRenderer(host)
+	r.Resize(w, h, 1)
 	if _, err := r.Render(plan, res); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Present(host); err != nil {
+	if err := r.Present(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -258,7 +267,7 @@ func TestSoftwareSteadyFrameZeroAllocs(t *testing.T) {
 
 	allocs := testing.AllocsPerRun(20, func() {
 		_, _ = r.Render(&planSteady, res)
-		_ = r.Present(host)
+		_ = r.Present()
 	})
 	if allocs != 0 {
 		t.Fatalf("steady software Render+Present allocated %.1f times/run (want 0)", allocs)
@@ -522,10 +531,12 @@ func TestSoftwareBorderedAxisAlignedRectAndResizePresent(t *testing.T) {
 	}
 
 	// Verify lazy presentBuf, presentValid recovery after ResidencyLowMemory, and Resize shrink.
-	r := NewRenderer(128, 128, 1)
+	host := newFakeHost(64, 64)
+	r := NewHostRenderer(host)
+	r.Resize(128, 128, 1)
 	defer r.Destroy()
 	if r.presentBuf != nil || r.presentValid {
-		t.Fatalf("expected lazy presentBuf (nil) and presentValid=false after NewRenderer")
+		t.Fatalf("expected lazy presentBuf (nil) and presentValid=false after Resize")
 	}
 	sc, res, _ := buildTestScene(64, 64)
 	r.Resize(64, 64, 1)
@@ -536,8 +547,7 @@ func TestSoftwareBorderedAxisAlignedRectAndResizePresent(t *testing.T) {
 	if _, err := r.Render(plan, res); err != nil {
 		t.Fatal(err)
 	}
-	host := newFakeHost(64, 64)
-	if err := r.Present(host); err != nil {
+	if err := r.Present(); err != nil {
 		t.Fatal(err)
 	}
 	if !r.presentValid || r.presentBuf == nil {
@@ -555,7 +565,7 @@ func TestSoftwareBorderedAxisAlignedRectAndResizePresent(t *testing.T) {
 	if _, err := r.Render(&partial, res); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Present(host); err != nil {
+	if err := r.Present(); err != nil {
 		t.Fatal(err)
 	}
 	bgra := host.Pixel(2, 2)
@@ -640,7 +650,7 @@ func TestSoftwareOneToOneFastPathsAndSkipClear(t *testing.T) {
 			{
 				Kind:      scene.PrimClipMask,
 				AtlasKind: scene.AtlasShape,
-				Flags:     scene.PrimFlagPremultiplied,
+				Flags:     0,
 				LayerID:   0,
 				AuxID:     uint16(mSlot.Page),
 				ParamID:   pInk,

@@ -44,12 +44,11 @@ func NewOffscreenRenderer(_ *Device, _, _ int, _ float32) (*Renderer, error) {
 func (*Device) Close()                 {}
 func (*Device) ValidationErrors() uint64 { return 0 }
 
-func (*Renderer) Caps() gpu.Caps                                       { return gpu.Caps{Backend: gpu.BackendVulkan} }
-func (*Renderer) BeginFrame(_ *scene.FramePlan, _ gpu.Resources) error { return ErrUnsupported }
+func (*Renderer) Caps() gpu.Caps { return gpu.Caps{Backend: gpu.BackendVulkan} }
 func (*Renderer) Render(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
 	return gpu.FrameStats{}, ErrUnsupported
 }
-func (*Renderer) Present(_ platform.RenderHost) error     { return ErrUnsupported }
+func (*Renderer) Present() error                        { return ErrUnsupported }
 func (*Renderer) Resize(_ int, _ int, _ float32)          {}
 func (*Renderer) SetResidency(_ platform.ResidencyTier)   {}
 func (*Renderer) Destroy()                                {}
