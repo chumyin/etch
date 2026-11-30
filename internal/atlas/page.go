@@ -1,0 +1,246 @@
+package atlas
+
+import "image"
+
+// PageID stably identifies a page within a PagedAtlas.
+type PageID uint16
+
+// Slot identifies an allocated rectangle on a specific page and generation.
+type Slot struct {
+	Gen  uint64
+	Page PageID
+	X, Y uint16
+	W, H uint16
+}
+
+// Page is a single shelf-packed texture bitmap sheet inside a PagedAtlas.
+// Lasting bitmaps allocate shelves down from the top; single-frame transient
+// bitmaps allocate shelves up from the bottom.
+type Page struct {
+	ID  PageID
+	BPP int
+	W   int
+	H   int
+	Pix []byte
+
+	stagingOnly bool
+	active      bool
+	gen         uint64
+	version     uint64
+	pins        int32
+	lastUsed    uint64
+	usedArea    int
+
+	log       []atlasChange
+	shelves   []shelf
+	transient []shelf
+	bottom    int
+	top       int
+
+	changeBuf   [maxUploadRects]image.Rectangle
+	changeAreas [maxUploadRects]int
+}
+
+func newPage(id PageID, bpp, w, h int, gen uint64, stagingOnly bool) *Page {
+	p := &Page{ID: id}
+	p.init(bpp, w, h, gen, stagingOnly)
+	return p
+}
+
+func (p *Page) init(bpp, w, h int, gen uint64, stagingOnly bool) {
+	p.BPP = bpp
+	p.W = w
+	p.H = h
+	p.stagingOnly = stagingOnly
+	p.active = true
+	p.gen = gen
+	p.version = 0
+	p.lastUsed = 0
+	p.usedArea = 0
+	p.shelves = p.shelves[:0]
+	p.transient = p.transient[:0]
+	p.bottom = 0
+	p.top = h
+	p.log = p.log[:0]
+	if stagingOnly {
+		p.Pix = nil
+	} else if cap(p.Pix) >= w*h*bpp {
+		p.Pix = p.Pix[:w*h*bpp]
+		clear(p.Pix)
+	} else {
+		p.Pix = make([]byte, w*h*bpp)
+	}
+}
+
+// Active reports whether the page currently holds backing/layout state.
+func (p *Page) Active() bool { return p != nil && p.active }
+
+// StagingOnly reports whether the page uploads without retaining CPU pixels.
+func (p *Page) StagingOnly() bool { return p != nil && p.stagingOnly }
+
+// Pixels returns the backing pixel buffer, or nil in StagingOnly mode.
+func (p *Page) Pixels() []byte {
+	if p == nil || !p.active {
+		return nil
+	}
+	return p.Pix
+}
+
+// Generation increments whenever the page is reset or reallocated.
+func (p *Page) Generation() uint64 { return p.gen }
+
+// Version increments on every Put.
+func (p *Page) Version() uint64 { return p.version }
+
+// Pinned reports whether any retained GPU buffer pins this page against eviction.
+func (p *Page) Pinned() bool { return p != nil && p.pins > 0 }
+
+// Pins returns the current reference count of retained pins on this page.
+func (p *Page) Pins() int32 { return p.pins }
+
+// LastUsed returns the highest frame stamp passed to Alloc or Touch.
+func (p *Page) LastUsed() uint64 { return p.lastUsed }
+
+// UsedArea returns the cumulative padded pixel area allocated in lasting shelves.
+func (p *Page) UsedArea() int { return p.usedArea }
+
+// TotalArea returns W*H when active, or 0 when inactive.
+func (p *Page) TotalArea() int {
+	if p == nil || !p.active {
+		return 0
+	}
+	return p.W * p.H
+}
+
+func (p *Page) touch(frame uint64) {
+	if frame > p.lastUsed {
+		p.lastUsed = frame
+	}
+}
+
+func (p *Page) allocLasting(w, h int, frame uint64) (x, y int, ok bool) {
+	if !p.active {
+		return 0, 0, false
+	}
+	x, y, ok = p.alloc(&p.shelves, false, w, h)
+	if ok {
+		p.touch(frame)
+		p.usedArea += (w + 1) * (h + 1)
+	}
+	return x, y, ok
+}
+
+func (p *Page) allocTransient(w, h int) (x, y int, ok bool) {
+	if !p.active {
+		return 0, 0, false
+	}
+	return p.alloc(&p.transient, true, w, h)
+}
+
+func (p *Page) alloc(shelves *[]shelf, up bool, w, h int) (x, y int, ok bool) {
+	if w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	pw, ph := w+1, h+1
+	if pw > p.W || ph > p.H {
+		return 0, 0, false
+	}
+	best := -1
+	list := *shelves
+	for i := range list {
+		s := list[i]
+		if s.h >= ph && s.h <= ph+ph/4+2 && p.W-s.x >= pw && (best < 0 || s.h < list[best].h) {
+			best = i
+		}
+	}
+	if best < 0 {
+		if p.bottom+ph > p.top {
+			return 0, 0, false
+		}
+		step := max(4, ph/8)
+		sh := min((ph+step-1)/step*step, p.top-p.bottom)
+		y := p.bottom
+		if up {
+			p.top -= sh
+			y = p.top
+		} else {
+			p.bottom += sh
+		}
+		*shelves = append(*shelves, shelf{y: y, h: sh})
+		best = len(*shelves) - 1
+	}
+	s := &(*shelves)[best]
+	x, y = s.x, s.y
+	s.x += pw
+	return x, y, true
+}
+
+func (p *Page) resetTransient() {
+	if p == nil || !p.active {
+		return
+	}
+	p.transient = p.transient[:0]
+	p.top = p.H
+}
+
+func (p *Page) put(x, y, w, h int, src []byte, stride int, stage *stagingRing) {
+	if !p.active || w <= 0 || h <= 0 {
+		return
+	}
+	bpp := p.BPP
+	row := w * bpp
+	rx := min(x+w+1, p.W)
+	ry := min(y+h+1, p.H)
+	r := image.Rect(x, y, rx, ry)
+
+	if p.Pix != nil {
+		for j := range h {
+			i := ((y+j)*p.W + x) * bpp
+			copy(p.Pix[i:][:row], src[j*stride:][:row])
+			if x+w < p.W {
+				clear(p.Pix[i+row:][:bpp])
+			}
+		}
+		if y+h < p.H {
+			i := ((y+h)*p.W + x) * bpp
+			clear(p.Pix[i:][:r.Dx()*bpp])
+		}
+	} else if stage != nil {
+		stage.appendRect(p.ID, r, w, h, bpp, src, stride)
+	}
+
+	p.version++
+	p.log = append(p.log, atlasChange{p.version, r})
+	if len(p.log) > atlasLog {
+		p.log = append(p.log[:0], p.log[len(p.log)-atlasLog/2:]...)
+	}
+}
+
+func (p *Page) reset(nextGen uint64) {
+	if p.Pix != nil {
+		clear(p.Pix)
+	}
+	p.shelves = p.shelves[:0]
+	p.transient = p.transient[:0]
+	p.bottom = 0
+	p.top = p.H
+	p.usedArea = 0
+	p.lastUsed = 0
+	p.gen = nextGen
+	p.version++
+	p.log = p.log[:0]
+}
+
+func (p *Page) release(nextGen uint64) {
+	p.Pix = nil
+	p.active = false
+	p.W, p.H = 0, 0
+	p.shelves = nil
+	p.transient = nil
+	p.bottom, p.top = 0, 0
+	p.usedArea = 0
+	p.lastUsed = 0
+	p.gen = nextGen
+	p.version++
+	p.log = nil
+}
