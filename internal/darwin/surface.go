@@ -183,7 +183,9 @@ type surface struct {
 	// method composed, or Backspace, during interpretKeyEvents:
 	// doCommandBySelector: sends it if the input method ends the
 	// composition and passes the key on.
-	withheld *platform.SurfaceEvent
+	withheld    platform.SurfaceEvent
+	hasWithheld bool
+	keyHandled  bool
 	// refused: the content left the composition set in
 	// interpretKeyEvents, given up once it returns.
 	refused bool
@@ -1364,8 +1366,8 @@ func registerSurfaceClass() {
 			// method is on: the Korean one composes without marked text,
 			// replacing the syllable before the caret, and takes a jamo
 			// back with Backspace the same way (한 → 하).
-			handled := false
-			key := platform.SurfaceEvent{Kind: platform.KeyPressed, Key: eventKey(ev), PhysicalKey: physicalKey(ev), Code: eventKeyCode(ev), Mods: mods, Repeat: sendBool(ev, "isARepeat"), Handled: &handled}
+			s.keyHandled = false
+			key := platform.SurfaceEvent{Kind: platform.KeyPressed, Key: eventKey(ev), PhysicalKey: physicalKey(ev), Code: eventKeyCode(ev), Mods: mods, Repeat: sendBool(ev, "isARepeat"), Handled: &s.keyHandled}
 			withheld := ime && (s.hasMarkedText() || key.Key == platform.KeyBackspace)
 			if !withheld {
 				s.send(key)
@@ -1375,7 +1377,7 @@ func registerSurfaceClass() {
 			// the keys they handle: else Option+Shift+F both runs its
 			// shortcut and types Ï. A text input keeping a key to type it
 			// takes it too, but its text comes from the input method.
-			if handled {
+			if s.keyHandled {
 				return
 			}
 			// Input methods see the key while a text input has the focus;
@@ -1391,10 +1393,10 @@ func registerSurfaceClass() {
 			} else if ime {
 				s.keyDown = true
 				if withheld {
-					s.withheld = &key
+					s.withheld, s.hasWithheld = key, true
 				}
 				interpretKeys(self, ev)
-				s.keyDown, s.withheld = false, nil
+				s.keyDown, s.hasWithheld = false, false
 				if s.refused {
 					s.refused = false
 					s.discardComposition()
@@ -1523,11 +1525,11 @@ func registerSurfaceClass() {
 		// outside keyDown:, sends nothing.
 		method("doCommandBySelector:", func(self id, _ objc.SEL, cmd objc.SEL) {
 			s := b().surfaceOf(self)
-			if s == nil || s.withheld == nil || s.hasMarkedText() {
+			if s == nil || !s.hasWithheld || s.hasMarkedText() {
 				return
 			}
-			key := *s.withheld
-			s.withheld = nil
+			key := s.withheld
+			s.hasWithheld = false
 			s.send(key)
 		}),
 	}...))
