@@ -62,7 +62,7 @@ func (p *ParamTable) Alloc(entry ParamEntry) (ParamID, bool) {
 	return id, true
 }
 
-// Free releases id back to the pool.
+// Free releases id back to the pool and marks the zeroed slot dirty.
 func (p *ParamTable) Free(id ParamID) bool {
 	if id == 0 || int(id) >= len(p.alive) || !p.alive[id] {
 		return false
@@ -70,7 +70,7 @@ func (p *ParamTable) Free(id ParamID) bool {
 	p.alive[id] = false
 	p.entries[id] = ParamEntry{}
 	p.free = append(p.free, id)
-	p.version++
+	p.markDirty(id)
 	return true
 }
 

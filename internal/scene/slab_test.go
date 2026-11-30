@@ -136,4 +136,15 @@ func TestSlabAllocUpdatePatchFreeCoalescing(t *testing.T) {
 	if st := s.Stats(); st.SlabCapacity != 0 || st.FreeBlocks != 0 || st.LiveChunks != 0 {
 		t.Fatalf("after freeing all chunks: Stats = %+v, want SlabCapacity=0 FreeBlocks=0 LiveChunks=0", st)
 	}
+
+	// Trailing chunk freed before DrainDirtyRanges must clamp/skip out-of-bounds dirty spans.
+	a := s.AllocChunk(0, 1, []Primitive{makeQuad(0, 0, 1)})
+	b := s.AllocChunk(0, 2, []Primitive{makeQuad(20, 0, 1), makeQuad(40, 0, 1)})
+	s.FreeChunk(b)
+	_ = a
+	for _, r := range s.DrainDirtyRanges() {
+		if r.Start+r.Count > uint32(len(s.Primitives())) {
+			t.Fatalf("dirty range %+v exceeds trimmed slab length %d", r, len(s.Primitives()))
+		}
+	}
 }

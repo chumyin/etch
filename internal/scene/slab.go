@@ -62,7 +62,6 @@ type chunkSlot struct {
 	zOrder          int32
 	alive           bool
 	dirty           bool
-	layerMovedDirty bool
 	hasPrevBounds   bool
 	localBounds     platform.RectF
 	prevWorldBounds platform.RectF
@@ -228,9 +227,11 @@ func unionRectF(a, b platform.RectF) platform.RectF {
 func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkID {
 	var idx uint32
 	var gen uint32
+	var prevRefs []AtlasRef
 	if n := len(s.freeSlots); n > 0 {
 		idx = s.freeSlots[n-1]
 		s.freeSlots = s.freeSlots[:n-1]
+		prevRefs = s.slots[idx].atlasRefs[:0]
 		gen = s.slots[idx].gen
 		if gen == 0 {
 			gen = 1
@@ -258,6 +259,7 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 		dirty:       true,
 		localBounds: bounds,
 		paramMask:   mask,
+		atlasRefs:   prevRefs,
 	}
 	s.liveChunks++
 	s.livePrims += int(count)
@@ -437,11 +439,13 @@ func (s *Slab) ChunkRange(id ChunkID) (SlabRange, bool) {
 }
 
 // DrainDirtyRanges sorts and merges overlapping or adjacent dirty primitive
-// ranges into an internal reusable buffer (0 allocs in steady state).
+// ranges into an internal reusable buffer (0 allocs in steady state), clamping
+// away any trimmed trailing ranges released before drain.
 func (s *Slab) DrainDirtyRanges() []SlabRange {
 	if len(s.dirty) == 0 {
 		return nil
 	}
+	slabLen := uint32(len(s.prims))
 	slices.SortFunc(s.dirty, func(a, b SlabRange) int {
 		if a.Start < b.Start {
 			return -1
@@ -458,13 +462,18 @@ func (s *Slab) DrainDirtyRanges() []SlabRange {
 		return 0
 	})
 	out := s.dirtyOut[:0]
-	cur := s.dirty[0]
-	for _, r := range s.dirty[1:] {
-		if r.Count == 0 {
+	var cur SlabRange
+	hasCur := false
+	for _, r := range s.dirty {
+		if r.Start >= slabLen || r.Count == 0 {
 			continue
 		}
-		if cur.Count == 0 {
+		if r.Start+r.Count > slabLen {
+			r.Count = slabLen - r.Start
+		}
+		if !hasCur {
 			cur = r
+			hasCur = true
 			continue
 		}
 		curEnd := cur.Start + cur.Count
@@ -478,7 +487,7 @@ func (s *Slab) DrainDirtyRanges() []SlabRange {
 			cur = r
 		}
 	}
-	if cur.Count > 0 {
+	if hasCur && cur.Count > 0 {
 		out = append(out, cur)
 	}
 	s.dirtyOut = out
@@ -490,7 +499,6 @@ func (s *Slab) DrainDirtyRanges() []SlabRange {
 func (s *Slab) ClearDirty() {
 	for i := range s.slots {
 		s.slots[i].dirty = false
-		s.slots[i].layerMovedDirty = false
 	}
 }
 

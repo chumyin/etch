@@ -47,6 +47,10 @@ func TestTransformAndBounds(t *testing.T) {
 	if b := sh.LocalBounds(); b != (platform.RectF{X: 3, Y: 13, W: 54, H: 44}) {
 		t.Fatalf("Shadow LocalBounds = %+v, want {3 13 54 44}", b)
 	}
+	negBlurShadow := ShadowPrimitive(0, 10, 20, 40, 30, [4]float32{}, -5, 2, 1)
+	if b := negBlurShadow.LocalBounds(); b != (platform.RectF{X: 8, Y: 18, W: 44, H: 34}) {
+		t.Fatalf("Negative-blur Shadow LocalBounds = %+v, want {8 18 44 34}", b)
+	}
 }
 
 func TestLayerAndParamTablesZeroAlloc(t *testing.T) {
@@ -105,5 +109,19 @@ func TestLayerAndParamTablesZeroAlloc(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("ParamTable steady update allocs = %.1f, want 0", allocs)
+	}
+
+	// Free marks slot dirty so zeroed entry syncs to GPU and invalidates chunks.
+	if !pt.Free(pid2) {
+		t.Fatal("ParamTable.Free(pid2) failed")
+	}
+	freeMask := pt.DirtyMask()
+	w2, b2 := paramBloomBit(pid2)
+	if freeMask[w2]&b2 == 0 {
+		t.Fatal("ParamTable.Free did not set DirtyMask bit")
+	}
+	freeRanges := pt.DrainDirtyRanges()
+	if len(freeRanges) != 1 || freeRanges[0] != (ParamRange{Start: uint32(pid2), Count: 1}) {
+		t.Fatalf("Free DrainDirtyRanges = %+v, want [{%d 1}]", freeRanges, pid2)
 	}
 }

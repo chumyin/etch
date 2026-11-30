@@ -558,4 +558,40 @@ func TestCompileClippedOffscreenCullingAndScaleReset(t *testing.T) {
 	if !planDPI.FullDamage {
 		t.Fatal("scale change 1 -> 2 must reset buffer-age history and report FullDamage=true")
 	}
+
+	// Disjoint ancestor clips collapsing to empty must keep rounded child clipped to empty (never escape).
+	disjointA, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerClipRect,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 50, H: 50},
+	})
+	disjointB, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     disjointA,
+		Flags:      LayerVisible | LayerClipRect,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: platform.RectF{X: 200, Y: 200, W: 50, H: 50},
+	})
+	childInEmpty, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     disjointB,
+		Flags:      LayerVisible | LayerClipRounded,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: platform.RectF{X: 10, Y: 10, W: 30, H: 30},
+		ClipRadii:  [4]float32{6, 6, 6, 6},
+	})
+	sc.AllocChunk(childInEmpty, 1, []Primitive{
+		InlineRectPrimitive(childInEmpty, 10, 10, 30, 30, [4]float32{6, 6, 6, 6}, 0, PackRGBA8(9, 8, 7, 255)),
+	})
+	planEmptyClip := sc.Compile(vp, 1, 1)
+	if planEmptyClip.Layers[childInEmpty].ClipBounds != ([4]float32{}) {
+		t.Fatalf("child under empty ancestor clip escaped with bounds %v", planEmptyClip.Layers[childInEmpty].ClipBounds)
+	}
+	for _, b := range planEmptyClip.Batches {
+		if b.LayerID == childInEmpty {
+			t.Fatalf("empty-clipped child chunk unexpectedly emitted batch %+v", b)
+		}
+	}
 }

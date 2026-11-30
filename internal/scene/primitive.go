@@ -210,7 +210,7 @@ func (p Primitive) LocalBounds() platform.RectF {
 	}
 	x, y := float64(p.Bounds[0]), float64(p.Bounds[1])
 	if p.Kind == PrimShadow {
-		pad := math.Ceil(float64(p.Extra[0])*3) + max(float64(p.Extra[1]), 0)
+		pad := math.Ceil(max(float64(p.Extra[0]), 0)*3) + max(float64(p.Extra[1]), 0)
 		if pad > 0 {
 			x -= pad
 			y -= pad

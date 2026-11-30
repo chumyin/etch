@@ -105,7 +105,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	s.ensureLayerScratch(nLayers)
 
 	dirtyParamMask := s.params.DirtyMask()
-	layersDirty := len(s.prevLayers) != nLayers
+	layersDirty := len(s.prevLayers) != nLayers || s.layers.StructureDirty()
 	s.resolveLayers(scale, dirtyParamMask, &layersDirty)
 
 	// Drain chunk removals before scanning live chunks and blur expansion.
@@ -420,6 +420,9 @@ func classifyLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU
 	if id != 0 {
 		pTier = pGPU.ClipTier()
 		pRect = arrToRect(pGPU.ClipBounds)
+		if pTier != ClipNone && (pRect.W <= 0 || pRect.H <= 0) {
+			return ClipScissor, [4]float32{}, [4]float32{}, 0
+		}
 	}
 
 	if !hasA8 && !hasRounded && !hasRect {
@@ -526,7 +529,7 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 		chunkVisible := visible && sl.count > 0 && (hasBounds || sl.localBounds.W <= 0 || sl.localBounds.H <= 0)
 
 		paramHit := (sl.paramMask[0]&dirtyParamMask[0] | sl.paramMask[1]&dirtyParamMask[1]) != 0
-		if sl.dirty || s.layerDirty[sl.layer] || paramHit || sl.layerMovedDirty {
+		if sl.dirty || s.layerDirty[sl.layer] || paramHit {
 			if sl.hasPrevBounds {
 				s.damage.AddRect(sl.prevWorldBounds, scale)
 			}
