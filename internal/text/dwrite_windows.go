@@ -808,6 +808,15 @@ func (e *dwrite) face(family string, custom bool, weight int, italic bool) dwFac
 	key := faceKey{family, custom, weight, italic}
 	f, ok := e.faces[key]
 	if !ok {
+		if len(e.faces) >= 512 {
+			for k, old := range e.faces {
+				release(old.face)
+				delete(e.faces, k)
+				if len(e.faces) < 512 {
+					break
+				}
+			}
+		}
 		f.face = e.matchFace(e.collection(custom), family, weight, italic)
 		if inst := weightInstance(f.face, weight); inst != 0 {
 			release(f.face)

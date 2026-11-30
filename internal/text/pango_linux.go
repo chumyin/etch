@@ -710,6 +710,7 @@ func (e *pangoEngine) shape(text []rune, style Style, spans []Span, width float3
 	if len(text) == 0 {
 		return nil
 	}
+	e.resetScratch()
 	kept := e.keptWords(text, style, spans, width)
 	if kept == nil {
 		return e.layoutLines(text, style, spans, width, rtl, wholeWords, nil)
@@ -845,13 +846,15 @@ func (e *pangoEngine) layoutLines(text []rune, style Style, spans []Span, width 
 	}
 	at := func(b int32) int { return index[max(0, min(int(b), len(utf8)))] }
 	n := l.layoutGetLineCount(layout)
-	lines := make([]shapedLine, 0, n)
+	var lines []shapedLine
+	mark := len(e.lines)
 	for i := range n {
 		line := l.layoutGetLineReadonly(layout, i)
 		if line == nil {
 			continue
 		}
 		sl := shapedLine{start: at(line.startIndex), end: at(line.startIndex + line.length)}
+		r0 := len(e.runs)
 		x := int32(0)
 		// The runs are in visual order, each with its glyphs.
 		for r := line.runs; r != nil; r = r.next {
@@ -862,7 +865,7 @@ func (e *pangoEngine) layoutLines(text []rune, style Style, spans []Span, width 
 			if gs.numGlyphs > 0 {
 				infos := unsafe.Slice(gs.glyphs, gs.numGlyphs)
 				clusters := unsafe.Slice(gs.logClusters, gs.numGlyphs)
-				sr.glyphs = make([]Glyph, len(infos))
+				sr.glyphs = e.glyphRoom(len(infos))
 				for j, g := range infos {
 					cluster := at(item.offset + clusters[j])
 					// Pango empties the space ending a wrapped line; the
@@ -883,9 +886,9 @@ func (e *pangoEngine) layoutLines(text []rune, style Style, spans []Span, width 
 					x += g.width
 				}
 			}
-			sl.runs = append(sl.runs, sr)
+			sl.runs = e.addRun(r0, sr)
 		}
-		lines = append(lines, sl)
+		lines = e.addLine(mark, sl)
 	}
 	return lines
 }
@@ -1132,11 +1135,23 @@ func (e *pangoEngine) scaledFont(f *Font, scale float32, subpixel bool) uintptr 
 	if !subpixel && l.fcPatternAddInteger != nil {
 		var original uintptr
 		l.gObjectGetPointer(f.native, "pattern", &original, 0)
+		if original == 0 {
+			l.cairoFontOptionsDestroy(opts)
+			return 0
+		}
 		pattern := l.fcPatternDuplicate(original)
+		if pattern == 0 {
+			l.cairoFontOptionsDestroy(opts)
+			return 0
+		}
 		l.fcPatternDel(pattern, "rgba")
 		l.fcPatternAddInteger(pattern, "rgba", fcRGBANone)
 		face = l.cairoFontFaceFromPattern(pattern)
 		l.fcPatternDestroy(pattern)
+		if face == 0 {
+			l.cairoFontOptionsDestroy(opts)
+			return 0
+		}
 		defer l.cairoFontFaceDestroy(face)
 	}
 	sf := l.cairoScaledFontCreate(face, &m, &identity, opts)

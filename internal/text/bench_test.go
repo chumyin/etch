@@ -255,7 +255,7 @@ func BenchmarkReleaseShapingIdleShrink(b *testing.B) {
 	for b.Loop() {
 		for s.MaskAtlas.Grow() {
 		}
-		s.ReleaseShaping()
+		s.TrimMemory()
 		afterBytes = len(s.MaskAtlas.Pix) + len(s.ColorAtlas.Pix)
 	}
 	b.ReportMetric(float64(afterBytes)/1024, "idle-KiB")

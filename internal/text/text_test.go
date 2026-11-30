@@ -2718,7 +2718,8 @@ func TestReleaseShapingShrinksOversizedAtlases(t *testing.T) {
 		t.Fatalf("ReleaseShaping shrank non-oversized 512x512 shape atlas: %dx%d", s.ShapeAtlas.W, s.ShapeAtlas.H)
 	}
 
-	// Oversized 4096x4096 MaskAtlas/ShapeAtlas and 1024x1024 ColorAtlas shrink on idle.
+	// ReleaseShaping shrinks oversized ShapeAtlas while keeping warm MaskAtlas and ColorAtlas intact;
+	// TrimMemory shrinks all three oversized atlases on memory pressure.
 	for range 3 {
 		if !s.MaskAtlas.Grow() || !s.ShapeAtlas.Grow() {
 			t.Fatal("atlas Grow failed")
@@ -2734,21 +2735,28 @@ func TestReleaseShapingShrinksOversizedAtlases(t *testing.T) {
 	shapeGen := s.ShapeAtlas.Generation()
 	colorGen := s.ColorAtlas.Generation()
 	s.ReleaseShaping()
-	if s.MaskAtlas.W != 256 || s.MaskAtlas.H != 256 || len(s.MaskAtlas.Pix) != 256*256 {
-		t.Fatalf("shrunk MaskAtlas = %dx%d (%d bytes), want 256x256", s.MaskAtlas.W, s.MaskAtlas.H, len(s.MaskAtlas.Pix))
+	if s.ShapeAtlas.W != 256 || s.ShapeAtlas.H != 256 || len(s.ShapeAtlas.Pix) != 256*256 || s.ShapeAtlas.Generation() == shapeGen {
+		t.Fatalf("shrunk ShapeAtlas = %dx%d (%d bytes), want 256x256 with new gen", s.ShapeAtlas.W, s.ShapeAtlas.H, len(s.ShapeAtlas.Pix))
 	}
-	if s.ShapeAtlas.W != 256 || s.ShapeAtlas.H != 256 || len(s.ShapeAtlas.Pix) != 256*256 {
-		t.Fatalf("shrunk ShapeAtlas = %dx%d (%d bytes), want 256x256", s.ShapeAtlas.W, s.ShapeAtlas.H, len(s.ShapeAtlas.Pix))
+	if s.MaskAtlas.W != atlas.MaxAtlasSize || s.MaskAtlas.Generation() != maskGen {
+		t.Fatalf("ReleaseShaping disturbed MaskAtlas: %dx%d gen %d (want %d)", s.MaskAtlas.W, s.MaskAtlas.H, s.MaskAtlas.Generation(), maskGen)
+	}
+	if s.ColorAtlas.W != 1024 || s.ColorAtlas.Generation() != colorGen {
+		t.Fatalf("ReleaseShaping disturbed ColorAtlas: %dx%d gen %d (want %d)", s.ColorAtlas.W, s.ColorAtlas.H, s.ColorAtlas.Generation(), colorGen)
+	}
+	s.TrimMemory()
+	if s.MaskAtlas.W != 256 || s.MaskAtlas.H != 256 || len(s.MaskAtlas.Pix) != 256*256 {
+		t.Fatalf("TrimMemory MaskAtlas = %dx%d (%d bytes), want 256x256", s.MaskAtlas.W, s.MaskAtlas.H, len(s.MaskAtlas.Pix))
 	}
 	if s.ColorAtlas.W != 1 || s.ColorAtlas.H != 1 || len(s.ColorAtlas.Pix) != 4 {
-		t.Fatalf("shrunk ColorAtlas = %dx%d (%d bytes), want 1x1", s.ColorAtlas.W, s.ColorAtlas.H, len(s.ColorAtlas.Pix))
+		t.Fatalf("TrimMemory ColorAtlas = %dx%d (%d bytes), want 1x1", s.ColorAtlas.W, s.ColorAtlas.H, len(s.ColorAtlas.Pix))
 	}
-	if s.MaskAtlas.Generation() == maskGen || s.ShapeAtlas.Generation() == shapeGen || s.ColorAtlas.Generation() == colorGen {
-		t.Fatal("ReleaseShaping did not advance atlas generations on shrink")
+	if s.MaskAtlas.Generation() == maskGen || s.ColorAtlas.Generation() == colorGen {
+		t.Fatal("TrimMemory did not advance mask/color atlas generations on shrink")
 	}
 	// Re-populating masks after shrink must succeed cleanly.
 	if g := s.Mask(99, func() (int, int, []byte) { return 10, 10, maskPix }); !g.OK {
-		t.Fatal("Mask allocation failed after ReleaseShaping shrink")
+		t.Fatal("Mask allocation failed after TrimMemory shrink")
 	}
 }
 

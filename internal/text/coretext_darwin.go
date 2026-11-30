@@ -1085,12 +1085,14 @@ func (e *coreText) shapeText(text []rune, style Style, spans []Span, width float
 			defer ct.release(typesetter)
 		}
 	}
-	if kept != nil && kept.latin && !wholeWords && !rtl && lang == "" && style.LetterSpacing == 0 && style.Features == "" {
-		if lines := e.wrapKept(kept, text, style, width); lines != nil {
-			return lines
+	if kept != nil {
+		if kept.latin && !wholeWords && !rtl && lang == "" && style.LetterSpacing == 0 && style.Features == "" {
+			if lines := e.wrapKept(kept, text, style, width); lines != nil {
+				return lines
+			}
 		}
+		e.u16, e.index = appendUTF16(e.u16[:0], e.index[:0], text)
 	}
-	e.u16, e.index = appendUTF16(e.u16[:0], e.index[:0], text)
 	u16, index := e.u16, e.index
 	n := len(u16)
 	var breaks []bool
@@ -1188,8 +1190,8 @@ windows:
 		base, size = start, typesetWindow
 	}
 	kept := make([]shapedLine, 0, len(head)+len(laid)+len(tail))
-	kept = append(append(append(kept, head...), ownLines(laid, 0)...), tail...)
-	e.keepLong(&longText{key: key, text: slices.Clone(text), spans: slices.Clone(spans), lines: kept})
+	kept = append(append(append(kept, head...), laid...), tail...)
+	e.keepLong(&longText{key: key, text: slices.Clone(text), spans: slices.Clone(spans), lines: ownLines(kept, 0)})
 	return lines
 }
 
@@ -1865,7 +1867,13 @@ func glyphOutline(font uintptr, glyph uint16) [][4]float64 {
 
 // bezier returns the point at t of a Bézier curve of control points c.
 func bezier(c [][2]float64, t float64) [2]float64 {
-	p := slices.Clone(c)
+	var stack [4][2]float64
+	p := stack[:0]
+	if len(c) <= len(stack) {
+		p = stack[:copy(stack[:], c)]
+	} else {
+		p = slices.Clone(c)
+	}
 	for n := len(p) - 1; n > 0; n-- {
 		for k := range n {
 			p[k] = [2]float64{p[k][0] + (p[k+1][0]-p[k][0])*t, p[k][1] + (p[k+1][1]-p[k][1])*t}
@@ -2035,17 +2043,6 @@ func (e *coreText) forgetFonts() {
 	clear(e.wrapFonts)
 	e.long = nil
 	e.dropScratch()
-	if e.maskCtx != 0 {
-		ct.contextRelease(e.maskCtx)
-		e.maskCtx = 0
-		e.maskBuf = nil
-	}
-	if e.colorCtx != 0 {
-		ct.contextRelease(e.colorCtx)
-		e.colorCtx = 0
-		e.colorBuf = nil
-	}
-	e.glyphOut = nil
 }
 
 // releaseFonts releases the CTFonts of the Fonts nothing refers to.

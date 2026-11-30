@@ -612,6 +612,20 @@ func (s *System) resetAtlasEntries() {
 	s.rooms = 0
 }
 
+func (s *System) shrinkShapeAtlas() {
+	if s.ShapeAtlas.W <= trimShapeAtlasOver && s.ShapeAtlas.H <= trimShapeAtlasOver {
+		return
+	}
+	if !s.ShapeAtlas.Shrink(initShapeAtlasSize, initShapeAtlasSize) {
+		s.ShapeAtlas.Reset()
+	}
+	clear(s.masks)
+	clear(s.transient)
+	clear(s.recent)
+	s.forgetLeftOut()
+	s.rooms = 0
+}
+
 func (s *System) shrinkAtlases() {
 	if s.MaskAtlas.W <= trimMaskAtlasOver && s.MaskAtlas.H <= trimMaskAtlasOver &&
 		s.ShapeAtlas.W <= trimShapeAtlasOver && s.ShapeAtlas.H <= trimShapeAtlasOver &&
@@ -1119,8 +1133,19 @@ func (s *System) EndFrame() {
 }
 
 // ReleaseShaping lets go of what the engine keeps of text shaped lately, and
-// shrinks oversized glyph atlases back down when a window goes idle.
+// shrinks oversized transient shape atlases while keeping glyph atlases warm.
 func (s *System) ReleaseShaping() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if k, ok := s.eng.(shapingKeeper); ok {
+		k.releaseShaping()
+	}
+	s.shrinkShapeAtlas()
+}
+
+// TrimMemory releases shaping state and shrinks oversized glyph, shape, and
+// color atlases under memory pressure.
+func (s *System) TrimMemory() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if k, ok := s.eng.(shapingKeeper); ok {
@@ -1207,6 +1232,15 @@ func alike(l *Layout, p Params) bool {
 // their alignment puts them in their box at that width, copying those it
 // moves, and returns how many bytes it copied.
 func realign(n, l *Layout) int {
+	if len(l.Lines) == 0 {
+		return 0
+	}
+	// Copy Line headers so lazy carets/stops/upstream caches never mutate l.
+	n.Lines = slices.Clone(l.Lines)
+	for i := range n.Lines {
+		n.Lines[i].carets, n.Lines[i].stops, n.Lines[i].upstream = nil, nil, nil
+	}
+	bytes := len(n.Lines) * int(unsafe.Sizeof(Line{}))
 	box := func(p Params) float32 {
 		if p.Width > 0 {
 			return p.Width
@@ -1215,17 +1249,12 @@ func realign(n, l *Layout) int {
 	}
 	from, to := box(l.Params), box(n.Params)
 	if from == to {
-		return 0
+		return bytes
 	}
-	bytes := 0
 	for i := range l.Lines {
 		d := alignedAt(l, i, n.Params, to) - alignedAt(l, i, l.Params, from)
 		if d == 0 {
 			continue
-		}
-		if bytes == 0 {
-			n.Lines = slices.Clone(l.Lines)
-			bytes = len(n.Lines) * int(unsafe.Sizeof(Line{}))
 		}
 		line := &n.Lines[i]
 		line.X += d
@@ -1233,8 +1262,6 @@ func realign(n, l *Layout) int {
 		for j := range line.Glyphs {
 			line.Glyphs[j].X += d
 		}
-		// Its carets and stops, laid out where it was, are found anew.
-		line.carets, line.stops, line.upstream = nil, nil, nil
 		bytes += len(line.Glyphs) * int(unsafe.Sizeof(Glyph{}))
 	}
 	return bytes
