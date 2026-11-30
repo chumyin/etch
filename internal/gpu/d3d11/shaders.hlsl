@@ -44,11 +44,6 @@ cbuffer BlurCB : register(b1) {
     uint   blur_pad2;
 };
 
-cbuffer DrawCB : register(b2) {
-    uint  base_instance;
-    uint3 draw_pad;
-};
-
 StructuredBuffer<PrimitiveGPU>  prims  : register(t0);
 StructuredBuffer<LayerGPU>      layers : register(t1);
 StructuredBuffer<ParamEntryGPU> params : register(t2);
@@ -177,8 +172,7 @@ float eval_layer_clip(LayerGPU layer, float s, float2 world_px) {
     return 1.0;
 }
 
-QuadOut emit_quad(uint vid, uint iid, float expand_px) {
-    uint prim_idx = base_instance + iid;
+QuadOut emit_quad(uint vid, uint prim_idx, float expand_px) {
     PrimitiveGPU p = prims[prim_idx];
     LayerGPU layer = layers[prim_layer_id(p)];
 
@@ -218,21 +212,15 @@ float shadow_expand_px(PrimitiveGPU p, float s) {
     return 3.0 * blur_px + max(spread_px, 0.0) + 1.0;
 }
 
-QuadOut vs_quad(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
-    return emit_quad(vid, iid, 1.0);
+QuadOut vs_quad(uint vid : SV_VertexID, uint prim_idx : PRIM_INDEX) {
+    return emit_quad(vid, prim_idx, 1.0);
 }
 
-QuadOut vs_shadow(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
-    PrimitiveGPU p = prims[base_instance + iid];
-    float s = (scale > 0.0) ? scale : 1.0;
-    return emit_quad(vid, iid, shadow_expand_px(p, s));
-}
-
-QuadOut vs_sdf(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
-    PrimitiveGPU p = prims[base_instance + iid];
+QuadOut vs_sdf(uint vid : SV_VertexID, uint prim_idx : PRIM_INDEX) {
+    PrimitiveGPU p = prims[prim_idx];
     float s = (scale > 0.0) ? scale : 1.0;
     float expand_px = (prim_kind(p) == PRIM_KIND_SHADOW) ? shadow_expand_px(p, s) : 1.0;
-    return emit_quad(vid, iid, expand_px);
+    return emit_quad(vid, prim_idx, expand_px);
 }
 
 float4 eval_sdf(QuadOut input, bool is_shadow) {
@@ -297,14 +285,6 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
 
 float4 ps_sdf(QuadOut input) : SV_Target {
     return eval_sdf(input, prim_kind(prims[input.prim_id]) == PRIM_KIND_SHADOW);
-}
-
-float4 ps_rect(QuadOut input) : SV_Target {
-    return eval_sdf(input, false);
-}
-
-float4 ps_shadow(QuadOut input) : SV_Target {
-    return eval_sdf(input, true);
 }
 
 float2 clamp_atlas_uv(float4 uv_rect, float2 norm_uv, uint tex_w, uint tex_h) {
@@ -477,10 +457,6 @@ FullscreenOut vs_fullscreen(uint vid : SV_VertexID) {
     output.position = float4(p, 0.0, 1.0);
     output.uv = float2((p.x + 1.0) * 0.5, 1.0 - (p.y + 1.0) * 0.5);
     return output;
-}
-
-float4 ps_clear(FullscreenOut input) : SV_Target {
-    return float4(0.0, 0.0, 0.0, 0.0);
 }
 
 // B5 Dual-Kawase downsample blur tap pattern.

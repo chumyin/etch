@@ -23,14 +23,6 @@ type BlurUniforms struct {
 	Pad2     uint32
 }
 
-// drawUniforms holds per-batch draw instance offset uniforms (16 B, 16-byte aligned).
-type drawUniforms struct {
-	BaseInstance uint32
-	Pad0         uint32
-	Pad1         uint32
-	Pad2         uint32
-}
-
 // GUID is a Windows COM interface or class identifier (16 B).
 type GUID struct {
 	Data1 uint32
@@ -39,21 +31,24 @@ type GUID struct {
 	Data4 [8]byte
 }
 
-// COM interface GUIDs from Windows SDK headers (dxgi.h, dxgi1_2.h, dxgi1_3.h, d3d11.h, dcomp.h).
+// COM interface GUIDs from Windows SDK headers (dxgi.h, dxgi1_2.h, dxgi1_3.h, dxgi1_5.h, d3d11.h, d3d11_1.h, dcomp.h).
 var (
+	IID_IDXGIResource       = GUID{0x035f3ab4, 0x482e, 0x4e50, [8]byte{0xb4, 0x1f, 0x8a, 0x7f, 0x8b, 0xd8, 0x96, 0x0b}}
 	IID_IDXGIDevice         = GUID{0x54ec77fa, 0x1377, 0x44e6, [8]byte{0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}}
 	IID_IDXGIDevice3        = GUID{0x6007896c, 0x3244, 0x4afd, [8]byte{0xbf, 0x18, 0xa6, 0xd3, 0xbe, 0xda, 0x50, 0x23}}
+	IID_IDXGIDevice4        = GUID{0x95b4f95f, 0xd8da, 0x4ca4, [8]byte{0x9e, 0xe6, 0x3b, 0x76, 0xd5, 0x96, 0x8a, 0x10}}
 	IID_IDXGIAdapter        = GUID{0x2411e7e1, 0x12ac, 0x4ccf, [8]byte{0xbd, 0x14, 0x97, 0x98, 0xe8, 0x53, 0x4d, 0xc0}}
 	IID_IDXGIFactory2       = GUID{0x50c83a1c, 0xe072, 0x4c48, [8]byte{0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}}
 	IID_IDXGISwapChain1     = GUID{0x790a45f7, 0x0d42, 0x4876, [8]byte{0x98, 0x3a, 0x0a, 0x55, 0xcf, 0xe6, 0xf4, 0xaa}}
 	IID_IDXGISwapChain2     = GUID{0xa8be2ac4, 0x199f, 0x4946, [8]byte{0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7}}
 	IID_ID3D11Texture2D     = GUID{0x6f15aaf2, 0xd208, 0x4e89, [8]byte{0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}}
+	IID_ID3D11DeviceContext1 = GUID{0xbb2c6faa, 0xb5fb, 0x4082, [8]byte{0x8e, 0x6b, 0x38, 0x8b, 0x8c, 0xfa, 0x90, 0xe1}}
 	IID_IDCompositionDevice = GUID{0xc37ea93a, 0xe7aa, 0x450d, [8]byte{0xb1, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3}}
 	IID_IDCompositionVisual = GUID{0x4d93059d, 0x097b, 0x4651, [8]byte{0x9a, 0x60, 0xf0, 0xf2, 0x51, 0x16, 0xe2, 0xf3}}
 	IID_IDCompositionTarget = GUID{0xeacdd04c, 0x117e, 0x4e17, [8]byte{0x88, 0xf4, 0xd1, 0xb1, 0x2b, 0x0e, 0x3d, 0x89}}
 )
 
-// COM vtable slot indices from Windows SDK headers (unknwn.h, d3d11.h, dxgi*.h, dcomp.h).
+// COM vtable slot indices from Windows SDK headers (unknwn.h, d3d11.h, d3d11_1.h, dxgi*.h, dcomp.h).
 const (
 	// IUnknown
 	vtblIUnknownQueryInterface = 0
@@ -74,6 +69,10 @@ const (
 	// IDXGIDevice2: OfferResources=14, ReclaimResources=15, EnqueueSetEvent=16
 	vtblIDXGIDevice3Trim = 17
 
+	// IDXGIDevice4 (inherits IDXGIDevice3)
+	vtblIDXGIDevice4OfferResources1   = 18
+	vtblIDXGIDevice4ReclaimResources1 = 19
+
 	// IDXGIFactory (inherits IDXGIObject)
 	vtblIDXGIFactoryMakeWindowAssociation = 8
 
@@ -91,26 +90,29 @@ const (
 	vtblIDXGISwapChain1Present1 = 22
 
 	// IDXGISwapChain2 (inherits IDXGISwapChain1)
-	vtblIDXGISwapChain2SetMaximumFrameLatency          = 31
-	vtblIDXGISwapChain2GetMaximumFrameLatency          = 32
-	vtblIDXGISwapChain2GetFrameLatencyWaitableObject   = 33
+	vtblIDXGISwapChain2SetMaximumFrameLatency        = 31
+	vtblIDXGISwapChain2GetMaximumFrameLatency        = 32
+	vtblIDXGISwapChain2GetFrameLatencyWaitableObject = 33
 
 	// ID3D11Device (inherits IUnknown)
-	vtblID3D11DeviceCreateBuffer              = 3
-	vtblID3D11DeviceCreateTexture2D           = 5
-	vtblID3D11DeviceCreateShaderResourceView  = 7
-	vtblID3D11DeviceCreateRenderTargetView    = 9
-	vtblID3D11DeviceCreateDepthStencilView    = 10
-	vtblID3D11DeviceCreateVertexShader        = 12
-	vtblID3D11DeviceCreatePixelShader         = 15
-	vtblID3D11DeviceCreateBlendState          = 20
-	vtblID3D11DeviceCreateDepthStencilState   = 21
-	vtblID3D11DeviceCreateRasterizerState     = 22
-	vtblID3D11DeviceCreateSamplerState        = 23
-	vtblID3D11DeviceGetDeviceRemovedReason    = 39
-	vtblID3D11DeviceGetImmediateContext       = 40
+	vtblID3D11DeviceCreateBuffer             = 3
+	vtblID3D11DeviceCreateTexture2D          = 5
+	vtblID3D11DeviceCreateShaderResourceView = 7
+	vtblID3D11DeviceCreateRenderTargetView   = 9
+	vtblID3D11DeviceCreateDepthStencilView   = 10
+	vtblID3D11DeviceCreateInputLayout        = 11
+	vtblID3D11DeviceCreateVertexShader       = 12
+	vtblID3D11DeviceCreatePixelShader        = 15
+	vtblID3D11DeviceCreateBlendState         = 20
+	vtblID3D11DeviceCreateDepthStencilState  = 21
+	vtblID3D11DeviceCreateRasterizerState    = 22
+	vtblID3D11DeviceCreateSamplerState       = 23
+	vtblID3D11DeviceCheckFeatureSupport      = 33
+	vtblID3D11DeviceGetDeviceRemovedReason   = 39
+	vtblID3D11DeviceGetImmediateContext      = 40
 
-	// ID3D11DeviceContext (inherits ID3D11DeviceChild -> IUnknown)
+	// ID3D11DeviceContext (inherits ID3D11DeviceChild [slots 3..6] -> IUnknown [slots 0..2];
+	// ends at FinishCommandList = 114).
 	vtblID3D11DeviceContextVSSetConstantBuffers  = 7
 	vtblID3D11DeviceContextPSSetShaderResources  = 8
 	vtblID3D11DeviceContextPSSetShader           = 9
@@ -121,6 +123,7 @@ const (
 	vtblID3D11DeviceContextUnmap                 = 15
 	vtblID3D11DeviceContextPSSetConstantBuffers  = 16
 	vtblID3D11DeviceContextIASetInputLayout      = 17
+	vtblID3D11DeviceContextIASetVertexBuffers    = 18
 	vtblID3D11DeviceContextDrawInstanced         = 21
 	vtblID3D11DeviceContextIASetPrimitiveTopology = 24
 	vtblID3D11DeviceContextVSSetShaderResources  = 25
@@ -134,9 +137,21 @@ const (
 	vtblID3D11DeviceContextCopyResource          = 47
 	vtblID3D11DeviceContextUpdateSubresource     = 48
 	vtblID3D11DeviceContextClearRenderTargetView = 50
-	vtblID3D11DeviceContextClearDepthStencilView = 53
 	vtblID3D11DeviceContextClearState            = 110
 	vtblID3D11DeviceContextFlush                 = 111
+
+	// ID3D11DeviceContext1 (inherits ID3D11DeviceContext, starting at slot 115 in d3d11_1.h):
+	//   115: CopySubresourceRegion1
+	//   116: UpdateSubresource1
+	//   117: DiscardResource
+	//   118: DiscardView
+	//   119..124: {VS,HS,DS,GS,PS,CS}SetConstantBuffers1
+	//   125..130: {VS,HS,DS,GS,PS,CS}GetConstantBuffers1
+	//   131: SwapDeviceContextState
+	//   132: ClearView
+	//   133: DiscardView1
+	vtblID3D11DeviceContext1DiscardView = 118
+	vtblID3D11DeviceContext1ClearView   = 132
 
 	// ID3DBlob (inherits IUnknown)
 	vtblID3DBlobGetBufferPointer = 3
@@ -158,11 +173,12 @@ const (
 // DXGI & D3D11 constants from Windows SDK headers.
 const (
 	// DXGI_FORMAT
-	dxgiFormatUnknown         = 0
-	dxgiFormatR8G8R8A8Unorm   = 28
-	dxgiFormatD24UnormS8Uint  = 45
-	dxgiFormatR8Unorm         = 61
-	dxgiFormatB8G8R8A8Unorm   = 87
+	dxgiFormatUnknown        = 0
+	dxgiFormatR8G8R8A8Unorm  = 28
+	dxgiFormatR32Uint        = 42
+	dxgiFormatD24UnormS8Uint = 45
+	dxgiFormatR8Unorm        = 61
+	dxgiFormatB8G8R8A8Unorm  = 87
 
 	// DXGI_USAGE
 	dxgiUsageShaderInput        = 0x10
@@ -185,10 +201,20 @@ const (
 	// DXGI_MWA
 	dxgiMWANoAltEnter = 1 << 1
 
+	// DXGI_OFFER_RESOURCE_PRIORITY / FLAGS / RECLAIM_RESULTS (dxgi1_2.h, dxgi1_5.h)
+	dxgiOfferResourcePriorityLow          = 1
+	dxgiOfferResourcePriorityNormal       = 2
+	dxgiOfferResourcePriorityHigh         = 3
+	dxgiOfferResourceFlagAllowDecommit    = 0x1
+	dxgiReclaimResourceResultOK           = 0
+	dxgiReclaimResourceResultDiscarded    = 1
+	dxgiReclaimResourceResultNotCommitted = 2
+
 	// D3D11_USAGE
-	d3d11UsageDefault = 0
-	d3d11UsageDynamic = 2
-	d3d11UsageStaging = 3
+	d3d11UsageDefault   = 0
+	d3d11UsageImmutable = 1
+	d3d11UsageDynamic   = 2
+	d3d11UsageStaging   = 3
 
 	// D3D11_BIND_FLAG
 	d3d11BindVertexBuffer   = 0x1
@@ -205,8 +231,17 @@ const (
 	d3d11ResourceMiscBufferStructured = 0x40
 
 	// D3D11_MAP
-	d3d11MapRead         = 1
-	d3d11MapWriteDiscard = 4
+	d3d11MapRead             = 1
+	d3d11MapWriteDiscard     = 4
+	d3d11MapWriteNoOverwrite = 5
+
+	// D3D11_INPUT_CLASSIFICATION
+	d3d11InputPerVertexData   = 0
+	d3d11InputPerInstanceData = 1
+
+	// D3D11_FEATURE (d3d11.h)
+	d3d11FeatureD3D11Options  = 5
+	d3d11FeatureD3D11Options2 = 14
 
 	// D3D11_SRV_DIMENSION
 	d3d11SRVDimensionBuffer    = 1
@@ -217,10 +252,6 @@ const (
 
 	// D3D11_DSV_DIMENSION
 	d3d11DSVDimensionTexture2D = 3
-
-	// D3D11_CLEAR_FLAG
-	d3d11ClearDepth   = 0x1
-	d3d11ClearStencil = 0x2
 
 	// D3D11_PRIMITIVE_TOPOLOGY
 	d3d11PrimitiveTopologyTriangleList  = 4
@@ -249,6 +280,7 @@ const (
 
 	// D3D11_STENCIL_OP
 	d3d11StencilOpKeep    = 1
+	d3d11StencilOpZero    = 2
 	d3d11StencilOpReplace = 3
 
 	// D3D11_FILL_MODE / D3D11_CULL_MODE
@@ -477,4 +509,45 @@ type D3D11_MAPPED_SUBRESOURCE struct {
 	PData      uintptr
 	RowPitch   uint32
 	DepthPitch uint32
+}
+
+// D3D11_INPUT_ELEMENT_DESC describes a single vertex/instance input element (32 B on 64-bit).
+type D3D11_INPUT_ELEMENT_DESC struct {
+	SemanticName         uintptr
+	SemanticIndex        uint32
+	Format               uint32
+	InputSlot            uint32
+	AlignedByteOffset    uint32
+	InputSlotClass       uint32
+	InstanceDataStepRate uint32
+}
+
+// D3D11_FEATURE_DATA_D3D11_OPTIONS describes D3D11.1 driver feature support (56 B).
+type D3D11_FEATURE_DATA_D3D11_OPTIONS struct {
+	OutputMergerLogicOp                    int32
+	UAVOnlyRenderingForcedSampleCount      int32
+	DiscardAPIsSeenByDriver                int32
+	FlagsForUpdateAndCopySeenByDriver      int32
+	ClearView                              int32
+	CopyWithOverlap                        int32
+	ConstantBufferPartialUpdate            int32
+	ConstantBufferOffsetting               int32
+	MapNoOverwriteOnDynamicConstantBuffer  int32
+	MapNoOverwriteOnDynamicBufferSRV       int32
+	MultisampleRTVWithForcedSampleCountOne int32
+	SAD4ShaderInstructions                 int32
+	ExtendedDoublesShaderInstructions      int32
+	ExtendedResourceSharing                int32
+}
+
+// D3D11_FEATURE_DATA_D3D11_OPTIONS2 describes D3D11.3 driver feature support (32 B).
+type D3D11_FEATURE_DATA_D3D11_OPTIONS2 struct {
+	PSSpecifiedStencilRefSupported int32
+	TypedUAVLoadAdditionalFormats  int32
+	ROVsSupported                  int32
+	ConservativeRasterizationTier  uint32
+	TiledResourcesTier             uint32
+	MapOnDefaultTextures           int32
+	StandardSwizzle                int32
+	UnifiedMemoryArchitecture      int32
 }

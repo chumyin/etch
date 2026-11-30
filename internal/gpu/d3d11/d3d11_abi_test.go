@@ -27,7 +27,6 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		{"GUID", unsafe.Sizeof(GUID{}), 16},
 		{"FrameUniforms", unsafe.Sizeof(FrameUniforms{}), 16},
 		{"BlurUniforms", unsafe.Sizeof(BlurUniforms{}), 80},
-		{"drawUniforms", unsafe.Sizeof(drawUniforms{}), 16},
 		{"DXGI_RATIONAL", unsafe.Sizeof(DXGI_RATIONAL{}), 8},
 		{"DXGI_SAMPLE_DESC", unsafe.Sizeof(DXGI_SAMPLE_DESC{}), 8},
 		{"DXGI_RGBA", unsafe.Sizeof(DXGI_RGBA{}), 16},
@@ -49,6 +48,9 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		{"D3D11_RASTERIZER_DESC", unsafe.Sizeof(D3D11_RASTERIZER_DESC{}), 40},
 		{"D3D11_SAMPLER_DESC", unsafe.Sizeof(D3D11_SAMPLER_DESC{}), 52},
 		{"D3D11_MAPPED_SUBRESOURCE", unsafe.Sizeof(D3D11_MAPPED_SUBRESOURCE{}), 16},
+		{"D3D11_INPUT_ELEMENT_DESC", unsafe.Sizeof(D3D11_INPUT_ELEMENT_DESC{}), 32},
+		{"D3D11_FEATURE_DATA_D3D11_OPTIONS", unsafe.Sizeof(D3D11_FEATURE_DATA_D3D11_OPTIONS{}), 56},
+		{"D3D11_FEATURE_DATA_D3D11_OPTIONS2", unsafe.Sizeof(D3D11_FEATURE_DATA_D3D11_OPTIONS2{}), 32},
 		{"scene.Primitive", unsafe.Sizeof(scene.Primitive{}), 64},
 		{"scene.LayerGPU", unsafe.Sizeof(scene.LayerGPU{}), 64},
 		{"scene.ParamEntry", unsafe.Sizeof(scene.ParamEntry{}), 32},
@@ -94,6 +96,15 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		{"D3D11_SAMPLER_DESC.MaxLOD", unsafe.Offsetof(D3D11_SAMPLER_DESC{}.MaxLOD), 48},
 		{"D3D11_MAPPED_SUBRESOURCE.RowPitch", unsafe.Offsetof(D3D11_MAPPED_SUBRESOURCE{}.RowPitch), 8},
 		{"D3D11_MAPPED_SUBRESOURCE.DepthPitch", unsafe.Offsetof(D3D11_MAPPED_SUBRESOURCE{}.DepthPitch), 12},
+		{"D3D11_INPUT_ELEMENT_DESC.SemanticIndex", unsafe.Offsetof(D3D11_INPUT_ELEMENT_DESC{}.SemanticIndex), 8},
+		{"D3D11_INPUT_ELEMENT_DESC.Format", unsafe.Offsetof(D3D11_INPUT_ELEMENT_DESC{}.Format), 12},
+		{"D3D11_INPUT_ELEMENT_DESC.InputSlot", unsafe.Offsetof(D3D11_INPUT_ELEMENT_DESC{}.InputSlot), 16},
+		{"D3D11_INPUT_ELEMENT_DESC.AlignedByteOffset", unsafe.Offsetof(D3D11_INPUT_ELEMENT_DESC{}.AlignedByteOffset), 20},
+		{"D3D11_INPUT_ELEMENT_DESC.InputSlotClass", unsafe.Offsetof(D3D11_INPUT_ELEMENT_DESC{}.InputSlotClass), 24},
+		{"D3D11_INPUT_ELEMENT_DESC.InstanceDataStepRate", unsafe.Offsetof(D3D11_INPUT_ELEMENT_DESC{}.InstanceDataStepRate), 28},
+		{"D3D11_FEATURE_DATA_D3D11_OPTIONS.ClearView", unsafe.Offsetof(D3D11_FEATURE_DATA_D3D11_OPTIONS{}.ClearView), 16},
+		{"D3D11_FEATURE_DATA_D3D11_OPTIONS.MapNoOverwriteOnDynamicBufferSRV", unsafe.Offsetof(D3D11_FEATURE_DATA_D3D11_OPTIONS{}.MapNoOverwriteOnDynamicBufferSRV), 36},
+		{"D3D11_FEATURE_DATA_D3D11_OPTIONS2.UnifiedMemoryArchitecture", unsafe.Offsetof(D3D11_FEATURE_DATA_D3D11_OPTIONS2{}.UnifiedMemoryArchitecture), 28},
 		{"BlurUniforms.TexelX", unsafe.Offsetof(BlurUniforms{}.TexelX), 48},
 		{"BlurUniforms.HasTint", unsafe.Offsetof(BlurUniforms{}.HasTint), 64},
 		{"scene.Primitive.Flags", unsafe.Offsetof(scene.Primitive{}.Flags), 2},
@@ -126,6 +137,11 @@ func TestGUIDByteOrder(t *testing.T) {
 		want [16]byte
 	}{
 		{
+			"IID_IDXGIResource",
+			IID_IDXGIResource,
+			[16]byte{0xb4, 0x3a, 0x5f, 0x03, 0x2e, 0x48, 0x50, 0x4e, 0xb4, 0x1f, 0x8a, 0x7f, 0x8b, 0xd8, 0x96, 0x0b},
+		},
+		{
 			"IID_IDXGIDevice",
 			IID_IDXGIDevice,
 			[16]byte{0xfa, 0x77, 0xec, 0x54, 0x77, 0x13, 0xe6, 0x44, 0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c},
@@ -134,6 +150,11 @@ func TestGUIDByteOrder(t *testing.T) {
 			"IID_IDXGIDevice3",
 			IID_IDXGIDevice3,
 			[16]byte{0x6c, 0x89, 0x07, 0x60, 0x44, 0x32, 0xfd, 0x4a, 0xbf, 0x18, 0xa6, 0xd3, 0xbe, 0xda, 0x50, 0x23},
+		},
+		{
+			"IID_IDXGIDevice4",
+			IID_IDXGIDevice4,
+			[16]byte{0x5f, 0xf9, 0xb4, 0x95, 0xda, 0xd8, 0xa4, 0x4c, 0x9e, 0xe6, 0x3b, 0x76, 0xd5, 0x96, 0x8a, 0x10},
 		},
 		{
 			"IID_IDXGIAdapter",
@@ -159,6 +180,11 @@ func TestGUIDByteOrder(t *testing.T) {
 			"IID_ID3D11Texture2D",
 			IID_ID3D11Texture2D,
 			[16]byte{0xf2, 0xaa, 0x15, 0x6f, 0x08, 0xd2, 0x89, 0x4e, 0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c},
+		},
+		{
+			"IID_ID3D11DeviceContext1",
+			IID_ID3D11DeviceContext1,
+			[16]byte{0xaa, 0x6f, 0x2c, 0xbb, 0xfb, 0xb5, 0x82, 0x40, 0x8e, 0x6b, 0x38, 0x8b, 0x8c, 0xfa, 0x90, 0xe1},
 		},
 		{
 			"IID_IDCompositionDevice",
@@ -205,6 +231,8 @@ func TestVtableSlots(t *testing.T) {
 		{"IDXGIObject::GetParent", vtblIDXGIObjectGetParent, 6},
 		{"IDXGIDevice::GetAdapter", vtblIDXGIDeviceGetAdapter, 7},
 		{"IDXGIDevice3::Trim", vtblIDXGIDevice3Trim, 17},
+		{"IDXGIDevice4::OfferResources1", vtblIDXGIDevice4OfferResources1, 18},
+		{"IDXGIDevice4::ReclaimResources1", vtblIDXGIDevice4ReclaimResources1, 19},
 		{"IDXGIFactory2::CreateSwapChainForHwnd", vtblIDXGIFactory2CreateSwapChainForHwnd, 15},
 		{"IDXGIFactory2::CreateSwapChainForComposition", vtblIDXGIFactory2CreateSwapChainForComposition, 24},
 		{"IDXGISwapChain::GetBuffer", vtblIDXGISwapChainGetBuffer, 9},
@@ -217,12 +245,14 @@ func TestVtableSlots(t *testing.T) {
 		{"ID3D11Device::CreateShaderResourceView", vtblID3D11DeviceCreateShaderResourceView, 7},
 		{"ID3D11Device::CreateRenderTargetView", vtblID3D11DeviceCreateRenderTargetView, 9},
 		{"ID3D11Device::CreateDepthStencilView", vtblID3D11DeviceCreateDepthStencilView, 10},
+		{"ID3D11Device::CreateInputLayout", vtblID3D11DeviceCreateInputLayout, 11},
 		{"ID3D11Device::CreateVertexShader", vtblID3D11DeviceCreateVertexShader, 12},
 		{"ID3D11Device::CreatePixelShader", vtblID3D11DeviceCreatePixelShader, 15},
 		{"ID3D11Device::CreateBlendState", vtblID3D11DeviceCreateBlendState, 20},
 		{"ID3D11Device::CreateDepthStencilState", vtblID3D11DeviceCreateDepthStencilState, 21},
 		{"ID3D11Device::CreateRasterizerState", vtblID3D11DeviceCreateRasterizerState, 22},
 		{"ID3D11Device::CreateSamplerState", vtblID3D11DeviceCreateSamplerState, 23},
+		{"ID3D11Device::CheckFeatureSupport", vtblID3D11DeviceCheckFeatureSupport, 33},
 		{"ID3D11Device::GetDeviceRemovedReason", vtblID3D11DeviceGetDeviceRemovedReason, 39},
 		{"ID3D11DeviceContext::VSSetConstantBuffers", vtblID3D11DeviceContextVSSetConstantBuffers, 7},
 		{"ID3D11DeviceContext::PSSetShaderResources", vtblID3D11DeviceContextPSSetShaderResources, 8},
@@ -234,6 +264,7 @@ func TestVtableSlots(t *testing.T) {
 		{"ID3D11DeviceContext::Unmap", vtblID3D11DeviceContextUnmap, 15},
 		{"ID3D11DeviceContext::PSSetConstantBuffers", vtblID3D11DeviceContextPSSetConstantBuffers, 16},
 		{"ID3D11DeviceContext::IASetInputLayout", vtblID3D11DeviceContextIASetInputLayout, 17},
+		{"ID3D11DeviceContext::IASetVertexBuffers", vtblID3D11DeviceContextIASetVertexBuffers, 18},
 		{"ID3D11DeviceContext::DrawInstanced", vtblID3D11DeviceContextDrawInstanced, 21},
 		{"ID3D11DeviceContext::IASetPrimitiveTopology", vtblID3D11DeviceContextIASetPrimitiveTopology, 24},
 		{"ID3D11DeviceContext::OMSetRenderTargets", vtblID3D11DeviceContextOMSetRenderTargets, 33},
@@ -246,9 +277,10 @@ func TestVtableSlots(t *testing.T) {
 		{"ID3D11DeviceContext::CopyResource", vtblID3D11DeviceContextCopyResource, 47},
 		{"ID3D11DeviceContext::UpdateSubresource", vtblID3D11DeviceContextUpdateSubresource, 48},
 		{"ID3D11DeviceContext::ClearRenderTargetView", vtblID3D11DeviceContextClearRenderTargetView, 50},
-		{"ID3D11DeviceContext::ClearDepthStencilView", vtblID3D11DeviceContextClearDepthStencilView, 53},
 		{"ID3D11DeviceContext::ClearState", vtblID3D11DeviceContextClearState, 110},
 		{"ID3D11DeviceContext::Flush", vtblID3D11DeviceContextFlush, 111},
+		{"ID3D11DeviceContext1::DiscardView", vtblID3D11DeviceContext1DiscardView, 118},
+		{"ID3D11DeviceContext1::ClearView", vtblID3D11DeviceContext1ClearView, 132},
 		{"IDCompositionDevice::Commit", vtblIDCompositionDeviceCommit, 3},
 		{"IDCompositionDevice::CreateTargetForHwnd", vtblIDCompositionDeviceCreateTargetForHwnd, 6},
 		{"IDCompositionDevice::CreateVisual", vtblIDCompositionDeviceCreateVisual, 7},
@@ -269,6 +301,16 @@ func TestD3D11ConstantsAndDeviceRemoved(t *testing.T) {
 		want uint32
 	}{
 		{"D3D11_RESOURCE_MISC_BUFFER_STRUCTURED", d3d11ResourceMiscBufferStructured, 0x40},
+		{"DXGI_FORMAT_R32_UINT", dxgiFormatR32Uint, 42},
+		{"D3D11_USAGE_IMMUTABLE", d3d11UsageImmutable, 1},
+		{"D3D11_MAP_WRITE_NO_OVERWRITE", d3d11MapWriteNoOverwrite, 5},
+		{"D3D11_INPUT_PER_INSTANCE_DATA", d3d11InputPerInstanceData, 1},
+		{"D3D11_FEATURE_D3D11_OPTIONS", d3d11FeatureD3D11Options, 5},
+		{"D3D11_FEATURE_D3D11_OPTIONS2", d3d11FeatureD3D11Options2, 14},
+		{"DXGI_OFFER_RESOURCE_PRIORITY_NORMAL", dxgiOfferResourcePriorityNormal, 2},
+		{"DXGI_OFFER_RESOURCE_FLAG_ALLOW_DECOMMIT", dxgiOfferResourceFlagAllowDecommit, 1},
+		{"DXGI_RECLAIM_RESOURCE_RESULT_DISCARDED", dxgiReclaimResourceResultDiscarded, 1},
+		{"DXGI_RECLAIM_RESOURCE_RESULT_NOT_COMMITTED", dxgiReclaimResourceResultNotCommitted, 2},
 		{"D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST", d3d11PrimitiveTopologyTriangleList, 4},
 		{"D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP", d3d11PrimitiveTopologyTriangleStrip, 5},
 		{"D3D11_BLEND_ZERO", d3d11BlendZero, 1},
@@ -278,6 +320,7 @@ func TestD3D11ConstantsAndDeviceRemoved(t *testing.T) {
 		{"D3D11_COMPARISON_EQUAL", d3d11ComparisonEqual, 3},
 		{"D3D11_COMPARISON_ALWAYS", d3d11ComparisonAlways, 8},
 		{"D3D11_STENCIL_OP_KEEP", d3d11StencilOpKeep, 1},
+		{"D3D11_STENCIL_OP_ZERO", d3d11StencilOpZero, 2},
 		{"D3D11_STENCIL_OP_REPLACE", d3d11StencilOpReplace, 3},
 		{"DXGI_ERROR_DEVICE_REMOVED", dxgiErrorDeviceRemoved, 0x887A0005},
 		{"DXGI_ERROR_DEVICE_HUNG", dxgiErrorDeviceHung, 0x887A0006},
@@ -314,17 +357,13 @@ func TestEmbeddedHLSLShaderEntryPoints(t *testing.T) {
 	entries := []string{
 		"vs_quad",
 		"vs_sdf",
-		"vs_shadow",
 		"vs_fullscreen",
 		"ps_sdf",
-		"ps_rect",
-		"ps_shadow",
 		"ps_glyph_mask",
 		"ps_glyph_color",
 		"ps_glyph_subpixel",
 		"ps_image",
 		"ps_clip_mask",
-		"ps_clear",
 		"ps_blur_downsample",
 		"ps_blur_upsample",
 		"ps_backdrop_composite",
@@ -334,6 +373,14 @@ func TestEmbeddedHLSLShaderEntryPoints(t *testing.T) {
 		if !strings.Contains(shaderSource, entry+"(") {
 			t.Errorf("shaders.hlsl missing entry point %q", entry)
 		}
+	}
+	for _, dead := range []string{"vs_shadow", "ps_rect", "ps_shadow", "ps_clear", "DrawCB"} {
+		if strings.Contains(shaderSource, dead) {
+			t.Errorf("shaders.hlsl still contains removed symbol %q", dead)
+		}
+	}
+	if !strings.Contains(shaderSource, "PRIM_INDEX") {
+		t.Error("shaders.hlsl missing PRIM_INDEX vertex input semantic")
 	}
 	if strings.Contains(shaderSource, "tex0.Sample(") {
 		t.Error("shaders.hlsl still calls tex0.Sample(...) instead of tex0.SampleLevel(..., 0.0)")

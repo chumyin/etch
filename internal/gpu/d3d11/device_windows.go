@@ -5,6 +5,7 @@ package d3d11
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -18,23 +19,30 @@ var (
 	sharedDevice *Device
 )
 
-// Device owns the Direct3D 11 device, immediate context, DXGI factory,
-// shared DirectComposition device, compiled SM 5.0 shaders, and immutable
-// pipeline state objects.
+// Device owns the Direct3D 11 device, immediate context, optional D3D11.1 /
+// DXGI 1.5 extensions, DXGI factory, shared DirectComposition device, compiled
+// SM 5.0 shaders, and immutable pipeline state objects.
 type Device struct {
 	core         *device.Core
 	d3dDev       uintptr
 	d3dCtx       uintptr
+	d3dCtx1      uintptr
 	dxgiDev3     uintptr
+	dxgiDev4     uintptr
 	dxgiFactory2 uintptr
 	dcompDev     uintptr
 	software     bool
 
+	hasMapNoOverwriteSRV bool
+	hasClearView         bool
+	unifiedMemory        bool
+
 	ctxMu sync.Mutex
 
-	vsQuad       uintptr
-	vsSDF        uintptr
-	vsFullscreen uintptr
+	vsQuad        uintptr
+	vsSDF         uintptr
+	vsFullscreen  uintptr
+	primIdxLayout uintptr
 
 	psSDF               uintptr
 	psGlyphMask         uintptr
@@ -42,7 +50,6 @@ type Device struct {
 	psGlyphSubpixel     uintptr
 	psImage             uintptr
 	psClipMask          uintptr
-	psClear             uintptr
 	psBlurDownsample    uintptr
 	psBlurUpsample      uintptr
 	psBackdropComposite uintptr
@@ -56,6 +63,7 @@ type Device struct {
 	dssDisabled     uintptr
 	dssStencilWrite uintptr
 	dssStencilTest  uintptr
+	dssStencilClear uintptr
 
 	rsScissor     uintptr
 	samplerLinear uintptr
@@ -113,12 +121,25 @@ func NewDevice() (*Device, error) {
 		software: software,
 	}
 
+	d.d3dCtx1 = comQueryInterface(d3dCtx, &IID_ID3D11DeviceContext1)
+
+	var opts1 D3D11_FEATURE_DATA_D3D11_OPTIONS
+	if hr := comCall3(d3dDev, vtblID3D11DeviceCheckFeatureSupport, d3d11FeatureD3D11Options, uintptr(unsafe.Pointer(&opts1)), unsafe.Sizeof(opts1)); !comFailed(hr) {
+		d.hasMapNoOverwriteSRV = opts1.MapNoOverwriteOnDynamicBufferSRV != 0
+		d.hasClearView = opts1.ClearView != 0
+	}
+	var opts2 D3D11_FEATURE_DATA_D3D11_OPTIONS2
+	if hr := comCall3(d3dDev, vtblID3D11DeviceCheckFeatureSupport, d3d11FeatureD3D11Options2, uintptr(unsafe.Pointer(&opts2)), unsafe.Sizeof(opts2)); !comFailed(hr) {
+		d.unifiedMemory = opts2.UnifiedMemoryArchitecture != 0
+	}
+
 	dxgiDev := comQueryInterface(d3dDev, &IID_IDXGIDevice)
 	if dxgiDev == 0 {
 		d.Close()
 		return nil, fmt.Errorf("d3d11: ID3D11Device does not implement IDXGIDevice")
 	}
 	d.dxgiDev3 = comQueryInterface(d3dDev, &IID_IDXGIDevice3)
+	d.dxgiDev4 = comQueryInterface(d3dDev, &IID_IDXGIDevice4)
 
 	var adapter uintptr
 	if hr := comCall1(dxgiDev, vtblIDXGIDeviceGetAdapter, uintptr(unsafe.Pointer(&adapter))); comFailed(hr) || adapter == 0 {
@@ -225,6 +246,18 @@ func (d *Device) invalidateShared() {
 	sharedMu.Unlock()
 }
 
+// onDeviceLost invalidates the shared Device singleton and propagates device loss
+// to d.core outside ctxMu so Core.MarkLost never deadlocks on ctxMu.
+func (d *Device) onDeviceLost() {
+	if d == nil {
+		return
+	}
+	d.invalidateShared()
+	if d.core != nil {
+		d.core.MarkLost()
+	}
+}
+
 func (d *Device) acquireDCompDevice() (uintptr, error) {
 	if d.closed.Load() {
 		return 0, fmt.Errorf("d3d11: device is closed")
@@ -292,13 +325,13 @@ func (d *Device) Close() {
 		&d.vsQuad,
 		&d.vsSDF,
 		&d.vsFullscreen,
+		&d.primIdxLayout,
 		&d.psSDF,
 		&d.psGlyphMask,
 		&d.psGlyphColor,
 		&d.psGlyphSubpixel,
 		&d.psImage,
 		&d.psClipMask,
-		&d.psClear,
 		&d.psBlurDownsample,
 		&d.psBlurUpsample,
 		&d.psBackdropComposite,
@@ -310,10 +343,13 @@ func (d *Device) Close() {
 		&d.dssDisabled,
 		&d.dssStencilWrite,
 		&d.dssStencilTest,
+		&d.dssStencilClear,
 		&d.rsScissor,
 		&d.samplerLinear,
 		&d.dxgiFactory2,
+		&d.dxgiDev4,
 		&d.dxgiDev3,
+		&d.d3dCtx1,
 	} {
 		comRelease(*p)
 		*p = 0
@@ -364,6 +400,34 @@ func (d *Device) compileShaders() error {
 			return hresultErr("CreateVertexShader("+spec.entry+")", hr)
 		}
 		*spec.dst = shader
+		if spec.entry == "vs_quad" {
+			semName := []byte("PRIM_INDEX\x00")
+			elem := D3D11_INPUT_ELEMENT_DESC{
+				SemanticName:         uintptr(unsafe.Pointer(&semName[0])),
+				SemanticIndex:        0,
+				Format:               dxgiFormatR32Uint,
+				InputSlot:            0,
+				AlignedByteOffset:    0,
+				InputSlotClass:       d3d11InputPerInstanceData,
+				InstanceDataStepRate: 1,
+			}
+			var layout uintptr
+			lhr := comCall5(
+				d.d3dDev,
+				vtblID3D11DeviceCreateInputLayout,
+				uintptr(unsafe.Pointer(&elem)),
+				1,
+				uintptr(unsafe.Pointer(&bc[0])),
+				uintptr(len(bc)),
+				uintptr(unsafe.Pointer(&layout)),
+			)
+			runtime.KeepAlive(semName)
+			runtime.KeepAlive(bc)
+			if comFailed(lhr) || layout == 0 {
+				return hresultErr("CreateInputLayout(PRIM_INDEX)", lhr)
+			}
+			d.primIdxLayout = layout
+		}
 	}
 
 	psSpecs := []struct {
@@ -376,7 +440,6 @@ func (d *Device) compileShaders() error {
 		{&d.psGlyphSubpixel, "ps_glyph_subpixel"},
 		{&d.psImage, "ps_image"},
 		{&d.psClipMask, "ps_clip_mask"},
-		{&d.psClear, "ps_clear"},
 		{&d.psBlurDownsample, "ps_blur_downsample"},
 		{&d.psBlurUpsample, "ps_blur_upsample"},
 		{&d.psBackdropComposite, "ps_backdrop_composite"},
@@ -419,13 +482,16 @@ func (d *Device) createStates() error {
 		return err
 	}
 
-	if d.dssDisabled, err = d.createDepthStencilState(false, false); err != nil {
+	if d.dssDisabled, err = d.createDepthStencilState(false, 0xFF, d3d11StencilOpKeep, d3d11ComparisonAlways); err != nil {
 		return err
 	}
-	if d.dssStencilWrite, err = d.createDepthStencilState(true, true); err != nil {
+	if d.dssStencilWrite, err = d.createDepthStencilState(true, 0xFF, d3d11StencilOpReplace, d3d11ComparisonAlways); err != nil {
 		return err
 	}
-	if d.dssStencilTest, err = d.createDepthStencilState(true, false); err != nil {
+	if d.dssStencilTest, err = d.createDepthStencilState(true, 0x00, d3d11StencilOpKeep, d3d11ComparisonEqual); err != nil {
+		return err
+	}
+	if d.dssStencilClear, err = d.createDepthStencilState(true, 0xFF, d3d11StencilOpZero, d3d11ComparisonAlways); err != nil {
 		return err
 	}
 
@@ -489,7 +555,7 @@ func (d *Device) createBlendState(enable, dualSource bool, writeMask uint8) (uin
 	return out, nil
 }
 
-func (d *Device) createDepthStencilState(stencilEnable, writePass bool) (uintptr, error) {
+func (d *Device) createDepthStencilState(stencilEnable bool, writeMask uint8, stencilOp, stencilFunc uint32) (uintptr, error) {
 	defaultOp := D3D11_DEPTH_STENCILOP_DESC{
 		StencilFailOp:      d3d11StencilOpKeep,
 		StencilDepthFailOp: d3d11StencilOpKeep,
@@ -500,22 +566,15 @@ func (d *Device) createDepthStencilState(stencilEnable, writePass bool) (uintptr
 		DepthEnable:      0,
 		DepthFunc:        d3d11ComparisonAlways,
 		StencilReadMask:  0xFF,
-		StencilWriteMask: 0xFF,
+		StencilWriteMask: writeMask,
 		FrontFace:        defaultOp,
 		BackFace:         defaultOp,
 	}
 	if stencilEnable {
 		desc.StencilEnable = 1
 		op := defaultOp
-		if writePass {
-			desc.StencilWriteMask = 0xFF
-			op.StencilPassOp = d3d11StencilOpReplace
-			op.StencilFunc = d3d11ComparisonAlways
-		} else {
-			desc.StencilWriteMask = 0x00
-			op.StencilPassOp = d3d11StencilOpKeep
-			op.StencilFunc = d3d11ComparisonEqual
-		}
+		op.StencilPassOp = stencilOp
+		op.StencilFunc = stencilFunc
 		desc.FrontFace = op
 		desc.BackFace = op
 	}
