@@ -19,20 +19,21 @@ var (
 type psoKind uint8
 
 const (
-	psoRect psoKind = iota
+	psoRectShadow psoKind = iota
 	psoGlyphMask
 	psoGlyphColor
 	psoGlyphSubpixel
 	psoImage
-	psoShadow
-	psoBackdropBlur // unused direct shader; uses psoBlurDown/Up/Composite
 	psoClipMask
 	psoClear
 	psoBlurDown
 	psoBlurUp
 	psoBackdropComposite
 	psoStencilWrite
+	psoKindSentinel
 )
+
+const psoKindCount = int(psoKindSentinel)
 
 type psoKey struct {
 	kind       psoKind
@@ -42,8 +43,6 @@ type psoKey struct {
 
 // Device owns the shared Metal GPU device, command queue, precompiled shader
 // library, sampler states, depth-stencil states, and compiled PSO cache.
-const psoKindCount = 13
-
 type Device struct {
 	mtlDev   id
 	queue    id
@@ -88,6 +87,9 @@ func SharedDevice() (*Device, error) {
 // NewDevice creates an isolated Metal Device, command queue, shader library,
 // samplers, and stencil states.
 func NewDevice() (*Device, error) {
+	pool := poolPush()
+	defer poolPop(pool)
+
 	mtlDev := id(fnMTLCreateSystemDefaultDevice())
 	if mtlDev == 0 {
 		return nil, fmt.Errorf("metal: MTLCreateSystemDefaultDevice returned nil")
@@ -116,8 +118,8 @@ func NewDevice() (*Device, error) {
 	}
 
 	funcNames := []string{
-		"vs_quad", "vs_shadow", "vs_fullscreen",
-		"fs_rect", "fs_shadow", "fs_glyph_mask", "fs_glyph_color",
+		"vs_quad", "vs_sdf", "vs_fullscreen",
+		"fs_sdf", "fs_glyph_mask", "fs_glyph_color",
 		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
 		"fs_clear", "fs_blur_downsample", "fs_blur_upsample",
 		"fs_backdrop_composite", "fs_stencil_write",
@@ -137,18 +139,17 @@ func NewDevice() (*Device, error) {
 	d.dssStencilWrite = d.createDepthStencilState(true, true)
 	d.dssStencilTest = d.createDepthStencilState(true, false)
 
-	// Warm common BGRA8Unorm and RGBA8Unorm pipelines up front so first frame has zero stalls.
-	for _, cls := range []scene.ShaderClass{
-		scene.ShaderRect, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
-		scene.ShaderGlyphSubpixel, scene.ShaderImage, scene.ShaderShadow,
-		scene.ShaderClipMask,
+	// Warm common BGRA8Unorm and RGBA8Unorm pipelines without stencil up front;
+	// Stencil8 PSOs are compiled lazily on the first ClipStencil frame.
+	for _, k := range []psoKind{
+		psoRectShadow, psoGlyphMask, psoGlyphColor,
+		psoGlyphSubpixel, psoImage, psoClipMask,
 	} {
-		k := psoKindForClass(cls)
-		if _, err := d.pipeline(k, mtlPixelFormatBGRA8Unorm, mtlPixelFormatStencil8); err != nil {
+		if _, err := d.pipeline(k, mtlPixelFormatBGRA8Unorm, 0); err != nil {
 			d.Close()
 			return nil, err
 		}
-		if _, err := d.pipeline(k, mtlPixelFormatRGBA8Unorm, mtlPixelFormatStencil8); err != nil {
+		if _, err := d.pipeline(k, mtlPixelFormatRGBA8Unorm, 0); err != nil {
 			d.Close()
 			return nil, err
 		}
@@ -237,14 +238,12 @@ func psoKindForClass(c scene.ShaderClass) psoKind {
 		return psoGlyphSubpixel
 	case scene.ShaderImage:
 		return psoImage
-	case scene.ShaderShadow:
-		return psoShadow
 	case scene.ShaderBackdropBlur:
 		return psoBackdropComposite
 	case scene.ShaderClipMask:
 		return psoClipMask
 	default:
-		return psoRect
+		return psoRectShadow
 	}
 }
 
@@ -352,8 +351,8 @@ func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error)
 
 func psoShaderSpec(kind psoKind) (vs, fs string, blend bool, colorMask uint64) {
 	switch kind {
-	case psoRect:
-		return "vs_quad", "fs_rect", true, mtlColorWriteMaskAll
+	case psoRectShadow:
+		return "vs_sdf", "fs_sdf", true, mtlColorWriteMaskAll
 	case psoGlyphMask:
 		return "vs_quad", "fs_glyph_mask", true, mtlColorWriteMaskAll
 	case psoGlyphColor:
@@ -362,8 +361,6 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend bool, colorMask uint64) {
 		return "vs_quad", "fs_glyph_subpixel", true, mtlColorWriteMaskAll
 	case psoImage:
 		return "vs_quad", "fs_image", true, mtlColorWriteMaskAll
-	case psoShadow:
-		return "vs_shadow", "fs_shadow", true, mtlColorWriteMaskAll
 	case psoClipMask:
 		return "vs_quad", "fs_clip_mask", true, mtlColorWriteMaskAll
 	case psoClear:
@@ -375,8 +372,8 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend bool, colorMask uint64) {
 	case psoBackdropComposite:
 		return "vs_fullscreen", "fs_backdrop_composite", true, mtlColorWriteMaskAll
 	case psoStencilWrite:
-		return "vs_quad", "fs_stencil_write", false, mtlColorWriteMaskNone
+		return "vs_sdf", "fs_stencil_write", false, mtlColorWriteMaskNone
 	default:
-		return "vs_quad", "fs_rect", true, mtlColorWriteMaskAll
+		return "vs_sdf", "fs_sdf", true, mtlColorWriteMaskAll
 	}
 }

@@ -34,7 +34,6 @@ var (
 
 // Metal enums & constants.
 const (
-	mtlPixelFormatA8Unorm     uint64 = 1
 	mtlPixelFormatR8Unorm     uint64 = 10
 	mtlPixelFormatRGBA8Unorm  uint64 = 70
 	mtlPixelFormatBGRA8Unorm  uint64 = 80
@@ -45,17 +44,13 @@ const (
 	mtlStorageModePrivate    uint64 = 2
 	mtlStorageModeMemoryless uint64 = 3
 
-	mtlResourceStorageModeShared  uint64 = mtlStorageModeShared << 4
-	mtlResourceStorageModePrivate uint64 = mtlStorageModePrivate << 4
+	mtlResourceStorageModeShared uint64 = mtlStorageModeShared << 4
 
-	mtlPurgeableStateKeepCurrent uint64 = 1
 	mtlPurgeableStateNonVolatile uint64 = 2
 	mtlPurgeableStateVolatile    uint64 = 3
 	mtlPurgeableStateEmpty       uint64 = 4
 
-	mtlTextureType2D            uint64 = 2
 	mtlTextureUsageShaderRead   uint64 = 1 << 0
-	mtlTextureUsageShaderWrite  uint64 = 1 << 1
 	mtlTextureUsageRenderTarget uint64 = 1 << 2
 
 	mtlLoadActionDontCare uint64 = 0
@@ -65,8 +60,8 @@ const (
 	mtlStoreActionDontCare uint64 = 0
 	mtlStoreActionStore    uint64 = 1
 
-	mtlPrimitiveTypeTriangle uint64 = 3
-	mtlCullModeNone          uint64 = 0
+	mtlPrimitiveTypeTriangle      uint64 = 3
+	mtlPrimitiveTypeTriangleStrip uint64 = 4
 
 	mtlCompareFunctionAlways uint64 = 7
 	mtlCompareFunctionEqual  uint64 = 2
@@ -77,10 +72,9 @@ const (
 	mtlColorWriteMaskNone uint64 = 0
 	mtlColorWriteMaskAll  uint64 = 0xf
 
-	mtlBlendFactorZero                 uint64 = 0
-	mtlBlendFactorOne                  uint64 = 1
-	mtlBlendFactorOneMinusSourceAlpha  uint64 = 5
-	mtlBlendOperationAdd               uint64 = 0
+	mtlBlendFactorOne                 uint64 = 1
+	mtlBlendFactorOneMinusSourceAlpha uint64 = 5
+	mtlBlendOperationAdd              uint64 = 0
 
 	mtlSamplerMinMagFilterNearest    uint64 = 0
 	mtlSamplerMinMagFilterLinear     uint64 = 1
@@ -114,118 +108,110 @@ type cgSize struct {
 }
 
 var (
-	clsNSString                       objc.Class
-	clsMTLTextureDescriptor           objc.Class
-	clsMTLRenderPipelineDescriptor    objc.Class
-	clsMTLRenderPassDescriptor        objc.Class
-	clsMTLDepthStencilDescriptor      objc.Class
-	clsMTLStencilDescriptor           objc.Class
-	clsMTLSamplerDescriptor           objc.Class
-	clsMTLCompileOptions              objc.Class
+	clsNSString                    objc.Class
+	clsMTLTextureDescriptor        objc.Class
+	clsMTLRenderPipelineDescriptor objc.Class
+	clsMTLRenderPassDescriptor     objc.Class
+	clsMTLDepthStencilDescriptor   objc.Class
+	clsMTLStencilDescriptor        objc.Class
+	clsMTLSamplerDescriptor        objc.Class
 
 	selAlloc                            sel
 	selInit                             sel
 	selRelease                          sel
 	selRetain                           sel
-	selName                             sel
 	selLocalizedDescription             sel
 	selUTF8String                       sel
 	selStringWithUTF8String             sel
 
-	selNewCommandQueue                  sel
-	selNewLibraryWithDataError          sel
-	selNewLibraryWithSourceOptionsError sel
-	selNewFunctionWithName              sel
+	selNewCommandQueue                     sel
+	selNewLibraryWithDataError             sel
+	selNewLibraryWithSourceOptionsError    sel
+	selNewFunctionWithName                 sel
 	selNewRenderPipelineStateWithDescError sel
-	selNewDepthStencilStateWithDesc     sel
-	selNewSamplerStateWithDesc          sel
-	selNewBufferWithLengthOptions       sel
-	selNewTextureWithDescriptor         sel
-	selContents                         sel
-	selLength                           sel
-	selDidModifyRange                   sel
-	selSetPurgeableState                sel
+	selNewDepthStencilStateWithDesc        sel
+	selNewSamplerStateWithDesc             sel
+	selNewBufferWithLengthOptions          sel
+	selNewTextureWithDescriptor            sel
+	selContents                            sel
+	selSetPurgeableState                   sel
 
 	selTexture2DDescriptorWithPixelFormat sel
-	selSetUsage                         sel
-	selSetStorageMode                   sel
+	selSetUsage                           sel
+	selSetStorageMode                     sel
 
-	selRenderPassDescriptor             sel
-	selSetVertexFunction                sel
-	selSetFragmentFunction              sel
-	selSetStencilAttachmentPixelFormat  sel
-	selColorAttachments                 sel
-	selObjectAtIndexedSubscript         sel
-	selSetPixelFormat                   sel
-	selSetBlendingEnabled               sel
-	selSetRgbBlendOperation             sel
-	selSetAlphaBlendOperation           sel
-	selSetSourceRGBBlendFactor          sel
-	selSetDestinationRGBBlendFactor     sel
-	selSetSourceAlphaBlendFactor        sel
-	selSetDestinationAlphaBlendFactor   sel
-	selSetWriteMask                     sel
+	selRenderPassDescriptor            sel
+	selSetVertexFunction               sel
+	selSetFragmentFunction             sel
+	selSetStencilAttachmentPixelFormat sel
+	selColorAttachments                sel
+	selObjectAtIndexedSubscript        sel
+	selSetPixelFormat                  sel
+	selSetBlendingEnabled              sel
+	selSetRgbBlendOperation            sel
+	selSetAlphaBlendOperation          sel
+	selSetSourceRGBBlendFactor         sel
+	selSetDestinationRGBBlendFactor    sel
+	selSetSourceAlphaBlendFactor       sel
+	selSetDestinationAlphaBlendFactor  sel
+	selSetWriteMask                    sel
 
-	selSetStencilCompareFunction        sel
-	selSetStencilFailureOperation       sel
-	selSetDepthFailureOperation         sel
-	selSetDepthStencilPassOperation     sel
-	selSetReadMask                      sel
-	selSetFrontFaceStencil              sel
-	selSetBackFaceStencil               sel
+	selSetStencilCompareFunction    sel
+	selSetStencilFailureOperation   sel
+	selSetDepthFailureOperation     sel
+	selSetDepthStencilPassOperation sel
+	selSetReadMask                  sel
+	selSetFrontFaceStencil          sel
+	selSetBackFaceStencil           sel
 
-	selSetMinFilter                     sel
-	selSetMagFilter                     sel
-	selSetSAddressMode                  sel
-	selSetTAddressMode                  sel
+	selSetMinFilter    sel
+	selSetMagFilter    sel
+	selSetSAddressMode sel
+	selSetTAddressMode sel
 
-	selSetTexture                       sel
-	selSetLoadAction                    sel
-	selSetStoreAction                   sel
-	selSetClearColor                    sel
-	selSetClearStencil                  sel
-	selStencilAttachment                sel
+	selSetTexture        sel
+	selSetLoadAction     sel
+	selSetStoreAction    sel
+	selSetClearColor     sel
+	selSetClearStencil   sel
+	selStencilAttachment sel
 
-	selCommandBuffer                    sel
-	selCommandBufferWithUnretainedRefs  sel
-	selBlitCommandEncoder               sel
-	selRenderCommandEncoderWithDesc     sel
-	selEndEncoding                      sel
-	selPresentDrawable                  sel
-	selCommit                           sel
-	selWaitUntilCompleted               sel
-	selWaitUntilScheduled               sel
+	selCommandBuffer                   sel
+	selCommandBufferWithUnretainedRefs sel
+	selBlitCommandEncoder              sel
+	selRenderCommandEncoderWithDesc    sel
+	selEndEncoding                     sel
+	selPresentDrawable                 sel
+	selCommit                          sel
+	selWaitUntilCompleted              sel
 
-	selSetRenderPipelineState           sel
-	selSetDepthStencilState             sel
-	selSetStencilReferenceValue         sel
-	selSetCullMode                      sel
-	selSetViewport                      sel
-	selSetScissorRect                   sel
-	selSetVertexBufferOffsetAtIndex     sel
-	selSetVertexBytesLengthAtIndex      sel
-	selSetFragmentBufferOffsetAtIndex   sel
-	selSetFragmentBytesLengthAtIndex    sel
-	selSetFragmentTextureAtIndex        sel
-	selSetFragmentSamplerStateAtIndex   sel
-	selDrawPrimitivesVertexStartCount   sel
-	selDrawPrimitivesInstanced          sel
+	selSetRenderPipelineState        sel
+	selSetDepthStencilState          sel
+	selSetStencilReferenceValue      sel
+	selSetViewport                   sel
+	selSetScissorRect                sel
+	selSetVertexBufferOffsetAtIndex  sel
+	selSetVertexBytesLengthAtIndex   sel
+	selSetFragmentBufferOffsetAtIndex sel
+	selSetFragmentBytesLengthAtIndex sel
+	selSetFragmentTextureAtIndex     sel
+	selSetFragmentSamplerStateAtIndex sel
+	selDrawPrimitivesVertexStartCount sel
+	selDrawPrimitivesInstanced       sel
 
-	selReplaceRegionMipmapBytesBPR      sel
-	selGetBytesFromRegionMipmap         sel
-	selCopyFromBufferToTexture          sel
-	selCopyFromTextureToBuffer          sel
+	selReplaceRegionMipmapBytesBPR sel
+	selGetBytesFromRegionMipmap    sel
+	selCopyFromBufferToTexture     sel
+	selCopyFromTextureToBuffer     sel
 
 	// CAMetalLayer selectors
-	selSetDevice                        sel
-	selPixelFormat                      sel
-	selSetDrawableSize                  sel
-	selSetMaximumDrawableCount          sel
-	selSetDisplaySyncEnabled            sel
-	selSetFramebufferOnly               sel
-	selSetPresentsWithTransaction       sel
-	selNextDrawable                     sel
-	selTexture                          sel
+	selSetDevice               sel
+	selSetDrawableSize         sel
+	selSetMaximumDrawableCount sel
+	selSetDisplaySyncEnabled   sel
+	selSetFramebufferOnly      sel
+	selNextDrawable            sel
+	selTexture                 sel
 )
 
 func mustDlopen(path string) uintptr {
@@ -268,13 +254,11 @@ func init() {
 	clsMTLDepthStencilDescriptor = objc.GetClass("MTLDepthStencilDescriptor")
 	clsMTLStencilDescriptor = objc.GetClass("MTLStencilDescriptor")
 	clsMTLSamplerDescriptor = objc.GetClass("MTLSamplerDescriptor")
-	clsMTLCompileOptions = objc.GetClass("MTLCompileOptions")
 
 	selAlloc = objc.RegisterName("alloc")
 	selInit = objc.RegisterName("init")
 	selRelease = objc.RegisterName("release")
 	selRetain = objc.RegisterName("retain")
-	selName = objc.RegisterName("name")
 	selLocalizedDescription = objc.RegisterName("localizedDescription")
 	selUTF8String = objc.RegisterName("UTF8String")
 	selStringWithUTF8String = objc.RegisterName("stringWithUTF8String:")
@@ -289,8 +273,6 @@ func init() {
 	selNewBufferWithLengthOptions = objc.RegisterName("newBufferWithLength:options:")
 	selNewTextureWithDescriptor = objc.RegisterName("newTextureWithDescriptor:")
 	selContents = objc.RegisterName("contents")
-	selLength = objc.RegisterName("length")
-	selDidModifyRange = objc.RegisterName("didModifyRange:")
 	selSetPurgeableState = objc.RegisterName("setPurgeableState:")
 
 	selTexture2DDescriptorWithPixelFormat = objc.RegisterName("texture2DDescriptorWithPixelFormat:width:height:mipmapped:")
@@ -341,12 +323,10 @@ func init() {
 	selPresentDrawable = objc.RegisterName("presentDrawable:")
 	selCommit = objc.RegisterName("commit")
 	selWaitUntilCompleted = objc.RegisterName("waitUntilCompleted")
-	selWaitUntilScheduled = objc.RegisterName("waitUntilScheduled")
 
 	selSetRenderPipelineState = objc.RegisterName("setRenderPipelineState:")
 	selSetDepthStencilState = objc.RegisterName("setDepthStencilState:")
 	selSetStencilReferenceValue = objc.RegisterName("setStencilReferenceValue:")
-	selSetCullMode = objc.RegisterName("setCullMode:")
 	selSetViewport = objc.RegisterName("setViewport:")
 	selSetScissorRect = objc.RegisterName("setScissorRect:")
 	selSetVertexBufferOffsetAtIndex = objc.RegisterName("setVertexBuffer:offset:atIndex:")
@@ -364,19 +344,21 @@ func init() {
 	selCopyFromTextureToBuffer = objc.RegisterName("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:")
 
 	selSetDevice = objc.RegisterName("setDevice:")
-	selPixelFormat = objc.RegisterName("pixelFormat")
 	selSetDrawableSize = objc.RegisterName("setDrawableSize:")
 	selSetMaximumDrawableCount = objc.RegisterName("setMaximumDrawableCount:")
 	selSetDisplaySyncEnabled = objc.RegisterName("setDisplaySyncEnabled:")
 	selSetFramebufferOnly = objc.RegisterName("setFramebufferOnly:")
-	selSetPresentsWithTransaction = objc.RegisterName("setPresentsWithTransaction:")
 	selNextDrawable = objc.RegisterName("nextDrawable")
 	selTexture = objc.RegisterName("texture")
 }
 
-func msg(obj id, s sel, args ...uintptr) id {
-	r, _, _ := purego.SyscallN(msgSendAddr, append([]uintptr{uintptr(obj), uintptr(s)}, args...)...)
-	return id(r)
+func poolPush() uintptr {
+	r, _, _ := purego.SyscallN(poolPushAddr)
+	return r
+}
+
+func poolPop(pool uintptr) {
+	purego.SyscallN(poolPopAddr, pool)
 }
 
 func msg0(obj id, s sel) id {

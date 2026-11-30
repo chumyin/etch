@@ -27,6 +27,14 @@ func applyResidency(
 			restoreSlabBuf(cs, &slabs.prims[i], slabs, i)
 			restoreSlabBuf(cs, &slabs.layers[i], slabs, i)
 			restoreSlabBuf(cs, &slabs.params[i], slabs, i)
+			sb := &store.stageBuf[i]
+			if sb.buf != 0 && sb.volatile {
+				sb.volatile = false
+				prev := cs.msg1(sb.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+				if uint64(prev) == mtlPurgeableStateEmpty {
+					sb.destroy()
+				}
+			}
 		}
 		for k := range store.atlasPages {
 			for p := range store.atlasPages[k] {
@@ -90,12 +98,12 @@ func applyResidency(
 		return purgeableBytes, false
 
 	case platform.ResidencyHidden:
-		// Surface occluded/hidden: make all atlases, images, and inactive slabs volatile.
+		// Surface occluded/hidden: destroy staging buffers (after GPU idle) and mark atlases, images, and slabs volatile.
 		for i := range maxInFlight {
+			store.stageBuf[i].destroy()
 			purgeableBytes += markBufVolatile(cs, &slabs.prims[i])
 			purgeableBytes += markBufVolatile(cs, &slabs.layers[i])
 			purgeableBytes += markBufVolatile(cs, &slabs.params[i])
-			purgeableBytes += markBufVolatile(cs, &store.stageBuf[i])
 		}
 		for k := range store.atlasPages {
 			for p := range store.atlasPages[k] {
@@ -124,12 +132,12 @@ func applyResidency(
 		return purgeableBytes, false
 
 	case platform.ResidencyLowMemory:
-		// Aggressive trim: release staging buffers, mark all atlases/images volatile (or drop cold images).
+		// Aggressive trim: release staging buffers and oversized slabs (>256 KiB), mark smaller slabs/atlases volatile, drop images.
 		for i := range maxInFlight {
 			store.stageBuf[i].destroy()
-			purgeableBytes += markBufVolatile(cs, &slabs.prims[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.layers[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.params[i])
+			purgeableBytes += trimOrMarkVolatile(cs, &slabs.prims[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(cs, &slabs.layers[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(cs, &slabs.params[i], slabs, i)
 		}
 		for k := range store.atlasPages {
 			for p := range store.atlasPages[k] {
@@ -156,6 +164,21 @@ func applyResidency(
 		return purgeableBytes, false
 	}
 	return 0, false
+}
+
+func trimOrMarkVolatile(cs *callScratch, b *umaBuffer, slabs *umaSlabRing, slot int) uint64 {
+	if b.buf == 0 {
+		return 0
+	}
+	if b.capBytes > maxIdleStagingBytes {
+		b.destroy()
+		slabs.slotSynced[slot] = false
+		slabs.slotFullPrim[slot] = true
+		slabs.slotFullParam[slot] = true
+		slabs.slotLayersDirty[slot] = true
+		return 0
+	}
+	return markBufVolatile(cs, b)
 }
 
 func markBufVolatile(cs *callScratch, b *umaBuffer) uint64 {

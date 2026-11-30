@@ -26,8 +26,8 @@ func TestMetalDeviceAndShaderLibraries(t *testing.T) {
 
 	// Verify all required shader entry points exist in the metallib.
 	requiredFuncs := []string{
-		"vs_quad", "vs_shadow", "vs_fullscreen",
-		"fs_rect", "fs_shadow", "fs_glyph_mask", "fs_glyph_color",
+		"vs_quad", "vs_sdf", "vs_fullscreen",
+		"fs_sdf", "fs_glyph_mask", "fs_glyph_color",
 		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
 		"fs_clear", "fs_blur_downsample", "fs_blur_upsample",
 		"fs_backdrop_composite", "fs_stencil_write",
@@ -66,7 +66,7 @@ func TestPuregoStructABIAroundTextureAndBlit(t *testing.T) {
 	defer releaseObj(queue)
 
 	// Create 4x4 Shared RGBA8 texture and write via replaceRegion, then copy to staging buffer & read back.
-	desc := msg(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat,
+	desc := msg4(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat,
 		uintptr(mtlPixelFormatRGBA8Unorm), 4, 4, 0)
 	msg1(desc, selSetStorageMode, uintptr(mtlStorageModeShared))
 	msg1(desc, selSetUsage, uintptr(mtlTextureUsageShaderRead))

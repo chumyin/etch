@@ -61,21 +61,37 @@ type Renderer struct {
 	store     *stagedUploadStore
 	atlasSync gpu.AtlasSync
 
+	// Non-atomic per-Renderer PSO cache for r.pixelFmt indexed by [hasStencil][psoKind].
+	localPSOs [2][psoKindCount]id
+
+	// Retained render pass descriptors to avoid per-pass ObjC allocations.
+	mainRPD        id
+	mainColorAtt   id
+	mainStencilAtt id
+	mainColorTex   id
+	mainColorLoad  uint64
+	mainStencilTex id
+
+	blurRPD      id
+	blurColorAtt id
+	blurColorTex id
+
 	// Persistent offscreen color target & readback buffer.
 	offscreenTex id
 	readbackBuf  umaBuffer
 
-	// On-chip Memoryless stencil attachment for ClipStencil layers.
+	// Lazy on-chip Memoryless stencil attachment for ClipStencil layers.
 	stencilTex id
 
 	// Transient B5 Dual-Kawase backdrop blur mip pyramid textures (released on Tier1A+).
 	blurMips [blurPyramidLevels]id
 
 	// Triple-buffered in-flight synchronization.
-	inflightCmds [maxInFlight]id
-	frameIdx     uint64
-	frameSeq     atomic.Uint64
-	residency    platform.ResidencyTier
+	inflightCmds      [maxInFlight]id
+	inflightDrawables [maxInFlight]id
+	frameIdx          uint64
+	frameSeq          atomic.Uint64
+	residency         platform.ResidencyTier
 
 	// Per-frame transient encoding state (heap-owned inside Renderer -> 0 allocs).
 	dirtyScratch [32]image.Rectangle
@@ -93,6 +109,9 @@ type Renderer struct {
 
 // NewRenderer creates a Metal Renderer bound to host's CAMetalLayer.
 func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
+	pool := poolPush()
+	defer poolPop(pool)
+
 	if dev == nil {
 		var err error
 		dev, err = SharedDevice()
@@ -137,21 +156,21 @@ func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
 	setLayerDrawableSize(layer, float64(physW), float64(physH))
 
 	r := &Renderer{
-		dev:         dev,
-		isOffscreen: false,
-		metalLayer:  layer,
-		pixelFmt:    pixelFmt,
-		wideGamut:   wide,
-		fbOnly:      true,
-		fbOnlyInit:  true,
-		width:       physW,
-		height:      physH,
-		scale:       float32(scale),
-		slabs:       newUMASlabRing(dev.mtlDev),
-		store:       newStagedUploadStore(dev.mtlDev),
+		dev:           dev,
+		isOffscreen:   false,
+		metalLayer:    layer,
+		pixelFmt:      pixelFmt,
+		wideGamut:     wide,
+		fbOnly:        true,
+		fbOnlyInit:    true,
+		width:         physW,
+		height:        physH,
+		scale:         float32(scale),
+		slabs:         newUMASlabRing(dev.mtlDev),
+		store:         newStagedUploadStore(dev.mtlDev),
+		mainColorLoad: ^uint64(0),
 	}
 	r.dirtyRects = r.dirtyScratch[:0]
-	r.ensureStencilAttachment()
 	return r, nil
 }
 
@@ -175,14 +194,15 @@ func NewOffscreenRenderer(dev *Device, width, height int, scale float32) (*Rende
 		scale = 1
 	}
 	r := &Renderer{
-		dev:         dev,
-		isOffscreen: true,
-		pixelFmt:    mtlPixelFormatRGBA8Unorm,
-		width:       width,
-		height:      height,
-		scale:       scale,
-		slabs:       newUMASlabRing(dev.mtlDev),
-		store:       newStagedUploadStore(dev.mtlDev),
+		dev:           dev,
+		isOffscreen:   true,
+		pixelFmt:      mtlPixelFormatRGBA8Unorm,
+		width:         width,
+		height:        height,
+		scale:         scale,
+		slabs:         newUMASlabRing(dev.mtlDev),
+		store:         newStagedUploadStore(dev.mtlDev),
+		mainColorLoad: ^uint64(0),
 	}
 	r.dirtyRects = r.dirtyScratch[:0]
 	r.Resize(width, height, scale)
@@ -208,6 +228,9 @@ func (r *Renderer) Caps() gpu.Caps {
 
 // Resize updates render target dimensions and recreates size-dependent attachments.
 func (r *Renderer) Resize(width, height int, scale float32) {
+	pool := poolPush()
+	defer poolPop(pool)
+
 	if width <= 0 {
 		width = 1
 	}
@@ -230,7 +253,10 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 	r.releaseBlurPyramid()
 	releaseObj(r.stencilTex)
 	r.stencilTex = 0
-	r.ensureStencilAttachment()
+	if r.mainStencilAtt != 0 && r.mainStencilTex != 0 {
+		msg1(r.mainStencilAtt, selSetTexture, 0)
+	}
+	r.mainStencilTex = 0
 
 	if r.isOffscreen {
 		releaseObj(r.offscreenTex)
@@ -241,6 +267,7 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 			height,
 			mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead,
 		)
+		r.mainColorTex = 0
 	} else if r.metalLayer != 0 {
 		setLayerDrawableSize(r.metalLayer, float64(width), float64(height))
 	}
@@ -249,15 +276,24 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 // SetResidency applies tiered MTLPurgeableState transitions across Metal buffers and textures.
 func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 	r.residency = tier
+	if tier != platform.ResidencyActive {
+		r.waitAllInFlight()
+	}
 	if tier == platform.ResidencyTier1A || tier == platform.ResidencyTier1B ||
 		tier == platform.ResidencyHidden || tier == platform.ResidencyLowMemory {
 		r.releaseBlurPyramid()
 	}
 	if tier == platform.ResidencyLowMemory {
-		r.waitAllInFlight()
 		releaseObj(r.stencilTex)
 		r.stencilTex = 0
+		if r.mainStencilAtt != 0 && r.mainStencilTex != 0 {
+			r.cs.msg1(r.mainStencilAtt, selSetTexture, 0)
+		}
+		r.mainStencilTex = 0
 		r.readbackBuf.destroy()
+		if r.store != nil {
+			r.store.drainAllRetired()
+		}
 	}
 	pBytes, _ := applyResidency(&r.cs, tier, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
 	r.purgeableAmt = pBytes
@@ -274,6 +310,16 @@ func (r *Renderer) Destroy() {
 	r.offscreenTex = 0
 	releaseObj(r.stencilTex)
 	r.stencilTex = 0
+	releaseObj(r.mainRPD)
+	r.mainRPD = 0
+	r.mainColorAtt = 0
+	r.mainStencilAtt = 0
+	r.mainColorTex = 0
+	r.mainStencilTex = 0
+	releaseObj(r.blurRPD)
+	r.blurRPD = 0
+	r.blurColorAtt = 0
+	r.blurColorTex = 0
 	r.readbackBuf.destroy()
 	r.releaseBlurPyramid()
 	r.slabs.destroy()
@@ -307,6 +353,25 @@ func (r *Renderer) abortFrame() {
 	r.curCmd = 0
 }
 
+func (r *Renderer) pipeline(kind psoKind, hasStencil bool) (id, error) {
+	stIdx := 0
+	stencilFmt := uint64(0)
+	if hasStencil {
+		stIdx = 1
+		stencilFmt = mtlPixelFormatStencil8
+	}
+	if int(kind) < psoKindCount {
+		if pso := r.localPSOs[stIdx][kind]; pso != 0 {
+			return pso, nil
+		}
+	}
+	pso, err := r.dev.pipeline(kind, r.pixelFmt, stencilFmt)
+	if err == nil && int(kind) < psoKindCount {
+		r.localPSOs[stIdx][kind] = pso
+	}
+	return pso, err
+}
+
 // Render encodes atlas sync (B1), UMA buffer updates, backdrop blur (B5),
 // partial damage (B3), and draw batches onto a Metal command buffer.
 func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameStats, error) {
@@ -336,47 +401,68 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		r.residency = platform.ResidencyActive
 		r.purgeableAmt = 0
 	}
-	r.ensureStencilAttachment()
 
 	slotIdx := int(r.frameIdx % maxInFlight)
 	r.frameIdx++
 	frame := r.frameSeq.Add(1)
 	r.curSlot = slotIdx
 
-	// Wait on the 3-frames-old command buffer before reusing this ring slot's UMA memory.
+	// Wait on the 3-frames-old command buffer before releasing its drawable or reusing UMA memory.
 	if prevCmd := r.inflightCmds[slotIdx]; prevCmd != 0 {
 		r.cs.msg0(prevCmd, selWaitUntilCompleted)
 		r.cs.releaseObj(prevCmd)
 		r.inflightCmds[slotIdx] = 0
 	}
+	if prevDraw := r.inflightDrawables[slotIdx]; prevDraw != 0 {
+		r.cs.releaseObj(prevDraw)
+		r.inflightDrawables[slotIdx] = 0
+	}
 
-	// Scan once for backdrop blur (B2) and clamp damage rects (B3).
+	// Single scan over plan.Batches for blur (B2), stencil attachment, and images.
 	needBlur := false
+	needStencil := false
+	hasImages := false
 	for i := range plan.Batches {
-		if plan.Batches[i].Shader == scene.ShaderBackdropBlur {
+		b := &plan.Batches[i]
+		switch b.Shader {
+		case scene.ShaderBackdropBlur:
 			needBlur = true
-			break
+		case scene.ShaderImage:
+			hasImages = true
+		}
+		if b.Clip == scene.ClipStencil {
+			needStencil = true
 		}
 	}
 	r.curNeedBlur = needBlur
+	if needStencil {
+		r.ensureStencilAttachment()
+	}
 
+	// Clamp damage rects (B3) and promote full-viewport damage to MTLLoadActionClear.
 	fullRect := image.Rect(0, 0, r.width, r.height)
 	r.dirtyRects = r.dirtyScratch[:0]
-	fullDamage := plan.FullDamage || plan.BufferAge == 0 || (!r.isOffscreen && plan.BufferAge == 0)
-	if fullDamage {
-		r.dirtyRects = append(r.dirtyRects, fullRect)
-		stats.FullDamage = true
-	} else {
+	fullDamage := plan.FullDamage || plan.BufferAge == 0
+	if !fullDamage {
 		for _, dr := range plan.DamageRects {
 			clamped := dr.Intersect(fullRect)
 			if !clamped.Empty() {
+				if clamped == fullRect {
+					fullDamage = true
+					break
+				}
 				r.dirtyRects = append(r.dirtyRects, clamped)
 			}
 		}
-		if len(r.dirtyRects) == 0 {
+		if !fullDamage && len(r.dirtyRects) == 0 {
 			stats.EncodeNS = time.Since(start).Nanoseconds()
 			return stats, nil
 		}
+	}
+	if fullDamage {
+		r.dirtyRects = r.dirtyScratch[:0]
+		r.dirtyRects = append(r.dirtyRects, fullRect)
+		stats.FullDamage = true
 	}
 	stats.DamageRects = uint32(len(r.dirtyRects))
 
@@ -410,9 +496,11 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		r.atlasSync.Reset()
 		r.atlasSync.Sync(res, r.store)
 	}
-	for i := range plan.Batches {
-		if plan.Batches[i].Shader == scene.ShaderImage {
-			r.store.ensureImage(res.Images, uint16(plan.Batches[i].AtlasPage), frame)
+	if hasImages {
+		for i := range plan.Batches {
+			if plan.Batches[i].Shader == scene.ShaderImage {
+				r.store.ensureImage(res.Images, uint16(plan.Batches[i].AtlasPage), frame)
+			}
 		}
 	}
 	r.store.endBlitIfOpen()
@@ -429,7 +517,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			r.curCmd = 0
 			return stats, fmt.Errorf("metal: CAMetalLayer nextDrawable returned nil")
 		}
-		// Retain autoreleased CAMetalDrawable across Render -> Present.
+		// Retain autoreleased CAMetalDrawable until waitUntilCompleted after Present.
 		r.cs.msg0(drawable, selRetain)
 		r.curDrawable = drawable
 		targetTex = r.cs.msg0(drawable, selTexture)
@@ -440,7 +528,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	if !fullDamage {
 		loadAction = mtlLoadActionLoad
 	}
-	enc := r.beginRenderPass(cmd, targetTex, loadAction, mtlLoadActionClear)
+	enc := r.beginRenderPass(cmd, targetTex, loadAction, needStencil)
 	if enc == 0 {
 		r.abortFrame()
 		return stats, fmt.Errorf("metal: failed to begin render encoder")
@@ -453,24 +541,30 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		paramCount: uint32(len(plan.Params)),
 	}
 
+	encHasStencil := needStencil
+	buffersBound := false
 	var boundPSO id
 	var boundTex id
-	var boundDSS id
-	var hasScissor bool
-	var lastScissor mtlScissorRect
+	boundDSS := r.dev.dssDisabled
+	stencilRefSet := false
+	fullScissor := mtlScissorRect{
+		X:      0,
+		Y:      0,
+		Width:  uint64(r.width),
+		Height: uint64(r.height),
+	}
+	lastScissor := fullScissor
 
 	// B3 partial damage clear pass when using MTLLoadActionLoad.
 	if loadAction == mtlLoadActionLoad {
-		clearPSO, err := r.dev.pipeline(psoClear, r.pixelFmt, mtlPixelFormatStencil8)
+		clearPSO, err := r.pipeline(psoClear, encHasStencil)
 		if err != nil {
 			r.cs.msg0(enc, selEndEncoding)
 			r.abortFrame()
 			return stats, err
 		}
 		r.cs.msg1(enc, selSetRenderPipelineState, uintptr(clearPSO))
-		r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
 		boundPSO = clearPSO
-		boundDSS = r.dev.dssDisabled
 		for _, dr := range r.dirtyRects {
 			scRect := mtlScissorRect{
 				X:      uint64(dr.Min.X),
@@ -478,17 +572,19 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				Width:  uint64(dr.Dx()),
 				Height: uint64(dr.Dy()),
 			}
-			if !hasScissor || scRect != lastScissor {
+			if scRect != lastScissor {
 				r.cs.setScissor(enc, scRect)
 				lastScissor = scRect
-				hasScissor = true
 			}
 			r.cs.msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
 		}
 	}
 
-	r.bindFrameBuffers(enc, slotIdx)
-	for i := range plan.Batches {
+	var lastClipLayerID scene.LayerID
+	var lastBatchClip image.Rectangle
+	hasClipCache := false
+
+	for i := 0; i < len(plan.Batches); i++ {
 		batch := plan.Batches[i]
 		if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
 			continue
@@ -501,16 +597,23 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		// Intersect batch clip rect with damage rects.
 		batchClip := fullRect
 		if batch.Clip != scene.ClipNone {
-			cb := layer.ClipBounds
-			if cb[2] <= 0 || cb[3] <= 0 {
-				continue
+			if hasClipCache && batch.LayerID == lastClipLayerID {
+				batchClip = lastBatchClip
+			} else {
+				cb := layer.ClipBounds
+				if cb[2] <= 0 || cb[3] <= 0 {
+					continue
+				}
+				batchClip = image.Rect(
+					int(math.Floor(float64(cb[0]*scale))),
+					int(math.Floor(float64(cb[1]*scale))),
+					int(math.Ceil(float64((cb[0]+cb[2])*scale))),
+					int(math.Ceil(float64((cb[1]+cb[3])*scale))),
+				).Intersect(fullRect)
+				lastClipLayerID = batch.LayerID
+				lastBatchClip = batchClip
+				hasClipCache = true
 			}
-			batchClip = image.Rect(
-				int(math.Floor(float64(cb[0]*scale))),
-				int(math.Floor(float64(cb[1]*scale))),
-				int(math.Ceil(float64((cb[0]+cb[2])*scale))),
-				int(math.Ceil(float64((cb[1]+cb[3])*scale))),
-			).Intersect(fullRect)
 			if batchClip.Empty() {
 				continue
 			}
@@ -521,31 +624,32 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			endIdx := startIdx + int(batch.Range.Count)
 			for pIdx := startIdx; pIdx < endIdx && pIdx < len(plan.Primitives); pIdx++ {
 				p := plan.Primitives[pIdx]
+				blurClip, compositeROI := r.blurDamageBounds(p, layer, scale, batchClip)
+				if compositeROI.Empty() {
+					continue
+				}
 				r.cs.msg0(enc, selEndEncoding)
-				if err := r.encodeBackdropBlur(cmd, targetTex, p, layer, plan.Params, scale, batchClip); err != nil {
+				var err error
+				enc, err = r.encodeBackdropBlur(cmd, targetTex, p, layer, plan.Params, scale, blurClip, compositeROI)
+				if err != nil {
 					r.abortFrame()
 					return stats, err
 				}
+				encHasStencil = false
+				buffersBound = false
+				boundPSO = 0
+				boundTex = 0
+				boundDSS = r.dev.dssDisabled
+				stencilRefSet = false
+				lastScissor = fullScissor
 				stats.BlurPasses++
 				stats.Draws++
 				stats.Instances++
-				enc = r.beginRenderPass(cmd, targetTex, mtlLoadActionLoad, mtlLoadActionLoad)
-				r.bindFrameBuffers(enc, slotIdx)
-				boundPSO = 0
-				boundTex = 0
-				boundDSS = 0
-				hasScissor = false
 			}
 			continue
 		}
 
-		pso, err := r.dev.pipelineForClass(batch.Shader, r.pixelFmt, mtlPixelFormatStencil8)
-		if err != nil {
-			r.cs.msg0(enc, selEndEncoding)
-			r.abortFrame()
-			return stats, err
-		}
-
+		kind := psoKindForClass(batch.Shader)
 		var tex id
 		switch batch.Shader {
 		case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderGlyphSubpixel:
@@ -553,7 +657,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		case scene.ShaderClipMask:
 			tex = r.store.atlasTexture(scene.AtlasShape, uint16(batch.AtlasPage))
 		case scene.ShaderImage:
-			tex = r.store.ensureImage(res.Images, uint16(batch.AtlasPage), frame)
+			tex = r.store.imageTexture(uint16(batch.AtlasPage))
 		}
 		if (batch.Shader == scene.ShaderGlyphMask || batch.Shader == scene.ShaderGlyphColor ||
 			batch.Shader == scene.ShaderGlyphSubpixel || batch.Shader == scene.ShaderImage ||
@@ -561,44 +665,102 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			continue
 		}
 
+		// Coalesce contiguous compatible batches (including Rect+Shadow via psoRectShadow)
+		// into a single drawPrimitivesInstanced call.
+		runStart := batch.Range.Start
+		runCount := batch.Range.Count
+		for i+1 < len(plan.Batches) {
+			next := plan.Batches[i+1]
+			if next.Range.Count == 0 ||
+				next.Range.Start != runStart+runCount ||
+				next.Shader == scene.ShaderBackdropBlur ||
+				psoKindForClass(next.Shader) != kind ||
+				next.Clip != batch.Clip ||
+				(batch.Clip != scene.ClipNone && next.LayerID != batch.LayerID) ||
+				(tex != 0 && (next.AtlasKind != batch.AtlasKind || next.AtlasPage != batch.AtlasPage)) ||
+				int(next.LayerID) >= len(plan.Layers) {
+				break
+			}
+			nextLayer := plan.Layers[next.LayerID]
+			if !nextLayer.Visible() || nextLayer.Opacity <= 0 {
+				break
+			}
+			runCount += next.Range.Count
+			i++
+		}
+
+		if batch.Clip == scene.ClipStencil && !encHasStencil {
+			r.cs.msg0(enc, selEndEncoding)
+			enc = r.beginRenderPass(cmd, targetTex, mtlLoadActionLoad, true)
+			if enc == 0 {
+				r.abortFrame()
+				return stats, fmt.Errorf("metal: failed to reopen stencil render encoder")
+			}
+			encHasStencil = true
+			buffersBound = false
+			boundPSO = 0
+			boundTex = 0
+			boundDSS = r.dev.dssDisabled
+			stencilRefSet = false
+			lastScissor = fullScissor
+		}
+
+		if !buffersBound {
+			r.bindFrameBuffers(enc, slotIdx)
+			buffersBound = true
+		}
+
+		pso, err := r.pipeline(kind, encHasStencil)
+		if err != nil {
+			r.cs.msg0(enc, selEndEncoding)
+			r.abortFrame()
+			return stats, err
+		}
+
 		// Handle Memoryless stencil pass when layer uses ClipStencil.
 		if batch.Clip == scene.ClipStencil {
-			stWritePSO, err := r.dev.pipeline(psoStencilWrite, r.pixelFmt, mtlPixelFormatStencil8)
-			if err == nil {
-				r.cs.msg1(enc, selSetRenderPipelineState, uintptr(stWritePSO))
-				if boundDSS != r.dev.dssStencilWrite {
-					r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssStencilWrite))
-					boundDSS = r.dev.dssStencilWrite
-				}
-				r.cs.msg1(enc, selSetStencilReferenceValue, 1)
-				for _, dr := range r.dirtyRects {
-					area := batchClip.Intersect(dr)
-					if area.Empty() {
-						continue
-					}
-					scRect := mtlScissorRect{
-						X:      uint64(area.Min.X),
-						Y:      uint64(area.Min.Y),
-						Width:  uint64(area.Dx()),
-						Height: uint64(area.Dy()),
-					}
-					if !hasScissor || scRect != lastScissor {
-						r.cs.setScissor(enc, scRect)
-						lastScissor = scRect
-						hasScissor = true
-					}
-					r.cs.msg5(enc, selDrawPrimitivesInstanced,
-						uintptr(mtlPrimitiveTypeTriangle),
-						0, 6,
-						uintptr(batch.Range.Count),
-						uintptr(batch.Range.Start),
-					)
-				}
-				boundPSO = stWritePSO
-				r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssStencilTest))
-				boundDSS = r.dev.dssStencilTest
-				r.cs.msg1(enc, selSetStencilReferenceValue, 1)
+			stWritePSO, err := r.pipeline(psoStencilWrite, true)
+			if err != nil {
+				r.cs.msg0(enc, selEndEncoding)
+				r.abortFrame()
+				return stats, err
 			}
+			if boundPSO != stWritePSO {
+				r.cs.msg1(enc, selSetRenderPipelineState, uintptr(stWritePSO))
+				boundPSO = stWritePSO
+			}
+			if boundDSS != r.dev.dssStencilWrite {
+				r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssStencilWrite))
+				boundDSS = r.dev.dssStencilWrite
+			}
+			if !stencilRefSet {
+				r.cs.msg1(enc, selSetStencilReferenceValue, 1)
+				stencilRefSet = true
+			}
+			for _, dr := range r.dirtyRects {
+				area := batchClip.Intersect(dr)
+				if area.Empty() {
+					continue
+				}
+				scRect := mtlScissorRect{
+					X:      uint64(area.Min.X),
+					Y:      uint64(area.Min.Y),
+					Width:  uint64(area.Dx()),
+					Height: uint64(area.Dy()),
+				}
+				if scRect != lastScissor {
+					r.cs.setScissor(enc, scRect)
+					lastScissor = scRect
+				}
+				r.cs.msg5(enc, selDrawPrimitivesInstanced,
+					uintptr(mtlPrimitiveTypeTriangleStrip),
+					0, 4,
+					uintptr(runCount),
+					uintptr(runStart),
+				)
+			}
+			r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssStencilTest))
+			boundDSS = r.dev.dssStencilTest
 		} else if boundDSS != r.dev.dssDisabled {
 			r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
 			boundDSS = r.dev.dssDisabled
@@ -624,19 +786,18 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				Width:  uint64(area.Dx()),
 				Height: uint64(area.Dy()),
 			}
-			if !hasScissor || scRect != lastScissor {
+			if scRect != lastScissor {
 				r.cs.setScissor(enc, scRect)
 				lastScissor = scRect
-				hasScissor = true
 			}
 			r.cs.msg5(enc, selDrawPrimitivesInstanced,
-				uintptr(mtlPrimitiveTypeTriangle),
-				0, 6,
-				uintptr(batch.Range.Count),
-				uintptr(batch.Range.Start),
+				uintptr(mtlPrimitiveTypeTriangleStrip),
+				0, 4,
+				uintptr(runCount),
+				uintptr(runStart),
 			)
 			stats.Draws++
-			stats.Instances += batch.Range.Count
+			stats.Instances += runCount
 		}
 	}
 
@@ -655,23 +816,25 @@ func (r *Renderer) Present(host platform.RenderHost) error {
 	if r.curCmd == 0 {
 		return nil
 	}
-	runtime.LockOSThread()
-	pool := r.cs.poolPush()
-	defer r.endPool(pool)
 
 	cmd := r.curCmd
 	r.curCmd = 0
-	if !r.isOffscreen && r.curDrawable != 0 {
-		r.cs.msg1(cmd, selPresentDrawable, uintptr(r.curDrawable))
-		r.cs.releaseObj(r.curDrawable)
-		r.curDrawable = 0
+	drawable := r.curDrawable
+	r.curDrawable = 0
+
+	if !r.isOffscreen && drawable != 0 {
+		r.cs.msg1(cmd, selPresentDrawable, uintptr(drawable))
 	}
 	r.cs.msg0(cmd, selCommit)
 	if r.isOffscreen {
 		r.cs.msg0(cmd, selWaitUntilCompleted)
 		r.cs.releaseObj(cmd)
+		if drawable != 0 {
+			r.cs.releaseObj(drawable)
+		}
 	} else {
 		r.inflightCmds[r.curSlot] = cmd
+		r.inflightDrawables[r.curSlot] = drawable
 	}
 	if host != nil && !r.firstSent {
 		r.firstSent = true
@@ -719,32 +882,65 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 	return stride, r.width, r.height, true
 }
 
-func (r *Renderer) beginRenderPass(cmd, colorTex id, colorLoad, stencilLoad uint64) id {
-	rpd := r.cs.msg0(id(clsMTLRenderPassDescriptor), selRenderPassDescriptor)
+func (r *Renderer) ensureMainRPD() {
+	if r.mainRPD != 0 {
+		return
+	}
+	rpd := r.cs.msg0(r.cs.msg0(id(clsMTLRenderPassDescriptor), selAlloc), selInit)
 	ca := r.cs.msg1(r.cs.msg0(rpd, selColorAttachments), selObjectAtIndexedSubscript, 0)
-	r.cs.msg1(ca, selSetTexture, uintptr(colorTex))
-	r.cs.msg1(ca, selSetLoadAction, uintptr(colorLoad))
 	r.cs.msg1(ca, selSetStoreAction, uintptr(mtlStoreActionStore))
-	if colorLoad == mtlLoadActionClear {
-		r.cs.clearZero(ca)
+	r.cs.clearZero(ca)
+
+	sa := r.cs.msg0(rpd, selStencilAttachment)
+	r.cs.msg1(sa, selSetLoadAction, uintptr(mtlLoadActionClear))
+	r.cs.msg1(sa, selSetStoreAction, uintptr(mtlStoreActionDontCare))
+	r.cs.msg1(sa, selSetClearStencil, 0)
+
+	r.mainRPD = rpd
+	r.mainColorAtt = ca
+	r.mainStencilAtt = sa
+	r.mainColorLoad = ^uint64(0)
+}
+
+func (r *Renderer) ensureBlurRPD() {
+	if r.blurRPD != 0 {
+		return
 	}
-	if r.stencilTex != 0 {
-		sa := r.cs.msg0(rpd, selStencilAttachment)
-		r.cs.msg1(sa, selSetTexture, uintptr(r.stencilTex))
-		r.cs.msg1(sa, selSetLoadAction, uintptr(stencilLoad))
-		r.cs.msg1(sa, selSetStoreAction, uintptr(mtlStoreActionDontCare))
-		if stencilLoad == mtlLoadActionClear {
-			r.cs.msg1(sa, selSetClearStencil, 0)
-		}
+	rpd := r.cs.msg0(r.cs.msg0(id(clsMTLRenderPassDescriptor), selAlloc), selInit)
+	ca := r.cs.msg1(r.cs.msg0(rpd, selColorAttachments), selObjectAtIndexedSubscript, 0)
+	r.cs.msg1(ca, selSetLoadAction, uintptr(mtlLoadActionDontCare))
+	r.cs.msg1(ca, selSetStoreAction, uintptr(mtlStoreActionStore))
+
+	r.blurRPD = rpd
+	r.blurColorAtt = ca
+}
+
+func (r *Renderer) beginRenderPass(cmd, colorTex id, colorLoad uint64, attachStencil bool) id {
+	r.ensureMainRPD()
+	if colorTex != r.mainColorTex {
+		r.cs.msg1(r.mainColorAtt, selSetTexture, uintptr(colorTex))
+		r.mainColorTex = colorTex
 	}
-	enc := r.cs.msg1(cmd, selRenderCommandEncoderWithDesc, uintptr(rpd))
+	if colorLoad != r.mainColorLoad {
+		r.cs.msg1(r.mainColorAtt, selSetLoadAction, uintptr(colorLoad))
+		r.mainColorLoad = colorLoad
+	}
+	wantStencilTex := id(0)
+	if attachStencil {
+		wantStencilTex = r.stencilTex
+	}
+	if wantStencilTex != r.mainStencilTex {
+		r.cs.msg1(r.mainStencilAtt, selSetTexture, uintptr(wantStencilTex))
+		r.mainStencilTex = wantStencilTex
+	}
+
+	enc := r.cs.msg1(cmd, selRenderCommandEncoderWithDesc, uintptr(r.mainRPD))
 	if enc != 0 {
 		r.cs.setViewport(enc, mtlViewport{
 			OriginX: 0, OriginY: 0,
 			Width: float64(r.width), Height: float64(r.height),
 			ZNear: 0, ZFar: 1,
 		})
-		r.cs.msg1(enc, selSetCullMode, uintptr(mtlCullModeNone))
 	}
 	return enc
 }
@@ -765,31 +961,53 @@ func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
 	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
 }
 
+func (r *Renderer) blurDamageBounds(p scene.Primitive, layer scene.LayerGPU, scale float32, batchClip image.Rectangle) (blurClip, compositeROI image.Rectangle) {
+	wx := layer.Transform[0]*p.Bounds[0] + layer.Transform[2]*p.Bounds[1] + layer.Transform[4]
+	wy := layer.Transform[1]*p.Bounds[0] + layer.Transform[3]*p.Bounds[1] + layer.Transform[5]
+	blurBoundsPx := image.Rect(
+		int(math.Floor(float64(wx*scale))),
+		int(math.Floor(float64(wy*scale))),
+		int(math.Ceil(float64((wx+p.Bounds[2])*scale))),
+		int(math.Ceil(float64((wy+p.Bounds[3])*scale))),
+	)
+	blurClip = blurBoundsPx.Intersect(batchClip)
+	if blurClip.Empty() {
+		return blurClip, image.Rectangle{}
+	}
+	for _, dr := range r.dirtyRects {
+		area := blurClip.Intersect(dr)
+		if !area.Empty() {
+			compositeROI = compositeROI.Union(area)
+		}
+	}
+	return blurClip, compositeROI
+}
+
+func mipScissorRect(fullROI image.Rectangle, shift uint, dstW, dstH int) image.Rectangle {
+	mipRect := image.Rect(0, 0, dstW, dstH)
+	sc := image.Rect(
+		(fullROI.Min.X>>shift)-4,
+		(fullROI.Min.Y>>shift)-4,
+		((fullROI.Max.X+(1<<shift)-1)>>shift)+4,
+		((fullROI.Max.Y+(1<<shift)-1)>>shift)+4,
+	).Intersect(mipRect)
+	if sc.Empty() {
+		return mipRect
+	}
+	return sc
+}
+
 func (r *Renderer) encodeBackdropBlur(
 	cmd, targetTex id,
 	p scene.Primitive,
 	layer scene.LayerGPU,
 	params []scene.ParamEntry,
 	scale float32,
-	batchClip image.Rectangle,
-) error {
-	r.ensureBlurPyramid()
+	blurClip, compositeROI image.Rectangle,
+) (id, error) {
 	radiusPx := p.Extra[0] * scale
 	if radiusPx < 0 {
 		radiusPx = 0
-	}
-
-	downPSO, err := r.dev.pipeline(psoBlurDown, r.pixelFmt, 0)
-	if err != nil {
-		return err
-	}
-	upPSO, err := r.dev.pipeline(psoBlurUp, r.pixelFmt, 0)
-	if err != nil {
-		return err
-	}
-	compPSO, err := r.dev.pipeline(psoBackdropComposite, r.pixelFmt, mtlPixelFormatStencil8)
-	if err != nil {
-		return err
 	}
 
 	levels := 1
@@ -799,19 +1017,43 @@ func (r *Renderer) encodeBackdropBlur(
 	if radiusPx > 10 {
 		levels = 3
 	}
+	r.ensureBlurPyramid(levels)
+
+	downPSO, err := r.pipeline(psoBlurDown, false)
+	if err != nil {
+		return 0, err
+	}
+	upPSO, err := r.pipeline(psoBlurUp, false)
+	if err != nil {
+		return 0, err
+	}
+	compPSO, err := r.pipeline(psoBackdropComposite, false)
+	if err != nil {
+		return 0, err
+	}
+
+	pad := int(math.Ceil(float64(radiusPx*2))) + 8
+	fullROI := image.Rect(
+		compositeROI.Min.X-pad,
+		compositeROI.Min.Y-pad,
+		compositeROI.Max.X+pad,
+		compositeROI.Max.Y+pad,
+	).Intersect(image.Rect(0, 0, r.width, r.height))
 
 	// Downsample pyramid: targetTex -> mip[0] -> mip[1] -> ...
 	srcTex := targetTex
 	srcW, srcH := r.width, r.height
 	for lvl := 0; lvl < levels; lvl++ {
-		dstW := max(r.width>>(lvl+1), 1)
-		dstH := max(r.height>>(lvl+1), 1)
+		shift := uint(lvl + 1)
+		dstW := max(r.width>>shift, 1)
+		dstH := max(r.height>>shift, 1)
 		dstTex := r.blurMips[lvl]
+		scRect := mipScissorRect(fullROI, shift, dstW, dstH)
 		r.bu = blurUniforms{
 			texelX: 0.5 / float32(srcW),
 			texelY: 0.5 / float32(srcH),
 		}
-		r.runFullscreenFilter(cmd, dstTex, dstW, dstH, downPSO, srcTex)
+		r.runFullscreenFilter(cmd, dstTex, dstW, dstH, scRect, downPSO, srcTex)
 		srcTex = dstTex
 		srcW, srcH = dstW, dstH
 	}
@@ -821,17 +1063,20 @@ func (r *Renderer) encodeBackdropBlur(
 		srcTex = r.blurMips[lvl]
 		srcW = max(r.width>>(lvl+1), 1)
 		srcH = max(r.height>>(lvl+1), 1)
+		shift := uint(lvl)
 		dstTex := r.blurMips[lvl-1]
-		dstW := max(r.width>>lvl, 1)
-		dstH := max(r.height>>lvl, 1)
+		dstW := max(r.width>>shift, 1)
+		dstH := max(r.height>>shift, 1)
+		scRect := mipScissorRect(fullROI, shift, dstW, dstH)
 		r.bu = blurUniforms{
 			texelX: 0.5 / float32(srcW),
 			texelY: 0.5 / float32(srcH),
 		}
-		r.runFullscreenFilter(cmd, dstTex, dstW, dstH, upPSO, srcTex)
+		r.runFullscreenFilter(cmd, dstTex, dstW, dstH, scRect, upPSO, srcTex)
 	}
 
-	// Composite blurred frosted rounded rect into targetTex across active damage.
+	// Composite blurred frosted rounded rect into targetTex across active damage,
+	// leaving the composite encoder open for subsequent batches.
 	tint := gpu.ResolvePrimitiveColor(p, params)
 	hasTint := uint32(0)
 	if p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0 {
@@ -847,38 +1092,52 @@ func (r *Renderer) encodeBackdropBlur(
 		hasTint:  hasTint,
 	}
 
-	enc := r.beginRenderPass(cmd, targetTex, mtlLoadActionLoad, mtlLoadActionLoad)
+	enc := r.beginRenderPass(cmd, targetTex, mtlLoadActionLoad, false)
+	if enc == 0 {
+		return 0, fmt.Errorf("metal: failed to begin backdrop composite encoder")
+	}
 	r.cs.msg1(enc, selSetRenderPipelineState, uintptr(compPSO))
-	r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
 	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.blurMips[0]), 0)
 	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
 	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)
+
+	lastScissor := mtlScissorRect{X: 0, Y: 0, Width: uint64(r.width), Height: uint64(r.height)}
 	for _, dr := range r.dirtyRects {
-		area := batchClip.Intersect(dr)
+		area := blurClip.Intersect(dr)
 		if area.Empty() {
 			continue
 		}
-		r.cs.setScissor(enc, mtlScissorRect{
+		scRect := mtlScissorRect{
 			X:      uint64(area.Min.X),
 			Y:      uint64(area.Min.Y),
 			Width:  uint64(area.Dx()),
 			Height: uint64(area.Dy()),
-		})
+		}
+		if scRect != lastScissor {
+			r.cs.setScissor(enc, scRect)
+			lastScissor = scRect
+		}
 		r.cs.msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
 	}
-	r.cs.msg0(enc, selEndEncoding)
-	return nil
+	return enc, nil
 }
 
-func (r *Renderer) runFullscreenFilter(cmd, dstTex id, dstW, dstH int, pso, srcTex id) {
-	rpd := r.cs.msg0(id(clsMTLRenderPassDescriptor), selRenderPassDescriptor)
-	ca := r.cs.msg1(r.cs.msg0(rpd, selColorAttachments), selObjectAtIndexedSubscript, 0)
-	r.cs.msg1(ca, selSetTexture, uintptr(dstTex))
-	r.cs.msg1(ca, selSetLoadAction, uintptr(mtlLoadActionDontCare))
-	r.cs.msg1(ca, selSetStoreAction, uintptr(mtlStoreActionStore))
+func (r *Renderer) runFullscreenFilter(cmd, dstTex id, dstW, dstH int, scRect image.Rectangle, pso, srcTex id) {
+	r.ensureBlurRPD()
+	if dstTex != r.blurColorTex {
+		r.cs.msg1(r.blurColorAtt, selSetTexture, uintptr(dstTex))
+		r.blurColorTex = dstTex
+	}
 
-	enc := r.cs.msg1(cmd, selRenderCommandEncoderWithDesc, uintptr(rpd))
-	r.cs.setViewport(enc, mtlViewport{Width: float64(dstW), Height: float64(dstH), ZFar: 1})
+	enc := r.cs.msg1(cmd, selRenderCommandEncoderWithDesc, uintptr(r.blurRPD))
+	if scRect.Min.X != 0 || scRect.Min.Y != 0 || scRect.Dx() != dstW || scRect.Dy() != dstH {
+		r.cs.setScissor(enc, mtlScissorRect{
+			X:      uint64(scRect.Min.X),
+			Y:      uint64(scRect.Min.Y),
+			Width:  uint64(scRect.Dx()),
+			Height: uint64(scRect.Dy()),
+		})
+	}
 	r.cs.msg1(enc, selSetRenderPipelineState, uintptr(pso))
 	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(srcTex), 0)
 	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
@@ -893,8 +1152,11 @@ func (r *Renderer) ensureStencilAttachment() {
 	}
 }
 
-func (r *Renderer) ensureBlurPyramid() {
-	for i := range blurPyramidLevels {
+func (r *Renderer) ensureBlurPyramid(levels int) {
+	if levels > blurPyramidLevels {
+		levels = blurPyramidLevels
+	}
+	for i := 0; i < levels; i++ {
 		if r.blurMips[i] != 0 {
 			continue
 		}
@@ -911,8 +1173,16 @@ func (r *Renderer) ensureBlurPyramid() {
 
 func (r *Renderer) releaseBlurPyramid() {
 	for i := range blurPyramidLevels {
-		releaseObj(r.blurMips[i])
-		r.blurMips[i] = 0
+		if r.blurMips[i] != 0 {
+			if r.blurColorTex == r.blurMips[i] {
+				if r.blurColorAtt != 0 {
+					r.cs.msg1(r.blurColorAtt, selSetTexture, 0)
+				}
+				r.blurColorTex = 0
+			}
+			releaseObj(r.blurMips[i])
+			r.blurMips[i] = 0
+		}
 	}
 }
 
@@ -922,6 +1192,10 @@ func (r *Renderer) waitAllInFlight() {
 			r.cs.msg0(r.inflightCmds[i], selWaitUntilCompleted)
 			r.cs.releaseObj(r.inflightCmds[i])
 			r.inflightCmds[i] = 0
+		}
+		if r.inflightDrawables[i] != 0 {
+			r.cs.releaseObj(r.inflightDrawables[i])
+			r.inflightDrawables[i] = 0
 		}
 	}
 }

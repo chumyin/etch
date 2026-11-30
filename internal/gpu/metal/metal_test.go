@@ -407,3 +407,130 @@ func TestMetalConcurrentRenderersSharedDevice(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestMetalLargeSceneOver1024PrimsAndCoalescing(t *testing.T) {
+	const w, h = 128, 128
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+	sw := software.NewRenderer(w, h, 1)
+	defer sw.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pShadow, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0, 0, 0, 0.25}})
+	pFill, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.2, 0.5, 0.8, 1}})
+
+	// >1024 primitives (750 shadows + 750 rects = 1500 primitives, > 64 KiB constant buffer limit).
+	prims := make([]scene.Primitive, 0, 1500)
+	prims = append(prims, scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(16, 20, 28, 255)))
+	for i := range 749 {
+		x := float32((i % 16) * 7)
+		y := float32(((i / 16) % 16) * 7)
+		prims = append(prims,
+			scene.ShadowPrimitive(0, x, y, 6, 6, [4]float32{1, 1, 1, 1}, 2, 0, pShadow),
+			scene.RectPrimitive(0, x, y, 6, 6, [4]float32{1, 1, 1, 1}, 0, pFill, 0),
+		)
+	}
+	sc.AllocChunk(0, 0, prims)
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if len(plan.Primitives) <= 1024 {
+		t.Fatalf("expected >1024 primitives, got %d", len(plan.Primitives))
+	}
+
+	if _, err := sw.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := mtl.Render(plan, gpu.Resources{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Draws != 1 || stats.Instances != uint32(len(prims)) {
+		t.Fatalf("expected all %d Rect+Shadow prims to coalesce into 1 draw, got draws=%d instances=%d",
+			len(prims), stats.Draws, stats.Instances)
+	}
+
+	swPix := make([]byte, w*h*4)
+	mtlPix := make([]byte, w*h*4)
+	sw.Readback(swPix)
+	mtl.Readback(mtlPix)
+
+	maxDelta := 0
+	for i := range swPix {
+		d := int(swPix[i]) - int(mtlPix[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > maxDelta {
+			maxDelta = d
+		}
+	}
+	if maxDelta > 2 {
+		t.Fatalf("large >1024-prim scene parity failed: maxDelta=%d > 2", maxDelta)
+	}
+}
+
+func TestMetalBlurThenStencilShadowAndStageBufVolatileWake(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	rotLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Transform:  scene.Transform2D{0.96, 0.28, -0.28, 0.96, 20, 4},
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 36, H: 36},
+		Opacity:    1,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+	})
+	pShadow, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0, 0, 0, 0.6}})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(16, 24, 48, 255)),
+		scene.BackdropBlurPrimitive(0, 8, 8, 32, 32, [4]float32{4, 4, 4, 4}, 6),
+	})
+	sc.AllocChunk(rotLayer, 1, []scene.Primitive{
+		scene.ShadowPrimitive(rotLayer, 6, 6, 16, 16, [4]float32{2, 2, 2, 2}, 4, 0, pShadow),
+		scene.InlineRectPrimitive(rotLayer, 6, 6, 16, 16, [4]float32{2, 2, 2, 2}, 0, scene.PackRGBA8(220, 80, 120, 255)),
+	})
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := mtl.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+	pix := make([]byte, w*h*4)
+	if _, _, _, ok := mtl.Readback(pix); !ok {
+		t.Fatal("Readback failed")
+	}
+
+	// Simulate volatile stageBuf wake + Hidden -> Active residency transition.
+	buf, ptr, _ := mtl.store.allocStage(128)
+	if buf == 0 || ptr == nil {
+		t.Fatal("allocStage failed")
+	}
+	mtl.store.stageBuf[mtl.store.stageSlot].volatile = true
+	mtl.SetResidency(platform.ResidencyHidden)
+	mtl.SetResidency(platform.ResidencyActive)
+	buf2, ptr2, _ := mtl.store.allocStage(128)
+	if buf2 == 0 || ptr2 == nil {
+		t.Fatal("allocStage after Hidden->Active failed")
+	}
+}
