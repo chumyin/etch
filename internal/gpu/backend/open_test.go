@@ -1,0 +1,109 @@
+package backend
+
+import (
+	"image"
+	"runtime"
+	"testing"
+
+	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/scene"
+)
+
+type stubHost struct {
+	w, h, scale float64
+	native      platform.SurfaceNative
+}
+
+func (s *stubHost) Caps() platform.HostCaps            { return 0 }
+func (s *stubHost) Native() platform.SurfaceNative     { return s.native }
+func (s *stubHost) Size() (float64, float64, float64)  { return s.w, s.h, s.scale }
+func (s *stubHost) RefreshRate() float64               { return 60 }
+func (s *stubHost) Occluded() bool                     { return false }
+func (s *stubHost) WideGamut() bool                    { return false }
+func (s *stubHost) ShowsMaterial() bool                { return false }
+func (s *stubHost) RequestFrame(platform.FrameUrgency) {}
+func (s *stubHost) FrameNow()                          {}
+func (s *stubHost) SetFrameRate(float64)               {}
+func (s *stubHost) SetResidency(platform.ResidencyTier) {}
+func (s *stubHost) SetBackground(platform.Color)       {}
+func (s *stubHost) SetOpaque(bool)                     {}
+func (s *stubHost) FirstFrame()                        {}
+func (s *stubHost) PresentPixels([]byte, int, int, int) {}
+
+func TestOpenSoftwareAndFallback(t *testing.T) {
+	host := &stubHost{w: 100, h: 50, scale: 2}
+
+	for _, envVal := range []string{"0", "software", "off"} {
+		t.Setenv("ETCH_GPU", envVal)
+		r, err := Open(host)
+		if err != nil {
+			t.Fatalf("Open(%q): %v", envVal, err)
+		}
+		if got := r.Caps().Backend; got != gpu.BackendSoftware {
+			t.Fatalf("Open(%q) backend = %v, want software", envVal, got)
+		}
+		r.Destroy()
+	}
+
+	// Missing native handles under auto/metal/vulkan/d3d11 cleanly falls back to software.
+	for _, pref := range []string{"", "auto", "metal", "vulkan", "d3d11"} {
+		r, err := OpenWithPreference(host, pref)
+		if err != nil {
+			t.Fatalf("OpenWithPreference(%q): %v", pref, err)
+		}
+		if got := r.Caps().Backend; got != gpu.BackendSoftware {
+			t.Fatalf("OpenWithPreference(%q) without native handle = %v, want software", pref, got)
+		}
+		r.Destroy()
+	}
+
+	// Nil host also falls back cleanly.
+	rNil, err := Open(nil)
+	if err != nil {
+		t.Fatalf("Open(nil): %v", err)
+	}
+	if rNil.Caps().Backend != gpu.BackendSoftware {
+		t.Fatalf("Open(nil) = %v, want software", rNil.Caps().Backend)
+	}
+	rNil.Destroy()
+}
+
+func TestOpenOffscreenBackends(t *testing.T) {
+	rSW, err := OpenOffscreen("software", 32, 32, 1)
+	if err != nil {
+		t.Fatalf("OpenOffscreen(software): %v", err)
+	}
+	if rSW.Caps().Backend != gpu.BackendSoftware {
+		t.Fatalf("backend = %v, want software", rSW.Caps().Backend)
+	}
+	rSW.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 32, 32, [4]float32{}, 0, scene.PackRGBA8(100, 150, 200, 255)),
+	})
+	plan := sc.Compile(image.Rect(0, 0, 32, 32), 1, 0)
+
+	if runtime.GOOS == "darwin" {
+		for _, pref := range []string{"auto", "metal", "vulkan"} {
+			r, err := OpenOffscreen(pref, 32, 32, 1)
+			if err != nil {
+				t.Fatalf("OpenOffscreen(%q): %v", pref, err)
+			}
+			if _, err := r.Render(plan, gpu.Resources{}); err != nil {
+				t.Fatalf("Render(%q): %v", pref, err)
+			}
+			rr, ok := r.(gpu.ReadbackRenderer)
+			if !ok {
+				t.Fatalf("OpenOffscreen(%q) does not implement ReadbackRenderer", pref)
+			}
+			pix := make([]byte, 32*32*4)
+			if _, _, _, ok := rr.Readback(pix); !ok {
+				t.Fatalf("Readback(%q) failed", pref)
+			}
+			r.Destroy()
+		}
+	}
+}
