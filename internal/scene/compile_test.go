@@ -1,0 +1,513 @@
+package scene
+
+import (
+	"image"
+	"testing"
+
+	"github.com/ekesti/etch/internal/atlas"
+	"github.com/ekesti/etch/internal/platform"
+)
+
+func damageCovers(rects []image.Rectangle, target image.Rectangle) bool {
+	for _, r := range rects {
+		if target.In(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func damageOverlaps(rects []image.Rectangle, target image.Rectangle) bool {
+	for _, r := range rects {
+		if r.Overlaps(target) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCompileIdleZeroAllocs(t *testing.T) {
+	sc := NewScene(nil)
+	pTheme, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.2, 0.4, 0.8, 1}})
+	child, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:             0,
+		Flags:              LayerVisible | LayerSnapOnSettle | LayerPromoted | LayerClipRect,
+		Opacity:            1,
+		Transform:          TranslateTransform(10, 20),
+		ClipBounds:         platform.RectF{X: 0, Y: 0, W: 300, H: 200},
+		CompositorKind:     platform.CompositorVibrancy,
+		CompositorMaterial: 2,
+		CompositorBounds:   platform.RectF{X: 0, Y: 0, W: 300, H: 200},
+	})
+	sc.AllocChunk(child, 0, []Primitive{
+		RectPrimitive(child, 0, 0, 100, 40, [4]float32{4, 4, 4, 4}, 0, pTheme, 0),
+		GlyphPrimitive(child, AtlasMask, 1, 10, 10, 8, 12, 0, 0, 8, 12, PrimFlagSnapText, pTheme),
+	})
+
+	vp := image.Rect(0, 0, 800, 600)
+	plan1 := sc.Compile(vp, 1, 1)
+	if !plan1.FullDamage || len(plan1.Batches) != 2 || len(plan1.CompositorLayers) != 1 {
+		t.Fatalf("initial compile unexpected: full=%v batches=%d comp=%d", plan1.FullDamage, len(plan1.Batches), len(plan1.CompositorLayers))
+	}
+	if !plan1.SlabReallocated {
+		t.Fatal("initial compile should report SlabReallocated=true")
+	}
+
+	plan2 := sc.Compile(vp, 1, 1)
+	if len(plan2.SlabDirty) != 0 || len(plan2.ParamDirty) != 0 || plan2.LayersDirty || plan2.SlabReallocated {
+		t.Fatalf("idle compile reported dirty state: slab=%d param=%d layers=%v realloc=%v",
+			len(plan2.SlabDirty), len(plan2.ParamDirty), plan2.LayersDirty, plan2.SlabReallocated)
+	}
+	if plan2.FullDamage || len(plan2.DamageRects) != 0 || plan2.Stats.DamageRectCount != 0 {
+		t.Fatalf("idle compile produced damage: full=%v rects=%v", plan2.FullDamage, plan2.DamageRects)
+	}
+
+	allocs := testing.AllocsPerRun(100, func() {
+		p := sc.Compile(vp, 1, 1)
+		if len(p.DamageRects) != 0 || p.LayersDirty || len(p.SlabDirty) != 0 || len(p.ParamDirty) != 0 {
+			t.Fatal("unexpected dirty work during idle loop")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("idle Compile allocs = %.1f, want 0", allocs)
+	}
+}
+
+func TestCompileScrollLayer5000QuadsZeroSlabDirty(t *testing.T) {
+	sc := NewScene(nil)
+	scrollLayer, ok := sc.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerInMotion | LayerSnapOnSettle | LayerClipRect,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 800, H: 600},
+	})
+	if !ok {
+		t.Fatal("Alloc scrollLayer failed")
+	}
+
+	const numChunks = 50
+	const quadsPerChunk = 100
+	quads := make([]Primitive, quadsPerChunk)
+	for c := range numChunks {
+		for q := range quadsPerChunk {
+			y := float32((c*quadsPerChunk + q) * 20)
+			quads[q] = InlineRectPrimitive(scrollLayer, 10, y, 200, 16, [4]float32{}, 0, PackRGBA8(200, 200, 220, 255))
+		}
+		sc.AllocChunk(scrollLayer, int32(c), quads)
+	}
+
+	vp := image.Rect(0, 0, 800, 600)
+	first := sc.Compile(vp, 1, 1)
+	if first.Stats.LivePrimitives != numChunks*quadsPerChunk {
+		t.Fatalf("LivePrimitives = %d, want %d", first.Stats.LivePrimitives, numChunks*quadsPerChunk)
+	}
+	// Warm once for steady-state zero-alloc check.
+	sc.Layers().SetTransform(scrollLayer, TranslateTransform(0, -10))
+	_ = sc.Compile(vp, 1, 1)
+
+	var dy float32 = -10
+	allocs := testing.AllocsPerRun(30, func() {
+		dy -= 4
+		sc.Layers().SetTransform(scrollLayer, TranslateTransform(0, dy))
+		p := sc.Compile(vp, 1, 1)
+		if len(p.SlabDirty) != 0 || p.Stats.DirtyPrimitives != 0 {
+			t.Fatalf("scroll mutated slab: SlabDirty=%+v", p.SlabDirty)
+		}
+		if p.SlabReallocated {
+			t.Fatal("scroll must not reallocate slab")
+		}
+		if !p.LayersDirty {
+			t.Fatal("scroll transform change should set LayersDirty=true")
+		}
+		if len(p.DamageRects) == 0 && !p.FullDamage {
+			t.Fatal("scroll should emit screen damage")
+		}
+		if p.Layers[scrollLayer].Transform[5] != dy {
+			t.Fatalf("resolved ty = %v, want %v", p.Layers[scrollLayer].Transform[5], dy)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("scroll Compile allocs = %.1f, want 0", allocs)
+	}
+}
+
+func TestCompileParamThemeUpdateBloomMask(t *testing.T) {
+	sc := NewScene(nil)
+	accentParam, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.1, 0.5, 0.9, 1}})
+	otherParam, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.8, 0.8, 0.8, 1}})
+	opacityParam, _ := sc.Params().Alloc(ParamEntry{Scalars: [4]float32{1, 0, 0, 0}})
+
+	fadeLayer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:       0,
+		Flags:        LayerVisible,
+		Opacity:      1,
+		OpacityParam: opacityParam,
+		Transform:    IdentityTransform(),
+	})
+
+	sc.AllocChunk(0, 0, []Primitive{
+		RectPrimitive(0, 20, 20, 80, 40, [4]float32{}, 0, accentParam, 0),
+	})
+	sc.AllocChunk(0, 1, []Primitive{
+		RectPrimitive(0, 500, 400, 80, 40, [4]float32{}, 0, otherParam, 0),
+	})
+	sc.AllocChunk(fadeLayer, 2, []Primitive{
+		InlineRectPrimitive(fadeLayer, 200, 100, 60, 30, [4]float32{}, 0, PackRGBA8(255, 0, 0, 255)),
+	})
+
+	vp := image.Rect(0, 0, 800, 600)
+	_ = sc.Compile(vp, 1, 1)
+
+	// Mutate only accentParam; only chunk 1 should produce damage.
+	sc.Params().SetColor(accentParam, [4]float32{0.9, 0.2, 0.2, 1})
+	plan := sc.Compile(vp, 1, 1)
+	if len(plan.SlabDirty) != 0 {
+		t.Fatalf("theme param update dirtied slab: %+v", plan.SlabDirty)
+	}
+	if len(plan.ParamDirty) != 1 || plan.Stats.DirtyParams != 1 {
+		t.Fatalf("ParamDirty = %+v, want 1 entry", plan.ParamDirty)
+	}
+	if plan.FullDamage {
+		t.Fatal("theme param update should not mark full damage")
+	}
+	if !damageCovers(plan.DamageRects, image.Rect(20, 20, 100, 60)) {
+		t.Fatalf("expected damage covering accent chunk, got %+v", plan.DamageRects)
+	}
+	if damageOverlaps(plan.DamageRects, image.Rect(500, 400, 580, 440)) {
+		t.Fatalf("unrelated chunk should not be damaged, got %+v", plan.DamageRects)
+	}
+	if damageOverlaps(plan.DamageRects, image.Rect(200, 100, 260, 130)) {
+		t.Fatalf("fadeLayer chunk should not be damaged, got %+v", plan.DamageRects)
+	}
+
+	// Mutate opacityParam scalar[0]; fadeLayer's opacity and chunk should update/damage.
+	sc.Params().SetScalars(opacityParam, [4]float32{0.4, 0, 0, 0})
+	plan = sc.Compile(vp, 1, 1)
+	if !plan.LayersDirty {
+		t.Fatal("OpacityParam update should mark LayersDirty=true")
+	}
+	if got := plan.Layers[fadeLayer].Opacity; got < 0.39 || got > 0.41 {
+		t.Fatalf("fadeLayer resolved Opacity = %v, want 0.4", got)
+	}
+	if !damageCovers(plan.DamageRects, image.Rect(200, 100, 260, 130)) {
+		t.Fatalf("expected damage covering fadeLayer chunk, got %+v", plan.DamageRects)
+	}
+}
+
+func TestCompileChunkPartialEditAndRemoval(t *testing.T) {
+	sc := NewScene(nil)
+	c1 := sc.AllocChunk(0, 0, []Primitive{
+		InlineRectPrimitive(0, 10, 10, 20, 20, [4]float32{}, 0, PackRGBA8(255, 255, 255, 255)),
+		InlineRectPrimitive(0, 40, 10, 20, 20, [4]float32{}, 0, PackRGBA8(255, 255, 255, 255)),
+		InlineRectPrimitive(0, 70, 10, 20, 20, [4]float32{}, 0, PackRGBA8(255, 255, 255, 255)),
+		InlineRectPrimitive(0, 100, 10, 20, 20, [4]float32{}, 0, PackRGBA8(255, 255, 255, 255)),
+	})
+	_ = sc.AllocChunk(0, 1, []Primitive{
+		InlineRectPrimitive(0, 400, 300, 50, 50, [4]float32{}, 0, PackRGBA8(0, 255, 0, 255)),
+	})
+
+	vp := image.Rect(0, 0, 800, 600)
+	_ = sc.Compile(vp, 1, 1)
+
+	// Patch a single primitive inside c1 -> exact 1-primitive slab upload & localized damage.
+	sc.PatchPrimitive(c1, 2, InlineRectPrimitive(0, 70, 10, 25, 25, [4]float32{}, 0, PackRGBA8(255, 0, 0, 255)))
+	plan := sc.Compile(vp, 1, 1)
+	if len(plan.SlabDirty) != 1 || plan.SlabDirty[0].Count != 1 || plan.Stats.DirtyPrimitives != 1 {
+		t.Fatalf("PatchPrimitive SlabDirty = %+v, want count=1", plan.SlabDirty)
+	}
+	if !damageCovers(plan.DamageRects, image.Rect(10, 10, 120, 35)) {
+		t.Fatalf("expected damage covering c1 bounds, got %+v", plan.DamageRects)
+	}
+	if damageOverlaps(plan.DamageRects, image.Rect(400, 300, 450, 350)) {
+		t.Fatalf("c2 should not be damaged, got %+v", plan.DamageRects)
+	}
+
+	// Remove c1 -> previous world bounds must still be damaged so screen cleans up.
+	if !sc.FreeChunk(c1) {
+		t.Fatal("FreeChunk(c1) failed")
+	}
+	plan = sc.Compile(vp, 1, 1)
+	if plan.Stats.LiveChunks != 1 {
+		t.Fatalf("LiveChunks = %d, want 1", plan.Stats.LiveChunks)
+	}
+	if !damageCovers(plan.DamageRects, image.Rect(10, 10, 120, 35)) {
+		t.Fatalf("FreeChunk did not damage c1 old bounds, got %+v", plan.DamageRects)
+	}
+
+	// Next idle frame produces zero damage.
+	idle := sc.Compile(vp, 1, 1)
+	if len(idle.DamageRects) != 0 || idle.FullDamage {
+		t.Fatalf("post-removal idle frame damaged: %+v", idle.DamageRects)
+	}
+}
+
+func TestCompileClipTierClassificationAndCycleSafety(t *testing.T) {
+	sc := NewScene(nil)
+
+	scissorParent, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerClipRect,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: platform.RectF{X: 10, Y: 10, W: 200, H: 200},
+	})
+	scissorChild, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     scissorParent,
+		Flags:      LayerVisible | LayerClipRect,
+		Opacity:    1,
+		Transform:  TranslateTransform(5, 5),
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 100, H: 100},
+	})
+	roundedLayer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerClipRounded,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: platform.RectF{X: 300, Y: 20, W: 160, H: 120},
+		ClipRadii:  [4]float32{12, 12, 12, 12},
+	})
+	nestedRounded, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     roundedLayer,
+		Flags:      LayerVisible | LayerClipRounded,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: platform.RectF{X: 310, Y: 30, W: 80, H: 60},
+		ClipRadii:  [4]float32{6, 6, 6, 6},
+	})
+	insideScissorRounded, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     scissorParent,
+		Flags:      LayerVisible | LayerClipRounded,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: platform.RectF{X: 20, Y: 20, W: 80, H: 80},
+		ClipRadii:  [4]float32{8, 8, 8, 8},
+	})
+	partialScissorRounded, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     scissorParent,
+		Flags:      LayerVisible | LayerClipRounded,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: platform.RectF{X: 150, Y: 20, W: 100, H: 80},
+		ClipRadii:  [4]float32{8, 8, 8, 8},
+	})
+	rotatedClip, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerClipRect,
+		Opacity:    1,
+		Transform:  Transform2D{0, 1, -1, 0, 100, 100},
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 50, H: 50},
+	})
+	a8Layer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:       0,
+		Flags:        LayerVisible | LayerClipA8Mask,
+		Opacity:      1,
+		Transform:    IdentityTransform(),
+		ClipBounds:   platform.RectF{X: 50, Y: 300, W: 120, H: 80},
+		ClipMaskSlot: 42,
+	})
+
+	// Create a cycle between cycA and cycB to verify topological resolution does not hang.
+	cycA, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, Opacity: 1})
+	cycB, _ := sc.Layers().Alloc(LayerDesc{Parent: cycA, Flags: LayerVisible, Opacity: 1})
+	sc.Layers().Set(cycA, LayerDesc{Parent: cycB, Flags: LayerVisible, Opacity: 1})
+
+	plan := sc.Compile(image.Rect(0, 0, 800, 600), 1, 1)
+
+	if got := plan.Layers[0].ClipTier(); got != ClipNone {
+		t.Fatalf("root ClipTier = %v, want ClipNone", got)
+	}
+	if got := plan.Layers[scissorParent].ClipTier(); got != ClipScissor {
+		t.Fatalf("scissorParent ClipTier = %v, want ClipScissor", got)
+	}
+	if got := plan.Layers[scissorChild].ClipTier(); got != ClipScissor {
+		t.Fatalf("scissorChild ClipTier = %v, want ClipScissor", got)
+	}
+	if got := plan.Layers[scissorChild].ClipBounds; got != ([4]float32{10, 10, 95, 95}) {
+		t.Fatalf("scissorChild intersected ClipBounds = %v, want [10 10 95 95]", got)
+	}
+	if got := plan.Layers[roundedLayer].ClipTier(); got != ClipRoundedSDF {
+		t.Fatalf("roundedLayer ClipTier = %v, want ClipRoundedSDF", got)
+	}
+	if got := plan.Layers[roundedLayer].ClipRadii; got != ([4]float32{12, 12, 12, 12}) {
+		t.Fatalf("roundedLayer ClipRadii = %v, want [12 12 12 12]", got)
+	}
+	if got := plan.Layers[nestedRounded].ClipTier(); got != ClipStencil {
+		t.Fatalf("nestedRounded ClipTier = %v, want ClipStencil", got)
+	}
+	if got := plan.Layers[insideScissorRounded].ClipTier(); got != ClipRoundedSDF {
+		t.Fatalf("insideScissorRounded ClipTier = %v, want ClipRoundedSDF", got)
+	}
+	if got := plan.Layers[partialScissorRounded].ClipTier(); got != ClipStencil {
+		t.Fatalf("partialScissorRounded ClipTier = %v, want ClipStencil", got)
+	}
+	if got := plan.Layers[rotatedClip].ClipTier(); got != ClipStencil {
+		t.Fatalf("rotatedClip ClipTier = %v, want ClipStencil", got)
+	}
+	if got := plan.Layers[a8Layer].ClipTier(); got != ClipA8Mask || plan.Layers[a8Layer].ClipAux != 42 {
+		t.Fatalf("a8Layer = (%v, aux=%d), want (ClipA8Mask, 42)", got, plan.Layers[a8Layer].ClipAux)
+	}
+	if !plan.Layers[cycA].Visible() || !plan.Layers[cycB].Visible() {
+		t.Fatal("cycle-broken layers should remain resolved and visible")
+	}
+}
+
+func TestCompileSnapOnSettle(t *testing.T) {
+	sc := NewScene(nil)
+	layer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible | LayerSnapOnSettle,
+		Opacity:   1,
+		Transform: TranslateTransform(10.3, 20.7),
+	})
+	rotLayer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible | LayerSnapOnSettle,
+		Opacity:   1,
+		Transform: Transform2D{0, 1, -1, 0, 10.3, 20.7},
+	})
+
+	vp := image.Rect(0, 0, 800, 600)
+	// At scale=2.0, 10.3 -> 20.6 -> round 21 -> 10.5; 20.7 -> 41.4 -> round 41 -> 20.5.
+	plan := sc.Compile(vp, 2, 1)
+	if !plan.Layers[layer].SnapText() {
+		t.Fatal("settled axis-aligned layer should have SnapText=true")
+	}
+	if tx, ty := plan.Layers[layer].Transform[4], plan.Layers[layer].Transform[5]; tx != 10.5 || ty != 20.5 {
+		t.Fatalf("snapped translation = (%v, %v), want (10.5, 20.5)", tx, ty)
+	}
+	if plan.Layers[rotLayer].SnapText() {
+		t.Fatal("rotated layer must not set SnapText")
+	}
+
+	// While in motion, subpixel translation is preserved and SnapText is off.
+	sc.Layers().SetInMotion(layer, true)
+	plan = sc.Compile(vp, 2, 1)
+	if plan.Layers[layer].SnapText() {
+		t.Fatal("in-motion layer must not snap text")
+	}
+	if tx, ty := plan.Layers[layer].Transform[4], plan.Layers[layer].Transform[5]; tx != 10.3 || ty != 20.7 {
+		t.Fatalf("in-motion translation = (%v, %v), want (10.3, 20.7)", tx, ty)
+	}
+
+	// Settling again restores snapped translation.
+	sc.Layers().SetInMotion(layer, false)
+	plan = sc.Compile(vp, 2, 1)
+	if !plan.Layers[layer].SnapText() || plan.Layers[layer].Transform[4] != 10.5 || plan.Layers[layer].Transform[5] != 20.5 {
+		t.Fatalf("re-settled layer = %+v", plan.Layers[layer])
+	}
+}
+
+func TestCompileCompositorAndBackdropBlur(t *testing.T) {
+	sc := NewScene(nil)
+	vibLayer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:             0,
+		Flags:              LayerVisible | LayerPromoted | LayerClipRounded,
+		ZOrder:             1,
+		Opacity:            0.8,
+		Transform:          TranslateTransform(10, 20),
+		ClipBounds:         platform.RectF{X: 0, Y: 0, W: 200, H: 300},
+		ClipRadii:          [4]float32{12, 12, 12, 12},
+		CompositorKind:     platform.CompositorVibrancy,
+		CompositorFlags:    platform.CompositorFlagInteractive,
+		CompositorMaterial: 3,
+		CompositorHandle:   0xABCD,
+		CompositorBounds:   platform.RectF{X: 0, Y: 0, W: 200, H: 300},
+	})
+	nativeLayer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:           0,
+		Flags:            LayerVisible | LayerPromoted,
+		ZOrder:           5,
+		Opacity:          1,
+		Transform:        TranslateTransform(220, 20),
+		CompositorKind:   platform.CompositorNativeView,
+		CompositorHandle: 0x1234,
+		CompositorBounds: platform.RectF{X: 0, Y: 0, W: 400, H: 300},
+	})
+	blurLayer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerBackdropBlur,
+		ZOrder:     2,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: platform.RectF{X: 100, Y: 100, W: 140, H: 140},
+		BlurRadius: 10,
+	})
+	_ = vibLayer
+	_ = nativeLayer
+
+	bgChunk := sc.AllocChunk(0, 0, []Primitive{
+		InlineRectPrimitive(0, 150, 150, 10, 10, [4]float32{}, 0, PackRGBA8(100, 150, 200, 255)),
+	})
+	sc.AllocChunk(blurLayer, 0, []Primitive{
+		BackdropBlurPrimitive(blurLayer, 100, 100, 140, 140, [4]float32{}, 10),
+	})
+
+	vp := image.Rect(0, 0, 800, 600)
+	plan := sc.Compile(vp, 1, 1)
+	if plan.Stats.PromotedLayers != 2 || len(plan.CompositorLayers) != 2 {
+		t.Fatalf("PromotedLayers = %d, len=%d, want 2", plan.Stats.PromotedLayers, len(plan.CompositorLayers))
+	}
+	c0, c1 := plan.CompositorLayers[0], plan.CompositorLayers[1]
+	if c0.Kind != platform.CompositorVibrancy || c0.Material != 3 || c0.Handle != 0xABCD || c0.ClipRadius != 12 {
+		t.Fatalf("unexpected first CompositorLayer: %+v", c0)
+	}
+	if c0.Rect != (platform.RectF{X: 10, Y: 20, W: 200, H: 300}) || c0.Clip != c0.Rect {
+		t.Fatalf("unexpected vibrancy Rect/Clip: %+v", c0)
+	}
+	if c0.Flags&(platform.CompositorFlagClipped|platform.CompositorFlagRounded|platform.CompositorFlagInteractive) !=
+		(platform.CompositorFlagClipped | platform.CompositorFlagRounded | platform.CompositorFlagInteractive) {
+		t.Fatalf("unexpected vibrancy flags: %v", c0.Flags)
+	}
+	if c1.Kind != platform.CompositorNativeView || c1.Handle != 0x1234 || c1.ZOrder <= c0.ZOrder {
+		t.Fatalf("unexpected second CompositorLayer: %+v (c0.ZOrder=%d)", c1, c0.ZOrder)
+	}
+
+	// Editing a background quad overlapping blurLayer must expand damage by blur radius.
+	sc.PatchPrimitive(bgChunk, 0, InlineRectPrimitive(0, 150, 150, 10, 10, [4]float32{}, 0, PackRGBA8(255, 255, 0, 255)))
+	plan = sc.Compile(vp, 1, 1)
+	wantExpanded := image.Rect(140, 140, 170, 170)
+	if !damageCovers(plan.DamageRects, wantExpanded) {
+		t.Fatalf("backdrop blur did not expand damage to %v, got %+v", wantExpanded, plan.DamageRects)
+	}
+}
+
+func TestCompileBatchPartitioningAndPaintOrder(t *testing.T) {
+	sc := NewScene(nil)
+	layerA, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, ZOrder: 10, Opacity: 1})
+	layerB, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, ZOrder: 1, Opacity: 1})
+
+	// Mixed primitive stream in one chunk: 2 rects, 2 mask glyphs (page 1), 1 mask glyph (page 2), 1 color glyph (page 2).
+	sc.AllocChunk(layerA, 0, []Primitive{
+		InlineRectPrimitive(layerA, 0, 0, 10, 10, [4]float32{}, 0, PackRGBA8(1, 2, 3, 255)),
+		InlineRectPrimitive(layerA, 12, 0, 10, 10, [4]float32{}, 0, PackRGBA8(4, 5, 6, 255)),
+		GlyphPrimitive(layerA, AtlasMask, 1, 0, 20, 8, 8, 0, 0, 8, 8, 0, 0),
+		GlyphPrimitive(layerA, AtlasMask, 1, 10, 20, 8, 8, 0, 0, 8, 8, 0, 0),
+		GlyphPrimitive(layerA, AtlasMask, 2, 20, 20, 8, 8, 0, 0, 8, 8, 0, 0),
+		GlyphPrimitive(layerA, AtlasColor, 2, 30, 20, 12, 12, 0, 0, 12, 12, PrimFlagColored, 0),
+	})
+	sc.AllocChunk(layerB, 0, []Primitive{
+		ImagePrimitive(layerB, 7, 50, 50, 32, 32, 0, 0, 1, 1, 0, 0),
+	})
+
+	plan := sc.Compile(image.Rect(0, 0, 800, 600), 1, 1)
+	if len(plan.Batches) != 5 {
+		t.Fatalf("BatchCount = %d, want 5: %+v", len(plan.Batches), plan.Batches)
+	}
+	// layerB (ZOrder 1) paints before layerA (ZOrder 10).
+	if plan.Batches[0].LayerID != layerB || plan.Batches[0].Shader != ShaderImage || plan.Batches[0].AtlasPage != atlas.PageID(7) {
+		t.Fatalf("batch[0] = %+v, want layerB image page 7", plan.Batches[0])
+	}
+	if plan.Batches[1].LayerID != layerA || plan.Batches[1].Shader != ShaderRect || plan.Batches[1].Range.Count != 2 {
+		t.Fatalf("batch[1] = %+v, want 2 rects", plan.Batches[1])
+	}
+	if plan.Batches[2].Shader != ShaderGlyphMask || plan.Batches[2].AtlasPage != 1 || plan.Batches[2].Range.Count != 2 {
+		t.Fatalf("batch[2] = %+v, want 2 mask glyphs page 1", plan.Batches[2])
+	}
+	if plan.Batches[3].Shader != ShaderGlyphMask || plan.Batches[3].AtlasPage != 2 || plan.Batches[3].Range.Count != 1 {
+		t.Fatalf("batch[3] = %+v, want 1 mask glyph page 2", plan.Batches[3])
+	}
+	if plan.Batches[4].Shader != ShaderGlyphColor || plan.Batches[4].AtlasKind != AtlasColor || plan.Batches[4].Range.Count != 1 {
+		t.Fatalf("batch[4] = %+v, want 1 color glyph", plan.Batches[4])
+	}
+}

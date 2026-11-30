@@ -1,0 +1,739 @@
+package scene
+
+import (
+	"cmp"
+	"image"
+	"math"
+	"slices"
+
+	"github.com/ekesti/etch/internal/atlas"
+	"github.com/ekesti/etch/internal/platform"
+)
+
+// DrawBatch represents one contiguous GPU draw span emitted from a visible
+// retained chunk with uniform pipeline state and texture binding.
+type DrawBatch struct {
+	LayerID   LayerID
+	ChunkID   ChunkID
+	Range     SlabRange
+	Shader    ShaderClass
+	Clip      ClipTier
+	AtlasKind AtlasKind
+	AtlasPage atlas.PageID
+	ZOrder    int32
+}
+
+// CompileStats summarizes scene complexity, batching, and incremental churn
+// observed during FramePlan compilation.
+type CompileStats struct {
+	LiveChunks      int
+	LivePrimitives  int
+	VisibleChunks   int
+	BatchCount      int
+	PromotedLayers  int
+	DirtyPrimitives int
+	DirtyParams     int
+	DamageRectCount int
+}
+
+// FramePlan holds the compiled per-frame draw plan, GPU upload ranges,
+// promoted OS compositor layers, and buffer-age damage rects. Slices alias
+// Scene-owned scratch storage until the next Compile call.
+type FramePlan struct {
+	Viewport         image.Rectangle
+	Scale            float32
+	BufferAge        int
+	Primitives       []Primitive
+	Layers           []LayerGPU
+	Params           []ParamEntry
+	SlabDirty        []SlabRange
+	ParamDirty       []ParamRange
+	LayersDirty      bool
+	SlabReallocated  bool
+	Batches          []DrawBatch
+	CompositorLayers []platform.CompositorLayer
+	DamageRects      []image.Rectangle
+	FullDamage       bool
+	Stats            CompileStats
+}
+
+// Compile resolves the layer hierarchy, gathers incremental damage, sorts
+// visible chunks into paint order, partitions draw batches, emits OS
+// compositor candidates, and returns the Scene's reused FramePlan.
+func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) *FramePlan {
+	s.damage.SetViewport(viewport)
+	if viewport != s.prevViewport || scale != s.prevScale {
+		if scale != s.prevScale {
+			s.damage.ResetHistory()
+		}
+		s.damage.MarkFull()
+		s.prevViewport = viewport
+		s.prevScale = scale
+	}
+
+	if !s.hasCompiled || s.layers.StructureDirty() {
+		s.rebuildLayerOrder()
+	}
+
+	nLayers := s.layers.Len()
+	s.ensureLayerScratch(nLayers)
+
+	dirtyParamMask := s.params.DirtyMask()
+	layersDirty := len(s.prevLayers) != nLayers
+	s.resolveLayers(scale, dirtyParamMask, &layersDirty)
+
+	// Drain chunk removals before scanning live chunks and blur expansion.
+	for _, rem := range s.pendingRemovals {
+		s.damage.AddRect(rem, scale)
+	}
+	s.pendingRemovals = s.pendingRemovals[:0]
+
+	s.gatherChunkDamageAndOrder(scale, dirtyParamMask)
+	s.collectBlurRegions(scale)
+
+	s.damage.ExpandForBlur(s.blurRegions)
+	s.damage.CommitFrame()
+	damageRects, fullDamage := s.damage.DamageForBufferAge(bufferAge)
+
+	s.sortChunkOrder()
+	s.emitBatches()
+	s.emitCompositorLayers()
+
+	slabDirty := s.slab.DrainDirtyRanges()
+	paramDirty := s.params.DrainDirtyRanges()
+	s.slab.ClearDirty()
+	s.layers.ClearDirty()
+
+	prims := s.slab.Primitives()
+	var slabPtr *Primitive
+	slabCap := cap(prims)
+	if len(prims) > 0 {
+		slabPtr = &prims[0]
+	}
+	slabReallocated := len(prims) > 0 && (slabPtr != s.prevSlabPtr || slabCap != s.prevSlabCap)
+	if len(prims) > 0 {
+		s.prevSlabPtr = slabPtr
+		s.prevSlabCap = slabCap
+	}
+
+	if cap(s.prevLayers) < nLayers {
+		s.prevLayers = make([]LayerGPU, nLayers)
+	} else {
+		s.prevLayers = s.prevLayers[:nLayers]
+	}
+	copy(s.prevLayers, s.resolvedLayers[:nLayers])
+
+	slabStats := s.slab.Stats()
+	s.plan = FramePlan{
+		Viewport:         viewport,
+		Scale:            scale,
+		BufferAge:        bufferAge,
+		Primitives:       prims,
+		Layers:           s.resolvedLayers[:nLayers],
+		Params:           s.params.Entries(),
+		SlabDirty:        slabDirty,
+		ParamDirty:       paramDirty,
+		LayersDirty:      layersDirty,
+		SlabReallocated:  slabReallocated,
+		Batches:          s.batches,
+		CompositorLayers: s.compLayers,
+		DamageRects:      damageRects,
+		FullDamage:       fullDamage,
+		Stats: CompileStats{
+			LiveChunks:      slabStats.LiveChunks,
+			LivePrimitives:  slabStats.LivePrimitives,
+			VisibleChunks:   len(s.chunkOrder),
+			BatchCount:      len(s.batches),
+			PromotedLayers:  len(s.compLayers),
+			DirtyPrimitives: sumSlabDirty(slabDirty),
+			DirtyParams:     sumParamDirty(paramDirty),
+			DamageRectCount: len(damageRects),
+		},
+	}
+	s.hasCompiled = true
+	return &s.plan
+}
+
+func (s *Scene) ensureLayerScratch(n int) {
+	if cap(s.resolvedLayers) < n {
+		s.resolvedLayers = make([]LayerGPU, n)
+	} else {
+		s.resolvedLayers = s.resolvedLayers[:n]
+	}
+	clear(s.resolvedLayers)
+
+	if cap(s.layerDirty) < n {
+		s.layerDirty = make([]bool, n)
+	} else {
+		s.layerDirty = s.layerDirty[:n]
+	}
+	clear(s.layerDirty)
+
+	if cap(s.layerChunks) < n {
+		s.layerChunks = make([]platform.RectF, n)
+	} else {
+		s.layerChunks = s.layerChunks[:n]
+	}
+	clear(s.layerChunks)
+}
+
+func (s *Scene) rebuildLayerOrder() {
+	n := s.layers.Len()
+	if cap(s.layerVisited) < n {
+		s.layerVisited = make([]uint8, n)
+	} else {
+		s.layerVisited = s.layerVisited[:n]
+	}
+	clear(s.layerVisited)
+
+	if cap(s.layerParent) < n {
+		s.layerParent = make([]LayerID, n)
+	} else {
+		s.layerParent = s.layerParent[:n]
+	}
+	clear(s.layerParent)
+
+	if cap(s.layerZ) < n {
+		s.layerZ = make([]int32, n)
+	} else {
+		s.layerZ = s.layerZ[:n]
+	}
+	clear(s.layerZ)
+
+	if cap(s.firstChild) < n {
+		s.firstChild = make([]int32, n)
+	} else {
+		s.firstChild = s.firstChild[:n]
+	}
+	for i := range s.firstChild {
+		s.firstChild[i] = -1
+	}
+
+	if cap(s.nextSibling) < n {
+		s.nextSibling = make([]int32, n)
+	} else {
+		s.nextSibling = s.nextSibling[:n]
+	}
+	for i := range s.nextSibling {
+		s.nextSibling[i] = -1
+	}
+
+	// Validate parent chains and break any cycles safely onto root 0.
+	slots := s.layers.slots
+	s.layerVisited[0] = 2
+	s.layerParent[0] = 0
+	s.topoIDs = s.topoIDs[:0]
+
+	for i := 1; i < n; i++ {
+		if !slots[i].alive {
+			continue
+		}
+		id := LayerID(i)
+		s.topoIDs = append(s.topoIDs, id)
+		if s.layerVisited[id] == 2 {
+			continue
+		}
+		s.topoPath = s.topoPath[:0]
+		cur := id
+		var cycleNode LayerID
+		hasCycle := false
+		for cur != 0 && int(cur) < n && slots[cur].alive {
+			state := s.layerVisited[cur]
+			if state == 2 {
+				break
+			}
+			if state == 1 {
+				cycleNode = cur
+				hasCycle = true
+				break
+			}
+			s.layerVisited[cur] = 1
+			s.topoPath = append(s.topoPath, cur)
+			p := slots[cur].desc.Parent
+			if int(p) >= n || !slots[p].alive || p == cur {
+				p = 0
+			}
+			s.layerParent[cur] = p
+			cur = p
+		}
+		if hasCycle {
+			s.layerParent[cycleNode] = 0
+		}
+		for _, node := range s.topoPath {
+			s.layerVisited[node] = 2
+		}
+	}
+
+	// Sort non-root alive IDs by (ZOrder, LayerID) ascending, then prepend in
+	// forward order so firstChild lists are descending and DFS pops ascending.
+	slices.SortFunc(s.topoIDs, func(a, b LayerID) int {
+		za := slots[a].desc.ZOrder
+		zb := slots[b].desc.ZOrder
+		if za != zb {
+			return cmp.Compare(za, zb)
+		}
+		return cmp.Compare(a, b)
+	})
+	for _, id := range s.topoIDs {
+		p := s.layerParent[id]
+		s.nextSibling[id] = s.firstChild[p]
+		s.firstChild[p] = int32(id)
+	}
+
+	s.layerOrder = s.layerOrder[:0]
+	s.dfsStack = append(s.dfsStack[:0], 0)
+	for len(s.dfsStack) > 0 {
+		top := len(s.dfsStack) - 1
+		u := s.dfsStack[top]
+		s.dfsStack = s.dfsStack[:top]
+
+		s.layerZ[u] = int32(len(s.layerOrder))
+		s.layerOrder = append(s.layerOrder, u)
+
+		for c := s.firstChild[u]; c != -1; c = s.nextSibling[c] {
+			s.dfsStack = append(s.dfsStack, LayerID(c))
+		}
+	}
+}
+
+func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDirty *bool) {
+	slots := s.layers.slots
+	for _, id := range s.layerOrder {
+		slot := &slots[id]
+		desc := slot.desc
+		var pGPU LayerGPU
+		if id != 0 {
+			pGPU = s.resolvedLayers[s.layerParent[id]]
+		}
+
+		visible := desc.Flags&LayerVisible != 0
+		if id != 0 {
+			visible = visible && pGPU.Visible()
+		}
+
+		wt := desc.Transform
+		if id != 0 {
+			wt = MulTransform(pGPU.Transform, desc.Transform)
+		}
+
+		inMotion := desc.Flags&LayerInMotion != 0
+		if id != 0 && pGPU.Flags&LayerGPUFlagInMotion != 0 {
+			inMotion = true
+		}
+
+		var flags uint16
+		if visible {
+			flags |= LayerGPUFlagVisible
+		}
+		if inMotion {
+			flags |= LayerGPUFlagInMotion
+		}
+		if desc.Flags&LayerBackdropBlur != 0 {
+			flags |= LayerGPUFlagBackdrop
+		}
+		if !inMotion && desc.Flags&LayerSnapOnSettle != 0 && IsAxisAligned(wt) {
+			if scale > 0 {
+				inv := float64(scale)
+				wt[4] = float32(math.Round(float64(wt[4])*inv) / inv)
+				wt[5] = float32(math.Round(float64(wt[5])*inv) / inv)
+			}
+			flags |= LayerGPUFlagSnapText
+		}
+
+		op := desc.Opacity
+		if id != 0 {
+			op *= pGPU.Opacity
+		}
+		opacityParamDirty := false
+		if desc.OpacityParam != 0 {
+			if e, ok := s.params.Get(desc.OpacityParam); ok {
+				op *= e.Scalars[0]
+			}
+			w, bit := paramBloomBit(desc.OpacityParam)
+			opacityParamDirty = (dirtyParamMask[w] & bit) != 0
+		}
+		if op < 0 {
+			op = 0
+		} else if op > 1 {
+			op = 1
+		}
+
+		tier, clipBounds, clipRadii, clipAux := classifyLayerClip(id, desc, wt, pGPU)
+		flags |= uint16(tier) & LayerGPUClipTierMask
+
+		gpu := LayerGPU{
+			Transform:  wt,
+			ClipBounds: clipBounds,
+			ClipRadii:  clipRadii,
+			Opacity:    op,
+			Flags:      flags,
+			ClipAux:    clipAux,
+		}
+		s.resolvedLayers[id] = gpu
+
+		changed := int(id) >= len(s.prevLayers) || gpu != s.prevLayers[id]
+		if changed || slot.dirty || opacityParamDirty {
+			s.layerDirty[id] = true
+			if changed || opacityParamDirty {
+				*layersDirty = true
+			}
+		}
+	}
+}
+
+func classifyLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (ClipTier, [4]float32, [4]float32, uint16) {
+	hasA8 := desc.Flags&LayerClipA8Mask != 0
+	hasRounded := desc.Flags&LayerClipRounded != 0
+	hasRect := desc.Flags&LayerClipRect != 0
+
+	var pTier ClipTier
+	var pRect platform.RectF
+	if id != 0 {
+		pTier = pGPU.ClipTier()
+		pRect = arrToRect(pGPU.ClipBounds)
+	}
+
+	if !hasA8 && !hasRounded && !hasRect {
+		if id == 0 {
+			return ClipNone, [4]float32{}, [4]float32{}, 0
+		}
+		return pTier, pGPU.ClipBounds, pGPU.ClipRadii, pGPU.ClipAux
+	}
+
+	if hasA8 {
+		var bounds [4]float32
+		if desc.ClipBounds.W > 0 && desc.ClipBounds.H > 0 {
+			wc := TransformRect(wt, desc.ClipBounds)
+			if pTier != ClipNone && pRect.W > 0 && pRect.H > 0 {
+				wc = intersectRectF(wc, pRect)
+			}
+			bounds = rectToArr(wc)
+		} else if id != 0 {
+			bounds = pGPU.ClipBounds
+		}
+		return ClipA8Mask, bounds, scaleRadii(desc.ClipRadii, wt), desc.ClipMaskSlot
+	}
+
+	axisAligned := IsAxisAligned(wt)
+	wc := TransformRect(wt, desc.ClipBounds)
+
+	if hasRounded {
+		radii := scaleRadii(desc.ClipRadii, wt)
+		if !axisAligned || (id != 0 && (pTier == ClipRoundedSDF || pTier == ClipStencil || pTier == ClipA8Mask)) {
+			if pTier != ClipNone && pRect.W > 0 && pRect.H > 0 {
+				wc = intersectRectF(wc, pRect)
+			}
+			return ClipStencil, rectToArr(wc), radii, 0
+		}
+		if pTier == ClipScissor && pRect.W > 0 && pRect.H > 0 && !rectContains(pRect, wc) {
+			wc = intersectRectF(wc, pRect)
+			return ClipStencil, rectToArr(wc), radii, 0
+		}
+		return ClipRoundedSDF, rectToArr(wc), radii, 0
+	}
+
+	// LayerClipRect only.
+	if !axisAligned {
+		if pTier != ClipNone && pRect.W > 0 && pRect.H > 0 {
+			wc = intersectRectF(wc, pRect)
+		}
+		return ClipStencil, rectToArr(wc), [4]float32{}, 0
+	}
+	if pTier == ClipNone || pTier == ClipScissor {
+		if pTier == ClipScissor && pRect.W > 0 && pRect.H > 0 {
+			wc = intersectRectF(wc, pRect)
+		}
+		return ClipScissor, rectToArr(wc), [4]float32{}, 0
+	}
+	if pRect.W > 0 && pRect.H > 0 && rectContains(wc, pRect) {
+		return pTier, pGPU.ClipBounds, pGPU.ClipRadii, pGPU.ClipAux
+	}
+	if pRect.W > 0 && pRect.H > 0 {
+		wc = intersectRectF(wc, pRect)
+	}
+	if pTier == ClipA8Mask {
+		return ClipA8Mask, rectToArr(wc), [4]float32{}, pGPU.ClipAux
+	}
+	return ClipStencil, rectToArr(wc), [4]float32{}, 0
+}
+
+func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint64) {
+	s.chunkOrder = s.chunkOrder[:0]
+	slots := s.slab.slots
+	layerSlots := s.layers.slots
+	nLayers := len(s.resolvedLayers)
+
+	for idx := range slots {
+		sl := &slots[idx]
+		if !sl.alive {
+			continue
+		}
+		if int(sl.layer) >= nLayers || !layerSlots[sl.layer].alive {
+			if sl.hasPrevBounds {
+				s.damage.AddRect(sl.prevWorldBounds, scale)
+				sl.hasPrevBounds = false
+				sl.prevWorldBounds = platform.RectF{}
+			}
+			continue
+		}
+
+		layer := s.resolvedLayers[sl.layer]
+		visible := layer.Visible() && layer.Opacity > 0
+		var worldBounds platform.RectF
+		hasBounds := visible && sl.localBounds.W > 0 && sl.localBounds.H > 0
+		if hasBounds {
+			worldBounds = TransformRect(layer.Transform, sl.localBounds)
+		}
+
+		paramHit := (sl.paramMask[0]&dirtyParamMask[0] | sl.paramMask[1]&dirtyParamMask[1]) != 0
+		if sl.dirty || s.layerDirty[sl.layer] || paramHit || sl.layerMovedDirty {
+			if sl.hasPrevBounds {
+				s.damage.AddRect(sl.prevWorldBounds, scale)
+			}
+			if hasBounds {
+				s.damage.AddRect(worldBounds, scale)
+			}
+		}
+
+		sl.prevWorldBounds = worldBounds
+		sl.hasPrevBounds = hasBounds
+
+		if visible && sl.count > 0 {
+			s.chunkOrder = append(s.chunkOrder, uint32(idx))
+			if hasBounds {
+				s.layerChunks[sl.layer] = unionRectF(s.layerChunks[sl.layer], worldBounds)
+			}
+		}
+	}
+}
+
+func (s *Scene) collectBlurRegions(scale float32) {
+	s.blurRegions = s.blurRegions[:0]
+	effScale := scale
+	if effScale <= 0 {
+		effScale = 1
+	}
+	slots := s.layers.slots
+	for _, id := range s.layerOrder {
+		gpu := s.resolvedLayers[id]
+		if !gpu.Visible() || gpu.Opacity <= 0 {
+			continue
+		}
+		desc := slots[id].desc
+		if desc.Flags&LayerBackdropBlur == 0 || desc.BlurRadius <= 0 {
+			continue
+		}
+		var r platform.RectF
+		if desc.ClipBounds.W > 0 && desc.ClipBounds.H > 0 {
+			r = TransformRect(gpu.Transform, desc.ClipBounds)
+		} else {
+			r = s.layerChunks[id]
+		}
+		if r.W <= 0 || r.H <= 0 {
+			continue
+		}
+		if s.layerDirty[id] && s.layerChunks[id].W <= 0 {
+			s.damage.AddRect(r, scale)
+		}
+		s.blurRegions = append(s.blurRegions, BlurRegion{
+			Bounds: rectFToPixelRect(r, effScale),
+			Radius: desc.BlurRadius * effScale,
+		})
+	}
+}
+
+func (s *Scene) sortChunkOrder() {
+	if len(s.chunkOrder) <= 1 {
+		return
+	}
+	slots := s.slab.slots
+	layerZ := s.layerZ
+	slices.SortFunc(s.chunkOrder, func(a, b uint32) int {
+		sa := &slots[a]
+		sb := &slots[b]
+		if za, zb := layerZ[sa.layer], layerZ[sb.layer]; za != zb {
+			return cmp.Compare(za, zb)
+		}
+		if sa.zOrder != sb.zOrder {
+			return cmp.Compare(sa.zOrder, sb.zOrder)
+		}
+		return cmp.Compare(a, b)
+	})
+}
+
+func (s *Scene) emitBatches() {
+	s.batches = s.batches[:0]
+	prims := s.slab.prims
+	slots := s.slab.slots
+	for _, idx := range s.chunkOrder {
+		sl := &slots[idx]
+		if sl.count == 0 {
+			continue
+		}
+		clip := s.resolvedLayers[sl.layer].ClipTier()
+		chunkID := makeChunkID(idx, sl.gen)
+		runStart := sl.start
+		p0 := prims[runStart]
+		runShader := p0.ShaderClass()
+		runKind := p0.AtlasKind
+		runPage := atlas.PageID(p0.AuxID)
+		end := sl.start + sl.count
+		for i := runStart + 1; i < end; i++ {
+			p := prims[i]
+			sh := p.ShaderClass()
+			ak := p.AtlasKind
+			ap := atlas.PageID(p.AuxID)
+			if sh != runShader || ak != runKind || ap != runPage {
+				s.batches = append(s.batches, DrawBatch{
+					LayerID:   sl.layer,
+					ChunkID:   chunkID,
+					Range:     SlabRange{Start: runStart, Count: i - runStart},
+					Shader:    runShader,
+					Clip:      clip,
+					AtlasKind: runKind,
+					AtlasPage: runPage,
+					ZOrder:    sl.zOrder,
+				})
+				runStart = i
+				runShader = sh
+				runKind = ak
+				runPage = ap
+			}
+		}
+		s.batches = append(s.batches, DrawBatch{
+			LayerID:   sl.layer,
+			ChunkID:   chunkID,
+			Range:     SlabRange{Start: runStart, Count: end - runStart},
+			Shader:    runShader,
+			Clip:      clip,
+			AtlasKind: runKind,
+			AtlasPage: runPage,
+			ZOrder:    sl.zOrder,
+		})
+	}
+}
+
+func (s *Scene) emitCompositorLayers() {
+	s.compLayers = s.compLayers[:0]
+	slots := s.layers.slots
+	for _, id := range s.layerOrder {
+		gpu := s.resolvedLayers[id]
+		if !gpu.Visible() || gpu.Opacity <= 0 {
+			continue
+		}
+		desc := slots[id].desc
+		if desc.Flags&LayerPromoted == 0 {
+			continue
+		}
+		var rect platform.RectF
+		switch {
+		case desc.CompositorBounds.W > 0 && desc.CompositorBounds.H > 0:
+			rect = TransformRect(gpu.Transform, desc.CompositorBounds)
+		case desc.ClipBounds.W > 0 && desc.ClipBounds.H > 0:
+			rect = TransformRect(gpu.Transform, desc.ClipBounds)
+		default:
+			rect = s.layerChunks[id]
+		}
+		flags := desc.CompositorFlags
+		var clipRect platform.RectF
+		if gpu.ClipTier() != ClipNone && gpu.ClipBounds[2] > 0 && gpu.ClipBounds[3] > 0 {
+			flags |= platform.CompositorFlagClipped
+			clipRect = arrToRect(gpu.ClipBounds)
+		}
+		clipRadius := max(gpu.ClipRadii[0], gpu.ClipRadii[1], gpu.ClipRadii[2], gpu.ClipRadii[3])
+		if clipRadius > 0 {
+			flags |= platform.CompositorFlagRounded
+		}
+		s.compLayers = append(s.compLayers, platform.CompositorLayer{
+			ID:         uint32(id),
+			Kind:       desc.CompositorKind,
+			Flags:      flags,
+			ZOrder:     s.layerZ[id],
+			Opacity:    gpu.Opacity,
+			ClipRadius: clipRadius,
+			Material:   desc.CompositorMaterial,
+			Handle:     desc.CompositorHandle,
+			Rect:       rect,
+			Clip:       clipRect,
+		})
+	}
+}
+
+func scaleRadii(r [4]float32, wt Transform2D) [4]float32 {
+	if !IsAxisAligned(wt) {
+		return r
+	}
+	s := min(wt[0], wt[3])
+	if s == 1 {
+		return r
+	}
+	return [4]float32{r[0] * s, r[1] * s, r[2] * s, r[3] * s}
+}
+
+func rectToArr(r platform.RectF) [4]float32 {
+	if r.W <= 0 || r.H <= 0 {
+		return [4]float32{}
+	}
+	return [4]float32{float32(r.X), float32(r.Y), float32(r.W), float32(r.H)}
+}
+
+func arrToRect(a [4]float32) platform.RectF {
+	return platform.RectF{X: float64(a[0]), Y: float64(a[1]), W: float64(a[2]), H: float64(a[3])}
+}
+
+func intersectRectF(a, b platform.RectF) platform.RectF {
+	if a.W <= 0 || a.H <= 0 || b.W <= 0 || b.H <= 0 {
+		return platform.RectF{}
+	}
+	x0 := max(a.X, b.X)
+	y0 := max(a.Y, b.Y)
+	x1 := min(a.X+a.W, b.X+b.W)
+	y1 := min(a.Y+a.H, b.Y+b.H)
+	if x1 <= x0 || y1 <= y0 {
+		return platform.RectF{}
+	}
+	return platform.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+func rectContains(outer, inner platform.RectF) bool {
+	if inner.W <= 0 || inner.H <= 0 {
+		return true
+	}
+	if outer.W <= 0 || outer.H <= 0 {
+		return false
+	}
+	return outer.X <= inner.X && outer.Y <= inner.Y &&
+		outer.X+outer.W >= inner.X+inner.W && outer.Y+outer.H >= inner.Y+inner.H
+}
+
+func rectFToPixelRect(r platform.RectF, scale float32) image.Rectangle {
+	if r.W <= 0 || r.H <= 0 {
+		return image.Rectangle{}
+	}
+	s := float64(scale)
+	if s <= 0 {
+		s = 1
+	}
+	return image.Rect(
+		int(math.Floor(r.X*s)),
+		int(math.Floor(r.Y*s)),
+		int(math.Ceil((r.X+r.W)*s)),
+		int(math.Ceil((r.Y+r.H)*s)),
+	)
+}
+
+func sumSlabDirty(ranges []SlabRange) int {
+	total := 0
+	for _, r := range ranges {
+		total += int(r.Count)
+	}
+	return total
+}
+
+func sumParamDirty(ranges []ParamRange) int {
+	total := 0
+	for _, r := range ranges {
+		total += int(r.Count)
+	}
+	return total
+}

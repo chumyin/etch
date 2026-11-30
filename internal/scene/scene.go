@@ -1,0 +1,120 @@
+package scene
+
+import (
+	"image"
+
+	"github.com/ekesti/etch/internal/platform"
+)
+
+// Scene coordinates the retained LayerTable, ParamTable, primitive Slab, and
+// multi-buffered DamageTracker, compiling them into a reused FramePlan with
+// zero heap allocations in steady state.
+type Scene struct {
+	layers *LayerTable
+	params *ParamTable
+	slab   *Slab
+	damage *DamageTracker
+
+	prevLayers     []LayerGPU
+	resolvedLayers []LayerGPU
+	layerDirty     []bool
+	layerZ         []int32
+	layerParent    []LayerID
+	layerVisited   []uint8
+	layerOrder     []LayerID
+	layerChunks    []platform.RectF
+
+	// Reusable scratch buffers for cycle-safe topological sort.
+	topoPath    []LayerID
+	topoIDs     []LayerID
+	firstChild  []int32
+	nextSibling []int32
+	dfsStack    []LayerID
+
+	blurRegions     []BlurRegion
+	chunkOrder      []uint32
+	pendingRemovals []platform.RectF
+	batches         []DrawBatch
+	compLayers      []platform.CompositorLayer
+	plan            FramePlan
+
+	prevScale    float32
+	prevViewport image.Rectangle
+	prevSlabPtr  *Primitive
+	prevSlabCap  int
+	hasCompiled  bool
+}
+
+// NewScene creates a retained Scene using pinner for chunk atlas page retention.
+func NewScene(pinner AtlasPinner) *Scene {
+	return &Scene{
+		layers:          NewLayerTable(),
+		params:          NewParamTable(),
+		slab:            NewSlab(pinner),
+		damage:          NewDamageTracker(),
+		prevLayers:      make([]LayerGPU, 0, 16),
+		resolvedLayers:  make([]LayerGPU, 0, 16),
+		layerDirty:      make([]bool, 0, 16),
+		layerZ:          make([]int32, 0, 16),
+		layerParent:     make([]LayerID, 0, 16),
+		layerVisited:    make([]uint8, 0, 16),
+		layerOrder:      make([]LayerID, 0, 16),
+		layerChunks:     make([]platform.RectF, 0, 16),
+		topoPath:        make([]LayerID, 0, 16),
+		topoIDs:         make([]LayerID, 0, 16),
+		firstChild:      make([]int32, 0, 16),
+		nextSibling:     make([]int32, 0, 16),
+		dfsStack:        make([]LayerID, 0, 16),
+		blurRegions:     make([]BlurRegion, 0, 8),
+		chunkOrder:      make([]uint32, 0, 64),
+		pendingRemovals: make([]platform.RectF, 0, 16),
+		batches:         make([]DrawBatch, 0, 64),
+		compLayers:      make([]platform.CompositorLayer, 0, 8),
+	}
+}
+
+// Layers returns the Scene's retained LayerTable.
+func (s *Scene) Layers() *LayerTable { return s.layers }
+
+// Params returns the Scene's retained ParamTable.
+func (s *Scene) Params() *ParamTable { return s.params }
+
+// Slab returns the Scene's retained primitive Slab.
+func (s *Scene) Slab() *Slab { return s.slab }
+
+// Damage returns the Scene's multi-frame DamageTracker.
+func (s *Scene) Damage() *DamageTracker { return s.damage }
+
+// AllocChunk allocates a retained primitive chunk in layer at zOrder.
+func (s *Scene) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkID {
+	return s.slab.AllocChunk(layer, zOrder, prims)
+}
+
+// UpdateChunk replaces a chunk's primitives, overwriting in place when capacity permits.
+func (s *Scene) UpdateChunk(id ChunkID, prims []Primitive) bool {
+	return s.slab.UpdateChunk(id, prims)
+}
+
+// PatchPrimitive updates a single 64-byte primitive inside chunk id in place.
+func (s *Scene) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
+	return s.slab.PatchPrimitive(id, primIdx, p)
+}
+
+// FreeChunk releases chunk id and queues its previous world bounds for screen damage.
+func (s *Scene) FreeChunk(id ChunkID) bool {
+	prevBounds, hadPrev, ok := s.slab.FreeChunk(id)
+	if ok && hadPrev {
+		s.pendingRemovals = append(s.pendingRemovals, prevBounds)
+	}
+	return ok
+}
+
+// SetChunkLayer reassigns a chunk's owning layer and z-order.
+func (s *Scene) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
+	return s.slab.SetChunkLayer(id, layer, zOrder)
+}
+
+// SetChunkAtlasRefs updates the retained atlas page pins held by chunk id.
+func (s *Scene) SetChunkAtlasRefs(id ChunkID, refs []AtlasRef) bool {
+	return s.slab.SetChunkAtlasRefs(id, refs)
+}
