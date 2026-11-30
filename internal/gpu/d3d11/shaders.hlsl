@@ -1,4 +1,4 @@
-// Exact host-mirrored GPU structures matching internal/scene (64 B / 64 B / 32 B).
+// Exact host-mirrored GPU structures matching internal/scene (64 B / 64 B / 64 B / 64 B / 32 B).
 
 struct PrimitiveGPU {
     uint4  header;       // x: kind(0..7) | atlas_kind(8..15) | flags(16..31)
@@ -7,7 +7,7 @@ struct PrimitiveGPU {
                          // w: inline_color
     float4 bounds;       // x, y, w, h in layer-local DIPs
     float4 uv_or_radii;  // corner radii [tl, tr, br, bl] OR atlas pixel rect (u, v, uw, vh)
-    float4 extra;        // Rect: extra.x=borderWidth; Image: extra.x=cornerRadius; Shadow: extra.x=blur, extra.y=spread; Blur: extra.x=radius
+    float4 extra;        // Rect: extra.x=borderWidth; Image: extra[0..3]=radii; Shadow: extra.x=blur, extra.y=spread; Blur: extra.x=radius
 };
 
 struct LayerGPU {
@@ -16,6 +16,24 @@ struct LayerGPU {
     float cr0, cr1, cr2, cr3;         // corner radii in world DIPs
     float opacity;
     uint  flags_aux;                  // low 16 bits = flags (low 3 bits = ClipTier), high 16 bits = clip_aux
+};
+
+struct ClipNodeGPU {
+    float  inv0, inv1, inv2, inv3, inv4, inv5; // world -> clip-local inverse affine matrix
+    float4 bounds;                             // local clip rectangle x, y, w, h
+    float4 radii;                              // local corner radii tl, tr, br, bl
+    uint   parent_tier;                        // low 16 bits = parent_index, high 16 bits = tier
+    uint   aux_pad;                            // low 16 bits = aux, high 16 bits = pad
+};
+
+struct BrushGPU {
+    uint   kind;
+    uint   flags;
+    float2 p0;
+    float2 p1;
+    float4 color0;
+    float4 color1;
+    float2 stops;
 };
 
 struct ParamEntryGPU {
@@ -28,6 +46,10 @@ cbuffer FrameCB : register(b0) {
     float viewport_h;
     float scale;
     uint  param_count;
+    uint  clip_count;
+    uint  brush_count;
+    uint  image_is_a8;
+    uint  frame_pad0;
 };
 
 cbuffer BlurCB : register(b1) {
@@ -39,27 +61,47 @@ cbuffer BlurCB : register(b1) {
     float  blur_radius_px;
     float  blur_opacity;
     uint   blur_has_tint;
-    uint   blur_pad0;
-    uint   blur_pad1;
+    uint   blur_layer_id;
+    float  blur_scale;
     uint   blur_pad2;
 };
 
-StructuredBuffer<PrimitiveGPU>  prims  : register(t0);
-StructuredBuffer<LayerGPU>      layers : register(t1);
-StructuredBuffer<ParamEntryGPU> params : register(t2);
-Texture2D                       tex0   : register(t3);
-SamplerState                    samp0  : register(s0);
+StructuredBuffer<PrimitiveGPU>  prims   : register(t0);
+StructuredBuffer<LayerGPU>      layers  : register(t1);
+StructuredBuffer<ParamEntryGPU> params  : register(t2);
+StructuredBuffer<ClipNodeGPU>   clips   : register(t3);
+StructuredBuffer<BrushGPU>      brushes : register(t4);
+Texture2D                       tex0    : register(t5);
+SamplerState                    samp0      : register(s0);
+SamplerState                    samp_point : register(s1);
 
-static const uint PRIM_KIND_RECT         = 0u;
-static const uint PRIM_KIND_SHADOW       = 3u;
+static const uint PRIM_KIND_RECT           = 0u;
+static const uint PRIM_KIND_SHADOW         = 3u;
 
-static const uint PRIM_FLAG_INLINE_COLOR = 1u << 0;
-static const uint PRIM_FLAG_HAIRLINE     = 1u << 4;
+static const uint PRIM_FLAG_INLINE_COLOR   = 1u << 0;
+static const uint PRIM_FLAG_SUBPIXEL       = 1u << 1;
+static const uint PRIM_FLAG_COLORED        = 1u << 2;
+static const uint PRIM_FLAG_SNAP_TEXT      = 1u << 3;
+static const uint PRIM_FLAG_HAIRLINE       = 1u << 4;
+static const uint PRIM_FLAG_GRADIENT       = 1u << 5;
+static const uint PRIM_FLAG_NORMALIZED_UV  = 1u << 6;
+static const uint PRIM_FLAG_FILTER_NEAREST = 1u << 7;
 
-static const uint LAYER_CLIP_TIER_MASK   = 0x7u;
-static const uint CLIP_NONE              = 0u;
-static const uint CLIP_ROUNDED_SDF       = 2u;
-static const uint CLIP_STENCIL           = 3u;
+static const uint LAYER_CLIP_TIER_MASK     = 0x7u;
+static const uint LAYER_FLAG_VISIBLE       = 1u << 3;
+static const uint LAYER_FLAG_SNAP_TEXT     = 1u << 4;
+static const uint LAYER_FLAG_HAS_CLIP_CHAIN = 1u << 5;
+static const uint LAYER_FLAG_ISOLATE       = 1u << 6;
+
+static const uint CLIP_NONE                = 0u;
+static const uint CLIP_SCISSOR             = 1u;
+static const uint CLIP_ROUNDED_SDF         = 2u;
+static const uint CLIP_STENCIL             = 3u;
+static const uint CLIP_A8_MASK             = 4u;
+
+static const uint BRUSH_SOLID              = 0u;
+static const uint BRUSH_LINEAR_GRADIENT    = 1u;
+static const uint BRUSH_RADIAL_GRADIENT    = 2u;
 
 // 4-vertex triangle strip covering unit quad [0..3]: (0,0), (1,0), (0,1), (1,1).
 static const float2 kQuadCorners[4] = {
@@ -98,9 +140,15 @@ uint prim_kind(PrimitiveGPU p)           { return p.header.x & 0xFFu; }
 uint prim_flags(PrimitiveGPU p)          { return (p.header.x >> 16u) & 0xFFFFu; }
 uint prim_layer_id(PrimitiveGPU p)       { return p.header.y & 0xFFFFu; }
 uint prim_param_id(PrimitiveGPU p)       { return (p.header.y >> 16u) & 0xFFFFu; }
+uint prim_aux_id(PrimitiveGPU p)         { return p.header.z & 0xFFFFu; }
 uint prim_extra_param_id(PrimitiveGPU p) { return (p.header.z >> 16u) & 0xFFFFu; }
 uint prim_inline_color(PrimitiveGPU p)   { return p.header.w; }
+
 uint layer_flags(LayerGPU l)             { return l.flags_aux & 0xFFFFu; }
+uint layer_clip_aux(LayerGPU l)          { return (l.flags_aux >> 16u) & 0xFFFFu; }
+
+uint clip_parent(ClipNodeGPU c)          { return c.parent_tier & 0xFFFFu; }
+uint clip_tier(ClipNodeGPU c)            { return (c.parent_tier >> 16u) & 0xFFFFu; }
 
 float2 transform_pt(LayerGPU layer, float x, float y) {
     return float2(
@@ -137,6 +185,47 @@ float4 resolve_extra_color(PrimitiveGPU p) {
     return float4(0.0, 0.0, 0.0, 0.0);
 }
 
+float3 apply_ign_dither(float3 rgb, float alpha, float2 px_pos) {
+    float n = frac(52.9829189 * frac(0.06711056 * px_pos.x + 0.00583715 * px_pos.y));
+    float d = (n - 0.5) / 255.0;
+    return clamp(rgb + d, 0.0, max(alpha, 0.0));
+}
+
+float4 eval_brush(BrushGPU b, float2 local_dip) {
+    if (b.kind == BRUSH_SOLID) {
+        return b.color0;
+    }
+    float raw_t = 0.0;
+    if (b.kind == BRUSH_LINEAR_GRADIENT) {
+        float2 dir = b.p1 - b.p0;
+        float len_sq = dot(dir, dir);
+        if (len_sq > 1e-12) {
+            raw_t = dot(local_dip - b.p0, dir) / len_sq;
+        }
+    } else if (b.kind == BRUSH_RADIAL_GRADIENT) {
+        float dist = length(local_dip - b.p0);
+        float span = b.p1.y - b.p1.x;
+        if (span > 1e-6) {
+            raw_t = (dist - b.p1.x) / span;
+        } else {
+            raw_t = (dist >= b.p1.y) ? 1.0 : 0.0;
+        }
+    } else {
+        return b.color0;
+    }
+    float s0 = b.stops.x;
+    float s1 = b.stops.y;
+    float t;
+    if (s1 > s0) {
+        t = clamp((raw_t - s0) / (s1 - s0), 0.0, 1.0);
+    } else if (s0 == 0.0 && s1 == 0.0) {
+        t = clamp(raw_t, 0.0, 1.0);
+    } else {
+        t = (raw_t >= s0) ? 1.0 : 0.0;
+    }
+    return lerp(b.color0, b.color1, t);
+}
+
 float sd_rounded_box(float2 p, float2 b, float4 r) {
     float rad = (p.x >= 0.0) ? ((p.y < 0.0) ? r.y : r.z) : ((p.y < 0.0) ? r.x : r.w);
     rad = clamp(rad, 0.0, min(b.x, b.y));
@@ -147,14 +236,48 @@ float sd_rounded_box(float2 p, float2 b, float4 r) {
 }
 
 float eval_layer_clip(LayerGPU layer, float s, float2 world_px) {
-    uint tier = layer_flags(layer) & LAYER_CLIP_TIER_MASK;
+    float eff_s = (s > 0.0) ? s : 1.0;
+    uint flags = layer_flags(layer);
+    if ((flags & LAYER_FLAG_HAS_CLIP_CHAIN) != 0u) {
+        float cov = 1.0;
+        float2 world_dip = world_px / eff_s;
+        uint idx = layer_clip_aux(layer);
+        for (uint step = 0u; step < 8u && idx != 0xFFFFu && idx < clip_count; step++) {
+            ClipNodeGPU node = clips[idx];
+            uint ntier = clip_tier(node);
+            if (ntier != CLIP_NONE && ntier != CLIP_A8_MASK) {
+                float cw = node.bounds.z;
+                float ch = node.bounds.w;
+                if (cw <= 0.0 || ch <= 0.0) {
+                    return 0.0;
+                }
+                float2 local_dip = float2(
+                    node.inv0 * world_dip.x + node.inv2 * world_dip.y + node.inv4,
+                    node.inv1 * world_dip.x + node.inv3 * world_dip.y + node.inv5
+                );
+                float2 local_px = local_dip * eff_s;
+                float2 half_size = float2(cw * eff_s * 0.5, ch * eff_s * 0.5);
+                float2 center = float2(node.bounds.x * eff_s + half_size.x, node.bounds.y * eff_s + half_size.y);
+                float4 radii = (ntier == CLIP_ROUNDED_SDF) ? (node.radii * eff_s) : float4(0.0, 0.0, 0.0, 0.0);
+                float d = sd_rounded_box(local_px - center, half_size, radii);
+                cov *= clamp(0.5 - d, 0.0, 1.0);
+                if (cov <= 0.0) {
+                    return 0.0;
+                }
+            }
+            idx = clip_parent(node);
+        }
+        return cov;
+    }
+
+    uint tier = flags & LAYER_CLIP_TIER_MASK;
     if (tier == CLIP_NONE) {
         return 1.0;
     }
-    float cx = layer.cb0 * s;
-    float cy = layer.cb1 * s;
-    float cw = layer.cb2 * s;
-    float ch = layer.cb3 * s;
+    float cx = layer.cb0 * eff_s;
+    float cy = layer.cb1 * eff_s;
+    float cw = layer.cb2 * eff_s;
+    float ch = layer.cb3 * eff_s;
     if (cw <= 0.0 || ch <= 0.0) {
         return 0.0;
     }
@@ -165,7 +288,7 @@ float eval_layer_clip(LayerGPU layer, float s, float2 world_px) {
     if (tier == CLIP_ROUNDED_SDF || (tier == CLIP_STENCIL && has_radii)) {
         float2 half_size = float2(cw * 0.5, ch * 0.5);
         float2 center = float2(cx + half_size.x, cy + half_size.y);
-        float4 radii = float4(layer.cr0, layer.cr1, layer.cr2, layer.cr3) * s;
+        float4 radii = float4(layer.cr0, layer.cr1, layer.cr2, layer.cr3) * eff_s;
         float d = sd_rounded_box(world_px - center, half_size, radii);
         return clamp(0.5 - d, 0.0, 1.0);
     }
@@ -179,6 +302,14 @@ QuadOut emit_quad(uint vid, uint prim_idx, float expand_px) {
     float s = (scale > 0.0) ? scale : 1.0;
     float expand_dip = expand_px / s;
 
+    float2 snap_delta_px = float2(0.0, 0.0);
+    if ((prim_flags(p) & PRIM_FLAG_SNAP_TEXT) != 0u &&
+        (layer_flags(layer) & LAYER_FLAG_SNAP_TEXT) != 0u &&
+        layer.t1 == 0.0 && layer.t2 == 0.0 && layer.t0 >= 0.0 && layer.t3 >= 0.0) {
+        float2 origin_px = transform_pt(layer, p.bounds.x, p.bounds.y) * s;
+        snap_delta_px = round(origin_px) - origin_px;
+    }
+
     float x0 = p.bounds.x - expand_dip;
     float y0 = p.bounds.y - expand_dip;
     float x1 = p.bounds.x + p.bounds.z + expand_dip;
@@ -189,7 +320,7 @@ QuadOut emit_quad(uint vid, uint prim_idx, float expand_px) {
     float ly = lerp(y0, y1, c.y);
 
     float2 world_dip = transform_pt(layer, lx, ly);
-    float2 world_px = world_dip * s;
+    float2 world_px = world_dip * s + snap_delta_px;
 
     float ndc_x = (world_px.x / viewport_w) * 2.0 - 1.0;
     float ndc_y = 1.0 - (world_px.y / viewport_h) * 2.0;
@@ -243,7 +374,19 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
 
     float d = sd_rounded_box(input.local_px - center, float2(hx, hy), radii);
 
-    float4 fill = resolve_color(p);
+    bool is_gradient = !is_shadow && (prim_flags(p) & PRIM_FLAG_GRADIENT) != 0u;
+    float4 fill;
+    if (is_gradient) {
+        uint bid = prim_aux_id(p);
+        if (bid > 0u && bid < brush_count) {
+            fill = eval_brush(brushes[bid], input.local_px / s);
+        } else {
+            fill = resolve_color(p);
+        }
+    } else {
+        fill = resolve_color(p);
+    }
+
     float4 out_col;
     if (is_shadow) {
         float blur_px = max(p.extra.x * s, 0.0);
@@ -280,7 +423,11 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
             out_col = fill * cov_out;
         }
     }
-    return out_col * clip_cov;
+    out_col *= clip_cov;
+    if (is_gradient) {
+        out_col.rgb = apply_ign_dither(out_col.rgb, out_col.a, input.position.xy);
+    }
+    return out_col;
 }
 
 float4 ps_sdf(QuadOut input) : SV_Target {
@@ -342,9 +489,12 @@ float4 ps_glyph_color(QuadOut input) : SV_Target {
     if (c.a <= 0.0) {
         discard;
     }
-    if (prim_param_id(p) != 0u) {
+    if (prim_param_id(p) != 0u || (prim_flags(p) & PRIM_FLAG_INLINE_COLOR) != 0u) {
         float4 tint = resolve_color(p);
         c *= tint;
+    }
+    if (c.a <= 0.0) {
+        discard;
     }
     return c * clip_cov;
 }
@@ -391,11 +541,12 @@ float4 ps_image(QuadOut input) : SV_Target {
     float hx = iw * 0.5;
     float hy = ih * 0.5;
     float2 center = float2(p.bounds.x * s + hx, p.bounds.y * s + hy);
-    float rad = max(p.extra.x * s, 0.0);
+    float4 radii = max(p.extra * s, 0.0);
+    float max_rad = max(max(radii.x, radii.y), max(radii.z, radii.w));
 
     float edge_cov = 1.0;
-    if (rad > 0.0) {
-        edge_cov = clamp(0.5 - sd_rounded_box(input.local_px - center, float2(hx, hy), float4(rad, rad, rad, rad)), 0.0, 1.0);
+    if (max_rad > 0.0) {
+        edge_cov = clamp(0.5 - sd_rounded_box(input.local_px - center, float2(hx, hy), radii), 0.0, 1.0);
     } else if (input.norm_uv.x < 0.0 || input.norm_uv.x >= 1.0 || input.norm_uv.y < 0.0 || input.norm_uv.y >= 1.0) {
         edge_cov = 0.0;
     }
@@ -410,13 +561,23 @@ float4 ps_image(QuadOut input) : SV_Target {
     float4 uv_rect = p.uv_or_radii;
     if (uv_rect.z <= 0.0 || uv_rect.w <= 0.0) {
         uv_rect = float4(0.0, 0.0, tw, th);
-    } else if (uv_rect.x >= 0.0 && uv_rect.y >= 0.0 &&
-               uv_rect.x + uv_rect.z <= 1.0001 && uv_rect.y + uv_rect.w <= 1.0001 &&
-               (tw > 1.0 || th > 1.0)) {
+    } else if ((prim_flags(p) & PRIM_FLAG_NORMALIZED_UV) != 0u ||
+               (uv_rect.x >= 0.0 && uv_rect.y >= 0.0 &&
+                uv_rect.x + uv_rect.z <= 1.0001 && uv_rect.y + uv_rect.w <= 1.0001 &&
+                (tw > 1.0 || th > 1.0))) {
         uv_rect = float4(uv_rect.x * tw, uv_rect.y * th, uv_rect.z * tw, uv_rect.w * th);
     }
     float2 uv = clamp_atlas_uv(uv_rect, input.norm_uv, tw_u, th_u);
-    float4 sample_col = tex0.SampleLevel(samp0, uv, 0.0);
+    float4 sample_col;
+    if ((prim_flags(p) & PRIM_FLAG_FILTER_NEAREST) != 0u) {
+        sample_col = tex0.SampleLevel(samp_point, uv, 0.0);
+    } else {
+        sample_col = tex0.SampleLevel(samp0, uv, 0.0);
+    }
+    if (image_is_a8 != 0u) {
+        float a = sample_col.r;
+        sample_col = float4(a, a, a, a);
+    }
 
     float4 tint = float4(1.0, 1.0, 1.0, 1.0);
     if (prim_param_id(p) != 0u || (prim_flags(p) & PRIM_FLAG_INLINE_COLOR) != 0u) {
@@ -487,9 +648,13 @@ float4 ps_blur_upsample(FullscreenOut input) : SV_Target {
 
 float4 ps_backdrop_composite(FullscreenOut input) : SV_Target {
     float2 px = input.position.xy;
+    float clip_cov = eval_layer_clip(layers[blur_layer_id], blur_scale, px);
+    if (clip_cov <= 0.0) {
+        discard;
+    }
     float2 half_size = blur_bounds_px.zw * 0.5;
     float2 center = blur_bounds_px.xy + half_size;
-    float cov = clamp(0.5 - sd_rounded_box(px - center, half_size, blur_radii_px), 0.0, 1.0) * blur_opacity;
+    float cov = clamp(0.5 - sd_rounded_box(px - center, half_size, blur_radii_px), 0.0, 1.0) * blur_opacity * clip_cov;
     if (cov <= 0.0) {
         discard;
     }
@@ -497,7 +662,9 @@ float4 ps_backdrop_composite(FullscreenOut input) : SV_Target {
     if (blur_has_tint != 0u && blur_tint.a > 0.0) {
         blurred = blur_tint + blurred * (1.0 - blur_tint.a);
     }
-    return blurred * cov;
+    float4 out_col = blurred * cov;
+    out_col.rgb = apply_ign_dither(out_col.rgb, out_col.a, px);
+    return out_col;
 }
 
 float4 ps_stencil_write(QuadOut input) : SV_Target {

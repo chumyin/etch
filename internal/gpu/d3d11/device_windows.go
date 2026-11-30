@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
+	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/gpu/d3d11/device"
 	"github.com/ekesti/etch/internal/scene"
 )
@@ -67,6 +68,7 @@ type Device struct {
 
 	rsScissor     uintptr
 	samplerLinear uintptr
+	samplerPoint  uintptr
 
 	closed     atomic.Bool
 	lost       atomic.Bool
@@ -235,7 +237,7 @@ func (d *Device) lostError() error {
 	if reason == 0 {
 		reason = dxgiErrorDeviceRemoved
 	}
-	return fmt.Errorf("d3d11: device lost (reason %#08x)", reason)
+	return fmt.Errorf("%w (reason %#08x)", gpu.ErrDeviceLost, reason)
 }
 
 func (d *Device) invalidateShared() {
@@ -346,6 +348,7 @@ func (d *Device) Close() {
 		&d.dssStencilClear,
 		&d.rsScissor,
 		&d.samplerLinear,
+		&d.samplerPoint,
 		&d.dxgiFactory2,
 		&d.dxgiDev4,
 		&d.dxgiDev3,
@@ -516,7 +519,11 @@ func (d *Device) createStates() error {
 		MaxLOD:         math.MaxFloat32,
 	}
 	if hr := comCall2(d.d3dDev, vtblID3D11DeviceCreateSamplerState, uintptr(unsafe.Pointer(&sampDesc)), uintptr(unsafe.Pointer(&d.samplerLinear))); comFailed(hr) {
-		return hresultErr("CreateSamplerState", hr)
+		return hresultErr("CreateSamplerState(Linear)", hr)
+	}
+	sampDesc.Filter = d3d11FilterMinMagMipPoint
+	if hr := comCall2(d.d3dDev, vtblID3D11DeviceCreateSamplerState, uintptr(unsafe.Pointer(&sampDesc)), uintptr(unsafe.Pointer(&d.samplerPoint))); comFailed(hr) {
+		return hresultErr("CreateSamplerState(Point)", hr)
 	}
 	return nil
 }

@@ -1,11 +1,15 @@
 package d3d11
 
-// FrameUniforms holds per-frame viewport and parameter table uniforms (16 B, 16-byte aligned).
+// FrameUniforms holds per-frame viewport and parameter table uniforms (32 B, 16-byte aligned).
 type FrameUniforms struct {
 	ViewportW  float32
 	ViewportH  float32
 	Scale      float32
 	ParamCount uint32
+	ClipCount  uint32
+	BrushCount uint32
+	ImageIsA8  uint32
+	Pad0       uint32
 }
 
 // BlurUniforms holds per-pass B5 Dual-Kawase blur and backdrop composite uniforms (80 B, 16-byte aligned).
@@ -18,8 +22,8 @@ type BlurUniforms struct {
 	RadiusPx float32
 	Opacity  float32
 	HasTint  uint32
-	Pad0     uint32
-	Pad1     uint32
+	LayerID  uint32
+	Scale    float32
 	Pad2     uint32
 }
 
@@ -288,6 +292,7 @@ const (
 	d3d11CullNone  = 1
 
 	// D3D11_FILTER / D3D11_TEXTURE_ADDRESS_MODE
+	d3d11FilterMinMagMipPoint  = 0x0
 	d3d11FilterMinMagMipLinear = 0x15
 	d3d11TextureAddressClamp   = 3
 
@@ -295,11 +300,17 @@ const (
 	d3dCompileEnableStrictness   = 1 << 11
 	d3dCompileOptimizationLevel3 = 1 << 15
 
-	// DXGI device loss HRESULTs
+	// DXGI status / error HRESULTs
+	dxgiStatusOccluded           = 0x087A0001
 	dxgiErrorDeviceRemoved       = 0x887A0005
 	dxgiErrorDeviceHung          = 0x887A0006
 	dxgiErrorDeviceReset         = 0x887A0007
+	dxgiErrorWasStillDrawing     = 0x887A000A
 	dxgiErrorDriverInternalError = 0x887A0020
+
+	// Win32 WaitForSingleObjectEx results
+	waitObject0 = 0x0
+	waitTimeout = 0x102
 )
 
 // IsDeviceRemoved reports whether hr indicates DXGI device removal, hang, reset,

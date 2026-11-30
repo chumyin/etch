@@ -19,9 +19,11 @@ const (
 )
 
 var (
-	primStrideBytes  = uint32(unsafe.Sizeof(scene.Primitive{}))  // 64 B
-	layerStrideBytes = uint32(unsafe.Sizeof(scene.LayerGPU{}))   // 64 B
-	paramStrideBytes = uint32(unsafe.Sizeof(scene.ParamEntry{})) // 32 B
+	primStrideBytes  = uint32(unsafe.Sizeof(scene.Primitive{}))   // 64 B
+	layerStrideBytes = uint32(unsafe.Sizeof(scene.LayerGPU{}))    // 64 B
+	clipStrideBytes  = uint32(unsafe.Sizeof(scene.ClipNodeGPU{})) // 64 B
+	paramStrideBytes = uint32(unsafe.Sizeof(scene.ParamEntry{}))  // 32 B
+	brushStrideBytes = uint32(unsafe.Sizeof(scene.BrushGPU{}))    // 64 B
 )
 
 type dirtySpan struct {
@@ -255,7 +257,9 @@ type slabStore struct {
 
 	prims   [slabRingSlots]dynamicStructuredBuf
 	layers  [slabRingSlots]dynamicStructuredBuf
+	clips   [slabRingSlots]dynamicStructuredBuf
 	params  [slabRingSlots]dynamicStructuredBuf
+	brushes [slabRingSlots]dynamicStructuredBuf
 	primIdx immutableIndexBuf
 
 	frameCB dynamicConstBuf
@@ -263,12 +267,19 @@ type slabStore struct {
 
 	slotSynced       [slabRingSlots]bool
 	slotFullPrim     [slabRingSlots]bool
+	slotFullLayer    [slabRingSlots]bool
+	slotClipsDirty   [slabRingSlots]bool
 	slotFullParam    [slabRingSlots]bool
-	slotLayersDirty  [slabRingSlots]bool
+	slotFullBrush    [slabRingSlots]bool
 	primDirtyScratch [slabRingSlots][maxTrackedDirtySpans]dirtySpan
 	primDirty        [slabRingSlots][]dirtySpan
+	layerDirtyBuf    [slabRingSlots][maxTrackedDirtySpans]dirtySpan
+	layerDirty       [slabRingSlots][]dirtySpan
 	paramDirtyBuf    [slabRingSlots][maxTrackedDirtySpans]dirtySpan
 	paramDirty       [slabRingSlots][]dirtySpan
+	brushDirtyBuf    [slabRingSlots][maxTrackedDirtySpans]dirtySpan
+	brushDirty       [slabRingSlots][]dirtySpan
+	prevLayerCount   int
 }
 
 func newSlabStore(dev *Device) (slabStore, error) {
@@ -283,9 +294,13 @@ func newSlabStore(dev *Device) (slabStore, error) {
 	for i := range slabRingSlots {
 		s.prims[i].stride = primStrideBytes
 		s.layers[i].stride = layerStrideBytes
+		s.clips[i].stride = clipStrideBytes
 		s.params[i].stride = paramStrideBytes
+		s.brushes[i].stride = brushStrideBytes
 		s.primDirty[i] = s.primDirtyScratch[i][:0]
+		s.layerDirty[i] = s.layerDirtyBuf[i][:0]
 		s.paramDirty[i] = s.paramDirtyBuf[i][:0]
+		s.brushDirty[i] = s.brushDirtyBuf[i][:0]
 	}
 	if err := s.frameCB.ensure(dev, uint32(unsafe.Sizeof(FrameUniforms{}))); err != nil {
 		s.destroy()
@@ -302,21 +317,52 @@ func (s *slabStore) invalidateAll() {
 	for i := range slabRingSlots {
 		s.slotSynced[i] = false
 		s.slotFullPrim[i] = true
+		s.slotFullLayer[i] = true
+		s.slotClipsDirty[i] = true
 		s.slotFullParam[i] = true
-		s.slotLayersDirty[i] = true
+		s.slotFullBrush[i] = true
 		s.primDirty[i] = s.primDirty[i][:0]
+		s.layerDirty[i] = s.layerDirty[i][:0]
 		s.paramDirty[i] = s.paramDirty[i][:0]
+		s.brushDirty[i] = s.brushDirty[i][:0]
 	}
+	s.prevLayerCount = 0
 }
 
-func (s *slabStore) trim() {
+func (s *slabStore) trimBytes() uint64 {
+	var freed uint64
 	for i := range slabRingSlots {
+		if s.prims[i].buf != 0 {
+			freed += uint64(s.prims[i].capElems) * uint64(s.prims[i].stride)
+		}
+		if s.layers[i].buf != 0 {
+			freed += uint64(s.layers[i].capElems) * uint64(s.layers[i].stride)
+		}
+		if s.clips[i].buf != 0 {
+			freed += uint64(s.clips[i].capElems) * uint64(s.clips[i].stride)
+		}
+		if s.params[i].buf != 0 {
+			freed += uint64(s.params[i].capElems) * uint64(s.params[i].stride)
+		}
+		if s.brushes[i].buf != 0 {
+			freed += uint64(s.brushes[i].capElems) * uint64(s.brushes[i].stride)
+		}
 		s.prims[i].destroy()
 		s.layers[i].destroy()
+		s.clips[i].destroy()
 		s.params[i].destroy()
+		s.brushes[i].destroy()
+	}
+	if s.primIdx.buf != 0 {
+		freed += uint64(s.primIdx.capElems) * 4
 	}
 	s.primIdx.destroy()
 	s.invalidateAll()
+	return freed
+}
+
+func (s *slabStore) trim() {
+	_ = s.trimBytes()
 }
 
 func queueDirtySpans[R interface{ ~struct{ Start, Count uint32 } }](
@@ -374,12 +420,26 @@ func (s *slabStore) sync(plan *scene.FramePlan, frame uint64) error {
 		return err
 	}
 
+	layerLenChanged := len(plan.Layers) != s.prevLayerCount
+	s.prevLayerCount = len(plan.Layers)
+
 	for i := range s.ringCount {
 		if plan.SlabReallocated || !s.slotSynced[i] {
 			s.slotFullPrim[i] = true
 			s.primDirty[i] = s.primDirty[i][:0]
 		} else {
 			queueDirtySpans(&s.primDirty[i], &s.slotFullPrim[i], plan.SlabDirty)
+		}
+
+		if !s.slotSynced[i] || layerLenChanged || (plan.LayersDirty && len(plan.LayerDirty) == 0) {
+			s.slotFullLayer[i] = true
+			s.layerDirty[i] = s.layerDirty[i][:0]
+		} else {
+			queueDirtySpans(&s.layerDirty[i], &s.slotFullLayer[i], plan.LayerDirty)
+		}
+
+		if plan.ClipsDirty || !s.slotSynced[i] {
+			s.slotClipsDirty[i] = true
 		}
 
 		if !s.slotSynced[i] {
@@ -389,8 +449,11 @@ func (s *slabStore) sync(plan *scene.FramePlan, frame uint64) error {
 			queueDirtySpans(&s.paramDirty[i], &s.slotFullParam[i], plan.ParamDirty)
 		}
 
-		if plan.LayersDirty || !s.slotSynced[i] {
-			s.slotLayersDirty[i] = true
+		if !s.slotSynced[i] {
+			s.slotFullBrush[i] = true
+			s.brushDirty[i] = s.brushDirty[i][:0]
+		} else {
+			queueDirtySpans(&s.brushDirty[i], &s.slotFullBrush[i], plan.BrushDirty)
 		}
 	}
 
@@ -402,20 +465,28 @@ func (s *slabStore) sync(plan *scene.FramePlan, frame uint64) error {
 		return err
 	}
 
-	layerRealloc, err := s.layers[slot].ensure(s.dev, len(plan.Layers))
+	var layerPtr unsafe.Pointer
+	if len(plan.Layers) > 0 {
+		layerPtr = unsafe.Pointer(&plan.Layers[0])
+	}
+	if err := s.syncStructured(&s.layers[slot], len(plan.Layers), layerPtr, &s.slotFullLayer[slot], &s.layerDirty[slot]); err != nil {
+		return err
+	}
+
+	clipRealloc, err := s.clips[slot].ensure(s.dev, len(plan.Clips))
 	if err != nil {
 		return err
 	}
-	if layerRealloc || s.slotLayersDirty[slot] {
-		var layerPtr unsafe.Pointer
-		if len(plan.Layers) > 0 {
-			layerPtr = unsafe.Pointer(&plan.Layers[0])
+	if clipRealloc || s.slotClipsDirty[slot] {
+		var clipPtr unsafe.Pointer
+		if len(plan.Clips) > 0 {
+			clipPtr = unsafe.Pointer(&plan.Clips[0])
 		}
-		if err := s.layers[slot].uploadFull(s.dev, layerPtr, len(plan.Layers)); err != nil {
+		if err := s.clips[slot].uploadFull(s.dev, clipPtr, len(plan.Clips)); err != nil {
 			return err
 		}
 	}
-	s.slotLayersDirty[slot] = false
+	s.slotClipsDirty[slot] = false
 
 	var paramPtr unsafe.Pointer
 	if len(plan.Params) > 0 {
@@ -425,14 +496,24 @@ func (s *slabStore) sync(plan *scene.FramePlan, frame uint64) error {
 		return err
 	}
 
+	var brushPtr unsafe.Pointer
+	if len(plan.Brushes) > 0 {
+		brushPtr = unsafe.Pointer(&plan.Brushes[0])
+	}
+	if err := s.syncStructured(&s.brushes[slot], len(plan.Brushes), brushPtr, &s.slotFullBrush[slot], &s.brushDirty[slot]); err != nil {
+		return err
+	}
+
 	s.slotSynced[slot] = true
 	return nil
 }
 
-func (s *slabStore) activePrimsSRV() uintptr  { return s.prims[s.activeSlot].srv }
-func (s *slabStore) activeLayersSRV() uintptr { return s.layers[s.activeSlot].srv }
-func (s *slabStore) activeParamsSRV() uintptr { return s.params[s.activeSlot].srv }
-func (s *slabStore) primIdxBuf() uintptr      { return s.primIdx.buf }
+func (s *slabStore) activePrimsSRV() uintptr   { return s.prims[s.activeSlot].srv }
+func (s *slabStore) activeLayersSRV() uintptr  { return s.layers[s.activeSlot].srv }
+func (s *slabStore) activeClipsSRV() uintptr   { return s.clips[s.activeSlot].srv }
+func (s *slabStore) activeParamsSRV() uintptr  { return s.params[s.activeSlot].srv }
+func (s *slabStore) activeBrushesSRV() uintptr { return s.brushes[s.activeSlot].srv }
+func (s *slabStore) primIdxBuf() uintptr       { return s.primIdx.buf }
 
 func (s *slabStore) destroy() {
 	s.trim()
@@ -462,6 +543,7 @@ type gpuImageTex struct {
 	gen      uint64
 	lastUsed uint64
 	byteSize uint64
+	isA8     bool
 }
 
 type offerPageRef struct {
@@ -501,38 +583,62 @@ func (s *textureStore) beginFrame() {
 }
 
 func (s *textureStore) destroy() {
-	s.releaseAllPages()
-	s.releaseAllImages()
+	_ = s.releaseAllPages()
+	_ = s.releaseAllImages()
 }
 
-func (s *textureStore) releaseAllPages() {
+func (s *textureStore) releaseAllPages() uint64 {
+	var freed uint64
 	for k := range s.atlasPages {
 		for p := range s.atlasPages[k] {
 			ap := &s.atlasPages[k][p]
-			comRelease(ap.dxgiRes)
-			comRelease(ap.srv)
-			comRelease(ap.tex)
-			*ap = gpuAtlasPage{}
+			if ap.tex != 0 || ap.srv != 0 || ap.dxgiRes != 0 {
+				freed += ap.byteSize
+				comRelease(ap.dxgiRes)
+				comRelease(ap.srv)
+				comRelease(ap.tex)
+				*ap = gpuAtlasPage{}
+			}
 		}
 	}
+	return freed
 }
 
-func (s *textureStore) releaseAllImages() {
+func (s *textureStore) releaseAllImages() uint64 {
+	var freed uint64
 	for idKey, img := range s.images {
+		freed += img.byteSize
 		comRelease(img.srv)
 		comRelease(img.tex)
 		delete(s.images, idKey)
 	}
+	return freed
 }
 
-func (s *textureStore) releaseColdImages(curFrame, maxAge uint64) {
+func (s *textureStore) releaseColdImages(curFrame, maxAge uint64) uint64 {
+	var freed uint64
 	for idKey, img := range s.images {
 		if curFrame >= img.lastUsed && curFrame-img.lastUsed >= maxAge {
+			freed += img.byteSize
 			comRelease(img.srv)
 			comRelease(img.tex)
 			delete(s.images, idKey)
 		}
 	}
+	return freed
+}
+
+func (s *textureStore) offeredBytes() uint64 {
+	var total uint64
+	for k := range s.atlasPages {
+		for p := range s.atlasPages[k] {
+			ap := &s.atlasPages[k][p]
+			if ap.tex != 0 && ap.offered {
+				total += ap.byteSize
+			}
+		}
+	}
+	return total
 }
 
 func (s *textureStore) sweepEvictedImages(cache *gpu.ImageCache) {
@@ -740,6 +846,13 @@ func (s *textureStore) imageSRV(imageID uint16) uintptr {
 	return s.images[imageID].srv
 }
 
+func (s *textureStore) imageIsA8(imageID uint16) bool {
+	if imageID == 0 {
+		return false
+	}
+	return s.images[imageID].isA8
+}
+
 func (s *textureStore) ensureImage(cache *gpu.ImageCache, imageID uint16, curFrame uint64) uintptr {
 	if cache == nil || imageID == 0 {
 		return 0
@@ -806,6 +919,7 @@ func (s *textureStore) ensureImage(cache *gpu.ImageCache, imageID uint16, curFra
 	}
 	gt.gen = entry.Generation
 	gt.lastUsed = curFrame
+	gt.isA8 = entry.Format == gpu.FormatA8
 	s.images[imageID] = gt
 	return gt.srv
 }

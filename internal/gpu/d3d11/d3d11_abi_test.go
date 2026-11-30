@@ -3,7 +3,9 @@ package d3d11
 import (
 	"encoding/binary"
 	"errors"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"unsafe"
@@ -25,7 +27,7 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		want uintptr
 	}{
 		{"GUID", unsafe.Sizeof(GUID{}), 16},
-		{"FrameUniforms", unsafe.Sizeof(FrameUniforms{}), 16},
+		{"FrameUniforms", unsafe.Sizeof(FrameUniforms{}), 32},
 		{"BlurUniforms", unsafe.Sizeof(BlurUniforms{}), 80},
 		{"DXGI_RATIONAL", unsafe.Sizeof(DXGI_RATIONAL{}), 8},
 		{"DXGI_SAMPLE_DESC", unsafe.Sizeof(DXGI_SAMPLE_DESC{}), 8},
@@ -53,6 +55,8 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		{"D3D11_FEATURE_DATA_D3D11_OPTIONS2", unsafe.Sizeof(D3D11_FEATURE_DATA_D3D11_OPTIONS2{}), 32},
 		{"scene.Primitive", unsafe.Sizeof(scene.Primitive{}), 64},
 		{"scene.LayerGPU", unsafe.Sizeof(scene.LayerGPU{}), 64},
+		{"scene.ClipNodeGPU", unsafe.Sizeof(scene.ClipNodeGPU{}), 64},
+		{"scene.BrushGPU", unsafe.Sizeof(scene.BrushGPU{}), 64},
 		{"scene.ParamEntry", unsafe.Sizeof(scene.ParamEntry{}), 32},
 	}
 	for _, tc := range sizeTests {
@@ -105,8 +109,16 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		{"D3D11_FEATURE_DATA_D3D11_OPTIONS.ClearView", unsafe.Offsetof(D3D11_FEATURE_DATA_D3D11_OPTIONS{}.ClearView), 16},
 		{"D3D11_FEATURE_DATA_D3D11_OPTIONS.MapNoOverwriteOnDynamicBufferSRV", unsafe.Offsetof(D3D11_FEATURE_DATA_D3D11_OPTIONS{}.MapNoOverwriteOnDynamicBufferSRV), 36},
 		{"D3D11_FEATURE_DATA_D3D11_OPTIONS2.UnifiedMemoryArchitecture", unsafe.Offsetof(D3D11_FEATURE_DATA_D3D11_OPTIONS2{}.UnifiedMemoryArchitecture), 28},
+		{"FrameUniforms.ParamCount", unsafe.Offsetof(FrameUniforms{}.ParamCount), 12},
+		{"FrameUniforms.ClipCount", unsafe.Offsetof(FrameUniforms{}.ClipCount), 16},
+		{"FrameUniforms.BrushCount", unsafe.Offsetof(FrameUniforms{}.BrushCount), 20},
+		{"FrameUniforms.ImageIsA8", unsafe.Offsetof(FrameUniforms{}.ImageIsA8), 24},
+		{"FrameUniforms.Pad0", unsafe.Offsetof(FrameUniforms{}.Pad0), 28},
 		{"BlurUniforms.TexelX", unsafe.Offsetof(BlurUniforms{}.TexelX), 48},
 		{"BlurUniforms.HasTint", unsafe.Offsetof(BlurUniforms{}.HasTint), 64},
+		{"BlurUniforms.LayerID", unsafe.Offsetof(BlurUniforms{}.LayerID), 68},
+		{"BlurUniforms.Scale", unsafe.Offsetof(BlurUniforms{}.Scale), 72},
+		{"BlurUniforms.Pad2", unsafe.Offsetof(BlurUniforms{}.Pad2), 76},
 		{"scene.Primitive.Flags", unsafe.Offsetof(scene.Primitive{}.Flags), 2},
 		{"scene.Primitive.LayerID", unsafe.Offsetof(scene.Primitive{}.LayerID), 4},
 		{"scene.Primitive.ParamID", unsafe.Offsetof(scene.Primitive{}.ParamID), 6},
@@ -121,6 +133,20 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		{"scene.LayerGPU.Opacity", unsafe.Offsetof(scene.LayerGPU{}.Opacity), 56},
 		{"scene.LayerGPU.Flags", unsafe.Offsetof(scene.LayerGPU{}.Flags), 60},
 		{"scene.LayerGPU.ClipAux", unsafe.Offsetof(scene.LayerGPU{}.ClipAux), 62},
+		{"scene.ClipNodeGPU.InvXform", unsafe.Offsetof(scene.ClipNodeGPU{}.InvXform), 0},
+		{"scene.ClipNodeGPU.Bounds", unsafe.Offsetof(scene.ClipNodeGPU{}.Bounds), 24},
+		{"scene.ClipNodeGPU.Radii", unsafe.Offsetof(scene.ClipNodeGPU{}.Radii), 40},
+		{"scene.ClipNodeGPU.ParentIndex", unsafe.Offsetof(scene.ClipNodeGPU{}.ParentIndex), 56},
+		{"scene.ClipNodeGPU.Tier", unsafe.Offsetof(scene.ClipNodeGPU{}.Tier), 58},
+		{"scene.ClipNodeGPU.Aux", unsafe.Offsetof(scene.ClipNodeGPU{}.Aux), 60},
+		{"scene.ClipNodeGPU.Pad", unsafe.Offsetof(scene.ClipNodeGPU{}.Pad), 62},
+		{"scene.BrushGPU.Kind", unsafe.Offsetof(scene.BrushGPU{}.Kind), 0},
+		{"scene.BrushGPU.Flags", unsafe.Offsetof(scene.BrushGPU{}.Flags), 4},
+		{"scene.BrushGPU.P0", unsafe.Offsetof(scene.BrushGPU{}.P0), 8},
+		{"scene.BrushGPU.P1", unsafe.Offsetof(scene.BrushGPU{}.P1), 16},
+		{"scene.BrushGPU.Color0", unsafe.Offsetof(scene.BrushGPU{}.Color0), 24},
+		{"scene.BrushGPU.Color1", unsafe.Offsetof(scene.BrushGPU{}.Color1), 40},
+		{"scene.BrushGPU.Stops", unsafe.Offsetof(scene.BrushGPU{}.Stops), 56},
 		{"scene.ParamEntry.Scalars", unsafe.Offsetof(scene.ParamEntry{}.Scalars), 16},
 	}
 	for _, tc := range offsetTests {
@@ -322,9 +348,13 @@ func TestD3D11ConstantsAndDeviceRemoved(t *testing.T) {
 		{"D3D11_STENCIL_OP_KEEP", d3d11StencilOpKeep, 1},
 		{"D3D11_STENCIL_OP_ZERO", d3d11StencilOpZero, 2},
 		{"D3D11_STENCIL_OP_REPLACE", d3d11StencilOpReplace, 3},
+		{"D3D11_FILTER_MIN_MAG_MIP_POINT", d3d11FilterMinMagMipPoint, 0},
+		{"D3D11_FILTER_MIN_MAG_MIP_LINEAR", d3d11FilterMinMagMipLinear, 0x15},
+		{"DXGI_STATUS_OCCLUDED", dxgiStatusOccluded, 0x087A0001},
 		{"DXGI_ERROR_DEVICE_REMOVED", dxgiErrorDeviceRemoved, 0x887A0005},
 		{"DXGI_ERROR_DEVICE_HUNG", dxgiErrorDeviceHung, 0x887A0006},
 		{"DXGI_ERROR_DEVICE_RESET", dxgiErrorDeviceReset, 0x887A0007},
+		{"DXGI_ERROR_WAS_STILL_DRAWING", dxgiErrorWasStillDrawing, 0x887A000A},
 		{"DXGI_ERROR_DRIVER_INTERNAL_ERROR", dxgiErrorDriverInternalError, 0x887A0020},
 	}
 	for _, tc := range consts {
@@ -397,6 +427,274 @@ func TestEmbeddedHLSLShaderEntryPoints(t *testing.T) {
 	if !strings.Contains(shaderSource, "qp.x > 0.0 && qp.y > 0.0") {
 		t.Error("shaders.hlsl sd_rounded_box missing sqrt-free interior/edge branch")
 	}
+
+	requiredFeatures := []string{
+		"StructuredBuffer<ClipNodeGPU>   clips   : register(t3)",
+		"StructuredBuffer<BrushGPU>      brushes : register(t4)",
+		"Texture2D                       tex0    : register(t5)",
+		"SamplerState                    samp_point : register(s1)",
+		"PRIM_FLAG_SNAP_TEXT",
+		"PRIM_FLAG_GRADIENT",
+		"PRIM_FLAG_NORMALIZED_UV",
+		"PRIM_FLAG_FILTER_NEAREST",
+		"LAYER_FLAG_SNAP_TEXT",
+		"LAYER_FLAG_HAS_CLIP_CHAIN",
+		"52.9829189",
+		"0.06711056",
+		"0.00583715",
+		"apply_ign_dither",
+		"eval_brush",
+		"eval_layer_clip(layers[blur_layer_id], blur_scale, px)",
+		"image_is_a8",
+	}
+	for _, feat := range requiredFeatures {
+		if !strings.Contains(shaderSource, feat) {
+			t.Errorf("shaders.hlsl missing required L0.4 hardening feature %q", feat)
+		}
+	}
+}
+
+type hlslField struct {
+	name   string
+	offset uintptr
+	size   uintptr
+}
+
+type hlslLayout struct {
+	fields map[string]hlslField
+	size   uintptr
+}
+
+func hlslTypeSize(typ string) (uintptr, bool) {
+	switch typ {
+	case "float", "uint", "int":
+		return 4, true
+	case "float2", "uint2", "int2":
+		return 8, true
+	case "float3", "uint3", "int3":
+		return 12, true
+	case "float4", "uint4", "int4":
+		return 16, true
+	default:
+		return 0, false
+	}
+}
+
+func parseHLSLBlockLayout(t *testing.T, src, headerPattern string, isCBuffer bool) hlslLayout {
+	t.Helper()
+	re := regexp.MustCompile(headerPattern + `\s*\{([^}]*)\}\s*;`)
+	m := re.FindStringSubmatch(src)
+	if len(m) < 2 {
+		t.Fatalf("failed to locate HLSL block matching %q", headerPattern)
+	}
+	body := m[1]
+	layout := hlslLayout{fields: make(map[string]hlslField)}
+	var off uintptr
+	for _, rawLine := range strings.Split(body, "\n") {
+		if idx := strings.Index(rawLine, "//"); idx >= 0 {
+			rawLine = rawLine[:idx]
+		}
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		for _, stmt := range strings.Split(line, ";") {
+			stmt = strings.TrimSpace(stmt)
+			if stmt == "" {
+				continue
+			}
+			fields := strings.Fields(stmt)
+			if len(fields) < 2 {
+				continue
+			}
+			elemSize, ok := hlslTypeSize(fields[0])
+			if !ok {
+				t.Fatalf("unsupported HLSL field type %q in %q", fields[0], stmt)
+			}
+			namesPart := strings.Join(fields[1:], " ")
+			for _, rawName := range strings.Split(namesPart, ",") {
+				name := strings.TrimSpace(rawName)
+				count := uintptr(1)
+				if lb := strings.IndexByte(name, '['); lb >= 0 {
+					rb := strings.IndexByte(name, ']')
+					if rb <= lb {
+						t.Fatalf("invalid array declaration %q", name)
+					}
+					n, err := strconv.Atoi(strings.TrimSpace(name[lb+1 : rb]))
+					if err != nil {
+						t.Fatalf("invalid array length in %q: %v", name, err)
+					}
+					count = uintptr(n)
+					name = strings.TrimSpace(name[:lb])
+				}
+				for i := uintptr(0); i < count; i++ {
+					fieldName := name
+					if count > 1 {
+						fieldName = name + "[" + strconv.Itoa(int(i)) + "]"
+					}
+					if isCBuffer && (off/16) != ((off+elemSize-1)/16) {
+						off = (off + 15) &^ 15
+					}
+					layout.fields[fieldName] = hlslField{name: fieldName, offset: off, size: elemSize}
+					off += elemSize
+				}
+			}
+		}
+	}
+	if isCBuffer {
+		off = (off + 15) &^ 15
+	}
+	layout.size = off
+	return layout
+}
+
+func TestHLSLStructABIParity(t *testing.T) {
+	primHLSL := parseHLSLBlockLayout(t, shaderSource, `struct\s+PrimitiveGPU`, false)
+	if primHLSL.size != unsafe.Sizeof(scene.Primitive{}) {
+		t.Fatalf("HLSL PrimitiveGPU size = %d, Go scene.Primitive = %d", primHLSL.size, unsafe.Sizeof(scene.Primitive{}))
+	}
+	for _, tc := range []struct {
+		hlslField string
+		goOffset  uintptr
+	}{
+		{"header", unsafe.Offsetof(scene.Primitive{}.Kind)},
+		{"bounds", unsafe.Offsetof(scene.Primitive{}.Bounds)},
+		{"uv_or_radii", unsafe.Offsetof(scene.Primitive{}.UVOrRadii)},
+		{"extra", unsafe.Offsetof(scene.Primitive{}.Extra)},
+	} {
+		f, ok := primHLSL.fields[tc.hlslField]
+		if !ok || f.offset != tc.goOffset {
+			t.Errorf("PrimitiveGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
+		}
+	}
+
+	layerHLSL := parseHLSLBlockLayout(t, shaderSource, `struct\s+LayerGPU`, false)
+	if layerHLSL.size != unsafe.Sizeof(scene.LayerGPU{}) {
+		t.Fatalf("HLSL LayerGPU size = %d, Go scene.LayerGPU = %d", layerHLSL.size, unsafe.Sizeof(scene.LayerGPU{}))
+	}
+	for _, tc := range []struct {
+		hlslField string
+		goOffset  uintptr
+	}{
+		{"t0", unsafe.Offsetof(scene.LayerGPU{}.Transform)},
+		{"cb0", unsafe.Offsetof(scene.LayerGPU{}.ClipBounds)},
+		{"cr0", unsafe.Offsetof(scene.LayerGPU{}.ClipRadii)},
+		{"opacity", unsafe.Offsetof(scene.LayerGPU{}.Opacity)},
+		{"flags_aux", unsafe.Offsetof(scene.LayerGPU{}.Flags)},
+	} {
+		f, ok := layerHLSL.fields[tc.hlslField]
+		if !ok || f.offset != tc.goOffset {
+			t.Errorf("LayerGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
+		}
+	}
+
+	clipHLSL := parseHLSLBlockLayout(t, shaderSource, `struct\s+ClipNodeGPU`, false)
+	if clipHLSL.size != unsafe.Sizeof(scene.ClipNodeGPU{}) {
+		t.Fatalf("HLSL ClipNodeGPU size = %d, Go scene.ClipNodeGPU = %d", clipHLSL.size, unsafe.Sizeof(scene.ClipNodeGPU{}))
+	}
+	for _, tc := range []struct {
+		hlslField string
+		goOffset  uintptr
+	}{
+		{"inv0", unsafe.Offsetof(scene.ClipNodeGPU{}.InvXform)},
+		{"bounds", unsafe.Offsetof(scene.ClipNodeGPU{}.Bounds)},
+		{"radii", unsafe.Offsetof(scene.ClipNodeGPU{}.Radii)},
+		{"parent_tier", unsafe.Offsetof(scene.ClipNodeGPU{}.ParentIndex)},
+		{"aux_pad", unsafe.Offsetof(scene.ClipNodeGPU{}.Aux)},
+	} {
+		f, ok := clipHLSL.fields[tc.hlslField]
+		if !ok || f.offset != tc.goOffset {
+			t.Errorf("ClipNodeGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
+		}
+	}
+
+	brushHLSL := parseHLSLBlockLayout(t, shaderSource, `struct\s+BrushGPU`, false)
+	if brushHLSL.size != unsafe.Sizeof(scene.BrushGPU{}) {
+		t.Fatalf("HLSL BrushGPU size = %d, Go scene.BrushGPU = %d", brushHLSL.size, unsafe.Sizeof(scene.BrushGPU{}))
+	}
+	for _, tc := range []struct {
+		hlslField string
+		goOffset  uintptr
+	}{
+		{"kind", unsafe.Offsetof(scene.BrushGPU{}.Kind)},
+		{"flags", unsafe.Offsetof(scene.BrushGPU{}.Flags)},
+		{"p0", unsafe.Offsetof(scene.BrushGPU{}.P0)},
+		{"p1", unsafe.Offsetof(scene.BrushGPU{}.P1)},
+		{"color0", unsafe.Offsetof(scene.BrushGPU{}.Color0)},
+		{"color1", unsafe.Offsetof(scene.BrushGPU{}.Color1)},
+		{"stops", unsafe.Offsetof(scene.BrushGPU{}.Stops)},
+	} {
+		f, ok := brushHLSL.fields[tc.hlslField]
+		if !ok || f.offset != tc.goOffset {
+			t.Errorf("BrushGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
+		}
+	}
+
+	paramHLSL := parseHLSLBlockLayout(t, shaderSource, `struct\s+ParamEntryGPU`, false)
+	if paramHLSL.size != unsafe.Sizeof(scene.ParamEntry{}) {
+		t.Fatalf("HLSL ParamEntryGPU size = %d, Go scene.ParamEntry = %d", paramHLSL.size, unsafe.Sizeof(scene.ParamEntry{}))
+	}
+	for _, tc := range []struct {
+		hlslField string
+		goOffset  uintptr
+	}{
+		{"color", unsafe.Offsetof(scene.ParamEntry{}.Color)},
+		{"scalars", unsafe.Offsetof(scene.ParamEntry{}.Scalars)},
+	} {
+		f, ok := paramHLSL.fields[tc.hlslField]
+		if !ok || f.offset != tc.goOffset {
+			t.Errorf("ParamEntryGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
+		}
+	}
+
+	frameCB := parseHLSLBlockLayout(t, shaderSource, `cbuffer\s+FrameCB\s*:\s*register\(b0\)`, true)
+	if frameCB.size != unsafe.Sizeof(FrameUniforms{}) {
+		t.Fatalf("HLSL FrameCB size = %d, Go FrameUniforms = %d", frameCB.size, unsafe.Sizeof(FrameUniforms{}))
+	}
+	for _, tc := range []struct {
+		hlslField string
+		goOffset  uintptr
+	}{
+		{"viewport_w", unsafe.Offsetof(FrameUniforms{}.ViewportW)},
+		{"viewport_h", unsafe.Offsetof(FrameUniforms{}.ViewportH)},
+		{"scale", unsafe.Offsetof(FrameUniforms{}.Scale)},
+		{"param_count", unsafe.Offsetof(FrameUniforms{}.ParamCount)},
+		{"clip_count", unsafe.Offsetof(FrameUniforms{}.ClipCount)},
+		{"brush_count", unsafe.Offsetof(FrameUniforms{}.BrushCount)},
+		{"image_is_a8", unsafe.Offsetof(FrameUniforms{}.ImageIsA8)},
+		{"frame_pad0", unsafe.Offsetof(FrameUniforms{}.Pad0)},
+	} {
+		f, ok := frameCB.fields[tc.hlslField]
+		if !ok || f.offset != tc.goOffset {
+			t.Errorf("FrameCB.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
+		}
+	}
+
+	blurCB := parseHLSLBlockLayout(t, shaderSource, `cbuffer\s+BlurCB\s*:\s*register\(b1\)`, true)
+	if blurCB.size != unsafe.Sizeof(BlurUniforms{}) {
+		t.Fatalf("HLSL BlurCB size = %d, Go BlurUniforms = %d", blurCB.size, unsafe.Sizeof(BlurUniforms{}))
+	}
+	for _, tc := range []struct {
+		hlslField string
+		goOffset  uintptr
+	}{
+		{"blur_bounds_px", unsafe.Offsetof(BlurUniforms{}.BoundsPx)},
+		{"blur_radii_px", unsafe.Offsetof(BlurUniforms{}.RadiiPx)},
+		{"blur_tint", unsafe.Offsetof(BlurUniforms{}.Tint)},
+		{"blur_texel_x", unsafe.Offsetof(BlurUniforms{}.TexelX)},
+		{"blur_texel_y", unsafe.Offsetof(BlurUniforms{}.TexelY)},
+		{"blur_radius_px", unsafe.Offsetof(BlurUniforms{}.RadiusPx)},
+		{"blur_opacity", unsafe.Offsetof(BlurUniforms{}.Opacity)},
+		{"blur_has_tint", unsafe.Offsetof(BlurUniforms{}.HasTint)},
+		{"blur_layer_id", unsafe.Offsetof(BlurUniforms{}.LayerID)},
+		{"blur_scale", unsafe.Offsetof(BlurUniforms{}.Scale)},
+		{"blur_pad2", unsafe.Offsetof(BlurUniforms{}.Pad2)},
+	} {
+		f, ok := blurCB.fields[tc.hlslField]
+		if !ok || f.offset != tc.goOffset {
+			t.Errorf("BlurCB.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
+		}
+	}
 }
 
 func TestNonWindowsStubBehavior(t *testing.T) {
@@ -422,6 +720,12 @@ func TestNonWindowsStubBehavior(t *testing.T) {
 	var r Renderer
 	if got := r.Caps(); got.Backend != gpu.BackendD3D11 {
 		t.Errorf("Caps().Backend = %v, want BackendD3D11", got.Backend)
+	}
+	if got := r.BufferAge(); got != 0 {
+		t.Errorf("BufferAge() = %d, want 0", got)
+	}
+	if err := r.Resize(10, 10, 1); !errors.Is(err, platform.ErrUnsupported) {
+		t.Errorf("Resize() err = %v, want ErrUnsupported", err)
 	}
 	if _, err := r.Render(nil, gpu.Resources{}); !errors.Is(err, platform.ErrUnsupported) {
 		t.Errorf("Render() err = %v, want ErrUnsupported", err)
