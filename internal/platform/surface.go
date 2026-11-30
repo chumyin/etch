@@ -1,11 +1,6 @@
 package platform
 
-import (
-	"image"
-	"time"
-
-	"github.com/ekesti/etch/transfer"
-)
+import "time"
 
 var frameEpoch = time.Now()
 
@@ -14,43 +9,13 @@ var frameEpoch = time.Now()
 func MonotonicNow() time.Duration { return time.Since(frameEpoch) }
 
 // Surface is the drawing area of a window created with
-// WindowOptions.Surface, which shows content Etch draws itself (package
-// ui) instead of a webview. Its methods run on the main thread.
+// WindowOptions.Surface, which shows content Etch draws itself instead of a
+// webview. It composes RenderHost (presentation, pacing, residency) and
+// SurfaceInput (pointer/keyboard/IME/accessibility/drag-and-drop).
+// Its methods run on the main thread unless documented otherwise.
 type Surface interface {
-	// Native returns the native objects a GPU renderer draws into, which it
-	// calls before making one: a surface that shows frames drawn in memory
-	// through those objects (Windows' Composed) lets go of them then.
-	Native() SurfaceNative
-	// Size returns the size of the drawing area in DIPs and how many
-	// device pixels a DIP is.
-	Size() (width, height, scale float64)
-	// RequestFrame asks for a SurfaceFrame event at the next opportunity
-	// to draw: the next display refresh, WM_PAINT or GTK draw. Requests
-	// made before it comes coalesce.
-	RequestFrame()
-	// RefreshRate returns how many times a second the display showing the
-	// surface refreshes, at most, 0 when unknown.
-	RefreshRate() float64
-	// PresentPixels shows a frame drawn in memory: premultiplied BGRA rows
-	// of stride bytes, width×height device pixels. It is called while
-	// handling a SurfaceFrame event.
-	PresentPixels(pix []byte, stride, width, height int)
-	// SetCursor sets the pointer's shape over the surface.
-	SetCursor(c Cursor)
-	// SetTextInput turns text input (IME composition) on for an editable
-	// element, telling input methods where its caret is and the text
-	// around it, or off.
-	SetTextInput(t TextInputState)
-	// UpdateAccessibility gives assistive technology the content's
-	// elements. The content calls it after every frame once the surface
-	// sent AccessibilityOn.
-	UpdateAccessibility(tree *AccessTree)
-	// StartDataDrag starts a native transfer; CancelDataDrag cancels the
-	// source owned by this surface. Both run on the main thread.
-	StartDataDrag(DragRequest)
-	CancelDataDrag()
-	// SetDropFormats registers the formats the content can receive.
-	SetDropFormats([]transfer.Format)
+	RenderHost
+	SurfaceInput
 }
 
 // DeltaAccessSurface is an optional Surface extension supporting incremental
@@ -59,35 +24,8 @@ type DeltaAccessSurface interface {
 	ApplyAccessibilityDelta(delta *AccessDelta)
 }
 
-// DamageSurface is a Surface that shows a frame drawn in memory by what
-// changed since the last one: Linux's, whose toolkit then repaints, and
-// the compositor takes, only that.
-type DamageSurface interface {
-	// PresentDamage is PresentPixels for a frame that differs from the
-	// last one presented only within damage, in device pixels.
-	PresentDamage(pix []byte, stride, width, height int, damage []image.Rectangle)
-}
-
-// OccludableSurface is a Surface that tells when nothing of it shows, as
-// when other windows cover its window, while the system may still give it
-// frames: the content then draws nothing that moves until it shows again.
-type OccludableSurface interface {
-	// Occluded reports whether nothing of the surface shows on screen. The
-	// surface sends SurfaceHidden as none of it shows any more, and
-	// SurfaceShown once some of it shows again.
-	Occluded() bool
-}
-
-// WideGamutSurface is a Surface that tells whether its window's screen
-// shows colors outside the sRGB gamut (macOS's).
-type WideGamutSurface interface {
-	// WideGamut reports whether the screen showing most of the window
-	// shows colors outside the sRGB gamut, as Display P3 screens do.
-	WideGamut() bool
-}
-
 // ViewSurface is a Surface that hosts embedded native views under it
-// (package native, shown with ui.NativeView). macOS's surfaces are.
+// (shown with embedded native view placements). macOS's surfaces are.
 type ViewSurface interface {
 	// EmbedView puts view, an NSView on macOS, under the surface, hidden
 	// until PlaceViews shows it. The EmbeddedView it returns stands for
@@ -97,15 +35,6 @@ type ViewSurface interface {
 	// content's last frame shows them, in the order it painted them, and
 	// hides the others.
 	PlaceViews(views []ViewPlacement)
-}
-
-// MaterialSurface is a Surface whose window can show a material
-// (vibrancy) behind the content, wherever its frames are transparent.
-type MaterialSurface interface {
-	// ShowsMaterial reports whether the window shows a material behind the
-	// content now: what its frames leave transparent shows it, rather than
-	// nothing.
-	ShowsMaterial() bool
 }
 
 // DefinitionSurface is a Surface that shows what a word or a phrase
@@ -126,101 +55,15 @@ type DefinitionFont struct {
 	Italic bool
 }
 
-// PacedSurface is a Surface whose frames following each other come at the
-// display's refreshes, marked Paced: a renderer that waits for the display
-// lets such a frame draw once the display can take it, with FrameNow.
-type PacedSurface interface {
-	// FrameNow sends a SurfaceFrame at once, as a refresh would, for a
-	// frame a Paced one left to draw.
-	FrameNow()
-}
-
-// RefreshSurface is a PacedSurface whose frames drawn in memory
-// (PresentPixels) show at once, and whose frames asked for (RequestFrame)
-// come at once, not at the display's refreshes, as Windows' do: after
-// each frame drawn in memory, the content waits for the next refresh off
-// the main thread, and Paced frames that come meanwhile wait for it.
-type RefreshSurface interface {
-	// AwaitRefresh returns once the display shows its next refresh, or
-	// at once when nothing is to show. It blocks, and is called from a
-	// goroutine of its own, never the main thread.
-	AwaitRefresh()
-}
-
-// FrameRateSurface is a Surface that can have its display refresh less
-// often than it can while frames come at a lower rate, as macOS's display
-// links do on ProMotion displays.
-type FrameRateSurface interface {
-	// SetFrameRate tells how many frames a second come from now on while
-	// they follow each other, a whole fraction of RefreshRate, or 0 for
-	// one each refresh.
-	SetFrameRate(fps float64)
-}
-
-// FrameAheadSurface is a Surface whose frames asked for take long to be
-// asked of the display, as Android's do: a RequestFrame crosses to the
-// host's UI thread before it reaches Choreographer, which asks for the
-// display's next refresh. A frame asked for after the last was presented
-// would miss the next refresh whenever that frame took most of one, and
-// frames would come at half the display's rate. While the view animates,
-// FrameAhead has the content ask for its next frame as it starts drawing
-// one, rather than once it presented it: the requests coalesce, and a
-// frame that runs late finds one frame waiting, not several.
-type FrameAheadSurface interface {
-	// FrameAhead reports whether frames are asked for as the last starts.
-	FrameAhead() bool
-}
-
-// ImmediateFrameSurface is a Surface whose RequestFrame sends a
-// SurfaceFrame at once, as Windows' does, rather than at the display's next
-// refresh: a frame due at a later refresh waits on a timer instead.
-type ImmediateFrameSurface interface {
-	// FramesAtOnce marks the surface.
-	FramesAtOnce()
-}
-
 // MaximizeButtonSurface is a Surface whose window makes the maximize
 // button its content draws (in a window without its own, as
 // WindowOptions.HideWindowButtons) the system's for the pointer: Windows
-// shows the snap layouts over it. Package ui reaches it only once a view
-// marks such a button (ui.Element.MaximizeButton), for apps that mark none
-// not to link it.
+// shows the snap layouts over it.
 type MaximizeButtonSurface interface {
 	// SetMaximizeButton tells where the content shows the window's
 	// maximize button, in DIPs from the top-left corner of the content.
 	// The zero RectF is nowhere.
 	SetMaximizeButton(r RectF)
-}
-
-// IdleSurface is a Surface that can give back memory once frames stop.
-type IdleSurface interface {
-	// Idle tells that no frame came for a while: the surface may give
-	// back memory that drawing frames took and freed.
-	Idle()
-}
-
-// BackgroundSurface is a Surface told the color the content's frames fill
-// the window with, which its window shows where no frame of its size
-// shows yet: on Windows, DWM can show a window at its new size, as the
-// user drags its border, before the frame of that size, and would show
-// black where the window grew.
-type BackgroundSurface interface {
-	// SetBackground sets the color, opaque, or transparent for none.
-	SetBackground(c Color)
-}
-
-// FirstFrameSurface is a Surface told when the content's first frame
-// reached it: a window made hidden draws that frame while hidden, which
-// no paint or refresh of the display asks for, and which makes it ready
-// to show. Windows' window also stays out of sight until then, rather
-// than show what it holds before, white.
-type FirstFrameSurface interface {
-	// FirstFrame tells that the content presented its first frame. It is
-	// called once, within the frame, before the window is told it is
-	// ready to show, and again for the first frame presented after each
-	// SurfaceRenew, on the surface's new native objects: Android's
-	// SurfaceView holds back the window's first draw until it shows one.
-	FirstFrame()
 }
 
 // TextInputState is the state of the text input that has the keyboard,

@@ -200,7 +200,7 @@ func (w *Window) contentChanged() {
 	case c.Changed != nil:
 		c.Changed()
 	default:
-		c.Surface.RequestFrame()
+		c.Surface.RequestFrame(platform.FrameImmediate)
 	}
 }
 

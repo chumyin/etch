@@ -1461,7 +1461,19 @@ func (s *Surface) FrameRate() float64 {
 	return s.frameRate
 }
 
-func (s *Surface) RequestFrame() {
+func (s *Surface) Caps() platform.HostCaps {
+	return platform.CapFrameRateControl | platform.CapNativeDamage | platform.CapCompositorTree
+}
+func (s *Surface) Occluded() bool                 { return false }
+func (s *Surface) WideGamut() bool                { return false }
+func (s *Surface) ShowsMaterial() bool            { return false }
+func (s *Surface) FrameNow()                      { s.Frame() }
+func (s *Surface) SetResidency(platform.ResidencyTier) {}
+func (s *Surface) SetBackground(platform.Color)   {}
+func (s *Surface) SetOpaque(bool)                 {}
+func (s *Surface) FirstFrame()                    {}
+
+func (s *Surface) RequestFrame(_ platform.FrameUrgency) {
 	s.mu.Lock()
 	s.requests++
 	s.mu.Unlock()

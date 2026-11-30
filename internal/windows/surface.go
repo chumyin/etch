@@ -283,13 +283,30 @@ func (s *surface) Size() (float64, float64, float64) {
 	return s.toDIP(r.Right - r.Left), s.toDIP(r.Bottom - r.Top), float64(s.dpi()) / 96
 }
 
-func (s *surface) RequestFrame() {
+func (s *surface) Caps() platform.HostCaps {
+	caps := platform.CapRefreshWait | platform.CapImmediateFrames
+	if s.viaComposition() {
+		caps |= platform.CapDirectComposition
+	}
+	if s.ShowsMaterial() {
+		caps |= platform.CapVibrancy
+	}
+	return caps
+}
+
+func (s *surface) WideGamut() bool { return false }
+
+func (s *surface) RequestFrame(_ platform.FrameUrgency) {
 	procInvalidateRectW.Call(s.hwnd, 0, 0)
 	if !s.hiddenFrame && s.unpainted() {
 		s.hiddenFrame = true
 		s.w.b.post(s.drawHidden)
 	}
 }
+
+func (s *surface) SetFrameRate(float64)                    {}
+func (s *surface) SetResidency(tier platform.ResidencyTier) {}
+func (s *surface) SetOpaque(opaque bool)                   {}
 
 // unpainted reports whether no WM_PAINT draws the window's next frame: a
 // window minimized gets none, nor does one hidden before its first frame.
@@ -414,11 +431,14 @@ var awaitComposition = func() {
 	}
 }
 
-// FirstFrame tells that the content's first frame reached the surface
-// (platform.FirstFrameSurface).
+// FirstFrame tells that the content's first frame reached the surface.
 func (s *surface) FirstFrame() { s.drawn = true }
 
-var _ platform.FirstFrameSurface = (*surface)(nil)
+var (
+	_ platform.RenderHost  = (*surface)(nil)
+	_ platform.Surface     = (*surface)(nil)
+	_ platform.RefreshHost = (*surface)(nil)
+)
 
 // drawHidden draws a frame no WM_PAINT asks for. The content's first frame
 // in a window hidden makes it ready to show, and shows from the swap chain
@@ -473,18 +493,11 @@ func (s *surface) RefreshRate() float64 {
 	return float64(dm.DisplayFrequency)
 }
 
-// AwaitRefresh returns once DWM composes its next frame (DwmFlush): the
-// frames drawn in memory show at once, through GDI or DirectComposition,
-// and WM_PAINT comes as soon as one is asked for, so the content holds
-// them to the refreshes with it (platform.RefreshSurface). It is called
-// off the main thread.
+// AwaitRefresh returns once DWM composes its next frame (DwmFlush).
 func (s *surface) AwaitRefresh() { procDwmFlush.Call() }
 
-var _ platform.RefreshSurface = (*surface)(nil)
-
 // SetBackground keeps a brush of the content's background, for the window
-// to show where it grew before the surface's frame of its new size shows
-// (platform.BackgroundSurface).
+// to show where it grew before the surface's frame of its new size shows.
 func (s *surface) SetBackground(c platform.Color) {
 	if c == s.bg {
 		return
@@ -499,8 +512,6 @@ func (s *surface) SetBackground(c platform.Color) {
 		s.fillUnder()
 	}
 }
-
-var _ platform.BackgroundSurface = (*surface)(nil)
 
 // fillUncovered paints the part of the window's client area that the
 // surface does not cover yet, as the window has just grown, with the

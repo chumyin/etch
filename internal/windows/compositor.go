@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/ekesti/etch/internal/gpu/d3d11/device"
+	"github.com/ekesti/etch/internal/platform"
 )
 
 // A window with a material behind it has no redirection bitmap
@@ -257,7 +258,7 @@ func (b *Backend) recompose() {
 			b.composeLater(s.comp.retry)
 			continue
 		}
-		s.RequestFrame()
+		s.RequestFrame(platform.FrameImmediate)
 	}
 }
 

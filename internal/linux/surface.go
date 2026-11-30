@@ -410,7 +410,14 @@ func (s *surface) Size() (float64, float64, float64) {
 	return float64(gtkWidgetGetAllocatedWidth(s.area)), float64(gtkWidgetGetAllocatedHeight(s.area)), float64(max(gtkWidgetGetScaleFactor(s.area), 1))
 }
 
-func (s *surface) RequestFrame() {
+func (s *surface) Caps() platform.HostCaps {
+	return platform.CapNativeDamage
+}
+
+func (s *surface) WideGamut() bool     { return false }
+func (s *surface) ShowsMaterial() bool { return false }
+
+func (s *surface) RequestFrame(_ platform.FrameUrgency) {
 	if !s.drawn && !s.hiddenFrame && !s.w.closed && !s.w.IsVisible() {
 		s.hiddenFrame = true
 		gIdleAddFull(0, cbDrawHidden, ptr(s.w.id), 0)
@@ -432,11 +439,20 @@ func (s *surface) RequestFrame() {
 	}
 }
 
-// FirstFrame tells that the content's first frame reached the surface
-// (platform.FirstFrameSurface).
+func (s *surface) FrameNow()                                { s.RequestFrame(platform.FrameImmediate) }
+func (s *surface) SetFrameRate(float64)                     {}
+func (s *surface) SetResidency(tier platform.ResidencyTier) {}
+func (s *surface) SetBackground(platform.Color)             {}
+func (s *surface) SetOpaque(bool)                           {}
+
+// FirstFrame tells that the content's first frame reached the surface.
 func (s *surface) FirstFrame() { s.drawn = true }
 
-var _ platform.FirstFrameSurface = (*surface)(nil)
+var (
+	_ platform.RenderHost = (*surface)(nil)
+	_ platform.Surface    = (*surface)(nil)
+	_ platform.DamageHost = (*surface)(nil)
+)
 
 // drawHidden draws the content's first frame in a window hidden, which GTK
 // neither paints nor ticks the frame clock of: the window is then ready to

@@ -311,7 +311,21 @@ func (s *surface) Size() (float64, float64, float64) {
 	return b.Size.Width, b.Size.Height, s.scale()
 }
 
-func (s *surface) RequestFrame() {
+func (s *surface) Caps() platform.HostCaps {
+	caps := platform.CapEmbeddedViews | platform.CapCompositorTree | platform.CapMetalLayer
+	if s.link != 0 {
+		caps |= platform.CapDisplayLink | platform.CapFrameRateControl
+	}
+	if s.WideGamut() {
+		caps |= platform.CapWideGamut
+	}
+	if s.ShowsMaterial() {
+		caps |= platform.CapVibrancy
+	}
+	return caps
+}
+
+func (s *surface) RequestFrame(urgency platform.FrameUrgency) {
 	if s.w.closed {
 		return
 	}
@@ -319,32 +333,13 @@ func (s *surface) RequestFrame() {
 		s.frameSoon()
 		return
 	}
-	// The link does not tick for a window hidden or minimized, only for
-	// one covered: its frames come from the timer below, as without a
-	// link, or the one the view builds as the window hides (WindowHidden)
-	// would wait until it shows again. Package ui holds the others
-	// (holdFrame), which draw nothing, but only once the window server
-	// told that the window left the screen (occlusionState), which takes
-	// a pass of the run loop: drawn at once each (drawSoon), the frames of
-	// a view that asks for one in each would keep the backend's queue from
-	// ever emptying, and the main thread in it.
 	if s.link != 0 && sendBool(s.w.win, "isVisible") {
 		switch {
 		case s.linkRunning:
 			s.due = true
-		case time.Since(s.lastFrame) > 2*s.refresh() && (s.visible() || !s.drawn):
-			// After a pause, the frame draws at once, in this pass of the
-			// run loop (drawSoon). A window out of sight waits for the
-			// link, which ticks once it shows: AppKit draws the views of
-			// hidden windows too. The first frame draws at once all the
-			// same: the link does not tick for a window made hidden, which
-			// that frame makes ready to show (OnReadyToShow).
+		case (urgency == platform.FrameImmediate || time.Since(s.lastFrame) > 2*s.refresh()) && (s.visible() || !s.drawn):
 			s.drawSoon()
 		default:
-			// Frames that follow each other draw at the display's
-			// refreshes; the link keeps running while they come, rather
-			// than pausing after each, which costs a call to the window
-			// server.
 			s.due, s.linkRunning = true, true
 			send(s.link, "setPaused:", 0)
 		}
@@ -353,9 +348,8 @@ func (s *surface) RequestFrame() {
 	if s.timing {
 		return
 	}
-	// One refresh after the last frame, or at once after a pause.
 	delay := s.refresh() - time.Since(s.lastFrame)
-	if delay <= 0 {
+	if urgency == platform.FrameImmediate || delay <= 0 {
 		s.drawSoon()
 		return
 	}
@@ -387,12 +381,16 @@ func (s *surface) frameSoon() {
 	})
 }
 
-// FirstFrame tells that the content's first frame reached the surface
-// (platform.FirstFrameSurface).
+// FirstFrame tells that the content's first frame reached the surface.
 func (s *surface) FirstFrame() { s.drawn = true }
 
+func (s *surface) SetResidency(tier platform.ResidencyTier) {}
+func (s *surface) SetBackground(c platform.Color)          {}
+func (s *surface) SetOpaque(opaque bool)                   {}
+
 var (
-	_ platform.FirstFrameSurface = (*surface)(nil)
+	_ platform.RenderHost        = (*surface)(nil)
+	_ platform.Surface           = (*surface)(nil)
 	_ platform.DefinitionSurface = (*surface)(nil)
 )
 
@@ -431,7 +429,7 @@ func (s *surface) drawSoon() {
 			// transaction, drawn in a pass of its own, does not show
 			// (updateLayer): the link's next tick draws it.
 			s.lastFrame = time.Now()
-			s.RequestFrame()
+			s.RequestFrame(platform.FramePaced)
 			return
 		}
 		s.frameNow(false)
@@ -1198,7 +1196,7 @@ func registerSurfaceClass() {
 			// committing each: those frames draw at once too.
 			if send(self, "inLiveResize") == 0 && (s.resized && s.presentsWithTransaction() || !s.resized && s.framePass == caPass) {
 				s.lastFrame = time.Now()
-				s.RequestFrame()
+				s.RequestFrame(platform.FramePaced)
 				return
 			}
 			s.frameNow(false)
