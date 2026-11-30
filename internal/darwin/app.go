@@ -188,7 +188,6 @@ var dispatchCallback = purego.NewCallback(func(info uintptr) {
 		theBackend.signaled.Store(false)
 	}
 	withPool(func() {
-		drainMainQueue()
 		theBackend.h.Dispatch()
 	})
 })

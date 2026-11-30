@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -29,11 +28,7 @@ type Backend struct {
 	// window procedure while they are destroyed.
 	exiting bool
 
-	signaled       atomic.Bool
-	postedSignaled atomic.Bool
-	// posted are the functions post runs on the main thread.
-	postedMu sync.Mutex
-	posted   []func()
+	signaled atomic.Bool
 
 	windows   map[uintptr]*window // by HWND
 	languages []string
@@ -183,32 +178,10 @@ func (b *Backend) Signal() {
 	postMessage(b.appHwnd, wmAppDispatch, 0, 0)
 }
 
-// post runs fn on the main thread, for the backend's own goroutines.
+// post schedules fn on the main thread via the application's unified queue.
 func (b *Backend) post(fn func()) {
-	b.postedMu.Lock()
-	b.posted = append(b.posted, fn)
-	b.postedMu.Unlock()
-	if b.appHwnd != 0 && b.postedSignaled.CompareAndSwap(false, true) {
-		postMessage(b.appHwnd, wmAppRun, 0, 0)
-	}
-}
-
-func (b *Backend) runPosted() {
-	b.postedSignaled.Store(false)
-	b.postedMu.Lock()
-	posted := b.posted
-	b.posted = nil
-	b.postedMu.Unlock()
-	for _, fn := range posted {
-		fn()
-	}
-	clear(posted)
-	if cap(posted) <= 64 {
-		b.postedMu.Lock()
-		if b.posted == nil {
-			b.posted = posted[:0]
-		}
-		b.postedMu.Unlock()
+	if b.h != nil {
+		b.h.Post(fn)
 	}
 }
 
@@ -383,9 +356,6 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 		b.h.Dispatch()
 		return 0, true
 	case wmAppWake:
-		return 0, true
-	case wmAppRun:
-		b.runPosted()
 		return 0, true
 	case wmClipboardUpdate:
 		if b.clipboardChanged != nil {

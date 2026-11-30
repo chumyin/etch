@@ -218,6 +218,9 @@ type AppHandler interface {
 	Ready()
 	// Dispatch drains the queue of functions scheduled for the main thread.
 	Dispatch()
+	// Post schedules fn to run on the main thread and reports false once
+	// the application loop has shut down. Safe from any goroutine.
+	Post(fn func()) bool
 	// QuitRequested is called when the user or the OS asks the application
 	// to quit (Cmd+Q, Dock > Quit, logout). Returning true lets the quit
 	// proceed.

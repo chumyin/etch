@@ -7,32 +7,45 @@ import (
 // mainLoop is a FIFO of functions waiting to run on the main thread. The
 // backend drains it (AppHandler.Dispatch) whenever it has been signaled.
 type mainLoop struct {
-	mu     sync.Mutex
-	buf    []func()
-	head   int
-	n      int
-	closed bool
+	mu       sync.Mutex
+	buf      []func()
+	head     int
+	n        int
+	signaled bool
+	closed   bool
+	signalFn func() // nil uses backend().Signal()
 }
 
 var loop mainLoop
 
+func (l *mainLoop) signal() {
+	if l.signalFn != nil {
+		l.signalFn()
+		return
+	}
+	backend().Signal()
+}
+
 // post schedules fn on the main thread. It reports false when the event
 // loop has already shut down and fn will never run.
 func (l *mainLoop) post(fn func()) bool {
+	if fn == nil {
+		return false
+	}
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
 		return false
 	}
-	first := l.pushLocked(fn)
+	shouldSignal := l.pushLocked(fn)
 	l.mu.Unlock()
-	if first {
-		backend().Signal()
+	if shouldSignal {
+		l.signal()
 	}
 	return true
 }
 
-func (l *mainLoop) pushLocked(fn func()) (first bool) {
+func (l *mainLoop) pushLocked(fn func()) (shouldSignal bool) {
 	if l.n == len(l.buf) {
 		newCap := max(len(l.buf)*2, 16)
 		grown := make([]func(), newCap)
@@ -46,17 +59,29 @@ func (l *mainLoop) pushLocked(fn func()) (first bool) {
 	tail := (l.head + l.n) % len(l.buf)
 	l.buf[tail] = fn
 	l.n++
-	return l.n == 1
+	if !l.signaled {
+		l.signaled = true
+		return true
+	}
+	return false
 }
 
 // drain runs queued functions, one at a time, until the queue is empty.
 // Main thread only. A function running a loop of its own, as a context
 // menu, a modal dialog or await does, runs those queued behind it, which
-// it may be waiting for: the backend is signaled again while some wait.
+// it may be waiting for: the backend is signaled at most once per burst
+// while queued items remain.
 func (l *mainLoop) drain() {
+	// Entry consumes the signal that woke this dispatch turn.
+	cleared := false
 	for {
 		l.mu.Lock()
+		if !cleared {
+			l.signaled = false
+			cleared = true
+		}
 		if l.n == 0 {
+			l.signaled = false
 			if len(l.buf) > 64 {
 				l.buf = nil
 				l.head = 0
@@ -68,10 +93,13 @@ func (l *mainLoop) drain() {
 		l.buf[l.head] = nil
 		l.head = (l.head + 1) % len(l.buf)
 		l.n--
-		more := l.n > 0
+		needSignal := l.n > 0 && !l.signaled
+		if needSignal {
+			l.signaled = true
+		}
 		l.mu.Unlock()
-		if more {
-			backend().Signal()
+		if needSignal {
+			l.signal()
 		}
 		fn()
 	}

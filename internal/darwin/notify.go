@@ -3,8 +3,6 @@
 package darwin
 
 import (
-	"sync"
-
 	"github.com/ebitengine/purego/objc"
 
 	"github.com/ekesti/etch/internal/platform"
@@ -13,16 +11,8 @@ import (
 // Notifications use UNUserNotificationCenter, which only works for apps
 // running from a bundle with an identifier.
 
-var (
-	mainQueue struct {
-		mu   sync.Mutex
-		buf  []func()
-		head int
-		n    int
-	}
-	// Registered by NewNotification so apps without senders do not link Intents.
-	prepareCommunication func(*Backend, *platform.Notification, id, func(error)) bool
-)
+// Registered by NewNotification so apps without senders do not link Intents.
+var prepareCommunication func(*Backend, *platform.Notification, id, func(error)) bool
 
 // runOnMain runs fn on the main thread; used by callbacks the system
 // delivers on background queues.
@@ -34,54 +24,10 @@ func (b *Backend) runOnMain(fn func()) {
 	b.post(fn)
 }
 
-// post runs fn on the main thread after the current event, even when
-// called there.
+// post schedules fn on the main thread via the application's unified queue.
 func (b *Backend) post(fn func()) {
-	mainQueue.mu.Lock()
-	if mainQueue.n == len(mainQueue.buf) {
-		newCap := max(len(mainQueue.buf)*2, 16)
-		grown := make([]func(), newCap)
-		if mainQueue.n > 0 {
-			copied := copy(grown, mainQueue.buf[mainQueue.head:])
-			copy(grown[copied:], mainQueue.buf[:mainQueue.head])
-		}
-		mainQueue.buf = grown
-		mainQueue.head = 0
-	}
-	tail := (mainQueue.head + mainQueue.n) % len(mainQueue.buf)
-	mainQueue.buf[tail] = fn
-	mainQueue.n++
-	first := mainQueue.n == 1
-	mainQueue.mu.Unlock()
-	if first {
-		b.Signal()
-	}
-}
-
-// drainMainQueue runs the functions posted, one at a time, as loop.drain
-// does: one running a loop of its own, as a frame showing a modal dialog
-// does (drawSoon), leaves those behind it to that loop, signaled again.
-func drainMainQueue() {
-	for {
-		mainQueue.mu.Lock()
-		if mainQueue.n == 0 {
-			if len(mainQueue.buf) > 64 {
-				mainQueue.buf = nil
-				mainQueue.head = 0
-			}
-			mainQueue.mu.Unlock()
-			return
-		}
-		fn := mainQueue.buf[mainQueue.head]
-		mainQueue.buf[mainQueue.head] = nil
-		mainQueue.head = (mainQueue.head + 1) % len(mainQueue.buf)
-		mainQueue.n--
-		more := mainQueue.n > 0
-		mainQueue.mu.Unlock()
-		if more {
-			theBackend.Signal()
-		}
-		fn()
+	if b.h != nil {
+		b.h.Post(fn)
 	}
 }
 

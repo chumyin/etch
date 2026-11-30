@@ -28,11 +28,9 @@ type Backend struct {
 	flyouts []*window
 	nextID  int
 
-	appMenu       *platform.Menu
-	signaled      atomic.Bool
-	postMu        sync.Mutex
-	posts         []func()
-	quitLoops     []ptr
+	appMenu   *platform.Menu
+	signaled  atomic.Bool
+	quitLoops []ptr
 	popups        []ptr // context menus being shown
 	modals        []modal
 	trays         map[int]*tray
@@ -204,27 +202,8 @@ func (b *Backend) Signal() {
 }
 
 func (b *Backend) post(fn func()) {
-	b.postMu.Lock()
-	b.posts = append(b.posts, fn)
-	b.postMu.Unlock()
-	b.Signal()
-}
-
-func (b *Backend) drainPosts() {
-	b.postMu.Lock()
-	posts := b.posts
-	b.posts = nil
-	b.postMu.Unlock()
-	for _, fn := range posts {
-		fn()
-	}
-	clear(posts)
-	if cap(posts) <= 64 {
-		b.postMu.Lock()
-		if b.posts == nil {
-			b.posts = posts[:0]
-		}
-		b.postMu.Unlock()
+	if b.h != nil {
+		b.h.Post(fn)
 	}
 }
 
@@ -262,7 +241,6 @@ func initCallbacks() {
 		})
 		dispatchCallback = purego.NewCallback(func(data ptr) int32 {
 			theBackend.signaled.Store(false)
-			theBackend.drainPosts()
 			theBackend.h.Dispatch()
 			return 0
 		})

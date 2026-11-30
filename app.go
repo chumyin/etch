@@ -728,8 +728,9 @@ func (d *Dock) Show() { App.SetActivationPolicy(ActivationPolicyRegular) }
 // appHandler receives application events from the backend.
 type appHandler struct{}
 
-func (appHandler) Ready()    { App.handleReady() }
-func (appHandler) Dispatch() { loop.drain() }
+func (appHandler) Ready()            { App.handleReady() }
+func (appHandler) Dispatch()         { loop.drain() }
+func (appHandler) Post(fn func()) bool { return loop.post(fn) }
 func (appHandler) QuitRequested() bool {
 	if App.stopping {
 		// The loop goes on although asked to stop: ask again.

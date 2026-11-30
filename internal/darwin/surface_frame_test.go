@@ -71,6 +71,25 @@ func TestDeferredFrames(t *testing.T) {
 	}
 }
 
+type testPostHandler struct {
+	platform.AppHandler
+	queue []func()
+}
+
+func (h *testPostHandler) Post(fn func()) bool {
+	h.queue = append(h.queue, fn)
+	return true
+}
+
+func (h *testPostHandler) drain() {
+	for len(h.queue) > 0 {
+		fn := h.queue[0]
+		h.queue[0] = nil
+		h.queue = h.queue[1:]
+		fn()
+	}
+}
+
 // TestDrawSoon checks that a frame asked for after a pause draws from the
 // backend's queue, outside AppKit's display of views (#883), once however
 // often it is asked for meanwhile, and not at all when another drew
@@ -78,7 +97,8 @@ func TestDeferredFrames(t *testing.T) {
 // asked for again after that one.
 func TestDrawSoon(t *testing.T) {
 	h := &frameHandler{}
-	b := &Backend{bySurface: map[id]*surface{}}
+	ph := &testPostHandler{}
+	b := &Backend{h: ph, bySurface: map[id]*surface{}}
 	s := &surface{w: &window{b: b, h: h}, view: 1}
 	b.bySurface[s.view] = s
 	s.drawSoon()
@@ -86,14 +106,14 @@ func TestDrawSoon(t *testing.T) {
 	if len(h.paced) != 0 {
 		t.Fatal("drew at once")
 	}
-	drainMainQueue()
+	ph.drain()
 	if len(h.paced) != 1 || h.paced[0] {
 		t.Fatalf("frames drawn from the queue: %v, want one not paced", h.paced)
 	}
 
 	s.drawSoon()
 	s.frameNow(false)
-	drainMainQueue()
+	ph.drain()
 	if len(h.paced) != 2 {
 		t.Fatalf("drew %d frames, want the one drawn meanwhile alone", len(h.paced)-1)
 	}
@@ -105,7 +125,7 @@ func TestDrawSoon(t *testing.T) {
 	s.drawSoon()
 	s.frameNow(false)
 	s.drawSoon()
-	drainMainQueue()
+	ph.drain()
 	if len(h.paced) != 4 || s.soon {
 		t.Fatalf("asked for after the frame drawn meanwhile: drew %d frames from the queue, want 1", len(h.paced)-3)
 	}
@@ -113,7 +133,7 @@ func TestDrawSoon(t *testing.T) {
 	// A window closed meanwhile draws none.
 	s.drawSoon()
 	s.w.closed = true
-	drainMainQueue()
+	ph.drain()
 	if len(h.paced) != 4 || s.soon {
 		t.Fatalf("a closed window drew %d frames (soon %v)", len(h.paced)-4, s.soon)
 	}
@@ -159,7 +179,8 @@ func TestRenderHostAndCompositorCaps(t *testing.T) {
 
 func TestRequestFrameImmediateVsPaced(t *testing.T) {
 	h := &frameHandler{}
-	b := &Backend{bySurface: map[id]*surface{}}
+	ph := &testPostHandler{}
+	b := &Backend{h: ph, bySurface: map[id]*surface{}}
 	s := &surface{w: &window{b: b, h: h}}
 	b.bySurface[0] = s
 
@@ -169,7 +190,7 @@ func TestRequestFrameImmediateVsPaced(t *testing.T) {
 	if !s.timing || s.soon {
 		t.Fatalf("FramePaced with recent frame: timing=%v soon=%v, want timing=true soon=false", s.timing, s.soon)
 	}
-	drainMainQueue()
+	ph.drain()
 	if len(h.events) != 0 {
 		t.Fatalf("FramePaced drained %d frames immediately, want 0", len(h.events))
 	}
@@ -181,7 +202,7 @@ func TestRequestFrameImmediateVsPaced(t *testing.T) {
 		t.Fatalf("FrameImmediate while timing=true: soon=%v, want true", s.soon)
 	}
 	s.timing = false
-	drainMainQueue()
+	ph.drain()
 	if len(h.events) != 1 {
 		t.Fatalf("FrameImmediate drained %d frames, want 1", len(h.events))
 	}
