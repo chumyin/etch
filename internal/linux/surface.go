@@ -389,15 +389,13 @@ func (s *surface) drawing() bool { return s.ticking || s.cr != 0 }
 
 // PresentDamage shows a frame drawn in memory that changed the last one
 // only within damage. Drawn by the tick callback, it is painted where GTK
-// repaints what changed; in the draw signal or the render signal, it is
-// painted whole, and what it changed outside GTK's clip is repainted in
-// the next frame.
+// repaints what changed; in the draw signal, it is painted whole, and what
+// it changed outside GTK's clip is repainted in the next frame.
 func (s *surface) PresentDamage(pix []byte, stride, width, height int, damage []image.Rectangle) {
 	scale := max(int(gtkWidgetGetScaleFactor(s.area)), 1)
 	// GTK takes the area to repaint in the coordinates of the widget's
-	// GdkWindow, whatever its documentation says: a GtkGLArea has none of
-	// its own, and its parent's starts above and left of it, by the title
-	// bar GTK draws, its shadow, or the menu bar.
+	// GdkWindow: when the widget has none of its own, its parent's starts
+	// above and left of it, by the title bar GTK draws, its shadow, or the menu bar.
 	var at gdkRectangle
 	if !gtkWidgetGetHasWindow(s.area) {
 		gtkWidgetGetAllocation(s.area, &at)
