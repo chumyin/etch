@@ -4,6 +4,7 @@ package metal
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -87,8 +88,12 @@ func SharedDevice() (*Device, error) {
 // NewDevice creates an isolated Metal Device, command queue, shader library,
 // samplers, and stencil states.
 func NewDevice() (*Device, error) {
+	runtime.LockOSThread()
 	pool := poolPush()
-	defer poolPop(pool)
+	defer func() {
+		poolPop(pool)
+		runtime.UnlockOSThread()
+	}()
 
 	mtlDev := id(fnMTLCreateSystemDefaultDevice())
 	if mtlDev == 0 {

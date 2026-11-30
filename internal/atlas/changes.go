@@ -36,13 +36,6 @@ func (p *Page) Changes(gen, version uint64) (rects []image.Rectangle, full bool)
 	if len(tail) == 0 {
 		return nil, false
 	}
-	if len(tail) <= maxUploadRects {
-		dst := p.changeBuf[:0]
-		for _, c := range tail {
-			dst = append(dst, c.r)
-		}
-		return dst, false
-	}
 	return coalesceRects(p.changeBuf[:0], &p.changeAreas, tail), false
 }
 
@@ -138,11 +131,4 @@ func bestMergePair(rects []image.Rectangle, areas *[maxCoalesceRects]int) (a, b,
 		}
 	}
 	return a, b, waste, bestU, bestUA
-}
-
-func rectArea(r image.Rectangle) int {
-	if r.Empty() {
-		return 0
-	}
-	return r.Dx() * r.Dy()
 }

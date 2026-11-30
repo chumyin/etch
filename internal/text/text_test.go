@@ -15,6 +15,7 @@ import (
 	"weak"
 
 	"github.com/ekesti/etch/internal/atlas"
+	"github.com/ekesti/etch/internal/scene"
 	"github.com/ekesti/etch/internal/testwait"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goitalic"
@@ -451,7 +452,7 @@ func TestMakeRoom(t *testing.T) {
 	}
 	s.EndFrame()
 	s.BeginFrame()
-	s.pool.leftOut(atlasShape, 128, 128)
+	s.pool.leftOut(scene.AtlasShape, 128, 128)
 	s.MakeRoom()
 	if s.Full() {
 		t.Fatal("still full")
@@ -508,7 +509,7 @@ func TestMakeRoomRetainsRecentGlyphs(t *testing.T) {
 		s.Glyph(glyphs[1].Font, glyphs[1].ID, 1, 0, 0, false) != gb {
 		t.Fatal("glyphs changed unexpectedly before MakeRoom")
 	}
-	s.pool.leftOut(atlasMask, 128, 128)
+	s.pool.leftOut(scene.AtlasMask, 128, 128)
 	s.MakeRoom()
 	s.EndFrame()
 	if len(s.pool.glyphs) != 2 {
@@ -579,8 +580,8 @@ func TestLeftOutCountsOnce(t *testing.T) {
 	if draws != 1 {
 		t.Fatalf("a mask left out was drawn %d times", draws)
 	}
-	if want := 201 * 201; s.pool.want[atlasShape] != want {
-		t.Fatalf("the frame wants %d pixels, not %d", s.pool.want[atlasShape], want)
+	if want := image.Pt(201, 201); s.pool.wantSize[scene.AtlasShape] != want {
+		t.Fatalf("the frame wants %v, not %v", s.pool.wantSize[scene.AtlasShape], want)
 	}
 	s.EndFrame()
 
@@ -594,12 +595,12 @@ func TestLeftOutCountsOnce(t *testing.T) {
 	if s.Glyph(g.Font, g.ID, 1, 0, 0, false).OK || !s.Full() {
 		t.Skip("the glyph takes no room in the mask atlas")
 	}
-	want := s.pool.want[0]
+	want := s.pool.wantSize[scene.AtlasMask]
 	for range 50 {
 		s.Glyph(g.Font, g.ID, 1, 0, 0, false)
 	}
-	if s.pool.want[0] != want {
-		t.Fatalf("a glyph left out grew the room wanted from %d to %d", want, s.pool.want[0])
+	if s.pool.wantSize[scene.AtlasMask] != want {
+		t.Fatalf("a glyph left out grew the room wanted from %v to %v", want, s.pool.wantSize[scene.AtlasMask])
 	}
 	s.MakeRoom()
 	if !s.Glyph(g.Font, g.ID, 1, 0, 0, false).OK {
@@ -722,7 +723,7 @@ func TestRepeatedMaskReclaimsStaleLastingRoom(t *testing.T) {
 	if !s.Mask(4, square(127, 4, &ignored)).OK {
 		t.Fatal("the animation did not fit")
 	}
-	s.pool.leftOut(atlasShape, 127, 127)
+	s.pool.leftOut(scene.AtlasShape, 127, 127)
 	s.MakeRoom()
 	uses := s.TransientUses()
 	if g := s.Mask(3, draw); !g.OK || s.maskPixel(g) != 123 || s.Full() || s.TransientUses() != uses {
@@ -2781,7 +2782,7 @@ func TestGlyphRetainedAndShapeAtlasIsolation(t *testing.T) {
 	}
 	maskGenBefore := s.MaskAtlas.Page(atlas.PageID(r1.Page)).Generation()
 	// Overflow the shape atlas; the glyph atlas generation must remain untouched.
-	s.pool.leftOut(atlasShape, 2000, 2000)
+	s.pool.leftOut(scene.AtlasShape, 2000, 2000)
 	s.MakeRoom()
 	if s.MaskAtlas.Page(atlas.PageID(r1.Page)).Generation() != maskGenBefore {
 		t.Fatalf("ShapeAtlas MakeRoom touched MaskAtlas generation: %d -> %d", maskGenBefore, s.MaskAtlas.Page(atlas.PageID(r1.Page)).Generation())

@@ -34,6 +34,7 @@ type pageSyncState struct {
 }
 
 type kindSyncState struct {
+	pa      *atlas.PagedAtlas
 	maxSeen int
 	pages   [maxTrackedPages]pageSyncState
 }
@@ -84,8 +85,7 @@ func (st *SyncStats) add(o SyncStats) {
 	st.UploadedBytes += o.UploadedBytes
 }
 
-// SyncKind synchronizes a single PagedAtlas using StagingOnly uploads when
-// pending or incremental dirty rects via Page.Changes on backing pages.
+// SyncKind synchronizes a single backed PagedAtlas incrementally via Page.Changes.
 func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploader AtlasUploader) SyncStats {
 	var stats SyncStats
 	if pa == nil || uploader == nil || int(kind) >= len(s.kinds) {
@@ -93,6 +93,15 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 	}
 
 	ks := &s.kinds[kind]
+	if ks.pa != pa {
+		for i := 0; i < ks.maxSeen; i++ {
+			if ks.pages[i].active {
+				uploader.ReleasePage(kind, atlas.PageID(i))
+			}
+		}
+		*ks = kindSyncState{pa: pa}
+	}
+
 	n := pa.PageCount()
 	limit := min(n, maxTrackedPages)
 
@@ -129,13 +138,6 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 
 		pix := p.Pixels()
 		if pix == nil {
-			// StagingOnly page: geometry is ensured above; pixels arrive via DrainUploads below.
-			ps.active = true
-			ps.gen = gen
-			ps.version = ver
-			ps.w = int32(p.W)
-			ps.h = int32(p.H)
-			ps.bpp = uint8(p.BPP)
 			continue
 		}
 
@@ -145,7 +147,7 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 			uploader.UploadRect(kind, p.ID, fullRect, pix, stride)
 			stats.FullPages++
 			stats.UploadedBytes += uint64(stride * p.H)
-		} else if ps.version != ver {
+		} else {
 			rects, full := p.Changes(ps.gen, ps.version)
 			stride := p.W * p.BPP
 			if full {
@@ -173,27 +175,6 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 		ps.w = int32(p.W)
 		ps.h = int32(p.H)
 		ps.bpp = uint8(p.BPP)
-	}
-
-	if pa.PendingUploads() > 0 {
-		pa.DrainUploads(func(u atlas.Upload) {
-			if u.Rect.Empty() {
-				return
-			}
-			bpp := 0
-			if int(u.Page) < len(ks.pages) && ks.pages[u.Page].active {
-				bpp = int(ks.pages[u.Page].bpp)
-			}
-			if bpp <= 0 {
-				bpp = 1
-				if pg := pa.Page(u.Page); pg != nil && pg.BPP > 0 {
-					bpp = pg.BPP
-				}
-			}
-			uploader.UploadRect(kind, u.Page, u.Rect, u.Pix, u.Stride)
-			stats.PartialRects++
-			stats.UploadedBytes += uint64(u.Rect.Dx() * u.Rect.Dy() * bpp)
-		})
 	}
 	return stats
 }

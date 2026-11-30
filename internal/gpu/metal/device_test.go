@@ -97,7 +97,7 @@ func TestB1StagedPrivateAtlasAndResidencyPurge(t *testing.T) {
 	store := newStagedUploadStore(dev.mtlDev)
 	defer store.destroy()
 
-	pa := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 32, MaxPageSize: 64, MaxPages: 2, StagingOnly: true})
+	pa := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
 	slot, _ := pa.Alloc(4, 4, 1)
 	rgba := make([]byte, 4*4*4)
 	for i := 0; i < len(rgba); i += 4 {
@@ -116,8 +116,8 @@ func TestB1StagedPrivateAtlasAndResidencyPurge(t *testing.T) {
 	msg0(cmd, selCommit)
 	msg0(cmd, selWaitUntilCompleted)
 
-	if st.PartialRects != 1 || store.frameCopies != 1 {
-		t.Fatalf("expected 1 B1 staged blit copy, sync=%+v copies=%d", st, store.frameCopies)
+	if st.FullPages != 1 || store.frameCopies != 1 {
+		t.Fatalf("expected 1 B1 initial page blit copy, sync=%+v copies=%d", st, store.frameCopies)
 	}
 
 	// Read back from MTLStorageModePrivate atlas texture to confirm staged blit succeeded.

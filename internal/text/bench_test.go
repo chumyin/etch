@@ -413,7 +413,7 @@ func BenchmarkConcurrentLayoutAndRaster(b *testing.B) {
 }
 
 func BenchmarkGlyphRetainedParallel(b *testing.B) {
-	pool := NewAtlasPool(AtlasPoolOptions{StagingOnly: true})
+	pool := NewAtlasPool(AtlasPoolOptions{})
 	s1 := NewWithPool(pool)
 	s2 := NewWithPool(pool)
 	l := s1.Layout(Params{Text: "The quick brown fox jumps over the lazy dog", Style: Style{Size: 14}, Width: 300})

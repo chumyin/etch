@@ -1,7 +1,5 @@
 package atlas
 
-import "image"
-
 // Options configures a PagedAtlas. Zero fields use defaults tuned for L0 glyph
 // and shape sheets (InitialSize 256, MaxPageSize 1024, MaxPages 16, BPP 1).
 type Options struct {
@@ -10,18 +8,6 @@ type Options struct {
 	MaxPageSize   int
 	MaxPages      int
 	LazyFirstPage bool
-	StagingOnly   bool
-}
-
-// Upload describes one staged rectangle ready for GPU texture copy/blit.
-// Pix holds Rect.Dy() rows of Stride bytes, including cleared 1px right/bottom
-// padding inside the page boundary.
-type Upload struct {
-	Page   PageID
-	Gen    uint64
-	Rect   image.Rectangle
-	Pix    []byte
-	Stride int
 }
 
 // Stats summarizes live geometry, pinning, and memory usage across all pages.
@@ -33,79 +19,17 @@ type Stats struct {
 	UsedArea     int
 	TotalArea    int
 	BackingBytes int
-	StagingBytes int
 	Evictions    uint64
 }
 
-const maxRetainedStagingCap = 64 * 1024
-
-type stagedOp struct {
-	page   PageID
-	gen    uint64
-	rect   image.Rectangle
-	off    int
-	stride int
-}
-
-type stagingRing struct {
-	buf []byte
-	ops []stagedOp
-}
-
-func (s *stagingRing) appendRect(page PageID, gen uint64, r image.Rectangle, w, h, bpp int, src []byte, srcStride int) {
-	dw, dh := r.Dx(), r.Dy()
-	dstStride := dw * bpp
-	need := dstStride * dh
-	off := len(s.buf)
-	if cap(s.buf)-off < need {
-		grown := make([]byte, off+need, max(cap(s.buf)*2, off+need, 4096))
-		copy(grown, s.buf)
-		s.buf = grown
-	} else {
-		s.buf = s.buf[:off+need]
-	}
-	dst := s.buf[off : off+need]
-	rowBytes := w * bpp
-	for j := range h {
-		rowDst := dst[j*dstStride:]
-		copy(rowDst[:rowBytes], src[j*srcStride:][:rowBytes])
-		if dw > w {
-			clear(rowDst[rowBytes : rowBytes+bpp])
-		}
-	}
-	if dh > h {
-		clear(dst[h*dstStride : (h+1)*dstStride])
-	}
-	s.ops = append(s.ops, stagedOp{
-		page:   page,
-		gen:    gen,
-		rect:   r,
-		off:    off,
-		stride: dstStride,
-	})
-}
-
-func (s *stagingRing) reset() {
-	s.buf = s.buf[:0]
-	s.ops = s.ops[:0]
-}
-
-func (s *stagingRing) shrink() {
-	if len(s.ops) == 0 && cap(s.buf) > maxRetainedStagingCap {
-		s.buf = nil
-		s.ops = nil
-	}
-}
-
-// PagedAtlas manages a bounded set of shelf-packed texture pages with
-// reference-counted page pinning, bounded multi-rect dirty tracking, and
-// optional staging-only uploads. Caller synchronizes access (typically atlasMu).
+// PagedAtlas manages a bounded set of shelf-packed CPU-backed texture pages
+// with reference-counted page pinning and coalesced multi-rect dirty tracking.
+// Caller synchronizes access (typically atlas pool mutex).
 type PagedAtlas struct {
 	opts      Options
 	pages     []*Page
 	nextGen   uint64
 	evictions uint64
-	stage     stagingRing
 }
 
 // NewPaged constructs a PagedAtlas with opts.
@@ -182,12 +106,12 @@ func (pa *PagedAtlas) addPage(w, h int) *Page {
 	// Reuse the lowest inactive stub so PageIDs stay compact and stable.
 	for _, p := range pa.pages {
 		if !p.Active() {
-			p.init(pa.opts.BPP, w, h, pa.allocGen(), pa.opts.StagingOnly)
+			p.init(pa.opts.BPP, w, h, pa.allocGen())
 			return p
 		}
 	}
 	id := PageID(len(pa.pages))
-	p := newPage(id, pa.opts.BPP, w, h, pa.allocGen(), pa.opts.StagingOnly)
+	p := newPage(id, pa.opts.BPP, w, h, pa.allocGen())
 	pa.pages = append(pa.pages, p)
 	return p
 }
@@ -288,14 +212,14 @@ func (pa *PagedAtlas) EnsurePageFor(minW, minH int, curFrame uint64) (reclaimed 
 		pa.addPage(pw, ph)
 		return 0, false, true
 	}
-	if id, okReclaim := pa.ReclaimColdPage(curFrame); okReclaim {
-		p := pa.pages[id]
-		p.init(pa.opts.BPP, pw, ph, pa.allocGen(), pa.opts.StagingOnly)
+	if id, okVictim := pa.findVictimPage(curFrame); okVictim {
+		pa.pages[id].init(pa.opts.BPP, pw, ph, pa.allocGen())
+		pa.evictions++
 		return id, true, true
 	}
-	if id, okReset := pa.ResetUnpinnedPage(); okReset {
-		p := pa.pages[id]
-		p.init(pa.opts.BPP, pw, ph, pa.allocGen(), pa.opts.StagingOnly)
+	if id, okVictim := pa.findVictimPage(0); okVictim {
+		pa.pages[id].init(pa.opts.BPP, pw, ph, pa.allocGen())
+		pa.evictions++
 		return id, true, true
 	}
 	return 0, false, false
@@ -312,9 +236,6 @@ func (pa *PagedAtlas) MaxPageDims() (maxW, maxH int) {
 	return maxW, maxH
 }
 
-// FirstPage returns page 0 when active, else nil.
-func (pa *PagedAtlas) FirstPage() *Page { return pa.Page(0) }
-
 // ResetTransient frees transient shelves across all active pages in O(pages).
 func (pa *PagedAtlas) ResetTransient() {
 	for _, p := range pa.pages {
@@ -323,13 +244,13 @@ func (pa *PagedAtlas) ResetTransient() {
 }
 
 // Put copies src into slot on its target page and clears 1px right/bottom border
-// padding, writing either into CPU Page.Pix or into the staging ring.
+// padding in CPU Page.Pix.
 func (pa *PagedAtlas) Put(slot Slot, src []byte, stride int) {
 	p := pa.Page(slot.Page)
 	if p == nil || p.gen != slot.Gen {
 		return
 	}
-	p.put(int(slot.X), int(slot.Y), int(slot.W), int(slot.H), src, stride, &pa.stage)
+	p.put(int(slot.X), int(slot.Y), int(slot.W), int(slot.H), src, stride)
 }
 
 // Touch updates page's last-used frame stamp without allocating or modifying pixels.
@@ -339,16 +260,6 @@ func (pa *PagedAtlas) Touch(page PageID, frame uint64) {
 	}
 }
 
-// Pin increments page's pin count so eviction, reclaim, and Shrink cannot drop it.
-func (pa *PagedAtlas) Pin(page PageID) bool {
-	p := pa.Page(page)
-	if p == nil {
-		return false
-	}
-	p.pins++
-	return true
-}
-
 // PinGen increments page's pin count only when page is active at generation gen.
 func (pa *PagedAtlas) PinGen(page PageID, gen uint64) bool {
 	p := pa.Page(page)
@@ -356,16 +267,6 @@ func (pa *PagedAtlas) PinGen(page PageID, gen uint64) bool {
 		return false
 	}
 	p.pins++
-	return true
-}
-
-// Unpin decrements page's pin count when previously pinned.
-func (pa *PagedAtlas) Unpin(page PageID) bool {
-	p := pa.Page(page)
-	if p == nil || p.pins <= 0 {
-		return false
-	}
-	p.pins--
 	return true
 }
 
@@ -379,10 +280,7 @@ func (pa *PagedAtlas) UnpinGen(page PageID, gen uint64) bool {
 	return true
 }
 
-// ReclaimColdPage resets the oldest unpinned active page whose lastUsed < curFrame
-// (or any oldest unpinned active page when curFrame == 0), incrementing only that
-// page's generation while keeping all other pages' coordinates and pins untouched.
-func (pa *PagedAtlas) ReclaimColdPage(curFrame uint64) (PageID, bool) {
+func (pa *PagedAtlas) findVictimPage(curFrame uint64) (PageID, bool) {
 	var best *Page
 	var bestUsed uint64
 	for _, p := range pa.pages {
@@ -401,9 +299,20 @@ func (pa *PagedAtlas) ReclaimColdPage(curFrame uint64) (PageID, bool) {
 	if best == nil {
 		return 0, false
 	}
-	best.reset(pa.allocGen())
-	pa.evictions++
 	return best.ID, true
+}
+
+// ReclaimColdPage resets the oldest unpinned active page whose lastUsed < curFrame
+// (or any oldest unpinned active page when curFrame == 0), incrementing only that
+// page's generation while keeping all other pages' coordinates and pins untouched.
+func (pa *PagedAtlas) ReclaimColdPage(curFrame uint64) (PageID, bool) {
+	id, ok := pa.findVictimPage(curFrame)
+	if !ok {
+		return 0, false
+	}
+	pa.pages[id].reset(pa.allocGen())
+	pa.evictions++
+	return id, true
 }
 
 // ResetUnpinnedPage resets the oldest unpinned active page even if touched in
@@ -427,7 +336,6 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 			}
 		}
 		pa.trimTrailingInactive()
-		pa.stage.shrink()
 		return reclaimed
 	}
 
@@ -459,11 +367,11 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 	}
 
 	if p0 := pa.Page(0); p0 != nil && p0.pins == 0 && (p0.W > pa.opts.InitialSize || p0.H > pa.opts.InitialSize) {
-		p0.init(pa.opts.BPP, pa.opts.InitialSize, pa.opts.InitialSize, pa.allocGen(), pa.opts.StagingOnly)
+		p0.init(pa.opts.BPP, pa.opts.InitialSize, pa.opts.InitialSize, pa.allocGen())
+		pa.evictions++
 		reclaimed = append(reclaimed, p0.ID)
 	}
 	pa.trimTrailingInactive()
-	pa.stage.shrink()
 	return reclaimed
 }
 
@@ -475,42 +383,9 @@ func (pa *PagedAtlas) trimTrailingInactive() {
 	pa.pages = pa.pages[:n]
 }
 
-// Reset resets all active unpinned pages (or drops all pages when LazyFirstPage),
-// clearing pending staging ops.
-func (pa *PagedAtlas) Reset() {
-	pa.stage.reset()
-	pa.stage.shrink()
-	if pa.opts.LazyFirstPage {
-		keptAny := false
-		for _, p := range pa.pages {
-			if !p.Active() {
-				continue
-			}
-			if p.pins > 0 {
-				keptAny = true
-				continue
-			}
-			p.release(pa.allocGen())
-		}
-		if !keptAny {
-			pa.pages = pa.pages[:0]
-			return
-		}
-		pa.trimTrailingInactive()
-		return
-	}
-	for _, p := range pa.pages {
-		if p.Active() && p.pins == 0 {
-			p.reset(pa.allocGen())
-		}
-	}
-}
-
 // ForceReset clears every active page regardless of pins (used for explicit
 // device loss / full font-rendering reconfiguration).
 func (pa *PagedAtlas) ForceReset() {
-	pa.stage.reset()
-	pa.stage.shrink()
 	for _, p := range pa.pages {
 		p.pins = 0
 	}
@@ -525,50 +400,11 @@ func (pa *PagedAtlas) ForceReset() {
 	}
 }
 
-// Changes returns coalesced dirty rects for page id, or full=true if stale/invalid.
-func (pa *PagedAtlas) Changes(id PageID, gen, version uint64) ([]image.Rectangle, bool) {
-	p := pa.Page(id)
-	if p == nil {
-		return nil, true
-	}
-	return p.Changes(gen, version)
-}
-
-// PendingUploads returns the number of staged upload rectangles waiting to drain.
-func (pa *PagedAtlas) PendingUploads() int { return len(pa.stage.ops) }
-
-// DrainUploads iterates staged upload rects in order (StagingOnly mode) whose
-// target page is still active at the staged generation, then resets the staging
-// ring for reuse without freeing modest capacity.
-func (pa *PagedAtlas) DrainUploads(fn func(Upload)) {
-	if fn != nil {
-		for _, op := range pa.stage.ops {
-			p := pa.Page(op.page)
-			if p == nil || p.gen != op.gen {
-				continue
-			}
-			size := op.stride * op.rect.Dy()
-			fn(Upload{
-				Page:   op.page,
-				Gen:    op.gen,
-				Rect:   op.rect,
-				Pix:    pa.stage.buf[op.off : op.off+size],
-				Stride: op.stride,
-			})
-		}
-	}
-	pa.stage.reset()
-}
-
-// ClearUploads discards pending staged pixel uploads without invoking a callback.
-func (pa *PagedAtlas) ClearUploads() { pa.stage.reset() }
-
 // Stats returns aggregate page, pin, area, and memory counts across the atlas.
 func (pa *PagedAtlas) Stats() Stats {
 	var st Stats
 	st.Pages = len(pa.pages)
 	st.Evictions = pa.evictions
-	st.StagingBytes = len(pa.stage.buf)
 	for _, p := range pa.pages {
 		if !p.Active() {
 			continue

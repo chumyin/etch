@@ -210,6 +210,27 @@ type Font struct {
 	// and their thickness. DirectWrite and Pango fill these in fontOf;
 	// Core Text computes them lazily per font under decoCached.
 	underlineTop, underlineThick, strikeTop, strikeThick float32
+	face                                               glyphFaceKey
+}
+
+type glyphFaceKey struct {
+	style      Style
+	uiFamily   string
+	rendering  [3]string
+	privateSys uint64
+	shaded     bool
+	thickens   bool
+	valid      bool
+}
+
+func fontCacheKey(f *Font) (glyphFaceKey, *Font) {
+	if f != nil && f.face.valid {
+		k := f.face
+		k.shaded = f.shaded
+		k.thickens = f.thickens
+		return k, nil
+	}
+	return glyphFaceKey{}, f
 }
 
 const (

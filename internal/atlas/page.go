@@ -38,10 +38,9 @@ type Page struct {
 	H   int
 	Pix []byte
 
-	stagingOnly bool
-	active      bool
-	gen         uint64
-	version     uint64
+	active   bool
+	gen      uint64
+	version  uint64
 	pins     int32
 	lastUsed atomic.Uint64
 	usedArea int
@@ -56,17 +55,16 @@ type Page struct {
 	changeAreas [maxCoalesceRects]int
 }
 
-func newPage(id PageID, bpp, w, h int, gen uint64, stagingOnly bool) *Page {
+func newPage(id PageID, bpp, w, h int, gen uint64) *Page {
 	p := &Page{ID: id}
-	p.init(bpp, w, h, gen, stagingOnly)
+	p.init(bpp, w, h, gen)
 	return p
 }
 
-func (p *Page) init(bpp, w, h int, gen uint64, stagingOnly bool) {
+func (p *Page) init(bpp, w, h int, gen uint64) {
 	p.BPP = bpp
 	p.W = w
 	p.H = h
-	p.stagingOnly = stagingOnly
 	p.active = true
 	p.gen = gen
 	p.version = 0
@@ -78,9 +76,7 @@ func (p *Page) init(bpp, w, h int, gen uint64, stagingOnly bool) {
 	p.top = h
 	p.log = p.log[:0]
 	need := w * h * bpp
-	if stagingOnly {
-		p.Pix = nil
-	} else if cap(p.Pix) >= need && cap(p.Pix) <= need*2 {
+	if cap(p.Pix) >= need && cap(p.Pix) <= need*2 {
 		p.Pix = p.Pix[:need]
 		clear(p.Pix)
 	} else {
@@ -91,10 +87,7 @@ func (p *Page) init(bpp, w, h int, gen uint64, stagingOnly bool) {
 // Active reports whether the page currently holds backing/layout state.
 func (p *Page) Active() bool { return p != nil && p.active }
 
-// StagingOnly reports whether the page uploads without retaining CPU pixels.
-func (p *Page) StagingOnly() bool { return p != nil && p.stagingOnly }
-
-// Pixels returns the backing pixel buffer, or nil in StagingOnly mode.
+// Pixels returns the backing pixel buffer, or nil when inactive.
 func (p *Page) Pixels() []byte {
 	if p == nil || !p.active {
 		return nil
@@ -205,8 +198,8 @@ func (p *Page) resetTransient() {
 	p.top = p.H
 }
 
-func (p *Page) put(x, y, w, h int, src []byte, stride int, stage *stagingRing) {
-	if !p.active || w <= 0 || h <= 0 {
+func (p *Page) put(x, y, w, h int, src []byte, stride int) {
+	if !p.active || p.Pix == nil || w <= 0 || h <= 0 {
 		return
 	}
 	bpp := p.BPP
@@ -215,28 +208,21 @@ func (p *Page) put(x, y, w, h int, src []byte, stride int, stage *stagingRing) {
 	ry := min(y+h+1, p.H)
 	r := image.Rect(x, y, rx, ry)
 
-	if p.Pix != nil {
-		for j := range h {
-			i := ((y+j)*p.W + x) * bpp
-			copy(p.Pix[i:][:row], src[j*stride:][:row])
-			if x+w < p.W {
-				clear(p.Pix[i+row:][:bpp])
-			}
+	for j := range h {
+		i := ((y+j)*p.W + x) * bpp
+		copy(p.Pix[i:][:row], src[j*stride:][:row])
+		if x+w < p.W {
+			clear(p.Pix[i+row:][:bpp])
 		}
-		if y+h < p.H {
-			i := ((y+h)*p.W + x) * bpp
-			clear(p.Pix[i:][:r.Dx()*bpp])
-		}
-		p.version++
-		p.log = append(p.log, atlasChange{p.version, r})
-		if len(p.log) > atlasLog {
-			p.log = append(p.log[:0], p.log[len(p.log)-atlasLog/2:]...)
-		}
-	} else {
-		if stage != nil {
-			stage.appendRect(p.ID, p.gen, r, w, h, bpp, src, stride)
-		}
-		p.version++
+	}
+	if y+h < p.H {
+		i := ((y+h)*p.W + x) * bpp
+		clear(p.Pix[i:][:r.Dx()*bpp])
+	}
+	p.version++
+	p.log = append(p.log, atlasChange{p.version, r})
+	if len(p.log) > atlasLog {
+		p.log = append(p.log[:0], p.log[len(p.log)-atlasLog/2:]...)
 	}
 }
 

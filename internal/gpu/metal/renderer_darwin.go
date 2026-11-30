@@ -109,8 +109,12 @@ type Renderer struct {
 
 // NewRenderer creates a Metal Renderer bound to host's CAMetalLayer.
 func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
+	runtime.LockOSThread()
 	pool := poolPush()
-	defer poolPop(pool)
+	defer func() {
+		poolPop(pool)
+		runtime.UnlockOSThread()
+	}()
 
 	if dev == nil {
 		var err error
@@ -223,8 +227,12 @@ func (r *Renderer) Caps() gpu.Caps {
 
 // Resize updates render target dimensions and recreates size-dependent attachments.
 func (r *Renderer) Resize(width, height int, scale float32) {
+	runtime.LockOSThread()
 	pool := poolPush()
-	defer poolPop(pool)
+	defer func() {
+		poolPop(pool)
+		runtime.UnlockOSThread()
+	}()
 
 	if width <= 0 {
 		width = 1

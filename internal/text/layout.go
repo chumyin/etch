@@ -14,6 +14,7 @@ import (
 	"unsafe"
 
 	"github.com/ekesti/etch/internal/atlas"
+	"github.com/ekesti/etch/internal/scene"
 )
 
 // Style selects the font of a text.
@@ -456,8 +457,11 @@ type System struct {
 	lang string
 	// apart is a System New made, which takes the app's fonts
 	// (RegisterAppFont) itself: appFonts of them so far.
-	apart    bool
-	appFonts int
+	apart           bool
+	sharedPool      bool
+	hasPrivateFonts bool
+	id              uint64
+	appFonts        int
 	// closer has the engine of a System New made close once the System is
 	// unreachable (closeWhenUnreachable), so that apps that make none do
 	// not link closing engines; closeNow closes it at once instead
@@ -522,6 +526,8 @@ type cached struct {
 	prev, next *cached
 }
 
+var nextSystemID atomic.Uint64
+
 var shared = sync.OnceValue(newSystem)
 
 func newSystem() *System {
@@ -529,10 +535,13 @@ func newSystem() *System {
 }
 
 func newSystemWithPool(pool *AtlasPool) *System {
+	sharedPool := pool != nil
 	if pool == nil {
 		pool = NewAtlasPool(AtlasPoolOptions{})
 	}
 	return &System{
+		id:         nextSystemID.Add(1),
+		sharedPool: sharedPool,
 		fonts:      map[Style]*Font{},
 		layouts:    map[Params]*cached{},
 		marks:      map[markKey]float32{},
@@ -588,10 +597,15 @@ func (s *System) Reuse() {
 		k.releaseShaping()
 	}
 	s.frame += liveLayoutFrames
-	s.pool.mu.Lock()
-	s.pool.resetAllLocked()
-	s.MaskAtlas, s.ShapeAtlas, s.ColorAtlas = s.pool.Mask, s.pool.Shape, s.pool.Color
-	s.pool.mu.Unlock()
+	if !s.sharedPool {
+		s.pool.mu.Lock()
+		s.pool.resetAllLocked()
+		s.MaskAtlas, s.ShapeAtlas, s.ColorAtlas = s.pool.Mask, s.pool.Shape, s.pool.Color
+		s.pool.mu.Unlock()
+	} else {
+		s.lang = ""
+		clear(s.fonts)
+	}
 }
 
 // appFonts are the fonts the app registered for all its text
@@ -803,15 +817,16 @@ func (s *System) SetFontRendering(antialias, hinting, subpixels string) {
 		s.clearLayouts()
 		clear(s.marks)
 		s.pool.mu.Lock()
-		s.pool.Mask.ForceReset()
-		s.pool.Color.ForceReset()
-		clear(s.pool.glyphs)
-		s.pool.blankGlyphs = 0
-		clear(s.pool.places)
-		s.pool.lastPlaceOK = false
-		clear(s.pool.runs)
-		s.pool.forgetLeftOutKind(atlasMask)
-		s.pool.forgetLeftOutKind(atlasColor)
+		if !s.sharedPool {
+			s.pool.Mask.ForceReset()
+			s.pool.Color.ForceReset()
+			clear(s.pool.glyphs)
+			s.pool.blankGlyphs = 0
+			clear(s.pool.places)
+			clear(s.pool.runs)
+			s.pool.forgetLeftOutKind(scene.AtlasMask)
+			s.pool.forgetLeftOutKind(scene.AtlasColor)
+		}
 		s.pool.mu.Unlock()
 	}
 }
@@ -913,6 +928,7 @@ func (s *System) RegisterFont(data []byte, family string) error {
 	if err := s.engine().register(data, family); err != nil {
 		return err
 	}
+	s.hasPrivateFonts = true
 	s.fontsChanged()
 	return nil
 }
@@ -1005,13 +1021,14 @@ func (s *System) forgetAll(f fontForgetter) {
 	s.clearLayouts()
 	clear(s.marks)
 	clear(s.fonts)
-	s.pool.mu.Lock()
-	clear(s.pool.glyphs)
-	s.pool.blankGlyphs = 0
-	clear(s.pool.places)
-	s.pool.lastPlaceOK = false
-	clear(s.pool.runs)
-	s.pool.mu.Unlock()
+	if !s.sharedPool {
+		s.pool.mu.Lock()
+		clear(s.pool.glyphs)
+		s.pool.blankGlyphs = 0
+		clear(s.pool.places)
+		clear(s.pool.runs)
+		s.pool.mu.Unlock()
+	}
 	f.forgetFonts()
 }
 
@@ -1390,6 +1407,21 @@ func (s *System) font(style Style) *Font {
 	}
 	key.Family = strings.Clone(style.Family)
 	f := s.engine().font(key)
+	var rend [3]string
+	if s.rendering != nil {
+		rend = *s.rendering
+	}
+	var priv uint64
+	if s.hasPrivateFonts {
+		priv = s.id
+	}
+	f.face = glyphFaceKey{
+		style:      key,
+		uiFamily:   s.uiFamily,
+		rendering:  rend,
+		privateSys: priv,
+		valid:      true,
+	}
 	if len(s.fonts) >= 1024 {
 		clear(s.fonts)
 	}

@@ -87,7 +87,7 @@ func TestImageCacheBudgetPinAndResidency(t *testing.T) {
 	}
 }
 
-func TestAtlasSyncIncrementalAndStagingOnly(t *testing.T) {
+func TestAtlasSyncIncrementalAndSwap(t *testing.T) {
 	// 1. Backing-page incremental dirty sync.
 	pa := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
 	slot, ok := pa.Alloc(12, 10, 1)
@@ -124,22 +124,13 @@ func TestAtlasSyncIncrementalAndStagingOnly(t *testing.T) {
 		t.Fatalf("steady frame should upload nothing, got %+v", st)
 	}
 
-	// 2. StagingOnly atlas mode.
-	paStage := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 64, MaxPageSize: 128, MaxPages: 4, StagingOnly: true})
-	slotS, ok := paStage.Alloc(4, 4, 1)
-	if !ok {
-		t.Fatal("StagingOnly Alloc failed")
-	}
-	rgba := make([]byte, 4*4*4)
-	paStage.Put(slotS, rgba, 16)
-
-	upStage := &recordingUploader{}
-	stStage := sync.SyncKind(scene.AtlasColor, paStage, upStage)
-	if upStage.ensures != 1 || stStage.PartialRects != 1 || stStage.FullPages != 0 {
-		t.Fatalf("staging sync mismatch: %+v ensures=%d", stStage, upStage.ensures)
-	}
-	if paStage.PendingUploads() != 0 {
-		t.Fatalf("PendingUploads should be drained, got %d", paStage.PendingUploads())
+	// Swapping to a new PagedAtlas instance must re-ensure even if gen/ver match.
+	pa2 := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
+	s2, _ := pa2.Alloc(12, 10, 1)
+	pa2.Put(s2, pix, 12)
+	st2 := sync.SyncKind(scene.AtlasMask, pa2, up)
+	if up.ensures != 2 || st2.FullPages != 1 {
+		t.Fatalf("swapped atlas did not re-ensure: ensures=%d full=%d", up.ensures, st2.FullPages)
 	}
 }
 
@@ -159,20 +150,6 @@ func TestAtlasSyncZeroAllocs(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("steady SyncKind allocated %.1f times/run (want 0)", allocs)
-	}
-
-	paStage := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 128, MaxPageSize: 256, MaxPages: 4, StagingOnly: true})
-	slotS, _ := paStage.Alloc(8, 8, 1)
-	rgba := make([]byte, 8*8*4)
-	paStage.Put(slotS, rgba, 32)
-	sync.SyncKind(scene.AtlasColor, paStage, up)
-
-	allocsStage := testing.AllocsPerRun(20, func() {
-		paStage.Put(slotS, rgba, 32)
-		sync.SyncKind(scene.AtlasColor, paStage, up)
-	})
-	if allocsStage != 0 {
-		t.Fatalf("StagingOnly SyncKind allocated %.1f times/run (want 0)", allocsStage)
 	}
 }
 

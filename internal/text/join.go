@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ekesti/etch/internal/atlas"
+	"github.com/ekesti/etch/internal/scene"
 )
 
 // JoinsGlyphs reports whether glyphs of a run whose edges share pixels
@@ -84,7 +85,7 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 	defer s.Unlock()
 	p := s.pool
 	shade = f.shadeFor(shade)
-	subpixel := opaque && p.subpixel
+	subpixel := opaque && p.subpixel.Load()
 	origin := math.Floor(float64(xs[0]))
 	var key strings.Builder
 	key.WriteString(strconv.FormatUint(uint64(uint32(scale*256+0.5)), 10))
@@ -101,10 +102,13 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 		key.WriteByte('+')
 		key.WriteString(strconv.Itoa(q))
 	}
-	return s.compositeGlyphRunLocked(runKey{f, key.String()}, gs, xs, origin)
+	face, fallbackFont := fontCacheKey(f)
+	rk := runKey{face: face, font: fallbackFont, key: key.String()}
+	return s.compositeGlyphRunLocked(rk, f, gs, xs, origin)
 }
 
 type runKey struct {
+	face glyphFaceKey
 	font *Font
 	key  string
 }
@@ -116,15 +120,47 @@ func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale flo
 	if f == nil || len(ids) == 0 || len(ids) != len(xs) {
 		return GlyphImage{}
 	}
+	p := s.pool
+	shade = f.shadeFor(shade)
+	subpixel := opaque && p.subpixel.Load()
 	var relBuf [64]float32
 	rel := relBuf[:0]
 	if len(xs) > len(relBuf) {
 		rel = make([]float32, 0, len(xs))
 	}
-	x0 := xs[0]
-	for _, x := range xs {
-		rel = append(rel, float32(math.Round(float64(x-x0))))
+	var keyScratch [256]byte
+	keyBuf := keyScratch[:0]
+	keyBuf = append(keyBuf, 'R')
+	keyBuf = strconv.AppendUint(keyBuf, uint64(uint32(scale*256+0.5)), 10)
+	keyBuf = append(keyBuf, byte('0'+shade))
+	if subpixel {
+		keyBuf = append(keyBuf, 's')
 	}
+	x0 := xs[0]
+	for i, x := range xs {
+		r := float32(math.Round(float64(x - x0)))
+		rel = append(rel, r)
+		keyBuf = append(keyBuf, ' ')
+		keyBuf = strconv.AppendUint(keyBuf, uint64(ids[i]), 10)
+		keyBuf = append(keyBuf, '@')
+		keyBuf = strconv.AppendInt(keyBuf, int64(int(r)), 10)
+	}
+	face, fallbackFont := fontCacheKey(f)
+
+	p.mu.RLock()
+	lookupKey := runKey{face: face, font: fallbackFont, key: string(keyBuf)}
+	if e, ok := p.runs[lookupKey]; ok {
+		touchEntry(p, e, p.frame.Load())
+		g := e.GlyphImage
+		p.mu.RUnlock()
+		return g
+	}
+	if _, out := p.outRuns[lookupKey]; out {
+		p.mu.RUnlock()
+		return GlyphImage{}
+	}
+	p.mu.RUnlock()
+
 	var gsBuf [64]GlyphImage
 	gs := gsBuf[:0]
 	if len(ids) > len(gsBuf) {
@@ -136,26 +172,11 @@ func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale flo
 
 	s.pool.mu.Lock()
 	defer s.pool.mu.Unlock()
-	p := s.pool
-	shade = f.shadeFor(shade)
-	subpixel := opaque && p.subpixel
-	var key strings.Builder
-	key.WriteByte('R')
-	key.WriteString(strconv.FormatUint(uint64(uint32(scale*256+0.5)), 10))
-	key.WriteByte(byte('0' + shade))
-	if subpixel {
-		key.WriteByte('s')
-	}
-	for i, id := range ids {
-		key.WriteByte(' ')
-		key.WriteString(strconv.FormatUint(uint64(id), 10))
-		key.WriteByte('@')
-		key.WriteString(strconv.Itoa(int(rel[i])))
-	}
-	return s.compositeGlyphRunLocked(runKey{f, key.String()}, gs, rel, 0)
+	rk := runKey{face: face, font: fallbackFont, key: string(keyBuf)}
+	return s.compositeGlyphRunLocked(rk, f, gs, rel, 0)
 }
 
-func (s *System) compositeGlyphRunLocked(rk runKey, gs []GlyphImage, xs []float32, origin float64) GlyphImage {
+func (s *System) compositeGlyphRunLocked(rk runKey, f *Font, gs []GlyphImage, xs []float32, origin float64) GlyphImage {
 	p := s.pool
 	frame := p.frame.Load()
 	if e, ok := p.runs[rk]; ok {
@@ -169,9 +190,9 @@ func (s *System) compositeGlyphRunLocked(rk runKey, gs []GlyphImage, xs []float3
 	if b.w <= 0 || b.h <= 0 || b.w >= atlas.MaxAtlasSize || b.h > 2048 {
 		return GlyphImage{}
 	}
-	kind := atlasMask
+	kind := scene.AtlasMask
 	if b.subpixel {
-		kind = atlasColor
+		kind = scene.AtlasColor
 	}
 	slot, ok := s.alloc(kind, b.w, b.h)
 	if !ok {
@@ -182,13 +203,13 @@ func (s *System) compositeGlyphRunLocked(rk runKey, gs []GlyphImage, xs []float3
 		return GlyphImage{}
 	}
 	a := p.atlasFor(kind)
-	if kind == atlasColor {
+	if kind == scene.AtlasColor {
 		a.Put(slot, b.pix, 4*b.w)
 	} else {
 		a.Put(slot, b.pix, b.w)
 	}
 	g := GlyphImage{
-		OK: true, Subpixel: b.subpixel, Thin: rk.font.thin,
+		OK: true, Subpixel: b.subpixel, Thin: f != nil && f.thin,
 		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
 		Left: float32(b.left), Top: float32(b.top), Gen: slot.Gen,
 	}

@@ -14,7 +14,7 @@ import (
 
 func buildMetalBenchScene1000() (*scene.Scene, gpu.Resources) {
 	sc := scene.NewScene(nil)
-	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: 512, MaxPages: 4, StagingOnly: true})
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: 512, MaxPages: 4})
 	gSlot, _ := maskAtlas.Alloc(10, 14, 1)
 	pix := make([]byte, 10*14)
 	for i := range pix {
@@ -103,7 +103,7 @@ func BenchmarkMetalAtlasUploadB1(b *testing.B) {
 	}
 	defer r.Destroy()
 
-	pa := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 256, MaxPageSize: 512, MaxPages: 4, StagingOnly: true})
+	pa := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 256, MaxPageSize: 512, MaxPages: 4})
 	slot, _ := pa.Alloc(64, 64, 1)
 	rgba := make([]byte, 64*64*4)
 	for i := range rgba {

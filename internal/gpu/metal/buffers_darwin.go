@@ -4,6 +4,7 @@ package metal
 
 import (
 	"image"
+	"runtime"
 	"unsafe"
 
 	"github.com/ekesti/etch/internal/atlas"
@@ -545,8 +546,12 @@ func (s *stagedUploadStore) dropImage(imageID uint16) {
 }
 
 func createPrivateTexture2D(mtlDev id, pixelFmt uint64, w, h int, usage uint64) id {
+	runtime.LockOSThread()
 	pool := poolPush()
-	defer poolPop(pool)
+	defer func() {
+		poolPop(pool)
+		runtime.UnlockOSThread()
+	}()
 	desc := msg4(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat,
 		uintptr(pixelFmt), uintptr(w), uintptr(h), 0)
 	msg1(desc, selSetStorageMode, uintptr(mtlStorageModePrivate))
@@ -555,8 +560,12 @@ func createPrivateTexture2D(mtlDev id, pixelFmt uint64, w, h int, usage uint64) 
 }
 
 func createMemorylessTexture2D(mtlDev id, pixelFmt uint64, w, h int) id {
+	runtime.LockOSThread()
 	pool := poolPush()
-	defer poolPop(pool)
+	defer func() {
+		poolPop(pool)
+		runtime.UnlockOSThread()
+	}()
 	desc := msg4(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat,
 		uintptr(pixelFmt), uintptr(w), uintptr(h), 0)
 	msg1(desc, selSetStorageMode, uintptr(mtlStorageModeMemoryless))

@@ -7,6 +7,7 @@ import (
 	"unsafe"
 
 	"github.com/ekesti/etch/internal/atlas"
+	"github.com/ekesti/etch/internal/scene"
 )
 
 func TestGlyphImageSize(t *testing.T) {
@@ -69,23 +70,26 @@ func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
 	}
 	s.EndFrame()
 
-	// StagingOnly pool keeps CPU Pix nil; GlyphRunRetained and Shares must handle safely without panic.
-	stagingPool := NewAtlasPool(AtlasPoolOptions{StagingOnly: true})
-	stSys := NewWithPool(stagingPool)
-	l2 := stSys.Layout(Params{Text: "fi", Style: Style{Size: 16}})
-	g0, g1 := l2.Lines[0].Glyphs[0], l2.Lines[0].Glyphs[1]
-	stSys.BeginFrame()
-	img0 := stSys.GlyphRetained(g0.Font, g0.ID, 1, 0, false)
-	img1 := stSys.GlyphRetained(g1.Font, g1.ID, 1, 0, false)
-	if stSys.Shares(img0, 0, 0, img1, 0, 0) {
-		t.Fatal("Shares returned true on StagingOnly pool")
+	// Verify shared pool shares GlyphRetained hits cleanly across distinct Systems.
+	sharedPool := NewAtlasPool(AtlasPoolOptions{})
+	sysA := NewWithPool(sharedPool)
+	sysB := NewWithPool(sharedPool)
+	l2 := sysA.Layout(Params{Text: "fi", Style: Style{Size: 16}})
+	l3 := sysB.Layout(Params{Text: "fi", Style: Style{Size: 16}})
+	g0 := l2.Lines[0].Glyphs[0]
+	gB := l3.Lines[0].Glyphs[0]
+	sysA.BeginFrame()
+	imgA := sysA.GlyphRetained(g0.Font, g0.ID, 1, 0, false)
+	imgB := sysB.GlyphRetained(gB.Font, gB.ID, 1, 0, false)
+	if !imgA.OK || imgA != imgB {
+		t.Fatalf("shared GlyphRetained missed across Systems: A=%+v B=%+v", imgA, imgB)
 	}
-	_ = stSys.GlyphRunRetained(g0.Font, []uint32{g0.ID, g1.ID}, []float32{0, 6}, 1, 0, false)
-	if stagingPool.Mask.PendingUploads() == 0 {
-		t.Fatal("expected staged uploads on StagingOnly pool")
+	rA := sysA.GlyphRunRetained(g0.Font, []uint32{g0.ID, l2.Lines[0].Glyphs[1].ID}, []float32{0, 6}, 1, 0, false)
+	rB := sysB.GlyphRunRetained(gB.Font, []uint32{gB.ID, l3.Lines[0].Glyphs[1].ID}, []float32{0, 6}, 1, 0, false)
+	if !rA.OK || rA != rB {
+		t.Fatalf("shared GlyphRunRetained missed across Systems: A=%+v B=%+v", rA, rB)
 	}
-	stagingPool.Mask.DrainUploads(nil)
-	stSys.EndFrame()
+	sysA.EndFrame()
 }
 
 func TestSharedAtlasPoolAcrossSystems(t *testing.T) {
@@ -153,7 +157,7 @@ func TestPinnedPagesSurviveEvictionAndTrim(t *testing.T) {
 	s.EndFrame()
 
 	s.BeginFrame()
-	s.pool.leftOut(atlasMask, 240, 240)
+	s.pool.leftOut(scene.AtlasMask, 240, 240)
 	s.MakeRoom()
 	s.ReleaseShaping()
 	s.TrimMemory()
@@ -242,16 +246,22 @@ func TestPoolReuseAndStaleGenerationGuards(t *testing.T) {
 		t.Fatal("Unpin on valid glyph failed")
 	}
 
-	// Reuse resets atlases in place without breaking shared *PagedAtlas pointers.
+	// Shared-pool Reuse clears only the caller System's local caches without destroying sibling state.
 	maskPtr, shapePtr, colorPtr := s2.MaskAtlas, s2.ShapeAtlas, s2.ColorAtlas
 	s1.Reuse()
+	if !s1.Pin(r0) {
+		t.Fatal("shared-pool Reuse wiped sibling/shared glyph page prematurely")
+	}
+	s1.Unpin(r0)
+	// Explicit AtlasPool.Reset resets atlases in place without breaking shared *PagedAtlas pointers.
+	pool.Reset()
 	if s1.MaskAtlas != maskPtr || s1.ShapeAtlas != shapePtr || s1.ColorAtlas != colorPtr ||
 		s2.MaskAtlas != pool.Mask || s2.ShapeAtlas != pool.Shape || s2.ColorAtlas != pool.Color {
-		t.Fatal("Reuse replaced shared *PagedAtlas pointers")
+		t.Fatal("Reset replaced shared *PagedAtlas pointers")
 	}
-	// Old glyph handles from before Reuse have stale generations: Pin and Shares must reject cleanly.
+	// Old glyph handles from before Reset have stale generations: Pin and Shares must reject cleanly.
 	if s1.Pin(r0) {
-		t.Fatal("Pin accepted glyph from pre-Reuse generation")
+		t.Fatal("Pin accepted glyph from pre-Reset generation")
 	}
 	if s1.Shares(r0, 0, 0, r1, 0, 0) {
 		t.Fatal("Shares returned true for stale-generation glyphs")
