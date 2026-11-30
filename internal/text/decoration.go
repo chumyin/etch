@@ -152,9 +152,9 @@ func (r *decoRange) rune(k int) rune {
 // top, as laid out: the line's, unless their span shifts them.
 func (r *decoRange) baseline() float32 { return r.y + r.line.Baseline - r.shift }
 
-// cut returns [x0, x1] less the intervals of cuts, leaving out pieces no
-// longer than min.
-func cut(x0, x1 float32, cuts [][2]float32, minLen float32) [][2]float32 {
+// cutInto appends [x0, x1] less the intervals of cuts to dst, leaving out
+// pieces no longer than minLen.
+func cutInto(dst [][2]float32, x0, x1 float32, cuts [][2]float32, minLen float32) [][2]float32 {
 	slices.SortFunc(cuts, func(a, b [2]float32) int {
 		switch {
 		case a[0] < b[0]:
@@ -164,7 +164,7 @@ func cut(x0, x1 float32, cuts [][2]float32, minLen float32) [][2]float32 {
 		}
 		return 0
 	})
-	var out [][2]float32
+	out := dst
 	at := x0
 	for _, c := range cuts {
 		if c[0] > at {
@@ -186,7 +186,14 @@ func cut(x0, x1 float32, cuts [][2]float32, minLen float32) [][2]float32 {
 // skipsInk reports whether a rune's glyph cuts the underlines skipping
 // ink: Han, Kana and Hangul do not, as in AppKit.
 func skipsInk(r rune) bool {
-	return !unicode.IsSpace(r) && !unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+	if unicode.IsSpace(r) {
+		return false
+	}
+	// Han, Hiragana, Katakana, and Hangul all start at or above U+1100.
+	if r < 0x1100 {
+		return true
+	}
+	return !unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
 }
 
 // bandX returns the left and right of the parts of segments (x0, y0, x1,

@@ -178,11 +178,18 @@ type Font struct {
 	// their glyphs in color (emoji), for the engines that ask (Core Text
 	// and DirectWrite).
 	shaded, thin, thickens, color, colorKnown bool
-	// The tops of the font's underline and strikethrough, in DIPs above
-	// the baseline, and their thickness, for engines that decorate with
-	// them (DirectWrite and Pango).
+	decoCached                               uint8 // decoUnderline / decoStrike cached on Font
+	// The underline and strikethrough geometry of the font, in DIPs above
+	// the baseline (top for DirectWrite and Pango; center for Core Text),
+	// and their thickness. DirectWrite and Pango fill these in fontOf;
+	// Core Text computes them lazily per font under decoCached.
 	underlineTop, underlineThick, strikeTop, strikeThick float32
 }
+
+const (
+	decoUnderline uint8 = 1 << iota
+	decoStrike
+)
 
 // nativeFonts releases the native fonts of an engine's Fonts once nothing
 // refers to them. The System lets go of an engine's Fonts when they are

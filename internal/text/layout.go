@@ -282,6 +282,9 @@ func EncodeSpans(spans []Span) string {
 
 // DecodeSpans reads what EncodeSpans wrote.
 func DecodeSpans(s string) []Span {
+	if s == "" {
+		return nil
+	}
 	b := []byte(s)
 	var out []Span
 	uvarint := func() int {
@@ -1487,7 +1490,10 @@ func (s *System) layout(p Params) *cached {
 	s.engine().resetScratch()
 	m := metricsOf(s.font(p.Style), p.Style)
 	runes := []rune(p.Text)
-	spans := DecodeSpans(p.Spans)
+	var spans []Span
+	if p.Spans != "" {
+		spans = DecodeSpans(p.Spans)
+	}
 	c := &cached{layout: Layout{Params: p, Runes: runes}}
 	l := &c.layout
 	// The layout keeps its parameters as they came; the engine shapes in
