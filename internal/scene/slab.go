@@ -63,6 +63,7 @@ type chunkSlot struct {
 	alive           bool
 	dirty           bool
 	hasPrevBounds   bool
+	wasVisible      bool
 	localBounds     platform.RectF
 	prevWorldBounds platform.RectF
 	paramMask       [2]uint64
@@ -81,10 +82,12 @@ type Slab struct {
 	dirtyOut   []SlabRange
 	pinner     AtlasPinner
 
-	liveChunks int
-	livePrims  int
-	gen        uint64
-	version    uint64
+	liveChunks     int
+	livePrims      int
+	gen            uint64
+	version        uint64
+	orderDirty     bool
+	batchMetaDirty bool
 }
 
 // NewSlab creates a retained primitive Slab with optional page pinner.
@@ -264,6 +267,8 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 	s.liveChunks++
 	s.livePrims += int(count)
 	s.version++
+	s.orderDirty = true
+	s.batchMetaDirty = true
 	if count > 0 {
 		s.dirty = append(s.dirty, SlabRange{Start: start, Count: count})
 	}
@@ -325,6 +330,7 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 	}
 	s.livePrims += newCount - oldCount
 	s.version++
+	s.batchMetaDirty = true
 	return true
 }
 
@@ -336,6 +342,10 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 	}
 	pos := sl.start + uint32(primIdx)
 	p.LayerID = sl.layer
+	oldP := s.prims[pos]
+	if p.ShaderClass() != oldP.ShaderClass() || p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID {
+		s.batchMetaDirty = true
+	}
 	s.prims[pos] = p
 	bounds, mask := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
 	sl.localBounds = bounds
@@ -365,6 +375,8 @@ func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 	sl.zOrder = zOrder
 	sl.dirty = true
 	s.version++
+	s.orderDirty = true
+	s.batchMetaDirty = true
 	return true
 }
 
@@ -414,6 +426,8 @@ func (s *Slab) FreeChunk(id ChunkID) (prevWorldBounds platform.RectF, hadPrev bo
 	*sl = chunkSlot{gen: nextGen, atlasRefs: sl.atlasRefs[:0]}
 	s.freeSlots = append(s.freeSlots, id.Index())
 	s.version++
+	s.orderDirty = true
+	s.batchMetaDirty = true
 	return prevWorldBounds, hadPrev, true
 }
 
@@ -500,6 +514,8 @@ func (s *Slab) ClearDirty() {
 	for i := range s.slots {
 		s.slots[i].dirty = false
 	}
+	s.orderDirty = false
+	s.batchMetaDirty = false
 }
 
 // Stats returns a snapshot of chunk, primitive, memory, and fragmentation state.

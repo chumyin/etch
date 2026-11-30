@@ -595,3 +595,66 @@ func TestCompileClippedOffscreenCullingAndScaleReset(t *testing.T) {
 		}
 	}
 }
+
+func TestSceneCachedBatchInvalidation(t *testing.T) {
+	sc := NewScene(nil)
+	vp := image.Rect(0, 0, 800, 600)
+	pColor, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.2, 0.4, 0.8, 1}})
+	lSub, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible,
+		Opacity:   1,
+		Transform: IdentityTransform(),
+	})
+	c1 := sc.AllocChunk(lSub, 1, []Primitive{
+		RectPrimitive(lSub, 10, 10, 40, 40, [4]float32{}, 0, pColor, 0),
+	})
+	c2 := sc.AllocChunk(lSub, 2, []Primitive{
+		InlineRectPrimitive(lSub, 80, 10, 40, 40, [4]float32{}, 0, PackRGBA8(1, 2, 3, 255)),
+	})
+
+	p := sc.Compile(vp, 1, 0)
+	if len(p.Batches) != 2 {
+		t.Fatalf("expected 2 initial batches, got %d", len(p.Batches))
+	}
+
+	// 1. Transform scroll only: cached batches preserve order, layersDirty=true.
+	sc.Layers().SetTransform(lSub, Transform2D{1, 0, 0, 1, 0, -25})
+	p = sc.Compile(vp, 1, 1)
+	if !p.LayersDirty || len(p.Batches) != 2 || p.Batches[0].ChunkID != c1 || p.Batches[1].ChunkID != c2 {
+		t.Fatalf("transform-only cached batches corrupted: %+v", p.Batches)
+	}
+
+	// 2. PatchPrimitive color-only keeps cached batch, produces damage.
+	sc.PatchPrimitive(c2, 0, InlineRectPrimitive(lSub, 80, 10, 40, 40, [4]float32{}, 0, PackRGBA8(9, 8, 7, 255)))
+	p = sc.Compile(vp, 1, 1)
+	if len(p.Batches) != 2 || len(p.DamageRects) == 0 {
+		t.Fatalf("color patch corrupted batches/damage: batches=%d damage=%v", len(p.Batches), p.DamageRects)
+	}
+
+	// 3. PatchPrimitive changing ShaderClass triggers batch re-emit.
+	sc.PatchPrimitive(c2, 0, ShadowPrimitive(lSub, 80, 10, 40, 40, [4]float32{}, 4, 0, pColor))
+	p = sc.Compile(vp, 1, 1)
+	if p.Batches[1].Shader != ShaderShadow {
+		t.Fatalf("expected batch[1] ShaderShadow after patch, got %v", p.Batches[1].Shader)
+	}
+
+	// 4. Visibility toggle hides then restores batches accurately.
+	sc.Layers().SetVisible(lSub, false)
+	p = sc.Compile(vp, 1, 1)
+	if len(p.Batches) != 0 {
+		t.Fatalf("expected 0 batches when hidden, got %d", len(p.Batches))
+	}
+	sc.Layers().SetVisible(lSub, true)
+	p = sc.Compile(vp, 1, 1)
+	if len(p.Batches) != 2 {
+		t.Fatalf("expected 2 batches when restored, got %d", len(p.Batches))
+	}
+
+	// 5. ZOrder flip re-sorts batches cleanly.
+	sc.SetChunkLayer(c1, lSub, 10)
+	p = sc.Compile(vp, 1, 1)
+	if len(p.Batches) != 2 || p.Batches[0].ChunkID != c2 || p.Batches[1].ChunkID != c1 {
+		t.Fatalf("z-order reorder failed: %+v", p.Batches)
+	}
+}

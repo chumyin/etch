@@ -32,10 +32,11 @@ type damageFrame struct {
 type DamageTracker struct {
 	viewport image.Rectangle
 
-	curBuf   [maxDamageRects]image.Rectangle
-	curAreas [maxDamageRects]int
-	curLen   int
-	curFull  bool
+	curBuf     [maxDamageRects]image.Rectangle
+	curAreas   [maxDamageRects]int
+	curLen     int
+	curAreaSum int
+	curFull    bool
 
 	hist      [damageHistFrames]damageFrame
 	histHead  int
@@ -99,8 +100,8 @@ func (d *DamageTracker) AddPixelRect(r image.Rectangle) {
 			return
 		}
 	}
-	addCoalescedRect(&d.curBuf, &d.curAreas, &d.curLen, r)
-	if !d.viewport.Empty() && exceedsFullThreshold(d.curAreas[:d.curLen], rectArea(d.viewport)) {
+	addCoalescedRect(&d.curBuf, &d.curAreas, &d.curLen, &d.curAreaSum, r)
+	if !d.viewport.Empty() && d.curAreaSum*4 >= rectArea(d.viewport)*3 {
 		d.MarkFull()
 	}
 }
@@ -109,6 +110,7 @@ func (d *DamageTracker) AddPixelRect(r image.Rectangle) {
 func (d *DamageTracker) MarkFull() {
 	d.curFull = true
 	d.curLen = 0
+	d.curAreaSum = 0
 }
 
 // ResetHistory invalidates prior committed frames so multi-buffer age queries
@@ -201,6 +203,7 @@ func (d *DamageTracker) CommitFrame() {
 		d.histCount++
 	}
 	d.curLen = 0
+	d.curAreaSum = 0
 	d.curFull = false
 }
 
@@ -234,6 +237,8 @@ func (d *DamageTracker) DamageForBufferAge(age int) (rects []image.Rectangle, fu
 	}
 
 	outLen := 0
+	outAreaSum := 0
+	vpArea := rectArea(d.viewport)
 	for i := 0; i < age; i++ {
 		idx := (d.histHead - i + damageHistFrames) % damageHistFrames
 		slot := &d.hist[idx]
@@ -241,61 +246,93 @@ func (d *DamageTracker) DamageForBufferAge(age int) (rects []image.Rectangle, fu
 			return nil, true
 		}
 		for j := 0; j < slot.count; j++ {
-			addCoalescedRect(&d.outBuf, &d.outAreas, &outLen, slot.rects[j])
+			addCoalescedRect(&d.outBuf, &d.outAreas, &outLen, &outAreaSum, slot.rects[j])
 		}
 	}
 	if outLen == 0 {
 		return nil, false
 	}
-	if exceedsFullThreshold(d.outAreas[:outLen], rectArea(d.viewport)) {
+	if vpArea > 0 && outAreaSum*4 >= vpArea*3 {
 		return nil, true
 	}
 	return d.outBuf[:outLen], false
 }
 
-func addCoalescedRect(buf *[maxDamageRects]image.Rectangle, areas *[maxDamageRects]int, n *int, r image.Rectangle) {
-	ra := rectArea(r)
+func unionInline(a, b image.Rectangle) (u image.Rectangle, area int) {
+	x0 := a.Min.X
+	if b.Min.X < x0 {
+		x0 = b.Min.X
+	}
+	y0 := a.Min.Y
+	if b.Min.Y < y0 {
+		y0 = b.Min.Y
+	}
+	x1 := a.Max.X
+	if b.Max.X > x1 {
+		x1 = b.Max.X
+	}
+	y1 := a.Max.Y
+	if b.Max.Y > y1 {
+		y1 = b.Max.Y
+	}
+	return image.Rectangle{Min: image.Point{X: x0, Y: y0}, Max: image.Point{X: x1, Y: y1}}, (x1 - x0) * (y1 - y0)
+}
+
+func addCoalescedRect(buf *[maxDamageRects]image.Rectangle, areas *[maxDamageRects]int, n *int, areaSum *int, r image.Rectangle) {
+	ra := (r.Max.X - r.Min.X) * (r.Max.Y - r.Min.Y)
 	if ra <= 0 {
 		return
 	}
 	count := *n
 	bestIdx := -1
 	bestWaste := math.MaxInt
-	for i := 0; i < count; i++ {
-		u := buf[i].Union(r)
-		waste := rectArea(u) - areas[i] - ra
+	var bestU image.Rectangle
+	var bestUA int
+	// Scan backward to hit recently added spatially local buckets first.
+	for i := count - 1; i >= 0; i-- {
+		u, ua := unionInline(buf[i], r)
+		waste := ua - areas[i] - ra
 		if waste < bestWaste {
 			bestWaste = waste
 			bestIdx = i
+			bestU = u
+			bestUA = ua
+			if waste <= 0 {
+				break
+			}
 		}
 	}
 	if bestIdx >= 0 && bestWaste <= damageMergeSlop {
-		buf[bestIdx] = buf[bestIdx].Union(r)
-		areas[bestIdx] = rectArea(buf[bestIdx])
-		collapseZeroWaste(buf, areas, n, bestIdx)
+		*areaSum += bestUA - areas[bestIdx]
+		buf[bestIdx] = bestU
+		areas[bestIdx] = bestUA
+		collapseZeroWaste(buf, areas, n, areaSum, bestIdx)
 		return
 	}
 	if count < maxDamageRects {
 		buf[count] = r
 		areas[count] = ra
 		*n = count + 1
+		*areaSum += ra
 		return
 	}
-	pa, pb, pairWaste := bestMergePair(buf[:count], areas[:count])
+	pa, pb, pairWaste, pu, pua := bestMergePair(buf[:count], areas[:count])
 	if pa >= 0 && pairWaste < bestWaste {
-		buf[pa] = buf[pa].Union(buf[pb])
-		areas[pa] = rectArea(buf[pa])
+		*areaSum += pua - areas[pa] - areas[pb] + ra
+		buf[pa] = pu
+		areas[pa] = pua
 		buf[pb] = r
 		areas[pb] = ra
-		collapseZeroWaste(buf, areas, n, pa)
+		collapseZeroWaste(buf, areas, n, areaSum, pa)
 	} else {
-		buf[bestIdx] = buf[bestIdx].Union(r)
-		areas[bestIdx] = rectArea(buf[bestIdx])
-		collapseZeroWaste(buf, areas, n, bestIdx)
+		*areaSum += bestUA - areas[bestIdx]
+		buf[bestIdx] = bestU
+		areas[bestIdx] = bestUA
+		collapseZeroWaste(buf, areas, n, areaSum, bestIdx)
 	}
 }
 
-func collapseZeroWaste(buf *[maxDamageRects]image.Rectangle, areas *[maxDamageRects]int, n *int, idx int) {
+func collapseZeroWaste(buf *[maxDamageRects]image.Rectangle, areas *[maxDamageRects]int, n *int, areaSum *int, idx int) {
 	for {
 		merged := false
 		count := *n
@@ -303,9 +340,10 @@ func collapseZeroWaste(buf *[maxDamageRects]image.Rectangle, areas *[maxDamageRe
 			if j == idx {
 				continue
 			}
-			u := buf[idx].Union(buf[j])
-			ua := rectArea(u)
-			if ua-areas[idx]-areas[j] <= 0 {
+			u, ua := unionInline(buf[idx], buf[j])
+			diff := ua - areas[idx] - areas[j]
+			if diff <= 0 {
+				*areaSum += diff
 				buf[idx] = u
 				areas[idx] = ua
 				last := count - 1
@@ -327,35 +365,27 @@ func collapseZeroWaste(buf *[maxDamageRects]image.Rectangle, areas *[maxDamageRe
 	}
 }
 
-func bestMergePair(rects []image.Rectangle, areas []int) (a, b, waste int) {
+func bestMergePair(rects []image.Rectangle, areas []int) (a, b, waste int, bestU image.Rectangle, bestUA int) {
 	a, b = -1, -1
 	waste = math.MaxInt
 	for i := range rects {
 		ri := rects[i]
 		ai := areas[i]
 		for j := i + 1; j < len(rects); j++ {
-			w := rectArea(ri.Union(rects[j])) - ai - areas[j]
+			u, ua := unionInline(ri, rects[j])
+			w := ua - ai - areas[j]
 			if w < waste {
 				waste = w
 				a, b = i, j
+				bestU = u
+				bestUA = ua
 				if waste <= 0 {
-					return a, b, waste
+					return a, b, waste, bestU, bestUA
 				}
 			}
 		}
 	}
-	return a, b, waste
-}
-
-func exceedsFullThreshold(areas []int, vpArea int) bool {
-	if vpArea <= 0 {
-		return false
-	}
-	var total int64
-	for _, a := range areas {
-		total += int64(a)
-	}
-	return total*4 >= int64(vpArea)*3
+	return a, b, waste, bestU, bestUA
 }
 
 func rectArea(r image.Rectangle) int {

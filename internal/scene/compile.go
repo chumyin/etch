@@ -105,8 +105,9 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	s.ensureLayerScratch(nLayers)
 
 	dirtyParamMask := s.params.DirtyMask()
-	layersDirty := len(s.prevLayers) != nLayers || s.layers.StructureDirty()
-	s.resolveLayers(scale, dirtyParamMask, &layersDirty)
+	structDirty := s.layers.StructureDirty()
+	layersDirty := len(s.prevLayers) != nLayers || structDirty
+	clipTiersChanged, promotedDirty := s.resolveLayers(scale, dirtyParamMask, &layersDirty)
 
 	// Drain chunk removals before scanning live chunks and blur expansion.
 	for _, rem := range s.pendingRemovals {
@@ -114,16 +115,24 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	}
 	s.pendingRemovals = s.pendingRemovals[:0]
 
-	s.gatherChunkDamageAndOrder(scale, dirtyParamMask)
+	needRebuildOrder := !s.hasCompiled || structDirty || s.slab.orderDirty
+	visibilityChanged := s.gatherChunkDamageAndOrder(scale, dirtyParamMask, needRebuildOrder)
 	s.collectBlurRegions(scale)
 
 	s.damage.ExpandForBlur(s.blurRegions)
 	s.damage.CommitFrame()
 	damageRects, fullDamage := s.damage.DamageForBufferAge(bufferAge)
 
-	s.sortChunkOrder()
-	s.emitBatches()
-	s.emitCompositorLayers()
+	needSort := needRebuildOrder || visibilityChanged
+	if needSort {
+		s.sortChunkOrder()
+	}
+	if needSort || s.slab.batchMetaDirty || clipTiersChanged {
+		s.emitBatches()
+	}
+	if !s.hasCompiled || structDirty || promotedDirty {
+		s.emitCompositorLayers()
+	}
 
 	slabDirty := s.slab.DrainDirtyRanges()
 	paramDirty := s.params.DrainDirtyRanges()
@@ -325,8 +334,9 @@ func (s *Scene) rebuildLayerOrder() {
 	}
 }
 
-func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDirty *bool) {
+func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDirty *bool) (clipTiersChanged, promotedDirty bool) {
 	slots := s.layers.slots
+	hasPromotedNow := len(s.compLayers) > 0
 	for _, id := range s.layerOrder {
 		slot := &slots[id]
 		desc := slot.desc
@@ -401,13 +411,20 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		s.resolvedLayers[id] = gpu
 
 		changed := int(id) >= len(s.prevLayers) || gpu != s.prevLayers[id]
+		if int(id) >= len(s.prevLayers) || gpu.ClipTier() != s.prevLayers[id].ClipTier() {
+			clipTiersChanged = true
+		}
 		if changed || slot.dirty || opacityParamDirty {
 			s.layerDirty[id] = true
+			if desc.Flags&LayerPromoted != 0 || hasPromotedNow {
+				promotedDirty = true
+			}
 			if changed || opacityParamDirty {
 				*layersDirty = true
 			}
 		}
 	}
+	return clipTiersChanged, promotedDirty
 }
 
 func classifyLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (ClipTier, [4]float32, [4]float32, uint16) {
@@ -489,11 +506,14 @@ func classifyLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU
 	return ClipStencil, rectToArr(wc), [4]float32{}, 0
 }
 
-func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint64) {
-	s.chunkOrder = s.chunkOrder[:0]
+func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint64, rebuildOrder bool) (visibilityChanged bool) {
+	if rebuildOrder {
+		s.chunkOrder = s.chunkOrder[:0]
+	}
 	slots := s.slab.slots
 	layerSlots := s.layers.slots
 	nLayers := len(s.resolvedLayers)
+	hasAnyDirtyParam := (dirtyParamMask[0] | dirtyParamMask[1]) != 0
 
 	for idx := range slots {
 		sl := &slots[idx]
@@ -506,48 +526,83 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 				sl.hasPrevBounds = false
 				sl.prevWorldBounds = platform.RectF{}
 			}
+			if sl.wasVisible {
+				sl.wasVisible = false
+				visibilityChanged = true
+			}
 			continue
 		}
 
 		layer := s.resolvedLayers[sl.layer]
-		visible := layer.Visible() && layer.Opacity > 0
 		var worldBounds platform.RectF
-		hasBounds := visible && sl.localBounds.W > 0 && sl.localBounds.H > 0
-		if hasBounds {
-			worldBounds = TransformRect(layer.Transform, sl.localBounds)
-			if layer.ClipTier() != ClipNone {
-				clipRect := arrToRect(layer.ClipBounds)
-				if clipRect.W > 0 && clipRect.H > 0 {
-					worldBounds = intersectRectF(worldBounds, clipRect)
-				} else {
-					worldBounds = platform.RectF{}
+		var hasBounds bool
+		var chunkVisible bool
+
+		if !rebuildOrder && !sl.dirty && !s.layerDirty[sl.layer] {
+			// Fast path: reuse cached worldBounds & visibility when neither chunk nor layer changed.
+			worldBounds = sl.prevWorldBounds
+			hasBounds = sl.hasPrevBounds
+			chunkVisible = sl.wasVisible
+			if hasAnyDirtyParam && hasBounds {
+				if (sl.paramMask[0]&dirtyParamMask[0] | sl.paramMask[1]&dirtyParamMask[1]) != 0 {
+					s.damage.AddRect(worldBounds, scale)
 				}
-				hasBounds = worldBounds.W > 0 && worldBounds.H > 0
 			}
-		}
-		// Keep chunks whose clipped worldBounds are non-empty, or chunks without geometric bounds when visible.
-		chunkVisible := visible && sl.count > 0 && (hasBounds || sl.localBounds.W <= 0 || sl.localBounds.H <= 0)
-
-		paramHit := (sl.paramMask[0]&dirtyParamMask[0] | sl.paramMask[1]&dirtyParamMask[1]) != 0
-		if sl.dirty || s.layerDirty[sl.layer] || paramHit {
-			if sl.hasPrevBounds {
-				s.damage.AddRect(sl.prevWorldBounds, scale)
-			}
+		} else {
+			visible := layer.Visible() && layer.Opacity > 0
+			hasBounds = visible && sl.localBounds.W > 0 && sl.localBounds.H > 0
 			if hasBounds {
-				s.damage.AddRect(worldBounds, scale)
+				worldBounds = TransformRect(layer.Transform, sl.localBounds)
+				if layer.ClipTier() != ClipNone {
+					clipRect := arrToRect(layer.ClipBounds)
+					if clipRect.W > 0 && clipRect.H > 0 {
+						worldBounds = intersectRectF(worldBounds, clipRect)
+					} else {
+						worldBounds = platform.RectF{}
+					}
+					hasBounds = worldBounds.W > 0 && worldBounds.H > 0
+				}
+			}
+			chunkVisible = visible && sl.count > 0 && (hasBounds || sl.localBounds.W <= 0 || sl.localBounds.H <= 0)
+
+			paramHit := hasAnyDirtyParam && (sl.paramMask[0]&dirtyParamMask[0]|sl.paramMask[1]&dirtyParamMask[1]) != 0
+			if sl.dirty || s.layerDirty[sl.layer] || paramHit {
+				if sl.hasPrevBounds {
+					s.damage.AddRect(sl.prevWorldBounds, scale)
+				}
+				if hasBounds {
+					s.damage.AddRect(worldBounds, scale)
+				}
+			}
+
+			sl.prevWorldBounds = worldBounds
+			sl.hasPrevBounds = hasBounds
+			if chunkVisible != sl.wasVisible {
+				sl.wasVisible = chunkVisible
+				visibilityChanged = true
 			}
 		}
-
-		sl.prevWorldBounds = worldBounds
-		sl.hasPrevBounds = hasBounds
 
 		if chunkVisible {
-			s.chunkOrder = append(s.chunkOrder, uint32(idx))
-			if hasBounds {
+			if rebuildOrder {
+				s.chunkOrder = append(s.chunkOrder, uint32(idx))
+			}
+			if hasBounds && layerSlots[sl.layer].desc.Flags&(LayerBackdropBlur|LayerPromoted) != 0 {
 				s.layerChunks[sl.layer] = unionRectF(s.layerChunks[sl.layer], worldBounds)
 			}
 		}
 	}
+
+	if !rebuildOrder && visibilityChanged {
+		s.chunkOrder = s.chunkOrder[:0]
+		for idx := range slots {
+			sl := &slots[idx]
+			if sl.alive && sl.wasVisible {
+				s.chunkOrder = append(s.chunkOrder, uint32(idx))
+			}
+		}
+	}
+	return visibilityChanged
 }
 
 func (s *Scene) collectBlurRegions(scale float32) {
