@@ -85,6 +85,7 @@ func NewAtlasPool(opts AtlasPoolOptions) *AtlasPool {
 	opts = resolvePoolOptions(opts)
 	p := &AtlasPool{
 		opts:      opts,
+		frame:     1,
 		glyphs:    map[glyphKey]*atlasEntry{},
 		places:    map[placeKey]placement{},
 		runs:      map[runKey]*atlasEntry{},
@@ -146,28 +147,33 @@ func (p *AtlasPool) atlasForImage(g GlyphImage) *atlas.PagedAtlas {
 }
 
 // Pin pins the page holding g against eviction and shrink until Unpin is called
-// a matching number of times.
+// a matching number of times, rejecting stale page generations.
 func (p *AtlasPool) Pin(g GlyphImage) bool {
 	if !g.OK {
 		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.atlasForImage(g).Pin(atlas.PageID(g.Page))
+	return p.atlasForImage(g).PinGen(atlas.PageID(g.Page), g.Gen)
 }
 
-// Unpin decrements the pin count on the page holding g.
+// Unpin decrements the pin count on the page holding g when its generation matches.
 func (p *AtlasPool) Unpin(g GlyphImage) bool {
 	if !g.OK {
 		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.atlasForImage(g).Unpin(atlas.PageID(g.Page))
+	return p.atlasForImage(g).UnpinGen(atlas.PageID(g.Page), g.Gen)
 }
 
 func (p *AtlasPool) resetAllLocked() {
-	p.initAtlases()
+	p.Mask.ForceReset()
+	p.Mask.Shrink(1)
+	p.Shape.ForceReset()
+	p.Shape.Shrink(1)
+	p.Color.ForceReset()
+	p.Color.Shrink(0)
 	p.resetEntriesLocked()
 }
 
@@ -251,31 +257,27 @@ func (p *AtlasPool) makeRoomKindLocked(kind int) {
 	if kind == atlasShape {
 		clear(p.transient)
 		a.ResetTransient()
-		// Reclaim unpinned masks from earlier frames first so lasting slots open cleanly.
-		for k, e := range p.masks {
-			if e.used != p.frame && !a.Page(atlas.PageID(e.Page)).Pinned() {
-				delete(p.masks, k)
-			}
-		}
 	}
 	size := p.wantSize[kind]
-	didEvict := false
+	madeRoom := false
 	if size.X > 0 && size.Y > 0 {
 		maxW, maxH := a.MaxPageDims()
 		if size.X > maxW || size.Y > maxH {
-			if id, reclaimed, ok := a.EnsurePageFor(size.X, size.Y, p.frame); ok && reclaimed {
-				p.deletePageEntriesLocked(kind, id)
-				didEvict = true
+			if id, reclaimed, changed := a.EnsurePageFor(size.X, size.Y, p.frame); changed {
+				if reclaimed {
+					p.deletePageEntriesLocked(kind, id)
+				}
+				madeRoom = true
 			}
 		}
 	}
-	if !didEvict {
+	if !madeRoom {
 		if id, ok := a.ReclaimColdPage(p.frame); ok {
 			p.deletePageEntriesLocked(kind, id)
-			didEvict = true
+			madeRoom = true
 		}
 	}
-	if !didEvict && p.rooms > 1 {
+	if !madeRoom && p.rooms > 1 {
 		if id, ok := a.ResetUnpinnedPage(); ok {
 			p.deletePageEntriesLocked(kind, id)
 		}

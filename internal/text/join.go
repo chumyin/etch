@@ -37,6 +37,9 @@ func (s *System) Shares(a GlyphImage, ax, ay float32, b GlyphImage, bx, by float
 	}
 	pageA := pa.Page(atlas.PageID(a.Page))
 	pageB := pa.Page(atlas.PageID(b.Page))
+	if pageA == nil || pageB == nil || pageA.Generation() != a.Gen || pageB.Generation() != b.Gen {
+		return false
+	}
 	pixA := pageA.Pixels()
 	pixB := pageB.Pixels()
 	if pixA == nil || pixB == nil {

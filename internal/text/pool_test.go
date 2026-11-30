@@ -214,3 +214,46 @@ func TestConcurrentLayoutAndGlyph(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestPoolReuseAndStaleGenerationGuards(t *testing.T) {
+	pool := NewAtlasPool(AtlasPoolOptions{})
+	s1 := NewWithPool(pool)
+	s2 := NewWithPool(pool)
+	l := s1.Layout(Params{Text: "AB", Style: Style{Size: 18}})
+	if len(l.Lines) == 0 || len(l.Lines[0].Glyphs) < 2 {
+		t.Fatal("layout produced too few glyphs")
+	}
+	g0 := l.Lines[0].Glyphs[0]
+	g1 := l.Lines[0].Glyphs[1]
+	r0 := s1.GlyphRetained(g0.Font, g0.ID, 1, 0, false)
+	r1 := s1.GlyphRetained(g1.Font, g1.ID, 1, 0, false)
+	if !r0.OK || !r1.OK {
+		t.Fatalf("expected OK glyphs, got %+v %+v", r0, r1)
+	}
+	if !s1.Pin(r0) {
+		t.Fatal("Pin on valid glyph failed")
+	}
+	stale := r0
+	stale.Gen++
+	if s1.Pin(stale) || s1.Unpin(stale) {
+		t.Fatal("Pin/Unpin accepted stale generation")
+	}
+	if !s1.Unpin(r0) {
+		t.Fatal("Unpin on valid glyph failed")
+	}
+
+	// Reuse resets atlases in place without breaking shared *PagedAtlas pointers.
+	maskPtr, shapePtr, colorPtr := s2.MaskAtlas, s2.ShapeAtlas, s2.ColorAtlas
+	s1.Reuse()
+	if s1.MaskAtlas != maskPtr || s1.ShapeAtlas != shapePtr || s1.ColorAtlas != colorPtr ||
+		s2.MaskAtlas != pool.Mask || s2.ShapeAtlas != pool.Shape || s2.ColorAtlas != pool.Color {
+		t.Fatal("Reuse replaced shared *PagedAtlas pointers")
+	}
+	// Old glyph handles from before Reuse have stale generations: Pin and Shares must reject cleanly.
+	if s1.Pin(r0) {
+		t.Fatal("Pin accepted glyph from pre-Reuse generation")
+	}
+	if s1.Shares(r0, 0, 0, r1, 0, 0) {
+		t.Fatal("Shares returned true for stale-generation glyphs")
+	}
+}

@@ -437,10 +437,11 @@ type Glyph struct {
 // System lays out text and rasterizes glyphs with the system's own text
 // engine. Use Shared.
 type System struct {
-	mu           sync.Mutex // guards layouts, fonts, shaping scratch, and decoration metrics (always lock before pool.mu)
-	eng          engine
-	engReady     atomic.Bool
-	lockedLayout bool // protected by pool.mu across Lock/Unlock for non-concurrent engines
+	mu               sync.Mutex // guards layouts, fonts, shaping scratch, and decoration metrics (always lock before pool.mu)
+	eng              engine
+	concurrentRaster bool // initialized before engReady.Store(true)
+	engReady         atomic.Bool
+	lockedLayout     bool // protected by pool.mu across Lock/Unlock for non-concurrent engines
 	// uiFamily is the family system-ui stands for where the engine does
 	// not know it (SetUIFamily), and rendering the desktop's settings for
 	// rasterizing text, if the app gave them (SetFontRendering).
@@ -667,6 +668,7 @@ func (s *System) engine() engine {
 	if s.eng == nil {
 		s.start(newEngine())
 	} else if !s.engReady.Load() {
+		s.concurrentRaster = isConcurrentRaster(s.eng)
 		s.engReady.Store(true)
 	}
 	return s.eng
@@ -689,6 +691,7 @@ func (s *System) ensureEngine() engine {
 // as the process. s.mu must be held.
 func (s *System) start(e engine) {
 	s.eng = e
+	s.concurrentRaster = isConcurrentRaster(e)
 	if s.closer != nil {
 		s.closer(s)
 	}

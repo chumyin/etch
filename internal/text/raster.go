@@ -223,8 +223,8 @@ func (s *System) ShadowGlyph(f *Font, id uint32, scale, x float32, shade Shade, 
 // Lock acquires the atlas lock (and layout lock when the engine does not
 // support concurrent rasterization) for batched Locked calls.
 func (s *System) Lock() {
-	e := s.ensureEngine()
-	layoutLocked := !isConcurrentRaster(e)
+	s.ensureEngine()
+	layoutLocked := !s.concurrentRaster
 	if layoutLocked {
 		s.mu.Lock()
 	}
@@ -255,10 +255,11 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 		return GlyphImage{}
 	}
 	e := s.ensureEngine()
-	if isConcurrentRaster(e) {
+	if s.concurrentRaster {
 		s.pool.mu.Lock()
-		defer s.pool.mu.Unlock()
-		return s.glyphRetainedLocked(e, f, id, scale, shade, opaque)
+		img := s.glyphRetainedLocked(e, f, id, scale, shade, opaque)
+		s.pool.mu.Unlock()
+		return img
 	}
 	s.pool.mu.Lock()
 	p := s.pool
@@ -343,10 +344,11 @@ func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque
 		return GlyphImage{}
 	}
 	eng := s.ensureEngine()
-	if isConcurrentRaster(eng) {
+	if s.concurrentRaster {
 		s.pool.mu.Lock()
-		defer s.pool.mu.Unlock()
-		return s.glyphLocked(eng, f, id, scale, x, shade, opaque, stroke, shadow, derive)
+		img := s.glyphLocked(eng, f, id, scale, x, shade, opaque, stroke, shadow, derive)
+		s.pool.mu.Unlock()
+		return img
 	}
 	// Non-concurrent engines (Pango/Cairo): check atlas cache under pool.mu first;
 	// on miss, drop pool.mu and re-acquire in strict s.mu -> pool.mu order.
@@ -483,9 +485,9 @@ func (s *System) placeCached(f *Font, scale float32, subpixel bool, x float32) (
 
 // place returns where the system's text stack draws a glyph of f whose pen
 // is at x: at position q of the n within a pixel, carry pixels right of
-// the pixel x is in. Caller holds s.pool.mu (and s.mu if non-concurrent).
+// the pixel x is in. Caller holds s.Lock().
 func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n int, carry float32) {
-	return s.placeWith(s.ensureEngine(), f, scale, subpixel, x)
+	return s.placeWith(s.eng, f, scale, subpixel, x)
 }
 
 func (s *System) placeWith(eng engine, f *Font, scale float32, subpixel bool, x float32) (q, n int, carry float32) {
@@ -518,7 +520,7 @@ func (s *System) Baseline(y float32) float32 {
 
 // BaselineLocked is Baseline with lock already held by Lock.
 func (s *System) BaselineLocked(y float32) float32 {
-	return s.ensureEngine().baseline(y)
+	return s.eng.baseline(y)
 }
 
 func (s *System) rasterizeWith(eng engine, f *Font, id uint32, scale, dx float32, shade Shade, subpixel bool) GlyphImage {
