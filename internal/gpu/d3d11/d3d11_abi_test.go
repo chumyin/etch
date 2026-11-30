@@ -444,7 +444,7 @@ func TestEmbeddedHLSLShaderEntryPoints(t *testing.T) {
 		"0.00583715",
 		"apply_ign_dither",
 		"eval_brush",
-		"eval_layer_clip(layers[blur_layer_id], blur_scale, px)",
+		"eval_layer_clip(layer, blur_scale, px)",
 		"image_is_a8",
 	}
 	for _, feat := range requiredFeatures {

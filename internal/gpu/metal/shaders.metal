@@ -693,13 +693,27 @@ fragment SubpixelOut fs_backdrop_composite(
     sampler samp [[sampler(0)]]
 ) {
     float2 px = in.position.xy;
-    float clip_cov = eval_layer_clip(layers[bu.layer_id], clips, bu.clip_count, bu.scale, px);
+    device const LayerGPU &layer = layers[bu.layer_id];
+    float clip_cov = eval_layer_clip(layer, clips, bu.clip_count, bu.scale, px);
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
+    float2 local_px = px;
+    float det = layer.transform[0] * layer.transform[3] - layer.transform[1] * layer.transform[2];
+    if (fabs(det) > 1e-12f) {
+        float s = max(bu.scale, 1e-6f);
+        float2 world_dip = px / s;
+        float dx = world_dip.x - layer.transform[4];
+        float dy = world_dip.y - layer.transform[5];
+        float inv_det = 1.0f / det;
+        local_px = float2(
+            ( layer.transform[3] * dx - layer.transform[2] * dy) * inv_det,
+            (-layer.transform[1] * dx + layer.transform[0] * dy) * inv_det
+        ) * s;
+    }
     float2 half_size = bu.bounds_px.zw * 0.5f;
     float2 center = bu.bounds_px.xy + half_size;
-    float cov = clamp(0.5f - sd_rounded_box(px - center, half_size, bu.radii_px), 0.0f, 1.0f) * bu.opacity * clip_cov;
+    float cov = clamp(0.5f - sd_rounded_box(local_px - center, half_size, bu.radii_px), 0.0f, 1.0f) * bu.opacity * clip_cov;
     if (cov <= 0.0f) {
         discard_fragment();
     }

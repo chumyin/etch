@@ -648,13 +648,27 @@ float4 ps_blur_upsample(FullscreenOut input) : SV_Target {
 
 float4 ps_backdrop_composite(FullscreenOut input) : SV_Target {
     float2 px = input.position.xy;
-    float clip_cov = eval_layer_clip(layers[blur_layer_id], blur_scale, px);
+    LayerGPU layer = layers[blur_layer_id];
+    float clip_cov = eval_layer_clip(layer, blur_scale, px);
     if (clip_cov <= 0.0) {
         discard;
     }
+    float2 local_px = px;
+    float det = layer.t0 * layer.t3 - layer.t1 * layer.t2;
+    if (abs(det) > 1e-12) {
+        float s = max(blur_scale, 1e-6);
+        float2 world_dip = px / s;
+        float dx = world_dip.x - layer.t4;
+        float dy = world_dip.y - layer.t5;
+        float inv_det = 1.0 / det;
+        local_px = float2(
+            ( layer.t3 * dx - layer.t2 * dy) * inv_det,
+            (-layer.t1 * dx + layer.t0 * dy) * inv_det
+        ) * s;
+    }
     float2 half_size = blur_bounds_px.zw * 0.5;
     float2 center = blur_bounds_px.xy + half_size;
-    float cov = clamp(0.5 - sd_rounded_box(px - center, half_size, blur_radii_px), 0.0, 1.0) * blur_opacity * clip_cov;
+    float cov = clamp(0.5 - sd_rounded_box(local_px - center, half_size, blur_radii_px), 0.0, 1.0) * blur_opacity * clip_cov;
     if (cov <= 0.0) {
         discard;
     }

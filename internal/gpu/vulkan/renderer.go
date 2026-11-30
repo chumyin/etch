@@ -1484,12 +1484,20 @@ func (r *Renderer) encodeBackdropBlur(
 	if radiusPx < 0 {
 		radiusPx = 0
 	}
-	wx := layer.Transform[0]*p.Bounds[0] + layer.Transform[2]*p.Bounds[1] + layer.Transform[4]
-	wy := layer.Transform[1]*p.Bounds[0] + layer.Transform[3]*p.Bounds[1] + layer.Transform[5]
-	bx0 := wx * scale
-	by0 := wy * scale
-	bx1 := bx0 + p.Bounds[2]*scale
-	by1 := by0 + p.Bounds[3]*scale
+	x0, y0 := p.Bounds[0], p.Bounds[1]
+	x1, y1 := x0+p.Bounds[2], y0+p.Bounds[3]
+	tx0 := layer.Transform[0]*x0 + layer.Transform[2]*y0 + layer.Transform[4]
+	ty0 := layer.Transform[1]*x0 + layer.Transform[3]*y0 + layer.Transform[5]
+	tx1 := layer.Transform[0]*x1 + layer.Transform[2]*y0 + layer.Transform[4]
+	ty1 := layer.Transform[1]*x1 + layer.Transform[3]*y0 + layer.Transform[5]
+	tx2 := layer.Transform[0]*x0 + layer.Transform[2]*y1 + layer.Transform[4]
+	ty2 := layer.Transform[1]*x0 + layer.Transform[3]*y1 + layer.Transform[5]
+	tx3 := layer.Transform[0]*x1 + layer.Transform[2]*y1 + layer.Transform[4]
+	ty3 := layer.Transform[1]*x1 + layer.Transform[3]*y1 + layer.Transform[5]
+	bx0 := min(tx0, min(tx1, min(tx2, tx3))) * scale
+	by0 := min(ty0, min(ty1, min(ty2, ty3))) * scale
+	bx1 := max(tx0, max(tx1, max(tx2, tx3))) * scale
+	by1 := max(ty0, max(ty1, max(ty2, ty3))) * scale
 
 	padPx := max(int(math.Ceil(float64(radiusPx))), 1)
 	damagedROI := damageUnion.Inset(-padPx).Intersect(batchClip)
@@ -1631,7 +1639,7 @@ func (r *Renderer) encodeBackdropBlur(
 		hasTint = 1
 	}
 	r.bu = blurUniforms{
-		boundsPx:  [4]float32{bx0, by0, p.Bounds[2] * scale, p.Bounds[3] * scale},
+		boundsPx:  [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
 		radiiPx:   [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
 		tint:      tint,
 		opacity:   layer.Opacity,

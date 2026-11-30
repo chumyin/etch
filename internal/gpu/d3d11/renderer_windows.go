@@ -1447,7 +1447,7 @@ func (r *Renderer) encodeBackdropBlur(
 		hasTint = 1
 	}
 	r.bu = BlurUniforms{
-		BoundsPx: [4]float32{wx * scale, wy * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
+		BoundsPx: [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
 		RadiiPx:  [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
 		Tint:     tint,
 		Opacity:  layer.Opacity,

@@ -1201,7 +1201,7 @@ func (r *Renderer) encodeBackdropBlur(
 	scale float32,
 	blurClip, compositeROI image.Rectangle,
 ) (id, error) {
-	sx, sy, rScale := transformScale(layer.Transform)
+	_, _, rScale := transformScale(layer.Transform)
 	radiusPx := p.Extra[0] * rScale * scale
 	if radiusPx < 0 {
 		radiusPx = 0
@@ -1279,12 +1279,9 @@ func (r *Renderer) encodeBackdropBlur(
 	if p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0 {
 		hasTint = 1
 	}
-	wx := layer.Transform[0]*p.Bounds[0] + layer.Transform[2]*p.Bounds[1] + layer.Transform[4]
-	wy := layer.Transform[1]*p.Bounds[0] + layer.Transform[3]*p.Bounds[1] + layer.Transform[5]
-	radScale := rScale * scale
 	r.bu = blurUniforms{
-		boundsPx:  [4]float32{wx * scale, wy * scale, p.Bounds[2] * sx * scale, p.Bounds[3] * sy * scale},
-		radiiPx:   [4]float32{p.UVOrRadii[0] * radScale, p.UVOrRadii[1] * radScale, p.UVOrRadii[2] * radScale, p.UVOrRadii[3] * radScale},
+		boundsPx:  [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
+		radiiPx:   [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
 		tint:      tint,
 		opacity:   layer.Opacity,
 		hasTint:   hasTint,

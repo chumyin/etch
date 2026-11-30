@@ -594,6 +594,8 @@ func fastFloor(x float32) int {
 }
 
 func sampleA8Box(pix []byte, stride, bpp, ch int, sb sampleBox, su, sv float32) float32 {
+	su = min(max(su, float32(sb.minX)+0.5), float32(sb.maxX)+0.5)
+	sv = min(max(sv, float32(sb.minY)+0.5), float32(sb.maxY)+0.5)
 	x := su - 0.5
 	y := sv - 0.5
 	fxInt := fastFloor(x)
@@ -614,6 +616,8 @@ func sampleA8Box(pix []byte, stride, bpp, ch int, sb sampleBox, su, sv float32) 
 }
 
 func sampleRGBA8Box(pix []byte, stride int, sb sampleBox, su, sv float32) (r, g, b, a float32) {
+	su = min(max(su, float32(sb.minX)+0.5), float32(sb.maxX)+0.5)
+	sv = min(max(sv, float32(sb.minY)+0.5), float32(sb.maxY)+0.5)
 	x := su - 0.5
 	y := sv - 0.5
 	fxInt := fastFloor(x)
