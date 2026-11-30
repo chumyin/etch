@@ -41,6 +41,7 @@
             CGO_ENABLED = "0";
             VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
             VK_ICD_FILENAMES = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin "${pkgs.moltenvk}/share/vulkan/icd.d/MoltenVK_icd.json";
+            VULKAN_LIB = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin "${pkgs.vulkan-loader}/lib/libvulkan.1.dylib";
             DYLD_LIBRARY_PATH = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin "${pkgs.vulkan-loader}/lib:${pkgs.moltenvk}/lib:${pkgs.vulkan-validation-layers}/lib";
             LD_LIBRARY_PATH = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.vulkan-loader}/lib:${pkgs.vulkan-validation-layers}/lib";
           };
