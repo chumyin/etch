@@ -2,6 +2,7 @@ package text
 
 import (
 	"math"
+	"sync/atomic"
 
 	"github.com/ekesti/etch/internal/atlas"
 )
@@ -121,7 +122,28 @@ func (g GlyphImage) inColor() bool { return g.Colored || g.Subpixel }
 // atlasEntry is a cached glyph or mask.
 type atlasEntry struct {
 	GlyphImage
-	used uint64 // the last frame that drew it
+	used atomic.Uint64 // the last frame that drew it
+}
+
+func newAtlasEntry(g GlyphImage, frame uint64) *atlasEntry {
+	e := &atlasEntry{GlyphImage: g}
+	e.used.Store(frame)
+	return e
+}
+
+func touchEntry(p *AtlasPool, e *atlasEntry, frame uint64) {
+	for {
+		prev := e.used.Load()
+		if prev == frame {
+			return
+		}
+		if e.used.CompareAndSwap(prev, frame) {
+			if e.OK {
+				p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), frame)
+			}
+			return
+		}
+	}
 }
 
 // BeginFrame starts painting a frame: the masks drawn for the previous
@@ -254,33 +276,32 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 	if f == nil {
 		return GlyphImage{}
 	}
-	e := s.ensureEngine()
-	if s.concurrentRaster {
-		s.pool.mu.Lock()
-		img := s.glyphRetainedLocked(e, f, id, scale, shade, opaque)
-		s.pool.mu.Unlock()
-		return img
-	}
-	s.pool.mu.Lock()
 	p := s.pool
 	sh := f.shadeFor(shade)
 	subpixel := opaque && p.subpixel
 	key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), shade: sh, subpixel: subpixel}
+
+	// Fast shared read path: zero write-lock contention on glyph cache hits.
+	p.mu.RLock()
 	if entry, ok := p.glyphs[key]; ok {
-		if entry.used != p.frame {
-			entry.used = p.frame
-			if entry.OK {
-				p.atlasForImage(entry.GlyphImage).Touch(atlas.PageID(entry.Page), p.frame)
-			}
-		}
-		p.mu.Unlock()
-		return entry.GlyphImage
+		touchEntry(p, entry, p.frame.Load())
+		g := entry.GlyphImage
+		p.mu.RUnlock()
+		return g
 	}
 	if _, out := p.outGlyphs[key]; out {
-		p.mu.Unlock()
+		p.mu.RUnlock()
 		return GlyphImage{}
 	}
-	p.mu.Unlock()
+	p.mu.RUnlock()
+
+	e := s.ensureEngine()
+	if s.concurrentRaster {
+		p.mu.Lock()
+		img := s.glyphRetainedLocked(e, f, id, scale, shade, opaque)
+		p.mu.Unlock()
+		return img
+	}
 
 	s.mu.Lock()
 	p.mu.Lock()
@@ -300,6 +321,7 @@ func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float
 		return GlyphImage{}
 	}
 	p := s.pool
+	frame := p.frame.Load()
 	sh := f.shadeFor(shade)
 	subpixel := opaque && p.subpixel
 	key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), shade: sh, subpixel: subpixel}
@@ -310,7 +332,7 @@ func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float
 		}
 		failed := p.failed
 		g := s.rasterizeWith(eng, f, id, scale, 0, key.shade, key.subpixel)
-		e = &atlasEntry{g, p.frame}
+		e = newAtlasEntry(g, frame)
 		if p.failed == failed {
 			if !g.OK && g.W == 0 {
 				if p.blankGlyphs >= 2048 {
@@ -330,11 +352,8 @@ func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float
 			}
 			p.outGlyphs[key] = struct{}{}
 		}
-	} else if e.used != p.frame {
-		e.used = p.frame
-		if e.OK {
-			p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
-		}
+	} else {
+		touchEntry(p, e, frame)
 	}
 	return e.GlyphImage
 }
@@ -355,17 +374,13 @@ func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque
 	if stroke == 0 && shadow == 0 {
 		s.pool.mu.Lock()
 		p := s.pool
+		frame := p.frame.Load()
 		sh := f.shadeFor(shade)
 		subpixel := opaque && p.subpixel
 		if q, _, carry, known := s.placeCached(f, scale, subpixel, x); known {
 			key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: sh, subpixel: subpixel}
 			if e, ok := p.glyphs[key]; ok {
-				if e.used != p.frame {
-					e.used = p.frame
-					if e.OK {
-						p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
-					}
-				}
+				touchEntry(p, e, frame)
 				g := e.GlyphImage
 				g.Left += carry
 				p.mu.Unlock()
@@ -392,6 +407,7 @@ func (s *System) glyphLocked(eng engine, f *Font, id uint32, scale, x float32, s
 		return GlyphImage{}
 	}
 	p := s.pool
+	frame := p.frame.Load()
 	shade = f.shadeFor(shade)
 	subpixel := opaque && p.subpixel
 	q, n, carry := s.placeWith(eng, f, scale, subpixel, x)
@@ -411,7 +427,7 @@ func (s *System) glyphLocked(eng engine, f *Font, id uint32, scale, x float32, s
 		default:
 			g = s.rasterizeWith(eng, f, id, scale, float32(q)/float32(n), key.shade, key.subpixel)
 		}
-		e = &atlasEntry{g, p.frame}
+		e = newAtlasEntry(g, frame)
 		if p.failed == failed { // not left out of a full atlas
 			if !g.OK && g.W == 0 {
 				if p.blankGlyphs >= 2048 {
@@ -431,11 +447,8 @@ func (s *System) glyphLocked(eng engine, f *Font, id uint32, scale, x float32, s
 			}
 			p.outGlyphs[key] = struct{}{}
 		}
-	} else if e.used != p.frame {
-		e.used = p.frame
-		if e.OK {
-			p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
-		}
+	} else {
+		touchEntry(p, e, frame)
 	}
 	g := e.GlyphImage
 	g.Left += carry
@@ -610,7 +623,7 @@ func (s *System) TextParams() TextParams {
 func (s *System) alloc(kind, w, h int) (atlas.Slot, bool) {
 	p := s.pool
 	a := p.atlasFor(kind)
-	if slot, ok := a.Alloc(w, h, p.frame); ok {
+	if slot, ok := a.Alloc(w, h, p.frame.Load()); ok {
 		return slot, true
 	}
 	p.leftOut(kind, w, h)
@@ -631,10 +644,11 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 	s.pool.mu.Lock()
 	defer s.pool.mu.Unlock()
 	p := s.pool
+	frame := p.frame.Load()
 	if e, ok := p.masks[key]; ok {
-		if e.used != p.frame {
-			e.used = p.frame
-			p.Shape.Touch(atlas.PageID(e.Page), p.frame)
+		if e.used.Load() != frame {
+			e.used.Store(frame)
+			p.Shape.Touch(atlas.PageID(e.Page), frame)
 		}
 		return e.GlyphImage
 	}
@@ -646,8 +660,8 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 		return GlyphImage{}
 	}
 	last, seen := p.recent[key]
-	lasting := seen && last != p.frame
-	seenAt := p.frame
+	lasting := seen && last != frame
+	seenAt := frame
 	if lasting {
 		seenAt--
 	}
@@ -659,7 +673,7 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 	var ok bool
 	if pix != nil {
 		if lasting {
-			slot, ok = p.Shape.Alloc(w, h, p.frame)
+			slot, ok = p.Shape.Alloc(w, h, frame)
 			if !ok && p.rooms > 0 {
 				slot, ok = p.Shape.AllocTransient(w, h)
 				if ok {
@@ -690,7 +704,7 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 	}
 	if lasting {
 		delete(p.recent, key)
-		p.masks[key] = &atlasEntry{g, p.frame}
+		p.masks[key] = newAtlasEntry(g, frame)
 	} else {
 		p.transient[key] = g
 		p.recent[key] = seenAt
@@ -705,10 +719,11 @@ func (s *System) Unkeep(keys []uint64) {
 	s.pool.mu.Lock()
 	defer s.pool.mu.Unlock()
 	p := s.pool
+	frame := p.frame.Load()
 	for _, k := range keys {
-		if e, ok := p.masks[k]; ok && e.used == p.frame {
-			e.used = 0
-			p.recent[k] = p.frame - 1
+		if e, ok := p.masks[k]; ok && e.used.Load() == frame {
+			e.used.Store(0)
+			p.recent[k] = frame - 1
 		}
 	}
 }

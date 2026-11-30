@@ -3,6 +3,7 @@ package text
 import (
 	"image"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ekesti/etch/internal/atlas"
 )
@@ -51,22 +52,22 @@ func resolvePoolOptions(opts AtlasPoolOptions) AtlasPoolOptions {
 // atlases and their lookup tables so multiple windows and flyouts on one
 // GPU device share cached rasterized bitmaps without duplicating atlases.
 type AtlasPool struct {
-	mu   sync.Mutex
+	mu   sync.RWMutex
 	opts AtlasPoolOptions
 
 	Mask, Shape, Color *atlas.PagedAtlas
 
-	frame         uint64
-	glyphs        map[glyphKey]*atlasEntry
-	blankGlyphs   int
-	places        map[placeKey]placement
-	lastPlaceKey  placeKey
-	lastPlace     placement
-	lastPlaceOK   bool
-	runs          map[runKey]*atlasEntry
-	masks         map[uint64]*atlasEntry
-	transient     map[uint64]GlyphImage
-	recent        map[uint64]uint64
+	frame       atomic.Uint64
+	glyphs      map[glyphKey]*atlasEntry
+	blankGlyphs int
+	places      map[placeKey]placement
+	lastPlaceKey placeKey
+	lastPlace   placement
+	lastPlaceOK bool
+	runs        map[runKey]*atlasEntry
+	masks       map[uint64]*atlasEntry
+	transient   map[uint64]GlyphImage
+	recent      map[uint64]uint64
 	transientUses uint64
 
 	subpixel  bool
@@ -85,7 +86,6 @@ func NewAtlasPool(opts AtlasPoolOptions) *AtlasPool {
 	opts = resolvePoolOptions(opts)
 	p := &AtlasPool{
 		opts:      opts,
-		frame:     1,
 		glyphs:    map[glyphKey]*atlasEntry{},
 		places:    map[placeKey]placement{},
 		runs:      map[runKey]*atlasEntry{},
@@ -93,6 +93,7 @@ func NewAtlasPool(opts AtlasPoolOptions) *AtlasPool {
 		transient: map[uint64]GlyphImage{},
 		recent:    map[uint64]uint64{},
 	}
+	p.frame.Store(1)
 	p.initAtlases()
 	return p
 }
@@ -263,7 +264,7 @@ func (p *AtlasPool) makeRoomKindLocked(kind int) {
 	if size.X > 0 && size.Y > 0 {
 		maxW, maxH := a.MaxPageDims()
 		if size.X > maxW || size.Y > maxH {
-			if id, reclaimed, changed := a.EnsurePageFor(size.X, size.Y, p.frame); changed {
+			if id, reclaimed, changed := a.EnsurePageFor(size.X, size.Y, p.frame.Load()); changed {
 				if reclaimed {
 					p.deletePageEntriesLocked(kind, id)
 				}
@@ -272,7 +273,7 @@ func (p *AtlasPool) makeRoomKindLocked(kind int) {
 		}
 	}
 	if !madeRoom {
-		if id, ok := a.ReclaimColdPage(p.frame); ok {
+		if id, ok := a.ReclaimColdPage(p.frame.Load()); ok {
 			p.deletePageEntriesLocked(kind, id)
 			madeRoom = true
 		}

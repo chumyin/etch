@@ -1,6 +1,9 @@
 package atlas
 
-import "image"
+import (
+	"image"
+	"sync/atomic"
+)
 
 // MaxAtlasSize is the largest width and height an atlas page grows to.
 const MaxAtlasSize = 4096
@@ -39,9 +42,9 @@ type Page struct {
 	active      bool
 	gen         uint64
 	version     uint64
-	pins        int32
-	lastUsed    uint64
-	usedArea    int
+	pins     int32
+	lastUsed atomic.Uint64
+	usedArea int
 
 	log       []atlasChange
 	shelves   []shelf
@@ -67,7 +70,7 @@ func (p *Page) init(bpp, w, h int, gen uint64, stagingOnly bool) {
 	p.active = true
 	p.gen = gen
 	p.version = 0
-	p.lastUsed = 0
+	p.lastUsed.Store(0)
 	p.usedArea = 0
 	p.shelves = p.shelves[:0]
 	p.transient = p.transient[:0]
@@ -112,7 +115,7 @@ func (p *Page) Pinned() bool { return p != nil && p.pins > 0 }
 func (p *Page) Pins() int32 { return p.pins }
 
 // LastUsed returns the highest frame stamp passed to Alloc or Touch.
-func (p *Page) LastUsed() uint64 { return p.lastUsed }
+func (p *Page) LastUsed() uint64 { return p.lastUsed.Load() }
 
 // UsedArea returns the cumulative padded pixel area allocated in lasting shelves.
 func (p *Page) UsedArea() int { return p.usedArea }
@@ -126,8 +129,14 @@ func (p *Page) TotalArea() int {
 }
 
 func (p *Page) touch(frame uint64) {
-	if frame > p.lastUsed {
-		p.lastUsed = frame
+	for {
+		cur := p.lastUsed.Load()
+		if frame <= cur {
+			return
+		}
+		if p.lastUsed.CompareAndSwap(cur, frame) {
+			return
+		}
 	}
 }
 
@@ -238,7 +247,7 @@ func (p *Page) reset(nextGen uint64) {
 	p.bottom = 0
 	p.top = p.H
 	p.usedArea = 0
-	p.lastUsed = 0
+	p.lastUsed.Store(0)
 	p.gen = nextGen
 	p.version++
 	p.log = p.log[:0]
@@ -252,7 +261,7 @@ func (p *Page) release(nextGen uint64) {
 	p.transient = nil
 	p.bottom, p.top = 0, 0
 	p.usedArea = 0
-	p.lastUsed = 0
+	p.lastUsed.Store(0)
 	p.gen = nextGen
 	p.version++
 	p.log = nil

@@ -116,7 +116,7 @@ func TestSharedAtlasPoolAcrossSystems(t *testing.T) {
 		t.Fatalf("mask did not hit across shared pool: m2=%+v m3=%+v calls=%d", m2, m3, calls)
 	}
 	// Promote via key 4243 so one system pins while the other triggers TrimMemory.
-	s2.pool.recent[4243] = s2.pool.frame - 1
+	s2.pool.recent[4243] = s2.pool.frame.Load() - 1
 	pinned := s2.Mask(4243, square(20, 99, &calls))
 	if !s1.Pin(pinned) {
 		t.Fatal("Pin failed across systems")

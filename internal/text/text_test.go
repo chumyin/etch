@@ -441,7 +441,7 @@ func TestMakeRoom(t *testing.T) {
 	var left int
 	for i := range 3 {
 		key := uint64(1000 + i)
-		s.pool.recent[key] = s.pool.frame - 1
+		s.pool.recent[key] = s.pool.frame.Load() - 1
 		if !s.Mask(key, square(300, 50, &calls)).OK {
 			left++
 		}
@@ -460,7 +460,7 @@ func TestMakeRoom(t *testing.T) {
 		t.Errorf("old mask invalid or not re-rasterized cleanly: %+v", g)
 	}
 	for i := range 3 {
-		s.pool.recent[uint64(1000+i)] = s.pool.frame - 1
+		s.pool.recent[uint64(1000+i)] = s.pool.frame.Load() - 1
 		if g := s.Mask(uint64(1000+i), square(300, 50, &calls)); !g.OK || s.maskPixel(g) != 50 {
 			t.Errorf("mask %d: %+v", i, g)
 		}
@@ -533,14 +533,15 @@ func TestUnkeep(t *testing.T) {
 	}
 	s.Unkeep([]uint64{1, 2, 9})
 	s.Mask(2, square(200, 2, &calls))
-	if e := s.pool.masks[1]; e == nil || e.used != 0 {
+	if e := s.pool.masks[1]; e == nil || e.used.Load() != 0 {
 		t.Errorf("mask 1 used = %v, want 0", e)
 	}
-	if e := s.pool.masks[2]; e == nil || e.used != s.pool.frame {
-		t.Errorf("mask 2 re-kept used = %v, want %d", e, s.pool.frame)
+	curF := s.pool.frame.Load()
+	if e := s.pool.masks[2]; e == nil || e.used.Load() != curF {
+		t.Errorf("mask 2 re-kept used = %v, want %d", e, curF)
 	}
-	if e := s.pool.masks[3]; e == nil || e.used != s.pool.frame {
-		t.Errorf("mask 3 still active used = %v, want %d", e, s.pool.frame)
+	if e := s.pool.masks[3]; e == nil || e.used.Load() != curF {
+		t.Errorf("mask 3 still active used = %v, want %d", e, curF)
 	}
 	s.EndFrame()
 }
@@ -557,9 +558,10 @@ func TestLeftOutCountsOnce(t *testing.T) {
 	}
 	// Mark keys 1, 2, 3 as repeated (lasting) candidates from an earlier frame.
 	s.BeginFrame()
-	s.pool.recent[1] = s.pool.frame - 1
-	s.pool.recent[2] = s.pool.frame - 1
-	s.pool.recent[3] = s.pool.frame - 1
+	curF := s.pool.frame.Load()
+	s.pool.recent[1] = curF - 1
+	s.pool.recent[2] = curF - 1
+	s.pool.recent[3] = curF - 1
 	if !s.Mask(1, draw(1)).OK {
 		t.Fatal("the first lasting mask does not fit")
 	}

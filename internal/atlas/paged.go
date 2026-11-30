@@ -384,15 +384,18 @@ func (pa *PagedAtlas) UnpinGen(page PageID, gen uint64) bool {
 // page's generation while keeping all other pages' coordinates and pins untouched.
 func (pa *PagedAtlas) ReclaimColdPage(curFrame uint64) (PageID, bool) {
 	var best *Page
+	var bestUsed uint64
 	for _, p := range pa.pages {
 		if !p.Active() || p.pins > 0 {
 			continue
 		}
-		if curFrame > 0 && p.lastUsed >= curFrame {
+		lu := p.lastUsed.Load()
+		if curFrame > 0 && lu >= curFrame {
 			continue
 		}
-		if best == nil || p.lastUsed < best.lastUsed || (p.lastUsed == best.lastUsed && p.ID < best.ID) {
+		if best == nil || lu < bestUsed || (lu == bestUsed && p.ID < best.ID) {
 			best = p
+			bestUsed = lu
 		}
 	}
 	if best == nil {
@@ -432,6 +435,7 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 	// pages plus newest unpinned pages if active > keepPages).
 	for pa.activeCount() > keepPages {
 		var victim *Page
+		var victimUsed uint64
 		for _, p := range pa.pages {
 			if !p.Active() || p.pins > 0 {
 				continue
@@ -440,8 +444,10 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 				// Keep page 0 unless forced to release all unpinned pages or downsize separately.
 				continue
 			}
-			if victim == nil || p.lastUsed < victim.lastUsed || (p.lastUsed == victim.lastUsed && p.ID > victim.ID) {
+			lu := p.lastUsed.Load()
+			if victim == nil || lu < victimUsed || (lu == victimUsed && p.ID > victim.ID) {
 				victim = p
+				victimUsed = lu
 			}
 		}
 		if victim == nil {

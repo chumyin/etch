@@ -46,26 +46,53 @@ func (p *Page) Changes(gen, version uint64) (rects []image.Rectangle, full bool)
 	return coalesceRects(p.changeBuf[:0], &p.changeAreas, tail), false
 }
 
+func unionRectInline(a, b image.Rectangle) (u image.Rectangle, area int) {
+	x0 := a.Min.X
+	if b.Min.X < x0 {
+		x0 = b.Min.X
+	}
+	y0 := a.Min.Y
+	if b.Min.Y < y0 {
+		y0 = b.Min.Y
+	}
+	x1 := a.Max.X
+	if b.Max.X > x1 {
+		x1 = b.Max.X
+	}
+	y1 := a.Max.Y
+	if b.Max.Y > y1 {
+		y1 = b.Max.Y
+	}
+	return image.Rectangle{Min: image.Point{X: x0, Y: y0}, Max: image.Point{X: x1, Y: y1}}, (x1 - x0) * (y1 - y0)
+}
+
 func coalesceRects(dst []image.Rectangle, areas *[maxCoalesceRects]int, log []atlasChange) []image.Rectangle {
 	for _, c := range log {
 		r := c.r
-		ra := rectArea(r)
+		ra := (r.Max.X - r.Min.X) * (r.Max.Y - r.Min.Y)
 		if ra <= 0 {
 			continue
 		}
 		bestIdx := -1
 		bestWaste := int(^uint(0) >> 1)
-		for i := range dst {
-			u := dst[i].Union(r)
-			waste := rectArea(u) - areas[i] - ra
+		var bestU image.Rectangle
+		var bestUA int
+		for i := len(dst) - 1; i >= 0; i-- {
+			u, ua := unionRectInline(dst[i], r)
+			waste := ua - areas[i] - ra
 			if waste < bestWaste {
 				bestWaste = waste
 				bestIdx = i
+				bestU = u
+				bestUA = ua
+				if waste <= 0 {
+					break
+				}
 			}
 		}
 		if bestIdx >= 0 && bestWaste <= mergeWasteSlop {
-			dst[bestIdx] = dst[bestIdx].Union(r)
-			areas[bestIdx] = rectArea(dst[bestIdx])
+			dst[bestIdx] = bestU
+			areas[bestIdx] = bestUA
 			continue
 		}
 		if len(dst) < maxCoalesceRects {
@@ -76,38 +103,41 @@ func coalesceRects(dst []image.Rectangle, areas *[maxCoalesceRects]int, log []at
 		}
 		// Full bucket array: compare adding r into bestIdx vs merging the
 		// tightest existing pair (pa, pb) to free a bucket for r.
-		pa, pb, pairWaste := bestMergePair(dst, areas)
+		pa, pb, pairWaste, pu, pua := bestMergePair(dst, areas)
 		if pa >= 0 && pairWaste < bestWaste {
-			dst[pa] = dst[pa].Union(dst[pb])
-			areas[pa] = rectArea(dst[pa])
+			dst[pa] = pu
+			areas[pa] = pua
 			dst[pb] = r
 			areas[pb] = ra
 		} else {
-			dst[bestIdx] = dst[bestIdx].Union(r)
-			areas[bestIdx] = rectArea(dst[bestIdx])
+			dst[bestIdx] = bestU
+			areas[bestIdx] = bestUA
 		}
 	}
 	return dst
 }
 
-func bestMergePair(rects []image.Rectangle, areas *[maxCoalesceRects]int) (a, b, waste int) {
+func bestMergePair(rects []image.Rectangle, areas *[maxCoalesceRects]int) (a, b, waste int, bestU image.Rectangle, bestUA int) {
 	a, b = -1, -1
 	waste = int(^uint(0) >> 1)
 	for i := range rects {
 		ri := rects[i]
 		ai := areas[i]
 		for j := i + 1; j < len(rects); j++ {
-			w := rectArea(ri.Union(rects[j])) - ai - areas[j]
+			u, ua := unionRectInline(ri, rects[j])
+			w := ua - ai - areas[j]
 			if w < waste {
 				waste = w
 				a, b = i, j
+				bestU = u
+				bestUA = ua
 				if waste <= 0 {
-					return a, b, waste
+					return a, b, waste, bestU, bestUA
 				}
 			}
 		}
 	}
-	return a, b, waste
+	return a, b, waste, bestU, bestUA
 }
 
 func rectArea(r image.Rectangle) int {

@@ -1031,14 +1031,15 @@ func (s *System) EndFrame() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pool.mu.Lock()
+	curFrame := s.pool.frame.Load()
 	for k, f := range s.pool.recent {
 		// Windows take turns: a mask drawn again within a few frames is
 		// probably drawn by every frame of its window.
-		if s.pool.frame-f >= 8 {
+		if curFrame-f >= 8 {
 			delete(s.pool.recent, k)
 		}
 	}
-	s.pool.frame++
+	s.pool.frame.Store(curFrame + 1)
 	s.pool.mu.Unlock()
 
 	s.frame++
