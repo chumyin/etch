@@ -55,6 +55,58 @@ type accessElement struct {
 	header  uint64
 }
 
+type accessScratch struct {
+	objs      []id
+	children  [][]uint64
+	childObjs [][]id
+	top       []id
+	topIDs    []uint64
+	fresh     map[uint64]bool
+	live      map[uint64]bool
+	grafted   map[*window]bool
+	headers   []uint64
+	rows      []id
+	rowIDs    []uint64
+	shown     []id
+	shownIDs  []uint64
+	chosen    []id
+	chosenIDs []uint64
+	cells     []id
+	cellIDs   []uint64
+	linked    []id
+}
+
+func (sc *accessScratch) prepareTree(n int) {
+	if cap(sc.objs) < n {
+		sc.objs = make([]id, n)
+	} else {
+		sc.objs = sc.objs[:n]
+	}
+	if cap(sc.children) < n {
+		grown := make([][]uint64, n)
+		copy(grown, sc.children)
+		sc.children = grown
+	} else {
+		sc.children = sc.children[:n]
+	}
+	if cap(sc.childObjs) < n {
+		grown := make([][]id, n)
+		copy(grown, sc.childObjs)
+		sc.childObjs = grown
+	} else {
+		sc.childObjs = sc.childObjs[:n]
+	}
+	for i := range n {
+		sc.children[i] = sc.children[i][:0]
+		sc.childObjs[i] = sc.childObjs[i][:0]
+	}
+	sc.top = sc.top[:0]
+	sc.topIDs = sc.topIDs[:0]
+	clear(sc.fresh)
+	clear(sc.live)
+	clear(sc.grafted)
+}
+
 var (
 	accessOnce     sync.Once
 	postAccessNote uintptr // NSAccessibilityPostNotification
@@ -685,7 +737,9 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 			s.elements = map[uint64]*accessElement{}
 		}
 		changed := false
-		objs := make([]id, len(tree.Nodes))
+		sc := &s.accessScratch
+		sc.prepareTree(len(tree.Nodes))
+		objs := sc.objs
 		var valueChanged, busyChanged []id
 		// Text fields whose selection alone moved, and how.
 		type moved struct {
@@ -693,7 +747,6 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 			c   platform.TextSelectionChange
 		}
 		var selMoved []moved
-		fresh := map[uint64]bool{}
 		for i, n := range tree.Nodes {
 			// VoiceOver reads no chosen state of a cell (AXSelected), nor
 			// its change: a chosen cell says it after its name, as
@@ -707,7 +760,10 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 			}
 			el := s.elements[n.ID]
 			if el == nil {
-				fresh[n.ID] = true
+				if sc.fresh == nil {
+					sc.fresh = map[uint64]bool{}
+				}
+				sc.fresh[n.ID] = true
 				el = &accessElement{obj: send(send(class("EtchAccessibilityElement"), "alloc"), "init"), s: s}
 				s.elements[n.ID] = el
 				s.w.b.byAccess[el.obj] = el
@@ -731,10 +787,10 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 		if s.w.closed || s.accessDead {
 			return
 		}
-		children := make([][]uint64, len(tree.Nodes))
-		childObjs := make([][]id, len(tree.Nodes))
-		var top []id
-		var topIDs []uint64
+		children := sc.children
+		childObjs := sc.childObjs
+		top := sc.top
+		topIDs := sc.topIDs
 		for i, n := range tree.Nodes {
 			if n.Parent < 0 || n.Parent >= len(tree.Nodes) {
 				top = append(top, objs[i])
@@ -744,7 +800,7 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 			children[n.Parent] = append(children[n.Parent], n.ID)
 			childObjs[n.Parent] = append(childObjs[n.Parent], objs[i])
 		}
-		grafted := map[*window]bool{}
+		sc.top, sc.topIDs = top, topIDs
 		for i, n := range tree.Nodes {
 			el := s.elements[n.ID]
 			parent := s.view
@@ -757,12 +813,15 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 			}
 			// An embedded view is inside the element showing it.
 			var embedded *window
-			if v, ok := n.View.(*window); ok && v.host == s.w && !v.closed && !grafted[v] {
-				embedded, grafted[v] = v, true
+			if v, ok := n.View.(*window); ok && v.host == s.w && !v.closed && !sc.grafted[v] {
+				if sc.grafted == nil {
+					sc.grafted = map[*window]bool{}
+				}
+				embedded, sc.grafted[v] = v, true
 				v.accessParent = el.obj
 			}
 			if !slices.Equal(el.children, children[i]) || el.view != embedded {
-				el.children, el.view = children[i], embedded
+				el.children, el.view = append(el.children[:0], children[i]...), embedded
 				kids := childObjs[i]
 				if embedded != nil {
 					kids = append([]id{embedded.embeddedView}, kids...)
@@ -775,7 +834,7 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 			return
 		}
 		for _, v := range s.w.embeddedViews {
-			if !grafted[v] {
+			if !sc.grafted[v] {
 				v.accessParent = 0
 			}
 		}
@@ -793,20 +852,26 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 			el := s.elements[n.ID]
 			// The column headers, in the first row that has them, which
 			// VoiceOver reads with the cells of their columns.
-			var headers []uint64
+			headers := sc.headers[:0]
 			for _, rid := range children[i] {
 				for _, cid := range s.elements[rid].children {
 					if s.elements[cid].node.Role == platform.RoleColumnHeader {
 						headers = append(headers, cid)
 					}
 				}
-				if headers != nil {
+				if len(headers) > 0 {
 					break
 				}
 			}
-			el.headers = headers
-			var rows, shown, chosen []id
-			var rowIDs, shownIDs, chosenIDs []uint64
+			sc.headers = headers
+			if len(headers) == 0 {
+				el.headers = el.headers[:0]
+			} else if !slices.Equal(el.headers, headers) {
+				el.headers = append(el.headers[:0], headers...)
+			}
+			rows, rowIDs := sc.rows[:0], sc.rowIDs[:0]
+			shown, shownIDs := sc.shown[:0], sc.shownIDs[:0]
+			chosen, chosenIDs := sc.chosen[:0], sc.chosenIDs[:0]
 			itemsSet := 0
 			for _, cid := range children[i] {
 				c := s.elements[cid]
@@ -839,7 +904,7 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 				// A row holding a chosen cell is chosen, as NSTableView
 				// tells the cells chosen by their rows: VoiceOver reads a
 				// table's choice by them.
-				byCells := c.node.Role == platform.RoleRow && s.placeCells(c, index+1, headers) && !chooses(c.node)
+				byCells := c.node.Role == platform.RoleRow && s.placeCells(c, index+1, el.headers) && !chooses(c.node)
 				if byCells != c.cellRow {
 					c.cellRow = byCells
 					send(c.obj, "setAccessibilitySelected:", boolArg(byCells || chooses(c.node) && c.node.States&platform.AccessChecked != 0))
@@ -849,6 +914,9 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 					chosenIDs = append(chosenIDs, cid)
 				}
 			}
+			sc.rows, sc.rowIDs = rows, rowIDs
+			sc.shown, sc.shownIDs = shown, shownIDs
+			sc.chosen, sc.chosenIDs = chosen, chosenIDs
 			count := n.SetSize
 			if count == 0 {
 				count = n.RowCount
@@ -860,24 +928,24 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 				el.count = count
 				send(el.obj, "setAccessibilityRowCount:", uintptr(count))
 			}
-			if fresh[n.ID] || !slices.Equal(el.rows, rowIDs) {
-				el.rows = rowIDs
+			isFresh := sc.fresh[n.ID]
+			if isFresh || !slices.Equal(el.rows, rowIDs) {
+				el.rows = append(el.rows[:0], rowIDs...)
 				send(el.obj, "setAccessibilityRows:", uintptr(nsArray(rows...)))
 			}
-			if fresh[n.ID] || !slices.Equal(el.shown, shownIDs) {
-				el.shown = shownIDs
+			if isFresh || !slices.Equal(el.shown, shownIDs) {
+				el.shown = append(el.shown[:0], shownIDs...)
 				send(el.obj, "setAccessibilityVisibleRows:", uintptr(nsArray(shown...)))
 			}
-			if fresh[n.ID] || !slices.Equal(el.chosen, chosenIDs) {
-				if !fresh[n.ID] { // a new list's choice did not change
+			if isFresh || !slices.Equal(el.chosen, chosenIDs) {
+				if !isFresh { // a new list's choice did not change
 					selectionChanged = append(selectionChanged, el)
 				}
-				el.chosen = chosenIDs
+				el.chosen = append(el.chosen[:0], chosenIDs...)
 				send(el.obj, "setAccessibilitySelectedRows:", uintptr(nsArray(chosen...)))
 			}
 			// The cells chosen, as a grid's selected gridcells, in its rows.
-			var cells []id
-			var cellIDs []uint64
+			cells, cellIDs := sc.cells[:0], sc.cellIDs[:0]
 			for _, rid := range children[i] {
 				for _, cid := range s.elements[rid].children {
 					if c := s.elements[cid]; cell(c.node.Role) && chooses(c.node) && c.node.States&platform.AccessChecked != 0 {
@@ -885,8 +953,9 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 					}
 				}
 			}
+			sc.cells, sc.cellIDs = cells, cellIDs
 			if !slices.Equal(el.chosenCells, cellIDs) {
-				if !fresh[n.ID] {
+				if !isFresh {
 					cellsChanged = append(cellsChanged, el)
 					// The cells whose choice changed tell it too, as
 					// WebKit's gridcells do; VoiceOver reads it of
@@ -895,7 +964,7 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 					for _, cid := range cellIDs {
 						if !slices.Contains(el.chosenCells, cid) {
 							cellsChanged = append(cellsChanged, s.elements[cid])
-							if cid != tree.Focus && !fresh[cid] && tree.Selected != "" {
+							if cid != tree.Focus && !sc.fresh[cid] && tree.Selected != "" {
 								chosenNews = append(chosenNews, s.elements[cid].node.Label)
 							}
 						}
@@ -906,7 +975,7 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 						}
 					}
 				}
-				el.chosenCells = cellIDs
+				el.chosenCells = append(el.chosenCells[:0], cellIDs...)
 				send(el.obj, "setAccessibilitySelectedCells:", uintptr(nsArray(cells...)))
 			}
 		}
@@ -916,19 +985,23 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 		if s.topLevel == 0 || !slices.Equal(s.topIDs, topIDs) {
 			release(s.topLevel)
 			s.topLevel = retain(nsArray(top...))
-			s.topIDs = topIDs
+			s.topIDs = append(s.topIDs[:0], topIDs...)
 		}
-		live := make(map[uint64]bool, len(tree.Nodes))
-		for _, n := range tree.Nodes {
-			live[n.ID] = true
-		}
-		for nid, el := range s.elements {
-			if !live[nid] {
-				postNote(el.obj, "AXUIElementDestroyed")
-				delete(s.w.b.byAccess, el.obj)
-				release(el.obj)
-				delete(s.elements, nid)
-				changed = true
+		if len(s.elements) != len(tree.Nodes) || len(sc.fresh) > 0 {
+			if sc.live == nil {
+				sc.live = make(map[uint64]bool, len(tree.Nodes))
+			}
+			for _, n := range tree.Nodes {
+				sc.live[n.ID] = true
+			}
+			for nid, el := range s.elements {
+				if !sc.live[nid] {
+					postNote(el.obj, "AXUIElementDestroyed")
+					delete(s.w.b.byAccess, el.obj)
+					release(el.obj)
+					delete(s.elements, nid)
+					changed = true
+				}
 			}
 		}
 		if s.w.closed || s.accessDead {
@@ -937,17 +1010,18 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 		// What the elements control (aria-controls), among those left.
 		for _, n := range tree.Nodes {
 			el := s.elements[n.ID]
-			if el == nil || len(n.Controls) == 0 && el.linked == nil {
+			if el == nil || len(n.Controls) == 0 && len(el.linked) == 0 {
 				continue
 			}
-			var linked []id
+			linked := sc.linked[:0]
 			for _, cid := range n.Controls {
 				if c := s.elements[cid]; c != nil {
 					linked = append(linked, c.obj)
 				}
 			}
+			sc.linked = linked
 			if !slices.Equal(el.linked, linked) {
-				el.linked = linked
+				el.linked = append(el.linked[:0], linked...)
 				send(el.obj, "setAccessibilityLinkedUIElements:", uintptr(nsArray(linked...)))
 			}
 		}
@@ -977,7 +1051,10 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 				postNote(el.obj, "AXFocusedUIElementChanged")
 			}
 		}
-		for _, text := range slices.Concat(chosenNews, tree.Announcements) {
+		for _, text := range chosenNews {
+			announce(s.w.b.app, text, false)
+		}
+		for _, text := range tree.Announcements {
 			announce(s.w.b.app, text, false)
 		}
 		for _, text := range tree.Alerts {
@@ -1004,7 +1081,7 @@ func (s *surface) destroyAccess() {
 
 func (s *surface) releaseAccessTree() {
 	elements, top := s.elements, s.topLevel
-	s.elements, s.topLevel, s.topIDs, s.access = nil, 0, nil, platform.AccessTree{}
+	s.elements, s.topLevel, s.topIDs, s.access, s.accessScratch = nil, 0, nil, platform.AccessTree{}, accessScratch{}
 	for _, v := range s.w.embeddedViews {
 		v.accessParent = 0
 	}

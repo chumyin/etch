@@ -204,6 +204,7 @@ type surface struct {
 	accessDead      bool
 	accessNow       func() time.Time
 	accessVoiceOver func() bool
+	accessScratch   accessScratch
 	dataDrag        *macDataSource
 	dragOperation   transfer.Operation
 	// placed are where the content shows the window's embedded views under
