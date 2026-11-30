@@ -1,5 +1,11 @@
 package atlas
 
+import "sync/atomic"
+
+// MaxPages is the hard upper bound on tracked pages inside a PagedAtlas so GPU
+// texture tables stay fixed-size across backends.
+const MaxPages = 64
+
 // Options configures a PagedAtlas. Zero fields use defaults tuned for L0 glyph
 // and shape sheets (InitialSize 256, MaxPageSize 1024, MaxPages 16, BPP 1).
 type Options struct {
@@ -26,13 +32,14 @@ type Stats struct {
 // with reference-counted page pinning and coalesced multi-rect dirty tracking.
 // Caller synchronizes access (typically atlas pool mutex).
 type PagedAtlas struct {
-	opts      Options
-	pages     []*Page
-	nextGen   uint64
-	evictions uint64
+	opts        Options
+	pages       []*Page
+	nextGen     uint64
+	evictions   uint64
+	repackEpoch atomic.Uint64
 }
 
-// NewPaged constructs a PagedAtlas with opts.
+// NewPaged constructs a PagedAtlas with opts (MaxPages clamped to [1, MaxPages]).
 func NewPaged(opts Options) *PagedAtlas {
 	if opts.BPP != 1 && opts.BPP != 4 {
 		opts.BPP = 1
@@ -48,6 +55,7 @@ func NewPaged(opts Options) *PagedAtlas {
 	if opts.MaxPages <= 0 {
 		opts.MaxPages = 16
 	}
+	opts.MaxPages = min(opts.MaxPages, MaxPages)
 	pa := &PagedAtlas{
 		opts:    opts,
 		nextGen: 1,
@@ -193,7 +201,7 @@ func (pa *PagedAtlas) AllocTransient(w, h int) (Slot, bool) {
 	return Slot{}, false
 }
 
-// EnsurePageFor guarantees an active page can hold at least minW×minH pixels
+// EnsurePageFor guarantees an active page can allocate a padded minW×minH box
 // (clamped to MaxAtlasSize). It reports addedOrReclaimed=true only when it
 // opened a new page or reclaimed/resized an existing page (so callers know room
 // was actually created), and didReclaim=true with reclaimed set when an existing
@@ -203,7 +211,7 @@ func (pa *PagedAtlas) EnsurePageFor(minW, minH int, curFrame uint64) (reclaimed 
 		return 0, false, false
 	}
 	for _, p := range pa.pages {
-		if p.Active() && p.W >= minW && p.H >= minH {
+		if p.canFitPadded(minW, minH) {
 			return 0, false, false
 		}
 	}
@@ -213,12 +221,14 @@ func (pa *PagedAtlas) EnsurePageFor(minW, minH int, curFrame uint64) (reclaimed 
 		return 0, false, true
 	}
 	if id, okVictim := pa.findVictimPage(curFrame); okVictim {
-		pa.pages[id].init(pa.opts.BPP, pw, ph, pa.allocGen())
+		p := pa.pages[id]
+		p.init(pa.opts.BPP, max(pw, p.W), max(ph, p.H), pa.allocGen())
 		pa.evictions++
 		return id, true, true
 	}
 	if id, okVictim := pa.findVictimPage(0); okVictim {
-		pa.pages[id].init(pa.opts.BPP, pw, ph, pa.allocGen())
+		p := pa.pages[id]
+		p.init(pa.opts.BPP, max(pw, p.W), max(ph, p.H), pa.allocGen())
 		pa.evictions++
 		return id, true, true
 	}
@@ -266,25 +276,91 @@ func (pa *PagedAtlas) PinGen(page PageID, gen uint64) bool {
 	if p == nil || p.gen != gen {
 		return false
 	}
-	p.pins++
+	p.pins.Add(1)
 	return true
 }
 
 // UnpinGen decrements page's pin count only when page is active at generation gen.
 func (pa *PagedAtlas) UnpinGen(page PageID, gen uint64) bool {
 	p := pa.Page(page)
-	if p == nil || p.gen != gen || p.pins <= 0 {
+	if p == nil || p.gen != gen {
 		return false
 	}
-	p.pins--
-	return true
+	for {
+		cur := p.pins.Load()
+		if cur <= 0 {
+			return false
+		}
+		if p.pins.CompareAndSwap(cur, cur-1) {
+			return true
+		}
+	}
+}
+
+// PinBatch increments pins for all valid slots whose page generation matches,
+// returning how many pins succeeded.
+func (pa *PagedAtlas) PinBatch(slots []Slot) int {
+	pinned := 0
+	for _, s := range slots {
+		if pa.PinGen(s.Page, s.Gen) {
+			pinned++
+		}
+	}
+	return pinned
+}
+
+// UnpinBatch decrements pins for all valid slots whose page generation matches,
+// returning how many unpins succeeded.
+func (pa *PagedAtlas) UnpinBatch(slots []Slot) int {
+	unpinned := 0
+	for _, s := range slots {
+		if pa.UnpinGen(s.Page, s.Gen) {
+			unpinned++
+		}
+	}
+	return unpinned
+}
+
+// RepackEpoch increments whenever a pinned page must be forcibly evicted so
+// retained scene/text callers know to re-emit invalidatable chunks.
+func (pa *PagedAtlas) RepackEpoch() uint64 {
+	return pa.repackEpoch.Load()
+}
+
+// EvictColdestPinned reclaims the oldest pinned active page when all pages are
+// pinned and allocation needs room, resetting its pins and advancing RepackEpoch.
+func (pa *PagedAtlas) EvictColdestPinned(minW, minH int) (id PageID, repackEpoch uint64, ok bool) {
+	var best *Page
+	var bestUsed uint64
+	for _, p := range pa.pages {
+		if !p.Active() || p.pins.Load() <= 0 {
+			continue
+		}
+		lu := p.lastUsed.Load()
+		if best == nil || lu < bestUsed || (lu == bestUsed && p.ID < best.ID) {
+			best = p
+			bestUsed = lu
+		}
+	}
+	if best == nil {
+		return 0, pa.repackEpoch.Load(), false
+	}
+	best.pins.Store(0)
+	if minW > 0 && minH > 0 && (best.W < minW || best.H < minH) {
+		pw, ph := pa.oversizedDims(minW, minH)
+		best.init(pa.opts.BPP, max(pw, best.W), max(ph, best.H), pa.allocGen())
+	} else {
+		best.reset(pa.allocGen())
+	}
+	pa.evictions++
+	return best.ID, pa.repackEpoch.Add(1), true
 }
 
 func (pa *PagedAtlas) findVictimPage(curFrame uint64) (PageID, bool) {
 	var best *Page
 	var bestUsed uint64
 	for _, p := range pa.pages {
-		if !p.Active() || p.pins > 0 {
+		if !p.Active() || p.pins.Load() > 0 {
 			continue
 		}
 		lu := p.lastUsed.Load()
@@ -329,7 +405,7 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 	keepPages = max(keepPages, 0)
 	if keepPages == 0 && pa.opts.LazyFirstPage {
 		for _, p := range pa.pages {
-			if p.Active() && p.pins == 0 {
+			if p.Active() && p.pins.Load() == 0 {
 				p.release(pa.allocGen())
 				pa.evictions++
 				reclaimed = append(reclaimed, p.ID)
@@ -345,7 +421,7 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 		var victim *Page
 		var victimUsed uint64
 		for _, p := range pa.pages {
-			if !p.Active() || p.pins > 0 {
+			if !p.Active() || p.pins.Load() > 0 {
 				continue
 			}
 			if keepPages > 0 && p.ID == 0 {
@@ -366,7 +442,7 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 		reclaimed = append(reclaimed, victim.ID)
 	}
 
-	if p0 := pa.Page(0); p0 != nil && p0.pins == 0 && (p0.W > pa.opts.InitialSize || p0.H > pa.opts.InitialSize) {
+	if p0 := pa.Page(0); p0 != nil && p0.pins.Load() == 0 && (p0.W > pa.opts.InitialSize || p0.H > pa.opts.InitialSize) {
 		p0.init(pa.opts.BPP, pa.opts.InitialSize, pa.opts.InitialSize, pa.allocGen())
 		pa.evictions++
 		reclaimed = append(reclaimed, p0.ID)
@@ -377,7 +453,7 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 
 func (pa *PagedAtlas) trimTrailingInactive() {
 	n := len(pa.pages)
-	for n > 0 && !pa.pages[n-1].Active() && pa.pages[n-1].pins == 0 {
+	for n > 0 && !pa.pages[n-1].Active() && pa.pages[n-1].pins.Load() == 0 {
 		n--
 	}
 	pa.pages = pa.pages[:n]
@@ -387,7 +463,7 @@ func (pa *PagedAtlas) trimTrailingInactive() {
 // device loss / full font-rendering reconfiguration).
 func (pa *PagedAtlas) ForceReset() {
 	for _, p := range pa.pages {
-		p.pins = 0
+		p.pins.Store(0)
 	}
 	if pa.opts.LazyFirstPage {
 		pa.pages = pa.pages[:0]
@@ -410,9 +486,9 @@ func (pa *PagedAtlas) Stats() Stats {
 			continue
 		}
 		st.ActivePages++
-		if p.pins > 0 {
+		if pins := p.pins.Load(); pins > 0 {
 			st.PinnedPages++
-			st.PinnedSlots += p.pins
+			st.PinnedSlots += pins
 		}
 		st.UsedArea += p.usedArea
 		st.TotalArea += p.W * p.H

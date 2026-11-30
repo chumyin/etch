@@ -2,6 +2,7 @@ package atlas
 
 import (
 	"image"
+	"sync"
 	"testing"
 )
 
@@ -203,5 +204,192 @@ func TestPagedAtlasShrinkFreesBackingAndBumpsGenOnceInEnsurePageFor(t *testing.T
 	}
 	if got := cap(pa.Page(0).Pix); got > 256*256*2 {
 		t.Fatalf("Shrink leaked oversized backing cap: %d", got)
+	}
+}
+
+func TestPagedAtlasClampsMaxPages(t *testing.T) {
+	pa := NewPaged(Options{
+		BPP:         1,
+		InitialSize: 64,
+		MaxPageSize: 128,
+		MaxPages:    128,
+	})
+	if got := pa.Options().MaxPages; got != MaxPages {
+		t.Fatalf("Options().MaxPages = %d, want %d", got, MaxPages)
+	}
+}
+
+func TestPageAppendChangesAndPinBatchConcurrentRace(t *testing.T) {
+	pa := NewPaged(Options{
+		BPP:         1,
+		InitialSize: 256,
+		MaxPageSize: 256,
+		MaxPages:    4,
+	})
+	var slots []Slot
+	pix := make([]byte, 8*8)
+	for i := range pix {
+		pix[i] = byte(i + 1)
+	}
+	for range 32 {
+		s, ok := pa.Alloc(8, 8, 1)
+		if !ok {
+			t.Fatal("alloc failed")
+		}
+		pa.Put(s, pix, 8)
+		slots = append(slots, s)
+	}
+
+	var mu sync.RWMutex
+	var wg sync.WaitGroup
+	// Concurrent renderers holding RLock reading AppendChanges + PinBatch/UnpinBatch
+	// while a writer acquires Lock for Put (matching AtlasPool locking).
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var scratch ChangeScratch
+			var dst []image.Rectangle
+			var gen, ver uint64
+			for range 100 {
+				mu.RLock()
+				p := pa.Page(0)
+				if p != nil {
+					dst, gen, ver, _ = p.AppendChanges(dst[:0], &scratch, gen, ver)
+				}
+				pa.PinBatch(slots)
+				pa.UnpinBatch(slots)
+				mu.RUnlock()
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range 50 {
+			mu.Lock()
+			pa.Put(slots[i%len(slots)], pix, 8)
+			mu.Unlock()
+		}
+	}()
+	wg.Wait()
+	if got := pa.PinBatch(slots); got != len(slots) {
+		t.Fatalf("PinBatch(slots) = %d, want %d", got, len(slots))
+	}
+	if got := pa.UnpinBatch(slots); got != len(slots) {
+		t.Fatalf("UnpinBatch(slots) = %d, want %d", got, len(slots))
+	}
+	if p := pa.Page(0); p.Pinned() {
+		t.Fatalf("page 0 still pinned after UnpinBatch: pins=%d", p.Pins())
+	}
+}
+
+func TestPagedAtlasEnsurePageForReclaimsAndGrowsColdPageWhenFittingFull(t *testing.T) {
+	pa := NewPaged(Options{
+		BPP:         1,
+		InitialSize: 64,
+		MaxPageSize: 128,
+		MaxPages:    2,
+	})
+	// Page 0: small initial page at frame 1 (cold, unpinned).
+	s0, ok := pa.Alloc(16, 16, 1)
+	if !ok || s0.Page != 0 {
+		t.Fatalf("initial alloc = %+v ok=%v", s0, ok)
+	}
+	// Open page 1 sized >= 200x200 at frame 10, fill it, and pin it.
+	_, didReclaim, added := pa.EnsurePageFor(200, 200, 10)
+	if didReclaim || !added {
+		t.Fatalf("first EnsurePageFor = (reclaim=%v, added=%v), want false, true", didReclaim, added)
+	}
+	var p1Slots []Slot
+	for range 4 {
+		s, ok := pa.Alloc(96, 96, 10)
+		if !ok || s.Page != 1 {
+			t.Fatalf("alloc on page 1 = %+v ok=%v", s, ok)
+		}
+		p1Slots = append(p1Slots, s)
+	}
+	pa.PinBatch(p1Slots)
+
+	// Now page 1 is 256x256 (fits 200x200 by dimensions) but is FULL and pinned;
+	// page 0 is 64x64, cold (frame 1), unpinned.
+	// EnsurePageFor(200, 200, 20) must reclaim & grow page 0 rather than thinking page 1 suffices.
+	reclaimedID, didReclaim, changed := pa.EnsurePageFor(200, 200, 20)
+	if !didReclaim || !changed || reclaimedID != 0 {
+		t.Fatalf("EnsurePageFor(200, 200, 20) = (id=%d, reclaim=%v, changed=%v), want (0, true, true)", reclaimedID, didReclaim, changed)
+	}
+	if _, ok := pa.Alloc(199, 199, 20); !ok {
+		t.Fatal("Alloc(199, 199) failed after EnsurePageFor")
+	}
+}
+
+func TestPageCompactLogPreservesIncrementalUpdatesOver600Puts(t *testing.T) {
+	pa := NewPaged(Options{
+		BPP:         1,
+		InitialSize: 512,
+		MaxPageSize: 512,
+		MaxPages:    1,
+	})
+	p := pa.Page(0)
+	gen := p.Generation()
+	var scratch ChangeScratch
+	// Flush initial state so reader sits at current version.
+	_, gen, ver, _ := p.AppendChanges(nil, &scratch, gen, 0)
+
+	pix := make([]byte, 8*8)
+	for i := range pix {
+		pix[i] = 0x7f
+	}
+	for i := range 650 {
+		s, ok := pa.Alloc(8, 8, 1)
+		if !ok {
+			t.Fatalf("alloc %d failed", i)
+		}
+		pa.Put(s, pix, 8)
+	}
+
+	rects, nextGen, nextVer, full := p.AppendChanges(nil, &scratch, gen, ver)
+	if full {
+		t.Fatalf("AppendChanges forced full=true after 650 puts; want coalesced incremental rects")
+	}
+	if len(rects) == 0 || nextVer <= ver || nextGen != gen {
+		t.Fatalf("unexpected AppendChanges result: len=%d gen=%d->%d ver=%d->%d", len(rects), gen, nextGen, ver, nextVer)
+	}
+}
+
+func TestPagedAtlasEvictColdestPinnedBumpsRepackEpoch(t *testing.T) {
+	pa := NewPaged(Options{
+		BPP:         1,
+		InitialSize: 64,
+		MaxPageSize: 64,
+		MaxPages:    2,
+	})
+	s0, ok := pa.Alloc(48, 48, 5)
+	if !ok || s0.Page != 0 {
+		t.Fatalf("alloc 0 = %+v ok=%v", s0, ok)
+	}
+	s1, ok := pa.Alloc(48, 48, 10)
+	if !ok || s1.Page != 1 {
+		t.Fatalf("alloc 1 = %+v ok=%v", s1, ok)
+	}
+	pa.PinBatch([]Slot{s0, s1})
+
+	if _, ok := pa.Alloc(48, 48, 11); ok {
+		t.Fatal("unexpected Alloc success when both pages are full")
+	}
+	if _, ok := pa.ReclaimColdPage(11); ok {
+		t.Fatal("ReclaimColdPage succeeded while all pages pinned")
+	}
+
+	e0 := pa.RepackEpoch()
+	id, e1, ok := pa.EvictColdestPinned(0, 0)
+	if !ok || id != 0 {
+		t.Fatalf("EvictColdestPinned = (id=%d, epoch=%d, ok=%v), want (0, >%d, true)", id, e1, ok, e0)
+	}
+	if e1 != e0+1 || pa.RepackEpoch() != e1 {
+		t.Fatalf("RepackEpoch = %d (returned %d), want %d", pa.RepackEpoch(), e1, e0+1)
+	}
+	if _, ok := pa.Alloc(48, 48, 12); !ok {
+		t.Fatal("Alloc failed even after EvictColdestPinned")
 	}
 }

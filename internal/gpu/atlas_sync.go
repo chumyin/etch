@@ -42,12 +42,15 @@ type kindSyncState struct {
 // AtlasSync incrementally synchronizes Mask, Shape, and Color PagedAtlases into
 // a GPU or CPU texture backend with zero steady-state allocations.
 type AtlasSync struct {
-	kinds [3]kindSyncState
+	kinds   [3]kindSyncState
+	scratch atlas.ChangeScratch
+	rectBuf []image.Rectangle
 }
 
 // Reset invalidates all tracked GPU page versions (e.g. after device loss or purge recovery).
 func (s *AtlasSync) Reset() {
 	s.kinds = [3]kindSyncState{}
+	s.rectBuf = s.rectBuf[:0]
 }
 
 // ResetKind invalidates tracked page versions for a single AtlasKind.
@@ -145,7 +148,9 @@ func (s *AtlasSync) SyncKind(kind scene.AtlasKind, pa *atlas.PagedAtlas, uploade
 			stats.FullPages++
 			stats.UploadedBytes += uint64(stride * p.H)
 		} else {
-			rects, full := p.Changes(ps.gen, ps.version)
+			var full bool
+			s.rectBuf, _, _, full = p.AppendChanges(s.rectBuf[:0], &s.scratch, ps.gen, ps.version)
+			rects := s.rectBuf
 			stride := p.W * p.BPP
 			if full {
 				fullRect := image.Rect(0, 0, p.W, p.H)

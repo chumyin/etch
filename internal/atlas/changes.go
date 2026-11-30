@@ -13,20 +13,28 @@ const (
 // padding gap) coalesce when their union adds negligible wasted area.
 const mergeWasteSlop = 256
 
-// Changes returns the dirty rectangles updated since version on generation gen,
-// coalesced into at most maxUploadRects tight rectangles without heap allocations.
-// It reports full=true when generation changed or history wrapped.
-//
-// The returned slice aliases internal Page storage until the next Changes call.
-func (p *Page) Changes(gen, version uint64) (rects []image.Rectangle, full bool) {
-	if p == nil || !p.active || gen != p.gen {
-		return nil, true
+// ChangeScratch holds caller-owned temporary buffers for zero-alloc,
+// read-lock-safe Page.AppendChanges calls across concurrent windows/readers.
+type ChangeScratch struct {
+	areas [maxCoalesceRects]int
+}
+
+// AppendChanges appends the dirty rectangles updated since (gen, version) into
+// dst without mutating Page state (safe under shared RLock) and returns the
+// updated slice, current page generation, current page version, and whether a
+// full-page upload is required.
+func (p *Page) AppendChanges(dst []image.Rectangle, scratch *ChangeScratch, gen, version uint64) (rects []image.Rectangle, nextGen, nextVersion uint64, full bool) {
+	if p == nil || !p.active {
+		return dst, 0, 0, true
+	}
+	if gen != p.gen {
+		return dst, p.gen, p.version, true
 	}
 	if version == p.version {
-		return nil, false
+		return dst, p.gen, p.version, false
 	}
-	if len(p.log) == 0 || p.log[0].version > version+1 {
-		return nil, true
+	if len(p.log) == 0 || version < p.logMinVer {
+		return dst, p.gen, p.version, true
 	}
 	start := len(p.log)
 	for start > 0 && p.log[start-1].version > version {
@@ -34,9 +42,26 @@ func (p *Page) Changes(gen, version uint64) (rects []image.Rectangle, full bool)
 	}
 	tail := p.log[start:]
 	if len(tail) == 0 {
-		return nil, false
+		return dst, p.gen, p.version, false
 	}
-	return coalesceRects(p.changeBuf[:0], &p.changeAreas, tail), false
+	if scratch == nil {
+		var local ChangeScratch
+		return coalesceRects(dst, &local.areas, tail), p.gen, p.version, false
+	}
+	return coalesceRects(dst, &scratch.areas, tail), p.gen, p.version, false
+}
+
+// Changes returns the dirty rectangles updated since version on generation gen,
+// coalesced into at most maxUploadRects tight rectangles without mutating Page state.
+// Prefer AppendChanges with a caller-owned ChangeScratch for zero-alloc hot loops.
+func (p *Page) Changes(gen, version uint64) (rects []image.Rectangle, full bool) {
+	var scratch ChangeScratch
+	buf := make([]image.Rectangle, 0, maxCoalesceRects)
+	out, _, _, full := p.AppendChanges(buf, &scratch, gen, version)
+	if full || len(out) == 0 {
+		return nil, full
+	}
+	return out, false
 }
 
 func unionRectInline(a, b image.Rectangle) (u image.Rectangle, area int) {

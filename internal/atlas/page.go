@@ -38,21 +38,19 @@ type Page struct {
 	H   int
 	Pix []byte
 
-	active   bool
-	gen      uint64
-	version  uint64
-	pins     int32
-	lastUsed atomic.Uint64
-	usedArea int
+	active    bool
+	gen       uint64
+	version   uint64
+	logMinVer uint64
+	pins      atomic.Int32
+	lastUsed  atomic.Uint64
+	usedArea  int
 
 	log       []atlasChange
 	shelves   []shelf
 	transient []shelf
 	bottom    int
 	top       int
-
-	changeBuf   [maxUploadRects]image.Rectangle
-	changeAreas [maxCoalesceRects]int
 }
 
 func newPage(id PageID, bpp, w, h int, gen uint64) *Page {
@@ -68,6 +66,7 @@ func (p *Page) init(bpp, w, h int, gen uint64) {
 	p.active = true
 	p.gen = gen
 	p.version = 0
+	p.logMinVer = 0
 	p.lastUsed.Store(0)
 	p.usedArea = 0
 	p.shelves = p.shelves[:0]
@@ -102,10 +101,15 @@ func (p *Page) Generation() uint64 { return p.gen }
 func (p *Page) Version() uint64 { return p.version }
 
 // Pinned reports whether any retained GPU buffer pins this page against eviction.
-func (p *Page) Pinned() bool { return p != nil && p.pins > 0 }
+func (p *Page) Pinned() bool { return p != nil && p.pins.Load() > 0 }
 
 // Pins returns the current reference count of retained pins on this page.
-func (p *Page) Pins() int32 { return p.pins }
+func (p *Page) Pins() int32 {
+	if p == nil {
+		return 0
+	}
+	return p.pins.Load()
+}
 
 // LastUsed returns the highest frame stamp passed to Alloc or Touch.
 func (p *Page) LastUsed() uint64 { return p.lastUsed.Load() }
@@ -198,6 +202,18 @@ func (p *Page) resetTransient() {
 	p.top = p.H
 }
 
+func (p *Page) canFitPadded(pw, ph int) bool {
+	if !p.active || pw <= 0 || ph <= 0 || pw > p.W || ph > p.H {
+		return false
+	}
+	for _, s := range p.shelves {
+		if s.h >= ph && s.h <= ph+ph/4+2 && p.W-s.x >= pw {
+			return true
+		}
+	}
+	return p.bottom+ph <= p.top
+}
+
 func (p *Page) put(x, y, w, h int, src []byte, stride int) {
 	if !p.active || p.Pix == nil || w <= 0 || h <= 0 {
 		return
@@ -222,8 +238,29 @@ func (p *Page) put(x, y, w, h int, src []byte, stride int) {
 	p.version++
 	p.log = append(p.log, atlasChange{p.version, r})
 	if len(p.log) > atlasLog {
-		p.log = append(p.log[:0], p.log[len(p.log)-atlasLog/2:]...)
+		p.compactLog()
 	}
+}
+
+// compactLog coalesces the older prefix of p.log in-place into <= maxCoalesceRects
+// buckets while keeping the tail exact and preserving logMinVer so incremental
+// consumers never experience false full-page re-uploads under heavy bursts.
+func (p *Page) compactLog() {
+	keepTail := atlasLog / 4
+	split := len(p.log) - keepTail
+	if split <= maxCoalesceRects {
+		return
+	}
+	var rectsBuf [maxCoalesceRects]image.Rectangle
+	var areas [maxCoalesceRects]int
+	merged := coalesceRects(rectsBuf[:0], &areas, p.log[:split])
+	prefixVer := p.log[split-1].version
+	out := p.log[:0]
+	for _, mr := range merged {
+		out = append(out, atlasChange{version: prefixVer, r: mr})
+	}
+	out = append(out, p.log[split:]...)
+	p.log = out
 }
 
 func (p *Page) reset(nextGen uint64) {
@@ -238,6 +275,7 @@ func (p *Page) reset(nextGen uint64) {
 	p.lastUsed.Store(0)
 	p.gen = nextGen
 	p.version++
+	p.logMinVer = p.version
 	p.log = p.log[:0]
 }
 
@@ -252,5 +290,6 @@ func (p *Page) release(nextGen uint64) {
 	p.lastUsed.Store(0)
 	p.gen = nextGen
 	p.version++
+	p.logMinVer = p.version
 	p.log = nil
 }
