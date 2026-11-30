@@ -187,6 +187,15 @@ type surface struct {
 	// cachedDPI caches GetDpiForWindow across input events; 0 falls back
 	// to dpiOf(s.w.hwnd).
 	cachedDPI int
+	// cachedRefresh caches the monitor refresh rate in Hz so RefreshRate()
+	// avoids calling EnumDisplaySettingsW on every frame. Invalidated when
+	// the monitor handle, DPI, or display configuration changes.
+	cachedRefresh           float64
+	cachedRefreshMon        uintptr
+	cachedRefreshDPI        int
+	cachedRefreshSpaceValid bool
+	residency               platform.ResidencyTier
+	opaque, opaqueSet       bool
 	// drawn tells that the content's first frame reached the surface
 	// (FirstFrame), and cloaked that DWM keeps the window out of sight
 	// until a frame shows in it (cloak). hiddenFrame tells that the first
@@ -244,6 +253,9 @@ func (s *surface) dpi() int {
 	if s.cachedDPI > 0 {
 		return s.cachedDPI
 	}
+	if s.w == nil || s.w.hwnd == 0 {
+		return 96
+	}
 	return dpiOf(s.w.hwnd)
 }
 
@@ -260,14 +272,14 @@ func (s *surface) Native() platform.SurfaceNative {
 
 // viaComposition reports whether the frames show through DirectComposition,
 // in a window without a redirection bitmap.
-func (s *surface) viaComposition() bool { return s.w.noRedirect }
+func (s *surface) viaComposition() bool { return s.w != nil && s.w.noRedirect }
 
 // ShowsMaterial reports whether the window shows its material behind the
 // content: it has one, no redirection bitmap to cover it, and DWM draws
 // materials. A flyout has no redirection bitmap before Windows 11 22H2 as
 // well, to show what is behind it, but no material there.
 func (s *surface) ShowsMaterial() bool {
-	return s.w.noRedirect && s.w.vibrancy != "" && systemBackdrops()
+	return s.w != nil && s.w.noRedirect && s.w.vibrancy != "" && systemBackdrops()
 }
 
 func (s *surface) freeComp() {
@@ -304,9 +316,38 @@ func (s *surface) RequestFrame(_ platform.FrameUrgency) {
 	}
 }
 
-func (s *surface) SetFrameRate(float64)                    {}
-func (s *surface) SetResidency(tier platform.ResidencyTier) {}
-func (s *surface) SetOpaque(opaque bool)                   {}
+func (s *surface) SetFrameRate(float64) {}
+
+func (s *surface) SetResidency(tier platform.ResidencyTier) {
+	s.residency = tier
+	switch tier {
+	case platform.ResidencyTier1B, platform.ResidencyHidden, platform.ResidencyLowMemory:
+		if s.comp != nil {
+			s.freeComp()
+		}
+	}
+}
+
+func (s *surface) SetOpaque(opaque bool) {
+	effective := opaque && !s.ShowsMaterial()
+	if s.opaqueSet && s.opaque == effective {
+		return
+	}
+	s.opaque = effective
+	s.opaqueSet = true
+}
+
+func (s *surface) frameEvent(paced bool) platform.SurfaceEvent {
+	ev := platform.SurfaceEvent{
+		Kind:      platform.SurfaceFrame,
+		Paced:     paced,
+		Timestamp: platform.MonotonicNow(),
+	}
+	if hz := s.RefreshRate(); hz > 0 && !math.IsInf(hz, 0) {
+		ev.RefreshPeriod = time.Duration(float64(time.Second) / hz)
+	}
+	return ev
+}
 
 // unpainted reports whether no WM_PAINT draws the window's next frame: a
 // window minimized gets none, nor does one hidden before its first frame.
@@ -450,7 +491,7 @@ func (s *surface) drawHidden() {
 	if s.w.closed || s.w.b.surfaces[s.hwnd] != s || !s.unpainted() {
 		return
 	}
-	s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame})
+	s.send(s.frameEvent(false))
 }
 
 // FramesAtOnce marks that RequestFrame paints at once, not at the display's
@@ -481,16 +522,37 @@ func (s *surface) Occluded() bool { return s.w.state == sizeMinimized }
 // RefreshRate returns the refresh rate of the monitor showing the window,
 // in its current display mode.
 func (s *surface) RefreshRate() float64 {
-	mi := monitorInfo(s.w.monitor())
+	if s.w == nil || s.w.hwnd == 0 {
+		return s.cachedRefresh
+	}
+	mon := s.w.monitor()
+	dpi := s.dpi()
+	spaceValid := screenSpaceValid
+	if s.cachedRefresh > 0 && s.cachedRefreshMon == mon && s.cachedRefreshDPI == dpi && s.cachedRefreshSpaceValid == spaceValid {
+		return s.cachedRefresh
+	}
+	mi := monitorInfo(mon)
 	var dm devMode
 	dm.Size = uint16(unsafe.Sizeof(dm))
 	if ok, _, _ := procEnumDisplaySettingsW.Call(uintptr(unsafe.Pointer(&mi.Device[0])), enumCurrentSettings, uintptr(unsafe.Pointer(&dm))); ok == 0 {
+		s.cachedRefresh = 0
+		s.cachedRefreshMon = mon
+		s.cachedRefreshDPI = dpi
+		s.cachedRefreshSpaceValid = spaceValid
 		return 0
 	}
 	if dm.DisplayFrequency <= 1 {
+		s.cachedRefresh = 0
+		s.cachedRefreshMon = mon
+		s.cachedRefreshDPI = dpi
+		s.cachedRefreshSpaceValid = spaceValid
 		return 0 // the hardware's default rate, unknown
 	}
-	return float64(dm.DisplayFrequency)
+	s.cachedRefresh = float64(dm.DisplayFrequency)
+	s.cachedRefreshMon = mon
+	s.cachedRefreshDPI = dpi
+	s.cachedRefreshSpaceValid = spaceValid
+	return s.cachedRefresh
 }
 
 // AwaitRefresh returns once DWM composes its next frame (DwmFlush).
@@ -859,7 +921,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		// Frames that follow each other as the content asks for them may
 		// wait until the swap chain has room for one, or, drawn in memory,
 		// until the display's next refresh (AwaitRefresh).
-		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Paced: !s.now, Timestamp: platform.MonotonicNow()})
+		s.send(s.frameEvent(!s.now))
 		s.paintDC = 0
 		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		if s.cloaked && s.drawn {
@@ -869,11 +931,26 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 	case wmEraseBkgnd:
 		return 1, true
 	case wmSize:
+		if s.w != nil && s.w.hwnd != 0 {
+			if dpi := dpiOf(s.w.hwnd); dpi > 0 && dpi != s.cachedDPI {
+				s.cachedDPI = dpi
+				s.cachedRefresh = 0
+			}
+		}
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceResize})
 		// Draw at once, so the content follows the window while it is
 		// resized.
 		s.drawNow()
 		return 0, true
+	case wmDpiChanged:
+		if s.w != nil && s.w.hwnd != 0 {
+			s.cachedDPI = dpiOf(s.w.hwnd)
+		}
+		s.cachedRefresh = 0
+		return 0, false
+	case wmDisplayChange:
+		s.cachedRefresh = 0
+		return 0, false
 	case wmPointerDown, wmPointerUpdate, wmPointerUp:
 		if s.pointerMessage(m, wp) {
 			// A finger the gesture follows, of which DefWindowProc makes

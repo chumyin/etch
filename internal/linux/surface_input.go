@@ -46,7 +46,7 @@ func initSystemSurface() {
 	b := func() *Backend { return theBackend }
 	cbIMRetrieveSurrounding = purego.NewCallback(func(im, data ptr) bool {
 		s := b().surfaceOf(data)
-		if s == nil || !s.input.Active {
+		if s == nil || im == 0 || !s.input.Active {
 			return false
 		}
 		text, cursor := s.surrounding()
@@ -63,11 +63,16 @@ func initSystemSurface() {
 			client.ReplaceText(&r, "")
 			return true
 		}
-		from := s.input.End + int(offset)
-		s.send(platform.SurfaceEvent{Kind: platform.TextInput, Replace: true, From: from, To: from + int(n)})
+		rawFrom := s.input.End + int(offset)
+		from := max(rawFrom, 0)
+		to := max(rawFrom+int(n), from)
+		s.send(platform.SurfaceEvent{Kind: platform.TextInput, Replace: true, From: from, To: to})
 		return true
 	})
 	cbSurfaceAreaDestroy = purego.NewCallback(func(widget, data ptr) {
+		if widget == 0 {
+			return
+		}
 		if s := surfaceAreas[widget]; s != nil {
 			delete(surfaceAreas, widget)
 			s.destroyAccess()

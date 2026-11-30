@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ebitengine/purego"
@@ -165,6 +166,8 @@ type surface struct {
 	// hidden, which GTK never paints, waits for its idle callback
 	// (drawHidden).
 	drawn, hiddenFrame bool
+	residency          platform.ResidencyTier
+	opaque, opaqueSet  bool
 	// staged is the frame the tick callback drew, which the draw signal
 	// paints in the same frame of the frame clock: the host's memory,
 	// valid until it draws or frees another (see Idle).
@@ -252,7 +255,7 @@ var wlSurfaceDamage struct {
 // (cairo's clip in the toplevel's draw signal), with what the age of the
 // back buffer had it repaint too.
 func (w *window) damageGLPaint(cr ptr) {
-	if gtkWidgetGetScaleFactor(w.win) < 2 {
+	if cr == 0 || gtkWidgetGetScaleFactor(w.win) < 2 {
 		return
 	}
 	wl := w.b.waylandSurface(gtkWidgetGetWindow(w.win))
@@ -346,9 +349,11 @@ func (s *surface) destroy() {
 		gdkEventFree(s.lastPointer)
 		s.lastPointer = 0
 	}
-	gtkIMContextSetClientWindow(s.im, 0)
-	gObjectUnref(s.im)
-	s.im = 0
+	if s.im != 0 {
+		gtkIMContextSetClientWindow(s.im, 0)
+		gObjectUnref(s.im)
+		s.im = 0
+	}
 	if s.lastKey != 0 {
 		gdkEventFree(s.lastKey)
 		s.lastKey = 0
@@ -390,6 +395,9 @@ func (s *surface) Native() platform.SurfaceNative {
 // drawing area's own, or the input-only window a GtkGLArea, which draws in
 // its parent's window, adds when realized.
 func (s *surface) eventWindow() ptr {
+	if s.area == 0 {
+		return 0
+	}
 	win := gtkWidgetGetWindow(s.area)
 	if win == 0 || !s.gl {
 		return win
@@ -397,6 +405,9 @@ func (s *surface) eventWindow() ptr {
 	// GList: data 0, next 8.
 	for l := gdkWindowPeekChildren(win); l != 0; l = field[ptr](l, 8) {
 		child := field[ptr](l, 0)
+		if child == 0 {
+			continue
+		}
 		var owner ptr
 		gdkWindowGetUserData(child, &owner)
 		if owner == s.area {
@@ -439,11 +450,41 @@ func (s *surface) RequestFrame(_ platform.FrameUrgency) {
 	}
 }
 
-func (s *surface) FrameNow()                                { s.RequestFrame(platform.FrameImmediate) }
-func (s *surface) SetFrameRate(float64)                     {}
-func (s *surface) SetResidency(tier platform.ResidencyTier) {}
-func (s *surface) SetBackground(platform.Color)             {}
-func (s *surface) SetOpaque(bool)                           {}
+func (s *surface) FrameNow()                    { s.RequestFrame(platform.FrameImmediate) }
+func (s *surface) SetFrameRate(float64)         {}
+func (s *surface) SetBackground(platform.Color) {}
+
+func (s *surface) SetResidency(tier platform.ResidencyTier) {
+	s.residency = tier
+	switch tier {
+	case platform.ResidencyTier1A, platform.ResidencyTier1B, platform.ResidencyHidden, platform.ResidencyLowMemory:
+		s.staged.pix = nil
+		s.staged.width, s.staged.height, s.staged.stride = 0, 0, 0
+	}
+}
+
+func (s *surface) SetOpaque(opaque bool) {
+	if s.opaqueSet && s.opaque == opaque {
+		return
+	}
+	s.opaque = opaque
+	s.opaqueSet = true
+	if s.gl && s.area != 0 && gtkGLAreaSetHasAlpha != nil {
+		gtkGLAreaSetHasAlpha(s.area, !opaque)
+	}
+}
+
+func (s *surface) frameEvent(paced bool) platform.SurfaceEvent {
+	ev := platform.SurfaceEvent{
+		Kind:      platform.SurfaceFrame,
+		Paced:     paced,
+		Timestamp: platform.MonotonicNow(),
+	}
+	if hz := s.RefreshRate(); hz > 0 && !math.IsInf(hz, 0) {
+		ev.RefreshPeriod = time.Duration(float64(time.Second) / hz)
+	}
+	return ev
+}
 
 // FirstFrame tells that the content's first frame reached the surface.
 func (s *surface) FirstFrame() { s.drawn = true }
@@ -467,7 +508,7 @@ func (s *surface) drawHidden() {
 		return
 	}
 	gtkWidgetRealize(s.w.win)
-	s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame})
+	s.send(s.frameEvent(false))
 	if s.gl && s.drawn {
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceRenew})
 	}
@@ -556,11 +597,18 @@ func (s *surface) Occluded() bool { return s.w.state&stateIconified != 0 }
 // in millihertz as GDK knows it, 0 when unknown: on Wayland the output the
 // window last entered, on X11 the monitor with most of it.
 func (s *surface) refreshMilliHz() int32 {
-	win := gtkWidgetGetWindow(s.area)
-	if s.w.closed || win == 0 {
+	if s.w == nil || s.w.closed || s.area == 0 {
 		return 0
 	}
-	m := gdkDisplayGetMonitorAtWin(gdkWindowGetDisplay(win), win)
+	win := gtkWidgetGetWindow(s.area)
+	if win == 0 {
+		return 0
+	}
+	d := gdkWindowGetDisplay(win)
+	if d == 0 {
+		return 0
+	}
+	m := gdkDisplayGetMonitorAtWin(d, win)
 	if m == 0 {
 		return 0
 	}
@@ -672,6 +720,9 @@ func (s *surface) rawInput() bool { return s.textInput && s.input.NoInputMethod 
 // character of its keyval, unless a modifier makes it a shortcut, as
 // GtkIMContextSimple has it.
 func (s *surface) typed(event ptr) {
+	if event == 0 {
+		return
+	}
 	if gdkMods(field[uint32](event, 24))&(platform.ModCtrl|platform.ModAlt|platform.ModSuper) != 0 {
 		return
 	}
@@ -713,7 +764,7 @@ func (s *surface) send(ev platform.SurfaceEvent) bool {
 // (platform.PointerCancel), unless it starts a data drag (StartDataDrag),
 // whose end ends it.
 func (s *surface) grabBroken(event ptr) {
-	if field[int32](event, 20) != 0 || s.dragRequest != nil {
+	if event == 0 || field[int32](event, 20) != 0 || s.dragRequest != nil {
 		return // the keyboard's grab, or the drag's
 	}
 	if s.lastPointer != 0 {
@@ -728,6 +779,9 @@ func (s *surface) grabBroken(event ptr) {
 // GdkEventTouch, as GdkEventButton up to state: type 0, time 20, x 24,
 // y 32, state 48, sequence 56, emulating_pointer 64.
 func (s *surface) touchEvent(typ int32, event ptr) {
+	if event == 0 {
+		return
+	}
 	s.touched = true
 	seq, x, y, t := field[ptr](event, 56), field[float64](event, 24), field[float64](event, 32), field[uint32](event, 20)
 	// Each finger, for the views that follow each, besides what the
@@ -786,6 +840,9 @@ func (s *surface) touchEvent(typ int32, event ptr) {
 // or a touchscreen's finger GTK makes a mouse of, else a mouse or a
 // touchpad, whose pressure the content leaves to Pointer Events' default.
 func eventDevice(event ptr) (platform.PointerKind, float64) {
+	if event == 0 {
+		return platform.PointerMouse, 0
+	}
 	k := platform.PointerMouse
 	if d := gdkEventGetSourceDevice(event); d != 0 {
 		switch gdkDeviceGetSource(d) {
@@ -804,6 +861,9 @@ func eventDevice(event ptr) (platform.PointerKind, float64) {
 // eventPressure returns the pressure of an event's axes, which GDK
 // scales from 0 to 1 (GDK_AXIS_PRESSURE), or 0 for none.
 func eventPressure(event ptr) float64 {
+	if event == 0 {
+		return 0
+	}
 	var v float64
 	if !gdkEventGetAxis(event, 3, &v) {
 		return 0
@@ -814,7 +874,7 @@ func eventPressure(event ptr) float64 {
 // emulated tells that a button or motion event is the mouse GTK makes of
 // a finger, once the area has had touches of its own.
 func (s *surface) emulated(event ptr) bool {
-	if !s.touched {
+	if !s.touched || event == 0 {
 		return false
 	}
 	d := gdkEventGetSourceDevice(event)
@@ -826,6 +886,9 @@ func (s *surface) emulated(event ptr) bool {
 // area's. GdkEventScroll: x 24, y 32, state 40, direction 44, delta_x 72,
 // delta_y 80.
 func scrollEvent(event ptr, ox, oy float64) platform.SurfaceEvent {
+	if event == 0 {
+		return platform.SurfaceEvent{Kind: platform.PointerScroll, X: ox, Y: oy}
+	}
 	ev := platform.SurfaceEvent{Kind: platform.PointerScroll, X: ox + field[float64](event, 24), Y: oy + field[float64](event, 32), Mods: gdkMods(field[uint32](event, 40))}
 	const step = 50
 	switch field[int32](event, 44) {
@@ -905,6 +968,9 @@ func keyvalKey(keyval uint32) platform.Key {
 // eventPhysicalKey reads GdkEventKey.hardware_keycode on the supported
 // 64-bit GTK ABI. X11 and Wayland expose the evdev code plus 8 here.
 func eventPhysicalKey(event ptr) platform.Key {
+	if event == 0 {
+		return platform.KeyUnknown
+	}
 	if code := field[uint16](event, 48); code >= 8 {
 		return platform.KeyForScancode(code - 8)
 	}
@@ -914,6 +980,9 @@ func eventPhysicalKey(event ptr) platform.Key {
 // eventKeyCode reads the key by position from GdkEventKey.hardware_keycode,
 // as eventPhysicalKey does, on any keyboard.
 func eventKeyCode(event ptr) platform.KeyCode {
+	if event == 0 {
+		return platform.CodeUnknown
+	}
 	if code := field[uint16](event, 48); code >= 8 {
 		return platform.KeyCodeForEvdev(code - 8)
 	}
@@ -923,6 +992,9 @@ func eventKeyCode(event ptr) platform.KeyCode {
 // keyEvent handles a GdkEventKey (type 0, state 24, keyval 28,
 // hardware_keycode 48), and reports whether it stops there.
 func (s *surface) keyEvent(event ptr) bool {
+	if event == 0 {
+		return false
+	}
 	kind := platform.KeyPressed
 	repeat := false
 	keycode := field[uint16](event, 48)
@@ -1026,6 +1098,9 @@ func initSurfaceCallbacks() {
 		if s.drawsGL() {
 			return false
 		}
+		if cr == 0 {
+			return true
+		}
 		s.cr = cr
 		// The frame the tick callback drew, unless GTK resized the area
 		// since; else GTK asked for this draw by itself, and the content
@@ -1035,7 +1110,7 @@ func initSurfaceCallbacks() {
 		if st.pix != nil && st.width == int(math.Ceil(w*scale)) && st.height == int(math.Ceil(h*scale)) {
 			s.PresentPixels(st.pix, st.stride, st.width, st.height)
 		} else {
-			s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Timestamp: platform.MonotonicNow()})
+			s.send(s.frameEvent(false))
 		}
 		st.pix = nil
 		s.cr = 0
@@ -1056,7 +1131,7 @@ func initSurfaceCallbacks() {
 			return false
 		}
 		s.again, s.ticking, s.staged.pix = false, true, nil
-		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Timestamp: platform.MonotonicNow()})
+		s.send(s.frameEvent(false))
 		s.ticking = false
 		if !s.again {
 			s.tick = 0
@@ -1105,7 +1180,7 @@ func initSurfaceCallbacks() {
 			return false
 		}
 		s.rendering, s.rendered, s.inMemory = true, true, false
-		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Timestamp: platform.MonotonicNow()})
+		s.send(s.frameEvent(false))
 		s.rendering = false
 		if s.renderAgain {
 			s.renderAgain = false
@@ -1145,7 +1220,7 @@ func initSurfaceCallbacks() {
 	// GdkEventButton: type 0, time 20, x 24, y 32, state 48, button 52.
 	cbSurfaceButton = purego.NewCallback(func(widget, event, data ptr) bool {
 		s := b().surfaceOf(data)
-		if s == nil {
+		if s == nil || event == 0 {
 			return false
 		}
 		typ := field[int32](event, 0)
@@ -1196,7 +1271,7 @@ func initSurfaceCallbacks() {
 	})
 	// GdkEventMotion: x 24, y 32, state 48.
 	cbSurfaceMotion = purego.NewCallback(func(widget, event, data ptr) bool {
-		if s := b().surfaceOf(data); s != nil && !s.emulated(event) {
+		if s := b().surfaceOf(data); s != nil && event != 0 && !s.emulated(event) {
 			if field[uint32](event, 48)&(1<<8) != 0 {
 				if s.lastPointer != 0 {
 					gdkEventFree(s.lastPointer)
@@ -1210,14 +1285,14 @@ func initSurfaceCallbacks() {
 	})
 	// GdkEventCrossing: mode 72; only normal crossings leave.
 	cbSurfaceLeave = purego.NewCallback(func(widget, event, data ptr) bool {
-		if s := b().surfaceOf(data); s != nil && field[int32](event, 72) == 0 {
+		if s := b().surfaceOf(data); s != nil && event != 0 && field[int32](event, 72) == 0 {
 			s.send(platform.SurfaceEvent{Kind: platform.PointerLeave})
 		}
 		return false
 	})
 	cbSurfaceScroll = purego.NewCallback(func(widget, event, data ptr) bool {
 		s := b().surfaceOf(data)
-		if s == nil {
+		if s == nil || event == 0 {
 			return false
 		}
 		s.send(scrollEvent(event, 0, 0))
@@ -1227,6 +1302,9 @@ func initSurfaceCallbacks() {
 	// touchpad's pinches, which have no signal of their own in GTK 3, and
 	// the pointer's grab broken.
 	cbSurfaceGesture = purego.NewCallback(func(widget, event, data ptr) bool {
+		if event == 0 {
+			return false
+		}
 		typ := field[int32](event, 0)
 		if typ == 35 {
 			if s := b().surfaceOf(data); s != nil {
@@ -1266,7 +1344,7 @@ func initSurfaceCallbacks() {
 	})
 	cbSurfaceKey = purego.NewCallback(func(widget, event, data ptr) bool {
 		s := b().surfaceOf(data)
-		return s != nil && s.keyEvent(event)
+		return s != nil && event != 0 && s.keyEvent(event)
 	})
 	cbSurfaceFocusIn = purego.NewCallback(func(widget, event, data ptr) bool {
 		if s := b().surfaceOf(data); s != nil {
@@ -1292,7 +1370,7 @@ func initSurfaceCallbacks() {
 	})
 	cbIMPreedit = purego.NewCallback(func(im, data ptr) {
 		s := b().surfaceOf(data)
-		if s == nil {
+		if s == nil || s.im == 0 {
 			return
 		}
 		var str ptr
@@ -1301,11 +1379,13 @@ func initSurfaceCallbacks() {
 		text := takeStr(str)
 		if c := s.input.Client; c != nil {
 			s.clientComposition.Reset()
-			caret := platform.UTF16Len(string([]rune(text)[:min(int(cursor), len([]rune(text)))]))
+			runes := []rune(text)
+			pos := max(min(int(cursor), len(runes)), 0)
+			caret := platform.UTF16Len(string(runes[:pos]))
 			c.SetMarkedText(nil, text, platform.TextRange{Start: caret, End: caret})
 			return
 		}
-		s.send(platform.SurfaceEvent{Kind: platform.TextComposition, Text: text, Caret: min(int(cursor), utf8.RuneCountInString(text))})
+		s.send(platform.SurfaceEvent{Kind: platform.TextComposition, Text: text, Caret: max(min(int(cursor), utf8.RuneCountInString(text)), 0)})
 	})
 	cbIMPreeditEnd = purego.NewCallback(func(im, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
