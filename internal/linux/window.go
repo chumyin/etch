@@ -81,36 +81,15 @@ type window struct {
 	// hiding tells that the window hides once the frame that asked for
 	// that returns (Hide), unless it shows again first.
 	hiding bool
-	// requested holds bounds set with SetBounds until the window manager
-	// answers: GTK resizes and moves asynchronously. requestFrame is the
-	// window manager's frame they were asked for with, and requestInside
-	// tells that the size asked for is the one inside it (as with
-	// SetContentBounds). previous is the size GTK gave the window then,
-	// which reports sent before still carry. placing is set while the
-	// window manager places a window that shows.
-	requested     *platform.Rect
-	requestFrame  extents
-	requestInside bool
-	previous      [2]int32
-	placing       bool
-	// framed tells that the window manager framed the window that shows,
-	// and frame is its frame as last seen, once seenFrame is set (see
-	// frameExtents).
-	framed, seenFrame bool
-	frame             extents
-	state             uint32
-	x, y, w, hgt      int32
-	minW, minH        int32
-	maxW, maxH        int32
-
-	// activationResize holds the latest bounds asked for while a window
-	// drawing with GL on Wayland is not focused, and activationPrevious the
-	// size it had before: the configure event of its activation can bring
-	// that size back. resizeIdle is the idle source that then asks for the
-	// bounds again (cbActivationResize).
-	activationResize   *platform.Rect
-	activationPrevious [2]int32
-	resizeIdle         uint32
+	// requested holds bounds set with SetBounds until GTK answers: GTK
+	// resizes asynchronously. previous is the size GTK gave the window then,
+	// which reports sent before still carry.
+	requested    *platform.Rect
+	previous     [2]int32
+	state        uint32
+	x, y, w, hgt int32
+	minW, minH   int32
+	maxW, maxH   int32
 
 	// The last button press, used for window dragging and context menu
 	// positioning.
@@ -223,15 +202,11 @@ func (b *Backend) NewWindow(o *platform.WindowOptions, h platform.WindowHandler)
 	if b.appMenu != nil && w.hasAppMenu() {
 		w.installMenu(b.appMenu)
 	}
-	// GTK sizes the window inside the window manager's frame, with the menu
-	// bar.
+	// GTK sizes the window with the menu bar.
 	width, height := int32(o.Width), int32(o.Height)
 	if o.UseContentSize {
 		in := w.contentInsets()
 		width, height = width+in.left+in.right, height+in.top+in.bottom
-	} else {
-		f := w.frameExtents()
-		width, height = width-f.left-f.right, height-f.top-f.bottom
 	}
 	gtkWindowSetDefaultSize(w.win, max(width, 1), max(height, 1))
 	if w.layer {
@@ -348,47 +323,6 @@ func (e extents) shrink(r platform.Rect) platform.Rect {
 	}
 }
 
-// frameExtents returns the extents of the frame a reparenting window
-// manager puts around the window on X11, title bar and borders: GTK sizes
-// the window inside it and positions the frame (NORTH_WEST gravity). They
-// are known once the window manager framed the window that shows, which
-// its first own (synthetic) configure report tells. Until then the window
-// expects the frame it had last, or the one seen last around a decorated
-// window in its normal state that the user can resize or not as this one,
-// or none. Wayland tells no positions, and its compositors' decorations
-// have no say in GTK's sizes.
-func (w *window) frameExtents() extents {
-	if !w.b.onX11 {
-		return extents{}
-	}
-	resizable := 0
-	if gtkWindowGetResizable(w.win) {
-		resizable = 1
-	}
-	if !w.framed || !gtkWidgetGetMapped(w.win) {
-		switch {
-		case w.seenFrame:
-			return w.frame
-		case w.undecorated():
-			return extents{}
-		}
-		return w.b.frames[resizable]
-	}
-	gdkWin := gtkWidgetGetWindow(w.win)
-	var frame gdkRectangle
-	gdkWindowGetFrameExtents(gdkWin, &frame)
-	var x, y, width, height int32
-	gdkWindowGetOrigin(gdkWin, &x, &y)
-	gdkWindowGetGeometry(gdkWin, nil, nil, &width, &height) // from the server, as the frame
-	f := extents{x - frame.X, y - frame.Y, frame.X + frame.Width - x - width, frame.Y + frame.Height - y - height}
-	w.frame, w.seenFrame = f, true
-	const special = stateMaximized | stateFullscreen | stateTiled | stateIconified
-	if !w.undecorated() && w.state&special == 0 {
-		w.b.frames[resizable] = f
-	}
-	return f
-}
-
 // contentInsets returns where the content is inside the window GTK sizes:
 // below the menu bar, which GTK gives its natural height. That holds
 // before GTK lays out a menu bar that just showed or went, unlike where
@@ -402,14 +336,13 @@ func (w *window) contentInsets() extents {
 	return extents{top: natural}
 }
 
-// SetBounds asks for the bounds of the window manager's frame: GTK moves
-// the frame and sizes the window inside it.
+// SetBounds asks for the bounds of the window.
 func (w *window) SetBounds(r platform.Rect) {
 	if w.layer {
 		w.setLayerBounds(r)
 		return
 	}
-	w.setBounds(r, false)
+	w.setBounds(r)
 }
 
 func (w *window) SetContentBounds(r platform.Rect) {
@@ -418,30 +351,17 @@ func (w *window) SetContentBounds(r platform.Rect) {
 		w.setLayerBounds(r) // no frame around it
 		return
 	}
-	w.setBounds(w.frameExtents().grow(r), true)
+	w.setBounds(r)
 }
 
-// setBounds asks for the bounds of the frame, for the size inside it when
-// inside is set: a frame other than expected keeps that size (see
-// cbConfigure).
-func (w *window) setBounds(r platform.Rect, inside bool) {
-	f := w.frameExtents()
-	width, height := w.constrain(int32(r.Width)-f.left-f.right, int32(r.Height)-f.top-f.bottom)
-	r.Width, r.Height = int(width+f.left+f.right), int(height+f.top+f.bottom)
+// setBounds asks for the bounds of the window.
+func (w *window) setBounds(r platform.Rect) {
+	width, height := w.constrain(int32(r.Width), int32(r.Height))
+	r.Width, r.Height = int(width), int(height)
 	if w.requested == nil {
 		gtkWindowGetSize(w.win, &w.previous[0], &w.previous[1])
 	}
-	w.requested, w.requestFrame, w.requestInside = &r, f, inside
-	if w.resizeIdle != 0 {
-		w.activationResize = &r // the idle callback asks for it
-		return
-	}
-	if !w.b.onX11 && w.surface != nil && w.surface.rendered && w.surface.drawsGL() && w.state&stateFocused == 0 {
-		if w.activationResize == nil {
-			gtkWindowGetSize(w.win, &w.activationPrevious[0], &w.activationPrevious[1])
-		}
-		w.activationResize = &r
-	}
+	w.requested = &r
 	// GTK keeps a window the user cannot resize at least as large as its
 	// default size.
 	gtkWindowSetDefaultSize(w.win, width, height)
@@ -468,8 +388,7 @@ func (w *window) constrain(width, height int32) (int32, int32) {
 	return max(width, w.minW, minW), max(height, w.minH, minH)
 }
 
-// Bounds returns the bounds of the window manager's frame, which are the
-// window's own without one.
+// Bounds returns the bounds of the window.
 func (w *window) Bounds() platform.Rect {
 	if w.layer {
 		return w.layerBounds()
@@ -477,45 +396,24 @@ func (w *window) Bounds() platform.Rect {
 	if w.requested != nil {
 		return *w.requested
 	}
-	if w.framed && gtkWidgetGetMapped(w.win) {
-		var r gdkRectangle
-		gdkWindowGetFrameExtents(gtkWidgetGetWindow(w.win), &r)
-		return platform.Rect{X: int(r.X), Y: int(r.Y), Width: int(r.Width), Height: int(r.Height)}
-	}
 	var x, y, width, height int32
-	gtkWindowGetPosition(w.win, &x, &y) // the frame's
+	gtkWindowGetPosition(w.win, &x, &y)
 	gtkWindowGetSize(w.win, &width, &height)
-	f := w.frameExtents()
-	return platform.Rect{X: int(x), Y: int(y), Width: int(width + f.left + f.right), Height: int(height + f.top + f.bottom)}
+	return platform.Rect{X: int(x), Y: int(y), Width: int(width), Height: int(height)}
 }
 
 // size returns the size GTK gives the window, or was asked to give it.
 func (w *window) size() (width, height int32) {
 	if r := w.requested; r != nil {
-		f := w.requestFrame
-		return int32(r.Width) - f.left - f.right, int32(r.Height) - f.top - f.bottom
+		return int32(r.Width), int32(r.Height)
 	}
 	gtkWindowGetSize(w.win, &width, &height)
 	return width, height
 }
 
-// ContentBounds returns where the content is: on X11, where X has the
-// window inside the window manager's frame, below the menu bar.
+// ContentBounds returns where the content is inside the window, below the menu bar.
 func (w *window) ContentBounds() platform.Rect {
-	var r platform.Rect
-	if w.requested == nil && w.b.onX11 && gtkWidgetGetMapped(w.win) {
-		var x, y int32
-		gdkWindowGetOrigin(gtkWidgetGetWindow(w.win), &x, &y)
-		width, height := w.size()
-		r = platform.Rect{X: int(x), Y: int(y), Width: int(width), Height: int(height)}
-	} else {
-		f := w.requestFrame
-		if w.requested == nil {
-			f = w.frameExtents()
-		}
-		r = f.shrink(w.Bounds())
-	}
-	return w.contentInsets().shrink(r)
+	return w.contentInsets().shrink(w.Bounds())
 }
 
 func (w *window) SetMinimumSize(s platform.Size) {
@@ -598,26 +496,18 @@ func (w *window) ShowInactive() {
 }
 
 // willShow makes Bounds report where GTK asks for a window about to show
-// until the window manager put it there. Until then, X has the window where
-// GTK created it or where it was, and a reparenting window manager has its
-// frame where it created that. A window that shows again before a Hide
-// its frame asked for stays shown.
+// until it shows. A window that shows again before a Hide stays shown.
 func (w *window) willShow() {
 	w.hiding = false
 	w.appHid = false
 	if gtkWidgetGetVisible(w.win) {
 		return
 	}
-	w.framed = false // until the window manager frames it again
 	if w.requested == nil {
 		b := w.Bounds() // what GTK asks for, while the window does not show
-		// The size it was made with, or had, unless it was made with
-		// that of its frame.
-		inside := w.opts.UseContentSize || w.seenFrame
-		w.requested, w.requestFrame, w.requestInside = &b, w.frameExtents(), inside
+		w.requested = &b
 		w.previous[0], w.previous[1] = w.size()
 	}
-	w.placing = w.b.windowManager(w.win)
 }
 
 func (w *window) Hide() {
@@ -995,13 +885,9 @@ func (w *window) undecorated() bool { return w.opts.Frameless || w.hiddenTitleBa
 //     edges resize them (moveLayer).
 //   - A hidden title bar where a tiling compositor decorates windows
 //     itself (Hyprland, Sway): it keeps what the compositor draws.
-//   - X11, where Mutter puts its shadow around opaque undecorated windows
-//     as it composites, and where a window that decorates itself has its
-//     shadow inside its X window, which Bounds, SetBounds and the frame
-//     extents of the window manager (frameExtents) do not count.
 func (w *window) useCSD() bool {
 	o := w.opts
-	return !w.b.onX11 && o.HasShadow && !o.Transparent && o.Flyout == nil && !o.Panel && !w.layer &&
+	return o.HasShadow && !o.Transparent && o.Flyout == nil && !o.Panel && !w.layer &&
 		!(w.hiddenTitleBar() && w.b.compositorDecorates)
 }
 
@@ -1050,7 +936,7 @@ func (w *window) Close() {
 var (
 	cbDeleteEvent, cbDestroy, cbFocusIn, cbFocusOut, cbConfigure, cbWindowState ptr
 	cbButtonPress, cbMotion, cbControlsAllocated, cbDecorationLayout            ptr
-	cbActivationResize, cbCloseLater, cbHideLater                               ptr
+	cbCloseLater, cbHideLater                                                   ptr
 	cbWindowRealize, cbWindowMap, cbWindowAllocated                             ptr
 )
 
@@ -1112,38 +998,6 @@ func initWindowCallbacks() {
 		}
 		return false
 	})
-	// A window drawing with GL on Wayland got focus: the configure event of
-	// the activation can carry the size of the last buffer it drew, from
-	// before a resize GTK already took, and GTK went back to it. Ask for the
-	// latest bounds again then, unless the window manager sized the window.
-	cbActivationResize = purego.NewCallback(func(data ptr) int32 {
-		w := b().window(data)
-		if w == nil {
-			return 0
-		}
-		r := w.activationResize
-		w.activationResize, w.resizeIdle = nil, 0
-		var width, height int32
-		gtkWindowGetSize(w.win, &width, &height)
-		if w.state&(stateMaximized|stateFullscreen|stateTiled) == 0 &&
-			(w.requested != nil || [2]int32{width, height} == w.activationPrevious) {
-			// GTK skips a request for the size it asked for last: the first
-			// check takes the configure, the second asks for the size the
-			// window has, so that the bounds are asked for again. Handlers
-			// of the new size may close the window.
-			gtkWindowResize(w.win, width, height)
-			gtkContainerCheckResize(w.win)
-			if !w.closed {
-				gtkContainerCheckResize(w.win)
-			}
-			if !w.closed {
-				w.SetBounds(*r)
-			}
-		} else {
-			w.requested = nil
-		}
-		return 0
-	})
 	cbConfigure = purego.NewCallback(func(widget, event, data ptr) bool {
 		w := b().window(data)
 		if w == nil {
@@ -1155,61 +1009,23 @@ func initWindowCallbacks() {
 		moved := x != w.x || y != w.y
 		resized := width != w.w || height != w.hgt
 		w.x, w.y, w.w, w.hgt = x, y, width, height
-		// The window manager's own report (GdkEventConfigure's send_event,
-		// at 16) comes once it framed and moved the window.
-		synthetic := field[int8](event, 16) != 0
-		if synthetic && w.b.onX11 {
-			w.framed = true
-		}
-		if r := w.requested; r != nil && w.resizeIdle == 0 {
-			// Without the decorations GTK draws, as requested.
+		if r := w.requested; r != nil {
 			var cw, ch int32
 			gtkWindowGetSize(w.win, &cw, &ch)
-			f := w.frameExtents()
-			if old := w.requestFrame; f != old {
-				// The window manager framed the window otherwise than
-				// expected as it placed it. GTK positions the frame, so
-				// the bounds grow with the frame around the size asked
-				// for inside it, or GTK is asked for the size inside the
-				// frame again, which is done once GTK has it there.
-				if w.requestInside {
-					r.Width += int(f.left + f.right - old.left - old.right)
-					r.Height += int(f.top + f.bottom - old.top - old.bottom)
-					w.requestFrame = f
-				} else {
-					rw, rh := w.constrain(int32(r.Width)-f.left-f.right, int32(r.Height)-f.top-f.bottom)
-					r.Width, r.Height = int(rw+f.left+f.right), int(rh+f.top+f.bottom)
-					w.requestFrame, w.previous, w.placing = f, [2]int32{cw, ch}, false
-					gtkWindowSetDefaultSize(w.win, rw, rh)
-					gtkWindowResize(w.win, rw, rh)
-				}
-			}
 			rw, rh := w.size()
 			done := false
 			switch {
 			case cw != rw || ch != rh:
 				if cw == w.previous[0] && ch == w.previous[1] {
-					// A report from before the window manager took the
-					// request, as openbox sends when the size hints change.
-					// GTK would ask for this size again from it (and keeps a
-					// window the user cannot resize as large), unless asked
-					// for the new one again.
 					gtkWindowResize(w.win, rw, rh)
 				} else {
-					done = true // the window manager, or the user, chose it
+					done = true
 				}
-			case synthetic || !w.b.onX11:
+			default:
 				done = true
-			case !w.placing:
-				// X11 reports where the window is, in the frame of the
-				// window manager: it is done once that is where it was
-				// asked to be.
-				var cx, cy int32
-				gtkWindowGetPosition(w.win, &cx, &cy)
-				done = cx == int32(r.X) && cy == int32(r.Y)
 			}
 			if done {
-				w.requested, w.placing = nil, false
+				w.requested = nil
 			}
 		}
 		if resized {
@@ -1228,11 +1044,6 @@ func initWindowCallbacks() {
 		// GdkEventWindowState: changed_mask at 20, new_window_state at 24.
 		changed, state := field[uint32](event, 20), field[uint32](event, 24)
 		w.state = state
-		if changed&stateFocused != 0 && state&stateFocused != 0 && w.activationResize != nil && w.resizeIdle == 0 {
-			// G_PRIORITY_DEFAULT_IDLE: after GTK took the configure event
-			// of the activation.
-			w.resizeIdle = gIdleAddFull(200, cbActivationResize, ptr(w.id), 0)
-		}
 		if changed&stateIconified != 0 {
 			if state&stateIconified != 0 {
 				w.h.Minimized()

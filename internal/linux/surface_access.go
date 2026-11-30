@@ -39,7 +39,7 @@ var (
 
 	// The types: the drawing area, its accessible, and the nodes', by
 	// the interfaces they implement.
-	areaType, glAreaType, rootType, nodeType, rangeType, textType, editableType, selectionType uintptr
+	areaType, rootType, nodeType, rangeType, textType, editableType, selectionType uintptr
 
 	gTypeRegisterStaticSimple func(parent uintptr, name *byte, classSize uint32, classInit ptr, instanceSize uint32, instanceInit ptr, flags uint32) uintptr
 	gTypeAddInterfaceStatic   func(instanceType, ifaceType uintptr, info *gInterfaceInfo)
@@ -57,7 +57,6 @@ var (
 
 	gtkWidgetAccessibleGetType      func() uintptr
 	gtkDrawingAreaGetType           func() uintptr
-	gtkGLAreaGetType                func() uintptr
 	gtkWidgetClassSetAccessibleType func(class ptr, t uintptr)
 	gtkWidgetClassSetAccessibleRole func(class ptr, role int32)
 	gtkAccessibleGetWidget          func(accessible ptr) ptr
@@ -149,16 +148,11 @@ const (
 	gTypeInterfaceHeader = 16 // the functions of interfaces follow a GTypeInterface
 )
 
-// newSurfaceArea creates the widget of a surface, a GtkGLArea or a drawing
-// area, that assistive technology sees the content of when ATK allows it.
-func newSurfaceArea(gl bool) ptr {
+// newSurfaceArea creates the drawing area widget of a surface that
+// assistive technology sees the content of when ATK allows it.
+func newSurfaceArea() ptr {
 	accessOnce.Do(registerAccess)
-	switch {
-	case gl && glAreaType != 0:
-		return gObjectNewWithProperties(glAreaType, 0, nil, nil)
-	case gl:
-		return gtkGLAreaNew()
-	case areaType != 0:
+	if areaType != 0 {
 		return gObjectNewWithProperties(areaType, 0, nil, nil)
 	}
 	return gtkDrawingAreaNew()
@@ -252,10 +246,6 @@ func registerAccess() {
 	implement(editableType, atkEditableTextGetType(), cbEditableInit)
 	implement(selectionType, atkSelectionGetType(), cbSelectionInit)
 	areaType = register(gtkDrawingAreaGetType(), "EtchSurfaceArea", cbAreaClassInit)
-	// GtkGLArea came in GTK 3.16.
-	if bind(t, &gtkGLAreaGetType, "gtk_gl_area_get_type") {
-		glAreaType = register(gtkGLAreaGetType(), "EtchSurfaceGLArea", cbAreaClassInit)
-	}
 }
 
 // loadAccessNames finds ATK's roles and states by name, which, unlike

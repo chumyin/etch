@@ -182,10 +182,10 @@ type SurfaceNative struct {
 	// View is the surface's NSView, Layer its root CALayer, and MetalLayer its
 	// dedicated CAMetalLayer host when active (macOS).
 	View, Layer, MetalLayer uintptr
-	// Widget is the surface's GtkGLArea or GtkDrawingArea, and GLArea the
-	// GtkGLArea while its render signal draws a frame with OpenGL, in the
-	// context it made current (Linux).
-	Widget, GLArea uintptr
+	// Widget is the surface's GtkDrawingArea, and WaylandDisplay /
+	// WaylandSurface are the underlying wl_display and wl_surface handles
+	// on Wayland compositors (Linux).
+	Widget, WaylandDisplay, WaylandSurface uintptr
 }
 
 // RectF is a rectangle in DIPs with fractional coordinates.

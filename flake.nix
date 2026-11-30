@@ -18,6 +18,13 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          vulkanPkgs = with pkgs; [
+            vulkan-loader
+            vulkan-validation-layers
+            shaderc
+          ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+            moltenvk
+          ];
         in
         {
           default = pkgs.mkShell {
@@ -28,10 +35,14 @@
               gopls
               nixpkgs-fmt
               jq
-            ];
+            ] ++ vulkanPkgs;
 
             GOTOOLCHAIN = "go1.27.3+auto";
             CGO_ENABLED = "0";
+            VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
+            VK_ICD_FILENAMES = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin "${pkgs.moltenvk}/share/vulkan/icd.d/MoltenVK_icd.json";
+            DYLD_LIBRARY_PATH = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin "${pkgs.vulkan-loader}/lib:${pkgs.moltenvk}/lib:${pkgs.vulkan-validation-layers}/lib";
+            LD_LIBRARY_PATH = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.vulkan-loader}/lib:${pkgs.vulkan-validation-layers}/lib";
           };
         }
       );

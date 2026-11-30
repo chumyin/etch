@@ -4,28 +4,22 @@ package linux
 
 import (
 	"image"
-	"log"
 	"math"
-	"os"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/ebitengine/purego"
 
-	"github.com/ekesti/etch/internal/gpu/gl"
-	"github.com/ekesti/etch/internal/pacing"
 	"github.com/ekesti/etch/internal/platform"
 )
 
 // The surface of a window that shows content Etch draws itself is a
-// GtkGLArea in place of the web view: frames are drawn with OpenGL in its
-// render signal, into the framebuffer of the context GTK makes current,
-// and GTK shows them. Without OpenGL, frames drawn in memory are painted
-// with cairo in the draw signal, as on a GtkDrawingArea, which the surface
-// is with ETCH_GPU=0 and where OpenGL would not draw on a GPU (gpuGL).
-// GTK's frame clock paces both, at the refresh rate of the monitor showing
-// the window (paceFrameClock); keys go through a GtkIMContext while a text
+// GtkDrawingArea: frames drawn in memory are painted with cairo in the
+// draw signal, while native Wayland handles (wl_display and wl_surface)
+// are exposed on SurfaceNative for direct Vulkan presentation. GTK's
+// frame clock paces frames at the refresh rate of the monitor showing the
+// window (paceFrameClock); keys go through a GtkIMContext while a text
 // input has the focus.
 //
 // Frames drawn in memory are drawn in the frame clock's update phase, by a
@@ -68,25 +62,16 @@ var (
 	cairoSetSourceSurface       func(cr, s ptr, x, y float64)
 	cairoSetOperator            func(cr ptr, op int32)
 	cairoPaint                  func(cr ptr)
-	gtkGLAreaNew                func() ptr
-	gtkGLAreaSetRequiredVersion func(a ptr, major, minor int32)
-	gtkGLAreaSetHasAlpha        func(a ptr, alpha bool)
-	gtkGLAreaGetError           func(a ptr) ptr
-	gtkGLAreaSetError           func(a, gerr ptr)
-	gtkGLAreaSetAutoRender      func(a ptr, auto bool)
-	gtkGLAreaQueueRender        func(a ptr)
-	gdkWindowPeekChildren       func(w ptr) ptr
-	gdkWindowGetUserData        func(w ptr, data *ptr)
 	gdkEventGetSourceDevice     func(e ptr) ptr
-	gdkDeviceGetSource      func(d ptr) int32
-	gdkEventGetAxis         func(e ptr, use int32, value *float64) bool
+	gdkDeviceGetSource          func(d ptr) int32
+	gdkEventGetAxis             func(e ptr, use int32, value *float64) bool
 
 	cbSurfaceDraw, cbSurfaceSize, cbSurfaceRealize, cbSurfaceButton ptr
 	cbSurfaceMotion, cbSurfaceLeave, cbSurfaceScroll, cbSurfaceKey  ptr
 	cbSurfaceFocusIn, cbSurfaceFocusOut, cbSurfaceScale, cbIMCommit ptr
-	cbIMPreedit, cbIMPreeditEnd, cbSurfaceRender, cbAreaContext     ptr
+	cbIMPreedit, cbIMPreeditEnd                                     ptr
 	cbSurfaceUnrealize, cbSurfaceTick, cbSurfaceGesture             ptr
-	cbRenderTick, cbDrawHidden, cbWindowGLDamage                    ptr
+	cbDrawHidden                                                    ptr
 	surfaceCursors                                                  = map[platform.Cursor]ptr{}
 )
 
@@ -120,47 +105,24 @@ func loadSurface() {
 		mustBind(c, &cairoSetSourceSurface, "cairo_set_source_surface")
 		mustBind(c, &cairoSetOperator, "cairo_set_operator")
 		mustBind(c, &cairoPaint, "cairo_paint")
-		mustBind(d, &gdkWindowPeekChildren, "gdk_window_peek_children")
-		mustBind(d, &gdkWindowGetUserData, "gdk_window_get_user_data")
 		mustBind(d, &gdkEventGetSourceDevice, "gdk_event_get_source_device")
 		mustBind(d, &gdkDeviceGetSource, "gdk_device_get_source")
 		mustBind(d, &gdkEventGetAxis, "gdk_event_get_axis")
-		// GtkGLArea came in GTK 3.16.
-		if !bind(t, &gtkGLAreaNew, "gtk_gl_area_new") || !bind(t, &gtkGLAreaSetRequiredVersion, "gtk_gl_area_set_required_version") ||
-			!bind(t, &gtkGLAreaSetHasAlpha, "gtk_gl_area_set_has_alpha") || !bind(t, &gtkGLAreaGetError, "gtk_gl_area_get_error") ||
-			!bind(t, &gtkGLAreaSetError, "gtk_gl_area_set_error") ||
-			!bind(t, &gtkGLAreaSetAutoRender, "gtk_gl_area_set_auto_render") || !bind(t, &gtkGLAreaQueueRender, "gtk_gl_area_queue_render") {
-			gtkGLAreaNew = nil
-		}
 	})
 }
 
 type surface struct {
 	clientComposition platform.InputComposition
 	w                 *window
-	area              ptr // GtkGLArea, or GtkDrawingArea
+	area              ptr // GtkDrawingArea
 	im                ptr // GtkIMContext
 	cr                ptr // the cairo context of the draw signal in progress
 	cursor            platform.Cursor
-	// gl tells that the area is a GtkGLArea, rendering that its render
-	// signal is in progress, rendered that it ran.
-	gl, rendering, rendered bool
-	// present shows the frames the content draws in memory in a GtkGLArea,
-	// as when its GL renderer fails; inMemory tells that it did, failed
-	// that it failed too.
-	present                 gl.Presenter
-	inMemory, presentFailed bool
 	// tick is the tick callback drawing frames in memory, while one is
 	// asked for (RequestFrame); again tells that another was asked for
 	// while it drew one, and ticking that it draws one.
 	tick           uint32
 	again, ticking bool
-	// renderAgain tells that a frame was asked for during the render
-	// signal.
-	renderAgain bool
-	// renderPending tells that a tick callback asks the area to render.
-	// It is not reset on unrealize: GTK keeps tick callbacks across it.
-	renderPending bool
 	// drawn tells that the content's first frame reached the surface
 	// (FirstFrame), and hiddenFrame that the first frame of a window
 	// hidden, which GTK never paints, waits for its idle callback
@@ -220,91 +182,19 @@ func (w *window) createSurface() {
 	data := ptr(w.id)
 	s := &surface{w: w}
 	s.im = gtkIMMulticontextNew()
-	s.newArea(gtkGLAreaNew != nil && os.Getenv("ETCH_GPU") != "0" && gpuGL())
+	s.newArea()
 	connect(s.im, "commit", cbIMCommit, data)
 	connect(s.im, "preedit-changed", cbIMPreedit, data)
 	connect(s.im, "preedit-end", cbIMPreeditEnd, data)
 	s.connectSystem(data)
 	w.surface = s
-	if s.gl && (w.b.waylandSurface != nil || w.b.onX11 && pacing.Uncapped) {
-		connect(w.win, "draw", cbWindowGLDamage, data)
-	}
 }
 
-// wlSurfaceDamage is wl_surface.damage, marshalled by libwayland-client
-// (wl_proxy_marshal_array), which GDK loaded.
-var wlSurfaceDamage struct {
-	once    sync.Once
-	marshal func(proxy ptr, opcode uint32, args *[4]uint64)
-}
-
-// damageGLPaint tells the compositor what the paint of the window being
-// drawn changes, in the window's coordinates, which GTK 3 tells it wrong
-// at a scale of 2 or more once it composites the window with OpenGL, as
-// it does from the first context of the window's GtkGLArea. GTK passes
-// what a frame changed to eglSwapBuffersWithDamageEXT unscaled, flipped
-// with the window's height (gdk/wayland/gdkglcontext-wayland.c, fixed in
-// GTK 4 only), and EGL takes rectangles of the buffer's pixels: at a scale
-// of 2, a change at the top of the window is reported in its lower half,
-// at half the size. A compositor that redraws only what it was told
-// changed (Mesa's llvmpipe tells it whole frames did, a GPU's buffers what
-// GTK said) then shows a title button the pointer hovers flickering or
-// gone, and a shadow missing on some sides (#1071). The damage of
-// wl_surface.damage, in the surface's coordinates, joins EGL's in the
-// commit of the swap that follows the paint: the area GTK repaints
-// (cairo's clip in the toplevel's draw signal), with what the age of the
-// back buffer had it repaint too.
-func (w *window) damageGLPaint(cr ptr) {
-	if cr == 0 || gtkWidgetGetScaleFactor(w.win) < 2 {
-		return
-	}
-	wl := w.b.waylandSurface(gtkWidgetGetWindow(w.win))
-	d := &wlSurfaceDamage
-	d.once.Do(func() {
-		if lib, err := purego.Dlopen("libwayland-client.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL); err == nil {
-			bind(lib, &d.marshal, "wl_proxy_marshal_array")
-		}
-	})
-	if wl == 0 || d.marshal == nil {
-		return
-	}
-	var x0, y0, x1, y1 float64
-	cairoClipExtents(cr, &x0, &y0, &x1, &y1)
-	r := image.Rect(int(math.Floor(x0)), int(math.Floor(y0)), int(math.Ceil(x1)), int(math.Ceil(y1)))
-	if r.Empty() {
-		return
-	}
-	// wl_argument is a union of 8 bytes, whose int32 is its first 4.
-	arg := func(v int) uint64 { return uint64(uint32(int32(v))) }
-	const damage = 2 // wl_surface's request
-	d.marshal(wl, damage, &[4]uint64{arg(r.Min.X), arg(r.Min.Y), arg(r.Dx()), arg(r.Dy())})
-}
-
-// newArea creates the surface's widget, a GtkGLArea or a GtkDrawingArea
-// that assistive technology sees the content of, and connects its input.
-func (s *surface) newArea(gl bool) {
+// newArea creates the surface's widget, a GtkDrawingArea that assistive
+// technology sees the content of, and connects its input.
+func (s *surface) newArea() {
 	data := ptr(s.w.id)
-	s.area = newSurfaceArea(gl)
-	if gl {
-		gtkGLAreaSetRequiredVersion(s.area, 3, 3)
-		// Only transparent windows show what is behind them. With an alpha
-		// channel GTK keeps the area in a texture it blends, rather than in
-		// a renderbuffer it copies, which took a small window 50 MB more of
-		// the GPU's memory, and an animation half as much CPU again.
-		hasAlpha := s.w.opts.Transparent
-		if s.opaqueSet {
-			hasAlpha = !s.opaque
-		}
-		gtkGLAreaSetHasAlpha(s.area, hasAlpha)
-		// GTK keeps the area's last frame as it paints the window, and
-		// renders it again only as the content asks (queueDraw): rendering
-		// on every paint, its default, built a frame for each one a web view
-		// under the area painted.
-		gtkGLAreaSetAutoRender(s.area, false)
-		connect(s.area, "create-context", cbAreaContext, data)
-		connect(s.area, "render", cbSurfaceRender, data)
-	}
-	s.gl = gl
+	s.area = newSurfaceArea()
 	gtkWidgetSetCanFocus(s.area, true)
 	gtkWidgetAddEvents(s.area, surfaceEvents)
 	// The edges of a frameless window resize it, as over a page.
@@ -389,36 +279,23 @@ func (w *window) Surface() platform.Surface {
 
 func (s *surface) Native() platform.SurfaceNative {
 	n := platform.SurfaceNative{Widget: s.area}
-	if s.rendering {
-		n.GLArea = s.area
+	if s.w != nil && s.w.b != nil {
+		n.WaylandDisplay = uintptr(s.w.b.waylandDisplay)
+		if s.w.b.waylandSurface != nil && !s.w.closed {
+			if gw := gtkWidgetGetWindow(s.w.win); gw != 0 {
+				n.WaylandSurface = uintptr(s.w.b.waylandSurface(gw))
+			}
+		}
 	}
 	return n
 }
 
-// eventWindow returns the GdkWindow that receives the surface's input: the
-// drawing area's own, or the input-only window a GtkGLArea, which draws in
-// its parent's window, adds when realized.
+// eventWindow returns the GdkWindow that receives the surface's input.
 func (s *surface) eventWindow() ptr {
 	if s.area == 0 {
 		return 0
 	}
-	win := gtkWidgetGetWindow(s.area)
-	if win == 0 || !s.gl {
-		return win
-	}
-	// GList: data 0, next 8.
-	for l := gdkWindowPeekChildren(win); l != 0; l = field[ptr](l, 8) {
-		child := field[ptr](l, 0)
-		if child == 0 {
-			continue
-		}
-		var owner ptr
-		gdkWindowGetUserData(child, &owner)
-		if owner == s.area {
-			return child
-		}
-	}
-	return win
+	return gtkWidgetGetWindow(s.area)
 }
 
 func (s *surface) Size() (float64, float64, float64) {
@@ -437,20 +314,12 @@ func (s *surface) RequestFrame(_ platform.FrameUrgency) {
 		s.hiddenFrame = true
 		gIdleAddFull(0, cbDrawHidden, ptr(s.w.id), 0)
 	}
-	switch {
-	case s.w.closed:
-	case s.drawsGL() && s.rendering:
-		// gtk_gl_area_draw clears the area's render request after it
-		// emits the render signal (gtk/gtkglarea.c), so one asked for
-		// within it is lost: ask at the next tick instead.
-		s.renderAgain = true
-	case s.drawsGL():
-		s.queueDraw()
-	default:
-		s.again = true
-		if s.tick == 0 {
-			s.tick = gtkWidgetAddTickCallback(s.area, cbSurfaceTick, ptr(s.w.id), 0)
-		}
+	if s.w.closed {
+		return
+	}
+	s.again = true
+	if s.tick == 0 {
+		s.tick = gtkWidgetAddTickCallback(s.area, cbSurfaceTick, ptr(s.w.id), 0)
 	}
 }
 
@@ -473,9 +342,6 @@ func (s *surface) SetOpaque(opaque bool) {
 	}
 	s.opaque = opaque
 	s.opaqueSet = true
-	if s.gl && s.area != 0 && gtkGLAreaSetHasAlpha != nil {
-		gtkGLAreaSetHasAlpha(s.area, !opaque)
-	}
 }
 
 func (s *surface) frameEvent(paced bool) platform.SurfaceEvent {
@@ -502,10 +368,7 @@ var (
 // drawHidden draws the content's first frame in a window hidden, which GTK
 // neither paints nor ticks the frame clock of: the window is then ready to
 // show. Realizing the window, without showing it, gives the area the size
-// it shows at. The frame is drawn in memory, and shows nowhere: a
-// GtkGLArea has no context before it shows, and once it does, the next
-// frame, in its render signal, makes the GPU renderer, which this frame
-// could not (SurfaceRenew). A window shown since draws as GTK paints it.
+// it shows at. A window shown since draws as GTK paints it.
 func (s *surface) drawHidden() {
 	s.hiddenFrame = false
 	if s.drawn || s.w.closed || s.w.IsVisible() {
@@ -513,37 +376,16 @@ func (s *surface) drawHidden() {
 	}
 	gtkWidgetRealize(s.w.win)
 	s.send(s.frameEvent(false))
-	if s.gl && s.drawn {
-		s.send(platform.SurfaceEvent{Kind: platform.SurfaceRenew})
-	}
 }
 
-// queueRenderLater asks the area to render at the next tick of its frame
-// clock, after the render signal now running has returned.
-func (s *surface) queueRenderLater() {
-	if !s.renderPending && !s.w.closed {
-		s.renderPending = true
-		gtkWidgetAddTickCallback(s.area, cbRenderTick, ptr(s.w.id), 0)
-	}
-}
-
-// queueDraw has the area paint again, a GtkGLArea rendering a frame in its
-// render signal as it does.
+// queueDraw has the area paint again.
 func (s *surface) queueDraw() {
-	if s.gl {
-		gtkGLAreaQueueRender(s.area)
-	} else {
-		gtkWidgetQueueDraw(s.area)
-	}
+	gtkWidgetQueueDraw(s.area)
 }
 
-// drawing tells that the area draws a frame: in its tick callback, its
-// draw signal or its render signal.
-func (s *surface) drawing() bool { return s.ticking || s.cr != 0 || s.rendering }
-
-// drawsGL tells that the area draws its frames with OpenGL, in its render
-// signal: a GtkGLArea with a context.
-func (s *surface) drawsGL() bool { return s.gl && gtkGLAreaGetError(s.area) == 0 }
+// drawing tells that the area draws a frame: in its tick callback or its
+// draw signal.
+func (s *surface) drawing() bool { return s.ticking || s.cr != 0 }
 
 // PresentDamage shows a frame drawn in memory that changed the last one
 // only within damage. Drawn by the tick callback, it is painted where GTK
@@ -621,17 +463,6 @@ func (s *surface) refreshMilliHz() int32 {
 
 func (s *surface) PresentPixels(pix []byte, stride, width, height int) {
 	if s.cr == 0 {
-		if s.rendering {
-			// The content draws in memory after all, as when its GL
-			// renderer fails: GTK shows only what OpenGL draws.
-			s.inMemory = true
-			gl.MakeAreaCurrent(s.area)
-			if err := s.present.Present(pix, stride, width, height); err != nil && !s.presentFailed {
-				s.presentFailed = true
-				log.Printf("etch: native UI shows nothing: %v", err)
-			}
-			return
-		}
 		// Frames are drawn in the draw signal; outside of it, ask for one.
 		s.queueDraw()
 		return
@@ -1097,11 +928,6 @@ func initSurfaceCallbacks() {
 		if s == nil {
 			return true
 		}
-		// A GtkGLArea draws in its render signal, unless it has no context:
-		// then, as a drawing area, in this one.
-		if s.drawsGL() {
-			return false
-		}
 		if cr == 0 {
 			return true
 		}
@@ -1127,13 +953,6 @@ func initSurfaceCallbacks() {
 		if s == nil {
 			return false
 		}
-		if s.drawsGL() {
-			// The area has its context now: frames come from its render
-			// signal.
-			s.tick = 0
-			s.queueDraw()
-			return false
-		}
 		s.again, s.ticking, s.staged.pix = false, true, nil
 		s.send(s.frameEvent(false))
 		s.ticking = false
@@ -1142,55 +961,11 @@ func initSurfaceCallbacks() {
 		}
 		return s.again
 	})
-	// The GtkGLArea's context: OpenGL 3.3, else OpenGL ES 3.0. One GDK
-	// cannot make leaves the area its error, so that it draws with cairo,
-	// without the context GTK's own handler would make.
-	cbAreaContext = purego.NewCallback(func(area, data ptr) ptr {
-		ctx, gerr := glContext(gtkWidgetGetWindow(area))
-		if gerr != 0 {
-			gtkGLAreaSetError(area, gerr)
-			gErrorFree(gerr)
-		}
-		return ctx
-	})
-	// The toplevel's draw signal, before GTK draws it: the window paints,
-	// with its paint context current.
-	cbWindowGLDamage = purego.NewCallback(func(widget, cr, data ptr) bool {
-		if w := b().window(data); w != nil {
-			if w.b.onX11 && pacing.Uncapped {
-				// The paint's swap waits for no refresh.
-				gl.UnsyncGLXSwaps()
-			}
-			w.damageGLPaint(cr)
-		}
-		return false
-	})
 	cbDrawHidden = purego.NewCallback(func(data ptr) int32 {
 		if s := b().surfaceOf(data); s != nil {
 			s.drawHidden()
 		}
 		return 0 // G_SOURCE_REMOVE
-	})
-	cbRenderTick = purego.NewCallback(func(widget, clock, data ptr) bool {
-		if s := b().surfaceOf(data); s != nil {
-			s.renderPending = false
-			s.queueDraw()
-		}
-		return false
-	})
-	cbSurfaceRender = purego.NewCallback(func(area, context, data ptr) bool {
-		s := b().surfaceOf(data)
-		if s == nil {
-			return false
-		}
-		s.rendering, s.rendered, s.inMemory = true, true, false
-		s.send(s.frameEvent(false))
-		s.rendering = false
-		if s.renderAgain {
-			s.renderAgain = false
-			s.queueRenderLater()
-		}
-		return true
 	})
 	cbSurfaceSize = purego.NewCallback(func(widget, allocation, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
@@ -1215,9 +990,6 @@ func initSurfaceCallbacks() {
 			gtkIMContextSetClientWindow(s.im, s.eventWindow())
 			if s.cursor != platform.CursorDefault {
 				s.SetCursor(s.cursor) // on the area that took another's place
-			}
-			if s.gl {
-				s.queueDraw() // its frame went with the context it unrealized
 			}
 		}
 	})

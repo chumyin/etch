@@ -27,11 +27,6 @@ type Backend struct {
 	// showed: each popup's parent is the one before or a toplevel.
 	flyouts []*window
 	nextID  int
-	// frames are the window manager's frames seen last around a decorated
-	// window in its normal state that the user cannot resize and one they
-	// can, which windows that have not shown yet expect (see
-	// window.frameExtents).
-	frames [2]extents
 
 	appMenu       *platform.Menu
 	signaled      atomic.Bool
@@ -42,32 +37,24 @@ type Backend struct {
 	modals        []modal
 	trays         map[int]*tray
 	nextTray      int
-	grabs         map[int]grab    // global shortcuts on X11
-	portal        portalShortcuts // global shortcuts elsewhere
+	portal        portalShortcuts // global shortcuts via XDG portal
 	portalDialogs []*portalDialog
-	// Whether global shortcuts go through the portal under XWayland, once
-	// asked (shortcutsThroughPortal).
-	portalAsked, portalOnX11 bool
-	themeHooks               bool
+	themeHooks    bool
 
 	// signalable is set once Init has bound GLib and made the callbacks.
 	// A Signal before then, from a goroutine posting while the app starts,
 	// leaves the queue to the Signal Init sends as it is set.
 	signalable atomic.Bool
-	// onX11 reports an X11 display, where windows have positions, and
-	// wmName names its window manager.
-	onX11  bool
-	wmName func(screen ptr) ptr
-	// x11ID returns a GdkWindow's X11 window (gdk_x11_window_get_xid).
-	x11ID func(window ptr) ptr
 	// compositorDecorates reports a tiling Wayland compositor that
 	// decorates windows itself, and wants no buttons of GTK's (titlebar.go).
 	compositorDecorates bool
 	// announceCSD tells a Wayland compositor that a window decorates
 	// itself, so that it draws no title bar (gdk_wayland_window_announce_csd).
 	announceCSD func(window ptr)
+	// waylandDisplay is the underlying wl_display on Wayland.
+	waylandDisplay ptr
 	// waylandSurface returns a GdkWindow's wl_surface on Wayland
-	// (gdk_wayland_window_get_wl_surface; see damageGLPaint).
+	// (gdk_wayland_window_get_wl_surface).
 	waylandSurface func(window ptr) ptr
 	hidden         bool
 	// waylandExportHandle and waylandUnexportHandle export a GdkWindow's
@@ -96,11 +83,7 @@ func New() *Backend {
 
 func (b *Backend) Name() string { return "linux" }
 
-// windowManager reports an X11 window manager, which places windows once
-// they show; Wayland compositors do not tell where windows are.
-func (b *Backend) windowManager(win ptr) bool {
-	return b.onX11 && goStr(b.wmName(gtkWidgetGetScreen(win))) != "unknown"
-}
+// windowManager is removed: Wayland compositors do not expose global window positions.
 
 // IsMainThread reports whether the caller runs on the thread the process
 // started with, whose thread id is the process id. Package etch locks the
@@ -133,17 +116,12 @@ func (b *Backend) Init(h platform.AppHandler, opts platform.AppOptions) error {
 	// Before any page loads, so that the first already has the desktop's
 	// prefers-color-scheme; Run then applies a source the app set.
 	followSystemScheme(gtkSettingsGetDefault())
-	var x11Type func() uintptr
-	b.onX11 = bind(libGDK, &x11Type, "gdk_x11_display_get_type") && gTypeCheckInstanceIsA(gdkDisplayGetDefault(), x11Type()) &&
-		bind(libGDK, &b.wmName, "gdk_x11_screen_get_window_manager_name")
-	if b.onX11 {
-		bind(libGDK, &b.x11ID, "gdk_x11_window_get_xid")
-	}
 	// GTK has the compositor's default decoration mode once the display is
 	// open, and decides with it which windows it decorates.
 	var waylandType func() uintptr
 	var prefersSSD func(display ptr) bool
 	var offers func(display ptr, global *byte) bool
+	var wlDisplay func(display ptr) ptr
 	onWayland := bind(libGDK, &waylandType, "gdk_wayland_display_get_type") &&
 		gTypeCheckInstanceIsA(gdkDisplayGetDefault(), waylandType())
 	// KWin prefers them too, but it draws title bars, with buttons where
@@ -153,6 +131,9 @@ func (b *Backend) Init(h platform.AppHandler, opts platform.AppOptions) error {
 		!(bind(libGDK, &offers, "gdk_wayland_display_query_registry") &&
 			offers(gdkDisplayGetDefault(), cs("org_kde_kwin_server_decoration_palette_manager")))
 	if onWayland {
+		if bind(libGDK, &wlDisplay, "gdk_wayland_display_get_wl_display") {
+			b.waylandDisplay = wlDisplay(gdkDisplayGetDefault())
+		}
 		bind(libGDK, &b.announceCSD, "gdk_wayland_window_announce_csd")
 		bind(libGDK, &b.waylandSurface, "gdk_wayland_window_get_wl_surface")
 		bind(libGDK, &b.waylandExportHandle, "gdk_wayland_window_export_handle")

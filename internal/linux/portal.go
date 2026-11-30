@@ -3,7 +3,6 @@
 package linux
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -214,9 +213,8 @@ func portalCloseRequest(handle string) {
 }
 
 // exportPortalParent resolves a portal parent_window identifier for pw:
-// "x11:<hex-xid>" on X11/XWayland, or "wayland:<handle>" via xdg-foreign
-// on Wayland. When unexport is non-nil, the caller invokes it once the
-// portal dialog finishes.
+// "wayland:<handle>" via xdg-foreign on Wayland. When unexport is non-nil,
+// the caller invokes it once the portal dialog finishes.
 func (b *Backend) exportPortalParent(pw platform.Window, ready func(parentID string, unexport func())) {
 	w, ok := pw.(*window)
 	if !ok || w == nil || w.closed || !gtkWidgetGetVisible(w.win) {
@@ -225,14 +223,6 @@ func (b *Backend) exportPortalParent(pw platform.Window, ready func(parentID str
 	}
 	gw := gtkWidgetGetWindow(w.win)
 	if gw == 0 {
-		ready("", nil)
-		return
-	}
-	if b.x11ID != nil {
-		if xid := b.x11ID(gw); xid != 0 {
-			ready(fmt.Sprintf("x11:%x", xid), nil)
-			return
-		}
 		ready("", nil)
 		return
 	}

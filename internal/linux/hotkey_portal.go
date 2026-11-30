@@ -42,21 +42,31 @@ type portalShortcut struct {
 	description string
 }
 
-// portalShortcutsOnly makes X11 sessions bind global shortcuts through the
-// portal too (TestUsePortalShortcuts).
-var portalShortcutsOnly bool
-
 var wayland struct {
 	loaded       bool
 	displayType  func() uintptr
 	setStartupID func(display ptr, id *byte)
 }
 
+// RegisterHotkey binds a global shortcut through the XDG GlobalShortcuts portal.
+func (b *Backend) RegisterHotkey(id int, acc, description string) error {
+	a, err := accelerator.Parse(acc, "linux")
+	if err != nil {
+		return err
+	}
+	return b.bindShortcut(id, a, description)
+}
+
+// UnregisterHotkey unbinds a global shortcut registered via RegisterHotkey.
+func (b *Backend) UnregisterHotkey(id int) {
+	b.unbindShortcut(id)
+}
+
 func (b *Backend) bindShortcut(id int, a accelerator.Accelerator, description string) error {
 	p := &b.portal
 	if !p.available {
 		if portalVersion(shortcutsPortal) == 0 {
-			return fmt.Errorf("etch: global shortcuts need an X11 session or a desktop with the GlobalShortcuts portal: %w", platform.ErrUnsupported)
+			return fmt.Errorf("etch: global shortcuts require a desktop with the GlobalShortcuts portal: %w", platform.ErrUnsupported)
 		}
 		p.available = true
 		p.changed = b.shortcutsChanged
@@ -166,36 +176,10 @@ func (b *Backend) bindShortcuts() error {
 	return err
 }
 
-// portalParent identifies to a portal the window its dialog shows over: the
-// app's window that has the keyboard, else the first one that shows. GNOME
-// opens the dialog of an app that names none behind the windows in front.
-// X11 windows only (x11:XID, XWayland's too): a Wayland window would have
-// to be exported first (xdg-foreign), which this does not do.
+// portalParent identifies the parent window to a portal dialog. GlobalShortcuts
+// passes "" on Wayland without an asynchronous xdg-foreign export.
 func (b *Backend) portalParent() string {
-	if b.x11ID == nil {
-		return ""
-	}
-	var parent *window
-	for _, w := range b.windows {
-		if w.closed || !gtkWidgetGetVisible(w.win) {
-			continue
-		}
-		if gtkWindowIsActive(w.win) {
-			parent = w
-			break
-		}
-		if parent == nil || w.id < parent.id {
-			parent = w
-		}
-	}
-	if parent == nil {
-		return ""
-	}
-	gw := gtkWidgetGetWindow(parent.win)
-	if gw == 0 {
-		return ""
-	}
-	return fmt.Sprintf("x11:%x", b.x11ID(gw))
+	return ""
 }
 
 // ids returns the shortcuts' ids in the order they were registered.

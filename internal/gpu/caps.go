@@ -13,7 +13,6 @@ const (
 	BackendSoftware BackendKind = iota
 	BackendMetal
 	BackendD3D11
-	BackendGL
 	BackendVulkan
 )
 
@@ -25,8 +24,6 @@ func (b BackendKind) String() string {
 		return "metal"
 	case BackendD3D11:
 		return "d3d11"
-	case BackendGL:
-		return "gl"
 	case BackendVulkan:
 		return "vulkan"
 	default:

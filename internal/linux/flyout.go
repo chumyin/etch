@@ -99,10 +99,10 @@ func (w *window) initFlyout() {
 	w.PlaceFlyout(*w.opts.Flyout, platform.Size{Width: w.opts.Width, Height: w.opts.Height})
 }
 
-// PlaceFlyout places a flyout next to its anchor: on X11 where Flyout.Place
-// puts it, on Wayland with the compositor's positioner, which takes a
-// popup's position as it maps: there a flyout that shows maps again,
-// unless only its parent moved, which the popup follows.
+// PlaceFlyout places a flyout next to its anchor using the Wayland
+// compositor's positioner, which takes a popup's position as it maps:
+// a flyout that shows maps again, unless only its parent moved, which the
+// popup follows.
 func (w *window) PlaceFlyout(f platform.Flyout, size platform.Size) {
 	if w.opts.Flyout != nil && f.Tray != nil && !w.closed {
 		w.flyout, w.flyoutSize, w.placed = f, size, true
@@ -116,15 +116,6 @@ func (w *window) PlaceFlyout(f platform.Flyout, size platform.Size) {
 	}
 	same := w.placed && f == w.flyout && size == w.flyoutSize
 	w.flyout, w.flyoutSize, w.placed = f, size, true
-	if w.b.onX11 {
-		x, y := p.contentOrigin()
-		anchor := f.Anchor
-		anchor.X += int(x)
-		anchor.Y += int(y)
-		r, _, _ := f.Place(anchor, size, platform.WorkAreaFor(anchor, screen{}.Displays()))
-		w.SetBounds(r)
-		return
-	}
 	visible := gtkWidgetGetVisible(w.win)
 	if visible && same {
 		return
@@ -149,15 +140,6 @@ func (w *window) PlaceFlyout(f platform.Flyout, size platform.Size) {
 	}
 }
 
-// contentOrigin returns where the window's content is on the screen.
-func (w *window) contentOrigin() (x, y int32) {
-	gtkWidgetRealize(w.win)
-	gdkWindowGetOrigin(gtkWidgetGetWindow(w.win), &x, &y)
-	var dx, dy int32
-	gtkWidgetTranslateCoordinates(w.contentWidget(), w.win, 0, 0, &dx, &dy)
-	return x + dx, y + dy
-}
-
 // showFlyout shows a flyout, which takes the keyboard when grab is set.
 func (w *window) showFlyout(grab bool) {
 	if w.trayFlyout() {
@@ -171,11 +153,9 @@ func (w *window) showFlyout(grab bool) {
 	if gtkWidgetGetVisible(w.win) {
 		return
 	}
-	if !w.b.onX11 {
-		p, _ := w.opts.Parent.(*window)
-		w.b.closePopupsAbove(p)
-		w.b.flyouts = append(w.b.flyouts, w)
-	}
+	p, _ := w.opts.Parent.(*window)
+	w.b.closePopupsAbove(p)
+	w.b.flyouts = append(w.b.flyouts, w)
 	w.willShow()
 	if grab && w.modalChild() == nil {
 		w.grab()
@@ -213,23 +193,10 @@ func (w *window) flyoutParent() *window {
 	return nil
 }
 
-// enterFlyout lets the grab of the popup w is modal to go as w shows, on
-// X11, so that w gets the input the grab would keep.
-func (w *window) enterFlyout() {
-	if p := w.flyoutParent(); p != nil && w.b.onX11 {
-		p.ungrab()
-	}
-}
-
-// leaveFlyout gives the popup w is modal to its grab back, on X11, once w
-// no longer shows.
-func (w *window) leaveFlyout() {
-	p := w.flyoutParent()
-	if p == nil || !w.b.onX11 || p.trayFlyout() || p.grabbed || !p.flyout.Focusable || !gtkWidgetGetVisible(p.win) || p.modalChild() != nil {
-		return
-	}
-	p.grab()
-}
+// enterFlyout and leaveFlyout are no-ops on Wayland, where the compositor
+// manages popup grabs directly.
+func (w *window) enterFlyout() {}
+func (w *window) leaveFlyout() {}
 
 // hideFlyout hides a flyout, and lets the grab of a focusable one go.
 func (w *window) hideFlyout() {
@@ -332,10 +299,9 @@ func initFlyoutCallbacks() {
 	})
 	// A Wayland compositor dismissed the popup, and GDK hid its window:
 	// an unmap the backend's own hiding (unmaps) does not account for.
-	// X11 servers do not dismiss popups.
 	cbFlyoutUnmap = purego.NewCallback(func(widget, event, data ptr) bool {
 		w := b().window(data)
-		if w == nil || w.b.onX11 {
+		if w == nil {
 			return false
 		}
 		if w.unmaps > 0 {

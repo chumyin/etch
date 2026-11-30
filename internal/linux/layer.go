@@ -75,7 +75,7 @@ func loadLayerShell() bool {
 // GTK realizes it, and reports whether it did. Without a position, the
 // compositor centers it on the output it chooses, the one the user is on.
 func (w *window) initLayer() bool {
-	if w.b.onX11 || !loadLayerShell() {
+	if !loadLayerShell() {
 		return false
 	}
 	gtkLayerInitForWindow(w.win)
