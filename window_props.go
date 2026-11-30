@@ -131,6 +131,9 @@ func (w *Window) SetRepresentedFile(path string) {
 func (w *Window) RepresentedFile() string {
 	w.stateMu.RLock()
 	defer w.stateMu.RUnlock()
+	if w.destroyed.Load() {
+		return ""
+	}
 	return w.representedFile
 }
 
@@ -155,6 +158,9 @@ func (w *Window) SetDocumentEdited(edited bool) {
 func (w *Window) IsDocumentEdited() bool {
 	w.stateMu.RLock()
 	defer w.stateMu.RUnlock()
+	if w.destroyed.Load() {
+		return false
+	}
 	return w.documentEdited
 }
 
@@ -404,7 +410,7 @@ func (w *Window) SetContentProtection(v bool) {
 func (w *Window) SetVibrancy(v Vibrancy) {
 	w.do(func(n platform.Window) {
 		n.SetVibrancy(string(v))
-		if c := w.conn; c != nil && c.EnvChanged != nil {
+		if c := w.conn.Load(); c != nil && c.EnvChanged != nil {
 			c.EnvChanged(c.Env, content.EnvVibrancy)
 			return
 		}

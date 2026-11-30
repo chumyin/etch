@@ -13,16 +13,6 @@ var registeredSchemes struct {
 	set map[string]bool
 }
 
-func isURLScheme(s string) bool {
-	for i, c := range []byte(s) {
-		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-		if !letter && (i == 0 || (c < '0' || c > '9') && c != '+' && c != '-' && c != '.') {
-			return false
-		}
-	}
-	return s != ""
-}
-
 func handlesRegisteredScheme(scheme string) bool {
 	registeredSchemes.Lock()
 	defer registeredSchemes.Unlock()
@@ -31,7 +21,7 @@ func handlesRegisteredScheme(scheme string) bool {
 
 // RegisterURLScheme registers the app as the handler of URLs with scheme.
 func RegisterURLScheme(scheme string) error {
-	if !isURLScheme(scheme) {
+	if !host.IsURLScheme(scheme) {
 		return fmt.Errorf("etch: invalid URL scheme %q", scheme)
 	}
 	scheme = strings.ToLower(scheme)
@@ -47,7 +37,7 @@ func RegisterURLScheme(scheme string) error {
 
 // UnregisterURLScheme unregisters scheme for this app (Linux, Windows).
 func UnregisterURLScheme(scheme string) error {
-	if !isURLScheme(scheme) {
+	if !host.IsURLScheme(scheme) {
 		return fmt.Errorf("etch: invalid URL scheme %q", scheme)
 	}
 	scheme = strings.ToLower(scheme)
@@ -60,7 +50,7 @@ func UnregisterURLScheme(scheme string) error {
 
 // IsURLSchemeRegistered reports whether the system opens scheme URLs with this app.
 func IsURLSchemeRegistered(scheme string) bool {
-	if !isURLScheme(scheme) {
+	if !host.IsURLScheme(scheme) {
 		return false
 	}
 	scheme = strings.ToLower(scheme)

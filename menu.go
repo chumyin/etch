@@ -47,7 +47,7 @@ const (
 
 // menuColor parses a badge color, nil for empty or invalid.
 func menuColor(s string) *platform.Color {
-	if strings.TrimSpace(s) == "" {
+	if s == "" || strings.TrimSpace(s) == "" {
 		return nil
 	}
 	c, err := parseColor(s)
@@ -408,25 +408,28 @@ func (it *MenuItem) get(fn func() bool) bool {
 func (it *MenuItem) update(fn func()) {
 	menuMu.Lock()
 	fn()
-	var snaps []*platform.MenuItem
-	if it.uid != 0 {
-		snaps = append(snaps, it.snapshotLocked())
-		if it.Type == MenuItemRadio && it.parent != nil {
-			for _, s := range it.radioGroup() {
-				if s != it {
-					snaps = append(snaps, s.snapshotLocked())
-				}
-			}
+	if it.uid == 0 {
+		menuMu.Unlock()
+		return
+	}
+	if it.Type != MenuItemRadio || it.parent == nil {
+		snap := it.snapshotLocked()
+		menuMu.Unlock()
+		postMain(func() { backend().UpdateMenuItem(snap) })
+		return
+	}
+	snaps := []*platform.MenuItem{it.snapshotLocked()}
+	for _, s := range it.radioGroup() {
+		if s != it {
+			snaps = append(snaps, s.snapshotLocked())
 		}
 	}
 	menuMu.Unlock()
-	if len(snaps) > 0 {
-		postMain(func() {
-			for _, s := range snaps {
-				backend().UpdateMenuItem(s)
-			}
-		})
-	}
+	postMain(func() {
+		for _, s := range snaps {
+			backend().UpdateMenuItem(s)
+		}
+	})
 }
 
 // radioGroup returns the run of adjacent radio items containing it.
@@ -721,10 +724,82 @@ func (it *MenuItem) snapshotLocked() *platform.MenuItem {
 	return p
 }
 
+type popupMenuEntry struct {
+	start   int
+	origIDs []int
+	chosen  func(int)
+}
+
+var popupClicks struct {
+	entries [16]popupMenuEntry
+	head    int
+}
+
+// snapshotPopupMenu shallow-clones m with fresh unique item IDs mapped back to
+// m's original item IDs for chosen when clicked.
+func snapshotPopupMenu(m *platform.Menu, chosen func(int)) *platform.Menu {
+	if m == nil {
+		return nil
+	}
+	menuMu.Lock()
+	defer menuMu.Unlock()
+	start := menuItems.next + 1
+	var origIDs []int
+	snap := clonePopupMenuLocked(m, &origIDs)
+	if len(origIDs) > 0 && chosen != nil {
+		slot := popupClicks.head & (len(popupClicks.entries) - 1)
+		popupClicks.entries[slot] = popupMenuEntry{start: start, origIDs: origIDs, chosen: chosen}
+		popupClicks.head++
+	}
+	return snap
+}
+
+func clonePopupMenuLocked(m *platform.Menu, origIDs *[]int) *platform.Menu {
+	if m == nil {
+		return nil
+	}
+	out := *m
+	out.Items = make([]*platform.MenuItem, len(m.Items))
+	for i, it := range m.Items {
+		cp := *it
+		switch it.Type {
+		case platform.MenuItemSeparator:
+		case platform.MenuItemSubmenu:
+			cp.Submenu = clonePopupMenuLocked(it.Submenu, origIDs)
+		default:
+			menuItems.next++
+			cp.ID = menuItems.next
+			*origIDs = append(*origIDs, it.ID)
+		}
+		out.Items[i] = &cp
+	}
+	return &out
+}
+
+func clickPopupItem(uid int) bool {
+	menuMu.Lock()
+	var fn func(int)
+	var origID int
+	found := false
+	for i := range popupClicks.entries {
+		e := &popupClicks.entries[i]
+		if e.chosen != nil && uid >= e.start && uid < e.start+len(e.origIDs) {
+			fn, origID, found = e.chosen, e.origIDs[uid-e.start], true
+			break
+		}
+	}
+	menuMu.Unlock()
+	if found {
+		fn(origID)
+	}
+	return found
+}
+
 // menuItemClicked runs on the main thread when the backend reports a click.
 func menuItemClicked(uid int, win *Window) {
 	it := lookupMenuItem(uid)
 	if it == nil {
+		clickPopupItem(uid)
 		return
 	}
 	switch it.Type {

@@ -140,8 +140,15 @@ func (ShellModule) DefaultApp(url string) (InstalledApp, error) {
 	if !host.IsMainThread() {
 		host.WaitReady()
 	}
-	app, err := host.Backend().Shell().DefaultApp(url)
-	return InstalledApp(app), err
+	type result struct {
+		app InstalledApp
+		err error
+	}
+	res := host.OnMainValue(func() result {
+		app, err := host.Backend().Shell().DefaultApp(url)
+		return result{app: InstalledApp(app), err: err}
+	})
+	return res.app, res.err
 }
 
 // Beep plays the system alert sound.

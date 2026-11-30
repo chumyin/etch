@@ -101,7 +101,11 @@ func forwardToFirstInstance(path string, msg []byte) bool {
 	if err != nil {
 		return false
 	}
-	host.Backend().App().AllowForeground()
+	if !host.Initialized() || host.IsMainThread() {
+		host.Backend().App().AllowForeground()
+	} else {
+		host.OnMain(func() { host.Backend().App().AllowForeground() })
+	}
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 	_, _ = conn.Write(msg)
 	if uc, ok := conn.(*net.UnixConn); ok {

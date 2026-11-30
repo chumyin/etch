@@ -4,6 +4,8 @@ import (
 	"math"
 	"slices"
 	"sync/atomic"
+
+	"github.com/ekesti/etch/internal/platform"
 )
 
 // Display describes a monitor.
@@ -20,27 +22,36 @@ type Display struct {
 	Primary     bool
 }
 
+type screenSnapshot struct {
+	public []Display
+	raw    []platform.Display
+}
+
 // ScreenModule queries displays.
 type ScreenModule struct {
-	displays  atomic.Pointer[[]Display]
+	displays  atomic.Pointer[screenSnapshot]
 	onChanged listeners[func()]
 }
 
 // Screen describes the connected displays.
 var Screen = &ScreenModule{}
 
-// snapshot returns an immutable display slice, reading from the backend on the
-// main thread only when uncached or invalidated by DisplaysChanged.
-func (s *ScreenModule) snapshot() []Display {
+// snapshot returns an immutable display snapshot, reading from the backend on
+// the main thread only when uncached or invalidated by DisplaysChanged.
+func (s *ScreenModule) loadSnapshot() *screenSnapshot {
 	if ds := s.displays.Load(); ds != nil {
-		return *ds
+		return ds
 	}
 	return onMainValue(s.readDisplays)
 }
 
-func (s *ScreenModule) readDisplays() []Display {
+func (s *ScreenModule) snapshot() []Display { return s.loadSnapshot().public }
+
+func (s *ScreenModule) rawSnapshot() []platform.Display { return s.loadSnapshot().raw }
+
+func (s *ScreenModule) readDisplays() *screenSnapshot {
 	if ds := s.displays.Load(); ds != nil {
-		return *ds
+		return ds
 	}
 	raw := backend().Screen().Displays()
 	out := make([]Display, len(raw))
@@ -56,8 +67,9 @@ func (s *ScreenModule) readDisplays() []Display {
 			Primary:     d.Primary,
 		}
 	}
-	s.displays.Store(&out)
-	return out
+	snap := &screenSnapshot{public: out, raw: raw}
+	s.displays.Store(snap)
+	return snap
 }
 
 // Displays returns all displays; the primary one comes first.

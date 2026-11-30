@@ -53,7 +53,8 @@ func (w *Window) startDataDragPrepared(data transfer.Data, local any, options tr
 	if w.native == nil {
 		return errDestroyed
 	}
-	if w.conn == nil {
+	conn := w.conn.Load()
+	if conn == nil {
 		return errors.New("etch: a data drag requires native UI")
 	}
 	if activeDataDrag != nil {
@@ -82,7 +83,9 @@ func (w *Window) startDataDragPrepared(data transfer.Data, local any, options tr
 			src.finish(transfer.Result{Canceled: true, Escaped: true, Point: cursorPoint()})
 			return
 		}
-		w.conn.Surface.StartDataDrag(req)
+		if c := w.conn.Load(); c != nil {
+			c.Surface.StartDataDrag(req)
+		}
 	})
 	return nil
 }
@@ -135,8 +138,8 @@ func (w *Window) cancelDataDrag() {
 		// reenter. The backend may report completion later; finish is once.
 		activeDataDrag = nil
 		s.escaped = true
-		if w.conn != nil {
-			w.conn.Surface.CancelDataDrag()
+		if c := w.conn.Load(); c != nil {
+			c.Surface.CancelDataDrag()
 		}
 		s.finish(transfer.Result{Canceled: true, Escaped: true, Point: cursorPoint()})
 	}

@@ -99,7 +99,7 @@ func (w *Window) resizeFitNative() {
 // now (surface.Conn.Fit), rather than in the frame that shows it, at the
 // size it had. Main thread only.
 func (w *Window) fitBeforeShow() {
-	c := w.conn
+	c := w.conn.Load()
 	if c == nil || c.Fit == nil {
 		return
 	}
@@ -131,6 +131,6 @@ func (w *Window) fitWidths() (lo, hi float64) {
 // the platforms keep it within: that of the display it was placed on
 // next to its anchor. Zero where none is known. Main thread only.
 func (w *Window) fitWorkArea() (width, height int) {
-	wa := platform.WorkAreaFor(w.native.Bounds(), backend().Screen().Displays())
+	wa := platform.WorkAreaFor(w.native.Bounds(), Screen.rawSnapshot())
 	return max(wa.Width, 0), max(wa.Height, 0)
 }

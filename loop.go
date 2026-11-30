@@ -115,6 +115,10 @@ func RunOnMain(fn func()) { onMain(fn) }
 // postMain runs fn asynchronously on the main thread.
 func postMain(fn func()) bool { return loop.post(fn) }
 
+var onMainWaitPool = sync.Pool{
+	New: func() any { return make(chan struct{}, 1) },
+}
+
 // onMain runs fn on the main thread and waits for it to return. It runs fn
 // directly when called on the main thread. After the event loop has shut
 // down fn is dropped.
@@ -123,14 +127,16 @@ func onMain(fn func()) {
 		fn()
 		return
 	}
-	done := make(chan struct{})
+	done := onMainWaitPool.Get().(chan struct{})
 	if !loop.post(func() {
-		defer close(done)
+		defer func() { done <- struct{}{} }()
 		fn()
 	}) {
+		onMainWaitPool.Put(done)
 		return
 	}
 	<-done
+	onMainWaitPool.Put(done)
 }
 
 // onMainValue is onMain for functions returning a value.

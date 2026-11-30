@@ -119,12 +119,15 @@ func (n *Notification) ShowContext(ctx context.Context) error {
 		}
 		host.Backend().ShowNotification(note, func(err error) {
 			complete(err, false)
-			if canceled {
+			if canceled && err == nil {
 				host.PostMain(func() {
 					notifications.Lock()
 					current := notifications.byID[n.id]
+					if current == previous && shown {
+						delete(notifications.byID, n.id)
+					}
 					notifications.Unlock()
-					if current == nil || current == n || current == previous {
+					if current == nil || current == n || (shown && current == previous) {
 						host.Backend().RemoveNotification(n.id)
 					}
 				})

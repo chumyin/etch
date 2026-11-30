@@ -79,7 +79,7 @@ func (w *Window) setActive(active bool) {
 		return
 	}
 	w.active = active
-	if c := w.conn; c != nil {
+	if c := w.conn.Load(); c != nil {
 		c.Env.Active = active
 		if c.EnvChanged != nil {
 			c.EnvChanged(c.Env, content.EnvActive)

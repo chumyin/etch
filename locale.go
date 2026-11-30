@@ -225,23 +225,6 @@ func (a *Application) OnRegionChanged(fn func(Region)) (off func()) {
 	return locales.onRegionChanged.add(fn, false)
 }
 
-// currentLocale returns the language the app shows from any goroutine.
-func currentLocale() string {
-	if s := locales.shown.Load(); s != nil {
-		return s.locale
-	}
-	App.mu.Lock()
-	running := App.running
-	App.mu.Unlock()
-	if running || isMainThread() {
-		return App.Locale()
-	}
-	locales.mu.Lock()
-	langs := appLanguages(locales.languages)
-	locales.mu.Unlock()
-	return resolveLocale(normalizeLocale(os.Getenv("ETCH_LOCALE")), nil, langs)
-}
-
 // shownLocale returns what the app shows, working it out on the main
 // thread the first time.
 func (a *Application) shownLocale() *shownLocale {

@@ -35,7 +35,8 @@ var windowStates struct {
 	dirty  bool
 	// cleared: App.ClearWindowStates dropped the states, and the windows
 	// capture none for the rest of the run.
-	cleared bool
+	cleared   bool
+	deferSave int
 }
 
 func loadWindowStates() {
@@ -147,6 +148,9 @@ func restoreWindowStateFrom(st WindowState, p *platform.WindowOptions, b platfor
 		return
 	}
 	displays := b.Screen().Displays()
+	if b == backend() {
+		displays = Screen.rawSnapshot()
+	}
 	if work, ok := displayOf(r, displays); ok && (!inPixels || (pixels.Width <= 0 && sameScale(displays))) {
 		// The display may not be the one the state was saved on, or be
 		// smaller now: a window taller than it would have its title bar
@@ -281,5 +285,7 @@ func (w *Window) closeState() {
 		w.stateTimer = nil
 	}
 	w.captureState()
-	saveWindowStates()
+	if windowStates.deferSave == 0 {
+		saveWindowStates()
+	}
 }

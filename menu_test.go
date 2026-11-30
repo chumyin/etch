@@ -298,3 +298,34 @@ func TestWindowMenuActivation(t *testing.T) {
 		t.Error("a destroyed window still delivered a menu click")
 	}
 }
+
+func TestContentPopupMenu(t *testing.T) {
+	badge := platform.Color{R: 12, G: 34, B: 56, A: 255}
+	swatch := platform.Color{R: 90, G: 80, B: 70, A: 255}
+	m := &platform.Menu{
+		Items: []*platform.MenuItem{
+			{ID: 41, Label: "Copy", Enabled: true, Visible: true, BadgeColor: &badge, Swatch: &swatch},
+			{Type: platform.MenuItemSeparator, Visible: true},
+			{
+				ID: 99, Label: "More", Type: platform.MenuItemSubmenu, Enabled: true, Visible: true,
+				Submenu: &platform.Menu{
+					Items: []*platform.MenuItem{
+						{ID: 42, Label: "Inspect", Enabled: true, Visible: true},
+					},
+				},
+			},
+		},
+	}
+	var got []int
+	snap := snapshotPopupMenu(m, func(id int) { got = append(got, id) })
+	if snap.Items[0].BadgeColor == nil || *snap.Items[0].BadgeColor != badge || snap.Items[0].Swatch == nil || *snap.Items[0].Swatch != swatch {
+		t.Fatalf("popup colors = (%v, %v), want (%v, %v)", snap.Items[0].BadgeColor, snap.Items[0].Swatch, badge, swatch)
+	}
+	onMain(func() {
+		fb.ClickMenuItem(snap.Items[0].ID)
+		fb.ClickMenuItem(snap.Items[2].Submenu.Items[0].ID)
+	})
+	if len(got) != 2 || got[0] != 41 || got[1] != 42 {
+		t.Fatalf("popup clicks = %v, want [41 42]", got)
+	}
+}

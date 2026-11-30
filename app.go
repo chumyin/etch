@@ -208,11 +208,13 @@ func (a *Application) forceStop() {
 // without emitting quit events or asking windows.
 func (a *Application) Exit(code int) {
 	onMain(func() {
+		windowStates.deferSave++
 		withWindowsSnapshot(func(list []*Window) {
 			for _, w := range list {
 				w.destroy()
 			}
 		})
+		windowStates.deferSave--
 		saveWindowStates()
 		backendExiting()
 	})
@@ -233,6 +235,7 @@ func (a *Application) prepareQuit() bool {
 	}
 	a.quitting = true
 	aborted := false
+	windowStates.deferSave++
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
 			if !w.close() {
@@ -241,6 +244,8 @@ func (a *Application) prepareQuit() bool {
 			}
 		}
 	})
+	windowStates.deferSave--
+	saveWindowStates()
 	if aborted {
 		a.quitting = false
 		fire(&a.onQuitCanceled)
@@ -274,6 +279,7 @@ func (a *Application) endSession() {
 	a.quitting = true // the windows closing below do not quit
 	a.stopping = true // a Quit from a listener only asks the loop to stop
 	fire1(&a.onBeforeQuit, &QuitEvent{SessionEnding: true})
+	windowStates.deferSave++
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
 			if w.native != nil {
@@ -282,6 +288,8 @@ func (a *Application) endSession() {
 			}
 		}
 	})
+	windowStates.deferSave--
+	saveWindowStates()
 	fire1(&a.onWillQuit, &QuitEvent{SessionEnding: true})
 	_ = Clipboard.Flush()
 }
@@ -446,7 +454,7 @@ func (a *Application) SetMenu(m *Menu) {
 	ready := a.ready
 	a.mu.Unlock()
 	if ready {
-		onMain(func() { backend().SetApplicationMenu(m.snapshot()) })
+		onMain(func() { backend().SetApplicationMenu(a.Menu().snapshot()) })
 	}
 }
 

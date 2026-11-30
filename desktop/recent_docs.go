@@ -18,6 +18,7 @@ import (
 
 var recentDocs struct {
 	sync.Mutex
+	ioMu   sync.Mutex
 	loaded bool
 	paths  []string
 }
@@ -67,16 +68,19 @@ func AddRecentDocument(path string) error {
 func addRecentDocument(path string) error {
 	recentDocs.Lock()
 	err := loadRecentLocked()
+	var paths []string
 	if err == nil {
-		paths := slices.DeleteFunc(slices.Clone(recentDocs.paths), func(p string) bool { return p == path })
+		paths = slices.DeleteFunc(slices.Clone(recentDocs.paths), func(p string) bool { return p == path })
 		paths = slices.Insert(paths, 0, path)
 		if len(paths) > maxRecentDocuments {
 			paths = paths[:maxRecentDocuments]
 		}
 		recentDocs.paths = paths
-		err = saveRecentLocked()
 	}
 	recentDocs.Unlock()
+	if err == nil {
+		err = writeRecentPaths(paths)
+	}
 	return errors.Join(err, host.OnMainValue(func() error { return host.Backend().App().AddRecentDocument(path) }))
 }
 
@@ -86,8 +90,8 @@ func ClearRecentDocuments() error {
 	recentDocs.Lock()
 	recentDocs.loaded = true
 	recentDocs.paths = nil
-	err := saveRecentLocked()
 	recentDocs.Unlock()
+	err := writeRecentPaths(nil)
 	return errors.Join(err, host.OnMainValue(func() error { return host.Backend().App().ClearRecentDocuments() }))
 }
 
@@ -103,16 +107,17 @@ func RecentDocuments() []string {
 	})
 }
 
-func saveRecentLocked() error {
+func writeRecentPaths(paths []string) error {
+	f, err := recentFile()
+	if err == nil {
+		recentDocs.ioMu.Lock()
+		err = appfile.Write(f, func(w io.Writer) error { return json.MarshalWrite(w, paths) })
+		recentDocs.ioMu.Unlock()
+	}
 	if host.RefreshMenus != nil {
 		host.PostMain(host.RefreshMenus)
 	}
-	f, err := recentFile()
-	if err != nil {
-		return err
-	}
-	paths := recentDocs.paths
-	return appfile.Write(f, func(w io.Writer) error { return json.MarshalWrite(w, paths) })
+	return err
 }
 
 func recentMenuEntries() []host.MenuEntry {

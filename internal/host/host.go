@@ -24,7 +24,6 @@ type MenuEntry struct {
 
 // Path constants matching etch.Path* values.
 const (
-	PathCache    = "cache"
 	PathUserData = "userData"
 )
 
@@ -41,23 +40,12 @@ var (
 	Stopped             func() bool
 	Initialized         func() bool
 	OnQuit              func(func()) func()
-	Quit                func()
 	AppName             func() string
-	AppVersion          func() string
 	AppPath             func(name string) (string, error)
-	SetAppPath          func(name, dir string)
 	PackageInfo         func() (platform.PackageInfo, bool)
 	SetPackageMeta      func(name, version, id, schemes, exts string)
-	IsPackaged          func() bool
 	MenuSnapshot        func(menu any) *platform.Menu
-	StartDir            func() string
-	StartExe            func() string
-	Relaunch            func(args ...string)
-	RelaunchArgs        func() []string
-	SetRelaunchArgs     func(args []string)
-	CurrentLocale       func() string
 	ClearRecentLabel    func() string
-	FireOpenURL         func(string)
 	FireOpenFile        func(string)
 	FireNotificationClick func(string)
 	DeliverArgs         func(args []string, wd string)
@@ -82,6 +70,17 @@ var (
 	HandlesScheme       func(scheme string) bool
 	RecentMenuEntries   func() []MenuEntry
 )
+
+// IsURLScheme reports whether s satisfies RFC 3986 URL scheme syntax.
+func IsURLScheme(s string) bool {
+	for i, c := range []byte(s) {
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if !letter && (i == 0 || (c < '0' || c > '9') && c != '+' && c != '-' && c != '.') {
+			return false
+		}
+	}
+	return s != ""
+}
 
 // OnMainValue runs fn on the main thread and returns its result.
 func OnMainValue[T any](fn func() T) T {

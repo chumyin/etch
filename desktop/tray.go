@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"sync"
+
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/internal/host"
 	"github.com/ekesti/etch/internal/platform"
@@ -19,6 +21,7 @@ type TrayOptions struct {
 
 // Tray is an icon in the menu bar or notification area.
 type Tray struct {
+	mu           sync.Mutex
 	native       platform.Tray
 	menu         *etch.Menu
 	onClick      host.Listeners[func()]
@@ -108,15 +111,22 @@ func (t *Tray) SetToolTip(tip string) { t.do(func(n platform.Tray) { n.SetToolTi
 
 // SetMenu sets the menu shown when the icon is clicked; nil removes it.
 func (t *Tray) SetMenu(m *etch.Menu) {
+	t.mu.Lock()
 	t.menu = m
-	snap := host.MenuSnapshot(m)
-	t.do(func(n platform.Tray) { n.SetMenu(snap) })
+	t.mu.Unlock()
+	t.do(func(n platform.Tray) { n.SetMenu(host.MenuSnapshot(t.Menu())) })
+}
+
+// Menu returns the menu last assigned via TrayOptions or SetMenu.
+func (t *Tray) Menu() *etch.Menu {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.menu
 }
 
 // PopUpMenu shows the tray menu programmatically.
 func (t *Tray) PopUpMenu() {
-	snap := host.MenuSnapshot(t.menu)
-	t.do(func(n platform.Tray) { n.PopUpMenu(snap) })
+	t.do(func(n platform.Tray) { n.PopUpMenu(host.MenuSnapshot(t.Menu())) })
 }
 
 // Bounds returns the tray icon's screen rectangle.

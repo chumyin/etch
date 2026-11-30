@@ -168,7 +168,7 @@ func (h *windowHandler) ThumbButtonClicked(id int) {
 }
 
 func (w *Window) refreshContentCorners() {
-	if c := w.conn; c != nil {
+	if c := w.conn.Load(); c != nil {
 		if r := w.contentCorners(); c.Env.ContentCorners != r {
 			c.Env.ContentCorners = r
 			if c.EnvChanged != nil {
@@ -203,7 +203,7 @@ func (h *windowHandler) LeftFullScreen() {
 	fire(&h.w.onLeaveFullScreen)
 }
 func (h *windowHandler) TitleBarChanged() {
-	if c := h.w.conn; c != nil {
+	if c := h.w.conn.Load(); c != nil {
 		var tb platform.TitleBar
 		if h.w.hiddenTitleBar && h.w.native != nil {
 			tb = h.w.native.TitleBar()

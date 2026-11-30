@@ -286,13 +286,9 @@ type Window struct {
 	// fit sizes a flyout that takes its content's size (FitContent), nil
 	// for others. Main thread only.
 	fit *fitContent
-	// content tells that the window shows WindowOptions.Content, which
-	// the window hands to its surface as it attaches it and keeps no
-	// reference to: the Content's view, and all it reaches, stays only as
-	// long as the window is open (#1281). conn connects it to the native
-	// surface (main thread only).
+	// native is only accessed on the main thread; nil once destroyed.
 	content      bool
-	conn         *content.Conn
+	conn         atomic.Pointer[content.Conn]
 	invalidating atomic.Bool
 
 	// native is only accessed on the main thread; nil once destroyed.
@@ -446,7 +442,7 @@ func (w *Window) vibrancyTintColor() *platform.Color {
 		return nil
 	}
 	c := w.vibrancyTint.light
-	if w.vibrancyTint.dark != c && backend().Theme().IsDark() {
+	if w.vibrancyTint.dark != c && Theme.readDark() {
 		c = w.vibrancyTint.dark
 	}
 	return &c
@@ -617,7 +613,7 @@ func (w *Window) platformOptions(o *WindowOptions) *platform.WindowOptions {
 // tray's, would cross.
 func overFlyout(bounds platform.Rect, size platform.Size) (x, y int) {
 	r := platform.Rect{X: bounds.X + (bounds.Width-size.Width)/2, Y: bounds.Y + (bounds.Height-size.Height)/2, Width: size.Width, Height: size.Height}
-	if wa := platform.WorkAreaFor(bounds, backend().Screen().Displays()); wa.Width > 0 && wa.Height > 0 {
+	if wa := platform.WorkAreaFor(bounds, Screen.rawSnapshot()); wa.Width > 0 && wa.Height > 0 {
 		r.X = max(min(r.X, wa.X+wa.Width-r.Width), wa.X)
 		r.Y = max(min(r.Y, wa.Y+wa.Height-r.Height), wa.Y)
 	}

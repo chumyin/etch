@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/fake"
 	"github.com/ekesti/etch/internal/platform"
 )
@@ -262,4 +263,92 @@ func BenchmarkScreenQueries(b *testing.B) {
 			b.Fatal("expected display")
 		}
 	})
+}
+
+type benchFrameContent struct {
+	conn   *content.Conn
+	frames int
+}
+
+func (c *benchFrameContent) AttachContent(conn *content.Conn) {
+	c.conn = conn
+	conn.Event = func(ev platform.SurfaceEvent) bool {
+		if ev.Kind == platform.SurfaceFrame {
+			c.frames++
+			return true
+		}
+		return false
+	}
+}
+
+// BenchmarkMainLoopPostWait measures synchronous worker-to-UI round-trips via
+// onMain (wait channel + wakeup overhead on the main event loop).
+func BenchmarkMainLoopPostWait(b *testing.B) {
+	var ran int
+	fn := func() { ran++ }
+	b.ReportAllocs()
+	for b.Loop() {
+		onMain(fn)
+	}
+	if ran == 0 {
+		b.Fatal("expected main callbacks to run")
+	}
+}
+
+// BenchmarkSurfaceFrameEvent measures main-thread SurfaceFrame dispatch through
+// windowHandler.SurfaceEvent at 60-120 Hz.
+func BenchmarkSurfaceFrameEvent(b *testing.B) {
+	ct := &benchFrameContent{}
+	w := NewWindow(WindowOptions{Hidden: true, Content: ct})
+	b.Cleanup(w.Destroy)
+	h := &windowHandler{w: w}
+	ev := platform.SurfaceEvent{Kind: platform.SurfaceFrame}
+	onMain(func() {
+		b.ReportAllocs()
+		for b.Loop() {
+			if !h.SurfaceEvent(ev) {
+				b.Fatal("expected frame event handled")
+			}
+		}
+	})
+	if ct.frames == 0 {
+		b.Fatal("expected frames")
+	}
+}
+
+// BenchmarkPopupMenu measures context-menu snapshot and click-ID registration cost
+// for Conn.PopupMenu on an 8-item menu with colors and a submenu.
+func BenchmarkPopupMenu(b *testing.B) {
+	badge := platform.Color{R: 59, G: 130, B: 246, A: 255}
+	swatch := platform.Color{R: 16, G: 185, B: 129, A: 255}
+	pm := &platform.Menu{
+		Items: []*platform.MenuItem{
+			{ID: 1, Label: "Cut", Accelerator: "Cmd+X", Enabled: true, Visible: true},
+			{ID: 2, Label: "Copy", Accelerator: "Cmd+C", Enabled: true, Visible: true},
+			{ID: 3, Label: "Paste", Accelerator: "Cmd+V", Enabled: true, Visible: true},
+			{Type: platform.MenuItemSeparator, Visible: true},
+			{ID: 4, Label: "Badge Item", Badge: "3", BadgeColor: &badge, Swatch: &swatch, Enabled: true, Visible: true},
+			{
+				ID: 5, Label: "More", Type: platform.MenuItemSubmenu, Enabled: true, Visible: true,
+				Submenu: &platform.Menu{
+					Items: []*platform.MenuItem{
+						{ID: 6, Label: "Inspect", Enabled: true, Visible: true},
+						{ID: 7, Label: "Reload", Enabled: true, Visible: true},
+					},
+				},
+			},
+		},
+	}
+	var picked int
+	chosen := func(id int) { picked += id }
+	var count int
+	b.ReportAllocs()
+	for b.Loop() {
+		snap := snapshotPopupMenu(pm, chosen)
+		count += len(snap.Items)
+	}
+	if count == 0 {
+		b.Fatal("expected popup menu items")
+	}
+	_ = picked
 }

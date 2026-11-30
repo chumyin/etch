@@ -43,31 +43,25 @@ func init() {
 	host.Stopped = loop.stopped
 	host.Initialized = func() bool { return App.initialized.Load() }
 	host.OnQuit = App.OnQuit
-	host.Quit = App.Quit
 	host.AppName = App.Name
-	host.AppVersion = App.Version
 	host.AppPath = func(name string) (string, error) { return App.Path(PathName(name)) }
-	host.SetAppPath = func(name, dir string) { App.SetPath(PathName(name), dir) }
 	host.PackageInfo = packageInfo
 	host.SetPackageMeta = func(name, version, id, schemes, exts string) {
-		packageName, packageVersion, packageIdentifier = name, version, id
-		packageURLSchemes, packageFileExtensions = schemes, exts
+		pkgMetaOverride.Store(&packageMeta{
+			name:           name,
+			version:        version,
+			identifier:     id,
+			urlSchemes:     schemes,
+			fileExtensions: exts,
+		})
 	}
-	host.IsPackaged = App.IsPackaged
 	host.MenuSnapshot = func(mAny any) *platform.Menu {
 		if m, ok := mAny.(*Menu); ok {
 			return m.snapshot()
 		}
 		return nil
 	}
-	host.StartDir = func() string { return startDir }
-	host.StartExe = func() string { return startExe }
-	host.Relaunch = App.Relaunch
-	host.RelaunchArgs = relaunchArguments
-	host.SetRelaunchArgs = func(args []string) { App.relaunchArgs = args }
-	host.CurrentLocale = currentLocale
 	host.ClearRecentLabel = func() string { return menuMessages().MenuClearRecent() }
-	host.FireOpenURL = func(u string) { fire1(&App.onOpenURL, u) }
 	host.FireOpenFile = func(p string) { fire1(&App.onOpenFile, p) }
 	host.FireNotificationClick = func(id string) { fire1(&App.onNotificationClick, id) }
 	host.DeliverArgs = deliverArgs

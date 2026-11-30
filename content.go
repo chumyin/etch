@@ -3,7 +3,6 @@ package etch
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"image"
 	"image/png"
 	"math"
@@ -28,17 +27,20 @@ func (w *Window) attachContent(ct Content) {
 	if s == nil {
 		panic("etch: the backend " + backend().Name() + " created no surface for the window's Content")
 	}
-	w.conn = &content.Conn{
+	th := backend().Theme()
+	prefs := th.Preferences()
+	Theme.cachePreferences(prefs)
+	conn := &content.Conn{
 		Surface: s,
 		Window:  w,
 		Env: content.Env{
-			Dark:          backend().Theme().IsDark(),
-			Preferences:   backend().Theme().Preferences(),
+			Dark:          Theme.readDark(),
+			Preferences:   prefs,
 			Locale:        App.Locale(),
 			Region:        App.Region(),
 			RightToLeft:   appRightToLeft(),
-			UIFont:        backend().Theme().UIFont(),
-			FontRendering: backend().Theme().FontRendering(),
+			UIFont:        th.UIFont(),
+			FontRendering: th.FontRendering(),
 			TitleBar: func() platform.TitleBar {
 				if !w.hiddenTitleBar || w.native == nil {
 					return platform.TitleBar{}
@@ -88,12 +90,12 @@ func (w *Window) attachContent(ct Content) {
 		PlaceViews: w.placeViews,
 		PopupMenu: func(m *platform.Menu, x, y float64, chosen func(int)) {
 			pos := &platform.Point{X: int(math.Round(x)), Y: int(math.Round(y))}
-			menu := NewMenu(contentMenu(m, chosen))
+			snap := snapshotPopupMenu(m, chosen)
 			// The menu waits for the user in a loop of its own: not in the
 			// event that asked for it, which the surface is handling.
 			postMain(func() {
 				if w.native != nil {
-					menu.popup(w, pos, m.RightToLeft)
+					backend().PopupMenu(snap, w.native, pos)
 				}
 			})
 		},
@@ -101,53 +103,11 @@ func (w *Window) attachContent(ct Content) {
 			return w.contentFlyout(spec, ct)
 		},
 	}
+	w.conn.Store(conn)
 	if f := w.fit; f != nil && f.native != nil && w.flyout != nil {
-		f.native(w, w.conn)
+		f.native(w, conn)
 	}
-	ct.AttachContent(w.conn)
-}
-
-// contentMenu returns the items of a context menu of the Content, whose
-// Click passes the ID of the item to chosen.
-func contentMenu(m *platform.Menu, chosen func(int)) []*MenuItem {
-	items := make([]*MenuItem, 0, len(m.Items))
-	for _, p := range m.Items {
-		it := &MenuItem{
-			Label: p.Label, Subtitle: p.Subtitle, Accelerator: p.Accelerator, ToolTip: p.ToolTip,
-			Disabled: !p.Enabled, Hidden: !p.Visible, Checked: p.Checked, KeepOpen: p.KeepOpen,
-			Badge: p.Badge, BadgeAlign: BadgeAlignment(p.BadgeAlign), BadgeShape: BadgeShape(p.BadgeShape),
-			BadgeColor: hexColor(p.BadgeColor), BadgeTextColor: hexColor(p.BadgeTextColor), Swatch: hexColor(p.Swatch),
-		}
-		if p.Icon != nil {
-			it.Icon = &MenuIcon{p.Icon}
-		}
-		switch p.Type {
-		case platform.MenuItemSeparator:
-			it.Type = MenuItemSeparator
-		case platform.MenuItemCheckbox:
-			it.Type = MenuItemCheckbox
-		case platform.MenuItemRadio:
-			it.Type = MenuItemRadio
-		case platform.MenuItemSubmenu:
-			it.Type = MenuItemSubmenu
-			it.Submenu = []*MenuItem{}
-			if p.Submenu != nil {
-				it.Submenu, it.Palette = contentMenu(p.Submenu, chosen), p.Submenu.Palette
-			}
-		}
-		id := p.ID
-		it.Click = func(*MenuItem, *Window) { chosen(id) }
-		items = append(items, it)
-	}
-	return items
-}
-
-// hexColor writes c as menuColor reads it, "" for nil.
-func hexColor(c *platform.Color) string {
-	if c == nil {
-		return ""
-	}
-	return fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A)
+	ct.AttachContent(conn)
 }
 
 // contentFlyout opens a flyout for the window's Content (content.Conn.Flyout):
@@ -204,7 +164,7 @@ func (w *Window) MarkDirty(scope content.DirtyScope) {
 	if !w.content {
 		return
 	}
-	if c := w.conn; c != nil {
+	if c := w.conn.Load(); c != nil {
 		c.MarkDirty(scope)
 	}
 	w.Invalidate()
@@ -234,12 +194,13 @@ func (w *Window) Update(fn func()) {
 // contentChanged asks the Content for a frame built anew, on the main
 // thread, after the app changed its state.
 func (w *Window) contentChanged() {
+	c := w.conn.Load()
 	switch {
-	case w.conn == nil || w.native == nil:
-	case w.conn.Changed != nil:
-		w.conn.Changed()
+	case c == nil || w.native == nil:
+	case c.Changed != nil:
+		c.Changed()
 	default:
-		w.conn.Surface.RequestFrame()
+		c.Surface.RequestFrame()
 	}
 }
 
@@ -251,8 +212,8 @@ func (w *Window) captureContent() ([]byte, error) {
 	)
 	ok := false
 	onMain(func() {
-		if w.conn != nil && w.conn.Capture != nil {
-			width, height, pix = w.conn.Capture()
+		if c := w.conn.Load(); c != nil && c.Capture != nil {
+			width, height, pix = c.Capture()
 			ok = true
 		}
 	})
@@ -277,18 +238,22 @@ func (h *windowHandler) SurfaceEvent(ev platform.SurfaceEvent) bool {
 	if ev.Kind == platform.SurfaceFrame {
 		framing := h.w.framing
 		h.w.framing = true
-		defer func() {
-			h.w.framing = framing
-			if !framing && h.w.showLater {
-				// The frame waited handling events (Secrets.Get), where
-				// the settleShow NewWindow posted ran and left the
-				// window to show: it shows on the next turn.
-				postMain(h.w.settleShow)
-			}
-		}()
+		handled := h.dispatchSurfaceEvent(ev)
+		h.w.framing = framing
+		if !framing && h.w.showLater {
+			// The frame waited handling events (Secrets.Get), where
+			// the settleShow NewWindow posted ran and left the
+			// window to show: it shows on the next turn.
+			postMain(h.w.settleShow)
+		}
+		return handled
 	}
+	return h.dispatchSurfaceEvent(ev)
+}
+
+func (h *windowHandler) dispatchSurfaceEvent(ev platform.SurfaceEvent) bool {
 	resolveDataDrag(ev.Drag)
-	c := h.w.conn
+	c := h.w.conn.Load()
 	if c == nil || c.Event == nil {
 		return false
 	}
@@ -319,7 +284,7 @@ func (h *windowHandler) SurfaceEvent(ev platform.SurfaceEvent) bool {
 					fileEvent.Files = paths
 				}
 				d.Formats = []transfer.Format{transfer.FileList}
-				if h.SurfaceEvent(fileEvent) {
+				if h.dispatchSurfaceEvent(fileEvent) {
 					return true
 				}
 			}
@@ -347,8 +312,7 @@ func (w *Window) contentCommand(cmd string) {
 
 // detachContent tells the Content its window closed. Main thread only.
 func (w *Window) detachContent() {
-	if c := w.conn; c != nil {
-		w.conn = nil
+	if c := w.conn.Swap(nil); c != nil {
 		if c.Detach != nil {
 			c.Detach()
 		}
@@ -362,7 +326,7 @@ func contentLocaleChanged() {
 	locale, region, rtl := App.Locale(), App.Region(), appRightToLeft()
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
-			if c := w.conn; c != nil {
+			if c := w.conn.Load(); c != nil {
 				var mask content.EnvMask
 				if c.Env.Locale != locale {
 					c.Env.Locale = locale
@@ -394,7 +358,7 @@ func contentThemeChanged() {
 	uiFont, fontRendering := th.UIFont(), th.FontRendering()
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
-			if c := w.conn; c != nil {
+			if c := w.conn.Load(); c != nil {
 				var mask content.EnvMask
 				if c.Env.Dark != dark {
 					c.Env.Dark = dark

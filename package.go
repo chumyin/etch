@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ekesti/etch/internal/host"
 	"github.com/ekesti/etch/internal/platform"
@@ -37,29 +38,40 @@ var (
 
 var bundleInfo = sync.OnceValues(func() (platform.PackageInfo, bool) { return backend().App().Package() })
 
+type packageMeta struct {
+	name, version, identifier  string
+	urlSchemes, fileExtensions string
+}
+
+var pkgMetaOverride atomic.Pointer[packageMeta]
+
+func currentPackageMeta() packageMeta {
+	if p := pkgMetaOverride.Load(); p != nil {
+		return *p
+	}
+	return packageMeta{
+		name:           packageName,
+		version:        packageVersion,
+		identifier:     packageIdentifier,
+		urlSchemes:     packageURLSchemes,
+		fileExtensions: packageFileExtensions,
+	}
+}
+
 func packageInfo() (platform.PackageInfo, bool) {
 	if info, ok := bundleInfo(); ok {
 		return info, true
 	}
-	if packageIdentifier != "" {
-		return platform.PackageInfo{Name: packageName, Version: packageVersion, Identifier: packageIdentifier}, true
+	meta := currentPackageMeta()
+	if meta.identifier != "" {
+		return platform.PackageInfo{Name: meta.name, Version: meta.version, Identifier: meta.identifier}, true
 	}
 	return platform.PackageInfo{}, false
 }
 
-func isURLScheme(s string) bool {
-	for i, c := range []byte(s) {
-		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-		if !letter && (i == 0 || (c < '0' || c > '9') && c != '+' && c != '-' && c != '.') {
-			return false
-		}
-	}
-	return s != ""
-}
-
 func handlesScheme(scheme string) bool {
 	scheme = strings.ToLower(scheme)
-	for _, s := range strings.Split(packageURLSchemes, ",") {
+	for s := range strings.SplitSeq(currentPackageMeta().urlSchemes, ",") {
 		if s != "" && strings.EqualFold(s, scheme) {
 			return true
 		}
@@ -70,7 +82,7 @@ func handlesScheme(scheme string) bool {
 func urlArgs(args []string) []string {
 	var urls []string
 	for _, a := range args {
-		if scheme, _, ok := strings.Cut(a, ":"); ok && len(scheme) > 1 && isURLScheme(scheme) && handlesScheme(scheme) {
+		if scheme, _, ok := strings.Cut(a, ":"); ok && len(scheme) > 1 && host.IsURLScheme(scheme) && handlesScheme(scheme) {
 			urls = append(urls, a)
 		}
 	}
@@ -78,10 +90,11 @@ func urlArgs(args []string) []string {
 }
 
 func fileArgs(args []string, wd string) []string {
-	if packageFileExtensions == "" {
+	rawExts := currentPackageMeta().fileExtensions
+	if rawExts == "" {
 		return nil
 	}
-	exts := strings.Split(packageFileExtensions, ",")
+	exts := strings.Split(rawExts, ",")
 	var files []string
 	for _, a := range args {
 		p := a
