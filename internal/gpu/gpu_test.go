@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"image"
+	"sync"
 	"testing"
 
 	"github.com/ekesti/etch/internal/atlas"
@@ -173,4 +174,29 @@ func TestAtlasSyncZeroAllocs(t *testing.T) {
 	if allocsStage != 0 {
 		t.Fatalf("StagingOnly SyncKind allocated %.1f times/run (want 0)", allocsStage)
 	}
+}
+
+func TestImageCacheConcurrentGetPut(t *testing.T) {
+	cache := NewImageCache(1 << 20)
+	pix := make([]byte, 8*8*4)
+	for id := uint16(1); id <= 32; id++ {
+		cache.Put(id, 8, 8, 32, FormatRGBA8Premul, pix)
+	}
+
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for step := range 200 {
+				id := uint16((worker*7+step)%32 + 1)
+				e, ok := cache.Get(id, uint64(step+1))
+				if !ok || e.Width != 8 {
+					t.Errorf("unexpected missing entry %d", id)
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
 }

@@ -5,6 +5,7 @@ package metal
 import (
 	"bytes"
 	"image"
+	"sync"
 	"testing"
 
 	"github.com/ekesti/etch/internal/atlas"
@@ -368,4 +369,41 @@ func TestMetalSteadyFrameZeroAllocs(t *testing.T) {
 	if !raceDetectorEnabled && allocs != 0 {
 		t.Fatalf("steady Metal Render+Present allocated %.1f times/run (want 0)", allocs)
 	}
+}
+
+func TestMetalConcurrentRenderersSharedDevice(t *testing.T) {
+	dev, err := SharedDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const w, h = 64, 64
+
+	var wg sync.WaitGroup
+	for g := range 2 {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			r, err := NewOffscreenRenderer(dev, w, h, 1)
+			if err != nil {
+				t.Errorf("worker %d NewOffscreenRenderer: %v", worker, err)
+				return
+			}
+			defer r.Destroy()
+
+			sc, res := buildParityScene(w, h)
+			plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+			buf := make([]byte, w*h*4)
+			for range 6 {
+				if _, err := r.Render(plan, res); err != nil {
+					t.Errorf("worker %d Render: %v", worker, err)
+					return
+				}
+				if _, _, _, ok := r.Readback(buf); !ok {
+					t.Errorf("worker %d Readback failed", worker)
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
 }

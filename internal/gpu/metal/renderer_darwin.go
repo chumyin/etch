@@ -254,6 +254,7 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 		r.releaseBlurPyramid()
 	}
 	if tier == platform.ResidencyLowMemory {
+		r.waitAllInFlight()
 		releaseObj(r.stencilTex)
 		r.stencilTex = 0
 		r.readbackBuf.destroy()
@@ -393,8 +394,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		}
 	}
 
-	// Acquire command buffer and retain across Render -> Present.
-	cmd := r.cs.msg0(r.dev.queue, selCommandBuffer)
+	// Acquire unretained command buffer and retain it directly across Render -> Present.
+	cmd := r.cs.msg0(r.dev.queue, selCommandBufferWithUnretainedRefs)
 	if cmd == 0 {
 		return stats, fmt.Errorf("metal: failed to allocate command buffer")
 	}
@@ -452,6 +453,12 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		paramCount: uint32(len(plan.Params)),
 	}
 
+	var boundPSO id
+	var boundTex id
+	var boundDSS id
+	var hasScissor bool
+	var lastScissor mtlScissorRect
+
 	// B3 partial damage clear pass when using MTLLoadActionLoad.
 	if loadAction == mtlLoadActionLoad {
 		clearPSO, err := r.dev.pipeline(psoClear, r.pixelFmt, mtlPixelFormatStencil8)
@@ -462,21 +469,25 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		}
 		r.cs.msg1(enc, selSetRenderPipelineState, uintptr(clearPSO))
 		r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
+		boundPSO = clearPSO
+		boundDSS = r.dev.dssDisabled
 		for _, dr := range r.dirtyRects {
-			r.cs.setScissor(enc, mtlScissorRect{
+			scRect := mtlScissorRect{
 				X:      uint64(dr.Min.X),
 				Y:      uint64(dr.Min.Y),
 				Width:  uint64(dr.Dx()),
 				Height: uint64(dr.Dy()),
-			})
+			}
+			if !hasScissor || scRect != lastScissor {
+				r.cs.setScissor(enc, scRect)
+				lastScissor = scRect
+				hasScissor = true
+			}
 			r.cs.msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
 		}
 	}
 
 	r.bindFrameBuffers(enc, slotIdx)
-
-	var boundPSO id
-	var boundTex id
 	for i := range plan.Batches {
 		batch := plan.Batches[i]
 		if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
@@ -522,6 +533,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				r.bindFrameBuffers(enc, slotIdx)
 				boundPSO = 0
 				boundTex = 0
+				boundDSS = 0
+				hasScissor = false
 			}
 			continue
 		}
@@ -553,19 +566,27 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			stWritePSO, err := r.dev.pipeline(psoStencilWrite, r.pixelFmt, mtlPixelFormatStencil8)
 			if err == nil {
 				r.cs.msg1(enc, selSetRenderPipelineState, uintptr(stWritePSO))
-				r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssStencilWrite))
+				if boundDSS != r.dev.dssStencilWrite {
+					r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssStencilWrite))
+					boundDSS = r.dev.dssStencilWrite
+				}
 				r.cs.msg1(enc, selSetStencilReferenceValue, 1)
 				for _, dr := range r.dirtyRects {
 					area := batchClip.Intersect(dr)
 					if area.Empty() {
 						continue
 					}
-					r.cs.setScissor(enc, mtlScissorRect{
+					scRect := mtlScissorRect{
 						X:      uint64(area.Min.X),
 						Y:      uint64(area.Min.Y),
 						Width:  uint64(area.Dx()),
 						Height: uint64(area.Dy()),
-					})
+					}
+					if !hasScissor || scRect != lastScissor {
+						r.cs.setScissor(enc, scRect)
+						lastScissor = scRect
+						hasScissor = true
+					}
 					r.cs.msg5(enc, selDrawPrimitivesInstanced,
 						uintptr(mtlPrimitiveTypeTriangle),
 						0, 6,
@@ -573,12 +594,14 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 						uintptr(batch.Range.Start),
 					)
 				}
-				boundPSO = 0
+				boundPSO = stWritePSO
 				r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssStencilTest))
+				boundDSS = r.dev.dssStencilTest
 				r.cs.msg1(enc, selSetStencilReferenceValue, 1)
 			}
-		} else {
+		} else if boundDSS != r.dev.dssDisabled {
 			r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
+			boundDSS = r.dev.dssDisabled
 		}
 
 		if pso != boundPSO {
@@ -595,12 +618,17 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			if area.Empty() {
 				continue
 			}
-			r.cs.setScissor(enc, mtlScissorRect{
+			scRect := mtlScissorRect{
 				X:      uint64(area.Min.X),
 				Y:      uint64(area.Min.Y),
 				Width:  uint64(area.Dx()),
 				Height: uint64(area.Dy()),
-			})
+			}
+			if !hasScissor || scRect != lastScissor {
+				r.cs.setScissor(enc, scRect)
+				lastScissor = scRect
+				hasScissor = true
+			}
 			r.cs.msg5(enc, selDrawPrimitivesInstanced,
 				uintptr(mtlPrimitiveTypeTriangle),
 				0, 6,

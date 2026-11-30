@@ -15,8 +15,8 @@ const (
 	maxInFlight          = 3
 	maxTrackedDirtySpans = 64
 	maxTrackedAtlasPages = 64
-	defaultStagingBytes  = 1 << 20 // 1 MiB baseline staging ring
-	maxIdleStagingBytes  = 4 << 20 // trim back above 4 MiB on Tier1A
+	defaultStagingBytes  = 64 << 10  // 64 KiB baseline staging ring
+	maxIdleStagingBytes  = 256 << 10 // trim back above 256 KiB on Tier1A
 )
 
 var (
@@ -228,7 +228,7 @@ type stagedUploadStore struct {
 	cs     callScratch
 
 	stageBuf     [maxInFlight]umaBuffer
-	retiredBufs  []id // released once command buffer finishes or next Reset
+	retiredBufs  [maxInFlight][]id // per-slot retired staging buffers released after waitUntilCompleted
 	stageOffset  uint64
 	stageSlot    int
 	activeCmd    id
@@ -252,11 +252,11 @@ func newStagedUploadStore(mtlDev id) *stagedUploadStore {
 func (s *stagedUploadStore) destroy() {
 	for i := range s.stageBuf {
 		s.stageBuf[i].destroy()
+		for _, b := range s.retiredBufs[i] {
+			releaseObj(b)
+		}
+		s.retiredBufs[i] = nil
 	}
-	for _, b := range s.retiredBufs {
-		releaseObj(b)
-	}
-	s.retiredBufs = nil
 	for k := range s.atlasPages {
 		for p := range s.atlasPages[k] {
 			releaseObj(s.atlasPages[k][p].tex)
@@ -270,10 +270,12 @@ func (s *stagedUploadStore) destroy() {
 }
 
 func (s *stagedUploadStore) beginFrame(cmd id, slotIdx int) {
-	for _, b := range s.retiredBufs {
-		releaseObj(b)
+	if len(s.retiredBufs[slotIdx]) > 0 {
+		for _, b := range s.retiredBufs[slotIdx] {
+			s.cs.releaseObj(b)
+		}
+		s.retiredBufs[slotIdx] = s.retiredBufs[slotIdx][:0]
 	}
-	s.retiredBufs = s.retiredBufs[:0]
 	s.activeCmd = cmd
 	s.activeBlit = 0
 	s.stageSlot = slotIdx
@@ -304,7 +306,7 @@ func (s *stagedUploadStore) allocStage(size uint64) (buf id, ptr unsafe.Pointer,
 	if sb.buf == 0 || sb.capBytes < need {
 		// Retire old buffer safely for reuse after GPU completes if data already encoded in it.
 		if sb.buf != 0 && aligned > 0 {
-			s.retiredBufs = append(s.retiredBufs, sb.buf)
+			s.retiredBufs[s.stageSlot] = append(s.retiredBufs[s.stageSlot], sb.buf)
 			sb.buf = 0
 			sb.ptr = nil
 			sb.capBytes = 0

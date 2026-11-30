@@ -5,6 +5,7 @@ package metal
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ekesti/etch/internal/scene"
@@ -41,6 +42,8 @@ type psoKey struct {
 
 // Device owns the shared Metal GPU device, command queue, precompiled shader
 // library, sampler states, depth-stencil states, and compiled PSO cache.
+const psoKindCount = 13
+
 type Device struct {
 	mtlDev   id
 	queue    id
@@ -55,6 +58,9 @@ type Device struct {
 	dssStencilTest  id
 
 	funcs map[string]id
+
+	// Lock-free fast-path PSO lookup indexed by [colorFmtSlot][hasStencil][psoKind].
+	psoFast [3][2][psoKindCount]atomic.Uintptr
 
 	psoMu sync.RWMutex
 	psos  map[psoKey]id
@@ -162,6 +168,13 @@ func (d *Device) Close() {
 		releaseObj(pso)
 	}
 	clear(d.psos)
+	for f := range d.psoFast {
+		for s := range d.psoFast[f] {
+			for k := range d.psoFast[f][s] {
+				d.psoFast[f][s][k].Store(0)
+			}
+		}
+	}
 	d.psoMu.Unlock()
 
 	for _, fn := range d.funcs {
@@ -239,18 +252,56 @@ func (d *Device) pipelineForClass(c scene.ShaderClass, colorFmt, stencilFmt uint
 	return d.pipeline(psoKindForClass(c), colorFmt, stencilFmt)
 }
 
+func fastPSOIndices(kind psoKind, colorFmt, stencilFmt uint64) (cfIdx, stIdx, kIdx int, ok bool) {
+	if int(kind) >= psoKindCount {
+		return 0, 0, 0, false
+	}
+	switch colorFmt {
+	case mtlPixelFormatBGRA8Unorm:
+		cfIdx = 0
+	case mtlPixelFormatRGBA8Unorm:
+		cfIdx = 1
+	case mtlPixelFormatRGBA16Float:
+		cfIdx = 2
+	default:
+		return 0, 0, 0, false
+	}
+	switch stencilFmt {
+	case 0:
+		stIdx = 0
+	case mtlPixelFormatStencil8:
+		stIdx = 1
+	default:
+		return 0, 0, 0, false
+	}
+	return cfIdx, stIdx, int(kind), true
+}
+
 func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error) {
+	cfIdx, stIdx, kIdx, fastOK := fastPSOIndices(kind, colorFmt, stencilFmt)
+	if fastOK {
+		if pso := id(d.psoFast[cfIdx][stIdx][kIdx].Load()); pso != 0 {
+			return pso, nil
+		}
+	}
+
 	key := psoKey{kind: kind, colorFmt: colorFmt, stencilFmt: stencilFmt}
 	d.psoMu.RLock()
 	pso, ok := d.psos[key]
 	d.psoMu.RUnlock()
 	if ok {
+		if fastOK {
+			d.psoFast[cfIdx][stIdx][kIdx].Store(uintptr(pso))
+		}
 		return pso, nil
 	}
 
 	d.psoMu.Lock()
 	defer d.psoMu.Unlock()
 	if pso, ok = d.psos[key]; ok {
+		if fastOK {
+			d.psoFast[cfIdx][stIdx][kIdx].Store(uintptr(pso))
+		}
 		return pso, nil
 	}
 
@@ -293,6 +344,9 @@ func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error)
 		return 0, fmt.Errorf("metal: newRenderPipelineState (%s/%s fmt=%d): %s", vsName, fsName, colorFmt, nsErrorMessage(errObj))
 	}
 	d.psos[key] = pso
+	if fastOK {
+		d.psoFast[cfIdx][stIdx][kIdx].Store(uintptr(pso))
+	}
 	return pso, nil
 }
 

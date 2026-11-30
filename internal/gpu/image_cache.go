@@ -214,7 +214,7 @@ func (c *ImageCache) Get(id uint16, frame uint64) (ImageEntry, bool) {
 	e := c.nodes[idx].entry
 	c.mu.RUnlock()
 
-	if frame != 0 && (e.LastFrame != frame || e.Volatile) {
+	if frame != 0 && (e.Volatile || e.LastFrame == 0 || (frame > e.LastFrame && frame-e.LastFrame >= 16)) {
 		c.Touch(id, frame)
 		e.LastFrame = frame
 		e.Volatile = false
