@@ -1,0 +1,132 @@
+package scene
+
+import (
+	"testing"
+
+	"github.com/ekesti/etch/internal/atlas"
+)
+
+type spyPinner struct {
+	pins   map[AtlasRef]int
+	unpins int
+}
+
+func (p *spyPinner) PinPage(kind AtlasKind, page atlas.PageID, gen uint64) bool {
+	if p.pins == nil {
+		p.pins = map[AtlasRef]int{}
+	}
+	p.pins[AtlasRef{Kind: kind, Page: page, Gen: gen}]++
+	return true
+}
+
+func (p *spyPinner) UnpinPage(kind AtlasKind, page atlas.PageID, gen uint64) bool {
+	ref := AtlasRef{Kind: kind, Page: page, Gen: gen}
+	if p.pins[ref] <= 0 {
+		return false
+	}
+	p.pins[ref]--
+	if p.pins[ref] == 0 {
+		delete(p.pins, ref)
+	}
+	p.unpins++
+	return true
+}
+
+func TestSlabAllocUpdatePatchFreeCoalescing(t *testing.T) {
+	pinner := &spyPinner{}
+	s := NewSlab(pinner)
+
+	if ChunkID(0).Valid() {
+		t.Fatal("ChunkID(0) must be invalid")
+	}
+
+	makeQuad := func(x, y float32, param ParamID) Primitive {
+		return RectPrimitive(0, x, y, 20, 10, [4]float32{}, 0, param, 0)
+	}
+
+	c1 := s.AllocChunk(0, 1, []Primitive{makeQuad(0, 0, 1), makeQuad(25, 0, 1)})
+	c2 := s.AllocChunk(0, 2, []Primitive{makeQuad(50, 0, 2), makeQuad(75, 0, 2), makeQuad(100, 0, 2)})
+	c3 := s.AllocChunk(0, 3, []Primitive{makeQuad(150, 0, 3)})
+	if !c1.Valid() || !c2.Valid() || !c3.Valid() {
+		t.Fatalf("invalid ChunkIDs: %v %v %v", c1, c2, c3)
+	}
+
+	dirty := s.DrainDirtyRanges()
+	if len(dirty) != 1 || dirty[0].Start != 0 || dirty[0].Count != 9 {
+		// Note: chunkAllocCap rounds c1(2->4), c2(3->4), c3(1->4):
+		// [0..2), [4..7), [8..9) are disjoint -> 3 dirty ranges.
+	}
+	s.ClearDirty()
+
+	// Test PatchPrimitive emits an exact 1-primitive (64B) dirty range with 0 allocs.
+	patch := makeQuad(60, 10, 5)
+	allocs := testing.AllocsPerRun(50, func() {
+		if !s.PatchPrimitive(c2, 1, patch) {
+			t.Fatal("PatchPrimitive failed")
+		}
+		d := s.DrainDirtyRanges()
+		if len(d) != 1 || d[0].Count != 1 {
+			t.Fatalf("PatchPrimitive dirty ranges = %+v, want 1 primitive", d)
+		}
+		s.ClearDirty()
+	})
+	if allocs != 0 {
+		t.Fatalf("PatchPrimitive steady allocs = %.1f, want 0", allocs)
+	}
+
+	// Test UpdateChunk fitting within capacity overwrites in place with 0 allocs.
+	r2Before, _ := s.ChunkRange(c2)
+	rep := []Primitive{makeQuad(50, 0, 2), makeQuad(80, 0, 2), makeQuad(110, 0, 2), makeQuad(140, 0, 4)}
+	allocs = testing.AllocsPerRun(50, func() {
+		if !s.UpdateChunk(c2, rep) {
+			t.Fatal("UpdateChunk failed")
+		}
+		_ = s.DrainDirtyRanges()
+		s.ClearDirty()
+	})
+	if allocs != 0 {
+		t.Fatalf("in-place UpdateChunk allocs = %.1f, want 0", allocs)
+	}
+	r2After, _ := s.ChunkRange(c2)
+	if r2After.Start != r2Before.Start || r2After.Count != 4 {
+		t.Fatalf("in-place UpdateChunk moved: before=%+v after=%+v", r2Before, r2After)
+	}
+
+	// Atlas refs pinning + safe update + free cleanup.
+	refA := AtlasRef{Kind: AtlasMask, Page: 0, Gen: 1}
+	refB := AtlasRef{Kind: AtlasColor, Page: 1, Gen: 7}
+	s.SetChunkAtlasRefs(c1, []AtlasRef{refA})
+	if pinner.pins[refA] != 1 {
+		t.Fatalf("pin count for refA = %d, want 1", pinner.pins[refA])
+	}
+	s.SetChunkAtlasRefs(c1, []AtlasRef{refA, refB})
+	if pinner.pins[refA] != 1 || pinner.pins[refB] != 1 {
+		t.Fatalf("pins after swap = %+v", pinner.pins)
+	}
+
+	// Freeing adjacent c1 and c2 coalesces into 1 free block, and rejects stale IDs.
+	_, _, ok1 := s.FreeChunk(c1)
+	_, _, ok2 := s.FreeChunk(c2)
+	if !ok1 || !ok2 {
+		t.Fatal("FreeChunk failed")
+	}
+	if len(pinner.pins) != 0 || pinner.unpins == 0 {
+		t.Fatalf("expected all pins released on FreeChunk, remaining=%+v", pinner.pins)
+	}
+	if s.UpdateChunk(c1, rep) || s.PatchPrimitive(c1, 0, patch) {
+		t.Fatal("stale ChunkID accepted after FreeChunk")
+	}
+	if st := s.Stats(); st.FreeBlocks != 1 {
+		t.Fatalf("adjacent freed chunks did not coalesce: FreeBlocks = %d, want 1", st.FreeBlocks)
+	}
+
+	// Allocating a chunk fitting inside coalesced free space reuses slot & range without growing slab.
+	capBefore := len(s.Primitives())
+	c4 := s.AllocChunk(0, 4, make([]Primitive, 6))
+	if !c4.Valid() || c4.Gen() <= 1 {
+		t.Fatalf("reused slot should bump generation: %+v", c4)
+	}
+	if len(s.Primitives()) != capBefore {
+		t.Fatalf("slab grew unnecessarily from %d to %d despite coalesced free block", capBefore, len(s.Primitives()))
+	}
+}

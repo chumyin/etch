@@ -1,0 +1,499 @@
+package scene
+
+import (
+	"slices"
+
+	"github.com/ekesti/etch/internal/atlas"
+	"github.com/ekesti/etch/internal/platform"
+)
+
+// ChunkID stably identifies a retained chunk inside a Slab, packing a non-zero
+// 32-bit generation in the high word and slot index in the low word.
+type ChunkID uint64
+
+func makeChunkID(idx, gen uint32) ChunkID {
+	return ChunkID(uint64(gen)<<32 | uint64(idx))
+}
+
+// Valid reports whether id can refer to an allocated chunk.
+func (id ChunkID) Valid() bool { return id>>32 != 0 }
+
+// Index returns the dense slot index of id.
+func (id ChunkID) Index() uint32 { return uint32(id) }
+
+// Gen returns the slot generation of id.
+func (id ChunkID) Gen() uint32 { return uint32(id >> 32) }
+
+// SlabRange identifies a contiguous primitive span inside a Slab.
+type SlabRange struct {
+	Start, Count uint32
+}
+
+// AtlasRef records a retained texture page reference held by a chunk.
+type AtlasRef struct {
+	Kind AtlasKind
+	Page atlas.PageID
+	Gen  uint64
+}
+
+// AtlasPinner pins and unpins atlas pages referenced by retained GPU chunks.
+type AtlasPinner interface {
+	PinPage(kind AtlasKind, page atlas.PageID, gen uint64) bool
+	UnpinPage(kind AtlasKind, page atlas.PageID, gen uint64) bool
+}
+
+// SlabStats summarizes capacity, utilization, and churn of a Slab.
+type SlabStats struct {
+	LiveChunks     int
+	LivePrimitives int
+	SlabCapacity   int
+	FreeBlocks     int
+	BackingBytes   int
+	Generation     uint64
+	Version        uint64
+}
+
+type chunkSlot struct {
+	gen             uint32
+	start           uint32
+	count           uint32
+	cap             uint32
+	layer           LayerID
+	zOrder          int32
+	alive           bool
+	dirty           bool
+	layerMovedDirty bool
+	hasPrevBounds   bool
+	localBounds     platform.RectF
+	prevWorldBounds platform.RectF
+	paramMask       [2]uint64
+	atlasRefs       []AtlasRef
+}
+
+// Slab manages a contiguous slice of 64-byte Primitives partitioned into
+// retained chunks with free-list coalescing, dirty upload-range coalescing,
+// per-chunk parameter bloom masks, and optional atlas page pinning.
+type Slab struct {
+	prims      []Primitive
+	slots      []chunkSlot
+	freeSlots  []uint32
+	freeRanges []SlabRange
+	dirty      []SlabRange
+	dirtyOut   []SlabRange
+	pinner     AtlasPinner
+
+	liveChunks int
+	livePrims  int
+	gen        uint64
+	version    uint64
+}
+
+// NewSlab creates a retained primitive Slab with optional page pinner.
+func NewSlab(pinner AtlasPinner) *Slab {
+	return &Slab{
+		prims:  make([]Primitive, 0, 256),
+		slots:  make([]chunkSlot, 0, 64),
+		pinner: pinner,
+		gen:    1,
+	}
+}
+
+// SetPinner attaches or replaces the AtlasPinner used for chunk atlas refs.
+func (s *Slab) SetPinner(pinner AtlasPinner) { s.pinner = pinner }
+
+func chunkAllocCap(count int) uint32 {
+	if count <= 0 {
+		return 0
+	}
+	if count <= 16 {
+		return uint32((count + 3) &^ 3)
+	}
+	return uint32((count + 7) &^ 7)
+}
+
+func (s *Slab) allocRange(need uint32) uint32 {
+	if need == 0 {
+		return 0
+	}
+	for i := range s.freeRanges {
+		fr := s.freeRanges[i]
+		if fr.Count < need {
+			continue
+		}
+		start := fr.Start
+		if fr.Count == need {
+			s.freeRanges = slices.Delete(s.freeRanges, i, i+1)
+		} else {
+			s.freeRanges[i].Start += need
+			s.freeRanges[i].Count -= need
+		}
+		return start
+	}
+	start := uint32(len(s.prims))
+	oldCap := cap(s.prims)
+	newLen := len(s.prims) + int(need)
+	if newLen > cap(s.prims) {
+		grown := make([]Primitive, newLen, max(cap(s.prims)*2, newLen, 256))
+		copy(grown, s.prims)
+		s.prims = grown
+		if cap(s.prims) != oldCap {
+			s.gen++
+		}
+	} else {
+		s.prims = s.prims[:newLen]
+	}
+	return start
+}
+
+func (s *Slab) freeRange(start, capLen uint32) {
+	if capLen == 0 {
+		return
+	}
+	// Clear unused range so stale draws or scans never see old primitives.
+	clear(s.prims[start : start+capLen])
+	r := SlabRange{Start: start, Count: capLen}
+	idx, _ := slices.BinarySearchFunc(s.freeRanges, r.Start, func(a SlabRange, target uint32) int {
+		if a.Start < target {
+			return -1
+		}
+		if a.Start > target {
+			return 1
+		}
+		return 0
+	})
+	s.freeRanges = slices.Insert(s.freeRanges, idx, r)
+	// Merge with next if adjacent.
+	if idx+1 < len(s.freeRanges) && s.freeRanges[idx].Start+s.freeRanges[idx].Count == s.freeRanges[idx+1].Start {
+		s.freeRanges[idx].Count += s.freeRanges[idx+1].Count
+		s.freeRanges = slices.Delete(s.freeRanges, idx+1, idx+2)
+	}
+	// Merge with previous if adjacent.
+	if idx > 0 && s.freeRanges[idx-1].Start+s.freeRanges[idx-1].Count == s.freeRanges[idx].Start {
+		s.freeRanges[idx-1].Count += s.freeRanges[idx].Count
+		s.freeRanges = slices.Delete(s.freeRanges, idx, idx+1)
+	}
+}
+
+func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, mask [2]uint64) {
+	first := true
+	for i := range prims {
+		p := &prims[i]
+		p.LayerID = layer
+		if p.ParamID != 0 && p.Flags&PrimFlagInlineColor == 0 {
+			w, bit := paramBloomBit(p.ParamID)
+			mask[w] |= bit
+		}
+		if p.ExtraParamID != 0 {
+			w, bit := paramBloomBit(p.ExtraParamID)
+			mask[w] |= bit
+		}
+		lb := p.LocalBounds()
+		if lb.W <= 0 || lb.H <= 0 {
+			continue
+		}
+		if first {
+			bounds = lb
+			first = false
+		} else {
+			bounds = unionRectF(bounds, lb)
+		}
+	}
+	return bounds, mask
+}
+
+func unionRectF(a, b platform.RectF) platform.RectF {
+	if a.W <= 0 || a.H <= 0 {
+		return b
+	}
+	if b.W <= 0 || b.H <= 0 {
+		return a
+	}
+	minX := min(a.X, b.X)
+	minY := min(a.Y, b.Y)
+	maxX := max(a.X+a.W, b.X+b.W)
+	maxY := max(a.Y+a.H, b.Y+b.H)
+	return platform.RectF{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}
+}
+
+// AllocChunk allocates a new chunk in layer initialized with prims.
+func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkID {
+	var idx uint32
+	var gen uint32
+	if n := len(s.freeSlots); n > 0 {
+		idx = s.freeSlots[n-1]
+		s.freeSlots = s.freeSlots[:n-1]
+		gen = s.slots[idx].gen
+		if gen == 0 {
+			gen = 1
+		}
+	} else {
+		idx = uint32(len(s.slots))
+		gen = 1
+		s.slots = append(s.slots, chunkSlot{gen: gen})
+	}
+	allocCap := chunkAllocCap(len(prims))
+	start := s.allocRange(allocCap)
+	count := uint32(len(prims))
+	if count > 0 {
+		copy(s.prims[start:start+count], prims)
+	}
+	bounds, mask := computeChunkMeta(s.prims[start:start+count], layer)
+	s.slots[idx] = chunkSlot{
+		gen:         gen,
+		start:       start,
+		count:       count,
+		cap:         allocCap,
+		layer:       layer,
+		zOrder:      zOrder,
+		alive:       true,
+		dirty:       true,
+		localBounds: bounds,
+		paramMask:   mask,
+	}
+	s.liveChunks++
+	s.livePrims += int(count)
+	s.version++
+	if count > 0 {
+		s.dirty = append(s.dirty, SlabRange{Start: start, Count: count})
+	}
+	return makeChunkID(idx, gen)
+}
+
+func (s *Slab) slotFor(id ChunkID) *chunkSlot {
+	if !id.Valid() {
+		return nil
+	}
+	idx := id.Index()
+	if int(idx) >= len(s.slots) {
+		return nil
+	}
+	sl := &s.slots[idx]
+	if !sl.alive || sl.gen != id.Gen() {
+		return nil
+	}
+	return sl
+}
+
+// UpdateChunk replaces a chunk's primitives, rewriting in place when len(prims)
+// fits within the chunk's allocated slab capacity.
+func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
+	sl := s.slotFor(id)
+	if sl == nil {
+		return false
+	}
+	oldCount := int(sl.count)
+	newCount := len(prims)
+	if uint32(newCount) <= sl.cap {
+		if newCount > 0 {
+			copy(s.prims[sl.start:int(sl.start)+newCount], prims)
+		}
+		if newCount < oldCount {
+			clear(s.prims[int(sl.start)+newCount : int(sl.start)+oldCount])
+		}
+		bounds, mask := computeChunkMeta(s.prims[sl.start:int(sl.start)+newCount], sl.layer)
+		sl.count = uint32(newCount)
+		sl.localBounds = bounds
+		sl.paramMask = mask
+		sl.dirty = true
+		if newCount > 0 {
+			s.dirty = append(s.dirty, SlabRange{Start: sl.start, Count: uint32(newCount)})
+		}
+	} else {
+		s.freeRange(sl.start, sl.cap)
+		allocCap := chunkAllocCap(newCount)
+		start := s.allocRange(allocCap)
+		copy(s.prims[start:int(start)+newCount], prims)
+		bounds, mask := computeChunkMeta(s.prims[start:int(start)+newCount], sl.layer)
+		sl.start = start
+		sl.cap = allocCap
+		sl.count = uint32(newCount)
+		sl.localBounds = bounds
+		sl.paramMask = mask
+		sl.dirty = true
+		s.dirty = append(s.dirty, SlabRange{Start: start, Count: uint32(newCount)})
+	}
+	s.livePrims += newCount - oldCount
+	s.version++
+	return true
+}
+
+// PatchPrimitive overwrites one 64-byte primitive inside chunk id in place.
+func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
+	sl := s.slotFor(id)
+	if sl == nil || primIdx < 0 || primIdx >= int(sl.count) {
+		return false
+	}
+	pos := sl.start + uint32(primIdx)
+	p.LayerID = sl.layer
+	s.prims[pos] = p
+	bounds, mask := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
+	sl.localBounds = bounds
+	sl.paramMask = mask
+	sl.dirty = true
+	s.dirty = append(s.dirty, SlabRange{Start: pos, Count: 1})
+	s.version++
+	return true
+}
+
+// SetChunkLayer reassigns a chunk's layer and z-order, updating slab primitives in place.
+func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
+	sl := s.slotFor(id)
+	if sl == nil {
+		return false
+	}
+	if sl.layer == layer && sl.zOrder == zOrder {
+		return true
+	}
+	if sl.layer != layer && sl.count > 0 {
+		for i := sl.start; i < sl.start+sl.count; i++ {
+			s.prims[i].LayerID = layer
+		}
+		s.dirty = append(s.dirty, SlabRange{Start: sl.start, Count: sl.count})
+	}
+	sl.layer = layer
+	sl.zOrder = zOrder
+	sl.dirty = true
+	s.version++
+	return true
+}
+
+// SetChunkAtlasRefs updates the retained atlas page pins held by chunk id,
+// pinning new references before unpinning replaced ones.
+func (s *Slab) SetChunkAtlasRefs(id ChunkID, refs []AtlasRef) bool {
+	sl := s.slotFor(id)
+	if sl == nil {
+		return false
+	}
+	if s.pinner != nil {
+		for _, r := range refs {
+			s.pinner.PinPage(r.Kind, r.Page, r.Gen)
+		}
+		for _, old := range sl.atlasRefs {
+			s.pinner.UnpinPage(old.Kind, old.Page, old.Gen)
+		}
+	}
+	if len(refs) == 0 {
+		sl.atlasRefs = sl.atlasRefs[:0]
+	} else {
+		sl.atlasRefs = append(sl.atlasRefs[:0], refs...)
+	}
+	return true
+}
+
+// FreeChunk releases chunk id, unpins its atlas refs, coalesces its slab block,
+// bumps the slot generation, and returns its last recorded world bounds.
+func (s *Slab) FreeChunk(id ChunkID) (prevWorldBounds platform.RectF, hadPrev bool, ok bool) {
+	sl := s.slotFor(id)
+	if sl == nil {
+		return platform.RectF{}, false, false
+	}
+	if s.pinner != nil {
+		for _, ref := range sl.atlasRefs {
+			s.pinner.UnpinPage(ref.Kind, ref.Page, ref.Gen)
+		}
+	}
+	prevWorldBounds, hadPrev = sl.prevWorldBounds, sl.hasPrevBounds
+	s.freeRange(sl.start, sl.cap)
+	s.livePrims -= int(sl.count)
+	s.liveChunks--
+	nextGen := sl.gen + 1
+	if nextGen == 0 {
+		nextGen = 1
+	}
+	*sl = chunkSlot{gen: nextGen, atlasRefs: sl.atlasRefs[:0]}
+	s.freeSlots = append(s.freeSlots, id.Index())
+	s.version++
+	return prevWorldBounds, hadPrev, true
+}
+
+// Primitives returns the contiguous GPU primitive slab slice (aliased).
+func (s *Slab) Primitives() []Primitive { return s.prims }
+
+// ChunkPrimitives returns the live primitive sub-slice for id (or nil).
+func (s *Slab) ChunkPrimitives(id ChunkID) []Primitive {
+	sl := s.slotFor(id)
+	if sl == nil || sl.count == 0 {
+		return nil
+	}
+	return s.prims[sl.start : sl.start+sl.count]
+}
+
+// ChunkRange returns the slab start and live count of id.
+func (s *Slab) ChunkRange(id ChunkID) (SlabRange, bool) {
+	sl := s.slotFor(id)
+	if sl == nil {
+		return SlabRange{}, false
+	}
+	return SlabRange{Start: sl.start, Count: sl.count}, true
+}
+
+// DrainDirtyRanges sorts and merges overlapping or adjacent dirty primitive
+// ranges into an internal reusable buffer (0 allocs in steady state).
+func (s *Slab) DrainDirtyRanges() []SlabRange {
+	if len(s.dirty) == 0 {
+		return nil
+	}
+	slices.SortFunc(s.dirty, func(a, b SlabRange) int {
+		if a.Start < b.Start {
+			return -1
+		}
+		if a.Start > b.Start {
+			return 1
+		}
+		if a.Count < b.Count {
+			return -1
+		}
+		if a.Count > b.Count {
+			return 1
+		}
+		return 0
+	})
+	out := s.dirtyOut[:0]
+	cur := s.dirty[0]
+	for _, r := range s.dirty[1:] {
+		if r.Count == 0 {
+			continue
+		}
+		if cur.Count == 0 {
+			cur = r
+			continue
+		}
+		curEnd := cur.Start + cur.Count
+		if r.Start <= curEnd {
+			rEnd := r.Start + r.Count
+			if rEnd > curEnd {
+				cur.Count = rEnd - cur.Start
+			}
+		} else {
+			out = append(out, cur)
+			cur = r
+		}
+	}
+	if cur.Count > 0 {
+		out = append(out, cur)
+	}
+	s.dirtyOut = out
+	s.dirty = s.dirty[:0]
+	return out
+}
+
+// ClearDirty resets per-chunk dirty flags after frame damage has been gathered.
+func (s *Slab) ClearDirty() {
+	for i := range s.slots {
+		s.slots[i].dirty = false
+		s.slots[i].layerMovedDirty = false
+	}
+}
+
+// Stats returns a snapshot of chunk, primitive, memory, and fragmentation state.
+func (s *Slab) Stats() SlabStats {
+	return SlabStats{
+		LiveChunks:     s.liveChunks,
+		LivePrimitives: s.livePrims,
+		SlabCapacity:   len(s.prims),
+		FreeBlocks:     len(s.freeRanges),
+		BackingBytes:   cap(s.prims) * 64,
+		Generation:     s.gen,
+		Version:        s.version,
+	}
+}
