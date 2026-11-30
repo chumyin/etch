@@ -82,7 +82,7 @@ func applyResidency(
 			}
 		}
 		for slot := range maxInFlight {
-			if len(store.deferred[slot]) > 0 || len(store.deferredBufs[slot]) > 0 {
+			if len(store.deferred[slot]) > 0 || len(store.deferredBufs[slot]) > 0 || len(store.deferredDescSets[slot]) > 0 {
 				if !waited && waitIdle != nil {
 					waitIdle()
 					waited = true

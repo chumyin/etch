@@ -15,7 +15,8 @@ layout(location = 1) in vec2 v_world_px;
 layout(location = 2) in vec2 v_norm_uv;
 layout(location = 3) flat in uint v_prim_id;
 
-layout(location = 0) out vec4 o_color;
+layout(location = 0, index = 0) out vec4 outColor;
+layout(location = 0, index = 1) out vec4 outMask;
 
 vec4 resolve_color(PrimitiveGPU p) {
     if ((prim_flags(p) & PRIM_FLAG_INLINE_COLOR) != 0u) {
@@ -42,11 +43,12 @@ void main() {
     }
     vec2 sz = vec2(textureSize(tex0, 0));
     vec2 uv = clamp_atlas_uv(p.uv_or_radii, v_norm_uv, sz);
-    vec3 m = texture(tex0, uv).rgb;
-    float ma = max(m.r, max(m.g, m.b));
-    if (ma <= 0.0) {
+    vec3 mask = texture(tex0, uv).rgb;
+    float maxMask = max(mask.r, max(mask.g, mask.b));
+    if (maxMask <= 0.0) {
         discard;
     }
     vec4 ink = resolve_color(p);
-    o_color = vec4(ink.rgb * m, ink.a * ma) * clip_cov;
+    outColor = vec4(ink.rgb * mask.rgb, ink.a * maxMask) * clip_cov;
+    outMask  = vec4(ink.a * mask.rgb, ink.a * maxMask) * clip_cov;
 }

@@ -20,25 +20,22 @@ import (
 type psoKind uint8
 
 const (
-	psoRect psoKind = iota
+	psoSDF psoKind = iota
 	psoGlyphMask
 	psoGlyphColor
 	psoGlyphSubpixel
 	psoImage
-	psoShadow
 	psoBackdropBlur // unused directly; uses psoBlurDown/Up/Composite
 	psoClipMask
-	psoClear
 	psoBlurDown
 	psoBlurUp
 	psoBackdropComposite
 	psoStencilWrite
-	psoRectShadow
 	psoStencilWriteSDF
 )
 
 const (
-	psoKindCount = 15
+	psoKindCount = 12
 
 	stencilModeNone      = 0 // no stencil attachment in pass
 	stencilModeDisabled  = 1 // stencil attachment present, stencil test disabled
@@ -82,29 +79,31 @@ type Device struct {
 	queue     vkQueue
 	queueMu   sync.Mutex
 
-	hasWaylandWSI     bool
-	hasMetalWSI       bool
-	hasSwapchain      bool
-	unifiedMemory     bool
-	memorylessStencil bool
-	stencilFmt        uint32
+	hasWaylandWSI         bool
+	hasMetalWSI           bool
+	hasSwapchain          bool
+	hasIncrementalPresent bool
+	hasDualSrcBlend       bool
+	unifiedMemory         bool
+	memorylessStencil     bool
+	stencilFmt            uint32
 
 	debugMessenger vkDebugUtilsMessengerEXT
 	validationOn   bool
 	validationErrs atomic.Uint64
 
-	samplerLinear  vkSampler
-	samplerNearest vkSampler
+	samplerLinear vkSampler
 
 	setLayoutSSBO    vkDescriptorSetLayout
 	setLayoutSampler vkDescriptorSetLayout
 	plQuad           vkPipelineLayout
 	plTextured       vkPipelineLayout
-	plClear          vkPipelineLayout
 	plBlur           vkPipelineLayout
 
 	pipelineCache vkPipelineCache
 	shaders       map[string]vkShaderModule
+
+	imgPool vkImageMemPool
 
 	// Lock-free fast-path PSO lookup: [colorFmtSlot][stencilMode][psoKind].
 	psoFast [3][3][psoKindCount]atomic.Uintptr
@@ -384,6 +383,11 @@ func (d *Device) pickPhysicalDevice() error {
 	d.pd = bestPD
 	d.pdProps = bestProps
 	d.qFamily = bestQF
+	if d.ip.getPhysicalDeviceFeatures != 0 {
+		var feats vkPhysicalDeviceFeatures
+		cs.call2(d.ip.getPhysicalDeviceFeatures, d.pd, uintptr(unsafe.Pointer(&feats)))
+		d.hasDualSrcBlend = feats.DualSrcBlend != 0
+	}
 	cs.call2(d.ip.getPhysicalDeviceMemProperties, d.pd, uintptr(unsafe.Pointer(&d.memProps)))
 	hasDevHost := false
 	for i := uint32(0); i < d.memProps.MemoryTypeCount; i++ {
@@ -430,6 +434,9 @@ func (d *Device) createLogicalDevice() error {
 	}
 
 	d.hasSwapchain = addDevExt(vkKHRSwapchainExt)
+	if d.hasSwapchain {
+		d.hasIncrementalPresent = addDevExt(vkKHRIncrementalPresentExt)
+	}
 	hasDynRender := addDevExt(vkKHRDynamicRenderingExt)
 	addDevExt(vkKHRDepthStencilResolveExt)
 	addDevExt(vkKHRCreateRenderPass2Ext)
@@ -457,6 +464,11 @@ func (d *Device) createLogicalDevice() error {
 		PQueueCreateInfos:     &qci,
 		EnabledExtensionCount: uint32(len(extPtrs)),
 	}
+	var enabledFeats vkPhysicalDeviceFeatures
+	if d.hasDualSrcBlend {
+		enabledFeats.DualSrcBlend = vkTrue
+		dci.PEnabledFeatures = uintptr(unsafe.Pointer(&enabledFeats))
+	}
 	if len(extPtrs) > 0 {
 		dci.PPEnabledExtensionNames = &extPtrs[0]
 	}
@@ -464,6 +476,7 @@ func (d *Device) createLogicalDevice() error {
 	var dev vkDevice
 	res := d.cs.call4(d.ip.createDevice, d.pd, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&dev)))
 	runtime.KeepAlive(dci)
+	runtime.KeepAlive(enabledFeats)
 	runtime.KeepAlive(dynFeat)
 	runtime.KeepAlive(qci)
 	runtime.KeepAlive(prio)
@@ -514,7 +527,7 @@ func (d *Device) loadShaderModule(cs *callScratch, name string) (vkShaderModule,
 
 func (d *Device) initPipelineResources() error {
 	var cs callScratch
-	// Linear & nearest samplers.
+	// Linear sampler.
 	sciLinear := vkSamplerCreateInfo{
 		SType:        vkStructureTypeSamplerCreateInfo,
 		MagFilter:    vkFilterLinear,
@@ -527,12 +540,6 @@ func (d *Device) initPipelineResources() error {
 	}
 	if res := cs.call4(d.dp.createSampler, d.dev, uintptr(unsafe.Pointer(&sciLinear)), 0, uintptr(unsafe.Pointer(&d.samplerLinear))); res != vkSuccess {
 		return vkErr("vkCreateSampler(linear)", res)
-	}
-	sciNearest := sciLinear
-	sciNearest.MagFilter = vkFilterNearest
-	sciNearest.MinFilter = vkFilterNearest
-	if res := cs.call4(d.dp.createSampler, d.dev, uintptr(unsafe.Pointer(&sciNearest)), 0, uintptr(unsafe.Pointer(&d.samplerNearest))); res != vkSuccess {
-		return vkErr("vkCreateSampler(nearest)", res)
 	}
 
 	// Descriptor set layout 0: 3 storage buffers (prims, layers, params).
@@ -597,9 +604,6 @@ func (d *Device) initPipelineResources() error {
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler}, &framePCR, &d.plTextured); err != nil {
 		return err
 	}
-	if err := createPL(nil, nil, &d.plClear); err != nil {
-		return err
-	}
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSampler}, &blurPCR, &d.plBlur); err != nil {
 		return err
 	}
@@ -610,10 +614,11 @@ func (d *Device) initPipelineResources() error {
 	}
 
 	shaderNames := []string{
-		"quad.vert", "shadow.vert", "sdf.vert", "fullscreen.vert",
-		"rect.frag", "shadow.frag", "sdf.frag", "glyph_mask.frag", "glyph_color.frag",
-		"glyph_subpixel.frag", "image.frag", "clip_mask.frag",
-		"clear.frag", "blur_downsample.frag", "blur_upsample.frag",
+		"quad.vert", "sdf.vert", "fullscreen.vert",
+		"sdf.frag", "glyph_mask.frag", "glyph_color.frag",
+		"glyph_subpixel.frag", "glyph_subpixel_fallback.frag",
+		"image.frag", "clip_mask.frag",
+		"blur_downsample.frag", "blur_upsample.frag",
 		"backdrop_composite.frag", "stencil_write.frag",
 	}
 	for _, name := range shaderNames {
@@ -627,12 +632,6 @@ func (d *Device) initPipelineResources() error {
 	// Warm common B8G8R8A8Unorm and R8G8B8A8Unorm pipelines up front.
 	for _, fm := range []uint32{vkFormatB8G8R8A8Unorm, vkFormatR8G8B8A8Unorm} {
 		for _, st := range []uint8{stencilModeNone, stencilModeDisabled} {
-			if _, err := d.pipeline(psoClear, fm, st); err != nil {
-				return err
-			}
-			if _, err := d.pipeline(psoRectShadow, fm, st); err != nil {
-				return err
-			}
 			for _, cls := range []scene.ShaderClass{
 				scene.ShaderSDF, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
 				scene.ShaderGlyphSubpixel, scene.ShaderImage,
@@ -701,7 +700,6 @@ func (d *Device) Close() {
 	}
 	destroyPL(&d.plQuad)
 	destroyPL(&d.plTextured)
-	destroyPL(&d.plClear)
 	destroyPL(&d.plBlur)
 
 	destroyDSL := func(dsl *vkDescriptorSetLayout) {
@@ -717,10 +715,8 @@ func (d *Device) Close() {
 		d.cs.call3(d.dp.destroySampler, d.dev, uintptr(d.samplerLinear), 0)
 		d.samplerLinear = 0
 	}
-	if d.samplerNearest != 0 {
-		d.cs.call3(d.dp.destroySampler, d.dev, uintptr(d.samplerNearest), 0)
-		d.samplerNearest = 0
-	}
+
+	d.imgPool.close(d)
 
 	if d.dev != 0 && d.dp.destroyDevice != 0 {
 		d.cs.call2(d.dp.destroyDevice, d.dev, 0)
@@ -778,7 +774,7 @@ func psoKindForClass(c scene.ShaderClass) psoKind {
 	case scene.ShaderClipMask:
 		return psoClipMask
 	default:
-		return psoRectShadow
+		return psoSDF
 	}
 }
 
@@ -803,8 +799,6 @@ func (d *Device) pipelineLayoutForKind(kind psoKind) vkPipelineLayout {
 	switch kind {
 	case psoGlyphMask, psoGlyphColor, psoGlyphSubpixel, psoImage, psoClipMask:
 		return d.plTextured
-	case psoClear:
-		return d.plClear
 	case psoBlurDown, psoBlurUp, psoBackdropComposite:
 		return d.plBlur
 	default:
@@ -812,44 +806,41 @@ func (d *Device) pipelineLayoutForKind(kind psoKind) vkPipelineLayout {
 	}
 }
 
-func psoShaderSpec(kind psoKind) (vs, fs string, blend bool, colorMask vkFlags) {
+func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool, colorMask vkFlags) {
 	switch kind {
-	case psoRect:
-		return "quad.vert", "rect.frag", true, vkColorComponentAll
 	case psoGlyphMask:
-		return "quad.vert", "glyph_mask.frag", true, vkColorComponentAll
+		return "quad.vert", "glyph_mask.frag", true, false, vkColorComponentAll
 	case psoGlyphColor:
-		return "quad.vert", "glyph_color.frag", true, vkColorComponentAll
+		return "quad.vert", "glyph_color.frag", true, false, vkColorComponentAll
 	case psoGlyphSubpixel:
-		return "quad.vert", "glyph_subpixel.frag", true, vkColorComponentAll
+		if d.hasDualSrcBlend {
+			return "quad.vert", "glyph_subpixel.frag", true, true, vkColorComponentAll
+		}
+		return "quad.vert", "glyph_subpixel_fallback.frag", true, false, vkColorComponentAll
 	case psoImage:
-		return "quad.vert", "image.frag", true, vkColorComponentAll
-	case psoShadow:
-		return "shadow.vert", "shadow.frag", true, vkColorComponentAll
+		return "quad.vert", "image.frag", true, false, vkColorComponentAll
 	case psoClipMask:
-		return "quad.vert", "clip_mask.frag", true, vkColorComponentAll
-	case psoClear:
-		return "fullscreen.vert", "clear.frag", false, vkColorComponentAll
+		return "quad.vert", "clip_mask.frag", true, false, vkColorComponentAll
 	case psoBlurDown:
-		return "fullscreen.vert", "blur_downsample.frag", false, vkColorComponentAll
+		return "fullscreen.vert", "blur_downsample.frag", false, false, vkColorComponentAll
 	case psoBlurUp:
-		return "fullscreen.vert", "blur_upsample.frag", false, vkColorComponentAll
+		return "fullscreen.vert", "blur_upsample.frag", false, false, vkColorComponentAll
 	case psoBackdropComposite:
-		return "fullscreen.vert", "backdrop_composite.frag", true, vkColorComponentAll
+		return "fullscreen.vert", "backdrop_composite.frag", true, false, vkColorComponentAll
 	case psoStencilWrite:
-		return "quad.vert", "stencil_write.frag", false, 0
-	case psoRectShadow:
-		return "sdf.vert", "sdf.frag", true, vkColorComponentAll
+		return "quad.vert", "stencil_write.frag", false, false, 0
+	case psoSDF:
+		return "sdf.vert", "sdf.frag", true, false, vkColorComponentAll
 	case psoStencilWriteSDF:
-		return "sdf.vert", "stencil_write.frag", false, 0
+		return "sdf.vert", "stencil_write.frag", false, false, 0
 	default:
-		return "quad.vert", "rect.frag", true, vkColorComponentAll
+		return "sdf.vert", "sdf.frag", true, false, vkColorComponentAll
 	}
 }
 
 func psoTopology(kind psoKind) uint32 {
 	switch kind {
-	case psoClear, psoBlurDown, psoBlurUp, psoBackdropComposite:
+	case psoBlurDown, psoBlurUp, psoBackdropComposite:
 		return vkPrimitiveTopologyTriangleList
 	default:
 		return vkPrimitiveTopologyTriangleStrip
@@ -888,7 +879,7 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 		return pso, nil
 	}
 
-	vsName, fsName, blend, colorMask := psoShaderSpec(kind)
+	vsName, fsName, blend, dualSrc, colorMask := d.psoShaderSpec(kind)
 	vsMod := d.shaders[vsName]
 	var transientVS, transientFS bool
 	if vsMod == 0 {
@@ -997,11 +988,16 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 	if blend {
 		cbAtt.BlendEnable = vkTrue
 		cbAtt.SrcColorBlendFactor = vkBlendFactorOne
-		cbAtt.DstColorBlendFactor = vkBlendFactorOneMinusSrcAlpha
 		cbAtt.ColorBlendOp = vkBlendOpAdd
 		cbAtt.SrcAlphaBlendFactor = vkBlendFactorOne
-		cbAtt.DstAlphaBlendFactor = vkBlendFactorOneMinusSrcAlpha
 		cbAtt.AlphaBlendOp = vkBlendOpAdd
+		if dualSrc {
+			cbAtt.DstColorBlendFactor = vkBlendFactorOneMinusSrc1Color
+			cbAtt.DstAlphaBlendFactor = vkBlendFactorOneMinusSrc1Alpha
+		} else {
+			cbAtt.DstColorBlendFactor = vkBlendFactorOneMinusSrcAlpha
+			cbAtt.DstAlphaBlendFactor = vkBlendFactorOneMinusSrcAlpha
+		}
 	}
 	cbState := vkPipelineColorBlendStateCreateInfo{
 		SType:           vkStructureTypePipelineColorBlendStateCreateInfo,
@@ -1056,4 +1052,213 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 		d.psoFast[cfIdx][stIdx][kIdx].Store(uintptr(outPSO))
 	}
 	return outPSO, nil
+}
+
+const (
+	vkImagePoolBlockBytes  = 16 << 20 // 16 MiB device-memory suballocation block
+	vkImagePoolMaxSuballoc = 4 << 20  // images > 4 MiB use dedicated vkAllocateMemory
+)
+
+type vkPoolSpan struct {
+	offset uint64
+	size   uint64
+}
+
+type vkPoolBlock struct {
+	mem        vkDeviceMemory
+	memTypeIdx uint32
+	isLinear   bool
+	size       uint64
+	freeSpans  []vkPoolSpan
+	allocCount int
+}
+
+type vkImagePoolAlloc struct {
+	mem       vkDeviceMemory
+	offset    uint64
+	spanStart uint64
+	spanEnd   uint64
+	blockIdx  int32
+	pooled    bool
+}
+
+type vkImageMemPool struct {
+	mu     sync.Mutex
+	blocks []*vkPoolBlock
+}
+
+func alignUpU64(v, align uint64) uint64 {
+	if align <= 1 {
+		return v
+	}
+	if align&(align-1) == 0 {
+		return (v + align - 1) &^ (align - 1)
+	}
+	return ((v + align - 1) / align) * align
+}
+
+func (p *vkImageMemPool) alloc(d *Device, req vkMemoryRequirements, memTypeIdx uint32, isLinear bool) (vkImagePoolAlloc, bool) {
+	if d == nil || req.Size == 0 || req.Size > vkImagePoolMaxSuballoc {
+		return vkImagePoolAlloc{}, false
+	}
+	align := max(req.Alignment, 1)
+	gran := d.pdProps.Limits.BufferImageGranularity
+	if isLinear && gran > align {
+		align = gran
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	tryBlock := func(idx int, b *vkPoolBlock) (vkImagePoolAlloc, bool) {
+		effAlign := align
+		if b.isLinear != isLinear && gran > effAlign {
+			effAlign = gran
+		}
+		for si := 0; si < len(b.freeSpans); si++ {
+			sp := b.freeSpans[si]
+			aligned := alignUpU64(sp.offset, effAlign)
+			end := aligned + req.Size
+			if b.isLinear != isLinear && gran > 1 {
+				end = alignUpU64(end, gran)
+			}
+			if end > sp.offset+sp.size {
+				continue
+			}
+			// Reserve [sp.offset, end) from this free span (trailing slack remains free).
+			rem := (sp.offset + sp.size) - end
+			if rem > 0 {
+				b.freeSpans[si] = vkPoolSpan{offset: end, size: rem}
+			} else {
+				b.freeSpans = append(b.freeSpans[:si], b.freeSpans[si+1:]...)
+			}
+			b.allocCount++
+			return vkImagePoolAlloc{
+				mem:       b.mem,
+				offset:    aligned,
+				spanStart: sp.offset,
+				spanEnd:   end,
+				blockIdx:  int32(idx),
+				pooled:    true,
+			}, true
+		}
+		return vkImagePoolAlloc{}, false
+	}
+
+	for idx, b := range p.blocks {
+		if b == nil || b.memTypeIdx != memTypeIdx || b.isLinear != isLinear {
+			continue
+		}
+		if a, ok := tryBlock(idx, b); ok {
+			return a, true
+		}
+	}
+
+	// Allocate a new 16 MiB block for this memory type and tiling.
+	var cs callScratch
+	var mem vkDeviceMemory
+	mai := vkMemoryAllocateInfo{
+		SType:           vkStructureTypeMemoryAllocateInfo,
+		AllocationSize:  vkImagePoolBlockBytes,
+		MemoryTypeIndex: memTypeIdx,
+	}
+	if res := cs.call4(d.dp.allocateMemory, d.dev, uintptr(unsafe.Pointer(&mai)), 0, uintptr(unsafe.Pointer(&mem))); res != vkSuccess || mem == 0 {
+		return vkImagePoolAlloc{}, false
+	}
+	blk := &vkPoolBlock{
+		mem:        mem,
+		memTypeIdx: memTypeIdx,
+		isLinear:   isLinear,
+		size:       vkImagePoolBlockBytes,
+		freeSpans:  []vkPoolSpan{{offset: 0, size: vkImagePoolBlockBytes}},
+	}
+	slot := -1
+	for i, b := range p.blocks {
+		if b == nil {
+			slot = i
+			p.blocks[i] = blk
+			break
+		}
+	}
+	if slot < 0 {
+		slot = len(p.blocks)
+		p.blocks = append(p.blocks, blk)
+	}
+	a, ok := tryBlock(slot, blk)
+	if !ok {
+		p.blocks[slot] = nil
+		cs.call3NoPtr(d.dp.freeMemory, d.dev, uintptr(mem), 0)
+		return vkImagePoolAlloc{}, false
+	}
+	return a, true
+}
+
+func (p *vkImageMemPool) free(d *Device, a vkImagePoolAlloc) {
+	if !a.pooled || d == nil {
+		return
+	}
+	var toFree vkDeviceMemory
+	p.mu.Lock()
+	idx := int(a.blockIdx)
+	if idx >= 0 && idx < len(p.blocks) && p.blocks[idx] != nil {
+		b := p.blocks[idx]
+		span := vkPoolSpan{offset: a.spanStart, size: a.spanEnd - a.spanStart}
+		// Insert sorted by offset and coalesce adjacent free spans.
+		ins := len(b.freeSpans)
+		for i, sp := range b.freeSpans {
+			if span.offset < sp.offset {
+				ins = i
+				break
+			}
+		}
+		b.freeSpans = append(b.freeSpans, vkPoolSpan{})
+		copy(b.freeSpans[ins+1:], b.freeSpans[ins:])
+		b.freeSpans[ins] = span
+		if ins+1 < len(b.freeSpans) && b.freeSpans[ins].offset+b.freeSpans[ins].size == b.freeSpans[ins+1].offset {
+			b.freeSpans[ins].size += b.freeSpans[ins+1].size
+			b.freeSpans = append(b.freeSpans[:ins+1], b.freeSpans[ins+2:]...)
+		}
+		if ins > 0 && b.freeSpans[ins-1].offset+b.freeSpans[ins-1].size == b.freeSpans[ins].offset {
+			b.freeSpans[ins-1].size += b.freeSpans[ins].size
+			b.freeSpans = append(b.freeSpans[:ins], b.freeSpans[ins+1:]...)
+		}
+		if b.allocCount > 0 {
+			b.allocCount--
+		}
+		// Free completely empty excess blocks (keep at most one warm block per memTypeIdx/tiling).
+		if b.allocCount == 0 {
+			otherExists := false
+			for j, ob := range p.blocks {
+				if j != idx && ob != nil && ob.memTypeIdx == b.memTypeIdx && ob.isLinear == b.isLinear {
+					otherExists = true
+					break
+				}
+			}
+			if otherExists {
+				toFree = b.mem
+				p.blocks[idx] = nil
+			}
+		}
+	}
+	p.mu.Unlock()
+	if toFree != 0 {
+		var cs callScratch
+		cs.call3NoPtr(d.dp.freeMemory, d.dev, uintptr(toFree), 0)
+	}
+}
+
+func (p *vkImageMemPool) close(d *Device) {
+	if d == nil {
+		return
+	}
+	p.mu.Lock()
+	blocks := p.blocks
+	p.blocks = nil
+	p.mu.Unlock()
+	var cs callScratch
+	for _, b := range blocks {
+		if b != nil && b.mem != 0 && d.dev != 0 {
+			cs.call3NoPtr(d.dp.freeMemory, d.dev, uintptr(b.mem), 0)
+		}
+	}
 }

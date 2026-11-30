@@ -23,12 +23,12 @@ func TestVulkanDeviceCreationAndValidation(t *testing.T) {
 	}
 	defer dev.Close()
 
-	// Verify lock-free PSO cache compiles stencil write + blur + clear pipelines cleanly.
+	// Verify lock-free PSO cache compiles stencil write + blur + SDF + subpixel pipelines cleanly.
 	for _, kind := range []psoKind{
-		psoClear, psoBlurDown, psoBlurUp, psoBackdropComposite, psoStencilWrite,
+		psoSDF, psoGlyphSubpixel, psoBlurDown, psoBlurUp, psoBackdropComposite, psoStencilWrite, psoStencilWriteSDF,
 	} {
 		stMode := uint8(stencilModeNone)
-		if kind == psoStencilWrite {
+		if kind == psoStencilWrite || kind == psoStencilWriteSDF {
 			stMode = stencilModeDisabled
 		}
 		pso, err := dev.pipeline(kind, vkFormatR8G8B8A8Unorm, stMode)
@@ -36,6 +36,8 @@ func TestVulkanDeviceCreationAndValidation(t *testing.T) {
 			t.Fatalf("pipeline(%d) failed: pso=%d err=%v", kind, pso, err)
 		}
 	}
+	t.Logf("hasDualSrcBlend=%v hasIncrementalPresent=%v unifiedMemory=%v",
+		dev.hasDualSrcBlend, dev.hasIncrementalPresent, dev.unifiedMemory)
 
 	if errs := dev.ValidationErrors(); errs != 0 {
 		t.Fatalf("Vulkan validation errors = %d, want 0", errs)

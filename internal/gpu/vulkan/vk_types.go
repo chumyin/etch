@@ -38,12 +38,14 @@ type (
 )
 
 const (
-	vkSuccess             vkResult = 0
-	vkNotReady            vkResult = 1
-	vkTimeout             vkResult = 2
-	vkSuboptimalKHR       vkResult = 1000001003
-	vkErrorOutOfDateKHR   vkResult = -1000001004
-	vkErrorSurfaceLostKHR vkResult = -1000000000
+	vkSuccess               vkResult = 0
+	vkNotReady              vkResult = 1
+	vkTimeout               vkResult = 2
+	vkErrorFragmentedPool   vkResult = -12
+	vkSuboptimalKHR         vkResult = 1000001003
+	vkErrorOutOfDateKHR     vkResult = -1000001004
+	vkErrorSurfaceLostKHR   vkResult = -1000000000
+	vkErrorOutOfPoolMemory  vkResult = -1000069000
 
 	vkTrue  vkBool32 = 1
 	vkFalse vkBool32 = 0
@@ -102,6 +104,7 @@ const (
 	vkStructureTypeSwapchainCreateInfoKHR                   = 1000001000
 	vkStructureTypePresentInfoKHR                           = 1000001001
 	vkStructureTypeWaylandSurfaceCreateInfoKHR              = 1000006000
+	vkStructureTypePresentRegionsKHR                        = 1000084000
 	vkStructureTypeMetalSurfaceCreateInfoEXT                = 1000217000
 	vkStructureTypeDebugUtilsMessengerCreateInfoEXT         = 1000128004
 )
@@ -197,12 +200,17 @@ const (
 	vkCompareOpAlways               = 7
 	vkStencilOpKeep                 = 0
 	vkStencilOpReplace              = 2
+	vkStencilFaceFrontAndBack       = 3
 
 	vkLogicOpCopy = 3
 
 	vkBlendFactorZero              = 0
 	vkBlendFactorOne               = 1
 	vkBlendFactorOneMinusSrcAlpha  = 7
+	vkBlendFactorSrc1Color         = 15
+	vkBlendFactorOneMinusSrc1Color = 16
+	vkBlendFactorSrc1Alpha         = 17
+	vkBlendFactorOneMinusSrc1Alpha = 18
 	vkBlendOpAdd                   = 0
 	vkColorComponentRBit           = 0x1
 	vkColorComponentGBit           = 0x2
@@ -261,6 +269,7 @@ const (
 	vkEXTMetalSurfaceExt           = "VK_EXT_metal_surface\x00"
 	vkEXTDebugUtilsExt             = "VK_EXT_debug_utils\x00"
 	vkKHRSwapchainExt              = "VK_KHR_swapchain\x00"
+	vkKHRIncrementalPresentExt     = "VK_KHR_incremental_present\x00"
 	vkKHRDynamicRenderingExt       = "VK_KHR_dynamic_rendering\x00"
 	vkKHRDepthStencilResolveExt    = "VK_KHR_depth_stencil_resolve\x00"
 	vkKHRCreateRenderPass2Ext      = "VK_KHR_create_renderpass2\x00"
@@ -528,6 +537,64 @@ type vkDeviceCreateInfo struct {
 	_                       uint32
 	PPEnabledExtensionNames **byte
 	PEnabledFeatures        uintptr
+}
+
+type vkPhysicalDeviceFeatures struct {
+	RobustBufferAccess                      vkBool32
+	FullDrawIndexUint32                     vkBool32
+	ImageCubeArray                          vkBool32
+	IndependentBlend                        vkBool32
+	GeometryShader                          vkBool32
+	TessellationShader                      vkBool32
+	SampleRateShading                       vkBool32
+	DualSrcBlend                            vkBool32
+	LogicOp                                 vkBool32
+	MultiDrawIndirect                       vkBool32
+	DrawIndirectFirstInstance               vkBool32
+	DepthClamp                              vkBool32
+	DepthBiasClamp                          vkBool32
+	FillModeNonSolid                        vkBool32
+	DepthBounds                             vkBool32
+	WideLines                               vkBool32
+	LargePoints                             vkBool32
+	AlphaToOne                              vkBool32
+	MultiViewport                           vkBool32
+	SamplerAnisotropy                       vkBool32
+	TextureCompressionETC2                  vkBool32
+	TextureCompressionASTCLDR               vkBool32
+	TextureCompressionBC                    vkBool32
+	OcclusionQueryPrecise                   vkBool32
+	PipelineStatisticsQuery                 vkBool32
+	VertexPipelineStoresAndAtomics          vkBool32
+	FragmentStoresAndAtomics                vkBool32
+	ShaderTessellationAndGeometryPointSize  vkBool32
+	ShaderImageGatherExtended               vkBool32
+	ShaderStorageImageExtendedFormats       vkBool32
+	ShaderStorageImageMultisample           vkBool32
+	ShaderStorageImageReadWithoutFormat     vkBool32
+	ShaderStorageImageWriteWithoutFormat    vkBool32
+	ShaderUniformBufferArrayDynamicIndexing vkBool32
+	ShaderSampledImageArrayDynamicIndexing  vkBool32
+	ShaderStorageBufferArrayDynamicIndexing vkBool32
+	ShaderStorageImageArrayDynamicIndexing  vkBool32
+	ShaderClipDistance                      vkBool32
+	ShaderCullDistance                      vkBool32
+	ShaderFloat64                           vkBool32
+	ShaderInt64                             vkBool32
+	ShaderInt16                             vkBool32
+	ShaderResourceResidency                 vkBool32
+	ShaderResourceMinLod                    vkBool32
+	SparseBinding                           vkBool32
+	SparseResidencyBuffer                   vkBool32
+	SparseResidencyImage2D                  vkBool32
+	SparseResidencyImage3D                  vkBool32
+	SparseResidency2Samples                 vkBool32
+	SparseResidency4Samples                 vkBool32
+	SparseResidency8Samples                 vkBool32
+	SparseResidency16Samples                vkBool32
+	SparseResidencyAliased                  vkBool32
+	VariableMultisampleRate                 vkBool32
+	InheritedQueries                        vkBool32
 }
 
 type vkPhysicalDeviceDynamicRenderingFeatures struct {
@@ -956,6 +1023,18 @@ type vkClearColorValue struct {
 	Float32 [4]float32
 }
 
+type vkClearAttachment struct {
+	AspectMask      vkFlags
+	ColorAttachment uint32
+	ClearValue      [16]byte
+}
+
+type vkClearRect struct {
+	Rect           vkRect2D
+	BaseArrayLayer uint32
+	LayerCount     uint32
+}
+
 type vkClearDepthStencilValue struct {
 	Depth   float32
 	Stencil uint32
@@ -1043,6 +1122,27 @@ type vkPresentInfoKHR struct {
 	PSwapchains        *vkSwapchainKHR
 	PImageIndices      *uint32
 	PResults           *vkResult
+}
+
+type vkRectLayerKHR struct {
+	Offset vkOffset2D
+	Extent vkExtent2D
+	Layer  uint32
+}
+
+type vkPresentRegionKHR struct {
+	RectangleCount uint32
+	_              uint32
+	PRectangles    *vkRectLayerKHR
+}
+
+type vkPresentRegionsKHR struct {
+	SType          uint32
+	_              uint32
+	PNext          uintptr
+	SwapchainCount uint32
+	_              uint32
+	PRegions       *vkPresentRegionKHR
 }
 
 type vkSemaphoreCreateInfo struct {

@@ -290,6 +290,7 @@ type instanceProcs struct {
 	destroyInstance                 uintptr
 	enumeratePhysicalDevices        uintptr
 	getPhysicalDeviceProperties     uintptr
+	getPhysicalDeviceFeatures       uintptr
 	getPhysicalDeviceFormatProps    uintptr
 	getPhysicalDeviceMemProperties  uintptr
 	getPhysicalDeviceQueueFamilies  uintptr
@@ -312,6 +313,7 @@ func resolveInstanceProcs(inst vkInstance) instanceProcs {
 		destroyInstance:                 p("vkDestroyInstance\x00"),
 		enumeratePhysicalDevices:        p("vkEnumeratePhysicalDevices\x00"),
 		getPhysicalDeviceProperties:     p("vkGetPhysicalDeviceProperties\x00"),
+		getPhysicalDeviceFeatures:       p("vkGetPhysicalDeviceFeatures\x00"),
 		getPhysicalDeviceFormatProps:    p("vkGetPhysicalDeviceFormatProperties\x00"),
 		getPhysicalDeviceMemProperties:  p("vkGetPhysicalDeviceMemoryProperties\x00"),
 		getPhysicalDeviceQueueFamilies:  p("vkGetPhysicalDeviceQueueFamilyProperties\x00"),
@@ -389,6 +391,7 @@ type deviceProcs struct {
 	cmdBindDescriptorSets     uintptr
 	cmdPushConstants          uintptr
 	cmdDraw                   uintptr
+	cmdClearAttachments       uintptr
 	cmdPipelineBarrier        uintptr
 	cmdCopyBufferToImage      uintptr
 	cmdCopyImageToBuffer      uintptr
@@ -468,6 +471,7 @@ func resolveDeviceProcs(dev vkDevice, inst vkInstance) deviceProcs {
 		cmdBindDescriptorSets:      p("vkCmdBindDescriptorSets\x00"),
 		cmdPushConstants:           p("vkCmdPushConstants\x00"),
 		cmdDraw:                    p("vkCmdDraw\x00"),
+		cmdClearAttachments:        p("vkCmdClearAttachments\x00"),
 		cmdPipelineBarrier:         p("vkCmdPipelineBarrier\x00"),
 		cmdCopyBufferToImage:       p("vkCmdCopyBufferToImage\x00"),
 		cmdCopyImageToBuffer:       p("vkCmdCopyImageToBuffer\x00"),

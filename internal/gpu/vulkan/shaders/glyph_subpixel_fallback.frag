@@ -4,6 +4,7 @@
 layout(std430, set = 0, binding = 0) readonly buffer PrimBuf  { PrimitiveGPU prims[]; };
 layout(std430, set = 0, binding = 1) readonly buffer LayerBuf { LayerGPU layers[]; };
 layout(std430, set = 0, binding = 2) readonly buffer ParamBuf { ParamEntryGPU params[]; };
+layout(set = 1, binding = 0) uniform sampler2D tex0;
 
 layout(push_constant) uniform PC {
     FrameUniforms u;
@@ -36,32 +37,16 @@ void main() {
     if (clip_cov <= 0.0) {
         discard;
     }
-
-    float blur_px = max(p.extra.x * scale, 0.0);
-    float spread_px = p.extra.y * scale;
-    float hx = max(p.bounds.z * 0.5 * scale + spread_px, 0.0);
-    float hy = max(p.bounds.w * 0.5 * scale + spread_px, 0.0);
-    vec2 center = vec2(
-        p.bounds.x * scale + p.bounds.z * 0.5 * scale,
-        p.bounds.y * scale + p.bounds.w * 0.5 * scale
-    );
-    vec4 radii = max(p.uv_or_radii * scale + spread_px, 0.0);
-    float d = sd_rounded_box(v_local_px - center, vec2(hx, hy), radii);
-
-    float cov;
-    if (blur_px <= 0.5) {
-        cov = clamp(0.5 - d, 0.0, 1.0);
-    } else {
-        float sigma = blur_px * 0.5;
-        float z = d / (sigma * 1.41421356);
-        float az = abs(z);
-        float t = 1.0 / (1.0 + 0.3275911 * az);
-        float erfc_abs = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429)))) * exp(-z * z);
-        cov = (z >= 0.0) ? (0.5 * erfc_abs) : (1.0 - 0.5 * erfc_abs);
-    }
-    if (cov <= 0.0) {
+    if (v_norm_uv.x < 0.0 || v_norm_uv.x >= 1.0 || v_norm_uv.y < 0.0 || v_norm_uv.y >= 1.0) {
         discard;
     }
-    vec4 col = resolve_color(p);
-    o_color = col * (cov * clip_cov);
+    vec2 sz = vec2(textureSize(tex0, 0));
+    vec2 uv = clamp_atlas_uv(p.uv_or_radii, v_norm_uv, sz);
+    vec3 mask = texture(tex0, uv).rgb;
+    float maxMask = max(mask.r, max(mask.g, mask.b));
+    if (maxMask <= 0.0) {
+        discard;
+    }
+    vec4 ink = resolve_color(p);
+    o_color = vec4(ink.rgb * mask.rgb, ink.a * maxMask) * clip_cov;
 }

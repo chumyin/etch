@@ -67,7 +67,19 @@ func (s *vkSwapchainState) destroyAll(d *Device, store *vkUploadStore) {
 	}
 }
 
-func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width, height uint32) error {
+func (s *vkSwapchainState) hasUndefinedLayout() bool {
+	if len(s.layouts) == 0 {
+		return true
+	}
+	for _, l := range s.layouts {
+		if l == vkImageLayoutUndefined {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width, height uint32, opaque bool) error {
 	if s.surface == 0 {
 		return fmt.Errorf("vulkan: nil WSI surface")
 	}
@@ -151,12 +163,24 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 		usage |= vkImageUsageSampledBit
 	}
 	compAlpha := uint32(vkCompositeAlphaOpaqueBitKHR)
-	if caps.SupportedCompositeAlpha&vkCompositeAlphaPreMultipliedBitKHR != 0 {
-		compAlpha = vkCompositeAlphaPreMultipliedBitKHR
-	} else if caps.SupportedCompositeAlpha&vkCompositeAlphaPostMultipliedBitKHR != 0 {
-		compAlpha = vkCompositeAlphaPostMultipliedBitKHR
-	} else if caps.SupportedCompositeAlpha&vkCompositeAlphaInheritBitKHR != 0 {
-		compAlpha = vkCompositeAlphaInheritBitKHR
+	if opaque {
+		if caps.SupportedCompositeAlpha&vkCompositeAlphaOpaqueBitKHR != 0 {
+			compAlpha = vkCompositeAlphaOpaqueBitKHR
+		} else if caps.SupportedCompositeAlpha&vkCompositeAlphaPreMultipliedBitKHR != 0 {
+			compAlpha = vkCompositeAlphaPreMultipliedBitKHR
+		} else if caps.SupportedCompositeAlpha&vkCompositeAlphaPostMultipliedBitKHR != 0 {
+			compAlpha = vkCompositeAlphaPostMultipliedBitKHR
+		} else if caps.SupportedCompositeAlpha&vkCompositeAlphaInheritBitKHR != 0 {
+			compAlpha = vkCompositeAlphaInheritBitKHR
+		}
+	} else {
+		if caps.SupportedCompositeAlpha&vkCompositeAlphaPreMultipliedBitKHR != 0 {
+			compAlpha = vkCompositeAlphaPreMultipliedBitKHR
+		} else if caps.SupportedCompositeAlpha&vkCompositeAlphaPostMultipliedBitKHR != 0 {
+			compAlpha = vkCompositeAlphaPostMultipliedBitKHR
+		} else if caps.SupportedCompositeAlpha&vkCompositeAlphaInheritBitKHR != 0 {
+			compAlpha = vkCompositeAlphaInheritBitKHR
+		}
 	}
 
 	old := s.swapchain

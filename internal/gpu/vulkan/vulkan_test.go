@@ -488,12 +488,144 @@ func TestVulkanStagingGrowthDescReuseAndLazyStencil(t *testing.T) {
 		t.Fatalf("expected stencilTex to be lazily allocated on ClipStencil frame")
 	}
 
-	// Verify descriptor reuse across multiple offscreen Resizes.
+	// Verify deferred-per-slot descriptor reuse across multiple offscreen Resizes:
+	// Resize waits for idle, drains prior slot's deferredDescSets into freeDescSets,
+	// retires oldDS to deferredDescSets[activeSlot], and pops from freeDescSets.
 	for i := range 5 {
 		vk.Resize(w+i*8, h+i*8, 1)
 	}
 	if len(vk.store.freeDescSets) != 0 {
-		t.Fatalf("expected offscreen Resize to reuse oldDS directly without leaking to freeDescSets, got %d", len(vk.store.freeDescSets))
+		t.Fatalf("expected freeDescSets to be drained/reused across Resizes, got %d", len(vk.store.freeDescSets))
+	}
+	slot := vk.store.activeSlot % maxInFlight
+	if len(vk.store.deferredDescSets[slot]) != 1 {
+		t.Fatalf("expected 1 deferred descriptor set in slot %d, got %d", slot, len(vk.store.deferredDescSets[slot]))
+	}
+	if len(vk.store.descPools) != 1 {
+		t.Fatalf("expected 1 descriptor pool (reusing sets), got %d", len(vk.store.descPools))
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}
+
+func TestVulkanPoolGrowthImageSuballocEvictionAndStencilWrap(t *testing.T) {
+	dev := requireVulkanDevice(t, true)
+	defer dev.Close()
+
+	// 1. Verify vkImageMemPool suballocates <=4 MiB textures into 16 MiB blocks
+	// and falls back to dedicated vkAllocateMemory for >4 MiB textures.
+	var cs callScratch
+	t1, ok := dev.createTexture2D(&cs, 256, 256, vkFormatR8G8B8A8Unorm, vkImageUsageSampledBit|vkImageUsageTransferDstBit)
+	if !ok || !t1.poolAlloc.pooled {
+		t.Fatalf("expected 256x256 texture to suballocate from vkImageMemPool, ok=%v pooled=%v", ok, t1.poolAlloc.pooled)
+	}
+	t2, ok := dev.createTexture2D(&cs, 256, 256, vkFormatR8G8B8A8Unorm, vkImageUsageSampledBit|vkImageUsageTransferDstBit)
+	if !ok || !t2.poolAlloc.pooled || t2.mem != t1.mem || t2.poolAlloc.offset == t1.poolAlloc.offset {
+		t.Fatalf("expected second small texture to share pool block at distinct offset")
+	}
+	tBig, ok := dev.createTexture2D(&cs, 1500, 1500, vkFormatR8G8B8A8Unorm, vkImageUsageSampledBit|vkImageUsageTransferDstBit)
+	if !ok || tBig.poolAlloc.pooled {
+		t.Fatalf("expected >4 MiB texture to fall back to dedicated allocation, ok=%v pooled=%v", ok, tBig.poolAlloc.pooled)
+	}
+	dev.destroyTexture(&cs, &t1)
+	dev.destroyTexture(&cs, &t2)
+	dev.destroyTexture(&cs, &tBig)
+
+	// 2. Verify descriptor pool grows past 512 sets without hard-capping.
+	store, err := newVKUploadStore(dev)
+	if err != nil {
+		t.Fatalf("newVKUploadStore: %v", err)
+	}
+	defer store.destroy()
+
+	dummyTex, ok := dev.createTexture2D(&cs, 16, 16, vkFormatR8G8B8A8Unorm, vkImageUsageSampledBit)
+	if !ok {
+		t.Fatal("dummy texture failed")
+	}
+	defer dev.destroyTexture(&cs, &dummyTex)
+
+	allocated := make([]vkDescriptorSet, 0, 560)
+	for range 560 {
+		ds := store.allocTexDescriptor(dummyTex.view)
+		if ds == 0 {
+			t.Fatalf("allocTexDescriptor failed at %d (pool growth failed)", len(allocated))
+		}
+		allocated = append(allocated, ds)
+	}
+	if len(store.descPools) < 2 {
+		t.Fatalf("expected descPools to grow >= 2 for 560 sets, got %d", len(store.descPools))
+	}
+	for _, ds := range allocated {
+		store.freeTexDescriptor(ds)
+	}
+	store.gcSlot(store.activeSlot)
+	if len(store.freeDescSets) != 560 {
+		t.Fatalf("expected 560 recycled descriptors in freeDescSets after gcSlot, got %d", len(store.freeDescSets))
+	}
+
+	// 3. Verify ImageCache eviction sweep via EvictEpoch() + Has() and monotonic stencilRef > 255 wrap.
+	const w, h = 64, 64
+	vk, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vk.Destroy()
+
+	imgs := gpu.NewImageCache(1 << 20)
+	pix := make([]byte, 4*4*4)
+	for i := 0; i < len(pix); i += 4 {
+		pix[i+0] = 200
+		pix[i+3] = 255
+	}
+	imgs.Put(1, 4, 4, 16, gpu.FormatRGBA8Premul, pix)
+	imgs.Put(2, 4, 4, 16, gpu.FormatRGBA8Premul, pix)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.ImagePrimitive(0, 1, 0, 0, 8, 8, 0, 0, 1, 1, 0, 0),
+		scene.ImagePrimitive(0, 2, 10, 0, 8, 8, 0, 0, 1, 1, 0, 0),
+	})
+	if _, err := vk.Render(sc.Compile(image.Rect(0, 0, w, h), 1, 0), gpu.Resources{Images: imgs}); err != nil {
+		t.Fatal(err)
+	}
+	if err := vk.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if len(vk.store.images) != 2 {
+		t.Fatalf("expected 2 cached GPU images, got %d", len(vk.store.images))
+	}
+
+	imgs.Delete(2)
+	sc2 := scene.NewScene(nil)
+	sc2.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	// Add >256 distinct ClipStencil layers + backdrop blur to exercise stencilRef wrap & post-blur Clear.
+	for i := range 260 {
+		l, _ := sc2.Layers().Alloc(scene.LayerDesc{
+			Parent:     0,
+			Transform:  scene.Transform2D{0.99, 0.1, -0.1, 0.99, float32(i % 16), float32(i % 16)},
+			ClipBounds: platform.RectF{X: 0, Y: 0, W: 16, H: 16},
+			Opacity:    1,
+			Flags:      scene.LayerVisible | scene.LayerClipRect,
+		})
+		sc2.AllocChunk(l, int32(i), []scene.Primitive{
+			scene.InlineRectPrimitive(l, 2, 2, 8, 8, [4]float32{}, 0, scene.PackRGBA8(50, 120, 200, 255)),
+		})
+		if i == 100 {
+			sc2.AllocChunk(0, 500, []scene.Primitive{
+				scene.BackdropBlurPrimitive(0, 8, 8, 24, 24, [4]float32{4, 4, 4, 4}, 6),
+			})
+		}
+	}
+	if _, err := vk.Render(sc2.Compile(image.Rect(0, 0, w, h), 1, 0), gpu.Resources{Images: imgs}); err != nil {
+		t.Fatal(err)
+	}
+	if err := vk.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := vk.store.images[2]; exists {
+		t.Fatalf("expected evicted image ID 2 to be swept from GPU cache")
 	}
 	if errs := dev.ValidationErrors(); errs != 0 {
 		t.Fatalf("Vulkan validation errors = %d, want 0", errs)

@@ -27,6 +27,7 @@ func TestVulkanABILayoutSizes(t *testing.T) {
 		{"VkQueueFamilyProperties", unsafe.Sizeof(vkQueueFamilyProperties{}), 24},
 		{"VkDeviceQueueCreateInfo", unsafe.Sizeof(vkDeviceQueueCreateInfo{}), 40},
 		{"VkDeviceCreateInfo", unsafe.Sizeof(vkDeviceCreateInfo{}), 72},
+		{"VkPhysicalDeviceFeatures", unsafe.Sizeof(vkPhysicalDeviceFeatures{}), 220},
 		{"VkPhysicalDeviceDynamicRenderingFeatures", unsafe.Sizeof(vkPhysicalDeviceDynamicRenderingFeatures{}), 24},
 		{"VkBufferCreateInfo", unsafe.Sizeof(vkBufferCreateInfo{}), 56},
 		{"VkMemoryRequirements", unsafe.Sizeof(vkMemoryRequirements{}), 24},
@@ -64,10 +65,15 @@ func TestVulkanABILayoutSizes(t *testing.T) {
 		{"VkCommandBufferBeginInfo", unsafe.Sizeof(vkCommandBufferBeginInfo{}), 32},
 		{"VkRenderingAttachmentInfo", unsafe.Sizeof(vkRenderingAttachmentInfo{}), 72},
 		{"VkRenderingInfo", unsafe.Sizeof(vkRenderingInfo{}), 72},
+		{"VkClearAttachment", unsafe.Sizeof(vkClearAttachment{}), 24},
+		{"VkClearRect", unsafe.Sizeof(vkClearRect{}), 24},
 		{"VkImageMemoryBarrier", unsafe.Sizeof(vkImageMemoryBarrier{}), 72},
 		{"VkBufferImageCopy", unsafe.Sizeof(vkBufferImageCopy{}), 56},
 		{"VkSubmitInfo", unsafe.Sizeof(vkSubmitInfo{}), 72},
 		{"VkPresentInfoKHR", unsafe.Sizeof(vkPresentInfoKHR{}), 64},
+		{"VkRectLayerKHR", unsafe.Sizeof(vkRectLayerKHR{}), 20},
+		{"VkPresentRegionKHR", unsafe.Sizeof(vkPresentRegionKHR{}), 16},
+		{"VkPresentRegionsKHR", unsafe.Sizeof(vkPresentRegionsKHR{}), 32},
 		{"VkSemaphoreCreateInfo", unsafe.Sizeof(vkSemaphoreCreateInfo{}), 24},
 		{"VkFenceCreateInfo", unsafe.Sizeof(vkFenceCreateInfo{}), 24},
 		{"VkWaylandSurfaceCreateInfoKHR", unsafe.Sizeof(vkWaylandSurfaceCreateInfoKHR{}), 40},
@@ -101,6 +107,10 @@ func TestVulkanABILayoutSizes(t *testing.T) {
 	if off := unsafe.Offsetof(m.MemoryHeaps); off != 264 {
 		t.Errorf("VkPhysicalDeviceMemoryProperties.memoryHeaps offset = %d, want 264", off)
 	}
+	var feats vkPhysicalDeviceFeatures
+	if off := unsafe.Offsetof(feats.DualSrcBlend); off != 28 {
+		t.Errorf("VkPhysicalDeviceFeatures.dualSrcBlend offset = %d, want 28", off)
+	}
 }
 
 func TestEmbeddedSPIRVIntegrity(t *testing.T) {
@@ -109,8 +119,8 @@ func TestEmbeddedSPIRVIntegrity(t *testing.T) {
 		t.Fatalf("read shaders.sha256: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 17 {
-		t.Fatalf("shaders.sha256 lines = %d, want 17", len(lines))
+	if len(lines) != 14 {
+		t.Fatalf("shaders.sha256 lines = %d, want 14", len(lines))
 	}
 	for _, line := range lines {
 		parts := strings.Fields(line)

@@ -54,13 +54,20 @@ func submitAsyncOffscreen(r *Renderer) error {
 	if res := r.cs.call1(r.dev.dp.endCommandBuffer, cmd); res != vkSuccess {
 		return vkErr("vkEndCommandBuffer", res)
 	}
+	fence := r.inFlightFences[slot]
+	if res := r.cs.call3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot]))); res != vkSuccess {
+		return vkErr("vkResetFences", res)
+	}
 	r.siScratch = vkSubmitInfo{
 		SType:              vkStructureTypeSubmitInfo,
 		CommandBufferCount: 1,
 		PCommandBuffers:    &r.cmds[slot],
 	}
 	r.dev.queueMu.Lock()
-	res := r.cs.call4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(r.inFlightFences[slot]))
+	res := r.cs.call4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
+	if res == vkSuccess {
+		r.slotPending[slot] = true
+	}
 	r.dev.queueMu.Unlock()
 	return vkErr("vkQueueSubmit", res)
 }
