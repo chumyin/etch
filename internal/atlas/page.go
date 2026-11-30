@@ -2,6 +2,11 @@ package atlas
 
 import "image"
 
+// MaxAtlasSize is the largest width and height an atlas page grows to.
+const MaxAtlasSize = 4096
+
+const atlasLog = 512
+
 // PageID stably identifies a page within a PagedAtlas.
 type PageID uint16
 
@@ -12,6 +17,13 @@ type Slot struct {
 	X, Y uint16
 	W, H uint16
 }
+
+type atlasChange struct {
+	version uint64
+	r       image.Rectangle
+}
+
+type shelf struct{ y, h, x int }
 
 // Page is a single shelf-packed texture bitmap sheet inside a PagedAtlas.
 // Lasting bitmaps allocate shelves down from the top; single-frame transient

@@ -5,6 +5,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/ekesti/etch/internal/atlas"
 )
 
 // TestStrokeBitmap strokes a square: around its edge, centered on it,
@@ -94,7 +96,8 @@ func TestStrokeGlyph(t *testing.T) {
 		if x < 0 || y < 0 || x >= int(gi.W) || y >= int(gi.H) {
 			return 0
 		}
-		return s.MaskAtlas.Pix[(int(gi.Y)+y)*s.MaskAtlas.W+int(gi.X)+x]
+		p := s.MaskAtlas.Page(atlas.PageID(gi.Page))
+		return p.Pix[(int(gi.Y)+y)*p.W+int(gi.X)+x]
 	}
 	var outside int
 	for y := range int(stroke.H) {

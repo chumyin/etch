@@ -180,14 +180,34 @@ func (pa *PagedAtlas) addPage(w, h int) *Page {
 	return p
 }
 
-func (pa *PagedAtlas) canFitNewPage(w, h int) bool {
+func (pa *PagedAtlas) canFitAutoPage(w, h int) bool {
+	return w > 0 && h > 0 && w+1 <= pa.opts.MaxPageSize && h+1 <= pa.opts.MaxPageSize
+}
+
+func (pa *PagedAtlas) canFitMaxPage(w, h int) bool {
 	return w > 0 && h > 0 && w+1 <= MaxAtlasSize && h+1 <= MaxAtlasSize
 }
 
+func (pa *PagedAtlas) oversizedDims(minW, minH int) (int, int) {
+	pw := min(max(nextPow2(minW), pa.opts.InitialSize), MaxAtlasSize)
+	ph := min(max(nextPow2(minH), pa.opts.InitialSize), MaxAtlasSize)
+	return pw, ph
+}
+
+func nextPow2(v int) int {
+	p := 1
+	for p < v && p < MaxAtlasSize {
+		p <<= 1
+	}
+	return p
+}
+
 // Alloc reserves a lasting w×h rectangle on an existing active page or adds a
-// new page when below MaxPages, without relocating existing slots.
+// new page (up to MaxPageSize) when below MaxPages, without relocating existing
+// slots. Bitmaps exceeding all active pages and MaxPageSize return false so
+// MakeRoom can open or expand a page explicitly.
 func (pa *PagedAtlas) Alloc(w, h int, frame uint64) (Slot, bool) {
-	if !pa.canFitNewPage(w, h) {
+	if !pa.canFitMaxPage(w, h) {
 		return Slot{}, false
 	}
 	// Prefer the newest active page first to keep active glyphs densely packed,
@@ -197,6 +217,9 @@ func (pa *PagedAtlas) Alloc(w, h int, frame uint64) (Slot, bool) {
 		if x, y, ok := p.allocLasting(w, h, frame); ok {
 			return Slot{Gen: p.gen, Page: p.ID, X: uint16(x), Y: uint16(y), W: uint16(w), H: uint16(h)}, true
 		}
+	}
+	if !pa.canFitAutoPage(w, h) {
+		return Slot{}, false
 	}
 	active := pa.activeCount()
 	if active >= pa.opts.MaxPages {
@@ -211,10 +234,11 @@ func (pa *PagedAtlas) Alloc(w, h int, frame uint64) (Slot, bool) {
 	return Slot{Gen: p.gen, Page: p.ID, X: uint16(x), Y: uint16(y), W: uint16(w), H: uint16(h)}, true
 }
 
-// AllocTransient reserves a single-frame w×h rectangle in any active page's
-// transient zone (or opens a page if LazyFirstPage has 0 active pages).
+// AllocTransient reserves a single-frame w×h rectangle in any existing active
+// page's transient zone (opening page 0 only when LazyFirstPage has 0 pages).
+// Transient misses never auto-open additional permanent GPU pages.
 func (pa *PagedAtlas) AllocTransient(w, h int) (Slot, bool) {
-	if !pa.canFitNewPage(w, h) {
+	if !pa.canFitMaxPage(w, h) {
 		return Slot{}, false
 	}
 	for i := len(pa.pages) - 1; i >= 0; i-- {
@@ -223,18 +247,59 @@ func (pa *PagedAtlas) AllocTransient(w, h int) (Slot, bool) {
 			return Slot{Gen: p.gen, Page: p.ID, X: uint16(x), Y: uint16(y), W: uint16(w), H: uint16(h)}, true
 		}
 	}
-	active := pa.activeCount()
-	if active >= pa.opts.MaxPages {
-		return Slot{}, false
+	if pa.activeCount() == 0 && pa.opts.MaxPages > 0 && pa.canFitAutoPage(w, h) {
+		pw, ph := pa.pageSizeFor(0, w+1, h+1)
+		p := pa.addPage(pw, ph)
+		if x, y, ok := p.allocTransient(w, h); ok {
+			return Slot{Gen: p.gen, Page: p.ID, X: uint16(x), Y: uint16(y), W: uint16(w), H: uint16(h)}, true
+		}
 	}
-	pw, ph := pa.pageSizeFor(active, w+1, h+1)
-	p := pa.addPage(pw, ph)
-	x, y, ok := p.allocTransient(w, h)
-	if !ok {
-		return Slot{}, false
-	}
-	return Slot{Gen: p.gen, Page: p.ID, X: uint16(x), Y: uint16(y), W: uint16(w), H: uint16(h)}, true
+	return Slot{}, false
 }
+
+// EnsurePageFor guarantees an active page can hold at least minW×minH pixels
+// (clamped to MaxAtlasSize). If below MaxPages, it adds a sized page; otherwise
+// it resizes reclaimed or unpinned cold space when needed.
+func (pa *PagedAtlas) EnsurePageFor(minW, minH int, curFrame uint64) (reclaimed PageID, didReclaim bool, ok bool) {
+	if minW <= 0 || minH <= 0 || minW > MaxAtlasSize || minH > MaxAtlasSize {
+		return 0, false, false
+	}
+	for _, p := range pa.pages {
+		if p.Active() && p.W >= minW && p.H >= minH {
+			return 0, false, true
+		}
+	}
+	pw, ph := pa.oversizedDims(minW, minH)
+	if pa.activeCount() < pa.opts.MaxPages {
+		pa.addPage(pw, ph)
+		return 0, false, true
+	}
+	if id, okReclaim := pa.ReclaimColdPage(curFrame); okReclaim {
+		p := pa.pages[id]
+		p.init(pa.opts.BPP, pw, ph, pa.allocGen(), pa.opts.StagingOnly)
+		return id, true, true
+	}
+	if id, okReset := pa.ResetUnpinnedPage(); okReset {
+		p := pa.pages[id]
+		p.init(pa.opts.BPP, pw, ph, pa.allocGen(), pa.opts.StagingOnly)
+		return id, true, true
+	}
+	return 0, false, false
+}
+
+// MaxPageDims returns the largest W and H among active pages (or 0, 0 if empty).
+func (pa *PagedAtlas) MaxPageDims() (maxW, maxH int) {
+	for _, p := range pa.pages {
+		if p.Active() {
+			maxW = max(maxW, p.W)
+			maxH = max(maxH, p.H)
+		}
+	}
+	return maxW, maxH
+}
+
+// FirstPage returns page 0 when active, else nil.
+func (pa *PagedAtlas) FirstPage() *Page { return pa.Page(0) }
 
 // ResetTransient frees transient shelves across all active pages in O(pages).
 func (pa *PagedAtlas) ResetTransient() {

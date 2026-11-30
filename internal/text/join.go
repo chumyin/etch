@@ -31,23 +31,30 @@ func (s *System) Shares(a GlyphImage, ax, ay float32, b GlyphImage, bx, by float
 	if r.Empty() {
 		return false
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	at := s.MaskAtlas
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	pa := s.pool.Mask
 	if a.Subpixel {
-		at = s.ColorAtlas
+		pa = s.pool.Color
 	}
-	covers := func(g GlyphImage, x, y int) bool {
-		i := (int(g.Y)+y)*at.W + int(g.X) + x
-		if at.BPP == 1 {
-			return at.Pix[i] != 0
+	pageA := pa.Page(atlas.PageID(a.Page))
+	pageB := pa.Page(atlas.PageID(b.Page))
+	pixA := pageA.Pixels()
+	pixB := pageB.Pixels()
+	if pixA == nil || pixB == nil {
+		return false
+	}
+	covers := func(pix []byte, strideW int, g GlyphImage, x, y int) bool {
+		i := (int(g.Y)+y)*strideW + int(g.X) + x
+		if pa.Options().BPP == 1 {
+			return pix[i] != 0
 		}
-		p := at.Pix[4*i:]
+		p := pix[4*i:]
 		return p[0]|p[1]|p[2] != 0
 	}
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
-			if covers(a, x-ra.Min.X, y-ra.Min.Y) && covers(b, x-rb.Min.X, y-rb.Min.Y) {
+			if covers(pixA, pageA.W, a, x-ra.Min.X, y-ra.Min.Y) && covers(pixB, pageB.W, b, x-rb.Min.X, y-rb.Min.Y) {
 				return true
 			}
 		}
@@ -69,10 +76,11 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 	for i, id := range ids {
 		gs[i] = s.Glyph(f, id, scale, xs[i], shade, opaque)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.Lock()
+	defer s.Unlock()
+	p := s.pool
 	shade = f.shadeFor(shade)
-	subpixel := opaque && s.subpixel
+	subpixel := opaque && p.subpixel
 	origin := math.Floor(float64(xs[0]))
 	var key strings.Builder
 	key.WriteString(strconv.FormatUint(uint64(uint32(scale*256+0.5)), 10))
@@ -90,11 +98,12 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 		key.WriteString(strconv.Itoa(q))
 	}
 	rk := runKey{f, key.String()}
-	if e, ok := s.runs[rk]; ok {
-		e.used = s.frame
+	if e, ok := p.runs[rk]; ok {
+		p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
+		e.used = p.frame
 		return e.GlyphImage
 	}
-	if _, out := s.outRuns[rk]; out {
+	if _, out := p.outRuns[rk]; out {
 		return GlyphImage{}
 	}
 	b := s.addGlyphs(gs, xs, origin)
@@ -105,23 +114,26 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 	if b.subpixel {
 		kind = atlasColor
 	}
-	x, y, ok := s.alloc(kind, b.w, b.h)
+	slot, ok := s.alloc(kind, b.w, b.h)
 	if !ok {
-		if s.outRuns == nil {
-			s.outRuns = map[runKey]struct{}{}
+		if p.outRuns == nil {
+			p.outRuns = map[runKey]struct{}{}
 		}
-		s.outRuns[rk] = struct{}{}
+		p.outRuns[rk] = struct{}{}
 		return GlyphImage{}
 	}
-	a := s.atlasFor(kind)
+	a := p.atlasFor(kind)
 	if kind == atlasColor {
-		a.Put(x, y, b.w, b.h, b.pix, 4*b.w)
+		a.Put(slot, b.pix, 4*b.w)
 	} else {
-		a.Put(x, y, b.w, b.h, b.pix, b.w)
+		a.Put(slot, b.pix, b.w)
 	}
-	g := GlyphImage{OK: true, Subpixel: b.subpixel, Thin: f.thin,
-		X: uint16(x), Y: uint16(y), W: uint16(b.w), H: uint16(b.h), Left: float32(b.left), Top: float32(b.top), Gen: a.Generation()}
-	s.runs[rk] = &atlasEntry{g, s.frame}
+	g := GlyphImage{
+		OK: true, Subpixel: b.subpixel, Thin: f.thin,
+		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
+		Left: float32(b.left), Top: float32(b.top), Gen: slot.Gen,
+	}
+	p.runs[rk] = &atlasEntry{g, p.frame}
 	return g
 }
 
@@ -154,9 +166,9 @@ func (s *System) addGlyphs(gs []GlyphImage, xs []float32, origin float64) bitmap
 			break
 		}
 	}
-	at, bpp := s.MaskAtlas, 1
+	at, bpp := s.pool.Mask, 1
 	if subpixel {
-		at, bpp = s.ColorAtlas, 4
+		at, bpp = s.pool.Color, 4
 	}
 	w, h := box.Dx(), box.Dy()
 	sum := make([]uint16, w*h*bpp)
@@ -164,9 +176,14 @@ func (s *System) addGlyphs(gs []GlyphImage, xs []float32, origin float64) bitmap
 		if !g.OK || g.Subpixel != subpixel {
 			continue
 		}
+		page := at.Page(atlas.PageID(g.Page))
+		srcPix := page.Pixels()
+		if srcPix == nil || page.Generation() != g.Gen {
+			continue
+		}
 		r := rects[i]
 		for y := range int(g.H) {
-			src := at.Pix[((int(g.Y)+y)*at.W+int(g.X))*bpp:]
+			src := srcPix[((int(g.Y)+y)*page.W+int(g.X))*bpp:]
 			dst := sum[((r.Min.Y-box.Min.Y+y)*w+r.Min.X-box.Min.X)*bpp:]
 			for k := range int(g.W) * bpp {
 				dst[k] += uint16(src[k])

@@ -1,10 +1,9 @@
 package text
 
 import (
-	"cmp"
-	"image"
 	"math"
-	"slices"
+
+	"github.com/ekesti/etch/internal/atlas"
 )
 
 // A Shade is how light the color of text is, from 0 (dark) to Shades-1
@@ -92,25 +91,28 @@ type placeKey struct {
 	subpixel bool
 }
 
-// GlyphImage is a rasterized glyph in an atlas.
+// GlyphImage is a rasterized glyph or shape mask stored in a paged atlas.
 type GlyphImage struct {
-	// OK is false for glyphs without pixels, such as spaces.
-	OK bool
-	// Colored glyphs are in the color atlas, the others in the mask atlas
-	// but Subpixel ones, in the color atlas too, which hold the coverage of
-	// each pixel's red, green and blue subpixels.
-	Colored, Subpixel bool
-	// Thin glyphs are of a font too thin for antialiasing, which renderers
-	// give more contrast (Glyph.Thin).
-	Thin bool
-	// X, Y, W and H are the bitmap's rectangle in its atlas.
-	X, Y, W, H uint16
+	// Gen is the page generation when this entry was placed, allowing retained
+	// GPU buffers to detect reclaimed pages in O(1).
+	Gen uint64
 	// Left and Top place the bitmap relative to the glyph's origin on the
 	// baseline, in pixels: Top is usually negative.
 	Left, Top float32
-	// Gen is the atlas generation when this image was placed or repacked,
-	// allowing retained GPU buffers to detect relocated UVs in O(1).
-	Gen uint64
+	// Page, X, Y, W, and H locate the bitmap inside its PagedAtlas page.
+	Page       uint16
+	X, Y, W, H uint16
+	// OK is false for glyphs without pixels, such as spaces.
+	OK bool
+	// Colored marks emoji/color glyphs in ColorAtlas; Subpixel marks LCD
+	// subpixel coverage masks in ColorAtlas.
+	Colored, Subpixel bool
+	// Thin marks glyphs of fonts too thin for standard antialiasing.
+	Thin bool
+	// Pinned is true when the caller or retained buffer holds a page pin.
+	Pinned bool
+	// Shape is true for vector/icon masks placed in ShapeAtlas.
+	Shape bool
 }
 
 // inColor reports whether the glyph is in the color atlas.
@@ -125,211 +127,62 @@ type atlasEntry struct {
 // BeginFrame starts painting a frame: the masks drawn for the previous
 // frame alone are forgotten.
 func (s *System) BeginFrame() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ShapeAtlas.ResetTransient()
-	clear(s.transient)
-	s.forgetLeftOut()
-	s.rooms = 0
-}
-
-// forgetLeftOut forgets what the atlases left out, for a new frame or as they
-// have room.
-func (s *System) forgetLeftOut() {
-	s.full, s.want = [3]bool{}, [3]int{}
-	s.wantSize = [3]image.Point{}
-	clear(s.outGlyphs)
-	clear(s.outRuns)
-	clear(s.outMasks)
-}
-
-func (s *System) forgetLeftOutKind(kind int) {
-	s.full[kind], s.want[kind] = false, 0
-	s.wantSize[kind] = image.Point{}
-	if kind == atlasShape {
-		clear(s.outMasks)
-		return
-	}
-	clear(s.outGlyphs)
-	clear(s.outRuns)
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	p := s.pool
+	p.Shape.ResetTransient()
+	clear(p.transient)
+	p.forgetLeftOut()
+	p.rooms = 0
 }
 
 // TransientUses returns how many times Mask returned a mask drawn for the
-// frame being painted alone, since the system started: a scene drawing one
-// must not be drawn again after the next frame of any window begins
-// (BeginFrame), which draws over it.
+// frame being painted alone, since the pool started.
 func (s *System) TransientUses() uint64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.transientUses
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	return s.pool.transientUses
 }
 
 // Full reports whether an atlas filled up during the frame being painted
 // and left out glyphs or masks it draws. MakeRoom then makes room for them.
 func (s *System) Full() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.full[atlasMask] || s.full[atlasShape] || s.full[atlasColor]
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	p := s.pool
+	return p.full[atlasMask] || p.full[atlasShape] || p.full[atlasColor]
 }
 
 // MaskFull reports whether the glyph or shape coverage atlas left out a
-// glyph or mask, as distinct from the color atlas. A painter can then
-// release large path masks in favor of tiles before making room for the
-// final retry.
+// glyph or mask, as distinct from the color atlas.
 func (s *System) MaskFull() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.full[atlasMask] || s.full[atlasShape]
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	p := s.pool
+	return p.full[atlasMask] || p.full[atlasShape]
 }
 
 // ShapeFull reports whether the shape atlas left out a mask during the
 // frame being painted.
 func (s *System) ShapeFull() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.full[atlasShape]
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	return s.pool.full[atlasShape]
 }
 
-// MakeRoom makes room in the atlases that filled up: it keeps what the
-// frame being painted drew, growing the atlas when that and what the frame
-// still needs take much of it, or when room made for the frame before did
-// not suffice, and forgets everything else. Everything kept moves, so the
-// frame must be painted again.
+// MakeRoom reclaims cold unpinned pages or expands oversized shape pages in
+// any atlas that filled up during the frame without disturbing pinned pages.
 func (s *System) MakeRoom() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.rooms++
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	p := s.pool
+	p.rooms++
 	for kind := range 3 {
-		if s.full[kind] {
-			s.makeRoom(kind, s.want[kind], s.wantSize[kind], s.rooms > 1)
+		if p.full[kind] {
+			p.makeRoomKindLocked(kind)
 		}
 	}
-	s.forgetLeftOut()
-}
-
-func (s *System) makeRoom(kind, want int, size image.Point, grow bool) {
-	a := s.atlasFor(kind)
-	var keep []*atlasEntry
-	need := want
-	type lruCand struct {
-		entry  *atlasEntry
-		glyphK glyphKey
-		runK   runKey
-		isRun  bool
-		kept   bool
-		area   int
-	}
-	var cands []lruCand
-	if kind == atlasShape {
-		for _, g := range s.transient {
-			need += (int(g.W) + 1) * (int(g.H) + 1)
-		}
-		clear(s.transient)
-		a.ResetTransient()
-		for k, e := range s.masks {
-			if e.used != s.frame {
-				delete(s.masks, k)
-				continue
-			}
-			keep = append(keep, e)
-		}
-	} else {
-		color := kind == atlasColor
-		for k, e := range s.glyphs {
-			if !e.OK || e.inColor() != color {
-				continue // blank glyphs take no room
-			}
-			if e.used == s.frame {
-				keep = append(keep, e)
-			} else {
-				cands = append(cands, lruCand{entry: e, glyphK: k, area: (int(e.W) + 1) * (int(e.H) + 1)})
-			}
-		}
-		for k, e := range s.runs {
-			if e.inColor() != color {
-				continue
-			}
-			if e.used == s.frame {
-				keep = append(keep, e)
-			} else {
-				cands = append(cands, lruCand{entry: e, runK: k, isRun: true, area: (int(e.W) + 1) * (int(e.H) + 1)})
-			}
-		}
-	}
-	for _, e := range keep {
-		need += (int(e.W) + 1) * (int(e.H) + 1)
-	}
-	// Shelves waste room: keep the atlas at most half full for current uses.
-	if grow {
-		a.Grow()
-	}
-	for (need*2 > a.W*a.H || size.X > a.W || size.Y > a.H) && a.Grow() {
-	}
-	curKeep := len(keep)
-	budget := a.W * a.H / 2
-	if len(cands) > 0 {
-		slices.SortFunc(cands, func(x, y lruCand) int {
-			return cmp.Compare(y.entry.used, x.entry.used)
-		})
-		for i := range cands {
-			c := &cands[i]
-			if need+c.area <= budget {
-				c.kept = true
-				need += c.area
-				keep = append(keep, c.entry)
-				continue
-			}
-			if c.isRun {
-				delete(s.runs, c.runK)
-			} else {
-				delete(s.glyphs, c.glyphK)
-			}
-		}
-	}
-	rects := make([]image.Rectangle, len(keep))
-	for i, e := range keep {
-		rects[i] = image.Rect(int(e.X), int(e.Y), int(e.X)+int(e.W), int(e.Y)+int(e.H))
-	}
-	pos, ok := a.Repack(rects)
-	if !ok && len(keep) > curKeep {
-		for i := range cands {
-			if !cands[i].kept {
-				continue
-			}
-			if cands[i].isRun {
-				delete(s.runs, cands[i].runK)
-			} else {
-				delete(s.glyphs, cands[i].glyphK)
-			}
-		}
-		keep = keep[:curKeep]
-		rects = rects[:curKeep]
-		pos, ok = a.Repack(rects)
-	}
-	if !ok {
-		a.Reset()
-		switch kind {
-		case atlasShape:
-			clear(s.masks)
-		case atlasMask, atlasColor:
-			color := kind == atlasColor
-			for k, e := range s.glyphs {
-				if e.OK && e.inColor() == color {
-					delete(s.glyphs, k)
-				}
-			}
-			for k, e := range s.runs {
-				if e.inColor() == color {
-					delete(s.runs, k)
-				}
-			}
-		}
-		return
-	}
-	gen := a.Generation()
-	for i, e := range keep {
-		e.X, e.Y, e.Gen = uint16(pos[i].X), uint16(pos[i].Y), gen
-	}
+	p.forgetLeftOut()
 }
 
 // Glyph rasterizes glyph id of a font at scale pixels per DIP whose pen
@@ -369,65 +222,74 @@ func (s *System) ShadowGlyph(f *Font, id uint32, scale, x float32, shade Shade, 
 // ShadowGlyph): apps that stroke and shadow no text do not link it.
 // Lock acquires the system's lock for a batch of GlyphLocked or BaselineLocked
 // calls from the UI paint loop.
-func (s *System) Lock() { s.mu.Lock() }
+func (s *System) Lock() {
+	s.mu.Lock()
+	s.pool.mu.Lock()
+}
 
 // Unlock releases the lock acquired with Lock.
-func (s *System) Unlock() { s.mu.Unlock() }
+func (s *System) Unlock() {
+	s.pool.mu.Unlock()
+	s.mu.Unlock()
+}
 
-// GlyphLocked is Glyph with s.mu already held by Lock.
+// GlyphLocked is Glyph with lock already held by Lock.
 func (s *System) GlyphLocked(f *Font, id uint32, scale, x float32, shade Shade, opaque bool) GlyphImage {
 	return s.glyphLocked(f, id, scale, x, shade, opaque, 0, 0, nil)
 }
 
-// GlyphRetained returns a translation- and shade-invariant glyph entry for
-// retained GPU text layers (keyed only by font, glyph ID, and scale).
+// GlyphRetained returns a translation-invariant glyph entry for retained GPU
+// text layers, keyed by font, glyph ID, scale, shade, and subpixel mode.
 func (s *System) GlyphRetained(f *Font, id uint32, scale float32) GlyphImage {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.Lock()
+	defer s.Unlock()
 	return s.GlyphRetainedLocked(f, id, scale)
 }
 
-// GlyphRetainedLocked is GlyphRetained with s.mu already held by Lock.
+// GlyphRetainedLocked is GlyphRetained with lock already held by Lock.
 func (s *System) GlyphRetainedLocked(f *Font, id uint32, scale float32) GlyphImage {
 	if f == nil {
 		return GlyphImage{}
 	}
+	p := s.pool
 	key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), shade: f.shadeFor(Flat)}
-	e, ok := s.glyphs[key]
+	e, ok := p.glyphs[key]
 	if !ok {
-		if _, out := s.outGlyphs[key]; out {
+		if _, out := p.outGlyphs[key]; out {
 			return GlyphImage{}
 		}
-		failed := s.failed
+		failed := p.failed
 		g := s.rasterize(f, id, scale, 0, key.shade, false)
-		e = &atlasEntry{g, s.frame}
-		if s.failed == failed {
+		e = &atlasEntry{g, p.frame}
+		if p.failed == failed {
 			if !g.OK && g.W == 0 {
-				if s.blankGlyphs >= 2048 {
-					for k, existing := range s.glyphs {
+				if p.blankGlyphs >= 2048 {
+					for k, existing := range p.glyphs {
 						if !existing.OK && existing.W == 0 {
-							delete(s.glyphs, k)
+							delete(p.glyphs, k)
 						}
 					}
-					s.blankGlyphs = 0
+					p.blankGlyphs = 0
 				}
-				s.blankGlyphs++
+				p.blankGlyphs++
 			}
-			s.glyphs[key] = e
+			p.glyphs[key] = e
 		} else {
-			if s.outGlyphs == nil {
-				s.outGlyphs = map[glyphKey]struct{}{}
+			if p.outGlyphs == nil {
+				p.outGlyphs = map[glyphKey]struct{}{}
 			}
-			s.outGlyphs[key] = struct{}{}
+			p.outGlyphs[key] = struct{}{}
 		}
+	} else if e.OK {
+		p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
 	}
-	e.used = s.frame
+	e.used = p.frame
 	return e.GlyphImage
 }
 
 func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque bool, stroke, shadow uint16, derive func(s *System, f *Font, id uint32, scale, dx float32, shade Shade, amount float32) GlyphImage) GlyphImage {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.Lock()
+	defer s.Unlock()
 	return s.glyphLocked(f, id, scale, x, shade, opaque, stroke, shadow, derive)
 }
 
@@ -435,16 +297,17 @@ func (s *System) glyphLocked(f *Font, id uint32, scale, x float32, shade Shade, 
 	if f == nil {
 		return GlyphImage{}
 	}
+	p := s.pool
 	shade = f.shadeFor(shade)
-	subpixel := opaque && s.subpixel
+	subpixel := opaque && p.subpixel
 	q, n, carry := s.place(f, scale, subpixel, x)
 	key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: shade, subpixel: subpixel, stroke: stroke, shadow: shadow}
-	e, ok := s.glyphs[key]
+	e, ok := p.glyphs[key]
 	if !ok {
-		if _, out := s.outGlyphs[key]; out {
+		if _, out := p.outGlyphs[key]; out {
 			return GlyphImage{}
 		}
-		failed := s.failed
+		failed := p.failed
 		var g GlyphImage
 		switch {
 		case stroke > 0:
@@ -454,28 +317,30 @@ func (s *System) glyphLocked(f *Font, id uint32, scale, x float32, shade Shade, 
 		default:
 			g = s.rasterize(f, id, scale, float32(q)/float32(n), key.shade, key.subpixel)
 		}
-		e = &atlasEntry{g, s.frame}
-		if s.failed == failed { // not left out of a full atlas
+		e = &atlasEntry{g, p.frame}
+		if p.failed == failed { // not left out of a full atlas
 			if !g.OK && g.W == 0 {
-				if s.blankGlyphs >= 2048 {
-					for k, existing := range s.glyphs {
+				if p.blankGlyphs >= 2048 {
+					for k, existing := range p.glyphs {
 						if !existing.OK && existing.W == 0 {
-							delete(s.glyphs, k)
+							delete(p.glyphs, k)
 						}
 					}
-					s.blankGlyphs = 0
+					p.blankGlyphs = 0
 				}
-				s.blankGlyphs++
+				p.blankGlyphs++
 			}
-			s.glyphs[key] = e
+			p.glyphs[key] = e
 		} else {
-			if s.outGlyphs == nil {
-				s.outGlyphs = map[glyphKey]struct{}{}
+			if p.outGlyphs == nil {
+				p.outGlyphs = map[glyphKey]struct{}{}
 			}
-			s.outGlyphs[key] = struct{}{}
+			p.outGlyphs[key] = struct{}{}
 		}
+	} else if e.OK {
+		p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
 	}
-	e.used = s.frame
+	e.used = p.frame
 	g := e.GlyphImage
 	g.Left += carry
 	return g
@@ -485,35 +350,36 @@ func (s *System) glyphLocked(f *Font, id uint32, scale, x float32, shade Shade, 
 // x device pixels from the left: at the position within a pixel the
 // system's text stack draws it at.
 func (s *System) Origin(f *Font, scale, x float32, opaque bool) float32 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.Lock()
+	defer s.Unlock()
 	if f == nil {
 		return x
 	}
-	q, n, carry := s.place(f, scale, opaque && s.subpixel, x)
+	q, n, carry := s.place(f, scale, opaque && s.pool.subpixel, x)
 	return float32(math.Floor(float64(x))) + carry + float32(q)/float32(n)
 }
 
 // place returns where the system's text stack draws a glyph of f whose pen
 // is at x: at position q of the n within a pixel, carry pixels right of
-// the pixel x is in.
+// the pixel x is in. s.pool.mu is held.
 func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n int, carry float32) {
+	p := s.pool
 	pk := placeKey{f, uint32(scale*256 + 0.5), subpixel}
 	var pl placement
-	if s.lastPlaceOK && s.lastPlaceKey == pk {
-		pl = s.lastPlace
+	if p.lastPlaceOK && p.lastPlaceKey == pk {
+		pl = p.lastPlace
 	} else {
 		var ok bool
-		pl, ok = s.places[pk]
+		pl, ok = p.places[pk]
 		if !ok {
 			pl.n, pl.round = s.engine().positions(f, scale, subpixel)
 			pl.n = max(pl.n, 1)
-			if len(s.places) >= 4096 {
-				clear(s.places)
+			if len(p.places) >= 4096 {
+				clear(p.places)
 			}
-			s.places[pk] = pl
+			p.places[pk] = pl
 		}
-		s.lastPlaceKey, s.lastPlace, s.lastPlaceOK = pk, pl, true
+		p.lastPlaceKey, p.lastPlace, p.lastPlaceOK = pk, pl, true
 	}
 	frac := float64(x) - math.Floor(float64(x))
 	if pl.round {
@@ -547,18 +413,21 @@ func (s *System) rasterize(f *Font, id uint32, scale, dx float32, shade Shade, s
 	if b.color || b.subpixel {
 		kind = atlasColor
 	}
-	x, y, ok := s.alloc(kind, b.w, b.h)
+	slot, ok := s.alloc(kind, b.w, b.h)
 	if !ok {
 		return GlyphImage{}
 	}
-	a := s.atlasFor(kind)
+	a := s.pool.atlasFor(kind)
 	if kind == atlasColor {
-		a.Put(x, y, b.w, b.h, b.pix, 4*b.w)
+		a.Put(slot, b.pix, 4*b.w)
 	} else {
-		a.Put(x, y, b.w, b.h, b.pix, b.w)
+		a.Put(slot, b.pix, b.w)
 	}
-	return GlyphImage{OK: true, Colored: b.color, Subpixel: b.subpixel, Thin: f.thin && !b.color,
-		X: uint16(x), Y: uint16(y), W: uint16(b.w), H: uint16(b.h), Left: float32(b.left), Top: float32(b.top), Gen: a.Generation()}
+	return GlyphImage{
+		OK: true, Colored: b.color, Subpixel: b.subpixel, Thin: f.thin && !b.color,
+		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
+		Left: float32(b.left), Top: float32(b.top), Gen: slot.Gen,
+	}
 }
 
 // rasterizeStroke puts the mask of a stroke width pixels wide along the
@@ -572,12 +441,16 @@ func (s *System) rasterizeStroke(f *Font, id uint32, scale, dx float32, shade Sh
 	if b.w > 2048 || b.h > 2048 {
 		return GlyphImage{}
 	}
-	x, y, ok := s.alloc(atlasMask, b.w, b.h)
+	slot, ok := s.alloc(atlasMask, b.w, b.h)
 	if !ok {
 		return GlyphImage{}
 	}
-	s.MaskAtlas.Put(x, y, b.w, b.h, b.pix, b.w)
-	return GlyphImage{OK: true, X: uint16(x), Y: uint16(y), W: uint16(b.w), H: uint16(b.h), Left: float32(b.left), Top: float32(b.top), Gen: s.MaskAtlas.Generation()}
+	s.pool.Mask.Put(slot, b.pix, b.w)
+	return GlyphImage{
+		OK:   true,
+		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
+		Left: float32(b.left), Top: float32(b.top), Gen: slot.Gen,
+	}
 }
 
 // rasterizeShadow puts the mask of a glyph blurred by sigma pixels into
@@ -591,92 +464,69 @@ func (s *System) rasterizeShadow(f *Font, id uint32, scale, dx float32, shade Sh
 	if b.w > 2048 || b.h > 2048 {
 		return GlyphImage{}
 	}
-	x, y, ok := s.alloc(atlasMask, b.w, b.h)
+	slot, ok := s.alloc(atlasMask, b.w, b.h)
 	if !ok {
 		return GlyphImage{}
 	}
-	s.MaskAtlas.Put(x, y, b.w, b.h, b.pix, b.w)
-	return GlyphImage{OK: true, X: uint16(x), Y: uint16(y), W: uint16(b.w), H: uint16(b.h), Left: float32(b.left), Top: float32(b.top), Gen: s.MaskAtlas.Generation()}
+	s.pool.Mask.Put(slot, b.pix, b.w)
+	return GlyphImage{
+		OK:   true,
+		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
+		Left: float32(b.left), Top: float32(b.top), Gen: slot.Gen,
+	}
 }
 
 // TextParams returns how renderers correct the coverage of glyphs, as
 // the system's settings say, for the frame being painted, and has glyphs
 // on opaque backgrounds take subpixel antialiasing if they ask for it.
 func (s *System) TextParams() TextParams {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.Lock()
+	defer s.Unlock()
 	p, subpixel := s.engine().textParams()
-	s.subpixel = subpixel
+	s.pool.subpixel = subpixel
 	return p
 }
 
-// alloc finds lasting room in an atlas, or records that it is full.
-func (s *System) alloc(kind, w, h int) (int, int, bool) {
-	a := s.atlasFor(kind)
-	// The first bitmap can size an empty atlas without invalidating any
-	// glyphs already painted. In particular, the color atlas starts with
-	// one transparent texel and needs no repaint to show its first emoji.
-	if a.Version() == 0 {
-		for (w+1 > a.W || h+1 > a.H) && a.Grow() {
-		}
+// alloc finds lasting room in an atlas, or records that it is full. s.pool.mu is held.
+func (s *System) alloc(kind, w, h int) (atlas.Slot, bool) {
+	p := s.pool
+	a := p.atlasFor(kind)
+	if slot, ok := a.Alloc(w, h, p.frame); ok {
+		return slot, true
 	}
-	if x, y, ok := a.Alloc(w, h); ok {
-		return x, y, true
-	}
-	s.leftOut(kind, w, h)
-	return 0, 0, false
+	p.leftOut(kind, w, h)
+	return atlas.Slot{}, false
 }
 
-func (s *System) leftOut(kind, w, h int) {
-	s.full[kind] = true
-	s.want[kind] += (w + 1) * (h + 1)
-	s.wantSize[kind].X = max(s.wantSize[kind].X, w+1)
-	s.wantSize[kind].Y = max(s.wantSize[kind].Y, h+1)
-	s.failed++
-}
-
-// Mask returns a coverage mask cached under key in the mask atlas,
-// drawing it when it is not: draw returns its size and one byte per pixel.
-// Icons and other vector shapes use it.
-// If the dimensions cannot fit the current atlas, draw may return nil
-// pixels: the miss records that size for MakeRoom without rasterizing it.
-//
-// A mask a frame draws for the first time may be one frame of an
-// animation, never drawn again: it lasts for that frame only, in the
-// atlas's transient room. Later frames try to cache it in lasting room,
-// requesting MakeRoom when that is full. A recovery paint can fall back
-// to transient room if lasting room is still full.
+// Mask returns a coverage mask cached under key in the shape atlas.
 func (s *System) Mask(key uint64, draw func() (w, h int, pix []byte)) GlyphImage {
 	return s.mask(key, draw, true)
 }
 
-// TryMask is Mask without asking for room: a mask that finds none is not
-// left out of the frame, which then neither reports Full nor has MakeRoom
-// make room for it, for a caller that draws it another way.
+// TryMask is Mask without asking for room on miss.
 func (s *System) TryMask(key uint64, draw func() (w, h int, pix []byte)) GlyphImage {
 	return s.mask(key, draw, false)
 }
 
 func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) GlyphImage {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e, ok := s.masks[key]; ok {
-		e.used = s.frame
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	p := s.pool
+	if e, ok := p.masks[key]; ok {
+		p.Shape.Touch(atlas.PageID(e.Page), p.frame)
+		e.used = p.frame
 		return e.GlyphImage
 	}
-	if g, ok := s.transient[key]; ok {
-		s.transientUses++
+	if g, ok := p.transient[key]; ok {
+		p.transientUses++
 		return g
 	}
-	if _, out := s.outMasks[key]; out {
+	if _, out := p.outMasks[key]; out {
 		return GlyphImage{}
 	}
-	last, seen := s.recent[key]
-	lasting := seen && last != s.frame
-	// Remember repeated requests through recovery paints, even when they
-	// fail or can only use transient room. A later attempt may find space
-	// in a lasting shelf that has since been compacted.
-	seenAt := s.frame
+	last, seen := p.recent[key]
+	lasting := seen && last != p.frame
+	seenAt := p.frame
 	if lasting {
 		seenAt--
 	}
@@ -684,61 +534,60 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 	if w <= 0 || h <= 0 {
 		return GlyphImage{}
 	}
-	var x, y int
+	var slot atlas.Slot
 	var ok bool
 	if pix != nil {
 		if lasting {
-			x, y, ok = s.ShapeAtlas.Alloc(w, h)
-			// Let the first miss reclaim stale lasting masks. Otherwise
-			// a repeated mask can stay transient and be drawn anew forever.
-			if !ok && s.rooms > 0 {
-				x, y, ok = s.ShapeAtlas.AllocTransient(w, h)
+			slot, ok = p.Shape.Alloc(w, h, p.frame)
+			if !ok && p.rooms > 0 {
+				slot, ok = p.Shape.AllocTransient(w, h)
 				if ok {
 					lasting = false
 				}
 			}
 		} else {
-			x, y, ok = s.ShapeAtlas.AllocTransient(w, h)
+			slot, ok = p.Shape.AllocTransient(w, h)
 		}
 	}
 	if !ok {
-		s.recent[key] = seenAt
+		p.recent[key] = seenAt
 		if !ask {
 			return GlyphImage{}
 		}
-		s.leftOut(atlasShape, w, h)
-		if s.outMasks == nil {
-			s.outMasks = map[uint64]struct{}{}
+		p.leftOut(atlasShape, w, h)
+		if p.outMasks == nil {
+			p.outMasks = map[uint64]struct{}{}
 		}
-		s.outMasks[key] = struct{}{}
+		p.outMasks[key] = struct{}{}
 		return GlyphImage{}
 	}
-	s.ShapeAtlas.Put(x, y, w, h, pix, w)
-	g := GlyphImage{OK: true, X: uint16(x), Y: uint16(y), W: uint16(w), H: uint16(h), Gen: s.ShapeAtlas.Generation()}
+	p.Shape.Put(slot, pix, w)
+	g := GlyphImage{
+		OK: true, Shape: true,
+		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
+		Gen: slot.Gen,
+	}
 	if lasting {
-		delete(s.recent, key)
-		s.masks[key] = &atlasEntry{g, s.frame}
+		delete(p.recent, key)
+		p.masks[key] = &atlasEntry{g, p.frame}
 	} else {
-		s.transient[key] = g
-		s.recent[key] = seenAt
-		s.transientUses++
+		p.transient[key] = g
+		p.recent[key] = seenAt
+		p.transientUses++
 	}
 	return g
 }
 
 // Unkeep lets the masks cached under keys go as the atlas makes room for
-// the frame being painted (MakeRoom), unless it draws them again first:
-// masks it drew that the frame painted again draws otherwise, which the
-// room made would keep but no paint draws.
+// the frame being painted (MakeRoom), unless it draws them again first.
 func (s *System) Unkeep(keys []uint64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	p := s.pool
 	for _, k := range keys {
-		if e, ok := s.masks[k]; ok && e.used == s.frame {
+		if e, ok := p.masks[k]; ok && e.used == p.frame {
 			e.used = 0
-			// If a recovery paint needs it again, it is still a repeated
-			// request and may share the room left in lasting shelves.
-			s.recent[k] = s.frame - 1
+			p.recent[k] = p.frame - 1
 		}
 	}
 }

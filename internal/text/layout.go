@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/binary"
-	"image"
 	"math"
 	"runtime"
 	"slices"
@@ -474,44 +473,11 @@ type System struct {
 	// system forgot its layouts (Generation).
 	made, gen uint64
 
-	glyphs       map[glyphKey]*atlasEntry
-	blankGlyphs  int
-	places       map[placeKey]placement
-	lastPlaceKey placeKey
-	lastPlace    placement
-	lastPlaceOK  bool
-	// runs holds joined glyphs (GlyphRun).
-	runs  map[runKey]*atlasEntry
-	masks map[uint64]*atlasEntry
-	// transient holds the masks drawn for the frame being painted alone,
-	// recent a frame each was requested in (failed requests too), and
-	// transientUses counts the times Mask returned one of them (TransientUses).
-	transient     map[uint64]GlyphImage
-	recent        map[uint64]uint64
-	transientUses uint64
-	// MaskAtlas holds glyph coverage masks, ShapeAtlas vector/icon masks,
-	// and ColorAtlas color and subpixel glyphs.
-	MaskAtlas, ShapeAtlas, ColorAtlas *atlas.Atlas
-	// full tells which atlases (atlasMask, atlasShape, atlasColor) left
-	// out something the frame draws, and want how many pixels that needed;
-	// failed counts failed allocations.
-	full [3]bool
-	want [3]int
-	// wantSize is the largest bitmap left out of each atlas, including
-	// padding: area alone does not tell whether a long, thin mask fits.
-	wantSize [3]image.Point
-	failed   int
-	// outGlyphs, outRuns and outMasks are what the atlases left out since they
-	// last could have room: a glyph a frame draws a thousand times counts
-	// once in want, which sizes the atlas, and is rasterized once.
-	outGlyphs map[glyphKey]struct{}
-	outRuns   map[runKey]struct{}
-	outMasks  map[uint64]struct{}
-	// subpixel tells that the system's settings ask for subpixel
-	// antialiasing (TextParams).
-	subpixel bool
-	// rooms counts MakeRoom calls during the frame.
-	rooms int
+	// Fonts and glyph/shape atlases live in pool so multiple Systems (windows,
+	// flyouts) on one GPU device can share warm glyph and color atlas pages.
+	pool *AtlasPool
+	// MaskAtlas, ShapeAtlas, and ColorAtlas expose the pool's paged atlases.
+	MaskAtlas, ShapeAtlas, ColorAtlas *atlas.PagedAtlas
 	// Buffers layouts reuse: the first runes of clusters (line), and the
 	// advances and text of a line ending with an ellipsis (ellipsize).
 	starts     []int
@@ -555,145 +521,56 @@ type cached struct {
 var shared = sync.OnceValue(newSystem)
 
 func newSystem() *System {
-	s := &System{
-		fonts:     map[Style]*Font{},
-		layouts:   map[Params]*cached{},
-		marks:     map[markKey]float32{},
-		glyphs:    map[glyphKey]*atlasEntry{},
-		places:    map[placeKey]placement{},
-		runs:      map[runKey]*atlasEntry{},
-		masks:     map[uint64]*atlasEntry{},
-		transient: map[uint64]GlyphImage{},
-		recent:    map[uint64]uint64{},
+	return newSystemWithPool(nil)
+}
+
+func newSystemWithPool(pool *AtlasPool) *System {
+	if pool == nil {
+		pool = NewAtlasPool(AtlasPoolOptions{})
 	}
-	s.MaskAtlas, s.ShapeAtlas, s.ColorAtlas = newAtlases()
-	return s
-}
-
-const (
-	atlasMask = iota
-	atlasShape
-	atlasColor
-)
-
-const (
-	initMaskAtlasSize  = 256
-	initShapeAtlasSize = 256
-	initColorAtlasSize = 1
-	trimMaskAtlasOver  = 512
-	trimShapeAtlasOver = 512
-	trimColorAtlasOver = 256
-)
-
-// newAtlases returns the glyph, shape, and color atlases a System starts with.
-func newAtlases() (mask, shape, color *atlas.Atlas) {
-	// Most interfaces have no color or subpixel glyphs. Keep just a
-	// transparent texel until one asks for room.
-	return atlas.NewAtlas(1, initMaskAtlasSize, initMaskAtlasSize),
-		atlas.NewAtlas(1, initShapeAtlasSize, initShapeAtlasSize),
-		atlas.NewAtlas(4, initColorAtlasSize, initColorAtlasSize)
-}
-
-func (s *System) atlasFor(kind int) *atlas.Atlas {
-	switch kind {
-	case atlasShape:
-		return s.ShapeAtlas
-	case atlasColor:
-		return s.ColorAtlas
-	default:
-		return s.MaskAtlas
+	return &System{
+		fonts:      map[Style]*Font{},
+		layouts:    map[Params]*cached{},
+		marks:      map[markKey]float32{},
+		pool:       pool,
+		MaskAtlas:  pool.Mask,
+		ShapeAtlas: pool.Shape,
+		ColorAtlas: pool.Color,
 	}
 }
 
-func (s *System) resetAtlasEntries() {
-	clear(s.glyphs)
-	s.blankGlyphs = 0
-	clear(s.runs)
-	clear(s.masks)
-	clear(s.transient)
-	clear(s.recent)
-	s.forgetLeftOut()
-	s.rooms = 0
-}
+// Pool returns the AtlasPool backing this System's glyph, shape, and color sheets.
+func (s *System) Pool() *AtlasPool { return s.pool }
 
-func (s *System) deleteGlyphEntries(color bool) {
-	for k, e := range s.glyphs {
-		if !color && !e.OK || e.OK && e.inColor() == color {
-			delete(s.glyphs, k)
-		}
-	}
-	for k, e := range s.runs {
-		if e.inColor() == color {
-			delete(s.runs, k)
-		}
-	}
-}
+// Pin pins the page holding g against eviction and shrink until Unpin is called
+// a matching number of times.
+func (s *System) Pin(g GlyphImage) bool { return s.pool.Pin(g) }
 
-func (s *System) shrinkShapeAtlas() bool {
-	if s.ShapeAtlas.W <= trimShapeAtlasOver && s.ShapeAtlas.H <= trimShapeAtlasOver {
-		return false
-	}
-	if !s.ShapeAtlas.Shrink(initShapeAtlasSize, initShapeAtlasSize) {
-		s.ShapeAtlas.Reset()
-	}
-	clear(s.masks)
-	clear(s.transient)
-	clear(s.recent)
-	s.forgetLeftOutKind(atlasShape)
-	s.rooms = 0
-	return true
-}
-
-func (s *System) shrinkAtlases() {
-	shrunk := s.shrinkShapeAtlas()
-	if s.MaskAtlas.W > trimMaskAtlasOver || s.MaskAtlas.H > trimMaskAtlasOver {
-		if !s.MaskAtlas.Shrink(initMaskAtlasSize, initMaskAtlasSize) {
-			s.MaskAtlas.Reset()
-		}
-		s.deleteGlyphEntries(false)
-		s.blankGlyphs = 0
-		s.forgetLeftOutKind(atlasMask)
-		shrunk = true
-	}
-	if s.ColorAtlas.W > trimColorAtlasOver || s.ColorAtlas.H > trimColorAtlasOver {
-		if !s.ColorAtlas.Shrink(initColorAtlasSize, initColorAtlasSize) {
-			s.ColorAtlas.Reset()
-		}
-		s.deleteGlyphEntries(true)
-		s.forgetLeftOutKind(atlasColor)
-		shrunk = true
-	}
-	if shrunk {
-		s.rooms = 0
-	}
-}
+// Unpin decrements the pin count on the page holding g.
+func (s *System) Unpin(g GlyphImage) bool { return s.pool.Unpin(g) }
 
 // Shared returns the process-wide text system.
 func Shared() *System { return shared() }
 
-// New returns a text system apart from the shared one, as a Tester's
-// window uses: its shaping and its glyph atlases are its own, so windows
-// that draw at the same time, as Testers do in parallel tests, neither
-// race over nor invalidate each other's atlases. An app's windows share
-// Shared.
+// New returns a text system apart from the shared one with an isolated AtlasPool.
 func New() *System {
-	s := newSystem()
+	s := newSystemWithPool(nil)
+	s.apart = true
+	s.closer = closeWhenUnreachable
+	return s
+}
+
+// NewWithPool returns a text system with its own layout caches that shares pool's
+// glyph, shape, and color atlas pages with other Systems on the same GPU device.
+func NewWithPool(pool *AtlasPool) *System {
+	s := newSystemWithPool(pool)
 	s.apart = true
 	s.closer = closeWhenUnreachable
 	return s
 }
 
 // Reuse readies a System New made, which a window drew in, for another
-// window, as a Tester takes the one an earlier Tester left (package ui
-// keeps them): what it made that depends on no window stays, so that the
-// next window need not make it again: its engine with the fonts it
-// found, the text it laid out, the widths of its ellipses. What the window
-// set goes, its language, and so do the glyph atlases: they start empty,
-// as a new System's, so that the next window fills them as it would a new
-// System's, through the same growth and room made. The window must have
-// set nothing else (SetUIFamily, SetFontRendering), as a Tester's sets
-// nothing else; the Use functions it called stay, which only let layouts
-// do what their Params ask for.
+// window, as a Tester takes the one an earlier Tester left.
 func (s *System) Reuse() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -703,16 +580,14 @@ func (s *System) Reuse() {
 		s.clearLayouts()
 		clear(s.marks)
 	}
-	// What the engine keeps of the last window's shaping (Core Text's
-	// typesetters) goes, as when windows go idle, and the layouts kept count
-	// as unused by the frames to come, as none of the next window's drew
-	// them: they don't take its live budget.
 	if k, ok := s.eng.(shapingKeeper); ok {
 		k.releaseShaping()
 	}
 	s.frame += liveLayoutFrames
-	s.MaskAtlas, s.ShapeAtlas, s.ColorAtlas = newAtlases()
-	s.resetAtlasEntries()
+	s.pool.mu.Lock()
+	s.pool.resetAllLocked()
+	s.MaskAtlas, s.ShapeAtlas, s.ColorAtlas = s.pool.Mask, s.pool.Shape, s.pool.Color
+	s.pool.mu.Unlock()
 }
 
 // appFonts are the fonts the app registered for all its text
@@ -906,15 +781,17 @@ func (s *System) SetFontRendering(antialias, hinting, subpixels string) {
 		clear(s.fonts)
 		s.clearLayouts()
 		clear(s.marks)
-		s.MaskAtlas.Reset()
-		s.ColorAtlas.Reset()
-		clear(s.glyphs)
-		s.blankGlyphs = 0
-		clear(s.places)
-		s.lastPlaceOK = false
-		clear(s.runs)
-		s.forgetLeftOutKind(atlasMask)
-		s.forgetLeftOutKind(atlasColor)
+		s.pool.mu.Lock()
+		s.pool.Mask.ForceReset()
+		s.pool.Color.ForceReset()
+		clear(s.pool.glyphs)
+		s.pool.blankGlyphs = 0
+		clear(s.pool.places)
+		s.pool.lastPlaceOK = false
+		clear(s.pool.runs)
+		s.pool.forgetLeftOutKind(atlasMask)
+		s.pool.forgetLeftOutKind(atlasColor)
+		s.pool.mu.Unlock()
 	}
 }
 
@@ -1107,11 +984,13 @@ func (s *System) forgetAll(f fontForgetter) {
 	s.clearLayouts()
 	clear(s.marks)
 	clear(s.fonts)
-	clear(s.glyphs)
-	s.blankGlyphs = 0
-	clear(s.places)
-	s.lastPlaceOK = false
-	clear(s.runs)
+	s.pool.mu.Lock()
+	clear(s.pool.glyphs)
+	s.pool.blankGlyphs = 0
+	clear(s.pool.places)
+	s.pool.lastPlaceOK = false
+	clear(s.pool.runs)
+	s.pool.mu.Unlock()
 	f.forgetFonts()
 }
 
@@ -1126,18 +1005,21 @@ func (s *System) Forget() {
 	}
 }
 
-// EndFrame forgets layouts no frame used for a while. The ui package calls
-// it after each frame.
+// EndFrame forgets layouts and stale mask recency entries after each frame.
 func (s *System) EndFrame() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for k, f := range s.recent {
+	s.pool.mu.Lock()
+	for k, f := range s.pool.recent {
 		// Windows take turns: a mask drawn again within a few frames is
 		// probably drawn by every frame of its window.
-		if s.frame-f >= 8 {
-			delete(s.recent, k)
+		if s.pool.frame-f >= 8 {
+			delete(s.pool.recent, k)
 		}
 	}
+	s.pool.frame++
+	s.pool.mu.Unlock()
+
 	s.frame++
 	if k, ok := s.eng.(shapingKeeper); ok {
 		k.endFrame()
@@ -1147,11 +1029,6 @@ func (s *System) EndFrame() {
 		f.releaseFonts()
 	}
 	if ok && f.fontCount() > maxFonts {
-		// Fonts pile up with sizes, as with animated ones: let them all go,
-		// with what refers to them. The atlas takes back the room of their
-		// glyphs as it makes room; the next frame lays out and draws its
-		// text anew. Layouts kept elsewhere keep their Fonts, which still
-		// draw, and go once nothing refers to them.
 		s.forgetAll(f)
 		return
 	}
@@ -1171,18 +1048,22 @@ func (s *System) ReleaseShaping() {
 	if k, ok := s.eng.(shapingKeeper); ok {
 		k.releaseShaping()
 	}
-	s.shrinkShapeAtlas()
+	s.pool.mu.Lock()
+	s.pool.shrinkShapeAtlasLocked()
+	s.pool.mu.Unlock()
 }
 
-// TrimMemory releases shaping state and shrinks oversized glyph, shape, and
-// color atlases under memory pressure.
+// TrimMemory releases shaping state and shrinks unpinned cold glyph, shape,
+// and color atlas pages under memory pressure.
 func (s *System) TrimMemory() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if k, ok := s.eng.(shapingKeeper); ok {
 		k.releaseShaping()
 	}
-	s.shrinkAtlases()
+	s.pool.mu.Lock()
+	s.pool.shrinkAtlasesLocked()
+	s.pool.mu.Unlock()
 }
 
 // Layout shapes and wraps p.Text. The result is shared and must not be
