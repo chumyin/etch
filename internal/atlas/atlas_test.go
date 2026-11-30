@@ -137,8 +137,7 @@ func BenchmarkAtlasRepack(b *testing.B) {
 		rects = append(rects, image.Rect(x, y, x+w, y+h))
 	}
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		pos, ok := a.Repack(rects)
 		if !ok {
 			b.Fatal("repack failed")
