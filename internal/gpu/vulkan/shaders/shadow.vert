@@ -19,7 +19,7 @@ void main() {
     PrimitiveGPU p = prims[iid];
     LayerGPU layer = layers[prim_layer_id(p)];
 
-    float scale = (u.scale > 0.0) ? u.scale : 1.0;
+    float scale = u.scale;
     float blur_px = max(p.extra.x * scale, 0.0);
     float spread_px = p.extra.y * scale;
     float expand_px = 3.0 * blur_px + max(spread_px, 0.0) + 1.0;
@@ -30,11 +30,7 @@ void main() {
     float x1 = p.bounds.x + p.bounds.z + expand_dip;
     float y1 = p.bounds.y + p.bounds.w + expand_dip;
 
-    const vec2 corners[6] = vec2[6](
-        vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
-        vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)
-    );
-    vec2 c = corners[vid % 6u];
+    vec2 c = vec2(float(vid & 1u), float((vid >> 1u) & 1u));
     float lx = mix(x0, x1, c.x);
     float ly = mix(y0, y1, c.y);
 

@@ -16,7 +16,7 @@ layout(location = 3) flat in uint v_prim_id;
 void main() {
     PrimitiveGPU p = prims[v_prim_id];
     LayerGPU layer = layers[prim_layer_id(p)];
-    float scale = (u.scale > 0.0) ? u.scale : 1.0;
+    float scale = u.scale;
     if (eval_layer_clip(layer, scale, v_world_px) <= 0.0) {
         discard;
     }

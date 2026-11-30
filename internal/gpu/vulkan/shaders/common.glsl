@@ -42,6 +42,8 @@ struct BlurUniforms {
     uint  pad2;
 };
 
+const uint PRIM_KIND_SHADOW       = 3u;
+
 const uint PRIM_FLAG_INLINE_COLOR = 1u << 0;
 const uint PRIM_FLAG_HAIRLINE     = 1u << 4;
 
@@ -50,6 +52,7 @@ const uint CLIP_NONE              = 0u;
 const uint CLIP_ROUNDED_SDF       = 2u;
 const uint CLIP_STENCIL           = 3u;
 
+uint prim_kind(PrimitiveGPU p)           { return p.header.x & 0xFFu; }
 uint prim_flags(PrimitiveGPU p)          { return (p.header.x >> 16u) & 0xFFFFu; }
 uint prim_layer_id(PrimitiveGPU p)       { return p.header.y & 0xFFFFu; }
 uint prim_param_id(PrimitiveGPU p)       { return (p.header.y >> 16u) & 0xFFFFu; }
@@ -74,7 +77,10 @@ float sd_rounded_box(vec2 p, vec2 b, vec4 r) {
     float rad = (p.x >= 0.0) ? ((p.y < 0.0) ? r.y : r.z) : ((p.y < 0.0) ? r.x : r.w);
     rad = clamp(rad, 0.0, min(b.x, b.y));
     vec2 q = abs(p) - b + rad;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rad;
+    if (q.x > 0.0 && q.y > 0.0) {
+        return length(q) - rad;
+    }
+    return max(q.x, q.y) - rad;
 }
 
 float eval_layer_clip(LayerGPU l, float scale, vec2 world_px) {
@@ -103,15 +109,9 @@ float eval_layer_clip(LayerGPU l, float scale, vec2 world_px) {
     return 1.0;
 }
 
-vec2 clamp_atlas_uv(vec4 uv_rect, vec2 norm_uv, uint tex_w, uint tex_h) {
-    float su = uv_rect.x + norm_uv.x * uv_rect.z;
-    float sv = uv_rect.y + norm_uv.y * uv_rect.w;
-    float min_u = uv_rect.x + 0.5;
-    float max_u = uv_rect.x + max(uv_rect.z - 0.5, 0.5);
-    float min_v = uv_rect.y + 0.5;
-    float max_v = uv_rect.y + max(uv_rect.w - 0.5, 0.5);
-    return vec2(
-        clamp(su, min_u, max_u) / float(tex_w),
-        clamp(sv, min_v, max_v) / float(tex_h)
-    );
+vec2 clamp_atlas_uv(vec4 uv_rect, vec2 norm_uv, vec2 tex_sz) {
+    vec2 suv = uv_rect.xy + norm_uv * uv_rect.zw;
+    vec2 min_uv = uv_rect.xy + 0.5;
+    vec2 max_uv = uv_rect.xy + max(uv_rect.zw - 0.5, vec2(0.5));
+    return clamp(suv, min_uv, max_uv) / tex_sz;
 }

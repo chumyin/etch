@@ -34,7 +34,7 @@ func applyResidency(
 					waited = true
 				}
 				releasedBytes += store.stageBuf[i].capBytes
-				store.stageBuf[i].destroy(d)
+				store.stageBuf[i].destroy(&store.cs, d)
 			}
 		}
 		return releasedBytes
@@ -49,44 +49,59 @@ func applyResidency(
 					waited = true
 				}
 				releasedBytes += store.stageBuf[i].capBytes
-				store.stageBuf[i].destroy(d)
+				store.stageBuf[i].destroy(&store.cs, d)
 			}
 		}
 		for idKey, img := range store.images {
-			if img.img != 0 && curFrame >= img.lastUsed && curFrame-img.lastUsed >= 60 {
+			if img != nil && img.img != 0 && curFrame >= img.lastUsed && curFrame-img.lastUsed >= 60 {
 				if !waited && waitIdle != nil {
 					waitIdle()
 					waited = true
 				}
 				releasedBytes += img.byteSize
-				d.destroyTexture(&img)
+				store.freeTexDescriptor(img.descSet)
+				d.destroyTexture(&store.cs, img)
 				delete(store.images, idKey)
 			}
 		}
 		return releasedBytes
 
 	case platform.ResidencyHidden, platform.ResidencyLowMemory:
-		// Surface hidden or low memory: wait for GPU idle and free staging rings,
-		// cold images, and on LowMemory all cached image textures & reset atlases.
-		if waitIdle != nil {
-			waitIdle()
-		}
+		// Surface hidden or low memory: wait for GPU idle lazily only if freeing resources,
+		// then free staging rings, deferred resources, cold images, and on LowMemory all
+		// cached image textures & reset atlases.
+		waited := false
 		for i := range store.stageBuf {
 			if store.stageBuf[i].capBytes > 0 {
+				if !waited && waitIdle != nil {
+					waitIdle()
+					waited = true
+				}
 				releasedBytes += store.stageBuf[i].capBytes
-				store.stageBuf[i].destroy(d)
+				store.stageBuf[i].destroy(&store.cs, d)
 			}
 		}
 		for slot := range maxInFlight {
-			store.gcSlot(slot)
+			if len(store.deferred[slot]) > 0 || len(store.deferredBufs[slot]) > 0 {
+				if !waited && waitIdle != nil {
+					waitIdle()
+					waited = true
+				}
+				store.gcSlot(slot)
+			}
 		}
 		for idKey, img := range store.images {
-			if img.img == 0 {
+			if img == nil || img.img == 0 {
 				continue
 			}
-			if tier == platform.ResidencyLowMemory || curFrame >= img.lastUsed && curFrame-img.lastUsed >= 15 {
+			if tier == platform.ResidencyLowMemory || (curFrame >= img.lastUsed && curFrame-img.lastUsed >= 15) {
+				if !waited && waitIdle != nil {
+					waitIdle()
+					waited = true
+				}
 				releasedBytes += img.byteSize
-				d.destroyTexture(&img)
+				store.freeTexDescriptor(img.descSet)
+				d.destroyTexture(&store.cs, img)
 				delete(store.images, idKey)
 			}
 		}
@@ -95,9 +110,13 @@ func applyResidency(
 				for p := range store.atlasPages[k] {
 					ap := &store.atlasPages[k][p]
 					if ap.img != 0 {
+						if !waited && waitIdle != nil {
+							waitIdle()
+							waited = true
+						}
 						releasedBytes += ap.byteSize
 						ds := ap.descSet
-						d.destroyTexture(ap)
+						d.destroyTexture(&store.cs, ap)
 						*ap = vkTex{descSet: ds}
 					}
 				}

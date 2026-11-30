@@ -31,7 +31,7 @@ vec4 resolve_color(PrimitiveGPU p) {
 void main() {
     PrimitiveGPU p = prims[v_prim_id];
     LayerGPU layer = layers[prim_layer_id(p)];
-    float scale = (u.scale > 0.0) ? u.scale : 1.0;
+    float scale = u.scale;
 
     float clip_cov = eval_layer_clip(layer, scale, v_world_px) * layer.opacity;
     if (clip_cov <= 0.0) {
@@ -55,9 +55,9 @@ void main() {
         discard;
     }
 
-    ivec2 sz = textureSize(tex0, 0);
-    float tw = float(sz.x);
-    float th = float(sz.y);
+    vec2 sz = vec2(textureSize(tex0, 0));
+    float tw = sz.x;
+    float th = sz.y;
     vec4 uv_rect = p.uv_or_radii;
     if (uv_rect.z <= 0.0 || uv_rect.w <= 0.0) {
         uv_rect = vec4(0.0, 0.0, tw, th);
@@ -66,7 +66,7 @@ void main() {
                (tw > 1.0 || th > 1.0)) {
         uv_rect = vec4(uv_rect.x * tw, uv_rect.y * th, uv_rect.z * tw, uv_rect.w * th);
     }
-    vec2 uv = clamp_atlas_uv(uv_rect, v_norm_uv, uint(sz.x), uint(sz.y));
+    vec2 uv = clamp_atlas_uv(uv_rect, v_norm_uv, sz);
     vec4 sample_col = texture(tex0, uv);
 
     vec4 tint = vec4(1.0);

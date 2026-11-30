@@ -22,6 +22,7 @@ var (
 	vkGetInstanceProcAddr func(instance vkInstance, name *byte) uintptr
 	vkGetDeviceProcAddr   func(device vkDevice, name *byte) uintptr
 
+	fnEnumerateInstanceVersion        uintptr
 	fnEnumerateInstanceExtensionProps uintptr
 	fnEnumerateInstanceLayerProps     uintptr
 	fnCreateInstance                  uintptr
@@ -80,6 +81,7 @@ func loadVulkanLoader() error {
 			purego.RegisterLibFunc(&vkGetDeviceProcAddr, vulkanLib, "vkGetDeviceProcAddr")
 		}
 
+		fnEnumerateInstanceVersion = instanceProc(0, "vkEnumerateInstanceVersion\x00")
 		fnEnumerateInstanceExtensionProps = instanceProc(0, "vkEnumerateInstanceExtensionProperties\x00")
 		fnEnumerateInstanceLayerProps = instanceProc(0, "vkEnumerateInstanceLayerProperties\x00")
 		fnCreateInstance = instanceProc(0, "vkCreateInstance\x00")
@@ -143,6 +145,37 @@ func goStringPtr(p *byte) string {
 // allocations even under purego.SyscallN's //go:uintptrescapes semantics.
 type callScratch struct {
 	args [12]uintptr
+}
+
+func (c *callScratch) call1NoPtr(fn, a0 uintptr) vkResult {
+	c.args[0] = a0
+	r, _, _ := purego.SyscallN(fn, c.args[:1]...)
+	return vkResult(int32(r))
+}
+
+func (c *callScratch) call2NoPtr(fn, a0, a1 uintptr) vkResult {
+	c.args[0] = a0
+	c.args[1] = a1
+	r, _, _ := purego.SyscallN(fn, c.args[:2]...)
+	return vkResult(int32(r))
+}
+
+func (c *callScratch) call3NoPtr(fn, a0, a1, a2 uintptr) vkResult {
+	c.args[0] = a0
+	c.args[1] = a1
+	c.args[2] = a2
+	r, _, _ := purego.SyscallN(fn, c.args[:3]...)
+	return vkResult(int32(r))
+}
+
+func (c *callScratch) call5NoPtr(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
+	c.args[0] = a0
+	c.args[1] = a1
+	c.args[2] = a2
+	c.args[3] = a3
+	c.args[4] = a4
+	r, _, _ := purego.SyscallN(fn, c.args[:5]...)
+	return vkResult(int32(r))
 }
 
 //go:uintptrescapes
@@ -257,6 +290,7 @@ type instanceProcs struct {
 	destroyInstance                 uintptr
 	enumeratePhysicalDevices        uintptr
 	getPhysicalDeviceProperties     uintptr
+	getPhysicalDeviceFormatProps    uintptr
 	getPhysicalDeviceMemProperties  uintptr
 	getPhysicalDeviceQueueFamilies  uintptr
 	enumerateDeviceExtensionProps   uintptr
@@ -278,6 +312,7 @@ func resolveInstanceProcs(inst vkInstance) instanceProcs {
 		destroyInstance:                 p("vkDestroyInstance\x00"),
 		enumeratePhysicalDevices:        p("vkEnumeratePhysicalDevices\x00"),
 		getPhysicalDeviceProperties:     p("vkGetPhysicalDeviceProperties\x00"),
+		getPhysicalDeviceFormatProps:    p("vkGetPhysicalDeviceFormatProperties\x00"),
 		getPhysicalDeviceMemProperties:  p("vkGetPhysicalDeviceMemoryProperties\x00"),
 		getPhysicalDeviceQueueFamilies:  p("vkGetPhysicalDeviceQueueFamilyProperties\x00"),
 		enumerateDeviceExtensionProps:   p("vkEnumerateDeviceExtensionProperties\x00"),
@@ -327,6 +362,8 @@ type deviceProcs struct {
 	destroySampler            uintptr
 	createShaderModule        uintptr
 	destroyShaderModule       uintptr
+	createPipelineCache       uintptr
+	destroyPipelineCache      uintptr
 	createDescriptorSetLayout uintptr
 	destroyDescriptorSetLayout uintptr
 	createDescriptorPool      uintptr
@@ -404,6 +441,8 @@ func resolveDeviceProcs(dev vkDevice, inst vkInstance) deviceProcs {
 		destroySampler:             p("vkDestroySampler\x00"),
 		createShaderModule:         p("vkCreateShaderModule\x00"),
 		destroyShaderModule:        p("vkDestroyShaderModule\x00"),
+		createPipelineCache:        p("vkCreatePipelineCache\x00"),
+		destroyPipelineCache:       p("vkDestroyPipelineCache\x00"),
 		createDescriptorSetLayout:  p("vkCreateDescriptorSetLayout\x00"),
 		destroyDescriptorSetLayout: p("vkDestroyDescriptorSetLayout\x00"),
 		createDescriptorPool:       p("vkCreateDescriptorPool\x00"),

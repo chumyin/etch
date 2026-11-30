@@ -35,6 +35,8 @@ func TestVulkanABILayoutSizes(t *testing.T) {
 		{"VkImageViewCreateInfo", unsafe.Sizeof(vkImageViewCreateInfo{}), 80},
 		{"VkSamplerCreateInfo", unsafe.Sizeof(vkSamplerCreateInfo{}), 80},
 		{"VkShaderModuleCreateInfo", unsafe.Sizeof(vkShaderModuleCreateInfo{}), 40},
+		{"VkPipelineCacheCreateInfo", unsafe.Sizeof(vkPipelineCacheCreateInfo{}), 40},
+		{"VkFormatProperties", unsafe.Sizeof(vkFormatProperties{}), 12},
 		{"VkDescriptorSetLayoutBinding", unsafe.Sizeof(vkDescriptorSetLayoutBinding{}), 24},
 		{"VkDescriptorSetLayoutCreateInfo", unsafe.Sizeof(vkDescriptorSetLayoutCreateInfo{}), 32},
 		{"VkDescriptorPoolSize", unsafe.Sizeof(vkDescriptorPoolSize{}), 8},
@@ -107,8 +109,8 @@ func TestEmbeddedSPIRVIntegrity(t *testing.T) {
 		t.Fatalf("read shaders.sha256: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 15 {
-		t.Fatalf("shaders.sha256 lines = %d, want 15", len(lines))
+	if len(lines) != 17 {
+		t.Fatalf("shaders.sha256 lines = %d, want 17", len(lines))
 	}
 	for _, line := range lines {
 		parts := strings.Fields(line)

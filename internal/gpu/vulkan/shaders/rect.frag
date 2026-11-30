@@ -38,7 +38,7 @@ vec4 resolve_extra_color(PrimitiveGPU p) {
 void main() {
     PrimitiveGPU p = prims[v_prim_id];
     LayerGPU layer = layers[prim_layer_id(p)];
-    float scale = (u.scale > 0.0) ? u.scale : 1.0;
+    float scale = u.scale;
 
     float clip_cov = eval_layer_clip(layer, scale, v_world_px) * layer.opacity;
     if (clip_cov <= 0.0) {

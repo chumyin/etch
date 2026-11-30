@@ -427,3 +427,75 @@ func TestVulkanConcurrentRenderersSharedDevice(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestVulkanStagingGrowthDescReuseAndLazyStencil(t *testing.T) {
+	const w, h = 64, 64
+	dev := requireVulkanDevice(t, true)
+	defer dev.Close()
+
+	vk, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vk.Destroy()
+
+	// Verify lazy stencilTex is not allocated for frames without ClipStencil.
+	scNoStencil := scene.NewScene(nil)
+	scNoStencil.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	scNoStencil.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(10, 20, 30, 255)),
+	})
+	if _, err := vk.Render(scNoStencil.Compile(image.Rect(0, 0, w, h), 1, 0), gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := vk.Present(nil); err != nil {
+		t.Fatal(err)
+	}
+	if vk.stencilTex.img != 0 {
+		t.Fatalf("expected lazy stencilTex to remain unallocated without ClipStencil")
+	}
+
+	// Verify mid-frame staging growth (>64 KiB across multiple uploads) without UAF.
+	pa := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 256, MaxPageSize: 256, MaxPages: 4})
+	slotA, _ := pa.Alloc(64, 64, 1)
+	slotB, _ := pa.Alloc(200, 200, 1)
+	pa.Put(slotA, make([]byte, 64*64*4), 64*4)
+	pa.Put(slotB, make([]byte, 200*200*4), 200*4)
+
+	// Verify ClipStencil + ShaderShadow + ShaderRect coalescing.
+	scStencil := scene.NewScene(nil)
+	scStencil.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	rotLayer, _ := scStencil.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Transform:  scene.Transform2D{0.98, 0.20, -0.20, 0.98, 12, 6},
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 40, H: 40},
+		Opacity:    1,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+	})
+	pShadow, _ := scStencil.Params().Alloc(scene.ParamEntry{Color: [4]float32{0, 0, 0, 0.5}})
+	scStencil.AllocChunk(rotLayer, 0, []scene.Primitive{
+		scene.ShadowPrimitive(rotLayer, 4, 4, 24, 24, [4]float32{4, 4, 4, 4}, 6, 1, pShadow),
+		scene.InlineRectPrimitive(rotLayer, 4, 4, 24, 24, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(80, 160, 240, 255)),
+	})
+	planStencil := scStencil.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := vk.Render(planStencil, gpu.Resources{ColorAtlas: pa}); err != nil {
+		t.Fatal(err)
+	}
+	if err := vk.Present(nil); err != nil {
+		t.Fatal(err)
+	}
+	if vk.stencilTex.img == 0 {
+		t.Fatalf("expected stencilTex to be lazily allocated on ClipStencil frame")
+	}
+
+	// Verify descriptor reuse across multiple offscreen Resizes.
+	for i := range 5 {
+		vk.Resize(w+i*8, h+i*8, 1)
+	}
+	if len(vk.store.freeDescSets) != 0 {
+		t.Fatalf("expected offscreen Resize to reuse oldDS directly without leaking to freeDescSets, got %d", len(vk.store.freeDescSets))
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}

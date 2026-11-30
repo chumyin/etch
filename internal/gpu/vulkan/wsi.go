@@ -8,17 +8,18 @@ import (
 )
 
 type vkSwapchainState struct {
-	surface     vkSurfaceKHR
-	swapchain   vkSwapchainKHR
-	format      uint32
-	colorSpace  uint32
-	width       uint32
-	height      uint32
-	canSample   bool
-	images      []vkImage
-	views       []vkImageView
-	descSets    []vkDescriptorSet
-	layouts     []uint32
+	surface        vkSurfaceKHR
+	swapchain      vkSwapchainKHR
+	format         uint32
+	colorSpace     uint32
+	width          uint32
+	height         uint32
+	canSample      bool
+	images         []vkImage
+	views          []vkImageView
+	descSets       []vkDescriptorSet
+	layouts        []uint32
+	renderDoneSems []vkSemaphore
 }
 
 func (s *vkSwapchainState) destroySwapchain(d *Device, store *vkUploadStore) {
@@ -28,19 +29,33 @@ func (s *vkSwapchainState) destroySwapchain(d *Device, store *vkUploadStore) {
 	var cs callScratch
 	for i := range s.views {
 		if s.views[i] != 0 {
-			cs.call3(d.dp.destroyImageView, d.dev, uintptr(s.views[i]), 0)
+			cs.call3NoPtr(d.dp.destroyImageView, d.dev, uintptr(s.views[i]), 0)
 			s.views[i] = 0
 		}
 	}
 	s.views = s.views[:0]
 	s.images = s.images[:0]
+	if store != nil {
+		for i := range s.descSets {
+			if s.descSets[i] != 0 {
+				store.freeTexDescriptor(s.descSets[i])
+				s.descSets[i] = 0
+			}
+		}
+	}
 	s.descSets = s.descSets[:0]
 	s.layouts = s.layouts[:0]
+	for i := range s.renderDoneSems {
+		if s.renderDoneSems[i] != 0 {
+			cs.call3NoPtr(d.dp.destroySemaphore, d.dev, uintptr(s.renderDoneSems[i]), 0)
+			s.renderDoneSems[i] = 0
+		}
+	}
+	s.renderDoneSems = s.renderDoneSems[:0]
 	if s.swapchain != 0 && d.dp.destroySwapchainKHR != 0 {
-		cs.call3(d.dp.destroySwapchainKHR, d.dev, uintptr(s.swapchain), 0)
+		cs.call3NoPtr(d.dp.destroySwapchainKHR, d.dev, uintptr(s.swapchain), 0)
 		s.swapchain = 0
 	}
-	_ = store
 }
 
 func (s *vkSwapchainState) destroyAll(d *Device, store *vkUploadStore) {
@@ -98,11 +113,15 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	if modeCount > 0 {
 		modes := make([]uint32, modeCount)
 		if cs.call4(d.ip.getPhysicalDeviceSurfaceModes, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&modeCount)), uintptr(unsafe.Pointer(&modes[0]))) == vkSuccess {
+			hasFIFO := false
 			for _, m := range modes {
-				if m == vkPresentModeMailboxKHR {
-					presentMode = vkPresentModeMailboxKHR
+				if m == vkPresentModeFIFOKHR {
+					hasFIFO = true
 					break
 				}
+			}
+			if !hasFIFO {
+				presentMode = modes[0]
 			}
 		}
 	}
@@ -111,11 +130,17 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	if caps.CurrentExtent.Width != ^uint32(0) && caps.CurrentExtent.Width > 0 && caps.CurrentExtent.Height > 0 {
 		ext = caps.CurrentExtent
 	} else {
-		ext.Width = min(max(ext.Width, caps.MinImageExtent.Width), max(caps.MaxImageExtent.Width, ext.Width))
-		ext.Height = min(max(ext.Height, caps.MinImageExtent.Height), max(caps.MaxImageExtent.Height, ext.Height))
+		if caps.MaxImageExtent.Width > 0 {
+			ext.Width = min(ext.Width, caps.MaxImageExtent.Width)
+		}
+		if caps.MaxImageExtent.Height > 0 {
+			ext.Height = min(ext.Height, caps.MaxImageExtent.Height)
+		}
+		ext.Width = max(ext.Width, caps.MinImageExtent.Width)
+		ext.Height = max(ext.Height, caps.MinImageExtent.Height)
 	}
 
-	minImages := max(caps.MinImageCount+1, maxInFlight)
+	minImages := max(caps.MinImageCount, maxInFlight)
 	if caps.MaxImageCount > 0 && minImages > caps.MaxImageCount {
 		minImages = caps.MaxImageCount
 	}
@@ -187,8 +212,38 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	}
 
 	s.views = make([]vkImageView, imgCount)
-	s.descSets = make([]vkDescriptorSet, imgCount)
+	oldDSCount := len(s.descSets)
+	if int(imgCount) > cap(s.descSets) {
+		newDS := make([]vkDescriptorSet, imgCount)
+		copy(newDS, s.descSets)
+		s.descSets = newDS
+	} else {
+		if store != nil {
+			for i := int(imgCount); i < oldDSCount; i++ {
+				store.freeTexDescriptor(s.descSets[i])
+				s.descSets[i] = 0
+			}
+		}
+		s.descSets = s.descSets[:imgCount]
+	}
 	s.layouts = make([]uint32, imgCount)
+
+	oldSemCount := len(s.renderDoneSems)
+	for i := int(imgCount); i < oldSemCount; i++ {
+		if s.renderDoneSems[i] != 0 {
+			cs.call3NoPtr(d.dp.destroySemaphore, d.dev, uintptr(s.renderDoneSems[i]), 0)
+			s.renderDoneSems[i] = 0
+		}
+	}
+	if int(imgCount) > cap(s.renderDoneSems) {
+		newSems := make([]vkSemaphore, imgCount)
+		copy(newSems, s.renderDoneSems)
+		s.renderDoneSems = newSems
+	} else {
+		s.renderDoneSems = s.renderDoneSems[:imgCount]
+	}
+
+	sCI := vkSemaphoreCreateInfo{SType: vkStructureTypeSemaphoreCreateInfo}
 	for i, img := range s.images {
 		ivci := vkImageViewCreateInfo{
 			SType:    vkStructureTypeImageViewCreateInfo,
@@ -205,7 +260,15 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 			return vkErr("vkCreateImageView(swapchain)", res)
 		}
 		if canSample && store != nil {
-			s.descSets[i] = store.allocTexDescriptor(s.views[i])
+			s.descSets[i] = store.reuseTexDescriptor(s.descSets[i], s.views[i])
+		} else if store != nil && s.descSets[i] != 0 {
+			store.freeTexDescriptor(s.descSets[i])
+			s.descSets[i] = 0
+		}
+		if s.renderDoneSems[i] == 0 {
+			if res := cs.call4(d.dp.createSemaphore, d.dev, uintptr(unsafe.Pointer(&sCI)), 0, uintptr(unsafe.Pointer(&s.renderDoneSems[i]))); res != vkSuccess {
+				return vkErr("vkCreateSemaphore(renderDone)", res)
+			}
 		}
 		s.layouts[i] = vkImageLayoutUndefined
 	}

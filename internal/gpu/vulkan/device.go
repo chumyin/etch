@@ -33,10 +33,12 @@ const (
 	psoBlurUp
 	psoBackdropComposite
 	psoStencilWrite
+	psoRectShadow
+	psoStencilWriteSDF
 )
 
 const (
-	psoKindCount = 13
+	psoKindCount = 15
 
 	stencilModeNone      = 0 // no stencil attachment in pass
 	stencilModeDisabled  = 1 // stencil attachment present, stencil test disabled
@@ -80,10 +82,12 @@ type Device struct {
 	queue     vkQueue
 	queueMu   sync.Mutex
 
-	hasWaylandWSI bool
-	hasMetalWSI   bool
-	hasSwapchain  bool
-	stencilFmt    uint32
+	hasWaylandWSI     bool
+	hasMetalWSI       bool
+	hasSwapchain      bool
+	unifiedMemory     bool
+	memorylessStencil bool
+	stencilFmt        uint32
 
 	debugMessenger vkDebugUtilsMessengerEXT
 	validationOn   bool
@@ -99,7 +103,8 @@ type Device struct {
 	plClear          vkPipelineLayout
 	plBlur           vkPipelineLayout
 
-	shaders map[string]vkShaderModule
+	pipelineCache vkPipelineCache
+	shaders       map[string]vkShaderModule
 
 	// Lock-free fast-path PSO lookup: [colorFmtSlot][stencilMode][psoKind].
 	psoFast [3][3][psoKindCount]atomic.Uintptr
@@ -235,13 +240,21 @@ func (d *Device) initInstance(opts DeviceOptions) error {
 		wantDebug = addExt(vkEXTDebugUtilsExt)
 	}
 
+	apiVersion := vkAPIVersion1_2
+	if fnEnumerateInstanceVersion != 0 {
+		var instVer uint32
+		if cs.call1(fnEnumerateInstanceVersion, uintptr(unsafe.Pointer(&instVer))) == vkSuccess && instVer >= vkAPIVersion1_3 {
+			apiVersion = vkAPIVersion1_3
+		}
+	}
+
 	appName := cstr("etch")
 	engName := cstr("etch")
 	appInfo := vkApplicationInfo{
 		SType:            vkStructureTypeApplicationInfo,
 		PApplicationName: &appName[0],
 		PEngineName:      &engName[0],
-		APIVersion:       vkAPIVersion1_2,
+		APIVersion:       apiVersion,
 	}
 	ci := vkInstanceCreateInfo{
 		SType:                 vkStructureTypeInstanceCreateInfo,
@@ -372,6 +385,17 @@ func (d *Device) pickPhysicalDevice() error {
 	d.pdProps = bestProps
 	d.qFamily = bestQF
 	cs.call2(d.ip.getPhysicalDeviceMemProperties, d.pd, uintptr(unsafe.Pointer(&d.memProps)))
+	hasDevHost := false
+	for i := uint32(0); i < d.memProps.MemoryTypeCount; i++ {
+		f := d.memProps.MemoryTypes[i].PropertyFlags
+		if f&(vkMemoryPropertyDeviceLocalBit|vkMemoryPropertyHostVisibleBit) == (vkMemoryPropertyDeviceLocalBit | vkMemoryPropertyHostVisibleBit) {
+			hasDevHost = true
+		}
+		if f&vkMemoryPropertyLazilyAllocatedBit != 0 {
+			d.memorylessStencil = true
+		}
+	}
+	d.unifiedMemory = hasDevHost && d.pdProps.DeviceType != 2
 	return nil
 }
 
@@ -454,9 +478,38 @@ func (d *Device) createLogicalDevice() error {
 		return fmt.Errorf("vulkan: vkCmdBeginRendering unavailable")
 	}
 	cs.call4(d.dp.getDeviceQueue, dev, uintptr(d.qFamily), 0, uintptr(unsafe.Pointer(&d.queue)))
-	// S8_UINT is standard on desktop + MoltenVK dynamic rendering; D32_SFLOAT_S8_UINT fallback if needed.
-	d.stencilFmt = vkFormatS8Uint
+	d.stencilFmt = d.pickStencilFormat(&cs)
 	return nil
+}
+
+func (d *Device) pickStencilFormat(cs *callScratch) uint32 {
+	if d.ip.getPhysicalDeviceFormatProps != 0 {
+		for _, fmt := range []uint32{vkFormatS8Uint, vkFormatD24UnormS8Uint, vkFormatD32SfloatS8Uint} {
+			var fp vkFormatProperties
+			cs.call3(d.ip.getPhysicalDeviceFormatProps, d.pd, uintptr(fmt), uintptr(unsafe.Pointer(&fp)))
+			if fp.OptimalTilingFeatures&vkFormatFeatureDepthStencilAttachmentBit != 0 {
+				return fmt
+			}
+		}
+	}
+	return vkFormatS8Uint
+}
+
+func (d *Device) loadShaderModule(cs *callScratch, name string) (vkShaderModule, error) {
+	spv, err := embeddedShaders.ReadFile("shaders/" + name + ".spv")
+	if err != nil {
+		return 0, fmt.Errorf("vulkan: missing embedded shader %q: %w", name, err)
+	}
+	smCI := vkShaderModuleCreateInfo{
+		SType:    vkStructureTypeShaderModuleCreateInfo,
+		CodeSize: uintptr(len(spv)),
+		PCode:    (*uint32)(unsafe.Pointer(&spv[0])),
+	}
+	var mod vkShaderModule
+	if res := cs.call4(d.dp.createShaderModule, d.dev, uintptr(unsafe.Pointer(&smCI)), 0, uintptr(unsafe.Pointer(&mod))); res != vkSuccess {
+		return 0, vkErr("vkCreateShaderModule("+name+")", res)
+	}
+	return mod, nil
 }
 
 func (d *Device) initPipelineResources() error {
@@ -551,44 +604,54 @@ func (d *Device) initPipelineResources() error {
 		return err
 	}
 
+	if d.dp.createPipelineCache != 0 {
+		pcCI := vkPipelineCacheCreateInfo{SType: vkStructureTypePipelineCacheCreateInfo}
+		_ = cs.call4(d.dp.createPipelineCache, d.dev, uintptr(unsafe.Pointer(&pcCI)), 0, uintptr(unsafe.Pointer(&d.pipelineCache)))
+	}
+
 	shaderNames := []string{
-		"quad.vert", "shadow.vert", "fullscreen.vert",
-		"rect.frag", "shadow.frag", "glyph_mask.frag", "glyph_color.frag",
+		"quad.vert", "shadow.vert", "sdf.vert", "fullscreen.vert",
+		"rect.frag", "shadow.frag", "sdf.frag", "glyph_mask.frag", "glyph_color.frag",
 		"glyph_subpixel.frag", "image.frag", "clip_mask.frag",
 		"clear.frag", "blur_downsample.frag", "blur_upsample.frag",
 		"backdrop_composite.frag", "stencil_write.frag",
 	}
 	for _, name := range shaderNames {
-		spv, err := embeddedShaders.ReadFile("shaders/" + name + ".spv")
+		mod, err := d.loadShaderModule(&cs, name)
 		if err != nil {
-			return fmt.Errorf("vulkan: missing embedded shader %q: %w", name, err)
-		}
-		smCI := vkShaderModuleCreateInfo{
-			SType:    vkStructureTypeShaderModuleCreateInfo,
-			CodeSize: uintptr(len(spv)),
-			PCode:    (*uint32)(unsafe.Pointer(&spv[0])),
-		}
-		var mod vkShaderModule
-		if res := cs.call4(d.dp.createShaderModule, d.dev, uintptr(unsafe.Pointer(&smCI)), 0, uintptr(unsafe.Pointer(&mod))); res != vkSuccess {
-			return vkErr("vkCreateShaderModule("+name+")", res)
+			return err
 		}
 		d.shaders[name] = mod
 	}
 
 	// Warm common B8G8R8A8Unorm and R8G8B8A8Unorm pipelines up front.
-	for _, cls := range []scene.ShaderClass{
-		scene.ShaderRect, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
-		scene.ShaderGlyphSubpixel, scene.ShaderImage, scene.ShaderShadow,
-		scene.ShaderClipMask,
-	} {
-		k := psoKindForClass(cls)
-		if _, err := d.pipeline(k, vkFormatB8G8R8A8Unorm, stencilModeDisabled); err != nil {
-			return err
-		}
-		if _, err := d.pipeline(k, vkFormatR8G8B8A8Unorm, stencilModeDisabled); err != nil {
-			return err
+	for _, fm := range []uint32{vkFormatB8G8R8A8Unorm, vkFormatR8G8B8A8Unorm} {
+		for _, st := range []uint8{stencilModeNone, stencilModeDisabled} {
+			if _, err := d.pipeline(psoClear, fm, st); err != nil {
+				return err
+			}
+			if _, err := d.pipeline(psoRectShadow, fm, st); err != nil {
+				return err
+			}
+			for _, cls := range []scene.ShaderClass{
+				scene.ShaderRect, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
+				scene.ShaderGlyphSubpixel, scene.ShaderImage, scene.ShaderShadow,
+				scene.ShaderClipMask,
+			} {
+				if _, err := d.pipeline(psoKindForClass(cls), fm, st); err != nil {
+					return err
+				}
+			}
 		}
 	}
+
+	// Release shader modules once initial PSOs are compiled and cached.
+	for _, mod := range d.shaders {
+		if mod != 0 {
+			cs.call3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(mod), 0)
+		}
+	}
+	clear(d.shaders)
 	return nil
 }
 
@@ -621,10 +684,14 @@ func (d *Device) Close() {
 
 	for _, mod := range d.shaders {
 		if mod != 0 {
-			d.cs.call3(d.dp.destroyShaderModule, d.dev, uintptr(mod), 0)
+			d.cs.call3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(mod), 0)
 		}
 	}
 	clear(d.shaders)
+	if d.pipelineCache != 0 && d.dp.destroyPipelineCache != 0 {
+		d.cs.call3NoPtr(d.dp.destroyPipelineCache, d.dev, uintptr(d.pipelineCache), 0)
+		d.pipelineCache = 0
+	}
 
 	destroyPL := func(pl *vkPipelineLayout) {
 		if *pl != 0 {
@@ -773,8 +840,21 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend bool, colorMask vkFlags) 
 		return "fullscreen.vert", "backdrop_composite.frag", true, vkColorComponentAll
 	case psoStencilWrite:
 		return "quad.vert", "stencil_write.frag", false, 0
+	case psoRectShadow:
+		return "sdf.vert", "sdf.frag", true, vkColorComponentAll
+	case psoStencilWriteSDF:
+		return "sdf.vert", "stencil_write.frag", false, 0
 	default:
 		return "quad.vert", "rect.frag", true, vkColorComponentAll
+	}
+}
+
+func psoTopology(kind psoKind) uint32 {
+	switch kind {
+	case psoClear, psoBlurDown, psoBlurUp, psoBackdropComposite:
+		return vkPrimitiveTopologyTriangleList
+	default:
+		return vkPrimitiveTopologyTriangleStrip
 	}
 }
 
@@ -812,10 +892,35 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 
 	vsName, fsName, blend, colorMask := psoShaderSpec(kind)
 	vsMod := d.shaders[vsName]
-	fsMod := d.shaders[fsName]
-	if vsMod == 0 || fsMod == 0 {
-		return 0, fmt.Errorf("vulkan: missing shader module pair (%s, %s)", vsName, fsName)
+	var transientVS, transientFS bool
+	if vsMod == 0 {
+		var err error
+		vsMod, err = d.loadShaderModule(&d.cs, vsName)
+		if err != nil {
+			return 0, err
+		}
+		transientVS = true
 	}
+	fsMod := d.shaders[fsName]
+	if fsMod == 0 {
+		var err error
+		fsMod, err = d.loadShaderModule(&d.cs, fsName)
+		if err != nil {
+			if transientVS {
+				d.cs.call3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(vsMod), 0)
+			}
+			return 0, err
+		}
+		transientFS = true
+	}
+	defer func() {
+		if transientVS && vsMod != 0 {
+			d.cs.call3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(vsMod), 0)
+		}
+		if transientFS && fsMod != 0 {
+			d.cs.call3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(fsMod), 0)
+		}
+	}()
 
 	entryName := cstr("main")
 	stages := [2]vkPipelineShaderStageCreateInfo{
@@ -836,7 +941,7 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 	vertInput := vkPipelineVertexInputStateCreateInfo{SType: vkStructureTypePipelineVertexInputStateCreateInfo}
 	inputAsm := vkPipelineInputAssemblyStateCreateInfo{
 		SType:    vkStructureTypePipelineInputAssemblyStateCreateInfo,
-		Topology: vkPrimitiveTopologyTriangleList,
+		Topology: psoTopology(kind),
 	}
 	vpState := vkPipelineViewportStateCreateInfo{
 		SType:         vkStructureTypePipelineViewportStateCreateInfo,
@@ -861,7 +966,7 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 	var stencilFmt uint32
 	if stencilMode != stencilModeNone {
 		stencilFmt = d.stencilFmt
-		if kind == psoStencilWrite {
+		if kind == psoStencilWrite || kind == psoStencilWriteSDF {
 			ds.StencilTestEnable = vkTrue
 			op := vkStencilOpState{
 				FailOp:      vkStencilOpKeep,
@@ -943,7 +1048,7 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 	}
 
 	var outPSO vkPipeline
-	if res := d.cs.call6(d.dp.createGraphicsPipelines, d.dev, 0, 1, uintptr(unsafe.Pointer(&gpCI)), 0, uintptr(unsafe.Pointer(&outPSO))); res != vkSuccess || outPSO == 0 {
+	if res := d.cs.call6(d.dp.createGraphicsPipelines, d.dev, uintptr(d.pipelineCache), 1, uintptr(unsafe.Pointer(&gpCI)), 0, uintptr(unsafe.Pointer(&outPSO))); res != vkSuccess || outPSO == 0 {
 		return 0, vkErr(fmt.Sprintf("vkCreateGraphicsPipelines(%s/%s fmt=%d st=%d)", vsName, fsName, colorFmt, stencilMode), res)
 	}
 	runtime.KeepAlive(entryName)

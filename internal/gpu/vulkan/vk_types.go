@@ -74,6 +74,7 @@ const (
 	vkStructureTypeImageCreateInfo                          = 14
 	vkStructureTypeImageViewCreateInfo                      = 15
 	vkStructureTypeShaderModuleCreateInfo                   = 16
+	vkStructureTypePipelineCacheCreateInfo                  = 17
 	vkStructureTypePipelineShaderStageCreateInfo            = 18
 	vkStructureTypePipelineVertexInputStateCreateInfo       = 19
 	vkStructureTypePipelineInputAssemblyStateCreateInfo     = 20
@@ -121,8 +122,10 @@ const (
 	vkMemoryPropertyDeviceLocalBit      = 0x00000001
 	vkMemoryPropertyHostVisibleBit      = 0x00000002
 	vkMemoryPropertyHostCoherentBit     = 0x00000004
+	vkMemoryPropertyHostCachedBit       = 0x00000008
 	vkMemoryPropertyLazilyAllocatedBit  = 0x00000010
 
+	vkCommandPoolCreateTransientBit          = 0x00000001
 	vkCommandPoolCreateResetCommandBufferBit = 0x00000002
 	vkCommandBufferLevelPrimary              = 0
 	vkCommandBufferUsageOneTimeSubmitBit     = 0x00000001
@@ -143,6 +146,8 @@ const (
 	vkFormatD24UnormS8Uint   = 129
 	vkFormatD32SfloatS8Uint  = 130
 
+	vkFormatFeatureDepthStencilAttachmentBit = 0x00000200
+
 	vkColorSpaceSRGBNonlinearKHR = 0
 
 	vkImageType2D          = 1
@@ -158,6 +163,7 @@ const (
 	vkImageUsageTransientAttachmentBit     = 0x00000040
 
 	vkImageAspectColorBit   = 0x00000001
+	vkImageAspectDepthBit   = 0x00000002
 	vkImageAspectStencilBit = 0x00000004
 
 	vkImageLayoutUndefined                      = 0
@@ -181,9 +187,9 @@ const (
 
 	vkDescriptorTypeCombinedImageSampler = 1
 	vkDescriptorTypeStorageBuffer        = 7
-	vkDescriptorPoolCreateFreeBit        = 0x00000001
 
-	vkPrimitiveTopologyTriangleList = 3
+	vkPrimitiveTopologyTriangleList  = 3
+	vkPrimitiveTopologyTriangleStrip = 4
 	vkPolygonModeFill               = 0
 	vkCullModeNone                  = 0
 	vkFrontFaceCounterClockwise     = 0
@@ -645,6 +651,22 @@ type vkShaderModuleCreateInfo struct {
 	_        uint32
 	CodeSize uintptr
 	PCode    *uint32
+}
+
+type vkPipelineCacheCreateInfo struct {
+	SType           uint32
+	_               uint32
+	PNext           uintptr
+	Flags           vkFlags
+	_               uint32
+	InitialDataSize uintptr
+	PInitialData    uintptr
+}
+
+type vkFormatProperties struct {
+	LinearTilingFeatures  vkFlags
+	OptimalTilingFeatures vkFlags
+	BufferFeatures        vkFlags
 }
 
 type vkDescriptorSetLayoutBinding struct {
