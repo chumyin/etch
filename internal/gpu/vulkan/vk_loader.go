@@ -138,52 +138,110 @@ func goStringPtr(p *byte) string {
 	return goString(s)
 }
 
-// callScratch provides zero-allocation Vulkan dispatch helpers for hot command-
-// recording and frame-submission loops.
-type callScratch struct{}
+// callScratch holds preallocated argument storage inside a Device, Renderer,
+// or upload store so hot-path Vulkan dispatch performs zero Go heap
+// allocations even under purego.SyscallN's //go:uintptrescapes semantics.
+type callScratch struct {
+	args [12]uintptr
+}
 
-func (callScratch) call1(fn, a0 uintptr) vkResult {
-	r, _, _ := purego.SyscallN(fn, a0)
+//go:uintptrescapes
+func (c *callScratch) call1(fn, a0 uintptr) vkResult {
+	c.args[0] = a0
+	r, _, _ := purego.SyscallN(fn, c.args[:1]...)
 	return vkResult(int32(r))
 }
 
-func (callScratch) call2(fn, a0, a1 uintptr) vkResult {
-	r, _, _ := purego.SyscallN(fn, a0, a1)
+//go:uintptrescapes
+func (c *callScratch) call2(fn, a0, a1 uintptr) vkResult {
+	c.args[0] = a0
+	c.args[1] = a1
+	r, _, _ := purego.SyscallN(fn, c.args[:2]...)
 	return vkResult(int32(r))
 }
 
-func (callScratch) call3(fn, a0, a1, a2 uintptr) vkResult {
-	r, _, _ := purego.SyscallN(fn, a0, a1, a2)
+//go:uintptrescapes
+func (c *callScratch) call3(fn, a0, a1, a2 uintptr) vkResult {
+	c.args[0] = a0
+	c.args[1] = a1
+	c.args[2] = a2
+	r, _, _ := purego.SyscallN(fn, c.args[:3]...)
 	return vkResult(int32(r))
 }
 
-func (callScratch) call4(fn, a0, a1, a2, a3 uintptr) vkResult {
-	r, _, _ := purego.SyscallN(fn, a0, a1, a2, a3)
+//go:uintptrescapes
+func (c *callScratch) call4(fn, a0, a1, a2, a3 uintptr) vkResult {
+	c.args[0] = a0
+	c.args[1] = a1
+	c.args[2] = a2
+	c.args[3] = a3
+	r, _, _ := purego.SyscallN(fn, c.args[:4]...)
 	return vkResult(int32(r))
 }
 
-func (callScratch) call5(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
-	r, _, _ := purego.SyscallN(fn, a0, a1, a2, a3, a4)
+//go:uintptrescapes
+func (c *callScratch) call5(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
+	c.args[0] = a0
+	c.args[1] = a1
+	c.args[2] = a2
+	c.args[3] = a3
+	c.args[4] = a4
+	r, _, _ := purego.SyscallN(fn, c.args[:5]...)
 	return vkResult(int32(r))
 }
 
-func (callScratch) call6(fn, a0, a1, a2, a3, a4, a5 uintptr) vkResult {
-	r, _, _ := purego.SyscallN(fn, a0, a1, a2, a3, a4, a5)
+//go:uintptrescapes
+func (c *callScratch) call6(fn, a0, a1, a2, a3, a4, a5 uintptr) vkResult {
+	c.args[0] = a0
+	c.args[1] = a1
+	c.args[2] = a2
+	c.args[3] = a3
+	c.args[4] = a4
+	c.args[5] = a5
+	r, _, _ := purego.SyscallN(fn, c.args[:6]...)
 	return vkResult(int32(r))
 }
 
-func (callScratch) call7(fn, a0, a1, a2, a3, a4, a5, a6 uintptr) vkResult {
-	r, _, _ := purego.SyscallN(fn, a0, a1, a2, a3, a4, a5, a6)
+//go:uintptrescapes
+func (c *callScratch) call7(fn, a0, a1, a2, a3, a4, a5, a6 uintptr) vkResult {
+	c.args[0] = a0
+	c.args[1] = a1
+	c.args[2] = a2
+	c.args[3] = a3
+	c.args[4] = a4
+	c.args[5] = a5
+	c.args[6] = a6
+	r, _, _ := purego.SyscallN(fn, c.args[:7]...)
 	return vkResult(int32(r))
 }
 
-func (callScratch) call8(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) vkResult {
-	r, _, _ := purego.SyscallN(fn, a0, a1, a2, a3, a4, a5, a6, a7)
+//go:uintptrescapes
+func (c *callScratch) call8(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) vkResult {
+	c.args[0] = a0
+	c.args[1] = a1
+	c.args[2] = a2
+	c.args[3] = a3
+	c.args[4] = a4
+	c.args[5] = a5
+	c.args[6] = a6
+	c.args[7] = a7
+	r, _, _ := purego.SyscallN(fn, c.args[:8]...)
 	return vkResult(int32(r))
 }
 
-func (callScratch) call10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) vkResult {
-	r, _, _ := purego.SyscallN(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)
+//go:uintptrescapes
+func (c *callScratch) call10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) vkResult {
+	c.args[0] = a0
+	c.args[1] = a1
+	c.args[2] = a2
+	c.args[3] = a3
+	c.args[4] = a4
+	c.args[5] = a5
+	c.args[6] = a6
+	c.args[7] = a7
+	c.args[8] = a8
+	c.args[9] = a9
+	r, _, _ := purego.SyscallN(fn, c.args[:10]...)
 	return vkResult(int32(r))
 }
 
@@ -362,8 +420,8 @@ func resolveDeviceProcs(dev vkDevice, inst vkInstance) deviceProcs {
 		destroyFence:               p("vkDestroyFence\x00"),
 		waitForFences:              p("vkWaitForFences\x00"),
 		resetFences:                p("vkResetFences\x00"),
-		cmdBeginRendering:          first("vkCmdBeginRendering\x00", "vkCmdBeginRenderingKHR\x00"),
-		cmdEndRendering:            first("vkCmdEndRendering\x00", "vkCmdEndRenderingKHR\x00"),
+		cmdBeginRendering:          first("vkCmdBeginRenderingKHR\x00", "vkCmdBeginRendering\x00"),
+		cmdEndRendering:            first("vkCmdEndRenderingKHR\x00", "vkCmdEndRendering\x00"),
 		cmdBindPipeline:            p("vkCmdBindPipeline\x00"),
 		cmdSetViewport:             p("vkCmdSetViewport\x00"),
 		cmdSetScissor:              p("vkCmdSetScissor\x00"),

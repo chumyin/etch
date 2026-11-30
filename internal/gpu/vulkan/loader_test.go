@@ -5,6 +5,7 @@ package vulkan
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"runtime"
 	"strings"
 	"testing"
 	"unsafe"
@@ -175,16 +176,24 @@ func TestVulkanLoaderAndInstanceEnumeration(t *testing.T) {
 		}
 	}
 
+	var keepC [][]byte
 	var extPtrs []*byte
+	addExt := func(s string) {
+		b := cstr(s)
+		keepC = append(keepC, b)
+		extPtrs = append(extPtrs, &b[0])
+	}
 	if hasPortability {
-		extPtrs = append(extPtrs, &cstr(vkKHRPortabilityEnumerationExt)[0])
+		addExt(vkKHRPortabilityEnumerationExt)
 	}
 	if hasDebugUtils {
-		extPtrs = append(extPtrs, &cstr(vkEXTDebugUtilsExt)[0])
+		addExt(vkEXTDebugUtilsExt)
 	}
 	var layerPtrs []*byte
 	if hasValidation {
-		layerPtrs = append(layerPtrs, &cstr(vkValidationLayerName)[0])
+		b := cstr(vkValidationLayerName)
+		keepC = append(keepC, b)
+		layerPtrs = append(layerPtrs, &b[0])
 	}
 
 	appName := cstr("etch-vulkan-test")
@@ -212,8 +221,16 @@ func TestVulkanLoaderAndInstanceEnumeration(t *testing.T) {
 	}
 
 	var inst vkInstance
-	if res := cs.call3(fnCreateInstance, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&inst))); res != vkSuccess || inst == 0 {
-		t.Fatalf("vkCreateInstance failed: res=%d inst=%#x", res, inst)
+	res := cs.call3(fnCreateInstance, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&inst)))
+	runtime.KeepAlive(ci)
+	runtime.KeepAlive(appInfo)
+	runtime.KeepAlive(appName)
+	runtime.KeepAlive(engName)
+	runtime.KeepAlive(layerPtrs)
+	runtime.KeepAlive(extPtrs)
+	runtime.KeepAlive(keepC)
+	if res != vkSuccess || inst == 0 {
+		t.Fatalf("vkCreateInstance failed: res=%d inst=%#x extCount=%d hasPortability=%v flags=%#x exts=%d", res, inst, extCount, hasPortability, ci.Flags, len(extPtrs))
 	}
 	ip := resolveInstanceProcs(inst)
 	defer cs.call2(ip.destroyInstance, inst, 0)

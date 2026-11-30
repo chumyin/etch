@@ -260,12 +260,19 @@ func (d *Device) initInstance(opts DeviceOptions) error {
 	}
 
 	var inst vkInstance
-	if res := cs.call3(fnCreateInstance, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&inst))); res != vkSuccess || inst == 0 {
+	res := cs.call3(fnCreateInstance, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&inst)))
+	runtime.KeepAlive(ci)
+	runtime.KeepAlive(appInfo)
+	runtime.KeepAlive(appName)
+	runtime.KeepAlive(engName)
+	runtime.KeepAlive(layerPtrs)
+	runtime.KeepAlive(extPtrs)
+	runtime.KeepAlive(keepC)
+	if res != vkSuccess || inst == 0 {
 		return vkErr("vkCreateInstance", res)
 	}
 	d.inst = inst
 	d.ip = resolveInstanceProcs(inst)
-	runtime.KeepAlive(keepC)
 
 	if wantDebug && d.ip.createDebugUtilsMessengerEXT != 0 {
 		cbDebugMessengerOnce.Do(func() {
@@ -431,10 +438,16 @@ func (d *Device) createLogicalDevice() error {
 	}
 
 	var dev vkDevice
-	if res := cs.call4(d.ip.createDevice, d.pd, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&dev))); res != vkSuccess || dev == 0 {
+	res := d.cs.call4(d.ip.createDevice, d.pd, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&dev)))
+	runtime.KeepAlive(dci)
+	runtime.KeepAlive(dynFeat)
+	runtime.KeepAlive(qci)
+	runtime.KeepAlive(prio)
+	runtime.KeepAlive(extPtrs)
+	runtime.KeepAlive(keepC)
+	if res != vkSuccess || dev == 0 {
 		return vkErr("vkCreateDevice", res)
 	}
-	runtime.KeepAlive(keepC)
 	d.dev = dev
 	d.dp = resolveDeviceProcs(dev, d.inst)
 	if d.dp.cmdBeginRendering == 0 || d.dp.cmdEndRendering == 0 {
