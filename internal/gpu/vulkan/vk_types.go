@@ -41,6 +41,7 @@ const (
 	vkSuccess               vkResult = 0
 	vkNotReady              vkResult = 1
 	vkTimeout               vkResult = 2
+	vkErrorDeviceLost       vkResult = -4
 	vkErrorFragmentedPool   vkResult = -12
 	vkSuboptimalKHR         vkResult = 1000001003
 	vkErrorOutOfDateKHR     vkResult = -1000001004
@@ -222,10 +223,19 @@ const (
 	vkDynamicStateScissor          = 1
 	vkDynamicStateStencilReference = 8
 
-	vkFilterNearest          = 0
-	vkFilterLinear           = 1
-	vkSamplerMipmapModeLinear = 1
-	vkSamplerAddressClampEdge = 2
+	vkFilterNearest            = 0
+	vkFilterLinear             = 1
+	vkSamplerMipmapModeNearest = 0
+	vkSamplerMipmapModeLinear  = 1
+	vkSamplerAddressClampEdge  = 2
+
+	vkComponentSwizzleIdentity = 0
+	vkComponentSwizzleZero     = 1
+	vkComponentSwizzleOne      = 2
+	vkComponentSwizzleR        = 3
+	vkComponentSwizzleG        = 4
+	vkComponentSwizzleB        = 5
+	vkComponentSwizzleA        = 6
 
 	vkPipelineBindPointGraphics = 0
 
@@ -822,6 +832,20 @@ type vkPipelineLayoutCreateInfo struct {
 	PushConstantRangeCount uint32
 	_                      uint32
 	PPushConstantRanges    *vkPushConstantRange
+}
+
+type vkSpecializationMapEntry struct {
+	ConstantID uint32
+	Offset     uint32
+	Size       uintptr
+}
+
+type vkSpecializationInfo struct {
+	MapEntryCount uint32
+	_             uint32
+	PMapEntries   *vkSpecializationMapEntry
+	DataSize      uintptr
+	PData         uintptr
 }
 
 type vkPipelineShaderStageCreateInfo struct {

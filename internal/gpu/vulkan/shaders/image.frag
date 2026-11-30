@@ -1,10 +1,13 @@
 #version 450
+#define HAS_CLIP_BUF 1
 #include "common.glsl"
 
 layout(std430, set = 0, binding = 0) readonly buffer PrimBuf  { PrimitiveGPU prims[]; };
 layout(std430, set = 0, binding = 1) readonly buffer LayerBuf { LayerGPU layers[]; };
 layout(std430, set = 0, binding = 2) readonly buffer ParamBuf { ParamEntryGPU params[]; };
 layout(set = 1, binding = 0) uniform sampler2D tex0;
+
+layout(constant_id = 0) const uint IMAGE_IS_A8 = 0u;
 
 layout(push_constant) uniform PC {
     FrameUniforms u;
@@ -33,7 +36,7 @@ void main() {
     LayerGPU layer = layers[prim_layer_id(p)];
     float scale = u.scale;
 
-    float clip_cov = eval_layer_clip(layer, scale, v_world_px) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, scale, v_world_px, u.clip_count) * layer.opacity;
     if (clip_cov <= 0.0) {
         discard;
     }
@@ -43,11 +46,11 @@ void main() {
     float hx = iw * 0.5;
     float hy = ih * 0.5;
     vec2 center = vec2(p.bounds.x * scale + hx, p.bounds.y * scale + hy);
-    float rad = max(p.extra.x * scale, 0.0);
+    vec4 radii = max(p.extra * scale, vec4(0.0));
 
     float edge_cov = 1.0;
-    if (rad > 0.0) {
-        edge_cov = clamp(0.5 - sd_rounded_box(v_local_px - center, vec2(hx, hy), vec4(rad)), 0.0, 1.0);
+    if (radii.x > 0.0 || radii.y > 0.0 || radii.z > 0.0 || radii.w > 0.0) {
+        edge_cov = clamp(0.5 - sd_rounded_box(v_local_px - center, vec2(hx, hy), radii), 0.0, 1.0);
     } else if (v_norm_uv.x < 0.0 || v_norm_uv.x >= 1.0 || v_norm_uv.y < 0.0 || v_norm_uv.y >= 1.0) {
         edge_cov = 0.0;
     }
@@ -61,13 +64,17 @@ void main() {
     vec4 uv_rect = p.uv_or_radii;
     if (uv_rect.z <= 0.0 || uv_rect.w <= 0.0) {
         uv_rect = vec4(0.0, 0.0, tw, th);
-    } else if (uv_rect.x >= 0.0 && uv_rect.y >= 0.0 &&
-               uv_rect.x + uv_rect.z <= 1.0001 && uv_rect.y + uv_rect.w <= 1.0001 &&
-               (tw > 1.0 || th > 1.0)) {
+    } else if ((prim_flags(p) & PRIM_FLAG_NORMALIZED_UV) != 0u ||
+               (uv_rect.x >= 0.0 && uv_rect.y >= 0.0 &&
+                uv_rect.x + uv_rect.z <= 1.0001 && uv_rect.y + uv_rect.w <= 1.0001 &&
+                (tw > 1.0 || th > 1.0))) {
         uv_rect = vec4(uv_rect.x * tw, uv_rect.y * th, uv_rect.z * tw, uv_rect.w * th);
     }
     vec2 uv = clamp_atlas_uv(uv_rect, v_norm_uv, sz);
     vec4 sample_col = texture(tex0, uv);
+    if (IMAGE_IS_A8 != 0u) {
+        sample_col = vec4(sample_col.r);
+    }
 
     vec4 tint = vec4(1.0);
     if (prim_param_id(p) != 0u || (prim_flags(p) & PRIM_FLAG_INLINE_COLOR) != 0u) {

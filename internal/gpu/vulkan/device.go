@@ -14,6 +14,7 @@ import (
 
 	"github.com/ebitengine/purego"
 
+	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/scene"
 )
 
@@ -32,10 +33,11 @@ const (
 	psoBackdropComposite
 	psoStencilWrite
 	psoStencilWriteSDF
+	psoImageA8
 )
 
 const (
-	psoKindCount = 12
+	psoKindCount = 13
 
 	stencilModeNone      = 0 // no stencil attachment in pass
 	stencilModeDisabled  = 1 // stencil attachment present, stencil test disabled
@@ -92,13 +94,15 @@ type Device struct {
 	validationOn   bool
 	validationErrs atomic.Uint64
 
-	samplerLinear vkSampler
+	samplerLinear  vkSampler
+	samplerNearest vkSampler
 
 	setLayoutSSBO    vkDescriptorSetLayout
 	setLayoutSampler vkDescriptorSetLayout
 	plQuad           vkPipelineLayout
 	plTextured       vkPipelineLayout
 	plBlur           vkPipelineLayout
+	plBackdrop       vkPipelineLayout
 
 	pipelineCache vkPipelineCache
 	shaders       map[string]vkShaderModule
@@ -111,13 +115,14 @@ type Device struct {
 	psos    map[psoKey]vkPipeline
 
 	closed atomic.Bool
+	lost   atomic.Bool
 }
 
 // SharedDevice returns a process-wide shared Vulkan Device initialized on demand.
 func SharedDevice() (*Device, error) {
 	sharedMu.Lock()
 	defer sharedMu.Unlock()
-	if sharedDevice != nil && !sharedDevice.closed.Load() {
+	if sharedDevice != nil && !sharedDevice.closed.Load() && !sharedDevice.lost.Load() {
 		return sharedDevice, nil
 	}
 	dev, err := NewDeviceWithOptions(DeviceOptions{
@@ -128,6 +133,29 @@ func SharedDevice() (*Device, error) {
 	}
 	sharedDevice = dev
 	return dev, nil
+}
+
+func (d *Device) invalidateOnDeviceLost() {
+	if d == nil {
+		return
+	}
+	d.lost.Store(true)
+	sharedMu.Lock()
+	if sharedDevice == d {
+		sharedDevice = nil
+	}
+	sharedMu.Unlock()
+}
+
+func (d *Device) vkErr(op string, res vkResult) error {
+	if res >= 0 {
+		return nil
+	}
+	if res == vkErrorDeviceLost {
+		d.invalidateOnDeviceLost()
+		return fmt.Errorf("vulkan: %s failed (VkResult=%d): %w", op, res, gpu.ErrDeviceLost)
+	}
+	return fmt.Errorf("vulkan: %s failed (VkResult=%d)", op, res)
 }
 
 // NewDevice creates an isolated Vulkan Device with validation toggled by ETCH_VK_VALIDATION=1.
@@ -539,14 +567,31 @@ func (d *Device) initPipelineResources() error {
 		MaxLod:       1,
 	}
 	if res := cs.call4(d.dp.createSampler, d.dev, uintptr(unsafe.Pointer(&sciLinear)), 0, uintptr(unsafe.Pointer(&d.samplerLinear))); res != vkSuccess {
-		return vkErr("vkCreateSampler(linear)", res)
+		return d.vkErr("vkCreateSampler(linear)", res)
 	}
 
-	// Descriptor set layout 0: 3 storage buffers (prims, layers, params).
-	ssboBindings := [3]vkDescriptorSetLayoutBinding{
+	// Nearest-neighbor sampler for PrimFlagFilterNearest.
+	sciNearest := vkSamplerCreateInfo{
+		SType:        vkStructureTypeSamplerCreateInfo,
+		MagFilter:    vkFilterNearest,
+		MinFilter:    vkFilterNearest,
+		MipmapMode:   vkSamplerMipmapModeNearest,
+		AddressModeU: vkSamplerAddressClampEdge,
+		AddressModeV: vkSamplerAddressClampEdge,
+		AddressModeW: vkSamplerAddressClampEdge,
+		MaxLod:       1,
+	}
+	if res := cs.call4(d.dp.createSampler, d.dev, uintptr(unsafe.Pointer(&sciNearest)), 0, uintptr(unsafe.Pointer(&d.samplerNearest))); res != vkSuccess {
+		return d.vkErr("vkCreateSampler(nearest)", res)
+	}
+
+	// Descriptor set layout 0: 5 storage buffers (prims, layers, params, clips, brushes).
+	ssboBindings := [5]vkDescriptorSetLayoutBinding{
 		{Binding: 0, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit},
 		{Binding: 1, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit},
 		{Binding: 2, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
+		{Binding: 3, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
+		{Binding: 4, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
 	}
 	dsl0CI := vkDescriptorSetLayoutCreateInfo{
 		SType:        vkStructureTypeDescriptorSetLayoutCreateInfo,
@@ -554,10 +599,10 @@ func (d *Device) initPipelineResources() error {
 		PBindings:    &ssboBindings[0],
 	}
 	if res := cs.call4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dsl0CI)), 0, uintptr(unsafe.Pointer(&d.setLayoutSSBO))); res != vkSuccess {
-		return vkErr("vkCreateDescriptorSetLayout(ssbo)", res)
+		return d.vkErr("vkCreateDescriptorSetLayout(ssbo)", res)
 	}
 
-	// Descriptor set layout for sampled texture (set 1 on textured quads, set 0 on blur).
+	// Descriptor set layout for sampled texture (set 1 on textured/backdrop quads, set 0 on blur filter).
 	sampBinding := vkDescriptorSetLayoutBinding{
 		Binding:         0,
 		DescriptorType:  vkDescriptorTypeCombinedImageSampler,
@@ -570,13 +615,13 @@ func (d *Device) initPipelineResources() error {
 		PBindings:    &sampBinding,
 	}
 	if res := cs.call4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dsl1CI)), 0, uintptr(unsafe.Pointer(&d.setLayoutSampler))); res != vkSuccess {
-		return vkErr("vkCreateDescriptorSetLayout(sampler)", res)
+		return d.vkErr("vkCreateDescriptorSetLayout(sampler)", res)
 	}
 
 	framePCR := vkPushConstantRange{
 		StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit,
 		Offset:     0,
-		Size:       16,
+		Size:       32,
 	}
 	blurPCR := vkPushConstantRange{
 		StageFlags: vkShaderStageFragmentBit,
@@ -596,7 +641,7 @@ func (d *Device) initPipelineResources() error {
 			plCI.PushConstantRangeCount = 1
 			plCI.PPushConstantRanges = pc
 		}
-		return vkErr("vkCreatePipelineLayout", cs.call4(d.dp.createPipelineLayout, d.dev, uintptr(unsafe.Pointer(&plCI)), 0, uintptr(unsafe.Pointer(out))))
+		return d.vkErr("vkCreatePipelineLayout", cs.call4(d.dp.createPipelineLayout, d.dev, uintptr(unsafe.Pointer(&plCI)), 0, uintptr(unsafe.Pointer(out))))
 	}
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO}, &framePCR, &d.plQuad); err != nil {
 		return err
@@ -605,6 +650,9 @@ func (d *Device) initPipelineResources() error {
 		return err
 	}
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSampler}, &blurPCR, &d.plBlur); err != nil {
+		return err
+	}
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler}, &blurPCR, &d.plBackdrop); err != nil {
 		return err
 	}
 
@@ -659,6 +707,11 @@ func (d *Device) Close() {
 	if d == nil || !d.closed.CompareAndSwap(false, true) {
 		return
 	}
+	sharedMu.Lock()
+	if sharedDevice == d {
+		sharedDevice = nil
+	}
+	sharedMu.Unlock()
 	if d.dev != 0 && d.dp.deviceWaitIdle != 0 {
 		d.queueMu.Lock()
 		d.cs.call1(d.dp.deviceWaitIdle, d.dev)
@@ -701,6 +754,7 @@ func (d *Device) Close() {
 	destroyPL(&d.plQuad)
 	destroyPL(&d.plTextured)
 	destroyPL(&d.plBlur)
+	destroyPL(&d.plBackdrop)
 
 	destroyDSL := func(dsl *vkDescriptorSetLayout) {
 		if *dsl != 0 {
@@ -714,6 +768,10 @@ func (d *Device) Close() {
 	if d.samplerLinear != 0 {
 		d.cs.call3(d.dp.destroySampler, d.dev, uintptr(d.samplerLinear), 0)
 		d.samplerLinear = 0
+	}
+	if d.samplerNearest != 0 {
+		d.cs.call3(d.dp.destroySampler, d.dev, uintptr(d.samplerNearest), 0)
+		d.samplerNearest = 0
 	}
 
 	d.imgPool.close(d)
@@ -797,10 +855,12 @@ func fastPSOIndices(kind psoKind, colorFmt uint32, stencilMode uint8) (cfIdx, st
 
 func (d *Device) pipelineLayoutForKind(kind psoKind) vkPipelineLayout {
 	switch kind {
-	case psoGlyphMask, psoGlyphColor, psoGlyphSubpixel, psoImage, psoClipMask:
+	case psoGlyphMask, psoGlyphColor, psoGlyphSubpixel, psoImage, psoImageA8, psoClipMask:
 		return d.plTextured
-	case psoBlurDown, psoBlurUp, psoBackdropComposite:
+	case psoBlurDown, psoBlurUp:
 		return d.plBlur
+	case psoBackdropComposite:
+		return d.plBackdrop
 	default:
 		return d.plQuad
 	}
@@ -817,7 +877,7 @@ func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool
 			return "quad.vert", "glyph_subpixel.frag", true, true, vkColorComponentAll
 		}
 		return "quad.vert", "glyph_subpixel_fallback.frag", true, false, vkColorComponentAll
-	case psoImage:
+	case psoImage, psoImageA8:
 		return "quad.vert", "image.frag", true, false, vkColorComponentAll
 	case psoClipMask:
 		return "quad.vert", "clip_mask.frag", true, false, vkColorComponentAll
@@ -925,6 +985,20 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 			Module: fsMod,
 			PName:  &entryName[0],
 		},
+	}
+	var specData uint32
+	var specEntry vkSpecializationMapEntry
+	var specInfo vkSpecializationInfo
+	if kind == psoImageA8 {
+		specData = 1
+		specEntry = vkSpecializationMapEntry{ConstantID: 0, Offset: 0, Size: 4}
+		specInfo = vkSpecializationInfo{
+			MapEntryCount: 1,
+			PMapEntries:   &specEntry,
+			DataSize:      4,
+			PData:         uintptr(unsafe.Pointer(&specData)),
+		}
+		stages[1].PSpecializationInfo = uintptr(unsafe.Pointer(&specInfo))
 	}
 
 	vertInput := vkPipelineVertexInputStateCreateInfo{SType: vkStructureTypePipelineVertexInputStateCreateInfo}
@@ -1046,6 +1120,9 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 		return 0, vkErr(fmt.Sprintf("vkCreateGraphicsPipelines(%s/%s fmt=%d st=%d)", vsName, fsName, colorFmt, stencilMode), res)
 	}
 	runtime.KeepAlive(entryName)
+	runtime.KeepAlive(specInfo)
+	runtime.KeepAlive(specEntry)
+	runtime.KeepAlive(specData)
 
 	d.psos[key] = outPSO
 	if fastOK {

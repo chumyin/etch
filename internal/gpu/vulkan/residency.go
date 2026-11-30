@@ -60,6 +60,7 @@ func applyResidency(
 				}
 				releasedBytes += img.byteSize
 				store.freeTexDescriptor(img.descSet)
+				store.freeTexDescriptor(img.descSetNearest)
 				d.destroyTexture(&store.cs, img)
 				delete(store.images, idKey)
 			}
@@ -101,6 +102,7 @@ func applyResidency(
 				}
 				releasedBytes += img.byteSize
 				store.freeTexDescriptor(img.descSet)
+				store.freeTexDescriptor(img.descSetNearest)
 				d.destroyTexture(&store.cs, img)
 				delete(store.images, idKey)
 			}

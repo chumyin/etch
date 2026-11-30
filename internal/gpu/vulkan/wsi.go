@@ -19,6 +19,7 @@ type vkSwapchainState struct {
 	views          []vkImageView
 	descSets       []vkDescriptorSet
 	layouts        []uint32
+	lastFrames     []uint64
 	renderDoneSems []vkSemaphore
 }
 
@@ -45,6 +46,7 @@ func (s *vkSwapchainState) destroySwapchain(d *Device, store *vkUploadStore) {
 	}
 	s.descSets = s.descSets[:0]
 	s.layouts = s.layouts[:0]
+	s.lastFrames = s.lastFrames[:0]
 	for i := range s.renderDoneSems {
 		if s.renderDoneSems[i] != 0 {
 			cs.call3NoPtr(d.dp.destroySemaphore, d.dev, uintptr(s.renderDoneSems[i]), 0)
@@ -79,6 +81,18 @@ func (s *vkSwapchainState) hasUndefinedLayout() bool {
 	return false
 }
 
+func (s *vkSwapchainState) hasUnrenderedImage() bool {
+	if len(s.lastFrames) == 0 {
+		return true
+	}
+	for _, f := range s.lastFrames {
+		if f == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width, height uint32, opaque bool) error {
 	if s.surface == 0 {
 		return fmt.Errorf("vulkan: nil WSI surface")
@@ -95,7 +109,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 
 	var caps vkSurfaceCapabilitiesKHR
 	if res := cs.call3(d.ip.getPhysicalDeviceSurfaceCaps, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&caps))); res != vkSuccess {
-		return vkErr("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", res)
+		return d.vkErr("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", res)
 	}
 
 	var fmtCount uint32
@@ -105,7 +119,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	}
 	formats := make([]vkSurfaceFormatKHR, fmtCount)
 	if res := cs.call4(d.ip.getPhysicalDeviceSurfaceFormats, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&fmtCount)), uintptr(unsafe.Pointer(&formats[0]))); res != vkSuccess {
-		return vkErr("vkGetPhysicalDeviceSurfaceFormatsKHR", res)
+		return d.vkErr("vkGetPhysicalDeviceSurfaceFormatsKHR", res)
 	}
 
 	chosen := formats[0]
@@ -216,7 +230,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	}
 	if res != vkSuccess || newSC == 0 {
 		s.swapchain = 0
-		return vkErr("vkCreateSwapchainKHR", res)
+		return d.vkErr("vkCreateSwapchainKHR", res)
 	}
 
 	s.swapchain = newSC
@@ -228,11 +242,11 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 
 	var imgCount uint32
 	if res := cs.call4(d.dp.getSwapchainImagesKHR, d.dev, uintptr(newSC), uintptr(unsafe.Pointer(&imgCount)), 0); res != vkSuccess || imgCount == 0 {
-		return vkErr("vkGetSwapchainImagesKHR", res)
+		return d.vkErr("vkGetSwapchainImagesKHR", res)
 	}
 	s.images = make([]vkImage, imgCount)
 	if res := cs.call4(d.dp.getSwapchainImagesKHR, d.dev, uintptr(newSC), uintptr(unsafe.Pointer(&imgCount)), uintptr(unsafe.Pointer(&s.images[0]))); res != vkSuccess {
-		return vkErr("vkGetSwapchainImagesKHR", res)
+		return d.vkErr("vkGetSwapchainImagesKHR", res)
 	}
 
 	s.views = make([]vkImageView, imgCount)
@@ -251,6 +265,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 		s.descSets = s.descSets[:imgCount]
 	}
 	s.layouts = make([]uint32, imgCount)
+	s.lastFrames = make([]uint64, imgCount)
 
 	oldSemCount := len(s.renderDoneSems)
 	for i := int(imgCount); i < oldSemCount; i++ {
@@ -281,7 +296,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 			},
 		}
 		if res := cs.call4(d.dp.createImageView, d.dev, uintptr(unsafe.Pointer(&ivci)), 0, uintptr(unsafe.Pointer(&s.views[i]))); res != vkSuccess {
-			return vkErr("vkCreateImageView(swapchain)", res)
+			return d.vkErr("vkCreateImageView(swapchain)", res)
 		}
 		if canSample && store != nil {
 			s.descSets[i] = store.reuseTexDescriptor(s.descSets[i], s.views[i])
@@ -291,10 +306,11 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 		}
 		if s.renderDoneSems[i] == 0 {
 			if res := cs.call4(d.dp.createSemaphore, d.dev, uintptr(unsafe.Pointer(&sCI)), 0, uintptr(unsafe.Pointer(&s.renderDoneSems[i]))); res != vkSuccess {
-				return vkErr("vkCreateSemaphore(renderDone)", res)
+				return d.vkErr("vkCreateSemaphore(renderDone)", res)
 			}
 		}
 		s.layouts[i] = vkImageLayoutUndefined
+		s.lastFrames[i] = 0
 	}
 	return nil
 }

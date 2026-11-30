@@ -4,7 +4,9 @@ package vulkan
 
 import (
 	"bytes"
+	"errors"
 	"image"
+	"math"
 	"sync"
 	"testing"
 
@@ -626,6 +628,649 @@ func TestVulkanPoolGrowthImageSuballocEvictionAndStencilWrap(t *testing.T) {
 	}
 	if _, exists := vk.store.images[2]; exists {
 		t.Fatalf("expected evicted image ID 2 to be swept from GPU cache")
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}
+
+func TestVulkanSharedDeviceLossInvalidationAndIdempotentCleanup(t *testing.T) {
+	if err := loadVulkanLoader(); err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev1, err := SharedDevice()
+	if err != nil {
+		t.Fatalf("SharedDevice: %v", err)
+	}
+	r, err := NewOffscreenRenderer(dev1, 32, 32, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+
+	// Simulate VK_ERROR_DEVICE_LOST on queue/acquire/present/wait error path.
+	for _, op := range []string{"vkQueueSubmit", "vkAcquireNextImageKHR", "vkQueuePresentKHR", "vkWaitForFences"} {
+		lostErr := dev1.vkErr(op, vkErrorDeviceLost)
+		if !errors.Is(lostErr, gpu.ErrDeviceLost) {
+			t.Fatalf("vkErr(%s, DEVICE_LOST) = %v, want gpu.ErrDeviceLost", op, lostErr)
+		}
+	}
+
+	// Renderer operations on a lost device must surface gpu.ErrDeviceLost cleanly.
+	if _, err := r.Render(&scene.FramePlan{}, gpu.Resources{}); !errors.Is(err, gpu.ErrDeviceLost) {
+		t.Fatalf("Render on lost device = %v, want gpu.ErrDeviceLost", err)
+	}
+	if err := r.Present(); !errors.Is(err, gpu.ErrDeviceLost) {
+		t.Fatalf("Present on lost device = %v, want gpu.ErrDeviceLost", err)
+	}
+	if err := r.Resize(64, 64, 1); !errors.Is(err, gpu.ErrDeviceLost) {
+		t.Fatalf("Resize on lost device = %v, want gpu.ErrDeviceLost", err)
+	}
+
+	// SharedDevice must allocate a fresh healthy device instead of handing back the lost one.
+	dev2, err := SharedDevice()
+	if err != nil {
+		t.Fatalf("SharedDevice after loss: %v", err)
+	}
+	if dev2 == dev1 || dev2.lost.Load() || dev2.closed.Load() {
+		t.Fatalf("expected fresh healthy SharedDevice after loss")
+	}
+
+	// Destroy and Close must be idempotent.
+	r.Destroy()
+	r.Destroy()
+	dev1.Close()
+	dev1.Close()
+
+	// Fresh device must render cleanly.
+	r2, err := NewOffscreenRenderer(dev2, 32, 32, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer(dev2): %v", err)
+	}
+	sc := scene.NewScene(nil)
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 32, 32, [4]float32{}, 0, scene.PackRGBA8(10, 80, 160, 255)),
+	})
+	if _, err := r2.Render(sc.Compile(image.Rect(0, 0, 32, 32), 1, 0), gpu.Resources{}); err != nil {
+		t.Fatalf("render on recovered device failed: %v", err)
+	}
+	pix := make([]byte, 32*32*4)
+	if _, _, _, ok := r2.Readback(pix); !ok || pix[0] != 10 || pix[1] != 80 || pix[2] != 160 || pix[3] != 255 {
+		t.Fatalf("unexpected pixel on recovered device: ok=%v px=%v", ok, pix[:4])
+	}
+	r2.Destroy()
+	r2.Destroy()
+	dev2.Close()
+}
+
+func TestVulkanClipChainAndBackdropCompositeClip(t *testing.T) {
+	const w, h = 96, 96
+	dev := requireVulkanDevice(t, true)
+	defer dev.Close()
+
+	vk, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vk.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+
+	// Outer rounded clip [10, 10, 76, 76] with large corner radii (20px).
+	outer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible | scene.LayerClipRounded,
+		Opacity:    1,
+		Transform:  scene.TranslateTransform(10, 10),
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 76, H: 76},
+		ClipRadii:  [4]float32{20, 20, 20, 20},
+	})
+	// Inner 45-degree rotated rectangular clip centered near (48, 48) -> creates ClipNodeGPU chain.
+	c := float32(math.Cos(math.Pi / 4))
+	s := float32(math.Sin(math.Pi / 4))
+	inner, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     outer,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		Opacity:    1,
+		Transform:  scene.Transform2D{c, s, -s, c, 38, 0},
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 44, H: 44},
+	})
+
+	pTint, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.1, 0.9, 0.4, 0.6}})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(12, 16, 24, 255)),
+	})
+	// Fill inner layer and also composite backdrop blur under the same ClipNodeGPU chain.
+	sc.AllocChunk(inner, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(inner, -40, -40, 140, 140, [4]float32{}, 0, scene.PackRGBA8(220, 40, 60, 255)),
+	})
+	// Grandchild with inherited ClipNodeGPU chain hosting a backdrop blur.
+	blurLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    inner,
+		Flags:     scene.LayerVisible,
+		Opacity:   1,
+		Transform: scene.IdentityTransform(),
+	})
+	blur := scene.BackdropBlurPrimitive(blurLayer, -20, -20, 90, 90, [4]float32{}, 6)
+	blur.ParamID = pTint
+	sc.AllocChunk(blurLayer, 2, []scene.Primitive{blur})
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if plan.Flags&scene.PlanHasClipChains == 0 || len(plan.Clips) < 2 {
+		t.Fatalf("expected ClipNodeGPU chain in plan, flags=%v clips=%d", plan.Flags, len(plan.Clips))
+	}
+	if _, err := vk.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	pix := make([]byte, w*h*4)
+	if _, _, _, ok := vk.Readback(pix); !ok {
+		t.Fatal("Readback failed")
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+
+	at := func(x, y int) [4]byte {
+		o := (y*w + x) * 4
+		return [4]byte{pix[o], pix[o+1], pix[o+2], pix[o+3]}
+	}
+	// Center of rotated inner clip: transform maps (22, 22) -> (48, 31.1) -> inside BOTH outer and inner clips.
+	inside := at(48, 32)
+	if inside[1] < 140 {
+		t.Fatalf("expected tinted backdrop blur inside ClipNodeGPU chain at (48,32), got %v", inside)
+	}
+	// Point (14, 14) is inside outer rect [10..86]x[10..86] and its world AABB, but outside outer's 20px rounded corner AND outside rotated inner clip -> background!
+	outsideCorner := at(14, 14)
+	if outsideCorner[0] > 16 || outsideCorner[1] > 20 || outsideCorner[2] > 28 {
+		t.Fatalf("expected background at clipped outer rounded corner (14,14), got %v", outsideCorner)
+	}
+	// Point (20, 48) is inside outer rounded clip, inside rotated AABB, but outside 45-deg rotated diamond -> background!
+	outsideRot := at(20, 48)
+	if outsideRot[0] > 16 || outsideRot[1] > 20 || outsideRot[2] > 28 {
+		t.Fatalf("expected background outside rotated inner ClipNodeGPU at (20,48), got %v", outsideRot)
+	}
+}
+
+func TestVulkanBrushGradientsAndIGNDithering(t *testing.T) {
+	const w, h = 64, 64
+	dev := requireVulkanDevice(t, true)
+	defer dev.Close()
+
+	vk, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vk.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+
+	bLin, _ := sc.Brushes().Alloc(scene.BrushGPU{
+		Kind:   scene.BrushLinearGradient,
+		P0:     [2]float32{0, 0},
+		P1:     [2]float32{64, 0},
+		Color0: [4]float32{1, 0, 0, 1},
+		Color1: [4]float32{0, 0, 1, 1},
+		Stops:  [2]float32{0, 1},
+	})
+	bRad, _ := sc.Brushes().Alloc(scene.BrushGPU{
+		Kind:   scene.BrushRadialGradient,
+		P0:     [2]float32{32, 48},
+		P1:     [2]float32{2, 14},
+		Color0: [4]float32{0, 1, 0, 1},
+		Color1: [4]float32{1, 1, 0, 1},
+		Stops:  [2]float32{0, 1},
+	})
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.GradientRectPrimitive(0, 0, 0, 64, 32, [4]float32{}, 0, bLin, 0),
+		scene.GradientRectPrimitive(0, 16, 32, 32, 32, [4]float32{}, 0, bRad, 0),
+	})
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := vk.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	pix := make([]byte, w*h*4)
+	if _, _, _, ok := vk.Readback(pix); !ok {
+		t.Fatal("Readback failed")
+	}
+
+	at := func(x, y int) [4]byte {
+		o := (y*w + x) * 4
+		return [4]byte{pix[o], pix[o+1], pix[o+2], pix[o+3]}
+	}
+	// Linear gradient left/mid/right within <= 2/255 of exact linear interpolation (accounting for IGN dither <= 0.5/255).
+	pLeft := at(0, 8)
+	pMid := at(32, 8)
+	pRight := at(63, 8)
+	if pLeft[0] < 252 || pLeft[2] > 3 || pRight[2] < 250 || pRight[0] > 5 {
+		t.Fatalf("linear gradient endpoints unexpected: left=%v right=%v", pLeft, pRight)
+	}
+	if math.Abs(float64(pMid[0])-129) > 4 || math.Abs(float64(pMid[2])-126) > 4 {
+		t.Fatalf("linear gradient midpoint unexpected: mid=%v", pMid)
+	}
+	// Verify IGN dithering produces subtle spatial variation along a constant-t column (x=32, y=0..15).
+	minR, maxR := uint8(255), uint8(0)
+	for y := range 16 {
+		r := at(32, y)[0]
+		minR = min(minR, r)
+		maxR = max(maxR, r)
+	}
+	if maxR == minR {
+		t.Fatalf("expected IGN dither variation along vertical gradient isoline, got constant R=%d", minR)
+	}
+
+	// Radial gradient center=(32,48) innerR=2 outerR=14: center is green (0,255,0), outer is yellow (255,255,0).
+	radCenter := at(32, 48)
+	radMid := at(40, 48) // dist = 8.0 -> t = (8-2)/12 = 0.5 -> ~ (128, 255, 0)
+	radOuter := at(47, 48)
+	if radCenter[0] > 2 || radCenter[1] < 253 || radCenter[2] > 2 {
+		t.Fatalf("radial center unexpected: %v", radCenter)
+	}
+	if math.Abs(float64(radMid[0])-128) > 12 || radMid[1] < 252 {
+		t.Fatalf("radial midpoint unexpected: %v", radMid)
+	}
+	if radOuter[0] < 252 || radOuter[1] < 252 {
+		t.Fatalf("radial outer unexpected: %v", radOuter)
+	}
+
+	// Update BrushGPU via BrushDirty and re-render.
+	sc.Brushes().Set(bLin, scene.BrushGPU{
+		Kind:   scene.BrushLinearGradient,
+		P0:     [2]float32{0, 0},
+		P1:     [2]float32{64, 0},
+		Color0: [4]float32{0, 1, 1, 1},
+		Color1: [4]float32{0, 1, 1, 1},
+		Stops:  [2]float32{0, 1},
+	})
+	plan2 := sc.Compile(image.Rect(0, 0, w, h), 1, vk.BufferAge())
+	if len(plan2.BrushDirty) == 0 {
+		t.Fatal("expected BrushDirty after BrushTable.Set")
+	}
+	if _, err := vk.Render(plan2, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	vk.Readback(pix)
+	if p := at(0, 8); p[0] > 2 || p[1] < 253 || p[2] < 253 {
+		t.Fatalf("expected updated cyan gradient after BrushDirty, got %v", p)
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}
+
+func TestVulkanImageFlagsA8SwizzleSnapTextAndColoredGlyphTint(t *testing.T) {
+	const w, h = 96, 64
+	dev := requireVulkanDevice(t, true)
+	defer dev.Close()
+
+	vk, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vk.Destroy()
+
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+	colorAtlas := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+	imgs := gpu.NewImageCache(1 << 20)
+
+	// 1. 4x4 A8 mask glyph for SnapText at fractional DIP coordinates.
+	gSlot, _ := maskAtlas.Alloc(4, 4, 1)
+	gPix := make([]byte, 16)
+	for i := range gPix {
+		gPix[i] = 255
+	}
+	maskAtlas.Put(gSlot, gPix, 4)
+
+	// 2. 2x2 colored emoji glyph (pure opaque white so tinting is exact).
+	cSlot, _ := colorAtlas.Alloc(2, 2, 1)
+	cPix := []byte{
+		255, 255, 255, 255, 255, 255, 255, 255,
+		255, 255, 255, 255, 255, 255, 255, 255,
+	}
+	colorAtlas.Put(cSlot, cPix, 8)
+
+	// 3. 2x2 checkerboard RGBA image for PrimFlagFilterNearest vs linear and PrimFlagNormalizedUV.
+	chkPix := []byte{
+		255, 0, 0, 255, 0, 255, 0, 255,
+		0, 0, 255, 255, 255, 255, 255, 255,
+	}
+	imgs.Put(1, 2, 2, 8, gpu.FormatRGBA8Premul, chkPix)
+
+	// 4. 4x4 FormatA8 image for white-alpha swizzle (cov = 128).
+	a8Pix := make([]byte, 16)
+	for i := range a8Pix {
+		a8Pix[i] = 128
+	}
+	imgs.Put(2, 4, 4, 4, gpu.FormatA8, a8Pix)
+
+	// 5. 4x4 solid orange image for 4-corner rounded radii test.
+	orgPix := make([]byte, 4*4*4)
+	for i := 0; i < len(orgPix); i += 4 {
+		orgPix[i+0] = 240
+		orgPix[i+1] = 120
+		orgPix[i+2] = 20
+		orgPix[i+3] = 255
+	}
+	imgs.Put(3, 4, 4, 16, gpu.FormatRGBA8Premul, orgPix)
+
+	sc := scene.NewScene(nil)
+	pWhite, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+	pMagenta, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.8, 0.2, 0.9, 1}})
+	pBlueTint, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.2, 0.4, 1.0, 1.0}})
+
+	sc.Layers().Set(0, scene.LayerDesc{
+		Transform: scene.IdentityTransform(),
+		Opacity:   1,
+		Flags:     scene.LayerVisible | scene.LayerSnapOnSettle,
+	})
+
+	// Inline-colored glyph + ParamID-tinted glyph + SnapText glyph at (10.4, 10.6) -> snaps to (10, 11).
+	inlineTintGlyph := scene.GlyphPrimitive(0, scene.AtlasColor, uint16(cSlot.Page), 20, 10, 4, 4,
+		float32(cSlot.X), float32(cSlot.Y), 2, 2,
+		scene.PrimFlagColored|scene.PrimFlagInlineColor, 0)
+	inlineTintGlyph.InlineColor = scene.PackRGBA8(60, 180, 90, 255)
+
+	paramTintGlyph := scene.GlyphPrimitive(0, scene.AtlasColor, uint16(cSlot.Page), 28, 10, 4, 4,
+		float32(cSlot.X), float32(cSlot.Y), 2, 2,
+		scene.PrimFlagColored, pMagenta)
+
+	snapGlyph := scene.GlyphPrimitive(0, scene.AtlasMask, uint16(gSlot.Page), 10.4, 10.6, 4, 4,
+		float32(gSlot.X), float32(gSlot.Y), 4, 4,
+		scene.PrimFlagSnapText, pWhite)
+
+	// Same imageID=1 with mixed linear + nearest in one batch!
+	imgNearest := scene.ImagePrimitiveRounded(0, 1, 4, 24, 16, 16, 0, 0, 1, 1, [4]float32{}, 0,
+		scene.PrimFlagNormalizedUV|scene.PrimFlagFilterNearest)
+	imgLinear := scene.ImagePrimitiveRounded(0, 1, 24, 24, 16, 16, 0, 0, 1, 1, [4]float32{}, 0,
+		scene.PrimFlagNormalizedUV)
+
+	// FormatA8 untinted (white-alpha) & tinted.
+	imgA8Untinted := scene.ImagePrimitiveRounded(0, 2, 46, 24, 8, 8, 0, 0, 1, 1, [4]float32{}, 0,
+		scene.PrimFlagNormalizedUV|scene.PrimFlagFilterNearest)
+	imgA8Tinted := scene.ImagePrimitiveRounded(0, 2, 58, 24, 8, 8, 0, 0, 1, 1, [4]float32{}, pBlueTint,
+		scene.PrimFlagNormalizedUV|scene.PrimFlagFilterNearest)
+
+	// 4-corner radii: TL=0 (sharp), TR=10 (rounded), BR=0 (sharp), BL=8 (rounded).
+	img4Corner := scene.ImagePrimitiveRounded(0, 3, 70, 24, 20, 20, 0, 0, 1, 1, [4]float32{0, 10, 0, 8}, 0,
+		scene.PrimFlagNormalizedUV)
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(0, 0, 0, 255)),
+		snapGlyph,
+		inlineTintGlyph,
+		paramTintGlyph,
+		imgNearest,
+		imgLinear,
+		imgA8Untinted,
+		imgA8Tinted,
+		img4Corner,
+	})
+
+	res := gpu.Resources{MaskAtlas: maskAtlas, ColorAtlas: colorAtlas, Images: imgs}
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := vk.Render(plan, res); err != nil {
+		t.Fatal(err)
+	}
+	pix := make([]byte, w*h*4)
+	if _, _, _, ok := vk.Readback(pix); !ok {
+		t.Fatal("Readback failed")
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+
+	at := func(x, y int) [4]byte {
+		o := (y*w + x) * 4
+		return [4]byte{pix[o], pix[o+1], pix[o+2], pix[o+3]}
+	}
+
+	// SnapText: (10.4, 10.6) snaps to (10, 11) -> pixel (10, 11) is solid white (255), pixel (10, 10) is black (0).
+	if p := at(10, 10); p[0] != 0 {
+		t.Fatalf("expected snapped glyph to leave row 10 empty, got %v", p)
+	}
+	if p := at(10, 11); p[0] != 255 || p[1] != 255 || p[2] != 255 {
+		t.Fatalf("expected snapped glyph crisp white at (10,11), got %v", p)
+	}
+
+	// Tinted colored glyphs: InlineColor (60,180,90) and ParamID (204,51,230).
+	if p := at(21, 11); p[0] != 60 || p[1] != 180 || p[2] != 90 || p[3] != 255 {
+		t.Fatalf("inline-tinted colored glyph got %v, want [60 180 90 255]", p)
+	}
+	if p := at(29, 11); math.Abs(float64(p[0])-204) > 2 || math.Abs(float64(p[1])-51) > 2 || math.Abs(float64(p[2])-230) > 2 {
+		t.Fatalf("param-tinted colored glyph got %v, want ~[204 51 230 255]", p)
+	}
+
+	// Nearest vs Linear checkerboard: at (11, 28) (right next to quadrant seam x=12), nearest stays pure red (255,0,0),
+	// whereas linear at (31, 28) (right next to seam x=32) blends red+green!
+	nearPx := at(11, 28)
+	linPx := at(31, 28)
+	if nearPx[0] != 255 || nearPx[1] != 0 || nearPx[2] != 0 {
+		t.Fatalf("PrimFlagFilterNearest leaked across seam at (11,28): %v", nearPx)
+	}
+	if linPx[1] == 0 || linPx[0] == 255 {
+		t.Fatalf("expected linear filtering blend near seam at (31,28), got %v", linPx)
+	}
+
+	// FormatA8 white-alpha swizzle over black background: untinted cov=128 -> [128,128,128,255], tinted blue -> ~[26,51,128,255].
+	a8U := at(50, 28)
+	if math.Abs(float64(a8U[0])-128) > 2 || math.Abs(float64(a8U[1])-128) > 2 || math.Abs(float64(a8U[2])-128) > 2 {
+		t.Fatalf("FormatA8 untinted white-alpha got %v, want ~[128 128 128 255]", a8U)
+	}
+	a8T := at(62, 28)
+	if math.Abs(float64(a8T[0])-26) > 2 || math.Abs(float64(a8T[1])-51) > 2 || math.Abs(float64(a8T[2])-128) > 2 {
+		t.Fatalf("FormatA8 tinted white-alpha got %v, want ~[26 51 128 255]", a8T)
+	}
+
+	// 4-corner radii on img4Corner at (70, 24, 20, 20):
+	// TL (70, 24) & BR (89, 43) are sharp (radius 0 -> orange), TR (89, 24) & BL (70, 43) are rounded out (black).
+	if p := at(70, 24); p[0] < 200 {
+		t.Fatalf("expected sharp TL corner (r=0) at (70,24), got %v", p)
+	}
+	if p := at(89, 43); p[0] < 200 {
+		t.Fatalf("expected sharp BR corner (r=0) at (89,43), got %v", p)
+	}
+	if p := at(89, 24); p[0] > 5 {
+		t.Fatalf("expected rounded TR corner (r=10) clipped at (89,24), got %v", p)
+	}
+	if p := at(70, 43); p[0] > 5 {
+		t.Fatalf("expected rounded BL corner (r=8) clipped at (70,43), got %v", p)
+	}
+}
+
+func TestVulkanBufferAgeAndZeroDamageDirtyFlush(t *testing.T) {
+	const w, h = 64, 64
+	dev := requireVulkanDevice(t, true)
+	defer dev.Close()
+
+	vk, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vk.Destroy()
+
+	// 1. Offscreen BufferAge lifecycle: 0 -> 1 -> Resize -> 0 -> 1.
+	if age := vk.BufferAge(); age != 0 {
+		t.Fatalf("initial offscreen BufferAge = %d, want 0", age)
+	}
+
+	// Verify per-swapchain-image age tracking logic across 3 images.
+	wsiMock := &Renderer{
+		dev: dev,
+		wsi: vkSwapchainState{
+			swapchain:  1,
+			images:     []vkImage{1, 2, 3},
+			layouts:    []uint32{vkImageLayoutPresentSrcKHR, vkImageLayoutPresentSrcKHR, vkImageLayoutPresentSrcKHR},
+			lastFrames: []uint64{0, 0, 0},
+		},
+	}
+	if age := wsiMock.BufferAge(); age != 0 {
+		t.Fatalf("WSI initial BufferAge = %d, want 0", age)
+	}
+	wsiMock.frameSeq.Store(2)
+	wsiMock.wsi.lastFrames[0] = 1
+	wsiMock.wsi.lastFrames[1] = 2
+	if age := wsiMock.BufferAge(); age != 0 {
+		t.Fatalf("WSI BufferAge with unseen image 2 = %d, want 0", age)
+	}
+	wsiMock.frameSeq.Store(3)
+	wsiMock.wsi.lastFrames[2] = 3
+	if age := wsiMock.BufferAge(); age != 3 {
+		t.Fatalf("WSI steady triple-buffered BufferAge = %d, want 3", age)
+	}
+	clear(wsiMock.wsi.lastFrames)
+	if age := wsiMock.BufferAge(); age != 0 {
+		t.Fatalf("WSI BufferAge after clear = %d, want 0", age)
+	}
+
+	// 2. Render frame 1, then mutate params/brushes/clips/layers/slab/atlas/images on a 0-damage frame.
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+	gSlot, _ := maskAtlas.Alloc(4, 4, 1)
+	maskPix := make([]byte, 16)
+	for i := range maskPix {
+		maskPix[i] = 20
+	}
+	maskAtlas.Put(gSlot, maskPix, 4)
+
+	imgs := gpu.NewImageCache(1 << 20)
+	imgPix := make([]byte, 4*4*4)
+	for i := 0; i < len(imgPix); i += 4 {
+		imgPix[i+0] = 10
+		imgPix[i+3] = 255
+	}
+	imgs.Put(1, 4, 4, 16, gpu.FormatRGBA8Premul, imgPix)
+
+	sc := scene.NewScene(nil)
+	pColor, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.1, 0.1, 0.1, 1}})
+	bID, _ := sc.Brushes().Alloc(scene.BrushGPU{
+		Kind:   scene.BrushLinearGradient,
+		P1:     [2]float32{10, 0},
+		Color0: [4]float32{0.1, 0.1, 0.1, 1},
+		Color1: [4]float32{0.1, 0.1, 0.1, 1},
+		Stops:  [2]float32{0, 1},
+	})
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	clipLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		Opacity:    1,
+		Transform:  scene.IdentityTransform(),
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 64, H: 64},
+	})
+
+	cRect := sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(0, 0, 0, 255)),
+		scene.RectPrimitive(0, 4, 4, 8, 8, [4]float32{}, 0, pColor, 0),
+		scene.GradientRectPrimitive(0, 16, 4, 8, 8, [4]float32{}, 0, bID, 0),
+		scene.GlyphPrimitive(0, scene.AtlasMask, uint16(gSlot.Page), 28, 4, 4, 4, float32(gSlot.X), float32(gSlot.Y), 4, 4, 0, pColor),
+		scene.ImagePrimitive(0, 1, 36, 4, 8, 8, 0, 0, 1, 1, 0, 0),
+	})
+	sc.AllocChunk(clipLayer, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(clipLayer, 48, 4, 8, 8, [4]float32{}, 0, scene.PackRGBA8(200, 100, 50, 255)),
+	})
+
+	res := gpu.Resources{MaskAtlas: maskAtlas, Images: imgs}
+	plan1 := sc.Compile(image.Rect(0, 0, w, h), 1, vk.BufferAge())
+	if _, err := vk.Render(plan1, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := vk.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if age := vk.BufferAge(); age != 1 {
+		t.Fatalf("offscreen BufferAge after render = %d, want 1", age)
+	}
+
+	// Mutate everything, then construct an explicit 0-damage FramePlan carrying those dirty spans!
+	sc.Params().SetColor(pColor, [4]float32{0.9, 0.2, 0.2, 1})
+	sc.Brushes().Set(bID, scene.BrushGPU{
+		Kind:   scene.BrushLinearGradient,
+		P1:     [2]float32{10, 0},
+		Color0: [4]float32{0.2, 0.9, 0.2, 1},
+		Color1: [4]float32{0.2, 0.9, 0.2, 1},
+		Stops:  [2]float32{0, 1},
+	})
+	sc.Layers().SetOpacity(clipLayer, 0.5)
+	sc.UpdateChunk(cRect, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(0, 0, 0, 255)),
+		scene.RectPrimitive(0, 4, 4, 8, 8, [4]float32{}, 0, pColor, 0),
+		scene.GradientRectPrimitive(0, 16, 4, 8, 8, [4]float32{}, 0, bID, 0),
+		scene.GlyphPrimitive(0, scene.AtlasMask, uint16(gSlot.Page), 28, 4, 4, 4, float32(gSlot.X), float32(gSlot.Y), 4, 4, 0, pColor),
+		scene.ImagePrimitive(0, 1, 36, 4, 8, 8, 0, 0, 1, 1, 0, 0),
+	})
+	for i := range maskPix {
+		maskPix[i] = 255
+	}
+	maskAtlas.Put(gSlot, maskPix, 4)
+	for i := 0; i < len(imgPix); i += 4 {
+		imgPix[i+0] = 20
+		imgPix[i+1] = 220
+		imgPix[i+2] = 240
+		imgPix[i+3] = 255
+	}
+	imgs.Put(1, 4, 4, 16, gpu.FormatRGBA8Premul, imgPix)
+
+	planZero := sc.Compile(image.Rect(0, 0, w, h), 1, vk.BufferAge())
+	// Force 0-damage on planZero so we specifically test the 0-damage pending-dirty upload flush!
+	planZero.FullDamage = false
+	planZero.DamageRects = nil
+	planZero.DamageUnion = image.Rectangle{}
+
+	stZero, err := vk.Render(planZero, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stZero.StagedCopies == 0 || stZero.UploadedBytes == 0 {
+		t.Fatalf("expected 0-damage frame to flush atlas/image uploads, got %+v", stZero)
+	}
+	if err := vk.Present(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Frame 3: render damage ONLY with NO dirty spans on plan3 (proving Frame 2 actually flushed them!).
+	plan3 := *planZero
+	plan3.SlabDirty = nil
+	plan3.ParamDirty = nil
+	plan3.BrushDirty = nil
+	plan3.LayerDirty = nil
+	plan3.LayersDirty = false
+	plan3.ClipsDirty = false
+	plan3.SlabReallocated = false
+	plan3.DamageRects = []image.Rectangle{image.Rect(0, 0, w, 16)}
+	if _, err := vk.Render(&plan3, res); err != nil {
+		t.Fatal(err)
+	}
+	pix := make([]byte, w*h*4)
+	if _, _, _, ok := vk.Readback(pix); !ok {
+		t.Fatal("Readback failed")
+	}
+	at := func(x, y int) [4]byte {
+		o := (y*w + x) * 4
+		return [4]byte{pix[o], pix[o+1], pix[o+2], pix[o+3]}
+	}
+	if p := at(6, 6); p[0] < 220 {
+		t.Fatalf("0-damage ParamDirty dropped: (6,6)=%v", p)
+	}
+	if p := at(18, 6); p[1] < 220 {
+		t.Fatalf("0-damage BrushDirty dropped: (18,6)=%v", p)
+	}
+	if p := at(30, 6); p[0] < 220 {
+		t.Fatalf("0-damage AtlasSync dropped: (30,6)=%v", p)
+	}
+	if p := at(40, 8); p[1] < 200 || p[2] < 220 {
+		t.Fatalf("0-damage ImageCache upload dropped: (40,8)=%v", p)
+	}
+	if p := at(50, 8); math.Abs(float64(p[0])-100) > 4 {
+		t.Fatalf("0-damage LayerDirty dropped: (50,8)=%v, want R~100", p)
+	}
+
+	// Resize resets offscreen BufferAge back to 0.
+	if err := vk.Resize(80, 80, 1); err != nil {
+		t.Fatal(err)
+	}
+	if age := vk.BufferAge(); age != 0 {
+		t.Fatalf("offscreen BufferAge after Resize = %d, want 0", age)
 	}
 	if errs := dev.ValidationErrors(); errs != 0 {
 		t.Fatalf("Vulkan validation errors = %d, want 0", errs)

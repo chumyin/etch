@@ -1,4 +1,5 @@
 #version 450
+#define HAS_CLIP_BUF 1
 #include "common.glsl"
 
 layout(std430, set = 0, binding = 0) readonly buffer PrimBuf  { PrimitiveGPU prims[]; };
@@ -34,7 +35,7 @@ void main() {
     LayerGPU layer = layers[prim_layer_id(p)];
     float scale = u.scale;
 
-    float clip_cov = eval_layer_clip(layer, scale, v_world_px) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, scale, v_world_px, u.clip_count) * layer.opacity;
     if (clip_cov <= 0.0) {
         discard;
     }

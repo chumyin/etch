@@ -12,6 +12,8 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+
+	"github.com/ekesti/etch/internal/gpu"
 )
 
 var (
@@ -281,6 +283,9 @@ func (c *callScratch) call10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr)
 func vkErr(op string, res vkResult) error {
 	if res >= 0 {
 		return nil
+	}
+	if res == vkErrorDeviceLost {
+		return fmt.Errorf("vulkan: %s failed (VkResult=%d): %w", op, res, gpu.ErrDeviceLost)
 	}
 	return fmt.Errorf("vulkan: %s failed (VkResult=%d)", op, res)
 }

@@ -33,6 +33,15 @@ void main() {
 
     vec2 world_dip = transform_pt(layer, lx, ly);
     vec2 world_px = world_dip * scale;
+    if (prim_kind(p) == PRIM_KIND_GLYPH &&
+        (prim_flags(p) & PRIM_FLAG_SNAP_TEXT) != 0u &&
+        (layer_flags(layer) & LAYER_FLAG_SNAP_TEXT) != 0u &&
+        abs(layer.t1) < 1e-6 && abs(layer.t2) < 1e-6 &&
+        layer.t0 >= 0.0 && layer.t3 >= 0.0) {
+        vec2 origin_px = transform_pt(layer, p.bounds.x, p.bounds.y) * scale;
+        vec2 snapped_px = floor(origin_px + 0.5);
+        world_px += snapped_px - origin_px;
+    }
 
     float ndc_x = (world_px.x / u.viewport_w) * 2.0 - 1.0;
     float ndc_y = (world_px.y / u.viewport_h) * 2.0 - 1.0;
