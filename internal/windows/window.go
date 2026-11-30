@@ -4,7 +4,6 @@ package windows
 
 import (
 	"errors"
-	"log"
 	"unsafe"
 
 	"github.com/ekesti/etch/internal/platform"
@@ -189,7 +188,6 @@ func (b *Backend) NewWindow(o *platform.WindowOptions, h platform.WindowHandler)
 	if o.Vibrancy != "" {
 		w.SetVibrancy(o.Vibrancy)
 	}
-	w.applyTransparentFramePolicy()
 	if b.icon != 0 {
 		w.setIcon(b.icon)
 	}
@@ -452,14 +450,6 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 		return r, true
 	}
 	switch m {
-	case wmNCPaint:
-		if w.plainTransparentFrame() {
-			return 0, true
-		}
-	case wmNCActivate:
-		if w.plainTransparentFrame() {
-			return 1, true
-		}
 	case wmClose:
 		if w.h.ShouldClose() {
 			w.destroy()
@@ -483,6 +473,13 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 	case wmShowWindow:
 		if inputRegionShown != nil {
 			inputRegionShown(w, wp != 0)
+		}
+		if lp == 0 && w.surface != nil && w.state != sizeMinimized {
+			kind := platform.SurfaceHidden
+			if wp != 0 {
+				kind = platform.SurfaceShown
+			}
+			w.surface.send(platform.SurfaceEvent{Kind: kind})
 		}
 		return 0, false
 	case wmMove:
@@ -1303,7 +1300,6 @@ func (w *window) updateLayered() {
 // along the top of the client area.
 func (w *window) SetHasShadow(v bool) {
 	w.shadow = v
-	w.applyTransparentFramePolicy()
 	if !w.captionless() || w.vibrancy != "" {
 		return
 	}
@@ -1312,27 +1308,6 @@ func (w *window) SetHasShadow(v bool) {
 		m.Top = 1 // a frame the size of a pixel brings the shadow back
 	}
 	procDwmExtendFrameIntoClientArea.Call(w.hwnd, uintptr(unsafe.Pointer(&m)))
-}
-
-// Transparent web overlays keep native sizing borders for hit testing, but a
-// shadowless frameless window must not draw DWM or GDI decorations over them.
-func (w *window) plainTransparentFrame() bool {
-	return w.frameless && w.opts.Transparent && !w.opts.Surface && w.vibrancy == "" && !w.shadow
-}
-
-func (w *window) applyTransparentFramePolicy() {
-	if !w.frameless || !w.opts.Transparent || w.opts.Surface {
-		return
-	}
-	policy := int32(0) // DWMNCRP_USEWINDOWSTYLE
-	if w.plainTransparentFrame() {
-		policy = 1 // DWMNCRP_DISABLED
-	}
-	const dwmwaNCRenderingPolicy = 2
-	hr, _, _ := procDwmSetWindowAttribute.Call(w.hwnd, dwmwaNCRenderingPolicy, uintptr(unsafe.Pointer(&policy)), 4)
-	if failed(hr) {
-		log.Print(hresultError("setting the transparent window frame policy", hr))
-	}
 }
 
 func (w *window) HasShadow() bool { return w.shadow }
@@ -1406,7 +1381,6 @@ func (w *window) buttonsDark() bool {
 
 func (w *window) SetVibrancy(material string) {
 	w.vibrancy = material
-	w.applyTransparentFramePolicy()
 	backdrop := backdropFor(material)
 	w.extendGlass(true)
 	procDwmSetWindowAttribute.Call(w.hwnd, dwmwaSystemBackdropType, uintptr(unsafe.Pointer(&backdrop)), 4)

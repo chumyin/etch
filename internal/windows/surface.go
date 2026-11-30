@@ -490,9 +490,8 @@ var awaitComposition = func() {
 func (s *surface) FirstFrame() { s.drawn = true }
 
 var (
-	_ platform.RenderHost  = (*surface)(nil)
-	_ platform.Surface     = (*surface)(nil)
-	_ platform.RefreshHost = (*surface)(nil)
+	_ platform.RenderHost = (*surface)(nil)
+	_ platform.Surface    = (*surface)(nil)
 )
 
 // drawHidden draws a frame no WM_PAINT asks for. The content's first frame
@@ -525,9 +524,8 @@ func (s *surface) drawNow() {
 }
 
 // Occluded reports whether nothing of the window shows on screen: while it
-// is minimized. Windows covered by others, or on another virtual desktop,
-// show.
-func (s *surface) Occluded() bool { return s.w.state == sizeMinimized }
+// is minimized or hidden.
+func (s *surface) Occluded() bool { return s.w.state == sizeMinimized || !s.w.IsVisible() }
 
 // RefreshRate returns the refresh rate of the monitor showing the window,
 // in its current display mode.
@@ -567,9 +565,6 @@ func (s *surface) RefreshRate() float64 {
 	s.cachedRefreshValid = true
 	return s.cachedRefresh
 }
-
-// AwaitRefresh returns once DWM composes its next frame (DwmFlush).
-func (s *surface) AwaitRefresh() { procDwmFlush.Call() }
 
 // SetBackground keeps a brush of the content's background, for the window
 // to show where it grew before the surface's frame of its new size shows.
@@ -958,17 +953,6 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		// resized.
 		s.drawNow()
 		return 0, true
-	case wmDpiChanged:
-		if s.w != nil && s.w.hwnd != 0 {
-			s.cachedDPI = dpiOf(s.w.hwnd)
-		}
-		s.cachedRefresh = 0
-		s.cachedRefreshValid = false
-		return 0, false
-	case wmDisplayChange:
-		s.cachedRefresh = 0
-		s.cachedRefreshValid = false
-		return 0, false
 	case wmPointerDown, wmPointerUpdate, wmPointerUp:
 		if s.pointerMessage(m, wp) {
 			// A finger the gesture follows, of which DefWindowProc makes

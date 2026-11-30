@@ -274,7 +274,6 @@ func (w *window) cleanup() {
 	}
 	w.closed = true
 	delete(w.b.windows, w.id)
-	w.leaveFlyout()
 	w.b.flyouts = slices.DeleteFunc(w.b.flyouts, func(x *window) bool { return x == w })
 	dropOwner(w.owner)
 	if w.accel != 0 {
@@ -476,10 +475,13 @@ func (w *window) Show() {
 	if w.layer {
 		w.layerKeyboard(true)
 	}
-	w.enterFlyout()
+	wasVisible := gtkWidgetGetVisible(w.win)
 	w.willShow()
 	gtkWidgetShow(w.win)
 	gtkWindowPresent(w.win)
+	if !wasVisible && w.surface != nil && w.state&stateIconified == 0 {
+		w.surface.send(platform.SurfaceEvent{Kind: platform.SurfaceShown})
+	}
 }
 
 func (w *window) ShowInactive() {
@@ -490,9 +492,12 @@ func (w *window) ShowInactive() {
 	if w.layer {
 		w.layerKeyboard(false)
 	}
-	w.enterFlyout()
+	wasVisible := gtkWidgetGetVisible(w.win)
 	w.willShow()
 	gtkWidgetShow(w.win)
+	if !wasVisible && w.surface != nil && w.state&stateIconified == 0 {
+		w.surface.send(platform.SurfaceEvent{Kind: platform.SurfaceShown})
+	}
 }
 
 // willShow makes Bounds report where GTK asks for a window about to show
@@ -516,18 +521,20 @@ func (w *window) Hide() {
 		return
 	}
 	if s := w.surface; s != nil && s.drawing() {
-		// Hiding releases the GL context of the area, which GTK still
-		// paints once the frame returns (#680): hide the window after,
-		// before the next events (G_PRIORITY_HIGH), as Close destroys it.
+		// Hiding while drawing defers until the frame returns: hide the window
+		// before subsequent events (G_PRIORITY_HIGH).
 		if !w.hiding {
 			w.hiding = true
 			gIdleAddFull(-100, cbHideLater, ptr(w.id), 0)
 		}
 		return
 	}
+	wasVisible := gtkWidgetGetVisible(w.win)
 	w.hiding = false
 	gtkWidgetHide(w.win)
-	w.leaveFlyout()
+	if wasVisible && w.surface != nil && w.state&stateIconified == 0 {
+		w.surface.send(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
+	}
 }
 
 func (w *window) IsVisible() bool { return gtkWidgetGetVisible(w.win) && !w.hiding }
@@ -538,13 +545,16 @@ func (w *window) Focus() {
 		w.showFlyout(w.flyout.Focusable)
 		return
 	}
-	w.enterFlyout()
 	w.b.dismissFlyouts(w)
 	if w.layer {
 		w.layerKeyboard(true)
 	}
+	wasVisible := gtkWidgetGetVisible(w.win)
 	w.willShow() // presenting shows a hidden window
 	gtkWindowPresent(w.win)
+	if !wasVisible && w.surface != nil && w.state&stateIconified == 0 {
+		w.surface.send(platform.SurfaceEvent{Kind: platform.SurfaceShown})
+	}
 }
 
 func (w *window) Blur()           {}

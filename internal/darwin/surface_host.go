@@ -73,6 +73,9 @@ func (s *surface) Native() platform.SurfaceNative {
 	var layer id
 	if s.view != 0 {
 		layer = send(s.view, "layer")
+		if s.metal == 0 {
+			s.ensureMetalLayer()
+		}
 	}
 	return platform.SurfaceNative{
 		View:       uintptr(s.view),
@@ -105,7 +108,7 @@ func (s *surface) Size() (float64, float64, float64) {
 }
 
 func (s *surface) Caps() platform.HostCaps {
-	caps := platform.CapEmbeddedViews | platform.CapCompositorTree | platform.CapMetalLayer
+	caps := platform.CapEmbeddedViews | platform.CapMetalLayer | platform.CapImmediateFrames
 	if s.link != 0 {
 		caps |= platform.CapDisplayLink | platform.CapFrameRateControl
 	}
@@ -118,11 +121,11 @@ func (s *surface) Caps() platform.HostCaps {
 	return caps
 }
 
-// EnsureMetalLayer lazily creates and attaches a dedicated CAMetalLayer
+// ensureMetalLayer lazily creates and attaches a dedicated CAMetalLayer
 // sublayer under the root CALayer and returns its handle. Software rendering
 // (PresentPixels) continues to set CGImage contents on the root CALayer when
 // no Metal layer is requested.
-func (s *surface) EnsureMetalLayer() uintptr {
+func (s *surface) ensureMetalLayer() uintptr {
 	if s.metal != 0 {
 		return uintptr(s.metal)
 	}
@@ -156,35 +159,6 @@ func (s *surface) EnsureMetalLayer() uintptr {
 	return uintptr(s.metal)
 }
 
-// SetMetalLayer caches an externally created CAMetalLayer (or clears it with 0)
-// so frame-time queries and resize synchronization use it directly without
-// scanning sublayers.
-func (s *surface) SetMetalLayer(layer uintptr) {
-	next := id(layer)
-	if s.metal == next {
-		return
-	}
-	if s.metal != 0 {
-		if s.metalOwned {
-			send(s.metal, "removeFromSuperlayer")
-		}
-		release(s.metal)
-	}
-	s.metal = retain(next)
-	s.metalOwned = false
-	if s.metal != 0 && s.view != 0 {
-		s.syncMetalGeometry()
-		if s.opaqueSet {
-			send(s.metal, "setOpaque:", boolArg(s.opaque))
-		}
-	}
-}
-
-// metalLayer returns the cached CAMetalLayer, or 0 without one.
-func (s *surface) metalLayer() id {
-	return s.metal
-}
-
 // syncMetalGeometry updates the dedicated CAMetalLayer's frame and backing
 // scale synchronously inside a non-animated Core Animation transaction.
 func (s *surface) syncMetalGeometry() {
@@ -196,15 +170,6 @@ func (s *surface) syncMetalGeometry() {
 	msgSetRect(s.metal, sel("setFrame:"), msgRect(s.view, sel("bounds")))
 	msgSetFloat(s.metal, sel("setContentsScale:"), s.scale())
 	send(class("CATransaction"), "commit")
-}
-
-// presentsWithTransaction reports whether the GPU renderer's CAMetalLayer
-// presents with Core Animation's transaction (internal/gpu/metal), as it
-// does the frames that change it: the frame drawn last then takes a
-// drawable until the transaction commits.
-func (s *surface) presentsWithTransaction() bool {
-	l := s.metalLayer()
-	return l != 0 && sendBool(l, "presentsWithTransaction")
 }
 
 func (s *surface) RequestFrame(urgency platform.FrameUrgency) {
@@ -349,7 +314,7 @@ func (s *surface) pauseLink(link id) {
 // (SurfaceShown), still draws: the frame waiting draws it, rather than
 // none, which would stop what moves for good.
 func (s *surface) drawSoon() {
-	s.soonAfter = s.lastFrame
+	s.soonSeq = s.frameSeq
 	if s.soon {
 		return
 	}
@@ -358,15 +323,7 @@ func (s *surface) drawSoon() {
 		s.soon = false
 		// A frame drawn since the last ask, as a resize's, drew what
 		// this one would.
-		if s.w.b.surfaceOf(s.view) != s || s.lastFrame != s.soonAfter {
-			return
-		}
-		if s.link != 0 && s.resized && s.presentsWithTransaction() {
-			// A frame for a new size after one presented with the
-			// transaction, drawn in a pass of its own, does not show
-			// (updateLayer): the link's next tick draws it.
-			s.lastFrame = time.Now()
-			s.RequestFrame(platform.FramePaced)
+		if s.w.b.surfaceOf(s.view) != s || s.frameSeq != s.soonSeq {
 			return
 		}
 		s.frameNow(false)
@@ -417,6 +374,7 @@ func (s *surface) frameWithTiming(paced bool, ts, targetPresent, refreshPeriod t
 	s.resized = false
 	s.framePass = caPass
 	armPass()
+	s.frameSeq++
 	s.lastFrame = time.Now()
 	s.maybeRetireAccess()
 	s.deferred = s.send(platform.SurfaceEvent{
@@ -469,7 +427,8 @@ func (s *surface) handleUpdateLayer() {
 	// live resize, as zooming animates it, displays the view for
 	// each of its sizes within one pass of the run loop,
 	// committing each: those frames draw at once too.
-	if send(s.view, "inLiveResize") == 0 && (s.resized && s.presentsWithTransaction() || !s.resized && s.framePass == caPass) {
+	if send(s.view, "inLiveResize") == 0 && !s.resized && s.framePass == caPass {
+		s.frameSeq++
 		s.lastFrame = time.Now()
 		s.RequestFrame(platform.FramePaced)
 		return
@@ -587,22 +546,11 @@ func (s *surface) PresentPixels(pix []byte, stride, width, height int) {
 	cfRelease(data)
 }
 
-// SyncCompositor diffs promoted OS compositor layers against the previously
-// committed list with zero allocations on unchanged frames. Supported layer
-// kinds (vibrancy and embedded native views) are accepted; any unsupported kind
-// returns false so callers fall back to GPU rendering.
+// SyncCompositor diffs layer state cleanly with zero allocations and falls back
+// to GPU rendering (returns false) for promoted layers until Darwin native
+// NSVisualEffectView/CALayer promotion is implemented.
 func (s *surface) SyncCompositor(layers []platform.CompositorLayer) bool {
-	if !s.compState.Sync(layers) {
-		return s.compAccepted
-	}
-	for i := range layers {
-		switch layers[i].Kind {
-		case platform.CompositorVibrancy, platform.CompositorNativeView:
-		default:
-			s.compAccepted = false
-			return false
-		}
-	}
-	s.compAccepted = true
-	return true
+	s.compState.Sync(layers)
+	s.compAccepted = len(layers) == 0
+	return s.compAccepted
 }

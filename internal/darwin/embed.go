@@ -18,9 +18,10 @@ import (
 // is a child view hosted inside a clip view and pane under the surface,
 // scaled and clipped to its content placement.
 
-// nsViewMinYMargin is NSViewMinYMargin: the margin below a view grows,
-// which keeps its distance to the top of an unflipped superview.
+// nsViewMinYMargin is NSViewMinYMargin, for addSubview:positioned:relativeTo:.
 const nsViewMinYMargin = 8
+
+var _ platform.ViewSurface = (*surface)(nil)
 
 // EmbedView puts a view of a native module under the surface, which places
 // and clips it alongside the UI.

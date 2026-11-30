@@ -185,27 +185,18 @@ func (w *window) modalChild() *window {
 	return nil
 }
 
-// flyoutParent returns the flyout w is modal to, or nil.
-func (w *window) flyoutParent() *window {
-	if p, ok := w.opts.Parent.(*window); ok && p != nil && w.opts.Modal && p.opts.Flyout != nil && !p.closed {
-		return p
-	}
-	return nil
-}
-
-// enterFlyout and leaveFlyout are no-ops on Wayland, where the compositor
-// manages popup grabs directly.
-func (w *window) enterFlyout() {}
-func (w *window) leaveFlyout() {}
-
 // hideFlyout hides a flyout, and lets the grab of a focusable one go.
 func (w *window) hideFlyout() {
+	wasVisible := gtkWidgetGetVisible(w.win)
 	w.ungrab()
 	w.b.flyouts = slices.DeleteFunc(w.b.flyouts, func(x *window) bool { return x == w })
 	if gtkWidgetGetMapped(w.win) {
 		w.unmaps++ // its unmap event comes later, maybe once it shows again
 	}
 	gtkWidgetHide(w.win)
+	if wasVisible && w.surface != nil && w.state&stateIconified == 0 {
+		w.surface.send(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
+	}
 }
 
 // closePopupsAbove closes the popups above parent, the topmost first, as

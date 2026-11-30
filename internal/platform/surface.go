@@ -87,88 +87,7 @@ type TextInputState struct {
 	// composed, as winit's set_ime_allowed(false). Browsers cannot turn
 	// input methods off, and ignore it.
 	NoInputMethod bool
-	// Traits describe the input to on-screen keyboards.
-	Traits TextTraits
-	// ShowKeyboard counts the requests for the on-screen keyboard to show,
-	// as a finger taps the input again after the keyboard was dismissed
-	// while it kept the focus.
-	ShowKeyboard uint32
 }
-
-// TextTraits describe a text input to on-screen keyboards, as phones have.
-// Other platforms ignore them. Zero values are the keyboard's defaults.
-type TextTraits struct {
-	Keyboard    KeyboardKind
-	ReturnKey   ReturnKeyKind
-	Capitalize  CapitalizeKind
-	Autocorrect AutocorrectKind
-	Autofill    AutofillKind
-	// Multiline and Secure tell a text area and a password field.
-	Multiline, Secure bool
-}
-
-// KeyboardKind is the layout of an on-screen keyboard.
-type KeyboardKind uint8
-
-const (
-	KeyboardDefault KeyboardKind = iota
-	KeyboardEmail
-	KeyboardNumber
-	KeyboardDecimal
-	KeyboardPhone
-	KeyboardURL
-	KeyboardSearch
-)
-
-// ReturnKeyKind is what the return key of an on-screen keyboard says.
-type ReturnKeyKind uint8
-
-const (
-	ReturnDefault ReturnKeyKind = iota
-	ReturnDone
-	ReturnGo
-	ReturnNext
-	ReturnSearch
-	ReturnSend
-)
-
-// CapitalizeKind is what an on-screen keyboard capitalizes.
-type CapitalizeKind uint8
-
-const (
-	CapitalizeDefault CapitalizeKind = iota
-	CapitalizeNone
-	CapitalizeWords
-	CapitalizeSentences
-	CapitalizeCharacters
-)
-
-// AutocorrectKind is whether an on-screen keyboard corrects what is typed.
-type AutocorrectKind uint8
-
-const (
-	AutocorrectDefault AutocorrectKind = iota
-	AutocorrectOn
-	AutocorrectOff
-)
-
-// AutofillKind names what an input holds, for the system's passwords and
-// contacts.
-type AutofillKind uint8
-
-const (
-	AutofillNone AutofillKind = iota
-	AutofillUsername
-	AutofillPassword
-	AutofillNewPassword
-	AutofillOneTimeCode
-	AutofillEmail
-	AutofillName
-	AutofillPhone
-	AutofillAddress
-	AutofillPostalCode
-	AutofillCreditCard
-)
 
 // SurfaceNative holds the native objects of a Surface.
 type SurfaceNative struct {
@@ -195,11 +114,6 @@ type RectF struct{ X, Y, W, H float64 }
 func (r RectF) Contains(x, y float64) bool {
 	return x >= r.X && y >= r.Y && x < r.X+r.W && y < r.Y+r.H
 }
-
-// Insets are how far in from each edge of a surface its content is
-// covered, in DIPs: by the system's bars, a display's cutout or rounded
-// corners, or the keyboard (phones).
-type Insets struct{ Top, Left, Bottom, Right float64 }
 
 // SurfaceEventKind is the kind of a SurfaceEvent.
 type SurfaceEventKind uint8

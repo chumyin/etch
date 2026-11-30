@@ -126,11 +126,6 @@ func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
 	nat := host.Native()
 	layerPtr := nat.MetalLayer
 	if layerPtr == 0 {
-		if mlHost, ok := host.(interface{ EnsureMetalLayer() uintptr }); ok {
-			layerPtr = mlHost.EnsureMetalLayer()
-		}
-	}
-	if layerPtr == 0 {
 		return nil, fmt.Errorf("metal: RenderHost does not expose a CAMetalLayer")
 	}
 

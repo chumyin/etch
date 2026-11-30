@@ -128,9 +128,12 @@ func TestRenderHostAndCompositorCaps(t *testing.T) {
 	}
 
 	caps := s.Caps()
-	wantBase := platform.CapEmbeddedViews | platform.CapCompositorTree | platform.CapMetalLayer
+	wantBase := platform.CapEmbeddedViews | platform.CapMetalLayer | platform.CapImmediateFrames
 	if !caps.Has(wantBase) {
 		t.Fatalf("Caps() = %#x, missing base caps %#x", caps, wantBase)
+	}
+	if caps.Has(platform.CapCompositorTree) {
+		t.Fatalf("Caps() unexpectedly set CapCompositorTree before Darwin native layer promotion: %#x", caps)
 	}
 	if caps.Has(platform.CapDisplayLink) || caps.Has(platform.CapFrameRateControl) {
 		t.Fatalf("Caps() without display link unexpectedly set link caps: %#x", caps)
@@ -322,7 +325,11 @@ func TestSetResidencyTransitions(t *testing.T) {
 func TestSyncCompositorZeroAllocAndFallback(t *testing.T) {
 	s := &surface{w: &window{}}
 
-	supported := []platform.CompositorLayer{
+	if !s.SyncCompositor(nil) {
+		t.Fatal("SyncCompositor(nil) returned false, want true")
+	}
+
+	layers := []platform.CompositorLayer{
 		{
 			ID:      1,
 			Kind:    platform.CompositorVibrancy,
@@ -339,52 +346,20 @@ func TestSyncCompositorZeroAllocAndFallback(t *testing.T) {
 		},
 	}
 
-	if !s.SyncCompositor(supported) {
-		t.Fatal("SyncCompositor rejected supported vibrancy + native view layers")
+	// Unpromoted layers currently fall back cleanly to GPU rendering (false) with zero allocs.
+	if s.SyncCompositor(layers) {
+		t.Fatal("SyncCompositor unexpectedly claimed native promotion")
 	}
-
-	// Unchanged layer list must take the fast path with zero allocations.
 	allocs := testing.AllocsPerRun(100, func() {
-		if !s.SyncCompositor(supported) {
-			t.Fatal("unchanged SyncCompositor returned false")
+		if s.SyncCompositor(layers) {
+			t.Fatal("unchanged rejected SyncCompositor returned true")
 		}
 	})
 	if allocs != 0 {
 		t.Fatalf("unchanged SyncCompositor allocs = %v, want 0", allocs)
 	}
-
-	// Unsupported video layer triggers GPU fallback (false).
-	withVideo := []platform.CompositorLayer{
-		supported[0],
-		{ID: 3, Kind: platform.CompositorVideo, Opacity: 1},
-	}
-	if s.SyncCompositor(withVideo) {
-		t.Fatal("SyncCompositor accepted unsupported CompositorVideo layer")
-	}
-	// Unchanged rejected state remains false with zero allocations.
-	allocs = testing.AllocsPerRun(100, func() {
-		if s.SyncCompositor(withVideo) {
-			t.Fatal("unchanged rejected SyncCompositor returned true")
-		}
-	})
-	if allocs != 0 {
-		t.Fatalf("unchanged rejected SyncCompositor allocs = %v, want 0", allocs)
-	}
-
-	// Unsupported idle animation layer also triggers GPU fallback (false).
-	withIdleAnim := []platform.CompositorLayer{
-		{ID: 4, Kind: platform.CompositorIdleAnim, Opacity: 1},
-	}
-	if s.SyncCompositor(withIdleAnim) {
-		t.Fatal("SyncCompositor accepted unsupported CompositorIdleAnim layer")
-	}
-
-	// Returning to empty or supported layers accepts promotion again.
 	if !s.SyncCompositor(nil) {
 		t.Fatal("SyncCompositor(nil) returned false, want true")
-	}
-	if !s.SyncCompositor(supported) {
-		t.Fatal("SyncCompositor(supported) after fallback returned false, want true")
 	}
 }
 

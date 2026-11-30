@@ -113,13 +113,6 @@ type DamageHost interface {
 	PresentDamage(pix []byte, stride, width, height int, damage []image.Rectangle)
 }
 
-// RefreshHost is an optional RenderHost extension whose software presentation
-// synchronizes to display refresh off the main thread (e.g. Windows DwmFlush).
-type RefreshHost interface {
-	// AwaitRefresh blocks off the main thread until the next display refresh.
-	AwaitRefresh()
-}
-
 // SurfaceInput is the user-input, IME, accessibility, and drag-and-drop half of
 // a platform.Surface. Its methods run on the main thread.
 type SurfaceInput interface {

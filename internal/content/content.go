@@ -76,6 +76,7 @@ type Env struct {
 	TitleBar       platform.TitleBar
 	Active         bool
 	ContentCorners float64
+	ShowsMaterial  bool
 }
 
 // Conn is a window's side of the connection. Package etch fills it before
@@ -154,7 +155,7 @@ type Conn struct {
 }
 
 // MarkDirty coalesces dirty scopes onto Conn thread-safely and reports
-// whether any new scope bits were added since the previous DrainDirty.
+// whether Conn transitioned from DirtyNone to non-empty dirty state.
 func (c *Conn) MarkDirty(scope DirtyScope) bool {
 	if scope == DirtyNone {
 		return false

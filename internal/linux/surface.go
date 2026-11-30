@@ -65,6 +65,8 @@ var (
 	gdkEventGetSourceDevice     func(e ptr) ptr
 	gdkDeviceGetSource          func(d ptr) int32
 	gdkEventGetAxis             func(e ptr, use int32, value *float64) bool
+	gdkFrameClockGetFrameTime   func(clock ptr) int64
+	gdkFrameClockGetRefreshInfo func(clock ptr, baseTime int64, refreshInterval, presentationTime *int64)
 
 	cbSurfaceDraw, cbSurfaceSize, cbSurfaceRealize, cbSurfaceButton ptr
 	cbSurfaceMotion, cbSurfaceLeave, cbSurfaceScroll, cbSurfaceKey  ptr
@@ -100,6 +102,8 @@ func loadSurface() {
 		mustBind(t, &gtkIMContextSetCursorLoc, "gtk_im_context_set_cursor_location")
 		mustBind(t, &gtkIMContextGetPreedit, "gtk_im_context_get_preedit_string")
 		mustBind(d, &gdkKeyvalToUnicode, "gdk_keyval_to_unicode")
+		mustBind(d, &gdkFrameClockGetFrameTime, "gdk_frame_clock_get_frame_time")
+		mustBind(d, &gdkFrameClockGetRefreshInfo, "gdk_frame_clock_get_refresh_info")
 		mustBind(c, &cairoImageSurfaceForData, "cairo_image_surface_create_for_data")
 		mustBind(c, &cairoSurfaceSetDeviceScale, "cairo_surface_set_device_scale")
 		mustBind(c, &cairoSetSourceSurface, "cairo_set_source_surface")
@@ -157,9 +161,6 @@ type surface struct {
 	// lastKey is a copy of the last key press, which a context menu the
 	// key opens shows for.
 	lastKey ptr
-	// pressing is the key press being handled, which the Tab moving the
-	// focus to a web view passes on to it (TabInto).
-	pressing ptr
 	// down are the keys held, which tell a press's auto-repeat.
 	down         keysDown
 	lastPointer  ptr
@@ -303,7 +304,7 @@ func (s *surface) Size() (float64, float64, float64) {
 }
 
 func (s *surface) Caps() platform.HostCaps {
-	return platform.CapNativeDamage
+	return platform.CapNativeDamage | platform.CapDisplayLink
 }
 
 func (s *surface) WideGamut() bool     { return false }
@@ -344,16 +345,22 @@ func (s *surface) SetOpaque(opaque bool) {
 	s.opaqueSet = true
 }
 
-func (s *surface) frameEvent(paced bool) platform.SurfaceEvent {
-	ev := platform.SurfaceEvent{
-		Kind:      platform.SurfaceFrame,
-		Paced:     paced,
-		Timestamp: platform.MonotonicNow(),
+func (s *surface) frameEvent(paced bool, ts, targetPresent, refreshPeriod time.Duration) platform.SurfaceEvent {
+	if ts <= 0 {
+		ts = platform.MonotonicNow()
 	}
-	if hz := s.RefreshRate(); hz > 0 && !math.IsInf(hz, 0) {
-		ev.RefreshPeriod = time.Duration(float64(time.Second) / hz)
+	if refreshPeriod <= 0 {
+		if hz := s.RefreshRate(); hz > 0 && !math.IsInf(hz, 0) {
+			refreshPeriod = time.Duration(float64(time.Second) / hz)
+		}
 	}
-	return ev
+	return platform.SurfaceEvent{
+		Kind:          platform.SurfaceFrame,
+		Paced:         paced,
+		Timestamp:     ts,
+		TargetPresent: targetPresent,
+		RefreshPeriod: refreshPeriod,
+	}
 }
 
 // FirstFrame tells that the content's first frame reached the surface.
@@ -375,7 +382,7 @@ func (s *surface) drawHidden() {
 		return
 	}
 	gtkWidgetRealize(s.w.win)
-	s.send(s.frameEvent(false))
+	s.send(s.frameEvent(false, 0, 0, 0))
 }
 
 // queueDraw has the area paint again.
@@ -424,18 +431,12 @@ func (s *surface) PresentDamage(pix []byte, stride, width, height int, damage []
 	}
 }
 
-// Idle drops any staged software frame reference after rendering completes.
-func (s *surface) Idle() {
-	s.staged.pix = nil // the host freed it
-}
-
 // RefreshRate returns the refresh rate of the monitor showing the area.
 func (s *surface) RefreshRate() float64 { return float64(s.refreshMilliHz()) / 1000 }
 
 // Occluded reports whether nothing of the window shows on screen: while it
-// is minimized, as GDK tells on X11. Wayland tells no such thing, nor do
-// windows covered by others.
-func (s *surface) Occluded() bool { return s.w.state&stateIconified != 0 }
+// is minimized or hidden.
+func (s *surface) Occluded() bool { return s.w.state&stateIconified != 0 || !s.w.IsVisible() }
 
 // refreshMilliHz returns the refresh rate of the monitor showing the area,
 // in millihertz as GDK knows it, 0 when unknown: on Wayland the output the
@@ -889,10 +890,6 @@ func (s *surface) keyEvent(event ptr) bool {
 			return s.rawKey(kind, event, mods, repeat)
 		}
 	}
-	if kind == platform.KeyPressed {
-		s.pressing = event
-		defer func() { s.pressing = 0 }()
-	}
 	s.send(platform.SurfaceEvent{Kind: kind, Key: k, PhysicalKey: physical, Code: code, Mods: mods, Repeat: repeat})
 	return true
 }
@@ -938,7 +935,7 @@ func initSurfaceCallbacks() {
 		if st.pix != nil && st.width == int(math.Ceil(w*scale)) && st.height == int(math.Ceil(h*scale)) {
 			s.PresentPixels(st.pix, st.stride, st.width, st.height)
 		} else {
-			s.send(s.frameEvent(false))
+			s.send(s.frameEvent(false, 0, 0, 0))
 		}
 		st.pix = nil
 		s.cr = 0
@@ -952,7 +949,20 @@ func initSurfaceCallbacks() {
 			return false
 		}
 		s.again, s.ticking, s.staged.pix = false, true, nil
-		s.send(s.frameEvent(false))
+		ts := platform.MonotonicNow()
+		var targetPresent, refreshPeriod time.Duration
+		if clock != 0 {
+			base := gdkFrameClockGetFrameTime(clock)
+			var intervalUS, presUS int64
+			gdkFrameClockGetRefreshInfo(clock, base, &intervalUS, &presUS)
+			if intervalUS > 0 {
+				refreshPeriod = time.Duration(intervalUS) * time.Microsecond
+			}
+			if base > 0 && presUS > base {
+				targetPresent = ts + time.Duration(presUS-base)*time.Microsecond
+			}
+		}
+		s.send(s.frameEvent(true, ts, targetPresent, refreshPeriod))
 		s.ticking = false
 		if !s.again {
 			s.tick = 0

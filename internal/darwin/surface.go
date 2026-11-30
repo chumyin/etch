@@ -99,16 +99,17 @@ type surface struct {
 	due         bool
 	// deferred tells that the content left the last paced frame to draw
 	// later (FrameNow): the link keeps running meanwhile. soon tells that
-	// a frame waits for the backend's queue (drawSoon), asked for after
-	// the frame that began at soonAfter, and drawn that the content's
-	// first frame reached the surface (FirstFrame).
+	// a frame waits for the backend's queue (drawSoon), asked for while
+	// frameSeq == soonSeq, and drawn that the content's first frame
+	// reached the surface (FirstFrame).
 	deferred  bool
 	timing    bool
 	soon      bool
 	drawn     bool
 	resized   bool
 	lastFrame time.Time
-	soonAfter time.Time
+	frameSeq  uint64
+	soonSeq   uint64
 	framePass uint64
 	cursor    platform.Cursor
 	inside    bool

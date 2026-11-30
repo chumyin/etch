@@ -50,6 +50,7 @@ func (w *Window) attachContent(ct Content) {
 			}(),
 			Active:         w.active,
 			ContentCorners: w.contentCorners(),
+			ShowsMaterial:  s.ShowsMaterial(),
 		},
 		Clipboard:      backend().Clipboard(),
 		StartDataDrag:  w.startDataDrag,
@@ -389,7 +390,10 @@ func contentThemeChanged() {
 // placeViews positions and clips embedded native/plugin views inside the
 // window's surface. Main thread only.
 func (w *Window) placeViews(views []platform.ViewPlacement) {
-	if s, ok := w.native.(platform.ViewSurface); ok {
+	if w.native == nil {
+		return
+	}
+	if s, ok := w.native.Surface().(platform.ViewSurface); ok {
 		s.PlaceViews(views)
 	}
 }

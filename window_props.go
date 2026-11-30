@@ -410,9 +410,12 @@ func (w *Window) SetContentProtection(v bool) {
 func (w *Window) SetVibrancy(v Vibrancy) {
 	w.do(func(n platform.Window) {
 		n.SetVibrancy(string(v))
-		if c := w.conn.Load(); c != nil && c.EnvChanged != nil {
-			c.EnvChanged(c.Env, content.EnvVibrancy)
-			return
+		if c := w.conn.Load(); c != nil {
+			c.Env.ShowsMaterial = c.Host != nil && c.Host.ShowsMaterial()
+			if c.EnvChanged != nil {
+				c.EnvChanged(c.Env, content.EnvVibrancy)
+				return
+			}
 		}
 		w.Invalidate()
 	})
