@@ -168,6 +168,11 @@ func (d *Device) Close() {
 	if d == nil || d.closed {
 		return
 	}
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer runtime.UnlockOSThread()
+	defer poolPop(pool)
+
 	d.closed = true
 	d.psoMu.Lock()
 	for _, pso := range d.psos {
@@ -308,6 +313,11 @@ func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error)
 		}
 		return pso, nil
 	}
+
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer runtime.UnlockOSThread()
+	defer poolPop(pool)
 
 	vsName, fsName, blendMode, colorMask := psoShaderSpec(kind)
 	vs := d.funcs[vsName]

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"unsafe"
 )
@@ -31,6 +32,11 @@ const (
 )
 
 func loadShaderLibrary(mtlDev id) (lib id, mode librarySourceMode, err error) {
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer runtime.UnlockOSThread()
+	defer poolPop(pool)
+
 	forceSource := os.Getenv("ETCH_SHADER_SOURCE") == "1"
 	if !forceSource && len(embeddedMetallib) > 0 {
 		sum := sha256.Sum256([]byte(embeddedShaderSource))

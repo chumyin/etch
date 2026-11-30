@@ -5,6 +5,7 @@ package metal
 import (
 	"bytes"
 	"image"
+	"math"
 	"sync"
 	"testing"
 
@@ -859,12 +860,32 @@ func TestMetalBackdropBlurScaleClipAndNoDoubleBlend(t *testing.T) {
 	sc.AllocChunk(scaledClipLayer, 1, []scene.Primitive{blurPrim})
 
 	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	sw := software.NewRenderer(w, h, 1)
+	defer sw.Destroy()
+	if _, err := sw.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := mtl.Render(plan, gpu.Resources{}); err != nil {
 		t.Fatal(err)
 	}
+	swPix := make([]byte, w*h*4)
 	pix := make([]byte, w*h*4)
+	sw.Readback(swPix)
 	if _, _, _, ok := mtl.Readback(pix); !ok {
 		t.Fatal("Readback failed")
+	}
+	swDelta := 0
+	for i := range swPix {
+		d := int(swPix[i]) - int(pix[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > swDelta {
+			swDelta = d
+		}
+	}
+	if swDelta > 2 {
+		t.Fatalf("BrushGPU linear+radial+IGN parity vs software failed: maxDelta=%d > 2", swDelta)
 	}
 
 	// Corner (8, 8) is inside clip bounds [8..56) but outside the rounded clip corner (radii = 12px) -> untouched bg alpha 128.
@@ -930,4 +951,623 @@ func TestMetalResidencyBlurMipsVolatileAndActive(t *testing.T) {
 		t.Fatal("expected blurMips[0] restored to NonVolatile when encoding blur")
 	}
 	_ = mtl.Present()
+}
+
+func TestMetalZeroDamageUploadPersistenceAndBufferAge(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	if age := mtl.BufferAge(); age != 0 {
+		t.Fatalf("initial offscreen BufferAge() = %d, want 0", age)
+	}
+
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+	gSlot, _ := maskAtlas.Alloc(4, 4, 1)
+	maskAtlas.Put(gSlot, bytes.Repeat([]byte{255}, 16), 4)
+
+	imgs := gpu.NewImageCache(1 << 20)
+	redImg := make([]byte, 4*4*4)
+	for i := 0; i < len(redImg); i += 4 {
+		redImg[i+0], redImg[i+3] = 255, 255
+	}
+	imgs.Put(1, 4, 4, 16, gpu.FormatRGBA8Premul, redImg)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	clippedLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Transform:  scene.IdentityTransform(),
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 64, H: 64},
+		Opacity:    1,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+	})
+	pFill, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0, 1, 0, 1}})
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+	bGrad, _ := sc.Brushes().Alloc(scene.BrushGPU{
+		Kind:   scene.BrushLinearGradient,
+		P0:     [2]float32{24, 0},
+		P1:     [2]float32{36, 0},
+		Color0: [4]float32{1, 0, 0, 1},
+		Color1: [4]float32{1, 0, 0, 1},
+		Stops:  [2]float32{0, 1},
+	})
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(10, 10, 10, 255)),
+	})
+	cid := sc.AllocChunk(clippedLayer, 1, []scene.Primitive{
+		scene.RectPrimitive(clippedLayer, 4, 4, 8, 8, [4]float32{}, 0, pFill, 0),
+		scene.GradientRectPrimitive(clippedLayer, 24, 4, 12, 8, [4]float32{}, 0, bGrad, 0),
+		scene.GlyphPrimitive(clippedLayer, scene.AtlasMask, uint16(gSlot.Page), 40, 4, 4, 4, float32(gSlot.X), float32(gSlot.Y), 4, 4, 0, pInk),
+		scene.ImagePrimitive(clippedLayer, 1, 4, 24, 8, 8, 0, 0, 1, 1, 0, 0),
+	})
+
+	res := gpu.Resources{MaskAtlas: maskAtlas, Images: imgs}
+	plan0 := sc.Compile(image.Rect(0, 0, w, h), 1, mtl.BufferAge())
+	if _, err := mtl.Render(plan0, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := mtl.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if age := mtl.BufferAge(); age != 1 {
+		t.Fatalf("post-render offscreen BufferAge() = %d, want 1", age)
+	}
+
+	// Mutate param, brush, slab primitive, layer, clip, atlas, and image, then flush via a 0-damage plan!
+	sc.Params().SetColor(pFill, [4]float32{0, 0, 1, 1})
+	sc.Brushes().Set(bGrad, scene.BrushGPU{
+		Kind:   scene.BrushLinearGradient,
+		P0:     [2]float32{24, 0},
+		P1:     [2]float32{36, 0},
+		Color0: [4]float32{0, 1, 1, 1},
+		Color1: [4]float32{0, 1, 1, 1},
+		Stops:  [2]float32{0, 1},
+	})
+	sc.Layers().SetClip(clippedLayer, scene.LayerClipRect, platform.RectF{X: 2, Y: 2, W: 56, H: 56}, [4]float32{}, 0)
+	sc.UpdateChunk(cid, []scene.Primitive{
+		scene.RectPrimitive(clippedLayer, 4, 4, 8, 8, [4]float32{}, 0, pFill, 0),
+		scene.GradientRectPrimitive(clippedLayer, 24, 4, 12, 8, [4]float32{}, 0, bGrad, 0),
+		scene.GlyphPrimitive(clippedLayer, scene.AtlasMask, uint16(gSlot.Page), 40, 4, 4, 4, float32(gSlot.X), float32(gSlot.Y), 4, 4, 0, pInk),
+		scene.ImagePrimitive(clippedLayer, 1, 4, 24, 8, 8, 0, 0, 1, 1, 0, 0),
+		scene.InlineRectPrimitive(clippedLayer, 4, 40, 8, 8, [4]float32{}, 0, scene.PackRGBA8(255, 255, 0, 255)),
+	})
+	// Half-opaque mask atlas update + green image update.
+	maskAtlas.Put(gSlot, bytes.Repeat([]byte{128}, 16), 4)
+	greenImg := make([]byte, 4*4*4)
+	for i := 0; i < len(greenImg); i += 4 {
+		greenImg[i+1], greenImg[i+3] = 255, 255
+	}
+	imgs.Put(1, 4, 4, 16, gpu.FormatRGBA8Premul, greenImg)
+
+	planMut := sc.Compile(image.Rect(0, 0, w, h), 1, mtl.BufferAge())
+	planZero := *planMut
+	planZero.FullDamage = false
+	planZero.DamageRects = nil
+	stZero, err := mtl.Render(&planZero, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stZero.FullDamage || stZero.DamageRects != 0 {
+		t.Fatalf("expected 0-damage stats, got %+v", stZero)
+	}
+	if stZero.UploadedBytes == 0 || stZero.StagedCopies == 0 {
+		t.Fatalf("expected 0-damage flush to upload dirty atlas/image textures, got %+v", stZero)
+	}
+	if age := mtl.BufferAge(); age != 1 {
+		t.Fatalf("BufferAge() after 0-damage flush = %d, want 1", age)
+	}
+
+	// Render next frame with FullDamage but NO dirty flags/ranges (since Scene already drained them on planMut).
+	planDraw := *planMut
+	planDraw.FullDamage = true
+	planDraw.SlabDirty = nil
+	planDraw.ParamDirty = nil
+	planDraw.BrushDirty = nil
+	planDraw.LayerDirty = nil
+	planDraw.LayersDirty = false
+	planDraw.ClipsDirty = false
+	planDraw.SlabReallocated = false
+	if _, err := mtl.Render(&planDraw, res); err != nil {
+		t.Fatal(err)
+	}
+
+	pix := make([]byte, w*h*4)
+	if _, _, _, ok := mtl.Readback(pix); !ok {
+		t.Fatal("Readback failed")
+	}
+	at := func(x, y int) [4]byte {
+		o := (y*w + x) * 4
+		return [4]byte{pix[o], pix[o+1], pix[o+2], pix[o+3]}
+	}
+	// Param update: rect at (8,8) must now be blue (0,0,255,255).
+	if got := at(8, 8); got != [4]byte{0, 0, 255, 255} {
+		t.Fatalf("0-damage ParamDirty lost: pixel (8,8)=%v want [0 0 255 255]", got)
+	}
+	// Brush update: gradient rect at (30,8) must now be cyan (~0,255,255,255).
+	if got := at(30, 8); got[0] > 2 || got[1] < 253 || got[2] < 253 {
+		t.Fatalf("0-damage BrushDirty lost: pixel (30,8)=%v want cyan", got)
+	}
+	// Atlas update: glyph at (42,6) has 128/255 white over (10,10,10) -> ~133.
+	if got := at(42, 6); got[0] < 125 || got[0] > 142 {
+		t.Fatalf("0-damage AtlasSync lost: pixel (42,6)=%v want ~133 gray", got)
+	}
+	// Image update: image at (8,28) must now be green (0,255,0,255).
+	if got := at(8, 28); got != [4]byte{0, 255, 0, 255} {
+		t.Fatalf("0-damage ImageCache lost: pixel (8,28)=%v want [0 255 0 255]", got)
+	}
+	// Slab update: new yellow rect at (8,44) must appear!
+	if got := at(8, 44); got != [4]byte{255, 255, 0, 255} {
+		t.Fatalf("0-damage SlabDirty lost: pixel (8,44)=%v want [255 255 0 255]", got)
+	}
+
+	// Resize must reset BufferAge() to 0.
+	if err := mtl.Resize(80, 80, 1); err != nil {
+		t.Fatal(err)
+	}
+	if age := mtl.BufferAge(); age != 0 {
+		t.Fatalf("BufferAge() after Resize = %d, want 0", age)
+	}
+
+	// Swapchain ring BufferAge() tracking verification.
+	swap := &Renderer{
+		isOffscreen:   false,
+		needFullFrame: true,
+	}
+	if age := swap.BufferAge(); age != 0 {
+		t.Fatalf("unseen swapchain BufferAge() = %d, want 0", age)
+	}
+	swap.needFullFrame = false
+	swap.frameSeq.Store(3)
+	swap.seenDrawables = [maxInFlight]id{101, 102, 103}
+	swap.seenDrawableSeq = [maxInFlight]uint64{1, 2, 3}
+	if age := swap.BufferAge(); age != 3 {
+		t.Fatalf("triple-buffered swapchain BufferAge() = %d, want 3", age)
+	}
+	swap.seenDrawables[0] = 0
+	swap.seenDrawableSeq[0] = 0
+	if age := swap.BufferAge(); age != 2 {
+		t.Fatalf("2-drawable swapchain BufferAge() = %d, want 2", age)
+	}
+	swap.SetResidency(platform.ResidencyHidden)
+	if age := swap.BufferAge(); age != 0 {
+		t.Fatalf("hidden swapchain BufferAge() = %d, want 0", age)
+	}
+}
+
+func TestMetalClipNodeChainAndBackdropCompositeClip(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+
+	// Outer rounded clip [8..56) x [8..56), corner radius 12.
+	outer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Transform:  scene.TranslateTransform(8, 8),
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 48, H: 48},
+		ClipRadii:  [4]float32{12, 12, 12, 12},
+		Opacity:    1,
+		Flags:      scene.LayerVisible | scene.LayerClipRounded,
+	})
+	// Inner rotated clip child -> produces ClipNodeGPU chain with LayerGPUFlagHasClipChain.
+	cos30, sin30 := float32(math.Cos(math.Pi/6)), float32(math.Sin(math.Pi/6))
+	inner, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     outer,
+		Transform:  scene.Transform2D{cos30, sin30, -sin30, cos30, 24, 6},
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 28, H: 24},
+		Opacity:    1,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+	})
+	// Backdrop blur child under outer rounded clip + inner rotated clip.
+	pTint, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.2, 0.25, 0.35, 0.5}})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(12, 18, 30, 255)),
+		scene.InlineRectPrimitive(0, 16, 16, 32, 32, [4]float32{}, 0, scene.PackRGBA8(220, 40, 60, 255)),
+	})
+	// Oversized green rect in inner layer: must be clipped by rotated inner AND rounded outer!
+	sc.AllocChunk(inner, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(inner, -20, -20, 80, 80, [4]float32{}, 0, scene.PackRGBA8(40, 220, 100, 255)),
+	})
+	planNoBlur := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if !planNoBlur.Layers[inner].HasClipChain() {
+		t.Fatalf("expected ClipNodeGPU chain on inner")
+	}
+	sw := software.NewRenderer(w, h, 1)
+	defer sw.Destroy()
+	if _, err := sw.Render(planNoBlur, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mtl.Render(planNoBlur, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	swPix := make([]byte, w*h*4)
+	mtlPixNoBlur := make([]byte, w*h*4)
+	sw.Readback(swPix)
+	mtl.Readback(mtlPixNoBlur)
+	maxDelta := 0
+	for i := range swPix {
+		d := int(swPix[i]) - int(mtlPixNoBlur[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > maxDelta {
+			maxDelta = d
+		}
+	}
+	if maxDelta > 2 {
+		t.Fatalf("ClipNodeGPU chain parity vs software failed: maxDelta=%d > 2", maxDelta)
+	}
+
+	// Oversized backdrop blur in blurLayer (ClipNodeGPU chain: blurLayer -> outer rounded clip).
+	blurLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     outer,
+		Transform:  scene.TranslateTransform(0, 0),
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 48, H: 48},
+		Opacity:    1,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+	})
+	blurPrim := scene.BackdropBlurPrimitive(blurLayer, -8, -8, 64, 64, [4]float32{}, 6)
+	blurPrim.ParamID = pTint
+	sc.AllocChunk(blurLayer, 2, []scene.Primitive{blurPrim})
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if !plan.Layers[inner].HasClipChain() || !plan.Layers[blurLayer].HasClipChain() {
+		t.Fatalf("expected ClipNodeGPU chains on inner & blurLayer")
+	}
+	if _, err := mtl.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	pix := make([]byte, w*h*4)
+	if _, _, _, ok := mtl.Readback(pix); !ok {
+		t.Fatal("Readback failed")
+	}
+	at := func(x, y int) [4]byte {
+		o := (y*w + x) * 4
+		return [4]byte{pix[o], pix[o+1], pix[o+2], pix[o+3]}
+	}
+	// Corner (9, 9) is inside outer AABB [8..56) but outside outer radius-12 corner -> untouched bg (12,18,30,255).
+	if got := at(9, 9); got != [4]byte{12, 18, 30, 255} {
+		t.Fatalf("expected outer rounded ClipNodeGPU to clip backdrop_composite at (9,9), got %v", got)
+	}
+	// Outside rotated inner clip at (50, 50) -> no green bleed, only blurred+tinted dark bg (G < 110).
+	if got := at(50, 50); got[1] > 110 {
+		t.Fatalf("expected rotated inner ClipNodeGPU to clip green rect at (50,50), got %v", got)
+	}
+	// Inside inner rotated clip + outer rounded clip at (28, 28) -> green rect + tint blur (G >= 150).
+	if got := at(28, 28); got[1] < 150 {
+		t.Fatalf("expected green+tinted blur inside both clips at (28,28), got %v", got)
+	}
+}
+
+func TestMetalBrushGradientsAndIGNDither(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	bLin, _ := sc.Brushes().Alloc(scene.BrushGPU{
+		Kind:   scene.BrushLinearGradient,
+		P0:     [2]float32{0, 0},
+		P1:     [2]float32{64, 0},
+		Color0: [4]float32{0, 0, 0, 1},
+		Color1: [4]float32{1, 0.5, 0.25, 1},
+		Stops:  [2]float32{0, 1},
+	})
+	bRad, _ := sc.Brushes().Alloc(scene.BrushGPU{
+		Kind:   scene.BrushRadialGradient,
+		P0:     [2]float32{32, 48},
+		P1:     [2]float32{2, 14},
+		Color0: [4]float32{1, 1, 1, 1},
+		Color1: [4]float32{0.1, 0.2, 0.8, 1},
+		Stops:  [2]float32{0, 1},
+	})
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.GradientRectPrimitive(0, 0, 0, 64, 32, [4]float32{}, 0, bLin, 0),
+		scene.GradientRectPrimitive(0, 0, 32, 64, 32, [4]float32{}, 0, bRad, 0),
+	})
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	sw := software.NewRenderer(w, h, 1)
+	defer sw.Destroy()
+	if _, err := sw.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mtl.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	swPix := make([]byte, w*h*4)
+	pix := make([]byte, w*h*4)
+	sw.Readback(swPix)
+	if _, _, _, ok := mtl.Readback(pix); !ok {
+		t.Fatal("Readback failed")
+	}
+	swDelta := 0
+	for i := range swPix {
+		d := int(swPix[i]) - int(pix[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > swDelta {
+			swDelta = d
+		}
+	}
+	if swDelta > 2 {
+		t.Fatalf("BrushGPU linear+radial+IGN parity vs software failed: maxDelta=%d > 2", swDelta)
+	}
+
+	ign := func(px, py float64) float64 {
+		_, f1 := math.Modf(0.06711056*px + 0.00583715*py)
+		_, f2 := math.Modf(52.9829189 * f1)
+		return (f2 - 0.5) / 255.0
+	}
+	clamp01 := func(v float64) float64 {
+		if v < 0 {
+			return 0
+		}
+		if v > 1 {
+			return 1
+		}
+		return v
+	}
+
+	maxDelta := 0
+	for y := 0; y < h; y++ {
+		py := float64(y) + 0.5
+		for x := 0; x < w; x++ {
+			px := float64(x) + 0.5
+			var er, eg, eb float64
+			if y < 32 {
+				tVal := clamp01(px / 64.0)
+				er, eg, eb = tVal, 0.5*tVal, 0.25*tVal
+			} else {
+				dist := math.Hypot(px-32.0, py-48.0)
+				tVal := clamp01((dist - 2.0) / 12.0)
+				er = 1.0*(1-tVal) + 0.1*tVal
+				eg = 1.0*(1-tVal) + 0.2*tVal
+				eb = 1.0*(1-tVal) + 0.8*tVal
+			}
+			d := ign(px, py)
+			wantR := uint8(math.Round(clamp01(er+d) * 255.0))
+			wantG := uint8(math.Round(clamp01(eg+d) * 255.0))
+			wantB := uint8(math.Round(clamp01(eb+d) * 255.0))
+			off := (y*w + x) * 4
+			for ch, want := range [4]uint8{wantR, wantG, wantB, 255} {
+				diff := int(pix[off+ch]) - int(want)
+				if diff < 0 {
+					diff = -diff
+				}
+				if diff > maxDelta {
+					maxDelta = diff
+				}
+			}
+		}
+	}
+	if maxDelta > 2 {
+		t.Fatalf("BrushGPU linear+radial+IGN parity failed: maxDelta=%d > 2", maxDelta)
+	}
+}
+
+func TestMetalImageRounded4CornersNearestAndA8Swizzle(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+	sw := software.NewRenderer(w, h, 1)
+	defer sw.Destroy()
+
+	imgs := gpu.NewImageCache(1 << 20)
+	// 2x2 RGBA8: TL=red, TR=green, BR=white, BL=blue.
+	quadPix := []byte{
+		255, 0, 0, 255, 0, 255, 0, 255,
+		0, 0, 255, 255, 255, 255, 255, 255,
+	}
+	imgs.Put(1, 2, 2, 8, gpu.FormatRGBA8Premul, quadPix)
+
+	// 4x4 A8 white-alpha image.
+	a8Pix := bytes.Repeat([]byte{200}, 16)
+	imgs.Put(2, 4, 4, 4, gpu.FormatA8, a8Pix)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pTint, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.5, 1.0, 0.25, 1.0}})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(16, 20, 28, 255)),
+		// Image 1: 16x16 scaled with 4-corner radii [6, 0, 4, 2], nearest filter, normalized UV.
+		scene.ImagePrimitiveRounded(0, 1, 4, 4, 16, 16, 0, 0, 1, 1, [4]float32{6, 0, 4, 2}, 0, scene.PrimFlagNormalizedUV|scene.PrimFlagFilterNearest),
+		// Image 2: FormatA8 untinted (white-alpha swizzle -> gray 200 over bg) and tinted.
+		scene.ImagePrimitive(0, 2, 28, 4, 8, 8, 0, 0, 1, 1, 0, 0),
+		scene.ImagePrimitive(0, 2, 40, 4, 8, 8, 0, 0, 1, 1, 0, pTint),
+	})
+
+	res := gpu.Resources{Images: imgs}
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := sw.Render(plan, res); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mtl.Render(plan, res); err != nil {
+		t.Fatal(err)
+	}
+	swPix := make([]byte, w*h*4)
+	mtlPix := make([]byte, w*h*4)
+	sw.Readback(swPix)
+	mtl.Readback(mtlPix)
+
+	at := func(buf []byte, x, y int) [4]byte {
+		o := (y*w + x) * 4
+		return [4]byte{buf[o], buf[o+1], buf[o+2], buf[o+3]}
+	}
+	// 4-corner radii check on Image 1 at [4..20)x[4..20):
+	// TL (4,4) clipped by radius 6 -> bg (16,20,28).
+	if got := at(mtlPix, 4, 4); got != [4]byte{16, 20, 28, 255} {
+		t.Fatalf("expected TL radius 6 clip at (4,4), got %v", got)
+	}
+	// TR (19,4) has radius 0 -> crisp green (0,255,0,255) due to nearest sampler!
+	if got := at(mtlPix, 19, 4); got != [4]byte{0, 255, 0, 255} {
+		t.Fatalf("expected TR sharp nearest green at (19,4), got %v", got)
+	}
+	// Center-left (11,8) must be crisp unblended red (nearest, NOT linear).
+	if got := at(mtlPix, 11, 8); got != [4]byte{255, 0, 0, 255} {
+		t.Fatalf("expected nearest-filtered unblended red at (11,8), got %v", got)
+	}
+	// FormatA8 parity check against software (untinted at (32,8) & tinted at (44,8)).
+	for _, pt := range [][2]int{{32, 8}, {44, 8}} {
+		gM := at(mtlPix, pt[0], pt[1])
+		gS := at(swPix, pt[0], pt[1])
+		for ch := range 4 {
+			d := int(gM[ch]) - int(gS[ch])
+			if d < 0 {
+				d = -d
+			}
+			if d > 2 {
+				t.Fatalf("FormatA8 parity mismatch at %v ch %d: sw=%v mtl=%v", pt, ch, gS, gM)
+			}
+		}
+	}
+}
+
+func TestMetalSnapTextAndTintedColoredGlyphs(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+	sw := software.NewRenderer(w, h, 1)
+	defer sw.Destroy()
+
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+	gSlot, _ := maskAtlas.Alloc(4, 4, 1)
+	maskAtlas.Put(gSlot, bytes.Repeat([]byte{255}, 16), 4)
+
+	colorAtlas := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+	cSlot, _ := colorAtlas.Alloc(4, 4, 1)
+	cPix := make([]byte, 4*4*4)
+	for i := 0; i < len(cPix); i += 4 {
+		cPix[i+0], cPix[i+1], cPix[i+2], cPix[i+3] = 200, 160, 120, 255
+	}
+	colorAtlas.Put(cSlot, cPix, 16)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible | scene.LayerSnapOnSettle})
+	pWhite, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+	pTint, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.5, 1.0, 0.25, 1.0}})
+	inlineTint := scene.PackRGBA8(128, 255, 64, 255)
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(0, 0, 0, 255)),
+		// Reference glyph at integer (8, 8).
+		scene.GlyphPrimitive(0, scene.AtlasMask, uint16(gSlot.Page), 8, 8, 4, 4, float32(gSlot.X), float32(gSlot.Y), 4, 4, scene.PrimFlagSnapText, pWhite),
+		// Fractional glyph at (20.3, 8.4) with PrimFlagSnapText on settled layer -> snaps to (20, 8)!
+		scene.GlyphPrimitive(0, scene.AtlasMask, uint16(gSlot.Page), 20.3, 8.4, 4, 4, float32(gSlot.X), float32(gSlot.Y), 4, 4, scene.PrimFlagSnapText, pWhite),
+		// Colored glyph tinted via ParamID.
+		scene.GlyphPrimitive(0, scene.AtlasColor, uint16(cSlot.Page), 8, 24, 4, 4, float32(cSlot.X), float32(cSlot.Y), 4, 4, scene.PrimFlagColored, pTint),
+		// Colored glyph tinted via PrimFlagInlineColor.
+		{
+			Kind:        scene.PrimGlyph,
+			AtlasKind:   scene.AtlasColor,
+			Flags:       scene.PrimFlagColored | scene.PrimFlagInlineColor,
+			LayerID:     0,
+			AuxID:       uint16(cSlot.Page),
+			InlineColor: inlineTint,
+			Bounds:      [4]float32{20, 24, 4, 4},
+			UVOrRadii:   [4]float32{float32(cSlot.X), float32(cSlot.Y), 4, 4},
+		},
+	})
+
+	res := gpu.Resources{MaskAtlas: maskAtlas, ColorAtlas: colorAtlas}
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := sw.Render(plan, res); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mtl.Render(plan, res); err != nil {
+		t.Fatal(err)
+	}
+
+	swPix := make([]byte, w*h*4)
+	mtlPix := make([]byte, w*h*4)
+	sw.Readback(swPix)
+	mtl.Readback(mtlPix)
+
+	at := func(buf []byte, x, y int) [4]byte {
+		o := (y*w + x) * 4
+		return [4]byte{buf[o], buf[o+1], buf[o+2], buf[o+3]}
+	}
+	// Snapped glyph at (20..23, 8..11) must match integer reference at (8..11, 8..11) identically (no partial edge bleed at x=24).
+	for dy := range 4 {
+		for dx := range 4 {
+			if got, want := at(mtlPix, 20+dx, 8+dy), at(mtlPix, 8+dx, 8+dy); got != want {
+				t.Fatalf("PrimFlagSnapText did not snap to integer grid at (%d,%d): got=%v want=%v", 20+dx, 8+dy, got, want)
+			}
+		}
+		if bleed := at(mtlPix, 24, 8+dy); bleed != [4]byte{0, 0, 0, 255} {
+			t.Fatalf("PrimFlagSnapText left subpixel bleed at x=24, y=%d: %v", 8+dy, bleed)
+		}
+	}
+
+	// Colored glyph tinted by ParamID at (9,25) must match software, and InlineColor at (21,25) must match ParamID tint within 1/255.
+	gParamM := at(mtlPix, 9, 25)
+	gParamS := at(swPix, 9, 25)
+	gInlineM := at(mtlPix, 21, 25)
+	for ch := range 4 {
+		dSw := int(gParamM[ch]) - int(gParamS[ch])
+		if dSw < 0 {
+			dSw = -dSw
+		}
+		if dSw > 2 {
+			t.Fatalf("ParamID tinted colored glyph mismatch vs software ch %d: sw=%v mtl=%v", ch, gParamS, gParamM)
+		}
+		dIn := int(gInlineM[ch]) - int(gParamM[ch])
+		if dIn < 0 {
+			dIn = -dIn
+		}
+		if dIn > 1 {
+			t.Fatalf("InlineColor tinted colored glyph mismatch vs ParamID ch %d: param=%v inline=%v", ch, gParamM, gInlineM)
+		}
+	}
 }

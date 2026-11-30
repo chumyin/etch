@@ -21,9 +21,11 @@ const (
 )
 
 var (
-	primStrideBytes  = uint64(unsafe.Sizeof(scene.Primitive{}))  // 64 B
-	layerStrideBytes = uint64(unsafe.Sizeof(scene.LayerGPU{}))   // 64 B
-	paramStrideBytes = uint64(unsafe.Sizeof(scene.ParamEntry{})) // 32 B
+	primStrideBytes  = uint64(unsafe.Sizeof(scene.Primitive{}))   // 64 B
+	layerStrideBytes = uint64(unsafe.Sizeof(scene.LayerGPU{}))    // 64 B
+	clipStrideBytes  = uint64(unsafe.Sizeof(scene.ClipNodeGPU{})) // 64 B
+	paramStrideBytes = uint64(unsafe.Sizeof(scene.ParamEntry{}))  // 32 B
+	brushStrideBytes = uint64(unsafe.Sizeof(scene.BrushGPU{}))    // 64 B
 )
 
 type umaBuffer struct {
@@ -38,6 +40,14 @@ func (b *umaBuffer) ensure(mtlDev id, needBytes uint64) (reallocated bool) {
 	if needBytes == 0 {
 		needBytes = 64
 	}
+	if b.buf != 0 && !b.volatile && b.capBytes >= needBytes {
+		return false
+	}
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer runtime.UnlockOSThread()
+	defer poolPop(pool)
+
 	if b.buf != 0 && b.volatile {
 		b.volatile = false
 		prev := msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
@@ -72,7 +82,13 @@ func (b *umaBuffer) ensure(mtlDev id, needBytes uint64) (reallocated bool) {
 }
 
 func (b *umaBuffer) destroy() {
-	releaseObj(b.buf)
+	if b.buf != 0 {
+		runtime.LockOSThread()
+		pool := poolPush()
+		releaseObj(b.buf)
+		poolPop(pool)
+		runtime.UnlockOSThread()
+	}
 	b.buf = 0
 	b.ptr = nil
 	b.capBytes = 0
@@ -80,23 +96,33 @@ func (b *umaBuffer) destroy() {
 }
 
 // umaSlabRing manages triple-buffered MTLStorageModeShared buffers for
-// Primitives, Layers, and Params with per-slot dirty accumulation so every ring
-// slot stays synchronized without unnecessary full copies on incremental frames.
+// Primitives, Layers, Clips, Params, and Brushes with per-slot dirty
+// accumulation so every ring slot stays synchronized without unnecessary full
+// copies on incremental frames.
 type umaSlabRing struct {
 	mtlDev id
 
-	prims  [maxInFlight]umaBuffer
-	layers [maxInFlight]umaBuffer
-	params [maxInFlight]umaBuffer
+	prims   [maxInFlight]umaBuffer
+	layers  [maxInFlight]umaBuffer
+	clips   [maxInFlight]umaBuffer
+	params  [maxInFlight]umaBuffer
+	brushes [maxInFlight]umaBuffer
 
 	slotSynced       [maxInFlight]bool
 	slotFullPrim     [maxInFlight]bool
+	slotFullLayer    [maxInFlight]bool
+	slotClipsDirty   [maxInFlight]bool
 	slotFullParam    [maxInFlight]bool
-	slotLayersDirty  [maxInFlight]bool
+	slotFullBrush    [maxInFlight]bool
+	slotLayerCount   [maxInFlight]int
 	primDirtyScratch [maxInFlight][maxTrackedDirtySpans]scene.SlabRange
 	primDirty        [maxInFlight][]scene.SlabRange
+	layerDirtyBuf    [maxInFlight][maxTrackedDirtySpans]scene.ParamRange
+	layerDirty       [maxInFlight][]scene.ParamRange
 	paramDirtyBuf    [maxInFlight][maxTrackedDirtySpans]scene.ParamRange
 	paramDirty       [maxInFlight][]scene.ParamRange
+	brushDirtyBuf    [maxInFlight][maxTrackedDirtySpans]scene.ParamRange
+	brushDirty       [maxInFlight][]scene.ParamRange
 }
 
 func newUMASlabRing(mtlDev id) umaSlabRing {
@@ -105,9 +131,13 @@ func newUMASlabRing(mtlDev id) umaSlabRing {
 	for i := range maxInFlight {
 		r.prims[i].writeCombined = true
 		r.layers[i].writeCombined = true
+		r.clips[i].writeCombined = true
 		r.params[i].writeCombined = true
+		r.brushes[i].writeCombined = true
 		r.primDirty[i] = r.primDirtyScratch[i][:0]
+		r.layerDirty[i] = r.layerDirtyBuf[i][:0]
 		r.paramDirty[i] = r.paramDirtyBuf[i][:0]
+		r.brushDirty[i] = r.brushDirtyBuf[i][:0]
 	}
 	return r
 }
@@ -116,7 +146,9 @@ func (r *umaSlabRing) destroy() {
 	for i := range maxInFlight {
 		r.prims[i].destroy()
 		r.layers[i].destroy()
+		r.clips[i].destroy()
 		r.params[i].destroy()
+		r.brushes[i].destroy()
 	}
 }
 
@@ -124,8 +156,43 @@ func (r *umaSlabRing) invalidateAll() {
 	for i := range maxInFlight {
 		r.slotSynced[i] = false
 		r.slotFullPrim[i] = true
+		r.slotFullLayer[i] = true
+		r.slotClipsDirty[i] = true
 		r.slotFullParam[i] = true
-		r.slotLayersDirty[i] = true
+		r.slotFullBrush[i] = true
+		r.slotLayerCount[i] = 0
+	}
+}
+
+func queueParamRanges(dst []scene.ParamRange, full *bool, src []scene.ParamRange) []scene.ParamRange {
+	if len(src) == 0 || *full {
+		return dst
+	}
+	if len(dst)+len(src) > maxTrackedDirtySpans {
+		*full = true
+		return dst[:0]
+	}
+	return append(dst, src...)
+}
+
+func flushParamTable[T any](buf *umaBuffer, mtlDev id, src []T, stride uint64, dirty []scene.ParamRange, full bool) {
+	need := uint64(len(src)) * stride
+	if buf.ensure(mtlDev, need) || full {
+		if len(src) > 0 && buf.ptr != nil {
+			dst := unsafe.Slice((*T)(buf.ptr), len(src))
+			copy(dst, src)
+		}
+		return
+	}
+	if len(dirty) > 0 && len(src) > 0 && buf.ptr != nil {
+		dst := unsafe.Slice((*T)(buf.ptr), len(src))
+		for _, pr := range dirty {
+			start := int(pr.Start)
+			end := start + int(pr.Count)
+			if start >= 0 && end <= len(src) && start < end {
+				copy(dst[start:end], src[start:end])
+			}
+		}
 	}
 }
 
@@ -150,18 +217,30 @@ func (r *umaSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 		}
 
 		if !r.slotSynced[i] {
-			r.slotFullParam[i] = true
-		} else if len(plan.ParamDirty) > 0 && !r.slotFullParam[i] {
-			if len(r.paramDirty[i])+len(plan.ParamDirty) > maxTrackedDirtySpans {
-				r.slotFullParam[i] = true
-				r.paramDirty[i] = r.paramDirty[i][:0]
-			} else {
-				r.paramDirty[i] = append(r.paramDirty[i], plan.ParamDirty...)
+			r.slotFullLayer[i] = true
+		} else if !r.slotFullLayer[i] {
+			if len(plan.LayerDirty) > 0 {
+				r.layerDirty[i] = queueParamRanges(r.layerDirty[i], &r.slotFullLayer[i], plan.LayerDirty)
+			} else if plan.LayersDirty || len(plan.Layers) != r.slotLayerCount[i] {
+				r.slotFullLayer[i] = true
+				r.layerDirty[i] = r.layerDirty[i][:0]
 			}
 		}
 
-		if plan.LayersDirty || !r.slotSynced[i] {
-			r.slotLayersDirty[i] = true
+		if plan.ClipsDirty || !r.slotSynced[i] {
+			r.slotClipsDirty[i] = true
+		}
+
+		if !r.slotSynced[i] {
+			r.slotFullParam[i] = true
+		} else {
+			r.paramDirty[i] = queueParamRanges(r.paramDirty[i], &r.slotFullParam[i], plan.ParamDirty)
+		}
+
+		if !r.slotSynced[i] {
+			r.slotFullBrush[i] = true
+		} else {
+			r.brushDirty[i] = queueParamRanges(r.brushDirty[i], &r.slotFullBrush[i], plan.BrushDirty)
 		}
 	}
 
@@ -185,33 +264,27 @@ func (r *umaSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 	r.primDirty[slotIdx] = r.primDirty[slotIdx][:0]
 	r.slotFullPrim[slotIdx] = false
 
-	layerNeed := uint64(len(plan.Layers)) * layerStrideBytes
-	if r.layers[slotIdx].ensure(r.mtlDev, layerNeed) || r.slotLayersDirty[slotIdx] {
-		if len(plan.Layers) > 0 && r.layers[slotIdx].ptr != nil {
-			dst := unsafe.Slice((*scene.LayerGPU)(r.layers[slotIdx].ptr), len(plan.Layers))
-			copy(dst, plan.Layers)
-		}
-	}
-	r.slotLayersDirty[slotIdx] = false
+	flushParamTable(&r.layers[slotIdx], r.mtlDev, plan.Layers, layerStrideBytes, r.layerDirty[slotIdx], r.slotFullLayer[slotIdx])
+	r.layerDirty[slotIdx] = r.layerDirty[slotIdx][:0]
+	r.slotFullLayer[slotIdx] = false
+	r.slotLayerCount[slotIdx] = len(plan.Layers)
 
-	paramNeed := uint64(len(plan.Params)) * paramStrideBytes
-	if r.params[slotIdx].ensure(r.mtlDev, paramNeed) || r.slotFullParam[slotIdx] {
-		if len(plan.Params) > 0 && r.params[slotIdx].ptr != nil {
-			dst := unsafe.Slice((*scene.ParamEntry)(r.params[slotIdx].ptr), len(plan.Params))
-			copy(dst, plan.Params)
-		}
-	} else if len(r.paramDirty[slotIdx]) > 0 && len(plan.Params) > 0 && r.params[slotIdx].ptr != nil {
-		dst := unsafe.Slice((*scene.ParamEntry)(r.params[slotIdx].ptr), len(plan.Params))
-		for _, pr := range r.paramDirty[slotIdx] {
-			start := int(pr.Start)
-			end := start + int(pr.Count)
-			if start >= 0 && end <= len(plan.Params) && start < end {
-				copy(dst[start:end], plan.Params[start:end])
-			}
+	clipNeed := uint64(len(plan.Clips)) * clipStrideBytes
+	if r.clips[slotIdx].ensure(r.mtlDev, clipNeed) || r.slotClipsDirty[slotIdx] {
+		if len(plan.Clips) > 0 && r.clips[slotIdx].ptr != nil {
+			dst := unsafe.Slice((*scene.ClipNodeGPU)(r.clips[slotIdx].ptr), len(plan.Clips))
+			copy(dst, plan.Clips)
 		}
 	}
+	r.slotClipsDirty[slotIdx] = false
+
+	flushParamTable(&r.params[slotIdx], r.mtlDev, plan.Params, paramStrideBytes, r.paramDirty[slotIdx], r.slotFullParam[slotIdx])
 	r.paramDirty[slotIdx] = r.paramDirty[slotIdx][:0]
 	r.slotFullParam[slotIdx] = false
+
+	flushParamTable(&r.brushes[slotIdx], r.mtlDev, plan.Brushes, brushStrideBytes, r.brushDirty[slotIdx], r.slotFullBrush[slotIdx])
+	r.brushDirty[slotIdx] = r.brushDirty[slotIdx][:0]
+	r.slotFullBrush[slotIdx] = false
 
 	r.slotSynced[slotIdx] = true
 }
@@ -243,6 +316,7 @@ type gpuImageTex struct {
 
 type stagedUploadStore struct {
 	mtlDev id
+	queue  id
 	cs     callScratch
 
 	stageBuf     [maxInFlight]umaBuffer
@@ -279,6 +353,21 @@ func (s *stagedUploadStore) retireObj(obj id) {
 }
 
 func (s *stagedUploadStore) drainAllRetired() {
+	hasAny := false
+	for i := range s.retiredObjs {
+		if len(s.retiredObjs[i]) > 0 {
+			hasAny = true
+			break
+		}
+	}
+	if !hasAny {
+		return
+	}
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer runtime.UnlockOSThread()
+	defer poolPop(pool)
+
 	for i := range s.retiredObjs {
 		for _, obj := range s.retiredObjs[i] {
 			s.cs.releaseObj(obj)
@@ -288,6 +377,11 @@ func (s *stagedUploadStore) drainAllRetired() {
 }
 
 func (s *stagedUploadStore) destroy() {
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer runtime.UnlockOSThread()
+	defer poolPop(pool)
+
 	for i := range s.stageBuf {
 		s.stageBuf[i].destroy()
 		for _, obj := range s.retiredObjs[i] {
@@ -309,10 +403,14 @@ func (s *stagedUploadStore) destroy() {
 
 func (s *stagedUploadStore) beginFrame(cmd id, slotIdx int) {
 	if len(s.retiredObjs[slotIdx]) > 0 {
+		runtime.LockOSThread()
+		pool := s.cs.poolPush()
 		for _, obj := range s.retiredObjs[slotIdx] {
 			s.cs.releaseObj(obj)
 		}
 		s.retiredObjs[slotIdx] = s.retiredObjs[slotIdx][:0]
+		s.cs.poolPop(pool)
+		runtime.UnlockOSThread()
 	}
 	s.activeCmd = cmd
 	s.activeBlit = 0
@@ -325,14 +423,33 @@ func (s *stagedUploadStore) beginFrame(cmd id, slotIdx int) {
 
 func (s *stagedUploadStore) endBlitIfOpen() {
 	if s.activeBlit != 0 {
+		runtime.LockOSThread()
+		pool := s.cs.poolPush()
 		s.cs.msg0(s.activeBlit, selEndEncoding)
+		s.cs.releaseObj(s.activeBlit)
 		s.activeBlit = 0
+		s.cs.poolPop(pool)
+		runtime.UnlockOSThread()
 	}
 }
 
 func (s *stagedUploadStore) ensureBlit() id {
-	if s.activeBlit == 0 && s.activeCmd != 0 {
-		s.activeBlit = s.cs.msg0(s.activeCmd, selBlitCommandEncoder)
+	if s.activeBlit != 0 {
+		return s.activeBlit
+	}
+	if s.activeCmd == 0 && s.queue != 0 {
+		cmd := s.cs.msg0(s.queue, selCommandBufferWithUnretainedRefs)
+		if cmd != 0 {
+			s.cs.msg0(cmd, selRetain)
+			s.activeCmd = cmd
+		}
+	}
+	if s.activeCmd != 0 {
+		blit := s.cs.msg0(s.activeCmd, selBlitCommandEncoder)
+		if blit != 0 {
+			s.cs.msg0(blit, selRetain)
+			s.activeBlit = blit
+		}
 	}
 	return s.activeBlit
 }
@@ -366,6 +483,11 @@ func (s *stagedUploadStore) allocStage(size uint64) (buf id, ptr unsafe.Pointer,
 // runs; any kind with an MTLPurgeableStateEmpty page has that dead texture
 // retired and its tracking reset via atlasSync.ResetKind so it re-uploads in one pass.
 func (s *stagedUploadStore) checkPurgedAtlases(atlasSync *gpu.AtlasSync) {
+	runtime.LockOSThread()
+	pool := s.cs.poolPush()
+	defer runtime.UnlockOSThread()
+	defer s.cs.poolPop(pool)
+
 	for k := range s.atlasPages {
 		purged := false
 		for p := range s.atlasPages[k] {
@@ -422,8 +544,12 @@ func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, 
 	slot := &s.atlasPages[kind][page]
 	if slot.tex != 0 && slot.w == width && slot.h == height && slot.pixelFmt == pf {
 		if slot.volatile {
+			runtime.LockOSThread()
+			pool := s.cs.poolPush()
 			slot.volatile = false
 			prev := msg1(slot.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+			s.cs.poolPop(pool)
+			runtime.UnlockOSThread()
 			if uint64(prev) == mtlPurgeableStateEmpty {
 				s.retireObj(slot.tex)
 				*slot = gpuAtlasPage{}
@@ -457,6 +583,11 @@ func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, 
 	if slot.tex == 0 {
 		return
 	}
+	runtime.LockOSThread()
+	pool := s.cs.poolPush()
+	defer runtime.UnlockOSThread()
+	defer s.cs.poolPop(pool)
+
 	if slot.volatile {
 		slot.volatile = false
 		msg1(slot.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
@@ -512,8 +643,12 @@ func (s *stagedUploadStore) atlasTexture(kind scene.AtlasKind, page uint16) id {
 	}
 	p := &s.atlasPages[kind][page]
 	if p.tex != 0 && p.volatile {
+		runtime.LockOSThread()
+		pool := s.cs.poolPush()
 		p.volatile = false
 		prev := msg1(p.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+		s.cs.poolPop(pool)
+		runtime.UnlockOSThread()
 		if uint64(prev) == mtlPurgeableStateEmpty {
 			s.retireObj(p.tex)
 			*p = gpuAtlasPage{}
@@ -542,15 +677,28 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 	}
 
 	pf := mtlPixelFormatRGBA8Unorm
+	var swizzle uint32
 	switch entry.Format {
 	case gpu.FormatBGRA8Premul:
 		pf = mtlPixelFormatBGRA8Unorm
 	case gpu.FormatA8:
 		pf = mtlPixelFormatR8Unorm
+		swizzle = mtlTextureSwizzleRRRR
 	}
 
 	gt, exists := s.images[imageID]
-	reupload := !exists || gt.w != entry.Width || gt.h != entry.Height || gt.pixelFmt != pf || gt.gen != entry.Generation
+	reupload := !exists || gt.w != entry.Width || gt.h != entry.Height || gt.pixelFmt != pf || gt.fmt != entry.Format || gt.gen != entry.Generation
+	if !reupload && !(exists && gt.tex != 0 && gt.volatile) {
+		gt.lastUsed = curFrame
+		s.images[imageID] = gt
+		return gt.tex
+	}
+
+	runtime.LockOSThread()
+	pool := s.cs.poolPush()
+	defer runtime.UnlockOSThread()
+	defer s.cs.poolPop(pool)
+
 	if exists && gt.tex != 0 && gt.volatile {
 		gt.volatile = false
 		prev := msg1(gt.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
@@ -566,9 +714,9 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 		return gt.tex
 	}
 
-	if !exists || gt.w != entry.Width || gt.h != entry.Height || gt.pixelFmt != pf || gt.tex == 0 {
+	if !exists || gt.w != entry.Width || gt.h != entry.Height || gt.pixelFmt != pf || gt.fmt != entry.Format || gt.tex == 0 {
 		s.retireObj(gt.tex)
-		gt.tex = createPrivateTexture2D(s.mtlDev, pf, entry.Width, entry.Height, mtlTextureUsageShaderRead)
+		gt.tex = createPrivateTexture2DWithSwizzle(s.mtlDev, pf, entry.Width, entry.Height, mtlTextureUsageShaderRead, swizzle)
 		gt.w = entry.Width
 		gt.h = entry.Height
 		gt.fmt = entry.Format
@@ -615,26 +763,31 @@ func (s *stagedUploadStore) dropImage(imageID uint16) {
 }
 
 func createPrivateTexture2D(mtlDev id, pixelFmt uint64, w, h int, usage uint64) id {
+	return createPrivateTexture2DWithSwizzle(mtlDev, pixelFmt, w, h, usage, 0)
+}
+
+func createPrivateTexture2DWithSwizzle(mtlDev id, pixelFmt uint64, w, h int, usage uint64, swizzle uint32) id {
 	runtime.LockOSThread()
 	pool := poolPush()
-	defer func() {
-		poolPop(pool)
-		runtime.UnlockOSThread()
-	}()
+	defer runtime.UnlockOSThread()
+	defer poolPop(pool)
+
 	desc := msg4(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat,
 		uintptr(pixelFmt), uintptr(w), uintptr(h), 0)
 	msg1(desc, selSetStorageMode, uintptr(mtlStorageModePrivate))
 	msg1(desc, selSetUsage, uintptr(usage))
+	if swizzle != 0 {
+		msg1(desc, selSetSwizzle, uintptr(swizzle))
+	}
 	return msg1(mtlDev, selNewTextureWithDescriptor, uintptr(desc))
 }
 
 func createMemorylessTexture2D(mtlDev id, pixelFmt uint64, w, h int) id {
 	runtime.LockOSThread()
 	pool := poolPush()
-	defer func() {
-		poolPop(pool)
-		runtime.UnlockOSThread()
-	}()
+	defer runtime.UnlockOSThread()
+	defer poolPop(pool)
+
 	desc := msg4(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat,
 		uintptr(pixelFmt), uintptr(w), uintptr(h), 0)
 	msg1(desc, selSetStorageMode, uintptr(mtlStorageModeMemoryless))

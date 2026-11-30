@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 using namespace metal;
 
-// Exact host-mirrored GPU structures matching internal/scene (64 B / 64 B / 32 B).
+// Exact host-mirrored GPU structures matching internal/scene (64 B / 64 B / 64 B / 64 B / 32 B).
 struct PrimitiveGPU {
     uint8_t  kind;
     uint8_t  atlas_kind;
@@ -13,7 +13,7 @@ struct PrimitiveGPU {
     uint32_t inline_color;
     float4   bounds;       // x, y, w, h in layer-local DIPs
     float4   uv_or_radii;  // corner radii [tl, tr, br, bl] OR atlas pixel rect (u, v, uw, vh)
-    float4   extra;        // Rect: extra[0]=borderWidth; Image: extra[0]=cornerRadius; Shadow: extra[0]=blur, extra[1]=spread; Blur: extra[0]=radius
+    float4   extra;        // Rect: extra[0]=borderWidth; Image: extra[0..3]=cornerRadii; Shadow: extra[0]=blur, extra[1]=spread; Blur: extra[0]=radius
 };
 
 struct LayerGPU {
@@ -23,6 +23,26 @@ struct LayerGPU {
     float    opacity;
     uint16_t flags;           // low 3 bits = ClipTier | flags
     uint16_t clip_aux;
+};
+
+struct ClipNodeGPU {
+    float    inv_xform[6];    // world -> clip-local inverse affine matrix
+    float    bounds[4];       // local clip rectangle (x, y, w, h)
+    float    radii[4];        // local corner radii (tl, tr, br, bl)
+    uint16_t parent_index;    // parent ClipNodeGPU index, or CLIP_NODE_NONE
+    uint16_t tier;            // ClipTier for this node
+    uint16_t aux;             // A8 mask slot when tier == CLIP_A8_MASK
+    uint16_t pad;
+};
+
+struct BrushGPU {
+    uint32_t kind;            // 0=solid, 1=linear gradient, 2=radial gradient
+    uint32_t flags;
+    float2   p0;              // start point (linear) or center (radial) in layer DIPs
+    float2   p1;              // end point (linear) or (innerR, outerR) for radial in DIPs
+    float    color0[4];       // premultiplied start RGBA (4-byte aligned to match Go HostLayout)
+    float    color1[4];       // premultiplied end RGBA (4-byte aligned to match Go HostLayout)
+    float2   stops;           // normalized stop offsets [t0, t1], defaulting [0, 1]
 };
 
 struct ParamEntryGPU {
@@ -35,35 +55,58 @@ struct FrameUniforms {
     float    viewport_h;
     float    scale;
     uint32_t param_count;
+    uint32_t clip_count;
+    uint32_t brush_count;
+    uint32_t pad0;
+    uint32_t pad1;
 };
 
 struct BlurUniforms {
-    float4 bounds_px;  // x, y, w, h in physical pixels
-    float4 radii_px;   // corner radii in physical pixels
-    float4 tint;       // premultiplied RGBA
-    float  texel_x;
-    float  texel_y;
-    float  radius_px;
-    float  opacity;
+    float4   bounds_px;  // x, y, w, h in physical pixels
+    float4   radii_px;   // corner radii in physical pixels
+    float4   tint;       // premultiplied RGBA
+    float    texel_x;
+    float    texel_y;
+    float    radius_px;
+    float    opacity;
     uint32_t has_tint;
     uint32_t layer_id;
     float    scale;
-    uint32_t pad2;
+    uint32_t clip_count;
 };
 
 static_assert(sizeof(PrimitiveGPU) == 64, "PrimitiveGPU must be 64 bytes");
 static_assert(sizeof(LayerGPU) == 64, "LayerGPU must be 64 bytes");
+static_assert(sizeof(ClipNodeGPU) == 64, "ClipNodeGPU must be 64 bytes");
+static_assert(sizeof(BrushGPU) == 64, "BrushGPU must be 64 bytes");
 static_assert(sizeof(ParamEntryGPU) == 32, "ParamEntryGPU must be 32 bytes");
+static_assert(__builtin_offsetof(ClipNodeGPU, bounds) == 24, "ClipNodeGPU.bounds offset must match Go");
+static_assert(__builtin_offsetof(ClipNodeGPU, parent_index) == 56, "ClipNodeGPU.parent_index offset must match Go");
+static_assert(__builtin_offsetof(BrushGPU, color0) == 24, "BrushGPU.color0 offset must match Go");
+static_assert(__builtin_offsetof(BrushGPU, color1) == 40, "BrushGPU.color1 offset must match Go");
+static_assert(__builtin_offsetof(BrushGPU, stops) == 56, "BrushGPU.stops offset must match Go");
 
-constant uint8_t  PRIM_KIND_SHADOW        = 3u;
+constant uint8_t  PRIM_KIND_SHADOW          = 3u;
 
-constant uint16_t PRIM_FLAG_INLINE_COLOR  = 1u << 0;
-constant uint16_t PRIM_FLAG_HAIRLINE      = 1u << 4;
+constant uint16_t PRIM_FLAG_INLINE_COLOR    = 1u << 0;
+constant uint16_t PRIM_FLAG_SNAP_TEXT       = 1u << 3;
+constant uint16_t PRIM_FLAG_HAIRLINE        = 1u << 4;
+constant uint16_t PRIM_FLAG_GRADIENT        = 1u << 5;
+constant uint16_t PRIM_FLAG_NORMALIZED_UV   = 1u << 6;
+constant uint16_t PRIM_FLAG_FILTER_NEAREST  = 1u << 7;
 
-constant uint16_t LAYER_CLIP_TIER_MASK    = 0x7u;
-constant uint16_t CLIP_NONE               = 0u;
-constant uint16_t CLIP_ROUNDED_SDF        = 2u;
-constant uint16_t CLIP_STENCIL            = 3u;
+constant uint16_t LAYER_CLIP_TIER_MASK      = 0x7u;
+constant uint16_t LAYER_FLAG_SNAP_TEXT      = 1u << 4;
+constant uint16_t LAYER_FLAG_HAS_CLIP_CHAIN = 1u << 5;
+
+constant uint16_t CLIP_NONE                 = 0u;
+constant uint16_t CLIP_SCISSOR              = 1u;
+constant uint16_t CLIP_ROUNDED_SDF          = 2u;
+constant uint16_t CLIP_STENCIL              = 3u;
+constant uint16_t CLIP_NODE_NONE            = 0xFFFFu;
+
+constant uint32_t BRUSH_LINEAR_GRADIENT     = 1u;
+constant uint32_t BRUSH_RADIAL_GRADIENT     = 2u;
 
 struct QuadOut {
     float4 position [[position]];
@@ -122,7 +165,57 @@ inline float sd_rounded_box(float2 p, float2 b, float4 r) {
     return ((q.x > 0.0f && q.y > 0.0f) ? length(q) : max(q.x, q.y)) - rad;
 }
 
-inline float eval_layer_clip(device const LayerGPU &layer, float scale, float2 world_px) {
+inline float ign_dither(float2 px) {
+    float n = fract(52.9829189f * fract(0.06711056f * px.x + 0.00583715f * px.y));
+    return (n - 0.5f) / 255.0f;
+}
+
+inline float eval_layer_clip(
+    device const LayerGPU &layer,
+    device const ClipNodeGPU *clips,
+    uint32_t clip_count,
+    float scale,
+    float2 world_px
+) {
+    if ((layer.flags & LAYER_FLAG_HAS_CLIP_CHAIN) != 0u) {
+        float cov = 1.0f;
+        uint16_t idx = layer.clip_aux;
+        float inv_scale = 1.0f / max(scale, 1e-6f);
+        float2 world_dip = world_px * inv_scale;
+        for (int step = 0; step < 8 && idx != CLIP_NODE_NONE && uint(idx) < clip_count; step++) {
+            device const ClipNodeGPU &node = clips[idx];
+            float cw = node.bounds[2] * scale;
+            float ch = node.bounds[3] * scale;
+            if (cw <= 0.0f || ch <= 0.0f) {
+                return 0.0f;
+            }
+            float2 local_px = float2(
+                node.inv_xform[0] * world_dip.x + node.inv_xform[2] * world_dip.y + node.inv_xform[4],
+                node.inv_xform[1] * world_dip.x + node.inv_xform[3] * world_dip.y + node.inv_xform[5]
+            ) * scale;
+            float cx = node.bounds[0] * scale;
+            float cy = node.bounds[1] * scale;
+            bool has_radii = node.radii[0] > 0.0f || node.radii[1] > 0.0f ||
+                             node.radii[2] > 0.0f || node.radii[3] > 0.0f;
+            if (node.tier == CLIP_ROUNDED_SDF || has_radii) {
+                float2 half_size = float2(cw * 0.5f, ch * 0.5f);
+                float2 center = float2(cx + half_size.x, cy + half_size.y);
+                float4 radii = float4(node.radii[0], node.radii[1], node.radii[2], node.radii[3]) * scale;
+                float d = sd_rounded_box(local_px - center, half_size, radii);
+                cov *= clamp(0.5f - d, 0.0f, 1.0f);
+            } else if (node.tier == CLIP_SCISSOR) {
+                float sd = max(max(cx - local_px.x, local_px.x - (cx + cw)),
+                               max(cy - local_px.y, local_px.y - (cy + ch)));
+                cov *= clamp(0.5f - sd, 0.0f, 1.0f);
+            }
+            if (cov <= 0.0f) {
+                return 0.0f;
+            }
+            idx = node.parent_index;
+        }
+        return cov;
+    }
+
     uint16_t tier = layer.flags & LAYER_CLIP_TIER_MASK;
     if (tier == CLIP_NONE) {
         return 1.0f;
@@ -175,6 +268,13 @@ inline QuadOut emit_quad(
 
     float2 world_dip = transform_pt(layer, lx, ly);
     float2 world_px = world_dip * scale;
+    if ((p.flags & PRIM_FLAG_SNAP_TEXT) != 0u &&
+        (layer.flags & LAYER_FLAG_SNAP_TEXT) != 0u &&
+        layer.transform[1] == 0.0f && layer.transform[2] == 0.0f &&
+        layer.transform[0] >= 0.0f && layer.transform[3] >= 0.0f) {
+        float2 origin_px = transform_pt(layer, p.bounds.x, p.bounds.y) * scale;
+        world_px += round(origin_px) - origin_px;
+    }
 
     float ndc_x = (world_px.x / u.viewport_w) * 2.0f - 1.0f;
     float ndc_y = 1.0f - (world_px.y / u.viewport_h) * 2.0f;
@@ -218,18 +318,67 @@ vertex QuadOut vs_sdf(
     return emit_quad(vid, iid, prims, layers, u, expand_px);
 }
 
-fragment half4 fs_sdf(
+inline float4 resolve_brush_or_color(
+    device const PrimitiveGPU &p,
+    device const ParamEntryGPU *params,
+    uint32_t param_count,
+    device const BrushGPU *brushes,
+    uint32_t brush_count,
+    float2 local_dip,
+    float2 frag_px
+) {
+    if ((p.flags & PRIM_FLAG_GRADIENT) != 0u && p.aux_id > 0u && uint(p.aux_id) < brush_count) {
+        device const BrushGPU &b = brushes[p.aux_id];
+        float4 c0 = float4(b.color0[0], b.color0[1], b.color0[2], b.color0[3]);
+        if (b.kind != BRUSH_LINEAR_GRADIENT && b.kind != BRUSH_RADIAL_GRADIENT) {
+            return c0;
+        }
+        float raw_t = 0.0f;
+        if (b.kind == BRUSH_LINEAR_GRADIENT) {
+            float2 dir = b.p1 - b.p0;
+            float len_sq = dot(dir, dir);
+            raw_t = (len_sq > 1e-8f) ? (dot(local_dip - b.p0, dir) / len_sq) : 0.0f;
+        } else {
+            float dist_dip = length(local_dip - b.p0);
+            float inner_r = b.p1.x;
+            float outer_r = b.p1.y;
+            float span_r = outer_r - inner_r;
+            raw_t = (abs(span_r) > 1e-6f)
+                ? ((dist_dip - inner_r) / span_r)
+                : ((dist_dip >= outer_r) ? 1.0f : 0.0f);
+        }
+        float t0 = b.stops.x;
+        float t1 = b.stops.y;
+        if (t0 == 0.0f && t1 == 0.0f) {
+            t0 = 0.0f;
+            t1 = 1.0f;
+        }
+        float t = (abs(t1 - t0) > 1e-6f)
+            ? clamp((raw_t - t0) / (t1 - t0), 0.0f, 1.0f)
+            : ((raw_t >= t0) ? 1.0f : 0.0f);
+        float4 c1 = float4(b.color1[0], b.color1[1], b.color1[2], b.color1[3]);
+        float4 col = mix(c0, c1, t);
+        float d = ign_dither(frag_px);
+        col.rgb = clamp(col.rgb + d, 0.0f, col.a);
+        return col;
+    }
+    return float4(resolve_color(p, params, param_count));
+}
+
+fragment float4 fs_sdf(
     QuadOut in [[stage_in]],
     device const PrimitiveGPU *prims [[buffer(0)]],
     device const LayerGPU *layers [[buffer(1)]],
     device const ParamEntryGPU *params [[buffer(2)]],
-    constant FrameUniforms &u [[buffer(3)]]
+    constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
+    device const BrushGPU *brushes [[buffer(5)]]
 ) {
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
     float scale = u.scale;
 
-    float clip_cov = eval_layer_clip(layer, scale, in.position.xy) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, in.position.xy) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -259,8 +408,8 @@ fragment half4 fs_sdf(
         if (cov <= 0.0f) {
             discard_fragment();
         }
-        half4 col = resolve_color(p, params, u.param_count);
-        return col * half(cov * clip_cov);
+        float4 col = float4(resolve_color(p, params, u.param_count));
+        return col * (cov * clip_cov);
     }
 
     float4 radii = p.uv_or_radii * scale;
@@ -270,22 +419,23 @@ fragment half4 fs_sdf(
         discard_fragment();
     }
 
-    half4 fill = resolve_color(p, params, u.param_count);
+    float2 local_dip = in.local_px / max(scale, 1e-6f);
+    float4 fill = resolve_brush_or_color(p, params, u.param_count, brushes, u.brush_count, local_dip, in.position.xy);
     float border_w = p.extra.x * scale;
     if ((p.flags & PRIM_FLAG_HAIRLINE) != 0u && p.extra.x > 0.0f && border_w < 1.0f) {
         border_w = 1.0f;
     }
 
-    half4 out_col;
+    float4 out_col;
     if (border_w > 0.0f) {
-        half4 border = resolve_extra_color(p, params, u.param_count);
+        float4 border = float4(resolve_extra_color(p, params, u.param_count));
         float cov_in = clamp(0.5f - (dist + border_w), 0.0f, 1.0f);
         float w_border = max(cov_out - cov_in, 0.0f);
-        out_col = fill * half(cov_in) + border * half(w_border);
+        out_col = fill * cov_in + border * w_border;
     } else {
-        out_col = fill * half(cov_out);
+        out_col = fill * cov_out;
     }
-    return out_col * half(clip_cov);
+    return out_col * clip_cov;
 }
 
 inline float2 clamp_atlas_uv(float4 uv_rect, float2 norm_uv, float2 tex_size) {
@@ -301,6 +451,7 @@ fragment half4 fs_glyph_mask(
     device const LayerGPU *layers [[buffer(1)]],
     device const ParamEntryGPU *params [[buffer(2)]],
     constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
     texture2d<half> atlasTex [[texture(0)]],
     sampler samp [[sampler(0)]]
 ) {
@@ -310,7 +461,7 @@ fragment half4 fs_glyph_mask(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, u.scale, in.position.xy) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -329,6 +480,7 @@ fragment half4 fs_glyph_color(
     device const LayerGPU *layers [[buffer(1)]],
     device const ParamEntryGPU *params [[buffer(2)]],
     constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
     texture2d<half> atlasTex [[texture(0)]],
     sampler samp [[sampler(0)]]
 ) {
@@ -338,7 +490,7 @@ fragment half4 fs_glyph_color(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, u.scale, in.position.xy) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -347,7 +499,7 @@ fragment half4 fs_glyph_color(
     if (c.a <= 0.0h) {
         discard_fragment();
     }
-    if (p.param_id != 0u) {
+    if (p.param_id != 0u || (p.flags & PRIM_FLAG_INLINE_COLOR) != 0u) {
         half4 tint = resolve_color(p, params, u.param_count);
         c *= tint;
     }
@@ -360,6 +512,7 @@ fragment SubpixelOut fs_glyph_subpixel(
     device const LayerGPU *layers [[buffer(1)]],
     device const ParamEntryGPU *params [[buffer(2)]],
     constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
     texture2d<half> atlasTex [[texture(0)]],
     sampler samp [[sampler(0)]]
 ) {
@@ -369,7 +522,7 @@ fragment SubpixelOut fs_glyph_subpixel(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, u.scale, in.position.xy) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -392,14 +545,16 @@ fragment half4 fs_image(
     device const LayerGPU *layers [[buffer(1)]],
     device const ParamEntryGPU *params [[buffer(2)]],
     constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
     texture2d<half> imgTex [[texture(0)]],
-    sampler samp [[sampler(0)]]
+    sampler sampLinear [[sampler(0)]],
+    sampler sampNearest [[sampler(1)]]
 ) {
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
     float scale = u.scale;
 
-    float clip_cov = eval_layer_clip(layer, scale, in.position.xy) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, in.position.xy) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -407,11 +562,12 @@ fragment half4 fs_image(
     float hx = p.bounds.z * 0.5f * scale;
     float hy = p.bounds.w * 0.5f * scale;
     float2 center = p.bounds.xy * scale + float2(hx, hy);
-    float rad = max(p.extra.x * scale, 0.0f);
+    float4 radii = max(p.extra * scale, 0.0f);
+    bool has_radii = radii.x > 0.0f || radii.y > 0.0f || radii.z > 0.0f || radii.w > 0.0f;
 
     float edge_cov = 1.0f;
-    if (rad > 0.0f) {
-        edge_cov = clamp(0.5f - sd_rounded_box(in.local_px - center, float2(hx, hy), float4(rad)), 0.0f, 1.0f);
+    if (has_radii) {
+        edge_cov = clamp(0.5f - sd_rounded_box(in.local_px - center, float2(hx, hy), radii), 0.0f, 1.0f);
     } else if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
         edge_cov = 0.0f;
     }
@@ -424,13 +580,16 @@ fragment half4 fs_image(
     float4 uv_rect = p.uv_or_radii;
     if (uv_rect.z <= 0.0f || uv_rect.w <= 0.0f) {
         uv_rect = float4(0.0f, 0.0f, tw, th);
-    } else if (uv_rect.x >= 0.0f && uv_rect.y >= 0.0f &&
-               uv_rect.x + uv_rect.z <= 1.0001f && uv_rect.y + uv_rect.w <= 1.0001f &&
-               (tw > 1.0f || th > 1.0f)) {
+    } else if ((p.flags & PRIM_FLAG_NORMALIZED_UV) != 0u ||
+               (uv_rect.x >= 0.0f && uv_rect.y >= 0.0f &&
+                uv_rect.x + uv_rect.z <= 1.0001f && uv_rect.y + uv_rect.w <= 1.0001f &&
+                (tw > 1.0f || th > 1.0f))) {
         uv_rect = float4(uv_rect.x * tw, uv_rect.y * th, uv_rect.z * tw, uv_rect.w * th);
     }
     float2 uv = clamp_atlas_uv(uv_rect, in.norm_uv, float2(tw, th));
-    half4 sample_col = imgTex.sample(samp, uv);
+    half4 sample_col = ((p.flags & PRIM_FLAG_FILTER_NEAREST) != 0u)
+        ? imgTex.sample(sampNearest, uv)
+        : imgTex.sample(sampLinear, uv);
 
     half4 tint = half4(1.0h);
     if (p.param_id != 0u || (p.flags & PRIM_FLAG_INLINE_COLOR) != 0u) {
@@ -445,6 +604,7 @@ fragment half4 fs_clip_mask(
     device const LayerGPU *layers [[buffer(1)]],
     device const ParamEntryGPU *params [[buffer(2)]],
     constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
     texture2d<half> maskTex [[texture(0)]],
     sampler samp [[sampler(0)]]
 ) {
@@ -454,7 +614,7 @@ fragment half4 fs_clip_mask(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, u.scale, in.position.xy) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -528,11 +688,12 @@ fragment SubpixelOut fs_backdrop_composite(
     FullscreenOut in [[stage_in]],
     constant BlurUniforms &bu [[buffer(0)]],
     device const LayerGPU *layers [[buffer(1)]],
+    device const ClipNodeGPU *clips [[buffer(2)]],
     texture2d<half> blurTex [[texture(0)]],
     sampler samp [[sampler(0)]]
 ) {
     float2 px = in.position.xy;
-    float clip_cov = eval_layer_clip(layers[bu.layer_id], bu.scale, px);
+    float clip_cov = eval_layer_clip(layers[bu.layer_id], clips, bu.clip_count, bu.scale, px);
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -547,8 +708,11 @@ fragment SubpixelOut fs_backdrop_composite(
         half4 tint = half4(bu.tint);
         blurred = tint + blurred * (1.0h - tint.a);
     }
+    float4 col = float4(blurred);
+    float d = ign_dither(px);
+    col.rgb = clamp(col.rgb + d, 0.0f, col.a);
     SubpixelOut out;
-    out.color = float4(blurred) * cov;
+    out.color = col * cov;
     out.mask  = float4(cov);
     return out;
 }
@@ -557,11 +721,12 @@ fragment void fs_stencil_write(
     QuadOut in [[stage_in]],
     device const PrimitiveGPU *prims [[buffer(0)]],
     device const LayerGPU *layers [[buffer(1)]],
-    constant FrameUniforms &u [[buffer(3)]]
+    constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]]
 ) {
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
-    if (eval_layer_clip(layer, u.scale, in.position.xy) <= 0.0f) {
+    if (eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy) <= 0.0f) {
         discard_fragment();
     }
 }

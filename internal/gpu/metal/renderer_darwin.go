@@ -22,20 +22,24 @@ type frameUniforms struct {
 	viewportH  float32
 	scale      float32
 	paramCount uint32
+	clipCount  uint32
+	brushCount uint32
+	pad0       uint32
+	pad1       uint32
 }
 
 type blurUniforms struct {
-	boundsPx [4]float32
-	radiiPx  [4]float32
-	tint     [4]float32
-	texelX   float32
-	texelY   float32
-	radiusPx float32
-	opacity  float32
-	hasTint  uint32
-	layerID  uint32
-	scale    float32
-	pad2     uint32
+	boundsPx  [4]float32
+	radiiPx   [4]float32
+	tint      [4]float32
+	texelX    float32
+	texelY    float32
+	radiusPx  float32
+	opacity   float32
+	hasTint   uint32
+	layerID   uint32
+	scale     float32
+	clipCount uint32
 }
 
 const blurPyramidLevels = 3
@@ -55,9 +59,11 @@ type Renderer struct {
 	fbOnly        bool
 	fbOnlyInit    bool
 	fbOnlyHold    int
-	seenDrawables [maxInFlight]id
-	seenNext      int
-	needFullFrame bool
+	seenDrawables     [maxInFlight]id
+	seenDrawableSeq   [maxInFlight]uint64
+	seenNext          int
+	needFullFrame     bool
+	offscreenRendered bool
 
 	width  int
 	height int
@@ -180,6 +186,7 @@ func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
 		store:         newStagedUploadStore(dev.mtlDev),
 		mainColorLoad: ^uint64(0),
 	}
+	r.store.queue = dev.queue
 	r.dirtyRects = r.dirtyScratch[:0]
 	return r, nil
 }
@@ -207,6 +214,7 @@ func NewOffscreenRenderer(dev *Device, width, height int, scale float32) (*Rende
 		dev:           dev,
 		isOffscreen:   true,
 		pixelFmt:      mtlPixelFormatRGBA8Unorm,
+		needFullFrame: true,
 		width:         width,
 		height:        height,
 		scale:         scale,
@@ -214,6 +222,7 @@ func NewOffscreenRenderer(dev *Device, width, height int, scale float32) (*Rende
 		store:         newStagedUploadStore(dev.mtlDev),
 		mainColorLoad: ^uint64(0),
 	}
+	r.store.queue = dev.queue
 	r.dirtyRects = r.dirtyScratch[:0]
 	r.Resize(width, height, scale)
 	return r, nil
@@ -238,17 +247,40 @@ func (r *Renderer) Caps() gpu.Caps {
 
 // BufferAge reports the age of the next swapchain drawable or offscreen target.
 func (r *Renderer) BufferAge() int {
-	return 0
+	if r.needFullFrame {
+		return 0
+	}
+	if r.isOffscreen {
+		if r.offscreenRendered && r.offscreenTex != 0 {
+			return 1
+		}
+		return 0
+	}
+	curSeq := r.frameSeq.Load()
+	var minSeq uint64
+	for i := range r.seenDrawables {
+		if r.seenDrawables[i] == 0 || r.seenDrawableSeq[i] == 0 {
+			continue
+		}
+		seq := r.seenDrawableSeq[i]
+		if seq > curSeq {
+			continue
+		}
+		if minSeq == 0 || seq < minSeq {
+			minSeq = seq
+		}
+	}
+	if minSeq == 0 {
+		return 0
+	}
+	return int(curSeq-minSeq) + 1
 }
 
 // Resize updates render target dimensions and recreates size-dependent attachments.
 func (r *Renderer) Resize(width, height int, scale float32) error {
 	runtime.LockOSThread()
-	pool := poolPush()
-	defer func() {
-		poolPop(pool)
-		runtime.UnlockOSThread()
-	}()
+	pool := r.cs.poolPush()
+	defer r.endPool(pool)
 
 	if width <= 0 {
 		width = 1
@@ -269,8 +301,10 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	r.width = width
 	r.height = height
 	r.seenDrawables = [maxInFlight]id{}
+	r.seenDrawableSeq = [maxInFlight]uint64{}
 	r.seenNext = 0
 	r.needFullFrame = true
+	r.offscreenRendered = false
 
 	r.releaseBlurPyramid()
 	releaseObj(r.stencilTex)
@@ -298,6 +332,10 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 
 // SetResidency applies tiered MTLPurgeableState transitions across Metal buffers and textures.
 func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
+	runtime.LockOSThread()
+	pool := r.cs.poolPush()
+	defer r.endPool(pool)
+
 	r.residency = tier
 	if tier != platform.ResidencyActive {
 		r.waitAllInFlight()
@@ -308,6 +346,12 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 		blurPurgeBytes = r.markBlurMipsVolatile()
 	case platform.ResidencyHidden, platform.ResidencyLowMemory:
 		r.releaseBlurPyramid()
+		if !r.isOffscreen {
+			r.seenDrawables = [maxInFlight]id{}
+			r.seenDrawableSeq = [maxInFlight]uint64{}
+			r.seenNext = 0
+			r.needFullFrame = true
+		}
 	}
 	if tier == platform.ResidencyLowMemory {
 		releaseObj(r.stencilTex)
@@ -333,6 +377,11 @@ func (r *Renderer) Destroy() {
 
 	r.abortFrame()
 	r.waitAllInFlight()
+	r.seenDrawables = [maxInFlight]id{}
+	r.seenDrawableSeq = [maxInFlight]uint64{}
+	r.seenNext = 0
+	r.needFullFrame = true
+	r.offscreenRendered = false
 	releaseObj(r.offscreenTex)
 	r.offscreenTex = 0
 	releaseObj(r.stencilTex)
@@ -452,17 +501,12 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 
 	needBlur := plan.Flags&scene.PlanHasBlur != 0
 	needStencil := plan.Flags&scene.PlanHasStencil != 0
-	hasImages := plan.Flags&scene.PlanHasImages != 0
 	r.curNeedBlur = needBlur
-	if needStencil {
-		r.ensureStencilAttachment()
-	}
 
 	// Clamp damage rects (B3) and promote full-viewport damage to MTLLoadActionClear.
 	fullRect := image.Rect(0, 0, r.width, r.height)
 	r.dirtyRects = r.dirtyScratch[:0]
 	fullDamage := plan.FullDamage || plan.BufferAge == 0 || r.needFullFrame
-	r.needFullFrame = false
 	if !fullDamage {
 		for _, dr := range plan.DamageRects {
 			clamped := dr.Intersect(fullRect)
@@ -474,14 +518,6 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				r.dirtyRects = append(r.dirtyRects, clamped)
 			}
 		}
-		if !fullDamage && len(r.dirtyRects) == 0 {
-			encodeNS := time.Since(start).Nanoseconds() - stallNS
-			if encodeNS < 0 {
-				encodeNS = 0
-			}
-			stats.EncodeNS = encodeNS
-			return stats, nil
-		}
 	}
 	if fullDamage {
 		r.dirtyRects = r.dirtyScratch[:0]
@@ -489,6 +525,38 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		stats.FullDamage = true
 	}
 	stats.DamageRects = uint32(len(r.dirtyRects))
+
+	// Always flush pending UMA slabs (Primitives/Layers/Clips/Params/Brushes) and
+	// staged atlas/image texture updates even when DamageRects is empty so zero mutations are lost.
+	r.slabs.syncSlot(slotIdx, plan)
+
+	if !fullDamage && len(r.dirtyRects) == 0 {
+		r.syncTextures(0, plan, res, frame)
+		r.store.endBlitIfOpen()
+		if blitCmd := r.store.activeCmd; blitCmd != 0 {
+			r.store.activeCmd = 0
+			r.cs.msg0(blitCmd, selCommit)
+			if r.isOffscreen {
+				r.cs.msg0(blitCmd, selWaitUntilCompleted)
+				r.cs.releaseObj(blitCmd)
+			} else {
+				r.inflightCmds[slotIdx] = blitCmd
+			}
+		}
+		stats.UploadedBytes = r.store.frameUploaded
+		stats.StagedCopies = r.store.frameCopies
+		stats.PurgeableBytes = r.purgeableAmt
+		encodeNS := time.Since(start).Nanoseconds() - stallNS
+		if encodeNS < 0 {
+			encodeNS = 0
+		}
+		stats.EncodeNS = encodeNS
+		return stats, nil
+	}
+
+	if needStencil {
+		r.ensureStencilAttachment()
+	}
 
 	// B2: toggle CAMetalLayer framebufferOnly with 60-frame blur hysteresis before nextDrawable.
 	if !r.isOffscreen && r.metalLayer != 0 {
@@ -511,6 +579,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			r.fbOnly = wantFBOnly
 			r.fbOnlyInit = true
 			r.seenDrawables = [maxInFlight]id{}
+			r.seenDrawableSeq = [maxInFlight]uint64{}
 			r.seenNext = 0
 			if !fullDamage {
 				fullDamage = true
@@ -530,23 +599,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	r.cs.msg0(cmd, selRetain)
 	r.curCmd = cmd
 
-	// Sync UMA triple-buffered slabs and B1 staged private atlas + image textures.
-	r.slabs.syncSlot(slotIdx, plan)
-	r.store.beginFrame(cmd, slotIdx)
-	r.store.checkPurgedAtlases(&r.atlasSync)
-	r.atlasSync.Sync(res, r.store)
-	if r.store.needResync {
-		r.atlasSync.Reset()
-		r.atlasSync.Sync(res, r.store)
-	}
-	r.store.sweepEvictedImages(res.Images)
-	if hasImages {
-		for i := range plan.Batches {
-			if plan.Batches[i].Shader == scene.ShaderImage {
-				r.store.ensureImage(res.Images, uint16(plan.Batches[i].AtlasPage), frame)
-			}
-		}
-	}
+	// Sync B1 staged private atlas + image textures onto cmd.
+	r.syncTextures(cmd, plan, res, frame)
 	r.store.endBlitIfOpen()
 
 	// Resolve frame color attachment texture.
@@ -567,15 +621,16 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		r.curDrawable = drawable
 		targetTex = r.cs.msg0(drawable, selTexture)
 
-		seen := false
+		seenIdx := -1
 		for i := range r.seenDrawables {
 			if r.seenDrawables[i] == targetTex {
-				seen = true
+				seenIdx = i
 				break
 			}
 		}
-		if !seen {
+		if seenIdx < 0 {
 			r.seenDrawables[r.seenNext] = targetTex
+			r.seenDrawableSeq[r.seenNext] = frame
 			r.seenNext = (r.seenNext + 1) % len(r.seenDrawables)
 			if !fullDamage {
 				fullDamage = true
@@ -583,6 +638,18 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				r.dirtyRects = append(r.dirtyRects, fullRect)
 				stats.FullDamage = true
 				stats.DamageRects = 1
+			}
+		} else {
+			prevSeq := r.seenDrawableSeq[seenIdx]
+			r.seenDrawableSeq[seenIdx] = frame
+			if prevSeq == 0 || plan.BufferAge <= 0 || frame-prevSeq > uint64(plan.BufferAge) {
+				if !fullDamage {
+					fullDamage = true
+					r.dirtyRects = r.dirtyScratch[:0]
+					r.dirtyRects = append(r.dirtyRects, fullRect)
+					stats.FullDamage = true
+					stats.DamageRects = 1
+				}
 			}
 		}
 	}
@@ -598,12 +665,18 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		return stats, fmt.Errorf("metal: failed to begin render encoder")
 	}
 	r.curEnc = enc
+	r.needFullFrame = false
+	if r.isOffscreen {
+		r.offscreenRendered = true
+	}
 
 	r.fu = frameUniforms{
 		viewportW:  float32(r.width),
 		viewportH:  float32(r.height),
 		scale:      scale,
 		paramCount: uint32(len(plan.Params)),
+		clipCount:  uint32(len(plan.Clips)),
+		brushCount: uint32(len(plan.Brushes)),
 	}
 
 	encHasStencil := needStencil
@@ -697,7 +770,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				r.cs.msg0(enc, selEndEncoding)
 				r.curEnc = 0
 				var err error
-				enc, err = r.encodeBackdropBlur(cmd, targetTex, p, batch.LayerID, layer, plan.Params, scale, blurClip, compositeROI)
+				enc, err = r.encodeBackdropBlur(cmd, targetTex, p, batch.LayerID, layer, plan.Params, uint32(len(plan.Clips)), scale, blurClip, compositeROI)
 				if err != nil {
 					r.abortFrame()
 					return stats, err
@@ -875,6 +948,10 @@ func (r *Renderer) Present() error {
 		return nil
 	}
 
+	runtime.LockOSThread()
+	pool := r.cs.poolPush()
+	defer r.endPool(pool)
+
 	cmd := r.curCmd
 	r.curCmd = 0
 	drawable := r.curDrawable
@@ -1003,10 +1080,33 @@ func (r *Renderer) beginRenderPass(cmd, colorTex id, colorLoad uint64, attachSte
 	return enc
 }
 
+func (r *Renderer) syncTextures(cmd id, plan *scene.FramePlan, res gpu.Resources, frame uint64) {
+	r.store.beginFrame(cmd, r.curSlot)
+	r.store.checkPurgedAtlases(&r.atlasSync)
+	r.atlasSync.Sync(res, r.store)
+	if r.store.needResync {
+		r.atlasSync.Reset()
+		r.atlasSync.Sync(res, r.store)
+	}
+	r.store.sweepEvictedImages(res.Images)
+	if res.Images != nil {
+		for imgID := range r.store.images {
+			r.store.ensureImage(res.Images, imgID, frame)
+		}
+		for i := range plan.Batches {
+			if plan.Batches[i].Shader == scene.ShaderImage {
+				r.store.ensureImage(res.Images, uint16(plan.Batches[i].AtlasPage), frame)
+			}
+		}
+	}
+}
+
 func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
 	pBuf := r.slabs.prims[slotIdx].buf
 	lBuf := r.slabs.layers[slotIdx].buf
+	cBuf := r.slabs.clips[slotIdx].buf
 	uBuf := r.slabs.params[slotIdx].buf
+	bBuf := r.slabs.brushes[slotIdx].buf
 
 	r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(pBuf), 0, 0)
 	r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(lBuf), 0, 1)
@@ -1016,7 +1116,10 @@ func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(lBuf), 0, 1)
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(uBuf), 0, 2)
 	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
+	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(cBuf), 0, 4)
+	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(bBuf), 0, 5)
 	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
+	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerNearest), 1)
 }
 
 func transformScale(t scene.Transform2D) (sx, sy, rScale float32) {
@@ -1094,6 +1197,7 @@ func (r *Renderer) encodeBackdropBlur(
 	layerID scene.LayerID,
 	layer scene.LayerGPU,
 	params []scene.ParamEntry,
+	clipCount uint32,
 	scale float32,
 	blurClip, compositeROI image.Rectangle,
 ) (id, error) {
@@ -1179,13 +1283,14 @@ func (r *Renderer) encodeBackdropBlur(
 	wy := layer.Transform[1]*p.Bounds[0] + layer.Transform[3]*p.Bounds[1] + layer.Transform[5]
 	radScale := rScale * scale
 	r.bu = blurUniforms{
-		boundsPx: [4]float32{wx * scale, wy * scale, p.Bounds[2] * sx * scale, p.Bounds[3] * sy * scale},
-		radiiPx:  [4]float32{p.UVOrRadii[0] * radScale, p.UVOrRadii[1] * radScale, p.UVOrRadii[2] * radScale, p.UVOrRadii[3] * radScale},
-		tint:     tint,
-		opacity:  layer.Opacity,
-		hasTint:  hasTint,
-		layerID:  uint32(layerID),
-		scale:    scale,
+		boundsPx:  [4]float32{wx * scale, wy * scale, p.Bounds[2] * sx * scale, p.Bounds[3] * sy * scale},
+		radiiPx:   [4]float32{p.UVOrRadii[0] * radScale, p.UVOrRadii[1] * radScale, p.UVOrRadii[2] * radScale, p.UVOrRadii[3] * radScale},
+		tint:      tint,
+		opacity:   layer.Opacity,
+		hasTint:   hasTint,
+		layerID:   uint32(layerID),
+		scale:     scale,
+		clipCount: clipCount,
 	}
 
 	enc := r.beginRenderPass(cmd, targetTex, mtlLoadActionLoad, false)
@@ -1194,6 +1299,7 @@ func (r *Renderer) encodeBackdropBlur(
 	}
 	r.cs.msg1(enc, selSetRenderPipelineState, uintptr(compPSO))
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.layers[r.curSlot].buf), 0, 1)
+	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.clips[r.curSlot].buf), 0, 2)
 	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.blurMips[0]), 0)
 	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
 	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)

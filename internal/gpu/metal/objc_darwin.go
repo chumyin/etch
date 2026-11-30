@@ -85,6 +85,17 @@ const (
 	mtlSamplerMinMagFilterNearest    uint64 = 0
 	mtlSamplerMinMagFilterLinear     uint64 = 1
 	mtlSamplerAddressModeClampToEdge uint64 = 0
+
+	mtlTextureSwizzleZero  uint8 = 0
+	mtlTextureSwizzleOne   uint8 = 1
+	mtlTextureSwizzleRed   uint8 = 2
+	mtlTextureSwizzleGreen uint8 = 3
+	mtlTextureSwizzleBlue  uint8 = 4
+	mtlTextureSwizzleAlpha uint8 = 5
+	mtlTextureSwizzleRRRR  uint32 = uint32(mtlTextureSwizzleRed) |
+		uint32(mtlTextureSwizzleRed)<<8 |
+		uint32(mtlTextureSwizzleRed)<<16 |
+		uint32(mtlTextureSwizzleRed)<<24
 )
 
 // Geometry structs matching C / Objective-C Metal ABI.
@@ -149,6 +160,7 @@ var (
 	selTexture2DDescriptorWithPixelFormat sel
 	selSetUsage                           sel
 	selSetStorageMode                     sel
+	selSetSwizzle                         sel
 
 	selRenderPassDescriptor            sel
 	selSetVertexFunction               sel
@@ -288,6 +300,7 @@ func init() {
 	selTexture2DDescriptorWithPixelFormat = objc.RegisterName("texture2DDescriptorWithPixelFormat:width:height:mipmapped:")
 	selSetUsage = objc.RegisterName("setUsage:")
 	selSetStorageMode = objc.RegisterName("setStorageMode:")
+	selSetSwizzle = objc.RegisterName("setSwizzle:")
 
 	selRenderPassDescriptor = objc.RegisterName("renderPassDescriptor")
 	selSetVertexFunction = objc.RegisterName("setVertexFunction:")
