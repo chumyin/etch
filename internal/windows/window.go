@@ -521,7 +521,7 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 		}
 		return 0, true
 	case wmDpiChanged:
-		screenSpaceValid = false
+		invalidateScreenSpace()
 		r := (*rect)(native(lp))
 		if w.placing != nil {
 			r = w.placing
@@ -529,6 +529,8 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 		procSetWindowPos.Call(w.hwnd, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), swpNoZOrder|swpNoActivate)
 		if w.surface != nil {
 			w.surface.cachedDPI = dpiOf(w.hwnd)
+			w.surface.cachedRefresh = 0
+			w.surface.cachedRefreshValid = false
 		}
 		if w.b.badge != "" {
 			w.applyBadge() // drawn at the new DPI
@@ -1410,6 +1412,9 @@ func (w *window) SetVibrancy(material string) {
 	procDwmSetWindowAttribute.Call(w.hwnd, dwmwaSystemBackdropType, uintptr(unsafe.Pointer(&backdrop)), 4)
 	if material == "" && w.captionless() && w.shadow {
 		w.SetHasShadow(true)
+	}
+	if w.surface != nil {
+		w.surface.syncOpacity()
 	}
 	procInvalidateRect(w.hwnd)
 }

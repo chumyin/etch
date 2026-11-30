@@ -190,12 +190,15 @@ type surface struct {
 	// cachedRefresh caches the monitor refresh rate in Hz so RefreshRate()
 	// avoids calling EnumDisplaySettingsW on every frame. Invalidated when
 	// the monitor handle, DPI, or display configuration changes.
-	cachedRefresh           float64
-	cachedRefreshMon        uintptr
-	cachedRefreshDPI        int
-	cachedRefreshSpaceValid bool
-	residency               platform.ResidencyTier
-	opaque, opaqueSet       bool
+	cachedRefresh         float64
+	cachedRefreshMon      uintptr
+	cachedRefreshDPI      int
+	cachedRefreshGen      uint64
+	cachedRefreshValid    bool
+	residency             platform.ResidencyTier
+	wantOpaque            bool
+	opaque, opaqueSet     bool
+	immediateReq          bool
 	// drawn tells that the content's first frame reached the surface
 	// (FirstFrame), and cloaked that DWM keeps the window out of sight
 	// until a frame shows in it (cloak). hiddenFrame tells that the first
@@ -308,7 +311,10 @@ func (s *surface) Caps() platform.HostCaps {
 
 func (s *surface) WideGamut() bool { return false }
 
-func (s *surface) RequestFrame(_ platform.FrameUrgency) {
+func (s *surface) RequestFrame(urgency platform.FrameUrgency) {
+	if urgency == platform.FrameImmediate {
+		s.immediateReq = true
+	}
 	procInvalidateRectW.Call(s.hwnd, 0, 0)
 	if !s.hiddenFrame && s.unpainted() {
 		s.hiddenFrame = true
@@ -329,7 +335,15 @@ func (s *surface) SetResidency(tier platform.ResidencyTier) {
 }
 
 func (s *surface) SetOpaque(opaque bool) {
-	effective := opaque && !s.ShowsMaterial()
+	s.wantOpaque = opaque
+	s.syncOpacity()
+}
+
+func (s *surface) syncOpacity() {
+	if !s.opaqueSet && !s.wantOpaque && s.ShowsMaterial() {
+		return
+	}
+	effective := s.wantOpaque && !s.ShowsMaterial()
 	if s.opaqueSet && s.opaque == effective {
 		return
 	}
@@ -494,10 +508,6 @@ func (s *surface) drawHidden() {
 	s.send(s.frameEvent(false))
 }
 
-// FramesAtOnce marks that RequestFrame paints at once, not at the display's
-// next refresh (platform.ImmediateFrameSurface).
-func (s *surface) FramesAtOnce() {}
-
 // FrameNow draws a frame at once, for one the content left to draw until
 // the swap chain had room for it.
 func (s *surface) FrameNow() {
@@ -527,8 +537,8 @@ func (s *surface) RefreshRate() float64 {
 	}
 	mon := s.w.monitor()
 	dpi := s.dpi()
-	spaceValid := screenSpaceValid
-	if s.cachedRefresh > 0 && s.cachedRefreshMon == mon && s.cachedRefreshDPI == dpi && s.cachedRefreshSpaceValid == spaceValid {
+	gen := screenSpaceGen
+	if s.cachedRefreshValid && s.cachedRefreshMon == mon && s.cachedRefreshDPI == dpi && s.cachedRefreshGen == gen {
 		return s.cachedRefresh
 	}
 	mi := monitorInfo(mon)
@@ -538,20 +548,23 @@ func (s *surface) RefreshRate() float64 {
 		s.cachedRefresh = 0
 		s.cachedRefreshMon = mon
 		s.cachedRefreshDPI = dpi
-		s.cachedRefreshSpaceValid = spaceValid
+		s.cachedRefreshGen = gen
+		s.cachedRefreshValid = true
 		return 0
 	}
 	if dm.DisplayFrequency <= 1 {
 		s.cachedRefresh = 0
 		s.cachedRefreshMon = mon
 		s.cachedRefreshDPI = dpi
-		s.cachedRefreshSpaceValid = spaceValid
+		s.cachedRefreshGen = gen
+		s.cachedRefreshValid = true
 		return 0 // the hardware's default rate, unknown
 	}
 	s.cachedRefresh = float64(dm.DisplayFrequency)
 	s.cachedRefreshMon = mon
 	s.cachedRefreshDPI = dpi
-	s.cachedRefreshSpaceValid = spaceValid
+	s.cachedRefreshGen = gen
+	s.cachedRefreshValid = true
 	return s.cachedRefresh
 }
 
@@ -921,7 +934,9 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		// Frames that follow each other as the content asks for them may
 		// wait until the swap chain has room for one, or, drawn in memory,
 		// until the display's next refresh (AwaitRefresh).
-		s.send(s.frameEvent(!s.now))
+		immediate := s.immediateReq
+		s.immediateReq = false
+		s.send(s.frameEvent(!s.now && !immediate))
 		s.paintDC = 0
 		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		if s.cloaked && s.drawn {
@@ -935,6 +950,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			if dpi := dpiOf(s.w.hwnd); dpi > 0 && dpi != s.cachedDPI {
 				s.cachedDPI = dpi
 				s.cachedRefresh = 0
+				s.cachedRefreshValid = false
 			}
 		}
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceResize})
@@ -947,9 +963,11 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			s.cachedDPI = dpiOf(s.w.hwnd)
 		}
 		s.cachedRefresh = 0
+		s.cachedRefreshValid = false
 		return 0, false
 	case wmDisplayChange:
 		s.cachedRefresh = 0
+		s.cachedRefreshValid = false
 		return 0, false
 	case wmPointerDown, wmPointerUpdate, wmPointerUp:
 		if s.pointerMessage(m, wp) {

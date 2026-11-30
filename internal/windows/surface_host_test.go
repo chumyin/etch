@@ -76,6 +76,16 @@ func TestSurfaceSetOpaque(t *testing.T) {
 	if !material.opaqueSet || material.opaque {
 		t.Fatalf("material SetOpaque(true): opaque=%v opaqueSet=%v, want false/true", material.opaque, material.opaqueSet)
 	}
+	material.w.vibrancy = ""
+	material.syncOpacity()
+	if !material.opaque {
+		t.Fatal("clearing vibrancy should restore opaque=true via syncOpacity")
+	}
+	material.w.vibrancy = "mica"
+	material.syncOpacity()
+	if material.opaque {
+		t.Fatal("enabling vibrancy should force opaque=false via syncOpacity")
+	}
 }
 
 func TestSurfaceSetResidency(t *testing.T) {
@@ -132,6 +142,7 @@ func TestSurfaceFrameEvent(t *testing.T) {
 	}
 
 	s.cachedRefresh = 120
+	s.cachedRefreshValid = true
 	ev1 := s.frameEvent(true)
 	if !ev1.Paced {
 		t.Fatalf("Paced = false, want true")
@@ -144,14 +155,22 @@ func TestSurfaceFrameEvent(t *testing.T) {
 		t.Fatalf("RefreshPeriod = %v, want %v", ev1.RefreshPeriod, want120)
 	}
 
+	// invalidateScreenSpace bumps screenSpaceGen past cachedRefreshGen.
+	s.cachedRefreshGen = screenSpaceGen
+	invalidateScreenSpace()
+	if s.cachedRefreshGen == screenSpaceGen {
+		t.Fatal("invalidateScreenSpace did not advance screenSpaceGen")
+	}
+
 	// Display and DPI transitions must invalidate cached refresh rate.
 	s.message(0, wmDisplayChange, 0, 0)
-	if s.cachedRefresh != 0 {
-		t.Fatalf("wmDisplayChange did not clear cachedRefresh (%v)", s.cachedRefresh)
+	if s.cachedRefresh != 0 || s.cachedRefreshValid {
+		t.Fatalf("wmDisplayChange did not clear cachedRefresh (%v, valid=%v)", s.cachedRefresh, s.cachedRefreshValid)
 	}
 	s.cachedRefresh = 60
+	s.cachedRefreshValid = true
 	s.message(0, wmDpiChanged, 0, 0)
-	if s.cachedRefresh != 0 {
-		t.Fatalf("wmDpiChanged did not clear cachedRefresh (%v)", s.cachedRefresh)
+	if s.cachedRefresh != 0 || s.cachedRefreshValid {
+		t.Fatalf("wmDpiChanged did not clear cachedRefresh (%v, valid=%v)", s.cachedRefresh, s.cachedRefreshValid)
 	}
 }

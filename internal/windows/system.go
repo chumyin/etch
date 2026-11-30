@@ -579,8 +579,14 @@ func screenDisplays() []screenDisplay {
 
 var (
 	screenSpaceValid bool
+	screenSpaceGen   uint64
 	screenSpaceCache dipSpace
 )
+
+func invalidateScreenSpace() {
+	screenSpaceValid = false
+	screenSpaceGen++
+}
 
 // screenSpace returns the space of DIPs of the monitors as they are now,
 // cached between WM_DISPLAYCHANGE / WM_SETTINGCHANGE events. Main thread only.

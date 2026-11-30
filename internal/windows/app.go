@@ -406,7 +406,7 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 		return 1, false // TRUE for power broadcasts, and default handling
 	case wmSettingChange:
 		surfaceWheelLinesQueried = false
-		screenSpaceValid = false
+		invalidateScreenSpace()
 		if preferencesChanged(wp, lp) {
 			b.dropMenuFonts() // the size of text, or the menu font
 		}
@@ -425,7 +425,7 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 		}
 		return 0, false
 	case wmDisplayChange:
-		screenSpaceValid = false
+		invalidateScreenSpace()
 		b.h.DisplaysChanged()
 		return 0, false
 	case wmTimer:
