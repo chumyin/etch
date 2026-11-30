@@ -2772,8 +2772,8 @@ func TestGlyphRetainedAndShapeAtlasIsolation(t *testing.T) {
 	}
 	g := l.Lines[0].Glyphs[0]
 	s.BeginFrame()
-	r1 := s.GlyphRetained(g.Font, g.ID, 1)
-	r2 := s.GlyphRetained(g.Font, g.ID, 1)
+	r1 := s.GlyphRetained(g.Font, g.ID, 1, Flat, false)
+	r2 := s.GlyphRetained(g.Font, g.ID, 1, Flat, false)
 	if !r1.OK || r1 != r2 || r1.Gen != s.MaskAtlas.Page(atlas.PageID(r1.Page)).Generation() {
 		t.Fatalf("GlyphRetained mismatch: r1=%+v r2=%+v", r1, r2)
 	}
@@ -2784,7 +2784,7 @@ func TestGlyphRetainedAndShapeAtlasIsolation(t *testing.T) {
 	if s.MaskAtlas.Page(atlas.PageID(r1.Page)).Generation() != maskGenBefore {
 		t.Fatalf("ShapeAtlas MakeRoom touched MaskAtlas generation: %d -> %d", maskGenBefore, s.MaskAtlas.Page(atlas.PageID(r1.Page)).Generation())
 	}
-	if after := s.GlyphRetained(g.Font, g.ID, 1); after != r1 {
+	if after := s.GlyphRetained(g.Font, g.ID, 1, Flat, false); after != r1 {
 		t.Fatalf("retained glyph changed after ShapeAtlas MakeRoom: before=%+v after=%+v", r1, after)
 	}
 	s.EndFrame()
@@ -2812,7 +2812,7 @@ func TestTrimMemoryShrinksIndependently(t *testing.T) {
 	}
 	g := l.Lines[0].Glyphs[0]
 	s.BeginFrame()
-	cachedGlyph := s.GlyphRetained(g.Font, g.ID, 1)
+	cachedGlyph := s.GlyphRetained(g.Font, g.ID, 1, Flat, false)
 	maskPix := []byte{200, 100, 50, 25}
 	cachedMask := s.Mask(77, func() (int, int, []byte) { return 2, 2, maskPix })
 	s.EndFrame()
@@ -2833,7 +2833,7 @@ func TestTrimMemoryShrinksIndependently(t *testing.T) {
 		s.ShapeAtlas.Page(atlas.PageID(cachedMask.Page)).Generation() != shapeGen {
 		t.Fatalf("TrimMemory disturbed non-oversized atlases")
 	}
-	if got := s.GlyphRetained(g.Font, g.ID, 1); got != cachedGlyph {
+	if got := s.GlyphRetained(g.Font, g.ID, 1, Flat, false); got != cachedGlyph {
 		t.Fatalf("retained mask glyph invalidated: %+v != %+v", got, cachedGlyph)
 	}
 	if got := s.Mask(77, func() (int, int, []byte) { t.Fatal("unexpected mask redraw"); return 0, 0, nil }); got != cachedMask {

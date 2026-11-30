@@ -38,6 +38,8 @@ func newEngine() engine {
 	return e
 }
 
+func (e *coreText) concurrentRaster() bool { return true }
+
 // Core Foundation, Core Text and Core Graphics structs passed by value.
 type (
 	cfRange           struct{ location, length int }

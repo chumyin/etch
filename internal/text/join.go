@@ -14,9 +14,7 @@ import (
 // their coverage added before blending (cairo, GTK), rather than blended
 // each in turn as renderers do (Core Graphics, Direct2D).
 func (s *System) JoinsGlyphs() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.engine().join()
+	return s.ensureEngine().join()
 }
 
 // Shares reports whether glyphs a and b, their bitmaps' top-left corners
@@ -71,10 +69,13 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 	if len(ids) == 0 || len(ids) != len(xs) {
 		return GlyphImage{}
 	}
-	// The glyphs, as placed alone, which the key names.
-	gs := make([]GlyphImage, len(ids))
+	var gsBuf [64]GlyphImage
+	gs := gsBuf[:0]
+	if len(ids) > len(gsBuf) {
+		gs = make([]GlyphImage, 0, len(ids))
+	}
 	for i, id := range ids {
-		gs[i] = s.Glyph(f, id, scale, xs[i], shade, opaque)
+		gs = append(gs, s.Glyph(f, id, scale, xs[i], shade, opaque))
 	}
 	s.Lock()
 	defer s.Unlock()
@@ -97,9 +98,66 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 		key.WriteByte('+')
 		key.WriteString(strconv.Itoa(q))
 	}
-	rk := runKey{f, key.String()}
+	return s.compositeGlyphRunLocked(runKey{f, key.String()}, gs, xs, origin)
+}
+
+type runKey struct {
+	font *Font
+	key  string
+}
+
+// GlyphRunRetained returns a translation-invariant joined glyph run for retained
+// GPU text layers, quantizing glyph offsets relative to xs[0] while preserving
+// font-smoothing shade and subpixel parity.
+func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale float32, shade Shade, opaque bool) GlyphImage {
+	if f == nil || len(ids) == 0 || len(ids) != len(xs) {
+		return GlyphImage{}
+	}
+	var relBuf [64]float32
+	rel := relBuf[:0]
+	if len(xs) > len(relBuf) {
+		rel = make([]float32, 0, len(xs))
+	}
+	x0 := xs[0]
+	for _, x := range xs {
+		rel = append(rel, float32(math.Round(float64(x-x0))))
+	}
+	var gsBuf [64]GlyphImage
+	gs := gsBuf[:0]
+	if len(ids) > len(gsBuf) {
+		gs = make([]GlyphImage, 0, len(ids))
+	}
+	for _, id := range ids {
+		gs = append(gs, s.GlyphRetained(f, id, scale, shade, opaque))
+	}
+
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	p := s.pool
+	shade = f.shadeFor(shade)
+	subpixel := opaque && p.subpixel
+	var key strings.Builder
+	key.WriteByte('R')
+	key.WriteString(strconv.FormatUint(uint64(uint32(scale*256+0.5)), 10))
+	key.WriteByte(byte('0' + shade))
+	if subpixel {
+		key.WriteByte('s')
+	}
+	for i, id := range ids {
+		key.WriteByte(' ')
+		key.WriteString(strconv.FormatUint(uint64(id), 10))
+		key.WriteByte('@')
+		key.WriteString(strconv.Itoa(int(rel[i])))
+	}
+	return s.compositeGlyphRunLocked(runKey{f, key.String()}, gs, rel, 0)
+}
+
+func (s *System) compositeGlyphRunLocked(rk runKey, gs []GlyphImage, xs []float32, origin float64) GlyphImage {
+	p := s.pool
 	if e, ok := p.runs[rk]; ok {
-		p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
+		if e.OK {
+			p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
+		}
 		e.used = p.frame
 		return e.GlyphImage
 	}
@@ -129,17 +187,12 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 		a.Put(slot, b.pix, b.w)
 	}
 	g := GlyphImage{
-		OK: true, Subpixel: b.subpixel, Thin: f.thin,
+		OK: true, Subpixel: b.subpixel, Thin: rk.font.thin,
 		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
 		Left: float32(b.left), Top: float32(b.top), Gen: slot.Gen,
 	}
 	p.runs[rk] = &atlasEntry{g, p.frame}
 	return g
-}
-
-type runKey struct {
-	font *Font
-	key  string
 }
 
 // addGlyphs adds the coverage of glyphs placed alone, their pens at xs,

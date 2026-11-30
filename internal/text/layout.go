@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 	"unsafe"
 
@@ -436,8 +437,10 @@ type Glyph struct {
 // System lays out text and rasterizes glyphs with the system's own text
 // engine. Use Shared.
 type System struct {
-	mu  sync.Mutex
-	eng engine
+	mu           sync.Mutex // guards layouts, fonts, shaping scratch, and decoration metrics (always lock before pool.mu)
+	eng          engine
+	engReady     atomic.Bool
+	lockedLayout bool // protected by pool.mu across Lock/Unlock for non-concurrent engines
 	// uiFamily is the family system-ui stands for where the engine does
 	// not know it (SetUIFamily), and rendering the desktop's settings for
 	// rasterizing text, if the app gave them (SetFontRendering).
@@ -659,17 +662,31 @@ func (s *System) takeAppFonts() {
 	s.fontsChanged()
 }
 
-// engine starts the system's text engine on first use.
+// engine starts the system's text engine on first use. s.mu must be held.
 func (s *System) engine() engine {
 	if s.eng == nil {
 		s.start(newEngine())
+	} else if !s.engReady.Load() {
+		s.engReady.Store(true)
 	}
 	return s.eng
 }
 
+// ensureEngine initializes s.eng if needed without requiring callers to hold s.mu.
+// Must never be called while holding pool.mu.
+func (s *System) ensureEngine() engine {
+	if s.engReady.Load() {
+		return s.eng
+	}
+	s.mu.Lock()
+	e := s.engine()
+	s.mu.Unlock()
+	return e
+}
+
 // start makes e the system's engine. The engine of a System New made
 // closes once the System is unreachable (closer); Shared's lives as long
-// as the process.
+// as the process. s.mu must be held.
 func (s *System) start(e engine) {
 	s.eng = e
 	if s.closer != nil {
@@ -682,6 +699,7 @@ func (s *System) start(e engine) {
 		r := s.rendering
 		f.setFontRendering(r[0], r[1], r[2])
 	}
+	s.engReady.Store(true)
 }
 
 // maxFonts is how many Fonts an engine keeps before the System lets them

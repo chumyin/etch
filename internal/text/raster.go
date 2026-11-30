@@ -220,46 +220,93 @@ func (s *System) ShadowGlyph(f *Font, id uint32, scale, x float32, shade Shade, 
 // stroke/16 pixels wide along it, or with shadow the mask of it blurred
 // by (shadow-1)/16 pixels, which derive rasterizes (StrokeGlyph,
 // ShadowGlyph): apps that stroke and shadow no text do not link it.
-// Lock acquires the system's lock for a batch of GlyphLocked or BaselineLocked
-// calls from the UI paint loop.
+// Lock acquires the atlas lock (and layout lock when the engine does not
+// support concurrent rasterization) for batched Locked calls.
 func (s *System) Lock() {
-	s.mu.Lock()
+	e := s.ensureEngine()
+	layoutLocked := !isConcurrentRaster(e)
+	if layoutLocked {
+		s.mu.Lock()
+	}
 	s.pool.mu.Lock()
+	s.lockedLayout = layoutLocked
 }
 
-// Unlock releases the lock acquired with Lock.
+// Unlock releases the locks acquired with Lock.
 func (s *System) Unlock() {
+	layoutLocked := s.lockedLayout
+	s.lockedLayout = false
 	s.pool.mu.Unlock()
-	s.mu.Unlock()
+	if layoutLocked {
+		s.mu.Unlock()
+	}
 }
 
 // GlyphLocked is Glyph with lock already held by Lock.
 func (s *System) GlyphLocked(f *Font, id uint32, scale, x float32, shade Shade, opaque bool) GlyphImage {
-	return s.glyphLocked(f, id, scale, x, shade, opaque, 0, 0, nil)
+	return s.glyphLocked(s.ensureEngine(), f, id, scale, x, shade, opaque, 0, 0, nil)
 }
 
 // GlyphRetained returns a translation-invariant glyph entry for retained GPU
-// text layers, keyed by font, glyph ID, scale, shade, and subpixel mode.
-func (s *System) GlyphRetained(f *Font, id uint32, scale float32) GlyphImage {
-	s.Lock()
-	defer s.Unlock()
-	return s.GlyphRetainedLocked(f, id, scale)
+// text layers, keyed by font, glyph ID, scale, font-smoothing shade, and
+// subpixel mode (dx = 0).
+func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, opaque bool) GlyphImage {
+	if f == nil {
+		return GlyphImage{}
+	}
+	e := s.ensureEngine()
+	if isConcurrentRaster(e) {
+		s.pool.mu.Lock()
+		defer s.pool.mu.Unlock()
+		return s.glyphRetainedLocked(e, f, id, scale, shade, opaque)
+	}
+	s.pool.mu.Lock()
+	p := s.pool
+	sh := f.shadeFor(shade)
+	subpixel := opaque && p.subpixel
+	key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), shade: sh, subpixel: subpixel}
+	if entry, ok := p.glyphs[key]; ok {
+		if entry.OK {
+			p.atlasForImage(entry.GlyphImage).Touch(atlas.PageID(entry.Page), p.frame)
+		}
+		entry.used = p.frame
+		p.mu.Unlock()
+		return entry.GlyphImage
+	}
+	if _, out := p.outGlyphs[key]; out {
+		p.mu.Unlock()
+		return GlyphImage{}
+	}
+	p.mu.Unlock()
+
+	s.mu.Lock()
+	p.mu.Lock()
+	img := s.glyphRetainedLocked(e, f, id, scale, shade, opaque)
+	p.mu.Unlock()
+	s.mu.Unlock()
+	return img
 }
 
 // GlyphRetainedLocked is GlyphRetained with lock already held by Lock.
-func (s *System) GlyphRetainedLocked(f *Font, id uint32, scale float32) GlyphImage {
+func (s *System) GlyphRetainedLocked(f *Font, id uint32, scale float32, shade Shade, opaque bool) GlyphImage {
+	return s.glyphRetainedLocked(s.ensureEngine(), f, id, scale, shade, opaque)
+}
+
+func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float32, shade Shade, opaque bool) GlyphImage {
 	if f == nil {
 		return GlyphImage{}
 	}
 	p := s.pool
-	key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), shade: f.shadeFor(Flat)}
+	sh := f.shadeFor(shade)
+	subpixel := opaque && p.subpixel
+	key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), shade: sh, subpixel: subpixel}
 	e, ok := p.glyphs[key]
 	if !ok {
 		if _, out := p.outGlyphs[key]; out {
 			return GlyphImage{}
 		}
 		failed := p.failed
-		g := s.rasterize(f, id, scale, 0, key.shade, false)
+		g := s.rasterizeWith(eng, f, id, scale, 0, key.shade, key.subpixel)
 		e = &atlasEntry{g, p.frame}
 		if p.failed == failed {
 			if !g.OK && g.W == 0 {
@@ -288,19 +335,58 @@ func (s *System) GlyphRetainedLocked(f *Font, id uint32, scale float32) GlyphIma
 }
 
 func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque bool, stroke, shadow uint16, derive func(s *System, f *Font, id uint32, scale, dx float32, shade Shade, amount float32) GlyphImage) GlyphImage {
-	s.Lock()
-	defer s.Unlock()
-	return s.glyphLocked(f, id, scale, x, shade, opaque, stroke, shadow, derive)
+	if f == nil {
+		return GlyphImage{}
+	}
+	eng := s.ensureEngine()
+	if isConcurrentRaster(eng) {
+		s.pool.mu.Lock()
+		defer s.pool.mu.Unlock()
+		return s.glyphLocked(eng, f, id, scale, x, shade, opaque, stroke, shadow, derive)
+	}
+	// Non-concurrent engines (Pango/Cairo): check atlas cache under pool.mu first;
+	// on miss, drop pool.mu and re-acquire in strict s.mu -> pool.mu order.
+	if stroke == 0 && shadow == 0 {
+		s.pool.mu.Lock()
+		p := s.pool
+		sh := f.shadeFor(shade)
+		subpixel := opaque && p.subpixel
+		if q, _, carry, known := s.placeCached(f, scale, subpixel, x); known {
+			key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: sh, subpixel: subpixel}
+			if e, ok := p.glyphs[key]; ok {
+				if e.OK {
+					p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
+				}
+				e.used = p.frame
+				g := e.GlyphImage
+				g.Left += carry
+				p.mu.Unlock()
+				return g
+			}
+			if _, out := p.outGlyphs[key]; out {
+				p.mu.Unlock()
+				return GlyphImage{}
+			}
+		}
+		p.mu.Unlock()
+	}
+
+	s.mu.Lock()
+	s.pool.mu.Lock()
+	img := s.glyphLocked(eng, f, id, scale, x, shade, opaque, stroke, shadow, derive)
+	s.pool.mu.Unlock()
+	s.mu.Unlock()
+	return img
 }
 
-func (s *System) glyphLocked(f *Font, id uint32, scale, x float32, shade Shade, opaque bool, stroke, shadow uint16, derive func(s *System, f *Font, id uint32, scale, dx float32, shade Shade, amount float32) GlyphImage) GlyphImage {
+func (s *System) glyphLocked(eng engine, f *Font, id uint32, scale, x float32, shade Shade, opaque bool, stroke, shadow uint16, derive func(s *System, f *Font, id uint32, scale, dx float32, shade Shade, amount float32) GlyphImage) GlyphImage {
 	if f == nil {
 		return GlyphImage{}
 	}
 	p := s.pool
 	shade = f.shadeFor(shade)
 	subpixel := opaque && p.subpixel
-	q, n, carry := s.place(f, scale, subpixel, x)
+	q, n, carry := s.placeWith(eng, f, scale, subpixel, x)
 	key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: shade, subpixel: subpixel, stroke: stroke, shadow: shadow}
 	e, ok := p.glyphs[key]
 	if !ok {
@@ -315,7 +401,7 @@ func (s *System) glyphLocked(f *Font, id uint32, scale, x float32, shade Shade, 
 		case shadow > 0:
 			g = derive(s, f, id, scale, float32(q)/float32(n), key.shade, float32(shadow-1)/16)
 		default:
-			g = s.rasterize(f, id, scale, float32(q)/float32(n), key.shade, key.subpixel)
+			g = s.rasterizeWith(eng, f, id, scale, float32(q)/float32(n), key.shade, key.subpixel)
 		}
 		e = &atlasEntry{g, p.frame}
 		if p.failed == failed { // not left out of a full atlas
@@ -350,37 +436,16 @@ func (s *System) glyphLocked(f *Font, id uint32, scale, x float32, shade Shade, 
 // x device pixels from the left: at the position within a pixel the
 // system's text stack draws it at.
 func (s *System) Origin(f *Font, scale, x float32, opaque bool) float32 {
-	s.Lock()
-	defer s.Unlock()
 	if f == nil {
 		return x
 	}
-	q, n, carry := s.place(f, scale, opaque && s.pool.subpixel, x)
+	s.Lock()
+	defer s.Unlock()
+	q, n, carry := s.placeWith(s.eng, f, scale, opaque && s.pool.subpixel, x)
 	return float32(math.Floor(float64(x))) + carry + float32(q)/float32(n)
 }
 
-// place returns where the system's text stack draws a glyph of f whose pen
-// is at x: at position q of the n within a pixel, carry pixels right of
-// the pixel x is in. s.pool.mu is held.
-func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n int, carry float32) {
-	p := s.pool
-	pk := placeKey{f, uint32(scale*256 + 0.5), subpixel}
-	var pl placement
-	if p.lastPlaceOK && p.lastPlaceKey == pk {
-		pl = p.lastPlace
-	} else {
-		var ok bool
-		pl, ok = p.places[pk]
-		if !ok {
-			pl.n, pl.round = s.engine().positions(f, scale, subpixel)
-			pl.n = max(pl.n, 1)
-			if len(p.places) >= 4096 {
-				clear(p.places)
-			}
-			p.places[pk] = pl
-		}
-		p.lastPlaceKey, p.lastPlace, p.lastPlaceOK = pk, pl, true
-	}
+func resolveSubpixelPos(pl placement, x float32) (q, n int, carry float32) {
 	frac := float64(x) - math.Floor(float64(x))
 	if pl.round {
 		if q = int(math.Floor(frac*float64(pl.n) + 0.5)); q == pl.n {
@@ -391,21 +456,65 @@ func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n i
 	return min(int(frac*float64(pl.n)), pl.n-1), pl.n, 0
 }
 
+func (s *System) placeCached(f *Font, scale float32, subpixel bool, x float32) (q, n int, carry float32, ok bool) {
+	p := s.pool
+	pk := placeKey{f, uint32(scale*256 + 0.5), subpixel}
+	var pl placement
+	if p.lastPlaceOK && p.lastPlaceKey == pk {
+		pl = p.lastPlace
+	} else {
+		pl, ok = p.places[pk]
+		if !ok {
+			return 0, 1, 0, false
+		}
+		p.lastPlaceKey, p.lastPlace, p.lastPlaceOK = pk, pl, true
+	}
+	q, n, carry = resolveSubpixelPos(pl, x)
+	return q, n, carry, true
+}
+
+// place returns where the system's text stack draws a glyph of f whose pen
+// is at x: at position q of the n within a pixel, carry pixels right of
+// the pixel x is in. Caller holds s.pool.mu (and s.mu if non-concurrent).
+func (s *System) place(f *Font, scale float32, subpixel bool, x float32) (q, n int, carry float32) {
+	return s.placeWith(s.ensureEngine(), f, scale, subpixel, x)
+}
+
+func (s *System) placeWith(eng engine, f *Font, scale float32, subpixel bool, x float32) (q, n int, carry float32) {
+	p := s.pool
+	pk := placeKey{f, uint32(scale*256 + 0.5), subpixel}
+	var pl placement
+	if p.lastPlaceOK && p.lastPlaceKey == pk {
+		pl = p.lastPlace
+	} else {
+		var ok bool
+		pl, ok = p.places[pk]
+		if !ok {
+			pl.n, pl.round = eng.positions(f, scale, subpixel)
+			pl.n = max(pl.n, 1)
+			if len(p.places) >= 4096 {
+				clear(p.places)
+			}
+			p.places[pk] = pl
+		}
+		p.lastPlaceKey, p.lastPlace, p.lastPlaceOK = pk, pl, true
+	}
+	return resolveSubpixelPos(pl, x)
+}
+
 // Baseline returns where the system's text stack draws a baseline that is
 // y device pixels from the top: on a whole pixel.
 func (s *System) Baseline(y float32) float32 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.engine().baseline(y)
+	return s.ensureEngine().baseline(y)
 }
 
-// BaselineLocked is Baseline with s.mu already held by Lock.
+// BaselineLocked is Baseline with lock already held by Lock.
 func (s *System) BaselineLocked(y float32) float32 {
-	return s.engine().baseline(y)
+	return s.ensureEngine().baseline(y)
 }
 
-func (s *System) rasterize(f *Font, id uint32, scale, dx float32, shade Shade, subpixel bool) GlyphImage {
-	b := s.engine().glyph(f, id, scale, dx, shade, subpixel)
+func (s *System) rasterizeWith(eng engine, f *Font, id uint32, scale, dx float32, shade Shade, subpixel bool) GlyphImage {
+	b := eng.glyph(f, id, scale, dx, shade, subpixel)
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
 		return GlyphImage{}
 	}
@@ -433,7 +542,7 @@ func (s *System) rasterize(f *Font, id uint32, scale, dx float32, shade Shade, s
 // rasterizeStroke puts the mask of a stroke width pixels wide along the
 // outline of a glyph into the mask atlas (StrokeGlyph).
 func (s *System) rasterizeStroke(f *Font, id uint32, scale, dx float32, shade Shade, width float32) GlyphImage {
-	b := s.engine().glyph(f, id, scale, dx, shade, false)
+	b := s.ensureEngine().glyph(f, id, scale, dx, shade, false)
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
 		return GlyphImage{}
 	}
@@ -456,7 +565,7 @@ func (s *System) rasterizeStroke(f *Font, id uint32, scale, dx float32, shade Sh
 // rasterizeShadow puts the mask of a glyph blurred by sigma pixels into
 // the mask atlas (ShadowGlyph).
 func (s *System) rasterizeShadow(f *Font, id uint32, scale, dx float32, shade Shade, sigma float32) GlyphImage {
-	b := s.engine().glyph(f, id, scale, dx, shade, false)
+	b := s.ensureEngine().glyph(f, id, scale, dx, shade, false)
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
 		return GlyphImage{}
 	}
@@ -482,7 +591,7 @@ func (s *System) rasterizeShadow(f *Font, id uint32, scale, dx float32, shade Sh
 func (s *System) TextParams() TextParams {
 	s.Lock()
 	defer s.Unlock()
-	p, subpixel := s.engine().textParams()
+	p, subpixel := s.eng.textParams()
 	s.pool.subpixel = subpixel
 	return p
 }
@@ -599,12 +708,12 @@ func (s *System) Unkeep(keys []uint64) {
 // pixels wide (StrokeGlyph). It returns w×h bytes of coverage, color
 // glyphs' alpha, placed left and top pixels from the glyph's origin.
 func (s *System) GlyphBitmap(f *Font, id uint32, scale, dx, stroke float32) (left, top, w, h int, pix []byte) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if f == nil {
 		return
 	}
-	b := s.engine().glyph(f, id, scale, dx, f.shadeFor(Flat), false)
+	s.Lock()
+	defer s.Unlock()
+	b := s.eng.glyph(f, id, scale, dx, f.shadeFor(Flat), false)
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
 		return
 	}

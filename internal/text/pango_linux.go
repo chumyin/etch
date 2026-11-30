@@ -28,6 +28,10 @@ import (
 // rasterizes glyphs, with FreeType, in color for color fonts. They are the
 // libraries GTK draws with, loaded with purego.
 
+// pangoEngine shares Cairo/Pango state cleanly under System's layout mutex on
+// raster misses so shaping and drawing never race.
+func (e *pangoEngine) concurrentRaster() bool { return false }
+
 func newEngine() engine {
 	e, err := newPango()
 	if err != nil {

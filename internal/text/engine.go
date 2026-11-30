@@ -72,6 +72,18 @@ type engine interface {
 	resetScratch()
 }
 
+// concurrentRasterEngine reports whether an engine's glyph/positions/textParams
+// methods can safely run concurrently with its shape/font/decorate methods
+// without sharing the layout mutex.
+type concurrentRasterEngine interface {
+	concurrentRaster() bool
+}
+
+func isConcurrentRaster(e engine) bool {
+	cr, ok := e.(concurrentRasterEngine)
+	return ok && cr.concurrentRaster()
+}
+
 // shapeScratch is room engines take the glyphs, runs and lines shape returns
 // from, which live until the System lays out the next text: a layout
 // copies them into its own lines. Engines embed it.

@@ -1754,6 +1754,8 @@ func (e *dwrite) glyph(f *Font, id uint32, scale, dx float32, _ Shade, subpixel 
 	return bitmap{left: int(r.left), top: int(r.top), w: w, h: h, pix: alpha}
 }
 
+func (e *dwrite) concurrentRaster() bool { return true }
+
 // join: Direct2D draws the glyphs of a run from its glyph cache, each in
 // turn.
 func (e *dwrite) join() bool { return false }
