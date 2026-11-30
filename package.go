@@ -27,6 +27,12 @@ var (
 var (
 	startDir, _ = os.Getwd()
 	startExe, _ = os.Executable()
+	startName   = func() string {
+		if startExe == "" {
+			return "Etch"
+		}
+		return strings.TrimSuffix(filepath.Base(startExe), ".exe")
+	}()
 )
 
 var bundleInfo = sync.OnceValues(func() (platform.PackageInfo, bool) { return backend().App().Package() })

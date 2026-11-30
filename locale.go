@@ -300,7 +300,7 @@ func (a *Application) updateLocale(tell bool) {
 		return // nothing heard of a language before
 	}
 	localeChanged := before.locale != next.locale
-	if (localeChanged || !slices.Equal(before.preferred, next.preferred)) && a.initialized {
+	if (localeChanged || !slices.Equal(before.preferred, next.preferred)) && a.initialized.Load() {
 		ctl.SetLanguages(webLanguages(next), appRightToLeft())
 	}
 	regionChanged := before.region != next.region

@@ -388,7 +388,10 @@ func contentLocaleChanged() {
 // appearance changed. Main thread only.
 func contentThemeChanged() {
 	th := backend().Theme()
-	dark, prefs, uiFont, fontRendering := th.IsDark(), th.Preferences(), th.UIFont(), th.FontRendering()
+	dark := Theme.readDark()
+	prefs := th.Preferences()
+	Theme.cachePreferences(prefs)
+	uiFont, fontRendering := th.UIFont(), th.FontRendering()
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
 			if c := w.conn; c != nil {

@@ -1,6 +1,10 @@
 package etch
 
-import "math"
+import (
+	"math"
+	"slices"
+	"sync/atomic"
+)
 
 // Display describes a monitor.
 type Display struct {
@@ -18,37 +22,54 @@ type Display struct {
 
 // ScreenModule queries displays.
 type ScreenModule struct {
+	displays  atomic.Pointer[[]Display]
 	onChanged listeners[func()]
 }
 
 // Screen describes the connected displays.
 var Screen = &ScreenModule{}
 
+// snapshot returns an immutable display slice, reading from the backend on the
+// main thread only when uncached or invalidated by DisplaysChanged.
+func (s *ScreenModule) snapshot() []Display {
+	if ds := s.displays.Load(); ds != nil {
+		return *ds
+	}
+	return onMainValue(s.readDisplays)
+}
+
+func (s *ScreenModule) readDisplays() []Display {
+	if ds := s.displays.Load(); ds != nil {
+		return *ds
+	}
+	raw := backend().Screen().Displays()
+	out := make([]Display, len(raw))
+	for i, d := range raw {
+		out[i] = Display{
+			ID:          d.ID,
+			Label:       d.Label,
+			Bounds:      Rectangle(d.Bounds),
+			WorkArea:    Rectangle(d.WorkArea),
+			ScaleFactor: d.ScaleFactor,
+			Rotation:    d.Rotation,
+			Internal:    d.Internal,
+			Primary:     d.Primary,
+		}
+	}
+	s.displays.Store(&out)
+	return out
+}
+
 // Displays returns all displays; the primary one comes first.
 func (s *ScreenModule) Displays() []Display {
 	needsApp("Screen.Displays")
-	return onMainValue(func() []Display {
-		var out []Display
-		for _, d := range backend().Screen().Displays() {
-			out = append(out, Display{
-				ID:          d.ID,
-				Label:       d.Label,
-				Bounds:      Rectangle(d.Bounds),
-				WorkArea:    Rectangle(d.WorkArea),
-				ScaleFactor: d.ScaleFactor,
-				Rotation:    d.Rotation,
-				Internal:    d.Internal,
-				Primary:     d.Primary,
-			})
-		}
-		return out
-	})
+	return slices.Clone(s.snapshot())
 }
 
 // PrimaryDisplay returns the display with the menu bar or taskbar.
 func (s *ScreenModule) PrimaryDisplay() Display {
 	needsApp("Screen.PrimaryDisplay")
-	ds := s.Displays()
+	ds := s.snapshot()
 	for _, d := range ds {
 		if d.Primary {
 			return d
@@ -70,7 +91,7 @@ func (s *ScreenModule) CursorScreenPoint() Point {
 func (s *ScreenModule) DisplayNearestPoint(p Point) Display {
 	needsApp("Screen.DisplayNearestPoint")
 	best, bestDist := Display{}, math.Inf(1)
-	for _, d := range s.Displays() {
+	for _, d := range s.snapshot() {
 		b := d.Bounds
 		dx := math.Max(math.Max(float64(b.X-p.X), 0), float64(p.X-(b.X+b.Width)))
 		dy := math.Max(math.Max(float64(b.Y-p.Y), 0), float64(p.Y-(b.Y+b.Height)))
@@ -85,7 +106,7 @@ func (s *ScreenModule) DisplayNearestPoint(p Point) Display {
 func (s *ScreenModule) DisplayMatching(r Rectangle) Display {
 	needsApp("Screen.DisplayMatching")
 	best, bestArea := Display{}, -1
-	for _, d := range s.Displays() {
+	for _, d := range s.snapshot() {
 		b := d.Bounds
 		w := min(b.X+b.Width, r.X+r.Width) - max(b.X, r.X)
 		h := min(b.Y+b.Height, r.Y+r.Height) - max(b.Y, r.Y)
@@ -101,4 +122,7 @@ func (s *ScreenModule) DisplayMatching(r Rectangle) Display {
 // resolution.
 func (s *ScreenModule) OnDisplaysChanged(fn func()) (off func()) { return s.onChanged.add(fn, false) }
 
-func (s *ScreenModule) changed() { fire(&s.onChanged) }
+func (s *ScreenModule) changed() {
+	s.displays.Store(nil)
+	fire(&s.onChanged)
+}

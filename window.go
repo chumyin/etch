@@ -433,7 +433,7 @@ func (w *Window) backgroundColor() *platform.Color {
 		return nil
 	}
 	c := w.background.light
-	if w.background.dark != c && backend().Theme().IsDark() {
+	if w.background.dark != c && Theme.readDark() {
 		c = w.background.dark
 	}
 	return &c

@@ -41,7 +41,7 @@ func init() {
 	host.WhenReady = App.WhenReady
 	host.IsReady = App.IsReady
 	host.Stopped = loop.stopped
-	host.Initialized = func() bool { return App.initialized }
+	host.Initialized = func() bool { return App.initialized.Load() }
 	host.OnQuit = App.OnQuit
 	host.Quit = App.Quit
 	host.AppName = App.Name

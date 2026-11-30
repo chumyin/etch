@@ -10,8 +10,16 @@ import (
 // setDisplays gives the app the displays d until the test is over.
 func setDisplays(t *testing.T, d ...platform.Display) {
 	t.Helper()
-	fake.Displays = d
-	t.Cleanup(func() { fake.Displays = nil })
+	onMain(func() {
+		fake.Displays = d
+		fb.DisplaysChanged()
+	})
+	t.Cleanup(func() {
+		onMain(func() {
+			fake.Displays = nil
+			fb.DisplaysChanged()
+		})
+	})
 }
 
 func testDisplay(id int64, label string, x, y, w, h int, primary bool) platform.Display {
@@ -33,6 +41,7 @@ func TestScreenDisplays(t *testing.T) {
 	if len(ds) != 2 || ds[0].ID != 1 || ds[1].ID != 2 {
 		t.Fatalf("displays = %+v", ds)
 	}
+	ds[0].Label = "mutated"
 	if got := Screen.PrimaryDisplay(); got.ID != 1 || got.Label != "Left" {
 		t.Fatalf("primary = %+v", got)
 	}

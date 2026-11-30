@@ -3,11 +3,10 @@ package etch
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ekesti/etch/internal/host"
@@ -51,8 +50,8 @@ type Application struct {
 	quitting    bool
 	stopping    bool // the quit sequence ran: the event loop is to stop (main thread)
 	ended       bool // the event loop stopped: finish runs (main thread)
-	relaunch    bool // Relaunch: start again once quit (main thread)
-	initialized bool // Run initialized the backend (main thread)
+	relaunch    bool        // Relaunch: start again once quit (main thread)
+	initialized atomic.Bool // Run initialized the backend (written main thread, read any goroutine)
 
 	// relaunchArgs are Relaunch's arguments, nil for the ones the app
 	// started with (main thread).
@@ -106,8 +105,9 @@ func (a *Application) Run() error {
 	}); err != nil {
 		return err
 	}
-	a.initialized = true
+	a.initialized.Store(true)
 	// Settings made before Run, which the backend could not take yet.
+	Theme.invalidate()
 	Theme.apply()
 	if load := pendingGTKCSS; load != nil {
 		pendingGTKCSS = nil
@@ -130,7 +130,7 @@ func (a *Application) Run() error {
 // are not even loaded), and main cannot wait for it. Other goroutines
 // wait for the app to start instead. call names the method.
 func needsApp(call string) {
-	if isMainThread() && !App.initialized {
+	if !App.initialized.Load() && isMainThread() {
 		panic("etch: " + call + " called before App.Run; call it once the application is ready (App.WhenReady)")
 	}
 }
@@ -373,11 +373,7 @@ func (a *Application) Name() string {
 	if info, ok := packageInfo(); ok && info.Name != "" {
 		return info.Name
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return "Etch"
-	}
-	return strings.TrimSuffix(filepath.Base(exe), ".exe")
+	return startName
 }
 
 // Relaunch quits the app like Quit, then starts it again.
@@ -666,7 +662,7 @@ func (d *Dock) SetMenu(m *Menu) {
 	d.menu = m // its items must stay reachable for clicks
 	d.mu.Unlock()
 	onMain(func() {
-		if App.initialized { // else Run installs it
+		if App.initialized.Load() { // else Run installs it
 			// The menu set last: calls may reach the main thread in
 			// another order.
 			backend().App().SetDockMenu(d.Menu().snapshot())
@@ -761,6 +757,7 @@ func (appHandler) OpenFiles(paths []string) {
 }
 func (appHandler) MenuItemClicked(id int) { menuItemClicked(id, FocusedWindow()) }
 func (appHandler) ThemeChanged() {
+	Theme.invalidate()
 	updateBackgrounds()
 	contentThemeChanged()
 	Theme.changed()

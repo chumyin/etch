@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ekesti/etch/internal/platform"
 )
@@ -37,8 +38,8 @@ type ThemeModule struct {
 	source    ThemeSource
 	onUpdated listeners[func()]
 
-	prefs   ThemePreferences
-	prefsOK bool
+	dark  atomic.Int32 // 0 unset, 1 light, 2 dark
+	prefs atomic.Pointer[ThemePreferences]
 }
 
 // Theme tracks and overrides the system appearance.
@@ -47,26 +48,51 @@ var Theme = &ThemeModule{}
 // IsDark reports whether the app currently uses a dark appearance.
 func (t *ThemeModule) IsDark() bool {
 	needsApp("Theme.IsDark")
-	return onMainValue(func() bool { return backend().Theme().IsDark() })
+	if v := t.dark.Load(); v != 0 {
+		return v == 2
+	}
+	return onMainValue(t.readDark)
+}
+
+func (t *ThemeModule) readDark() bool {
+	if v := t.dark.Load(); v != 0 {
+		return v == 2
+	}
+	dark := backend().Theme().IsDark()
+	if dark {
+		t.dark.Store(2)
+	} else {
+		t.dark.Store(1)
+	}
+	return dark
 }
 
 // Preferences returns the accent color and accessibility settings of the
 // desktop, all read at once.
 func (t *ThemeModule) Preferences() ThemePreferences {
 	needsApp("Theme.Preferences")
-	prefs := onMainValue(t.preferences)
-	if prefs.TextScale <= 0 {
-		prefs.TextScale = 1
+	if p := t.prefs.Load(); p != nil {
+		return *p
 	}
-	return prefs
+	return onMainValue(t.readPreferences)
 }
 
-func (t *ThemeModule) preferences() ThemePreferences {
-	if !t.prefsOK {
-		t.prefs = themePreferences(backend().Theme().Preferences())
-		t.prefsOK = true
+func (t *ThemeModule) readPreferences() ThemePreferences {
+	if p := t.prefs.Load(); p != nil {
+		return *p
 	}
-	return t.prefs
+	return t.cachePreferences(backend().Theme().Preferences())
+}
+
+func (t *ThemeModule) cachePreferences(raw platform.Preferences) ThemePreferences {
+	p := themePreferences(raw)
+	t.prefs.Store(&p)
+	return p
+}
+
+func (t *ThemeModule) invalidate() {
+	t.dark.Store(0)
+	t.prefs.Store(nil)
 }
 
 func themePreferences(p platform.Preferences) ThemePreferences {
@@ -102,12 +128,10 @@ func (t *ThemeModule) SetSource(s ThemeSource) {
 	t.source = s
 	t.mu.Unlock()
 	onMain(func() {
-		if !App.initialized {
+		if !App.initialized.Load() {
 			return
 		}
-		t.mu.Lock()
-		t.prefsOK = false
-		t.mu.Unlock()
+		t.invalidate()
 		t.apply()
 		updateBackgrounds()
 		contentThemeChanged()
@@ -128,7 +152,7 @@ func (t *ThemeModule) SetGTKCSS(css string) error {
 	if _, ok := backend().(platform.StyleBackend); !ok {
 		return nil
 	}
-	if isMainThread() && !App.initialized {
+	if !App.initialized.Load() && isMainThread() {
 		pendingGTKCSS = func() {
 			if err := setGTKCSS(css); err != nil {
 				log.Print(err)
@@ -186,6 +210,5 @@ func defaultWindowButtons(goos string) WindowButtons {
 func (t *ThemeModule) OnUpdated(fn func()) (off func()) { return t.onUpdated.add(fn, false) }
 
 func (t *ThemeModule) changed() {
-	t.prefs, t.prefsOK = ThemePreferences{}, false
 	fire(&t.onUpdated)
 }

@@ -3,6 +3,9 @@ package etch
 import (
 	"fmt"
 	"testing"
+
+	"github.com/ekesti/etch/internal/fake"
+	"github.com/ekesti/etch/internal/platform"
 )
 
 // BenchmarkMainLoopQueue measures the Go-layer FIFO ring buffer (mainLoop) used
@@ -73,4 +76,155 @@ func BenchmarkWindowTitle(b *testing.B) {
 	if sum == 0 {
 		b.Fatal("expected non-empty title")
 	}
+}
+
+// BenchmarkThemeQueries measures repeated Theme.IsDark and Theme.Preferences
+// reads from both worker goroutines and the main UI thread.
+func BenchmarkThemeQueries(b *testing.B) {
+	onMain(func() {
+		fb.SetPreferences(platform.Preferences{
+			Accent:    platform.Color{R: 10, G: 132, B: 255, A: 255},
+			TextScale: 1.25,
+		})
+	})
+	b.Cleanup(func() { onMain(func() { fb.SetPreferences(platform.Preferences{}) }) })
+	// Prime lazy preference read before steady-state measurement.
+	_ = Theme.Preferences()
+
+	b.Run("is_dark/worker", func(b *testing.B) {
+		var count int
+		b.ReportAllocs()
+		for b.Loop() {
+			if !Theme.IsDark() {
+				count++
+			}
+		}
+		if count == 0 {
+			b.Fatal("expected light theme")
+		}
+	})
+
+	b.Run("is_dark/main_thread", func(b *testing.B) {
+		onMain(func() {
+			var count int
+			b.ReportAllocs()
+			for b.Loop() {
+				if !Theme.IsDark() {
+					count++
+				}
+			}
+			if count == 0 {
+				b.Fatal("expected light theme")
+			}
+		})
+	})
+
+	b.Run("preferences/worker", func(b *testing.B) {
+		var sum float64
+		b.ReportAllocs()
+		for b.Loop() {
+			sum += Theme.Preferences().TextScale
+		}
+		if sum == 0 {
+			b.Fatal("expected non-zero text scale")
+		}
+	})
+
+	b.Run("preferences/main_thread", func(b *testing.B) {
+		onMain(func() {
+			var sum float64
+			b.ReportAllocs()
+			for b.Loop() {
+				sum += Theme.Preferences().TextScale
+			}
+			if sum == 0 {
+				b.Fatal("expected non-zero text scale")
+			}
+		})
+	})
+}
+
+// BenchmarkScreenQueries measures repeated display topology queries from both
+// worker goroutines and the main UI thread.
+func BenchmarkScreenQueries(b *testing.B) {
+	onMain(func() {
+		fake.Displays = []platform.Display{
+			{
+				ID: 1, Label: "Built-in", Primary: true, ScaleFactor: 2,
+				Bounds:   platform.Rect{Width: 1440, Height: 900},
+				WorkArea: platform.Rect{Y: 25, Width: 1440, Height: 875},
+			},
+			{
+				ID: 2, Label: "External", ScaleFactor: 2,
+				Bounds:   platform.Rect{X: 1440, Width: 2560, Height: 1440},
+				WorkArea: platform.Rect{X: 1440, Y: 25, Width: 2560, Height: 1415},
+			},
+		}
+		fb.DisplaysChanged()
+	})
+	b.Cleanup(func() {
+		onMain(func() {
+			fake.Displays = nil
+			fb.DisplaysChanged()
+		})
+	})
+
+	b.Run("displays/worker", func(b *testing.B) {
+		var n int
+		b.ReportAllocs()
+		for b.Loop() {
+			n += len(Screen.Displays())
+		}
+		if n == 0 {
+			b.Fatal("expected displays")
+		}
+	})
+
+	b.Run("primary/worker", func(b *testing.B) {
+		var sum int64
+		b.ReportAllocs()
+		for b.Loop() {
+			sum += Screen.PrimaryDisplay().ID
+		}
+		if sum == 0 {
+			b.Fatal("expected primary display")
+		}
+	})
+
+	b.Run("primary/main_thread", func(b *testing.B) {
+		onMain(func() {
+			var sum int64
+			b.ReportAllocs()
+			for b.Loop() {
+				sum += Screen.PrimaryDisplay().ID
+			}
+			if sum == 0 {
+				b.Fatal("expected primary display")
+			}
+		})
+	})
+
+	b.Run("nearest_point/worker", func(b *testing.B) {
+		var sum int64
+		p := Point{X: 1800, Y: 400}
+		b.ReportAllocs()
+		for b.Loop() {
+			sum += Screen.DisplayNearestPoint(p).ID
+		}
+		if sum == 0 {
+			b.Fatal("expected display")
+		}
+	})
+
+	b.Run("matching/worker", func(b *testing.B) {
+		var sum int64
+		r := Rectangle{X: 1300, Y: 100, Width: 600, Height: 400}
+		b.ReportAllocs()
+		for b.Loop() {
+			sum += Screen.DisplayMatching(r).ID
+		}
+		if sum == 0 {
+			b.Fatal("expected display")
+		}
+	})
 }
