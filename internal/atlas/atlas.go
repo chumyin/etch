@@ -31,6 +31,13 @@ type Atlas struct {
 	// Lasting shelves span rows [0, bottom), transient ones [top, H).
 	shelves, transient []shelf
 	bottom, top        int
+
+	// Scratch buffers reused across Changes and Repack calls (main thread only).
+	changeArr     [32]image.Rectangle
+	repackOrder   []int
+	repackOffs    []int
+	repackSaved   []byte
+	repackShelves []shelf
 }
 
 type atlasChange struct {
@@ -58,7 +65,8 @@ func (a *Atlas) Version() uint64 { return a.version }
 
 // Changes returns the rectangles changed since version, or full when the
 // renderer, which last uploaded version of generation gen, must upload
-// everything.
+// everything. The returned slice aliases internal Atlas storage until the
+// next Changes call.
 func (a *Atlas) Changes(gen, version uint64) (rects []image.Rectangle, full bool) {
 	if gen != a.gen {
 		return nil, true
@@ -69,16 +77,27 @@ func (a *Atlas) Changes(gen, version uint64) (rects []image.Rectangle, full bool
 	if len(a.log) == 0 || a.log[0].version > version+1 {
 		return nil, true
 	}
+	var count int
 	var union image.Rectangle
 	for _, c := range a.log {
 		if c.version > version {
-			rects = append(rects, c.r)
+			count++
 			union = union.Union(c.r)
 		}
 	}
+	if count == 0 {
+		return nil, false
+	}
 	// Many small uploads cost more than one larger one.
-	if len(rects) > 32 {
-		return []image.Rectangle{union}, false
+	if count > len(a.changeArr) {
+		a.changeArr[0] = union
+		return a.changeArr[:1], false
+	}
+	rects = a.changeArr[:0]
+	for _, c := range a.log {
+		if c.version > version {
+			rects = append(rects, c.r)
+		}
 	}
 	return rects, false
 }
@@ -183,18 +202,24 @@ func (a *Atlas) Grow() bool {
 // again, tallest first, moving their pixels along. It returns where each
 // went, or false, changing nothing, when they do not fit.
 func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
-	order := make([]int, len(rects))
+	if cap(a.repackOrder) < len(rects) {
+		a.repackOrder = make([]int, len(rects))
+	} else {
+		a.repackOrder = a.repackOrder[:len(rects)]
+	}
+	order := a.repackOrder
 	for i := range order {
 		order[i] = i
 	}
 	slices.SortFunc(order, func(i, j int) int {
 		return cmp.Or(cmp.Compare(rects[j].Dy(), rects[i].Dy()), cmp.Compare(rects[j].Dx(), rects[i].Dx()))
 	})
-	plan := Atlas{W: a.W, H: a.H, top: a.H}
+	plan := Atlas{W: a.W, H: a.H, top: a.H, shelves: a.repackShelves[:0]}
 	pos := make([]image.Point, len(rects))
 	for _, i := range order {
 		x, y, ok := plan.Alloc(rects[i].Dx(), rects[i].Dy())
 		if !ok {
+			a.repackShelves = plan.shelves[:0]
 			return nil, false
 		}
 		pos[i] = image.Pt(x, y)
@@ -203,8 +228,18 @@ func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
 	for _, r := range rects {
 		total += r.Dx() * a.BPP * r.Dy()
 	}
-	saved := make([]byte, total)
-	offs := make([]int, len(rects))
+	if cap(a.repackSaved) < total {
+		a.repackSaved = make([]byte, total)
+	} else {
+		a.repackSaved = a.repackSaved[:total]
+	}
+	saved := a.repackSaved
+	if cap(a.repackOffs) < len(rects) {
+		a.repackOffs = make([]int, len(rects))
+	} else {
+		a.repackOffs = a.repackOffs[:len(rects)]
+	}
+	offs := a.repackOffs
 	off := 0
 	for i, r := range rects {
 		offs[i] = off
@@ -222,7 +257,9 @@ func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
 			copy(a.Pix[((pos[i].Y+j)*a.W+pos[i].X)*a.BPP:][:row], src[j*row:][:row])
 		}
 	}
-	a.shelves, a.bottom = plan.shelves, plan.bottom
+	a.shelves = append(a.shelves[:0], plan.shelves...)
+	a.repackShelves = plan.shelves[:0]
+	a.bottom = plan.bottom
 	a.ResetTransient()
 	a.changedAll()
 	return pos, true
@@ -233,6 +270,7 @@ func (a *Atlas) Reset() {
 	clear(a.Pix)
 	a.shelves = a.shelves[:0]
 	a.bottom = 0
+	a.repackOrder, a.repackOffs, a.repackSaved, a.repackShelves = nil, nil, nil, nil
 	a.ResetTransient()
 	a.changedAll()
 }
@@ -247,6 +285,7 @@ func (a *Atlas) Shrink(w, h int) bool {
 	a.Pix = make([]byte, w*h*a.BPP)
 	a.shelves = a.shelves[:0]
 	a.bottom = 0
+	a.repackOrder, a.repackOffs, a.repackSaved, a.repackShelves = nil, nil, nil, nil
 	a.ResetTransient()
 	a.changedAll()
 	return true
