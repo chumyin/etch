@@ -37,7 +37,7 @@ func observeAccessNotes(t *testing.T, hook func(id)) {
 	t.Cleanup(func() { postAccessNote, accessNoteTestHook = previous, nil })
 }
 
-func accessFixture(t *testing.T) *surface {
+func accessFixture(t testing.TB) *surface {
 	t.Helper()
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)

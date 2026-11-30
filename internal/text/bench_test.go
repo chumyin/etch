@@ -260,3 +260,65 @@ func BenchmarkReleaseShapingIdleShrink(b *testing.B) {
 	}
 	b.ReportMetric(float64(afterBytes)/1024, "idle-KiB")
 }
+
+// BenchmarkDecorate measures underline and strikethrough stroke computation
+// across moving origins (x, y) prior to layout-relative caching (L1 target).
+func BenchmarkDecorate(b *testing.B) {
+	s := newSystem()
+	l := s.Layout(Params{
+		Text:  "Hovering over styled links and inline text spans across scrolling viewports.",
+		Style: Style{Size: 14},
+		Width: 600,
+	})
+	n := len(l.Lines[0].Glyphs)
+	ls := LineStyle{Thick: 1.5}
+	for _, tc := range []struct {
+		name string
+		d    Decoration
+	}{
+		{"underline", Underline},
+		{"solid_underline", SolidUnderline},
+		{"strikethrough", Strikethrough},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var strokes int
+			var offset float32
+			b.ReportAllocs()
+			for b.Loop() {
+				offset++
+				strokes += len(s.Decorate(l, 0, 0, n, 12+offset*0.25, 24+offset*0.5, 2, tc.d, ls))
+			}
+			if strokes == 0 {
+				b.Fatal("expected decoration strokes")
+			}
+		})
+	}
+}
+
+// BenchmarkLayoutZoomSweep exercises fractional font-size sweeps exceeding
+// maxFonts (512) to capture the forgetAll eviction cliff targeted in L1.
+func BenchmarkLayoutZoomSweep(b *testing.B) {
+	s := newSystem()
+	sizes := make([]float32, 540)
+	for i := range sizes {
+		sizes[i] = 10 + float32(i)*0.02
+	}
+	var idx int
+	var lines int
+	b.ReportAllocs()
+	for b.Loop() {
+		sz := sizes[idx%len(sizes)]
+		idx++
+		l := s.Layout(Params{
+			Text:  "Smooth zoom spring typography label",
+			Style: Style{Size: sz},
+		})
+		lines += len(l.Lines)
+		if idx&31 == 0 {
+			s.EndFrame()
+		}
+	}
+	if lines == 0 {
+		b.Fatal("expected laid out lines")
+	}
+}

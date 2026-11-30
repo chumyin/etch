@@ -210,6 +210,61 @@ func BenchmarkAtlasStream(b *testing.B) {
 			b.Fatal("expected coalesced rect count > 0")
 		}
 	})
+
+	b.Run("changes_sparse_16", func(b *testing.B) {
+		a := NewAtlas(1, 1024, 1024)
+		var rectCount int
+		b.ReportAllocs()
+		for b.Loop() {
+			a.ResetTransient()
+			v := a.Version()
+			gen := a.Generation()
+			for range 16 {
+				x, y, ok := a.AllocTransient(14, 14)
+				if !ok {
+					b.Fatal("transient allocation failed")
+				}
+				a.Put(x, y, 14, 14, pix, 32)
+			}
+			rects, full := a.Changes(gen, v)
+			if full || len(rects) != 16 {
+				b.Fatalf("expected 16 sparse rects, got rects=%d full=%v", len(rects), full)
+			}
+			rectCount += len(rects)
+		}
+		if rectCount == 0 {
+			b.Fatal("expected sparse rects")
+		}
+	})
+}
+
+// BenchmarkAtlasGrow measures full atlas allocation + row copy cost when
+// doubling an active 256×256 atlas up to 2048×2048 (L0 multi-page target).
+func BenchmarkAtlasGrow(b *testing.B) {
+	pix := make([]byte, 20*20)
+	for i := range pix {
+		pix[i] = 255
+	}
+	var size int
+	b.ReportAllocs()
+	for b.Loop() {
+		a := NewAtlas(1, 256, 256)
+		for range 16 {
+			x, y, ok := a.Alloc(20, 20)
+			if ok {
+				a.Put(x, y, 20, 20, pix, 20)
+			}
+		}
+		for a.W < 2048 {
+			if !a.Grow() {
+				b.Fatal("Grow failed before 2048")
+			}
+		}
+		size = a.W
+	}
+	if size != 2048 {
+		b.Fatalf("unexpected final size %d", size)
+	}
 }
 
 func TestAtlasShrink(t *testing.T) {
