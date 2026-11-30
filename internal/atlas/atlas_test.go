@@ -148,6 +148,70 @@ func BenchmarkAtlasRepack(b *testing.B) {
 	}
 }
 
+// BenchmarkAtlasStream measures real per-frame bitmap upload tracking on a
+// 1024×1024 mask atlas: allocating rectangles, copying pixel data and clearing
+// 1px padding, resolving sparse vs coalesced change rectangles, and resetting
+// transient shelves.
+func BenchmarkAtlasStream(b *testing.B) {
+	pix := make([]byte, 32*32)
+	for i := range pix {
+		pix[i] = byte(i*17 + 1)
+	}
+
+	b.Run("transient_24", func(b *testing.B) {
+		a := NewAtlas(1, 1024, 1024)
+		var totalRects int
+		b.ReportAllocs()
+		for b.Loop() {
+			v := a.Version()
+			gen := a.Generation()
+			for i := range 24 {
+				w, h := 12+(i%12), 14+(i%10)
+				x, y, ok := a.AllocTransient(w, h)
+				if !ok {
+					b.Fatal("transient allocation failed")
+				}
+				a.Put(x, y, w, h, pix, 32)
+			}
+			rects, full := a.Changes(gen, v)
+			if full {
+				b.Fatal("unexpected full invalidation")
+			}
+			totalRects += len(rects)
+			a.ResetTransient()
+		}
+		if totalRects == 0 {
+			b.Fatal("expected dirty rects")
+		}
+	})
+
+	b.Run("changes_coalesced_48", func(b *testing.B) {
+		a := NewAtlas(1, 1024, 1024)
+		var rectCount int
+		b.ReportAllocs()
+		for b.Loop() {
+			a.ResetTransient()
+			v := a.Version()
+			gen := a.Generation()
+			for range 48 {
+				x, y, ok := a.AllocTransient(16, 16)
+				if !ok {
+					b.Fatal("transient allocation failed")
+				}
+				a.Put(x, y, 16, 16, pix, 32)
+			}
+			rects, full := a.Changes(gen, v)
+			if full || len(rects) != 1 {
+				b.Fatalf("expected coalesced single union rect, got rects=%d full=%v", len(rects), full)
+			}
+			rectCount += len(rects)
+		}
+		if rectCount == 0 {
+			b.Fatal("expected coalesced rect count > 0")
+		}
+	})
+}
+
 func TestAtlasShrink(t *testing.T) {
 	a := NewAtlas(1, 256, 256)
 	if a.Shrink(256, 256) {
