@@ -367,7 +367,9 @@ func (s *surface) FrameNow() {
 // draws what the one left would have, and the content draws that one no
 // more: deferred holds only while the last frame sent was left.
 func (s *surface) frameNow(paced bool) {
-	s.frameWithTiming(paced, platform.MonotonicNow(), 0, s.refresh())
+	now := platform.MonotonicNow()
+	refresh := s.refresh()
+	s.frameWithTiming(paced, now, now+refresh, refresh)
 }
 
 func (s *surface) frameWithTiming(paced bool, ts, targetPresent, refreshPeriod time.Duration) {
@@ -377,6 +379,9 @@ func (s *surface) frameWithTiming(paced bool, ts, targetPresent, refreshPeriod t
 	s.frameSeq++
 	s.lastFrame = time.Now()
 	s.maybeRetireAccess()
+	if refreshPeriod > 0 && targetPresent <= ts {
+		targetPresent = ts + refreshPeriod
+	}
 	outcome := s.send(platform.SurfaceEvent{
 		Kind:          platform.SurfaceFrame,
 		Paced:         paced,
@@ -392,11 +397,14 @@ func displayLinkTiming(now time.Duration, ts, targetTS float64, hasTarget bool, 
 	if dur > 0 {
 		refreshPeriod = time.Duration(dur * float64(time.Second))
 	}
+	var delta time.Duration
 	if hasTarget {
-		delta := time.Duration((targetTS - ts) * float64(time.Second))
-		if delta < 0 {
-			delta = 0
-		}
+		delta = time.Duration((targetTS - ts) * float64(time.Second))
+	}
+	if delta <= 0 {
+		delta = refreshPeriod
+	}
+	if delta > 0 {
 		targetPresent = now + delta
 	}
 	return targetPresent, refreshPeriod

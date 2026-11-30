@@ -15,20 +15,27 @@ const (
 // ResidencyConfig controls the idle and hidden transition thresholds for the
 // 3-tier surface residency state machine. Zero fields use defaults.
 type ResidencyConfig struct {
-	Tier1ADelay time.Duration
-	Tier1BDelay time.Duration
-	HiddenDelay time.Duration
+	Tier1ADelay          time.Duration
+	UnfocusedTier1ADelay time.Duration
+	Tier1BDelay          time.Duration
+	HiddenDelay          time.Duration
 }
 
 func resolveResidencyConfig(cfg ResidencyConfig) ResidencyConfig {
 	if cfg.Tier1ADelay <= 0 {
 		cfg.Tier1ADelay = defaultTier1ADelay
 	}
+	if cfg.UnfocusedTier1ADelay <= 0 {
+		cfg.UnfocusedTier1ADelay = cfg.Tier1ADelay / 2
+	}
 	if cfg.Tier1BDelay <= 0 {
 		cfg.Tier1BDelay = defaultTier1BDelay
 	}
 	if cfg.Tier1BDelay < cfg.Tier1ADelay {
 		cfg.Tier1BDelay = cfg.Tier1ADelay
+	}
+	if cfg.UnfocusedTier1ADelay > cfg.Tier1BDelay {
+		cfg.UnfocusedTier1ADelay = cfg.Tier1BDelay
 	}
 	if cfg.HiddenDelay <= 0 {
 		cfg.HiddenDelay = defaultHiddenDelay
@@ -67,10 +74,10 @@ func NewResidency(cfg ResidencyConfig) Residency {
 func (r *Residency) Tier() platform.ResidencyTier { return r.tier }
 
 // MarkActive records frame or input activity at monotonic time now.
+// Low-memory pressure remains active until SetLowMemory(false, now) is called.
 func (r *Residency) MarkActive(now time.Duration) (tier platform.ResidencyTier, nextCheck time.Duration, changed bool) {
 	r.started = true
 	r.lastActive = now
-	r.lowMemory = false
 	return r.Eval(now)
 }
 
@@ -136,17 +143,18 @@ func (r *Residency) Eval(now time.Duration) (tier platform.ResidencyTier, nextCh
 			nextCheck = cfg.HiddenDelay - elapsed
 		}
 	default:
+		tier1ADelay := r.tier1ADelay(cfg)
 		elapsed := max(now-r.lastActive, 0)
 		switch {
 		case elapsed >= cfg.Tier1BDelay:
 			next = platform.ResidencyTier1B
 			nextCheck = 0
-		case elapsed >= cfg.Tier1ADelay:
+		case elapsed >= tier1ADelay:
 			next = platform.ResidencyTier1A
 			nextCheck = cfg.Tier1BDelay - elapsed
 		default:
 			next = platform.ResidencyActive
-			nextCheck = cfg.Tier1ADelay - elapsed
+			nextCheck = tier1ADelay - elapsed
 		}
 	}
 	changed = next != r.tier
@@ -154,12 +162,29 @@ func (r *Residency) Eval(now time.Duration) (tier platform.ResidencyTier, nextCh
 	return next, nextCheck, changed
 }
 
+// NextDeadline evaluates residency at now and returns the absolute monotonic
+// deadline for the next transition (0 when settled).
+func (r *Residency) NextDeadline(now time.Duration) (tier platform.ResidencyTier, deadline time.Duration, changed bool) {
+	tier, nextCheck, changed := r.Eval(now)
+	if nextCheck > 0 {
+		deadline = now + nextCheck
+	}
+	return tier, deadline, changed
+}
+
+func (r *Residency) tier1ADelay(cfg ResidencyConfig) time.Duration {
+	if !r.focused {
+		return cfg.UnfocusedTier1ADelay
+	}
+	return cfg.Tier1ADelay
+}
+
 func (r *Residency) visibleTier(now time.Duration, cfg ResidencyConfig) platform.ResidencyTier {
 	elapsed := max(now-r.lastActive, 0)
 	switch {
 	case elapsed >= cfg.Tier1BDelay:
 		return platform.ResidencyTier1B
-	case elapsed >= cfg.Tier1ADelay:
+	case elapsed >= r.tier1ADelay(cfg):
 		return platform.ResidencyTier1A
 	default:
 		return platform.ResidencyActive

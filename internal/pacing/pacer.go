@@ -44,12 +44,14 @@ func resolveConfig(cfg Config) Config {
 type Pacer struct {
 	cfg Config
 
-	hasFrame    bool
-	lastFrameAt time.Duration
-	frameStart  time.Duration
-	inFrame     bool
-	frames      uint64
-	coldWakes   uint64
+	hasFrame       bool
+	motionActive   bool
+	lastFrameAt    time.Duration
+	frameStart     time.Duration
+	lastSampleTime time.Duration
+	inFrame        bool
+	frames         uint64
+	coldWakes      uint64
 
 	samples  [pacerWindow]time.Duration
 	head     int
@@ -78,15 +80,48 @@ func (p *Pacer) RefreshPeriod() time.Duration {
 	return p.cfg.RefreshPeriod
 }
 
+// SetMotionActive notifies the pacer whether an active spring/scroll/animation
+// continues across frames (preventing hitch/30fps frames from tripping cold wakes).
+func (p *Pacer) SetMotionActive(active bool) {
+	p.motionActive = active
+}
+
+// MotionActive reports whether continuous animation/motion is active.
+func (p *Pacer) MotionActive() bool {
+	return p.motionActive
+}
+
+// SampleTime returns a monotonic animation/input evaluation timestamp for ev,
+// preferring TargetPresent on paced SurfaceFrame events, then Timestamp,
+// falling back to MonotonicNow, and clamping to preserve monotonicity.
+func (p *Pacer) SampleTime(ev platform.SurfaceEvent) time.Duration {
+	t := ev.TargetPresent
+	if t <= 0 {
+		t = ev.Timestamp
+	}
+	if t <= 0 {
+		t = platform.MonotonicNow()
+	}
+	if t < p.lastSampleTime {
+		t = p.lastSampleTime
+	}
+	p.lastSampleTime = t
+	return t
+}
+
 // Request returns the FrameUrgency for a frame requested at monotonic time now.
 // The first frame out of idle (or when uncapped) returns FrameImmediate; frames
-// following closely after a previous frame return FramePaced.
+// following closely after a previous frame or while MotionActive is set return
+// FramePaced.
 func (p *Pacer) Request(now time.Duration) platform.FrameUrgency {
 	if p.cfg.Uncapped {
 		return platform.FrameImmediate
 	}
 	if !p.hasFrame {
 		return platform.FrameImmediate
+	}
+	if p.motionActive {
+		return platform.FramePaced
 	}
 	coldGap := p.RefreshPeriod() * time.Duration(max(p.cfg.ColdIdleFactor, 1))
 	if now-p.lastFrameAt >= coldGap {
@@ -202,5 +237,7 @@ func (p *Pacer) ColdWakes() uint64 { return p.coldWakes }
 // ResetMotion clears active motion tracking so the next Request wakes immediately.
 func (p *Pacer) ResetMotion() {
 	p.hasFrame = false
+	p.motionActive = false
 	p.inFrame = false
+	p.lastSampleTime = 0
 }

@@ -125,9 +125,53 @@ func TestResidencyTierTransitions(t *testing.T) {
 		t.Fatalf("SetHidden(true) after grace = (%v, %v, %v)", tier, next, changed)
 	}
 
-	// LowMemory overrides immediately with nextCheck == 0.
+	// LowMemory overrides immediately with nextCheck == 0, and stays sticky across MarkActive.
 	tier, next, changed = r.SetLowMemory(true, tHide+time.Second)
 	if tier != platform.ResidencyLowMemory || !changed || next != 0 {
 		t.Fatalf("SetLowMemory = (%v, %v, %v)", tier, next, changed)
+	}
+	tier, _, changed = r.MarkActive(tHide + 2*time.Second)
+	if tier != platform.ResidencyLowMemory || changed {
+		t.Fatalf("MarkActive cleared lowMemory prematurely: (%v, %v)", tier, changed)
+	}
+	tier, next, changed = r.SetLowMemory(false, tHide+2*time.Second)
+	if tier != platform.ResidencyHidden || !changed || next != 0 {
+		t.Fatalf("SetLowMemory(false) while hidden = (%v, %v, %v)", tier, next, changed)
+	}
+
+	// Unfocused visible window reaches Tier1A faster via UnfocusedTier1ADelay.
+	r.SetHidden(false, tHide+3*time.Second)
+	r.SetFocused(false, tHide+3*time.Second)
+	tier, dl, _ := r.NextDeadline(tHide + 3*time.Second)
+	if tier != platform.ResidencyActive || dl != tHide+3*time.Second+1250*time.Millisecond {
+		t.Fatalf("unfocused active NextDeadline = (%v, %v), want Active and +1.25s", tier, dl)
+	}
+	tier, _, changed = r.Eval(tHide + 3*time.Second + 1250*time.Millisecond)
+	if tier != platform.ResidencyTier1A || !changed {
+		t.Fatalf("unfocused after 1.25s = (%v, %v), want Tier1A/true", tier, changed)
+	}
+}
+
+func TestPacerMotionActiveAndSampleTimeMonotonicity(t *testing.T) {
+	const refresh = time.Second / 120
+	p := NewPacer(Config{RefreshPeriod: refresh})
+	t0 := 100 * time.Millisecond
+	p.BeginFrame(t0, refresh)
+	p.SetMotionActive(true)
+
+	// Even past coldGap (e.g., 30fps spring / frame hitch), active motion stays paced.
+	if got := p.Request(t0 + 4*refresh); got != platform.FramePaced {
+		t.Fatalf("Request during active motion after hitch = %v, want FramePaced", got)
+	}
+	p.SetMotionActive(false)
+	if got := p.Request(t0 + 4*refresh); got != platform.FrameImmediate {
+		t.Fatalf("Request after motion stopped = %v, want FrameImmediate", got)
+	}
+
+	// SampleTime never regresses when TargetPresent leads input Timestamp.
+	s1 := p.SampleTime(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Timestamp: 100 * time.Millisecond, TargetPresent: 116 * time.Millisecond})
+	s2 := p.SampleTime(platform.SurfaceEvent{Kind: platform.PointerMove, Timestamp: 112 * time.Millisecond})
+	if s1 != 116*time.Millisecond || s2 != 116*time.Millisecond {
+		t.Fatalf("SampleTime = (%v, %v), want both 116ms (monotonic clamp)", s1, s2)
 	}
 }

@@ -517,6 +517,13 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 			info.MaxTrackSize.Y = toPx(w.maxH, dpi)
 		}
 		return 0, true
+	case wmDisplayChange:
+		invalidateScreenSpace()
+		if w.surface != nil {
+			w.surface.cachedRefresh = 0
+			w.surface.cachedRefreshValid = false
+		}
+		return 0, true
 	case wmDpiChanged:
 		invalidateScreenSpace()
 		r := (*rect)(native(lp))

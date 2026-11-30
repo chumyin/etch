@@ -240,10 +240,10 @@ func TestDisplayLinkTiming(t *testing.T) {
 		t.Fatalf("target = %v (delta %v), want now+%v", target, target-now, refresh)
 	}
 
-	// Negative delta clamps TargetPresent to >= now.
+	// Negative delta snaps TargetPresent ahead by at least refreshPeriod.
 	target, refresh = displayLinkTiming(now, 100.010, 100.005, true, 0, fallback)
-	if target != now {
-		t.Fatalf("clamped target = %v, want %v", target, now)
+	if target != now+fallback {
+		t.Fatalf("clamped target = %v, want %v", target, now+fallback)
 	}
 	if refresh != fallback {
 		t.Fatalf("fallback refresh = %v, want %v", refresh, fallback)

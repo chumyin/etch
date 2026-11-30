@@ -357,6 +357,9 @@ func (s *surface) frameEvent(paced bool, ts, targetPresent, refreshPeriod time.D
 			refreshPeriod = time.Duration(float64(time.Second) / hz)
 		}
 	}
+	if refreshPeriod > 0 && targetPresent <= ts {
+		targetPresent = ts + refreshPeriod
+	}
 	return platform.SurfaceEvent{
 		Kind:          platform.SurfaceFrame,
 		Paced:         paced,
