@@ -336,8 +336,9 @@ type SurfaceNative struct {
 	// DirectComposition, with the frames' alpha, which the material shows
 	// through.
 	Composed bool
-	// View is the surface's NSView and Layer its layer (macOS).
-	View, Layer uintptr
+	// View is the surface's NSView, Layer its root CALayer, and MetalLayer its
+	// dedicated CAMetalLayer host when active (macOS).
+	View, Layer, MetalLayer uintptr
 	// Widget is the surface's GtkGLArea or GtkDrawingArea, and GLArea the
 	// GtkGLArea while its render signal draws a frame with OpenGL, in the
 	// context it made current (Linux).
