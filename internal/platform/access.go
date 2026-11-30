@@ -39,13 +39,23 @@ type AccessDelta struct {
 // stable node ID, Removes cascade to descendants, and Parent indices are
 // resolved in parent-before-child order.
 func (d *AccessDelta) Apply(prev *AccessTree) *AccessTree {
-	var out AccessTree
 	if d == nil {
 		return prev
 	}
+	if !d.Reset && prev != nil && len(d.Removes) == 0 && len(d.Upserts) <= 8 {
+		if fast, ok := d.applySmall(prev); ok {
+			return fast
+		}
+	}
+	var out AccessTree
 	if !d.Reset && prev != nil {
 		out.Nodes = make([]AccessNode, len(prev.Nodes))
 		copy(out.Nodes, prev.Nodes)
+	for i := range out.Nodes {
+		if out.Nodes[i].ParentID == 0 && out.Nodes[i].Parent >= 0 && out.Nodes[i].Parent < len(prev.Nodes) {
+			out.Nodes[i].ParentID = prev.Nodes[out.Nodes[i].Parent].ID
+		}
+	}
 		for i := range out.Nodes {
 			if out.Nodes[i].ParentID == 0 && out.Nodes[i].Parent >= 0 && out.Nodes[i].Parent < len(prev.Nodes) {
 				out.Nodes[i].ParentID = prev.Nodes[out.Nodes[i].Parent].ID
@@ -90,6 +100,68 @@ func (d *AccessDelta) Apply(prev *AccessTree) *AccessTree {
 			out.Nodes = append(out.Nodes, u)
 		}
 	}
+	d.finishApply(&out, indexByID)
+	return &out
+}
+
+func (d *AccessDelta) applySmall(prev *AccessTree) (*AccessTree, bool) {
+	out := AccessTree{
+		Nodes:    make([]AccessNode, len(prev.Nodes), len(prev.Nodes)+len(d.Upserts)),
+		Focus:    prev.Focus,
+		Selected: prev.Selected,
+	}
+	copy(out.Nodes, prev.Nodes)
+	for i := range out.Nodes {
+		if out.Nodes[i].ParentID == 0 && out.Nodes[i].Parent >= 0 && out.Nodes[i].Parent < len(prev.Nodes) {
+			out.Nodes[i].ParentID = prev.Nodes[out.Nodes[i].Parent].ID
+		}
+	}
+	findID := func(id uint64) int {
+		for i := range out.Nodes {
+			if out.Nodes[i].ID == id {
+				return i
+			}
+		}
+		return -1
+	}
+	var touchedBuf [8]int
+	touched := touchedBuf[:0]
+	for _, u := range d.Upserts {
+		if idx := findID(u.ID); idx >= 0 {
+			if u.ParentID == 0 && u.Parent >= 0 && u.Parent < len(prev.Nodes) {
+				u.ParentID = prev.Nodes[u.Parent].ID
+			}
+			out.Nodes[idx] = u
+			touched = append(touched, idx)
+		} else {
+			idx = len(out.Nodes)
+			out.Nodes = append(out.Nodes, u)
+			touched = append(touched, idx)
+		}
+	}
+	for _, idx := range touched {
+		pid := out.Nodes[idx].ParentID
+		if pid == 0 {
+			out.Nodes[idx].Parent = -1
+			continue
+		}
+		pi := findID(pid)
+		if pi >= idx {
+			// Out-of-order parent requires topological sort; fall back to full path.
+			return nil, false
+		}
+		out.Nodes[idx].Parent = pi
+	}
+	if d.SetFocus {
+		out.Focus = d.Focus
+	} else if out.Focus != 0 && findID(out.Focus) < 0 {
+		out.Focus = 0
+	}
+	d.applyMetadata(&out)
+	return &out, true
+}
+
+func (d *AccessDelta) finishApply(out *AccessTree, indexByID map[uint64]int) {
 	// Resolve Parent indices and enforce parent-before-child ordering when needed.
 	needsSort := false
 	for i := range out.Nodes {
@@ -121,11 +193,10 @@ func (d *AccessDelta) Apply(prev *AccessTree) *AccessTree {
 				emit(n.ID)
 			}
 		}
-		for i, n := range out.Nodes {
+		for _, n := range out.Nodes {
 			if n.Parent < 0 {
 				ordered = append(ordered, n)
 				emit(n.ID)
-				_ = i
 			}
 		}
 		out.Nodes = ordered
@@ -146,6 +217,10 @@ func (d *AccessDelta) Apply(prev *AccessTree) *AccessTree {
 	} else if _, ok := indexByID[out.Focus]; !ok {
 		out.Focus = 0
 	}
+	d.applyMetadata(out)
+}
+
+func (d *AccessDelta) applyMetadata(out *AccessTree) {
 	if len(d.Announcements) > 0 {
 		out.Announcements = append([]string(nil), d.Announcements...)
 	}
@@ -155,7 +230,6 @@ func (d *AccessDelta) Apply(prev *AccessTree) *AccessTree {
 	if d.Selected != "" {
 		out.Selected = d.Selected
 	}
-	return &out
 }
 
 // AccessNode is an element of an AccessTree.
