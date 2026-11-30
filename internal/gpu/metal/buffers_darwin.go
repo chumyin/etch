@@ -1,0 +1,517 @@
+//go:build darwin
+
+package metal
+
+import (
+	"image"
+	"unsafe"
+
+	"github.com/ekesti/etch/internal/atlas"
+	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/internal/scene"
+)
+
+const (
+	maxInFlight          = 3
+	maxTrackedDirtySpans = 64
+	maxTrackedAtlasPages = 64
+	defaultStagingBytes  = 1 << 20 // 1 MiB baseline staging ring
+	maxIdleStagingBytes  = 4 << 20 // trim back above 4 MiB on Tier1A
+)
+
+var (
+	primStrideBytes  = uint64(unsafe.Sizeof(scene.Primitive{}))  // 64 B
+	layerStrideBytes = uint64(unsafe.Sizeof(scene.LayerGPU{}))   // 64 B
+	paramStrideBytes = uint64(unsafe.Sizeof(scene.ParamEntry{})) // 32 B
+)
+
+type umaBuffer struct {
+	buf      id
+	ptr      unsafe.Pointer
+	capBytes uint64
+	volatile bool
+}
+
+func (b *umaBuffer) ensure(mtlDev id, needBytes uint64) (reallocated bool) {
+	if needBytes == 0 {
+		needBytes = 64
+	}
+	if b.buf != 0 && b.volatile {
+		b.volatile = false
+		prev := msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+		if uint64(prev) == mtlPurgeableStateEmpty {
+			reallocated = true
+		}
+	}
+	if b.buf != 0 && b.capBytes >= needBytes {
+		return reallocated
+	}
+	newCap := max(b.capBytes*2, needBytes, 4096)
+	newBuf := msg2(mtlDev, selNewBufferWithLengthOptions, uintptr(newCap), uintptr(mtlResourceStorageModeShared))
+	if b.buf != 0 {
+		releaseObj(b.buf)
+	}
+	b.buf = newBuf
+	b.ptr = msgPtr0(newBuf, selContents)
+	b.capBytes = newCap
+	b.volatile = false
+	return true
+}
+
+func (b *umaBuffer) destroy() {
+	releaseObj(b.buf)
+	b.buf = 0
+	b.ptr = nil
+	b.capBytes = 0
+	b.volatile = false
+}
+
+// umaSlabRing manages triple-buffered MTLStorageModeShared buffers for
+// Primitives, Layers, and Params with per-slot dirty accumulation so every ring
+// slot stays synchronized without unnecessary full copies on incremental frames.
+type umaSlabRing struct {
+	mtlDev id
+
+	prims  [maxInFlight]umaBuffer
+	layers [maxInFlight]umaBuffer
+	params [maxInFlight]umaBuffer
+
+	slotSynced       [maxInFlight]bool
+	slotFullPrim     [maxInFlight]bool
+	slotFullParam    [maxInFlight]bool
+	slotLayersDirty  [maxInFlight]bool
+	primDirtyScratch [maxInFlight][maxTrackedDirtySpans]scene.SlabRange
+	primDirty        [maxInFlight][]scene.SlabRange
+	paramDirtyBuf    [maxInFlight][maxTrackedDirtySpans]scene.ParamRange
+	paramDirty       [maxInFlight][]scene.ParamRange
+}
+
+func newUMASlabRing(mtlDev id) umaSlabRing {
+	var r umaSlabRing
+	r.mtlDev = mtlDev
+	for i := range maxInFlight {
+		r.primDirty[i] = r.primDirtyScratch[i][:0]
+		r.paramDirty[i] = r.paramDirtyBuf[i][:0]
+	}
+	return r
+}
+
+func (r *umaSlabRing) destroy() {
+	for i := range maxInFlight {
+		r.prims[i].destroy()
+		r.layers[i].destroy()
+		r.params[i].destroy()
+	}
+}
+
+func (r *umaSlabRing) invalidateAll() {
+	for i := range maxInFlight {
+		r.slotSynced[i] = false
+		r.slotFullPrim[i] = true
+		r.slotFullParam[i] = true
+		r.slotLayersDirty[i] = true
+	}
+}
+
+// syncSlot records frame deltas across all 3 ring slots and flushes pending
+// updates into slotIdx in zero allocations.
+func (r *umaSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
+	if plan == nil {
+		return
+	}
+
+	// Queue deltas onto all 3 ring slots first.
+	for i := range maxInFlight {
+		if plan.SlabReallocated || !r.slotSynced[i] {
+			r.slotFullPrim[i] = true
+		} else if !r.slotFullPrim[i] && len(plan.SlabDirty) > 0 {
+			if len(r.primDirty[i])+len(plan.SlabDirty) > maxTrackedDirtySpans {
+				r.slotFullPrim[i] = true
+				r.primDirty[i] = r.primDirty[i][:0]
+			} else {
+				r.primDirty[i] = append(r.primDirty[i], plan.SlabDirty...)
+			}
+		}
+
+		if len(plan.ParamDirty) > 0 && !r.slotFullParam[i] {
+			if len(r.paramDirty[i])+len(plan.ParamDirty) > maxTrackedDirtySpans {
+				r.slotFullParam[i] = true
+				r.paramDirty[i] = r.paramDirty[i][:0]
+			} else {
+				r.paramDirty[i] = append(r.paramDirty[i], plan.ParamDirty...)
+			}
+		}
+
+		if plan.LayersDirty || !r.slotSynced[i] {
+			r.slotLayersDirty[i] = true
+		}
+	}
+
+	// Flush accumulated updates for the active ring slot.
+	primNeed := uint64(len(plan.Primitives)) * primStrideBytes
+	if r.prims[slotIdx].ensure(r.mtlDev, primNeed) || r.slotFullPrim[slotIdx] {
+		if len(plan.Primitives) > 0 {
+			dst := unsafe.Slice((*scene.Primitive)(r.prims[slotIdx].ptr), len(plan.Primitives))
+			copy(dst, plan.Primitives)
+		}
+	} else if len(r.primDirty[slotIdx]) > 0 && len(plan.Primitives) > 0 {
+		dst := unsafe.Slice((*scene.Primitive)(r.prims[slotIdx].ptr), len(plan.Primitives))
+		for _, dr := range r.primDirty[slotIdx] {
+			start := int(dr.Start)
+			end := start + int(dr.Count)
+			if start >= 0 && end <= len(plan.Primitives) && start < end {
+				copy(dst[start:end], plan.Primitives[start:end])
+			}
+		}
+	}
+	r.primDirty[slotIdx] = r.primDirty[slotIdx][:0]
+	r.slotFullPrim[slotIdx] = false
+
+	layerNeed := uint64(len(plan.Layers)) * layerStrideBytes
+	if r.layers[slotIdx].ensure(r.mtlDev, layerNeed) || r.slotLayersDirty[slotIdx] {
+		if len(plan.Layers) > 0 {
+			dst := unsafe.Slice((*scene.LayerGPU)(r.layers[slotIdx].ptr), len(plan.Layers))
+			copy(dst, plan.Layers)
+		}
+	}
+	r.slotLayersDirty[slotIdx] = false
+
+	paramNeed := uint64(len(plan.Params)) * paramStrideBytes
+	if r.params[slotIdx].ensure(r.mtlDev, paramNeed) || r.slotFullParam[slotIdx] {
+		if len(plan.Params) > 0 {
+			dst := unsafe.Slice((*scene.ParamEntry)(r.params[slotIdx].ptr), len(plan.Params))
+			copy(dst, plan.Params)
+		}
+	} else if len(r.paramDirty[slotIdx]) > 0 && len(plan.Params) > 0 {
+		dst := unsafe.Slice((*scene.ParamEntry)(r.params[slotIdx].ptr), len(plan.Params))
+		for _, pr := range r.paramDirty[slotIdx] {
+			start := int(pr.Start)
+			end := start + int(pr.Count)
+			if start >= 0 && end <= len(plan.Params) && start < end {
+				copy(dst[start:end], plan.Params[start:end])
+			}
+		}
+	}
+	r.paramDirty[slotIdx] = r.paramDirty[slotIdx][:0]
+	r.slotFullParam[slotIdx] = false
+
+	r.slotSynced[slotIdx] = true
+}
+
+// --- B1 ring-staged MTLStorageModePrivate atlas and image textures ---
+
+type gpuAtlasPage struct {
+	tex      id
+	w        int
+	h        int
+	bpp      int
+	pixelFmt uint64
+	gen      uint64
+	byteSize uint64
+	volatile bool
+}
+
+type gpuImageTex struct {
+	tex      id
+	w        int
+	h        int
+	fmt      gpu.ImageFormat
+	pixelFmt uint64
+	gen      uint64
+	lastUsed uint64
+	byteSize uint64
+	volatile bool
+}
+
+type stagedUploadStore struct {
+	mtlDev id
+
+	stageBuf     [maxInFlight]umaBuffer
+	retiredBufs  []id // released once command buffer finishes or next Reset
+	stageOffset  uint64
+	stageSlot    int
+	activeCmd    id
+	activeBlit   id
+
+	atlasPages [3][maxTrackedAtlasPages]gpuAtlasPage
+	images     map[uint16]gpuImageTex
+
+	frameUploaded uint64
+	frameCopies   uint32
+	needResync    bool
+}
+
+func newStagedUploadStore(mtlDev id) *stagedUploadStore {
+	return &stagedUploadStore{
+		mtlDev: mtlDev,
+		images: make(map[uint16]gpuImageTex, 32),
+	}
+}
+
+func (s *stagedUploadStore) destroy() {
+	for i := range s.stageBuf {
+		s.stageBuf[i].destroy()
+	}
+	for _, b := range s.retiredBufs {
+		releaseObj(b)
+	}
+	s.retiredBufs = nil
+	for k := range s.atlasPages {
+		for p := range s.atlasPages[k] {
+			releaseObj(s.atlasPages[k][p].tex)
+			s.atlasPages[k][p] = gpuAtlasPage{}
+		}
+	}
+	for idKey, img := range s.images {
+		releaseObj(img.tex)
+		delete(s.images, idKey)
+	}
+}
+
+func (s *stagedUploadStore) beginFrame(cmd id, slotIdx int) {
+	for _, b := range s.retiredBufs {
+		releaseObj(b)
+	}
+	s.retiredBufs = s.retiredBufs[:0]
+	s.activeCmd = cmd
+	s.activeBlit = 0
+	s.stageSlot = slotIdx
+	s.stageOffset = 0
+	s.frameUploaded = 0
+	s.frameCopies = 0
+	s.needResync = false
+}
+
+func (s *stagedUploadStore) endBlitIfOpen() {
+	if s.activeBlit != 0 {
+		msg0(s.activeBlit, selEndEncoding)
+		s.activeBlit = 0
+	}
+}
+
+func (s *stagedUploadStore) ensureBlit() id {
+	if s.activeBlit == 0 && s.activeCmd != 0 {
+		s.activeBlit = msg0(s.activeCmd, selBlitCommandEncoder)
+	}
+	return s.activeBlit
+}
+
+func (s *stagedUploadStore) allocStage(size uint64) (buf id, ptr unsafe.Pointer, offset uint64) {
+	sb := &s.stageBuf[s.stageSlot]
+	aligned := (s.stageOffset + 255) &^ 255
+	need := aligned + size
+	if sb.buf == 0 || sb.capBytes < need {
+		// Retire old buffer safely for reuse after GPU completes if data already encoded in it.
+		if sb.buf != 0 && aligned > 0 {
+			s.retiredBufs = append(s.retiredBufs, sb.buf)
+			sb.buf = 0
+			sb.ptr = nil
+			sb.capBytes = 0
+			aligned = 0
+			need = size
+		}
+		sb.ensure(s.mtlDev, max(need, defaultStagingBytes))
+	}
+	ptr = unsafe.Add(sb.ptr, aligned)
+	s.stageOffset = aligned + size
+	return sb.buf, ptr, aligned
+}
+
+// EnsurePage satisfies gpu.AtlasUploader.
+func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, width, height, bpp int, gen uint64) {
+	if int(kind) >= len(s.atlasPages) || int(page) >= maxTrackedAtlasPages || width <= 0 || height <= 0 {
+		return
+	}
+	pf := mtlPixelFormatR8Unorm
+	if bpp == 4 {
+		pf = mtlPixelFormatRGBA8Unorm
+	}
+	slot := &s.atlasPages[kind][page]
+	if slot.tex != 0 && slot.w == width && slot.h == height && slot.pixelFmt == pf {
+		if slot.volatile {
+			slot.volatile = false
+			prev := msg1(slot.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+			if uint64(prev) == mtlPurgeableStateEmpty {
+				s.needResync = true
+			}
+		}
+		slot.gen = gen
+		return
+	}
+	releaseObj(slot.tex)
+	tex := createPrivateTexture2D(s.mtlDev, pf, width, height, mtlTextureUsageShaderRead)
+	*slot = gpuAtlasPage{
+		tex:      tex,
+		w:        width,
+		h:        height,
+		bpp:      bpp,
+		pixelFmt: pf,
+		gen:      gen,
+		byteSize: uint64(width * height * bpp),
+	}
+}
+
+// UploadRect satisfies gpu.AtlasUploader using B1 staging ring blit copy into MTLStorageModePrivate textures.
+func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, rect image.Rectangle, pix []byte, stride int) {
+	if int(kind) >= len(s.atlasPages) || int(page) >= maxTrackedAtlasPages || rect.Empty() || len(pix) == 0 {
+		return
+	}
+	slot := &s.atlasPages[kind][page]
+	if slot.tex == 0 {
+		return
+	}
+	if slot.volatile {
+		slot.volatile = false
+		msg1(slot.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+	}
+	rw, rh := rect.Dx(), rect.Dy()
+	rowBytes := rw * slot.bpp
+	totalBytes := uint64(rowBytes * rh)
+	if totalBytes == 0 {
+		return
+	}
+	buf, ptr, off := s.allocStage(totalBytes)
+	dst := unsafe.Slice((*byte)(ptr), totalBytes)
+	if stride == rowBytes {
+		copy(dst, pix[:totalBytes])
+	} else {
+		for y := 0; y < rh; y++ {
+			copy(dst[y*rowBytes:(y+1)*rowBytes], pix[y*stride:y*stride+rowBytes])
+		}
+	}
+	blit := s.ensureBlit()
+	if blit == 0 {
+		return
+	}
+	blitCopyBufferToTexture(
+		blit,
+		buf, off, uint64(rowBytes), totalBytes,
+		mtlSize{W: uint64(rw), H: uint64(rh), D: 1},
+		slot.tex, 0, 0,
+		mtlOrigin{X: uint64(rect.Min.X), Y: uint64(rect.Min.Y), Z: 0},
+	)
+	s.frameUploaded += totalBytes
+	s.frameCopies++
+}
+
+// ReleasePage satisfies gpu.AtlasUploader.
+func (s *stagedUploadStore) ReleasePage(kind scene.AtlasKind, page atlas.PageID) {
+	if int(kind) >= len(s.atlasPages) || int(page) >= maxTrackedAtlasPages {
+		return
+	}
+	slot := &s.atlasPages[kind][page]
+	if slot.tex != 0 {
+		releaseObj(slot.tex)
+		*slot = gpuAtlasPage{}
+	}
+}
+
+func (s *stagedUploadStore) atlasTexture(kind scene.AtlasKind, page uint16) id {
+	if int(kind) >= len(s.atlasPages) || int(page) >= maxTrackedAtlasPages {
+		return 0
+	}
+	p := &s.atlasPages[kind][page]
+	if p.tex != 0 && p.volatile {
+		p.volatile = false
+		prev := msg1(p.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+		if uint64(prev) == mtlPurgeableStateEmpty {
+			s.needResync = true
+		}
+	}
+	return p.tex
+}
+
+// ensureImage uploads or re-uploads imageID into a MTLStorageModePrivate texture
+// via the B1 staging ring whenever its ImageCache generation changed.
+func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, curFrame uint64) id {
+	if cache == nil || imageID == 0 {
+		return 0
+	}
+	entry, ok := cache.Get(imageID, curFrame)
+	if !ok || entry.Width <= 0 || entry.Height <= 0 || len(entry.Pix) == 0 {
+		return 0
+	}
+
+	pf := mtlPixelFormatRGBA8Unorm
+	switch entry.Format {
+	case gpu.FormatBGRA8Premul:
+		pf = mtlPixelFormatBGRA8Unorm
+	case gpu.FormatA8:
+		pf = mtlPixelFormatR8Unorm
+	}
+
+	gt, exists := s.images[imageID]
+	reupload := !exists || gt.w != entry.Width || gt.h != entry.Height || gt.pixelFmt != pf || gt.gen != entry.Generation
+	if exists && gt.tex != 0 && gt.volatile {
+		gt.volatile = false
+		prev := msg1(gt.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+		if uint64(prev) == mtlPurgeableStateEmpty {
+			reupload = true
+		}
+	}
+	if !reupload {
+		gt.lastUsed = curFrame
+		s.images[imageID] = gt
+		return gt.tex
+	}
+
+	if !exists || gt.w != entry.Width || gt.h != entry.Height || gt.pixelFmt != pf || gt.tex == 0 {
+		releaseObj(gt.tex)
+		gt.tex = createPrivateTexture2D(s.mtlDev, pf, entry.Width, entry.Height, mtlTextureUsageShaderRead)
+		gt.w = entry.Width
+		gt.h = entry.Height
+		gt.fmt = entry.Format
+		gt.pixelFmt = pf
+		gt.byteSize = uint64(entry.Width * entry.Height * entry.Format.BytesPerPixel())
+	}
+
+	rowBytes := entry.Width * entry.Format.BytesPerPixel()
+	totalBytes := uint64(rowBytes * entry.Height)
+	buf, ptr, off := s.allocStage(totalBytes)
+	dst := unsafe.Slice((*byte)(ptr), totalBytes)
+	if entry.Stride == rowBytes {
+		copy(dst, entry.Pix[:totalBytes])
+	} else {
+		for y := 0; y < entry.Height; y++ {
+			copy(dst[y*rowBytes:(y+1)*rowBytes], entry.Pix[y*entry.Stride:y*entry.Stride+rowBytes])
+		}
+	}
+	if blit := s.ensureBlit(); blit != 0 {
+		blitCopyBufferToTexture(
+			blit,
+			buf, off, uint64(rowBytes), totalBytes,
+			mtlSize{W: uint64(entry.Width), H: uint64(entry.Height), D: 1},
+			gt.tex, 0, 0,
+			mtlOrigin{X: 0, Y: 0, Z: 0},
+		)
+		s.frameUploaded += totalBytes
+		s.frameCopies++
+	}
+	gt.gen = entry.Generation
+	gt.lastUsed = curFrame
+	s.images[imageID] = gt
+	return gt.tex
+}
+
+func (s *stagedUploadStore) dropImage(imageID uint16) {
+	if gt, ok := s.images[imageID]; ok {
+		releaseObj(gt.tex)
+		delete(s.images, imageID)
+	}
+}
+
+func createPrivateTexture2D(mtlDev id, pixelFmt uint64, w, h int, usage uint64) id {
+	desc := msg(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat,
+		uintptr(pixelFmt), uintptr(w), uintptr(h), 0)
+	msg1(desc, selSetStorageMode, uintptr(mtlStorageModePrivate))
+	msg1(desc, selSetUsage, uintptr(usage))
+	return msg1(mtlDev, selNewTextureWithDescriptor, uintptr(desc))
+}
+
+func createMemorylessTexture2D(mtlDev id, pixelFmt uint64, w, h int) id {
+	desc := msg(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat,
+		uintptr(pixelFmt), uintptr(w), uintptr(h), 0)
+	msg1(desc, selSetStorageMode, uintptr(mtlStorageModeMemoryless))
+	msg1(desc, selSetUsage, uintptr(mtlTextureUsageRenderTarget))
+	return msg1(mtlDev, selNewTextureWithDescriptor, uintptr(desc))
+}

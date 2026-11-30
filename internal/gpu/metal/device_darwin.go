@@ -1,0 +1,328 @@
+//go:build darwin
+
+package metal
+
+import (
+	"fmt"
+	"sync"
+	"unsafe"
+
+	"github.com/ekesti/etch/internal/scene"
+)
+
+var (
+	sharedMu     sync.Mutex
+	sharedDevice *Device
+)
+
+type psoKind uint8
+
+const (
+	psoRect psoKind = iota
+	psoGlyphMask
+	psoGlyphColor
+	psoGlyphSubpixel
+	psoImage
+	psoShadow
+	psoBackdropBlur // unused direct shader; uses psoBlurDown/Up/Composite
+	psoClipMask
+	psoClear
+	psoBlurDown
+	psoBlurUp
+	psoBackdropComposite
+	psoStencilWrite
+)
+
+type psoKey struct {
+	kind       psoKind
+	colorFmt   uint64
+	stencilFmt uint64
+}
+
+// Device owns the shared Metal GPU device, command queue, precompiled shader
+// library, sampler states, depth-stencil states, and compiled PSO cache.
+type Device struct {
+	mtlDev   id
+	queue    id
+	library  id
+	libMode  librarySourceMode
+
+	samplerLinear  id
+	samplerNearest id
+
+	dssDisabled     id
+	dssStencilWrite id
+	dssStencilTest  id
+
+	funcs map[string]id
+
+	psoMu sync.RWMutex
+	psos  map[psoKey]id
+
+	closed bool
+}
+
+// SharedDevice returns a process-wide shared Metal Device initialized once on
+// demand. Callers should not call Close on the shared singleton unless tearing
+// down the application.
+func SharedDevice() (*Device, error) {
+	sharedMu.Lock()
+	defer sharedMu.Unlock()
+	if sharedDevice != nil && !sharedDevice.closed {
+		return sharedDevice, nil
+	}
+	dev, err := NewDevice()
+	if err != nil {
+		return nil, err
+	}
+	sharedDevice = dev
+	return dev, nil
+}
+
+// NewDevice creates an isolated Metal Device, command queue, shader library,
+// samplers, and stencil states.
+func NewDevice() (*Device, error) {
+	mtlDev := id(fnMTLCreateSystemDefaultDevice())
+	if mtlDev == 0 {
+		return nil, fmt.Errorf("metal: MTLCreateSystemDefaultDevice returned nil")
+	}
+
+	queue := msg0(mtlDev, selNewCommandQueue)
+	if queue == 0 {
+		releaseObj(mtlDev)
+		return nil, fmt.Errorf("metal: failed to create MTLCommandQueue")
+	}
+
+	lib, mode, err := loadShaderLibrary(mtlDev)
+	if err != nil {
+		releaseObj(queue)
+		releaseObj(mtlDev)
+		return nil, err
+	}
+
+	d := &Device{
+		mtlDev:  mtlDev,
+		queue:   queue,
+		library: lib,
+		libMode: mode,
+		funcs:   make(map[string]id, 16),
+		psos:    make(map[psoKey]id, 24),
+	}
+
+	funcNames := []string{
+		"vs_quad", "vs_shadow", "vs_fullscreen",
+		"fs_rect", "fs_shadow", "fs_glyph_mask", "fs_glyph_color",
+		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
+		"fs_clear", "fs_blur_downsample", "fs_blur_upsample",
+		"fs_backdrop_composite", "fs_stencil_write",
+	}
+	for _, name := range funcNames {
+		fn := msg1(lib, selNewFunctionWithName, uintptr(nsString(name)))
+		if fn == 0 {
+			d.Close()
+			return nil, fmt.Errorf("metal: missing shader function %q", name)
+		}
+		d.funcs[name] = fn
+	}
+
+	d.samplerLinear = d.createSampler(mtlSamplerMinMagFilterLinear)
+	d.samplerNearest = d.createSampler(mtlSamplerMinMagFilterNearest)
+	d.dssDisabled = d.createDepthStencilState(false, false)
+	d.dssStencilWrite = d.createDepthStencilState(true, true)
+	d.dssStencilTest = d.createDepthStencilState(true, false)
+
+	// Warm common BGRA8Unorm and RGBA8Unorm pipelines up front so first frame has zero stalls.
+	for _, cls := range []scene.ShaderClass{
+		scene.ShaderRect, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
+		scene.ShaderGlyphSubpixel, scene.ShaderImage, scene.ShaderShadow,
+		scene.ShaderClipMask,
+	} {
+		k := psoKindForClass(cls)
+		if _, err := d.pipeline(k, mtlPixelFormatBGRA8Unorm, mtlPixelFormatStencil8); err != nil {
+			d.Close()
+			return nil, err
+		}
+		if _, err := d.pipeline(k, mtlPixelFormatRGBA8Unorm, mtlPixelFormatStencil8); err != nil {
+			d.Close()
+			return nil, err
+		}
+	}
+
+	return d, nil
+}
+
+// Close releases all Metal objects held by Device.
+func (d *Device) Close() {
+	if d == nil || d.closed {
+		return
+	}
+	d.closed = true
+	d.psoMu.Lock()
+	for _, pso := range d.psos {
+		releaseObj(pso)
+	}
+	clear(d.psos)
+	d.psoMu.Unlock()
+
+	for _, fn := range d.funcs {
+		releaseObj(fn)
+	}
+	clear(d.funcs)
+
+	releaseObj(d.dssDisabled)
+	releaseObj(d.dssStencilWrite)
+	releaseObj(d.dssStencilTest)
+	releaseObj(d.samplerLinear)
+	releaseObj(d.samplerNearest)
+	releaseObj(d.library)
+	releaseObj(d.queue)
+	releaseObj(d.mtlDev)
+}
+
+func (d *Device) createSampler(filter uint64) id {
+	desc := msg0(msg0(id(clsMTLSamplerDescriptor), selAlloc), selInit)
+	defer releaseObj(desc)
+	msg1(desc, selSetMinFilter, uintptr(filter))
+	msg1(desc, selSetMagFilter, uintptr(filter))
+	msg1(desc, selSetSAddressMode, uintptr(mtlSamplerAddressModeClampToEdge))
+	msg1(desc, selSetTAddressMode, uintptr(mtlSamplerAddressModeClampToEdge))
+	return msg1(d.mtlDev, selNewSamplerStateWithDesc, uintptr(desc))
+}
+
+func (d *Device) createDepthStencilState(enabled, writePass bool) id {
+	desc := msg0(msg0(id(clsMTLDepthStencilDescriptor), selAlloc), selInit)
+	defer releaseObj(desc)
+	if enabled {
+		st := msg0(msg0(id(clsMTLStencilDescriptor), selAlloc), selInit)
+		defer releaseObj(st)
+		if writePass {
+			msg1(st, selSetStencilCompareFunction, uintptr(mtlCompareFunctionAlways))
+			msg1(st, selSetStencilFailureOperation, uintptr(mtlStencilOperationKeep))
+			msg1(st, selSetDepthFailureOperation, uintptr(mtlStencilOperationKeep))
+			msg1(st, selSetDepthStencilPassOperation, uintptr(mtlStencilOperationReplace))
+		} else {
+			msg1(st, selSetStencilCompareFunction, uintptr(mtlCompareFunctionEqual))
+			msg1(st, selSetStencilFailureOperation, uintptr(mtlStencilOperationKeep))
+			msg1(st, selSetDepthFailureOperation, uintptr(mtlStencilOperationKeep))
+			msg1(st, selSetDepthStencilPassOperation, uintptr(mtlStencilOperationKeep))
+		}
+		msg1(st, selSetReadMask, 0xFF)
+		msg1(st, selSetWriteMask, 0xFF)
+		msg1(desc, selSetFrontFaceStencil, uintptr(st))
+		msg1(desc, selSetBackFaceStencil, uintptr(st))
+	}
+	return msg1(d.mtlDev, selNewDepthStencilStateWithDesc, uintptr(desc))
+}
+
+func psoKindForClass(c scene.ShaderClass) psoKind {
+	switch c {
+	case scene.ShaderGlyphMask:
+		return psoGlyphMask
+	case scene.ShaderGlyphColor:
+		return psoGlyphColor
+	case scene.ShaderGlyphSubpixel:
+		return psoGlyphSubpixel
+	case scene.ShaderImage:
+		return psoImage
+	case scene.ShaderShadow:
+		return psoShadow
+	case scene.ShaderBackdropBlur:
+		return psoBackdropComposite
+	case scene.ShaderClipMask:
+		return psoClipMask
+	default:
+		return psoRect
+	}
+}
+
+func (d *Device) pipelineForClass(c scene.ShaderClass, colorFmt, stencilFmt uint64) (id, error) {
+	return d.pipeline(psoKindForClass(c), colorFmt, stencilFmt)
+}
+
+func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error) {
+	key := psoKey{kind: kind, colorFmt: colorFmt, stencilFmt: stencilFmt}
+	d.psoMu.RLock()
+	pso, ok := d.psos[key]
+	d.psoMu.RUnlock()
+	if ok {
+		return pso, nil
+	}
+
+	d.psoMu.Lock()
+	defer d.psoMu.Unlock()
+	if pso, ok = d.psos[key]; ok {
+		return pso, nil
+	}
+
+	vsName, fsName, blend, colorMask := psoShaderSpec(kind)
+	vs := d.funcs[vsName]
+	fs := d.funcs[fsName]
+	if vs == 0 || fs == 0 {
+		return 0, fmt.Errorf("metal: missing shader pair (%s, %s)", vsName, fsName)
+	}
+
+	desc := msg0(msg0(id(clsMTLRenderPipelineDescriptor), selAlloc), selInit)
+	defer releaseObj(desc)
+
+	msg1(desc, selSetVertexFunction, uintptr(vs))
+	msg1(desc, selSetFragmentFunction, uintptr(fs))
+	if stencilFmt != 0 {
+		msg1(desc, selSetStencilAttachmentPixelFormat, uintptr(stencilFmt))
+	}
+
+	caArr := msg0(desc, selColorAttachments)
+	ca0 := msg1(caArr, selObjectAtIndexedSubscript, 0)
+	msg1(ca0, selSetPixelFormat, uintptr(colorFmt))
+	msg1(ca0, selSetWriteMask, uintptr(colorMask))
+
+	if blend {
+		msg1(ca0, selSetBlendingEnabled, 1)
+		msg1(ca0, selSetRgbBlendOperation, uintptr(mtlBlendOperationAdd))
+		msg1(ca0, selSetAlphaBlendOperation, uintptr(mtlBlendOperationAdd))
+		msg1(ca0, selSetSourceRGBBlendFactor, uintptr(mtlBlendFactorOne))
+		msg1(ca0, selSetDestinationRGBBlendFactor, uintptr(mtlBlendFactorOneMinusSourceAlpha))
+		msg1(ca0, selSetSourceAlphaBlendFactor, uintptr(mtlBlendFactorOne))
+		msg1(ca0, selSetDestinationAlphaBlendFactor, uintptr(mtlBlendFactorOneMinusSourceAlpha))
+	} else {
+		msg1(ca0, selSetBlendingEnabled, 0)
+	}
+
+	var errObj id
+	pso = msg2(d.mtlDev, selNewRenderPipelineStateWithDescError, uintptr(desc), uintptr(unsafe.Pointer(&errObj)))
+	if pso == 0 {
+		return 0, fmt.Errorf("metal: newRenderPipelineState (%s/%s fmt=%d): %s", vsName, fsName, colorFmt, nsErrorMessage(errObj))
+	}
+	d.psos[key] = pso
+	return pso, nil
+}
+
+func psoShaderSpec(kind psoKind) (vs, fs string, blend bool, colorMask uint64) {
+	switch kind {
+	case psoRect:
+		return "vs_quad", "fs_rect", true, mtlColorWriteMaskAll
+	case psoGlyphMask:
+		return "vs_quad", "fs_glyph_mask", true, mtlColorWriteMaskAll
+	case psoGlyphColor:
+		return "vs_quad", "fs_glyph_color", true, mtlColorWriteMaskAll
+	case psoGlyphSubpixel:
+		return "vs_quad", "fs_glyph_subpixel", true, mtlColorWriteMaskAll
+	case psoImage:
+		return "vs_quad", "fs_image", true, mtlColorWriteMaskAll
+	case psoShadow:
+		return "vs_shadow", "fs_shadow", true, mtlColorWriteMaskAll
+	case psoClipMask:
+		return "vs_quad", "fs_clip_mask", true, mtlColorWriteMaskAll
+	case psoClear:
+		return "vs_fullscreen", "fs_clear", false, mtlColorWriteMaskAll
+	case psoBlurDown:
+		return "vs_fullscreen", "fs_blur_downsample", false, mtlColorWriteMaskAll
+	case psoBlurUp:
+		return "vs_fullscreen", "fs_blur_upsample", false, mtlColorWriteMaskAll
+	case psoBackdropComposite:
+		return "vs_fullscreen", "fs_backdrop_composite", true, mtlColorWriteMaskAll
+	case psoStencilWrite:
+		return "vs_quad", "fs_stencil_write", false, mtlColorWriteMaskNone
+	default:
+		return "vs_quad", "fs_rect", true, mtlColorWriteMaskAll
+	}
+}

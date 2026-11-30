@@ -1,0 +1,183 @@
+//go:build darwin
+
+package metal
+
+import (
+	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/internal/platform"
+)
+
+// applyResidencyTransitions manages 3-tier MTLPurgeableState transitions across
+// shared slabs, staging buffers, private atlas pages, and cached image textures.
+// Returns the total byte footprint currently marked volatile/reclaimable and
+// whether any backed resource returned MTLPurgeableStateEmpty requiring resync.
+func applyResidency(
+	tier platform.ResidencyTier,
+	curFrame uint64,
+	activeSlot int,
+	slabs *umaSlabRing,
+	store *stagedUploadStore,
+	atlasSync *gpu.AtlasSync,
+) (purgeableBytes uint64, needResync bool) {
+	switch tier {
+	case platform.ResidencyActive:
+		// Restore NonVolatile on all active resources and check for Empty eviction.
+		for i := range maxInFlight {
+			restoreSlabBuf(&slabs.prims[i], slabs, i)
+			restoreSlabBuf(&slabs.layers[i], slabs, i)
+			restoreSlabBuf(&slabs.params[i], slabs, i)
+		}
+		for k := range store.atlasPages {
+			for p := range store.atlasPages[k] {
+				ap := &store.atlasPages[k][p]
+				if ap.tex == 0 || !ap.volatile {
+					continue
+				}
+				ap.volatile = false
+				prev := msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+				if uint64(prev) == mtlPurgeableStateEmpty {
+					ap.gen = 0
+					needResync = true
+				}
+			}
+		}
+		for idKey, img := range store.images {
+			if img.tex == 0 || !img.volatile {
+				continue
+			}
+			img.volatile = false
+			prev := msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+			if uint64(prev) == mtlPurgeableStateEmpty {
+				img.gen = 0
+			}
+			store.images[idKey] = img
+		}
+		if needResync && atlasSync != nil {
+			atlasSync.Reset()
+		}
+		return 0, needResync
+
+	case platform.ResidencyTier1A:
+		// Trim oversized staging ring buffers above 4 MiB back to 0 so next frame allocates baseline 1 MiB.
+		for i := range store.stageBuf {
+			if store.stageBuf[i].capBytes > maxIdleStagingBytes {
+				store.stageBuf[i].destroy()
+			}
+		}
+		return 0, false
+
+	case platform.ResidencyTier1B:
+		// Mark spare ring slots and cold (> 60 frames) image textures volatile.
+		for i := range maxInFlight {
+			if i == activeSlot {
+				continue
+			}
+			purgeableBytes += markBufVolatile(&slabs.prims[i])
+			purgeableBytes += markBufVolatile(&slabs.layers[i])
+			purgeableBytes += markBufVolatile(&slabs.params[i])
+		}
+		for idKey, img := range store.images {
+			if img.tex != 0 && curFrame >= img.lastUsed && curFrame-img.lastUsed >= 60 {
+				if !img.volatile {
+					msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+					img.volatile = true
+					store.images[idKey] = img
+				}
+				purgeableBytes += img.byteSize
+			}
+		}
+		return purgeableBytes, false
+
+	case platform.ResidencyHidden:
+		// Surface occluded/hidden: make all atlases, images, and inactive slabs volatile.
+		for i := range maxInFlight {
+			purgeableBytes += markBufVolatile(&slabs.prims[i])
+			purgeableBytes += markBufVolatile(&slabs.layers[i])
+			purgeableBytes += markBufVolatile(&slabs.params[i])
+			purgeableBytes += markBufVolatile(&store.stageBuf[i])
+		}
+		for k := range store.atlasPages {
+			for p := range store.atlasPages[k] {
+				ap := &store.atlasPages[k][p]
+				if ap.tex == 0 {
+					continue
+				}
+				if !ap.volatile {
+					msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+					ap.volatile = true
+				}
+				purgeableBytes += ap.byteSize
+			}
+		}
+		for idKey, img := range store.images {
+			if img.tex == 0 {
+				continue
+			}
+			if !img.volatile {
+				msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+				img.volatile = true
+				store.images[idKey] = img
+			}
+			purgeableBytes += img.byteSize
+		}
+		return purgeableBytes, false
+
+	case platform.ResidencyLowMemory:
+		// Aggressive trim: release staging buffers, mark all atlases/images volatile (or drop cold images).
+		for i := range maxInFlight {
+			store.stageBuf[i].destroy()
+			purgeableBytes += markBufVolatile(&slabs.prims[i])
+			purgeableBytes += markBufVolatile(&slabs.layers[i])
+			purgeableBytes += markBufVolatile(&slabs.params[i])
+		}
+		for k := range store.atlasPages {
+			for p := range store.atlasPages[k] {
+				ap := &store.atlasPages[k][p]
+				if ap.tex == 0 {
+					continue
+				}
+				if !ap.volatile {
+					msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+					ap.volatile = true
+				}
+				purgeableBytes += ap.byteSize
+			}
+		}
+		for idKey, img := range store.images {
+			if img.tex == 0 {
+				continue
+			}
+			msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
+			releaseObj(img.tex)
+			delete(store.images, idKey)
+			purgeableBytes += img.byteSize
+		}
+		return purgeableBytes, false
+	}
+	return 0, false
+}
+
+func markBufVolatile(b *umaBuffer) uint64 {
+	if b.buf == 0 {
+		return 0
+	}
+	if !b.volatile {
+		msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+		b.volatile = true
+	}
+	return b.capBytes
+}
+
+func restoreSlabBuf(b *umaBuffer, slabs *umaSlabRing, slot int) {
+	if b.buf == 0 || !b.volatile {
+		return
+	}
+	b.volatile = false
+	prev := msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+	if uint64(prev) == mtlPurgeableStateEmpty {
+		slabs.slotSynced[slot] = false
+		slabs.slotFullPrim[slot] = true
+		slabs.slotFullParam[slot] = true
+		slabs.slotLayersDirty[slot] = true
+	}
+}
