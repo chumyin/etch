@@ -51,11 +51,6 @@ func (d *AccessDelta) Apply(prev *AccessTree) *AccessTree {
 	if !d.Reset && prev != nil {
 		out.Nodes = make([]AccessNode, len(prev.Nodes))
 		copy(out.Nodes, prev.Nodes)
-	for i := range out.Nodes {
-		if out.Nodes[i].ParentID == 0 && out.Nodes[i].Parent >= 0 && out.Nodes[i].Parent < len(prev.Nodes) {
-			out.Nodes[i].ParentID = prev.Nodes[out.Nodes[i].Parent].ID
-		}
-	}
 		for i := range out.Nodes {
 			if out.Nodes[i].ParentID == 0 && out.Nodes[i].Parent >= 0 && out.Nodes[i].Parent < len(prev.Nodes) {
 				out.Nodes[i].ParentID = prev.Nodes[out.Nodes[i].Parent].ID
