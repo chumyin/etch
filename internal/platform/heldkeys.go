@@ -68,7 +68,7 @@ func (h *HeldKeys) Track(ev SurfaceEvent) bool {
 // position is unknown), whose own release the system keeps from the
 // window, as an input method takes it, through send, which tracks it. It
 // does nothing when no such key is held.
-func (h *HeldKeys) Lift(key, physical Key, mods Modifiers, send func(SurfaceEvent) bool) {
+func (h *HeldKeys) Lift(key, physical Key, mods Modifiers, send func(SurfaceEvent) EventOutcome) {
 	i := indexKey(h.held, key, physical)
 	if i < 0 {
 		return
@@ -84,7 +84,7 @@ func (h *HeldKeys) Lift(key, physical Key, mods Modifiers, send func(SurfaceEven
 
 // LiftAll sends the releases of every key held through send, as a menu's
 // loop takes the keyboard.
-func (h *HeldKeys) LiftAll(mods Modifiers, send func(SurfaceEvent) bool) {
+func (h *HeldKeys) LiftAll(mods Modifiers, send func(SurfaceEvent) EventOutcome) {
 	for len(h.held) > 0 {
 		k := h.held[0]
 		h.Lift(k.key, k.physical, mods, send)

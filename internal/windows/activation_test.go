@@ -16,9 +16,9 @@ type recordingWindowHandler struct {
 func (h *recordingWindowHandler) Focused() {}
 func (h *recordingWindowHandler) Blurred() {}
 
-func (h *recordingWindowHandler) SurfaceEvent(ev platform.SurfaceEvent) bool {
+func (h *recordingWindowHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 	h.events = append(h.events, ev)
-	return true
+	return platform.OutcomeHandled
 }
 
 func TestMouseActivateConsumeActivationClick(t *testing.T) {

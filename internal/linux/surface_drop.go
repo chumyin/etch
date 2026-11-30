@@ -82,7 +82,7 @@ func loadDrops() {
 			return false
 		}
 		d, _ := gtkOffer(context)
-		taken := s.send(platform.SurfaceEvent{Kind: platform.DataDragOver, X: float64(x), Y: float64(y), Drag: d})
+		taken := s.send(platform.SurfaceEvent{Kind: platform.DataDragOver, X: float64(x), Y: float64(y), Drag: d}).Consumed()
 		gdkDragStatus(context, gtkOperations(d.Operation), time)
 		return taken
 	})
@@ -97,12 +97,12 @@ func loadDrops() {
 			return false
 		}
 		d, targets := gtkOffer(context)
-		if !s.send(platform.SurfaceEvent{Kind: platform.DataDragOver, X: float64(x), Y: float64(y), Drag: d}) {
+		if !s.send(platform.SurfaceEvent{Kind: platform.DataDragOver, X: float64(x), Y: float64(y), Drag: d}).Consumed() {
 			return false
 		}
 		if len(d.Data.Formats()) > 0 {
 			// A recognized local source preserves item boundaries and typed values.
-			taken := s.send(platform.SurfaceEvent{Kind: platform.DataDrop, X: float64(x), Y: float64(y), Drag: d})
+			taken := s.send(platform.SurfaceEvent{Kind: platform.DataDrop, X: float64(x), Y: float64(y), Drag: d}).Consumed()
 			gtkDragFinish(context, taken, taken && d.Operation == transfer.Move, time)
 			return true
 		}
@@ -161,7 +161,7 @@ func loadDrops() {
 		taken := false
 		if !drop.failed {
 			drop.event.Data = transfer.New(transfer.NewItem(drop.reps...))
-			taken = s.send(platform.SurfaceEvent{Kind: platform.DataDrop, X: drop.x, Y: drop.y, Drag: drop.event})
+			taken = s.send(platform.SurfaceEvent{Kind: platform.DataDrop, X: drop.x, Y: drop.y, Drag: drop.event}).Consumed()
 		}
 		gtkDragFinish(context, taken, taken && drop.event.Operation == transfer.Move, drop.time)
 		gObjectUnref(drop.context)

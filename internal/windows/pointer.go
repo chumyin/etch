@@ -151,7 +151,7 @@ func (s *surface) pointerMessage(m uint32, wp uintptr) bool {
 	if m == wmPointerUpdate && s.buttons != 0 && at == s.pointerAt && pressure != s.pressure {
 		pt := at
 		procScreenToClient.Call(s.hwnd, uintptr(unsafe.Pointer(&pt)))
-		s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: s.toDIP(pt.X), Y: s.toDIP(pt.Y), Mods: mods(), Pointer: kind, Pressure: pressure})
+		s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: s.toDIP(pt.X), Y: s.toDIP(pt.Y), Buttons: uint8(s.buttons), Mods: mods(), Pointer: kind, Pressure: pressure})
 	}
 	s.pressure, s.pointerAt = pressure, at
 	return false
@@ -218,7 +218,7 @@ func (s *surface) fingerMessage(m uint32, wp uintptr, x, y, pressure float64, t 
 // StartDrag makes the system's move, which a tap, pressing only as the
 // finger lifts, could not start.
 func (s *surface) leavesFinger(x, y float64) bool {
-	return s.send(platform.SurfaceEvent{Kind: platform.DragRegionAt, X: x, Y: y})
+	return s.send(platform.SurfaceEvent{Kind: platform.DragRegionAt, X: x, Y: y}).Consumed()
 }
 
 // touchCaptureLost ends with no tap the finger of a
@@ -241,6 +241,10 @@ func (s *surface) sendTouch(evs []platform.SurfaceEvent, pressure float64, t uin
 	for _, ev := range evs {
 		ev.Mods = mods()
 		ev.Pointer, ev.Pressure = platform.PointerTouch, pressure
+		ev.Buttons = uint8(s.buttons)
+		if ev.Kind == platform.PointerScroll && ev.ScrollPhase == platform.ScrollPhaseNone {
+			ev.ScrollPhase = platform.ScrollPhaseChanged
+		}
 		if ev.Kind == platform.PointerDown {
 			s.takeKeyboard()
 			// The count is in the window's pixels, as the mouse's.

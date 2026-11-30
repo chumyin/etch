@@ -64,9 +64,12 @@ type swipeHandler struct {
 	events   []platform.SurfaceEvent
 }
 
-func (h *swipeHandler) SurfaceEvent(ev platform.SurfaceEvent) bool {
+func (h *swipeHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 	h.events = append(h.events, ev)
-	return ev.Kind == platform.PointerScroll && h.sideways
+	if ev.Kind == platform.PointerScroll && h.sideways {
+		return platform.OutcomeHandled
+	}
+	return platform.OutcomeIgnored
 }
 
 func (h *swipeHandler) keys() []platform.SurfaceEvent {

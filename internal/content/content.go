@@ -143,9 +143,8 @@ type Conn struct {
 	Fit func() bool
 
 	// Event receives the surface's events, and Focus and Blur of the
-	// window. It reports whether the content takes dragged files, as
-	// WindowHandler.SurfaceEvent does.
-	Event func(ev platform.SurfaceEvent) bool
+	// window. It reports a platform.EventOutcome as WindowHandler.SurfaceEvent does.
+	Event func(ev platform.SurfaceEvent) platform.EventOutcome
 	// EnvChanged is called whenever Env updates, with a bitmask of changed fields.
 	EnvChanged func(Env, EnvMask)
 	// Capture renders the content as it is now into premultiplied RGBA.

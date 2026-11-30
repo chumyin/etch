@@ -414,7 +414,7 @@ func (w *window) enableEditItems(menu uintptr) {
 		}
 		on := !e.disabled
 		if on && native {
-			on = w.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceCommandEnabled, Text: e.role})
+			on = w.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceCommandEnabled, Text: e.role}).Consumed()
 		}
 		flags := uintptr(mfByCommand)
 		if !on {

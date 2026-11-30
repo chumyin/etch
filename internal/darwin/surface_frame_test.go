@@ -18,13 +18,16 @@ type frameHandler struct {
 	events []platform.SurfaceEvent
 }
 
-func (h *frameHandler) SurfaceEvent(ev platform.SurfaceEvent) bool {
+func (h *frameHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 	if ev.Kind != platform.SurfaceFrame {
-		return false
+		return platform.OutcomeIgnored
 	}
 	h.paced = append(h.paced, ev.Paced)
 	h.events = append(h.events, ev)
-	return ev.Paced && h.wait
+	if ev.Paced && h.wait {
+		return platform.OutcomeDeferred
+	}
+	return platform.OutcomeIgnored
 }
 
 // TestDeferredFrames checks that the display link keeps running while the

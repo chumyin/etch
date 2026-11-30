@@ -40,9 +40,12 @@ type keySink struct {
 	taken func(platform.SurfaceEvent) bool
 }
 
-func (k *keySink) SurfaceEvent(ev platform.SurfaceEvent) bool {
+func (k *keySink) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 	k.got = append(k.got, ev)
-	return k.taken != nil && k.taken(ev)
+	if k.taken != nil && k.taken(ev) {
+		return platform.OutcomeHandled
+	}
+	return platform.OutcomeIgnored
 }
 
 // keySurface is a surface with no GTK behind it: what it calls of GDK for a

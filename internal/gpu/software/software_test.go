@@ -120,7 +120,9 @@ func (noopWindowHandler) Unmaximized()                            {}
 func (noopWindowHandler) EnteredFullScreen()                      {}
 func (noopWindowHandler) LeftFullScreen()                         {}
 func (noopWindowHandler) TitleBarChanged()                        {}
-func (noopWindowHandler) SurfaceEvent(platform.SurfaceEvent) bool { return false }
+func (noopWindowHandler) SurfaceEvent(platform.SurfaceEvent) platform.EventOutcome {
+	return platform.OutcomeIgnored
+}
 
 func newFakeHost(w, h int) *fake.Surface {
 	b := fake.New()

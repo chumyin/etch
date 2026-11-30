@@ -464,7 +464,7 @@ func (w *window) enableEditItems() {
 			}
 			on := !n.disabled
 			if on && native {
-				on = w.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceCommandEnabled, Text: role})
+				on = w.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceCommandEnabled, Text: role}).Consumed()
 			}
 			gtkWidgetSetSensitive(n.item, on)
 		}

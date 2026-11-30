@@ -138,9 +138,9 @@ type accessEventHandler struct {
 	events []platform.SurfaceEventKind
 }
 
-func (h *accessEventHandler) SurfaceEvent(ev platform.SurfaceEvent) bool {
+func (h *accessEventHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 	h.events = append(h.events, ev.Kind)
-	return false
+	return platform.OutcomeIgnored
 }
 
 func TestAccessibilityLeaseRetiresAndReactivates(t *testing.T) {

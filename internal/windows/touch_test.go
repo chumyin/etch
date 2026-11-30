@@ -17,12 +17,15 @@ type touchHandler struct {
 	drag   platform.RectF
 }
 
-func (h *touchHandler) SurfaceEvent(ev platform.SurfaceEvent) bool {
+func (h *touchHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 	if ev.Kind == platform.DragRegionAt {
-		return h.drag.Contains(ev.X, ev.Y)
+		if h.drag.Contains(ev.X, ev.Y) {
+			return platform.OutcomeHandled
+		}
+		return platform.OutcomeIgnored
 	}
 	h.events = append(h.events, ev)
-	return false
+	return platform.OutcomeIgnored
 }
 
 // TestFingerMessages feeds a surface a finger's WM_POINTER messages, as

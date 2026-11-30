@@ -13,17 +13,17 @@ import (
 
 type hostTestContent struct {
 	conn      *content.Conn
-	onEvent   func(platform.SurfaceEvent) bool
+	onEvent   func(platform.SurfaceEvent) platform.EventOutcome
 	onChanged func()
 }
 
 func (c *hostTestContent) AttachContent(conn *content.Conn) {
 	c.conn = conn
-	conn.Event = func(ev platform.SurfaceEvent) bool {
+	conn.Event = func(ev platform.SurfaceEvent) platform.EventOutcome {
 		if c.onEvent != nil {
 			return c.onEvent(ev)
 		}
-		return false
+		return platform.OutcomeIgnored
 	}
 	conn.Changed = func() {
 		if c.onChanged != nil {
@@ -41,14 +41,14 @@ func TestRenderHostLatencyFirstPacing(t *testing.T) {
 	var frames []platform.SurfaceEvent
 
 	ct := &hostTestContent{
-		onEvent: func(ev platform.SurfaceEvent) bool {
+		onEvent: func(ev platform.SurfaceEvent) platform.EventOutcome {
 			if ev.Kind == platform.SurfaceFrame {
 				pacer.BeginFrame(ev.Timestamp, ev.RefreshPeriod)
 				frames = append(frames, ev)
 				pacer.EndFrame(ev.Timestamp + time.Millisecond)
-				return true
+				return platform.OutcomeHandled
 			}
-			return false
+			return platform.OutcomeIgnored
 		},
 	}
 
@@ -171,27 +171,27 @@ func TestRenderHostResidencyLifecycle(t *testing.T) {
 	var fs *fakeSurfaceHandle
 
 	ct = &hostTestContent{
-		onEvent: func(ev platform.SurfaceEvent) bool {
+		onEvent: func(ev platform.SurfaceEvent) platform.EventOutcome {
 			now := fs.clock()
 			switch ev.Kind {
 			case platform.PointerDown, platform.KeyPressed:
 				tier, _, _ := res.MarkActive(now)
 				ct.conn.Host.SetResidency(tier)
-				return true
+				return platform.OutcomeHandled
 			case platform.SurfaceHidden:
 				tier, _, _ := res.SetHidden(true, now)
 				ct.conn.Host.SetResidency(tier)
-				return true
+				return platform.OutcomeHandled
 			case platform.SurfaceShown:
 				tier, _, _ := res.SetHidden(false, now)
 				ct.conn.Host.SetResidency(tier)
-				return true
+				return platform.OutcomeHandled
 			case platform.SurfaceLowMemory:
 				tier, _, _ := res.SetLowMemory(true, now)
 				ct.conn.Host.SetResidency(tier)
-				return true
+				return platform.OutcomeHandled
 			}
-			return false
+			return platform.OutcomeIgnored
 		},
 	}
 
@@ -225,7 +225,7 @@ func TestRenderHostResidencyLifecycle(t *testing.T) {
 
 		// Input wake returns to Active immediately.
 		surf.Advance(time.Second)
-		if !surf.Send(platform.SurfaceEvent{Kind: platform.PointerDown, X: 24, Y: 24}) {
+		if !surf.Send(platform.SurfaceEvent{Kind: platform.PointerDown, X: 24, Y: 24}).Consumed() {
 			t.Fatal("PointerDown not handled")
 		}
 		if res.Tier() != platform.ResidencyActive {

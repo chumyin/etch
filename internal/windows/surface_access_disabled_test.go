@@ -14,9 +14,9 @@ type sentEvents struct {
 	events []platform.SurfaceEvent
 }
 
-func (s *sentEvents) SurfaceEvent(ev platform.SurfaceEvent) bool {
+func (s *sentEvents) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 	s.events = append(s.events, ev)
-	return true
+	return platform.OutcomeHandled
 }
 
 // An element only unavailable (aria-disabled) is not enabled but keeps

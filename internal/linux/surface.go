@@ -65,6 +65,7 @@ var (
 	gdkEventGetSourceDevice     func(e ptr) ptr
 	gdkDeviceGetSource          func(d ptr) int32
 	gdkEventGetAxis             func(e ptr, use int32, value *float64) bool
+	gdkEventIsScrollStop        func(e ptr) bool
 	gdkFrameClockGetFrameTime   func(clock ptr) int64
 	gdkFrameClockGetRefreshInfo func(clock ptr, baseTime int64, refreshInterval, presentationTime *int64)
 
@@ -112,6 +113,7 @@ func loadSurface() {
 		mustBind(d, &gdkEventGetSourceDevice, "gdk_event_get_source_device")
 		mustBind(d, &gdkDeviceGetSource, "gdk_device_get_source")
 		mustBind(d, &gdkEventGetAxis, "gdk_event_get_axis")
+		bind(d, &gdkEventIsScrollStop, "gdk_event_is_scroll_stop_event")
 	})
 }
 
@@ -164,7 +166,8 @@ type surface struct {
 	// down are the keys held, which tell a press's auto-repeat.
 	down         keysDown
 	lastPointer  ptr
-	clicks       platform.ClickCounter
+	clicks  platform.ClickCounter
+	buttons uint8
 	dragContext  ptr
 	dragRequest  *platform.DragRequest
 	dragError    error
@@ -578,15 +581,18 @@ func (s *surface) commit(text string) {
 	}
 }
 
-func (s *surface) send(ev platform.SurfaceEvent) bool {
+func (s *surface) send(ev platform.SurfaceEvent) platform.EventOutcome {
 	if ev.Kind == platform.PointerDown || ev.Kind == platform.SurfaceBlur {
 		s.clientComposition.Reset()
 	}
 	if !s.held.Track(ev) {
-		return false
+		return platform.OutcomeIgnored
 	}
 	if s.w.closed {
-		return false
+		return platform.OutcomeIgnored
+	}
+	if ev.Timestamp == 0 {
+		ev.Timestamp = platform.MonotonicNow()
 	}
 	return s.w.h.SurfaceEvent(ev)
 }
@@ -651,6 +657,10 @@ func (s *surface) touchEvent(typ int32, event ptr) {
 	for _, ev := range evs {
 		ev.Mods = mods
 		ev.Pointer, ev.Pressure = platform.PointerTouch, pressure
+		ev.Buttons = s.buttons
+		if ev.Kind == platform.PointerScroll && ev.ScrollPhase == platform.ScrollPhaseNone {
+			ev.ScrollPhase = platform.ScrollPhaseChanged
+		}
 		if ev.Kind == platform.PointerDown {
 			if !gtkWidgetHasFocus(s.area) {
 				gtkWidgetGrabFocus(s.area)
@@ -723,7 +733,14 @@ func scrollEvent(event ptr, ox, oy float64) platform.SurfaceEvent {
 	if event == 0 {
 		return platform.SurfaceEvent{Kind: platform.PointerScroll, X: ox, Y: oy}
 	}
-	ev := platform.SurfaceEvent{Kind: platform.PointerScroll, X: ox + field[float64](event, 24), Y: oy + field[float64](event, 32), Mods: gdkMods(field[uint32](event, 40))}
+	state := field[uint32](event, 40)
+	ev := platform.SurfaceEvent{
+		Kind:    platform.PointerScroll,
+		X:       ox + field[float64](event, 24),
+		Y:       oy + field[float64](event, 32),
+		Buttons: gdkButtons(state),
+		Mods:    gdkMods(state),
+	}
 	const step = 50
 	switch field[int32](event, 44) {
 	case 0:
@@ -738,8 +755,27 @@ func scrollEvent(event ptr, ox, oy float64) platform.SurfaceEvent {
 		dx, dy := field[float64](event, 72), field[float64](event, 80)
 		ev.DX, ev.DY = dx*step, dy*step
 		ev.Precise = dx != float64(int64(dx)) || dy != float64(int64(dy))
+		if gdkEventIsScrollStop != nil && gdkEventIsScrollStop(event) {
+			ev.ScrollPhase = platform.ScrollPhaseEnded
+		} else {
+			ev.ScrollPhase = platform.ScrollPhaseChanged
+		}
 	}
 	return ev
+}
+
+func gdkButtons(state uint32) uint8 {
+	var b uint8
+	if state&(1<<8) != 0 { // GDK_BUTTON1_MASK (primary)
+		b |= 1 << 0
+	}
+	if state&(1<<10) != 0 { // GDK_BUTTON3_MASK (secondary)
+		b |= 1 << 1
+	}
+	if state&(1<<9) != 0 { // GDK_BUTTON2_MASK (middle)
+		b |= 1 << 2
+	}
+	return b
 }
 
 func gdkMods(state uint32) platform.Modifiers {
@@ -906,7 +942,7 @@ func (s *surface) rawKey(kind platform.SurfaceEventKind, event ptr, mods platfor
 	if kind == platform.KeyReleased {
 		raw = platform.RawKeyReleased
 	}
-	return s.send(platform.SurfaceEvent{Kind: raw, PhysicalKey: eventPhysicalKey(event), Code: code, Mods: mods, Repeat: repeat})
+	return s.send(platform.SurfaceEvent{Kind: raw, PhysicalKey: eventPhysicalKey(event), Code: code, Mods: mods, Repeat: repeat}).Consumed()
 }
 
 func (b *Backend) surfaceOf(data ptr) *surface {
@@ -1046,7 +1082,12 @@ func initSurfaceCallbacks() {
 			clicks = s.clicks.Press(button, x, y, field[uint32](event, 20), doubleClick())
 		}
 		pointer, pressure := eventDevice(event)
-		s.send(platform.SurfaceEvent{Kind: kind, X: x, Y: y, Button: button, Clicks: clicks, Mods: mods, Pointer: pointer, Pressure: pressure})
+		if kind == platform.PointerDown {
+			s.buttons |= 1 << uint(min(max(button, 0), 7))
+		} else if kind == platform.PointerUp {
+			s.buttons &^= 1 << uint(min(max(button, 0), 7))
+		}
+		s.send(platform.SurfaceEvent{Kind: kind, X: x, Y: y, Button: button, Buttons: s.buttons, Clicks: clicks, Mods: mods, Pointer: pointer, Pressure: pressure})
 		if kind == platform.PointerUp && button == 0 && s.dragRequest == nil && s.lastPointer != 0 {
 			gdkEventFree(s.lastPointer)
 			s.lastPointer = 0
@@ -1056,14 +1097,16 @@ func initSurfaceCallbacks() {
 	// GdkEventMotion: x 24, y 32, state 48.
 	cbSurfaceMotion = purego.NewCallback(func(widget, event, data ptr) bool {
 		if s := b().surfaceOf(data); s != nil && event != 0 && !s.emulated(event) {
-			if field[uint32](event, 48)&(1<<8) != 0 {
+			state := field[uint32](event, 48)
+			if state&(1<<8) != 0 {
 				if s.lastPointer != 0 {
 					gdkEventFree(s.lastPointer)
 				}
 				s.lastPointer = gdkEventCopy(event)
 			}
 			pointer, pressure := eventDevice(event)
-			s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: field[float64](event, 24), Y: field[float64](event, 32), Mods: gdkMods(field[uint32](event, 48)), Pointer: pointer, Pressure: pressure})
+			s.buttons = gdkButtons(state)
+			s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: field[float64](event, 24), Y: field[float64](event, 32), Buttons: s.buttons, Mods: gdkMods(state), Pointer: pointer, Pressure: pressure})
 		}
 		return false
 	})
@@ -1141,6 +1184,7 @@ func initSurfaceCallbacks() {
 	})
 	cbSurfaceFocusOut = purego.NewCallback(func(widget, event, data ptr) bool {
 		if s := b().surfaceOf(data); s != nil {
+			s.buttons = 0
 			gtkIMContextFocusOut(s.im)
 			s.down.clear()
 			s.send(platform.SurfaceEvent{Kind: platform.SurfaceBlur})

@@ -12,12 +12,12 @@ type heldBackend struct {
 	sent []SurfaceEvent
 }
 
-func (b *heldBackend) send(ev SurfaceEvent) bool {
+func (b *heldBackend) send(ev SurfaceEvent) EventOutcome {
 	if !b.held.Track(ev) {
-		return false
+		return OutcomeIgnored
 	}
 	b.sent = append(b.sent, ev)
-	return true
+	return OutcomeHandled
 }
 
 func (b *heldBackend) releases() []Key {
@@ -89,8 +89,19 @@ func TestHeldKeysLiftAll(t *testing.T) {
 	}
 	// A closed window takes nothing; the keys are let go of all the same.
 	b.send(SurfaceEvent{Kind: KeyPressed, Key: KeyH})
-	b.held.LiftAll(0, func(SurfaceEvent) bool { return false })
+	b.held.LiftAll(0, func(SurfaceEvent) EventOutcome { return OutcomeIgnored })
 	if len(b.held.held) != 0 {
 		t.Errorf("held after LiftAll: %v", b.held.held)
+	}
+}
+
+func TestEventOutcomeConsumed(t *testing.T) {
+	if OutcomeIgnored.Consumed() {
+		t.Fatal("OutcomeIgnored.Consumed() = true, want false")
+	}
+	for _, o := range []EventOutcome{OutcomeHandled, OutcomeTextInput, OutcomeDeferred} {
+		if !o.Consumed() {
+			t.Fatalf("%v.Consumed() = false, want true", o)
+		}
 	}
 }

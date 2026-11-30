@@ -687,17 +687,14 @@ type WindowHandler interface {
 	TitleBarChanged()
 
 	// SurfaceEvent delivers input on the window's Surface, and changes of
-	// it. For FileDragOver and FileDrop it reports whether the content
-	// takes the files where they are, for KeyPressed whether it took
-	// the key itself, which the system then leaves alone (Windows opens no
-	// menu for Alt and the key), for TextComposition whether it took the
-	// composition, which the input method gives up otherwise (macOS), for
-	// PointerScroll whether the content scrolled or a handler took it
-	// (with Swipe, whether a handler took it or the content scrolled
-	// sideways), and
-	// for SurfaceCommandEnabled whether the command would act; it returns
-	// false for other events.
-	SurfaceEvent(ev SurfaceEvent) bool
+	// it. For FileDragOver/FileDrop it reports OutcomeHandled when taking files;
+	// for KeyPressed it reports OutcomeHandled when consumed as an action/shortcut
+	// (suppressing IME/alt-menu handling) or OutcomeTextInput when reserved for
+	// text typing/IME; for TextComposition OutcomeHandled accepts composition;
+	// for PointerScroll OutcomeHandled consumes the scroll; for paced SurfaceFrame
+	// OutcomeDeferred keeps the display link waiting for FrameNow; and for
+	// SurfaceCommandEnabled OutcomeHandled reports the command is enabled.
+	SurfaceEvent(ev SurfaceEvent) EventOutcome
 }
 
 // MenuItemType is the kind of a menu item.

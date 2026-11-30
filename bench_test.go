@@ -272,12 +272,12 @@ type benchFrameContent struct {
 
 func (c *benchFrameContent) AttachContent(conn *content.Conn) {
 	c.conn = conn
-	conn.Event = func(ev platform.SurfaceEvent) bool {
+	conn.Event = func(ev platform.SurfaceEvent) platform.EventOutcome {
 		if ev.Kind == platform.SurfaceFrame {
 			c.frames++
-			return true
+			return platform.OutcomeHandled
 		}
-		return false
+		return platform.OutcomeIgnored
 	}
 }
 
@@ -306,7 +306,7 @@ func BenchmarkSurfaceFrameEvent(b *testing.B) {
 	onMain(func() {
 		b.ReportAllocs()
 		for b.Loop() {
-			if !h.SurfaceEvent(ev) {
+			if !h.SurfaceEvent(ev).Consumed() {
 				b.Fatal("expected frame event handled")
 			}
 		}

@@ -237,11 +237,11 @@ func (w *Window) captureContent() ([]byte, error) {
 // SurfaceEvent passes the surface's events to the Content, noting while it
 // draws a frame (framing). Files the Content does not take go to
 // OnFileDrop, when it has listeners.
-func (h *windowHandler) SurfaceEvent(ev platform.SurfaceEvent) bool {
+func (h *windowHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 	if ev.Kind == platform.SurfaceFrame {
 		framing := h.w.framing
 		h.w.framing = true
-		handled := h.dispatchSurfaceEvent(ev)
+		outcome := h.dispatchSurfaceEvent(ev)
 		h.w.framing = framing
 		if !framing && h.w.showLater {
 			// The frame waited handling events (Secrets.Get), where
@@ -249,19 +249,19 @@ func (h *windowHandler) SurfaceEvent(ev platform.SurfaceEvent) bool {
 			// window to show: it shows on the next turn.
 			postMain(h.w.settleShow)
 		}
-		return handled
+		return outcome
 	}
 	return h.dispatchSurfaceEvent(ev)
 }
 
-func (h *windowHandler) dispatchSurfaceEvent(ev platform.SurfaceEvent) bool {
+func (h *windowHandler) dispatchSurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 	resolveDataDrag(ev.Drag)
 	c := h.w.conn.Load()
 	if c == nil || c.Event == nil {
-		return false
+		return platform.OutcomeIgnored
 	}
-	if c.Event(ev) {
-		return true
+	if out := c.Event(ev); out.Consumed() {
+		return out
 	}
 	if d := ev.Drag; d != nil {
 		switch ev.Kind {
@@ -271,7 +271,7 @@ func (h *windowHandler) dispatchSurfaceEvent(ev platform.SurfaceEvent) bool {
 			if d.HasFiles || slices.Contains(d.Offer.Formats, transfer.FileList) {
 				d.Operation = transfer.Negotiate(d.Offer.Operations, transfer.Copy, d.Offer.Suggested)
 				if d.Operation == transfer.None {
-					return false
+					return platform.OutcomeIgnored
 				}
 				fileEvent := platform.SurfaceEvent{Kind: platform.FileDragOver, X: ev.X, Y: ev.Y}
 				if ev.Kind == platform.DataDrop {
@@ -282,13 +282,13 @@ func (h *windowHandler) dispatchSurfaceEvent(ev platform.SurfaceEvent) bool {
 					}
 					if len(paths) == 0 {
 						d.Operation = transfer.None
-						return false
+						return platform.OutcomeIgnored
 					}
 					fileEvent.Files = paths
 				}
 				d.Formats = []transfer.Format{transfer.FileList}
-				if h.dispatchSurfaceEvent(fileEvent) {
-					return true
+				if out := h.dispatchSurfaceEvent(fileEvent); out.Consumed() {
+					return out
 				}
 			}
 		}
@@ -296,15 +296,18 @@ func (h *windowHandler) dispatchSurfaceEvent(ev platform.SurfaceEvent) bool {
 	}
 	switch ev.Kind {
 	case platform.FileDragOver:
-		return h.w.onFileDrop.len() > 0
+		if h.w.onFileDrop.len() > 0 {
+			return platform.OutcomeHandled
+		}
+		return platform.OutcomeIgnored
 	case platform.FileDrop:
 		if h.w.onFileDrop.len() == 0 {
-			return false
+			return platform.OutcomeIgnored
 		}
 		fire1(&h.w.onFileDrop, &FileDropEvent{Paths: ev.Files, X: int(ev.X), Y: int(ev.Y)})
-		return true
+		return platform.OutcomeHandled
 	}
-	return false
+	return platform.OutcomeIgnored
 }
 
 // contentCommand performs an edit command (an Edit menu role: "copy",

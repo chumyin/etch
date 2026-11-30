@@ -794,15 +794,18 @@ func (s *surface) placeIME() {
 	s.imePlaced, s.imeCaret, s.imeDPI = true, s.caret, dpi
 }
 
-func (s *surface) send(ev platform.SurfaceEvent) bool {
+func (s *surface) send(ev platform.SurfaceEvent) platform.EventOutcome {
 	if ev.Kind == platform.PointerDown || ev.Kind == platform.SurfaceBlur {
 		s.clientComposition.Reset()
 	}
 	if !s.held.Track(ev) {
-		return false
+		return platform.OutcomeIgnored
 	}
 	if s.w.closed {
-		return false
+		return platform.OutcomeIgnored
+	}
+	if ev.Timestamp == 0 {
+		ev.Timestamp = platform.MonotonicNow()
 	}
 	return s.w.h.SurfaceEvent(ev)
 }
@@ -867,7 +870,17 @@ func (s *surface) pointer(kind platform.SurfaceEventKind, lp uintptr, button int
 		clicks = s.clicks.Press(button, float64(x), float64(y), uint32(at), platform.DoubleClick{Time: time.Duration(ms) * time.Millisecond, DX: float64(w) / 2, DY: float64(h) / 2})
 	}
 	pointer, pressure := s.mouseDevice()
-	s.send(platform.SurfaceEvent{Kind: kind, X: s.toDIP(int32(x)), Y: s.toDIP(int32(y)), Button: button, Clicks: clicks, Mods: mods(), Pointer: pointer, Pressure: pressure})
+	s.send(platform.SurfaceEvent{
+		Kind:     kind,
+		X:        s.toDIP(int32(x)),
+		Y:        s.toDIP(int32(y)),
+		Button:   button,
+		Buttons:  uint8(s.buttons),
+		Clicks:   clicks,
+		Mods:     mods(),
+		Pointer:  pointer,
+		Pressure: pressure,
+	})
 }
 
 // takeKeyboard gives the surface the keyboard as a press lands on it,
@@ -1086,7 +1099,17 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		// browsers scroll about 100 pixels a notch at the default 3;
 		// the terminal plugin scrolls a row a line (wheelRows).
 		dist := delta / 120 * float64(wheelLines()) * 33
-		ev := platform.SurfaceEvent{Kind: platform.PointerScroll, X: s.toDIP(pt.X), Y: s.toDIP(pt.Y), Mods: mods(), Precise: precise}
+		ev := platform.SurfaceEvent{
+			Kind:    platform.PointerScroll,
+			X:       s.toDIP(pt.X),
+			Y:       s.toDIP(pt.Y),
+			Buttons: uint8(s.buttons),
+			Mods:    mods(),
+			Precise: precise,
+		}
+		if precise {
+			ev.ScrollPhase = platform.ScrollPhaseChanged
+		}
 		if m == wmMouseWheel {
 			ev.DY = -dist
 		} else {
@@ -1120,7 +1143,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		rawTaken := false
 		k, physical, ok := keyAndPosition(wp, lp, false, modifiers)
 		if ok {
-			s.keyTaken = s.send(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: k, PhysicalKey: physical, Code: keyCode(wp, lp), Mods: modifiers, Repeat: lp&(1<<30) != 0})
+			s.keyTaken = s.send(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: k, PhysicalKey: physical, Code: keyCode(wp, lp), Mods: modifiers, Repeat: lp&(1<<30) != 0}).Consumed()
 		} else {
 			rawTaken = s.rawKey(platform.RawKeyPressed, wp, lp, physical, modifiers)
 			s.keyTaken = rawTaken
@@ -1292,7 +1315,7 @@ func (s *surface) rawKey(kind platform.SurfaceEventKind, wp, lp uintptr, physica
 	if code == platform.CodeUnknown {
 		return false
 	}
-	return s.send(platform.SurfaceEvent{Kind: kind, PhysicalKey: physical, Code: code, Mods: modifiers, Repeat: kind == platform.RawKeyPressed && lp&(1<<30) != 0})
+	return s.send(platform.SurfaceEvent{Kind: kind, PhysicalKey: physical, Code: code, Mods: modifiers, Repeat: kind == platform.RawKeyPressed && lp&(1<<30) != 0}).Consumed()
 }
 
 // keyAndPosition returns the key of a WM_KEYDOWN or WM_KEYUP by virtual

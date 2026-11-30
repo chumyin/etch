@@ -183,7 +183,7 @@ func (t *dropTarget) over(keys, pt, effect uintptr) {
 	} else if keys&4 != 0 {
 		d.Offer.Suggested = transfer.Move
 	}
-	if x, y := t.s.screenDIP(pt); t.s.send(platform.SurfaceEvent{Kind: platform.DataDragOver, X: x, Y: y, Drag: d}) {
+	if x, y := t.s.screenDIP(pt); t.s.send(platform.SurfaceEvent{Kind: platform.DataDragOver, X: x, Y: y, Drag: d}).Consumed() {
 		*(*uint32)(native(effect)) = uint32(d.Operation)
 	} else if d.HasFiles && allowed&dropEffectLink != 0 && allowed&(dropEffectCopy|dropEffectMove) == 0 && t.s.fileDragOver(x, y) {
 		// Preserve the pre-existing file-only link fallback. Serialized
@@ -276,7 +276,7 @@ func (t *dropTarget) drop(data, pt, effect uintptr) {
 		d.Data = transfer.New(transfer.NewItem(reps...))
 	}
 	x, y := t.s.screenDIP(pt)
-	if t.s.send(platform.SurfaceEvent{Kind: platform.DataDrop, X: x, Y: y, Drag: d, Files: nativeFiles}) {
+	if t.s.send(platform.SurfaceEvent{Kind: platform.DataDrop, X: x, Y: y, Drag: d, Files: nativeFiles}).Consumed() {
 		*(*uint32)(native(effect)) = uint32(d.Operation)
 	}
 }
@@ -303,13 +303,13 @@ func (s *surface) screenDIP(pt uintptr) (float64, float64) {
 
 // fileDragOver reports whether the content takes files dragged to (x, y).
 func (s *surface) fileDragOver(x, y float64) bool {
-	return s.send(platform.SurfaceEvent{Kind: platform.FileDragOver, X: x, Y: y})
+	return s.send(platform.SurfaceEvent{Kind: platform.FileDragOver, X: x, Y: y}).Consumed()
 }
 
 // dropFiles drops files at (x, y), and reports whether the content took
 // them.
 func (s *surface) dropFiles(x, y float64, paths []string) bool {
-	return s.send(platform.SurfaceEvent{Kind: platform.FileDrop, X: x, Y: y, Files: paths})
+	return s.send(platform.SurfaceEvent{Kind: platform.FileDrop, X: x, Y: y, Files: paths}).Consumed()
 }
 
 // droppedPaths returns the paths of the files of a data object.

@@ -141,13 +141,21 @@ func (s *surface) setMarkedText(text string, selected, replacement nsRange) {
 		c.SetMarkedText(clientRange(replacement), text, platform.TextRange{Start: int(selected.Location), End: int(selected.Location + selected.Length)})
 		return
 	}
-	ev := platform.SurfaceEvent{Kind: platform.TextComposition, Text: text, Caret: runesBefore(text, int(selected.Location))}
+	selStart := runesBefore(text, int(selected.Location))
+	selEnd := runesBefore(text, int(selected.Location+selected.Length))
+	ev := platform.SurfaceEvent{
+		Kind:                platform.TextComposition,
+		Text:                text,
+		Caret:               selStart,
+		CompositionSelStart: selStart,
+		CompositionSelEnd:   selEnd,
+	}
 	if replacement.Location != nsNotFound {
 		ev.Replace = true
 		ev.From, ev.To = s.textRange(replacement)
 	}
 	s.marked, s.markedSel = text, selected
-	if !s.send(ev) && text != "" {
+	if !s.send(ev).Consumed() && text != "" {
 		// The content left it, as a terminal does the dead key of a key
 		// it sent as Alt (Option as Alt): given up, rather than composed
 		// with the next key.

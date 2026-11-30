@@ -377,13 +377,14 @@ func (s *surface) frameWithTiming(paced bool, ts, targetPresent, refreshPeriod t
 	s.frameSeq++
 	s.lastFrame = time.Now()
 	s.maybeRetireAccess()
-	s.deferred = s.send(platform.SurfaceEvent{
+	outcome := s.send(platform.SurfaceEvent{
 		Kind:          platform.SurfaceFrame,
 		Paced:         paced,
 		Timestamp:     ts,
 		TargetPresent: targetPresent,
 		RefreshPeriod: refreshPeriod,
-	}) && paced
+	})
+	s.deferred = paced && outcome == platform.OutcomeDeferred
 }
 
 func displayLinkTiming(now time.Duration, ts, targetTS float64, hasTarget bool, dur float64, fallbackRefresh time.Duration) (targetPresent, refreshPeriod time.Duration) {

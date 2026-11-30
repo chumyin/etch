@@ -66,11 +66,27 @@ type MaximizeButtonSurface interface {
 	SetMaximizeButton(r RectF)
 }
 
+// TextInputPurpose hints the semantic purpose of an active text input for
+// input methods and virtual keyboards.
+type TextInputPurpose uint8
+
+const (
+	TextPurposeNormal TextInputPurpose = iota
+	TextPurposePassword
+	TextPurposeEmail
+	TextPurposeURL
+	TextPurposeNumber
+	TextPurposeSearch
+	TextPurposeMultiline
+)
+
 // TextInputState is the state of the text input that has the keyboard,
 // for input methods.
 type TextInputState struct {
 	// Active is true while an editable element has the keyboard.
 	Active bool
+	// Purpose hints the semantic role of the focused field.
+	Purpose TextInputPurpose
 	// Caret is the caret's rectangle, in DIPs relative to the surface.
 	Caret RectF
 	// Text is the input's text around the caret, and Start and End are the
@@ -267,24 +283,62 @@ var EditCommands = map[string]bool{
 	"delete": true, "selectAll": true,
 }
 
+// EventOutcome reports how a surface handler processed a SurfaceEvent.
+type EventOutcome uint8
+
+const (
+	// OutcomeIgnored means no handler consumed the event; native fallback proceeds.
+	OutcomeIgnored EventOutcome = iota
+	// OutcomeHandled means the event was consumed by an application handler or shortcut.
+	OutcomeHandled
+	// OutcomeTextInput means the key belongs to text input / IME composition rather than a shortcut.
+	OutcomeTextInput
+	// OutcomeDeferred means a paced SurfaceFrame was accepted for deferred drawing via FrameNow.
+	OutcomeDeferred
+)
+
+// Consumed reports whether o handled or deferred the event rather than ignoring it.
+func (o EventOutcome) Consumed() bool { return o != OutcomeIgnored }
+
+// ScrollPhase identifies the gesture phase of a scroll event.
+type ScrollPhase uint8
+
+const (
+	ScrollPhaseNone ScrollPhase = iota
+	ScrollPhaseMayBegin
+	ScrollPhaseBegan
+	ScrollPhaseChanged
+	ScrollPhaseEnded
+	ScrollPhaseCancelled
+)
+
+// CompositionClause marks a sub-range within an IME composition string (rune offsets).
+type CompositionClause struct {
+	Start, End int
+	Selected   bool
+}
+
 // SurfaceEvent is input on a Surface, or a change of it.
 type SurfaceEvent struct {
 	Kind SurfaceEventKind
 	// X and Y locate the pointer in DIPs relative to the surface.
 	X, Y float64
 	// Button is 0 for the primary button, 1 the secondary, 2 the middle.
-	Button int
-	Clicks int
+	// Buttons is the bitmask of currently held pointer buttons (1<<Button).
+	Button  int
+	Buttons uint8
+	Clicks  int
 	// DX and DY are scroll distances in DIPs; Precise marks touchpads and
 	// other devices that scroll by pixels rather than by lines. Momentum
 	// marks scrolling that continues after the fingers leave a touchpad.
 	// Swipe marks a touchpad's scroll that may be a swipe between pages
 	// (macOS): the content then reports whether it took the scroll
 	// sideways, for the swipe goes on where it did not.
-	DX, DY   float64
-	Precise  bool
-	Momentum bool
-	Swipe    bool
+	DX, DY      float64
+	Precise     bool
+	Momentum    bool
+	Swipe       bool
+	ScrollPhase ScrollPhase
 	// Scale is PointerZoom's, and Rotation the radians clockwise two fingers
 	// turned since the last, on touch screens.
 	Scale, Rotation float64
@@ -309,13 +363,13 @@ type SurfaceEvent struct {
 	Code   KeyCode
 	Mods   Modifiers
 	Repeat bool
-	// Handled, where a backend sets it on KeyPressed, is set to whether
-	// a handler of the content acted on the key (HandleInput, OnTextKey),
-	// rather than a text input keeping it to type, whose text the input
-	// method brings after it. A key taken either way reports true.
-	Handled *bool
-	Text    string
-	Caret   int
+	Text   string
+	Caret  int
+	// CompositionSelStart/CompositionSelEnd mark the selected rune range inside
+	// TextComposition (when non-empty), and CompositionClauses carries underline/clause segments.
+	CompositionSelStart int
+	CompositionSelEnd   int
+	CompositionClauses  []CompositionClause
 	// Replace makes TextInput replace, and TextComposition compose over,
 	// the runes From to To of the last TextInputState.Text, instead of the
 	// selection.
@@ -334,18 +388,14 @@ type SurfaceEvent struct {
 	// Canceled marks a PointerUp of a finger the system took away, as a second
 	// finger or its own gesture does: it clicks nothing and throws nothing.
 	Canceled bool
-	// Touch marks pointer events of a finger on a touch screen, which
-	// has no hover: a drag of one pans what scrolls under it, and no
-	// pointer stays over the content after it lifts.
-	Touch bool
 	// Paced marks a SurfaceFrame of frames following each other at the
 	// display's refreshes (PacedSurface): the content may draw it later,
-	// once the display can take it, which it tells by returning true from
-	// SurfaceEvent; the refreshes go on meanwhile.
+	// once the display can take it, which it tells by returning OutcomeDeferred
+	// from SurfaceEvent; the refreshes go on meanwhile.
 	Paced bool
-	// Timestamp is the monotonic clock reading when this SurfaceFrame
-	// started; TargetPresent and RefreshPeriod are filled when provided by
-	// the display compositor or VSync source (zero when unknown).
+	// Timestamp is the monotonic clock reading when this SurfaceEvent was
+	// produced; TargetPresent and RefreshPeriod are filled on SurfaceFrame
+	// when provided by the display compositor or VSync source (zero when unknown).
 	Timestamp     time.Duration
 	TargetPresent time.Duration
 	RefreshPeriod time.Duration

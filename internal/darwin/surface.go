@@ -118,6 +118,7 @@ type surface struct {
 	// click: a Control-click, or a press of the secondary button that an event
 	// tap posted again as a primary one.
 	secondaryClick bool
+	buttons        uint8
 
 	// input is the state of the text input with the keyboard; blurred keeps
 	// the last active state while the window lost key status (for example
@@ -140,7 +141,6 @@ type surface struct {
 	// composition and passes the key on.
 	withheld    platform.SurfaceEvent
 	hasWithheld bool
-	keyHandled  bool
 	// refused: the content left the composition set in
 	// interpretKeyEvents, given up once it returns.
 	refused bool
@@ -474,18 +474,39 @@ func (w *window) surfaceKeyChanged(key bool) {
 	}
 }
 
-func (s *surface) send(ev platform.SurfaceEvent) bool {
+func (s *surface) send(ev platform.SurfaceEvent) platform.EventOutcome {
 	if s.w.closed || s.w.h == nil {
-		return false
+		return platform.OutcomeIgnored
+	}
+	if ev.Timestamp == 0 {
+		ev.Timestamp = platform.MonotonicNow()
 	}
 	return s.w.h.SurfaceEvent(ev)
+}
+
+func darwinScrollPhase(phase int) platform.ScrollPhase {
+	switch {
+	case phase&0x20 != 0: // NSEventPhaseMayBegin
+		return platform.ScrollPhaseMayBegin
+	case phase&0x01 != 0: // NSEventPhaseBegan
+		return platform.ScrollPhaseBegan
+	case phase&0x08 != 0: // NSEventPhaseEnded
+		return platform.ScrollPhaseEnded
+	case phase&0x10 != 0: // NSEventPhaseCancelled
+		return platform.ScrollPhaseCancelled
+	case phase&0x06 != 0: // NSEventPhaseStationary | NSEventPhaseChanged
+		return platform.ScrollPhaseChanged
+	default:
+		return platform.ScrollPhaseNone
+	}
 }
 
 func scrollWheel(s *surface, ev id) {
 	x, y := s.location(ev)
 	dx, dy := msgFloat(ev, sel("scrollingDeltaX")), msgFloat(ev, sel("scrollingDeltaY"))
 	precise := sendBool(ev, "hasPreciseScrollingDeltas")
-	momentum := sendInt(ev, "momentumPhase") != 0
+	momPhase := sendInt(ev, "momentumPhase")
+	momentum := momPhase != 0
 	if !precise {
 		// A mouse wheel scrolls by lines: 40 DIPs, as in browsers.
 		dx, dy = dx*40, dy*40
@@ -494,9 +515,25 @@ func scrollWheel(s *surface, ev id) {
 	if precise && !momentum {
 		phase = sendInt(ev, "phase")
 	}
+	scrollPhase := darwinScrollPhase(phase)
+	if momentum {
+		scrollPhase = darwinScrollPhase(momPhase)
+	}
 	swipe := s.swipe.swiping(phase)
 	mods := eventMods(ev)
-	taken := s.send(platform.SurfaceEvent{Kind: platform.PointerScroll, X: x, Y: y, DX: -dx, DY: -dy, Precise: precise, Momentum: momentum, Swipe: swipe, Mods: mods})
+	taken := s.send(platform.SurfaceEvent{
+		Kind:        platform.PointerScroll,
+		X:           x,
+		Y:           y,
+		DX:          -dx,
+		DY:          -dy,
+		Precise:     precise,
+		Momentum:    momentum,
+		Swipe:       swipe,
+		ScrollPhase: scrollPhase,
+		Buttons:     s.buttons,
+		Mods:        mods,
+	}).Consumed()
 	if !swipe {
 		return
 	}
@@ -564,7 +601,22 @@ func swipeBack(deltaX float64) (back, ok bool) {
 func (s *surface) mouse(kind platform.SurfaceEventKind, ev id, button int) {
 	x, y := s.location(ev)
 	pointer, pressure := mouseDevice(ev)
-	s.send(platform.SurfaceEvent{Kind: kind, X: x, Y: y, Button: button, Clicks: sendInt(ev, "clickCount"), Mods: eventMods(ev), Pointer: pointer, Pressure: pressure})
+	if kind == platform.PointerDown {
+		s.buttons |= 1 << uint(min(max(button, 0), 7))
+	} else if kind == platform.PointerUp {
+		s.buttons &^= 1 << uint(min(max(button, 0), 7))
+	}
+	s.send(platform.SurfaceEvent{
+		Kind:     kind,
+		X:        x,
+		Y:        y,
+		Button:   button,
+		Buttons:  s.buttons,
+		Clicks:   sendInt(ev, "clickCount"),
+		Mods:     eventMods(ev),
+		Pointer:  pointer,
+		Pressure: pressure,
+	})
 }
 
 // mouseDevice returns the device of a mouse event, by its subtype, and its
@@ -593,7 +645,7 @@ func (s *surface) tabletPoint(ev id) {
 	inWindow := msgRectToRect(s.w.win, sel("convertRectFromScreen:"), NSRect{Origin: p})
 	local := msgPointFromView(s.view, sel("convertPoint:fromView:"), inWindow.Origin, 0)
 	pressure := float64(msgFloat32(ev, sel("pressure")))
-	s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: local.X, Y: local.Y, Mods: eventMods(ev), Pointer: platform.PointerPen, Pressure: pressure})
+	s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: local.X, Y: local.Y, Buttons: s.buttons, Mods: eventMods(ev), Pointer: platform.PointerPen, Pressure: pressure})
 }
 
 // macKeys maps virtual key codes that do not type a character.
@@ -908,6 +960,7 @@ func registerSurfaceClass() {
 		}),
 		method("resignFirstResponder", func(self id, _ objc.SEL) bool {
 			if s := b().surfaceOf(self); s != nil {
+				s.buttons = 0
 				s.blurred = platform.TextInputState{}
 				s.send(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
 			}
@@ -971,7 +1024,7 @@ func registerSurfaceClass() {
 				return
 			}
 			x, y := s.location(ev)
-			if !s.send(platform.SurfaceEvent{Kind: platform.PointerLookUp, X: x, Y: y, Mods: eventMods(ev)}) {
+			if !s.send(platform.SurfaceEvent{Kind: platform.PointerLookUp, X: x, Y: y, Mods: eventMods(ev)}).Consumed() {
 				sendSuper(self, "EtchSurfaceView", sel("quickLookWithEvent:"), uintptr(ev))
 			}
 		}),
@@ -1026,19 +1079,12 @@ func registerSurfaceClass() {
 			// method is on: the Korean one composes without marked text,
 			// replacing the syllable before the caret, and takes a jamo
 			// back with Backspace the same way (한 → 하).
-			s.keyHandled = false
-			key := platform.SurfaceEvent{Kind: platform.KeyPressed, Key: eventKey(ev), PhysicalKey: physicalKey(ev), Code: eventKeyCode(ev), Mods: mods, Repeat: sendBool(ev, "isARepeat"), Handled: &s.keyHandled}
+			key := platform.SurfaceEvent{Kind: platform.KeyPressed, Key: eventKey(ev), PhysicalKey: physicalKey(ev), Code: eventKeyCode(ev), Mods: mods, Repeat: sendBool(ev, "isARepeat")}
 			withheld := ime && (s.hasMarkedText() || key.Key == platform.KeyBackspace)
 			if !withheld {
-				s.send(key)
-			}
-			// A key a handler acted on, as an editor's shortcut, types
-			// nothing as well, as AppKit's views leave interpretKeyEvents:
-			// the keys they handle: else Option+Shift+F both runs its
-			// shortcut and types Ï. A text input keeping a key to type it
-			// takes it too, but its text comes from the input method.
-			if s.keyHandled {
-				return
+				if s.send(key) == platform.OutcomeHandled {
+					return
+				}
 			}
 			// Input methods see the key while a text input has the focus;
 			// they answer with insertText: or setMarkedText:.
@@ -1091,7 +1137,7 @@ func registerSurfaceClass() {
 			action := objc.SEL(send(item, "action"))
 			for selector, name := range contextSelectors {
 				if action == sel(selector) {
-					return s != nil && s.send(platform.SurfaceEvent{Kind: platform.SurfaceCommandEnabled, Text: name})
+					return s != nil && s.send(platform.SurfaceEvent{Kind: platform.SurfaceCommandEnabled, Text: name}).Consumed()
 				}
 			}
 			return true

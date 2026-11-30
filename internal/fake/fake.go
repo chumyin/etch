@@ -1636,7 +1636,9 @@ func (s *Surface) ApplyAccessibilityDelta(delta *platform.AccessDelta) {
 
 // Send delivers an event to the window's content, on the main thread, and
 // returns what the content answered.
-func (s *Surface) Send(ev platform.SurfaceEvent) bool { return s.w.H.SurfaceEvent(ev) }
+func (s *Surface) Send(ev platform.SurfaceEvent) platform.EventOutcome {
+	return s.w.H.SurfaceEvent(ev)
+}
 
 // Clock returns the surface's deterministic virtual monotonic clock.
 func (s *Surface) Clock() time.Duration {

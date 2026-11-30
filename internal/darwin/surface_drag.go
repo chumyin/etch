@@ -321,9 +321,9 @@ func (s *surface) nativeDataEvent(info id, kind platform.SurfaceEventKind) bool 
 	}
 	x, y := s.dragPoint(info)
 	if kind == platform.DataDragLeave {
-		return s.send(platform.SurfaceEvent{Kind: kind, Drag: d})
+		return s.send(platform.SurfaceEvent{Kind: kind, Drag: d}).Consumed()
 	}
-	if !s.send(platform.SurfaceEvent{Kind: platform.DataDragOver, X: x, Y: y, Drag: d}) {
+	if !s.send(platform.SurfaceEvent{Kind: platform.DataDragOver, X: x, Y: y, Drag: d}).Consumed() {
 		return false
 	}
 	s.dragOperation = d.Operation
@@ -357,7 +357,7 @@ func (s *surface) nativeDataEvent(info id, kind platform.SurfaceEventKind) bool 
 		}
 	}
 	d.Data = transfer.New(dataItems...)
-	return s.send(platform.SurfaceEvent{Kind: platform.DataDrop, X: x, Y: y, Drag: d})
+	return s.send(platform.SurfaceEvent{Kind: platform.DataDrop, X: x, Y: y, Drag: d}).Consumed()
 }
 
 func (s *surface) nativeDataOperation(info id) uint {
