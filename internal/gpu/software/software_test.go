@@ -3,6 +3,7 @@ package software
 import (
 	"bytes"
 	"image"
+	"math"
 	"testing"
 
 	"github.com/ekesti/etch/internal/atlas"
@@ -261,5 +262,427 @@ func TestSoftwareSteadyFrameZeroAllocs(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("steady software Render+Present allocated %.1f times/run (want 0)", allocs)
+	}
+}
+
+func TestSoftwareFillSpanAndSWARSwizzle(t *testing.T) {
+	for _, nPx := range []int{1, 2, 3, 7, 15, 16, 17, 32, 65, 257} {
+		buf := make([]byte, nPx*4)
+		fillSpanOpaqueRGBA(buf, 17, 89, 213)
+		for i := 0; i < nPx; i++ {
+			off := i * 4
+			if buf[off] != 17 || buf[off+1] != 89 || buf[off+2] != 213 || buf[off+3] != 255 {
+				t.Fatalf("nPx=%d pixel %d got %v", nPx, i, buf[off:off+4])
+			}
+		}
+
+		dst := make([]byte, nPx*4)
+		rgbaToBGRAMRect(dst, buf, nPx*4, image.Rect(0, 0, nPx, 1))
+		for i := 0; i < nPx; i++ {
+			off := i * 4
+			if dst[off] != 213 || dst[off+1] != 89 || dst[off+2] != 17 || dst[off+3] != 255 {
+				t.Fatalf("swizzle nPx=%d pixel %d got %v", nPx, i, dst[off:off+4])
+			}
+		}
+	}
+}
+
+func TestSoftwareBlurRecipExactAndPartialEquivalence(t *testing.T) {
+	// Verify reciprocal division is bit-exact for all supported radii 1..24.
+	for radius := 1; radius <= 24; radius++ {
+		span := uint32(radius*2 + 1)
+		half := uint32(radius)
+		recip := uint32((1<<20 + span - 1) / span)
+		maxSum := 255 * span
+		for s := uint32(0); s <= maxSum; s++ {
+			got := uint8(((s + half) * recip) >> 20)
+			want := uint8((s + half) / span)
+			if got != want {
+				t.Fatalf("radius=%d s=%d: got=%d want=%d", radius, s, got, want)
+			}
+		}
+	}
+
+	// Verify partial damage on a backdrop blur matches full-frame render bit-for-bit.
+	const w, h = 96, 96
+	for _, tinted := range []bool{false, true} {
+		sc := scene.NewScene(nil)
+		sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+		pTint, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.7, 0.85, 1.0, 0.35}})
+		sc.AllocChunk(0, 0, []scene.Primitive{
+			scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(18, 26, 44, 255)),
+			scene.InlineRectPrimitive(0, 10, 12, 36, 52, [4]float32{}, 0, scene.PackRGBA8(240, 70, 50, 255)),
+			scene.InlineRectPrimitive(0, 40, 32, 40, 44, [4]float32{}, 0, scene.PackRGBA8(50, 210, 130, 255)),
+		})
+		plan1 := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+
+		rPartial := NewRenderer(w, h, 1)
+		if _, err := rPartial.Render(plan1, gpu.Resources{}); err != nil {
+			t.Fatal(err)
+		}
+		rSub := NewRenderer(w, h, 1)
+		if _, err := rSub.Render(plan1, gpu.Resources{}); err != nil {
+			t.Fatal(err)
+		}
+
+		blurPrim := scene.BackdropBlurPrimitive(0, 16, 16, 64, 64, [4]float32{10, 6, 14, 4}, 14)
+		if tinted {
+			blurPrim.ParamID = pTint
+		}
+		sc.AllocChunk(0, 1, []scene.Primitive{blurPrim})
+		plan2 := sc.Compile(image.Rect(0, 0, w, h), 1, 1)
+		if plan2.FullDamage || len(plan2.DamageRects) == 0 {
+			t.Fatalf("expected partial damage for added blur chunk, got FullDamage=%v rects=%v", plan2.FullDamage, plan2.DamageRects)
+		}
+		if _, err := rPartial.Render(plan2, gpu.Resources{}); err != nil {
+			t.Fatal(err)
+		}
+
+		rFull := NewRenderer(w, h, 1)
+		planFull := *plan2
+		planFull.FullDamage = true
+		if _, err := rFull.Render(&planFull, gpu.Resources{}); err != nil {
+			t.Fatal(err)
+		}
+
+		if !bytes.Equal(rPartial.Pixels(), rFull.Pixels()) {
+			pA, pB := rPartial.Pixels(), rFull.Pixels()
+			for i := 0; i < len(pA); i += 4 {
+				if !bytes.Equal(pA[i:i+4], pB[i:i+4]) {
+					px := (i / 4) % w
+					py := (i / 4) / w
+					t.Fatalf("tinted=%v partial blur mismatch at (%d,%d): partial=%v full=%v", tinted, px, py, pA[i:i+4], pB[i:i+4])
+				}
+			}
+		}
+
+		// Also verify sub-rect partial damage cutting through the blur matches rFull inside dr.
+		subDR := image.Rect(40, 20, 84, 84)
+		subPlan := *plan2
+		subPlan.FullDamage = false
+		subPlan.BufferAge = 1
+		subPlan.DamageRects = []image.Rectangle{subDR}
+		if _, err := rSub.Render(&subPlan, gpu.Resources{}); err != nil {
+			t.Fatal(err)
+		}
+		pSub, pFull := rSub.Pixels(), rFull.Pixels()
+		for py := subDR.Min.Y; py < subDR.Max.Y; py++ {
+			for px := subDR.Min.X; px < subDR.Max.X; px++ {
+				off := (py*w + px) * 4
+				if !bytes.Equal(pSub[off:off+4], pFull[off:off+4]) {
+					t.Fatalf("tinted=%v sub-rect blur mismatch at (%d,%d): sub=%v full=%v", tinted, px, py, pSub[off:off+4], pFull[off:off+4])
+				}
+			}
+		}
+
+		rSub.Destroy()
+		rFull.Destroy()
+		rPartial.Destroy()
+	}
+
+	// Verify packed blur buffers stay proportional to blurRegion instead of full framebuffer.
+	const bigW, bigH = 1920, 1080
+	scBig := scene.NewScene(nil)
+	scBig.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	scBig.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, bigW, bigH, [4]float32{}, 0, scene.PackRGBA8(20, 20, 24, 255)),
+		scene.BackdropBlurPrimitive(0, 100, 100, 80, 40, [4]float32{6, 6, 6, 6}, 10),
+	})
+	planBig := scBig.Compile(image.Rect(0, 0, bigW, bigH), 1, 0)
+	rBig := NewRenderer(bigW, bigH, 1)
+	defer rBig.Destroy()
+	if _, err := rBig.Render(planBig, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	if cap(rBig.blurSrc) > 256*1024 || cap(rBig.blurTmp) > 256*1024 {
+		t.Fatalf("expected packed blur scratch << 256KB for 80x40 popover, got blurSrc=%d blurTmp=%d", cap(rBig.blurSrc), cap(rBig.blurTmp))
+	}
+}
+
+func TestSoftwareErfcLUTAndShadowBandEquivalence(t *testing.T) {
+	// Verify erfcLUT error is < 0.001/255 across [-5, 5].
+	const blurPx = float32(10.0)
+	const sigma = blurPx * 0.5
+	maxErr := 0.0
+	for i := -500; i <= 500; i++ {
+		z := float64(i) * 0.01
+		dist := float32(z) * sigma * 1.41421356
+		got := float64(shadowGaussianCov(dist, blurPx))
+		want := 0.5 * math.Erfc(z)
+		err := math.Abs(got - want)
+		if err > maxErr {
+			maxErr = err
+		}
+	}
+	if maxErr >= 0.001/255.0 {
+		t.Fatalf("erfcLUT max error %g >= 0.001/255", maxErr)
+	}
+
+	// Compare axis-aligned shadow band decomposition against general 2D path.
+	const w, h = 96, 96
+	cases := []struct {
+		name   string
+		x, y   float32
+		bw, bh float32
+		radii  [4]float32
+		blur   float32
+		spread float32
+	}{
+		{"rounded", 24, 24, 48, 36, [4]float32{8, 12, 4, 16}, 10, 2},
+		{"narrow_large_blur", 42, 20, 12, 56, [4]float32{4, 4, 4, 4}, 24, 0},
+		{"small_box_large_blur", 38, 38, 20, 20, [4]float32{6, 6, 6, 6}, 20, -2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			build := func(eps float32) *scene.Scene {
+				sc := scene.NewScene(nil)
+				pCol, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.05, 0.05, 0.1, 0.75}})
+				sc.Layers().Set(0, scene.LayerDesc{
+					Transform: scene.Transform2D{1, eps, 0, 1, 0, 0},
+					Opacity:   1,
+					Flags:     scene.LayerVisible,
+				})
+				sc.AllocChunk(0, 0, []scene.Primitive{
+					scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(240, 240, 245, 255)),
+					scene.ShadowPrimitive(0, tc.x, tc.y, tc.bw, tc.bh, tc.radii, tc.blur, tc.spread, pCol),
+				})
+				return sc
+			}
+			rAA := NewRenderer(w, h, 1)
+			rGen := NewRenderer(w, h, 1)
+			defer rAA.Destroy()
+			defer rGen.Destroy()
+
+			pAA := build(0).Compile(image.Rect(0, 0, w, h), 1, 0)
+			pGen := build(1e-6).Compile(image.Rect(0, 0, w, h), 1, 0)
+			if _, err := rAA.Render(pAA, gpu.Resources{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := rGen.Render(pGen, gpu.Resources{}); err != nil {
+				t.Fatal(err)
+			}
+			a, b := rAA.Pixels(), rGen.Pixels()
+			for i := range a {
+				d := int(a[i]) - int(b[i])
+				if d < 0 {
+					d = -d
+				}
+				if d > 1 {
+					px := (i / 4) % w
+					py := (i / 4) / w
+					t.Fatalf("%s mismatch at (%d,%d) ch %d: aa=%d gen=%d", tc.name, px, py, i%4, a[i], b[i])
+				}
+			}
+		})
+	}
+}
+
+func TestSoftwareBorderedAxisAlignedRectAndResizePresent(t *testing.T) {
+	const w, h = 64, 64
+	build := func(eps float32) *scene.Scene {
+		sc := scene.NewScene(nil)
+		pFill, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.2, 0.5, 0.8, 0.9}})
+		pBorder, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+		pZero := scene.ParamID(0)
+		sc.Layers().Set(0, scene.LayerDesc{
+			Transform:  scene.Transform2D{1, eps, 0, 1, 0, 0},
+			ClipBounds: platform.RectF{X: 4, Y: 4, W: 56, H: 56},
+			Opacity:    1,
+			Flags:      scene.LayerVisible | scene.LayerClipRect,
+		})
+		sc.AllocChunk(0, 0, []scene.Primitive{
+			scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(15, 20, 30, 255)),
+			scene.RectPrimitive(0, 8, 8, 24, 20, [4]float32{5, 3, 7, 2}, 2, pFill, pBorder),
+			scene.RectPrimitive(0, 36, 10, 20, 18, [4]float32{4, 4, 4, 4}, 2, pZero, pBorder),
+		})
+		return sc
+	}
+	rAA := NewRenderer(w, h, 1)
+	rGen := NewRenderer(w, h, 1)
+	defer rAA.Destroy()
+	defer rGen.Destroy()
+
+	if _, err := rAA.Render(build(0).Compile(image.Rect(0, 0, w, h), 1, 0), gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rGen.Render(build(1e-6).Compile(image.Rect(0, 0, w, h), 1, 0), gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	a, b := rAA.Pixels(), rGen.Pixels()
+	for i := range a {
+		d := int(a[i]) - int(b[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > 1 {
+			px := (i / 4) % w
+			py := (i / 4) / w
+			t.Fatalf("bordered rect mismatch at (%d,%d) ch %d: aa=%d gen=%d", px, py, i%4, a[i], b[i])
+		}
+	}
+
+	// Verify lazy presentBuf, presentValid recovery after ResidencyLowMemory, and Resize shrink.
+	r := NewRenderer(128, 128, 1)
+	defer r.Destroy()
+	if r.presentBuf != nil || r.presentValid {
+		t.Fatalf("expected lazy presentBuf (nil) and presentValid=false after NewRenderer")
+	}
+	sc, res, _ := buildTestScene(64, 64)
+	r.Resize(64, 64, 1)
+	if cap(r.buf) > 64*64*4*2 {
+		t.Fatalf("expected Resize to shrink oversized r.buf, got cap=%d", cap(r.buf))
+	}
+	plan := sc.Compile(image.Rect(0, 0, 64, 64), 1, 0)
+	if _, err := r.Render(plan, res); err != nil {
+		t.Fatal(err)
+	}
+	host := newFakeHost(64, 64)
+	if err := r.Present(host); err != nil {
+		t.Fatal(err)
+	}
+	if !r.presentValid || r.presentBuf == nil {
+		t.Fatalf("expected presentValid=true after Present")
+	}
+	r.SetResidency(platform.ResidencyLowMemory)
+	if r.presentValid || r.presentBuf != nil {
+		t.Fatalf("expected ResidencyLowMemory to clear presentBuf and presentValid")
+	}
+	// Partial render + Present after residency drop must swizzle fullRect so undamaged pixels match.
+	partial := *plan
+	partial.FullDamage = false
+	partial.BufferAge = 1
+	partial.DamageRects = []image.Rectangle{image.Rect(40, 40, 52, 52)}
+	if _, err := r.Render(&partial, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Present(host); err != nil {
+		t.Fatal(err)
+	}
+	bgra := host.Pixel(2, 2)
+	if bgra != [4]byte{36, 28, 24, 255} {
+		t.Fatalf("expected undamaged pixel (2,2) to be swizzled after residency recovery, got %v", bgra)
+	}
+}
+
+func TestSoftwareOneToOneFastPathsAndSkipClear(t *testing.T) {
+	const w, h = 64, 64
+	build := func(eps float32) (*scene.Scene, gpu.Resources) {
+		sc := scene.NewScene(nil)
+		maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
+		colorAtlas := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
+		shapeAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
+		imgs := gpu.NewImageCache(1 << 20)
+
+		gSlot, _ := maskAtlas.Alloc(6, 6, 1)
+		gPix := make([]byte, 36)
+		for i := range gPix {
+			gPix[i] = byte(40 + i*5)
+		}
+		maskAtlas.Put(gSlot, gPix, 6)
+
+		cSlot, _ := colorAtlas.Alloc(4, 4, 1)
+		cPix := make([]byte, 64)
+		for i := 0; i < 64; i += 4 {
+			cPix[i+0] = 30
+			cPix[i+1] = 180
+			cPix[i+2] = 90
+			cPix[i+3] = 220
+		}
+		colorAtlas.Put(cSlot, cPix, 16)
+
+		sSlot, _ := colorAtlas.Alloc(4, 4, 1)
+		sPix := make([]byte, 64)
+		for i := 0; i < 64; i += 4 {
+			sPix[i+0] = 200
+			sPix[i+1] = 150
+			sPix[i+2] = 100
+			sPix[i+3] = 255
+		}
+		colorAtlas.Put(sSlot, sPix, 16)
+
+		mSlot, _ := shapeAtlas.Alloc(4, 4, 1)
+		mPix := make([]byte, 16)
+		for i := range mPix {
+			mPix[i] = byte(100 + i*8)
+		}
+		shapeAtlas.Put(mSlot, mPix, 4)
+
+		bgraPix := make([]byte, 6*6*4)
+		for i := 0; i < len(bgraPix); i += 4 {
+			bgraPix[i+0] = 30  // B
+			bgraPix[i+1] = 140 // G
+			bgraPix[i+2] = 240 // R
+			bgraPix[i+3] = 255 // A
+		}
+		imgs.Put(1, 6, 6, 24, gpu.FormatBGRA8Premul, bgraPix)
+
+		a8Pix := make([]byte, 4*4)
+		for i := range a8Pix {
+			a8Pix[i] = byte(80 + i*10)
+		}
+		imgs.Put(2, 4, 4, 4, gpu.FormatA8, a8Pix)
+
+		pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.2, 0.4, 0.9, 0.85}})
+		pTint, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.9, 0.7, 0.5, 0.9}})
+
+		sc.Layers().Set(0, scene.LayerDesc{
+			Transform: scene.Transform2D{1, eps, 0, 1, 0, 0},
+			Opacity:   1,
+			Flags:     scene.LayerVisible,
+		})
+		sc.AllocChunk(0, 0, []scene.Primitive{
+			scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(22, 26, 34, 255)),
+			scene.GlyphPrimitive(0, scene.AtlasMask, uint16(gSlot.Page), 8, 8, 6, 6, float32(gSlot.X), float32(gSlot.Y), 6, 6, 0, pInk),
+			scene.GlyphPrimitive(0, scene.AtlasColor, uint16(cSlot.Page), 18, 8, 4, 4, float32(cSlot.X), float32(cSlot.Y), 4, 4, scene.PrimFlagColored, 0),
+			scene.GlyphPrimitive(0, scene.AtlasColor, uint16(sSlot.Page), 26, 8, 4, 4, float32(sSlot.X), float32(sSlot.Y), 4, 4, scene.PrimFlagSubpixel, pInk),
+			scene.ImagePrimitive(0, 1, 34, 8, 6, 6, 0, 0, 1, 1, 0, 0),
+			scene.ImagePrimitive(0, 2, 44, 8, 4, 4, 0, 0, 1, 1, 0, pTint),
+			{
+				Kind:      scene.PrimClipMask,
+				AtlasKind: scene.AtlasShape,
+				Flags:     scene.PrimFlagPremultiplied,
+				LayerID:   0,
+				AuxID:     uint16(mSlot.Page),
+				ParamID:   pInk,
+				Bounds:    [4]float32{8, 20, 4, 4},
+				UVOrRadii: [4]float32{float32(mSlot.X), float32(mSlot.Y), 4, 4},
+			},
+		})
+		return sc, gpu.Resources{
+			MaskAtlas:  maskAtlas,
+			ShapeAtlas: shapeAtlas,
+			ColorAtlas: colorAtlas,
+			Images:     imgs,
+		}
+	}
+
+	sc1, res1 := build(0)
+	sc2, res2 := build(-1e-7)
+	r1to1 := NewRenderer(w, h, 1)
+	rGen := NewRenderer(w, h, 1)
+	defer r1to1.Destroy()
+	defer rGen.Destroy()
+
+	// Seed r1to1.buf with garbage to verify firstOpaqueBackgroundCover overwrites completely.
+	for i := range r1to1.buf {
+		r1to1.buf[i] = 0xAA
+	}
+	if _, err := r1to1.Render(sc1.Compile(image.Rect(0, 0, w, h), 1, 0), res1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rGen.Render(sc2.Compile(image.Rect(0, 0, w, h), 1, 0), res2); err != nil {
+		t.Fatal(err)
+	}
+	a, b := r1to1.Pixels(), rGen.Pixels()
+	for i := range a {
+		d := int(a[i]) - int(b[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > 1 {
+			px := (i / 4) % w
+			py := (i / 4) / w
+			t.Fatalf("1:1 vs general mismatch at (%d,%d) ch %d: 1to1=%d gen=%d", px, py, i%4, a[i], b[i])
+		}
 	}
 }
