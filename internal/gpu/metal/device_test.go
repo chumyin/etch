@@ -148,10 +148,11 @@ func TestB1StagedPrivateAtlasAndResidencyPurge(t *testing.T) {
 	defer slabs.destroy()
 	slabs.prims[0].ensure(dev.mtlDev, 1024)
 
-	purgeBytes, _ := applyResidency(platform.ResidencyHidden, 10, 0, &slabs, store, &atlasSync)
+	var cs callScratch
+	purgeBytes, _ := applyResidency(&cs, platform.ResidencyHidden, 10, 0, &slabs, store, &atlasSync)
 	if purgeBytes == 0 {
 		t.Fatal("expected non-zero purgeable byte count under ResidencyHidden")
 	}
-	applyResidency(platform.ResidencyActive, 11, 0, &slabs, store, &atlasSync)
+	applyResidency(&cs, platform.ResidencyActive, 11, 0, &slabs, store, &atlasSync)
 	_ = image.Rect(0, 0, 4, 4)
 }

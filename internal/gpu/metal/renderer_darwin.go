@@ -258,13 +258,15 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 		r.stencilTex = 0
 		r.readbackBuf.destroy()
 	}
-	pBytes, _ := applyResidency(tier, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
+	pBytes, _ := applyResidency(&r.cs, tier, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
 	r.purgeableAmt = pBytes
 }
 
 // Destroy waits for idle GPU execution and releases all Renderer-owned Metal resources.
 func (r *Renderer) Destroy() {
 	r.waitAllInFlight()
+	releaseObj(r.curDrawable)
+	r.curDrawable = 0
 	releaseObj(r.curCmd)
 	r.curCmd = 0
 	releaseObj(r.offscreenTex)
@@ -297,6 +299,13 @@ func (r *Renderer) endPool(pool uintptr) {
 	runtime.UnlockOSThread()
 }
 
+func (r *Renderer) abortFrame() {
+	r.cs.releaseObj(r.curDrawable)
+	r.curDrawable = 0
+	r.cs.releaseObj(r.curCmd)
+	r.curCmd = 0
+}
+
 // Render encodes atlas sync (B1), UMA buffer updates, backdrop blur (B5),
 // partial damage (B3), and draw batches onto a Metal command buffer.
 func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameStats, error) {
@@ -321,8 +330,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		scale = 1
 	}
 
-	if r.residency == platform.ResidencyHidden || r.residency == platform.ResidencyLowMemory || r.residency == platform.ResidencyTier1B {
-		applyResidency(platform.ResidencyActive, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
+	if r.residency != platform.ResidencyActive {
+		applyResidency(&r.cs, platform.ResidencyActive, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
 		r.residency = platform.ResidencyActive
 		r.purgeableAmt = 0
 	}
@@ -419,6 +428,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			r.curCmd = 0
 			return stats, fmt.Errorf("metal: CAMetalLayer nextDrawable returned nil")
 		}
+		// Retain autoreleased CAMetalDrawable across Render -> Present.
+		r.cs.msg0(drawable, selRetain)
 		r.curDrawable = drawable
 		targetTex = r.cs.msg0(drawable, selTexture)
 	}
@@ -430,8 +441,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 	enc := r.beginRenderPass(cmd, targetTex, loadAction, mtlLoadActionClear)
 	if enc == 0 {
-		r.cs.releaseObj(cmd)
-		r.curCmd = 0
+		r.abortFrame()
 		return stats, fmt.Errorf("metal: failed to begin render encoder")
 	}
 
@@ -447,8 +457,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		clearPSO, err := r.dev.pipeline(psoClear, r.pixelFmt, mtlPixelFormatStencil8)
 		if err != nil {
 			r.cs.msg0(enc, selEndEncoding)
-			r.cs.releaseObj(cmd)
-			r.curCmd = 0
+			r.abortFrame()
 			return stats, err
 		}
 		r.cs.msg1(enc, selSetRenderPipelineState, uintptr(clearPSO))
@@ -503,8 +512,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				p := plan.Primitives[pIdx]
 				r.cs.msg0(enc, selEndEncoding)
 				if err := r.encodeBackdropBlur(cmd, targetTex, p, layer, plan.Params, scale, batchClip); err != nil {
-					r.cs.releaseObj(cmd)
-					r.curCmd = 0
+					r.abortFrame()
 					return stats, err
 				}
 				stats.BlurPasses++
@@ -521,8 +529,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		pso, err := r.dev.pipelineForClass(batch.Shader, r.pixelFmt, mtlPixelFormatStencil8)
 		if err != nil {
 			r.cs.msg0(enc, selEndEncoding)
-			r.cs.releaseObj(cmd)
-			r.curCmd = 0
+			r.abortFrame()
 			return stats, err
 		}
 
@@ -628,6 +635,7 @@ func (r *Renderer) Present(host platform.RenderHost) error {
 	r.curCmd = 0
 	if !r.isOffscreen && r.curDrawable != 0 {
 		r.cs.msg1(cmd, selPresentDrawable, uintptr(r.curDrawable))
+		r.cs.releaseObj(r.curDrawable)
 		r.curDrawable = 0
 	}
 	r.cs.msg0(cmd, selCommit)

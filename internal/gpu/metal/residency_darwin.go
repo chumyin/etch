@@ -12,6 +12,7 @@ import (
 // Returns the total byte footprint currently marked volatile/reclaimable and
 // whether any backed resource returned MTLPurgeableStateEmpty requiring resync.
 func applyResidency(
+	cs *callScratch,
 	tier platform.ResidencyTier,
 	curFrame uint64,
 	activeSlot int,
@@ -23,9 +24,9 @@ func applyResidency(
 	case platform.ResidencyActive:
 		// Restore NonVolatile on all active resources and check for Empty eviction.
 		for i := range maxInFlight {
-			restoreSlabBuf(&slabs.prims[i], slabs, i)
-			restoreSlabBuf(&slabs.layers[i], slabs, i)
-			restoreSlabBuf(&slabs.params[i], slabs, i)
+			restoreSlabBuf(cs, &slabs.prims[i], slabs, i)
+			restoreSlabBuf(cs, &slabs.layers[i], slabs, i)
+			restoreSlabBuf(cs, &slabs.params[i], slabs, i)
 		}
 		for k := range store.atlasPages {
 			for p := range store.atlasPages[k] {
@@ -34,7 +35,7 @@ func applyResidency(
 					continue
 				}
 				ap.volatile = false
-				prev := msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+				prev := cs.msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 				if uint64(prev) == mtlPurgeableStateEmpty {
 					ap.gen = 0
 					needResync = true
@@ -46,7 +47,7 @@ func applyResidency(
 				continue
 			}
 			img.volatile = false
-			prev := msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+			prev := cs.msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 			if uint64(prev) == mtlPurgeableStateEmpty {
 				img.gen = 0
 			}
@@ -72,14 +73,14 @@ func applyResidency(
 			if i == activeSlot {
 				continue
 			}
-			purgeableBytes += markBufVolatile(&slabs.prims[i])
-			purgeableBytes += markBufVolatile(&slabs.layers[i])
-			purgeableBytes += markBufVolatile(&slabs.params[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.prims[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.layers[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.params[i])
 		}
 		for idKey, img := range store.images {
 			if img.tex != 0 && curFrame >= img.lastUsed && curFrame-img.lastUsed >= 60 {
 				if !img.volatile {
-					msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+					cs.msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 					img.volatile = true
 					store.images[idKey] = img
 				}
@@ -91,10 +92,10 @@ func applyResidency(
 	case platform.ResidencyHidden:
 		// Surface occluded/hidden: make all atlases, images, and inactive slabs volatile.
 		for i := range maxInFlight {
-			purgeableBytes += markBufVolatile(&slabs.prims[i])
-			purgeableBytes += markBufVolatile(&slabs.layers[i])
-			purgeableBytes += markBufVolatile(&slabs.params[i])
-			purgeableBytes += markBufVolatile(&store.stageBuf[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.prims[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.layers[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.params[i])
+			purgeableBytes += markBufVolatile(cs, &store.stageBuf[i])
 		}
 		for k := range store.atlasPages {
 			for p := range store.atlasPages[k] {
@@ -103,7 +104,7 @@ func applyResidency(
 					continue
 				}
 				if !ap.volatile {
-					msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+					cs.msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 					ap.volatile = true
 				}
 				purgeableBytes += ap.byteSize
@@ -114,7 +115,7 @@ func applyResidency(
 				continue
 			}
 			if !img.volatile {
-				msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+				cs.msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 				img.volatile = true
 				store.images[idKey] = img
 			}
@@ -126,9 +127,9 @@ func applyResidency(
 		// Aggressive trim: release staging buffers, mark all atlases/images volatile (or drop cold images).
 		for i := range maxInFlight {
 			store.stageBuf[i].destroy()
-			purgeableBytes += markBufVolatile(&slabs.prims[i])
-			purgeableBytes += markBufVolatile(&slabs.layers[i])
-			purgeableBytes += markBufVolatile(&slabs.params[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.prims[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.layers[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.params[i])
 		}
 		for k := range store.atlasPages {
 			for p := range store.atlasPages[k] {
@@ -137,7 +138,7 @@ func applyResidency(
 					continue
 				}
 				if !ap.volatile {
-					msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+					cs.msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 					ap.volatile = true
 				}
 				purgeableBytes += ap.byteSize
@@ -147,8 +148,8 @@ func applyResidency(
 			if img.tex == 0 {
 				continue
 			}
-			msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
-			releaseObj(img.tex)
+			cs.msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
+			cs.releaseObj(img.tex)
 			delete(store.images, idKey)
 			purgeableBytes += img.byteSize
 		}
@@ -157,23 +158,23 @@ func applyResidency(
 	return 0, false
 }
 
-func markBufVolatile(b *umaBuffer) uint64 {
+func markBufVolatile(cs *callScratch, b *umaBuffer) uint64 {
 	if b.buf == 0 {
 		return 0
 	}
 	if !b.volatile {
-		msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+		cs.msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 		b.volatile = true
 	}
 	return b.capBytes
 }
 
-func restoreSlabBuf(b *umaBuffer, slabs *umaSlabRing, slot int) {
+func restoreSlabBuf(cs *callScratch, b *umaBuffer, slabs *umaSlabRing, slot int) {
 	if b.buf == 0 || !b.volatile {
 		return
 	}
 	b.volatile = false
-	prev := msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+	prev := cs.msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 	if uint64(prev) == mtlPurgeableStateEmpty {
 		slabs.slotSynced[slot] = false
 		slabs.slotFullPrim[slot] = true
