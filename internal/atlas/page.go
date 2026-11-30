@@ -50,7 +50,7 @@ type Page struct {
 	top       int
 
 	changeBuf   [maxUploadRects]image.Rectangle
-	changeAreas [maxUploadRects]int
+	changeAreas [maxCoalesceRects]int
 }
 
 func newPage(id PageID, bpp, w, h int, gen uint64, stagingOnly bool) *Page {
@@ -74,13 +74,14 @@ func (p *Page) init(bpp, w, h int, gen uint64, stagingOnly bool) {
 	p.bottom = 0
 	p.top = h
 	p.log = p.log[:0]
+	need := w * h * bpp
 	if stagingOnly {
 		p.Pix = nil
-	} else if cap(p.Pix) >= w*h*bpp {
-		p.Pix = p.Pix[:w*h*bpp]
+	} else if cap(p.Pix) >= need && cap(p.Pix) <= need*2 {
+		p.Pix = p.Pix[:need]
 		clear(p.Pix)
 	} else {
-		p.Pix = make([]byte, w*h*bpp)
+		p.Pix = make([]byte, need)
 	}
 }
 
@@ -218,7 +219,7 @@ func (p *Page) put(x, y, w, h int, src []byte, stride int, stage *stagingRing) {
 			clear(p.Pix[i:][:r.Dx()*bpp])
 		}
 	} else if stage != nil {
-		stage.appendRect(p.ID, r, w, h, bpp, src, stride)
+		stage.appendRect(p.ID, p.gen, r, w, h, bpp, src, stride)
 	}
 
 	p.version++

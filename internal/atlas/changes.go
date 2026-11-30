@@ -46,7 +46,7 @@ func (p *Page) Changes(gen, version uint64) (rects []image.Rectangle, full bool)
 	return coalesceRects(p.changeBuf[:0], &p.changeAreas, tail), false
 }
 
-func coalesceRects(dst []image.Rectangle, areas *[maxUploadRects]int, log []atlasChange) []image.Rectangle {
+func coalesceRects(dst []image.Rectangle, areas *[maxCoalesceRects]int, log []atlasChange) []image.Rectangle {
 	for _, c := range log {
 		r := c.r
 		ra := rectArea(r)
@@ -90,7 +90,7 @@ func coalesceRects(dst []image.Rectangle, areas *[maxUploadRects]int, log []atla
 	return dst
 }
 
-func bestMergePair(rects []image.Rectangle, areas *[maxUploadRects]int) (a, b, waste int) {
+func bestMergePair(rects []image.Rectangle, areas *[maxCoalesceRects]int) (a, b, waste int) {
 	a, b = -1, -1
 	waste = int(^uint(0) >> 1)
 	for i := range rects {

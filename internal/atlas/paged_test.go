@@ -184,3 +184,52 @@ func TestPagedAtlasStagingOnlyAndLazyColor(t *testing.T) {
 		t.Fatalf("BackingBytes after StagingOnly drain = %d, want 0", st.BackingBytes)
 	}
 }
+
+func TestPagedAtlasShrinkFreesBackingAndSkipsStaleUploads(t *testing.T) {
+	// Verify Shrink releases oversized backing slice capacity instead of reslicing it.
+	pa := NewPaged(Options{BPP: 1, InitialSize: 256, MaxPageSize: 256, MaxPages: 1})
+	if _, _, ok := pa.EnsurePageFor(1024, 1024, 1); !ok {
+		t.Fatal("EnsurePageFor(1024, 1024) failed")
+	}
+	if cap(pa.Page(0).Pix) < 1024*1024 {
+		t.Fatalf("expected >= 1MiB cap after EnsurePageFor, got %d", cap(pa.Page(0).Pix))
+	}
+	pa.Shrink(1)
+	if got := cap(pa.Page(0).Pix); got > 256*256*2 {
+		t.Fatalf("Shrink leaked oversized backing cap: %d", got)
+	}
+
+	// Verify DrainUploads skips ops from reclaimed page generations and Shrink releases huge staging cap.
+	st := NewPaged(Options{BPP: 4, InitialSize: 512, MaxPageSize: 512, MaxPages: 1, StagingOnly: true})
+	slot, ok := st.Alloc(200, 200, 1)
+	if !ok {
+		t.Fatal("staging alloc failed")
+	}
+	src := make([]byte, 200*200*4)
+	st.Put(slot, src, 200*4)
+	oldGen := slot.Gen
+	if !st.PinGen(slot.Page, oldGen) {
+		t.Fatal("PinGen with matching generation failed")
+	}
+	if st.PinGen(slot.Page, oldGen+99) || st.UnpinGen(slot.Page, oldGen+99) {
+		t.Fatal("PinGen/UnpinGen accepted mismatched generation")
+	}
+	if !st.UnpinGen(slot.Page, oldGen) {
+		t.Fatal("UnpinGen with matching generation failed")
+	}
+	if _, ok := st.ReclaimColdPage(2); !ok {
+		t.Fatal("ReclaimColdPage failed")
+	}
+	if st.PinGen(slot.Page, oldGen) {
+		t.Fatal("PinGen accepted stale generation after reclaim")
+	}
+	emitted := 0
+	st.DrainUploads(func(Upload) { emitted++ })
+	if emitted != 0 {
+		t.Fatalf("DrainUploads emitted %d stale-generation uploads, want 0", emitted)
+	}
+	st.Shrink(1)
+	if cap(st.stage.buf) > maxRetainedStagingCap {
+		t.Fatalf("Shrink retained oversized staging cap: %d", cap(st.stage.buf))
+	}
+}
