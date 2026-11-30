@@ -55,11 +55,13 @@ func relabelMenus() {
 	if m := App.Menu(); m != nil {
 		backend().SetApplicationMenu(m.snapshot())
 	}
-	for _, w := range Windows() {
-		if w.menu != nil && w.native != nil {
-			w.native.SetMenu(w.menu.snapshot())
+	withWindowsSnapshot(func(list []*Window) {
+		for _, w := range list {
+			if w.menu != nil && w.native != nil {
+				w.native.SetMenu(w.menu.snapshot())
+			}
 		}
-	}
+	})
 	for _, it := range changed {
 		backend().UpdateMenuItem(it)
 	}

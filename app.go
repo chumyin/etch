@@ -208,9 +208,11 @@ func (a *Application) forceStop() {
 // without emitting quit events or asking windows.
 func (a *Application) Exit(code int) {
 	onMain(func() {
-		for _, w := range Windows() {
-			w.destroy()
-		}
+		withWindowsSnapshot(func(list []*Window) {
+			for _, w := range list {
+				w.destroy()
+			}
+		})
 		saveWindowStates()
 		backendExiting()
 	})
@@ -272,12 +274,14 @@ func (a *Application) endSession() {
 	a.quitting = true // the windows closing below do not quit
 	a.stopping = true // a Quit from a listener only asks the loop to stop
 	fire1(&a.onBeforeQuit, &QuitEvent{SessionEnding: true})
-	for _, w := range Windows() {
-		if w.native != nil {
-			fire1(&w.onClose, &CloseEvent{Window: w})
-			w.destroy()
+	withWindowsSnapshot(func(list []*Window) {
+		for _, w := range list {
+			if w.native != nil {
+				fire1(&w.onClose, &CloseEvent{Window: w})
+				w.destroy()
+			}
 		}
-	}
+	})
 	fire1(&a.onWillQuit, &QuitEvent{SessionEnding: true})
 	_ = Clipboard.Flush()
 }

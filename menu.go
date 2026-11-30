@@ -598,11 +598,13 @@ func refreshMenus() {
 		if m := App.Menu(); m != nil {
 			backend().SetApplicationMenu(m.snapshot())
 		}
-		for _, w := range Windows() {
-			if w.menu != nil && w.native != nil {
-				w.native.SetMenu(w.menu.snapshot())
+		withWindowsSnapshot(func(list []*Window) {
+			for _, w := range list {
+				if w.menu != nil && w.native != nil {
+					w.native.SetMenu(w.menu.snapshot())
+				}
 			}
-		}
+		})
 	})
 }
 
@@ -637,9 +639,11 @@ func updateRecentMenus() {
 	}
 	changed := false
 	menus := []*Menu{App.Menu()}
-	for _, w := range Windows() {
-		menus = append(menus, w.menu)
-	}
+	withWindowsSnapshot(func(list []*Window) {
+		for _, w := range list {
+			menus = append(menus, w.menu)
+		}
+	})
 	for _, m := range menus {
 		walkMenu(m, func(it *MenuItem) {
 			if it.Role != RoleOpenRecent {
