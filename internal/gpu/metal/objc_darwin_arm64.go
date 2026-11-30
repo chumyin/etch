@@ -22,6 +22,56 @@ func setLayerDrawableSize(layer id, w, h float64) {
 	fnSetDrawableSize(uintptr(layer), uintptr(selSetDrawableSize), w, h)
 }
 
+func (c *callScratch) setViewport(enc id, vp mtlViewport) {
+	c.viewport = vp
+	c.args[0] = uintptr(enc)
+	c.args[1] = uintptr(selSetViewport)
+	c.args[2] = uintptr(unsafe.Pointer(&c.viewport))
+	purego.SyscallN(msgSendAddr, c.args[:3]...)
+}
+
+func (c *callScratch) setScissor(enc id, sc mtlScissorRect) {
+	c.scissor = sc
+	c.args[0] = uintptr(enc)
+	c.args[1] = uintptr(selSetScissorRect)
+	c.args[2] = uintptr(unsafe.Pointer(&c.scissor))
+	purego.SyscallN(msgSendAddr, c.args[:3]...)
+}
+
+func (c *callScratch) blitCopyBufferToTexture(blit, srcBuf id, srcOff, srcBPR, srcBPI uint64, sz mtlSize, dstTex id, dstSlice, dstLevel uint64, origin mtlOrigin) {
+	c.size = sz
+	c.origin = origin
+	c.args[0] = uintptr(blit)
+	c.args[1] = uintptr(selCopyFromBufferToTexture)
+	c.args[2] = uintptr(srcBuf)
+	c.args[3] = uintptr(srcOff)
+	c.args[4] = uintptr(srcBPR)
+	c.args[5] = uintptr(srcBPI)
+	c.args[6] = uintptr(unsafe.Pointer(&c.size))
+	c.args[7] = uintptr(dstTex)
+	c.args[8] = uintptr(dstSlice)
+	c.args[9] = uintptr(dstLevel)
+	c.args[10] = uintptr(unsafe.Pointer(&c.origin))
+	purego.SyscallN(msgSendAddr, c.args[:11]...)
+}
+
+func (c *callScratch) blitCopyTextureToBuffer(blit, srcTex id, srcSlice, srcLevel uint64, origin mtlOrigin, sz mtlSize, dstBuf id, dstOff, dstBPR, dstBPI uint64) {
+	c.origin = origin
+	c.size = sz
+	c.args[0] = uintptr(blit)
+	c.args[1] = uintptr(selCopyFromTextureToBuffer)
+	c.args[2] = uintptr(srcTex)
+	c.args[3] = uintptr(srcSlice)
+	c.args[4] = uintptr(srcLevel)
+	c.args[5] = uintptr(unsafe.Pointer(&c.origin))
+	c.args[6] = uintptr(unsafe.Pointer(&c.size))
+	c.args[7] = uintptr(dstBuf)
+	c.args[8] = uintptr(dstOff)
+	c.args[9] = uintptr(dstBPR)
+	c.args[10] = uintptr(dstBPI)
+	purego.SyscallN(msgSendAddr, c.args[:11]...)
+}
+
 func setRenderViewport(enc id, vp mtlViewport) {
 	// MTLViewport is 48B (> 16B, 6 doubles > 4 HFA limit): passed by pointer on AAPCS64.
 	purego.SyscallN(msgSendAddr, uintptr(enc), uintptr(selSetViewport), uintptr(unsafe.Pointer(&vp)))

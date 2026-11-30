@@ -225,6 +225,7 @@ type gpuImageTex struct {
 
 type stagedUploadStore struct {
 	mtlDev id
+	cs     callScratch
 
 	stageBuf     [maxInFlight]umaBuffer
 	retiredBufs  []id // released once command buffer finishes or next Reset
@@ -284,14 +285,14 @@ func (s *stagedUploadStore) beginFrame(cmd id, slotIdx int) {
 
 func (s *stagedUploadStore) endBlitIfOpen() {
 	if s.activeBlit != 0 {
-		msg0(s.activeBlit, selEndEncoding)
+		s.cs.msg0(s.activeBlit, selEndEncoding)
 		s.activeBlit = 0
 	}
 }
 
 func (s *stagedUploadStore) ensureBlit() id {
 	if s.activeBlit == 0 && s.activeCmd != 0 {
-		s.activeBlit = msg0(s.activeCmd, selBlitCommandEncoder)
+		s.activeBlit = s.cs.msg0(s.activeCmd, selBlitCommandEncoder)
 	}
 	return s.activeBlit
 }
@@ -383,7 +384,7 @@ func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, 
 	if blit == 0 {
 		return
 	}
-	blitCopyBufferToTexture(
+	s.cs.blitCopyBufferToTexture(
 		blit,
 		buf, off, uint64(rowBytes), totalBytes,
 		mtlSize{W: uint64(rw), H: uint64(rh), D: 1},
@@ -477,7 +478,7 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 		}
 	}
 	if blit := s.ensureBlit(); blit != 0 {
-		blitCopyBufferToTexture(
+		s.cs.blitCopyBufferToTexture(
 			blit,
 			buf, off, uint64(rowBytes), totalBytes,
 			mtlSize{W: uint64(entry.Width), H: uint64(entry.Height), D: 1},

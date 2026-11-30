@@ -25,8 +25,8 @@ var (
 	fnMTLCreateSystemDefaultDevice func() uintptr
 	fnDispatchDataCreate           func(buffer unsafe.Pointer, size uintptr, queue, destructor uintptr) uintptr
 	fnDispatchRelease              func(obj uintptr)
-	fnPoolPush                     func() uintptr
-	fnPoolPop                      func(pool uintptr)
+	poolPushAddr                   uintptr
+	poolPopAddr                    uintptr
 
 	fnSetClearColor func(obj, sel uintptr, r, g, b, a float64)
 	fnMsgSendPtr    func(obj, sel uintptr) unsafe.Pointer
@@ -150,7 +150,7 @@ var (
 	selSetUsage                         sel
 	selSetStorageMode                   sel
 
-	selDescriptor                       sel
+	selRenderPassDescriptor             sel
 	selSetVertexFunction                sel
 	selSetFragmentFunction              sel
 	selSetStencilAttachmentPixelFormat  sel
@@ -256,8 +256,8 @@ func init() {
 	purego.RegisterFunc(&fnMTLCreateSystemDefaultDevice, mustDlsym(libMetal, "MTLCreateSystemDefaultDevice"))
 	purego.RegisterFunc(&fnDispatchDataCreate, mustDlsym(libSystem, "dispatch_data_create"))
 	purego.RegisterFunc(&fnDispatchRelease, mustDlsym(libSystem, "dispatch_release"))
-	purego.RegisterFunc(&fnPoolPush, mustDlsym(libObjc, "objc_autoreleasePoolPush"))
-	purego.RegisterFunc(&fnPoolPop, mustDlsym(libObjc, "objc_autoreleasePoolPop"))
+	poolPushAddr = mustDlsym(libObjc, "objc_autoreleasePoolPush")
+	poolPopAddr = mustDlsym(libObjc, "objc_autoreleasePoolPop")
 	purego.RegisterFunc(&fnSetClearColor, msgSendAddr)
 	purego.RegisterFunc(&fnMsgSendPtr, msgSendAddr)
 
@@ -297,7 +297,7 @@ func init() {
 	selSetUsage = objc.RegisterName("setUsage:")
 	selSetStorageMode = objc.RegisterName("setStorageMode:")
 
-	selDescriptor = objc.RegisterName("descriptor")
+	selRenderPassDescriptor = objc.RegisterName("renderPassDescriptor")
 	selSetVertexFunction = objc.RegisterName("setVertexFunction:")
 	selSetFragmentFunction = objc.RegisterName("setFragmentFunction:")
 	selSetStencilAttachmentPixelFormat = objc.RegisterName("setStencilAttachmentPixelFormat:")
@@ -454,4 +454,89 @@ func goString(cstr unsafe.Pointer) string {
 
 func setClearColor(att id, r, g, b, a float64) {
 	fnSetClearColor(uintptr(att), uintptr(selSetClearColor), r, g, b, a)
+}
+
+// callScratch holds preallocated argument and geometry storage inside a
+// Renderer / upload store so hot-path ObjC/Metal dispatch performs zero Go heap
+// allocations even under purego.SyscallN's //go:uintptrescapes semantics.
+type callScratch struct {
+	args     [12]uintptr
+	viewport mtlViewport
+	scissor  mtlScissorRect
+	origin   mtlOrigin
+	size     mtlSize
+	region   mtlRegion
+}
+
+func (c *callScratch) poolPush() uintptr {
+	r, _, _ := purego.SyscallN(poolPushAddr)
+	return r
+}
+
+func (c *callScratch) poolPop(pool uintptr) {
+	c.args[0] = pool
+	purego.SyscallN(poolPopAddr, c.args[:1]...)
+}
+
+func (c *callScratch) msg0(obj id, s sel) id {
+	c.args[0] = uintptr(obj)
+	c.args[1] = uintptr(s)
+	r, _, _ := purego.SyscallN(msgSendAddr, c.args[:2]...)
+	return id(r)
+}
+
+func (c *callScratch) msg1(obj id, s sel, a1 uintptr) id {
+	c.args[0] = uintptr(obj)
+	c.args[1] = uintptr(s)
+	c.args[2] = a1
+	r, _, _ := purego.SyscallN(msgSendAddr, c.args[:3]...)
+	return id(r)
+}
+
+func (c *callScratch) msg2(obj id, s sel, a1, a2 uintptr) id {
+	c.args[0] = uintptr(obj)
+	c.args[1] = uintptr(s)
+	c.args[2] = a1
+	c.args[3] = a2
+	r, _, _ := purego.SyscallN(msgSendAddr, c.args[:4]...)
+	return id(r)
+}
+
+func (c *callScratch) msg3(obj id, s sel, a1, a2, a3 uintptr) id {
+	c.args[0] = uintptr(obj)
+	c.args[1] = uintptr(s)
+	c.args[2] = a1
+	c.args[3] = a2
+	c.args[4] = a3
+	r, _, _ := purego.SyscallN(msgSendAddr, c.args[:5]...)
+	return id(r)
+}
+
+func (c *callScratch) msg5(obj id, s sel, a1, a2, a3, a4, a5 uintptr) id {
+	c.args[0] = uintptr(obj)
+	c.args[1] = uintptr(s)
+	c.args[2] = a1
+	c.args[3] = a2
+	c.args[4] = a3
+	c.args[5] = a4
+	c.args[6] = a5
+	r, _, _ := purego.SyscallN(msgSendAddr, c.args[:7]...)
+	return id(r)
+}
+
+func (c *callScratch) releaseObj(obj id) {
+	if obj != 0 {
+		c.msg0(obj, selRelease)
+	}
+}
+
+func (c *callScratch) clearZero(att id) {
+	// MTLClearColor(0,0,0,0) has zero bits in both float and integer registers.
+	c.args[0] = uintptr(att)
+	c.args[1] = uintptr(selSetClearColor)
+	c.args[2] = 0
+	c.args[3] = 0
+	c.args[4] = 0
+	c.args[5] = 0
+	purego.SyscallN(msgSendAddr, c.args[:6]...)
 }
