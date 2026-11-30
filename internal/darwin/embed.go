@@ -53,15 +53,54 @@ func (s *surface) EmbedView(view uintptr) (platform.EmbeddedView, error) {
 // nsWindowBelow is NSWindowBelow, for addSubview:positioned:relativeTo:.
 const nsWindowBelow = ^uintptr(0)
 
+func viewPlacementEqual(a, b platform.ViewPlacement) bool {
+	return a.View == b.View &&
+		a.Frame == b.Frame &&
+		a.Clip == b.Clip &&
+		a.Width == b.Width &&
+		a.Height == b.Height &&
+		a.Radii == b.Radii &&
+		a.Opacity == b.Opacity &&
+		slices.Equal(a.Covers, b.Covers)
+}
+
 // PlaceViews shows the window's embedded views where the content shows
 // them, in its paint order under the surface, and hides the others.
 func (s *surface) PlaceViews(views []platform.ViewPlacement) {
 	host := s.w
-	if host.closed {
+	if host == nil || host.closed {
 		return
 	}
-	s.placed = append(s.placed[:0], views...)
-	height := msgRect(host.view, sel("bounds")).Size.Height
+	if s.placedInit && len(s.placed) == 0 && len(views) == 0 {
+		return
+	}
+	var height float64
+	if host.view != 0 {
+		height = msgRect(host.view, sel("bounds")).Size.Height
+	}
+	if s.placedInit && len(s.placed) == len(views) && height == s.placedHeight && slices.EqualFunc(s.placed, views, viewPlacementEqual) {
+		return
+	}
+	if len(views) == 0 {
+		clear(s.placed)
+		s.placed = s.placed[:0]
+	} else {
+		prevLen := len(s.placed)
+		s.placed = append(s.placed[:0], views...)
+		for i := range s.placed {
+			if len(s.placed[i].Covers) > 0 {
+				s.placed[i].Covers = slices.Clone(s.placed[i].Covers)
+			}
+		}
+		if len(views) < prevLen {
+			clear(s.placed[len(views):prevLen])
+		}
+	}
+	s.placedHeight = height
+	s.placedInit = true
+	if len(views) == 0 && len(host.embeddedViews) == 0 {
+		return
+	}
 	shown := make([]*window, 0, len(views))
 	withPool(func() {
 		for _, p := range views {

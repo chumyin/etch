@@ -16,7 +16,6 @@ import (
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 
-	"github.com/ekesti/etch/internal/pacing"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/transfer"
 )
@@ -56,27 +55,6 @@ var (
 	cgEventGetIntegerValueField func(event uintptr, field uint32) int64
 	kbGetLayoutType             func(keyboardType int16) uint32
 	lmGetKbdType                func() uint8
-
-	// caPass counts the passes of the main run loop, past Core Animation's
-	// commit of each: frames drawn in the same pass go into the same
-	// transaction. Only the passes after a frame are counted (armPass):
-	// a frame's pass is all updateLayer compares.
-	caPass uint64 = 1
-	// caPassArmed tells that an observer will count the end of this pass.
-	caPassArmed bool
-	// caPassCallout is the observer's callback, made once (purego callbacks
-	// are never freed), and observerCreate and addObserver what arms it.
-	caPassCallout  uintptr
-	observerCreate func(alloc uintptr, activities uint, repeats bool, order int, callout, ctx uintptr) uintptr
-	addObserver    func(rl, observer, mode uintptr)
-)
-
-const (
-	cfRunLoopBeforeWaiting = 1 << 5
-	cfRunLoopExit          = 1 << 7
-	// caCommitOrder is the order of Core Animation's observer committing
-	// the transaction of each pass of the run loop.
-	caCommitOrder = 2000000
 )
 
 func loadSurface() {
@@ -103,31 +81,6 @@ func loadSurface() {
 			caPassArmed = false
 		})
 	})
-}
-
-// armPass has the end of this pass of the main run loop counted (caPass),
-// once: a frame drawn in it calls it.
-//
-// 🔴 The observer is not left on the run loop, and that is what keeps an idle
-// window idle. Its callout is Go, so every pass it sees enters Go from the
-// run loop: the main thread takes a P and wakes another thread, and sysmon
-// stays awake polling. AppKit's launch measurement wakes the main run loop
-// some 70 times a second for as long as an app runs, so a repeating
-// observer turned an idle window into 2,000 context switches a second, four
-// times a web view's, where a one-shot one armed by frames costs nothing
-// once they stop.
-func armPass() {
-	if caPassArmed || caPassCallout == 0 {
-		return
-	}
-	o := observerCreate(0, cfRunLoopBeforeWaiting|cfRunLoopExit, false, caCommitOrder+1, caPassCallout, 0)
-	if o == 0 {
-		return
-	}
-	addObserver(cfRunLoopGetMain(), o, kCFRunLoopCommonModes)
-	// The run loop holds it until it fires, and lets it go then.
-	cfRelease(o)
-	caPassArmed = true
 }
 
 type surface struct {
@@ -208,9 +161,17 @@ type surface struct {
 	accessScratch   accessScratch
 	dataDrag        *macDataSource
 	dragOperation   transfer.Operation
+	// Host presentation, opacity, residency, and compositor state (surface_host.go).
+	opaque       bool
+	opaqueSet    bool
+	residency    platform.ResidencyTier
+	compState    platform.CompositorState
+	compAccepted bool
 	// placed are where the content shows the window's embedded views under
 	// it (embed.go).
-	placed []platform.ViewPlacement
+	placed       []platform.ViewPlacement
+	placedHeight float64
+	placedInit   bool
 }
 
 func (w *window) createSurface(content NSRect) {
@@ -274,7 +235,14 @@ func (s *surface) destroy() {
 		send(s.link, "invalidate")
 		release(s.link)
 		s.link = 0
+		s.linkRunning = false
 	}
+	if s.metal != 0 {
+		release(s.metal)
+		s.metal = 0
+	}
+	s.compState.Reset()
+	s.compAccepted = false
 	s.destroyAccess()
 	send(s.view, "removeTrackingArea:", uintptr(s.tracking))
 	release(s.tracking)
@@ -289,275 +257,6 @@ func (w *window) Surface() platform.Surface {
 		return nil
 	}
 	return w.surface
-}
-
-func (s *surface) Native() platform.SurfaceNative {
-	return platform.SurfaceNative{View: uintptr(s.view), Layer: uintptr(send(s.view, "layer"))}
-}
-
-// ShowsMaterial reports whether the window has a material, whose effect
-// view, behind the surface, shows where its frames are transparent.
-func (s *surface) ShowsMaterial() bool { return s.w.effect != 0 || s.w.popover != 0 }
-
-func (s *surface) scale() float64 {
-	if f := msgFloat(s.w.win, sel("backingScaleFactor")); f > 0 {
-		return f
-	}
-	return 1
-}
-
-func (s *surface) Size() (float64, float64, float64) {
-	b := msgRect(s.view, sel("bounds"))
-	return b.Size.Width, b.Size.Height, s.scale()
-}
-
-func (s *surface) Caps() platform.HostCaps {
-	caps := platform.CapEmbeddedViews | platform.CapCompositorTree | platform.CapMetalLayer
-	if s.link != 0 {
-		caps |= platform.CapDisplayLink | platform.CapFrameRateControl
-	}
-	if s.WideGamut() {
-		caps |= platform.CapWideGamut
-	}
-	if s.ShowsMaterial() {
-		caps |= platform.CapVibrancy
-	}
-	return caps
-}
-
-func (s *surface) RequestFrame(urgency platform.FrameUrgency) {
-	if s.w.closed {
-		return
-	}
-	if pacing.Uncapped {
-		s.frameSoon()
-		return
-	}
-	if s.link != 0 && sendBool(s.w.win, "isVisible") {
-		switch {
-		case s.linkRunning:
-			s.due = true
-		case (urgency == platform.FrameImmediate || time.Since(s.lastFrame) > 2*s.refresh()) && (s.visible() || !s.drawn):
-			s.drawSoon()
-		default:
-			s.due, s.linkRunning = true, true
-			send(s.link, "setPaused:", 0)
-		}
-		return
-	}
-	if s.timing {
-		return
-	}
-	delay := s.refresh() - time.Since(s.lastFrame)
-	if urgency == platform.FrameImmediate || delay <= 0 {
-		s.drawSoon()
-		return
-	}
-	s.timing = true
-	withPool(func() {
-		t := msgTimer(class("NSTimer"), sel("timerWithTimeInterval:target:selector:userInfo:repeats:"), delay.Seconds(), s.view, sel("etchTimer:"), 0, false)
-		send(send(class("NSRunLoop"), "mainRunLoop"), "addTimer:forMode:", uintptr(t), kCFRunLoopCommonModes)
-	})
-}
-
-// frameSoon draws a frame in the run loop's next pass, from a timer that
-// fires at once, for frames uncapped (ETCH_UNCAPPED): the next frame
-// starts as soon as the last was drawn, rather than at the display link's
-// next tick, and only while frames are asked for. The pass handles the
-// input that came meanwhile first. The backend's queue (drawSoon) would
-// draw it in this pass instead, and the next in it too, as the queue runs
-// until it is empty: input would wait for the frames to stop. The frame
-// is paced, so that the content leaves it to draw while the renderer
-// fetches the drawable of the next (FrameNow), rather than wait for it on
-// the main thread, which keeps each a frame of its own.
-func (s *surface) frameSoon() {
-	if s.timing {
-		return
-	}
-	s.timing = true
-	withPool(func() {
-		t := msgTimer(class("NSTimer"), sel("timerWithTimeInterval:target:selector:userInfo:repeats:"), 0, s.view, sel("etchTimer:"), 0, false)
-		send(send(class("NSRunLoop"), "mainRunLoop"), "addTimer:forMode:", uintptr(t), kCFRunLoopCommonModes)
-	})
-}
-
-// FirstFrame tells that the content's first frame reached the surface.
-func (s *surface) FirstFrame() { s.drawn = true }
-
-func (s *surface) SetResidency(tier platform.ResidencyTier) {}
-func (s *surface) SetBackground(c platform.Color)          {}
-func (s *surface) SetOpaque(opaque bool)                   {}
-
-var (
-	_ platform.RenderHost        = (*surface)(nil)
-	_ platform.Surface           = (*surface)(nil)
-	_ platform.DefinitionSurface = (*surface)(nil)
-)
-
-// drawSoon draws a frame in this pass of the run loop, from the backend's
-// queue, before Core Animation commits the pass's transaction, rather than
-// when AppKit displays the view: AppKit displays views in a run loop
-// observer, committing the transaction, and a frame drawn there runs the
-// app's code, as a button's Clicked, inside it. CFRunLoop runs no observer
-// again while it is in it, so a modal panel or sheet the code shows, and
-// waits for (Dialog.Open), runs a run loop of its own in which AppKit
-// displays nothing and Core Animation commits nothing: the panel never
-// shows, and runModal gives up, or the sheet never ends (#883). Only
-// frames AppKit asks for, as a resize's, which must draw with the
-// window's change, draw there (updateLayer).
-//
-// A frame drawn while one waits, as AppKit's display of the view draws
-// the first frame of a window ordered in, drew what that one would, which
-// then draws nothing; one asked for after it, as once the window shows
-// (SurfaceShown), still draws: the frame waiting draws it, rather than
-// none, which would stop what moves for good.
-func (s *surface) drawSoon() {
-	s.soonAfter = s.lastFrame
-	if s.soon {
-		return
-	}
-	s.soon = true
-	s.w.b.post(func() {
-		s.soon = false
-		// A frame drawn since the last ask, as a resize's, drew what
-		// this one would.
-		if s.w.b.surfaceOf(s.view) != s || s.lastFrame != s.soonAfter {
-			return
-		}
-		if s.link != 0 && s.resized && s.presentsWithTransaction() {
-			// A frame for a new size after one presented with the
-			// transaction, drawn in a pass of its own, does not show
-			// (updateLayer): the link's next tick draws it.
-			s.lastFrame = time.Now()
-			s.RequestFrame(platform.FramePaced)
-			return
-		}
-		s.frameNow(false)
-	})
-}
-
-// SetFrameRate has the display link tick fps times a second, or at the
-// display's rate for 0: on a ProMotion display, the display then refreshes
-// as often, while nothing else on it asks for more. Without a display
-// link, the timer goes on at the display's rate, and package ui draws only
-// the frames due.
-func (s *surface) SetFrameRate(fps float64) {
-	if s.link == 0 {
-		return
-	}
-	r := caFrameRateRange{} // CAFrameRateRangeDefault: the display's
-	if fps > 0 {
-		f := float32(fps)
-		r = caFrameRateRange{Minimum: f, Maximum: f, Preferred: f}
-	}
-	msgSetRateRange(s.link, sel("setPreferredFrameRateRange:"), r)
-}
-
-// FrameNow draws a frame at once, for one the display link's tick left to
-// draw until the renderer had a drawable.
-func (s *surface) FrameNow() {
-	if !s.w.closed {
-		s.frameNow(false)
-	}
-}
-
-// frameNow draws a frame now, rather than when AppKit displays the view
-// (or as it does), which would cost a pass of its display cycle and a
-// commit of Core Animation's transaction for each frame: the renderer
-// presents frames that change nothing else as soon as drawn. The display
-// link's frames are paced by it.
-//
-// The content draws a paced frame it leaves to draw later once the
-// display can take it (FrameNow), and the link keeps running meanwhile
-// (deferred). Any frame it draws instead, paced or not, as a resize's,
-// draws what the one left would have, and the content draws that one no
-// more: deferred holds only while the last frame sent was left.
-func (s *surface) frameNow(paced bool) {
-	s.resized = false
-	s.framePass = caPass
-	armPass()
-	s.lastFrame = time.Now()
-	s.maybeRetireAccess()
-	s.deferred = s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Paced: paced, Timestamp: platform.MonotonicNow()}) && paced
-}
-
-// presentsWithTransaction reports whether the GPU renderer's CAMetalLayer
-// presents with Core Animation's transaction (internal/gpu/metal), as it
-// does the frames that change it: the frame drawn last then takes a
-// drawable until the transaction commits.
-func (s *surface) presentsWithTransaction() bool {
-	l := s.metalLayer()
-	return l != 0 && sendBool(l, "presentsWithTransaction")
-}
-
-// metalLayer returns the GPU renderer's CAMetalLayer, or nil without one.
-func (s *surface) metalLayer() id {
-	if s.metal != 0 {
-		return s.metal
-	}
-	sublayers := send(send(s.view, "layer"), "sublayers")
-	metalLayer := uintptr(class("CAMetalLayer"))
-	for i := range sendInt(sublayers, "count") {
-		if l := send(sublayers, "objectAtIndex:", uintptr(i)); sendBool(l, "isKindOfClass:", metalLayer) {
-			s.metal = l
-			return l
-		}
-	}
-	return 0
-}
-
-// Occluded reports whether nothing of the window shows on screen: hidden,
-// minimized, on another space or covered by other windows, which still
-// get display link ticks.
-func (s *surface) Occluded() bool { return !s.visible() }
-
-// visible reports whether some of the window shows on screen.
-func (s *surface) visible() bool {
-	const occlusionStateVisible = 1 << 1
-	return sendInt(s.w.win, "occlusionState")&occlusionStateVisible != 0
-}
-
-// refresh returns the time between two refreshes of the window's display.
-func (s *surface) refresh() time.Duration {
-	fps := 60
-	if r := int(s.RefreshRate()); r > 0 {
-		fps = max(r, 30)
-	}
-	return time.Second / time.Duration(fps)
-}
-
-// RefreshRate returns the most frames a second the window's screen shows,
-// as ProMotion displays vary it.
-func (s *surface) RefreshRate() float64 {
-	if screen := send(s.w.win, "screen"); screen != 0 && respondsTo(screen, "maximumFramesPerSecond") {
-		return float64(sendInt(screen, "maximumFramesPerSecond"))
-	}
-	return 0
-}
-
-// WideGamut reports whether the window's screen shows Display P3's colors,
-// outside the sRGB gamut, as the screens of recent Macs do.
-func (s *surface) WideGamut() bool {
-	const displayGamutP3 = 2 // NSDisplayGamutP3
-	screen := send(s.w.win, "screen")
-	return screen != 0 && respondsTo(screen, "canRepresentDisplayGamut:") && byte(send(screen, "canRepresentDisplayGamut:", displayGamutP3)) != 0
-}
-
-func (s *surface) PresentPixels(pix []byte, stride, width, height int) {
-	if width <= 0 || height <= 0 || stride < width*4 || len(pix) < stride*(height-1)+width*4 {
-		return
-	}
-	n := min(len(pix), stride*height)
-	data, _, _ := purego.SyscallN(cfDataCreate, 0, uintptr(unsafe.Pointer(&pix[0])), uintptr(n))
-	provider, _, _ := purego.SyscallN(cgProviderCreate, data)
-	const bitmapInfo = 2 | 2<<12 // premultiplied alpha first, 32-bit little endian: BGRA
-	img, _, _ := purego.SyscallN(cgImageCreate, uintptr(width), uintptr(height), 8, 32, uintptr(stride), cgColorSpaceSRGB, bitmapInfo, provider, 0, 0, 0)
-	layer := send(s.view, "layer")
-	msgSetFloat(layer, sel("setContentsScale:"), s.scale())
-	send(layer, "setContents:", img)
-	purego.SyscallN(cgImageRelease, img)
-	purego.SyscallN(cgProviderRelease, provider)
-	cfRelease(data)
 }
 
 var cursorSelectors = map[platform.Cursor]string{
@@ -1165,84 +864,33 @@ func registerSurfaceClass() {
 		method("mouseDownCanMoveWindow", func(self id, _ objc.SEL) bool { return false }),
 		method("wantsUpdateLayer", func(self id, _ objc.SEL) bool { return true }),
 		method("updateLayer", func(self id, _ objc.SEL) {
-			s := b().surfaceOf(self)
-			if s == nil {
-				return
+			if s := b().surfaceOf(self); s != nil {
+				s.handleUpdateLayer()
 			}
-			// AppKit displays the view again before Core Animation commits
-			// the frame drawn in this pass, as while the trackpad scrolls.
-			// The next refresh draws it: as one just drew, not at once.
-			//
-			// A frame for a new size, after one presented with the
-			// transaction, waits for the next refresh too, in whatever
-			// pass. In this pass, it would wait a second for a drawable,
-			// the layer's two being taken until the commit. In a later
-			// one, as AppKit displays the view once the window server
-			// resized the window, it is presented with the transaction
-			// too, and does not show, even tens of milliseconds after the
-			// last: the window keeps that one, stretched to its new size,
-			// and later frames, the same as the lost one, draw nothing
-			// (#1044). A window resized from its view hits it, as
-			// the frame that resizes it presents its old size with the
-			// transaction, and so does one resized right after a frame
-			// that changed the layer, as the first after an idle while.
-			// Drawn from the display link's tick, it shows.
-			//
-			// A frame for a new size after one presented at once, as
-			// those of the display link's ticks are, draws at once, or the
-			// layer would stretch the last one meanwhile. A window in a
-			// live resize, as zooming animates it, displays the view for
-			// each of its sizes within one pass of the run loop,
-			// committing each: those frames draw at once too.
-			if send(self, "inLiveResize") == 0 && (s.resized && s.presentsWithTransaction() || !s.resized && s.framePass == caPass) {
-				s.lastFrame = time.Now()
-				s.RequestFrame(platform.FramePaced)
-				return
-			}
-			s.frameNow(false)
 		}),
 		method("etchTick:", func(self id, _ objc.SEL, link id) {
 			s := b().surfaceOf(self)
-			if s == nil || !s.due && !s.deferred {
-				// No frame was asked for since the last refresh, nor
-				// does the content wait to draw the last one.
+			if s == nil {
 				send(link, "setPaused:", 1)
-				if s != nil {
-					s.linkRunning = false
-				}
 				return
 			}
-			s.due = false
-			if sendBool(send(self, "layer"), "needsDisplay") {
-				// AppKit displays the view in this pass, as after a
-				// resize (the view's needsDisplay tells nothing): the
-				// frame shows with the window's changes then.
-				return
-			}
-			s.frameNow(true)
+			s.handleDisplayLinkTick(link)
 		}),
 		method("etchTimer:", func(self id, _ objc.SEL, timer id) {
 			// A closed window's view lives until its timer fires.
 			if s := b().surfaceOf(self); s != nil {
-				s.timing = false
-				// Uncapped, the content may leave the frame to draw
-				// once the renderer can (frameSoon).
-				s.frameNow(pacing.Uncapped)
+				s.handleTimerTick()
 			}
 		}),
 		method("setFrameSize:", func(self id, cmd objc.SEL, size NSSize) {
 			sendSuperSize(self, "EtchSurfaceView", cmd, size)
 			if s := b().surfaceOf(self); s != nil {
-				s.resized = true
-				s.send(platform.SurfaceEvent{Kind: platform.SurfaceResize})
-				send(self, "setNeedsDisplay:", 1)
+				s.handleResize()
 			}
 		}),
 		method("viewDidChangeBackingProperties", func(self id, _ objc.SEL) {
 			if s := b().surfaceOf(self); s != nil {
-				s.resized = true
-				s.send(platform.SurfaceEvent{Kind: platform.SurfaceResize})
-				send(self, "setNeedsDisplay:", 1)
+				s.handleResize()
 			}
 		}),
 		method("becomeFirstResponder", func(self id, _ objc.SEL) bool {
