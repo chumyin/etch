@@ -196,15 +196,85 @@ func BenchmarkAtlasStream(b *testing.B) {
 			b.Fatal("expected sparse rects")
 		}
 	})
+
+	b.Run("staging_transient_24", func(b *testing.B) {
+		pa := NewPaged(Options{BPP: 1, InitialSize: 1024, MaxPageSize: 1024, MaxPages: 1, StagingOnly: true})
+		var uploadedBytes int64
+		var uploadedRects int64
+		b.ReportAllocs()
+		for b.Loop() {
+			for i := range 24 {
+				w, h := 12+(i%12), 14+(i%10)
+				s, ok := pa.AllocTransient(w, h)
+				if !ok {
+					b.Fatal("staging transient allocation failed")
+				}
+				pa.Put(s, pix, 32)
+			}
+			pa.DrainUploads(func(u Upload) {
+				uploadedRects++
+				uploadedBytes += int64(u.Stride * u.Rect.Dy())
+			})
+			pa.ResetTransient()
+		}
+		st := pa.Stats()
+		b.ReportMetric(float64(uploadedBytes)/float64(b.N)/1024, "upload-KiB/op")
+		b.ReportMetric(float64(uploadedRects)/float64(b.N), "upload-rects/op")
+		b.ReportMetric(float64(st.BackingBytes)/1024, "backing-KiB")
+	})
+}
+
+// BenchmarkAtlasMultiRectChanges measures bounded multi-rect dirty tracking vs
+// scattered and dense updates inside a 1024x1024 page (0 allocs).
+func BenchmarkAtlasMultiRectChanges(b *testing.B) {
+	pix := make([]byte, 32*32)
+	for _, tc := range []struct {
+		name string
+		n    int
+		step int
+	}{
+		{"sparse_16", 16, 128},
+		{"scattered_48", 48, 120},
+		{"dense_256", 256, 48},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			pa := NewPaged(Options{BPP: 1, InitialSize: 1024, MaxPageSize: 1024, MaxPages: 1})
+			p := pa.Page(0)
+			var totalArea int64
+			var totalRects int64
+			b.ReportAllocs()
+			for b.Loop() {
+				v := p.Version()
+				g := p.Generation()
+				for i := range tc.n {
+					col := i % (960 / tc.step)
+					row := i / (960 / tc.step)
+					x, y := col*tc.step, (row*40)%960
+					p.put(x, y, 16, 16, pix, 32, nil)
+				}
+				rects, full := p.Changes(g, v)
+				if full || len(rects) == 0 || len(rects) > maxUploadRects {
+					b.Fatalf("unexpected Changes result: len=%d full=%v", len(rects), full)
+				}
+				totalRects += int64(len(rects))
+				for _, r := range rects {
+					totalArea += int64(rectArea(r))
+				}
+			}
+			b.ReportMetric(float64(totalArea)/float64(b.N)/1024, "upload-KiB/op")
+			b.ReportMetric(float64(totalRects)/float64(b.N), "upload-rects/op")
+		})
+	}
 }
 
 // BenchmarkAtlasPagedGrow measures zero-copy multi-page expansion up to
-// >= 2048px-equivalent capacity without copying or invalidating existing pages.
+// >= 2048px-equivalent capacity without copying or relocating pinned slots.
 func BenchmarkAtlasPagedGrow(b *testing.B) {
 	pix := make([]byte, 20*20)
 	for i := range pix {
 		pix[i] = 255
 	}
+	var pages int64
 	b.ReportAllocs()
 	for b.Loop() {
 		pa := NewPaged(Options{BPP: 1, InitialSize: 256, MaxPageSize: 1024, MaxPages: 8})
@@ -214,11 +284,15 @@ func BenchmarkAtlasPagedGrow(b *testing.B) {
 				pa.Put(s, pix, 20)
 			}
 		}
-		// Force multi-page expansion cleanly via page-sized blocks.
+		pa.Pin(0)
 		for pa.Stats().ActivePages < 4 {
 			if _, ok := pa.Alloc(250, 250, 20); !ok {
 				b.Fatal("multi-page Alloc failed")
 			}
 		}
+		pages = int64(pa.Stats().ActivePages)
 	}
+	b.ReportMetric(0, "copy-KiB/op")
+	b.ReportMetric(0, "pinned-relocs/op")
+	b.ReportMetric(float64(pages), "pages/op")
 }

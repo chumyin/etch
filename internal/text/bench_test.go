@@ -3,6 +3,7 @@ package text
 import (
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -326,4 +327,87 @@ func BenchmarkLayoutZoomSweep(b *testing.B) {
 	if lines == 0 {
 		b.Fatal("expected laid out lines")
 	}
+}
+
+func BenchmarkGlyphRetained(b *testing.B) {
+	b.Run("hit", func(b *testing.B) {
+		s := newSystem()
+		l := s.Layout(Params{Text: "Retained GPU glyph batch benchmarks for steady frames", Style: Style{Size: 14}})
+		gs := l.Lines[0].Glyphs
+		for _, g := range gs {
+			_ = s.GlyphRetained(g.Font, g.ID, 2, 0, false)
+		}
+		b.ReportAllocs()
+		for b.Loop() {
+			for _, g := range gs {
+				_ = s.GlyphRetained(g.Font, g.ID, 2, 0, false)
+			}
+		}
+	})
+
+	b.Run("hit_locked", func(b *testing.B) {
+		s := newSystem()
+		l := s.Layout(Params{Text: "Retained GPU glyph batch benchmarks for steady frames", Style: Style{Size: 14}})
+		gs := l.Lines[0].Glyphs
+		for _, g := range gs {
+			_ = s.GlyphRetained(g.Font, g.ID, 2, 0, false)
+		}
+		b.ReportAllocs()
+		for b.Loop() {
+			s.Lock()
+			for _, g := range gs {
+				_ = s.GlyphRetainedLocked(g.Font, g.ID, 2, 0, false)
+			}
+			s.Unlock()
+		}
+	})
+
+	b.Run("shared_pool", func(b *testing.B) {
+		pool := NewAtlasPool(AtlasPoolOptions{})
+		s1 := NewWithPool(pool)
+		s2 := NewWithPool(pool)
+		l := s1.Layout(Params{Text: "Shared multi-window AtlasPool glyphs", Style: Style{Size: 14}})
+		gs := l.Lines[0].Glyphs
+		for _, g := range gs {
+			_ = s1.GlyphRetained(g.Font, g.ID, 2, 0, false)
+		}
+		b.ReportAllocs()
+		for b.Loop() {
+			s2.Lock()
+			for _, g := range gs {
+				_ = s2.GlyphRetainedLocked(g.Font, g.ID, 2, 0, false)
+			}
+			s2.Unlock()
+		}
+	})
+}
+
+func BenchmarkConcurrentLayoutAndRaster(b *testing.B) {
+	s := newSystem()
+	p := Params{Text: "The quick brown fox jumps over the lazy dog while rasterizing warm glyphs.", Style: Style{Size: 14}, Width: 260}
+	l := s.Layout(p)
+	gs := l.Lines[0].Glyphs
+	for _, g := range gs {
+		_ = s.GlyphRetained(g.Font, g.ID, 2, 0, false)
+	}
+	var role atomic.Uint32
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		id := role.Add(1)
+		if id&1 == 0 {
+			for pb.Next() {
+				s.mu.Lock()
+				s.layout(p)
+				s.mu.Unlock()
+			}
+			return
+		}
+		for pb.Next() {
+			s.Lock()
+			for _, g := range gs {
+				_ = s.GlyphRetainedLocked(g.Font, g.ID, 2, 0, false)
+			}
+			s.Unlock()
+		}
+	})
 }
