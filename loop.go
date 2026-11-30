@@ -135,6 +135,9 @@ func onMain(fn func()) {
 
 // onMainValue is onMain for functions returning a value.
 func onMainValue[T any](fn func() T) T {
+	if isMainThread() {
+		return fn()
+	}
 	var v T
 	onMain(func() { v = fn() })
 	return v

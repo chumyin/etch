@@ -78,6 +78,41 @@ func BenchmarkWindowTitle(b *testing.B) {
 	}
 }
 
+// BenchmarkWindowQueries measures main-thread native property getters routed
+// through window.get and onMainValue.
+func BenchmarkWindowQueries(b *testing.B) {
+	w := NewWindow(WindowOptions{Title: "Etch Window", Hidden: true})
+	b.Cleanup(w.Destroy)
+
+	b.Run("is_visible/main_thread", func(b *testing.B) {
+		onMain(func() {
+			var count int
+			b.ReportAllocs()
+			for b.Loop() {
+				if !w.IsVisible() {
+					count++
+				}
+			}
+			if count == 0 {
+				b.Fatal("expected hidden window")
+			}
+		})
+	})
+
+	b.Run("corner_radius/main_thread", func(b *testing.B) {
+		onMain(func() {
+			var sum float64
+			b.ReportAllocs()
+			for b.Loop() {
+				sum += w.CornerRadius() + 1
+			}
+			if sum == 0 {
+				b.Fatal("expected non-zero accumulation")
+			}
+		})
+	})
+}
+
 // BenchmarkThemeQueries measures repeated Theme.IsDark and Theme.Preferences
 // reads from both worker goroutines and the main UI thread.
 func BenchmarkThemeQueries(b *testing.B) {

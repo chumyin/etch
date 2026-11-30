@@ -85,6 +85,9 @@ var (
 
 // OnMainValue runs fn on the main thread and returns its result.
 func OnMainValue[T any](fn func() T) T {
+	if IsMainThread() {
+		return fn()
+	}
 	var v T
 	OnMain(func() { v = fn() })
 	return v

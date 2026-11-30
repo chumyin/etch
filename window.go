@@ -670,24 +670,35 @@ func (w *Window) Parent() *Window { return w.parent }
 // do runs fn with the native window on the main thread, unless the window
 // has been destroyed.
 func (w *Window) do(fn func(n platform.Window)) {
-	onMain(func() {
-		w.settleShow()
-		if w.native != nil {
-			fn(w.native)
-		}
-	})
+	if isMainThread() {
+		w.doNow(fn)
+		return
+	}
+	onMain(func() { w.doNow(fn) })
+}
+
+func (w *Window) doNow(fn func(n platform.Window)) {
+	w.settleShow()
+	if w.native != nil {
+		fn(w.native)
+	}
 }
 
 // get is do for functions returning a value.
 func get[T any](w *Window, fn func(n platform.Window) T) T {
-	return onMainValue(func() T {
-		w.settleShow()
-		if w.native == nil {
-			var zero T
-			return zero
-		}
-		return fn(w.native)
-	})
+	if isMainThread() {
+		return getNow(w, fn)
+	}
+	return onMainValue(func() T { return getNow(w, fn) })
+}
+
+func getNow[T any](w *Window, fn func(n platform.Window) T) T {
+	w.settleShow()
+	if w.native == nil {
+		var zero T
+		return zero
+	}
+	return fn(w.native)
 }
 
 // settleShow shows the window that NewWindow left to show on the main

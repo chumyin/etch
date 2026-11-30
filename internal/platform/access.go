@@ -228,31 +228,28 @@ func (d *AccessDelta) applyMetadata(out *AccessTree) {
 }
 
 // AccessNode is an element of an AccessTree.
+// Fields are ordered to avoid unnecessary alignment padding.
 type AccessNode struct {
-	// ID identifies the element from frame to frame.
-	ID uint64
-	// Parent is the index of the parent node in AccessTree.Nodes, -1 for
-	// the elements at the top.
-	Parent int
-	// ParentID identifies the parent node by stable ID in AccessDelta updates
-	// (0 for top-level nodes).
-	ParentID uint64
-	Role     AccessRole
-	// Label names the element; Value is its value, as the text of a text
-	// field, for elements that have one.
-	Label, Value string
 	// Bounds is the element's visible box, in DIPs relative to the
 	// surface.
 	Bounds RectF
-	States AccessStates
 	// Min, Max and Now are the range and the value of a slider or a
 	// progress bar; Now is below Min for progress of unknown length. Step
 	// is how far an increment moves the value, 0 for none.
 	Min, Max, Now, Step float64
-	// SelStart and SelEnd are the selection of a text field, in runes,
-	// and Placeholder what it shows while empty.
-	SelStart, SelEnd int
-	Placeholder      string
+	// ID identifies the element from frame to frame.
+	ID uint64
+	// ParentID identifies the parent node by stable ID in AccessDelta updates
+	// (0 for top-level nodes).
+	ParentID uint64
+	// Parent is the index of the parent node in AccessTree.Nodes, -1 for
+	// the elements at the top.
+	Parent int
+	// Label names the element; Value is its value, as the text of a text
+	// field, for elements that have one.
+	Label, Value string
+	// Placeholder is what a text field shows while empty.
+	Placeholder string
 	// Description tells more about the element than its name, as help
 	// text read after it: a field's description and its error, or a
 	// tooltip.
@@ -261,15 +258,38 @@ type AccessNode struct {
 	// ARIA's aria-keyshortcuts, written as the platform's menus write
 	// them ("⌘K" on macOS, "Ctrl+K" elsewhere), separated by spaces.
 	KeyShortcuts string
+	// RoleDescription is what screen readers read for the element's role
+	// in place of its own, as "carousel" for a group or "slide" for a tab
+	// panel: ARIA's aria-roledescription. "" reads the role.
+	RoleDescription string
+	// Controls are the IDs of the nodes whose content or presence the
+	// element controls, as the region a disclosure button opens: ARIA's
+	// aria-controls.
+	Controls []uint64
+	// DescribedBy are the IDs of the nodes whose text describes the
+	// element, as a hint below a field, which Description holds: ARIA's
+	// aria-describedby. ErrorMessage are those of the nodes holding the
+	// message of an element that is AccessInvalid, whose text Description
+	// starts with: ARIA's aria-errormessage, given only while invalid.
+	DescribedBy, ErrorMessage []uint64
+	// View is the embedded view the node stands for, if any.
+	View EmbeddedView
+	// TextRuns are the formats of the runes of a text field's Value, as a
+	// rich text editor's: runs in order, from rune Start to End, that
+	// screen readers read as bold, italic, links and headings. Runes no
+	// run holds take the text's default font. Empty for plain text.
+	TextRuns []AccessTextRun
+	// LineBoxes are where the lines of a text field's Value in view
+	// show, as a code editor lays them out, in the order of the lines:
+	// assistive technology finds where a range of the text is by them
+	// (RangeBounds). Empty for a field that gives none, whose
+	// Bounds then stand for any range.
+	LineBoxes []AccessLineBox
+	// SelStart and SelEnd are the selection of a text field, in runes.
+	SelStart, SelEnd int
 	// Level is how deep an item of a tree is, or the rank of a heading,
 	// from 1; 0 for other nodes.
 	Level int
-	// Current says which item the element is the current one of, as the
-	// page the user is on.
-	Current AccessCurrent
-	// AutoComplete says what the suggestions of a text field or a combo
-	// box complete as the user types, as ARIA's aria-autocomplete.
-	AutoComplete AccessAutoComplete
 	// PosInSet is the place of an item in its set, from 1, and SetSize
 	// the size of the set, 0 when not given: a list's rows say which of
 	// all they are, whether or not the others are built, and the list how
@@ -288,38 +308,19 @@ type AccessNode struct {
 	// The cell after one spanning columns in its row is in the column
 	// after those it covers.
 	RowSpan, ColSpan int
+	States           AccessStates
+	Role             AccessRole
+	// Current says which item the element is the current one of, as the
+	// page the user is on.
+	Current AccessCurrent
+	// AutoComplete says what the suggestions of a text field or a combo
+	// box complete as the user types, as ARIA's aria-autocomplete.
+	AutoComplete AccessAutoComplete
 	// Actions are the actions the element takes in AccessAction events.
 	Actions AccessActions
-	// RoleDescription is what screen readers read for the element's role
-	// in place of its own, as "carousel" for a group or "slide" for a tab
-	// panel: ARIA's aria-roledescription. "" reads the role.
-	RoleDescription string
-	// Controls are the IDs of the nodes whose content or presence the
-	// element controls, as the region a disclosure button opens: ARIA's
-	// aria-controls.
-	Controls []uint64
-	// DescribedBy are the IDs of the nodes whose text describes the
-	// element, as a hint below a field, which Description holds: ARIA's
-	// aria-describedby. ErrorMessage are those of the nodes holding the
-	// message of an element that is AccessInvalid, whose text Description
-	// starts with: ARIA's aria-errormessage, given only while invalid.
-	DescribedBy, ErrorMessage []uint64
 	// HasPopup is the kind of popup the element opens, as ARIA's
 	// aria-haspopup.
 	HasPopup AccessPopup
-	// View is the embedded view the node stands for, if any.
-	View EmbeddedView
-	// TextRuns are the formats of the runes of a text field's Value, as a
-	// rich text editor's: runs in order, from rune Start to End, that
-	// screen readers read as bold, italic, links and headings. Runes no
-	// run holds take the text's default font. Empty for plain text.
-	TextRuns []AccessTextRun
-	// LineBoxes are where the lines of a text field's Value in view
-	// show, as a code editor lays them out, in the order of the lines:
-	// assistive technology finds where a range of the text is by them
-	// (RangeBounds). Empty for a field that gives none, whose
-	// Bounds then stand for any range.
-	LineBoxes []AccessLineBox
 }
 
 // AccessLineBox is where a line of the Value of a text field shows
@@ -340,21 +341,21 @@ type AccessLineBox struct {
 // AccessTextRun is a run of the Value of a text field with formats of its
 // own (AccessNode.TextRuns).
 type AccessTextRun struct {
-	// Start and End are the run's runes of Value.
-	Start, End int
 	// Family is its font's family, "" for the system's; Size its size in
 	// DIPs, 0 for the text's; Weight from 100 to 900, 0 for 400.
-	Family                           string
-	Size                             float32
-	Weight                           int
-	Italic, Underline, Strikethrough bool
-	// Color and Background are RGBA, transparent where unset.
-	Color, Background [4]uint8
+	Family string
 	// Link is the URL the run links to.
 	Link string
+	// Start and End are the run's runes of Value.
+	Start, End int
+	Weight     int
 	// Heading is the level of the heading the run is in, from 1, 0 in a
 	// body paragraph.
 	Heading int
+	Size    float32
+	// Color and Background are RGBA, transparent where unset.
+	Color, Background              [4]uint8
+	Italic, Underline, Strikethrough bool
 }
 
 // AccessRole is the kind of an element of an AccessTree.
