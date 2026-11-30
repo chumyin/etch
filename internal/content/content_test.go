@@ -36,11 +36,15 @@ func TestConnDirtyCoalescing(t *testing.T) {
 }
 
 func TestEnvMasks(t *testing.T) {
-	if EnvAll != (EnvTheme | EnvIntl | EnvTitleBar | EnvActive | EnvContentCorners | EnvVibrancy) {
-		t.Fatalf("EnvAll = %#x does not equal the union of all masks", uint16(EnvAll))
+	wantAll := EnvTheme | EnvIntl | EnvTitleBar | EnvActive | EnvContentCorners | EnvVibrancy | EnvScale | EnvWideGamut | EnvRefreshPeriod | EnvOccluded | EnvFocused | EnvAccessibility | EnvWindowButtons
+	if EnvAll != wantAll {
+		t.Fatalf("EnvAll = %#x does not equal the union of all masks %#x", uint32(EnvAll), uint32(wantAll))
 	}
 	if EnvTheme&EnvIntl != 0 {
-		t.Fatalf("EnvTheme (%#x) overlaps EnvIntl (%#x)", uint16(EnvTheme), uint16(EnvIntl))
+		t.Fatalf("EnvTheme (%#x) overlaps EnvIntl (%#x)", uint32(EnvTheme), uint32(EnvIntl))
+	}
+	if DirtyAll&(DirtyPaint|DirtyMotion) != (DirtyPaint | DirtyMotion) {
+		t.Fatalf("DirtyAll = %#x missing DirtyPaint/DirtyMotion", uint8(DirtyAll))
 	}
 }
 

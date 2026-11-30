@@ -253,11 +253,19 @@ func (w *Window) SetMinimumSize(width, height int) {
 	w.do(func(n platform.Window) { n.SetMinimumSize(platform.Size{Width: width, Height: height}) })
 }
 
+// MinSize implements content.WindowHost.
+func (w *Window) MinSize(width, height int) { w.SetMinimumSize(width, height) }
+
 // SetMaximumSize limits how large the window can be resized; 0 means no
 // limit.
 func (w *Window) SetMaximumSize(width, height int) {
 	w.do(func(n platform.Window) { n.SetMaximumSize(platform.Size{Width: width, Height: height}) })
 }
+
+// MaxSize implements content.WindowHost.
+func (w *Window) MaxSize(width, height int) { w.SetMaximumSize(width, height) }
+
+var _ content.WindowHost = (*Window)(nil)
 
 // SetResizable sets whether the user can resize the window.
 func (w *Window) SetResizable(v bool) { w.do(func(n platform.Window) { n.SetResizable(v) }) }

@@ -304,8 +304,9 @@ type Window struct {
 	background *background
 	// vibrancyTint is VibrancyTint, if any. Main thread only.
 	vibrancyTint *background
-	// hiddenTitleBar is a TitleBarStyle that hides the title bar. Main thread only.
-	hiddenTitleBar bool
+	// hiddenTitleBar is a TitleBarStyle that hides the title bar; hideWindowButtons mirrors WindowOptions. Main thread only.
+	hiddenTitleBar    bool
+	hideWindowButtons bool
 	menu           *Menu
 	// thumbButtons and thumbClick track Windows taskbar thumbnail buttons when set via desktop.SetThumbBar.
 	thumbButtons []platform.ThumbButton
@@ -474,6 +475,7 @@ func newWindow(opts WindowOptions, bg, tint *background, flyout *flyoutOptions) 
 		w.fit = flyout.fit
 	}
 	w.hiddenTitleBar = !opts.Frameless && (opts.TitleBarStyle == TitleBarHidden || opts.TitleBarStyle == TitleBarHiddenInset)
+	w.hideWindowButtons = opts.HideWindowButtons
 	popts := w.platformOptions(&opts)
 	popts.BackgroundColor = w.backgroundColor()
 	popts.Surface = opts.Content != nil

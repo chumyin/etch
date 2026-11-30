@@ -19,7 +19,7 @@ type Region struct {
 
 // EnvMask identifies which fields of Env changed in an EnvChanged callback
 // so L1/L2 can skip layout or shaping on visual-only updates.
-type EnvMask uint16
+type EnvMask uint32
 
 const (
 	EnvDark EnvMask = 1 << iota
@@ -33,10 +33,17 @@ const (
 	EnvActive
 	EnvContentCorners
 	EnvVibrancy
+	EnvScale
+	EnvWideGamut
+	EnvRefreshPeriod
+	EnvOccluded
+	EnvFocused
+	EnvAccessibility
+	EnvWindowButtons
 
 	EnvTheme = EnvDark | EnvPreferences | EnvUIFont | EnvFontRendering
 	EnvIntl  = EnvLocale | EnvRegion | EnvRightToLeft
-	EnvAll   = EnvTheme | EnvIntl | EnvTitleBar | EnvActive | EnvContentCorners | EnvVibrancy
+	EnvAll   = EnvTheme | EnvIntl | EnvTitleBar | EnvActive | EnvContentCorners | EnvVibrancy | EnvScale | EnvWideGamut | EnvRefreshPeriod | EnvOccluded | EnvFocused | EnvAccessibility | EnvWindowButtons
 )
 
 // DirtyScope classifies what changed in a window's Content so updates can
@@ -49,7 +56,9 @@ const (
 	DirtyLayout DirtyScope = 1 << 1
 	DirtyTree   DirtyScope = 1 << 2
 	DirtyAccess DirtyScope = 1 << 3
-	DirtyAll               = DirtyParam | DirtyLayout | DirtyTree | DirtyAccess
+	DirtyPaint  DirtyScope = 1 << 4
+	DirtyMotion DirtyScope = 1 << 5
+	DirtyAll               = DirtyParam | DirtyLayout | DirtyTree | DirtyAccess | DirtyPaint | DirtyMotion
 )
 
 // WindowHost is the typed host window interface exposed on Conn.Window.
@@ -61,22 +70,40 @@ type WindowHost interface {
 	Invalidate()
 	Update(fn func())
 	SetTitle(title string)
+	MinSize(w, h int)
+	MaxSize(w, h int)
+	SetSize(w, h int)
+	Center()
+	Focus()
+	Minimize()
+	Maximize()
+	Restore()
+	IsMaximized() bool
+	SetFullScreen(bool)
+	IsFullScreen() bool
 }
 
 // Env captures reactive window and desktop environment state pushed to
 // content so frame builds read plain values without per-frame closures.
 type Env struct {
-	Dark           bool
-	Preferences    platform.Preferences
-	Locale         string
-	Region         Region
-	RightToLeft    bool
-	UIFont         string
-	FontRendering  platform.FontRendering
-	TitleBar       platform.TitleBar
-	Active         bool
-	ContentCorners float64
-	ShowsMaterial  bool
+	Dark              bool
+	Preferences       platform.Preferences
+	Locale            string
+	Region            Region
+	RightToLeft       bool
+	UIFont            string
+	FontRendering     platform.FontRendering
+	TitleBar          platform.TitleBar
+	Active            bool
+	Focused           bool
+	Occluded          bool
+	AccessibilityOn   bool
+	HideWindowButtons bool
+	WideGamut         bool
+	Scale             float64
+	RefreshPeriod     time.Duration
+	ContentCorners    float64
+	ShowsMaterial     bool
 }
 
 // Conn is a window's side of the connection. Package etch fills it before

@@ -141,6 +141,12 @@ func (h *windowHandler) Focused() {
 	windows.Unlock()
 	focusCount++
 	h.w.focusKnown, h.w.focusedAt = true, focusCount
+	if c := h.w.conn.Load(); c != nil && !c.Env.Focused {
+		c.Env.Focused = true
+		if c.EnvChanged != nil {
+			c.EnvChanged(c.Env, content.EnvFocused)
+		}
+	}
 	scheduleActive()
 	fire(&h.w.onFocus)
 }
@@ -151,6 +157,12 @@ func (h *windowHandler) Blurred() {
 		windows.focused = nil
 	}
 	windows.Unlock()
+	if c := h.w.conn.Load(); c != nil && c.Env.Focused {
+		c.Env.Focused = false
+		if c.EnvChanged != nil {
+			c.EnvChanged(c.Env, content.EnvFocused)
+		}
+	}
 	scheduleActive()
 	fire(&h.w.onBlur)
 }
@@ -178,10 +190,28 @@ func (w *Window) refreshContentCorners() {
 	}
 }
 
-func (h *windowHandler) Resized()   { h.w.stateChanged(); h.w.placeFlyouts(); fire(&h.w.onResize) }
-func (h *windowHandler) Moved()     { h.w.stateChanged(); h.w.placeFlyouts(); fire(&h.w.onMove) }
-func (h *windowHandler) Minimized() { h.w.stateChanged(); fire(&h.w.onMinimize) }
-func (h *windowHandler) Restored()  { h.w.stateChanged(); fire(&h.w.onRestore) }
+func (h *windowHandler) Resized() {
+	h.w.stateChanged()
+	h.w.placeFlyouts()
+	h.w.syncSurfaceEnv()
+	fire(&h.w.onResize)
+}
+func (h *windowHandler) Moved() {
+	h.w.stateChanged()
+	h.w.placeFlyouts()
+	h.w.syncSurfaceEnv()
+	fire(&h.w.onMove)
+}
+func (h *windowHandler) Minimized() {
+	h.w.stateChanged()
+	h.w.syncSurfaceEnv()
+	fire(&h.w.onMinimize)
+}
+func (h *windowHandler) Restored() {
+	h.w.stateChanged()
+	h.w.syncSurfaceEnv()
+	fire(&h.w.onRestore)
+}
 func (h *windowHandler) Maximized() {
 	h.w.stateChanged()
 	h.w.refreshContentCorners()

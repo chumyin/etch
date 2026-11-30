@@ -771,8 +771,31 @@ func (appHandler) ThemeChanged() {
 	contentThemeChanged()
 	Theme.changed()
 }
-func (appHandler) MemoryWarning()   { fire(&App.onMemoryWarning) }
-func (appHandler) DisplaysChanged() { Screen.changed() }
+func (appHandler) MemoryWarning() {
+	fire(&App.onMemoryWarning)
+	ev := platform.SurfaceEvent{Kind: platform.SurfaceLowMemory, Timestamp: platform.MonotonicNow()}
+	withWindowsSnapshot(func(list []*Window) {
+		for _, w := range list {
+			if w.native == nil {
+				continue
+			}
+			if s := w.native.Surface(); s != nil {
+				s.SetResidency(platform.ResidencyLowMemory)
+			}
+			if w.content {
+				(&windowHandler{w}).dispatchSurfaceEvent(ev)
+			}
+		}
+	})
+}
+func (appHandler) DisplaysChanged() {
+	Screen.changed()
+	withWindowsSnapshot(func(list []*Window) {
+		for _, w := range list {
+			w.syncSurfaceEnv()
+		}
+	})
+}
 func (appHandler) LocaleChanged()   { App.localeChangedFromSystem() }
 func (appHandler) PowerEvent(event string) {
 	if host.PowerEvent != nil {

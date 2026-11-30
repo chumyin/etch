@@ -103,7 +103,7 @@ func (w *Window) fitBeforeShow() {
 	if c == nil || c.Fit == nil {
 		return
 	}
-	if w.invalidating.Load() {
+	if w.invalidating.Swap(false) {
 		// Invalidate asked for a frame that has yet to be asked for.
 		w.contentChanged()
 	}

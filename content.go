@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/platform"
@@ -30,27 +31,31 @@ func (w *Window) attachContent(ct Content) {
 	th := backend().Theme()
 	prefs := th.Preferences()
 	Theme.cachePreferences(prefs)
+	_, _, scale := s.Size()
+	refreshPeriod := surfaceRefreshPeriod(s)
+	focused := w.native != nil && w.native.IsFocused()
 	conn := &content.Conn{
 		Surface: s,
 		Host:    s,
 		Window:  w,
 		Env: content.Env{
-			Dark:          Theme.readDark(),
-			Preferences:   prefs,
-			Locale:        App.Locale(),
-			Region:        App.Region(),
-			RightToLeft:   appRightToLeft(),
-			UIFont:        th.UIFont(),
-			FontRendering: th.FontRendering(),
-			TitleBar: func() platform.TitleBar {
-				if !w.hiddenTitleBar || w.native == nil {
-					return platform.TitleBar{}
-				}
-				return w.native.TitleBar()
-			}(),
-			Active:         w.active,
-			ContentCorners: w.contentCorners(),
-			ShowsMaterial:  s.ShowsMaterial(),
+			Dark:              Theme.readDark(),
+			Preferences:       prefs,
+			Locale:            App.Locale(),
+			Region:            App.Region(),
+			RightToLeft:       appRightToLeft(),
+			UIFont:            th.UIFont(),
+			FontRendering:     th.FontRendering(),
+			TitleBar:          w.envTitleBar(),
+			Active:            w.active,
+			Focused:           focused,
+			Occluded:          s.Occluded(),
+			HideWindowButtons: w.hideWindowButtons,
+			WideGamut:         s.WideGamut(),
+			Scale:             scale,
+			RefreshPeriod:     refreshPeriod,
+			ContentCorners:    w.contentCorners(),
+			ShowsMaterial:     s.ShowsMaterial(),
 		},
 		Clipboard:      backend().Clipboard(),
 		StartDataDrag:  w.startDataDrag,
@@ -188,10 +193,71 @@ func (w *Window) Invalidate() {
 
 // Update runs fn on the main thread and coalesces a rebuild of the Content.
 func (w *Window) Update(fn func()) {
+	if fn == nil {
+		return
+	}
 	postMain(func() {
 		fn()
 		w.MarkDirty(content.DirtyTree)
 	})
+}
+
+func (w *Window) envTitleBar() platform.TitleBar {
+	if !w.hiddenTitleBar || w.native == nil {
+		return platform.TitleBar{}
+	}
+	return w.native.TitleBar()
+}
+
+func surfaceRefreshPeriod(s platform.Surface) time.Duration {
+	if s == nil {
+		return 0
+	}
+	if hz := s.RefreshRate(); hz > 0 && !math.IsInf(hz, 0) {
+		return time.Duration(float64(time.Second) / hz)
+	}
+	return 0
+}
+
+// syncSurfaceEnv updates Surface-derived reactive fields in Conn.Env and notifies EnvChanged on diff.
+func (w *Window) syncSurfaceEnv() {
+	c := w.conn.Load()
+	if c == nil || w.native == nil {
+		return
+	}
+	s := w.native.Surface()
+	if s == nil {
+		return
+	}
+	var mask content.EnvMask
+	_, _, scale := s.Size()
+	if scale > 0 && c.Env.Scale != scale {
+		c.Env.Scale = scale
+		mask |= content.EnvScale
+	}
+	if wg := s.WideGamut(); c.Env.WideGamut != wg {
+		c.Env.WideGamut = wg
+		mask |= content.EnvWideGamut
+	}
+	if rp := surfaceRefreshPeriod(s); rp != c.Env.RefreshPeriod {
+		c.Env.RefreshPeriod = rp
+		mask |= content.EnvRefreshPeriod
+	}
+	if occ := s.Occluded(); c.Env.Occluded != occ {
+		c.Env.Occluded = occ
+		mask |= content.EnvOccluded
+	}
+	if tb := w.envTitleBar(); c.Env.TitleBar != tb {
+		c.Env.TitleBar = tb
+		mask |= content.EnvTitleBar
+	}
+	if r := w.contentCorners(); c.Env.ContentCorners != r {
+		c.Env.ContentCorners = r
+		mask |= content.EnvContentCorners
+	}
+	if mask != 0 && c.EnvChanged != nil {
+		c.EnvChanged(c.Env, mask)
+	}
 }
 
 // contentChanged asks the Content for a frame built anew, on the main
@@ -259,6 +325,38 @@ func (h *windowHandler) dispatchSurfaceEvent(ev platform.SurfaceEvent) platform.
 	c := h.w.conn.Load()
 	if c == nil || c.Event == nil {
 		return platform.OutcomeIgnored
+	}
+	switch ev.Kind {
+	case platform.SurfaceShown:
+		if c.Env.Occluded {
+			c.Env.Occluded = false
+			if c.EnvChanged != nil {
+				c.EnvChanged(c.Env, content.EnvOccluded)
+			}
+		}
+	case platform.SurfaceHidden:
+		if !c.Env.Occluded {
+			c.Env.Occluded = true
+			if c.EnvChanged != nil {
+				c.EnvChanged(c.Env, content.EnvOccluded)
+			}
+		}
+	case platform.AccessibilityOn:
+		if !c.Env.AccessibilityOn {
+			c.Env.AccessibilityOn = true
+			if c.EnvChanged != nil {
+				c.EnvChanged(c.Env, content.EnvAccessibility)
+			}
+		}
+	case platform.AccessibilityOff:
+		if c.Env.AccessibilityOn {
+			c.Env.AccessibilityOn = false
+			if c.EnvChanged != nil {
+				c.EnvChanged(c.Env, content.EnvAccessibility)
+			}
+		}
+	case platform.SurfaceResize:
+		h.w.syncSurfaceEnv()
 	}
 	if out := c.Event(ev); out.Consumed() {
 		return out

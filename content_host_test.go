@@ -368,3 +368,48 @@ func TestRenderHostCompositorTreeSync(t *testing.T) {
 		}
 	})
 }
+
+func TestMemoryWarningFanOutAndWindowHostEnv(t *testing.T) {
+	var lowMemCount int
+	var envMasks []content.EnvMask
+	var gotEnv content.Env
+	ct := &hostTestContent{
+		onEvent: func(ev platform.SurfaceEvent) platform.EventOutcome {
+			if ev.Kind == platform.SurfaceLowMemory {
+				lowMemCount++
+				return platform.OutcomeHandled
+			}
+			return platform.OutcomeIgnored
+		},
+	}
+	w, fw := testWindow(t, WindowOptions{Hidden: true, HideWindowButtons: true, Content: ct})
+	w.Update(nil) // nil fn guard must not panic or post
+	fs := fw.FakeSurface()
+
+	onMain(func() {
+		ct.conn.EnvChanged = func(env content.Env, mask content.EnvMask) {
+			gotEnv = env
+			envMasks = append(envMasks, mask)
+		}
+		if !ct.conn.Env.HideWindowButtons {
+			t.Fatal("Env.HideWindowButtons = false, want true")
+		}
+		if ct.conn.Window == nil || ct.conn.Window.ID() != w.ID() {
+			t.Fatalf("Conn.Window ID mismatch")
+		}
+		ct.conn.Window.MinSize(100, 80)
+		ct.conn.Window.MaxSize(800, 600)
+		fs.Send(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+		if !gotEnv.AccessibilityOn || !slices.Contains(envMasks, content.EnvAccessibility) {
+			t.Fatalf("AccessibilityOn did not push EnvAccessibility: env=%+v masks=%v", gotEnv, envMasks)
+		}
+		appHandler{}.MemoryWarning()
+	})
+
+	if lowMemCount != 1 {
+		t.Fatalf("SurfaceLowMemory fan-out count = %d, want 1", lowMemCount)
+	}
+	if fs.Residency() != platform.ResidencyLowMemory {
+		t.Fatalf("FakeSurface Residency after MemoryWarning = %v, want ResidencyLowMemory", fs.Residency())
+	}
+}
