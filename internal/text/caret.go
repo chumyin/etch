@@ -3,6 +3,7 @@ package text
 import (
 	"cmp"
 	"slices"
+	"sort"
 )
 
 // Affinity chooses the preceding or following logical text at a boundary.
@@ -28,7 +29,7 @@ type caretStop struct {
 	arrival int
 }
 
-func (l *Layout) graphemeBoundaries() []int {
+func (l *Layout) graphemeBoundariesLocked() []int {
 	if l.boundaries == nil {
 		var b Boundaries
 		b.Reset(l.Runes)
@@ -40,15 +41,27 @@ func (l *Layout) graphemeBoundaries() []int {
 // NextGrapheme returns the end of the grapheme starting at or containing rune
 // index i, reusing cached grapheme boundaries on the layout.
 func (l *Layout) NextGrapheme(i int) int {
-	return nextGraphemeOffset(l.graphemeBoundaries(), i, len(l.Runes))
+	mu := l.lazyLocker()
+	mu.Lock()
+	b := l.graphemeBoundariesLocked()
+	mu.Unlock()
+	return nextGraphemeOffset(b, i, len(l.Runes))
 }
 
 func (l *Layout) visualStops(li int) []caretStop {
+	mu := l.lazyLocker()
+	mu.Lock()
+	stops := l.visualStopsLocked(li)
+	mu.Unlock()
+	return stops
+}
+
+func (l *Layout) visualStopsLocked(li int) []caretStop {
 	line := &l.Lines[li]
 	if line.stops != nil {
 		return line.stops
 	}
-	l.graphemeBoundaries()
+	l.graphemeBoundariesLocked()
 	lineLen := line.End - line.Start + 1
 	// Pack grapheme-boundary presence and visited bits into one byte per offset
 	// so the glyph scan checks boundaries in O(1) without per-glyph binary searches.
@@ -147,13 +160,16 @@ func (l *Layout) CaretAt(p CaretPosition) (x, y, h float32) {
 	}
 	p.Index = max(0, min(p.Index, len(l.Runes)))
 	li := l.caretLine(p)
-	l.visualStops(li)
+	mu := l.lazyLocker()
+	mu.Lock()
+	l.visualStopsLocked(li)
 	line := &l.Lines[li]
 	i := max(0, min(p.Index-line.Start, len(line.carets)-1))
 	x = line.carets[i]
 	if p.Affinity == Upstream {
 		x = line.upstream[i]
 	}
+	mu.Unlock()
 	return x, line.Y, line.Height
 }
 
@@ -162,16 +178,30 @@ func (l *Layout) PositionAt(x, y float32) CaretPosition {
 	if len(l.Lines) == 0 {
 		return CaretPosition{}
 	}
-	li := len(l.Lines) - 1
-	for i := range l.Lines {
-		if y < l.Lines[i].Y+l.Lines[i].Height {
-			li = i
-			break
+	li := sort.Search(len(l.Lines)-1, func(i int) bool {
+		return y < l.Lines[i].Y+l.Lines[i].Height
+	})
+	stops := l.visualStops(li)
+	lo, hi := 0, len(stops)
+	if len(stops) > 8 {
+		idx := sort.Search(len(stops), func(i int) bool {
+			return stops[i].x >= x
+		})
+		if idx > 0 {
+			lx := stops[idx-1].x
+			lo = sort.Search(idx, func(i int) bool {
+				return stops[i].x >= lx
+			})
+		}
+		if idx < len(stops) {
+			rx := stops[idx].x
+			hi = idx + sort.Search(len(stops)-idx, func(i int) bool {
+				return stops[idx+i].x > rx
+			})
 		}
 	}
-	stops := l.visualStops(li)
-	best, distance := stops[0], float32(-1)
-	for _, s := range stops {
+	best, distance := stops[lo], float32(-1)
+	for _, s := range stops[lo:hi] {
 		d := abs(s.x - x)
 		// Affinity breaks ties at one offset, not across offsets sharing
 		// an edge, such as the positions before and after a trimmed space.

@@ -383,9 +383,24 @@ type Layout struct {
 	// Width is the width of the longest line, the first line's indent
 	// included, Height the sum of the line heights.
 	Width, Height float32
-	boundaries    []int // retained whole-grapheme offsets for visual navigation
+	// Params.Layout caches (boundaries) and Line.{carets, stops, upstream} are
+	// populated lazily under lazyMu to permit concurrent hit testing/caret calls.
+	lazyMu        unsafe.Pointer // *sync.Mutex
+	boundaries    []int          // retained whole-grapheme offsets for visual navigation
 	// Truncated reports that MaxLines cut the text.
 	Truncated bool
+}
+
+func (l *Layout) lazyLocker() *sync.Mutex {
+	p := atomic.LoadPointer(&l.lazyMu)
+	if p != nil {
+		return (*sync.Mutex)(p)
+	}
+	mu := new(sync.Mutex)
+	if atomic.CompareAndSwapPointer(&l.lazyMu, nil, unsafe.Pointer(mu)) {
+		return mu
+	}
+	return (*sync.Mutex)(atomic.LoadPointer(&l.lazyMu))
 }
 
 // Line is a line of a Layout.
@@ -442,6 +457,7 @@ type System struct {
 	eng              engine
 	concurrentRaster bool // initialized before engReady.Store(true)
 	engReady         atomic.Bool
+	closed           atomic.Bool
 	lockedLayout     bool // protected by pool.mu across Lock/Unlock for non-concurrent engines
 	// uiFamily is the family system-ui stands for where the engine does
 	// not know it (SetUIFamily), and rendering the desktop's settings for
@@ -477,9 +493,11 @@ type System struct {
 	oldest, newest *cached
 	layoutBytes    int
 	frame          uint64
+	layoutTTL      uint64
 	// made counts the layouts made (LayoutsMade), and gen the times the
 	// system forgot its layouts (Generation).
-	made, gen uint64
+	made, gen  uint64
+	fontUseSeq atomic.Uint64
 
 	// Fonts and glyph/shape atlases live in pool so multiple Systems (windows,
 	// flyouts) on one GPU device can share warm glyph and color atlas pages.
@@ -493,19 +511,6 @@ type System struct {
 	ellipsized []rune
 	// marks caches the width of the ellipsis of each style.
 	marks map[markKey]float32
-	// justify is justifyLine once UseJustify was called, so that apps
-	// that never justify text do not link it.
-	justify func(line *Line, runes []rune, width float32) (left float32, ok bool)
-	// pretty is prettyLines once UsePretty was called, so that apps that
-	// never ask for it do not link it.
-	pretty func(s *System, text []rune, p Params, spans []Span, width, indent float32, rtl bool, hy *hyphens, shaped []shapedLine) []shapedLine
-	// tabs is tabStop once UseTabSize was called, so that apps that never
-	// set a tab size do not link it.
-	tabs func(s *System, style Style) float32
-	// inside is ellipsizeInside once UseTruncateMiddle or
-	// UseTruncateStart was called, so that apps that only cut text at its
-	// end do not link it.
-	inside func(s *System, text []rune, spans []Span, start int, p Params, width float32, rtl bool) (shapedLine, bool)
 }
 
 type markKey struct {
@@ -689,15 +694,20 @@ func (s *System) engine() engine {
 }
 
 // ensureEngine initializes s.eng if needed without requiring callers to hold s.mu.
-// Must never be called while holding pool.mu.
+// Returns nil after CloseEngine. Must never be called while holding pool.mu.
 func (s *System) ensureEngine() engine {
+	if s.closed.Load() {
+		return nil
+	}
 	if s.engReady.Load() {
 		return s.eng
 	}
 	s.mu.Lock()
-	e := s.engine()
-	s.mu.Unlock()
-	return e
+	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return nil
+	}
+	return s.engine()
 }
 
 // start makes e the system's engine. The engine of a System New made
@@ -762,12 +772,17 @@ func closeWhenUnreachable(s *System) {
 // after.
 func (s *System) CloseEngine() {
 	s.mu.Lock()
+	s.pool.mu.Lock()
+	s.closed.Store(true)
 	f := s.closeNow
 	s.closeNow = nil
-	s.mu.Unlock()
 	if f != nil {
 		f()
 	}
+	s.eng = nil
+	s.engReady.Store(false)
+	s.pool.mu.Unlock()
+	s.mu.Unlock()
 }
 
 // closeEngine closes an engine whose System is unreachable, one engine at
@@ -876,47 +891,13 @@ func (s *System) Language() string {
 	return s.lang
 }
 
-// UseJustify lets layouts justify their lines (Params.Justify), which
-// package ui calls as the first TextShape asks for it.
-func (s *System) UseJustify() {
+// SetLayoutTTL configures an optional idle frame TTL for cached layouts in s.
+// Zero (the default) disables frame-count expiry so retained layouts rely on
+// memory budgets and explicit ReleaseShaping/Forget calls.
+func (s *System) SetLayoutTTL(frames uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.justify = justifyLine
-}
-
-// UsePretty lets layouts keep the last line of a paragraph from holding
-// a single word (Params.Pretty), which package ui calls as an element
-// or a TextShape asks for it.
-func (s *System) UsePretty() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pretty = (*System).prettyLines
-}
-
-// UseTabSize lets layouts set their tab stops (Style.TabSize), which
-// package ui calls as an element sets a tab size.
-func (s *System) UseTabSize() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.tabs = (*System).tabStop
-}
-
-// UseTruncateMiddle lets layouts cut text in its middle
-// (Params.TruncateMiddle), which package ui calls as an element asks
-// for it.
-func (s *System) UseTruncateMiddle() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.inside = (*System).ellipsizeInside
-}
-
-// UseTruncateStart lets layouts cut text at its start
-// (Params.TruncateStart), which package ui calls as an element asks for
-// it.
-func (s *System) UseTruncateStart() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.inside = (*System).ellipsizeInside
+	s.layoutTTL = frames
 }
 
 // RegisterFont adds a TrueType or OpenType font (or collection) to the
@@ -1043,21 +1024,15 @@ func (s *System) Forget() {
 	}
 }
 
-// EndFrame forgets layouts and stale mask recency entries after each frame.
+// EndFrame forgets evicted fonts, oversized cached layouts, and optional TTL
+// entries after each frame. Shared AtlasPool frame counters are stepped once by
+// the pool owner via AtlasPool.EndFrame.
 func (s *System) EndFrame() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pool.mu.Lock()
-	curFrame := s.pool.frame.Load()
-	for k, f := range s.pool.recent {
-		// Windows take turns: a mask drawn again within a few frames is
-		// probably drawn by every frame of its window.
-		if curFrame-f >= 8 {
-			delete(s.pool.recent, k)
-		}
+	if !s.sharedPool {
+		s.pool.EndFrame()
 	}
-	s.pool.frame.Store(curFrame + 1)
-	s.pool.mu.Unlock()
 
 	s.frame++
 	if k, ok := s.eng.(shapingKeeper); ok {
@@ -1068,14 +1043,36 @@ func (s *System) EndFrame() {
 		f.releaseFonts()
 	}
 	if ok && f.fontCount() > maxFonts {
-		s.forgetAll(f)
-		return
+		if trimmer, ok := s.eng.(fontTrimmer); ok {
+			evicted := trimmer.trimFonts(3 * maxFonts / 4)
+			if len(evicted) > 0 {
+				gone := make(map[*Font]struct{}, len(evicted))
+				for _, ef := range evicted {
+					gone[ef] = struct{}{}
+				}
+				for k, sf := range s.fonts {
+					if _, ok := gone[sf]; ok {
+						delete(s.fonts, k)
+					}
+				}
+				if !s.sharedPool {
+					s.pool.mu.Lock()
+					s.pool.deleteFontEntriesLocked(evicted)
+					s.pool.mu.Unlock()
+				}
+			}
+		} else {
+			s.forgetAll(f)
+			return
+		}
 	}
 	for s.oldest != nil && s.overLayoutBudget(0) {
 		s.removeLayout(s.oldest)
 	}
-	for s.oldest != nil && s.frame-s.oldest.used > 240 {
-		s.removeLayout(s.oldest)
+	if s.layoutTTL > 0 {
+		for s.oldest != nil && s.frame-s.oldest.used > s.layoutTTL {
+			s.removeLayout(s.oldest)
+		}
 	}
 }
 
@@ -1132,7 +1129,17 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 	}
 	var c *cached
 	if l != nil {
-		c = &cached{layout: *l, bytes: int(unsafe.Sizeof(cached{}))}
+		c = &cached{
+			layout: Layout{
+				Params:    l.Params,
+				Runes:     l.Runes,
+				Lines:     l.Lines,
+				Width:     l.Width,
+				Height:    l.Height,
+				Truncated: l.Truncated,
+			},
+			bytes: int(unsafe.Sizeof(cached{})),
+		}
 		c.layout.Params.Width, c.layout.Params.Justify, c.layout.Params.Balance, c.layout.Params.Pretty = p.Width, p.Justify, p.Balance, p.Pretty
 		c.bytes += realign(&c.layout, l)
 	} else {
@@ -1403,6 +1410,9 @@ func (s *System) CapHeight(style Style) float32 {
 func (s *System) font(style Style) *Font {
 	key := Style{Family: style.Family, Size: style.FontSize(), Weight: style.weight(), Italic: style.Italic}
 	if f, ok := s.fonts[key]; ok {
+		if f != nil {
+			atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
+		}
 		return f
 	}
 	key.Family = strings.Clone(style.Family)
@@ -1415,12 +1425,17 @@ func (s *System) font(style Style) *Font {
 	if s.hasPrivateFonts {
 		priv = s.id
 	}
-	f.face = glyphFaceKey{
-		style:      key,
-		uiFamily:   s.uiFamily,
-		rendering:  rend,
-		privateSys: priv,
-		valid:      true,
+	if f != nil {
+		atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
+		f.face = glyphFaceKey{
+			style:      key,
+			uiFamily:   s.uiFamily,
+			rendering:  rend,
+			privateSys: priv,
+			sizeBits:   math.Float32bits(f.Size),
+			color:      f.color,
+			valid:      true,
+		}
 	}
 	if len(s.fonts) >= 1024 {
 		clear(s.fonts)
@@ -1464,8 +1479,8 @@ func (s *System) layout(p Params) *cached {
 	if p.Style.Lang == "" {
 		p.Style.Lang = s.lang
 	}
-	if p.Style.TabSize > 0 && s.tabs != nil && strings.ContainsRune(p.Text, '\t') {
-		p.Style.tabStop = s.tabs(s, p.Style)
+	if p.Style.TabSize > 0 && strings.ContainsRune(p.Text, '\t') {
+		p.Style.tabStop = s.tabStop(p.Style)
 	}
 	l.Lines = c.line[:0]
 	y := float32(0)
@@ -1500,7 +1515,16 @@ func (s *System) layout(p Params) *cached {
 	if p.Width > 0 {
 		box = p.Width
 	}
-	justify, justified := p.Justify && p.Width > 0 && !p.NoWrap && s.justify != nil, false
+	justify, justified := p.Justify && p.Width > 0 && !p.NoWrap, false
+	useSeq := s.fontUseSeq.Add(1)
+	var priv uint64
+	if s.hasPrivateFonts {
+		priv = s.id
+	}
+	var rend [3]string
+	if s.rendering != nil {
+		rend = *s.rendering
+	}
 	for i := range l.Lines {
 		line := &l.Lines[i]
 		lo, hi := float32(0), box
@@ -1525,7 +1549,7 @@ func (s *System) layout(p Params) *cached {
 		// the alignment.
 		last := line.End == len(runes) || runes[line.End] == '\n' || l.Truncated && i == len(l.Lines)-1
 		if justify && !last {
-			if left, ok := s.justify(line, runes, hi-lo); ok {
+			if left, ok := justifyLine(line, runes, hi-lo); ok {
 				// Its words fill the room, whatever its whitespace's end.
 				align, lo, justified = Left, lo-left, true
 			}
@@ -1542,6 +1566,19 @@ func (s *System) layout(p Params) *cached {
 			line.X += dx
 			for j := range line.Glyphs {
 				line.Glyphs[j].X += dx
+			}
+		}
+		for j := range line.Glyphs {
+			if f := line.Glyphs[j].Font; f != nil {
+				atomic.StoreUint64(&f.lastUsed, useSeq)
+				if f.face.valid {
+					if priv != 0 {
+						f.face.privateSys = priv
+					}
+					if s.rendering != nil {
+						f.face.rendering = rend
+					}
+				}
 			}
 		}
 	}
@@ -1609,8 +1646,8 @@ func (s *System) paragraph(out []Line, p Params, spans []Span, runes []rune, sta
 		shaped = s.breakLines(text, p.Style, spans, width, indent, rtl, p.NoBreakWords, hy)
 		if p.Balance && width > 0 && len(shaped) > 1 && (maxLines <= 0 || len(shaped) <= maxLines) {
 			shaped = s.balance(text, p, spans, width, indent, rtl, hy, shaped)
-		} else if p.Pretty && s.pretty != nil && width > 0 && len(shaped) > 1 && (maxLines <= 0 || len(shaped) <= maxLines) {
-			shaped = s.pretty(s, text, p, spans, width, indent, rtl, hy, shaped)
+		} else if p.Pretty && width > 0 && len(shaped) > 1 && (maxLines <= 0 || len(shaped) <= maxLines) {
+			shaped = s.prettyLines(text, p, spans, width, indent, rtl, hy, shaped)
 		}
 	}
 	if len(shaped) == 0 {
@@ -1953,8 +1990,8 @@ func (s *System) ellipsize(text []rune, spans []Span, start int, p Params, width
 			return shapedLine{start: start, end: start, mark: start}
 		}
 	}
-	if (p.TruncateMiddle || p.TruncateStart) && s.inside != nil && width > 0 {
-		if l, ok := s.inside(s, text, spans, start, p, width, rtl); ok {
+	if (p.TruncateMiddle || p.TruncateStart) && width > 0 {
+		if l, ok := s.ellipsizeInside(text, spans, start, p, width, rtl); ok {
 			return l
 		}
 	}

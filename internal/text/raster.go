@@ -117,6 +117,38 @@ type GlyphImage struct {
 	Shape bool
 }
 
+// AtlasKind returns the AtlasPool sheet containing g.
+func (g GlyphImage) AtlasKind() scene.AtlasKind {
+	if g.Shape {
+		return scene.AtlasShape
+	}
+	if g.inColor() {
+		return scene.AtlasColor
+	}
+	return scene.AtlasMask
+}
+
+// AtlasRef returns a lightweight handle identifying g's atlas page and generation.
+func (g GlyphImage) AtlasRef() scene.AtlasRef {
+	return scene.AtlasRef{
+		Kind: g.AtlasKind(),
+		Page: atlas.PageID(g.Page),
+		Gen:  g.Gen,
+	}
+}
+
+// PrimitiveFlags returns the scene.PrimitiveFlags matching g's sampling mode.
+func (g GlyphImage) PrimitiveFlags() scene.PrimitiveFlags {
+	var flags scene.PrimitiveFlags
+	if g.Subpixel {
+		flags |= scene.PrimFlagSubpixel
+	}
+	if g.Colored {
+		flags |= scene.PrimFlagColored
+	}
+	return flags
+}
+
 // inColor reports whether the glyph is in the color atlas.
 func (g GlyphImage) inColor() bool { return g.Colored || g.Subpixel }
 
@@ -148,15 +180,12 @@ func touchEntry(p *AtlasPool, e *atlasEntry, frame uint64) {
 }
 
 // BeginFrame starts painting a frame: the masks drawn for the previous
-// frame alone are forgotten.
+// frame alone are forgotten. When s shares an AtlasPool, the pool owner steps
+// pool-wide BeginFrame once per frame.
 func (s *System) BeginFrame() {
-	s.pool.mu.Lock()
-	defer s.pool.mu.Unlock()
-	p := s.pool
-	p.Shape.ResetTransient()
-	clear(p.transient)
-	p.forgetLeftOut()
-	p.rooms = 0
+	if !s.sharedPool {
+		s.pool.BeginFrame()
+	}
 }
 
 // TransientUses returns how many times Mask returned a mask drawn for the
@@ -170,42 +199,25 @@ func (s *System) TransientUses() uint64 {
 // Full reports whether an atlas filled up during the frame being painted
 // and left out glyphs or masks it draws. MakeRoom then makes room for them.
 func (s *System) Full() bool {
-	s.pool.mu.RLock()
-	defer s.pool.mu.RUnlock()
-	p := s.pool
-	return p.full[scene.AtlasMask] || p.full[scene.AtlasShape] || p.full[scene.AtlasColor]
+	return s.pool.Full()
 }
 
 // MaskFull reports whether the glyph or shape coverage atlas left out a
 // glyph or mask, as distinct from the color atlas.
 func (s *System) MaskFull() bool {
-	s.pool.mu.RLock()
-	defer s.pool.mu.RUnlock()
-	p := s.pool
-	return p.full[scene.AtlasMask] || p.full[scene.AtlasShape]
+	return s.pool.MaskFull()
 }
 
 // ShapeFull reports whether the shape atlas left out a mask during the
 // frame being painted.
 func (s *System) ShapeFull() bool {
-	s.pool.mu.RLock()
-	defer s.pool.mu.RUnlock()
-	return s.pool.full[scene.AtlasShape]
+	return s.pool.ShapeFull()
 }
 
 // MakeRoom reclaims cold unpinned pages or expands oversized shape pages in
 // any atlas that filled up during the frame without disturbing pinned pages.
 func (s *System) MakeRoom() {
-	s.pool.mu.Lock()
-	defer s.pool.mu.Unlock()
-	p := s.pool
-	p.rooms++
-	for kind := range 3 {
-		if p.full[kind] {
-			p.makeRoomKindLocked(scene.AtlasKind(kind))
-		}
-	}
-	p.forgetLeftOut()
+	s.pool.MakeRoom()
 }
 
 // Glyph rasterizes glyph id of a font at scale pixels per DIP whose pen
@@ -246,8 +258,8 @@ func (s *System) ShadowGlyph(f *Font, id uint32, scale, x float32, shade Shade, 
 // Lock acquires the atlas lock (and layout lock when the engine does not
 // support concurrent rasterization) for batched Locked calls.
 func (s *System) Lock() {
-	s.ensureEngine()
-	layoutLocked := !s.concurrentRaster
+	eng := s.ensureEngine()
+	layoutLocked := eng != nil && !s.concurrentRaster
 	if layoutLocked {
 		s.mu.Lock()
 	}
@@ -267,6 +279,9 @@ func (s *System) Unlock() {
 
 // GlyphLocked is Glyph with lock already held by Lock.
 func (s *System) GlyphLocked(f *Font, id uint32, scale, x float32, shade Shade, opaque bool) GlyphImage {
+	if s.eng == nil || s.closed.Load() {
+		return GlyphImage{}
+	}
 	return s.glyphLocked(s.eng, f, id, scale, x, shade, opaque, 0, 0, nil)
 }
 
@@ -274,9 +289,10 @@ func (s *System) GlyphLocked(f *Font, id uint32, scale, x float32, shade Shade, 
 // text layers, keyed by font, glyph ID, scale, font-smoothing shade, and
 // subpixel mode (dx = 0).
 func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, opaque bool) GlyphImage {
-	if f == nil {
+	if f == nil || s.closed.Load() {
 		return GlyphImage{}
 	}
+	atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
 	p := s.pool
 	sh := f.shadeFor(shade)
 	subpixel := opaque && p.subpixel.Load()
@@ -298,6 +314,9 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 	p.mu.RUnlock()
 
 	e := s.ensureEngine()
+	if e == nil {
+		return GlyphImage{}
+	}
 	if s.concurrentRaster {
 		p.mu.Lock()
 		img := s.glyphRetainedLocked(e, f, id, scale, shade, opaque)
@@ -315,6 +334,9 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 
 // GlyphRetainedLocked is GlyphRetained with lock already held by Lock.
 func (s *System) GlyphRetainedLocked(f *Font, id uint32, scale float32, shade Shade, opaque bool) GlyphImage {
+	if s.eng == nil || s.closed.Load() {
+		return GlyphImage{}
+	}
 	return s.glyphRetainedLocked(s.eng, f, id, scale, shade, opaque)
 }
 
@@ -362,17 +384,11 @@ func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float
 }
 
 func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque bool, stroke, shadow uint16, derive func(s *System, f *Font, id uint32, scale, dx float32, shade Shade, amount float32) GlyphImage) GlyphImage {
-	if f == nil {
+	if f == nil || s.closed.Load() {
 		return GlyphImage{}
 	}
-	eng := s.ensureEngine()
-	if s.concurrentRaster {
-		s.pool.mu.Lock()
-		img := s.glyphLocked(eng, f, id, scale, x, shade, opaque, stroke, shadow, derive)
-		s.pool.mu.Unlock()
-		return img
-	}
-	// Fast read path on glyph cache hits (zero write-lock contention).
+	atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
+	// Fast shared read path on glyph cache hits (zero write-lock contention).
 	if stroke == 0 && shadow == 0 {
 		s.pool.mu.RLock()
 		p := s.pool
@@ -395,6 +411,17 @@ func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque
 			}
 		}
 		p.mu.RUnlock()
+	}
+
+	eng := s.ensureEngine()
+	if eng == nil {
+		return GlyphImage{}
+	}
+	if s.concurrentRaster {
+		s.pool.mu.Lock()
+		img := s.glyphLocked(eng, f, id, scale, x, shade, opaque, stroke, shadow, derive)
+		s.pool.mu.Unlock()
+		return img
 	}
 
 	s.mu.Lock()
@@ -704,6 +731,86 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 		p.transientUses++
 	}
 	return g
+}
+
+// MaskRetained allocates a coverage mask directly in the lasting zone of ShapeAtlas
+// without waiting for two-frame transient promotion, for retained L1/L2 scenes.
+func (s *System) MaskRetained(key uint64, draw func() (w, h int, pix []byte)) GlyphImage {
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	p := s.pool
+	frame := p.frame.Load()
+	if e, ok := p.masks[key]; ok {
+		if e.used.Load() != frame {
+			e.used.Store(frame)
+			p.Shape.Touch(atlas.PageID(e.Page), frame)
+		}
+		return e.GlyphImage
+	}
+	if _, out := p.outMasks[key]; out {
+		return GlyphImage{}
+	}
+	w, h, pix := draw()
+	if w <= 0 || h <= 0 || pix == nil {
+		return GlyphImage{}
+	}
+	slot, ok := p.Shape.Alloc(w, h, frame)
+	if !ok {
+		p.leftOut(scene.AtlasShape, w, h)
+		if p.outMasks == nil {
+			p.outMasks = map[uint64]struct{}{}
+		}
+		p.outMasks[key] = struct{}{}
+		return GlyphImage{}
+	}
+	p.Shape.Put(slot, pix, w)
+	g := GlyphImage{
+		OK: true, Shape: true,
+		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
+		Gen: slot.Gen,
+	}
+	delete(p.recent, key)
+	delete(p.transient, key)
+	p.masks[key] = newAtlasEntry(g, frame)
+	return g
+}
+
+// AppendLinePrimitives appends retained scene.Primitive glyph quads for line li
+// of l in layout-local DIPs at scale pixels per DIP. When colorParam is 0,
+// inlineRGBA sets PrimFlagInlineColor.
+func (s *System) AppendLinePrimitives(dst []scene.Primitive, l *Layout, li int, layerID scene.LayerID, colorParam scene.ParamID, inlineRGBA uint32, scale float32, shade Shade, opaque bool) []scene.Primitive {
+	if l == nil || li < 0 || li >= len(l.Lines) || scale <= 0 || s.closed.Load() {
+		return dst
+	}
+	invScale := 1 / scale
+	line := &l.Lines[li]
+	for i := range line.Glyphs {
+		gl := &line.Glyphs[i]
+		img := s.GlyphRetained(gl.Font, gl.ID, scale, shade, opaque)
+		if !img.OK {
+			continue
+		}
+		flags := img.PrimitiveFlags() | scene.PrimFlagSnapText
+		if colorParam == 0 {
+			flags |= scene.PrimFlagInlineColor
+		}
+		gx := gl.X + img.Left*invScale
+		gy := gl.Y + img.Top*invScale
+		gw := float32(img.W) * invScale
+		gh := float32(img.H) * invScale
+		pr := scene.GlyphPrimitive(
+			layerID,
+			img.AtlasKind(),
+			img.Page,
+			gx, gy, gw, gh,
+			float32(img.X), float32(img.Y), float32(img.W), float32(img.H),
+			flags,
+			colorParam,
+		)
+		pr.InlineColor = inlineRGBA
+		dst = append(dst, pr)
+	}
+	return dst
 }
 
 // Unkeep lets the masks cached under keys go as the atlas makes room for

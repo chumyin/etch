@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/ekesti/etch/internal/atlas"
 	"github.com/ekesti/etch/internal/scene"
@@ -103,23 +104,24 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 		key.WriteString(strconv.Itoa(q))
 	}
 	face, fallbackFont := fontCacheKey(f)
-	rk := runKey{face: face, font: fallbackFont, key: key.String()}
-	return s.compositeGlyphRunLocked(rk, f, gs, xs, origin)
+	fk := runFaceKey{face: face, font: fallbackFont}
+	g, _ := s.compositeGlyphRunLocked(fk, key.String(), f, ids, gs, xs, origin, scale, shade, opaque, false)
+	return g
 }
 
-type runKey struct {
+type runFaceKey struct {
 	face glyphFaceKey
 	font *Font
-	key  string
 }
 
 // GlyphRunRetained returns a translation-invariant joined glyph run for retained
 // GPU text layers, quantizing glyph offsets relative to xs[0] while preserving
 // font-smoothing shade and subpixel parity.
 func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale float32, shade Shade, opaque bool) GlyphImage {
-	if f == nil || len(ids) == 0 || len(ids) != len(xs) {
+	if f == nil || len(ids) == 0 || len(ids) != len(xs) || s.closed.Load() {
 		return GlyphImage{}
 	}
+	atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
 	p := s.pool
 	shade = f.shadeFor(shade)
 	subpixel := opaque && p.subpixel.Load()
@@ -146,16 +148,16 @@ func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale flo
 		keyBuf = strconv.AppendInt(keyBuf, int64(int(r)), 10)
 	}
 	face, fallbackFont := fontCacheKey(f)
+	fk := runFaceKey{face: face, font: fallbackFont}
 
 	p.mu.RLock()
-	lookupKey := runKey{face: face, font: fallbackFont, key: string(keyBuf)}
-	if e, ok := p.runs[lookupKey]; ok {
+	if e, ok := p.runs[fk][string(keyBuf)]; ok {
 		touchEntry(p, e, p.frame.Load())
 		g := e.GlyphImage
 		p.mu.RUnlock()
 		return g
 	}
-	if _, out := p.outRuns[lookupKey]; out {
+	if _, out := p.outRuns[fk][string(keyBuf)]; out {
 		p.mu.RUnlock()
 		return GlyphImage{}
 	}
@@ -170,25 +172,52 @@ func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale flo
 		gs = append(gs, s.GlyphRetained(f, id, scale, shade, opaque))
 	}
 
+	keyStr := string(keyBuf)
 	s.pool.mu.Lock()
-	defer s.pool.mu.Unlock()
-	rk := runKey{face: face, font: fallbackFont, key: string(keyBuf)}
-	return s.compositeGlyphRunLocked(rk, f, gs, rel, 0)
+	g, retryWithSysLock := s.compositeGlyphRunLocked(fk, keyStr, f, ids, gs, rel, 0, scale, shade, opaque, true)
+	s.pool.mu.Unlock()
+	if retryWithSysLock {
+		s.Lock()
+		g, _ = s.compositeGlyphRunLocked(fk, keyStr, f, ids, gs, rel, 0, scale, shade, opaque, true)
+		s.Unlock()
+	}
+	return g
 }
 
-func (s *System) compositeGlyphRunLocked(rk runKey, f *Font, gs []GlyphImage, xs []float32, origin float64) GlyphImage {
+func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, ids []uint32, gs []GlyphImage, xs []float32, origin float64, scale float32, shade Shade, opaque, retained bool) (GlyphImage, bool) {
 	p := s.pool
 	frame := p.frame.Load()
-	if e, ok := p.runs[rk]; ok {
+	if e, ok := p.runs[fk][keyStr]; ok {
 		touchEntry(p, e, frame)
-		return e.GlyphImage
+		return e.GlyphImage, false
 	}
-	if _, out := p.outRuns[rk]; out {
-		return GlyphImage{}
+	if _, out := p.outRuns[fk][keyStr]; out {
+		return GlyphImage{}, false
+	}
+	eng := s.eng
+	for i, g := range gs {
+		if !g.OK {
+			continue
+		}
+		pg := p.atlasForImage(g).Page(atlas.PageID(g.Page))
+		if pg != nil && pg.Active() && pg.Generation() == g.Gen {
+			continue
+		}
+		if retained && !s.concurrentRaster && !s.lockedLayout {
+			return GlyphImage{}, true
+		}
+		if eng == nil {
+			return GlyphImage{}, false
+		}
+		if retained {
+			gs[i] = s.glyphRetainedLocked(eng, f, ids[i], scale, shade, opaque)
+		} else {
+			gs[i] = s.glyphLocked(eng, f, ids[i], scale, xs[i], shade, opaque, 0, 0, nil)
+		}
 	}
 	b := s.addGlyphs(gs, xs, origin)
 	if b.w <= 0 || b.h <= 0 || b.w >= atlas.MaxAtlasSize || b.h > 2048 {
-		return GlyphImage{}
+		return GlyphImage{}, false
 	}
 	kind := scene.AtlasMask
 	if b.subpixel {
@@ -197,10 +226,13 @@ func (s *System) compositeGlyphRunLocked(rk runKey, f *Font, gs []GlyphImage, xs
 	slot, ok := s.alloc(kind, b.w, b.h)
 	if !ok {
 		if p.outRuns == nil {
-			p.outRuns = map[runKey]struct{}{}
+			p.outRuns = map[runFaceKey]map[string]struct{}{}
 		}
-		p.outRuns[rk] = struct{}{}
-		return GlyphImage{}
+		if p.outRuns[fk] == nil {
+			p.outRuns[fk] = map[string]struct{}{}
+		}
+		p.outRuns[fk][keyStr] = struct{}{}
+		return GlyphImage{}, false
 	}
 	a := p.atlasFor(kind)
 	if kind == scene.AtlasColor {
@@ -213,8 +245,11 @@ func (s *System) compositeGlyphRunLocked(rk runKey, f *Font, gs []GlyphImage, xs
 		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
 		Left: float32(b.left), Top: float32(b.top), Gen: slot.Gen,
 	}
-	p.runs[rk] = newAtlasEntry(g, frame)
-	return g
+	if p.runs[fk] == nil {
+		p.runs[fk] = map[string]*atlasEntry{}
+	}
+	p.runs[fk][keyStr] = newAtlasEntry(g, frame)
+	return g, false
 }
 
 // addGlyphs adds the coverage of glyphs placed alone, their pens at xs,

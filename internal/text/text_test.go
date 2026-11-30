@@ -960,8 +960,6 @@ func TestEllipsis(t *testing.T) {
 
 func TestEllipsisTooNarrow(t *testing.T) {
 	s := newSystem()
-	s.UseTruncateMiddle()
-	s.UseTruncateStart()
 	style := Style{Size: 14}
 	lineHeight := s.Layout(Params{Text: "some/path", Style: style}).Height
 	markW := s.Layout(Params{Text: "…", Style: style}).Width
@@ -1108,7 +1106,6 @@ func checkMiddleCut(t *testing.T, l *Layout) (cut, resume int) {
 
 func TestTruncateMiddle(t *testing.T) {
 	s := newSystem()
-	s.UseTruncateMiddle()
 	path := "src/components/settings/appearance/theme/picker.go"
 	p := Params{Text: path, Style: Style{Size: 14}, Width: 160, MaxLines: 1, TruncateMiddle: true}
 	l := s.Layout(p)
@@ -1147,7 +1144,6 @@ func TestTruncateMiddle(t *testing.T) {
 
 func TestTruncateMiddleGraphemes(t *testing.T) {
 	s := newSystem()
-	s.UseTruncateMiddle()
 	// Each grapheme is two runes: an e and its accent, and a family of
 	// four joined into one emoji is seven.
 	for _, text := range []string{strings.Repeat("é", 40), strings.Repeat("👩‍👩‍👧‍👦", 12)} {
@@ -1165,7 +1161,6 @@ func TestTruncateMiddleGraphemes(t *testing.T) {
 
 func TestTruncateMiddleRTL(t *testing.T) {
 	s := newSystem()
-	s.UseTruncateMiddle()
 	for _, text := range []string{
 		"שלום עולם זהו טקסט ארוך מאוד שצריך לקצר באמצע",
 		"مرحبا بالعالم هذا نص طويل جدا يجب اختصاره في المنتصف",
@@ -1189,7 +1184,6 @@ func TestTruncateMiddleRTL(t *testing.T) {
 
 func TestTruncateMiddleSpans(t *testing.T) {
 	s := newSystem()
-	s.UseTruncateMiddle()
 	// A folder in the style of the text, then a file's name larger.
 	text := "src/components/settings/theme/picker.go"
 	name := strings.Index(text, "picker")
@@ -1218,13 +1212,7 @@ func TestTruncateMiddleEnds(t *testing.T) {
 		gs := l.Lines[0].Glyphs
 		return l.Truncated && gs[len(gs)-1].Runes == 0 && l.Lines[0].End < len(l.Runes)
 	}
-	// Before UseTruncateMiddle the ellipsis ends the line.
-	if l := s.Layout(p); !endsWithEllipsis(l) {
-		t.Errorf("without UseTruncateMiddle: %+v", l.Lines[0])
-	}
-	s.UseTruncateMiddle()
-	// So it does where the paragraph fits and only the next one is cut,
-	// and without a width.
+	// Check where truncation cuts a line when it overflows its box.
 	for _, q := range []Params{
 		{Text: "src/a.go\nsrc/b.go", Style: p.Style, Width: 160, MaxLines: 1, TruncateMiddle: true},
 		{Text: text + "\n" + text, Style: p.Style, MaxLines: 1, TruncateMiddle: true},
@@ -1265,7 +1253,6 @@ func checkStartCut(t *testing.T, l *Layout) (resume int) {
 
 func TestTruncateStart(t *testing.T) {
 	s := newSystem()
-	s.UseTruncateStart()
 	path := "src/components/settings/appearance/theme/picker.go"
 	p := Params{Text: path, Style: Style{Size: 14}, Width: 160, MaxLines: 1, TruncateStart: true}
 	l := s.Layout(p)
@@ -1316,7 +1303,6 @@ func TestTruncateStart(t *testing.T) {
 
 func TestTruncateStartGraphemes(t *testing.T) {
 	s := newSystem()
-	s.UseTruncateStart()
 	for _, text := range []string{strings.Repeat("é", 40), strings.Repeat("👩‍👩‍👧‍👦", 12)} {
 		l := s.Layout(Params{Text: text, Style: Style{Size: 14}, Width: 90, MaxLines: 1, TruncateStart: true})
 		resume := checkStartCut(t, l)
@@ -1330,7 +1316,6 @@ func TestTruncateStartGraphemes(t *testing.T) {
 
 func TestTruncateStartRTL(t *testing.T) {
 	s := newSystem()
-	s.UseTruncateStart()
 	for _, text := range []string{
 		"שלום עולם זהו טקסט ארוך מאוד שצריך לקצר בהתחלה",
 		"مرحبا بالعالم هذا نص طويل جدا يجب اختصاره في البداية",
@@ -1352,7 +1337,6 @@ func TestTruncateStartRTL(t *testing.T) {
 
 func TestTruncateStartSpans(t *testing.T) {
 	s := newSystem()
-	s.UseTruncateStart()
 	// A folder in the style of the text, then a file's name larger.
 	text := "src/components/settings/theme/picker.go"
 	name := strings.Index(text, "picker")
@@ -1392,13 +1376,7 @@ func TestTruncateStartEnds(t *testing.T) {
 		gs := l.Lines[0].Glyphs
 		return l.Truncated && gs[len(gs)-1].Runes == 0 && l.Lines[0].End < len(l.Runes)
 	}
-	// Before UseTruncateStart the ellipsis ends the line.
-	if l := s.Layout(p); !endsWithEllipsis(l) {
-		t.Errorf("without UseTruncateStart: %+v", l.Lines[0])
-	}
-	s.UseTruncateStart()
-	// So it does where the paragraph fits and only the next one is cut,
-	// and without a width.
+	// Check where TruncateStart cuts a line when it overflows its box.
 	for _, q := range []Params{
 		{Text: "src/a.go\nsrc/b.go", Style: p.Style, Width: 160, MaxLines: 1, TruncateStart: true},
 		{Text: text + "\n" + text, Style: p.Style, MaxLines: 1, TruncateStart: true},
@@ -1947,7 +1925,6 @@ func TestSpanPadding(t *testing.T) {
 		t.Errorf("truncated at %v: %v, %v wide", fit, cut.Truncated, cut.Width)
 	}
 	// Justified, padded lines stretch to the width, not past it.
-	s.UseJustify()
 	j := s.Layout(Params{Text: text, Style: Style{Size: 14}, Width: fit, Justify: true, Spans: EncodeSpans(chip)})
 	if w := j.Lines[0].Width; len(j.Lines) > 1 && math.Abs(float64(w-fit)) > 0.01 {
 		t.Errorf("a justified padded line is %v wide, not %v", w, fit)
@@ -2063,8 +2040,15 @@ func TestLayoutKeptAcrossFontFlush(t *testing.T) {
 		s.Layout(Params{Text: "Hi", Style: Style{Size: 20 + float32(i)/10}})
 	}
 	s.EndFrame()
+	if f.fontCount() > maxFonts {
+		t.Fatalf("%d fonts kept after LRU trim (want <= %d)", f.fontCount(), maxFonts)
+	}
+	if afterTrim := layoutInk(t, s, kept); afterTrim != before {
+		t.Fatalf("the kept layout draws %d of ink after LRU trim, %d before", afterTrim, before)
+	}
+	s.Forget()
 	if f.fontCount() != 0 {
-		t.Fatalf("%d fonts after letting go of them", f.fontCount())
+		t.Fatalf("%d fonts after Forget()", f.fontCount())
 	}
 	// The fonts nothing refers to are released.
 	runtime.GC()

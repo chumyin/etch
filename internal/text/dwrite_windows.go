@@ -419,6 +419,7 @@ type dwrite struct {
 	// one family.
 	fallbacks map[string]uintptr
 	faces     map[faceKey]dwFace
+	faceNames map[uintptr]string
 	// fonts are the Fonts of faces at sizes, which hold a reference to
 	// their face until they are unreachable (nativeFonts).
 	fonts map[fontKey]*Font
@@ -528,6 +529,7 @@ func newDWrite() (*dwrite, error) {
 		formats:   map[formatKey]uintptr{},
 		fallbacks: map[string]uintptr{},
 		faces:     map[faceKey]dwFace{},
+		faceNames: map[uintptr]string{},
 		fonts:     map[fontKey]*Font{},
 		numbers:   map[formatKey]*numberFont{},
 		wholes:    map[wholeKey]*keptWhole{},
@@ -811,6 +813,7 @@ func (e *dwrite) face(family string, custom bool, weight int, italic bool) dwFac
 		if len(e.faces) >= 512 {
 			for k, old := range e.faces {
 				delete(e.thin, old.face)
+				delete(e.faceNames, old.face)
 				release(old.face)
 				delete(e.faces, k)
 				if len(e.faces) < 512 {
@@ -824,6 +827,9 @@ func (e *dwrite) face(family string, custom bool, weight int, italic bool) dwFac
 			f = dwFace{inst, true}
 		}
 		e.faces[key] = f
+		if f.face != 0 {
+			e.faceNames[f.face] = fmt.Sprintf("%s:%d:%t", family, weight, italic)
+		}
 	}
 	return f
 }
@@ -927,11 +933,27 @@ func (e *dwrite) fontOf(face uintptr, size float32, text, cell bool) *Font {
 	var m dwFontMetrics
 	call(face, faceGetMetrics, uintptr(unsafe.Pointer(&m)))
 	em := size / float32(max(m.designUnitsPerEm, 1))
-	f := &Font{Size: size, Ascent: float32(m.ascent) * em, Descent: float32(m.descent) * em, LineGap: float32(m.lineGap) * em, CapHeight: float32(m.capHeight) * em, native: face, thin: e.isThin(face), color: !text && isColor(face),
+	color := !text && isColor(face)
+	var faceKeyName string
+	if name := e.faceNames[face]; name != "" {
+		faceKeyName = name
+		if text {
+			faceKeyName += "|t"
+		} else if cell {
+			faceKeyName += "|c"
+		}
+	}
+	f := &Font{Size: size, Ascent: float32(m.ascent) * em, Descent: float32(m.descent) * em, LineGap: float32(m.lineGap) * em, CapHeight: float32(m.capHeight) * em, native: face, thin: e.isThin(face), color: color,
 		underlineTop: float32(m.underlinePosition) * em, underlineThick: float32(m.underlineThickness) * em,
-		strikeTop: float32(m.strikethroughPosition) * em, strikeThick: float32(m.strikethroughThickness) * em}
+		strikeTop: float32(m.strikethroughPosition) * em, strikeThick: float32(m.strikethroughThickness) * em,
+		face: glyphFaceKey{
+			faceName: faceKeyName,
+			sizeBits: math.Float32bits(size),
+			color:    color,
+			valid:    faceKeyName != "",
+		}}
 	if cell {
-		f.data = cellShifts{}
+		f.data = &cellShifts{m: map[uint32]float32{}}
 	}
 	e.own(f)
 	e.fonts[key] = f
@@ -942,17 +964,17 @@ func (e *dwrite) fontOf(face uintptr, size float32, text, cell bool) *Font {
 // from their origin (fontOf), by glyph: the middle of the cell, wider than
 // the glyph, a color face laid them out in. The layout keeps the origin
 // and the cell's advance, which carets and hit testing go by.
-type cellShifts map[uint32]float32
+type cellShifts struct {
+	mu sync.RWMutex
+	m  map[uint32]float32
+}
 
-// The renderer IDWriteTextLayout.Draw hands its glyph runs to, which
-// collects them in drawing: a static COM object whose methods are created
-// once (callbacks are never freed).
+// The renderer IDWriteTextLayout.Draw hands its glyph runs to, which appends
+// collected runs into the caller-pinned slice passed as clientDrawingContext.
 var (
 	rendererOnce sync.Once
 	rendererVtbl [10]uintptr
 	rendererObj  struct{ vtbl *[10]uintptr }
-	drawMu       sync.Mutex
-	drawing      []dwRun
 )
 
 func textRenderer() uintptr {
@@ -1011,7 +1033,9 @@ func rendererDrawGlyphRun(this, context, a2, a3, a4, a5, a6, a7 uintptr) uintptr
 	if runtime.GOARCH == "arm64" {
 		run, desc = a3, a4
 	}
-	collect((*dwGlyphRun)(ptr(run)), (*dwGlyphRunDescription)(ptr(desc)))
+	if context != 0 {
+		collect((*[]dwRun)(ptr(context)), (*dwGlyphRun)(ptr(run)), (*dwGlyphRunDescription)(ptr(desc)))
+	}
 	return 0
 }
 
@@ -1031,7 +1055,7 @@ type dwRun struct {
 	clusters []uint16 // the first glyph of the cluster of each code unit
 }
 
-func collect(run *dwGlyphRun, desc *dwGlyphRunDescription) {
+func collect(dst *[]dwRun, run *dwGlyphRun, desc *dwGlyphRunDescription) {
 	n := int(run.glyphCount)
 	r := dwRun{face: run.fontFace, size: run.fontEmSize, rtl: run.bidiLevel&1 != 0, pos: desc.textPosition, n: desc.textLength}
 	if n > 0 {
@@ -1044,7 +1068,7 @@ func collect(run *dwGlyphRun, desc *dwGlyphRunDescription) {
 	if desc.clusterMap != nil && desc.textLength > 0 {
 		r.clusters = slices.Clone(unsafe.Slice(desc.clusterMap, desc.textLength))
 	}
-	drawing = append(drawing, r)
+	*dst = append(*dst, r)
 }
 
 func (e *dwrite) shape(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) []shapedLine {
@@ -1117,11 +1141,11 @@ func (e *dwrite) shapeText(text []rune, style Style, spans []Span, width float32
 		}
 	}
 
-	drawMu.Lock()
-	drawing = drawing[:0]
-	method[func(this, context, renderer uintptr, x, y float32) uintptr](layout, layoutDraw)(layout, 0, textRenderer(), 0, 0)
-	runs := slices.Clone(drawing)
-	drawMu.Unlock()
+	var runs []dwRun
+	var pinner runtime.Pinner
+	pinner.Pin(&runs)
+	method[func(this, context, renderer uintptr, x, y float32) uintptr](layout, layoutDraw)(layout, uintptr(unsafe.Pointer(&runs)), textRenderer(), 0, 0)
+	pinner.Unpin()
 	runs = tabRuns(layout, u16, runs)
 
 	lines := make([]shapedLine, len(metrics))
@@ -1724,8 +1748,11 @@ func (e *dwrite) glyph(f *Font, id uint32, scale, dx float32, _ Shade, subpixel 
 	index := uint16(id)
 	var advance float32
 	run := dwGlyphRun{fontFace: f.native, fontEmSize: f.Size * scale, glyphCount: 1, glyphIndices: &index, glyphAdvances: &advance}
-	if shifts, ok := f.data.(cellShifts); ok {
-		dx += shifts[id] * scale
+	if shifts, ok := f.data.(*cellShifts); ok {
+		shifts.mu.RLock()
+		shift := shifts.m[id]
+		shifts.mu.RUnlock()
+		dx += shift * scale
 	}
 	if f.color {
 		if b, ok := e.colorGlyph(&run, dx); ok {
@@ -1860,8 +1887,11 @@ func (e *dwrite) textGlyph(r dwRun, c []uint16, id uint32, cell float32, alone b
 			call(sf.native, faceGetGlyphIndices, uintptr(unsafe.Pointer(&ch)), 1, uintptr(unsafe.Pointer(&sid)))
 			if sid != 0 {
 				f := e.fontOf(sf.native, r.size, false, true)
-				shifts := f.data.(cellShifts)
-				if _, ok := shifts[uint32(sid)]; !ok {
+				shifts := f.data.(*cellShifts)
+				shifts.mu.RLock()
+				_, ok := shifts.m[uint32(sid)]
+				shifts.mu.RUnlock()
+				if !ok {
 					var gm dwGlyphMetrics
 					var fm dwFontMetrics
 					call(f.native, faceGetMetrics, uintptr(unsafe.Pointer(&fm)))
@@ -1870,7 +1900,11 @@ func (e *dwrite) textGlyph(r dwRun, c []uint16, id uint32, cell float32, alone b
 						w := float32(gm.advanceWidth) * r.size / float32(max(fm.designUnitsPerEm, 1))
 						shift = max(cell-w, 0) / 2
 					}
-					shifts[uint32(sid)] = shift
+					shifts.mu.Lock()
+					if _, exists := shifts.m[uint32(sid)]; !exists {
+						shifts.m[uint32(sid)] = shift
+					}
+					shifts.mu.Unlock()
 				}
 				return f, uint32(sid)
 			}
@@ -2459,6 +2493,35 @@ func localizedString(strs uintptr, index uint32, length, get int) string {
 }
 
 func (e *dwrite) fontCount() int { return len(e.fonts) }
+
+// trimFonts evicts the oldest-used Fonts down to keep entries.
+func (e *dwrite) trimFonts(keep int) []*Font {
+	if keep < 0 {
+		keep = 0
+	}
+	if len(e.fonts) <= keep {
+		return nil
+	}
+	type kv struct {
+		k fontKey
+		f *Font
+	}
+	items := make([]kv, 0, len(e.fonts))
+	for k, f := range e.fonts {
+		items = append(items, kv{k: k, f: f})
+	}
+	slices.SortFunc(items, func(a, b kv) int {
+		return cmp.Compare(atomic.LoadUint64(&a.f.lastUsed), atomic.LoadUint64(&b.f.lastUsed))
+	})
+	dropN := len(items) - keep
+	evicted := make([]*Font, 0, dropN)
+	for _, item := range items[:dropN] {
+		delete(e.fonts, item.k)
+		evicted = append(evicted, item.f)
+	}
+	e.dropScratch()
+	return evicted
+}
 
 // forgetFonts lets go of the Fonts made so far; the faces of the families
 // stay. The Fonts' references to their faces go with them, once nothing

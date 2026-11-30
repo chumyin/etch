@@ -2,6 +2,7 @@ package text
 
 import (
 	"slices"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -83,13 +84,17 @@ func (line *Line) lineCarets() []float32 {
 // LineAt returns the index of the line holding rune index, the start of
 // the next line at a soft line break.
 func (l *Layout) LineAt(index int) int {
-	for i := range l.Lines {
-		line := &l.Lines[i]
-		if index < line.End || (index == line.End && (i == len(l.Lines)-1 || l.Lines[i+1].Start > index)) {
-			return i
-		}
+	if len(l.Lines) == 0 {
+		return -1
 	}
-	return len(l.Lines) - 1
+	i := sort.Search(len(l.Lines), func(i int) bool {
+		line := &l.Lines[i]
+		return index < line.End || (index == line.End && (i == len(l.Lines)-1 || l.Lines[i+1].Start > index))
+	})
+	if i >= len(l.Lines) {
+		return len(l.Lines) - 1
+	}
+	return i
 }
 
 // Caret returns the position of the caret before rune index: its x, the
@@ -100,7 +105,10 @@ func (l *Layout) Caret(index int) (x, y, h float32) {
 	}
 	index = max(0, min(index, len(l.Runes)))
 	line := &l.Lines[l.LineAt(index)]
+	mu := l.lazyLocker()
+	mu.Lock()
 	carets := line.lineCarets()
+	mu.Unlock()
 	i := max(0, min(index-line.Start, len(carets)-1))
 	return carets[i], line.Y, line.Height
 }

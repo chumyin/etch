@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/ekesti/etch/internal/atlas"
+	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/scene"
 )
 
@@ -55,7 +56,7 @@ type AtlasPool struct {
 	glyphs        map[glyphKey]*atlasEntry
 	blankGlyphs   int
 	places        map[placeKey]placement
-	runs          map[runKey]*atlasEntry
+	runs          map[runFaceKey]map[string]*atlasEntry
 	masks         map[uint64]*atlasEntry
 	transient     map[uint64]GlyphImage
 	recent        map[uint64]uint64
@@ -67,7 +68,7 @@ type AtlasPool struct {
 	wantSize  [3]image.Point
 	failed    int
 	outGlyphs map[glyphKey]struct{}
-	outRuns   map[runKey]struct{}
+	outRuns   map[runFaceKey]map[string]struct{}
 	outMasks  map[uint64]struct{}
 }
 
@@ -80,7 +81,7 @@ func NewAtlasPool(opts AtlasPoolOptions) *AtlasPool {
 		opts:      opts,
 		glyphs:    map[glyphKey]*atlasEntry{},
 		places:    map[placeKey]placement{},
-		runs:      map[runKey]*atlasEntry{},
+		runs:      map[runFaceKey]map[string]*atlasEntry{},
 		masks:     map[uint64]*atlasEntry{},
 		transient: map[uint64]GlyphImage{},
 		recent:    map[uint64]uint64{},
@@ -129,6 +130,139 @@ func (p *AtlasPool) Reset() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.resetAllLocked()
+}
+
+// BeginFrame starts a pool-wide paint pass, resetting transient shape allocations
+// and missed-allocation flags across all systems sharing p.
+func (p *AtlasPool) BeginFrame() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.beginFrameLocked()
+}
+
+func (p *AtlasPool) beginFrameLocked() {
+	p.Shape.ResetTransient()
+	clear(p.transient)
+	p.forgetLeftOut()
+	p.rooms = 0
+}
+
+// EndFrame ages stale mask recency entries and advances the pool frame counter
+// once per composited frame across all systems sharing p.
+func (p *AtlasPool) EndFrame() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.endFrameLocked()
+}
+
+func (p *AtlasPool) endFrameLocked() {
+	curFrame := p.frame.Load()
+	for k, f := range p.recent {
+		if curFrame-f >= 8 {
+			delete(p.recent, k)
+		}
+	}
+	p.frame.Store(curFrame + 1)
+}
+
+// Full reports whether any atlas in p overflowed during the current frame.
+func (p *AtlasPool) Full() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.full[scene.AtlasMask] || p.full[scene.AtlasShape] || p.full[scene.AtlasColor]
+}
+
+// MaskFull reports whether the glyph or shape coverage atlas overflowed this frame.
+func (p *AtlasPool) MaskFull() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.full[scene.AtlasMask] || p.full[scene.AtlasShape]
+}
+
+// ShapeFull reports whether the shape atlas overflowed this frame.
+func (p *AtlasPool) ShapeFull() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.full[scene.AtlasShape]
+}
+
+// MakeRoom reclaims cold unpinned pages or grows oversized pages across any
+// overflowed atlas in p without disturbing pinned pages unless forced.
+func (p *AtlasPool) MakeRoom() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.makeRoomLocked()
+}
+
+func (p *AtlasPool) makeRoomLocked() {
+	p.rooms++
+	for kind := range 3 {
+		if p.full[kind] {
+			p.makeRoomKindLocked(scene.AtlasKind(kind))
+		}
+	}
+	p.forgetLeftOut()
+}
+
+// Shrink frees cold unpinned backing pages across all atlases in p.
+func (p *AtlasPool) Shrink() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.shrinkAtlasesLocked()
+}
+
+// RepackEpoch returns the cumulative forced-repack epoch across all atlases in p.
+func (p *AtlasPool) RepackEpoch() uint64 {
+	var e uint64
+	if p.Mask != nil {
+		e += p.Mask.RepackEpoch()
+	}
+	if p.Shape != nil {
+		e += p.Shape.RepackEpoch()
+	}
+	if p.Color != nil {
+		e += p.Color.RepackEpoch()
+	}
+	return e
+}
+
+// SetResidency applies OS residency transitions across all atlases in p.
+func (p *AtlasPool) SetResidency(tier platform.ResidencyTier) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch tier {
+	case platform.ResidencyTier1B:
+		return p.shrinkShapeAtlasLocked()
+	case platform.ResidencyHidden:
+		return p.shrinkAtlasesLocked()
+	case platform.ResidencyLowMemory:
+		clear(p.transient)
+		clear(p.recent)
+		p.forgetLeftOut()
+		shrunk := p.shrinkAtlasesLocked()
+		for _, pair := range []struct {
+			kind scene.AtlasKind
+			a    *atlas.PagedAtlas
+		}{
+			{scene.AtlasMask, p.Mask},
+			{scene.AtlasShape, p.Shape},
+			{scene.AtlasColor, p.Color},
+		} {
+			if rec := pair.a.Shrink(0); len(rec) > 0 {
+				for _, id := range rec {
+					p.deletePageEntriesLocked(pair.kind, id)
+				}
+				p.forgetLeftOutKind(pair.kind)
+				shrunk = true
+			}
+		}
+		if shrunk {
+			p.rooms = 0
+		}
+		return shrunk
+	default:
+		return false
+	}
 }
 
 func (p *AtlasPool) atlasFor(kind scene.AtlasKind) *atlas.PagedAtlas {
@@ -258,9 +392,52 @@ func (p *AtlasPool) deletePageEntriesLocked(kind scene.AtlasKind, page atlas.Pag
 			delete(p.glyphs, k)
 		}
 	}
-	for k, e := range p.runs {
-		if e.inColor() == color && e.Page == uint16(page) {
-			delete(p.runs, k)
+	for rk, m := range p.runs {
+		for k, e := range m {
+			if e.inColor() == color && e.Page == uint16(page) {
+				delete(m, k)
+			}
+		}
+		if len(m) == 0 {
+			delete(p.runs, rk)
+		}
+	}
+}
+
+func (p *AtlasPool) deleteFontEntriesLocked(evicted []*Font) {
+	if len(evicted) == 0 {
+		return
+	}
+	gone := make(map[*Font]struct{}, len(evicted))
+	for _, f := range evicted {
+		gone[f] = struct{}{}
+	}
+	for k := range p.glyphs {
+		if k.font != nil {
+			if _, ok := gone[k.font]; ok {
+				delete(p.glyphs, k)
+			}
+		}
+	}
+	for k := range p.places {
+		if k.font != nil {
+			if _, ok := gone[k.font]; ok {
+				delete(p.places, k)
+			}
+		}
+	}
+	for rk := range p.runs {
+		if rk.font != nil {
+			if _, ok := gone[rk.font]; ok {
+				delete(p.runs, rk)
+			}
+		}
+	}
+	for rk := range p.outRuns {
+		if rk.font != nil {
+			if _, ok := gone[rk.font]; ok {
+				delete(p.outRuns, rk)
+			}
 		}
 	}
 }
@@ -292,6 +469,8 @@ func (p *AtlasPool) makeRoomKindLocked(kind scene.AtlasKind) {
 	}
 	if !madeRoom && p.rooms > 1 {
 		if id, ok := a.ResetUnpinnedPage(); ok {
+			p.deletePageEntriesLocked(kind, id)
+		} else if id, _, ok := a.EvictColdestPinned(size.X, size.Y); ok {
 			p.deletePageEntriesLocked(kind, id)
 		}
 	}

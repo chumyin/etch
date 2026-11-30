@@ -8,7 +8,6 @@ import "testing"
 // before has no word to spare, and one MaxLines cuts as they wrap.
 func TestPretty(t *testing.T) {
 	s := breakSystem(0)
-	s.UsePretty()
 	p := Params{Text: "aaa bbb ccc ddd eee fff ggg hhh i", Style: Style{Size: 10}, Width: 160}
 	if l := s.Layout(p); len(l.Lines) != 3 || lineText(l, 2) != "i" {
 		t.Fatalf("not pretty, %d lines, the last %q", len(l.Lines), lineText(l, len(l.Lines)-1))

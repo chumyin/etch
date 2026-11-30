@@ -69,7 +69,6 @@ func (e *breakEngine) shape(text []rune, style Style, spans []Span, width float3
 func breakSystem(shy float32) *System {
 	s := newSystem()
 	s.eng = &breakEngine{shy: shy}
-	s.UseJustify()
 	return s
 }
 
@@ -311,16 +310,8 @@ func TestJustify(t *testing.T) {
 		t.Errorf("a word broken is %v wide", l.Lines[0].Width)
 	}
 
-	// Not linked in, Justify does nothing.
-	plain := newSystem()
-	plain.eng = &breakEngine{}
-	if l := plain.Layout(Params{Text: "aaa bbb ccc", Style: Style{Size: 10}, Width: 100, Justify: true}); l.Lines[0].Width != 70 {
-		t.Errorf("without UseJustify, the first line is %v wide", l.Lines[0].Width)
-	}
-
 	// The system's engine.
 	sys := Shared()
-	sys.UseJustify()
 	long := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 4)
 	lj := sys.Layout(Params{Text: long, Style: Style{Size: 16}, Width: 230, Justify: true})
 	for i, line := range lj.Lines[:len(lj.Lines)-1] {

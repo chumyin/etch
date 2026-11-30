@@ -3,6 +3,7 @@
 package text
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 	"unsafe"
@@ -161,6 +163,9 @@ var pangoLib struct {
 	descSetStyle              func(desc uintptr, style int32)
 	descSetAbsoluteSize       func(desc uintptr, size float64)
 	descGetSize               func(desc uintptr) int32
+	descGetFamily             func(desc uintptr) *byte
+	descGetWeight             func(desc uintptr) int32
+	descGetStyle              func(desc uintptr) int32
 	layoutNew                 func(context uintptr) uintptr
 	layoutSetText             func(layout uintptr, text *byte, length int32)
 	layoutSetFontDescription  func(layout, desc uintptr)
@@ -204,6 +209,7 @@ var pangoLib struct {
 	cairoScaledFontStatus     func(font uintptr) int32
 	cairoScaledFontDestroy    func(font uintptr)
 	cairoScaledFontExtents    func(font uintptr, glyphs *cairoGlyph, n int32, extents *cairoTextExtents)
+	cairoScaledFontTextExtent func(font uintptr, utf8 *byte, extents *cairoTextExtents)
 	cairoImageSurfaceCreate   func(format, width, height int32) uintptr
 	cairoImageSurfaceData     func(surface uintptr) *byte
 	cairoImageSurfaceStride   func(surface uintptr) int32
@@ -367,6 +373,10 @@ func loadPango() error {
 	bind(pango, &l.attrAllowBreaksNew, "pango_attr_allow_breaks_new")
 	bind(pango, &l.metricsGetHeight, "pango_font_metrics_get_height")
 	bind(pango, &l.fontGetHBFont, "pango_font_get_hb_font")
+	bind(pango, &l.descGetFamily, "pango_font_description_get_family")
+	bind(pango, &l.descGetWeight, "pango_font_description_get_weight")
+	bind(pango, &l.descGetStyle, "pango_font_description_get_style")
+	bind(cairo, &l.cairoScaledFontTextExtent, "cairo_scaled_font_text_extents")
 	if hb, err := open("libharfbuzz.so.0"); err == nil {
 		bind(hb, &l.hbNominalGlyph, "hb_font_get_nominal_glyph")
 		bind(hb, &l.hbGlyphHAdvance, "hb_font_get_glyph_h_advance")
@@ -429,6 +439,10 @@ type pangoEngine struct {
 	seg    segmenter.Segmenter
 	breaks []bool
 	kept   []bool
+
+	scratchSurf     uintptr
+	scratchW        int32
+	scratchH        int32
 }
 
 // setFontRendering takes the desktop's settings (platform.FontRendering)
@@ -689,8 +703,14 @@ func (e *pangoEngine) fontOf(font uintptr) *Font {
 	l.gObjectRef(font)
 	f := &Font{native: font}
 	e.own(f)
+	var descName string
 	if d := l.fontDescribeAbsolute(font); d != 0 {
 		f.Size = float32(l.descGetSize(d)) / pangoScale
+		if l.descGetFamily != nil && l.descGetWeight != nil && l.descGetStyle != nil {
+			if fam := cString(l.descGetFamily(d)); fam != "" {
+				descName = fmt.Sprintf("%s:%d:%d", fam, l.descGetWeight(d), l.descGetStyle(d))
+			}
+		}
 		l.descFree(d)
 	}
 	if m := l.fontGetMetrics(font, 0); m != 0 {
@@ -705,6 +725,24 @@ func (e *pangoEngine) fontOf(font uintptr) *Font {
 			f.LineGap = max(float32(l.metricsGetHeight(m))/pangoScale-f.Ascent-f.Descent, 0)
 		}
 		l.metricsUnref(m)
+	}
+	if sf := l.fontGetScaledFont(font); sf != 0 && l.cairoScaledFontTextExtent != nil {
+		capSample := [2]byte{'H', 0}
+		var ext cairoTextExtents
+		l.cairoScaledFontTextExtent(sf, &capSample[0], &ext)
+		if ext.yBearing < 0 {
+			f.CapHeight = float32(-ext.yBearing)
+		}
+	}
+	if f.CapHeight <= 0 && f.Ascent > 0 {
+		f.CapHeight = f.Ascent * 0.72
+	}
+	if descName != "" {
+		f.face = glyphFaceKey{
+			faceName: descName,
+			sizeBits: math.Float32bits(f.Size),
+			valid:    true,
+		}
 	}
 	e.fonts[font] = f
 	return f
@@ -1257,6 +1295,34 @@ func (e *pangoEngine) glyph(f *Font, id uint32, scale, dx float32, _ Shade, subp
 	return e.draw(f, id, scale, dx, true)
 }
 
+func (e *pangoEngine) getScratchSurface(w, h int) (surface uintptr, owned bool) {
+	l := &pangoLib
+	if w > 1024 || h > 1024 {
+		return l.cairoImageSurfaceCreate(cairoFormatARGB32, int32(w), int32(h)), true
+	}
+	if e.scratchSurf == 0 || int32(w) > e.scratchW || int32(h) > e.scratchH {
+		if e.scratchSurf != 0 {
+			l.cairoSurfaceDestroy(e.scratchSurf)
+		}
+		sw := max(e.scratchW, int32(w))
+		sh := max(e.scratchH, int32(h))
+		e.scratchSurf = l.cairoImageSurfaceCreate(cairoFormatARGB32, sw, sh)
+		if e.scratchSurf == 0 {
+			e.scratchW, e.scratchH = 0, 0
+			return 0, false
+		}
+		e.scratchW, e.scratchH = sw, sh
+		return e.scratchSurf, false
+	}
+	l.cairoSurfaceFlush(e.scratchSurf)
+	data := l.cairoImageSurfaceData(e.scratchSurf)
+	stride := int(l.cairoImageSurfaceStride(e.scratchSurf))
+	if data != nil && stride > 0 {
+		clear(unsafe.Slice(data, stride*h))
+	}
+	return e.scratchSurf, false
+}
+
 // draw rasterizes a glyph with cairo: with subpixel antialiasing if
 // subpixel, else in grayscale, or in color for color fonts.
 func (e *pangoEngine) draw(f *Font, id uint32, scale, dx float32, subpixel bool) bitmap {
@@ -1284,11 +1350,13 @@ func (e *pangoEngine) draw(f *Font, id uint32, scale, dx float32, subpixel bool)
 	if w > 2048 || h > 2048 {
 		return bitmap{}
 	}
-	surface := l.cairoImageSurfaceCreate(cairoFormatARGB32, int32(w), int32(h))
+	surface, scratchOwned := e.getScratchSurface(w, h)
 	if surface == 0 {
 		return bitmap{}
 	}
-	defer l.cairoSurfaceDestroy(surface)
+	if scratchOwned {
+		defer l.cairoSurfaceDestroy(surface)
+	}
 	cr := l.cairoCreate(surface)
 	if cr == 0 {
 		return bitmap{}
@@ -1748,6 +1816,43 @@ func cString(p *byte) string {
 
 func (e *pangoEngine) fontCount() int { return len(e.fonts) }
 
+// trimFonts evicts the oldest-used Fonts down to keep entries.
+func (e *pangoEngine) trimFonts(keep int) []*Font {
+	if keep < 0 {
+		keep = 0
+	}
+	if len(e.fonts) <= keep {
+		return nil
+	}
+	type kv struct {
+		native uintptr
+		f      *Font
+	}
+	items := make([]kv, 0, len(e.fonts))
+	for nat, f := range e.fonts {
+		items = append(items, kv{native: nat, f: f})
+	}
+	slices.SortFunc(items, func(a, b kv) int {
+		return cmp.Compare(atomic.LoadUint64(&a.f.lastUsed), atomic.LoadUint64(&b.f.lastUsed))
+	})
+	dropN := len(items) - keep
+	evicted := make([]*Font, 0, dropN)
+	gone := make(map[*Font]struct{}, dropN)
+	for _, item := range items[:dropN] {
+		delete(e.fonts, item.native)
+		evicted = append(evicted, item.f)
+		gone[item.f] = struct{}{}
+	}
+	for sk, sf := range e.scaled {
+		if _, ok := gone[sk.font]; ok {
+			pangoLib.cairoScaledFontDestroy(sf)
+			delete(e.scaled, sk)
+		}
+	}
+	e.dropScratch()
+	return evicted
+}
+
 // forgetFonts lets go of the Fonts made so far, and of their cairo
 // fonts, which a Font drawing on makes anew. Their Pango fonts go with
 // them, once nothing refers to them (releaseFonts).
@@ -1773,6 +1878,11 @@ func (e *pangoEngine) close() {
 	l := &pangoLib
 	e.forgetFonts()
 	e.closeFonts(l.gObjectUnref)
+	if e.scratchSurf != 0 {
+		l.cairoSurfaceDestroy(e.scratchSurf)
+		e.scratchSurf = 0
+		e.scratchW, e.scratchH = 0, 0
+	}
 	for _, d := range e.descs {
 		l.descFree(d)
 	}

@@ -167,6 +167,7 @@ func TestLayoutCacheKeepsDisplayedDocument(t *testing.T) {
 func TestLayoutCacheTrimsUnusedDocument(t *testing.T) {
 	s := newSystem()
 	s.eng = &stubEngine{}
+	s.SetLayoutTTL(240)
 	for _, p := range document(s) {
 		s.Layout(p)
 	}

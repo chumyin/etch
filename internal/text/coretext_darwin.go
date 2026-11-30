@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf16"
 	"unsafe"
@@ -130,6 +131,7 @@ var ct struct {
 	fontGetXHeight        func(font uintptr) float64
 	fontGetCapHeight      func(font uintptr) float64
 	fontGetUnitsPerEm     func(font uintptr) uint32
+	fontCopyPostScript    func(font uintptr) uintptr
 	fontCopyTable         func(font uintptr, tag uint32, options uint32) uintptr
 	fontCreatePath        func(font uintptr, glyph uint16, matrix uintptr) uintptr
 	dataGetLength         func(data uintptr) int
@@ -411,6 +413,7 @@ func bindDirect(cf, text, cg, objcLib uintptr, addr func(lib uintptr, name strin
 		return uint32(r)
 	}
 	fontCopyTable, fontCreatePath := addr(text, "CTFontCopyTable"), addr(text, "CTFontCreatePathForGlyph")
+	ct.fontCopyPostScript = ptr1(text, "CTFontCopyPostScriptName")
 	ct.fontCopyTable = func(font uintptr, tag uint32, options uint32) uintptr {
 		r, _, _ := purego.SyscallN(fontCopyTable, font, uintptr(tag), uintptr(options))
 		return r
@@ -1054,8 +1057,21 @@ func (e *coreText) fontOf(font uintptr) *Font {
 	}
 	ct.retain(font)
 	color := ct.fontGetSymbolicTraits(font)&ctFontColorGlyphsTrait != 0
+	var psName string
+	if ct.fontCopyPostScript != nil {
+		if ps := ct.fontCopyPostScript(font); ps != 0 {
+			psName = goString(ps)
+			ct.release(ps)
+		}
+	}
+	if psName != "" {
+		if m := ct.fontGetMatrix(font); m.c != 0 {
+			psName = fmt.Sprintf("%s|m%g", psName, m.c)
+		}
+	}
+	size := float32(ct.fontGetSize(font))
 	f := &Font{
-		Size:      float32(ct.fontGetSize(font)),
+		Size:      size,
 		Ascent:    float32(ct.fontGetAscent(font)),
 		Descent:   float32(ct.fontGetDescent(font)),
 		LineGap:   float32(ct.fontGetLeading(font)),
@@ -1065,6 +1081,12 @@ func (e *coreText) fontOf(font uintptr) *Font {
 		// Smoothing thickens glyphs, whatever the user's setting.
 		thickens: !color,
 		color:    color,
+		face: glyphFaceKey{
+			faceName: psName,
+			sizeBits: math.Float32bits(size),
+			color:    color,
+			valid:    psName != "",
+		},
 	}
 	e.own(f)
 	e.fonts[h] = append(e.fonts[h], f)
@@ -2125,6 +2147,59 @@ func (e *coreText) fontCount() int {
 		n += len(fs)
 	}
 	return n
+}
+
+// trimFonts evicts the least-recently-used Fonts down to keep entries without
+// clearing warm active fonts or cached layouts.
+func (e *coreText) trimFonts(keep int) []*Font {
+	if keep < 0 {
+		keep = 0
+	}
+	total := e.fontCount()
+	if total <= keep {
+		return nil
+	}
+	all := make([]*Font, 0, total)
+	for _, fs := range e.fonts {
+		all = append(all, fs...)
+	}
+	slices.SortFunc(all, func(a, b *Font) int {
+		return cmp.Compare(atomic.LoadUint64(&a.lastUsed), atomic.LoadUint64(&b.lastUsed))
+	})
+	dropN := len(all) - keep
+	evicted := all[:dropN]
+	gone := make(map[*Font]struct{}, len(evicted))
+	for _, f := range evicted {
+		gone[f] = struct{}{}
+		delete(e.native, f.native)
+		delete(e.oblique, f)
+		delete(e.wrapFonts, f.native)
+	}
+	for f, ob := range e.oblique {
+		if _, ok := gone[ob]; ok {
+			delete(e.oblique, f)
+		}
+	}
+	for k := range e.bands {
+		if _, ok := gone[k.font]; ok {
+			delete(e.bands, k)
+		}
+	}
+	for h, fs := range e.fonts {
+		kept := fs[:0]
+		for _, f := range fs {
+			if _, ok := gone[f]; !ok {
+				kept = append(kept, f)
+			}
+		}
+		if len(kept) == 0 {
+			delete(e.fonts, h)
+		} else {
+			e.fonts[h] = kept
+		}
+	}
+	e.dropScratch()
+	return evicted
 }
 
 // forgetFonts lets go of the Fonts made so far, and of what is known of

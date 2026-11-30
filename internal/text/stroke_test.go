@@ -117,7 +117,6 @@ func TestStrokeGlyph(t *testing.T) {
 // line.
 func TestTabSize(t *testing.T) {
 	s := newSystem()
-	s.UseTabSize()
 	style := Style{Family: "monospace", Size: 16}
 	space := s.Layout(Params{Text: "a a", Style: style}).Width - s.Layout(Params{Text: "aa", Style: style}).Width
 	if space <= 0 {

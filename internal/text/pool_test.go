@@ -7,6 +7,7 @@ import (
 	"unsafe"
 
 	"github.com/ekesti/etch/internal/atlas"
+	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/scene"
 )
 
@@ -97,24 +98,24 @@ func TestSharedAtlasPoolAcrossSystems(t *testing.T) {
 	s1 := NewWithPool(pool)
 	s2 := NewWithPool(pool)
 
-	s1.BeginFrame()
+	pool.BeginFrame()
 	calls := 0
 	m1 := s1.Mask(4242, square(12, 77, &calls))
 	if !m1.OK || calls != 1 {
 		t.Fatalf("initial transient mask: m1=%+v calls=%d", m1, calls)
 	}
-	s1.EndFrame()
+	pool.EndFrame()
 
 	// Second request from s2 promotes key 4242 into the shared lasting shelf.
-	s2.BeginFrame()
+	pool.BeginFrame()
 	m2 := s2.Mask(4242, square(12, 77, &calls))
 	if !m2.OK || calls != 2 || m2.Y != 0 {
 		t.Fatalf("lasting promotion failed across shared pool: m2=%+v calls=%d", m2, calls)
 	}
-	s2.EndFrame()
+	pool.EndFrame()
 
 	// Third request from s1 must hit the cached lasting mask created by s2 with 0 redraws.
-	s1.BeginFrame()
+	pool.BeginFrame()
 	m3 := s1.Mask(4242, square(12, 77, &calls))
 	if m3 != m2 || calls != 2 {
 		t.Fatalf("mask did not hit across shared pool: m2=%+v m3=%+v calls=%d", m2, m3, calls)
@@ -131,7 +132,7 @@ func TestSharedAtlasPoolAcrossSystems(t *testing.T) {
 	if !s2.Unpin(pinned) {
 		t.Fatal("Unpin failed across systems")
 	}
-	s2.EndFrame()
+	pool.EndFrame()
 }
 
 func TestPinnedPagesSurviveEvictionAndTrim(t *testing.T) {
@@ -266,4 +267,108 @@ func TestPoolReuseAndStaleGenerationGuards(t *testing.T) {
 	if s1.Shares(r0, 0, 0, r1, 0, 0) {
 		t.Fatal("Shares returned true for stale-generation glyphs")
 	}
+}
+
+func TestMaskRetainedAndLineBridgePrimitives(t *testing.T) {
+	s := newSystem()
+	pool := s.Pool()
+	pool.BeginFrame()
+	calls := 0
+	m := s.MaskRetained(9001, square(14, 0xff, &calls))
+	if !m.OK || calls != 1 || m.AtlasKind() != scene.AtlasShape {
+		t.Fatalf("MaskRetained = %+v calls=%d", m, calls)
+	}
+	ref := m.AtlasRef()
+	if ref.Kind != scene.AtlasShape || ref.Page != atlas.PageID(m.Page) || ref.Gen != m.Gen {
+		t.Fatalf("AtlasRef mismatch: %+v vs %+v", ref, m)
+	}
+	if m2 := s.MaskRetained(9001, square(14, 0xff, &calls)); m2 != m || calls != 1 {
+		t.Fatalf("MaskRetained did not hit lasting cache: m2=%+v calls=%d", m2, calls)
+	}
+	pool.EndFrame()
+
+	l := s.Layout(Params{Text: "Hello Etch", Style: Style{Size: 16}})
+	rgba := scene.PackRGBA8(10, 20, 30, 255)
+	prims := s.AppendLinePrimitives(nil, l, 0, 7, 0, rgba, 2, 0, false)
+	if len(prims) == 0 {
+		t.Fatal("AppendLinePrimitives returned 0 primitives")
+	}
+	for i, pr := range prims {
+		if pr.Kind != scene.PrimGlyph || pr.LayerID != 7 || pr.Flags&scene.PrimFlagSnapText == 0 || pr.Flags&scene.PrimFlagInlineColor == 0 || pr.InlineColor != rgba {
+			t.Fatalf("prim[%d] unexpected: %+v", i, pr)
+		}
+	}
+	decos := s.AppendDecorations(nil, l, 0, 0, len(l.Lines[0].Glyphs), 7, 0, rgba, 2, SolidUnderline, LineStyle{})
+	if len(decos) == 0 {
+		t.Fatal("AppendDecorations returned 0 primitives")
+	}
+	if decos[0].Kind != scene.PrimRect || decos[0].LayerID != 7 || decos[0].InlineColor != rgba {
+		t.Fatalf("unexpected decoration primitive: %+v", decos[0])
+	}
+}
+
+func TestLayoutConcurrentNavigationAndPositionAtBinarySearch(t *testing.T) {
+	s := newSystem()
+	longText := ""
+	for i := range 60 {
+		longText += fmt.Sprintf("Line %02d with unicode e\u0301moji 😀 and wrapped text segments.\n", i)
+	}
+	l := s.Layout(Params{Text: longText, Style: Style{Size: 14}, Width: 260})
+	if len(l.Lines) < 20 {
+		t.Fatalf("expected many lines, got %d", len(l.Lines))
+	}
+	// Verify binary search PositionAt and LineAt agree with every line boundary.
+	for i, line := range l.Lines {
+		if got := l.LineAt(line.Start); got != i {
+			t.Fatalf("LineAt(line[%d].Start=%d) = %d, want %d", i, line.Start, got, i)
+		}
+		pos := l.PositionAt(line.X+line.Width+50, line.Y+line.Height/2)
+		if pos.Index < line.Start || pos.Index > line.End {
+			t.Fatalf("PositionAt(end of line %d) = %+v outside [%d,%d]", i, pos, line.Start, line.End)
+		}
+	}
+	// Exercise concurrent navigation under -race.
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 200 {
+				li := (i + id) % len(l.Lines)
+				line := &l.Lines[li]
+				p := l.PositionAt(float32((i*13)%300), line.Y+line.Height*0.5)
+				_, _, _ = l.CaretAt(p)
+				_, _, _ = l.Caret(line.Start)
+				_ = l.NextGrapheme(line.Start)
+				_ = l.MoveCaret(p, 1)
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+func TestCloseEngineAndPoolResidencyConcurrent(t *testing.T) {
+	pool := NewAtlasPool(AtlasPoolOptions{})
+	sys := NewWithPool(pool)
+	l := sys.Layout(Params{Text: "Close race", Style: Style{Size: 16}})
+	g := l.Lines[0].Glyphs[0]
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			_ = sys.GlyphRetained(g.Font, g.ID, 1, 0, false)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		sys.CloseEngine()
+		sys.CloseEngine()
+	}()
+	wg.Wait()
+
+	pool.SetResidency(platform.ResidencyHidden)
+	pool.SetResidency(platform.ResidencyLowMemory)
+	_ = pool.RepackEpoch()
 }

@@ -211,6 +211,7 @@ type Font struct {
 	// Core Text computes them lazily per font under decoCached.
 	underlineTop, underlineThick, strikeTop, strikeThick float32
 	face                                               glyphFaceKey
+	lastUsed                                           uint64
 }
 
 type glyphFaceKey struct {
@@ -218,6 +219,9 @@ type glyphFaceKey struct {
 	uiFamily   string
 	rendering  [3]string
 	privateSys uint64
+	faceName   string
+	sizeBits   uint32
+	color      bool
 	shaded     bool
 	thickens   bool
 	valid      bool
@@ -228,9 +232,16 @@ func fontCacheKey(f *Font) (glyphFaceKey, *Font) {
 		k := f.face
 		k.shaded = f.shaded
 		k.thickens = f.thickens
+		k.color = f.color
 		return k, nil
 	}
 	return glyphFaceKey{}, f
+}
+
+// fontTrimmer is implemented by engines that support incremental LRU eviction
+// of old Font descriptors above maxFonts instead of wiping the entire cache.
+type fontTrimmer interface {
+	trimFonts(keep int) []*Font
 }
 
 const (

@@ -5,6 +5,8 @@ import (
 	"math"
 	"slices"
 	"unicode"
+
+	"github.com/ekesti/etch/internal/scene"
 )
 
 // Decoration is a line drawn along text.
@@ -114,6 +116,35 @@ func (s *System) Decorate(l *Layout, li, i, j int, x, y, scale float32, d Decora
 		}
 	}
 	return strokes
+}
+
+// AppendDecorations appends retained scene.Primitive rect strokes for decoration
+// d on glyphs [i, j) of line li in layout-local DIPs (dividing pixel strokes by
+// scale). When colorParam is 0, inlineRGBA sets PrimFlagInlineColor.
+func (s *System) AppendDecorations(dst []scene.Primitive, l *Layout, li, i, j int, layerID scene.LayerID, colorParam scene.ParamID, inlineRGBA uint32, scale float32, d Decoration, ls LineStyle) []scene.Primitive {
+	if scale <= 0 {
+		return dst
+	}
+	strokes := s.Decorate(l, li, i, j, 0, 0, scale, d, ls)
+	if len(strokes) == 0 {
+		return dst
+	}
+	invScale := 1 / scale
+	for _, st := range strokes {
+		w := (st.X1 - st.X0) * invScale
+		h := (st.Bottom - st.Top) * invScale
+		if w <= 0 || h <= 0 {
+			continue
+		}
+		x := st.X0 * invScale
+		y := st.Top * invScale
+		if colorParam != 0 {
+			dst = append(dst, scene.RectPrimitive(layerID, x, y, w, h, [4]float32{}, 0, colorParam, 0))
+		} else {
+			dst = append(dst, scene.InlineRectPrimitive(layerID, x, y, w, h, [4]float32{}, 0, inlineRGBA))
+		}
+	}
+	return dst
 }
 
 // runs calls fn for each run of glyphs of one font among [i, j).

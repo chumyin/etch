@@ -35,12 +35,10 @@ func BenchmarkLayoutTruncated(b *testing.B) {
 }
 
 func BenchmarkLayoutTruncatedMiddle(b *testing.B) {
-	Shared().UseTruncateMiddle()
 	benchLayout(b, Params{Text: "src/components/settings/appearance/theme/picker.go", Style: Style{Size: 12}, Width: 160, MaxLines: 1, TruncateMiddle: true})
 }
 
 func BenchmarkLayoutTruncatedStart(b *testing.B) {
-	Shared().UseTruncateStart()
 	benchLayout(b, Params{Text: "src/components/settings/appearance/theme/picker.go", Style: Style{Size: 12}, Width: 160, MaxLines: 1, TruncateStart: true})
 }
 
