@@ -151,6 +151,7 @@ func (s *surface) EnsureMetalLayer() uintptr {
 		send(root, "addSublayer:", uintptr(ml))
 		send(class("CATransaction"), "commit")
 		s.metal = retain(ml)
+		s.metalOwned = true
 	})
 	return uintptr(s.metal)
 }
@@ -164,9 +165,13 @@ func (s *surface) SetMetalLayer(layer uintptr) {
 		return
 	}
 	if s.metal != 0 {
+		if s.metalOwned {
+			send(s.metal, "removeFromSuperlayer")
+		}
 		release(s.metal)
 	}
 	s.metal = retain(next)
+	s.metalOwned = false
 	if s.metal != 0 && s.view != 0 {
 		s.syncMetalGeometry()
 		if s.opaqueSet {
@@ -222,11 +227,15 @@ func (s *surface) RequestFrame(urgency platform.FrameUrgency) {
 		}
 		return
 	}
+	if urgency == platform.FrameImmediate {
+		s.drawSoon()
+		return
+	}
 	if s.timing {
 		return
 	}
 	delay := s.refresh() - time.Since(s.lastFrame)
-	if urgency == platform.FrameImmediate || delay <= 0 {
+	if delay <= 0 {
 		s.drawSoon()
 		return
 	}
@@ -289,7 +298,17 @@ func (s *surface) SetBackground(c platform.Color) {}
 // Vibrancy (ShowsMaterial) forces non-opaque presentation so the backdrop
 // material shows through transparent pixels.
 func (s *surface) SetOpaque(opaque bool) {
-	effective := opaque && !s.ShowsMaterial()
+	s.wantOpaque = opaque
+	s.syncOpacity()
+}
+
+// syncOpacity reapplies effective layer opacity after SetOpaque or window
+// vibrancy toggles (SetVibrancy/removeEffect).
+func (s *surface) syncOpacity() {
+	if !s.opaqueSet && !s.wantOpaque && s.ShowsMaterial() {
+		return
+	}
+	effective := s.wantOpaque && !s.ShowsMaterial()
 	if s.opaqueSet && effective == s.opaque {
 		return
 	}

@@ -162,8 +162,10 @@ type surface struct {
 	dataDrag        *macDataSource
 	dragOperation   transfer.Operation
 	// Host presentation, opacity, residency, and compositor state (surface_host.go).
+	wantOpaque   bool
 	opaque       bool
 	opaqueSet    bool
+	metalOwned   bool
 	residency    platform.ResidencyTier
 	compState    platform.CompositorState
 	compAccepted bool
@@ -238,8 +240,12 @@ func (s *surface) destroy() {
 		s.linkRunning = false
 	}
 	if s.metal != 0 {
+		if s.metalOwned {
+			send(s.metal, "removeFromSuperlayer")
+		}
 		release(s.metal)
 		s.metal = 0
+		s.metalOwned = false
 	}
 	s.compState.Reset()
 	s.compAccepted = false

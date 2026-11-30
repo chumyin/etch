@@ -171,13 +171,13 @@ func TestRequestFrameImmediateVsPaced(t *testing.T) {
 		t.Fatalf("FramePaced drained %d frames immediately, want 0", len(h.events))
 	}
 
-	// Reset timer state and request FrameImmediate: queues drawSoon despite recent lastFrame.
-	s.timing = false
+	// FrameImmediate bypasses a pending paced fallback timer and queues drawSoon.
 	s.lastFrame = time.Now()
 	s.RequestFrame(platform.FrameImmediate)
-	if !s.soon || s.timing {
-		t.Fatalf("FrameImmediate: soon=%v timing=%v, want soon=true timing=false", s.soon, s.timing)
+	if !s.soon {
+		t.Fatalf("FrameImmediate while timing=true: soon=%v, want true", s.soon)
 	}
+	s.timing = false
 	drainMainQueue()
 	if len(h.events) != 1 {
 		t.Fatalf("FrameImmediate drained %d frames, want 1", len(h.events))
@@ -253,11 +253,18 @@ func TestSetOpaqueCachingAndMaterialOverride(t *testing.T) {
 	s.SetOpaque(false)
 	s.metal = 0
 
-	// Removing vibrancy allows opaque=true again.
-	s.w.effect = 0
+	// Removing vibrancy restores wantOpaque automatically via syncOpacity().
 	s.SetOpaque(true)
+	s.w.effect = 0
+	s.syncOpacity()
 	if !s.opaque {
-		t.Fatal("after clearing vibrancy, SetOpaque(true) should restore opaque=true")
+		t.Fatal("after clearing vibrancy, syncOpacity() should restore opaque=true")
+	}
+	// Enabling vibrancy forces opaque=false automatically via syncOpacity().
+	s.w.effect = 1
+	s.syncOpacity()
+	if s.opaque {
+		t.Fatal("after enabling vibrancy, syncOpacity() should force opaque=false")
 	}
 }
 

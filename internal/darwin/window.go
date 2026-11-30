@@ -1214,6 +1214,9 @@ func (w *window) SetVibrancy(material string) {
 		} else {
 			send(w.effect, "setMaterial:", m)
 		}
+		if w.surface != nil {
+			w.surface.syncOpacity()
+		}
 	})
 }
 
@@ -1284,6 +1287,9 @@ func (w *window) removeEffect() {
 		release(w.effect)
 		w.effect, w.glass = 0, false
 		w.restoreBacking()
+		if w.surface != nil {
+			w.surface.syncOpacity()
+		}
 	}
 }
 
