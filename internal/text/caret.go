@@ -46,11 +46,19 @@ func (l *Layout) visualStops(li int) []caretStop {
 		return line.stops
 	}
 	l.graphemeBoundaries()
-	var stops []caretStop
-	// Offsets the glyph scan appended, so the boundary sweep below skips
-	// them without rescanning the stops. Stops outside the line's range
-	// can't match a swept offset, so only in-range ones set a flag.
-	seen := make([]bool, line.End-line.Start+1)
+	lineLen := line.End - line.Start + 1
+	// Pack grapheme-boundary presence and visited bits into one byte per offset
+	// so the glyph scan checks boundaries in O(1) without per-glyph binary searches.
+	const (
+		markBound uint8 = 1 << 0
+		markSeen  uint8 = 1 << 1
+	)
+	marks := make([]uint8, lineLen)
+	firstBound, _ := slices.BinarySearch(l.boundaries, line.Start)
+	for k := firstBound; k < len(l.boundaries) && l.boundaries[k] <= line.End; k++ {
+		marks[l.boundaries[k]-line.Start] |= markBound
+	}
+	stops := make([]caretStop, 0, min(len(line.Glyphs)*2+2, lineLen*2+2))
 	line.upstream = slices.Clone(line.lineCarets())
 	for i := 0; i < len(line.Glyphs); {
 		g := line.Glyphs[i]
@@ -66,7 +74,14 @@ func (l *Layout) visualStops(li int) []caretStop {
 		}
 		for k := 0; k <= g.Runes; k++ {
 			at := g.Cluster + k
-			if _, ok := slices.BinarySearch(l.boundaries, at); !ok {
+			inRange := at >= line.Start && at <= line.End
+			var isBound bool
+			if inRange {
+				isBound = marks[at-line.Start]&markBound != 0
+			} else {
+				_, isBound = slices.BinarySearch(l.boundaries, at)
+			}
+			if !isBound {
 				continue
 			}
 			x := x0 + (x1-x0)*float32(k)/float32(g.Runes)
@@ -83,21 +98,20 @@ func (l *Layout) visualStops(li int) []caretStop {
 			if g.RTL {
 				arrival = -arrival
 			}
-			if affinity == Upstream && at >= line.Start && at <= line.End {
+			if affinity == Upstream && inRange {
 				line.upstream[at-line.Start] = x
 			}
 			stops = append(stops, caretStop{CaretPosition{at, affinity}, x, arrival})
-			if at >= line.Start && at <= line.End {
-				seen[at-line.Start] = true
+			if inRange {
+				marks[at-line.Start] |= markSeen
 			}
 		}
 	}
 	// Keep trimmed spaces and empty lines navigable too.
 	carets := line.lineCarets()
-	first, _ := slices.BinarySearch(l.boundaries, line.Start)
-	for k := first; k < len(l.boundaries) && l.boundaries[k] <= line.End; k++ {
+	for k := firstBound; k < len(l.boundaries) && l.boundaries[k] <= line.End; k++ {
 		at := l.boundaries[k]
-		if !seen[at-line.Start] {
+		if marks[at-line.Start]&markSeen == 0 {
 			stops = append(stops, caretStop{CaretPosition{at, Downstream}, carets[at-line.Start], 0})
 		}
 	}

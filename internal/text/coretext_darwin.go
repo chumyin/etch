@@ -1679,9 +1679,11 @@ func (e *coreText) decorate(r decoRange) []Stroke {
 			center = r.offset + thick/2
 		}
 	}
-	pieces := [][2]float32{{x0, x1}}
+	piecesBuf := [1][2]float32{{x0, x1}}
+	pieces := piecesBuf[:]
 	if r.d == Underline && !r.solid {
-		var cuts [][2]float32
+		var cutsBuf [16][2]float32
+		cuts := cutsBuf[:0]
 		for k := i; k < j; k++ {
 			g := gs[k]
 			if g.Font == nil || !skipsInk(r.rune(k)) {
@@ -1691,7 +1693,9 @@ func (e *coreText) decorate(r decoRange) []Stroke {
 				cuts = append(cuts, [2]float32{g.X + a - thick, g.X + b + thick})
 			}
 		}
-		pieces = cut(x0, x1, cuts, 0.75*thick)
+		if len(cuts) > 0 {
+			pieces = cut(x0, x1, cuts, 0.75*thick)
+		}
 	}
 	s := r.scale
 	base := e.baseline(r.baseline() * s)
