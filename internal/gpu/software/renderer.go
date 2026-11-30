@@ -1,0 +1,309 @@
+package software
+
+import (
+	"image"
+	"math"
+	"sync/atomic"
+	"time"
+
+	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/scene"
+)
+
+// Renderer is the deterministic CPU golden reference backend implementing
+// gpu.Renderer and gpu.ReadbackRenderer. Its framebuffer is canonical
+// premultiplied RGBA8, converted to BGRA8 only inside damaged regions for
+// platform.RenderHost / platform.DamageHost presentation.
+type Renderer struct {
+	host   platform.RenderHost
+	width  int
+	height int
+	scale  float32
+
+	buf              []byte    // premultiplied RGBA8 (width * height * 4)
+	presentBuf       []byte    // premultiplied BGRA8 for RenderHost presentation
+	blurSrc          []byte    // packed RGBA8 snapshot for backdrop blur
+	blurTmp          []byte    // packed intermediate RGBA8 for separable blur
+	blurColSums      []uint32  // reusable column accumulators for row-major boxBlurV
+	shadowCovScratch []float32 // reusable 1D coverage cache for axis-aligned shadow bands
+
+	damageScratch [32]image.Rectangle
+	dirtyRects    []image.Rectangle
+	damageUnion   image.Rectangle
+
+	residency      platform.ResidencyTier
+	firstPresented bool
+	hasRendered    bool
+	presentValid   bool
+	frameSeq       atomic.Uint64
+}
+
+// NewRenderer creates an offscreen CPU software Renderer sized to width x height physical pixels.
+func NewRenderer(width, height int, scale float32) *Renderer {
+	r := &Renderer{}
+	r.Resize(width, height, scale)
+	return r
+}
+
+// NewHostRenderer creates a CPU software Renderer bound to host for Present().
+func NewHostRenderer(host platform.RenderHost) *Renderer {
+	r := &Renderer{host: host}
+	if host != nil {
+		dw, dh, ds := host.Size()
+		if ds <= 0 {
+			ds = 1
+		}
+		w := max(int(math.Round(dw*ds)), 1)
+		h := max(int(math.Round(dh*ds)), 1)
+		r.Resize(w, h, float32(ds))
+	} else {
+		r.Resize(1, 1, 1)
+	}
+	return r
+}
+
+// Caps reports capabilities of the software golden backend.
+func (r *Renderer) Caps() gpu.Caps {
+	return gpu.Caps{
+		Backend:          gpu.BackendSoftware,
+		UnifiedMemory:    true,
+		PartialDamage:    true,
+		SubpixelText:     true,
+		BackdropBlur:     true,
+		MaxTextureSize:   16384,
+		MaxInFlight:      1,
+		HardwareMSAA:     0,
+		NativeCompositor: false,
+	}
+}
+
+// Resize resizes the internal RGBA8 framebuffer when dimensions change.
+func (r *Renderer) Resize(width, height int, scale float32) {
+	if width < 0 {
+		width = 0
+	}
+	if height < 0 {
+		height = 0
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	r.scale = scale
+	if width == r.width && height == r.height {
+		return
+	}
+	r.width = width
+	r.height = height
+	r.hasRendered = false
+	r.presentValid = false
+	r.dirtyRects = r.dirtyRects[:0]
+	size := width * height * 4
+	if size == 0 {
+		r.buf = nil
+		r.presentBuf = nil
+		return
+	}
+	if cap(r.buf) >= size && cap(r.buf) <= size*2 {
+		r.buf = r.buf[:size]
+		clear(r.buf)
+	} else {
+		r.buf = make([]byte, size)
+	}
+	if cap(r.presentBuf) > size*2 {
+		r.presentBuf = nil
+	}
+}
+
+// SetResidency trims transient blur/present scratch according to residency tier.
+func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
+	r.residency = tier
+	switch tier {
+	case platform.ResidencyTier1A, platform.ResidencyTier1B:
+		r.blurSrc = nil
+		r.blurTmp = nil
+		r.blurColSums = nil
+		r.shadowCovScratch = nil
+	case platform.ResidencyHidden, platform.ResidencyLowMemory:
+		r.blurSrc = nil
+		r.blurTmp = nil
+		r.blurColSums = nil
+		r.shadowCovScratch = nil
+		r.presentBuf = nil
+		r.presentValid = false
+	}
+}
+
+// Destroy releases internal framebuffers.
+func (r *Renderer) Destroy() {
+	r.buf = nil
+	r.presentBuf = nil
+	r.blurSrc = nil
+	r.blurTmp = nil
+	r.blurColSums = nil
+	r.shadowCovScratch = nil
+	r.dirtyRects = nil
+	r.hasRendered = false
+	r.presentValid = false
+	r.width = 0
+	r.height = 0
+}
+
+// Render executes plan into the persistent RGBA8 framebuffer, clipping work to
+// plan.DamageRects when !plan.FullDamage.
+func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameStats, error) {
+	start := time.Now()
+	var stats gpu.FrameStats
+	if plan == nil || r.width <= 0 || r.height <= 0 {
+		return stats, nil
+	}
+	if !plan.Viewport.Empty() && (plan.Viewport.Dx() != r.width || plan.Viewport.Dy() != r.height) {
+		r.Resize(plan.Viewport.Dx(), plan.Viewport.Dy(), plan.Scale)
+	}
+	scale := plan.Scale
+	if scale <= 0 {
+		scale = r.scale
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+
+	frame := r.frameSeq.Add(1)
+	fullRect := image.Rect(0, 0, r.width, r.height)
+	stats.FullDamage = r.collectDamage(plan, fullRect)
+	if len(r.dirtyRects) == 0 {
+		stats.EncodeNS = time.Since(start).Nanoseconds()
+		return stats, nil
+	}
+	stats.DamageRects = uint32(len(r.dirtyRects))
+	r.damageUnion = rectSliceUnion(r.dirtyRects)
+
+	// Skip clearing dirty rects completely covered by an opaque, borderless,
+	// non-rounded, axis-aligned background PrimRect in the first visible batch.
+	bgCoverRect := firstOpaqueBackgroundCover(plan, scale, r.width, r.height)
+	stride := r.width * 4
+	for _, dr := range r.dirtyRects {
+		if !dr.In(bgCoverRect) {
+			clearRectRGBA(r.buf, stride, dr)
+		}
+	}
+
+	// Render every draw batch clipped to each active damage rectangle.
+	for _, batch := range plan.Batches {
+		if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
+			continue
+		}
+		layer := plan.Layers[batch.LayerID]
+		if !layer.Visible() || layer.Opacity <= 0 {
+			continue
+		}
+		startIdx := int(batch.Range.Start)
+		endIdx := startIdx + int(batch.Range.Count)
+		if startIdx < 0 || endIdx > len(plan.Primitives) {
+			continue
+		}
+		pl := prepareLayer(layer, scale, r.width, r.height)
+		if !pl.invOK || (pl.hasClip && pl.clipPixRect.Empty()) {
+			continue
+		}
+
+		prims := plan.Primitives[startIdx:endIdx]
+		stats.Draws++
+		stats.Instances += uint32(len(prims))
+
+		for i := range prims {
+			p := &prims[i]
+			switch p.Kind {
+			case scene.PrimRect:
+				r.drawRect(p, &pl, plan.Params, scale)
+			case scene.PrimShadow:
+				r.drawShadow(p, &pl, plan.Params, scale)
+			case scene.PrimGlyph:
+				r.drawGlyph(p, &pl, plan.Params, res, scale)
+			case scene.PrimImage:
+				r.drawImage(p, &pl, plan.Params, res, scale, frame)
+			case scene.PrimBackdropBlur:
+				stats.BlurPasses++
+				r.drawBackdropBlur(p, &pl, plan.Params, scale)
+			case scene.PrimClipMask:
+				r.drawClipMask(p, &pl, plan.Params, res, scale)
+			}
+		}
+	}
+
+	r.hasRendered = true
+	stats.EncodeNS = time.Since(start).Nanoseconds()
+	return stats, nil
+}
+
+// collectDamage populates r.dirtyRects without heap allocation for <= 32 rects.
+func (r *Renderer) collectDamage(plan *scene.FramePlan, fullRect image.Rectangle) (fullDamage bool) {
+	r.dirtyRects = r.damageScratch[:0]
+	if plan.FullDamage || plan.BufferAge == 0 {
+		r.dirtyRects = append(r.dirtyRects, fullRect)
+		return true
+	}
+	for _, dr := range plan.DamageRects {
+		if clamped := dr.Intersect(fullRect); !clamped.Empty() {
+			r.dirtyRects = append(r.dirtyRects, clamped)
+		}
+	}
+	return false
+}
+
+func rectSliceUnion(rects []image.Rectangle) image.Rectangle {
+	var u image.Rectangle
+	for _, r := range rects {
+		if u.Empty() {
+			u = r
+		} else {
+			u = u.Union(r)
+		}
+	}
+	return u
+}
+
+func firstOpaqueBackgroundCover(plan *scene.FramePlan, scale float32, width, height int) image.Rectangle {
+	for _, batch := range plan.Batches {
+		if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
+			continue
+		}
+		layer := plan.Layers[batch.LayerID]
+		if !layer.Visible() || layer.Opacity <= 0 {
+			continue
+		}
+		startIdx := int(batch.Range.Start)
+		endIdx := startIdx + int(batch.Range.Count)
+		if startIdx < 0 || endIdx > len(plan.Primitives) {
+			continue
+		}
+		p := &plan.Primitives[startIdx]
+		if layer.Opacity >= 1 &&
+			p.Kind == scene.PrimRect &&
+			p.Extra[0] <= 0 &&
+			p.UVOrRadii[0] <= 0 && p.UVOrRadii[1] <= 0 && p.UVOrRadii[2] <= 0 && p.UVOrRadii[3] <= 0 &&
+			layer.ClipTier() <= scene.ClipScissor &&
+			layer.Transform[1] == 0 && layer.Transform[2] == 0 &&
+			layer.Transform[0] == 1 && layer.Transform[3] == 1 {
+			fill := gpu.ResolvePrimitiveColor(*p, plan.Params)
+			if fill[3] >= 1 {
+				wx0 := (p.Bounds[0] + layer.Transform[4]) * scale
+				wy0 := (p.Bounds[1] + layer.Transform[5]) * scale
+				wx1 := wx0 + p.Bounds[2]*scale
+				wy1 := wy0 + p.Bounds[3]*scale
+				if wx1 > wx0 && wy1 > wy0 {
+					pl := prepareLayer(layer, scale, width, height)
+					cov := image.Rect(
+						int(math.Ceil(float64(wx0))),
+						int(math.Ceil(float64(wy0))),
+						int(math.Floor(float64(wx1))),
+						int(math.Floor(float64(wy1))),
+					)
+					return cov.Intersect(pl.scissorRect)
+				}
+			}
+		}
+		break
+	}
+	return image.Rectangle{}
+}

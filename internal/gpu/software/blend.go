@@ -1,0 +1,353 @@
+package software
+
+import (
+	"encoding/binary"
+	"image"
+	"math"
+
+	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/internal/scene"
+)
+
+const inv255 = float32(1.0 / 255.0)
+
+// preparedLayer caches layer-invariant transforms and clip geometry per batch.
+type preparedLayer struct {
+	layer          scene.LayerGPU
+	inv            [6]float32
+	invOK          bool
+	axisAligned    bool
+	clipTier       scene.ClipTier
+	hasClip        bool
+	hasRoundedClip bool
+	clipPixRect    image.Rectangle // broad bounds for primitivePixelBounds
+	scissorRect    image.Rectangle // pixel-center range inside ClipBounds
+	clipCX         float32
+	clipCY         float32
+	clipHX         float32
+	clipHY         float32
+	clipRadii      [4]float32
+	clipSafe       image.Rectangle // interior safe bounds where ClipRoundedSDF == 1
+}
+
+func prepareLayer(layer scene.LayerGPU, scale float32, width, height int) preparedLayer {
+	inv, ok := invertTransformPx(layer.Transform, scale)
+	tier := layer.ClipTier()
+	pl := preparedLayer{
+		layer:       layer,
+		inv:         inv,
+		invOK:       ok,
+		axisAligned: layer.Transform[1] == 0 && layer.Transform[2] == 0 && layer.Transform[0] == 1 && layer.Transform[3] == 1,
+		clipTier:    tier,
+	}
+	if tier == scene.ClipNone {
+		pl.scissorRect = image.Rect(0, 0, width, height)
+		pl.clipSafe = pl.scissorRect
+		return pl
+	}
+	pl.hasClip = true
+	cx := layer.ClipBounds[0] * scale
+	cy := layer.ClipBounds[1] * scale
+	cw := layer.ClipBounds[2] * scale
+	ch := layer.ClipBounds[3] * scale
+	if cw <= 0 || ch <= 0 {
+		return pl
+	}
+	cx1 := cx + cw
+	cy1 := cy + ch
+	pl.clipPixRect = image.Rect(
+		int(math.Floor(float64(cx))),
+		int(math.Floor(float64(cy))),
+		int(math.Ceil(float64(cx1))),
+		int(math.Ceil(float64(cy1))),
+	)
+	pl.scissorRect = image.Rect(
+		max(0, int(math.Ceil(float64(cx-0.5)))),
+		max(0, int(math.Ceil(float64(cy-0.5)))),
+		min(width, int(math.Floor(float64(cx1-0.5)))+1),
+		min(height, int(math.Floor(float64(cy1-0.5)))+1),
+	)
+	if tier == scene.ClipRoundedSDF || (tier == scene.ClipStencil && (layer.ClipRadii[0] > 0 || layer.ClipRadii[1] > 0 || layer.ClipRadii[2] > 0 || layer.ClipRadii[3] > 0)) {
+		pl.hasRoundedClip = true
+		pl.clipHX = cw * 0.5
+		pl.clipHY = ch * 0.5
+		pl.clipCX = cx + pl.clipHX
+		pl.clipCY = cy + pl.clipHY
+		pl.clipRadii = scaleArr4(layer.ClipRadii, scale)
+		maxR := max(max(pl.clipRadii[0], pl.clipRadii[1]), max(pl.clipRadii[2], pl.clipRadii[3]))
+		maxR = min(maxR, min(pl.clipHX, pl.clipHY))
+		pl.clipSafe = image.Rect(
+			max(0, int(math.Ceil(float64(cx+maxR)))),
+			max(0, int(math.Ceil(float64(cy+maxR)))),
+			min(width, int(math.Floor(float64(cx1-maxR)))),
+			min(height, int(math.Floor(float64(cy1-maxR)))),
+		)
+	} else {
+		pl.clipSafe = pl.scissorRect
+	}
+	return pl
+}
+
+func evalPreparedLayerClip(pl *preparedLayer, px, py int, fpx, fpy float32) float32 {
+	if !pl.hasClip {
+		return 1
+	}
+	if px < pl.scissorRect.Min.X || px >= pl.scissorRect.Max.X || py < pl.scissorRect.Min.Y || py >= pl.scissorRect.Max.Y {
+		return 0
+	}
+	if !pl.hasRoundedClip {
+		return 1
+	}
+	if px >= pl.clipSafe.Min.X && px < pl.clipSafe.Max.X && py >= pl.clipSafe.Min.Y && py < pl.clipSafe.Max.Y {
+		return 1
+	}
+	d := sdRoundedBox(fpx-pl.clipCX, fpy-pl.clipCY, pl.clipHX, pl.clipHY, pl.clipRadii)
+	return clamp01(0.5 - d)
+}
+
+func primitivePixelBounds(p *scene.Primitive, pl *preparedLayer, scale, expandPx float32) image.Rectangle {
+	x, y, w, h := p.Bounds[0], p.Bounds[1], p.Bounds[2], p.Bounds[3]
+	if w <= 0 || h <= 0 {
+		return image.Rectangle{}
+	}
+	expandDIP := expandPx / scale
+	lx0 := x - expandDIP
+	ly0 := y - expandDIP
+	lx1 := x + w + expandDIP
+	ly1 := y + h + expandDIP
+
+	t := pl.layer.Transform
+	p0x, p0y := transformPt(t, lx0, ly0)
+	p1x, p1y := transformPt(t, lx1, ly0)
+	p2x, p2y := transformPt(t, lx1, ly1)
+	p3x, p3y := transformPt(t, lx0, ly1)
+
+	minX := min(min(p0x, p1x), min(p2x, p3x)) * scale
+	minY := min(min(p0y, p1y), min(p2y, p3y)) * scale
+	maxX := max(max(p0x, p1x), max(p2x, p3x)) * scale
+	maxY := max(max(p0y, p1y), max(p2y, p3y)) * scale
+
+	pad := 0
+	if expandPx > 0 {
+		pad = 1
+	}
+	rect := image.Rect(
+		int(math.Floor(float64(minX)))-pad,
+		int(math.Floor(float64(minY)))-pad,
+		int(math.Ceil(float64(maxX)))+pad,
+		int(math.Ceil(float64(maxY)))+pad,
+	)
+
+	if pl.hasClip {
+		rect = rect.Intersect(pl.clipPixRect)
+	}
+	return rect
+}
+
+func fillSpanOpaqueRGBA(dst []byte, r, g, b uint8) {
+	n := len(dst) / 4
+	if n <= 0 {
+		return
+	}
+	dst = dst[:n*4]
+	px := uint32(r) | uint32(g)<<8 | uint32(b)<<16 | 0xFF000000
+	px64 := uint64(px) | uint64(px)<<32
+
+	if len(dst) <= 64 {
+		off := 0
+		for ; off+8 <= len(dst); off += 8 {
+			binary.LittleEndian.PutUint64(dst[off:], px64)
+		}
+		if off < len(dst) {
+			binary.LittleEndian.PutUint32(dst[off:], px)
+		}
+		return
+	}
+
+	_ = dst[31]
+	binary.LittleEndian.PutUint64(dst[0:], px64)
+	binary.LittleEndian.PutUint64(dst[8:], px64)
+	binary.LittleEndian.PutUint64(dst[16:], px64)
+	binary.LittleEndian.PutUint64(dst[24:], px64)
+	filled := 32
+	for filled < len(dst) {
+		filled += copy(dst[filled:], dst[:filled])
+	}
+}
+
+func blendSpanPremulRGBA(dst []byte, sr, sg, sb, sa float32) {
+	if sa <= 0 && sr <= 0 && sg <= 0 && sb <= 0 {
+		return
+	}
+	if sa >= 1 {
+		fillSpanOpaqueRGBA(dst, toUint8(sr), toUint8(sg), toUint8(sb))
+		return
+	}
+	blendSpanPremulRGBAFrom(dst, dst, sr, sg, sb, sa)
+}
+
+func blendSpanPremulRGBAFrom(dst, src []byte, sr, sg, sb, sa float32) {
+	n := len(dst) / 4
+	if n <= 0 {
+		return
+	}
+	dst = dst[:n*4]
+	src = src[:n*4]
+	_ = dst[len(dst)-1]
+	_ = src[len(src)-1]
+
+	invAFix := uint32(clamp01(1.0-sa)*65536.0 + 0.5)
+	srFix := uint32(clamp01(sr)*255.0*65536.0 + 32768.0)
+	sgFix := uint32(clamp01(sg)*255.0*65536.0 + 32768.0)
+	sbFix := uint32(clamp01(sb)*255.0*65536.0 + 32768.0)
+	saFix := uint32(clamp01(sa)*255.0*65536.0 + 32768.0)
+
+	for off := 0; off < len(dst); off += 4 {
+		r := min((uint32(src[off+0])*invAFix+srFix)>>16, 255)
+		g := min((uint32(src[off+1])*invAFix+sgFix)>>16, 255)
+		b := min((uint32(src[off+2])*invAFix+sbFix)>>16, 255)
+		a := min((uint32(src[off+3])*invAFix+saFix)>>16, 255)
+		dst[off+0] = uint8(r)
+		dst[off+1] = uint8(g)
+		dst[off+2] = uint8(b)
+		dst[off+3] = uint8(a)
+	}
+}
+
+func blendOverPremul(dst []byte, sr, sg, sb, sa float32) {
+	if sa <= 0 && sr <= 0 && sg <= 0 && sb <= 0 {
+		return
+	}
+	if sa >= 1 {
+		dst[0] = toUint8(sr)
+		dst[1] = toUint8(sg)
+		dst[2] = toUint8(sb)
+		dst[3] = 255
+		return
+	}
+	_ = dst[3]
+	invAFix := uint32(clamp01(1.0-sa)*65536.0 + 0.5)
+	srFix := uint32(clamp01(sr)*255.0*65536.0 + 32768.0)
+	sgFix := uint32(clamp01(sg)*255.0*65536.0 + 32768.0)
+	sbFix := uint32(clamp01(sb)*255.0*65536.0 + 32768.0)
+	saFix := uint32(clamp01(sa)*255.0*65536.0 + 32768.0)
+
+	r := min((uint32(dst[0])*invAFix+srFix)>>16, 255)
+	g := min((uint32(dst[1])*invAFix+sgFix)>>16, 255)
+	b := min((uint32(dst[2])*invAFix+sbFix)>>16, 255)
+	a := min((uint32(dst[3])*invAFix+saFix)>>16, 255)
+	dst[0] = uint8(r)
+	dst[1] = uint8(g)
+	dst[2] = uint8(b)
+	dst[3] = uint8(a)
+}
+
+// blendSubpixelOverPremul performs per-channel LCD subpixel blending using
+// premultiplied ink and normalized per-channel coverage (mr, mg, mb) scaled by clipCov.
+func blendSubpixelOverPremul(dst []byte, ink gpu.ColorF, mr, mg, mb, clipCov float32) {
+	ma := max(mr, max(mg, mb))
+	if ma <= 0 || clipCov <= 0 || (ink[3] <= 0 && ink[0] <= 0 && ink[1] <= 0 && ink[2] <= 0) {
+		return
+	}
+	cR := mr * clipCov
+	cG := mg * clipCov
+	cB := mb * clipCov
+	cA := ma * clipCov
+
+	invRFix := uint32(clamp01(1.0-ink[3]*cR)*65536.0 + 0.5)
+	invGFix := uint32(clamp01(1.0-ink[3]*cG)*65536.0 + 0.5)
+	invBFix := uint32(clamp01(1.0-ink[3]*cB)*65536.0 + 0.5)
+	invAFix := uint32(clamp01(1.0-ink[3]*cA)*65536.0 + 0.5)
+
+	srFix := uint32(clamp01(ink[0]*cR)*255.0*65536.0 + 32768.0)
+	sgFix := uint32(clamp01(ink[1]*cG)*255.0*65536.0 + 32768.0)
+	sbFix := uint32(clamp01(ink[2]*cB)*255.0*65536.0 + 32768.0)
+	saFix := uint32(clamp01(ink[3]*cA)*255.0*65536.0 + 32768.0)
+
+	_ = dst[3]
+	dst[0] = uint8(min((uint32(dst[0])*invRFix+srFix)>>16, 255))
+	dst[1] = uint8(min((uint32(dst[1])*invGFix+sgFix)>>16, 255))
+	dst[2] = uint8(min((uint32(dst[2])*invBFix+sbFix)>>16, 255))
+	dst[3] = uint8(min((uint32(dst[3])*invAFix+saFix)>>16, 255))
+}
+
+func transformPt(t [6]float32, x, y float32) (float32, float32) {
+	return t[0]*x + t[2]*y + t[4], t[1]*x + t[3]*y + t[5]
+}
+
+func invertTransformPx(t [6]float32, scale float32) ([6]float32, bool) {
+	a, b, c, d, tx, ty := t[0], t[1], t[2], t[3], t[4]*scale, t[5]*scale
+	det := a*d - b*c
+	if det == 0 {
+		return [6]float32{}, false
+	}
+	invDet := 1.0 / det
+	ia := d * invDet
+	ib := -b * invDet
+	ic := -c * invDet
+	id := a * invDet
+	itx := -(ia*tx + ic*ty)
+	ity := -(ib*tx + id*ty)
+	return [6]float32{ia, ib, ic, id, itx, ity}, true
+}
+
+func scaleArr4(v [4]float32, s float32) [4]float32 {
+	return [4]float32{v[0] * s, v[1] * s, v[2] * s, v[3] * s}
+}
+
+func sdRoundedBox(px, py, hx, hy float32, r [4]float32) float32 {
+	var rad float32
+	if px >= 0 {
+		if py < 0 {
+			rad = r[1] // top-right
+		} else {
+			rad = r[2] // bottom-right
+		}
+	} else {
+		if py < 0 {
+			rad = r[0] // top-left
+		} else {
+			rad = r[3] // bottom-left
+		}
+	}
+	maxR := min(hx, hy)
+	if rad > maxR {
+		rad = maxR
+	}
+	if rad < 0 {
+		rad = 0
+	}
+	qx := abs32(px) - hx + rad
+	qy := abs32(py) - hy + rad
+	if qx > 0 && qy > 0 {
+		return float32(math.Sqrt(float64(qx*qx+qy*qy))) - rad
+	}
+	return max(qx, qy) - rad
+}
+
+func toUint8(v float32) uint8 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 255
+	}
+	return uint8(v*255.0 + 0.5)
+}
+
+func clamp01(v float32) float32 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+func abs32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

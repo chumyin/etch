@@ -106,20 +106,20 @@ func buildTestScene(w, h int) (*scene.Scene, gpu.Resources, scene.ChunkID) {
 
 type noopWindowHandler struct{}
 
-func (noopWindowHandler) ShouldClose() bool               { return true }
-func (noopWindowHandler) Closed()                         {}
-func (noopWindowHandler) Focused()                        {}
-func (noopWindowHandler) Blurred()                        {}
-func (noopWindowHandler) MenuItemClicked(int)             {}
-func (noopWindowHandler) Resized()                        {}
-func (noopWindowHandler) Moved()                          {}
-func (noopWindowHandler) Minimized()                      {}
-func (noopWindowHandler) Restored()                       {}
-func (noopWindowHandler) Maximized()                      {}
-func (noopWindowHandler) Unmaximized()                    {}
-func (noopWindowHandler) EnteredFullScreen()              {}
-func (noopWindowHandler) LeftFullScreen()                 {}
-func (noopWindowHandler) TitleBarChanged()                {}
+func (noopWindowHandler) ShouldClose() bool                       { return true }
+func (noopWindowHandler) Closed()                                 {}
+func (noopWindowHandler) Focused()                                {}
+func (noopWindowHandler) Blurred()                                {}
+func (noopWindowHandler) MenuItemClicked(int)                     {}
+func (noopWindowHandler) Resized()                                {}
+func (noopWindowHandler) Moved()                                  {}
+func (noopWindowHandler) Minimized()                              {}
+func (noopWindowHandler) Restored()                               {}
+func (noopWindowHandler) Maximized()                              {}
+func (noopWindowHandler) Unmaximized()                            {}
+func (noopWindowHandler) EnteredFullScreen()                      {}
+func (noopWindowHandler) LeftFullScreen()                         {}
+func (noopWindowHandler) TitleBarChanged()                        {}
 func (noopWindowHandler) SurfaceEvent(platform.SurfaceEvent) bool { return false }
 
 func newFakeHost(w, h int) *fake.Surface {
@@ -571,6 +571,97 @@ func TestSoftwareBorderedAxisAlignedRectAndResizePresent(t *testing.T) {
 	bgra := host.Pixel(2, 2)
 	if bgra != [4]byte{36, 28, 24, 255} {
 		t.Fatalf("expected undamaged pixel (2,2) to be swizzled after residency recovery, got %v", bgra)
+	}
+
+	// Present() before Render() on a fresh or resized buffer must be a no-op.
+	freshHost := newFakeHost(32, 32)
+	rFresh := NewHostRenderer(freshHost)
+	defer rFresh.Destroy()
+	if err := rFresh.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if freshHost.Frames() != 0 || rFresh.presentBuf != nil {
+		t.Fatalf("expected Present before Render to be a no-op, got frames=%d presentBuf=%v", freshHost.Frames(), rFresh.presentBuf != nil)
+	}
+	rFresh.Resize(48, 48, 1)
+	if err := rFresh.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if freshHost.Frames() != 0 || rFresh.presentBuf != nil {
+		t.Fatalf("expected Present after Resize (before Render) to be a no-op, got frames=%d", freshHost.Frames())
+	}
+}
+
+func TestSoftwareSubpixelPerChannelBlendingAndColorGlyphTint(t *testing.T) {
+	const w, h = 16, 16
+	for _, transformEps := range []float32{0, 1e-6} {
+		sc := scene.NewScene(nil)
+		colorAtlas := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+
+		// 2x1 subpixel mask: pixel 0 has pure red mask (255, 0, 0), pixel 1 has mixed (255, 128, 0).
+		subSlot, _ := colorAtlas.Alloc(2, 1, 1)
+		colorAtlas.Put(subSlot, []byte{
+			255, 0, 0, 255,
+			255, 128, 0, 255,
+		}, 8)
+
+		// 1x1 colored emoji glyph: opaque teal (0, 200, 180, 255).
+		emojiSlot, _ := colorAtlas.Alloc(1, 1, 1)
+		colorAtlas.Put(emojiSlot, []byte{0, 200, 180, 255}, 4)
+
+		pBlackInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0, 0, 0, 1}})
+		pZeroAlpha, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 0, 0, 0}})
+		pHalfTint, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.5, 0.5, 0.5, 0.5}})
+
+		sc.Layers().Set(0, scene.LayerDesc{
+			Transform: scene.Transform2D{1, transformEps, 0, 1, 0, 0},
+			Opacity:   1,
+			Flags:     scene.LayerVisible,
+		})
+		sc.AllocChunk(0, 0, []scene.Primitive{
+			// White background.
+			scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(255, 255, 255, 255)),
+			// Subpixel black glyph at (2, 2).
+			scene.GlyphPrimitive(0, scene.AtlasColor, uint16(subSlot.Page), 2, 2, 2, 1, float32(subSlot.X), float32(subSlot.Y), 2, 1, scene.PrimFlagSubpixel, pBlackInk),
+			// Colored glyph with zero-alpha param must NOT be tinted away.
+			scene.GlyphPrimitive(0, scene.AtlasColor, uint16(emojiSlot.Page), 6, 2, 1, 1, float32(emojiSlot.X), float32(emojiSlot.Y), 1, 1, scene.PrimFlagColored, pZeroAlpha),
+			// Colored glyph with positive-alpha param MUST be tinted.
+			scene.GlyphPrimitive(0, scene.AtlasColor, uint16(emojiSlot.Page), 8, 2, 1, 1, float32(emojiSlot.X), float32(emojiSlot.Y), 1, 1, scene.PrimFlagColored, pHalfTint),
+		})
+
+		r := NewRenderer(w, h, 1)
+		plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+		if _, err := r.Render(plan, gpu.Resources{ColorAtlas: colorAtlas}); err != nil {
+			r.Destroy()
+			t.Fatal(err)
+		}
+
+		pix := r.Pixels()
+		// Pixel (2, 2): black ink with mask (1, 0, 0) over white -> (0, 255, 255, 255).
+		off0 := (2*w + 2) * 4
+		if pix[off0] != 0 || pix[off0+1] != 255 || pix[off0+2] != 255 || pix[off0+3] != 255 {
+			r.Destroy()
+			t.Fatalf("eps=%g subpixel (2,2) got %v, want [0 255 255 255]", transformEps, pix[off0:off0+4])
+		}
+		// Pixel (3, 2): black ink with mask (1, ~0.502, 0) over white -> R=0, G~127, B=255, A=255.
+		off1 := (2*w + 3) * 4
+		if pix[off1] != 0 || pix[off1+1] < 125 || pix[off1+1] > 129 || pix[off1+2] != 255 || pix[off1+3] != 255 {
+			r.Destroy()
+			t.Fatalf("eps=%g subpixel (3,2) got %v, want [0 ~127 255 255]", transformEps, pix[off1:off1+4])
+		}
+		// Pixel (6, 2): zero-alpha param ignored -> untinted teal (0, 200, 180, 255).
+		offE0 := (2*w + 6) * 4
+		if pix[offE0] != 0 || pix[offE0+1] != 200 || pix[offE0+2] != 180 || pix[offE0+3] != 255 {
+			r.Destroy()
+			t.Fatalf("eps=%g untinted colored glyph (6,2) got %v, want [0 200 180 255]", transformEps, pix[offE0:offE0+4])
+		}
+		// Pixel (8, 2): half-alpha gray tint over white -> c=(0, 100, 90, 128) over (255,255,255,255) -> ~(128, 228, 218, 255).
+		offE1 := (2*w + 8) * 4
+		if pix[offE1] < 126 || pix[offE1] > 129 || pix[offE1+1] < 225 || pix[offE1+1] > 230 || pix[offE1+2] < 215 || pix[offE1+2] > 220 {
+			r.Destroy()
+			t.Fatalf("eps=%g tinted colored glyph (8,2) got %v, want ~[128 228 218 255]", transformEps, pix[offE1:offE1+4])
+		}
+		r.Destroy()
 	}
 }
 
