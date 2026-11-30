@@ -324,12 +324,12 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 		height = 1
 	}
 
-	r.dev.ctxMu.Lock()
+	r.dev.lockCtx()
 	if scale > 0 {
 		r.scale = scale
 	}
 	if width == r.width && height == r.height && r.targetRTV != 0 && r.resizeErr == nil {
-		r.dev.ctxMu.Unlock()
+		r.dev.unlockCtx()
 		return
 	}
 
@@ -366,7 +366,7 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 				lost = true
 			}
 			r.resizeErr = hresultErr("IDXGISwapChain::ResizeBuffers", hr)
-			r.dev.ctxMu.Unlock()
+			r.dev.unlockCtx()
 			if lost {
 				r.dev.invalidateShared()
 			}
@@ -379,7 +379,7 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 		}
 		r.resizeErr = err
 	}
-	r.dev.ctxMu.Unlock()
+	r.dev.unlockCtx()
 	if lost {
 		r.dev.invalidateShared()
 	}
@@ -388,7 +388,7 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 // SetResidency trims transient GPU resources according to tier and invokes
 // IDXGIDevice3::Trim under background/memory pressure.
 func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
-	r.dev.ctxMu.Lock()
+	r.dev.lockCtx()
 	r.residency = tier
 	if tier >= platform.ResidencyTier1A {
 		r.releaseBlurPyramid()
@@ -417,7 +417,7 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 		}
 		r.atlasSync.Reset()
 	}
-	r.dev.ctxMu.Unlock()
+	r.dev.unlockCtx()
 
 	if tier >= platform.ResidencyTier1B {
 		r.dev.Trim()
@@ -430,7 +430,7 @@ func (r *Renderer) Destroy() {
 		return
 	}
 	if r.dev != nil {
-		r.dev.ctxMu.Lock()
+		r.dev.lockCtx()
 		if r.dev.d3dCtx != 0 && !r.dev.closed.Load() {
 			comCall0(r.dev.d3dCtx, vtblID3D11DeviceContextClearState)
 			comCall0(r.dev.d3dCtx, vtblID3D11DeviceContextFlush)
@@ -472,7 +472,7 @@ func (r *Renderer) Destroy() {
 	r.swapChain1 = 0
 
 	if r.dev != nil {
-		r.dev.ctxMu.Unlock()
+		r.dev.unlockCtx()
 	}
 }
 
@@ -497,26 +497,26 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 
 	// Read wait handle safely under lock, then wait outside ctxMu.
-	r.dev.ctxMu.Lock()
+	r.dev.lockCtx()
 	if r.dev.closed.Load() {
-		r.dev.ctxMu.Unlock()
+		r.dev.unlockCtx()
 		return stats, fmt.Errorf("d3d11: device is closed")
 	}
 	if r.dev.lost.Load() {
 		err := r.dev.lostError()
-		r.dev.ctxMu.Unlock()
+		r.dev.unlockCtx()
 		return stats, err
 	}
 	if r.resizeErr != nil {
 		err := r.resizeErr
-		r.dev.ctxMu.Unlock()
+		r.dev.unlockCtx()
 		return stats, err
 	}
 	var waitObj uintptr
 	if !r.isOffscreen && r.waitableObj != 0 && !r.waitedFrame {
 		waitObj = r.waitableObj
 	}
-	r.dev.ctxMu.Unlock()
+	r.dev.unlockCtx()
 
 	waited := false
 	if waitObj != 0 {
@@ -524,8 +524,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		waited = (r1 == 0) // WAIT_OBJECT_0
 	}
 
-	r.dev.ctxMu.Lock()
-	defer r.dev.ctxMu.Unlock()
+	r.dev.lockCtx()
+	defer r.dev.unlockCtx()
 
 	if r.dev.closed.Load() {
 		return stats, fmt.Errorf("d3d11: device is closed")
@@ -821,25 +821,25 @@ func (r *Renderer) Present() error {
 	if !r.frameEncoded {
 		return nil
 	}
-	r.dev.ctxMu.Lock()
+	r.dev.lockCtx()
 	if r.dev.closed.Load() {
-		r.dev.ctxMu.Unlock()
+		r.dev.unlockCtx()
 		return fmt.Errorf("d3d11: device is closed")
 	}
 	if r.dev.lost.Load() {
 		err := r.dev.lostError()
-		r.dev.ctxMu.Unlock()
+		r.dev.unlockCtx()
 		return err
 	}
 
 	r.frameEncoded = false
 	if r.isOffscreen {
 		comCall0(r.dev.d3dCtx, vtblID3D11DeviceContextFlush)
-		r.dev.ctxMu.Unlock()
+		r.dev.unlockCtx()
 		return nil
 	}
 	if r.swapChain1 == 0 {
-		r.dev.ctxMu.Unlock()
+		r.dev.unlockCtx()
 		return nil
 	}
 
@@ -859,14 +859,14 @@ func (r *Renderer) Present() error {
 			r.dev.markLostLocked()
 			lost = true
 		}
-		r.dev.ctxMu.Unlock()
+		r.dev.unlockCtx()
 		if lost {
 			r.dev.invalidateShared()
 		}
 		return hresultErr("IDXGISwapChain1::Present1", hr)
 	}
 	r.needFullPresent = false
-	r.dev.ctxMu.Unlock()
+	r.dev.unlockCtx()
 
 	if r.host != nil && !r.firstSent {
 		r.firstSent = true
@@ -887,8 +887,8 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 		return stride, r.width, r.height, false
 	}
 
-	r.dev.ctxMu.Lock()
-	defer r.dev.ctxMu.Unlock()
+	r.dev.lockCtx()
+	defer r.dev.unlockCtx()
 	if r.dev.closed.Load() || r.dev.lost.Load() {
 		return stride, r.width, r.height, false
 	}

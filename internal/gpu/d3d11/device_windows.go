@@ -22,6 +22,7 @@ var (
 // shared DirectComposition device, compiled SM 5.0 shaders, and immutable
 // pipeline state objects.
 type Device struct {
+	core         *device.Core
 	d3dDev       uintptr
 	d3dCtx       uintptr
 	dxgiDev3     uintptr
@@ -81,16 +82,32 @@ func SharedDevice() (*Device, error) {
 	return dev, nil
 }
 
-// NewDevice creates an isolated D3D11 Device requiring Feature Level 11_0,
-// immediate context, DXGI 1.2+ factory, SM 5.0 vertex/pixel shaders,
-// blend/depth-stencil/rasterizer states, and linear sampler state.
+// NewDevice creates a D3D11 Device requiring Feature Level 11_0, preferring
+// the shared process-wide D3D11 Core when it meets Feature Level 11_0 and
+// falling back to a dedicated Feature Level 11_0 device otherwise.
 func NewDevice() (*Device, error) {
-	d3dDev, d3dCtx, software, err := device.NewFeatureLevel11()
-	if err != nil {
-		return nil, err
+	var core *device.Core
+	var d3dDev, d3dCtx uintptr
+	var software bool
+	var err error
+
+	if shared, sErr := device.Shared(); sErr == nil && shared.FeatureLevel() >= 0xb000 {
+		core = shared
+		d3dDev = shared.D3DDev()
+		d3dCtx = shared.D3DCtx()
+		software = shared.Software()
+	} else {
+		if shared != nil {
+			shared.Release()
+		}
+		d3dDev, d3dCtx, software, err = device.NewFeatureLevel11()
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	d := &Device{
+		core:     core,
 		d3dDev:   d3dDev,
 		d3dCtx:   d3dCtx,
 		software: software,
@@ -131,9 +148,25 @@ func NewDevice() (*Device, error) {
 	return d, nil
 }
 
+func (d *Device) lockCtx() {
+	if d.core != nil {
+		d.core.LockContext()
+		return
+	}
+	d.ctxMu.Lock()
+}
+
+func (d *Device) unlockCtx() {
+	if d.core != nil {
+		d.core.UnlockContext()
+		return
+	}
+	d.ctxMu.Unlock()
+}
+
 // IsLost reports whether the D3D11 device has observed device removal or reset.
 func (d *Device) IsLost() bool {
-	return d == nil || d.lost.Load()
+	return d == nil || d.lost.Load() || (d.core != nil && d.core.IsLost())
 }
 
 // MarkLost queries ID3D11Device::GetDeviceRemovedReason, records device loss,
@@ -142,9 +175,18 @@ func (d *Device) MarkLost() uintptr {
 	if d == nil {
 		return 0
 	}
-	d.ctxMu.Lock()
-	reason := d.markLostLocked()
-	d.ctxMu.Unlock()
+	var reason uintptr
+	if d.core != nil {
+		reason = d.core.MarkLost()
+		if r := d.core.LostReason(); r != 0 {
+			d.lostReason.Store(r)
+		}
+		d.lost.Store(true)
+	} else {
+		d.lockCtx()
+		reason = d.markLostLocked()
+		d.unlockCtx()
+	}
 	d.invalidateShared()
 	return reason
 }
@@ -166,6 +208,9 @@ func (d *Device) markLostLocked() uintptr {
 
 func (d *Device) lostError() error {
 	reason := d.lostReason.Load()
+	if reason == 0 && d.core != nil {
+		reason = d.core.LostReason()
+	}
 	if reason == 0 {
 		reason = dxgiErrorDeviceRemoved
 	}
@@ -181,8 +226,17 @@ func (d *Device) invalidateShared() {
 }
 
 func (d *Device) acquireDCompDevice() (uintptr, error) {
-	d.ctxMu.Lock()
-	defer d.ctxMu.Unlock()
+	if d.closed.Load() {
+		return 0, fmt.Errorf("d3d11: device is closed")
+	}
+	if d.IsLost() {
+		return 0, d.lostError()
+	}
+	if d.core != nil {
+		return d.core.AcquireDComp()
+	}
+	d.lockCtx()
+	defer d.unlockCtx()
 	if d.closed.Load() {
 		return 0, fmt.Errorf("d3d11: device is closed")
 	}
@@ -214,8 +268,8 @@ func (d *Device) Trim() {
 	if d == nil {
 		return
 	}
-	d.ctxMu.Lock()
-	defer d.ctxMu.Unlock()
+	d.lockCtx()
+	defer d.unlockCtx()
 	if d.closed.Load() || d.lost.Load() || d.dxgiDev3 == 0 {
 		return
 	}
@@ -227,9 +281,9 @@ func (d *Device) Close() {
 	if d == nil {
 		return
 	}
-	d.ctxMu.Lock()
+	d.lockCtx()
 	if d.closed.Load() {
-		d.ctxMu.Unlock()
+		d.unlockCtx()
 		return
 	}
 	d.closed.Store(true)
@@ -258,16 +312,27 @@ func (d *Device) Close() {
 		&d.dssStencilTest,
 		&d.rsScissor,
 		&d.samplerLinear,
-		&d.dcompDev,
 		&d.dxgiFactory2,
 		&d.dxgiDev3,
-		&d.d3dCtx,
-		&d.d3dDev,
 	} {
 		comRelease(*p)
 		*p = 0
 	}
-	d.ctxMu.Unlock()
+	core := d.core
+	d.core = nil
+	if core == nil {
+		for _, p := range []*uintptr{&d.dcompDev, &d.d3dCtx, &d.d3dDev} {
+			comRelease(*p)
+			*p = 0
+		}
+	} else {
+		d.d3dCtx = 0
+		d.d3dDev = 0
+	}
+	d.unlockCtx()
+	if core != nil {
+		core.Release()
+	}
 
 	d.invalidateShared()
 }

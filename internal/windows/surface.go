@@ -658,11 +658,7 @@ func (s *surface) PresentPixels(pix []byte, stride, width, height int) {
 		if s.comp == nil {
 			s.comp = newCompositor(s.w.b, s.hwnd)
 		}
-		px := s.comp.pixels(width * height)
-		for y := range height {
-			copy(px[y*width:(y+1)*width], unsafe.Slice((*uint32)(unsafe.Pointer(&pix[y*stride])), width))
-		}
-		s.comp.show(px, int32(width), int32(height))
+		s.comp.showBytes(pix, stride, int32(width), int32(height))
 		return
 	}
 	s.pixels = true

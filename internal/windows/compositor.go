@@ -30,19 +30,16 @@ import (
 // failure in a row.
 
 var (
-	procDCompositionCreateDevice = systemDLL("dcomp.dll").NewProc("DCompositionCreateDevice")
-	procCreateDXGIFactory1       = systemDLL("dxgi.dll").NewProc("CreateDXGIFactory1")
-	procCreateEventW             = kernel32.NewProc("CreateEventW")
-	procSetEvent                 = kernel32.NewProc("SetEvent")
-	procWaitForSingleObject      = kernel32.NewProc("WaitForSingleObject")
-	procSetTimer                 = user32.NewProc("SetTimer")
-	procKillTimer                = user32.NewProc("KillTimer")
+	procCreateDXGIFactory1  = systemDLL("dxgi.dll").NewProc("CreateDXGIFactory1")
+	procCreateEventW        = kernel32.NewProc("CreateEventW")
+	procSetEvent            = kernel32.NewProc("SetEvent")
+	procWaitForSingleObject = kernel32.NewProc("WaitForSingleObject")
+	procSetTimer            = user32.NewProc("SetTimer")
+	procKillTimer           = user32.NewProc("KillTimer")
 
-	iidIDXGIDevice         = guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c")
-	iidIDXGIFactory1       = guid("770aae78-f26f-4dba-a829-253c83d1b387")
-	iidID3D11Device4       = guid("8992ab71-02e6-4b8d-ba48-b056dcda42c4")
-	iidID3D11Texture2D     = guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c")
-	iidIDCompositionDevice = guid("c37ea93a-e7aa-450d-b16f-9746cb0407f3")
+	iidIDXGIFactory1   = guid("770aae78-f26f-4dba-a829-253c83d1b387")
+	iidID3D11Device4   = guid("8992ab71-02e6-4b8d-ba48-b056dcda42c4")
+	iidID3D11Texture2D = guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c")
 )
 
 // Vtable indices, from d3d11.h, d3d11_4.h and dcomp.h.
@@ -70,11 +67,11 @@ const (
 	infinite     = 0xFFFFFFFF
 )
 
-// composition is the backend's Direct3D 11 device and DirectComposition
-// device, shared by the windows that show through it.
+// composition is the backend's shared Direct3D 11 Core and DirectComposition
+// device, shared by the windows and renderers that show through it.
 type composition struct {
-	d3d, ctx, dcomp uintptr
-	software        bool
+	core  *device.Core
+	dcomp uintptr
 	// removed is the event that tells the GPU device was removed, which a
 	// goroutine waits for (watch), and cookie its registration; removed is
 	// 0 without ID3D11Device4 (Windows 10 before 1607).
@@ -99,7 +96,7 @@ func (b *Backend) composition() *composition {
 		b.compFails++
 		return nil
 	}
-	if c.software {
+	if c.core.Software() {
 		log.Print("etch: DirectComposition draws with WARP, without the GPU")
 	}
 	c.watch(b.appHwnd)
@@ -108,27 +105,16 @@ func (b *Backend) composition() *composition {
 }
 
 func newComposition() (*composition, error) {
-	c := &composition{}
-	var err error
-	if c.d3d, c.ctx, c.software, err = device.New(); err != nil {
+	core, err := device.Shared()
+	if err != nil {
 		return nil, err
 	}
-	if err := procDCompositionCreateDevice.Find(); err != nil {
-		c.free()
+	dcomp, err := core.AcquireDComp()
+	if err != nil {
+		core.Release()
 		return nil, err
 	}
-	dxgi := queryInterface(c.d3d, &iidIDXGIDevice)
-	if dxgi == 0 {
-		c.free()
-		return nil, hresultError("querying the DXGI device", 0x80004002) // E_NOINTERFACE
-	}
-	hr, _, _ := procDCompositionCreateDevice.Call(dxgi, uintptr(unsafe.Pointer(&iidIDCompositionDevice)), uintptr(unsafe.Pointer(&c.dcomp)))
-	release(dxgi)
-	if failed(hr) {
-		c.free()
-		return nil, hresultError("DCompositionCreateDevice", hr)
-	}
-	return c, nil
+	return &composition{core: core, dcomp: dcomp}, nil
 }
 
 // backoff is how long to wait before trying again after fails failures in
@@ -139,7 +125,7 @@ func backoff(fails int) time.Duration { return min(time.Second<<min(fails, 6), t
 // application window (deviceRemoved). free signals the event too, which
 // ends the goroutine; the main thread closes it.
 func (c *composition) watch(appHwnd uintptr) {
-	dev := queryInterface(c.d3d, &iidID3D11Device4)
+	dev := queryInterface(c.core.D3DDev(), &iidID3D11Device4)
 	if dev == 0 {
 		return
 	}
@@ -171,6 +157,9 @@ func (b *Backend) deviceRemoved(event uintptr) {
 // lost reports whether the DirectComposition device is no longer valid, as
 // when its GPU device was removed.
 func (c *composition) lost() bool {
+	if c.core.IsLost() {
+		return true
+	}
 	var valid int32
 	if failed(comCall(c.dcomp, dcompDevCheckDeviceState, uintptr(unsafe.Pointer(&valid)))) {
 		return true
@@ -180,18 +169,22 @@ func (c *composition) lost() bool {
 
 func (c *composition) free() {
 	if c.removed != 0 {
-		if dev := queryInterface(c.d3d, &iidID3D11Device4); dev != 0 {
-			comCall(dev, d3dDevUnregisterDeviceRemoved, uintptr(c.cookie))
-			release(dev)
+		if c.core != nil && c.core.D3DDev() != 0 {
+			if dev := queryInterface(c.core.D3DDev(), &iidID3D11Device4); dev != 0 {
+				comCall(dev, d3dDevUnregisterDeviceRemoved, uintptr(c.cookie))
+				release(dev)
+			}
 		}
 		procSetEvent.Call(c.removed) // ends the goroutine of watch
 		c.removed = 0
 	}
-	for _, p := range []*uintptr{&c.dcomp, &c.ctx, &c.d3d} {
-		if *p != 0 {
-			release(*p)
-			*p = 0
-		}
+	if c.dcomp != 0 {
+		release(c.dcomp)
+		c.dcomp = 0
+	}
+	if c.core != nil {
+		c.core.Release()
+		c.core = nil
 	}
 }
 
@@ -211,6 +204,9 @@ func (b *Backend) loseComposition(err error) {
 		}
 	}
 	if b.comp != nil {
+		if b.comp.core != nil {
+			b.comp.core.MarkLost()
+		}
 		b.comp.free()
 		b.comp = nil
 	}
@@ -295,13 +291,22 @@ func (c *compositor) show(px []uint32, w, h int32) {
 	if w <= 0 || h <= 0 || len(px) < int(w)*int(h) {
 		return
 	}
+	raw := unsafe.Slice((*byte)(unsafe.Pointer(&px[0])), int(w)*int(h)*4)
+	c.showBytes(raw, int(w)*4, w, h)
+}
+
+// showBytes puts top-down BGRA rows from pix directly on the window without copying.
+func (c *compositor) showBytes(pix []byte, stride int, w, h int32) {
+	if w <= 0 || h <= 0 || stride < int(w)*4 || len(pix) < stride*int(h-1)+int(w)*4 {
+		return
+	}
 	b := c.b
 	dev := b.composition()
 	if dev == nil {
 		b.composeLater(b.compRetry)
 		return
 	}
-	err := c.draw(dev, px, w, h)
+	err := c.draw(dev, pix, stride, w, h)
 	if err == nil {
 		b.compFails, c.fails = 0, 0
 		return
@@ -318,7 +323,10 @@ func (c *compositor) show(px []uint32, w, h int32) {
 	b.composeLater(c.retry)
 }
 
-func (c *compositor) draw(dev *composition, px []uint32, w, h int32) error {
+func (c *compositor) draw(dev *composition, pix []byte, stride int, w, h int32) error {
+	if dev.core.IsLost() {
+		return errors.New("the shared GPU device was lost")
+	}
 	if c.dev != dev {
 		c.free()
 		if hr := comCall(dev.dcomp, dcompDevCreateTargetForHwnd, c.hwnd, 1, uintptr(unsafe.Pointer(&c.target))); failed(hr) {
@@ -350,9 +358,11 @@ func (c *compositor) draw(dev *composition, px []uint32, w, h int32) error {
 		uintptr(unsafe.Pointer(&tex)), uintptr(unsafe.Pointer(&offset))); failed(hr) {
 		return hresultError("IDCompositionSurface::BeginDraw", hr)
 	}
-	// The surface can be part of an atlas: draw at the offset given.
+	// The surface can be part of an atlas: draw at the offset given under shared context lock.
 	box := [6]uint32{uint32(offset.X), uint32(offset.Y), 0, uint32(offset.X + w), uint32(offset.Y + h), 1}
-	comCall(dev.ctx, d3dCtxUpdateSubresource, tex, 0, uintptr(unsafe.Pointer(&box)), uintptr(unsafe.Pointer(&px[0])), uintptr(w*4), 0)
+	dev.core.LockContext()
+	comCall(dev.core.D3DCtx(), d3dCtxUpdateSubresource, tex, 0, uintptr(unsafe.Pointer(&box)), uintptr(unsafe.Pointer(&pix[0])), uintptr(stride), 0)
+	dev.core.UnlockContext()
 	release(tex)
 	if hr := comCall(c.surface, dcompSurfaceEndDraw); failed(hr) {
 		return hresultError("IDCompositionSurface::EndDraw", hr)
