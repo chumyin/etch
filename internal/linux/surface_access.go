@@ -68,6 +68,7 @@ var (
 	atkSelectionGetType                                     func() uintptr
 	atkRoleForName, atkStateTypeForName                     func(name *byte) int32
 	atkObjectSetName, atkObjectSetDescription               func(obj ptr, name *byte)
+	atkObjectSetAccessibleID                              func(obj ptr, id *byte)
 	atkObjectSetRole                                        func(obj ptr, role int32)
 	atkObjectSetParent                                      func(obj, parent ptr)
 	atkObjectNotifyStateChange                              func(obj ptr, state uint64, value bool)
@@ -218,6 +219,7 @@ func registerAccess() {
 		gSignalLookup(cs("announcement"), atkObjectGetType()) != 0
 	notifies = announces &&
 		gSignalLookup(cs("notification"), atkObjectGetType()) != 0
+	bind(a, &atkObjectSetAccessibleID, "atk_object_set_accessible_id")
 	register := func(parent uintptr, name string, classInit ptr) uintptr {
 		var q gTypeQueryInfo
 		gTypeQuery(parent, &q)
@@ -337,6 +339,7 @@ const accessLeaseTTL = 5 * time.Second
 type accessTree struct {
 	s          *surface
 	root       ptr // the surface's accessible
+	tree       *platform.AccessTree
 	nodes      map[uint64]*accessNode
 	spareNodes map[uint64]*accessNode
 	listBuf    []*accessNode
@@ -351,6 +354,7 @@ type accessTree struct {
 	lastQuery  time.Time
 	timer      *time.Timer
 	now        func() time.Time
+	atActive   func() bool
 }
 
 func (t *accessTree) nowTime() time.Time {
@@ -399,8 +403,30 @@ func (t *accessTree) releaseAll() {
 	t.listBuf, t.prevBuf, t.freshBuf, t.oldKids = nil, nil, nil, nil
 }
 
+func (t *accessTree) screenReaderActive() bool {
+	if t.atActive != nil {
+		return t.atActive()
+	}
+	if libGIO != 0 {
+		if res, err := dbusCall("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner",
+			tuple(gVariantNewString(cs("org.a11y.Bus"))), "(b)"); err == nil && res != 0 {
+			v := gVariantGetChildValue(res, 0)
+			owned := gVariantGetBoolean(v)
+			gVariantUnref(v)
+			gVariantUnref(res)
+			return owned
+		}
+	}
+	// Keep live AT-SPI trees alive while reading unless an external status says disabled.
+	return true
+}
+
 func (t *accessTree) maybeRetire() bool {
 	if !t.on || t.dead || t.s == nil || (t.s.w != nil && t.s.w.closed) {
+		return false
+	}
+	if t.screenReaderActive() {
+		t.touch()
 		return false
 	}
 	if t.nowTime().Sub(t.lastQuery) < accessLeaseTTL {
@@ -502,10 +528,23 @@ func rootTree(root ptr) *accessTree {
 	return t
 }
 
+var _ platform.DeltaAccessSurface = (*surface)(nil)
+
+// ApplyAccessibilityDelta incrementally updates ATK nodes and emits targeted
+// children-changed and property notifications.
+func (s *surface) ApplyAccessibilityDelta(delta *platform.AccessDelta) {
+	if delta == nil {
+		return
+	}
+	if t := surfaceTrees[s]; t != nil && t.on && !t.dead {
+		t.update(delta.Apply(t.tree))
+	}
+}
+
 // UpdateAccessibility shows assistive technology the content's last
 // frame, and tells it what changed.
 func (s *surface) UpdateAccessibility(tree *platform.AccessTree) {
-	if t := surfaceTrees[s]; t != nil && !t.maybeRetire() && tree != nil {
+	if t := surfaceTrees[s]; t != nil && t.on && !t.dead && tree != nil {
 		t.update(tree)
 	}
 }
@@ -566,6 +605,13 @@ func (an *accessNode) role() int32 {
 }
 
 func (t *accessTree) update(tree *platform.AccessTree) {
+	if tree == nil {
+		return
+	}
+	t.tree = &platform.AccessTree{
+		Nodes: slices.Clone(tree.Nodes),
+		Focus: tree.Focus,
+	}
 	notify := !t.quiet
 	nNodes := len(tree.Nodes)
 	old := t.nodes
@@ -634,6 +680,9 @@ func (t *accessTree) update(tree *platform.AccessTree) {
 		}
 		if fresh[i] || prev[i].Description != an.n.Description {
 			atkObjectSetDescription(an.obj, cs(an.n.Description))
+		}
+		if atkObjectSetAccessibleID != nil && (fresh[i] || prev[i].TestID != an.n.TestID) {
+			atkObjectSetAccessibleID(an.obj, cs(an.n.TestID))
 		}
 	}
 	if notify {

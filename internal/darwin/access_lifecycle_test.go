@@ -215,3 +215,28 @@ func TestAccessibilityTopLevelUnchangedReusesArray(t *testing.T) {
 		t.Fatalf("topLevel array recreated when top-level IDs did not change: %v -> %v", firstTop, s.topLevel)
 	}
 }
+
+func TestAccessibilityDeltaNativePatch(t *testing.T) {
+	s := accessFixture(t)
+	var d platform.DeltaAccessSurface = s
+	d.ApplyAccessibilityDelta(&platform.AccessDelta{
+		Upserts: []platform.AccessNode{
+			{ID: 1, ParentID: 0, Role: platform.RoleGroup, Label: "Root"},
+			{ID: 2, ParentID: 1, Role: platform.RoleButton, Label: "Save", TestID: "btn-save"},
+		},
+	})
+	if el := s.elements[2]; el == nil || el.node.TestID != "btn-save" {
+		t.Fatalf("unexpected node 2 after initial delta: %+v", el)
+	}
+	obj2 := s.elements[2].obj
+	d.ApplyAccessibilityDelta(&platform.AccessDelta{
+		Upserts: []platform.AccessNode{
+			{ID: 2, ParentID: 1, Role: platform.RoleButton, Label: "Saved", TestID: "btn-save"},
+		},
+		SetFocus: true,
+		Focus:    2,
+	})
+	if s.elements[2] == nil || s.elements[2].obj != obj2 || s.elements[2].node.Label != "Saved" || s.access.Focus != 2 {
+		t.Fatalf("incremental delta did not reuse element or update label/focus")
+	}
+}

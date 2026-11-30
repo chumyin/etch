@@ -579,6 +579,13 @@ func (el *accessElement) apply(n platform.AccessNode, fresh bool) (valueChanged 
 	if chooses(n) && (fresh || !chooses(o) || n.States&platform.AccessChecked != o.States&platform.AccessChecked) {
 		send(obj, "setAccessibilitySelected:", boolArg(n.States&platform.AccessChecked != 0))
 	}
+	if fresh || n.TestID != o.TestID {
+		var ident id
+		if n.TestID != "" {
+			ident = nsString(n.TestID)
+		}
+		send(obj, "setAccessibilityIdentifier:", uintptr(ident))
+	}
 	if fresh || n.Placeholder != o.Placeholder {
 		var p id
 		if n.Placeholder != "" {
@@ -632,7 +639,11 @@ func (s *surface) voiceOverEnabled() bool {
 }
 
 func (s *surface) touchAccess() {
-	s.accessLastQuery = s.nowTime()
+	s.accessLastQuery.Store(s.nowTime().UnixNano())
+}
+
+func (s *surface) lastQueryTime() time.Time {
+	return time.Unix(0, s.accessLastQuery.Load())
 }
 
 // accessRequested starts the content describing its frames when AppKit or an
@@ -668,7 +679,7 @@ func (s *surface) scheduleAccessRetire(d time.Duration) {
 		b.post(func() {
 			s.accessTimer = nil
 			if !s.maybeRetireAccess() && s.accessOn && !s.accessDead && !s.w.closed {
-				rem := accessLeaseTTL - s.nowTime().Sub(s.accessLastQuery)
+				rem := accessLeaseTTL - s.nowTime().Sub(s.lastQueryTime())
 				if rem <= 0 {
 					rem = accessLeaseTTL
 				}
@@ -688,7 +699,7 @@ func (s *surface) maybeRetireAccess() bool {
 		s.touchAccess()
 		return false
 	}
-	if s.nowTime().Sub(s.accessLastQuery) < accessLeaseTTL {
+	if s.nowTime().Sub(s.lastQueryTime()) < accessLeaseTTL {
 		return false
 	}
 	s.accessOn = false
@@ -697,6 +708,22 @@ func (s *surface) maybeRetireAccess() bool {
 	s.releaseAccessTree()
 	s.send(platform.SurfaceEvent{Kind: platform.AccessibilityOff})
 	return true
+}
+
+var _ platform.DeltaAccessSurface = (*surface)(nil)
+
+// ApplyAccessibilityDelta incrementally applies delta to the surface's cached
+// AccessTree and patches only the affected NSAccessibilityElements in place.
+func (s *surface) ApplyAccessibilityDelta(delta *platform.AccessDelta) {
+	if delta == nil || s.w.closed || s.accessDead {
+		return
+	}
+	base := &s.access
+	if s.updating && s.accessPending != nil {
+		base = s.accessPending
+	}
+	next := delta.Apply(base)
+	s.UpdateAccessibility(next)
 }
 
 func (s *surface) UpdateAccessibility(tree *platform.AccessTree) {
@@ -748,16 +775,6 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 		}
 		var selMoved []moved
 		for i, n := range tree.Nodes {
-			// VoiceOver reads no chosen state of a cell (AXSelected), nor
-			// its change: a chosen cell says it after its name, as
-			// VoiceOver's own "selected" follows a row's.
-			if tree.Selected != "" && cell(n.Role) && chooses(n) && n.States&platform.AccessChecked != 0 {
-				if n.Label == "" {
-					n.Label = tree.Selected
-				} else {
-					n.Label += ", " + tree.Selected
-				}
-			}
 			el := s.elements[n.ID]
 			if el == nil {
 				if sc.fresh == nil {
@@ -964,7 +981,7 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 					for _, cid := range cellIDs {
 						if !slices.Contains(el.chosenCells, cid) {
 							cellsChanged = append(cellsChanged, s.elements[cid])
-							if cid != tree.Focus && !sc.fresh[cid] && tree.Selected != "" {
+							if cid != tree.Focus && !sc.fresh[cid] && s.elements[cid].node.Label != "" {
 								chosenNews = append(chosenNews, s.elements[cid].node.Label)
 							}
 						}

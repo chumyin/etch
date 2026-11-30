@@ -15,11 +15,13 @@ type AccessTree struct {
 	// read: what an alert (RoleAlert) shows as it appears or changes, as
 	// ARIA's assertive live regions.
 	Alerts []string
-	// Selected is the word for a chosen cell of a grid in the window's
-	// language ("selected"), given while a cell says whether it is
-	// chosen, for a bridge whose screen reader reads no chosen state of
-	// cells to say with its name.
-	Selected string
+}
+
+// AccessChildOrder specifies an explicit sibling child sequence under ParentID
+// (0 means top-level nodes) for incremental AccessDelta updates.
+type AccessChildOrder struct {
+	ParentID uint64
+	Children []uint64
 }
 
 // AccessDelta describes an incremental accessibility update keyed by stable
@@ -28,21 +30,21 @@ type AccessDelta struct {
 	Reset         bool
 	Upserts       []AccessNode
 	Removes       []uint64
+	Orders        []AccessChildOrder
 	SetFocus      bool
 	Focus         uint64
 	Announcements []string
 	Alerts        []string
-	Selected      string
 }
 
 // Apply builds an updated AccessTree by applying d to prev. Upserts match by
-// stable node ID, Removes cascade to descendants, and Parent indices are
-// resolved in parent-before-child order.
+// stable node ID, Removes cascade to descendants, Orders reorders children under
+// specified parents, and Parent indices are resolved in parent-before-child order.
 func (d *AccessDelta) Apply(prev *AccessTree) *AccessTree {
 	if d == nil {
 		return prev
 	}
-	if !d.Reset && prev != nil && len(d.Removes) == 0 && len(d.Upserts) <= 8 {
+	if !d.Reset && prev != nil && len(d.Removes) == 0 && len(d.Orders) == 0 && len(d.Upserts) <= 8 {
 		if fast, ok := d.applySmall(prev); ok {
 			return fast
 		}
@@ -57,7 +59,6 @@ func (d *AccessDelta) Apply(prev *AccessTree) *AccessTree {
 			}
 		}
 		out.Focus = prev.Focus
-		out.Selected = prev.Selected
 	}
 	if len(d.Removes) > 0 && len(out.Nodes) > 0 {
 		removed := make(map[uint64]bool, len(d.Removes))
@@ -101,9 +102,8 @@ func (d *AccessDelta) Apply(prev *AccessTree) *AccessTree {
 
 func (d *AccessDelta) applySmall(prev *AccessTree) (*AccessTree, bool) {
 	out := AccessTree{
-		Nodes:    make([]AccessNode, len(prev.Nodes), len(prev.Nodes)+len(d.Upserts)),
-		Focus:    prev.Focus,
-		Selected: prev.Selected,
+		Nodes: make([]AccessNode, len(prev.Nodes), len(prev.Nodes)+len(d.Upserts)),
+		Focus: prev.Focus,
 	}
 	copy(out.Nodes, prev.Nodes)
 	for i := range out.Nodes {
@@ -158,7 +158,7 @@ func (d *AccessDelta) applySmall(prev *AccessTree) (*AccessTree, bool) {
 
 func (d *AccessDelta) finishApply(out *AccessTree, indexByID map[uint64]int) {
 	// Resolve Parent indices and enforce parent-before-child ordering when needed.
-	needsSort := false
+	needsSort := len(d.Orders) > 0
 	for i := range out.Nodes {
 		pid := out.Nodes[i].ParentID
 		if pid == 0 {
@@ -178,6 +178,31 @@ func (d *AccessDelta) finishApply(out *AccessTree, indexByID map[uint64]int) {
 		children := make(map[uint64][]int)
 		for i, n := range out.Nodes {
 			children[n.ParentID] = append(children[n.ParentID], i)
+		}
+		for _, ord := range d.Orders {
+			cur := children[ord.ParentID]
+			if len(cur) <= 1 || len(ord.Children) == 0 {
+				continue
+			}
+			reordered := make([]int, 0, len(cur))
+			used := make([]bool, len(cur))
+			for _, cid := range ord.Children {
+				if idx, ok := indexByID[cid]; ok {
+					for pos, curIdx := range cur {
+						if curIdx == idx && !used[pos] {
+							used[pos] = true
+							reordered = append(reordered, idx)
+							break
+						}
+					}
+				}
+			}
+			for pos, curIdx := range cur {
+				if !used[pos] {
+					reordered = append(reordered, curIdx)
+				}
+			}
+			children[ord.ParentID] = reordered
 		}
 		ordered := make([]AccessNode, 0, len(out.Nodes))
 		seen := make([]bool, len(out.Nodes))
@@ -240,9 +265,6 @@ func (d *AccessDelta) applyMetadata(out *AccessTree) {
 	if len(d.Alerts) > 0 {
 		out.Alerts = append([]string(nil), d.Alerts...)
 	}
-	if d.Selected != "" {
-		out.Selected = d.Selected
-	}
 }
 
 // AccessNode is an element of an AccessTree.
@@ -272,6 +294,9 @@ type AccessNode struct {
 	// text read after it: a field's description and its error, or a
 	// tooltip.
 	Description string
+	// TestID carries an optional stable automation/UI-testing identifier
+	// (mapped to accessibilityIdentifier / UIA_AutomationId / atk_accessible_id).
+	TestID string
 	// KeyShortcuts are the keys that press or focus the element, as
 	// ARIA's aria-keyshortcuts, written as the platform's menus write
 	// them ("⌘K" on macOS, "Ctrl+K" elsewhere), separated by spaces.
@@ -687,7 +712,7 @@ func (a AccessAutoComplete) String() string {
 }
 
 // AccessActions are the actions an element of an AccessTree takes.
-type AccessActions uint8
+type AccessActions uint32
 
 const (
 	ActionPress AccessActions = 1 << iota
@@ -701,6 +726,10 @@ const (
 	// ActionExpand opens and closes an item of a tree with children
 	// (AccessExpand, AccessCollapse), which pressing chooses.
 	ActionExpand
+	// ActionCollapse explicitly signals collapse support separately where distinct.
+	ActionCollapse
+	// ActionShowMenu opens the element's context or popup menu.
+	ActionShowMenu
 )
 
 // AccessActionKind is the action of an AccessAction event.
@@ -720,4 +749,6 @@ const (
 	// AccessInsertText replaces the selection of a text field with Text,
 	// as typing it does: at the caret when nothing is selected.
 	AccessInsertText
+	// AccessShowMenu triggers the element's context or popup menu.
+	AccessShowMenu
 )

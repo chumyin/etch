@@ -5,6 +5,7 @@ package windows
 import (
 	"log"
 	"math"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -168,7 +169,7 @@ type surface struct {
 	access          *uiaTree
 	accessOn        bool
 	accessDead      bool
-	accessLastQuery time.Time
+	accessLastQuery atomic.Int64
 	accessTimer     *time.Timer
 	accessNow       func() time.Time
 	dragSource      *oleDragSource

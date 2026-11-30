@@ -9,6 +9,7 @@ import (
 	"strings"
 	"structs"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -148,7 +149,7 @@ type surface struct {
 	// Accessibility: whether the content describes its frames, the last
 	// tree, the elements of its nodes and those at the top (an NSArray).
 	accessOn        bool
-	accessLastQuery time.Time
+	accessLastQuery atomic.Int64
 	accessTimer     *time.Timer
 	access          platform.AccessTree
 	elements        map[uint64]*accessElement

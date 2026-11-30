@@ -58,3 +58,32 @@ func TestAccessDeltaApplyBreaksCycles(t *testing.T) {
 		t.Fatalf("cyclic Apply returned %d nodes, want 3", len(cyclic.Nodes))
 	}
 }
+
+func TestAccessDeltaOrdersAndTestIDActions(t *testing.T) {
+	base := (&AccessDelta{
+		Upserts: []AccessNode{
+			{ID: 1, ParentID: 0, Role: RoleList, Label: "List"},
+			{ID: 2, ParentID: 1, Role: RoleListItem, Label: "First", TestID: "item-1", Actions: ActionPress | ActionShowMenu},
+			{ID: 3, ParentID: 1, Role: RoleListItem, Label: "Second", TestID: "item-2"},
+			{ID: 4, ParentID: 1, Role: RoleListItem, Label: "Third", TestID: "item-3"},
+		},
+	}).Apply(nil)
+
+	reordered := (&AccessDelta{
+		Orders: []AccessChildOrder{
+			{ParentID: 1, Children: []uint64{4, 2}},
+		},
+	}).Apply(base)
+
+	var ids []uint64
+	for _, n := range reordered.Nodes {
+		ids = append(ids, n.ID)
+	}
+	want := []uint64{1, 4, 2, 3}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("reordered node IDs = %v, want %v", ids, want)
+	}
+	if reordered.Nodes[2].TestID != "item-1" || reordered.Nodes[2].Actions&(ActionPress|ActionShowMenu) != (ActionPress|ActionShowMenu) {
+		t.Fatalf("expected TestID and widened AccessActions preserved, got %+v", reordered.Nodes[2])
+	}
+}

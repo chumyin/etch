@@ -378,7 +378,6 @@ func (s *surface) frameWithTiming(paced bool, ts, targetPresent, refreshPeriod t
 	armPass()
 	s.frameSeq++
 	s.lastFrame = time.Now()
-	s.maybeRetireAccess()
 	if refreshPeriod > 0 && targetPresent <= ts {
 		targetPresent = ts + refreshPeriod
 	}

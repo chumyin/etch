@@ -129,6 +129,7 @@ const (
 	uiaHasKeyboardFocusProperty = 30008
 	uiaIsFocusableProperty      = 30009
 	uiaIsEnabledProperty        = 30010
+	uiaAutomationIDProperty     = 30011
 	uiaHelpTextProperty         = 30013
 	uiaIsDataValidProperty      = 30103
 	uiaItemStatusProperty       = 30026
@@ -266,6 +267,7 @@ type uiaTree struct {
 	root  *uiaElement
 	nodes map[uint64]*uiaElement
 	order []*uiaElement // in the order of the content's tree
+	tree  *platform.AccessTree
 	focus uint64
 	quiet bool // building the tree a client asked for
 	// announced is the text of the live region of announcements, and
@@ -422,7 +424,11 @@ func (s *surface) nowTime() time.Time {
 }
 
 func (s *surface) touchAccess() {
-	s.accessLastQuery = s.nowTime()
+	s.accessLastQuery.Store(s.nowTime().UnixNano())
+}
+
+func (s *surface) lastQueryTime() time.Time {
+	return time.Unix(0, s.accessLastQuery.Load())
 }
 
 func (s *surface) stopAccessTimer() {
@@ -442,7 +448,7 @@ func (s *surface) scheduleAccessRetire(d time.Duration) {
 		b.post(func() {
 			s.accessTimer = nil
 			if !s.maybeRetireAccess() && s.accessOn && !s.accessDead && s.w != nil && !s.w.closed {
-				rem := accessLeaseTTL - s.nowTime().Sub(s.accessLastQuery)
+				rem := accessLeaseTTL - s.nowTime().Sub(s.lastQueryTime())
 				if rem <= 0 {
 					rem = accessLeaseTTL
 				}
@@ -465,7 +471,7 @@ func (s *surface) clearAccessTreeLocked() ([]*uiaElement, *uiaElement) {
 	if root != nil {
 		root.dead = true
 	}
-	t.nodes, t.order = nil, nil
+	t.nodes, t.order, t.tree = nil, nil, nil
 	t.spareNodes, t.spareOrder, t.prev, t.fresh, t.withAnnouncer, t.added, t.removed = nil, nil, nil, nil, nil, nil, nil
 	t.announcerTree = platform.AccessTree{}
 	return order, root
@@ -491,7 +497,7 @@ func (s *surface) maybeRetireAccess() bool {
 		s.touchAccess()
 		return false
 	}
-	if s.nowTime().Sub(s.accessLastQuery) < accessLeaseTTL {
+	if s.nowTime().Sub(s.lastQueryTime()) < accessLeaseTTL {
 		return false
 	}
 	s.accessOn = false
@@ -554,10 +560,31 @@ func (s *surface) getObject(wp, lp uintptr) (uintptr, bool) {
 	return r, true
 }
 
+var _ platform.DeltaAccessSurface = (*surface)(nil)
+
+// ApplyAccessibilityDelta incrementally updates the UI Automation tree from
+// delta while preserving existing COM element identities.
+func (s *surface) ApplyAccessibilityDelta(delta *platform.AccessDelta) {
+	if delta == nil || s.accessDead || !s.accessOn {
+		return
+	}
+	uiaMu.Lock()
+	t := s.access
+	var prev *platform.AccessTree
+	if t != nil {
+		prev = t.tree
+	}
+	uiaMu.Unlock()
+	if t == nil {
+		return
+	}
+	t.update(delta.Apply(prev))
+}
+
 // UpdateAccessibility shows UI Automation the content's last frame, and
 // tells its clients what changed.
 func (s *surface) UpdateAccessibility(tree *platform.AccessTree) {
-	if s.maybeRetireAccess() || s.accessDead {
+	if !s.accessOn || s.accessDead {
 		return
 	}
 	if t := s.access; t != nil && tree != nil {
@@ -634,6 +661,10 @@ func (t *uiaTree) update(tree *platform.AccessTree) {
 		hwnd                                uintptr
 	)
 	uiaMu.Lock()
+	t.tree = &platform.AccessTree{
+		Nodes: slices.Clone(tree.Nodes),
+		Focus: tree.Focus,
+	}
 	// Announcements go into a polite live region at the end of the tree,
 	// whose LiveRegionChanged screen readers read, as Flutter's alerts:
 	// notification events (UiaRaiseNotificationEvent), which a provider of
@@ -798,6 +829,9 @@ func (e *uiaElement) notifyChanges(prev platform.AccessNode) {
 	}
 	if prev.Label != n.Label {
 		str(uiaNameProperty, prev.Label, n.Label)
+	}
+	if prev.TestID != n.TestID {
+		str(uiaAutomationIDProperty, prev.TestID, n.TestID)
 	}
 	if prev.States&platform.AccessDisabled != n.States&platform.AccessDisabled {
 		changed(uiaIsEnabledProperty, boolVariant(prev.States&platform.AccessDisabled == 0), boolVariant(n.States&platform.AccessDisabled == 0))
@@ -1558,6 +1592,8 @@ func (e *uiaElement) property(id int, v *variant) {
 		}
 	case uiaNameProperty:
 		str(n.Label)
+	case uiaAutomationIDProperty:
+		str(n.TestID)
 	case uiaHasKeyboardFocusProperty:
 		*v = boolVariant(n.ID == e.tree.focus)
 	case uiaIsFocusableProperty:
