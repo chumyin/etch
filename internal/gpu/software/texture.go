@@ -44,8 +44,44 @@ func isIntAligned1to1(wx, wy, w, h, u0, v0, uw, vh float32, texW, texH int) (dst
 	return dstX, dstY, srcX, srcY, spanW, spanH, true
 }
 
+func resolveGlyphPlacement(p *scene.Primitive, pl *preparedLayer, scale float32) (bounds image.Rectangle, wx, wy, gx, gy float32) {
+	gx = p.Bounds[0] * scale
+	gy = p.Bounds[1] * scale
+	t := pl.layer.Transform
+	if p.Flags&scene.PrimFlagSnapText != 0 && pl.layer.SnapText() && scene.IsAxisAligned(t) {
+		rawWX := (t[0]*p.Bounds[0] + t[4]) * scale
+		rawWY := (t[3]*p.Bounds[1] + t[5]) * scale
+		wx = float32(math.Round(float64(rawWX)))
+		wy = float32(math.Round(float64(rawWY)))
+		gwPx := p.Bounds[2] * t[0] * scale
+		ghPx := p.Bounds[3] * t[3] * scale
+		if gwPx > 0 && ghPx > 0 {
+			bounds = image.Rect(
+				int(math.Floor(float64(wx))),
+				int(math.Floor(float64(wy))),
+				int(math.Ceil(float64(wx+gwPx))),
+				int(math.Ceil(float64(wy+ghPx))),
+			)
+			if pl.hasClip {
+				bounds = bounds.Intersect(pl.clipPixRect)
+			}
+		}
+		if t[0] > 0 {
+			gx += (wx - rawWX) / t[0]
+		}
+		if t[3] > 0 {
+			gy += (wy - rawWY) / t[3]
+		}
+		return bounds, wx, wy, gx, gy
+	}
+	bounds = primitivePixelBounds(p, pl, scale, 0)
+	wx = (p.Bounds[0] + t[4]) * scale
+	wy = (p.Bounds[1] + t[5]) * scale
+	return bounds, wx, wy, gx, gy
+}
+
 func (r *Renderer) drawGlyph(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, res gpu.Resources, scale float32) {
-	bounds := primitivePixelBounds(p, pl, scale, 0)
+	bounds, wx, wy, gx, gy := resolveGlyphPlacement(p, pl, scale)
 	if bounds.Empty() || bounds.Intersect(r.damageUnion).Empty() {
 		return
 	}
@@ -68,14 +104,12 @@ func (r *Renderer) drawGlyph(p *scene.Primitive, pl *preparedLayer, params []sce
 	isSubpixel := p.Flags&scene.PrimFlagSubpixel != 0
 
 	if pg.BPP != 4 || (!isSubpixel && !isColored) {
-		r.drawMaskPage(p, pl, pg, pix, bounds, ink, scale)
+		r.drawMaskPage(p, pl, pg, pix, bounds, wx, wy, gx, gy, ink, scale)
 		return
 	}
 
 	pStride := pg.W * pg.BPP
 	if pl.axisAligned {
-		wx := (p.Bounds[0] + pl.layer.Transform[4]) * scale
-		wy := (p.Bounds[1] + pl.layer.Transform[5]) * scale
 		if dstX, dstY, srcX, srcY, _, _, ok := isIntAligned1to1(wx, wy, gw, gh, u0, v0, uw, vh, pg.W, pg.H); ok {
 			r.drawColorGlyph1to1(p, pl, bounds, pix, pStride, dstX, dstY, srcX, srcY, ink, isSubpixel)
 			return
@@ -87,14 +121,12 @@ func (r *Renderer) drawGlyph(p *scene.Primitive, pl *preparedLayer, params []sce
 		return
 	}
 
-	gx := p.Bounds[0] * scale
-	gy := p.Bounds[1] * scale
 	inv := pl.inv
 	invGW := 1.0 / gw
 	invGH := 1.0 / gh
 	opacity := pl.layer.Opacity
 	stride := r.width * 4
-	tintColored := ink[3] > 0 && p.ParamID != 0
+	tintColored := ink[3] > 0 && (p.Flags&scene.PrimFlagInlineColor != 0 || p.ParamID != 0)
 
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
@@ -154,8 +186,8 @@ func (r *Renderer) drawColorGlyph1to1(
 ) {
 	opacity := pl.layer.Opacity
 	stride := r.width * 4
-	tintColored := ink[3] > 0 && p.ParamID != 0
-	noRoundedClip := !pl.hasRoundedClip
+	tintColored := ink[3] > 0 && (p.Flags&scene.PrimFlagInlineColor != 0 || p.ParamID != 0)
+	noComplexClip := !pl.hasRoundedClip && !pl.hasClipChain && pl.clipTier != scene.ClipA8Mask
 
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
@@ -168,7 +200,7 @@ func (r *Renderer) drawColorGlyph1to1(
 			srcRow := (srcY + (py - dstY)) * pStride
 			for px := area.Min.X; px < area.Max.X; px++ {
 				clipCov := opacity
-				if !noRoundedClip {
+				if !noComplexClip {
 					fpx := float32(px) + 0.5
 					clipCov *= evalPreparedLayerClip(pl, px, py, fpx, fpy)
 					if clipCov <= 0 {
@@ -215,7 +247,9 @@ func (r *Renderer) drawClipMask(p *scene.Primitive, pl *preparedLayer, params []
 	if p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0 {
 		ink = gpu.ResolvePrimitiveColor(*p, params)
 	}
-	r.drawMaskPage(p, pl, pg, pix, bounds, ink, scale)
+	wx := (p.Bounds[0] + pl.layer.Transform[4]) * scale
+	wy := (p.Bounds[1] + pl.layer.Transform[5]) * scale
+	r.drawMaskPage(p, pl, pg, pix, bounds, wx, wy, p.Bounds[0]*scale, p.Bounds[1]*scale, ink, scale)
 }
 
 // drawMaskPage rasterizes an A8 (or alpha-channel) atlas mask primitive for both
@@ -226,6 +260,7 @@ func (r *Renderer) drawMaskPage(
 	pg *atlas.Page,
 	pix []byte,
 	bounds image.Rectangle,
+	wx, wy, mx, my float32,
 	ink gpu.ColorF,
 	scale float32,
 ) {
@@ -243,8 +278,6 @@ func (r *Renderer) drawMaskPage(
 	}
 
 	if pl.axisAligned {
-		wx := (p.Bounds[0] + pl.layer.Transform[4]) * scale
-		wy := (p.Bounds[1] + pl.layer.Transform[5]) * scale
 		if dstX, dstY, srcX, srcY, _, _, ok := isIntAligned1to1(wx, wy, mw, mh, u0, v0, uw, vh, pg.W, pg.H); ok {
 			r.drawMaskPage1to1(pl, bounds, pix, pStride, pg.BPP, ch, dstX, dstY, srcX, srcY, ink)
 			return
@@ -256,8 +289,6 @@ func (r *Renderer) drawMaskPage(
 		return
 	}
 
-	mx := p.Bounds[0] * scale
-	my := p.Bounds[1] * scale
 	inv := pl.inv
 	invMW := 1.0 / mw
 	invMH := 1.0 / mh
@@ -309,7 +340,7 @@ func (r *Renderer) drawMaskPage1to1(
 ) {
 	opacity := pl.layer.Opacity
 	stride := r.width * 4
-	noRoundedClip := !pl.hasRoundedClip
+	noComplexClip := !pl.hasRoundedClip && !pl.hasClipChain && pl.clipTier != scene.ClipA8Mask
 
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
@@ -322,7 +353,7 @@ func (r *Renderer) drawMaskPage1to1(
 			srcRow := (srcY + (py - dstY)) * pStride
 			for px := area.Min.X; px < area.Max.X; px++ {
 				clipCov := opacity
-				if !noRoundedClip {
+				if !noComplexClip {
 					fpx := float32(px) + 0.5
 					clipCov *= evalPreparedLayerClip(pl, px, py, fpx, fpy)
 					if clipCov <= 0 {
@@ -341,9 +372,15 @@ func (r *Renderer) drawMaskPage1to1(
 }
 
 func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, res gpu.Resources, scale float32, frame uint64) {
-	rad := max(p.Extra[0]*scale, 0)
+	radii := [4]float32{
+		max(p.Extra[0]*scale, 0),
+		max(p.Extra[1]*scale, 0),
+		max(p.Extra[2]*scale, 0),
+		max(p.Extra[3]*scale, 0),
+	}
+	hasRadius := radii[0] > 0 || radii[1] > 0 || radii[2] > 0 || radii[3] > 0
 	var expandPx float32
-	if rad > 0 {
+	if hasRadius {
 		expandPx = 1
 	}
 	bounds := primitivePixelBounds(p, pl, scale, expandPx)
@@ -378,14 +415,15 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 	u0, v0, uw, vh := p.UVOrRadii[0], p.UVOrRadii[1], p.UVOrRadii[2], p.UVOrRadii[3]
 	if uw <= 0 || vh <= 0 {
 		u0, v0, uw, vh = 0, 0, float32(img.Width), float32(img.Height)
-	} else if u0 >= 0 && v0 >= 0 && u0+uw <= 1.0001 && v0+vh <= 1.0001 && (img.Width > 1 || img.Height > 1) {
+	} else if p.Flags&scene.PrimFlagNormalizedUV != 0 ||
+		(u0 >= 0 && v0 >= 0 && u0+uw <= 1.0001 && v0+vh <= 1.0001 && (img.Width > 1 || img.Height > 1)) {
 		u0 *= float32(img.Width)
 		uw *= float32(img.Width)
 		v0 *= float32(img.Height)
 		vh *= float32(img.Height)
 	}
 
-	if rad <= 0 && pl.axisAligned {
+	if !hasRadius && pl.axisAligned {
 		wx := (p.Bounds[0] + pl.layer.Transform[4]) * scale
 		wy := (p.Bounds[1] + pl.layer.Transform[5]) * scale
 		if dstX, dstY, srcX, srcY, _, _, ok := isIntAligned1to1(wx, wy, iw, ih, u0, v0, uw, vh, img.Width, img.Height); ok {
@@ -403,12 +441,12 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 	hy := ih * 0.5
 	cxLocal := ix + hx
 	cyLocal := iy + hy
-	radii := [4]float32{rad, rad, rad, rad}
 	inv := pl.inv
 	invIW := 1.0 / iw
 	invIH := 1.0 / ih
 	opacity := pl.layer.Opacity
 	stride := r.width * 4
+	isNearest := p.Flags&scene.PrimFlagFilterNearest != 0
 
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
@@ -429,7 +467,7 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 				lx := inv[0]*fpx + lxBase
 				ly := inv[1]*fpx + lyBase
 				var edgeCov float32 = 1
-				if rad > 0 {
+				if hasRadius {
 					edgeCov = clamp01(0.5 - sdRoundedBox(lx-cxLocal, ly-cyLocal, hx, hy, radii))
 				} else if lx < ix || lx >= ix+iw || ly < iy || ly >= iy+ih {
 					edgeCov = 0
@@ -442,7 +480,12 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 				su := u0 + tx*uw
 				sv := v0 + ty*vh
 
-				sr, sg, sbC, sa := sampleImageBox(img, sb, su, sv)
+				var sr, sg, sbC, sa float32
+				if isNearest {
+					sr, sg, sbC, sa = sampleImageNearest(img, sb, su, sv)
+				} else {
+					sr, sg, sbC, sa = sampleImageBox(img, sb, su, sv)
+				}
 				m := edgeCov * clipCov
 				blendOverPremul(
 					r.buf[rowOff+px*4:],
@@ -465,7 +508,7 @@ func (r *Renderer) drawImage1to1(
 ) {
 	opacity := pl.layer.Opacity
 	stride := r.width * 4
-	noRoundedClip := !pl.hasRoundedClip
+	noComplexClip := !pl.hasRoundedClip && !pl.hasClipChain && pl.clipTier != scene.ClipA8Mask
 	identityTint := tint[0] == 1 && tint[1] == 1 && tint[2] == 1 && tint[3] == 1
 	isA8 := img.Format == gpu.FormatA8
 	isBGRA := img.Format == gpu.FormatBGRA8Premul
@@ -481,7 +524,7 @@ func (r *Renderer) drawImage1to1(
 			srcRow := (srcY + (py - dstY)) * img.Stride
 			for px := area.Min.X; px < area.Max.X; px++ {
 				clipCov := opacity
-				if !noRoundedClip {
+				if !noComplexClip {
 					fpx := float32(px) + 0.5
 					clipCov *= evalPreparedLayerClip(pl, px, py, fpx, fpy)
 					if clipCov <= 0 {
@@ -609,6 +652,21 @@ func sampleImageBox(img gpu.ImageEntry, sb sampleBox, su, sv float32) (r, g, b, 
 		r, b = b, r
 	}
 	return r, g, b, a
+}
+
+func sampleImageNearest(img gpu.ImageEntry, sb sampleBox, su, sv float32) (r, g, b, a float32) {
+	x := min(max(fastFloor(su), sb.minX), sb.maxX)
+	y := min(max(fastFloor(sv), sb.minY), sb.maxY)
+	if img.Format == gpu.FormatA8 {
+		cov := float32(img.Pix[y*img.Stride+x]) * inv255
+		return cov, cov, cov, cov
+	}
+	off := y*img.Stride + x*4
+	s0, s1, s2, s3 := img.Pix[off+0], img.Pix[off+1], img.Pix[off+2], img.Pix[off+3]
+	if img.Format == gpu.FormatBGRA8Premul {
+		s0, s2 = s2, s0
+	}
+	return float32(s0) * inv255, float32(s1) * inv255, float32(s2) * inv255, float32(s3) * inv255
 }
 
 func bilerpU8(c00, c10, c01, c11 uint8, fx, fy float32) float32 {

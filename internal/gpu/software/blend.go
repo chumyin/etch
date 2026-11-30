@@ -5,6 +5,7 @@ import (
 	"image"
 	"math"
 
+	"github.com/ekesti/etch/internal/atlas"
 	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/scene"
 )
@@ -20,6 +21,11 @@ type preparedLayer struct {
 	clipTier       scene.ClipTier
 	hasClip        bool
 	hasRoundedClip bool
+	hasClipChain   bool
+	scale          float32
+	invScale       float32
+	clips          []scene.ClipNodeGPU
+	shapeAtlas     *atlas.PagedAtlas
 	clipPixRect    image.Rectangle // broad bounds for primitivePixelBounds
 	scissorRect    image.Rectangle // pixel-center range inside ClipBounds
 	clipCX         float32
@@ -30,17 +36,23 @@ type preparedLayer struct {
 	clipSafe       image.Rectangle // interior safe bounds where ClipRoundedSDF == 1
 }
 
-func prepareLayer(layer scene.LayerGPU, scale float32, width, height int) preparedLayer {
+func prepareLayer(layer scene.LayerGPU, scale float32, width, height int, clips []scene.ClipNodeGPU, res gpu.Resources) preparedLayer {
 	inv, ok := invertTransformPx(layer.Transform, scale)
 	tier := layer.ClipTier()
+	hasChain := layer.HasClipChain() && layer.ClipAux != scene.ClipNodeNone && int(layer.ClipAux) < len(clips)
 	pl := preparedLayer{
-		layer:       layer,
-		inv:         inv,
-		invOK:       ok,
-		axisAligned: layer.Transform[1] == 0 && layer.Transform[2] == 0 && layer.Transform[0] == 1 && layer.Transform[3] == 1,
-		clipTier:    tier,
+		layer:        layer,
+		inv:          inv,
+		invOK:        ok,
+		axisAligned:  layer.Transform[1] == 0 && layer.Transform[2] == 0 && layer.Transform[0] == 1 && layer.Transform[3] == 1,
+		clipTier:     tier,
+		hasClipChain: hasChain,
+		scale:        scale,
+		invScale:     1.0 / scale,
+		clips:        clips,
+		shapeAtlas:   res.ShapeAtlas,
 	}
-	if tier == scene.ClipNone {
+	if tier == scene.ClipNone && !hasChain {
 		pl.scissorRect = image.Rect(0, 0, width, height)
 		pl.clipSafe = pl.scissorRect
 		return pl
@@ -51,10 +63,26 @@ func prepareLayer(layer scene.LayerGPU, scale float32, width, height int) prepar
 	cw := layer.ClipBounds[2] * scale
 	ch := layer.ClipBounds[3] * scale
 	if cw <= 0 || ch <= 0 {
+		if tier == scene.ClipNone && hasChain {
+			pl.scissorRect = image.Rect(0, 0, width, height)
+			pl.clipPixRect = pl.scissorRect
+			pl.clipSafe = pl.scissorRect
+		}
 		return pl
 	}
 	cx1 := cx + cw
 	cy1 := cy + ch
+	if hasChain {
+		pl.clipPixRect = image.Rect(
+			int(math.Floor(float64(cx-0.5))),
+			int(math.Floor(float64(cy-0.5))),
+			int(math.Ceil(float64(cx1+0.5))),
+			int(math.Ceil(float64(cy1+0.5))),
+		)
+		pl.scissorRect = pl.clipPixRect.Intersect(image.Rect(0, 0, width, height))
+		pl.clipSafe = image.Rectangle{}
+		return pl
+	}
 	pl.clipPixRect = image.Rect(
 		int(math.Floor(float64(cx))),
 		int(math.Floor(float64(cy))),
@@ -95,6 +123,13 @@ func evalPreparedLayerClip(pl *preparedLayer, px, py int, fpx, fpy float32) floa
 	if px < pl.scissorRect.Min.X || px >= pl.scissorRect.Max.X || py < pl.scissorRect.Min.Y || py >= pl.scissorRect.Max.Y {
 		return 0
 	}
+	if pl.hasClipChain {
+		return evalClipChain(pl, fpx, fpy)
+	}
+	if pl.clipTier == scene.ClipA8Mask {
+		cb := pl.layer.ClipBounds
+		return evalClipNodeA8Mask(pl.shapeAtlas, pl.layer.ClipAux, cb[0], cb[1], cb[2], cb[3], fpx*pl.invScale, fpy*pl.invScale, pl.scale)
+	}
 	if !pl.hasRoundedClip {
 		return 1
 	}
@@ -103,6 +138,78 @@ func evalPreparedLayerClip(pl *preparedLayer, px, py int, fpx, fpy float32) floa
 	}
 	d := sdRoundedBox(fpx-pl.clipCX, fpy-pl.clipCY, pl.clipHX, pl.clipHY, pl.clipRadii)
 	return clamp01(0.5 - d)
+}
+
+func evalClipChain(pl *preparedLayer, fpx, fpy float32) float32 {
+	wx := fpx * pl.invScale
+	wy := fpy * pl.invScale
+	cov := float32(1)
+	idx := pl.layer.ClipAux
+	clips := pl.clips
+	scale := pl.scale
+	for step := 0; step < 8 && idx != scene.ClipNodeNone && int(idx) < len(clips); step++ {
+		node := &clips[idx]
+		ix := node.InvXform
+		lx := ix[0]*wx + ix[2]*wy + ix[4]
+		ly := ix[1]*wx + ix[3]*wy + ix[5]
+
+		bx, by, bw, bh := node.Bounds[0], node.Bounds[1], node.Bounds[2], node.Bounds[3]
+		var nodeCov float32
+		switch scene.ClipTier(node.Tier) {
+		case scene.ClipScissor:
+			if bw <= 0 || bh <= 0 {
+				return 0
+			}
+			sd := max(max(bx-lx, lx-(bx+bw)), max(by-ly, ly-(by+bh)))
+			nodeCov = clamp01(0.5 - sd*scale)
+		case scene.ClipRoundedSDF:
+			if bw <= 0 || bh <= 0 {
+				return 0
+			}
+			hx := bw * 0.5
+			hy := bh * 0.5
+			d := sdRoundedBox(lx-(bx+hx), ly-(by+hy), hx, hy, node.Radii)
+			nodeCov = clamp01(0.5 - d*scale)
+		case scene.ClipA8Mask:
+			nodeCov = evalClipNodeA8Mask(pl.shapeAtlas, node.Aux, bx, by, bw, bh, lx, ly, scale)
+		default:
+			nodeCov = 1
+		}
+		cov *= nodeCov
+		if cov <= 0 {
+			return 0
+		}
+		idx = node.ParentIndex
+	}
+	return cov
+}
+
+func evalClipNodeA8Mask(pa *atlas.PagedAtlas, slot uint16, bx, by, bw, bh, lx, ly, scale float32) float32 {
+	if bw <= 0 || bh <= 0 {
+		if _, _, ok := resolveAtlasPage(pa, slot); !ok {
+			return 1
+		}
+		return 0
+	}
+	sd := max(max(bx-lx, lx-(bx+bw)), max(by-ly, ly-(by+bh)))
+	rectCov := clamp01(0.5 - sd*scale)
+	if rectCov <= 0 {
+		return 0
+	}
+	pg, pix, ok := resolveAtlasPage(pa, slot)
+	if !ok {
+		return rectCov
+	}
+	tx := clamp01((lx - bx) / bw)
+	ty := clamp01((ly - by) / bh)
+	su := tx * float32(pg.W)
+	sv := ty * float32(pg.H)
+	ch := 0
+	if pg.BPP == 4 {
+		ch = 3
+	}
+	sb := sampleBox{minX: 0, minY: 0, maxX: pg.W - 1, maxY: pg.H - 1}
+	return rectCov * sampleA8Box(pix, pg.W*pg.BPP, pg.BPP, ch, sb, su, sv)
 }
 
 func primitivePixelBounds(p *scene.Primitive, pl *preparedLayer, scale, expandPx float32) image.Rectangle {
@@ -350,4 +457,13 @@ func abs32(v float32) float32 {
 		return -v
 	}
 	return v
+}
+
+func fract32(v float32) float32 {
+	return v - float32(math.Floor(float64(v)))
+}
+
+func ignDither(px, py int) float32 {
+	n := fract32(52.9829189 * fract32(0.06711056*float32(px)+0.00583715*float32(py)))
+	return (n - 0.5) / 255.0
 }

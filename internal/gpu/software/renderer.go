@@ -97,8 +97,9 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	if scale <= 0 {
 		scale = 1
 	}
+	scaleChanged := scale != r.scale
 	r.scale = scale
-	if width == r.width && height == r.height {
+	if width == r.width && height == r.height && !scaleChanged {
 		return nil
 	}
 	r.width = width
@@ -106,6 +107,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	r.hasRendered = false
 	r.presentValid = false
 	r.dirtyRects = r.dirtyRects[:0]
+	r.damageUnion = image.Rectangle{}
 	size := width * height * 4
 	if size == 0 {
 		r.buf = nil
@@ -181,6 +183,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	fullRect := image.Rect(0, 0, r.width, r.height)
 	stats.FullDamage = r.collectDamage(plan, fullRect)
 	if len(r.dirtyRects) == 0 {
+		r.damageUnion = image.Rectangle{}
 		stats.EncodeNS = time.Since(start).Nanoseconds()
 		return stats, nil
 	}
@@ -189,7 +192,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 
 	// Skip clearing dirty rects completely covered by an opaque, borderless,
 	// non-rounded, axis-aligned background PrimRect in the first visible batch.
-	bgCoverRect := firstOpaqueBackgroundCover(plan, scale, r.width, r.height)
+	bgCoverRect := firstOpaqueBackgroundCover(plan, scale, r.width, r.height, res)
 	stride := r.width * 4
 	for _, dr := range r.dirtyRects {
 		if !dr.In(bgCoverRect) {
@@ -203,7 +206,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			continue
 		}
 		layer := plan.Layers[batch.LayerID]
-		if !layer.Visible() || layer.Opacity <= 0 {
+		crossLayer := batch.Clip == scene.ClipNone && !layer.HasClipChain()
+		if !crossLayer && (!layer.Visible() || layer.Opacity <= 0) {
 			continue
 		}
 		startIdx := int(batch.Range.Start)
@@ -211,8 +215,15 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		if startIdx < 0 || endIdx > len(plan.Primitives) {
 			continue
 		}
-		pl := prepareLayer(layer, scale, r.width, r.height)
-		if !pl.invOK || (pl.hasClip && pl.clipPixRect.Empty()) {
+
+		curLayerID := batch.LayerID
+		var pl preparedLayer
+		plOK := false
+		if layer.Visible() && layer.Opacity > 0 {
+			pl = prepareLayer(layer, scale, r.width, r.height, plan.Clips, res)
+			plOK = pl.invOK && (!pl.hasClip || !pl.clipPixRect.Empty())
+		}
+		if !crossLayer && !plOK {
 			continue
 		}
 
@@ -222,9 +233,23 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 
 		for i := range prims {
 			p := &prims[i]
+			if crossLayer && p.LayerID != curLayerID {
+				curLayerID = p.LayerID
+				plOK = false
+				if int(curLayerID) < len(plan.Layers) {
+					l := plan.Layers[curLayerID]
+					if l.Visible() && l.Opacity > 0 {
+						pl = prepareLayer(l, scale, r.width, r.height, plan.Clips, res)
+						plOK = pl.invOK && (!pl.hasClip || !pl.clipPixRect.Empty())
+					}
+				}
+			}
+			if !plOK {
+				continue
+			}
 			switch p.Kind {
 			case scene.PrimRect:
-				r.drawRect(p, &pl, plan.Params, scale)
+				r.drawRect(p, &pl, plan.Params, plan.Brushes, scale)
 			case scene.PrimShadow:
 				r.drawShadow(p, &pl, plan.Params, scale)
 			case scene.PrimGlyph:
@@ -248,7 +273,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 // collectDamage populates r.dirtyRects without heap allocation for <= 32 rects.
 func (r *Renderer) collectDamage(plan *scene.FramePlan, fullRect image.Rectangle) (fullDamage bool) {
 	r.dirtyRects = r.damageScratch[:0]
-	if plan.FullDamage || plan.BufferAge == 0 {
+	if plan.FullDamage || plan.BufferAge == 0 || !r.hasRendered {
 		r.dirtyRects = append(r.dirtyRects, fullRect)
 		return true
 	}
@@ -272,13 +297,9 @@ func rectSliceUnion(rects []image.Rectangle) image.Rectangle {
 	return u
 }
 
-func firstOpaqueBackgroundCover(plan *scene.FramePlan, scale float32, width, height int) image.Rectangle {
+func firstOpaqueBackgroundCover(plan *scene.FramePlan, scale float32, width, height int, res gpu.Resources) image.Rectangle {
 	for _, batch := range plan.Batches {
 		if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
-			continue
-		}
-		layer := plan.Layers[batch.LayerID]
-		if !layer.Visible() || layer.Opacity <= 0 {
 			continue
 		}
 		startIdx := int(batch.Range.Start)
@@ -287,8 +308,21 @@ func firstOpaqueBackgroundCover(plan *scene.FramePlan, scale float32, width, hei
 			continue
 		}
 		p := &plan.Primitives[startIdx]
+		layerID := batch.LayerID
+		if batch.Clip == scene.ClipNone && !plan.Layers[batch.LayerID].HasClipChain() {
+			if int(p.LayerID) >= len(plan.Layers) {
+				continue
+			}
+			layerID = p.LayerID
+		}
+		layer := plan.Layers[layerID]
+		if !layer.Visible() || layer.Opacity <= 0 {
+			continue
+		}
 		if layer.Opacity >= 1 &&
+			!layer.HasClipChain() &&
 			p.Kind == scene.PrimRect &&
+			p.Flags&scene.PrimFlagGradient == 0 &&
 			p.Extra[0] <= 0 &&
 			p.UVOrRadii[0] <= 0 && p.UVOrRadii[1] <= 0 && p.UVOrRadii[2] <= 0 && p.UVOrRadii[3] <= 0 &&
 			layer.ClipTier() <= scene.ClipScissor &&
@@ -301,7 +335,7 @@ func firstOpaqueBackgroundCover(plan *scene.FramePlan, scale float32, width, hei
 				wx1 := wx0 + p.Bounds[2]*scale
 				wy1 := wy0 + p.Bounds[3]*scale
 				if wx1 > wx0 && wy1 > wy0 {
-					pl := prepareLayer(layer, scale, width, height)
+					pl := prepareLayer(layer, scale, width, height, plan.Clips, res)
 					cov := image.Rect(
 						int(math.Ceil(float64(wx0))),
 						int(math.Ceil(float64(wy0))),

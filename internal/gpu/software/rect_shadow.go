@@ -50,8 +50,37 @@ func resolveRectColorsAndBorder(p *scene.Primitive, params []scene.ParamEntry, s
 	return fill, border, borderW
 }
 
-func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, scale float32) {
-	if pl.axisAligned && pl.clipTier <= scene.ClipScissor {
+func evalBrushGradient(b scene.BrushGPU, lx, ly float32) gpu.ColorF {
+	var t float32
+	switch b.Kind {
+	case scene.BrushLinearGradient:
+		dx := b.P1[0] - b.P0[0]
+		dy := b.P1[1] - b.P0[1]
+		denom := max(dx*dx+dy*dy, float32(1e-6))
+		t = ((lx-b.P0[0])*dx + (ly-b.P0[1])*dy) / denom
+	case scene.BrushRadialGradient:
+		dist := float32(math.Hypot(float64(lx-b.P0[0]), float64(ly-b.P0[1])))
+		r0 := b.P1[0]
+		r1 := max(b.P1[1], r0+float32(1e-5))
+		t = (dist - r0) / (r1 - r0)
+	default:
+		return gpu.ColorF(b.Color0)
+	}
+	if b.Stops[1] > b.Stops[0] {
+		t = (t - b.Stops[0]) / (b.Stops[1] - b.Stops[0])
+	}
+	t = clamp01(t)
+	return gpu.ColorF{
+		b.Color0[0] + (b.Color1[0]-b.Color0[0])*t,
+		b.Color0[1] + (b.Color1[1]-b.Color0[1])*t,
+		b.Color0[2] + (b.Color1[2]-b.Color0[2])*t,
+		b.Color0[3] + (b.Color1[3]-b.Color0[3])*t,
+	}
+}
+
+func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, brushes []scene.BrushGPU, scale float32) {
+	isGradient := p.Flags&scene.PrimFlagGradient != 0
+	if !isGradient && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain {
 		r.drawRectAxisAligned(p, pl, params, scale)
 		return
 	}
@@ -60,9 +89,31 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 		return
 	}
 
-	fill, border, borderW := resolveRectColorsAndBorder(p, params, scale)
-	if fill[3] <= 0 && border[3] <= 0 {
-		return
+	var fill gpu.ColorF
+	var brush scene.BrushGPU
+	hasBrush := false
+	border := gpu.ResolveExtraColor(*p, params)
+	borderW := p.Extra[0] * scale
+	if p.Flags&scene.PrimFlagHairline != 0 && p.Extra[0] > 0 && borderW < 1 {
+		borderW = 1
+	}
+	if borderW <= 0 {
+		borderW = 0
+		border = gpu.ColorF{}
+	}
+	if isGradient {
+		if int(p.AuxID) < len(brushes) {
+			brush = brushes[p.AuxID]
+			hasBrush = true
+		}
+		if (!hasBrush || (brush.Color0[3] <= 0 && brush.Color1[3] <= 0)) && border[3] <= 0 {
+			return
+		}
+	} else {
+		fill = gpu.ResolvePrimitiveColor(*p, params)
+		if fill[3] <= 0 && border[3] <= 0 {
+			return
+		}
 	}
 
 	hx := p.Bounds[2] * 0.5 * scale
@@ -72,6 +123,7 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 	radii := scaleArr4(p.UVOrRadii, scale)
 
 	inv := pl.inv
+	invScale := pl.invScale
 	opacity := pl.layer.Opacity
 	stride := r.width * 4
 	for _, dr := range r.dirtyRects {
@@ -93,6 +145,20 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 				covOut := clamp01(0.5 - dist)
 				if covOut <= 0 {
 					continue
+				}
+
+				if isGradient {
+					if hasBrush {
+						fill = evalBrushGradient(brush, lx*invScale, ly*invScale)
+						if fill[3] > 0 {
+							d := ignDither(px, py)
+							fill[0] = min(max(fill[0]+d, 0), fill[3])
+							fill[1] = min(max(fill[1]+d, 0), fill[3])
+							fill[2] = min(max(fill[2]+d, 0), fill[3])
+						}
+					} else {
+						fill = gpu.ColorF{}
+					}
 				}
 
 				var sr, sg, sb, sa float32
@@ -270,7 +336,7 @@ func (r *Renderer) drawShadow(p *scene.Primitive, pl *preparedLayer, params []sc
 		max(p.UVOrRadii[3]*scale+spreadPx, 0),
 	}
 
-	if pl.axisAligned && pl.clipTier <= scene.ClipScissor && hx > 0 && hy > 0 {
+	if pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain && hx > 0 && hy > 0 {
 		r.drawShadowAxisAligned(p, pl, col, blurPx, scale, bounds, hx, hy, radii)
 		return
 	}

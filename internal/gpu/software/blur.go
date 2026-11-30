@@ -73,7 +73,7 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 	tint := gpu.ResolvePrimitiveColor(*p, params)
 	hasTint := (p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0) && tint[3] > 0
 
-	if pl.axisAligned && pl.clipTier <= scene.ClipScissor && pl.layer.Opacity >= 1 {
+	if pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain && pl.layer.Opacity >= 1 {
 		r.drawBackdropBlurAxisAligned(p, pl, blurRegion, localStride, tint, hasTint, scale)
 		return
 	}
@@ -110,7 +110,7 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 				m := cov * clipCov
 				off := rowOff + px*4
 				bOff := blurRowOff + (px-blurRegion.Min.X)*4
-				compositeBlurPixel(r.buf[off:], r.blurSrc[bOff:], tint, hasTint, m)
+				compositeBlurPixel(r.buf[off:], r.blurSrc[bOff:], tint, hasTint, m, px, py)
 			}
 		}
 	}
@@ -177,7 +177,22 @@ func (r *Renderer) drawBackdropBlurAxisAligned(
 					dstSpan := r.buf[rowOff+ix0*4 : rowOff+ix1*4]
 					srcSpan := r.blurSrc[blurRowOff+(ix0-blurRegion.Min.X)*4 : blurRowOff+(ix1-blurRegion.Min.X)*4]
 					if hasTint {
-						blendSpanPremulRGBAFrom(dstSpan, srcSpan, tint[0], tint[1], tint[2], tint[3])
+						invTA := 1.0 - tint[3]
+						for px := ix0; px < ix1; px++ {
+							sOff := (px - ix0) * 4
+							br := tint[0] + float32(srcSpan[sOff+0])*inv255*invTA
+							bg := tint[1] + float32(srcSpan[sOff+1])*inv255*invTA
+							bb := tint[2] + float32(srcSpan[sOff+2])*inv255*invTA
+							ba := tint[3] + float32(srcSpan[sOff+3])*inv255*invTA
+							d := ignDither(px, py)
+							br = min(max(br+d, 0), ba)
+							bg = min(max(bg+d, 0), ba)
+							bb = min(max(bb+d, 0), ba)
+							dstSpan[sOff+0] = toUint8(br)
+							dstSpan[sOff+1] = toUint8(bg)
+							dstSpan[sOff+2] = toUint8(bb)
+							dstSpan[sOff+3] = toUint8(ba)
+						}
 					} else {
 						copy(dstSpan, srcSpan)
 					}
@@ -185,13 +200,13 @@ func (r *Renderer) drawBackdropBlurAxisAligned(
 			}
 
 			if innerX0 >= innerX1 {
-				drawBackdropBlurEdgesRange(r.buf[rowOff:], r.blurSrc[blurRowOff:], blurRegion.Min.X, area.Min.X, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, tint, hasTint)
+				drawBackdropBlurEdgesRange(r.buf[rowOff:], r.blurSrc[blurRowOff:], blurRegion.Min.X, area.Min.X, area.Max.X, py, fpy, cxWorld, cyWorld, hx, hy, radii, tint, hasTint)
 			} else {
 				if area.Min.X < innerX0 {
-					drawBackdropBlurEdgesRange(r.buf[rowOff:], r.blurSrc[blurRowOff:], blurRegion.Min.X, area.Min.X, innerX0, fpy, cxWorld, cyWorld, hx, hy, radii, tint, hasTint)
+					drawBackdropBlurEdgesRange(r.buf[rowOff:], r.blurSrc[blurRowOff:], blurRegion.Min.X, area.Min.X, innerX0, py, fpy, cxWorld, cyWorld, hx, hy, radii, tint, hasTint)
 				}
 				if innerX1 < area.Max.X {
-					drawBackdropBlurEdgesRange(r.buf[rowOff:], r.blurSrc[blurRowOff:], blurRegion.Min.X, innerX1, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, tint, hasTint)
+					drawBackdropBlurEdgesRange(r.buf[rowOff:], r.blurSrc[blurRowOff:], blurRegion.Min.X, innerX1, area.Max.X, py, fpy, cxWorld, cyWorld, hx, hy, radii, tint, hasTint)
 				}
 			}
 		}
@@ -200,7 +215,7 @@ func (r *Renderer) drawBackdropBlurAxisAligned(
 
 func drawBackdropBlurEdgesRange(
 	dstRow, blurRow []byte,
-	blurMinX, xStart, xEnd int,
+	blurMinX, xStart, xEnd, py int,
 	fpy, cxWorld, cyWorld, hx, hy float32,
 	radii [4]float32,
 	tint gpu.ColorF,
@@ -212,11 +227,11 @@ func drawBackdropBlurEdgesRange(
 		if cov <= 0 {
 			continue
 		}
-		compositeBlurPixel(dstRow[px*4:], blurRow[(px-blurMinX)*4:], tint, hasTint, cov)
+		compositeBlurPixel(dstRow[px*4:], blurRow[(px-blurMinX)*4:], tint, hasTint, cov, px, py)
 	}
 }
 
-func compositeBlurPixel(dst, blur []byte, tint gpu.ColorF, hasTint bool, m float32) {
+func compositeBlurPixel(dst, blur []byte, tint gpu.ColorF, hasTint bool, m float32, px, py int) {
 	br := float32(blur[0]) * inv255
 	bg := float32(blur[1]) * inv255
 	bb := float32(blur[2]) * inv255
@@ -228,6 +243,10 @@ func compositeBlurPixel(dst, blur []byte, tint gpu.ColorF, hasTint bool, m float
 		bb = tint[2] + bb*invTA
 		ba = tint[3] + ba*invTA
 	}
+	d := ignDither(px, py)
+	br = min(max(br+d, 0), ba)
+	bg = min(max(bg+d, 0), ba)
+	bb = min(max(bb+d, 0), ba)
 	drOld := float32(dst[0]) * inv255
 	dgOld := float32(dst[1]) * inv255
 	dbOld := float32(dst[2]) * inv255
