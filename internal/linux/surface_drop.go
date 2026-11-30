@@ -331,7 +331,11 @@ func (s *surface) acceptFileDrops(data ptr) {
 	connect(s.area, "drag-data-delete", cbSurfaceDragDelete, data)
 }
 func (s *surface) StartDataDrag(r platform.DragRequest) {
-	if s.dragRequest != nil || s.lastPointer == 0 {
+	ev := s.curEvent
+	if ev == 0 {
+		ev = s.lastPointer
+	}
+	if s.dragRequest != nil || ev == 0 {
 		r.Done(transfer.Result{Err: errors.New("etch: GTK drag needs a pointer gesture")})
 		return
 	}
@@ -340,7 +344,7 @@ func (s *surface) StartDataDrag(r platform.DragRequest) {
 	defer gtkTargetListUnref(list)
 	s.dragRequest, s.dragError, s.dragCanceled, s.dragEscaped = &r, nil, false, false
 	gtkDataSources[s.area] = s
-	s.dragContext = gtkDragBeginCoordinates(s.area, list, gtkOperations(r.Operations), 1, s.lastPointer, int32(r.X), int32(r.Y))
+	s.dragContext = gtkDragBeginCoordinates(s.area, list, gtkOperations(r.Operations), 1, ev, int32(r.X), int32(r.Y))
 	if s.dragContext == 0 {
 		delete(gtkDataSources, s.area)
 		s.dragRequest = nil

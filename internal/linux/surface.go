@@ -164,8 +164,9 @@ type surface struct {
 	// key opens shows for.
 	lastKey ptr
 	// down are the keys held, which tell a press's auto-repeat.
-	down         keysDown
-	lastPointer  ptr
+	down        keysDown
+	lastPointer ptr
+	curEvent    ptr
 	clicks  platform.ClickCounter
 	buttons uint8
 	dragContext  ptr
@@ -1067,6 +1068,9 @@ func initSurfaceCallbacks() {
 		if !ok {
 			return true
 		}
+		prev := s.curEvent
+		s.curEvent = event
+		defer func() { s.curEvent = prev }()
 		kind := platform.PointerDown
 		if typ == 7 {
 			kind = platform.PointerUp
@@ -1100,13 +1104,10 @@ func initSurfaceCallbacks() {
 	// GdkEventMotion: x 24, y 32, state 48.
 	cbSurfaceMotion = purego.NewCallback(func(widget, event, data ptr) bool {
 		if s := b().surfaceOf(data); s != nil && event != 0 && !s.emulated(event) {
+			prev := s.curEvent
+			s.curEvent = event
+			defer func() { s.curEvent = prev }()
 			state := field[uint32](event, 48)
-			if state&(1<<8) != 0 {
-				if s.lastPointer != 0 {
-					gdkEventFree(s.lastPointer)
-				}
-				s.lastPointer = gdkEventCopy(event)
-			}
 			pointer, pressure := eventDevice(event)
 			s.buttons = gdkButtons(state)
 			s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: field[float64](event, 24), Y: field[float64](event, 32), Buttons: s.buttons, Mods: gdkMods(state), Pointer: pointer, Pressure: pressure})

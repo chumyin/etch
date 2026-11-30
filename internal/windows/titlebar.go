@@ -582,7 +582,7 @@ func (c *captionBar) toContent(kind platform.SurfaceEventKind, lp uintptr) {
 	}
 	pt := point{getXParam(lp), getYParam(lp)}
 	procScreenToClient.Call(s.hwnd, uintptr(unsafe.Pointer(&pt)))
-	s.pointer(kind, uintptr(uint16(pt.X))|uintptr(uint16(pt.Y))<<16, 0)
+	s.pointer(kind, uintptr(uint16(pt.X))|uintptr(uint16(pt.Y))<<16, 0, s.currentMods())
 }
 
 // cursorOver reports whether the window under the pointer is hwnd.

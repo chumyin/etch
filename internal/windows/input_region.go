@@ -40,13 +40,13 @@ import (
 
 const (
 	timerInputRegion = 5 // the window's timer that asks where the cursor is
-	// inputRegionPoll is the milliseconds between asks: the least SetTimer
+	// inputRegionPollActive is the active milliseconds between asks: the least SetTimer
 	// takes (USER_TIMER_MINIMUM), which fires at each tick of the system's
-	// clock, 15.6 ms. A timer rounds its time up to whole ticks, so 16 ms
-	// fired every other tick, 31 ms apart: a press that came 17 to 35 ms
-	// after the cursor entered the region could find the window switching
-	// as Windows routed it, and went to no window at all.
-	inputRegionPoll = 10
+	// clock, 15.6 ms. Back off to inputRegionPollIdle once cursor and button
+	// state hold steady so idle windows do not wake at 64-100 Hz.
+	inputRegionPollActive = 10
+	inputRegionPollIdle   = 100
+	inputRegionIdleTicks  = 10
 )
 
 var (
@@ -73,6 +73,8 @@ func (w *window) SetIgnoreMouseEvents(v bool) {
 func (w *window) SetInputRegion(region []platform.Rect) {
 	checkInputRegion, inputRegionShown = (*window).followCursor, (*window).pollCursor
 	w.inputRegion = region
+	w.inputRegionHaveLast = false
+	w.inputRegionIdle = 0
 	if region == nil && !w.ignoreMouse && w.through {
 		w.through = false
 		w.setExStyle(wsExTransparent, false)
@@ -83,6 +85,14 @@ func (w *window) SetInputRegion(region []platform.Rect) {
 	w.followCursor()
 }
 
+func (w *window) setInputRegionPoll(ms uint32) {
+	if w.inputRegionPollMs == ms {
+		return
+	}
+	w.inputRegionPollMs = ms
+	procSetTimer.Call(w.hwnd, timerInputRegion, uintptr(ms), 0)
+}
+
 // pollCursor asks where the cursor is while a window with an input region
 // shows, and stops asking otherwise.
 func (w *window) pollCursor(shown bool) {
@@ -91,9 +101,12 @@ func (w *window) pollCursor(shown bool) {
 		return
 	}
 	w.inputPolling = want
+	w.inputRegionHaveLast = false
+	w.inputRegionIdle = 0
 	if want {
-		procSetTimer.Call(w.hwnd, timerInputRegion, inputRegionPoll, 0)
+		w.setInputRegionPoll(inputRegionPollActive)
 	} else {
+		w.inputRegionPollMs = 0
 		procKillTimer.Call(w.hwnd, timerInputRegion)
 	}
 }
@@ -105,13 +118,32 @@ func (w *window) followCursor() {
 		return
 	}
 	if iconic, _, _ := procIsIconic.Call(w.hwnd); iconic != 0 {
+		if w.inputPolling {
+			w.setInputRegionPoll(inputRegionPollIdle)
+		}
 		return
 	}
 	var pt point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
 	procScreenToClient.Call(w.hwnd, uintptr(unsafe.Pointer(&pt)))
+	held := buttonsHeld()
+	if w.inputRegionHaveLast && pt == w.inputRegionLastPt && held == w.inputRegionLastHeld {
+		if w.inputRegionIdle < inputRegionIdleTicks {
+			w.inputRegionIdle++
+		} else if w.inputPolling {
+			w.setInputRegionPoll(inputRegionPollIdle)
+		}
+		return
+	}
+	w.inputRegionLastPt = pt
+	w.inputRegionLastHeld = held
+	w.inputRegionHaveLast = true
+	w.inputRegionIdle = 0
+	if w.inputPolling {
+		w.setInputRegionPoll(inputRegionPollActive)
+	}
 	scale := float64(dpiOf(w.hwnd)) / 96
-	through := platform.LetsMouseThrough(w.inputRegion, float64(pt.X)/scale, float64(pt.Y)/scale, buttonsHeld(), w.through)
+	through := platform.LetsMouseThrough(w.inputRegion, float64(pt.X)/scale, float64(pt.Y)/scale, held, w.through)
 	if through != w.through {
 		w.through = through
 		w.setExStyle(wsExTransparent, through)

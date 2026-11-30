@@ -3,6 +3,8 @@
 package darwin
 
 import (
+	"sync"
+
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 
@@ -49,7 +51,26 @@ var (
 	// what every app has, the window's delegate, cleanup and
 	// SetIgnoreMouseEvents, to call.
 	inputRegionMoved, inputRegionClosed func(w *window)
+
+	regionSelOnce            sync.Once
+	clsNSEvent               id
+	selMouseLocation         objc.SEL
+	selFrame                 objc.SEL
+	selContentRectForFrame   objc.SEL
+	selPressedMouseButtons   objc.SEL
+	selSetIgnoresMouseEvents objc.SEL
 )
+
+func initRegionSelectors() {
+	regionSelOnce.Do(func() {
+		clsNSEvent = class("NSEvent")
+		selMouseLocation = sel("mouseLocation")
+		selFrame = sel("frame")
+		selContentRectForFrame = sel("contentRectForFrameRect:")
+		selPressedMouseButtons = sel("pressedMouseButtons")
+		selSetIgnoresMouseEvents = sel("setIgnoresMouseEvents:")
+	})
+}
 
 // regionTracking is the options of the tracking area that asks for the
 // pointer's moves over a window with an input region: moves, active
@@ -114,14 +135,15 @@ func (w *window) followPointer() {
 	if w.closed || w.ignoreMouse || w.inputRegion == nil {
 		return
 	}
-	p := msgPoint(class("NSEvent"), sel("mouseLocation"))
-	c := msgRectToRect(w.win, sel("contentRectForFrameRect:"), msgRect(w.win, sel("frame")))
-	held := send(class("NSEvent"), "pressedMouseButtons") != 0
+	initRegionSelectors()
+	p := msgPoint(clsNSEvent, selMouseLocation)
+	c := msgRectToRect(w.win, selContentRectForFrame, msgRect(w.win, selFrame))
+	held := sendSel0(clsNSEvent, selPressedMouseButtons) != 0
 	// AppKit's y goes up from the bottom of the content.
 	through := platform.LetsMouseThrough(w.inputRegion, p.X-c.Origin.X, c.Origin.Y+c.Size.Height-p.Y, held, w.ignoring)
 	if through != w.ignoring {
 		w.ignoring = through
-		send(w.win, "setIgnoresMouseEvents:", boolArg(through))
+		sendSel1(w.win, selSetIgnoresMouseEvents, boolArg(through))
 	}
 }
 

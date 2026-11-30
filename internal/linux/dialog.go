@@ -5,6 +5,7 @@ package linux
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unsafe"
@@ -351,10 +352,44 @@ func (d dialogs) ShowMessageBox(parent platform.Window, o *platform.MessageBoxOp
 	if message == "" {
 		message = o.Title
 	}
-	dlg := gtkMessageDialogNew(parentWindow(parent), 1|2, kind, 0, cs("%s"), cs(message)) // MODAL | DESTROY_WITH_PARENT, BUTTONS_NONE
-	if o.Detail != "" {
-		gtkMessageDialogFormatSecondaryText(dlg, cs("%s"), cs(o.Detail))
+	namesRaw := [4]*byte{cs("message-type"), cs("buttons"), cs("text"), cs("secondary-text")}
+	var names [4]ptr
+	for i, p := range namesRaw {
+		names[i] = ptr(unsafe.Pointer(p))
 	}
+	var vals [4]gValue
+	gValueInit(vals[0].ptr(), gtkMessageTypeGetType())
+	gValueSetEnum(&vals[0], kind)
+	defer gValueUnset(&vals[0])
+
+	gValueInit(vals[1].ptr(), gtkButtonsTypeGetType())
+	gValueSetEnum(&vals[1], 0) // GTK_BUTTONS_NONE
+	defer gValueUnset(&vals[1])
+
+	msgStr := cs(message)
+	gValueInit(vals[2].ptr(), gTypeString)
+	gValueSetString(&vals[2], msgStr)
+	defer gValueUnset(&vals[2])
+
+	propCount := uint32(3)
+	var detailStr *byte
+	if o.Detail != "" {
+		detailStr = cs(o.Detail)
+		gValueInit(vals[3].ptr(), gTypeString)
+		gValueSetString(&vals[3], detailStr)
+		defer gValueUnset(&vals[3])
+		propCount = 4
+	}
+
+	dlg := gObjectNewWithProperties(gtkMessageDialogGetType(), propCount, &names[0], &vals[0])
+	runtime.KeepAlive(namesRaw)
+	runtime.KeepAlive(msgStr)
+	runtime.KeepAlive(detailStr)
+	if p := parentWindow(parent); p != 0 {
+		gtkWindowSetTransientFor(dlg, p)
+		gtkWindowSetDestroyWithParent(dlg, true)
+	}
+	gtkWindowSetModal(dlg, true)
 	if o.Title != "" {
 		gtkWindowSetTitle(dlg, cs(o.Title))
 	}

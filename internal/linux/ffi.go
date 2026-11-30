@@ -301,6 +301,7 @@ var (
 	gtkWindowSetSkipTaskbarHint         func(w ptr, v bool)
 	gtkWindowSetTransientFor            func(w, parent ptr)
 	gtkWindowSetModal                   func(w ptr, v bool)
+	gtkWindowSetDestroyWithParent       func(w ptr, v bool)
 	gtkWindowSetGeometryHints           func(w ptr, widget ptr, geom *gdkGeometry, mask int32)
 	gtkWindowPresent                    func(w ptr)
 	gtkWindowIconify                    func(w ptr)
@@ -384,8 +385,9 @@ var (
 	gtkFileFilterSetName                func(f ptr, name *byte)
 	gtkFileFilterAddPattern             func(f ptr, pattern *byte)
 	gtkFileFilterAddMimeType            func(f ptr, mimeType *byte)
-	gtkMessageDialogNew                 func(parent ptr, flags, typ, buttons int32, format *byte, arg *byte) ptr
-	gtkMessageDialogFormatSecondaryText func(d ptr, format *byte, arg *byte)
+	gtkMessageDialogGetType             func() uintptr
+	gtkMessageTypeGetType               func() uintptr
+	gtkButtonsTypeGetType               func() uintptr
 	gtkMessageDialogGetMessageArea      func(d ptr) ptr
 	gtkDialogAddButton                  func(d ptr, text *byte, response int32) ptr
 	gtkDialogSetDefaultResponse         func(d ptr, response int32)
@@ -635,6 +637,7 @@ func load() error {
 	mustBind(t, &gtkWindowSetSkipTaskbarHint, "gtk_window_set_skip_taskbar_hint")
 	mustBind(t, &gtkWindowSetTransientFor, "gtk_window_set_transient_for")
 	mustBind(t, &gtkWindowSetModal, "gtk_window_set_modal")
+	mustBind(t, &gtkWindowSetDestroyWithParent, "gtk_window_set_destroy_with_parent")
 	mustBind(t, &gtkWindowSetGeometryHints, "gtk_window_set_geometry_hints")
 	mustBind(t, &gtkWindowPresent, "gtk_window_present")
 	mustBind(t, &gtkWindowIconify, "gtk_window_iconify")
@@ -718,8 +721,9 @@ func load() error {
 	mustBind(t, &gtkFileFilterSetName, "gtk_file_filter_set_name")
 	mustBind(t, &gtkFileFilterAddPattern, "gtk_file_filter_add_pattern")
 	mustBind(t, &gtkFileFilterAddMimeType, "gtk_file_filter_add_mime_type")
-	mustBind(t, &gtkMessageDialogNew, "gtk_message_dialog_new")
-	mustBind(t, &gtkMessageDialogFormatSecondaryText, "gtk_message_dialog_format_secondary_text")
+	mustBind(t, &gtkMessageDialogGetType, "gtk_message_dialog_get_type")
+	mustBind(t, &gtkMessageTypeGetType, "gtk_message_type_get_type")
+	mustBind(t, &gtkButtonsTypeGetType, "gtk_buttons_type_get_type")
 	mustBind(t, &gtkMessageDialogGetMessageArea, "gtk_message_dialog_get_message_area")
 	mustBind(t, &gtkDialogAddButton, "gtk_dialog_add_button")
 	mustBind(t, &gtkDialogSetDefaultResponse, "gtk_dialog_set_default_response")

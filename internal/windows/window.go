@@ -75,9 +75,14 @@ type window struct {
 	// inputRegion is SetInputRegion's (input_region.go), nil for none;
 	// through tells that the window lets the mouse through
 	// (WS_EX_TRANSPARENT), as it or SetIgnoreMouseEvents set it last.
-	inputRegion  []platform.Rect
-	through      bool
-	inputPolling bool
+	inputRegion         []platform.Rect
+	through             bool
+	inputPolling        bool
+	inputRegionLastPt   point
+	inputRegionLastHeld bool
+	inputRegionHaveLast bool
+	inputRegionIdle     uint8
+	inputRegionPollMs   uint32
 
 	menu    *platform.Menu // menu bar
 	hmenu   uintptr

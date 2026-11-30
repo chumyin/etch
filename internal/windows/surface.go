@@ -162,7 +162,9 @@ type surface struct {
 	menuRan bool
 	// held are the keys the content got pressed and not yet released,
 	// whose releases a menu's loop or an input method may take (liftKeys).
-	held platform.HeldKeys
+	held           platform.HeldKeys
+	cachedMods     platform.Modifiers
+	cachedModsInit bool
 
 	reconvert  *[2]int // the runes a reconversion replaces
 	dropTarget uintptr // IDropTarget
@@ -815,7 +817,32 @@ func (s *surface) send(ev platform.SurfaceEvent) platform.EventOutcome {
 // and their releases with it: Alt and a letter opening a menu of the bar,
 // Alt and Space the window's menu, F10 or Alt the bar. The window keeps
 // the focus meanwhile, so no WM_KILLFOCUS lets go of them.
-func (s *surface) liftKeys() { s.held.LiftAll(mods(), s.send) }
+func (s *surface) liftKeys() { s.held.LiftAll(s.refreshMods(), s.send) }
+
+func (s *surface) refreshMods() platform.Modifiers {
+	s.cachedMods = mods()
+	s.cachedModsInit = true
+	return s.cachedMods
+}
+
+func (s *surface) currentMods() platform.Modifiers {
+	if !s.cachedModsInit {
+		return s.refreshMods()
+	}
+	return s.cachedMods
+}
+
+func (s *surface) currentModsWithMK(wp uintptr) platform.Modifiers {
+	if !s.cachedModsInit {
+		return s.refreshMods()
+	}
+	mk := loword(wp)
+	if (mk&0x0004 != 0) != (s.cachedMods&platform.ModShift != 0) ||
+		(mk&0x0008 != 0) != (s.cachedMods&platform.ModCtrl != 0) {
+		return s.refreshMods()
+	}
+	return s.cachedMods
+}
 
 // modifierKey is whether the virtual key vk is Shift, Ctrl, Alt or a Windows key.
 func modifierKey(vk uintptr) bool {
@@ -858,7 +885,7 @@ func systemMetric(metric, hwnd uintptr) uintptr {
 	return n
 }
 
-func (s *surface) pointer(kind platform.SurfaceEventKind, lp uintptr, button int) {
+func (s *surface) pointer(kind platform.SurfaceEventKind, lp uintptr, button int, modifiers platform.Modifiers) {
 	x, y := int16(loword(lp)), int16(hiword(lp))
 	clicks := 0
 	if kind == platform.PointerDown {
@@ -878,7 +905,7 @@ func (s *surface) pointer(kind platform.SurfaceEventKind, lp uintptr, button int
 		Button:   button,
 		Buttons:  uint8(s.buttons),
 		Clicks:   clicks,
-		Mods:     mods(),
+		Mods:     modifiers,
 		Pointer:  pointer,
 		Pressure: pressure,
 	})
@@ -995,7 +1022,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			procTrackMouseEvent.Call(uintptr(unsafe.Pointer(&tme)))
 			s.tracking = true
 		}
-		s.pointer(platform.PointerMove, lp, 0)
+		s.pointer(platform.PointerMove, lp, 0, s.currentModsWithMK(wp))
 		return 0, true
 	case wmMouseLeave:
 		s.tracking = false
@@ -1020,7 +1047,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		}
 		s.buttons |= 1 << button
 		s.canceledUp = false
-		s.pointer(platform.PointerDown, lp, button)
+		s.pointer(platform.PointerDown, lp, button, s.currentModsWithMK(wp))
 		return 0, true
 	case wmLButtonUp, wmRButtonUp, wmMButtonUp:
 		button := 0
@@ -1040,7 +1067,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		if s.buttons == 0 {
 			procReleaseCapture.Call()
 		}
-		s.pointer(platform.PointerUp, lp, button)
+		s.pointer(platform.PointerUp, lp, button, s.currentModsWithMK(wp))
 		if m == wmRButtonUp {
 			return 0, false // WM_CONTEXTMENU
 		}
@@ -1054,8 +1081,9 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			if hiword(wp) == 2 { // XBUTTON2
 				k = platform.KeyForward
 			}
-			s.send(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: k, Mods: mods()})
-			s.send(platform.SurfaceEvent{Kind: platform.KeyReleased, Key: k, Mods: mods()})
+			modifiers := s.currentModsWithMK(wp)
+			s.send(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: k, Mods: modifiers})
+			s.send(platform.SurfaceEvent{Kind: platform.KeyReleased, Key: k, Mods: modifiers})
 		}
 		return 1, true
 	case wmAppCommand:
@@ -1070,8 +1098,9 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		if k == platform.KeyUnknown {
 			return 0, false
 		}
-		s.send(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: k, Mods: mods()})
-		s.send(platform.SurfaceEvent{Kind: platform.KeyReleased, Key: k, Mods: mods()})
+		modifiers := s.currentMods()
+		s.send(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: k, Mods: modifiers})
+		s.send(platform.SurfaceEvent{Kind: platform.KeyReleased, Key: k, Mods: modifiers})
 		return 1, true
 	case wmCaptureChanged:
 		// Another window took the mouse while a button was down, as a
@@ -1089,11 +1118,12 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		procScreenToClient.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
 		delta := float64(int16(hiword(wp)))
 		precise := int(delta)%120 != 0
+		modifiers := s.currentModsWithMK(wp)
 		if m == wmMouseWheel && int16(hiword(wp))%120 != 0 && loword(wp)&0x0008 != 0 { // MK_CONTROL
 			// A touchpad's pinch, which Windows sends as scrolling with
 			// Ctrl held, as it does Ctrl and two fingers: three notches'
 			// worth zoom twice as large.
-			s.send(platform.SurfaceEvent{Kind: platform.PointerZoom, X: s.toDIP(pt.X), Y: s.toDIP(pt.Y), Scale: math.Exp(delta / 120 * math.Ln2 / 3), Mods: mods()})
+			s.send(platform.SurfaceEvent{Kind: platform.PointerZoom, X: s.toDIP(pt.X), Y: s.toDIP(pt.Y), Scale: math.Exp(delta / 120 * math.Ln2 / 3), Mods: modifiers})
 			return 0, true
 		}
 		// A line of the system's "lines to scroll" is 33 DIPs, as
@@ -1105,7 +1135,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			X:       s.toDIP(pt.X),
 			Y:       s.toDIP(pt.Y),
 			Buttons: uint8(s.buttons),
-			Mods:    mods(),
+			Mods:    modifiers,
 			Precise: precise,
 		}
 		if precise {
@@ -1126,15 +1156,17 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 	case wmGetDlgCode:
 		return dlgcWantAllKeys | dlgcWantChars, true
 	case wmSetFocus:
+		s.refreshMods()
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
 		return 0, true
 	case wmKillFocus:
+		s.refreshMods()
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
 		return 0, true
 	case wmKeyDown, wmSysKeyDown:
 		s.clientComposition.Reset()
 		s.keyTaken, s.menuRan = false, false
-		modifiers := mods()
+		modifiers := s.refreshMods()
 		if modifierKey(wp) {
 			s.send(platform.SurfaceEvent{Kind: platform.ModifiersChanged, Mods: modifiers})
 		}
@@ -1156,7 +1188,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		// the content took it as a key of its own.
 		return 0, m == wmKeyDown || rawTaken
 	case wmKeyUp, wmSysKeyUp:
-		modifiers := mods()
+		modifiers := s.refreshMods()
 		if modifierKey(wp) {
 			s.send(platform.SurfaceEvent{Kind: platform.ModifiersChanged, Mods: modifiers})
 		}

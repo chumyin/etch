@@ -151,7 +151,7 @@ func (s *surface) pointerMessage(m uint32, wp uintptr) bool {
 	if m == wmPointerUpdate && s.buttons != 0 && at == s.pointerAt && pressure != s.pressure {
 		pt := at
 		procScreenToClient.Call(s.hwnd, uintptr(unsafe.Pointer(&pt)))
-		s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: s.toDIP(pt.X), Y: s.toDIP(pt.Y), Buttons: uint8(s.buttons), Mods: mods(), Pointer: kind, Pressure: pressure})
+		s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: s.toDIP(pt.X), Y: s.toDIP(pt.Y), Buttons: uint8(s.buttons), Mods: s.currentMods(), Pointer: kind, Pressure: pressure})
 	}
 	s.pressure, s.pointerAt = pressure, at
 	return false
@@ -176,7 +176,7 @@ func (s *surface) sendFinger(m uint32, wp uintptr, x, y, pressure float64) {
 		return // hovering over the screen, as some can tell
 	}
 	w, h := touchContact(&touchInfo)
-	s.send(platform.SurfaceEvent{Kind: kind, ID: uint64(loword(wp)), X: x, Y: y, Mods: mods(), Pressure: pressure, Width: s.toDIP(w), Height: s.toDIP(h)})
+	s.send(platform.SurfaceEvent{Kind: kind, ID: uint64(loword(wp)), X: x, Y: y, Mods: s.currentMods(), Pressure: pressure, Width: s.toDIP(w), Height: s.toDIP(h)})
 }
 
 // fingerMessage gives a finger's WM_POINTERDOWN, UPDATE or UP, at x, y in
@@ -238,8 +238,9 @@ func (s *surface) touchCaptureLost(wp uintptr) bool {
 // pressure at time t: a tap focuses the surface, as a click does, and
 // counts its presses as a mouse's, though taps land further apart.
 func (s *surface) sendTouch(evs []platform.SurfaceEvent, pressure float64, t uint32) {
+	modifiers := s.currentMods()
 	for _, ev := range evs {
-		ev.Mods = mods()
+		ev.Mods = modifiers
 		ev.Pointer, ev.Pressure = platform.PointerTouch, pressure
 		ev.Buttons = uint8(s.buttons)
 		if ev.Kind == platform.PointerScroll && ev.ScrollPhase == platform.ScrollPhaseNone {
@@ -278,7 +279,7 @@ func pointerCanceled(wp uintptr) bool { return hiword(wp)&pointerMessageFlagCanc
 // (platform.PointerCancel).
 func (s *surface) cancelPress() {
 	s.buttons = 0
-	s.send(platform.SurfaceEvent{Kind: platform.PointerCancel, Mods: mods()})
+	s.send(platform.SurfaceEvent{Kind: platform.PointerCancel, Mods: s.currentMods()})
 }
 
 // mouseDevice returns the device of the mouse message being handled, as
