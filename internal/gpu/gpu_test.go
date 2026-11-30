@@ -189,3 +189,103 @@ func TestImageCacheConcurrentGetPut(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestImageCacheHandlesAndGenerationGuard(t *testing.T) {
+	c := NewImageCache(1 << 20)
+	pix := make([]byte, 4*4*4)
+	h1, ok := c.AllocHandle(4, 4, 16, FormatRGBA8Premul, pix)
+	if !ok || h1.ID == 0 || h1.Generation == 0 {
+		t.Fatalf("AllocHandle = (%+v, %v)", h1, ok)
+	}
+	gotH, ok := c.Handle(h1.ID)
+	if !ok || gotH != h1 {
+		t.Fatalf("Handle(%d) = (%+v, %v), want %+v", h1.ID, gotH, ok, h1)
+	}
+	// Replace same ID -> generation bumps; stale h1 must NOT delete the newer entry.
+	newGen := c.Put(h1.ID, 4, 4, 16, FormatRGBA8Premul, pix)
+	if newGen <= h1.Generation {
+		t.Fatalf("Put same ID generation = %d, want > %d", newGen, h1.Generation)
+	}
+	if c.RemoveHandle(h1) {
+		t.Fatal("RemoveHandle deleted entry despite stale generation")
+	}
+	if !c.RemoveHandle(ImageHandle{ID: h1.ID, Generation: newGen}) {
+		t.Fatal("RemoveHandle failed on matching generation")
+	}
+	if _, ok := c.Handle(h1.ID); ok {
+		t.Fatal("entry remained after RemoveHandle")
+	}
+}
+
+type stubDriverRenderer struct {
+	age          int
+	renders      int
+	presents     int
+	resizes      int
+	destroyed    bool
+	residency    platform.ResidencyTier
+	renderErr    error
+	presentErr   error
+	resizeErr    error
+	lastFullDam  bool
+	lastBufAge   int
+}
+
+func (s *stubDriverRenderer) Caps() Caps                 { return Caps{Backend: BackendSoftware} }
+func (s *stubDriverRenderer) BufferAge() int             { return s.age }
+func (s *stubDriverRenderer) SetResidency(t platform.ResidencyTier) { s.residency = t }
+func (s *stubDriverRenderer) Destroy()                   { s.destroyed = true }
+func (s *stubDriverRenderer) Resize(w, h int, sc float32) error {
+	s.resizes++
+	return s.resizeErr
+}
+func (s *stubDriverRenderer) Present() error {
+	s.presents++
+	return s.presentErr
+}
+func (s *stubDriverRenderer) Render(plan *scene.FramePlan, _ Resources) (FrameStats, error) {
+	s.renders++
+	s.lastBufAge = plan.BufferAge
+	s.lastFullDam = plan.FullDamage
+	return FrameStats{Draws: uint32(len(plan.Batches)), FullDamage: plan.FullDamage}, s.renderErr
+}
+
+func TestSurfaceDriverFrameSkipAndDeviceLostRecovery(t *testing.T) {
+	sc := scene.NewScene(nil)
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 20, 20, [4]float32{}, 0, scene.PackRGBA8(1, 2, 3, 255)),
+	})
+	first := &stubDriverRenderer{age: 1}
+	second := &stubDriverRenderer{age: 2}
+	factoryCalls := 0
+	drv := NewSurfaceDriver(sc, Resources{}, first, func(w, h int, scale float32) (Renderer, error) {
+		factoryCalls++
+		return second, nil
+	})
+	vp := image.Rect(0, 0, 100, 100)
+
+	// 1. ErrFrameSkipped avoids Present and does NOT recreate renderer.
+	first.renderErr = ErrFrameSkipped
+	_, err := drv.Frame(vp, 1)
+	if err != ErrFrameSkipped || first.presents != 0 || factoryCalls != 0 {
+		t.Fatalf("skipped frame unexpected state: err=%v presents=%d factory=%d", err, first.presents, factoryCalls)
+	}
+
+	// 2. ErrDeviceLost destroys old renderer, calls factory, resets swapchain history, renders & presents once on replacement.
+	first.renderErr = ErrDeviceLost
+	if _, err := drv.Frame(vp, 1); err != nil {
+		t.Fatalf("device-lost recovery failed: %v", err)
+	}
+	if !first.destroyed || factoryCalls != 1 || second.renders != 1 || second.presents != 1 || !second.lastFullDam || second.lastBufAge != 0 {
+		t.Fatalf("recovery state invalid: firstDestroyed=%v factory=%d second=%+v", first.destroyed, factoryCalls, second)
+	}
+
+	// 3. Resize and SetResidency forward cleanly.
+	if err := drv.Resize(120, 80, 2); err != nil {
+		t.Fatalf("Resize failed: %v", err)
+	}
+	drv.SetResidency(platform.ResidencyHidden)
+	if second.resizes != 1 || second.residency != platform.ResidencyHidden {
+		t.Fatalf("Resize/SetResidency not forwarded: %+v", second)
+	}
+}

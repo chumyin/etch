@@ -1,9 +1,20 @@
 package gpu
 
 import (
+	"errors"
+
 	"github.com/ekesti/etch/internal/atlas"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/scene"
+)
+
+var (
+	// ErrDeviceLost indicates the underlying GPU device or surface context was
+	// reset and must be recreated before rendering further frames.
+	ErrDeviceLost = errors.New("gpu: device lost")
+	// ErrFrameSkipped indicates a transient swapchain condition (zero-sized
+	// viewport, minimized drawable, or timeout) where no frame was presented.
+	ErrFrameSkipped = errors.New("gpu: frame skipped")
 )
 
 // Resources bundles the GPU-consumed external texture/atlas backing sources for
@@ -40,9 +51,10 @@ type ReadbackRenderer interface {
 // Renderer executes compiled scene.FramePlan command streams on CPU or GPU.
 type Renderer interface {
 	Caps() Caps
+	BufferAge() int
 	Render(plan *scene.FramePlan, res Resources) (FrameStats, error)
 	Present() error
-	Resize(width, height int, scale float32)
+	Resize(width, height int, scale float32) error
 	SetResidency(tier platform.ResidencyTier)
 	Destroy()
 }

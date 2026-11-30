@@ -54,6 +54,12 @@ type lruNode struct {
 	inUse bool
 }
 
+// ImageHandle is a lightweight generational reference for retained L1/L2 image slots.
+type ImageHandle struct {
+	ID         uint16
+	Generation uint64
+}
+
 // ImageCache manages decoded image resources under a bounded byte budget with
 // O(1) LRU tracking, explicit pinning, and residency-aware trimming.
 type ImageCache struct {
@@ -61,6 +67,7 @@ type ImageCache struct {
 	budget      uint64
 	usedBytes   uint64
 	nextGen     uint64
+	nextID      uint16
 	evictions   uint64
 	evictEpoch  atomic.Uint64
 	onEvict     func(id uint16, gen uint64)
@@ -80,6 +87,7 @@ func NewImageCache(budgetBytes uint64) *ImageCache {
 	return &ImageCache{
 		budget:  budgetBytes,
 		nextGen: 1,
+		nextID:  1,
 		index:   make(map[uint16]int32, 64),
 		head:    -1,
 		tail:    -1,
@@ -215,6 +223,82 @@ func (c *ImageCache) Put(id uint16, width, height, stride int, format ImageForma
 		notifyEvict(fn, ev)
 	}
 	return gen
+}
+
+// AllocHandle selects an unused non-zero image ID, stores the decoded pixels,
+// and returns a generational ImageHandle (false if invalid inputs or ID space full).
+func (c *ImageCache) AllocHandle(width, height, stride int, format ImageFormat, pix []byte) (ImageHandle, bool) {
+	if width <= 0 || height <= 0 {
+		return ImageHandle{}, false
+	}
+	c.mu.Lock()
+	var picked uint16
+	start := c.nextID
+	if start == 0 {
+		start = 1
+	}
+	cand := start
+	for range 65535 {
+		if cand != 0 {
+			if _, used := c.index[cand]; !used {
+				picked = cand
+				next := cand + 1
+				if next == 0 {
+					next = 1
+				}
+				c.nextID = next
+				break
+			}
+		}
+		cand++
+		if cand == 0 {
+			cand = 1
+		}
+	}
+	c.mu.Unlock()
+	if picked == 0 {
+		return ImageHandle{}, false
+	}
+	gen := c.Put(picked, width, height, stride, format, pix)
+	if gen == 0 {
+		return ImageHandle{}, false
+	}
+	return ImageHandle{ID: picked, Generation: gen}, true
+}
+
+// Handle returns the current ImageHandle for id if resident.
+func (c *ImageCache) Handle(id uint16) (ImageHandle, bool) {
+	c.mu.RLock()
+	idx, ok := c.index[id]
+	if !ok {
+		c.mu.RUnlock()
+		return ImageHandle{}, false
+	}
+	gen := c.nodes[idx].entry.Generation
+	c.mu.RUnlock()
+	return ImageHandle{ID: id, Generation: gen}, true
+}
+
+// RemoveHandle deletes h only when its generation still matches the resident entry.
+func (c *ImageCache) RemoveHandle(h ImageHandle) bool {
+	if h.ID == 0 || h.Generation == 0 {
+		return false
+	}
+	c.mu.Lock()
+	idx, ok := c.index[h.ID]
+	if !ok || c.nodes[idx].entry.Generation != h.Generation {
+		c.mu.Unlock()
+		return false
+	}
+	hasEvict := c.onEvict != nil
+	item := c.removeNodeLocked(idx)
+	c.compactEmptyLocked()
+	fn := c.onEvict
+	c.mu.Unlock()
+	if hasEvict && fn != nil {
+		fn(item.id, item.gen)
+	}
+	return true
 }
 
 // Touch marks id as recently used at frame without mutating pixels.

@@ -290,8 +290,13 @@ func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	return nil
 }
 
+// BufferAge reports the age of the next swapchain or offscreen target image.
+func (r *Renderer) BufferAge() int {
+	return 0
+}
+
 // Resize recreates size-dependent offscreen attachments or WSI swapchain.
-func (r *Renderer) Resize(width, height int, scale float32) {
+func (r *Renderer) Resize(width, height int, scale float32) error {
 	if width <= 0 {
 		width = 1
 	}
@@ -302,7 +307,7 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 		r.scale = scale
 	}
 	if width == r.width && height == r.height && (!r.isOffscreen || r.offscreenTex.img != 0) && (r.isOffscreen || r.wsi.swapchain != 0) {
-		return
+		return nil
 	}
 
 	if r.isOffscreen {
@@ -325,8 +330,9 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 			r.store.freeTexDescriptor(oldDS)
 		}
 	} else if r.wsi.surface != 0 {
-		_ = r.rebuildSwapchain(uint32(width), uint32(height))
+		return r.rebuildSwapchain(uint32(width), uint32(height))
 	}
+	return nil
 }
 
 // SetResidency manages explicit 3-tier Vulkan memory allocation & deallocation.

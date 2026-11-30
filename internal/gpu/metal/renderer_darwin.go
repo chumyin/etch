@@ -236,8 +236,13 @@ func (r *Renderer) Caps() gpu.Caps {
 	}
 }
 
+// BufferAge reports the age of the next swapchain drawable or offscreen target.
+func (r *Renderer) BufferAge() int {
+	return 0
+}
+
 // Resize updates render target dimensions and recreates size-dependent attachments.
-func (r *Renderer) Resize(width, height int, scale float32) {
+func (r *Renderer) Resize(width, height int, scale float32) error {
 	runtime.LockOSThread()
 	pool := poolPush()
 	defer func() {
@@ -258,7 +263,7 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 		if r.metalLayer != 0 {
 			setLayerDrawableSize(r.metalLayer, float64(width), float64(height))
 		}
-		return
+		return nil
 	}
 	r.waitAllInFlight()
 	r.width = width
@@ -288,6 +293,7 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 	} else if r.metalLayer != 0 {
 		setLayerDrawableSize(r.metalLayer, float64(width), float64(height))
 	}
+	return nil
 }
 
 // SetResidency applies tiered MTLPurgeableState transitions across Metal buffers and textures.

@@ -329,8 +329,13 @@ func (r *Renderer) Caps() gpu.Caps {
 	}
 }
 
+// BufferAge reports the age of the current swapchain or offscreen target.
+func (r *Renderer) BufferAge() int {
+	return 0
+}
+
 // Resize updates render target dimensions and recreates size-dependent attachments.
-func (r *Renderer) Resize(width, height int, scale float32) {
+func (r *Renderer) Resize(width, height int, scale float32) error {
 	if width <= 0 {
 		width = 1
 	}
@@ -344,7 +349,7 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 	}
 	if width == r.width && height == r.height && r.targetRTV != 0 && r.resizeErr == nil {
 		r.dev.unlockCtx()
-		return
+		return nil
 	}
 
 	r.frameEncoded = false
@@ -380,21 +385,30 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 			}
 			r.resizeErr = hresultErr("IDXGISwapChain::ResizeBuffers", hr)
 			newlyLost := !wasLost && r.dev.lost.Load()
+			err := r.resizeErr
+			if newlyLost || r.dev.lost.Load() {
+				err = gpu.ErrDeviceLost
+			}
 			r.dev.unlockCtx()
 			if newlyLost {
 				r.dev.onDeviceLost()
 			}
-			return
+			return err
 		}
 	}
 	if err := r.createTargetViews(); err != nil {
 		r.resizeErr = err
 	}
 	newlyLost := !wasLost && r.dev.lost.Load()
+	err := r.resizeErr
+	if newlyLost || (err != nil && r.dev.lost.Load()) {
+		err = gpu.ErrDeviceLost
+	}
 	r.dev.unlockCtx()
 	if newlyLost {
 		r.dev.onDeviceLost()
 	}
+	return err
 }
 
 // SetResidency trims transient GPU resources according to tier, offers/reclaims

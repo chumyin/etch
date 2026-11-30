@@ -50,6 +50,9 @@ func (*Device) MarkLost() uintptr { return 0 }
 // Caps returns the Direct3D 11 backend identifier on non-Windows platforms.
 func (*Renderer) Caps() gpu.Caps { return gpu.Caps{Backend: gpu.BackendD3D11} }
 
+// BufferAge returns 0 on non-Windows platforms.
+func (*Renderer) BufferAge() int { return 0 }
+
 // Render returns platform.ErrUnsupported on non-Windows platforms.
 func (*Renderer) Render(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
 	return gpu.FrameStats{}, platform.ErrUnsupported
@@ -59,7 +62,7 @@ func (*Renderer) Render(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, er
 func (*Renderer) Present() error { return platform.ErrUnsupported }
 
 // Resize updates render target dimensions (no-op on non-Windows platforms).
-func (*Renderer) Resize(_, _ int, _ float32) {}
+func (*Renderer) Resize(_, _ int, _ float32) error { return platform.ErrUnsupported }
 
 // SetResidency updates GPU memory residency tier (no-op on non-Windows platforms).
 func (*Renderer) SetResidency(_ platform.ResidencyTier) {}

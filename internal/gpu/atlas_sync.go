@@ -7,7 +7,7 @@ import (
 	"github.com/ekesti/etch/internal/scene"
 )
 
-const maxTrackedPages = 64
+const maxTrackedPages = atlas.MaxPages
 
 // AtlasUploader receives texture lifecycle and sub-rect upload operations from AtlasSync.
 type AtlasUploader interface {

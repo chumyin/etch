@@ -78,8 +78,16 @@ func (r *Renderer) Caps() gpu.Caps {
 	}
 }
 
+// BufferAge reports the age of the retained backing framebuffer.
+func (r *Renderer) BufferAge() int {
+	if r.hasRendered {
+		return 1
+	}
+	return 0
+}
+
 // Resize resizes the internal RGBA8 framebuffer when dimensions change.
-func (r *Renderer) Resize(width, height int, scale float32) {
+func (r *Renderer) Resize(width, height int, scale float32) error {
 	if width < 0 {
 		width = 0
 	}
@@ -91,7 +99,7 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 	}
 	r.scale = scale
 	if width == r.width && height == r.height {
-		return
+		return nil
 	}
 	r.width = width
 	r.height = height
@@ -102,7 +110,7 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 	if size == 0 {
 		r.buf = nil
 		r.presentBuf = nil
-		return
+		return nil
 	}
 	if cap(r.buf) >= size && cap(r.buf) <= size*2 {
 		r.buf = r.buf[:size]
@@ -113,6 +121,7 @@ func (r *Renderer) Resize(width, height int, scale float32) {
 	if cap(r.presentBuf) > size*2 {
 		r.presentBuf = nil
 	}
+	return nil
 }
 
 // SetResidency trims transient blur/present scratch according to residency tier.
