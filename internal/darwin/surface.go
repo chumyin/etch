@@ -478,7 +478,7 @@ func (s *surface) frameNow(paced bool) {
 	armPass()
 	s.lastFrame = time.Now()
 	s.maybeRetireAccess()
-	s.deferred = s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Paced: paced}) && paced
+	s.deferred = s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Paced: paced, Timestamp: platform.MonotonicNow()}) && paced
 }
 
 // presentsWithTransaction reports whether the GPU renderer's CAMetalLayer

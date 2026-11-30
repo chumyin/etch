@@ -848,7 +848,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		// Frames that follow each other as the content asks for them may
 		// wait until the swap chain has room for one, or, drawn in memory,
 		// until the display's next refresh (AwaitRefresh).
-		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Paced: !s.now})
+		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Paced: !s.now, Timestamp: platform.MonotonicNow()})
 		s.paintDC = 0
 		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		if s.cloaked && s.drawn {

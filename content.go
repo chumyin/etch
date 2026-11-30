@@ -198,9 +198,21 @@ func (f *flyoutOfContent) Invalidate()       { f.w.Invalidate() }
 func (f *flyoutOfContent) Close()            { f.w.Close() }
 func (f *flyoutOfContent) OnClose(fn func()) { f.w.OnClosed(fn) }
 
+// MarkDirty marks scope on the window's Content and coalesces a redraw.
+// Safe from any goroutine.
+func (w *Window) MarkDirty(scope content.DirtyScope) {
+	if !w.content {
+		return
+	}
+	if c := w.conn; c != nil {
+		c.MarkDirty(scope)
+	}
+	w.Invalidate()
+}
+
 // Invalidate redraws the window's Content, as after a change of the state
 // its user interface shows. It is safe from any goroutine; calls made
-// before the next frame make one frame. It does nothing for a web page.
+// before the next frame make one frame.
 func (w *Window) Invalidate() {
 	if !w.content || !w.invalidating.CompareAndSwap(false, true) {
 		return
@@ -211,31 +223,11 @@ func (w *Window) Invalidate() {
 	})
 }
 
-// Update runs fn on the main thread, where the window's Content builds its
-// user interface, then redraws the Content. Goroutines change the state
-// the interface shows through it:
-//
-//	go func() {
-//		items := load()
-//		win.Update(func() { app.items = items })
-//	}()
-//
-// It returns without waiting for fn. The Content builds again after every
-// call, whether fn changed the state or not. A goroutine that polls data
-// that rarely changes, as a counter or a status, compares it on the main
-// thread with RunOnMain, which redraws nothing, and calls Invalidate when
-// it changed:
-//
-//	etch.RunOnMain(func() {
-//		if n != app.connections {
-//			app.connections = n
-//			win.Invalidate()
-//		}
-//	})
+// Update runs fn on the main thread and coalesces a rebuild of the Content.
 func (w *Window) Update(fn func()) {
 	postMain(func() {
 		fn()
-		w.contentChanged()
+		w.MarkDirty(content.DirtyTree)
 	})
 }
 
@@ -371,9 +363,21 @@ func contentLocaleChanged() {
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
 			if c := w.conn; c != nil {
-				c.Env.Locale, c.Env.Region, c.Env.RightToLeft = locale, region, rtl
-				if c.EnvChanged != nil {
-					c.EnvChanged(c.Env)
+				var mask content.EnvMask
+				if c.Env.Locale != locale {
+					c.Env.Locale = locale
+					mask |= content.EnvLocale
+				}
+				if c.Env.Region != region {
+					c.Env.Region = region
+					mask |= content.EnvRegion
+				}
+				if c.Env.RightToLeft != rtl {
+					c.Env.RightToLeft = rtl
+					mask |= content.EnvRightToLeft
+				}
+				if mask != 0 && c.EnvChanged != nil {
+					c.EnvChanged(c.Env, mask)
 				}
 			}
 		}
@@ -388,9 +392,25 @@ func contentThemeChanged() {
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
 			if c := w.conn; c != nil {
-				c.Env.Dark, c.Env.Preferences, c.Env.UIFont, c.Env.FontRendering = dark, prefs, uiFont, fontRendering
-				if c.EnvChanged != nil {
-					c.EnvChanged(c.Env)
+				var mask content.EnvMask
+				if c.Env.Dark != dark {
+					c.Env.Dark = dark
+					mask |= content.EnvDark
+				}
+				if c.Env.Preferences != prefs {
+					c.Env.Preferences = prefs
+					mask |= content.EnvPreferences
+				}
+				if c.Env.UIFont != uiFont {
+					c.Env.UIFont = uiFont
+					mask |= content.EnvUIFont
+				}
+				if c.Env.FontRendering != fontRendering {
+					c.Env.FontRendering = fontRendering
+					mask |= content.EnvFontRendering
+				}
+				if mask != 0 && c.EnvChanged != nil {
+					c.EnvChanged(c.Env, mask)
 				}
 			}
 		}

@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"slices"
 
+	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/platform"
 )
 
@@ -401,8 +402,14 @@ func (w *Window) SetContentProtection(v bool) {
 // removes it. On Windows, it changes the material of a window created with
 // one, and shows none in other windows. See WindowOptions.Vibrancy.
 func (w *Window) SetVibrancy(v Vibrancy) {
-	w.do(func(n platform.Window) { n.SetVibrancy(string(v)) })
-	w.Invalidate()
+	w.do(func(n platform.Window) {
+		n.SetVibrancy(string(v))
+		if c := w.conn; c != nil && c.EnvChanged != nil {
+			c.EnvChanged(c.Env, content.EnvVibrancy)
+			return
+		}
+		w.Invalidate()
+	})
 }
 
 // SetVibrancyTint tints the window's material, in the syntax of

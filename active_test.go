@@ -25,8 +25,8 @@ type activeContent struct {
 func (c *activeContent) AttachContent(conn *content.Conn) {
 	c.conn = conn
 	prev := conn.Env.Active
-	conn.EnvChanged = func(env content.Env) {
-		if env.Active != prev {
+	conn.EnvChanged = func(env content.Env, mask content.EnvMask) {
+		if mask&content.EnvActive != 0 && env.Active != prev {
 			prev = env.Active
 			c.changes = append(c.changes, env.Active)
 		}

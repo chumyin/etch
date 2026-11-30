@@ -2,9 +2,16 @@ package platform
 
 import (
 	"image"
+	"time"
 
 	"github.com/ekesti/etch/transfer"
 )
+
+var frameEpoch = time.Now()
+
+// MonotonicNow returns a monotonic duration since process startup for frame
+// pacing and SurfaceFrame timestamps.
+func MonotonicNow() time.Duration { return time.Since(frameEpoch) }
 
 // Surface is the drawing area of a window created with
 // WindowOptions.Surface, which shows content Etch draws itself (package
@@ -578,6 +585,12 @@ type SurfaceEvent struct {
 	// once the display can take it, which it tells by returning true from
 	// SurfaceEvent; the refreshes go on meanwhile.
 	Paced bool
+	// Timestamp is the monotonic clock reading when this SurfaceFrame
+	// started; TargetPresent and RefreshPeriod are filled when provided by
+	// the display compositor or VSync source (zero when unknown).
+	Timestamp     time.Duration
+	TargetPresent time.Duration
+	RefreshPeriod time.Duration
 }
 
 // PointerKind is the kind of device of a pointer event.

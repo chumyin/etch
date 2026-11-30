@@ -1,5 +1,7 @@
 package etch
 
+import "github.com/ekesti/etch/internal/content"
+
 // A window is drawn as active while the user's input goes to it, as native
 // apps tell which of their windows has it: macOS fades a sidebar's
 // material and the accent of selections and controls to gray in the
@@ -80,7 +82,7 @@ func (w *Window) setActive(active bool) {
 	if c := w.conn; c != nil {
 		c.Env.Active = active
 		if c.EnvChanged != nil {
-			c.EnvChanged(c.Env)
+			c.EnvChanged(c.Env, content.EnvActive)
 		}
 	}
 }

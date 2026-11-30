@@ -1,6 +1,9 @@
 package etch
 
-import "github.com/ekesti/etch/internal/platform"
+import (
+	"github.com/ekesti/etch/internal/content"
+	"github.com/ekesti/etch/internal/platform"
+)
 
 // OnClose is called when the window is about to close. Call
 // e.PreventDefault to keep it open, except when the OS ends the session
@@ -169,7 +172,7 @@ func (w *Window) refreshContentCorners() {
 		if r := w.contentCorners(); c.Env.ContentCorners != r {
 			c.Env.ContentCorners = r
 			if c.EnvChanged != nil {
-				c.EnvChanged(c.Env)
+				c.EnvChanged(c.Env, content.EnvContentCorners)
 			}
 		}
 	}
@@ -201,13 +204,15 @@ func (h *windowHandler) LeftFullScreen() {
 }
 func (h *windowHandler) TitleBarChanged() {
 	if c := h.w.conn; c != nil {
+		var tb platform.TitleBar
 		if h.w.hiddenTitleBar && h.w.native != nil {
-			c.Env.TitleBar = h.w.native.TitleBar()
-		} else {
-			c.Env.TitleBar = platform.TitleBar{}
+			tb = h.w.native.TitleBar()
 		}
-		if c.EnvChanged != nil {
-			c.EnvChanged(c.Env)
+		if c.Env.TitleBar != tb {
+			c.Env.TitleBar = tb
+			if c.EnvChanged != nil {
+				c.EnvChanged(c.Env, content.EnvTitleBar)
+			}
 		}
 	}
 }

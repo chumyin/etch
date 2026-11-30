@@ -1019,7 +1019,7 @@ func initSurfaceCallbacks() {
 		if st.pix != nil && st.width == int(math.Ceil(w*scale)) && st.height == int(math.Ceil(h*scale)) {
 			s.PresentPixels(st.pix, st.stride, st.width, st.height)
 		} else {
-			s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame})
+			s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Timestamp: platform.MonotonicNow()})
 		}
 		st.pix = nil
 		s.cr = 0
@@ -1040,7 +1040,7 @@ func initSurfaceCallbacks() {
 			return false
 		}
 		s.again, s.ticking, s.staged.pix = false, true, nil
-		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame})
+		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Timestamp: platform.MonotonicNow()})
 		s.ticking = false
 		if !s.again {
 			s.tick = 0
@@ -1089,7 +1089,7 @@ func initSurfaceCallbacks() {
 			return false
 		}
 		s.rendering, s.rendered, s.inMemory = true, true, false
-		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame})
+		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Timestamp: platform.MonotonicNow()})
 		s.rendering = false
 		if s.renderAgain {
 			s.renderAgain = false

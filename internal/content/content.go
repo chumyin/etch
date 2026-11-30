@@ -3,6 +3,7 @@
 package content
 
 import (
+	"sync/atomic"
 	"time"
 
 	"github.com/ekesti/etch/internal/platform"
@@ -14,6 +15,52 @@ type Region struct {
 	Locale       string
 	FirstWeekday time.Weekday
 	HourCycle    int
+}
+
+// EnvMask identifies which fields of Env changed in an EnvChanged callback
+// so L1/L2 can skip layout or shaping on visual-only updates.
+type EnvMask uint16
+
+const (
+	EnvDark EnvMask = 1 << iota
+	EnvPreferences
+	EnvLocale
+	EnvRegion
+	EnvRightToLeft
+	EnvUIFont
+	EnvFontRendering
+	EnvTitleBar
+	EnvActive
+	EnvContentCorners
+	EnvVibrancy
+
+	EnvTheme = EnvDark | EnvPreferences | EnvUIFont | EnvFontRendering
+	EnvIntl  = EnvLocale | EnvRegion | EnvRightToLeft
+	EnvAll   = EnvTheme | EnvIntl | EnvTitleBar | EnvActive | EnvContentCorners | EnvVibrancy
+)
+
+// DirtyScope classifies what changed in a window's Content so updates can
+// coalesce before the next frame build or GPU commit.
+type DirtyScope uint8
+
+const (
+	DirtyNone   DirtyScope = 0
+	DirtyParam  DirtyScope = 1 << 0
+	DirtyLayout DirtyScope = 1 << 1
+	DirtyTree   DirtyScope = 1 << 2
+	DirtyAccess DirtyScope = 1 << 3
+	DirtyAll               = DirtyParam | DirtyLayout | DirtyTree | DirtyAccess
+)
+
+// WindowHost is the typed host window interface exposed on Conn.Window.
+type WindowHost interface {
+	ID() int
+	Show()
+	Hide()
+	Close()
+	Invalidate()
+	Update(fn func())
+	SetTitle(title string)
 }
 
 // Env captures reactive window and desktop environment state pushed to
@@ -33,14 +80,14 @@ type Env struct {
 
 // Conn is a window's side of the connection. Package etch fills it before
 // calling Content.AttachContent; the content sets the hooks it handles.
-// Everything runs on the main thread, except Invalidate and Post.
+// Everything runs on the main thread, except Invalidate, MarkDirty, and Post.
 type Conn struct {
 	Surface platform.Surface
-	// Window is the *etch.Window.
-	Window any
+	Window  WindowHost
 	// Env holds the latest pushed desktop/window state; EnvChanged runs when
 	// any field updates.
-	Env Env
+	Env   Env
+	dirty atomic.Uint32
 	// Clipboard is the system clipboard.
 	Clipboard platform.Clipboard
 	// StartDrag moves the window with the pointer, for drag regions;
@@ -94,12 +141,35 @@ type Conn struct {
 	// window. It reports whether the content takes dragged files, as
 	// WindowHandler.SurfaceEvent does.
 	Event func(ev platform.SurfaceEvent) bool
-	// EnvChanged is called whenever Env updates.
-	EnvChanged func(Env)
+	// EnvChanged is called whenever Env updates, with a bitmask of changed fields.
+	EnvChanged func(Env, EnvMask)
 	// Capture renders the content as it is now into premultiplied RGBA.
 	Capture func() (width, height int, rgba []byte)
 	// Detach is called once the window is closed.
 	Detach func()
+}
+
+// MarkDirty coalesces dirty scopes onto Conn thread-safely and reports
+// whether any new scope bits were added since the previous DrainDirty.
+func (c *Conn) MarkDirty(scope DirtyScope) bool {
+	if scope == DirtyNone {
+		return false
+	}
+	for {
+		old := c.dirty.Load()
+		next := old | uint32(scope)
+		if next == old {
+			return false
+		}
+		if c.dirty.CompareAndSwap(old, next) {
+			return old == 0
+		}
+	}
+}
+
+// DrainDirty atomically reads and clears the coalesced DirtyScope flags.
+func (c *Conn) DrainDirty() DirtyScope {
+	return DirtyScope(c.dirty.Swap(0))
 }
 
 // Content is implemented by retained UI roots attached to a window.
