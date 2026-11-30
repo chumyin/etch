@@ -24,25 +24,10 @@ func (e *coreText) shapeNumber(text []rune, style Style, spans []Span, width flo
 		f = &numberFont{}
 		e.numbers[key] = f
 	}
-	// All that is needed, before taking room for the result.
-	one, ok := f.measure(text, style, width, e.shapeOne)
-	if !ok {
-		return nil
-	}
-	n := len(text)
-	glyphs := e.glyphRoom(n)
-	f.put(text, glyphs)
-	line := shapedLine{end: n, runs: e.addRun(len(e.shapeScratch.runs), shapedRun{font: one, end: n, glyphs: glyphs})}
-	lines := e.addLine(len(e.shapeScratch.lines), line)
-	if shaped := f.check(lines, text, style, width, func() []shapedLine {
-		return e.shapeText(text, style, nil, width, false, false)
-	}); shaped != nil {
-		return shaped
-	}
-	return lines
+	return f.shape(&e.shapeScratch, text, style, width, e.shapePlain)
 }
 
-// shapeOne has Core Text shape text into one line.
-func (e *coreText) shapeOne(text []rune, style Style) []shapedLine {
-	return e.shapeText(text, style, nil, 0, false, false)
+// shapePlain has Core Text shape text with no spans onto one width limit.
+func (e *coreText) shapePlain(text []rune, style Style, width float32) []shapedLine {
+	return e.shapeText(text, style, nil, width, false, false)
 }

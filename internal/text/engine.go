@@ -96,6 +96,20 @@ func (s *shapeScratch) resetScratch() {
 // still refer to past their lengths, so that those can be released.
 func (s *shapeScratch) dropScratch() { *s = shapeScratch{} }
 
+// reserve grows s when remaining capacity is below glyphs, runs, or lines,
+// avoiding repeated doubling allocations on long paragraphs.
+func (s *shapeScratch) reserve(glyphs, runs, lines int) {
+	if cap(s.glyphs)-len(s.glyphs) < glyphs {
+		s.glyphs = make([]Glyph, 0, max(2*cap(s.glyphs), glyphs, 256))
+	}
+	if cap(s.runs)-len(s.runs) < runs {
+		s.runs = make([]shapedRun, 0, max(2*cap(s.runs), runs))
+	}
+	if cap(s.lines)-len(s.lines) < lines {
+		s.lines = make([]shapedLine, 0, max(2*cap(s.lines), lines))
+	}
+}
+
 // glyphRoom returns room for n glyphs until the next layout.
 func (s *shapeScratch) glyphRoom(n int) []Glyph {
 	if cap(s.glyphs)-len(s.glyphs) < n {
@@ -310,7 +324,7 @@ func features(list string) []feature {
 		return nil
 	}
 	var out []feature
-	for _, item := range strings.Split(list, ",") {
+	for item := range strings.SplitSeq(list, ",") {
 		tag, value, set := strings.Cut(strings.TrimSpace(item), "=")
 		tag = strings.TrimSpace(tag)
 		f := feature{value: 1}
@@ -333,7 +347,7 @@ func features(list string) []feature {
 // familyList splits a comma-separated list of families, without quotes.
 func familyList(family string) []string {
 	var out []string
-	for _, f := range strings.Split(family, ",") {
+	for f := range strings.SplitSeq(family, ",") {
 		if f = strings.Trim(strings.TrimSpace(f), `"'`); f != "" {
 			out = append(out, f)
 		}

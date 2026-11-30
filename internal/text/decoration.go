@@ -1,6 +1,7 @@
 package text
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"unicode"
@@ -156,13 +157,7 @@ func (r *decoRange) baseline() float32 { return r.y + r.line.Baseline - r.shift 
 // pieces no longer than minLen.
 func cutInto(dst [][2]float32, x0, x1 float32, cuts [][2]float32, minLen float32) [][2]float32 {
 	slices.SortFunc(cuts, func(a, b [2]float32) int {
-		switch {
-		case a[0] < b[0]:
-			return -1
-		case a[0] > b[0]:
-			return 1
-		}
-		return 0
+		return cmp.Compare(a[0], b[0])
 	})
 	out := dst
 	at := x0

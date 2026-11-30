@@ -653,3 +653,24 @@ func TestCoreTextLongTextChangedTypesetsAsAnew(t *testing.T) {
 		}
 	}
 }
+
+func TestCoreTextCloseReleasesContexts(t *testing.T) {
+	e, err := newCoreText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mono := e.shape([]rune("A"), Style{Size: 16}, nil, 0, false, false)
+	if len(mono) > 0 && len(mono[0].runs) > 0 && len(mono[0].runs[0].glyphs) > 0 {
+		g := mono[0].runs[0].glyphs[0]
+		_ = e.glyph(g.Font, g.ID, 1, 0, Flat, false)
+	}
+	color := e.shape([]rune("😀"), Style{Size: 20}, nil, 0, false, false)
+	if len(color) > 0 && len(color[0].runs) > 0 && len(color[0].runs[0].glyphs) > 0 {
+		g := color[0].runs[0].glyphs[0]
+		_ = e.glyph(g.Font, g.ID, 1, 0, Flat, false)
+	}
+	e.close()
+	if e.maskCtx != 0 || e.colorCtx != 0 || e.maskBuf != nil || e.colorBuf != nil || e.glyphOut != nil {
+		t.Fatalf("close left scratch contexts/buffers alive: maskCtx=%#x colorCtx=%#x", e.maskCtx, e.colorCtx)
+	}
+}

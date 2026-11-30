@@ -70,9 +70,27 @@ type numberFont struct {
 	disagreed      bool
 }
 
-// shapeOne has the system shape text of a style into one line, unwrapped,
-// left to right: what a numberFont measures and checks against.
-type shapeOne func(text []rune, style Style) []shapedLine
+// shapePlain has the system shape text of a style onto one line at width (0 for
+// unwrapped measurement): what a numberFont measures and checks against.
+type shapePlain func(text []rune, style Style, width float32) []shapedLine
+
+// shape puts text together into s if f can shape it as a number, falling back
+// to shapeWidth when measurement, fitting, or periodic checking fails.
+func (f *numberFont) shape(s *shapeScratch, text []rune, style Style, width float32, shape shapePlain) []shapedLine {
+	one, ok := f.measure(text, style, width, shape)
+	if !ok {
+		return nil
+	}
+	n := len(text)
+	glyphs := s.glyphRoom(n)
+	f.put(text, glyphs)
+	line := shapedLine{end: n, runs: s.addRun(len(s.runs), shapedRun{font: one, end: n, glyphs: glyphs})}
+	lines := s.addLine(len(s.lines), line)
+	if shaped := f.check(lines, text, style, width, shape); shaped != nil {
+		return shaped
+	}
+	return lines
+}
 
 // mayBeNumber reports whether text, of a style and spans, laid out in a
 // direction, is one an engine may put together, before its font is known.
@@ -92,7 +110,7 @@ func mayBeNumber(text []rune, style Style, spans []Span, rtl bool) bool {
 // measure returns the font a number's glyphs all come from, and whether it
 // can be put together and fits width (0 for no limit). Text passed
 // mayBeNumber.
-func (f *numberFont) measure(text []rune, style Style, width float32, shape shapeOne) (*Font, bool) {
+func (f *numberFont) measure(text []rune, style Style, width float32, shape shapePlain) (*Font, bool) {
 	if f.disagreed {
 		return nil, false
 	}
@@ -142,12 +160,12 @@ func (f *numberFont) put(text []rune, glyphs []Glyph) {
 // check counts a number put together into lines, and has the system shape it
 // when it is one of those checked: it returns what the system shaped when the
 // two differ, and the font is left to the system from then on, or nil.
-func (f *numberFont) check(lines []shapedLine, text []rune, style Style, width float32, shape func() []shapedLine) []shapedLine {
+func (f *numberFont) check(lines []shapedLine, text []rune, style Style, width float32, shape shapePlain) []shapedLine {
 	f.lines++
 	if f.checked >= numbersCheckedFirst && f.lines%numbersCheckedEvery != 0 {
 		return nil
 	}
-	shaped := shape()
+	shaped := shape(text, style, width)
 	if !sameNumber(lines, shaped) {
 		f.disagreed = true
 		return shaped
@@ -157,13 +175,13 @@ func (f *numberFont) check(lines []shapedLine, text []rune, style Style, width f
 }
 
 // glyph returns the measure of a character alone.
-func (f *numberFont) glyph(a uint8, style Style, shape shapeOne) *numberGlyph {
+func (f *numberFont) glyph(a uint8, style Style, shape shapePlain) *numberGlyph {
 	g := &f.glyphs[a]
 	if g.known {
 		return g
 	}
 	g.known = true
-	shaped := shape([]rune{rune(numberCharacters[a])}, style)
+	shaped := shape([]rune{rune(numberCharacters[a])}, style, 0)
 	if run := oneRun(shaped); run != nil && len(run.glyphs) == 1 {
 		if s := run.glyphs[0]; s.X == 0 && s.Y == 0 && s.Cluster == 0 && s.Font != nil {
 			*g = numberGlyph{font: s.Font, id: s.ID, advance: s.Advance, known: true, usable: true}
@@ -175,7 +193,7 @@ func (f *numberFont) glyph(a uint8, style Style, shape shapeOne) *numberGlyph {
 // pair returns the measure of the first of two characters side by side,
 // whose glyphs must be theirs alone with the second placed by the first's
 // advance.
-func (f *numberFont) pair(a, b uint8, style Style, shape shapeOne) *numberPair {
+func (f *numberFont) pair(a, b uint8, style Style, shape shapePlain) *numberPair {
 	p := &f.pairs[a][b]
 	if p.known {
 		return p
@@ -185,7 +203,7 @@ func (f *numberFont) pair(a, b uint8, style Style, shape shapeOne) *numberPair {
 	if !first.usable || !second.usable {
 		return p
 	}
-	run := oneRun(shape([]rune{rune(numberCharacters[a]), rune(numberCharacters[b])}, style))
+	run := oneRun(shape([]rune{rune(numberCharacters[a]), rune(numberCharacters[b])}, style, 0))
 	if run == nil || len(run.glyphs) != 2 {
 		return p
 	}

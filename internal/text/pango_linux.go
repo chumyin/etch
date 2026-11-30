@@ -710,7 +710,6 @@ func (e *pangoEngine) shape(text []rune, style Style, spans []Span, width float3
 	if len(text) == 0 {
 		return nil
 	}
-	e.resetScratch()
 	kept := e.keptWords(text, style, spans, width)
 	if kept == nil {
 		return e.layoutLines(text, style, spans, width, rtl, wholeWords, nil)
@@ -872,7 +871,7 @@ func (e *pangoEngine) layoutLines(text []rune, style Style, spans []Span, width 
 					// other engines keep it, as editors need. A tab, which
 					// fonts have no glyph of, keeps the advance to its
 					// stop.
-					if g.glyph == pangoGlyphEmpty && cluster < len(text) && unicode.IsSpace(text[cluster]) {
+					if g.glyph == pangoGlyphEmpty && cluster < len(text) && unicode.IsSpace(text[cluster]) && text[cluster] != '\t' {
 						if id, w := e.space(item.font, text[cluster]); id != pangoGlyphEmpty {
 							g.glyph, g.width = id, w
 						}

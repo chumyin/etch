@@ -143,6 +143,17 @@ func (s *System) forgetLeftOut() {
 	clear(s.outMasks)
 }
 
+func (s *System) forgetLeftOutKind(kind int) {
+	s.full[kind], s.want[kind] = false, 0
+	s.wantSize[kind] = image.Point{}
+	if kind == atlasShape {
+		clear(s.outMasks)
+		return
+	}
+	clear(s.outGlyphs)
+	clear(s.outRuns)
+}
+
 // TransientUses returns how many times Mask returned a mask drawn for the
 // frame being painted alone, since the system started: a scene drawing one
 // must not be drawn again after the next frame of any window begins

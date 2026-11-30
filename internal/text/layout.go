@@ -607,6 +607,7 @@ func (s *System) atlasFor(kind int) *atlas.Atlas {
 
 func (s *System) resetAtlasEntries() {
 	clear(s.glyphs)
+	s.blankGlyphs = 0
 	clear(s.runs)
 	clear(s.masks)
 	clear(s.transient)
@@ -615,9 +616,22 @@ func (s *System) resetAtlasEntries() {
 	s.rooms = 0
 }
 
-func (s *System) shrinkShapeAtlas() {
+func (s *System) deleteGlyphEntries(color bool) {
+	for k, e := range s.glyphs {
+		if !color && !e.OK || e.OK && e.inColor() == color {
+			delete(s.glyphs, k)
+		}
+	}
+	for k, e := range s.runs {
+		if e.inColor() == color {
+			delete(s.runs, k)
+		}
+	}
+}
+
+func (s *System) shrinkShapeAtlas() bool {
 	if s.ShapeAtlas.W <= trimShapeAtlasOver && s.ShapeAtlas.H <= trimShapeAtlasOver {
-		return
+		return false
 	}
 	if !s.ShapeAtlas.Shrink(initShapeAtlasSize, initShapeAtlasSize) {
 		s.ShapeAtlas.Reset()
@@ -625,26 +639,33 @@ func (s *System) shrinkShapeAtlas() {
 	clear(s.masks)
 	clear(s.transient)
 	clear(s.recent)
-	s.forgetLeftOut()
+	s.forgetLeftOutKind(atlasShape)
 	s.rooms = 0
+	return true
 }
 
 func (s *System) shrinkAtlases() {
-	if s.MaskAtlas.W <= trimMaskAtlasOver && s.MaskAtlas.H <= trimMaskAtlasOver &&
-		s.ShapeAtlas.W <= trimShapeAtlasOver && s.ShapeAtlas.H <= trimShapeAtlasOver &&
-		s.ColorAtlas.W <= trimColorAtlasOver && s.ColorAtlas.H <= trimColorAtlasOver {
-		return
+	shrunk := s.shrinkShapeAtlas()
+	if s.MaskAtlas.W > trimMaskAtlasOver || s.MaskAtlas.H > trimMaskAtlasOver {
+		if !s.MaskAtlas.Shrink(initMaskAtlasSize, initMaskAtlasSize) {
+			s.MaskAtlas.Reset()
+		}
+		s.deleteGlyphEntries(false)
+		s.blankGlyphs = 0
+		s.forgetLeftOutKind(atlasMask)
+		shrunk = true
 	}
-	if !s.MaskAtlas.Shrink(initMaskAtlasSize, initMaskAtlasSize) {
-		s.MaskAtlas.Reset()
+	if s.ColorAtlas.W > trimColorAtlasOver || s.ColorAtlas.H > trimColorAtlasOver {
+		if !s.ColorAtlas.Shrink(initColorAtlasSize, initColorAtlasSize) {
+			s.ColorAtlas.Reset()
+		}
+		s.deleteGlyphEntries(true)
+		s.forgetLeftOutKind(atlasColor)
+		shrunk = true
 	}
-	if !s.ShapeAtlas.Shrink(initShapeAtlasSize, initShapeAtlasSize) {
-		s.ShapeAtlas.Reset()
+	if shrunk {
+		s.rooms = 0
 	}
-	if !s.ColorAtlas.Shrink(initColorAtlasSize, initColorAtlasSize) {
-		s.ColorAtlas.Reset()
-	}
-	s.resetAtlasEntries()
 }
 
 // Shared returns the process-wide text system.
@@ -885,10 +906,15 @@ func (s *System) SetFontRendering(antialias, hinting, subpixels string) {
 		clear(s.fonts)
 		s.clearLayouts()
 		clear(s.marks)
+		s.MaskAtlas.Reset()
+		s.ColorAtlas.Reset()
 		clear(s.glyphs)
+		s.blankGlyphs = 0
 		clear(s.places)
 		s.lastPlaceOK = false
 		clear(s.runs)
+		s.forgetLeftOutKind(atlasMask)
+		s.forgetLeftOutKind(atlasColor)
 	}
 }
 
@@ -1082,6 +1108,7 @@ func (s *System) forgetAll(f fontForgetter) {
 	clear(s.marks)
 	clear(s.fonts)
 	clear(s.glyphs)
+	s.blankGlyphs = 0
 	clear(s.places)
 	s.lastPlaceOK = false
 	clear(s.runs)
@@ -1095,6 +1122,7 @@ func (s *System) Forget() {
 	defer s.mu.Unlock()
 	if f, ok := s.eng.(fontForgetter); ok {
 		s.forgetAll(f)
+		f.releaseFonts()
 	}
 }
 
@@ -1663,7 +1691,7 @@ func (s *System) paragraph(out []Line, p Params, spans []Span, runes []rune, sta
 	truncated := false
 	if maxLines > 0 {
 		overflows := len(shaped) > maxLines || len(shaped) == maxLines && continues
-		if !overflows && len(shaped) == maxLines && p.Width > 0 && !p.NoWrap {
+		if !overflows && len(shaped) == maxLines && p.Width > 0 {
 			limit := p.Width
 			if shaped[maxLines-1].start == 0 {
 				limit -= indent

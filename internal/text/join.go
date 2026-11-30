@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/ekesti/etch/internal/atlas"
 )
 
 // JoinsGlyphs reports whether glyphs of a run whose edges share pixels
@@ -96,7 +98,7 @@ func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, sh
 		return GlyphImage{}
 	}
 	b := s.addGlyphs(gs, xs, origin)
-	if b.w <= 0 || b.h <= 0 || b.w > 4096 || b.h > 2048 {
+	if b.w <= 0 || b.h <= 0 || b.w >= atlas.MaxAtlasSize || b.h > 2048 {
 		return GlyphImage{}
 	}
 	kind := atlasMask
@@ -145,7 +147,13 @@ func (s *System) addGlyphs(gs []GlyphImage, xs []float32, origin float64) bitmap
 	if box.Empty() {
 		return bitmap{}
 	}
-	subpixel := gs[0].Subpixel
+	subpixel := false
+	for _, g := range gs {
+		if g.OK {
+			subpixel = g.Subpixel
+			break
+		}
+	}
 	at, bpp := s.MaskAtlas, 1
 	if subpixel {
 		at, bpp = s.ColorAtlas, 4
@@ -153,7 +161,7 @@ func (s *System) addGlyphs(gs []GlyphImage, xs []float32, origin float64) bitmap
 	w, h := box.Dx(), box.Dy()
 	sum := make([]uint16, w*h*bpp)
 	for i, g := range gs {
-		if !g.OK {
+		if !g.OK || g.Subpixel != subpixel {
 			continue
 		}
 		r := rects[i]

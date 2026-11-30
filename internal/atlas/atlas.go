@@ -77,27 +77,26 @@ func (a *Atlas) Changes(gen, version uint64) (rects []image.Rectangle, full bool
 	if len(a.log) == 0 || a.log[0].version > version+1 {
 		return nil, true
 	}
-	var count int
-	var union image.Rectangle
-	for _, c := range a.log {
-		if c.version > version {
-			count++
-			union = union.Union(c.r)
-		}
+	start := len(a.log)
+	for start > 0 && a.log[start-1].version > version {
+		start--
 	}
-	if count == 0 {
+	tail := a.log[start:]
+	if len(tail) == 0 {
 		return nil, false
 	}
 	// Many small uploads cost more than one larger one.
-	if count > len(a.changeArr) {
+	if len(tail) > len(a.changeArr) {
+		union := tail[0].r
+		for _, c := range tail[1:] {
+			union = union.Union(c.r)
+		}
 		a.changeArr[0] = union
 		return a.changeArr[:1], false
 	}
 	rects = a.changeArr[:0]
-	for _, c := range a.log {
-		if c.version > version {
-			rects = append(rects, c.r)
-		}
+	for _, c := range tail {
+		rects = append(rects, c.r)
 	}
 	return rects, false
 }
@@ -198,15 +197,18 @@ func (a *Atlas) Grow() bool {
 	return true
 }
 
+func resizeScratch[T any](s []T, n int) []T {
+	if cap(s) < n {
+		return make([]T, n)
+	}
+	return s[:n]
+}
+
 // Repack frees the atlas and allocates rects, lasting rectangles of it,
 // again, tallest first, moving their pixels along. It returns where each
 // went, or false, changing nothing, when they do not fit.
 func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
-	if cap(a.repackOrder) < len(rects) {
-		a.repackOrder = make([]int, len(rects))
-	} else {
-		a.repackOrder = a.repackOrder[:len(rects)]
-	}
+	a.repackOrder = resizeScratch(a.repackOrder, len(rects))
 	order := a.repackOrder
 	for i := range order {
 		order[i] = i
@@ -228,17 +230,9 @@ func (a *Atlas) Repack(rects []image.Rectangle) ([]image.Point, bool) {
 	for _, r := range rects {
 		total += r.Dx() * a.BPP * r.Dy()
 	}
-	if cap(a.repackSaved) < total {
-		a.repackSaved = make([]byte, total)
-	} else {
-		a.repackSaved = a.repackSaved[:total]
-	}
+	a.repackSaved = resizeScratch(a.repackSaved, total)
 	saved := a.repackSaved
-	if cap(a.repackOffs) < len(rects) {
-		a.repackOffs = make([]int, len(rects))
-	} else {
-		a.repackOffs = a.repackOffs[:len(rects)]
-	}
+	a.repackOffs = resizeScratch(a.repackOffs, len(rects))
 	offs := a.repackOffs
 	off := 0
 	for i, r := range rects {

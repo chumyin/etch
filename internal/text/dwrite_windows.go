@@ -810,6 +810,7 @@ func (e *dwrite) face(family string, custom bool, weight int, italic bool) dwFac
 	if !ok {
 		if len(e.faces) >= 512 {
 			for k, old := range e.faces {
+				delete(e.thin, old.face)
 				release(old.face)
 				delete(e.faces, k)
 				if len(e.faces) < 512 {
@@ -1587,9 +1588,7 @@ func (e *dwrite) run(layout uintptr, u16 []uint16, r dwRun, x float32, index []i
 	if r.rtl {
 		// From the left, as Pango and Core Text give them: the pen
 		// stopped at the run's left.
-		for i, j := 0, len(out.glyphs)-1; i < j; i, j = i+1, j-1 {
-			out.glyphs[i], out.glyphs[j] = out.glyphs[j], out.glyphs[i]
-		}
+		slices.Reverse(out.glyphs)
 		return out, pen
 	}
 	return out, x
@@ -2137,6 +2136,9 @@ func (e *dwrite) register(data []byte, family string) error {
 		release(fb)
 	}
 	clear(e.fallbacks)
+	clear(e.numbers)
+	clear(e.wholes)
+	clear(e.wrapFonts)
 	return nil
 }
 
@@ -2461,6 +2463,7 @@ func (e *dwrite) fontCount() int { return len(e.fonts) }
 // refers to them (releaseFonts).
 func (e *dwrite) forgetFonts() {
 	clear(e.fonts)
+	clear(e.thin)
 	clear(e.numbers)
 	clear(e.wholes)
 	clear(e.wrapFonts)
@@ -2490,6 +2493,7 @@ func (e *dwrite) close() {
 		release(face.face)
 	}
 	clear(e.faces)
+	clear(e.thin)
 	release(e.params)
 	release(e.custom)
 	for _, f := range e.app {

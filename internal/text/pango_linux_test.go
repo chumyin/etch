@@ -427,3 +427,25 @@ func TestGrayscaleFontPreservesColorGlyphs(t *testing.T) {
 		t.Fatal("no emoji glyphs drawn")
 	}
 }
+
+func TestPangoShapePreservesPriorScratch(t *testing.T) {
+	e, err := newPango()
+	if err != nil {
+		t.Skip(err)
+	}
+	defer e.close()
+	e.resetScratch()
+	first := e.shape([]rune("First line"), Style{Size: 14}, nil, 0, false, false)
+	if len(first) == 0 || len(first[0].runs) == 0 || len(first[0].runs[0].glyphs) == 0 {
+		t.Fatal("missing first shape result")
+	}
+	snapshot := append([]Glyph(nil), first[0].runs[0].glyphs...)
+
+	second := e.shape([]rune("Totally different second text"), Style{Size: 14}, nil, 0, false, false)
+	if len(second) == 0 {
+		t.Fatal("missing second shape result")
+	}
+	if !reflect.DeepEqual(first[0].runs[0].glyphs, snapshot) {
+		t.Fatalf("second shape clobbered first scratch glyphs: got %+v, want %+v", first[0].runs[0].glyphs, snapshot)
+	}
+}

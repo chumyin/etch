@@ -2777,3 +2777,82 @@ func TestGlyphRetainedAndShapeAtlasIsolation(t *testing.T) {
 	}
 	s.EndFrame()
 }
+
+func TestNoWrapMaxLinesTruncation(t *testing.T) {
+	s := newSystem()
+	l := s.Layout(Params{
+		Text:     "Long single line label that overflows width",
+		Style:    Style{Size: 14},
+		Width:    80,
+		NoWrap:   true,
+		MaxLines: 1,
+	})
+	if !l.Truncated || len(l.Lines) != 1 || l.Lines[0].Width > 80+1e-3 {
+		t.Fatalf("NoWrap+MaxLines=1 layout: truncated=%v lines=%d width=%v", l.Truncated, len(l.Lines), l.Lines[0].Width)
+	}
+}
+
+func TestTrimMemoryShrinksIndependently(t *testing.T) {
+	s := newSystem()
+	l := s.Layout(Params{Text: "Etch", Style: Style{Size: 16}})
+	if len(l.Lines) == 0 || len(l.Lines[0].Glyphs) == 0 {
+		t.Fatal("missing shaped glyphs")
+	}
+	g := l.Lines[0].Glyphs[0]
+	s.BeginFrame()
+	cachedGlyph := s.GlyphRetained(g.Font, g.ID, 1)
+	maskPix := []byte{200, 100, 50, 25}
+	cachedMask := s.Mask(77, func() (int, int, []byte) { return 2, 2, maskPix })
+	s.EndFrame()
+
+	for range 9 {
+		s.ColorAtlas.Grow()
+	}
+	maskGen := s.MaskAtlas.Generation()
+	shapeGen := s.ShapeAtlas.Generation()
+	colorGen := s.ColorAtlas.Generation()
+
+	s.TrimMemory()
+	if s.ColorAtlas.W != 1 || s.ColorAtlas.H != 1 || s.ColorAtlas.Generation() == colorGen {
+		t.Fatalf("TrimMemory ColorAtlas = %dx%d gen %d, want 1x1 new gen", s.ColorAtlas.W, s.ColorAtlas.H, s.ColorAtlas.Generation())
+	}
+	if s.MaskAtlas.Generation() != maskGen || s.ShapeAtlas.Generation() != shapeGen {
+		t.Fatalf("TrimMemory disturbed non-oversized atlases: maskGen %d->%d shapeGen %d->%d",
+			maskGen, s.MaskAtlas.Generation(), shapeGen, s.ShapeAtlas.Generation())
+	}
+	if got := s.GlyphRetained(g.Font, g.ID, 1); got != cachedGlyph {
+		t.Fatalf("retained mask glyph invalidated: %+v != %+v", got, cachedGlyph)
+	}
+	if got := s.Mask(77, func() (int, int, []byte) { t.Fatal("unexpected mask redraw"); return 0, 0, nil }); got != cachedMask {
+		t.Fatalf("cached shape mask invalidated: %+v != %+v", got, cachedMask)
+	}
+}
+
+func TestAddGlyphsLeadingBlankSubpixel(t *testing.T) {
+	s := newSystem()
+	for s.ColorAtlas.W < 8 {
+		s.ColorAtlas.Grow()
+	}
+	x, y, ok := s.ColorAtlas.Alloc(2, 2)
+	if !ok {
+		t.Fatal("ColorAtlas.Alloc failed")
+	}
+	pix := []byte{
+		10, 20, 30, 20, 40, 50, 60, 50,
+		70, 80, 90, 80, 100, 110, 120, 110,
+	}
+	s.ColorAtlas.Put(x, y, 2, 2, pix, 8)
+	gs := []GlyphImage{
+		{}, // leading space / blank glyph
+		{OK: true, Subpixel: true, X: uint16(x), Y: uint16(y), W: 2, H: 2, Gen: s.ColorAtlas.Generation()},
+	}
+	b := s.addGlyphs(gs, []float32{0, 4}, 0)
+	if !b.subpixel || b.w != 2 || b.h != 2 || len(b.pix) != 16 {
+		t.Fatalf("addGlyphs returned unexpected bitmap: subpixel=%v %dx%d len=%d", b.subpixel, b.w, b.h, len(b.pix))
+	}
+	for i, want := range pix {
+		if b.pix[i] != want {
+			t.Fatalf("pix[%d] = %d, want %d", i, b.pix[i], want)
+		}
+	}
+}

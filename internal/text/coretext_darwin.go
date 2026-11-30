@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -522,10 +523,13 @@ type coreText struct {
 	// textSeed seeds the hashes of their keys.
 	textSeed maphash.Seed
 
-	// Reusable scratch contexts for glyph rasterization (up to scratchGlyphSize²).
+	// Reusable scratch contexts and FFI argument storage (guarded by System.mu).
 	maskBuf, colorBuf []byte
 	maskCtx, colorCtx uintptr
 	glyphOut          []byte
+	glyphID           uint16
+	glyphRect         cgRect
+	glyphPos          cgPoint
 	// numbers holds what fonts shape numbers into (shapeNumber).
 	numbers map[numberKey]*numberFont
 	// wrapFonts holds what wrapping keeps for fonts (wrapKept).
@@ -638,8 +642,10 @@ func cfString(s string) uintptr {
 	if s == "" {
 		return ct.stringWithBytes(0, nil, 0, cfStringEncodingUTF8, false)
 	}
-	b := []byte(s)
-	return ct.stringWithBytes(0, &b[0], len(b), cfStringEncodingUTF8, false)
+	p := unsafe.StringData(s)
+	cf := ct.stringWithBytes(0, p, len(s), cfStringEncodingUTF8, false)
+	runtime.KeepAlive(s)
+	return cf
 }
 
 func goString(s uintptr) string {
@@ -649,20 +655,7 @@ func goString(s uintptr) string {
 	}
 	buf := make([]uint16, n)
 	ct.stringGetCharacters(s, cfRange{0, n}, &buf[0])
-	return string(utf16Decode(buf))
-}
-
-func utf16Decode(u []uint16) []rune {
-	out := make([]rune, 0, len(u))
-	for i := 0; i < len(u); i++ {
-		r := rune(u[i])
-		if r >= 0xD800 && r < 0xDC00 && i+1 < len(u) && u[i+1] >= 0xDC00 && u[i+1] < 0xE000 {
-			r = (r-0xD800)<<10 + rune(u[i+1]) - 0xDC00 + 0x10000
-			i++
-		}
-		out = append(out, r)
-	}
-	return out
+	return string(utf16.Decode(buf))
 }
 
 func cfDictionary(keys, values []uintptr) uintptr {
@@ -1196,22 +1189,34 @@ const (
 // line longer than a window takes a window twice as long. What of the
 // lines last typeset under key the change leaves is taken (long_darwin.go).
 func (e *coreText) typesetWindows(key longKey, text []rune, spans []Span, attributed uintptr, n int, width float32, breaks []bool, wholeWords, keepWords bool, index []int, italic bool) []shapedLine {
-	var lines, head, laid, tail []shapedLine
+	var lines, head, laid, was []shapedLine
 	mark := len(e.lines)
 	base := 0
 	var rest func(int) []shapedLine
 	delta := 0
-	if last := e.lastLong(key); last != nil {
+	last := e.lastLong(key)
+	estGlyphs := max(len(text), 256)
+	estRuns := max(len(text)/32, 32)
+	estLines := estRuns
+	if last != nil {
+		estLines = len(last.lines) + 8
+		estRuns = 8
+		for _, sl := range last.lines {
+			estRuns += len(sl.runs)
+		}
 		var from int
 		delta = len(text) - len(last.text)
 		head, from, rest = last.reuse(text, spans)
-		lines = e.scratchLines(mark, head)
+		e.reserve(estGlyphs, estRuns, estLines)
+		lines = e.scratchLines(mark, head, 0)
 		base = from
 		for _, r := range text[:from] {
 			if r >= 0x10000 {
 				base++
 			}
 		}
+	} else {
+		e.reserve(estGlyphs, estRuns, estLines)
 	}
 	size := typesetWindow
 windows:
@@ -1241,9 +1246,8 @@ windows:
 			laid = append(laid, sl)
 			start += count
 			if rest != nil {
-				if was := rest(sl.end); was != nil {
-					tail = ownLines(was, delta)
-					lines = e.scratchLines(mark, tail)
+				if was = rest(sl.end); was != nil {
+					lines = e.scratchLines(mark, was, delta)
 					ct.release(typesetter)
 					break windows
 				}
@@ -1256,9 +1260,11 @@ windows:
 		}
 		base, size = start, typesetWindow
 	}
-	kept := make([]shapedLine, 0, len(head)+len(laid)+len(tail))
-	kept = append(append(append(kept, head...), laid...), tail...)
-	e.keepLong(&longText{key: key, text: slices.Clone(text), spans: slices.Clone(spans), lines: ownLines(kept, 0)})
+	e.keepLong(&longText{key: key, text: slices.Clone(text), spans: slices.Clone(spans), lines: ownLongLines(
+		shiftedLines{head, 0},
+		shiftedLines{laid, 0},
+		shiftedLines{was, delta},
+	)})
 	return lines
 }
 
@@ -1589,9 +1595,10 @@ const scratchGlyphSize = 128
 
 func (e *coreText) glyph(f *Font, id uint32, scale, dx float32, shade Shade, _ bool) bitmap {
 	font := f.native
-	g := uint16(id)
-	var r cgRect
-	ct.fontGetBoundingRects(font, ctFontOrientationDefault, &g, &r, 1)
+	e.glyphID = uint16(id)
+	e.glyphRect = cgRect{}
+	ct.fontGetBoundingRects(font, ctFontOrientationDefault, &e.glyphID, &e.glyphRect, 1)
+	r := e.glyphRect
 	if r.w <= 0 || r.h <= 0 {
 		return bitmap{}
 	}
@@ -1655,8 +1662,8 @@ func (e *coreText) glyph(f *Font, id uint32, scale, dx float32, shade Shade, _ b
 		ct.contextSmoothFonts(ctx, smooth)
 		ct.contextSetFill(ctx, fill, fill, fill, 1)
 		ct.contextScaleCTM(ctx, s, s)
-		pos := cgPoint{(x - float64(left)) / s, float64(scratchGlyphSize-h+bottom) / s}
-		ct.fontDrawGlyphs(font, &g, &pos, 1, ctx)
+		e.glyphPos = cgPoint{(x - float64(left)) / s, float64(scratchGlyphSize-h+bottom) / s}
+		ct.fontDrawGlyphs(font, &e.glyphID, &e.glyphPos, 1, ctx)
 		ct.contextRestoreGState(ctx)
 		runtime.KeepAlive(buf)
 		rowBytes := w * bpp
@@ -1687,8 +1694,8 @@ func (e *coreText) glyph(f *Font, id uint32, scale, dx float32, shade Shade, _ b
 	ct.contextSmoothFonts(ctx, smooth)
 	ct.contextSetFill(ctx, fill, fill, fill, 1)
 	ct.contextScaleCTM(ctx, s, s)
-	pos := cgPoint{(x - float64(left)) / s, float64(bottom) / s}
-	ct.fontDrawGlyphs(font, &g, &pos, 1, ctx)
+	e.glyphPos = cgPoint{(x - float64(left)) / s, float64(bottom) / s}
+	ct.fontDrawGlyphs(font, &e.glyphID, &e.glyphPos, 1, ctx)
 	ct.contextRelease(ctx)
 	runtime.KeepAlive(pix)
 	return bitmap{left: left, top: top, w: w, h: h, pix: pix, color: color}
@@ -2157,6 +2164,15 @@ func (e *coreText) close() {
 		release(p)
 		e.styles[i] = 0
 	}
+	if e.maskCtx != 0 {
+		ct.contextRelease(e.maskCtx)
+		e.maskCtx = 0
+	}
+	if e.colorCtx != 0 {
+		ct.contextRelease(e.colorCtx)
+		e.colorCtx = 0
+	}
+	e.maskBuf, e.colorBuf, e.glyphOut = nil, nil, nil
 	release(e.srgb)
 	release(e.italic)
 	e.srgb, e.italic = 0, 0

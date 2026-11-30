@@ -1,6 +1,9 @@
 package text
 
-import "slices"
+import (
+	"cmp"
+	"slices"
+)
 
 // Affinity chooses the preceding or following logical text at a boundary.
 // The two edges can occupy different positions in bidi text or at a wrap.
@@ -119,13 +122,7 @@ func (l *Layout) visualStops(li int) []caretStop {
 		stops = append(stops, caretStop{CaretPosition{line.Start, Downstream}, line.X, 0})
 	}
 	slices.SortStableFunc(stops, func(a, b caretStop) int {
-		if a.x < b.x {
-			return -1
-		}
-		if a.x > b.x {
-			return 1
-		}
-		return 0
+		return cmp.Compare(a.x, b.x)
 	})
 	line.stops = stops
 	return stops
@@ -301,7 +298,7 @@ func (l *Layout) SelectionRanges(a, b CaretPosition) []Range {
 			ranges = append(ranges, Range{line.End, l.Lines[li+1].Start})
 		}
 	}
-	slices.SortFunc(ranges, func(a, b Range) int { return a.Start - b.Start })
+	slices.SortFunc(ranges, func(a, b Range) int { return cmp.Compare(a.Start, b.Start) })
 	out := ranges[:0]
 	for _, r := range ranges {
 		if n := len(out); n > 0 && out[n-1].End >= r.Start {
