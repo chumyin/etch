@@ -1,0 +1,436 @@
+package gpu
+
+import (
+	"sync"
+
+	"github.com/ekesti/etch/internal/platform"
+)
+
+// DefaultImageCacheBudget caps decoded image backing storage at 128 MiB.
+const DefaultImageCacheBudget uint64 = 128 * 1024 * 1024
+
+// ImageFormat describes the channel layout of an ImageCache entry.
+type ImageFormat uint8
+
+const (
+	FormatRGBA8Premul ImageFormat = iota
+	FormatBGRA8Premul
+	FormatA8
+)
+
+// BytesPerPixel returns the pixel stride in bytes for f.
+func (f ImageFormat) BytesPerPixel() int {
+	if f == FormatA8 {
+		return 1
+	}
+	return 4
+}
+
+// ImageEntry holds CPU-retained pixels and lifecycle metadata for an image ID.
+type ImageEntry struct {
+	ID         uint16
+	Width      int
+	Height     int
+	Stride     int
+	Format     ImageFormat
+	Generation uint64
+	LastFrame  uint64
+	Pinned     int32
+	Volatile   bool
+	ByteSize   uint64
+	Pix        []byte
+}
+
+type lruNode struct {
+	entry ImageEntry
+	prev  int32
+	next  int32
+	inUse bool
+}
+
+// ImageCache manages decoded image resources under a bounded byte budget with
+// O(1) LRU tracking, explicit pinning, and residency-aware trimming.
+type ImageCache struct {
+	mu          sync.RWMutex
+	budget      uint64
+	usedBytes   uint64
+	nextGen     uint64
+	evictions   uint64
+	onEvict     func(id uint16, gen uint64)
+	index       map[uint16]int32
+	nodes       []lruNode
+	freeList    []int32
+	head        int32
+	tail        int32
+	volatileAmt uint64
+}
+
+// NewImageCache allocates an ImageCache bounded by budgetBytes (defaults to 128 MiB if <= 0).
+func NewImageCache(budgetBytes uint64) *ImageCache {
+	if budgetBytes == 0 {
+		budgetBytes = DefaultImageCacheBudget
+	}
+	return &ImageCache{
+		budget:  budgetBytes,
+		nextGen: 1,
+		index:   make(map[uint16]int32, 64),
+		head:    -1,
+		tail:    -1,
+	}
+}
+
+// SetOnEvict registers a callback invoked (outside internal locks? No: inside lock?
+// Wait: invoke synchronously on mutation — keep callback lightweight such as setting a dirty bit).
+func (c *ImageCache) SetOnEvict(fn func(id uint16, gen uint64)) {
+	c.mu.Lock()
+	c.onEvict = fn
+	c.mu.Unlock()
+}
+
+// Budget returns the configured maximum cache size in bytes.
+func (c *ImageCache) Budget() uint64 {
+	c.mu.RLock()
+	b := c.budget
+	c.mu.RUnlock()
+	return b
+}
+
+// UsedBytes returns the total pixel bytes currently stored.
+func (c *ImageCache) UsedBytes() uint64 {
+	c.mu.RLock()
+	u := c.usedBytes
+	c.mu.RUnlock()
+	return u
+}
+
+// Evictions returns the cumulative count of evicted entries.
+func (c *ImageCache) Evictions() uint64 {
+	c.mu.RLock()
+	e := c.evictions
+	c.mu.RUnlock()
+	return e
+}
+
+// Len returns the number of resident image entries.
+func (c *ImageCache) Len() int {
+	c.mu.RLock()
+	n := len(c.index)
+	c.mu.RUnlock()
+	return n
+}
+
+// Put inserts or replaces image id, copying pix tightly and bumping Generation.
+// When tight packing shrinks memory or existing capacity suffices, buffers are reused.
+func (c *ImageCache) Put(id uint16, width, height, stride int, format ImageFormat, pix []byte) uint64 {
+	if id == 0 || width <= 0 || height <= 0 {
+		return 0
+	}
+	bpp := format.BytesPerPixel()
+	minStride := width * bpp
+	if stride <= 0 {
+		stride = minStride
+	}
+	if stride < minStride || len(pix) < stride*(height-1)+minStride {
+		return 0
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	gen := c.nextGen
+	c.nextGen++
+	byteSize := uint64(minStride * height)
+
+	var idx int32
+	var ok bool
+	if idx, ok = c.index[id]; ok {
+		n := &c.nodes[idx]
+		c.usedBytes -= n.entry.ByteSize
+		if n.entry.Volatile {
+			c.volatileAmt -= n.entry.ByteSize
+			n.entry.Volatile = false
+		}
+		c.moveToFront(idx)
+	} else {
+		idx = c.allocNode()
+		c.index[id] = idx
+		c.insertFront(idx)
+	}
+
+	e := &c.nodes[idx].entry
+	e.ID = id
+	e.Width = width
+	e.Height = height
+	e.Stride = minStride
+	e.Format = format
+	e.Generation = gen
+	e.ByteSize = byteSize
+	if cap(e.Pix) >= int(byteSize) {
+		e.Pix = e.Pix[:byteSize]
+	} else {
+		e.Pix = make([]byte, byteSize)
+	}
+	if stride == minStride {
+		copy(e.Pix, pix[:byteSize])
+	} else {
+		for y := 0; y < height; y++ {
+			copy(e.Pix[y*minStride:(y+1)*minStride], pix[y*stride:y*stride+minStride])
+		}
+	}
+	c.usedBytes += byteSize
+	c.evictOverflowLocked(id)
+	return gen
+}
+
+// Touch marks id as recently used at frame without mutating pixels.
+func (c *ImageCache) Touch(id uint16, frame uint64) bool {
+	c.mu.Lock()
+	idx, ok := c.index[id]
+	if !ok {
+		c.mu.Unlock()
+		return false
+	}
+	e := &c.nodes[idx].entry
+	e.LastFrame = frame
+	if e.Volatile {
+		e.Volatile = false
+		c.volatileAmt -= e.ByteSize
+	}
+	c.moveToFront(idx)
+	c.mu.Unlock()
+	return true
+}
+
+// Get returns a snapshot copy of the entry metadata (including its backing slice
+// header) and updates LastFrame/LRU position when frame > 0. The returned Pix
+// slice remains valid until the entry is updated or evicted.
+func (c *ImageCache) Get(id uint16, frame uint64) (ImageEntry, bool) {
+	c.mu.RLock()
+	idx, ok := c.index[id]
+	if !ok {
+		c.mu.RUnlock()
+		return ImageEntry{}, false
+	}
+	e := c.nodes[idx].entry
+	c.mu.RUnlock()
+
+	if frame != 0 && (e.LastFrame != frame || e.Volatile) {
+		c.Touch(id, frame)
+		e.LastFrame = frame
+		e.Volatile = false
+	}
+	return e, true
+}
+
+// Pin increments the refcount pin on id so budget trims skip it.
+func (c *ImageCache) Pin(id uint16) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	idx, ok := c.index[id]
+	if !ok {
+		return false
+	}
+	c.nodes[idx].entry.Pinned++
+	if c.nodes[idx].entry.Volatile {
+		c.nodes[idx].entry.Volatile = false
+		c.volatileAmt -= c.nodes[idx].entry.ByteSize
+	}
+	return true
+}
+
+// Unpin decrements the refcount pin on id (clamped at 0).
+func (c *ImageCache) Unpin(id uint16) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	idx, ok := c.index[id]
+	if !ok {
+		return false
+	}
+	if c.nodes[idx].entry.Pinned > 0 {
+		c.nodes[idx].entry.Pinned--
+	}
+	return true
+}
+
+// Delete removes id immediately.
+func (c *ImageCache) Delete(id uint16) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	idx, ok := c.index[id]
+	if !ok {
+		return false
+	}
+	c.removeNodeLocked(idx)
+	return true
+}
+
+// MarkColdVolatile flags unpinned entries untouched for more than maxAge frames
+// as Volatile and returns the count and bytes marked.
+func (c *ImageCache) MarkColdVolatile(curFrame, maxAge uint64) (marked int, bytes uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for cur := c.tail; cur >= 0; cur = c.nodes[cur].prev {
+		e := &c.nodes[cur].entry
+		if e.Pinned > 0 {
+			continue
+		}
+		if curFrame >= e.LastFrame && curFrame-e.LastFrame >= maxAge && !e.Volatile {
+			e.Volatile = true
+			c.volatileAmt += e.ByteSize
+			marked++
+			bytes += e.ByteSize
+		}
+	}
+	return marked, bytes
+}
+
+// TrimTo evicts LRU unpinned entries (preferring volatile entries first) until
+// UsedBytes <= targetBytes or no unpinned entries remain.
+func (c *ImageCache) TrimTo(targetBytes uint64) (evicted int, reclaimed uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.trimToLocked(targetBytes, 0)
+}
+
+// SetResidency applies tiered cache policy:
+//   - Active / Tier1A: keep resident
+//   - Tier1B: mark cold (> 60 frames) entries volatile and trim overflow > 50% budget
+//   - Hidden: mark all unpinned entries volatile and trim to 25% budget
+//   - LowMemory: flush all unpinned entries immediately
+func (c *ImageCache) SetResidency(tier platform.ResidencyTier, curFrame uint64) (evicted int, reclaimed uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	switch tier {
+	case platform.ResidencyActive, platform.ResidencyTier1A:
+		return 0, 0
+	case platform.ResidencyTier1B:
+		for cur := c.tail; cur >= 0; cur = c.nodes[cur].prev {
+			e := &c.nodes[cur].entry
+			if e.Pinned == 0 && !e.Volatile && curFrame >= e.LastFrame && curFrame-e.LastFrame >= 60 {
+				e.Volatile = true
+				c.volatileAmt += e.ByteSize
+			}
+		}
+		return c.trimToLocked(c.budget/2, 0)
+	case platform.ResidencyHidden:
+		for cur := c.tail; cur >= 0; cur = c.nodes[cur].prev {
+			e := &c.nodes[cur].entry
+			if e.Pinned == 0 && !e.Volatile {
+				e.Volatile = true
+				c.volatileAmt += e.ByteSize
+			}
+		}
+		return c.trimToLocked(c.budget/4, 0)
+	case platform.ResidencyLowMemory:
+		return c.trimToLocked(0, 0)
+	default:
+		return 0, 0
+	}
+}
+
+func (c *ImageCache) evictOverflowLocked(keepID uint16) {
+	if c.usedBytes <= c.budget {
+		return
+	}
+	c.trimToLocked(c.budget, keepID)
+}
+
+func (c *ImageCache) trimToLocked(targetBytes uint64, skipID uint16) (evicted int, reclaimed uint64) {
+	// Pass 1: reclaim Volatile unpinned LRU entries first.
+	cur := c.tail
+	for c.usedBytes > targetBytes && cur >= 0 {
+		prev := c.nodes[cur].prev
+		e := &c.nodes[cur].entry
+		if e.ID != skipID && e.Pinned == 0 && e.Volatile {
+			sz := e.ByteSize
+			c.removeNodeLocked(cur)
+			evicted++
+			reclaimed += sz
+		}
+		cur = prev
+	}
+	// Pass 2: reclaim remaining unpinned LRU entries.
+	cur = c.tail
+	for c.usedBytes > targetBytes && cur >= 0 {
+		prev := c.nodes[cur].prev
+		e := &c.nodes[cur].entry
+		if e.ID != skipID && e.Pinned == 0 {
+			sz := e.ByteSize
+			c.removeNodeLocked(cur)
+			evicted++
+			reclaimed += sz
+		}
+		cur = prev
+	}
+	return evicted, reclaimed
+}
+
+func (c *ImageCache) removeNodeLocked(idx int32) {
+	n := &c.nodes[idx]
+	id := n.entry.ID
+	gen := n.entry.Generation
+	sz := n.entry.ByteSize
+	c.usedBytes -= sz
+	if n.entry.Volatile {
+		c.volatileAmt -= sz
+	}
+	c.evictions++
+	delete(c.index, id)
+	c.unlink(idx)
+	n.entry = ImageEntry{}
+	n.inUse = false
+	c.freeList = append(c.freeList, idx)
+	if c.onEvict != nil {
+		c.onEvict(id, gen)
+	}
+}
+
+func (c *ImageCache) allocNode() int32 {
+	if n := len(c.freeList); n > 0 {
+		idx := c.freeList[n-1]
+		c.freeList = c.freeList[:n-1]
+		c.nodes[idx] = lruNode{prev: -1, next: -1, inUse: true}
+		return idx
+	}
+	idx := int32(len(c.nodes))
+	c.nodes = append(c.nodes, lruNode{prev: -1, next: -1, inUse: true})
+	return idx
+}
+
+func (c *ImageCache) insertFront(idx int32) {
+	n := &c.nodes[idx]
+	n.prev = -1
+	n.next = c.head
+	if c.head >= 0 {
+		c.nodes[c.head].prev = idx
+	}
+	c.head = idx
+	if c.tail < 0 {
+		c.tail = idx
+	}
+}
+
+func (c *ImageCache) unlink(idx int32) {
+	n := &c.nodes[idx]
+	if n.prev >= 0 {
+		c.nodes[n.prev].next = n.next
+	} else if c.head == idx {
+		c.head = n.next
+	}
+	if n.next >= 0 {
+		c.nodes[n.next].prev = n.prev
+	} else if c.tail == idx {
+		c.tail = n.prev
+	}
+	n.prev = -1
+	n.next = -1
+}
+
+func (c *ImageCache) moveToFront(idx int32) {
+	if c.head == idx {
+		return
+	}
+	c.unlink(idx)
+	c.insertFront(idx)
+}
