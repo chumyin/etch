@@ -4,6 +4,7 @@ package windows
 
 import (
 	"strings"
+	"sync"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -19,9 +20,11 @@ type mimeExtension struct {
 	ext, contentType, perceived string
 }
 
-// readMIMETypes reads the extensions of HKEY_CLASSES_ROOT that have a
-// type or a kind: hundreds of keys, read as a dialog opens.
-func readMIMETypes() *mimeTypes {
+var readMIMETypes = sync.OnceValue(loadMIMETypes)
+
+// loadMIMETypes reads the extensions of HKEY_CLASSES_ROOT that have a
+// type or a kind: hundreds of keys, cached lazily on first dialog filter use.
+func loadMIMETypes() *mimeTypes {
 	t := &mimeTypes{}
 	root, err := registry.OpenKey(registry.CLASSES_ROOT, "", registry.ENUMERATE_SUB_KEYS)
 	if err != nil {

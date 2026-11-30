@@ -61,8 +61,11 @@ type Backend struct {
 	clipboardChanged func()
 	notifications    map[string]*notification
 
-	themeSource string
-	badge       string
+	themeSource       string
+	darkValid         bool
+	darkValue         bool
+	clipboardWatchGen uint64
+	badge             string
 	hidden      []*window
 	icon        uintptr // default window icon (SetDockIcon)
 
@@ -402,11 +405,14 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 		b.powerMessage(m, wp)
 		return 1, false // TRUE for power broadcasts, and default handling
 	case wmSettingChange:
+		surfaceWheelLinesQueried = false
+		screenSpaceValid = false
 		if preferencesChanged(wp, lp) {
 			b.dropMenuFonts() // the size of text, or the menu font
 		}
 		switch {
 		case lp != 0 && wstr(lp) == settingImmersiveColorSet:
+			b.darkValid = false
 			b.applyTheme()
 			b.h.ThemeChanged()
 			b.traysAppearance()
@@ -414,10 +420,12 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 			// The display languages or the regional formats.
 			b.h.LocaleChanged()
 		case preferencesChanged(wp, lp):
+			b.darkValid = false
 			b.h.ThemeChanged()
 		}
 		return 0, false
 	case wmDisplayChange:
+		screenSpaceValid = false
 		b.h.DisplaysChanged()
 		return 0, false
 	case wmTimer:

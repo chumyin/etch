@@ -68,6 +68,7 @@ type window struct {
 	overlay bool
 
 	closed    bool
+	appHid    bool
 	keepAbove bool
 	// ignoreMouse passes pointer events through the window to whatever is
 	// beneath it (SetIgnoreMouseEvents), and inputRegion through all of
@@ -603,6 +604,7 @@ func (w *window) ShowInactive() {
 // its frame asked for stays shown.
 func (w *window) willShow() {
 	w.hiding = false
+	w.appHid = false
 	if gtkWidgetGetVisible(w.win) {
 		return
 	}

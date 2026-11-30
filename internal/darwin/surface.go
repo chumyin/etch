@@ -133,6 +133,7 @@ func armPass() {
 type surface struct {
 	w        *window
 	view     id
+	metal    id
 	tracking id
 	link     id // CADisplayLink (macOS 14), nil before
 	// The display link runs while frames follow each other (linkRunning),
@@ -493,10 +494,14 @@ func (s *surface) presentsWithTransaction() bool {
 
 // metalLayer returns the GPU renderer's CAMetalLayer, or nil without one.
 func (s *surface) metalLayer() id {
+	if s.metal != 0 {
+		return s.metal
+	}
 	sublayers := send(send(s.view, "layer"), "sublayers")
 	metalLayer := uintptr(class("CAMetalLayer"))
 	for i := range sendInt(sublayers, "count") {
 		if l := send(sublayers, "objectAtIndex:", uintptr(i)); sendBool(l, "isKindOfClass:", metalLayer) {
+			s.metal = l
 			return l
 		}
 	}
@@ -541,10 +546,11 @@ func (s *surface) WideGamut() bool {
 }
 
 func (s *surface) PresentPixels(pix []byte, stride, width, height int) {
-	if len(pix) < stride*height || width == 0 || height == 0 {
+	if width <= 0 || height <= 0 || stride < width*4 || len(pix) < stride*(height-1)+width*4 {
 		return
 	}
-	data, _, _ := purego.SyscallN(cfDataCreate, 0, uintptr(unsafe.Pointer(&pix[0])), uintptr(stride*height))
+	n := min(len(pix), stride*height)
+	data, _, _ := purego.SyscallN(cfDataCreate, 0, uintptr(unsafe.Pointer(&pix[0])), uintptr(n))
 	provider, _, _ := purego.SyscallN(cgProviderCreate, data)
 	const bitmapInfo = 2 | 2<<12 // premultiplied alpha first, 32-bit little endian: BGRA
 	img, _, _ := purego.SyscallN(cgImageCreate, uintptr(width), uintptr(height), 8, 32, uintptr(stride), cgColorSpaceSRGB, bitmapInfo, provider, 0, 0, 0)

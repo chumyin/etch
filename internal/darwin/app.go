@@ -407,6 +407,7 @@ func registerAppDelegate() {
 			}
 		}),
 		method("screensChanged:", func(self id, _ objc.SEL, n id) {
+			primaryScreenHeightCache.bits.Store(0)
 			theBackend.h.DisplaysChanged()
 		}),
 		method("preferencesChanged:", func(self id, _ objc.SEL, n id) {

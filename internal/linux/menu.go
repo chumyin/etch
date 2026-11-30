@@ -574,8 +574,9 @@ type tray struct {
 	ind     ptr
 	menu    ptr
 	owner   int
-	iconDir string
-	icons   int
+	iconDir  string
+	iconFile string
+	icons    int
 	// activate is the handler of the "activate" signal, 0 while the icon
 	// does not answer activation.
 	activate uint64
@@ -674,7 +675,11 @@ func (t *tray) SetImage(data []byte, template bool) error {
 	if err := os.WriteFile(file, img, 0o644); err != nil {
 		return err
 	}
-	appIndicatorSetIconFull(t.ind, cs(file), cs(""))
+	appIndicatorSetIconFull(t.ind, cs(file), csConst(""))
+	if t.iconFile != "" {
+		_ = os.Remove(t.iconFile)
+	}
+	t.iconFile = file
 	t.image, t.template = data, template
 	return nil
 }

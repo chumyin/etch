@@ -229,6 +229,7 @@ func (s *surface) touchCaptureLost(wp uintptr) bool {
 	if !s.touch.Holds(id) {
 		return false
 	}
+	s.send(platform.SurfaceEvent{Kind: platform.TouchCancel, ID: uint64(id)})
 	s.sendTouch(s.touch.End(id, 0, 0, 0, true), 0, 0)
 	return true
 }

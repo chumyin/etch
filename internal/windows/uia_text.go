@@ -34,8 +34,9 @@ var (
 	textRangeVtbl []uintptr
 	eInvalidArg   = uintptr(0x80070057)
 	textRangesMu  sync.Mutex
-	// textRanges keeps the ranges COM holds alive.
-	textRanges = map[*textRange]bool{}
+	// textRanges keeps the ranges COM holds alive, keyed by COM address so
+	// foreign pointers can be rejected without converting them to *textRange.
+	textRanges = map[uintptr]*textRange{}
 )
 
 // TextUnit and TextPatternRangeEndpoint.
@@ -80,7 +81,7 @@ func newTextRange(e *uiaElement, start, end int) *textRange {
 	r.refs.Store(1)
 	r.clamp()
 	textRangesMu.Lock()
-	textRanges[r] = true
+	textRanges[r.ptr()] = r
 	textRangesMu.Unlock()
 	e.addRef()
 	return r
@@ -96,7 +97,7 @@ func (r *textRange) release() int32 {
 	n := r.refs.Add(-1)
 	if n == 0 {
 		textRangesMu.Lock()
-		delete(textRanges, r)
+		delete(textRanges, r.ptr())
 		textRangesMu.Unlock()
 		r.e.release()
 	}
@@ -494,13 +495,13 @@ func initTextRanges() {
 		if p == 0 {
 			return nil
 		}
-		r := rangeOf(p)
 		textRangesMu.Lock()
-		ok := textRanges[r]
+		r := textRanges[p]
 		textRangesMu.Unlock()
-		if !ok {
+		if r == nil || r.e.dead {
 			return nil
 		}
+		r.clamp()
 		return r
 	}
 	endpoint := func(r *textRange, end uintptr) int {
@@ -668,7 +669,14 @@ func initTextRanges() {
 		cb(func(this, p uintptr) uintptr { // GetEnclosingElement
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
-			return out(p, rangeOf(this).e, ifaceSimple)
+			r, hr := live(this)
+			if r == nil {
+				if p != 0 {
+					*(*uintptr)(native(p)) = 0
+				}
+				return hr
+			}
+			return out(p, r.e, ifaceSimple)
 		}),
 		cb(func(this, maxLength, p uintptr) uintptr { // GetText
 			uiaMu.Lock()
@@ -740,7 +748,11 @@ func initTextRanges() {
 		cb(func(this, ep, q, qep uintptr) uintptr { // MoveEndpointByRange
 			uiaMu.Lock()
 			defer uiaMu.Unlock()
-			r, o := rangeOf(this), other(q)
+			r, hr := live(this)
+			if r == nil {
+				return hr
+			}
+			o := other(q)
 			if o == nil {
 				return eInvalidArg
 			}

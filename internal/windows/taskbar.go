@@ -100,7 +100,8 @@ func (w *window) applyProgress(tl uintptr) {
 	comCall(tl, tbSetProgressState, w.hwnd, flags)
 	if flags != tbpfNoProgress && flags != tbpfIndeterminate {
 		const total = 10000
-		comCall(tl, tbSetProgressValue, w.hwnd, uintptr(w.progress.value*total), total)
+		pct := min(max(w.progress.value, 0), 1)
+		comCall(tl, tbSetProgressValue, w.hwnd, uintptr(pct*total), total)
 	}
 }
 

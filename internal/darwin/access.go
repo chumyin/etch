@@ -1188,92 +1188,96 @@ func registerAccessClass() {
 			if el == nil {
 				return names
 			}
+			m := autorelease(send(names, "mutableCopy"))
+			addAttr := func(s string) { sendSel1(m, sel("addObject:"), uintptr(cachedNSString(s))) }
+			addAttrUnique := func(s string) {
+				a := uintptr(cachedNSString(s))
+				if byte(sendSel1(m, sel("containsObject:"), a)) == 0 {
+					sendSel1(m, sel("addObject:"), a)
+				}
+			}
 			if el.node.States&platform.AccessInvalid != 0 {
-				names = send(names, "arrayByAddingObject:", uintptr(nsString("AXInvalid")))
+				addAttr("AXInvalid")
 			}
 			// The elements holding its error, as WebKit's say
 			// aria-errormessage.
 			if errorMessages(el.node) {
-				names = send(names, "arrayByAddingObject:", uintptr(nsString("AXErrorMessageElements")))
+				addAttr("AXErrorMessageElements")
 			}
 			if menuItem(el.node.Role) {
-				names = send(names, "arrayByAddingObject:", uintptr(nsString("AXMenuItemMarkChar")))
+				addAttr("AXMenuItemMarkChar")
 			}
 			// The kind of popup the element opens, as WebKit's say
 			// aria-haspopup.
 			if el.node.HasPopup != platform.PopupNone {
-				names = send(names, "arrayByAddingObject:", uintptr(nsString("AXPopupValue")))
+				addAttr("AXPopupValue")
 			}
-			names = send(names, "arrayByAddingObject:", uintptr(nsString("AXElementBusy")))
+			addAttr("AXElementBusy")
 			// Whether it can be used: the older API does not list or answer
 			// AXEnabled for what setAccessibilityEnabled: set, and VoiceOver
 			// would read every disabled control as available.
-			names = send(names, "arrayByAddingObject:", uintptr(nsString("AXEnabled")))
+			addAttr("AXEnabled")
 			// Where a cell is and whether it is chosen, and the cells a
 			// table has chosen, which AppKit's names of an AXCell and an
 			// AXTable leave out though their setters are called.
-			var more []string
 			switch r := el.node.Role; {
 			case cell(r):
-				more = []string{"AXRowIndexRange", "AXColumnIndexRange"}
+				addAttrUnique("AXRowIndexRange")
+				addAttrUnique("AXColumnIndexRange")
 				if chooses(el.node) {
-					more = append(more, "AXSelected")
+					addAttrUnique("AXSelected")
 				}
 				if el.header != 0 {
-					more = append(more, "AXColumnHeaderUIElements")
+					addAttrUnique("AXColumnHeaderUIElements")
 				}
 				if r != platform.RoleCell {
-					more = append(more, "AXSortDirection") // as WebKit's headers
+					addAttrUnique("AXSortDirection") // as WebKit's headers
 				}
 			case r.Tabular():
-				more = []string{"AXSelectedRows", "AXSelectedCells"}
+				addAttrUnique("AXSelectedRows")
+				addAttrUnique("AXSelectedCells")
 				if el.headers != nil {
-					more = append(more, "AXColumnHeaderUIElements")
+					addAttrUnique("AXColumnHeaderUIElements")
 				}
 			}
 			if roleDescription(el.node) != "" {
-				more = append(more, "AXRoleDescription")
+				addAttrUnique("AXRoleDescription")
 			}
 			// What describes it (Description, DescribedBy, ErrorMessage),
 			// which the older API neither lists nor answers for what
 			// setAccessibilityHelp: set, as it does AXEnabled.
 			if el.node.Description != "" {
-				more = append(more, "AXHelp")
-			}
-			for _, name := range more {
-				if a := nsString(name); !sendBool(names, "containsObject:", uintptr(a)) {
-					names = send(names, "arrayByAddingObject:", uintptr(a))
-				}
+				addAttrUnique("AXHelp")
 			}
 			if el.node.Current != platform.CurrentNone {
-				names = send(names, "arrayByAddingObject:", uintptr(nsString("AXARIACurrent")))
+				addAttr("AXARIACurrent")
 			}
 			if el.node.AutoComplete != platform.AutoCompleteNone {
-				names = send(names, "arrayByAddingObject:", uintptr(nsString("AXAutocompleteValue")))
+				addAttr("AXAutocompleteValue")
 			}
 			// How a live region is read, as WebKit's say aria-live,
 			// aria-atomic and aria-relevant.
 			if live, _ := el.node.Role.Live(); live != "" {
-				for _, name := range []string{"AXARIALive", "AXARIAAtomic", "AXARIARelevant"} {
-					names = send(names, "arrayByAddingObject:", uintptr(nsString(name)))
-				}
+				addAttr("AXARIALive")
+				addAttr("AXARIAAtomic")
+				addAttr("AXARIARelevant")
 			}
 			if valueText(el.node) {
-				names = send(names, "arrayByAddingObject:", uintptr(nsString("AXValueDescription")))
+				addAttr("AXValueDescription")
 			}
 			// The keys that press or focus it, as WebKit's elements say
 			// aria-keyshortcuts.
 			if el.node.KeyShortcuts != "" {
-				names = send(names, "arrayByAddingObject:", uintptr(nsString("AXKeyShortcutsValue")))
+				addAttr("AXKeyShortcutsValue")
 			}
 			// The size of a grid, and the place of its rows and cells, as
 			// WebKit's say aria-rowcount and the like.
 			for _, attr := range ariaGridAttrs {
 				if el.ariaGrid(attr) > 0 {
-					names = send(names, "arrayByAddingObject:", uintptr(nsString(attr)))
+					addAttr(attr)
 				}
 			}
-			return names
+			return m
 		}),
 		method("accessibilityAttributeValue:", func(self id, cmd objc.SEL, attr id) id {
 			if el := b().accessElementOf(self); el != nil {

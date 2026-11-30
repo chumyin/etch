@@ -69,6 +69,7 @@ type Backend struct {
 	// waylandSurface returns a GdkWindow's wl_surface on Wayland
 	// (gdk_wayland_window_get_wl_surface; see damageGLPaint).
 	waylandSurface func(window ptr) ptr
+	hidden         bool
 	// waylandExportHandle and waylandUnexportHandle export a GdkWindow's
 	// xdg-foreign handle on Wayland for desktop portal parent_window IDs.
 	waylandExportHandle   func(window, cb, data, destroy ptr) bool
@@ -311,18 +312,26 @@ func (a appController) Activate() {
 }
 
 func (a appController) Hide() {
+	a.b.hidden = true
 	for _, w := range a.b.windows {
-		gtkWidgetHide(w.win)
+		if !w.closed && w.IsVisible() {
+			w.appHid = true
+			w.Hide()
+		}
 	}
 }
 
 func (a appController) Unhide() {
+	a.b.hidden = false
 	for _, w := range a.b.windows {
-		gtkWidgetShow(w.win)
+		if !w.closed && w.appHid {
+			w.willShow()
+			gtkWidgetShow(w.win)
+		}
 	}
 }
 
-func (a appController) IsHidden() bool { return false }
+func (a appController) IsHidden() bool { return a.b.hidden }
 
 // IsActive reports whether a window of the app has the keyboard.
 func (a appController) IsActive() bool {

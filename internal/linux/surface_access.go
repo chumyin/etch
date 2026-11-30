@@ -345,17 +345,22 @@ const accessLeaseTTL = 5 * time.Second
 
 // accessTree is what assistive technology sees of a surface.
 type accessTree struct {
-	s         *surface
-	root      ptr // the surface's accessible
-	nodes     map[uint64]*accessNode
-	top       []*accessNode
-	focus     uint64
-	quiet     bool // building the tree assistive technology asked for
-	on        bool
-	dead      bool
-	lastQuery time.Time
-	timer     *time.Timer
-	now       func() time.Time
+	s          *surface
+	root       ptr // the surface's accessible
+	nodes      map[uint64]*accessNode
+	spareNodes map[uint64]*accessNode
+	listBuf    []*accessNode
+	prevBuf    []platform.AccessNode
+	freshBuf   []bool
+	oldKids    map[*accessNode][]*accessNode
+	top        []*accessNode
+	focus      uint64
+	quiet      bool // building the tree assistive technology asked for
+	on         bool
+	dead       bool
+	lastQuery  time.Time
+	timer      *time.Timer
+	now        func() time.Time
 }
 
 func (t *accessTree) nowTime() time.Time {
@@ -396,6 +401,14 @@ func (t *accessTree) scheduleRetire(d time.Duration) {
 	})
 }
 
+func (t *accessTree) releaseAll() {
+	for _, an := range t.nodes {
+		an.release()
+	}
+	t.nodes, t.spareNodes, t.top = nil, nil, nil
+	t.listBuf, t.prevBuf, t.freshBuf, t.oldKids = nil, nil, nil, nil
+}
+
 func (t *accessTree) maybeRetire() bool {
 	if !t.on || t.dead || t.s == nil || (t.s.w != nil && t.s.w.closed) {
 		return false
@@ -407,10 +420,7 @@ func (t *accessTree) maybeRetire() bool {
 	t.stopTimer()
 	delete(surfaceTrees, t.s)
 	delete(accessTrees, t.root)
-	for _, an := range t.nodes {
-		an.release()
-	}
-	t.nodes, t.top = nil, nil
+	t.releaseAll()
 	t.s.send(platform.SurfaceEvent{Kind: platform.AccessibilityOff})
 	return true
 }
@@ -520,10 +530,7 @@ func (s *surface) destroyAccess() {
 	t.stopTimer()
 	delete(surfaceTrees, s)
 	delete(accessTrees, t.root)
-	for _, an := range t.nodes {
-		an.release()
-	}
-	t.nodes, t.top = nil, nil
+	t.releaseAll()
 }
 
 // release lets go of a node that left the tree.
@@ -570,12 +577,35 @@ func (an *accessNode) role() int32 {
 
 func (t *accessTree) update(tree *platform.AccessTree) {
 	notify := !t.quiet
+	nNodes := len(tree.Nodes)
 	old := t.nodes
-	t.nodes = make(map[uint64]*accessNode, len(tree.Nodes))
-	list := make([]*accessNode, len(tree.Nodes))
-	prev := make([]platform.AccessNode, len(tree.Nodes))
-	fresh := make([]bool, len(tree.Nodes))
-	oldKids := map[*accessNode][]*accessNode{nil: t.top}
+	next := t.spareNodes
+	if next == nil {
+		next = make(map[uint64]*accessNode, nNodes)
+	} else {
+		clear(next)
+	}
+	t.nodes = next
+	if cap(t.listBuf) < nNodes {
+		t.listBuf = make([]*accessNode, nNodes)
+	}
+	list := t.listBuf[:nNodes]
+	if cap(t.prevBuf) < nNodes {
+		t.prevBuf = make([]platform.AccessNode, nNodes)
+	}
+	prev := t.prevBuf[:nNodes]
+	if cap(t.freshBuf) < nNodes {
+		t.freshBuf = make([]bool, nNodes)
+	}
+	fresh := t.freshBuf[:nNodes]
+	clear(fresh)
+	if t.oldKids == nil {
+		t.oldKids = make(map[*accessNode][]*accessNode)
+	} else {
+		clear(t.oldKids)
+	}
+	oldKids := t.oldKids
+	oldKids[nil] = t.top
 	for i, n := range tree.Nodes {
 		typ := accessType(n)
 		an := old[n.ID]
@@ -592,7 +622,7 @@ func (t *accessTree) update(tree *platform.AccessTree) {
 		t.nodes[n.ID] = an
 		list[i] = an
 	}
-	t.top = nil
+	t.top = t.top[:0]
 	for i, an := range list {
 		parent, parentObj := (*accessNode)(nil), t.root
 		if an.n.Parent >= 0 {
@@ -660,6 +690,11 @@ func (t *accessTree) update(tree *platform.AccessTree) {
 	for _, an := range old {
 		an.release()
 	}
+	clear(old)
+	t.spareNodes = old
+	clear(oldKids)
+	clear(prev)
+	clear(list)
 	if focus := tree.Focus; focus != t.focus {
 		if an := t.nodes[t.focus]; an != nil && notify {
 			atkObjectNotifyStateChange(an.obj, uint64(atkStates.focused), false)

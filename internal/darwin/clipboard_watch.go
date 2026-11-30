@@ -39,6 +39,11 @@ func (clipboard) WatchChanges(changed func()) (func(), error) {
 				}),
 			})
 		})
+		if old := w.timer; old != 0 {
+			w.timer = 0
+			send(old, "invalidate")
+			release(old)
+		}
 		w.change = sendInt(pasteboard(), "changeCount")
 		w.notify = changed
 		observer := alloc("EtchClipboardObserver")

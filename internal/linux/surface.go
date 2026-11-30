@@ -568,7 +568,7 @@ func (s *surface) PresentPixels(pix []byte, stride, width, height int) {
 		s.queueDraw()
 		return
 	}
-	if len(pix) < stride*height || width == 0 || height == 0 {
+	if width <= 0 || height <= 0 || stride < width*4 || len(pix) < stride*(height-1)+width*4 {
 		return
 	}
 	const formatARGB32, operatorSource, operatorOver = 0, 1, 2 // premultiplied, native endian: BGRA

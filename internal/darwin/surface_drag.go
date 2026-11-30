@@ -148,7 +148,9 @@ func macFormat(t string) transfer.Format {
 		ut := send(cls, "typeWithIdentifier:", uintptr(nsString(t)))
 		if ut != 0 {
 			if mime := goString(send(ut, "preferredMIMEType")); mime != "" {
-				return transfer.Format(mime)
+				f := transfer.Format(mime)
+				macDragFormats[t] = f
+				return f
 			}
 		}
 	}

@@ -12,6 +12,8 @@ type screenDisplay struct {
 	bounds, work platform.Rect
 	dpi          int
 	handle       uintptr
+	label        string
+	primary      bool
 }
 
 // dipSpace places the displays in one space of DIPs, the public API's
@@ -193,7 +195,11 @@ func byOverlap(r platform.Rect, n int, bounds func(int) platform.Rect) []int {
 		i              int
 		area, distance int64
 	}
-	ranks := make([]rank, n)
+	var ranksBuf [4]rank
+	ranks := ranksBuf[:0]
+	if n > len(ranksBuf) {
+		ranks = make([]rank, 0, n)
+	}
 	for i := range n {
 		b := bounds(i)
 		w := min(r.X+r.Width, b.X+b.Width) - max(r.X, b.X)
@@ -205,7 +211,7 @@ func byOverlap(r platform.Rect, n int, bounds func(int) platform.Rect) []int {
 			dx, dy := int64(max(0, -w)), int64(max(0, -h))
 			k.distance = dx*dx + dy*dy
 		}
-		ranks[i] = k
+		ranks = append(ranks, k)
 	}
 	// Insertion sort: there are a few displays, and ties keep the
 	// system's order.

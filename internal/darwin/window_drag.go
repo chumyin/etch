@@ -233,6 +233,7 @@ func watchWindowDrags() {
 		return ev
 	})
 	dragMonitor = retain(send(class("NSEvent"), "addLocalMonitorForEventsMatchingMask:handler:", mask, uintptr(blk)))
+	blk.Release()
 }
 
 // eventPoint returns where a mouse event happened, in the display space

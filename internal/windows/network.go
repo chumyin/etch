@@ -3,6 +3,7 @@
 package windows
 
 import (
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -75,9 +76,10 @@ func networkStatus(h nlNetworkConnectivityHint) platform.NetworkStatus {
 	}
 }
 
-// networkHandle is the registration of the hint's changes, which lives
-// as long as the app.
-var networkHandle uintptr
+var (
+	networkWatchOnce sync.Once
+	networkHandle    uintptr
+)
 
 // Watch asks to be told when the connectivity hint changes. The core calls
 // it once, after the application window exists.
@@ -85,13 +87,15 @@ func (n network) Watch() {
 	if !has(procNotifyNetworkConnectivityHintChange) {
 		return
 	}
-	// The callback runs on a thread of the system's, so it only posts to
-	// the application window, and the main thread reads the hint again.
-	// Its second parameter is the hint by value, which amd64 passes as a
-	// pointer and arm64 in two registers, so it is not read.
-	cb := syscall.NewCallback(func(ctx, hint uintptr) uintptr {
-		postMessage(n.b.appHwnd, wmAppNetwork, 0, 0)
-		return 0
+	networkWatchOnce.Do(func() {
+		// The callback runs on a thread of the system's, so it only posts to
+		// the application window, and the main thread reads the hint again.
+		// Its second parameter is the hint by value, which amd64 passes as a
+		// pointer and arm64 in two registers, so it is not read.
+		cb := syscall.NewCallback(func(ctx, hint uintptr) uintptr {
+			postMessage(n.b.appHwnd, wmAppNetwork, 0, 0)
+			return 0
+		})
+		procNotifyNetworkConnectivityHintChange.Call(cb, 0, 0, uintptr(unsafe.Pointer(&networkHandle)))
 	})
-	procNotifyNetworkConnectivityHintChange.Call(cb, 0, 0, uintptr(unsafe.Pointer(&networkHandle)))
 }

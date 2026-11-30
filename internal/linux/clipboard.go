@@ -24,6 +24,7 @@ var (
 	gtkClipboardCurrent                                *gtkClipboardSource
 	clipboardID                                        ptr
 	clipboardGeneration                                uint64
+	clipboardWatchGen                                  uint64
 	clipboardConnected                                 bool
 	clipboardChanged                                   func()
 )
@@ -98,8 +99,14 @@ func (clipboard) WatchChanges(changed func()) (func(), error) {
 	// This signal is already needed to detect ownership changes during
 	// reads. Removing the watch leaves that lightweight guard connected.
 	clip()
+	clipboardWatchGen++
+	gen := clipboardWatchGen
 	clipboardChanged = changed
-	return func() { clipboardChanged = nil }, nil
+	return func() {
+		if clipboardWatchGen == gen {
+			clipboardChanged = nil
+		}
+	}, nil
 }
 
 func (s *gtkClipboardSource) release() {

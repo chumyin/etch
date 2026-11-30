@@ -567,7 +567,7 @@ func (s *surface) fillUnder() {
 }
 
 func (s *surface) PresentPixels(pix []byte, stride, width, height int) {
-	if len(pix) < stride*height || width == 0 || height == 0 {
+	if width <= 0 || height <= 0 || stride < width*4 || len(pix) < stride*(height-1)+width*4 {
 		return
 	}
 	if s.viaComposition() {
@@ -884,7 +884,6 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 	case wmPointerCaptureChanged:
 		// A finger another window took: its touch ends there, and the
 		// gesture's with no tap.
-		s.send(platform.SurfaceEvent{Kind: platform.TouchCancel, ID: uint64(loword(wp))})
 		if s.touchCaptureLost(wp) {
 			return 0, true
 		}
@@ -1093,8 +1092,10 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			s.send(platform.SurfaceEvent{Kind: platform.TextInput, Text: string(r)})
 			return 0, true
 		case c < 0x20 || c == 0x7F:
+			s.high = 0
 			return 0, true // control characters come as keys
 		}
+		s.high = 0
 		s.send(platform.SurfaceEvent{Kind: platform.TextInput, Text: string(rune(c))})
 		return 0, true
 	case wmImeSetContext:

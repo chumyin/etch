@@ -45,3 +45,16 @@ func TestAccessDeltaApply(t *testing.T) {
 		t.Fatalf("unexpected pruned tree: %+v", pruned)
 	}
 }
+
+func TestAccessDeltaApplyBreaksCycles(t *testing.T) {
+	cyclic := (&AccessDelta{
+		Upserts: []AccessNode{
+			{ID: 1, ParentID: 2, Role: RoleGroup, Label: "A"},
+			{ID: 2, ParentID: 1, Role: RoleGroup, Label: "B"},
+			{ID: 3, ParentID: 0, Role: RoleButton, Label: "OK"},
+		},
+	}).Apply(nil)
+	if len(cyclic.Nodes) != 3 {
+		t.Fatalf("cyclic Apply returned %d nodes, want 3", len(cyclic.Nodes))
+	}
+}

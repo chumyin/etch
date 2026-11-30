@@ -53,8 +53,14 @@ func imageHint(image []byte) ptr {
 	}
 	defer gObjectUnref(pix)
 	w, h := gdkPixbufGetWidth(pix), gdkPixbufGetHeight(pix)
+	if w <= 0 || h <= 0 {
+		return 0
+	}
 	if w > notifyImageBox || h > notifyImageBox {
 		fw, fh := platform.FitIcon(int(w), int(h), notifyImageBox)
+		if fw <= 0 || fh <= 0 {
+			return 0
+		}
 		const interpHyper = 3 // GDK_INTERP_HYPER, the finest when shrinking
 		scaled := gdkPixbufScaleSimple(pix, int32(fw), int32(fh), interpHyper)
 		if scaled == 0 {
@@ -65,7 +71,10 @@ func imageHint(image []byte) ptr {
 	}
 	stride, bits, channels := gdkPixbufGetRowstride(pix), gdkPixbufGetBitsPerSample(pix), gdkPixbufGetNChannels(pix)
 	n := (h-1)*stride + w*((channels*bits+7)/8)
-	data := gVariantNewFixedArray(cs("y"), gdkPixbufGetPixels(pix), uintptr(n), 1)
+	if n <= 0 {
+		return 0
+	}
+	data := gVariantNewFixedArray(csConst("y"), gdkPixbufGetPixels(pix), uintptr(n), 1)
 	value := tuple(
 		gVariantNewInt32(w),
 		gVariantNewInt32(h),
@@ -75,5 +84,5 @@ func imageHint(image []byte) ptr {
 		gVariantNewInt32(channels),
 		data,
 	)
-	return gVariantNewDictEntry(gVariantNewString(cs("image-data")), gVariantNewVariant(value))
+	return gVariantNewDictEntry(gVariantNewString(csConst("image-data")), gVariantNewVariant(value))
 }

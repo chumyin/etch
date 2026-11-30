@@ -249,11 +249,13 @@ func sendSel0(obj id, s objc.SEL) id {
 	return id(r)
 }
 
+//go:uintptrescapes
 func sendSel1(obj id, s objc.SEL, a0 uintptr) id {
 	r, _, _ := purego.SyscallN(msgSendAddr, uintptr(obj), uintptr(s), a0)
 	return id(r)
 }
 
+//go:uintptrescapes
 func sendSel2(obj id, s objc.SEL, a0, a1 uintptr) id {
 	r, _, _ := purego.SyscallN(msgSendAddr, uintptr(obj), uintptr(s), a0, a1)
 	return id(r)

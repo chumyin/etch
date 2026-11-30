@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -25,6 +26,30 @@ func cs(s string) *byte {
 	b := make([]byte, len(s)+1)
 	copy(b, s)
 	return &b[0]
+}
+
+var (
+	constCSMu sync.RWMutex
+	constCS   = map[string]*byte{}
+)
+
+// csConst returns a permanently cached NUL-terminated pointer for fixed literal keys.
+func csConst(s string) *byte {
+	constCSMu.RLock()
+	p := constCS[s]
+	constCSMu.RUnlock()
+	if p != nil {
+		return p
+	}
+	p = cs(s)
+	constCSMu.Lock()
+	if existing := constCS[s]; existing != nil {
+		constCSMu.Unlock()
+		return existing
+	}
+	constCS[s] = p
+	constCSMu.Unlock()
+	return p
 }
 
 // optCS is cs that maps "" to NULL.

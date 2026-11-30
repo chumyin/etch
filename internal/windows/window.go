@@ -521,6 +521,7 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 		}
 		return 0, true
 	case wmDpiChanged:
+		screenSpaceValid = false
 		r := (*rect)(native(lp))
 		if w.placing != nil {
 			r = w.placing

@@ -371,6 +371,7 @@ func setupFileDialog(dlg uintptr, opts uint32, title, button, nameLabel, default
 	}
 	if len(specs) > 0 {
 		comCall(dlg, fdSetFileTypes, uintptr(len(specs)), uintptr(unsafe.Pointer(&specs[0])))
+		runtime.KeepAlive(specs)
 	}
 }
 

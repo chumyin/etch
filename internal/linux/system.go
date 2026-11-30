@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -27,8 +28,16 @@ var (
 	cbNetworkChanged  ptr
 )
 
+var (
+	dcCacheValid bool
+	dcCache      platform.DoubleClick
+)
+
 func initSystemCallbacks() {
-	cbThemeChanged = purego.NewCallback(func(a, b, data ptr) { theBackend.h.ThemeChanged() })
+	cbThemeChanged = purego.NewCallback(func(a, b, data ptr) {
+		dcCacheValid = false
+		theBackend.h.ThemeChanged()
+	})
 	cbMonitorsChanged = purego.NewCallback(func(display, monitor, data ptr) { theBackend.h.DisplaysChanged() })
 	cbPortalSignal = purego.NewCallback(portalSignal)
 	cbPowerSignal = purego.NewCallback(func(conn, sender, path, iface, signal, params, data ptr) {
@@ -267,7 +276,7 @@ func (screen) Displays() []platform.Display {
 		gdkMonitorGetGeometry(m, &geo)
 		gdkMonitorGetWorkarea(m, &work)
 		out = append(out, platform.Display{
-			ID:          int64(i),
+			ID:          int64(m),
 			Label:       goStr(gdkMonitorGetModel(m)),
 			Bounds:      platform.Rect{X: int(geo.X), Y: int(geo.Y), Width: int(geo.Width), Height: int(geo.Height)},
 			WorkArea:    platform.Rect{X: int(work.X), Y: int(work.Y), Width: int(work.Width), Height: int(work.Height)},
@@ -337,28 +346,38 @@ func (theme) FontRendering() platform.FontRendering {
 	return r
 }
 
+var (
+	pangoFontOnce       sync.Once
+	pangoFontFromString func(s *byte) ptr
+	pangoFontGetFamily  func(d ptr) ptr
+	pangoFontFree       func(d ptr)
+	pangoFontReady      bool
+)
+
 // UIFont returns the family of the font GTK apps show their interface
 // in, gtk-font-name, such as "Cantarell 11" on GNOME, which the desktop's
 // settings daemon or settings.ini gives; fontconfig knows only a default
 // sans-serif.
 func (theme) UIFont() string {
-	spec := gObjectGetStr(gtkSettingsGetDefault(), cs("gtk-font-name"))
+	spec := gObjectGetStr(gtkSettingsGetDefault(), csConst("gtk-font-name"))
 	if spec == "" {
 		return ""
 	}
-	var (
-		fromString func(s *byte) ptr
-		getFamily  func(d ptr) ptr
-		free       func(d ptr)
-	)
-	pango, err := open("libpango-1.0.so.0")
-	if err != nil || !bind(pango, &fromString, "pango_font_description_from_string") ||
-		!bind(pango, &getFamily, "pango_font_description_get_family") || !bind(pango, &free, "pango_font_description_free") {
+	pangoFontOnce.Do(func() {
+		pango, err := open("libpango-1.0.so.0")
+		if err != nil {
+			return
+		}
+		pangoFontReady = bind(pango, &pangoFontFromString, "pango_font_description_from_string") &&
+			bind(pango, &pangoFontGetFamily, "pango_font_description_get_family") &&
+			bind(pango, &pangoFontFree, "pango_font_description_free")
+	})
+	if !pangoFontReady {
 		return ""
 	}
-	desc := fromString(cs(spec))
-	defer free(desc)
-	return goStr(getFamily(desc))
+	desc := pangoFontFromString(cs(spec))
+	defer pangoFontFree(desc)
+	return goStr(pangoFontGetFamily(desc))
 }
 
 // portalColorScheme reads the desktop wide preference (1 = dark, 2 =
@@ -386,14 +405,19 @@ func portalColorScheme() (uint32, bool) {
 }
 
 // doubleClick reads the double click as GTK's settings have it from the
-// desktop.
+// desktop, cached until GTK settings change.
 func doubleClick() platform.DoubleClick {
+	if dcCacheValid {
+		return dcCache
+	}
 	ms, distance := int32(400), int32(5) // GTK's defaults
 	if settings := gtkSettingsGetDefault(); settings != 0 {
-		ms = gObjectGetInt(settings, cs("gtk-double-click-time"), ms)
-		distance = gObjectGetInt(settings, cs("gtk-double-click-distance"), distance)
+		ms = gObjectGetInt(settings, csConst("gtk-double-click-time"), ms)
+		distance = gObjectGetInt(settings, csConst("gtk-double-click-distance"), distance)
 	}
-	return platform.DoubleClick{Time: time.Duration(ms) * time.Millisecond, DX: float64(distance), DY: float64(distance)}
+	dcCache = platform.DoubleClick{Time: time.Duration(ms) * time.Millisecond, DX: float64(distance), DY: float64(distance)}
+	dcCacheValid = true
+	return dcCache
 }
 
 // Preferences reads GTK's animations setting, the reduced motion, accent,

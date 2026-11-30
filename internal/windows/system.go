@@ -540,16 +540,22 @@ func (screen) Displays() []platform.Display {
 	s := screenSpace()
 	out := make([]platform.Display, 0, len(s.displays))
 	for i, d := range s.displays {
-		info := monitorInfo(d.handle)
 		bounds, work := s.displayDIPs(i)
 		out = append(out, platform.Display{
 			ID:          int64(d.handle),
-			Label:       string(utf16Decode(info.Device[:])),
+			Label:       d.label,
 			Bounds:      bounds,
 			WorkArea:    work,
 			ScaleFactor: float64(d.dpi) / 96,
-			Primary:     info.Flags&monitorInfoPrimary != 0,
+			Primary:     d.primary,
 		})
+	}
+	// Primary first, matching Darwin, Linux, and the Screen.Displays contract.
+	for i, disp := range out {
+		if disp.Primary && i > 0 {
+			out[0], out[i] = out[i], out[0]
+			break
+		}
 	}
 	return out
 }
@@ -559,15 +565,32 @@ func screenDisplays() []screenDisplay {
 	var displays []screenDisplay
 	enumMonitors(func(m uintptr) {
 		info := monitorInfo(m)
-		displays = append(displays, screenDisplay{bounds: pixelRect(info.Monitor), work: pixelRect(info.Work), dpi: monitorDPI(m), handle: m})
+		displays = append(displays, screenDisplay{
+			bounds:  pixelRect(info.Monitor),
+			work:    pixelRect(info.Work),
+			dpi:     monitorDPI(m),
+			handle:  m,
+			label:   string(utf16Decode(info.Device[:])),
+			primary: info.Flags&monitorInfoPrimary != 0,
+		})
 	})
 	return displays
 }
 
+var (
+	screenSpaceValid bool
+	screenSpaceCache dipSpace
+)
+
 // screenSpace returns the space of DIPs of the monitors as they are now,
-// which every conversion of a point or a rectangle of the screen between
-// pixels and DIPs goes through. Main thread only.
-func screenSpace() dipSpace { return newDIPSpace(screenDisplays(), dpiOf(0)) }
+// cached between WM_DISPLAYCHANGE / WM_SETTINGCHANGE events. Main thread only.
+func screenSpace() dipSpace {
+	if !screenSpaceValid {
+		screenSpaceCache = newDIPSpace(screenDisplays(), dpiOf(0))
+		screenSpaceValid = true
+	}
+	return screenSpaceCache
+}
 
 var monitorSink func(uintptr)
 
@@ -605,7 +628,9 @@ func (theme) FontRendering() platform.FontRendering { return platform.FontRender
 
 func (t theme) SetSource(source string) {
 	t.b.themeSource = source
+	t.b.darkValid = false
 	t.b.applyTheme()
+	t.b.h.ThemeChanged()
 }
 
 const (
@@ -730,14 +755,22 @@ func preferencesChanged(wp, lp uintptr) bool {
 }
 
 func (b *Backend) isDark() bool {
+	if b.darkValid {
+		return b.darkValue
+	}
+	var dark bool
 	switch b.themeSource {
 	case "dark":
-		return true
+		dark = true
 	case "light":
-		return false
+		dark = false
+	default:
+		light, ok := regDWORD(hkeyCurrentUser, personalizeKey, "AppsUseLightTheme")
+		dark = ok && light == 0
 	}
-	light, ok := regDWORD(hkeyCurrentUser, personalizeKey, "AppsUseLightTheme")
-	return ok && light == 0
+	b.darkValue = dark
+	b.darkValid = true
+	return dark
 }
 
 func (b *Backend) applyTheme() {

@@ -180,16 +180,34 @@ func (d *AccessDelta) finishApply(out *AccessTree, indexByID map[uint64]int) {
 			children[n.ParentID] = append(children[n.ParentID], i)
 		}
 		ordered := make([]AccessNode, 0, len(out.Nodes))
+		seen := make([]bool, len(out.Nodes))
 		var emit func(pid uint64)
 		emit = func(pid uint64) {
 			for _, idx := range children[pid] {
+				if seen[idx] {
+					continue
+				}
+				seen[idx] = true
 				n := out.Nodes[idx]
 				ordered = append(ordered, n)
 				emit(n.ID)
 			}
 		}
-		for _, n := range out.Nodes {
-			if n.Parent < 0 {
+		for i, n := range out.Nodes {
+			if n.Parent < 0 && !seen[i] {
+				seen[i] = true
+				ordered = append(ordered, n)
+				emit(n.ID)
+			}
+		}
+		if len(ordered) < len(out.Nodes) {
+			// Break any disconnected ParentID cycles as top-level nodes.
+			for i, n := range out.Nodes {
+				if seen[i] {
+					continue
+				}
+				seen[i] = true
+				n.Parent = -1
 				ordered = append(ordered, n)
 				emit(n.ID)
 			}

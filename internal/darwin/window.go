@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"math"
+	"sync/atomic"
 
 	"github.com/ebitengine/purego/objc"
 
@@ -761,6 +762,7 @@ func (b *Backend) watchModalInput() {
 		return 0
 	})
 	modalInput = retain(send(class("NSEvent"), "addLocalMonitorForEventsMatchingMask:handler:", mask, uintptr(blk)))
+	blk.Release()
 }
 
 // showFlyout shows a flyout above its parent, as its child window, and
@@ -1450,12 +1452,23 @@ func (w *window) layoutTrafficLights() {
 	}
 }
 
+var primaryScreenHeightCache struct {
+	bits atomic.Uint64 // 0 unset; otherwise float64 bits of screens[0].frame.Height
+}
+
 func primaryScreenHeight() float64 {
+	if bits := primaryScreenHeightCache.bits.Load(); bits != 0 {
+		return math.Float64frombits(bits)
+	}
 	screens := send(class("NSScreen"), "screens")
 	if sendInt(screens, "count") == 0 {
 		return 0
 	}
-	return msgRect(send(screens, "objectAtIndex:", 0), sel("frame")).Size.Height
+	h := msgRect(send(screens, "objectAtIndex:", 0), sel("frame")).Size.Height
+	if h != 0 {
+		primaryScreenHeightCache.bits.Store(math.Float64bits(h))
+	}
+	return h
 }
 
 func rectFromMac(r NSRect) platform.Rect {
