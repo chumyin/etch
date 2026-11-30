@@ -38,9 +38,9 @@ func TestClipboardDIBRejectsInvalidGeometry(t *testing.T) {
 	}
 }
 
-// A representation offered but unreadable, as the EnterpriseDataProtectionId
-// Notepad offers with no data behind it, costs a read of everything offered
-// nothing more than itself: the text still reads (egoist/kero#286).
+// A representation offered but unreadable, as EnterpriseDataProtectionId can be
+// when promised without backing data, should fail only its own read so other
+// formats like text still decode.
 func TestClipboardReadDataSkipsUnreadable(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()

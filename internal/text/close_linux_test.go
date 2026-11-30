@@ -12,10 +12,9 @@ import (
 	"github.com/ekesti/etch/internal/testwait"
 )
 
-// Systems New makes, as each Tester's window does, give back their Pango
-// font maps once unreachable, and with them the thread fontconfig starts
-// for each: a test binary of a thousand Testers ended with a thousand
-// threads and gigabytes of memory (#1902).
+// Systems made with New (as per-surface Systems are) release their Pango font
+// maps once unreachable, along with the fontconfig thread started per map,
+// preventing unbounded thread and memory growth across transient surfaces.
 func TestNewSystemsReleaseFontMaps(t *testing.T) {
 	use := func() *System {
 		s := New()

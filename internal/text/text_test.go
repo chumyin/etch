@@ -270,8 +270,7 @@ func TestGlyphShades(t *testing.T) {
 		t.Skip("font smoothing is off")
 	}
 	for i := 1; i < Shades; i++ {
-		// Browsers' canvases embolden in fewer steps than Core Text.
-		if ink[i] < ink[i-1] || ink[i] == ink[i-1] && runtime.GOOS != "js" {
+		if ink[i] <= ink[i-1] {
 			t.Errorf("ink of the shades %v", ink)
 		}
 	}
@@ -336,9 +335,7 @@ func TestFlat(t *testing.T) {
 	if plain := ink(&unsmoothed, 0); flat != plain {
 		t.Errorf("flat text has ink %d, unsmoothed text %d", flat, plain)
 	}
-	// Browsers' canvases smooth text as they do, and draw Flat text as the
-	// darkest shade.
-	if g.Font.shaded && flat >= dark && runtime.GOOS != "js" {
+	if g.Font.shaded && flat >= dark {
 		t.Errorf("flat text has ink %d, the darkest shade %d", flat, dark)
 	}
 }
@@ -1467,7 +1464,7 @@ func TestRegisterFont(t *testing.T) {
 }
 
 // An app's fonts (RegisterAppFont) reach Shared and every System New
-// makes, as a Tester's window has: one made before them takes them at its
+// makes, as each surface does: one made before them takes them at its
 // next layout, one made after before its first. Go Mono is monospaced, so
 // "iiiiiiii" is as wide as "mmmmmmmm" only in it.
 func TestRegisterAppFontReachesSystemsNewMakes(t *testing.T) {
@@ -1495,9 +1492,8 @@ func TestRegisterAppFontReachesSystemsNewMakes(t *testing.T) {
 }
 
 // Registering an app's font again, the same data under the same family,
-// does nothing: neither Shared nor a System New makes registers it again,
-// as each Tester's would, which kept a font again in each (#1902). The
-// same data under another family is another font of the app's.
+// does nothing: neither Shared nor newly created Systems register it again.
+// The same data under another family is treated as a distinct app font.
 func TestRegisterAppFontTwiceAddsItOnce(t *testing.T) {
 	const family = "Etch Test Once App Mono"
 	count := func(family string) int {
@@ -2187,10 +2183,9 @@ func (e *closingEngine) close() {
 	e.rec.mu.Unlock()
 }
 
-// TestSystemCloseClosesEngineAtOnce closes a System New made, as package
-// ui does with the text systems of ended Testers it doesn't keep: its
-// engine closes as CloseEngine returns, on the caller's goroutine, and once
-// however many times CloseEngine is called.
+// TestSystemCloseClosesEngineAtOnce closes a System made with New, as a
+// closing surface does for its owned text system: the engine closes before
+// CloseEngine returns, on the caller's goroutine, and at most once.
 func TestSystemCloseClosesEngineAtOnce(t *testing.T) {
 	rec := &closeRecord{released: map[uintptr]bool{}}
 	s := New()
@@ -2208,11 +2203,10 @@ func TestSystemCloseClosesEngineAtOnce(t *testing.T) {
 	}
 }
 
-// TestNewSystemClosesEngine drops a System New made, as a Tester's
-// window does (#1902): its engine closes once the System is unreachable,
-// and the native fonts of its Fonts go with it, or once nothing refers to
-// them, those it forgot before as those it held; a layout kept past the
-// System keeps its Font's until it goes too.
+// TestNewSystemClosesEngine drops a System New made, as a closing surface does:
+// its engine closes once the System is unreachable, and its unused native
+// fonts release with it (both previously forgotten and active ones); a layout
+// kept past the System keeps its Font alive until the layout goes too.
 func TestNewSystemClosesEngine(t *testing.T) {
 	rec := &closeRecord{released: map[uintptr]bool{}}
 	var kept *Layout
@@ -2253,8 +2247,8 @@ func TestNewSystemClosesEngine(t *testing.T) {
 
 // TestNewSystemsUnreachable drops Systems New made that laid out text and
 // rasterized glyphs with the system's engine: each becomes unreachable,
-// and its cleanup closes the engine, which must not refer to it (#1902);
-// a layout kept past its System keeps its Fonts.
+// and its cleanup closes the engine, which must not hold back-references to
+// it; a layout kept past its System keeps its Fonts.
 func TestNewSystemsUnreachable(t *testing.T) {
 	var systems []weak.Pointer[System]
 	var kept []*Layout
@@ -2631,9 +2625,7 @@ func TestLayoutUnwrappedAtWidths(t *testing.T) {
 						got = s.Layout(p)
 					}
 					n += s.LayoutsMade() - made
-					// Made anew by the same system, whose glyph IDs are the
-					// same, as the browser's engine numbers glyphs as it meets
-					// them.
+					// Laid out anew by the same system, keeping glyph IDs consistent.
 					want := &s.layout(p).layout
 					last = got
 					if got.Params != p {

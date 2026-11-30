@@ -184,12 +184,11 @@ func TestWriteCacheFileConcurrent(t *testing.T) {
 	}
 }
 
-// Engines share fontconfig's current configuration: a font every engine
-// registers, as each Tester's does the app's, is added to it once, not
-// once an engine, which grew it and slowed each Tester more than the one
-// before (#1944). Each engine still lays out with the font, one that has
-// laid out text before registering it too. Go Mono is monospaced, so
-// "iiiiiiii" is as wide as "mmmmmmmm" only in it.
+// Engines share fontconfig's current configuration: an app font registered
+// across multiple Systems is added once rather than once per engine, avoiding
+// redundant fontconfig growth and slowdown as surfaces come and go. Each engine
+// still lays out text using the font, even when created before registration. Go
+// Mono is monospaced, so "iiiiiiii" is as wide as "mmmmmmmm" only in it.
 func TestPangoRegisterAddsFileOnce(t *testing.T) {
 	if _, err := newPango(); err != nil {
 		t.Skip(err)
@@ -233,9 +232,9 @@ func TestPangoRegisterAddsFileOnce(t *testing.T) {
 }
 
 // The faces of the app's fonts whose own family the app gives other files
-// (takeFamilies) are the process's, edited once: an engine registering the
-// same fonts after, as each Tester's does, leaves them as they are, rather
-// than edit them again while another engine may match fonts against them.
+// (takeFamilies) are process-wide and edited once: subsequent engines
+// registering the same fonts leave them untouched rather than mutating them
+// while another engine may match fonts against them.
 func TestPangoRegisterLeavesEditedFacesAlone(t *testing.T) {
 	if _, err := newPango(); err != nil {
 		t.Skip(err)

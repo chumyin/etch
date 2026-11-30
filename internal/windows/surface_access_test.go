@@ -455,10 +455,10 @@ func TestUIAGridSpans(t *testing.T) {
 	}
 }
 
-// The ARIA states of #1181 as UI Automation reads them: a role
-// description in LocalizedControlType, a popup in ExpandCollapse and
-// AriaProperties, a sort in ItemStatus, what a button controls in
-// ControllerFor, and a cell chosen in its table's Selection.
+// Accessibility states as UI Automation reads them: a role description in
+// LocalizedControlType, a popup in ExpandCollapse and AriaProperties, a sort in
+// ItemStatus, what a button controls in ControllerFor, and a selected cell in its
+// table's Selection.
 func TestUIAStates(t *testing.T) {
 	tree := newTestTree(t, false)
 	tree.update(&platform.AccessTree{Nodes: []platform.AccessNode{

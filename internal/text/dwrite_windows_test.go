@@ -10,13 +10,11 @@ import (
 	"golang.org/x/image/font/gofont/gomono"
 )
 
-// Each engine's in-memory loader reads a font's data where the app keeps
-// it, through the owner register gives it (fontData), rather than copying
-// it: a copy an engine, as each Tester's has, grew a test process by a
-// large font's size a Tester (#1902). DirectWrite holds the owner of the
-// data it does not copy, once more for each engine, and each engine still
-// lays out with the font. Go Mono is monospaced, so "iiiiiiii" is as wide
-// as "mmmmmmmm" only in it.
+// Each engine's in-memory loader reads font data where the app keeps it via the
+// owner passed at registration (fontData), rather than copying it per engine and
+// duplicating large font buffers across surfaces. DirectWrite keeps the owner
+// alive for the uncopied data, and each engine lays out text using the font.
+// Go Mono is monospaced, so "iiiiiiii" is as wide as "mmmmmmmm" only in it.
 func TestDWriteRegisterKeepsFontDataInPlace(t *testing.T) {
 	const family = "Etch Test Owned Mono"
 	data := slices.Clone(gomono.TTF) // on the heap, which register pins
