@@ -1,0 +1,370 @@
+package etch
+
+import (
+	"image"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/internal/content"
+	"github.com/ekesti/etch/internal/pacing"
+	"github.com/ekesti/etch/internal/platform"
+)
+
+type hostTestContent struct {
+	conn      *content.Conn
+	onEvent   func(platform.SurfaceEvent) bool
+	onChanged func()
+}
+
+func (c *hostTestContent) AttachContent(conn *content.Conn) {
+	c.conn = conn
+	conn.Event = func(ev platform.SurfaceEvent) bool {
+		if c.onEvent != nil {
+			return c.onEvent(ev)
+		}
+		return false
+	}
+	conn.Changed = func() {
+		if c.onChanged != nil {
+			c.onChanged()
+		}
+	}
+}
+
+// TestRenderHostLatencyFirstPacing verifies cold-wake FrameImmediate, continuous
+// 120Hz FramePaced, post-idle FrameImmediate, and monotonic SurfaceFrame timing
+// metadata over fake.Surface's virtual clock.
+func TestRenderHostLatencyFirstPacing(t *testing.T) {
+	const period = time.Second / 120
+	pacer := pacing.NewPacer(pacing.Config{RefreshPeriod: period})
+	var frames []platform.SurfaceEvent
+
+	ct := &hostTestContent{
+		onEvent: func(ev platform.SurfaceEvent) bool {
+			if ev.Kind == platform.SurfaceFrame {
+				pacer.BeginFrame(ev.Timestamp, ev.RefreshPeriod)
+				frames = append(frames, ev)
+				pacer.EndFrame(ev.Timestamp + time.Millisecond)
+				return true
+			}
+			return false
+		},
+	}
+
+	_, fw := testWindow(t, WindowOptions{Hidden: true, Content: ct})
+	fs := fw.FakeSurface()
+
+	onMain(func() {
+		if ct.conn == nil || ct.conn.Host == nil {
+			t.Fatal("Conn.Host was not wired on AttachContent")
+		}
+		fs.SetRefreshRate(120)
+
+		// 1. Cold wake at t=100ms -> FrameImmediate (zero-wait delivery).
+		t1 := fs.Advance(100 * time.Millisecond)
+		u1 := pacer.Request(t1)
+		if u1 != platform.FrameImmediate {
+			t.Fatalf("cold wake urgency = %v, want FrameImmediate", u1)
+		}
+		ct.conn.Host.RequestFrame(u1)
+		if !fs.StepFrame(0) {
+			t.Fatal("StepFrame(0) did not dispatch cold-wake frame")
+		}
+
+		// 2. Continuous frame #2 at +8.33ms (120Hz) -> FramePaced.
+		u2 := pacer.Request(fs.Clock())
+		if u2 != platform.FramePaced {
+			t.Fatalf("continuous frame #2 urgency = %v, want FramePaced", u2)
+		}
+		ct.conn.Host.RequestFrame(u2)
+		if !fs.StepFrame(period) {
+			t.Fatal("StepFrame(period) did not dispatch paced frame")
+		}
+
+		// 3. After 30ms idle gap -> FrameImmediate again.
+		t3 := fs.Advance(30 * time.Millisecond)
+		u3 := pacer.Request(t3)
+		if u3 != platform.FrameImmediate {
+			t.Fatalf("post-idle urgency = %v, want FrameImmediate", u3)
+		}
+		ct.conn.Host.RequestFrame(u3)
+		if !fs.StepFrame(0) {
+			t.Fatal("StepFrame(0) did not dispatch post-idle frame")
+		}
+
+		// Exercise host metadata helpers as well.
+		ct.conn.Host.SetOpaque(true)
+		ct.conn.Host.SetBackground(platform.Color{R: 12, G: 34, B: 56, A: 255})
+		ct.conn.Host.FirstFrame()
+		fs.SetWideGamut(true)
+		fs.SetShowsMaterial(true)
+		if !ct.conn.Host.Caps().Has(platform.CapWideGamut | platform.CapVibrancy | platform.CapCompositorTree | platform.CapNativeDamage | platform.CapFrameRateControl) {
+			t.Errorf("unexpected Caps bitmask: %#x", ct.conn.Host.Caps())
+		}
+	})
+
+	wantUrgencies := []platform.FrameUrgency{
+		platform.FrameImmediate,
+		platform.FramePaced,
+		platform.FrameImmediate,
+	}
+	if got := fs.UrgencyHistory(); !slices.Equal(got, wantUrgencies) {
+		t.Fatalf("UrgencyHistory() = %v, want %v", got, wantUrgencies)
+	}
+	if fs.LastUrgency() != platform.FrameImmediate {
+		t.Errorf("LastUrgency() = %v, want FrameImmediate", fs.LastUrgency())
+	}
+	if !fs.Opaque() || fs.FirstFrames() != 1 || fs.Background() != (platform.Color{R: 12, G: 34, B: 56, A: 255}) {
+		t.Errorf("unexpected host metadata: opaque=%v firstFrames=%d bg=%+v", fs.Opaque(), fs.FirstFrames(), fs.Background())
+	}
+
+	onMain(func() {
+		if len(frames) != 3 {
+			t.Fatalf("got %d SurfaceFrames, want 3", len(frames))
+		}
+		wantPaced := []bool{false, true, false}
+		wantTimestamps := []time.Duration{
+			100 * time.Millisecond,
+			100*time.Millisecond + period,
+			100*time.Millisecond + period + 30*time.Millisecond,
+		}
+		for i, ev := range frames {
+			if ev.Paced != wantPaced[i] {
+				t.Errorf("frame[%d].Paced = %v, want %v", i, ev.Paced, wantPaced[i])
+			}
+			if ev.Timestamp != wantTimestamps[i] {
+				t.Errorf("frame[%d].Timestamp = %v, want %v", i, ev.Timestamp, wantTimestamps[i])
+			}
+			if ev.RefreshPeriod != period {
+				t.Errorf("frame[%d].RefreshPeriod = %v, want %v", i, ev.RefreshPeriod, period)
+			}
+			if ev.TargetPresent != ev.Timestamp+ev.RefreshPeriod {
+				t.Errorf("frame[%d].TargetPresent = %v, want %v", i, ev.TargetPresent, ev.Timestamp+ev.RefreshPeriod)
+			}
+			if i > 0 && ev.Timestamp <= frames[i-1].Timestamp {
+				t.Errorf("non-monotonic timestamp: frame[%d]=%v <= frame[%d]=%v", i, ev.Timestamp, i-1, frames[i-1].Timestamp)
+			}
+		}
+		if pacer.Frames() != 3 || pacer.ColdWakes() != 2 {
+			t.Errorf("pacer Frames=%d ColdWakes=%d, want 3 and 2", pacer.Frames(), pacer.ColdWakes())
+		}
+
+		// Verify FrameNow dispatches an immediate frame at the current virtual clock.
+		fs.Advance(2 * time.Millisecond)
+		ct.conn.Host.FrameNow()
+		if len(frames) != 4 {
+			t.Fatalf("after FrameNow: got %d frames, want 4", len(frames))
+		}
+		if last := frames[3]; last.Paced || last.Timestamp != fs.Clock() {
+			t.Errorf("FrameNow event = %+v, want Paced=false Timestamp=%v", last, fs.Clock())
+		}
+	})
+}
+
+// TestRenderHostResidencyLifecycle drives pacing.Residency over the virtual
+// clock through Active -> Tier1A -> Tier1B -> input wake -> Hidden -> LowMemory
+// and verifies fake.Surface.ResidencyHistory() records the exact sequence.
+func TestRenderHostResidencyLifecycle(t *testing.T) {
+	res := pacing.NewResidency(pacing.ResidencyConfig{})
+	var ct *hostTestContent
+	var fs *fakeSurfaceHandle
+
+	ct = &hostTestContent{
+		onEvent: func(ev platform.SurfaceEvent) bool {
+			now := fs.clock()
+			switch ev.Kind {
+			case platform.PointerDown, platform.KeyPressed:
+				tier, _, _ := res.MarkActive(now)
+				ct.conn.Host.SetResidency(tier)
+				return true
+			case platform.SurfaceHidden:
+				tier, _, _ := res.SetHidden(true, now)
+				ct.conn.Host.SetResidency(tier)
+				return true
+			case platform.SurfaceShown:
+				tier, _, _ := res.SetHidden(false, now)
+				ct.conn.Host.SetResidency(tier)
+				return true
+			case platform.SurfaceLowMemory:
+				tier, _, _ := res.SetLowMemory(true, now)
+				ct.conn.Host.SetResidency(tier)
+				return true
+			}
+			return false
+		},
+	}
+
+	_, fw := testWindow(t, WindowOptions{Hidden: true, Content: ct})
+	surf := fw.FakeSurface()
+	fs = &fakeSurfaceHandle{clock: surf.Clock}
+
+	onMain(func() {
+		// Initial Active at t=0.
+		tier, next, _ := res.MarkActive(surf.Clock())
+		if tier != platform.ResidencyActive || next != 2500*time.Millisecond {
+			t.Fatalf("initial MarkActive = (%v, %v), want (ResidencyActive, 2.5s)", tier, next)
+		}
+		ct.conn.Host.SetResidency(tier)
+
+		// +2.5s -> Tier1A.
+		surf.Advance(2500 * time.Millisecond)
+		tier, next, changed := res.Eval(surf.Clock())
+		if tier != platform.ResidencyTier1A || !changed || next != 17500*time.Millisecond {
+			t.Fatalf("at +2.5s: Eval = (%v, %v, %v), want (ResidencyTier1A, 17.5s, true)", tier, next, changed)
+		}
+		ct.conn.Host.SetResidency(tier)
+
+		// +20s total idle (advance remaining 17.5s) -> Tier1B with nextCheck == 0.
+		surf.Advance(next)
+		tier, next, changed = res.Eval(surf.Clock())
+		if tier != platform.ResidencyTier1B || !changed || next != 0 {
+			t.Fatalf("at +20s: Eval = (%v, %v, %v), want (ResidencyTier1B, 0, true)", tier, next, changed)
+		}
+		ct.conn.Host.SetResidency(tier)
+
+		// Input wake returns to Active immediately.
+		surf.Advance(time.Second)
+		if !surf.Send(platform.SurfaceEvent{Kind: platform.PointerDown, X: 24, Y: 24}) {
+			t.Fatal("PointerDown not handled")
+		}
+		if res.Tier() != platform.ResidencyActive {
+			t.Fatalf("after input wake: tier = %v, want ResidencyActive", res.Tier())
+		}
+
+		// Occluded -> 500ms grace -> ResidencyHidden.
+		surf.SetOccluded(true)
+		if !ct.conn.Host.Occluded() {
+			t.Fatal("Host.Occluded() = false after SetOccluded(true)")
+		}
+		surf.Send(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
+		if tier, next, changed := res.Eval(surf.Clock()); tier != platform.ResidencyActive || changed || next != 500*time.Millisecond {
+			t.Fatalf("immediately after hidden: Eval = (%v, %v, %v), want (ResidencyActive, 500ms, false)", tier, next, changed)
+		}
+		surf.Advance(500 * time.Millisecond)
+		tier, next, changed = res.Eval(surf.Clock())
+		if tier != platform.ResidencyHidden || !changed || next != 0 {
+			t.Fatalf("at occluded +500ms: Eval = (%v, %v, %v), want (ResidencyHidden, 0, true)", tier, next, changed)
+		}
+		ct.conn.Host.SetResidency(tier)
+
+		// LowMemory transitions immediately regardless of grace timers.
+		surf.Send(platform.SurfaceEvent{Kind: platform.SurfaceLowMemory})
+		if res.Tier() != platform.ResidencyLowMemory {
+			t.Fatalf("after SurfaceLowMemory: tier = %v, want ResidencyLowMemory", res.Tier())
+		}
+	})
+
+	wantHistory := []platform.ResidencyTier{
+		platform.ResidencyActive,
+		platform.ResidencyTier1A,
+		platform.ResidencyTier1B,
+		platform.ResidencyActive,
+		platform.ResidencyHidden,
+		platform.ResidencyLowMemory,
+	}
+	if got := surf.ResidencyHistory(); !slices.Equal(got, wantHistory) {
+		t.Fatalf("ResidencyHistory() = %v, want %v", got, wantHistory)
+	}
+	if surf.Residency() != platform.ResidencyLowMemory {
+		t.Errorf("Residency() = %v, want ResidencyLowMemory", surf.Residency())
+	}
+}
+
+type fakeSurfaceHandle struct {
+	clock func() time.Duration
+}
+
+// TestRenderHostCompositorTreeSync verifies Conn.SyncCompositor updates on
+// change, skips unchanged frames with zero allocations, and cleanly signals
+// GPU fallback when compositor promotion is rejected.
+func TestRenderHostCompositorTreeSync(t *testing.T) {
+	ct := &hostTestContent{}
+	_, fw := testWindow(t, WindowOptions{Hidden: true, Content: ct})
+	fs := fw.FakeSurface()
+
+	initial := []platform.CompositorLayer{
+		{
+			ID:         1,
+			Kind:       platform.CompositorVibrancy,
+			Flags:      platform.CompositorFlagRounded,
+			ZOrder:     0,
+			Opacity:    1,
+			ClipRadius: 12,
+			Material:   1,
+			Rect:       platform.RectF{X: 0, Y: 0, W: 240, H: 600},
+		},
+		{
+			ID:      2,
+			Kind:    platform.CompositorIdleAnim,
+			ZOrder:  1,
+			Opacity: 0.9,
+			Rect:    platform.RectF{X: 300, Y: 80, W: 2, H: 18},
+		},
+	}
+
+	mutated := slices.Clone(initial)
+	mutated[1].Rect.X = 312
+
+	onMain(func() {
+		if ct.conn == nil || ct.conn.SyncCompositor == nil {
+			t.Fatal("Conn.SyncCompositor was not wired on AttachContent")
+		}
+
+		// Initial sync increments CompositorSyncs() to 1 and stores layers.
+		if !ct.conn.SyncCompositor(initial) {
+			t.Fatal("initial SyncCompositor returned false, want true")
+		}
+		if got := fs.CompositorSyncs(); got != 1 {
+			t.Fatalf("after initial sync: CompositorSyncs() = %d, want 1", got)
+		}
+		if got := fs.CompositorLayers(); !platform.CompositorLayersEqual(got, initial) {
+			t.Fatalf("stored layers = %+v, want %+v", got, initial)
+		}
+
+		// Repeated identical sync does NOT increment CompositorSyncs() and allocates 0 bytes.
+		allocs := testing.AllocsPerRun(50, func() {
+			if !ct.conn.SyncCompositor(initial) {
+				t.Fatal("unchanged SyncCompositor returned false")
+			}
+		})
+		if got := fs.CompositorSyncs(); got != 1 {
+			t.Fatalf("after identical sync: CompositorSyncs() = %d, want 1", got)
+		}
+		if allocs != 0 {
+			t.Errorf("unchanged SyncCompositor allocs = %v, want 0", allocs)
+		}
+
+		// Mutated layer updates stored state and increments CompositorSyncs() to 2.
+		if !ct.conn.SyncCompositor(mutated) {
+			t.Fatal("mutated SyncCompositor returned false, want true")
+		}
+		if got := fs.CompositorSyncs(); got != 2 {
+			t.Fatalf("after mutated sync: CompositorSyncs() = %d, want 2", got)
+		}
+		if got := fs.CompositorLayers(); !platform.CompositorLayersEqual(got, mutated) {
+			t.Fatalf("updated layers = %+v, want %+v", got, mutated)
+		}
+
+		// Disabling compositor acceptance returns false for clean GPU fallback.
+		fs.SetCompositorAccept(false)
+		if ct.conn.SyncCompositor(initial) {
+			t.Fatal("SyncCompositor returned true when acceptance disabled, want false")
+		}
+		if got := fs.CompositorSyncs(); got != 2 {
+			t.Fatalf("rejected sync incremented CompositorSyncs() to %d, want 2", got)
+		}
+
+		// Exercise DamageHost through Host assertion.
+		dh, ok := ct.conn.Host.(platform.DamageHost)
+		if !ok {
+			t.Fatal("fake.Surface does not implement platform.DamageHost")
+		}
+		pix := make([]byte, 4*4*4)
+		dmg := []image.Rectangle{image.Rect(1, 1, 3, 3)}
+		dh.PresentDamage(pix, 16, 4, 4, dmg)
+		if fs.DamageCalls() != 1 || !slices.Equal(fs.LastDamage(), dmg) {
+			t.Errorf("DamageCalls=%d LastDamage=%v, want 1 and %v", fs.DamageCalls(), fs.LastDamage(), dmg)
+		}
+	})
+}

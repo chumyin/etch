@@ -83,6 +83,7 @@ type Env struct {
 // Everything runs on the main thread, except Invalidate, MarkDirty, and Post.
 type Conn struct {
 	Surface platform.Surface
+	Host    platform.RenderHost
 	Window  WindowHost
 	// Env holds the latest pushed desktop/window state; EnvChanged runs when
 	// any field updates.
@@ -126,6 +127,9 @@ type Conn struct {
 	// PlaceViews shows the window's embedded views where the content's
 	// last frame shows them.
 	PlaceViews func(views []platform.ViewPlacement)
+	// SyncCompositor submits promoted OS compositor layers in paint order and
+	// reports whether the host accepted native promotion.
+	SyncCompositor func(layers []platform.CompositorLayer) bool
 	// ContentSize, set by a window that takes its content's size
 	// (etch.FlyoutOptions.FitContent), nil in others, hears the size
 	// the content takes, in DIPs.

@@ -1374,27 +1374,50 @@ func (b *Backend) RightClickTray(i int) {
 }
 
 // Surface is a fake window surface: it records what the content asks of
-// it, and tests deliver events through Send.
+// it, and tests deliver events through Send, Frame, and StepFrame.
 type Surface struct {
 	w *Window
 	// Scale is the device pixels per DIP.
 	Scale float64
 
-	mu          sync.Mutex
-	requests    int
-	frames      int
-	pixels      []byte
-	pixW        int
-	pixH        int
-	cursor      platform.Cursor
-	textInput   platform.TextInputState
-	access      *platform.AccessTree
-	accessN     int
-	rate        float64
-	frameRate   float64
-	dataDrag    *platform.DragRequest
-	dropFormats []transfer.Format
+	mu               sync.Mutex
+	requests         int
+	frames           int
+	pixels           []byte
+	pixW             int
+	pixH             int
+	cursor           platform.Cursor
+	textInput        platform.TextInputState
+	access           *platform.AccessTree
+	accessN          int
+	rate             float64
+	frameRate        float64
+	dataDrag         *platform.DragRequest
+	dropFormats      []transfer.Format
+	clock            time.Duration
+	lastUrgency      platform.FrameUrgency
+	urgencyHistory   []platform.FrameUrgency
+	residency        platform.ResidencyTier
+	residencyHistory []platform.ResidencyTier
+	opaque           bool
+	bg               platform.Color
+	occluded         bool
+	wideGamut        bool
+	showsMaterial    bool
+	firstFrames      int
+	compositor       platform.CompositorState
+	compositorSyncs  int
+	compositorReject bool
+	damageCalls      int
+	lastDamage       []image.Rectangle
 }
+
+var (
+	_ platform.RenderHost     = (*Surface)(nil)
+	_ platform.Surface        = (*Surface)(nil)
+	_ platform.DamageHost     = (*Surface)(nil)
+	_ platform.CompositorHost = (*Surface)(nil)
+)
 
 func (s *Surface) StartDataDrag(r platform.DragRequest) { s.dataDrag = &r }
 func (s *Surface) CancelDataDrag() {
@@ -1461,33 +1484,128 @@ func (s *Surface) FrameRate() float64 {
 	return s.frameRate
 }
 
-func (s *Surface) Caps() platform.HostCaps {
-	return platform.CapFrameRateControl | platform.CapNativeDamage | platform.CapCompositorTree
+func (s *Surface) refreshPeriodLocked() time.Duration {
+	hz := s.rate
+	if hz <= 0 {
+		hz = 60
+	}
+	return time.Duration(float64(time.Second) / hz)
 }
-func (s *Surface) Occluded() bool                 { return false }
-func (s *Surface) WideGamut() bool                { return false }
-func (s *Surface) ShowsMaterial() bool            { return false }
-func (s *Surface) FrameNow()                      { s.Frame() }
-func (s *Surface) SetResidency(platform.ResidencyTier) {}
-func (s *Surface) SetBackground(platform.Color)   {}
-func (s *Surface) SetOpaque(bool)                 {}
-func (s *Surface) FirstFrame()                    {}
 
-func (s *Surface) RequestFrame(_ platform.FrameUrgency) {
+func (s *Surface) Caps() platform.HostCaps {
 	s.mu.Lock()
-	s.requests++
+	wideGamut := s.wideGamut
+	showsMaterial := s.showsMaterial
+	s.mu.Unlock()
+	caps := platform.CapFrameRateControl | platform.CapNativeDamage | platform.CapCompositorTree
+	if wideGamut {
+		caps |= platform.CapWideGamut
+	}
+	if showsMaterial {
+		caps |= platform.CapVibrancy
+	}
+	return caps
+}
+
+func (s *Surface) Occluded() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.occluded
+}
+
+func (s *Surface) WideGamut() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.wideGamut
+}
+
+func (s *Surface) ShowsMaterial() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.showsMaterial
+}
+
+func (s *Surface) FrameNow() {
+	s.mu.Lock()
+	now := s.clock
+	period := s.refreshPeriodLocked()
+	s.mu.Unlock()
+	s.Send(platform.SurfaceEvent{
+		Kind:          platform.SurfaceFrame,
+		Paced:         false,
+		Timestamp:     now,
+		RefreshPeriod: period,
+	})
+}
+
+func (s *Surface) SetResidency(tier platform.ResidencyTier) {
+	s.mu.Lock()
+	if tier != s.residency || len(s.residencyHistory) == 0 {
+		s.residency = tier
+		s.residencyHistory = append(s.residencyHistory, tier)
+	}
 	s.mu.Unlock()
 }
 
-func (s *Surface) PresentPixels(pix []byte, stride, width, height int) {
+func (s *Surface) SetBackground(c platform.Color) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.bg = c
+	s.mu.Unlock()
+}
+
+func (s *Surface) SetOpaque(opaque bool) {
+	s.mu.Lock()
+	s.opaque = opaque
+	s.mu.Unlock()
+}
+
+func (s *Surface) FirstFrame() {
+	s.mu.Lock()
+	s.firstFrames++
+	s.mu.Unlock()
+}
+
+func (s *Surface) RequestFrame(urgency platform.FrameUrgency) {
+	s.mu.Lock()
+	s.requests++
+	s.lastUrgency = urgency
+	s.urgencyHistory = append(s.urgencyHistory, urgency)
+	s.mu.Unlock()
+}
+
+func (s *Surface) storePixelsLocked(pix []byte, stride, width, height int) {
 	s.frames++
 	s.pixW, s.pixH = width, height
 	s.pixels = make([]byte, 4*width*height)
 	for y := 0; y < height; y++ {
 		copy(s.pixels[y*4*width:(y+1)*4*width], pix[y*stride:])
 	}
+}
+
+func (s *Surface) PresentPixels(pix []byte, stride, width, height int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.storePixelsLocked(pix, stride, width, height)
+}
+
+func (s *Surface) PresentDamage(pix []byte, stride, width, height int, damage []image.Rectangle) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.storePixelsLocked(pix, stride, width, height)
+	s.damageCalls++
+	s.lastDamage = slices.Clone(damage)
+}
+
+func (s *Surface) SyncCompositor(layers []platform.CompositorLayer) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.compositorReject {
+		return false
+	}
+	if s.compositor.Sync(layers) {
+		s.compositorSyncs++
+	}
+	return true
 }
 
 func (s *Surface) SetCursor(c platform.Cursor) {
@@ -1520,17 +1638,172 @@ func (s *Surface) ApplyAccessibilityDelta(delta *platform.AccessDelta) {
 // returns what the content answered.
 func (s *Surface) Send(ev platform.SurfaceEvent) bool { return s.w.H.SurfaceEvent(ev) }
 
+// Clock returns the surface's deterministic virtual monotonic clock.
+func (s *Surface) Clock() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.clock
+}
+
+// Advance advances the surface's virtual monotonic clock by dt and returns the
+// updated reading.
+func (s *Surface) Advance(dt time.Duration) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if dt > 0 {
+		s.clock += dt
+	}
+	return s.clock
+}
+
+// StepFrame advances the virtual clock by dt and, if a frame request is pending,
+// clears pending requests and dispatches a SurfaceFrame carrying Paced,
+// Timestamp, TargetPresent, and RefreshPeriod.
+func (s *Surface) StepFrame(dt time.Duration) bool {
+	s.mu.Lock()
+	if dt > 0 {
+		s.clock += dt
+	}
+	pending := s.requests > 0
+	urgency := s.lastUrgency
+	now := s.clock
+	period := s.refreshPeriodLocked()
+	s.requests = 0
+	s.mu.Unlock()
+	if pending {
+		s.Send(platform.SurfaceEvent{
+			Kind:          platform.SurfaceFrame,
+			Paced:         urgency == platform.FramePaced,
+			Timestamp:     now,
+			TargetPresent: now + period,
+			RefreshPeriod: period,
+		})
+	}
+	return pending
+}
+
 // Frame draws a frame when the content asked for one since the last, as
 // the display would, and reports whether it did.
 func (s *Surface) Frame() bool {
 	s.mu.Lock()
 	pending := s.requests > 0
+	now := s.clock
+	period := s.refreshPeriodLocked()
 	s.requests = 0
 	s.mu.Unlock()
 	if pending {
-		s.Send(platform.SurfaceEvent{Kind: platform.SurfaceFrame})
+		s.Send(platform.SurfaceEvent{
+			Kind:          platform.SurfaceFrame,
+			Timestamp:     now,
+			RefreshPeriod: period,
+		})
 	}
 	return pending
+}
+
+// SetOccluded configures whether the fake surface reports itself occluded.
+func (s *Surface) SetOccluded(occluded bool) {
+	s.mu.Lock()
+	s.occluded = occluded
+	s.mu.Unlock()
+}
+
+// SetWideGamut configures whether the fake surface reports wide-gamut support.
+func (s *Surface) SetWideGamut(wide bool) {
+	s.mu.Lock()
+	s.wideGamut = wide
+	s.mu.Unlock()
+}
+
+// SetShowsMaterial configures whether the fake surface reports native vibrancy material.
+func (s *Surface) SetShowsMaterial(shows bool) {
+	s.mu.Lock()
+	s.showsMaterial = shows
+	s.mu.Unlock()
+}
+
+// SetCompositorAccept configures whether SyncCompositor accepts native promotion.
+func (s *Surface) SetCompositorAccept(accept bool) {
+	s.mu.Lock()
+	s.compositorReject = !accept
+	s.mu.Unlock()
+}
+
+// LastUrgency returns the urgency passed to the most recent RequestFrame call.
+func (s *Surface) LastUrgency() platform.FrameUrgency {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastUrgency
+}
+
+// UrgencyHistory returns a copy of all FrameUrgency values passed to RequestFrame.
+func (s *Surface) UrgencyHistory() []platform.FrameUrgency {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.urgencyHistory)
+}
+
+// Residency returns the last ResidencyTier passed to SetResidency.
+func (s *Surface) Residency() platform.ResidencyTier {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.residency
+}
+
+// ResidencyHistory returns a copy of the recorded ResidencyTier transitions.
+func (s *Surface) ResidencyHistory() []platform.ResidencyTier {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.residencyHistory)
+}
+
+// Opaque returns what SetOpaque last set.
+func (s *Surface) Opaque() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.opaque
+}
+
+// Background returns what SetBackground last set.
+func (s *Surface) Background() platform.Color {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.bg
+}
+
+// FirstFrames returns how many times FirstFrame was called.
+func (s *Surface) FirstFrames() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.firstFrames
+}
+
+// CompositorLayers returns a copy of the currently synced compositor layers.
+func (s *Surface) CompositorLayers() []platform.CompositorLayer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.compositor.Layers())
+}
+
+// CompositorSyncs returns how many times SyncCompositor observed a layer change.
+func (s *Surface) CompositorSyncs() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.compositorSyncs
+}
+
+// DamageCalls returns how many times PresentDamage was called.
+func (s *Surface) DamageCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.damageCalls
+}
+
+// LastDamage returns a copy of the damage rectangles passed to the last PresentDamage call.
+func (s *Surface) LastDamage() []image.Rectangle {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.lastDamage)
 }
 
 // Frames returns how many frames were presented.

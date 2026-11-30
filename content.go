@@ -32,6 +32,7 @@ func (w *Window) attachContent(ct Content) {
 	Theme.cachePreferences(prefs)
 	conn := &content.Conn{
 		Surface: s,
+		Host:    s,
 		Window:  w,
 		Env: content.Env{
 			Dark:          Theme.readDark(),
@@ -87,7 +88,8 @@ func (w *Window) attachContent(ct Content) {
 				}
 			})
 		},
-		PlaceViews: w.placeViews,
+		PlaceViews:     w.placeViews,
+		SyncCompositor: w.syncCompositor,
 		PopupMenu: func(m *platform.Menu, x, y float64, chosen func(int)) {
 			pos := &platform.Point{X: int(math.Round(x)), Y: int(math.Round(y))}
 			snap := snapshotPopupMenu(m, chosen)
@@ -390,4 +392,16 @@ func (w *Window) placeViews(views []platform.ViewPlacement) {
 	if s, ok := w.native.(platform.ViewSurface); ok {
 		s.PlaceViews(views)
 	}
+}
+
+// syncCompositor submits promoted OS compositor layers to the window's surface
+// when it implements platform.CompositorHost. Main thread only.
+func (w *Window) syncCompositor(layers []platform.CompositorLayer) bool {
+	if w.native == nil {
+		return false
+	}
+	if s, ok := w.native.Surface().(platform.CompositorHost); ok {
+		return s.SyncCompositor(layers)
+	}
+	return false
 }
