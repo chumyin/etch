@@ -1,0 +1,109 @@
+package scene
+
+import (
+	"testing"
+	"unsafe"
+
+	"github.com/ekesti/etch/internal/platform"
+)
+
+func TestGPUStructSizes(t *testing.T) {
+	if got := unsafe.Sizeof(Primitive{}); got != 64 {
+		t.Fatalf("sizeof(Primitive) = %d, want exact 64", got)
+	}
+	if got := unsafe.Sizeof(LayerGPU{}); got != 64 {
+		t.Fatalf("sizeof(LayerGPU) = %d, want exact 64", got)
+	}
+	if got := unsafe.Sizeof(ParamEntry{}); got != 32 {
+		t.Fatalf("sizeof(ParamEntry) = %d, want exact 32", got)
+	}
+}
+
+func TestTransformAndBounds(t *testing.T) {
+	p := MulTransform(TranslateTransform(10, 20), Transform2D{2, 0, 0, 3, 4, 5})
+	if !IsAxisAligned(p) {
+		t.Fatal("scaled translation should stay axis aligned")
+	}
+	r := TransformRect(p, platform.RectF{X: 1, Y: 2, W: 10, H: 5})
+	// child maps (1,2) -> (6,11), then parent translates (+10,+20) -> (16,31)
+	want := platform.RectF{X: 16, Y: 31, W: 20, H: 15}
+	if r != want {
+		t.Fatalf("TransformRect = %+v, want %+v", r, want)
+	}
+
+	rot := Transform2D{0, 1, -1, 0, 100, 10}
+	if IsAxisAligned(rot) {
+		t.Fatal("90deg rotation must not report IsAxisAligned")
+	}
+	rr := TransformRect(rot, platform.RectF{X: 0, Y: 0, W: 20, H: 10})
+	if rr.X != 90 || rr.Y != 10 || rr.W != 10 || rr.H != 20 {
+		t.Fatalf("rotated TransformRect = %+v, want {90 10 10 20}", rr)
+	}
+
+	sh := ShadowPrimitive(0, 10, 20, 40, 30, [4]float32{4, 4, 4, 4}, 2, 1, 1)
+	if sh.ShaderClass() != ShaderShadow {
+		t.Fatalf("ShaderClass = %v, want ShaderShadow", sh.ShaderClass())
+	}
+	if b := sh.LocalBounds(); b != (platform.RectF{X: 3, Y: 13, W: 54, H: 44}) {
+		t.Fatalf("Shadow LocalBounds = %+v, want {3 13 54 44}", b)
+	}
+}
+
+func TestLayerAndParamTablesZeroAlloc(t *testing.T) {
+	lt := NewLayerTable()
+	if lt.Free(0) {
+		t.Fatal("Free(0) on root layer must fail")
+	}
+	id, ok := lt.Alloc(LayerDesc{
+		Flags:     LayerVisible | LayerSnapOnSettle,
+		Opacity:   1,
+		Transform: TranslateTransform(5, 6),
+	})
+	if !ok || id == 0 {
+		t.Fatalf("LayerTable.Alloc = (%d, %v)", id, ok)
+	}
+	lt.ClearDirty()
+	allocs := testing.AllocsPerRun(100, func() {
+		lt.SetTransform(id, TranslateTransform(12, 18))
+		lt.SetOpacity(id, 0.75)
+		lt.SetVisible(id, true)
+		lt.ClearDirty()
+	})
+	if allocs != 0 {
+		t.Fatalf("LayerTable steady update allocs = %.1f, want 0", allocs)
+	}
+
+	pt := NewParamTable()
+	p0 := ParamEntry{Color: [4]float32{1, 0, 0, 1}}
+	pid1, ok := pt.Alloc(p0)
+	pid2, ok2 := pt.Alloc(ParamEntry{Color: [4]float32{0, 1, 0, 1}})
+	pid3, ok3 := pt.Alloc(ParamEntry{Color: [4]float32{0, 0, 1, 1}})
+	if !ok || !ok2 || !ok3 || pid1 != 1 || pid2 != 2 || pid3 != 3 {
+		t.Fatalf("unexpected ParamIDs: %d %d %d", pid1, pid2, pid3)
+	}
+	if pt.Set(0, p0) || pt.Free(0) {
+		t.Fatal("sentinel ParamID 0 accepted mutation")
+	}
+	_ = pt.DrainDirtyRanges()
+
+	pt.SetColor(pid1, [4]float32{0.5, 0.5, 0.5, 1})
+	pt.SetColor(pid2, [4]float32{0.2, 0.2, 0.2, 1})
+	mask := pt.DirtyMask()
+	w1, b1 := paramBloomBit(pid1)
+	if mask[w1]&b1 == 0 {
+		t.Fatalf("DirtyMask missing bit for pid1")
+	}
+	ranges := pt.DrainDirtyRanges()
+	if len(ranges) != 1 || ranges[0] != (ParamRange{Start: 1, Count: 2}) {
+		t.Fatalf("DrainDirtyRanges = %+v, want [{1 2}]", ranges)
+	}
+
+	allocs = testing.AllocsPerRun(100, func() {
+		pt.SetColor(pid1, [4]float32{0.3, 0.4, 0.5, 1})
+		pt.SetScalars(pid3, [4]float32{0.9})
+		_ = pt.DrainDirtyRanges()
+	})
+	if allocs != 0 {
+		t.Fatalf("ParamTable steady update allocs = %.1f, want 0", allocs)
+	}
+}

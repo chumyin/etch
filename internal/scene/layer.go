@@ -1,0 +1,311 @@
+package scene
+
+import (
+	"structs"
+
+	"github.com/ekesti/etch/internal/platform"
+)
+
+// LayerFlags configures transform, visibility, clipping, blur, and OS promotion behavior.
+type LayerFlags uint16
+
+const (
+	LayerVisible LayerFlags = 1 << iota
+	// LayerInMotion enables smooth subpixel transforms instead of snap-on-settle pixel alignment.
+	LayerInMotion
+	// LayerSnapOnSettle snaps axis-aligned translations to device pixels once motion stops.
+	LayerSnapOnSettle
+	// LayerClipRect clips descendants to LayerDesc.ClipBounds.
+	LayerClipRect
+	// LayerClipRounded clips descendants using per-corner ClipRadii on ClipBounds.
+	LayerClipRounded
+	// LayerClipA8Mask uses ClipMaskSlot in ShapeAtlas for arbitrary complex Bezier clipping.
+	LayerClipA8Mask
+	// LayerBackdropBlur applies frosted background sampling with BlurRadius across the layer clip/bounds.
+	LayerBackdropBlur
+	// LayerPromoted emits a platform.CompositorLayer candidate for OS compositor promotion.
+	LayerPromoted
+)
+
+// GPU-side flags packed inside LayerGPU.Flags (low 3 bits store ClipTier).
+const (
+	LayerGPUClipTierMask  uint16 = 0x7
+	LayerGPUFlagVisible   uint16 = 1 << 3
+	LayerGPUFlagSnapText  uint16 = 1 << 4
+	LayerGPUFlagBackdrop  uint16 = 1 << 5
+	LayerGPUFlagInMotion  uint16 = 1 << 6
+)
+
+// LayerGPU is a resolved, 64-byte pointer-free per-layer GPU uniform block.
+type LayerGPU struct {
+	_          structs.HostLayout
+	Transform  Transform2D // world affine matrix (24 B)
+	ClipBounds [4]float32  // resolved world clip rect x, y, w, h (16 B)
+	ClipRadii  [4]float32  // corner radii in world DIPs (16 B)
+	Opacity    float32     // resolved world opacity in [0, 1] (4 B)
+	Flags      uint16      // low 3 bits = ClipTier | visibility/snap/backdrop bits (2 B)
+	ClipAux    uint16      // A8 mask slot ID or compositor ID (2 B)
+}
+
+// ClipTier extracts the resolved ClipTier encoded in g.Flags.
+func (g LayerGPU) ClipTier() ClipTier { return ClipTier(g.Flags & LayerGPUClipTierMask) }
+
+// Visible reports whether the resolved layer is visible.
+func (g LayerGPU) Visible() bool { return g.Flags&LayerGPUFlagVisible != 0 }
+
+// SnapText reports whether settled text snapping is active on this layer.
+func (g LayerGPU) SnapText() bool { return g.Flags&LayerGPUFlagSnapText != 0 }
+
+// LayerDesc holds authoring properties for one retained LayerTable slot (100% pointer-free).
+type LayerDesc struct {
+	Parent       LayerID
+	Flags        LayerFlags
+	ZOrder       int32
+	Opacity      float32
+	OpacityParam ParamID
+	Transform    Transform2D
+	ClipBounds   platform.RectF
+	ClipRadii    [4]float32
+	ClipMaskSlot uint16
+	BlurRadius   float32
+
+	// Promotion hints used when Flags&LayerPromoted != 0.
+	CompositorKind     platform.CompositorLayerKind
+	CompositorFlags    platform.CompositorLayerFlags
+	CompositorMaterial uint16
+	CompositorHandle   uintptr
+	CompositorBounds   platform.RectF
+}
+
+type layerSlot struct {
+	desc  LayerDesc
+	alive bool
+	dirty bool
+}
+
+// LayerTable owns the dense retained hierarchy of scene layers. Root layer 0
+// is always allocated and visible.
+type LayerTable struct {
+	slots     []layerSlot
+	free      []LayerID
+	dirty     bool
+	version   uint64
+	structure bool
+}
+
+// NewLayerTable initializes a LayerTable with visible root layer 0.
+func NewLayerTable() *LayerTable {
+	t := &LayerTable{
+		slots: make([]layerSlot, 1, 16),
+		dirty: true,
+	}
+	t.slots[0] = layerSlot{
+		alive: true,
+		dirty: true,
+		desc: LayerDesc{
+			Parent:    0,
+			Flags:     LayerVisible | LayerSnapOnSettle,
+			Opacity:   1,
+			Transform: IdentityTransform(),
+		},
+	}
+	return t
+}
+
+// Alloc allocates a layer entry under parent (returning LayerID 0, false if exhausted).
+func (t *LayerTable) Alloc(desc LayerDesc) (LayerID, bool) {
+	if desc.Opacity < 0 {
+		desc.Opacity = 0
+	} else if desc.Opacity == 0 && desc.OpacityParam == 0 {
+		// Default zero-initialized LayerDesc to visible=1 opacity only if caller leaves both unset?
+		// Keep explicit float32 Opacity as authored so fade-to-0 works reliably.
+	}
+	if desc.Transform == (Transform2D{}) {
+		desc.Transform = IdentityTransform()
+	}
+	var id LayerID
+	if n := len(t.free); n > 0 {
+		id = t.free[n-1]
+		t.free = t.free[:n-1]
+	} else {
+		if len(t.slots) >= int(^LayerID(0)) {
+			return 0, false
+		}
+		id = LayerID(len(t.slots))
+		t.slots = append(t.slots, layerSlot{})
+	}
+	if desc.Parent == id || int(desc.Parent) >= len(t.slots) || !t.slots[desc.Parent].alive {
+		desc.Parent = 0
+	}
+	t.slots[id] = layerSlot{desc: desc, alive: true, dirty: true}
+	t.dirty = true
+	t.structure = true
+	t.version++
+	return id, true
+}
+
+// Free releases a non-root layer slot.
+func (t *LayerTable) Free(id LayerID) bool {
+	if id == 0 || int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false
+	}
+	t.slots[id] = layerSlot{}
+	t.free = append(t.free, id)
+	t.dirty = true
+	t.structure = true
+	t.version++
+	return true
+}
+
+// Set replaces desc on id in place with zero allocations.
+func (t *LayerTable) Set(id LayerID, desc LayerDesc) bool {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false
+	}
+	if id == 0 {
+		desc.Parent = 0
+	} else if desc.Parent == id || int(desc.Parent) >= len(t.slots) || !t.slots[desc.Parent].alive {
+		desc.Parent = 0
+	}
+	slot := &t.slots[id]
+	if slot.desc == desc {
+		return true
+	}
+	if slot.desc.Parent != desc.Parent || slot.desc.ZOrder != desc.ZOrder {
+		t.structure = true
+	}
+	slot.desc = desc
+	slot.dirty = true
+	t.dirty = true
+	t.version++
+	return true
+}
+
+// SetTransform updates only the local transform of id without reallocating.
+func (t *LayerTable) SetTransform(id LayerID, tr Transform2D) bool {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false
+	}
+	slot := &t.slots[id]
+	if slot.desc.Transform == tr {
+		return true
+	}
+	slot.desc.Transform = tr
+	slot.dirty = true
+	t.dirty = true
+	t.version++
+	return true
+}
+
+// SetOpacity updates only the local scalar opacity of id without reallocating.
+func (t *LayerTable) SetOpacity(id LayerID, opacity float32) bool {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false
+	}
+	slot := &t.slots[id]
+	if slot.desc.Opacity == opacity {
+		return true
+	}
+	slot.desc.Opacity = opacity
+	slot.dirty = true
+	t.dirty = true
+	t.version++
+	return true
+}
+
+// SetVisible toggles LayerVisible on id.
+func (t *LayerTable) SetVisible(id LayerID, visible bool) bool {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false
+	}
+	slot := &t.slots[id]
+	var next LayerFlags
+	if visible {
+		next = slot.desc.Flags | LayerVisible
+	} else {
+		next = slot.desc.Flags &^ LayerVisible
+	}
+	if next == slot.desc.Flags {
+		return true
+	}
+	slot.desc.Flags = next
+	slot.dirty = true
+	t.dirty = true
+	t.version++
+	return true
+}
+
+// SetInMotion toggles LayerInMotion on id (controlling snap-on-settle behavior).
+func (t *LayerTable) SetInMotion(id LayerID, inMotion bool) bool {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false
+	}
+	slot := &t.slots[id]
+	var next LayerFlags
+	if inMotion {
+		next = slot.desc.Flags | LayerInMotion
+	} else {
+		next = slot.desc.Flags &^ LayerInMotion
+	}
+	if next == slot.desc.Flags {
+		return true
+	}
+	slot.desc.Flags = next
+	slot.dirty = true
+	t.dirty = true
+	t.version++
+	return true
+}
+
+// SetClip updates clip bounds and radii on id.
+func (t *LayerTable) SetClip(id LayerID, flags LayerFlags, bounds platform.RectF, radii [4]float32, maskSlot uint16) bool {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false
+	}
+	slot := &t.slots[id]
+	const clipMask = LayerClipRect | LayerClipRounded | LayerClipA8Mask
+	nextFlags := (slot.desc.Flags &^ clipMask) | (flags & clipMask)
+	if nextFlags == slot.desc.Flags && slot.desc.ClipBounds == bounds && slot.desc.ClipRadii == radii && slot.desc.ClipMaskSlot == maskSlot {
+		return true
+	}
+	slot.desc.Flags = nextFlags
+	slot.desc.ClipBounds = bounds
+	slot.desc.ClipRadii = radii
+	slot.desc.ClipMaskSlot = maskSlot
+	slot.dirty = true
+	t.dirty = true
+	t.version++
+	return true
+}
+
+// Get returns the LayerDesc for id and whether it is alive.
+func (t *LayerTable) Get(id LayerID) (LayerDesc, bool) {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return LayerDesc{}, false
+	}
+	return t.slots[id].desc, true
+}
+
+// Len returns the upper bound of layer slots (including any freed holes).
+func (t *LayerTable) Len() int { return len(t.slots) }
+
+// Version increments on any structural or property mutation.
+func (t *LayerTable) Version() uint64 { return t.version }
+
+// Dirty reports whether any layer changed since the last ClearDirty.
+func (t *LayerTable) Dirty() bool { return t.dirty }
+
+// StructureDirty reports whether parent links, Z-order, or layer count changed.
+func (t *LayerTable) StructureDirty() bool { return t.structure }
+
+// ClearDirty resets dirty markers after Compile.
+func (t *LayerTable) ClearDirty() {
+	if !t.dirty && !t.structure {
+		return
+	}
+	for i := range t.slots {
+		t.slots[i].dirty = false
+	}
+	t.dirty = false
+	t.structure = false
+}

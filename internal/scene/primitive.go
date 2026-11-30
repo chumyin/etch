@@ -1,0 +1,289 @@
+package scene
+
+import (
+	"math"
+	"structs"
+
+	"github.com/ekesti/etch/internal/platform"
+)
+
+// PrimitiveKind selects the geometry/material class of a retained 64-byte Primitive.
+type PrimitiveKind uint8
+
+const (
+	PrimRect PrimitiveKind = iota
+	PrimGlyph
+	PrimImage
+	PrimShadow
+	PrimBackdropBlur
+	PrimClipMask
+)
+
+// AtlasKind identifies which paged atlas sheet a Primitive samples from.
+type AtlasKind uint8
+
+const (
+	AtlasMask AtlasKind = iota
+	AtlasShape
+	AtlasColor
+)
+
+// PrimitiveFlags carries per-primitive shading and alignment hints.
+type PrimitiveFlags uint16
+
+const (
+	// PrimFlagInlineColor uses Primitive.InlineColor instead of ParamID for base fill.
+	PrimFlagInlineColor PrimitiveFlags = 1 << iota
+	// PrimFlagSubpixel marks LCD subpixel text masks sampled from ColorAtlas.
+	PrimFlagSubpixel
+	// PrimFlagColored marks full-color emoji/bitmap glyphs sampled from ColorAtlas.
+	PrimFlagColored
+	// PrimFlagSnapText opts glyphs into snap-on-settle device-pixel grid alignment.
+	PrimFlagSnapText
+	// PrimFlagHairline renders borders cleanly at hairline widths.
+	PrimFlagHairline
+	// PrimFlagPremultiplied marks premultiplied alpha color inputs.
+	PrimFlagPremultiplied
+)
+
+// ShaderClass groups primitives by GPU pipeline state permutation.
+type ShaderClass uint8
+
+const (
+	ShaderRect ShaderClass = iota
+	ShaderGlyphMask
+	ShaderGlyphColor
+	ShaderGlyphSubpixel
+	ShaderImage
+	ShaderShadow
+	ShaderBackdropBlur
+	ShaderClipMask
+)
+
+// ClipTier classifies the cheapest exact GPU clip execution path for a layer.
+type ClipTier uint8
+
+const (
+	ClipNone ClipTier = iota
+	ClipScissor
+	ClipRoundedSDF
+	ClipStencil
+	ClipA8Mask
+)
+
+// LayerID indexes a LayerTable entry (root layer is 0).
+type LayerID uint16
+
+// ParamID indexes a ParamTable entry (0 means none / unset).
+type ParamID uint16
+
+// Primitive is a compact, pointer-free 64-byte GPU-mirrored draw element.
+type Primitive struct {
+	_            structs.HostLayout
+	Kind         PrimitiveKind
+	AtlasKind    AtlasKind
+	Flags        PrimitiveFlags
+	LayerID      LayerID
+	ParamID      ParamID
+	AuxID        uint16
+	ExtraParamID ParamID
+	InlineColor  uint32
+	Bounds       [4]float32 // x, y, w, h in layer-local space
+	UVOrRadii    [4]float32 // rect/shadow corner radii OR atlas pixel/UV rect (u, v, uw, vh)
+	Extra        [4]float32 // rect border width/color; shadow blur/spread; glyph scale/ink hints
+}
+
+// PackRGBA8 packs premultiplied 8-bit RGBA channels into a uint32.
+func PackRGBA8(r, g, b, a uint8) uint32 {
+	return uint32(r) | uint32(g)<<8 | uint32(b)<<16 | uint32(a)<<24
+}
+
+// RectPrimitive builds a rounded/bordered rectangle Primitive.
+func RectPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, borderWidth float32, fillParam, borderParam ParamID) Primitive {
+	return Primitive{
+		Kind:         PrimRect,
+		Flags:        PrimFlagPremultiplied,
+		LayerID:      layer,
+		ParamID:      fillParam,
+		ExtraParamID: borderParam,
+		Bounds:       [4]float32{x, y, w, h},
+		UVOrRadii:    radii,
+		Extra:        [4]float32{borderWidth},
+	}
+}
+
+// InlineRectPrimitive builds a solid rounded rectangle using a literal RGBA8 color.
+func InlineRectPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, borderWidth float32, rgba uint32) Primitive {
+	return Primitive{
+		Kind:        PrimRect,
+		Flags:       PrimFlagInlineColor | PrimFlagPremultiplied,
+		LayerID:     layer,
+		InlineColor: rgba,
+		Bounds:      [4]float32{x, y, w, h},
+		UVOrRadii:   radii,
+		Extra:       [4]float32{borderWidth},
+	}
+}
+
+// GlyphPrimitive builds a retained glyph/mask Primitive referencing an atlas page.
+func GlyphPrimitive(layer LayerID, atlasKind AtlasKind, page uint16, x, y, w, h, u, v, uw, vh float32, flags PrimitiveFlags, colorParam ParamID) Primitive {
+	return Primitive{
+		Kind:      PrimGlyph,
+		AtlasKind: atlasKind,
+		Flags:     flags | PrimFlagPremultiplied,
+		LayerID:   layer,
+		ParamID:   colorParam,
+		AuxID:     page,
+		Bounds:    [4]float32{x, y, w, h},
+		UVOrRadii: [4]float32{u, v, uw, vh},
+	}
+}
+
+// ImagePrimitive builds a textured quad Primitive backed by imageID.
+func ImagePrimitive(layer LayerID, imageID uint16, x, y, w, h, u, v, uw, vh, radius float32, tintParam ParamID) Primitive {
+	return Primitive{
+		Kind:      PrimImage,
+		Flags:     PrimFlagPremultiplied,
+		LayerID:   layer,
+		ParamID:   tintParam,
+		AuxID:     imageID,
+		Bounds:    [4]float32{x, y, w, h},
+		UVOrRadii: [4]float32{u, v, uw, vh},
+		Extra:     [4]float32{radius},
+	}
+}
+
+// ShadowPrimitive builds an analytic drop-shadow Primitive.
+func ShadowPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, blur, spread float32, colorParam ParamID) Primitive {
+	return Primitive{
+		Kind:      PrimShadow,
+		Flags:     PrimFlagPremultiplied,
+		LayerID:   layer,
+		ParamID:   colorParam,
+		Bounds:    [4]float32{x, y, w, h},
+		UVOrRadii: radii,
+		Extra:     [4]float32{blur, spread},
+	}
+}
+
+// BackdropBlurPrimitive builds a frosted/backdrop blur region Primitive.
+func BackdropBlurPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, radius float32) Primitive {
+	return Primitive{
+		Kind:      PrimBackdropBlur,
+		LayerID:   layer,
+		Bounds:    [4]float32{x, y, w, h},
+		UVOrRadii: radii,
+		Extra:     [4]float32{radius},
+	}
+}
+
+// ShaderClass returns the coarse GPU pipeline permutation required for p.
+func (p Primitive) ShaderClass() ShaderClass {
+	switch p.Kind {
+	case PrimGlyph:
+		if p.Flags&PrimFlagSubpixel != 0 {
+			return ShaderGlyphSubpixel
+		}
+		if p.Flags&PrimFlagColored != 0 || p.AtlasKind == AtlasColor {
+			return ShaderGlyphColor
+		}
+		return ShaderGlyphMask
+	case PrimImage:
+		return ShaderImage
+	case PrimShadow:
+		return ShaderShadow
+	case PrimBackdropBlur:
+		return ShaderBackdropBlur
+	case PrimClipMask:
+		return ShaderClipMask
+	default:
+		return ShaderRect
+	}
+}
+
+// LocalBounds returns the bounding box of p in layer-local DIPs, expanding
+// shadows outward by 3*blur + max(spread, 0).
+func (p Primitive) LocalBounds() platform.RectF {
+	w, h := float64(p.Bounds[2]), float64(p.Bounds[3])
+	if w <= 0 || h <= 0 {
+		return platform.RectF{}
+	}
+	x, y := float64(p.Bounds[0]), float64(p.Bounds[1])
+	if p.Kind == PrimShadow {
+		pad := math.Ceil(float64(p.Extra[0])*3) + max(float64(p.Extra[1]), 0)
+		if pad > 0 {
+			x -= pad
+			y -= pad
+			w += pad * 2
+			h += pad * 2
+		}
+	}
+	return platform.RectF{X: x, Y: y, W: w, H: h}
+}
+
+// Transform2D stores a row-vector 2D affine matrix [a, b, c, d, tx, ty] mapping
+// (x, y) -> (a*x + c*y + tx, b*x + d*y + ty).
+type Transform2D = [6]float32
+
+// IdentityTransform returns the identity 2D affine matrix.
+func IdentityTransform() Transform2D { return Transform2D{1, 0, 0, 1, 0, 0} }
+
+// TranslateTransform returns a pure translation matrix.
+func TranslateTransform(tx, ty float32) Transform2D { return Transform2D{1, 0, 0, 1, tx, ty} }
+
+// MulTransform multiplies parent * child.
+func MulTransform(parent, child Transform2D) Transform2D {
+	return Transform2D{
+		parent[0]*child[0] + parent[2]*child[1],
+		parent[1]*child[0] + parent[3]*child[1],
+		parent[0]*child[2] + parent[2]*child[3],
+		parent[1]*child[2] + parent[3]*child[3],
+		parent[0]*child[4] + parent[2]*child[5] + parent[4],
+		parent[1]*child[4] + parent[3]*child[5] + parent[5],
+	}
+}
+
+// IsAxisAligned reports whether t has no rotation or skew (b == 0 && c == 0)
+// and non-negative axis scales (a >= 0 && d >= 0).
+func IsAxisAligned(t Transform2D) bool {
+	return t[1] == 0 && t[2] == 0 && t[0] >= 0 && t[3] >= 0
+}
+
+// TransformRect computes the tight axis-aligned bounding box of r under t.
+func TransformRect(t Transform2D, r platform.RectF) platform.RectF {
+	if r.W <= 0 || r.H <= 0 {
+		return platform.RectF{}
+	}
+	if IsAxisAligned(t) {
+		return platform.RectF{
+			X: r.X*float64(t[0]) + float64(t[4]),
+			Y: r.Y*float64(t[3]) + float64(t[5]),
+			W: r.W * float64(t[0]),
+			H: r.H * float64(t[3]),
+		}
+	}
+	x0, y0 := r.X, r.Y
+	x1, y1 := r.X+r.W, r.Y+r.H
+	pts := [4][2]float64{
+		transformPt(t, x0, y0),
+		transformPt(t, x1, y0),
+		transformPt(t, x1, y1),
+		transformPt(t, x0, y1),
+	}
+	minX, maxX := pts[0][0], pts[0][0]
+	minY, maxY := pts[0][1], pts[0][1]
+	for i := 1; i < 4; i++ {
+		minX = min(minX, pts[i][0])
+		maxX = max(maxX, pts[i][0])
+		minY = min(minY, pts[i][1])
+		maxY = max(maxY, pts[i][1])
+	}
+	return platform.RectF{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}
+}
+
+func transformPt(t Transform2D, x, y float64) [2]float64 {
+	return [2]float64{
+		float64(t[0])*x + float64(t[2])*y + float64(t[4]),
+		float64(t[1])*x + float64(t[3])*y + float64(t[5]),
+	}
+}
