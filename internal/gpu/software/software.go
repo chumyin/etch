@@ -348,6 +348,15 @@ func (r *Renderer) drawRect(p scene.Primitive, layer scene.LayerGPU, params []sc
 	cyLocal := p.Bounds[1]*scale + hy
 	radii := scaleArr4(p.UVOrRadii, scale)
 
+	// Fast path for unrotated 1:1 axis-aligned solid rounded/square rects:
+	// fill/blend pure interior spans directly without per-pixel SDF sqrt.
+	if borderW <= 0 && layer.ClipTier() <= scene.ClipScissor &&
+		layer.Transform[1] == 0 && layer.Transform[2] == 0 &&
+		layer.Transform[0] == 1 && layer.Transform[3] == 1 {
+		r.drawRectAxisAligned(p, layer, fill, scale, bounds, radii, hx, hy)
+		return
+	}
+
 	stride := r.width * 4
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr)
@@ -388,6 +397,184 @@ func (r *Renderer) drawRect(p scene.Primitive, layer scene.LayerGPU, params []sc
 			}
 		}
 	}
+}
+
+func (r *Renderer) drawRectAxisAligned(
+	p scene.Primitive,
+	layer scene.LayerGPU,
+	fill gpu.ColorF,
+	scale float32,
+	bounds image.Rectangle,
+	radii [4]float32,
+	hx, hy float32,
+) {
+	wx0 := (p.Bounds[0] + layer.Transform[4]) * scale
+	wy0 := (p.Bounds[1] + layer.Transform[5]) * scale
+	wx1 := wx0 + p.Bounds[2]*scale
+	wy1 := wy0 + p.Bounds[3]*scale
+	cxWorld := wx0 + hx
+	cyWorld := wy0 + hy
+
+	maxR := min32(hx, hy)
+	rTL := clampRadius(radii[0], maxR)
+	rTR := clampRadius(radii[1], maxR)
+	rBR := clampRadius(radii[2], maxR)
+	rBL := clampRadius(radii[3], maxR)
+	leftR := max32(rTL, rBL)
+	rightR := max32(rTR, rBR)
+	topR := max32(rTL, rTR)
+	botR := max32(rBL, rBR)
+
+	sr := fill[0] * layer.Opacity
+	sg := fill[1] * layer.Opacity
+	sb := fill[2] * layer.Opacity
+	sa := fill[3] * layer.Opacity
+	opaque := sa >= 1
+	uR, uG, uB := toUint8(sr), toUint8(sg), toUint8(sb)
+
+	// Compute scissor bounds in pixel-center indices when ClipScissor is active.
+	clipMinX, clipMinY := 0, 0
+	clipMaxX, clipMaxY := r.width, r.height
+	hasScissor := layer.ClipTier() == scene.ClipScissor
+	if hasScissor {
+		cx := layer.ClipBounds[0] * scale
+		cy := layer.ClipBounds[1] * scale
+		cx1 := cx + layer.ClipBounds[2]*scale
+		cy1 := cy + layer.ClipBounds[3]*scale
+		clipMinX = max(clipMinX, int(math.Ceil(float64(cx-0.5))))
+		clipMinY = max(clipMinY, int(math.Ceil(float64(cy-0.5))))
+		clipMaxX = min(clipMaxX, int(math.Floor(float64(cx1-0.5)))+1)
+		clipMaxY = min(clipMaxY, int(math.Floor(float64(cy1-0.5)))+1)
+	}
+
+	intY0 := int(math.Ceil(float64(wy0)))
+	intY1 := int(math.Floor(float64(wy1)))
+	stride := r.width * 4
+
+	for _, dr := range r.dirtyRects {
+		area := bounds.Intersect(dr)
+		if area.Empty() {
+			continue
+		}
+		spanClipMinX := max(area.Min.X, clipMinX)
+		spanClipMaxX := min(area.Max.X, clipMaxX)
+		spanClipMinY := max(area.Min.Y, clipMinY, intY0)
+		spanClipMaxY := min(area.Max.Y, clipMaxY, intY1)
+
+		for py := area.Min.Y; py < area.Max.Y; py++ {
+			fpy := float32(py) + 0.5
+			rowOff := py * stride
+
+			innerX0, innerX1 := area.Max.X, area.Min.X
+			if py >= spanClipMinY && py < spanClipMaxY && spanClipMinX < spanClipMaxX {
+				var xMin, xMax float32
+				if fpy >= wy0+topR+0.5 && fpy <= wy1-botR-0.5 {
+					xMin, xMax = wx0, wx1
+				} else {
+					xMin, xMax = wx0+leftR, wx1-rightR
+				}
+				ix0 := max(spanClipMinX, int(math.Ceil(float64(xMin))))
+				ix1 := min(spanClipMaxX, int(math.Floor(float64(xMax))))
+				if ix0 < ix1 {
+					innerX0, innerX1 = ix0, ix1
+					if opaque {
+						fillSpanOpaqueRGBA(r.buf[rowOff+ix0*4:rowOff+ix1*4], uR, uG, uB)
+					} else {
+						blendSpanPremulRGBA(r.buf[rowOff+ix0*4:rowOff+ix1*4], sr, sg, sb, sa)
+					}
+				}
+			}
+
+			// Exact analytical edges outside the pure-interior span.
+			if innerX0 >= innerX1 {
+				drawRectEdgesRange(r.buf[rowOff:], area.Min.X, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, fill, layer, scale, hasScissor)
+			} else {
+				if area.Min.X < innerX0 {
+					drawRectEdgesRange(r.buf[rowOff:], area.Min.X, innerX0, fpy, cxWorld, cyWorld, hx, hy, radii, fill, layer, scale, hasScissor)
+				}
+				if innerX1 < area.Max.X {
+					drawRectEdgesRange(r.buf[rowOff:], innerX1, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, fill, layer, scale, hasScissor)
+				}
+			}
+		}
+	}
+}
+
+func drawRectEdgesRange(
+	row []byte,
+	xStart, xEnd int,
+	fpy, cxWorld, cyWorld, hx, hy float32,
+	radii [4]float32,
+	fill gpu.ColorF,
+	layer scene.LayerGPU,
+	scale float32,
+	hasScissor bool,
+) {
+	for px := xStart; px < xEnd; px++ {
+		fpx := float32(px) + 0.5
+		clipCov := layer.Opacity
+		if hasScissor {
+			clipCov *= evalLayerClip(layer, scale, fpx, fpy)
+		}
+		if clipCov <= 0 {
+			continue
+		}
+		dist := sdRoundedBox(fpx-cxWorld, fpy-cyWorld, hx, hy, radii)
+		covOut := clamp01(0.5 - dist)
+		if covOut <= 0 {
+			continue
+		}
+		m := covOut * clipCov
+		blendOverPremul(row[px*4:], fill[0]*m, fill[1]*m, fill[2]*m, fill[3]*m)
+	}
+}
+
+func fillSpanOpaqueRGBA(dst []byte, r, g, b uint8) {
+	px := uint32(r) | uint32(g)<<8 | uint32(b)<<16 | 0xFF000000
+	n := len(dst) / 4
+	i := 0
+	if n >= 2 {
+		px64 := uint64(px) | uint64(px)<<32
+		for ; i+1 < n; i += 2 {
+			off := i * 4
+			dst[off+0] = byte(px64)
+			dst[off+1] = byte(px64 >> 8)
+			dst[off+2] = byte(px64 >> 16)
+			dst[off+3] = 255
+			dst[off+4] = byte(px64)
+			dst[off+5] = byte(px64 >> 8)
+			dst[off+6] = byte(px64 >> 16)
+			dst[off+7] = 255
+		}
+	}
+	for ; i < n; i++ {
+		off := i * 4
+		dst[off+0] = r
+		dst[off+1] = g
+		dst[off+2] = b
+		dst[off+3] = 255
+	}
+}
+
+func blendSpanPremulRGBA(dst []byte, sr, sg, sb, sa float32) {
+	const inv255 = float32(1.0 / 255.0)
+	invA := 1.0 - sa
+	for off := 0; off < len(dst); off += 4 {
+		dst[off+0] = toUint8(float32(dst[off+0])*inv255*invA + sr)
+		dst[off+1] = toUint8(float32(dst[off+1])*inv255*invA + sg)
+		dst[off+2] = toUint8(float32(dst[off+2])*inv255*invA + sb)
+		dst[off+3] = toUint8(float32(dst[off+3])*inv255*invA + sa)
+	}
+}
+
+func clampRadius(r, maxR float32) float32 {
+	if r < 0 {
+		return 0
+	}
+	if r > maxR {
+		return maxR
+	}
+	return r
 }
 
 func (r *Renderer) drawShadow(p scene.Primitive, layer scene.LayerGPU, params []scene.ParamEntry, scale float32) {
@@ -1068,47 +1255,79 @@ func rgbaToBGRAMRect(dstBGRA, srcRGBA []byte, stride int, r image.Rectangle) {
 }
 
 func boxBlurH(dst, src []byte, stride int, target, clampRect image.Rectangle, radius int) {
-	span := radius*2 + 1
+	span := uint32(radius*2 + 1)
+	half := uint32(radius)
+	minX, maxX := clampRect.Min.X, clampRect.Max.X-1
+	if minX > maxX {
+		return
+	}
 	for y := target.Min.Y; y < target.Max.Y; y++ {
 		row := y * stride
-		for x := target.Min.X; x < target.Max.X; x++ {
-			var sr, sg, sb, sa uint32
-			for k := -radius; k <= radius; k++ {
-				sx := clampInt(x+k, clampRect.Min.X, clampRect.Max.X-1)
-				off := row + sx*4
-				sr += uint32(src[off+0])
-				sg += uint32(src[off+1])
-				sb += uint32(src[off+2])
-				sa += uint32(src[off+3])
-			}
+		var sr, sg, sb, sa uint32
+		xStart := target.Min.X
+		for k := -radius; k <= radius; k++ {
+			sx := clampInt(xStart+k, minX, maxX)
+			off := row + sx*4
+			sr += uint32(src[off+0])
+			sg += uint32(src[off+1])
+			sb += uint32(src[off+2])
+			sa += uint32(src[off+3])
+		}
+		for x := xStart; x < target.Max.X; x++ {
 			out := row + x*4
-			dst[out+0] = uint8((sr + uint32(radius)) / uint32(span))
-			dst[out+1] = uint8((sg + uint32(radius)) / uint32(span))
-			dst[out+2] = uint8((sb + uint32(radius)) / uint32(span))
-			dst[out+3] = uint8((sa + uint32(radius)) / uint32(span))
+			dst[out+0] = uint8((sr + half) / span)
+			dst[out+1] = uint8((sg + half) / span)
+			dst[out+2] = uint8((sb + half) / span)
+			dst[out+3] = uint8((sa + half) / span)
+			if x+1 < target.Max.X {
+				leaveX := clampInt(x-radius, minX, maxX)
+				enterX := clampInt(x+1+radius, minX, maxX)
+				lo := row + leaveX*4
+				eo := row + enterX*4
+				sr += uint32(src[eo+0]) - uint32(src[lo+0])
+				sg += uint32(src[eo+1]) - uint32(src[lo+1])
+				sb += uint32(src[eo+2]) - uint32(src[lo+2])
+				sa += uint32(src[eo+3]) - uint32(src[lo+3])
+			}
 		}
 	}
 }
 
 func boxBlurV(dst, src []byte, stride int, target, clampRect image.Rectangle, radius int) {
-	span := radius*2 + 1
-	for y := target.Min.Y; y < target.Max.Y; y++ {
-		outRow := y * stride
-		for x := target.Min.X; x < target.Max.X; x++ {
-			var sr, sg, sb, sa uint32
-			for k := -radius; k <= radius; k++ {
-				sy := clampInt(y+k, clampRect.Min.Y, clampRect.Max.Y-1)
-				off := sy*stride + x*4
-				sr += uint32(src[off+0])
-				sg += uint32(src[off+1])
-				sb += uint32(src[off+2])
-				sa += uint32(src[off+3])
+	span := uint32(radius*2 + 1)
+	half := uint32(radius)
+	minY, maxY := clampRect.Min.Y, clampRect.Max.Y-1
+	if minY > maxY {
+		return
+	}
+	yStart := target.Min.Y
+	for x := target.Min.X; x < target.Max.X; x++ {
+		var sr, sg, sb, sa uint32
+		colOff := x * 4
+		for k := -radius; k <= radius; k++ {
+			sy := clampInt(yStart+k, minY, maxY)
+			off := sy*stride + colOff
+			sr += uint32(src[off+0])
+			sg += uint32(src[off+1])
+			sb += uint32(src[off+2])
+			sa += uint32(src[off+3])
+		}
+		for y := yStart; y < target.Max.Y; y++ {
+			out := y*stride + colOff
+			dst[out+0] = uint8((sr + half) / span)
+			dst[out+1] = uint8((sg + half) / span)
+			dst[out+2] = uint8((sb + half) / span)
+			dst[out+3] = uint8((sa + half) / span)
+			if y+1 < target.Max.Y {
+				leaveY := clampInt(y-radius, minY, maxY)
+				enterY := clampInt(y+1+radius, minY, maxY)
+				lo := leaveY*stride + colOff
+				eo := enterY*stride + colOff
+				sr += uint32(src[eo+0]) - uint32(src[lo+0])
+				sg += uint32(src[eo+1]) - uint32(src[lo+1])
+				sb += uint32(src[eo+2]) - uint32(src[lo+2])
+				sa += uint32(src[eo+3]) - uint32(src[lo+3])
 			}
-			out := outRow + x*4
-			dst[out+0] = uint8((sr + uint32(radius)) / uint32(span))
-			dst[out+1] = uint8((sg + uint32(radius)) / uint32(span))
-			dst[out+2] = uint8((sb + uint32(radius)) / uint32(span))
-			dst[out+3] = uint8((sa + uint32(radius)) / uint32(span))
 		}
 	}
 }
