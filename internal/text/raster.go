@@ -244,7 +244,7 @@ func (s *System) Unlock() {
 
 // GlyphLocked is Glyph with lock already held by Lock.
 func (s *System) GlyphLocked(f *Font, id uint32, scale, x float32, shade Shade, opaque bool) GlyphImage {
-	return s.glyphLocked(s.ensureEngine(), f, id, scale, x, shade, opaque, 0, 0, nil)
+	return s.glyphLocked(s.eng, f, id, scale, x, shade, opaque, 0, 0, nil)
 }
 
 // GlyphRetained returns a translation-invariant glyph entry for retained GPU
@@ -266,10 +266,12 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 	subpixel := opaque && p.subpixel
 	key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), shade: sh, subpixel: subpixel}
 	if entry, ok := p.glyphs[key]; ok {
-		if entry.OK {
-			p.atlasForImage(entry.GlyphImage).Touch(atlas.PageID(entry.Page), p.frame)
+		if entry.used != p.frame {
+			entry.used = p.frame
+			if entry.OK {
+				p.atlasForImage(entry.GlyphImage).Touch(atlas.PageID(entry.Page), p.frame)
+			}
 		}
-		entry.used = p.frame
 		p.mu.Unlock()
 		return entry.GlyphImage
 	}
@@ -289,7 +291,7 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 
 // GlyphRetainedLocked is GlyphRetained with lock already held by Lock.
 func (s *System) GlyphRetainedLocked(f *Font, id uint32, scale float32, shade Shade, opaque bool) GlyphImage {
-	return s.glyphRetainedLocked(s.ensureEngine(), f, id, scale, shade, opaque)
+	return s.glyphRetainedLocked(s.eng, f, id, scale, shade, opaque)
 }
 
 func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float32, shade Shade, opaque bool) GlyphImage {
@@ -327,10 +329,12 @@ func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float
 			}
 			p.outGlyphs[key] = struct{}{}
 		}
-	} else if e.OK {
-		p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
+	} else if e.used != p.frame {
+		e.used = p.frame
+		if e.OK {
+			p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
+		}
 	}
-	e.used = p.frame
 	return e.GlyphImage
 }
 
@@ -354,10 +358,12 @@ func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque
 		if q, _, carry, known := s.placeCached(f, scale, subpixel, x); known {
 			key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: sh, subpixel: subpixel}
 			if e, ok := p.glyphs[key]; ok {
-				if e.OK {
-					p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
+				if e.used != p.frame {
+					e.used = p.frame
+					if e.OK {
+						p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
+					}
 				}
-				e.used = p.frame
 				g := e.GlyphImage
 				g.Left += carry
 				p.mu.Unlock()
@@ -423,10 +429,12 @@ func (s *System) glyphLocked(eng engine, f *Font, id uint32, scale, x float32, s
 			}
 			p.outGlyphs[key] = struct{}{}
 		}
-	} else if e.OK {
-		p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
+	} else if e.used != p.frame {
+		e.used = p.frame
+		if e.OK {
+			p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
+		}
 	}
-	e.used = p.frame
 	g := e.GlyphImage
 	g.Left += carry
 	return g
@@ -542,7 +550,7 @@ func (s *System) rasterizeWith(eng engine, f *Font, id uint32, scale, dx float32
 // rasterizeStroke puts the mask of a stroke width pixels wide along the
 // outline of a glyph into the mask atlas (StrokeGlyph).
 func (s *System) rasterizeStroke(f *Font, id uint32, scale, dx float32, shade Shade, width float32) GlyphImage {
-	b := s.ensureEngine().glyph(f, id, scale, dx, shade, false)
+	b := s.eng.glyph(f, id, scale, dx, shade, false)
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
 		return GlyphImage{}
 	}
@@ -565,7 +573,7 @@ func (s *System) rasterizeStroke(f *Font, id uint32, scale, dx float32, shade Sh
 // rasterizeShadow puts the mask of a glyph blurred by sigma pixels into
 // the mask atlas (ShadowGlyph).
 func (s *System) rasterizeShadow(f *Font, id uint32, scale, dx float32, shade Shade, sigma float32) GlyphImage {
-	b := s.ensureEngine().glyph(f, id, scale, dx, shade, false)
+	b := s.eng.glyph(f, id, scale, dx, shade, false)
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
 		return GlyphImage{}
 	}
@@ -622,8 +630,10 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 	defer s.pool.mu.Unlock()
 	p := s.pool
 	if e, ok := p.masks[key]; ok {
-		p.Shape.Touch(atlas.PageID(e.Page), p.frame)
-		e.used = p.frame
+		if e.used != p.frame {
+			e.used = p.frame
+			p.Shape.Touch(atlas.PageID(e.Page), p.frame)
+		}
 		return e.GlyphImage
 	}
 	if g, ok := p.transient[key]; ok {

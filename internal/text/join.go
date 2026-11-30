@@ -155,10 +155,12 @@ func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale flo
 func (s *System) compositeGlyphRunLocked(rk runKey, gs []GlyphImage, xs []float32, origin float64) GlyphImage {
 	p := s.pool
 	if e, ok := p.runs[rk]; ok {
-		if e.OK {
-			p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
+		if e.used != p.frame {
+			e.used = p.frame
+			if e.OK {
+				p.atlasForImage(e.GlyphImage).Touch(atlas.PageID(e.Page), p.frame)
+			}
 		}
-		e.used = p.frame
 		return e.GlyphImage
 	}
 	if _, out := p.outRuns[rk]; out {

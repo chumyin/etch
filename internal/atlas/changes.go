@@ -2,17 +2,20 @@ package atlas
 
 import "image"
 
-// maxUploadRects bounds per-page dirty rect coalescing without collapsing
-// scattered updates into a single full-page union.
-const maxUploadRects = 16
+// maxUploadRects bounds direct uncoalesced dirty rect lists per Changes call.
+// maxCoalesceRects caps the greedy pair-merge bucket count for larger bursts.
+const (
+	maxUploadRects   = 32
+	maxCoalesceRects = 16
+)
 
 // mergeWasteSlop lets nearby rects (such as consecutive shelf glyphs with a 1px
 // padding gap) coalesce when their union adds negligible wasted area.
 const mergeWasteSlop = 256
 
 // Changes returns the dirty rectangles updated since version on generation gen,
-// coalesced into at most 16 tight rectangles without heap allocations. It
-// reports full=true when generation changed or history wrapped.
+// coalesced into at most maxUploadRects tight rectangles without heap allocations.
+// It reports full=true when generation changed or history wrapped.
 //
 // The returned slice aliases internal Page storage until the next Changes call.
 func (p *Page) Changes(gen, version uint64) (rects []image.Rectangle, full bool) {
@@ -32,6 +35,13 @@ func (p *Page) Changes(gen, version uint64) (rects []image.Rectangle, full bool)
 	tail := p.log[start:]
 	if len(tail) == 0 {
 		return nil, false
+	}
+	if len(tail) <= maxUploadRects {
+		dst := p.changeBuf[:0]
+		for _, c := range tail {
+			dst = append(dst, c.r)
+		}
+		return dst, false
 	}
 	return coalesceRects(p.changeBuf[:0], &p.changeAreas, tail), false
 }
@@ -58,7 +68,7 @@ func coalesceRects(dst []image.Rectangle, areas *[maxUploadRects]int, log []atla
 			areas[bestIdx] = rectArea(dst[bestIdx])
 			continue
 		}
-		if len(dst) < maxUploadRects {
+		if len(dst) < maxCoalesceRects {
 			i := len(dst)
 			dst = append(dst, r)
 			areas[i] = ra
