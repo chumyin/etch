@@ -41,7 +41,7 @@ func main() {
 	airPath := "shaders.air"
 	defer os.Remove(airPath)
 
-	if err := xcrunCommand("-sdk", "macosx", "metal", "-c", "-O2", "shaders.metal", "-o", airPath).Run(); err != nil {
+	if err := xcrunCommand("-sdk", "macosx", "metal", "-c", "-O2", "-std=metal3.0", "-mmacosx-version-min=13.0", "shaders.metal", "-o", airPath).Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "xcrun metal compile failed: %v\n", err)
 		os.Exit(1)
 	}

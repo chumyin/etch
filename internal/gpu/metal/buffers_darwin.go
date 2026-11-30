@@ -27,10 +27,11 @@ var (
 )
 
 type umaBuffer struct {
-	buf      id
-	ptr      unsafe.Pointer
-	capBytes uint64
-	volatile bool
+	buf           id
+	ptr           unsafe.Pointer
+	capBytes      uint64
+	volatile      bool
+	writeCombined bool
 }
 
 func (b *umaBuffer) ensure(mtlDev id, needBytes uint64) (reallocated bool) {
@@ -52,7 +53,11 @@ func (b *umaBuffer) ensure(mtlDev id, needBytes uint64) (reallocated bool) {
 		return reallocated
 	}
 	newCap := max(b.capBytes*2, needBytes, 4096)
-	newBuf := msg2(mtlDev, selNewBufferWithLengthOptions, uintptr(newCap), uintptr(mtlResourceStorageModeShared))
+	opts := mtlResourceStorageModeShared
+	if b.writeCombined {
+		opts = mtlResourceSharedWriteCombined
+	}
+	newBuf := msg2(mtlDev, selNewBufferWithLengthOptions, uintptr(newCap), uintptr(opts))
 	if newBuf == 0 {
 		return false
 	}
@@ -98,6 +103,9 @@ func newUMASlabRing(mtlDev id) umaSlabRing {
 	var r umaSlabRing
 	r.mtlDev = mtlDev
 	for i := range maxInFlight {
+		r.prims[i].writeCombined = true
+		r.layers[i].writeCombined = true
+		r.params[i].writeCombined = true
 		r.primDirty[i] = r.primDirtyScratch[i][:0]
 		r.paramDirty[i] = r.paramDirtyBuf[i][:0]
 	}
@@ -247,16 +255,21 @@ type stagedUploadStore struct {
 	atlasPages [3][maxTrackedAtlasPages]gpuAtlasPage
 	images     map[uint16]gpuImageTex
 
-	frameUploaded uint64
-	frameCopies   uint32
-	needResync    bool
+	lastEvictEpoch uint64
+	frameUploaded  uint64
+	frameCopies    uint32
+	needResync     bool
 }
 
 func newStagedUploadStore(mtlDev id) *stagedUploadStore {
-	return &stagedUploadStore{
+	s := &stagedUploadStore{
 		mtlDev: mtlDev,
 		images: make(map[uint16]gpuImageTex, 32),
 	}
+	for i := range s.stageBuf {
+		s.stageBuf[i].writeCombined = true
+	}
+	return s
 }
 
 func (s *stagedUploadStore) retireObj(obj id) {
@@ -349,6 +362,54 @@ func (s *stagedUploadStore) allocStage(size uint64) (buf id, ptr unsafe.Pointer,
 	return sb.buf, ptr, aligned
 }
 
+// checkPurgedAtlases inspects tracked GPU atlas textures before AtlasSync.Sync
+// runs; any kind with an MTLPurgeableStateEmpty page has that dead texture
+// retired and its tracking reset via atlasSync.ResetKind so it re-uploads in one pass.
+func (s *stagedUploadStore) checkPurgedAtlases(atlasSync *gpu.AtlasSync) {
+	for k := range s.atlasPages {
+		purged := false
+		for p := range s.atlasPages[k] {
+			slot := &s.atlasPages[k][p]
+			if slot.tex == 0 {
+				continue
+			}
+			state := mtlPurgeableStateKeepCurrent
+			if slot.volatile {
+				slot.volatile = false
+				state = mtlPurgeableStateNonVolatile
+			}
+			prev := s.cs.msg1(slot.tex, selSetPurgeableState, uintptr(state))
+			if uint64(prev) == mtlPurgeableStateEmpty {
+				s.retireObj(slot.tex)
+				*slot = gpuAtlasPage{}
+				purged = true
+			}
+		}
+		if purged && atlasSync != nil {
+			atlasSync.ResetKind(scene.AtlasKind(k))
+		}
+	}
+}
+
+// sweepEvictedImages retires GPU image textures that were evicted or replaced
+// in cache, skipping the map scan when EvictEpoch has not changed.
+func (s *stagedUploadStore) sweepEvictedImages(cache *gpu.ImageCache) {
+	if cache == nil || len(s.images) == 0 {
+		return
+	}
+	epoch := cache.EvictEpoch()
+	if epoch == s.lastEvictEpoch {
+		return
+	}
+	s.lastEvictEpoch = epoch
+	for idKey, gt := range s.images {
+		if !cache.Has(idKey, gt.gen) {
+			s.retireObj(gt.tex)
+			delete(s.images, idKey)
+		}
+	}
+}
+
 // EnsurePage satisfies gpu.AtlasUploader.
 func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, width, height, bpp int, gen uint64) {
 	if int(kind) >= len(s.atlasPages) || int(page) >= maxTrackedAtlasPages || width <= 0 || height <= 0 {
@@ -364,12 +425,16 @@ func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, 
 			slot.volatile = false
 			prev := msg1(slot.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 			if uint64(prev) == mtlPurgeableStateEmpty {
+				s.retireObj(slot.tex)
+				*slot = gpuAtlasPage{}
 				s.needResync = true
+				goto allocNew
 			}
 		}
 		slot.gen = gen
 		return
 	}
+allocNew:
 	s.retireObj(slot.tex)
 	tex := createPrivateTexture2D(s.mtlDev, pf, width, height, mtlTextureUsageShaderRead)
 	*slot = gpuAtlasPage{
@@ -450,6 +515,8 @@ func (s *stagedUploadStore) atlasTexture(kind scene.AtlasKind, page uint16) id {
 		p.volatile = false
 		prev := msg1(p.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 		if uint64(prev) == mtlPurgeableStateEmpty {
+			s.retireObj(p.tex)
+			*p = gpuAtlasPage{}
 			s.needResync = true
 		}
 	}
@@ -488,6 +555,8 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 		gt.volatile = false
 		prev := msg1(gt.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 		if uint64(prev) == mtlPurgeableStateEmpty {
+			s.retireObj(gt.tex)
+			gt.tex = 0
 			reupload = true
 		}
 	}

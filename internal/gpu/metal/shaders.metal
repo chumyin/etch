@@ -46,8 +46,8 @@ struct BlurUniforms {
     float  radius_px;
     float  opacity;
     uint32_t has_tint;
-    uint32_t pad0;
-    uint32_t pad1;
+    uint32_t layer_id;
+    float    scale;
     uint32_t pad2;
 };
 
@@ -75,6 +75,11 @@ struct QuadOut {
 struct FullscreenOut {
     float4 position [[position]];
     float2 uv;
+};
+
+struct SubpixelOut {
+    float4 color [[color(0), index(0)]];
+    float4 mask  [[color(0), index(1)]];
 };
 
 inline float2 transform_pt(device const LayerGPU &layer, float x, float y) {
@@ -349,7 +354,7 @@ fragment half4 fs_glyph_color(
     return c * half(clip_cov);
 }
 
-fragment half4 fs_glyph_subpixel(
+fragment SubpixelOut fs_glyph_subpixel(
     QuadOut in [[stage_in]],
     device const PrimitiveGPU *prims [[buffer(0)]],
     device const LayerGPU *layers [[buffer(1)]],
@@ -369,13 +374,16 @@ fragment half4 fs_glyph_subpixel(
         discard_fragment();
     }
     float2 uv = clamp_atlas_uv(p.uv_or_radii, in.norm_uv, float2(atlasTex.get_width(), atlasTex.get_height()));
-    half3 m = atlasTex.sample(samp, uv).rgb;
-    half ma = max(m.r, max(m.g, m.b));
-    if (ma <= 0.0h) {
+    float3 m = float3(atlasTex.sample(samp, uv).rgb);
+    float ma = max(m.r, max(m.g, m.b));
+    if (ma <= 0.0f) {
         discard_fragment();
     }
-    half4 ink = resolve_color(p, params, u.param_count);
-    return half4(ink.rgb * m, ink.a * ma) * half(clip_cov);
+    float4 ink = float4(resolve_color(p, params, u.param_count));
+    SubpixelOut out;
+    out.color = float4(ink.rgb * m, ink.a * ma) * clip_cov;
+    out.mask  = float4(ink.a * m, ink.a * ma) * clip_cov;
+    return out;
 }
 
 fragment half4 fs_image(
@@ -516,16 +524,21 @@ fragment half4 fs_blur_upsample(
     return sum * (1.0h / 12.0h);
 }
 
-fragment half4 fs_backdrop_composite(
+fragment SubpixelOut fs_backdrop_composite(
     FullscreenOut in [[stage_in]],
     constant BlurUniforms &bu [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
     texture2d<half> blurTex [[texture(0)]],
     sampler samp [[sampler(0)]]
 ) {
     float2 px = in.position.xy;
+    float clip_cov = eval_layer_clip(layers[bu.layer_id], bu.scale, px);
+    if (clip_cov <= 0.0f) {
+        discard_fragment();
+    }
     float2 half_size = bu.bounds_px.zw * 0.5f;
     float2 center = bu.bounds_px.xy + half_size;
-    float cov = clamp(0.5f - sd_rounded_box(px - center, half_size, bu.radii_px), 0.0f, 1.0f) * bu.opacity;
+    float cov = clamp(0.5f - sd_rounded_box(px - center, half_size, bu.radii_px), 0.0f, 1.0f) * bu.opacity * clip_cov;
     if (cov <= 0.0f) {
         discard_fragment();
     }
@@ -534,7 +547,10 @@ fragment half4 fs_backdrop_composite(
         half4 tint = half4(bu.tint);
         blurred = tint + blurred * (1.0h - tint.a);
     }
-    return blurred * half(cov);
+    SubpixelOut out;
+    out.color = float4(blurred) * cov;
+    out.mask  = float4(cov);
+    return out;
 }
 
 fragment void fs_stencil_write(

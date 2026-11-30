@@ -534,3 +534,400 @@ func TestMetalBlurThenStencilShadowAndStageBufVolatileWake(t *testing.T) {
 		t.Fatal("allocStage after Hidden->Active failed")
 	}
 }
+
+func TestMetalDualSourceSubpixel(t *testing.T) {
+	const w, h = 32, 32
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+	sw := software.NewRenderer(w, h, 1)
+	defer sw.Destroy()
+
+	colorAtlas := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+	subSlot, _ := colorAtlas.Alloc(8, 8, 1)
+	subPix := make([]byte, 8*8*4)
+	for i := 0; i < len(subPix); i += 4 {
+		subPix[i+0] = 255
+		subPix[i+1] = 170
+		subPix[i+2] = 85
+		subPix[i+3] = 255
+	}
+	colorAtlas.Put(subSlot, subPix, 32)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.6, 0.12, 0.24, 0.6}})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(60, 120, 200, 255)),
+		scene.GlyphPrimitive(0, scene.AtlasColor, uint16(subSlot.Page), 8, 8, 8, 8, float32(subSlot.X), float32(subSlot.Y), 8, 8, scene.PrimFlagSubpixel, pInk),
+	})
+
+	res := gpu.Resources{ColorAtlas: colorAtlas}
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := sw.Render(plan, res); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mtl.Render(plan, res); err != nil {
+		t.Fatal(err)
+	}
+	swPix := make([]byte, w*h*4)
+	mtlPix := make([]byte, w*h*4)
+	sw.Readback(swPix)
+	mtl.Readback(mtlPix)
+
+	for i := range swPix {
+		d := int(swPix[i]) - int(mtlPix[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > 2 {
+			t.Fatalf("dual-source subpixel mismatch at byte %d: sw=%d mtl=%d", i, swPix[i], mtlPix[i])
+		}
+	}
+}
+
+func TestMetalDoubleRenderWithoutPresent(t *testing.T) {
+	const w, h = 32, 32
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	cid := sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(10, 20, 30, 255)),
+	})
+	plan1 := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := mtl.Render(plan1, gpu.Resources{}); err != nil {
+		t.Fatalf("first Render failed: %v", err)
+	}
+	if mtl.curCmd == 0 {
+		t.Fatal("expected curCmd != 0 after Render")
+	}
+
+	// Second Render without calling Present must abort the first frame cleanly.
+	sc.UpdateChunk(cid, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(100, 150, 200, 255)),
+	})
+	plan2 := sc.Compile(image.Rect(0, 0, w, h), 1, 1)
+	if _, err := mtl.Render(plan2, gpu.Resources{}); err != nil {
+		t.Fatalf("second Render without Present failed: %v", err)
+	}
+
+	pix := make([]byte, w*h*4)
+	if _, _, _, ok := mtl.Readback(pix); !ok {
+		t.Fatal("Readback failed")
+	}
+	if pix[0] != 100 || pix[1] != 150 || pix[2] != 200 || pix[3] != 255 {
+		t.Fatalf("expected second Render color (100,150,200,255), got %v", pix[:4])
+	}
+}
+
+func TestMetalMultiStencilLayersAndWrap(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+	sw := software.NewRenderer(w, h, 1)
+	defer sw.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(12, 16, 24, 255)),
+	})
+
+	// Create 260 distinct rotated ClipStencil layers to exercise monotonic stencilRef 1..255 + wrap clear.
+	for i := range 260 {
+		l, ok := sc.Layers().Alloc(scene.LayerDesc{
+			Parent:     0,
+			Transform:  scene.Transform2D{0.98, 0.2, -0.2, 0.98, float32(4 + (i%4)*12), float32(4 + ((i/4)%4)*12)},
+			ClipBounds: platform.RectF{X: 0, Y: 0, W: 14, H: 14},
+			Opacity:    1,
+			Flags:      scene.LayerVisible | scene.LayerClipRect,
+		})
+		if !ok {
+			t.Fatalf("layer alloc failed at %d", i)
+		}
+		sc.AllocChunk(l, int32(i+1), []scene.Primitive{
+			scene.InlineRectPrimitive(l, 2, 2, 10, 10, [4]float32{2, 2, 2, 2}, 0, scene.PackRGBA8(uint8(40+i%180), 180, uint8(220-i%180), 255)),
+		})
+	}
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := sw.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mtl.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+
+	swPix := make([]byte, w*h*4)
+	mtlPix := make([]byte, w*h*4)
+	sw.Readback(swPix)
+	mtl.Readback(mtlPix)
+	maxDelta := 0
+	for i := range swPix {
+		d := int(swPix[i]) - int(mtlPix[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > maxDelta {
+			maxDelta = d
+		}
+	}
+	if maxDelta > 3 {
+		t.Fatalf("multi-stencil parity failed: maxDelta=%d > 3", maxDelta)
+	}
+}
+
+func TestMetalAtlasPurgedPreSyncDetection(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	// Force MTLPurgeableStateEmpty on an active MaskAtlas page (>=16 KiB VM page) while Residency stays Active.
+	sc2 := scene.NewScene(nil)
+	bigMask := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: 256, MaxPages: 2})
+	gSlot, _ := bigMask.Alloc(8, 8, 1)
+	gPix := make([]byte, 64)
+	for i := range gPix {
+		gPix[i] = 255
+	}
+	bigMask.Put(gSlot, gPix, 8)
+	pInk, _ := sc2.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.9, 0.2, 0.3, 1}})
+	sc2.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	sc2.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(16, 20, 28, 255)),
+		scene.GlyphPrimitive(0, scene.AtlasMask, uint16(gSlot.Page), 8, 8, 8, 8, float32(gSlot.X), float32(gSlot.Y), 8, 8, 0, pInk),
+	})
+	res2 := gpu.Resources{MaskAtlas: bigMask}
+	plan2 := sc2.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := mtl.Render(plan2, res2); err != nil {
+		t.Fatal(err)
+	}
+	golden := make([]byte, w*h*4)
+	mtl.Readback(golden)
+
+	tex := mtl.store.atlasPages[scene.AtlasMask][0].tex
+	if tex == 0 {
+		t.Fatal("expected resident mask atlas page 0")
+	}
+	msg1(tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
+	if cur := uint64(msg1(tex, selSetPurgeableState, uintptr(mtlPurgeableStateKeepCurrent))); cur != mtlPurgeableStateEmpty {
+		t.Fatalf("expected tex purgeable state Empty (%d), got %d", mtlPurgeableStateEmpty, cur)
+	}
+
+	planRecover := *plan2
+	planRecover.FullDamage = true
+	stats, err := mtl.Render(&planRecover, res2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.UploadedBytes == 0 {
+		t.Fatal("expected purged atlas page to re-upload during single-pass sync")
+	}
+	recovered := make([]byte, w*h*4)
+	mtl.Readback(recovered)
+	if !bytes.Equal(golden, recovered) {
+		t.Fatal("rendered output mismatch after pre-sync MTLPurgeableStateEmpty recovery")
+	}
+}
+
+func TestMetalImageEvictSweep(t *testing.T) {
+	const w, h = 32, 32
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	imgs := gpu.NewImageCache(1 << 20)
+	pix1 := make([]byte, 4*4*4)
+	pix2 := make([]byte, 4*4*4)
+	for i := 0; i < len(pix1); i += 4 {
+		pix1[i+0], pix1[i+3] = 200, 255
+		pix2[i+1], pix2[i+3] = 200, 255
+	}
+	imgs.Put(1, 4, 4, 16, gpu.FormatRGBA8Premul, pix1)
+	imgs.Put(2, 4, 4, 16, gpu.FormatRGBA8Premul, pix2)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	cid := sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.ImagePrimitive(0, 1, 2, 2, 4, 4, 0, 0, 1, 1, 0, 0),
+		scene.ImagePrimitive(0, 2, 10, 2, 4, 4, 0, 0, 1, 1, 0, 0),
+	})
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	res := gpu.Resources{Images: imgs}
+	if _, err := mtl.Render(plan, res); err != nil {
+		t.Fatal(err)
+	}
+	_ = mtl.Present()
+	if len(mtl.store.images) != 2 {
+		t.Fatalf("expected 2 GPU image textures, got %d", len(mtl.store.images))
+	}
+
+	// Evict image 2 from ImageCache and stop referencing it.
+	imgs.Delete(2)
+	sc.UpdateChunk(cid, []scene.Primitive{
+		scene.ImagePrimitive(0, 1, 2, 2, 4, 4, 0, 0, 1, 1, 0, 0),
+	})
+	plan2 := sc.Compile(image.Rect(0, 0, w, h), 1, 1)
+	if _, err := mtl.Render(plan2, res); err != nil {
+		t.Fatal(err)
+	}
+	_ = mtl.Present()
+	if _, exists := mtl.store.images[2]; exists {
+		t.Fatal("expected evicted image 2 GPU texture to be swept")
+	}
+	if _, exists := mtl.store.images[1]; !exists {
+		t.Fatal("expected active image 1 GPU texture to remain")
+	}
+}
+
+func TestMetalBackdropBlurScaleClipAndNoDoubleBlend(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	scaledClipLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Transform:  scene.Transform2D{2, 0, 0, 2, 4, 4},
+		ClipBounds: platform.RectF{X: 2, Y: 2, W: 24, H: 24},
+		ClipRadii:  [4]float32{6, 6, 6, 6},
+		Opacity:    1,
+		Flags:      scene.LayerVisible | scene.LayerClipRounded,
+	})
+	pTint, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.1, 0.2, 0.3, 0.25}})
+	// Semi-transparent backdrop (alpha ~ 0.5) to verify dual-source composite avoids double-blending dst.
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(40, 60, 80, 128)),
+	})
+	blurPrim := scene.BackdropBlurPrimitive(scaledClipLayer, 0, 0, 28, 28, [4]float32{4, 4, 4, 4}, 4)
+	blurPrim.ParamID = pTint
+	sc.AllocChunk(scaledClipLayer, 1, []scene.Primitive{blurPrim})
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := mtl.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	pix := make([]byte, w*h*4)
+	if _, _, _, ok := mtl.Readback(pix); !ok {
+		t.Fatal("Readback failed")
+	}
+
+	// Corner (8, 8) is inside clip bounds [8..56) but outside the rounded clip corner (radii = 12px) -> untouched bg alpha 128.
+	cornerOff := (8*w + 8) * 4
+	if pix[cornerOff+3] != 128 {
+		t.Fatalf("expected rounded layer clip to exclude corner (8,8), got alpha=%d", pix[cornerOff+3])
+	}
+
+	// Interior (24, 24) has blurred alpha=128 over-blended with tint alpha=0.25 -> alpha = round((0.25 + 0.5*0.75)*255) = 160 (not double-blended ~200).
+	midOff := (24*w + 24) * 4
+	if pix[midOff+3] < 157 || pix[midOff+3] > 163 {
+		t.Fatalf("expected non-double-blended translucent backdrop alpha ~160 at (24,24), got %d", pix[midOff+3])
+	}
+}
+
+func TestMetalResidencyBlurMipsVolatileAndActive(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(20, 40, 80, 255)),
+		scene.BackdropBlurPrimitive(0, 8, 8, 40, 40, [4]float32{4, 4, 4, 4}, 6),
+	})
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := mtl.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = mtl.Present()
+	if mtl.blurMips[0] == 0 {
+		t.Fatal("expected blurMips[0] allocated")
+	}
+
+	mtl.SetResidency(platform.ResidencyTier1A)
+	if mtl.blurMips[0] == 0 || !mtl.blurMipsVolatile[0] || mtl.purgeableAmt == 0 {
+		t.Fatalf("expected blurMips marked volatile on Tier1A, got tex=%d volatile=%v purgeable=%d",
+			mtl.blurMips[0], mtl.blurMipsVolatile[0], mtl.purgeableAmt)
+	}
+
+	mtl.SetResidency(platform.ResidencyTier1B)
+	if mtl.blurMips[0] == 0 || !mtl.blurMipsVolatile[0] {
+		t.Fatal("expected blurMips retained volatile on Tier1B")
+	}
+
+	// Render again with blur: blurMips must restore NonVolatile cleanly.
+	plan2 := *plan
+	plan2.FullDamage = true
+	if _, err := mtl.Render(&plan2, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	if mtl.blurMipsVolatile[0] {
+		t.Fatal("expected blurMips[0] restored to NonVolatile when encoding blur")
+	}
+	_ = mtl.Present()
+}

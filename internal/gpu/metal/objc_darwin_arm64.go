@@ -11,15 +11,21 @@ import (
 
 var (
 	fnSetDrawableSize func(obj, sel uintptr, w, h float64)
+	fnSetClearColor   func(obj, sel uintptr, r, g, b, a float64)
 )
 
 func init() {
-	// CGSize is a 2x float64 HFA on arm64 (d0, d1).
+	// CGSize (2x float64) and MTLClearColor (4x float64) are HFAs on arm64 (d0..d3).
 	purego.RegisterFunc(&fnSetDrawableSize, msgSendAddr)
+	purego.RegisterFunc(&fnSetClearColor, msgSendAddr)
 }
 
 func setLayerDrawableSize(layer id, w, h float64) {
 	fnSetDrawableSize(uintptr(layer), uintptr(selSetDrawableSize), w, h)
+}
+
+func (c *callScratch) setClearColor(att id, r, g, b, a float64) {
+	fnSetClearColor(uintptr(att), uintptr(selSetClearColor), r, g, b, a)
 }
 
 func (c *callScratch) setViewport(enc id, vp mtlViewport) {
@@ -72,18 +78,6 @@ func (c *callScratch) blitCopyTextureToBuffer(blit, srcTex id, srcSlice, srcLeve
 	purego.SyscallN(msgSendAddr, c.args[:11]...)
 }
 
-func setRenderViewport(enc id, vp mtlViewport) {
-	// MTLViewport is 48B (> 16B, 6 doubles > 4 HFA limit): passed by pointer on AAPCS64.
-	purego.SyscallN(msgSendAddr, uintptr(enc), uintptr(selSetViewport), uintptr(unsafe.Pointer(&vp)))
-	runtime.KeepAlive(vp)
-}
-
-func setRenderScissor(enc id, sc mtlScissorRect) {
-	// MTLScissorRect is 32B (> 16B non-HFA): passed by pointer on AAPCS64.
-	purego.SyscallN(msgSendAddr, uintptr(enc), uintptr(selSetScissorRect), uintptr(unsafe.Pointer(&sc)))
-	runtime.KeepAlive(sc)
-}
-
 func texReplaceRegion(tex id, reg mtlRegion, level uint64, bytes unsafe.Pointer, bpr uint64) {
 	// MTLRegion is 48B (> 16B non-HFA): passed by pointer in x2.
 	purego.SyscallN(
@@ -109,25 +103,6 @@ func texGetBytes(tex id, dst unsafe.Pointer, bpr uint64, reg mtlRegion, level ui
 		uintptr(level),
 	)
 	runtime.KeepAlive(reg)
-}
-
-func blitCopyBufferToTexture(blit, srcBuf id, srcOff, srcBPR, srcBPI uint64, sz mtlSize, dstTex id, dstSlice, dstLevel uint64, origin mtlOrigin) {
-	purego.SyscallN(
-		msgSendAddr,
-		uintptr(blit),
-		uintptr(selCopyFromBufferToTexture),
-		uintptr(srcBuf),
-		uintptr(srcOff),
-		uintptr(srcBPR),
-		uintptr(srcBPI),
-		uintptr(unsafe.Pointer(&sz)),
-		uintptr(dstTex),
-		uintptr(dstSlice),
-		uintptr(dstLevel),
-		uintptr(unsafe.Pointer(&origin)),
-	)
-	runtime.KeepAlive(sz)
-	runtime.KeepAlive(origin)
 }
 
 func blitCopyTextureToBuffer(blit, srcTex id, srcSlice, srcLevel uint64, origin mtlOrigin, sz mtlSize, dstBuf id, dstOff, dstBPR, dstBPI uint64) {

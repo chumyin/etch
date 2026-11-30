@@ -309,7 +309,7 @@ func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error)
 		return pso, nil
 	}
 
-	vsName, fsName, blend, colorMask := psoShaderSpec(kind)
+	vsName, fsName, blendMode, colorMask := psoShaderSpec(kind)
 	vs := d.funcs[vsName]
 	fs := d.funcs[fsName]
 	if vs == 0 || fs == 0 {
@@ -330,14 +330,24 @@ func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error)
 	msg1(ca0, selSetPixelFormat, uintptr(colorFmt))
 	msg1(ca0, selSetWriteMask, uintptr(colorMask))
 
-	if blend {
+	if blendMode != blendNone {
+		dstRGB := mtlBlendFactorOneMinusSourceAlpha
+		dstA := mtlBlendFactorOneMinusSourceAlpha
+		switch blendMode {
+		case blendDualSourceColor:
+			dstRGB = mtlBlendFactorOneMinusSource1Color
+			dstA = mtlBlendFactorOneMinusSource1Alpha
+		case blendDualSourceAlpha:
+			dstRGB = mtlBlendFactorOneMinusSource1Alpha
+			dstA = mtlBlendFactorOneMinusSource1Alpha
+		}
 		msg1(ca0, selSetBlendingEnabled, 1)
 		msg1(ca0, selSetRgbBlendOperation, uintptr(mtlBlendOperationAdd))
 		msg1(ca0, selSetAlphaBlendOperation, uintptr(mtlBlendOperationAdd))
 		msg1(ca0, selSetSourceRGBBlendFactor, uintptr(mtlBlendFactorOne))
-		msg1(ca0, selSetDestinationRGBBlendFactor, uintptr(mtlBlendFactorOneMinusSourceAlpha))
+		msg1(ca0, selSetDestinationRGBBlendFactor, uintptr(dstRGB))
 		msg1(ca0, selSetSourceAlphaBlendFactor, uintptr(mtlBlendFactorOne))
-		msg1(ca0, selSetDestinationAlphaBlendFactor, uintptr(mtlBlendFactorOneMinusSourceAlpha))
+		msg1(ca0, selSetDestinationAlphaBlendFactor, uintptr(dstA))
 	} else {
 		msg1(ca0, selSetBlendingEnabled, 0)
 	}
@@ -354,31 +364,40 @@ func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error)
 	return pso, nil
 }
 
-func psoShaderSpec(kind psoKind) (vs, fs string, blend bool, colorMask uint64) {
+type psoBlendMode uint8
+
+const (
+	blendNone psoBlendMode = iota
+	blendPremul
+	blendDualSourceColor
+	blendDualSourceAlpha
+)
+
+func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask uint64) {
 	switch kind {
 	case psoRectShadow:
-		return "vs_sdf", "fs_sdf", true, mtlColorWriteMaskAll
+		return "vs_sdf", "fs_sdf", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphMask:
-		return "vs_quad", "fs_glyph_mask", true, mtlColorWriteMaskAll
+		return "vs_quad", "fs_glyph_mask", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphColor:
-		return "vs_quad", "fs_glyph_color", true, mtlColorWriteMaskAll
+		return "vs_quad", "fs_glyph_color", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphSubpixel:
-		return "vs_quad", "fs_glyph_subpixel", true, mtlColorWriteMaskAll
+		return "vs_quad", "fs_glyph_subpixel", blendDualSourceColor, mtlColorWriteMaskAll
 	case psoImage:
-		return "vs_quad", "fs_image", true, mtlColorWriteMaskAll
+		return "vs_quad", "fs_image", blendPremul, mtlColorWriteMaskAll
 	case psoClipMask:
-		return "vs_quad", "fs_clip_mask", true, mtlColorWriteMaskAll
+		return "vs_quad", "fs_clip_mask", blendPremul, mtlColorWriteMaskAll
 	case psoClear:
-		return "vs_fullscreen", "fs_clear", false, mtlColorWriteMaskAll
+		return "vs_fullscreen", "fs_clear", blendNone, mtlColorWriteMaskAll
 	case psoBlurDown:
-		return "vs_fullscreen", "fs_blur_downsample", false, mtlColorWriteMaskAll
+		return "vs_fullscreen", "fs_blur_downsample", blendNone, mtlColorWriteMaskAll
 	case psoBlurUp:
-		return "vs_fullscreen", "fs_blur_upsample", false, mtlColorWriteMaskAll
+		return "vs_fullscreen", "fs_blur_upsample", blendNone, mtlColorWriteMaskAll
 	case psoBackdropComposite:
-		return "vs_fullscreen", "fs_backdrop_composite", true, mtlColorWriteMaskAll
+		return "vs_fullscreen", "fs_backdrop_composite", blendDualSourceAlpha, mtlColorWriteMaskAll
 	case psoStencilWrite:
-		return "vs_sdf", "fs_stencil_write", false, mtlColorWriteMaskNone
+		return "vs_sdf", "fs_stencil_write", blendNone, mtlColorWriteMaskNone
 	default:
-		return "vs_sdf", "fs_sdf", true, mtlColorWriteMaskAll
+		return "vs_sdf", "fs_sdf", blendPremul, mtlColorWriteMaskAll
 	}
 }

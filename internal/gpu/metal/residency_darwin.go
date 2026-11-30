@@ -5,6 +5,7 @@ package metal
 import (
 	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/scene"
 )
 
 // applyResidencyTransitions manages 3-tier MTLPurgeableState transitions across
@@ -37,6 +38,7 @@ func applyResidency(
 			}
 		}
 		for k := range store.atlasPages {
+			kindPurged := false
 			for p := range store.atlasPages[k] {
 				ap := &store.atlasPages[k][p]
 				if ap.tex == 0 || !ap.volatile {
@@ -45,9 +47,14 @@ func applyResidency(
 				ap.volatile = false
 				prev := cs.msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 				if uint64(prev) == mtlPurgeableStateEmpty {
-					ap.gen = 0
+					store.retireObj(ap.tex)
+					*ap = gpuAtlasPage{}
+					kindPurged = true
 					needResync = true
 				}
+			}
+			if kindPurged && atlasSync != nil {
+				atlasSync.ResetKind(scene.AtlasKind(k))
 			}
 		}
 		for idKey, img := range store.images {
@@ -57,12 +64,11 @@ func applyResidency(
 			img.volatile = false
 			prev := cs.msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 			if uint64(prev) == mtlPurgeableStateEmpty {
-				img.gen = 0
+				store.retireObj(img.tex)
+				delete(store.images, idKey)
+				continue
 			}
 			store.images[idKey] = img
-		}
-		if needResync && atlasSync != nil {
-			atlasSync.Reset()
 		}
 		return 0, needResync
 

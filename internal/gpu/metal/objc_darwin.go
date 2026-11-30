@@ -28,8 +28,7 @@ var (
 	poolPushAddr                   uintptr
 	poolPopAddr                    uintptr
 
-	fnSetClearColor func(obj, sel uintptr, r, g, b, a float64)
-	fnMsgSendPtr    func(obj, sel uintptr) unsafe.Pointer
+	fnMsgSendPtr func(obj, sel uintptr) unsafe.Pointer
 )
 
 // Metal enums & constants.
@@ -44,8 +43,11 @@ const (
 	mtlStorageModePrivate    uint64 = 2
 	mtlStorageModeMemoryless uint64 = 3
 
-	mtlResourceStorageModeShared uint64 = mtlStorageModeShared << 4
+	mtlResourceCPUCacheModeWriteCombined uint64 = 1 << 0
+	mtlResourceStorageModeShared         uint64 = mtlStorageModeShared << 4
+	mtlResourceSharedWriteCombined       uint64 = mtlResourceStorageModeShared | mtlResourceCPUCacheModeWriteCombined
 
+	mtlPurgeableStateKeepCurrent uint64 = 1
 	mtlPurgeableStateNonVolatile uint64 = 2
 	mtlPurgeableStateVolatile    uint64 = 3
 	mtlPurgeableStateEmpty       uint64 = 4
@@ -72,9 +74,13 @@ const (
 	mtlColorWriteMaskNone uint64 = 0
 	mtlColorWriteMaskAll  uint64 = 0xf
 
-	mtlBlendFactorOne                 uint64 = 1
-	mtlBlendFactorOneMinusSourceAlpha uint64 = 5
-	mtlBlendOperationAdd              uint64 = 0
+	mtlBlendFactorOne                    uint64 = 1
+	mtlBlendFactorOneMinusSourceAlpha    uint64 = 5
+	mtlBlendFactorSource1Color           uint64 = 15
+	mtlBlendFactorOneMinusSource1Color   uint64 = 16
+	mtlBlendFactorSource1Alpha           uint64 = 17
+	mtlBlendFactorOneMinusSource1Alpha   uint64 = 18
+	mtlBlendOperationAdd                 uint64 = 0
 
 	mtlSamplerMinMagFilterNearest    uint64 = 0
 	mtlSamplerMinMagFilterLinear     uint64 = 1
@@ -105,6 +111,10 @@ type mtlScissorRect struct {
 
 type cgSize struct {
 	Width, Height float64
+}
+
+type mtlClearColor struct {
+	R, G, B, A float64
 }
 
 var (
@@ -205,13 +215,14 @@ var (
 	selCopyFromTextureToBuffer     sel
 
 	// CAMetalLayer selectors
-	selSetDevice               sel
-	selSetDrawableSize         sel
-	selSetMaximumDrawableCount sel
-	selSetDisplaySyncEnabled   sel
-	selSetFramebufferOnly      sel
-	selNextDrawable            sel
-	selTexture                 sel
+	selSetDevice                    sel
+	selSetDrawableSize              sel
+	selSetMaximumDrawableCount      sel
+	selSetDisplaySyncEnabled        sel
+	selSetFramebufferOnly           sel
+	selSetAllowsNextDrawableTimeout sel
+	selNextDrawable                 sel
+	selTexture                      sel
 )
 
 func mustDlopen(path string) uintptr {
@@ -244,7 +255,6 @@ func init() {
 	purego.RegisterFunc(&fnDispatchRelease, mustDlsym(libSystem, "dispatch_release"))
 	poolPushAddr = mustDlsym(libObjc, "objc_autoreleasePoolPush")
 	poolPopAddr = mustDlsym(libObjc, "objc_autoreleasePoolPop")
-	purego.RegisterFunc(&fnSetClearColor, msgSendAddr)
 	purego.RegisterFunc(&fnMsgSendPtr, msgSendAddr)
 
 	clsNSString = objc.GetClass("NSString")
@@ -348,6 +358,7 @@ func init() {
 	selSetMaximumDrawableCount = objc.RegisterName("setMaximumDrawableCount:")
 	selSetDisplaySyncEnabled = objc.RegisterName("setDisplaySyncEnabled:")
 	selSetFramebufferOnly = objc.RegisterName("setFramebufferOnly:")
+	selSetAllowsNextDrawableTimeout = objc.RegisterName("setAllowsNextDrawableTimeout:")
 	selNextDrawable = objc.RegisterName("nextDrawable")
 	selTexture = objc.RegisterName("texture")
 }
@@ -434,10 +445,6 @@ func goString(cstr unsafe.Pointer) string {
 	return string(p[:n])
 }
 
-func setClearColor(att id, r, g, b, a float64) {
-	fnSetClearColor(uintptr(att), uintptr(selSetClearColor), r, g, b, a)
-}
-
 // callScratch holds preallocated argument and geometry storage inside a
 // Renderer / upload store so hot-path ObjC/Metal dispatch performs zero Go heap
 // allocations even under purego.SyscallN's //go:uintptrescapes semantics.
@@ -510,15 +517,4 @@ func (c *callScratch) releaseObj(obj id) {
 	if obj != 0 {
 		c.msg0(obj, selRelease)
 	}
-}
-
-func (c *callScratch) clearZero(att id) {
-	// MTLClearColor(0,0,0,0) has zero bits in both float and integer registers.
-	c.args[0] = uintptr(att)
-	c.args[1] = uintptr(selSetClearColor)
-	c.args[2] = 0
-	c.args[3] = 0
-	c.args[4] = 0
-	c.args[5] = 0
-	purego.SyscallN(msgSendAddr, c.args[:6]...)
 }
