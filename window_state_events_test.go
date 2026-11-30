@@ -1,6 +1,10 @@
 package etch
 
-import "testing"
+import (
+	"strings"
+	"sync"
+	"testing"
+)
 
 // TestWindowBlur checks that a window asked to drop the keyboard does, and
 // tells its listeners until they are turned off.
@@ -100,5 +104,42 @@ func TestWindowFullScreen(t *testing.T) {
 	onMain(func() { fw.H.LeftFullScreen() })
 	if entered != 1 || left != 1 {
 		t.Errorf("the listeners turned off were told of %d entries and %d leaves", entered-1, left-1)
+	}
+}
+
+func TestWindowStateAndEvents(t *testing.T) {
+	w, _ := testWindow(t, WindowOptions{})
+	var events []string
+	var mu sync.Mutex
+	record := func(name string) func() {
+		return func() { mu.Lock(); events = append(events, name); mu.Unlock() }
+	}
+	w.OnMaximize(record("maximize"))
+	w.OnUnmaximize(record("unmaximize"))
+	w.OnMinimize(record("minimize"))
+	w.OnRestore(record("restore"))
+	w.OnResize(record("resize"))
+	w.OnFocus(record("focus"))
+
+	w.ToggleMaximize()
+	if !w.IsMaximized() {
+		t.Error("ToggleMaximize did not maximize")
+	}
+	w.ToggleMaximize()
+	w.Minimize()
+	w.Restore()
+	w.SetSize(640, 480)
+	w.Focus()
+	if FocusedWindow() != w {
+		t.Error("FocusedWindow")
+	}
+	if width, height := w.Size(); width != 640 || height != 480 {
+		t.Errorf("Size = %d,%d", width, height)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := "maximize,unmaximize,minimize,restore,resize,focus"
+	if got := strings.Join(events, ","); got != want {
+		t.Errorf("events = %s, want %s", got, want)
 	}
 }

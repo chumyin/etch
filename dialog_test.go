@@ -167,3 +167,25 @@ func TestDialogMessageCancel(t *testing.T) {
 		})
 	}
 }
+
+func TestDialogOpenAndMessage(t *testing.T) {
+	onMain(func() {
+		fb.OpenResult = []string{"/a.txt"}
+		fb.MessageResult = platform.MessageBoxResult{Response: 1, CheckboxChecked: true}
+	})
+	t.Cleanup(func() {
+		onMain(func() {
+			fb.OpenResult = nil
+			fb.MessageResult = platform.MessageBoxResult{}
+		})
+	})
+
+	paths, err := Dialog.Open(OpenDialogOptions{})
+	if err != nil || !slices.Equal(paths, []string{"/a.txt"}) {
+		t.Errorf("Dialog.Open = %v, %v", paths, err)
+	}
+	res, err := Dialog.Message(MessageOptions{Buttons: []string{"OK", "Cancel"}})
+	if err != nil || res.Button != 1 || !res.CheckboxChecked {
+		t.Errorf("Dialog.Message = %+v, %v", res, err)
+	}
+}

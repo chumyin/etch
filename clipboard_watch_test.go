@@ -295,3 +295,11 @@ func TestClipboardChangesBeforeReady(t *testing.T) {
 		t.Fatalf("a listener added before the app was ready heard %d changes, want 1", calls.Load())
 	}
 }
+
+func TestClipboardTextRoundTrip(t *testing.T) {
+	t.Cleanup(Clipboard.Clear)
+	Clipboard.WriteText("copied")
+	if got := Clipboard.ReadText(); got != "copied" {
+		t.Errorf("ReadText = %q, want %q", got, "copied")
+	}
+}

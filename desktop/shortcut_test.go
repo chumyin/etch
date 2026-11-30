@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/internal/host"
@@ -28,11 +27,7 @@ func TestGlobalShortcut(t *testing.T) {
 		t.Error("IsRegistered")
 	}
 	host.OnMain(func() { fb.PressHotkey("CmdOrCtrl+Shift+K") })
-	select {
-	case <-pressed:
-	case <-time.After(testwait.Guard):
-		t.Error("shortcut callback not called")
-	}
+	testwait.For(t, "shortcut callback", pressed)
 	GlobalShortcut.Unregister("CmdOrCtrl+Shift+K")
 	if GlobalShortcut.IsRegistered("CmdOrCtrl+Shift+K") {
 		t.Error("Unregister")
@@ -167,20 +162,11 @@ func TestSingleInstanceLockAndForward(t *testing.T) {
 	if strings.TrimSpace(string(out)) != "forwarded\npassed the foreground on" {
 		t.Fatalf("second instance printed %q", out)
 	}
-	select {
-	case args := <-got:
-		if !slices.Contains(args, "--from-second") || !slices.Contains(args, "instance") {
-			t.Errorf("forwarded args = %q", args)
-		}
-	case <-time.After(testwait.Guard):
-		t.Fatal("OnSecondInstance not called")
+	args := testwait.For(t, "OnSecondInstance callback", got)
+	if !slices.Contains(args, "--from-second") || !slices.Contains(args, "instance") {
+		t.Errorf("forwarded args = %q", args)
 	}
-	select {
-	case u := <-urls:
-		if u != "etch-test://open?x=1" {
-			t.Errorf("OnOpenURL got %q", u)
-		}
-	case <-time.After(testwait.Guard):
-		t.Fatal("OnOpenURL not called for the forwarded URL")
+	if u := testwait.For(t, "OnOpenURL forwarded URL", urls); u != "etch-test://open?x=1" {
+		t.Errorf("OnOpenURL got %q", u)
 	}
 }

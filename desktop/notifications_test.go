@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/internal/host"
 	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/testwait"
 )
 
 func TestNotificationShowContextCanceled(t *testing.T) {
@@ -41,19 +41,10 @@ func TestNotificationShowContextCancelsPendingAuthorization(t *testing.T) {
 	n := NewNotification(NotificationOptions{ID: "pending-authorization"})
 	result := make(chan error, 1)
 	go func() { result <- n.ShowContext(ctx) }()
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("notification did not request authorization")
-	}
+	testwait.For(t, "notification authorization request", started)
 	cancel()
-	select {
-	case err := <-result:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("ShowContext = %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("cancellation left the notification worker waiting")
+	if err := testwait.For(t, "canceled notification worker", result); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ShowContext = %v", err)
 	}
 	// A late positive authorization answer must not display a canceled note.
 	host.OnMain(func() {

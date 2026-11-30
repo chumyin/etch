@@ -1,7 +1,14 @@
 package etch
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/ekesti/etch/internal/testwait"
 )
 
 // TestAppSetters checks what the app says of itself: the name and version
@@ -149,5 +156,191 @@ func TestDockHideShow(t *testing.T) {
 	App.Dock.Show()
 	if got := App.ActivationPolicy(); got != ActivationPolicyRegular {
 		t.Errorf("showing the Dock icon left the policy %q", got)
+	}
+}
+
+func TestQuitCanBeCanceled(t *testing.T) {
+	w, _ := testWindow(t, WindowOptions{})
+	off := App.OnBeforeQuit(func(e *QuitEvent) { e.PreventDefault() })
+	if onMainValue(fb.QuitRequested) {
+		t.Fatal("quit was not canceled by OnBeforeQuit")
+	}
+	off()
+	offClose := w.OnClose(func(e *CloseEvent) { e.PreventDefault() })
+	if onMainValue(fb.QuitRequested) {
+		t.Fatal("quit was not canceled by a window")
+	}
+	offClose()
+	offWill := App.OnWillQuit(func(e *QuitEvent) { e.PreventDefault() })
+	defer offWill()
+	if onMainValue(fb.QuitRequested) {
+		t.Fatal("quit was not canceled by OnWillQuit")
+	}
+	if !w.IsDestroyed() {
+		t.Error("windows are closed before OnWillQuit")
+	}
+}
+
+func TestQuitCanceledEvent(t *testing.T) {
+	var canceled int
+	off := App.OnQuitCanceled(func() { canceled++ })
+	defer off()
+
+	offBefore := App.OnBeforeQuit(func(e *QuitEvent) { e.PreventDefault() })
+	if onMainValue(fb.QuitRequested) {
+		t.Fatal("quit was not canceled by OnBeforeQuit")
+	}
+	offBefore()
+
+	w, _ := testWindow(t, WindowOptions{})
+	offClose := w.OnClose(func(e *CloseEvent) { e.PreventDefault() })
+	if onMainValue(fb.QuitRequested) {
+		t.Fatal("quit was not canceled by a window")
+	}
+	offClose()
+
+	offWill := App.OnWillQuit(func(e *QuitEvent) { e.PreventDefault() })
+	if onMainValue(fb.QuitRequested) {
+		t.Fatal("quit was not canceled by OnWillQuit")
+	}
+	offWill()
+
+	if canceled != 3 {
+		t.Errorf("OnQuitCanceled ran %d times, want 3", canceled)
+	}
+}
+
+// TestQuitWhileLoopRuns: once the quit sequence has run, a loop that goes
+// on running does not keep the app: a later quit asks it to stop again,
+// and the app finishes and exits after stopGrace.
+func TestQuitWhileLoopRuns(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "-test.run=^$")
+	cmd.Env = append(os.Environ(), "ETCH_TEST_STUCK_QUIT=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got := string(out); !strings.Contains(got, "asked again: 2\n") || !strings.Contains(got, "quit\n") {
+		t.Errorf("output:\n%s", got)
+	}
+}
+
+// TestEndSession: when the OS ends the session, the quit listeners and the
+// windows' OnClose run before OnQuit, synchronously and in a quit's
+// order, and what they prevent is ignored; after a quit that ran them,
+// they do not run again.
+func TestEndSession(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for mode, want := range map[string]string{
+		"fresh": "before true\nclose\nwill true\nquit\nended\n",
+		"quit":  "before false\nclose\nwill false\nquit\nended\n",
+	} {
+		cmd := exec.Command(exe, "-test.run=^$")
+		cmd.Env = append(os.Environ(), "ETCH_TEST_END_SESSION="+mode)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", mode, err, out)
+		}
+		if string(out) != want {
+			t.Errorf("%s: output:\n%s\nwant:\n%s", mode, out, want)
+		}
+	}
+}
+
+func endSession(mode string) {
+	fb.IgnoresQuit = true
+	stopGrace = 0
+	App.OnWindowAllClosed(func() { fmt.Println("all closed") })
+	App.OnBeforeQuit(func(e *QuitEvent) {
+		fmt.Println("before", e.SessionEnding)
+		if mode == "fresh" {
+			e.PreventDefault()
+		}
+	})
+	App.OnWillQuit(func(e *QuitEvent) {
+		fmt.Println("will", e.SessionEnding)
+		if mode == "fresh" {
+			e.PreventDefault()
+		}
+	})
+	App.OnQuit(func() { fmt.Println("quit") })
+	App.WhenReady(func() {
+		w := NewWindow(WindowOptions{})
+		w.OnClose(func(e *CloseEvent) {
+			fmt.Println("close")
+			if mode == "fresh" {
+				e.PreventDefault()
+			}
+		})
+		if mode == "quit" {
+			App.Quit() // its loop does not stop (IgnoresQuit)
+		}
+		postMain(func() {
+			fb.EndSession()
+			if !w.IsDestroyed() {
+				fmt.Println("the window is open")
+			}
+			fmt.Println("ended")
+			os.Exit(0)
+		})
+	})
+	App.Run()
+	fmt.Println("the loop stopped")
+	os.Exit(1)
+}
+
+func stuckQuit() {
+	fb.IgnoresQuit = true
+	stopGrace = 100 * time.Millisecond
+	App.OnWindowAllClosed(func() {})
+	App.OnQuit(func() { fmt.Println("quit") })
+	App.WhenReady(func() {
+		App.Quit()
+		App.Quit()
+		postMain(func() { fmt.Println("asked again:", fb.Quits) })
+	})
+	App.Run()
+	fmt.Println("the loop stopped")
+	os.Exit(1)
+}
+
+func TestDockMenuAndRelaunch(t *testing.T) {
+	m := NewMenu([]*MenuItem{{Label: "New Window", ID: "new"}})
+	App.Dock.SetMenu(m)
+	if App.Dock.Menu() != m {
+		t.Error("Dock.Menu")
+	}
+	dm := onMainValue(func() any { return fb.DockMenu })
+	if dm == nil || len(fb.DockMenu.Items) != 1 || fb.DockMenu.Items[0].Label != "New Window" {
+		t.Errorf("dock menu = %+v", dm)
+	}
+	App.Dock.SetMenu(nil)
+	if onMainValue(func() bool { return fb.DockMenu != nil }) {
+		t.Error("SetMenu(nil) kept the menu")
+	}
+
+	// A relaunch whose quit is canceled clears pending state while passing
+	// foreground activation through before windows close.
+	canceled := make(chan struct{}, 1)
+	allowed := onMainValue(func() int { return fb.ForegroundAllowed })
+	off := App.OnBeforeQuit(func(e *QuitEvent) {
+		if fb.ForegroundAllowed != allowed+1 {
+			t.Errorf("the foreground was passed on %d times before the quit", fb.ForegroundAllowed-allowed)
+		}
+		e.PreventDefault()
+		canceled <- struct{}{}
+	})
+	defer off()
+	App.Relaunch("--after-restart")
+	testwait.For(t, "Relaunch quit sequence", canceled)
+	if onMainValue(func() bool { return App.relaunch || App.relaunchArgs != nil }) {
+		t.Error("a canceled relaunch is still pending, or its arguments")
 	}
 }
