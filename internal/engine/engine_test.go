@@ -10,6 +10,7 @@ import (
 	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/hit"
 	"github.com/ekesti/etch/internal/motion"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/probe"
@@ -274,6 +275,9 @@ func benchmarkSurfaceParamFrame(b *testing.B, rec *probe.Recorder) {
 		Renderer: software.NewRenderer(128, 128, 1),
 		Callbacks: Callbacks{
 			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				if dirty&content.DirtyTree == 0 {
+					return
+				}
 				sc := s.Scene()
 				param, _ = sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.2, 0.4, 0.8, 1}})
 				sc.AllocChunk(0, 0, []scene.Primitive{
@@ -309,6 +313,10 @@ func benchmarkSurfaceParamFrame(b *testing.B, rec *probe.Recorder) {
 
 func BenchmarkSurfaceParamFrame(b *testing.B) {
 	benchmarkSurfaceParamFrame(b, probe.NewRecorder(false))
+}
+
+func BenchmarkSurfaceParamFrameMaskFrameOnly(b *testing.B) {
+	benchmarkSurfaceParamFrame(b, probe.NewRecorderMask(probe.MaskFrame))
 }
 
 func BenchmarkSurfaceParamFrameProbeEnabled(b *testing.B) {
@@ -522,6 +530,9 @@ func TestSurfaceMotionAndBindingOklabAuditParity(t *testing.T) {
 		Backend: "metal",
 		Callbacks: Callbacks{
 			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				if dirty&content.DirtyTree == 0 {
+					return
+				}
 				sc := s.Scene()
 				tbl := s.Bindings()
 				mot := s.Motion()
@@ -638,6 +649,9 @@ func BenchmarkSurface100SpringsFrame(b *testing.B) {
 		Renderer: software.NewRenderer(256, 256, 1),
 		Callbacks: Callbacks{
 			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				if dirty&content.DirtyTree == 0 {
+					return
+				}
 				sc := s.Scene()
 				tbl := s.Bindings()
 				mot := s.Motion()
@@ -848,5 +862,169 @@ func TestProbeMemoryAndPhaseSplitTelemetry(t *testing.T) {
 	recsAfterImg := rec.Recent(nil)
 	if len(recsAfterImg) != 1 || recsAfterImg[0].ImageCacheBytes != 0 || recsAfterImg[0].AtlasColorBytes == 0 {
 		t.Fatalf("expected ImageCacheBytes=0 and AtlasColorBytes>0 after Color.Alloc+RemoveHandle, got %+v", recsAfterImg)
+	}
+}
+
+func TestProbeIncrementAJankInputMemorySpansAndIsolation(t *testing.T) {
+	rec := probe.NewRecorder(false)
+	probe.SetGlobalMask(probe.MaskOff)
+	var tok binding.TokenID
+	var look binding.LookID
+	var spanTag = probe.RegisterSpanTag("engine.test.custom")
+
+	h, err := NewHarness(HarnessOptions{
+		Width:    160,
+		Height:   120,
+		Probe:    rec,
+		Backend:  "software",
+		Renderer: software.NewRenderer(160, 120, 1),
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				if dirty&content.DirtyTree == 0 {
+					return
+				}
+				sc := s.Scene()
+				tbl := s.Bindings()
+				tok = tbl.AddColorToken(binding.PremulRGBA(0.2, 0.5, 0.9, 1))
+				look = tbl.AddLook(binding.DefaultLookSpec)
+				pid, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.2, 0.5, 0.9, 1}})
+
+				// Layer 1: Scissor clip; Layer 2: RoundedSDF clip + interactive hit region.
+				lScissor, _ := sc.Layers().Alloc(scene.LayerDesc{
+					Parent:     0,
+					Flags:      scene.LayerVisible | scene.LayerClipRect,
+					Opacity:    1,
+					ClipBounds: platform.RectF{X: 0, Y: 0, W: 140, H: 100},
+				})
+				lRounded, _ := sc.Layers().Alloc(scene.LayerDesc{
+					Parent:     lScissor,
+					Flags:      scene.LayerVisible | scene.LayerClipRounded,
+					Opacity:    1,
+					ClipBounds: platform.RectF{X: 10, Y: 10, W: 80, H: 60},
+					ClipRadii:  [4]float32{8, 8, 8, 8},
+				})
+				sc.AllocChunk(lScissor, 0, []scene.Primitive{
+					scene.InlineRectPrimitive(lScissor, 0, 0, 140, 100, [4]float32{}, 0, scene.PackRGBA8(16, 20, 26, 255)),
+				})
+				sc.AllocChunk(lRounded, 1, []scene.Primitive{
+					scene.RectPrimitive(lRounded, 10, 10, 80, 60, [4]float32{8, 8, 8, 8}, 0, pid, 0),
+				})
+				tbl.AddColorBinding(binding.ColorBindingSpec{Target: pid, Base: tok, Look: look, Mix: binding.MixOklab})
+
+				s.Hit().Reset()
+				s.Hit().Add(hit.Region{
+					NodeID: 101,
+					Layer:  lRounded,
+					Look:   look,
+					Bounds: platform.RectF{X: 10, Y: 10, W: 80, H: 60},
+					Flags:  hit.FlagHoverable | hit.FlagPressable,
+					ZOrder: 5,
+				})
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	// Step initial frame with Probe completely off: zero ring storage allocated.
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(0)
+	if rec.HasStorage() {
+		t.Fatal("disabled Probe allocated storage during frame")
+	}
+
+	// Enable full mask live + cold-resume after SurfaceResize must NOT pollute jankRing.
+	rec.SetMask(probe.MaskAll)
+	rec.SetJankBudget(1 * time.Nanosecond)
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceResize})
+	h.StepFrame(8 * time.Millisecond)
+	recs := rec.Recent(nil)
+	if len(recs) == 0 || recs[len(recs)-1].Flags&probe.FrameFlagColdResume == 0 {
+		t.Fatalf("expected FrameFlagColdResume after resize: %+v", recs)
+	}
+	if rec.JankCount() != 0 {
+		t.Fatalf("resize cold-resume frame entered jankRing: count=%d", rec.JankCount())
+	}
+
+	// Steady frame exceeding tiny 1ns budget captures sticky jank, then survives >300 normal frames.
+	h.Surface.MarkDirty(content.DirtyParam)
+	h.StepFrame(16 * time.Millisecond)
+	if rec.JankCount() != 1 {
+		t.Fatalf("expected 1 sticky jank frame, got %d", rec.JankCount())
+	}
+	rec.SetJankBudget(time.Second)
+	for i := range 300 {
+		h.Surface.MarkDirty(content.DirtyParam)
+		h.StepFrame(time.Duration(24+i*8) * time.Millisecond)
+	}
+	janks := rec.RecentJank(nil, 0)
+	if len(janks) != 1 || janks[0].Flags&probe.FrameFlagJank == 0 {
+		t.Fatalf("sticky jank outlier missing after 300 frames: %+v", janks)
+	}
+
+	// Verify GPU clip-tier counts and OverlayActive instance isolation.
+	lastSteady := rec.Recent(nil)
+	last := lastSteady[len(lastSteady)-1]
+	if last.Flags&probe.FrameFlagColdResume != 0 || last.Flags&probe.FrameFlagOverlayActive != 0 {
+		t.Fatalf("unexpected flags on steady frame: %v", last.Flags)
+	}
+	if last.ClipTiers[0] != 1 || last.ClipTiers[1] != 1 {
+		t.Fatalf("expected [Scissor=1 RoundedSDF=1], got %+v", last.ClipTiers)
+	}
+	liveAppPrims := uint32(h.Surface.Scene().Slab().LivePrims())
+
+	rec.SetOverlay(probe.OverlayAll)
+	h.Surface.MarkDirty(content.DirtyParam)
+	h.StepFrame(4000 * time.Millisecond)
+	withOv := rec.Recent(nil)
+	ovFrame := withOv[len(withOv)-1]
+	if ovFrame.Flags&probe.FrameFlagOverlayActive == 0 {
+		t.Fatal("expected FrameFlagOverlayActive when OverlayAll set")
+	}
+	if ovFrame.Instances > liveAppPrims {
+		t.Fatalf("overlay leaked into Instances metric: got %d, liveAppPrims=%d", ovFrame.Instances, liveAppPrims)
+	}
+	rec.SetOverlay(probe.OverlayOff)
+
+	// Verify MaskInput zero-alloc pointer/hit-test capture + Reset.
+	allocs := testing.AllocsPerRun(50, func() {
+		h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 30, Y: 30})
+	})
+	if allocs > 0 {
+		t.Fatalf("MaskInput pointer dispatch allocated %v allocs/op, want 0", allocs)
+	}
+	inputs := rec.RecentInputs(nil, 0)
+	if len(inputs) == 0 {
+		t.Fatal("expected InputRecords in MaskInput ring")
+	}
+	inLast := inputs[len(inputs)-1]
+	if inLast.Flags&probe.InputFlagHasHit == 0 || inLast.HitNodeID != 101 || inLast.ZOrder != 5 {
+		t.Fatalf("unexpected hit input record: %+v", inLast)
+	}
+
+	// Verify MaskMemory cardinality & SnapshotMemory(true) Go heap stats.
+	mems := rec.RecentMemory(nil, 0)
+	if len(mems) == 0 {
+		t.Fatal("expected MemSamples from MaskMemory")
+	}
+	mLast := mems[len(mems)-1]
+	if mLast.LiveChunks != 2 || mLast.LivePrims != 2 || mLast.LiveLayers != 3 || mLast.LiveParams != 1 || mLast.LiveBindings != 1 || mLast.HitRegions != 1 {
+		t.Fatalf("unexpected scene/binding/hit cardinality: %+v", mLast)
+	}
+	snap := h.Surface.SnapshotMemory(true)
+	if !snap.HasGoMemStats || snap.HeapAlloc == 0 || snap.LiveChunks != 2 {
+		t.Fatalf("unexpected SnapshotMemory(true): %+v", snap)
+	}
+
+	// Verify MaskSpans + Reset + Release.
+	rec.RecordSpan(spanTag, ovFrame.Frame, 500*time.Microsecond)
+	if st := rec.SpanStats(nil); len(st) != 1 || st[0].Tag != spanTag || st[0].MaxNS != 500*time.Microsecond {
+		t.Fatalf("unexpected SpanStats: %+v", st)
+	}
+	rec.Release()
+	if rec.HasStorage() || rec.Frames() != 0 {
+		t.Fatalf("Release failed: hasStorage=%v frames=%d", rec.HasStorage(), rec.Frames())
 	}
 }

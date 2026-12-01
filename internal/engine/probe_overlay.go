@@ -11,13 +11,23 @@ import (
 )
 
 type probeOverlay struct {
-	layer    scene.LayerID
-	chunk    scene.ChunkID
-	lastMode probe.OverlayMode
-	prims    []scene.Primitive
-	lastDmg  []image.Rectangle
-	lastFull bool
-	attrs    []probe.ScopeAttribution
+	layer       scene.LayerID
+	chunk       scene.ChunkID
+	activePrims uint32
+	lastMode    probe.OverlayMode
+	prims       []scene.Primitive
+	lastDmg     []image.Rectangle
+	lastFull    bool
+	attrs       []probe.ScopeAttribution
+}
+
+func (o *probeOverlay) active() bool { return o != nil && o.chunk != 0 }
+
+func (o *probeOverlay) primCount() uint32 {
+	if o == nil || o.chunk == 0 {
+		return 0
+	}
+	return o.activePrims
 }
 
 func (o *probeOverlay) free(sc *scene.Scene) bool {
@@ -34,6 +44,7 @@ func (o *probeOverlay) free(sc *scene.Scene) bool {
 			changed = true
 		}
 	}
+	o.activePrims = 0
 	o.lastMode = probe.OverlayOff
 	o.lastDmg = o.lastDmg[:0]
 	o.lastFull = false
@@ -134,10 +145,20 @@ func (o *probeOverlay) syncBeforeFrame(s *Surface, dirty content.DirtyScope, mot
 
 	if o.chunk == 0 {
 		o.chunk = s.sc.AllocChunk(o.layer, 1<<20, o.prims)
+		if o.chunk != 0 {
+			o.activePrims = uint32(len(o.prims))
+		} else {
+			o.activePrims = 0
+		}
 		return o.chunk != 0
 	}
 	if !s.sc.UpdateChunk(o.chunk, o.prims) {
 		o.chunk = s.sc.AllocChunk(o.layer, 1<<20, o.prims)
+	}
+	if o.chunk != 0 {
+		o.activePrims = uint32(len(o.prims))
+	} else {
+		o.activePrims = 0
 	}
 	return true
 }

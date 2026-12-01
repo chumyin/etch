@@ -74,6 +74,7 @@ type Surface struct {
 	pendingInputNS     time.Duration
 	frameRebuiltScopes uint32
 	frameSeq           uint64
+	coldResumeNext     bool
 
 	env            content.Env
 	viewport       image.Rectangle
@@ -134,10 +135,11 @@ func NewSurface(opts SurfaceOptions) *Surface {
 		bindings:   binding.NewTable(),
 		hitIndex:   hit.NewIndex(),
 		router:     hit.NewRouter(),
-		nowFn:      nowFn,
-		noResTimer: opts.NoResidencyTimer,
-		visible:    true,
-		scale:      1,
+		nowFn:          nowFn,
+		noResTimer:     opts.NoResidencyTimer,
+		visible:        true,
+		scale:          1,
+		coldResumeNext: true,
 	}
 	s.postFrameFn = s.postRequestFrame
 	s.resTimerFn = s.onResidencyTimer
@@ -392,11 +394,104 @@ func (s *Surface) requestFrameOnMain(reason probe.WakeReason) {
 		return
 	}
 	now := s.nowFn()
-	if s.rt != nil && s.rt.Probe != nil && s.rt.Probe.Enabled() {
-		s.rt.Probe.NoteWakeup()
+	if pm := s.probeMask(); pm != probe.MaskOff {
+		s.rt.Probe.NoteWakeupReason(reason)
 	}
 	urgency := s.pacer.Request(now)
 	s.conn.Host.RequestFrame(urgency)
+}
+
+func (s *Surface) probeMask() probe.Mask {
+	if s == nil || s.rt == nil || s.rt.Probe == nil {
+		return probe.MaskOff
+	}
+	return s.rt.Probe.Mask()
+}
+
+func isPointerOrBlurEvent(k platform.SurfaceEventKind) bool {
+	switch k {
+	case platform.PointerMove, platform.PointerDown, platform.PointerUp,
+		platform.PointerLeave, platform.PointerCancel, platform.SurfaceBlur:
+		return true
+	default:
+		return false
+	}
+}
+
+// SnapshotMemory captures an immediate point-in-time residency, cardinality, and
+// optional Go runtime heap/GC snapshot without perturbing frame latency timing.
+func (s *Surface) SnapshotMemory(includeGoMemStats bool) probe.MemSample {
+	var now time.Duration
+	if s != nil && s.nowFn != nil {
+		now = s.nowFn()
+	}
+	var seq uint64
+	if s != nil {
+		seq = s.frameSeq
+	}
+	sample := s.buildMemSample(now, seq, 0)
+	if includeGoMemStats {
+		probe.FillGoMemStats(&sample)
+	}
+	return sample
+}
+
+func (s *Surface) buildMemSample(sampleNow time.Duration, frame, purgeableBytes uint64) probe.MemSample {
+	if s == nil {
+		return probe.MemSample{Timestamp: sampleNow, Frame: frame, PurgeableBytes: purgeableBytes}
+	}
+	m := probe.MemSample{
+		Frame:          frame,
+		Timestamp:      sampleNow,
+		PurgeableBytes: purgeableBytes,
+		ResidencyTier:  uint8(s.resTier.Load()),
+	}
+	if s.rt != nil {
+		if s.rt.AtlasPool != nil {
+			m.AtlasMaskBytes = s.rt.AtlasPool.Mask.BackingBytes()
+			m.AtlasShapeBytes = s.rt.AtlasPool.Shape.BackingBytes()
+			m.AtlasColorBytes = s.rt.AtlasPool.Color.BackingBytes()
+		}
+		if s.rt.Images != nil {
+			m.ImageCacheBytes = s.rt.Images.UsedBytes()
+		}
+	}
+	if s.sc != nil {
+		if sl := s.sc.Slab(); sl != nil {
+			m.LiveChunks = uint32(sl.LiveChunks())
+			m.LivePrims = uint32(sl.LivePrims())
+		}
+		if lt := s.sc.Layers(); lt != nil {
+			m.LiveLayers = uint32(lt.LiveCount())
+		}
+		if pt := s.sc.Params(); pt != nil {
+			m.LiveParams = uint32(pt.LiveCount())
+		}
+		if s.overlay.active() {
+			if m.LiveChunks > 0 {
+				m.LiveChunks--
+			}
+			ovPrims := s.overlay.primCount()
+			if m.LivePrims >= ovPrims {
+				m.LivePrims -= ovPrims
+			} else {
+				m.LivePrims = 0
+			}
+		}
+		if s.overlay.layer != 0 && m.LiveLayers > 0 {
+			m.LiveLayers--
+		}
+	}
+	if s.bindings != nil {
+		m.LiveBindings = uint32(s.bindings.LiveBindings())
+	}
+	if s.motion != nil {
+		m.ActiveMotions = uint32(s.motion.ActiveCount())
+	}
+	if s.hitIndex != nil {
+		m.HitRegions = uint32(s.hitIndex.Len())
+	}
+	return m
 }
 
 func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
@@ -420,6 +515,7 @@ func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
 		if s.driver != nil {
 			_ = s.driver.Resize(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), s.scale)
 		}
+		s.coldResumeNext = true
 		s.markDirtyOnMain(content.DirtyLayout, probe.WakeEnv)
 	}
 	if mask&content.EnvOccluded != 0 {
@@ -469,17 +565,56 @@ func (s *Surface) handleEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 		s.renderFrame(ev)
 		return platform.OutcomeHandled
 	}
-	if s.rt != nil && s.rt.Probe != nil && s.rt.Probe.Enabled() {
+	pm := s.probeMask()
+	if pm&(probe.MaskPhases|probe.MaskInput) != 0 {
 		t0 := platform.MonotonicNow()
 		out := s.handleNonFrameEvent(ev)
-		s.pendingInputNS += max(platform.MonotonicNow()-t0, 0)
+		dur := max(platform.MonotonicNow()-t0, 0)
+		if pm&probe.MaskPhases != 0 {
+			s.pendingInputNS += dur
+		}
+		if pm&probe.MaskInput != 0 {
+			ir := probe.InputRecord{
+				Timestamp: s.pacer.SampleTimeAt(ev, s.nowFn()),
+				Duration:  dur,
+				Kind:      uint8(ev.Kind),
+				Outcome:   uint8(out),
+				X:         float32(ev.X),
+				Y:         float32(ev.Y),
+			}
+			if isPointerOrBlurEvent(ev.Kind) {
+				if s.lastHit.HasHit {
+					ir.Flags |= probe.InputFlagHasHit
+					ir.HitNodeID = s.lastHit.Hit.NodeID
+					ir.LayerID = uint32(s.lastHit.Hit.Layer)
+					ir.ZOrder = s.lastHit.Hit.ZOrder
+				}
+				if s.lastHit.NeedsL2 {
+					ir.Flags |= probe.InputFlagNeedsL2
+				}
+				if s.lastHit.HoverChanged {
+					ir.Flags |= probe.InputFlagHoverChanged
+				}
+				if s.lastHit.PressChanged {
+					ir.Flags |= probe.InputFlagPressChanged
+				}
+				if s.lastHit.FocusChanged {
+					ir.Flags |= probe.InputFlagFocusChanged
+				}
+			}
+			if s.router != nil {
+				ir.Captured = s.router.Captured()
+				ir.Focused = s.router.Focused()
+			}
+			s.rt.Probe.RecordInput(ir)
+		}
 		return out
 	}
 	return s.handleNonFrameEvent(ev)
 }
 
 func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent) platform.EventOutcome {
-	now := s.pacer.SampleTime(ev)
+	now := s.pacer.SampleTimeAt(ev, s.nowFn())
 	var host platform.RenderHost
 	if s.conn != nil {
 		host = s.conn.Host
@@ -490,11 +625,13 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent) platform.EventOu
 		if s.driver != nil {
 			_ = s.driver.Resize(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), s.scale)
 		}
+		s.coldResumeNext = true
 		s.markDirtyOnMain(content.DirtyLayout, probe.WakeResize)
 	case platform.SurfaceRenew:
 		if s.driver != nil {
 			_ = s.driver.Renew()
 		}
+		s.coldResumeNext = true
 		s.markDirtyOnMain(content.DirtyLayout, probe.WakeResize)
 	case platform.SurfaceShown:
 		prevTier := s.residency.Tier()
@@ -506,6 +643,7 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent) platform.EventOu
 		s.scheduleResidencyTimer(nextCheck)
 		if prevTier == platform.ResidencyHidden || prevTier == platform.ResidencyLowMemory {
 			s.sc.ResetSwapchainHistory()
+			s.coldResumeNext = true
 			s.markDirtyOnMain(content.DirtyPaint, probe.WakeExplicit)
 		} else {
 			s.requestFrameOnMain(probe.WakeExplicit)
@@ -606,33 +744,49 @@ func (s *Surface) drainDirty() content.DirtyScope {
 
 // NoteScopeRebuilt records a retained scope rebuild on the current frame when Probe is enabled.
 func (s *Surface) NoteScopeRebuilt(scopeID uint32, reason probe.AttributionReason) {
-	if s == nil || s.rt == nil || s.rt.Probe == nil || !s.rt.Probe.Enabled() {
+	pm := s.probeMask()
+	if pm == probe.MaskOff {
 		return
 	}
 	s.frameRebuiltScopes++
-	s.rt.Probe.RecordScope(s.frameSeq, scopeID, reason)
+	if pm&probe.MaskAttribution != 0 {
+		s.rt.Probe.RecordScope(s.frameSeq, scopeID, reason)
+	}
 }
 
 func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	if s.detached.Load() || s.driver == nil {
 		return
 	}
-	sampleNow := s.pacer.SampleTime(ev)
+	sampleNow := s.pacer.SampleTimeAt(ev, s.nowFn())
 	s.pacer.BeginFrame(s.nowFn(), ev.RefreshPeriod)
 	s.inRenderFrame.Store(true)
 	s.frameRequested.Store(false)
 
 	wake := probe.WakeReason(s.wakeReason.Swap(uint32(probe.WakeNone)))
-	probeOn := s.rt != nil && s.rt.Probe != nil && s.rt.Probe.Enabled()
+	pm := s.probeMask()
+	const frameMask = probe.MaskFrame | probe.MaskPhases | probe.MaskJank | probe.MaskAttribution | probe.MaskGPU | probe.MaskMemory
+	wantFrame := pm&frameMask != 0
+	wantPhases := pm&probe.MaskPhases != 0
+	wantGPU := pm&probe.MaskGPU != 0
+	wantMem := pm&probe.MaskMemory != 0
+
 	var t0 time.Duration
 	var rec probe.FrameRecord
-	if probeOn {
+	if wantFrame {
 		s.frameSeq++
 		t0 = platform.MonotonicNow()
 		rec.Frame = s.frameSeq
 		rec.Timestamp = sampleNow
 		rec.Wake = wake
-		rec.Phases[probe.PhaseInput] = s.pendingInputNS
+		if ev.RefreshPeriod > 0 {
+			rec.FrameBudget = ev.RefreshPeriod
+		} else {
+			rec.FrameBudget = s.env.RefreshPeriod
+		}
+		if wantPhases {
+			rec.Phases[probe.PhaseInput] = s.pendingInputNS
+		}
 		s.pendingInputNS = 0
 		s.frameRebuiltScopes = 0
 	} else if s.pendingInputNS != 0 {
@@ -644,7 +798,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	var motActiveCnt int
 	var motChanged bool
 	var tAnimate time.Duration
-	if probeOn && (s.motion != nil || s.cb.OnAnimate != nil) {
+	if wantPhases && (s.motion != nil || s.cb.OnAnimate != nil) {
 		tAnimate = platform.MonotonicNow()
 	}
 	if s.motion != nil {
@@ -665,7 +819,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 			return
 		}
 	}
-	if probeOn && (s.motion != nil || s.cb.OnAnimate != nil) {
+	if wantPhases && (s.motion != nil || s.cb.OnAnimate != nil) {
 		rec.Phases[probe.PhaseAnimate] = max(platform.MonotonicNow()-tAnimate, 0)
 	}
 
@@ -678,14 +832,14 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	}
 
 	var dirtyScopesBefore uint32
-	if probeOn && s.bindings != nil {
+	if wantFrame && s.bindings != nil {
 		dirtyScopesBefore = s.bindings.Scopes.Count()
 	}
 
 	if s.cb.OnLayout != nil {
 		if dirty&content.DirtyTree != 0 && s.cb.OnBuild != nil {
 			var tPhase time.Duration
-			if probeOn {
+			if wantPhases {
 				tPhase = platform.MonotonicNow()
 			}
 			s.cb.OnBuild(s, dirty)
@@ -696,13 +850,13 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 				s.inRenderFrame.Store(false)
 				return
 			}
-			if probeOn {
+			if wantPhases {
 				rec.Phases[probe.PhaseBuild] = max(platform.MonotonicNow()-tPhase, 0)
 			}
 		}
 		if dirty&(content.DirtyTree|content.DirtyLayout) != 0 {
 			var tPhase time.Duration
-			if probeOn {
+			if wantPhases {
 				tPhase = platform.MonotonicNow()
 			}
 			s.cb.OnLayout(s, dirty)
@@ -714,7 +868,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 				s.inRenderFrame.Store(false)
 				return
 			}
-			if probeOn {
+			if wantPhases {
 				rec.Phases[probe.PhaseLayout] = max(platform.MonotonicNow()-tPhase, 0)
 			}
 		} else if !s.builtOnce {
@@ -722,7 +876,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		}
 	} else if dirty&(content.DirtyTree|content.DirtyLayout) != 0 && s.cb.OnBuild != nil {
 		var tPhase time.Duration
-		if probeOn {
+		if wantPhases {
 			tPhase = platform.MonotonicNow()
 		}
 		s.cb.OnBuild(s, dirty)
@@ -734,7 +888,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 			s.inRenderFrame.Store(false)
 			return
 		}
-		if probeOn {
+		if wantPhases {
 			dur := max(platform.MonotonicNow()-tPhase, 0)
 			if dirty&content.DirtyTree != 0 {
 				rec.Phases[probe.PhaseBuild] = dur
@@ -746,7 +900,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		s.builtOnce = true
 	}
 
-	if probeOn {
+	if wantFrame {
 		rec.RebuiltScopes = s.frameRebuiltScopes
 		if rec.RebuiltScopes == 0 && s.bindings != nil {
 			dirtyScopesAfter := s.bindings.Scopes.Count()
@@ -758,7 +912,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 
 	if (dirty != 0 || cbMotionActive || motChanged) && s.cb.OnCommit != nil {
 		var tPhase time.Duration
-		if probeOn {
+		if wantPhases {
 			tPhase = platform.MonotonicNow()
 		}
 		s.cb.OnCommit(s, dirty)
@@ -769,14 +923,14 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 			s.inRenderFrame.Store(false)
 			return
 		}
-		if probeOn {
+		if wantPhases {
 			rec.Phases[probe.PhaseCommit] = max(platform.MonotonicNow()-tPhase, 0)
 		}
 	}
 
 	if s.bindings != nil {
 		var tFlush time.Duration
-		if probeOn {
+		if wantPhases {
 			tFlush = platform.MonotonicNow()
 		}
 		pChg, bChg, lChg := s.bindings.Flush(s.sc, s.motion, sampleNow)
@@ -786,7 +940,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		if lChg {
 			dirty |= content.DirtyMotion
 		}
-		if probeOn {
+		if wantPhases {
 			rec.Phases[probe.PhaseAnimate] += max(platform.MonotonicNow()-tFlush, 0)
 		}
 	}
@@ -802,15 +956,17 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		}
 	}
 
-	stats, err := s.driver.FrameWithTiming(s.viewport, s.scale, probeOn)
+	isColdResume := s.coldResumeNext
+	stats, err := s.driver.FrameWithTiming(s.viewport, s.scale, wantPhases)
 	if err == nil {
+		s.coldResumeNext = false
 		s.overlay.recordDamage(s, dirty, motionActive)
 	}
 	if beganPool && s.rt != nil && s.rt.AtlasPool != nil {
 		s.rt.AtlasPool.EndFrame()
 	}
 
-	if probeOn {
+	if wantPhases {
 		rec.Phases[probe.PhaseCompile] = time.Duration(max(stats.CompileNS, 0))
 		rec.Phases[probe.PhaseGPUEncode] = time.Duration(max(stats.EncodeNS, 0))
 		rec.Phases[probe.PhaseGPUPresent] = time.Duration(max(stats.PresentNS, 0))
@@ -839,7 +995,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	if (s.accessOn || (s.conn != nil && s.conn.Env.AccessibilityOn)) && s.cb.OnAccess != nil &&
 		dirty&(content.DirtyTree|content.DirtyLayout|content.DirtyAccess) != 0 {
 		var tAccess time.Duration
-		if probeOn {
+		if wantPhases {
 			tAccess = platform.MonotonicNow()
 		}
 		s.cb.OnAccess(s)
@@ -847,7 +1003,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 			s.inRenderFrame.Store(false)
 			return
 		}
-		if probeOn {
+		if wantPhases {
 			rec.Phases[probe.PhaseAccess] = max(platform.MonotonicNow()-tAccess, 0)
 		}
 	}
@@ -865,15 +1021,50 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		s.requestFrameOnMain(probe.WakeDirty)
 	}
 
-	if probeOn {
+	if wantFrame {
 		rec.DirtyMask = uint8(dirty)
 		rec.RootRebuild = dirty&content.DirtyTree != 0
 		rec.Draws = stats.Draws
-		rec.Instances = stats.Instances
+		inst := stats.Instances
+		if s.overlay.active() {
+			rec.Flags |= probe.FrameFlagOverlayActive
+			ovPrims := s.overlay.primCount()
+			if inst >= ovPrims {
+				inst -= ovPrims
+			} else {
+				inst = 0
+			}
+		}
+		if isColdResume {
+			rec.Flags |= probe.FrameFlagColdResume
+		}
+		rec.Instances = inst
 		rec.UploadedBytes = stats.UploadedBytes
 		rec.DamageRects = stats.DamageRects
 		rec.BlurPasses = stats.BlurPasses
 		rec.FullDamage = stats.FullDamage
+		rec.ResidencyTier = uint8(s.resTier.Load())
+		if wantGPU {
+			rec.PurgeableBytes = stats.PurgeableBytes
+			if s.hasPlan {
+				for i := range s.lastPlan.Layers {
+					if scene.LayerID(i) == s.overlay.layer {
+						continue
+					}
+					lg := &s.lastPlan.Layers[i]
+					if !lg.Visible() || lg.Opacity <= 0 {
+						continue
+					}
+					if !lg.HasClipChain() && (lg.ClipBounds[2] <= 0 || lg.ClipBounds[3] <= 0) {
+						continue
+					}
+					tier := lg.ClipTier()
+					if tier >= scene.ClipScissor && tier <= scene.ClipA8Mask {
+						rec.ClipTiers[tier-scene.ClipScissor]++
+					}
+				}
+			}
+		}
 		if s.rt != nil {
 			if s.rt.AtlasPool != nil {
 				rec.AtlasMaskBytes = s.rt.AtlasPool.Mask.BackingBytes()
@@ -886,6 +1077,13 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		}
 		rec.Total = max(platform.MonotonicNow()-t0, 0)
 		s.rt.Probe.Record(rec)
+
+		// Post-stopwatch memory snapshot so optional strided ReadMemStats never pollutes frame timing.
+		if wantMem {
+			stride := s.rt.Probe.MemSampleStride()
+			readGo := stride > 0 && rec.Frame%stride == 0
+			s.rt.Probe.RecordMemory(s.buildMemSample(sampleNow, rec.Frame, stats.PurgeableBytes), readGo)
+		}
 	}
 }
 
@@ -1138,6 +1336,7 @@ func (s *Surface) Detach() {
 	s.cb = Callbacks{}
 	s.pendingInputNS = 0
 	s.frameRebuiltScopes = 0
+	s.coldResumeNext = true
 	if s.conn != nil {
 		s.conn.Changed = nil
 		s.conn.Event = nil
