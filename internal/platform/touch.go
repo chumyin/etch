@@ -3,20 +3,13 @@ package platform
 import (
 	"math"
 	"slices"
+
+	"github.com/ekesti/etch/gfx/geom"
 )
 
-// Fingers on a touchscreen do what the mouse and a touchpad do, as on
-// phones: a tap clicks where it lands, and one held there LongPress or
-// longer right-clicks, as Windows's press and hold does; a finger moving
-// further than TouchSlop scrolls the content under it along with it,
-// and two pinch to zoom between them and scroll as they move together.
-// The systems make the first finger the mouse, which pressed where it
-// landed and selected text as it moved: backends take the touches
-// instead and give them to a TouchGesture (GTK's touch events on Linux,
-// WM_POINTER's on Windows).
 const (
-	TouchSlop = 8   // DIPs
-	LongPress = 500 // milliseconds
+	TouchSlop = geom.TouchSlop
+	LongPress = geom.LongPress
 )
 
 // TouchGesture follows the fingers on a surface, by ids the backend

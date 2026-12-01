@@ -49,29 +49,29 @@ func TestAccessLines(t *testing.T) {
 func TestAccessRangeBounds(t *testing.T) {
 	n := AccessNode{
 		Value:  "a\nb\nc\nd",
-		Bounds: RectF{0, 0, 100, 400},
+		Bounds: RectF{X: 0, Y: 0, W: 100, H: 400},
 		LineBoxes: []AccessLineBox{
-			{Line: 1, Bounds: RectF{10, 20, 80, 20}},
-			{Line: 2, Bounds: RectF{10, 40, 80, 40}}, // wrapped in two rows
+			{Line: 1, Bounds: RectF{X: 10, Y: 20, W: 80, H: 20}},
+			{Line: 2, Bounds: RectF{X: 10, Y: 40, W: 80, H: 40}}, // wrapped in two rows
 		},
 	}
 	for _, c := range []struct {
 		u, n int
 		want RectF
 	}{
-		{2, 1, RectF{10, 20, 80, 20}}, // b
-		{2, 2, RectF{10, 20, 80, 20}}, // b and its line feed
-		{2, 3, RectF{10, 20, 80, 60}}, // into c
-		{4, 0, RectF{10, 40, 80, 40}}, // the caret before c
-		{0, 3, RectF{10, 20, 80, 20}}, // a, out of view, and b
-		{0, 1, n.Bounds},              // a alone
-		{6, 1, n.Bounds},              // d
+		{2, 1, RectF{X: 10, Y: 20, W: 80, H: 20}}, // b
+		{2, 2, RectF{X: 10, Y: 20, W: 80, H: 20}}, // b and its line feed
+		{2, 3, RectF{X: 10, Y: 20, W: 80, H: 60}}, // into c
+		{4, 0, RectF{X: 10, Y: 40, W: 80, H: 40}}, // the caret before c
+		{0, 3, RectF{X: 10, Y: 20, W: 80, H: 20}}, // a, out of view, and b
+		{0, 1, n.Bounds}, // a alone
+		{6, 1, n.Bounds}, // d
 	} {
 		if got := RangeBounds(&n, c.u, c.n); got != c.want {
 			t.Errorf("RangeBounds(%d, %d) = %v, want %v", c.u, c.n, got, c.want)
 		}
 	}
-	none := AccessNode{Value: "a\nb", Bounds: RectF{1, 2, 3, 4}}
+	none := AccessNode{Value: "a\nb", Bounds: RectF{X: 1, Y: 2, W: 3, H: 4}}
 	if got := RangeBounds(&none, 2, 1); got != none.Bounds {
 		t.Errorf("a field without line boxes gives %v for a range, want its bounds", got)
 	}
@@ -81,21 +81,21 @@ func TestAccessRangeBounds(t *testing.T) {
 func TestAccessRangeBoundsCollapsed(t *testing.T) {
 	n := AccessNode{
 		Value:  "a\nb\nc\nd\ne",
-		Bounds: RectF{0, 0, 100, 400},
+		Bounds: RectF{X: 0, Y: 0, W: 100, H: 400},
 		LineBoxes: []AccessLineBox{
-			{Line: 0, Bounds: RectF{10, 0, 80, 20}},
-			{Line: 1, Count: 3, Bounds: RectF{0, 20, 100, 32}}, // b to d, under a separator
-			{Line: 4, Bounds: RectF{10, 52, 80, 20}},
+			{Line: 0, Bounds: RectF{X: 10, Y: 0, W: 80, H: 20}},
+			{Line: 1, Count: 3, Bounds: RectF{X: 0, Y: 20, W: 100, H: 32}}, // b to d, under a separator
+			{Line: 4, Bounds: RectF{X: 10, Y: 52, W: 80, H: 20}},
 		},
 	}
 	for _, c := range []struct {
 		u, n int
 		want RectF
 	}{
-		{2, 1, RectF{0, 20, 100, 32}}, // b
-		{6, 1, RectF{0, 20, 100, 32}}, // d
-		{8, 1, RectF{10, 52, 80, 20}}, // e
-		{0, 3, RectF{0, 0, 100, 52}},  // a and b
+		{2, 1, RectF{X: 0, Y: 20, W: 100, H: 32}}, // b
+		{6, 1, RectF{X: 0, Y: 20, W: 100, H: 32}}, // d
+		{8, 1, RectF{X: 10, Y: 52, W: 80, H: 20}}, // e
+		{0, 3, RectF{X: 0, Y: 0, W: 100, H: 52}},  // a and b
 	} {
 		if got := RangeBounds(&n, c.u, c.n); got != c.want {
 			t.Errorf("RangeBounds(%d, %d) = %v, want %v", c.u, c.n, got, c.want)

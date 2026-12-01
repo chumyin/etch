@@ -1,4 +1,4 @@
-package platform
+package geom
 
 import (
 	"fmt"
@@ -191,7 +191,7 @@ func TestClientTextContext(t *testing.T) {
 	// caret, and its positions are the window's own.
 	d = newTextDoc("0123456789abcdefghij0123456789abcdefghij")
 	d.sel = TextSelection{Range: TextRange{Start: 28, End: 30}}
-	c = clientTextContext(d, 10, 5)
+	c = ClientTextContextWindow(d, 10, 5)
 	if c.Text != "0123456789abcde" || c.Base != 20 || c.Start != 8 || c.End != 10 || c.Caret != 10 {
 		t.Errorf("context of a windowed document = %+v", c)
 	}

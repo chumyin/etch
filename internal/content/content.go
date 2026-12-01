@@ -4,61 +4,51 @@ package content
 
 import (
 	"sync/atomic"
-	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/transfer"
 )
 
-// Region describes regional date/time/calendar formatting preferences.
-type Region struct {
-	Locale       string
-	FirstWeekday time.Weekday
-	HourCycle    int
-}
-
-// EnvMask identifies which fields of Env changed in an EnvChanged callback
-// so L1/L2 can skip layout or shaping on visual-only updates.
-type EnvMask uint32
-
-const (
-	EnvDark EnvMask = 1 << iota
-	EnvPreferences
-	EnvLocale
-	EnvRegion
-	EnvRightToLeft
-	EnvUIFont
-	EnvFontRendering
-	EnvTitleBar
-	EnvActive
-	EnvContentCorners
-	EnvVibrancy
-	EnvScale
-	EnvWideGamut
-	EnvRefreshPeriod
-	EnvOccluded
-	EnvFocused
-	EnvAccessibility
-	EnvWindowButtons
-
-	EnvTheme = EnvDark | EnvPreferences | EnvUIFont | EnvFontRendering
-	EnvIntl  = EnvLocale | EnvRegion | EnvRightToLeft
-	EnvAll   = EnvTheme | EnvIntl | EnvTitleBar | EnvActive | EnvContentCorners | EnvVibrancy | EnvScale | EnvWideGamut | EnvRefreshPeriod | EnvOccluded | EnvFocused | EnvAccessibility | EnvWindowButtons
+type (
+	Region     = geom.Region
+	EnvMask    = geom.EnvMask
+	DirtyScope = geom.DirtyScope
+	Env        = geom.Env
 )
 
-// DirtyScope classifies what changed in a window's Content so updates can
-// coalesce before the next frame build or GPU commit.
-type DirtyScope uint8
-
 const (
-	DirtyNone   DirtyScope = 0
-	DirtyParam  DirtyScope = 1 << 0
-	DirtyLayout DirtyScope = 1 << 1
-	DirtyTree   DirtyScope = 1 << 2
-	DirtyAccess DirtyScope = 1 << 3
-	DirtyPaint  DirtyScope = 1 << 4
-	DirtyMotion DirtyScope = 1 << 5
-	DirtyAll               = DirtyParam | DirtyLayout | DirtyTree | DirtyAccess | DirtyPaint | DirtyMotion
+	EnvDark           = geom.EnvDark
+	EnvPreferences    = geom.EnvPreferences
+	EnvLocale         = geom.EnvLocale
+	EnvRegion         = geom.EnvRegion
+	EnvRightToLeft    = geom.EnvRightToLeft
+	EnvUIFont         = geom.EnvUIFont
+	EnvFontRendering  = geom.EnvFontRendering
+	EnvTitleBar       = geom.EnvTitleBar
+	EnvActive         = geom.EnvActive
+	EnvContentCorners = geom.EnvContentCorners
+	EnvVibrancy       = geom.EnvVibrancy
+	EnvScale          = geom.EnvScale
+	EnvWideGamut      = geom.EnvWideGamut
+	EnvRefreshPeriod  = geom.EnvRefreshPeriod
+	EnvOccluded       = geom.EnvOccluded
+	EnvFocused        = geom.EnvFocused
+	EnvAccessibility  = geom.EnvAccessibility
+	EnvWindowButtons  = geom.EnvWindowButtons
+
+	EnvTheme = geom.EnvTheme
+	EnvIntl  = geom.EnvIntl
+	EnvAll   = geom.EnvAll
+
+	DirtyNone   = geom.DirtyNone
+	DirtyParam  = geom.DirtyParam
+	DirtyLayout = geom.DirtyLayout
+	DirtyTree   = geom.DirtyTree
+	DirtyAccess = geom.DirtyAccess
+	DirtyPaint  = geom.DirtyPaint
+	DirtyMotion = geom.DirtyMotion
+	DirtyAll    = geom.DirtyAll
 )
 
 // WindowHost is the typed host window interface exposed on Conn.Window.
@@ -81,29 +71,6 @@ type WindowHost interface {
 	IsMaximized() bool
 	SetFullScreen(bool)
 	IsFullScreen() bool
-}
-
-// Env captures reactive window and desktop environment state pushed to
-// content so frame builds read plain values without per-frame closures.
-type Env struct {
-	Dark              bool
-	Preferences       platform.Preferences
-	Locale            string
-	Region            Region
-	RightToLeft       bool
-	UIFont            string
-	FontRendering     platform.FontRendering
-	TitleBar          platform.TitleBar
-	Active            bool
-	Focused           bool
-	Occluded          bool
-	AccessibilityOn   bool
-	HideWindowButtons bool
-	WideGamut         bool
-	Scale             float64
-	RefreshPeriod     time.Duration
-	ContentCorners    float64
-	ShowsMaterial     bool
 }
 
 // Conn is a window's side of the connection. Package etch fills it before

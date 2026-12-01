@@ -18,8 +18,8 @@ func TestHostCapsBitmask(t *testing.T) {
 func TestCompositorStateSyncZeroAlloc(t *testing.T) {
 	var st CompositorState
 	layers := []CompositorLayer{
-		{ID: 1, Kind: CompositorVibrancy, Opacity: 1, Rect: RectF{0, 0, 240, 600}, Material: 2},
-		{ID: 2, Kind: CompositorNativeView, Flags: CompositorFlagClipped | CompositorFlagInteractive, ZOrder: 1, Opacity: 1, Rect: RectF{240, 0, 560, 600}, Clip: RectF{240, 0, 560, 600}, Handle: 0x1234},
+		{ID: 1, Kind: CompositorVibrancy, Opacity: 1, Rect: RectF{X: 0, Y: 0, W: 240, H: 600}, Material: 2},
+		{ID: 2, Kind: CompositorNativeView, Flags: CompositorFlagClipped | CompositorFlagInteractive, ZOrder: 1, Opacity: 1, Rect: RectF{X: 240, Y: 0, W: 560, H: 600}, Clip: RectF{X: 240, Y: 0, W: 560, H: 600}, Handle: 0x1234},
 	}
 	if !st.Sync(layers) {
 		t.Fatal("initial Sync should report changed=true")

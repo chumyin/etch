@@ -10,6 +10,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/transfer"
 )
 
@@ -46,15 +47,10 @@ type Size struct{ Width, Height int }
 // Rect is a rectangle in screen coordinates (DIPs).
 type Rect struct{ X, Y, Width, Height int }
 
-// TitleBar is the room the window controls take at the top of a window
-// with a hidden title bar, in DIPs: they sit in a band of Height along the
-// top edge, Left wide from the left edge and Right wide from the right,
-// and end Bottom below the top edge, which is Height where they fill the
-// band.
-type TitleBar struct{ Height, Left, Right, Bottom int }
-
-// Color is an 8-bit RGBA color.
-type Color struct{ R, G, B, A uint8 }
+type (
+	TitleBar = geom.TitleBar
+	Color    = geom.Color
+)
 
 // Backend is implemented by every native backend.
 type Backend interface {
@@ -567,14 +563,7 @@ type Window interface {
 // EmbeddedView is an embedded platform or plugin view in a window showing
 // a Surface (ViewSurface.EmbedView), under
 // the surface, which shows it where its frames are transparent.
-type EmbeddedView interface {
-	// Focus gives the embedded view the keyboard.
-	Focus()
-	// TabInto gives the embedded view the keyboard as Tab does.
-	TabInto(back bool)
-	// Close destroys or detaches the embedded view.
-	Close()
-}
+type EmbeddedView = geom.EmbeddedView
 
 // ViewPlacement is where the content of a surface shows an embedded view
 // (ViewSurface.PlaceViews), in DIPs relative to the surface.
@@ -941,60 +930,18 @@ type Theme interface {
 	Preferences() Preferences
 }
 
-// Preferences are settings of the desktop that the system's own controls
-// follow, and native UI with them.
-type Preferences struct {
-	// Accent is the accent color the user chose; A is 0 where the desktop
-	// has none.
-	Accent Color
-	// ReduceMotion asks for less motion: macOS's Reduce Motion, Windows's
-	// animation effects, GNOME's animations turned off and KDE's Instant
-	// animation speed.
-	ReduceMotion bool
-	// ReduceTransparency asks for opaque surfaces in place of translucent
-	// ones: macOS's Reduce Transparency, Windows's transparency effects
-	// turned off, prefers-reduced-transparency in browsers. Linux desktops
-	// have no such setting.
-	ReduceTransparency bool
-	// HighContrast asks for more contrast: macOS's Increase Contrast,
-	// Windows's contrast themes, the desktop portal's higher contrast.
-	HighContrast bool
-	// TextScale is how many times larger than usual text should be, as
-	// Windows's and GNOME's text size settings say; 0 or 1 for usual.
-	TextScale float64
-	// Pointer is how accurate the primary pointing device is, and
-	// AnyPointer the most accurate of all, as Media Queries 4's pointer
-	// and any-pointer: PointerFine, a mouse's, where it is not known.
-	Pointer, AnyPointer PointerAccuracy
-	// NoHover tells that the primary pointing device cannot hover, as a
-	// touch screen, and NoAnyHover that none can (hover and any-hover:
-	// none).
-	NoHover, NoAnyHover bool
-}
-
-// PointerAccuracy is how accurately a pointing device points.
-type PointerAccuracy uint8
-
-const (
-	// PointerFine is a mouse's, a touchpad's or a pen's.
-	PointerFine PointerAccuracy = iota
-	// PointerCoarse is a finger's on a touch screen.
-	PointerCoarse
-	// PointerNone is that of no pointing device at all.
-	PointerNone
+type (
+	Preferences     = geom.Preferences
+	PointerAccuracy = geom.PointerAccuracy
+	FontRendering   = geom.FontRendering
+	NetworkStatus   = geom.NetworkStatus
 )
 
-// FontRendering is how the desktop's settings say to rasterize text, as
-// GTK's gtk-xft settings: each field is "" for the default, or unknown.
-type FontRendering struct {
-	// Antialias is "none", "gray" or "subpixel".
-	Antialias string
-	// Hinting is "none", "slight", "medium" or "full".
-	Hinting string
-	// Subpixels is the order of the screen's subpixels: "rgb", "bgr",
-	// "vrgb" or "vbgr".
-	Subpixels string
-}
+const (
+	PointerFine   = geom.PointerFine
+	PointerCoarse = geom.PointerCoarse
+	PointerNone   = geom.PointerNone
+)
 
 // Power reports power and session events and keeps the computer awake.
 type Power interface {
@@ -1010,12 +957,6 @@ type Power interface {
 	KeepRunning(reason string) (release func())
 	OnBattery() bool
 	IdleTime() time.Duration
-}
-
-// NetworkStatus is the state of the computer's network connection.
-type NetworkStatus struct {
-	Online  bool
-	Metered bool // expensive, metered or in a low data mode
 }
 
 // Network reports the state of the computer's network connection.

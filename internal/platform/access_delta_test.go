@@ -91,9 +91,9 @@ func TestAccessDeltaOrdersAndTestIDActions(t *testing.T) {
 
 type testEmbeddedView struct{ tag int }
 
-func (*testEmbeddedView) Focus()        {}
-func (*testEmbeddedView) TabInto(bool)  {}
-func (*testEmbeddedView) Close()        {}
+func (*testEmbeddedView) Focus()       {}
+func (*testEmbeddedView) TabInto(bool) {}
+func (*testEmbeddedView) Close()       {}
 
 func TestAccessNodeEqualExhaustive(t *testing.T) {
 	evA := &testEmbeddedView{tag: 1}

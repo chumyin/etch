@@ -1,6 +1,10 @@
 package platform
 
-import "time"
+import (
+	"time"
+
+	"github.com/ekesti/etch/gfx/geom"
+)
 
 var frameEpoch = time.Now()
 
@@ -8,11 +12,7 @@ var frameEpoch = time.Now()
 // pacing and SurfaceFrame timestamps.
 func MonotonicNow() time.Duration { return time.Since(frameEpoch) }
 
-// Surface is the drawing area of a window created with
-// WindowOptions.Surface, which shows content Etch draws itself instead of a
-// webview. It composes RenderHost (presentation, pacing, residency) and
-// SurfaceInput (pointer/keyboard/IME/accessibility/drag-and-drop).
-// Its methods run on the main thread unless documented otherwise.
+// Surface is the drawing area of a window created with WindowOptions.Surface.
 type Surface interface {
 	RenderHost
 	SurfaceInput
@@ -24,30 +24,18 @@ type DeltaAccessSurface interface {
 	ApplyAccessibilityDelta(delta *AccessDelta)
 }
 
-// ViewSurface is a Surface that hosts embedded native views under it
-// (shown with embedded native view placements). macOS's surfaces are.
+// ViewSurface is a Surface that hosts embedded native views under it.
 type ViewSurface interface {
-	// EmbedView puts view, an NSView on macOS, under the surface, hidden
-	// until PlaceViews shows it. The EmbeddedView it returns stands for
-	// it there. The surface keeps view while it shows it.
 	EmbedView(view uintptr) (EmbeddedView, error)
-	// PlaceViews shows the embedded views of the surface where the
-	// content's last frame shows them, in the order it painted them, and
-	// hides the others.
 	PlaceViews(views []ViewPlacement)
 }
 
-// DefinitionSurface is a Surface that shows what a word or a phrase
-// means, from the system's dictionaries, as macOS's Look Up does.
+// DefinitionSurface is a Surface that shows what a word or a phrase means.
 type DefinitionSurface interface {
-	// ShowDefinition shows what text means beside it, text drawn over
-	// where the content drew it, in font, from its baseline's start at X,
-	// Y, in DIPs from the content's top left. It reports whether it could.
 	ShowDefinition(text string, x, y float64, font DefinitionFont) bool
 }
 
-// DefinitionFont is the font text to be looked up is drawn in: Weight as
-// CSS has it, 400 regular and 700 bold.
+// DefinitionFont is the font text to be looked up is drawn in.
 type DefinitionFont struct {
 	Family string
 	Size   float64
@@ -55,567 +43,226 @@ type DefinitionFont struct {
 	Italic bool
 }
 
-// MaximizeButtonSurface is a Surface whose window makes the maximize
-// button its content draws (in a window without its own, as
-// WindowOptions.HideWindowButtons) the system's for the pointer: Windows
-// shows the snap layouts over it.
+// MaximizeButtonSurface is a Surface whose window makes the maximize button
+// its content draws the system's for the pointer.
 type MaximizeButtonSurface interface {
-	// SetMaximizeButton tells where the content shows the window's
-	// maximize button, in DIPs from the top-left corner of the content.
-	// The zero RectF is nowhere.
 	SetMaximizeButton(r RectF)
-}
-
-// TextInputPurpose hints the semantic purpose of an active text input for
-// input methods and virtual keyboards.
-type TextInputPurpose uint8
-
-const (
-	TextPurposeNormal TextInputPurpose = iota
-	TextPurposePassword
-	TextPurposeEmail
-	TextPurposeURL
-	TextPurposeNumber
-	TextPurposeSearch
-	TextPurposeMultiline
-)
-
-// TextInputState is the state of the text input that has the keyboard,
-// for input methods.
-type TextInputState struct {
-	// Active is true while an editable element has the keyboard.
-	Active bool
-	// Purpose hints the semantic role of the focused field.
-	Purpose TextInputPurpose
-	// Caret is the caret's rectangle, in DIPs relative to the surface.
-	Caret RectF
-	// Text is the input's text around the caret, and Start and End are the
-	// selection in it, in runes: both the caret when nothing is selected.
-	// Input methods read it to edit what was typed before, as the accents
-	// of macOS's press and hold replace the letter they decorate.
-	Text       string
-	Start, End int
-	// Client supplies full text and geometry for a custom text element. The
-	// Text/Start/End snapshot remains the plain-widget and TextCaret fallback.
-	Client TextInputClient
-	// NoInputMethod keeps input methods out while Active: keys type the
-	// characters of the keyboard's layout as TextInput, and nothing is
-	// composed, as winit's set_ime_allowed(false). Browsers cannot turn
-	// input methods off, and ignore it.
-	NoInputMethod bool
 }
 
 // SurfaceNative holds the native objects of a Surface.
 type SurfaceNative struct {
-	// HWND is the surface's child window (Windows).
-	HWND uintptr
-	// Composed tells that the window has no redirection bitmap, which
-	// would hide its material (Windows): a GPU renderer presents through
-	// DirectComposition, with the frames' alpha, which the material shows
-	// through.
-	Composed bool
-	// View is the surface's NSView, Layer its root CALayer, and MetalLayer its
-	// dedicated CAMetalLayer host when active (macOS).
-	View, Layer, MetalLayer uintptr
-	// Widget is the surface's GtkDrawingArea, WaylandDisplay /
-	// WaylandSurface hold the underlying wl_display and wl_surface handles
-	// on Wayland compositors, and X11Display / X11Window hold the X11
-	// Display* and XID window handles on X11 sessions (Linux).
+	HWND                                   uintptr
+	Composed                               bool
+	View, Layer, MetalLayer                uintptr
 	Widget, WaylandDisplay, WaylandSurface uintptr
 	X11Display, X11Window                  uintptr
 }
 
-// RectF is a rectangle in DIPs with fractional coordinates.
-type RectF struct{ X, Y, W, H float64 }
-
-// Contains reports whether the point is inside r.
-func (r RectF) Contains(x, y float64) bool {
-	return x >= r.X && y >= r.Y && x < r.X+r.W && y < r.Y+r.H
-}
-
-// SurfaceEventKind is the kind of a SurfaceEvent.
-type SurfaceEventKind uint8
-
-const (
-	// SurfaceFrame asks the content to draw a frame now.
-	SurfaceFrame SurfaceEventKind = iota
-	// SurfaceResize reports a new Size; a frame follows.
-	SurfaceResize
-	// PointerMove reports the pointer at X, Y.
-	PointerMove
-	// PointerDown and PointerUp report Button pressed or released at X,
-	// Y; Clicks counts quick successive presses (2 for a double click),
-	// by the system's double-click settings. A release may leave it 0, for
-	// its press's.
-	PointerDown
-	PointerUp
-	// PointerCancel reports that the system ended the pointer's press
-	// without a release, as Pointer Events' pointercancel: every button
-	// held is let go of, and no PointerUp follows for them. The content
-	// commits nothing a release would. Backends send it when they lose the
-	// press to the system (a browser's pointercancel, a window losing the
-	// mouse capture or a pointer grab while a button is down, a menu's
-	// loop taking the release), and the content ignores one while nothing
-	// is pressed.
-	PointerCancel
-	// PointerLeave reports the pointer left the surface.
-	PointerLeave
-	// PointerScroll scrolls by DX, DY DIPs at X, Y: positive DY moves the
-	// view down the content, as dragging a scroll bar's thumb down does.
-	PointerScroll
-	// PointerZoom zooms by Scale at X, Y, as pinching a touchpad does: 2
-	// shows the content twice as large as it was.
-	PointerZoom
-	// KeyPressed and KeyReleased report Key with Mods; Repeat marks
-	// auto-repeat.
-	KeyPressed
-	KeyReleased
-	// ModifiersChanged reports the modifier keys held, Mods, as one of
-	// them goes down or up on its own.
-	ModifiersChanged
-	// RawKeyPressed and RawKeyReleased report a key by its position, Code,
-	// that KeyPressed and KeyReleased leave out: a modifier, a lock key, or
-	// one the layout types no Key for. PhysicalKey is set where it can be,
-	// Key never is. The content reports whether it took the press or the
-	// release, which then goes no further in the system, as Alt opening
-	// the window's menu bar.
-	RawKeyPressed
-	RawKeyReleased
-	// TextInput inserts Text, typed or committed by an input method.
-	TextInput
-	// TextComposition shows Text as the input method's composition, its
-	// caret at rune Caret; an empty Text ends the composition.
-	TextComposition
-	// SurfaceFocus and SurfaceBlur report the surface gaining or losing
-	// the keyboard.
-	SurfaceFocus
-	SurfaceBlur
-	// SurfaceCommand performs the edit command Text: "copy", "cut",
-	// "paste", "pasteAndMatchStyle", "selectAll", "undo", "redo" or
-	// "delete" (Edit menu roles), or a Format menu role's: "bold",
-	// "italic", "underline", "strikethrough", "alignLeft", "alignCenter"
-	// or "alignRight".
-	SurfaceCommand
-	// SurfaceCommandEnabled asks whether SurfaceCommand with Text would
-	// act now, for a menu to enable its item: WindowHandler.SurfaceEvent
-	// reports it.
-	SurfaceCommandEnabled
-	// FileDragOver reports files of another app dragged over X, Y, and
-	// FileDragLeave that they left. FileDrop drops Files at X, Y.
-	// WindowHandler.SurfaceEvent returns whether the content takes them
-	// there.
-	FileDragOver
-	FileDragLeave
-	FileDrop
-	// AccessibilityOn reports that assistive technology asked about the
-	// surface: the content calls UpdateAccessibility at once and after
-	// every frame while active.
-	AccessibilityOn
-	// AccessibilityOff reports that assistive technology stopped querying
-	// the surface: the content may stop updating the accessibility tree
-	// until AccessibilityOn arrives again.
-	AccessibilityOff
-	// AccessAction performs Action on the element ID of the accessibility
-	// tree, with Text the value of AccessSetValue.
-	AccessAction
-	// SurfaceShown reports that some of an OccludableSurface shows again
-	// after none did, and SurfaceHidden that none of it shows any more.
-	SurfaceShown
-	SurfaceHidden
-	// DataDragOver queries a destination; DataDrop commits a transfer.
-	// DataDragLeave clears its hover state. Drag carries the query/result.
-	DataDragOver
-	DataDragLeave
-	DataDrop
-	// SurfaceRenew reports that the native objects a GPU renderer draws
-	// into changed (Surface.Native), as a window of Windows composes its
-	// frames once it has web views: the content makes its renderer again,
-	// or, for one that outlives them (Android's EGL context), lets go of
-	// what draws into the old ones and attaches it to the new ones.
-	SurfaceRenew
-	// ViewPress reports that Button went down at X, Y on an embedded view
-	// the content shows there (ViewSurface.PlaceViews), which takes the
-	// press and what follows: the content notes it, as popovers close for
-	// a press outside them, but handles none of it.
-	ViewPress
-	// ViewTabOut reports that Tab moved the keyboard out of EmbeddedView
-	// past its last element, or Shift+Tab (Mods) past its first.
-	ViewTabOut
-	// SurfaceLowMemory reports that the system is short of memory: the
-	// content lets go of what it can make again.
-	SurfaceLowMemory
-	// ViewKey reports Key with Mods, pressed in EmbeddedView, which has
-	// the keyboard, and which it left unhandled.
-	ViewKey
-	// TouchDown, TouchMove, TouchUp and TouchCancel report a finger on a
-	// touchscreen landing, moving, lifting or taken by the system (as for
-	// an edge's gesture, where no TouchUp follows) at X, Y, with Pressure
-	// and the size of its contact (Width, Height) where the device tells
-	// them. ID tells the fingers down at once apart
-	// from the TouchDown to the TouchUp or TouchCancel; it may be used
-	// again after. They come besides the pointer events a backend makes of
-	// the fingers (taps, scrolls, pinches), which they leave as they are:
-	// the content tracks them only for elements that ask (ui.Element.Touches).
-	// Windows (WM_POINTER), Linux (GDK's touch sequences) and browsers
-	// (Pointer Events of pointerType touch) send them; macOS has no
-	// touchscreen, and a trackpad's fingers are not points on the screen.
-	TouchDown
-	TouchMove
-	TouchUp
-	TouchCancel
-	// DragRegionAt asks whether a finger landing at X, Y moves the
-	// window, as the mouse's press does on a drag region of a title bar
-	// the content draws (ui's DragWindow), but for one that scrolls, which
-	// the finger scrolls: WindowHandler.SurfaceEvent reports it, and
-	// changes nothing. A backend that makes taps of fingers itself
-	// (TouchGesture), which press only as they lift, asks as a finger
-	// lands, and leaves one that does to the system's mouse, whose press
-	// moves the window (Windows).
-	DragRegionAt
-	// PointerLookUp asks for what is at X, Y to be looked up, as a force
-	// click or a tap of three fingers does on macOS: the content shows
-	// what it means (DefinitionSurface), or leaves it.
-	PointerLookUp
+type (
+	TextInputPurpose  = geom.TextInputPurpose
+	TextInputState    = geom.TextInputState
+	RectF             = geom.RectF
+	SurfaceEventKind  = geom.SurfaceEventKind
+	EventOutcome      = geom.EventOutcome
+	ScrollPhase       = geom.ScrollPhase
+	CompositionClause = geom.CompositionClause
+	SurfaceEvent      = geom.SurfaceEvent
+	PointerKind       = geom.PointerKind
+	Modifiers         = geom.Modifiers
+	Key               = geom.Key
+	Cursor            = geom.Cursor
 )
 
-// EditCommands are the menu roles of edit commands, which native UI takes as
-// a SurfaceCommand and answers SurfaceCommandEnabled for.
-var EditCommands = map[string]bool{
-	"undo": true, "redo": true, "cut": true, "copy": true, "paste": true, "pasteAndMatchStyle": true,
-	"delete": true, "selectAll": true,
-}
-
-// EventOutcome reports how a surface handler processed a SurfaceEvent.
-type EventOutcome uint8
-
-const (
-	// OutcomeIgnored means no handler consumed the event; native fallback proceeds.
-	OutcomeIgnored EventOutcome = iota
-	// OutcomeHandled means the event was consumed by an application handler or shortcut.
-	OutcomeHandled
-	// OutcomeTextInput means the key belongs to text input / IME composition rather than a shortcut.
-	OutcomeTextInput
-	// OutcomeDeferred means a paced SurfaceFrame was accepted for deferred drawing via FrameNow.
-	OutcomeDeferred
+var (
+	EditCommands = geom.EditCommands
+	scancodeKeys = geom.ScancodeKeys
 )
 
-// Consumed reports whether o handled or deferred the event rather than ignoring it.
-func (o EventOutcome) Consumed() bool { return o != OutcomeIgnored }
-
-// ScrollPhase identifies the gesture phase of a scroll event.
-type ScrollPhase uint8
-
 const (
-	ScrollPhaseNone ScrollPhase = iota
-	ScrollPhaseMayBegin
-	ScrollPhaseBegan
-	ScrollPhaseChanged
-	ScrollPhaseEnded
-	ScrollPhaseCancelled
+	TextPurposeNormal    = geom.TextPurposeNormal
+	TextPurposePassword  = geom.TextPurposePassword
+	TextPurposeEmail     = geom.TextPurposeEmail
+	TextPurposeURL       = geom.TextPurposeURL
+	TextPurposeNumber    = geom.TextPurposeNumber
+	TextPurposeSearch    = geom.TextPurposeSearch
+	TextPurposeMultiline = geom.TextPurposeMultiline
+
+	SurfaceFrame          = geom.SurfaceFrame
+	SurfaceResize         = geom.SurfaceResize
+	PointerMove           = geom.PointerMove
+	PointerDown           = geom.PointerDown
+	PointerUp             = geom.PointerUp
+	PointerCancel         = geom.PointerCancel
+	PointerLeave          = geom.PointerLeave
+	PointerScroll         = geom.PointerScroll
+	PointerZoom           = geom.PointerZoom
+	KeyPressed            = geom.KeyPressed
+	KeyReleased           = geom.KeyReleased
+	ModifiersChanged      = geom.ModifiersChanged
+	RawKeyPressed         = geom.RawKeyPressed
+	RawKeyReleased        = geom.RawKeyReleased
+	TextInput             = geom.TextInput
+	TextComposition       = geom.TextComposition
+	SurfaceFocus          = geom.SurfaceFocus
+	SurfaceBlur           = geom.SurfaceBlur
+	SurfaceCommand        = geom.SurfaceCommand
+	SurfaceCommandEnabled = geom.SurfaceCommandEnabled
+	FileDragOver          = geom.FileDragOver
+	FileDragLeave         = geom.FileDragLeave
+	FileDrop              = geom.FileDrop
+	AccessibilityOn       = geom.AccessibilityOn
+	AccessibilityOff      = geom.AccessibilityOff
+	AccessAction          = geom.AccessAction
+	SurfaceShown          = geom.SurfaceShown
+	SurfaceHidden         = geom.SurfaceHidden
+	DataDragOver          = geom.DataDragOver
+	DataDragLeave         = geom.DataDragLeave
+	DataDrop              = geom.DataDrop
+	SurfaceRenew          = geom.SurfaceRenew
+	ViewPress             = geom.ViewPress
+	ViewTabOut            = geom.ViewTabOut
+	SurfaceLowMemory      = geom.SurfaceLowMemory
+	ViewKey               = geom.ViewKey
+	TouchDown             = geom.TouchDown
+	TouchMove             = geom.TouchMove
+	TouchUp               = geom.TouchUp
+	TouchCancel           = geom.TouchCancel
+	DragRegionAt          = geom.DragRegionAt
+	PointerLookUp         = geom.PointerLookUp
+
+	OutcomeIgnored   = geom.OutcomeIgnored
+	OutcomeHandled   = geom.OutcomeHandled
+	OutcomeTextInput = geom.OutcomeTextInput
+	OutcomeDeferred  = geom.OutcomeDeferred
+
+	ScrollPhaseNone      = geom.ScrollPhaseNone
+	ScrollPhaseMayBegin  = geom.ScrollPhaseMayBegin
+	ScrollPhaseBegan     = geom.ScrollPhaseBegan
+	ScrollPhaseChanged   = geom.ScrollPhaseChanged
+	ScrollPhaseEnded     = geom.ScrollPhaseEnded
+	ScrollPhaseCancelled = geom.ScrollPhaseCancelled
+
+	PointerMouse = geom.PointerMouse
+	PointerPen   = geom.PointerPen
+	PointerTouch = geom.PointerTouch
+
+	ModShift = geom.ModShift
+	ModCtrl  = geom.ModCtrl
+	ModAlt   = geom.ModAlt
+	ModSuper = geom.ModSuper
+
+	KeyUnknown      = geom.KeyUnknown
+	KeyEnter        = geom.KeyEnter
+	KeyEscape       = geom.KeyEscape
+	KeyBackspace    = geom.KeyBackspace
+	KeyTab          = geom.KeyTab
+	KeySpace        = geom.KeySpace
+	KeyDelete       = geom.KeyDelete
+	KeyInsert       = geom.KeyInsert
+	KeyHome         = geom.KeyHome
+	KeyEnd          = geom.KeyEnd
+	KeyPageUp       = geom.KeyPageUp
+	KeyPageDown     = geom.KeyPageDown
+	KeyLeft         = geom.KeyLeft
+	KeyRight        = geom.KeyRight
+	KeyUp           = geom.KeyUp
+	KeyDown         = geom.KeyDown
+	KeyF1           = geom.KeyF1
+	KeyF2           = geom.KeyF2
+	KeyF3           = geom.KeyF3
+	KeyF4           = geom.KeyF4
+	KeyF5           = geom.KeyF5
+	KeyF6           = geom.KeyF6
+	KeyF7           = geom.KeyF7
+	KeyF8           = geom.KeyF8
+	KeyF9           = geom.KeyF9
+	KeyF10          = geom.KeyF10
+	KeyF11          = geom.KeyF11
+	KeyF12          = geom.KeyF12
+	KeyMinus        = geom.KeyMinus
+	KeyEqual        = geom.KeyEqual
+	KeyComma        = geom.KeyComma
+	KeyPeriod       = geom.KeyPeriod
+	KeySlash        = geom.KeySlash
+	KeySemicolon    = geom.KeySemicolon
+	KeyQuote        = geom.KeyQuote
+	KeyBracketLeft  = geom.KeyBracketLeft
+	KeyBracketRight = geom.KeyBracketRight
+	KeyBackslash    = geom.KeyBackslash
+	KeyBackquote    = geom.KeyBackquote
+	KeyContextMenu  = geom.KeyContextMenu
+	Key0            = geom.Key0
+	Key1            = geom.Key1
+	Key2            = geom.Key2
+	Key3            = geom.Key3
+	Key4            = geom.Key4
+	Key5            = geom.Key5
+	Key6            = geom.Key6
+	Key7            = geom.Key7
+	Key8            = geom.Key8
+	Key9            = geom.Key9
+	KeyA            = geom.KeyA
+	KeyB            = geom.KeyB
+	KeyC            = geom.KeyC
+	KeyD            = geom.KeyD
+	KeyE            = geom.KeyE
+	KeyF            = geom.KeyF
+	KeyG            = geom.KeyG
+	KeyH            = geom.KeyH
+	KeyI            = geom.KeyI
+	KeyJ            = geom.KeyJ
+	KeyK            = geom.KeyK
+	KeyL            = geom.KeyL
+	KeyM            = geom.KeyM
+	KeyN            = geom.KeyN
+	KeyO            = geom.KeyO
+	KeyP            = geom.KeyP
+	KeyQ            = geom.KeyQ
+	KeyR            = geom.KeyR
+	KeyS            = geom.KeyS
+	KeyT            = geom.KeyT
+	KeyU            = geom.KeyU
+	KeyV            = geom.KeyV
+	KeyW            = geom.KeyW
+	KeyX            = geom.KeyX
+	KeyY            = geom.KeyY
+	KeyZ            = geom.KeyZ
+	KeyBack         = geom.KeyBack
+	KeyForward      = geom.KeyForward
+
+	CursorDefault      = geom.CursorDefault
+	CursorPointer      = geom.CursorPointer
+	CursorText         = geom.CursorText
+	CursorMove         = geom.CursorMove
+	CursorResizeEW     = geom.CursorResizeEW
+	CursorResizeNS     = geom.CursorResizeNS
+	CursorResizeNWSE   = geom.CursorResizeNWSE
+	CursorResizeNESW   = geom.CursorResizeNESW
+	CursorNotAllowed   = geom.CursorNotAllowed
+	CursorCrosshair    = geom.CursorCrosshair
+	CursorGrab         = geom.CursorGrab
+	CursorGrabbing     = geom.CursorGrabbing
+	CursorResizeN      = geom.CursorResizeN
+	CursorResizeE      = geom.CursorResizeE
+	CursorResizeS      = geom.CursorResizeS
+	CursorResizeW      = geom.CursorResizeW
+	CursorResizeColumn = geom.CursorResizeColumn
+	CursorResizeRow    = geom.CursorResizeRow
+	CursorVerticalText = geom.CursorVerticalText
+	CursorCopy         = geom.CursorCopy
+	CursorAlias        = geom.CursorAlias
+	CursorContextMenu  = geom.CursorContextMenu
+	CursorNone         = geom.CursorNone
+	CursorProgress     = geom.CursorProgress
+	CursorWait         = geom.CursorWait
+	CursorHelp         = geom.CursorHelp
+	CursorCell         = geom.CursorCell
+	CursorZoomIn       = geom.CursorZoomIn
+	CursorZoomOut      = geom.CursorZoomOut
+	CursorAllScroll    = geom.CursorAllScroll
+	CursorNoDrop       = geom.CursorNoDrop
 )
 
-// CompositionClause marks a sub-range within an IME composition string (rune offsets).
-type CompositionClause struct {
-	Start, End int
-	Selected   bool
-}
-
-// SurfaceEvent is input on a Surface, or a change of it.
-type SurfaceEvent struct {
-	Kind SurfaceEventKind
-	// X and Y locate the pointer in DIPs relative to the surface.
-	X, Y float64
-	// Button is 0 for the primary button, 1 the secondary, 2 the middle.
-	// Buttons is the bitmask of currently held pointer buttons (1<<Button).
-	Button  int
-	Buttons uint8
-	Clicks  int
-	// DX and DY are scroll distances in DIPs; Precise marks touchpads and
-	// other devices that scroll by pixels rather than by lines. Momentum
-	// marks scrolling that continues after the fingers leave a touchpad.
-	// Swipe marks a touchpad's scroll that may be a swipe between pages
-	// (macOS): the content then reports whether it took the scroll
-	// sideways, for the swipe goes on where it did not.
-	DX, DY      float64
-	Precise     bool
-	Momentum    bool
-	Swipe       bool
-	ScrollPhase ScrollPhase
-	// Scale is PointerZoom's, and Rotation the radians clockwise two fingers
-	// turned since the last, on touch screens.
-	Scale, Rotation float64
-	// Pointer is the device of PointerMove, PointerDown and PointerUp, as
-	// Pointer Events' pointerType, and Pressure how hard a pen or a finger
-	// presses, from 0 to 1, where the device tells: 0 where it does not,
-	// as a mouse, which the content takes for Pointer Events' default.
-	Pointer  PointerKind
-	Pressure float64
-	// Width and Height are the size of a finger's contact with the
-	// touchscreen in DIPs, of TouchDown and TouchMove, where the device
-	// tells it: 0 where it does not.
-	Width, Height float64
-	Key           Key
-	// PhysicalKey is the key by its position on an ANSI US keyboard,
-	// whatever the active layout types; KeyUnknown where the backend does
-	// not report it. Key and PhysicalKey agree on a US layout.
-	PhysicalKey Key
-	// Code is the key by its position, on any keyboard and with the sides
-	// of the modifiers told apart; CodeUnknown where the backend does not
-	// report it. KeyPressed, KeyReleased and the raw keys have it.
-	Code   KeyCode
-	Mods   Modifiers
-	Repeat bool
-	Text   string
-	Caret  int
-	// CompositionSelStart/CompositionSelEnd mark the selected rune range inside
-	// TextComposition (when non-empty), and CompositionClauses carries underline/clause segments.
-	CompositionSelStart int
-	CompositionSelEnd   int
-	CompositionClauses  []CompositionClause
-	// Replace makes TextInput replace, and TextComposition compose over,
-	// the runes From to To of the last TextInputState.Text, instead of the
-	// selection.
-	Replace  bool
-	From, To int
-	// Files are the paths of FileDrop's files, or original native paths
-	// for DataDrop's legacy file-listener fallback.
-	Files []string
-	Drag  *DataDragEvent
-	// ID and Action are AccessAction's; ID is also the finger of
-	// TouchDown, TouchMove, TouchUp and TouchCancel.
-	ID     uint64
-	Action AccessActionKind
-	// View is ViewTabOut's and ViewKey's.
-	View EmbeddedView
-	// Canceled marks a PointerUp of a finger the system took away, as a second
-	// finger or its own gesture does: it clicks nothing and throws nothing.
-	Canceled bool
-	// Paced marks a SurfaceFrame of frames following each other at the
-	// display's refreshes (PacedSurface): the content may draw it later,
-	// once the display can take it, which it tells by returning OutcomeDeferred
-	// from SurfaceEvent; the refreshes go on meanwhile.
-	Paced bool
-	// Timestamp is the monotonic clock reading when this SurfaceEvent was
-	// produced; TargetPresent and RefreshPeriod are filled on SurfaceFrame
-	// when provided by the display compositor or VSync source (zero when unknown).
-	Timestamp     time.Duration
-	TargetPresent time.Duration
-	RefreshPeriod time.Duration
-}
-
-// PointerKind is the kind of device of a pointer event.
-type PointerKind uint8
-
-const (
-	// PointerMouse is a mouse, or a touchpad, which moves the pointer as
-	// one does.
-	PointerMouse PointerKind = iota
-	// PointerPen is a pen on a tablet or a screen, its eraser too.
-	PointerPen
-	// PointerTouch is a finger on a touchscreen.
-	PointerTouch
-)
-
-// Modifiers are the modifier keys held during an event.
-type Modifiers uint8
-
-const (
-	ModShift Modifiers = 1 << iota
-	ModCtrl
-	ModAlt
-	// ModSuper is Command on macOS and the Windows key elsewhere.
-	ModSuper
-)
-
-// Key identifies a key. Letter and digit keys follow the keyboard layout:
-// KeyA is the key that types an a.
-type Key uint16
-
-const (
-	KeyUnknown Key = iota
-	KeyEnter
-	KeyEscape
-	KeyBackspace
-	KeyTab
-	KeySpace
-	KeyDelete
-	KeyInsert
-	KeyHome
-	KeyEnd
-	KeyPageUp
-	KeyPageDown
-	KeyLeft
-	KeyRight
-	KeyUp
-	KeyDown
-	KeyF1
-	KeyF2
-	KeyF3
-	KeyF4
-	KeyF5
-	KeyF6
-	KeyF7
-	KeyF8
-	KeyF9
-	KeyF10
-	KeyF11
-	KeyF12
-	KeyMinus
-	KeyEqual
-	KeyComma
-	KeyPeriod
-	KeySlash
-	KeySemicolon
-	KeyQuote
-	KeyBracketLeft
-	KeyBracketRight
-	KeyBackslash
-	KeyBackquote
-	KeyContextMenu
-	Key0
-	Key1
-	Key2
-	Key3
-	Key4
-	Key5
-	Key6
-	Key7
-	Key8
-	Key9
-	KeyA
-	KeyB
-	KeyC
-	KeyD
-	KeyE
-	KeyF
-	KeyG
-	KeyH
-	KeyI
-	KeyJ
-	KeyK
-	KeyL
-	KeyM
-	KeyN
-	KeyO
-	KeyP
-	KeyQ
-	KeyR
-	KeyS
-	KeyT
-	KeyU
-	KeyV
-	KeyW
-	KeyX
-	KeyY
-	KeyZ
-	// KeyBack and KeyForward go back and forward in a history: the side
-	// buttons of a mouse, the keys of keyboards that have them, and on
-	// macOS swipes between pages.
-	KeyBack
-	KeyForward
-)
-
-// KeyForRune returns the key typing r unshifted, KeyUnknown for others.
-func KeyForRune(r rune) Key {
-	switch {
-	case r >= 'a' && r <= 'z':
-		return KeyA + Key(r-'a')
-	case r >= 'A' && r <= 'Z':
-		return KeyA + Key(r-'A')
-	case r >= '0' && r <= '9':
-		return Key0 + Key(r-'0')
-	}
-	switch r {
-	case '-':
-		return KeyMinus
-	case '=':
-		return KeyEqual
-	case ',':
-		return KeyComma
-	case '.':
-		return KeyPeriod
-	case '/':
-		return KeySlash
-	case ';':
-		return KeySemicolon
-	case '\'':
-		return KeyQuote
-	case '[':
-		return KeyBracketLeft
-	case ']':
-		return KeyBracketRight
-	case '\\':
-		return KeyBackslash
-	case '`':
-		return KeyBackquote
-	case ' ':
-		return KeySpace
-	}
-	return KeyUnknown
-}
-
-// scancodeKeys maps the scancodes of the letter, digit and punctuation keys
-// of an ANSI US keyboard to the key at that position. The main block's
-// codes are the same in Linux's evdev and in XT set 1, which Windows
-// reports.
-var scancodeKeys = map[uint16]Key{
-	2: Key1, 3: Key2, 4: Key3, 5: Key4, 6: Key5, 7: Key6, 8: Key7, 9: Key8, 10: Key9, 11: Key0,
-	12: KeyMinus, 13: KeyEqual,
-	16: KeyQ, 17: KeyW, 18: KeyE, 19: KeyR, 20: KeyT, 21: KeyY, 22: KeyU, 23: KeyI, 24: KeyO, 25: KeyP,
-	26: KeyBracketLeft, 27: KeyBracketRight,
-	30: KeyA, 31: KeyS, 32: KeyD, 33: KeyF, 34: KeyG, 35: KeyH, 36: KeyJ, 37: KeyK, 38: KeyL,
-	39: KeySemicolon, 40: KeyQuote, 41: KeyBackquote, 43: KeyBackslash,
-	44: KeyZ, 45: KeyX, 46: KeyC, 47: KeyV, 48: KeyB, 49: KeyN, 50: KeyM,
-	51: KeyComma, 52: KeyPeriod, 53: KeySlash,
-}
-
-// KeyForScancode returns the key at a scancode's position on an ANSI US
-// keyboard, whatever the layout types (SurfaceEvent.PhysicalKey), or
-// KeyUnknown for a key it does not map. A scancode is Linux's evdev code
-// (the X keycode less 8) or Windows's XT set 1 code without the extended
-// flag.
-func KeyForScancode(code uint16) Key { return scancodeKeys[code] }
-
-// KeyByPosition reports whether a key press whose layout key is key may
-// stand for its physical key: only when the layout types no US key, and a
-// shortcut modifier is held, so that typing stays on the layout.
-func KeyByPosition(key, physical Key, mods Modifiers) bool {
-	return key == KeyUnknown && physical != KeyUnknown && mods&(ModCtrl|ModAlt|ModSuper) != 0
-}
-
-// Cursor is a pointer shape.
-type Cursor uint8
-
-const (
-	CursorDefault Cursor = iota
-	CursorPointer
-	CursorText
-	CursorMove
-	CursorResizeEW
-	CursorResizeNS
-	CursorResizeNWSE
-	CursorResizeNESW
-	CursorNotAllowed
-	CursorCrosshair
-	CursorGrab
-	CursorGrabbing
-	CursorResizeN
-	CursorResizeE
-	CursorResizeS
-	CursorResizeW
-	CursorResizeColumn
-	CursorResizeRow
-	CursorVerticalText
-	CursorCopy
-	CursorAlias
-	CursorContextMenu
-	CursorNone
-	CursorProgress
-	CursorWait
-	CursorHelp
-	CursorCell
-	CursorZoomIn
-	CursorZoomOut
-	CursorAllScroll
-	CursorNoDrop
-)
+func KeyForRune(r rune) Key                             { return geom.KeyForRune(r) }
+func KeyForScancode(code uint16) Key                    { return geom.KeyForScancode(code) }
+func KeyByPosition(key, physical Key, m Modifiers) bool { return geom.KeyByPosition(key, physical, m) }
