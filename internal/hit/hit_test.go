@@ -300,6 +300,97 @@ func TestRouterHoverChainAndOpaqueBarrier(t *testing.T) {
 	}
 }
 
+func TestHitPassThroughAndModalStack(t *testing.T) {
+	sc := scene.NewScene(nil)
+	mot := motion.NewManager()
+	tbl := binding.NewTable()
+	bgLook := tbl.AddLook(binding.DefaultLookSpec)
+	modalLook := tbl.AddLook(binding.DefaultLookSpec)
+
+	modalLayer, _ := sc.Layers().Alloc(scene.LayerDesc{Parent: 0, Flags: scene.LayerVisible, Opacity: 1, ZOrder: 10, Transform: scene.IdentityTransform()})
+	nestedLayer, _ := sc.Layers().Alloc(scene.LayerDesc{Parent: 0, Flags: scene.LayerVisible, Opacity: 1, ZOrder: 20, Transform: scene.IdentityTransform()})
+	overlayLayer, _ := sc.Layers().Alloc(scene.LayerDesc{Parent: 0, Flags: scene.LayerVisible, Opacity: 1, ZOrder: 30, Transform: scene.IdentityTransform()})
+	plan := sc.Compile(image.Rect(0, 0, 300, 200), 1, 0)
+	vp := platform.RectF{X: 0, Y: 0, W: 300, H: 200}
+
+	idx := NewIndex()
+	// Background interactive button.
+	idx.Add(Region{NodeID: 1, Layer: 0, Look: bgLook, Bounds: platform.RectF{X: 10, Y: 10, W: 80, H: 40}, Flags: FlagHoverable | FlagPressable | FlagOpaque})
+	// Pass-through top decorative overlay covering entire viewport: must never intercept hits!
+	idx.Add(Region{NodeID: 2, Layer: overlayLayer, Bounds: platform.RectF{X: 0, Y: 0, W: 300, H: 200}, Flags: FlagHoverable | FlagOpaque | FlagPassThrough})
+	// Modal button inside modalLayer.
+	idx.Add(Region{NodeID: 10, Layer: modalLayer, Look: modalLook, Bounds: platform.RectF{X: 120, Y: 40, W: 90, H: 40}, Flags: FlagHoverable | FlagPressable | FlagOpaque})
+	// Nested modal button inside nestedLayer.
+	idx.Add(Region{NodeID: 20, Layer: nestedLayer, Bounds: platform.RectF{X: 220, Y: 40, W: 60, H: 40}, Flags: FlagHoverable | FlagPressable | FlagOpaque})
+	idx.Prepare(plan, vp)
+
+	// FlagPassThrough skips NodeID 2 and hits NodeID 1 underneath.
+	reg, ok := idx.HitTest(plan, vp, 30, 30)
+	if !ok || reg.NodeID != 1 {
+		t.Fatalf("expected FlagPassThrough to fall through to NodeID 1, got %+v ok=%v", reg, ok)
+	}
+
+	router := NewRouter()
+	// Hover background button first, then push modal -> background LookHovered clears immediately.
+	router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
+	if tbl.LookFlagsOf(bgLook)&binding.LookHovered == 0 {
+		t.Fatal("expected bgLook hovered before modal push")
+	}
+	if !router.PushModal(ModalScope{ID: 99, Layer: modalLayer, DismissOnOut: true}, tbl, mot) {
+		t.Fatal("expected PushModal(99) to succeed")
+	}
+	if tbl.LookFlagsOf(bgLook)&binding.LookHovered != 0 {
+		t.Fatal("expected PushModal to clear underlying LookHovered")
+	}
+
+	// Hover & click over background button -> blocked, triggers DismissedModal == 99 without pressing NodeID 1.
+	res := router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
+	if res.HasHit || tbl.LookFlagsOf(bgLook)&binding.LookHovered != 0 {
+		t.Fatalf("expected modal to block underlying hover, got %+v", res)
+	}
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerDown, Button: 0, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
+	if res.HasHit || res.DismissedModal != 99 || !res.NeedsL2 || router.Pressed() != 0 {
+		t.Fatalf("expected outside click to report DismissedModal=99 and block press, got %+v pressed=%d", res, router.Pressed())
+	}
+
+	// Clicking modal button succeeds cleanly.
+	router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerDown, Button: 0, X: 140, Y: 60}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerUp, Button: 0, X: 140, Y: 60}, idx, plan, vp, tbl, mot)
+	if !res.HasHit || res.ClickedNode != 10 || res.DismissedModal != 0 {
+		t.Fatalf("expected click on modal button 10, got %+v", res)
+	}
+
+	// Push nested modal: blocks modal 99's button, allows nested button 20.
+	if !router.PushModal(ModalScope{ID: 100, Layer: nestedLayer, DismissOnOut: true}, tbl, mot) {
+		t.Fatal("expected nested PushModal(100) to succeed")
+	}
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerDown, Button: 0, X: 140, Y: 60}, idx, plan, vp, tbl, mot)
+	if res.HasHit || res.DismissedModal != 100 {
+		t.Fatalf("expected nested modal 100 to block modal 99 button, got %+v", res)
+	}
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 240, Y: 60}, idx, plan, vp, tbl, mot)
+	if !res.HasHit || res.Hit.NodeID != 20 {
+		t.Fatalf("expected nested modal button 20 hit, got %+v", res)
+	}
+
+	// Verify 0 allocs/op on modal-blocked move.
+	allocs := testing.AllocsPerRun(50, func() {
+		router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on modal-filtered Router sweep, got %v", allocs)
+	}
+
+	if !router.PopModal(100) || router.ModalDepth() != 1 || !router.PopModal(99) || router.ModalDepth() != 0 {
+		t.Fatalf("expected clean modal stack pops, depth=%d", router.ModalDepth())
+	}
+	// After popping both modals, underlying NodeID 1 hits again.
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
+	if !res.HasHit || res.Hit.NodeID != 1 {
+		t.Fatalf("expected NodeID 1 hit restored after PopModal, got %+v", res)
+	}
+}
+
 func BenchmarkHitSweep100Regions(b *testing.B) {
 	sc := scene.NewScene(nil)
 	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)

@@ -737,6 +737,9 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent) platform.EventOu
 			if (ev.Kind == platform.PointerMove || ev.Kind == platform.PointerLeave) && hadRegions && !res.NeedsL2 {
 				return platform.OutcomeHandled
 			}
+			if ev.Kind == platform.PointerDown && s.router.ModalDepth() > 0 && !res.HasHit && !res.NeedsL2 {
+				return platform.OutcomeHandled
+			}
 		}
 	}
 

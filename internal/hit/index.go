@@ -28,6 +28,8 @@ const (
 	FlagOpaque
 	// FlagExplicitZ sorts by Region.ZOrder ahead of LayerPaintRank (for portals/debug).
 	FlagExplicitZ
+	// FlagPassThrough skips a Region during hit testing even if visible/opaque.
+	FlagPassThrough
 )
 
 // Region describes one retained interactive hit region bound to a scene LayerID.
@@ -330,6 +332,9 @@ func (x *Index) HitTest(plan *scene.FramePlan, viewport platform.RectF, px, py f
 			continue
 		}
 		r := &x.regions[i]
+		if r.Flags&FlagPassThrough != 0 {
+			continue
+		}
 		lx, ly := applyAffine(p.invXform, px, py)
 		if !pointInRoundedRect(lx, ly, float32(r.Bounds.X), float32(r.Bounds.Y), float32(r.Bounds.W), float32(r.Bounds.H), r.Radii) {
 			continue
@@ -371,6 +376,9 @@ func (x *Index) HitTestAll(dst []Region, plan *scene.FramePlan, viewport platfor
 			continue
 		}
 		r := &x.regions[i]
+		if r.Flags&FlagPassThrough != 0 {
+			continue
+		}
 		lx, ly := applyAffine(p.invXform, px, py)
 		if !pointInRoundedRect(lx, ly, float32(r.Bounds.X), float32(r.Bounds.Y), float32(r.Bounds.W), float32(r.Bounds.H), r.Radii) {
 			continue

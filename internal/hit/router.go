@@ -11,31 +11,47 @@ import (
 
 // RouterResult summarizes L1 state changes produced by handling one SurfaceEvent.
 type RouterResult struct {
-	Hit           Region
-	HasHit        bool
-	ClickedNode   uint64
-	HoverChanged  bool
-	PressChanged  bool
-	FocusChanged  bool
-	Cursor        platform.Cursor
-	CursorChanged bool
-	DragExceeded  bool
-	// NeedsL2 reports whether any affected node declared HasHandler or triggered a click/focus semantic event.
+	Hit            Region
+	HasHit         bool
+	ClickedNode    uint64
+	DismissedModal uint64
+	HoverChanged   bool
+	PressChanged   bool
+	FocusChanged   bool
+	Cursor         platform.Cursor
+	CursorChanged  bool
+	DragExceeded   bool
+	// NeedsL2 reports whether any affected node declared HasHandler or triggered a click/focus/dismiss semantic event.
 	NeedsL2 bool
 }
 
-const maxHoverChain = 8
+const (
+	maxHoverChain = 8
+	maxModalStack = 8
+)
+
+// ModalScope defines an active modal barrier on Router. Regions below the
+// modal's (LayerPaintRank, MinZOrder) threshold are blocked from hover, clicks,
+// and scroll.
+type ModalScope struct {
+	ID           uint64
+	Layer        scene.LayerID
+	MinZOrder    int32
+	DismissOnOut bool
+}
 
 type hoverEntry struct {
 	node uint64
 	look binding.LookID
 }
 
-// Router manages Hover, Press, Pointer Capture, Drag Slop, Cursor, and Focus
-// transitions directly against binding.Table and motion.Manager with 0 allocations.
+// Router manages Hover, Press, Pointer Capture, Drag Slop, Cursor, Focus, and
+// Modal barriers directly against binding.Table and motion.Manager with 0 allocations.
 type Router struct {
 	hoverChain   [maxHoverChain]hoverEntry
 	hoverLen     int
+	modals       [maxModalStack]ModalScope
+	modalLen     int
 	pressedNode  uint64
 	pressedLook  binding.LookID
 	capturedNode uint64
@@ -73,6 +89,56 @@ func (r *Router) Captured() uint64        { return r.capturedNode }
 func (r *Router) Focused() uint64         { return r.focusedNode }
 func (r *Router) Cursor() platform.Cursor { return r.cursor }
 
+// ModalDepth returns the number of active modal barriers on r.
+func (r *Router) ModalDepth() int {
+	if r == nil {
+		return 0
+	}
+	return r.modalLen
+}
+
+// ActiveModal returns the topmost active ModalScope, if any.
+func (r *Router) ActiveModal() (ModalScope, bool) {
+	if r == nil || r.modalLen == 0 {
+		return ModalScope{}, false
+	}
+	return r.modals[r.modalLen-1], true
+}
+
+// PushModal activates a modal barrier scope, clearing any underlying active
+// hover chain, press, pointer capture, and keyboard focus.
+func (r *Router) PushModal(scope ModalScope, tbl *binding.Table, mot *motion.Manager) bool {
+	if r == nil || scope.ID == 0 || r.modalLen >= maxModalStack {
+		return false
+	}
+	r.modals[r.modalLen] = scope
+	r.modalLen++
+	var dummy RouterResult
+	r.setHoverChain(nil, tbl, mot, &dummy)
+	r.clearPress(tbl, mot, &dummy)
+	r.capturedNode = 0
+	r.dragSlop = false
+	r.SetFocus(0, 0, tbl, mot)
+	r.cursor = platform.CursorDefault
+	return true
+}
+
+// PopModal removes the modal barrier matching id (preserving outer scopes).
+func (r *Router) PopModal(id uint64) bool {
+	if r == nil || id == 0 || r.modalLen == 0 {
+		return false
+	}
+	for i := r.modalLen - 1; i >= 0; i-- {
+		if r.modals[i].ID == id {
+			copy(r.modals[i:r.modalLen-1], r.modals[i+1:r.modalLen])
+			r.modalLen--
+			r.modals[r.modalLen] = ModalScope{}
+			return true
+		}
+	}
+	return false
+}
+
 // SetFocus transfers keyboard focus to nodeID (0 clears focus) and updates LookFocused.
 func (r *Router) SetFocus(nodeID uint64, look binding.LookID, tbl *binding.Table, mot *motion.Manager) bool {
 	if r == nil || (r.focusedNode == nodeID && r.focusedLook == look) {
@@ -102,7 +168,7 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 			if !r.dragSlop && math.Hypot(ev.X-r.downX, ev.Y-r.downY) >= platform.TouchSlop {
 				r.dragSlop = true
 			}
-			if capReg, ok := idx.Find(r.capturedNode); ok {
+			if capReg, ok := idx.Find(r.capturedNode); ok && r.regionAllowed(&capReg, plan) {
 				res.Hit = capReg
 				res.HasHit = true
 				res.DragExceeded = r.dragSlop
@@ -110,14 +176,14 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 				r.setCursor(&res, capReg.Cursor)
 				return res
 			}
-			// Captured region vanished between frames; clear stale capture.
+			// Captured region vanished or fell behind active modal; clear stale capture.
 			r.clearPress(tbl, mot, &res)
 			r.capturedNode = 0
 			r.dragSlop = false
 		}
 		if idx != nil {
 			var hitBuf [16]Region
-			hits := idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y))
+			hits := r.filterModalHits(idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
 			if len(hits) > 0 {
 				res.Hit = hits[0]
 				res.HasHit = true
@@ -132,7 +198,7 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 
 	case platform.PointerDown:
 		if ev.Button != 0 && r.capturedNode != 0 && idx != nil {
-			if capReg, ok := idx.Find(r.capturedNode); ok {
+			if capReg, ok := idx.Find(r.capturedNode); ok && r.regionAllowed(&capReg, plan) {
 				res.Hit = capReg
 				res.HasHit = true
 				res.NeedsL2 = capReg.HasHandler
@@ -143,12 +209,23 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 			return res
 		}
 		var hitBuf [16]Region
-		hits := idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y))
+		hits := r.filterModalHits(idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
 		if len(hits) == 0 {
-			if ev.Button == 0 && r.focusedNode != 0 {
-				if r.SetFocus(0, 0, tbl, mot) {
-					res.FocusChanged = true
-					res.NeedsL2 = true
+			if ev.Button == 0 {
+				if r.modalLen > 0 {
+					r.setHoverChain(nil, tbl, mot, &res)
+					r.setCursor(&res, platform.CursorDefault)
+					top := r.modals[r.modalLen-1]
+					if top.DismissOnOut {
+						res.DismissedModal = top.ID
+						res.NeedsL2 = true
+					}
+				}
+				if r.focusedNode != 0 {
+					if r.SetFocus(0, 0, tbl, mot) {
+						res.FocusChanged = true
+						res.NeedsL2 = true
+					}
 				}
 			}
 			return res
@@ -184,16 +261,18 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 	case platform.PointerUp:
 		if ev.Button != 0 {
 			if r.capturedNode != 0 && idx != nil {
-				if capReg, ok := idx.Find(r.capturedNode); ok {
+				if capReg, ok := idx.Find(r.capturedNode); ok && r.regionAllowed(&capReg, plan) {
 					res.Hit = capReg
 					res.HasHit = true
 					res.NeedsL2 = capReg.HasHandler
 				}
 			} else if idx != nil {
-				if reg, ok := idx.HitTest(plan, viewport, float32(ev.X), float32(ev.Y)); ok {
-					res.Hit = reg
+				var hitBuf [16]Region
+				hits := r.filterModalHits(idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+				if len(hits) > 0 {
+					res.Hit = hits[0]
 					res.HasHit = true
-					res.NeedsL2 = reg.HasHandler
+					res.NeedsL2 = hits[0].HasHandler
 				}
 			}
 			return res
@@ -212,7 +291,7 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 		r.capturedNode = 0
 		if idx != nil {
 			var hitBuf [16]Region
-			hits := idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y))
+			hits := r.filterModalHits(idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
 			if len(hits) > 0 {
 				reg := hits[0]
 				res.Hit = reg
@@ -259,6 +338,41 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 		res.NeedsL2 = true
 	}
 	return res
+}
+
+func modalBarrierKey(m ModalScope, plan *scene.FramePlan) (k0, k1 int64) {
+	if m.Layer != 0 && plan != nil && int(m.Layer) < len(plan.LayerPaintRank) {
+		return int64(plan.LayerPaintRank[m.Layer]), int64(m.MinZOrder)
+	}
+	return 0, int64(m.MinZOrder)
+}
+
+func regionAllowedByModal(reg *Region, m ModalScope, plan *scene.FramePlan) bool {
+	r0, r1, _ := regionSortKey(reg, plan)
+	m0, m1 := modalBarrierKey(m, plan)
+	return r0 > m0 || (r0 == m0 && r1 >= m1)
+}
+
+func (r *Router) regionAllowed(reg *Region, plan *scene.FramePlan) bool {
+	if r.modalLen == 0 {
+		return true
+	}
+	return regionAllowedByModal(reg, r.modals[r.modalLen-1], plan)
+}
+
+func (r *Router) filterModalHits(hits []Region, plan *scene.FramePlan) []Region {
+	if r.modalLen == 0 || len(hits) == 0 {
+		return hits
+	}
+	top := r.modals[r.modalLen-1]
+	n := 0
+	for i := range hits {
+		if regionAllowedByModal(&hits[i], top, plan) {
+			hits[n] = hits[i]
+			n++
+		}
+	}
+	return hits[:n]
 }
 
 func hitsAnyHandler(hits []Region) bool {
