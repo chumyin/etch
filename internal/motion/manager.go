@@ -58,22 +58,43 @@ type Manager struct {
 	steppers     []stepperSlot
 	freeSteppers []uint32
 
-	hasTime  bool
-	lastNow  time.Duration
-	pending  []settleTask
-	inStep   bool
-	stepGen  uint64
+	hasTime     bool
+	lastNow     time.Duration
+	pending     []settleTask
+	inStep      bool
+	stepGen     uint64
+	activeCount int
+	mutateSeq   uint64
+	snapSeq     uint64
 }
 
 // NewManager allocates a motion Manager ready for dense track creation.
 func NewManager() *Manager {
 	return &Manager{
-		springs:  make([]springSlot, 1, 16),
-		tweens:   make([]tweenSlot, 1, 16),
-		scrolls:  make([]scrollSlot, 1, 8),
-		steppers: make([]stepperSlot, 1, 8),
-		pending:  make([]settleTask, 0, 16),
+		springs:   make([]springSlot, 1, 16),
+		tweens:    make([]tweenSlot, 1, 16),
+		scrolls:   make([]scrollSlot, 1, 8),
+		steppers:  make([]stepperSlot, 1, 8),
+		pending:   make([]settleTask, 0, 16),
+		mutateSeq: 1,
+		snapSeq:   1,
 	}
+}
+
+// MutateSeq returns a monotonic counter bumped whenever a track or stepper is added, modified, or released.
+func (m *Manager) MutateSeq() uint64 {
+	if m == nil {
+		return 0
+	}
+	return m.mutateSeq
+}
+
+// SnapSeq returns a monotonic counter bumped when a track snaps directly to a value.
+func (m *Manager) SnapSeq() uint64 {
+	if m == nil {
+		return 0
+	}
+	return m.snapSeq
 }
 
 // Reset releases all retained tracks, steppers, and pending callbacks cleanly.
@@ -97,10 +118,20 @@ func (m *Manager) Reset() {
 	m.pending = m.pending[:0]
 	m.hasTime = false
 	m.lastNow = 0
+	m.activeCount = 0
+	m.mutateSeq++
+	m.snapSeq++
 }
 
-// ActiveCount reports how many tracks or steppers are currently animating.
+// ActiveCount reports how many tracks or steppers are currently animating in O(1).
 func (m *Manager) ActiveCount() int {
+	if m == nil {
+		return 0
+	}
+	return m.activeCount
+}
+
+func (m *Manager) recountActive() int {
 	if m == nil {
 		return 0
 	}
@@ -219,6 +250,8 @@ func (m *Manager) AddStepper(fn func(dt, now time.Duration) bool) StepperID {
 		gen = 1
 	}
 	*slot = stepperSlot{alive: true, gen: gen, fn: fn}
+	m.activeCount++
+	m.mutateSeq++
 	return StepperID{Gen: gen, Slot: slotIdx}
 }
 
@@ -233,6 +266,8 @@ func (m *Manager) RemoveStepper(id StepperID) bool {
 	}
 	s.alive = false
 	s.fn = nil
+	m.activeCount--
+	m.mutateSeq++
 	m.freeSteppers = append(m.freeSteppers, id.Slot)
 	return true
 }
@@ -276,12 +311,13 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		if s.step(dtSec, reducedMotion) {
 			changed = true
 		}
-		if s.active {
-			active++
-		} else if s.onSettle != nil {
-			fn := s.onSettle
-			s.onSettle = nil
-			m.pending = append(m.pending, settleTask{fn: fn})
+		if !s.active {
+			m.activeCount--
+			if s.onSettle != nil {
+				fn := s.onSettle
+				s.onSettle = nil
+				m.pending = append(m.pending, settleTask{fn: fn})
+			}
 		}
 	}
 
@@ -293,12 +329,13 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		if tw.step(dt, now, reducedMotion) {
 			changed = true
 		}
-		if tw.active {
-			active++
-		} else if tw.onSettle != nil {
-			fn := tw.onSettle
-			tw.onSettle = nil
-			m.pending = append(m.pending, settleTask{fn: fn})
+		if !tw.active {
+			m.activeCount--
+			if tw.onSettle != nil {
+				fn := tw.onSettle
+				tw.onSettle = nil
+				m.pending = append(m.pending, settleTask{fn: fn})
+			}
 		}
 	}
 
@@ -310,24 +347,23 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		if sc.step(dtSec, reducedMotion) {
 			changed = true
 		}
-		if sc.active {
-			active++
-		} else if sc.onSettle != nil {
-			fn := sc.onSettle
-			sc.onSettle = nil
-			m.pending = append(m.pending, settleTask{fn: fn})
+		if !sc.active {
+			m.activeCount--
+			if sc.onSettle != nil {
+				fn := sc.onSettle
+				sc.onSettle = nil
+				m.pending = append(m.pending, settleTask{fn: fn})
+			}
 		}
 	}
 
 	// Evaluate Tier-3 steppers (limit loop to initial len to keep newly added steppers next frame).
-	ranSteppers := false
 	limit := len(m.steppers)
 	for i := 1; i < limit; i++ {
 		st := &m.steppers[i]
 		if !st.alive || st.fn == nil {
 			continue
 		}
-		ranSteppers = true
 		gen := st.gen
 		fn := st.fn
 		keep := fn(dt, now)
@@ -337,16 +373,14 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 			if !keep {
 				st.alive = false
 				st.fn = nil
+				m.activeCount--
 				m.freeSteppers = append(m.freeSteppers, uint32(i))
-			} else {
-				active++
 			}
 		}
 	}
 
 	// Execute one-shot settle callbacks safely outside track iteration.
-	ranPending := len(m.pending) > 0
-	if ranPending {
+	if len(m.pending) > 0 {
 		for i := 0; i < len(m.pending); i++ {
 			if fn := m.pending[i].fn; fn != nil {
 				m.pending[i].fn = nil
@@ -355,9 +389,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		}
 		m.pending = m.pending[:0]
 	}
-	if ranPending || ranSteppers {
-		active = m.ActiveCount()
-	}
+	active = m.activeCount
 
 	m.inStep = false
 	return active, changed

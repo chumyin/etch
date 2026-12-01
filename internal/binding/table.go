@@ -75,19 +75,20 @@ type tokenSlot struct {
 }
 
 type lookSlot struct {
-	alive     bool
-	gen       uint32
-	flags     LookFlags
-	spec      LookSpec
-	tracks    [4]motion.TrackID // [hover, press, focus, disabled]
-	weights   [4]float32
-	dirty     bool
-	active    bool
-	colorDeps []ColorBindingID
-	brushDeps []BrushBindingID
-	layerDeps []LayerBindingID
-	linkDeps  []LinkID
-	scopeDeps []uint32
+	alive        bool
+	gen          uint32
+	flags        LookFlags
+	spec         LookSpec
+	tracks       [4]motion.TrackID // [hover, press, focus, disabled]
+	weights      [4]float32
+	dirty        bool
+	active       bool
+	inActiveList bool
+	colorDeps    []ColorBindingID
+	brushDeps    []BrushBindingID
+	layerDeps    []LayerBindingID
+	linkDeps     []LinkID
+	scopeDeps    []uint32
 }
 
 // ColorBindingSpec declaratively composes a GPU ParamEntry from Tokens + Look + Motion.
@@ -105,13 +106,15 @@ type ColorBindingSpec struct {
 }
 
 type colorBindSlot struct {
-	alive       bool
-	initialized bool
-	dirty       bool
-	lastMotion  bool
-	gen         uint32
-	spec        ColorBindingSpec
-	last        scene.ParamEntry
+	alive        bool
+	initialized  bool
+	dirty        bool
+	lastMotion   bool
+	inMotionList bool
+	gen          uint32
+	flushEpoch   uint64
+	spec         ColorBindingSpec
+	last         scene.ParamEntry
 }
 
 // BrushBindingSpec declaratively composes a GPU BrushGPU fill from Tokens + Look.
@@ -175,15 +178,18 @@ type LayerBindingSpec struct {
 }
 
 type layerBindSlot struct {
-	alive       bool
-	initialized bool
-	dirty       bool
-	lastMotion  bool
-	gen         uint32
-	spec        LayerBindingSpec
-	lastTr      scene.Transform2D
-	lastOpacity float32
-	lastClip    platform.RectF
+	alive           bool
+	initialized     bool
+	dirty           bool
+	lastMotion      bool
+	inMotionList    bool
+	hasMotionTracks bool
+	gen             uint32
+	flushEpoch      uint64
+	spec            LayerBindingSpec
+	lastTr          scene.Transform2D
+	lastOpacity     float32
+	lastClip        platform.RectF
 }
 
 // LinkTargetKind identifies which GPU field a Tier-2 Link drives.
@@ -330,8 +336,22 @@ type Table struct {
 	dirtyBrushes      []BrushBindingID
 	dirtyLayers       []LayerBindingID
 	dirtyLinks        []LinkID
+	activeLooks       []LookID
+	motionColors      []ColorBindingID
+	trackColors       []ColorBindingID
+	motionLayers      []LayerBindingID
+	trackLayers       []LayerBindingID
+	aliveLinks        []LinkID
+	activeLinks       []LinkID
+	motionLinks       []LinkID
+	touchedLinkLayers []LayerBindingID
+	touchedLinkColors []ColorBindingID
 	clearMotionLayers []scene.LayerID
 	forceLinkEval     bool
+	flushEpoch        uint64
+	lastMot           *motion.Manager
+	lastMotMutSeq     uint64
+	lastMotSnapSeq    uint64
 
 	Scopes ScopeSet
 
@@ -389,9 +409,32 @@ func (t *Table) Reset() {
 	t.dirtyBrushes = t.dirtyBrushes[:0]
 	t.dirtyLayers = t.dirtyLayers[:0]
 	t.dirtyLinks = t.dirtyLinks[:0]
+	t.activeLooks = t.activeLooks[:0]
+	t.motionColors = t.motionColors[:0]
+	t.trackColors = t.trackColors[:0]
+	t.motionLayers = t.motionLayers[:0]
+	t.trackLayers = t.trackLayers[:0]
+	t.aliveLinks = t.aliveLinks[:0]
+	t.activeLinks = t.activeLinks[:0]
+	t.motionLinks = t.motionLinks[:0]
+	t.resetLinkScratch()
+	t.linkDX = t.linkDX[:0]
+	t.linkDY = t.linkDY[:0]
+	t.linkScale = t.linkScale[:0]
+	t.linkRot = t.linkRot[:0]
+	t.linkAlpha = t.linkAlpha[:0]
+	t.linkClipW = t.linkClipW[:0]
+	t.linkClipH = t.linkClipH[:0]
+	t.linkHasLayer = t.linkHasLayer[:0]
+	t.linkParamScalar = t.linkParamScalar[:0]
+	t.linkParamAlpha = t.linkParamAlpha[:0]
+	t.linkHasParam = t.linkHasParam[:0]
 	t.clearMotionLayers = t.clearMotionLayers[:0]
 	clear(t.Scopes.bits)
 	t.forceLinkEval = false
+	t.lastMot = nil
+	t.lastMotMutSeq = 0
+	t.lastMotSnapSeq = 0
 	t.epoch++
 }
 
@@ -514,6 +557,9 @@ func (t *Table) FreeLook(mot *motion.Manager, id LookID) {
 			}
 		}
 	}
+	if l.inActiveList {
+		t.activeLooks = swapRemoveID(t.activeLooks, id)
+	}
 	t.markLookDepsDirty(id)
 	for _, scID := range l.scopeDeps {
 		t.Scopes.Mark(scID)
@@ -583,6 +629,10 @@ func (t *Table) SetLookFlag(mot *motion.Manager, id LookID, flag LookFlags, on b
 		updateCh(int(ChannelDisabled), nextFlags&LookDisabled != 0, l.spec.Disable, l.spec.Disable)
 	}
 
+	if mot != nil && !l.inActiveList {
+		l.inActiveList = true
+		t.activeLooks = append(t.activeLooks, id)
+	}
 	t.markLookDepsDirty(id)
 	return true
 }
@@ -654,6 +704,9 @@ func (t *Table) AddColorBinding(spec ColorBindingSpec) ColorBindingID {
 	if spec.Look != 0 && int(spec.Look) < len(t.looks) && t.looks[spec.Look].alive {
 		t.looks[spec.Look].colorDeps = appendUniqueID(t.looks[spec.Look].colorDeps, id)
 	}
+	if spec.OpacityMotion.IsValid() {
+		t.trackColors = append(t.trackColors, id)
+	}
 	t.markColorDirty(id)
 	return id
 }
@@ -671,6 +724,12 @@ func (t *Table) FreeColorBinding(id ColorBindingID) {
 	}
 	if cb.spec.Look != 0 && int(cb.spec.Look) < len(t.looks) && t.looks[cb.spec.Look].alive {
 		t.looks[cb.spec.Look].colorDeps = swapRemoveID(t.looks[cb.spec.Look].colorDeps, id)
+	}
+	if cb.spec.OpacityMotion.IsValid() {
+		t.trackColors = swapRemoveID(t.trackColors, id)
+	}
+	if cb.inMotionList {
+		t.motionColors = swapRemoveID(t.motionColors, id)
 	}
 	if int(id) < len(t.linkHasParam) {
 		t.linkHasParam[id] = 0
@@ -754,9 +813,16 @@ func (t *Table) AddLayerBinding(spec LayerBindingSpec) LayerBindingID {
 	if gen == 0 {
 		gen = 1
 	}
-	t.layers[id] = layerBindSlot{alive: true, gen: gen, spec: spec}
+	hasTracks := spec.ScrollX.IsValid() || spec.ScrollY.IsValid() ||
+		spec.TranslateX.IsValid() || spec.TranslateY.IsValid() ||
+		spec.ScaleX.IsValid() || spec.ScaleY.IsValid() ||
+		spec.Rotation.IsValid() || spec.Opacity.IsValid()
+	t.layers[id] = layerBindSlot{alive: true, gen: gen, hasMotionTracks: hasTracks, spec: spec}
 	if spec.Look != 0 && int(spec.Look) < len(t.looks) && t.looks[spec.Look].alive {
 		t.looks[spec.Look].layerDeps = appendUniqueID(t.looks[spec.Look].layerDeps, id)
+	}
+	if hasTracks {
+		t.trackLayers = append(t.trackLayers, id)
 	}
 	t.markLayerDirty(id)
 	return id
@@ -790,6 +856,12 @@ func (t *Table) FreeLayerBinding(id LayerBindingID) {
 	lb := &t.layers[id]
 	if lb.spec.Look != 0 && int(lb.spec.Look) < len(t.looks) && t.looks[lb.spec.Look].alive {
 		t.looks[lb.spec.Look].layerDeps = swapRemoveID(t.looks[lb.spec.Look].layerDeps, id)
+	}
+	if lb.hasMotionTracks {
+		t.trackLayers = swapRemoveID(t.trackLayers, id)
+	}
+	if lb.inMotionList {
+		t.motionLayers = swapRemoveID(t.motionLayers, id)
 	}
 	if lb.lastMotion && lb.spec.Target != 0 {
 		t.clearMotionLayers = append(t.clearMotionLayers, lb.spec.Target)
@@ -826,6 +898,10 @@ func (t *Table) AddLink(spec LinkSpec) LinkID {
 		targGen = t.colors[spec.ColorBind].gen
 	}
 	t.links[id] = linkSlot{alive: true, targetGen: targGen, spec: spec}
+	t.aliveLinks = append(t.aliveLinks, id)
+	if spec.Motion.IsValid() {
+		t.motionLinks = append(t.motionLinks, id)
+	}
 	if spec.Look != 0 && int(spec.Look) < len(t.looks) && t.looks[spec.Look].alive {
 		t.looks[spec.Look].linkDeps = appendUniqueID(t.looks[spec.Look].linkDeps, id)
 	}
@@ -842,6 +918,13 @@ func (t *Table) FreeLink(id LinkID) {
 	if lk.spec.Look != 0 && int(lk.spec.Look) < len(t.looks) && t.looks[lk.spec.Look].alive {
 		t.looks[lk.spec.Look].linkDeps = swapRemoveID(t.looks[lk.spec.Look].linkDeps, id)
 	}
+	if lk.spec.Motion.IsValid() {
+		t.motionLinks = swapRemoveID(t.motionLinks, id)
+	}
+	if lk.lastActive {
+		t.activeLinks = swapRemoveID(t.activeLinks, id)
+	}
+	t.aliveLinks = swapRemoveID(t.aliveLinks, id)
 	if lk.spec.LayerBind != 0 && int(lk.spec.LayerBind) < len(t.layers) &&
 		t.layers[lk.spec.LayerBind].alive && t.layers[lk.spec.LayerBind].gen == lk.targetGen {
 		t.markLayerDirty(lk.spec.LayerBind)
@@ -883,18 +966,53 @@ func (t *Table) markLinkDirty(id LinkID) {
 	}
 }
 
-func (t *Table) ensureLinkScratch() {
+func (t *Table) resetLinkScratch() {
+	for _, lb := range t.touchedLinkLayers {
+		if int(lb) < len(t.linkHasLayer) {
+			t.linkHasLayer[lb] = 0
+			t.linkDX[lb] = 0
+			t.linkDY[lb] = 0
+			t.linkScale[lb] = 1
+			t.linkRot[lb] = 0
+			t.linkAlpha[lb] = 1
+			t.linkClipW[lb] = 0
+			t.linkClipH[lb] = 0
+		}
+	}
+	t.touchedLinkLayers = t.touchedLinkLayers[:0]
+	for _, cb := range t.touchedLinkColors {
+		if int(cb) < len(t.linkHasParam) {
+			t.linkHasParam[cb] = 0
+			t.linkParamAlpha[cb] = 1
+			t.linkParamScalar[cb] = [4]float32{}
+		}
+	}
+	t.touchedLinkColors = t.touchedLinkColors[:0]
+}
+
+func (t *Table) prepareLinkScratch() {
 	nL := len(t.layers)
-	if cap(t.linkHasLayer) < nL {
-		t.linkDX = make([]float32, nL)
-		t.linkDY = make([]float32, nL)
-		t.linkScale = make([]float32, nL)
-		t.linkRot = make([]float32, nL)
-		t.linkAlpha = make([]float32, nL)
-		t.linkClipW = make([]float32, nL)
-		t.linkClipH = make([]float32, nL)
-		t.linkHasLayer = make([]uint16, nL)
-	} else {
+	oldL := len(t.linkHasLayer)
+	if nL > cap(t.linkHasLayer) {
+		growF := func(prev []float32, fill float32) []float32 {
+			dst := make([]float32, nL)
+			copy(dst, prev)
+			for i := oldL; i < nL; i++ {
+				dst[i] = fill
+			}
+			return dst
+		}
+		t.linkDX = growF(t.linkDX, 0)
+		t.linkDY = growF(t.linkDY, 0)
+		t.linkScale = growF(t.linkScale, 1)
+		t.linkRot = growF(t.linkRot, 0)
+		t.linkAlpha = growF(t.linkAlpha, 1)
+		t.linkClipW = growF(t.linkClipW, 0)
+		t.linkClipH = growF(t.linkClipH, 0)
+		has := make([]uint16, nL)
+		copy(has, t.linkHasLayer)
+		t.linkHasLayer = has
+	} else if nL > oldL {
 		t.linkDX = t.linkDX[:nL]
 		t.linkDY = t.linkDY[:nL]
 		t.linkScale = t.linkScale[:nL]
@@ -903,46 +1021,299 @@ func (t *Table) ensureLinkScratch() {
 		t.linkClipW = t.linkClipW[:nL]
 		t.linkClipH = t.linkClipH[:nL]
 		t.linkHasLayer = t.linkHasLayer[:nL]
-		clear(t.linkDX)
-		clear(t.linkDY)
-		clear(t.linkRot)
-		clear(t.linkClipW)
-		clear(t.linkClipH)
-		clear(t.linkHasLayer)
-	}
-	for i := range nL {
-		t.linkScale[i] = 1
-		t.linkAlpha[i] = 1
+		clear(t.linkDX[oldL:])
+		clear(t.linkDY[oldL:])
+		clear(t.linkRot[oldL:])
+		clear(t.linkClipW[oldL:])
+		clear(t.linkClipH[oldL:])
+		clear(t.linkHasLayer[oldL:])
+		for i := oldL; i < nL; i++ {
+			t.linkScale[i] = 1
+			t.linkAlpha[i] = 1
+		}
 	}
 	nC := len(t.colors)
-	if cap(t.linkHasParam) < nC {
-		t.linkParamScalar = make([][4]float32, nC)
-		t.linkParamAlpha = make([]float32, nC)
-		t.linkHasParam = make([]uint8, nC)
-	} else {
+	oldC := len(t.linkHasParam)
+	if nC > cap(t.linkHasParam) {
+		sc := make([][4]float32, nC)
+		copy(sc, t.linkParamScalar)
+		t.linkParamScalar = sc
+		al := make([]float32, nC)
+		copy(al, t.linkParamAlpha)
+		for i := oldC; i < nC; i++ {
+			al[i] = 1
+		}
+		t.linkParamAlpha = al
+		hp := make([]uint8, nC)
+		copy(hp, t.linkHasParam)
+		t.linkHasParam = hp
+	} else if nC > oldC {
 		t.linkParamScalar = t.linkParamScalar[:nC]
 		t.linkParamAlpha = t.linkParamAlpha[:nC]
 		t.linkHasParam = t.linkHasParam[:nC]
-		clear(t.linkParamScalar)
-		clear(t.linkHasParam)
+		clear(t.linkParamScalar[oldC:])
+		clear(t.linkHasParam[oldC:])
+		for i := oldC; i < nC; i++ {
+			t.linkParamAlpha[i] = 1
+		}
 	}
-	for i := range nC {
-		t.linkParamAlpha[i] = 1
+	t.resetLinkScratch()
+}
+
+func layerHasActiveTrack(lb *layerBindSlot, mot *motion.Manager) bool {
+	if mot == nil {
+		return false
 	}
+	for _, tr := range [8]motion.TrackID{
+		lb.spec.ScrollX, lb.spec.ScrollY, lb.spec.TranslateX, lb.spec.TranslateY,
+		lb.spec.ScaleX, lb.spec.ScaleY, lb.spec.Rotation, lb.spec.Opacity,
+	} {
+		if tr.IsValid() && mot.IsActive(tr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *Table) syncExternalMotion(mot *motion.Manager) {
+	if mot == nil || (mot == t.lastMot && mot.MutateSeq() == t.lastMotMutSeq) {
+		return
+	}
+	snapped := mot != t.lastMot || mot.SnapSeq() != t.lastMotSnapSeq
+	for _, lkID := range t.motionLinks {
+		lk := &t.links[lkID]
+		if !lk.alive {
+			continue
+		}
+		if snapped || mot.IsActive(lk.spec.Motion) {
+			t.markLinkDirty(lkID)
+		} else if v, ok := mot.Value(lk.spec.Motion); ok && v != lk.lastSrc {
+			t.markLinkDirty(lkID)
+		}
+	}
+	for _, cid := range t.trackColors {
+		cb := &t.colors[cid]
+		if !cb.alive {
+			continue
+		}
+		if snapped || mot.IsActive(cb.spec.OpacityMotion) {
+			t.markColorDirty(cid)
+		}
+	}
+	for _, lid := range t.trackLayers {
+		lb := &t.layers[lid]
+		if !lb.alive {
+			continue
+		}
+		if snapped || layerHasActiveTrack(lb, mot) {
+			t.markLayerDirty(lid)
+		}
+	}
+	t.lastMot = mot
+	t.lastMotMutSeq = mot.MutateSeq()
+	t.lastMotSnapSeq = mot.SnapSeq()
+}
+
+func (t *Table) flushColorBinding(sc *scene.Scene, mot *motion.Manager, id ColorBindingID) bool {
+	cb := &t.colors[id]
+	if !cb.alive || cb.flushEpoch == t.flushEpoch {
+		return false
+	}
+	cb.flushEpoch = t.flushEpoch
+	cb.dirty = false
+	opActive := cb.spec.OpacityMotion.IsValid() && mot != nil && mot.IsActive(cb.spec.OpacityMotion)
+	cb.lastMotion = opActive
+	if opActive && !cb.inMotionList {
+		cb.inMotionList = true
+		t.motionColors = append(t.motionColors, id)
+	}
+	if cb.spec.Target == 0 {
+		return false
+	}
+	col := t.resolveColor(cb.spec.Base, cb.spec.Hover, cb.spec.Press, cb.spec.Focus, cb.spec.Disabled, cb.spec.Look, cb.spec.Mix)
+	alphaScale := float32(1)
+	if cb.spec.OpacityMotion.IsValid() && mot != nil {
+		if v, ok := mot.Value(cb.spec.OpacityMotion); ok {
+			alphaScale *= clamp01f(v)
+		}
+	}
+	if int(id) < len(t.linkHasParam) && t.linkHasParam[id]&linkParamBitAlpha != 0 {
+		alphaScale *= t.linkParamAlpha[id]
+	}
+	if alphaScale != 1 {
+		col[0] *= alphaScale
+		col[1] *= alphaScale
+		col[2] *= alphaScale
+		col[3] *= alphaScale
+	}
+	scalars := cb.spec.Scalars
+	if int(id) < len(t.linkHasParam) && t.linkHasParam[id]&(linkParamBitScalar0|linkParamBitScalar1|linkParamBitScalar2|linkParamBitScalar3) != 0 {
+		for sIdx := range 4 {
+			scalars[sIdx] += t.linkParamScalar[id][sIdx]
+		}
+	}
+	entry := scene.ParamEntry{Color: col, Scalars: scalars}
+	if !cb.initialized || entry != cb.last {
+		cb.initialized = true
+		cb.last = entry
+		return sc.Params().Set(cb.spec.Target, entry)
+	}
+	return false
+}
+
+func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id LayerBindingID) bool {
+	lb := &t.layers[id]
+	if !lb.alive || lb.flushEpoch == t.flushEpoch {
+		return false
+	}
+	lb.flushEpoch = t.flushEpoch
+	lb.dirty = false
+	hasActiveTrack := lb.hasMotionTracks && layerHasActiveTrack(lb, mot)
+	if !hasActiveTrack && lb.spec.Look != 0 && int(lb.spec.Look) < len(t.looks) && t.looks[lb.spec.Look].alive &&
+		t.looks[lb.spec.Look].active && (lb.spec.PressScale != 0 || lb.spec.HoverLiftY != 0 || lb.spec.HoverOpacity != 0) {
+		hasActiveTrack = true
+	}
+	if !hasActiveTrack && int(id) < len(t.linkHasLayer) && t.linkHasLayer[id]&linkLayerBitActive != 0 {
+		hasActiveTrack = true
+	}
+	if hasActiveTrack && !lb.inMotionList {
+		lb.inMotionList = true
+		t.motionLayers = append(t.motionLayers, id)
+	}
+	if lb.spec.Target == 0 {
+		lb.initialized = true
+		lb.lastMotion = hasActiveTrack
+		return false
+	}
+
+	x := lb.spec.BaseX
+	y := lb.spec.BaseY
+	sx := lb.spec.BaseScaleX
+	sy := lb.spec.BaseScaleY
+	rot := lb.spec.BaseRot
+	op := lb.spec.BaseOpacity
+	if mot != nil && lb.hasMotionTracks {
+		if v, ok := mot.Value(lb.spec.ScrollX); ok {
+			x -= v
+		}
+		if v, ok := mot.Value(lb.spec.ScrollY); ok {
+			y -= v
+		}
+		if v, ok := mot.Value(lb.spec.TranslateX); ok {
+			x += v
+		}
+		if v, ok := mot.Value(lb.spec.TranslateY); ok {
+			y += v
+		}
+		if v, ok := mot.Value(lb.spec.ScaleX); ok {
+			sx *= v
+		}
+		if v, ok := mot.Value(lb.spec.ScaleY); ok {
+			sy *= v
+		}
+		if v, ok := mot.Value(lb.spec.Rotation); ok {
+			rot += v
+		}
+		if v, ok := mot.Value(lb.spec.Opacity); ok {
+			op *= clamp01f(v)
+		}
+	}
+	if lb.spec.Look != 0 && int(lb.spec.Look) < len(t.looks) && t.looks[lb.spec.Look].alive {
+		l := &t.looks[lb.spec.Look]
+		if lb.spec.PressScale != 0 {
+			sDelta := (lb.spec.PressScale - 1) * l.weights[ChannelPress]
+			sx *= 1 + sDelta
+			sy *= 1 + sDelta
+		}
+		if lb.spec.HoverLiftY != 0 {
+			y += lb.spec.HoverLiftY * l.weights[ChannelHover]
+		}
+		if lb.spec.HoverOpacity != 0 {
+			op *= clamp01f(1 + (lb.spec.HoverOpacity-1)*l.weights[ChannelHover])
+		}
+	}
+	var lmask uint16
+	if int(id) < len(t.linkHasLayer) {
+		lmask = t.linkHasLayer[id]
+	}
+	if lmask&^linkLayerBitActive != 0 {
+		if lmask&linkLayerBitDX != 0 {
+			x += t.linkDX[id]
+		}
+		if lmask&linkLayerBitDY != 0 {
+			y += t.linkDY[id]
+		}
+		if lmask&linkLayerBitScale != 0 {
+			sx *= t.linkScale[id]
+			sy *= t.linkScale[id]
+		}
+		if lmask&linkLayerBitRot != 0 {
+			rot += t.linkRot[id]
+		}
+		if lmask&linkLayerBitAlpha != 0 {
+			op *= clamp01f(t.linkAlpha[id])
+		}
+	}
+
+	var tr scene.Transform2D
+	if rot == 0 {
+		tr = scene.Transform2D{sx, 0, 0, sy, x, y}
+	} else {
+		sn, cs := math.Sincos(float64(rot))
+		s32, c32 := float32(sn), float32(cs)
+		tr = scene.Transform2D{c32 * sx, s32 * sx, -s32 * sy, c32 * sy, x, y}
+	}
+
+	firstInit := !lb.initialized
+	lb.initialized = true
+	changed := false
+	if firstInit || tr != lb.lastTr || op != lb.lastOpacity || hasActiveTrack != lb.lastMotion {
+		lb.lastTr = tr
+		lb.lastOpacity = op
+		lb.lastMotion = hasActiveTrack
+		if dyChanged, _ := sc.Layers().SetDynamic(lb.spec.Target, tr, op, hasActiveTrack); dyChanged {
+			changed = true
+		}
+	}
+	if lb.spec.HasClip {
+		clip := lb.spec.BaseClip
+		if lmask&linkLayerBitClipW != 0 {
+			clip.W = float64(maxFloat32f(t.linkClipW[id], 0))
+		}
+		if lmask&linkLayerBitClipH != 0 {
+			clip.H = float64(maxFloat32f(t.linkClipH[id], 0))
+		}
+		if firstInit || clip != lb.lastClip {
+			lb.lastClip = clip
+			if sc.Layers().SetClip(lb.spec.Target, lb.spec.ClipFlags, clip, lb.spec.BaseClipRadii, lb.spec.ClipMaskSlot) {
+				changed = true
+			}
+		}
+	}
+	return changed
 }
 
 // Flush updates active Looks and active/dirty Bindings + Links and writes
 // resulting deltas straight into sc's Params, Brushes, and Layers tables with
-// zero steady-state heap allocations.
+// zero steady-state heap allocations in O(dirty + active) time.
 func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (paramChanged, brushChanged, layerChanged bool) {
 	if t == nil || sc == nil {
 		return false, false, false
 	}
+	t.flushEpoch++
 
-	// 1. Update Look weights from active motion tracks.
-	for i := 1; i < len(t.looks); i++ {
-		l := &t.looks[i]
+	// Detect external track mutations/snaps (SetSpringTarget, ApplyScroll, SetSpringValue, etc.) once per mutation.
+	t.syncExternalMotion(mot)
+
+	// 1. Update active Looks from their motion tracks.
+	for i := 0; i < len(t.activeLooks); {
+		id := t.activeLooks[i]
+		l := &t.looks[id]
 		if !l.alive {
+			l.inActiveList = false
+			last := len(t.activeLooks) - 1
+			t.activeLooks[i] = t.activeLooks[last]
+			t.activeLooks = t.activeLooks[:last]
 			continue
 		}
 		changed := l.dirty
@@ -967,40 +1338,27 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 		}
 		l.active = nowActive
 		if changed || (wasActive && !nowActive) {
-			t.markLookDepsDirty(LookID(i))
+			t.markLookDepsDirty(id)
 		}
+		if !nowActive && !l.dirty {
+			l.inActiveList = false
+			last := len(t.activeLooks) - 1
+			t.activeLooks[i] = t.activeLooks[last]
+			t.activeLooks = t.activeLooks[:last]
+			continue
+		}
+		i++
 	}
 
 	// 2. Evaluate active/changed Tier-2 Links into zero-alloc layer/param accumulators.
-	hasActiveLinks := t.forceLinkEval || len(t.dirtyLinks) > 0
-	if !hasActiveLinks {
-		for i := 1; i < len(t.links); i++ {
-			lk := &t.links[i]
-			if !lk.alive {
-				continue
-			}
-			if lk.lastActive {
-				hasActiveLinks = true
-				break
-			}
-			if mot != nil && lk.spec.Motion.IsValid() {
-				if mot.IsActive(lk.spec.Motion) {
-					hasActiveLinks = true
-					break
-				}
-				if v, ok := mot.Value(lk.spec.Motion); ok && v != lk.lastSrc {
-					hasActiveLinks = true
-					break
-				}
-			}
-		}
-	}
+	hasActiveLinks := t.forceLinkEval || len(t.dirtyLinks) > 0 || len(t.activeLinks) > 0
 	if hasActiveLinks {
-		t.ensureLinkScratch()
+		t.prepareLinkScratch()
 		t.forceLinkEval = false
 		t.dirtyLinks = t.dirtyLinks[:0]
-		for i := 1; i < len(t.links); i++ {
-			lk := &t.links[i]
+		t.activeLinks = t.activeLinks[:0]
+		for _, id := range t.aliveLinks {
+			lk := &t.links[id]
 			if !lk.alive {
 				continue
 			}
@@ -1038,10 +1396,14 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 				}
 			}
 			lk.lastActive = srcActive
+			if srcActive {
+				t.activeLinks = append(t.activeLinks, id)
+			}
 			if lk.spec.LayerBind != 0 && int(lk.spec.LayerBind) < len(t.layers) &&
 				t.layers[lk.spec.LayerBind].alive && t.layers[lk.spec.LayerBind].gen == lk.targetGen &&
 				int(lk.spec.LayerBind) < len(t.linkHasLayer) {
 				lb := lk.spec.LayerBind
+				prevMask := t.linkHasLayer[lb]
 				if srcActive {
 					t.linkHasLayer[lb] |= linkLayerBitActive
 				}
@@ -1068,10 +1430,14 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 					t.linkHasLayer[lb] |= linkLayerBitClipH
 					t.linkClipH[lb] = out
 				}
+				if prevMask == 0 && t.linkHasLayer[lb] != 0 {
+					t.touchedLinkLayers = append(t.touchedLinkLayers, lb)
+				}
 			} else if lk.spec.ColorBind != 0 && int(lk.spec.ColorBind) < len(t.colors) &&
 				t.colors[lk.spec.ColorBind].alive && t.colors[lk.spec.ColorBind].gen == lk.targetGen &&
 				int(lk.spec.ColorBind) < len(t.linkHasParam) {
 				cb := lk.spec.ColorBind
+				prevMask := t.linkHasParam[cb]
 				if srcActive {
 					t.linkHasParam[cb] |= linkParamBitActive
 				}
@@ -1092,57 +1458,45 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 					t.linkHasParam[cb] |= linkParamBitScalar3
 					t.linkParamScalar[cb][3] += out
 				}
+				if prevMask == 0 && t.linkHasParam[cb] != 0 {
+					t.touchedLinkColors = append(t.touchedLinkColors, cb)
+				}
 			}
 		}
 	}
 
-	// 3. Flush dirty or motion-bound ColorBindings -> sc.Params().
-	for i := 1; i < len(t.colors); i++ {
-		cb := &t.colors[i]
-		if !cb.alive {
-			continue
-		}
-		opActive := cb.spec.OpacityMotion.IsValid() && mot != nil && mot.IsActive(cb.spec.OpacityMotion)
-		if cb.initialized && !cb.dirty && !opActive && !cb.lastMotion {
-			continue
-		}
-		cb.dirty = false
-		cb.lastMotion = opActive
-		if cb.spec.Target == 0 {
-			continue
-		}
-		col := t.resolveColor(cb.spec.Base, cb.spec.Hover, cb.spec.Press, cb.spec.Focus, cb.spec.Disabled, cb.spec.Look, cb.spec.Mix)
-		alphaScale := float32(1)
-		if cb.spec.OpacityMotion.IsValid() && mot != nil {
-			if v, ok := mot.Value(cb.spec.OpacityMotion); ok {
-				alphaScale *= clamp01f(v)
-			}
-		}
-		if i < len(t.linkHasParam) && t.linkHasParam[i]&linkParamBitAlpha != 0 {
-			alphaScale *= t.linkParamAlpha[i]
-		}
-		if alphaScale != 1 {
-			col[0] *= alphaScale
-			col[1] *= alphaScale
-			col[2] *= alphaScale
-			col[3] *= alphaScale
-		}
-		scalars := cb.spec.Scalars
-		if i < len(t.linkHasParam) && t.linkHasParam[i]&(linkParamBitScalar0|linkParamBitScalar1|linkParamBitScalar2|linkParamBitScalar3) != 0 {
-			for sIdx := range 4 {
-				scalars[sIdx] += t.linkParamScalar[i][sIdx]
-			}
-		}
-		entry := scene.ParamEntry{Color: col, Scalars: scalars}
-		if !cb.initialized || entry != cb.last {
-			cb.initialized = true
-			cb.last = entry
-			if sc.Params().Set(cb.spec.Target, entry) {
-				paramChanged = true
-			}
+	// 3. Flush dirty and motion-active ColorBindings -> sc.Params().
+	for _, cid := range t.dirtyColors {
+		if int(cid) < len(t.colors) && t.flushColorBinding(sc, mot, cid) {
+			paramChanged = true
 		}
 	}
 	t.dirtyColors = t.dirtyColors[:0]
+	for i := 0; i < len(t.motionColors); {
+		cid := t.motionColors[i]
+		if int(cid) >= len(t.colors) || !t.colors[cid].alive {
+			if int(cid) < len(t.colors) {
+				t.colors[cid].inMotionList = false
+			}
+			last := len(t.motionColors) - 1
+			t.motionColors[i] = t.motionColors[last]
+			t.motionColors = t.motionColors[:last]
+			continue
+		}
+		if t.colors[cid].flushEpoch != t.flushEpoch {
+			if t.flushColorBinding(sc, mot, cid) {
+				paramChanged = true
+			}
+		}
+		if !t.colors[cid].lastMotion {
+			t.colors[cid].inMotionList = false
+			last := len(t.motionColors) - 1
+			t.motionColors[i] = t.motionColors[last]
+			t.motionColors = t.motionColors[:last]
+			continue
+		}
+		i++
+	}
 
 	// 4. Flush dirty BrushBindings -> sc.Brushes().
 	for _, bid := range t.dirtyBrushes {
@@ -1175,7 +1529,7 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 	}
 	t.dirtyBrushes = t.dirtyBrushes[:0]
 
-	// 5. Clear LayerInMotion for freed mid-motion bindings, then flush active/dirty LayerBindings -> sc.Layers().
+	// 5. Clear LayerInMotion for freed mid-motion bindings, then flush dirty and motion-active LayerBindings -> sc.Layers().
 	for _, lid := range t.clearMotionLayers {
 		if sc.Layers().SetInMotion(lid, false) {
 			layerChanged = true
@@ -1183,155 +1537,37 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 	}
 	t.clearMotionLayers = t.clearMotionLayers[:0]
 
-	for i := 1; i < len(t.layers); i++ {
-		lb := &t.layers[i]
-		if !lb.alive {
-			continue
-		}
-		hasActiveTrack := false
-		if mot != nil {
-			for _, tr := range [8]motion.TrackID{
-				lb.spec.ScrollX, lb.spec.ScrollY, lb.spec.TranslateX, lb.spec.TranslateY,
-				lb.spec.ScaleX, lb.spec.ScaleY, lb.spec.Rotation, lb.spec.Opacity,
-			} {
-				if tr.IsValid() && mot.IsActive(tr) {
-					hasActiveTrack = true
-					break
-				}
-			}
-		}
-		if !hasActiveTrack && lb.spec.Look != 0 && int(lb.spec.Look) < len(t.looks) && t.looks[lb.spec.Look].alive &&
-			t.looks[lb.spec.Look].active && (lb.spec.PressScale != 0 || lb.spec.HoverLiftY != 0 || lb.spec.HoverOpacity != 0) {
-			hasActiveTrack = true
-		}
-		if !hasActiveTrack && i < len(t.linkHasLayer) && t.linkHasLayer[i]&linkLayerBitActive != 0 {
-			hasActiveTrack = true
-		}
-		if lb.initialized && !lb.dirty && !hasActiveTrack && !lb.lastMotion {
-			continue
-		}
-		lb.dirty = false
-		if lb.spec.Target == 0 {
-			lb.initialized = true
-			lb.lastMotion = hasActiveTrack
-			continue
-		}
-
-		x := lb.spec.BaseX
-		y := lb.spec.BaseY
-		sx := lb.spec.BaseScaleX
-		sy := lb.spec.BaseScaleY
-		rot := lb.spec.BaseRot
-		op := lb.spec.BaseOpacity
-		if mot != nil {
-			if v, ok := mot.Value(lb.spec.ScrollX); ok {
-				x -= v
-			}
-			if v, ok := mot.Value(lb.spec.ScrollY); ok {
-				y -= v
-			}
-			if v, ok := mot.Value(lb.spec.TranslateX); ok {
-				x += v
-			}
-			if v, ok := mot.Value(lb.spec.TranslateY); ok {
-				y += v
-			}
-			if v, ok := mot.Value(lb.spec.ScaleX); ok {
-				sx *= v
-			}
-			if v, ok := mot.Value(lb.spec.ScaleY); ok {
-				sy *= v
-			}
-			if v, ok := mot.Value(lb.spec.Rotation); ok {
-				rot += v
-			}
-			if v, ok := mot.Value(lb.spec.Opacity); ok {
-				op *= clamp01f(v)
-			}
-		}
-		if lb.spec.Look != 0 && int(lb.spec.Look) < len(t.looks) && t.looks[lb.spec.Look].alive {
-			l := &t.looks[lb.spec.Look]
-			if lb.spec.PressScale != 0 {
-				sDelta := (lb.spec.PressScale - 1) * l.weights[ChannelPress]
-				sx *= 1 + sDelta
-				sy *= 1 + sDelta
-			}
-			if lb.spec.HoverLiftY != 0 {
-				y += lb.spec.HoverLiftY * l.weights[ChannelHover]
-			}
-			if lb.spec.HoverOpacity != 0 {
-				op *= clamp01f(1 + (lb.spec.HoverOpacity-1)*l.weights[ChannelHover])
-			}
-		}
-		var lmask uint16
-		if i < len(t.linkHasLayer) {
-			lmask = t.linkHasLayer[i]
-		}
-		if lmask&^linkLayerBitActive != 0 {
-			if lmask&linkLayerBitDX != 0 {
-				x += t.linkDX[i]
-			}
-			if lmask&linkLayerBitDY != 0 {
-				y += t.linkDY[i]
-			}
-			if lmask&linkLayerBitScale != 0 {
-				sx *= t.linkScale[i]
-				sy *= t.linkScale[i]
-			}
-			if lmask&linkLayerBitRot != 0 {
-				rot += t.linkRot[i]
-			}
-			if lmask&linkLayerBitAlpha != 0 {
-				op *= clamp01f(t.linkAlpha[i])
-			}
-		}
-
-		var tr scene.Transform2D
-		if rot == 0 {
-			tr = scene.Transform2D{sx, 0, 0, sy, x, y}
-		} else {
-			sn, cs := math.Sincos(float64(rot))
-			s32, c32 := float32(sn), float32(cs)
-			tr = scene.Transform2D{c32 * sx, s32 * sx, -s32 * sy, c32 * sy, x, y}
-		}
-
-		firstInit := !lb.initialized
-		lb.initialized = true
-		if firstInit || tr != lb.lastTr {
-			lb.lastTr = tr
-			if sc.Layers().SetTransform(lb.spec.Target, tr) {
-				layerChanged = true
-			}
-		}
-		if firstInit || op != lb.lastOpacity {
-			lb.lastOpacity = op
-			if sc.Layers().SetOpacity(lb.spec.Target, op) {
-				layerChanged = true
-			}
-		}
-		if lb.spec.HasClip {
-			clip := lb.spec.BaseClip
-			if lmask&linkLayerBitClipW != 0 {
-				clip.W = float64(maxFloat32f(t.linkClipW[i], 0))
-			}
-			if lmask&linkLayerBitClipH != 0 {
-				clip.H = float64(maxFloat32f(t.linkClipH[i], 0))
-			}
-			if firstInit || clip != lb.lastClip {
-				lb.lastClip = clip
-				if sc.Layers().SetClip(lb.spec.Target, lb.spec.ClipFlags, clip, lb.spec.BaseClipRadii, lb.spec.ClipMaskSlot) {
-					layerChanged = true
-				}
-			}
-		}
-		if hasActiveTrack != lb.lastMotion {
-			lb.lastMotion = hasActiveTrack
-			if sc.Layers().SetInMotion(lb.spec.Target, hasActiveTrack) {
-				layerChanged = true
-			}
+	for _, lid := range t.dirtyLayers {
+		if int(lid) < len(t.layers) && t.flushLayerBinding(sc, mot, lid) {
+			layerChanged = true
 		}
 	}
 	t.dirtyLayers = t.dirtyLayers[:0]
+	for i := 0; i < len(t.motionLayers); {
+		lid := t.motionLayers[i]
+		if int(lid) >= len(t.layers) || !t.layers[lid].alive {
+			if int(lid) < len(t.layers) {
+				t.layers[lid].inMotionList = false
+			}
+			last := len(t.motionLayers) - 1
+			t.motionLayers[i] = t.motionLayers[last]
+			t.motionLayers = t.motionLayers[:last]
+			continue
+		}
+		if t.layers[lid].flushEpoch != t.flushEpoch {
+			if t.flushLayerBinding(sc, mot, lid) {
+				layerChanged = true
+			}
+		}
+		if !t.layers[lid].lastMotion {
+			t.layers[lid].inMotionList = false
+			last := len(t.motionLayers) - 1
+			t.motionLayers[i] = t.motionLayers[last]
+			t.motionLayers = t.motionLayers[:last]
+			continue
+		}
+		i++
+	}
 
 	return paramChanged, brushChanged, layerChanged
 }

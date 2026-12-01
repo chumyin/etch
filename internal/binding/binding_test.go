@@ -289,3 +289,177 @@ func BenchmarkBindingFlush100OklabAndLayers(b *testing.B) {
 		}
 	}
 }
+
+func TestBindingSparse1000ZeroAllocAndExternalWake(t *testing.T) {
+	tbl := NewTable()
+	mot := motion.NewManager()
+	sc := scene.NewScene(nil)
+
+	tBase := tbl.AddColorToken(PremulRGBA(0.2, 0.2, 0.2, 1))
+	tHover := tbl.AddColorToken(PremulRGBA(0.3, 0.5, 0.9, 1))
+
+	const nBindings = 1000
+	var sp0, spOp0, sc0 motion.TrackID
+	var lid0 scene.LayerID
+	var pid0 scene.ParamID
+	var look0 LookID
+
+	for i := range nBindings {
+		look := tbl.AddLook(DefaultLookSpec)
+		pid, _ := sc.Params().Alloc(scene.ParamEntry{})
+		var opMot motion.TrackID
+		if i == 0 {
+			opMot = mot.AddSpring(motion.SpringSnappy, 1, 1, nil) // settled track
+			spOp0 = opMot
+			pid0 = pid
+			look0 = look
+		}
+		tbl.AddColorBinding(ColorBindingSpec{
+			Target:        pid,
+			Base:          tBase,
+			Hover:         tHover,
+			Look:          look,
+			OpacityMotion: opMot,
+		})
+		lid, _ := sc.Layers().Alloc(scene.LayerDesc{Flags: scene.LayerVisible | scene.LayerSnapOnSettle, Opacity: 1})
+		var tx motion.TrackID
+		var scTrack motion.TrackID
+		if i == 0 {
+			tx = mot.AddSpring(motion.SpringSnappy, 0, 0, nil) // settled track
+			scTrack = mot.AddScroll(motion.ScrollSpec{MinOffset: 0, MaxOffset: 500, ViewportSize: 100}, 0)
+			sp0 = tx
+			sc0 = scTrack
+			lid0 = lid
+		}
+		tbl.AddLayerBinding(LayerBindingSpec{
+			Target:      lid,
+			BaseX:       float32(i),
+			BaseOpacity: 1,
+			TranslateX:  tx,
+			ScrollY:     scTrack,
+			Look:        look,
+			HoverLiftY:  -4,
+		})
+	}
+
+	// Initial flush initializes all 1000 bindings.
+	now := time.Duration(0)
+	tbl.Flush(sc, mot, now)
+
+	// Idle steady-state Flush must allocate 0 bytes.
+	if allocs := testing.AllocsPerRun(20, func() {
+		pc, bc, lc := tbl.Flush(sc, mot, now)
+		if pc || bc || lc {
+			t.Fatalf("unexpected change during idle Flush: p=%v b=%v l=%v", pc, bc, lc)
+		}
+	}); allocs != 0 {
+		t.Fatalf("idle 1000-binding Flush allocs = %v, want 0", allocs)
+	}
+
+	// Wake a single settled track externally via motion.Manager without touching Table directly.
+	mot.SetSpringTarget(sp0, 42, nil, nil)
+	mot.ApplyScroll(sc0, 18, platform.ScrollPhaseChanged, true, 0.008, nil)
+	mot.SetSpringTarget(spOp0, 0.5, nil, nil)
+	tbl.Flush(sc, mot, now)
+
+	// Warm up one active frame, then assert 0 allocs/op on active sparse Flush.
+	now += 8 * time.Millisecond
+	mot.Step(now, false)
+	tbl.Flush(sc, mot, now)
+	if allocs := testing.AllocsPerRun(20, func() {
+		now += 8 * time.Millisecond
+		mot.Step(now, false)
+		tbl.Flush(sc, mot, now)
+	}); allocs != 0 {
+		t.Fatalf("sparse active 1000-binding Flush allocs = %v, want 0", allocs)
+	}
+
+	// External SetSpringValue snap on settled track must also propagate cleanly.
+	for range 120 {
+		now += 8 * time.Millisecond
+		act, _ := mot.Step(now, false)
+		tbl.Flush(sc, mot, now)
+		if act == 0 {
+			break
+		}
+	}
+	mot.SetSpringValue(sp0, 77)
+	tbl.Flush(sc, mot, now)
+	if d, _ := sc.Layers().Get(lid0); math.Abs(float64(d.Transform[4]-77)) > 0.01 {
+		t.Fatalf("expected snapped sp0=77 to update layer, got tx=%v", d.Transform[4])
+	}
+	mot.SetSpringValue(spOp0, 0.25)
+	tbl.Flush(sc, mot, now)
+	if p := sc.Params().Entries()[pid0]; math.Abs(float64(p.Color[3]-0.25)) > 0.01 {
+		t.Fatalf("expected snapped opMot=0.25 to update param alpha, got %v", p.Color[3])
+	}
+
+	// Look flip propagates cleanly even with 1000 bindings.
+	tbl.SetLookFlag(mot, look0, LookHovered, true)
+	now += 8 * time.Millisecond
+	mot.Step(now, false)
+	tbl.Flush(sc, mot, now)
+	if d, _ := sc.Layers().Get(lid0); d.Flags&scene.LayerInMotion == 0 {
+		t.Fatal("expected LookHovered to set LayerInMotion")
+	}
+}
+
+func BenchmarkBindingFlush1000Idle(b *testing.B) {
+	tbl := NewTable()
+	mot := motion.NewManager()
+	sc := scene.NewScene(nil)
+	tBase := tbl.AddColorToken(PremulRGBA(0.2, 0.3, 0.4, 1))
+	tHover := tbl.AddColorToken(PremulRGBA(0.4, 0.7, 0.95, 1))
+	for i := range 1000 {
+		look := tbl.AddLook(DefaultLookSpec)
+		pid, _ := sc.Params().Alloc(scene.ParamEntry{})
+		tbl.AddColorBinding(ColorBindingSpec{Target: pid, Base: tBase, Hover: tHover, Look: look})
+		lid, _ := sc.Layers().Alloc(scene.LayerDesc{Flags: scene.LayerVisible, Opacity: 1})
+		tbl.AddLayerBinding(LayerBindingSpec{Target: lid, BaseX: float32(i), BaseOpacity: 1, Look: look})
+	}
+	now := time.Duration(0)
+	tbl.Flush(sc, mot, now)
+	b.ReportAllocs()
+	for b.Loop() {
+		now += 8 * time.Millisecond
+		tbl.Flush(sc, mot, now)
+	}
+}
+
+func BenchmarkBindingFlush1000Sparse1Active(b *testing.B) {
+	tbl := NewTable()
+	mot := motion.NewManager()
+	sc := scene.NewScene(nil)
+	tBase := tbl.AddColorToken(PremulRGBA(0.2, 0.3, 0.4, 1))
+	tHover := tbl.AddColorToken(PremulRGBA(0.4, 0.7, 0.95, 1))
+	var activeSp motion.TrackID
+	var activeLook LookID
+	for i := range 1000 {
+		look := tbl.AddLook(DefaultLookSpec)
+		pid, _ := sc.Params().Alloc(scene.ParamEntry{})
+		tbl.AddColorBinding(ColorBindingSpec{Target: pid, Base: tBase, Hover: tHover, Look: look})
+		lid, _ := sc.Layers().Alloc(scene.LayerDesc{Flags: scene.LayerVisible, Opacity: 1})
+		var sp motion.TrackID
+		if i == 0 {
+			sp = mot.AddSpring(motion.SpringSnappy, 0, 100, nil)
+			activeSp = sp
+			activeLook = look
+			tbl.SetLookFlag(mot, look, LookHovered, true)
+		}
+		tbl.AddLayerBinding(LayerBindingSpec{Target: lid, BaseX: float32(i), BaseOpacity: 1, TranslateX: sp, Look: look})
+	}
+	now := time.Duration(0)
+	tbl.Flush(sc, mot, now)
+	b.ReportAllocs()
+	for b.Loop() {
+		now += 8 * time.Millisecond
+		act, _ := mot.Step(now, false)
+		tbl.Flush(sc, mot, now)
+		if act == 0 {
+			mot.SetSpringValue(activeSp, 0)
+			mot.SetSpringTarget(activeSp, 100, nil, nil)
+			tbl.SetLookFlag(mot, activeLook, LookHovered, false)
+			tbl.SetLookFlag(mot, activeLook, LookHovered, true)
+		}
+	}
+}

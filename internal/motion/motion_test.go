@@ -249,6 +249,103 @@ func TestMotionAuditHardening(t *testing.T) {
 	}
 }
 
+func TestMotionActiveCountInvariant(t *testing.T) {
+	m := NewManager()
+	check := func(ctx string) {
+		t.Helper()
+		if got, want := m.ActiveCount(), m.recountActive(); got != want {
+			t.Fatalf("%s: ActiveCount()=%d != recountActive()=%d", ctx, got, want)
+		}
+	}
+	check("empty")
+
+	// Springs: immediate settle, active, retarget, snap, release.
+	sIdle := m.AddSpring(SpringSnappy, 10, 10, nil)
+	check("AddSpring idle")
+	sAct := m.AddSpring(SpringSnappy, 0, 100, nil)
+	check("AddSpring active")
+	m.SetSpringTarget(sIdle, 50, nil, nil)
+	check("SetSpringTarget wake")
+	m.SetSpringValue(sIdle, 25)
+	check("SetSpringValue snap")
+	m.SetSpringTarget(sAct, 0, nil, nil) // immediate settle if at 0 with 0 vel
+	check("SetSpringTarget settle immediately")
+	m.SetSpringTarget(sAct, 100, nil, nil)
+	check("SetSpringTarget reactivate")
+
+	// Tweens: immediate settle, delayed, retarget to 0, release.
+	twZero := m.AddTween(TweenSpec{}, 0, 10, nil)
+	check("AddTween zero")
+	twAct := m.AddTween(TweenSpec{Duration: 40 * time.Millisecond}, 0, 100, nil)
+	check("AddTween active")
+	m.RetargetTween(twZero, TweenSpec{Duration: 40 * time.Millisecond}, 50, nil)
+	check("RetargetTween wake")
+	m.RetargetTween(twZero, TweenSpec{}, 50, nil)
+	check("RetargetTween immediate settle")
+
+	// Scrolls: bounds, phases, coast, snap, release.
+	sc := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 500, ViewportSize: 100}, 0)
+	check("AddScroll")
+	m.SetScrollBounds(sc, 0, 400, 100)
+	check("SetScrollBounds idle")
+	m.ApplyScroll(sc, -10, platform.ScrollPhaseBegan, true, 0.008, nil)
+	check("ApplyScroll began")
+	m.ApplyScroll(sc, -5, platform.ScrollPhaseChanged, true, 0.008, nil)
+	check("ApplyScroll changed")
+	m.SetScrollBounds(sc, 0, 300, 100)
+	check("SetScrollBounds active")
+	m.ApplyScroll(sc, 0, platform.ScrollPhaseEnded, true, 0.008, nil)
+	check("ApplyScroll ended overscroll bounce")
+	m.SetScrollOffset(sc, 0)
+	check("SetScrollOffset snap")
+	m.ApplyScroll(sc, 50, platform.ScrollPhaseNone, false, 0.016, nil)
+	check("ApplyScroll discrete")
+
+	// Steppers: self-remove + return false.
+	var selfID StepperID
+	selfID = m.AddStepper(func(_, _ time.Duration) bool {
+		m.RemoveStepper(selfID)
+		return true
+	})
+	check("AddStepper self-remove")
+	m.AddStepper(func(_, _ time.Duration) bool { return false })
+	check("AddStepper one-shot")
+	keepID := m.AddStepper(func(_, _ time.Duration) bool { return true })
+	check("AddStepper persistent")
+
+	// Step through settling & OnSettle re-entrancy.
+	sChain := m.AddSpring(SpringSnappy, 0, 10, func() {
+		m.AddSpring(SpringGentle, 0, 20, nil)
+	})
+	_ = sChain
+	check("AddSpring chain")
+
+	now := time.Duration(0)
+	for i := range 250 {
+		now += 8 * time.Millisecond
+		act, _ := m.Step(now, false)
+		check("after Step")
+		if i == 5 {
+			m.RemoveStepper(keepID)
+			check("after RemoveStepper")
+		}
+		if act == 0 {
+			break
+		}
+	}
+	if m.ActiveCount() != 0 {
+		t.Fatalf("expected all finite tracks settled, got ActiveCount=%d", m.ActiveCount())
+	}
+
+	m.Release(sAct)
+	m.Release(twAct)
+	m.Release(sc)
+	check("after Release")
+	m.AddSpring(SpringSnappy, 0, 100, nil)
+	m.Reset()
+	check("after Reset")
+}
+
 func BenchmarkMotion100Springs(b *testing.B) {
 	m := NewManager()
 	ids := make([]TrackID, 100)

@@ -89,6 +89,12 @@ func (m *Manager) AddTween(spec TweenSpec, from, to float32, onSettle func()) Tr
 		value:    initVal,
 		onSettle: onSettle,
 	}
+	if active {
+		m.activeCount++
+	} else {
+		m.snapSeq++
+	}
+	m.mutateSeq++
 	return TrackID{Kind: TrackTween, Gen: gen, Slot: slotIdx}
 }
 
@@ -101,6 +107,7 @@ func (m *Manager) RetargetTween(id TrackID, spec TweenSpec, newTo float32, onSet
 	if !tw.alive || tw.gen != id.Gen {
 		return false
 	}
+	wasActive := tw.active
 	tw.spec = spec
 	if tw.spec.Duration < 0 {
 		tw.spec.Duration = 0
@@ -118,8 +125,14 @@ func (m *Manager) RetargetTween(id TrackID, spec TweenSpec, newTo float32, onSet
 		tw.onSettle = onSettle
 	}
 	if tw.spec.Duration == 0 && tw.spec.Delay == 0 && tw.spec.Repeat >= 0 {
+		if tw.value != tw.to {
+			m.snapSeq++
+		}
 		tw.value = tw.to
 		tw.active = false
+		if wasActive {
+			m.activeCount--
+		}
 		if tw.onSettle != nil {
 			fn := tw.onSettle
 			tw.onSettle = nil
@@ -127,7 +140,11 @@ func (m *Manager) RetargetTween(id TrackID, spec TweenSpec, newTo float32, onSet
 		}
 	} else {
 		tw.active = true
+		if !wasActive {
+			m.activeCount++
+		}
 	}
+	m.mutateSeq++
 	return true
 }
 
@@ -140,6 +157,10 @@ func (m *Manager) ReleaseTween(id TrackID) bool {
 	if !tw.alive || tw.gen != id.Gen {
 		return false
 	}
+	if tw.active {
+		m.activeCount--
+	}
+	m.mutateSeq++
 	gen := tw.gen
 	*tw = tweenSlot{gen: gen}
 	m.freeTweens = append(m.freeTweens, id.Slot)

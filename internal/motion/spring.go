@@ -114,14 +114,18 @@ func (m *Manager) AddSpring(spec SpringSpec, initial, target float32, onSettle f
 		target:   targF,
 		onSettle: onSettle,
 	}
-	if !active {
+	if active {
+		m.activeCount++
+	} else {
 		s.value = targF
 		s.velocity = 0
+		m.snapSeq++
 		if onSettle != nil {
 			s.onSettle = nil
 			m.pending = append(m.pending, settleTask{fn: onSettle})
 		}
 	}
+	m.mutateSeq++
 	return TrackID{Kind: TrackSpring, Gen: gen, Slot: slotIdx}
 }
 
@@ -173,8 +177,20 @@ func (m *Manager) SetSpringTarget(id TrackID, target float32, spec *SpringSpec, 
 	if onSettle != nil {
 		s.onSettle = onSettle
 	}
+	wasActive := s.active
 	s.active = math.Abs(s.target-s.value) > s.spec.SettleEps || math.Abs(s.velocity) > s.spec.VelocityEps
+	if s.active != wasActive {
+		if s.active {
+			m.activeCount++
+		} else {
+			m.activeCount--
+		}
+	}
+	m.mutateSeq++
 	if !s.active {
+		if s.value != s.target {
+			m.snapSeq++
+		}
 		s.value = s.target
 		s.velocity = 0
 		if s.onSettle != nil {
@@ -195,8 +211,13 @@ func (m *Manager) SetSpringValue(id TrackID, value float32) bool {
 	if !s.alive || s.gen != id.Gen {
 		return false
 	}
+	if s.active {
+		m.activeCount--
+	}
 	v := sanitizeFloat64(float64(value))
 	s.value, s.start, s.target, s.velocity, s.active, s.onSettle = v, v, v, 0, false, nil
+	m.mutateSeq++
+	m.snapSeq++
 	return true
 }
 
@@ -209,6 +230,10 @@ func (m *Manager) ReleaseSpring(id TrackID) bool {
 	if !s.alive || s.gen != id.Gen {
 		return false
 	}
+	if s.active {
+		m.activeCount--
+	}
+	m.mutateSeq++
 	gen := s.gen
 	*s = springSlot{gen: gen}
 	m.freeSprings = append(m.freeSprings, id.Slot)

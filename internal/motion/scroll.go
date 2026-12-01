@@ -90,6 +90,8 @@ func (m *Manager) AddScroll(spec ScrollSpec, initialOffset float32) TrackID {
 		offset: off,
 		target: off,
 	}
+	m.mutateSeq++
+	m.snapSeq++
 	return TrackID{Kind: TrackScroll, Gen: gen, Slot: slotIdx}
 }
 
@@ -102,6 +104,7 @@ func (m *Manager) SetScrollBounds(id TrackID, minOff, maxOff, viewportSize float
 	if !sc.alive || sc.gen != id.Gen {
 		return false
 	}
+	wasActive := sc.active
 	sc.spec.MinOffset = sanitizeFloat32(minOff)
 	sc.spec.MaxOffset = sanitizeFloat32(maxOff)
 	if sc.spec.MaxOffset < sc.spec.MinOffset {
@@ -120,6 +123,9 @@ func (m *Manager) SetScrollBounds(id TrackID, minOff, maxOff, viewportSize float
 	}
 	if !sc.dragging && !sc.active {
 		clamped := min(max(sc.offset, minO), maxO)
+		if clamped != sc.offset {
+			m.snapSeq++
+		}
 		sc.offset = clamped
 		sc.target = clamped
 	} else {
@@ -128,6 +134,14 @@ func (m *Manager) SetScrollBounds(id TrackID, minOff, maxOff, viewportSize float
 		}
 		sc.active = true
 	}
+	if sc.active != wasActive {
+		if sc.active {
+			m.activeCount++
+		} else {
+			m.activeCount--
+		}
+	}
+	m.mutateSeq++
 	return true
 }
 
@@ -141,6 +155,8 @@ func (m *Manager) ApplyScroll(id TrackID, delta float32, phase platform.ScrollPh
 	if !sc.alive || sc.gen != id.Gen {
 		return false
 	}
+	wasActive := sc.active
+	prevOff := sc.offset
 	if onSettle != nil {
 		sc.onSettle = onSettle
 	}
@@ -155,46 +171,56 @@ func (m *Manager) ApplyScroll(id TrackID, delta float32, phase platform.ScrollPh
 			sc.offset = min(max(sc.offset, float64(sc.spec.MinOffset)), float64(sc.spec.MaxOffset))
 		}
 		sc.armCoastOrBounce()
-		return true
-	}
-
-	switch phase {
-	case platform.ScrollPhaseMayBegin:
-		sc.dragging = true
-		sc.bouncing = false
-		sc.velocity = 0
-		sc.hasSnap = false
-	case platform.ScrollPhaseBegan:
-		sc.dragging = true
-		sc.bouncing = false
-		sc.velocity = 0
-		sc.hasSnap = false
-		sc.applyDirectDelta(d, dtSec)
-	case platform.ScrollPhaseChanged:
-		sc.dragging = true
-		sc.bouncing = false
-		sc.hasSnap = false
-		sc.applyDirectDelta(d, dtSec)
-	case platform.ScrollPhaseEnded:
-		sc.dragging = false
-		sc.bouncing = false
-		if d == 0 && (dtSec <= 0 || dtSec > 0.05) {
+	} else {
+		switch phase {
+		case platform.ScrollPhaseMayBegin:
+			sc.dragging = true
+			sc.bouncing = false
 			sc.velocity = 0
-		} else {
+			sc.hasSnap = false
+		case platform.ScrollPhaseBegan:
+			sc.dragging = true
+			sc.bouncing = false
+			sc.velocity = 0
+			sc.hasSnap = false
 			sc.applyDirectDelta(d, dtSec)
+		case platform.ScrollPhaseChanged:
+			sc.dragging = true
+			sc.bouncing = false
+			sc.hasSnap = false
+			sc.applyDirectDelta(d, dtSec)
+		case platform.ScrollPhaseEnded:
+			sc.dragging = false
+			sc.bouncing = false
+			if d == 0 && (dtSec <= 0 || dtSec > 0.05) {
+				sc.velocity = 0
+			} else {
+				sc.applyDirectDelta(d, dtSec)
+			}
+			sc.armCoastOrBounce()
+		case platform.ScrollPhaseCancelled:
+			sc.dragging = false
+			sc.bouncing = false
+			sc.velocity = 0
+			sc.armCoastOrBounce()
+		default:
+			sc.dragging = false
+			sc.bouncing = false
+			sc.applyDirectDelta(d, dtSec)
+			sc.armCoastOrBounce()
 		}
-		sc.armCoastOrBounce()
-	case platform.ScrollPhaseCancelled:
-		sc.dragging = false
-		sc.bouncing = false
-		sc.velocity = 0
-		sc.armCoastOrBounce()
-	default:
-		sc.dragging = false
-		sc.bouncing = false
-		sc.applyDirectDelta(d, dtSec)
-		sc.armCoastOrBounce()
 	}
+	if sc.active != wasActive {
+		if sc.active {
+			m.activeCount++
+		} else {
+			m.activeCount--
+		}
+	}
+	if !sc.active && sc.offset != prevOff {
+		m.snapSeq++
+	}
+	m.mutateSeq++
 	return true
 }
 
@@ -207,8 +233,13 @@ func (m *Manager) SetScrollOffset(id TrackID, offset float32) bool {
 	if !sc.alive || sc.gen != id.Gen {
 		return false
 	}
+	if sc.active {
+		m.activeCount--
+	}
 	off := min(max(sanitizeFloat64(float64(offset)), float64(sc.spec.MinOffset)), float64(sc.spec.MaxOffset))
 	sc.offset, sc.target, sc.velocity, sc.dragging, sc.bouncing, sc.hasSnap, sc.active, sc.onSettle = off, off, 0, false, false, false, false, nil
+	m.mutateSeq++
+	m.snapSeq++
 	return true
 }
 
@@ -221,6 +252,10 @@ func (m *Manager) ReleaseScroll(id TrackID) bool {
 	if !sc.alive || sc.gen != id.Gen {
 		return false
 	}
+	if sc.active {
+		m.activeCount--
+	}
+	m.mutateSeq++
 	gen := sc.gen
 	*sc = scrollSlot{gen: gen}
 	m.freeScrolls = append(m.freeScrolls, id.Slot)

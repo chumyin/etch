@@ -277,6 +277,30 @@ func (t *LayerTable) SetInMotion(id LayerID, inMotion bool) bool {
 	return true
 }
 
+// SetDynamic updates transform, scalar opacity, and LayerInMotion in one slot lookup and one version bump.
+func (t *LayerTable) SetDynamic(id LayerID, tr Transform2D, opacity float32, inMotion bool) (changed, ok bool) {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false, false
+	}
+	slot := &t.slots[id]
+	nextFlags := slot.desc.Flags
+	if inMotion {
+		nextFlags |= LayerInMotion
+	} else {
+		nextFlags &^= LayerInMotion
+	}
+	if slot.desc.Transform == tr && slot.desc.Opacity == opacity && nextFlags == slot.desc.Flags {
+		return false, true
+	}
+	slot.desc.Transform = tr
+	slot.desc.Opacity = opacity
+	slot.desc.Flags = nextFlags
+	slot.dirty = true
+	t.dirty = true
+	t.version++
+	return true, true
+}
+
 // SetClip updates clip bounds and radii on id.
 func (t *LayerTable) SetClip(id LayerID, flags LayerFlags, bounds platform.RectF, radii [4]float32, maskSlot uint16) bool {
 	if int(id) >= len(t.slots) || !t.slots[id].alive {
