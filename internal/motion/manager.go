@@ -131,6 +131,14 @@ func (m *Manager) ActiveCount() int {
 	return m.activeCount
 }
 
+// PendingSettleCount reports how many deferred OnSettle callbacks await delivery.
+func (m *Manager) PendingSettleCount() int {
+	if m == nil {
+		return 0
+	}
+	return len(m.pending)
+}
+
 func (m *Manager) recountActive() int {
 	if m == nil {
 		return 0
@@ -302,6 +310,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 	dtSec := dt.Seconds()
 
 	m.stepGen++
+	anySettled := false
 
 	for i := 1; i < len(m.springs); i++ {
 		s := &m.springs[i]
@@ -313,6 +322,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		}
 		if !s.active {
 			m.activeCount--
+			anySettled = true
 			if s.onSettle != nil {
 				fn := s.onSettle
 				s.onSettle = nil
@@ -331,6 +341,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		}
 		if !tw.active {
 			m.activeCount--
+			anySettled = true
 			if tw.onSettle != nil {
 				fn := tw.onSettle
 				tw.onSettle = nil
@@ -349,12 +360,18 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		}
 		if !sc.active {
 			m.activeCount--
+			anySettled = true
 			if sc.onSettle != nil {
 				fn := sc.onSettle
 				sc.onSettle = nil
 				m.pending = append(m.pending, settleTask{fn: fn})
 			}
 		}
+	}
+
+	if anySettled {
+		m.snapSeq++
+		m.mutateSeq++
 	}
 
 	// Evaluate Tier-3 steppers (limit loop to initial len to keep newly added steppers next frame).

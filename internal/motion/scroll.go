@@ -224,6 +224,47 @@ func (m *Manager) ApplyScroll(id TrackID, delta float32, phase platform.ScrollPh
 	return true
 }
 
+// AnimateScrollTo smoothly springs scroll track id to clamped target offset,
+// invoking optional onSettle when reached (or snapping immediately when already
+// within settle epsilon or under ReducedMotion on Step).
+func (m *Manager) AnimateScrollTo(id TrackID, target float32, onSettle func()) bool {
+	if m == nil || id.Kind != TrackScroll || int(id.Slot) >= len(m.scrolls) {
+		return false
+	}
+	sc := &m.scrolls[id.Slot]
+	if !sc.alive || sc.gen != id.Gen {
+		return false
+	}
+	targ := min(max(sanitizeFloat64(float64(target)), float64(sc.spec.MinOffset)), float64(sc.spec.MaxOffset))
+	if math.Abs(sc.offset-targ) <= 0.1 && math.Abs(sc.velocity) <= 0.5 {
+		if sc.active {
+			m.activeCount--
+		}
+		sc.offset, sc.target, sc.velocity = targ, targ, 0
+		sc.dragging, sc.bouncing, sc.hasSnap, sc.active, sc.onSettle = false, false, false, false, nil
+		if onSettle != nil {
+			m.pending = append(m.pending, settleTask{fn: onSettle})
+		}
+		m.snapSeq++
+		m.mutateSeq++
+		return true
+	}
+	wasActive := sc.active
+	sc.target = targ
+	sc.dragging = false
+	sc.bouncing = true
+	sc.hasSnap = true
+	sc.active = true
+	if onSettle != nil {
+		sc.onSettle = onSettle
+	}
+	if !wasActive {
+		m.activeCount++
+	}
+	m.mutateSeq++
+	return true
+}
+
 // SetScrollOffset snaps id directly to offset with zero velocity.
 func (m *Manager) SetScrollOffset(id TrackID, offset float32) bool {
 	if m == nil || id.Kind != TrackScroll || int(id.Slot) >= len(m.scrolls) {
@@ -391,10 +432,10 @@ func (sc *scrollSlot) step(dt float64, reducedMotion bool) bool {
 	prev := sc.offset
 	if sc.bouncing || sc.offset < minO || sc.offset > maxO || (sc.hasSnap && math.Abs(sc.velocity) < 40) {
 		targ := min(max(sc.target, minO), maxO)
-		if sc.offset < minO {
+		if sc.offset < minO && (!sc.hasSnap || targ < minO) {
 			targ = minO
 			sc.bouncing = true
-		} else if sc.offset > maxO {
+		} else if sc.offset > maxO && (!sc.hasSnap || targ > maxO) {
 			targ = maxO
 			sc.bouncing = true
 		}

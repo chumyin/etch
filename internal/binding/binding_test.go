@@ -463,3 +463,101 @@ func BenchmarkBindingFlush1000Sparse1Active(b *testing.B) {
 		}
 	}
 }
+
+func TestReduceMotionSettlePropagatesAndBindingLifecycleHardening(t *testing.T) {
+	tbl := NewTable()
+	mot := motion.NewManager()
+	sc := scene.NewScene(nil)
+
+	tBase := tbl.AddColorToken(PremulRGBA(1, 0, 0, 1))
+	pid, _ := sc.Params().Alloc(scene.ParamEntry{})
+	opTr := mot.AddTween(motion.TweenSpec{Duration: 120 * time.Millisecond}, 1, 1, nil)
+	mot.Step(10*time.Millisecond, false)
+	cb := tbl.AddColorBinding(ColorBindingSpec{Target: pid, Base: tBase, OpacityMotion: opTr})
+
+	lid, _ := sc.Layers().Alloc(scene.LayerDesc{Flags: scene.LayerVisible, Opacity: 1})
+	tx := mot.AddSpring(motion.SpringSnappy, 0, 0, nil)
+	mot.Step(20*time.Millisecond, false)
+	lb := tbl.AddLayerBinding(LayerBindingSpec{
+		Target:      lid,
+		BaseOpacity: 1,
+		TranslateX:  tx,
+		HasClip:     true,
+		ClipFlags:   scene.LayerClipRect,
+		BaseClip:    platform.RectF{X: 0, Y: 0, W: 100, H: 100},
+	})
+	tbl.AddLink(LinkSpec{
+		Motion:     tx,
+		TargetKind: LinkLayerDX,
+		LayerBind:  lb,
+		InMin:      0,
+		InMax:      100,
+		OutMin:     0,
+		OutMax:     10,
+	})
+	tbl.Flush(sc, mot, 20*time.Millisecond)
+
+	// Retarget settled tracks, then Step with reducedMotion=true BEFORE Flush: final values must still flush!
+	mot.SetSpringTarget(tx, 100, nil, nil)
+	mot.RetargetTween(opTr, motion.TweenSpec{Duration: 120 * time.Millisecond}, 0.25, nil)
+	mot.Step(40*time.Millisecond, true)
+	pChg, _, lChg := tbl.Flush(sc, mot, 40*time.Millisecond)
+	if !pChg || !lChg {
+		t.Fatalf("expected reducedMotion single-step settle to flush bindings: pChg=%v lChg=%v", pChg, lChg)
+	}
+	entry, _ := sc.Params().Get(pid)
+	if math.Abs(float64(entry.Color[3]-0.25)) > 1e-3 {
+		t.Fatalf("expected settled Color alpha 0.25, got %v", entry.Color[3])
+	}
+	ld, _ := sc.Layers().Get(lid)
+	if math.Abs(float64(ld.Transform[4]-110)) > 1e-3 {
+		t.Fatalf("expected settled Layer Transform[4]=110 (100+10 link), got %v", ld.Transform[4])
+	}
+
+	// In-place SetLayerClip and SetBrushGeometry preserve Links and flush updates.
+	if !tbl.SetLayerClip(lb, true, scene.LayerClipRounded, platform.RectF{X: 4, Y: 5, W: 80, H: 60}, [4]float32{6, 6, 6, 6}, 0) {
+		t.Fatal("SetLayerClip failed")
+	}
+	bid, _ := sc.Brushes().Alloc(scene.BrushGPU{})
+	bb := tbl.AddBrushBinding(BrushBindingSpec{Target: bid, Kind: scene.BrushLinearGradient, StartBase: tBase, EndBase: tBase})
+	if !tbl.SetBrushGeometry(bb, [2]float32{1, 2}, [2]float32{30, 40}, [2]float32{0.1, 0.9}) {
+		t.Fatal("SetBrushGeometry failed")
+	}
+	_, bChg, lClipChg := tbl.Flush(sc, mot, 50*time.Millisecond)
+	if !bChg || !lClipChg {
+		t.Fatalf("expected SetLayerClip/SetBrushGeometry flush changes: bChg=%v lChg=%v", bChg, lClipChg)
+	}
+	ld, _ = sc.Layers().Get(lid)
+	if ld.ClipBounds.W != 80 || ld.Flags&scene.LayerClipRounded == 0 {
+		t.Fatalf("unexpected updated layer clip: %+v", ld)
+	}
+
+	// Deduplicated WatchToken/WatchLook and UnwatchToken/UnwatchLook.
+	tbl.WatchToken(tBase, 11)
+	tbl.WatchToken(tBase, 11)
+	if len(tbl.tokens[tBase].scopeDeps) != 1 {
+		t.Fatalf("expected deduplicated WatchToken scopeDeps, got %v", tbl.tokens[tBase].scopeDeps)
+	}
+	tbl.UnwatchToken(tBase, 11)
+	if len(tbl.tokens[tBase].scopeDeps) != 0 {
+		t.Fatalf("expected empty scopeDeps after UnwatchToken, got %v", tbl.tokens[tBase].scopeDeps)
+	}
+
+	// Generational LookID rejects stale ID after FreeLook + AddLook reuses slot.
+	look1 := tbl.AddLook(DefaultLookSpec)
+	tbl.WatchLook(look1, 13)
+	tbl.WatchLook(look1, 13)
+	tbl.UnwatchLook(look1, 13)
+	tbl.FreeLook(mot, look1)
+	look2 := tbl.AddLook(DefaultLookSpec)
+	if look1 == look2 {
+		t.Fatalf("expected distinct generational LookID on slot reuse: %d", look1)
+	}
+	if tbl.SetLookFlag(mot, look1, LookHovered, true) {
+		t.Fatal("stale LookID look1 unexpectedly mutated look2")
+	}
+	if tbl.LookFlagsOf(look2) != 0 {
+		t.Fatal("look2 contaminated by stale LookID")
+	}
+	tbl.FreeColorBinding(cb)
+}

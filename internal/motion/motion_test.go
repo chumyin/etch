@@ -346,6 +346,59 @@ func TestMotionActiveCountInvariant(t *testing.T) {
 	check("after Reset")
 }
 
+func TestMotionReduceMotionSnapSeqPendingSettleAndAnimateScrollTo(t *testing.T) {
+	m := NewManager()
+	settledSp := false
+	sp := m.AddSpring(SpringSnappy, 10, 10, func() { settledSp = true })
+	if m.PendingSettleCount() != 1 {
+		t.Fatalf("expected PendingSettleCount()=1 for immediate-settle spring, got %d", m.PendingSettleCount())
+	}
+	snap0 := m.SnapSeq()
+	m.Step(time.Millisecond, false)
+	if !settledSp || m.PendingSettleCount() != 0 {
+		t.Fatalf("expected Step to drain immediate-settle callback, settled=%v pending=%d", settledSp, m.PendingSettleCount())
+	}
+
+	// Retarget settled spring and step under reducedMotion: snapSeq must increment even though Step settled in 1 step.
+	m.SetSpringTarget(sp, 80, nil, nil)
+	snapBefore := m.SnapSeq()
+	act, chg := m.Step(20*time.Millisecond, true)
+	if act != 0 || !chg {
+		t.Fatalf("expected reducedMotion single-step settle: act=%d chg=%v", act, chg)
+	}
+	if m.SnapSeq() <= snapBefore {
+		t.Fatalf("expected SnapSeq increment on Step settle: %d -> %d (snap0=%d)", snapBefore, m.SnapSeq(), snap0)
+	}
+
+	// AnimateScrollTo smooth scroll + ReduceMotion snap + onSettle callback.
+	sc := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 400}, 0)
+	var scSettled bool
+	if !m.AnimateScrollTo(sc, 320, func() { scSettled = true }) {
+		t.Fatal("AnimateScrollTo returned false")
+	}
+	m.Step(40*time.Millisecond, false)
+	v, _ := m.Value(sc)
+	if v <= 0 || v >= 320 {
+		t.Fatalf("expected smooth scroll progress between 0 and 320, got %v", v)
+	}
+	m.Step(60*time.Millisecond, true)
+	v, _ = m.Value(sc)
+	if v != 320 || !scSettled {
+		t.Fatalf("expected reducedMotion AnimateScrollTo snap to 320 and settle callback, v=%v settled=%v", v, scSettled)
+	}
+
+	// Calling AnimateScrollTo when already at target schedules immediate onSettle in PendingSettleCount().
+	var atTarget bool
+	m.AnimateScrollTo(sc, 320, func() { atTarget = true })
+	if m.PendingSettleCount() != 1 {
+		t.Fatalf("expected PendingSettleCount=1 at target, got %d", m.PendingSettleCount())
+	}
+	m.Step(80*time.Millisecond, false)
+	if !atTarget {
+		t.Fatal("expected immediate-at-target onSettle to fire on next Step")
+	}
+}
+
 func BenchmarkMotion100Springs(b *testing.B) {
 	m := NewManager()
 	ids := make([]TrackID, 100)

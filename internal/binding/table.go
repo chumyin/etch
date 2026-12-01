@@ -10,7 +10,22 @@ import (
 	"github.com/ekesti/etch/internal/scene"
 )
 
-// Dense handle types (0 is unset/invalid).
+const (
+	lookIndexBits = 20
+	lookIndexMask = (1 << lookIndexBits) - 1
+	lookGenMask   = (1 << (32 - lookIndexBits)) - 1 // 12 bits: 1..4095
+)
+
+func makeLookID(idx, gen uint32) LookID {
+	g := gen & lookGenMask
+	if g == 0 {
+		g = 1
+	}
+	return LookID((g << lookIndexBits) | (idx & lookIndexMask))
+}
+
+// Dense handle types (0 is unset/invalid). LookID packs a 12-bit generation
+// and 20-bit slot index so freed Look slots never alias active handles.
 type (
 	TokenID        uint32
 	LookID         uint32
@@ -326,7 +341,7 @@ type Table struct {
 	links  []linkSlot
 
 	freeTokens  []TokenID
-	freeLooks   []LookID
+	freeLooks   []uint32
 	freeColors  []ColorBindingID
 	freeBrushes []BrushBindingID
 	freeLayers  []LayerBindingID
@@ -336,7 +351,7 @@ type Table struct {
 	dirtyBrushes      []BrushBindingID
 	dirtyLayers       []LayerBindingID
 	dirtyLinks        []LinkID
-	activeLooks       []LookID
+	activeLooks       []uint32
 	motionColors      []ColorBindingID
 	trackColors       []ColorBindingID
 	motionLayers      []LayerBindingID
@@ -515,12 +530,36 @@ func (t *Table) SetTokenColor(tok TokenID, premulRGBA [4]float32) bool {
 	return true
 }
 
+func (t *Table) lookSlotFor(id LookID) (uint32, *lookSlot) {
+	if id == 0 {
+		return 0, nil
+	}
+	idx := uint32(id) & lookIndexMask
+	gen := (uint32(id) >> lookIndexBits) & lookGenMask
+	if idx == 0 || int(idx) >= len(t.looks) {
+		return 0, nil
+	}
+	l := &t.looks[idx]
+	if !l.alive || l.gen != gen {
+		return 0, nil
+	}
+	return idx, l
+}
+
 // WatchToken subscribes scopeID to dirty notifications when tok changes.
 func (t *Table) WatchToken(tok TokenID, scopeID uint32) {
 	if tok == 0 || int(tok) >= len(t.tokens) || !t.tokens[tok].alive {
 		return
 	}
-	t.tokens[tok].scopeDeps = append(t.tokens[tok].scopeDeps, scopeID)
+	t.tokens[tok].scopeDeps = appendUniqueID(t.tokens[tok].scopeDeps, scopeID)
+}
+
+// UnwatchToken unsubscribes scopeID from tok dirty notifications.
+func (t *Table) UnwatchToken(tok TokenID, scopeID uint32) {
+	if tok == 0 || int(tok) >= len(t.tokens) || !t.tokens[tok].alive {
+		return
+	}
+	t.tokens[tok].scopeDeps = swapRemoveID(t.tokens[tok].scopeDeps, scopeID)
 }
 
 // AddLook creates an interactive Look state handle.
@@ -528,28 +567,28 @@ func (t *Table) AddLook(spec LookSpec) LookID {
 	if spec.HoverIn.Stiffness == 0 {
 		spec = DefaultLookSpec
 	}
-	var id LookID
+	var idx uint32
 	if n := len(t.freeLooks); n > 0 {
-		id = t.freeLooks[n-1]
+		idx = t.freeLooks[n-1]
 		t.freeLooks = t.freeLooks[:n-1]
 	} else {
-		id = LookID(len(t.looks))
+		idx = uint32(len(t.looks))
 		t.looks = append(t.looks, lookSlot{})
 	}
-	gen := t.looks[id].gen + 1
+	gen := (t.looks[idx].gen + 1) & lookGenMask
 	if gen == 0 {
 		gen = 1
 	}
-	t.looks[id] = lookSlot{alive: true, gen: gen, spec: spec}
-	return id
+	t.looks[idx] = lookSlot{alive: true, gen: gen, spec: spec}
+	return makeLookID(idx, gen)
 }
 
 // FreeLook releases id, frees its motion tracks in mot (if non-nil), and marks dependents dirty.
 func (t *Table) FreeLook(mot *motion.Manager, id LookID) {
-	if id == 0 || int(id) >= len(t.looks) || !t.looks[id].alive {
+	idx, l := t.lookSlotFor(id)
+	if l == nil {
 		return
 	}
-	l := &t.looks[id]
 	if mot != nil {
 		for ch := range 4 {
 			if l.tracks[ch].IsValid() {
@@ -558,33 +597,39 @@ func (t *Table) FreeLook(mot *motion.Manager, id LookID) {
 		}
 	}
 	if l.inActiveList {
-		t.activeLooks = swapRemoveID(t.activeLooks, id)
+		t.activeLooks = swapRemoveID(t.activeLooks, idx)
 	}
-	t.markLookDepsDirty(id)
+	t.markLookDepsDirty(idx)
 	for _, scID := range l.scopeDeps {
 		t.Scopes.Mark(scID)
 	}
 	gen := l.gen
 	*l = lookSlot{gen: gen}
-	t.freeLooks = append(t.freeLooks, id)
+	t.freeLooks = append(t.freeLooks, idx)
 }
 
 // WatchLook subscribes scopeID to structural change notifications when look's boolean flags flip.
 func (t *Table) WatchLook(look LookID, scopeID uint32) {
-	if look == 0 || int(look) >= len(t.looks) || !t.looks[look].alive {
-		return
+	if _, l := t.lookSlotFor(look); l != nil {
+		l.scopeDeps = appendUniqueID(l.scopeDeps, scopeID)
 	}
-	t.looks[look].scopeDeps = append(t.looks[look].scopeDeps, scopeID)
+}
+
+// UnwatchLook unsubscribes scopeID from look flag-change notifications.
+func (t *Table) UnwatchLook(look LookID, scopeID uint32) {
+	if _, l := t.lookSlotFor(look); l != nil {
+		l.scopeDeps = swapRemoveID(l.scopeDeps, scopeID)
+	}
 }
 
 // SetLookFlag toggles a LookFlags bit (Hovered/Pressed/Focused/Disabled), launching
 // or retargeting its underlying motion tracks in mot (or snapping when mot == nil).
 // Reports true when the flag actually changed.
 func (t *Table) SetLookFlag(mot *motion.Manager, id LookID, flag LookFlags, on bool) bool {
-	if id == 0 || int(id) >= len(t.looks) || !t.looks[id].alive {
+	idx, l := t.lookSlotFor(id)
+	if l == nil {
 		return false
 	}
-	l := &t.looks[id]
 	var nextFlags LookFlags
 	if on {
 		nextFlags = l.flags | flag
@@ -631,22 +676,22 @@ func (t *Table) SetLookFlag(mot *motion.Manager, id LookID, flag LookFlags, on b
 
 	if mot != nil && !l.inActiveList {
 		l.inActiveList = true
-		t.activeLooks = append(t.activeLooks, id)
+		t.activeLooks = append(t.activeLooks, idx)
 	}
-	t.markLookDepsDirty(id)
+	t.markLookDepsDirty(idx)
 	return true
 }
 
 // LookFlagsOf returns the current flags on id.
 func (t *Table) LookFlagsOf(id LookID) LookFlags {
-	if id == 0 || int(id) >= len(t.looks) || !t.looks[id].alive {
-		return 0
+	if _, l := t.lookSlotFor(id); l != nil {
+		return l.flags
 	}
-	return t.looks[id].flags
+	return 0
 }
 
-func (t *Table) markLookDepsDirty(id LookID) {
-	l := &t.looks[id]
+func (t *Table) markLookDepsDirty(idx uint32) {
+	l := &t.looks[idx]
 	for _, cid := range l.colorDeps {
 		t.markColorDirty(cid)
 	}
@@ -701,8 +746,8 @@ func (t *Table) AddColorBinding(spec ColorBindingSpec) ColorBindingID {
 			t.tokens[tok].colorDeps = appendUniqueID(t.tokens[tok].colorDeps, id)
 		}
 	}
-	if spec.Look != 0 && int(spec.Look) < len(t.looks) && t.looks[spec.Look].alive {
-		t.looks[spec.Look].colorDeps = appendUniqueID(t.looks[spec.Look].colorDeps, id)
+	if _, l := t.lookSlotFor(spec.Look); l != nil {
+		l.colorDeps = appendUniqueID(l.colorDeps, id)
 	}
 	if spec.OpacityMotion.IsValid() {
 		t.trackColors = append(t.trackColors, id)
@@ -722,8 +767,8 @@ func (t *Table) FreeColorBinding(id ColorBindingID) {
 			t.tokens[tok].colorDeps = swapRemoveID(t.tokens[tok].colorDeps, id)
 		}
 	}
-	if cb.spec.Look != 0 && int(cb.spec.Look) < len(t.looks) && t.looks[cb.spec.Look].alive {
-		t.looks[cb.spec.Look].colorDeps = swapRemoveID(t.looks[cb.spec.Look].colorDeps, id)
+	if _, l := t.lookSlotFor(cb.spec.Look); l != nil {
+		l.colorDeps = swapRemoveID(l.colorDeps, id)
 	}
 	if cb.spec.OpacityMotion.IsValid() {
 		t.trackColors = swapRemoveID(t.trackColors, id)
@@ -764,11 +809,25 @@ func (t *Table) AddBrushBinding(spec BrushBindingSpec) BrushBindingID {
 			t.tokens[tok].brushDeps = appendUniqueID(t.tokens[tok].brushDeps, id)
 		}
 	}
-	if spec.Look != 0 && int(spec.Look) < len(t.looks) && t.looks[spec.Look].alive {
-		t.looks[spec.Look].brushDeps = appendUniqueID(t.looks[spec.Look].brushDeps, id)
+	if _, l := t.lookSlotFor(spec.Look); l != nil {
+		l.brushDeps = appendUniqueID(l.brushDeps, id)
 	}
 	t.markBrushDirty(id)
 	return id
+}
+
+// SetBrushGeometry updates P0, P1, and Stops of BrushBinding id in place while preserving slot gen.
+func (t *Table) SetBrushGeometry(id BrushBindingID, p0, p1, stops [2]float32) bool {
+	if id == 0 || int(id) >= len(t.brushes) || !t.brushes[id].alive {
+		return false
+	}
+	s := &t.brushes[id].spec
+	if s.P0 == p0 && s.P1 == p1 && s.Stops == stops {
+		return true
+	}
+	s.P0, s.P1, s.Stops = p0, p1, stops
+	t.markBrushDirty(id)
+	return true
 }
 
 // FreeBrushBinding releases id and removes reverse dependencies.
@@ -785,8 +844,8 @@ func (t *Table) FreeBrushBinding(id BrushBindingID) {
 			t.tokens[tok].brushDeps = swapRemoveID(t.tokens[tok].brushDeps, id)
 		}
 	}
-	if bb.spec.Look != 0 && int(bb.spec.Look) < len(t.looks) && t.looks[bb.spec.Look].alive {
-		t.looks[bb.spec.Look].brushDeps = swapRemoveID(t.looks[bb.spec.Look].brushDeps, id)
+	if _, l := t.lookSlotFor(bb.spec.Look); l != nil {
+		l.brushDeps = swapRemoveID(l.brushDeps, id)
 	}
 	gen := bb.gen
 	*bb = brushBindSlot{gen: gen}
@@ -818,14 +877,29 @@ func (t *Table) AddLayerBinding(spec LayerBindingSpec) LayerBindingID {
 		spec.ScaleX.IsValid() || spec.ScaleY.IsValid() ||
 		spec.Rotation.IsValid() || spec.Opacity.IsValid()
 	t.layers[id] = layerBindSlot{alive: true, gen: gen, hasMotionTracks: hasTracks, spec: spec}
-	if spec.Look != 0 && int(spec.Look) < len(t.looks) && t.looks[spec.Look].alive {
-		t.looks[spec.Look].layerDeps = appendUniqueID(t.looks[spec.Look].layerDeps, id)
+	if _, l := t.lookSlotFor(spec.Look); l != nil {
+		l.layerDeps = appendUniqueID(l.layerDeps, id)
 	}
 	if hasTracks {
 		t.trackLayers = append(t.trackLayers, id)
 	}
 	t.markLayerDirty(id)
 	return id
+}
+
+// SetLayerClip updates the clip configuration of LayerBinding id in place while
+// preserving slot generation and live Links targeting id.
+func (t *Table) SetLayerClip(id LayerBindingID, hasClip bool, flags scene.LayerFlags, bounds platform.RectF, radii [4]float32, maskSlot uint16) bool {
+	if id == 0 || int(id) >= len(t.layers) || !t.layers[id].alive {
+		return false
+	}
+	s := &t.layers[id].spec
+	if s.HasClip == hasClip && s.ClipFlags == flags && s.BaseClip == bounds && s.BaseClipRadii == radii && s.ClipMaskSlot == maskSlot {
+		return true
+	}
+	s.HasClip, s.ClipFlags, s.BaseClip, s.BaseClipRadii, s.ClipMaskSlot = hasClip, flags, bounds, radii, maskSlot
+	t.markLayerDirty(id)
+	return true
 }
 
 // SetLayerBase updates the layout base coordinates/opacity of LayerBinding id and marks dirty.
@@ -854,8 +928,8 @@ func (t *Table) FreeLayerBinding(id LayerBindingID) {
 		return
 	}
 	lb := &t.layers[id]
-	if lb.spec.Look != 0 && int(lb.spec.Look) < len(t.looks) && t.looks[lb.spec.Look].alive {
-		t.looks[lb.spec.Look].layerDeps = swapRemoveID(t.looks[lb.spec.Look].layerDeps, id)
+	if _, l := t.lookSlotFor(lb.spec.Look); l != nil {
+		l.layerDeps = swapRemoveID(l.layerDeps, id)
 	}
 	if lb.hasMotionTracks {
 		t.trackLayers = swapRemoveID(t.trackLayers, id)
@@ -902,8 +976,8 @@ func (t *Table) AddLink(spec LinkSpec) LinkID {
 	if spec.Motion.IsValid() {
 		t.motionLinks = append(t.motionLinks, id)
 	}
-	if spec.Look != 0 && int(spec.Look) < len(t.looks) && t.looks[spec.Look].alive {
-		t.looks[spec.Look].linkDeps = appendUniqueID(t.looks[spec.Look].linkDeps, id)
+	if _, l := t.lookSlotFor(spec.Look); l != nil {
+		l.linkDeps = appendUniqueID(l.linkDeps, id)
 	}
 	t.markLinkDirty(id)
 	return id
@@ -915,8 +989,8 @@ func (t *Table) FreeLink(id LinkID) {
 		return
 	}
 	lk := &t.links[id]
-	if lk.spec.Look != 0 && int(lk.spec.Look) < len(t.looks) && t.looks[lk.spec.Look].alive {
-		t.looks[lk.spec.Look].linkDeps = swapRemoveID(t.looks[lk.spec.Look].linkDeps, id)
+	if _, l := t.lookSlotFor(lk.spec.Look); l != nil {
+		l.linkDeps = swapRemoveID(l.linkDeps, id)
 	}
 	if lk.spec.Motion.IsValid() {
 		t.motionLinks = swapRemoveID(t.motionLinks, id)
@@ -1169,8 +1243,9 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 	lb.flushEpoch = t.flushEpoch
 	lb.dirty = false
 	hasActiveTrack := lb.hasMotionTracks && layerHasActiveTrack(lb, mot)
-	if !hasActiveTrack && lb.spec.Look != 0 && int(lb.spec.Look) < len(t.looks) && t.looks[lb.spec.Look].alive &&
-		t.looks[lb.spec.Look].active && (lb.spec.PressScale != 0 || lb.spec.HoverLiftY != 0 || lb.spec.HoverOpacity != 0) {
+	_, lookPtr := t.lookSlotFor(lb.spec.Look)
+	if !hasActiveTrack && lookPtr != nil && lookPtr.active &&
+		(lb.spec.PressScale != 0 || lb.spec.HoverLiftY != 0 || lb.spec.HoverOpacity != 0) {
 		hasActiveTrack = true
 	}
 	if !hasActiveTrack && int(id) < len(t.linkHasLayer) && t.linkHasLayer[id]&linkLayerBitActive != 0 {
@@ -1218,8 +1293,8 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 			op *= clamp01f(v)
 		}
 	}
-	if lb.spec.Look != 0 && int(lb.spec.Look) < len(t.looks) && t.looks[lb.spec.Look].alive {
-		l := &t.looks[lb.spec.Look]
+	if lookPtr != nil {
+		l := lookPtr
 		if lb.spec.PressScale != 0 {
 			sDelta := (lb.spec.PressScale - 1) * l.weights[ChannelPress]
 			sx *= 1 + sDelta
@@ -1369,8 +1444,7 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 			if lk.spec.Motion.IsValid() && mot != nil {
 				srcVal, _ = mot.Value(lk.spec.Motion)
 				srcActive = mot.IsActive(lk.spec.Motion)
-			} else if lk.spec.Look != 0 && int(lk.spec.Look) < len(t.looks) && t.looks[lk.spec.Look].alive {
-				look := &t.looks[lk.spec.Look]
+			} else if _, look := t.lookSlotFor(lk.spec.Look); look != nil {
 				srcVal = look.weights[lk.spec.Channel]
 				srcActive = look.active
 			}
@@ -1581,10 +1655,10 @@ func maxFloat32f(a, b float32) float32 {
 
 func (t *Table) resolveColor(baseTok, hoverTok, pressTok, focusTok, disTok TokenID, lookID LookID, space MixSpace) [4]float32 {
 	col := t.tokenColor(baseTok)
-	if lookID == 0 || int(lookID) >= len(t.looks) || !t.looks[lookID].alive {
+	_, l := t.lookSlotFor(lookID)
+	if l == nil {
 		return col
 	}
-	l := &t.looks[lookID]
 	if hoverTok != 0 && l.weights[ChannelHover] > 0 {
 		col = MixPremul(space, col, t.tokenColor(hoverTok), l.weights[ChannelHover])
 	}
