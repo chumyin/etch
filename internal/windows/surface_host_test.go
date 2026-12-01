@@ -5,6 +5,7 @@ package windows
 import (
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/ekesti/etch/internal/platform"
 )
@@ -173,4 +174,93 @@ func TestSurfaceFrameEvent(t *testing.T) {
 	if s.cachedRefresh != 0 || s.cachedRefreshValid {
 		t.Fatalf("wmDpiChanged did not clear cachedRefresh (%v, valid=%v)", s.cachedRefresh, s.cachedRefreshValid)
 	}
+}
+
+func TestDWMTimingAndScrollPhase(t *testing.T) {
+	if got := unsafe.Sizeof(dwmTimingInfo{}); got != 292 {
+		t.Fatalf("dwmTimingInfo size = %d, want 292", got)
+	}
+	nowTS := 5 * time.Second
+	freq := uint64(10_000_000) // 10 MHz QPC (100 ns/tick)
+	period := uint64(83_333)   // ~120 Hz (8.3333 ms)
+	nowQPC := uint64(100_000_000)
+
+	// Case 1: qpcCompose in the future.
+	tp, rp := computeDWMTargetPresent(nowTS, nowQPC, freq, nowQPC+50_000, period)
+	if tp != nowTS+5*time.Millisecond {
+		t.Fatalf("future compose TargetPresent = %v, want %v", tp, nowTS+5*time.Millisecond)
+	}
+	if wantRP := qpcToDuration(period, freq); rp != wantRP {
+		t.Fatalf("RefreshPeriod = %v, want %v", rp, wantRP)
+	}
+
+	// Case 2: qpcCompose in the past advances by integral periods past nowQPC.
+	tpPast, _ := computeDWMTargetPresent(nowTS, nowQPC, freq, nowQPC-period-10_000, period)
+	wantDelta := qpcToDuration(period-10_000, freq)
+	if tpPast != nowTS+wantDelta {
+		t.Fatalf("past compose TargetPresent = %v, want %v", tpPast, nowTS+wantDelta)
+	}
+
+	// Case 3: zero frequency returns zeros safely.
+	if tp0, rp0 := computeDWMTargetPresent(nowTS, nowQPC, 0, nowQPC+50_000, period); tp0 != 0 || rp0 != 0 {
+		t.Fatalf("zero freq returned (%v, %v), want (0, 0)", tp0, rp0)
+	}
+
+	// ScrollPhase transitions: Began -> Changed -> Ended, then Began -> Cancelled.
+	var got []platform.ScrollPhase
+	h := scrollTestHandler{fn: func(ev platform.SurfaceEvent) {
+		if ev.Kind == platform.PointerScroll {
+			got = append(got, ev.ScrollPhase)
+		}
+	}}
+	s := &surface{w: &window{h: h}}
+
+	ev1 := platform.SurfaceEvent{Kind: platform.PointerScroll, X: 10, Y: 20, Precise: true}
+	if ph := s.nextPreciseScrollPhase(0, ev1); ph != platform.ScrollPhaseBegan {
+		t.Fatalf("first phase = %v, want ScrollPhaseBegan", ph)
+	}
+	got = append(got, platform.ScrollPhaseBegan)
+	if ph := s.nextPreciseScrollPhase(0, ev1); ph != platform.ScrollPhaseChanged {
+		t.Fatalf("second phase = %v, want ScrollPhaseChanged", ph)
+	}
+	got = append(got, platform.ScrollPhaseChanged)
+	s.message(0, wmTimer, timerScrollEnd, 0)
+	if s.scrolling {
+		t.Fatal("s.scrolling still true after timerScrollEnd")
+	}
+
+	if ph := s.nextPreciseScrollPhase(0, ev1); ph != platform.ScrollPhaseBegan {
+		t.Fatalf("post-end phase = %v, want ScrollPhaseBegan", ph)
+	}
+	got = append(got, platform.ScrollPhaseBegan)
+	s.cancelScroll(0)
+	if s.scrolling {
+		t.Fatal("s.scrolling still true after cancelScroll")
+	}
+
+	want := []platform.ScrollPhase{
+		platform.ScrollPhaseBegan,
+		platform.ScrollPhaseChanged,
+		platform.ScrollPhaseEnded,
+		platform.ScrollPhaseBegan,
+		platform.ScrollPhaseCancelled,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("phases = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("phase[%d] = %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
+type scrollTestHandler struct {
+	platform.WindowHandler
+	fn func(platform.SurfaceEvent)
+}
+
+func (f scrollTestHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
+	f.fn(ev)
+	return platform.OutcomeHandled
 }

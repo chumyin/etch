@@ -84,6 +84,8 @@ var (
 	procActivateActCtx                 = kernel32.NewProc("ActivateActCtx")
 	procLoadLibraryExW                 = kernel32.NewProc("LoadLibraryExW")
 	procGetProcAddress                 = kernel32.NewProc("GetProcAddress")
+	procQueryPerformanceCounter        = kernel32.NewProc("QueryPerformanceCounter")
+	procQueryPerformanceFrequency      = kernel32.NewProc("QueryPerformanceFrequency")
 
 	// user32
 	procSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
@@ -224,10 +226,11 @@ var (
 	procAssocQueryStringW = shlwapi.NewProc("AssocQueryStringW")
 
 	// dwmapi
-	procDwmSetWindowAttribute        = dwmapi.NewProc("DwmSetWindowAttribute")
-	procDwmGetWindowAttribute        = dwmapi.NewProc("DwmGetWindowAttribute")
-	procDwmExtendFrameIntoClientArea = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
-	procDwmFlush                     = dwmapi.NewProc("DwmFlush")
+	procDwmSetWindowAttribute          = dwmapi.NewProc("DwmSetWindowAttribute")
+	procDwmGetWindowAttribute          = dwmapi.NewProc("DwmGetWindowAttribute")
+	procDwmGetCompositionTimingInfo    = dwmapi.NewProc("DwmGetCompositionTimingInfo")
+	procDwmExtendFrameIntoClientArea   = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
+	procDwmFlush                       = dwmapi.NewProc("DwmFlush")
 
 	// shcore
 	procGetDpiForMonitor = shcore.NewProc("GetDpiForMonitor")

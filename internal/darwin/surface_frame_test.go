@@ -420,3 +420,63 @@ func TestPlaceViewsDiffZeroAlloc(t *testing.T) {
 		t.Fatalf("unchanged PlaceViews allocs = %v, want 0", allocs)
 	}
 }
+
+func TestMemoryPressureMonitorAndBroadcast(t *testing.T) {
+	var got []platform.SurfaceEventKind
+	b := &Backend{
+		bySurface: map[id]*surface{
+			1: {w: &window{h: eventFuncHandler{fn: func(ev platform.SurfaceEvent) platform.EventOutcome {
+				got = append(got, ev.Kind)
+				return platform.OutcomeHandled
+			}}}},
+			2: {w: &window{h: eventFuncHandler{fn: func(ev platform.SurfaceEvent) platform.EventOutcome {
+				got = append(got, ev.Kind)
+				return platform.OutcomeHandled
+			}}}},
+			3: {w: &window{closed: true, h: eventFuncHandler{fn: func(ev platform.SurfaceEvent) platform.EventOutcome {
+				got = append(got, ev.Kind)
+				return platform.OutcomeHandled
+			}}}},
+		},
+	}
+
+	b.startMemoryPressureMonitor()
+	if !memPressureAvailable {
+		t.Skip("libdispatch memorypressure symbol unavailable")
+	}
+	if b.memPressureSrc == 0 || b.memPressureQueue == 0 {
+		t.Fatalf("expected memory pressure source & queue initialized, got src=%v q=%v", b.memPressureSrc, b.memPressureQueue)
+	}
+	// Idempotent second start.
+	srcBefore := b.memPressureSrc
+	b.startMemoryPressureMonitor()
+	if b.memPressureSrc != srcBefore {
+		t.Fatalf("second startMemoryPressureMonitor replaced source: %v -> %v", srcBefore, b.memPressureSrc)
+	}
+
+	b.broadcastLowMemory()
+	if len(got) != 2 {
+		t.Fatalf("broadcastLowMemory delivered %d events (%v), want 2 (closed skipped)", len(got), got)
+	}
+	for i, k := range got {
+		if k != platform.SurfaceLowMemory {
+			t.Fatalf("event[%d] Kind = %v, want SurfaceLowMemory", i, k)
+		}
+	}
+
+	b.stopMemoryPressureMonitor()
+	if b.memPressureSrc != 0 || b.memPressureQueue != 0 {
+		t.Fatalf("stopMemoryPressureMonitor left non-zero handles: src=%v q=%v", b.memPressureSrc, b.memPressureQueue)
+	}
+	// Second stop is a safe no-op.
+	b.stopMemoryPressureMonitor()
+}
+
+type eventFuncHandler struct {
+	platform.WindowHandler
+	fn func(platform.SurfaceEvent) platform.EventOutcome
+}
+
+func (f eventFuncHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
+	return f.fn(ev)
+}

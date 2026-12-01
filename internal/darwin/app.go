@@ -75,6 +75,10 @@ type Backend struct {
 	// dockIcon is the image SetDockIcon gave (retained), given again as
 	// the app turns regular.
 	dockIcon id
+
+	memPressureMu    sync.Mutex
+	memPressureSrc   uintptr
+	memPressureQueue uintptr
 }
 
 // New creates the macOS backend.
@@ -179,8 +183,114 @@ func (b *Backend) Init(h platform.AppHandler, opts platform.AppOptions) error {
 		for _, name := range []string{"AppleLanguagePreferencesChangedNotification", "AppleTimePreferencesChangedNotification", "AppleDatePreferencesChangedNotification"} {
 			send(distributed, "addObserver:selector:name:object:", uintptr(b.delegate), uintptr(sel("localeChanged:")), uintptr(nsString(name)), 0)
 		}
+		b.startMemoryPressureMonitor()
 	})
 	return nil
+}
+
+const (
+	dispatchMemoryPressureWarn     uintptr = 0x2
+	dispatchMemoryPressureCritical uintptr = 0x4
+)
+
+var (
+	memPressureBindOnce      sync.Once
+	memPressureAvailable     bool
+	memDispatchQueueCreate   func(label *byte, attr uintptr) uintptr
+	memDispatchSourceCreate  func(sourceType, handle, mask, queue uintptr) uintptr
+	memDispatchSetHandler    func(source, handler uintptr)
+	memDispatchResume        func(obj uintptr)
+	memDispatchSourceCancel  func(source uintptr)
+	memDispatchRelease       func(obj uintptr)
+	memPressureSourceType    uintptr
+)
+
+func bindMemoryPressureAPI() bool {
+	memPressureBindOnce.Do(func() {
+		srcType, err := purego.Dlsym(purego.RTLD_DEFAULT, "_dispatch_source_type_memorypressure")
+		if err != nil || srcType == 0 {
+			return
+		}
+		for _, sym := range []string{
+			"dispatch_queue_create",
+			"dispatch_source_create",
+			"dispatch_source_set_event_handler",
+			"dispatch_resume",
+			"dispatch_source_cancel",
+			"dispatch_release",
+		} {
+			if p, err := purego.Dlsym(purego.RTLD_DEFAULT, sym); err != nil || p == 0 {
+				return
+			}
+		}
+		purego.RegisterLibFunc(&memDispatchQueueCreate, purego.RTLD_DEFAULT, "dispatch_queue_create")
+		purego.RegisterLibFunc(&memDispatchSourceCreate, purego.RTLD_DEFAULT, "dispatch_source_create")
+		purego.RegisterLibFunc(&memDispatchSetHandler, purego.RTLD_DEFAULT, "dispatch_source_set_event_handler")
+		purego.RegisterLibFunc(&memDispatchResume, purego.RTLD_DEFAULT, "dispatch_resume")
+		purego.RegisterLibFunc(&memDispatchSourceCancel, purego.RTLD_DEFAULT, "dispatch_source_cancel")
+		purego.RegisterLibFunc(&memDispatchRelease, purego.RTLD_DEFAULT, "dispatch_release")
+		memPressureSourceType = srcType
+		memPressureAvailable = true
+	})
+	return memPressureAvailable
+}
+
+func (b *Backend) startMemoryPressureMonitor() {
+	if !bindMemoryPressureAPI() {
+		return
+	}
+	b.memPressureMu.Lock()
+	defer b.memPressureMu.Unlock()
+	if b.memPressureSrc != 0 {
+		return
+	}
+	label := []byte("etch.mempressure\x00")
+	q := memDispatchQueueCreate(&label[0], 0)
+	if q == 0 {
+		return
+	}
+	src := memDispatchSourceCreate(memPressureSourceType, 0, dispatchMemoryPressureWarn|dispatchMemoryPressureCritical, q)
+	if src == 0 {
+		memDispatchRelease(q)
+		return
+	}
+	blk := newBlock(func(_ objc.Block) {
+		b.post(func() {
+			b.broadcastLowMemory()
+		})
+	})
+	memDispatchSetHandler(src, uintptr(blk))
+	blk.Release()
+	memDispatchResume(src)
+	b.memPressureQueue = q
+	b.memPressureSrc = src
+}
+
+func (b *Backend) stopMemoryPressureMonitor() {
+	b.memPressureMu.Lock()
+	src := b.memPressureSrc
+	q := b.memPressureQueue
+	b.memPressureSrc = 0
+	b.memPressureQueue = 0
+	b.memPressureMu.Unlock()
+	if src != 0 && memDispatchSourceCancel != nil && memDispatchRelease != nil {
+		memDispatchSourceCancel(src)
+		memDispatchRelease(src)
+	}
+	if q != 0 && memDispatchRelease != nil {
+		memDispatchRelease(q)
+	}
+}
+
+func (b *Backend) broadcastLowMemory() {
+	if b == nil {
+		return
+	}
+	for _, s := range b.bySurface {
+		if s != nil {
+			s.send(platform.SurfaceEvent{Kind: platform.SurfaceLowMemory})
+		}
+	}
 }
 
 var dispatchCallback = purego.NewCallback(func(info uintptr) {
@@ -195,6 +305,7 @@ var dispatchCallback = purego.NewCallback(func(info uintptr) {
 func (b *Backend) Run() error {
 	b.running.Store(true)
 	defer b.running.Store(false)
+	defer b.stopMemoryPressureMonitor()
 	send(b.app, "run")
 	return nil
 }
@@ -208,6 +319,7 @@ func (b *Backend) Quit() {
 		send(b.app, "abortModal")
 		return
 	}
+	b.stopMemoryPressureMonitor()
 	send(b.app, "stop:", 0)
 	// stop: takes effect after the next event; make sure there is one.
 	b.postEvent(0)

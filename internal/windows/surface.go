@@ -3,8 +3,11 @@
 package windows
 
 import (
+	"encoding/binary"
 	"log"
 	"math"
+	"math/bits"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf16"
@@ -216,6 +219,12 @@ type surface struct {
 	// under the surface, which show as it shrinks (fillUnder).
 	bg      platform.Color
 	bgBrush uintptr
+
+	scrolling     bool
+	scrollLastX   float64
+	scrollLastY   float64
+	scrollButtons uint8
+	scrollMods    platform.Modifiers
 }
 
 func registerSurfaceClass() {
@@ -354,14 +363,85 @@ func (s *surface) syncOpacity() {
 	s.opaqueSet = true
 }
 
+// dwmTimingInfo mirrors Windows DWM_TIMING_INFO (#pragma pack(1), 292 bytes).
+type dwmTimingInfo [292]byte
+
+var qpcFrequency = sync.OnceValue(func() uint64 {
+	var freq uint64
+	if r, _, _ := procQueryPerformanceFrequency.Call(uintptr(unsafe.Pointer(&freq))); r != 0 {
+		return freq
+	}
+	return 0
+})
+
+func qpcToDuration(ticks, freq uint64) time.Duration {
+	if ticks == 0 || freq == 0 {
+		return 0
+	}
+	hi, lo := bits.Mul64(ticks, uint64(time.Second))
+	q, _ := bits.Div64(hi, lo, freq)
+	return time.Duration(q)
+}
+
+func computeDWMTargetPresent(nowTS time.Duration, nowQPC, qpcFreq, qpcCompose, qpcPeriod uint64) (targetPresent, refreshPeriod time.Duration) {
+	if qpcFreq == 0 {
+		return 0, 0
+	}
+	refreshPeriod = qpcToDuration(qpcPeriod, qpcFreq)
+	var deltaTicks uint64
+	switch {
+	case qpcCompose > nowQPC:
+		deltaTicks = qpcCompose - nowQPC
+	case qpcPeriod > 0:
+		steps := (nowQPC-qpcCompose)/qpcPeriod + 1
+		nextQPC := qpcCompose + steps*qpcPeriod
+		deltaTicks = nextQPC - nowQPC
+	default:
+		return 0, refreshPeriod
+	}
+	return nowTS + qpcToDuration(deltaTicks, qpcFreq), refreshPeriod
+}
+
+func queryDWMFrameTiming(nowTS time.Duration) (targetPresent, refreshPeriod time.Duration) {
+	if !has(procDwmGetCompositionTimingInfo) {
+		return 0, 0
+	}
+	freq := qpcFrequency()
+	if freq == 0 {
+		return 0, 0
+	}
+	var ti dwmTimingInfo
+	binary.LittleEndian.PutUint32(ti[0:4], uint32(len(ti)))
+	hr, _, _ := procDwmGetCompositionTimingInfo.Call(0, uintptr(unsafe.Pointer(&ti[0])))
+	if failed(hr) {
+		return 0, 0
+	}
+	var nowQPC uint64
+	if r, _, _ := procQueryPerformanceCounter.Call(uintptr(unsafe.Pointer(&nowQPC))); r == 0 || nowQPC == 0 {
+		return 0, 0
+	}
+	qpcPeriod := binary.LittleEndian.Uint64(ti[12:20])
+	qpcCompose := binary.LittleEndian.Uint64(ti[48:56])
+	return computeDWMTargetPresent(nowTS, nowQPC, freq, qpcCompose, qpcPeriod)
+}
+
 func (s *surface) frameEvent(paced bool) platform.SurfaceEvent {
+	nowTS := platform.MonotonicNow()
 	ev := platform.SurfaceEvent{
 		Kind:      platform.SurfaceFrame,
 		Paced:     paced,
-		Timestamp: platform.MonotonicNow(),
+		Timestamp: nowTS,
 	}
 	if hz := s.RefreshRate(); hz > 0 && !math.IsInf(hz, 0) {
 		ev.RefreshPeriod = time.Duration(float64(time.Second) / hz)
+	}
+	if s.hwnd != 0 {
+		if tp, rp := queryDWMFrameTiming(nowTS); tp > 0 {
+			ev.TargetPresent = tp
+			if ev.RefreshPeriod == 0 && rp > 0 {
+				ev.RefreshPeriod = rp
+			}
+		}
 	}
 	return ev
 }
@@ -384,8 +464,10 @@ func (s *surface) unpainted() bool {
 // once timerUncloak fires, uncloakAfter later, which needs the main thread
 // to be idle meanwhile: drawing a frame never lets it fire.
 const (
-	dwmwaCloak   = 13 // DWMWA_CLOAK
-	timerUncloak = 3  // the surface's timer that shows a window still cloaked
+	dwmwaCloak     = 13 // DWMWA_CLOAK
+	timerUncloak   = 3  // the surface's timer that shows a window still cloaked
+	timerScrollEnd = 7  // ends a precision touchpad scroll gesture after idle
+	scrollEndDelay = 120 * time.Millisecond
 )
 
 var uncloakAfter = time.Second
@@ -958,6 +1040,24 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		s.uncloak()
 		return 0, true
 	}
+	if m == wmTimer && wp == timerScrollEnd {
+		if hwnd != 0 {
+			procKillTimer.Call(hwnd, timerScrollEnd)
+		}
+		if s.scrolling {
+			s.scrolling = false
+			s.send(platform.SurfaceEvent{
+				Kind:        platform.PointerScroll,
+				X:           s.scrollLastX,
+				Y:           s.scrollLastY,
+				Buttons:     s.scrollButtons,
+				Mods:        s.scrollMods,
+				Precise:     true,
+				ScrollPhase: platform.ScrollPhaseEnded,
+			})
+		}
+		return 0, true
+	}
 	switch m {
 	case wmPaint:
 		var ps paintStruct
@@ -1139,7 +1239,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			Precise: precise,
 		}
 		if precise {
-			ev.ScrollPhase = platform.ScrollPhaseChanged
+			ev.ScrollPhase = s.nextPreciseScrollPhase(hwnd, ev)
 		}
 		if m == wmMouseWheel {
 			ev.DY = -dist
@@ -1160,6 +1260,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
 		return 0, true
 	case wmKillFocus:
+		s.cancelScroll(hwnd)
 		s.refreshMods()
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
 		return 0, true
@@ -1294,6 +1395,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 	case wmGetObject:
 		return s.getObject(wp, lp)
 	case wmDestroy:
+		s.cancelScroll(hwnd)
 		s.CancelDataDrag()
 		s.destroyAccess()
 		s.revokeFileDrops()
@@ -1303,6 +1405,41 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		return 0, true
 	}
 	return 0, false
+}
+
+func (s *surface) nextPreciseScrollPhase(hwnd uintptr, ev platform.SurfaceEvent) platform.ScrollPhase {
+	phase := platform.ScrollPhaseChanged
+	if !s.scrolling {
+		s.scrolling = true
+		phase = platform.ScrollPhaseBegan
+	}
+	s.scrollLastX = ev.X
+	s.scrollLastY = ev.Y
+	s.scrollButtons = ev.Buttons
+	s.scrollMods = ev.Mods
+	if hwnd != 0 {
+		procSetTimer.Call(hwnd, timerScrollEnd, uintptr(scrollEndDelay/time.Millisecond), 0)
+	}
+	return phase
+}
+
+func (s *surface) cancelScroll(hwnd uintptr) {
+	if hwnd != 0 {
+		procKillTimer.Call(hwnd, timerScrollEnd)
+	}
+	if !s.scrolling {
+		return
+	}
+	s.scrolling = false
+	s.send(platform.SurfaceEvent{
+		Kind:        platform.PointerScroll,
+		X:           s.scrollLastX,
+		Y:           s.scrollLastY,
+		Buttons:     s.scrollButtons,
+		Mods:        s.scrollMods,
+		Precise:     true,
+		ScrollPhase: platform.ScrollPhaseCancelled,
+	})
 }
 
 // imeString reads a composition string of an input context.
