@@ -52,6 +52,8 @@ type View struct {
 	coldScrolls      []coldScroll
 	freeScrolls      []uint32
 	pendingScrolls   []pendingScrollIntoReq
+	coldStickies     []coldSticky
+	freeStickies     []uint32
 	nodeHooks        []nodeHook
 	freeHooks        []uint32
 	onLayoutCount    int
@@ -100,6 +102,7 @@ type View struct {
 	layoutGen          uint32
 	lastLayoutW        float32
 	lastLayoutH        float32
+	lastCommitScale    float32
 	scopeLocalDirty    bool
 	fullLayoutNeeded   bool
 
@@ -192,6 +195,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldGrids:        make([]coldGrid, 1, 4),
 		coldAnchors:      make([]coldAnchor, 1, 4),
 		coldScrolls:      make([]coldScroll, 1, 4),
+		coldStickies:     make([]coldSticky, 1, 4),
 		nodeHooks:        make([]nodeHook, 1, 4),
 		coldPaints:       make([]coldPaint, 1, 16),
 		coldBorders:      make([]coldBorder, 1, 8),

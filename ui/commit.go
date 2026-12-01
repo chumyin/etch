@@ -27,6 +27,11 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 	if v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
 		return
 	}
+	curScale := v.commitScale()
+	if v.lastCommitScale != curScale {
+		v.lastCommitScale = curScale
+		v.fullLayoutNeeded = true
+	}
 	if !v.fullLayoutNeeded && v.scopeLocalDirty && len(v.rebuiltScopes) > 0 &&
 		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 {
 		if v.tryScopeLocalCommit() {
@@ -215,6 +220,36 @@ func (v *View) cleanupUnlayered(id NodeID) {
 	}
 }
 
+func (v *View) commitScale() float32 {
+	if v.surf != nil {
+		if s := float32(v.surf.Scale()); s > 0 {
+			return s
+		}
+	}
+	return 1
+}
+
+func snapEdgeDIP(val, scale float32) float32 {
+	return float32(math.Round(float64(val)*float64(scale))) / scale
+}
+
+func (v *View) snapRectDIP(x, y, w, h float32) (sx, sy, sw, sh float32) {
+	s := v.commitScale()
+	x0 := snapEdgeDIP(x, s)
+	y0 := snapEdgeDIP(y, s)
+	x1 := snapEdgeDIP(x+w, s)
+	y1 := snapEdgeDIP(y+h, s)
+	sw = max(x1-x0, 0)
+	sh = max(y1-y0, 0)
+	if w > 0 && sw == 0 {
+		sw = 1 / s
+	}
+	if h > 0 && sh == 0 {
+		sh = 1 / s
+	}
+	return x0, y0, sw, sh
+}
+
 func (v *View) syncExternalClippedShadow(id NodeID, parentLayer scene.LayerID, cx, cy float32, active bool) {
 	n := &v.nodes[id]
 	if n.coldPaint == 0 || v.coldPaints[n.coldPaint].shadowIdx == 0 {
@@ -229,8 +264,9 @@ func (v *View) syncExternalClippedShadow(id NodeID, parentLayer scene.LayerID, c
 		}
 		return
 	}
+	sx, sy, sw, sh := v.snapRectDIP(cx, cy, n.rect[2], n.rect[3])
 	v.primBuf = v.primBuf[:0]
-	v.appendOuterShadowPrimitive(cs, v.nodeRadii(n), parentLayer, cx, cy, n.rect[2], n.rect[3], n.dirty&nodeDirtyBuild != 0)
+	v.appendOuterShadowPrimitive(cs, v.nodeRadii(n), parentLayer, sx, sy, sw, sh, n.dirty&nodeDirtyBuild != 0)
 	if len(v.primBuf) == 0 {
 		if cs.shadowChunk != 0 {
 			sc.FreeChunk(cs.shadowChunk)
@@ -277,6 +313,7 @@ func (v *View) hideSubtreeResources(id NodeID) {
 	v.cleanupUnlayered(id)
 	if n.coldLayout != 0 {
 		v.cleanupScrollLayer(n.coldLayout)
+		v.cleanupStickyLinks(n.coldLayout)
 	}
 	if n.coldText != 0 {
 		ct := &v.coldTexts[n.coldText]
@@ -314,6 +351,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	var childOX, childOY float32
 
 	clippedOuterShadow := false
+	var layerW, layerH float32
 	if needsLayer {
 		hasClip := n.coldLayer != 0 && v.coldLayers[n.coldLayer].clip != ClipNone
 		hasOuterShadow := n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 &&
@@ -326,11 +364,23 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		} else {
 			v.syncExternalClippedShadow(id, parentLayer, cx, cy, false)
 		}
-		v.syncNodeLayer(id, parentLayer, cx, cy)
+		var sx float32
+		var sy float32
+		sx, sy, layerW, layerH = v.syncNodeLayer(id, parentLayer, cx, cy)
+		if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].stickyIdx != 0 {
+			if v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].flags&stickyActive != 0 {
+				v.syncStickyLinks(id, sx, sy)
+			} else {
+				v.freeColdSticky(&v.coldLayouts[n.coldLayout])
+			}
+		}
 		effLayer = n.layer
 		childOX, childOY = 0, 0
 	} else {
 		v.cleanupUnlayered(id)
+		if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].stickyIdx != 0 {
+			v.freeColdSticky(&v.coldLayouts[n.coldLayout])
+		}
 		effLayer = parentLayer
 		childOX, childOY = cx, cy
 	}
@@ -338,7 +388,11 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	if n.firstChild == 0 {
 		if needsLayer || id == v.rootNode || (n.kind == nodeText && n.hasVisualPaint()) {
 			v.primBuf = v.primBuf[:0]
-			v.appendNodePrimitives(id, effLayer, childOX, childOY, clippedOuterShadow)
+			if needsLayer {
+				v.appendNodePrimitivesBox(id, effLayer, 0, 0, layerW, layerH, clippedOuterShadow)
+			} else {
+				v.appendNodePrimitives(id, effLayer, childOX, childOY, clippedOuterShadow)
+			}
 			z := n.zOrder
 			if needsLayer {
 				z = -1
@@ -363,7 +417,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
 			memo.layer != parentLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != bgZ {
 			v.primBuf = v.primBuf[:0]
-			v.appendNodePrimitives(id, effLayer, 0, 0, clippedOuterShadow)
+			v.appendNodePrimitivesBox(id, effLayer, 0, 0, layerW, layerH, clippedOuterShadow)
 			v.syncSingleChunk(id, effLayer, bgZ)
 		}
 	} else if id == v.rootNode && n.hasVisualPaint() {
@@ -537,6 +591,9 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 	if n.layoutFlags&layoutFlagScroll != 0 {
 		return true
 	}
+	if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].stickyIdx != 0 && v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].flags&stickyActive != 0 {
+		return true
+	}
 	if n.coldLayer != 0 {
 		cl := &v.coldLayers[n.coldLayer]
 		if cl.opacity < 1 || cl.clip != ClipNone || cl.isolate || cl.has3D ||
@@ -648,7 +705,12 @@ func (v *View) appendOuterShadowPrimitive(cs *coldShadow, radii [4]float32, laye
 
 func (v *View) appendNodePrimitives(id NodeID, layer scene.LayerID, x, y float32, skipOuterShadow bool) {
 	n := &v.nodes[id]
-	w, h := n.rect[2], n.rect[3]
+	sx, sy, sw, sh := v.snapRectDIP(x, y, n.rect[2], n.rect[3])
+	v.appendNodePrimitivesBox(id, layer, sx, sy, sw, sh, skipOuterShadow)
+}
+
+func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, h float32, skipOuterShadow bool) {
+	n := &v.nodes[id]
 	if w <= 0 || h <= 0 {
 		return
 	}
@@ -1061,10 +1123,16 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 	return p, 0, false
 }
 
-func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32) {
+func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32) (sx, sy, sw, sh float32) {
 	sc := v.surf.Scene()
 	tbl := v.surf.Bindings()
 	n := &v.nodes[id]
+	sx, sy, sw, sh = v.snapRectDIP(x, y, n.rect[2], n.rect[3])
+	hasSticky := n.coldLayout != 0 && v.coldLayouts[n.coldLayout].stickyIdx != 0 && v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].flags&stickyActive != 0
+	layerZ := n.zOrder
+	if hasSticky && layerZ == 0 {
+		layerZ = 1
+	}
 
 	flags := scene.LayerVisible | scene.LayerSnapOnSettle
 	radii := v.nodeRadii(n)
@@ -1119,8 +1187,8 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 		}
 	}
 
-	baseX := x + txVal
-	baseY := y + tyVal
+	baseX := sx + txVal
+	baseY := sy + tyVal
 
 	var tr scene.Transform2D
 	if rotVal == 0 {
@@ -1138,10 +1206,10 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 	desc := scene.LayerDesc{
 		Parent:     parentLayer,
 		Flags:      descFlags,
-		ZOrder:     n.zOrder,
+		ZOrder:     layerZ,
 		Opacity:    baseOp,
 		Transform:  tr,
-		ClipBounds: geom.RectF{X: 0, Y: 0, W: float64(n.rect[2]), H: float64(n.rect[3])},
+		ClipBounds: geom.RectF{X: 0, Y: 0, W: float64(sw), H: float64(sh)},
 		ClipRadii:  radii,
 	}
 	if cl != nil {
@@ -1155,15 +1223,16 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 	}
 
 	hasBindings := tbl != nil && cl != nil && v.coldLayerHasBindings(cl)
+	hasStickyBind := hasSticky && v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].layerBind != 0
 	if n.layer == 0 {
 		n.layer, _ = sc.Layers().Alloc(desc)
-	} else if hasBindings && cl.layerBind != 0 {
+	} else if (hasBindings && cl.layerBind != 0) || hasStickyBind {
 		// Preserve live/settled LayerBinding Transform, Opacity, Clip, and LayerInMotion;
 		// update only structural/non-binding layer attributes in place.
 		if cur, ok := sc.Layers().Get(n.layer); ok {
 			motionBit := cur.Flags & scene.LayerInMotion
 			cur.Parent = parentLayer
-			cur.ZOrder = n.zOrder
+			cur.ZOrder = layerZ
 			cur.Blend = desc.Blend
 			cur.BlurRadius = desc.BlurRadius
 			cur.Flags = flags | motionBit
@@ -1186,13 +1255,13 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 		if cl != nil && cl.layerBind != 0 {
 			v.freeColdLayerBindingsOnly(cl)
 		}
-		return
+		return sx, sy, sw, sh
 	}
 
 	if n.dirty&nodeDirtyBuild == 0 && cl.layerBind != 0 {
 		tbl.SetLayerBaseExact(cl.layerBind, baseX, baseY, sxVal, syVal, rotVal, baseOp)
 		tbl.SetLayerClip(cl.layerBind, cl.clip != ClipNone || n.layoutFlags&layoutFlagScroll != 0, flags, desc.ClipBounds, radii, 0)
-		return
+		return sx, sy, sw, sh
 	}
 
 	spec := binding.LayerBindingSpec{
@@ -1238,6 +1307,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerScaleY, cl.sy)
 	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerRot, cl.rot)
 	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerOpacity, cl.op)
+	return sx, sy, sw, sh
 }
 
 func (v *View) coldLayerHasBindings(cl *coldLayer) bool {
@@ -1365,6 +1435,9 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32) {
 		ox += insets.Left
 		oy += insets.Top
 	}
+	sc := v.commitScale()
+	ox = snapEdgeDIP(ox, sc)
+	oy = snapEdgeDIP(oy, sc)
 	ct := &v.coldTexts[n.coldText]
 	fgParam, fgLit, _ := v.materializeColorSlot(&ct.colorRes, ct.color, n.dirty&nodeDirtyBuild != 0)
 	maxW := ct.lastMaxW

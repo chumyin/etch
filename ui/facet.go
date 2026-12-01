@@ -212,6 +212,23 @@ type ScrollOpts struct {
 	SnapPointsY     []float32
 }
 
+// StickyOpts configures GPU-linked sticky positioning inside an enclosing Scroll container.
+type StickyOpts struct {
+	Top       float32
+	Bottom    float32
+	Left      float32
+	Right     float32
+	PinTop    bool
+	PinBottom bool
+	PinLeft   bool
+	PinRight  bool
+}
+
+func StickyTop(dp float32) StickyOpts    { return StickyOpts{Top: dp, PinTop: true} }
+func StickyBottom(dp float32) StickyOpts { return StickyOpts{Bottom: dp, PinBottom: true} }
+func StickyLeft(dp float32) StickyOpts   { return StickyOpts{Left: dp, PinLeft: true} }
+func StickyRight(dp float32) StickyOpts  { return StickyOpts{Right: dp, PinRight: true} }
+
 // AnchorSide specifies which side of the target node an anchored overlay prefers.
 type AnchorSide uint8
 

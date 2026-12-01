@@ -293,6 +293,27 @@ type coldScroll struct {
 	_            [3]byte
 }
 
+const (
+	stickyPinTop uint8 = 1 << iota
+	stickyPinBottom
+	stickyPinLeft
+	stickyPinRight
+	stickyActive
+)
+
+// coldSticky stores pointer-free (noscan) sticky offsets and GPU L1 link handles.
+type coldSticky struct {
+	top       float32
+	bottom    float32
+	left      float32
+	right     float32
+	layerBind binding.LayerBindingID
+	linkX     binding.LinkID
+	linkY     binding.LinkID
+	flags     uint8
+	_         [3]byte
+}
+
 // nodeHook lives in a separate sparse slice on View so all hot/cold geometry
 // slabs remain 100% pointer-free (noscan).
 type nodeHook struct {
@@ -1403,6 +1424,7 @@ func (v *View) freeSubtree(id NodeID) {
 		v.freeColdGrid(cl)
 		v.freeColdAnchor(cl)
 		v.freeColdScroll(cl)
+		v.freeColdSticky(cl)
 		v.freeNodeHook(cl)
 		*cl = coldLayout{}
 		v.freeLayouts = append(v.freeLayouts, n.coldLayout)
@@ -1640,15 +1662,12 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		if cl.anchorIdx != 0 {
 			v.freeColdAnchor(cl)
 		}
+		if cl.stickyIdx != 0 {
+			v.coldStickies[cl.stickyIdx].flags &^= stickyActive
+		}
 		if cl.hookIdx != 0 {
 			hk := &v.nodeHooks[cl.hookIdx]
 			hk.custom = nil
-			if hk.scrollState != nil {
-				hk.scrollState.detach(v)
-				hk.scrollState = nil
-			}
-			hk.snapPointsX = nil
-			hk.snapPointsY = nil
 			if hk.onLayout != nil {
 				hk.onLayout = nil
 				if v.onLayoutCount > 0 {
@@ -1676,6 +1695,7 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.gridTracks)*int(unsafe.Sizeof(Track{})) +
 		len(v.coldAnchors)*int(unsafe.Sizeof(coldAnchor{})) +
 		len(v.coldScrolls)*int(unsafe.Sizeof(coldScroll{})) +
+		len(v.coldStickies)*int(unsafe.Sizeof(coldSticky{})) +
 		len(v.coldPaints)*int(unsafe.Sizeof(coldPaint{})) +
 		len(v.coldBorders)*int(unsafe.Sizeof(coldBorder{})) +
 		len(v.coldShadows)*int(unsafe.Sizeof(coldShadow{})) +

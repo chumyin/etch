@@ -765,6 +765,15 @@ func (h Handle) ScrollState(st *ScrollState, opts ScrollOpts) Handle {
 	return h
 }
 
+// Sticky pins this node cleanly within its enclosing Scroll container on the GPU
+// via clamped LayerBinding links (zero Go rebuilds or relayouts while scrolling).
+func (h Handle) Sticky(opts StickyOpts) Handle {
+	if h.id != 0 {
+		h.c.v.attachStickyFacet(h.id, opts)
+	}
+	return h
+}
+
 func (h Handle) Bg(col Color) Handle {
 	if h.id == 0 {
 		return h

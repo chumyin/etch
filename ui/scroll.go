@@ -356,6 +356,7 @@ func (v *View) attachScrollFacet(id NodeID, st *ScrollState, opts ScrollOpts) {
 	}
 
 	if needTrackReset && v.surf != nil {
+		oldX, oldY := v.nodeScrollOffset(id)
 		if mot := v.surf.Motion(); mot != nil {
 			if cs.trackX.IsValid() && (axes&ScrollHorizontal == 0 || needTrackReset) {
 				mot.ReleaseScroll(cs.trackX)
@@ -365,6 +366,15 @@ func (v *View) attachScrollFacet(id NodeID, st *ScrollState, opts ScrollOpts) {
 				mot.ReleaseScroll(cs.trackY)
 				cs.trackY = motion.TrackID{}
 			}
+		}
+		if st != nil && (oldX != 0 || oldY != 0) {
+			st.mu.Lock()
+			if !st.pendHasPos {
+				st.pendHasPos = true
+				st.pendAnim = false
+				st.pendX, st.pendY = oldX, oldY
+			}
+			st.mu.Unlock()
 		}
 		v.markNodeDirty(id, nodeDirtyLayout|nodeDirtyCommit)
 	}
