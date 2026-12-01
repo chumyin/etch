@@ -64,14 +64,17 @@ type preparedLayer struct {
 	clipTier     scene.ClipTier
 	clipAux      uint16
 	hasClipChain bool
+	axisAligned  bool
+	identity     bool
 	visible      bool
 }
 
 type preparedRegion struct {
 	minX, minY, maxX, maxY float32
-	layerIdx               uint16
-	visible                bool
 }
+
+// culledAABB has inverted bounds so `px < p.minX || px >= p.maxX` always rejects in one check.
+var culledAABB = preparedRegion{minX: 1, minY: 1, maxX: -1, maxY: -1}
 
 // Index is a retained, zero-alloc hit-test spatial table built per surface.
 type Index struct {
@@ -339,22 +342,27 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 			x.preparedLayers[li] = preparedLayer{}
 			continue
 		}
+		tr := lg.Transform
 		x.preparedLayers[li] = preparedLayer{
-			tr:           lg.Transform,
+			tr:           tr,
 			invXform:     inv,
 			clipBounds:   lg.ClipBounds,
 			clipRadii:    lg.ClipRadii,
 			clipTier:     lg.ClipTier(),
 			clipAux:      lg.ClipAux,
 			hasClipChain: lg.HasClipChain(),
+			axisAligned:  tr[1] == 0 && tr[2] == 0 && tr[0] >= 0 && tr[3] >= 0,
+			identity:     tr == scene.IdentityTransform(),
 			visible:      true,
 		}
 	}
 	// Fallback identity layer for regions without a backing Scene LayerGPU entry.
 	x.preparedLayers[layerCount] = preparedLayer{
-		tr:       scene.IdentityTransform(),
-		invXform: scene.IdentityTransform(),
-		visible:  true,
+		tr:          scene.IdentityTransform(),
+		invXform:    scene.IdentityTransform(),
+		axisAligned: true,
+		identity:    true,
+		visible:     true,
 	}
 
 	hasVP := viewport.W > 0 && viewport.H > 0
@@ -366,9 +374,13 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 	for i := range n {
 		r := &x.regions[i]
 		p := &x.prepared[i]
+		if r.Flags&FlagPassThrough != 0 || regionIsInert(r) {
+			*p = culledAABB
+			continue
+		}
 		lx0, ly0, lw, lh, okBounds := expandedLocalBounds(r)
 		if !okBounds {
-			*p = preparedRegion{}
+			*p = culledAABB
 			continue
 		}
 		lIdx := layerCount
@@ -377,22 +389,46 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 		}
 		pl := &x.preparedLayers[lIdx]
 		if !pl.visible {
-			*p = preparedRegion{}
+			*p = culledAABB
 			continue
 		}
 
-		minX, minY, maxX, maxY := transformAABB(pl.tr, lx0, ly0, lx0+lw, ly0+lh)
+		var minX, minY, maxX, maxY float32
+		if pl.identity {
+			minX, minY, maxX, maxY = lx0, ly0, lx0+lw, ly0+lh
+		} else if pl.axisAligned {
+			minX = pl.tr[0]*lx0 + pl.tr[4]
+			minY = pl.tr[3]*ly0 + pl.tr[5]
+			maxX = pl.tr[0]*(lx0+lw) + pl.tr[4]
+			maxY = pl.tr[3]*(ly0+lh) + pl.tr[5]
+		} else {
+			minX, minY, maxX, maxY = transformAABB(pl.tr, lx0, ly0, lx0+lw, ly0+lh)
+		}
+		if !pl.hasClipChain && pl.clipTier != scene.ClipNone {
+			cb := pl.clipBounds
+			if cb[2] > 0 && cb[3] > 0 {
+				minX = max(minX, cb[0])
+				minY = max(minY, cb[1])
+				maxX = min(maxX, cb[0]+cb[2])
+				maxY = min(maxY, cb[1]+cb[3])
+				if minX >= maxX || minY >= maxY {
+					*p = culledAABB
+					continue
+				}
+			} else if pl.clipTier == scene.ClipScissor || pl.clipTier == scene.ClipRoundedSDF {
+				*p = culledAABB
+				continue
+			}
+		}
 		if hasVP && (maxX <= vpMinX || minX >= vpMaxX || maxY <= vpMinY || minY >= vpMaxY) {
-			*p = preparedRegion{}
+			*p = culledAABB
 			continue
 		}
 		*p = preparedRegion{
-			minX:     minX,
-			minY:     minY,
-			maxX:     maxX,
-			maxY:     maxY,
-			layerIdx: uint16(lIdx),
-			visible:  true,
+			minX: minX,
+			minY: minY,
+			maxX: maxX,
+			maxY: maxY,
 		}
 	}
 	x.preparedVP = viewport
@@ -411,34 +447,31 @@ func (x *Index) ensurePrepared(plan *scene.FramePlan, viewport platform.RectF) {
 	}
 }
 
-func (x *Index) matchRegion(i int, plan *scene.FramePlan, px, py float32) (*Region, bool) {
-	p := &x.prepared[i]
-	if !p.visible || int(p.layerIdx) >= len(x.preparedLayers) {
-		return nil, false
-	}
-	if px < p.minX || px >= p.maxX || py < p.minY || py >= p.maxY {
-		return nil, false
-	}
-	pl := &x.preparedLayers[p.layerIdx]
-	if !pl.visible || !pointMatchesLayerClip(plan, pl, px, py) {
-		return nil, false
-	}
+func (x *Index) matchPrepared(i int, plan *scene.FramePlan, px, py float32) (*Region, bool) {
 	r := &x.regions[i]
-	if r.Flags&FlagPassThrough != 0 {
+	layerCount := len(x.preparedLayers) - 1
+	lIdx := layerCount
+	if int(r.Layer) < layerCount {
+		lIdx = int(r.Layer)
+	}
+	pl := &x.preparedLayers[lIdx]
+	if !pl.visible {
 		return nil, false
 	}
-	lx0, ly0, lw, lh, okBounds := expandedLocalBounds(r)
-	if !okBounds {
+	if (pl.hasClipChain || pl.clipTier != scene.ClipNone) && !pointMatchesLayerClip(plan, pl, px, py) {
 		return nil, false
 	}
-	lx, ly := applyAffine(pl.invXform, px, py)
-	if !pointInRoundedRect(lx, ly, lx0, ly0, lw, lh, r.Radii) {
-		return nil, false
+	lx, ly := px, py
+	if !pl.identity {
+		lx, ly = applyAffine(pl.invXform, px, py)
+	}
+	if r.Radii != ([4]float32{}) || !pl.identity {
+		lx0, ly0, lw, lh, okBounds := expandedLocalBounds(r)
+		if !okBounds || !pointInRoundedRect(lx, ly, lx0, ly0, lw, lh, r.Radii) {
+			return nil, false
+		}
 	}
 	if r.CustomHit != nil && !r.CustomHit(lx, ly) {
-		return nil, false
-	}
-	if regionIsInert(r) {
 		return nil, false
 	}
 	return r, true
@@ -458,8 +491,13 @@ func (x *Index) HitTest(plan *scene.FramePlan, viewport platform.RectF, px, py f
 		}
 	}
 
-	for i := len(x.regions) - 1; i >= 0; i-- {
-		if r, ok := x.matchRegion(i, plan, px, py); ok {
+	prepared := x.prepared
+	for i := len(prepared) - 1; i >= 0; i-- {
+		p := &prepared[i]
+		if px < p.minX || px >= p.maxX || py < p.minY || py >= p.maxY {
+			continue
+		}
+		if r, ok := x.matchPrepared(i, plan, px, py); ok {
 			return *r, true
 		}
 	}
@@ -481,8 +519,13 @@ func (x *Index) HitTestAll(dst []Region, plan *scene.FramePlan, viewport platfor
 		}
 	}
 
-	for i := len(x.regions) - 1; i >= 0; i-- {
-		if r, ok := x.matchRegion(i, plan, px, py); ok {
+	prepared := x.prepared
+	for i := len(prepared) - 1; i >= 0; i-- {
+		p := &prepared[i]
+		if px < p.minX || px >= p.maxX || py < p.minY || py >= p.maxY {
+			continue
+		}
+		if r, ok := x.matchPrepared(i, plan, px, py); ok {
 			out = append(out, *r)
 			if r.Flags&FlagOpaque != 0 {
 				break

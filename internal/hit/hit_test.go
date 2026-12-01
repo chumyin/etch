@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/ekesti/etch/internal/binding"
 	"github.com/ekesti/etch/internal/motion"
@@ -710,6 +711,67 @@ func TestHitIndexLazyPerLayerTransformInvalidation(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("expected 0 allocs/op after lazy per-layer Prepare, got %v", allocs)
+	}
+}
+
+func TestHitPreparedRegionSizeAndPreCull(t *testing.T) {
+	if sz := unsafe.Sizeof(preparedRegion{}); sz != 16 {
+		t.Fatalf("preparedRegion size = %d B, want 16 B", sz)
+	}
+	sc := scene.NewScene(nil)
+	clippedLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		ClipBounds: platform.RectF{X: 100, Y: 100, W: 50, H: 50},
+		Opacity:    1,
+		Transform:  scene.IdentityTransform(),
+	})
+	emptyClipLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		ClipBounds: platform.RectF{},
+		Opacity:    1,
+		Transform:  scene.IdentityTransform(),
+	})
+	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+	vp := platform.RectF{X: 0, Y: 0, W: 400, H: 400}
+
+	idx := NewIndex()
+	// 0: FlagPassThrough -> pre-culled
+	idx.Add(Region{NodeID: 1, Layer: clippedLayer, Bounds: platform.RectF{X: 110, Y: 110, W: 30, H: 30}, Flags: FlagHoverable | FlagPassThrough})
+	// 1: Inert -> pre-culled
+	idx.Add(Region{NodeID: 2, Layer: clippedLayer, Bounds: platform.RectF{X: 110, Y: 110, W: 30, H: 30}})
+	// 2: Outside clippedLayer bounds -> pre-culled
+	idx.Add(Region{NodeID: 3, Layer: clippedLayer, Bounds: platform.RectF{X: 10, Y: 10, W: 30, H: 30}, Flags: FlagHoverable})
+	// 3: Empty scissor clip layer -> pre-culled
+	idx.Add(Region{NodeID: 4, Layer: emptyClipLayer, Bounds: platform.RectF{X: 10, Y: 10, W: 30, H: 30}, Flags: FlagHoverable})
+	// 4: Partially overlapping clippedLayer -> AABB tightened to [110..150, 110..150]
+	idx.Add(Region{NodeID: 5, Layer: clippedLayer, Bounds: platform.RectF{X: 110, Y: 110, W: 80, H: 80}, Flags: FlagHoverable})
+	idx.Prepare(plan, vp)
+
+	for i := range idx.regions {
+		got := idx.prepared[i]
+		switch id := idx.regions[i].NodeID; id {
+		case 1, 2, 3, 4:
+			if got != culledAABB {
+				t.Fatalf("node %d expected pre-culled AABB, got %+v", id, got)
+			}
+		case 5:
+			want := preparedRegion{minX: 110, minY: 110, maxX: 150, maxY: 150}
+			if got != want {
+				t.Fatalf("node 5 tightened AABB = %+v, want %+v", got, want)
+			}
+		}
+	}
+	if r, ok := idx.HitTest(plan, vp, 160, 160); ok {
+		t.Fatalf("expected hit outside tightened clip to miss, got %+v", r)
+	}
+	if r, ok := idx.HitTest(plan, vp, 120, 120); !ok || r.NodeID != 5 {
+		t.Fatalf("expected hit on region 5 at (120,120), got %+v ok=%v", r, ok)
+	}
+	// NaN coordinates must never match.
+	if r, ok := idx.HitTest(plan, vp, float32(math.NaN()), float32(math.NaN())); ok {
+		t.Fatalf("NaN coordinates matched region %+v", r)
 	}
 }
 
