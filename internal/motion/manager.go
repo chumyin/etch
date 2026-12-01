@@ -1,0 +1,378 @@
+// Package motion implements L1's deterministic, zero-allocation animation and
+// scroll physics engine driven strictly by monotonic TargetPresent timestamps.
+package motion
+
+import (
+	"math"
+	"time"
+)
+
+// TrackKind identifies a built-in motion track type.
+type TrackKind uint8
+
+const (
+	TrackNone TrackKind = iota
+	TrackSpring
+	TrackTween
+	TrackScroll
+)
+
+// TrackID is a compact, interface-free handle referencing any Spring, Tween,
+// or Scroll track owned by a Manager.
+type TrackID struct {
+	Kind TrackKind
+	Gen  uint16
+	Slot uint32
+}
+
+// IsValid reports whether id references a track slot.
+func (id TrackID) IsValid() bool { return id.Kind != TrackNone && id.Slot != 0 }
+
+// StepperID identifies a registered Tier-3 direct L1 Stepper callback.
+type StepperID struct {
+	Gen  uint16
+	Slot uint32
+}
+
+// settleTask buffers one-shot settle callbacks so Step never invokes user code
+// while iterating internal track slices.
+type settleTask struct {
+	fn func()
+}
+
+type stepperSlot struct {
+	alive bool
+	gen   uint16
+	fn    func(dt, now time.Duration) bool
+}
+
+// Manager owns dense pools of Spring, Tween, Scroll, and Stepper tracks and
+// advances all active tracks synchronously in zero steady-state allocations.
+type Manager struct {
+	springs      []springSlot
+	freeSprings  []uint32
+	tweens       []tweenSlot
+	freeTweens   []uint32
+	scrolls      []scrollSlot
+	freeScrolls  []uint32
+	steppers     []stepperSlot
+	freeSteppers []uint32
+
+	hasTime  bool
+	lastNow  time.Duration
+	pending  []settleTask
+	inStep   bool
+	stepGen  uint64
+}
+
+// NewManager allocates a motion Manager ready for dense track creation.
+func NewManager() *Manager {
+	return &Manager{
+		springs:  make([]springSlot, 1, 16),
+		tweens:   make([]tweenSlot, 1, 16),
+		scrolls:  make([]scrollSlot, 1, 8),
+		steppers: make([]stepperSlot, 1, 8),
+		pending:  make([]settleTask, 0, 16),
+	}
+}
+
+// Reset releases all retained tracks, steppers, and pending callbacks cleanly.
+func (m *Manager) Reset() {
+	if m == nil {
+		return
+	}
+	clear(m.springs[1:])
+	m.springs = m.springs[:1]
+	m.freeSprings = m.freeSprings[:0]
+	clear(m.tweens[1:])
+	m.tweens = m.tweens[:1]
+	m.freeTweens = m.freeTweens[:0]
+	clear(m.scrolls[1:])
+	m.scrolls = m.scrolls[:1]
+	m.freeScrolls = m.freeScrolls[:0]
+	clear(m.steppers[1:])
+	m.steppers = m.steppers[:1]
+	m.freeSteppers = m.freeSteppers[:0]
+	clear(m.pending)
+	m.pending = m.pending[:0]
+	m.hasTime = false
+	m.lastNow = 0
+}
+
+// ActiveCount reports how many tracks or steppers are currently animating.
+func (m *Manager) ActiveCount() int {
+	if m == nil {
+		return 0
+	}
+	n := 0
+	for i := 1; i < len(m.springs); i++ {
+		if m.springs[i].alive && m.springs[i].active {
+			n++
+		}
+	}
+	for i := 1; i < len(m.tweens); i++ {
+		if m.tweens[i].alive && m.tweens[i].active {
+			n++
+		}
+	}
+	for i := 1; i < len(m.scrolls); i++ {
+		if m.scrolls[i].alive && m.scrolls[i].active {
+			n++
+		}
+	}
+	for i := 1; i < len(m.steppers); i++ {
+		if m.steppers[i].alive {
+			n++
+		}
+	}
+	return n
+}
+
+// Value reads the current scalar value of any TrackID (or 0 if released/invalid).
+func (m *Manager) Value(id TrackID) (float32, bool) {
+	if m == nil {
+		return 0, false
+	}
+	switch id.Kind {
+	case TrackSpring:
+		if int(id.Slot) < len(m.springs) {
+			s := &m.springs[id.Slot]
+			if s.alive && s.gen == id.Gen {
+				return float32(s.value), true
+			}
+		}
+	case TrackTween:
+		if int(id.Slot) < len(m.tweens) {
+			tw := &m.tweens[id.Slot]
+			if tw.alive && tw.gen == id.Gen {
+				return tw.value, true
+			}
+		}
+	case TrackScroll:
+		if int(id.Slot) < len(m.scrolls) {
+			sc := &m.scrolls[id.Slot]
+			if sc.alive && sc.gen == id.Gen {
+				return float32(sc.offset), true
+			}
+		}
+	}
+	return 0, false
+}
+
+// IsActive reports whether id is alive and currently animating.
+func (m *Manager) IsActive(id TrackID) bool {
+	if m == nil {
+		return false
+	}
+	switch id.Kind {
+	case TrackSpring:
+		if int(id.Slot) < len(m.springs) {
+			s := &m.springs[id.Slot]
+			return s.alive && s.gen == id.Gen && s.active
+		}
+	case TrackTween:
+		if int(id.Slot) < len(m.tweens) {
+			tw := &m.tweens[id.Slot]
+			return tw.alive && tw.gen == id.Gen && tw.active
+		}
+	case TrackScroll:
+		if int(id.Slot) < len(m.scrolls) {
+			sc := &m.scrolls[id.Slot]
+			return sc.alive && sc.gen == id.Gen && sc.active
+		}
+	}
+	return false
+}
+
+// Release frees any TrackID back to Manager's pool cleanly.
+func (m *Manager) Release(id TrackID) {
+	if m == nil {
+		return
+	}
+	switch id.Kind {
+	case TrackSpring:
+		m.ReleaseSpring(id)
+	case TrackTween:
+		m.ReleaseTween(id)
+	case TrackScroll:
+		m.ReleaseScroll(id)
+	}
+}
+
+// AddStepper registers a Tier-3 direct L1 motion stepper called every active
+// frame until it returns false or is removed via RemoveStepper.
+func (m *Manager) AddStepper(fn func(dt, now time.Duration) bool) StepperID {
+	if m == nil || fn == nil {
+		return StepperID{}
+	}
+	var slotIdx uint32
+	if n := len(m.freeSteppers); n > 0 {
+		slotIdx = m.freeSteppers[n-1]
+		m.freeSteppers = m.freeSteppers[:n-1]
+	} else {
+		slotIdx = uint32(len(m.steppers))
+		m.steppers = append(m.steppers, stepperSlot{})
+	}
+	slot := &m.steppers[slotIdx]
+	gen := slot.gen + 1
+	if gen == 0 {
+		gen = 1
+	}
+	*slot = stepperSlot{alive: true, gen: gen, fn: fn}
+	return StepperID{Gen: gen, Slot: slotIdx}
+}
+
+// RemoveStepper unregisters id safely (even from inside a Stepper callback).
+func (m *Manager) RemoveStepper(id StepperID) bool {
+	if m == nil || id.Slot == 0 || int(id.Slot) >= len(m.steppers) {
+		return false
+	}
+	s := &m.steppers[id.Slot]
+	if !s.alive || s.gen != id.Gen {
+		return false
+	}
+	s.alive = false
+	s.fn = nil
+	m.freeSteppers = append(m.freeSteppers, id.Slot)
+	return true
+}
+
+// Step advances every active spring, tween, scroll track, and stepper to monotonic
+// timestamp now. Returns remaining active track count and whether any value changed.
+// Deferred OnSettle callbacks execute after all tracks update so callbacks may safely
+// mutate or free tracks.
+func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, changed bool) {
+	if m == nil {
+		return 0, false
+	}
+	if m.inStep {
+		return m.ActiveCount(), false
+	}
+	m.inStep = true
+	var dt time.Duration
+	if !m.hasTime {
+		m.hasTime = true
+		m.lastNow = now
+	} else if now > m.lastNow {
+		dt = now - m.lastNow
+		m.lastNow = now
+	} else {
+		dt = 0
+	}
+	// Cap huge pauses (e.g. debugger halt or laptop sleep) at 50ms so springs/scrolls stay stable.
+	const maxFrameDT = 50 * time.Millisecond
+	if dt > maxFrameDT {
+		dt = maxFrameDT
+	}
+	dtSec := dt.Seconds()
+
+	m.stepGen++
+
+	for i := 1; i < len(m.springs); i++ {
+		s := &m.springs[i]
+		if !s.alive || !s.active {
+			continue
+		}
+		if s.step(dtSec, reducedMotion) {
+			changed = true
+		}
+		if s.active {
+			active++
+		} else if s.onSettle != nil {
+			fn := s.onSettle
+			s.onSettle = nil
+			m.pending = append(m.pending, settleTask{fn: fn})
+		}
+	}
+
+	for i := 1; i < len(m.tweens); i++ {
+		tw := &m.tweens[i]
+		if !tw.alive || !tw.active {
+			continue
+		}
+		if tw.step(dt, now, reducedMotion) {
+			changed = true
+		}
+		if tw.active {
+			active++
+		} else if tw.onSettle != nil {
+			fn := tw.onSettle
+			tw.onSettle = nil
+			m.pending = append(m.pending, settleTask{fn: fn})
+		}
+	}
+
+	for i := 1; i < len(m.scrolls); i++ {
+		sc := &m.scrolls[i]
+		if !sc.alive || !sc.active {
+			continue
+		}
+		if sc.step(dtSec, reducedMotion) {
+			changed = true
+		}
+		if sc.active {
+			active++
+		} else if sc.onSettle != nil {
+			fn := sc.onSettle
+			sc.onSettle = nil
+			m.pending = append(m.pending, settleTask{fn: fn})
+		}
+	}
+
+	// Evaluate Tier-3 steppers (limit loop to initial len to keep newly added steppers next frame).
+	ranSteppers := false
+	limit := len(m.steppers)
+	for i := 1; i < limit; i++ {
+		st := &m.steppers[i]
+		if !st.alive || st.fn == nil {
+			continue
+		}
+		ranSteppers = true
+		gen := st.gen
+		fn := st.fn
+		keep := fn(dt, now)
+		changed = true
+		st = &m.steppers[i]
+		if st.alive && st.gen == gen {
+			if !keep {
+				st.alive = false
+				st.fn = nil
+				m.freeSteppers = append(m.freeSteppers, uint32(i))
+			} else {
+				active++
+			}
+		}
+	}
+
+	// Execute one-shot settle callbacks safely outside track iteration.
+	ranPending := len(m.pending) > 0
+	if ranPending {
+		for i := 0; i < len(m.pending); i++ {
+			if fn := m.pending[i].fn; fn != nil {
+				m.pending[i].fn = nil
+				fn()
+			}
+		}
+		m.pending = m.pending[:0]
+	}
+	if ranPending || ranSteppers {
+		active = m.ActiveCount()
+	}
+
+	m.inStep = false
+	return active, changed
+}
+
+func sanitizeFloat32(v float32) float32 {
+	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+		return 0
+	}
+	return v
+}
+
+func sanitizeFloat64(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}

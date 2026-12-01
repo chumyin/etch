@@ -1,0 +1,286 @@
+package motion
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/internal/platform"
+)
+
+func TestSpringPhysicsRetargetAndSettle(t *testing.T) {
+	m := NewManager()
+	settled := false
+	id := m.AddSpring(SpringSnappy, 0, 100, func() { settled = true })
+	if !m.IsActive(id) {
+		t.Fatal("expected new spring to be active")
+	}
+
+	now := time.Duration(0)
+	for range 20 {
+		now += 8 * time.Millisecond
+		m.Step(now, false)
+	}
+	vMid, ok := m.Value(id)
+	if !ok || vMid <= 10 || vMid >= 100 {
+		t.Fatalf("unexpected midpoint value %v (ok=%v)", vMid, ok)
+	}
+
+	// Late-turn reversal back toward 0 preserves stability and triggers OnSettle only once complete.
+	if !m.SetSpringTarget(id, 0, nil, nil) {
+		t.Fatal("SetSpringTarget returned false")
+	}
+	for range 200 {
+		now += 8 * time.Millisecond
+		act, _ := m.Step(now, false)
+		if act == 0 {
+			break
+		}
+	}
+	vEnd, _ := m.Value(id)
+	if math.Abs(float64(vEnd)) > 0.01 {
+		t.Fatalf("spring failed to settle at 0, got %v", vEnd)
+	}
+	if !settled {
+		t.Fatal("expected OnSettle callback to fire once settled")
+	}
+
+	// Re-entrancy test: OnSettle creating/modifying another spring inside Step.
+	var chained TrackID
+	first := m.AddSpring(SpringSnappy, 0, 1, func() {
+		chained = m.AddSpring(SpringGentle, 0, 50, nil)
+	})
+	act, _ := m.Step(now+8*time.Millisecond, true) // ReducedMotion snaps first immediately
+	if !m.IsActive(chained) || act != 1 {
+		t.Fatalf("re-entrant OnSettle chain failed: active=%d chainedActive=%v", act, m.IsActive(chained))
+	}
+	_ = first
+}
+
+func TestTweenBezierDelayReverseAndReducedMotion(t *testing.T) {
+	m := NewManager()
+	done := false
+	tw := m.AddTween(TweenSpec{
+		Duration: 100 * time.Millisecond,
+		Delay:    20 * time.Millisecond,
+		Bezier:   EaseStandard,
+		Repeat:   1,
+		Reverse:  true,
+	}, 10, 110, func() { done = true })
+
+	now := time.Duration(0)
+	m.Step(now, false)
+	now += 10 * time.Millisecond
+	m.Step(now, false)
+	if v, _ := m.Value(tw); v != 10 {
+		t.Fatalf("during delay value=%v, want 10", v)
+	}
+
+	now += 60 * time.Millisecond // elapsed=70ms (50ms into cycle 0)
+	m.Step(now, false)
+	if v, _ := m.Value(tw); v <= 10 || v >= 110 {
+		t.Fatalf("mid-forward value=%v", v)
+	}
+
+	// Finish cycle 0 + reverse cycle 1 -> back at 10.
+	for range 20 {
+		now += 20 * time.Millisecond
+		m.Step(now, false)
+	}
+	if v, _ := m.Value(tw); math.Abs(float64(v-10)) > 0.01 || !done || m.IsActive(tw) {
+		t.Fatalf("expected reverse repeat settle at 10, got v=%v done=%v active=%v", v, done, m.IsActive(tw))
+	}
+
+	// ReducedMotion snaps non-reverse tween immediately.
+	tw2 := m.AddTween(TweenSpec{Duration: time.Second, Bezier: EaseOutCubic}, 0, 200, nil)
+	m.Step(now+16*time.Millisecond, true)
+	if v, _ := m.Value(tw2); v != 200 || m.IsActive(tw2) {
+		t.Fatalf("ReducedMotion tween v=%v active=%v, want 200/false", v, m.IsActive(tw2))
+	}
+}
+
+func TestScrollPhysicsRubberBandMomentumAndSnapPoints(t *testing.T) {
+	m := NewManager()
+	sc := m.AddScroll(ScrollSpec{
+		MinOffset:    0,
+		MaxOffset:    500,
+		ViewportSize: 200,
+		SnapInterval: 100,
+	}, 0)
+
+	// Pull past MinOffset=0 -> rubber band dampens overscroll.
+	m.ApplyScroll(sc, -100, platform.ScrollPhaseBegan, true, 0.016, nil)
+	vPull, _ := m.Value(sc)
+	if vPull >= 0 || vPull <= -100 {
+		t.Fatalf("rubber band should dampen -100 pull within (-100, 0), got %v", vPull)
+	}
+
+	// End drag -> spring returns smoothly to 0.
+	m.ApplyScroll(sc, 0, platform.ScrollPhaseEnded, true, 0.016, nil)
+	now := time.Duration(0)
+	for range 120 {
+		now += 16 * time.Millisecond
+		m.Step(now, false)
+	}
+	if vEnd, _ := m.Value(sc); math.Abs(float64(vEnd)) > 0.25 {
+		t.Fatalf("expected rubber band return to 0, got %v", vEnd)
+	}
+
+	// Flick forward inside bounds -> lands on a multiple of SnapInterval=100.
+	m.ApplyScroll(sc, 24, platform.ScrollPhaseBegan, true, 0.016, nil)
+	m.ApplyScroll(sc, 24, platform.ScrollPhaseChanged, true, 0.016, nil)
+	m.ApplyScroll(sc, 20, platform.ScrollPhaseEnded, true, 0.016, nil)
+	for range 240 {
+		now += 16 * time.Millisecond
+		act, _ := m.Step(now, false)
+		if act == 0 {
+			break
+		}
+	}
+	vSnap, _ := m.Value(sc)
+	mod := math.Mod(float64(vSnap), 100)
+	if mod > 0.5 && math.Abs(100-mod) > 0.5 {
+		t.Fatalf("expected snap onto multiple of 100, got %v", vSnap)
+	}
+}
+
+func TestTier3StepperAndInvalidInputs(t *testing.T) {
+	m := NewManager()
+	ticks := 0
+	var sid StepperID
+	sid = m.AddStepper(func(dt, now time.Duration) bool {
+		ticks++
+		return ticks < 3
+	})
+	if sid.Slot == 0 {
+		t.Fatal("expected valid stepper slot")
+	}
+	now := time.Duration(0)
+	for range 5 {
+		now += 16 * time.Millisecond
+		m.Step(now, false)
+	}
+	if ticks != 3 || m.ActiveCount() != 0 {
+		t.Fatalf("ticks=%d active=%d, want 3 and 0", ticks, m.ActiveCount())
+	}
+
+	// NaN values sanitize safely without infecting physics.
+	nan := float32(math.NaN())
+	sp := m.AddSpring(SpringSpec{}, nan, nan, nil)
+	m.Step(now+16*time.Millisecond, false)
+	if v, _ := m.Value(sp); math.IsNaN(float64(v)) {
+		t.Fatalf("NaN leaked into spring value: %v", v)
+	}
+}
+
+func TestMotionAuditHardening(t *testing.T) {
+	m := NewManager()
+	now := time.Duration(0)
+
+	// 1. High stiffness / light mass spring stays stable (no RK4 blowup / Inf / NaN).
+	stiff := m.AddSpring(SpringSpec{Stiffness: 500000, Damping: 1000, Mass: 0.001}, 0, 100, nil)
+	for range 40 {
+		now += 16 * time.Millisecond
+		m.Step(now, false)
+	}
+	vStiff, _ := m.Value(stiff)
+	if math.IsNaN(float64(vStiff)) || math.IsInf(float64(vStiff), 0) || math.Abs(float64(vStiff-100)) > 1 {
+		t.Fatalf("stiff RK4 spring blew up: v=%v active=%v", vStiff, m.IsActive(stiff))
+	}
+
+	// 2. Rubber-band dragging past bounds stays strictly monotonic.
+	sc := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 300, ViewportSize: 200}, 0)
+	prev := float32(0)
+	for range 15 {
+		m.ApplyScroll(sc, -30, platform.ScrollPhaseChanged, true, 0.016, nil)
+		cur, _ := m.Value(sc)
+		if cur >= prev {
+			t.Fatalf("rubber band moved backward: prev=%v cur=%v", prev, cur)
+		}
+		prev = cur
+	}
+
+	// 3. Shrinking scroll bounds mid-snap settles without oscillating forever.
+	m.SetScrollOffset(sc, 250)
+	m.ApplyScroll(sc, 40, platform.ScrollPhaseChanged, true, 0.016, nil)
+	m.ApplyScroll(sc, 40, platform.ScrollPhaseEnded, true, 0.016, nil)
+	m.SetScrollBounds(sc, 0, 260, 200)
+	for range 200 {
+		now += 16 * time.Millisecond
+		if act, _ := m.Step(now, false); act == 0 {
+			break
+		}
+	}
+	if m.IsActive(sc) {
+		t.Fatal("scroll track stayed oscillating after SetScrollBounds shrink")
+	}
+
+	// 4. Re-entrant AddStepper / RemoveStepper during Step does not corrupt slots.
+	var s1 StepperID
+	s2Ticks := 0
+	s1 = m.AddStepper(func(dt, _ time.Duration) bool {
+		m.RemoveStepper(s1)
+		_ = m.AddStepper(func(dt, _ time.Duration) bool {
+			s2Ticks++
+			return false
+		})
+		return false
+	})
+	act, _ := m.Step(now+16*time.Millisecond, false)
+	if act < 1 {
+		t.Fatalf("expected s2 still active after re-entrant swap, act=%d", act)
+	}
+	m.Step(now+32*time.Millisecond, false)
+	if s2Ticks != 1 {
+		t.Fatalf("expected re-entrant s2 to execute once, got %d", s2Ticks)
+	}
+
+	// 5. Repeat == math.MaxInt & NaN bezier never overflow or emit NaN.
+	nan := float32(math.NaN())
+	twInf := m.AddTween(TweenSpec{
+		Duration: 100 * time.Millisecond,
+		Repeat:   math.MaxInt,
+		Bezier:   [4]float32{nan, 0.2, nan, 1},
+	}, 0, 50, nil)
+	m.Step(now+80*time.Millisecond, false)
+	vTw, _ := m.Value(twInf)
+	if !m.IsActive(twInf) || math.IsNaN(float64(vTw)) {
+		t.Fatalf("max Repeat tween overflowed or NaN: active=%v v=%v", m.IsActive(twInf), vTw)
+	}
+}
+
+func BenchmarkMotion100Springs(b *testing.B) {
+	m := NewManager()
+	ids := make([]TrackID, 100)
+	for i := range ids {
+		ids[i] = m.AddSpring(SpringSnappy, 0, float32(100+i), nil)
+	}
+	now := time.Duration(0)
+	b.ReportAllocs()
+	for b.Loop() {
+		now += 8 * time.Millisecond
+		act, _ := m.Step(now, false)
+		if act == 0 {
+			for i, id := range ids {
+				m.SetSpringValue(id, 0)
+				m.SetSpringTarget(id, float32(100+i), nil, nil)
+			}
+		}
+	}
+}
+
+func BenchmarkMotionScrollCoast(b *testing.B) {
+	m := NewManager()
+	sc := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 100000, ViewportSize: 800}, 0)
+	m.ApplyScroll(sc, 100, platform.ScrollPhaseNone, false, 0.016, nil)
+	now := time.Duration(0)
+	b.ReportAllocs()
+	for b.Loop() {
+		now += 8 * time.Millisecond
+		act, _ := m.Step(now, false)
+		if act == 0 {
+			m.SetScrollOffset(sc, 0)
+			m.ApplyScroll(sc, 100, platform.ScrollPhaseNone, false, 0.016, nil)
+		}
+	}
+}

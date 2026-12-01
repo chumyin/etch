@@ -1,0 +1,280 @@
+package motion
+
+import (
+	"math"
+	"time"
+)
+
+// TweenSpec configures a parameterized time-based easing or pulsing track.
+type TweenSpec struct {
+	Duration time.Duration
+	Delay    time.Duration
+	// Bezier holds CSS/UI cubic-bezier control points [x1, y1, x2, y2]. Zero selects Linear.
+	Bezier [4]float32
+	// Curve optionally overrides Bezier with any arbitrary normalized curve f(t in [0..1]).
+	Curve   func(float32) float32
+	Repeat  int  // 0 = once, -1 = infinite loop, N > 0 = repeat N additional cycles
+	Reverse bool // ping-pong back and forth across cycles
+}
+
+var (
+	// EaseStandard is a responsive desktop UI easing curve [0.2, 0.0, 0.0, 1.0].
+	EaseStandard = [4]float32{0.2, 0.0, 0.0, 1.0}
+	// EaseInOut is a symmetric ease-in-out curve [0.42, 0.0, 0.58, 1.0].
+	EaseInOut = [4]float32{0.42, 0.0, 0.58, 1.0}
+	// EaseOutCubic eases smoothly into the final target [0.33, 1.0, 0.68, 1.0].
+	EaseOutCubic = [4]float32{0.33, 1.0, 0.68, 1.0}
+)
+
+type tweenSlot struct {
+	alive    bool
+	active   bool
+	gen      uint16
+	spec     TweenSpec
+	started  bool
+	elapsed  time.Duration
+	from     float32
+	to       float32
+	value    float32
+	onSettle func()
+}
+
+// AddTween creates a timed tween track animating from -> to.
+func (m *Manager) AddTween(spec TweenSpec, from, to float32, onSettle func()) TrackID {
+	if m == nil {
+		return TrackID{}
+	}
+	from = sanitizeFloat32(from)
+	to = sanitizeFloat32(to)
+	if spec.Duration < 0 {
+		spec.Duration = 0
+	}
+	if spec.Delay < 0 {
+		spec.Delay = 0
+	}
+	for bi := range 4 {
+		spec.Bezier[bi] = sanitizeFloat32(spec.Bezier[bi])
+	}
+
+	var slotIdx uint32
+	if n := len(m.freeTweens); n > 0 {
+		slotIdx = m.freeTweens[n-1]
+		m.freeTweens = m.freeTweens[:n-1]
+	} else {
+		slotIdx = uint32(len(m.tweens))
+		m.tweens = append(m.tweens, tweenSlot{})
+	}
+	tw := &m.tweens[slotIdx]
+	gen := tw.gen + 1
+	if gen == 0 {
+		gen = 1
+	}
+	active := spec.Duration > 0 || spec.Delay > 0 || spec.Repeat < 0
+	initVal := from
+	if spec.Duration == 0 && spec.Delay == 0 && spec.Repeat >= 0 {
+		initVal = to
+		active = false
+		if onSettle != nil {
+			m.pending = append(m.pending, settleTask{fn: onSettle})
+			onSettle = nil
+		}
+	}
+	*tw = tweenSlot{
+		alive:    true,
+		active:   active,
+		gen:      gen,
+		spec:     spec,
+		from:     from,
+		to:       to,
+		value:    initVal,
+		onSettle: onSettle,
+	}
+	return TrackID{Kind: TrackTween, Gen: gen, Slot: slotIdx}
+}
+
+// RetargetTween restarts tw smoothly from its current value toward newTo.
+func (m *Manager) RetargetTween(id TrackID, spec TweenSpec, newTo float32, onSettle func()) bool {
+	if m == nil || id.Kind != TrackTween || int(id.Slot) >= len(m.tweens) {
+		return false
+	}
+	tw := &m.tweens[id.Slot]
+	if !tw.alive || tw.gen != id.Gen {
+		return false
+	}
+	tw.spec = spec
+	if tw.spec.Duration < 0 {
+		tw.spec.Duration = 0
+	}
+	if tw.spec.Delay < 0 {
+		tw.spec.Delay = 0
+	}
+	for bi := range 4 {
+		tw.spec.Bezier[bi] = sanitizeFloat32(tw.spec.Bezier[bi])
+	}
+	tw.from = tw.value
+	tw.to = sanitizeFloat32(newTo)
+	tw.elapsed = 0
+	if onSettle != nil {
+		tw.onSettle = onSettle
+	}
+	if tw.spec.Duration == 0 && tw.spec.Delay == 0 && tw.spec.Repeat >= 0 {
+		tw.value = tw.to
+		tw.active = false
+		if tw.onSettle != nil {
+			fn := tw.onSettle
+			tw.onSettle = nil
+			m.pending = append(m.pending, settleTask{fn: fn})
+		}
+	} else {
+		tw.active = true
+	}
+	return true
+}
+
+// ReleaseTween frees a tween track slot.
+func (m *Manager) ReleaseTween(id TrackID) bool {
+	if m == nil || id.Kind != TrackTween || id.Slot == 0 || int(id.Slot) >= len(m.tweens) {
+		return false
+	}
+	tw := &m.tweens[id.Slot]
+	if !tw.alive || tw.gen != id.Gen {
+		return false
+	}
+	gen := tw.gen
+	*tw = tweenSlot{gen: gen}
+	m.freeTweens = append(m.freeTweens, id.Slot)
+	return true
+}
+
+func (tw *tweenSlot) step(dt, _ time.Duration, reducedMotion bool) bool {
+	if reducedMotion {
+		target := tw.to
+		if tw.spec.Repeat < 0 && tw.spec.Reverse {
+			target = tw.from
+		}
+		changed := tw.value != target
+		tw.value = target
+		tw.active = false
+		return changed
+	}
+
+	if !tw.started {
+		// First Step tick initializes cleanly even when dt == 0.
+		tw.started = true
+	}
+	if dt > 0 {
+		tw.elapsed += dt
+	}
+	if tw.elapsed < tw.spec.Delay {
+		return false
+	}
+	runElapsed := tw.elapsed - tw.spec.Delay
+	dur := tw.spec.Duration
+	if dur <= 0 {
+		changed := tw.value != tw.to
+		tw.value = tw.to
+		tw.active = false
+		return changed
+	}
+
+	cycle := int(runElapsed / dur)
+	var u float64
+	if tw.spec.Repeat >= 0 && cycle > tw.spec.Repeat {
+		u = 1
+		if tw.spec.Reverse && (tw.spec.Repeat&1 == 1) {
+			u = 0
+		}
+		tw.active = false
+	} else {
+		rem := runElapsed - time.Duration(cycle)*dur
+		u = float64(rem) / float64(dur)
+		if tw.spec.Reverse && cycle%2 == 1 {
+			u = 1 - u
+		}
+	}
+
+	eased := evalTweenCurve(tw.spec, u)
+	nextVal := tw.from + (tw.to-tw.from)*eased
+	changed := nextVal != tw.value
+	tw.value = nextVal
+	return changed
+}
+
+func evalTweenCurve(spec TweenSpec, u float64) float32 {
+	if u <= 0 {
+		u = 0
+	} else if u >= 1 {
+		u = 1
+	}
+	if spec.Curve != nil {
+		return sanitizeFloat32(spec.Curve(float32(u)))
+	}
+	bz := spec.Bezier
+	if bz == ([4]float32{}) {
+		return float32(u)
+	}
+	return float32(solveCubicBezier(float64(bz[0]), float64(bz[1]), float64(bz[2]), float64(bz[3]), u))
+}
+
+func solveCubicBezier(x1, y1, x2, y2, x float64) float64 {
+	if x <= 0 {
+		return 0
+	}
+	if x >= 1 {
+		return 1
+	}
+	if math.Abs(x1-y1) < 1e-6 && math.Abs(x2-y2) < 1e-6 {
+		return x
+	}
+	x1 = sanitizeFloat64(x1)
+	y1 = sanitizeFloat64(y1)
+	x2 = sanitizeFloat64(x2)
+	y2 = sanitizeFloat64(y2)
+	if !(x1 >= 0) {
+		x1 = 0
+	} else if x1 > 1 {
+		x1 = 1
+	}
+	if !(x2 >= 0) {
+		x2 = 0
+	} else if x2 > 1 {
+		x2 = 1
+	}
+
+	sampleX := func(t float64) float64 {
+		it := 1 - t
+		return 3*it*it*t*x1 + 3*it*t*t*x2 + t*t*t
+	}
+	sampleDX := func(t float64) float64 {
+		it := 1 - t
+		return 3*it*it*x1 + 6*it*t*(x2-x1) + 3*t*t*(1-x2)
+	}
+	sampleY := func(t float64) float64 {
+		it := 1 - t
+		return 3*it*it*t*y1 + 3*it*t*t*y2 + t*t*t
+	}
+
+	lo, hi := 0.0, 1.0
+	t := x
+	for range 8 {
+		err := sampleX(t) - x
+		if math.Abs(err) < 1e-6 {
+			return sampleY(t)
+		}
+		if err < 0 {
+			lo = t
+		} else {
+			hi = t
+		}
+		dx := sampleDX(t)
+		if math.Abs(dx) > 1e-5 {
+			nt := t - err/dx
+			if nt > lo && nt < hi {
+				t = nt
+				continue
+			}
+		}
+		t = 0.5 * (lo + hi)
+	}
+	return sampleY(t)
+}
