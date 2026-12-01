@@ -63,10 +63,11 @@ type Surface struct {
 	bindings   *binding.Table
 	hitIndex   *hit.Index
 	router     *hit.Router
-	lastHit    hit.RouterResult
-	lastPlan   scene.FramePlan
-	planLayers []scene.LayerGPU
-	planClips  []scene.ClipNodeGPU
+	lastHit       hit.RouterResult
+	lastPlan      scene.FramePlan
+	planLayers    []scene.LayerGPU
+	planPaintRank []uint16
+	planClips     []scene.ClipNodeGPU
 	overlay    probeOverlay
 	hasPlan    bool
 	nowFn              func() time.Duration
@@ -1139,6 +1140,18 @@ func (s *Surface) refreshLastPlan() {
 	} else {
 		s.planLayers = s.planLayers[:0]
 		snap.Layers = nil
+	}
+	if n := len(snap.LayerPaintRank); n > 0 {
+		if cap(s.planPaintRank) < n {
+			s.planPaintRank = make([]uint16, n)
+		} else {
+			s.planPaintRank = s.planPaintRank[:n]
+		}
+		copy(s.planPaintRank, snap.LayerPaintRank)
+		snap.LayerPaintRank = s.planPaintRank
+	} else {
+		s.planPaintRank = s.planPaintRank[:0]
+		snap.LayerPaintRank = nil
 	}
 	if n := len(snap.Clips); n > 0 {
 		if cap(s.planClips) < n {

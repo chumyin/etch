@@ -26,6 +26,8 @@ const (
 	FlagDraggable
 	// FlagOpaque stops hit testing from falling through to regions underneath.
 	FlagOpaque
+	// FlagExplicitZ sorts by Region.ZOrder ahead of LayerPaintRank (for portals/debug).
+	FlagExplicitZ
 )
 
 // Region describes one retained interactive hit region bound to a scene LayerID.
@@ -180,18 +182,47 @@ func (x *Index) Find(nodeID uint64) (Region, bool) {
 	return Region{}, false
 }
 
+func regionSortKey(r *Region, plan *scene.FramePlan) (k0, k1 int64, k2 uint32) {
+	var rank int64
+	if plan != nil && int(r.Layer) < len(plan.LayerPaintRank) {
+		rank = int64(plan.LayerPaintRank[r.Layer])
+	}
+	if r.Flags&FlagExplicitZ != 0 {
+		return int64(r.ZOrder), rank, r.Order
+	}
+	return rank, int64(r.ZOrder), r.Order
+}
+
+func compareRegionKey(a, b *Region, plan *scene.FramePlan) int {
+	a0, a1, a2 := regionSortKey(a, plan)
+	b0, b1, b2 := regionSortKey(b, plan)
+	if a0 != b0 {
+		return cmp.Compare(a0, b0)
+	}
+	if a1 != b1 {
+		return cmp.Compare(a1, b1)
+	}
+	return cmp.Compare(a2, b2)
+}
+
 // Prepare caches world AABBs, inverse transforms, and viewport visibility for plan.
 // Calling Prepare before HitTest sweeps makes hit testing strictly zero-alloc.
 func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 	if x == nil {
 		return
 	}
-	if x.needsSort {
-		slices.SortStableFunc(x.regions, func(a, b Region) int {
-			if c := cmp.Compare(a.ZOrder, b.ZOrder); c != 0 {
-				return c
+	needSort := x.needsSort
+	if !needSort && len(x.regions) > 1 {
+		for i := 1; i < len(x.regions); i++ {
+			if compareRegionKey(&x.regions[i-1], &x.regions[i], plan) > 0 {
+				needSort = true
+				break
 			}
-			return cmp.Compare(a.Order, b.Order)
+		}
+	}
+	if needSort {
+		slices.SortStableFunc(x.regions, func(a, b Region) int {
+			return compareRegionKey(&a, &b, plan)
 		})
 		x.needsSort = false
 	}
@@ -342,6 +373,9 @@ func (x *Index) HitTestAll(dst []Region, plan *scene.FramePlan, viewport platfor
 		r := &x.regions[i]
 		lx, ly := applyAffine(p.invXform, px, py)
 		if !pointInRoundedRect(lx, ly, float32(r.Bounds.X), float32(r.Bounds.Y), float32(r.Bounds.W), float32(r.Bounds.H), r.Radii) {
+			continue
+		}
+		if r.Flags == 0 && !r.HasHandler && r.Look == 0 && r.Cursor == 0 {
 			continue
 		}
 		out = append(out, *r)

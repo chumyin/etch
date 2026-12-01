@@ -3,6 +3,7 @@ package scene
 import (
 	"image"
 	"testing"
+	"unsafe"
 
 	"github.com/ekesti/etch/internal/atlas"
 	"github.com/ekesti/etch/internal/platform"
@@ -822,5 +823,37 @@ func TestSceneClipChainsBrushesExactParamsSubtreeAndCompact(t *testing.T) {
 	plan = sc.Compile(vp, 1, 1)
 	if !plan.SlabReallocated && len(plan.SlabDirty) == 0 {
 		t.Fatal("expected SlabDirty/reallocation info after Compact")
+	}
+}
+
+func TestFramePlanLayerPaintRankAndABISize(t *testing.T) {
+	if got := unsafe.Sizeof(LayerGPU{}); got != 64 {
+		t.Fatalf("LayerGPU size = %d bytes, want strict 64 B GPU ABI", got)
+	}
+	sc := NewScene(nil)
+	layerA, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, Opacity: 1, ZOrder: 0, Transform: IdentityTransform()})
+	layerA2, _ := sc.Layers().Alloc(LayerDesc{Parent: layerA, Flags: LayerVisible, Opacity: 1, ZOrder: 5, Transform: IdentityTransform()})
+	layerB, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, Opacity: 1, ZOrder: 10, Transform: IdentityTransform()})
+
+	vp := image.Rect(0, 0, 200, 200)
+	plan := sc.Compile(vp, 1, 0)
+	if len(plan.LayerPaintRank) <= int(layerB) {
+		t.Fatalf("LayerPaintRank len %d too small", len(plan.LayerPaintRank))
+	}
+	// Paint order: root(0) < layerA < layerA2 < layerB.
+	if !(plan.LayerPaintRank[0] < plan.LayerPaintRank[layerA] &&
+		plan.LayerPaintRank[layerA] < plan.LayerPaintRank[layerA2] &&
+		plan.LayerPaintRank[layerA2] < plan.LayerPaintRank[layerB]) {
+		t.Fatalf("unexpected LayerPaintRank order: %+v", plan.LayerPaintRank)
+	}
+
+	// Raise layerA above layerB -> rank flips automatically.
+	descA, _ := sc.Layers().Get(layerA)
+	descA.ZOrder = 20
+	sc.Layers().Set(layerA, descA)
+	plan2 := sc.Compile(vp, 1, 0)
+	if !(plan2.LayerPaintRank[layerB] < plan2.LayerPaintRank[layerA] &&
+		plan2.LayerPaintRank[layerA] < plan2.LayerPaintRank[layerA2]) {
+		t.Fatalf("expected updated LayerPaintRank after SetZOrder, got %+v", plan2.LayerPaintRank)
 	}
 }

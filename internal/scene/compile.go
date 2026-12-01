@@ -57,6 +57,7 @@ type FramePlan struct {
 	Flags            PlanFlags
 	Primitives       []Primitive
 	Layers           []LayerGPU
+	LayerPaintRank   []uint16
 	Clips            []ClipNodeGPU
 	Params           []ParamEntry
 	Brushes          []BrushGPU
@@ -200,6 +201,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		Flags:            s.planFlags,
 		Primitives:       prims,
 		Layers:           s.resolvedLayers[:nLayers],
+		LayerPaintRank:   s.layerPaintRank[:nLayers],
 		Clips:            s.clips,
 		Params:           s.params.Entries(),
 		Brushes:          s.brushes.Entries(),
@@ -350,6 +352,13 @@ func (s *Scene) rebuildLayerOrder() {
 	}
 	clear(s.layerZ)
 
+	if cap(s.layerPaintRank) < n {
+		s.layerPaintRank = make([]uint16, n)
+	} else {
+		s.layerPaintRank = s.layerPaintRank[:n]
+	}
+	clear(s.layerPaintRank)
+
 	if cap(s.firstChild) < n {
 		s.firstChild = make([]int32, n)
 	} else {
@@ -437,7 +446,9 @@ func (s *Scene) rebuildLayerOrder() {
 		u := s.dfsStack[top]
 		s.dfsStack = s.dfsStack[:top]
 
-		s.layerZ[u] = int32(len(s.layerOrder))
+		rank := len(s.layerOrder)
+		s.layerZ[u] = int32(rank)
+		s.layerPaintRank[u] = uint16(min(rank, math.MaxUint16))
 		s.layerOrder = append(s.layerOrder, u)
 
 		for c := s.firstChild[u]; c != -1; c = s.nextSibling[c] {

@@ -171,6 +171,59 @@ func TestHitIndexRemoveOwner(t *testing.T) {
 	}
 }
 
+func TestHitIndexLayerPaintRankAndExplicitZ(t *testing.T) {
+	sc := scene.NewScene(nil)
+	layerA, _ := sc.Layers().Alloc(scene.LayerDesc{Parent: 0, Flags: scene.LayerVisible, Opacity: 1, ZOrder: 0, Transform: scene.IdentityTransform()})
+	layerB, _ := sc.Layers().Alloc(scene.LayerDesc{Parent: 0, Flags: scene.LayerVisible, Opacity: 1, ZOrder: 10, Transform: scene.IdentityTransform()})
+
+	vp := platform.RectF{X: 0, Y: 0, W: 200, H: 200}
+	plan := sc.Compile(image.Rect(0, 0, 200, 200), 1, 0)
+
+	idx := NewIndex()
+	// Register popover layerB BEFORE base layerA, both with Region.ZOrder == 0.
+	idx.Add(Region{NodeID: 2, Layer: layerB, Bounds: platform.RectF{X: 20, Y: 20, W: 60, H: 60}, Flags: FlagHoverable})
+	idx.Add(Region{NodeID: 1, Layer: layerA, Bounds: platform.RectF{X: 20, Y: 20, W: 60, H: 60}, Flags: FlagHoverable})
+	idx.Prepare(plan, vp)
+
+	// layerB paints on top of layerA, so NodeID 2 must win even though added first.
+	reg, ok := idx.HitTest(plan, vp, 40, 40)
+	if !ok || reg.NodeID != 2 {
+		t.Fatalf("expected layerB (NodeID 2) to win via LayerPaintRank, got %+v ok=%v", reg, ok)
+	}
+
+	// Reorder layerA above layerB without modifying hit.Index; Prepare picks up new LayerPaintRank.
+	descA, _ := sc.Layers().Get(layerA)
+	descA.ZOrder = 20
+	sc.Layers().Set(layerA, descA)
+	plan2 := sc.Compile(image.Rect(0, 0, 200, 200), 1, 0)
+	idx.Prepare(plan2, vp)
+	reg, ok = idx.HitTest(plan2, vp, 40, 40)
+	if !ok || reg.NodeID != 1 {
+		t.Fatalf("expected layerA (NodeID 1) to win after ZOrder raise, got %+v ok=%v", reg, ok)
+	}
+
+	// FlagExplicitZ overrides LayerPaintRank: explicit Z=1000 on layerB beats layerA,
+	// while explicit Z=-1 stays behind both.
+	idx.Add(Region{NodeID: 3, Layer: layerB, ZOrder: 1000, Bounds: platform.RectF{X: 20, Y: 20, W: 60, H: 60}, Flags: FlagHoverable | FlagExplicitZ})
+	idx.Add(Region{NodeID: 4, Layer: layerA, ZOrder: -1, Bounds: platform.RectF{X: 20, Y: 20, W: 60, H: 60}, Flags: FlagHoverable | FlagExplicitZ})
+	idx.Prepare(plan2, vp)
+	var all [8]Region
+	hits := idx.HitTestAll(all[:0], plan2, vp, 40, 40)
+	if len(hits) != 4 || hits[0].NodeID != 3 || hits[1].NodeID != 1 || hits[2].NodeID != 2 || hits[3].NodeID != 4 {
+		t.Fatalf("unexpected explicit+rank hit order: %+v", hits)
+	}
+
+	allocs := testing.AllocsPerRun(50, func() {
+		r, hitOK := idx.HitTest(plan2, vp, 40, 40)
+		if !hitOK || r.NodeID != 3 {
+			t.Fatal("unexpected miss")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on PaintRank HitTest, got %v", allocs)
+	}
+}
+
 func BenchmarkHitSweep100Regions(b *testing.B) {
 	sc := scene.NewScene(nil)
 	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)

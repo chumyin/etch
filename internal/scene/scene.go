@@ -25,6 +25,7 @@ type Scene struct {
 	layerDirty      []bool
 	layerDirtySpans []ParamRange
 	layerZ          []int32
+	layerPaintRank  []uint16
 	layerParent     []LayerID
 	layerVisited    []uint8
 	layerOrder      []LayerID
@@ -72,6 +73,7 @@ func NewScene(pinner AtlasPinner) *Scene {
 		layerInMotion:   make([]bool, 0, 16),
 		layerDirty:      make([]bool, 0, 16),
 		layerZ:          make([]int32, 0, 16),
+		layerPaintRank:  make([]uint16, 0, 16),
 		layerParent:     make([]LayerID, 0, 16),
 		layerVisited:    make([]uint8, 0, 16),
 		layerOrder:      make([]LayerID, 0, 16),
