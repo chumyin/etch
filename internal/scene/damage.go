@@ -409,3 +409,18 @@ func rectArea(r image.Rectangle) int {
 	}
 	return r.Dx() * r.Dy()
 }
+
+// LastCommittedRects appends the most recently recorded hardware damage rectangles
+// into dst[:0] without altering DamageTracker history, reporting whether that
+// frame was full-surface damage.
+func (d *DamageTracker) LastCommittedRects(dst []image.Rectangle) ([]image.Rectangle, bool) {
+	out := dst[:0]
+	if d == nil || d.histCount == 0 {
+		return out, false
+	}
+	f := &d.hist[d.histHead]
+	if f.count > 0 {
+		out = append(out, f.rects[:f.count]...)
+	}
+	return out, f.full
+}
