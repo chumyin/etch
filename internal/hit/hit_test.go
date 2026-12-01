@@ -1,0 +1,164 @@
+package hit
+
+import (
+	"image"
+	"math"
+	"testing"
+
+	"github.com/ekesti/etch/internal/binding"
+	"github.com/ekesti/etch/internal/motion"
+	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/scene"
+)
+
+func TestHitIndexTransformClipAndZeroAllocSweep(t *testing.T) {
+	sc := scene.NewScene(nil)
+	// Scaled + translated + rounded-clipped container layer.
+	clipLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible | scene.LayerClipRounded,
+		Opacity:    1,
+		Transform:  scene.TranslateTransform(100, 50),
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 80, H: 80},
+		ClipRadii:  [4]float32{20, 20, 20, 20},
+	})
+	childLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    clipLayer,
+		Flags:     scene.LayerVisible,
+		Opacity:   1,
+		Transform: scene.Transform2D{2, 0, 0, 2, 10, 10}, // scale 2x + offset (10,10) -> world origin (110, 60)
+	})
+	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+
+	idx := NewIndex()
+	idx.Add(Region{
+		NodeID: 1,
+		Layer:  0,
+		Flags:  FlagHoverable | FlagOpaque,
+		Bounds: platform.RectF{X: 0, Y: 0, W: 400, H: 400},
+		Cursor: platform.CursorDefault,
+	})
+	idx.Add(Region{
+		NodeID: 2,
+		Layer:  childLayer,
+		Flags:  FlagHoverable | FlagPressable,
+		Bounds: platform.RectF{X: 0, Y: 0, W: 60, H: 60}, // maps to world [110..230, 60..180], clipped by clipLayer [100..180, 50..130] with R=20
+		Cursor: platform.CursorPointer,
+	})
+	vp := platform.RectF{X: 0, Y: 0, W: 400, H: 400}
+	idx.Prepare(plan, vp)
+
+	// Inside child & inside clip: world (140, 90) -> hit NodeID 2.
+	reg, ok := idx.HitTest(plan, vp, 140, 90)
+	if !ok || reg.NodeID != 2 || reg.Cursor != platform.CursorPointer {
+		t.Fatalf("expected hit NodeID 2 at (140, 90), got %+v ok=%v", reg, ok)
+	}
+	// Inside child local coords [190, 90] is OUTSIDE clipLayer [100..180] -> falls through to NodeID 1.
+	reg, ok = idx.HitTest(plan, vp, 190, 90)
+	if !ok || reg.NodeID != 1 {
+		t.Fatalf("expected clip fallback to NodeID 1 at (190, 90), got %+v ok=%v", reg, ok)
+	}
+	// Inside corner outside R=20 rounded clip corner of clipLayer at (101, 51) -> clipped out of 2, hits 1.
+	reg, ok = idx.HitTest(plan, vp, 101, 51)
+	if !ok || reg.NodeID != 1 {
+		t.Fatalf("expected rounded clip corner exclusion at (101, 51), got %+v ok=%v", reg, ok)
+	}
+
+	// Verify 0 allocs/op on prepared HitTest sweeps.
+	allocs := testing.AllocsPerRun(100, func() {
+		r, hitOK := idx.HitTest(plan, vp, 140, 90)
+		if !hitOK || r.NodeID != 2 {
+			t.Fatal("unexpected miss")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on HitTest sweep, got %v", allocs)
+	}
+}
+
+func TestRouterHoverPressCaptureFocusAndZeroL2Wakeup(t *testing.T) {
+	sc := scene.NewScene(nil)
+	mot := motion.NewManager()
+	tbl := binding.NewTable()
+	look := tbl.AddLook(binding.DefaultLookSpec)
+	pid, _ := sc.Params().Alloc(scene.ParamEntry{})
+	tbl.AddColorBinding(binding.ColorBindingSpec{Target: pid, Base: tbl.AddColorToken(binding.PremulRGBA(0, 0, 0, 1)), Hover: tbl.AddColorToken(binding.PremulRGBA(1, 1, 1, 1)), Look: look})
+	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+	vp := platform.RectF{X: 0, Y: 0, W: 200, H: 200}
+
+	idx := NewIndex()
+	idx.Add(Region{
+		NodeID: 42,
+		Layer:  0,
+		Look:   look,
+		Bounds: platform.RectF{X: 10, Y: 10, W: 80, H: 40},
+		Cursor: platform.CursorPointer,
+		Flags:  FlagHoverable | FlagPressable | FlagFocusable | FlagCapturable,
+		// HasHandler == false: entire hover/press transition stays in L1!
+	})
+	idx.Prepare(plan, vp)
+
+	router := NewRouter()
+	res := router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
+	if !res.HoverChanged || res.NeedsL2 || tbl.LookFlagsOf(look)&binding.LookHovered == 0 {
+		t.Fatalf("expected LookHovered without L2 wakeup, got res=%+v flags=%v", res, tbl.LookFlagsOf(look))
+	}
+
+	// Press + drag past TouchSlop stays captured even outside node bounds.
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerDown, Button: 0, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
+	if !res.PressChanged || !res.FocusChanged || tbl.LookFlagsOf(look)&(binding.LookPressed|binding.LookFocused) != binding.LookPressed|binding.LookFocused {
+		t.Fatalf("expected LookPressed+LookFocused on down, got res=%+v flags=%v", res, tbl.LookFlagsOf(look))
+	}
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 180, Y: 180}, idx, plan, vp, tbl, mot)
+	if !res.HasHit || res.Hit.NodeID != 42 || !res.DragExceeded {
+		t.Fatalf("expected capture + DragExceeded outside bounds, got %+v", res)
+	}
+	// Release outside after drag slop -> no click, LookPressed cleared.
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerUp, Button: 0, X: 180, Y: 180}, idx, plan, vp, tbl, mot)
+	if res.ClickedNode != 0 || tbl.LookFlagsOf(look)&binding.LookPressed != 0 || router.Captured() != 0 {
+		t.Fatalf("expected clean release without click, got res=%+v flags=%v", res, tbl.LookFlagsOf(look))
+	}
+
+	// Blur clears Hover/Press/Focus cleanly.
+	router.HandleEvent(platform.SurfaceEvent{Kind: platform.SurfaceBlur}, idx, plan, vp, tbl, mot)
+	if tbl.LookFlagsOf(look) != 0 || router.Focused() != 0 {
+		t.Fatalf("expected SurfaceBlur to clear all Look flags, got %v", tbl.LookFlagsOf(look))
+	}
+
+	// PointerUp with Canceled==true suppresses ClickedNode and clears press/capture.
+	router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerDown, Button: 0, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerUp, Button: 0, Canceled: true, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
+	if res.ClickedNode != 0 || router.Captured() != 0 || router.Pressed() != 0 {
+		t.Fatalf("expected Canceled PointerUp to suppress click and release capture, got %+v", res)
+	}
+
+	// Secondary button release while primary button is held preserves primary capture/press.
+	router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerDown, Button: 0, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerUp, Button: 1, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
+	if router.Captured() != 42 || router.Pressed() != 42 || res.ClickedNode != 0 {
+		t.Fatalf("expected secondary PointerUp not to release primary capture, got %+v captured=%d", res, router.Captured())
+	}
+}
+
+func BenchmarkHitSweep100Regions(b *testing.B) {
+	sc := scene.NewScene(nil)
+	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+	vp := platform.RectF{X: 0, Y: 0, W: 800, H: 600}
+	idx := NewIndex()
+	for i := range 100 {
+		x := float64((i % 10) * 70)
+		y := float64((i / 10) * 50)
+		idx.Add(Region{
+			NodeID: uint64(i + 1),
+			Bounds: platform.RectF{X: x, Y: y, W: 60, H: 40},
+			Flags:  FlagHoverable | FlagOpaque,
+		})
+	}
+	idx.Prepare(plan, vp)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		px := float32(math.Mod(float64(b.N*17), 700))
+		idx.HitTest(plan, vp, px, 220)
+	}
+}

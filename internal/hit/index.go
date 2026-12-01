@@ -1,0 +1,417 @@
+// Package hit implements L1's retained, viewport-culled, transform- and
+// clip-aware spatial HitIndex and pointer/focus Router state machine.
+//
+// Hover/press/focus look state transitions flow directly into binding.Table
+// without waking L2 unless a hit node declares an explicit event handler.
+package hit
+
+import (
+	"cmp"
+	"math"
+	"slices"
+
+	"github.com/ekesti/etch/internal/binding"
+	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/scene"
+)
+
+// NodeFlags configures interactive capabilities of a retained hit Region.
+type NodeFlags uint16
+
+const (
+	FlagHoverable NodeFlags = 1 << iota
+	FlagPressable
+	FlagFocusable
+	FlagCapturable
+	FlagDraggable
+	// FlagOpaque stops hit testing from falling through to regions underneath.
+	FlagOpaque
+)
+
+// Region describes one retained interactive hit region bound to a scene LayerID.
+type Region struct {
+	NodeID     uint64
+	Layer      scene.LayerID
+	Look       binding.LookID
+	ScopeID    uint32
+	Bounds     platform.RectF // layer-local DIPs
+	Radii      [4]float32     // optional corner radii [tl, tr, br, bl] in local DIPs
+	Cursor     platform.Cursor
+	Flags      NodeFlags
+	ZOrder     int32
+	Order      uint32
+	HasHandler bool
+}
+
+type preparedRegion struct {
+	minX, minY, maxX, maxY float32
+	invXform               scene.Transform2D
+	clipBounds             [4]float32
+	clipRadii              [4]float32
+	clipTier               scene.ClipTier
+	clipAux                uint16
+	hasClipChain           bool
+	hasInv                 bool
+	visible                bool
+}
+
+// Index is a retained, zero-alloc hit-test spatial table built per surface.
+type Index struct {
+	regions    []Region
+	prepared   []preparedRegion
+	preparedVP platform.RectF
+	needsSort  bool
+	orderSeq   uint32
+	dirty      bool
+}
+
+// NewIndex constructs an empty reusable HitIndex.
+func NewIndex() *Index {
+	return &Index{
+		regions:  make([]Region, 0, 64),
+		prepared: make([]preparedRegion, 0, 64),
+		dirty:    true,
+	}
+}
+
+// Reset clears all regions while retaining allocated slice capacity.
+func (x *Index) Reset() {
+	x.regions = x.regions[:0]
+	x.needsSort = false
+	x.orderSeq = 0
+	x.dirty = true
+}
+
+// Remove deletes the region matching nodeID (if any), preserving relative order.
+func (x *Index) Remove(nodeID uint64) bool {
+	if x == nil || nodeID == 0 {
+		return false
+	}
+	removed := false
+	dst := x.regions[:0]
+	for i := range x.regions {
+		if x.regions[i].NodeID == nodeID {
+			removed = true
+			continue
+		}
+		dst = append(dst, x.regions[i])
+	}
+	x.regions = dst
+	if removed {
+		x.dirty = true
+	}
+	return removed
+}
+
+// Add registers r in tree/paint order with zero allocations once capacity warms up.
+func (x *Index) Add(r Region) {
+	if r.Order == 0 {
+		x.orderSeq++
+		r.Order = x.orderSeq
+	}
+	if n := len(x.regions); n > 0 {
+		prev := &x.regions[n-1]
+		if r.ZOrder < prev.ZOrder || (r.ZOrder == prev.ZOrder && r.Order < prev.Order) {
+			x.needsSort = true
+		}
+	}
+	x.regions = append(x.regions, r)
+	x.dirty = true
+}
+
+// Len returns the number of registered regions.
+func (x *Index) Len() int { return len(x.regions) }
+
+// Find looks up the first alive Region matching nodeID.
+func (x *Index) Find(nodeID uint64) (Region, bool) {
+	if x == nil || nodeID == 0 {
+		return Region{}, false
+	}
+	for i := range x.regions {
+		if x.regions[i].NodeID == nodeID {
+			return x.regions[i], true
+		}
+	}
+	return Region{}, false
+}
+
+// Prepare caches world AABBs, inverse transforms, and viewport visibility for plan.
+// Calling Prepare before HitTest sweeps makes hit testing strictly zero-alloc.
+func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
+	if x == nil {
+		return
+	}
+	if x.needsSort {
+		slices.SortStableFunc(x.regions, func(a, b Region) int {
+			if c := cmp.Compare(a.ZOrder, b.ZOrder); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.Order, b.Order)
+		})
+		x.needsSort = false
+	}
+	n := len(x.regions)
+	if cap(x.prepared) < n {
+		x.prepared = make([]preparedRegion, n)
+	} else {
+		x.prepared = x.prepared[:n]
+	}
+
+	hasVP := viewport.W > 0 && viewport.H > 0
+	vpMaxX := float32(viewport.X + viewport.W)
+	vpMaxY := float32(viewport.Y + viewport.H)
+	vpMinX := float32(viewport.X)
+	vpMinY := float32(viewport.Y)
+
+	for i := range n {
+		r := &x.regions[i]
+		p := &x.prepared[i]
+		if !(r.Bounds.W > 0 && r.Bounds.H > 0) {
+			*p = preparedRegion{}
+			continue
+		}
+		tr := scene.IdentityTransform()
+		var clipBounds [4]float32
+		var clipRadii [4]float32
+		var clipTier scene.ClipTier
+		var clipAux uint16
+		hasClipChain := false
+		visible := true
+
+		if plan != nil && int(r.Layer) < len(plan.Layers) {
+			lg := plan.Layers[r.Layer]
+			if !lg.Visible() || lg.Opacity <= 0 {
+				visible = false
+			}
+			tr = lg.Transform
+			clipTier = lg.ClipTier()
+			clipBounds = lg.ClipBounds
+			clipRadii = lg.ClipRadii
+			hasClipChain = lg.HasClipChain()
+			clipAux = lg.ClipAux
+		}
+		if !visible {
+			*p = preparedRegion{}
+			continue
+		}
+		inv, ok := invertAffine(tr)
+		if !ok {
+			*p = preparedRegion{}
+			continue
+		}
+
+		lx0, ly0 := float32(r.Bounds.X), float32(r.Bounds.Y)
+		lx1, ly1 := float32(r.Bounds.X+r.Bounds.W), float32(r.Bounds.Y+r.Bounds.H)
+		minX, minY, maxX, maxY := transformAABB(tr, lx0, ly0, lx1, ly1)
+		if hasVP && (maxX <= vpMinX || minX >= vpMaxX || maxY <= vpMinY || minY >= vpMaxY) {
+			*p = preparedRegion{}
+			continue
+		}
+		*p = preparedRegion{
+			minX:         minX,
+			minY:         minY,
+			maxX:         maxX,
+			maxY:         maxY,
+			invXform:     inv,
+			clipBounds:   clipBounds,
+			clipRadii:    clipRadii,
+			clipTier:     clipTier,
+			clipAux:      clipAux,
+			hasClipChain: hasClipChain,
+			hasInv:       true,
+			visible:      true,
+		}
+	}
+	x.preparedVP = viewport
+	x.dirty = false
+}
+
+// HitTest returns the topmost visible, unclipped Region containing world (px, py)
+// within viewport, running in zero allocations.
+func (x *Index) HitTest(plan *scene.FramePlan, viewport platform.RectF, px, py float32) (Region, bool) {
+	if x == nil || len(x.regions) == 0 {
+		return Region{}, false
+	}
+	if x.dirty || x.preparedVP != viewport || len(x.prepared) != len(x.regions) {
+		x.Prepare(plan, viewport)
+	}
+	if viewport.W > 0 && viewport.H > 0 {
+		if float64(px) < viewport.X || float64(py) < viewport.Y ||
+			float64(px) >= viewport.X+viewport.W || float64(py) >= viewport.Y+viewport.H {
+			return Region{}, false
+		}
+	}
+
+	for i := len(x.regions) - 1; i >= 0; i-- {
+		p := &x.prepared[i]
+		if !p.visible || !p.hasInv {
+			continue
+		}
+		if px < p.minX || px >= p.maxX || py < p.minY || py >= p.maxY {
+			continue
+		}
+		if !pointMatchesLayerClip(plan, p, px, py) {
+			continue
+		}
+		r := &x.regions[i]
+		lx, ly := applyAffine(p.invXform, px, py)
+		if !pointInRoundedRect(lx, ly, float32(r.Bounds.X), float32(r.Bounds.Y), float32(r.Bounds.W), float32(r.Bounds.H), r.Radii) {
+			continue
+		}
+		if r.Flags == 0 && !r.HasHandler && r.Look == 0 && r.Cursor == 0 {
+			continue
+		}
+		return *r, true
+	}
+	return Region{}, false
+}
+
+// HitTestAll appends all matching hit Regions from front to back into dst[:0],
+// stopping after an FlagOpaque region.
+func (x *Index) HitTestAll(dst []Region, plan *scene.FramePlan, viewport platform.RectF, px, py float32) []Region {
+	out := dst[:0]
+	if x == nil || len(x.regions) == 0 {
+		return out
+	}
+	if x.dirty || x.preparedVP != viewport || len(x.prepared) != len(x.regions) {
+		x.Prepare(plan, viewport)
+	}
+	if viewport.W > 0 && viewport.H > 0 {
+		if float64(px) < viewport.X || float64(py) < viewport.Y ||
+			float64(px) >= viewport.X+viewport.W || float64(py) >= viewport.Y+viewport.H {
+			return out
+		}
+	}
+
+	for i := len(x.regions) - 1; i >= 0; i-- {
+		p := &x.prepared[i]
+		if !p.visible || !p.hasInv {
+			continue
+		}
+		if px < p.minX || px >= p.maxX || py < p.minY || py >= p.maxY {
+			continue
+		}
+		if !pointMatchesLayerClip(plan, p, px, py) {
+			continue
+		}
+		r := &x.regions[i]
+		lx, ly := applyAffine(p.invXform, px, py)
+		if !pointInRoundedRect(lx, ly, float32(r.Bounds.X), float32(r.Bounds.Y), float32(r.Bounds.W), float32(r.Bounds.H), r.Radii) {
+			continue
+		}
+		out = append(out, *r)
+		if r.Flags&FlagOpaque != 0 {
+			break
+		}
+	}
+	return out
+}
+
+func pointMatchesLayerClip(plan *scene.FramePlan, p *preparedRegion, px, py float32) bool {
+	if p.hasClipChain {
+		return pointInClipChain(plan, p.clipAux, px, py)
+	}
+	switch p.clipTier {
+	case scene.ClipScissor:
+		return pointInRoundedRect(px, py, p.clipBounds[0], p.clipBounds[1], p.clipBounds[2], p.clipBounds[3], [4]float32{})
+	case scene.ClipRoundedSDF:
+		return pointInRoundedRect(px, py, p.clipBounds[0], p.clipBounds[1], p.clipBounds[2], p.clipBounds[3], p.clipRadii)
+	case scene.ClipA8Mask, scene.ClipStencil:
+		if p.clipBounds[2] > 0 && p.clipBounds[3] > 0 {
+			return pointInRoundedRect(px, py, p.clipBounds[0], p.clipBounds[1], p.clipBounds[2], p.clipBounds[3], [4]float32{})
+		}
+	}
+	return true
+}
+
+func pointInClipChain(plan *scene.FramePlan, head uint16, px, py float32) bool {
+	if plan == nil {
+		return true
+	}
+	idx := head
+	for steps := 0; idx != scene.ClipNodeNone && int(idx) < len(plan.Clips) && steps < 64; steps++ {
+		c := &plan.Clips[idx]
+		cx, cy := applyAffine(c.InvXform, px, py)
+		tier := scene.ClipTier(c.Tier)
+		switch tier {
+		case scene.ClipRoundedSDF:
+			if !pointInRoundedRect(cx, cy, c.Bounds[0], c.Bounds[1], c.Bounds[2], c.Bounds[3], c.Radii) {
+				return false
+			}
+		case scene.ClipA8Mask:
+			if c.Bounds[2] > 0 && c.Bounds[3] > 0 &&
+				!pointInRoundedRect(cx, cy, c.Bounds[0], c.Bounds[1], c.Bounds[2], c.Bounds[3], [4]float32{}) {
+				return false
+			}
+		default:
+			if !pointInRoundedRect(cx, cy, c.Bounds[0], c.Bounds[1], c.Bounds[2], c.Bounds[3], [4]float32{}) {
+				return false
+			}
+		}
+		idx = c.ParentIndex
+	}
+	return true
+}
+
+func pointInRoundedRect(px, py, x, y, w, h float32, radii [4]float32) bool {
+	if !(w > 0 && h > 0 && px >= x && py >= y && px < x+w && py < y+h) {
+		return false
+	}
+	if radii == ([4]float32{}) {
+		return true
+	}
+	maxR := min(w, h) * 0.5
+	tl := min(max(radii[0], 0), maxR)
+	tr := min(max(radii[1], 0), maxR)
+	br := min(max(radii[2], 0), maxR)
+	bl := min(max(radii[3], 0), maxR)
+
+	if px < x+tl && py < y+tl {
+		dx, dy := (x+tl)-px, (y+tl)-py
+		return dx*dx+dy*dy <= tl*tl
+	}
+	if px > x+w-tr && py < y+tr {
+		dx, dy := px-(x+w-tr), (y+tr)-py
+		return dx*dx+dy*dy <= tr*tr
+	}
+	if px > x+w-br && py > y+h-br {
+		dx, dy := px-(x+w-br), py-(y+h-br)
+		return dx*dx+dy*dy <= br*br
+	}
+	if px < x+bl && py > y+h-bl {
+		dx, dy := (x+bl)-px, py-(y+h-bl)
+		return dx*dx+dy*dy <= bl*bl
+	}
+	return true
+}
+
+func applyAffine(m scene.Transform2D, x, y float32) (float32, float32) {
+	return m[0]*x + m[2]*y + m[4], m[1]*x + m[3]*y + m[5]
+}
+
+func invertAffine(m scene.Transform2D) (scene.Transform2D, bool) {
+	det := float64(m[0])*float64(m[3]) - float64(m[1])*float64(m[2])
+	if math.Abs(det) < 1e-12 || math.IsNaN(det) || math.IsInf(det, 0) {
+		return scene.Transform2D{}, false
+	}
+	invDet := 1.0 / det
+	ia := float32(float64(m[3]) * invDet)
+	ib := float32(-float64(m[1]) * invDet)
+	ic := float32(-float64(m[2]) * invDet)
+	id := float32(float64(m[0]) * invDet)
+	tx := -(ia*m[4] + ic*m[5])
+	ty := -(ib*m[4] + id*m[5])
+	return scene.Transform2D{ia, ib, ic, id, tx, ty}, true
+}
+
+func transformAABB(m scene.Transform2D, x0, y0, x1, y1 float32) (minX, minY, maxX, maxY float32) {
+	ax, ay := applyAffine(m, x0, y0)
+	bx, by := applyAffine(m, x1, y0)
+	cx, cy := applyAffine(m, x1, y1)
+	dx, dy := applyAffine(m, x0, y1)
+	minX = min(min(ax, bx), min(cx, dx))
+	minY = min(min(ay, by), min(cy, dy))
+	maxX = max(max(ax, bx), max(cx, dx))
+	maxY = max(max(ay, by), max(cy, dy))
+	return minX, minY, maxX, maxY
+}
