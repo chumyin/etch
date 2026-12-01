@@ -347,7 +347,7 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 	inv := pl.inv
 	invScale := pl.invScale
 	opacity := pl.layer.Opacity
-	stride := r.width * 4
+	ox := r.target.originX
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr)
 		if area.Empty() {
@@ -355,7 +355,7 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 		}
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * stride
+			row := r.target.rowAt(py)
 			for px := area.Min.X; px < area.Max.X; px++ {
 				fpx := float32(px) + 0.5
 				clipCov := evalPreparedLayerClip(pl, px, py, fpx, fpy) * opacity
@@ -449,7 +449,7 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 					sb = fill[2] * covOut
 					sa = fill[3] * covOut
 				}
-				blendOverPremul(r.buf[rowOff+px*4:], sr*clipCov, sg*clipCov, sb*clipCov, sa*clipCov)
+				blendOverPremul(row[(px-ox)*4:], sr*clipCov, sg*clipCov, sb*clipCov, sa*clipCov)
 			}
 		}
 	}
@@ -497,7 +497,7 @@ func (r *Renderer) drawRectAxisAligned(p *scene.Primitive, pl *preparedLayer, pa
 
 	intY0 := int(math.Ceil(float64(wy0 + borderW)))
 	intY1 := int(math.Floor(float64(wy1 - borderW)))
-	stride := r.width * 4
+	ox := r.target.originX
 
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr)
@@ -510,7 +510,7 @@ func (r *Renderer) drawRectAxisAligned(p *scene.Primitive, pl *preparedLayer, pa
 
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * stride
+			row := r.target.rowAt(py)
 
 			innerX0, innerX1 := area.Max.X, area.Min.X
 			if py >= spanClipMinY && py < spanClipMaxY {
@@ -525,7 +525,7 @@ func (r *Renderer) drawRectAxisAligned(p *scene.Primitive, pl *preparedLayer, pa
 				if ix0 < ix1 {
 					innerX0, innerX1 = ix0, ix1
 					if hasFill {
-						dstSpan := r.buf[rowOff+ix0*4 : rowOff+ix1*4]
+						dstSpan := row[(ix0-ox)*4 : (ix1-ox)*4]
 						if opaque {
 							if len(firstRow) >= len(dstSpan) {
 								copy(dstSpan, firstRow[:len(dstSpan)])
@@ -542,13 +542,13 @@ func (r *Renderer) drawRectAxisAligned(p *scene.Primitive, pl *preparedLayer, pa
 
 			// Exact analytical edges outside the pure-interior span.
 			if innerX0 >= innerX1 {
-				drawRectEdgesRange(r.buf[rowOff:], area.Min.X, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, fill, border, borderW, opacity)
+				drawRectEdgesRange(row, ox, area.Min.X, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, fill, border, borderW, opacity)
 			} else {
 				if area.Min.X < innerX0 {
-					drawRectEdgesRange(r.buf[rowOff:], area.Min.X, innerX0, fpy, cxWorld, cyWorld, hx, hy, radii, fill, border, borderW, opacity)
+					drawRectEdgesRange(row, ox, area.Min.X, innerX0, fpy, cxWorld, cyWorld, hx, hy, radii, fill, border, borderW, opacity)
 				}
 				if innerX1 < area.Max.X {
-					drawRectEdgesRange(r.buf[rowOff:], innerX1, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, fill, border, borderW, opacity)
+					drawRectEdgesRange(row, ox, innerX1, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, fill, border, borderW, opacity)
 				}
 			}
 		}
@@ -557,7 +557,7 @@ func (r *Renderer) drawRectAxisAligned(p *scene.Primitive, pl *preparedLayer, pa
 
 func drawRectEdgesRange(
 	row []byte,
-	xStart, xEnd int,
+	originX, xStart, xEnd int,
 	fpy, cxWorld, cyWorld, hx, hy float32,
 	radii [4]float32,
 	fill, border gpu.ColorF,
@@ -578,10 +578,10 @@ func drawRectEdgesRange(
 			sg := (fill[1]*covIn + border[1]*wBorder) * opacity
 			sb := (fill[2]*covIn + border[2]*wBorder) * opacity
 			sa := (fill[3]*covIn + border[3]*wBorder) * opacity
-			blendOverPremul(row[px*4:], sr, sg, sb, sa)
+			blendOverPremul(row[(px-originX)*4:], sr, sg, sb, sa)
 		} else {
 			m := covOut * opacity
-			blendOverPremul(row[px*4:], fill[0]*m, fill[1]*m, fill[2]*m, fill[3]*m)
+			blendOverPremul(row[(px-originX)*4:], fill[0]*m, fill[1]*m, fill[2]*m, fill[3]*m)
 		}
 	}
 }
@@ -629,7 +629,7 @@ func (r *Renderer) drawShadow(p *scene.Primitive, pl *preparedLayer, params []sc
 	cyLocal := p.Bounds[1]*scale + boxHY
 	inv := pl.inv
 	opacity := pl.layer.Opacity
-	stride := r.width * 4
+	ox := r.target.originX
 
 	var inHX, inHY, offX, offY float32
 	var sRadii [4]float32
@@ -662,7 +662,7 @@ func (r *Renderer) drawShadow(p *scene.Primitive, pl *preparedLayer, params []sc
 		}
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * stride
+			row := r.target.rowAt(py)
 			for px := area.Min.X; px < area.Max.X; px++ {
 				fpx := float32(px) + 0.5
 				clipCov := evalPreparedLayerClip(pl, px, py, fpx, fpy) * opacity
@@ -689,7 +689,7 @@ func (r *Renderer) drawShadow(p *scene.Primitive, pl *preparedLayer, params []sc
 					continue
 				}
 				m := cov * clipCov
-				blendOverPremul(r.buf[rowOff+px*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
+				blendOverPremul(row[(px-ox)*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
 			}
 		}
 	}
@@ -721,7 +721,7 @@ func (r *Renderer) drawShadowAxisAligned(
 	}
 
 	opacity := pl.layer.Opacity
-	stride := r.width * 4
+	ox := r.target.originX
 
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr)
@@ -774,22 +774,22 @@ func (r *Renderer) drawShadowAxisAligned(
 
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * stride
+			row := r.target.rowAt(py)
 
 			if hasMidBand && py >= midBandY0 && py < midBandY1 {
 				for i, m := range leftCov {
 					if m > 0 {
 						px := area.Min.X + i
-						blendOverPremul(r.buf[rowOff+px*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
+						blendOverPremul(row[(px-ox)*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
 					}
 				}
 				if solidX0 < solidX1 {
-					blendSpanPremulRGBA(r.buf[rowOff+solidX0*4:rowOff+solidX1*4], col[0]*opacity, col[1]*opacity, col[2]*opacity, col[3]*opacity)
+					blendSpanPremulRGBA(row[(solidX0-ox)*4:(solidX1-ox)*4], col[0]*opacity, col[1]*opacity, col[2]*opacity, col[3]*opacity)
 				}
 				for i, m := range rightCov {
 					if m > 0 {
 						px := rightStart + i
-						blendOverPremul(r.buf[rowOff+px*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
+						blendOverPremul(row[(px-ox)*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
 					}
 				}
 				continue
@@ -815,16 +815,16 @@ func (r *Renderer) drawShadowAxisAligned(
 				cov := evalShadowCov(dVert, blurPx)
 				if cov > 0 {
 					m := cov * opacity
-					blendSpanPremulRGBA(r.buf[rowOff+ix0*4:rowOff+ix1*4], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
+					blendSpanPremulRGBA(row[(ix0-ox)*4:(ix1-ox)*4], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
 				}
 				if area.Min.X < ix0 {
-					drawShadowCornersRange(r.buf[rowOff:], area.Min.X, ix0, fpy, cxWorld, cyWorld, hx, hy, radii, blurPx, opacity, col)
+					drawShadowCornersRange(row, ox, area.Min.X, ix0, fpy, cxWorld, cyWorld, hx, hy, radii, blurPx, opacity, col)
 				}
 				if ix1 < area.Max.X {
-					drawShadowCornersRange(r.buf[rowOff:], ix1, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, blurPx, opacity, col)
+					drawShadowCornersRange(row, ox, ix1, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, blurPx, opacity, col)
 				}
 			} else {
-				drawShadowCornersRange(r.buf[rowOff:], area.Min.X, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, blurPx, opacity, col)
+				drawShadowCornersRange(row, ox, area.Min.X, area.Max.X, fpy, cxWorld, cyWorld, hx, hy, radii, blurPx, opacity, col)
 			}
 		}
 	}
@@ -832,7 +832,7 @@ func (r *Renderer) drawShadowAxisAligned(
 
 func drawShadowCornersRange(
 	row []byte,
-	xStart, xEnd int,
+	originX, xStart, xEnd int,
 	fpy, cxWorld, cyWorld, hx, hy float32,
 	radii [4]float32,
 	blurPx, opacity float32,
@@ -846,7 +846,7 @@ func drawShadowCornersRange(
 			continue
 		}
 		m := cov * opacity
-		blendOverPremul(row[px*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
+		blendOverPremul(row[(px-originX)*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
 	}
 }
 
@@ -961,6 +961,7 @@ func (r *Renderer) drawDecoration(p *scene.Primitive, pl *preparedLayer, params 
 
 	inv := pl.inv
 	opacity := pl.layer.Opacity
+	ox := r.target.originX
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr)
 		if area.Empty() {
@@ -968,7 +969,7 @@ func (r *Renderer) drawDecoration(p *scene.Primitive, pl *preparedLayer, params 
 		}
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * r.width * 4
+			row := r.target.rowAt(py)
 			for px := area.Min.X; px < area.Max.X; px++ {
 				fpx := float32(px) + 0.5
 				clipCov := evalPreparedLayerClip(pl, px, py, fpx, fpy) * opacity
@@ -981,7 +982,7 @@ func (r *Renderer) drawDecoration(p *scene.Primitive, pl *preparedLayer, params 
 					continue
 				}
 				m := cov * clipCov
-				blendOverPremul(r.buf[rowOff+px*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
+				blendOverPremul(row[(px-ox)*4:], col[0]*m, col[1]*m, col[2]*m, col[3]*m)
 			}
 		}
 	}

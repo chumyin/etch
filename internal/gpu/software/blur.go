@@ -8,16 +8,30 @@ import (
 	"github.com/ekesti/etch/internal/scene"
 )
 
+func kawaseLevels(radiusPx float32) int {
+	if radiusPx <= 0 {
+		return 0
+	}
+	levels := 1
+	if radiusPx > 3 {
+		levels = 2
+	}
+	if radiusPx > 10 {
+		levels = 3
+	}
+	return levels
+}
+
 func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, scale float32) {
 	bounds := primitivePixelBounds(p, pl, scale, 1)
 	if bounds.Empty() || bounds.Intersect(r.damageUnion).Empty() {
 		return
 	}
 
-	fullRect := image.Rect(0, 0, r.width, r.height)
+	targetRect := r.target.rect()
 	var activeArea image.Rectangle
 	for _, dr := range r.dirtyRects {
-		inter := bounds.Intersect(dr).Intersect(fullRect)
+		inter := bounds.Intersect(dr).Intersect(targetRect)
 		if !inter.Empty() {
 			if activeArea.Empty() {
 				activeArea = inter
@@ -30,73 +44,74 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 		return
 	}
 
-	radiusPx := max(p.Extra[0]*scale, 0)
-	kRadius := min(int(math.Round(float64(radiusPx*0.5))), 24)
-	halo := 2 * kRadius
-	blurRegion := activeArea.Inset(-halo).Intersect(fullRect)
+	_, _, rScale := gpu.TransformScale(pl.layer.Transform)
+	radiusPx := max(p.Extra[0]*rScale*scale, 0)
+	levels := kawaseLevels(radiusPx)
+	pad := int(math.Ceil(float64(radiusPx*2))) + 8
+	blurRegion := activeArea.Inset(-pad).Intersect(targetRect)
 	if blurRegion.Empty() {
 		return
 	}
+	if align := 1 << max(levels, 1); align > 1 {
+		blurRegion.Min.X = floorAlign(blurRegion.Min.X, align)
+		blurRegion.Min.Y = floorAlign(blurRegion.Min.Y, align)
+		blurRegion.Max.X = ceilAlign(blurRegion.Max.X, align)
+		blurRegion.Max.Y = ceilAlign(blurRegion.Max.Y, align)
+	}
 
-	localStride := blurRegion.Dx() * 4
-	need := localStride * blurRegion.Dy()
+	bw, bh := blurRegion.Dx(), blurRegion.Dy()
+	localStride := bw * 4
+	need := localStride * bh
 	if cap(r.blurSrc) < need {
 		r.blurSrc = make([]byte, need)
 	} else {
 		r.blurSrc = r.blurSrc[:need]
 	}
-	if kRadius >= 1 {
-		if cap(r.blurTmp) < need {
-			r.blurTmp = make([]byte, need)
-		} else {
-			r.blurTmp = r.blurTmp[:need]
-		}
-	}
+	copyTargetRectClampedRGBA(r.blurSrc, &r.target, localStride, blurRegion)
 
-	copyRectPackedRGBA(r.blurSrc, r.buf, localStride, r.width*4, blurRegion)
-
-	if kRadius >= 1 {
-		pass1Area := activeArea.Inset(-kRadius).Intersect(blurRegion)
-		localFull := image.Rect(0, 0, blurRegion.Dx(), blurRegion.Dy())
-		localPass1 := pass1Area.Sub(blurRegion.Min)
-		localActive := activeArea.Sub(blurRegion.Min)
-
-		h1Target := image.Rect(localPass1.Min.X, 0, localPass1.Max.X, localFull.Max.Y)
-		h2Target := image.Rect(localActive.Min.X, localPass1.Min.Y, localActive.Max.X, localPass1.Max.Y)
-
-		boxBlurH(r.blurTmp, r.blurSrc, localStride, h1Target, localFull, kRadius)
-		boxBlurV(r.blurSrc, r.blurTmp, localStride, localPass1, localFull, kRadius, &r.blurColSums)
-		boxBlurH(r.blurTmp, r.blurSrc, localStride, h2Target, localPass1, kRadius)
-		boxBlurV(r.blurSrc, r.blurTmp, localStride, localActive, localPass1, kRadius, &r.blurColSums)
+	blurBuf := r.blurSrc
+	blurW, blurH, blurStride := bw, bh, localStride
+	if levels > 0 {
+		mip0, m0w, m0h, m0s := r.runDualKawaseDownUp(r.blurSrc, bw, bh, localStride, levels, false)
+		blurBuf, blurW, blurH, blurStride = mip0, m0w, m0h, m0s
 	}
 
 	tint := gpu.ResolvePrimitiveColor(*p, params)
 	hasTint := (p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0) && tint[3] > 0
 
 	isSquircle := p.Flags&scene.PrimFlagSquircle != 0
-	if !isSquircle && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain && pl.layer.Opacity >= 1 {
-		r.drawBackdropBlurAxisAligned(p, pl, blurRegion, localStride, tint, hasTint, scale)
+	isProgressive := p.Flags&scene.PrimFlagProgressiveBlur != 0
+
+	if !isSquircle && !isProgressive && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain && pl.layer.Opacity >= 1 {
+		r.drawBackdropBlurAxisAligned(p, pl, blurRegion, blurBuf, blurW, blurH, blurStride, tint, hasTint, scale)
 		return
 	}
 
-	hx := p.Bounds[2] * 0.5 * scale
-	hy := p.Bounds[3] * 0.5 * scale
-	cxLocal := p.Bounds[0]*scale + hx
-	cyLocal := p.Bounds[1]*scale + hy
+	bxPx := p.Bounds[0] * scale
+	byPx := p.Bounds[1] * scale
+	bwPx := p.Bounds[2] * scale
+	bhPx := p.Bounds[3] * scale
+	hx := bwPx * 0.5
+	hy := bhPx * 0.5
+	cxLocal := bxPx + hx
+	cyLocal := byPx + hy
 	radii := scaleArr4(p.UVOrRadii, scale)
 	inv := pl.inv
 	opacity := pl.layer.Opacity
-	stride := r.width * 4
+	ox := r.target.originX
+	invBW := 1.0 / float32(bw)
+	invBH := 1.0 / float32(bh)
 
 	for _, dr := range r.dirtyRects {
-		area := bounds.Intersect(dr).Intersect(fullRect)
+		area := bounds.Intersect(dr).Intersect(targetRect)
 		if area.Empty() {
 			continue
 		}
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * stride
-			blurRowOff := (py - blurRegion.Min.Y) * localStride
+			row := r.target.rowAt(py)
+			v := (float32(py-blurRegion.Min.Y) + 0.5) * invBH
+			sharpRowOff := (py - blurRegion.Min.Y) * localStride
 			for px := area.Min.X; px < area.Max.X; px++ {
 				fpx := float32(px) + 0.5
 				clipCov := evalPreparedLayerClip(pl, px, py, fpx, fpy) * opacity
@@ -108,10 +123,23 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 				if cov <= 0 {
 					continue
 				}
-				m := cov * clipCov
-				off := rowOff + px*4
-				bOff := blurRowOff + (px-blurRegion.Min.X)*4
-				compositeBlurPixel(r.buf[off:], r.blurSrc[bOff:], tint, hasTint, m, px, py)
+				u := (float32(px-blurRegion.Min.X) + 0.5) * invBW
+				br, bg, bb, ba := sampleBilinearClamp(blurBuf, blurW, blurH, blurStride, u, v)
+				if isProgressive && levels > 0 {
+					t := evalProgressiveWeight(lx, ly, bxPx, byPx, bwPx, bhPx, p.Extra[1], p.Extra[2], p.Extra[3])
+					if t < 1 {
+						sOff := sharpRowOff + (px-blurRegion.Min.X)*4
+						sr := float32(r.blurSrc[sOff+0]) * inv255
+						sg := float32(r.blurSrc[sOff+1]) * inv255
+						sb := float32(r.blurSrc[sOff+2]) * inv255
+						sa := float32(r.blurSrc[sOff+3]) * inv255
+						br = sr + (br-sr)*t
+						bg = sg + (bg-sg)*t
+						bb = sb + (bb-sb)*t
+						ba = sa + (ba-sa)*t
+					}
+				}
+				compositeBlurSample(row[(px-ox)*4:], br, bg, bb, ba, tint, hasTint, cov*clipCov, px, py)
 			}
 		}
 	}
@@ -121,7 +149,8 @@ func (r *Renderer) drawBackdropBlurAxisAligned(
 	p *scene.Primitive,
 	pl *preparedLayer,
 	blurRegion image.Rectangle,
-	localStride int,
+	blurBuf []byte,
+	blurW, blurH, blurStride int,
 	tint gpu.ColorF,
 	hasTint bool,
 	scale float32,
@@ -135,7 +164,7 @@ func (r *Renderer) drawBackdropBlurAxisAligned(
 		int(math.Floor(float64(wy0))),
 		int(math.Ceil(float64(wx1))),
 		int(math.Ceil(float64(wy1))),
-	).Intersect(pl.scissorRect)
+	).Intersect(pl.scissorRect).Intersect(r.target.rect())
 	if bounds.Empty() {
 		return
 	}
@@ -149,7 +178,9 @@ func (r *Renderer) drawBackdropBlurAxisAligned(
 
 	intY0 := int(math.Ceil(float64(wy0)))
 	intY1 := int(math.Floor(float64(wy1)))
-	stride := r.width * 4
+	ox := r.target.originX
+	invBW := 1.0 / float32(blurRegion.Dx())
+	invBH := 1.0 / float32(blurRegion.Dy())
 
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr)
@@ -160,8 +191,8 @@ func (r *Renderer) drawBackdropBlurAxisAligned(
 		spanMaxY := min(area.Max.Y, intY1)
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * stride
-			blurRowOff := (py - blurRegion.Min.Y) * localStride
+			row := r.target.rowAt(py)
+			v := (float32(py-blurRegion.Min.Y) + 0.5) * invBH
 
 			innerX0, innerX1 := area.Max.X, area.Min.X
 			if py >= spanMinY && py < spanMaxY {
@@ -175,48 +206,213 @@ func (r *Renderer) drawBackdropBlurAxisAligned(
 				ix1 := min(area.Max.X, int(math.Floor(float64(xMax))))
 				if ix0 < ix1 {
 					innerX0, innerX1 = ix0, ix1
-					dstSpan := r.buf[rowOff+ix0*4 : rowOff+ix1*4]
-					srcSpan := r.blurSrc[blurRowOff+(ix0-blurRegion.Min.X)*4 : blurRowOff+(ix1-blurRegion.Min.X)*4]
-					if hasTint {
-						invTA := 1.0 - tint[3]
-						for px := ix0; px < ix1; px++ {
-							sOff := (px - ix0) * 4
-							br := tint[0] + float32(srcSpan[sOff+0])*inv255*invTA
-							bg := tint[1] + float32(srcSpan[sOff+1])*inv255*invTA
-							bb := tint[2] + float32(srcSpan[sOff+2])*inv255*invTA
-							ba := tint[3] + float32(srcSpan[sOff+3])*inv255*invTA
-							d := ignDither(px, py)
-							br = min(max(br+d, 0), ba)
-							bg = min(max(bg+d, 0), ba)
-							bb = min(max(bb+d, 0), ba)
-							dstSpan[sOff+0] = toUint8(br)
-							dstSpan[sOff+1] = toUint8(bg)
-							dstSpan[sOff+2] = toUint8(bb)
-							dstSpan[sOff+3] = toUint8(ba)
+					for px := ix0; px < ix1; px++ {
+						u := (float32(px-blurRegion.Min.X) + 0.5) * invBW
+						br, bg, bb, ba := sampleBilinearClamp(blurBuf, blurW, blurH, blurStride, u, v)
+						if hasTint {
+							invTA := 1.0 - tint[3]
+							br = tint[0] + br*invTA
+							bg = tint[1] + bg*invTA
+							bb = tint[2] + bb*invTA
+							ba = tint[3] + ba*invTA
 						}
-					} else {
-						copy(dstSpan, srcSpan)
+						d := ignDither(px, py)
+						br = min(max(br+d, 0), ba)
+						bg = min(max(bg+d, 0), ba)
+						bb = min(max(bb+d, 0), ba)
+						dst := row[(px-ox)*4:]
+						dst[0] = toUint8(br)
+						dst[1] = toUint8(bg)
+						dst[2] = toUint8(bb)
+						dst[3] = toUint8(ba)
 					}
 				}
 			}
 
 			if innerX0 >= innerX1 {
-				drawBackdropBlurEdgesRange(r.buf[rowOff:], r.blurSrc[blurRowOff:], blurRegion.Min.X, area.Min.X, area.Max.X, py, fpy, cxWorld, cyWorld, hx, hy, radii, tint, hasTint)
+				drawBackdropBlurEdgesRange(row, ox, blurBuf, blurW, blurH, blurStride, blurRegion.Min.X, invBW, v, area.Min.X, area.Max.X, py, fpy, cxWorld, cyWorld, hx, hy, radii, tint, hasTint)
 			} else {
 				if area.Min.X < innerX0 {
-					drawBackdropBlurEdgesRange(r.buf[rowOff:], r.blurSrc[blurRowOff:], blurRegion.Min.X, area.Min.X, innerX0, py, fpy, cxWorld, cyWorld, hx, hy, radii, tint, hasTint)
+					drawBackdropBlurEdgesRange(row, ox, blurBuf, blurW, blurH, blurStride, blurRegion.Min.X, invBW, v, area.Min.X, innerX0, py, fpy, cxWorld, cyWorld, hx, hy, radii, tint, hasTint)
 				}
 				if innerX1 < area.Max.X {
-					drawBackdropBlurEdgesRange(r.buf[rowOff:], r.blurSrc[blurRowOff:], blurRegion.Min.X, innerX1, area.Max.X, py, fpy, cxWorld, cyWorld, hx, hy, radii, tint, hasTint)
+					drawBackdropBlurEdgesRange(row, ox, blurBuf, blurW, blurH, blurStride, blurRegion.Min.X, invBW, v, innerX1, area.Max.X, py, fpy, cxWorld, cyWorld, hx, hy, radii, tint, hasTint)
 				}
 			}
 		}
 	}
 }
 
+func (r *Renderer) blurRenderTargetKawase(rt *renderTarget, radiusPx float32) {
+	levels := kawaseLevels(radiusPx)
+	if levels == 0 || rt.width <= 0 || rt.height <= 0 {
+		return
+	}
+	r.runDualKawaseDownUp(rt.buf, rt.width, rt.height, rt.stride, levels, true)
+}
+
+func (r *Renderer) runDualKawaseDownUp(src []byte, w, h, stride, levels int, upsampleToSrc bool) (out []byte, outW, outH, outStride int) {
+	var mipW, mipH, mipS [3]int
+	curSrc := src
+	curW, curH, curS := w, h, stride
+	for lvl := 0; lvl < levels; lvl++ {
+		shift := uint(lvl + 1)
+		dw := max(w>>shift, 1)
+		dh := max(h>>shift, 1)
+		ds := dw * 4
+		need := ds * dh
+		if cap(r.blurMips[lvl]) < need {
+			r.blurMips[lvl] = make([]byte, need)
+		} else {
+			r.blurMips[lvl] = r.blurMips[lvl][:need]
+		}
+		dst := r.blurMips[lvl]
+		kawaseDownsample(dst, curSrc, dw, dh, ds, curW, curH, curS)
+		mipW[lvl], mipH[lvl], mipS[lvl] = dw, dh, ds
+		curSrc, curW, curH, curS = dst, dw, dh, ds
+	}
+	for lvl := levels - 1; lvl > 0; lvl-- {
+		sBuf := r.blurMips[lvl]
+		sw, sh, ss := mipW[lvl], mipH[lvl], mipS[lvl]
+		dBuf := r.blurMips[lvl-1]
+		dw, dh, ds := mipW[lvl-1], mipH[lvl-1], mipS[lvl-1]
+		kawaseUpsample(dBuf, sBuf, dw, dh, ds, sw, sh, ss)
+	}
+	if upsampleToSrc {
+		needFull := stride * h
+		if cap(r.blurFullTmp) < needFull {
+			r.blurFullTmp = make([]byte, needFull)
+		} else {
+			r.blurFullTmp = r.blurFullTmp[:needFull]
+		}
+		kawaseUpsample(r.blurFullTmp, r.blurMips[0], w, h, stride, mipW[0], mipH[0], mipS[0])
+		copy(src[:needFull], r.blurFullTmp)
+		return src, w, h, stride
+	}
+	return r.blurMips[0], mipW[0], mipH[0], mipS[0]
+}
+
+func kawaseDownsample(dst, src []byte, dstW, dstH, dstStride, srcW, srcH, srcStride int) {
+	hpX := 0.5 / float32(srcW)
+	hpY := 0.5 / float32(srcH)
+	invW := 1.0 / float32(dstW)
+	invH := 1.0 / float32(dstH)
+	for dy := 0; dy < dstH; dy++ {
+		v := (float32(dy) + 0.5) * invH
+		rowOff := dy * dstStride
+		for dx := 0; dx < dstW; dx++ {
+			u := (float32(dx) + 0.5) * invW
+			r0, g0, b0, a0 := sampleBilinearClamp(src, srcW, srcH, srcStride, u, v)
+			r1, g1, b1, a1 := sampleBilinearClamp(src, srcW, srcH, srcStride, u-hpX, v-hpY)
+			r2, g2, b2, a2 := sampleBilinearClamp(src, srcW, srcH, srcStride, u+hpX, v+hpY)
+			r3, g3, b3, a3 := sampleBilinearClamp(src, srcW, srcH, srcStride, u+hpX, v-hpY)
+			r4, g4, b4, a4 := sampleBilinearClamp(src, srcW, srcH, srcStride, u-hpX, v+hpY)
+			off := rowOff + dx*4
+			dst[off+0] = toUint8((r0*4 + r1 + r2 + r3 + r4) * 0.125)
+			dst[off+1] = toUint8((g0*4 + g1 + g2 + g3 + g4) * 0.125)
+			dst[off+2] = toUint8((b0*4 + b1 + b2 + b3 + b4) * 0.125)
+			dst[off+3] = toUint8((a0*4 + a1 + a2 + a3 + a4) * 0.125)
+		}
+	}
+}
+
+func kawaseUpsample(dst, src []byte, dstW, dstH, dstStride, srcW, srcH, srcStride int) {
+	hpX := 0.5 / float32(srcW)
+	hpY := 0.5 / float32(srcH)
+	hp2X := hpX * 2.0
+	hp2Y := hpY * 2.0
+	invW := 1.0 / float32(dstW)
+	invH := 1.0 / float32(dstH)
+	const inv12 = float32(1.0 / 12.0)
+	for dy := 0; dy < dstH; dy++ {
+		v := (float32(dy) + 0.5) * invH
+		rowOff := dy * dstStride
+		for dx := 0; dx < dstW; dx++ {
+			u := (float32(dx) + 0.5) * invW
+			r0, g0, b0, a0 := sampleBilinearClamp(src, srcW, srcH, srcStride, u-hp2X, v)
+			r1, g1, b1, a1 := sampleBilinearClamp(src, srcW, srcH, srcStride, u-hpX, v+hpY)
+			r2, g2, b2, a2 := sampleBilinearClamp(src, srcW, srcH, srcStride, u, v+hp2Y)
+			r3, g3, b3, a3 := sampleBilinearClamp(src, srcW, srcH, srcStride, u+hpX, v+hpY)
+			r4, g4, b4, a4 := sampleBilinearClamp(src, srcW, srcH, srcStride, u+hp2X, v)
+			r5, g5, b5, a5 := sampleBilinearClamp(src, srcW, srcH, srcStride, u+hpX, v-hpY)
+			r6, g6, b6, a6 := sampleBilinearClamp(src, srcW, srcH, srcStride, u, v-hp2Y)
+			r7, g7, b7, a7 := sampleBilinearClamp(src, srcW, srcH, srcStride, u-hpX, v-hpY)
+			off := rowOff + dx*4
+			dst[off+0] = toUint8((r0 + r1*2 + r2 + r3*2 + r4 + r5*2 + r6 + r7*2) * inv12)
+			dst[off+1] = toUint8((g0 + g1*2 + g2 + g3*2 + g4 + g5*2 + g6 + g7*2) * inv12)
+			dst[off+2] = toUint8((b0 + b1*2 + b2 + b3*2 + b4 + b5*2 + b6 + b7*2) * inv12)
+			dst[off+3] = toUint8((a0 + a1*2 + a2 + a3*2 + a4 + a5*2 + a6 + a7*2) * inv12)
+		}
+	}
+}
+
+func sampleBilinearClamp(buf []byte, w, h, stride int, u, v float32) (r, g, b, a float32) {
+	fx := u*float32(w) - 0.5
+	fy := v*float32(h) - 0.5
+	x0 := int(math.Floor(float64(fx)))
+	y0 := int(math.Floor(float64(fy)))
+	tx := fx - float32(x0)
+	ty := fy - float32(y0)
+	x0c := min(max(x0, 0), w-1)
+	x1c := min(max(x0+1, 0), w-1)
+	y0c := min(max(y0, 0), h-1)
+	y1c := min(max(y0+1, 0), h-1)
+
+	row0 := y0c * stride
+	row1 := y1c * stride
+	o00 := row0 + x0c*4
+	o10 := row0 + x1c*4
+	o01 := row1 + x0c*4
+	o11 := row1 + x1c*4
+
+	w00 := (1 - tx) * (1 - ty) * inv255
+	w10 := tx * (1 - ty) * inv255
+	w01 := (1 - tx) * ty * inv255
+	w11 := tx * ty * inv255
+
+	r = float32(buf[o00+0])*w00 + float32(buf[o10+0])*w10 + float32(buf[o01+0])*w01 + float32(buf[o11+0])*w11
+	g = float32(buf[o00+1])*w00 + float32(buf[o10+1])*w10 + float32(buf[o01+1])*w01 + float32(buf[o11+1])*w11
+	b = float32(buf[o00+2])*w00 + float32(buf[o10+2])*w10 + float32(buf[o01+2])*w01 + float32(buf[o11+2])*w11
+	a = float32(buf[o00+3])*w00 + float32(buf[o10+3])*w10 + float32(buf[o01+3])*w01 + float32(buf[o11+3])*w11
+	return r, g, b, a
+}
+
+func evalProgressiveWeight(lx, ly, bx, by, bw, bh, dirX, dirY, startFrac float32) float32 {
+	if bw <= 0 || bh <= 0 {
+		return 1
+	}
+	dLen := float32(math.Hypot(float64(dirX), float64(dirY)))
+	if dLen <= 1e-6 {
+		return 1
+	}
+	nx := dirX / dLen
+	ny := dirY / dLen
+	span := abs32(nx) + abs32(ny)
+	if span <= 1e-6 {
+		return 1
+	}
+	ux := (lx-bx)/bw - 0.5
+	uy := (ly-by)/bh - 0.5
+	pNorm := clamp01((ux*nx+uy*ny)/span + 0.5)
+	if startFrac >= 1 {
+		if pNorm >= 1 {
+			return 1
+		}
+		return 0
+	}
+	if startFrac <= 0 {
+		return pNorm
+	}
+	return clamp01((pNorm - startFrac) / (1.0 - startFrac))
+}
+
 func drawBackdropBlurEdgesRange(
-	dstRow, blurRow []byte,
-	blurMinX, xStart, xEnd, py int,
+	dstRow []byte,
+	originX int,
+	blurBuf []byte,
+	blurW, blurH, blurStride, blurMinX int,
+	invBW, v float32,
+	xStart, xEnd, py int,
 	fpy, cxWorld, cyWorld, hx, hy float32,
 	radii [4]float32,
 	tint gpu.ColorF,
@@ -228,15 +424,13 @@ func drawBackdropBlurEdgesRange(
 		if cov <= 0 {
 			continue
 		}
-		compositeBlurPixel(dstRow[px*4:], blurRow[(px-blurMinX)*4:], tint, hasTint, cov, px, py)
+		u := (float32(px-blurMinX) + 0.5) * invBW
+		br, bg, bb, ba := sampleBilinearClamp(blurBuf, blurW, blurH, blurStride, u, v)
+		compositeBlurSample(dstRow[(px-originX)*4:], br, bg, bb, ba, tint, hasTint, cov, px, py)
 	}
 }
 
-func compositeBlurPixel(dst, blur []byte, tint gpu.ColorF, hasTint bool, m float32, px, py int) {
-	br := float32(blur[0]) * inv255
-	bg := float32(blur[1]) * inv255
-	bb := float32(blur[2]) * inv255
-	ba := float32(blur[3]) * inv255
+func compositeBlurSample(dst []byte, br, bg, bb, ba float32, tint gpu.ColorF, hasTint bool, m float32, px, py int) {
 	if hasTint {
 		invTA := 1.0 - tint[3]
 		br = tint[0] + br*invTA
@@ -258,173 +452,42 @@ func compositeBlurPixel(dst, blur []byte, tint gpu.ColorF, hasTint bool, m float
 	dst[3] = toUint8((ba-daOld)*m + daOld)
 }
 
-func copyRectPackedRGBA(dstPacked, srcFull []byte, dstStride, srcStride int, r image.Rectangle) {
+func floorAlign(v, align int) int {
+	if v >= 0 {
+		return (v / align) * align
+	}
+	return -(((-v + align - 1) / align) * align)
+}
+
+func ceilAlign(v, align int) int {
+	return floorAlign(v+align-1, align)
+}
+
+func copyTargetRectClampedRGBA(dstPacked []byte, src *renderTarget, dstStride int, r image.Rectangle) {
+	tr := src.rect()
 	rowBytes := r.Dx() * 4
-	if rowBytes <= 0 || r.Dy() <= 0 {
+	if rowBytes <= 0 || r.Dy() <= 0 || tr.Empty() {
 		return
 	}
-	srcXOff := r.Min.X * 4
+	inX0 := max(r.Min.X, tr.Min.X)
+	inX1 := min(r.Max.X, tr.Max.X)
 	for y := r.Min.Y; y < r.Max.Y; y++ {
-		dstOff := (y - r.Min.Y) * dstStride
-		srcOff := y*srcStride + srcXOff
-		copy(dstPacked[dstOff:dstOff+rowBytes], srcFull[srcOff:srcOff+rowBytes])
-	}
-}
-
-func boxBlurH(dst, src []byte, stride int, target, clampRect image.Rectangle, radius int) {
-	minX, maxX := clampRect.Min.X, clampRect.Max.X-1
-	if target.Empty() || minX > maxX {
-		return
-	}
-	span := uint32(radius*2 + 1)
-	half := uint32(radius)
-	recip := uint32((1<<20 + span - 1) / span)
-
-	xStart, xEnd := target.Min.X, target.Max.X
-	midStart := max(xStart, minX+radius)
-	midEnd := min(xEnd-1, maxX-radius)
-
-	for y := target.Min.Y; y < target.Max.Y; y++ {
-		row := y * stride
-		var sr, sg, sb, sa uint32
-		for k := -radius; k <= radius; k++ {
-			sx := min(max(xStart+k, minX), maxX)
-			off := row + sx*4
-			sr += uint32(src[off+0])
-			sg += uint32(src[off+1])
-			sb += uint32(src[off+2])
-			sa += uint32(src[off+3])
+		sy := min(max(y, tr.Min.Y), tr.Max.Y-1)
+		srcRow := src.rowAt(sy)
+		dstRow := dstPacked[(y-r.Min.Y)*dstStride : (y-r.Min.Y)*dstStride+rowBytes]
+		if inX0 < inX1 {
+			copy(dstRow[(inX0-r.Min.X)*4:(inX1-r.Min.X)*4], srcRow[(inX0-tr.Min.X)*4:(inX1-tr.Min.X)*4])
 		}
-
-		if midStart >= midEnd {
-			for x := xStart; x < xEnd; x++ {
-				out := row + x*4
-				dst[out+0] = uint8(((sr + half) * recip) >> 20)
-				dst[out+1] = uint8(((sg + half) * recip) >> 20)
-				dst[out+2] = uint8(((sb + half) * recip) >> 20)
-				dst[out+3] = uint8(((sa + half) * recip) >> 20)
-				if x+1 < xEnd {
-					lo := row + min(max(x-radius, minX), maxX)*4
-					eo := row + min(max(x+1+radius, minX), maxX)*4
-					sr += uint32(src[eo+0]) - uint32(src[lo+0])
-					sg += uint32(src[eo+1]) - uint32(src[lo+1])
-					sb += uint32(src[eo+2]) - uint32(src[lo+2])
-					sa += uint32(src[eo+3]) - uint32(src[lo+3])
-				}
-			}
-			continue
-		}
-
-		// Left clamped edge: [xStart, midStart).
-		for x := xStart; x < midStart; x++ {
-			out := row + x*4
-			dst[out+0] = uint8(((sr + half) * recip) >> 20)
-			dst[out+1] = uint8(((sg + half) * recip) >> 20)
-			dst[out+2] = uint8(((sb + half) * recip) >> 20)
-			dst[out+3] = uint8(((sa + half) * recip) >> 20)
-			lo := row + min(max(x-radius, minX), maxX)*4
-			eo := row + min(max(x+1+radius, minX), maxX)*4
-			sr += uint32(src[eo+0]) - uint32(src[lo+0])
-			sg += uint32(src[eo+1]) - uint32(src[lo+1])
-			sb += uint32(src[eo+2]) - uint32(src[lo+2])
-			sa += uint32(src[eo+3]) - uint32(src[lo+3])
-		}
-
-		// Branchless interior: [midStart, midEnd).
-		for x := midStart; x < midEnd; x++ {
-			out := row + x*4
-			dst[out+0] = uint8(((sr + half) * recip) >> 20)
-			dst[out+1] = uint8(((sg + half) * recip) >> 20)
-			dst[out+2] = uint8(((sb + half) * recip) >> 20)
-			dst[out+3] = uint8(((sa + half) * recip) >> 20)
-			lo := row + (x-radius)*4
-			eo := row + (x+1+radius)*4
-			sr += uint32(src[eo+0]) - uint32(src[lo+0])
-			sg += uint32(src[eo+1]) - uint32(src[lo+1])
-			sb += uint32(src[eo+2]) - uint32(src[lo+2])
-			sa += uint32(src[eo+3]) - uint32(src[lo+3])
-		}
-
-		// Right clamped edge: [midEnd, xEnd).
-		for x := midEnd; x < xEnd; x++ {
-			out := row + x*4
-			dst[out+0] = uint8(((sr + half) * recip) >> 20)
-			dst[out+1] = uint8(((sg + half) * recip) >> 20)
-			dst[out+2] = uint8(((sb + half) * recip) >> 20)
-			dst[out+3] = uint8(((sa + half) * recip) >> 20)
-			if x+1 < xEnd {
-				lo := row + min(max(x-radius, minX), maxX)*4
-				eo := row + min(max(x+1+radius, minX), maxX)*4
-				sr += uint32(src[eo+0]) - uint32(src[lo+0])
-				sg += uint32(src[eo+1]) - uint32(src[lo+1])
-				sb += uint32(src[eo+2]) - uint32(src[lo+2])
-				sa += uint32(src[eo+3]) - uint32(src[lo+3])
+		if r.Min.X < inX0 {
+			edge := srcRow[0:4]
+			for x := r.Min.X; x < inX0; x++ {
+				copy(dstRow[(x-r.Min.X)*4:(x-r.Min.X)*4+4], edge)
 			}
 		}
-	}
-}
-
-func boxBlurV(dst, src []byte, stride int, target, clampRect image.Rectangle, radius int, colSums *[]uint32) {
-	w := target.Dx()
-	minY, maxY := clampRect.Min.Y, clampRect.Max.Y-1
-	if w <= 0 || target.Dy() <= 0 || minY > maxY {
-		return
-	}
-	span := uint32(radius*2 + 1)
-	half := uint32(radius)
-	recip := uint32((1<<20 + span - 1) / span)
-
-	needSums := w * 4
-	if cap(*colSums) < needSums {
-		*colSums = make([]uint32, needSums)
-	} else {
-		*colSums = (*colSums)[:needSums]
-	}
-	sums := *colSums
-	clear(sums)
-	_ = sums[needSums-1]
-
-	xOff := target.Min.X * 4
-	yStart := target.Min.Y
-	for k := -radius; k <= radius; k++ {
-		sy := min(max(yStart+k, minY), maxY)
-		srcOff := sy*stride + xOff
-		srcRow := src[srcOff : srcOff+needSums]
-		_ = srcRow[needSums-1]
-		for i := 0; i < needSums; i += 4 {
-			sums[i+0] += uint32(srcRow[i+0])
-			sums[i+1] += uint32(srcRow[i+1])
-			sums[i+2] += uint32(srcRow[i+2])
-			sums[i+3] += uint32(srcRow[i+3])
-		}
-	}
-
-	for y := yStart; y < target.Max.Y; y++ {
-		dstOff := y*stride + xOff
-		dstRow := dst[dstOff : dstOff+needSums]
-		_ = dstRow[needSums-1]
-		for i := 0; i < needSums; i += 4 {
-			dstRow[i+0] = uint8(((sums[i+0] + half) * recip) >> 20)
-			dstRow[i+1] = uint8(((sums[i+1] + half) * recip) >> 20)
-			dstRow[i+2] = uint8(((sums[i+2] + half) * recip) >> 20)
-			dstRow[i+3] = uint8(((sums[i+3] + half) * recip) >> 20)
-		}
-		if y+1 < target.Max.Y {
-			leaveY := min(max(y-radius, minY), maxY)
-			enterY := min(max(y+1+radius, minY), maxY)
-			if leaveY != enterY {
-				lo := leaveY*stride + xOff
-				eo := enterY*stride + xOff
-				leaveRow := src[lo : lo+needSums]
-				enterRow := src[eo : eo+needSums]
-				_ = leaveRow[needSums-1]
-				_ = enterRow[needSums-1]
-				for i := 0; i < needSums; i += 4 {
-					sums[i+0] += uint32(enterRow[i+0]) - uint32(leaveRow[i+0])
-					sums[i+1] += uint32(enterRow[i+1]) - uint32(leaveRow[i+1])
-					sums[i+2] += uint32(enterRow[i+2]) - uint32(leaveRow[i+2])
-					sums[i+3] += uint32(enterRow[i+3]) - uint32(leaveRow[i+3])
-				}
+		if inX1 < r.Max.X {
+			edge := srcRow[(tr.Dx()-1)*4 : tr.Dx()*4]
+			for x := inX1; x < r.Max.X; x++ {
+				copy(dstRow[(x-r.Min.X)*4:(x-r.Min.X)*4+4], edge)
 			}
 		}
 	}

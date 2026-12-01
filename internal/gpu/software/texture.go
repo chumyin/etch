@@ -125,7 +125,7 @@ func (r *Renderer) drawGlyph(p *scene.Primitive, pl *preparedLayer, params []sce
 	invGW := 1.0 / gw
 	invGH := 1.0 / gh
 	opacity := pl.layer.Opacity
-	stride := r.width * 4
+	ox := r.target.originX
 	tintColored := ink[3] > 0 && (p.Flags&scene.PrimFlagInlineColor != 0 || p.ParamID != 0)
 
 	for _, dr := range r.dirtyRects {
@@ -135,7 +135,7 @@ func (r *Renderer) drawGlyph(p *scene.Primitive, pl *preparedLayer, params []sce
 		}
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * stride
+			row := r.target.rowAt(py)
 			lxBase := inv[2]*fpy + inv[4]
 			lyBase := inv[3]*fpy + inv[5]
 			for px := area.Min.X; px < area.Max.X; px++ {
@@ -156,7 +156,7 @@ func (r *Renderer) drawGlyph(p *scene.Primitive, pl *preparedLayer, params []sce
 
 				if isSubpixel {
 					mr, mg, mb, _ := sampleRGBA8Box(pix, pStride, sb, su, sv)
-					blendSubpixelOverPremul(r.buf[rowOff+px*4:], ink, mr, mg, mb, clipCov)
+					blendSubpixelOverPremul(row[(px-ox)*4:], ink, mr, mg, mb, clipCov)
 				} else {
 					sr, sg, sbC, sa := sampleRGBA8Box(pix, pStride, sb, su, sv)
 					if sa <= 0 {
@@ -168,7 +168,7 @@ func (r *Renderer) drawGlyph(p *scene.Primitive, pl *preparedLayer, params []sce
 						sbC *= ink[2]
 						sa *= ink[3]
 					}
-					blendOverPremul(r.buf[rowOff+px*4:], sr*clipCov, sg*clipCov, sbC*clipCov, sa*clipCov)
+					blendOverPremul(row[(px-ox)*4:], sr*clipCov, sg*clipCov, sbC*clipCov, sa*clipCov)
 				}
 			}
 		}
@@ -185,7 +185,7 @@ func (r *Renderer) drawColorGlyph1to1(
 	isSubpixel bool,
 ) {
 	opacity := pl.layer.Opacity
-	stride := r.width * 4
+	ox := r.target.originX
 	tintColored := ink[3] > 0 && (p.Flags&scene.PrimFlagInlineColor != 0 || p.ParamID != 0)
 	noComplexClip := !pl.hasRoundedClip && !pl.hasClipChain && pl.clipTier != scene.ClipA8Mask
 
@@ -196,7 +196,7 @@ func (r *Renderer) drawColorGlyph1to1(
 		}
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * stride
+			row := r.target.rowAt(py)
 			srcRow := (srcY + (py - dstY)) * pStride
 			for px := area.Min.X; px < area.Max.X; px++ {
 				clipCov := opacity
@@ -212,7 +212,7 @@ func (r *Renderer) drawColorGlyph1to1(
 					mr := float32(pix[off+0]) * inv255
 					mg := float32(pix[off+1]) * inv255
 					mb := float32(pix[off+2]) * inv255
-					blendSubpixelOverPremul(r.buf[rowOff+px*4:], ink, mr, mg, mb, clipCov)
+					blendSubpixelOverPremul(row[(px-ox)*4:], ink, mr, mg, mb, clipCov)
 				} else {
 					sa := float32(pix[off+3]) * inv255
 					if sa <= 0 {
@@ -227,7 +227,7 @@ func (r *Renderer) drawColorGlyph1to1(
 						sb *= ink[2]
 						sa *= ink[3]
 					}
-					blendOverPremul(r.buf[rowOff+px*4:], sr*clipCov, sg*clipCov, sb*clipCov, sa*clipCov)
+					blendOverPremul(row[(px-ox)*4:], sr*clipCov, sg*clipCov, sb*clipCov, sa*clipCov)
 				}
 			}
 		}
@@ -293,7 +293,7 @@ func (r *Renderer) drawMaskPage(
 	invMW := 1.0 / mw
 	invMH := 1.0 / mh
 	opacity := pl.layer.Opacity
-	stride := r.width * 4
+	ox := r.target.originX
 
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
@@ -302,7 +302,7 @@ func (r *Renderer) drawMaskPage(
 		}
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * stride
+			row := r.target.rowAt(py)
 			lxBase := inv[2]*fpy + inv[4]
 			lyBase := inv[3]*fpy + inv[5]
 			for px := area.Min.X; px < area.Max.X; px++ {
@@ -325,7 +325,7 @@ func (r *Renderer) drawMaskPage(
 					continue
 				}
 				m := cov * clipCov
-				blendOverPremul(r.buf[rowOff+px*4:], ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m)
+				blendOverPremul(row[(px-ox)*4:], ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m)
 			}
 		}
 	}
@@ -339,7 +339,7 @@ func (r *Renderer) drawMaskPage1to1(
 	ink gpu.ColorF,
 ) {
 	opacity := pl.layer.Opacity
-	stride := r.width * 4
+	ox := r.target.originX
 	noComplexClip := !pl.hasRoundedClip && !pl.hasClipChain && pl.clipTier != scene.ClipA8Mask
 
 	for _, dr := range r.dirtyRects {
@@ -349,7 +349,7 @@ func (r *Renderer) drawMaskPage1to1(
 		}
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * stride
+			row := r.target.rowAt(py)
 			srcRow := (srcY + (py - dstY)) * pStride
 			for px := area.Min.X; px < area.Max.X; px++ {
 				clipCov := opacity
@@ -365,7 +365,7 @@ func (r *Renderer) drawMaskPage1to1(
 					continue
 				}
 				m := float32(covByte) * inv255 * clipCov
-				blendOverPremul(r.buf[rowOff+px*4:], ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m)
+				blendOverPremul(row[(px-ox)*4:], ink[0]*m, ink[1]*m, ink[2]*m, ink[3]*m)
 			}
 		}
 	}
@@ -449,7 +449,7 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 	invIW := 1.0 / iw
 	invIH := 1.0 / ih
 	opacity := pl.layer.Opacity
-	stride := r.width * 4
+	ox := r.target.originX
 	isNearest := p.Flags&scene.PrimFlagFilterNearest != 0
 	isSquircle := p.Flags&scene.PrimFlagSquircle != 0
 
@@ -460,7 +460,7 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 		}
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * stride
+			row := r.target.rowAt(py)
 			lxBase := inv[2]*fpy + inv[4]
 			lyBase := inv[3]*fpy + inv[5]
 			for px := area.Min.X; px < area.Max.X; px++ {
@@ -493,7 +493,7 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 				}
 				m := edgeCov * clipCov
 				blendOverPremul(
-					r.buf[rowOff+px*4:],
+					row[(px-ox)*4:],
 					sr*tint[0]*m,
 					sg*tint[1]*m,
 					sbC*tint[2]*m,
@@ -512,7 +512,7 @@ func (r *Renderer) drawImage1to1(
 	tint gpu.ColorF,
 ) {
 	opacity := pl.layer.Opacity
-	stride := r.width * 4
+	ox := r.target.originX
 	noComplexClip := !pl.hasRoundedClip && !pl.hasClipChain && pl.clipTier != scene.ClipA8Mask
 	identityTint := tint[0] == 1 && tint[1] == 1 && tint[2] == 1 && tint[3] == 1
 	isA8 := img.Format == gpu.FormatA8
@@ -525,7 +525,7 @@ func (r *Renderer) drawImage1to1(
 		}
 		for py := area.Min.Y; py < area.Max.Y; py++ {
 			fpy := float32(py) + 0.5
-			rowOff := py * stride
+			row := r.target.rowAt(py)
 			srcRow := (srcY + (py - dstY)) * img.Stride
 			for px := area.Min.X; px < area.Max.X; px++ {
 				clipCov := opacity
@@ -543,7 +543,7 @@ func (r *Renderer) drawImage1to1(
 						continue
 					}
 					m := float32(covByte) * inv255 * clipCov
-					blendOverPremul(r.buf[rowOff+px*4:], tint[0]*m, tint[1]*m, tint[2]*m, tint[3]*m)
+					blendOverPremul(row[(px-ox)*4:], tint[0]*m, tint[1]*m, tint[2]*m, tint[3]*m)
 					continue
 				}
 				off := srcRow + sx*4
@@ -552,7 +552,7 @@ func (r *Renderer) drawImage1to1(
 					s0, s2 = s2, s0
 				}
 				if s3 == 255 && identityTint && clipCov >= 1 {
-					dst := r.buf[rowOff+px*4:]
+					dst := row[(px-ox)*4:]
 					dst[0] = s0
 					dst[1] = s1
 					dst[2] = s2
@@ -566,7 +566,7 @@ func (r *Renderer) drawImage1to1(
 				sg := float32(s1) * inv255 * tint[1] * clipCov
 				sb := float32(s2) * inv255 * tint[2] * clipCov
 				sa := float32(s3) * inv255 * tint[3] * clipCov
-				blendOverPremul(r.buf[rowOff+px*4:], sr, sg, sb, sa)
+				blendOverPremul(row[(px-ox)*4:], sr, sg, sb, sa)
 			}
 		}
 	}

@@ -405,8 +405,8 @@ func TestSoftwareBlurRecipExactAndPartialEquivalence(t *testing.T) {
 	if _, err := rBig.Render(planBig, gpu.Resources{}); err != nil {
 		t.Fatal(err)
 	}
-	if cap(rBig.blurSrc) > 256*1024 || cap(rBig.blurTmp) > 256*1024 {
-		t.Fatalf("expected packed blur scratch << 256KB for 80x40 popover, got blurSrc=%d blurTmp=%d", cap(rBig.blurSrc), cap(rBig.blurTmp))
+	if cap(rBig.blurSrc) > 256*1024 || cap(rBig.blurMips[0]) > 256*1024 {
+		t.Fatalf("expected packed blur scratch << 256KB for 80x40 popover, got blurSrc=%d blurMip0=%d", cap(rBig.blurSrc), cap(rBig.blurMips[0]))
 	}
 }
 

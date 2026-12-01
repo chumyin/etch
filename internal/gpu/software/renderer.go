@@ -15,6 +15,30 @@ import (
 // gpu.Renderer and gpu.ReadbackRenderer. Its framebuffer is canonical
 // premultiplied RGBA8, converted to BGRA8 only inside damaged regions for
 // platform.RenderHost / platform.DamageHost presentation.
+type renderTarget struct {
+	buf     []byte
+	width   int
+	height  int
+	stride  int
+	originX int
+	originY int
+}
+
+func (t *renderTarget) rect() image.Rectangle {
+	return image.Rect(t.originX, t.originY, t.originX+t.width, t.originY+t.height)
+}
+
+func (t *renderTarget) rowAt(py int) []byte {
+	off := (py - t.originY) * t.stride
+	return t.buf[off : off+t.stride]
+}
+
+type transientRT struct {
+	target   renderTarget
+	backing  []byte
+	inUse    bool
+}
+
 type Renderer struct {
 	host   platform.RenderHost
 	width  int
@@ -23,9 +47,13 @@ type Renderer struct {
 
 	buf              []byte    // premultiplied RGBA8 (width * height * 4)
 	presentBuf       []byte    // premultiplied BGRA8 for RenderHost presentation
+	target           renderTarget
 	blurSrc          []byte    // packed RGBA8 snapshot for backdrop blur
-	blurTmp          []byte    // packed intermediate RGBA8 for separable blur
-	blurColSums      []uint32  // reusable column accumulators for row-major boxBlurV
+	blurMips         [3][]byte // pooled Dual-Kawase blur pyramid buffers
+	blurFullTmp      []byte    // pooled scratch for full-res element blur upsample
+	rtPool           []transientRT
+	passRTIdx        []int
+	passDirtyScratch [1]image.Rectangle
 	shadowCovScratch []float32 // reusable 1D coverage cache for axis-aligned shadow bands
 
 	damageScratch [32]image.Rectangle
@@ -126,20 +154,23 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	return nil
 }
 
+func (r *Renderer) releaseBlurAndPassScratch() {
+	r.blurSrc = nil
+	r.blurMips = [3][]byte{}
+	r.blurFullTmp = nil
+	r.shadowCovScratch = nil
+	r.rtPool = nil
+	r.passRTIdx = nil
+}
+
 // SetResidency trims transient blur/present scratch according to residency tier.
 func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 	r.residency = tier
 	switch tier {
 	case platform.ResidencyTier1A, platform.ResidencyTier1B:
-		r.blurSrc = nil
-		r.blurTmp = nil
-		r.blurColSums = nil
-		r.shadowCovScratch = nil
+		r.releaseBlurAndPassScratch()
 	case platform.ResidencyHidden, platform.ResidencyLowMemory:
-		r.blurSrc = nil
-		r.blurTmp = nil
-		r.blurColSums = nil
-		r.shadowCovScratch = nil
+		r.releaseBlurAndPassScratch()
 		r.presentBuf = nil
 		r.presentValid = false
 	}
@@ -149,10 +180,8 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 func (r *Renderer) Destroy() {
 	r.buf = nil
 	r.presentBuf = nil
-	r.blurSrc = nil
-	r.blurTmp = nil
-	r.blurColSums = nil
-	r.shadowCovScratch = nil
+	r.target = renderTarget{}
+	r.releaseBlurAndPassScratch()
 	r.dirtyRects = nil
 	r.hasRendered = false
 	r.presentValid = false
@@ -190,21 +219,38 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	stats.DamageRects = uint32(len(r.dirtyRects))
 	r.damageUnion = rectSliceUnion(r.dirtyRects)
 
-	// Skip clearing dirty rects completely covered by an opaque, borderless,
-	// non-rounded, axis-aligned background PrimRect in the first visible batch.
 	if res.AtlasLocker != nil {
 		res.AtlasLocker.Lock()
 	}
-	bgCoverRect := firstOpaqueBackgroundCover(plan, scale, r.width, r.height, res)
-	stride := r.width * 4
-	for _, dr := range r.dirtyRects {
-		if !dr.In(bgCoverRect) {
-			clearRectRGBA(r.buf, stride, dr)
-		}
+	r.target = renderTarget{
+		buf:    r.buf,
+		width:  r.width,
+		height: r.height,
+		stride: r.width * 4,
 	}
 
-	// Render every draw batch clipped to each active damage rectangle.
-	for _, batch := range plan.Batches {
+	if plan.Flags&scene.PlanHasPasses != 0 && len(plan.Passes) > 0 {
+		r.renderPassGraph(plan, res, scale, frame, &stats)
+	} else {
+		bgCoverRect := firstOpaqueBackgroundCover(plan.Batches, plan, scale, r.width, r.height, res)
+		for _, dr := range r.dirtyRects {
+			if !dr.In(bgCoverRect) {
+				clearTargetRectRGBA(&r.target, dr)
+			}
+		}
+		r.renderBatchRange(plan.Batches, plan, res, scale, frame, &stats)
+	}
+
+	if res.AtlasLocker != nil {
+		res.AtlasLocker.Unlock()
+	}
+	r.hasRendered = true
+	stats.EncodeNS = time.Since(start).Nanoseconds()
+	return stats, nil
+}
+
+func (r *Renderer) renderBatchRange(batches []scene.DrawBatch, plan *scene.FramePlan, res gpu.Resources, scale float32, frame uint64, stats *gpu.FrameStats) {
+	for _, batch := range batches {
 		if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
 			continue
 		}
@@ -269,13 +315,6 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			}
 		}
 	}
-
-	if res.AtlasLocker != nil {
-		res.AtlasLocker.Unlock()
-	}
-	r.hasRendered = true
-	stats.EncodeNS = time.Since(start).Nanoseconds()
-	return stats, nil
 }
 
 // collectDamage populates r.dirtyRects without heap allocation for <= 32 rects.
@@ -305,8 +344,8 @@ func rectSliceUnion(rects []image.Rectangle) image.Rectangle {
 	return u
 }
 
-func firstOpaqueBackgroundCover(plan *scene.FramePlan, scale float32, width, height int, res gpu.Resources) image.Rectangle {
-	for _, batch := range plan.Batches {
+func firstOpaqueBackgroundCover(batches []scene.DrawBatch, plan *scene.FramePlan, scale float32, width, height int, res gpu.Resources) image.Rectangle {
+	for _, batch := range batches {
 		if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
 			continue
 		}

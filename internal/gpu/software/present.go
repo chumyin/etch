@@ -68,19 +68,20 @@ func (r *Renderer) Pixels() []byte {
 	return r.buf
 }
 
-func clearRectRGBA(buf []byte, stride int, r image.Rectangle) {
+func clearTargetRectRGBA(t *renderTarget, r image.Rectangle) {
 	rowBytes := r.Dx() * 4
 	if rowBytes <= 0 || r.Dy() <= 0 {
 		return
 	}
-	if rowBytes == stride && r.Min.X == 0 {
-		off := r.Min.Y * stride
-		clear(buf[off : off+r.Dy()*stride])
+	if rowBytes == t.stride && r.Min.X == t.originX {
+		off := (r.Min.Y - t.originY) * t.stride
+		clear(t.buf[off : off+r.Dy()*t.stride])
 		return
 	}
+	xOff := (r.Min.X - t.originX) * 4
 	for y := r.Min.Y; y < r.Max.Y; y++ {
-		off := y*stride + r.Min.X*4
-		clear(buf[off : off+rowBytes])
+		off := (y-t.originY)*t.stride + xOff
+		clear(t.buf[off : off+rowBytes])
 	}
 }
 
