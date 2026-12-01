@@ -93,6 +93,7 @@ type Surface struct {
 	wakeReason     atomic.Uint32
 	resTier        atomic.Uint32
 	detached       atomic.Bool
+	nextHitOwner   atomic.Uint32
 
 	postFrameFn func()
 	resTimerFn  func()
@@ -174,6 +175,17 @@ func (s *Surface) Bindings() *binding.Table { return s.bindings }
 
 // Hit returns s's retained spatial HitIndex.
 func (s *Surface) Hit() *hit.Index { return s.hitIndex }
+
+func (s *Surface) allocHitOwner() uint32 {
+	if s == nil {
+		return 0
+	}
+	for {
+		if id := s.nextHitOwner.Add(1); id != 0 {
+			return id
+		}
+	}
+}
 
 // Router returns s's pointer/focus Router.
 func (s *Surface) Router() *hit.Router { return s.router }

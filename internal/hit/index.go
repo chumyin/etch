@@ -34,6 +34,7 @@ type Region struct {
 	Layer      scene.LayerID
 	Look       binding.LookID
 	ScopeID    uint32
+	Owner      uint32
 	Bounds     platform.RectF // layer-local DIPs
 	Radii      [4]float32     // optional corner radii [tl, tr, br, bl] in local DIPs
 	Cursor     platform.Cursor
@@ -91,6 +92,50 @@ func (x *Index) Remove(nodeID uint64) bool {
 	dst := x.regions[:0]
 	for i := range x.regions {
 		if x.regions[i].NodeID == nodeID {
+			removed = true
+			continue
+		}
+		dst = append(dst, x.regions[i])
+	}
+	x.regions = dst
+	if removed {
+		x.dirty = true
+	}
+	return removed
+}
+
+// RemoveOwner deletes all regions matching owner in a single O(N) pass,
+// preserving relative order of remaining regions with 0 allocations.
+func (x *Index) RemoveOwner(owner uint32) int {
+	if x == nil || owner == 0 {
+		return 0
+	}
+	removed := 0
+	dst := x.regions[:0]
+	for i := range x.regions {
+		if x.regions[i].Owner == owner {
+			removed++
+			continue
+		}
+		dst = append(dst, x.regions[i])
+	}
+	x.regions = dst
+	if removed > 0 {
+		x.dirty = true
+	}
+	return removed
+}
+
+// RemoveOwnedNode deletes regions matching both owner and nodeID in one O(N) pass,
+// preserving relative order of remaining regions with 0 allocations.
+func (x *Index) RemoveOwnedNode(owner uint32, nodeID uint64) bool {
+	if x == nil || owner == 0 || nodeID == 0 {
+		return false
+	}
+	removed := false
+	dst := x.regions[:0]
+	for i := range x.regions {
+		if x.regions[i].Owner == owner && x.regions[i].NodeID == nodeID {
 			removed = true
 			continue
 		}

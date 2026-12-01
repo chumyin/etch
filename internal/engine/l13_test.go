@@ -489,6 +489,62 @@ func TestCanvasUnpinImageGranular(t *testing.T) {
 	}
 }
 
+func TestCanvasPersistentAndTransientHitRegions(t *testing.T) {
+	h, err := NewHarness(HarnessOptions{Width: 128, Height: 96, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	c1 := NewCanvas(h.Surface, 0, 1)
+	c2 := NewCanvas(h.Surface, 0, 2)
+
+	c1.AddPersistentHitRegion(hit.Region{NodeID: 101, Bounds: platform.RectF{X: 0, Y: 0, W: 40, H: 40}, Flags: hit.FlagHoverable})
+	c1.AddPersistentHitRegion(hit.Region{NodeID: 102, Bounds: platform.RectF{X: 40, Y: 0, W: 40, H: 40}, Flags: hit.FlagHoverable})
+	c1.SetDraw(func(c *Canvas) {
+		c.AddHitRegion(hit.Region{NodeID: 201, Bounds: platform.RectF{X: 0, Y: 40, W: 40, H: 40}, Flags: hit.FlagHoverable})
+	})
+	c1.Flush()
+	c2.AddPersistentHitRegion(hit.Region{NodeID: 301, Bounds: platform.RectF{X: 80, Y: 0, W: 40, H: 40}, Flags: hit.FlagHoverable})
+
+	if h.Surface.Hit().Len() != 4 {
+		t.Fatalf("expected 4 hit regions, got %d", h.Surface.Hit().Len())
+	}
+
+	// Flushing c1 clears c1's previous transient region and re-emits it cleanly, leaving persistent regions intact.
+	c1.SetDraw(func(c *Canvas) {})
+	c1.Flush()
+	if _, ok := h.Surface.Hit().Find(201); ok {
+		t.Fatal("expected c1 transient region 201 to be cleared on Flush")
+	}
+	for _, id := range []uint64{101, 102, 301} {
+		if _, ok := h.Surface.Hit().Find(id); !ok {
+			t.Fatalf("expected persistent region %d to survive Flush", id)
+		}
+	}
+
+	// Remove one persistent region from c1.
+	if !c1.RemovePersistentHitRegion(101) || c1.RemovePersistentHitRegion(301) {
+		t.Fatal("expected RemovePersistentHitRegion to only remove regions owned by c1")
+	}
+	if _, ok := h.Surface.Hit().Find(102); !ok {
+		t.Fatal("expected c1 persistent region 102 to remain")
+	}
+
+	// Free c1: clears 102 while leaving c2's 301 untouched.
+	c1.Free()
+	if _, ok := h.Surface.Hit().Find(102); ok {
+		t.Fatal("expected c1.Free to remove remaining persistent region 102")
+	}
+	if _, ok := h.Surface.Hit().Find(301); !ok {
+		t.Fatal("expected c2 persistent region 301 to remain after c1.Free")
+	}
+	c2.Free()
+	if h.Surface.Hit().Len() != 0 {
+		t.Fatalf("expected 0 hit regions after c2.Free, got %d", h.Surface.Hit().Len())
+	}
+}
+
 func BenchmarkTextBlockRecolor0Alloc(b *testing.B) {
 	rt := NewRuntime(RuntimeOptions{Backend: "software"})
 	defer rt.Close()

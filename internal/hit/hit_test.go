@@ -140,6 +140,37 @@ func TestRouterHoverPressCaptureFocusAndZeroL2Wakeup(t *testing.T) {
 	}
 }
 
+func TestHitIndexRemoveOwner(t *testing.T) {
+	idx := NewIndex()
+	idx.Add(Region{NodeID: 1, Owner: 10, Bounds: platform.RectF{W: 10, H: 10}, Flags: FlagHoverable})
+	idx.Add(Region{NodeID: 2, Owner: 20, Bounds: platform.RectF{W: 10, H: 10}, Flags: FlagHoverable})
+	idx.Add(Region{NodeID: 3, Owner: 10, Bounds: platform.RectF{W: 10, H: 10}, Flags: FlagHoverable})
+	idx.Add(Region{NodeID: 4, Owner: 30, Bounds: platform.RectF{W: 10, H: 10}, Flags: FlagHoverable})
+
+	allocs := testing.AllocsPerRun(20, func() {
+		idx.Add(Region{NodeID: 5, Owner: 99, Bounds: platform.RectF{W: 10, H: 10}, Flags: FlagHoverable})
+		if removed := idx.RemoveOwner(99); removed != 1 {
+			t.Fatalf("expected 1 removed for owner 99, got %d", removed)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op for Add+RemoveOwner, got %v", allocs)
+	}
+
+	if removed := idx.RemoveOwner(10); removed != 2 || idx.Len() != 2 {
+		t.Fatalf("expected RemoveOwner(10) to remove 2 leaving 2, got removed=%d len=%d", removed, idx.Len())
+	}
+	if _, ok := idx.Find(2); !ok {
+		t.Fatal("expected NodeID 2 (owner 20) to remain")
+	}
+	if _, ok := idx.Find(4); !ok {
+		t.Fatal("expected NodeID 4 (owner 30) to remain")
+	}
+	if !idx.RemoveOwnedNode(20, 2) || idx.RemoveOwnedNode(20, 4) {
+		t.Fatal("expected RemoveOwnedNode to respect both owner and nodeID")
+	}
+}
+
 func BenchmarkHitSweep100Regions(b *testing.B) {
 	sc := scene.NewScene(nil)
 	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)

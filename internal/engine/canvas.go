@@ -11,39 +11,49 @@ import (
 // exposing direct access to retained ChunkIDs, LayerIDs, TextBlocks, PathCache,
 // pinned GPU ImageHandles, and spatial hit Regions without widget-tree overhead.
 type Canvas struct {
-	surf      *Surface
-	layer     scene.LayerID
-	zOrder    int32
-	chunk     scene.ChunkID
-	prims     []scene.Primitive
-	pinned    []gpu.ImageHandle
-	hitIDs    []uint64
-	drawFn    func(c *Canvas)
-	overFn    func(c *Canvas)
-	overZ     int32
-	overID    scene.ChunkID
-	overBuf   []scene.Primitive
-	subChunks []scene.ChunkID
-	subBuf    []scene.Primitive
-	paths     *PathCache
+	surf             *Surface
+	layer            scene.LayerID
+	zOrder           int32
+	chunk            scene.ChunkID
+	prims            []scene.Primitive
+	pinned           []gpu.ImageHandle
+	hitOwner         uint32
+	persistHitOwner  uint32
+	hasTransientHits bool
+	hasPersistHits   bool
+	drawFn           func(c *Canvas)
+	overFn           func(c *Canvas)
+	overZ            int32
+	overID           scene.ChunkID
+	overBuf          []scene.Primitive
+	subChunks        []scene.ChunkID
+	subBuf           []scene.Primitive
+	paths            *PathCache
 }
 
 // NewCanvas allocates a retained Canvas on s mapped to layer.
 func NewCanvas(s *Surface, layer scene.LayerID, zOrder int32) *Canvas {
 	var paths *PathCache
-	if s != nil && s.rt != nil {
-		if s.rt.Paths == nil {
-			s.rt.Paths = NewPathCache(s.rt)
+	var hitOwner, persistHitOwner uint32
+	if s != nil {
+		hitOwner = s.allocHitOwner()
+		persistHitOwner = s.allocHitOwner()
+		if s.rt != nil {
+			if s.rt.Paths == nil {
+				s.rt.Paths = NewPathCache(s.rt)
+			}
+			paths = s.rt.Paths
 		}
-		paths = s.rt.Paths
 	}
 	return &Canvas{
-		surf:   s,
-		layer:  layer,
-		zOrder: zOrder,
-		overZ:  zOrder + 1024,
-		prims:  make([]scene.Primitive, 0, 32),
-		paths:  paths,
+		surf:            s,
+		layer:           layer,
+		zOrder:          zOrder,
+		overZ:           zOrder + 1024,
+		prims:           make([]scene.Primitive, 0, 32),
+		hitOwner:        hitOwner,
+		persistHitOwner: persistHitOwner,
+		paths:           paths,
 	}
 }
 
@@ -204,8 +214,8 @@ func (c *Canvas) AddImage(handle gpu.ImageHandle, x, y, w, h, radius float32, ti
 	c.prims = append(c.prims, scene.ImagePrimitive(c.layer, handle.ID, x, y, w, h, 0, 0, 1, 1, radius, tintParam))
 }
 
-// AddHitRegion registers a retained hit region on the Surface's HitIndex,
-// replacing/removing Canvas-owned regions automatically across Flush and Free.
+// AddHitRegion registers a transient retained hit region owned by c on the
+// Surface's HitIndex; transient regions are cleared in O(N) on Flush and Free.
 func (c *Canvas) AddHitRegion(r hit.Region) {
 	if c == nil || c.surf == nil || c.surf.hitIndex == nil {
 		return
@@ -213,19 +223,38 @@ func (c *Canvas) AddHitRegion(r hit.Region) {
 	if r.Layer == 0 && c.layer != 0 {
 		r.Layer = c.layer
 	}
-	if r.NodeID != 0 {
-		c.hitIDs = append(c.hitIDs, r.NodeID)
-	}
+	r.Owner = c.hitOwner
+	c.hasTransientHits = true
 	c.surf.hitIndex.Add(r)
 }
 
-func (c *Canvas) clearHitRegions() {
-	if c.surf != nil && c.surf.hitIndex != nil && len(c.hitIDs) > 0 {
-		for _, id := range c.hitIDs {
-			c.surf.hitIndex.Remove(id)
-		}
+// AddPersistentHitRegion registers a retained hit region owned by c that
+// survives Flush() calls until explicitly removed or Canvas.Free().
+func (c *Canvas) AddPersistentHitRegion(r hit.Region) {
+	if c == nil || c.surf == nil || c.surf.hitIndex == nil {
+		return
 	}
-	c.hitIDs = c.hitIDs[:0]
+	if r.Layer == 0 && c.layer != 0 {
+		r.Layer = c.layer
+	}
+	r.Owner = c.persistHitOwner
+	c.hasPersistHits = true
+	c.surf.hitIndex.Add(r)
+}
+
+// RemovePersistentHitRegion removes a persistent hit region belonging to c by nodeID.
+func (c *Canvas) RemovePersistentHitRegion(nodeID uint64) bool {
+	if c == nil || c.surf == nil || c.surf.hitIndex == nil || !c.hasPersistHits {
+		return false
+	}
+	return c.surf.hitIndex.RemoveOwnedNode(c.persistHitOwner, nodeID)
+}
+
+func (c *Canvas) clearTransientHitRegions() {
+	if c.hasTransientHits && c.surf != nil && c.surf.hitIndex != nil {
+		c.surf.hitIndex.RemoveOwner(c.hitOwner)
+	}
+	c.hasTransientHits = false
 }
 
 // Flush runs SetDraw and SetDrawOver hooks (or commits direct AddPrimitive draws)
@@ -234,7 +263,7 @@ func (c *Canvas) Flush() {
 	if c == nil || c.surf == nil || c.surf.sc == nil {
 		return
 	}
-	c.clearHitRegions()
+	c.clearTransientHitRegions()
 	if c.drawFn != nil {
 		c.prims = c.prims[:0]
 		c.drawFn(c)
@@ -270,7 +299,11 @@ func (c *Canvas) Free() {
 	if c == nil {
 		return
 	}
-	c.clearHitRegions()
+	c.clearTransientHitRegions()
+	if c.hasPersistHits && c.surf != nil && c.surf.hitIndex != nil {
+		c.surf.hitIndex.RemoveOwner(c.persistHitOwner)
+	}
+	c.hasPersistHits = false
 	if c.surf != nil && c.surf.sc != nil {
 		if c.chunk != 0 {
 			c.surf.sc.FreeChunk(c.chunk)
