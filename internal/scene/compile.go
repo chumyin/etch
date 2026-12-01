@@ -56,6 +56,7 @@ type FramePlan struct {
 	Scale            float32
 	BufferAge        int
 	LayersVersion    uint64
+	LayersResolveSeq uint64
 	Flags            PlanFlags
 	Primitives       []Primitive
 	Layers           []LayerGPU
@@ -100,6 +101,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		damageRects, damageUnion, fullDamage := s.finalizeDamage(viewport, rawRects, rawFull)
 		s.plan.BufferAge = bufferAge
 		s.plan.LayersVersion = layerVer
+		s.plan.LayersResolveSeq = s.layersResolveSeq
 		s.plan.Flags = s.planFlags
 		s.plan.SlabDirty = nil
 		s.plan.ParamDirty = nil
@@ -193,6 +195,31 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	}
 	copy(s.prevLayers, s.resolvedLayers[:nLayers])
 
+	if cap(s.prevLayerZ) < nLayers {
+		s.prevLayerZ = make([]int32, nLayers)
+	} else {
+		s.prevLayerZ = s.prevLayerZ[:nLayers]
+	}
+	copy(s.prevLayerZ, s.layerZ[:nLayers])
+
+	if cap(s.prevLayerClipNode) < nLayers {
+		s.prevLayerClipNode = make([]ClipNodeGPU, nLayers)
+	} else {
+		s.prevLayerClipNode = s.prevLayerClipNode[:nLayers]
+	}
+	copy(s.prevLayerClipNode, s.layerClipNode[:nLayers])
+
+	if cap(s.prevLayerHasClip) < nLayers {
+		s.prevLayerHasClip = make([]bool, nLayers)
+	} else {
+		s.prevLayerHasClip = s.prevLayerHasClip[:nLayers]
+	}
+	copy(s.prevLayerHasClip, s.layerHasClip[:nLayers])
+
+	if layersDirty || !s.hasCompiled {
+		s.layersResolveSeq++
+	}
+
 	slabStats := s.slab.Stats()
 	slabReallocated := slabStats.Generation != s.prevSlabGen
 	s.prevSlabGen = slabStats.Generation
@@ -202,6 +229,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		Scale:            scale,
 		BufferAge:        bufferAge,
 		LayersVersion:    s.layers.Version(),
+		LayersResolveSeq: s.layersResolveSeq,
 		Flags:            s.planFlags,
 		Primitives:       prims,
 		Layers:           s.resolvedLayers[:nLayers],
@@ -341,6 +369,27 @@ func (s *Scene) ensureLayerScratch(n int) {
 	for i := range s.clipHead {
 		s.clipHead[i] = ClipNodeNone
 	}
+
+	if cap(s.layerClipNode) < n {
+		s.layerClipNode = make([]ClipNodeGPU, n)
+	} else {
+		s.layerClipNode = s.layerClipNode[:n]
+	}
+	clear(s.layerClipNode)
+
+	if cap(s.layerHasClip) < n {
+		s.layerHasClip = make([]bool, n)
+	} else {
+		s.layerHasClip = s.layerHasClip[:n]
+	}
+	clear(s.layerHasClip)
+
+	if cap(s.layerClipDirty) < n {
+		s.layerClipDirty = make([]bool, n)
+	} else {
+		s.layerClipDirty = s.layerClipDirty[:n]
+	}
+	clear(s.layerClipDirty)
 }
 
 func (s *Scene) rebuildLayerOrder() {
@@ -532,8 +581,10 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 			op = 1
 		}
 
-		tier, clipBounds, clipRadii, clipAux, hasChain, clipHead := s.resolveLayerClip(id, desc, wt, pGPU)
+		tier, clipBounds, clipRadii, clipAux, hasChain, clipHead, hasClipNode, clipNode := s.resolveLayerClip(id, desc, wt, pGPU)
 		s.clipHead[id] = clipHead
+		s.layerHasClip[id] = hasClipNode
+		s.layerClipNode[id] = clipNode
 		flags |= uint16(tier) & LayerGPUClipTierMask
 		if hasChain {
 			flags |= LayerGPUFlagHasClipChain
@@ -554,15 +605,21 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		s.resolvedLayers[id] = gpu
 
 		changed := int(id) >= len(s.prevLayers) || gpu != s.prevLayers[id]
+		rankChanged := s.hasCompiled && (int(id) >= len(s.prevLayerZ) || s.layerZ[id] != s.prevLayerZ[id])
+		ownClipChanged := !s.hasCompiled || int(id) >= len(s.prevLayerHasClip) ||
+			hasClipNode != s.prevLayerHasClip[id] ||
+			(hasClipNode && clipNode != s.prevLayerClipNode[id])
+		clipChainChanged := ownClipChanged || (id != 0 && s.layerClipDirty[s.layerParent[id]])
+		s.layerClipDirty[id] = clipChainChanged
 		if int(id) >= len(s.prevLayers) || gpu.ClipTier() != s.prevLayers[id].ClipTier() {
 			clipTiersChanged = true
 		}
-		if changed || slot.dirty || opacityParamDirty {
+		if changed || slot.dirty || opacityParamDirty || rankChanged || (s.hasCompiled && clipChainChanged) {
 			s.layerDirty[id] = true
 			if desc.Flags&LayerPromoted != 0 || hasPromotedNow {
 				promotedDirty = true
 			}
-			if changed || opacityParamDirty {
+			if changed || opacityParamDirty || rankChanged || (s.hasCompiled && clipChainChanged) {
 				*layersDirty = true
 			}
 		}
@@ -570,7 +627,7 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 	return clipTiersChanged, promotedDirty, clipTiers
 }
 
-func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (tier ClipTier, bounds, radii [4]float32, aux uint16, hasChain bool, head uint16) {
+func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (tier ClipTier, bounds, radii [4]float32, aux uint16, hasChain bool, head uint16, hasNode bool, node ClipNodeGPU) {
 	tier, bounds, radii, aux = classifyLayerClip(id, desc, wt, pGPU)
 	hasA8 := desc.Flags&LayerClipA8Mask != 0
 	hasRounded := desc.Flags&LayerClipRounded != 0
@@ -581,9 +638,9 @@ func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGP
 	}
 	if !hasA8 && !hasRounded && !hasRect {
 		if id != 0 && pGPU.HasClipChain() {
-			return tier, bounds, radii, parentHead, true, parentHead
+			return tier, bounds, radii, parentHead, true, parentHead, false, ClipNodeGPU{}
 		}
-		return tier, bounds, radii, aux, false, parentHead
+		return tier, bounds, radii, aux, false, parentHead, false, ClipNodeGPU{}
 	}
 	nodeTier := ClipScissor
 	switch {
@@ -592,21 +649,34 @@ func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGP
 	case hasRounded:
 		nodeTier = ClipRoundedSDF
 	}
+	if nodeTier == ClipScissor && IsAxisAligned(wt) &&
+		(parentHead == ClipNodeNone || (!pGPU.HasClipChain() && pGPU.ClipTier() == ClipScissor)) {
+		node = ClipNodeGPU{
+			InvXform:    IdentityTransform(),
+			Bounds:      bounds,
+			ParentIndex: ClipNodeNone,
+			Tier:        uint16(ClipScissor),
+		}
+		idx := uint16(len(s.clips))
+		s.clips = append(s.clips, node)
+		return tier, bounds, radii, aux, false, idx, true, node
+	}
 	inv, okInv := InvertTransform(wt)
-	idx := uint16(len(s.clips))
-	s.clips = append(s.clips, ClipNodeGPU{
+	node = ClipNodeGPU{
 		InvXform:    inv,
 		Bounds:      rectToArr(desc.ClipBounds),
 		Radii:       desc.ClipRadii,
 		ParentIndex: parentHead,
 		Tier:        uint16(nodeTier),
 		Aux:         desc.ClipMaskSlot,
-	})
+	}
+	idx := uint16(len(s.clips))
+	s.clips = append(s.clips, node)
 	head = idx
 	if okInv && (parentHead != ClipNodeNone || !IsAxisAligned(wt)) {
-		return tier, bounds, radii, head, true, head
+		return tier, bounds, radii, head, true, head, true, node
 	}
-	return tier, bounds, radii, aux, false, head
+	return tier, bounds, radii, aux, false, head, true, node
 }
 
 func classifyLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (ClipTier, [4]float32, [4]float32, uint16) {

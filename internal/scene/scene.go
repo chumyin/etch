@@ -16,16 +16,22 @@ type Scene struct {
 	slab    *Slab
 	damage  *DamageTracker
 
-	prevLayers      []LayerGPU
-	resolvedLayers  []LayerGPU
-	prevClips       []ClipNodeGPU
-	clips           []ClipNodeGPU
-	clipHead        []uint16
-	layerInMotion   []bool
-	layerDirty      []bool
-	layerDirtySpans []ParamRange
-	layerZ          []int32
-	layerPaintRank  []uint16
+	prevLayers        []LayerGPU
+	resolvedLayers    []LayerGPU
+	prevClips         []ClipNodeGPU
+	clips             []ClipNodeGPU
+	clipHead          []uint16
+	layerClipNode     []ClipNodeGPU
+	prevLayerClipNode []ClipNodeGPU
+	layerHasClip      []bool
+	prevLayerHasClip  []bool
+	layerClipDirty    []bool
+	layerInMotion     []bool
+	layerDirty        []bool
+	layerDirtySpans   []ParamRange
+	layerZ            []int32
+	prevLayerZ        []int32
+	layerPaintRank    []uint16
 	layerParent     []LayerID
 	layerVisited    []uint8
 	layerOrder      []LayerID
@@ -51,12 +57,13 @@ type Scene struct {
 
 	prevScale    float32
 	prevViewport image.Rectangle
-	prevSlabGen  uint64
-	prevLayerVer uint64
-	prevParamVer uint64
-	prevBrushVer uint64
-	prevSlabVer  uint64
-	hasCompiled  bool
+	prevSlabGen      uint64
+	prevLayerVer     uint64
+	prevParamVer     uint64
+	prevBrushVer     uint64
+	prevSlabVer      uint64
+	layersResolveSeq uint64
+	hasCompiled      bool
 }
 
 // NewScene creates a retained Scene using pinner for chunk atlas page retention.
@@ -67,13 +74,19 @@ func NewScene(pinner AtlasPinner) *Scene {
 		brushes:         NewBrushTable(),
 		slab:            NewSlab(pinner),
 		damage:          NewDamageTracker(),
-		prevLayers:      make([]LayerGPU, 0, 16),
-		resolvedLayers:  make([]LayerGPU, 0, 16),
-		clipHead:        make([]uint16, 0, 16),
-		layerInMotion:   make([]bool, 0, 16),
-		layerDirty:      make([]bool, 0, 16),
-		layerZ:          make([]int32, 0, 16),
-		layerPaintRank:  make([]uint16, 0, 16),
+		prevLayers:        make([]LayerGPU, 0, 16),
+		resolvedLayers:    make([]LayerGPU, 0, 16),
+		clipHead:          make([]uint16, 0, 16),
+		layerClipNode:     make([]ClipNodeGPU, 0, 16),
+		prevLayerClipNode: make([]ClipNodeGPU, 0, 16),
+		layerHasClip:      make([]bool, 0, 16),
+		prevLayerHasClip:  make([]bool, 0, 16),
+		layerClipDirty:    make([]bool, 0, 16),
+		layerInMotion:     make([]bool, 0, 16),
+		layerDirty:        make([]bool, 0, 16),
+		layerZ:            make([]int32, 0, 16),
+		prevLayerZ:        make([]int32, 0, 16),
+		layerPaintRank:    make([]uint16, 0, 16),
 		layerParent:     make([]LayerID, 0, 16),
 		layerVisited:    make([]uint8, 0, 16),
 		layerOrder:      make([]LayerID, 0, 16),

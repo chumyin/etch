@@ -878,3 +878,86 @@ func TestFramePlanLayerPaintRankAndABISize(t *testing.T) {
 		t.Fatalf("expected updated LayerPaintRank after SetZOrder, got %+v", plan2.LayerPaintRank)
 	}
 }
+
+func TestCompileAncestorZAndClipChainDamageAndCollapsedScissor(t *testing.T) {
+	vp := image.Rect(0, 0, 200, 200)
+
+	// 1. Raising container ZOrder must emit damage for child chunk even under BufferAge=1.
+	sc := NewScene(nil)
+	parentA, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, Opacity: 1, ZOrder: 0, Transform: IdentityTransform()})
+	childA, _ := sc.Layers().Alloc(LayerDesc{Parent: parentA, Flags: LayerVisible, Opacity: 1, ZOrder: 0, Transform: IdentityTransform()})
+	parentB, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, Opacity: 1, ZOrder: 1, Transform: IdentityTransform()})
+	sc.AllocChunk(childA, 0, []Primitive{InlineRectPrimitive(childA, 10, 10, 40, 40, [4]float32{}, 0, 0xFFFFFFFF)})
+	sc.AllocChunk(parentB, 0, []Primitive{InlineRectPrimitive(parentB, 20, 20, 40, 40, [4]float32{}, 0, 0xFF00FF00)})
+
+	p0 := sc.Compile(vp, 1, 1)
+	seq0 := p0.LayersResolveSeq
+	descA, _ := sc.Layers().Get(parentA)
+	descA.ZOrder = 5
+	sc.Layers().Set(parentA, descA)
+	p1 := sc.Compile(vp, 1, 1)
+	if len(p1.DamageRects) == 0 {
+		t.Fatal("expected damage rects when container layer ZOrder changes")
+	}
+	if p1.LayersResolveSeq <= seq0 {
+		t.Fatalf("expected LayersResolveSeq to advance on ZOrder change: %d -> %d", seq0, p1.LayersResolveSeq)
+	}
+
+	// 2. Mutating ancestor ClipRounded radii must emit damage for inner ClipRect child chunk.
+	scClip := NewScene(nil)
+	outer, _ := scClip.Layers().Alloc(LayerDesc{
+		Parent: 0, Flags: LayerVisible | LayerClipRounded, Opacity: 1, Transform: IdentityTransform(),
+		ClipBounds: platform.RectF{X: 0, Y: 0, W: 100, H: 100}, ClipRadii: [4]float32{8, 8, 8, 8},
+	})
+	inner, _ := scClip.Layers().Alloc(LayerDesc{
+		Parent: outer, Flags: LayerVisible | LayerClipRect, Opacity: 1, Transform: IdentityTransform(),
+		ClipBounds: platform.RectF{X: 10, Y: 10, W: 60, H: 60},
+	})
+	scClip.AllocChunk(inner, 0, []Primitive{InlineRectPrimitive(inner, 10, 10, 60, 60, [4]float32{}, 0, 0xFFFFFFFF)})
+	scClip.Compile(vp, 1, 1)
+	scClip.Compile(vp, 1, 1) // steady clean frame
+
+	outerDesc, _ := scClip.Layers().Get(outer)
+	outerDesc.ClipRadii = [4]float32{24, 24, 24, 24}
+	scClip.Layers().Set(outer, outerDesc)
+	pRadii := scClip.Compile(vp, 1, 1)
+	if len(pRadii.DamageRects) == 0 {
+		t.Fatal("expected damage rects for inner clipped chunk when ancestor ClipRadii mutates")
+	}
+
+	// 3. 12 nested axis-aligned LayerClipRect layers collapse to depth-1 ClipScissor (!HasClipChain).
+	scNest := NewScene(nil)
+	cur := LayerID(0)
+	for i := range 12 {
+		cur, _ = scNest.Layers().Alloc(LayerDesc{
+			Parent: cur, Flags: LayerVisible | LayerClipRect, Opacity: 1, Transform: IdentityTransform(),
+			ClipBounds: platform.RectF{X: float64(i), Y: float64(i), W: float64(150 - i*2), H: float64(150 - i*2)},
+		})
+	}
+	scNest.AllocChunk(cur, 0, []Primitive{InlineRectPrimitive(cur, 0, 0, 200, 200, [4]float32{}, 0, 0xFFFFFFFF)})
+	pNest := scNest.Compile(vp, 1, 0)
+	if pNest.Layers[cur].HasClipChain() {
+		t.Fatal("nested axis-aligned LayerClipRect should collapse without HasClipChain")
+	}
+	if pNest.Layers[cur].ClipBounds != ([4]float32{11, 11, 128, 128}) {
+		t.Fatalf("collapsed ClipBounds = %v, want [11 11 128 128]", pNest.Layers[cur].ClipBounds)
+	}
+	for i, c := range pNest.Clips {
+		if c.ParentIndex != ClipNodeNone {
+			t.Fatalf("collapsed scissor clip[%d] has ParentIndex=%d, want ClipNodeNone", i, c.ParentIndex)
+		}
+	}
+
+	// 4. OpacityParam mutation bumps LayersResolveSeq.
+	opParam, _ := scNest.Params().Alloc(ParamEntry{Scalars: [4]float32{0.5}})
+	lDesc, _ := scNest.Layers().Get(cur)
+	lDesc.OpacityParam = opParam
+	scNest.Layers().Set(cur, lDesc)
+	pOp0 := scNest.Compile(vp, 1, 1)
+	seqOp0 := pOp0.LayersResolveSeq
+	scNest.Params().SetScalars(opParam, [4]float32{0})
+	pOp1 := scNest.Compile(vp, 1, 1)
+	if pOp1.LayersResolveSeq <= seqOp0 {
+		t.Fatalf("OpacityParam mutation did not bump LayersResolveSeq: %d -> %d", seqOp0, pOp1.LayersResolveSeq)
+	}
+}
