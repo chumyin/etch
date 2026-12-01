@@ -96,7 +96,7 @@ func TestTextBlockEditAuditParityRecolorAndIME(t *testing.T) {
 	h, err := NewHarness(HarnessOptions{
 		Width:   220,
 		Height:  100,
-		Backend: "metal",
+		Backend: stage2Backends()[len(stage2Backends())-1],
 		Callbacks: Callbacks{
 			OnBuild: func(s *Surface, dirty content.DirtyScope) {
 				if dirty&content.DirtyTree == 0 {
