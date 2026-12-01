@@ -291,6 +291,10 @@ type probeStore struct {
 	spanCount int
 	spanRing  [spanRingCap]SpanRecord
 	spanStats [MaxSpanTags]SpanTagStats
+
+	bucketHead  int
+	bucketCount int
+	buckets     [bucketCap]SecondBucket
 }
 
 var (
@@ -347,6 +351,22 @@ type Recorder struct {
 
 	store atomic.Pointer[probeStore]
 	mu    sync.Mutex
+
+	// T2 Dashcam trigger state (0 allocs once armed; nil incident when clear).
+	trigState    atomic.Uint32
+	trigSpec     TriggerSpec
+	trigPostLeft uint16
+	trigReason   TriggerMask
+	trigFrame    uint64
+	incident     *IncidentSnapshot
+
+	// T3 on-demand deep RAM capture (nil slice when stopped/released).
+	captureActive atomic.Bool
+	captureBuf    []FrameRecord
+	captureCap    int
+	captureHead   int
+	captureCount  int
+	captureWrap   bool
 }
 
 // NewRecorder creates a Recorder initialized to MaskDefault when enabled is true.
@@ -545,11 +565,14 @@ func (r *Recorder) ensureStoreLocked() *probeStore {
 // Record pushes rec into r's lazily allocated fixed rings if frame telemetry is enabled.
 func (r *Recorder) Record(rec FrameRecord) {
 	m := r.Mask()
-	if m&(MaskFrame|MaskPhases|MaskJank|MaskAttribution|MaskGPU|MaskMemory) == 0 {
+	capturing := r != nil && r.captureActive.Load()
+	if m&(MaskFrame|MaskPhases|MaskJank|MaskAttribution|MaskGPU|MaskMemory) == 0 && !capturing {
 		return
 	}
 	r.mu.Lock()
-	if m = r.Mask(); m&(MaskFrame|MaskPhases|MaskJank|MaskAttribution|MaskGPU|MaskMemory) == 0 {
+	m = r.Mask()
+	capturing = r.captureActive.Load()
+	if m&(MaskFrame|MaskPhases|MaskJank|MaskAttribution|MaskGPU|MaskMemory) == 0 && !capturing {
 		r.mu.Unlock()
 		return
 	}
@@ -569,6 +592,7 @@ func (r *Recorder) Record(rec FrameRecord) {
 			}
 		}
 	}
+	isJank := false
 	if m&MaskJank != 0 && rec.Flags&FrameFlagColdResume == 0 {
 		budget := time.Duration(r.jankBudgetNS.Load())
 		if budget <= 0 {
@@ -578,6 +602,7 @@ func (r *Recorder) Record(rec FrameRecord) {
 			budget = defaultJankBudget
 		}
 		if rec.Total > budget || rec.Skipped {
+			isJank = true
 			rec.Flags |= FrameFlagJank
 			r.jankTotal.Add(1)
 			st.jankRing[st.jankHead] = rec
@@ -587,10 +612,17 @@ func (r *Recorder) Record(rec FrameRecord) {
 			}
 		}
 	}
+	foldBucketLocked(st, &rec, isJank)
 	st.ring[st.head] = rec
 	st.head = (st.head + 1) & (ringCap - 1)
 	if st.count < ringCap {
 		st.count++
+	}
+	if capturing {
+		r.recordCaptureLocked(rec)
+	}
+	if r.trigState.Load() != uint32(TriggerDisarmed) {
+		r.stepTriggerLocked(st, &rec, isJank)
 	}
 	r.mu.Unlock()
 }
@@ -631,8 +663,11 @@ func (r *Recorder) Reset() {
 		st.inputHead, st.inputCount = 0, 0
 		st.memHead, st.memCount = 0, 0
 		st.spanHead, st.spanCount = 0, 0
+		st.bucketHead, st.bucketCount = 0, 0
 		clear(st.spanStats[:])
 	}
+	r.captureHead = 0
+	r.captureCount = 0
 	r.frames.Store(0)
 	r.wakeups.Store(0)
 	r.rootRebuilds.Store(0)
@@ -647,13 +682,23 @@ func (r *Recorder) Reset() {
 	r.mu.Unlock()
 }
 
-// Release clears all telemetry and drops the lazy probeStore so memory overhead returns to 0 KB.
+// Release clears all telemetry and drops the lazy probeStore, incident, and capture slice
+// so memory overhead returns to 0 KB.
 func (r *Recorder) Release() {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	r.store.Store(nil)
+	r.incident = nil
+	r.trigSpec.Mask = TriggerNone
+	r.trigPostLeft = 0
+	r.trigState.Store(uint32(TriggerDisarmed))
+	r.captureActive.Store(false)
+	r.captureBuf = nil
+	r.captureCap = 0
+	r.captureHead = 0
+	r.captureCount = 0
 	r.frames.Store(0)
 	r.wakeups.Store(0)
 	r.rootRebuilds.Store(0)

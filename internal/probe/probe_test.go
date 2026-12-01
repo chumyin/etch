@@ -165,6 +165,96 @@ func BenchmarkProbeRecordSpan(b *testing.B) {
 	}
 }
 
+func BenchmarkProbeRecordWithCaptureAndArmedTrigger(b *testing.B) {
+	r := NewRecorderMask(MaskAll)
+	r.StartCapture(4096, true)
+	r.ArmTrigger(TriggerSpec{Mask: TriggerJank, Budget: time.Hour, PostFrames: 32, OneShot: true})
+	rec := FrameRecord{
+		Timestamp: 16 * time.Millisecond,
+		Total:     250 * time.Microsecond,
+		DirtyMask: 1,
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		r.Record(rec)
+	}
+}
+
+func TestA2TimelineBucketsDashcamTriggerAndDeepCapture(t *testing.T) {
+	r := NewRecorderMask(MaskAll)
+	r.SetJankBudget(5 * time.Millisecond)
+
+	// 1) 5-minute 1s timeline rollups across multiple seconds, keeping ColdResume out of TotalMax.
+	r.Record(FrameRecord{Timestamp: 100 * time.Millisecond, Total: 50 * time.Millisecond, Flags: FrameFlagColdResume})
+	r.Record(FrameRecord{Timestamp: 500 * time.Millisecond, Total: 400 * time.Microsecond, UploadedBytes: 128})
+	r.Record(FrameRecord{Timestamp: 1500 * time.Millisecond, Total: 8 * time.Millisecond, Draws: 7, Instances: 40, AtlasMaskBytes: 4096})
+
+	buckets := r.RecentBuckets(nil, -1)
+	if len(buckets) != 2 {
+		t.Fatalf("len(RecentBuckets) = %d, want 2: %+v", len(buckets), buckets)
+	}
+	if buckets[0].SecIndex != 0 || buckets[0].Frames != 2 || buckets[0].ColdResumes != 1 || buckets[0].TotalMax != 400*time.Microsecond {
+		t.Fatalf("bucket[0] mismatch: %+v", buckets[0])
+	}
+	if buckets[1].SecIndex != 1 || buckets[1].Janks != 1 || buckets[1].TotalMax != 8*time.Millisecond || buckets[1].MaxDraws != 7 {
+		t.Fatalf("bucket[1] mismatch: %+v", buckets[1])
+	}
+	if deltaB := r.RecentBuckets(nil, 0); len(deltaB) != 1 || deltaB[0].SecIndex != 1 {
+		t.Fatalf("RecentBuckets(sinceSec=0) mismatch: %+v", deltaB)
+	}
+
+	// 2) Dashcam OneShot Trigger with 4 post-frames captures pre + trigger + post crime scene.
+	r.Reset()
+	r.ArmTrigger(TriggerSpec{Mask: TriggerJank, PostFrames: 4, OneShot: true})
+	r.RecordInput(InputRecord{Kind: 1, HitNodeID: 55, Flags: InputFlagHasHit})
+	r.RecordScope(1, 9, ReasonDirtyScope)
+	r.Record(FrameRecord{Timestamp: 10 * time.Millisecond, Total: 200 * time.Microsecond})
+	r.Record(FrameRecord{Timestamp: 20 * time.Millisecond, Total: 12 * time.Millisecond}) // triggers!
+	state, _, hasInc := r.TriggerStatus()
+	if state != TriggerCollecting || hasInc {
+		t.Fatalf("expected TriggerCollecting before postFrames complete: state=%v hasInc=%v", state, hasInc)
+	}
+	for i := range 4 {
+		r.Record(FrameRecord{Timestamp: time.Duration(30+i*10) * time.Millisecond, Total: 150 * time.Microsecond})
+	}
+	state, _, hasInc = r.TriggerStatus()
+	if state != TriggerFrozen || !hasInc {
+		t.Fatalf("expected TriggerFrozen with incident after 4 postFrames: state=%v hasInc=%v", state, hasInc)
+	}
+	inc, ok := r.Incident()
+	if !ok || inc.TriggerReason != TriggerJank || inc.TriggerFrame != 2 || len(inc.Frames) != 6 || len(inc.Inputs) != 1 || len(inc.Attributions) != 1 {
+		t.Fatalf("unexpected IncidentSnapshot: ok=%v inc=%+v", ok, inc)
+	}
+	r.ClearIncident()
+	r.DisarmTrigger()
+
+	// 3) Manual TriggerNow & Deep Capture (non-wrap auto-stop and wrap sliding window).
+	r.StartCapture(MinCaptureFrames, false)
+	for i := range MinCaptureFrames + 10 {
+		r.Record(FrameRecord{Timestamp: time.Duration(i) * time.Millisecond, Total: 100 * time.Microsecond})
+	}
+	active, cnt, capN, wrap := r.CaptureStatus()
+	if active || cnt != MinCaptureFrames || capN != MinCaptureFrames || wrap {
+		t.Fatalf("expected auto-stopped non-wrap capture at %d: active=%v cnt=%d cap=%d wrap=%v", MinCaptureFrames, active, cnt, capN, wrap)
+	}
+	if got := r.CapturedFrames(nil, 0); len(got) != MinCaptureFrames {
+		t.Fatalf("len(CapturedFrames) = %d, want %d", len(got), MinCaptureFrames)
+	}
+	r.TriggerNow()
+	if inc2, ok := r.Incident(); !ok || inc2.TriggerReason != TriggerManual {
+		t.Fatalf("TriggerNow failed: ok=%v inc=%+v", ok, inc2)
+	}
+	r.ReleaseCapture()
+	if a2, c2, cap2, _ := r.CaptureStatus(); a2 || c2 != 0 || cap2 != 0 {
+		t.Fatalf("ReleaseCapture did not reset cleanly: active=%v cnt=%d cap=%d", a2, c2, cap2)
+	}
+
+	r.Release()
+	if r.HasStorage() {
+		t.Fatal("Release did not clear store")
+	}
+}
+
 func TestMaskParsingLazyStorageJankAndDeltas(t *testing.T) {
 	if got := ParseMask("off"); got != MaskOff {
 		t.Fatalf("ParseMask(off) = %v", got)
