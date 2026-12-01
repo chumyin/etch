@@ -135,3 +135,139 @@ func BenchmarkProbeRecordEnabled(b *testing.B) {
 		r.Record(rec)
 	}
 }
+
+func BenchmarkProbeHasMaskOff(b *testing.B) {
+	r := NewRecorder(false)
+	SetGlobalMask(MaskOff)
+	b.ReportAllocs()
+	for b.Loop() {
+		if r.Has(MaskSpans) {
+			b.Fatal("unexpected active span mask")
+		}
+	}
+}
+
+func BenchmarkProbeRecordInput(b *testing.B) {
+	r := NewRecorderMask(MaskInput)
+	rec := InputRecord{Kind: 1, X: 24, Y: 48, HitNodeID: 7, Flags: InputFlagHasHit}
+	b.ReportAllocs()
+	for b.Loop() {
+		r.RecordInput(rec)
+	}
+}
+
+func BenchmarkProbeRecordSpan(b *testing.B) {
+	r := NewRecorderMask(MaskSpans)
+	tag := RegisterSpanTag("bench.span")
+	b.ReportAllocs()
+	for b.Loop() {
+		r.RecordSpan(tag, 1, 250*time.Nanosecond)
+	}
+}
+
+func TestMaskParsingLazyStorageJankAndDeltas(t *testing.T) {
+	if got := ParseMask("off"); got != MaskOff {
+		t.Fatalf("ParseMask(off) = %v", got)
+	}
+	if got := ParseMask("true"); got != MaskDefault {
+		t.Fatalf("ParseMask(true) = %v", got)
+	}
+	if got := ParseMask("frame,input,spans"); got != (MaskFrame | MaskInput | MaskSpans) {
+		t.Fatalf("ParseMask(frame,input,spans) = %v", got)
+	}
+
+	r := NewRecorder(false)
+	SetGlobalMask(MaskOff)
+	if r.HasStorage() {
+		t.Fatal("disabled recorder eagerly allocated storage")
+	}
+	r.NoteWakeupReason(WakeInput)
+	r.RecordInput(InputRecord{HitNodeID: 1})
+	r.RecordMemory(MemSample{AtlasMaskBytes: 123}, false)
+	tag := RegisterSpanTag("probe.unit.span")
+	if tag == 0 || SpanTagName(tag) != "probe.unit.span" {
+		t.Fatalf("RegisterSpanTag failed: tag=%d name=%q", tag, SpanTagName(tag))
+	}
+	r.RecordSpan(tag, 1, time.Microsecond)
+	if r.HasStorage() {
+		t.Fatal("recorder allocated storage while mask was MaskOff")
+	}
+
+	r.SetMask(MaskAll)
+	r.SetJankBudget(5 * time.Millisecond)
+
+	// Cold-resume spike must NOT enter jankRing or inflate steady Summary P95/Max.
+	r.Record(FrameRecord{
+		Total:       45 * time.Millisecond,
+		Flags:       FrameFlagColdResume,
+		DirtyMask:   0x01,
+		ClipTiers:   [4]uint16{2, 1, 0, 0},
+		FrameBudget: 8 * time.Millisecond,
+	})
+	if r.JankCount() != 0 || len(r.RecentJank(nil, 0)) != 0 {
+		t.Fatalf("cold-resume frame polluted jank ring: count=%d", r.JankCount())
+	}
+	r.Record(FrameRecord{Total: 1 * time.Millisecond, FrameBudget: 8 * time.Millisecond})
+	if sum0 := r.Summary(); sum0.ColdResumeCnt != 1 || sum0.TotalMax != 1*time.Millisecond {
+		t.Fatalf("cold-resume polluted Summary while steady frame present: %+v", sum0)
+	}
+
+	// Steady outlier > budget MUST stay preserved even after 300 fast frames overwrite ringCap.
+	r.Record(FrameRecord{
+		Total:       22 * time.Millisecond,
+		DirtyMask:   0x02,
+		ClipTiers:   [4]uint16{3, 2, 1, 0},
+		FrameBudget: 8 * time.Millisecond,
+	})
+	for range 300 {
+		r.Record(FrameRecord{
+			Total:       200 * time.Microsecond,
+			DirtyMask:   0x01,
+			ClipTiers:   [4]uint16{1, 1, 0, 0},
+			FrameBudget: 8 * time.Millisecond,
+		})
+	}
+	janks := r.RecentJank(nil, 0)
+	if r.JankCount() != 1 || len(janks) != 1 || janks[0].Total != 22*time.Millisecond {
+		t.Fatalf("sticky jank outlier lost: count=%d janks=%+v", r.JankCount(), janks)
+	}
+
+	sum := r.Summary()
+	if sum.ColdResumeCnt != 0 || sum.TotalMax != 200*time.Microsecond || sum.ClipTierMax[2] != 0 {
+		// Note: frame 0+1 scrolled out of 256-frame ring after 300 frames, proving Summary reflects steady ring.
+		t.Fatalf("unexpected post-300 summary: %+v", sum)
+	}
+
+	// SinceSeq cursor returns strictly newer records.
+	all := r.Recent(nil)
+	lastSeq := all[len(all)-1].Seq
+	r.Record(FrameRecord{Total: 250 * time.Microsecond, Flags: FrameFlagOverlayActive})
+	delta := r.RecentSince(nil, lastSeq)
+	if len(delta) != 1 || delta[0].Total != 250*time.Microsecond {
+		t.Fatalf("RecentSince mismatch: %+v", delta)
+	}
+
+	r.NoteWakeupReason(WakeMotion)
+	r.RecordInput(InputRecord{Kind: 2, X: 10, Y: 20, HitNodeID: 99, Flags: InputFlagHasHit})
+	r.RecordMemory(MemSample{Frame: 5, AtlasMaskBytes: 4096}, true)
+	r.RecordSpan(tag, 5, 4*time.Millisecond)
+
+	if len(r.RecentInputs(nil, 0)) != 1 {
+		t.Fatal("expected 1 input record")
+	}
+	mems := r.RecentMemory(nil, 0)
+	if len(mems) != 1 || !mems[0].HasGoMemStats || mems[0].HeapAlloc == 0 {
+		t.Fatalf("expected ReadMemStats populated in MemSample, got %+v", mems)
+	}
+	spans := r.RecentSpans(nil, 0)
+	stats := r.SpanStats(nil)
+	if len(spans) != 1 || len(stats) != 1 || stats[0].MaxNS != 4*time.Millisecond {
+		t.Fatalf("span telemetry mismatch: spans=%+v stats=%+v", spans, stats)
+	}
+
+	prevEpoch := r.Epoch()
+	r.Release()
+	if r.HasStorage() || r.Epoch() != prevEpoch+1 || r.Frames() != 0 {
+		t.Fatalf("Release did not clear store cleanly: hasStorage=%v epoch=%d frames=%d", r.HasStorage(), r.Epoch(), r.Frames())
+	}
+}

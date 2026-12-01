@@ -1,7 +1,8 @@
-// Package probe provides zero-overhead frame telemetry, phase timing rings,
-// wakeup/rebuild attribution, and debug overlay toggles across L1 and L2.
+// Package probe provides zero-overhead runtime-togglable frame telemetry,
+// granular bitmask gating, lazy fixed rings, jank outlier capture,
+// wakeup/rebuild attribution, input/memory/span diagnostics, and debug overlays.
 // When disabled, checks compile down to a single atomic load with zero mutex
-// acquisition or heap allocations.
+// acquisition, zero ring storage allocation, and zero heap allocations.
 package probe
 
 import (
@@ -13,7 +14,73 @@ import (
 	"time"
 )
 
-const ringCap = 256
+const (
+	ringCap      = 256
+	jankRingCap  = 32
+	inputRingCap = 128
+	memRingCap   = 64
+	spanRingCap  = 256
+
+	defaultJankBudget = time.Second / 60
+)
+
+// Mask selectively enables individual Probe telemetry subsystems at runtime.
+type Mask uint32
+
+const (
+	MaskOff         Mask = 0
+	MaskFrame       Mask = 1 << iota // frame totals, wake, dirty, draws, uploads
+	MaskPhases                       // 9-phase timing breakdown
+	MaskJank                         // sticky [32] outlier ring
+	MaskAttribution                  // wake/dirty histograms + ScopeAttribution ring
+	MaskGPU                          // ClipTier counts + PurgeableBytes + ResidencyTier
+	MaskMemory                       // lock-free atlas/image/scene counts + MemSample ring
+	MaskInput                        // [128] pointer/key/focus/hit-test ring
+	MaskSpans                        // [128] TagStats + [256] SpanRecord custom spans
+
+	MaskDefault = MaskFrame | MaskPhases | MaskJank | MaskAttribution | MaskGPU | MaskMemory
+	MaskAll     = MaskFrame | MaskPhases | MaskJank | MaskAttribution | MaskGPU | MaskMemory | MaskInput | MaskSpans
+)
+
+// ParseMask parses ETCH_PROBE values ("0"/"off", "1"/"true"/"default", "all",
+// or comma-separated feature names such as "frame,jank,input").
+func ParseMask(v string) Mask {
+	s := strings.ToLower(strings.TrimSpace(v))
+	switch s {
+	case "", "0", "false", "off", "no", "none":
+		return MaskOff
+	case "1", "true", "on", "yes", "default":
+		return MaskDefault
+	case "all":
+		return MaskAll
+	}
+	var m Mask
+	for part := range strings.SplitSeq(s, ",") {
+		switch strings.TrimSpace(part) {
+		case "frame", "frames":
+			m |= MaskFrame
+		case "phase", "phases":
+			m |= MaskPhases | MaskFrame
+		case "jank", "slow":
+			m |= MaskJank | MaskFrame
+		case "attr", "attribution", "scope", "scopes":
+			m |= MaskAttribution | MaskFrame
+		case "gpu", "clips", "clip":
+			m |= MaskGPU | MaskFrame
+		case "mem", "memory":
+			m |= MaskMemory
+		case "input", "hit":
+			m |= MaskInput
+		case "span", "spans":
+			m |= MaskSpans
+		case "default":
+			m |= MaskDefault
+		case "all":
+			m |= MaskAll
+		}
+	}
+	return m
+}
 
 // Phase identifies a pipeline stage within a single rendered frame.
 type Phase uint8
@@ -67,6 +134,7 @@ const (
 	WakeEnv
 	WakeResize
 	WakeExplicit
+	WakeCount
 )
 
 func (w WakeReason) String() string {
@@ -130,19 +198,33 @@ func ParseOverlayMode(v string) OverlayMode {
 	}
 }
 
+// FrameFlags distinguishes steady-state frames from cold-resume/overlay/jank outliers.
+type FrameFlags uint8
+
+const (
+	FrameFlagColdResume    FrameFlags = 1 << iota // first frame after resize, show, or device loss
+	FrameFlagOverlayActive                        // GPU debug overlay primitives active this frame
+	FrameFlagJank                                 // frame exceeded budget or skipped
+)
+
 // FrameRecord holds pointer-free per-frame telemetry sampled by Recorder.
 type FrameRecord struct {
+	Seq             uint64
 	Frame           uint64
 	Timestamp       time.Duration
+	FrameBudget     time.Duration
 	Total           time.Duration
 	Phases          [PhaseCount]time.Duration
 	DirtyMask       uint8
 	Wake            WakeReason
+	Flags           FrameFlags
+	ResidencyTier   uint8
 	RebuiltScopes   uint32
 	RootRebuild     bool
 	Skipped         bool
 	Draws           uint32
 	Instances       uint32
+	ClipTiers       [4]uint16 // [Scissor, RoundedSDF, Stencil, A8Mask]
 	UploadedBytes   uint64
 	DamageRects     uint32
 	BlurPasses      uint32
@@ -151,21 +233,27 @@ type FrameRecord struct {
 	AtlasShapeBytes uint64
 	AtlasColorBytes uint64
 	ImageCacheBytes uint64
+	PurgeableBytes  uint64
 }
 
 // ScopeAttribution records why a specific retained scope ran on a frame.
 type ScopeAttribution struct {
+	Seq     uint64
 	Frame   uint64
 	ScopeID uint32
 	Reason  AttributionReason
 }
 
-// Summary aggregates p50/p95/max timings and rebuild counters over buffered frames.
+// Summary aggregates p50/p95/max timings, clip tiers, and histograms over buffered frames.
 type Summary struct {
+	Epoch          uint64
 	TotalFrames    uint64
 	Wakeups        uint64
 	RootRebuilds   uint64
+	JankCount      uint64
 	Buffered       int
+	ColdResumeCnt  int
+	OverlayFrames  int
 	TotalP50       time.Duration
 	TotalP95       time.Duration
 	TotalMax       time.Duration
@@ -173,77 +261,212 @@ type Summary struct {
 	PhaseMax       [PhaseCount]time.Duration
 	AvgUploadBytes uint64
 	FullDamageCnt  int
+	ClipTierMax    [4]uint16
+	WakeHist       [WakeCount]uint64
+	DirtyHist      [8]uint64
+}
+
+type probeStore struct {
+	head int
+	count int
+	ring [ringCap]FrameRecord
+
+	jankHead  int
+	jankCount int
+	jankRing  [jankRingCap]FrameRecord
+
+	attrHead  int
+	attrCount int
+	attrRing  [ringCap]ScopeAttribution
+
+	inputHead  int
+	inputCount int
+	inputRing  [inputRingCap]InputRecord
+
+	memHead  int
+	memCount int
+	memRing  [memRingCap]MemSample
+
+	spanHead  int
+	spanCount int
+	spanRing  [spanRingCap]SpanRecord
+	spanStats [MaxSpanTags]SpanTagStats
 }
 
 var (
-	globalEnabled atomic.Bool
-	defaultRec    = NewRecorder(parseBoolEnv(os.Getenv("ETCH_PROBE")))
+	globalMask atomic.Uint32
+	defaultRec = NewRecorderMask(ParseMask(os.Getenv("ETCH_PROBE")))
 )
 
 func init() {
-	if parseBoolEnv(os.Getenv("ETCH_PROBE")) {
-		globalEnabled.Store(true)
+	if m := ParseMask(os.Getenv("ETCH_PROBE")); m != MaskOff {
+		globalMask.Store(uint32(m))
 	}
 	if mode := ParseOverlayMode(os.Getenv("ETCH_PROBE_OVERLAY")); mode != OverlayOff {
 		defaultRec.SetOverlay(mode)
 	}
 }
 
-func parseBoolEnv(v string) bool {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "1", "true", "on", "yes":
-		return true
-	default:
-		return false
+// Enabled reports whether global probe recording has any telemetry mask bit active.
+func Enabled() bool { return globalMask.Load() != 0 }
+
+// SetEnabled enables (MaskDefault) or disables (MaskOff) global probe recording.
+func SetEnabled(v bool) {
+	if v {
+		globalMask.Store(uint32(MaskDefault))
+		return
 	}
+	globalMask.Store(uint32(MaskOff))
 }
 
-// Enabled reports whether global probe recording is turned on.
-func Enabled() bool { return globalEnabled.Load() }
+// GlobalMask returns the process-wide probe Mask.
+func GlobalMask() Mask { return Mask(globalMask.Load()) }
 
-// SetEnabled enables or disables global probe recording across all Recorders.
-func SetEnabled(v bool) { globalEnabled.Store(v) }
+// SetGlobalMask updates the process-wide probe Mask.
+func SetGlobalMask(m Mask) { globalMask.Store(uint32(m)) }
 
 // Default returns the process-wide default probe Recorder.
 func Default() *Recorder { return defaultRec }
 
-// Recorder captures fixed-ring frame telemetry and scope rebuild attributions.
+// Recorder captures lazily allocated, fixed-ring telemetry gated by an atomic Mask.
 type Recorder struct {
-	enabled      atomic.Bool
+	mask         atomic.Uint32
 	overlay      atomic.Uint32
+	jankBudgetNS atomic.Int64
+	memStride    atomic.Uint64
+
 	frames       atomic.Uint64
 	wakeups      atomic.Uint64
 	rootRebuilds atomic.Uint64
+	jankTotal    atomic.Uint64
+	seq          atomic.Uint64
+	epoch        atomic.Uint64
 
-	mu        sync.Mutex
-	head      int
-	count     int
-	ring      [ringCap]FrameRecord
-	attrHead  int
-	attrCount int
-	attrRing  [ringCap]ScopeAttribution
+	wakeHist  [WakeCount]atomic.Uint64
+	dirtyHist [8]atomic.Uint64
+
+	store atomic.Pointer[probeStore]
+	mu    sync.Mutex
 }
 
-// NewRecorder creates a Recorder initialized to enabled.
+// NewRecorder creates a Recorder initialized to MaskDefault when enabled is true.
 func NewRecorder(enabled bool) *Recorder {
+	if enabled {
+		return NewRecorderMask(MaskDefault)
+	}
+	return NewRecorderMask(MaskOff)
+}
+
+// NewRecorderMask creates a Recorder initialized to m (allocating zero ring storage while m == 0).
+func NewRecorderMask(m Mask) *Recorder {
 	r := &Recorder{}
-	r.enabled.Store(enabled)
+	r.mask.Store(uint32(m))
 	return r
 }
 
-// Enabled reports whether r or the global probe switch is enabled.
-func (r *Recorder) Enabled() bool {
+// Mask returns the active telemetry Mask (combining local and global masks).
+func (r *Recorder) Mask() Mask {
 	if r == nil {
-		return false
+		return MaskOff
 	}
-	return r.enabled.Load() || globalEnabled.Load()
+	return Mask(r.mask.Load() | globalMask.Load())
 }
 
-// SetEnabled sets r's local enable flag.
+// Has reports whether any bit in bits is active on r.
+func (r *Recorder) Has(bits Mask) bool {
+	return r.Mask()&bits != 0
+}
+
+// Enabled reports whether any probe telemetry bit is enabled locally or globally.
+func (r *Recorder) Enabled() bool {
+	return r.Mask() != MaskOff
+}
+
+// SetEnabled toggles r's local mask between MaskDefault and MaskOff.
 func (r *Recorder) SetEnabled(v bool) {
-	if r != nil {
-		r.enabled.Store(v)
+	if v {
+		r.SetMask(MaskDefault)
+		return
 	}
+	r.SetMask(MaskOff)
+}
+
+// SetMask sets r's local telemetry Mask.
+func (r *Recorder) SetMask(m Mask) {
+	if r != nil {
+		r.mask.Store(uint32(m))
+	}
+}
+
+// EnableMask turns on the specified bits in r's local Mask.
+func (r *Recorder) EnableMask(bits Mask) {
+	if r == nil || bits == MaskOff {
+		return
+	}
+	for {
+		old := r.mask.Load()
+		next := old | uint32(bits)
+		if next == old || r.mask.CompareAndSwap(old, next) {
+			return
+		}
+	}
+}
+
+// DisableMask clears the specified bits in r's local Mask.
+func (r *Recorder) DisableMask(bits Mask) {
+	if r == nil || bits == MaskOff {
+		return
+	}
+	for {
+		old := r.mask.Load()
+		next := old &^ uint32(bits)
+		if next == old || r.mask.CompareAndSwap(old, next) {
+			return
+		}
+	}
+}
+
+// HasStorage reports whether lazy ring storage is currently allocated on r.
+func (r *Recorder) HasStorage() bool {
+	return r != nil && r.store.Load() != nil
+}
+
+// SetJankBudget overrides the slow-frame capture threshold (<=0 uses per-frame RefreshPeriod / 16.67ms).
+func (r *Recorder) SetJankBudget(d time.Duration) {
+	if r != nil {
+		r.jankBudgetNS.Store(d.Nanoseconds())
+	}
+}
+
+// JankBudget returns the custom slow-frame budget override (0 = automatic).
+func (r *Recorder) JankBudget() time.Duration {
+	if r == nil {
+		return 0
+	}
+	return time.Duration(r.jankBudgetNS.Load())
+}
+
+// SetMemSampleStride sets optional strided Go ReadMemStats cadence per N frames (0 = on-demand only).
+func (r *Recorder) SetMemSampleStride(n uint64) {
+	if r != nil {
+		r.memStride.Store(n)
+	}
+}
+
+// MemSampleStride returns the configured Go ReadMemStats cadence (0 = on-demand only).
+func (r *Recorder) MemSampleStride() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.memStride.Load()
+}
+
+// Epoch returns the audit epoch incremented on every Reset/Release.
+func (r *Recorder) Epoch() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.epoch.Load()
 }
 
 // Overlay returns the active debug overlay mode on r.
@@ -285,20 +508,53 @@ func (r *Recorder) RootRebuilds() uint64 {
 	return r.rootRebuilds.Load()
 }
 
+// JankCount returns total slow/skipped outlier frames observed (excluding cold-resume frames).
+func (r *Recorder) JankCount() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.jankTotal.Load()
+}
+
 // NoteWakeup increments wakeup attribution when enabled using a lock-free atomic add.
 func (r *Recorder) NoteWakeup() {
-	if !r.Enabled() {
+	r.NoteWakeupReason(WakeNone)
+}
+
+// NoteWakeupReason increments wakeup totals and per-reason histogram lock-free.
+func (r *Recorder) NoteWakeupReason(reason WakeReason) {
+	m := r.Mask()
+	if m == MaskOff {
 		return
 	}
 	r.wakeups.Add(1)
+	if m&MaskAttribution != 0 && reason < WakeCount {
+		r.wakeHist[reason].Add(1)
+	}
 }
 
-// Record pushes rec into r's fixed ring buffer if enabled.
+func (r *Recorder) ensureStoreLocked() *probeStore {
+	if st := r.store.Load(); st != nil {
+		return st
+	}
+	st := &probeStore{}
+	r.store.Store(st)
+	return st
+}
+
+// Record pushes rec into r's lazily allocated fixed rings if frame telemetry is enabled.
 func (r *Recorder) Record(rec FrameRecord) {
-	if !r.Enabled() {
+	m := r.Mask()
+	if m&(MaskFrame|MaskPhases|MaskJank|MaskAttribution|MaskGPU|MaskMemory) == 0 {
 		return
 	}
 	r.mu.Lock()
+	if m = r.Mask(); m&(MaskFrame|MaskPhases|MaskJank|MaskAttribution|MaskGPU|MaskMemory) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	st := r.ensureStoreLocked()
+	rec.Seq = r.seq.Add(1)
 	n := r.frames.Add(1)
 	if rec.Frame == 0 {
 		rec.Frame = n
@@ -306,99 +562,218 @@ func (r *Recorder) Record(rec FrameRecord) {
 	if rec.RootRebuild {
 		r.rootRebuilds.Add(1)
 	}
-	r.ring[r.head] = rec
-	r.head = (r.head + 1) & (ringCap - 1)
-	if r.count < ringCap {
-		r.count++
+	if m&MaskAttribution != 0 && rec.DirtyMask != 0 {
+		for b := range 8 {
+			if rec.DirtyMask&(1<<b) != 0 {
+				r.dirtyHist[b].Add(1)
+			}
+		}
+	}
+	if m&MaskJank != 0 && rec.Flags&FrameFlagColdResume == 0 {
+		budget := time.Duration(r.jankBudgetNS.Load())
+		if budget <= 0 {
+			budget = rec.FrameBudget
+		}
+		if budget <= 0 {
+			budget = defaultJankBudget
+		}
+		if rec.Total > budget || rec.Skipped {
+			rec.Flags |= FrameFlagJank
+			r.jankTotal.Add(1)
+			st.jankRing[st.jankHead] = rec
+			st.jankHead = (st.jankHead + 1) & (jankRingCap - 1)
+			if st.jankCount < jankRingCap {
+				st.jankCount++
+			}
+		}
+	}
+	st.ring[st.head] = rec
+	st.head = (st.head + 1) & (ringCap - 1)
+	if st.count < ringCap {
+		st.count++
 	}
 	r.mu.Unlock()
 }
 
-// RecordScope pushes a scope rebuild attribution event if enabled.
+// RecordScope pushes a scope rebuild attribution event if MaskAttribution is enabled.
 func (r *Recorder) RecordScope(frame uint64, scopeID uint32, reason AttributionReason) {
-	if !r.Enabled() {
+	if !r.Has(MaskAttribution) {
 		return
 	}
 	r.mu.Lock()
-	r.attrRing[r.attrHead] = ScopeAttribution{
-		Frame:   frame,
-		ScopeID: scopeID,
-		Reason:  reason,
-	}
-	r.attrHead = (r.attrHead + 1) & (ringCap - 1)
-	if r.attrCount < ringCap {
-		r.attrCount++
+	if r.Has(MaskAttribution) {
+		st := r.ensureStoreLocked()
+		st.attrRing[st.attrHead] = ScopeAttribution{
+			Seq:     r.seq.Add(1),
+			Frame:   frame,
+			ScopeID: scopeID,
+			Reason:  reason,
+		}
+		st.attrHead = (st.attrHead + 1) & (ringCap - 1)
+		if st.attrCount < ringCap {
+			st.attrCount++
+		}
 	}
 	r.mu.Unlock()
 }
 
-// Reset clears all buffered samples and counters on r.
+// Reset clears all buffered samples, histograms, and counters while retaining ring storage
+// so starting a new audit epoch causes zero allocations.
 func (r *Recorder) Reset() {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
-	r.head, r.count = 0, 0
-	r.attrHead, r.attrCount = 0, 0
+	if st := r.store.Load(); st != nil {
+		st.head, st.count = 0, 0
+		st.jankHead, st.jankCount = 0, 0
+		st.attrHead, st.attrCount = 0, 0
+		st.inputHead, st.inputCount = 0, 0
+		st.memHead, st.memCount = 0, 0
+		st.spanHead, st.spanCount = 0, 0
+		clear(st.spanStats[:])
+	}
 	r.frames.Store(0)
 	r.wakeups.Store(0)
 	r.rootRebuilds.Store(0)
+	r.jankTotal.Store(0)
+	for i := range r.wakeHist {
+		r.wakeHist[i].Store(0)
+	}
+	for i := range r.dirtyHist {
+		r.dirtyHist[i].Store(0)
+	}
+	r.epoch.Add(1)
+	r.mu.Unlock()
+}
+
+// Release clears all telemetry and drops the lazy probeStore so memory overhead returns to 0 KB.
+func (r *Recorder) Release() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.store.Store(nil)
+	r.frames.Store(0)
+	r.wakeups.Store(0)
+	r.rootRebuilds.Store(0)
+	r.jankTotal.Store(0)
+	for i := range r.wakeHist {
+		r.wakeHist[i].Store(0)
+	}
+	for i := range r.dirtyHist {
+		r.dirtyHist[i].Store(0)
+	}
+	r.epoch.Add(1)
 	r.mu.Unlock()
 }
 
 // Recent appends buffered FrameRecords in chronological order to dst[:0].
 func (r *Recorder) Recent(dst []FrameRecord) []FrameRecord {
+	return r.RecentSince(dst, 0)
+}
+
+// RecentSince appends buffered FrameRecords with Seq > sinceSeq in chronological order to dst[:0].
+func (r *Recorder) RecentSince(dst []FrameRecord, sinceSeq uint64) []FrameRecord {
 	dst = dst[:0]
 	if r == nil {
 		return dst
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.count == 0 {
+	st := r.store.Load()
+	if st == nil || st.count == 0 {
 		return dst
 	}
-	start := (r.head - r.count) & (ringCap - 1)
-	for i := range r.count {
-		dst = append(dst, r.ring[(start+i)&(ringCap-1)])
+	start := (st.head - st.count) & (ringCap - 1)
+	for i := range st.count {
+		rec := st.ring[(start+i)&(ringCap-1)]
+		if rec.Seq > sinceSeq {
+			dst = append(dst, rec)
+		}
+	}
+	return dst
+}
+
+// RecentJank appends sticky jank outlier FrameRecords with Seq > sinceSeq in chronological order.
+func (r *Recorder) RecentJank(dst []FrameRecord, sinceSeq uint64) []FrameRecord {
+	dst = dst[:0]
+	if r == nil {
+		return dst
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st := r.store.Load()
+	if st == nil || st.jankCount == 0 {
+		return dst
+	}
+	start := (st.jankHead - st.jankCount) & (jankRingCap - 1)
+	for i := range st.jankCount {
+		rec := st.jankRing[(start+i)&(jankRingCap-1)]
+		if rec.Seq > sinceSeq {
+			dst = append(dst, rec)
+		}
 	}
 	return dst
 }
 
 // RecentAttributions appends buffered ScopeAttributions in chronological order to dst[:0].
 func (r *Recorder) RecentAttributions(dst []ScopeAttribution) []ScopeAttribution {
+	return r.RecentAttributionsSince(dst, 0)
+}
+
+// RecentAttributionsSince appends buffered ScopeAttributions with Seq > sinceSeq in chronological order.
+func (r *Recorder) RecentAttributionsSince(dst []ScopeAttribution, sinceSeq uint64) []ScopeAttribution {
 	dst = dst[:0]
 	if r == nil {
 		return dst
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.attrCount == 0 {
+	st := r.store.Load()
+	if st == nil || st.attrCount == 0 {
 		return dst
 	}
-	start := (r.attrHead - r.attrCount) & (ringCap - 1)
-	for i := range r.attrCount {
-		dst = append(dst, r.attrRing[(start+i)&(ringCap-1)])
+	start := (st.attrHead - st.attrCount) & (ringCap - 1)
+	for i := range st.attrCount {
+		rec := st.attrRing[(start+i)&(ringCap-1)]
+		if rec.Seq > sinceSeq {
+			dst = append(dst, rec)
+		}
 	}
 	return dst
 }
 
-// Summary computes zero-allocation p50/p95/max timings over buffered frames.
+// Summary computes zero-allocation p50/p95/max timings over buffered steady-state frames
+// (excluding FrameFlagColdResume outliers when steady frames exist).
 func (r *Recorder) Summary() Summary {
 	var s Summary
 	if r == nil {
 		return s
 	}
+	s.Epoch = r.epoch.Load()
 	s.TotalFrames = r.frames.Load()
 	s.Wakeups = r.wakeups.Load()
 	s.RootRebuilds = r.rootRebuilds.Load()
+	s.JankCount = r.jankTotal.Load()
+	for i := range s.WakeHist {
+		s.WakeHist[i] = r.wakeHist[i].Load()
+	}
+	for i := range s.DirtyHist {
+		s.DirtyHist[i] = r.dirtyHist[i].Load()
+	}
 
 	var snap [ringCap]FrameRecord
 	r.mu.Lock()
-	n := r.count
-	if n > 0 {
-		start := (r.head - n) & (ringCap - 1)
-		for i := range n {
-			snap[i] = r.ring[(start+i)&(ringCap-1)]
+	st := r.store.Load()
+	n := 0
+	if st != nil {
+		n = st.count
+		if n > 0 {
+			start := (st.head - n) & (ringCap - 1)
+			for i := range n {
+				snap[i] = st.ring[(start+i)&(ringCap-1)]
+			}
 		}
 	}
 	r.mu.Unlock()
@@ -409,29 +784,56 @@ func (r *Recorder) Summary() Summary {
 	}
 
 	var buf [ringCap]time.Duration
+	var steadyIdx [ringCap]int
 	var uploadSum uint64
+	steadyCount := 0
 	for i := range n {
 		rec := &snap[i]
-		buf[i] = rec.Total
 		uploadSum += rec.UploadedBytes
 		if rec.FullDamage {
 			s.FullDamageCnt++
 		}
+		if rec.Flags&FrameFlagOverlayActive != 0 {
+			s.OverlayFrames++
+		}
+		for c := range 4 {
+			if rec.ClipTiers[c] > s.ClipTierMax[c] {
+				s.ClipTierMax[c] = rec.ClipTiers[c]
+			}
+		}
+		if rec.Flags&FrameFlagColdResume != 0 {
+			s.ColdResumeCnt++
+		} else {
+			steadyIdx[steadyCount] = i
+			steadyCount++
+		}
 	}
-	slices.Sort(buf[:n])
-	s.TotalP50 = buf[(n-1)/2]
-	s.TotalP95 = buf[((n*95+99)/100)-1]
-	s.TotalMax = buf[n-1]
 	s.AvgUploadBytes = uploadSum / uint64(n)
 
-	p95Idx := min(max(((n*95+99)/100)-1, 0), n-1)
-	for ph := range PhaseCount {
+	// Exclude cold-resume frames from percentile latency when steady frames exist.
+	sampleN := steadyCount
+	if sampleN == 0 {
+		sampleN = n
 		for i := range n {
-			buf[i] = snap[i].Phases[ph]
+			steadyIdx[i] = i
 		}
-		slices.Sort(buf[:n])
+	}
+	for i := range sampleN {
+		buf[i] = snap[steadyIdx[i]].Total
+	}
+	slices.Sort(buf[:sampleN])
+	p95Idx := min(max(((sampleN*95+99)/100)-1, 0), sampleN-1)
+	s.TotalP50 = buf[(sampleN-1)/2]
+	s.TotalP95 = buf[p95Idx]
+	s.TotalMax = buf[sampleN-1]
+
+	for ph := range PhaseCount {
+		for i := range sampleN {
+			buf[i] = snap[steadyIdx[i]].Phases[ph]
+		}
+		slices.Sort(buf[:sampleN])
 		s.PhaseP95[ph] = buf[p95Idx]
-		s.PhaseMax[ph] = buf[n-1]
+		s.PhaseMax[ph] = buf[sampleN-1]
 	}
 	return s
 }
