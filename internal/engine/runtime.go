@@ -151,6 +151,14 @@ func (r *Runtime) SetResidency(tier platform.ResidencyTier) {
 	if r.AtlasPool != nil {
 		r.AtlasPool.SetResidency(tier)
 	}
+	if r.Text != nil {
+		switch tier {
+		case platform.ResidencyLowMemory:
+			r.Text.TrimMemory()
+		case platform.ResidencyHidden:
+			r.Text.ReleaseShaping()
+		}
+	}
 	if r.Images != nil {
 		r.Images.SetResidency(tier, r.Images.Frame())
 	}

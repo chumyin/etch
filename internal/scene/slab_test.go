@@ -279,3 +279,28 @@ func TestSlabDirtySlotsClearDirty(t *testing.T) {
 		t.Fatal("ClearDirty did not clear post-Compact dirty state")
 	}
 }
+
+func TestSlabRePinsRepackedSamePageMaskOnInPlaceUpdate(t *testing.T) {
+	gp := &spyGenPinner{
+		gens: map[AtlasKind]map[atlas.PageID]uint64{
+			AtlasMask: {0: 1},
+		},
+	}
+	s := NewSlab(gp)
+	g0 := GlyphPrimitive(0, AtlasMask, 0, 0, 0, 8, 8, 0, 0, 8, 8, 0, 0)
+	c := s.AllocChunk(0, 0, []Primitive{g0})
+	if gp.pins[AtlasRef{Kind: AtlasMask, Page: 0, Gen: 1}] != 1 {
+		t.Fatalf("expected initial gen-1 pin, got %+v", gp.pins)
+	}
+
+	// Simulate forced repack advancing page 0 gen 1 -> gen 2, then UpdateChunk in place (same AtlasMask bit 0).
+	gp.gens[AtlasMask][0] = 2
+	s.UpdateChunk(c, []Primitive{g0})
+	if gp.pins[AtlasRef{Kind: AtlasMask, Page: 0, Gen: 2}] != 1 {
+		t.Fatalf("expected in-place UpdateChunk after forced repack to pin gen-2 page, got %+v", gp.pins)
+	}
+	s.FreeChunk(c)
+	if gp.pins[AtlasRef{Kind: AtlasMask, Page: 0, Gen: 2}] != 0 {
+		t.Fatalf("expected gen-2 pin released on FreeChunk, got %+v", gp.pins)
+	}
+}

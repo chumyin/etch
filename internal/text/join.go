@@ -71,7 +71,7 @@ func (s *System) Shares(a GlyphImage, ax, ay float32, b GlyphImage, bx, by float
 // clamped. The glyphs are for text of a shade, on an opaque background or
 // not, as for Glyph. Left is relative to the pixel the first pen is in.
 func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, shade Shade, opaque bool) GlyphImage {
-	if len(ids) == 0 || len(ids) != len(xs) {
+	if f == nil || f.color || len(ids) == 0 || len(ids) != len(xs) {
 		return GlyphImage{}
 	}
 	var gsBuf [64]GlyphImage
@@ -118,7 +118,7 @@ type runFaceKey struct {
 // GPU text layers, quantizing glyph offsets relative to xs[0] while preserving
 // font-smoothing shade and subpixel parity.
 func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale float32, shade Shade, opaque bool) GlyphImage {
-	if f == nil || len(ids) == 0 || len(ids) != len(xs) || s.closed.Load() {
+	if f == nil || f.color || len(ids) == 0 || len(ids) != len(xs) || s.closed.Load() {
 		return GlyphImage{}
 	}
 	atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
@@ -272,6 +272,9 @@ func (s *System) addGlyphs(gs []GlyphImage, xs []float32, origin float64) bitmap
 	subpixel := false
 	for _, g := range gs {
 		if g.OK {
+			if g.Colored {
+				return bitmap{}
+			}
 			subpixel = g.Subpixel
 			break
 		}
@@ -283,7 +286,7 @@ func (s *System) addGlyphs(gs []GlyphImage, xs []float32, origin float64) bitmap
 	w, h := box.Dx(), box.Dy()
 	sum := make([]uint16, w*h*bpp)
 	for i, g := range gs {
-		if !g.OK || g.Subpixel != subpixel {
+		if !g.OK || g.Colored || g.Subpixel != subpixel {
 			continue
 		}
 		page := at.Page(atlas.PageID(g.Page))

@@ -372,3 +372,64 @@ func TestCloseEngineAndPoolResidencyConcurrent(t *testing.T) {
 	pool.SetResidency(platform.ResidencyLowMemory)
 	_ = pool.RepackEpoch()
 }
+
+func TestPinnedFullAtlasRecoversInSingleMakeRoomAndSkipsObjects(t *testing.T) {
+	pool := NewAtlasPool(AtlasPoolOptions{MaxMaskPages: 1, MaxPageSize: 256})
+	sys := NewWithPool(pool)
+
+	// 1. Inline ObjectWidth span must not rasterize or emit .notdef primitives.
+	lo := sys.Layout(Params{
+		Text:  "A\uFFFCB",
+		Style: Style{Size: 16},
+		Spans: EncodeSpans([]Span{
+			{End: 1},
+			{End: 2, ObjectWidth: 24, ObjectHeight: 16, ObjectDescent: 4},
+			{End: 3},
+		}),
+	})
+	if len(lo.Lines) == 0 {
+		t.Fatal("expected layout line with inline object")
+	}
+	var prims []scene.Primitive
+	prims = sys.AppendLinePrimitives(prims, lo, 0, 0, 0, 0xFFFFFFFF, 1, 0, false)
+	if len(prims) != 2 {
+		t.Fatalf("expected 2 glyph primitives (inline object skipped, no .notdef), got %d", len(prims))
+	}
+
+	// 2. Color fonts are excluded from GlyphRun / GlyphRunRetained.
+	colFont := &Font{color: true}
+	if g := sys.GlyphRunRetained(colFont, []uint32{1, 2}, []float32{0, 12}, 1, 0, true); g.OK {
+		t.Fatalf("expected GlyphRunRetained to reject color font, got %+v", g)
+	}
+
+	// 3. Pinned-full Mask atlas recovers across consecutive BeginFrame/EndFrame/MakeRoom cycles.
+	pool.BeginFrame()
+	sl, ok := pool.Mask.Alloc(200, 200, 0)
+	if !ok {
+		t.Fatal("initial alloc failed")
+	}
+	pool.Mask.PinBatch([]atlas.Slot{sl})
+	pool.mu.Lock()
+	pool.leftOut(scene.AtlasMask, 200, 200)
+	pool.mu.Unlock()
+	if !pool.Full() {
+		t.Fatal("expected pool.Full() before MakeRoom")
+	}
+	pool.EndFrame()
+	pool.MakeRoom()
+
+	// Next frame's BeginFrame preserves rooms==1 after overflow so forced eviction triggers on frame 2.
+	pool.BeginFrame()
+	pool.mu.Lock()
+	pool.leftOut(scene.AtlasMask, 200, 200)
+	pool.mu.Unlock()
+	ep0 := pool.RepackEpoch()
+	pool.EndFrame()
+	pool.MakeRoom()
+	if pool.RepackEpoch() <= ep0 {
+		t.Fatalf("expected second consecutive overflow frame to evict pinned-full page and bump RepackEpoch: %d -> %d", ep0, pool.RepackEpoch())
+	}
+	if _, ok := pool.Mask.Alloc(200, 200, 1); !ok {
+		t.Fatal("expected alloc to succeed after pinned-full eviction")
+	}
+}

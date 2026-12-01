@@ -63,6 +63,7 @@ type TextBlock struct {
 	clipY1          float32
 	lastScale       float32
 	lastRepackEpoch uint64
+	lastTextGen     uint64
 	hasClipWin      bool
 	layoutDirty     bool
 	chunkDirty      bool
@@ -219,6 +220,13 @@ func (b *TextBlock) Sync() bool {
 	if b == nil || b.sc == nil || b.sys == nil {
 		return false
 	}
+	textGen := b.sys.Generation()
+	if b.lastTextGen != textGen {
+		b.layoutDirty = true
+		b.chunkDirty = true
+		b.overlayDirty = true
+		b.lastTextGen = textGen
+	}
 	if b.layoutDirty || b.layout == nil {
 		b.rebuildLayout()
 	}
@@ -319,6 +327,9 @@ func (b *TextBlock) Sync() bool {
 		if b.chunk == 0 || !b.sc.UpdateChunk(b.chunk, b.prims) {
 			b.chunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, b.prims)
 		}
+		if b.surf != nil && b.surf.rt != nil && b.surf.rt.AtlasPool != nil && b.surf.rt.AtlasPool.Full() {
+			b.chunkDirty = true
+		}
 		changed = true
 	}
 
@@ -364,7 +375,7 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 			j-i < 64 {
 			j++
 		}
-		if f != nil && !line.Glyphs[i].Object && j-i > 1 && line.Glyphs[i].Advance > 0 {
+		if f != nil && !f.Color() && !line.Glyphs[i].Object && j-i > 1 && line.Glyphs[i].Advance > 0 {
 			idS, xS := ids[:0], xs[:0]
 			for k := i; k < j; k++ {
 				idS = append(idS, line.Glyphs[k].ID)
@@ -394,8 +405,12 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 		}
 		for k := i; k < j; k++ {
 			gl := &line.Glyphs[k]
+			if gl.Font == nil || gl.Object {
+				continue
+			}
 			img := b.sys.GlyphRetained(gl.Font, gl.ID, scale, b.spec.Shade, b.spec.Opaque)
 			if !img.OK {
+				b.chunkDirty = true
 				continue
 			}
 			flags := img.PrimitiveFlags() | scene.PrimFlagSnapText

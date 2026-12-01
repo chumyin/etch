@@ -523,6 +523,7 @@ func (pa *PagedAtlas) ForceReset() {
 		}
 		pa.pages = pa.pages[:0]
 		pa.backingBytes.Store(0)
+		pa.repackEpoch.Add(1)
 		return
 	}
 	for _, p := range pa.pages {
@@ -531,6 +532,7 @@ func (pa *PagedAtlas) ForceReset() {
 			pa.setPageGen(p.ID, p.gen)
 		}
 	}
+	pa.repackEpoch.Add(1)
 }
 
 // Stats returns aggregate page, pin, area, and memory counts across the atlas.

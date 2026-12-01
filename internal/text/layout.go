@@ -851,9 +851,13 @@ func (s *System) SetFontRendering(antialias, hinting, subpixels string) {
 		s.clearLayouts()
 		clear(s.marks)
 		s.pool.mu.Lock()
-		if !s.sharedPool {
-			s.pool.Mask.ForceReset()
-			s.pool.Color.ForceReset()
+		if s.pool != nil {
+			if s.pool.Mask != nil {
+				s.pool.Mask.ForceReset()
+			}
+			if s.pool.Color != nil {
+				s.pool.Color.ForceReset()
+			}
 			clear(s.pool.glyphs)
 			s.pool.blankGlyphs = 0
 			clear(s.pool.places)
@@ -1074,7 +1078,7 @@ func (s *System) EndFrame() {
 						delete(s.fonts, k)
 					}
 				}
-				if !s.sharedPool {
+				if s.pool != nil {
 					s.pool.mu.Lock()
 					s.pool.deleteFontEntriesLocked(evicted)
 					s.pool.mu.Unlock()

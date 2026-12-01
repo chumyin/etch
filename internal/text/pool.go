@@ -62,9 +62,10 @@ type AtlasPool struct {
 	recent        map[uint64]uint64
 	transientUses uint64
 
-	subpixel  atomic.Bool
-	rooms     int
-	full      [3]bool
+	subpixel   atomic.Bool
+	rooms      int
+	overflowed bool
+	full       [3]bool
 	wantSize  [3]image.Point
 	failed    int
 	outGlyphs map[glyphKey]struct{}
@@ -157,7 +158,10 @@ func (p *AtlasPool) beginFrameLocked() {
 	p.Shape.ResetTransient()
 	clear(p.transient)
 	p.forgetLeftOut()
-	p.rooms = 0
+	if !p.overflowed {
+		p.rooms = 0
+	}
+	p.overflowed = false
 }
 
 // EndFrame ages stale mask recency entries and advances the pool frame counter
@@ -209,12 +213,20 @@ func (p *AtlasPool) MakeRoom() {
 
 func (p *AtlasPool) makeRoomLocked() {
 	p.rooms++
+	p.overflowed = true
+	forced := false
 	for kind := range 3 {
 		if p.full[kind] {
-			p.makeRoomKindLocked(scene.AtlasKind(kind))
+			if p.makeRoomKindLocked(scene.AtlasKind(kind)) {
+				forced = true
+			}
 		}
 	}
 	p.forgetLeftOut()
+	if forced {
+		p.rooms = 0
+		p.overflowed = false
+	}
 }
 
 // Shrink frees cold unpinned backing pages across all atlases in p.
@@ -501,7 +513,7 @@ func (p *AtlasPool) deleteFontEntriesLocked(evicted []*Font) {
 	}
 }
 
-func (p *AtlasPool) makeRoomKindLocked(kind scene.AtlasKind) {
+func (p *AtlasPool) makeRoomKindLocked(kind scene.AtlasKind) bool {
 	a := p.atlasFor(kind)
 	if kind == scene.AtlasShape {
 		clear(p.transient)
@@ -509,6 +521,7 @@ func (p *AtlasPool) makeRoomKindLocked(kind scene.AtlasKind) {
 	}
 	size := p.wantSize[kind]
 	madeRoom := false
+	forced := false
 	if size.X > 0 && size.Y > 0 {
 		maxW, maxH := a.MaxPageDims()
 		if size.X > maxW || size.Y > maxH {
@@ -529,11 +542,14 @@ func (p *AtlasPool) makeRoomKindLocked(kind scene.AtlasKind) {
 	if !madeRoom && p.rooms > 1 {
 		if id, ok := a.ResetUnpinnedPage(); ok {
 			p.deletePageEntriesLocked(kind, id)
+			forced = true
 		} else if id, _, ok := a.EvictColdestPinned(size.X, size.Y); ok {
 			p.deletePageEntriesLocked(kind, id)
+			forced = true
 		}
 	}
 	p.forgetLeftOutKind(kind)
+	return forced
 }
 
 func (p *AtlasPool) shrinkShapeAtlasLocked() bool {

@@ -328,24 +328,48 @@ func (s *Slab) syncChunkAtlasMask(sl *chunkSlot, newMask [3]uint64) {
 		return
 	}
 	oldMask := sl.atlasMask
-	oldEpoch := sl.atlasPinEpoch
-	if oldMask == newMask {
+	if oldMask == ([3]uint64{}) && newMask == ([3]uint64{}) {
 		return
 	}
+	if oldMask == newMask && s.pagePins != nil {
+		allLive := true
+		for k := range 3 {
+			m := newMask[k]
+			for m != 0 {
+				bit := bits.TrailingZeros64(m)
+				m &^= uint64(1) << bit
+				pid := atlas.PageID(bit)
+				curGen := s.genPinner.PageGen(AtlasKind(k), pid)
+				pp := &s.pagePins[k][pid]
+				if curGen == 0 || pp.refs == 0 || pp.gen != curGen {
+					allLive = false
+					break
+				}
+			}
+			if !allLive {
+				break
+			}
+		}
+		if allLive {
+			return
+		}
+	}
+	oldEpoch := sl.atlasPinEpoch
 	s.pinEpochSeq++
 	curEpoch := s.pinEpochSeq
 
-	// Pin newly referenced pages before unpinning released ones.
+	// Pin newly referenced or repacked pages before unpinning released ones.
 	var actualNew [3]uint64
 	for k := range 3 {
 		actualNew[k] = newMask[k]
-		added := newMask[k] &^ oldMask[k]
-		if added != 0 && s.pagePins == nil {
+		m := newMask[k]
+		if m != 0 && s.pagePins == nil {
 			s.pagePins = new([3][atlas.MaxPages]slabPagePin)
 		}
-		for added != 0 {
-			bit := bits.TrailingZeros64(added)
-			added &^= uint64(1) << bit
+		for m != 0 {
+			bit := bits.TrailingZeros64(m)
+			m &^= uint64(1) << bit
+			wasPresent := oldMask[k]&(uint64(1)<<bit) != 0
 			pid := atlas.PageID(bit)
 			pp := &s.pagePins[k][pid]
 			curGen := s.genPinner.PageGen(AtlasKind(k), pid)
@@ -366,7 +390,7 @@ func (s *Slab) syncChunkAtlasMask(sl *chunkSlot, newMask [3]uint64) {
 				}
 				pp.gen = curGen
 				pp.refs = 1
-			} else {
+			} else if !wasPresent {
 				pp.refs++
 			}
 		}

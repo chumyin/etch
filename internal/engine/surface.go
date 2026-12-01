@@ -248,6 +248,7 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 		host = conn.Host
 		s.env = conn.Env
 		s.accessOn = conn.Env.AccessibilityOn
+		s.syncTextEnv(conn.Env, content.EnvAll)
 	}
 	refreshPeriod := time.Second / 60
 	if conn != nil && conn.Env.RefreshPeriod > 0 {
@@ -647,6 +648,7 @@ func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
 	if mask&content.EnvAccessibility != 0 {
 		s.applyAccessibility(env.AccessibilityOn, probe.WakeEnv)
 	}
+	s.syncTextEnv(env, mask)
 	if s.cb.OnEnvChanged != nil {
 		s.cb.OnEnvChanged(s, env, mask)
 		if s.detached.Load() {
@@ -662,6 +664,23 @@ func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
 	}
 	if dirty != 0 {
 		s.markDirtyOnMain(dirty, probe.WakeEnv)
+	}
+}
+
+func (s *Surface) syncTextEnv(env content.Env, mask content.EnvMask) {
+	if s.rt == nil || s.rt.Text == nil {
+		return
+	}
+	if mask&content.EnvUIFont != 0 {
+		s.rt.Text.SetUIFamily(env.UIFont)
+	}
+	if mask&content.EnvLocale != 0 {
+		s.rt.Text.SetLanguage(env.Locale)
+	}
+	if mask&content.EnvFontRendering != 0 {
+		fr := env.FontRendering
+		s.rt.Text.SetFontRendering(fr.Antialias, fr.Hinting, fr.Subpixels)
+		s.rt.Text.TextParams()
 	}
 }
 
@@ -913,6 +932,12 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	}
 
 	dirty |= s.drainDirty()
+	if s.rt != nil && s.rt.AtlasPool != nil {
+		if epoch := s.rt.AtlasPool.RepackEpoch(); epoch != s.lastRepackEpoch {
+			s.lastRepackEpoch = epoch
+			dirty |= content.DirtyPaint
+		}
+	}
 
 	beganPool := false
 	if (dirty != 0 || cbMotionActive || motChanged) && s.rt != nil && s.rt.AtlasPool != nil {
@@ -1057,8 +1082,12 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	if s.rt != nil && s.rt.AtlasPool != nil {
 		if beganPool {
 			s.rt.AtlasPool.EndFrame()
+			if s.rt.Text != nil {
+				s.rt.Text.EndFrame()
+			}
 			if s.rt.AtlasPool.Full() {
 				s.rt.AtlasPool.MakeRoom()
+				s.restoreDirty(content.DirtyPaint)
 			}
 		}
 		if epoch := s.rt.AtlasPool.RepackEpoch(); epoch != s.lastRepackEpoch {

@@ -825,7 +825,7 @@ func (s *System) AppendLinePrimitives(dst []scene.Primitive, l *Layout, li int, 
 	for i := range line.Glyphs {
 		gl := &line.Glyphs[i]
 		f := gl.Font
-		if f == nil {
+		if f == nil || gl.Object {
 			continue
 		}
 		if f != lastFont {

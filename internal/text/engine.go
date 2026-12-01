@@ -214,6 +214,9 @@ type Font struct {
 	lastUsed                                           uint64
 }
 
+// Color reports whether f draws multi-channel color glyphs (e.g. color emoji).
+func (f *Font) Color() bool { return f != nil && f.color }
+
 type glyphFaceKey struct {
 	style      Style
 	uiFamily   string

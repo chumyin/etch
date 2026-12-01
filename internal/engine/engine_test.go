@@ -15,6 +15,7 @@ import (
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/probe"
 	"github.com/ekesti/etch/internal/scene"
+	"github.com/ekesti/etch/internal/text"
 )
 
 func TestSurfaceScopedDirtyAndPacingLifecycle(t *testing.T) {
@@ -1244,4 +1245,56 @@ func TestSurfaceHoverLeaveReachesL2AndPendingSettleDrains(t *testing.T) {
 	if len(events) != 4 {
 		t.Fatalf("expected all 4 enter/leave/leave-window events at L2 OnEvent, got %d (%+v)", len(events), events)
 	}
+}
+
+func TestSurfaceDrivesTextLifecycleAndEnvSync(t *testing.T) {
+	var tb *TextBlock
+	h, err := NewHarness(HarnessOptions{
+		Width: 240, Height: 120,
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, _ content.DirtyScope) {
+				if tb == nil {
+					tb = NewTextBlock(s, TextBlockSpec{
+						Layer:      0,
+						InlineRGBA: 0xFFFFFFFF,
+						Params:     text.Params{Text: "Hello", Style: text.Style{Size: 16}},
+					})
+				}
+			},
+			OnCommit: func(s *Surface, _ content.DirtyScope) {
+				if tb != nil {
+					tb.Sync()
+				}
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(8 * time.Millisecond)
+
+	// Changing runtime text language bumps System.Generation(), which TextBlock.Sync() must detect.
+	prevChunkPrims := len(h.Surface.Scene().Slab().ChunkPrimitives(tb.ChunkID()))
+	if prevChunkPrims == 0 {
+		t.Fatal("expected TextBlock primitives on initial frame")
+	}
+	env := h.Conn.Env
+	env.Locale = "ja"
+	h.Conn.EnvChanged(env, content.EnvLocale)
+	h.StepFrame(16 * time.Millisecond)
+	if h.Runtime.Text.Language() != "ja" {
+		t.Fatalf("expected Runtime.Text.Language() == \"ja\" after EnvLocale, got %q", h.Runtime.Text.Language())
+	}
+
+	// Changing font rendering syncs without error and marks DirtyLayout.
+	env.FontRendering = platform.FontRendering{Antialias: "gray", Hinting: "slight", Subpixels: "rgb"}
+	h.Conn.EnvChanged(env, content.EnvFontRendering)
+	h.StepFrame(24 * time.Millisecond)
+
+	// Runtime residency trims text shaping/memory cleanly.
+	h.Runtime.SetResidency(platform.ResidencyHidden)
+	h.Runtime.SetResidency(platform.ResidencyLowMemory)
 }

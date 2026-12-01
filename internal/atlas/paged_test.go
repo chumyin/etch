@@ -399,4 +399,10 @@ func TestPagedAtlasEvictColdestPinnedBumpsRepackEpoch(t *testing.T) {
 	if got, want := pa.BackingBytes(), uint64(pa.Stats().BackingBytes); got != want {
 		t.Fatalf("BackingBytes() after Shrink = %d, want %d", got, want)
 	}
+
+	re0 := pa.RepackEpoch()
+	pa.ForceReset()
+	if pa.RepackEpoch() != re0+1 {
+		t.Fatalf("ForceReset did not increment RepackEpoch: %d -> %d", re0, pa.RepackEpoch())
+	}
 }
