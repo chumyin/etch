@@ -668,3 +668,97 @@ func TestScalarIDChannelsDirectParamLinksAndZeroAlloc(t *testing.T) {
 	_ = cb
 	_ = bb
 }
+
+func TestBindingInPlaceUpdatesLiteralColorsScaleXYAndClipDiff(t *testing.T) {
+	sc := scene.NewScene(nil)
+	mot := motion.NewManager()
+	tbl := NewTable()
+
+	pCol, _ := sc.Params().Alloc(scene.ParamEntry{})
+	twMix := mot.AddTween(motion.TweenSpec{Duration: 100 * time.Millisecond}, 0, 1, nil)
+	mot.Step(0, false)
+	cb := tbl.AddColorBinding(ColorBindingSpec{
+		Target:      pCol,
+		BaseColor:   [4]float32{1, 0, 0, 1},
+		Mix:         MixLinear,
+		MixColor:    [4]float32{0, 0, 1, 1},
+		HasMixColor: true,
+		MixMotion:   twMix,
+	})
+	tbl.Flush(sc, mot, 0)
+	if e, _ := sc.Params().Get(pCol); math.Abs(float64(e.Color[0]-1)) > 1e-4 {
+		t.Fatalf("t=0 literal ColorBindingSpec mismatch: %+v", e)
+	}
+	mot.Step(50*time.Millisecond, false)
+	tbl.Flush(sc, mot, 50*time.Millisecond)
+	if e, _ := sc.Params().Get(pCol); e.Color[0] >= 0.9 || e.Color[2] <= 0.1 {
+		t.Fatalf("mid MixMotion ColorBindingSpec mismatch: %+v", e)
+	}
+
+	// SetColorBinding preserves id/gen + active Link.
+	scAlpha := tbl.AddScalar(0.5)
+	lkAlpha := tbl.AddLink(LinkSpec{Scalar: scAlpha, TargetKind: LinkParamAlpha, ColorBind: cb, InMax: 1, OutMax: 1})
+	tbl.SetColorBinding(cb, ColorBindingSpec{
+		Target:    pCol,
+		BaseColor: [4]float32{0, 1, 0, 1},
+	})
+	tbl.Flush(sc, mot, 60*time.Millisecond)
+	if e, _ := sc.Params().Get(pCol); math.Abs(float64(e.Color[1]-0.5)) > 1e-3 {
+		t.Fatalf("SetColorBinding should keep live Link alpha=0.5 on new BaseColor, got %+v", e)
+	}
+
+	// LayerBinding: ExplicitBaseScale (0,0), LinkLayerScaleX/Y, SetLayerBinding, and clip radii/flags diffing.
+	lid, _ := sc.Layers().Alloc(scene.LayerDesc{Flags: scene.LayerVisible, Opacity: 1})
+	lb := tbl.AddLayerBinding(LayerBindingSpec{
+		Target:            lid,
+		ExplicitBaseScale: true,
+		BaseScaleX:        0,
+		BaseScaleY:        0,
+		BaseOpacity:       1,
+		HasClip:           true,
+		ClipFlags:         scene.LayerClipRect,
+		BaseClip:          geom.RectF{W: 50, H: 40},
+	})
+	tbl.Flush(sc, mot, 60*time.Millisecond)
+	ld, _ := sc.Layers().Get(lid)
+	if ld.Transform[0] != 0 || ld.Transform[3] != 0 {
+		t.Fatalf("ExplicitBaseScale (0,0) coerced to (%v,%v)", ld.Transform[0], ld.Transform[3])
+	}
+
+	scSX := tbl.AddScalar(2)
+	scSY := tbl.AddScalar(3)
+	tbl.SetLayerBinding(lb, LayerBindingSpec{
+		Target:            lid,
+		ExplicitBaseScale: true,
+		BaseScaleX:        1,
+		BaseScaleY:        1,
+		BaseOpacity:       1,
+		HasClip:           true,
+		ClipFlags:         scene.LayerClipRounded | scene.LayerClipSquircle,
+		BaseClip:          geom.RectF{W: 50, H: 40},
+		BaseClipRadii:     [4]float32{8, 8, 8, 8},
+	})
+	lkSX := tbl.AddLink(LinkSpec{Scalar: scSX, TargetKind: LinkLayerScaleX, LayerBind: lb, InMax: 1, OutMax: 1})
+	lkSY := tbl.AddLink(LinkSpec{Scalar: scSY, TargetKind: LinkLayerScaleY, LayerBind: lb, InMax: 1, OutMax: 1})
+	tbl.Flush(sc, mot, 70*time.Millisecond)
+	ld, _ = sc.Layers().Get(lid)
+	if ld.Transform[0] != 2 || ld.Transform[3] != 3 {
+		t.Fatalf("LinkLayerScaleX/Y expected (2,3), got (%v,%v)", ld.Transform[0], ld.Transform[3])
+	}
+	if ld.Flags&scene.LayerClipSquircle == 0 || ld.ClipRadii[0] != 8 {
+		t.Fatalf("clip flags/radii diff failed to flush: flags=%v radii=%v", ld.Flags, ld.ClipRadii)
+	}
+
+	// SetLink retargets scSY -> LinkLayerDX in place.
+	if !tbl.SetLink(lkSY, LinkSpec{Scalar: scSY, TargetKind: LinkLayerDX, LayerBind: lb, InMax: 1, OutMax: 1}) {
+		t.Fatal("SetLink failed")
+	}
+	tbl.Flush(sc, mot, 80*time.Millisecond)
+	ld, _ = sc.Layers().Get(lid)
+	if ld.Transform[3] != 1 || ld.Transform[4] != 3 {
+		t.Fatalf("SetLink retarget expected sy=1 dx=3, got sy=%v dx=%v", ld.Transform[3], ld.Transform[4])
+	}
+	tbl.FreeLink(lkAlpha)
+	tbl.FreeLink(lkSX)
+	tbl.FreeLink(lkSY)
+}

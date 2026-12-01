@@ -131,6 +131,7 @@ type scalarSlot struct {
 type ColorBindingSpec struct {
 	Target         scene.ParamID
 	Base           TokenID
+	BaseColor      [4]float32 // literal premultiplied RGBA used when Base == 0
 	Hover          TokenID
 	Press          TokenID
 	Focus          TokenID
@@ -138,9 +139,12 @@ type ColorBindingSpec struct {
 	Look           LookID
 	Mix            MixSpace
 	OpacityMotion  motion.TrackID
+	MixMotion      motion.TrackID
 	Scalars        [4]float32
 	MixScalar      ScalarID
 	MixTarget      TokenID
+	MixColor       [4]float32 // literal premultiplied RGBA mix target when MixTarget == 0 && HasMixColor
+	HasMixColor    bool
 	OpacityScalar  ScalarID
 	ScalarChannels [4]ScalarID
 }
@@ -193,13 +197,14 @@ type brushBindSlot struct {
 // LayerBindingSpec declaratively composes a LayerGPU slot from layout base coords,
 // Scroll/Spring/Tween motion tracks, and optional interaction look offsets.
 type LayerBindingSpec struct {
-	Target      scene.LayerID
-	BaseX       float32
-	BaseY       float32
-	BaseScaleX  float32 // 0 defaults to 1
-	BaseScaleY  float32 // 0 defaults to 1
-	BaseRot     float32
-	BaseOpacity float32
+	Target            scene.LayerID
+	BaseX             float32
+	BaseY             float32
+	BaseScaleX        float32 // 0 defaults to 1 unless ExplicitBaseScale is set
+	BaseScaleY        float32 // 0 defaults to 1 unless ExplicitBaseScale is set
+	ExplicitBaseScale bool
+	BaseRot           float32
+	BaseOpacity       float32
 
 	ScrollX    motion.TrackID
 	ScrollY    motion.TrackID
@@ -228,12 +233,16 @@ type layerBindSlot struct {
 	lastMotion      bool
 	inMotionList    bool
 	hasMotionTracks bool
+	lastHasClip     bool
 	gen             uint32
 	flushEpoch      uint64
 	spec            LayerBindingSpec
 	lastTr          scene.Transform2D
 	lastOpacity     float32
 	lastClip        geom.RectF
+	lastClipFlags   scene.LayerFlags
+	lastClipRadii   [4]float32
+	lastClipMask    uint16
 	links           []LinkID
 }
 
@@ -253,6 +262,8 @@ const (
 	LinkParamScalar1
 	LinkParamScalar2
 	LinkParamScalar3
+	LinkLayerScaleX
+	LinkLayerScaleY
 )
 
 const (
@@ -264,6 +275,8 @@ const (
 	linkLayerBitClipW
 	linkLayerBitClipH
 	linkLayerBitActive
+	linkLayerBitScaleX
+	linkLayerBitScaleY
 )
 
 const (
@@ -417,6 +430,8 @@ type Table struct {
 	linkDX          []float32
 	linkDY          []float32
 	linkScale       []float32
+	linkScaleX      []float32
+	linkScaleY      []float32
 	linkRot         []float32
 	linkAlpha       []float32
 	linkClipW       []float32
@@ -495,6 +510,8 @@ func (t *Table) Reset() {
 	t.linkDX = t.linkDX[:0]
 	t.linkDY = t.linkDY[:0]
 	t.linkScale = t.linkScale[:0]
+	t.linkScaleX = t.linkScaleX[:0]
+	t.linkScaleY = t.linkScaleY[:0]
 	t.linkRot = t.linkRot[:0]
 	t.linkAlpha = t.linkAlpha[:0]
 	t.linkClipW = t.linkClipW[:0]
@@ -933,6 +950,44 @@ func swapRemoveID[T comparable](dst []T, id T) []T {
 	return dst
 }
 
+func (t *Table) attachColorDeps(id ColorBindingID, spec ColorBindingSpec) {
+	for _, tok := range [6]TokenID{spec.Base, spec.Hover, spec.Press, spec.Focus, spec.Disabled, spec.MixTarget} {
+		if tok != 0 && int(tok) < len(t.tokens) && t.tokens[tok].alive {
+			t.tokens[tok].colorDeps = appendUniqueID(t.tokens[tok].colorDeps, id)
+		}
+	}
+	if _, l := t.lookSlotFor(spec.Look); l != nil {
+		l.colorDeps = appendUniqueID(l.colorDeps, id)
+	}
+	for _, scID := range [6]ScalarID{spec.MixScalar, spec.OpacityScalar, spec.ScalarChannels[0], spec.ScalarChannels[1], spec.ScalarChannels[2], spec.ScalarChannels[3]} {
+		if _, scSlot := t.scalarSlotFor(scID); scSlot != nil {
+			scSlot.colorDeps = appendUniqueID(scSlot.colorDeps, id)
+		}
+	}
+	if spec.OpacityMotion.IsValid() || spec.MixMotion.IsValid() {
+		t.trackColors = appendUniqueID(t.trackColors, id)
+	}
+}
+
+func (t *Table) detachColorDeps(id ColorBindingID, spec ColorBindingSpec) {
+	for _, tok := range [6]TokenID{spec.Base, spec.Hover, spec.Press, spec.Focus, spec.Disabled, spec.MixTarget} {
+		if tok != 0 && int(tok) < len(t.tokens) && t.tokens[tok].alive {
+			t.tokens[tok].colorDeps = swapRemoveID(t.tokens[tok].colorDeps, id)
+		}
+	}
+	if _, l := t.lookSlotFor(spec.Look); l != nil {
+		l.colorDeps = swapRemoveID(l.colorDeps, id)
+	}
+	for _, scID := range [6]ScalarID{spec.MixScalar, spec.OpacityScalar, spec.ScalarChannels[0], spec.ScalarChannels[1], spec.ScalarChannels[2], spec.ScalarChannels[3]} {
+		if _, scSlot := t.scalarSlotFor(scID); scSlot != nil {
+			scSlot.colorDeps = swapRemoveID(scSlot.colorDeps, id)
+		}
+	}
+	if spec.OpacityMotion.IsValid() || spec.MixMotion.IsValid() {
+		t.trackColors = swapRemoveID(t.trackColors, id)
+	}
+}
+
 // AddColorBinding registers a composed ColorBinding driving spec.Target ParamID.
 func (t *Table) AddColorBinding(spec ColorBindingSpec) ColorBindingID {
 	var id ColorBindingID
@@ -948,24 +1003,25 @@ func (t *Table) AddColorBinding(spec ColorBindingSpec) ColorBindingID {
 		gen = 1
 	}
 	t.colors[id] = colorBindSlot{alive: true, gen: gen, spec: spec}
-	for _, tok := range [6]TokenID{spec.Base, spec.Hover, spec.Press, spec.Focus, spec.Disabled, spec.MixTarget} {
-		if tok != 0 && int(tok) < len(t.tokens) && t.tokens[tok].alive {
-			t.tokens[tok].colorDeps = appendUniqueID(t.tokens[tok].colorDeps, id)
-		}
-	}
-	if _, l := t.lookSlotFor(spec.Look); l != nil {
-		l.colorDeps = appendUniqueID(l.colorDeps, id)
-	}
-	for _, scID := range [6]ScalarID{spec.MixScalar, spec.OpacityScalar, spec.ScalarChannels[0], spec.ScalarChannels[1], spec.ScalarChannels[2], spec.ScalarChannels[3]} {
-		if _, scSlot := t.scalarSlotFor(scID); scSlot != nil {
-			scSlot.colorDeps = appendUniqueID(scSlot.colorDeps, id)
-		}
-	}
-	if spec.OpacityMotion.IsValid() {
-		t.trackColors = append(t.trackColors, id)
-	}
+	t.attachColorDeps(id, spec)
 	t.markColorDirty(id)
 	return id
+}
+
+// SetColorBinding updates ColorBinding id in place while preserving slot id/gen and live Links.
+func (t *Table) SetColorBinding(id ColorBindingID, spec ColorBindingSpec) bool {
+	if id == 0 || int(id) >= len(t.colors) || !t.colors[id].alive {
+		return false
+	}
+	cb := &t.colors[id]
+	if cb.spec == spec {
+		return true
+	}
+	t.detachColorDeps(id, cb.spec)
+	cb.spec = spec
+	t.attachColorDeps(id, spec)
+	t.markColorDirty(id)
+	return true
 }
 
 // FreeColorBinding releases id and cleans reverse dependencies without disturbing scene.ParamTable directly.
@@ -974,22 +1030,7 @@ func (t *Table) FreeColorBinding(id ColorBindingID) {
 		return
 	}
 	cb := &t.colors[id]
-	for _, tok := range [6]TokenID{cb.spec.Base, cb.spec.Hover, cb.spec.Press, cb.spec.Focus, cb.spec.Disabled, cb.spec.MixTarget} {
-		if tok != 0 && int(tok) < len(t.tokens) && t.tokens[tok].alive {
-			t.tokens[tok].colorDeps = swapRemoveID(t.tokens[tok].colorDeps, id)
-		}
-	}
-	if _, l := t.lookSlotFor(cb.spec.Look); l != nil {
-		l.colorDeps = swapRemoveID(l.colorDeps, id)
-	}
-	for _, scID := range [6]ScalarID{cb.spec.MixScalar, cb.spec.OpacityScalar, cb.spec.ScalarChannels[0], cb.spec.ScalarChannels[1], cb.spec.ScalarChannels[2], cb.spec.ScalarChannels[3]} {
-		if _, scSlot := t.scalarSlotFor(scID); scSlot != nil {
-			scSlot.colorDeps = swapRemoveID(scSlot.colorDeps, id)
-		}
-	}
-	if cb.spec.OpacityMotion.IsValid() {
-		t.trackColors = swapRemoveID(t.trackColors, id)
-	}
+	t.detachColorDeps(id, cb.spec)
 	if cb.inMotionList {
 		t.motionColors = swapRemoveID(t.motionColors, id)
 	}
@@ -1077,13 +1118,22 @@ func (t *Table) FreeBrushBinding(id BrushBindingID) {
 	t.freeBrushes = append(t.freeBrushes, id)
 }
 
+func layerSpecHasTracks(spec LayerBindingSpec) bool {
+	return spec.ScrollX.IsValid() || spec.ScrollY.IsValid() ||
+		spec.TranslateX.IsValid() || spec.TranslateY.IsValid() ||
+		spec.ScaleX.IsValid() || spec.ScaleY.IsValid() ||
+		spec.Rotation.IsValid() || spec.Opacity.IsValid()
+}
+
 // AddLayerBinding registers a composed LayerBinding driving spec.Target LayerID.
 func (t *Table) AddLayerBinding(spec LayerBindingSpec) LayerBindingID {
-	if spec.BaseScaleX == 0 {
-		spec.BaseScaleX = 1
-	}
-	if spec.BaseScaleY == 0 {
-		spec.BaseScaleY = 1
+	if !spec.ExplicitBaseScale {
+		if spec.BaseScaleX == 0 {
+			spec.BaseScaleX = 1
+		}
+		if spec.BaseScaleY == 0 {
+			spec.BaseScaleY = 1
+		}
 	}
 	var id LayerBindingID
 	if n := len(t.freeLayers); n > 0 {
@@ -1097,19 +1147,52 @@ func (t *Table) AddLayerBinding(spec LayerBindingSpec) LayerBindingID {
 	if gen == 0 {
 		gen = 1
 	}
-	hasTracks := spec.ScrollX.IsValid() || spec.ScrollY.IsValid() ||
-		spec.TranslateX.IsValid() || spec.TranslateY.IsValid() ||
-		spec.ScaleX.IsValid() || spec.ScaleY.IsValid() ||
-		spec.Rotation.IsValid() || spec.Opacity.IsValid()
+	hasTracks := layerSpecHasTracks(spec)
 	t.layers[id] = layerBindSlot{alive: true, gen: gen, hasMotionTracks: hasTracks, spec: spec}
 	if _, l := t.lookSlotFor(spec.Look); l != nil {
 		l.layerDeps = appendUniqueID(l.layerDeps, id)
 	}
 	if hasTracks {
-		t.trackLayers = append(t.trackLayers, id)
+		t.trackLayers = appendUniqueID(t.trackLayers, id)
 	}
 	t.markLayerDirty(id)
 	return id
+}
+
+// SetLayerBinding updates LayerBinding id in place while preserving slot id/gen and live Links.
+func (t *Table) SetLayerBinding(id LayerBindingID, spec LayerBindingSpec) bool {
+	if id == 0 || int(id) >= len(t.layers) || !t.layers[id].alive {
+		return false
+	}
+	if !spec.ExplicitBaseScale {
+		if spec.BaseScaleX == 0 {
+			spec.BaseScaleX = 1
+		}
+		if spec.BaseScaleY == 0 {
+			spec.BaseScaleY = 1
+		}
+	}
+	lb := &t.layers[id]
+	if lb.spec == spec {
+		return true
+	}
+	if _, l := t.lookSlotFor(lb.spec.Look); l != nil {
+		l.layerDeps = swapRemoveID(l.layerDeps, id)
+	}
+	if lb.hasMotionTracks {
+		t.trackLayers = swapRemoveID(t.trackLayers, id)
+	}
+	hasTracks := layerSpecHasTracks(spec)
+	lb.spec = spec
+	lb.hasMotionTracks = hasTracks
+	if _, l := t.lookSlotFor(spec.Look); l != nil {
+		l.layerDeps = appendUniqueID(l.layerDeps, id)
+	}
+	if hasTracks {
+		t.trackLayers = appendUniqueID(t.trackLayers, id)
+	}
+	t.markLayerDirty(id)
+	return true
 }
 
 // SetLayerClip updates the clip configuration of LayerBinding id in place while
@@ -1132,11 +1215,21 @@ func (t *Table) SetLayerBase(id LayerBindingID, x, y, scaleX, scaleY, rot, opaci
 	if id == 0 || int(id) >= len(t.layers) || !t.layers[id].alive {
 		return
 	}
-	if scaleX == 0 {
-		scaleX = 1
+	if !t.layers[id].spec.ExplicitBaseScale {
+		if scaleX == 0 {
+			scaleX = 1
+		}
+		if scaleY == 0 {
+			scaleY = 1
+		}
 	}
-	if scaleY == 0 {
-		scaleY = 1
+	t.SetLayerBaseExact(id, x, y, scaleX, scaleY, rot, opacity)
+}
+
+// SetLayerBaseExact updates the base coordinates/scale/rotation/opacity without coercing 0 scale to 1.
+func (t *Table) SetLayerBaseExact(id LayerBindingID, x, y, scaleX, scaleY, rot, opacity float32) {
+	if id == 0 || int(id) >= len(t.layers) || !t.layers[id].alive {
+		return
 	}
 	s := &t.layers[id].spec
 	if s.BaseX == x && s.BaseY == y && s.BaseScaleX == scaleX && s.BaseScaleY == scaleY && s.BaseRot == rot && s.BaseOpacity == opacity {
@@ -1165,31 +1258,13 @@ func (t *Table) FreeLayerBinding(id LayerBindingID) {
 	if lb.lastMotion && lb.spec.Target != 0 {
 		t.clearMotionLayers = append(t.clearMotionLayers, lb.spec.Target)
 	}
-	if int(id) < len(t.linkHasLayer) {
-		t.linkHasLayer[id] = 0
-		t.linkDX[id] = 0
-		t.linkDY[id] = 0
-		t.linkScale[id] = 1
-		t.linkRot[id] = 0
-		t.linkAlpha[id] = 1
-		t.linkClipW[id] = 0
-		t.linkClipH[id] = 0
-	}
+	t.resetLinkLayer(id)
 	gen := lb.gen
 	*lb = layerBindSlot{gen: gen}
 	t.freeLayers = append(t.freeLayers, id)
 }
 
-// AddLink registers a Tier-2 declarative range-mapped link.
-func (t *Table) AddLink(spec LinkSpec) LinkID {
-	var id LinkID
-	if n := len(t.freeLinks); n > 0 {
-		id = t.freeLinks[n-1]
-		t.freeLinks = t.freeLinks[:n-1]
-	} else {
-		id = LinkID(len(t.links))
-		t.links = append(t.links, linkSlot{})
-	}
+func (t *Table) attachLinkDeps(id LinkID, spec LinkSpec) uint32 {
 	var targGen uint32
 	if spec.LayerBind != 0 && int(spec.LayerBind) < len(t.layers) && t.layers[spec.LayerBind].alive {
 		targGen = t.layers[spec.LayerBind].gen
@@ -1205,9 +1280,8 @@ func (t *Table) AddLink(spec LinkSpec) LinkID {
 		}
 		t.paramLinkTargets[pid] = appendUniqueID(t.paramLinkTargets[pid], id)
 	}
-	t.links[id] = linkSlot{alive: true, targetGen: targGen, spec: spec}
 	if spec.Motion.IsValid() {
-		t.motionLinks = append(t.motionLinks, id)
+		t.motionLinks = appendUniqueID(t.motionLinks, id)
 	}
 	if _, l := t.lookSlotFor(spec.Look); l != nil {
 		l.linkDeps = appendUniqueID(l.linkDeps, id)
@@ -1215,16 +1289,10 @@ func (t *Table) AddLink(spec LinkSpec) LinkID {
 	if _, scSlot := t.scalarSlotFor(spec.Scalar); scSlot != nil {
 		scSlot.linkDeps = appendUniqueID(scSlot.linkDeps, id)
 	}
-	t.markLinkDirty(id)
-	return id
+	return targGen
 }
 
-// FreeLink releases id and recomputes only its target's link accumulators on the next Flush.
-func (t *Table) FreeLink(id LinkID) {
-	if id == 0 || int(id) >= len(t.links) || !t.links[id].alive {
-		return
-	}
-	lk := &t.links[id]
+func (t *Table) detachLinkDeps(id LinkID, lk *linkSlot) {
 	if _, l := t.lookSlotFor(lk.spec.Look); l != nil {
 		l.linkDeps = swapRemoveID(l.linkDeps, id)
 	}
@@ -1253,6 +1321,47 @@ func (t *Table) FreeLink(id LinkID) {
 		t.paramLinkTargets[pid] = swapRemoveID(t.paramLinkTargets[pid], id)
 		t.dirtyLinkParams = appendUniqueID(t.dirtyLinkParams, lk.spec.TargetParam)
 	}
+}
+
+// AddLink registers a Tier-2 declarative range-mapped link.
+func (t *Table) AddLink(spec LinkSpec) LinkID {
+	var id LinkID
+	if n := len(t.freeLinks); n > 0 {
+		id = t.freeLinks[n-1]
+		t.freeLinks = t.freeLinks[:n-1]
+	} else {
+		id = LinkID(len(t.links))
+		t.links = append(t.links, linkSlot{})
+	}
+	targGen := t.attachLinkDeps(id, spec)
+	t.links[id] = linkSlot{alive: true, targetGen: targGen, spec: spec}
+	t.markLinkDirty(id)
+	return id
+}
+
+// SetLink updates Link id in place, re-wiring old/new reverse dependencies cleanly.
+func (t *Table) SetLink(id LinkID, spec LinkSpec) bool {
+	if id == 0 || int(id) >= len(t.links) || !t.links[id].alive {
+		return false
+	}
+	lk := &t.links[id]
+	if lk.spec == spec {
+		return true
+	}
+	t.detachLinkDeps(id, lk)
+	targGen := t.attachLinkDeps(id, spec)
+	*lk = linkSlot{alive: true, targetGen: targGen, spec: spec}
+	t.markLinkDirty(id)
+	return true
+}
+
+// FreeLink releases id and recomputes only its target's link accumulators on the next Flush.
+func (t *Table) FreeLink(id LinkID) {
+	if id == 0 || int(id) >= len(t.links) || !t.links[id].alive {
+		return
+	}
+	lk := &t.links[id]
+	t.detachLinkDeps(id, lk)
 	*lk = linkSlot{}
 	t.freeLinks = append(t.freeLinks, id)
 }
@@ -1291,6 +1400,8 @@ func (t *Table) resetLinkLayer(lb LayerBindingID) {
 		t.linkDX[lb] = 0
 		t.linkDY[lb] = 0
 		t.linkScale[lb] = 1
+		t.linkScaleX[lb] = 1
+		t.linkScaleY[lb] = 1
 		t.linkRot[lb] = 0
 		t.linkAlpha[lb] = 1
 		t.linkClipW[lb] = 0
@@ -1321,6 +1432,8 @@ func (t *Table) prepareLinkScratch() {
 		t.linkDX = growF(t.linkDX, 0)
 		t.linkDY = growF(t.linkDY, 0)
 		t.linkScale = growF(t.linkScale, 1)
+		t.linkScaleX = growF(t.linkScaleX, 1)
+		t.linkScaleY = growF(t.linkScaleY, 1)
 		t.linkRot = growF(t.linkRot, 0)
 		t.linkAlpha = growF(t.linkAlpha, 1)
 		t.linkClipW = growF(t.linkClipW, 0)
@@ -1335,6 +1448,8 @@ func (t *Table) prepareLinkScratch() {
 		t.linkDX = t.linkDX[:nL]
 		t.linkDY = t.linkDY[:nL]
 		t.linkScale = t.linkScale[:nL]
+		t.linkScaleX = t.linkScaleX[:nL]
+		t.linkScaleY = t.linkScaleY[:nL]
 		t.linkRot = t.linkRot[:nL]
 		t.linkAlpha = t.linkAlpha[:nL]
 		t.linkClipW = t.linkClipW[:nL]
@@ -1350,6 +1465,8 @@ func (t *Table) prepareLinkScratch() {
 		clear(t.linkLayerEvalEpoch[oldL:])
 		for i := oldL; i < nL; i++ {
 			t.linkScale[i] = 1
+			t.linkScaleX[i] = 1
+			t.linkScaleY[i] = 1
 			t.linkAlpha[i] = 1
 		}
 	}
@@ -1450,7 +1567,9 @@ func (t *Table) syncExternalMotion(mot *motion.Manager) {
 		if !cb.alive {
 			continue
 		}
-		if snapped || mot.IsActive(cb.spec.OpacityMotion) {
+		if snapped ||
+			(cb.spec.OpacityMotion.IsValid() && mot.IsActive(cb.spec.OpacityMotion)) ||
+			(cb.spec.MixMotion.IsValid() && mot.IsActive(cb.spec.MixMotion)) {
 			t.markColorDirty(cid)
 		}
 	}
@@ -1476,18 +1595,35 @@ func (t *Table) flushColorBinding(sc *scene.Scene, mot *motion.Manager, id Color
 	cb.flushEpoch = t.flushEpoch
 	cb.dirty = false
 	opActive := cb.spec.OpacityMotion.IsValid() && mot != nil && mot.IsActive(cb.spec.OpacityMotion)
-	cb.lastMotion = opActive
-	if opActive && !cb.inMotionList {
+	mixActive := cb.spec.MixMotion.IsValid() && mot != nil && mot.IsActive(cb.spec.MixMotion)
+	cb.lastMotion = opActive || mixActive
+	if cb.lastMotion && !cb.inMotionList {
 		cb.inMotionList = true
 		t.motionColors = append(t.motionColors, id)
 	}
 	if cb.spec.Target == 0 {
 		return false
 	}
-	col := t.resolveColor(cb.spec.Base, cb.spec.Hover, cb.spec.Press, cb.spec.Focus, cb.spec.Disabled, cb.spec.Look, cb.spec.Mix)
-	if cb.spec.MixTarget != 0 {
-		if w := clamp01f(t.scalarValueOrZero(cb.spec.MixScalar)); w > 0 {
-			col = MixPremul(cb.spec.Mix, col, t.tokenColor(cb.spec.MixTarget), w)
+	baseCol := cb.spec.BaseColor
+	if cb.spec.Base != 0 {
+		baseCol = t.tokenColor(cb.spec.Base)
+	}
+	col := t.resolveColorFromBase(baseCol, cb.spec.Hover, cb.spec.Press, cb.spec.Focus, cb.spec.Disabled, cb.spec.Look, cb.spec.Mix)
+	if cb.spec.MixTarget != 0 || cb.spec.HasMixColor {
+		w := float32(0)
+		if cb.spec.MixMotion.IsValid() && mot != nil {
+			if v, ok := mot.Value(cb.spec.MixMotion); ok {
+				w = clamp01f(v)
+			}
+		} else {
+			w = clamp01f(t.scalarValueOrZero(cb.spec.MixScalar))
+		}
+		if w > 0 {
+			targetCol := cb.spec.MixColor
+			if cb.spec.MixTarget != 0 {
+				targetCol = t.tokenColor(cb.spec.MixTarget)
+			}
+			col = MixPremul(cb.spec.Mix, col, targetCol, w)
 		}
 	}
 	alphaScale := float32(1)
@@ -1615,6 +1751,12 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 			sx *= t.linkScale[id]
 			sy *= t.linkScale[id]
 		}
+		if lmask&linkLayerBitScaleX != 0 {
+			sx *= t.linkScaleX[id]
+		}
+		if lmask&linkLayerBitScaleY != 0 {
+			sy *= t.linkScaleY[id]
+		}
 		if lmask&linkLayerBitRot != 0 {
 			rot += t.linkRot[id]
 		}
@@ -1651,11 +1793,23 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 		if lmask&linkLayerBitClipH != 0 {
 			clip.H = float64(maxFloat32f(t.linkClipH[id], 0))
 		}
-		if firstInit || clip != lb.lastClip {
+		if firstInit || !lb.lastHasClip || clip != lb.lastClip ||
+			lb.spec.ClipFlags != lb.lastClipFlags ||
+			lb.spec.BaseClipRadii != lb.lastClipRadii ||
+			lb.spec.ClipMaskSlot != lb.lastClipMask {
+			lb.lastHasClip = true
 			lb.lastClip = clip
+			lb.lastClipFlags = lb.spec.ClipFlags
+			lb.lastClipRadii = lb.spec.BaseClipRadii
+			lb.lastClipMask = lb.spec.ClipMaskSlot
 			if sc.Layers().SetClip(lb.spec.Target, lb.spec.ClipFlags, clip, lb.spec.BaseClipRadii, lb.spec.ClipMaskSlot) {
 				changed = true
 			}
+		}
+	} else if lb.lastHasClip {
+		lb.lastHasClip = false
+		if sc.Layers().SetClip(lb.spec.Target, 0, geom.RectF{}, [4]float32{}, 0) {
+			changed = true
 		}
 	}
 	return changed
@@ -1878,6 +2032,12 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 				case LinkLayerScale:
 					t.linkHasLayer[lb] |= linkLayerBitScale
 					t.linkScale[lb] *= out
+				case LinkLayerScaleX:
+					t.linkHasLayer[lb] |= linkLayerBitScaleX
+					t.linkScaleX[lb] *= out
+				case LinkLayerScaleY:
+					t.linkHasLayer[lb] |= linkLayerBitScaleY
+					t.linkScaleY[lb] *= out
 				case LinkLayerRot:
 					t.linkHasLayer[lb] |= linkLayerBitRot
 					t.linkRot[lb] += out
@@ -2100,7 +2260,10 @@ func maxFloat32f(a, b float32) float32 {
 }
 
 func (t *Table) resolveColor(baseTok, hoverTok, pressTok, focusTok, disTok TokenID, lookID LookID, space MixSpace) [4]float32 {
-	col := t.tokenColor(baseTok)
+	return t.resolveColorFromBase(t.tokenColor(baseTok), hoverTok, pressTok, focusTok, disTok, lookID, space)
+}
+
+func (t *Table) resolveColorFromBase(col [4]float32, hoverTok, pressTok, focusTok, disTok TokenID, lookID LookID, space MixSpace) [4]float32 {
 	_, l := t.lookSlotFor(lookID)
 	if l == nil {
 		return col
