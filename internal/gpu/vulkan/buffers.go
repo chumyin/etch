@@ -965,7 +965,10 @@ func (s *vkUploadStore) allocStaging(nbytes uint64) (buf vkBuffer, off uint64, p
 	need := aligned + nbytes
 
 	if ring.buf == 0 || ring.capBytes < need {
-		if ring.buf != 0 && s.stagedCopies > 0 {
+		if s.copyCount > 0 && s.copyBuf == ring.buf {
+			s.flushCopyRegions()
+		}
+		if ring.buf != 0 && (s.stagedCopies > 0 || s.stageOffset > 0) {
 			s.deferredBufs[slot] = append(s.deferredBufs[slot], *ring)
 			*ring = vkBufferMem{}
 		}
@@ -1025,6 +1028,8 @@ func (s *vkUploadStore) ensureWhiteTex() vkDescriptorSet {
 		},
 		ImageExtent: vkExtent3D{Width: 1, Height: 1, Depth: 1},
 	})
+	s.uploadedBytes++
+	s.stagedCopies++
 	return s.whiteTex.descSet
 }
 

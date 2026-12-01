@@ -948,7 +948,7 @@ func (t *Table) AddColorBinding(spec ColorBindingSpec) ColorBindingID {
 		gen = 1
 	}
 	t.colors[id] = colorBindSlot{alive: true, gen: gen, spec: spec}
-	for _, tok := range [5]TokenID{spec.Base, spec.Hover, spec.Press, spec.Focus, spec.Disabled} {
+	for _, tok := range [6]TokenID{spec.Base, spec.Hover, spec.Press, spec.Focus, spec.Disabled, spec.MixTarget} {
 		if tok != 0 && int(tok) < len(t.tokens) && t.tokens[tok].alive {
 			t.tokens[tok].colorDeps = appendUniqueID(t.tokens[tok].colorDeps, id)
 		}
@@ -974,7 +974,7 @@ func (t *Table) FreeColorBinding(id ColorBindingID) {
 		return
 	}
 	cb := &t.colors[id]
-	for _, tok := range [5]TokenID{cb.spec.Base, cb.spec.Hover, cb.spec.Press, cb.spec.Focus, cb.spec.Disabled} {
+	for _, tok := range [6]TokenID{cb.spec.Base, cb.spec.Hover, cb.spec.Press, cb.spec.Focus, cb.spec.Disabled, cb.spec.MixTarget} {
 		if tok != 0 && int(tok) < len(t.tokens) && t.tokens[tok].alive {
 			t.tokens[tok].colorDeps = swapRemoveID(t.tokens[tok].colorDeps, id)
 		}
