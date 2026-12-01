@@ -1385,7 +1385,6 @@ func (s *Scene) finalizeDamage(viewport image.Rectangle, rawRects []image.Rectan
 		return s.fullDamageBuf[:1], viewport, true
 	}
 	out := s.damageOut[:0]
-	var union image.Rectangle
 	for _, dr := range rawRects {
 		clamped := dr.Intersect(viewport)
 		if clamped.Empty() {
@@ -1397,11 +1396,44 @@ func (s *Scene) finalizeDamage(viewport image.Rectangle, rawRects []image.Rectan
 			return s.fullDamageBuf[:1], viewport, true
 		}
 		out = append(out, clamped)
-		if union.Empty() {
-			union = clamped
-		} else {
-			union = union.Union(clamped)
+	}
+	// Guarantee DamageRects are pairwise disjoint so per-batch backend scissor loops
+	// never composite translucent or anti-aliased pixels twice in overlap zones.
+	for merged := true; merged && len(out) > 1; {
+		merged = false
+		for i := 0; i < len(out); i++ {
+			for j := i + 1; j < len(out); j++ {
+				if out[i].Overlaps(out[j]) {
+					out[i] = out[i].Union(out[j])
+					last := len(out) - 1
+					if j != last {
+						out[j] = out[last]
+					}
+					out = out[:last]
+					merged = true
+					break
+				}
+			}
+			if merged {
+				break
+			}
 		}
+	}
+	var union image.Rectangle
+	areaSum := 0
+	for _, r := range out {
+		areaSum += rectArea(r)
+		if union.Empty() {
+			union = r
+		} else {
+			union = union.Union(r)
+		}
+	}
+	vpArea := rectArea(viewport)
+	if (len(out) == 1 && out[0] == viewport) || (vpArea > 0 && areaSum*4 >= vpArea*3) {
+		s.damageOut = out[:0]
+		s.fullDamageBuf[0] = viewport
+		return s.fullDamageBuf[:1], viewport, true
 	}
 	s.damageOut = out
 	return out, union, false

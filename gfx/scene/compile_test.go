@@ -961,3 +961,46 @@ func TestCompileAncestorZAndClipChainDamageAndCollapsedScissor(t *testing.T) {
 		t.Fatalf("OpacityParam mutation did not bump LayersResolveSeq: %d -> %d", seqOp0, pOp1.LayersResolveSeq)
 	}
 }
+
+func TestCompileDamageRectsDisjoint(t *testing.T) {
+	sc := NewScene(nil)
+	vp := image.Rect(0, 0, 800, 600)
+	// Add two chunks whose updated bounds overlap across diagonal corners so
+	// addCoalescedRect produces >1 overlapping bucket when their union waste > damageMergeSlop.
+	c1 := sc.AllocChunk(0, 0, []Primitive{
+		InlineRectPrimitive(0, 10, 10, 80, 70, [4]float32{}, 0, 0xFFFFFFFF),
+	})
+	c2 := sc.AllocChunk(0, 1, []Primitive{
+		InlineRectPrimitive(0, 50, 50, 80, 70, [4]float32{}, 0, 0xFFFFFFFF),
+	})
+	sc.Compile(vp, 1, 0)
+
+	// Mutate both chunks incrementally at BufferAge=1.
+	sc.UpdateChunk(c1, []Primitive{
+		InlineRectPrimitive(0, 10, 10, 80, 72, [4]float32{}, 0, 0xFF00FF00),
+	})
+	sc.UpdateChunk(c2, []Primitive{
+		InlineRectPrimitive(0, 50, 50, 80, 72, [4]float32{}, 0, 0xFF0000FF),
+	})
+	plan := sc.Compile(vp, 1, 1)
+	if plan.FullDamage {
+		t.Fatalf("expected partial damage, got FullDamage=true")
+	}
+	if len(plan.DamageRects) == 0 {
+		t.Fatal("expected non-empty DamageRects")
+	}
+	for i := 0; i < len(plan.DamageRects); i++ {
+		for j := i + 1; j < len(plan.DamageRects); j++ {
+			if plan.DamageRects[i].Overlaps(plan.DamageRects[j]) {
+				t.Fatalf("DamageRects overlap at (%d,%d): %v vs %v (all=%v)",
+					i, j, plan.DamageRects[i], plan.DamageRects[j], plan.DamageRects)
+			}
+		}
+	}
+	if !damageCovers(plan.DamageRects, image.Rect(10, 10, 90, 82)) {
+		t.Fatalf("missing c1 damage coverage in %v", plan.DamageRects)
+	}
+	if !damageCovers(plan.DamageRects, image.Rect(50, 50, 130, 122)) {
+		t.Fatalf("missing c2 damage coverage in %v", plan.DamageRects)
+	}
+}
