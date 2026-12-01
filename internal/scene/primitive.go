@@ -94,6 +94,7 @@ const (
 	ShaderImage
 	ShaderBackdropBlur
 	ShaderClipMask
+	ShaderSDFRich
 )
 
 // ClipTier classifies the cheapest exact GPU clip execution path for a layer.
@@ -365,7 +366,17 @@ func (p Primitive) ShaderClass() ShaderClass {
 		return ShaderBackdropBlur
 	case PrimClipMask:
 		return ShaderClipMask
+	case PrimDecoration:
+		return ShaderSDFRich
+	case PrimShadow:
+		if p.Flags&(PrimFlagInsetShadow|PrimFlagSquircle) != 0 {
+			return ShaderSDFRich
+		}
+		return ShaderSDF
 	default:
+		if p.Flags&(PrimFlagGradient|PrimFlagSquircle|PrimFlagPerSideBorder|PrimFlagBorderGradient) != 0 || p.AtlasKind != 0 {
+			return ShaderSDFRich
+		}
 		return ShaderSDF
 	}
 }

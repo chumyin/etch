@@ -23,7 +23,7 @@ func TestDevicePSOCacheMultiFormat(t *testing.T) {
 	formats := []uint64{mtlPixelFormatBGRA8Unorm, mtlPixelFormatRGBA8Unorm, mtlPixelFormatRGBA16Float}
 	for _, pf := range formats {
 		for _, cls := range []scene.ShaderClass{
-			scene.ShaderSDF, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
+			scene.ShaderSDF, scene.ShaderSDFRich, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
 			scene.ShaderGlyphSubpixel, scene.ShaderImage,
 			scene.ShaderBackdropBlur, scene.ShaderClipMask,
 		} {

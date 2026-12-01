@@ -27,7 +27,7 @@ func TestMetalDeviceAndShaderLibraries(t *testing.T) {
 	// Verify all required shader entry points exist in the metallib.
 	requiredFuncs := []string{
 		"vs_quad", "vs_sdf", "vs_fullscreen",
-		"fs_sdf", "fs_glyph_mask", "fs_glyph_color",
+		"fs_sdf", "fs_sdf_rich", "fs_glyph_mask", "fs_glyph_color",
 		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
 		"fs_clear", "fs_blur_downsample", "fs_blur_upsample",
 		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_stencil_write",

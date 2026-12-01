@@ -734,7 +734,7 @@ float eval_decoration_cov(float rx, float ry, float bw_px, float hy, uint patter
     return clamp(0.5 - d, 0.0, 1.0);
 }
 
-float4 eval_sdf(QuadOut input, bool is_shadow) {
+float4 eval_sdf_rich(QuadOut input, bool is_shadow) {
     PrimitiveGPU p = prims[input.prim_id];
     LayerGPU layer = layers[prim_layer_id(p)];
     float s = (scale > 0.0) ? scale : 1.0;
@@ -898,7 +898,60 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
 }
 
 float4 ps_sdf(QuadOut input) : SV_Target {
-    return eval_sdf(input, prim_kind(prims[input.prim_id]) == PRIM_KIND_SHADOW);
+    PrimitiveGPU p = prims[input.prim_id];
+    LayerGPU layer = layers[prim_layer_id(p)];
+    float s = (scale > 0.0) ? scale : 1.0;
+    float2 wpx = input.position.xy + float2(pass_origin_x, pass_origin_y);
+
+    float clip_cov = eval_layer_clip(layer, s, wpx) * layer.opacity;
+    if (clip_cov <= 0.0) {
+        discard;
+    }
+
+    float hx = p.bounds.z * 0.5 * s;
+    float hy = p.bounds.w * 0.5 * s;
+    float2 center = float2(p.bounds.x * s + hx, p.bounds.y * s + hy);
+
+    if (prim_kind(p) == PRIM_KIND_SHADOW) {
+        float blur_px = max(p.extra.x * s, 0.0);
+        float spread_px = p.extra.y * s;
+        float2 half_size = max(float2(hx, hy) + spread_px, 0.0);
+        float4 s_radii = max(p.uv_or_radii * s + spread_px, 0.0);
+        float d_sh = sd_rounded_box(input.local_px - center, half_size, s_radii);
+        float cov = eval_shadow_cov(d_sh, blur_px);
+        if (cov <= 0.0) {
+            discard;
+        }
+        return resolve_color(p) * (cov * clip_cov);
+    }
+
+    float4 radii = p.uv_or_radii * s;
+    float d = sd_rounded_box(input.local_px - center, float2(hx, hy), radii);
+    float cov_out = clamp(0.5 - d, 0.0, 1.0);
+    if (cov_out <= 0.0) {
+        discard;
+    }
+
+    float4 fill = resolve_color(p);
+    float border_w = max(p.extra.x * s, 0.0);
+    if ((prim_flags(p) & PRIM_FLAG_HAIRLINE) != 0u && p.extra.x > 0.0 && border_w < 1.0) {
+        border_w = 1.0;
+    }
+
+    float4 out_col;
+    if (border_w > 0.0) {
+        float4 border = resolve_extra_color(p);
+        float cov_in = clamp(0.5 - (d + border_w), 0.0, 1.0);
+        float w_border = max(cov_out - cov_in, 0.0);
+        out_col = fill * cov_in + border * w_border;
+    } else {
+        out_col = fill * cov_out;
+    }
+    return out_col * clip_cov;
+}
+
+float4 ps_sdf_rich(QuadOut input) : SV_Target {
+    return eval_sdf_rich(input, prim_kind(prims[input.prim_id]) == PRIM_KIND_SHADOW);
 }
 
 float2 clamp_atlas_uv(float4 uv_rect, float2 norm_uv, uint tex_w, uint tex_h) {

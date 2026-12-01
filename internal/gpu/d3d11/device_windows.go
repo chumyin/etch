@@ -46,6 +46,7 @@ type Device struct {
 	primIdxLayout uintptr
 
 	psSDF               uintptr
+	psSDFRich           uintptr
 	psGlyphMask         uintptr
 	psGlyphColor        uintptr
 	psGlyphSubpixel     uintptr
@@ -332,6 +333,7 @@ func (d *Device) Close() {
 		&d.vsFullscreen,
 		&d.primIdxLayout,
 		&d.psSDF,
+		&d.psSDFRich,
 		&d.psGlyphMask,
 		&d.psGlyphColor,
 		&d.psGlyphSubpixel,
@@ -444,6 +446,7 @@ func (d *Device) compileShaders() error {
 		entry string
 	}{
 		{&d.psSDF, "ps_sdf"},
+		{&d.psSDFRich, "ps_sdf_rich"},
 		{&d.psGlyphMask, "ps_glyph_mask"},
 		{&d.psGlyphColor, "ps_glyph_color"},
 		{&d.psGlyphSubpixel, "ps_glyph_subpixel"},
@@ -615,6 +618,8 @@ func (d *Device) shaderPairForClass(c scene.ShaderClass) (vs, ps, blend uintptr)
 		return d.vsQuad, d.psClipMask, d.blendPremul
 	case scene.ShaderSDF:
 		return d.vsSDF, d.psSDF, d.blendPremul
+	case scene.ShaderSDFRich:
+		return d.vsSDF, d.psSDFRich, d.blendPremul
 	default:
 		return d.vsSDF, d.psSDF, d.blendPremul
 	}

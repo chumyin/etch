@@ -834,7 +834,7 @@ func (r *Renderer) encodeBatches(
 				st.hasActiveStencil = true
 			}
 			stKind := psoStencilWrite
-			if kind == psoSDF {
+			if kind == psoSDF || kind == psoSDFRich {
 				stKind = psoStencilWriteSDF
 			}
 			stPSO, err := r.pipeline(stKind, stencilModeDisabled)

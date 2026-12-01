@@ -1258,8 +1258,11 @@ func (s *Scene) sortChunkOrder() {
 	})
 }
 
-func normalizeBatchKey(p Primitive) (sh ShaderClass, ak AtlasKind, ap atlas.PageID) {
+func normalizeBatchKey(p Primitive, is3D bool) (sh ShaderClass, ak AtlasKind, ap atlas.PageID) {
 	sh = p.ShaderClass()
+	if sh == ShaderSDF && is3D {
+		sh = ShaderSDFRich
+	}
 	switch sh {
 	case ShaderGlyphMask, ShaderGlyphColor, ShaderGlyphSubpixel:
 		return sh, p.AtlasKind, atlas.PageID(p.AuxID)
@@ -1355,11 +1358,12 @@ func (s *Scene) emitBatches() {
 				}
 			}
 		}
+		is3D := bflags&BatchFlag3D != 0
 		runStart := sl.start
-		runShader, runKind, runPage := normalizeBatchKey(prims[runStart])
+		runShader, runKind, runPage := normalizeBatchKey(prims[runStart], is3D)
 		end := sl.start + sl.count
 		for i := runStart + 1; i < end; i++ {
-			sh, ak, ap := normalizeBatchKey(prims[i])
+			sh, ak, ap := normalizeBatchKey(prims[i], is3D)
 			if sh == ShaderBackdropBlur || runShader == ShaderBackdropBlur || sh != runShader || ak != runKind || ap != runPage {
 				s.appendBatch(sl.layer, clip, bflags, runStart, i-runStart, runShader, runKind, runPage)
 				runStart = i

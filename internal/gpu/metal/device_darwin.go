@@ -21,6 +21,7 @@ type psoKind uint8
 
 const (
 	psoRectShadow psoKind = iota
+	psoSDFRich
 	psoGlyphMask
 	psoGlyphColor
 	psoGlyphSubpixel
@@ -126,7 +127,7 @@ func NewDevice() (*Device, error) {
 
 	funcNames := []string{
 		"vs_quad", "vs_sdf", "vs_fullscreen",
-		"fs_sdf", "fs_glyph_mask", "fs_glyph_color",
+		"fs_sdf", "fs_sdf_rich", "fs_glyph_mask", "fs_glyph_color",
 		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
 		"fs_clear", "fs_blur_downsample", "fs_blur_upsample",
 		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_stencil_write",
@@ -149,7 +150,7 @@ func NewDevice() (*Device, error) {
 	// Warm common BGRA8Unorm and RGBA8Unorm pipelines without stencil up front;
 	// Stencil8 PSOs are compiled lazily on the first ClipStencil frame.
 	for _, k := range []psoKind{
-		psoRectShadow, psoGlyphMask, psoGlyphColor,
+		psoRectShadow, psoSDFRich, psoGlyphMask, psoGlyphColor,
 		psoGlyphSubpixel, psoImage, psoClipMask,
 	} {
 		if _, err := d.pipeline(k, mtlPixelFormatBGRA8Unorm, 0); err != nil {
@@ -242,6 +243,8 @@ func (d *Device) createDepthStencilState(enabled, writePass bool) id {
 
 func psoKindForClass(c scene.ShaderClass) psoKind {
 	switch c {
+	case scene.ShaderSDFRich:
+		return psoSDFRich
 	case scene.ShaderGlyphMask:
 		return psoGlyphMask
 	case scene.ShaderGlyphColor:
@@ -389,6 +392,8 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask u
 	switch kind {
 	case psoRectShadow:
 		return "vs_sdf", "fs_sdf", blendPremul, mtlColorWriteMaskAll
+	case psoSDFRich:
+		return "vs_sdf", "fs_sdf_rich", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphMask:
 		return "vs_quad", "fs_glyph_mask", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphColor:

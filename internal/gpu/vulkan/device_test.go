@@ -25,7 +25,7 @@ func TestVulkanDeviceCreationAndValidation(t *testing.T) {
 
 	// Verify lock-free PSO cache compiles stencil write + blur + SDF + subpixel pipelines cleanly.
 	for _, kind := range []psoKind{
-		psoSDF, psoGlyphSubpixel, psoBlurDown, psoBlurUp, psoBackdropComposite, psoStencilWrite, psoStencilWriteSDF,
+		psoSDF, psoSDFRich, psoGlyphSubpixel, psoBlurDown, psoBlurUp, psoBackdropComposite, psoStencilWrite, psoStencilWriteSDF,
 	} {
 		stMode := uint8(stencilModeNone)
 		if kind == psoStencilWrite || kind == psoStencilWriteSDF {

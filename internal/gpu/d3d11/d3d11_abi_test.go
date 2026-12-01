@@ -399,6 +399,7 @@ func TestEmbeddedHLSLShaderEntryPoints(t *testing.T) {
 		"vs_sdf",
 		"vs_fullscreen",
 		"ps_sdf",
+		"ps_sdf_rich",
 		"ps_glyph_mask",
 		"ps_glyph_color",
 		"ps_glyph_subpixel",

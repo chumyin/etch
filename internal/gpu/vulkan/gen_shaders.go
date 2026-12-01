@@ -23,6 +23,7 @@ var shaderSources = []string{
 	"sdf.vert",
 	"fullscreen.vert",
 	"sdf.frag",
+	"sdf_rich.frag",
 	"glyph_mask.frag",
 	"glyph_color.frag",
 	"glyph_subpixel.frag",

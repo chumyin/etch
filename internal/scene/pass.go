@@ -464,11 +464,12 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 							}
 						}
 					}
+					is3D := bflags&BatchFlag3D != 0
 					runStart := sl.start
-					runShader, runKind, runPage := normalizeBatchKey(prims[runStart])
+					runShader, runKind, runPage := normalizeBatchKey(prims[runStart], is3D)
 					end := sl.start + sl.count
 					for i := runStart + 1; i < end; i++ {
-						sh, ak, ap := normalizeBatchKey(prims[i])
+						sh, ak, ap := normalizeBatchKey(prims[i], is3D)
 						if sh == ShaderBackdropBlur || runShader == ShaderBackdropBlur || sh != runShader || ak != runKind || ap != runPage {
 							s.appendBatchBounded(minBatchIdx, sl.layer, clip, bflags, runStart, i-runStart, runShader, runKind, runPage)
 							runStart = i

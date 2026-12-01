@@ -1013,7 +1013,7 @@ func (r *Renderer) encodeBatches(
 				st.boundInputLayout = r.dev.primIdxLayout
 			}
 			vsStencil := r.dev.vsQuad
-			if batch.Shader == scene.ShaderSDF {
+			if batch.Shader == scene.ShaderSDF || batch.Shader == scene.ShaderSDFRich {
 				vsStencil = r.dev.vsSDF
 			}
 			psStencil := r.dev.psStencilWrite

@@ -740,6 +740,73 @@ fragment float4 fs_sdf(
     texture2d<half> clipMaskTex [[texture(1)]],
     sampler samp [[sampler(0)]]
 ) {
+    (void)brushes;
+    (void)grad_stops;
+    device const PrimitiveGPU &p = prims[in.prim_id];
+    device const LayerGPU &layer = layers[p.layer_id];
+    float scale = u.scale;
+    float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, px, clipMaskTex, samp, u.flags) * layer.opacity;
+    if (clip_cov <= 0.0f) {
+        discard_fragment();
+    }
+
+    float hx = p.bounds.z * 0.5f * scale;
+    float hy = p.bounds.w * 0.5f * scale;
+    float2 center = p.bounds.xy * scale + float2(hx, hy);
+
+    if (p.kind == PRIM_KIND_SHADOW) {
+        float blur_px = max(p.extra.x * scale, 0.0f);
+        float spread_px = p.extra.y * scale;
+        float2 half_size = max(float2(hx, hy) + spread_px, 0.0f);
+        float4 s_radii = max(p.uv_or_radii * scale + spread_px, 0.0f);
+        float d = sd_rounded_box(in.local_px - center, half_size, s_radii);
+        float cov = eval_shadow_cov(d, blur_px);
+        if (cov <= 0.0f) {
+            discard_fragment();
+        }
+        float4 col = float4(resolve_color(p, params, u.param_count));
+        return col * (cov * clip_cov);
+    }
+
+    float4 radii = p.uv_or_radii * scale;
+    float dist = sd_rounded_box(in.local_px - center, float2(hx, hy), radii);
+    float cov_out = clamp(0.5f - dist, 0.0f, 1.0f);
+    if (cov_out <= 0.0f) {
+        discard_fragment();
+    }
+
+    float4 fill = float4(resolve_color(p, params, u.param_count));
+    float border_w = max(p.extra.x * scale, 0.0f);
+    if ((p.flags & PRIM_FLAG_HAIRLINE) != 0u && p.extra.x > 0.0f && border_w < 1.0f) {
+        border_w = 1.0f;
+    }
+
+    float4 out_col;
+    if (border_w > 0.0f) {
+        float4 border = float4(resolve_extra_color(p, params, u.param_count));
+        float cov_in = clamp(0.5f - (dist + border_w), 0.0f, 1.0f);
+        float w_border = max(cov_out - cov_in, 0.0f);
+        out_col = fill * cov_in + border * w_border;
+    } else {
+        out_col = fill * cov_out;
+    }
+    return out_col * clip_cov;
+}
+
+fragment float4 fs_sdf_rich(
+    QuadOut in [[stage_in]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
+    device const BrushGPU *brushes [[buffer(5)]],
+    device const GradientStopGPU *grad_stops [[buffer(6)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
+    sampler samp [[sampler(0)]]
+) {
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
     float scale = u.scale;

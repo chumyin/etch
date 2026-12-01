@@ -22,6 +22,7 @@ type psoKind uint8
 
 const (
 	psoSDF psoKind = iota
+	psoSDFRich
 	psoGlyphMask
 	psoGlyphColor
 	psoGlyphSubpixel
@@ -38,7 +39,7 @@ const (
 )
 
 const (
-	psoKindCount = 14
+	psoKindCount = 15
 
 	stencilModeNone      = 0 // no stencil attachment in pass
 	stencilModeDisabled  = 1 // stencil attachment present, stencil test disabled
@@ -672,7 +673,7 @@ func (d *Device) initPipelineResources() error {
 
 	shaderNames := []string{
 		"quad.vert", "sdf.vert", "fullscreen.vert",
-		"sdf.frag", "glyph_mask.frag", "glyph_color.frag",
+		"sdf.frag", "sdf_rich.frag", "glyph_mask.frag", "glyph_color.frag",
 		"glyph_subpixel.frag", "glyph_subpixel_fallback.frag",
 		"image.frag", "clip_mask.frag",
 		"blur_downsample.frag", "blur_upsample.frag",
@@ -691,7 +692,7 @@ func (d *Device) initPipelineResources() error {
 	for _, fm := range []uint32{vkFormatB8G8R8A8Unorm, vkFormatR8G8B8A8Unorm} {
 		for _, st := range []uint8{stencilModeNone, stencilModeDisabled} {
 			for _, cls := range []scene.ShaderClass{
-				scene.ShaderSDF, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
+				scene.ShaderSDF, scene.ShaderSDFRich, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
 				scene.ShaderGlyphSubpixel, scene.ShaderImage,
 				scene.ShaderClipMask,
 			} {
@@ -836,6 +837,8 @@ func (d *Device) findMemoryType(typeBits, requiredProps, preferredProps uint32) 
 
 func psoKindForClass(c scene.ShaderClass) psoKind {
 	switch c {
+	case scene.ShaderSDFRich:
+		return psoSDFRich
 	case scene.ShaderGlyphMask:
 		return psoGlyphMask
 	case scene.ShaderGlyphColor:
@@ -917,6 +920,8 @@ func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool
 		return "quad.vert", "stencil_write.frag", false, false, 0
 	case psoSDF:
 		return "sdf.vert", "sdf.frag", true, false, vkColorComponentAll
+	case psoSDFRich:
+		return "sdf.vert", "sdf_rich.frag", true, false, vkColorComponentAll
 	case psoStencilWriteSDF:
 		return "sdf.vert", "stencil_write.frag", false, false, 0
 	default:
