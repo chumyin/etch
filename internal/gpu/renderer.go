@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"errors"
+	"sync"
 
 	"github.com/ekesti/etch/internal/atlas"
 	"github.com/ekesti/etch/internal/platform"
@@ -20,10 +21,11 @@ var (
 // Resources bundles the GPU-consumed external texture/atlas backing sources for
 // a compiled scene.FramePlan.
 type Resources struct {
-	MaskAtlas  *atlas.PagedAtlas
-	ShapeAtlas *atlas.PagedAtlas
-	ColorAtlas *atlas.PagedAtlas
-	Images     *ImageCache
+	MaskAtlas   *atlas.PagedAtlas
+	ShapeAtlas  *atlas.PagedAtlas
+	ColorAtlas  *atlas.PagedAtlas
+	Images      *ImageCache
+	AtlasLocker sync.Locker
 }
 
 // AtlasFor returns the PagedAtlas backing kind.

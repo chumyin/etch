@@ -192,6 +192,10 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 
 	// Skip clearing dirty rects completely covered by an opaque, borderless,
 	// non-rounded, axis-aligned background PrimRect in the first visible batch.
+	if res.AtlasLocker != nil {
+		res.AtlasLocker.Lock()
+		defer res.AtlasLocker.Unlock()
+	}
 	bgCoverRect := firstOpaqueBackgroundCover(plan, scale, r.width, r.height, res)
 	stride := r.width * 4
 	for _, dr := range r.dirtyRects {

@@ -915,6 +915,9 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		s.rt.AtlasPool.BeginFrame()
 		beganPool = true
 	}
+	if s.rt != nil && s.rt.Images != nil {
+		s.rt.Images.AdvanceFrame()
+	}
 
 	var dirtyScopesBefore uint32
 	if wantFrame && s.bindings != nil {
@@ -1309,29 +1312,7 @@ func (s *Surface) Capture() (width, height int, rgba []byte) {
 	w, h := max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1)
 	r := s.driver.Renderer()
 	if rr, ok := r.(gpu.ReadbackRenderer); ok {
-		need := w * h * 4
-		if cap(s.captureBuf) < need {
-			s.captureBuf = make([]byte, need)
-		}
-		buf := s.captureBuf[:need]
-		stride, rw, rh, readOK := rr.Readback(buf)
-		if !readOK && stride > rw*4 && rw > 0 && rh > 0 {
-			need = stride * rh
-			if cap(s.captureBuf) < need {
-				s.captureBuf = make([]byte, need)
-			}
-			buf = s.captureBuf[:need]
-			stride, rw, rh, readOK = rr.Readback(buf)
-		}
-		if readOK && rw > 0 && rh > 0 && stride >= rw*4 && len(buf) >= (rh-1)*stride+rw*4 {
-			out := make([]byte, rw*rh*4)
-			if stride == rw*4 {
-				copy(out, buf[:rw*rh*4])
-			} else {
-				for y := range rh {
-					copy(out[y*rw*4:(y+1)*rw*4], buf[y*stride:y*stride+rw*4])
-				}
-			}
+		if rw, rh, out, readOK := captureReadbackTight(rr, w, h, &s.captureBuf); readOK {
 			return rw, rh, out
 		}
 	}
@@ -1347,32 +1328,43 @@ func (s *Surface) Capture() (width, height int, rgba []byte) {
 	if _, err := sw.Render(&snap, s.rt.Resources()); err != nil {
 		return 0, 0, nil
 	}
-	need := w * h * 4
-	if cap(s.captureBuf) < need {
-		s.captureBuf = make([]byte, need)
+	if rw, rh, out, readOK := captureReadbackTight(sw, w, h, &s.captureBuf); readOK {
+		return rw, rh, out
 	}
-	buf := s.captureBuf[:need]
-	stride, rw, rh, readOK := sw.Readback(buf)
-	if !readOK && stride > rw*4 && rw > 0 && rh > 0 {
-		need = stride * rh
-		if cap(s.captureBuf) < need {
-			s.captureBuf = make([]byte, need)
+	return 0, 0, nil
+}
+
+func captureReadbackTight(rr gpu.ReadbackRenderer, w, h int, scratch *[]byte) (rw, rh int, out []byte, ok bool) {
+	out = make([]byte, w*h*4)
+	stride, rw, rh, readOK := rr.Readback(out)
+	if readOK && rw == w && rh == h && stride == rw*4 && rw > 0 && rh > 0 {
+		return rw, rh, out, true
+	}
+	var buf []byte
+	if readOK && rw > 0 && rh > 0 && stride >= rw*4 && len(out) >= (rh-1)*stride+rw*4 {
+		buf = out
+	} else if !readOK && stride > 0 && rw > 0 && rh > 0 && stride >= rw*4 {
+		need := stride * rh
+		if cap(*scratch) < need {
+			*scratch = make([]byte, need)
 		}
-		buf = s.captureBuf[:need]
-		stride, rw, rh, readOK = sw.Readback(buf)
+		buf = (*scratch)[:need]
+		stride, rw, rh, readOK = rr.Readback(buf)
+		if !readOK || rw <= 0 || rh <= 0 || stride < rw*4 || len(buf) < (rh-1)*stride+rw*4 {
+			return 0, 0, nil, false
+		}
+	} else {
+		return 0, 0, nil, false
 	}
-	if !readOK || rw <= 0 || rh <= 0 || stride < rw*4 || len(buf) < (rh-1)*stride+rw*4 {
-		return 0, 0, nil
-	}
-	out := make([]byte, rw*rh*4)
+	tight := make([]byte, rw*rh*4)
 	if stride == rw*4 {
-		copy(out, buf[:rw*rh*4])
+		copy(tight, buf[:rw*rh*4])
 	} else {
 		for y := range rh {
-			copy(out[y*rw*4:(y+1)*rw*4], buf[y*stride:y*stride+rw*4])
+			copy(tight[y*rw*4:(y+1)*rw*4], buf[y*stride:y*stride+rw*4])
 		}
 	}
-	return rw, rh, out
+	return rw, rh, tight, true
 }
 
 // Detach releases the SurfaceDriver, cancels any residency timer, unregisters from

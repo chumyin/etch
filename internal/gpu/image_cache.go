@@ -67,6 +67,7 @@ type ImageCache struct {
 	budget      uint64
 	usedBytes   uint64
 	usedAtomic  atomic.Uint64
+	frame       atomic.Uint64
 	nextGen     uint64
 	nextID      uint16
 	evictions   uint64
@@ -124,6 +125,23 @@ func (c *ImageCache) UsedBytes() uint64 {
 	return c.usedAtomic.Load()
 }
 
+// AdvanceFrame increments ImageCache's unified monotonic frame clock and returns
+// the new frame number lock-free.
+func (c *ImageCache) AdvanceFrame() uint64 {
+	if c == nil {
+		return 0
+	}
+	return c.frame.Add(1)
+}
+
+// Frame returns ImageCache's unified monotonic frame counter lock-free.
+func (c *ImageCache) Frame() uint64 {
+	if c == nil {
+		return 0
+	}
+	return c.frame.Load()
+}
+
 // Evictions returns the cumulative count of evicted entries.
 func (c *ImageCache) Evictions() uint64 {
 	c.mu.RLock()
@@ -155,38 +173,61 @@ func (c *ImageCache) Len() int {
 	return n
 }
 
-// Put inserts or replaces image id, copying pix tightly and bumping Generation.
-// When tight packing shrinks memory or existing capacity suffices, buffers are reused.
-func (c *ImageCache) Put(id uint16, width, height, stride int, format ImageFormat, pix []byte) uint64 {
-	if id == 0 || width <= 0 || height <= 0 {
-		return 0
+func validateImageInput(width, height, stride int, format ImageFormat, pix []byte) (effStride, minStride int, byteSize uint64, ok bool) {
+	if width <= 0 || height <= 0 {
+		return 0, 0, 0, false
 	}
 	bpp := format.BytesPerPixel()
-	minStride := width * bpp
+	minStride = width * bpp
 	if stride <= 0 {
 		stride = minStride
 	}
 	if stride < minStride || len(pix) < stride*(height-1)+minStride {
-		return 0
+		return 0, 0, 0, false
 	}
+	return stride, minStride, uint64(minStride * height), true
+}
 
-	var evBuf [16]evictedItem
-	ev := evBuf[:0]
+func (c *ImageCache) allocUnusedIDLocked() (uint16, bool) {
+	start := c.nextID
+	if start == 0 {
+		start = 1
+	}
+	cand := start
+	for range 65535 {
+		if cand != 0 {
+			if _, used := c.index[cand]; !used {
+				next := cand + 1
+				if next == 0 {
+					next = 1
+				}
+				c.nextID = next
+				return cand, true
+			}
+		}
+		cand++
+		if cand == 0 {
+			cand = 1
+		}
+	}
+	return 0, false
+}
 
-	c.mu.Lock()
+func (c *ImageCache) putLocked(id uint16, width, height, stride, minStride int, byteSize uint64, format ImageFormat, pix []byte, pinned bool, ev *[]evictedItem) uint64 {
 	gen := c.nextGen
 	c.nextGen++
-	byteSize := uint64(minStride * height)
 
 	var idx int32
-	var ok bool
-	if idx, ok = c.index[id]; ok {
+	if existing, ok := c.index[id]; ok {
+		idx = existing
 		n := &c.nodes[idx]
 		c.usedBytes -= n.entry.ByteSize
 		if n.entry.Volatile {
 			c.volatileAmt -= n.entry.ByteSize
 			n.entry.Volatile = false
 		}
+		// Replacing an existing entry invalidates prior generation references on backends.
+		c.evictEpoch.Add(1)
 		c.moveToFront(idx)
 	} else {
 		idx = c.allocNode()
@@ -201,7 +242,12 @@ func (c *ImageCache) Put(id uint16, width, height, stride int, format ImageForma
 	e.Stride = minStride
 	e.Format = format
 	e.Generation = gen
+	e.LastFrame = c.frame.Load()
 	e.ByteSize = byteSize
+	if pinned {
+		e.Pinned++
+		e.Volatile = false
+	}
 	// Always allocate a fresh slice so concurrent snapshots returned by Get are never mutated in place.
 	e.Pix = make([]byte, byteSize)
 	if stride == minStride {
@@ -214,10 +260,53 @@ func (c *ImageCache) Put(id uint16, width, height, stride int, format ImageForma
 	c.usedBytes += byteSize
 	var evOut *[]evictedItem
 	if c.onEvict != nil {
-		evOut = &ev
+		evOut = ev
 	}
 	c.evictOverflowLocked(id, evOut)
 	c.usedAtomic.Store(c.usedBytes)
+	return gen
+}
+
+func (c *ImageCache) allocAndPut(width, height, stride int, format ImageFormat, pix []byte, pinned bool) (ImageHandle, bool) {
+	effStride, minStride, byteSize, ok := validateImageInput(width, height, stride, format, pix)
+	if !ok {
+		return ImageHandle{}, false
+	}
+	var evBuf [16]evictedItem
+	ev := evBuf[:0]
+
+	c.mu.Lock()
+	picked, ok := c.allocUnusedIDLocked()
+	if !ok {
+		c.mu.Unlock()
+		return ImageHandle{}, false
+	}
+	gen := c.putLocked(picked, width, height, effStride, minStride, byteSize, format, pix, pinned, &ev)
+	fn := c.onEvict
+	c.mu.Unlock()
+
+	if fn != nil && len(ev) > 0 {
+		notifyEvict(fn, ev)
+	}
+	return ImageHandle{ID: picked, Generation: gen}, true
+}
+
+// Put inserts or replaces image id, copying pix tightly and bumping Generation.
+// When tight packing shrinks memory or existing capacity suffices, buffers are reused.
+func (c *ImageCache) Put(id uint16, width, height, stride int, format ImageFormat, pix []byte) uint64 {
+	if id == 0 {
+		return 0
+	}
+	effStride, minStride, byteSize, ok := validateImageInput(width, height, stride, format, pix)
+	if !ok {
+		return 0
+	}
+
+	var evBuf [16]evictedItem
+	ev := evBuf[:0]
+
+	c.mu.Lock()
+	gen := c.putLocked(id, width, height, effStride, minStride, byteSize, format, pix, false, &ev)
 	fn := c.onEvict
 	c.mu.Unlock()
 
@@ -227,45 +316,16 @@ func (c *ImageCache) Put(id uint16, width, height, stride int, format ImageForma
 	return gen
 }
 
-// AllocHandle selects an unused non-zero image ID, stores the decoded pixels,
+// AllocHandle atomically selects an unused non-zero image ID, stores the decoded pixels,
 // and returns a generational ImageHandle (false if invalid inputs or ID space full).
 func (c *ImageCache) AllocHandle(width, height, stride int, format ImageFormat, pix []byte) (ImageHandle, bool) {
-	if width <= 0 || height <= 0 {
-		return ImageHandle{}, false
-	}
-	c.mu.Lock()
-	var picked uint16
-	start := c.nextID
-	if start == 0 {
-		start = 1
-	}
-	cand := start
-	for range 65535 {
-		if cand != 0 {
-			if _, used := c.index[cand]; !used {
-				picked = cand
-				next := cand + 1
-				if next == 0 {
-					next = 1
-				}
-				c.nextID = next
-				break
-			}
-		}
-		cand++
-		if cand == 0 {
-			cand = 1
-		}
-	}
-	c.mu.Unlock()
-	if picked == 0 {
-		return ImageHandle{}, false
-	}
-	gen := c.Put(picked, width, height, stride, format, pix)
-	if gen == 0 {
-		return ImageHandle{}, false
-	}
-	return ImageHandle{ID: picked, Generation: gen}, true
+	return c.allocAndPut(width, height, stride, format, pix, false)
+}
+
+// AllocPinned atomically allocates an unused ID, inserts the pixels, and pins the entry
+// under a single lock so concurrent trims cannot evict it before pinning.
+func (c *ImageCache) AllocPinned(width, height, stride int, format ImageFormat, pix []byte) (ImageHandle, bool) {
+	return c.allocAndPut(width, height, stride, format, pix, true)
 }
 
 // Handle returns the current ImageHandle for id if resident.
@@ -303,8 +363,41 @@ func (c *ImageCache) RemoveHandle(h ImageHandle) bool {
 	return true
 }
 
-// Touch marks id as recently used at frame without mutating pixels.
+// UnpinAndRemove atomically decrements h's pin count and removes it if unpinned,
+// verifying generation match under a single lock.
+func (c *ImageCache) UnpinAndRemove(h ImageHandle) bool {
+	if c == nil || h.ID == 0 || h.Generation == 0 {
+		return false
+	}
+	c.mu.Lock()
+	idx, ok := c.index[h.ID]
+	if !ok || c.nodes[idx].entry.Generation != h.Generation {
+		c.mu.Unlock()
+		return false
+	}
+	if c.nodes[idx].entry.Pinned > 0 {
+		c.nodes[idx].entry.Pinned--
+	}
+	if c.nodes[idx].entry.Pinned > 0 {
+		c.mu.Unlock()
+		return true
+	}
+	hasEvict := c.onEvict != nil
+	item := c.removeNodeLocked(idx)
+	c.compactEmptyLocked()
+	fn := c.onEvict
+	c.mu.Unlock()
+	if hasEvict && fn != nil {
+		fn(item.id, item.gen)
+	}
+	return true
+}
+
+// Touch marks id as recently used at frame (or ImageCache.Frame() when 0) without mutating pixels.
 func (c *ImageCache) Touch(id uint16, frame uint64) bool {
+	if frame == 0 {
+		frame = c.frame.Load()
+	}
 	c.mu.Lock()
 	idx, ok := c.index[id]
 	if !ok {
@@ -323,9 +416,12 @@ func (c *ImageCache) Touch(id uint16, frame uint64) bool {
 }
 
 // Get returns a snapshot copy of the entry metadata (including its backing slice
-// header) and updates LastFrame/LRU position when frame > 0. The returned Pix
-// slice remains valid until the entry is updated or evicted.
+// header) and updates LastFrame/LRU position. The returned Pix slice remains
+// valid until the entry is updated or evicted.
 func (c *ImageCache) Get(id uint16, frame uint64) (ImageEntry, bool) {
+	if frame == 0 {
+		frame = c.frame.Load()
+	}
 	c.mu.RLock()
 	idx, ok := c.index[id]
 	if !ok {
@@ -396,6 +492,9 @@ func (c *ImageCache) Delete(id uint16) bool {
 // MarkColdVolatile flags unpinned entries untouched for more than maxAge frames
 // as Volatile and returns the count and bytes marked.
 func (c *ImageCache) MarkColdVolatile(curFrame, maxAge uint64) (marked int, bytes uint64) {
+	if curFrame == 0 {
+		curFrame = c.frame.Load()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for cur := c.tail; cur >= 0; cur = c.nodes[cur].prev {
@@ -438,6 +537,9 @@ func (c *ImageCache) TrimTo(targetBytes uint64) (evicted int, reclaimed uint64) 
 //   - Hidden: mark all unpinned entries volatile and trim to 25% budget
 //   - LowMemory: flush all unpinned entries immediately
 func (c *ImageCache) SetResidency(tier platform.ResidencyTier, curFrame uint64) (evicted int, reclaimed uint64) {
+	if curFrame == 0 {
+		curFrame = c.frame.Load()
+	}
 	var evBuf [16]evictedItem
 	ev := evBuf[:0]
 	c.mu.Lock()

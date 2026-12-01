@@ -27,7 +27,6 @@ type Canvas struct {
 	overID           scene.ChunkID
 	overBuf          []scene.Primitive
 	subChunks        []scene.ChunkID
-	subBuf           []scene.Primitive
 	paths            *PathCache
 }
 
@@ -143,22 +142,20 @@ func (c *Canvas) AddPathStroke(cmds []PathCmd, strokeWidth, ox, oy float32, colo
 	c.prims = c.paths.EmitStroke(c.prims, c.layer, cmds, strokeWidth, scale, ox, oy, colorParam, inlineRGBA)
 }
 
-// PinImage allocates and pins a texture/PDF tile in Runtime.Images until UnpinAll/Free.
+// PinImage atomically allocates and pins a texture/PDF tile in Runtime.Images until UnpinAll/Free.
 func (c *Canvas) PinImage(w, h, stride int, format gpu.ImageFormat, pix []byte) (gpu.ImageHandle, bool) {
 	if c == nil || c.surf == nil || c.surf.rt == nil || c.surf.rt.Images == nil {
 		return gpu.ImageHandle{}, false
 	}
-	imgCache := c.surf.rt.Images
-	handle, ok := imgCache.AllocHandle(w, h, stride, format, pix)
+	handle, ok := c.surf.rt.Images.AllocPinned(w, h, stride, format, pix)
 	if !ok {
 		return gpu.ImageHandle{}, false
 	}
-	imgCache.Pin(handle.ID)
 	c.pinned = append(c.pinned, handle)
 	return handle, true
 }
 
-// UnpinImage unpins and removes a single pinned ImageHandle from c in O(1) swap-remove.
+// UnpinImage atomically unpins and removes a single pinned ImageHandle from c in O(1) swap-remove.
 func (c *Canvas) UnpinImage(handle gpu.ImageHandle) bool {
 	if c == nil || handle.ID == 0 {
 		return false
@@ -178,8 +175,7 @@ func (c *Canvas) UnpinImage(handle gpu.ImageHandle) bool {
 	c.pinned[idx] = c.pinned[last]
 	c.pinned = c.pinned[:last]
 	if c.surf != nil && c.surf.rt != nil && c.surf.rt.Images != nil {
-		c.surf.rt.Images.Unpin(h.ID)
-		c.surf.rt.Images.RemoveHandle(h)
+		c.surf.rt.Images.UnpinAndRemove(h)
 	}
 	return true
 }
@@ -192,15 +188,14 @@ func (c *Canvas) PinnedCount() int {
 	return len(c.pinned)
 }
 
-// UnpinAll unpins and removes all ImageHandles pinned through c.
+// UnpinAll atomically unpins and removes all ImageHandles pinned through c.
 func (c *Canvas) UnpinAll() {
 	if c == nil {
 		return
 	}
 	if c.surf != nil && c.surf.rt != nil && c.surf.rt.Images != nil {
 		for _, h := range c.pinned {
-			c.surf.rt.Images.Unpin(h.ID)
-			c.surf.rt.Images.RemoveHandle(h)
+			c.surf.rt.Images.UnpinAndRemove(h)
 		}
 	}
 	c.pinned = c.pinned[:0]
@@ -329,8 +324,7 @@ func (c *Canvas) AllocSubChunk(zOrder int32, prims []scene.Primitive) scene.Chun
 	if c == nil || c.surf == nil || c.surf.sc == nil {
 		return 0
 	}
-	p := c.prepareSubPrims(prims)
-	id := c.surf.sc.AllocChunk(c.layer, zOrder, p)
+	id := c.surf.sc.AllocChunk(c.layer, zOrder, prims)
 	if id != 0 {
 		c.subChunks = append(c.subChunks, id)
 		c.surf.MarkDirty(content.DirtyPaint)
@@ -343,8 +337,7 @@ func (c *Canvas) UpdateSubChunk(id scene.ChunkID, prims []scene.Primitive) bool 
 	if c == nil || c.surf == nil || c.surf.sc == nil || c.ownsSubChunk(id) < 0 {
 		return false
 	}
-	p := c.prepareSubPrims(prims)
-	if !c.surf.sc.UpdateChunk(id, p) {
+	if !c.surf.sc.UpdateChunk(id, prims) {
 		return false
 	}
 	c.surf.MarkDirty(content.DirtyPaint)
@@ -402,32 +395,4 @@ func (c *Canvas) ownsSubChunk(id scene.ChunkID) int {
 		}
 	}
 	return -1
-}
-
-func (c *Canvas) prepareSubPrims(prims []scene.Primitive) []scene.Primitive {
-	if c.layer == 0 || len(prims) == 0 {
-		return prims
-	}
-	needsStamp := false
-	for i := range prims {
-		if prims[i].LayerID == 0 {
-			needsStamp = true
-			break
-		}
-	}
-	if !needsStamp {
-		return prims
-	}
-	if cap(c.subBuf) < len(prims) {
-		c.subBuf = make([]scene.Primitive, len(prims))
-	} else {
-		c.subBuf = c.subBuf[:len(prims)]
-	}
-	copy(c.subBuf, prims)
-	for i := range c.subBuf {
-		if c.subBuf[i].LayerID == 0 {
-			c.subBuf[i].LayerID = c.layer
-		}
-	}
-	return c.subBuf
 }

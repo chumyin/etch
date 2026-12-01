@@ -289,3 +289,75 @@ func TestSurfaceDriverFrameSkipAndDeviceLostRecovery(t *testing.T) {
 		t.Fatalf("Resize/SetResidency not forwarded: %+v", second)
 	}
 }
+
+func TestAtlasSyncWithAtlasLockerConcurrentRace(t *testing.T) {
+	pa := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
+	var rw sync.RWMutex
+	res := Resources{MaskAtlas: pa, AtlasLocker: rw.RLocker()}
+	var syncer AtlasSync
+	up := &recordingUploader{}
+
+	pix := make([]byte, 8*8)
+	for i := range pix {
+		pix[i] = 0xAA
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 50 {
+			rw.Lock()
+			if sl, ok := pa.Alloc(8, 8, uint64(i+1)); ok {
+				pa.Put(sl, pix, 8)
+			}
+			rw.Unlock()
+		}
+	}()
+	for range 50 {
+		syncer.Sync(res, up)
+	}
+	<-done
+}
+
+func TestImageCacheUnifiedClockAndAtomicPinned(t *testing.T) {
+	cache := NewImageCache(1024)
+	pix := make([]byte, 15*10*4) // 600 B (> 50% of 1024 B budget)
+	pix[0] = 0x7F
+
+	// Advance frame clock to 10; AllocPinned stamps LastFrame=10 and Pins under one lock.
+	for range 10 {
+		cache.AdvanceFrame()
+	}
+	if cache.Frame() != 10 {
+		t.Fatalf("expected Frame()==10, got %d", cache.Frame())
+	}
+	hp, ok := cache.AllocPinned(15, 10, 60, FormatRGBA8Premul, pix)
+	if !ok || hp.ID == 0 || cache.UsedBytes() != 600 {
+		t.Fatalf("AllocPinned failed: ok=%v h=%+v used=%d", ok, hp, cache.UsedBytes())
+	}
+
+	// Wrong generation must fail; another Pin keeps it alive across one UnpinAndRemove.
+	if cache.UnpinAndRemove(ImageHandle{ID: hp.ID, Generation: hp.Generation + 1}) {
+		t.Fatal("UnpinAndRemove succeeded with wrong generation")
+	}
+	cache.Pin(hp.ID)
+	if !cache.UnpinAndRemove(hp) || !cache.Has(hp.ID, hp.Generation) {
+		t.Fatal("expected entry to remain while extra pin count > 0")
+	}
+	if !cache.UnpinAndRemove(hp) || cache.Has(hp.ID, hp.Generation) {
+		t.Fatal("expected entry to be removed once final pin released")
+	}
+
+	// Unpinned cold entry inserted at frame 10 goes cold after +60 AdvanceFrame calls
+	// and is evicted cleanly under ResidencyTier1B (> 50% budget = 512 B).
+	hu, ok := cache.AllocHandle(15, 10, 60, FormatRGBA8Premul, pix)
+	if !ok {
+		t.Fatal("AllocHandle failed")
+	}
+	for range 60 {
+		cache.AdvanceFrame()
+	}
+	evicted, reclaimed := cache.SetResidency(platform.ResidencyTier1B, 0)
+	if evicted != 1 || reclaimed != 600 || cache.Has(hu.ID, hu.Generation) {
+		t.Fatalf("expected cold entry evicted under Tier1B: evicted=%d reclaimed=%d has=%v", evicted, reclaimed, cache.Has(hu.ID, hu.Generation))
+	}
+}

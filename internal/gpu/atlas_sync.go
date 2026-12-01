@@ -62,6 +62,10 @@ func (s *AtlasSync) ResetKind(kind scene.AtlasKind) {
 
 // Sync synchronizes all configured atlases in res against uploader.
 func (s *AtlasSync) Sync(res Resources, uploader AtlasUploader) SyncStats {
+	if res.AtlasLocker != nil {
+		res.AtlasLocker.Lock()
+		defer res.AtlasLocker.Unlock()
+	}
 	var total SyncStats
 	if res.MaskAtlas != nil {
 		st := s.SyncKind(scene.AtlasMask, res.MaskAtlas, uploader)

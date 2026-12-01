@@ -1089,13 +1089,15 @@ func (r *Renderer) syncTextures(cmd id, plan *scene.FramePlan, res gpu.Resources
 		r.atlasSync.Sync(res, r.store)
 	}
 	r.store.sweepEvictedImages(res.Images)
-	if res.Images != nil {
-		for imgID := range r.store.images {
-			r.store.ensureImage(res.Images, imgID, frame)
-		}
+	if res.Images != nil && plan.Flags&scene.PlanHasImages != 0 {
+		var prevImgID uint16
 		for i := range plan.Batches {
 			if plan.Batches[i].Shader == scene.ShaderImage {
-				r.store.ensureImage(res.Images, uint16(plan.Batches[i].AtlasPage), frame)
+				imgID := uint16(plan.Batches[i].AtlasPage)
+				if imgID != prevImgID {
+					r.store.ensureImage(res.Images, imgID, frame)
+					prevImgID = imgID
+				}
 			}
 		}
 	}

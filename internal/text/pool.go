@@ -132,6 +132,11 @@ func (p *AtlasPool) WithRLock(fn func()) {
 	fn()
 }
 
+// RLocker returns a sync.Locker locking and unlocking p's read lock.
+func (p *AtlasPool) RLocker() sync.Locker {
+	return p.mu.RLocker()
+}
+
 // Reset clears every active page and cached entry in the pool (used for
 // explicit device loss or isolated pool reuse).
 func (p *AtlasPool) Reset() {

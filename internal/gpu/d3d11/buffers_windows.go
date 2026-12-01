@@ -857,7 +857,11 @@ func (s *textureStore) ensureImage(cache *gpu.ImageCache, imageID uint16, curFra
 	if cache == nil || imageID == 0 {
 		return 0
 	}
-	entry, ok := cache.Get(imageID, curFrame)
+	imgFrame := cache.Frame()
+	if imgFrame == 0 {
+		imgFrame = curFrame
+	}
+	entry, ok := cache.Get(imageID, imgFrame)
 	if !ok || entry.Width <= 0 || entry.Height <= 0 || len(entry.Pix) == 0 {
 		return 0
 	}

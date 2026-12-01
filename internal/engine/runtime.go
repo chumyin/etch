@@ -64,12 +64,15 @@ func (r *Runtime) Resources() gpu.Resources {
 	if r == nil {
 		return gpu.Resources{}
 	}
-	var mask, shape, color = r.AtlasPool.Mask, r.AtlasPool.Shape, r.AtlasPool.Color
+	if r.AtlasPool == nil {
+		return gpu.Resources{Images: r.Images}
+	}
 	return gpu.Resources{
-		MaskAtlas:  mask,
-		ShapeAtlas: shape,
-		ColorAtlas: color,
-		Images:     r.Images,
+		MaskAtlas:   r.AtlasPool.Mask,
+		ShapeAtlas:  r.AtlasPool.Shape,
+		ColorAtlas:  r.AtlasPool.Color,
+		Images:      r.Images,
+		AtlasLocker: r.AtlasPool.RLocker(),
 	}
 }
 
@@ -145,9 +148,11 @@ func (r *Runtime) SetResidency(tier platform.ResidencyTier) {
 	if r == nil {
 		return
 	}
-	r.AtlasPool.SetResidency(tier)
+	if r.AtlasPool != nil {
+		r.AtlasPool.SetResidency(tier)
+	}
 	if r.Images != nil {
-		r.Images.SetResidency(tier, r.AtlasPool.Frame())
+		r.Images.SetResidency(tier, r.Images.Frame())
 	}
 	if r.Paths != nil {
 		switch tier {

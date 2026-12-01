@@ -557,15 +557,15 @@ func (r *Renderer) syncPlanImages(plan *scene.FramePlan, res gpu.Resources, fram
 	}
 	r.store.sweepEvictedImages(res.Images)
 	if plan.Flags&scene.PlanHasImages != 0 {
+		var prevImgID uint16
 		for i := range plan.Batches {
 			if plan.Batches[i].Shader == scene.ShaderImage {
-				r.store.prepareImage(uint16(plan.Batches[i].AtlasPage), res.Images, frame)
+				imgID := uint16(plan.Batches[i].AtlasPage)
+				if imgID != prevImgID {
+					r.store.prepareImage(imgID, res.Images, frame)
+					prevImgID = imgID
+				}
 			}
-		}
-	}
-	for idKey, cur := range r.store.images {
-		if cur != nil && !res.Images.Has(idKey, cur.gen) {
-			r.store.prepareImage(idKey, res.Images, frame)
 		}
 	}
 }

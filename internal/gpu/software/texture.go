@@ -390,7 +390,11 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 	if res.Images == nil {
 		return
 	}
-	img, ok := res.Images.Get(p.AuxID, frame)
+	imgFrame := res.Images.Frame()
+	if imgFrame == 0 {
+		imgFrame = frame
+	}
+	img, ok := res.Images.Get(p.AuxID, imgFrame)
 	if !ok || img.Width <= 0 || img.Height <= 0 || len(img.Pix) == 0 {
 		return
 	}

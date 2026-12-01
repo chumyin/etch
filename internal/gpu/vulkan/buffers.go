@@ -1107,7 +1107,11 @@ func (s *vkUploadStore) prepareImage(idKey uint16, cache *gpu.ImageCache, curFra
 	if cache == nil || idKey == 0 {
 		return
 	}
-	ent, ok := cache.Get(idKey, curFrame)
+	imgFrame := cache.Frame()
+	if imgFrame == 0 {
+		imgFrame = curFrame
+	}
+	ent, ok := cache.Get(idKey, imgFrame)
 	if !ok || ent.Width <= 0 || ent.Height <= 0 || len(ent.Pix) == 0 {
 		return
 	}
