@@ -585,13 +585,14 @@ func (d *Device) initPipelineResources() error {
 		return d.vkErr("vkCreateSampler(nearest)", res)
 	}
 
-	// Descriptor set layout 0: 5 storage buffers (prims, layers, params, clips, brushes).
-	ssboBindings := [5]vkDescriptorSetLayoutBinding{
+	// Descriptor set layout 0: 6 storage buffers (prims, layers, params, clips, brushes, gradStops).
+	ssboBindings := [6]vkDescriptorSetLayoutBinding{
 		{Binding: 0, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit},
 		{Binding: 1, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit},
 		{Binding: 2, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
 		{Binding: 3, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
 		{Binding: 4, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
+		{Binding: 5, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
 	}
 	dsl0CI := vkDescriptorSetLayoutCreateInfo{
 		SType:        vkStructureTypeDescriptorSetLayoutCreateInfo,

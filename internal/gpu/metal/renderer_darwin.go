@@ -685,6 +685,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		paramCount: uint32(len(plan.Params)),
 		clipCount:  uint32(len(plan.Clips)),
 		brushCount: uint32(len(plan.Brushes)),
+		stopCount:  uint32(len(plan.GradientStops)),
 	}
 
 	encHasStencil := needStencil
@@ -1152,6 +1153,7 @@ func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
 	cBuf := r.slabs.clips[slotIdx].buf
 	uBuf := r.slabs.params[slotIdx].buf
 	bBuf := r.slabs.brushes[slotIdx].buf
+	sBuf := r.slabs.gradStops[slotIdx].buf
 
 	r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(pBuf), 0, 0)
 	r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(lBuf), 0, 1)
@@ -1163,6 +1165,9 @@ func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
 	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(cBuf), 0, 4)
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(bBuf), 0, 5)
+	if sBuf != 0 {
+		r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(sBuf), 0, 6)
+	}
 	if r.store.whiteTex != 0 {
 		r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.store.whiteTex), 1)
 	}

@@ -20,6 +20,9 @@ func TestGPUStructSizes(t *testing.T) {
 	if got := unsafe.Sizeof(BrushGPU{}); got != 64 {
 		t.Fatalf("sizeof(BrushGPU) = %d, want exact 64", got)
 	}
+	if got := unsafe.Sizeof(GradientStopGPU{}); got != 32 {
+		t.Fatalf("sizeof(GradientStopGPU) = %d, want exact 32", got)
+	}
 	if got := unsafe.Sizeof(ParamEntry{}); got != 32 {
 		t.Fatalf("sizeof(ParamEntry) = %d, want exact 32", got)
 	}
@@ -182,5 +185,49 @@ func TestLayerFIFOAndBrushAndInvertTransform(t *testing.T) {
 	}
 	if _, ok := InvertTransform(Transform2D{0, 0, 0, 0, 1, 1}); ok {
 		t.Fatal("singular matrix inverted unexpectedly")
+	}
+}
+
+func TestBrushTableMultiStopConicStripesAndCompaction(t *testing.T) {
+	bt := NewBrushTable()
+	stops3 := []GradientStopGPU{
+		{Color: [4]float32{0, 0, 1, 1}, Offset: 1.0},
+		{Color: [4]float32{1, 0, 0, 1}, Offset: 0.0},
+		{Color: [4]float32{0, 1, 0, 1}, Offset: 0.5},
+	}
+	bLin, ok := bt.AllocMultiStopLinear(0, 0, 100, 0, BrushSpreadRepeat|BrushFlagInterpOKLab, stops3)
+	if !ok {
+		t.Fatal("AllocMultiStopLinear failed")
+	}
+	if !bt.DrainStopsDirty() || len(bt.Stops()) != 3 {
+		t.Fatalf("unexpected Stops len=%d", len(bt.Stops()))
+	}
+	// Out-of-order input stops must be sorted by Offset.
+	if bt.Stops()[0].Offset != 0.0 || bt.Stops()[1].Offset != 0.5 || bt.Stops()[2].Offset != 1.0 {
+		t.Fatalf("stops not sorted: %+v", bt.Stops())
+	}
+	// In-place SetMultiStop with <= cap reuses existing slot (no growth).
+	br, _ := bt.Get(bLin)
+	if !bt.SetMultiStop(bLin, br, []GradientStopGPU{
+		{Color: [4]float32{1, 1, 0, 1}, Offset: 0},
+		{Color: [4]float32{0, 1, 1, 1}, Offset: 1},
+	}) {
+		t.Fatal("SetMultiStop shrink failed")
+	}
+	if len(bt.Stops()) != 3 {
+		t.Fatalf("expected stop slab reuse without growth, got len=%d", len(bt.Stops()))
+	}
+	bConic, ok := bt.AllocConicGradient(50, 50, 0, 0, BrushFlagInterpLinear, stops3)
+	if !ok || bConic == 0 {
+		t.Fatal("AllocConicGradient failed")
+	}
+	bStripe, ok := bt.AllocStripes(0, 0, 10, 0, 0.4, 0, [4]float32{1, 1, 1, 1}, [4]float32{0, 0, 0, 1})
+	if !ok || bStripe == 0 {
+		t.Fatal("AllocStripes failed")
+	}
+	bt.Free(bLin)
+	gConic, _ := bt.Get(bConic)
+	if gConic.Kind != BrushConicGradient || gConic.Flags&BrushFlagMultiStop == 0 {
+		t.Fatalf("unexpected conic brush: %+v", gConic)
 	}
 }

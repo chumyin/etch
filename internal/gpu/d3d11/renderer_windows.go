@@ -812,6 +812,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		ParamCount: uint32(len(plan.Params)),
 		ClipCount:  uint32(len(plan.Clips)),
 		BrushCount: uint32(len(plan.Brushes)),
+		StopCount:  uint32(len(plan.GradientStops)),
 	}
 	if err := r.slabs.frameCB.update(r.dev, unsafe.Pointer(&r.fu), uint32(unsafe.Sizeof(r.fu))); err != nil {
 		if r.dev.IsLost() {
@@ -1291,6 +1292,8 @@ func (r *Renderer) bindFrameState() {
 		r.slabs.activeBrushesSRV(),
 	}
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 0, 5, uintptr(unsafe.Pointer(&r.psSRVs[0])))
+	r.srvScratch = r.slabs.activeGradStopsSRV()
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 7, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 
 	r.samplers = [2]uintptr{r.dev.samplerLinear, r.dev.samplerPoint}
 	comCall3(ctx, vtblID3D11DeviceContextPSSetSamplers, 0, 2, uintptr(unsafe.Pointer(&r.samplers[0])))

@@ -57,6 +57,7 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		{"scene.LayerGPU", unsafe.Sizeof(scene.LayerGPU{}), 64},
 		{"scene.ClipNodeGPU", unsafe.Sizeof(scene.ClipNodeGPU{}), 64},
 		{"scene.BrushGPU", unsafe.Sizeof(scene.BrushGPU{}), 64},
+		{"scene.GradientStopGPU", unsafe.Sizeof(scene.GradientStopGPU{}), 32},
 		{"scene.ParamEntry", unsafe.Sizeof(scene.ParamEntry{}), 32},
 	}
 	for _, tc := range sizeTests {
@@ -438,8 +439,8 @@ func TestEmbeddedHLSLShaderEntryPoints(t *testing.T) {
 
 	requiredFeatures := []string{
 		"StructuredBuffer<ClipNodeGPU>   clips   : register(t3)",
-		"StructuredBuffer<BrushGPU>      brushes : register(t4)",
-		"Texture2D                       tex0    : register(t5)",
+		"StructuredBuffer<BrushGPU>        brushes       : register(t4)",
+		"Texture2D                         tex0          : register(t5)",
 		"SamplerState                    samp_point : register(s1)",
 		"PRIM_FLAG_SNAP_TEXT",
 		"PRIM_FLAG_GRADIENT",
@@ -635,6 +636,24 @@ func TestHLSLStructABIParity(t *testing.T) {
 		f, ok := brushHLSL.fields[tc.hlslField]
 		if !ok || f.offset != tc.goOffset {
 			t.Errorf("BrushGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
+		}
+	}
+
+	stopHLSL := parseHLSLBlockLayout(t, shaderSource, `struct\s+GradientStopGPU`, false)
+	if stopHLSL.size != unsafe.Sizeof(scene.GradientStopGPU{}) {
+		t.Fatalf("HLSL GradientStopGPU size = %d, Go scene.GradientStopGPU = %d", stopHLSL.size, unsafe.Sizeof(scene.GradientStopGPU{}))
+	}
+	for _, tc := range []struct {
+		hlslField string
+		goOffset  uintptr
+	}{
+		{"color", unsafe.Offsetof(scene.GradientStopGPU{}.Color)},
+		{"offset", unsafe.Offsetof(scene.GradientStopGPU{}.Offset)},
+		{"pad", unsafe.Offsetof(scene.GradientStopGPU{}.Pad)},
+	} {
+		f, ok := stopHLSL.fields[tc.hlslField]
+		if !ok || f.offset != tc.goOffset {
+			t.Errorf("GradientStopGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
 		}
 	}
 

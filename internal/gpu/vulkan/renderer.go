@@ -842,6 +842,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		paramCount: uint32(len(plan.Params)),
 		clipCount:  uint32(len(plan.Clips)),
 		brushCount: uint32(len(plan.Brushes)),
+		stopCount:  uint32(len(plan.GradientStops)),
 	}
 
 	var stencilVW vkImageView

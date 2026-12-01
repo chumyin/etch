@@ -40,6 +40,12 @@ struct BrushGPU {
     vec2  stops;
 };
 
+struct GradientStopGPU {
+    vec4  color;
+    float offset;
+    float pad0, pad1, pad2;
+};
+
 struct FrameUniforms {
     float viewport_w;
     float viewport_h;
@@ -99,6 +105,19 @@ const uint CLIP_SCISSOR     = 1u;
 const uint CLIP_ROUNDED_SDF = 2u;
 const uint CLIP_STENCIL     = 3u;
 const uint CLIP_A8_MASK     = 4u;
+
+const uint BRUSH_SOLID              = 0u;
+const uint BRUSH_LINEAR_GRADIENT    = 1u;
+const uint BRUSH_RADIAL_GRADIENT    = 2u;
+const uint BRUSH_CONIC_GRADIENT     = 3u;
+const uint BRUSH_STRIPES            = 4u;
+
+const uint BRUSH_SPREAD_MASK        = 0x3u;
+const uint BRUSH_SPREAD_REPEAT      = 1u;
+const uint BRUSH_SPREAD_REFLECT     = 2u;
+const uint BRUSH_FLAG_INTERP_OKLAB  = 1u << 2;
+const uint BRUSH_FLAG_INTERP_LINEAR = 1u << 3;
+const uint BRUSH_FLAG_MULTI_STOP    = 1u << 4;
 
 uint prim_kind(PrimitiveGPU p)           { return p.header.x & 0xFFu; }
 uint prim_flags(PrimitiveGPU p)          { return (p.header.x >> 16u) & 0xFFFFu; }

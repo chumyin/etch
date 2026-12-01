@@ -24,8 +24,9 @@ var (
 	primStrideBytes  = uint64(unsafe.Sizeof(scene.Primitive{}))   // 64 B
 	layerStrideBytes = uint64(unsafe.Sizeof(scene.LayerGPU{}))    // 64 B
 	clipStrideBytes  = uint64(unsafe.Sizeof(scene.ClipNodeGPU{})) // 64 B
-	paramStrideBytes = uint64(unsafe.Sizeof(scene.ParamEntry{}))  // 32 B
-	brushStrideBytes = uint64(unsafe.Sizeof(scene.BrushGPU{}))    // 64 B
+	paramStrideBytes = uint64(unsafe.Sizeof(scene.ParamEntry{}))     // 32 B
+	brushStrideBytes = uint64(unsafe.Sizeof(scene.BrushGPU{}))       // 64 B
+	stopStrideBytes  = uint64(unsafe.Sizeof(scene.GradientStopGPU{})) // 32 B
 )
 
 type umaBuffer struct {
@@ -105,8 +106,9 @@ type umaSlabRing struct {
 	prims   [maxInFlight]umaBuffer
 	layers  [maxInFlight]umaBuffer
 	clips   [maxInFlight]umaBuffer
-	params  [maxInFlight]umaBuffer
-	brushes [maxInFlight]umaBuffer
+	params    [maxInFlight]umaBuffer
+	brushes   [maxInFlight]umaBuffer
+	gradStops [maxInFlight]umaBuffer
 
 	slotSynced       [maxInFlight]bool
 	slotFullPrim     [maxInFlight]bool
@@ -114,6 +116,7 @@ type umaSlabRing struct {
 	slotClipsDirty   [maxInFlight]bool
 	slotFullParam    [maxInFlight]bool
 	slotFullBrush    [maxInFlight]bool
+	slotStopsDirty   [maxInFlight]bool
 	slotLayerCount   [maxInFlight]int
 	primDirtyScratch [maxInFlight][maxTrackedDirtySpans]scene.SlabRange
 	primDirty        [maxInFlight][]scene.SlabRange
@@ -134,6 +137,7 @@ func newUMASlabRing(mtlDev id) umaSlabRing {
 		r.clips[i].writeCombined = true
 		r.params[i].writeCombined = true
 		r.brushes[i].writeCombined = true
+		r.gradStops[i].writeCombined = true
 		r.primDirty[i] = r.primDirtyScratch[i][:0]
 		r.layerDirty[i] = r.layerDirtyBuf[i][:0]
 		r.paramDirty[i] = r.paramDirtyBuf[i][:0]
@@ -149,6 +153,7 @@ func (r *umaSlabRing) destroy() {
 		r.clips[i].destroy()
 		r.params[i].destroy()
 		r.brushes[i].destroy()
+		r.gradStops[i].destroy()
 	}
 }
 
@@ -160,6 +165,7 @@ func (r *umaSlabRing) invalidateAll() {
 		r.slotClipsDirty[i] = true
 		r.slotFullParam[i] = true
 		r.slotFullBrush[i] = true
+		r.slotStopsDirty[i] = true
 		r.slotLayerCount[i] = 0
 	}
 }
@@ -242,6 +248,10 @@ func (r *umaSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 		} else {
 			r.brushDirty[i] = queueParamRanges(r.brushDirty[i], &r.slotFullBrush[i], plan.BrushDirty)
 		}
+
+		if plan.StopsDirty || !r.slotSynced[i] {
+			r.slotStopsDirty[i] = true
+		}
 	}
 
 	// Flush accumulated updates for the active ring slot.
@@ -285,6 +295,15 @@ func (r *umaSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 	flushParamTable(&r.brushes[slotIdx], r.mtlDev, plan.Brushes, brushStrideBytes, r.brushDirty[slotIdx], r.slotFullBrush[slotIdx])
 	r.brushDirty[slotIdx] = r.brushDirty[slotIdx][:0]
 	r.slotFullBrush[slotIdx] = false
+
+	stopsNeed := uint64(len(plan.GradientStops)) * stopStrideBytes
+	if r.gradStops[slotIdx].ensure(r.mtlDev, stopsNeed) || r.slotStopsDirty[slotIdx] {
+		if len(plan.GradientStops) > 0 && r.gradStops[slotIdx].ptr != nil {
+			dst := unsafe.Slice((*scene.GradientStopGPU)(r.gradStops[slotIdx].ptr), len(plan.GradientStops))
+			copy(dst, plan.GradientStops)
+		}
+	}
+	r.slotStopsDirty[slotIdx] = false
 
 	r.slotSynced[slotIdx] = true
 }

@@ -345,3 +345,89 @@ func TestCrossBackendParityDecoration(t *testing.T) {
 	check("metal", "software", mtlPix, swPix)
 	check("vulkan", "software", vkPix, swPix)
 }
+
+func TestCrossBackendParityL05bGradients(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("cross-backend Metal+Vulkan+Software parity requires darwin")
+	}
+	vp := image.Rect(0, 0, 192, 128)
+	sc := scene.NewScene(nil)
+
+	bLinOKLab, _ := sc.Brushes().AllocMultiStopLinear(10.17, 10.23, 48.3, 47.9, scene.BrushSpreadRepeat|scene.BrushFlagInterpOKLab, []scene.GradientStopGPU{
+		{Color: [4]float32{0.95, 0.15, 0.15, 1}, Offset: 0.0},
+		{Color: [4]float32{0.15, 0.85, 0.35, 1}, Offset: 0.5},
+		{Color: [4]float32{0.15, 0.35, 0.95, 1}, Offset: 1.0},
+	})
+	bRadReflect, _ := sc.Brushes().AllocMultiStopRadial(140, 34, 4, 20, scene.BrushSpreadReflect|scene.BrushFlagInterpLinear, []scene.GradientStopGPU{
+		{Color: [4]float32{1.0, 0.9, 0.2, 1}, Offset: 0.0},
+		{Color: [4]float32{0.9, 0.2, 0.7, 1}, Offset: 0.6},
+		{Color: [4]float32{0.1, 0.1, 0.4, 1}, Offset: 1.0},
+	})
+	bConic, _ := sc.Brushes().AllocConicGradient(48.13, 94.17, 0.25, 0, scene.BrushFlagInterpOKLab, []scene.GradientStopGPU{
+		{Color: [4]float32{1, 0.2, 0.2, 1}, Offset: 0.0},
+		{Color: [4]float32{0.2, 1, 0.4, 1}, Offset: 0.33},
+		{Color: [4]float32{0.2, 0.4, 1, 1}, Offset: 0.66},
+		{Color: [4]float32{1, 0.2, 0.2, 1}, Offset: 1.0},
+	})
+	bStripes, _ := sc.Brushes().AllocStripes(100.13, 68.17, 112.4, 80.3, 0.5, 0, [4]float32{0.92, 0.94, 0.98, 1}, [4]float32{0.15, 0.25, 0.45, 1})
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 192, 128, [4]float32{}, 0, scene.PackRGBA8(16, 18, 24, 255)),
+		scene.GradientRectPrimitive(0, 8, 8, 84, 50, [4]float32{6, 6, 6, 6}, 0, bLinOKLab, 0),
+		scene.GradientRectPrimitive(0, 100, 8, 84, 50, [4]float32{8, 8, 8, 8}, 0, bRadReflect, 0),
+		scene.GradientRectPrimitive(0, 8, 66, 84, 54, [4]float32{24, 24, 24, 24}, 0, bConic, 0),
+		scene.GradientRectPrimitive(0, 100, 66, 84, 54, [4]float32{6, 6, 6, 6}, 0, bStripes, 0),
+	})
+	plan := sc.Compile(vp, 1, 0)
+
+	renderOffscreen := func(pref string) []byte {
+		t.Helper()
+		r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
+		if err != nil {
+			t.Fatalf("OpenOffscreen(%q): %v", pref, err)
+		}
+		defer r.Destroy()
+		if _, err := r.Render(plan, gpu.Resources{}); err != nil {
+			t.Fatalf("Render(%q): %v", pref, err)
+		}
+		rr := r.(gpu.ReadbackRenderer)
+		buf := make([]byte, vp.Dx()*vp.Dy()*4)
+		stride, w, h, ok := rr.Readback(buf)
+		if !ok || w != vp.Dx() || h != vp.Dy() {
+			t.Fatalf("Readback(%q) failed", pref)
+		}
+		out := make([]byte, w*h*4)
+		for y := range h {
+			copy(out[y*w*4:(y+1)*w*4], buf[y*stride:y*stride+w*4])
+		}
+		return out
+	}
+
+	swPix := renderOffscreen("software")
+	mtlPix := renderOffscreen("metal")
+	vkPix := renderOffscreen("vulkan")
+
+	check := func(aName, bName string, a, b []byte) {
+		t.Helper()
+		var maxD, maxIdx int
+		for i := range a {
+			d := int(a[i]) - int(b[i])
+			if d < 0 {
+				d = -d
+			}
+			if d > maxD {
+				maxD = d
+				maxIdx = i
+			}
+		}
+		if maxD > 2 {
+			px := maxIdx / 4
+			t.Fatalf("%s vs %s gradients parity exceeded <= 2/255: maxDelta=%d at (%d,%d) %s=%v %s=%v",
+				aName, bName, maxD, px%vp.Dx(), px/vp.Dx(), aName, a[px*4:px*4+4], bName, b[px*4:px*4+4])
+		}
+		t.Logf("%s vs %s L0.5b gradients maxDelta=%d/255", aName, bName, maxD)
+	}
+	check("metal", "vulkan", mtlPix, vkPix)
+	check("metal", "software", mtlPix, swPix)
+	check("vulkan", "software", vkPix, swPix)
+}

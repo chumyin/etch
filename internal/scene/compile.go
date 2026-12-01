@@ -64,12 +64,14 @@ type FramePlan struct {
 	Clips            []ClipNodeGPU
 	Params           []ParamEntry
 	Brushes          []BrushGPU
+	GradientStops    []GradientStopGPU
 	SlabDirty        []SlabRange
 	ParamDirty       []ParamRange
 	BrushDirty       []ParamRange
 	LayerDirty       []ParamRange
 	LayersDirty      bool
 	ClipsDirty       bool
+	StopsDirty       bool
 	SlabReallocated  bool
 	Batches          []DrawBatch
 	CompositorLayers []platform.CompositorLayer
@@ -109,6 +111,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.plan.LayerDirty = nil
 		s.plan.LayersDirty = false
 		s.plan.ClipsDirty = false
+		s.plan.StopsDirty = false
 		s.plan.SlabReallocated = false
 		s.plan.DamageRects = damageRects
 		s.plan.DamageUnion = damageUnion
@@ -184,6 +187,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	slabDirty := s.slab.DrainDirtyRanges()
 	paramDirty := s.params.DrainDirtyRanges()
 	brushDirty := s.brushes.DrainDirtyRanges()
+	stopsDirty := !s.hasCompiled || s.brushes.DrainStopsDirty()
 	s.slab.ClearDirty()
 	s.layers.ClearDirty()
 
@@ -237,12 +241,14 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		Clips:            s.clips,
 		Params:           s.params.Entries(),
 		Brushes:          s.brushes.Entries(),
+		GradientStops:    s.brushes.Stops(),
 		SlabDirty:        slabDirty,
 		ParamDirty:       paramDirty,
 		BrushDirty:       brushDirty,
 		LayerDirty:       layerDirtySpans,
 		LayersDirty:      layersDirty,
 		ClipsDirty:       clipsDirty,
+		StopsDirty:       stopsDirty,
 		SlabReallocated:  slabReallocated,
 		Batches:          s.batches,
 		CompositorLayers: s.compLayers,

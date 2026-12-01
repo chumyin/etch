@@ -36,13 +36,19 @@ struct ClipNodeGPU {
 };
 
 struct BrushGPU {
-    uint32_t kind;            // 0=solid, 1=linear gradient, 2=radial gradient
+    uint32_t kind;            // 0=solid, 1=linear, 2=radial, 3=conic, 4=stripes
     uint32_t flags;
-    float2   p0;              // start point (linear) or center (radial) in layer DIPs
-    float2   p1;              // end point (linear) or (innerR, outerR) for radial in DIPs
+    float2   p0;              // start point (linear/stripes) or center (radial/conic) in layer DIPs
+    float2   p1;              // end point (linear/stripes), (innerR,outerR) radial, or (startRad,sweepRad) conic
     float    color0[4];       // premultiplied start RGBA (4-byte aligned to match Go HostLayout)
     float    color1[4];       // premultiplied end RGBA (4-byte aligned to match Go HostLayout)
     float2   stops;           // normalized stop offsets [t0, t1], defaulting [0, 1]
+};
+
+struct GradientStopGPU {
+    float4   color;
+    float    offset;
+    float    pad[3];
 };
 
 struct ParamEntryGPU {
@@ -90,6 +96,7 @@ static_assert(sizeof(PrimitiveGPU) == 64, "PrimitiveGPU must be 64 bytes");
 static_assert(sizeof(LayerGPU) == 64, "LayerGPU must be 64 bytes");
 static_assert(sizeof(ClipNodeGPU) == 64, "ClipNodeGPU must be 64 bytes");
 static_assert(sizeof(BrushGPU) == 64, "BrushGPU must be 64 bytes");
+static_assert(sizeof(GradientStopGPU) == 32, "GradientStopGPU must be 32 bytes");
 static_assert(sizeof(ParamEntryGPU) == 32, "ParamEntryGPU must be 32 bytes");
 static_assert(__builtin_offsetof(ClipNodeGPU, bounds) == 24, "ClipNodeGPU.bounds offset must match Go");
 static_assert(__builtin_offsetof(ClipNodeGPU, parent_index) == 56, "ClipNodeGPU.parent_index offset must match Go");
@@ -125,6 +132,15 @@ constant uint16_t CLIP_NODE_NONE            = 0xFFFFu;
 
 constant uint32_t BRUSH_LINEAR_GRADIENT     = 1u;
 constant uint32_t BRUSH_RADIAL_GRADIENT     = 2u;
+constant uint32_t BRUSH_CONIC_GRADIENT      = 3u;
+constant uint32_t BRUSH_STRIPES             = 4u;
+
+constant uint32_t BRUSH_SPREAD_MASK         = 0x3u;
+constant uint32_t BRUSH_SPREAD_REPEAT       = 1u;
+constant uint32_t BRUSH_SPREAD_REFLECT      = 2u;
+constant uint32_t BRUSH_FLAG_INTERP_OKLAB   = 1u << 2;
+constant uint32_t BRUSH_FLAG_INTERP_LINEAR  = 1u << 3;
+constant uint32_t BRUSH_FLAG_MULTI_STOP     = 1u << 4;
 
 struct QuadOut {
     float4 position [[position]];
@@ -426,46 +442,170 @@ vertex QuadOut vs_sdf(
     return emit_quad(vid, iid, prims, layers, u, expand_px);
 }
 
+inline float srgb_to_linear_c(float c) {
+    c = clamp(c, 0.0f, 1.0f);
+    return (c <= 0.04045f) ? (c * (1.0f / 12.92f)) : pow((c + 0.055f) * (1.0f / 1.055f), 2.4f);
+}
+
+inline float linear_to_srgb_c(float c) {
+    c = clamp(c, 0.0f, 1.0f);
+    return (c <= 0.0031308f) ? (c * 12.92f) : (1.055f * pow(c, 1.0f / 2.4f) - 0.055f);
+}
+
+inline float signed_cbrt(float x) {
+    return (x == 0.0f) ? 0.0f : (sign(x) * pow(fabs(x), 1.0f / 3.0f));
+}
+
+inline float3 linear_srgb_to_oklab(float3 c) {
+    float l = 0.4122214708f * c.r + 0.5363325363f * c.g + 0.0514459929f * c.b;
+    float m = 0.2119034982f * c.r + 0.6806995451f * c.g + 0.1073969566f * c.b;
+    float s = 0.0883024619f * c.r + 0.2817188376f * c.g + 0.6299787005f * c.b;
+    float l_ = signed_cbrt(l);
+    float m_ = signed_cbrt(m);
+    float s_ = signed_cbrt(s);
+    return float3(
+        0.2104542553f * l_ + 0.7936177850f * m_ - 0.0040720468f * s_,
+        1.9779984951f * l_ - 2.4285922050f * m_ + 0.4505937099f * s_,
+        0.0259040371f * l_ + 0.7827717662f * m_ - 0.8086757660f * s_
+    );
+}
+
+inline float3 oklab_to_linear_srgb(float3 lab) {
+    float l_ = lab.x + 0.3963377774f * lab.y + 0.2158037573f * lab.z;
+    float m_ = lab.x - 0.1055613458f * lab.y - 0.0638541728f * lab.z;
+    float s_ = lab.x - 0.0894841775f * lab.y - 1.2914855480f * lab.z;
+    float l = l_ * l_ * l_;
+    float m = m_ * m_ * m_;
+    float s = s_ * s_ * s_;
+    return float3(
+        +4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s,
+        -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s,
+        -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s
+    );
+}
+
+inline float4 mix_gradient_colors(float4 c0, float4 c1, float frac, uint32_t flags) {
+    if ((flags & (BRUSH_FLAG_INTERP_OKLAB | BRUSH_FLAG_INTERP_LINEAR)) == 0u) {
+        return mix(c0, c1, frac);
+    }
+    float3 s0 = (c0.a > 1e-6f) ? (c0.rgb / c0.a) : float3(0.0f);
+    float3 s1 = (c1.a > 1e-6f) ? (c1.rgb / c1.a) : float3(0.0f);
+    float3 lin0 = float3(srgb_to_linear_c(s0.r), srgb_to_linear_c(s0.g), srgb_to_linear_c(s0.b));
+    float3 lin1 = float3(srgb_to_linear_c(s1.r), srgb_to_linear_c(s1.g), srgb_to_linear_c(s1.b));
+    float3 lin;
+    if ((flags & BRUSH_FLAG_INTERP_OKLAB) != 0u) {
+        float3 lab0 = linear_srgb_to_oklab(lin0);
+        float3 lab1 = linear_srgb_to_oklab(lin1);
+        lin = oklab_to_linear_srgb(mix(lab0, lab1, frac));
+    } else {
+        lin = mix(lin0, lin1, frac);
+    }
+    float3 srgb = float3(linear_to_srgb_c(lin.r), linear_to_srgb_c(lin.g), linear_to_srgb_c(lin.b));
+    float a = mix(c0.a, c1.a, frac);
+    return float4(srgb * a, a);
+}
+
+inline float apply_spread(float u, uint32_t flags) {
+    uint32_t sp = flags & BRUSH_SPREAD_MASK;
+    if (sp == BRUSH_SPREAD_REPEAT) {
+        return u - floor(u);
+    }
+    if (sp == BRUSH_SPREAD_REFLECT) {
+        float m = u - 2.0f * floor(u * 0.5f);
+        return 1.0f - fabs(m - 1.0f);
+    }
+    return clamp(u, 0.0f, 1.0f);
+}
+
+inline float4 eval_brush(
+    device const BrushGPU &b,
+    device const GradientStopGPU *grad_stops,
+    uint32_t stop_count,
+    float2 local_dip
+) {
+    float4 c0 = float4(b.color0[0], b.color0[1], b.color0[2], b.color0[3]);
+    float raw_t = 0.0f;
+    if (b.kind == BRUSH_LINEAR_GRADIENT || b.kind == BRUSH_STRIPES) {
+        float2 dir = b.p1 - b.p0;
+        float len_sq = max(dot(dir, dir), 1e-8f);
+        raw_t = dot(local_dip - b.p0, dir) / len_sq;
+    } else if (b.kind == BRUSH_RADIAL_GRADIENT) {
+        float dist_dip = length(local_dip - b.p0);
+        float inner_r = b.p1.x;
+        float outer_r = b.p1.y;
+        float span_r = outer_r - inner_r;
+        raw_t = (abs(span_r) > 1e-6f)
+            ? ((dist_dip - inner_r) / span_r)
+            : ((dist_dip >= outer_r) ? 1.0f : 0.0f);
+    } else if (b.kind == BRUSH_CONIC_GRADIENT) {
+        float2 d = local_dip - b.p0;
+        float a = (fabs(d.x) >= 1e-6f || fabs(d.y) >= 1e-6f) ? atan2(d.y, d.x) : 0.0f;
+        a -= b.p1.x;
+        const float two_pi = 6.28318530718f;
+        a = a - two_pi * floor(a / two_pi);
+        float sweep = (b.p1.y > 1e-6f) ? b.p1.y : two_pi;
+        raw_t = a / sweep;
+    } else {
+        return c0;
+    }
+
+    float u = raw_t;
+    if (b.kind != BRUSH_STRIPES) {
+        float t0 = b.stops.x;
+        float t1 = b.stops.y;
+        if (t0 == 0.0f && t1 == 0.0f) {
+            t1 = 1.0f;
+        }
+        u = (abs(t1 - t0) > 1e-6f)
+            ? ((raw_t - t0) / (t1 - t0))
+            : ((raw_t >= t1) ? 1.0f : 0.0f);
+    }
+    float t = apply_spread(u, b.flags);
+
+    if ((b.flags & BRUSH_FLAG_MULTI_STOP) != 0u) {
+        uint off = (b.flags >> 8u) & 0xFFFFu;
+        uint cnt = (b.flags >> 24u) & 0xFFu;
+        if (cnt >= 2u && off + cnt <= stop_count) {
+            if (t <= grad_stops[off].offset) {
+                return grad_stops[off].color;
+            }
+            for (uint k = 1u; k < cnt; k++) {
+                float cur_off = grad_stops[off + k].offset;
+                if (t <= cur_off) {
+                    float prev_off = grad_stops[off + k - 1u].offset;
+                    float span = cur_off - prev_off;
+                    float f = (span > 1e-6f) ? clamp((t - prev_off) / span, 0.0f, 1.0f) : 1.0f;
+                    return mix_gradient_colors(grad_stops[off + k - 1u].color, grad_stops[off + k].color, f, b.flags);
+                }
+            }
+            return grad_stops[off + cnt - 1u].color;
+        }
+    }
+
+    float4 c1 = float4(b.color1[0], b.color1[1], b.color1[2], b.color1[3]);
+    if (b.kind == BRUSH_STRIPES) {
+        float duty = b.stops.x;
+        if (duty <= 0.0f || duty >= 1.0f) {
+            duty = 0.5f;
+        }
+        return (t < duty) ? c0 : c1;
+    }
+    return mix_gradient_colors(c0, c1, t, b.flags);
+}
+
 inline float4 resolve_brush_or_color(
     device const PrimitiveGPU &p,
     device const ParamEntryGPU *params,
     uint32_t param_count,
     device const BrushGPU *brushes,
     uint32_t brush_count,
+    device const GradientStopGPU *grad_stops,
+    uint32_t stop_count,
     float2 local_dip,
     float2 frag_px
 ) {
     if ((p.flags & PRIM_FLAG_GRADIENT) != 0u && p.aux_id > 0u && uint(p.aux_id) < brush_count) {
-        device const BrushGPU &b = brushes[p.aux_id];
-        float4 c0 = float4(b.color0[0], b.color0[1], b.color0[2], b.color0[3]);
-        if (b.kind != BRUSH_LINEAR_GRADIENT && b.kind != BRUSH_RADIAL_GRADIENT) {
-            return c0;
-        }
-        float raw_t = 0.0f;
-        if (b.kind == BRUSH_LINEAR_GRADIENT) {
-            float2 dir = b.p1 - b.p0;
-            float len_sq = dot(dir, dir);
-            raw_t = (len_sq > 1e-8f) ? (dot(local_dip - b.p0, dir) / len_sq) : 0.0f;
-        } else {
-            float dist_dip = length(local_dip - b.p0);
-            float inner_r = b.p1.x;
-            float outer_r = b.p1.y;
-            float span_r = outer_r - inner_r;
-            raw_t = (abs(span_r) > 1e-6f)
-                ? ((dist_dip - inner_r) / span_r)
-                : ((dist_dip >= outer_r) ? 1.0f : 0.0f);
-        }
-        float t0 = b.stops.x;
-        float t1 = b.stops.y;
-        if (t0 == 0.0f && t1 == 0.0f) {
-            t0 = 0.0f;
-            t1 = 1.0f;
-        }
-        float t = (abs(t1 - t0) > 1e-6f)
-            ? clamp((raw_t - t0) / (t1 - t0), 0.0f, 1.0f)
-            : ((raw_t >= t0) ? 1.0f : 0.0f);
-        float4 c1 = float4(b.color1[0], b.color1[1], b.color1[2], b.color1[3]);
-        float4 col = mix(c0, c1, t);
+        float4 col = eval_brush(brushes[p.aux_id], grad_stops, stop_count, local_dip);
         float d = ign_dither(frag_px);
         col.rgb = clamp(col.rgb + d, 0.0f, col.a);
         return col;
@@ -481,6 +621,7 @@ fragment float4 fs_sdf(
     constant FrameUniforms &u [[buffer(3)]],
     device const ClipNodeGPU *clips [[buffer(4)]],
     device const BrushGPU *brushes [[buffer(5)]],
+    device const GradientStopGPU *grad_stops [[buffer(6)]],
     texture2d<half> clipMaskTex [[texture(1)]],
     sampler samp [[sampler(0)]]
 ) {
@@ -539,7 +680,7 @@ fragment float4 fs_sdf(
     }
 
     float2 local_dip = in.local_px / max(scale, 1e-6f);
-    float4 fill = resolve_brush_or_color(p, params, u.param_count, brushes, u.brush_count, local_dip, in.position.xy);
+    float4 fill = resolve_brush_or_color(p, params, u.param_count, brushes, u.brush_count, grad_stops, u.stop_count, local_dip, in.position.xy);
     float border_w = p.extra.x * scale;
     if ((p.flags & PRIM_FLAG_HAIRLINE) != 0u && p.extra.x > 0.0f && border_w < 1.0f) {
         border_w = 1.0f;

@@ -252,7 +252,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			}
 			switch p.Kind {
 			case scene.PrimRect:
-				r.drawRect(p, &pl, plan.Params, plan.Brushes, scale)
+				r.drawRect(p, &pl, plan.Params, plan.Brushes, plan.GradientStops, scale)
 			case scene.PrimShadow:
 				r.drawShadow(p, &pl, plan.Params, scale)
 			case scene.PrimDecoration:

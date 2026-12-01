@@ -1,6 +1,7 @@
 package scene
 
 import (
+	"cmp"
 	"slices"
 	"structs"
 )
@@ -12,7 +13,37 @@ const (
 	BrushSolid BrushKind = iota
 	BrushLinearGradient
 	BrushRadialGradient
+	BrushConicGradient
+	BrushStripes
 )
+
+// Brush spread, color-interpolation, and multi-stop flags packed in BrushGPU.Flags.
+// Bits 8..23 store StopOffset (uint16) and bits 24..31 store StopCount (uint8) when
+// BrushFlagMultiStop is set.
+const (
+	BrushFlagSpreadMask uint32 = 0x3
+	BrushSpreadClamp    uint32 = 0
+	BrushSpreadRepeat   uint32 = 1
+	BrushSpreadReflect  uint32 = 2
+
+	BrushFlagInterpOKLab  uint32 = 1 << 2
+	BrushFlagInterpLinear uint32 = 1 << 3
+	BrushFlagMultiStop    uint32 = 1 << 4
+)
+
+// PackMultiStopBrushFlags packs spread/interp mode bits along with a GradientStops
+// range [offset, offset+count) into BrushGPU.Flags.
+func PackMultiStopBrushFlags(spreadAndInterp uint32, stopOffset uint16, stopCount uint8) uint32 {
+	return (spreadAndInterp & 0x0F) | BrushFlagMultiStop | (uint32(stopOffset) << 8) | (uint32(stopCount) << 24)
+}
+
+// GradientStopGPU is a 32-byte pointer-free GPU stop record stored in FramePlan.GradientStops.
+type GradientStopGPU struct {
+	_      structs.HostLayout
+	Color  [4]float32 // premultiplied RGBA (16 B)
+	Offset float32    // normalized stop position in [0, 1] (4 B)
+	Pad    [3]float32 // 16-byte alignment padding (12 B)
+}
 
 // BrushID indexes a retained BrushTable entry (0 means unset / invalid).
 type BrushID uint16
@@ -20,19 +51,29 @@ type BrushID uint16
 // BrushGPU is a 64-byte pointer-free GPU fill descriptor stored in FramePlan.Brushes.
 type BrushGPU struct {
 	_      structs.HostLayout
-	Kind   BrushKind  // solid, linear, or radial gradient (4 B)
-	Flags  uint32     // gradient spread/dither options (4 B)
-	P0     [2]float32 // start point (linear) or center (radial) in layer DIPs (8 B)
-	P1     [2]float32 // end point (linear) or (innerR, outerR) for radial in DIPs (8 B)
+	Kind   BrushKind  // solid, linear, radial, conic, or stripes (4 B)
+	Flags  uint32     // spread/interp/multi-stop bits + packed stop range (4 B)
+	P0     [2]float32 // start point (linear/stripes) or center (radial/conic) in layer DIPs (8 B)
+	P1     [2]float32 // end point (linear/stripes), (innerR,outerR) radial, or (startRad,sweepRad) conic (8 B)
 	Color0 [4]float32 // premultiplied start RGBA (16 B)
 	Color1 [4]float32 // premultiplied end RGBA (16 B)
-	Stops  [2]float32 // normalized stop offsets [t0, t1], defaulting [0, 1] (8 B)
+	Stops  [2]float32 // normalized stop offsets [t0, t1] or stripe duty cycle (8 B)
 }
 
-// BrushTable holds flat GPU-uploadable gradient/fill descriptors indexed by BrushID.
-// BrushID 0 is reserved as an unset sentinel slot.
+type stopSpan struct {
+	offset uint32
+	count  uint16
+	cap    uint16
+}
+
+// BrushTable holds flat GPU-uploadable gradient/fill descriptors and multi-stop
+// ramps indexed by BrushID. BrushID 0 is reserved as an unset sentinel slot.
 type BrushTable struct {
 	entries    []BrushGPU
+	stopSpans  []stopSpan
+	stops      []GradientStopGPU
+	stopsDirty bool
+	deadStops  int
 	alive      []bool
 	free       []BrushID
 	dirtyBits  []uint64
@@ -46,6 +87,7 @@ type BrushTable struct {
 func NewBrushTable() *BrushTable {
 	return &BrushTable{
 		entries:    make([]BrushGPU, 1, 16),
+		stopSpans:  make([]stopSpan, 1, 16),
 		alive:      make([]bool, 1, 16),
 		dirtyFlags: make([]bool, 1, 16),
 		dirtyBits:  make([]uint64, 1, 4),
@@ -64,6 +106,7 @@ func (t *BrushTable) Alloc(b BrushGPU) (BrushID, bool) {
 		}
 		id = BrushID(len(t.entries))
 		t.entries = append(t.entries, BrushGPU{})
+		t.stopSpans = append(t.stopSpans, stopSpan{})
 		t.alive = append(t.alive, false)
 		t.dirtyFlags = append(t.dirtyFlags, false)
 		if word := int(id) >> 6; word >= len(t.dirtyBits) {
@@ -72,8 +115,155 @@ func (t *BrushTable) Alloc(b BrushGPU) (BrushID, bool) {
 	}
 	t.alive[id] = true
 	t.entries[id] = b
+	t.stopSpans[id] = stopSpan{}
 	t.markDirty(id)
 	return id, true
+}
+
+// AllocMultiStop allocates a BrushID using an explicit multi-stop ramp.
+// When len(stops) <= 2, it folds into inline Color0/Color1/Stops unless > 2 stops are provided.
+func (t *BrushTable) AllocMultiStop(b BrushGPU, stops []GradientStopGPU) (BrushID, bool) {
+	id, ok := t.Alloc(b)
+	if !ok {
+		return 0, false
+	}
+	if !t.SetMultiStop(id, b, stops) {
+		t.Free(id)
+		return 0, false
+	}
+	return id, true
+}
+
+// SetMultiStop replaces id with descriptor b and multi-stop ramp stops, reusing
+// existing stop-slab capacity in place when possible.
+func (t *BrushTable) SetMultiStop(id BrushID, b BrushGPU, stops []GradientStopGPU) bool {
+	if id == 0 || int(id) >= len(t.alive) || !t.alive[id] {
+		return false
+	}
+	n := len(stops)
+	if n > 255 {
+		n = 255
+		stops = stops[:255]
+	}
+	if n == 0 {
+		t.releaseStopSpan(id)
+		b.Flags &^= BrushFlagMultiStop
+		return t.Set(id, b)
+	}
+	if n == 1 {
+		t.releaseStopSpan(id)
+		b.Flags &^= BrushFlagMultiStop
+		b.Color0 = stops[0].Color
+		b.Color1 = stops[0].Color
+		return t.Set(id, b)
+	}
+	b.Color0 = stops[0].Color
+	b.Color1 = stops[n-1].Color
+	curSpan := t.stopSpans[id]
+	var off uint32
+	if n <= int(curSpan.cap) {
+		off = curSpan.offset
+		t.stopSpans[id].count = uint16(n)
+	} else {
+		t.deadStops += int(curSpan.cap)
+		t.stopSpans[id] = stopSpan{}
+		if len(t.stops)+n > 65535 || (t.deadStops > len(t.stops)/2 && len(t.stops) > 64) {
+			t.compactStops()
+		}
+		if len(t.stops)+n > 65535 {
+			return false
+		}
+		off = uint32(len(t.stops))
+		t.stops = append(t.stops, stops...)
+		t.stopSpans[id] = stopSpan{offset: off, count: uint16(n), cap: uint16(n)}
+	}
+	dst := t.stops[off : off+uint32(n)]
+	copy(dst, stops)
+	sortStopsIfNeeded(dst)
+	b.Color0 = dst[0].Color
+	b.Color1 = dst[n-1].Color
+	b.Flags = PackMultiStopBrushFlags(b.Flags, uint16(off), uint8(n))
+	t.entries[id] = b
+	t.stopsDirty = true
+	t.markDirty(id)
+	return true
+}
+
+func sortStopsIfNeeded(dst []GradientStopGPU) {
+	sorted := true
+	for i := 1; i < len(dst); i++ {
+		if dst[i].Offset < dst[i-1].Offset {
+			sorted = false
+			break
+		}
+	}
+	if !sorted {
+		slices.SortStableFunc(dst, func(a, b GradientStopGPU) int {
+			return cmp.Compare(a.Offset, b.Offset)
+		})
+	}
+}
+
+func (t *BrushTable) releaseStopSpan(id BrushID) {
+	sp := t.stopSpans[id]
+	if sp.cap > 0 {
+		t.deadStops += int(sp.cap)
+		t.stopSpans[id] = stopSpan{}
+	}
+}
+
+func (t *BrushTable) compactStops() {
+	w := 0
+	for id := BrushID(1); int(id) < len(t.entries); id++ {
+		if !t.alive[id] {
+			continue
+		}
+		sp := t.stopSpans[id]
+		if sp.count == 0 {
+			continue
+		}
+		if int(sp.offset) != w {
+			copy(t.stops[w:w+int(sp.count)], t.stops[sp.offset:sp.offset+uint32(sp.count)])
+			t.entries[id].Flags = PackMultiStopBrushFlags(t.entries[id].Flags, uint16(w), uint8(sp.count))
+			t.markDirty(id)
+		}
+		t.stopSpans[id] = stopSpan{offset: uint32(w), count: sp.count, cap: sp.count}
+		w += int(sp.count)
+	}
+	t.stops = t.stops[:w]
+	t.deadStops = 0
+	t.stopsDirty = true
+}
+
+// AllocMultiStopLinear allocates a linear multi-stop gradient brush.
+func (t *BrushTable) AllocMultiStopLinear(x0, y0, x1, y1 float32, flags uint32, stops []GradientStopGPU) (BrushID, bool) {
+	return t.AllocMultiStop(BrushGPU{Kind: BrushLinearGradient, Flags: flags, P0: [2]float32{x0, y0}, P1: [2]float32{x1, y1}, Stops: [2]float32{0, 1}}, stops)
+}
+
+// AllocMultiStopRadial allocates a radial multi-stop gradient brush.
+func (t *BrushTable) AllocMultiStopRadial(cx, cy, innerR, outerR float32, flags uint32, stops []GradientStopGPU) (BrushID, bool) {
+	return t.AllocMultiStop(BrushGPU{Kind: BrushRadialGradient, Flags: flags, P0: [2]float32{cx, cy}, P1: [2]float32{innerR, outerR}, Stops: [2]float32{0, 1}}, stops)
+}
+
+// AllocConicGradient allocates an angular conic gradient brush centered at (cx, cy).
+func (t *BrushTable) AllocConicGradient(cx, cy, startAngleRad, sweepAngleRad float32, flags uint32, stops []GradientStopGPU) (BrushID, bool) {
+	return t.AllocMultiStop(BrushGPU{Kind: BrushConicGradient, Flags: flags, P0: [2]float32{cx, cy}, P1: [2]float32{startAngleRad, sweepAngleRad}, Stops: [2]float32{0, 1}}, stops)
+}
+
+// AllocStripes allocates a repeating stripe brush driven by period vector (x0,y0)->(x1,y1).
+func (t *BrushTable) AllocStripes(x0, y0, x1, y1, duty float32, flags uint32, c0, c1 [4]float32) (BrushID, bool) {
+	if flags&BrushFlagSpreadMask == 0 {
+		flags |= BrushSpreadRepeat
+	}
+	return t.Alloc(BrushGPU{
+		Kind:   BrushStripes,
+		Flags:  flags,
+		P0:     [2]float32{x0, y0},
+		P1:     [2]float32{x1, y1},
+		Color0: c0,
+		Color1: c1,
+		Stops:  [2]float32{duty, 1},
+	})
 }
 
 // Free releases id back to the pool and marks the zeroed slot dirty.
@@ -81,6 +271,7 @@ func (t *BrushTable) Free(id BrushID) bool {
 	if id == 0 || int(id) >= len(t.alive) || !t.alive[id] {
 		return false
 	}
+	t.releaseStopSpan(id)
 	t.alive[id] = false
 	t.entries[id] = BrushGPU{}
 	t.free = append(t.free, id)
@@ -93,12 +284,25 @@ func (t *BrushTable) Set(id BrushID, b BrushGPU) bool {
 	if id == 0 || int(id) >= len(t.alive) || !t.alive[id] {
 		return false
 	}
+	if b.Flags&BrushFlagMultiStop == 0 && t.stopSpans[id].cap > 0 {
+		t.releaseStopSpan(id)
+	}
 	if t.entries[id] == b {
 		return true
 	}
 	t.entries[id] = b
 	t.markDirty(id)
 	return true
+}
+
+// Stops returns the flat multi-stop ramp table for GPU upload.
+func (t *BrushTable) Stops() []GradientStopGPU { return t.stops }
+
+// DrainStopsDirty reports whether GradientStops changed since the last compile and clears the flag.
+func (t *BrushTable) DrainStopsDirty() bool {
+	d := t.stopsDirty
+	t.stopsDirty = false
+	return d
 }
 
 // Get reads the BrushGPU entry for id.
