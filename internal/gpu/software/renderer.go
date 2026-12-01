@@ -194,7 +194,6 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	// non-rounded, axis-aligned background PrimRect in the first visible batch.
 	if res.AtlasLocker != nil {
 		res.AtlasLocker.Lock()
-		defer res.AtlasLocker.Unlock()
 	}
 	bgCoverRect := firstOpaqueBackgroundCover(plan, scale, r.width, r.height, res)
 	stride := r.width * 4
@@ -269,6 +268,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		}
 	}
 
+	if res.AtlasLocker != nil {
+		res.AtlasLocker.Unlock()
+	}
 	r.hasRendered = true
 	stats.EncodeNS = time.Since(start).Nanoseconds()
 	return stats, nil

@@ -832,6 +832,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 6, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 		boundClipSRV = wsrv
 	}
+	whiteSRV := boundClipSRV
 	var hasScissor bool
 	var lastScissor D3D11_RECT
 	var stencilRef uint8
@@ -843,6 +844,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		r.clearDirtyRects(&boundInputLayout, &boundVS, &boundPS, &boundBlend, &boundDSS, &hasScissor, &lastScissor)
 	}
 
+	hasA8Clips := res.ShapeAtlas != nil && plan.Flags&scene.PlanHasClipMask != 0
 	for i := 0; i < len(plan.Batches); {
 		batch := plan.Batches[i]
 		if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
@@ -855,7 +857,10 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			continue
 		}
 
-		clipSRV, hasClipMask := r.resolveClipMaskSRV(res.ShapeAtlas != nil, layer, plan.Clips)
+		clipSRV, hasClipMask := whiteSRV, uint32(0)
+		if hasA8Clips {
+			clipSRV, hasClipMask = r.resolveClipMaskSRV(true, layer, plan.Clips)
+		}
 
 		batchClip := fullRect
 		if batch.Clip != scene.ClipNone {

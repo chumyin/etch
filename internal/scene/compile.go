@@ -690,7 +690,7 @@ func classifyLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU
 
 func (s *Scene) chunkHasDirtyParamOrBrush(sl *chunkSlot, dirtyParamMask [2]uint64, hasAnyDirtyParam, hasAnyDirtyBrush bool) bool {
 	paramCandidate := hasAnyDirtyParam && (sl.paramMask[0]&dirtyParamMask[0]|sl.paramMask[1]&dirtyParamMask[1]) != 0
-	brushCandidate := hasAnyDirtyBrush && sl.hasGradient
+	brushCandidate := hasAnyDirtyBrush && sl.hasGradient()
 	if !paramCandidate && !brushCandidate {
 		return false
 	}
@@ -724,17 +724,17 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 
 	for idx := range slots {
 		sl := &slots[idx]
-		if !sl.alive {
+		if !sl.isAlive() {
 			continue
 		}
 		if int(sl.layer) >= nLayers || !layerSlots[sl.layer].alive {
-			if sl.hasPrevBounds {
+			if sl.hasPrevBounds() {
 				s.damage.AddRect(sl.prevWorldBounds, scale)
-				sl.hasPrevBounds = false
+				sl.flags &^= chunkFlagHasPrevBounds
 				sl.prevWorldBounds = platform.RectF{}
 			}
-			if sl.wasVisible {
-				sl.wasVisible = false
+			if sl.wasVisible() {
+				sl.flags &^= chunkFlagWasVisible
 				visibilityChanged = true
 			}
 			continue
@@ -745,11 +745,11 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 		var hasBounds bool
 		var chunkVisible bool
 
-		if !rebuildOrder && !sl.dirty && !s.layerDirty[sl.layer] {
+		if !rebuildOrder && !sl.isDirty() && !s.layerDirty[sl.layer] {
 			// Fast path: reuse cached worldBounds & visibility when neither chunk nor layer changed.
 			worldBounds = sl.prevWorldBounds
-			hasBounds = sl.hasPrevBounds
-			chunkVisible = sl.wasVisible
+			hasBounds = sl.hasPrevBounds()
+			chunkVisible = sl.wasVisible()
 			if hasBounds && s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush) {
 				s.damage.AddRect(worldBounds, scale)
 			}
@@ -768,8 +768,8 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 			chunkVisible = visible && clipOK && sl.count > 0 && (hasBounds || sl.localBounds.W <= 0 || sl.localBounds.H <= 0)
 
 			paramHit := s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush)
-			if sl.dirty || s.layerDirty[sl.layer] || paramHit {
-				if sl.hasPrevBounds {
+			if sl.isDirty() || s.layerDirty[sl.layer] || paramHit {
+				if sl.hasPrevBounds() {
 					s.damage.AddRect(sl.prevWorldBounds, scale)
 				}
 				if hasBounds {
@@ -778,9 +778,17 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 			}
 
 			sl.prevWorldBounds = worldBounds
-			sl.hasPrevBounds = hasBounds
-			if chunkVisible != sl.wasVisible {
-				sl.wasVisible = chunkVisible
+			if hasBounds {
+				sl.flags |= chunkFlagHasPrevBounds
+			} else {
+				sl.flags &^= chunkFlagHasPrevBounds
+			}
+			if chunkVisible != sl.wasVisible() {
+				if chunkVisible {
+					sl.flags |= chunkFlagWasVisible
+				} else {
+					sl.flags &^= chunkFlagWasVisible
+				}
 				visibilityChanged = true
 			}
 		}
@@ -799,7 +807,7 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 		s.chunkOrder = s.chunkOrder[:0]
 		for idx := range slots {
 			sl := &slots[idx]
-			if sl.alive && sl.wasVisible {
+			if sl.isAlive() && sl.wasVisible() {
 				s.chunkOrder = append(s.chunkOrder, uint32(idx))
 			}
 		}
@@ -817,7 +825,7 @@ func (s *Scene) collectBlurRegions(scale float32) {
 	prims := s.slab.prims
 	for _, idx := range s.chunkOrder {
 		sl := &slots[idx]
-		if !sl.hasBlur {
+		if !sl.hasBlur() {
 			continue
 		}
 		layer := s.resolvedLayers[sl.layer]
@@ -943,11 +951,22 @@ func (s *Scene) emitBatches() {
 		if clip != ClipNone && (layer.ClipBounds[2] <= 0 || layer.ClipBounds[3] <= 0) {
 			continue
 		}
-		if sl.hasGradient {
+		if sl.hasGradient() {
 			s.planFlags |= PlanHasGradients
 		}
 		if layer.HasClipChain() {
 			s.planFlags |= PlanHasClipChains
+			if s.planFlags&PlanHasClipMask == 0 {
+				idx := layer.ClipAux
+				for step := 0; step < 8 && idx != ClipNodeNone && int(idx) < len(s.clips); step++ {
+					cn := s.clips[idx]
+					if ClipTier(cn.Tier) == ClipA8Mask {
+						s.planFlags |= PlanHasClipMask
+						break
+					}
+					idx = cn.ParentIndex
+				}
+			}
 		}
 		runStart := sl.start
 		runShader, runKind, runPage := normalizeBatchKey(prims[runStart])

@@ -808,6 +808,27 @@ func TestSceneClipChainsBrushesExactParamsSubtreeAndCompact(t *testing.T) {
 		t.Fatalf("promoted chunk bounds change did not refresh CompositorLayers: %+v", plan.CompositorLayers)
 	}
 
+	// Single-layer ClipA8Mask and clip-chain containing a ClipA8Mask parent must both set PlanHasClipMask.
+	scMask := NewScene(nil)
+	scMask.Layers().Set(0, LayerDesc{Flags: LayerVisible, Opacity: 1, Transform: IdentityTransform()})
+	a8Single, _ := scMask.Layers().Alloc(LayerDesc{
+		Parent: 0, Flags: LayerVisible | LayerClipA8Mask, Opacity: 1,
+		Transform: IdentityTransform(), ClipBounds: platform.RectF{X: 0, Y: 0, W: 64, H: 64}, ClipMaskSlot: 2,
+	})
+	scMask.AllocChunk(a8Single, 0, []Primitive{InlineRectPrimitive(a8Single, 4, 4, 20, 20, [4]float32{}, 0, 0xFFFFFFFF)})
+	if pm := scMask.Compile(vp, 1, 0); pm.Flags&PlanHasClipMask == 0 {
+		t.Fatalf("single-layer ClipA8Mask did not set PlanHasClipMask: flags=%v", pm.Flags)
+	}
+	rotChild, _ := scMask.Layers().Alloc(LayerDesc{
+		Parent: a8Single, Flags: LayerVisible | LayerClipRounded, Opacity: 1,
+		Transform: Transform2D{0, 1, -1, 0, 40, 0}, ClipBounds: platform.RectF{X: 0, Y: 0, W: 32, H: 32},
+	})
+	scMask.AllocChunk(rotChild, 1, []Primitive{InlineRectPrimitive(rotChild, 2, 2, 16, 16, [4]float32{}, 0, 0xFFFFFFFF)})
+	scMask.FreeChunk(scMask.Slab().ChunksForLayer(a8Single, nil)[0])
+	if pc := scMask.Compile(vp, 1, 0); pc.Flags&PlanHasClipMask == 0 || pc.Flags&PlanHasClipChains == 0 {
+		t.Fatalf("clip-chain with ClipA8Mask parent missing flags: %v", pc.Flags)
+	}
+
 	// FreeLayerSubtree removes outer + inner + cGrad cleanly.
 	if freed := sc.FreeLayerSubtree(outer); freed != 2 {
 		t.Fatalf("FreeLayerSubtree(outer) freed %d layers, want 2", freed)

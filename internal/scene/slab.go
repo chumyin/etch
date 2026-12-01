@@ -67,25 +67,61 @@ type SlabStats struct {
 	Version        uint64
 }
 
+type chunkFlags uint8
+
+const (
+	chunkFlagAlive chunkFlags = 1 << iota
+	chunkFlagDirty
+	chunkFlagHasBlur
+	chunkFlagHasGradient
+	chunkFlagHasPrevBounds
+	chunkFlagWasVisible
+)
+
 type chunkSlot struct {
-	gen             uint32
-	start           uint32
-	count           uint32
-	cap             uint32
-	allocSeq        uint64
-	layer           LayerID
-	zOrder          int32
-	alive           bool
-	dirty           bool
-	hasBlur         bool
-	hasGradient     bool
-	hasPrevBounds   bool
-	wasVisible      bool
 	localBounds     platform.RectF
 	prevWorldBounds platform.RectF
 	paramMask       [2]uint64
 	atlasMask       [3]uint64
 	atlasPinEpoch   uint64
+	allocSeq        uint64
+	gen             uint32
+	start           uint32
+	count           uint32
+	cap             uint32
+	zOrder          int32
+	layer           LayerID
+	flags           chunkFlags
+}
+
+func (c *chunkSlot) isAlive() bool         { return c.flags&chunkFlagAlive != 0 }
+func (c *chunkSlot) isDirty() bool         { return c.flags&chunkFlagDirty != 0 }
+func (c *chunkSlot) hasBlur() bool         { return c.flags&chunkFlagHasBlur != 0 }
+func (c *chunkSlot) hasGradient() bool     { return c.flags&chunkFlagHasGradient != 0 }
+func (c *chunkSlot) hasPrevBounds() bool   { return c.flags&chunkFlagHasPrevBounds != 0 }
+func (c *chunkSlot) wasVisible() bool      { return c.flags&chunkFlagWasVisible != 0 }
+
+func packChunkFlags(alive, dirty, hasBlur, hasGradient, hasPrevBounds, wasVisible bool) chunkFlags {
+	var f chunkFlags
+	if alive {
+		f |= chunkFlagAlive
+	}
+	if dirty {
+		f |= chunkFlagDirty
+	}
+	if hasBlur {
+		f |= chunkFlagHasBlur
+	}
+	if hasGradient {
+		f |= chunkFlagHasGradient
+	}
+	if hasPrevBounds {
+		f |= chunkFlagHasPrevBounds
+	}
+	if wasVisible {
+		f |= chunkFlagWasVisible
+	}
+	return f
 }
 
 // Slab manages a contiguous slice of 64-byte Primitives partitioned into
@@ -100,7 +136,7 @@ type Slab struct {
 	dirtyOut     []SlabRange
 	pinner       AtlasPinner
 	genPinner    AtlasGenPinner
-	pagePins     [3][atlas.MaxPages]slabPagePin
+	pagePins     *[3][atlas.MaxPages]slabPagePin
 	pinEpochSeq  uint64
 	explicitRefs map[uint32][]AtlasRef
 
@@ -290,6 +326,9 @@ func (s *Slab) syncChunkAtlasMask(sl *chunkSlot, newMask [3]uint64) {
 	for k := range 3 {
 		actualNew[k] = newMask[k]
 		added := newMask[k] &^ oldMask[k]
+		if added != 0 && s.pagePins == nil {
+			s.pagePins = new([3][atlas.MaxPages]slabPagePin)
+		}
 		for added != 0 {
 			bit := bits.TrailingZeros64(added)
 			added &^= uint64(1) << bit
@@ -320,20 +359,22 @@ func (s *Slab) syncChunkAtlasMask(sl *chunkSlot, newMask [3]uint64) {
 	}
 
 	// Unpin pages no longer referenced by this chunk (ignoring entries superseded by repack).
-	for k := range 3 {
-		removed := oldMask[k] &^ actualNew[k]
-		for removed != 0 {
-			bit := bits.TrailingZeros64(removed)
-			removed &^= uint64(1) << bit
-			pid := atlas.PageID(bit)
-			pp := &s.pagePins[k][pid]
-			if pp.epoch > oldEpoch || pp.refs == 0 {
-				continue
-			}
-			pp.refs--
-			if pp.refs == 0 {
-				s.genPinner.UnpinPage(AtlasKind(k), pid, pp.gen)
-				pp.gen = 0
+	if s.pagePins != nil {
+		for k := range 3 {
+			removed := oldMask[k] &^ actualNew[k]
+			for removed != 0 {
+				bit := bits.TrailingZeros64(removed)
+				removed &^= uint64(1) << bit
+				pid := atlas.PageID(bit)
+				pp := &s.pagePins[k][pid]
+				if pp.epoch > oldEpoch || pp.refs == 0 {
+					continue
+				}
+				pp.refs--
+				if pp.refs == 0 {
+					s.genPinner.UnpinPage(AtlasKind(k), pid, pp.gen)
+					pp.gen = 0
+				}
 			}
 		}
 	}
@@ -389,10 +430,7 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 		allocSeq:    s.allocSeq,
 		layer:       layer,
 		zOrder:      zOrder,
-		alive:       true,
-		dirty:       true,
-		hasBlur:     hasBlur,
-		hasGradient: hasGradient,
+		flags:       packChunkFlags(true, true, hasBlur, hasGradient, false, false),
 		localBounds: bounds,
 		paramMask:   mask,
 	}
@@ -417,7 +455,7 @@ func (s *Slab) slotFor(id ChunkID) *chunkSlot {
 		return nil
 	}
 	sl := &s.slots[idx]
-	if !sl.alive || sl.gen != id.Gen() {
+	if !sl.isAlive() || sl.gen != id.Gen() {
 		return nil
 	}
 	return sl
@@ -443,9 +481,7 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		sl.count = uint32(newCount)
 		sl.localBounds = bounds
 		sl.paramMask = mask
-		sl.hasBlur = hasBlur
-		sl.hasGradient = hasGradient
-		sl.dirty = true
+		sl.flags = packChunkFlags(true, true, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
 		s.syncChunkAtlasMask(sl, atlasMask)
 		if newCount > 0 {
 			s.dirty = append(s.dirty, SlabRange{Start: sl.start, Count: uint32(newCount)})
@@ -461,9 +497,7 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		sl.count = uint32(newCount)
 		sl.localBounds = bounds
 		sl.paramMask = mask
-		sl.hasBlur = hasBlur
-		sl.hasGradient = hasGradient
-		sl.dirty = true
+		sl.flags = packChunkFlags(true, true, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
 		s.syncChunkAtlasMask(sl, atlasMask)
 		s.dirty = append(s.dirty, SlabRange{Start: start, Count: uint32(newCount)})
 	}
@@ -500,15 +534,14 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 		bounds, mask, atlasMask, hasBlur, hasGradient := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
 		sl.localBounds = bounds
 		sl.paramMask = mask
-		sl.hasBlur = hasBlur
-		sl.hasGradient = hasGradient
+		sl.flags = packChunkFlags(true, true, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
 		s.syncChunkAtlasMask(sl, atlasMask)
 	} else if (p.Kind == PrimGlyph || p.Kind == PrimClipMask) &&
 		(p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID) {
 		_, _, atlasMask, _, _ := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
 		s.syncChunkAtlasMask(sl, atlasMask)
 	}
-	sl.dirty = true
+	sl.flags |= chunkFlagDirty
 	s.dirty = append(s.dirty, SlabRange{Start: pos, Count: 1})
 	s.version++
 	return true
@@ -523,7 +556,7 @@ func (s *Slab) Compact() bool {
 	}
 	var liveIndices []int
 	for i := range s.slots {
-		if s.slots[i].alive {
+		if s.slots[i].isAlive() {
 			liveIndices = append(liveIndices, i)
 		}
 	}
@@ -548,7 +581,7 @@ func (s *Slab) Compact() bool {
 		}
 		sl.start = writePos
 		sl.cap = newCap
-		sl.dirty = true
+		sl.flags |= chunkFlagDirty
 		writePos += newCap
 	}
 	if int(writePos) < len(s.prims) {
@@ -570,7 +603,7 @@ func (s *Slab) Compact() bool {
 func (s *Slab) ChunksForLayer(layer LayerID, dst []ChunkID) []ChunkID {
 	for idx := range s.slots {
 		sl := &s.slots[idx]
-		if sl.alive && sl.layer == layer {
+		if sl.isAlive() && sl.layer == layer {
 			dst = append(dst, makeChunkID(uint32(idx), sl.gen))
 		}
 	}
@@ -594,7 +627,7 @@ func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 	}
 	sl.layer = layer
 	sl.zOrder = zOrder
-	sl.dirty = true
+	sl.flags |= chunkFlagDirty
 	s.version++
 	s.orderDirty = true
 	s.batchMetaDirty = true
@@ -660,7 +693,7 @@ func (s *Slab) FreeChunk(id ChunkID) (prevWorldBounds platform.RectF, hadPrev bo
 			delete(s.explicitRefs, slotIdx)
 		}
 	}
-	prevWorldBounds, hadPrev = sl.prevWorldBounds, sl.hasPrevBounds
+	prevWorldBounds, hadPrev = sl.prevWorldBounds, sl.hasPrevBounds()
 	s.freeRange(sl.start, sl.cap)
 	s.livePrims -= int(sl.count)
 	s.liveChunks--
@@ -757,7 +790,7 @@ func (s *Slab) DrainDirtyRanges() []SlabRange {
 // ClearDirty resets per-chunk dirty flags after frame damage has been gathered.
 func (s *Slab) ClearDirty() {
 	for i := range s.slots {
-		s.slots[i].dirty = false
+		s.slots[i].flags &^= chunkFlagDirty
 	}
 	s.orderDirty = false
 	s.batchMetaDirty = false

@@ -873,6 +873,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		hasActiveStencil := false
 		var activeStencilLayer scene.LayerID
 		stencilRefSet := false
+		hasA8Clips := res.ShapeAtlas != nil && plan.Flags&scene.PlanHasClipMask != 0
 
 		for i := 0; i < len(plan.Batches); i++ {
 			batch := &plan.Batches[i]
@@ -884,7 +885,10 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				continue
 			}
 
-			clipDS, hasClipMask := r.resolveClipMaskDS(res.ShapeAtlas != nil, layer, plan.Clips)
+			clipDS, hasClipMask := r.store.whiteTex.descSet, uint32(0)
+			if hasA8Clips {
+				clipDS, hasClipMask = r.resolveClipMaskDS(true, layer, plan.Clips)
+			}
 
 			batchClip := fullRect
 			if batch.Clip != scene.ClipNone {
