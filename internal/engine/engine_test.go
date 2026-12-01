@@ -18,6 +18,7 @@ import (
 	"github.com/ekesti/etch/internal/probe"
 	"github.com/ekesti/etch/internal/scene"
 	"github.com/ekesti/etch/internal/text"
+	"github.com/ekesti/etch/transfer"
 )
 
 func TestSurfaceScopedDirtyAndPacingLifecycle(t *testing.T) {
@@ -1638,5 +1639,108 @@ func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
 	}
 	if primsLayer := h.Surface.Scene().Slab().ChunkPrimitives(tb.chunk); len(primsLayer) == 0 || primsLayer[0].LayerID != layer2 {
 		t.Fatalf("expected chunk primitives updated to layer %v, got %+v", layer2, primsLayer)
+	}
+}
+
+type standaloneInputStub struct {
+	cursor   platform.Cursor
+	textIn   platform.TextInputState
+	tree     *platform.AccessTree
+	deltaCnt int
+}
+
+func (s *standaloneInputStub) SetCursor(c platform.Cursor)                  { s.cursor = c }
+func (s *standaloneInputStub) SetTextInput(t platform.TextInputState)       { s.textIn = t }
+func (s *standaloneInputStub) UpdateAccessibility(t *platform.AccessTree)   { s.tree = t }
+func (s *standaloneInputStub) ApplyAccessibilityDelta(d *platform.AccessDelta) {
+	s.tree = d.Apply(s.tree)
+	s.deltaCnt++
+}
+func (s *standaloneInputStub) StartDataDrag(platform.DragRequest)    {}
+func (s *standaloneInputStub) CancelDataDrag()                        {}
+func (s *standaloneInputStub) SetDropFormats([]transfer.Format)       {}
+func (s *standaloneInputStub) Send(ev platform.SurfaceEvent) platform.EventOutcome {
+	return platform.OutcomeIgnored
+}
+func (s *standaloneInputStub) Clock() time.Duration { return 0 }
+
+func TestSurfaceTargetStandaloneWithoutConnOrWindow(t *testing.T) {
+	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	defer rt.Close()
+
+	acc := NewAccessSync()
+	inp := &standaloneInputStub{}
+	var tb *TextBlock
+	readyCount := 0
+	var lastEnv content.Env
+
+	s := NewSurface(SurfaceOptions{
+		Runtime:          rt,
+		NoResidencyTimer: true,
+		Callbacks: Callbacks{
+			OnBuild: func(surf *Surface, dirty content.DirtyScope) {
+				if dirty&content.DirtyTree != 0 && tb == nil {
+					fg, _ := surf.Scene().Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+					tb = NewTextBlock(surf, TextBlockSpec{
+						FgParam: fg,
+						Params:  text.Params{Text: "Standalone", Style: text.Style{Size: 16}},
+					})
+					tb.SetSelection(0, 4, 4, true)
+					acc.Upsert(platform.AccessNode{ID: 1, Role: platform.RoleTextField, Label: "Standalone", Value: "Standalone"})
+				}
+			},
+			OnCommit: func(surf *Surface, dirty content.DirtyScope) {
+				if tb != nil {
+					tb.Sync()
+					tb.SyncIME(0, 0, platform.TextPurposeNormal, true)
+				}
+			},
+			OnEnvChanged: func(_ *Surface, env content.Env, _ content.EnvMask) {
+				lastEnv = env
+			},
+			OnAccess: func(surf *Surface) {
+				acc.Flush(surf)
+			},
+		},
+	})
+	defer s.Detach()
+
+	s.AttachTarget(SurfaceTarget{
+		Input:         inp,
+		InitialWidth:  160,
+		InitialHeight: 90,
+		InitialScale:  1,
+		InitialEnv:    content.Env{AccessibilityOn: true, Scale: 1},
+		OnReady:       func() { readyCount++ },
+	})
+	if s.Conn() != nil {
+		t.Fatal("expected standalone SurfaceTarget not to synthesize content.Conn")
+	}
+
+	s.MarkDirty(content.DirtyTree | content.DirtyAccess)
+	s.StepFrame(platform.SurfaceEvent{Timestamp: 8 * time.Millisecond})
+	if readyCount != 1 {
+		t.Fatalf("expected OnReady called once on standalone SurfaceTarget, got %d", readyCount)
+	}
+	if !inp.textIn.Active || inp.textIn.Text != "Standalone" {
+		t.Fatalf("expected IME routed through SurfaceTarget.Input, got %+v", inp.textIn)
+	}
+	if inp.deltaCnt == 0 || inp.tree == nil || len(inp.tree.Nodes) != 1 || inp.tree.Nodes[0].Label != "Standalone" {
+		t.Fatalf("expected AccessSync routed through SurfaceTarget.Input, tree=%+v deltaCnt=%d", inp.tree, inp.deltaCnt)
+	}
+
+	// Standalone Resize, SetEnv, and Capture work without Host or Conn.
+	s.Resize(200, 100, 2)
+	if s.Viewport() != image.Rect(0, 0, 400, 200) || s.Scale() != 2 {
+		t.Fatalf("unexpected Resize viewport=%v scale=%v", s.Viewport(), s.Scale())
+	}
+	s.SetEnv(content.Env{Dark: true, Scale: 2, AccessibilityOn: true}, content.EnvDark)
+	if !s.Env().Dark || !lastEnv.Dark {
+		t.Fatalf("expected standalone Env.Dark=true, got env=%+v last=%+v", s.Env(), lastEnv)
+	}
+	s.StepFrame(platform.SurfaceEvent{Timestamp: 16 * time.Millisecond})
+	w, h, pix := s.Capture()
+	if w != 400 || h != 200 || len(pix) != w*h*4 {
+		t.Fatalf("expected standalone Capture 400x200, got %dx%d len=%d", w, h, len(pix))
 	}
 }

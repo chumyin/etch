@@ -568,25 +568,25 @@ func (b *TextBlock) LineAtRune(runeIndex int) int {
 	return l.LineAt(runeIndex)
 }
 
-// SyncIME pushes the caret geometry and selection snapshot to Surface.Conn().Surface.SetTextInput.
+// SyncIME pushes the caret geometry and selection snapshot to Surface.Input().SetTextInput.
 // layerOriginX and layerOriginY specify the block's parent layer origin in surface DIPs.
 func (b *TextBlock) SyncIME(layerOriginX, layerOriginY float64, purpose platform.TextInputPurpose, active bool) {
 	b.SyncIMEWithOptions(layerOriginX, layerOriginY, purpose, active, nil, false)
 }
 
 // SyncIMEWithOptions pushes the caret geometry, selection snapshot, and optional custom
-// TextInputClient / NoInputMethod flag to Surface.Conn().Surface.SetTextInput.
+// TextInputClient / NoInputMethod flag to Surface.Input().SetTextInput.
 // layerOriginX and layerOriginY specify the block's parent layer origin in surface DIPs.
 func (b *TextBlock) SyncIMEWithOptions(layerOriginX, layerOriginY float64, purpose platform.TextInputPurpose, active bool, client platform.TextInputClient, noInputMethod bool) {
 	if b == nil || b.surf == nil {
 		return
 	}
-	c := b.surf.Conn()
-	if c == nil || c.Surface == nil {
+	input := b.surf.Input()
+	if input == nil {
 		return
 	}
 	if !active {
-		c.Surface.SetTextInput(platform.TextInputState{Active: false})
+		input.SetTextInput(platform.TextInputState{Active: false})
 		return
 	}
 	l := b.Layout()
@@ -611,7 +611,7 @@ func (b *TextBlock) SyncIMEWithOptions(layerOriginX, layerOriginY float64, purpo
 	if selS == selE {
 		selS, selE = caretClamped, caretClamped
 	}
-	c.Surface.SetTextInput(platform.TextInputState{
+	input.SetTextInput(platform.TextInputState{
 		Active:  true,
 		Purpose: purpose,
 		Caret: platform.RectF{

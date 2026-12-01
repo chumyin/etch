@@ -49,13 +49,27 @@ type SurfaceOptions struct {
 	NoResidencyTimer bool
 }
 
-// Surface implements content.Content for one OS window, flyout, or harness
-// surface, wiring pacing, Residency, retained Scene, and gpu.SurfaceDriver.
+// SurfaceTarget binds Surface rendering, input, and frame pacing without requiring OS window chrome.
+type SurfaceTarget struct {
+	Host           platform.RenderHost
+	Input          platform.SurfaceInput
+	Post           func(func())
+	OnReady        func()
+	SyncCompositor func([]platform.CompositorLayer) bool
+	InitialEnv     content.Env
+	InitialWidth   float64 // DIPs; used when Host == nil
+	InitialHeight  float64 // DIPs; used when Host == nil
+	InitialScale   float32 // DPI scale; used when Host == nil
+}
+
+// Surface implements content.Content (and standalone SurfaceTarget driving) for
+// an OS window, flyout, offscreen target, or harness surface.
 type Surface struct {
 	rt         *Runtime
 	ownsRT     bool
 	cb         Callbacks
 	conn       atomic.Pointer[content.Conn]
+	target     atomic.Pointer[SurfaceTarget]
 	sc         *scene.Scene
 	driver     *gpu.SurfaceDriver
 	initR      gpu.Renderer
@@ -250,85 +264,72 @@ func (s *Surface) Viewport() image.Rectangle { return s.viewport }
 // Scale returns the current DPI scale factor.
 func (s *Surface) Scale() float32 { return s.scale }
 
-// AttachContent implements content.Content and wires GPU, pacing, and event hooks.
+// Env returns the current Surface environment snapshot.
+func (s *Surface) Env() content.Env {
+	if s == nil {
+		return content.Env{}
+	}
+	return s.env
+}
+
+// Input returns the attached platform.SurfaceInput (from SurfaceTarget or Conn), if any.
+func (s *Surface) Input() platform.SurfaceInput {
+	if s == nil {
+		return nil
+	}
+	if t := s.target.Load(); t != nil && t.Input != nil {
+		return t.Input
+	}
+	if c := s.conn.Load(); c != nil {
+		return c.Surface
+	}
+	return nil
+}
+
+func (s *Surface) host() platform.RenderHost {
+	if s == nil {
+		return nil
+	}
+	if t := s.target.Load(); t != nil && t.Host != nil {
+		return t.Host
+	}
+	if c := s.conn.Load(); c != nil {
+		return c.Host
+	}
+	return nil
+}
+
+func (s *Surface) postFn() func(func()) {
+	if s == nil {
+		return nil
+	}
+	if t := s.target.Load(); t != nil && t.Post != nil {
+		return t.Post
+	}
+	if c := s.conn.Load(); c != nil {
+		return c.Post
+	}
+	return nil
+}
+
+// AttachContent implements content.Content and adapts conn onto AttachTarget.
 func (s *Surface) AttachContent(conn *content.Conn) {
 	if s.detached.Load() {
 		return
 	}
-	if !s.rt.RegisterSurface(s) {
-		s.detached.Store(true)
-		return
-	}
-	s.conn.Store(conn)
-
-	var host platform.RenderHost
+	var target SurfaceTarget
 	if conn != nil {
-		host = conn.Host
-		s.env = conn.Env
-		s.accessOn = conn.Env.AccessibilityOn
-		s.syncTextEnv(conn.Env, content.EnvAll)
-	}
-	refreshPeriod := time.Second / 60
-	if conn != nil && conn.Env.RefreshPeriod > 0 {
-		refreshPeriod = conn.Env.RefreshPeriod
-	}
-	s.pacer = pacing.NewPacer(pacing.Config{
-		RefreshPeriod: refreshPeriod,
-		Uncapped:      pacing.Uncapped,
-	})
-	s.syncGeometryFromHost(host)
-
-	r := s.initR
-	s.initR = nil
-	if r == nil {
-		var err error
-		r, err = backend.OpenWithPreference(host, s.rt.Backend)
-		if err != nil {
-			if host != nil {
-				r = software.NewHostRenderer(host)
-			} else {
-				r = software.NewRenderer(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), maxFloat32(s.scale, 1))
-			}
+		target = SurfaceTarget{
+			Host:           conn.Host,
+			Input:          conn.Surface,
+			Post:           conn.Post,
+			OnReady:        conn.Ready,
+			SyncCompositor: conn.SyncCompositor,
+			InitialEnv:     conn.Env,
 		}
-	}
-	factory := s.factory
-	if factory == nil {
-		pref := s.rt.Backend
-		factory = func(width, height int, scale float32) (gpu.Renderer, error) {
-			next, err := backend.OpenWithPreference(host, pref)
-			if err != nil {
-				return nil, err
-			}
-			_ = next.Resize(width, height, scale)
-			return next, nil
-		}
-	}
-	s.driver = gpu.NewSurfaceDriver(s.sc, s.rt.Resources(), r, factory)
-	s.resizeDriverIfNeeded(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), maxFloat32(s.scale, 1))
-
-	if conn != nil {
 		if pre := content.DirtyScope(s.dirtyBits.Swap(0)); pre != content.DirtyNone {
 			conn.MarkDirty(pre)
 		}
-		s.visible = !conn.Env.Occluded
-		s.focused = conn.Env.Focused
-		if conn.Env.Scale > 0 && s.scale <= 0 {
-			s.scale = float32(conn.Env.Scale)
-		}
-		now := s.nowFn()
-		tier, nextCheck, _ := s.residency.SetHidden(conn.Env.Occluded, now)
-		if t2, nc2, ch2 := s.residency.SetFocused(conn.Env.Focused, now); ch2 || t2 != tier {
-			tier = t2
-			nextCheck = nc2
-		}
-		s.resTier.Store(uint32(tier))
-		if host != nil {
-			host.SetResidency(tier)
-		}
-		s.driver.SetResidency(tier)
-		s.rt.SyncResidency()
-		s.scheduleResidencyTimer(nextCheck)
-
 		conn.Changed = func() {
 			if conn.Dirty() == content.DirtyNone {
 				s.markDirtyOnMain(content.DirtyTree, probe.WakeDirty)
@@ -344,6 +345,167 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 		}
 		conn.Detach = s.Detach
 	}
+	s.conn.Store(conn)
+	s.AttachTarget(target)
+}
+
+// AttachTarget attaches a standalone SurfaceTarget (with optional RenderHost and no window chrome).
+func (s *Surface) AttachTarget(target SurfaceTarget) {
+	if s.detached.Load() {
+		return
+	}
+	if !s.rt.RegisterSurface(s) {
+		s.detached.Store(true)
+		return
+	}
+	tCopy := target
+	s.target.Store(&tCopy)
+	s.env = tCopy.InitialEnv
+	s.accessOn = tCopy.InitialEnv.AccessibilityOn
+	s.syncTextEnv(tCopy.InitialEnv, content.EnvAll)
+
+	refreshPeriod := time.Second / 60
+	if tCopy.InitialEnv.RefreshPeriod > 0 {
+		refreshPeriod = tCopy.InitialEnv.RefreshPeriod
+	}
+	s.pacer = pacing.NewPacer(pacing.Config{
+		RefreshPeriod: refreshPeriod,
+		Uncapped:      pacing.Uncapped,
+	})
+	if tCopy.Host != nil {
+		s.syncGeometryFromHost(tCopy.Host)
+	} else {
+		dw := tCopy.InitialWidth
+		if dw <= 0 {
+			dw = 1
+		}
+		dh := tCopy.InitialHeight
+		if dh <= 0 {
+			dh = 1
+		}
+		ds := float64(tCopy.InitialScale)
+		if ds <= 0 {
+			ds = tCopy.InitialEnv.Scale
+		}
+		if ds <= 0 {
+			ds = 1
+		}
+		s.viewport = image.Rect(0, 0, max(int(math.Round(dw*ds)), 1), max(int(math.Round(dh*ds)), 1))
+		s.scale = float32(ds)
+	}
+
+	r := s.initR
+	s.initR = nil
+	host := tCopy.Host
+	initW, initH, initS := max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), maxFloat32(s.scale, 1)
+	if r == nil {
+		var err error
+		if host != nil {
+			r, err = backend.OpenWithPreference(host, s.rt.Backend)
+		} else {
+			r, err = backend.OpenOffscreen(s.rt.Backend, initW, initH, initS)
+		}
+		if err != nil {
+			if host != nil {
+				r = software.NewHostRenderer(host)
+			} else {
+				r = software.NewRenderer(initW, initH, initS)
+			}
+		}
+	}
+	factory := s.factory
+	if factory == nil {
+		pref := s.rt.Backend
+		factory = func(width, height int, scale float32) (gpu.Renderer, error) {
+			var next gpu.Renderer
+			var err error
+			if host != nil {
+				next, err = backend.OpenWithPreference(host, pref)
+			} else {
+				next, err = backend.OpenOffscreen(pref, width, height, scale)
+			}
+			if err != nil {
+				return nil, err
+			}
+			_ = next.Resize(width, height, scale)
+			return next, nil
+		}
+	}
+	s.driver = gpu.NewSurfaceDriver(s.sc, s.rt.Resources(), r, factory)
+	s.resizeDriverIfNeeded(initW, initH, initS)
+
+	s.visible = !tCopy.InitialEnv.Occluded
+	s.focused = tCopy.InitialEnv.Focused
+	if tCopy.InitialEnv.Scale > 0 && s.scale <= 0 {
+		s.scale = float32(tCopy.InitialEnv.Scale)
+	}
+	now := s.nowFn()
+	tier, nextCheck, _ := s.residency.SetHidden(tCopy.InitialEnv.Occluded, now)
+	if t2, nc2, ch2 := s.residency.SetFocused(tCopy.InitialEnv.Focused, now); ch2 || t2 != tier {
+		tier = t2
+		nextCheck = nc2
+	}
+	s.resTier.Store(uint32(tier))
+	if host != nil {
+		host.SetResidency(tier)
+	}
+	s.driver.SetResidency(tier)
+	s.rt.SyncResidency()
+	s.scheduleResidencyTimer(nextCheck)
+}
+
+// DispatchEvent feeds one SurfaceEvent directly into a Surface without a content.Conn.
+func (s *Surface) DispatchEvent(ev platform.SurfaceEvent) platform.EventOutcome {
+	return s.handleEvent(ev)
+}
+
+// StepFrame executes one frame render directly against the Surface's driver.
+func (s *Surface) StepFrame(ev platform.SurfaceEvent) {
+	ev.Kind = platform.SurfaceFrame
+	s.renderFrame(ev)
+}
+
+// Resize updates a standalone Surface's logical size and DPI scale cleanly.
+func (s *Surface) Resize(widthDIP, heightDIP float64, scale float32) {
+	if s == nil || s.detached.Load() {
+		return
+	}
+	if widthDIP <= 0 {
+		widthDIP = 1
+	}
+	if heightDIP <= 0 {
+		heightDIP = 1
+	}
+	ds := float64(scale)
+	if ds <= 0 {
+		ds = float64(s.scale)
+	}
+	if ds <= 0 {
+		ds = 1
+	}
+	vp := image.Rect(0, 0, max(int(math.Round(widthDIP*ds)), 1), max(int(math.Round(heightDIP*ds)), 1))
+	sc := float32(ds)
+	if vp == s.viewport && sc == s.scale {
+		return
+	}
+	s.viewport = vp
+	s.scale = sc
+	s.resizeDriverIfNeeded(max(vp.Dx(), 1), max(vp.Dy(), 1), maxFloat32(sc, 1))
+	s.coldResumeNext = true
+	s.markDirtyOnMain(content.DirtyLayout, probe.WakeResize)
+}
+
+// SetEnv applies an updated content.Env snapshot directly to a standalone Surface.
+func (s *Surface) SetEnv(env content.Env, mask content.EnvMask) {
+	s.handleEnvChanged(env, mask)
+}
+
+// SetResidency applies an explicit platform.ResidencyTier to a Surface and its driver/runtime.
+func (s *Surface) SetResidency(tier platform.ResidencyTier) {
+	if s == nil || s.detached.Load() {
+		return
+	}
+	s.applyResidency(tier, true)
 }
 
 func (s *Surface) resizeDriverIfNeeded(w, h int, scale float32) bool {
@@ -407,16 +569,11 @@ func (s *Surface) markDirtyWithWake(scope content.DirtyScope, reason probe.WakeR
 	if s == nil || scope == content.DirtyNone || s.detached.Load() {
 		return
 	}
-	c := s.conn.Load()
-	if c != nil {
-		c.MarkDirty(scope)
-	} else {
-		for {
-			old := s.dirtyBits.Load()
-			next := old | uint32(scope)
-			if next == old || s.dirtyBits.CompareAndSwap(old, next) {
-				break
-			}
+	for {
+		old := s.dirtyBits.Load()
+		next := old | uint32(scope)
+		if next == old || s.dirtyBits.CompareAndSwap(old, next) {
+			break
 		}
 	}
 	s.wakeReason.CompareAndSwap(uint32(probe.WakeNone), uint32(reason))
@@ -427,9 +584,15 @@ func (s *Surface) markDirtyWithWake(scope content.DirtyScope, reason probe.WakeR
 		s.requestFrameOnMain(reason)
 		return
 	}
-	if c != nil && c.Post != nil {
+	var postFn func(func())
+	if t := s.target.Load(); t != nil && t.Post != nil {
+		postFn = t.Post
+	} else if c := s.conn.Load(); c != nil && c.Post != nil {
+		postFn = c.Post
+	}
+	if postFn != nil {
 		if !s.framePosted.Swap(true) {
-			c.Post(s.postFrameFn)
+			postFn(s.postFrameFn)
 		}
 		return
 	}
@@ -461,8 +624,13 @@ func (s *Surface) requestFrameOnMain(reason probe.WakeReason) {
 		return
 	}
 	s.wakeReason.CompareAndSwap(uint32(probe.WakeNone), uint32(reason))
-	c := s.conn.Load()
-	if c == nil || c.Host == nil {
+	var host platform.RenderHost
+	if t := s.target.Load(); t != nil {
+		host = t.Host
+	} else if c := s.conn.Load(); c != nil {
+		host = c.Host
+	}
+	if host == nil {
 		s.frameRequested.Store(false)
 		return
 	}
@@ -471,7 +639,7 @@ func (s *Surface) requestFrameOnMain(reason probe.WakeReason) {
 		s.rt.Probe.NoteWakeupReason(reason)
 	}
 	urgency := s.pacer.Request(now)
-	c.Host.RequestFrame(urgency)
+	host.RequestFrame(urgency)
 }
 
 func (s *Surface) probeMask() probe.Mask {
@@ -591,9 +759,6 @@ func (s *Surface) applyVisibility(visible bool, now time.Duration) {
 	}
 	s.visible = visible
 	s.env.Occluded = !visible
-	if c := s.conn.Load(); c != nil {
-		c.Env.Occluded = !visible
-	}
 	tier, nextCheck, changed := s.residency.SetHidden(!visible, now)
 	if changed {
 		s.applyResidency(tier, true)
@@ -616,9 +781,6 @@ func (s *Surface) applyFocus(focused bool, now time.Duration) {
 	}
 	s.focused = focused
 	s.env.Focused = focused
-	if c := s.conn.Load(); c != nil {
-		c.Env.Focused = focused
-	}
 	tier, nextCheck, changed := s.residency.SetFocused(focused, now)
 	if changed {
 		s.applyResidency(tier, true)
@@ -632,9 +794,6 @@ func (s *Surface) applyAccessibility(on bool, wake probe.WakeReason) {
 	}
 	s.accessOn = on
 	s.env.AccessibilityOn = on
-	if c := s.conn.Load(); c != nil {
-		c.Env.AccessibilityOn = on
-	}
 	if on {
 		s.markDirtyOnMain(content.DirtyAccess, wake)
 	}
@@ -651,7 +810,9 @@ func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
 	}
 	if mask&content.EnvScale != 0 && env.Scale > 0 {
 		var host platform.RenderHost
-		if c := s.conn.Load(); c != nil {
+		if t := s.target.Load(); t != nil {
+			host = t.Host
+		} else if c := s.conn.Load(); c != nil {
 			host = c.Host
 		}
 		prevVP, prevScale := s.viewport, s.scale
@@ -768,10 +929,7 @@ func (s *Surface) handleEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 }
 
 func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duration) platform.EventOutcome {
-	var host platform.RenderHost
-	if c := s.conn.Load(); c != nil {
-		host = c.Host
-	}
+	host := s.host()
 	switch ev.Kind {
 	case platform.SurfaceResize:
 		s.syncGeometryFromHost(host)
@@ -817,8 +975,8 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 			res := s.router.HandleEvent(ev, s.hitIndex, planPtr, s.DIPViewport(), s.bindings, s.motion)
 			s.lastHit = res
 			if res.CursorChanged {
-				if c := s.conn.Load(); c != nil && c.Surface != nil {
-					c.Surface.SetCursor(res.Cursor)
+				if inp := s.Input(); inp != nil {
+					inp.SetCursor(res.Cursor)
 				}
 			}
 			if res.HoverChanged || res.PressChanged || res.FocusChanged || res.ScrollHandled {
@@ -854,10 +1012,6 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 
 func (s *Surface) restoreDirty(dirty content.DirtyScope) {
 	if dirty == 0 || s.detached.Load() {
-		return
-	}
-	if c := s.conn.Load(); c != nil {
-		c.MarkDirty(dirty)
 		return
 	}
 	for {
@@ -1159,11 +1313,17 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	}
 
 	if err == nil {
-		if c := s.conn.Load(); c != nil && c.SyncCompositor != nil {
+		var syncComp func([]platform.CompositorLayer) bool
+		if t := s.target.Load(); t != nil && t.SyncCompositor != nil {
+			syncComp = t.SyncCompositor
+		} else if c := s.conn.Load(); c != nil {
+			syncComp = c.SyncCompositor
+		}
+		if syncComp != nil {
 			if plan := s.sc.LastPlan(); plan != nil {
 				layers := plan.CompositorLayers
 				if len(layers) > 0 || s.hadCompLayers {
-					c.SyncCompositor(layers)
+					syncComp(layers)
 					s.hadCompLayers = len(layers) > 0
 				}
 			}
@@ -1177,8 +1337,14 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		}
 	} else if !s.presentedFirst && s.builtOnce {
 		s.presentedFirst = true
-		if c := s.conn.Load(); c != nil && c.Ready != nil {
-			c.Ready()
+		var onReady func()
+		if t := s.target.Load(); t != nil && t.OnReady != nil {
+			onReady = t.OnReady
+		} else if c := s.conn.Load(); c != nil {
+			onReady = c.Ready
+		}
+		if onReady != nil {
+			onReady()
 			if s.detached.Load() {
 				s.inRenderFrame.Store(false)
 				return
@@ -1277,8 +1443,8 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 
 func (s *Surface) applyResidency(tier platform.ResidencyTier, syncRuntime bool) {
 	s.resTier.Store(uint32(tier))
-	if c := s.conn.Load(); c != nil && c.Host != nil {
-		c.Host.SetResidency(tier)
+	if host := s.host(); host != nil {
+		host.SetResidency(tier)
 	}
 	if s.driver != nil {
 		s.driver.SetResidency(tier)
@@ -1299,8 +1465,8 @@ func (s *Surface) onResidencyTimer() {
 	}
 	s.timerActive = false
 	s.timerMu.Unlock()
-	if c := s.conn.Load(); c != nil && c.Post != nil {
-		c.Post(func() {
+	if post := s.postFn(); post != nil {
+		post(func() {
 			s.EvalResidency()
 		})
 	}
@@ -1484,6 +1650,7 @@ func (s *Surface) Detach() {
 	s.coldResumeNext = true
 	s.hasLastMemSample = false
 	s.lastMemSample = probe.MemSample{}
+	s.target.Store(nil)
 	if c := s.conn.Swap(nil); c != nil {
 		c.Changed = nil
 		c.Event = nil

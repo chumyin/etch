@@ -231,8 +231,8 @@ func (a *AccessSync) Flush(s *Surface) bool {
 	if !a.dirty {
 		return false
 	}
-	c := s.conn.Load()
-	if c == nil || c.Surface == nil {
+	input := s.Input()
+	if input == nil {
 		return false
 	}
 	a.dirty = false
@@ -330,11 +330,11 @@ func (a *AccessSync) Flush(s *Surface) bool {
 		return false
 	}
 
-	if ds, ok := c.Surface.(platform.DeltaAccessSurface); ok {
+	if ds, ok := input.(platform.DeltaAccessSurface); ok {
 		ds.ApplyAccessibilityDelta(&delta)
 	} else {
 		a.committedTree = delta.Apply(a.committedTree)
-		c.Surface.UpdateAccessibility(a.committedTree)
+		input.UpdateAccessibility(a.committedTree)
 	}
 	return true
 }
