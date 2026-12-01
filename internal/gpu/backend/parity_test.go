@@ -2,6 +2,7 @@ package backend
 
 import (
 	"image"
+	"math"
 	"runtime"
 	"testing"
 
@@ -522,4 +523,322 @@ func TestCrossBackendParityL05bShapes(t *testing.T) {
 	check("metal", "vulkan", mtlPix, vkPix)
 	check("metal", "software", mtlPix, swPix)
 	check("vulkan", "software", vkPix, swPix)
+}
+
+func renderParityOffscreen(t *testing.T, pref string, plan *scene.FramePlan, res gpu.Resources, vp image.Rectangle) []byte {
+	t.Helper()
+	r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
+	if err != nil {
+		t.Fatalf("OpenOffscreen(%q): %v", pref, err)
+	}
+	defer r.Destroy()
+	if _, err := r.Render(plan, res); err != nil {
+		t.Fatalf("Render(%q): %v", pref, err)
+	}
+	rr, ok := r.(gpu.ReadbackRenderer)
+	if !ok {
+		t.Fatalf("%q does not implement ReadbackRenderer", pref)
+	}
+	buf := make([]byte, vp.Dx()*vp.Dy()*4)
+	stride, w, h, ok := rr.Readback(buf)
+	if !ok || w != vp.Dx() || h != vp.Dy() || stride < w*4 {
+		t.Fatalf("Readback(%q) = (%d,%d,%d,%v)", pref, stride, w, h, ok)
+	}
+	out := make([]byte, w*h*4)
+	for y := range h {
+		copy(out[y*w*4:(y+1)*w*4], buf[y*stride:y*stride+w*4])
+	}
+	return out
+}
+
+func assertParityMaxDiff(t *testing.T, label, aName, bName string, aPix, bPix []byte, vp image.Rectangle, limit int) {
+	t.Helper()
+	var maxD, maxIdx int
+	for i := range aPix {
+		d := int(aPix[i]) - int(bPix[i])
+		if d < 0 {
+			d = -d
+		}
+		if d > maxD {
+			maxD = d
+			maxIdx = i
+		}
+	}
+	if maxD > limit {
+		px := maxIdx / 4
+		t.Errorf("%s %s vs %s parity exceeded <= %d/255: maxDelta=%d at (%d,%d) %s=%v %s=%v",
+			label, aName, bName, limit, maxD, px%vp.Dx(), px/vp.Dx(),
+			aName, aPix[px*4:px*4+4], bName, bPix[px*4:px*4+4])
+		return
+	}
+	t.Logf("%s %s vs %s maxDelta=%d/255", label, aName, bName, maxD)
+}
+
+func TestCrossBackendParityL05c(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("cross-backend Metal+Vulkan+Software parity requires darwin")
+	}
+	vp := image.Rect(0, 0, 256, 192)
+	sc := scene.NewScene(nil)
+
+	// Rich textured background on root so blend, mask, element blur, and progressive blur have distinct contrast.
+	var bgPrims []scene.Primitive
+	bgPrims = append(bgPrims, scene.InlineRectPrimitive(0, 0, 0, 256, 192, [4]float32{}, 0, scene.PackRGBA8(28, 36, 52, 255)))
+	for x := 0; x < 256; x += 16 {
+		if (x/16)%2 == 0 {
+			bgPrims = append(bgPrims, scene.InlineRectPrimitive(0, float32(x), 0, 8, 192, [4]float32{}, 0, scene.PackRGBA8(44, 58, 84, 255)))
+		}
+	}
+	// Backdrop stripes behind blend & progressive blur zones.
+	bgPrims = append(bgPrims,
+		scene.InlineRectPrimitive(0, 8, 52, 240, 22, [4]float32{}, 0, scene.PackRGBA8(210, 90, 60, 255)),
+		scene.InlineRectPrimitive(0, 8, 136, 148, 44, [4]float32{}, 0, scene.PackRGBA8(220, 170, 50, 255)),
+		scene.InlineRectPrimitive(0, 18, 142, 40, 32, [4]float32{}, 0, scene.PackRGBA8(30, 80, 220, 255)),
+		scene.InlineRectPrimitive(0, 72, 142, 40, 32, [4]float32{}, 0, scene.PackRGBA8(30, 200, 120, 255)),
+	)
+	sc.AllocChunk(0, 0, bgPrims)
+
+	// 1. LayerIsolate group opacity with overlapping opaque children (must NOT double-blend overlap).
+	isoLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Flags:     scene.LayerVisible | scene.LayerIsolate,
+		Opacity:   0.65,
+		Transform: scene.TranslateTransform(10, 10),
+	})
+	sc.AllocChunk(isoLayer, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(isoLayer, 0, 0, 26, 26, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(230, 40, 40, 255)),
+		scene.InlineRectPrimitive(isoLayer, 12, 10, 26, 26, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(40, 120, 240, 255)),
+	})
+
+	// 2. Blend modes row (Normal, Multiply, Screen, Overlay, Difference, PlusLighter, SrcIn inside isolated backdrop).
+	blendModes := []scene.BlendMode{
+		scene.BlendNormal,
+		scene.BlendMultiply,
+		scene.BlendScreen,
+		scene.BlendOverlay,
+		scene.BlendDifference,
+		scene.BlendPlusLighter,
+	}
+	for i, bm := range blendModes {
+		bl, _ := sc.Layers().Alloc(scene.LayerDesc{
+			Parent:    0,
+			Flags:     scene.LayerVisible,
+			Opacity:   0.85,
+			Transform: scene.TranslateTransform(float32(56+i*28), 46),
+			Blend:     bm,
+		})
+		sc.AllocChunk(bl, int32(10+i), []scene.Primitive{
+			scene.InlineRectPrimitive(bl, 0, 0, 22, 34, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(90, 210, 130, 255)),
+		})
+	}
+	// BlendSrcIn inside an isolated parent with semi-transparent dst rect.
+	srcInParent, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Flags:     scene.LayerVisible | scene.LayerIsolate,
+		Opacity:   1,
+		Transform: scene.TranslateTransform(224, 46),
+	})
+	sc.AllocChunk(srcInParent, 20, []scene.Primitive{
+		scene.InlineRectPrimitive(srcInParent, 0, 0, 24, 34, [4]float32{10, 10, 10, 10}, 0, scene.PackRGBA8(220, 200, 60, 180)),
+	})
+	srcInChild, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    srcInParent,
+		Flags:     scene.LayerVisible,
+		Opacity:   1,
+		Transform: scene.IdentityTransform(),
+		Blend:     scene.BlendSrcIn,
+	})
+	sc.AllocChunk(srcInChild, 21, []scene.Primitive{
+		scene.InlineRectPrimitive(srcInChild, 6, 6, 20, 24, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(60, 180, 255, 255)),
+	})
+
+	// 3. Mask modes (MaskAlpha, MaskLuminance, MaskInvertedAlpha).
+	maskModes := []scene.MaskMode{scene.MaskAlpha, scene.MaskLuminance, scene.MaskInvertedAlpha}
+	for i, mm := range maskModes {
+		x0 := float32(10 + i*54)
+		mLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+			Parent:    0,
+			Flags:     scene.LayerVisible,
+			Opacity:   1,
+			Transform: scene.TranslateTransform(x0, 92),
+		})
+		sc.AllocChunk(mLayer, int32(30+i*2), []scene.Primitive{
+			scene.InlineRectPrimitive(mLayer, 6, 4, 32, 26, [4]float32{10, 10, 10, 10}, 0, scene.PackRGBA8(240, 240, 240, 200)),
+		})
+		cLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+			Parent:    0,
+			Flags:     scene.LayerVisible,
+			Opacity:   1,
+			Transform: scene.TranslateTransform(x0, 92),
+			MaskMode:  mm,
+			MaskLayer: mLayer,
+		})
+		sc.AllocChunk(cLayer, int32(31+i*2), []scene.Primitive{
+			scene.InlineRectPrimitive(cLayer, 0, 0, 44, 34, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(245, 95, 165, 255)),
+		})
+	}
+
+	// 4. Element blur layer + Progressive backdrop blur primitive.
+	blurLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible,
+		Opacity:    1,
+		Transform:  scene.TranslateTransform(180, 92),
+		BlurRadius: 4,
+	})
+	sc.AllocChunk(blurLayer, 40, []scene.Primitive{
+		scene.InlineRectPrimitive(blurLayer, 0, 0, 44, 34, [4]float32{6, 6, 6, 6}, 0, scene.PackRGBA8(80, 230, 255, 255)),
+	})
+	sc.AllocChunk(0, 50, []scene.Primitive{
+		scene.ProgressiveBackdropBlurPrimitive(0, 12, 136, 140, 44, [4]float32{6, 6, 6, 6}, 6, 1, 0, 0.25, 0),
+	})
+
+	plan := sc.Compile(vp, 1, 0)
+	swPix := renderParityOffscreen(t, "software", plan, gpu.Resources{}, vp)
+	mtlPix := renderParityOffscreen(t, "metal", plan, gpu.Resources{}, vp)
+	vkPix := renderParityOffscreen(t, "vulkan", plan, gpu.Resources{}, vp)
+
+	// GPU vs GPU (Metal Dual-Kawase vs Vulkan Dual-Kawase) must match closely everywhere.
+	assertParityMaxDiff(t, "L0.5c", "metal", "vulkan", mtlPix, vkPix, vp, 2)
+
+	// Software uses 2-pass box blur on element/progressive blur regions; check non-blur <= 2/255 and blur <= 40/255.
+	elemBlurBox := image.Rect(164, 76, 240, 142)
+	progBlurBox := image.Rect(10, 134, 154, 182)
+	checkSw := func(name string, got []byte) {
+		t.Helper()
+		var maxNonBlur, maxNonBlurIdx, maxBlur, maxBlurIdx int
+		for py := range vp.Dy() {
+			for px := range vp.Dx() {
+				pt := image.Pt(px, py)
+				inBlur := pt.In(elemBlurBox) || pt.In(progBlurBox)
+				off := (py*vp.Dx() + px) * 4
+				for c := range 4 {
+					d := int(swPix[off+c]) - int(got[off+c])
+					if d < 0 {
+						d = -d
+					}
+					if inBlur {
+						if d > maxBlur {
+							maxBlur = d
+							maxBlurIdx = off + c
+						}
+					} else if d > maxNonBlur {
+						maxNonBlur = d
+						maxNonBlurIdx = off + c
+					}
+				}
+			}
+		}
+		if maxNonBlur > 2 {
+			px := maxNonBlurIdx / 4
+			t.Errorf("L0.5c %s vs software non-blur parity exceeded <= 2/255: maxDelta=%d at (%d,%d) sw=%v %s=%v",
+				name, maxNonBlur, px%vp.Dx(), px/vp.Dx(), swPix[px*4:px*4+4], name, got[px*4:px*4+4])
+		}
+		if maxBlur > 40 {
+			px := maxBlurIdx / 4
+			t.Errorf("L0.5c %s vs software blur-region parity exceeded <= 40/255: maxDelta=%d at (%d,%d) sw=%v %s=%v",
+				name, maxBlur, px%vp.Dx(), px/vp.Dx(), swPix[px*4:px*4+4], name, got[px*4:px*4+4])
+		}
+		t.Logf("L0.5c %s vs software maxNonBlur=%d/255 maxBlur=%d/255", name, maxNonBlur, maxBlur)
+	}
+	checkSw("metal", mtlPix)
+	checkSw("vulkan", vkPix)
+}
+
+func TestCrossBackendParityL05d(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("cross-backend Metal+Vulkan+Software parity requires darwin")
+	}
+	vp := image.Rect(0, 0, 224, 144)
+	sc := scene.NewScene(nil)
+
+	imgs := gpu.NewImageCache(1 << 20)
+	tex := make([]byte, 8*8*4)
+	for y := range 8 {
+		for x := range 8 {
+			off := (y*8 + x) * 4
+			tex[off+0] = uint8(40 + x*28)
+			tex[off+1] = uint8(40 + y*28)
+			tex[off+2] = 220
+			tex[off+3] = 255
+		}
+	}
+	imgs.Put(1, 8, 8, 32, gpu.FormatRGBA8Premul, tex)
+
+	grad, _ := sc.Brushes().AllocMultiStopLinear(-24, -18, 24, 18, scene.BrushFlagInterpOKLab, []scene.GradientStopGPU{
+		{Color: [4]float32{0.95, 0.25, 0.2, 1}, Offset: 0},
+		{Color: [4]float32{0.2, 0.85, 0.95, 1}, Offset: 1},
+	})
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 224, 144, [4]float32{}, 0, scene.PackRGBA8(16, 20, 28, 255)),
+	})
+
+	// Perspective Y-rotation card with rounded gradient rect + image.
+	cardM := scene.MulMat4(
+		scene.Translate3DMat4(68, 72, 0),
+		scene.MulMat4(scene.PerspectiveMat4(260), scene.RotateYMat4(float32(28*math.Pi/180))),
+	)
+	cardLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Flags:     scene.LayerVisible,
+		Opacity:   1,
+		Transform: scene.IdentityTransform(),
+	})
+	sc.Layers().SetTransform3D(cardLayer, cardM)
+	sc.AllocChunk(cardLayer, 1, []scene.Primitive{
+		scene.GradientRectPrimitive(cardLayer, -44, -44, 88, 88, [4]float32{10, 10, 10, 10}, 0, grad, 0),
+		scene.ImagePrimitive(cardLayer, 1, -24, -24, 48, 48, 0, 0, 1, 1, 6, 0),
+	})
+
+	// Perspective X-tilted front-facing card.
+	tiltM := scene.MulMat4(
+		scene.Translate3DMat4(168, 52, 0),
+		scene.MulMat4(scene.PerspectiveMat4(240), scene.RotateXMat4(float32(-32*math.Pi/180))),
+	)
+	tiltLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Flags:     scene.LayerVisible,
+		Opacity:   1,
+		Transform: scene.IdentityTransform(),
+	})
+	sc.Layers().SetTransform3D(tiltLayer, tiltM)
+	sc.AllocChunk(tiltLayer, 2, []scene.Primitive{
+		scene.InlineRectPrimitive(tiltLayer, -34, -24, 68, 48, [4]float32{8, 8, 8, 8}, 0, scene.PackRGBA8(240, 180, 50, 255)),
+	})
+
+	// Backface-culled card rotated > 90° around Y (must be completely invisible on all backends).
+	culledM := scene.MulMat4(
+		scene.Translate3DMat4(168, 110, 0),
+		scene.MulMat4(scene.PerspectiveMat4(240), scene.RotateYMat4(float32(135*math.Pi/180))),
+	)
+	culledLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Flags:     scene.LayerVisible | scene.LayerBackfaceCull,
+		Opacity:   1,
+		Transform: scene.IdentityTransform(),
+	})
+	sc.Layers().SetTransform3D(culledLayer, culledM)
+	sc.AllocChunk(culledLayer, 3, []scene.Primitive{
+		scene.InlineRectPrimitive(culledLayer, -30, -18, 60, 36, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(255, 40, 40, 255)),
+	})
+
+	plan := sc.Compile(vp, 1, 0)
+	res := gpu.Resources{Images: imgs}
+	swPix := renderParityOffscreen(t, "software", plan, res, vp)
+	mtlPix := renderParityOffscreen(t, "metal", plan, res, vp)
+	vkPix := renderParityOffscreen(t, "vulkan", plan, res, vp)
+
+	// Verify backface-culled card region stays exact background color (16, 20, 28, 255).
+	for name, pix := range map[string][]byte{"software": swPix, "metal": mtlPix, "vulkan": vkPix} {
+		off := (110*vp.Dx() + 168) * 4
+		got := pix[off : off+4]
+		if got[0] != 16 || got[1] != 20 || got[2] != 28 || got[3] != 255 {
+			t.Fatalf("%s backface-culled region at (168,110) = %v, want background [16 20 28 255]", name, got)
+		}
+	}
+
+	assertParityMaxDiff(t, "L0.5d", "metal", "vulkan", mtlPix, vkPix, vp, 2)
+	assertParityMaxDiff(t, "L0.5d", "metal", "software", mtlPix, swPix, vp, 2)
+	assertParityMaxDiff(t, "L0.5d", "vulkan", "software", vkPix, swPix, vp, 2)
 }
