@@ -426,7 +426,7 @@ func (s *Surface) probeMask() probe.Mask {
 func isPointerOrBlurEvent(k platform.SurfaceEventKind) bool {
 	switch k {
 	case platform.PointerMove, platform.PointerDown, platform.PointerUp,
-		platform.PointerLeave, platform.PointerCancel, platform.SurfaceBlur:
+		platform.PointerScroll, platform.PointerLeave, platform.PointerCancel, platform.SurfaceBlur:
 		return true
 	default:
 		return false
@@ -721,7 +721,7 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent) platform.EventOu
 		hadRegions := s.hitIndex.Len() > 0
 		switch ev.Kind {
 		case platform.PointerMove, platform.PointerDown, platform.PointerUp,
-			platform.PointerLeave, platform.PointerCancel, platform.SurfaceBlur:
+			platform.PointerScroll, platform.PointerLeave, platform.PointerCancel, platform.SurfaceBlur:
 			var planPtr *scene.FramePlan
 			if s.hasPlan {
 				planPtr = &s.lastPlan
@@ -731,13 +731,16 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent) platform.EventOu
 			if res.CursorChanged && s.conn != nil && s.conn.Surface != nil {
 				s.conn.Surface.SetCursor(res.Cursor)
 			}
-			if res.HoverChanged || res.PressChanged || res.FocusChanged {
+			if res.HoverChanged || res.PressChanged || res.FocusChanged || res.ScrollHandled {
 				s.markDirtyOnMain(content.DirtyMotion, probe.WakeInput)
 			}
 			if (ev.Kind == platform.PointerMove || ev.Kind == platform.PointerLeave) && hadRegions && !res.NeedsL2 {
 				return platform.OutcomeHandled
 			}
 			if ev.Kind == platform.PointerDown && s.router.ModalDepth() > 0 && !res.HasHit && !res.NeedsL2 {
+				return platform.OutcomeHandled
+			}
+			if ev.Kind == platform.PointerScroll && !res.NeedsL2 && (res.ScrollHandled || (s.router.ModalDepth() > 0 && !res.HasHit)) {
 				return platform.OutcomeHandled
 			}
 		}

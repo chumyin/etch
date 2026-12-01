@@ -4,6 +4,7 @@ import (
 	"image"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/ekesti/etch/internal/binding"
 	"github.com/ekesti/etch/internal/motion"
@@ -388,6 +389,119 @@ func TestHitPassThroughAndModalStack(t *testing.T) {
 	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
 	if !res.HasHit || res.Hit.NodeID != 1 {
 		t.Fatalf("expected NodeID 1 hit restored after PopModal, got %+v", res)
+	}
+}
+
+func TestRouterScrollRoutingAxisChainingAndModalBlock(t *testing.T) {
+	sc := scene.NewScene(nil)
+	mot := motion.NewManager()
+	tbl := binding.NewTable()
+	feedY := mot.AddScroll(motion.ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 200}, 100)
+	carouselX := mot.AddScroll(motion.ScrollSpec{MinOffset: 0, MaxOffset: 500, ViewportSize: 120}, 20)
+	modalLayer, _ := sc.Layers().Alloc(scene.LayerDesc{Parent: 0, Flags: scene.LayerVisible, Opacity: 1, ZOrder: 10, Transform: scene.IdentityTransform()})
+	plan := sc.Compile(image.Rect(0, 0, 300, 200), 1, 0)
+	vp := platform.RectF{X: 0, Y: 0, W: 300, H: 200}
+
+	idx := NewIndex()
+	// Outer vertical feed (NodeID 1).
+	idx.Add(Region{
+		NodeID:  1,
+		Bounds:  platform.RectF{X: 0, Y: 0, W: 300, H: 200},
+		Flags:   FlagScrollable | FlagOpaque,
+		ScrollY: feedY,
+	})
+	// Inner horizontal-only carousel (NodeID 2, non-opaque so vertical scroll chains to feed 1).
+	idx.Add(Region{
+		NodeID:  2,
+		Bounds:  platform.RectF{X: 40, Y: 40, W: 160, H: 80},
+		Flags:   FlagScrollable,
+		ScrollX: carouselX,
+	})
+	// Handler-backed scroll area (NodeID 3).
+	idx.Add(Region{
+		NodeID:     3,
+		Bounds:     platform.RectF{X: 220, Y: 40, W: 60, H: 80},
+		Flags:      FlagScrollable | FlagOpaque,
+		HasHandler: true,
+	})
+	idx.Prepare(plan, vp)
+
+	router := NewRouter()
+	// Vertical trackpad scroll over horizontal carousel chains cleanly to outer vertical feed with 0 L2 wakeups.
+	res := router.HandleEvent(platform.SurfaceEvent{
+		Kind:        platform.PointerScroll,
+		X:           80,
+		Y:           60,
+		DY:          -30,
+		Precise:     true,
+		ScrollPhase: platform.ScrollPhaseBegan,
+		Timestamp:   16 * time.Millisecond,
+	}, idx, plan, vp, tbl, mot)
+	if !res.ScrollHandled || res.NeedsL2 || res.ScrollTarget != 1 {
+		t.Fatalf("expected vertical scroll to chain to feedY (1) with NeedsL2=false, got %+v", res)
+	}
+	res = router.HandleEvent(platform.SurfaceEvent{
+		Kind:        platform.PointerScroll,
+		X:           80,
+		Y:           60,
+		DY:          -20,
+		Precise:     true,
+		ScrollPhase: platform.ScrollPhaseEnded,
+		Timestamp:   32 * time.Millisecond,
+	}, idx, plan, vp, tbl, mot)
+	val, ok := mot.Value(feedY)
+	if !res.ScrollHandled || res.NeedsL2 || !ok || val >= 100 {
+		t.Fatalf("expected feedY offset to decrease (<100), got val=%v ok=%v res=%+v", val, ok, res)
+	}
+
+	// Horizontal wheel scroll over carousel hits NodeID 2 directly.
+	res = router.HandleEvent(platform.SurfaceEvent{
+		Kind:    platform.PointerScroll,
+		X:       80,
+		Y:       60,
+		DX:      15,
+		Precise: false,
+	}, idx, plan, vp, tbl, mot)
+	if !res.ScrollHandled || res.NeedsL2 || res.ScrollTarget != 2 {
+		t.Fatalf("expected horizontal scroll to hit carousel (2) cleanly, got %+v", res)
+	}
+
+	// HasHandler scroll area wakes L2.
+	res = router.HandleEvent(platform.SurfaceEvent{
+		Kind: platform.PointerScroll,
+		X:    240,
+		Y:    60,
+		DY:   10,
+	}, idx, plan, vp, tbl, mot)
+	if !res.HasHit || res.ScrollTarget != 3 || !res.NeedsL2 || res.ScrollHandled {
+		t.Fatalf("expected HasHandler scroll region 3 to require L2, got %+v", res)
+	}
+
+	// Active modal blocks background scroll.
+	router.PushModal(ModalScope{ID: 77, Layer: modalLayer}, tbl, mot)
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerScroll, X: 80, Y: 60, DY: -10, Precise: true, ScrollPhase: platform.ScrollPhaseChanged}, idx, plan, vp, tbl, mot)
+	if res.HasHit || res.ScrollHandled {
+		t.Fatalf("expected modal barrier to block background scroll, got %+v", res)
+	}
+	router.PopModal(77)
+
+	// Verify 0 allocs/op on pure L1 scroll routing.
+	allocs := testing.AllocsPerRun(50, func() {
+		r := router.HandleEvent(platform.SurfaceEvent{
+			Kind:        platform.PointerScroll,
+			X:           80,
+			Y:           60,
+			DY:          -2,
+			Precise:     true,
+			ScrollPhase: platform.ScrollPhaseChanged,
+			Timestamp:   48 * time.Millisecond,
+		}, idx, plan, vp, tbl, mot)
+		if !r.ScrollHandled || r.NeedsL2 {
+			t.Fatal("unexpected non-handled scroll in alloc check")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on PointerScroll L1 routing, got %v", allocs)
 	}
 }
 

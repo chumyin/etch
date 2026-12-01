@@ -2,6 +2,7 @@ package hit
 
 import (
 	"math"
+	"time"
 
 	"github.com/ekesti/etch/internal/binding"
 	"github.com/ekesti/etch/internal/motion"
@@ -14,6 +15,8 @@ type RouterResult struct {
 	Hit            Region
 	HasHit         bool
 	ClickedNode    uint64
+	ScrollTarget   uint64
+	ScrollHandled  bool
 	DismissedModal uint64
 	HoverChanged   bool
 	PressChanged   bool
@@ -21,7 +24,7 @@ type RouterResult struct {
 	Cursor         platform.Cursor
 	CursorChanged  bool
 	DragExceeded   bool
-	// NeedsL2 reports whether any affected node declared HasHandler or triggered a click/focus/dismiss semantic event.
+	// NeedsL2 reports whether any affected node declared HasHandler or triggered a click/focus/dismiss/fallback-scroll event.
 	NeedsL2 bool
 }
 
@@ -48,18 +51,20 @@ type hoverEntry struct {
 // Router manages Hover, Press, Pointer Capture, Drag Slop, Cursor, Focus, and
 // Modal barriers directly against binding.Table and motion.Manager with 0 allocations.
 type Router struct {
-	hoverChain   [maxHoverChain]hoverEntry
-	hoverLen     int
-	modals       [maxModalStack]ModalScope
-	modalLen     int
-	pressedNode  uint64
-	pressedLook  binding.LookID
-	capturedNode uint64
-	focusedNode  uint64
-	focusedLook  binding.LookID
-	downX, downY float64
-	dragSlop     bool
-	cursor       platform.Cursor
+	hoverChain     [maxHoverChain]hoverEntry
+	hoverLen       int
+	modals         [maxModalStack]ModalScope
+	modalLen       int
+	pressedNode    uint64
+	pressedLook    binding.LookID
+	capturedNode   uint64
+	scrollNode     uint64
+	lastScrollTime time.Duration
+	focusedNode    uint64
+	focusedLook    binding.LookID
+	downX, downY   float64
+	dragSlop       bool
+	cursor         platform.Cursor
 }
 
 // NewRouter constructs a clean pointer/focus Router.
@@ -117,6 +122,7 @@ func (r *Router) PushModal(scope ModalScope, tbl *binding.Table, mot *motion.Man
 	r.setHoverChain(nil, tbl, mot, &dummy)
 	r.clearPress(tbl, mot, &dummy)
 	r.capturedNode = 0
+	r.scrollNode = 0
 	r.dragSlop = false
 	r.SetFocus(0, 0, tbl, mot)
 	r.cursor = platform.CursorDefault
@@ -323,13 +329,105 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 	case platform.PointerCancel:
 		r.clearPress(tbl, mot, &res)
 		r.capturedNode = 0
+		r.scrollNode = 0
 		r.dragSlop = false
+		res.NeedsL2 = true
+
+	case platform.PointerScroll:
+		dtSec := 1.0 / 60.0
+		if ev.Timestamp > 0 {
+			if r.lastScrollTime > 0 && ev.Timestamp > r.lastScrollTime {
+				dt := (ev.Timestamp - r.lastScrollTime).Seconds()
+				if dt < 0.001 {
+					dt = 0.001
+				} else if dt > 0.05 {
+					dt = 0.05
+				}
+				dtSec = dt
+			}
+			r.lastScrollTime = ev.Timestamp
+		}
+		if idx == nil {
+			return res
+		}
+		var target Region
+		found := false
+		if r.scrollNode != 0 && (ev.ScrollPhase == platform.ScrollPhaseChanged ||
+			ev.ScrollPhase == platform.ScrollPhaseEnded ||
+			ev.ScrollPhase == platform.ScrollPhaseCancelled) {
+			if lockReg, ok := idx.Find(r.scrollNode); ok && r.regionAllowed(&lockReg, plan) {
+				target = lockReg
+				found = true
+			} else {
+				r.scrollNode = 0
+			}
+		}
+		if !found {
+			var hitBuf [16]Region
+			hits := r.filterModalHits(idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+			for i := range hits {
+				h := &hits[i]
+				if h.Flags&FlagScrollable == 0 && !h.ScrollX.IsValid() && !h.ScrollY.IsValid() {
+					continue
+				}
+				if h.HasHandler {
+					target = *h
+					found = true
+					break
+				}
+				if (ev.DX != 0 && h.ScrollX.IsValid()) ||
+					(ev.DY != 0 && h.ScrollY.IsValid()) ||
+					(ev.DX == 0 && ev.DY == 0 && (h.ScrollX.IsValid() || h.ScrollY.IsValid())) {
+					target = *h
+					found = true
+					break
+				}
+			}
+		}
+		if ev.ScrollPhase == platform.ScrollPhaseMayBegin || ev.ScrollPhase == platform.ScrollPhaseBegan {
+			if found {
+				r.scrollNode = target.NodeID
+			} else {
+				r.scrollNode = 0
+			}
+		} else if ev.ScrollPhase == platform.ScrollPhaseEnded || ev.ScrollPhase == platform.ScrollPhaseCancelled {
+			r.scrollNode = 0
+		}
+		if !found {
+			return res
+		}
+		res.Hit = target
+		res.HasHit = true
+		res.ScrollTarget = target.NodeID
+		if target.HasHandler {
+			res.NeedsL2 = true
+			return res
+		}
+		if mot != nil {
+			applied := false
+			if target.ScrollX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != platform.ScrollPhaseNone) {
+				if mot.ApplyScroll(target.ScrollX, float32(ev.DX), ev.ScrollPhase, ev.Precise, dtSec, nil) {
+					applied = true
+				}
+			}
+			if target.ScrollY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != platform.ScrollPhaseNone) {
+				if mot.ApplyScroll(target.ScrollY, float32(ev.DY), ev.ScrollPhase, ev.Precise, dtSec, nil) {
+					applied = true
+				}
+			}
+			if applied {
+				res.ScrollHandled = true
+				res.NeedsL2 = false
+				return res
+			}
+		}
 		res.NeedsL2 = true
 
 	case platform.SurfaceBlur:
 		r.clearPress(tbl, mot, &res)
 		r.setHoverChain(nil, tbl, mot, &res)
 		r.capturedNode = 0
+		r.scrollNode = 0
 		r.dragSlop = false
 		if r.SetFocus(0, 0, tbl, mot) {
 			res.FocusChanged = true

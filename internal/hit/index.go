@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/ekesti/etch/internal/binding"
+	"github.com/ekesti/etch/internal/motion"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/scene"
 )
@@ -30,6 +31,8 @@ const (
 	FlagExplicitZ
 	// FlagPassThrough skips a Region during hit testing even if visible/opaque.
 	FlagPassThrough
+	// FlagScrollable marks a Region as a PointerScroll target/container.
+	FlagScrollable
 )
 
 // Region describes one retained interactive hit region bound to a scene LayerID.
@@ -39,6 +42,8 @@ type Region struct {
 	Look       binding.LookID
 	ScopeID    uint32
 	Owner      uint32
+	ScrollX    motion.TrackID
+	ScrollY    motion.TrackID
 	Bounds     platform.RectF // layer-local DIPs
 	Radii      [4]float32     // optional corner radii [tl, tr, br, bl] in local DIPs
 	Cursor     platform.Cursor
@@ -339,7 +344,7 @@ func (x *Index) HitTest(plan *scene.FramePlan, viewport platform.RectF, px, py f
 		if !pointInRoundedRect(lx, ly, float32(r.Bounds.X), float32(r.Bounds.Y), float32(r.Bounds.W), float32(r.Bounds.H), r.Radii) {
 			continue
 		}
-		if r.Flags == 0 && !r.HasHandler && r.Look == 0 && r.Cursor == 0 {
+		if regionIsInert(r) {
 			continue
 		}
 		return *r, true
@@ -383,7 +388,7 @@ func (x *Index) HitTestAll(dst []Region, plan *scene.FramePlan, viewport platfor
 		if !pointInRoundedRect(lx, ly, float32(r.Bounds.X), float32(r.Bounds.Y), float32(r.Bounds.W), float32(r.Bounds.H), r.Radii) {
 			continue
 		}
-		if r.Flags == 0 && !r.HasHandler && r.Look == 0 && r.Cursor == 0 {
+		if regionIsInert(r) {
 			continue
 		}
 		out = append(out, *r)
@@ -392,6 +397,10 @@ func (x *Index) HitTestAll(dst []Region, plan *scene.FramePlan, viewport platfor
 		}
 	}
 	return out
+}
+
+func regionIsInert(r *Region) bool {
+	return r.Flags == 0 && !r.HasHandler && r.Look == 0 && r.Cursor == 0 && !r.ScrollX.IsValid() && !r.ScrollY.IsValid()
 }
 
 func pointMatchesLayerClip(plan *scene.FramePlan, p *preparedRegion, px, py float32) bool {

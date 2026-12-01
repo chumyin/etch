@@ -9,6 +9,7 @@ import (
 	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/hit"
+	"github.com/ekesti/etch/internal/motion"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/scene"
 	"github.com/ekesti/etch/internal/text"
@@ -542,6 +543,110 @@ func TestCanvasPersistentAndTransientHitRegions(t *testing.T) {
 	c2.Free()
 	if h.Surface.Hit().Len() != 0 {
 		t.Fatalf("expected 0 hit regions after c2.Free, got %d", h.Surface.Hit().Len())
+	}
+}
+
+func TestSurfaceZeroL2ScrollRouting(t *testing.T) {
+	var onEventCalls int
+	var scrollTrack motion.TrackID
+	var layer scene.LayerID
+
+	h, err := NewHarness(HarnessOptions{
+		Width:  200,
+		Height: 160,
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, _ content.DirtyScope) {
+				sc := s.Scene()
+				scrollTrack = s.Motion().AddScroll(motion.ScrollSpec{
+					MinOffset:    0,
+					MaxOffset:    800,
+					ViewportSize: 160,
+				}, 0)
+				layer, _ = sc.Layers().Alloc(scene.LayerDesc{
+					Parent:    0,
+					Flags:     scene.LayerVisible | scene.LayerInMotion | scene.LayerClipRect,
+					Opacity:   1,
+					Transform: scene.IdentityTransform(),
+					ClipBounds: platform.RectF{
+						W: 200, H: 160,
+					},
+				})
+				sc.AllocChunk(layer, 0, []scene.Primitive{
+					scene.InlineRectPrimitive(layer, 10, 10, 180, 300, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(60, 130, 220, 255)),
+				})
+				s.Hit().Reset()
+				s.Hit().Add(hit.Region{
+					NodeID:  1,
+					Layer:   0,
+					Bounds:  platform.RectF{W: 200, H: 160},
+					Flags:   hit.FlagScrollable | hit.FlagOpaque,
+					ScrollY: scrollTrack,
+					// HasHandler == false: scroll must route completely inside L1!
+				})
+			},
+			OnEvent: func(s *Surface, ev platform.SurfaceEvent) platform.EventOutcome {
+				onEventCalls++
+				return platform.OutcomeHandled
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(0)
+
+	// Send trackpad scroll gesture over Surface -> drives scrollTrack smoothly with 0 L2 OnEvent calls.
+	h.SendEvent(platform.SurfaceEvent{
+		Kind:        platform.PointerScroll,
+		X:           80,
+		Y:           80,
+		DY:          40,
+		Precise:     true,
+		ScrollPhase: platform.ScrollPhaseBegan,
+		Timestamp:   16 * time.Millisecond,
+	})
+	h.SendEvent(platform.SurfaceEvent{
+		Kind:        platform.PointerScroll,
+		X:           80,
+		Y:           80,
+		DY:          50,
+		Precise:     true,
+		ScrollPhase: platform.ScrollPhaseChanged,
+		Timestamp:   32 * time.Millisecond,
+	})
+	h.SendEvent(platform.SurfaceEvent{
+		Kind:        platform.PointerScroll,
+		X:           80,
+		Y:           80,
+		DY:          0,
+		Precise:     true,
+		ScrollPhase: platform.ScrollPhaseEnded,
+		Timestamp:   48 * time.Millisecond,
+	})
+
+	if onEventCalls != 0 {
+		t.Fatalf("expected 0 L2 OnEvent callbacks on passive L1 PointerScroll, got %d", onEventCalls)
+	}
+	if got := h.Surface.LastHit(); !got.ScrollHandled || got.NeedsL2 || got.ScrollTarget != 1 {
+		t.Fatalf("expected LastHit.ScrollHandled=true ScrollTarget=1 NeedsL2=false, got %+v", got)
+	}
+	offAfterDrag, ok := h.Surface.Motion().Value(scrollTrack)
+	if !ok || offAfterDrag < 80 {
+		t.Fatalf("expected scrollTrack offset >= 80 after drag, got %v ok=%v", offAfterDrag, ok)
+	}
+
+	// Coasting steps animate motion without calling L2 OnEvent.
+	h.StepFrame(8 * time.Millisecond)
+	h.StepFrame(8 * time.Millisecond)
+	if onEventCalls != 0 {
+		t.Fatalf("expected 0 L2 OnEvent callbacks during scroll coast, got %d", onEventCalls)
+	}
+	offAfterCoast, _ := h.Surface.Motion().Value(scrollTrack)
+	if offAfterCoast <= offAfterDrag {
+		t.Fatalf("expected momentum coast beyond %v, got %v", offAfterDrag, offAfterCoast)
 	}
 }
 
