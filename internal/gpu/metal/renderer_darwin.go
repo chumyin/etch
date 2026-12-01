@@ -683,6 +683,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	buffersBound := false
 	var boundPSO id
 	var boundTex id
+	var boundClipTex id
+	var boundHasClipMask uint32
 	boundDSS := r.dev.dssDisabled
 	var stencilRef uint8
 	var lastStencilLayer scene.LayerID
@@ -733,6 +735,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			continue
 		}
 
+		clipTex, hasClipMask := r.resolveClipMaskTex(res.ShapeAtlas != nil, layer, plan.Clips)
+
 		// Intersect batch clip rect with damage rects.
 		batchClip := fullRect
 		if batch.Clip != scene.ClipNone {
@@ -741,14 +745,19 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			} else {
 				cb := layer.ClipBounds
 				if cb[2] <= 0 || cb[3] <= 0 {
-					continue
+					if !layer.HasClipChain() && layer.ClipTier() == scene.ClipA8Mask && hasClipMask == 0 {
+						batchClip = fullRect
+					} else {
+						continue
+					}
+				} else {
+					batchClip = image.Rect(
+						int(math.Floor(float64(cb[0]*scale))),
+						int(math.Floor(float64(cb[1]*scale))),
+						int(math.Ceil(float64((cb[0]+cb[2])*scale))),
+						int(math.Ceil(float64((cb[1]+cb[3])*scale))),
+					).Intersect(fullRect)
 				}
-				batchClip = image.Rect(
-					int(math.Floor(float64(cb[0]*scale))),
-					int(math.Floor(float64(cb[1]*scale))),
-					int(math.Ceil(float64((cb[0]+cb[2])*scale))),
-					int(math.Ceil(float64((cb[1]+cb[3])*scale))),
-				).Intersect(fullRect)
 				lastClipLayerID = batch.LayerID
 				lastBatchClip = batchClip
 				hasClipCache = true
@@ -770,7 +779,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				r.cs.msg0(enc, selEndEncoding)
 				r.curEnc = 0
 				var err error
-				enc, err = r.encodeBackdropBlur(cmd, targetTex, p, batch.LayerID, layer, plan.Params, uint32(len(plan.Clips)), scale, blurClip, compositeROI)
+				enc, err = r.encodeBackdropBlur(cmd, targetTex, p, batch.LayerID, layer, plan.Params, uint32(len(plan.Clips)), scale, blurClip, compositeROI, clipTex, hasClipMask)
 				if err != nil {
 					r.abortFrame()
 					return stats, err
@@ -780,6 +789,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				buffersBound = false
 				boundPSO = 0
 				boundTex = 0
+				boundClipTex = 0
+				boundHasClipMask = 0
 				boundDSS = r.dev.dssDisabled
 				stencilRef = 0
 				hasStencilLayer = false
@@ -824,6 +835,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				buffersBound = false
 				boundPSO = 0
 				boundTex = 0
+				boundClipTex = 0
+				boundHasClipMask = 0
 				boundDSS = r.dev.dssDisabled
 				stencilRef = 0
 				hasStencilLayer = false
@@ -832,8 +845,20 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		}
 
 		if !buffersBound {
+			r.fu.pad0 = hasClipMask
 			r.bindFrameBuffers(enc, slotIdx)
 			buffersBound = true
+			boundClipTex = r.store.whiteTex
+			boundHasClipMask = hasClipMask
+		}
+		if clipTex != 0 && clipTex != boundClipTex {
+			r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)
+			boundClipTex = clipTex
+		}
+		if hasClipMask != boundHasClipMask {
+			r.fu.pad0 = hasClipMask
+			r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
+			boundHasClipMask = hasClipMask
 		}
 
 		pso, err := r.pipeline(kind, encHasStencil)
@@ -1082,6 +1107,7 @@ func (r *Renderer) beginRenderPass(cmd, colorTex id, colorLoad uint64, attachSte
 
 func (r *Renderer) syncTextures(cmd id, plan *scene.FramePlan, res gpu.Resources, frame uint64) {
 	r.store.beginFrame(cmd, r.curSlot)
+	r.store.ensureWhiteTex()
 	r.store.checkPurgedAtlases(&r.atlasSync)
 	r.atlasSync.Sync(res, r.store)
 	if r.store.needResync {
@@ -1120,8 +1146,40 @@ func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
 	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(cBuf), 0, 4)
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(bBuf), 0, 5)
+	if r.store.whiteTex != 0 {
+		r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.store.whiteTex), 1)
+	}
 	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
 	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerNearest), 1)
+}
+
+func resolveClipMaskPage(layer scene.LayerGPU, clips []scene.ClipNodeGPU) (page uint16, hasMask bool) {
+	if layer.HasClipChain() {
+		idx := layer.ClipAux
+		for step := 0; step < 8 && idx != scene.ClipNodeNone && int(idx) < len(clips); step++ {
+			n := clips[idx]
+			if scene.ClipTier(n.Tier) == scene.ClipA8Mask {
+				return n.Aux, true
+			}
+			idx = n.ParentIndex
+		}
+		return 0, false
+	}
+	if layer.ClipTier() == scene.ClipA8Mask {
+		return layer.ClipAux, true
+	}
+	return 0, false
+}
+
+func (r *Renderer) resolveClipMaskTex(hasShapeAtlas bool, layer scene.LayerGPU, clips []scene.ClipNodeGPU) (tex id, hasMask uint32) {
+	if hasShapeAtlas {
+		if page, ok := resolveClipMaskPage(layer, clips); ok {
+			if t := r.store.atlasTexture(scene.AtlasShape, page); t != 0 {
+				return t, 1
+			}
+		}
+	}
+	return r.store.whiteTex, 0
 }
 
 func transformScale(t scene.Transform2D) (sx, sy, rScale float32) {
@@ -1202,6 +1260,8 @@ func (r *Renderer) encodeBackdropBlur(
 	clipCount uint32,
 	scale float32,
 	blurClip, compositeROI image.Rectangle,
+	clipTex id,
+	hasClipMask uint32,
 ) (id, error) {
 	_, _, rScale := transformScale(layer.Transform)
 	radiusPx := p.Extra[0] * rScale * scale
@@ -1285,6 +1345,7 @@ func (r *Renderer) encodeBackdropBlur(
 		boundsPx:  [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
 		radiiPx:   [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
 		tint:      tint,
+		texelX:    float32(hasClipMask),
 		opacity:   layer.Opacity,
 		hasTint:   hasTint,
 		layerID:   uint32(layerID),
@@ -1300,6 +1361,9 @@ func (r *Renderer) encodeBackdropBlur(
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.layers[r.curSlot].buf), 0, 1)
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.clips[r.curSlot].buf), 0, 2)
 	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.blurMips[0]), 0)
+	if clipTex != 0 {
+		r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)
+	}
 	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
 	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)
 

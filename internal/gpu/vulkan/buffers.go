@@ -683,6 +683,7 @@ type vkUploadStore struct {
 	deferredDescSets    [maxInFlight][]vkDescriptorSet
 	atlasPages          [3][maxTrackedAtlasPages]vkTex
 	images              map[uint16]*vkTex
+	whiteTex            vkTex
 	lastImageEvictEpoch uint64
 	deferred            [maxInFlight][]vkTex
 	deferredBufs        [maxInFlight][]vkBufferMem
@@ -989,6 +990,49 @@ func (s *vkUploadStore) allocStaging(nbytes uint64) (buf vkBuffer, off uint64, p
 	return ring.buf, aligned, unsafe.Add(ring.ptr, aligned), true
 }
 
+func (s *vkUploadStore) ensureWhiteTex() vkDescriptorSet {
+	if s.whiteTex.img != 0 {
+		return s.whiteTex.descSet
+	}
+	cmd := s.ensureActiveCmd()
+	if cmd == 0 {
+		return 0
+	}
+	nt, ok := s.d.createTexture2D(&s.cs, 1, 1, vkFormatR8Unorm,
+		vkImageUsageSampledBit|vkImageUsageTransferDstBit)
+	if !ok {
+		return 0
+	}
+	stBuf, stOff, stPtr, ok := s.allocStaging(1)
+	if !ok {
+		s.d.destroyTexture(&s.cs, &nt)
+		return 0
+	}
+	*(*byte)(stPtr) = 0xFF
+	if s.copyCount > 0 {
+		s.flushCopyRegions()
+	}
+	cmdTransitionImage(&s.cs, s.d, cmd, &s.barScratch, nt.img, vkImageAspectColorBit,
+		vkImageLayoutUndefined, vkImageLayoutTransferDstOptimal,
+		0, vkAccessTransferWriteBit,
+		vkPipelineStageTopOfPipeBit, vkPipelineStageTransferBit)
+	nt.layout = vkImageLayoutTransferDstOptimal
+	nt.bpp = 1
+	nt.descSet = s.allocTexDescriptor(nt.view)
+	s.whiteTex = nt
+	s.queueCopyRegion(stBuf, &s.whiteTex, vkBufferImageCopy{
+		BufferOffset:      stOff,
+		BufferRowLength:   1,
+		BufferImageHeight: 1,
+		ImageSubresource: vkImageSubresourceLayers{
+			AspectMask: vkImageAspectColorBit,
+			LayerCount: 1,
+		},
+		ImageExtent: vkExtent3D{Width: 1, Height: 1, Depth: 1},
+	})
+	return s.whiteTex.descSet
+}
+
 func (s *vkUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, w, h, bpp int, gen uint64) {
 	k := int(kind)
 	p := int(page)
@@ -1266,6 +1310,8 @@ func (s *vkUploadStore) destroy() {
 		s.d.destroyTexture(&s.cs, img)
 		delete(s.images, idKey)
 	}
+	s.d.destroyTexture(&s.cs, &s.whiteTex)
+	s.whiteTex = vkTex{}
 	s.freeDescSets = nil
 	for i := range maxInFlight {
 		s.deferredDescSets[i] = nil

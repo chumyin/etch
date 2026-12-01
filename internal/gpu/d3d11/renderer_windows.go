@@ -820,12 +820,18 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		return stats, err
 	}
 	boundImageIsA8 := uint32(0)
+	boundHasClipMask := uint32(0)
 
 	r.bindMainRenderTarget(needStencil)
 	r.bindFrameState()
 
 	boundInputLayout := r.dev.primIdxLayout
-	var boundVS, boundPS, boundBlend, boundDSS, boundSRV uintptr
+	var boundVS, boundPS, boundBlend, boundDSS, boundSRV, boundClipSRV uintptr
+	if wsrv := r.store.ensureWhiteSRV(); wsrv != 0 {
+		r.srvScratch = wsrv
+		comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 6, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+		boundClipSRV = wsrv
+	}
 	var hasScissor bool
 	var lastScissor D3D11_RECT
 	var stencilRef uint8
@@ -849,19 +855,26 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			continue
 		}
 
+		clipSRV, hasClipMask := r.resolveClipMaskSRV(res.ShapeAtlas != nil, layer, plan.Clips)
+
 		batchClip := fullRect
 		if batch.Clip != scene.ClipNone {
 			cb := layer.ClipBounds
 			if cb[2] <= 0 || cb[3] <= 0 {
-				i++
-				continue
+				if !layer.HasClipChain() && layer.ClipTier() == scene.ClipA8Mask && hasClipMask == 0 {
+					batchClip = fullRect
+				} else {
+					i++
+					continue
+				}
+			} else {
+				batchClip = image.Rect(
+					int(math.Floor(float64(cb[0]*scale))),
+					int(math.Floor(float64(cb[1]*scale))),
+					int(math.Ceil(float64((cb[0]+cb[2])*scale))),
+					int(math.Ceil(float64((cb[1]+cb[3])*scale))),
+				).Intersect(fullRect)
 			}
-			batchClip = image.Rect(
-				int(math.Floor(float64(cb[0]*scale))),
-				int(math.Floor(float64(cb[1]*scale))),
-				int(math.Ceil(float64((cb[0]+cb[2])*scale))),
-				int(math.Ceil(float64((cb[1]+cb[3])*scale))),
-			).Intersect(fullRect)
 			if batchClip.Empty() {
 				i++
 				continue
@@ -873,7 +886,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			endIdx := startIdx + int(batch.Range.Count)
 			for pIdx := startIdx; pIdx < endIdx && pIdx < len(plan.Primitives); pIdx++ {
 				p := plan.Primitives[pIdx]
-				rendered, err := r.encodeBackdropBlur(p, layer, plan.Params, scale, batchClip, fullRect, needStencil)
+				rendered, err := r.encodeBackdropBlur(p, layer, plan.Params, scale, batchClip, fullRect, needStencil, clipSRV, hasClipMask, &boundHasClipMask)
 				if err != nil {
 					if r.dev.IsLost() {
 						return stats, r.dev.lostError()
@@ -890,6 +903,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 					boundBlend = r.dev.blendSubpixel
 					boundDSS = r.dev.dssDisabled
 					boundSRV = 0
+					boundClipSRV = 0
 					hasScissor = false
 				}
 			}
@@ -907,8 +921,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		if batch.Shader == scene.ShaderImage && r.store.imageIsA8(uint16(batch.AtlasPage)) {
 			imgA8 = 1
 		}
-		if imgA8 != boundImageIsA8 {
+		if imgA8 != boundImageIsA8 || hasClipMask != boundHasClipMask {
 			r.fu.ImageIsA8 = imgA8
+			r.fu.Pad0 = hasClipMask
 			if err := r.slabs.frameCB.update(r.dev, unsafe.Pointer(&r.fu), uint32(unsafe.Sizeof(r.fu))); err != nil {
 				if r.dev.IsLost() {
 					return stats, r.dev.lostError()
@@ -916,6 +931,12 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				return stats, err
 			}
 			boundImageIsA8 = imgA8
+			boundHasClipMask = hasClipMask
+		}
+		if clipSRV != 0 && clipSRV != boundClipSRV {
+			r.srvScratch = clipSRV
+			comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 6, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+			boundClipSRV = clipSRV
 		}
 
 		rangeStart := batch.Range.Start
@@ -1364,6 +1385,35 @@ func (r *Renderer) clearStencilZero(
 	comCall2(ctx, vtblID3D11DeviceContextDraw, 3, 0)
 }
 
+func resolveClipMaskPage(layer scene.LayerGPU, clips []scene.ClipNodeGPU) (page uint16, hasMask bool) {
+	if layer.HasClipChain() {
+		idx := layer.ClipAux
+		for step := 0; step < 8 && idx != scene.ClipNodeNone && int(idx) < len(clips); step++ {
+			n := clips[idx]
+			if scene.ClipTier(n.Tier) == scene.ClipA8Mask {
+				return n.Aux, true
+			}
+			idx = n.ParentIndex
+		}
+		return 0, false
+	}
+	if layer.ClipTier() == scene.ClipA8Mask {
+		return layer.ClipAux, true
+	}
+	return 0, false
+}
+
+func (r *Renderer) resolveClipMaskSRV(hasShapeAtlas bool, layer scene.LayerGPU, clips []scene.ClipNodeGPU) (srv uintptr, hasMask uint32) {
+	if hasShapeAtlas {
+		if page, ok := resolveClipMaskPage(layer, clips); ok {
+			if s := r.store.atlasSRV(scene.AtlasShape, page); s != 0 {
+				return s, 1
+			}
+		}
+	}
+	return r.store.ensureWhiteSRV(), 0
+}
+
 func transformScale(t scene.Transform2D) (sx, sy, rScale float32) {
 	sx = float32(math.Hypot(float64(t[0]), float64(t[1])))
 	sy = float32(math.Hypot(float64(t[2]), float64(t[3])))
@@ -1378,6 +1428,9 @@ func (r *Renderer) encodeBackdropBlur(
 	batchClip image.Rectangle,
 	fullRect image.Rectangle,
 	useStencil bool,
+	clipSRV uintptr,
+	hasClipMask uint32,
+	boundHasClipMask *uint32,
 ) (bool, error) {
 	var compROI image.Rectangle
 	for _, dr := range r.dirtyRects {
@@ -1539,10 +1592,22 @@ func (r *Renderer) encodeBackdropBlur(
 		return false, err
 	}
 
+	if hasClipMask != *boundHasClipMask {
+		r.fu.Pad0 = hasClipMask
+		if err := r.slabs.frameCB.update(r.dev, unsafe.Pointer(&r.fu), uint32(unsafe.Sizeof(r.fu))); err != nil {
+			return false, err
+		}
+		*boundHasClipMask = hasClipMask
+	}
+
 	r.bindMainRenderTarget(useStencil)
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShader, r.dev.psBackdropComposite, 0, 0)
 	r.srvScratch = r.blurMips[0].srv
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 5, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+	if clipSRV != 0 {
+		r.srvScratch = clipSRV
+		comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 6, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+	}
 	comCall3(ctx, vtblID3D11DeviceContextOMSetBlendState, r.dev.blendSubpixel, 0, 0xFFFFFFFF)
 
 	for _, dr := range r.dirtyRects {
@@ -1557,6 +1622,7 @@ func (r *Renderer) encodeBackdropBlur(
 
 	r.nullSRV = 0
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 5, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 6, 1, uintptr(unsafe.Pointer(&r.nullSRV)))
 	if r.dev.d3dCtx1 != 0 {
 		for lvl := 0; lvl < levels; lvl++ {
 			if r.blurMips[lvl].rtv != 0 {

@@ -15,7 +15,7 @@ layout(location = 0) out vec4 o_color;
 void main() {
     vec2 px = gl_FragCoord.xy;
     LayerGPU layer = layers[bu.layer_id];
-    float clip_cov = eval_layer_clip(layer, bu.scale, px, bu.clip_count);
+    float clip_cov = eval_layer_clip(layer, bu.scale, px, bu.clip_count, uint(bu.texel_x != 0.0));
     if (clip_cov <= 0.0) {
         discard;
     }

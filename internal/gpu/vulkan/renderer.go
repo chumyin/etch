@@ -789,6 +789,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 
 	// Run B1 staged atlas/image uploads.
 	r.store.beginUploads(cmd, slotIdx)
+	r.store.ensureWhiteTex()
 	r.atlasSync.Sync(res, r.store)
 	r.syncPlanImages(plan, res, frame)
 	r.store.endUploads()
@@ -863,6 +864,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 
 		var boundPSO vkPipeline
 		var boundTexDS vkDescriptorSet
+		var boundClipDS vkDescriptorSet
+		var boundHasClipMask uint32
 		var hasScissor bool
 		var lastScissor vkRect2D
 		slabsBound := false
@@ -870,11 +873,6 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		hasActiveStencil := false
 		var activeStencilLayer scene.LayerID
 		stencilRefSet := false
-
-		if len(plan.Batches) > 0 {
-			r.bindSlabs(cmd, slotIdx, r.dev.plQuad)
-			slabsBound = true
-		}
 
 		for i := 0; i < len(plan.Batches); i++ {
 			batch := &plan.Batches[i]
@@ -886,18 +884,25 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				continue
 			}
 
+			clipDS, hasClipMask := r.resolveClipMaskDS(res.ShapeAtlas != nil, layer, plan.Clips)
+
 			batchClip := fullRect
 			if batch.Clip != scene.ClipNone {
 				cb := layer.ClipBounds
 				if cb[2] <= 0 || cb[3] <= 0 {
-					continue
+					if !layer.HasClipChain() && layer.ClipTier() == scene.ClipA8Mask && hasClipMask == 0 {
+						batchClip = fullRect
+					} else {
+						continue
+					}
+				} else {
+					batchClip = image.Rect(
+						int(math.Floor(float64(cb[0]*scale))),
+						int(math.Floor(float64(cb[1]*scale))),
+						int(math.Ceil(float64((cb[0]+cb[2])*scale))),
+						int(math.Ceil(float64((cb[1]+cb[3])*scale))),
+					).Intersect(fullRect)
 				}
-				batchClip = image.Rect(
-					int(math.Floor(float64(cb[0]*scale))),
-					int(math.Floor(float64(cb[1]*scale))),
-					int(math.Ceil(float64((cb[0]+cb[2])*scale))),
-					int(math.Ceil(float64((cb[1]+cb[3])*scale))),
-				).Intersect(fullRect)
 				if batchClip.Empty() {
 					continue
 				}
@@ -920,7 +925,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				startIdx := int(batch.Range.Start)
 				endIdx := startIdx + int(batch.Range.Count)
 				for pIdx := startIdx; pIdx < endIdx && pIdx < len(plan.Primitives); pIdx++ {
-					reopened, err := r.encodeBackdropBlur(cmd, targetImg, targetVW, stencilVW, targetDS, &plan.Primitives[pIdx], layer, plan.Params, scale, uint32(len(plan.Clips)), batchClip, damageUnion)
+					reopened, err := r.encodeBackdropBlur(cmd, targetImg, targetVW, stencilVW, targetDS, &plan.Primitives[pIdx], layer, plan.Params, scale, uint32(len(plan.Clips)), batchClip, damageUnion, clipDS, hasClipMask)
 					if err != nil {
 						return abortRender(err)
 					}
@@ -933,6 +938,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 					slabsBound = false
 					boundPSO = 0
 					boundTexDS = 0
+					boundClipDS = 0
+					boundHasClipMask = 0
 					hasScissor = false
 					// Render pass reopened with LoadOpClear on stencil: reset stencil tracking.
 					curStencilRef = 0
@@ -1001,6 +1008,25 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				kind = psoImageA8
 			}
 
+			pl := r.dev.pipelineLayoutForKind(kind)
+			if !slabsBound {
+				r.fu.pad0 = hasClipMask
+				r.bindSlabs(cmd, slotIdx, pl)
+				slabsBound = true
+				boundHasClipMask = hasClipMask
+			} else if hasClipMask != boundHasClipMask {
+				r.fu.pad0 = hasClipMask
+				r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
+					vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, 32, uintptr(unsafe.Pointer(&r.fu)))
+				boundHasClipMask = hasClipMask
+			}
+			if clipDS != 0 && clipDS != boundClipDS {
+				r.curTexDS = clipDS
+				r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+					uintptr(pl), 2, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
+				boundClipDS = clipDS
+			}
+
 			drawStMode := stBase
 			if batch.Clip == scene.ClipStencil && stencilVW != 0 {
 				if !hasActiveStencil || batch.LayerID != activeStencilLayer {
@@ -1023,10 +1049,6 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				if stPSO != boundPSO {
 					r.cs.call3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointGraphics, uintptr(stPSO))
 					boundPSO = stPSO
-				}
-				if !slabsBound {
-					r.bindSlabs(cmd, slotIdx, r.dev.plQuad)
-					slabsBound = true
 				}
 				r.cs.call3NoPtr(r.dev.dp.cmdSetStencilReference, cmd, vkStencilFaceFrontAndBack, uintptr(curStencilRef))
 				stencilRefSet = true
@@ -1060,11 +1082,6 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			if drawStMode == stencilModeTestEqual && !stencilRefSet {
 				r.cs.call3NoPtr(r.dev.dp.cmdSetStencilReference, cmd, vkStencilFaceFrontAndBack, uintptr(curStencilRef))
 				stencilRefSet = true
-			}
-			pl := r.dev.pipelineLayoutForKind(kind)
-			if !slabsBound {
-				r.bindSlabs(cmd, slotIdx, pl)
-				slabsBound = true
 			}
 			if texDS != 0 && !hasMixedImageSampler && texDS != boundTexDS {
 				r.curTexDS = texDS
@@ -1469,6 +1486,35 @@ func blurMipROI(bx0, by0, bx1, by1 float32, fullW, fullH, dstW, dstH, padMip int
 	}
 }
 
+func resolveClipMaskPage(layer scene.LayerGPU, clips []scene.ClipNodeGPU) (page uint16, hasMask bool) {
+	if layer.HasClipChain() {
+		idx := layer.ClipAux
+		for step := 0; step < 8 && idx != scene.ClipNodeNone && int(idx) < len(clips); step++ {
+			n := clips[idx]
+			if scene.ClipTier(n.Tier) == scene.ClipA8Mask {
+				return n.Aux, true
+			}
+			idx = n.ParentIndex
+		}
+		return 0, false
+	}
+	if layer.ClipTier() == scene.ClipA8Mask {
+		return layer.ClipAux, true
+	}
+	return 0, false
+}
+
+func (r *Renderer) resolveClipMaskDS(hasShapeAtlas bool, layer *scene.LayerGPU, clips []scene.ClipNodeGPU) (vkDescriptorSet, uint32) {
+	if hasShapeAtlas {
+		if page, ok := resolveClipMaskPage(*layer, clips); ok {
+			if ds := r.store.atlasDescriptor(scene.AtlasShape, atlas.PageID(page)); ds != 0 {
+				return ds, 1
+			}
+		}
+	}
+	return r.store.whiteTex.descSet, 0
+}
+
 func transformScale(t scene.Transform2D) (sx, sy, rScale float32) {
 	sx = float32(math.Hypot(float64(t[0]), float64(t[1])))
 	sy = float32(math.Hypot(float64(t[2]), float64(t[3])))
@@ -1488,6 +1534,8 @@ func (r *Renderer) encodeBackdropBlur(
 	clipCount uint32,
 	batchClip image.Rectangle,
 	damageUnion image.Rectangle,
+	clipDS vkDescriptorSet,
+	hasClipMask uint32,
 ) (reopened bool, err error) {
 	_, _, rScale := transformScale(layer.Transform)
 	radiusPx := p.Extra[0] * rScale * scale
@@ -1655,6 +1703,7 @@ func (r *Renderer) encodeBackdropBlur(
 		boundsPx:  [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
 		radiiPx:   [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
 		tint:      tint,
+		texelX:    float32(hasClipMask),
 		opacity:   layer.Opacity,
 		hasTint:   hasTint,
 		layerID:   uint32(p.LayerID),
@@ -1671,6 +1720,11 @@ func (r *Renderer) encodeBackdropBlur(
 	r.curTexDS = r.blurMips[0].descSet
 	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 		uintptr(r.dev.plBackdrop), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
+	if clipDS != 0 {
+		r.curTexDS = clipDS
+		r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+			uintptr(r.dev.plBackdrop), 2, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
+	}
 	r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(r.dev.plBackdrop),
 		vkShaderStageFragmentBit, 0, 80, uintptr(unsafe.Pointer(&r.bu)))
 

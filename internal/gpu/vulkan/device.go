@@ -645,16 +645,16 @@ func (d *Device) initPipelineResources() error {
 		}
 		return d.vkErr("vkCreatePipelineLayout", cs.call4(d.dp.createPipelineLayout, d.dev, uintptr(unsafe.Pointer(&plCI)), 0, uintptr(unsafe.Pointer(out))))
 	}
-	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO}, &framePCR, &d.plQuad); err != nil {
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler}, &framePCR, &d.plQuad); err != nil {
 		return err
 	}
-	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler}, &framePCR, &d.plTextured); err != nil {
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler}, &framePCR, &d.plTextured); err != nil {
 		return err
 	}
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSampler}, &blurPCR, &d.plBlur); err != nil {
 		return err
 	}
-	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler}, &blurPCR, &d.plBackdrop); err != nil {
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler}, &blurPCR, &d.plBackdrop); err != nil {
 		return err
 	}
 

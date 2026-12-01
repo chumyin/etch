@@ -1571,3 +1571,178 @@ func TestMetalSnapTextAndTintedColoredGlyphs(t *testing.T) {
 		}
 	}
 }
+
+func buildClipA8ParityScene(w, h int) (*scene.Scene, gpu.Resources, scene.LayerID) {
+	shapeAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
+	slot, ok := shapeAtlas.Alloc(62, 62, 1)
+	if !ok {
+		panic("shapeAtlas alloc failed")
+	}
+	pix := make([]byte, 62*62)
+	for y := range 62 {
+		for x := range 62 {
+			dx := float64(x) + 0.5 - 31.0
+			dy := float64(y) + 0.5 - 31.0
+			dist := math.Hypot(dx, dy)
+			a := 0.0
+			if dist <= 24.0 {
+				a = 1.0
+			} else if dist < 28.0 {
+				a = (28.0 - dist) / 4.0
+			}
+			pix[y*62+x] = byte(math.Round(a * 255.0))
+		}
+	}
+	shapeAtlas.Put(slot, pix, 62)
+
+	sc := scene.NewScene(nil)
+	bgLayer := scene.LayerID(0)
+	sc.Layers().Set(bgLayer, scene.LayerDesc{
+		Transform: scene.IdentityTransform(),
+		Opacity:   1,
+		Flags:     scene.LayerVisible,
+	})
+	singleA8, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform:    scene.IdentityTransform(),
+		ClipBounds:   platform.RectF{X: 8, Y: 8, W: 24, H: 24},
+		ClipMaskSlot: uint16(slot.Page),
+		Opacity:      1,
+		Flags:        scene.LayerVisible | scene.LayerClipA8Mask,
+	})
+	ang := 0.25
+	c, s := float32(math.Cos(ang)), float32(math.Sin(ang))
+	cx, cy := float32(48), float32(20)
+	rotParent, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform:  scene.Transform2D{c, s, -s, c, cx - c*cx + s*cy, cy - s*cx - c*cy},
+		ClipBounds: platform.RectF{X: 36, Y: 8, W: 24, H: 24},
+		ClipRadii:  [4]float32{4, 4, 4, 4},
+		Opacity:    1,
+		Flags:      scene.LayerVisible | scene.LayerClipRounded,
+	})
+	chainA8, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:       rotParent,
+		Transform:    scene.IdentityTransform(),
+		ClipBounds:   platform.RectF{X: 40, Y: 12, W: 16, H: 16},
+		ClipMaskSlot: uint16(slot.Page),
+		Opacity:      1,
+		Flags:        scene.LayerVisible | scene.LayerClipA8Mask,
+	})
+	blurA8, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform:    scene.IdentityTransform(),
+		ClipBounds:   platform.RectF{X: 8, Y: 36, W: 24, H: 20},
+		ClipMaskSlot: uint16(slot.Page),
+		Opacity:      1,
+		Flags:        scene.LayerVisible | scene.LayerClipA8Mask,
+	})
+	emptyA8, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform:    scene.IdentityTransform(),
+		ClipMaskSlot: uint16(slot.Page),
+		Opacity:      1,
+		Flags:        scene.LayerVisible | scene.LayerClipA8Mask,
+	})
+
+	pTint, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.1, 0.2, 0.3, 0.4}})
+	sc.AllocChunk(bgLayer, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(bgLayer, 0, 0, float32(w), float32(h), [4]float32{}, 0, scene.PackRGBA8(20, 24, 30, 255)),
+		scene.InlineRectPrimitive(bgLayer, 8, 38, 24, 16, [4]float32{}, 0, scene.PackRGBA8(200, 90, 40, 255)),
+	})
+	sc.AllocChunk(singleA8, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(singleA8, 4, 4, 32, 32, [4]float32{}, 0, scene.PackRGBA8(230, 70, 60, 255)),
+	})
+	sc.AllocChunk(chainA8, 2, []scene.Primitive{
+		scene.InlineRectPrimitive(chainA8, 34, 6, 28, 28, [4]float32{}, 0, scene.PackRGBA8(50, 210, 230, 255)),
+	})
+	blurPrim := scene.BackdropBlurPrimitive(blurA8, 8, 36, 24, 20, [4]float32{4, 4, 4, 4}, 6)
+	blurPrim.ParamID = pTint
+	sc.AllocChunk(blurA8, 3, []scene.Primitive{blurPrim})
+	sc.AllocChunk(emptyA8, 4, []scene.Primitive{
+		scene.InlineRectPrimitive(emptyA8, 42, 42, 12, 12, [4]float32{}, 0, scene.PackRGBA8(80, 220, 120, 255)),
+	})
+	return sc, gpu.Resources{ShapeAtlas: shapeAtlas}, chainA8
+}
+
+func TestMetalClipA8MaskParity(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	sw := software.NewRenderer(w, h, 1)
+	defer sw.Destroy()
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	sc, res, chainA8 := buildClipA8ParityScene(w, h)
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if !plan.Layers[chainA8].HasClipChain() {
+		t.Fatalf("expected layer %d to have ClipChain for rotated parent + ClipA8Mask child", chainA8)
+	}
+
+	swPix := make([]byte, w*h*4)
+	mtlPix := make([]byte, w*h*4)
+	for _, tc := range []struct {
+		name     string
+		res      gpu.Resources
+		maxDelta int
+	}{
+		{name: "with_shape_atlas", res: res, maxDelta: 2},
+		{name: "nil_shape_atlas_fallback", res: gpu.Resources{}, maxDelta: 2},
+	} {
+		if _, err := sw.Render(plan, tc.res); err != nil {
+			t.Fatalf("%s sw.Render: %v", tc.name, err)
+		}
+		if _, err := mtl.Render(plan, tc.res); err != nil {
+			t.Fatalf("%s mtl.Render: %v", tc.name, err)
+		}
+		if _, _, _, ok := sw.Readback(swPix); !ok {
+			t.Fatalf("%s sw readback failed", tc.name)
+		}
+		if _, _, _, ok := mtl.Readback(mtlPix); !ok {
+			t.Fatalf("%s mtl readback failed", tc.name)
+		}
+		maxDelta := 0
+		mismatches := 0
+		blurRect := image.Rect(8, 36, 32, 56)
+		for y := range h {
+			for x := range w {
+				inBlur := image.Pt(x, y).In(blurRect)
+				limit := tc.maxDelta
+				if inBlur {
+					limit = 8
+				}
+				base := (y*w + x) * 4
+				for ch := range 4 {
+					d := int(swPix[base+ch]) - int(mtlPix[base+ch])
+					if d < 0 {
+						d = -d
+					}
+					if !inBlur && d > maxDelta {
+						maxDelta = d
+					}
+					if d > limit {
+						mismatches++
+						if mismatches <= 5 {
+							t.Logf("%s pixel (%d,%d) ch %d delta=%d: sw=%d mtl=%d", tc.name, x, y, ch, d, swPix[base+ch], mtlPix[base+ch])
+						}
+					}
+				}
+			}
+		}
+		if mismatches > 0 {
+			t.Fatalf("%s ClipA8Mask parity failed: %d channel mismatches (non-blur maxDelta=%d)", tc.name, mismatches, maxDelta)
+		}
+		// Masked corner (9, 37) must stay unblurred background (mask=0 there when ShapeAtlas present).
+		if tc.res.ShapeAtlas != nil {
+			o := (37*w + 9) * 4
+			if mtlPix[o] != 20 || mtlPix[o+1] != 24 || mtlPix[o+2] != 30 {
+				t.Fatalf("%s expected masked corner (9,37) to remain clipped background (20,24,30), got %v", tc.name, mtlPix[o:o+4])
+			}
+		}
+		t.Logf("%s ClipA8Mask parity verified: non-blur maxDelta=%d/255", tc.name, maxDelta)
+	}
+}

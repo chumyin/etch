@@ -558,6 +558,8 @@ type textureStore struct {
 
 	atlasPages [3][maxTrackedAtlasPages]gpuAtlasPage
 	images     map[uint16]gpuImageTex
+	whiteTex   uintptr
+	whiteSRV   uintptr
 
 	boxScratch     D3D11_BOX
 	lastEvictEpoch uint64
@@ -585,6 +587,42 @@ func (s *textureStore) beginFrame() {
 func (s *textureStore) destroy() {
 	_ = s.releaseAllPages()
 	_ = s.releaseAllImages()
+	comRelease(s.whiteSRV)
+	comRelease(s.whiteTex)
+	s.whiteSRV = 0
+	s.whiteTex = 0
+}
+
+func (s *textureStore) ensureWhiteSRV() uintptr {
+	if s.whiteSRV != 0 {
+		return s.whiteSRV
+	}
+	tex, srv, err := createShaderTexture2D(s.dev, dxgiFormatR8Unorm, 1, 1)
+	if err != nil {
+		return 0
+	}
+	pixel := [1]byte{0xFF}
+	s.boxScratch = D3D11_BOX{
+		Left:   0,
+		Top:    0,
+		Front:  0,
+		Right:  1,
+		Bottom: 1,
+		Back:   1,
+	}
+	comCall6(
+		s.dev.d3dCtx,
+		vtblID3D11DeviceContextUpdateSubresource,
+		tex,
+		0,
+		uintptr(unsafe.Pointer(&s.boxScratch)),
+		uintptr(unsafe.Pointer(&pixel[0])),
+		1,
+		0,
+	)
+	s.whiteTex = tex
+	s.whiteSRV = srv
+	return srv
 }
 
 func (s *textureStore) releaseAllPages() uint64 {

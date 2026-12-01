@@ -130,8 +130,9 @@ float sd_rounded_box(vec2 p, vec2 b, vec4 r) {
 
 #ifdef HAS_CLIP_BUF
 layout(std430, set = 0, binding = 3) readonly buffer ClipBuf { ClipNodeGPU clips[]; };
+layout(set = 2, binding = 0) uniform sampler2D u_clip_mask;
 
-float eval_layer_clip(LayerGPU l, float scale, vec2 world_px, uint clip_count) {
+float eval_layer_clip(LayerGPU l, float scale, vec2 world_px, uint clip_count, uint has_clip_mask) {
     uint lflags = layer_flags(l);
     if ((lflags & LAYER_FLAG_HAS_CLIP_CHAIN) != 0u) {
         uint idx = layer_clip_aux(l);
@@ -143,11 +144,11 @@ float eval_layer_clip(LayerGPU l, float scale, vec2 world_px, uint clip_count) {
             if (c_tier != CLIP_NONE) {
                 float cw = cn.b2 * scale;
                 float ch = cn.b3 * scale;
-                if (c_tier == CLIP_A8_MASK && (cw <= 0.0 || ch <= 0.0)) {
-                    idx = clip_node_parent(cn);
-                    continue;
-                }
                 if (cw <= 0.0 || ch <= 0.0) {
+                    if (c_tier == CLIP_A8_MASK && has_clip_mask == 0u) {
+                        idx = clip_node_parent(cn);
+                        continue;
+                    }
                     return 0.0;
                 }
                 vec2 local_dip = vec2(
@@ -176,9 +177,19 @@ float eval_layer_clip(LayerGPU l, float scale, vec2 world_px, uint clip_count) {
                         cov *= clamp(0.5 - d, 0.0, 1.0);
                     }
                 } else if (c_tier == CLIP_A8_MASK) {
-                    if (local_px.x < cx || local_px.x > cx + cw || local_px.y < cy || local_px.y > cy + ch) {
+                    vec2 half_size = vec2(cw * 0.5, ch * 0.5);
+                    vec2 center = vec2(cx + half_size.x, cy + half_size.y);
+                    float d = sd_rounded_box(local_px - center, half_size, vec4(0.0)) * aa_scale;
+                    float rect_cov = clamp(0.5 - d, 0.0, 1.0);
+                    if (rect_cov <= 0.0) {
                         return 0.0;
                     }
+                    float mask_cov = 1.0;
+                    if (has_clip_mask != 0u) {
+                        vec2 muv = clamp((local_px - vec2(cx, cy)) / vec2(cw, ch), 0.0, 1.0);
+                        mask_cov = texture(u_clip_mask, muv).r;
+                    }
+                    cov *= rect_cov * mask_cov;
                 }
                 if (cov <= 0.0) {
                     return 0.0;
@@ -198,7 +209,23 @@ float eval_layer_clip(LayerGPU l, float scale, vec2 world_px, uint clip_count) {
     float cw = l.cb2 * scale;
     float ch = l.cb3 * scale;
     if (cw <= 0.0 || ch <= 0.0) {
+        if (tier == CLIP_A8_MASK && has_clip_mask == 0u) {
+            return 1.0;
+        }
         return 0.0;
+    }
+    if (tier == CLIP_A8_MASK) {
+        vec2 half_size = vec2(cw * 0.5, ch * 0.5);
+        vec2 center = vec2(cx + half_size.x, cy + half_size.y);
+        float rect_cov = clamp(0.5 - sd_rounded_box(world_px - center, half_size, vec4(0.0)), 0.0, 1.0);
+        if (rect_cov <= 0.0) {
+            return 0.0;
+        }
+        if (has_clip_mask == 0u) {
+            return rect_cov;
+        }
+        vec2 muv = clamp((world_px - vec2(cx, cy)) / vec2(cw, ch), 0.0, 1.0);
+        return rect_cov * texture(u_clip_mask, muv).r;
     }
     if (world_px.x < cx || world_px.x > cx + cw || world_px.y < cy || world_px.y > cy + ch) {
         return 0.0;

@@ -103,6 +103,7 @@ constant uint16_t CLIP_NONE                 = 0u;
 constant uint16_t CLIP_SCISSOR              = 1u;
 constant uint16_t CLIP_ROUNDED_SDF          = 2u;
 constant uint16_t CLIP_STENCIL              = 3u;
+constant uint16_t CLIP_A8_MASK              = 4u;
 constant uint16_t CLIP_NODE_NONE            = 0xFFFFu;
 
 constant uint32_t BRUSH_LINEAR_GRADIENT     = 1u;
@@ -175,7 +176,10 @@ inline float eval_layer_clip(
     device const ClipNodeGPU *clips,
     uint32_t clip_count,
     float scale,
-    float2 world_px
+    float2 world_px,
+    texture2d<half> clipMaskTex,
+    sampler samp,
+    uint has_clip_mask
 ) {
     if ((layer.flags & LAYER_FLAG_HAS_CLIP_CHAIN) != 0u) {
         float cov = 1.0f;
@@ -187,6 +191,10 @@ inline float eval_layer_clip(
             float cw = node.bounds[2] * scale;
             float ch = node.bounds[3] * scale;
             if (cw <= 0.0f || ch <= 0.0f) {
+                if (node.tier == CLIP_A8_MASK && has_clip_mask == 0u) {
+                    idx = node.parent_index;
+                    continue;
+                }
                 return 0.0f;
             }
             float2 local_px = float2(
@@ -199,7 +207,21 @@ inline float eval_layer_clip(
                                                  length(float2(node.inv_xform[2], node.inv_xform[3]))), 1e-6f);
             bool has_radii = node.radii[0] > 0.0f || node.radii[1] > 0.0f ||
                              node.radii[2] > 0.0f || node.radii[3] > 0.0f;
-            if (node.tier == CLIP_ROUNDED_SDF || has_radii) {
+            if (node.tier == CLIP_A8_MASK) {
+                float2 half_size = float2(cw * 0.5f, ch * 0.5f);
+                float2 center = float2(cx + half_size.x, cy + half_size.y);
+                float d = sd_rounded_box(local_px - center, half_size, float4(0.0f)) * aa_scale;
+                float rect_cov = clamp(0.5f - d, 0.0f, 1.0f);
+                if (rect_cov <= 0.0f) {
+                    return 0.0f;
+                }
+                float mask_cov = 1.0f;
+                if (has_clip_mask != 0u) {
+                    float2 muv = clamp((local_px - float2(cx, cy)) / float2(cw, ch), 0.0f, 1.0f);
+                    mask_cov = float(clipMaskTex.sample(samp, muv).r);
+                }
+                cov *= rect_cov * mask_cov;
+            } else if (node.tier == CLIP_ROUNDED_SDF || has_radii) {
                 float2 half_size = float2(cw * 0.5f, ch * 0.5f);
                 float2 center = float2(cx + half_size.x, cy + half_size.y);
                 float4 radii = float4(node.radii[0], node.radii[1], node.radii[2], node.radii[3]) * scale;
@@ -234,7 +256,23 @@ inline float eval_layer_clip(
     float cw = layer.clip_bounds[2] * scale;
     float ch = layer.clip_bounds[3] * scale;
     if (cw <= 0.0f || ch <= 0.0f) {
+        if (tier == CLIP_A8_MASK && has_clip_mask == 0u) {
+            return 1.0f;
+        }
         return 0.0f;
+    }
+    if (tier == CLIP_A8_MASK) {
+        float2 half_size = float2(cw * 0.5f, ch * 0.5f);
+        float2 center = float2(cx + half_size.x, cy + half_size.y);
+        float rect_cov = clamp(0.5f - sd_rounded_box(world_px - center, half_size, float4(0.0f)), 0.0f, 1.0f);
+        if (rect_cov <= 0.0f) {
+            return 0.0f;
+        }
+        if (has_clip_mask == 0u) {
+            return rect_cov;
+        }
+        float2 muv = clamp((world_px - float2(cx, cy)) / float2(cw, ch), 0.0f, 1.0f);
+        return rect_cov * float(clipMaskTex.sample(samp, muv).r);
     }
     if (world_px.x < cx || world_px.x > cx + cw || world_px.y < cy || world_px.y > cy + ch) {
         return 0.0f;
@@ -381,13 +419,15 @@ fragment float4 fs_sdf(
     device const ParamEntryGPU *params [[buffer(2)]],
     constant FrameUniforms &u [[buffer(3)]],
     device const ClipNodeGPU *clips [[buffer(4)]],
-    device const BrushGPU *brushes [[buffer(5)]]
+    device const BrushGPU *brushes [[buffer(5)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
+    sampler samp [[sampler(0)]]
 ) {
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
     float scale = u.scale;
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, in.position.xy) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, in.position.xy, clipMaskTex, samp, u.pad0) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -462,6 +502,7 @@ fragment half4 fs_glyph_mask(
     constant FrameUniforms &u [[buffer(3)]],
     device const ClipNodeGPU *clips [[buffer(4)]],
     texture2d<half> atlasTex [[texture(0)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
     sampler samp [[sampler(0)]]
 ) {
     if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
@@ -470,7 +511,7 @@ fragment half4 fs_glyph_mask(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.pad0) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -491,6 +532,7 @@ fragment half4 fs_glyph_color(
     constant FrameUniforms &u [[buffer(3)]],
     device const ClipNodeGPU *clips [[buffer(4)]],
     texture2d<half> atlasTex [[texture(0)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
     sampler samp [[sampler(0)]]
 ) {
     if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
@@ -499,7 +541,7 @@ fragment half4 fs_glyph_color(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.pad0) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -523,6 +565,7 @@ fragment SubpixelOut fs_glyph_subpixel(
     constant FrameUniforms &u [[buffer(3)]],
     device const ClipNodeGPU *clips [[buffer(4)]],
     texture2d<half> atlasTex [[texture(0)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
     sampler samp [[sampler(0)]]
 ) {
     if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
@@ -531,7 +574,7 @@ fragment SubpixelOut fs_glyph_subpixel(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.pad0) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -556,6 +599,7 @@ fragment half4 fs_image(
     constant FrameUniforms &u [[buffer(3)]],
     device const ClipNodeGPU *clips [[buffer(4)]],
     texture2d<half> imgTex [[texture(0)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
     sampler sampLinear [[sampler(0)]],
     sampler sampNearest [[sampler(1)]]
 ) {
@@ -563,7 +607,7 @@ fragment half4 fs_image(
     device const LayerGPU &layer = layers[p.layer_id];
     float scale = u.scale;
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, in.position.xy) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, in.position.xy, clipMaskTex, sampLinear, u.pad0) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -615,6 +659,7 @@ fragment half4 fs_clip_mask(
     constant FrameUniforms &u [[buffer(3)]],
     device const ClipNodeGPU *clips [[buffer(4)]],
     texture2d<half> maskTex [[texture(0)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
     sampler samp [[sampler(0)]]
 ) {
     if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
@@ -623,7 +668,7 @@ fragment half4 fs_clip_mask(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.pad0) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -699,11 +744,12 @@ fragment SubpixelOut fs_backdrop_composite(
     device const LayerGPU *layers [[buffer(1)]],
     device const ClipNodeGPU *clips [[buffer(2)]],
     texture2d<half> blurTex [[texture(0)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
     sampler samp [[sampler(0)]]
 ) {
     float2 px = in.position.xy;
     device const LayerGPU &layer = layers[bu.layer_id];
-    float clip_cov = eval_layer_clip(layer, clips, bu.clip_count, bu.scale, px);
+    float clip_cov = eval_layer_clip(layer, clips, bu.clip_count, bu.scale, px, clipMaskTex, samp, uint(bu.texel_x != 0.0f));
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -745,11 +791,13 @@ fragment void fs_stencil_write(
     device const PrimitiveGPU *prims [[buffer(0)]],
     device const LayerGPU *layers [[buffer(1)]],
     constant FrameUniforms &u [[buffer(3)]],
-    device const ClipNodeGPU *clips [[buffer(4)]]
+    device const ClipNodeGPU *clips [[buffer(4)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
+    sampler samp [[sampler(0)]]
 ) {
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
-    if (eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy) <= 0.0f) {
+    if (eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.pad0) <= 0.0f) {
         discard_fragment();
     }
 }

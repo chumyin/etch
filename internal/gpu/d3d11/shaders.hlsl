@@ -72,6 +72,7 @@ StructuredBuffer<ParamEntryGPU> params  : register(t2);
 StructuredBuffer<ClipNodeGPU>   clips   : register(t3);
 StructuredBuffer<BrushGPU>      brushes : register(t4);
 Texture2D                       tex0    : register(t5);
+Texture2D                       tex_clip_mask : register(t6);
 SamplerState                    samp0      : register(s0);
 SamplerState                    samp_point : register(s1);
 
@@ -242,10 +243,14 @@ float eval_layer_clip(LayerGPU layer, float s, float2 world_px) {
         for (uint step = 0u; step < 8u && idx != 0xFFFFu && idx < clip_count; step++) {
             ClipNodeGPU node = clips[idx];
             uint ntier = clip_tier(node);
-            if (ntier != CLIP_NONE && ntier != CLIP_A8_MASK) {
+            if (ntier != CLIP_NONE) {
                 float cw = node.bounds.z;
                 float ch = node.bounds.w;
                 if (cw <= 0.0 || ch <= 0.0) {
+                    if (ntier == CLIP_A8_MASK && frame_pad0 == 0u) {
+                        idx = clip_parent(node);
+                        continue;
+                    }
                     return 0.0;
                 }
                 float2 local_dip = float2(
@@ -273,6 +278,20 @@ float eval_layer_clip(LayerGPU layer, float s, float2 world_px) {
                         float d = sd_rounded_box(local_px - center, half_size, float4(0.0, 0.0, 0.0, 0.0)) * aa_scale;
                         cov *= clamp(0.5 - d, 0.0, 1.0);
                     }
+                } else if (ntier == CLIP_A8_MASK) {
+                    float2 half_size = float2(cw * eff_s * 0.5, ch * eff_s * 0.5);
+                    float2 center = float2(cx + half_size.x, cy + half_size.y);
+                    float d = sd_rounded_box(local_px - center, half_size, float4(0.0, 0.0, 0.0, 0.0)) * aa_scale;
+                    float rect_cov = clamp(0.5 - d, 0.0, 1.0);
+                    if (rect_cov <= 0.0) {
+                        return 0.0;
+                    }
+                    float mask_cov = 1.0;
+                    if (frame_pad0 != 0u) {
+                        float2 muv = clamp((local_px - float2(cx, cy)) / float2(cw * eff_s, ch * eff_s), 0.0, 1.0);
+                        mask_cov = tex_clip_mask.SampleLevel(samp0, muv, 0.0).r;
+                    }
+                    cov *= rect_cov * mask_cov;
                 }
                 if (cov <= 0.0) {
                     return 0.0;
@@ -292,7 +311,23 @@ float eval_layer_clip(LayerGPU layer, float s, float2 world_px) {
     float cw = layer.cb2 * eff_s;
     float ch = layer.cb3 * eff_s;
     if (cw <= 0.0 || ch <= 0.0) {
+        if (tier == CLIP_A8_MASK && frame_pad0 == 0u) {
+            return 1.0;
+        }
         return 0.0;
+    }
+    if (tier == CLIP_A8_MASK) {
+        float2 half_size = float2(cw * 0.5, ch * 0.5);
+        float2 center = float2(cx + half_size.x, cy + half_size.y);
+        float rect_cov = clamp(0.5 - sd_rounded_box(world_px - center, half_size, float4(0.0, 0.0, 0.0, 0.0)), 0.0, 1.0);
+        if (rect_cov <= 0.0) {
+            return 0.0;
+        }
+        if (frame_pad0 == 0u) {
+            return rect_cov;
+        }
+        float2 muv = clamp((world_px - float2(cx, cy)) / float2(cw, ch), 0.0, 1.0);
+        return rect_cov * tex_clip_mask.SampleLevel(samp0, muv, 0.0).r;
     }
     if (world_px.x < cx || world_px.x > cx + cw || world_px.y < cy || world_px.y > cy + ch) {
         return 0.0;

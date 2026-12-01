@@ -328,6 +328,7 @@ type stagedUploadStore struct {
 
 	atlasPages [3][maxTrackedAtlasPages]gpuAtlasPage
 	images     map[uint16]gpuImageTex
+	whiteTex   id
 
 	lastEvictEpoch uint64
 	frameUploaded  uint64
@@ -399,6 +400,8 @@ func (s *stagedUploadStore) destroy() {
 		releaseObj(img.tex)
 		delete(s.images, idKey)
 	}
+	releaseObj(s.whiteTex)
+	s.whiteTex = 0
 }
 
 func (s *stagedUploadStore) beginFrame(cmd id, slotIdx int) {
@@ -419,6 +422,41 @@ func (s *stagedUploadStore) beginFrame(cmd id, slotIdx int) {
 	s.frameUploaded = 0
 	s.frameCopies = 0
 	s.needResync = false
+}
+
+func (s *stagedUploadStore) ensureWhiteTex() id {
+	if s.whiteTex != 0 {
+		return s.whiteTex
+	}
+	runtime.LockOSThread()
+	pool := s.cs.poolPush()
+	defer runtime.UnlockOSThread()
+	defer s.cs.poolPop(pool)
+
+	tex := createPrivateTexture2D(s.mtlDev, mtlPixelFormatR8Unorm, 1, 1, mtlTextureUsageShaderRead)
+	if tex == 0 {
+		return 0
+	}
+	buf, ptr, off := s.allocStage(1)
+	if ptr == nil {
+		s.cs.releaseObj(tex)
+		return 0
+	}
+	*(*byte)(ptr) = 0xFF
+	blit := s.ensureBlit()
+	if blit == 0 {
+		s.cs.releaseObj(tex)
+		return 0
+	}
+	s.cs.blitCopyBufferToTexture(
+		blit,
+		buf, off, 1, 1,
+		mtlSize{W: 1, H: 1, D: 1},
+		tex, 0, 0,
+		mtlOrigin{},
+	)
+	s.whiteTex = tex
+	return tex
 }
 
 func (s *stagedUploadStore) endBlitIfOpen() {
