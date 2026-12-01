@@ -19,6 +19,7 @@ import (
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/probe"
 	"github.com/ekesti/etch/internal/scene"
+	"github.com/ekesti/etch/internal/text"
 )
 
 const residencyTimerSlack = 100 * time.Millisecond
@@ -108,7 +109,10 @@ type Surface struct {
 	timerActive  bool
 	timerStopped atomic.Bool
 
-	captureBuf []byte
+	captureBuf      []byte
+	textPrimScratch []scene.Primitive
+	textSelScratch  []scene.Primitive
+	textRectScratch []text.Rect
 }
 
 var _ content.Content = (*Surface)(nil)

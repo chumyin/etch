@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"image"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -1383,5 +1384,259 @@ func TestSurfaceInFrameMarkDirtyNoDoubleFrameReadyBlankConnRaceAndHooks(t *testi
 	wg.Wait()
 	if detachCalls != 1 {
 		t.Fatalf("expected OnDetach once, got %d", detachCalls)
+	}
+}
+
+func TestAccessSyncOffDropsNotificationsRemoveCompactsAndUpsertClones(t *testing.T) {
+	acc := NewAccessSync()
+	h, err := NewHarness(HarnessOptions{
+		Width:  200,
+		Height: 120,
+		Callbacks: Callbacks{
+			OnAccess: func(s *Surface) {
+				acc.Flush(s)
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	// 1. Notifications queued while AccessibilityOn() == false are dropped on Flush and Reset.
+	acc.Announce("drop-while-off")
+	acc.Alert("alert-while-off")
+	if acc.Flush(h.Surface) {
+		t.Fatal("expected Flush to return false while AccessibilityOff")
+	}
+	if len(acc.announces) != 0 || len(acc.alerts) != 0 {
+		t.Fatalf("expected announces/alerts cleared when AccessibilityOff, got %v %v", acc.announces, acc.alerts)
+	}
+	acc.Announce("drop-on-reset")
+	acc.Alert("alert-on-reset")
+	acc.Reset()
+	if len(acc.announces) != 0 || len(acc.alerts) != 0 {
+		t.Fatalf("expected announces/alerts cleared on Reset, got %v %v", acc.announces, acc.alerts)
+	}
+
+	// 2. Remove churn compacts desiredOrder proactively.
+	for i := uint64(1); i <= 40; i++ {
+		acc.Upsert(platform.AccessNode{ID: i, Role: platform.RoleButton, Label: "btn"})
+	}
+	for i := uint64(1); i <= 38; i++ {
+		acc.Remove(i)
+	}
+	if len(acc.desiredOrder) > len(acc.desired)*2+16 {
+		t.Fatalf("expected desiredOrder compacted on churn, len=%d desired=%d", len(acc.desiredOrder), len(acc.desired))
+	}
+
+	// 3. Upsert clones slice fields so caller mutation cannot alias desired or corrupt diffs.
+	controls := []uint64{10}
+	described := []uint64{11}
+	errMsgs := []uint64{12}
+	runs := []platform.AccessTextRun{{Family: "Mono", Start: 0, End: 2}}
+	boxes := []platform.AccessLineBox{{Line: 0, Count: 1, Bounds: platform.RectF{W: 20, H: 14}}}
+	acc.Upsert(platform.AccessNode{
+		ID:           99,
+		Role:         platform.RoleTextField,
+		Label:        "Field",
+		Controls:     controls,
+		DescribedBy:  described,
+		ErrorMessage: errMsgs,
+		TextRuns:     runs,
+		LineBoxes:    boxes,
+	})
+	// Turn accessibility on and commit node 99.
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+	h.Surface.MarkDirty(content.DirtyAccess)
+	h.StepFrame(8 * time.Millisecond)
+
+	// Caller mutates all original slices BEFORE second Upsert.
+	controls[0] = 777
+	described[0] = 888
+	errMsgs[0] = 999
+	runs[0].Family = "Mutated"
+	boxes[0].Line = 42
+
+	acc.Upsert(platform.AccessNode{
+		ID:           99,
+		Role:         platform.RoleTextField,
+		Label:        "Field",
+		Controls:     controls,
+		DescribedBy:  described,
+		ErrorMessage: errMsgs,
+		TextRuns:     runs,
+		LineBoxes:    boxes,
+	})
+	_, genBefore := h.Fake.Accessibility()
+	if !acc.Flush(h.Surface) {
+		t.Fatal("expected Flush to detect update when caller mutated slices after prior Upsert")
+	}
+	treeAfter, genAfter := h.Fake.Accessibility()
+	if genAfter <= genBefore || treeAfter == nil {
+		t.Fatalf("expected updated access tree gen > %d, got %d", genBefore, genAfter)
+	}
+	var found *platform.AccessNode
+	for i := range treeAfter.Nodes {
+		if treeAfter.Nodes[i].ID == 99 {
+			found = &treeAfter.Nodes[i]
+			break
+		}
+	}
+	if found == nil || len(found.Controls) != 1 || found.Controls[0] != 777 || found.TextRuns[0].Family != "Mutated" {
+		t.Fatalf("expected updated cloned fields in committed AccessTree, got %+v", found)
+	}
+}
+
+type testTextInputClient struct{}
+
+func (*testTextInputClient) TextForRange(r platform.TextRange) (string, platform.TextRange) {
+	return "", r
+}
+func (*testTextInputClient) Selection() platform.TextSelection          { return platform.TextSelection{} }
+func (*testTextInputClient) MarkedRange() (platform.TextRange, bool)    { return platform.TextRange{}, false }
+func (*testTextInputClient) ReplaceText(*platform.TextRange, string)    {}
+func (*testTextInputClient) SetMarkedText(*platform.TextRange, string, platform.TextRange) {}
+func (*testTextInputClient) UnmarkText()                                {}
+func (*testTextInputClient) BoundsForRange(platform.TextRange) (platform.RectF, platform.TextRange, bool) {
+	return platform.RectF{}, platform.TextRange{}, false
+}
+func (*testTextInputClient) IndexForPoint(float64, float64) (int, bool) { return 0, false }
+
+func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
+	h, err := NewHarness(HarnessOptions{Width: 320, Height: 200})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	fg, _ := h.Surface.Scene().Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(1, 1, 1, 1)})
+	sel, _ := h.Surface.Scene().Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.2, 0.5, 0.9, 0.4)})
+
+	tb := NewTextBlock(h.Surface, TextBlockSpec{
+		Layer:    0,
+		ZOrder:   3,
+		OriginX:  24,
+		OriginY:  40,
+		FgParam:  fg,
+		SelParam: sel,
+		Params: text.Params{
+			Text:  "alpha beta gamma delta",
+			Style: text.Style{Size: 16},
+			Width: 95,
+		},
+	})
+	defer tb.Free()
+
+	// Static label: allocates only 1 chunk (selChunk == 0, caretChunk == 0) and offsets primitives by OriginX/OriginY.
+	if !tb.Sync() {
+		t.Fatal("expected initial Sync to emit glyph chunk")
+	}
+	if !tb.chunk.Valid() || tb.selChunk != 0 || tb.caretChunk != 0 {
+		t.Fatalf("expected lazy overlays unallocated on static block, got chunk=%v sel=%v caret=%v", tb.chunk, tb.selChunk, tb.caretChunk)
+	}
+	prims := append([]scene.Primitive(nil), h.Surface.Scene().Slab().ChunkPrimitives(tb.chunk)...)
+	if len(prims) == 0 || prims[0].Bounds[0] < 20 || prims[0].Bounds[1] < 30 {
+		t.Fatalf("expected OriginX=24 OriginY=40 reflected in primitives, got %+v", prims)
+	}
+
+	// SetOrigin shifts primitives cleanly.
+	tb.SetOrigin(50, 70)
+	if !tb.Sync() {
+		t.Fatal("expected SetOrigin Sync to update primitives")
+	}
+	primsShifted := h.Surface.Scene().Slab().ChunkPrimitives(tb.chunk)
+	if len(primsShifted) == 0 || primsShifted[0].Bounds[0] <= prims[0].Bounds[0]+10 || primsShifted[0].Bounds[1] <= prims[0].Bounds[1]+10 {
+		t.Fatalf("expected SetOrigin(50,70) to shift primitives, before=%+v after=%+v", prims[0], primsShifted[0])
+	}
+
+	// Find soft-wrap boundary where Upstream vs Downstream caret Y differs.
+	l := tb.Layout()
+	if l == nil || len(l.Lines) < 2 {
+		t.Fatalf("expected wrapped multi-line layout, got %+v", l)
+	}
+	wrapBoundary := l.Lines[1].Start
+	upX, upY, _ := l.CaretAt(text.CaretPosition{Index: wrapBoundary, Affinity: text.Upstream})
+	dnX, dnY, _ := l.CaretAt(text.CaretPosition{Index: wrapBoundary, Affinity: text.Downstream})
+	if upY == dnY && upX == dnX {
+		t.Fatalf("expected distinct Upstream vs Downstream geometry at wrap boundary %d", wrapBoundary)
+	}
+
+	// Enable selection + caret: selChunk must order before chunk, and caretChunk after chunk.
+	tb.SetSelection(0, 5, wrapBoundary, true)
+	tb.SetCaretPosition(text.CaretPosition{Index: wrapBoundary, Affinity: text.Upstream}, true)
+	if !tb.Sync() {
+		t.Fatal("expected overlay Sync to return true")
+	}
+	if !tb.selChunk.Valid() || !tb.chunk.Valid() || !tb.caretChunk.Valid() {
+		t.Fatalf("expected sel, glyph, and caret chunks valid, got %v %v %v", tb.selChunk, tb.chunk, tb.caretChunk)
+	}
+	caretUpPrims := h.Surface.Scene().Slab().ChunkPrimitives(tb.caretChunk)
+	if len(caretUpPrims) != 1 || caretUpPrims[0].Bounds[1] != upY+70 {
+		t.Fatalf("expected Upstream caret at Y=%v, got %+v", upY+70, caretUpPrims)
+	}
+
+	// Downstream affinity changes caret coordinates cleanly.
+	tb.SetCaretPosition(text.CaretPosition{Index: wrapBoundary, Affinity: text.Downstream}, true)
+	tb.Sync()
+	caretDnPrims := h.Surface.Scene().Slab().ChunkPrimitives(tb.caretChunk)
+	if len(caretDnPrims) != 1 || caretDnPrims[0].Bounds[1] != dnY+70 {
+		t.Fatalf("expected Downstream caret at Y=%v, got %+v", dnY+70, caretDnPrims)
+	}
+
+	// Verify compiled frame draw order preserves selChunk -> chunk -> caretChunk.
+	framePlan := h.Surface.Scene().Compile(image.Rect(0, 0, 320, 200), 1, 0)
+	selIdx, glyphIdx, caretIdx := -1, -1, -1
+	pos := 0
+	for _, b := range framePlan.Batches {
+		for pi := int(b.Range.Start); pi < int(b.Range.Start+b.Range.Count); pi++ {
+			pr := framePlan.Primitives[pi]
+			switch {
+			case pr.ParamID == sel && selIdx == -1:
+				selIdx = pos
+			case pr.ShaderClass() == scene.ShaderGlyphMask && glyphIdx == -1:
+				glyphIdx = pos
+			case pr.ParamID == fg && pr.Bounds[0] == caretDnPrims[0].Bounds[0] && pr.Bounds[1] == caretDnPrims[0].Bounds[1] && pr.Bounds[2] == caretDnPrims[0].Bounds[2]:
+				caretIdx = pos
+			}
+			pos++
+		}
+	}
+	if selIdx < 0 || glyphIdx <= selIdx || caretIdx <= glyphIdx {
+		t.Fatalf("expected draw order sel < glyph < caret, got sel=%d glyph=%d caret=%d", selIdx, glyphIdx, caretIdx)
+	}
+
+	// Hiding caret must free caretChunk!
+	tb.SetCaretPosition(text.CaretPosition{Index: wrapBoundary, Affinity: text.Downstream}, false)
+	tb.Sync()
+	if tb.caretChunk != 0 {
+		t.Fatalf("expected hiding caret to free caretChunk, got %v", tb.caretChunk)
+	}
+
+	// Verify SyncIMEWithOptions forwards Client, NoInputMethod, OriginX/Y, and Caret affinity.
+	client := &testTextInputClient{}
+	tb.SetCaretPosition(text.CaretPosition{Index: wrapBoundary, Affinity: text.Upstream}, true)
+	tb.SyncIMEWithOptions(10, 12, platform.TextPurposeMultiline, true, client, true)
+	tis := h.Fake.TextInputState()
+	if !tis.Active || tis.Purpose != platform.TextPurposeMultiline || tis.Client != client || !tis.NoInputMethod {
+		t.Fatalf("expected Client/NoInputMethod/Purpose propagated in TextInputState, got %+v", tis)
+	}
+	if tis.Caret.X != 10+50+float64(upX) || tis.Caret.Y != 12+70+float64(upY) {
+		t.Fatalf("expected SyncIMEWithOptions caret at (%v,%v), got %+v", 10+50+float64(upX), 12+70+float64(upY), tis.Caret)
+	}
+
+	// SetZOrder and SetLayer update chunks cleanly without panics or dangling state.
+	tb.Sync()
+	tb.SetZOrder(9)
+	layer2, ok := h.Surface.Scene().Layers().Alloc(scene.LayerDesc{Parent: 0, Flags: scene.LayerVisible, Opacity: 1})
+	if !ok {
+		t.Fatal("failed to allocate layer2")
+	}
+	tb.SetLayer(layer2)
+	if !tb.Sync() {
+		t.Fatal("expected SetLayer Sync to re-encode primitives with new layer")
+	}
+	if primsLayer := h.Surface.Scene().Slab().ChunkPrimitives(tb.chunk); len(primsLayer) == 0 || primsLayer[0].LayerID != layer2 {
+		t.Fatalf("expected chunk primitives updated to layer %v, got %+v", layer2, primsLayer)
 	}
 }

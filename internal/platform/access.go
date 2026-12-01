@@ -220,6 +220,7 @@ func (d *AccessDelta) finishApply(out *AccessTree, indexByID map[uint64]int) {
 				emit(n.ID)
 			}
 		}
+		emit(0)
 		for i, n := range out.Nodes {
 			if n.Parent < 0 && !seen[i] {
 				seen[i] = true

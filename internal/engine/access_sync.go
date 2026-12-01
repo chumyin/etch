@@ -58,6 +58,17 @@ func (a *AccessSync) Reset() {
 		a.dirtyOrders[k] = true
 	}
 	a.dirty = true
+	a.announces = a.announces[:0]
+	a.alerts = a.alerts[:0]
+}
+
+func cloneAccessNode(n platform.AccessNode) platform.AccessNode {
+	n.Controls = slices.Clone(n.Controls)
+	n.DescribedBy = slices.Clone(n.DescribedBy)
+	n.ErrorMessage = slices.Clone(n.ErrorMessage)
+	n.TextRuns = slices.Clone(n.TextRuns)
+	n.LineBoxes = slices.Clone(n.LineBoxes)
+	return n
 }
 
 // Upsert inserts or updates node n cleanly in place.
@@ -65,6 +76,7 @@ func (a *AccessSync) Upsert(n platform.AccessNode) {
 	if a == nil || n.ID == 0 {
 		return
 	}
+	n = cloneAccessNode(n)
 	if prev, ok := a.desired[n.ID]; !ok {
 		a.desiredOrder = append(a.desiredOrder, n.ID)
 		if n.ParentID != 0 {
@@ -132,6 +144,15 @@ func (a *AccessSync) Remove(nodeID uint64) {
 			}
 		}
 	}
+	if len(a.desiredOrder) > len(a.desired)*2+16 {
+		compacted := a.desiredOrder[:0]
+		for _, id := range a.desiredOrder {
+			if _, ok := a.desired[id]; ok {
+				compacted = append(compacted, id)
+			}
+		}
+		a.desiredOrder = compacted
+	}
 	a.dirty = true
 }
 
@@ -198,6 +219,8 @@ func (a *AccessSync) Flush(s *Surface) bool {
 	}
 	if !s.AccessibilityOn() {
 		a.wasActive = false
+		a.announces = a.announces[:0]
+		a.alerts = a.alerts[:0]
 		return false
 	}
 	if !a.wasActive {

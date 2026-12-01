@@ -190,3 +190,29 @@ func TestAccessNodeEqualExhaustive(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessDeltaTopLevelReorder(t *testing.T) {
+	base := (&AccessDelta{
+		Upserts: []AccessNode{
+			{ID: 1, ParentID: 0, Role: RoleGroup, Label: "First"},
+			{ID: 2, ParentID: 0, Role: RoleGroup, Label: "Second"},
+			{ID: 3, ParentID: 0, Role: RoleGroup, Label: "Third"},
+			{ID: 4, ParentID: 2, Role: RoleButton, Label: "SecondChild"},
+		},
+	}).Apply(nil)
+
+	reordered := (&AccessDelta{
+		Orders: []AccessChildOrder{
+			{ParentID: 0, Children: []uint64{3, 1}},
+		},
+	}).Apply(base)
+
+	var ids []uint64
+	for _, n := range reordered.Nodes {
+		ids = append(ids, n.ID)
+	}
+	want := []uint64{3, 1, 2, 4}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("top-level reordered node IDs = %v, want %v", ids, want)
+	}
+}
