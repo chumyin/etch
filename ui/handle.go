@@ -21,7 +21,8 @@ func newHandle(c *Ctx, kind nodeKind) Handle {
 	if c == nil || c.v == nil || c.curParent == 0 {
 		return Handle{}
 	}
-	id := c.v.reconcileChild(c.curParent, 0, kind)
+	nk := c.consumeNextKey()
+	id := c.v.reconcileChild(c.curParent, nk, kind)
 	c.v.resetNodePaintOnReuse(id)
 	return Handle{c: c, id: id}
 }
@@ -62,6 +63,7 @@ func Text(c *Ctx, s string, style text.Style) Handle {
 	v := h.c.v
 	n := &v.nodes[h.id]
 	ct := v.allocColdText(n)
+	ct.node = h.id
 	if ct.unsub != nil {
 		ct.unsub()
 		ct.unsub = nil
@@ -86,6 +88,7 @@ func TextState(c *Ctx, st *State[string], style text.Style) Handle {
 	v := h.c.v
 	n := &v.nodes[h.id]
 	ct := v.allocColdText(n)
+	ct.node = h.id
 	txt := st.Peek()
 	if ct.st != st {
 		if ct.unsub != nil {
@@ -94,7 +97,7 @@ func TextState(c *Ctx, st *State[string], style text.Style) Handle {
 		}
 		ct.st = st
 		if st != nil {
-			ct.unsub = st.attachLeaf(v, uint32(h.id), notifyTextLeaf)
+			ct.unsub = st.attachLeaf(v, packSlotGen(n.coldText, ct.gen), notifyTextLeaf)
 		}
 		ct.str = txt
 		ct.dirty = true
@@ -110,16 +113,6 @@ func TextState(c *Ctx, st *State[string], style text.Style) Handle {
 		n.dirty |= nodeDirtyLayout | nodeDirtyCommit
 	}
 	return h
-}
-
-// Key assigns an explicit reconciliation key k within the current parent scope.
-func (h Handle) Key(k any) Handle {
-	if h.id == 0 || h.c == nil || h.c.v == nil {
-		return h
-	}
-	nk := h.c.Key(k)
-	newID := h.c.v.rekeyCurrentChild(h.id, nk)
-	return Handle{c: h.c, id: newID}
 }
 
 // Apply applies all explicitly set properties in s onto the node.

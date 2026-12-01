@@ -63,7 +63,7 @@ func TestScopeIsolationAndChunkPacking(t *testing.T) {
 						if i == 0 && v%2 == 0 {
 							col = ui.Hex(0xcc4422)
 						}
-						ui.Box(c).Key(i).Size(ui.Fixed(12), ui.Fixed(2)).Bg(col)
+						ui.Box(c.KeyInt(i)).Size(ui.Fixed(12), ui.Fixed(2)).Bg(col)
 					}
 				})
 			})
@@ -346,7 +346,7 @@ func TestChurnZeroLeaks10K(t *testing.T) {
 			if mounted.Get(c) {
 				for i := range N {
 					// Mix literal fills, reactive fills, borders, shadows, springs, Use, and Text across 10k nodes.
-					h := ui.Box(c).Key(i).Size(ui.Fixed(20), ui.Fixed(4))
+					h := ui.Box(c.KeyInt(i)).Size(ui.Fixed(20), ui.Fixed(4))
 					switch i % 5 {
 					case 0:
 						h.Bg(ui.StateColor(c, col)).Radius(2)
@@ -448,13 +448,13 @@ func TestAuditParityCrossBackend(t *testing.T) {
 					ui.Scope(c, "list", func(c *ui.Ctx) {
 						ui.Row(c).Size(ui.Fill(1), ui.Fixed(30)).Gap(6).Body(func() {
 							for _, k := range order.Get(c) {
-								ui.Box(c).Key(k).Size(ui.Fixed(36), ui.Fixed(26)).Radius(4).
+								ui.Box(c.KeyStr(k)).Size(ui.Fixed(36), ui.Fixed(26)).Radius(4).
 									Bg(ui.Hex(0x557799)).Body(func() {
 									ui.Text(c, k, text.Style{Size: 12}).Color(ui.Hex(0xffffff))
 								})
 							}
 							if showExtra.Get(c) {
-								ui.Box(c).Key("extra").Size(ui.Fixed(26), ui.Fixed(26)).
+								ui.Box(c.KeyStr("extra")).Size(ui.Fixed(26), ui.Fixed(26)).
 									Border(ui.Border{Width: 1, Style: scene.BorderDashed, DashPeriod: 6, DashLen: 3, Color: ui.Hex(0xeecc44)})
 							}
 						})

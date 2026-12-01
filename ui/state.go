@@ -2,6 +2,7 @@ package ui
 
 import (
 	"sync"
+	"unsafe"
 
 	"github.com/ekesti/etch/gfx/geom"
 )
@@ -13,8 +14,8 @@ type stateScopeSub struct {
 
 type stateLeafSub[T any] struct {
 	view   *View
-	target uint32
-	fn     func(v *View, target uint32, val T)
+	target uint64
+	fn     func(v *View, target uint64, val T)
 }
 
 // State holds a single typed reactive value shared cleanly across UI scopes and
@@ -44,7 +45,10 @@ func (s *State[T]) Get(c *Ctx) T {
 	v := s.val
 	s.mu.RUnlock()
 	if c != nil && c.v != nil && c.curScope != 0 {
-		s.attachScope(c.v, c.curScope)
+		ptr := uintptr(unsafe.Pointer(s))
+		if !c.v.touchScopeSub(c.curScope, ptr) {
+			s.attachScope(c.v, c.curScope, ptr)
+		}
 	}
 	return v
 }
@@ -131,20 +135,23 @@ func (s *State[T]) notifyLocked(v T) {
 	}
 }
 
-func (s *State[T]) attachScope(v *View, scope ScopeID) {
+func (s *State[T]) attachScope(v *View, scope ScopeID, ptr uintptr) {
 	if v == nil || scope == 0 {
 		return
 	}
 	s.mu.Lock()
+	already := false
 	for _, existing := range s.scopeSubs {
 		if existing.view == v && existing.scope == scope {
-			s.mu.Unlock()
-			return
+			already = true
+			break
 		}
 	}
-	s.scopeSubs = append(s.scopeSubs, stateScopeSub{view: v, scope: scope})
+	if !already {
+		s.scopeSubs = append(s.scopeSubs, stateScopeSub{view: v, scope: scope})
+	}
 	s.mu.Unlock()
-	v.registerScopeUnsub(scope, func(view *View, sc ScopeID) {
+	v.registerScopeUnsub(scope, ptr, func(view *View, sc ScopeID) {
 		s.detachScope(view, sc)
 	})
 }
@@ -162,10 +169,11 @@ func (s *State[T]) detachScope(v *View, scope ScopeID) {
 	}
 }
 
-func (s *State[T]) attachLeaf(v *View, target uint32, fn func(*View, uint32, T)) func() {
+func (s *State[T]) attachLeaf(v *View, target uint64, fn func(*View, uint64, T)) func() {
 	s.mu.Lock()
-	for _, existing := range s.leafSubs {
-		if existing.view == v && existing.target == target {
+	for i := range s.leafSubs {
+		if s.leafSubs[i].view == v && s.leafSubs[i].target == target {
+			s.leafSubs[i].fn = fn
 			s.mu.Unlock()
 			return func() { s.detachLeaf(v, target) }
 		}
@@ -175,7 +183,7 @@ func (s *State[T]) attachLeaf(v *View, target uint32, fn func(*View, uint32, T))
 	return func() { s.detachLeaf(v, target) }
 }
 
-func (s *State[T]) detachLeaf(v *View, target uint32) {
+func (s *State[T]) detachLeaf(v *View, target uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := 0; i < len(s.leafSubs); i++ {
@@ -188,25 +196,25 @@ func (s *State[T]) detachLeaf(v *View, target uint32) {
 	}
 }
 
-func notifyColorLeaf(v *View, tokSlot uint32, col Color) {
+func notifyColorLeaf(v *View, target uint64, _ Color) {
 	if v == nil {
 		return
 	}
-	v.enqueueColorToken(tokSlot, col.Premul())
+	v.enqueueColorToken(target)
 }
 
-func notifyScalarLeaf(v *View, scSlot uint32, val float32) {
+func notifyScalarLeaf(v *View, target uint64, _ float32) {
 	if v == nil {
 		return
 	}
-	v.enqueueScalar(scSlot, val)
+	v.enqueueScalar(target)
 }
 
-func notifyTextLeaf(v *View, nodeID uint32, txt string) {
+func notifyTextLeaf(v *View, target uint64, _ string) {
 	if v == nil {
 		return
 	}
-	v.enqueueText(NodeID(nodeID), txt)
+	v.enqueueText(target)
 }
 
 var _ = geom.DirtyParam

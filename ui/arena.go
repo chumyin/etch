@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"hash/fnv"
+	"fmt"
 	"math"
 	"reflect"
 	"unsafe"
@@ -150,22 +150,30 @@ type coldText struct {
 	color          Color
 	colorRes       colorBindingRes
 	block          *engine.TextBlock
+	node           NodeID
+	gen            uint32
 	lastFgParam    scene.ParamID
 	lastInlineRGBA uint32
 	unsub          func()
-	queued         bool
 	dirty          bool
+}
+
+type scopeSubSlot struct {
+	ptr   uintptr
+	unsub func(*View, ScopeID)
+	used  bool
 }
 
 type scopeSlot struct {
 	alive        bool
 	dirty        bool
+	depth        uint16
 	node         NodeID
 	parent       ScopeID
 	key          NodeKey
 	fn           func(*Ctx)
 	inheritedCtx []contextEntry
-	unsubs       []func(*View, ScopeID)
+	unsubs       []scopeSubSlot
 	uses         []useSlot
 	motions      []motionSlot
 }
@@ -188,6 +196,7 @@ type motionSlot struct {
 
 type sharedTokenSlot struct {
 	alive bool
+	gen   uint32
 	refs  uint32
 	state *State[Color]
 	token binding.TokenID
@@ -196,6 +205,7 @@ type sharedTokenSlot struct {
 
 type sharedScalarSlot struct {
 	alive  bool
+	gen    uint32
 	refs   uint32
 	state  *State[float32]
 	scalar binding.ScalarID
@@ -224,7 +234,12 @@ func Scope(c *Ctx, key any, fn func(*Ctx)) {
 		return
 	}
 	v := c.v
-	nk := c.Key(key)
+	var nk NodeKey
+	if key != nil {
+		nk = c.KeyID(key)
+	} else if c.hasNextKey {
+		nk = c.consumeNextKey()
+	}
 	parentNode := c.curParent
 	id := v.reconcileChild(parentNode, nk, nodeScope)
 	n := &v.nodes[id]
@@ -241,6 +256,9 @@ func Scope(c *Ctx, key any, fn func(*Ctx)) {
 		ss.dirty = true
 		ss.node = id
 		ss.parent = c.curScope
+		if int(c.curScope) < len(v.scopes) {
+			ss.depth = v.scopes[c.curScope].depth + 1
+		}
 		ss.key = nk
 		isNew = true
 	} else {
@@ -274,7 +292,7 @@ func Use[T any](c *Ctx, key any, init func() T) T {
 		var zero T
 		return zero
 	}
-	nk := c.Key(key)
+	nk := c.KeyID(key)
 	ss := &c.v.scopes[c.curScope]
 	for i := range ss.uses {
 		if ss.uses[i].key == nk {
@@ -323,73 +341,167 @@ func contextsEqual(a, b []contextEntry) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].keyID != b[i].keyID || a[i].val != b[i].val {
+		if a[i].keyID != b[i].keyID {
+			return false
+		}
+		av, bv := a[i].val, b[i].val
+		if av == nil && bv == nil {
+			continue
+		}
+		if av == nil || bv == nil {
+			return false
+		}
+		ta, tb := reflect.TypeOf(av), reflect.TypeOf(bv)
+		if ta != tb || !ta.Comparable() || av != bv {
 			return false
 		}
 	}
 	return true
 }
 
-func deriveNodeKey(scope ScopeID, salt any, ordinal uint32) NodeKey {
-	h := fnv.New64a()
-	var buf [8]byte
-	buf[0] = byte(scope)
-	buf[1] = byte(scope >> 8)
-	buf[2] = byte(scope >> 16)
-	buf[3] = byte(scope >> 24)
-	if salt == nil {
-		buf[4] = byte(ordinal)
-		buf[5] = byte(ordinal >> 8)
-		buf[6] = byte(ordinal >> 16)
-		buf[7] = byte(ordinal >> 24)
-		_, _ = h.Write(buf[:])
-		return NodeKey(h.Sum64() | (uint64(ordinal) & 0x1))
+const (
+	fnvOffset64 uint64 = 14695981039346656037
+	fnvPrime64  uint64 = 1099511628211
+)
+
+func fnvMixByte(h uint64, b byte) uint64 {
+	return (h ^ uint64(b)) * fnvPrime64
+}
+
+func fnvMixU32(h uint64, v uint32) uint64 {
+	h = (h ^ uint64(byte(v))) * fnvPrime64
+	h = (h ^ uint64(byte(v>>8))) * fnvPrime64
+	h = (h ^ uint64(byte(v>>16))) * fnvPrime64
+	h = (h ^ uint64(byte(v>>24))) * fnvPrime64
+	return h
+}
+
+func fnvMixU64(h, v uint64) uint64 {
+	for i := range 8 {
+		h = (h ^ uint64(byte(v>>(8*i)))) * fnvPrime64
 	}
-	_, _ = h.Write(buf[:4])
+	return h
+}
+
+func fnvMixStr(h uint64, s string) uint64 {
+	for i := 0; i < len(s); i++ {
+		h = (h ^ uint64(s[i])) * fnvPrime64
+	}
+	return h
+}
+
+func deriveIntKey(scope ScopeID, k int) NodeKey {
+	h := fnvMixU32(fnvOffset64, uint32(scope))
+	h = fnvMixByte(h, 2)
+	h = fnvMixU64(h, uint64(k))
+	if h == 0 {
+		h = 1
+	}
+	return NodeKey(h)
+}
+
+func deriveStrKey(scope ScopeID, k string) NodeKey {
+	h := fnvMixU32(fnvOffset64, uint32(scope))
+	h = fnvMixByte(h, 1)
+	h = fnvMixStr(h, k)
+	if h == 0 {
+		h = 1
+	}
+	return NodeKey(h)
+}
+
+func deriveU64Key(scope ScopeID, k uint64) NodeKey {
+	h := fnvMixU32(fnvOffset64, uint32(scope))
+	h = fnvMixByte(h, 3)
+	h = fnvMixU64(h, k)
+	if h == 0 {
+		h = 1
+	}
+	return NodeKey(h)
+}
+
+func deriveNodeKey(scope ScopeID, salt any, ordinal uint32) NodeKey {
+	h := fnvMixU32(fnvOffset64, uint32(scope))
+	if salt == nil {
+		h = fnvMixByte(h, 0)
+		h = fnvMixU32(h, ordinal)
+		sum := h | (uint64(ordinal) & 0x1)
+		if sum == 0 {
+			sum = 1
+		}
+		return NodeKey(sum)
+	}
 	switch k := salt.(type) {
+	case NodeKey:
+		h = fnvMixByte(h, 4)
+		h = fnvMixU64(h, uint64(k))
 	case string:
-		buf[0] = 1
-		_, _ = h.Write(buf[:1])
-		_, _ = h.Write([]byte(k))
+		h = fnvMixByte(h, 1)
+		h = fnvMixStr(h, k)
 	case int:
-		v := uint64(k)
-		for i := range 8 {
-			buf[i] = byte(v >> (8 * i))
-		}
-		_, _ = h.Write(buf[:])
-	case uint64:
-		for i := range 8 {
-			buf[i] = byte(k >> (8 * i))
-		}
-		_, _ = h.Write(buf[:])
-	case uint32:
-		buf[0], buf[1], buf[2], buf[3] = byte(k), byte(k>>8), byte(k>>16), byte(k>>24)
-		_, _ = h.Write(buf[:4])
+		h = fnvMixByte(h, 2)
+		h = fnvMixU64(h, uint64(k))
 	case int64:
-		v := uint64(k)
-		for i := range 8 {
-			buf[i] = byte(v >> (8 * i))
+		h = fnvMixByte(h, 5)
+		h = fnvMixU64(h, uint64(k))
+	case int32:
+		h = fnvMixByte(h, 6)
+		h = fnvMixU32(h, uint32(k))
+	case int16:
+		h = fnvMixByte(h, 7)
+		h = fnvMixU32(h, uint32(uint16(k)))
+	case int8:
+		h = fnvMixByte(h, 8)
+		h = fnvMixByte(h, byte(k))
+	case uint:
+		h = fnvMixByte(h, 9)
+		h = fnvMixU64(h, uint64(k))
+	case uint64:
+		h = fnvMixByte(h, 3)
+		h = fnvMixU64(h, k)
+	case uint32:
+		h = fnvMixByte(h, 10)
+		h = fnvMixU32(h, k)
+	case uint16:
+		h = fnvMixByte(h, 11)
+		h = fnvMixU32(h, uint32(k))
+	case uint8:
+		h = fnvMixByte(h, 12)
+		h = fnvMixByte(h, k)
+	case uintptr:
+		h = fnvMixByte(h, 13)
+		h = fnvMixU64(h, uint64(k))
+	case bool:
+		h = fnvMixByte(h, 14)
+		if k {
+			h = fnvMixByte(h, 1)
+		} else {
+			h = fnvMixByte(h, 0)
 		}
-		_, _ = h.Write(buf[:])
 	default:
 		rt := reflect.TypeOf(salt)
 		if rt != nil {
-			_, _ = h.Write([]byte(rt.PkgPath()))
-			_, _ = h.Write([]byte(rt.Name()))
+			h = fnvMixByte(h, 15)
+			h = fnvMixStr(h, rt.PkgPath())
+			h = fnvMixStr(h, rt.Name())
+			if rt.Kind() == reflect.Pointer {
+				h = fnvMixU64(h, uint64(reflect.ValueOf(salt).Pointer()))
+				if h == 0 {
+					h = 1
+				}
+				return NodeKey(h)
+			}
 		}
-		// Hash string/scalar representation cleanly.
-		var raw [8]byte
-		raw[0] = 7
-		_, _ = h.Write(raw[:1])
 		if st, ok := salt.(interface{ String() string }); ok {
-			_, _ = h.Write([]byte(st.String()))
+			h = fnvMixStr(h, st.String())
+		} else {
+			h = fnvMixStr(h, fmt.Sprint(salt))
 		}
 	}
-	sum := h.Sum64()
-	if sum == 0 {
-		sum = 1
+	if h == 0 {
+		h = 1
 	}
-	return NodeKey(sum)
+	return NodeKey(h)
 }
 
 func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
@@ -474,8 +586,15 @@ func (v *View) allocColdText(n *hotNode) *coldText {
 	} else {
 		idx = uint32(len(v.coldTexts))
 		v.coldTexts = append(v.coldTexts, coldText{})
+		v.pendingMu.Lock()
+		v.pendingTxtQueued = append(v.pendingTxtQueued, false)
+		v.pendingMu.Unlock()
 	}
-	v.coldTexts[idx] = coldText{}
+	gen := v.coldTexts[idx].gen + 1
+	if gen == 0 {
+		gen = 1
+	}
+	v.coldTexts[idx] = coldText{gen: gen}
 	n.coldText = idx
 	n.compMask |= compText
 	return &v.coldTexts[idx]
@@ -566,6 +685,9 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) NodeID 
 		curExplicit := v.nodes[cur].flags&nodeFlagExplicitKey != 0
 		if v.nodes[cur].key == key && v.nodes[cur].kind == kind && curExplicit == explicit {
 			reused = cur
+			if explicit && fr.oldKeyCache != nil {
+				delete(fr.oldKeyCache, key)
+			}
 			fr.prevCursor = v.nodes[cur].nextSibling
 			if fr.prevCursor != 0 {
 				v.nodes[fr.prevCursor].prevSibling = 0
@@ -605,11 +727,14 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) NodeID 
 }
 
 func (v *View) findAndSpliceOldChild(fr *buildFrame, parent NodeID, key NodeKey, kind nodeKind) NodeID {
+	if fr.prevCursor == 0 {
+		return 0
+	}
 	scan := fr.prevCursor
 	steps := 0
 	var reused NodeID
 	for scan != 0 && steps < 4 {
-		if v.nodes[scan].key == key && v.nodes[scan].kind == kind {
+		if v.nodes[scan].key == key {
 			reused = scan
 			break
 		}
@@ -619,19 +744,21 @@ func (v *View) findAndSpliceOldChild(fr *buildFrame, parent NodeID, key NodeKey,
 	if reused == 0 && fr.oldKeyCache == nil {
 		m := make(map[NodeKey]NodeID, 8)
 		for p := fr.prevCursor; p != 0; p = v.nodes[p].nextSibling {
-			if v.nodes[p].kind == kind {
+			if _, exists := m[v.nodes[p].key]; !exists {
 				m[v.nodes[p].key] = p
 			}
 		}
 		fr.oldKeyCache = m
 	}
 	if reused == 0 && fr.oldKeyCache != nil {
-		if cand, ok := fr.oldKeyCache[key]; ok && cand != 0 && v.nodes[cand].alive && v.nodes[cand].parent == parent && v.nodes[cand].kind == kind {
+		if cand, ok := fr.oldKeyCache[key]; ok && cand != 0 && v.nodes[cand].alive && v.nodes[cand].parent == parent {
 			reused = cand
-			delete(fr.oldKeyCache, key)
 		}
 	}
 	if reused != 0 {
+		if fr.oldKeyCache != nil {
+			delete(fr.oldKeyCache, key)
+		}
 		if reused == fr.prevCursor {
 			fr.prevCursor = v.nodes[reused].nextSibling
 			if fr.prevCursor != 0 {
@@ -646,107 +773,14 @@ func (v *View) findAndSpliceOldChild(fr *buildFrame, parent NodeID, key NodeKey,
 		if nxt != 0 {
 			v.nodes[nxt].prevSibling = prev
 		}
+		v.nodes[reused].prevSibling = 0
+		v.nodes[reused].nextSibling = 0
+		if v.nodes[reused].kind != kind {
+			fr.unmatched = append(fr.unmatched, reused)
+			return 0
+		}
 	}
 	return reused
-}
-
-func (v *View) rekeyCurrentChild(curID NodeID, nk NodeKey) NodeID {
-	if curID == 0 || len(v.ctx.buildFrames) == 0 || nk == 0 {
-		return curID
-	}
-	fr := &v.ctx.buildFrames[len(v.ctx.buildFrames)-1]
-	cur := &v.nodes[curID]
-	if cur.key == nk && cur.flags&nodeFlagExplicitKey != 0 {
-		return curID
-	}
-	oldMatch := v.findAndSpliceOldChild(fr, fr.parent, nk, cur.kind)
-	if oldMatch == 0 || oldMatch == curID {
-		cur.key = nk
-		cur.flags |= nodeFlagExplicitKey
-		return curID
-	}
-
-	// Copy any build-phase properties already written onto curID into oldMatch,
-	// preserving oldMatch's retained children and materialized GPU/binding handles.
-	dst := &v.nodes[oldMatch]
-	prevSib := cur.prevSibling
-	dst.parent = cur.parent
-	dst.prevSibling = prevSib
-	dst.nextSibling = 0
-	dst.scope = cur.scope
-	dst.key = nk
-	dst.flags = cur.flags | nodeFlagExplicitKey
-	dst.dirty |= nodeDirtyBuild | nodeDirtyCommit
-	dst.zOrder = cur.zOrder
-	dst.bgRGBA = cur.bgRGBA
-	dst.opacity = cur.opacity
-	dst.size = cur.size
-	dst.gap = cur.gap
-	dst.align = cur.align
-
-	if cur.coldLayout != 0 {
-		*v.allocColdLayout(dst) = v.coldLayouts[cur.coldLayout]
-	} else if dst.coldLayout != 0 {
-		v.coldLayouts[dst.coldLayout] = coldLayout{}
-	}
-	if cur.coldPaint != 0 {
-		sc := &v.coldPaints[cur.coldPaint]
-		dc := v.allocColdPaint(dst)
-		dc.bg = sc.bg
-		dc.radii = sc.radii
-		dc.squircle = sc.squircle
-		dc.border = sc.border
-		dc.shadow = sc.shadow
-		dc.blur = sc.blur
-	} else if dst.coldPaint != 0 {
-		dc := &v.coldPaints[dst.coldPaint]
-		dc.bg, dc.radii, dc.squircle, dc.border, dc.shadow, dc.blur = Color{}, [4]float32{}, false, Border{}, Shadow{}, Blur{}
-	}
-	if cur.coldLayer != 0 {
-		sc := &v.coldLayers[cur.coldLayer]
-		dc := v.allocColdLayer(dst)
-		dc.clip, dc.blend, dc.isolate = sc.clip, sc.blend, sc.isolate
-		dc.tx, dc.ty, dc.sx, dc.sy, dc.rot, dc.op = sc.tx, sc.ty, sc.sx, sc.sy, sc.rot, sc.op
-		dc.has3D, dc.m3d = sc.has3D, sc.m3d
-	}
-	if cur.coldText != 0 {
-		sc := &v.coldTexts[cur.coldText]
-		dc := v.allocColdText(dst)
-		if sc.unsub != nil {
-			sc.unsub()
-			sc.unsub = nil
-		}
-		if dc.unsub != nil {
-			dc.unsub()
-			dc.unsub = nil
-		}
-		if dc.st != sc.st || dc.str != sc.str || dc.style != sc.style || dc.color != sc.color {
-			dc.dirty = true
-			dst.dirty |= nodeDirtyLayout | nodeDirtyCommit
-		}
-		dc.str, dc.st, dc.style, dc.color = sc.str, sc.st, sc.style, sc.color
-		if dc.st != nil {
-			dc.unsub = dc.st.attachLeaf(v, uint32(oldMatch), notifyTextLeaf)
-		}
-	}
-
-	// Replace curID with oldMatch in parent's rebuilt child list.
-	pNode := &v.nodes[fr.parent]
-	if prevSib == 0 {
-		pNode.firstChild = oldMatch
-	} else {
-		v.nodes[prevSib].nextSibling = oldMatch
-	}
-	if pNode.lastChild == curID {
-		pNode.lastChild = oldMatch
-	}
-	if fr.newLast == curID {
-		fr.newLast = oldMatch
-	}
-
-	// Free temporary curID without touching oldMatch's resources.
-	v.freeSubtree(curID)
-	return oldMatch
 }
 
 func (v *View) freeSubtree(id NodeID) {
@@ -805,9 +839,9 @@ func (v *View) freeScope(scID ScopeID) {
 		return
 	}
 	ss := &v.scopes[scID]
-	for _, unsub := range ss.unsubs {
-		if unsub != nil {
-			unsub(v, scID)
+	for _, sub := range ss.unsubs {
+		if sub.unsub != nil {
+			sub.unsub(v, scID)
 		}
 	}
 	for i := len(ss.uses) - 1; i >= 0; i-- {
@@ -914,7 +948,8 @@ func (v *View) freeColdText(nodeID NodeID, n *hotNode) {
 		ct.block.Free()
 	}
 	v.freeColorRes(&ct.colorRes)
-	*ct = coldText{}
+	gen := ct.gen
+	*ct = coldText{gen: gen}
 	v.freeTexts = append(v.freeTexts, idx)
 	n.coldText = 0
 	n.compMask &^= compText
@@ -955,6 +990,14 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 	}
 	if n.coldLayout != 0 {
 		v.coldLayouts[n.coldLayout] = coldLayout{}
+	}
+	if n.coldText != 0 {
+		ct := &v.coldTexts[n.coldText]
+		if ct.color != (Color{}) {
+			ct.color = Color{}
+			ct.dirty = true
+			n.dirty |= nodeDirtyCommit
+		}
 	}
 }
 

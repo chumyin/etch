@@ -2,6 +2,7 @@ package ui
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -16,22 +17,20 @@ import (
 
 // ViewOptions configures an L2 retained ui.View.
 type ViewOptions struct {
-	SurfaceCallbacks func(dirty geom.DirtyScope)
-	ReducedMotion    *bool
+	ReducedMotion *bool
 }
 
 // View hosts one retained UI tree (arena, scopes, State subscriptions, Context stacks)
 // attached to an L1 rt/engine.Surface without importing internal/* packages.
 type View struct {
-	rt         *engine.Runtime
-	surf       *engine.Surface
-	rootFn     func(*Ctx)
-	opts       ViewOptions
-	ctx        Ctx
-	rootNode   NodeID
-	builtOnce  bool
-	detached   bool
-	auditAfter func()
+	rt        *engine.Runtime
+	surf      *engine.Surface
+	rootFn    func(*Ctx)
+	opts      ViewOptions
+	ctx       Ctx
+	rootNode  NodeID
+	builtOnce bool
+	detached  atomic.Bool
 
 	nodes       []hotNode
 	freeNodes   []NodeID
@@ -57,21 +56,20 @@ type View struct {
 
 	primBuf []scene.Primitive
 
-	// Goroutine-safe coalesced pending queues drained on the main thread in OnBuild / OnCommit.
+	scopeDrainBuf []uint32
+	scopeRunBuf   []ScopeID
+
+	// Goroutine-safe coalesced leaf queues drained on the main thread in OnLayout / OnCommit.
 	pendingMu        sync.Mutex
-	pendingScopes    []ScopeID
-	pendingScopeSet  map[ScopeID]struct{}
-	scopeDrainBuf    []ScopeID
-	pendingTokIDs    []uint32
+	pendingTokIDs    []uint64
 	pendingTokQueued []bool
-	pendingTokVals   [][4]float32
-	tokDrainBuf      []uint32
-	pendingScIDs     []uint32
+	tokDrainBuf      []uint64
+	pendingScIDs     []uint64
 	pendingScQueued  []bool
-	pendingScVals    []float32
-	scDrainBuf       []uint32
-	pendingTxtNodes  []NodeID
-	txtDrainBuf      []NodeID
+	scDrainBuf       []uint64
+	pendingTxtSlots  []uint64
+	pendingTxtQueued []bool
+	txtDrainBuf      []uint64
 }
 
 // Ctx is passed synchronously during UI scope execution. Main thread only.
@@ -79,6 +77,8 @@ type Ctx struct {
 	v            *View
 	curScope     ScopeID
 	curParent    NodeID
+	nextKey      NodeKey
+	hasNextKey   bool
 	forceRebuild bool
 	buildFrames  []buildFrame
 	ctxStack     []contextEntry
@@ -94,42 +94,58 @@ func NewView(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		Runtime:   rt,
 		Callbacks: v.surfaceCallbacks(),
 	})
+	if opts.ReducedMotion != nil && v.surf.Motion() != nil {
+		v.surf.Motion().SetReducedMotion(*opts.ReducedMotion)
+	}
+	v.surf.MarkDirty(geom.DirtyTree)
 	v.ctx.v = v
 	return v
 }
 
 func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 	v := &View{
-		rt:              rt,
-		rootFn:          root,
-		opts:            opts,
-		nodes:           make([]hotNode, 1, 64),
-		scopes:          make([]scopeSlot, 2, 16),
-		coldLayouts:     make([]coldLayout, 1, 16),
-		coldPaints:      make([]coldPaint, 1, 16),
-		coldLayers:      make([]coldLayer, 1, 16),
-		coldTexts:       make([]coldText, 1, 16),
-		tokenMap:        make(map[*State[Color]]uint32, 8),
-		sharedTokens:    make([]sharedTokenSlot, 1, 8),
-		scalarMap:       make(map[*State[float32]]uint32, 8),
-		sharedScalars:   make([]sharedScalarSlot, 1, 8),
-		primBuf:         make([]scene.Primitive, 0, 64),
-		pendingScopeSet: make(map[ScopeID]struct{}, 8),
+		rt:            rt,
+		rootFn:        root,
+		opts:          opts,
+		nodes:         make([]hotNode, 1, 64),
+		scopes:        make([]scopeSlot, 2, 16),
+		coldLayouts:   make([]coldLayout, 1, 16),
+		coldPaints:    make([]coldPaint, 1, 16),
+		coldLayers:    make([]coldLayer, 1, 16),
+		coldTexts:     make([]coldText, 1, 16),
+		tokenMap:      make(map[*State[Color]]uint32, 8),
+		sharedTokens:  make([]sharedTokenSlot, 1, 8),
+		scalarMap:     make(map[*State[float32]]uint32, 8),
+		sharedScalars: make([]sharedScalarSlot, 1, 8),
+		primBuf:       make([]scene.Primitive, 0, 64),
 	}
 	v.pendingTokQueued = make([]bool, 1, 8)
-	v.pendingTokVals = make([][4]float32, 1, 8)
 	v.pendingScQueued = make([]bool, 1, 8)
-	v.pendingScVals = make([]float32, 1, 8)
+	v.pendingTxtQueued = make([]bool, 1, 8)
 	v.ctx.v = v
 	return v
 }
 
 func (v *View) surfaceCallbacks() engine.Callbacks {
 	return engine.Callbacks{
-		OnBuild:  v.onBuild,
-		OnLayout: v.onLayout,
-		OnCommit: v.onCommit,
-		OnDetach: v.onSurfaceDetach,
+		OnEnvChanged: v.onEnvChanged,
+		OnBuild:      v.onBuild,
+		OnLayout:     v.onLayout,
+		OnCommit:     v.onCommit,
+		OnDetach:     v.onSurfaceDetach,
+	}
+}
+
+func (v *View) onEnvChanged(s *engine.Surface, _ geom.Env, mask geom.EnvMask) {
+	if v == nil || v.detached.Load() {
+		return
+	}
+	if v.opts.ReducedMotion != nil && s != nil && s.Motion() != nil {
+		s.Motion().SetReducedMotion(*v.opts.ReducedMotion)
+	}
+	if v.builtOnce && mask&(geom.EnvDark|geom.EnvPreferences|geom.EnvUIFont|geom.EnvFontRendering|
+		geom.EnvLocale|geom.EnvRegion|geom.EnvRightToLeft|geom.EnvActive|geom.EnvVibrancy|geom.EnvWideGamut) != 0 {
+		v.surf.MarkScopeDirty(1)
 	}
 }
 
@@ -141,7 +157,7 @@ func (v *View) Content() etch.Content { return v.surf }
 
 // Detach unmounts the retained UI tree deterministically and detaches the surface.
 func (v *View) Detach() {
-	if v == nil || v.detached {
+	if v == nil || v.detached.Load() {
 		return
 	}
 	if v.surf != nil {
@@ -152,10 +168,9 @@ func (v *View) Detach() {
 }
 
 func (v *View) onSurfaceDetach(_ *engine.Surface) {
-	if v == nil || v.detached {
+	if v == nil || v.detached.Swap(true) {
 		return
 	}
-	v.detached = true
 	if v.rootNode != 0 {
 		v.freeSubtree(v.rootNode)
 		v.rootNode = 0
@@ -205,13 +220,93 @@ func (c *Ctx) Surface() *engine.Surface {
 	return c.v.surf
 }
 
-// Key derives a stable NodeKey scoped under the active ScopeID.
-func (c *Ctx) Key(k any) NodeKey {
-	var sc ScopeID = 1
-	if c != nil {
+func packSlotGen(idx, gen uint32) uint64 {
+	return (uint64(gen) << 32) | uint64(idx)
+}
+
+func unpackSlotGen(v uint64) (idx, gen uint32) {
+	return uint32(v), uint32(v >> 32)
+}
+
+// Key stages an explicit reconciliation key k for the next node created on c.
+func (c *Ctx) Key(k any) *Ctx {
+	if c == nil {
+		return nil
+	}
+	c.nextKey = c.KeyID(k)
+	c.hasNextKey = true
+	return c
+}
+
+// KeyInt stages a zero-allocation integer reconciliation key for the next node created on c.
+func (c *Ctx) KeyInt(k int) *Ctx {
+	if c == nil {
+		return nil
+	}
+	c.nextKey = c.KeyIntID(k)
+	c.hasNextKey = true
+	return c
+}
+
+// KeyStr stages a zero-allocation string reconciliation key for the next node created on c.
+func (c *Ctx) KeyStr(k string) *Ctx {
+	if c == nil {
+		return nil
+	}
+	c.nextKey = c.KeyStrID(k)
+	c.hasNextKey = true
+	return c
+}
+
+// KeyU64 stages a zero-allocation uint64 reconciliation key for the next node created on c.
+func (c *Ctx) KeyU64(k uint64) *Ctx {
+	if c == nil {
+		return nil
+	}
+	sc := ScopeID(1)
+	if c.curScope != 0 {
+		sc = c.curScope
+	}
+	c.nextKey = deriveU64Key(sc, k)
+	c.hasNextKey = true
+	return c
+}
+
+func (c *Ctx) consumeNextKey() NodeKey {
+	if !c.hasNextKey {
+		return 0
+	}
+	k := c.nextKey
+	c.nextKey = 0
+	c.hasNextKey = false
+	return k
+}
+
+// KeyID derives a stable NodeKey scoped under the active ScopeID (for Focus / ScrollIntoView).
+func (c *Ctx) KeyID(k any) NodeKey {
+	sc := ScopeID(1)
+	if c != nil && c.curScope != 0 {
 		sc = c.curScope
 	}
 	return deriveNodeKey(sc, k, 0)
+}
+
+// KeyIntID derives a zero-allocation integer NodeKey scoped under the active ScopeID.
+func (c *Ctx) KeyIntID(k int) NodeKey {
+	sc := ScopeID(1)
+	if c != nil && c.curScope != 0 {
+		sc = c.curScope
+	}
+	return deriveIntKey(sc, k)
+}
+
+// KeyStrID derives a zero-allocation string NodeKey scoped under the active ScopeID.
+func (c *Ctx) KeyStrID(k string) NodeKey {
+	sc := ScopeID(1)
+	if c != nil && c.curScope != 0 {
+		sc = c.curScope
+	}
+	return deriveStrKey(sc, k)
 }
 
 func (c *Ctx) allocColorExpr(expr colorExpr) uint32 {
@@ -258,7 +353,7 @@ func (c *Ctx) lookupContext(keyID uint32) (any, bool) {
 }
 
 func (c *Ctx) acquireSpring(key any, initial, target float32, spec motion.SpringSpec) *motionSlot {
-	nk := c.Key(key)
+	nk := c.KeyID(key)
 	ss := &c.v.scopes[c.curScope]
 	mot := c.v.surf.Motion()
 	for i := range ss.motions {
@@ -292,7 +387,7 @@ func (c *Ctx) acquireSpring(key any, initial, target float32, spec motion.Spring
 }
 
 func (c *Ctx) acquireTween(key any, from, to float32, spec motion.TweenSpec) *motionSlot {
-	nk := c.Key(key)
+	nk := c.KeyID(key)
 	ss := &c.v.scopes[c.curScope]
 	mot := c.v.surf.Motion()
 	for i := range ss.motions {
@@ -326,25 +421,23 @@ func (c *Ctx) acquireTween(key any, from, to float32, spec motion.TweenSpec) *mo
 }
 
 func (v *View) onBuild(s *engine.Surface, dirty geom.DirtyScope) {
-	if v == nil || v.detached || v.rootFn == nil {
+	if v == nil || v.detached.Load() || v.rootFn == nil {
 		return
 	}
 	v.ctx.colorScratch = v.ctx.colorScratch[:0]
 	v.ctx.floatScratch = v.ctx.floatScratch[:0]
+	v.ctx.hasNextKey = false
 
-	// Drain pending dirty scopes queued by State[T].Set/Update/Touch.
-	v.pendingMu.Lock()
-	if len(v.pendingScopes) > 0 {
-		v.scopeDrainBuf = append(v.scopeDrainBuf[:0], v.pendingScopes...)
-		v.pendingScopes = v.pendingScopes[:0]
-		clear(v.pendingScopeSet)
-		for _, scID := range v.scopeDrainBuf {
+	// Drain dirty scopes from both State[T] goroutine writes and L1 Watch* bindings.
+	if v.surf != nil {
+		v.scopeDrainBuf = v.surf.DrainDirtyScopes(v.scopeDrainBuf)
+		for _, rawID := range v.scopeDrainBuf {
+			scID := ScopeID(rawID)
 			if int(scID) < len(v.scopes) && v.scopes[scID].alive {
 				v.scopes[scID].dirty = true
 			}
 		}
 	}
-	v.pendingMu.Unlock()
 
 	if !v.builtOnce || v.rootNode == 0 || !v.nodes[v.rootNode].alive {
 		if v.rootNode == 0 {
@@ -353,6 +446,7 @@ func (v *View) onBuild(s *engine.Surface, dirty geom.DirtyScope) {
 		v.scopes[1] = scopeSlot{
 			alive: true,
 			dirty: true,
+			depth: 0,
 			node:  v.rootNode,
 			fn:    v.rootFn,
 			key:   v.nodes[v.rootNode].key,
@@ -364,19 +458,35 @@ func (v *View) onBuild(s *engine.Surface, dirty geom.DirtyScope) {
 		return
 	}
 
-	// If root scope itself was dirtied (e.g. root-level State.Get), run root build (skipping clean child Scopes).
 	if v.scopes[1].dirty {
 		v.runScopeBuild(&v.ctx, 1, false)
-		return
 	}
 
-	// Incremental build of ONLY dirty child scopes in ascending ScopeID order.
+	// Collect still-dirty descendant scopes and sort by depth ascending so parent
+	// scopes always rebuild before descendants even after ScopeID recycling.
+	v.scopeRunBuf = v.scopeRunBuf[:0]
 	for scID := ScopeID(2); int(scID) < len(v.scopes); scID++ {
+		ss := &v.scopes[scID]
+		if ss.alive && ss.dirty && ss.fn != nil && ss.node != 0 {
+			v.scopeRunBuf = append(v.scopeRunBuf, scID)
+		}
+	}
+	for i := 1; i < len(v.scopeRunBuf); i++ {
+		cur := v.scopeRunBuf[i]
+		curD := v.scopes[cur].depth
+		j := i - 1
+		for j >= 0 && v.scopes[v.scopeRunBuf[j]].depth > curD {
+			v.scopeRunBuf[j+1] = v.scopeRunBuf[j]
+			j--
+		}
+		v.scopeRunBuf[j+1] = cur
+	}
+
+	for _, scID := range v.scopeRunBuf {
 		ss := &v.scopes[scID]
 		if !ss.alive || !ss.dirty || ss.fn == nil || ss.node == 0 {
 			continue
 		}
-		// Push ancestor context snapshot for this scope so Read[T] observes parent values.
 		baseDepth := len(v.ctx.ctxStack)
 		v.ctx.ctxStack = append(v.ctx.ctxStack, ss.inheritedCtx...)
 		v.runScopeBuild(&v.ctx, scID, false)
@@ -387,6 +497,9 @@ func (v *View) onBuild(s *engine.Surface, dirty geom.DirtyScope) {
 func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	ss := &v.scopes[scID]
 	ss.dirty = false
+	for i := range ss.unsubs {
+		ss.unsubs[i].used = false
+	}
 	for i := range ss.uses {
 		ss.uses[i].used = false
 	}
@@ -401,10 +514,22 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 
 	v.pushParent(c, ss.node)
 	ss.fn(c)
+	c.hasNextKey = false
 	v.popParent(c)
 
 	c.curScope = prevScope
 	c.forceRebuild = prevForce
+
+	// Trim conditional State[T].Get subscriptions that were not read in this build.
+	outUnsubs := ss.unsubs[:0]
+	for i := range ss.unsubs {
+		if ss.unsubs[i].used {
+			outUnsubs = append(outUnsubs, ss.unsubs[i])
+		} else if ss.unsubs[i].unsub != nil {
+			ss.unsubs[i].unsub(v, scID)
+		}
+	}
+	ss.unsubs = outUnsubs
 
 	// Deterministically dispose unused Use[T] slots in this scope.
 	outUses := ss.uses[:0]
@@ -437,28 +562,41 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 }
 
 func (v *View) onLayout(s *engine.Surface, dirty geom.DirtyScope) {
-	if v == nil || v.detached {
+	if v == nil || v.detached.Load() {
 		return
 	}
+	v.flushTextLeaves()
 	v.layoutAll()
 }
 
 func (v *View) enqueueDirtyScope(scope ScopeID) {
-	if v == nil || v.detached || v.surf == nil || scope == 0 {
+	if v == nil || v.detached.Load() || v.surf == nil || scope == 0 {
 		return
 	}
-	v.pendingMu.Lock()
-	if _, ok := v.pendingScopeSet[scope]; !ok {
-		v.pendingScopeSet[scope] = struct{}{}
-		v.pendingScopes = append(v.pendingScopes, scope)
-	}
-	v.pendingMu.Unlock()
-	v.surf.MarkDirty(geom.DirtyTree)
+	v.surf.MarkScopeDirty(uint32(scope))
 }
 
-func (v *View) registerScopeUnsub(scope ScopeID, fn func(*View, ScopeID)) {
+func (v *View) touchScopeSub(scope ScopeID, ptr uintptr) bool {
+	if int(scope) >= len(v.scopes) || !v.scopes[scope].alive {
+		return false
+	}
+	subs := v.scopes[scope].unsubs
+	for i := range subs {
+		if subs[i].ptr == ptr {
+			subs[i].used = true
+			return true
+		}
+	}
+	return false
+}
+
+func (v *View) registerScopeUnsub(scope ScopeID, ptr uintptr, fn func(*View, ScopeID)) {
 	if int(scope) < len(v.scopes) && v.scopes[scope].alive {
-		v.scopes[scope].unsubs = append(v.scopes[scope].unsubs, fn)
+		v.scopes[scope].unsubs = append(v.scopes[scope].unsubs, scopeSubSlot{
+			ptr:   ptr,
+			unsub: fn,
+			used:  true,
+		})
 	}
 }
 
@@ -479,16 +617,20 @@ func (v *View) acquireStateColorToken(st *State[Color]) binding.TokenID {
 		v.sharedTokens = append(v.sharedTokens, sharedTokenSlot{})
 		v.pendingMu.Lock()
 		v.pendingTokQueued = append(v.pendingTokQueued, false)
-		v.pendingTokVals = append(v.pendingTokVals, [4]float32{})
 		v.pendingMu.Unlock()
 	}
-	tok := v.surf.Bindings().AddColorToken(st.Peek().Premul())
 	slot := &v.sharedTokens[idx]
+	gen := slot.gen + 1
+	if gen == 0 {
+		gen = 1
+	}
+	tok := v.surf.Bindings().AddColorToken(st.Peek().Premul())
 	slot.alive = true
+	slot.gen = gen
 	slot.refs = 1
 	slot.state = st
 	slot.token = tok
-	slot.unsub = st.attachLeaf(v, idx, notifyColorLeaf)
+	slot.unsub = st.attachLeaf(v, packSlotGen(idx, gen), notifyColorLeaf)
 	v.tokenMap[st] = idx
 	return tok
 }
@@ -513,7 +655,8 @@ func (v *View) releaseStateColorToken(st *State[Color]) {
 		v.surf.Bindings().FreeToken(slot.token)
 	}
 	delete(v.tokenMap, st)
-	*slot = sharedTokenSlot{}
+	gen := slot.gen
+	*slot = sharedTokenSlot{gen: gen}
 	v.freeTokens = append(v.freeTokens, idx)
 }
 
@@ -534,16 +677,20 @@ func (v *View) acquireStateScalar(st *State[float32]) binding.ScalarID {
 		v.sharedScalars = append(v.sharedScalars, sharedScalarSlot{})
 		v.pendingMu.Lock()
 		v.pendingScQueued = append(v.pendingScQueued, false)
-		v.pendingScVals = append(v.pendingScVals, 0)
 		v.pendingMu.Unlock()
 	}
-	scID := v.surf.Bindings().AddScalar(st.Peek())
 	slot := &v.sharedScalars[idx]
+	gen := slot.gen + 1
+	if gen == 0 {
+		gen = 1
+	}
+	scID := v.surf.Bindings().AddScalar(st.Peek())
 	slot.alive = true
+	slot.gen = gen
 	slot.refs = 1
 	slot.state = st
 	slot.scalar = scID
-	slot.unsub = st.attachLeaf(v, idx, notifyScalarLeaf)
+	slot.unsub = st.attachLeaf(v, packSlotGen(idx, gen), notifyScalarLeaf)
 	v.scalarMap[st] = idx
 	return scID
 }
@@ -568,56 +715,51 @@ func (v *View) releaseStateScalar(st *State[float32]) {
 		v.surf.Bindings().FreeScalar(nil, slot.scalar)
 	}
 	delete(v.scalarMap, st)
-	*slot = sharedScalarSlot{}
+	gen := slot.gen
+	*slot = sharedScalarSlot{gen: gen}
 	v.freeScalars = append(v.freeScalars, idx)
 }
 
-func (v *View) enqueueColorToken(tokSlot uint32, premul [4]float32) {
-	if v == nil || v.detached || v.surf == nil {
+func (v *View) enqueueColorToken(target uint64) {
+	if v == nil || v.detached.Load() || v.surf == nil {
 		return
 	}
+	idx := uint32(target)
 	v.pendingMu.Lock()
-	if int(tokSlot) < len(v.pendingTokQueued) {
-		v.pendingTokVals[tokSlot] = premul
-		if !v.pendingTokQueued[tokSlot] {
-			v.pendingTokQueued[tokSlot] = true
-			v.pendingTokIDs = append(v.pendingTokIDs, tokSlot)
-		}
+	if int(idx) < len(v.pendingTokQueued) && !v.pendingTokQueued[idx] {
+		v.pendingTokQueued[idx] = true
+		v.pendingTokIDs = append(v.pendingTokIDs, target)
 	}
 	v.pendingMu.Unlock()
 	v.surf.MarkDirty(geom.DirtyParam)
 }
 
-func (v *View) enqueueScalar(scSlot uint32, val float32) {
-	if v == nil || v.detached || v.surf == nil {
+func (v *View) enqueueScalar(target uint64) {
+	if v == nil || v.detached.Load() || v.surf == nil {
 		return
 	}
+	idx := uint32(target)
 	v.pendingMu.Lock()
-	if int(scSlot) < len(v.pendingScQueued) {
-		v.pendingScVals[scSlot] = val
-		if !v.pendingScQueued[scSlot] {
-			v.pendingScQueued[scSlot] = true
-			v.pendingScIDs = append(v.pendingScIDs, scSlot)
-		}
+	if int(idx) < len(v.pendingScQueued) && !v.pendingScQueued[idx] {
+		v.pendingScQueued[idx] = true
+		v.pendingScIDs = append(v.pendingScIDs, target)
 	}
 	v.pendingMu.Unlock()
 	v.surf.MarkDirty(geom.DirtyParam | geom.DirtyMotion)
 }
 
-func (v *View) enqueueText(id NodeID, _ string) {
-	if v == nil || v.detached || v.surf == nil || id == 0 {
+func (v *View) enqueueText(target uint64) {
+	if v == nil || v.detached.Load() || v.surf == nil || target == 0 {
 		return
 	}
+	idx := uint32(target)
 	v.pendingMu.Lock()
-	if int(id) < len(v.nodes) && v.nodes[id].coldText != 0 {
-		ct := &v.coldTexts[v.nodes[id].coldText]
-		if !ct.queued {
-			ct.queued = true
-			v.pendingTxtNodes = append(v.pendingTxtNodes, id)
-		}
+	if int(idx) < len(v.pendingTxtQueued) && !v.pendingTxtQueued[idx] {
+		v.pendingTxtQueued[idx] = true
+		v.pendingTxtSlots = append(v.pendingTxtSlots, target)
 	}
 	v.pendingMu.Unlock()
-	v.surf.MarkDirty(geom.DirtyPaint)
+	v.surf.MarkDirty(geom.DirtyLayout | geom.DirtyPaint)
 }
 
 // TestViewOptions configures an isolated virtual-clock L2 test/benchmark harness.
@@ -658,6 +800,9 @@ func NewTestView(root func(*Ctx), opts TestViewOptions) (*TestView, error) {
 	}
 	v.rt = h.Runtime
 	v.surf = h.Surface
+	if opts.ReducedMotion != nil && v.surf.Motion() != nil {
+		v.surf.Motion().SetReducedMotion(*opts.ReducedMotion)
+	}
 	v.surf.MarkDirty(geom.DirtyTree)
 	return &TestView{
 		View:    v,

@@ -10,18 +10,15 @@ import (
 )
 
 func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
-	if v == nil || s == nil || s.Scene() == nil {
+	if v == nil || v.detached.Load() || s == nil || s.Scene() == nil {
 		return
 	}
-	// 1. Flush direct GPU leaf queues (State[Color] tokens, State[float32] scalars, State[string] TextBlocks)
-	// before binding.Table.Flush runs right after OnCommit in engine.Surface.
-	layoutDirtyFromText := v.flushLeafQueues()
-	if layoutDirtyFromText {
-		v.layoutAll()
-	}
+	// Flush direct State[Color] token and State[float32] scalar queues right before
+	// binding.Table.Flush runs in engine.Surface.
+	v.flushTokenAndScalarQueues()
 
-	// 2. If only GPU param/motion/paint updated cleanly without structural/layout changes, skip arena walk.
-	if dirty&(geom.DirtyTree|geom.DirtyLayout) == 0 && !layoutDirtyFromText && v.rootNode != 0 && v.nodes[v.rootNode].dirty&nodeDirtyCommit == 0 {
+	// If only GPU param/motion/paint updated cleanly without structural/layout changes, skip arena walk.
+	if dirty&(geom.DirtyTree|geom.DirtyLayout) == 0 && v.rootNode != 0 && v.nodes[v.rootNode].dirty&nodeDirtyCommit == 0 {
 		return
 	}
 
@@ -31,87 +28,110 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 	v.commitSubtree(v.rootNode, 0, 0, 0)
 }
 
-func (v *View) flushLeafQueues() (relayoutNeeded bool) {
+func (v *View) flushTextLeaves() {
+	v.pendingMu.Lock()
+	nTxt := len(v.pendingTxtSlots)
+	if nTxt > 0 {
+		v.txtDrainBuf = append(v.txtDrainBuf[:0], v.pendingTxtSlots...)
+		for _, target := range v.pendingTxtSlots {
+			idx := uint32(target)
+			if int(idx) < len(v.pendingTxtQueued) {
+				v.pendingTxtQueued[idx] = false
+			}
+		}
+		v.pendingTxtSlots = v.pendingTxtSlots[:0]
+	}
+	v.pendingMu.Unlock()
+
+	if nTxt == 0 {
+		return
+	}
+	for _, target := range v.txtDrainBuf {
+		idx, gen := unpackSlotGen(target)
+		if idx == 0 || int(idx) >= len(v.coldTexts) {
+			continue
+		}
+		ct := &v.coldTexts[idx]
+		if ct.gen != gen || ct.node == 0 || int(ct.node) >= len(v.nodes) {
+			continue
+		}
+		n := &v.nodes[ct.node]
+		if !n.alive || n.coldText != idx || ct.st == nil || ct.block == nil {
+			continue
+		}
+		next := ct.st.Peek()
+		if next == ct.str {
+			continue
+		}
+		var oldW, oldH float32
+		if l := ct.block.Layout(); l != nil {
+			oldW, oldH = l.Width, l.Height
+		}
+		ct.str = next
+		ct.block.SetText(next)
+		ct.block.Sync()
+		if l := ct.block.Layout(); l != nil && (l.Width != oldW || l.Height != oldH) {
+			if n.size[0].Kind == SizeAuto || n.size[0].Kind == SizeHug || n.size[1].Kind == SizeAuto || n.size[1].Kind == SizeHug {
+				n.dirty |= nodeDirtyLayout | nodeDirtyCommit
+			}
+		}
+	}
+}
+
+func (v *View) flushTokenAndScalarQueues() {
 	tbl := v.surf.Bindings()
 
 	v.pendingMu.Lock()
-	var nTok, nSc, nTxt int
+	var nTok, nSc int
 	if len(v.pendingTokIDs) > 0 {
 		v.tokDrainBuf = append(v.tokDrainBuf[:0], v.pendingTokIDs...)
-		for _, idx := range v.pendingTokIDs {
-			v.pendingTokQueued[idx] = false
+		for _, target := range v.pendingTokIDs {
+			idx := uint32(target)
+			if int(idx) < len(v.pendingTokQueued) {
+				v.pendingTokQueued[idx] = false
+			}
 		}
 		v.pendingTokIDs = v.pendingTokIDs[:0]
 		nTok = len(v.tokDrainBuf)
 	}
 	if len(v.pendingScIDs) > 0 {
 		v.scDrainBuf = append(v.scDrainBuf[:0], v.pendingScIDs...)
-		for _, idx := range v.pendingScIDs {
-			v.pendingScQueued[idx] = false
+		for _, target := range v.pendingScIDs {
+			idx := uint32(target)
+			if int(idx) < len(v.pendingScQueued) {
+				v.pendingScQueued[idx] = false
+			}
 		}
 		v.pendingScIDs = v.pendingScIDs[:0]
 		nSc = len(v.scDrainBuf)
 	}
-	if len(v.pendingTxtNodes) > 0 {
-		v.txtDrainBuf = append(v.txtDrainBuf[:0], v.pendingTxtNodes...)
-		v.pendingTxtNodes = v.pendingTxtNodes[:0]
-		nTxt = len(v.txtDrainBuf)
-	}
 	v.pendingMu.Unlock()
 
-	if tbl != nil && nTok > 0 {
-		for _, idx := range v.tokDrainBuf {
-			if int(idx) < len(v.sharedTokens) && v.sharedTokens[idx].alive {
-				v.pendingMu.Lock()
-				col := v.pendingTokVals[idx]
-				v.pendingMu.Unlock()
-				tbl.SetTokenColor(v.sharedTokens[idx].token, col)
-			}
-		}
+	if tbl == nil {
+		return
 	}
-	if tbl != nil && nSc > 0 {
-		for _, idx := range v.scDrainBuf {
-			if int(idx) < len(v.sharedScalars) && v.sharedScalars[idx].alive {
-				v.pendingMu.Lock()
-				val := v.pendingScVals[idx]
-				v.pendingMu.Unlock()
-				tbl.SetScalar(v.sharedScalars[idx].scalar, val)
-			}
-		}
-	}
-	if nTxt > 0 {
-		for _, id := range v.txtDrainBuf {
-			if int(id) >= len(v.nodes) || !v.nodes[id].alive || v.nodes[id].coldText == 0 {
-				continue
-			}
-			ct := &v.coldTexts[v.nodes[id].coldText]
-			v.pendingMu.Lock()
-			ct.queued = false
-			v.pendingMu.Unlock()
-			if ct.st == nil || ct.block == nil {
-				continue
-			}
-			next := ct.st.Peek()
-			if next == ct.str {
-				continue
-			}
-			var oldW, oldH float32
-			if l := ct.block.Layout(); l != nil {
-				oldW, oldH = l.Width, l.Height
-			}
-			ct.str = next
-			ct.block.SetText(next)
-			ct.block.Sync()
-			if l := ct.block.Layout(); l != nil && (l.Width != oldW || l.Height != oldH) {
-				n := &v.nodes[id]
-				if n.size[0].Kind == SizeAuto || n.size[0].Kind == SizeHug || n.size[1].Kind == SizeAuto || n.size[1].Kind == SizeHug {
-					n.dirty |= nodeDirtyCommit
-					relayoutNeeded = true
+	if nTok > 0 {
+		for _, target := range v.tokDrainBuf {
+			idx, gen := unpackSlotGen(target)
+			if int(idx) < len(v.sharedTokens) {
+				sl := &v.sharedTokens[idx]
+				if sl.alive && sl.gen == gen && sl.state != nil {
+					tbl.SetTokenColor(sl.token, sl.state.Peek().Premul())
 				}
 			}
 		}
 	}
-	return relayoutNeeded
+	if nSc > 0 {
+		for _, target := range v.scDrainBuf {
+			idx, gen := unpackSlotGen(target)
+			if int(idx) < len(v.sharedScalars) {
+				sl := &v.sharedScalars[idx]
+				if sl.alive && sl.gen == gen && sl.state != nil {
+					tbl.SetScalar(sl.scalar, sl.state.Peek())
+				}
+			}
+		}
+	}
 }
 
 // commitSubtree walks a container/scope subtree, updating layers, static sibling

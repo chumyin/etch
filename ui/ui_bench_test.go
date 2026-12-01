@@ -33,7 +33,7 @@ func BenchmarkReactiveColor120Hz(b *testing.B) {
 		builds++
 		ui.Col(c).Size(ui.Fill(1), ui.Fill(1)).Body(func() {
 			for i := range 20 {
-				ui.Box(c).Key(i).Size(ui.Fixed(40), ui.Fixed(10)).Bg(ui.StateColor(c, col))
+				ui.Box(c.KeyInt(i)).Size(ui.Fixed(40), ui.Fixed(10)).Bg(ui.StateColor(c, col))
 			}
 		})
 	})
@@ -78,7 +78,7 @@ func BenchmarkReactiveSpring100Nodes120Hz(b *testing.B) {
 		ui.Box(c).Size(ui.Fill(1), ui.Fill(1)).Body(func() {
 			for i := range 100 {
 				tw := ui.Tween(c, i, 0, 80, loopSpec)
-				ui.Box(c).Key(i).Size(ui.Fixed(20), ui.Fixed(12)).
+				ui.Box(c.KeyInt(i)).Size(ui.Fixed(20), ui.Fixed(12)).
 					Pos(float32(i%10)*24, float32(i/10)*16).
 					TranslateFloat(tw, ui.Const(0)).
 					Bg(ui.Hex(0x336699))
@@ -144,7 +144,7 @@ func BenchmarkSingleScopeRebuild1000Nodes(b *testing.B) {
 	rt, v := newOffscreenBenchView(200, 1200, "software", func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill(1), ui.Fill(1)).Body(func() {
 			for i := range 998 {
-				ui.Box(c).Key(i).Size(ui.Fixed(10), ui.Fixed(1)).Bg(ui.Hex(0x223344))
+				ui.Box(c.KeyInt(i)).Size(ui.Fixed(10), ui.Fixed(1)).Bg(ui.Hex(0x223344))
 			}
 			ui.Scope(c, "hot", func(c *ui.Ctx) {
 				on := toggle.Get(c)
@@ -176,7 +176,7 @@ func BenchmarkFullBuildCommit1000Nodes(b *testing.B) {
 		rt, v := newOffscreenBenchView(240, 2400, "software", func(c *ui.Ctx) {
 			ui.Col(c).Size(ui.Fill(1), ui.Fill(1)).Body(func() {
 				for j := range 999 {
-					ui.Box(c).Key(j).Size(ui.Fixed(16), ui.Fixed(2)).Bg(ui.Hex(0x334455))
+					ui.Box(c.KeyInt(j)).Size(ui.Fixed(16), ui.Fixed(2)).Bg(ui.Hex(0x334455))
 				}
 			})
 		})
