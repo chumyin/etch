@@ -3,7 +3,6 @@ package engine
 import (
 	"cmp"
 	"encoding/binary"
-	"hash/fnv"
 	"math"
 	"slices"
 
@@ -103,11 +102,26 @@ func (bp *BakedPath) Primitive(layer scene.LayerID, ox, oy float32, colorParam s
 	return pr
 }
 
+const defaultPathCacheCap = 1024
+
+type bakedSlot struct {
+	baked BakedPath
+	prev  int32 // -1 = none (MRU head)
+	next  int32 // -1 = none (LRU tail)
+	used  bool
+}
+
 // PathCache flattens, supersamples, and caches arbitrary vector fills and strokes
-// into L0 AtlasShape so repeated frames execute with zero Bezier flattening and zero allocs.
+// into L0 AtlasShape using a pointer-free noscan slot table and intrusive O(1)
+// LRU eviction so repeated frames execute with zero Bezier flattening and zero allocs.
 type PathCache struct {
-	rt      *Runtime
-	entries map[uint64]*BakedPath
+	rt         *Runtime
+	byKey      map[uint64]int32
+	slots      []bakedSlot
+	freeList   []int32
+	head       int32 // MRU (-1 if empty)
+	tail       int32 // LRU (-1 if empty)
+	maxEntries int
 	// scratch edges / flattened polylines reused on bake misses
 	flatScratch []polyContour
 }
@@ -118,20 +132,55 @@ type polyContour struct {
 	closed bool
 }
 
-// NewPathCache creates a retained ShapeAtlas path cache backed by rt.
+// NewPathCache creates a retained ShapeAtlas path cache backed by rt with default capacity.
 func NewPathCache(rt *Runtime) *PathCache {
+	return NewPathCacheWithCap(rt, defaultPathCacheCap)
+}
+
+// NewPathCacheWithCap creates a retained ShapeAtlas path cache backed by rt
+// bounded to maxEntries slots with O(1) LRU eviction.
+func NewPathCacheWithCap(rt *Runtime, maxEntries int) *PathCache {
+	if maxEntries < 1 {
+		maxEntries = defaultPathCacheCap
+	}
+	initCap := min(maxEntries, 32)
 	return &PathCache{
-		rt:      rt,
-		entries: make(map[uint64]*BakedPath, 32),
+		rt:         rt,
+		byKey:      make(map[uint64]int32, initCap),
+		slots:      make([]bakedSlot, 0, initCap),
+		freeList:   make([]int32, 0, initCap),
+		head:       -1,
+		tail:       -1,
+		maxEntries: maxEntries,
 	}
 }
 
+// Len returns the number of cached paths currently held in c.
+func (c *PathCache) Len() int {
+	if c == nil {
+		return 0
+	}
+	return len(c.byKey)
+}
+
+// Cap returns the maximum slot capacity before LRU eviction triggers.
+func (c *PathCache) Cap() int {
+	if c == nil {
+		return 0
+	}
+	return c.maxEntries
+}
+
 // BakeFill flattens and caches a filled vector path at scale into AtlasShape.
+// The returned *BakedPath points into cache slot storage and is borrowed until
+// the next mutating Bake/Trim/Clear call.
 func (c *PathCache) BakeFill(cmds []PathCmd, rule FillRule, scale float32) *BakedPath {
 	return c.bake(cmds, false, 0, rule, scale)
 }
 
 // BakeStroke flattens and caches a stroked vector path with strokeWidth DIPs into AtlasShape.
+// The returned *BakedPath points into cache slot storage and is borrowed until
+// the next mutating Bake/Trim/Clear call.
 func (c *PathCache) BakeStroke(cmds []PathCmd, strokeWidth, scale float32) *BakedPath {
 	if !(strokeWidth > 0) || !isFinite32(strokeWidth) {
 		strokeWidth = 1
@@ -139,10 +188,33 @@ func (c *PathCache) BakeStroke(cmds []PathCmd, strokeWidth, scale float32) *Bake
 	return c.bake(cmds, true, strokeWidth, FillEvenOdd, scale)
 }
 
-// Clear discards c's Go-side BakedPath index (ShapeAtlas reclaims stale pages via residency).
+// Clear discards c's Go-side BakedPath slots (ShapeAtlas reclaims stale pages via residency).
 func (c *PathCache) Clear() {
-	if c != nil {
-		clear(c.entries)
+	if c == nil {
+		return
+	}
+	clear(c.byKey)
+	c.slots = c.slots[:0]
+	c.freeList = c.freeList[:0]
+	c.head = -1
+	c.tail = -1
+}
+
+// Trim evicts LRU entries until Len() <= maxEntries.
+func (c *PathCache) Trim(maxEntries int) {
+	if c == nil {
+		return
+	}
+	if maxEntries <= 0 {
+		c.Clear()
+		return
+	}
+	for len(c.byKey) > maxEntries && c.tail >= 0 {
+		idx := c.tail
+		c.unlink(idx)
+		delete(c.byKey, c.slots[idx].baked.Key)
+		c.slots[idx] = bakedSlot{prev: -1, next: -1}
+		c.freeList = append(c.freeList, idx)
 	}
 }
 
@@ -174,13 +246,56 @@ func (c *PathCache) bake(cmds []PathCmd, isStroke bool, strokeWidth float32, rul
 		scale = 8
 	}
 	key := hashPath(cmds, isStroke, strokeWidth, rule, scale)
-	if bp, ok := c.entries[key]; ok {
-		if bp.Valid(c.rt.AtlasPool) {
-			return bp
+	if idx, ok := c.byKey[key]; ok && c.slots[idx].used {
+		if c.slots[idx].baked.Valid(c.rt.AtlasPool) {
+			c.moveToFront(idx)
+			return &c.slots[idx].baked
 		}
-		// Page reclaimed under memory pressure: keep same key and re-bake transparently.
+		// Page reclaimed under memory pressure: keep slot and re-bake transparently.
+		bp, bakedOK := c.rasterizeToBaked(key, cmds, isStroke, strokeWidth, rule, scale)
+		if !bakedOK {
+			c.unlink(idx)
+			delete(c.byKey, key)
+			c.slots[idx] = bakedSlot{prev: -1, next: -1}
+			c.freeList = append(c.freeList, idx)
+			return nil
+		}
+		c.slots[idx].baked = bp
+		c.moveToFront(idx)
+		return &c.slots[idx].baked
 	}
 
+	bp, bakedOK := c.rasterizeToBaked(key, cmds, isStroke, strokeWidth, rule, scale)
+	if !bakedOK {
+		return nil
+	}
+
+	var idx int32
+	if n := len(c.freeList); n > 0 {
+		idx = c.freeList[n-1]
+		c.freeList = c.freeList[:n-1]
+	} else if len(c.slots) < c.maxEntries {
+		idx = int32(len(c.slots))
+		c.slots = append(c.slots, bakedSlot{prev: -1, next: -1})
+	} else {
+		idx = c.evictTail()
+		if idx < 0 {
+			return nil
+		}
+	}
+
+	c.slots[idx] = bakedSlot{
+		baked: bp,
+		prev:  -1,
+		next:  -1,
+		used:  true,
+	}
+	c.byKey[key] = idx
+	c.pushFront(idx)
+	return &c.slots[idx].baked
+}
+
+func (c *PathCache) rasterizeToBaked(key uint64, cmds []PathCmd, isStroke bool, strokeWidth float32, rule FillRule, scale float32) (BakedPath, bool) {
 	var origin [2]float32
 	var pixW, pixH int
 	var drawnOK bool
@@ -191,7 +306,7 @@ func (c *PathCache) bake(cmds []PathCmd, isStroke bool, strokeWidth float32, rul
 		return w, h, pix
 	})
 	if !img.OK {
-		return nil
+		return BakedPath{}, false
 	}
 	if !drawnOK {
 		// Rehydrated directly from Text.MaskRetained internal cache (common across callers).
@@ -199,24 +314,72 @@ func (c *PathCache) bake(cmds []PathCmd, isStroke bool, strokeWidth float32, rul
 		origin = boundsOrigin
 		pixW, pixH = bw, bh
 	}
-	bp := &BakedPath{
+	return BakedPath{
 		Key:    key,
 		Img:    img,
 		Origin: origin,
 		Width:  float32(pixW) / scale,
 		Height: float32(pixH) / scale,
 		Scale:  scale,
+	}, true
+}
+
+func (c *PathCache) moveToFront(idx int32) {
+	if c.head == idx {
+		return
 	}
-	if len(c.entries) >= 512 {
-		clear(c.entries)
+	c.unlink(idx)
+	c.pushFront(idx)
+}
+
+func (c *PathCache) unlink(idx int32) {
+	slot := &c.slots[idx]
+	prev := slot.prev
+	next := slot.next
+	if prev >= 0 {
+		c.slots[prev].next = next
+	} else if c.head == idx {
+		c.head = next
 	}
-	c.entries[key] = bp
-	return bp
+	if next >= 0 {
+		c.slots[next].prev = prev
+	} else if c.tail == idx {
+		c.tail = prev
+	}
+	slot.prev = -1
+	slot.next = -1
+}
+
+func (c *PathCache) pushFront(idx int32) {
+	slot := &c.slots[idx]
+	slot.prev = -1
+	slot.next = c.head
+	if c.head >= 0 {
+		c.slots[c.head].prev = idx
+	} else {
+		c.tail = idx
+	}
+	c.head = idx
+}
+
+func (c *PathCache) evictTail() int32 {
+	idx := c.tail
+	if idx < 0 {
+		return -1
+	}
+	c.unlink(idx)
+	delete(c.byKey, c.slots[idx].baked.Key)
+	c.slots[idx] = bakedSlot{prev: -1, next: -1}
+	return idx
 }
 
 func hashPath(cmds []PathCmd, isStroke bool, strokeWidth float32, rule FillRule, scale float32) uint64 {
-	h := fnv.New64a()
-	var buf [32]byte
+	const (
+		offset64 uint64 = 14695981039346656037
+		prime64  uint64 = 1099511628211
+	)
+	h := offset64
+	var buf [25]byte
 	// Namespace tag separating PathCache keys from caller arbitrary uint64 Mask keys.
 	copy(buf[:4], "ETCH")
 	if isStroke {
@@ -225,7 +388,10 @@ func hashPath(cmds []PathCmd, isStroke bool, strokeWidth float32, rule FillRule,
 	buf[5] = byte(rule)
 	binary.LittleEndian.PutUint32(buf[6:10], math.Float32bits(strokeWidth))
 	binary.LittleEndian.PutUint32(buf[10:14], math.Float32bits(scale))
-	_, _ = h.Write(buf[:14])
+	for _, b := range buf[:14] {
+		h ^= uint64(b)
+		h *= prime64
+	}
 	for _, cmd := range cmds {
 		buf[0] = byte(cmd.Op)
 		binary.LittleEndian.PutUint32(buf[1:5], math.Float32bits(cmd.X0))
@@ -234,9 +400,12 @@ func hashPath(cmds []PathCmd, isStroke bool, strokeWidth float32, rule FillRule,
 		binary.LittleEndian.PutUint32(buf[13:17], math.Float32bits(cmd.Y1))
 		binary.LittleEndian.PutUint32(buf[17:21], math.Float32bits(cmd.X2))
 		binary.LittleEndian.PutUint32(buf[21:25], math.Float32bits(cmd.Y2))
-		_, _ = h.Write(buf[:25])
+		for _, b := range buf[:25] {
+			h ^= uint64(b)
+			h *= prime64
+		}
 	}
-	return h.Sum64() | (uint64(1) << 63)
+	return h | (uint64(1) << 63)
 }
 
 func computePathBounds(cmds []PathCmd, isStroke bool, strokeWidth, scale float32) (origin [2]float32, w, h int) {

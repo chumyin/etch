@@ -23,11 +23,12 @@ type RuntimeOptions struct {
 }
 
 // Runtime owns device-shared L0/L1 resources across all attached windows,
-// flyouts, and popovers (AtlasPool, text.System, ImageCache, and Probe).
+// flyouts, and popovers (AtlasPool, text.System, ImageCache, Paths, and Probe).
 type Runtime struct {
 	AtlasPool    *text.AtlasPool
 	Text         *text.System
 	Images       *gpu.ImageCache
+	Paths        *PathCache
 	Backend      string
 	Probe        *probe.Recorder
 	ResidencyCfg pacing.ResidencyConfig
@@ -38,14 +39,14 @@ type Runtime struct {
 }
 
 // NewRuntime constructs a Runtime sharing one multi-page AtlasPool, text.System,
-// and ImageCache across surfaces.
+// ImageCache, and PathCache across surfaces.
 func NewRuntime(opts RuntimeOptions) *Runtime {
 	pool := text.NewAtlasPool(opts.AtlasPool)
 	rec := opts.Probe
 	if rec == nil {
 		rec = probe.Default()
 	}
-	return &Runtime{
+	rt := &Runtime{
 		AtlasPool:    pool,
 		Text:         text.NewWithPool(pool),
 		Images:       gpu.NewImageCache(opts.ImageBudgetBytes),
@@ -54,6 +55,8 @@ func NewRuntime(opts RuntimeOptions) *Runtime {
 		ResidencyCfg: opts.Residency,
 		surfaces:     make(map[*Surface]struct{}, 4),
 	}
+	rt.Paths = NewPathCache(rt)
+	return rt
 }
 
 // Resources snapshots the GPU-visible AtlasPool pages and ImageCache for FramePlan execution.
@@ -137,7 +140,7 @@ func (r *Runtime) SnapshotMemory(includeGoMemStats bool) probe.MemSample {
 	return out
 }
 
-// SetResidency applies tier to shared AtlasPool and ImageCache resources.
+// SetResidency applies tier to shared AtlasPool, ImageCache, and PathCache resources.
 func (r *Runtime) SetResidency(tier platform.ResidencyTier) {
 	if r == nil {
 		return
@@ -145,6 +148,14 @@ func (r *Runtime) SetResidency(tier platform.ResidencyTier) {
 	r.AtlasPool.SetResidency(tier)
 	if r.Images != nil {
 		r.Images.SetResidency(tier, r.AtlasPool.Frame())
+	}
+	if r.Paths != nil {
+		switch tier {
+		case platform.ResidencyLowMemory:
+			r.Paths.Clear()
+		case platform.ResidencyHidden:
+			r.Paths.Trim(r.Paths.Cap() / 4)
+		}
 	}
 }
 
@@ -213,6 +224,9 @@ func (r *Runtime) Close() {
 	r.mu.Unlock()
 	for _, s := range snap {
 		s.Detach()
+	}
+	if r.Paths != nil {
+		r.Paths.Clear()
 	}
 	if r.Text != nil {
 		r.Text.CloseEngine()

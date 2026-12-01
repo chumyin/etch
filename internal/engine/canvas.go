@@ -30,7 +30,10 @@ type Canvas struct {
 func NewCanvas(s *Surface, layer scene.LayerID, zOrder int32) *Canvas {
 	var paths *PathCache
 	if s != nil && s.rt != nil {
-		paths = NewPathCache(s.rt)
+		if s.rt.Paths == nil {
+			s.rt.Paths = NewPathCache(s.rt)
+		}
+		paths = s.rt.Paths
 	}
 	return &Canvas{
 		surf:   s,

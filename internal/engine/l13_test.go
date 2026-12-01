@@ -269,6 +269,96 @@ func TestPathCacheCanvasAndAccessSync(t *testing.T) {
 	canvas.Free()
 }
 
+func TestPathCacheSharedLRUAndZeroAllocHit(t *testing.T) {
+	h, err := NewHarness(HarnessOptions{Width: 128, Height: 96, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	c1 := NewCanvas(h.Surface, 0, 1)
+	c2 := NewCanvas(h.Surface, 0, 2)
+	if h.Runtime.Paths == nil || c1.Paths() != h.Runtime.Paths || c2.Paths() != h.Runtime.Paths {
+		t.Fatalf("expected Canvases to share Runtime.Paths (%p), got c1=%p c2=%p", h.Runtime.Paths, c1.Paths(), c2.Paths())
+	}
+
+	makeTri := func(w float32) []PathCmd {
+		var pb PathBuilder
+		pb.MoveTo(0, 0)
+		pb.LineTo(w, 0)
+		pb.LineTo(w*0.5, w)
+		pb.Close()
+		return pb.Commands()
+	}
+	p1, p2, p3, p4 := makeTri(10), makeTri(14), makeTri(18), makeTri(22)
+
+	h.Runtime.AtlasPool.BeginFrame()
+	if bp := c1.Paths().BakeFill(p1, FillNonZero, 1); bp == nil || !bp.Img.OK {
+		t.Fatal("expected p1 bake on shared PathCache")
+	}
+	h.Runtime.AtlasPool.EndFrame()
+	if h.Runtime.Paths.Len() != 1 {
+		t.Fatalf("expected Runtime.Paths len 1, got %d", h.Runtime.Paths.Len())
+	}
+
+	// LowMemory clears shared Runtime.Paths and recovers cleanly on next bake.
+	h.Runtime.SetResidency(platform.ResidencyLowMemory)
+	if h.Runtime.Paths.Len() != 0 {
+		t.Fatalf("expected LowMemory to clear Runtime.Paths, got %d", h.Runtime.Paths.Len())
+	}
+	h.Runtime.AtlasPool.BeginFrame()
+	if bp := c2.Paths().BakeFill(p1, FillNonZero, 1); bp == nil || !bp.Img.OK {
+		t.Fatal("expected c2 to recover BakeFill after LowMemory")
+	}
+	h.Runtime.AtlasPool.EndFrame()
+
+	// Verify O(1) LRU eviction order with a 3-entry bounded cache.
+	lru := NewPathCacheWithCap(h.Runtime, 3)
+	h.Runtime.AtlasPool.BeginFrame()
+	k1 := hashPath(p1, false, 0, FillNonZero, 1)
+	k2 := hashPath(p2, false, 0, FillNonZero, 1)
+	k3 := hashPath(p3, false, 0, FillNonZero, 1)
+	k4 := hashPath(p4, false, 0, FillNonZero, 1)
+
+	lru.BakeFill(p1, FillNonZero, 1)
+	lru.BakeFill(p2, FillNonZero, 1)
+	lru.BakeFill(p3, FillNonZero, 1)
+	// Touch p1 so p2 becomes LRU tail.
+	lru.BakeFill(p1, FillNonZero, 1)
+	// Inserting p4 must evict only p2 (tail), leaving {p4, p1, p3}.
+	lru.BakeFill(p4, FillNonZero, 1)
+	h.Runtime.AtlasPool.EndFrame()
+
+	if lru.Len() != 3 {
+		t.Fatalf("expected bounded LRU len 3, got %d", lru.Len())
+	}
+	if _, ok := lru.byKey[k2]; ok {
+		t.Fatal("expected LRU tail p2 to be evicted first")
+	}
+	for _, k := range []uint64{k1, k3, k4} {
+		if _, ok := lru.byKey[k]; !ok {
+			t.Fatalf("expected key %x to remain in LRU cache", k)
+		}
+	}
+
+	// Trim(1) keeps only the MRU item (p4).
+	lru.Trim(1)
+	if lru.Len() != 1 {
+		t.Fatalf("expected Trim(1) to keep 1 entry, got %d", lru.Len())
+	}
+	if _, ok := lru.byKey[k4]; !ok {
+		t.Fatal("expected MRU p4 to survive Trim(1)")
+	}
+
+	buf := make([]scene.Primitive, 0, 4)
+	allocs := testing.AllocsPerRun(100, func() {
+		buf = lru.EmitFill(buf[:0], 0, p4, FillNonZero, 1, 5, 5, 0, 0xFFFFFFFF)
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on cached LRU EmitFill, got %v", allocs)
+	}
+}
+
 func BenchmarkTextBlockRecolor0Alloc(b *testing.B) {
 	rt := NewRuntime(RuntimeOptions{Backend: "software"})
 	defer rt.Close()
