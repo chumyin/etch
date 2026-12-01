@@ -5,6 +5,7 @@ package vulkan
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io/fs"
 	"runtime"
 	"strings"
 	"testing"
@@ -122,15 +123,17 @@ func TestEmbeddedSPIRVIntegrity(t *testing.T) {
 		t.Fatalf("read shaders.sha256: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 15 {
-		t.Fatalf("shaders.sha256 lines = %d, want 15", len(lines))
-	}
+	seen := make(map[string]bool, len(lines))
 	for _, line := range lines {
 		parts := strings.Fields(line)
 		if len(parts) != 2 {
 			t.Fatalf("malformed sha256 line: %q", line)
 		}
 		wantHex, file := parts[0], parts[1]
+		if seen[file] {
+			t.Fatalf("duplicate sha256 entry for %s", file)
+		}
+		seen[file] = true
 		spv, err := embeddedShaders.ReadFile("shaders/" + file)
 		if err != nil {
 			t.Fatalf("read embedded %s: %v", file, err)
@@ -145,6 +148,15 @@ func TestEmbeddedSPIRVIntegrity(t *testing.T) {
 		sum := sha256.Sum256(spv)
 		if gotHex := hex.EncodeToString(sum[:]); gotHex != wantHex {
 			t.Fatalf("%s sha256 mismatch: got %s want %s", file, gotHex, wantHex)
+		}
+	}
+	entries, err := fs.ReadDir(embeddedShaders, "shaders")
+	if err != nil {
+		t.Fatalf("read embedded shaders dir: %v", err)
+	}
+	for _, ent := range entries {
+		if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".spv") && !seen[ent.Name()] {
+			t.Fatalf("embedded %s missing from shaders.sha256", ent.Name())
 		}
 	}
 }

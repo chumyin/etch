@@ -27,8 +27,8 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		want uintptr
 	}{
 		{"GUID", unsafe.Sizeof(GUID{}), 16},
-		{"FrameUniforms", unsafe.Sizeof(FrameUniforms{}), 32},
-		{"BlurUniforms", unsafe.Sizeof(BlurUniforms{}), 80},
+		{"FrameUniforms", unsafe.Sizeof(FrameUniforms{}), 48},
+		{"BlurUniforms", unsafe.Sizeof(BlurUniforms{}), 96},
 		{"DXGI_RATIONAL", unsafe.Sizeof(DXGI_RATIONAL{}), 8},
 		{"DXGI_SAMPLE_DESC", unsafe.Sizeof(DXGI_SAMPLE_DESC{}), 8},
 		{"DXGI_RGBA", unsafe.Sizeof(DXGI_RGBA{}), 16},
@@ -113,12 +113,20 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		{"FrameUniforms.ClipCount", unsafe.Offsetof(FrameUniforms{}.ClipCount), 16},
 		{"FrameUniforms.BrushCount", unsafe.Offsetof(FrameUniforms{}.BrushCount), 20},
 		{"FrameUniforms.ImageIsA8", unsafe.Offsetof(FrameUniforms{}.ImageIsA8), 24},
-		{"FrameUniforms.Pad0", unsafe.Offsetof(FrameUniforms{}.Pad0), 28},
+		{"FrameUniforms.Flags", unsafe.Offsetof(FrameUniforms{}.Flags), 28},
+		{"FrameUniforms.PassOriginX", unsafe.Offsetof(FrameUniforms{}.PassOriginX), 32},
+		{"FrameUniforms.PassOriginY", unsafe.Offsetof(FrameUniforms{}.PassOriginY), 36},
+		{"FrameUniforms.StopCount", unsafe.Offsetof(FrameUniforms{}.StopCount), 40},
+		{"FrameUniforms.Xform3DCount", unsafe.Offsetof(FrameUniforms{}.Xform3DCount), 44},
 		{"BlurUniforms.TexelX", unsafe.Offsetof(BlurUniforms{}.TexelX), 48},
 		{"BlurUniforms.HasTint", unsafe.Offsetof(BlurUniforms{}.HasTint), 64},
 		{"BlurUniforms.LayerID", unsafe.Offsetof(BlurUniforms{}.LayerID), 68},
 		{"BlurUniforms.Scale", unsafe.Offsetof(BlurUniforms{}.Scale), 72},
-		{"BlurUniforms.Pad2", unsafe.Offsetof(BlurUniforms{}.Pad2), 76},
+		{"BlurUniforms.ClipCount", unsafe.Offsetof(BlurUniforms{}.ClipCount), 76},
+		{"BlurUniforms.Aux0", unsafe.Offsetof(BlurUniforms{}.Aux0), 80},
+		{"BlurUniforms.Aux1", unsafe.Offsetof(BlurUniforms{}.Aux1), 84},
+		{"BlurUniforms.Aux2", unsafe.Offsetof(BlurUniforms{}.Aux2), 88},
+		{"BlurUniforms.Flags", unsafe.Offsetof(BlurUniforms{}.Flags), 92},
 		{"scene.Primitive.Flags", unsafe.Offsetof(scene.Primitive{}.Flags), 2},
 		{"scene.Primitive.LayerID", unsafe.Offsetof(scene.Primitive{}.LayerID), 4},
 		{"scene.Primitive.ParamID", unsafe.Offsetof(scene.Primitive{}.ParamID), 6},
@@ -662,7 +670,11 @@ func TestHLSLStructABIParity(t *testing.T) {
 		{"clip_count", unsafe.Offsetof(FrameUniforms{}.ClipCount)},
 		{"brush_count", unsafe.Offsetof(FrameUniforms{}.BrushCount)},
 		{"image_is_a8", unsafe.Offsetof(FrameUniforms{}.ImageIsA8)},
-		{"frame_pad0", unsafe.Offsetof(FrameUniforms{}.Pad0)},
+		{"frame_flags", unsafe.Offsetof(FrameUniforms{}.Flags)},
+		{"pass_origin_x", unsafe.Offsetof(FrameUniforms{}.PassOriginX)},
+		{"pass_origin_y", unsafe.Offsetof(FrameUniforms{}.PassOriginY)},
+		{"stop_count", unsafe.Offsetof(FrameUniforms{}.StopCount)},
+		{"xform3d_count", unsafe.Offsetof(FrameUniforms{}.Xform3DCount)},
 	} {
 		f, ok := frameCB.fields[tc.hlslField]
 		if !ok || f.offset != tc.goOffset {
@@ -688,7 +700,11 @@ func TestHLSLStructABIParity(t *testing.T) {
 		{"blur_has_tint", unsafe.Offsetof(BlurUniforms{}.HasTint)},
 		{"blur_layer_id", unsafe.Offsetof(BlurUniforms{}.LayerID)},
 		{"blur_scale", unsafe.Offsetof(BlurUniforms{}.Scale)},
-		{"blur_pad2", unsafe.Offsetof(BlurUniforms{}.Pad2)},
+		{"blur_clip_count", unsafe.Offsetof(BlurUniforms{}.ClipCount)},
+		{"blur_aux0", unsafe.Offsetof(BlurUniforms{}.Aux0)},
+		{"blur_aux1", unsafe.Offsetof(BlurUniforms{}.Aux1)},
+		{"blur_aux2", unsafe.Offsetof(BlurUniforms{}.Aux2)},
+		{"blur_flags", unsafe.Offsetof(BlurUniforms{}.Flags)},
 	} {
 		f, ok := blurCB.fields[tc.hlslField]
 		if !ok || f.offset != tc.goOffset {

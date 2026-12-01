@@ -34,7 +34,7 @@ void main() {
     LayerGPU layer = layers[prim_layer_id(p)];
     float scale = u.scale;
 
-    float clip_cov = eval_layer_clip(layer, scale, v_world_px, u.clip_count, u.pad0) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, scale, v_world_px, u.clip_count, u.flags) * layer.opacity;
     if (clip_cov <= 0.0) {
         discard;
     }

@@ -352,128 +352,42 @@ func (r *vkSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 	}
 
 	descDirty := false
-	primNeed := uint64(len(plan.Primitives)) * primStrideBytes
-	if primRealloc := r.prims[slotIdx].ensure(&r.cs, r.d, primNeed, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit); primRealloc {
-		descDirty = true
-		if len(plan.Primitives) > 0 {
-			dst := unsafe.Slice((*scene.Primitive)(r.prims[slotIdx].ptr), len(plan.Primitives))
-			copy(dst, plan.Primitives)
-		}
-	} else if r.slotFullPrim[slotIdx] {
-		if len(plan.Primitives) > 0 {
-			dst := unsafe.Slice((*scene.Primitive)(r.prims[slotIdx].ptr), len(plan.Primitives))
-			copy(dst, plan.Primitives)
-		}
-	} else if len(r.primDirty[slotIdx]) > 0 && len(plan.Primitives) > 0 {
+	primFull, primCopied := ensureAndFullCopy(&r.cs, r.d, &r.prims[slotIdx], plan.Primitives, r.slotFullPrim[slotIdx])
+	descDirty = descDirty || primFull
+	if !primCopied && len(r.primDirty[slotIdx]) > 0 && len(plan.Primitives) > 0 {
 		dst := unsafe.Slice((*scene.Primitive)(r.prims[slotIdx].ptr), len(plan.Primitives))
 		for _, dr := range r.primDirty[slotIdx] {
 			start := int(dr.Start)
-			end := start + int(dr.Count)
-			if start < len(plan.Primitives) {
-				if end > len(plan.Primitives) {
-					end = len(plan.Primitives)
-				}
-				copy(dst[start:end], plan.Primitives[start:end])
+			if start >= len(plan.Primitives) {
+				continue
 			}
+			end := min(start+int(dr.Count), len(plan.Primitives))
+			copy(dst[start:end], plan.Primitives[start:end])
 		}
 	}
 	r.slotFullPrim[slotIdx] = false
 	r.primDirty[slotIdx] = r.primDirty[slotIdx][:0]
 
-	layerNeed := uint64(len(plan.Layers)) * layerStrideBytes
-	if layerRealloc := r.layers[slotIdx].ensure(&r.cs, r.d, layerNeed, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit); layerRealloc {
+	if syncParamSlab(&r.cs, r.d, &r.layers[slotIdx], plan.Layers, r.slotFullLayer[slotIdx], r.layerDirty[slotIdx]) {
 		descDirty = true
-		if len(plan.Layers) > 0 {
-			dst := unsafe.Slice((*scene.LayerGPU)(r.layers[slotIdx].ptr), len(plan.Layers))
-			copy(dst, plan.Layers)
-		}
-	} else if r.slotFullLayer[slotIdx] {
-		if len(plan.Layers) > 0 {
-			dst := unsafe.Slice((*scene.LayerGPU)(r.layers[slotIdx].ptr), len(plan.Layers))
-			copy(dst, plan.Layers)
-		}
-	} else if len(r.layerDirty[slotIdx]) > 0 && len(plan.Layers) > 0 {
-		dst := unsafe.Slice((*scene.LayerGPU)(r.layers[slotIdx].ptr), len(plan.Layers))
-		for _, dr := range r.layerDirty[slotIdx] {
-			start := int(dr.Start)
-			end := start + int(dr.Count)
-			if start < len(plan.Layers) {
-				if end > len(plan.Layers) {
-					end = len(plan.Layers)
-				}
-				copy(dst[start:end], plan.Layers[start:end])
-			}
-		}
 	}
 	r.slotFullLayer[slotIdx] = false
 	r.layerDirty[slotIdx] = r.layerDirty[slotIdx][:0]
 	r.slotLayerCount[slotIdx] = len(plan.Layers)
 
-	paramNeed := uint64(len(plan.Params)) * paramStrideBytes
-	if paramRealloc := r.params[slotIdx].ensure(&r.cs, r.d, paramNeed, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit); paramRealloc {
+	if syncParamSlab(&r.cs, r.d, &r.params[slotIdx], plan.Params, r.slotFullParam[slotIdx], r.paramDirty[slotIdx]) {
 		descDirty = true
-		if len(plan.Params) > 0 {
-			dst := unsafe.Slice((*scene.ParamEntry)(r.params[slotIdx].ptr), len(plan.Params))
-			copy(dst, plan.Params)
-		}
-	} else if r.slotFullParam[slotIdx] {
-		if len(plan.Params) > 0 {
-			dst := unsafe.Slice((*scene.ParamEntry)(r.params[slotIdx].ptr), len(plan.Params))
-			copy(dst, plan.Params)
-		}
-	} else if len(r.paramDirty[slotIdx]) > 0 && len(plan.Params) > 0 {
-		dst := unsafe.Slice((*scene.ParamEntry)(r.params[slotIdx].ptr), len(plan.Params))
-		for _, dr := range r.paramDirty[slotIdx] {
-			start := int(dr.Start)
-			end := start + int(dr.Count)
-			if start < len(plan.Params) {
-				if end > len(plan.Params) {
-					end = len(plan.Params)
-				}
-				copy(dst[start:end], plan.Params[start:end])
-			}
-		}
 	}
 	r.slotFullParam[slotIdx] = false
 	r.paramDirty[slotIdx] = r.paramDirty[slotIdx][:0]
 
-	clipsNeed := uint64(len(plan.Clips)) * clipStrideBytes
-	if clipsRealloc := r.clips[slotIdx].ensure(&r.cs, r.d, clipsNeed, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit); clipsRealloc {
+	if clipsRealloc, _ := ensureAndFullCopy(&r.cs, r.d, &r.clips[slotIdx], plan.Clips, r.slotClipsDirty[slotIdx]); clipsRealloc {
 		descDirty = true
-		if len(plan.Clips) > 0 {
-			dst := unsafe.Slice((*scene.ClipNodeGPU)(r.clips[slotIdx].ptr), len(plan.Clips))
-			copy(dst, plan.Clips)
-		}
-	} else if r.slotClipsDirty[slotIdx] && len(plan.Clips) > 0 {
-		dst := unsafe.Slice((*scene.ClipNodeGPU)(r.clips[slotIdx].ptr), len(plan.Clips))
-		copy(dst, plan.Clips)
 	}
 	r.slotClipsDirty[slotIdx] = false
 
-	brushNeed := uint64(len(plan.Brushes)) * brushStrideBytes
-	if brushRealloc := r.brushes[slotIdx].ensure(&r.cs, r.d, brushNeed, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit); brushRealloc {
+	if syncParamSlab(&r.cs, r.d, &r.brushes[slotIdx], plan.Brushes, r.slotFullBrush[slotIdx], r.brushDirty[slotIdx]) {
 		descDirty = true
-		if len(plan.Brushes) > 0 {
-			dst := unsafe.Slice((*scene.BrushGPU)(r.brushes[slotIdx].ptr), len(plan.Brushes))
-			copy(dst, plan.Brushes)
-		}
-	} else if r.slotFullBrush[slotIdx] {
-		if len(plan.Brushes) > 0 {
-			dst := unsafe.Slice((*scene.BrushGPU)(r.brushes[slotIdx].ptr), len(plan.Brushes))
-			copy(dst, plan.Brushes)
-		}
-	} else if len(r.brushDirty[slotIdx]) > 0 && len(plan.Brushes) > 0 {
-		dst := unsafe.Slice((*scene.BrushGPU)(r.brushes[slotIdx].ptr), len(plan.Brushes))
-		for _, dr := range r.brushDirty[slotIdx] {
-			start := int(dr.Start)
-			end := start + int(dr.Count)
-			if start < len(plan.Brushes) {
-				if end > len(plan.Brushes) {
-					end = len(plan.Brushes)
-				}
-				copy(dst[start:end], plan.Brushes[start:end])
-			}
-		}
 	}
 	r.slotFullBrush[slotIdx] = false
 	r.brushDirty[slotIdx] = r.brushDirty[slotIdx][:0]
@@ -483,6 +397,39 @@ func (r *vkSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 	if descDirty {
 		r.updateDescriptorSet(slotIdx)
 	}
+}
+
+func ensureAndFullCopy[T any](cs *callScratch, d *Device, b *vkBufferMem, src []T, forceFull bool) (descDirty, copied bool) {
+	need := uint64(len(src)) * uint64(unsafe.Sizeof(*new(T)))
+	if b.ensure(cs, d, need, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if len(src) > 0 {
+			copy(unsafe.Slice((*T)(b.ptr), len(src)), src)
+		}
+		return true, true
+	}
+	if forceFull {
+		if len(src) > 0 {
+			copy(unsafe.Slice((*T)(b.ptr), len(src)), src)
+		}
+		return false, true
+	}
+	return false, false
+}
+
+func syncParamSlab[T any](cs *callScratch, d *Device, b *vkBufferMem, src []T, forceFull bool, dirty []scene.ParamRange) bool {
+	descDirty, copied := ensureAndFullCopy(cs, d, b, src, forceFull)
+	if !copied && len(dirty) > 0 && len(src) > 0 {
+		dst := unsafe.Slice((*T)(b.ptr), len(src))
+		for _, dr := range dirty {
+			start := int(dr.Start)
+			if start >= len(src) {
+				continue
+			}
+			end := min(start+int(dr.Count), len(src))
+			copy(dst[start:end], src[start:end])
+		}
+	}
+	return descDirty
 }
 
 type vkTex struct {

@@ -928,7 +928,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		}
 		if imgA8 != boundImageIsA8 || hasClipMask != boundHasClipMask {
 			r.fu.ImageIsA8 = imgA8
-			r.fu.Pad0 = hasClipMask
+			r.fu.Flags = hasClipMask
 			if err := r.slabs.frameCB.update(r.dev, unsafe.Pointer(&r.fu), uint32(unsafe.Sizeof(r.fu))); err != nil {
 				if r.dev.IsLost() {
 					return stats, r.dev.lostError()
@@ -1390,39 +1390,15 @@ func (r *Renderer) clearStencilZero(
 	comCall2(ctx, vtblID3D11DeviceContextDraw, 3, 0)
 }
 
-func resolveClipMaskPage(layer scene.LayerGPU, clips []scene.ClipNodeGPU) (page uint16, hasMask bool) {
-	if layer.HasClipChain() {
-		idx := layer.ClipAux
-		for step := 0; step < 8 && idx != scene.ClipNodeNone && int(idx) < len(clips); step++ {
-			n := clips[idx]
-			if scene.ClipTier(n.Tier) == scene.ClipA8Mask {
-				return n.Aux, true
-			}
-			idx = n.ParentIndex
-		}
-		return 0, false
-	}
-	if layer.ClipTier() == scene.ClipA8Mask {
-		return layer.ClipAux, true
-	}
-	return 0, false
-}
-
 func (r *Renderer) resolveClipMaskSRV(hasShapeAtlas bool, layer scene.LayerGPU, clips []scene.ClipNodeGPU) (srv uintptr, hasMask uint32) {
 	if hasShapeAtlas {
-		if page, ok := resolveClipMaskPage(layer, clips); ok {
+		if page, ok := gpu.ResolveClipMaskPage(layer, clips); ok {
 			if s := r.store.atlasSRV(scene.AtlasShape, page); s != 0 {
 				return s, 1
 			}
 		}
 	}
 	return r.store.ensureWhiteSRV(), 0
-}
-
-func transformScale(t scene.Transform2D) (sx, sy, rScale float32) {
-	sx = float32(math.Hypot(float64(t[0]), float64(t[1])))
-	sy = float32(math.Hypot(float64(t[2]), float64(t[3])))
-	return sx, sy, min(sx, sy)
 }
 
 func (r *Renderer) encodeBackdropBlur(
@@ -1494,7 +1470,7 @@ func (r *Renderer) encodeBackdropBlur(
 		return false, nil
 	}
 
-	_, _, rScale := transformScale(t)
+	_, _, rScale := gpu.TransformScale(t)
 	radiusPx := max(p.Extra[0]*rScale*scale, 0)
 	levels := 1
 	if radiusPx > 3 {
@@ -1598,7 +1574,7 @@ func (r *Renderer) encodeBackdropBlur(
 	}
 
 	if hasClipMask != *boundHasClipMask {
-		r.fu.Pad0 = hasClipMask
+		r.fu.Flags = hasClipMask
 		if err := r.slabs.frameCB.update(r.dev, unsafe.Pointer(&r.fu), uint32(unsafe.Sizeof(r.fu))); err != nil {
 			return false, err
 		}

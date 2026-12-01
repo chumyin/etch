@@ -1,30 +1,38 @@
 package d3d11
 
-// FrameUniforms holds per-frame viewport and parameter table uniforms (32 B, 16-byte aligned).
+// FrameUniforms holds per-frame viewport and parameter table uniforms (48 B, 16-byte aligned).
 type FrameUniforms struct {
-	ViewportW  float32
-	ViewportH  float32
-	Scale      float32
-	ParamCount uint32
-	ClipCount  uint32
-	BrushCount uint32
-	ImageIsA8  uint32
-	Pad0       uint32
+	ViewportW    float32
+	ViewportH    float32
+	Scale        float32
+	ParamCount   uint32
+	ClipCount    uint32
+	BrushCount   uint32
+	ImageIsA8    uint32
+	Flags        uint32
+	PassOriginX  float32
+	PassOriginY  float32
+	StopCount    uint32
+	Xform3DCount uint32
 }
 
-// BlurUniforms holds per-pass B5 Dual-Kawase blur and backdrop composite uniforms (80 B, 16-byte aligned).
+// BlurUniforms holds per-pass B5 Dual-Kawase blur and backdrop composite uniforms (96 B, 16-byte aligned).
 type BlurUniforms struct {
-	BoundsPx [4]float32
-	RadiiPx  [4]float32
-	Tint     [4]float32
-	TexelX   float32
-	TexelY   float32
-	RadiusPx float32
-	Opacity  float32
-	HasTint  uint32
-	LayerID  uint32
-	Scale    float32
-	Pad2     uint32
+	BoundsPx  [4]float32
+	RadiiPx   [4]float32
+	Tint      [4]float32
+	TexelX    float32
+	TexelY    float32
+	RadiusPx  float32
+	Opacity   float32
+	HasTint   uint32
+	LayerID   uint32
+	Scale     float32
+	ClipCount uint32
+	Aux0      float32
+	Aux1      float32
+	Aux2      float32
+	Flags     uint32
 }
 
 // GUID is a Windows COM interface or class identifier (16 B).

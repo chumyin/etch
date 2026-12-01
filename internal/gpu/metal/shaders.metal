@@ -57,8 +57,12 @@ struct FrameUniforms {
     uint32_t param_count;
     uint32_t clip_count;
     uint32_t brush_count;
-    uint32_t pad0;
-    uint32_t pad1;
+    uint32_t image_is_a8;
+    uint32_t flags;
+    float    pass_origin_x;
+    float    pass_origin_y;
+    uint32_t stop_count;
+    uint32_t xform3d_count;
 };
 
 struct BlurUniforms {
@@ -73,7 +77,14 @@ struct BlurUniforms {
     uint32_t layer_id;
     float    scale;
     uint32_t clip_count;
+    float    aux0;
+    float    aux1;
+    float    aux2;
+    uint32_t flags;
 };
+
+static_assert(sizeof(FrameUniforms) == 48, "FrameUniforms must be 48 bytes");
+static_assert(sizeof(BlurUniforms) == 96, "BlurUniforms must be 96 bytes");
 
 static_assert(sizeof(PrimitiveGPU) == 64, "PrimitiveGPU must be 64 bytes");
 static_assert(sizeof(LayerGPU) == 64, "LayerGPU must be 64 bytes");
@@ -477,7 +488,7 @@ fragment float4 fs_sdf(
     device const LayerGPU &layer = layers[p.layer_id];
     float scale = u.scale;
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, in.position.xy, clipMaskTex, samp, u.pad0) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, in.position.xy, clipMaskTex, samp, u.flags) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -570,7 +581,7 @@ fragment half4 fs_glyph_mask(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.pad0) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.flags) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -600,7 +611,7 @@ fragment half4 fs_glyph_color(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.pad0) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.flags) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -633,7 +644,7 @@ fragment SubpixelOut fs_glyph_subpixel(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.pad0) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.flags) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -666,7 +677,7 @@ fragment half4 fs_image(
     device const LayerGPU &layer = layers[p.layer_id];
     float scale = u.scale;
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, in.position.xy, clipMaskTex, sampLinear, u.pad0) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, in.position.xy, clipMaskTex, sampLinear, u.flags) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -727,7 +738,7 @@ fragment half4 fs_clip_mask(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.pad0) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.flags) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -856,7 +867,7 @@ fragment void fs_stencil_write(
 ) {
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
-    if (eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.pad0) <= 0.0f) {
+    if (eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.flags) <= 0.0f) {
         discard_fragment();
     }
 }

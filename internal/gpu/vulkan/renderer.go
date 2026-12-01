@@ -18,14 +18,18 @@ import (
 )
 
 type frameUniforms struct {
-	viewportW  float32
-	viewportH  float32
-	scale      float32
-	paramCount uint32
-	clipCount  uint32
-	brushCount uint32
-	pad0       uint32
-	pad1       uint32
+	viewportW    float32
+	viewportH    float32
+	scale        float32
+	paramCount   uint32
+	clipCount    uint32
+	brushCount   uint32
+	imageIsA8    uint32
+	flags        uint32
+	passOriginX  float32
+	passOriginY  float32
+	stopCount    uint32
+	xform3DCount uint32
 }
 
 type blurUniforms struct {
@@ -40,6 +44,10 @@ type blurUniforms struct {
 	layerID   uint32
 	scale     float32
 	clipCount uint32
+	aux0      float32
+	aux1      float32
+	aux2      float32
+	flags     uint32
 }
 
 const blurPyramidLevels = 3
@@ -385,15 +393,15 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 	r.residency = tier
 	waited := false
+	var extraReleased uint64
 	if tier == platform.ResidencyTier1A || tier == platform.ResidencyTier1B ||
 		tier == platform.ResidencyHidden || tier == platform.ResidencyLowMemory {
 		if r.hasBlurMips() {
 			r.waitAllInFlightFences()
 			waited = true
-			r.releaseBlurPyramid()
+			extraReleased += r.releaseBlurPyramid()
 		}
 	}
-	var extraReleased uint64
 	if tier == platform.ResidencyTier1B || tier == platform.ResidencyHidden || tier == platform.ResidencyLowMemory {
 		if r.readbackBuf.capBytes > 0 {
 			if !waited {
@@ -529,7 +537,7 @@ func (r *Renderer) bindSlabs(cmd vkCommandBuffer, slotIdx int, layout vkPipeline
 	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 		uintptr(layout), 0, 1, uintptr(unsafe.Pointer(&r.slabs.descSets[slotIdx])), 0, 0)
 	r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(layout),
-		vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, 32, uintptr(unsafe.Pointer(&r.fu)))
+		vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.fu), uintptr(unsafe.Pointer(&r.fu)))
 }
 
 func (r *Renderer) ensureUploadCmd() vkCommandBuffer {
@@ -1017,14 +1025,14 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 
 			pl := r.dev.pipelineLayoutForKind(kind)
 			if !slabsBound {
-				r.fu.pad0 = hasClipMask
+				r.fu.flags = hasClipMask
 				r.bindSlabs(cmd, slotIdx, pl)
 				slabsBound = true
 				boundHasClipMask = hasClipMask
 			} else if hasClipMask != boundHasClipMask {
-				r.fu.pad0 = hasClipMask
+				r.fu.flags = hasClipMask
 				r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
-					vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, 32, uintptr(unsafe.Pointer(&r.fu)))
+					vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.fu), uintptr(unsafe.Pointer(&r.fu)))
 				boundHasClipMask = hasClipMask
 			}
 			if clipDS != 0 && clipDS != boundClipDS {
@@ -1493,39 +1501,15 @@ func blurMipROI(bx0, by0, bx1, by1 float32, fullW, fullH, dstW, dstH, padMip int
 	}
 }
 
-func resolveClipMaskPage(layer scene.LayerGPU, clips []scene.ClipNodeGPU) (page uint16, hasMask bool) {
-	if layer.HasClipChain() {
-		idx := layer.ClipAux
-		for step := 0; step < 8 && idx != scene.ClipNodeNone && int(idx) < len(clips); step++ {
-			n := clips[idx]
-			if scene.ClipTier(n.Tier) == scene.ClipA8Mask {
-				return n.Aux, true
-			}
-			idx = n.ParentIndex
-		}
-		return 0, false
-	}
-	if layer.ClipTier() == scene.ClipA8Mask {
-		return layer.ClipAux, true
-	}
-	return 0, false
-}
-
 func (r *Renderer) resolveClipMaskDS(hasShapeAtlas bool, layer *scene.LayerGPU, clips []scene.ClipNodeGPU) (vkDescriptorSet, uint32) {
 	if hasShapeAtlas {
-		if page, ok := resolveClipMaskPage(*layer, clips); ok {
+		if page, ok := gpu.ResolveClipMaskPage(*layer, clips); ok {
 			if ds := r.store.atlasDescriptor(scene.AtlasShape, atlas.PageID(page)); ds != 0 {
 				return ds, 1
 			}
 		}
 	}
 	return r.store.whiteTex.descSet, 0
-}
-
-func transformScale(t scene.Transform2D) (sx, sy, rScale float32) {
-	sx = float32(math.Hypot(float64(t[0]), float64(t[1])))
-	sy = float32(math.Hypot(float64(t[2]), float64(t[3])))
-	return sx, sy, min(sx, sy)
 }
 
 func (r *Renderer) encodeBackdropBlur(
@@ -1544,7 +1528,7 @@ func (r *Renderer) encodeBackdropBlur(
 	clipDS vkDescriptorSet,
 	hasClipMask uint32,
 ) (reopened bool, err error) {
-	_, _, rScale := transformScale(layer.Transform)
+	_, _, rScale := gpu.TransformScale(layer.Transform)
 	radiusPx := p.Extra[0] * rScale * scale
 	if radiusPx < 0 {
 		radiusPx = 0
@@ -1733,7 +1717,7 @@ func (r *Renderer) encodeBackdropBlur(
 			uintptr(r.dev.plBackdrop), 2, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 	}
 	r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(r.dev.plBackdrop),
-		vkShaderStageFragmentBit, 0, 80, uintptr(unsafe.Pointer(&r.bu)))
+		vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.bu), uintptr(unsafe.Pointer(&r.bu)))
 
 	for _, dr := range r.dirtyRects {
 		area := batchClip.Intersect(dr)
@@ -1788,7 +1772,7 @@ func (r *Renderer) runFullscreenFilter(cmd vkCommandBuffer, dstTex *vkTex, dstW,
 		r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 			uintptr(r.dev.plBlur), 0, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 		r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(r.dev.plBlur),
-			vkShaderStageFragmentBit, 0, 80, uintptr(unsafe.Pointer(&r.bu)))
+			vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.bu), uintptr(unsafe.Pointer(&r.bu)))
 		r.cs.call5NoPtr(r.dev.dp.cmdDraw, cmd, 3, 1, 0, 0)
 	}
 	r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
@@ -1853,10 +1837,13 @@ func (r *Renderer) hasBlurMips() bool {
 	return false
 }
 
-func (r *Renderer) releaseBlurPyramid() {
+func (r *Renderer) releaseBlurPyramid() uint64 {
+	var freed uint64
 	for i := range blurPyramidLevels {
 		ds := r.blurMips[i].descSet
+		freed += r.blurMips[i].byteSize
 		r.dev.destroyTexture(&r.cs, &r.blurMips[i])
 		r.blurMips[i] = vkTex{descSet: ds}
 	}
+	return freed
 }

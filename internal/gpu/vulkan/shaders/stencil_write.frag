@@ -18,7 +18,7 @@ void main() {
     PrimitiveGPU p = prims[v_prim_id];
     LayerGPU layer = layers[prim_layer_id(p)];
     float scale = u.scale;
-    if (eval_layer_clip(layer, scale, v_world_px, u.clip_count, u.pad0) <= 0.0) {
+    if (eval_layer_clip(layer, scale, v_world_px, u.clip_count, u.flags) <= 0.0) {
         discard;
     }
 }

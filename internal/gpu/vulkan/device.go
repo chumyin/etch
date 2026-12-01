@@ -26,7 +26,6 @@ const (
 	psoGlyphColor
 	psoGlyphSubpixel
 	psoImage
-	psoBackdropBlur // unused directly; uses psoBlurDown/Up/Composite
 	psoClipMask
 	psoBlurDown
 	psoBlurUp
@@ -37,7 +36,7 @@ const (
 )
 
 const (
-	psoKindCount = 13
+	psoKindCount = 12
 
 	stencilModeNone      = 0 // no stencil attachment in pass
 	stencilModeDisabled  = 1 // stencil attachment present, stencil test disabled
@@ -101,7 +100,6 @@ type Device struct {
 	setLayoutSSBO    vkDescriptorSetLayout
 	setLayoutSampler vkDescriptorSetLayout
 	plQuad           vkPipelineLayout
-	plTextured       vkPipelineLayout
 	plBlur           vkPipelineLayout
 	plBackdrop       vkPipelineLayout
 
@@ -623,12 +621,12 @@ func (d *Device) initPipelineResources() error {
 	framePCR := vkPushConstantRange{
 		StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit,
 		Offset:     0,
-		Size:       32,
+		Size:       48,
 	}
 	blurPCR := vkPushConstantRange{
 		StageFlags: vkShaderStageFragmentBit,
 		Offset:     0,
-		Size:       80,
+		Size:       96,
 	}
 
 	createPL := func(layouts []vkDescriptorSetLayout, pc *vkPushConstantRange, out *vkPipelineLayout) error {
@@ -646,9 +644,6 @@ func (d *Device) initPipelineResources() error {
 		return d.vkErr("vkCreatePipelineLayout", cs.call4(d.dp.createPipelineLayout, d.dev, uintptr(unsafe.Pointer(&plCI)), 0, uintptr(unsafe.Pointer(out))))
 	}
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler}, &framePCR, &d.plQuad); err != nil {
-		return err
-	}
-	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler}, &framePCR, &d.plTextured); err != nil {
 		return err
 	}
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSampler}, &blurPCR, &d.plBlur); err != nil {
@@ -754,7 +749,6 @@ func (d *Device) Close() {
 		}
 	}
 	destroyPL(&d.plQuad)
-	destroyPL(&d.plTextured)
 	destroyPL(&d.plBlur)
 	destroyPL(&d.plBackdrop)
 
@@ -857,8 +851,6 @@ func fastPSOIndices(kind psoKind, colorFmt uint32, stencilMode uint8) (cfIdx, st
 
 func (d *Device) pipelineLayoutForKind(kind psoKind) vkPipelineLayout {
 	switch kind {
-	case psoGlyphMask, psoGlyphColor, psoGlyphSubpixel, psoImage, psoImageA8, psoClipMask:
-		return d.plTextured
 	case psoBlurDown, psoBlurUp:
 		return d.plBlur
 	case psoBackdropComposite:

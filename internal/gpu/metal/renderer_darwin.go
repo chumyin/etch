@@ -18,14 +18,18 @@ import (
 )
 
 type frameUniforms struct {
-	viewportW  float32
-	viewportH  float32
-	scale      float32
-	paramCount uint32
-	clipCount  uint32
-	brushCount uint32
-	pad0       uint32
-	pad1       uint32
+	viewportW    float32
+	viewportH    float32
+	scale        float32
+	paramCount   uint32
+	clipCount    uint32
+	brushCount   uint32
+	imageIsA8    uint32
+	flags        uint32
+	passOriginX  float32
+	passOriginY  float32
+	stopCount    uint32
+	xform3DCount uint32
 }
 
 type blurUniforms struct {
@@ -40,6 +44,10 @@ type blurUniforms struct {
 	layerID   uint32
 	scale     float32
 	clipCount uint32
+	aux0      float32
+	aux1      float32
+	aux2      float32
+	flags     uint32
 }
 
 const blurPyramidLevels = 3
@@ -785,13 +793,13 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				r.cs.msg0(enc, selEndEncoding)
 				r.curEnc = 0
 				var err error
-				enc, err = r.encodeBackdropBlur(cmd, targetTex, p, batch.LayerID, layer, plan.Params, uint32(len(plan.Clips)), scale, blurClip, compositeROI, clipTex, hasClipMask)
+				enc, err = r.encodeBackdropBlur(cmd, targetTex, p, batch.LayerID, layer, plan.Params, uint32(len(plan.Clips)), scale, blurClip, compositeROI, clipTex, hasClipMask, needStencil)
 				if err != nil {
 					r.abortFrame()
 					return stats, err
 				}
 				r.curEnc = enc
-				encHasStencil = false
+				encHasStencil = needStencil
 				buffersBound = false
 				boundPSO = 0
 				boundTex = 0
@@ -852,7 +860,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		}
 
 		if !buffersBound {
-			r.fu.pad0 = hasClipMask
+			r.fu.flags = hasClipMask
 			r.bindFrameBuffers(enc, slotIdx)
 			buffersBound = true
 			boundClipTex = r.store.whiteTex
@@ -863,7 +871,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			boundClipTex = clipTex
 		}
 		if hasClipMask != boundHasClipMask {
-			r.fu.pad0 = hasClipMask
+			r.fu.flags = hasClipMask
 			r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
 			boundHasClipMask = hasClipMask
 		}
@@ -1162,39 +1170,15 @@ func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
 	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerNearest), 1)
 }
 
-func resolveClipMaskPage(layer scene.LayerGPU, clips []scene.ClipNodeGPU) (page uint16, hasMask bool) {
-	if layer.HasClipChain() {
-		idx := layer.ClipAux
-		for step := 0; step < 8 && idx != scene.ClipNodeNone && int(idx) < len(clips); step++ {
-			n := clips[idx]
-			if scene.ClipTier(n.Tier) == scene.ClipA8Mask {
-				return n.Aux, true
-			}
-			idx = n.ParentIndex
-		}
-		return 0, false
-	}
-	if layer.ClipTier() == scene.ClipA8Mask {
-		return layer.ClipAux, true
-	}
-	return 0, false
-}
-
 func (r *Renderer) resolveClipMaskTex(hasShapeAtlas bool, layer scene.LayerGPU, clips []scene.ClipNodeGPU) (tex id, hasMask uint32) {
 	if hasShapeAtlas {
-		if page, ok := resolveClipMaskPage(layer, clips); ok {
+		if page, ok := gpu.ResolveClipMaskPage(layer, clips); ok {
 			if t := r.store.atlasTexture(scene.AtlasShape, page); t != 0 {
 				return t, 1
 			}
 		}
 	}
 	return r.store.whiteTex, 0
-}
-
-func transformScale(t scene.Transform2D) (sx, sy, rScale float32) {
-	sx = float32(math.Hypot(float64(t[0]), float64(t[1])))
-	sy = float32(math.Hypot(float64(t[2]), float64(t[3])))
-	return sx, sy, min(sx, sy)
 }
 
 func (r *Renderer) blurDamageBounds(p scene.Primitive, layer scene.LayerGPU, scale float32, batchClip image.Rectangle) (blurClip, compositeROI image.Rectangle) {
@@ -1271,8 +1255,9 @@ func (r *Renderer) encodeBackdropBlur(
 	blurClip, compositeROI image.Rectangle,
 	clipTex id,
 	hasClipMask uint32,
+	attachStencil bool,
 ) (id, error) {
-	_, _, rScale := transformScale(layer.Transform)
+	_, _, rScale := gpu.TransformScale(layer.Transform)
 	radiusPx := p.Extra[0] * rScale * scale
 	if radiusPx < 0 {
 		radiusPx = 0
@@ -1295,7 +1280,7 @@ func (r *Renderer) encodeBackdropBlur(
 	if err != nil {
 		return 0, err
 	}
-	compPSO, err := r.pipeline(psoBackdropComposite, false)
+	compPSO, err := r.pipeline(psoBackdropComposite, attachStencil)
 	if err != nil {
 		return 0, err
 	}
@@ -1362,11 +1347,14 @@ func (r *Renderer) encodeBackdropBlur(
 		clipCount: clipCount,
 	}
 
-	enc := r.beginRenderPass(cmd, targetTex, mtlLoadActionLoad, false)
+	enc := r.beginRenderPass(cmd, targetTex, mtlLoadActionLoad, attachStencil)
 	if enc == 0 {
 		return 0, fmt.Errorf("metal: failed to begin backdrop composite encoder")
 	}
 	r.cs.msg1(enc, selSetRenderPipelineState, uintptr(compPSO))
+	if attachStencil {
+		r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
+	}
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.layers[r.curSlot].buf), 0, 1)
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.clips[r.curSlot].buf), 0, 2)
 	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.blurMips[0]), 0)

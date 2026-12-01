@@ -47,8 +47,12 @@ struct FrameUniforms {
     uint  param_count;
     uint  clip_count;
     uint  brush_count;
-    uint  pad0;
-    uint  pad1;
+    uint  image_is_a8;
+    uint  flags;
+    float pass_origin_x;
+    float pass_origin_y;
+    uint  stop_count;
+    uint  xform3d_count;
 };
 
 struct BlurUniforms {
@@ -63,6 +67,10 @@ struct BlurUniforms {
     uint  layer_id;
     float scale;
     uint  clip_count;
+    float aux0;
+    float aux1;
+    float aux2;
+    uint  flags;
 };
 
 const uint PRIM_KIND_GLYPH         = 1u;

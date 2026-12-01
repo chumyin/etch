@@ -49,7 +49,11 @@ cbuffer FrameCB : register(b0) {
     uint  clip_count;
     uint  brush_count;
     uint  image_is_a8;
-    uint  frame_pad0;
+    uint  frame_flags;
+    float pass_origin_x;
+    float pass_origin_y;
+    uint  stop_count;
+    uint  xform3d_count;
 };
 
 cbuffer BlurCB : register(b1) {
@@ -63,7 +67,11 @@ cbuffer BlurCB : register(b1) {
     uint   blur_has_tint;
     uint   blur_layer_id;
     float  blur_scale;
-    uint   blur_pad2;
+    uint   blur_clip_count;
+    float  blur_aux0;
+    float  blur_aux1;
+    float  blur_aux2;
+    uint   blur_flags;
 };
 
 StructuredBuffer<PrimitiveGPU>  prims   : register(t0);
@@ -253,7 +261,7 @@ float eval_layer_clip(LayerGPU layer, float s, float2 world_px) {
                 float cw = node.bounds.z;
                 float ch = node.bounds.w;
                 if (cw <= 0.0 || ch <= 0.0) {
-                    if (ntier == CLIP_A8_MASK && frame_pad0 == 0u) {
+                    if (ntier == CLIP_A8_MASK && frame_flags == 0u) {
                         idx = clip_parent(node);
                         continue;
                     }
@@ -293,7 +301,7 @@ float eval_layer_clip(LayerGPU layer, float s, float2 world_px) {
                         return 0.0;
                     }
                     float mask_cov = 1.0;
-                    if (frame_pad0 != 0u) {
+                    if (frame_flags != 0u) {
                         float2 muv = clamp((local_px - float2(cx, cy)) / float2(cw * eff_s, ch * eff_s), 0.0, 1.0);
                         mask_cov = tex_clip_mask.SampleLevel(samp0, muv, 0.0).r;
                     }
@@ -317,7 +325,7 @@ float eval_layer_clip(LayerGPU layer, float s, float2 world_px) {
     float cw = layer.cb2 * eff_s;
     float ch = layer.cb3 * eff_s;
     if (cw <= 0.0 || ch <= 0.0) {
-        if (tier == CLIP_A8_MASK && frame_pad0 == 0u) {
+        if (tier == CLIP_A8_MASK && frame_flags == 0u) {
             return 1.0;
         }
         return 0.0;
@@ -329,7 +337,7 @@ float eval_layer_clip(LayerGPU layer, float s, float2 world_px) {
         if (rect_cov <= 0.0) {
             return 0.0;
         }
-        if (frame_pad0 == 0u) {
+        if (frame_flags == 0u) {
             return rect_cov;
         }
         float2 muv = clamp((world_px - float2(cx, cy)) / float2(cw, ch), 0.0, 1.0);
