@@ -135,6 +135,15 @@ func PackRGBA8(r, g, b, a uint8) uint32 {
 	return uint32(r) | uint32(g)<<8 | uint32(b)<<16 | uint32(a)<<24
 }
 
+// WithInlineColor configures p to read its base fill color directly from InlineColor
+// (via PrimFlagInlineColor) rather than ParamTable[ParamID].
+func (p Primitive) WithInlineColor(rgba uint32) Primitive {
+	p.Flags |= PrimFlagInlineColor
+	p.ParamID = 0
+	p.InlineColor = rgba
+	return p
+}
+
 // RectPrimitive builds a rounded/bordered rectangle Primitive.
 func RectPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, borderWidth float32, fillParam, borderParam ParamID) Primitive {
 	return Primitive{

@@ -965,6 +965,7 @@ func (s *vkUploadStore) allocStaging(nbytes uint64) (buf vkBuffer, off uint64, p
 	need := aligned + nbytes
 
 	if ring.buf == 0 || ring.capBytes < need {
+		oldCap := ring.capBytes
 		if s.copyCount > 0 && s.copyBuf == ring.buf {
 			s.flushCopyRegions()
 		}
@@ -975,7 +976,7 @@ func (s *vkUploadStore) allocStaging(nbytes uint64) (buf vkBuffer, off uint64, p
 		s.stageOffset = 0
 		aligned = 0
 		need = nbytes
-		targetCap := max(need*2, defaultStagingBytes)
+		targetCap := max(oldCap*2, need*2, defaultStagingBytes)
 		pref := uint32(0)
 		if s.d.unifiedMemory {
 			pref = vkMemoryPropertyDeviceLocalBit

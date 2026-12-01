@@ -29,6 +29,8 @@ const (
 	LayerClipSquircle
 	// LayerBackfaceCull culls 3D-transformed layers whose projected face determinant <= 0.
 	LayerBackfaceCull
+	// LayerExplicitTransform preserves a zero Transform2D (e.g. Scale(0, 0) at (0, 0)) instead of coercing it to identity.
+	LayerExplicitTransform
 )
 
 // BlendMode selects the Porter-Duff / W3C compositing blend mode for an isolated layer pass.
@@ -184,7 +186,7 @@ func (t *LayerTable) Alloc(desc LayerDesc) (LayerID, bool) {
 		// Default zero-initialized LayerDesc to visible=1 opacity only if caller leaves both unset?
 		// Keep explicit float32 Opacity as authored so fade-to-0 works reliably.
 	}
-	if desc.Transform == (Transform2D{}) {
+	if desc.Transform == (Transform2D{}) && desc.Flags&LayerExplicitTransform == 0 {
 		desc.Transform = IdentityTransform()
 	}
 	var id LayerID
@@ -242,7 +244,7 @@ func (t *LayerTable) Set(id LayerID, desc LayerDesc) bool {
 	if desc.Opacity < 0 {
 		desc.Opacity = 0
 	}
-	if desc.Transform == (Transform2D{}) {
+	if desc.Transform == (Transform2D{}) && desc.Flags&LayerExplicitTransform == 0 {
 		desc.Transform = IdentityTransform()
 	}
 	if id == 0 {

@@ -238,3 +238,41 @@ func TestBrushTableMultiStopConicStripesAndCompaction(t *testing.T) {
 		t.Fatalf("unexpected conic brush: %+v", gConic)
 	}
 }
+
+func TestWithInlineColorInternColorAndExplicitZeroTransform(t *testing.T) {
+	rgba := PackRGBA8(10, 20, 30, 255)
+	sh := ShadowPrimitive(0, 1, 2, 3, 4, [4]float32{2, 2, 2, 2}, 4, 0, 9).WithInlineColor(rgba)
+	if sh.Flags&PrimFlagInlineColor == 0 || sh.ParamID != 0 || sh.InlineColor != rgba {
+		t.Fatalf("WithInlineColor mismatch: %+v", sh)
+	}
+
+	pt := NewParamTable()
+	c1 := [4]float32{0.2, 0.4, 0.6, 1}
+	c2 := [4]float32{0.8, 0.1, 0.1, 1}
+	p1, ok := pt.InternColor(c1)
+	p1b, okb := pt.InternColor(c1)
+	p2, ok2 := pt.InternColor(c2)
+	if !ok || !okb || !ok2 || p1 != p1b || p1 == p2 || pt.LiveCount() != 2 {
+		t.Fatalf("InternColor unexpected: p1=%d p1b=%d p2=%d live=%d", p1, p1b, p2, pt.LiveCount())
+	}
+	if !pt.ReleaseColor(p1) || pt.LiveCount() != 2 {
+		t.Fatalf("first ReleaseColor should keep slot live, live=%d", pt.LiveCount())
+	}
+	if !pt.ReleaseColor(p1b) || pt.LiveCount() != 1 {
+		t.Fatalf("second ReleaseColor should free slot, live=%d", pt.LiveCount())
+	}
+	p1c, _ := pt.InternColor(c1)
+	if pt.LiveCount() != 2 || p1c == 0 {
+		t.Fatalf("re-intern failed: p1c=%d live=%d", p1c, pt.LiveCount())
+	}
+
+	lt := NewLayerTable()
+	lidDefault, _ := lt.Alloc(LayerDesc{Flags: LayerVisible})
+	if desc, _ := lt.Get(lidDefault); desc.Transform != IdentityTransform() {
+		t.Fatalf("default zero transform should coerce to identity, got %+v", desc.Transform)
+	}
+	lidZero, _ := lt.Alloc(LayerDesc{Flags: LayerVisible | LayerExplicitTransform, Transform: Transform2D{}})
+	if desc, _ := lt.Get(lidZero); desc.Transform != (Transform2D{}) {
+		t.Fatalf("LayerExplicitTransform should preserve zero transform, got %+v", desc.Transform)
+	}
+}

@@ -31,6 +31,11 @@ type ParamTable struct {
 	dirtyMask  [2]uint64
 	rangesBuf  []ParamRange
 	version    uint64
+
+	internMap  map[[4]float32]ParamID
+	internRefs []uint32
+	internKey  [][4]float32
+	interned   []bool
 }
 
 // NewParamTable creates a ParamTable with reserved sentinel slot 0.
@@ -72,11 +77,72 @@ func (p *ParamTable) Free(id ParamID) bool {
 	if id == 0 || int(id) >= len(p.alive) || !p.alive[id] {
 		return false
 	}
+	if int(id) < len(p.interned) && p.interned[id] {
+		delete(p.internMap, p.internKey[id])
+		p.interned[id] = false
+		p.internRefs[id] = 0
+		p.internKey[id] = [4]float32{}
+	}
 	p.alive[id] = false
 	p.entries[id] = ParamEntry{}
 	p.free = append(p.free, id)
 	p.markDirty(id)
 	return true
+}
+
+// InternColor returns a shared refcounted ParamID holding premul (Alloc'd once per distinct RGBA),
+// avoiding duplicate ParamTable slots across identical static border/accent strokes.
+func (p *ParamTable) InternColor(premul [4]float32) (ParamID, bool) {
+	if p == nil {
+		return 0, false
+	}
+	if p.internMap != nil {
+		if id, ok := p.internMap[premul]; ok && int(id) < len(p.alive) && p.alive[id] {
+			p.internRefs[id]++
+			return id, true
+		}
+	} else {
+		p.internMap = make(map[[4]float32]ParamID, 16)
+	}
+	id, ok := p.Alloc(ParamEntry{Color: premul})
+	if !ok {
+		return 0, false
+	}
+	if int(id) >= len(p.interned) {
+		n := int(id) + 1
+		if len(p.interned) == 0 {
+			n = max(n, len(p.entries))
+		}
+		growRefs := make([]uint32, n)
+		copy(growRefs, p.internRefs)
+		p.internRefs = growRefs
+		growKeys := make([][4]float32, n)
+		copy(growKeys, p.internKey)
+		p.internKey = growKeys
+		growFlags := make([]bool, n)
+		copy(growFlags, p.interned)
+		p.interned = growFlags
+	}
+	p.internMap[premul] = id
+	p.internRefs[id] = 1
+	p.internKey[id] = premul
+	p.interned[id] = true
+	return id, true
+}
+
+// ReleaseColor decrements the intern refcount for id and frees it when the last reference drops.
+func (p *ParamTable) ReleaseColor(id ParamID) bool {
+	if p == nil || id == 0 || int(id) >= len(p.alive) || !p.alive[id] {
+		return false
+	}
+	if int(id) >= len(p.interned) || !p.interned[id] {
+		return p.Free(id)
+	}
+	if p.internRefs[id] > 1 {
+		p.internRefs[id]--
+		return true
+	}
+	return p.Free(id)
 }
 
 // Set replaces both Color and Scalars for id, marking dirty only if changed.
