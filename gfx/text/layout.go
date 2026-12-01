@@ -1129,6 +1129,82 @@ func (s *System) TrimMemory() {
 // modified.
 func (s *System) Layout(p Params) *Layout { return s.LayoutFrom(nil, p) }
 
+// IntrinsicWidths computes p's min-content and max-content widths (in DIPs) in a
+// single shaping pass cached in s for subsequent Layout / LayoutFrom calls.
+func (s *System) IntrinsicWidths(p Params) (minW, maxW float32) {
+	if s == nil || p.Text == "" {
+		return 0, 0
+	}
+	up := unwrappedParams(p)
+	up.MaxLines = 0
+	l := s.Layout(up)
+	if l == nil {
+		return 0, 0
+	}
+	if l.Width > 0 && !math.IsNaN(float64(l.Width)) {
+		maxW = l.Width
+	}
+	if p.NoWrap {
+		return maxW, maxW
+	}
+
+	indent := max(p.Indent, 0)
+	firstSegLine0 := true
+	for li := range l.Lines {
+		line := &l.Lines[li]
+		var wordW float32
+		flushWord := func() {
+			if li == 0 && firstSegLine0 && indent > 0 {
+				wordW += indent
+				firstSegLine0 = false
+			}
+			if wordW > minW {
+				minW = wordW
+			}
+			wordW = 0
+		}
+		for gi := range line.Glyphs {
+			g := &line.Glyphs[gi]
+			adv := g.Advance
+			if math.IsNaN(float64(adv)) || adv < 0 {
+				adv = 0
+			}
+			if g.Object {
+				flushWord()
+				wordW = adv
+				flushWord()
+				continue
+			}
+			var r rune
+			if g.Cluster >= 0 && g.Cluster < len(l.Runes) {
+				r = l.Runes[g.Cluster]
+			}
+			if unicode.IsSpace(r) {
+				flushWord()
+				if li == 0 && firstSegLine0 {
+					firstSegLine0 = false
+				}
+				continue
+			}
+			if StandsAlone(r) && g.Runes <= 1 {
+				flushWord()
+				wordW = adv
+				flushWord()
+				continue
+			}
+			wordW += adv
+		}
+		flushWord()
+	}
+	if minW > maxW {
+		minW = maxW
+	}
+	if minW < 0 || math.IsNaN(float64(minW)) {
+		minW = 0
+	}
+	return minW, maxW
+}
+
 // LayoutFrom lays out p as Layout does, from l, if not nil, a layout of the
 // same text at another width, as a box growing or shrinking lays its text
 // out at each width: where l wraps none of its lines and fits p's width, p
