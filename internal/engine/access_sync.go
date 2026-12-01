@@ -11,6 +11,7 @@ import (
 // When Surface.AccessibilityOn() is false, Flush is a zero-cost no-op.
 type AccessSync struct {
 	desired      map[uint64]platform.AccessNode
+	childCounts  map[uint64]int
 	desiredOrder []uint64 // stable desired emission order
 	orders       map[uint64][]uint64
 	dirtyOrders  map[uint64]bool
@@ -18,6 +19,12 @@ type AccessSync struct {
 	hasFocusSet  bool
 	announces    []string
 	alerts       []string
+
+	upsertsBuf   []platform.AccessNode
+	removesBuf   []uint64
+	ordersBuf    []platform.AccessChildOrder
+	announcesBuf []string
+	alertsBuf    []string
 
 	committed     map[uint64]platform.AccessNode
 	committedTree *platform.AccessTree
@@ -30,6 +37,7 @@ type AccessSync struct {
 func NewAccessSync() *AccessSync {
 	return &AccessSync{
 		desired:     make(map[uint64]platform.AccessNode, 32),
+		childCounts: make(map[uint64]int, 16),
 		orders:      make(map[uint64][]uint64, 8),
 		dirtyOrders: make(map[uint64]bool, 8),
 		committed:   make(map[uint64]platform.AccessNode, 32),
@@ -43,6 +51,7 @@ func (a *AccessSync) Reset() {
 		return
 	}
 	clear(a.desired)
+	clear(a.childCounts)
 	a.desiredOrder = a.desiredOrder[:0]
 	for k := range a.orders {
 		delete(a.orders, k)
@@ -56,11 +65,42 @@ func (a *AccessSync) Upsert(n platform.AccessNode) {
 	if a == nil || n.ID == 0 {
 		return
 	}
-	if _, ok := a.desired[n.ID]; !ok {
+	if prev, ok := a.desired[n.ID]; !ok {
 		a.desiredOrder = append(a.desiredOrder, n.ID)
+		if n.ParentID != 0 {
+			a.childCounts[n.ParentID]++
+		}
+	} else if prev.ParentID != n.ParentID {
+		if prev.ParentID != 0 {
+			if c := a.childCounts[prev.ParentID] - 1; c > 0 {
+				a.childCounts[prev.ParentID] = c
+			} else {
+				delete(a.childCounts, prev.ParentID)
+			}
+		}
+		if n.ParentID != 0 {
+			a.childCounts[n.ParentID]++
+		}
 	}
 	a.desired[n.ID] = n
 	a.dirty = true
+}
+
+func (a *AccessSync) deleteNodeOnly(id uint64, parentID uint64) {
+	delete(a.desired, id)
+	delete(a.orders, id)
+	a.dirtyOrders[id] = true
+	if parentID != 0 {
+		if c := a.childCounts[parentID] - 1; c > 0 {
+			a.childCounts[parentID] = c
+		} else {
+			delete(a.childCounts, parentID)
+		}
+	}
+	if a.focus == id {
+		a.focus = 0
+		a.hasFocusSet = true
+	}
 }
 
 // Remove deletes nodeID (and cascades to any descendants in desired) for incremental removal.
@@ -68,30 +108,26 @@ func (a *AccessSync) Remove(nodeID uint64) {
 	if a == nil || nodeID == 0 {
 		return
 	}
-	if _, ok := a.desired[nodeID]; !ok {
+	n, ok := a.desired[nodeID]
+	if !ok {
 		return
 	}
-	delete(a.desired, nodeID)
-	delete(a.orders, nodeID)
-	a.dirtyOrders[nodeID] = true
-	if a.focus == nodeID {
-		a.focus = 0
-		a.hasFocusSet = true
-	}
-	// Cascade deletion to descendants so desired stays consistent with AccessDelta.Apply.
-	for changed := true; changed; {
-		changed = false
-		for id, n := range a.desired {
-			if n.ParentID != 0 {
-				if _, parentExists := a.desired[n.ParentID]; !parentExists {
-					delete(a.desired, id)
-					delete(a.orders, id)
-					a.dirtyOrders[id] = true
-					if a.focus == id {
-						a.focus = 0
-						a.hasFocusSet = true
+	hadChildren := a.childCounts[nodeID] > 0
+	delete(a.childCounts, nodeID)
+	a.deleteNodeOnly(nodeID, n.ParentID)
+	if hadChildren {
+		// Cascade deletion only when removed nodes actually had children in desired.
+		for changed := true; changed; {
+			changed = false
+			for id, cur := range a.desired {
+				if cur.ParentID != 0 {
+					if _, parentExists := a.desired[cur.ParentID]; !parentExists {
+						if a.childCounts[id] > 0 {
+							changed = true
+						}
+						delete(a.childCounts, id)
+						a.deleteNodeOnly(id, 0)
 					}
-					changed = true
 				}
 			}
 		}
@@ -177,8 +213,18 @@ func (a *AccessSync) Flush(s *Surface) bool {
 	}
 	a.dirty = false
 
-	var delta platform.AccessDelta
-	delta.Reset = a.needReset
+	a.upsertsBuf = a.upsertsBuf[:0]
+	a.removesBuf = a.removesBuf[:0]
+	a.ordersBuf = a.ordersBuf[:0]
+	a.announcesBuf = a.announcesBuf[:0]
+	a.alertsBuf = a.alertsBuf[:0]
+
+	delta := platform.AccessDelta{
+		Reset:   a.needReset,
+		Upserts: a.upsertsBuf,
+		Removes: a.removesBuf,
+		Orders:  a.ordersBuf,
+	}
 	a.needReset = false
 
 	// Removed nodes.
@@ -202,7 +248,7 @@ func (a *AccessSync) Flush(s *Surface) bool {
 		}
 		compacted = append(compacted, id)
 		prev, had := a.committed[id]
-		if !had || !accessNodeEqual(prev, cur) {
+		if !had || !prev.Equal(cur) {
 			delta.Upserts = append(delta.Upserts, cur)
 			a.committed[id] = cur
 		}
@@ -238,56 +284,33 @@ func (a *AccessSync) Flush(s *Surface) bool {
 		a.hasFocusSet = false
 	}
 	if len(a.announces) > 0 {
-		delta.Announcements = append([]string(nil), a.announces...)
+		a.announcesBuf = append(a.announcesBuf, a.announces...)
+		delta.Announcements = a.announcesBuf
+		clear(a.announces)
 		a.announces = a.announces[:0]
 	}
 	if len(a.alerts) > 0 {
-		delta.Alerts = append([]string(nil), a.alerts...)
+		a.alertsBuf = append(a.alertsBuf, a.alerts...)
+		delta.Alerts = a.alertsBuf
+		clear(a.alerts)
 		a.alerts = a.alerts[:0]
 	}
+
+	// Save backing capacities cleanly for next Flush.
+	a.upsertsBuf = delta.Upserts
+	a.removesBuf = delta.Removes
+	a.ordersBuf = delta.Orders
 
 	if len(delta.Upserts) == 0 && len(delta.Removes) == 0 && len(delta.Orders) == 0 &&
 		!delta.SetFocus && len(delta.Announcements) == 0 && len(delta.Alerts) == 0 && !delta.Reset {
 		return false
 	}
 
-	a.committedTree = delta.Apply(a.committedTree)
 	if ds, ok := s.conn.Surface.(platform.DeltaAccessSurface); ok {
 		ds.ApplyAccessibilityDelta(&delta)
 	} else {
+		a.committedTree = delta.Apply(a.committedTree)
 		s.conn.Surface.UpdateAccessibility(a.committedTree)
 	}
 	return true
-}
-
-func accessNodeEqual(a, b platform.AccessNode) bool {
-	return a.ID == b.ID &&
-		a.ParentID == b.ParentID &&
-		a.Parent == b.Parent &&
-		a.Bounds == b.Bounds &&
-		a.Min == b.Min &&
-		a.Max == b.Max &&
-		a.Now == b.Now &&
-		a.Step == b.Step &&
-		a.Label == b.Label &&
-		a.Value == b.Value &&
-		a.Placeholder == b.Placeholder &&
-		a.Description == b.Description &&
-		a.TestID == b.TestID &&
-		a.KeyShortcuts == b.KeyShortcuts &&
-		a.RoleDescription == b.RoleDescription &&
-		a.Role == b.Role &&
-		a.States == b.States &&
-		a.Current == b.Current &&
-		a.AutoComplete == b.AutoComplete &&
-		a.Actions == b.Actions &&
-		a.HasPopup == b.HasPopup &&
-		a.SelStart == b.SelStart &&
-		a.SelEnd == b.SelEnd &&
-		a.Level == b.Level &&
-		a.PosInSet == b.PosInSet &&
-		a.SetSize == b.SetSize &&
-		slices.Equal(a.Controls, b.Controls) &&
-		slices.Equal(a.DescribedBy, b.DescribedBy) &&
-		slices.Equal(a.ErrorMessage, b.ErrorMessage)
 }

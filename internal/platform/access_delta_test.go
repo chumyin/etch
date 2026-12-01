@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -85,5 +86,107 @@ func TestAccessDeltaOrdersAndTestIDActions(t *testing.T) {
 	}
 	if reordered.Nodes[2].TestID != "item-1" || reordered.Nodes[2].Actions&(ActionPress|ActionShowMenu) != (ActionPress|ActionShowMenu) {
 		t.Fatalf("expected TestID and widened AccessActions preserved, got %+v", reordered.Nodes[2])
+	}
+}
+
+type testEmbeddedView struct{ tag int }
+
+func (*testEmbeddedView) Focus()        {}
+func (*testEmbeddedView) TabInto(bool)  {}
+func (*testEmbeddedView) Close()        {}
+
+func TestAccessNodeEqualExhaustive(t *testing.T) {
+	evA := &testEmbeddedView{tag: 1}
+	evB := &testEmbeddedView{tag: 2}
+	base := AccessNode{
+		Bounds:          RectF{X: 1, Y: 2, W: 30, H: 40},
+		Min:             0,
+		Max:             100,
+		Now:             25,
+		Step:            5,
+		ID:              10,
+		ParentID:        1,
+		Parent:          0,
+		Label:           "L",
+		Value:           "V",
+		Placeholder:     "P",
+		Description:     "D",
+		TestID:          "T",
+		KeyShortcuts:    "K",
+		RoleDescription: "RD",
+		Controls:        []uint64{2},
+		DescribedBy:     []uint64{3},
+		ErrorMessage:    []uint64{4},
+		View:            evA,
+		TextRuns:        []AccessTextRun{{Family: "Mono", Start: 0, End: 1, Weight: 700}},
+		LineBoxes:       []AccessLineBox{{Line: 0, Count: 1, Bounds: RectF{W: 10, H: 12}}},
+		SelStart:        1,
+		SelEnd:          2,
+		Level:           1,
+		PosInSet:        1,
+		SetSize:         3,
+		RowCount:        4,
+		ColCount:        5,
+		RowIndex:        2,
+		ColIndex:        3,
+		RowSpan:         1,
+		ColSpan:         1,
+		States:          AccessFocusable,
+		Role:            RoleCell,
+		Current:         CurrentPage,
+		AutoComplete:    AutoCompleteList,
+		Actions:         ActionPress,
+		HasPopup:        PopupMenu,
+	}
+	clone := base
+	clone.Controls = slices.Clone(base.Controls)
+	clone.DescribedBy = slices.Clone(base.DescribedBy)
+	clone.ErrorMessage = slices.Clone(base.ErrorMessage)
+	clone.TextRuns = slices.Clone(base.TextRuns)
+	clone.LineBoxes = slices.Clone(base.LineBoxes)
+	if !base.Equal(clone) {
+		t.Fatal("cloned identical AccessNode should be Equal")
+	}
+
+	// Mutate every exported field via reflect and assert Equal returns false for every single field.
+	rt := reflect.TypeFor[AccessNode]()
+	for i := range rt.NumField() {
+		f := rt.Field(i)
+		m := clone
+		fv := reflect.ValueOf(&m).Elem().Field(i)
+		switch f.Name {
+		case "Bounds":
+			m.Bounds.X = 999
+		case "View":
+			m.View = evB
+		case "Controls":
+			m.Controls = []uint64{99}
+		case "DescribedBy":
+			m.DescribedBy = []uint64{99}
+		case "ErrorMessage":
+			m.ErrorMessage = []uint64{99}
+		case "TextRuns":
+			m.TextRuns = []AccessTextRun{{Family: "Sans", Start: 0, End: 1}}
+		case "LineBoxes":
+			m.LineBoxes = []AccessLineBox{{Line: 9, Count: 2}}
+		default:
+			switch fv.Kind() {
+			case reflect.Float64:
+				fv.SetFloat(fv.Float() + 1)
+			case reflect.Uint64:
+				fv.SetUint(fv.Uint() + 1)
+			case reflect.Uint8, reflect.Uint32:
+				fv.SetUint(fv.Uint() ^ 1)
+			case reflect.Int:
+				fv.SetInt(fv.Int() + 1)
+			case reflect.String:
+				fv.SetString(fv.String() + "!")
+			default:
+				t.Fatalf("unhandled field kind in test for %s: %v", f.Name, fv.Kind())
+			}
+		}
+		if base.Equal(m) {
+			t.Fatalf("AccessNode.Equal failed to detect change in field %s", f.Name)
+		}
 	}
 }

@@ -1,5 +1,7 @@
 package platform
 
+import "slices"
+
 // AccessTree is the content of a surface for assistive technology, such as
 // screen readers: the elements a user can perceive and act on.
 type AccessTree struct {
@@ -364,6 +366,49 @@ type AccessNode struct {
 	// HasPopup is the kind of popup the element opens, as ARIA's
 	// aria-haspopup.
 	HasPopup AccessPopup
+}
+
+// Equal reports whether a and b have identical field and slice contents across
+// all AccessNode fields.
+func (a AccessNode) Equal(b AccessNode) bool {
+	return a.ID == b.ID &&
+		a.ParentID == b.ParentID &&
+		a.Parent == b.Parent &&
+		a.Bounds == b.Bounds &&
+		a.Min == b.Min &&
+		a.Max == b.Max &&
+		a.Now == b.Now &&
+		a.Step == b.Step &&
+		a.Label == b.Label &&
+		a.Value == b.Value &&
+		a.Placeholder == b.Placeholder &&
+		a.Description == b.Description &&
+		a.TestID == b.TestID &&
+		a.KeyShortcuts == b.KeyShortcuts &&
+		a.RoleDescription == b.RoleDescription &&
+		a.View == b.View &&
+		a.Role == b.Role &&
+		a.States == b.States &&
+		a.Current == b.Current &&
+		a.AutoComplete == b.AutoComplete &&
+		a.Actions == b.Actions &&
+		a.HasPopup == b.HasPopup &&
+		a.SelStart == b.SelStart &&
+		a.SelEnd == b.SelEnd &&
+		a.Level == b.Level &&
+		a.PosInSet == b.PosInSet &&
+		a.SetSize == b.SetSize &&
+		a.RowCount == b.RowCount &&
+		a.ColCount == b.ColCount &&
+		a.RowIndex == b.RowIndex &&
+		a.ColIndex == b.ColIndex &&
+		a.RowSpan == b.RowSpan &&
+		a.ColSpan == b.ColSpan &&
+		slices.Equal(a.Controls, b.Controls) &&
+		slices.Equal(a.DescribedBy, b.DescribedBy) &&
+		slices.Equal(a.ErrorMessage, b.ErrorMessage) &&
+		slices.Equal(a.TextRuns, b.TextRuns) &&
+		slices.Equal(a.LineBoxes, b.LineBoxes)
 }
 
 // AccessLineBox is where a line of the Value of a text field shows
