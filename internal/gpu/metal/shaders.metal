@@ -195,18 +195,27 @@ inline float eval_layer_clip(
             ) * scale;
             float cx = node.bounds[0] * scale;
             float cy = node.bounds[1] * scale;
+            float aa_scale = 1.0f / max(0.5f * (length(float2(node.inv_xform[0], node.inv_xform[1])) +
+                                                 length(float2(node.inv_xform[2], node.inv_xform[3]))), 1e-6f);
             bool has_radii = node.radii[0] > 0.0f || node.radii[1] > 0.0f ||
                              node.radii[2] > 0.0f || node.radii[3] > 0.0f;
             if (node.tier == CLIP_ROUNDED_SDF || has_radii) {
                 float2 half_size = float2(cw * 0.5f, ch * 0.5f);
                 float2 center = float2(cx + half_size.x, cy + half_size.y);
                 float4 radii = float4(node.radii[0], node.radii[1], node.radii[2], node.radii[3]) * scale;
-                float d = sd_rounded_box(local_px - center, half_size, radii);
+                float d = sd_rounded_box(local_px - center, half_size, radii) * aa_scale;
                 cov *= clamp(0.5f - d, 0.0f, 1.0f);
-            } else if (node.tier == CLIP_SCISSOR) {
-                float sd = max(max(cx - local_px.x, local_px.x - (cx + cw)),
-                               max(cy - local_px.y, local_px.y - (cy + ch)));
-                cov *= clamp(0.5f - sd, 0.0f, 1.0f);
+            } else if (node.tier == CLIP_SCISSOR || node.tier == CLIP_STENCIL) {
+                if (node.inv_xform[1] == 0.0f && node.inv_xform[2] == 0.0f) {
+                    if (local_px.x < cx || local_px.x > cx + cw || local_px.y < cy || local_px.y > cy + ch) {
+                        return 0.0f;
+                    }
+                } else {
+                    float2 half_size = float2(cw * 0.5f, ch * 0.5f);
+                    float2 center = float2(cx + half_size.x, cy + half_size.y);
+                    float d = sd_rounded_box(local_px - center, half_size, float4(0.0f)) * aa_scale;
+                    cov *= clamp(0.5f - d, 0.0f, 1.0f);
+                }
             }
             if (cov <= 0.0f) {
                 return 0.0f;

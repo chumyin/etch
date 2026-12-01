@@ -614,7 +614,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		stallNS += time.Since(t0).Nanoseconds()
 		if drawable == 0 {
 			r.abortFrame()
-			return stats, fmt.Errorf("metal: CAMetalLayer nextDrawable returned nil")
+			return stats, gpu.ErrFrameSkipped
 		}
 		// Retain autoreleased CAMetalDrawable until waitUntilCompleted after Present.
 		r.cs.msg0(drawable, selRetain)
