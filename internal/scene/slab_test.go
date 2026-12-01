@@ -218,3 +218,64 @@ func TestSlabAutoAtlasPinningAndRepackEpochSafety(t *testing.T) {
 		t.Fatalf("expected all pins released after FreeChunk(c3), got %+v", gp.pins)
 	}
 }
+
+func TestSlabDirtySlotsClearDirty(t *testing.T) {
+	s := NewSlab(nil)
+	q := RectPrimitive(0, 0, 0, 10, 10, [4]float32{}, 0, 1, 0)
+	c1 := s.AllocChunk(0, 0, []Primitive{q})
+	c2 := s.AllocChunk(0, 1, []Primitive{q, q})
+	if !s.slotFor(c1).isDirty() || !s.slotFor(c2).isDirty() {
+		t.Fatal("newly allocated chunks must be dirty")
+	}
+	s.ClearDirty()
+	if s.slotFor(c1).isDirty() || s.slotFor(c2).isDirty() || s.dirtyCount != 0 || s.dirtyAll {
+		t.Fatal("ClearDirty did not clear allocated slots")
+	}
+
+	// Update + Patch + SetChunkLayer on c2 only; c1 stays clean.
+	s.UpdateChunk(c2, []Primitive{q})
+	q.Bounds[0] = 5
+	s.PatchPrimitive(c2, 0, q)
+	s.SetChunkLayer(c2, 1, 2)
+	if s.slotFor(c1).isDirty() || !s.slotFor(c2).isDirty() {
+		t.Fatal("expected only c2 dirty after update/patch/re-layer")
+	}
+	if s.dirtyCount != 1 {
+		t.Fatalf("expected deduplicated dirtyCount 1, got %d", s.dirtyCount)
+	}
+	s.ClearDirty()
+	if s.slotFor(c2).isDirty() || s.dirtyCount != 0 {
+		t.Fatal("ClearDirty did not clear c2")
+	}
+
+	// Overflow past dirtyInline triggers dirtyAll fallback and still clears cleanly.
+	extra := make([]ChunkID, len(s.dirtyInline)+4)
+	for i := range extra {
+		extra[i] = s.AllocChunk(0, int32(i+10), []Primitive{q})
+	}
+	if !s.dirtyAll {
+		t.Fatal("expected dirtyAll after overflowing inline dirty buffer")
+	}
+	s.ClearDirty()
+	if s.dirtyAll || s.dirtyCount != 0 {
+		t.Fatal("ClearDirty did not reset dirtyAll")
+	}
+	for _, id := range extra {
+		if s.slotFor(id).isDirty() {
+			t.Fatal("expected overflowed chunk dirty flag cleared")
+		}
+	}
+
+	// Free c1 (leaving a hole) and Compact: surviving c2 becomes dirty and clears properly.
+	s.FreeChunk(c1)
+	if !s.Compact() {
+		t.Fatal("expected Compact to report relocation")
+	}
+	if !s.slotFor(c2).isDirty() {
+		t.Fatal("expected Compact to dirty relocated c2")
+	}
+	s.ClearDirty()
+	if s.slotFor(c2).isDirty() || s.dirtyAll || s.dirtyCount != 0 {
+		t.Fatal("ClearDirty did not clear post-Compact dirty state")
+	}
+}

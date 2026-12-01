@@ -131,6 +131,9 @@ type Slab struct {
 	prims        []Primitive
 	slots        []chunkSlot
 	freeSlots    []uint32
+	dirtyInline  [16]uint32
+	dirtyCount   uint8
+	dirtyAll     bool
 	freeRanges   []SlabRange
 	dirty        []SlabRange
 	dirtyOut     []SlabRange
@@ -302,7 +305,18 @@ func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, 
 			bounds = lb
 			first = false
 		} else {
-			bounds = unionRectF(bounds, lb)
+			if lb.X < bounds.X {
+				bounds.W = max(bounds.X+bounds.W, lb.X+lb.W) - lb.X
+				bounds.X = lb.X
+			} else if lb.X+lb.W > bounds.X+bounds.W {
+				bounds.W = lb.X + lb.W - bounds.X
+			}
+			if lb.Y < bounds.Y {
+				bounds.H = max(bounds.Y+bounds.H, lb.Y+lb.H) - lb.Y
+				bounds.Y = lb.Y
+			} else if lb.Y+lb.H > bounds.Y+bounds.H {
+				bounds.H = lb.Y + lb.H - bounds.Y
+			}
 		}
 	}
 	return bounds, mask, atlasMask, hasBlur, hasGradient
@@ -397,6 +411,20 @@ func unionRectF(a, b platform.RectF) platform.RectF {
 	return platform.RectF{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}
 }
 
+func (s *Slab) markSlotDirty(idx uint32, sl *chunkSlot) {
+	if !sl.isDirty() {
+		sl.flags |= chunkFlagDirty
+		if !s.dirtyAll {
+			if int(s.dirtyCount) < len(s.dirtyInline) {
+				s.dirtyInline[s.dirtyCount] = idx
+				s.dirtyCount++
+			} else {
+				s.dirtyAll = true
+			}
+		}
+	}
+}
+
 // AllocChunk allocates a new chunk in layer initialized with prims.
 func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkID {
 	var idx uint32
@@ -430,10 +458,11 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 		allocSeq:    s.allocSeq,
 		layer:       layer,
 		zOrder:      zOrder,
-		flags:       packChunkFlags(true, true, hasBlur, hasGradient, false, false),
+		flags:       packChunkFlags(true, false, hasBlur, hasGradient, false, false),
 		localBounds: bounds,
 		paramMask:   mask,
 	}
+	s.markSlotDirty(idx, sl)
 	s.syncChunkAtlasMask(sl, atlasMask)
 	s.liveChunks++
 	s.livePrims += int(count)
@@ -470,6 +499,7 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 	}
 	oldCount := int(sl.count)
 	newCount := len(prims)
+	wasDirty := sl.isDirty()
 	if uint32(newCount) <= sl.cap {
 		if newCount > 0 {
 			copy(s.prims[sl.start:int(sl.start)+newCount], prims)
@@ -500,6 +530,14 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		sl.flags = packChunkFlags(true, true, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
 		s.syncChunkAtlasMask(sl, atlasMask)
 		s.dirty = append(s.dirty, SlabRange{Start: start, Count: uint32(newCount)})
+	}
+	if !wasDirty && !s.dirtyAll {
+		if int(s.dirtyCount) < len(s.dirtyInline) {
+			s.dirtyInline[s.dirtyCount] = id.Index()
+			s.dirtyCount++
+		} else {
+			s.dirtyAll = true
+		}
 	}
 	s.livePrims += newCount - oldCount
 	s.version++
@@ -541,7 +579,7 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 		_, _, atlasMask, _, _ := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
 		s.syncChunkAtlasMask(sl, atlasMask)
 	}
-	sl.flags |= chunkFlagDirty
+	s.markSlotDirty(id.Index(), sl)
 	s.dirty = append(s.dirty, SlabRange{Start: pos, Count: 1})
 	s.version++
 	return true
@@ -581,7 +619,7 @@ func (s *Slab) Compact() bool {
 		}
 		sl.start = writePos
 		sl.cap = newCap
-		sl.flags |= chunkFlagDirty
+		s.markSlotDirty(uint32(idx), sl)
 		writePos += newCap
 	}
 	if int(writePos) < len(s.prims) {
@@ -627,7 +665,7 @@ func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 	}
 	sl.layer = layer
 	sl.zOrder = zOrder
-	sl.flags |= chunkFlagDirty
+	s.markSlotDirty(id.Index(), sl)
 	s.version++
 	s.orderDirty = true
 	s.batchMetaDirty = true
@@ -789,9 +827,19 @@ func (s *Slab) DrainDirtyRanges() []SlabRange {
 
 // ClearDirty resets per-chunk dirty flags after frame damage has been gathered.
 func (s *Slab) ClearDirty() {
-	for i := range s.slots {
-		s.slots[i].flags &^= chunkFlagDirty
+	if s.dirtyAll {
+		for i := range s.slots {
+			s.slots[i].flags &^= chunkFlagDirty
+		}
+		s.dirtyAll = false
+	} else {
+		for _, idx := range s.dirtyInline[:s.dirtyCount] {
+			if int(idx) < len(s.slots) {
+				s.slots[idx].flags &^= chunkFlagDirty
+			}
+		}
 	}
+	s.dirtyCount = 0
 	s.orderDirty = false
 	s.batchMetaDirty = false
 }
