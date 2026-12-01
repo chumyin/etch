@@ -54,6 +54,7 @@ type FramePlan struct {
 	Viewport         image.Rectangle
 	Scale            float32
 	BufferAge        int
+	LayersVersion    uint64
 	Flags            PlanFlags
 	Primitives       []Primitive
 	Layers           []LayerGPU
@@ -97,6 +98,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		rawRects, rawFull := s.damage.DamageForBufferAge(bufferAge)
 		damageRects, damageUnion, fullDamage := s.finalizeDamage(viewport, rawRects, rawFull)
 		s.plan.BufferAge = bufferAge
+		s.plan.LayersVersion = layerVer
 		s.plan.Flags = s.planFlags
 		s.plan.SlabDirty = nil
 		s.plan.ParamDirty = nil
@@ -198,6 +200,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		Viewport:         viewport,
 		Scale:            scale,
 		BufferAge:        bufferAge,
+		LayersVersion:    s.layers.Version(),
 		Flags:            s.planFlags,
 		Primitives:       prims,
 		Layers:           s.resolvedLayers[:nLayers],
@@ -233,6 +236,15 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	s.prevBrushVer = s.brushes.Version()
 	s.prevSlabVer = slabStats.Version
 	s.hasCompiled = true
+	return &s.plan
+}
+
+// LastPlan returns the Scene's latest compiled FramePlan without copying
+// slices or draining dirty spans, or nil before the first Compile call.
+func (s *Scene) LastPlan() *FramePlan {
+	if s == nil || !s.hasCompiled {
+		return nil
+	}
 	return &s.plan
 }
 

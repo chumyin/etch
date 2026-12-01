@@ -294,7 +294,7 @@ func IsAxisAligned(t Transform2D) bool {
 // false when t is singular.
 func InvertTransform(t Transform2D) (Transform2D, bool) {
 	det := float64(t[0])*float64(t[3]) - float64(t[1])*float64(t[2])
-	if math.Abs(det) < 1e-12 {
+	if !(math.Abs(det) >= 1e-12) || math.IsInf(det, 0) {
 		return Transform2D{}, false
 	}
 	invDet := 1.0 / det

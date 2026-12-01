@@ -63,13 +63,8 @@ type Surface struct {
 	bindings   *binding.Table
 	hitIndex   *hit.Index
 	router     *hit.Router
-	lastHit       hit.RouterResult
-	lastPlan      scene.FramePlan
-	planLayers    []scene.LayerGPU
-	planPaintRank []uint16
-	planClips     []scene.ClipNodeGPU
-	overlay    probeOverlay
-	hasPlan    bool
+	lastHit            hit.RouterResult
+	overlay            probeOverlay
 	nowFn              func() time.Duration
 	noResTimer         bool
 	pendingInputNS     time.Duration
@@ -769,10 +764,7 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 		switch ev.Kind {
 		case platform.PointerMove, platform.PointerDown, platform.PointerUp,
 			platform.PointerScroll, platform.PointerLeave, platform.PointerCancel, platform.SurfaceBlur:
-			var planPtr *scene.FramePlan
-			if s.hasPlan {
-				planPtr = &s.lastPlan
-			}
+			planPtr := s.sc.LastPlan()
 			res := s.router.HandleEvent(ev, s.hitIndex, planPtr, s.DIPViewport(), s.bindings, s.motion)
 			s.lastHit = res
 			if res.CursorChanged && s.conn != nil && s.conn.Surface != nil {
@@ -1037,7 +1029,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	motionActive := cbMotionActive || (s.motion != nil && (motActiveCnt > 0 || s.motion.ActiveCount() > 0))
 	s.pacer.SetMotionActive(motionActive)
 
-	overlayChanged := s.overlay.syncBeforeFrame(s, dirty, motionActive)
+	s.overlay.syncBeforeFrame(s, dirty, motionActive)
 
 	if s.visible {
 		if tier, _, changed := s.residency.MarkActive(wallNow); changed {
@@ -1061,14 +1053,13 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		rec.Phases[probe.PhaseGPUPresent] = time.Duration(max(stats.PresentNS, 0))
 	}
 
-	if dirty != 0 || motionActive || overlayChanged || !s.hasPlan {
-		s.refreshLastPlan()
-	}
-	if err == nil && s.conn != nil && s.conn.SyncCompositor != nil && s.hasPlan {
-		layers := s.lastPlan.CompositorLayers
-		if len(layers) > 0 || s.hadCompLayers {
-			s.conn.SyncCompositor(layers)
-			s.hadCompLayers = len(layers) > 0
+	if err == nil && s.conn != nil && s.conn.SyncCompositor != nil {
+		if plan := s.sc.LastPlan(); plan != nil {
+			layers := plan.CompositorLayers
+			if len(layers) > 0 || s.hadCompLayers {
+				s.conn.SyncCompositor(layers)
+				s.hadCompLayers = len(layers) > 0
+			}
 		}
 	}
 
@@ -1142,12 +1133,12 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		rec.ResidencyTier = uint8(s.resTier.Load())
 		if wantGPU {
 			rec.PurgeableBytes = stats.PurgeableBytes
-			if s.hasPlan {
-				for i := range s.lastPlan.Layers {
+			if plan := s.sc.LastPlan(); plan != nil {
+				for i := range plan.Layers {
 					if scene.LayerID(i) == s.overlay.layer {
 						continue
 					}
-					lg := &s.lastPlan.Layers[i]
+					lg := &plan.Layers[i]
 					if !lg.Visible() || lg.Opacity <= 0 {
 						continue
 					}
@@ -1186,54 +1177,6 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 				s.hasLastMemSample = true
 			}
 		}
-	}
-}
-
-func (s *Surface) refreshLastPlan() {
-	snap, ok := s.sc.SnapshotPlan(s.viewport, s.scale)
-	if !ok {
-		return
-	}
-	if n := len(snap.Layers); n > 0 {
-		if cap(s.planLayers) < n {
-			s.planLayers = make([]scene.LayerGPU, n)
-		} else {
-			s.planLayers = s.planLayers[:n]
-		}
-		copy(s.planLayers, snap.Layers)
-		snap.Layers = s.planLayers
-	} else {
-		s.planLayers = s.planLayers[:0]
-		snap.Layers = nil
-	}
-	if n := len(snap.LayerPaintRank); n > 0 {
-		if cap(s.planPaintRank) < n {
-			s.planPaintRank = make([]uint16, n)
-		} else {
-			s.planPaintRank = s.planPaintRank[:n]
-		}
-		copy(s.planPaintRank, snap.LayerPaintRank)
-		snap.LayerPaintRank = s.planPaintRank
-	} else {
-		s.planPaintRank = s.planPaintRank[:0]
-		snap.LayerPaintRank = nil
-	}
-	if n := len(snap.Clips); n > 0 {
-		if cap(s.planClips) < n {
-			s.planClips = make([]scene.ClipNodeGPU, n)
-		} else {
-			s.planClips = s.planClips[:n]
-		}
-		copy(s.planClips, snap.Clips)
-		snap.Clips = s.planClips
-	} else {
-		s.planClips = s.planClips[:0]
-		snap.Clips = nil
-	}
-	s.lastPlan = snap
-	s.hasPlan = true
-	if s.hitIndex != nil && s.hitIndex.Len() > 0 {
-		s.hitIndex.Prepare(&s.lastPlan, s.DIPViewport())
 	}
 }
 

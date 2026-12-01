@@ -665,6 +665,54 @@ func TestHitIndexO1FindUpdateBoundsAndRegion(t *testing.T) {
 	}
 }
 
+func TestHitIndexLazyPerLayerTransformInvalidation(t *testing.T) {
+	sc := scene.NewScene(nil)
+	layer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Flags:     scene.LayerVisible,
+		Opacity:   1,
+		Transform: scene.TranslateTransform(10, 20),
+	})
+	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+	vp := platform.RectF{X: 0, Y: 0, W: 400, H: 400}
+
+	idx := NewIndex()
+	for i := range 50 {
+		idx.Add(Region{
+			NodeID: uint64(i + 1),
+			Layer:  layer,
+			Bounds: platform.RectF{X: float64(i * 5), Y: 0, W: 20, H: 20},
+			Flags:  FlagHoverable | FlagOpaque,
+		})
+	}
+	// Do NOT call Prepare manually: HitTest lazily prepares on first query.
+	if r, ok := idx.HitTest(plan, vp, 15, 25); !ok || r.NodeID == 0 {
+		t.Fatalf("expected lazy Prepare hit at (15,25), got %+v ok=%v", r, ok)
+	}
+
+	// Translate layer without calling idx.Prepare: HitTest notices plan.LayersVersion change!
+	sc.Layers().SetTransform(layer, scene.TranslateTransform(200, 150))
+	plan2 := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+	if _, ok := idx.HitTest(plan2, vp, 15, 25); ok {
+		t.Fatal("expected old world pos (15,25) to miss after layer transform")
+	}
+	if r, ok := idx.HitTest(plan2, vp, 205, 155); !ok || r.NodeID == 0 {
+		t.Fatalf("expected new world pos (205,155) to hit lazily, got %+v ok=%v", r, ok)
+	}
+
+	// Steady HitTest/HitTestAll after warm-up stays strictly 0 allocs/op.
+	var buf [8]Region
+	allocs := testing.AllocsPerRun(50, func() {
+		hits := idx.HitTestAll(buf[:0], plan2, vp, 205, 155)
+		if len(hits) == 0 {
+			t.Fatal("unexpected empty hit slice")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op after lazy per-layer Prepare, got %v", allocs)
+	}
+}
+
 func BenchmarkHitSweep100Regions(b *testing.B) {
 	sc := scene.NewScene(nil)
 	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
