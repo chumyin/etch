@@ -481,22 +481,52 @@ func (v *View) measureIntrinsic(id NodeID, availW, availH float32) (w, h float32
 	return w, h
 }
 
+func (v *View) effectiveDir(id NodeID) Dir {
+	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+		if d := v.nodes[cur].dir(); d != DirAuto {
+			return d
+		}
+	}
+	if v.surf != nil && v.surf.Env().RightToLeft {
+		return DirRTL
+	}
+	return DirLTR
+}
+
+func (v *View) textParamsFor(id NodeID, ct *coldText, maxW float32) text.Params {
+	return text.Params{
+		Text:           ct.str,
+		Style:          ct.style,
+		Width:          maxW,
+		MaxLines:       ct.opts.MaxLines,
+		Ellipsis:       ct.opts.Ellipsis,
+		TruncateMiddle: ct.opts.Truncate == TruncateMiddle,
+		TruncateStart:  ct.opts.Truncate == TruncateStart,
+		NoWrap:         ct.opts.NoWrap,
+		NoBreakWords:   ct.opts.NoBreakWords,
+		Align:          ct.opts.Align,
+		Justify:        ct.opts.Justify,
+		Balance:        ct.opts.Balance,
+		Pretty:         ct.opts.Pretty,
+		Indent:         ct.opts.Indent,
+		RTL:            v.effectiveDir(id) == DirRTL,
+		Spans:          ct.opts.Spans,
+	}
+}
+
 func (v *View) measureTextNode(id NodeID, maxW float32) (w, h float32) {
 	n := &v.nodes[id]
 	if n.coldText == 0 {
 		return 0, 0
 	}
 	ct := &v.coldTexts[n.coldText]
+	params := v.textParamsFor(id, ct, maxW)
 	if ct.block == nil {
 		if v.surf == nil {
 			return 0, 0
 		}
 		ct.block = engine.NewTextBlock(v.surf, engine.TextBlockSpec{
-			Params: text.Params{
-				Text:  ct.str,
-				Style: ct.style,
-				Width: maxW,
-			},
+			Params:     params,
 			InlineRGBA: ct.color.PackRGBA8(),
 			JoinedRuns: true,
 		})
@@ -504,13 +534,9 @@ func (v *View) measureTextNode(id NodeID, maxW float32) (w, h float32) {
 		ct.dirty = true
 	} else {
 		p := ct.block.Layout()
-		if p == nil || ct.dirty || ct.lastMaxW != maxW {
+		if p == nil || ct.dirty || ct.lastMaxW != maxW || p.Params != params {
 			ct.lastMaxW = maxW
-			ct.block.SetParams(text.Params{
-				Text:  ct.str,
-				Style: ct.style,
-				Width: maxW,
-			})
+			ct.block.SetParams(params)
 		}
 	}
 	l := ct.block.Layout()

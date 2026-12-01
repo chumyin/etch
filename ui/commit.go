@@ -5,7 +5,6 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/motion"
@@ -257,12 +256,49 @@ func (v *View) minBgZForContainer(n *hotNode) int32 {
 	return bgZ
 }
 
+const hiddenMemoZ = int32(-1 << 30)
+
+func (n *hotNode) isVisible() bool {
+	return !n.isHidden() && !n.isCollapsed()
+}
+
+func (v *View) hideSubtreeResources(id NodeID) {
+	n := &v.nodes[id]
+	if n.dirty == 0 && n.chunk == 0 && n.layer == 0 && n.coldLayer == 0 && n.coldText == 0 {
+		if memo, ok := v.chunkMemos[id]; ok && memo.zOrder == hiddenMemoZ {
+			return
+		}
+	}
+	sc := v.surf.Scene()
+	if n.chunk != 0 {
+		sc.FreeChunk(n.chunk)
+		n.chunk = 0
+	}
+	v.cleanupUnlayered(id)
+	if n.coldText != 0 {
+		ct := &v.coldTexts[n.coldText]
+		if ct.block != nil {
+			ct.block.Free()
+			ct.block = nil
+		}
+	}
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		v.hideSubtreeResources(ch)
+	}
+	n.dirty = 0
+	v.chunkMemos[id] = chunkCommitMemo{zOrder: hiddenMemoZ}
+}
+
 // commitSubtree walks a container/scope subtree, updating layers, static sibling
 // ChunkID packing runs, and TextBlocks with zero allocations on steady updates.
 func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float32) {
 	n := &v.nodes[id]
+	if !n.isVisible() {
+		v.hideSubtreeResources(id)
+		return
+	}
 	if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
-		if memo, ok := v.chunkMemos[id]; ok && memo.count == 0 && memo.layer == parentLayer && memo.ox == ox && memo.oy == oy {
+		if memo, ok := v.chunkMemos[id]; ok && memo.count == 0 && memo.zOrder != hiddenMemoZ && memo.layer == parentLayer && memo.ox == ox && memo.oy == oy {
 			return
 		}
 	}
@@ -355,7 +391,7 @@ func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chun
 			return 0, false
 		}
 		cn := &v.nodes[cur]
-		if v.nodeNeedsLayer(cn) || cn.kind == nodeText || cn.firstChild != 0 ||
+		if !cn.isVisible() || v.nodeNeedsLayer(cn) || cn.kind == nodeText || cn.firstChild != 0 ||
 			cn.scope != runScope || cn.zOrder != memo.zOrder ||
 			cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 {
 			return 0, false
@@ -374,7 +410,7 @@ func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chun
 	}
 	if cur != 0 {
 		nx := &v.nodes[cur]
-		if !v.nodeNeedsLayer(nx) && nx.kind != nodeText && nx.firstChild == 0 &&
+		if nx.isVisible() && !v.nodeNeedsLayer(nx) && nx.kind != nodeText && nx.firstChild == 0 &&
 			nx.scope == runScope && nx.zOrder == memo.zOrder {
 			return 0, false
 		}
@@ -416,6 +452,12 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 
 	for ch := v.nodes[parent].firstChild; ch != 0; {
 		cn := &v.nodes[ch]
+		if !cn.isVisible() {
+			flushRun()
+			v.hideSubtreeResources(ch)
+			ch = v.nodes[ch].nextSibling
+			continue
+		}
 		chNeedsLayer := v.nodeNeedsLayer(cn)
 		if !chNeedsLayer && cn.kind != nodeText && cn.firstChild == 0 {
 			if runHead == 0 && cn.chunk != 0 && cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 {
@@ -448,7 +490,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 			flushRun()
 			if !chNeedsLayer && cn.kind != nodeText && cn.firstChild != 0 {
 				if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
-					if memo, ok := v.chunkMemos[ch]; ok && memo.count == 0 && memo.layer == effLayer && memo.ox == ox && memo.oy == oy {
+					if memo, ok := v.chunkMemos[ch]; ok && memo.count == 0 && memo.zOrder != hiddenMemoZ && memo.layer == effLayer && memo.ox == ox && memo.oy == oy {
 						ch = cn.nextSibling
 						continue
 					}
@@ -1305,6 +1347,7 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32) {
 		maxW = n.rect[2]
 	}
 	if ct.block == nil {
+		params := v.textParamsFor(id, ct, maxW)
 		spec := engine.TextBlockSpec{
 			Layer:      layer,
 			ZOrder:     n.zOrder,
@@ -1312,11 +1355,7 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32) {
 			OriginY:    oy,
 			FgParam:    fgParam,
 			InlineRGBA: fgLit,
-			Params: text.Params{
-				Text:  ct.str,
-				Style: ct.style,
-				Width: maxW,
-			},
+			Params:     params,
 			JoinedRuns: true,
 		}
 		if fgParam != 0 {
@@ -1338,13 +1377,10 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32) {
 		}
 		ct.lastFgParam = fgParam
 		ct.lastInlineRGBA = fgLit
-		if ct.dirty || ct.block.Layout() == nil || ct.lastMaxW != maxW {
+		params := v.textParamsFor(id, ct, maxW)
+		if ct.dirty || ct.block.Layout() == nil || ct.lastMaxW != maxW || ct.block.Layout().Params != params {
 			ct.lastMaxW = maxW
-			ct.block.SetParams(text.Params{
-				Text:  ct.str,
-				Style: ct.style,
-				Width: maxW,
-			})
+			ct.block.SetParams(params)
 			ct.dirty = false
 		}
 	}

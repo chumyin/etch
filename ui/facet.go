@@ -1,6 +1,9 @@
 package ui
 
-import "github.com/ekesti/etch/gfx/scene"
+import (
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/text"
+)
 
 // SizeKind selects how an axis dimension is resolved during layout.
 type SizeKind uint8
@@ -63,7 +66,16 @@ func PadXY(x, y float32) Edge { return Edge{Top: y, Right: x, Bottom: y, Left: x
 // PadTRBL returns explicit top, right, bottom, left insets.
 func PadTRBL(t, r, b, l float32) Edge { return Edge{Top: t, Right: r, Bottom: b, Left: l} }
 
-// Align selects main/cross alignment within containers.
+// InsetAll returns uniform insets on all four sides.
+func InsetAll(dp float32) Edge { return PadAll(dp) }
+
+// InsetXY returns symmetric horizontal and vertical insets.
+func InsetXY(x, y float32) Edge { return PadXY(x, y) }
+
+// InsetTRBL returns explicit top, right, bottom, left insets.
+func InsetTRBL(t, r, b, l float32) Edge { return PadTRBL(t, r, b, l) }
+
+// Align selects main/cross alignment or distribution within containers.
 type Align uint8
 
 const (
@@ -72,7 +84,53 @@ const (
 	AlignEnd
 	AlignStretch
 	AlignBaseline
+	AlignSpaceBetween
+	AlignSpaceAround
+	AlignSpaceEvenly
 )
+
+// Visibility controls whether a node occupies layout space and/or commits paint.
+type Visibility uint8
+
+const (
+	VisibilityVisible Visibility = iota
+	VisibilityHidden
+	VisibilityCollapsed
+)
+
+// Dir selects logical inline layout direction for containers and text.
+type Dir uint8
+
+const (
+	DirAuto Dir = iota
+	DirLTR
+	DirRTL
+)
+
+// TruncateMode selects how MaxLines truncation places the ellipsis.
+type TruncateMode uint8
+
+const (
+	TruncateNone TruncateMode = iota
+	TruncateEnd
+	TruncateMiddle
+	TruncateStart
+)
+
+// TextOpts configures wrapping, alignment, truncation, and span styling on Text/TextState.
+type TextOpts struct {
+	MaxLines     int
+	Ellipsis     string
+	Truncate     TruncateMode
+	NoWrap       bool
+	NoBreakWords bool
+	Align        text.Align
+	Justify      bool
+	Balance      bool
+	Pretty       bool
+	Indent       float32
+	Spans        string
+}
 
 // ClipMode selects how a layered node clips descendants.
 type ClipMode uint8
@@ -147,36 +205,67 @@ const (
 	styleBlur
 	styleClip
 	styleIsolate
+	styleMinW
+	styleMinH
+	styleMaxW
+	styleMaxH
+	styleAspect
+	styleShrink
+	styleJustify
+	styleAlignSelf
+	styleAlignContent
+	styleVisibility
+	styleDir
 )
 
 // Style is a reusable value bundle of node visual and layout properties applied
 // via Handle.Apply with zero heap allocations. Build fluently from ui.Style{}.
 type Style struct {
-	mask       uint32
-	w, h       Size
-	pad        Edge
-	gapX, gapY float32
-	mainAlign  Align
-	crossAlign Align
-	bg, fg     Color
-	opacity    Float
-	radii      [4]float32
-	squircle   bool
-	border     Border
-	shadow     Shadow
-	blur       Blur
-	clip       ClipMode
-	blend      scene.BlendMode
+	mask         uint32
+	w, h         Size
+	minW, minH   Size
+	maxW, maxH   Size
+	aspect       float32
+	shrink       float32
+	pad          Edge
+	gapX, gapY   float32
+	mainAlign    Align
+	crossAlign   Align
+	justify      Align
+	alignSelf    Align
+	alignContent Align
+	vis          Visibility
+	dir          Dir
+	bg, fg       Color
+	opacity      Float
+	radii        [4]float32
+	squircle     bool
+	border       Border
+	shadow       Shadow
+	blur         Blur
+	clip         ClipMode
+	blend        scene.BlendMode
 }
 
-func (s Style) W(w Size) Style          { s.mask |= styleW; s.w = w; return s }
-func (s Style) H(h Size) Style          { s.mask |= styleH; s.h = h; return s }
-func (s Style) Size(w, h Size) Style    { s.mask |= styleW | styleH; s.w, s.h = w, h; return s }
-func (s Style) Pad(e Edge) Style        { s.mask |= stylePad; s.pad = e; return s }
-func (s Style) PadAll(dp float32) Style { return s.Pad(PadAll(dp)) }
-func (s Style) PadXY(x, y float32) Style {
-	return s.Pad(PadXY(x, y))
-}
+func (s Style) W(w Size) Style                 { s.mask |= styleW; s.w = w; return s }
+func (s Style) H(h Size) Style                 { s.mask |= styleH; s.h = h; return s }
+func (s Style) Size(w, h Size) Style           { s.mask |= styleW | styleH; s.w, s.h = w, h; return s }
+func (s Style) MinW(w Size) Style              { s.mask |= styleMinW; s.minW = w; return s }
+func (s Style) MinH(h Size) Style              { s.mask |= styleMinH; s.minH = h; return s }
+func (s Style) MinSize(w, h Size) Style        { s.mask |= styleMinW | styleMinH; s.minW, s.minH = w, h; return s }
+func (s Style) MaxW(w Size) Style              { s.mask |= styleMaxW; s.maxW = w; return s }
+func (s Style) MaxH(h Size) Style              { s.mask |= styleMaxH; s.maxH = h; return s }
+func (s Style) MaxSize(w, h Size) Style        { s.mask |= styleMaxW | styleMaxH; s.maxW, s.maxH = w, h; return s }
+func (s Style) Aspect(ratio float32) Style     { s.mask |= styleAspect; s.aspect = ratio; return s }
+func (s Style) Shrink(weight float32) Style    { s.mask |= styleShrink; s.shrink = weight; return s }
+func (s Style) Pad(e Edge) Style               { s.mask |= stylePad; s.pad = e; return s }
+func (s Style) PadAll(dp float32) Style        { return s.Pad(PadAll(dp)) }
+func (s Style) PadXY(x, y float32) Style       { return s.Pad(PadXY(x, y)) }
+func (s Style) Justify(a Align) Style          { s.mask |= styleJustify; s.justify = a; return s }
+func (s Style) AlignSelf(a Align) Style        { s.mask |= styleAlignSelf; s.alignSelf = a; return s }
+func (s Style) AlignContent(a Align) Style     { s.mask |= styleAlignContent; s.alignContent = a; return s }
+func (s Style) Visibility(v Visibility) Style  { s.mask |= styleVisibility; s.vis = v; return s }
+func (s Style) Dir(d Dir) Style                { s.mask |= styleDir; s.dir = d; return s }
 func (s Style) Gap(dp float32) Style {
 	s.mask |= styleGap
 	s.gapX, s.gapY = dp, dp
@@ -261,6 +350,39 @@ func (s Style) Merge(over Style) Style {
 	}
 	if m&styleIsolate != 0 {
 		s.blend = over.blend
+	}
+	if m&styleMinW != 0 {
+		s.minW = over.minW
+	}
+	if m&styleMinH != 0 {
+		s.minH = over.minH
+	}
+	if m&styleMaxW != 0 {
+		s.maxW = over.maxW
+	}
+	if m&styleMaxH != 0 {
+		s.maxH = over.maxH
+	}
+	if m&styleAspect != 0 {
+		s.aspect = over.aspect
+	}
+	if m&styleShrink != 0 {
+		s.shrink = over.shrink
+	}
+	if m&styleJustify != 0 {
+		s.justify = over.justify
+	}
+	if m&styleAlignSelf != 0 {
+		s.alignSelf = over.alignSelf
+	}
+	if m&styleAlignContent != 0 {
+		s.alignContent = over.alignContent
+	}
+	if m&styleVisibility != 0 {
+		s.vis = over.vis
+	}
+	if m&styleDir != 0 {
+		s.dir = over.dir
 	}
 	s.mask |= m
 	return s

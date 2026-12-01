@@ -139,6 +139,39 @@ func (h Handle) Apply(s Style) Handle {
 	if m&styleAlign != 0 {
 		h = h.Align(s.mainAlign, s.crossAlign)
 	}
+	if m&styleMinW != 0 {
+		h = h.MinW(s.minW)
+	}
+	if m&styleMinH != 0 {
+		h = h.MinH(s.minH)
+	}
+	if m&styleMaxW != 0 {
+		h = h.MaxW(s.maxW)
+	}
+	if m&styleMaxH != 0 {
+		h = h.MaxH(s.maxH)
+	}
+	if m&styleAspect != 0 {
+		h = h.Aspect(s.aspect)
+	}
+	if m&styleShrink != 0 {
+		h = h.Shrink(s.shrink)
+	}
+	if m&styleJustify != 0 {
+		h = h.Justify(s.justify)
+	}
+	if m&styleAlignSelf != 0 {
+		h = h.AlignSelf(s.alignSelf)
+	}
+	if m&styleAlignContent != 0 {
+		h = h.AlignContent(s.alignContent)
+	}
+	if m&styleVisibility != 0 {
+		h = h.Visibility(s.vis)
+	}
+	if m&styleDir != 0 {
+		h = h.Dir(s.dir)
+	}
 	if m&styleBg != 0 {
 		h = h.Bg(s.bg)
 	}
@@ -231,6 +264,208 @@ func (h Handle) RowColGap(rowGap, colGap float32) Handle {
 func (h Handle) Align(main, cross Align) Handle {
 	if h.id != 0 {
 		h.c.v.nodes[h.id].setAlign(main, cross)
+	}
+	return h
+}
+
+func (h Handle) MinSize(w, hSize Size) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex.minW, ex.minH = w, hSize
+	}
+	return h
+}
+
+func (h Handle) MinW(w Size) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).minW = w
+	}
+	return h
+}
+
+func (h Handle) MinH(hSize Size) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).minH = hSize
+	}
+	return h
+}
+
+func (h Handle) MaxSize(w, hSize Size) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex.maxW, ex.maxH = w, hSize
+	}
+	return h
+}
+
+func (h Handle) MaxW(w Size) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).maxW = w
+	}
+	return h
+}
+
+func (h Handle) MaxH(hSize Size) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).maxH = hSize
+	}
+	return h
+}
+
+func (h Handle) Aspect(ratio float32) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).aspect = ratio
+	}
+	return h
+}
+
+func (h Handle) Shrink(weight float32) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex.shrink = max(weight, 0)
+		ex.flags |= extraFlagShrink
+	}
+	return h
+}
+
+func (h Handle) Justify(main Align) Handle {
+	if h.id != 0 {
+		n := &h.c.v.nodes[h.id]
+		n.setAlign(main, n.crossAlign())
+	}
+	return h
+}
+
+func (h Handle) AlignSelf(a Align) Handle {
+	if h.id != 0 {
+		h.c.v.nodes[h.id].setAlignSelf(a)
+	}
+	return h
+}
+
+func (h Handle) AlignContent(a Align) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).alignContent = a
+	}
+	return h
+}
+
+func (h Handle) Visibility(vis Visibility) Handle {
+	if h.id != 0 {
+		n := &h.c.v.nodes[h.id]
+		n.flags &^= nodeFlagHidden | nodeFlagCollapsed
+		switch vis {
+		case VisibilityHidden:
+			n.flags |= nodeFlagHidden
+		case VisibilityCollapsed:
+			n.flags |= nodeFlagCollapsed
+		}
+	}
+	return h
+}
+
+func (h Handle) Hidden() Handle    { return h.Visibility(VisibilityHidden) }
+func (h Handle) Collapsed() Handle { return h.Visibility(VisibilityCollapsed) }
+
+func (h Handle) Dir(d Dir) Handle {
+	if h.id != 0 {
+		h.c.v.nodes[h.id].setDir(d)
+	}
+	return h
+}
+
+func (h Handle) RelayoutBoundary() Handle {
+	if h.id != 0 {
+		h.c.v.nodes[h.id].flags |= nodeFlagRelayoutBound
+	}
+	return h
+}
+
+func (h Handle) TextOpts(o TextOpts) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		if n.kind == nodeText {
+			ct := v.allocColdText(n)
+			if ct.opts != o {
+				ct.opts = o
+				ct.dirty = true
+				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+			}
+		}
+	}
+	return h
+}
+
+func (h Handle) MaxLines(n int) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		nd := &v.nodes[h.id]
+		if nd.kind == nodeText {
+			ct := v.allocColdText(nd)
+			if ct.opts.MaxLines != n {
+				ct.opts.MaxLines = n
+				ct.dirty = true
+				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+			}
+		}
+	}
+	return h
+}
+
+func (h Handle) Truncate(mode TruncateMode) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		nd := &v.nodes[h.id]
+		if nd.kind == nodeText {
+			ct := v.allocColdText(nd)
+			if ct.opts.Truncate != mode {
+				ct.opts.Truncate = mode
+				ct.dirty = true
+				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+			}
+		}
+	}
+	return h
+}
+
+func (h Handle) NoWrap(on bool) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		nd := &v.nodes[h.id]
+		if nd.kind == nodeText {
+			ct := v.allocColdText(nd)
+			if ct.opts.NoWrap != on {
+				ct.opts.NoWrap = on
+				ct.dirty = true
+				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+			}
+		}
+	}
+	return h
+}
+
+func (h Handle) TextAlign(a text.Align) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		nd := &v.nodes[h.id]
+		if nd.kind == nodeText {
+			ct := v.allocColdText(nd)
+			if ct.opts.Align != a {
+				ct.opts.Align = a
+				ct.dirty = true
+				v.markNodeDirty(h.id, nodeDirtyCommit)
+			}
+		}
 	}
 	return h
 }

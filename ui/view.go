@@ -40,6 +40,8 @@ type View struct {
 	liveScopes  int
 	coldLayouts      []coldLayout
 	freeLayouts      []uint32
+	coldLayoutExtras []coldLayoutExtra
+	freeLayoutExtras []uint32
 	coldPaints       []coldPaint
 	freePaints       []uint32
 	coldBorders      []coldBorder
@@ -70,13 +72,17 @@ type View struct {
 
 	primBuf []scene.Primitive
 
-	scopeDrainBuf    []uint32
-	scopeRunBuf      []ScopeID
-	rebuiltScopes    []ScopeID
-	lastLayoutW      float32
-	lastLayoutH      float32
-	scopeLocalDirty  bool
-	fullLayoutNeeded bool
+	scopeDrainBuf      []uint32
+	scopeRunBuf        []ScopeID
+	rebuiltScopes      []ScopeID
+	dirtyBoundaries    []NodeID
+	layoutChildScratch []layoutChildItem
+	layoutLineScratch  []wrapLineItem
+	layoutGen          uint32
+	lastLayoutW        float32
+	lastLayoutH        float32
+	scopeLocalDirty    bool
+	fullLayoutNeeded   bool
 
 	// Goroutine-safe coalesced leaf queues drained on the main thread in OnLayout / OnCommit.
 	pendingMu        sync.Mutex
@@ -89,6 +95,29 @@ type View struct {
 	pendingTxtSlots  []uint64
 	pendingTxtQueued []bool
 	txtDrainBuf      []uint64
+}
+
+type layoutChildItem struct {
+	id       NodeID
+	baseline float32
+	mainMin  float32
+	mainMax  float32
+	mainSize float32
+	crossMin float32
+	crossMax float32
+	crossSz  float32
+	flexW    float32
+	shrinkW  float32
+	x, y     float32
+	frozen   bool
+}
+
+type wrapLineItem struct {
+	start     int
+	end       int
+	mainUsed  float32
+	crossSize float32
+	maxBase   float32
 }
 
 type chunkCommitMemo struct {
@@ -140,6 +169,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		nodes:         make([]hotNode, 1, 64),
 		scopes:        make([]scopeSlot, 2, 16),
 		coldLayouts:      make([]coldLayout, 1, 16),
+		coldLayoutExtras: make([]coldLayoutExtra, 1, 8),
 		coldPaints:       make([]coldPaint, 1, 16),
 		coldBorders:      make([]coldBorder, 1, 8),
 		coldShadows:      make([]coldShadow, 1, 8),

@@ -43,6 +43,9 @@ const (
 	nodeFlagHasBg
 	nodeFlagHidden
 	nodeFlagExplicitKey
+	nodeFlagCollapsed
+	nodeFlagFloat
+	nodeFlagRelayoutBound
 )
 
 const (
@@ -51,6 +54,16 @@ const (
 	nodeDirtyCommit
 	nodeDirtySubtreeLayout
 	nodeDirtySubtreeCommit
+	nodeDirtyBoundary
+)
+
+const (
+	layoutFlagAlignSelfMask uint8 = 0x07
+	layoutFlagDirShift            = 3
+	layoutFlagDirMask       uint8 = 0x18
+	layoutFlagCustom        uint8 = 1 << 5
+	layoutFlagOnLayout      uint8 = 1 << 6
+	layoutFlagScroll        uint8 = 1 << 7
 )
 
 // hotNode is the pointer-free hot per-node record kept in one contiguous arena
@@ -78,7 +91,7 @@ type hotNode struct {
 	dirty       uint8         // 1 B
 	sizeKinds   uint8         // 1 B: low 4 bits W Kind, high 4 bits H Kind
 	align       uint8         // 1 B: low 4 bits Main, high 4 bits Cross
-	_           byte          // 1 B -> 96 B exact
+	layoutFlags uint8         // 1 B: bits 0..2 alignSelf(+1), 3..4 dir, 5 custom, 6 onLayout, 7 scroll -> 96 B
 }
 
 var _ = [1]struct{}{}[boolToInt(unsafe.Sizeof(hotNode{}) <= 96)]
@@ -90,7 +103,43 @@ func boolToInt(b bool) int {
 	return 2
 }
 
-func (n *hotNode) isAlive() bool { return n.flags&nodeFlagAlive != 0 }
+func (n *hotNode) isAlive() bool     { return n.flags&nodeFlagAlive != 0 }
+func (n *hotNode) isHidden() bool    { return n.flags&nodeFlagHidden != 0 }
+func (n *hotNode) isCollapsed() bool { return n.flags&nodeFlagCollapsed != 0 }
+func (n *hotNode) isFloat() bool     { return n.flags&nodeFlagFloat != 0 }
+
+func (n *hotNode) isRelayoutBoundary() bool {
+	if n.flags&nodeFlagRelayoutBound != 0 {
+		return true
+	}
+	if n.kind == nodeScope {
+		return false
+	}
+	wk, hk := n.sizeKind(0), n.sizeKind(1)
+	return (wk == SizeFixed || wk == SizePercent) && (hk == SizeFixed || hk == SizePercent)
+}
+
+func (n *hotNode) alignSelf() (Align, bool) {
+	v := n.layoutFlags & layoutFlagAlignSelfMask
+	if v == 0 {
+		return AlignStart, false
+	}
+	return Align(v - 1), true
+}
+
+func (n *hotNode) setAlignSelf(a Align) {
+	if a > AlignBaseline {
+		n.layoutFlags &^= layoutFlagAlignSelfMask
+		return
+	}
+	n.layoutFlags = (n.layoutFlags &^ layoutFlagAlignSelfMask) | (uint8(a) + 1)
+}
+
+func (n *hotNode) dir() Dir { return Dir((n.layoutFlags & layoutFlagDirMask) >> layoutFlagDirShift) }
+
+func (n *hotNode) setDir(d Dir) {
+	n.layoutFlags = (n.layoutFlags &^ layoutFlagDirMask) | ((uint8(d) & 0x3) << layoutFlagDirShift)
+}
 
 func (n *hotNode) sizeKind(axis int) SizeKind {
 	return SizeKind((n.sizeKinds >> (axis * 4)) & 0xF)
@@ -122,7 +171,19 @@ const (
 	memoValid uint8 = 1 << iota
 	memoForceW
 	memoForceH
+	memoHasBaseline
 )
+
+type measureCacheSlot struct {
+	availW   float32
+	availH   float32
+	outW     float32
+	outH     float32
+	baseline float32
+	gen      uint32
+	flags    uint8
+	_        [3]byte
+}
 
 type coldLayout struct {
 	pad        Edge
@@ -133,8 +194,41 @@ type coldLayout struct {
 	memoY      float32
 	memoAvailW float32
 	memoAvailH float32
+	baseline   float32
+	intrMinW   float32
+	intrMaxW   float32
+	intrGen    uint32
+	extraIdx   uint32
+	gridIdx    uint32
+	scrollIdx  uint32
+	stickyIdx  uint32
+	anchorIdx  uint32
+	hookIdx    uint32
+	cache      [2]measureCacheSlot
 	memoFlags  uint8
 	_          [3]byte
+}
+
+const (
+	extraFlagShrink uint8 = 1 << iota
+	extraFlagLogicalPad
+	extraFlagInsetTop
+	extraFlagInsetRight
+	extraFlagInsetBottom
+	extraFlagInsetLeft
+)
+
+type coldLayoutExtra struct {
+	minW         Size
+	minH         Size
+	maxW         Size
+	maxH         Size
+	inset        Edge
+	aspect       float32
+	shrink       float32
+	alignContent Align
+	flags        uint8
+	_            [2]byte
 }
 
 const (
@@ -206,6 +300,7 @@ type coldText struct {
 	str            string
 	st             *State[string]
 	style          text.Style
+	opts           TextOpts
 	color          Color
 	colorRes       uint32
 	block          *engine.TextBlock
@@ -850,6 +945,33 @@ func (v *View) allocColdLayout(n *hotNode) *coldLayout {
 	return &v.coldLayouts[idx]
 }
 
+func (v *View) allocColdLayoutExtra(cl *coldLayout) *coldLayoutExtra {
+	if cl.extraIdx != 0 {
+		return &v.coldLayoutExtras[cl.extraIdx]
+	}
+	var idx uint32
+	if c := len(v.freeLayoutExtras); c > 0 {
+		idx = v.freeLayoutExtras[c-1]
+		v.freeLayoutExtras = v.freeLayoutExtras[:c-1]
+	} else {
+		idx = uint32(len(v.coldLayoutExtras))
+		v.coldLayoutExtras = append(v.coldLayoutExtras, coldLayoutExtra{})
+	}
+	v.coldLayoutExtras[idx] = coldLayoutExtra{}
+	cl.extraIdx = idx
+	return &v.coldLayoutExtras[idx]
+}
+
+func (v *View) freeColdLayoutExtra(cl *coldLayout) {
+	if cl.extraIdx == 0 {
+		return
+	}
+	idx := cl.extraIdx
+	v.coldLayoutExtras[idx] = coldLayoutExtra{}
+	v.freeLayoutExtras = append(v.freeLayoutExtras, idx)
+	cl.extraIdx = 0
+}
+
 type buildFrame struct {
 	parent       NodeID
 	oldStart     int
@@ -1046,7 +1168,9 @@ func (v *View) freeSubtree(id NodeID) {
 		v.freeColdLayer(n)
 	}
 	if n.coldLayout != 0 {
-		v.coldLayouts[n.coldLayout] = coldLayout{}
+		cl := &v.coldLayouts[n.coldLayout]
+		v.freeColdLayoutExtra(cl)
+		*cl = coldLayout{}
 		v.freeLayouts = append(v.freeLayouts, n.coldLayout)
 		n.coldLayout = 0
 	}
@@ -1215,10 +1339,11 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 	n := &v.nodes[id]
 	n.bgRGBA = 0
 	n.radius = 0
-	n.flags &^= nodeFlagHasBg | nodeFlagExplicitPos
+	n.flags &^= nodeFlagHasBg | nodeFlagExplicitPos | nodeFlagHidden | nodeFlagCollapsed | nodeFlagFloat | nodeFlagRelayoutBound
 	n.sizeKinds = 0
 	n.sizeVal = [2]float32{}
 	n.align = 0
+	n.layoutFlags = 0
 	n.zOrder = 0
 	if n.coldPaint != 0 {
 		cp := &v.coldPaints[n.coldPaint]
@@ -1258,13 +1383,20 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		cl.gap = [2]float32{}
 		cl.posX = 0
 		cl.posY = 0
+		cl.baseline = 0
+		cl.intrGen = 0
+		cl.cache = [2]measureCacheSlot{}
+		if cl.extraIdx != 0 {
+			v.coldLayoutExtras[cl.extraIdx] = coldLayoutExtra{}
+		}
 	}
 	if n.coldText != 0 {
 		ct := &v.coldTexts[n.coldText]
-		if ct.color != (Color{}) {
+		if ct.color != (Color{}) || ct.opts != (TextOpts{}) {
 			ct.color = Color{}
+			ct.opts = TextOpts{}
 			ct.dirty = true
-			n.dirty |= nodeDirtyCommit
+			n.dirty |= nodeDirtyLayout | nodeDirtyCommit
 		}
 	}
 }
@@ -1272,6 +1404,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 func (v *View) ArenaStats() ArenaStats {
 	hotB := len(v.nodes) * int(unsafe.Sizeof(hotNode{}))
 	coldB := len(v.coldLayouts)*int(unsafe.Sizeof(coldLayout{})) +
+		len(v.coldLayoutExtras)*int(unsafe.Sizeof(coldLayoutExtra{})) +
 		len(v.coldPaints)*int(unsafe.Sizeof(coldPaint{})) +
 		len(v.coldBorders)*int(unsafe.Sizeof(coldBorder{})) +
 		len(v.coldShadows)*int(unsafe.Sizeof(coldShadow{})) +
