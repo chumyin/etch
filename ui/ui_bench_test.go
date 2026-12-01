@@ -215,3 +215,102 @@ func BenchmarkFullTreeRebuild1000Nodes(b *testing.B) {
 		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
 	}
 }
+
+func BenchmarkRelayoutBoundary3000Rows(b *testing.B) {
+	rowMsg := ui.NewState("Row 0")
+	var builds int
+
+	rt, v := newOffscreenBenchView(320, 400, "software", func(c *ui.Ctx) {
+		builds++
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+			for i := range 3000 {
+				if i == 0 {
+					ui.Box(c.KeyInt(i)).Size(ui.Fixed(300), ui.Fixed(20)).RelayoutBoundary().Body(func() {
+						ui.TextState(c, rowMsg, text.Style{Size: 12}).Fg(ui.Hex(0xffffff))
+					})
+				} else {
+					ui.Box(c.KeyInt(i)).Size(ui.Fixed(300), ui.Fixed(20))
+				}
+			}
+		})
+	})
+	defer rt.Close()
+	defer v.Detach()
+
+	s0, s1 := "Row 0 A", "Row 0 B"
+	ts := 16 * time.Millisecond
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if i&1 == 0 {
+			rowMsg.Set(s0)
+		} else {
+			rowMsg.Set(s1)
+		}
+		ts += 8 * time.Millisecond
+		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+	}
+	b.StopTimer()
+	if builds != 1 {
+		b.Fatalf("expected 0 parent rebuilds, got %d", builds)
+	}
+}
+
+func BenchmarkGridLayout100Cells(b *testing.B) {
+	tick := ui.NewState(0)
+
+	rt, v := newOffscreenBenchView(400, 300, "software", func(c *ui.Ctx) {
+		col := ui.Hex(0x336699)
+		if tick.Get(c)&1 != 0 {
+			col = ui.Hex(0x4477aa)
+		}
+		ui.Grid(c).Size(ui.Fill, ui.Fill).RowColGap(4, 4).
+			GridCols(ui.TrackFr(1), ui.TrackFr(1), ui.TrackFixed(60), ui.TrackAuto(), ui.TrackMinMax(30, 80)).
+			GridAutoRows(ui.TrackFixed(12)).
+			Body(func() {
+				for i := range 100 {
+					ui.Box(c.KeyInt(i)).Bg(col)
+				}
+			})
+	})
+	defer rt.Close()
+	defer v.Detach()
+
+	ts := 16 * time.Millisecond
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		tick.Set(i)
+		ts += 8 * time.Millisecond
+		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+	}
+}
+
+func BenchmarkScrollGPUOnly3000Rows(b *testing.B) {
+	st := ui.NewScrollState()
+	var builds int
+
+	rt, v := newOffscreenBenchView(320, 400, "software", func(c *ui.Ctx) {
+		builds++
+		ui.Col(c).Size(ui.Fill, ui.Fill).ScrollState(st, ui.ScrollOpts{Axes: ui.ScrollVertical}).Body(func() {
+			for i := range 3000 {
+				ui.Box(c.KeyInt(i)).Size(ui.Fixed(300), ui.Fixed(20)).Bg(ui.Hex(0x223344))
+			}
+		})
+	})
+	defer rt.Close()
+	defer v.Detach()
+
+	ts := 16 * time.Millisecond
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		st.ScrollTo(0, float32(i%1000))
+		ts += 8 * time.Millisecond
+		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+	}
+	b.StopTimer()
+	if builds != 1 {
+		b.Fatalf("expected 0 Go rebuilds during GPU scroll, got %d", builds)
+	}
+}
