@@ -262,12 +262,14 @@ func TestSurfaceMetalAndVulkanAuditParity(t *testing.T) {
 	}
 }
 
-func BenchmarkSurfaceParamFrame(b *testing.B) {
+func benchmarkSurfaceParamFrame(b *testing.B, rec *probe.Recorder) {
+	b.Helper()
 	var param scene.ParamID
 	toggle := false
 	h, err := NewHarness(HarnessOptions{
 		Width:    128,
 		Height:   128,
+		Probe:    rec,
 		Backend:  "software",
 		Renderer: software.NewRenderer(128, 128, 1),
 		Callbacks: Callbacks{
@@ -303,6 +305,14 @@ func BenchmarkSurfaceParamFrame(b *testing.B) {
 		h.Surface.MarkDirty(content.DirtyParam)
 		h.StepFrame(8 * time.Millisecond)
 	}
+}
+
+func BenchmarkSurfaceParamFrame(b *testing.B) {
+	benchmarkSurfaceParamFrame(b, probe.NewRecorder(false))
+}
+
+func BenchmarkSurfaceParamFrameProbeEnabled(b *testing.B) {
+	benchmarkSurfaceParamFrame(b, probe.NewRecorder(true))
 }
 
 func BenchmarkSurfaceIdleNoop(b *testing.B) {
@@ -676,5 +686,167 @@ func BenchmarkSurface100SpringsFrame(b *testing.B) {
 			}
 			h.Surface.MarkDirty(content.DirtyMotion)
 		}
+	}
+}
+
+func TestProbeMemoryAndPhaseSplitTelemetry(t *testing.T) {
+	recOff := probe.NewRecorder(false)
+	hOff, err := NewHarness(HarnessOptions{
+		Width:   64,
+		Height:  64,
+		Probe:   recOff,
+		Backend: "software",
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				s.NoteScopeRebuilt(1, probe.ReasonRootFallback)
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness(off): %v", err)
+	}
+	hOff.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 12, Y: 12})
+	hOff.Surface.MarkDirty(content.DirtyTree)
+	hOff.StepFrame(0)
+	hOff.Close()
+	if recOff.Frames() != 0 || recOff.Summary().TotalFrames != 0 || len(recOff.RecentAttributions(nil)) != 0 {
+		t.Fatalf("disabled probe recorded unexpected telemetry: frames=%d attrs=%d", recOff.Frames(), len(recOff.RecentAttributions(nil)))
+	}
+
+	rec := probe.NewRecorder(true)
+	var builds, layouts, commits int
+	var tok binding.TokenID
+	h, err := NewHarness(HarnessOptions{
+		Width:    128,
+		Height:   128,
+		Probe:    rec,
+		Backend:  "software",
+		Renderer: software.NewRenderer(128, 128, 1),
+		Callbacks: Callbacks{
+			OnEvent: func(s *Surface, ev platform.SurfaceEvent) platform.EventOutcome {
+				if ev.Kind == platform.PointerMove {
+					return platform.OutcomeHandled
+				}
+				return platform.OutcomeIgnored
+			},
+			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				builds++
+				sc := s.Scene()
+				tbl := s.Bindings()
+				if dirty&content.DirtyTree != 0 && tok == 0 {
+					tok = tbl.AddColorToken(binding.PremulRGBA(0.2, 0.5, 0.9, 1))
+					tbl.WatchToken(tok, 7)
+					pid, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.2, 0.5, 0.9, 1}})
+					sc.AllocChunk(0, 0, []scene.Primitive{
+						scene.RectPrimitive(0, 8, 8, 64, 64, [4]float32{4, 4, 4, 4}, 0, pid, 0),
+					})
+				}
+				s.NoteScopeRebuilt(7, probe.ReasonDirtyScope)
+			},
+			OnLayout: func(s *Surface, dirty content.DirtyScope) {
+				layouts++
+			},
+			OnCommit: func(s *Surface, dirty content.DirtyScope) {
+				commits++
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness(on): %v", err)
+	}
+	defer h.Close()
+
+	pix := make([]byte, 32*32*4)
+	imgH, ok := h.Runtime.Images.AllocHandle(32, 32, 32*4, gpu.FormatRGBA8Premul, pix)
+	if !ok || imgH.ID == 0 {
+		t.Fatal("AllocHandle failed")
+	}
+
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 24, Y: 24})
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(8 * time.Millisecond)
+
+	recs := rec.Recent(nil)
+	if len(recs) == 0 {
+		t.Fatal("expected recorded frame in enabled probe")
+	}
+	f := recs[len(recs)-1]
+	if f.Frame == 0 || f.RebuiltScopes != 1 || builds != 1 || layouts != 1 || commits != 1 {
+		t.Fatalf("frame=%d rebuiltScopes=%d builds=%d layouts=%d commits=%d",
+			f.Frame, f.RebuiltScopes, builds, layouts, commits)
+	}
+	attrs := rec.RecentAttributions(nil)
+	if len(attrs) != 1 || attrs[0].ScopeID != 7 || attrs[0].Reason != probe.ReasonDirtyScope {
+		t.Fatalf("unexpected attributions: %+v", attrs)
+	}
+	wantMask := h.Runtime.AtlasPool.Mask.BackingBytes()
+	wantShape := h.Runtime.AtlasPool.Shape.BackingBytes()
+	wantColor := h.Runtime.AtlasPool.Color.BackingBytes()
+	wantImg := h.Runtime.Images.UsedBytes()
+	if f.AtlasMaskBytes != wantMask || f.AtlasShapeBytes != wantShape || f.AtlasColorBytes != wantColor || f.ImageCacheBytes != wantImg {
+		t.Fatalf("memory stats mismatch: got (%d,%d,%d,%d) want (%d,%d,%d,%d)",
+			f.AtlasMaskBytes, f.AtlasShapeBytes, f.AtlasColorBytes, f.ImageCacheBytes,
+			wantMask, wantShape, wantColor, wantImg)
+	}
+	if wantMask == 0 || wantShape == 0 || wantColor != 0 || wantImg != 32*32*4 {
+		t.Fatalf("expected mask/shape/img populated and lazy color=0, got mask=%d shape=%d color=%d img=%d",
+			wantMask, wantShape, wantColor, wantImg)
+	}
+
+	// Verify DirtyLayout skips OnBuild when OnLayout is provided, updates memory after RemoveHandle,
+	// and credits automatic ScopeSet drain count when NoteScopeRebuilt is omitted.
+	var drainBuf []uint32
+	rec2 := probe.NewRecorder(true)
+	var builds2, layouts2 int
+	h2, err := NewHarness(HarnessOptions{
+		Width:    96,
+		Height:   96,
+		Probe:    rec2,
+		Backend:  "software",
+		Renderer: software.NewRenderer(96, 96, 1),
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				builds2++
+				sc := s.Scene()
+				pid, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.3, 0.7, 0.4, 1}})
+				sc.AllocChunk(0, 0, []scene.Primitive{
+					scene.RectPrimitive(0, 4, 4, 40, 40, [4]float32{}, 0, pid, 0),
+				})
+			},
+			OnLayout: func(s *Surface, dirty content.DirtyScope) {
+				layouts2++
+				drainBuf = s.Bindings().Scopes.Drain(drainBuf[:0])
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness(h2): %v", err)
+	}
+	defer h2.Close()
+
+	h2.Surface.MarkDirty(content.DirtyTree)
+	h2.StepFrame(0)
+	rec2.Reset()
+
+	h2.Surface.Bindings().Scopes.Mark(11)
+	h2.Surface.Bindings().Scopes.Mark(22)
+	h2.Surface.MarkDirty(content.DirtyLayout)
+	h2.StepFrame(8 * time.Millisecond)
+
+	recs2 := rec2.Recent(nil)
+	if len(recs2) != 1 || builds2 != 1 || layouts2 != 2 || recs2[0].RebuiltScopes != 2 || recs2[0].Phases[probe.PhaseBuild] != 0 {
+		t.Fatalf("layout-only probe mismatch: recs=%+v builds2=%d layouts2=%d", recs2, builds2, layouts2)
+	}
+
+	if _, ok := h.Runtime.AtlasPool.Color.Alloc(8, 8, 1); !ok {
+		t.Fatal("Color.Alloc failed")
+	}
+	h.Runtime.Images.RemoveHandle(imgH)
+	rec.Reset()
+	h.Surface.MarkDirty(content.DirtyParam)
+	h.StepFrame(16 * time.Millisecond)
+	recsAfterImg := rec.Recent(nil)
+	if len(recsAfterImg) != 1 || recsAfterImg[0].ImageCacheBytes != 0 || recsAfterImg[0].AtlasColorBytes == 0 {
+		t.Fatalf("expected ImageCacheBytes=0 and AtlasColorBytes>0 after Color.Alloc+RemoveHandle, got %+v", recsAfterImg)
 	}
 }
