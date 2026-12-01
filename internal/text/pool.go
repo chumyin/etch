@@ -301,13 +301,10 @@ func (p *AtlasPool) atlasForImage(g GlyphImage) *atlas.PagedAtlas {
 
 // MaskValid reports whether shape page at generation gen is still live, lock-safely.
 func (p *AtlasPool) MaskValid(page atlas.PageID, gen uint64) bool {
-	if p == nil || p.Shape == nil {
+	if p == nil || p.Shape == nil || gen == 0 {
 		return false
 	}
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	pg := p.Shape.Page(page)
-	return pg != nil && pg.Generation() == gen
+	return p.Shape.PageGenLockFree(page) == gen
 }
 
 // ForgetMask removes key from retained and transient mask maps so an outer cache
@@ -341,17 +338,11 @@ func (p *AtlasPool) PageGen(kind scene.AtlasKind, page atlas.PageID) uint64 {
 	if p == nil {
 		return 0
 	}
-	p.mu.RLock()
-	defer p.mu.RUnlock()
 	a := p.atlasFor(kind)
 	if a == nil {
 		return 0
 	}
-	pg := a.Page(page)
-	if pg == nil || !pg.Active() {
-		return 0
-	}
-	return pg.Generation()
+	return a.PageGenLockFree(page)
 }
 
 // PinPage implements scene.AtlasPinner, pinning page at matching generation.

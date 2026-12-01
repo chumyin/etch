@@ -38,6 +38,7 @@ type PagedAtlas struct {
 	evictions    uint64
 	repackEpoch  atomic.Uint64
 	backingBytes atomic.Uint64
+	pageGens     [MaxPages]atomic.Uint64
 }
 
 // NewPaged constructs a PagedAtlas with opts (MaxPages clamped to [1, MaxPages]).
@@ -85,6 +86,21 @@ func (pa *PagedAtlas) Page(id PageID) *Page {
 // PageCount returns the number of page slots currently tracked (check Active).
 func (pa *PagedAtlas) PageCount() int { return len(pa.pages) }
 
+func (pa *PagedAtlas) setPageGen(id PageID, gen uint64) {
+	if int(id) < len(pa.pageGens) {
+		pa.pageGens[id].Store(gen)
+	}
+}
+
+// PageGenLockFree returns the active generation of id lock-free via atomic load,
+// or 0 when id is inactive or out of range.
+func (pa *PagedAtlas) PageGenLockFree(id PageID) uint64 {
+	if pa == nil || int(id) >= len(pa.pageGens) {
+		return 0
+	}
+	return pa.pageGens[id].Load()
+}
+
 func (pa *PagedAtlas) allocGen() uint64 {
 	g := pa.nextGen
 	pa.nextGen++
@@ -116,6 +132,7 @@ func (pa *PagedAtlas) addPage(w, h int) *Page {
 	for _, p := range pa.pages {
 		if !p.Active() {
 			p.init(pa.opts.BPP, w, h, pa.allocGen())
+			pa.setPageGen(p.ID, p.gen)
 			pa.syncBackingBytes()
 			return p
 		}
@@ -123,6 +140,7 @@ func (pa *PagedAtlas) addPage(w, h int) *Page {
 	id := PageID(len(pa.pages))
 	p := newPage(id, pa.opts.BPP, w, h, pa.allocGen())
 	pa.pages = append(pa.pages, p)
+	pa.setPageGen(p.ID, p.gen)
 	pa.syncBackingBytes()
 	return p
 }
@@ -244,6 +262,7 @@ func (pa *PagedAtlas) EnsurePageFor(minW, minH int, curFrame uint64) (reclaimed 
 	if id, okVictim := pa.findVictimPage(curFrame); okVictim {
 		p := pa.pages[id]
 		p.init(pa.opts.BPP, max(pw, p.W), max(ph, p.H), pa.allocGen())
+		pa.setPageGen(id, p.gen)
 		pa.evictions++
 		pa.syncBackingBytes()
 		return id, true, true
@@ -251,6 +270,7 @@ func (pa *PagedAtlas) EnsurePageFor(minW, minH int, curFrame uint64) (reclaimed 
 	if id, okVictim := pa.findVictimPage(0); okVictim {
 		p := pa.pages[id]
 		p.init(pa.opts.BPP, max(pw, p.W), max(ph, p.H), pa.allocGen())
+		pa.setPageGen(id, p.gen)
 		pa.evictions++
 		pa.syncBackingBytes()
 		return id, true, true
@@ -372,9 +392,11 @@ func (pa *PagedAtlas) EvictColdestPinned(minW, minH int) (id PageID, repackEpoch
 	if minW > 0 && minH > 0 && (best.W < minW || best.H < minH) {
 		pw, ph := pa.oversizedDims(minW, minH)
 		best.init(pa.opts.BPP, max(pw, best.W), max(ph, best.H), pa.allocGen())
+		pa.setPageGen(best.ID, best.gen)
 		pa.syncBackingBytes()
 	} else {
 		best.reset(pa.allocGen())
+		pa.setPageGen(best.ID, best.gen)
 	}
 	pa.evictions++
 	return best.ID, pa.repackEpoch.Add(1), true
@@ -411,6 +433,7 @@ func (pa *PagedAtlas) ReclaimColdPage(curFrame uint64) (PageID, bool) {
 		return 0, false
 	}
 	pa.pages[id].reset(pa.allocGen())
+	pa.setPageGen(id, pa.pages[id].gen)
 	pa.evictions++
 	return id, true
 }
@@ -431,6 +454,7 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 		for _, p := range pa.pages {
 			if p.Active() && p.pins.Load() == 0 {
 				p.release(pa.allocGen())
+				pa.setPageGen(p.ID, 0)
 				pa.evictions++
 				reclaimed = append(reclaimed, p.ID)
 			}
@@ -463,12 +487,14 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 			break
 		}
 		victim.release(pa.allocGen())
+		pa.setPageGen(victim.ID, 0)
 		pa.evictions++
 		reclaimed = append(reclaimed, victim.ID)
 	}
 
 	if p0 := pa.Page(0); p0 != nil && p0.pins.Load() == 0 && (p0.W > pa.opts.InitialSize || p0.H > pa.opts.InitialSize) {
 		p0.init(pa.opts.BPP, pa.opts.InitialSize, pa.opts.InitialSize, pa.allocGen())
+		pa.setPageGen(p0.ID, p0.gen)
 		pa.evictions++
 		reclaimed = append(reclaimed, p0.ID)
 	}
@@ -492,6 +518,9 @@ func (pa *PagedAtlas) ForceReset() {
 		p.pins.Store(0)
 	}
 	if pa.opts.LazyFirstPage {
+		for _, p := range pa.pages {
+			pa.setPageGen(p.ID, 0)
+		}
 		pa.pages = pa.pages[:0]
 		pa.backingBytes.Store(0)
 		return
@@ -499,6 +528,7 @@ func (pa *PagedAtlas) ForceReset() {
 	for _, p := range pa.pages {
 		if p.Active() {
 			p.reset(pa.allocGen())
+			pa.setPageGen(p.ID, p.gen)
 		}
 	}
 }

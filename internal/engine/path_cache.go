@@ -2,8 +2,8 @@ package engine
 
 import (
 	"cmp"
-	"encoding/binary"
 	"math"
+	"math/bits"
 	"slices"
 
 	"github.com/ekesti/etch/internal/atlas"
@@ -395,38 +395,31 @@ func (c *PathCache) evictTail() int32 {
 	return idx
 }
 
-func hashPath(cmds []PathCmd, isStroke bool, strokeWidth float32, rule FillRule, scale float32) uint64 {
+func mixWord64(h, x uint64) uint64 {
 	const (
-		offset64 uint64 = 14695981039346656037
-		prime64  uint64 = 1099511628211
+		k1 uint64 = 0xa0761d6478bd642f
+		k2 uint64 = 0xe7037ed1a0b428db
 	)
-	h := offset64
-	var buf [25]byte
-	// Namespace tag separating PathCache keys from caller arbitrary uint64 Mask keys.
-	copy(buf[:4], "ETCH")
+	hi, lo := bits.Mul64(h^x^k1, k2)
+	return hi ^ lo
+}
+
+func hashPath(cmds []PathCmd, isStroke bool, strokeWidth float32, rule FillRule, scale float32) uint64 {
+	// Namespace tag ("ETCH") separates PathCache keys from caller arbitrary uint64 Mask keys.
+	h := uint64(0x45544348) | (uint64(rule) << 32) | (uint64(len(cmds)) << 48)
 	if isStroke {
-		buf[4] = 1
+		h |= 1 << 40
 	}
-	buf[5] = byte(rule)
-	binary.LittleEndian.PutUint32(buf[6:10], math.Float32bits(strokeWidth))
-	binary.LittleEndian.PutUint32(buf[10:14], math.Float32bits(scale))
-	for _, b := range buf[:14] {
-		h ^= uint64(b)
-		h *= prime64
-	}
+	h = mixWord64(h, uint64(math.Float32bits(strokeWidth))|(uint64(math.Float32bits(scale))<<32))
 	for _, cmd := range cmds {
-		buf[0] = byte(cmd.Op)
-		binary.LittleEndian.PutUint32(buf[1:5], math.Float32bits(cmd.X0))
-		binary.LittleEndian.PutUint32(buf[5:9], math.Float32bits(cmd.Y0))
-		binary.LittleEndian.PutUint32(buf[9:13], math.Float32bits(cmd.X1))
-		binary.LittleEndian.PutUint32(buf[13:17], math.Float32bits(cmd.Y1))
-		binary.LittleEndian.PutUint32(buf[17:21], math.Float32bits(cmd.X2))
-		binary.LittleEndian.PutUint32(buf[21:25], math.Float32bits(cmd.Y2))
-		for _, b := range buf[:25] {
-			h ^= uint64(b)
-			h *= prime64
-		}
+		h = mixWord64(h, uint64(cmd.Op)|(uint64(math.Float32bits(cmd.X0))<<32))
+		h = mixWord64(h, uint64(math.Float32bits(cmd.Y0))|(uint64(math.Float32bits(cmd.X1))<<32))
+		h = mixWord64(h, uint64(math.Float32bits(cmd.Y1))|(uint64(math.Float32bits(cmd.X2))<<32))
+		h = mixWord64(h, uint64(math.Float32bits(cmd.Y2)))
 	}
+	h ^= h >> 33
+	h *= 0xff51afd7ed558ccd
+	h ^= h >> 33
 	return h | (uint64(1) << 63)
 }
 

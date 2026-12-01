@@ -2,6 +2,8 @@ package atlas
 
 import (
 	"image"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -269,4 +271,77 @@ func BenchmarkAtlasPagedGrow(b *testing.B) {
 	b.ReportMetric(0, "copy-KiB/op")
 	b.ReportMetric(0, "pinned-relocs/op")
 	b.ReportMetric(float64(pages), "pages/op")
+}
+
+func TestPagedAtlasPageGenLockFree(t *testing.T) {
+	checkParity := func(pa *PagedAtlas, phase string) {
+		t.Helper()
+		for i := range pa.PageCount() {
+			pid := PageID(i)
+			pg := pa.Page(pid)
+			var want uint64
+			if pg != nil {
+				want = pg.Generation()
+			}
+			if got := pa.PageGenLockFree(pid); got != want {
+				t.Fatalf("%s page %d PageGenLockFree=%d, want %d", phase, pid, got, want)
+			}
+		}
+	}
+
+	pa := NewPaged(Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 3, LazyFirstPage: true})
+	checkParity(pa, "lazy_empty")
+
+	s0, ok := pa.Alloc(16, 16, 1)
+	if !ok {
+		t.Fatal("Alloc 0 failed")
+	}
+	s1, ok := pa.Alloc(30, 30, 2)
+	if !ok {
+		t.Fatal("Alloc 1 failed")
+	}
+	checkParity(pa, "allocated")
+
+	pa.ReclaimColdPage(2)
+	checkParity(pa, "reclaim_cold")
+
+	pa.PinGen(s0.Page, pa.Page(s0.Page).Generation())
+	pa.PinGen(s1.Page, pa.Page(s1.Page).Generation())
+	if _, ok := pa.Alloc(48, 48, 3); !ok {
+		t.Fatal("Alloc 2 failed")
+	}
+	pa.PinGen(2, pa.Page(2).Generation())
+	pa.EvictColdestPinned(0, 0)
+	checkParity(pa, "evict_coldest_pinned")
+
+	pa.UnpinGen(0, pa.Page(0).Generation())
+	pa.UnpinGen(1, pa.Page(1).Generation())
+	pa.UnpinGen(2, pa.Page(2).Generation())
+	pa.Shrink(0)
+	checkParity(pa, "shrink_lazy")
+
+	pa.ForceReset()
+	checkParity(pa, "force_reset")
+
+	// Concurrent lock-free readers under -race alongside mutations.
+	var mu sync.Mutex
+	var stop atomic.Bool
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for !stop.Load() {
+			_ = pa.PageGenLockFree(0)
+			_ = pa.PageGenLockFree(1)
+		}
+	}()
+	for f := uint64(1); f <= 40; f++ {
+		mu.Lock()
+		_, _ = pa.Alloc(16, 16, f)
+		pa.ReclaimColdPage(f)
+		pa.ForceReset()
+		mu.Unlock()
+	}
+	stop.Store(true)
+	wg.Wait()
 }
