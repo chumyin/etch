@@ -63,6 +63,10 @@ func TestTransformAndBounds(t *testing.T) {
 	if b := negBlurShadow.LocalBounds(); b != (platform.RectF{X: 8, Y: 18, W: 44, H: 34}) {
 		t.Fatalf("Negative-blur Shadow LocalBounds = %+v, want {8 18 44 34}", b)
 	}
+	insetSh := InsetShadowPrimitive(0, 10, 20, 40, 30, [4]float32{6, 6, 6, 6}, 8, 2, 3, 4, 1, PrimFlagSquircle)
+	if b := insetSh.LocalBounds(); b != (platform.RectF{X: 10, Y: 20, W: 40, H: 30}) {
+		t.Fatalf("InsetShadow LocalBounds = %+v, want unpadded {10 20 40 30}", b)
+	}
 }
 
 func TestLayerAndParamTablesZeroAlloc(t *testing.T) {

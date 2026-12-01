@@ -40,6 +40,17 @@ const (
 	AtlasColor
 )
 
+// BorderSubStyle selects the stroke pattern encoded in PrimRect.AtlasKind when
+// PrimFlagPerSideBorder is unset.
+type BorderSubStyle = AtlasKind
+
+const (
+	BorderSolid  BorderSubStyle = 0
+	BorderDashed BorderSubStyle = 1
+	BorderDotted BorderSubStyle = 2
+	BorderDouble BorderSubStyle = 3
+)
+
 // PrimitiveFlags carries per-primitive shading and alignment hints.
 type PrimitiveFlags uint16
 
@@ -60,6 +71,16 @@ const (
 	PrimFlagNormalizedUV
 	// PrimFlagFilterNearest selects nearest-neighbor sampling on PrimImage.
 	PrimFlagFilterNearest
+	// PrimFlagSquircle evaluates superellipse (n=4) continuous corners on PrimRect/Shadow/Image/BackdropBlur.
+	PrimFlagSquircle
+	// PrimFlagInsetShadow evaluates PrimShadow as an inward shadow clipped to the box interior.
+	PrimFlagInsetShadow
+	// PrimFlagPerSideBorder interprets PrimRect.Extra as [top, right, bottom, left] border widths in DIPs.
+	PrimFlagPerSideBorder
+	// PrimFlagBorderGradient evaluates BrushTable[ExtraParamID] as the border stroke brush on PrimRect.
+	PrimFlagBorderGradient
+	// PrimFlagProgressiveBlur evaluates PrimBackdropBlur with directional radius ramp Extra=[maxRadius, dirX, dirY, startFrac].
+	PrimFlagProgressiveBlur
 )
 
 // ShaderClass groups primitives by GPU pipeline state permutation.
@@ -221,6 +242,75 @@ func ShadowPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, blur, 
 	}
 }
 
+// InsetShadowPrimitive builds an analytic inner shadow Primitive clipped to the
+// box interior with optional DIP offset (offsetX, offsetY).
+func InsetShadowPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, blur, spread, offsetX, offsetY float32, colorParam ParamID, flags PrimitiveFlags) Primitive {
+	return Primitive{
+		Kind:      PrimShadow,
+		Flags:     flags | PrimFlagInsetShadow,
+		LayerID:   layer,
+		ParamID:   colorParam,
+		Bounds:    [4]float32{x, y, w, h},
+		UVOrRadii: radii,
+		Extra:     [4]float32{blur, spread, offsetX, offsetY},
+	}
+}
+
+// SquircleRectPrimitive builds a rounded rectangle using continuous superellipse (n=4) corners.
+func SquircleRectPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, borderWidth float32, fillParam, borderParam ParamID) Primitive {
+	return Primitive{
+		Kind:         PrimRect,
+		Flags:        PrimFlagSquircle,
+		LayerID:      layer,
+		ParamID:      fillParam,
+		ExtraParamID: borderParam,
+		Bounds:       [4]float32{x, y, w, h},
+		UVOrRadii:    radii,
+		Extra:        [4]float32{borderWidth},
+	}
+}
+
+// PerSideBorderRectPrimitive builds a rectangle with independent [top, right, bottom, left] border widths.
+func PerSideBorderRectPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, borderSides [4]float32, fillParam, borderParam ParamID, flags PrimitiveFlags) Primitive {
+	return Primitive{
+		Kind:         PrimRect,
+		Flags:        flags | PrimFlagPerSideBorder,
+		LayerID:      layer,
+		ParamID:      fillParam,
+		ExtraParamID: borderParam,
+		Bounds:       [4]float32{x, y, w, h},
+		UVOrRadii:    radii,
+		Extra:        borderSides,
+	}
+}
+
+// StyledBorderRectPrimitive builds a rectangle with a dashed, dotted, or double border stroke.
+func StyledBorderRectPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, subStyle BorderSubStyle, borderWidth, period, dashLen, phase float32, fillParam, borderParam ParamID, flags PrimitiveFlags) Primitive {
+	return Primitive{
+		Kind:         PrimRect,
+		AtlasKind:    subStyle,
+		Flags:        flags,
+		LayerID:      layer,
+		ParamID:      fillParam,
+		ExtraParamID: borderParam,
+		Bounds:       [4]float32{x, y, w, h},
+		UVOrRadii:    radii,
+		Extra:        [4]float32{borderWidth, period, dashLen, phase},
+	}
+}
+
+// ProgressiveBackdropBlurPrimitive builds a directional progressive backdrop blur Primitive.
+func ProgressiveBackdropBlurPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, maxRadius, dirX, dirY, startFrac float32, flags PrimitiveFlags) Primitive {
+	return Primitive{
+		Kind:      PrimBackdropBlur,
+		Flags:     flags | PrimFlagProgressiveBlur,
+		LayerID:   layer,
+		Bounds:    [4]float32{x, y, w, h},
+		UVOrRadii: radii,
+		Extra:     [4]float32{maxRadius, dirX, dirY, startFrac},
+	}
+}
+
 // BackdropBlurPrimitive builds a frosted/backdrop blur region Primitive.
 func BackdropBlurPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, radius float32) Primitive {
 	return Primitive{
@@ -288,7 +378,7 @@ func (p Primitive) LocalBounds() platform.RectF {
 		return platform.RectF{}
 	}
 	x, y := float64(p.Bounds[0]), float64(p.Bounds[1])
-	if p.Kind == PrimShadow {
+	if p.Kind == PrimShadow && p.Flags&PrimFlagInsetShadow == 0 {
 		pad := math.Ceil(max(float64(p.Extra[0]), 0)*3) + max(float64(p.Extra[1]), 0)
 		if pad > 0 {
 			x -= pad

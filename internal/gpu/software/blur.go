@@ -73,7 +73,8 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 	tint := gpu.ResolvePrimitiveColor(*p, params)
 	hasTint := (p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0) && tint[3] > 0
 
-	if pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain && pl.layer.Opacity >= 1 {
+	isSquircle := p.Flags&scene.PrimFlagSquircle != 0
+	if !isSquircle && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain && pl.layer.Opacity >= 1 {
 		r.drawBackdropBlurAxisAligned(p, pl, blurRegion, localStride, tint, hasTint, scale)
 		return
 	}
@@ -103,7 +104,7 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 					continue
 				}
 				lx, ly := transformPt(inv, fpx, fpy)
-				cov := clamp01(0.5 - sdRoundedBox(lx-cxLocal, ly-cyLocal, hx, hy, radii))
+				cov := clamp01(0.5 - sdBox(lx-cxLocal, ly-cyLocal, hx, hy, radii, isSquircle))
 				if cov <= 0 {
 					continue
 				}

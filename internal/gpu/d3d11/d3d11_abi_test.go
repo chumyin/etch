@@ -148,7 +148,7 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		{"scene.ClipNodeGPU.ParentIndex", unsafe.Offsetof(scene.ClipNodeGPU{}.ParentIndex), 56},
 		{"scene.ClipNodeGPU.Tier", unsafe.Offsetof(scene.ClipNodeGPU{}.Tier), 58},
 		{"scene.ClipNodeGPU.Aux", unsafe.Offsetof(scene.ClipNodeGPU{}.Aux), 60},
-		{"scene.ClipNodeGPU.Pad", unsafe.Offsetof(scene.ClipNodeGPU{}.Pad), 62},
+		{"scene.ClipNodeGPU.Flags", unsafe.Offsetof(scene.ClipNodeGPU{}.Flags), 62},
 		{"scene.BrushGPU.Kind", unsafe.Offsetof(scene.BrushGPU{}.Kind), 0},
 		{"scene.BrushGPU.Flags", unsafe.Offsetof(scene.BrushGPU{}.Flags), 4},
 		{"scene.BrushGPU.P0", unsafe.Offsetof(scene.BrushGPU{}.P0), 8},

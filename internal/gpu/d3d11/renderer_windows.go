@@ -1563,6 +1563,10 @@ func (r *Renderer) encodeBackdropBlur(
 	if p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0 {
 		hasTint = 1
 	}
+	blurFlags := uint32(0)
+	if p.Flags&scene.PrimFlagSquircle != 0 {
+		blurFlags |= 1
+	}
 	r.bu = BlurUniforms{
 		BoundsPx: [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
 		RadiiPx:  [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
@@ -1571,6 +1575,7 @@ func (r *Renderer) encodeBackdropBlur(
 		HasTint:  hasTint,
 		LayerID:  uint32(p.LayerID),
 		Scale:    scale,
+		Flags:    blurFlags,
 	}
 	if err := r.slabs.blurCB.update(r.dev, unsafe.Pointer(&r.bu), uint32(unsafe.Sizeof(r.bu))); err != nil {
 		return false, err

@@ -451,6 +451,7 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 	opacity := pl.layer.Opacity
 	stride := r.width * 4
 	isNearest := p.Flags&scene.PrimFlagFilterNearest != 0
+	isSquircle := p.Flags&scene.PrimFlagSquircle != 0
 
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
@@ -472,7 +473,7 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 				ly := inv[1]*fpx + lyBase
 				var edgeCov float32 = 1
 				if hasRadius {
-					edgeCov = clamp01(0.5 - sdRoundedBox(lx-cxLocal, ly-cyLocal, hx, hy, radii))
+					edgeCov = clamp01(0.5 - sdBox(lx-cxLocal, ly-cyLocal, hx, hy, radii, isSquircle))
 				} else if lx < ix || lx >= ix+iw || ly < iy || ly >= iy+ih {
 					edgeCov = 0
 				}

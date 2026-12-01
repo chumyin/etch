@@ -25,6 +25,8 @@ const (
 	LayerPromoted
 	// LayerIsolate establishes an offscreen/isolated compositing group for descendants.
 	LayerIsolate
+	// LayerClipSquircle uses superellipse (n=4) continuous corners for LayerClipRounded.
+	LayerClipSquircle
 )
 
 // GPU-side flags packed inside LayerGPU.Flags (low 3 bits store ClipTier).
@@ -34,6 +36,8 @@ const (
 	LayerGPUFlagSnapText     uint16 = 1 << 4
 	LayerGPUFlagHasClipChain uint16 = 1 << 5
 	LayerGPUFlagIsolate      uint16 = 1 << 6
+	LayerGPUFlagTransform3D  uint16 = 1 << 7
+	LayerGPUFlagSquircleClip uint16 = 1 << 8
 )
 
 // LayerGPU is a resolved, 64-byte pointer-free per-layer GPU uniform block.

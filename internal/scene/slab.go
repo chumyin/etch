@@ -276,14 +276,14 @@ func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, 
 		if p.Kind == PrimBackdropBlur && p.Extra[0] > 0 && p.Bounds[2] > 0 && p.Bounds[3] > 0 {
 			hasBlur = true
 		}
-		if p.Flags&PrimFlagGradient != 0 {
+		if p.Flags&(PrimFlagGradient|PrimFlagBorderGradient) != 0 {
 			hasGradient = true
 		}
 		if p.ParamID != 0 && p.Flags&PrimFlagInlineColor == 0 {
 			w, bit := paramBloomBit(p.ParamID)
 			mask[w] |= bit
 		}
-		if p.ExtraParamID != 0 {
+		if p.ExtraParamID != 0 && p.Flags&PrimFlagBorderGradient == 0 {
 			w, bit := paramBloomBit(p.ExtraParamID)
 			mask[w] |= bit
 		}
@@ -579,7 +579,8 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 	pos := sl.start + uint32(primIdx)
 	p.LayerID = sl.layer
 	oldP := s.prims[pos]
-	if p.ShaderClass() != oldP.ShaderClass() || p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID {
+	if p.ShaderClass() != oldP.ShaderClass() ||
+		((p.Kind == PrimGlyph || p.Kind == PrimClipMask || p.Kind == PrimImage) && (p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID)) {
 		s.batchMetaDirty = true
 	}
 	s.prims[pos] = p
@@ -587,7 +588,7 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 		oldP.ParamID == p.ParamID &&
 		oldP.ExtraParamID == p.ExtraParamID &&
 		(oldP.Flags&PrimFlagInlineColor) == (p.Flags&PrimFlagInlineColor) &&
-		(oldP.Flags&PrimFlagGradient) == (p.Flags&PrimFlagGradient) &&
+		(oldP.Flags&(PrimFlagGradient|PrimFlagBorderGradient)) == (p.Flags&(PrimFlagGradient|PrimFlagBorderGradient)) &&
 		p.LocalBounds() == oldP.LocalBounds()
 	if fastOK && p.Kind == PrimBackdropBlur {
 		fastOK = (p.Extra[0] > 0) == (oldP.Extra[0] > 0)

@@ -595,6 +595,11 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		if hasChain {
 			flags |= LayerGPUFlagHasClipChain
 		}
+		if clipNode.Flags&ClipNodeFlagSquircle != 0 ||
+			(!hasClipNode && id != 0 && pGPU.Flags&LayerGPUFlagSquircleClip != 0) ||
+			(desc.Flags&LayerClipSquircle != 0 && desc.Flags&(LayerClipRect|LayerClipRounded|LayerClipA8Mask) == 0) {
+			flags |= LayerGPUFlagSquircleClip
+		}
 		if visible && op > 0 && tier >= ClipScissor && tier <= ClipA8Mask &&
 			(hasChain || (clipBounds[2] > 0 && clipBounds[3] > 0)) {
 			clipTiers[tier-ClipScissor]++
@@ -636,8 +641,12 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (tier ClipTier, bounds, radii [4]float32, aux uint16, hasChain bool, head uint16, hasNode bool, node ClipNodeGPU) {
 	tier, bounds, radii, aux = classifyLayerClip(id, desc, wt, pGPU)
 	hasA8 := desc.Flags&LayerClipA8Mask != 0
-	hasRounded := desc.Flags&LayerClipRounded != 0
+	hasRounded := desc.Flags&(LayerClipRounded|LayerClipSquircle) != 0
 	hasRect := desc.Flags&LayerClipRect != 0
+	var nodeFlags uint16
+	if desc.Flags&LayerClipSquircle != 0 {
+		nodeFlags |= ClipNodeFlagSquircle
+	}
 	parentHead := ClipNodeNone
 	if id != 0 {
 		parentHead = s.clipHead[s.layerParent[id]]
@@ -675,6 +684,7 @@ func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGP
 		ParentIndex: parentHead,
 		Tier:        uint16(nodeTier),
 		Aux:         desc.ClipMaskSlot,
+		Flags:       nodeFlags,
 	}
 	idx := uint16(len(s.clips))
 	s.clips = append(s.clips, node)
@@ -687,7 +697,7 @@ func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGP
 
 func classifyLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (ClipTier, [4]float32, [4]float32, uint16) {
 	hasA8 := desc.Flags&LayerClipA8Mask != 0
-	hasRounded := desc.Flags&LayerClipRounded != 0
+	hasRounded := desc.Flags&(LayerClipRounded|LayerClipSquircle) != 0
 	hasRect := desc.Flags&LayerClipRect != 0
 
 	var pTier ClipTier
@@ -777,11 +787,13 @@ func (s *Scene) chunkHasDirtyParamOrBrush(sl *chunkSlot, dirtyParamMask [2]uint6
 			if p.ParamID != 0 && p.Flags&PrimFlagInlineColor == 0 && s.params.IsDirty(p.ParamID) {
 				return true
 			}
-			if p.ExtraParamID != 0 && s.params.IsDirty(p.ExtraParamID) {
+			if p.ExtraParamID != 0 && p.Flags&PrimFlagBorderGradient == 0 && s.params.IsDirty(p.ExtraParamID) {
 				return true
 			}
 		}
-		if brushCandidate && p.Flags&PrimFlagGradient != 0 && s.brushes.IsDirty(BrushID(p.AuxID)) {
+		if brushCandidate &&
+			((p.Flags&PrimFlagGradient != 0 && s.brushes.IsDirty(BrushID(p.AuxID))) ||
+				(p.Flags&PrimFlagBorderGradient != 0 && s.brushes.IsDirty(BrushID(p.ExtraParamID)))) {
 			return true
 		}
 	}

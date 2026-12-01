@@ -431,3 +431,95 @@ func TestCrossBackendParityL05bGradients(t *testing.T) {
 	check("metal", "software", mtlPix, swPix)
 	check("vulkan", "software", vkPix, swPix)
 }
+
+func TestCrossBackendParityL05bShapes(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("cross-backend Metal+Vulkan+Software parity requires darwin")
+	}
+	vp := image.Rect(0, 0, 224, 144)
+	sc := scene.NewScene(nil)
+
+	pFill, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.16, 0.22, 0.34, 1}})
+	pBorder, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.92, 0.72, 0.22, 1}})
+	pInset, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.02, 0.04, 0.08, 0.85}})
+	bBorder, _ := sc.Brushes().AllocMultiStopLinear(10, 82, 92, 134, scene.BrushFlagInterpOKLab, []scene.GradientStopGPU{
+		{Color: [4]float32{0.95, 0.25, 0.35, 1}, Offset: 0},
+		{Color: [4]float32{0.25, 0.85, 0.95, 1}, Offset: 1},
+	})
+
+	sqClipLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible | scene.LayerClipSquircle,
+		Opacity:    1,
+		Transform:  scene.IdentityTransform(),
+		ClipBounds: platform.RectF{X: 148, Y: 8, W: 66, H: 58},
+		ClipRadii:  [4]float32{18, 18, 18, 18},
+	})
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 224, 144, [4]float32{}, 0, scene.PackRGBA8(14, 16, 22, 255)),
+		scene.SquircleRectPrimitive(0, 10, 10, 62, 54, [4]float32{18, 18, 18, 18}, 2.5, pFill, pBorder),
+		scene.PerSideBorderRectPrimitive(0, 80, 10, 60, 54, [4]float32{8, 12, 6, 10}, [4]float32{2, 6, 3, 4}, pFill, pBorder, 0),
+		scene.StyledBorderRectPrimitive(0, 10, 78, 62, 56, [4]float32{10, 10, 10, 10}, scene.BorderDashed, 3, 12, 7, 1, pFill, scene.ParamID(bBorder), scene.PrimFlagBorderGradient),
+		scene.StyledBorderRectPrimitive(0, 80, 78, 60, 56, [4]float32{10, 10, 10, 10}, scene.BorderDotted, 3, 9, 0, 0.5, pFill, pBorder, 0),
+		scene.StyledBorderRectPrimitive(0, 148, 78, 66, 26, [4]float32{6, 6, 6, 6}, scene.BorderDouble, 6, 0, 0, 0, pFill, pBorder, 0),
+		scene.SquircleRectPrimitive(0, 148, 108, 66, 26, [4]float32{8, 8, 8, 8}, 0, pFill, 0),
+		scene.InsetShadowPrimitive(0, 148, 108, 66, 26, [4]float32{8, 8, 8, 8}, 6, 1, 2, 2, pInset, scene.PrimFlagSquircle),
+	})
+	sc.AllocChunk(sqClipLayer, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(sqClipLayer, 140, 2, 80, 70, [4]float32{}, 0, scene.PackRGBA8(60, 180, 220, 255)),
+	})
+
+	plan := sc.Compile(vp, 1, 0)
+
+	renderOffscreen := func(pref string) []byte {
+		t.Helper()
+		r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
+		if err != nil {
+			t.Fatalf("OpenOffscreen(%q): %v", pref, err)
+		}
+		defer r.Destroy()
+		if _, err := r.Render(plan, gpu.Resources{}); err != nil {
+			t.Fatalf("Render(%q): %v", pref, err)
+		}
+		rr := r.(gpu.ReadbackRenderer)
+		buf := make([]byte, vp.Dx()*vp.Dy()*4)
+		stride, w, h, ok := rr.Readback(buf)
+		if !ok || w != vp.Dx() || h != vp.Dy() {
+			t.Fatalf("Readback(%q) failed", pref)
+		}
+		out := make([]byte, w*h*4)
+		for y := range h {
+			copy(out[y*w*4:(y+1)*w*4], buf[y*stride:y*stride+w*4])
+		}
+		return out
+	}
+
+	swPix := renderOffscreen("software")
+	mtlPix := renderOffscreen("metal")
+	vkPix := renderOffscreen("vulkan")
+
+	check := func(aName, bName string, a, b []byte) {
+		t.Helper()
+		var maxD, maxIdx int
+		for i := range a {
+			d := int(a[i]) - int(b[i])
+			if d < 0 {
+				d = -d
+			}
+			if d > maxD {
+				maxD = d
+				maxIdx = i
+			}
+		}
+		if maxD > 2 {
+			px := maxIdx / 4
+			t.Fatalf("%s vs %s L0.5b shapes parity exceeded <= 2/255: maxDelta=%d at (%d,%d) %s=%v %s=%v",
+				aName, bName, maxD, px%vp.Dx(), px/vp.Dx(), aName, a[px*4:px*4+4], bName, b[px*4:px*4+4])
+		}
+		t.Logf("%s vs %s L0.5b shapes maxDelta=%d/255", aName, bName, maxD)
+	}
+	check("metal", "vulkan", mtlPix, vkPix)
+	check("metal", "software", mtlPix, swPix)
+	check("vulkan", "software", vkPix, swPix)
+}

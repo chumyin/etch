@@ -5,6 +5,11 @@ import "structs"
 // ClipNodeNone marks the root/end of a ClipNodeGPU parent chain.
 const ClipNodeNone uint16 = 0xFFFF
 
+// ClipNodeFlag bits stored in ClipNodeGPU.Flags.
+const (
+	ClipNodeFlagSquircle uint16 = 1 << 0
+)
+
 // ClipNodeGPU is a 64-byte pointer-free clip node stored in FramePlan.Clips.
 // Nested or rotated clips form an ancestor linked list via ParentIndex so GPU
 // shaders can evaluate exact intersection of arbitrarily nested rounded/scissor
@@ -17,5 +22,5 @@ type ClipNodeGPU struct {
 	ParentIndex uint16      // parent ClipNodeGPU index, or ClipNodeNone (2 B)
 	Tier        uint16      // ClipTier for this node (2 B)
 	Aux         uint16      // A8 mask slot when Tier == ClipA8Mask (2 B)
-	Pad         uint16
+	Flags       uint16      // ClipNodeFlagSquircle etc. (2 B)
 }

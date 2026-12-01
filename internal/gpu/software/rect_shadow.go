@@ -234,9 +234,27 @@ func evalBrushGradient(b scene.BrushGPU, stops []scene.GradientStopGPU, lx, ly f
 	return mixGradientColors(gpu.ColorF(b.Color0), gpu.ColorF(b.Color1), t, b.Flags)
 }
 
+func rectPerimeterArc(dx, dy, hx, hy float32) float32 {
+	if abs32(dy)*hx >= abs32(dx)*hy {
+		if dy < 0 {
+			return dx + hx
+		}
+		return 2*hx + 2*hy + (hx - dx)
+	}
+	if dx >= 0 {
+		return 2*hx + (dy + hy)
+	}
+	return 4*hx + 2*hy + (hy - dy)
+}
+
 func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, brushes []scene.BrushGPU, stops []scene.GradientStopGPU, scale float32) {
 	isGradient := p.Flags&scene.PrimFlagGradient != 0
-	if !isGradient && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain {
+	isSquircle := p.Flags&scene.PrimFlagSquircle != 0
+	isPerSide := p.Flags&scene.PrimFlagPerSideBorder != 0
+	isBorderGrad := p.Flags&scene.PrimFlagBorderGradient != 0
+	subStyle := scene.BorderSubStyle(p.AtlasKind)
+	if !isGradient && !isSquircle && !isPerSide && !isBorderGrad && subStyle == scene.BorderSolid &&
+		pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain {
 		r.drawRectAxisAligned(p, pl, params, scale)
 		return
 	}
@@ -245,29 +263,66 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 		return
 	}
 
-	var fill gpu.ColorF
-	var brush scene.BrushGPU
+	var fill, border gpu.ColorF
+	var brush, borderBrush scene.BrushGPU
 	hasBrush := false
-	border := gpu.ResolveExtraColor(*p, params)
-	borderW := p.Extra[0] * scale
-	if p.Flags&scene.PrimFlagHairline != 0 && p.Extra[0] > 0 && borderW < 1 {
-		borderW = 1
+	hasBorderBrush := false
+
+	var bt, br, bb, bl, borderW float32
+	isHairline := p.Flags&scene.PrimFlagHairline != 0
+	if isPerSide {
+		bt = max(p.Extra[0]*scale, 0)
+		br = max(p.Extra[1]*scale, 0)
+		bb = max(p.Extra[2]*scale, 0)
+		bl = max(p.Extra[3]*scale, 0)
+		if isHairline {
+			if p.Extra[0] > 0 && bt < 1 {
+				bt = 1
+			}
+			if p.Extra[1] > 0 && br < 1 {
+				br = 1
+			}
+			if p.Extra[2] > 0 && bb < 1 {
+				bb = 1
+			}
+			if p.Extra[3] > 0 && bl < 1 {
+				bl = 1
+			}
+		}
+	} else {
+		borderW = p.Extra[0] * scale
+		if isHairline && p.Extra[0] > 0 && borderW < 1 {
+			borderW = 1
+		}
+		if borderW < 0 {
+			borderW = 0
+		}
 	}
-	if borderW <= 0 {
-		borderW = 0
+	hasBorder := (isPerSide && (bt+br+bb+bl) > 0) || (!isPerSide && borderW > 0)
+	if !hasBorder {
 		border = gpu.ColorF{}
+	} else if isBorderGrad {
+		if int(p.ExtraParamID) > 0 && int(p.ExtraParamID) < len(brushes) {
+			borderBrush = brushes[p.ExtraParamID]
+			hasBorderBrush = true
+		}
+	} else {
+		border = gpu.ResolveExtraColor(*p, params)
+		if border[3] <= 0 {
+			hasBorder = false
+		}
 	}
 	if isGradient {
 		if int(p.AuxID) < len(brushes) {
 			brush = brushes[p.AuxID]
 			hasBrush = true
 		}
-		if (!hasBrush || (brush.Flags&scene.BrushFlagMultiStop == 0 && brush.Color0[3] <= 0 && brush.Color1[3] <= 0)) && border[3] <= 0 {
+		if (!hasBrush || (brush.Flags&scene.BrushFlagMultiStop == 0 && brush.Color0[3] <= 0 && brush.Color1[3] <= 0)) && !hasBorder {
 			return
 		}
 	} else {
 		fill = gpu.ResolvePrimitiveColor(*p, params)
-		if fill[3] <= 0 && border[3] <= 0 {
+		if fill[3] <= 0 && !hasBorder {
 			return
 		}
 	}
@@ -277,6 +332,17 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 	cxLocal := p.Bounds[0]*scale + hx
 	cyLocal := p.Bounds[1]*scale + hy
 	radii := scaleArr4(p.UVOrRadii, scale)
+
+	inHX := max(hx-(bl+br)*0.5, 0)
+	inHY := max(hy-(bt+bb)*0.5, 0)
+	inCX := cxLocal + (bl-br)*0.5
+	inCY := cyLocal + (bt-bb)*0.5
+	inRadii := [4]float32{
+		max(radii[0]-min(bt, bl), 0),
+		max(radii[1]-min(bt, br), 0),
+		max(radii[2]-min(bb, br), 0),
+		max(radii[3]-min(bb, bl), 0),
+	}
 
 	inv := pl.inv
 	invScale := pl.invScale
@@ -297,7 +363,7 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 					continue
 				}
 				lx, ly := transformPt(inv, fpx, fpy)
-				dist := sdRoundedBox(lx-cxLocal, ly-cyLocal, hx, hy, radii)
+				dist := sdBox(lx-cxLocal, ly-cyLocal, hx, hy, radii, isSquircle)
 				covOut := clamp01(0.5 - dist)
 				if covOut <= 0 {
 					continue
@@ -318,13 +384,65 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 				}
 
 				var sr, sg, sb, sa float32
-				if borderW > 0 {
-					covIn := clamp01(0.5 - (dist + borderW))
-					wBorder := max(covOut-covIn, 0)
-					sr = fill[0]*covIn + border[0]*wBorder
-					sg = fill[1]*covIn + border[1]*wBorder
-					sb = fill[2]*covIn + border[2]*wBorder
-					sa = fill[3]*covIn + border[3]*wBorder
+				if hasBorder {
+					if isBorderGrad {
+						if hasBorderBrush {
+							border = evalBrushGradient(borderBrush, stops, lx*invScale, ly*invScale)
+							if border[3] > 0 {
+								d := ignDither(px, py)
+								border[0] = min(max(border[0]+d, 0), border[3])
+								border[1] = min(max(border[1]+d, 0), border[3])
+								border[2] = min(max(border[2]+d, 0), border[3])
+							}
+						} else {
+							border = gpu.ColorF{}
+						}
+					}
+					var covIn, wBorder, fillCov float32
+					if isPerSide {
+						if inHX > 0 && inHY > 0 {
+							dIn := sdBox(lx-inCX, ly-inCY, inHX, inHY, inRadii, isSquircle)
+							covIn = clamp01(0.5 - dIn)
+						}
+						wBorder = max(covOut-covIn, 0)
+						fillCov = covIn
+					} else {
+						covIn = clamp01(0.5 - (dist + borderW))
+						wBorder = max(covOut-covIn, 0)
+						switch subStyle {
+						case scene.BorderDouble:
+							bw3 := borderW * (1.0 / 3.0)
+							covOut1 := clamp01(0.5 - (dist + bw3))
+							covIn2 := clamp01(0.5 - (dist + 2.0*bw3))
+							wBorder = max(covOut-covOut1, 0) + max(covIn2-covIn, 0)
+							fillCov = clamp01(covOut - wBorder)
+						case scene.BorderDashed, scene.BorderDotted:
+							sArc := rectPerimeterArc(lx-cxLocal, ly-cyLocal, hx, hy)
+							period := max(p.Extra[1]*scale, borderW*2.0)
+							u := sArc + p.Extra[3]*scale
+							cellC := (float32(math.Floor(float64(u/period))) + 0.5) * period
+							dx := u - cellC
+							if subStyle == scene.BorderDashed {
+								dashW := period * 0.55
+								if p.Extra[2] > 0 {
+									dashW = min(p.Extra[2]*scale, period)
+								}
+								wBorder *= clamp01(0.5 - (abs32(dx) - dashW*0.5))
+							} else {
+								rDot := borderW * 0.5
+								dy := dist + rDot
+								dotCov := clamp01(0.5 - (float32(math.Hypot(float64(dx), float64(dy))) - rDot))
+								wBorder = min(covOut, dotCov)
+							}
+							fillCov = clamp01(covOut - wBorder)
+						default:
+							fillCov = covIn
+						}
+					}
+					sr = fill[0]*fillCov + border[0]*wBorder
+					sg = fill[1]*fillCov + border[1]*wBorder
+					sb = fill[2]*fillCov + border[2]*wBorder
+					sa = fill[3]*fillCov + border[3]*wBorder
 				} else {
 					sr = fill[0] * covOut
 					sg = fill[1] * covOut
@@ -469,9 +587,14 @@ func drawRectEdgesRange(
 }
 
 func (r *Renderer) drawShadow(p *scene.Primitive, pl *preparedLayer, params []scene.ParamEntry, scale float32) {
+	isInset := p.Flags&scene.PrimFlagInsetShadow != 0
+	isSquircle := p.Flags&scene.PrimFlagSquircle != 0
 	blurPx := max(p.Extra[0]*scale, 0)
 	spreadPx := p.Extra[1] * scale
-	expandPx := 3*blurPx + max(spreadPx, 0) + 1
+	var expandPx float32 = 1
+	if !isInset {
+		expandPx = 3*blurPx + max(spreadPx, 0) + 1
+	}
 
 	bounds := primitivePixelBounds(p, pl, scale, expandPx)
 	if bounds.Empty() || bounds.Intersect(r.damageUnion).Empty() {
@@ -483,25 +606,54 @@ func (r *Renderer) drawShadow(p *scene.Primitive, pl *preparedLayer, params []sc
 		return
 	}
 
-	hx := max(p.Bounds[2]*0.5*scale+spreadPx, 0)
-	hy := max(p.Bounds[3]*0.5*scale+spreadPx, 0)
-	radii := [4]float32{
-		max(p.UVOrRadii[0]*scale+spreadPx, 0),
-		max(p.UVOrRadii[1]*scale+spreadPx, 0),
-		max(p.UVOrRadii[2]*scale+spreadPx, 0),
-		max(p.UVOrRadii[3]*scale+spreadPx, 0),
+	boxHX := p.Bounds[2] * 0.5 * scale
+	boxHY := p.Bounds[3] * 0.5 * scale
+	boxRadii := scaleArr4(p.UVOrRadii, scale)
+
+	if !isInset && !isSquircle && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain {
+		hx := max(boxHX+spreadPx, 0)
+		hy := max(boxHY+spreadPx, 0)
+		if hx > 0 && hy > 0 {
+			radii := [4]float32{
+				max(boxRadii[0]+spreadPx, 0),
+				max(boxRadii[1]+spreadPx, 0),
+				max(boxRadii[2]+spreadPx, 0),
+				max(boxRadii[3]+spreadPx, 0),
+			}
+			r.drawShadowAxisAligned(p, pl, col, blurPx, scale, bounds, hx, hy, radii)
+			return
+		}
 	}
 
-	if pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain && hx > 0 && hy > 0 {
-		r.drawShadowAxisAligned(p, pl, col, blurPx, scale, bounds, hx, hy, radii)
-		return
-	}
-
-	cxLocal := p.Bounds[0]*scale + p.Bounds[2]*0.5*scale
-	cyLocal := p.Bounds[1]*scale + p.Bounds[3]*0.5*scale
+	cxLocal := p.Bounds[0]*scale + boxHX
+	cyLocal := p.Bounds[1]*scale + boxHY
 	inv := pl.inv
 	opacity := pl.layer.Opacity
 	stride := r.width * 4
+
+	var inHX, inHY, offX, offY float32
+	var sRadii [4]float32
+	if isInset {
+		inHX = max(boxHX-spreadPx, 0)
+		inHY = max(boxHY-spreadPx, 0)
+		offX = p.Extra[2] * scale
+		offY = p.Extra[3] * scale
+		sRadii = [4]float32{
+			max(boxRadii[0]-spreadPx, 0),
+			max(boxRadii[1]-spreadPx, 0),
+			max(boxRadii[2]-spreadPx, 0),
+			max(boxRadii[3]-spreadPx, 0),
+		}
+	} else {
+		inHX = max(boxHX+spreadPx, 0)
+		inHY = max(boxHY+spreadPx, 0)
+		sRadii = [4]float32{
+			max(boxRadii[0]+spreadPx, 0),
+			max(boxRadii[1]+spreadPx, 0),
+			max(boxRadii[2]+spreadPx, 0),
+			max(boxRadii[3]+spreadPx, 0),
+		}
+	}
 
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr)
@@ -518,8 +670,21 @@ func (r *Renderer) drawShadow(p *scene.Primitive, pl *preparedLayer, params []sc
 					continue
 				}
 				lx, ly := transformPt(inv, fpx, fpy)
-				d := sdRoundedBox(lx-cxLocal, ly-cyLocal, hx, hy, radii)
-				cov := evalShadowCov(d, blurPx)
+				var cov float32
+				if isInset {
+					covOut := clamp01(0.5 - sdBox(lx-cxLocal, ly-cyLocal, boxHX, boxHY, boxRadii, isSquircle))
+					if covOut <= 0 {
+						continue
+					}
+					dIn := max(boxHX, boxHY)
+					if inHX > 0 && inHY > 0 {
+						dIn = sdBox(lx-(cxLocal+offX), ly-(cyLocal+offY), inHX, inHY, sRadii, isSquircle)
+					}
+					cov = covOut * evalShadowCov(-dIn, blurPx)
+				} else {
+					d := sdBox(lx-cxLocal, ly-cyLocal, inHX, inHY, sRadii, isSquircle)
+					cov = evalShadowCov(d, blurPx)
+				}
 				if cov <= 0 {
 					continue
 				}

@@ -50,7 +50,7 @@ void main() {
 
     float edge_cov = 1.0;
     if (radii.x > 0.0 || radii.y > 0.0 || radii.z > 0.0 || radii.w > 0.0) {
-        edge_cov = clamp(0.5 - sd_rounded_box(v_local_px - center, vec2(hx, hy), radii), 0.0, 1.0);
+        edge_cov = clamp(0.5 - sd_box(v_local_px - center, vec2(hx, hy), radii, (prim_flags(p) & PRIM_FLAG_SQUIRCLE) != 0u), 0.0, 1.0);
     } else if (v_norm_uv.x < 0.0 || v_norm_uv.x >= 1.0 || v_norm_uv.y < 0.0 || v_norm_uv.y >= 1.0) {
         edge_cov = 0.0;
     }

@@ -21,6 +21,7 @@ type preparedLayer struct {
 	clipTier       scene.ClipTier
 	hasClip        bool
 	hasRoundedClip bool
+	clipSquircle   bool
 	hasClipChain   bool
 	scale          float32
 	invScale       float32
@@ -97,6 +98,7 @@ func prepareLayer(layer scene.LayerGPU, scale float32, width, height int, clips 
 	)
 	if tier == scene.ClipRoundedSDF || (tier == scene.ClipStencil && (layer.ClipRadii[0] > 0 || layer.ClipRadii[1] > 0 || layer.ClipRadii[2] > 0 || layer.ClipRadii[3] > 0)) {
 		pl.hasRoundedClip = true
+		pl.clipSquircle = layer.Flags&scene.LayerGPUFlagSquircleClip != 0
 		pl.clipHX = cw * 0.5
 		pl.clipHY = ch * 0.5
 		pl.clipCX = cx + pl.clipHX
@@ -136,7 +138,7 @@ func evalPreparedLayerClip(pl *preparedLayer, px, py int, fpx, fpy float32) floa
 	if px >= pl.clipSafe.Min.X && px < pl.clipSafe.Max.X && py >= pl.clipSafe.Min.Y && py < pl.clipSafe.Max.Y {
 		return 1
 	}
-	d := sdRoundedBox(fpx-pl.clipCX, fpy-pl.clipCY, pl.clipHX, pl.clipHY, pl.clipRadii)
+	d := sdBox(fpx-pl.clipCX, fpy-pl.clipCY, pl.clipHX, pl.clipHY, pl.clipRadii, pl.clipSquircle)
 	return clamp01(0.5 - d)
 }
 
@@ -168,7 +170,7 @@ func evalClipChain(pl *preparedLayer, fpx, fpy float32) float32 {
 			}
 			hx := bw * 0.5
 			hy := bh * 0.5
-			d := sdRoundedBox(lx-(bx+hx), ly-(by+hy), hx, hy, node.Radii)
+			d := sdBox(lx-(bx+hx), ly-(by+hy), hx, hy, node.Radii, node.Flags&scene.ClipNodeFlagSquircle != 0)
 			nodeCov = clamp01(0.5 - d*scale)
 		case scene.ClipA8Mask:
 			nodeCov = evalClipNodeA8Mask(pl.shapeAtlas, node.Aux, bx, by, bw, bh, lx, ly, scale)
@@ -400,6 +402,54 @@ func invertTransformPx(t [6]float32, scale float32) ([6]float32, bool) {
 
 func scaleArr4(v [4]float32, s float32) [4]float32 {
 	return [4]float32{v[0] * s, v[1] * s, v[2] * s, v[3] * s}
+}
+
+func sdBox(px, py, hx, hy float32, r [4]float32, squircle bool) float32 {
+	if !squircle {
+		return sdRoundedBox(px, py, hx, hy, r)
+	}
+	var rad float32
+	if px >= 0 {
+		if py < 0 {
+			rad = r[1]
+		} else {
+			rad = r[2]
+		}
+	} else {
+		if py < 0 {
+			rad = r[0]
+		} else {
+			rad = r[3]
+		}
+	}
+	maxR := min(hx, hy)
+	if rad > maxR {
+		rad = maxR
+	}
+	if rad < 0 {
+		rad = 0
+	}
+	qx := abs32(px) - hx + rad
+	qy := abs32(py) - hy + rad
+	if qx > 0 && qy > 0 {
+		if rad <= 1e-4 {
+			return float32(math.Sqrt(float64(qx*qx+qy*qy))) - rad
+		}
+		ux := float64(qx / rad)
+		uy := float64(qy / rad)
+		u2x := ux * ux
+		u2y := uy * uy
+		s4 := u2x*u2x + u2y*u2y
+		if s4 <= 1e-12 {
+			return -rad
+		}
+		g := math.Pow(s4, -0.75) * math.Sqrt(u2x*u2x*u2x+u2y*u2y*u2y)
+		if g < 1e-4 {
+			g = 1e-4
+		}
+		return float32(((math.Pow(s4, 0.25) - 1.0) * float64(rad)) / g)
+	}
+	return max(qx, qy) - rad
 }
 
 func sdRoundedBox(px, py, hx, hy float32, r [4]float32) float32 {

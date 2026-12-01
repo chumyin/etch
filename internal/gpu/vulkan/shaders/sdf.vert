@@ -21,7 +21,7 @@ void main() {
 
     float scale = u.scale;
     float expand_dip = 1.0 / scale;
-    if (prim_kind(p) == PRIM_KIND_SHADOW) {
+    if (prim_kind(p) == PRIM_KIND_SHADOW && (prim_flags(p) & PRIM_FLAG_INSET_SHADOW) == 0u) {
         float blur_px = max(p.extra.x * scale, 0.0);
         float spread_px = p.extra.y * scale;
         float expand_px = 3.0 * blur_px + max(spread_px, 0.0) + 1.0;

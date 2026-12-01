@@ -92,13 +92,24 @@ const uint PRIM_FLAG_INLINE_COLOR  = 1u << 0;
 const uint PRIM_FLAG_SNAP_TEXT     = 1u << 3;
 const uint PRIM_FLAG_HAIRLINE      = 1u << 4;
 const uint PRIM_FLAG_GRADIENT      = 1u << 5;
-const uint PRIM_FLAG_NORMALIZED_UV = 1u << 6;
+const uint PRIM_FLAG_NORMALIZED_UV  = 1u << 6;
 const uint PRIM_FLAG_FILTER_NEAREST = 1u << 7;
+const uint PRIM_FLAG_SQUIRCLE       = 1u << 8;
+const uint PRIM_FLAG_INSET_SHADOW   = 1u << 9;
+const uint PRIM_FLAG_PER_SIDE_BORDER = 1u << 10;
+const uint PRIM_FLAG_BORDER_GRADIENT = 1u << 11;
+
+const uint BORDER_SOLID             = 0u;
+const uint BORDER_DASHED            = 1u;
+const uint BORDER_DOTTED            = 2u;
+const uint BORDER_DOUBLE            = 3u;
 
 const uint LAYER_CLIP_TIER_MASK      = 0x7u;
 const uint LAYER_FLAG_SNAP_TEXT      = 1u << 4;
 const uint LAYER_FLAG_HAS_CLIP_CHAIN = 1u << 5;
+const uint LAYER_FLAG_SQUIRCLE_CLIP  = 1u << 8;
 const uint CLIP_NODE_NONE            = 0xFFFFu;
+const uint CLIP_NODE_FLAG_SQUIRCLE   = 1u << 0;
 
 const uint CLIP_NONE        = 0u;
 const uint CLIP_SCISSOR     = 1u;
@@ -120,6 +131,7 @@ const uint BRUSH_FLAG_INTERP_LINEAR = 1u << 3;
 const uint BRUSH_FLAG_MULTI_STOP    = 1u << 4;
 
 uint prim_kind(PrimitiveGPU p)           { return p.header.x & 0xFFu; }
+uint prim_atlas_kind(PrimitiveGPU p)     { return (p.header.x >> 8u) & 0xFFu; }
 uint prim_flags(PrimitiveGPU p)          { return (p.header.x >> 16u) & 0xFFFFu; }
 uint prim_layer_id(PrimitiveGPU p)       { return p.header.y & 0xFFFFu; }
 uint prim_param_id(PrimitiveGPU p)       { return (p.header.y >> 16u) & 0xFFFFu; }
@@ -130,6 +142,7 @@ uint layer_flags(LayerGPU l)             { return l.flags_aux & 0xFFFFu; }
 uint layer_clip_aux(LayerGPU l)          { return (l.flags_aux >> 16u) & 0xFFFFu; }
 uint clip_node_parent(ClipNodeGPU cn)    { return cn.parent_tier & 0xFFFFu; }
 uint clip_node_tier(ClipNodeGPU cn)      { return (cn.parent_tier >> 16u) & 0xFFFFu; }
+uint clip_node_flags(ClipNodeGPU cn)     { return (cn.aux_pad >> 16u) & 0xFFFFu; }
 
 vec2 transform_pt(LayerGPU l, float x, float y) {
     return vec2(l.t0 * x + l.t2 * y + l.t4, l.t1 * x + l.t3 * y + l.t5);
@@ -157,6 +170,29 @@ float sd_rounded_box(vec2 p, vec2 b, vec4 r) {
     vec2 q = abs(p) - b + rad;
     if (q.x > 0.0 && q.y > 0.0) {
         return length(q) - rad;
+    }
+    return max(q.x, q.y) - rad;
+}
+
+float sd_box(vec2 p, vec2 b, vec4 r, bool squircle) {
+    if (!squircle) {
+        return sd_rounded_box(p, b, r);
+    }
+    float rad = (p.x >= 0.0) ? ((p.y < 0.0) ? r.y : r.z) : ((p.y < 0.0) ? r.x : r.w);
+    rad = clamp(rad, 0.0, min(b.x, b.y));
+    vec2 q = abs(p) - b + rad;
+    if (q.x > 0.0 && q.y > 0.0) {
+        if (rad <= 1e-4) {
+            return length(q) - rad;
+        }
+        vec2 u = q / rad;
+        vec2 u2 = u * u;
+        float s4 = u2.x * u2.x + u2.y * u2.y;
+        if (s4 <= 1e-12) {
+            return -rad;
+        }
+        float g = max(pow(s4, -0.75) * sqrt(u2.x * u2.x * u2.x + u2.y * u2.y * u2.y), 1e-4);
+        return ((pow(s4, 0.25) - 1.0) * rad) / g;
     }
     return max(q.x, q.y) - rad;
 }
@@ -196,7 +232,7 @@ float eval_layer_clip(LayerGPU l, float scale, vec2 world_px, uint clip_count, u
                     vec2 half_size = vec2(cw * 0.5, ch * 0.5);
                     vec2 center = vec2(cx + half_size.x, cy + half_size.y);
                     vec4 radii = vec4(cn.r0, cn.r1, cn.r2, cn.r3) * scale;
-                    float d = sd_rounded_box(local_px - center, half_size, radii) * aa_scale;
+                    float d = sd_box(local_px - center, half_size, radii, (clip_node_flags(cn) & CLIP_NODE_FLAG_SQUIRCLE) != 0u) * aa_scale;
                     cov *= clamp(0.5 - d, 0.0, 1.0);
                 } else if (c_tier == CLIP_SCISSOR || c_tier == CLIP_STENCIL) {
                     if (cn.inv1 == 0.0 && cn.inv2 == 0.0) {
@@ -268,7 +304,7 @@ float eval_layer_clip(LayerGPU l, float scale, vec2 world_px, uint clip_count, u
         vec2 half_size = vec2(cw * 0.5, ch * 0.5);
         vec2 center = vec2(cx + half_size.x, cy + half_size.y);
         vec4 radii = vec4(l.cr0, l.cr1, l.cr2, l.cr3) * scale;
-        float d = sd_rounded_box(world_px - center, half_size, radii);
+        float d = sd_box(world_px - center, half_size, radii, (lflags & LAYER_FLAG_SQUIRCLE_CLIP) != 0u);
         return clamp(0.5 - d, 0.0, 1.0);
     }
     return 1.0;

@@ -34,7 +34,7 @@ void main() {
     }
     vec2 half_size = bu.bounds_px.zw * 0.5;
     vec2 center = bu.bounds_px.xy + half_size;
-    float cov = clamp(0.5 - sd_rounded_box(local_px - center, half_size, bu.radii_px), 0.0, 1.0) * bu.opacity * clip_cov;
+    float cov = clamp(0.5 - sd_box(local_px - center, half_size, bu.radii_px, (bu.flags & 1u) != 0u), 0.0, 1.0) * bu.opacity * clip_cov;
     if (cov <= 0.0) {
         discard;
     }
