@@ -68,6 +68,12 @@ func TestSemanticTierImportDAG(t *testing.T) {
 						t.Errorf("%s (%s): rt tier must not import %s", p, relPkg, impPath)
 					}
 				}
+
+				if tier == "ui" {
+					if relImp == "internal" || strings.HasPrefix(relImp, "internal/") {
+						t.Errorf("%s (%s): ui tier must not import %s", p, relPkg, impPath)
+					}
+				}
 			}
 			return nil
 		})
@@ -79,9 +85,12 @@ func TestSemanticTierImportDAG(t *testing.T) {
 
 func TestNoExportedInternalTypeLeaks(t *testing.T) {
 	fset := token.NewFileSet()
-	for _, tier := range []string{"gfx", "rt"} {
+	for _, tier := range []string{"gfx", "rt", "ui"} {
 		err := filepath.WalkDir(tier, func(p string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
+				if d == nil && tier == "ui" {
+					return nil
+				}
 				return walkErr
 			}
 			if d.IsDir() {

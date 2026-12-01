@@ -207,6 +207,9 @@ func (s *Surface) Bindings() *binding.Table { return s.bindings }
 // Hit returns s's retained spatial HitIndex.
 func (s *Surface) Hit() *hit.Index { return s.hitIndex }
 
+// AllocHitOwner allocates a unique non-zero hit-region owner ID scoped to s.
+func (s *Surface) AllocHitOwner() uint32 { return s.allocHitOwner() }
+
 func (s *Surface) allocHitOwner() uint32 {
 	if s == nil {
 		return 0
@@ -298,6 +301,18 @@ func (s *Surface) host() platform.RenderHost {
 		return c.Host
 	}
 	return nil
+}
+
+// Post schedules fn onto the UI/host main thread associated with s.
+func (s *Surface) Post(fn func()) bool {
+	if s == nil || fn == nil || s.detached.Load() {
+		return false
+	}
+	if post := s.postFn(); post != nil {
+		post(fn)
+		return true
+	}
+	return false
 }
 
 func (s *Surface) postFn() func(func()) {
