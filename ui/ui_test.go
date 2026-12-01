@@ -49,7 +49,7 @@ func TestScopeIsolationAndChunkPacking(t *testing.T) {
 
 	tv, err := ui.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
-		ui.Col(c).Size(ui.Fill(1), ui.Fill(1)).Body(func() {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			ui.Scope(c, "scopeA", func(c *ui.Ctx) {
 				scopeABuilds++
 				ui.Box(c).Size(ui.Fixed(80), ui.Fixed(24)).Bg(ui.Hex(0x224466))
@@ -57,7 +57,7 @@ func TestScopeIsolationAndChunkPacking(t *testing.T) {
 			ui.Scope(c, "scopeB", func(c *ui.Ctx) {
 				scopeBBuilds++
 				v := countB.Get(c)
-				ui.Col(c).Size(ui.Fill(1), ui.Fixed(240)).Body(func() {
+				ui.Col(c).Size(ui.Fill, ui.Fixed(240)).Body(func() {
 					for i := range 100 {
 						col := ui.Hex(0x334455)
 						if i == 0 && v%2 == 0 {
@@ -215,7 +215,7 @@ func TestStateConcurrentGoroutines(t *testing.T) {
 			_ = v
 			ui.Box(c).Size(ui.Fixed(50), ui.Fixed(50)).
 				Bg(ui.StateColor(c, tint)).
-				OpacityFloat(ui.StateFloat(c, scalar))
+				Opacity(ui.StateFloat(c, scalar))
 		})
 	}, ui.TestViewOptions{Width: 120, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -264,11 +264,11 @@ func TestGPUBoundColorAndFloatZeroRebuild(t *testing.T) {
 		builds++
 		spr := ui.SpringFrom(c, "slide", 0, targetX, motion.SpringSnappy)
 		mix := ui.Mix(c, ui.StateColor(c, colA), ui.StateColor(c, colB), ui.Const(0.5))
-		ui.Box(c).Size(ui.Fill(1), ui.Fill(1)).Body(func() {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			ui.Box(c).Size(ui.Fixed(40), ui.Fixed(40)).
 				Pos(10, 10).
-				TranslateFloat(spr, ui.Const(0)).
-				OpacityFloat(ui.Lerp(c, 0.4, 1.0, ui.StateFloat(c, ui.NewState(float32(0.5))))).
+				Translate(spr, ui.Const(0)).
+				Opacity(ui.Lerp(c, 0.4, 1.0, ui.StateFloat(c, ui.NewState(float32(0.5))))).
 				Bg(mix)
 		})
 	}, ui.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
@@ -308,8 +308,8 @@ func TestTextStateLeafPatchZeroParentRebuild(t *testing.T) {
 
 	tv, err := ui.NewTestView(func(c *ui.Ctx) {
 		builds++
-		ui.Col(c).Size(ui.Fill(1), ui.Fill(1)).Pad(ui.PadAll(12)).Body(func() {
-			ui.TextState(c, msg, text.Style{Size: 18}).Color(ui.Hex(0xffffff))
+		ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.PadAll(12)).Body(func() {
+			ui.TextState(c, msg, text.Style{Size: 18}).Fg(ui.Hex(0xffffff))
 		})
 	}, ui.TestViewOptions{Width: 240, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -342,7 +342,7 @@ func TestChurnZeroLeaks10K(t *testing.T) {
 	var disposes atomic.Int32
 
 	tv, err := ui.NewTestView(func(c *ui.Ctx) {
-		ui.Col(c).Size(ui.Fill(1), ui.Fill(1)).Body(func() {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			if mounted.Get(c) {
 				for i := range N {
 					// Mix literal fills, reactive fills, borders, shadows, springs, Use, and Text across 10k nodes.
@@ -357,7 +357,7 @@ func TestChurnZeroLeaks10K(t *testing.T) {
 						h.Bg(ui.Hex(0x556677)).Shadow(ui.Shadow{Blur: 2, Color: ui.HexA(0x00000044)})
 					case 3:
 						sp := ui.SpringFrom(c, i, 0, 1, motion.SpringSnappy)
-						h.Bg(ui.Hex(0x667788)).OpacityFloat(sp)
+						h.Bg(ui.Hex(0x667788)).Opacity(sp)
 					default:
 						h.Bg(ui.Hex(0x334455))
 					}
@@ -432,25 +432,25 @@ func TestAuditParityCrossBackend(t *testing.T) {
 			showExtra := ui.NewState(true)
 
 			tv, err := ui.NewTestView(func(c *ui.Ctx) {
-				ui.Col(c).Size(ui.Fill(1), ui.Fill(1)).Pad(ui.PadAll(8)).Gap(6).
+				ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.PadAll(8)).Gap(6).
 					Bg(ui.Hex(0x181a20)).Body(func() {
-					ui.Row(c).Size(ui.Fill(1), ui.Fixed(44)).Gap(8).Body(func() {
+					ui.Row(c).Size(ui.Fill, ui.Fixed(44)).Gap(8).Body(func() {
 						ui.Box(c).Size(ui.Fixed(60), ui.Fixed(40)).
 							Radius(8).Squircle(true).
 							Bg(ui.Mix(c, ui.StateColor(c, accent), ui.Hex(0xffffff), ui.Const(0.25))).
 							Border(ui.Border{Sides: [4]float32{2, 1, 2, 1}, Color: ui.Hex(0xffffff)}).
 							Shadow(ui.Shadow{Blur: 4, OffsetY: 2, Color: ui.HexA(0x00000066)})
 						ui.Box(c).Size(ui.Fixed(60), ui.Fixed(40)).
-							Radius(6).Opacity(0.85).
+							Radius(6).Opacity(ui.F(0.85)).
 							Bg(ui.Hex(0x3366aa)).
 							Shadow(ui.Shadow{Blur: 3, Inset: true, OffsetY: 1, Color: ui.HexA(0x00000055)})
 					})
 					ui.Scope(c, "list", func(c *ui.Ctx) {
-						ui.Row(c).Size(ui.Fill(1), ui.Fixed(30)).Gap(6).Body(func() {
+						ui.Row(c).Size(ui.Fill, ui.Fixed(30)).Gap(6).Body(func() {
 							for _, k := range order.Get(c) {
 								ui.Box(c.KeyStr(k)).Size(ui.Fixed(36), ui.Fixed(26)).Radius(4).
 									Bg(ui.Hex(0x557799)).Body(func() {
-									ui.Text(c, k, text.Style{Size: 12}).Color(ui.Hex(0xffffff))
+									ui.Text(c, k, text.Style{Size: 12}).Fg(ui.Hex(0xffffff))
 								})
 							}
 							if showExtra.Get(c) {

@@ -19,20 +19,30 @@ type Size struct {
 	Val  float32
 }
 
-// Auto leaves sizing to container defaults.
-func Auto() Size { return Size{Kind: SizeAuto} }
+// Common value constraints so typical layouts avoid extra constructor parens.
+var (
+	// Auto leaves sizing to container defaults (hugging content unless stretched by parent).
+	Auto = Size{Kind: SizeAuto}
+	// Hug shrinks an axis to fit its content.
+	Hug = Size{Kind: SizeHug}
+	// Fill expands an axis to claim available space with weight 1.
+	Fill = Size{Kind: SizeFill, Val: 1}
+)
 
-// Fixed sizes an axis to an exact DIP length.
-func Fixed(dp float32) Size { return Size{Kind: SizeFixed, Val: dp} }
+// Px sizes an axis to an exact DIP length.
+func Px(dp float32) Size { return Size{Kind: SizeFixed, Val: dp} }
 
-// Percent sizes an axis to frac (0..1) of its parent's available inner extent.
-func Percent(frac float32) Size { return Size{Kind: SizePercent, Val: frac} }
+// Fixed is an alias for Px.
+func Fixed(dp float32) Size { return Px(dp) }
 
-// Hug shrinks an axis to fit its content.
-func Hug() Size { return Size{Kind: SizeHug} }
+// Pct sizes an axis to frac (0..1) of its parent's available inner extent.
+func Pct(frac float32) Size { return Size{Kind: SizePercent, Val: frac} }
 
-// Fill expands an axis to claim available space weighted by weight (<= 0 defaults to 1).
-func Fill(weight float32) Size {
+// Percent is an alias for Pct.
+func Percent(frac float32) Size { return Pct(frac) }
+
+// Flex expands an axis to claim available space weighted by weight (<= 0 defaults to 1).
+func Flex(weight float32) Size {
 	if weight <= 0 {
 		weight = 1
 	}
@@ -121,35 +131,137 @@ type ScrollIntoOpts struct {
 	Margin Edge
 }
 
+const (
+	styleW uint32 = 1 << iota
+	styleH
+	stylePad
+	styleGap
+	styleAlign
+	styleBg
+	styleFg
+	styleOpacity
+	styleRadii
+	styleSquircle
+	styleBorder
+	styleShadow
+	styleBlur
+	styleClip
+	styleIsolate
+)
+
 // Style is a reusable value bundle of node visual and layout properties applied
-// via Handle.Apply with explicit presence flags so zero values (like Opacity=0) apply cleanly.
+// via Handle.Apply with zero heap allocations. Build fluently from ui.Style{}.
 type Style struct {
-	HasW       bool
-	W          Size
-	HasH       bool
-	H          Size
-	HasPad     bool
-	Pad        Edge
-	HasGap     bool
-	GapX, GapY float32
-	HasAlign   bool
-	MainAlign  Align
-	CrossAlign Align
-	HasBg      bool
-	Bg         Color
-	HasOpacity bool
-	Opacity    Float
-	HasRadii   bool
-	Radii      [4]float32
-	Squircle   bool
-	HasBorder  bool
-	Border     Border
-	HasShadow  bool
-	Shadow     Shadow
-	HasBlur    bool
-	Blur       Blur
-	HasClip    bool
-	Clip       ClipMode
-	HasIsolate bool
-	Blend      scene.BlendMode
+	mask       uint32
+	w, h       Size
+	pad        Edge
+	gapX, gapY float32
+	mainAlign  Align
+	crossAlign Align
+	bg, fg     Color
+	opacity    Float
+	radii      [4]float32
+	squircle   bool
+	border     Border
+	shadow     Shadow
+	blur       Blur
+	clip       ClipMode
+	blend      scene.BlendMode
+}
+
+func (s Style) W(w Size) Style          { s.mask |= styleW; s.w = w; return s }
+func (s Style) H(h Size) Style          { s.mask |= styleH; s.h = h; return s }
+func (s Style) Size(w, h Size) Style    { s.mask |= styleW | styleH; s.w, s.h = w, h; return s }
+func (s Style) Pad(e Edge) Style        { s.mask |= stylePad; s.pad = e; return s }
+func (s Style) PadAll(dp float32) Style { return s.Pad(PadAll(dp)) }
+func (s Style) PadXY(x, y float32) Style {
+	return s.Pad(PadXY(x, y))
+}
+func (s Style) Gap(dp float32) Style {
+	s.mask |= styleGap
+	s.gapX, s.gapY = dp, dp
+	return s
+}
+func (s Style) RowColGap(rowGap, colGap float32) Style {
+	s.mask |= styleGap
+	s.gapX, s.gapY = colGap, rowGap
+	return s
+}
+func (s Style) Align(main, cross Align) Style {
+	s.mask |= styleAlign
+	s.mainAlign, s.crossAlign = main, cross
+	return s
+}
+func (s Style) Bg(c Color) Style      { s.mask |= styleBg; s.bg = c; return s }
+func (s Style) Fg(c Color) Style      { s.mask |= styleFg; s.fg = c; return s }
+func (s Style) Opacity(a Float) Style { s.mask |= styleOpacity; s.opacity = a; return s }
+func (s Style) Radius(r float32) Style {
+	return s.Corners(r, r, r, r)
+}
+func (s Style) Corners(tl, tr, br, bl float32) Style {
+	s.mask |= styleRadii
+	s.radii = [4]float32{tl, tr, br, bl}
+	return s
+}
+func (s Style) Squircle(on bool) Style  { s.mask |= styleSquircle; s.squircle = on; return s }
+func (s Style) Border(b Border) Style   { s.mask |= styleBorder; s.border = b; return s }
+func (s Style) Shadow(sh Shadow) Style  { s.mask |= styleShadow; s.shadow = sh; return s }
+func (s Style) Blur(b Blur) Style       { s.mask |= styleBlur; s.blur = b; return s }
+func (s Style) Clip(c ClipMode) Style   { s.mask |= styleClip; s.clip = c; return s }
+func (s Style) Isolate(b BlendMode) Style {
+	s.mask |= styleIsolate
+	s.blend = b
+	return s
+}
+
+// Merge overlays all fields set in over onto s and returns the combined Style.
+func (s Style) Merge(over Style) Style {
+	m := over.mask
+	if m&styleW != 0 {
+		s.w = over.w
+	}
+	if m&styleH != 0 {
+		s.h = over.h
+	}
+	if m&stylePad != 0 {
+		s.pad = over.pad
+	}
+	if m&styleGap != 0 {
+		s.gapX, s.gapY = over.gapX, over.gapY
+	}
+	if m&styleAlign != 0 {
+		s.mainAlign, s.crossAlign = over.mainAlign, over.crossAlign
+	}
+	if m&styleBg != 0 {
+		s.bg = over.bg
+	}
+	if m&styleFg != 0 {
+		s.fg = over.fg
+	}
+	if m&styleOpacity != 0 {
+		s.opacity = over.opacity
+	}
+	if m&styleRadii != 0 {
+		s.radii = over.radii
+	}
+	if m&styleSquircle != 0 {
+		s.squircle = over.squircle
+	}
+	if m&styleBorder != 0 {
+		s.border = over.border
+	}
+	if m&styleShadow != 0 {
+		s.shadow = over.shadow
+	}
+	if m&styleBlur != 0 {
+		s.blur = over.blur
+	}
+	if m&styleClip != 0 {
+		s.clip = over.clip
+	}
+	if m&styleIsolate != 0 {
+		s.blend = over.blend
+	}
+	s.mask |= m
+	return s
 }

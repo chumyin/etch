@@ -31,7 +31,7 @@ func BenchmarkReactiveColor120Hz(b *testing.B) {
 
 	rt, v := newOffscreenBenchView(240, 240, "software", func(c *ui.Ctx) {
 		builds++
-		ui.Col(c).Size(ui.Fill(1), ui.Fill(1)).Body(func() {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			for i := range 20 {
 				ui.Box(c.KeyInt(i)).Size(ui.Fixed(40), ui.Fixed(10)).Bg(ui.StateColor(c, col))
 			}
@@ -75,12 +75,12 @@ func BenchmarkReactiveSpring100Nodes120Hz(b *testing.B) {
 
 	rt, v := newOffscreenBenchView(320, 240, "software", func(c *ui.Ctx) {
 		builds++
-		ui.Box(c).Size(ui.Fill(1), ui.Fill(1)).Body(func() {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			for i := range 100 {
 				tw := ui.Tween(c, i, 0, 80, loopSpec)
 				ui.Box(c.KeyInt(i)).Size(ui.Fixed(20), ui.Fixed(12)).
 					Pos(float32(i%10)*24, float32(i/10)*16).
-					TranslateFloat(tw, ui.Const(0)).
+					Translate(tw, ui.Const(0)).
 					Bg(ui.Hex(0x336699))
 			}
 		})
@@ -111,8 +111,8 @@ func BenchmarkTextStateLeafPatch(b *testing.B) {
 
 	rt, v := newOffscreenBenchView(240, 80, "software", func(c *ui.Ctx) {
 		builds++
-		ui.Box(c).Size(ui.Fill(1), ui.Fill(1)).Body(func() {
-			ui.TextState(c, msg, text.Style{Size: 16}).Color(ui.Hex(0xffffff))
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			ui.TextState(c, msg, text.Style{Size: 16}).Fg(ui.Hex(0xffffff))
 		})
 	})
 	defer rt.Close()
@@ -142,7 +142,7 @@ func BenchmarkSingleScopeRebuild1000Nodes(b *testing.B) {
 	toggle := ui.NewState(false)
 
 	rt, v := newOffscreenBenchView(200, 1200, "software", func(c *ui.Ctx) {
-		ui.Col(c).Size(ui.Fill(1), ui.Fill(1)).Body(func() {
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			for i := range 998 {
 				ui.Box(c.KeyInt(i)).Size(ui.Fixed(10), ui.Fixed(1)).Bg(ui.Hex(0x223344))
 			}
@@ -174,7 +174,7 @@ func BenchmarkFullBuildCommit1000Nodes(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		rt, v := newOffscreenBenchView(240, 2400, "software", func(c *ui.Ctx) {
-			ui.Col(c).Size(ui.Fill(1), ui.Fill(1)).Body(func() {
+			ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 				for j := range 999 {
 					ui.Box(c.KeyInt(j)).Size(ui.Fixed(16), ui.Fixed(2)).Bg(ui.Hex(0x334455))
 				}

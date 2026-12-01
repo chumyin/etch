@@ -105,15 +105,16 @@ type coldLayout struct {
 }
 
 type coldPaint struct {
-	bg        Color
-	bgRes     colorBindingRes
-	radii     [4]float32
-	squircle  bool
-	border    Border
-	borderRes colorBindingRes
-	shadow    Shadow
-	shadowRes colorBindingRes
-	blur      Blur
+	bg          Color
+	bgRes       uint32
+	radii       [4]float32
+	squircle    bool
+	border      Border
+	borderRes   uint32
+	shadow      Shadow
+	shadowRes   uint32
+	shadowChunk scene.ChunkID
+	blur        Blur
 }
 
 type coldLayer struct {
@@ -148,10 +149,11 @@ type coldText struct {
 	st             *State[string]
 	style          text.Style
 	color          Color
-	colorRes       colorBindingRes
+	colorRes       uint32
 	block          *engine.TextBlock
 	node           NodeID
 	gen            uint32
+	lastMaxW       float32
 	lastFgParam    scene.ParamID
 	lastInlineRGBA uint32
 	unsub          func()
@@ -200,6 +202,8 @@ type sharedTokenSlot struct {
 	refs  uint32
 	state *State[Color]
 	token binding.TokenID
+	param scene.ParamID
+	bind  binding.ColorBindingID
 	unsub func()
 }
 
@@ -864,6 +868,34 @@ func (v *View) freeScope(scID ScopeID) {
 	v.liveScopes--
 }
 
+func (v *View) allocColorBind(slot *uint32) *colorBindingRes {
+	if *slot != 0 {
+		return &v.colorBinds[*slot]
+	}
+	var idx uint32
+	if n := len(v.freeColorBinds); n > 0 {
+		idx = v.freeColorBinds[n-1]
+		v.freeColorBinds = v.freeColorBinds[:n-1]
+	} else {
+		idx = uint32(len(v.colorBinds))
+		v.colorBinds = append(v.colorBinds, colorBindingRes{})
+	}
+	v.colorBinds[idx] = colorBindingRes{}
+	*slot = idx
+	return &v.colorBinds[idx]
+}
+
+func (v *View) freeColorBind(slot *uint32) {
+	if *slot == 0 {
+		return
+	}
+	idx := *slot
+	res := &v.colorBinds[idx]
+	v.freeColorRes(res)
+	v.freeColorBinds = append(v.freeColorBinds, idx)
+	*slot = 0
+}
+
 func (v *View) freeColorRes(res *colorBindingRes) {
 	if v.surf == nil {
 		*res = colorBindingRes{}
@@ -871,6 +903,9 @@ func (v *View) freeColorRes(res *colorBindingRes) {
 	}
 	sc := v.surf.Scene()
 	tbl := v.surf.Bindings()
+	if tbl != nil && res.link != 0 {
+		tbl.FreeLink(res.link)
+	}
 	if tbl != nil && res.bind != 0 {
 		tbl.FreeColorBinding(res.bind)
 	}
@@ -891,8 +926,17 @@ func (v *View) freeColorRes(res *colorBindingRes) {
 	} else if tbl != nil && res.scalar != 0 {
 		tbl.FreeScalar(nil, res.scalar)
 	}
-	if sc != nil && res.param != 0 {
-		sc.Params().Free(res.param)
+	if res.opSt != nil {
+		v.releaseStateScalar(res.opSt)
+	} else if tbl != nil && res.opSc != 0 {
+		tbl.FreeScalar(nil, res.opSc)
+	}
+	if sc != nil && res.param != 0 && !res.isSharedParam {
+		if res.isInterned {
+			sc.Params().ReleaseColor(res.param)
+		} else {
+			sc.Params().Free(res.param)
+		}
 	}
 	*res = colorBindingRes{}
 }
@@ -900,9 +944,12 @@ func (v *View) freeColorRes(res *colorBindingRes) {
 func (v *View) freeColdPaint(n *hotNode) {
 	idx := n.coldPaint
 	cp := &v.coldPaints[idx]
-	v.freeColorRes(&cp.bgRes)
-	v.freeColorRes(&cp.borderRes)
-	v.freeColorRes(&cp.shadowRes)
+	v.freeColorBind(&cp.bgRes)
+	v.freeColorBind(&cp.borderRes)
+	v.freeColorBind(&cp.shadowRes)
+	if cp.shadowChunk != 0 && v.surf != nil && v.surf.Scene() != nil {
+		v.surf.Scene().FreeChunk(cp.shadowChunk)
+	}
 	*cp = coldPaint{}
 	v.freePaints = append(v.freePaints, idx)
 	n.coldPaint = 0
@@ -947,7 +994,7 @@ func (v *View) freeColdText(nodeID NodeID, n *hotNode) {
 	if ct.block != nil {
 		ct.block.Free()
 	}
-	v.freeColorRes(&ct.colorRes)
+	v.freeColorBind(&ct.colorRes)
 	gen := ct.gen
 	*ct = coldText{gen: gen}
 	v.freeTexts = append(v.freeTexts, idx)
@@ -1007,6 +1054,7 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.coldPaints)*int(unsafe.Sizeof(coldPaint{})) +
 		len(v.coldLayers)*int(unsafe.Sizeof(coldLayer{})) +
 		len(v.coldTexts)*int(unsafe.Sizeof(coldText{})) +
+		len(v.colorBinds)*int(unsafe.Sizeof(colorBindingRes{})) +
 		len(v.scopes)*int(unsafe.Sizeof(scopeSlot{}))
 	tot := hotB + coldB
 	per := 0.0

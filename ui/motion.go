@@ -19,6 +19,9 @@ var _ = [1]struct{}{}[unsafe.Sizeof(Float{})-8]
 // Const returns a literal constant Float.
 func Const(v float32) Float { return Float{val: v} }
 
+// F is a concise alias for Const.
+func F(v float32) Float { return Float{val: v} }
+
 // Value returns the scalar's latest known value at build time.
 func (f Float) Value() float32 { return f.val }
 
@@ -122,6 +125,18 @@ func Lerp(c *Ctx, a, b float32, t Float) Float {
 			b:     b,
 			tKind: floatExprTrack,
 			tTrk:  te.track,
+			val:   cur,
+		})
+		return Float{val: cur, handle: id}
+	case floatExprLerp:
+		// Fold affine composition: a + (b-a)*(te.a + (te.b-te.a)*u)
+		id := c.allocFloatExpr(floatExpr{
+			kind:  floatExprLerp,
+			a:     a + (b-a)*te.a,
+			b:     a + (b-a)*te.b,
+			tKind: te.tKind,
+			tSt:   te.tSt,
+			tTrk:  te.tTrk,
 			val:   cur,
 		})
 		return Float{val: cur, handle: id}

@@ -1,0 +1,45 @@
+package ui
+
+import (
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/motion"
+)
+
+// Zero-cost type and preset aliases so everyday apps need only import ui.
+type (
+	TextStyle   = text.Style
+	SpringSpec  = motion.SpringSpec
+	TweenSpec   = motion.TweenSpec
+	BlendMode   = scene.BlendMode
+	BorderStyle = scene.BorderSubStyle
+	MixSpace    = binding.MixSpace
+)
+
+var (
+	SpringSnappy   = motion.SpringSnappy
+	SpringGentle   = motion.SpringGentle
+	SpringBouncy   = motion.SpringBouncy
+	SpringCritical = motion.SpringCritical
+
+	EaseStandard = motion.EaseStandard
+	EaseInOut    = motion.EaseInOut
+	EaseOutCubic = motion.EaseOutCubic
+)
+
+const (
+	MixOklab  = binding.MixOklab
+	MixSRGB   = binding.MixSRGB
+	MixLinear = binding.MixLinear
+
+	BlendNormal   = scene.BlendNormal
+	BlendMultiply = scene.BlendMultiply
+	BlendScreen   = scene.BlendScreen
+	BlendOverlay  = scene.BlendOverlay
+
+	BorderSolid  = scene.BorderSolid
+	BorderDashed = scene.BorderDashed
+	BorderDotted = scene.BorderDotted
+	BorderDouble = scene.BorderDouble
+)

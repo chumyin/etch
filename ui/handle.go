@@ -49,7 +49,7 @@ func ZStack(c *Ctx) Handle { return newHandle(c, nodeZStack) }
 func Spacer(c *Ctx) Handle {
 	h := newHandle(c, nodeSpacer)
 	if h.id != 0 {
-		h.c.v.nodes[h.id].size = [2]Size{Fill(1), Fill(1)}
+		h.c.v.nodes[h.id].size = [2]Size{Fill, Fill}
 	}
 	return h
 }
@@ -120,47 +120,51 @@ func (h Handle) Apply(s Style) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
 	}
-	if s.HasW {
-		h = h.W(s.W)
+	m := s.mask
+	if m&styleW != 0 {
+		h = h.W(s.w)
 	}
-	if s.HasH {
-		h = h.H(s.H)
+	if m&styleH != 0 {
+		h = h.H(s.h)
 	}
-	if s.HasPad {
-		h = h.Pad(s.Pad)
+	if m&stylePad != 0 {
+		h = h.Pad(s.pad)
 	}
-	if s.HasGap {
-		h = h.RowColGap(s.GapY, s.GapX)
+	if m&styleGap != 0 {
+		h = h.RowColGap(s.gapY, s.gapX)
 	}
-	if s.HasAlign {
-		h = h.Align(s.MainAlign, s.CrossAlign)
+	if m&styleAlign != 0 {
+		h = h.Align(s.mainAlign, s.crossAlign)
 	}
-	if s.HasBg {
-		h = h.Bg(s.Bg)
+	if m&styleBg != 0 {
+		h = h.Bg(s.bg)
 	}
-	if s.HasOpacity {
-		h = h.OpacityFloat(s.Opacity)
+	if m&styleFg != 0 {
+		h = h.Fg(s.fg)
 	}
-	if s.HasRadii {
-		h = h.Corners(s.Radii[0], s.Radii[1], s.Radii[2], s.Radii[3])
+	if m&styleOpacity != 0 {
+		h = h.Opacity(s.opacity)
 	}
-	if s.Squircle {
-		h = h.Squircle(true)
+	if m&styleRadii != 0 {
+		h = h.Corners(s.radii[0], s.radii[1], s.radii[2], s.radii[3])
 	}
-	if s.HasBorder {
-		h = h.Border(s.Border)
+	if m&styleSquircle != 0 {
+		h = h.Squircle(s.squircle)
 	}
-	if s.HasShadow {
-		h = h.Shadow(s.Shadow)
+	if m&styleBorder != 0 {
+		h = h.Border(s.border)
 	}
-	if s.HasBlur {
-		h = h.Blur(s.Blur)
+	if m&styleShadow != 0 {
+		h = h.Shadow(s.shadow)
 	}
-	if s.HasClip {
-		h = h.Clip(s.Clip)
+	if m&styleBlur != 0 {
+		h = h.Blur(s.blur)
 	}
-	if s.HasIsolate {
-		h = h.Isolate(s.Blend)
+	if m&styleClip != 0 {
+		h = h.Clip(s.clip)
+	}
+	if m&styleIsolate != 0 {
+		h = h.Isolate(s.blend)
 	}
 	return h
 }
@@ -170,6 +174,11 @@ func (h Handle) Size(w, hSize Size) Handle {
 		h.c.v.nodes[h.id].size = [2]Size{w, hSize}
 	}
 	return h
+}
+
+// Fill expands both width and height to Fill.
+func (h Handle) Fill() Handle {
+	return h.Size(Fill, Fill)
 }
 
 func (h Handle) W(w Size) Handle {
@@ -193,6 +202,10 @@ func (h Handle) Pad(edge Edge) Handle {
 	}
 	return h
 }
+
+func (h Handle) PadAll(dp float32) Handle { return h.Pad(PadAll(dp)) }
+
+func (h Handle) PadXY(x, y float32) Handle { return h.Pad(PadXY(x, y)) }
 
 func (h Handle) Gap(dp float32) Handle {
 	if h.id != 0 {
@@ -245,38 +258,27 @@ func (h Handle) Bg(col Color) Handle {
 	return h
 }
 
-// Color sets foreground text color on a Text/TextState node (or background if called on non-text).
-func (h Handle) Color(col Color) Handle {
+// Fg sets foreground text color on a Text/TextState node.
+func (h Handle) Fg(col Color) Handle {
 	if h.id == 0 {
 		return h
 	}
 	v := h.c.v
 	n := &v.nodes[h.id]
-	if n.kind == nodeText {
-		ct := v.allocColdText(n)
-		if ct.color != col {
-			ct.color = col
-			ct.dirty = true
-			n.dirty |= nodeDirtyCommit
-		}
+	if n.kind != nodeText {
 		return h
 	}
-	return h.Bg(col)
-}
-
-func (h Handle) Opacity(alpha float32) Handle {
-	if h.id != 0 {
-		a := clamp01(alpha)
-		n := &h.c.v.nodes[h.id]
-		n.opacity = a
-		if n.coldLayer != 0 {
-			h.c.v.coldLayers[n.coldLayer].op = Const(a)
-		}
+	ct := v.allocColdText(n)
+	if ct.color != col {
+		ct.color = col
+		ct.dirty = true
+		n.dirty |= nodeDirtyCommit
 	}
 	return h
 }
 
-func (h Handle) OpacityFloat(alpha Float) Handle {
+// Opacity sets layer opacity from a constant or reactive Float (e.g. ui.F(0.5), Spring, StateFloat).
+func (h Handle) Opacity(alpha Float) Handle {
 	if h.id == 0 {
 		return h
 	}
@@ -285,7 +287,7 @@ func (h Handle) OpacityFloat(alpha Float) Handle {
 	n.opacity = clamp01(alpha.val)
 	if alpha.handle == 0 {
 		if n.coldLayer != 0 {
-			v.coldLayers[n.coldLayer].op = alpha
+			v.coldLayers[n.coldLayer].op = Const(n.opacity)
 		}
 		return h
 	}
@@ -353,11 +355,7 @@ func (h Handle) Isolate(blend scene.BlendMode) Handle {
 	return h
 }
 
-func (h Handle) Translate(x, y float32) Handle {
-	return h.TranslateFloat(Const(x), Const(y))
-}
-
-func (h Handle) TranslateFloat(x, y Float) Handle {
+func (h Handle) Translate(x, y Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		cl := v.allocColdLayer(&v.nodes[h.id])
@@ -366,11 +364,27 @@ func (h Handle) TranslateFloat(x, y Float) Handle {
 	return h
 }
 
-func (h Handle) Scale(sx, sy float32) Handle {
-	return h.ScaleFloat(Const(sx), Const(sy))
+func (h Handle) TranslateX(x Float) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		v.allocColdLayer(&v.nodes[h.id]).tx = x
+	}
+	return h
 }
 
-func (h Handle) ScaleFloat(sx, sy Float) Handle {
+func (h Handle) TranslateY(y Float) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		v.allocColdLayer(&v.nodes[h.id]).ty = y
+	}
+	return h
+}
+
+func (h Handle) Scale(s Float) Handle {
+	return h.ScaleXY(s, s)
+}
+
+func (h Handle) ScaleXY(sx, sy Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		cl := v.allocColdLayer(&v.nodes[h.id])
@@ -379,11 +393,7 @@ func (h Handle) ScaleFloat(sx, sy Float) Handle {
 	return h
 }
 
-func (h Handle) Rotate(rad float32) Handle {
-	return h.RotateFloat(Const(rad))
-}
-
-func (h Handle) RotateFloat(rad Float) Handle {
+func (h Handle) Rotate(rad Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		v.allocColdLayer(&v.nodes[h.id]).rot = rad

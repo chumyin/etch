@@ -44,8 +44,10 @@ type View struct {
 	freePaints  []uint32
 	coldLayers  []coldLayer
 	freeLayers  []uint32
-	coldTexts   []coldText
-	freeTexts   []uint32
+	coldTexts      []coldText
+	freeTexts      []uint32
+	colorBinds     []colorBindingRes
+	freeColorBinds []uint32
 
 	tokenMap      map[*State[Color]]uint32
 	sharedTokens  []sharedTokenSlot
@@ -113,6 +115,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldPaints:    make([]coldPaint, 1, 16),
 		coldLayers:    make([]coldLayer, 1, 16),
 		coldTexts:     make([]coldText, 1, 16),
+		colorBinds:    make([]colorBindingRes, 1, 16),
 		tokenMap:      make(map[*State[Color]]uint32, 8),
 		sharedTokens:  make([]sharedTokenSlot, 1, 8),
 		scalarMap:     make(map[*State[float32]]uint32, 8),
@@ -600,13 +603,14 @@ func (v *View) registerScopeUnsub(scope ScopeID, ptr uintptr, fn func(*View, Sco
 	}
 }
 
-func (v *View) acquireStateColorToken(st *State[Color]) binding.TokenID {
+func (v *View) acquireStateColorSlot(st *State[Color]) (binding.TokenID, scene.ParamID) {
 	if st == nil || v.surf == nil || v.surf.Bindings() == nil {
-		return 0
+		return 0, 0
 	}
 	if idx, ok := v.tokenMap[st]; ok && int(idx) < len(v.sharedTokens) && v.sharedTokens[idx].alive {
-		v.sharedTokens[idx].refs++
-		return v.sharedTokens[idx].token
+		sl := &v.sharedTokens[idx]
+		sl.refs++
+		return sl.token, sl.param
 	}
 	var idx uint32
 	if n := len(v.freeTokens); n > 0 {
@@ -624,14 +628,33 @@ func (v *View) acquireStateColorToken(st *State[Color]) binding.TokenID {
 	if gen == 0 {
 		gen = 1
 	}
-	tok := v.surf.Bindings().AddColorToken(st.Peek().Premul())
+	premul := st.Peek().Premul()
+	tok := v.surf.Bindings().AddColorToken(premul)
+	var p scene.ParamID
+	var bind binding.ColorBindingID
+	if sc := v.surf.Scene(); sc != nil {
+		if allocP, ok := sc.Params().Alloc(scene.ParamEntry{Color: premul}); ok {
+			p = allocP
+			bind = v.surf.Bindings().AddColorBinding(binding.ColorBindingSpec{
+				Target: p,
+				Base:   tok,
+			})
+		}
+	}
 	slot.alive = true
 	slot.gen = gen
 	slot.refs = 1
 	slot.state = st
 	slot.token = tok
+	slot.param = p
+	slot.bind = bind
 	slot.unsub = st.attachLeaf(v, packSlotGen(idx, gen), notifyColorLeaf)
 	v.tokenMap[st] = idx
+	return tok, p
+}
+
+func (v *View) acquireStateColorToken(st *State[Color]) binding.TokenID {
+	tok, _ := v.acquireStateColorSlot(st)
 	return tok
 }
 
@@ -651,8 +674,18 @@ func (v *View) releaseStateColorToken(st *State[Color]) {
 	if slot.unsub != nil {
 		slot.unsub()
 	}
-	if v.surf != nil && v.surf.Bindings() != nil && slot.token != 0 {
-		v.surf.Bindings().FreeToken(slot.token)
+	if v.surf != nil {
+		if tbl := v.surf.Bindings(); tbl != nil {
+			if slot.bind != 0 {
+				tbl.FreeColorBinding(slot.bind)
+			}
+			if slot.token != 0 {
+				tbl.FreeToken(slot.token)
+			}
+		}
+		if sc := v.surf.Scene(); sc != nil && slot.param != 0 {
+			sc.Params().Free(slot.param)
+		}
 	}
 	delete(v.tokenMap, st)
 	gen := slot.gen
@@ -817,6 +850,23 @@ func (tv *TestView) Advance(dt time.Duration) time.Duration {
 	return tv.Harness.Advance(dt)
 }
 func (tv *TestView) Resize(w, h int, scale float64) { tv.Harness.Resize(w, h, scale) }
+func (tv *TestView) SetEnv(env geom.Env, mask geom.EnvMask) {
+	tv.Harness.Surface.SetEnv(env, mask)
+}
+func (tv *TestView) Settle(maxFrames int) int {
+	if maxFrames <= 0 {
+		maxFrames = 180
+	}
+	frames := 0
+	for frames < maxFrames {
+		tv.StepFrame(16 * time.Millisecond)
+		frames++
+		if tv.Harness.Surface.Motion().ActiveCount() == 0 {
+			break
+		}
+	}
+	return frames
+}
 func (tv *TestView) SendEvent(ev geom.SurfaceEvent) geom.EventOutcome {
 	return tv.Harness.SendEvent(ev)
 }

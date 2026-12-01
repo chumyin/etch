@@ -55,23 +55,25 @@ func (v *View) layoutNode(id NodeID, x, y, availW, availH float32, forceW, force
 
 	case nodeRow, nodeCol:
 		horizontal := n.kind == nodeRow
+		hugW := (n.size[0].Kind == SizeHug || n.size[0].Kind == SizeAuto) && !forceW
+		hugH := (n.size[1].Kind == SizeHug || n.size[1].Kind == SizeAuto) && !forceH
 		innerW := max(w-pad.Left-pad.Right, 0)
 		innerH := max(h-pad.Top-pad.Bottom, 0)
-		if n.size[0].Kind == SizeHug && !forceW {
+		if hugW {
 			innerW = max(availW-pad.Left-pad.Right, 0)
 		}
-		if n.size[1].Kind == SizeHug && !forceH {
+		if hugH {
 			innerH = max(availH-pad.Top-pad.Bottom, 0)
 		}
 		usedMain, maxCross := v.layoutLinear(id, horizontal, pad, innerW, innerH)
-		if n.size[0].Kind == SizeHug && !forceW {
+		if hugW {
 			if horizontal {
 				w = usedMain + pad.Left + pad.Right
 			} else {
 				w = maxCross + pad.Left + pad.Right
 			}
 		}
-		if n.size[1].Kind == SizeHug && !forceH {
+		if hugH {
 			if horizontal {
 				h = maxCross + pad.Top + pad.Bottom
 			} else {
@@ -82,13 +84,22 @@ func (v *View) layoutNode(id NodeID, x, y, availW, availH float32, forceW, force
 		return
 
 	default: // nodeBox, nodeZStack, nodeWrap, nodeGrid, nodeScope, nodeSpacer
+		hugW := (n.size[0].Kind == SizeHug || n.size[0].Kind == SizeAuto) && !forceW
+		hugH := (n.size[1].Kind == SizeHug || n.size[1].Kind == SizeAuto) && !forceH
 		innerW := max(w-pad.Left-pad.Right, 0)
 		innerH := max(h-pad.Top-pad.Bottom, 0)
-		maxR, maxB := float32(0), float32(0)
+		if hugW {
+			innerW = max(availW-pad.Left-pad.Right, 0)
+		}
+		if hugH {
+			innerH = max(availH-pad.Top-pad.Bottom, 0)
+		}
+		maxR, maxB := pad.Left, pad.Top
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			cn := &v.nodes[ch]
-			cfw := cn.size[0].Kind == SizeFill || (n.kind == nodeScope && forceW && cn.size[0].Kind == SizeAuto)
-			cfh := cn.size[1].Kind == SizeFill || (n.kind == nodeScope && forceH && cn.size[1].Kind == SizeAuto)
+			effW := v.effectiveAxis(ch, 0)
+			effH := v.effectiveAxis(ch, 1)
+			cfw := effW.Kind == SizeFill || (n.kind == nodeScope && forceW && (effW.Kind == SizeAuto || effW.Kind == SizeFill))
+			cfh := effH.Kind == SizeFill || (n.kind == nodeScope && forceH && (effH.Kind == SizeAuto || effH.Kind == SizeFill))
 			v.layoutNode(ch, pad.Left, pad.Top, innerW, innerH, cfw, cfh)
 			cr := v.nodes[ch].rect
 			if cr[0]+cr[2] > maxR {
@@ -98,14 +109,26 @@ func (v *View) layoutNode(id NodeID, x, y, availW, availH float32, forceW, force
 				maxB = cr[1] + cr[3]
 			}
 		}
-		if n.size[0].Kind == SizeHug && !forceW {
+		if hugW {
 			w = maxR + pad.Right
 		}
-		if n.size[1].Kind == SizeHug && !forceH {
+		if hugH {
 			h = maxB + pad.Bottom
 		}
 		v.setNodeRect(id, x, y, w, h)
 	}
+}
+
+func (v *View) effectiveAxis(id NodeID, axis int) Size {
+	cur := id
+	for cur != 0 {
+		n := &v.nodes[cur]
+		if n.size[axis].Kind != SizeAuto || n.kind != nodeScope || n.firstChild == 0 || v.nodes[n.firstChild].nextSibling != 0 {
+			return n.size[axis]
+		}
+		cur = n.firstChild
+	}
+	return Size{}
 }
 
 func (v *View) layoutLinear(parent NodeID, horizontal bool, pad Edge, innerW, innerH float32) (usedMain, maxCross float32) {
@@ -119,12 +142,10 @@ func (v *View) layoutLinear(parent NodeID, horizontal bool, pad Edge, innerW, in
 	var fixedTotal, fillWeight float32
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		childCount++
-		cn := &v.nodes[ch]
-		mainAxis := cn.size[0]
-		crossAxis := cn.size[1]
+		mainAxis := v.effectiveAxis(ch, 0)
 		availM, availC := innerW, innerH
 		if !horizontal {
-			mainAxis, crossAxis = cn.size[1], cn.size[0]
+			mainAxis = v.effectiveAxis(ch, 1)
 			availM, availC = innerH, innerW
 		}
 		switch mainAxis.Kind {
@@ -134,7 +155,6 @@ func (v *View) layoutLinear(parent NodeID, horizontal bool, pad Edge, innerW, in
 			fixedTotal += resolveAxis(mainAxis, availM, false)
 		default:
 			cw, chSz := v.measureIntrinsic(ch, availWFor(horizontal, availM, availC), availHFor(horizontal, availM, availC))
-			_ = crossAxis
 			if horizontal {
 				fixedTotal += cw
 			} else {
@@ -164,11 +184,10 @@ func (v *View) layoutLinear(parent NodeID, horizontal bool, pad Edge, innerW, in
 		if idx > 0 {
 			pos += gap
 		}
-		cn := &v.nodes[ch]
-		mainAxis := cn.size[0]
-		crossAxis := cn.size[1]
+		mainAxis := v.effectiveAxis(ch, 0)
+		crossAxis := v.effectiveAxis(ch, 1)
 		if !horizontal {
-			mainAxis, crossAxis = cn.size[1], cn.size[0]
+			mainAxis, crossAxis = crossAxis, mainAxis
 		}
 
 		cMain := float32(0)
@@ -220,10 +239,25 @@ func (v *View) layoutLinear(parent NodeID, horizontal bool, pad Edge, innerW, in
 	if idx == 0 {
 		return 0, 0
 	}
-	if horizontal {
-		return pos - pad.Left, maxCross
+	startOrigin := pad.Left
+	if !horizontal {
+		startOrigin = pad.Top
 	}
-	return pos - pad.Top, maxCross
+	usedMain = pos - startOrigin
+	if fillWeight == 0 && usedMain < availMain && (n.align[0] == AlignCenter || n.align[0] == AlignEnd) {
+		mainShift := availMain - usedMain
+		if n.align[0] == AlignCenter {
+			mainShift *= 0.5
+		}
+		axisIdx := 0
+		if !horizontal {
+			axisIdx = 1
+		}
+		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+			v.nodes[ch].rect[axisIdx] += mainShift
+		}
+	}
+	return usedMain, maxCross
 }
 
 func availWFor(horizontal bool, m, c float32) float32 {
@@ -243,12 +277,23 @@ func availHFor(horizontal bool, m, c float32) float32 {
 func (v *View) measureIntrinsic(id NodeID, availW, availH float32) (w, h float32) {
 	n := &v.nodes[id]
 	if n.kind == nodeText {
-		mw, mh := v.measureTextNode(id, availW)
+		textMaxW := availW
+		hasW := false
 		if n.size[0].Kind == SizeFixed {
-			mw = n.size[0].Val
+			textMaxW = n.size[0].Val
+			hasW = true
+		} else if n.size[0].Kind == SizePercent {
+			textMaxW = availW * n.size[0].Val
+			hasW = true
+		}
+		mw, mh := v.measureTextNode(id, textMaxW)
+		if hasW {
+			mw = max(textMaxW, 0)
 		}
 		if n.size[1].Kind == SizeFixed {
-			mh = n.size[1].Val
+			mh = max(n.size[1].Val, 0)
+		} else if n.size[1].Kind == SizePercent {
+			mh = max(availH*n.size[1].Val, 0)
 		}
 		return mw, mh
 	}
@@ -345,10 +390,12 @@ func (v *View) measureTextNode(id NodeID, maxW float32) (w, h float32) {
 			InlineRGBA: ct.color.PackRGBA8(),
 			JoinedRuns: true,
 		})
+		ct.lastMaxW = maxW
 		ct.dirty = true
 	} else {
 		p := ct.block.Layout()
-		if p == nil || ct.dirty {
+		if p == nil || ct.dirty || ct.lastMaxW != maxW {
+			ct.lastMaxW = maxW
 			ct.block.SetParams(text.Params{
 				Text:  ct.str,
 				Style: ct.style,
@@ -371,16 +418,13 @@ func resolveAxis(sz Size, avail float32, forceFill bool) float32 {
 		return max(avail*sz.Val, 0)
 	case SizeFill:
 		return max(avail, 0)
-	case SizeHug:
+	case SizeHug, SizeAuto:
 		if forceFill {
 			return max(avail, 0)
 		}
-		return max(avail, 0)
-	default: // SizeAuto
-		if forceFill {
-			return max(avail, 0)
-		}
-		return max(avail, 0)
+		return 0
+	default:
+		return 0
 	}
 }
 
