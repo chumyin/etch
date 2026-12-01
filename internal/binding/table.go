@@ -82,8 +82,6 @@ type tokenSlot struct {
 	gen       uint32
 	epoch     uint64
 	color     [4]float32
-	scalar    float32
-	brush     scene.BrushGPU
 	colorDeps []ColorBindingID
 	brushDeps []BrushBindingID
 	scopeDeps []uint32
@@ -130,6 +128,7 @@ type colorBindSlot struct {
 	flushEpoch   uint64
 	spec         ColorBindingSpec
 	last         scene.ParamEntry
+	links        []LinkID
 }
 
 // BrushBindingSpec declaratively composes a GPU BrushGPU fill from Tokens + Look.
@@ -205,6 +204,7 @@ type layerBindSlot struct {
 	lastTr          scene.Transform2D
 	lastOpacity     float32
 	lastClip        platform.RectF
+	links           []LinkID
 }
 
 // LinkTargetKind identifies which GPU field a Tier-2 Link drives.
@@ -354,16 +354,18 @@ type Table struct {
 	activeLooks       []uint32
 	motionColors      []ColorBindingID
 	trackColors       []ColorBindingID
-	motionLayers      []LayerBindingID
-	trackLayers       []LayerBindingID
-	aliveLinks        []LinkID
-	activeLinks       []LinkID
-	motionLinks       []LinkID
-	touchedLinkLayers []LayerBindingID
-	touchedLinkColors []ColorBindingID
-	clearMotionLayers []scene.LayerID
-	forceLinkEval     bool
-	flushEpoch        uint64
+	motionLayers       []LayerBindingID
+	trackLayers        []LayerBindingID
+	activeLinks        []LinkID
+	motionLinks        []LinkID
+	dirtyLinkLayers    []LayerBindingID
+	dirtyLinkColors    []ColorBindingID
+	evalLinkLayers     []LayerBindingID
+	evalLinkColors     []ColorBindingID
+	linkLayerEvalEpoch []uint64
+	linkColorEvalEpoch []uint64
+	clearMotionLayers  []scene.LayerID
+	flushEpoch         uint64
 	lastMot           *motion.Manager
 	lastMotMutSeq     uint64
 	lastMotSnapSeq    uint64
@@ -429,10 +431,14 @@ func (t *Table) Reset() {
 	t.trackColors = t.trackColors[:0]
 	t.motionLayers = t.motionLayers[:0]
 	t.trackLayers = t.trackLayers[:0]
-	t.aliveLinks = t.aliveLinks[:0]
 	t.activeLinks = t.activeLinks[:0]
 	t.motionLinks = t.motionLinks[:0]
-	t.resetLinkScratch()
+	t.dirtyLinkLayers = t.dirtyLinkLayers[:0]
+	t.dirtyLinkColors = t.dirtyLinkColors[:0]
+	t.evalLinkLayers = t.evalLinkLayers[:0]
+	t.evalLinkColors = t.evalLinkColors[:0]
+	t.linkLayerEvalEpoch = t.linkLayerEvalEpoch[:0]
+	t.linkColorEvalEpoch = t.linkColorEvalEpoch[:0]
 	t.linkDX = t.linkDX[:0]
 	t.linkDY = t.linkDY[:0]
 	t.linkScale = t.linkScale[:0]
@@ -446,7 +452,6 @@ func (t *Table) Reset() {
 	t.linkHasParam = t.linkHasParam[:0]
 	t.clearMotionLayers = t.clearMotionLayers[:0]
 	clear(t.Scopes.bits)
-	t.forceLinkEval = false
 	t.lastMot = nil
 	t.lastMotMutSeq = 0
 	t.lastMotSnapSeq = 0
@@ -482,7 +487,7 @@ func (t *Table) AddColorToken(premulRGBA [4]float32) TokenID {
 	if gen == 0 {
 		gen = 1
 	}
-	t.tokens[id] = tokenSlot{alive: true, gen: gen, epoch: t.epoch, color: premulRGBA, scalar: 1}
+	t.tokens[id] = tokenSlot{alive: true, gen: gen, epoch: t.epoch, color: premulRGBA}
 	return id
 }
 
@@ -968,11 +973,12 @@ func (t *Table) AddLink(spec LinkSpec) LinkID {
 	var targGen uint32
 	if spec.LayerBind != 0 && int(spec.LayerBind) < len(t.layers) && t.layers[spec.LayerBind].alive {
 		targGen = t.layers[spec.LayerBind].gen
+		t.layers[spec.LayerBind].links = appendUniqueID(t.layers[spec.LayerBind].links, id)
 	} else if spec.ColorBind != 0 && int(spec.ColorBind) < len(t.colors) && t.colors[spec.ColorBind].alive {
 		targGen = t.colors[spec.ColorBind].gen
+		t.colors[spec.ColorBind].links = appendUniqueID(t.colors[spec.ColorBind].links, id)
 	}
 	t.links[id] = linkSlot{alive: true, targetGen: targGen, spec: spec}
-	t.aliveLinks = append(t.aliveLinks, id)
 	if spec.Motion.IsValid() {
 		t.motionLinks = append(t.motionLinks, id)
 	}
@@ -983,7 +989,7 @@ func (t *Table) AddLink(spec LinkSpec) LinkID {
 	return id
 }
 
-// FreeLink releases id and recomputes link accumulators on the next Flush.
+// FreeLink releases id and recomputes only its target's link accumulators on the next Flush.
 func (t *Table) FreeLink(id LinkID) {
 	if id == 0 || int(id) >= len(t.links) || !t.links[id].alive {
 		return
@@ -998,17 +1004,21 @@ func (t *Table) FreeLink(id LinkID) {
 	if lk.lastActive {
 		t.activeLinks = swapRemoveID(t.activeLinks, id)
 	}
-	t.aliveLinks = swapRemoveID(t.aliveLinks, id)
 	if lk.spec.LayerBind != 0 && int(lk.spec.LayerBind) < len(t.layers) &&
 		t.layers[lk.spec.LayerBind].alive && t.layers[lk.spec.LayerBind].gen == lk.targetGen {
-		t.markLayerDirty(lk.spec.LayerBind)
+		lb := lk.spec.LayerBind
+		t.layers[lb].links = swapRemoveID(t.layers[lb].links, id)
+		t.dirtyLinkLayers = appendUniqueID(t.dirtyLinkLayers, lb)
+		t.markLayerDirty(lb)
 	}
 	if lk.spec.ColorBind != 0 && int(lk.spec.ColorBind) < len(t.colors) &&
 		t.colors[lk.spec.ColorBind].alive && t.colors[lk.spec.ColorBind].gen == lk.targetGen {
-		t.markColorDirty(lk.spec.ColorBind)
+		cb := lk.spec.ColorBind
+		t.colors[cb].links = swapRemoveID(t.colors[cb].links, id)
+		t.dirtyLinkColors = appendUniqueID(t.dirtyLinkColors, cb)
+		t.markColorDirty(cb)
 	}
 	*lk = linkSlot{}
-	t.forceLinkEval = true
 	t.freeLinks = append(t.freeLinks, id)
 }
 
@@ -1040,28 +1050,25 @@ func (t *Table) markLinkDirty(id LinkID) {
 	}
 }
 
-func (t *Table) resetLinkScratch() {
-	for _, lb := range t.touchedLinkLayers {
-		if int(lb) < len(t.linkHasLayer) {
-			t.linkHasLayer[lb] = 0
-			t.linkDX[lb] = 0
-			t.linkDY[lb] = 0
-			t.linkScale[lb] = 1
-			t.linkRot[lb] = 0
-			t.linkAlpha[lb] = 1
-			t.linkClipW[lb] = 0
-			t.linkClipH[lb] = 0
-		}
+func (t *Table) resetLinkLayer(lb LayerBindingID) {
+	if int(lb) < len(t.linkHasLayer) {
+		t.linkHasLayer[lb] = 0
+		t.linkDX[lb] = 0
+		t.linkDY[lb] = 0
+		t.linkScale[lb] = 1
+		t.linkRot[lb] = 0
+		t.linkAlpha[lb] = 1
+		t.linkClipW[lb] = 0
+		t.linkClipH[lb] = 0
 	}
-	t.touchedLinkLayers = t.touchedLinkLayers[:0]
-	for _, cb := range t.touchedLinkColors {
-		if int(cb) < len(t.linkHasParam) {
-			t.linkHasParam[cb] = 0
-			t.linkParamAlpha[cb] = 1
-			t.linkParamScalar[cb] = [4]float32{}
-		}
+}
+
+func (t *Table) resetLinkColor(cb ColorBindingID) {
+	if int(cb) < len(t.linkHasParam) {
+		t.linkHasParam[cb] = 0
+		t.linkParamAlpha[cb] = 1
+		t.linkParamScalar[cb] = [4]float32{}
 	}
-	t.touchedLinkColors = t.touchedLinkColors[:0]
 }
 
 func (t *Table) prepareLinkScratch() {
@@ -1086,6 +1093,9 @@ func (t *Table) prepareLinkScratch() {
 		has := make([]uint16, nL)
 		copy(has, t.linkHasLayer)
 		t.linkHasLayer = has
+		ep := make([]uint64, nL)
+		copy(ep, t.linkLayerEvalEpoch)
+		t.linkLayerEvalEpoch = ep
 	} else if nL > oldL {
 		t.linkDX = t.linkDX[:nL]
 		t.linkDY = t.linkDY[:nL]
@@ -1095,12 +1105,14 @@ func (t *Table) prepareLinkScratch() {
 		t.linkClipW = t.linkClipW[:nL]
 		t.linkClipH = t.linkClipH[:nL]
 		t.linkHasLayer = t.linkHasLayer[:nL]
+		t.linkLayerEvalEpoch = t.linkLayerEvalEpoch[:nL]
 		clear(t.linkDX[oldL:])
 		clear(t.linkDY[oldL:])
 		clear(t.linkRot[oldL:])
 		clear(t.linkClipW[oldL:])
 		clear(t.linkClipH[oldL:])
 		clear(t.linkHasLayer[oldL:])
+		clear(t.linkLayerEvalEpoch[oldL:])
 		for i := oldL; i < nL; i++ {
 			t.linkScale[i] = 1
 			t.linkAlpha[i] = 1
@@ -1121,17 +1133,21 @@ func (t *Table) prepareLinkScratch() {
 		hp := make([]uint8, nC)
 		copy(hp, t.linkHasParam)
 		t.linkHasParam = hp
+		ep := make([]uint64, nC)
+		copy(ep, t.linkColorEvalEpoch)
+		t.linkColorEvalEpoch = ep
 	} else if nC > oldC {
 		t.linkParamScalar = t.linkParamScalar[:nC]
 		t.linkParamAlpha = t.linkParamAlpha[:nC]
 		t.linkHasParam = t.linkHasParam[:nC]
+		t.linkColorEvalEpoch = t.linkColorEvalEpoch[:nC]
 		clear(t.linkParamScalar[oldC:])
 		clear(t.linkHasParam[oldC:])
+		clear(t.linkColorEvalEpoch[oldC:])
 		for i := oldC; i < nC; i++ {
 			t.linkParamAlpha[i] = 1
 		}
 	}
-	t.resetLinkScratch()
 }
 
 func layerHasActiveTrack(lb *layerBindSlot, mot *motion.Manager) bool {
@@ -1368,6 +1384,33 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 	return changed
 }
 
+func (t *Table) evalLinkValue(mot *motion.Manager, lk *linkSlot) (out float32, srcActive, changed bool) {
+	wasDirty := lk.dirty
+	lk.dirty = false
+	srcVal := float32(0)
+	if lk.spec.Motion.IsValid() && mot != nil {
+		srcVal, _ = mot.Value(lk.spec.Motion)
+		srcActive = mot.IsActive(lk.spec.Motion)
+	} else if _, look := t.lookSlotFor(lk.spec.Look); look != nil {
+		srcVal = look.weights[lk.spec.Channel]
+		srcActive = look.active
+	}
+	lk.lastSrc = srcVal
+	norm := float32(0)
+	span := lk.spec.InMax - lk.spec.InMin
+	if span != 0 {
+		norm = (srcVal - lk.spec.InMin) / span
+	}
+	if lk.spec.Clamp {
+		norm = clamp01f(norm)
+	}
+	out = lk.spec.OutMin + (lk.spec.OutMax-lk.spec.OutMin)*norm
+	changed = out != lk.last || srcActive != lk.lastActive || wasDirty
+	lk.last = out
+	lk.lastActive = srcActive
+	return out, srcActive, changed
+}
+
 // Flush updates active Looks and active/dirty Bindings + Links and writes
 // resulting deltas straight into sc's Params, Brushes, and Layers tables with
 // zero steady-state heap allocations in O(dirty + active) time.
@@ -1425,60 +1468,69 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 		i++
 	}
 
-	// 2. Evaluate active/changed Tier-2 Links into zero-alloc layer/param accumulators.
-	hasActiveLinks := t.forceLinkEval || len(t.dirtyLinks) > 0 || len(t.activeLinks) > 0
+	// 2. Evaluate only targets touched by dirty, active, or recently freed Tier-2 Links.
+	hasActiveLinks := len(t.dirtyLinks) > 0 || len(t.activeLinks) > 0 || len(t.dirtyLinkLayers) > 0 || len(t.dirtyLinkColors) > 0
 	if hasActiveLinks {
 		t.prepareLinkScratch()
-		t.forceLinkEval = false
+		t.evalLinkLayers = t.evalLinkLayers[:0]
+		t.evalLinkColors = t.evalLinkColors[:0]
+
+		enqueueLink := func(id LinkID) {
+			if int(id) >= len(t.links) || !t.links[id].alive {
+				return
+			}
+			lk := &t.links[id]
+			if lb := lk.spec.LayerBind; lb != 0 && int(lb) < len(t.layers) &&
+				t.layers[lb].alive && t.layers[lb].gen == lk.targetGen &&
+				t.linkLayerEvalEpoch[lb] != t.flushEpoch {
+				t.linkLayerEvalEpoch[lb] = t.flushEpoch
+				t.evalLinkLayers = append(t.evalLinkLayers, lb)
+			}
+			if cb := lk.spec.ColorBind; cb != 0 && int(cb) < len(t.colors) &&
+				t.colors[cb].alive && t.colors[cb].gen == lk.targetGen &&
+				t.linkColorEvalEpoch[cb] != t.flushEpoch {
+				t.linkColorEvalEpoch[cb] = t.flushEpoch
+				t.evalLinkColors = append(t.evalLinkColors, cb)
+			}
+		}
+		for _, id := range t.dirtyLinks {
+			enqueueLink(id)
+		}
+		for _, id := range t.activeLinks {
+			enqueueLink(id)
+		}
+		for _, lb := range t.dirtyLinkLayers {
+			if lb != 0 && int(lb) < len(t.layers) && t.layers[lb].alive && t.linkLayerEvalEpoch[lb] != t.flushEpoch {
+				t.linkLayerEvalEpoch[lb] = t.flushEpoch
+				t.evalLinkLayers = append(t.evalLinkLayers, lb)
+			}
+		}
+		for _, cb := range t.dirtyLinkColors {
+			if cb != 0 && int(cb) < len(t.colors) && t.colors[cb].alive && t.linkColorEvalEpoch[cb] != t.flushEpoch {
+				t.linkColorEvalEpoch[cb] = t.flushEpoch
+				t.evalLinkColors = append(t.evalLinkColors, cb)
+			}
+		}
 		t.dirtyLinks = t.dirtyLinks[:0]
 		t.activeLinks = t.activeLinks[:0]
-		for _, id := range t.aliveLinks {
-			lk := &t.links[id]
-			if !lk.alive {
-				continue
-			}
-			wasDirty := lk.dirty
-			lk.dirty = false
-			srcVal := float32(0)
-			srcActive := false
-			if lk.spec.Motion.IsValid() && mot != nil {
-				srcVal, _ = mot.Value(lk.spec.Motion)
-				srcActive = mot.IsActive(lk.spec.Motion)
-			} else if _, look := t.lookSlotFor(lk.spec.Look); look != nil {
-				srcVal = look.weights[lk.spec.Channel]
-				srcActive = look.active
-			}
-			lk.lastSrc = srcVal
-			norm := float32(0)
-			span := lk.spec.InMax - lk.spec.InMin
-			if span != 0 {
-				norm = (srcVal - lk.spec.InMin) / span
-			}
-			if lk.spec.Clamp {
-				norm = clamp01f(norm)
-			}
-			out := lk.spec.OutMin + (lk.spec.OutMax-lk.spec.OutMin)*norm
-			if out != lk.last || srcActive != lk.lastActive || wasDirty {
-				lk.last = out
-				if lk.spec.LayerBind != 0 && int(lk.spec.LayerBind) < len(t.layers) &&
-					t.layers[lk.spec.LayerBind].alive && t.layers[lk.spec.LayerBind].gen == lk.targetGen {
-					t.markLayerDirty(lk.spec.LayerBind)
+		t.dirtyLinkLayers = t.dirtyLinkLayers[:0]
+		t.dirtyLinkColors = t.dirtyLinkColors[:0]
+
+		for _, lb := range t.evalLinkLayers {
+			t.resetLinkLayer(lb)
+			slot := &t.layers[lb]
+			targetDirty := false
+			for _, id := range slot.links {
+				lk := &t.links[id]
+				if !lk.alive {
+					continue
 				}
-				if lk.spec.ColorBind != 0 && int(lk.spec.ColorBind) < len(t.colors) &&
-					t.colors[lk.spec.ColorBind].alive && t.colors[lk.spec.ColorBind].gen == lk.targetGen {
-					t.markColorDirty(lk.spec.ColorBind)
+				out, srcActive, changed := t.evalLinkValue(mot, lk)
+				if changed {
+					targetDirty = true
 				}
-			}
-			lk.lastActive = srcActive
-			if srcActive {
-				t.activeLinks = append(t.activeLinks, id)
-			}
-			if lk.spec.LayerBind != 0 && int(lk.spec.LayerBind) < len(t.layers) &&
-				t.layers[lk.spec.LayerBind].alive && t.layers[lk.spec.LayerBind].gen == lk.targetGen &&
-				int(lk.spec.LayerBind) < len(t.linkHasLayer) {
-				lb := lk.spec.LayerBind
-				prevMask := t.linkHasLayer[lb]
 				if srcActive {
+					t.activeLinks = append(t.activeLinks, id)
 					t.linkHasLayer[lb] |= linkLayerBitActive
 				}
 				switch lk.spec.TargetKind {
@@ -1504,15 +1556,27 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 					t.linkHasLayer[lb] |= linkLayerBitClipH
 					t.linkClipH[lb] = out
 				}
-				if prevMask == 0 && t.linkHasLayer[lb] != 0 {
-					t.touchedLinkLayers = append(t.touchedLinkLayers, lb)
+			}
+			if targetDirty {
+				t.markLayerDirty(lb)
+			}
+		}
+
+		for _, cb := range t.evalLinkColors {
+			t.resetLinkColor(cb)
+			slot := &t.colors[cb]
+			targetDirty := false
+			for _, id := range slot.links {
+				lk := &t.links[id]
+				if !lk.alive {
+					continue
 				}
-			} else if lk.spec.ColorBind != 0 && int(lk.spec.ColorBind) < len(t.colors) &&
-				t.colors[lk.spec.ColorBind].alive && t.colors[lk.spec.ColorBind].gen == lk.targetGen &&
-				int(lk.spec.ColorBind) < len(t.linkHasParam) {
-				cb := lk.spec.ColorBind
-				prevMask := t.linkHasParam[cb]
+				out, srcActive, changed := t.evalLinkValue(mot, lk)
+				if changed {
+					targetDirty = true
+				}
 				if srcActive {
+					t.activeLinks = append(t.activeLinks, id)
 					t.linkHasParam[cb] |= linkParamBitActive
 				}
 				switch lk.spec.TargetKind {
@@ -1532,9 +1596,9 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 					t.linkHasParam[cb] |= linkParamBitScalar3
 					t.linkParamScalar[cb][3] += out
 				}
-				if prevMask == 0 && t.linkHasParam[cb] != 0 {
-					t.touchedLinkColors = append(t.touchedLinkColors, cb)
-				}
+			}
+			if targetDirty {
+				t.markColorDirty(cb)
 			}
 		}
 	}

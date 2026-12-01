@@ -66,6 +66,7 @@ type Router struct {
 	downX, downY   float64
 	dragSlop       bool
 	cursor         platform.Cursor
+	hitsBuf        []Region
 }
 
 // NewRouter constructs a clean pointer/focus Router.
@@ -231,8 +232,8 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 			res.NeedsL2 = true
 		}
 		if idx != nil {
-			var hitBuf [16]Region
-			hits := r.filterModalHits(idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+			r.hitsBuf = r.filterModalHits(idx.HitTestAll(r.hitsBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+			hits := r.hitsBuf
 			if len(hits) > 0 {
 				res.Hit = hits[0]
 				res.HasHit = true
@@ -259,8 +260,8 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 		if idx == nil {
 			return res
 		}
-		var hitBuf [16]Region
-		hits := r.filterModalHits(idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+		r.hitsBuf = r.filterModalHits(idx.HitTestAll(r.hitsBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+		hits := r.hitsBuf
 		if len(hits) == 0 {
 			if ev.Button == 0 {
 				if r.modalLen > 0 {
@@ -318,8 +319,8 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 					res.NeedsL2 = capReg.HasHandler
 				}
 			} else if idx != nil {
-				var hitBuf [16]Region
-				hits := r.filterModalHits(idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+				r.hitsBuf = r.filterModalHits(idx.HitTestAll(r.hitsBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+				hits := r.hitsBuf
 				if len(hits) > 0 {
 					res.Hit = hits[0]
 					res.HasHit = true
@@ -341,8 +342,8 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 		r.clearPress(tbl, mot, &res)
 		r.capturedNode = 0
 		if idx != nil {
-			var hitBuf [16]Region
-			hits := r.filterModalHits(idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+			r.hitsBuf = r.filterModalHits(idx.HitTestAll(r.hitsBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+			hits := r.hitsBuf
 			if len(hits) > 0 {
 				reg := hits[0]
 				res.Hit = reg
@@ -415,8 +416,8 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 			}
 		}
 		if !found {
-			var hitBuf [16]Region
-			hits := r.filterModalHits(idx.HitTestScroll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+			r.hitsBuf = r.filterModalHits(idx.HitTestScroll(r.hitsBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+			hits := r.hitsBuf
 			for i := range hits {
 				h := &hits[i]
 				if h.Flags&FlagScrollable == 0 && !h.ScrollX.IsValid() && !h.ScrollY.IsValid() {
