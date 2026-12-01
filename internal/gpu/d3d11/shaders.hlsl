@@ -205,7 +205,7 @@ float4 eval_brush(BrushGPU b, float2 local_dip) {
     } else if (b.kind == BRUSH_RADIAL_GRADIENT) {
         float dist = length(local_dip - b.p0);
         float span = b.p1.y - b.p1.x;
-        if (span > 1e-6) {
+        if (abs(span) > 1e-6) {
             raw_t = (dist - b.p1.x) / span;
         } else {
             raw_t = (dist >= b.p1.y) ? 1.0 : 0.0;
@@ -215,14 +215,11 @@ float4 eval_brush(BrushGPU b, float2 local_dip) {
     }
     float s0 = b.stops.x;
     float s1 = b.stops.y;
-    float t;
-    if (s1 > s0) {
-        t = clamp((raw_t - s0) / (s1 - s0), 0.0, 1.0);
-    } else if (s0 == 0.0 && s1 == 0.0) {
-        t = clamp(raw_t, 0.0, 1.0);
-    } else {
-        t = (raw_t >= s0) ? 1.0 : 0.0;
+    if (s0 == 0.0 && s1 == 0.0) {
+        s1 = 1.0;
     }
+    float span = s1 - s0;
+    float t = (abs(span) > 1e-6) ? clamp((raw_t - s0) / span, 0.0, 1.0) : ((raw_t >= s1) ? 1.0 : 0.0);
     return lerp(b.color0, b.color1, t);
 }
 
@@ -256,11 +253,27 @@ float eval_layer_clip(LayerGPU layer, float s, float2 world_px) {
                     node.inv1 * world_dip.x + node.inv3 * world_dip.y + node.inv5
                 );
                 float2 local_px = local_dip * eff_s;
-                float2 half_size = float2(cw * eff_s * 0.5, ch * eff_s * 0.5);
-                float2 center = float2(node.bounds.x * eff_s + half_size.x, node.bounds.y * eff_s + half_size.y);
-                float4 radii = (ntier == CLIP_ROUNDED_SDF) ? (node.radii * eff_s) : float4(0.0, 0.0, 0.0, 0.0);
-                float d = sd_rounded_box(local_px - center, half_size, radii);
-                cov *= clamp(0.5 - d, 0.0, 1.0);
+                float cx = node.bounds.x * eff_s;
+                float cy = node.bounds.y * eff_s;
+                float aa_scale = 1.0 / max(0.5 * (length(float2(node.inv0, node.inv1)) + length(float2(node.inv2, node.inv3))), 1e-6);
+                if (ntier == CLIP_ROUNDED_SDF) {
+                    float2 half_size = float2(cw * eff_s * 0.5, ch * eff_s * 0.5);
+                    float2 center = float2(cx + half_size.x, cy + half_size.y);
+                    float4 radii = node.radii * eff_s;
+                    float d = sd_rounded_box(local_px - center, half_size, radii) * aa_scale;
+                    cov *= clamp(0.5 - d, 0.0, 1.0);
+                } else if (ntier == CLIP_SCISSOR || ntier == CLIP_STENCIL) {
+                    if (node.inv1 == 0.0 && node.inv2 == 0.0) {
+                        if (local_px.x < cx || local_px.x > cx + cw * eff_s || local_px.y < cy || local_px.y > cy + ch * eff_s) {
+                            return 0.0;
+                        }
+                    } else {
+                        float2 half_size = float2(cw * eff_s * 0.5, ch * eff_s * 0.5);
+                        float2 center = float2(cx + half_size.x, cy + half_size.y);
+                        float d = sd_rounded_box(local_px - center, half_size, float4(0.0, 0.0, 0.0, 0.0)) * aa_scale;
+                        cov *= clamp(0.5 - d, 0.0, 1.0);
+                    }
+                }
                 if (cov <= 0.0) {
                     return 0.0;
                 }
@@ -646,7 +659,7 @@ float4 ps_blur_upsample(FullscreenOut input) : SV_Target {
     return sum * (1.0 / 12.0);
 }
 
-float4 ps_backdrop_composite(FullscreenOut input) : SV_Target {
+PSOutSubpixel ps_backdrop_composite(FullscreenOut input) {
     float2 px = input.position.xy;
     LayerGPU layer = layers[blur_layer_id];
     float clip_cov = eval_layer_clip(layer, blur_scale, px);
@@ -676,9 +689,16 @@ float4 ps_backdrop_composite(FullscreenOut input) : SV_Target {
     if (blur_has_tint != 0u && blur_tint.a > 0.0) {
         blurred = blur_tint + blurred * (1.0 - blur_tint.a);
     }
-    float4 out_col = blurred * cov;
-    out_col.rgb = apply_ign_dither(out_col.rgb, out_col.a, px);
-    return out_col;
+    float4 col = blurred;
+    col.rgb = apply_ign_dither(col.rgb, col.a, px);
+    PSOutSubpixel output;
+    output.color = col * cov;
+    output.mask  = float4(cov, cov, cov, cov);
+    return output;
+}
+
+float4 ps_zero_clear(FullscreenOut input) : SV_Target {
+    return float4(0.0, 0.0, 0.0, 0.0);
 }
 
 float4 ps_stencil_write(QuadOut input) : SV_Target {

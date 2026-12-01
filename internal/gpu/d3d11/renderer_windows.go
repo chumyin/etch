@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"os"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -745,8 +746,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	fullRect := image.Rect(0, 0, r.width, r.height)
 	r.dirtyRects = r.dirtyScratch[:0]
 	fullDamage := plan.FullDamage || plan.BufferAge == 0 || r.fullFramesNeeded > 0 ||
-		(!r.isOffscreen && plan.BufferAge < swapChainBufCount) ||
-		r.dev.d3dCtx1 == 0 || !r.dev.hasClearView
+		(!r.isOffscreen && plan.BufferAge < swapChainBufCount)
 	if !fullDamage {
 		for _, dr := range plan.DamageRects {
 			clamped := dr.Intersect(fullRect)
@@ -834,7 +834,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	if fullDamage {
 		comCall2(ctx, vtblID3D11DeviceContextClearRenderTargetView, r.targetRTV, uintptr(unsafe.Pointer(&r.clearZero[0])))
 	} else {
-		r.clearDirtyRects()
+		r.clearDirtyRects(&boundInputLayout, &boundVS, &boundPS, &boundBlend, &boundDSS, &hasScissor, &lastScissor)
 	}
 
 	for i := 0; i < len(plan.Batches); {
@@ -887,7 +887,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 					boundInputLayout = 0
 					boundVS = r.dev.vsFullscreen
 					boundPS = r.dev.psBackdropComposite
-					boundBlend = r.dev.blendPremul
+					boundBlend = r.dev.blendSubpixel
 					boundDSS = r.dev.dssDisabled
 					boundSRV = 0
 					hasScissor = false
@@ -1110,7 +1110,11 @@ func (r *Renderer) Present() error {
 		r.presentParams.PDirtyRects = uintptr(unsafe.Pointer(&r.presentScratch[0]))
 	}
 	wasLost := r.dev.lost.Load()
-	hr := comCall3(r.swapChain1, vtblIDXGISwapChain1Present1, 1, 0, uintptr(unsafe.Pointer(&r.presentParams)))
+	syncInterval := uintptr(1)
+	if os.Getenv("ETCH_UNCAPPED") == "1" {
+		syncInterval = 0
+	}
+	hr := comCall3(r.swapChain1, vtblIDXGISwapChain1Present1, syncInterval, 0, uintptr(unsafe.Pointer(&r.presentParams)))
 	r.waitedFrame = false
 	if comFailed(hr) {
 		if uint32(hr) == dxgiErrorWasStillDrawing {
@@ -1266,21 +1270,59 @@ func (r *Renderer) bindFrameState() {
 	comCall3(ctx, vtblID3D11DeviceContextPSSetSamplers, 0, 2, uintptr(unsafe.Pointer(&r.samplers[0])))
 }
 
-func (r *Renderer) clearDirtyRects() {
-	if len(r.dirtyRects) == 0 || r.dev.d3dCtx1 == 0 {
+func (r *Renderer) clearDirtyRects(
+	boundInputLayout, boundVS, boundPS, boundBlend, boundDSS *uintptr,
+	hasScissor *bool,
+	lastScissor *D3D11_RECT,
+) {
+	if len(r.dirtyRects) == 0 {
 		return
 	}
-	for i, dr := range r.dirtyRects {
-		r.presentScratch[i] = rectToD3D11(dr)
+	if r.dev.d3dCtx1 != 0 && r.dev.hasClearView {
+		for i, dr := range r.dirtyRects {
+			r.presentScratch[i] = rectToD3D11(dr)
+		}
+		comCall4(
+			r.dev.d3dCtx1,
+			vtblID3D11DeviceContext1ClearView,
+			r.targetRTV,
+			uintptr(unsafe.Pointer(&r.clearZero[0])),
+			uintptr(unsafe.Pointer(&r.presentScratch[0])),
+			uintptr(len(r.dirtyRects)),
+		)
+		return
 	}
-	comCall4(
-		r.dev.d3dCtx1,
-		vtblID3D11DeviceContext1ClearView,
-		r.targetRTV,
-		uintptr(unsafe.Pointer(&r.clearZero[0])),
-		uintptr(unsafe.Pointer(&r.presentScratch[0])),
-		uintptr(len(r.dirtyRects)),
-	)
+	ctx := r.dev.d3dCtx
+	if *boundInputLayout != 0 {
+		comCall1(ctx, vtblID3D11DeviceContextIASetInputLayout, 0)
+		*boundInputLayout = 0
+	}
+	if *boundVS != r.dev.vsFullscreen {
+		comCall3(ctx, vtblID3D11DeviceContextVSSetShader, r.dev.vsFullscreen, 0, 0)
+		*boundVS = r.dev.vsFullscreen
+	}
+	if *boundPS != r.dev.psZeroClear {
+		comCall3(ctx, vtblID3D11DeviceContextPSSetShader, r.dev.psZeroClear, 0, 0)
+		*boundPS = r.dev.psZeroClear
+	}
+	if *boundBlend != r.dev.blendDisabled {
+		comCall3(ctx, vtblID3D11DeviceContextOMSetBlendState, r.dev.blendDisabled, 0, 0xFFFFFFFF)
+		*boundBlend = r.dev.blendDisabled
+	}
+	if *boundDSS != r.dev.dssDisabled {
+		comCall2(ctx, vtblID3D11DeviceContextOMSetDepthStencilState, r.dev.dssDisabled, 0)
+		*boundDSS = r.dev.dssDisabled
+	}
+	for _, dr := range r.dirtyRects {
+		sc := rectToD3D11(dr)
+		if !*hasScissor || *lastScissor != sc {
+			r.scissorScratch = sc
+			comCall2(ctx, vtblID3D11DeviceContextRSSetScissorRects, 1, uintptr(unsafe.Pointer(&r.scissorScratch)))
+			*lastScissor = sc
+			*hasScissor = true
+		}
+		comCall2(ctx, vtblID3D11DeviceContextDraw, 3, 0)
+	}
 }
 
 // clearStencilZero resets all stencil bits to 0 using a GP-register-safe
@@ -1322,6 +1364,12 @@ func (r *Renderer) clearStencilZero(
 	comCall2(ctx, vtblID3D11DeviceContextDraw, 3, 0)
 }
 
+func transformScale(t scene.Transform2D) (sx, sy, rScale float32) {
+	sx = float32(math.Hypot(float64(t[0]), float64(t[1])))
+	sy = float32(math.Hypot(float64(t[2]), float64(t[3])))
+	return sx, sy, min(sx, sy)
+}
+
 func (r *Renderer) encodeBackdropBlur(
 	p scene.Primitive,
 	layer scene.LayerGPU,
@@ -1342,22 +1390,54 @@ func (r *Renderer) encodeBackdropBlur(
 		return false, nil
 	}
 
-	wx := layer.Transform[0]*p.Bounds[0] + layer.Transform[2]*p.Bounds[1] + layer.Transform[4]
-	wy := layer.Transform[1]*p.Bounds[0] + layer.Transform[3]*p.Bounds[1] + layer.Transform[5]
-	if scene.IsAxisAligned(layer.Transform) {
-		blurBox := image.Rect(
-			int(math.Floor(float64(wx*scale))),
-			int(math.Floor(float64(wy*scale))),
-			int(math.Ceil(float64((wx+p.Bounds[2])*scale))),
-			int(math.Ceil(float64((wy+p.Bounds[3])*scale))),
-		)
-		compROI = compROI.Intersect(blurBox)
-		if compROI.Empty() {
-			return false, nil
+	t := layer.Transform
+	var blurBox image.Rectangle
+	if scene.IsAxisAligned(t) {
+		wx0 := (t[0]*p.Bounds[0] + t[4]) * scale
+		wy0 := (t[3]*p.Bounds[1] + t[5]) * scale
+		wx1 := (t[0]*(p.Bounds[0]+p.Bounds[2]) + t[4]) * scale
+		wy1 := (t[3]*(p.Bounds[1]+p.Bounds[3]) + t[5]) * scale
+		if wx1 < wx0 {
+			wx0, wx1 = wx1, wx0
 		}
+		if wy1 < wy0 {
+			wy0, wy1 = wy1, wy0
+		}
+		blurBox = image.Rect(
+			int(math.Floor(float64(wx0))),
+			int(math.Floor(float64(wy0))),
+			int(math.Ceil(float64(wx1))),
+			int(math.Ceil(float64(wy1))),
+		)
+	} else {
+		lx0, ly0 := p.Bounds[0], p.Bounds[1]
+		lx1, ly1 := p.Bounds[0]+p.Bounds[2], p.Bounds[1]+p.Bounds[3]
+		x0 := t[0]*lx0 + t[2]*ly0 + t[4]
+		y0 := t[1]*lx0 + t[3]*ly0 + t[5]
+		x1 := t[0]*lx1 + t[2]*ly0 + t[4]
+		y1 := t[1]*lx1 + t[3]*ly0 + t[5]
+		x2 := t[0]*lx1 + t[2]*ly1 + t[4]
+		y2 := t[1]*lx1 + t[3]*ly1 + t[5]
+		x3 := t[0]*lx0 + t[2]*ly1 + t[4]
+		y3 := t[1]*lx0 + t[3]*ly1 + t[5]
+		minX := min(min(x0, x1), min(x2, x3)) * scale
+		minY := min(min(y0, y1), min(y2, y3)) * scale
+		maxX := max(max(x0, x1), max(x2, x3)) * scale
+		maxY := max(max(y0, y1), max(y2, y3)) * scale
+		blurBox = image.Rect(
+			int(math.Floor(float64(minX))),
+			int(math.Floor(float64(minY))),
+			int(math.Ceil(float64(maxX))),
+			int(math.Ceil(float64(maxY))),
+		)
+	}
+	compROI = compROI.Intersect(blurBox)
+	if compROI.Empty() {
+		return false, nil
 	}
 
-	radiusPx := max(p.Extra[0]*scale, 0)
+	_, _, rScale := transformScale(t)
+	radiusPx := max(p.Extra[0]*rScale*scale, 0)
 	levels := 1
 	if radiusPx > 3 {
 		levels = 2
@@ -1463,7 +1543,7 @@ func (r *Renderer) encodeBackdropBlur(
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShader, r.dev.psBackdropComposite, 0, 0)
 	r.srvScratch = r.blurMips[0].srv
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 5, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
-	comCall3(ctx, vtblID3D11DeviceContextOMSetBlendState, r.dev.blendPremul, 0, 0xFFFFFFFF)
+	comCall3(ctx, vtblID3D11DeviceContextOMSetBlendState, r.dev.blendSubpixel, 0, 0xFFFFFFFF)
 
 	for _, dr := range r.dirtyRects {
 		area := batchClip.Intersect(dr)
