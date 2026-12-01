@@ -58,14 +58,16 @@ type Manager struct {
 	steppers     []stepperSlot
 	freeSteppers []uint32
 
-	hasTime     bool
-	lastNow     time.Duration
-	pending     []settleTask
-	inStep      bool
-	stepGen     uint64
-	activeCount int
-	mutateSeq   uint64
-	snapSeq     uint64
+	hasTime       bool
+	wasIdle       bool
+	lastNow       time.Duration
+	reducedMotion bool
+	pending       []settleTask
+	inStep        bool
+	stepGen       uint64
+	activeCount   int
+	mutateSeq     uint64
+	snapSeq       uint64
 }
 
 // NewManager allocates a motion Manager ready for dense track creation.
@@ -129,6 +131,19 @@ func (m *Manager) ActiveCount() int {
 		return 0
 	}
 	return m.activeCount
+}
+
+// SetReducedMotion configures Manager's baseline reduced-motion preference (combined with
+// Step's reducedMotion parameter so AddSpring/AddTween can also snap immediately at creation).
+func (m *Manager) SetReducedMotion(on bool) {
+	if m != nil {
+		m.reducedMotion = on
+	}
+}
+
+// ReducedMotion reports whether Manager currently has reduced-motion enabled.
+func (m *Manager) ReducedMotion() bool {
+	return m != nil && m.reducedMotion
 }
 
 // PendingSettleCount reports how many deferred OnSettle callbacks await delivery.
@@ -196,6 +211,70 @@ func (m *Manager) Value(id TrackID) (float32, bool) {
 		}
 	}
 	return 0, false
+}
+
+// Target reads the current target scalar value of any live TrackID.
+func (m *Manager) Target(id TrackID) (float32, bool) {
+	if m == nil {
+		return 0, false
+	}
+	switch id.Kind {
+	case TrackSpring:
+		if int(id.Slot) < len(m.springs) {
+			s := &m.springs[id.Slot]
+			if s.alive && s.gen == id.Gen {
+				return float32(s.target), true
+			}
+		}
+	case TrackTween:
+		if int(id.Slot) < len(m.tweens) {
+			tw := &m.tweens[id.Slot]
+			if tw.alive && tw.gen == id.Gen {
+				return tw.to, true
+			}
+		}
+	case TrackScroll:
+		if int(id.Slot) < len(m.scrolls) {
+			sc := &m.scrolls[id.Slot]
+			if sc.alive && sc.gen == id.Gen {
+				if sc.hasSnap {
+					return float32(sc.target), true
+				}
+				return float32(sc.offset), true
+			}
+		}
+	}
+	return 0, false
+}
+
+// Snap immediately sets any live TrackID to val with zero velocity and marks it settled.
+func (m *Manager) Snap(id TrackID, val float32) bool {
+	if m == nil {
+		return false
+	}
+	switch id.Kind {
+	case TrackSpring:
+		return m.SetSpringValue(id, val)
+	case TrackTween:
+		if int(id.Slot) >= len(m.tweens) {
+			return false
+		}
+		tw := &m.tweens[id.Slot]
+		if !tw.alive || tw.gen != id.Gen {
+			return false
+		}
+		if tw.active {
+			m.activeCount--
+		}
+		v := sanitizeFloat32(val)
+		tw.from, tw.to, tw.value, tw.elapsed, tw.active, tw.started, tw.onSettle = v, v, v, 0, false, true, nil
+		m.mutateSeq++
+		m.snapSeq++
+		return true
+	case TrackScroll:
+		return m.SetScrollOffset(id, val)
+	}
+	return false
 }
 
 // IsActive reports whether id is alive and currently animating.
@@ -291,19 +370,29 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 	if m.inStep {
 		return m.ActiveCount(), false
 	}
+	rm := reducedMotion || m.reducedMotion
+	if m.activeCount == 0 && len(m.pending) == 0 {
+		m.wasIdle = true
+		return 0, false
+	}
 	m.inStep = true
 	var dt time.Duration
+	const maxFrameDT = 50 * time.Millisecond
 	if !m.hasTime {
 		m.hasTime = true
 		m.lastNow = now
 	} else if now > m.lastNow {
 		dt = now - m.lastNow
 		m.lastNow = now
+		if m.wasIdle && dt > 2*maxFrameDT {
+			// Resuming after an idle period: anchor frame 1 at dt=0 instead of jumping by maxFrameDT.
+			dt = 0
+		}
 	} else {
 		dt = 0
 	}
+	m.wasIdle = false
 	// Cap huge pauses (e.g. debugger halt or laptop sleep) at 50ms so springs/scrolls stay stable.
-	const maxFrameDT = 50 * time.Millisecond
 	if dt > maxFrameDT {
 		dt = maxFrameDT
 	}
@@ -317,7 +406,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		if !s.alive || !s.active {
 			continue
 		}
-		if s.step(dtSec, reducedMotion) {
+		if s.step(dtSec, rm) {
 			changed = true
 		}
 		if !s.active {
@@ -336,7 +425,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		if !tw.alive || !tw.active {
 			continue
 		}
-		if tw.step(dt, now, reducedMotion) {
+		if tw.step(dt, now, rm) {
 			changed = true
 		}
 		if !tw.active {
@@ -355,7 +444,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		if !sc.alive || !sc.active {
 			continue
 		}
-		if sc.step(dtSec, reducedMotion) {
+		if sc.step(dtSec, rm) {
 			changed = true
 		}
 		if !sc.active {
@@ -407,6 +496,7 @@ func (m *Manager) Step(now time.Duration, reducedMotion bool) (active int, chang
 		m.pending = m.pending[:0]
 	}
 	active = m.activeCount
+	m.wasIdle = active == 0
 
 	m.inStep = false
 	return active, changed

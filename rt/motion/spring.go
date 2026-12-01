@@ -27,6 +27,14 @@ type SpringSpec struct {
 	LateTurnRatio float64
 	SettleEps     float64
 	VelocityEps   float64
+	Instant       bool // snap immediately to target on start/retarget
+}
+
+// ForDIP returns a copy tuned for DIP coordinate/translation springs instead of unit [0..1] channels.
+func (s SpringSpec) ForDIP() SpringSpec {
+	s.SettleEps = 0.25
+	s.VelocityEps = 1.0
+	return s
 }
 
 var (
@@ -36,6 +44,8 @@ var (
 	SpringGentle = SpringSpec{Stiffness: 220, Damping: 28, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
 	// SpringBouncy adds intentional overshoot before settling.
 	SpringBouncy = SpringSpec{Stiffness: 340, Damping: 18, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
+	// SpringCritical is a critically damped spring (Damping = 2*sqrt(Stiffness*Mass)) with zero overshoot.
+	SpringCritical = SpringSpec{Stiffness: 400, Damping: 40, Mass: 1, RetargetMode: RetargetPreserveVelocity, SettleEps: 0.001, VelocityEps: 0.001}
 )
 
 func resolveSpringSpec(s SpringSpec) SpringSpec {
@@ -102,7 +112,7 @@ func (m *Manager) AddSpring(spec SpringSpec, initial, target float32, onSettle f
 	if gen == 0 {
 		gen = 1
 	}
-	active := math.Abs(targF-initF) > spec.SettleEps || math.Abs(spec.InitialVelocity) > spec.VelocityEps
+	active := !spec.Instant && !m.reducedMotion && (math.Abs(targF-initF) > spec.SettleEps || math.Abs(spec.InitialVelocity) > spec.VelocityEps)
 	*s = springSlot{
 		alive:    true,
 		active:   active,
@@ -178,7 +188,7 @@ func (m *Manager) SetSpringTarget(id TrackID, target float32, spec *SpringSpec, 
 		s.onSettle = onSettle
 	}
 	wasActive := s.active
-	s.active = math.Abs(s.target-s.value) > s.spec.SettleEps || math.Abs(s.velocity) > s.spec.VelocityEps
+	s.active = !s.spec.Instant && !m.reducedMotion && (math.Abs(s.target-s.value) > s.spec.SettleEps || math.Abs(s.velocity) > s.spec.VelocityEps)
 	if s.active != wasActive {
 		if s.active {
 			m.activeCount++

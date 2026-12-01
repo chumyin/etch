@@ -15,6 +15,7 @@ type TweenSpec struct {
 	Curve   func(float32) float32
 	Repeat  int  // 0 = once, -1 = infinite loop, N > 0 = repeat N additional cycles
 	Reverse bool // ping-pong back and forth across cycles
+	Instant bool // snap immediately to target on start/retarget (e.g. reduced-motion override)
 }
 
 var (
@@ -69,11 +70,10 @@ func (m *Manager) AddTween(spec TweenSpec, from, to float32, onSettle func()) Tr
 	if gen == 0 {
 		gen = 1
 	}
-	active := spec.Duration > 0 || spec.Delay > 0 || spec.Repeat < 0
+	active := !spec.Instant && !m.reducedMotion && (spec.Duration > 0 || spec.Delay > 0 || spec.Repeat < 0)
 	initVal := from
-	if spec.Duration == 0 && spec.Delay == 0 && spec.Repeat >= 0 {
+	if !active {
 		initVal = to
-		active = false
 		if onSettle != nil {
 			m.pending = append(m.pending, settleTask{fn: onSettle})
 			onSettle = nil
@@ -121,10 +121,11 @@ func (m *Manager) RetargetTween(id TrackID, spec TweenSpec, newTo float32, onSet
 	tw.from = tw.value
 	tw.to = sanitizeFloat32(newTo)
 	tw.elapsed = 0
+	tw.started = false
 	if onSettle != nil {
 		tw.onSettle = onSettle
 	}
-	if tw.spec.Duration == 0 && tw.spec.Delay == 0 && tw.spec.Repeat >= 0 {
+	if tw.spec.Instant || m.reducedMotion || (tw.spec.Duration == 0 && tw.spec.Delay == 0 && tw.spec.Repeat >= 0) {
 		if tw.value != tw.to {
 			m.snapSeq++
 		}
@@ -180,10 +181,9 @@ func (tw *tweenSlot) step(dt, _ time.Duration, reducedMotion bool) bool {
 	}
 
 	if !tw.started {
-		// First Step tick initializes cleanly even when dt == 0.
+		// First Step tick anchors elapsed=0 without consuming a stale frame delta.
 		tw.started = true
-	}
-	if dt > 0 {
+	} else if dt > 0 {
 		tw.elapsed += dt
 	}
 	if tw.elapsed < tw.spec.Delay {

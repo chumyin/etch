@@ -434,3 +434,59 @@ func BenchmarkMotionScrollCoast(b *testing.B) {
 		}
 	}
 }
+
+func TestPostIdleJumpSnapTargetReducedMotionInstantAndForDIP(t *testing.T) {
+	m := NewManager()
+
+	// Advance clock during an initial track until idle.
+	s1 := m.AddSpring(SpringCritical, 0, 10, nil)
+	now := 10 * time.Millisecond
+	m.Step(now, false)
+	for m.IsActive(s1) {
+		now += 16 * time.Millisecond
+		m.Step(now, false)
+	}
+	if m.ActiveCount() != 0 {
+		t.Fatalf("expected ActiveCount=0 after settle, got %d", m.ActiveCount())
+	}
+
+	// Simulate long idle pause (5 seconds) before starting a new spring and tween.
+	now += 5 * time.Second
+	s2 := m.AddSpring(SpringCritical.ForDIP(), 0, 100, nil)
+	tw := m.AddTween(TweenSpec{Duration: 100 * time.Millisecond}, 0, 100, nil)
+	m.Step(now, false)
+	if v, _ := m.Value(s2); v != 0 {
+		t.Fatalf("post-idle spring jumped on frame 1: got %v, want 0", v)
+	}
+	if v, _ := m.Value(tw); v != 0 {
+		t.Fatalf("post-idle tween jumped on frame 1: got %v, want 0", v)
+	}
+
+	// Target & Snap across track types.
+	if targ, ok := m.Target(s2); !ok || targ != 100 {
+		t.Fatalf("Target(spring) = (%v, %v), want (100, true)", targ, ok)
+	}
+	if targ, ok := m.Target(tw); !ok || targ != 100 {
+		t.Fatalf("Target(tween) = (%v, %v), want (100, true)", targ, ok)
+	}
+	if !m.Snap(tw, 42) || m.IsActive(tw) {
+		t.Fatalf("Snap(tween) failed")
+	}
+	if v, _ := m.Value(tw); v != 42 {
+		t.Fatalf("Value after Snap(tween) = %v, want 42", v)
+	}
+
+	// Instant & Manager.SetReducedMotion.
+	sInst := m.AddSpring(SpringSpec{Stiffness: 300, Damping: 20, Mass: 1, Instant: true}, 0, 75, nil)
+	if v, _ := m.Value(sInst); v != 75 || m.IsActive(sInst) {
+		t.Fatalf("Instant spring v=%v active=%v", v, m.IsActive(sInst))
+	}
+	m.SetReducedMotion(true)
+	if !m.ReducedMotion() {
+		t.Fatal("ReducedMotion() should be true")
+	}
+	twRM := m.AddTween(TweenSpec{Duration: time.Second}, 0, 99, nil)
+	if v, _ := m.Value(twRM); v != 99 || m.IsActive(twRM) {
+		t.Fatalf("ReducedMotion tween v=%v active=%v", v, m.IsActive(twRM))
+	}
+}
