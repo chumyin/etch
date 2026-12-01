@@ -1,0 +1,478 @@
+package ui_test
+
+import (
+	"math"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/ui"
+)
+
+func mustTestView(t *testing.T, w, h int, opts ui.TestViewOptions, root func(*ui.Ctx)) *ui.TestView {
+	t.Helper()
+	if opts.Width == 0 {
+		opts.Width = w
+	}
+	if opts.Height == 0 {
+		opts.Height = h
+	}
+	if opts.Scale == 0 {
+		opts.Scale = 1
+	}
+	if opts.Backend == "" {
+		opts.Backend = "software"
+	}
+	tv, err := ui.NewTestView(root, opts)
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	t.Cleanup(tv.Close)
+	return tv
+}
+
+func pxAt(tv *ui.TestView, x, y int) [4]byte {
+	w, h, rgba := tv.Readback()
+	if x < 0 || y < 0 || x >= w || y >= h || len(rgba) < (y*w+x)*4+4 {
+		return [4]byte{}
+	}
+	i := (y*w + x) * 4
+	return [4]byte{rgba[i], rgba[i+1], rgba[i+2], rgba[i+3]}
+}
+
+func anyPixelChanged(tv *ui.TestView, x0, y0, x1, y1 int, bg [4]byte) bool {
+	w, h, rgba := tv.Readback()
+	x0 = max(x0, 0)
+	y0 = max(y0, 0)
+	x1 = min(x1, w)
+	y1 = min(y1, h)
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			i := (y*w + x) * 4
+			if rgba[i] != bg[0] || rgba[i+1] != bg[1] || rgba[i+2] != bg[2] || rgba[i+3] != bg[3] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestAuditStaticAndReactiveLayerTransforms(t *testing.T) {
+	rx := ui.NewState(float32(0))
+	ry := ui.NewState(float32(0))
+	sy := ui.NewState(float32(1))
+	op := ui.NewState(float32(1))
+	zeroScale := ui.NewState(false)
+	use3D := ui.NewState(true)
+
+	tv := mustTestView(t, 120, 100, ui.TestViewOptions{}, func(c *ui.Ctx) {
+		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
+			// 1. Static ScaleXY (distinguishes Y scale from X) + TranslateY.
+			ui.Box(c.KeyStr("static")).Pos(10, 10).Size(ui.Fixed(10), ui.Fixed(10)).
+				ScaleXY(ui.F(1), ui.F(3)).TranslateY(ui.F(10)).Bg(ui.Hex(0x00ff00))
+
+			// 2. Reactive Translate + ScaleXY + Opacity via StateFloat.
+			h := ui.Box(c.KeyStr("react")).Pos(40, 10).Size(ui.Fixed(10), ui.Fixed(10)).
+				Translate(ui.StateFloat(c, rx), ui.StateFloat(c, ry)).
+				ScaleXY(ui.F(1), ui.StateFloat(c, sy)).
+				Opacity(ui.StateFloat(c, op)).
+				Bg(ui.Hex(0xff0000))
+			if zeroScale.Get(c) {
+				h.Scale(ui.F(0))
+			}
+
+			// 3. Transform3D clear when toggled off incrementally.
+			h3d := ui.Box(c.KeyStr("m3d")).Pos(80, 10).Size(ui.Fixed(20), ui.Fixed(20)).
+				Bg(ui.Hex(0x0000ff))
+			if use3D.Get(c) {
+				h3d.Transform3D([16]float32{
+					1, 0, 0, 0,
+					0, 1, 0, 0,
+					0, 0, 1, 0,
+					0, 20, 0, 1,
+				})
+			}
+		})
+	})
+	tv.StepFrame(0)
+
+	// Static ScaleXY(1, 3) + TranslateY(10) on (10,10,10x10) paints at y=[20..50), x=[10..20).
+	if got := pxAt(tv, 15, 45); got[1] < 240 {
+		t.Fatalf("static ScaleXY Y-axis missed (15,45): got %v", got)
+	}
+	if got := pxAt(tv, 25, 45); got[1] > 10 {
+		t.Fatalf("static ScaleXY X-axis unexpectedly scaled to (25,45): got %v", got)
+	}
+	// Transform3D translates (80,10,20x20) down by +20 on frame 0.
+	if got := pxAt(tv, 90, 40); got[2] < 240 {
+		t.Fatalf("Transform3D missed (90,40): got %v", got)
+	}
+
+	// Reactive updates without Go rebuilds.
+	rx.Set(10)
+	ry.Set(15)
+	sy.Set(2)
+	op.Set(0.5)
+	tv.StepFrame(16 * time.Millisecond)
+	// New position (50, 25) with height 20 -> (55, 40) should be red ~128.
+	if got := pxAt(tv, 55, 40); got[0] < 100 || got[0] > 160 {
+		t.Fatalf("reactive Translate+ScaleXY+Opacity at (55,40): got %v", got)
+	}
+
+	// Clearing Transform3D must return box to (80,10..30).
+	use3D.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := pxAt(tv, 90, 15); got[2] < 240 {
+		t.Fatalf("after ClearTransform3D expected box at (90,15), got %v", got)
+	}
+	if got := pxAt(tv, 90, 40); got[2] > 10 {
+		t.Fatalf("stale Transform3D still active at (90,40): got %v", got)
+	}
+
+	// Explicit Scale(0) must hide node rather than defaulting to identity scale 1.
+	zeroScale.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := pxAt(tv, 45, 15); got[0] > 10 {
+		t.Fatalf("Scale(0) rendered visible pixel at (45,15): got %v", got)
+	}
+}
+
+func TestAuditSettledSpringPersistsAcrossSiblingRebuild(t *testing.T) {
+	trigger := ui.NewState(false)
+	label := ui.NewState("before")
+
+	tv := mustTestView(t, 120, 60, ui.TestViewOptions{}, func(c *ui.Ctx) {
+		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
+			target := float32(0)
+			if trigger.Get(c) {
+				target = 60
+			}
+			sp := ui.Spring(c, "slide", target, ui.SpringSnappy)
+			ui.Box(c.KeyStr("mover")).Pos(10, 10).Size(ui.Fixed(20), ui.Fixed(20)).
+				TranslateX(sp).Bg(ui.Hex(0x00ff00))
+			ui.Box(c.KeyStr("sib")).Pos(10, 40).Size(ui.Fixed(40), ui.Fixed(12)).Body(func() {
+				ui.Text(c, label.Get(c), text.Style{Size: 10}).Fg(ui.Hex(0xffffff))
+			})
+		})
+	})
+	tv.StepFrame(0)
+
+	trigger.Set(true)
+	frames := tv.Settle(180)
+	if frames <= 1 {
+		t.Fatalf("expected spring settling frames > 1, got %d", frames)
+	}
+	if got := pxAt(tv, 80, 20); got[1] < 240 {
+		t.Fatalf("settled spring did not reach x=80 (px=%v)", got)
+	}
+
+	// Trigger sibling rebuild while mover's spring target hasn't changed.
+	label.Set("after")
+	tv.StepFrame(16 * time.Millisecond)
+	if got := pxAt(tv, 80, 20); got[1] < 240 {
+		t.Fatalf("settled spring jumped back on unrelated rebuild: px=%v", got)
+	}
+	if got := pxAt(tv, 15, 20); got[1] > 10 {
+		t.Fatalf("mover unexpectedly present at origin (15,20): px=%v", got)
+	}
+}
+
+func TestAuditConcurrentStateChurnAndABASafety(t *testing.T) {
+	show := ui.NewState(true)
+	col := ui.NewState(ui.Hex(0x11aa22))
+	sc := ui.NewState(float32(1))
+	txt := ui.NewState("init")
+
+	tv := mustTestView(t, 160, 80, ui.TestViewOptions{}, func(c *ui.Ctx) {
+		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
+			if show.Get(c) {
+				ui.Box(c.KeyStr("a")).Pos(10, 10).Size(ui.Fixed(30), ui.Fixed(20)).
+					Bg(ui.StateColor(c, col)).Opacity(ui.StateFloat(c, sc))
+				ui.Box(c.KeyStr("b")).Pos(50, 10).Size(ui.Fixed(60), ui.Fixed(20)).Body(func() {
+					ui.TextState(c, txt, text.Style{Size: 12}).Fg(ui.Hex(0xffffff))
+				})
+			}
+		})
+	})
+	tv.StepFrame(0)
+
+	// Hammer leaf States concurrently from multiple goroutines while toggling mount (slot reuse).
+	var stop atomic.Bool
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; !stop.Load() && i < 200; i++ {
+				if (i+id)&1 == 0 {
+					col.Set(ui.Hex(0x22cc44))
+					sc.Set(0.75)
+					txt.Set("ping")
+				} else {
+					col.Set(ui.Hex(0xcc4422))
+					sc.Set(0.9)
+					txt.Set("pong")
+				}
+			}
+		}(g)
+	}
+	for i := range 20 {
+		show.Set(i%2 == 0)
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	stop.Store(true)
+	wg.Wait()
+	tv.StepFrame(16 * time.Millisecond)
+}
+
+func TestAuditReconcileKeysMixedKindsAndTextColorReset(t *testing.T) {
+	flip := ui.NewState(false)
+	tv := mustTestView(t, 160, 80, ui.TestViewOptions{}, func(c *ui.Ctx) {
+		ui.Row(c).Size(ui.Fill, ui.Fill).PadAll(4).Gap(4).Bg(ui.Hex(0x101010)).Body(func() {
+			// Mixed kind under the same explicit key ("morph"): Box <-> Text.
+			if !flip.Get(c) {
+				ui.Box(c.KeyStr("morph")).Size(ui.Fixed(40), ui.Fixed(20)).Bg(ui.Hex(0x224488))
+			} else {
+				ui.Text(c.KeyStr("morph"), "OK", text.Style{Size: 14}).Fg(ui.Hex(0xffffff))
+			}
+			// Explicit typed key collision safety (string "1" vs int 1).
+			ui.Box(c.KeyStr("1")).Size(ui.Fixed(12), ui.Fixed(12)).Bg(ui.Hex(0xff0000))
+			ui.Box(c.KeyInt(1)).Size(ui.Fixed(12), ui.Fixed(12)).Bg(ui.Hex(0x00ff00))
+
+			// Same-ordinal reused Text with Fg toggling off must reset coldText.color to default.
+			th := ui.Text(c, "X", text.Style{Size: 16})
+			if !flip.Get(c) {
+				th.Fg(ui.Hex(0x00ff00))
+			} else {
+				th.Fg(ui.Hex(0xff0000))
+			}
+		})
+	})
+	tv.StepFrame(0)
+	if err := tv.AuditParity(2); err != nil {
+		t.Fatalf("initial AuditParity: %v", err)
+	}
+	flip.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	if err := tv.AuditParity(2); err != nil {
+		t.Fatalf("flipped AuditParity: %v", err)
+	}
+}
+
+type uncomparableSliceKey []int
+
+var ctxSliceKey = ui.NewContext([]int(nil))
+var ctxFuncKey = ui.NewContext((func() int)(nil))
+
+func TestAuditNonComparableContextRootAndChildScopes(t *testing.T) {
+	items := ui.NewState([]int{1, 2})
+	mult := ui.NewState(2)
+	rootTick := ui.NewState(0)
+	childTick := ui.NewState(0)
+
+	var order []string
+	var condCalls atomic.Int32
+	condRead := ui.NewState(true)
+	condVal := ui.NewState(10)
+
+	tv := mustTestView(t, 120, 80, ui.TestViewOptions{}, func(c *ui.Ctx) {
+		_ = rootTick.Get(c)
+		order = append(order, "root")
+		m := mult.Get(c)
+		ui.Provide(c, ctxSliceKey, items.Get(c), func() {
+			ui.Provide(c, ctxFuncKey, func() int { return m }, func() {
+				ui.Col(c).Fill().Body(func() {
+					ui.Scope(c, "child", func(c *ui.Ctx) {
+						_ = childTick.Get(c)
+						fn := ui.Read(c, ctxFuncKey)
+						sl := ui.Read(c, ctxSliceKey)
+						order = append(order, "child")
+						ui.Box(c).Size(ui.Fixed(float32(len(sl)*10+fn())), ui.Fixed(10)).Bg(ui.Hex(0x4488cc))
+					})
+				})
+			})
+		})
+		ui.Scope(c, "cond", func(c *ui.Ctx) {
+			condCalls.Add(1)
+			v := 0
+			if condRead.Get(c) {
+				v = condVal.Get(c)
+			}
+			ui.Box(c).Size(ui.Fixed(float32(10+v)), ui.Fixed(10)).Bg(ui.Hex(0x228844))
+		})
+	})
+	tv.StepFrame(0)
+	order = order[:0]
+
+	// Dirty BOTH root and child in the same frame; root runs before child without skipping child.
+	rootTick.Set(1)
+	childTick.Set(1)
+	items.Set([]int{1, 2, 3})
+	mult.Set(5)
+	tv.StepFrame(16 * time.Millisecond)
+	if len(order) < 2 || order[0] != "root" || order[1] != "child" {
+		t.Fatalf("unexpected rebuild order for root+child dirty in same frame: %v", order)
+	}
+
+	// While condRead is true, condVal is subscribed.
+	beforeCond := condCalls.Load()
+	condVal.Set(11)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := condCalls.Load(); got != beforeCond+1 {
+		t.Fatalf("expected cond to rebuild while subscribed: condCalls %d -> %d", beforeCond, got)
+	}
+
+	// Flip condRead to false so condVal is no longer read -> must unsubscribe.
+	condRead.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	afterStop := condCalls.Load()
+
+	condVal.Set(99)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := condCalls.Load(); got != afterStop {
+		t.Fatalf("conditional State.Get did not unsubscribe: condCalls %d -> %d", afterStop, got)
+	}
+	_ = uncomparableSliceKey(nil)
+}
+
+func TestAuditColorCompositionFluentOrderAndBindings(t *testing.T) {
+	base := ui.NewState(ui.Hex(0xff0000))
+	mix := ui.NewState(ui.Hex(0x0000ff))
+	tSt := ui.NewState(float32(0.5))
+	aSt := ui.NewState(float32(1.0))
+
+	tv := mustTestView(t, 160, 80, ui.TestViewOptions{}, func(c *ui.Ctx) {
+		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
+			// .Bg before .Squircle + .Border
+			ui.Box(c.KeyStr("sq")).Pos(4, 4).Size(ui.Fixed(30), ui.Fixed(30)).
+				Bg(ui.Hex(0x00ff00)).Radius(6).Squircle(true).
+				Border(ui.Border{Width: 2, Color: ui.Hex(0xffffff)})
+
+			// Alpha(StateColor, Const(0.5))
+			ui.Box(c.KeyStr("al")).Pos(40, 4).Size(ui.Fixed(30), ui.Fixed(30)).
+				Bg(ui.Alpha(c, ui.StateColor(c, base), ui.F(0.5)))
+
+			// Nested MixIn + Lerp + Alpha
+			nested := ui.Alpha(c,
+				ui.MixIn(c, ui.MixOklab, ui.StateColor(c, base), ui.StateColor(c, mix), ui.Lerp(c, 0, 1, ui.StateFloat(c, tSt))),
+				ui.Lerp(c, 0.2, 1.0, ui.StateFloat(c, aSt)),
+			)
+			ui.Box(c.KeyStr("nest")).Pos(80, 4).Size(ui.Fixed(30), ui.Fixed(30)).Bg(nested)
+		})
+	})
+	tv.StepFrame(0)
+	if err := tv.AuditParity(2); err != nil {
+		t.Fatalf("initial AuditParity: %v", err)
+	}
+
+	if got := pxAt(tv, 55, 19); got[0] < 100 || got[0] > 160 {
+		t.Fatalf("Alpha(StateColor, 0.5) unexpected pixel %v", got)
+	}
+	base.Set(ui.Hex(0x00ff00))
+	tSt.Set(1.0)
+	aSt.Set(0.5)
+	tv.StepFrame(16 * time.Millisecond)
+	if err := tv.AuditParity(2); err != nil {
+		t.Fatalf("mutated color composition AuditParity: %v", err)
+	}
+}
+
+func TestAuditShadowsLayersZOrderAndTextPaint(t *testing.T) {
+	layered := ui.NewState(true)
+	msg := ui.NewState("hi")
+
+	tv := mustTestView(t, 200, 120, ui.TestViewOptions{}, func(c *ui.Ctx) {
+		ui.Box(c).Fill().Bg(ui.Hex(0x181820)).Body(func() {
+			// ZStack + explicit ZOrder sibling break.
+			ui.ZStack(c).Pos(8, 8).Size(ui.Fixed(40), ui.Fixed(40)).Body(func() {
+				ui.Box(c.KeyStr("top")).ZOrder(5).Size(ui.Fixed(30), ui.Fixed(30)).Bg(ui.Hex(0xff0000))
+				ui.Box(c.KeyStr("bot")).ZOrder(1).Size(ui.Fixed(30), ui.Fixed(30)).Bg(ui.Hex(0x00ff00))
+			})
+
+			// Layered container ZOrder>=2 keeps its own Bg below higher-ZOrder children,
+			// AND keeps outer shadow visible outside clip bounds!
+			outer := ui.Box(c.KeyStr("clipShadow")).Pos(60, 16).Size(ui.Fixed(36), ui.Fixed(36)).
+				Clip(ui.ClipRounded).Radius(6).ZOrder(2).
+				Bg(ui.Hex(0x2244aa)).
+				Shadow(ui.Shadow{Blur: 8, OffsetY: 4, Color: ui.HexA(0xffffffaa)})
+			if !layered.Get(c) {
+				outer.Clip(ui.ClipNone)
+			}
+			outer.Body(func() {
+				ui.Box(c.KeyStr("child")).Pos(6, 6).ZOrder(3).Size(ui.Fixed(16), ui.Fixed(16)).Bg(ui.Hex(0xffff00))
+			})
+
+			// Inset shadow persists across rebuilds.
+			ui.Box(c.KeyStr("inset")).Pos(116, 16).Size(ui.Fixed(36), ui.Fixed(36)).
+				Radius(6).Bg(ui.Hex(0x88aacc)).
+				Shadow(ui.Shadow{Blur: 6, Inset: true, OffsetY: 2, Color: ui.HexA(0x000000aa)})
+
+			// Unlayered Text with .Bg + .Border + dynamic TextState growth reflow.
+			ui.Box(c.KeyStr("txtbox")).Pos(10, 68).Size(ui.Fixed(80), ui.Hug).Body(func() {
+				ui.TextState(c, msg, text.Style{Size: 12}).
+					Fg(ui.Hex(0xffffff)).
+					Bg(ui.Hex(0x334455)).
+					Border(ui.Border{Width: 1, Color: ui.Hex(0xffaa00)})
+			})
+		})
+	})
+	tv.StepFrame(0)
+	if err := tv.AuditParity(2); err != nil {
+		t.Fatalf("initial AuditParity: %v", err)
+	}
+	// ZStack top (ZOrder 5) wins over bot (ZOrder 1).
+	if got := pxAt(tv, 20, 20); got[0] < 240 || got[1] > 10 {
+		t.Fatalf("ZStack ZOrder broken at (20,20): got %v", got)
+	}
+	// Container ZOrder 2 child (ZOrder 3) must remain visible above container Bg.
+	if got := pxAt(tv, 70, 26); got[0] < 240 || got[1] < 240 {
+		t.Fatalf("layered ZOrder=2 container Bg hid child at (70,26): got %v", got)
+	}
+	// Clipped outer shadow must remain visible below box bottom (y=52..60).
+	bgPx := pxAt(tv, 5, 5)
+	if !anyPixelChanged(tv, 64, 53, 92, 60, bgPx) {
+		t.Fatal("clipped outer shadow missing outside ClipRounded bounds")
+	}
+
+	// Unlayer container and verify zero Layer/Chunk leaks + expand multiline TextState.
+	layered.Set(false)
+	msg.Set("hello world wraps onto multiple lines cleanly")
+	tv.StepFrame(16 * time.Millisecond)
+	if err := tv.AuditParity(2); err != nil {
+		t.Fatalf("post-unlayer + text growth AuditParity: %v", err)
+	}
+	if sc := tv.Harness.Surface.Scene(); sc.Layers().LiveCount() > 1 {
+		t.Fatalf("expected unlayered container to free its GPU Layer; LiveCount=%d", sc.Layers().LiveCount())
+	}
+}
+
+func TestAuditLayoutBasicStyleFluentAndTestViewHelpers(t *testing.T) {
+	rm := true
+	card := ui.Style{}.Radius(6).Bg(ui.Hex(0x223344)).Merge(ui.Style{}.Bg(ui.Hex(0x336699)))
+
+	tv := mustTestView(t, 160, 80, ui.TestViewOptions{ReducedMotion: &rm}, func(c *ui.Ctx) {
+		// Scope wrapping Fill child inside Col, plus empty Hug container and MainAlign center.
+		ui.Col(c).Fill().Align(ui.AlignCenter, ui.AlignCenter).Bg(ui.Hex(0x111111)).Body(func() {
+			ui.Box(c).Size(ui.Hug, ui.Hug).PadAll(4).Bg(ui.Hex(0x444444))
+			ui.Scope(c, "s", func(c *ui.Ctx) {
+				ui.Box(c).W(ui.Px(40)).H(ui.Pct(0.5)).Apply(card)
+			})
+			// Ensure Spring respects SetReducedMotion via SetEnv/ViewOptions.
+			sp := ui.SpringFrom(c, "rm", 0, 20, ui.SpringSnappy)
+			ui.Box(c).Size(ui.Fixed(10), ui.Fixed(10)).TranslateX(sp).Bg(ui.Hex(0x00ff00))
+		})
+	})
+	tv.StepFrame(0)
+	if err := tv.AuditParity(2); err != nil {
+		t.Fatalf("AuditParity: %v", err)
+	}
+	tv.SetEnv(geom.Env{Dark: true, Preferences: geom.Preferences{ReduceMotion: true}}, geom.EnvDark|geom.EnvPreferences)
+	tv.StepFrame(16 * time.Millisecond)
+	if active := tv.Harness.Surface.Motion().ActiveCount(); active != 0 {
+		t.Fatalf("expected ReducedMotion spring to settle immediately, ActiveCount=%d", active)
+	}
+	_ = math.NaN
+}

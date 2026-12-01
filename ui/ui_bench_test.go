@@ -184,3 +184,34 @@ func BenchmarkFullBuildCommit1000Nodes(b *testing.B) {
 		rt.Close()
 	}
 }
+
+func BenchmarkFullTreeRebuild1000Nodes(b *testing.B) {
+	tick := ui.NewState(0)
+
+	rt, v := newOffscreenBenchView(240, 2400, "software", func(c *ui.Ctx) {
+		n := tick.Get(c)
+		c0 := ui.Hex(0x334455)
+		c1 := ui.Hex(0x446688)
+		col := c0
+		if n&1 != 0 {
+			col = c1
+		}
+		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
+			for j := range 999 {
+				ui.Box(c.KeyInt(j)).Size(ui.Fixed(16), ui.Fixed(2)).Bg(col)
+			}
+		})
+	})
+	defer rt.Close()
+	defer v.Detach()
+
+	ts := 16 * time.Millisecond
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		tick.Set(i)
+		ts += 8 * time.Millisecond
+		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+	}
+}
