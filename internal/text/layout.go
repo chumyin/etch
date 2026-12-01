@@ -460,6 +460,11 @@ type Glyph struct {
 	Object bool
 }
 
+type engineBox struct {
+	e          engine
+	concurrent bool
+}
+
 // System lays out text and rasterizes glyphs with the system's own text
 // engine. Use Shared.
 type System struct {
@@ -467,6 +472,7 @@ type System struct {
 	eng              engine
 	concurrentRaster bool // initialized before engReady.Store(true)
 	engReady         atomic.Bool
+	engBox           atomic.Pointer[engineBox]
 	closed           atomic.Bool
 	lockedLayout     bool // protected by pool.mu across Lock/Unlock for non-concurrent engines
 	// uiFamily is the family system-ui stands for where the engine does
@@ -698,6 +704,7 @@ func (s *System) engine() engine {
 		s.start(newEngine())
 	} else if !s.engReady.Load() {
 		s.concurrentRaster = isConcurrentRaster(s.eng)
+		s.engBox.Store(&engineBox{e: s.eng, concurrent: s.concurrentRaster})
 		s.engReady.Store(true)
 	}
 	return s.eng
@@ -709,8 +716,8 @@ func (s *System) ensureEngine() engine {
 	if s.closed.Load() {
 		return nil
 	}
-	if s.engReady.Load() {
-		return s.eng
+	if box := s.engBox.Load(); box != nil {
+		return box.e
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -736,6 +743,7 @@ func (s *System) start(e engine) {
 		r := s.rendering
 		f.setFontRendering(r[0], r[1], r[2])
 	}
+	s.engBox.Store(&engineBox{e: e, concurrent: s.concurrentRaster})
 	s.engReady.Store(true)
 }
 
@@ -784,13 +792,14 @@ func (s *System) CloseEngine() {
 	s.mu.Lock()
 	s.pool.mu.Lock()
 	s.closed.Store(true)
+	s.engBox.Store(nil)
+	s.engReady.Store(false)
 	f := s.closeNow
 	s.closeNow = nil
 	if f != nil {
 		f()
 	}
 	s.eng = nil
-	s.engReady.Store(false)
 	s.pool.mu.Unlock()
 	s.mu.Unlock()
 }

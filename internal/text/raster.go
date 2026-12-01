@@ -319,6 +319,10 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 	}
 	if s.concurrentRaster {
 		p.mu.Lock()
+		if s.closed.Load() {
+			p.mu.Unlock()
+			return GlyphImage{}
+		}
 		img := s.glyphRetainedLocked(e, f, id, scale, shade, opaque)
 		p.mu.Unlock()
 		return img
@@ -326,6 +330,11 @@ func (s *System) GlyphRetained(f *Font, id uint32, scale float32, shade Shade, o
 
 	s.mu.Lock()
 	p.mu.Lock()
+	if s.closed.Load() {
+		p.mu.Unlock()
+		s.mu.Unlock()
+		return GlyphImage{}
+	}
 	img := s.glyphRetainedLocked(e, f, id, scale, shade, opaque)
 	p.mu.Unlock()
 	s.mu.Unlock()
