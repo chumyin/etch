@@ -172,6 +172,68 @@ func (b *TextBlock) SetForeground(premulRGBA [4]float32) bool {
 	return ok
 }
 
+// SetColor updates FgParam and InlineRGBA in place without re-shaping or recreating
+// the TextBlock, marking only chunkDirty so glyphs re-encode with the new color ref.
+func (b *TextBlock) SetColor(fgParam scene.ParamID, inlineRGBA uint32) bool {
+	if b == nil {
+		return false
+	}
+	if b.spec.FgParam == fgParam && b.spec.InlineRGBA == inlineRGBA {
+		return false
+	}
+	prevFg := b.spec.FgParam
+	b.spec.FgParam = fgParam
+	b.spec.InlineRGBA = inlineRGBA
+	if b.spec.CaretParam == prevFg {
+		b.spec.CaretParam = fgParam
+		b.overlayDirty = true
+	}
+	b.chunkDirty = true
+	if b.surf != nil {
+		b.surf.MarkDirty(content.DirtyPaint)
+	}
+	return true
+}
+
+// SetSelParam updates SelParam in place, dirtying only overlay selection chunks.
+func (b *TextBlock) SetSelParam(p scene.ParamID) bool {
+	if b == nil || b.spec.SelParam == p {
+		return false
+	}
+	b.spec.SelParam = p
+	b.overlayDirty = true
+	if b.surf != nil {
+		b.surf.MarkDirty(content.DirtyPaint)
+	}
+	return true
+}
+
+// SetCaretParam updates CaretParam in place, dirtying only overlay caret chunks.
+func (b *TextBlock) SetCaretParam(p scene.ParamID) bool {
+	if b == nil || b.spec.CaretParam == p {
+		return false
+	}
+	b.spec.CaretParam = p
+	b.overlayDirty = true
+	if b.surf != nil {
+		b.surf.MarkDirty(content.DirtyPaint)
+	}
+	return true
+}
+
+// SetOpaque updates glyph subpixel/opaque hinting in place without re-shaping.
+func (b *TextBlock) SetOpaque(opaque bool) bool {
+	if b == nil || b.spec.Opaque == opaque {
+		return false
+	}
+	b.spec.Opaque = opaque
+	b.chunkDirty = true
+	if b.surf != nil {
+		b.surf.MarkDirty(content.DirtyPaint)
+	}
+	return true
+}
+
 // SetSelection updates [start, end) selection runes, caret rune index, and visibility
 // without triggering relayout or re-emitting retained glyph primitives.
 func (b *TextBlock) SetSelection(selStart, selEnd, caretRune int, showCaret bool) {

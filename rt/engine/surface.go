@@ -128,6 +128,9 @@ type Surface struct {
 	textPrimScratch []scene.Primitive
 	textSelScratch  []scene.Primitive
 	textRectScratch []text.Rect
+
+	scopeMu       sync.Mutex
+	pendingScopes binding.ScopeSet
 }
 
 var _ content.Content = (*Surface)(nil)
@@ -379,6 +382,9 @@ func (s *Surface) AttachTarget(target SurfaceTarget) {
 	s.env = tCopy.InitialEnv
 	s.accessOn = tCopy.InitialEnv.AccessibilityOn
 	s.syncTextEnv(tCopy.InitialEnv, content.EnvAll)
+	if s.motion != nil {
+		s.motion.SetReducedMotion(tCopy.InitialEnv.Preferences.ReduceMotion)
+	}
 
 	refreshPeriod := time.Second / 60
 	if tCopy.InitialEnv.RefreshPeriod > 0 {
@@ -852,6 +858,9 @@ func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
 		s.applyAccessibility(env.AccessibilityOn, probe.WakeEnv)
 	}
 	s.syncTextEnv(env, mask)
+	if mask&content.EnvPreferences != 0 && s.motion != nil {
+		s.motion.SetReducedMotion(env.Preferences.ReduceMotion)
+	}
 	if s.cb.OnEnvChanged != nil {
 		s.cb.OnEnvChanged(s, env, mask)
 		if s.detached.Load() {
@@ -1079,6 +1088,48 @@ func (s *Surface) NoteScopeRebuilt(scopeID uint32, reason probe.AttributionReaso
 	if pm&probe.MaskAttribution != 0 {
 		s.rt.Probe.RecordScope(s.frameSeq, scopeID, reason)
 	}
+}
+
+// MarkScopeDirty marks scopeID dirty from any goroutine and schedules a DirtyTree frame.
+func (s *Surface) MarkScopeDirty(scopeID uint32) {
+	if s == nil || s.detached.Load() || scopeID == 0 {
+		return
+	}
+	s.scopeMu.Lock()
+	s.pendingScopes.Mark(scopeID)
+	s.scopeMu.Unlock()
+	s.MarkDirty(geom.DirtyTree)
+}
+
+// DrainDirtyScopes merges goroutine-pending dirty scopes and L1 Watch*-dirtied
+// binding scopes into dst[:0] in ascending order with zero steady-state allocations.
+func (s *Surface) DrainDirtyScopes(dst []uint32) []uint32 {
+	if s == nil {
+		return dst[:0]
+	}
+	var merged *binding.ScopeSet
+	if s.bindings != nil {
+		merged = &s.bindings.Scopes
+	}
+	s.scopeMu.Lock()
+	if s.pendingScopes.HasDirty() {
+		if merged != nil {
+			out := s.pendingScopes.Drain(dst)
+			s.scopeMu.Unlock()
+			for _, id := range out {
+				merged.Mark(id)
+			}
+			return merged.Drain(out[:0])
+		}
+		out := s.pendingScopes.Drain(dst)
+		s.scopeMu.Unlock()
+		return out
+	}
+	s.scopeMu.Unlock()
+	if merged != nil {
+		return merged.Drain(dst)
+	}
+	return dst[:0]
 }
 
 func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
@@ -1661,6 +1712,9 @@ func (s *Surface) Detach() {
 	if s.bindings != nil {
 		s.bindings.Reset()
 	}
+	s.scopeMu.Lock()
+	s.pendingScopes.Drain(nil)
+	s.scopeMu.Unlock()
 	s.pendingInputNS = 0
 	s.frameRebuiltScopes = 0
 	s.coldResumeNext = true

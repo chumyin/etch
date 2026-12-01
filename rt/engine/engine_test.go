@@ -1866,3 +1866,67 @@ func TestTextBlockSpansDecorationsOrderAndZeroAlloc(t *testing.T) {
 		t.Fatal("expected TextBlock spans + wavy underline to render non-zero pixels")
 	}
 }
+
+func TestTextBlockSetColorNoRelayoutAndSurfaceMarkScopeDirty(t *testing.T) {
+	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	defer rt.Close()
+
+	s := NewSurface(SurfaceOptions{Runtime: rt, NoResidencyTimer: true})
+	defer s.Detach()
+	s.AttachTarget(SurfaceTarget{InitialWidth: 200, InitialHeight: 80, InitialScale: 1})
+
+	tb := NewTextBlock(s, TextBlockSpec{
+		InlineRGBA: scene.PackRGBA8(255, 0, 0, 255),
+		Params:     text.Params{Text: "Hello Color", Style: text.Style{Size: 16}},
+	})
+	tb.Sync()
+	defer tb.Free()
+	origLayout := tb.Layout()
+
+	// Switch to ParamID in place without re-shaping.
+	pBlue, _ := s.Scene().Params().Alloc(scene.ParamEntry{Color: [4]float32{0, 0, 1, 1}})
+	if !tb.SetColor(pBlue, 0) {
+		t.Fatal("SetColor(pBlue) returned false")
+	}
+	if tb.layoutDirty {
+		t.Fatal("SetColor should not dirty layout")
+	}
+	if !tb.Sync() {
+		t.Fatal("expected Sync to update glyph chunk after SetColor")
+	}
+	if tb.Layout() != origLayout {
+		t.Fatal("SetColor should preserve cached text.Layout pointer without reshaping")
+	}
+	prims := s.Scene().Slab().ChunkPrimitives(tb.ChunkID())
+	if len(prims) == 0 || prims[0].ParamID != pBlue || prims[0].Flags&scene.PrimFlagInlineColor != 0 {
+		t.Fatalf("unexpected primitives after SetColor(pBlue): %+v", prims)
+	}
+
+	// Concurrent MarkScopeDirty + L1 WatchToken merged & deduplicated in DrainDirtyScopes with 0 allocs.
+	tok := s.Bindings().AddColorToken([4]float32{1, 1, 1, 1})
+	s.Bindings().WatchToken(tok, 4)
+	s.Bindings().SetTokenColor(tok, [4]float32{0.5, 0.5, 0.5, 1})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.MarkScopeDirty(2)
+		s.MarkScopeDirty(4)
+		s.MarkScopeDirty(9)
+	}()
+	<-done
+
+	var buf []uint32
+	got := s.DrainDirtyScopes(buf)
+	if len(got) != 3 || got[0] != 2 || got[1] != 4 || got[2] != 9 {
+		t.Fatalf("DrainDirtyScopes = %v, want [2 4 9]", got)
+	}
+	allocs := testing.AllocsPerRun(50, func() {
+		s.MarkScopeDirty(2)
+		s.MarkScopeDirty(9)
+		got = s.DrainDirtyScopes(got)
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs in MarkScopeDirty+DrainDirtyScopes, got %v", allocs)
+	}
+}
