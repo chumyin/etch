@@ -674,17 +674,18 @@ func (s *Surface) handleEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 		s.renderFrame(ev)
 		return platform.OutcomeHandled
 	}
+	now := pacing.EventTime(ev, s.nowFn)
 	pm := s.probeMask()
 	if pm&(probe.MaskPhases|probe.MaskInput) != 0 {
 		t0 := platform.MonotonicNow()
-		out := s.handleNonFrameEvent(ev)
+		out := s.handleNonFrameEvent(ev, now)
 		dur := max(platform.MonotonicNow()-t0, 0)
 		if pm&probe.MaskPhases != 0 {
 			s.pendingInputNS += dur
 		}
 		if pm&probe.MaskInput != 0 {
 			ir := probe.InputRecord{
-				Timestamp: s.pacer.SampleTimeAt(ev, s.nowFn()),
+				Timestamp: now,
 				Duration:  dur,
 				Kind:      uint8(ev.Kind),
 				Outcome:   uint8(out),
@@ -719,11 +720,10 @@ func (s *Surface) handleEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 		}
 		return out
 	}
-	return s.handleNonFrameEvent(ev)
+	return s.handleNonFrameEvent(ev, now)
 }
 
-func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent) platform.EventOutcome {
-	now := s.pacer.SampleTimeAt(ev, s.nowFn())
+func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duration) platform.EventOutcome {
 	var host platform.RenderHost
 	if s.conn != nil {
 		host = s.conn.Host
@@ -846,8 +846,9 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	if s.detached.Load() || s.driver == nil {
 		return
 	}
-	sampleNow := s.pacer.SampleTimeAt(ev, s.nowFn())
-	s.pacer.BeginFrame(s.nowFn(), ev.RefreshPeriod)
+	wallNow := s.nowFn()
+	animNow := s.pacer.FrameSampleTime(ev, wallNow)
+	s.pacer.BeginFrame(wallNow, ev.RefreshPeriod)
 	s.inRenderFrame.Store(true)
 	s.frameRequested.Store(false)
 
@@ -865,7 +866,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		s.frameSeq++
 		t0 = platform.MonotonicNow()
 		rec.Frame = s.frameSeq
-		rec.Timestamp = sampleNow
+		rec.Timestamp = animNow
 		rec.Wake = wake
 		if ev.RefreshPeriod > 0 {
 			rec.FrameBudget = ev.RefreshPeriod
@@ -890,7 +891,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		tAnimate = platform.MonotonicNow()
 	}
 	if s.motion != nil {
-		motActiveCnt, motChanged = s.motion.Step(sampleNow, s.env.Preferences.ReduceMotion)
+		motActiveCnt, motChanged = s.motion.Step(animNow, s.env.Preferences.ReduceMotion)
 		if motChanged {
 			dirty |= content.DirtyMotion
 		}
@@ -901,7 +902,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	}
 	var cbMotionActive bool
 	if s.cb.OnAnimate != nil {
-		cbMotionActive = s.cb.OnAnimate(s, sampleNow)
+		cbMotionActive = s.cb.OnAnimate(s, animNow)
 		if s.detached.Load() {
 			s.inRenderFrame.Store(false)
 			return
@@ -1021,7 +1022,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		if wantPhases {
 			tFlush = platform.MonotonicNow()
 		}
-		pChg, bChg, lChg := s.bindings.Flush(s.sc, s.motion, sampleNow)
+		pChg, bChg, lChg := s.bindings.Flush(s.sc, s.motion, animNow)
 		if pChg || bChg {
 			dirty |= content.DirtyParam
 		}
@@ -1039,7 +1040,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	overlayChanged := s.overlay.syncBeforeFrame(s, dirty, motionActive)
 
 	if s.visible {
-		if tier, _, changed := s.residency.MarkActive(sampleNow); changed {
+		if tier, _, changed := s.residency.MarkActive(wallNow); changed {
 			s.applyResidency(tier, true)
 		}
 	}
@@ -1105,7 +1106,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 
 	s.pacer.EndFrame(s.nowFn())
 	if s.visible && !s.detached.Load() {
-		_, nextCheck, _ := s.residency.Eval(sampleNow)
+		_, nextCheck, _ := s.residency.Eval(wallNow)
 		s.scheduleResidencyTimer(nextCheck)
 	}
 
@@ -1176,10 +1177,10 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		// Post-stopwatch memory snapshot so optional strided ReadMemStats never pollutes frame timing.
 		// Record into memRing only when metrics change, Go ReadMemStats fires, or >= 1s elapsed.
 		if wantMem {
-			ms := s.buildMemSample(sampleNow, rec.Frame, stats.PurgeableBytes)
+			ms := s.buildMemSample(wallNow, rec.Frame, stats.PurgeableBytes)
 			stride := s.rt.Probe.MemSampleStride()
 			readGo := stride > 0 && rec.Frame%stride == 0
-			if !s.hasLastMemSample || readGo || memSampleMetricsChanged(s.lastMemSample, ms) || sampleNow-s.lastMemSample.Timestamp >= time.Second {
+			if !s.hasLastMemSample || readGo || memSampleMetricsChanged(s.lastMemSample, ms) || wallNow-s.lastMemSample.Timestamp >= time.Second {
 				s.rt.Probe.RecordMemory(ms, readGo)
 				s.lastMemSample = ms
 				s.hasLastMemSample = true

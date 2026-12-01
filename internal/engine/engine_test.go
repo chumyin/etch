@@ -1165,3 +1165,33 @@ func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 		t.Fatalf("expected cold-resume + FullDamage after Hidden->Shown via EnvChanged+SurfaceShown, got %+v", last)
 	}
 }
+
+func TestSurfaceEventClockIsolatedFromFutureTargetPresent(t *testing.T) {
+	h, err := NewHarness(HarnessOptions{Width: 160, Height: 120})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Runtime.Probe.SetMask(probe.MaskFrame | probe.MaskInput)
+	h.Surface.MarkDirty(content.DirtyTree)
+
+	// Dispatch a SurfaceFrame with TargetPresent 16ms ahead of wall clock.
+	h.SendEvent(platform.SurfaceEvent{
+		Kind:          platform.SurfaceFrame,
+		Timestamp:     100 * time.Millisecond,
+		TargetPresent: 116 * time.Millisecond,
+		RefreshPeriod: 16 * time.Millisecond,
+	})
+	// Subsequent input at 103ms must record 103ms, NOT clamped forward to 116ms.
+	h.SendEvent(platform.SurfaceEvent{
+		Kind:      platform.PointerMove,
+		Timestamp: 103 * time.Millisecond,
+		X:         10,
+		Y:         10,
+	})
+	inputs := h.Runtime.Probe.RecentInputs(nil, 0)
+	if len(inputs) == 0 || inputs[len(inputs)-1].Timestamp != 103*time.Millisecond {
+		t.Fatalf("expected InputRecord.Timestamp=103ms (not clamped to 116ms), got %+v", inputs)
+	}
+}

@@ -174,4 +174,22 @@ func TestPacerMotionActiveAndSampleTimeMonotonicity(t *testing.T) {
 	if s1 != 116*time.Millisecond || s2 != 116*time.Millisecond {
 		t.Fatalf("SampleTime = (%v, %v), want both 116ms (monotonic clamp)", s1, s2)
 	}
+
+	// EventTime never clamps input events to previous frame's future TargetPresent,
+	// and never calls nowFn when Timestamp is populated.
+	clockCalls := 0
+	et := EventTime(platform.SurfaceEvent{Kind: platform.PointerMove, Timestamp: 102 * time.Millisecond}, func() time.Duration {
+		clockCalls++
+		return 999 * time.Millisecond
+	})
+	if et != 102*time.Millisecond || clockCalls != 0 {
+		t.Fatalf("EventTime = (%v, calls=%d), want (102ms, calls=0)", et, clockCalls)
+	}
+	etFallback := EventTime(platform.SurfaceEvent{Kind: platform.PointerMove}, func() time.Duration {
+		clockCalls++
+		return 105 * time.Millisecond
+	})
+	if etFallback != 105*time.Millisecond || clockCalls != 1 {
+		t.Fatalf("EventTime fallback = (%v, calls=%d), want (105ms, calls=1)", etFallback, clockCalls)
+	}
 }

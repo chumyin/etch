@@ -98,9 +98,23 @@ func (p *Pacer) SampleTime(ev platform.SurfaceEvent) time.Duration {
 	return p.SampleTimeAt(ev, platform.MonotonicNow())
 }
 
-// SampleTimeAt resolves the event timestamp using fallbackNow if both TargetPresent
-// and Timestamp are unset, clamping monotonically against prior samples.
-func (p *Pacer) SampleTimeAt(ev platform.SurfaceEvent, fallbackNow time.Duration) time.Duration {
+// EventTime returns the raw monotonic timestamp of ev (never clamped to a future
+// frame presentation deadline), falling back lazily to nowFn or MonotonicNow
+// only when ev.Timestamp <= 0.
+func EventTime(ev platform.SurfaceEvent, nowFn func() time.Duration) time.Duration {
+	if ev.Timestamp > 0 {
+		return ev.Timestamp
+	}
+	if nowFn != nil {
+		return nowFn()
+	}
+	return platform.MonotonicNow()
+}
+
+// FrameSampleTime resolves a monotonic animation evaluation timestamp for a
+// SurfaceFrame event, preferring TargetPresent, then Timestamp, then fallbackNow,
+// clamping monotonically against prior animation samples.
+func (p *Pacer) FrameSampleTime(ev platform.SurfaceEvent, fallbackNow time.Duration) time.Duration {
 	t := ev.TargetPresent
 	if t <= 0 {
 		t = ev.Timestamp
@@ -116,6 +130,12 @@ func (p *Pacer) SampleTimeAt(ev platform.SurfaceEvent, fallbackNow time.Duration
 	}
 	p.lastSampleTime = t
 	return t
+}
+
+// SampleTimeAt resolves the event timestamp using fallbackNow if both TargetPresent
+// and Timestamp are unset, clamping monotonically against prior samples.
+func (p *Pacer) SampleTimeAt(ev platform.SurfaceEvent, fallbackNow time.Duration) time.Duration {
+	return p.FrameSampleTime(ev, fallbackNow)
 }
 
 // Request returns the FrameUrgency for a frame requested at monotonic time now.
