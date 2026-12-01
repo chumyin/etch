@@ -78,6 +78,7 @@ func TestVulkanABILayoutSizes(t *testing.T) {
 		{"VkPresentRegionsKHR", unsafe.Sizeof(vkPresentRegionsKHR{}), 32},
 		{"VkSemaphoreCreateInfo", unsafe.Sizeof(vkSemaphoreCreateInfo{}), 24},
 		{"VkFenceCreateInfo", unsafe.Sizeof(vkFenceCreateInfo{}), 24},
+		{"VkXlibSurfaceCreateInfoKHR", unsafe.Sizeof(vkXlibSurfaceCreateInfoKHR{}), 40},
 		{"VkWaylandSurfaceCreateInfoKHR", unsafe.Sizeof(vkWaylandSurfaceCreateInfoKHR{}), 40},
 		{"VkMetalSurfaceCreateInfoEXT", unsafe.Sizeof(vkMetalSurfaceCreateInfoEXT{}), 32},
 		{"VkSurfaceCapabilitiesKHR", unsafe.Sizeof(vkSurfaceCapabilitiesKHR{}), 52},

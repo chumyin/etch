@@ -136,6 +136,9 @@ type surface struct {
 	drawn, hiddenFrame bool
 	residency          platform.ResidencyTier
 	opaque, opaqueSet  bool
+	scrolling          bool
+	hadNative          bool
+	lastNative         platform.SurfaceNative
 	// staged is the frame the tick callback drew, which the draw signal
 	// paints in the same frame of the frame clock: the host's memory,
 	// valid until it draws or frees another (see Idle).
@@ -285,10 +288,21 @@ func (w *window) Surface() platform.Surface {
 func (s *surface) Native() platform.SurfaceNative {
 	n := platform.SurfaceNative{Widget: s.area}
 	if s.w != nil && s.w.b != nil {
-		n.WaylandDisplay = uintptr(s.w.b.waylandDisplay)
-		if s.w.b.waylandSurface != nil && !s.w.closed {
+		b := s.w.b
+		n.WaylandDisplay = uintptr(b.waylandDisplay)
+		if b.waylandSurface != nil && !s.w.closed {
 			if gw := gtkWidgetGetWindow(s.w.win); gw != 0 {
-				n.WaylandSurface = uintptr(s.w.b.waylandSurface(gw))
+				n.WaylandSurface = uintptr(b.waylandSurface(gw))
+			}
+		}
+		n.X11Display = uintptr(b.x11Display)
+		if b.x11WindowXID != nil && !s.w.closed {
+			gw := gtkWidgetGetWindow(s.area)
+			if gw == 0 {
+				gw = gtkWidgetGetWindow(s.w.win)
+			}
+			if gw != 0 {
+				n.X11Window = b.x11WindowXID(gw)
 			}
 		}
 	}
@@ -1030,12 +1044,29 @@ func initSurfaceCallbacks() {
 	// has them: fcitx5's disconnects from it.
 	cbSurfaceUnrealize = purego.NewCallback(func(widget, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
+			s.hadNative = false
+			s.lastNative = platform.SurfaceNative{}
+			s.scrolling = false
 			gtkIMContextSetClientWindow(s.im, 0)
 		}
 	})
 	cbSurfaceRealize = purego.NewCallback(func(widget, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
-			gtkIMContextSetClientWindow(s.im, s.eventWindow())
+			gw := s.eventWindow()
+			gtkIMContextSetClientWindow(s.im, gw)
+			if s.w != nil && s.w.b != nil && s.w.b.gdkWindowEnsureNative != nil && gw != 0 && s.w.b.x11Display != 0 {
+				s.w.b.gdkWindowEnsureNative(gw)
+			}
+			nat := s.Native()
+			hasHandle := nat.WaylandSurface != 0 || nat.X11Window != 0
+			if hasHandle && (!s.hadNative ||
+				nat.WaylandSurface != s.lastNative.WaylandSurface ||
+				nat.X11Window != s.lastNative.X11Window ||
+				nat.Widget != s.lastNative.Widget) {
+				s.hadNative = true
+				s.lastNative = nat
+				s.send(platform.SurfaceEvent{Kind: platform.SurfaceRenew})
+			}
 			if s.cursor != platform.CursorDefault {
 				s.SetCursor(s.cursor) // on the area that took another's place
 			}
@@ -1126,7 +1157,19 @@ func initSurfaceCallbacks() {
 		if s == nil || event == 0 {
 			return false
 		}
-		s.send(scrollEvent(event, 0, 0))
+		ev := scrollEvent(event, 0, 0)
+		switch ev.ScrollPhase {
+		case platform.ScrollPhaseEnded:
+			s.scrolling = false
+		case platform.ScrollPhaseChanged:
+			if !s.scrolling {
+				s.scrolling = true
+				ev.ScrollPhase = platform.ScrollPhaseBegan
+			}
+		default:
+			s.scrolling = false
+		}
+		s.send(ev)
 		return true
 	})
 	// The touchscreen's touches, before GTK's touch-event handler, the

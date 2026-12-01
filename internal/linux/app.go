@@ -59,6 +59,11 @@ type Backend struct {
 	// xdg-foreign handle on Wayland for desktop portal parent_window IDs.
 	waylandExportHandle   func(window, cb, data, destroy ptr) bool
 	waylandUnexportHandle func(window ptr)
+	// x11Display and x11WindowXID expose X11 Display* and Window XID for
+	// VK_KHR_xlib_surface swapchain creation on X11 sessions.
+	x11Display            ptr
+	x11WindowXID          func(window ptr) uintptr
+	gdkWindowEnsureNative func(window ptr) bool
 
 	// What the launcher entry shows (Window.SetProgressBar, badges).
 	launcher struct {
@@ -136,6 +141,17 @@ func (b *Backend) Init(h platform.AppHandler, opts platform.AppOptions) error {
 		bind(libGDK, &b.waylandSurface, "gdk_wayland_window_get_wl_surface")
 		bind(libGDK, &b.waylandExportHandle, "gdk_wayland_window_export_handle")
 		bind(libGDK, &b.waylandUnexportHandle, "gdk_wayland_window_unexport_handle")
+	} else {
+		var x11Type func() uintptr
+		var x11Disp func(display ptr) ptr
+		if bind(libGDK, &x11Type, "gdk_x11_display_get_type") &&
+			gTypeCheckInstanceIsA(gdkDisplayGetDefault(), x11Type()) {
+			if bind(libGDK, &x11Disp, "gdk_x11_display_get_xdisplay") {
+				b.x11Display = x11Disp(gdkDisplayGetDefault())
+			}
+			bind(libGDK, &b.x11WindowXID, "gdk_x11_window_get_xid")
+			bind(libGDK, &b.gdkWindowEnsureNative, "gdk_window_ensure_native")
+		}
 	}
 	initCallbacks()
 	// Something may have posted while GLib was loading: dispatch it.

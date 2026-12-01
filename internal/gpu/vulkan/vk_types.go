@@ -104,6 +104,7 @@ const (
 	vkStructureTypeRenderingAttachmentInfo                  = 1000044001
 	vkStructureTypeSwapchainCreateInfoKHR                   = 1000001000
 	vkStructureTypePresentInfoKHR                           = 1000001001
+	vkStructureTypeXlibSurfaceCreateInfoKHR                 = 1000004000
 	vkStructureTypeWaylandSurfaceCreateInfoKHR              = 1000006000
 	vkStructureTypePresentRegionsKHR                        = 1000084000
 	vkStructureTypeMetalSurfaceCreateInfoEXT                = 1000217000
@@ -275,6 +276,7 @@ const (
 	vkKHRPortabilityEnumerationExt = "VK_KHR_portability_enumeration\x00"
 	vkKHRGetPhysicalDevProps2Ext   = "VK_KHR_get_physical_device_properties2\x00"
 	vkKHRSurfaceExt                = "VK_KHR_surface\x00"
+	vkKHRXlibSurfaceExt            = "VK_KHR_xlib_surface\x00"
 	vkKHRWaylandSurfaceExt         = "VK_KHR_wayland_surface\x00"
 	vkEXTMetalSurfaceExt           = "VK_EXT_metal_surface\x00"
 	vkEXTDebugUtilsExt             = "VK_EXT_debug_utils\x00"
@@ -1183,6 +1185,16 @@ type vkFenceCreateInfo struct {
 	PNext uintptr
 	Flags vkFlags
 	_     uint32
+}
+
+type vkXlibSurfaceCreateInfoKHR struct {
+	SType  uint32
+	_      uint32
+	PNext  uintptr
+	Flags  vkFlags
+	_      uint32
+	Dpy    uintptr
+	Window uintptr
 }
 
 type vkWaylandSurfaceCreateInfoKHR struct {

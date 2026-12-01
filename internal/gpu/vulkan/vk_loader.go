@@ -308,6 +308,7 @@ type instanceProcs struct {
 	getPhysicalDeviceSurfaceCaps    uintptr
 	getPhysicalDeviceSurfaceFormats uintptr
 	getPhysicalDeviceSurfaceModes   uintptr
+	createXlibSurfaceKHR            uintptr
 	createWaylandSurfaceKHR         uintptr
 	createMetalSurfaceEXT           uintptr
 }
@@ -331,6 +332,7 @@ func resolveInstanceProcs(inst vkInstance) instanceProcs {
 		getPhysicalDeviceSurfaceCaps:    p("vkGetPhysicalDeviceSurfaceCapabilitiesKHR\x00"),
 		getPhysicalDeviceSurfaceFormats: p("vkGetPhysicalDeviceSurfaceFormatsKHR\x00"),
 		getPhysicalDeviceSurfaceModes:   p("vkGetPhysicalDeviceSurfacePresentModesKHR\x00"),
+		createXlibSurfaceKHR:            p("vkCreateXlibSurfaceKHR\x00"),
 		createWaylandSurfaceKHR:         p("vkCreateWaylandSurfaceKHR\x00"),
 		createMetalSurfaceEXT:           p("vkCreateMetalSurfaceEXT\x00"),
 	}

@@ -82,6 +82,7 @@ type Device struct {
 	queueMu   sync.Mutex
 
 	hasWaylandWSI         bool
+	hasXlibWSI            bool
 	hasMetalWSI           bool
 	hasSwapchain          bool
 	hasIncrementalPresent bool
@@ -253,6 +254,7 @@ func (d *Device) initInstance(opts DeviceOptions) error {
 		switch runtime.GOOS {
 		case "linux":
 			d.hasWaylandWSI = addExt(vkKHRWaylandSurfaceExt)
+			d.hasXlibWSI = addExt(vkKHRXlibSurfaceExt)
 		case "darwin":
 			d.hasMetalWSI = addExt(vkEXTMetalSurfaceExt)
 		}
