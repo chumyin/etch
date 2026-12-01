@@ -487,7 +487,7 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 func (x *Index) ensurePrepared(plan *scene.FramePlan, viewport platform.RectF) {
 	if x.dirty || x.preparedVP != viewport || len(x.prepared) != len(x.regions) ||
 		len(x.preparedLayers) == 0 ||
-		(plan != nil && (x.preparedLayerVer != plan.LayersVersion || x.preparedResolveSeq != plan.LayersResolveSeq || plan.Transforms3DDirty)) {
+		(plan != nil && (x.preparedLayerVer != plan.LayersVersion || x.preparedResolveSeq != plan.LayersResolveSeq)) {
 		x.Prepare(plan, viewport)
 	}
 }
