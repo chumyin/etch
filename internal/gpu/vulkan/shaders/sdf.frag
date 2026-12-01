@@ -316,9 +316,10 @@ void main() {
         discard;
     }
 
+    vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
     vec2 local_dip = v_local_px / max(scale, 1e-6);
     bool is_grad = (pflags & PRIM_FLAG_GRADIENT) != 0u;
-    vec4 fill = is_grad ? apply_ign_dither(eval_brush_id(prim_aux_id(p), local_dip), gl_FragCoord.xy) : resolve_color(p);
+    vec4 fill = is_grad ? apply_ign_dither(eval_brush_id(prim_aux_id(p), local_dip), frag_px) : resolve_color(p);
 
     bool is_per_side = (pflags & PRIM_FLAG_PER_SIDE_BORDER) != 0u;
     bool is_hairline = (pflags & PRIM_FLAG_HAIRLINE) != 0u;
@@ -345,7 +346,7 @@ void main() {
     vec4 out_col;
     if (has_border) {
         vec4 border = ((pflags & PRIM_FLAG_BORDER_GRADIENT) != 0u)
-            ? apply_ign_dither(eval_brush_id(prim_extra_param_id(p), local_dip), gl_FragCoord.xy)
+            ? apply_ign_dither(eval_brush_id(prim_extra_param_id(p), local_dip), frag_px)
             : resolve_extra_color(p);
         float cov_in = 0.0;
         float w_border = 0.0;

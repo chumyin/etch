@@ -30,7 +30,7 @@ func TestMetalDeviceAndShaderLibraries(t *testing.T) {
 		"fs_sdf", "fs_glyph_mask", "fs_glyph_color",
 		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
 		"fs_clear", "fs_blur_downsample", "fs_blur_upsample",
-		"fs_backdrop_composite", "fs_stencil_write",
+		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_stencil_write",
 	}
 	for _, fnName := range requiredFuncs {
 		fn := msg1(libPre, selNewFunctionWithName, uintptr(nsString(fnName)))

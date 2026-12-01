@@ -54,6 +54,8 @@ type Device struct {
 	psBlurDownsample    uintptr
 	psBlurUpsample      uintptr
 	psBackdropComposite uintptr
+	psPassComposite     uintptr
+	psPassBlend         uintptr
 	psZeroClear         uintptr
 	psStencilWrite      uintptr
 
@@ -338,6 +340,8 @@ func (d *Device) Close() {
 		&d.psBlurDownsample,
 		&d.psBlurUpsample,
 		&d.psBackdropComposite,
+		&d.psPassComposite,
+		&d.psPassBlend,
 		&d.psZeroClear,
 		&d.psStencilWrite,
 		&d.blendPremul,
@@ -448,6 +452,8 @@ func (d *Device) compileShaders() error {
 		{&d.psBlurDownsample, "ps_blur_downsample"},
 		{&d.psBlurUpsample, "ps_blur_upsample"},
 		{&d.psBackdropComposite, "ps_backdrop_composite"},
+		{&d.psPassComposite, "ps_pass_composite"},
+		{&d.psPassBlend, "ps_pass_blend"},
 		{&d.psZeroClear, "ps_zero_clear"},
 		{&d.psStencilWrite, "ps_stencil_write"},
 	}

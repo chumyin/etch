@@ -88,6 +88,8 @@ StructuredBuffer<BrushGPU>        brushes       : register(t4);
 Texture2D                         tex0          : register(t5);
 Texture2D                         tex_clip_mask : register(t6);
 StructuredBuffer<GradientStopGPU> grad_stops    : register(t7);
+Texture2D                         tex_dst_or_sharp : register(t9);
+Texture2D                         tex_pass_mask    : register(t10);
 SamplerState                    samp0      : register(s0);
 SamplerState                    samp_point : register(s1);
 
@@ -144,6 +146,33 @@ static const uint BRUSH_SPREAD_REFLECT     = 2u;
 static const uint BRUSH_FLAG_INTERP_OKLAB  = 1u << 2;
 static const uint BRUSH_FLAG_INTERP_LINEAR = 1u << 3;
 static const uint BRUSH_FLAG_MULTI_STOP    = 1u << 4;
+
+static const uint BLEND_NORMAL       = 0u;
+static const uint BLEND_MULTIPLY     = 1u;
+static const uint BLEND_SCREEN       = 2u;
+static const uint BLEND_OVERLAY      = 3u;
+static const uint BLEND_DARKEN       = 4u;
+static const uint BLEND_LIGHTEN      = 5u;
+static const uint BLEND_COLOR_DODGE  = 6u;
+static const uint BLEND_COLOR_BURN   = 7u;
+static const uint BLEND_HARD_LIGHT   = 8u;
+static const uint BLEND_SOFT_LIGHT   = 9u;
+static const uint BLEND_DIFFERENCE   = 10u;
+static const uint BLEND_EXCLUSION    = 11u;
+static const uint BLEND_HUE          = 12u;
+static const uint BLEND_SATURATION   = 13u;
+static const uint BLEND_COLOR        = 14u;
+static const uint BLEND_LUMINOSITY   = 15u;
+static const uint BLEND_PLUS         = 16u;
+static const uint BLEND_SRC_IN       = 17u;
+static const uint BLEND_DST_IN       = 18u;
+static const uint BLEND_SRC_OUT      = 19u;
+static const uint BLEND_PLUS_LIGHTER = 20u;
+
+static const uint MASK_NONE           = 0u;
+static const uint MASK_ALPHA          = 1u;
+static const uint MASK_LUMINANCE      = 2u;
+static const uint MASK_INVERTED_ALPHA = 3u;
 
 // 4-vertex triangle strip covering unit quad [0..3]: (0,0), (1,0), (0,1), (1,1).
 static const float2 kQuadCorners[4] = {
@@ -565,9 +594,10 @@ QuadOut emit_quad(uint vid, uint prim_idx, float expand_px) {
 
     float2 world_dip = transform_pt(layer, lx, ly);
     float2 world_px = world_dip * s + snap_delta_px;
+    float2 target_px = world_px - float2(pass_origin_x, pass_origin_y);
 
-    float ndc_x = (world_px.x / viewport_w) * 2.0 - 1.0;
-    float ndc_y = 1.0 - (world_px.y / viewport_h) * 2.0;
+    float ndc_x = (target_px.x / viewport_w) * 2.0 - 1.0;
+    float ndc_y = 1.0 - (target_px.y / viewport_h) * 2.0;
 
     QuadOut output;
     output.position = float4(ndc_x, ndc_y, 0.0, 1.0);
@@ -712,7 +742,7 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
         uint bid = prim_aux_id(p);
         if (bid > 0u && bid < brush_count) {
             fill = eval_brush(brushes[bid], local_dip);
-            fill.rgb = apply_ign_dither(fill.rgb, fill.a, input.position.xy);
+            fill.rgb = apply_ign_dither(fill.rgb, fill.a, input.world_px);
         } else {
             fill = resolve_color(p);
         }
@@ -747,7 +777,7 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
         float4 border;
         if ((pflags & PRIM_FLAG_BORDER_GRADIENT) != 0u && prim_extra_param_id(p) > 0u && prim_extra_param_id(p) < brush_count) {
             border = eval_brush(brushes[prim_extra_param_id(p)], local_dip);
-            border.rgb = apply_ign_dither(border.rgb, border.a, input.position.xy);
+            border.rgb = apply_ign_dither(border.rgb, border.a, input.world_px);
         } else {
             border = resolve_extra_color(p);
         }
@@ -1016,8 +1046,158 @@ float4 ps_blur_upsample(FullscreenOut input) : SV_Target {
     return sum * (1.0 / 12.0);
 }
 
+float eval_progressive_weight(float2 local_px, float4 bounds_px, float dir_x, float dir_y, float start_frac) {
+    if (bounds_px.z <= 0.0 || bounds_px.w <= 0.0) {
+        return 1.0;
+    }
+    float dlen = length(float2(dir_x, dir_y));
+    if (dlen <= 1e-6) {
+        return 1.0;
+    }
+    float2 nd = float2(dir_x, dir_y) / dlen;
+    float span = abs(nd.x) + abs(nd.y);
+    if (span <= 1e-6) {
+        return 1.0;
+    }
+    float2 u = (local_px - bounds_px.xy) / bounds_px.zw - 0.5;
+    float p_norm = clamp(dot(u, nd) / span + 0.5, 0.0, 1.0);
+    if (start_frac >= 1.0) {
+        return (p_norm >= 1.0) ? 1.0 : 0.0;
+    }
+    if (start_frac <= 0.0) {
+        return p_norm;
+    }
+    return saturate((p_norm - start_frac) / (1.0 - start_frac));
+}
+
+float eval_mask_cov(float4 m, uint mask_mode) {
+    if (mask_mode == MASK_ALPHA) {
+        return saturate(m.a);
+    }
+    if (mask_mode == MASK_LUMINANCE) {
+        if (m.a <= 1e-6) {
+            return 0.0;
+        }
+        float3 u = clamp(m.rgb / m.a, 0.0, 1.0);
+        return saturate((0.2126 * u.r + 0.7152 * u.g + 0.0722 * u.b) * m.a);
+    }
+    if (mask_mode == MASK_INVERTED_ALPHA) {
+        return saturate(1.0 - m.a);
+    }
+    return 1.0;
+}
+
+float lum_c(float3 c) {
+    return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;
+}
+
+float3 clip_color(float3 c) {
+    float l = lum_c(c);
+    float mn = min(c.r, min(c.g, c.b));
+    float mx = max(c.r, max(c.g, c.b));
+    if (mn < 0.0 && l > mn) {
+        c = l + ((c - l) * l) / max(l - mn, 1e-6);
+    }
+    if (mx > 1.0 && mx > l) {
+        c = l + ((c - l) * (1.0 - l)) / max(mx - l, 1e-6);
+    }
+    return clamp(c, 0.0, 1.0);
+}
+
+float3 set_lum(float3 c, float l) {
+    float d = l - lum_c(c);
+    return clip_color(c + d);
+}
+
+float sat_c(float3 c) {
+    return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+}
+
+float3 set_sat(float3 c, float s) {
+    float mn = min(c.r, min(c.g, c.b));
+    float mx = max(c.r, max(c.g, c.b));
+    if (mx <= mn) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    return ((c - mn) * s) / (mx - mn);
+}
+
+float3 soft_light_c(float3 b, float3 s) {
+    float3 d = (b <= 0.25)
+        ? (((16.0 * b - 12.0) * b + 4.0) * b)
+        : sqrt(max(b, 0.0));
+    float3 lo = b - (1.0 - 2.0 * s) * b * (1.0 - b);
+    float3 hi = b + (2.0 * s - 1.0) * (d - b);
+    return lerp(lo, hi, step(0.5, s));
+}
+
+float4 eval_blend_mode(float4 src, float4 dst, uint mode) {
+    float as = clamp(src.a, 0.0, 1.0);
+    float ab = clamp(dst.a, 0.0, 1.0);
+    if (mode == BLEND_PLUS || mode == BLEND_PLUS_LIGHTER) {
+        return clamp(src + dst, 0.0, 1.0);
+    }
+    if (mode == BLEND_SRC_IN) {
+        return clamp(src * ab, 0.0, 1.0);
+    }
+    if (mode == BLEND_DST_IN) {
+        return clamp(dst * as, 0.0, 1.0);
+    }
+    if (mode == BLEND_SRC_OUT) {
+        return clamp(src * (1.0 - ab), 0.0, 1.0);
+    }
+    float3 cb = (ab > 1e-6) ? clamp(dst.rgb / ab, 0.0, 1.0) : float3(0.0, 0.0, 0.0);
+    float3 cs = (as > 1e-6) ? clamp(src.rgb / as, 0.0, 1.0) : float3(0.0, 0.0, 0.0);
+    float3 b = cs;
+    if (mode == BLEND_MULTIPLY) {
+        b = cb * cs;
+    } else if (mode == BLEND_SCREEN) {
+        b = cb + cs - cb * cs;
+    } else if (mode == BLEND_OVERLAY) {
+        float3 lo = 2.0 * cb * cs;
+        float3 hi = 1.0 - 2.0 * (1.0 - cb) * (1.0 - cs);
+        b = lerp(lo, hi, step(0.5, cb));
+    } else if (mode == BLEND_DARKEN) {
+        b = min(cb, cs);
+    } else if (mode == BLEND_LIGHTEN) {
+        b = max(cb, cs);
+    } else if (mode == BLEND_COLOR_DODGE) {
+        float3 c_safe = min(cb / max(1.0 - cs, 1e-5), 1.0);
+        b = (cb <= 0.0) ? float3(0.0, 0.0, 0.0) : ((cs >= 1.0) ? float3(1.0, 1.0, 1.0) : c_safe);
+        if (cb.r <= 0.0) b.r = 0.0; else if (cs.r >= 1.0) b.r = 1.0; else b.r = c_safe.r;
+        if (cb.g <= 0.0) b.g = 0.0; else if (cs.g >= 1.0) b.g = 1.0; else b.g = c_safe.g;
+        if (cb.b <= 0.0) b.b = 0.0; else if (cs.b >= 1.0) b.b = 1.0; else b.b = c_safe.b;
+    } else if (mode == BLEND_COLOR_BURN) {
+        float3 c_safe = 1.0 - min((1.0 - cb) / max(cs, 1e-5), 1.0);
+        if (cb.r >= 1.0) b.r = 1.0; else if (cs.r <= 0.0) b.r = 0.0; else b.r = c_safe.r;
+        if (cb.g >= 1.0) b.g = 1.0; else if (cs.g <= 0.0) b.g = 0.0; else b.g = c_safe.g;
+        if (cb.b >= 1.0) b.b = 1.0; else if (cs.b <= 0.0) b.b = 0.0; else b.b = c_safe.b;
+    } else if (mode == BLEND_HARD_LIGHT) {
+        float3 lo = 2.0 * cb * cs;
+        float3 hi = 1.0 - 2.0 * (1.0 - cb) * (1.0 - cs);
+        b = lerp(lo, hi, step(0.5, cs));
+    } else if (mode == BLEND_SOFT_LIGHT) {
+        b = soft_light_c(cb, cs);
+    } else if (mode == BLEND_DIFFERENCE) {
+        b = abs(cb - cs);
+    } else if (mode == BLEND_EXCLUSION) {
+        b = cb + cs - 2.0 * cb * cs;
+    } else if (mode == BLEND_HUE) {
+        b = set_lum(set_sat(cs, sat_c(cb)), lum_c(cb));
+    } else if (mode == BLEND_SATURATION) {
+        b = set_lum(set_sat(cb, sat_c(cs)), lum_c(cb));
+    } else if (mode == BLEND_COLOR) {
+        b = set_lum(cs, lum_c(cb));
+    } else if (mode == BLEND_LUMINOSITY) {
+        b = set_lum(cb, lum_c(cs));
+    }
+    float3 out_rgb = (1.0 - as) * dst.rgb + (1.0 - ab) * src.rgb + as * ab * b;
+    float out_a = as + ab - as * ab;
+    return clamp(float4(out_rgb, out_a), 0.0, 1.0);
+}
+
 PSOutSubpixel ps_backdrop_composite(FullscreenOut input) {
-    float2 px = input.position.xy;
+    float2 px = input.position.xy + float2(pass_origin_x, pass_origin_y);
     LayerGPU layer = layers[blur_layer_id];
     float clip_cov = eval_layer_clip(layer, blur_scale, px);
     if (clip_cov <= 0.0) {
@@ -1043,6 +1223,12 @@ PSOutSubpixel ps_backdrop_composite(FullscreenOut input) {
         discard;
     }
     float4 blurred = tex0.SampleLevel(samp0, input.uv, 0.0);
+    if ((blur_flags & 2u) != 0u) {
+        float w = eval_progressive_weight(local_px, blur_bounds_px, blur_aux0, blur_aux1, blur_aux2);
+        float2 sharp_uv = input.position.xy * float2(blur_texel_x, blur_texel_y);
+        float4 sharp = tex_dst_or_sharp.SampleLevel(samp0, sharp_uv, 0.0);
+        blurred = lerp(sharp, blurred, w);
+    }
     if (blur_has_tint != 0u && blur_tint.a > 0.0) {
         blurred = blur_tint + blurred * (1.0 - blur_tint.a);
     }
@@ -1052,6 +1238,47 @@ PSOutSubpixel ps_backdrop_composite(FullscreenOut input) {
     output.color = col * cov;
     output.mask  = float4(cov, cov, cov, cov);
     return output;
+}
+
+float4 eval_pass_src(float2 px) {
+    float2 pass_uv = (px - blur_bounds_px.xy) / max(blur_bounds_px.zw, float2(1.0, 1.0));
+    if (pass_uv.x < 0.0 || pass_uv.y < 0.0 || pass_uv.x > 1.0 || pass_uv.y > 1.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    LayerGPU layer = layers[blur_layer_id];
+    float clip_cov = eval_layer_clip(layer, blur_scale, px);
+    if (clip_cov <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    float mask_cov = 1.0;
+    uint mask_mode = blur_flags & 0x3u;
+    if (mask_mode != MASK_NONE) {
+        float2 mask_uv = (px - blur_radii_px.xy) / max(blur_radii_px.zw, float2(1.0, 1.0));
+        bool in_mask = mask_uv.x >= 0.0 && mask_uv.y >= 0.0 && mask_uv.x <= 1.0 && mask_uv.y <= 1.0;
+        float4 ms = in_mask ? tex_pass_mask.SampleLevel(samp0, mask_uv, 0.0) : float4(0.0, 0.0, 0.0, 0.0);
+        mask_cov = eval_mask_cov(ms, mask_mode);
+        if (mask_cov <= 0.0) {
+            return float4(0.0, 0.0, 0.0, 0.0);
+        }
+    }
+    return tex0.SampleLevel(samp0, pass_uv, 0.0) * (blur_opacity * mask_cov * clip_cov);
+}
+
+float4 ps_pass_composite(FullscreenOut input) : SV_Target {
+    float2 px = input.position.xy + float2(pass_origin_x, pass_origin_y);
+    float4 src = eval_pass_src(px);
+    if (src.a <= 0.0 && src.r <= 0.0 && src.g <= 0.0 && src.b <= 0.0) {
+        discard;
+    }
+    return src;
+}
+
+float4 ps_pass_blend(FullscreenOut input) : SV_Target {
+    float2 px = input.position.xy + float2(pass_origin_x, pass_origin_y);
+    float4 src = eval_pass_src(px);
+    float2 dst_uv = input.position.xy * float2(blur_texel_x, blur_texel_y);
+    float4 dst = tex_dst_or_sharp.SampleLevel(samp0, dst_uv, 0.0);
+    return eval_blend_mode(src, dst, blur_has_tint);
 }
 
 float4 ps_zero_clear(FullscreenOut input) : SV_Target {

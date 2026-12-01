@@ -317,3 +317,153 @@ vec2 clamp_atlas_uv(vec4 uv_rect, vec2 norm_uv, vec2 tex_sz) {
     vec2 max_uv = uv_rect.xy + max(uv_rect.zw - 0.5, vec2(0.5));
     return clamp(suv, min_uv, max_uv) / tex_sz;
 }
+
+float eval_progressive_weight(vec2 local_px, vec4 bounds_px, float dir_x, float dir_y, float start_frac) {
+    if (bounds_px.z <= 0.0 || bounds_px.w <= 0.0) {
+        return 1.0;
+    }
+    float dlen = length(vec2(dir_x, dir_y));
+    if (dlen <= 1e-6) {
+        return 1.0;
+    }
+    vec2 nd = vec2(dir_x, dir_y) / dlen;
+    float span = abs(nd.x) + abs(nd.y);
+    if (span <= 1e-6) {
+        return 1.0;
+    }
+    vec2 u = (local_px - bounds_px.xy) / bounds_px.zw - 0.5;
+    float p_norm = clamp(dot(u, nd) / span + 0.5, 0.0, 1.0);
+    if (start_frac >= 1.0) {
+        return (p_norm >= 1.0) ? 1.0 : 0.0;
+    }
+    if (start_frac <= 0.0) {
+        return p_norm;
+    }
+    return clamp((p_norm - start_frac) / (1.0 - start_frac), 0.0, 1.0);
+}
+
+float eval_mask_cov(vec4 m, uint mode) {
+    if (mode == 1u) {
+        return m.a;
+    }
+    if (mode == 2u) {
+        return clamp(0.2126 * m.r + 0.7152 * m.g + 0.0722 * m.b, 0.0, 1.0);
+    }
+    if (mode == 3u) {
+        return 1.0 - m.a;
+    }
+    return 1.0;
+}
+
+vec3 blend_hard_light(vec3 cb, vec3 cs) {
+    vec3 lo = 2.0 * cb * cs;
+    vec3 hi = 1.0 - 2.0 * (1.0 - cb) * (1.0 - cs);
+    return mix(hi, lo, lessThanEqual(cs, vec3(0.5)));
+}
+
+vec3 blend_color_dodge(vec3 cb, vec3 cs) {
+    vec3 res;
+    for (int i = 0; i < 3; i++) {
+        if (cb[i] <= 0.0) {
+            res[i] = 0.0;
+        } else if (cs[i] >= 1.0) {
+            res[i] = 1.0;
+        } else {
+            res[i] = min(1.0, cb[i] / (1.0 - cs[i]));
+        }
+    }
+    return res;
+}
+
+vec3 blend_color_burn(vec3 cb, vec3 cs) {
+    vec3 res;
+    for (int i = 0; i < 3; i++) {
+        if (cb[i] >= 1.0) {
+            res[i] = 1.0;
+        } else if (cs[i] <= 0.0) {
+            res[i] = 0.0;
+        } else {
+            res[i] = 1.0 - min(1.0, (1.0 - cb[i]) / cs[i]);
+        }
+    }
+    return res;
+}
+
+vec3 blend_soft_light(vec3 cb, vec3 cs) {
+    vec3 d_lo = ((16.0 * cb - 12.0) * cb + 4.0) * cb;
+    vec3 d_hi = sqrt(max(cb, vec3(0.0)));
+    vec3 d = mix(d_hi, d_lo, lessThanEqual(cb, vec3(0.25)));
+    vec3 lo = cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb);
+    vec3 hi = cb + (2.0 * cs - 1.0) * (d - cb);
+    return mix(hi, lo, lessThanEqual(cs, vec3(0.5)));
+}
+
+float blend_lum(vec3 c) { return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b; }
+float blend_sat(vec3 c) { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
+
+vec3 blend_clip_color(vec3 c) {
+    float l = blend_lum(c);
+    float n = min(c.r, min(c.g, c.b));
+    float x = max(c.r, max(c.g, c.b));
+    if (n < 0.0) {
+        c = l + ((c - l) * l) / max(l - n, 1e-6);
+    }
+    if (x > 1.0) {
+        c = l + ((c - l) * (1.0 - l)) / max(x - l, 1e-6);
+    }
+    return c;
+}
+
+vec3 blend_set_lum(vec3 c, float l) {
+    return blend_clip_color(c + (l - blend_lum(c)));
+}
+
+vec3 blend_set_sat(vec3 c, float s) {
+    float mn = min(c.r, min(c.g, c.b));
+    float mx = max(c.r, max(c.g, c.b));
+    if (mx <= mn) {
+        return vec3(0.0);
+    }
+    return ((c - mn) * s) / (mx - mn);
+}
+
+vec4 eval_blend_mode(uint mode, vec4 s, vec4 d) {
+    if (mode == 0u) {
+        float inv_sa = 1.0 - s.a;
+        return vec4(s.rgb + d.rgb * inv_sa, s.a + d.a * inv_sa);
+    }
+    if (mode == 16u || mode == 20u) {
+        return min(vec4(1.0), s + d);
+    }
+    if (mode == 17u) {
+        return s * d.a;
+    }
+    if (mode == 18u) {
+        return d * s.a;
+    }
+    if (mode == 19u) {
+        return s * (1.0 - d.a);
+    }
+    vec3 cs = (s.a > 1e-6) ? clamp(s.rgb / s.a, 0.0, 1.0) : vec3(0.0);
+    vec3 cb = (d.a > 1e-6) ? clamp(d.rgb / d.a, 0.0, 1.0) : vec3(0.0);
+    vec3 b = cs;
+    if (mode == 1u)       { b = cb * cs; }
+    else if (mode == 2u)  { b = cb + cs - cb * cs; }
+    else if (mode == 3u)  { b = blend_hard_light(cs, cb); }
+    else if (mode == 4u)  { b = min(cb, cs); }
+    else if (mode == 5u)  { b = max(cb, cs); }
+    else if (mode == 6u)  { b = blend_color_dodge(cb, cs); }
+    else if (mode == 7u)  { b = blend_color_burn(cb, cs); }
+    else if (mode == 8u)  { b = blend_hard_light(cb, cs); }
+    else if (mode == 9u)  { b = blend_soft_light(cb, cs); }
+    else if (mode == 10u) { b = abs(cb - cs); }
+    else if (mode == 11u) { b = cb + cs - 2.0 * cb * cs; }
+    else if (mode == 12u) { b = blend_set_lum(blend_set_sat(cs, blend_sat(cb)), blend_lum(cb)); }
+    else if (mode == 13u) { b = blend_set_lum(blend_set_sat(cb, blend_sat(cs)), blend_lum(cb)); }
+    else if (mode == 14u) { b = blend_set_lum(cs, blend_lum(cb)); }
+    else if (mode == 15u) { b = blend_set_lum(cb, blend_lum(cs)); }
+    float sada = s.a * d.a;
+    vec3 rgb = (1.0 - s.a) * d.rgb + (1.0 - d.a) * s.rgb + sada * b;
+    float a = clamp(s.a + d.a - sada, 0.0, 1.0);
+    return vec4(clamp(rgb, vec3(0.0), vec3(a)), a);
+}

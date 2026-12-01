@@ -123,7 +123,6 @@ constant uint16_t PRIM_FLAG_INSET_SHADOW    = 1u << 9;
 constant uint16_t PRIM_FLAG_PER_SIDE_BORDER = 1u << 10;
 constant uint16_t PRIM_FLAG_BORDER_GRADIENT = 1u << 11;
 
-constant uint8_t  BORDER_SOLID              = 0u;
 constant uint8_t  BORDER_DASHED             = 1u;
 constant uint8_t  BORDER_DOTTED             = 2u;
 constant uint8_t  BORDER_DOUBLE             = 3u;
@@ -453,8 +452,9 @@ inline QuadOut emit_quad(
         world_px += round(origin_px) - origin_px;
     }
 
-    float ndc_x = (world_px.x / u.viewport_w) * 2.0f - 1.0f;
-    float ndc_y = 1.0f - (world_px.y / u.viewport_h) * 2.0f;
+    float2 target_px = world_px - float2(u.pass_origin_x, u.pass_origin_y);
+    float ndc_x = (target_px.x / u.viewport_w) * 2.0f - 1.0f;
+    float ndc_y = 1.0f - (target_px.y / u.viewport_h) * 2.0f;
 
     QuadOut out;
     out.position = float4(ndc_x, ndc_y, 0.0f, 1.0f);
@@ -681,8 +681,9 @@ fragment float4 fs_sdf(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
     float scale = u.scale;
+    float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, in.position.xy, clipMaskTex, samp, u.flags) * layer.opacity;
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, px, clipMaskTex, samp, u.flags) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -739,7 +740,7 @@ fragment float4 fs_sdf(
     }
 
     float2 local_dip = in.local_px / max(scale, 1e-6f);
-    float4 fill = resolve_brush_or_color(p, params, u.param_count, brushes, u.brush_count, grad_stops, u.stop_count, local_dip, in.position.xy);
+    float4 fill = resolve_brush_or_color(p, params, u.param_count, brushes, u.brush_count, grad_stops, u.stop_count, local_dip, px);
 
     bool is_per_side = (p.flags & PRIM_FLAG_PER_SIDE_BORDER) != 0u;
     bool is_hairline = (p.flags & PRIM_FLAG_HAIRLINE) != 0u;
@@ -768,7 +769,7 @@ fragment float4 fs_sdf(
         float4 border;
         if ((p.flags & PRIM_FLAG_BORDER_GRADIENT) != 0u && p.extra_param_id > 0u && uint(p.extra_param_id) < u.brush_count) {
             border = eval_brush(brushes[p.extra_param_id], grad_stops, u.stop_count, local_dip);
-            float d = ign_dither(in.position.xy);
+            float d = ign_dither(px);
             border.rgb = clamp(border.rgb + d, 0.0f, border.a);
         } else {
             border = float4(resolve_extra_color(p, params, u.param_count));
@@ -846,7 +847,8 @@ fragment half4 fs_glyph_mask(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.flags) * layer.opacity;
+    float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, px, clipMaskTex, samp, u.flags) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -876,7 +878,8 @@ fragment half4 fs_glyph_color(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.flags) * layer.opacity;
+    float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, px, clipMaskTex, samp, u.flags) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -909,7 +912,8 @@ fragment SubpixelOut fs_glyph_subpixel(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.flags) * layer.opacity;
+    float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, px, clipMaskTex, samp, u.flags) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -942,7 +946,8 @@ fragment half4 fs_image(
     device const LayerGPU &layer = layers[p.layer_id];
     float scale = u.scale;
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, in.position.xy, clipMaskTex, sampLinear, u.flags) * layer.opacity;
+    float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, px, clipMaskTex, sampLinear, u.flags) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -1003,7 +1008,8 @@ fragment half4 fs_clip_mask(
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
 
-    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.flags) * layer.opacity;
+    float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, px, clipMaskTex, samp, u.flags) * layer.opacity;
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -1073,6 +1079,30 @@ fragment half4 fs_blur_upsample(
     return sum * (1.0h / 12.0h);
 }
 
+inline float eval_progressive_weight(float2 local_px, float4 bounds_px, float dir_x, float dir_y, float start_frac) {
+    if (bounds_px.z <= 0.0f || bounds_px.w <= 0.0f) {
+        return 1.0f;
+    }
+    float dlen = length(float2(dir_x, dir_y));
+    if (dlen <= 1e-6f) {
+        return 1.0f;
+    }
+    float2 nd = float2(dir_x, dir_y) / dlen;
+    float span = fabs(nd.x) + fabs(nd.y);
+    if (span <= 1e-6f) {
+        return 1.0f;
+    }
+    float2 u = (local_px - bounds_px.xy) / bounds_px.zw - 0.5f;
+    float p_norm = clamp(dot(u, nd) / span + 0.5f, 0.0f, 1.0f);
+    if (start_frac >= 1.0f) {
+        return (p_norm >= 1.0f) ? 1.0f : 0.0f;
+    }
+    if (start_frac <= 0.0f) {
+        return p_norm;
+    }
+    return clamp((p_norm - start_frac) / (1.0f - start_frac), 0.0f, 1.0f);
+}
+
 fragment SubpixelOut fs_backdrop_composite(
     FullscreenOut in [[stage_in]],
     constant BlurUniforms &bu [[buffer(0)]],
@@ -1080,11 +1110,13 @@ fragment SubpixelOut fs_backdrop_composite(
     device const ClipNodeGPU *clips [[buffer(2)]],
     texture2d<half> blurTex [[texture(0)]],
     texture2d<half> clipMaskTex [[texture(1)]],
+    texture2d<half> sharpTex [[texture(2)]],
     sampler samp [[sampler(0)]]
 ) {
-    float2 px = in.position.xy;
+    float2 px = in.position.xy + float2(bu.texel_x, bu.texel_y);
     device const LayerGPU &layer = layers[bu.layer_id];
-    float clip_cov = eval_layer_clip(layer, clips, bu.clip_count, bu.scale, px, clipMaskTex, samp, uint(bu.texel_x != 0.0f));
+    uint has_clip_mask = (bu.flags >> 2u) & 1u;
+    float clip_cov = eval_layer_clip(layer, clips, bu.clip_count, bu.scale, px, clipMaskTex, samp, has_clip_mask);
     if (clip_cov <= 0.0f) {
         discard_fragment();
     }
@@ -1108,6 +1140,13 @@ fragment SubpixelOut fs_backdrop_composite(
         discard_fragment();
     }
     half4 blurred = blurTex.sample(samp, in.uv);
+    if ((bu.flags & 2u) != 0u) {
+        float pw = eval_progressive_weight(local_px, bu.bounds_px, bu.aux0, bu.aux1, bu.aux2);
+        if (pw < 1.0f) {
+            half4 sharp = sharpTex.sample(samp, in.uv);
+            blurred = mix(sharp, blurred, half(pw));
+        }
+    }
     if (bu.has_tint != 0u && bu.tint.a > 0.0f) {
         half4 tint = half4(bu.tint);
         blurred = tint + blurred * (1.0h - tint.a);
@@ -1121,6 +1160,178 @@ fragment SubpixelOut fs_backdrop_composite(
     return out;
 }
 
+inline float eval_mask_cov(half4 m, uint mode) {
+    if (mode == 1u) {
+        return float(m.a);
+    }
+    if (mode == 2u) {
+        return clamp(0.2126f * float(m.r) + 0.7152f * float(m.g) + 0.0722f * float(m.b), 0.0f, 1.0f);
+    }
+    if (mode == 3u) {
+        return 1.0f - float(m.a);
+    }
+    return 1.0f;
+}
+
+inline float3 blend_hard_light(float3 cb, float3 cs) {
+    return select(1.0f - 2.0f * (1.0f - cb) * (1.0f - cs), 2.0f * cb * cs, cs <= 0.5f);
+}
+
+inline float3 blend_color_dodge(float3 cb, float3 cs) {
+    float3 res;
+    for (int i = 0; i < 3; i++) {
+        if (cb[i] <= 0.0f) {
+            res[i] = 0.0f;
+        } else if (cs[i] >= 1.0f) {
+            res[i] = 1.0f;
+        } else {
+            res[i] = min(1.0f, cb[i] / (1.0f - cs[i]));
+        }
+    }
+    return res;
+}
+
+inline float3 blend_color_burn(float3 cb, float3 cs) {
+    float3 res;
+    for (int i = 0; i < 3; i++) {
+        if (cb[i] >= 1.0f) {
+            res[i] = 1.0f;
+        } else if (cs[i] <= 0.0f) {
+            res[i] = 0.0f;
+        } else {
+            res[i] = 1.0f - min(1.0f, (1.0f - cb[i]) / cs[i]);
+        }
+    }
+    return res;
+}
+
+inline float3 blend_soft_light(float3 cb, float3 cs) {
+    float3 d = select(sqrt(max(cb, 0.0f)), ((16.0f * cb - 12.0f) * cb + 4.0f) * cb, cb <= 0.25f);
+    return select(cb + (2.0f * cs - 1.0f) * (d - cb), cb - (1.0f - 2.0f * cs) * cb * (1.0f - cb), cs <= 0.5f);
+}
+
+inline float blend_lum(float3 c) { return 0.3f * c.r + 0.59f * c.g + 0.11f * c.b; }
+inline float blend_sat(float3 c) { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
+
+inline float3 blend_clip_color(float3 c) {
+    float l = blend_lum(c);
+    float n = min(c.r, min(c.g, c.b));
+    float x = max(c.r, max(c.g, c.b));
+    if (n < 0.0f) {
+        c = l + ((c - l) * l) / max(l - n, 1e-6f);
+    }
+    if (x > 1.0f) {
+        c = l + ((c - l) * (1.0f - l)) / max(x - l, 1e-6f);
+    }
+    return c;
+}
+
+inline float3 blend_set_lum(float3 c, float l) {
+    return blend_clip_color(c + (l - blend_lum(c)));
+}
+
+inline float3 blend_set_sat(float3 c, float s) {
+    float mn = min(c.r, min(c.g, c.b));
+    float mx = max(c.r, max(c.g, c.b));
+    if (mx <= mn) {
+        return float3(0.0f);
+    }
+    float3 out = ((c - mn) * s) / (mx - mn);
+    return out;
+}
+
+inline float4 eval_blend_mode(uint mode, float4 s, float4 d) {
+    if (mode == 0u) {
+        float inv_sa = 1.0f - s.a;
+        return float4(s.rgb + d.rgb * inv_sa, s.a + d.a * inv_sa);
+    }
+    if (mode == 16u || mode == 20u) { // Plus, PlusLighter
+        return min(float4(1.0f), s + d);
+    }
+    if (mode == 17u) { // SrcIn
+        return s * d.a;
+    }
+    if (mode == 18u) { // DstIn
+        return d * s.a;
+    }
+    if (mode == 19u) { // SrcOut
+        return s * (1.0f - d.a);
+    }
+    float3 cs = (s.a > 1e-6f) ? clamp(s.rgb / s.a, 0.0f, 1.0f) : float3(0.0f);
+    float3 cb = (d.a > 1e-6f) ? clamp(d.rgb / d.a, 0.0f, 1.0f) : float3(0.0f);
+    float3 b = cs;
+    if (mode == 1u)       { b = cb * cs; }
+    else if (mode == 2u)  { b = cb + cs - cb * cs; }
+    else if (mode == 3u)  { b = blend_hard_light(cs, cb); }
+    else if (mode == 4u)  { b = min(cb, cs); }
+    else if (mode == 5u)  { b = max(cb, cs); }
+    else if (mode == 6u)  { b = blend_color_dodge(cb, cs); }
+    else if (mode == 7u)  { b = blend_color_burn(cb, cs); }
+    else if (mode == 8u)  { b = blend_hard_light(cb, cs); }
+    else if (mode == 9u)  { b = blend_soft_light(cb, cs); }
+    else if (mode == 10u) { b = abs(cb - cs); }
+    else if (mode == 11u) { b = cb + cs - 2.0f * cb * cs; }
+    else if (mode == 12u) { b = blend_set_lum(blend_set_sat(cs, blend_sat(cb)), blend_lum(cb)); }
+    else if (mode == 13u) { b = blend_set_lum(blend_set_sat(cb, blend_sat(cs)), blend_lum(cb)); }
+    else if (mode == 14u) { b = blend_set_lum(cs, blend_lum(cb)); }
+    else if (mode == 15u) { b = blend_set_lum(cb, blend_lum(cs)); }
+    float sada = s.a * d.a;
+    float3 rgb = (1.0f - s.a) * d.rgb + (1.0f - d.a) * s.rgb + sada * b;
+    float a = clamp(s.a + d.a - sada, 0.0f, 1.0f);
+    return float4(clamp(rgb, 0.0f, a), a);
+}
+
+inline float4 sample_pass_src_masked(
+    float2 frag_px,
+    constant BlurUniforms &bu,
+    texture2d<half> srcTex,
+    texture2d<half> maskTex,
+    sampler samp
+) {
+    float2 src_uv = clamp((frag_px - bu.bounds_px.xy) / max(bu.bounds_px.zw, 1.0f), 0.0f, 1.0f);
+    float4 src = float4(srcTex.sample(samp, src_uv)) * bu.opacity;
+    if (bu.layer_id != 0u) {
+        half4 ms = half4(0.0h);
+        if ((bu.flags & 1u) != 0u && bu.radii_px.z > 0.0f && bu.radii_px.w > 0.0f) {
+            float2 muv = (frag_px - bu.radii_px.xy) / bu.radii_px.zw;
+            if (muv.x >= 0.0f && muv.x <= 1.0f && muv.y >= 0.0f && muv.y <= 1.0f) {
+                ms = maskTex.sample(samp, muv);
+            }
+        }
+        src *= eval_mask_cov(ms, bu.layer_id);
+    }
+    return src;
+}
+
+fragment half4 fs_pass_composite(
+    FullscreenOut in [[stage_in]],
+    constant BlurUniforms &bu [[buffer(0)]],
+    texture2d<half> srcTex [[texture(0)]],
+    texture2d<half> maskTex [[texture(1)]],
+    sampler samp [[sampler(0)]]
+) {
+    float4 src = sample_pass_src_masked(in.position.xy, bu, srcTex, maskTex, samp);
+    if (src.a <= 0.0f) {
+        discard_fragment();
+    }
+    return half4(src);
+}
+
+fragment half4 fs_pass_blend(
+    FullscreenOut in [[stage_in]],
+    constant BlurUniforms &bu [[buffer(0)]],
+    texture2d<half> srcTex [[texture(0)]],
+    texture2d<half> maskTex [[texture(1)]],
+    texture2d<half> dstTex [[texture(2)]],
+    sampler samp [[sampler(0)]]
+) {
+    float2 frag_px = in.position.xy;
+    float4 src = sample_pass_src_masked(frag_px, bu, srcTex, maskTex, samp);
+    float2 src_uv = clamp((frag_px - bu.bounds_px.xy) / max(bu.bounds_px.zw, 1.0f), 0.0f, 1.0f);
+    float4 dst = float4(dstTex.sample(samp, src_uv));
+    return half4(eval_blend_mode(bu.has_tint, src, dst));
+}
+
 fragment void fs_stencil_write(
     QuadOut in [[stage_in]],
     device const PrimitiveGPU *prims [[buffer(0)]],
@@ -1132,7 +1343,8 @@ fragment void fs_stencil_write(
 ) {
     device const PrimitiveGPU &p = prims[in.prim_id];
     device const LayerGPU &layer = layers[p.layer_id];
-    if (eval_layer_clip(layer, clips, u.clip_count, u.scale, in.position.xy, clipMaskTex, samp, u.flags) <= 0.0f) {
+    float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+    if (eval_layer_clip(layer, clips, u.clip_count, u.scale, px, clipMaskTex, samp, u.flags) <= 0.0f) {
         discard_fragment();
     }
 }

@@ -406,6 +406,8 @@ func TestEmbeddedHLSLShaderEntryPoints(t *testing.T) {
 		"ps_blur_downsample",
 		"ps_blur_upsample",
 		"ps_backdrop_composite",
+		"ps_pass_composite",
+		"ps_pass_blend",
 		"ps_stencil_write",
 	}
 	for _, entry := range entries {

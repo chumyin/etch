@@ -30,6 +30,8 @@ const (
 	psoBlurDown
 	psoBlurUp
 	psoBackdropComposite
+	psoPassComposite
+	psoPassBlend
 	psoStencilWrite
 	psoKindSentinel
 )
@@ -127,7 +129,7 @@ func NewDevice() (*Device, error) {
 		"fs_sdf", "fs_glyph_mask", "fs_glyph_color",
 		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
 		"fs_clear", "fs_blur_downsample", "fs_blur_upsample",
-		"fs_backdrop_composite", "fs_stencil_write",
+		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_stencil_write",
 	}
 	for _, name := range funcNames {
 		fn := msg1(lib, selNewFunctionWithName, uintptr(nsString(name)))
@@ -405,6 +407,10 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask u
 		return "vs_fullscreen", "fs_blur_upsample", blendNone, mtlColorWriteMaskAll
 	case psoBackdropComposite:
 		return "vs_fullscreen", "fs_backdrop_composite", blendDualSourceAlpha, mtlColorWriteMaskAll
+	case psoPassComposite:
+		return "vs_fullscreen", "fs_pass_composite", blendPremul, mtlColorWriteMaskAll
+	case psoPassBlend:
+		return "vs_fullscreen", "fs_pass_blend", blendNone, mtlColorWriteMaskAll
 	case psoStencilWrite:
 		return "vs_sdf", "fs_stencil_write", blendNone, mtlColorWriteMaskNone
 	default:

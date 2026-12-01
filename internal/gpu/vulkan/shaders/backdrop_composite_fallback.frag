@@ -4,6 +4,7 @@
 
 layout(std430, set = 0, binding = 1) readonly buffer LayerBuf { LayerGPU layers[]; };
 layout(set = 1, binding = 0) uniform sampler2D tex0;
+layout(set = 3, binding = 0) uniform sampler2D sharpTex;
 
 layout(push_constant) uniform PC {
     BlurUniforms bu;
@@ -13,9 +14,10 @@ layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 o_color;
 
 void main() {
-    vec2 px = gl_FragCoord.xy;
+    vec2 px = gl_FragCoord.xy + vec2(bu.texel_x, bu.texel_y);
     LayerGPU layer = layers[bu.layer_id];
-    float clip_cov = eval_layer_clip(layer, bu.scale, px, bu.clip_count, uint(bu.texel_x != 0.0));
+    uint has_clip_mask = (bu.flags >> 2u) & 1u;
+    float clip_cov = eval_layer_clip(layer, bu.scale, px, bu.clip_count, has_clip_mask);
     if (clip_cov <= 0.0) {
         discard;
     }
@@ -39,6 +41,13 @@ void main() {
         discard;
     }
     vec4 blurred = texture(tex0, v_uv);
+    if ((bu.flags & 2u) != 0u) {
+        float pw = eval_progressive_weight(local_px, bu.bounds_px, bu.aux0, bu.aux1, bu.aux2);
+        if (pw < 1.0) {
+            vec4 sharp = texture(sharpTex, v_uv);
+            blurred = mix(sharp, blurred, pw);
+        }
+    }
     if (bu.has_tint != 0u && bu.tint.a > 0.0) {
         blurred = bu.tint + blurred * (1.0 - bu.tint.a);
     }

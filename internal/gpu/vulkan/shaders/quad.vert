@@ -43,8 +43,9 @@ void main() {
         world_px += snapped_px - origin_px;
     }
 
-    float ndc_x = (world_px.x / u.viewport_w) * 2.0 - 1.0;
-    float ndc_y = (world_px.y / u.viewport_h) * 2.0 - 1.0;
+    vec2 target_px = world_px - vec2(u.pass_origin_x, u.pass_origin_y);
+    float ndc_x = (target_px.x / u.viewport_w) * 2.0 - 1.0;
+    float ndc_y = (target_px.y / u.viewport_h) * 2.0 - 1.0;
 
     gl_Position = vec4(ndc_x, ndc_y, 0.0, 1.0);
     v_local_px = vec2(lx * scale, ly * scale);

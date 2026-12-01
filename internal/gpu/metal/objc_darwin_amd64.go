@@ -17,6 +17,7 @@ var (
 	fnTexGetBytes              func(tex, sel uintptr, dst unsafe.Pointer, bpr uint64, reg mtlRegion, level uint64)
 	fnBlitCopyBufferToTexture  func(blit, sel, srcBuf uintptr, srcOff, srcBPR, srcBPI uint64, sz mtlSize, dstTex uintptr, dstSlice, dstLevel uint64, origin mtlOrigin)
 	fnBlitCopyTextureToBuffer  func(blit, sel, srcTex uintptr, srcSlice, srcLevel uint64, origin mtlOrigin, sz mtlSize, dstBuf uintptr, dstOff, dstBPR, dstBPI uint64)
+	fnBlitCopyTextureToTexture func(blit, sel, srcTex uintptr, srcSlice, srcLevel uint64, srcOrigin mtlOrigin, sz mtlSize, dstTex uintptr, dstSlice, dstLevel uint64, dstOrigin mtlOrigin)
 )
 
 func init() {
@@ -28,6 +29,7 @@ func init() {
 	purego.RegisterFunc(&fnTexGetBytes, msgSendAddr)
 	purego.RegisterFunc(&fnBlitCopyBufferToTexture, msgSendAddr)
 	purego.RegisterFunc(&fnBlitCopyTextureToBuffer, msgSendAddr)
+	purego.RegisterFunc(&fnBlitCopyTextureToTexture, msgSendAddr)
 }
 
 func setLayerDrawableSize(layer id, w, h float64) {
@@ -52,6 +54,10 @@ func (c *callScratch) blitCopyBufferToTexture(blit, srcBuf id, srcOff, srcBPR, s
 
 func (c *callScratch) blitCopyTextureToBuffer(blit, srcTex id, srcSlice, srcLevel uint64, origin mtlOrigin, sz mtlSize, dstBuf id, dstOff, dstBPR, dstBPI uint64) {
 	fnBlitCopyTextureToBuffer(uintptr(blit), uintptr(selCopyFromTextureToBuffer), uintptr(srcTex), srcSlice, srcLevel, origin, sz, uintptr(dstBuf), dstOff, dstBPR, dstBPI)
+}
+
+func (c *callScratch) blitCopyTextureToTexture(blit, srcTex id, srcOrigin mtlOrigin, sz mtlSize, dstTex id, dstOrigin mtlOrigin) {
+	fnBlitCopyTextureToTexture(uintptr(blit), uintptr(selCopyFromTextureToTexture), uintptr(srcTex), 0, 0, srcOrigin, sz, uintptr(dstTex), 0, 0, dstOrigin)
 }
 
 func texReplaceRegion(tex id, reg mtlRegion, level uint64, bytes unsafe.Pointer, bpr uint64) {

@@ -225,6 +225,7 @@ var (
 	selGetBytesFromRegionMipmap    sel
 	selCopyFromBufferToTexture     sel
 	selCopyFromTextureToBuffer     sel
+	selCopyFromTextureToTexture    sel
 
 	// CAMetalLayer selectors
 	selSetDevice                    sel
@@ -365,6 +366,7 @@ func init() {
 	selGetBytesFromRegionMipmap = objc.RegisterName("getBytes:bytesPerRow:fromRegion:mipmapLevel:")
 	selCopyFromBufferToTexture = objc.RegisterName("copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:")
 	selCopyFromTextureToBuffer = objc.RegisterName("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:")
+	selCopyFromTextureToTexture = objc.RegisterName("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:")
 
 	selSetDevice = objc.RegisterName("setDevice:")
 	selSetDrawableSize = objc.RegisterName("setDrawableSize:")
@@ -465,8 +467,9 @@ type callScratch struct {
 	args     [12]uintptr
 	viewport mtlViewport
 	scissor  mtlScissorRect
-	origin   mtlOrigin
-	size     mtlSize
+	origin    mtlOrigin
+	dstOrigin mtlOrigin
+	size      mtlSize
 	region   mtlRegion
 }
 

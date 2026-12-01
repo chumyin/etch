@@ -1120,6 +1120,14 @@ type vkBufferImageCopy struct {
 	ImageExtent       vkExtent3D
 }
 
+type vkImageCopy struct {
+	SrcSubresource vkImageSubresourceLayers
+	SrcOffset      vkOffset3D
+	DstSubresource vkImageSubresourceLayers
+	DstOffset      vkOffset3D
+	Extent         vkExtent3D
+}
+
 type vkSubmitInfo struct {
 	SType                uint32
 	_                    uint32

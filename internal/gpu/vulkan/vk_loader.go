@@ -402,6 +402,7 @@ type deviceProcs struct {
 	cmdPipelineBarrier        uintptr
 	cmdCopyBufferToImage      uintptr
 	cmdCopyImageToBuffer      uintptr
+	cmdCopyImage              uintptr
 	createSwapchainKHR        uintptr
 	destroySwapchainKHR       uintptr
 	getSwapchainImagesKHR     uintptr
@@ -482,6 +483,7 @@ func resolveDeviceProcs(dev vkDevice, inst vkInstance) deviceProcs {
 		cmdPipelineBarrier:         p("vkCmdPipelineBarrier\x00"),
 		cmdCopyBufferToImage:       p("vkCmdCopyBufferToImage\x00"),
 		cmdCopyImageToBuffer:       p("vkCmdCopyImageToBuffer\x00"),
+		cmdCopyImage:               p("vkCmdCopyImage\x00"),
 		createSwapchainKHR:         p("vkCreateSwapchainKHR\x00"),
 		destroySwapchainKHR:        p("vkDestroySwapchainKHR\x00"),
 		getSwapchainImagesKHR:      p("vkGetSwapchainImagesKHR\x00"),

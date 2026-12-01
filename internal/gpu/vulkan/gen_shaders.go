@@ -33,6 +33,8 @@ var shaderSources = []string{
 	"blur_upsample.frag",
 	"backdrop_composite.frag",
 	"backdrop_composite_fallback.frag",
+	"pass_composite.frag",
+	"pass_blend.frag",
 	"stencil_write.frag",
 }
 

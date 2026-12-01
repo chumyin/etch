@@ -30,13 +30,15 @@ const (
 	psoBlurDown
 	psoBlurUp
 	psoBackdropComposite
+	psoPassComposite
+	psoPassBlend
 	psoStencilWrite
 	psoStencilWriteSDF
 	psoImageA8
 )
 
 const (
-	psoKindCount = 12
+	psoKindCount = 14
 
 	stencilModeNone      = 0 // no stencil attachment in pass
 	stencilModeDisabled  = 1 // stencil attachment present, stencil test disabled
@@ -99,9 +101,11 @@ type Device struct {
 
 	setLayoutSSBO    vkDescriptorSetLayout
 	setLayoutSampler vkDescriptorSetLayout
-	plQuad           vkPipelineLayout
-	plBlur           vkPipelineLayout
-	plBackdrop       vkPipelineLayout
+	plQuad          vkPipelineLayout
+	plBlur          vkPipelineLayout
+	plBackdrop      vkPipelineLayout
+	plPassComposite vkPipelineLayout
+	plPassBlend     vkPipelineLayout
 
 	pipelineCache vkPipelineCache
 	shaders       map[string]vkShaderModule
@@ -177,19 +181,19 @@ func NewDeviceWithOptions(opts DeviceOptions) (*Device, error) {
 	}
 
 	if err := d.initInstance(opts); err != nil {
-		d.Close()
+		d.closeInternal(false)
 		return nil, err
 	}
 	if err := d.pickPhysicalDevice(); err != nil {
-		d.Close()
+		d.closeInternal(false)
 		return nil, err
 	}
 	if err := d.createLogicalDevice(); err != nil {
-		d.Close()
+		d.closeInternal(false)
 		return nil, err
 	}
 	if err := d.initPipelineResources(); err != nil {
-		d.Close()
+		d.closeInternal(false)
 		return nil, err
 	}
 	return d, nil
@@ -650,7 +654,13 @@ func (d *Device) initPipelineResources() error {
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSampler}, &blurPCR, &d.plBlur); err != nil {
 		return err
 	}
-	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler}, &blurPCR, &d.plBackdrop); err != nil {
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler, d.setLayoutSampler}, &blurPCR, &d.plBackdrop); err != nil {
+		return err
+	}
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSampler, d.setLayoutSampler}, &blurPCR, &d.plPassComposite); err != nil {
+		return err
+	}
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSampler, d.setLayoutSampler, d.setLayoutSampler}, &blurPCR, &d.plPassBlend); err != nil {
 		return err
 	}
 
@@ -665,7 +675,8 @@ func (d *Device) initPipelineResources() error {
 		"glyph_subpixel.frag", "glyph_subpixel_fallback.frag",
 		"image.frag", "clip_mask.frag",
 		"blur_downsample.frag", "blur_upsample.frag",
-		"backdrop_composite.frag", "backdrop_composite_fallback.frag", "stencil_write.frag",
+		"backdrop_composite.frag", "backdrop_composite_fallback.frag",
+		"pass_composite.frag", "pass_blend.frag", "stencil_write.frag",
 	}
 	for _, name := range shaderNames {
 		mod, err := d.loadShaderModule(&cs, name)
@@ -702,14 +713,20 @@ func (d *Device) initPipelineResources() error {
 
 // Close releases all Vulkan objects owned by Device.
 func (d *Device) Close() {
+	d.closeInternal(true)
+}
+
+func (d *Device) closeInternal(detachShared bool) {
 	if d == nil || !d.closed.CompareAndSwap(false, true) {
 		return
 	}
-	sharedMu.Lock()
-	if sharedDevice == d {
-		sharedDevice = nil
+	if detachShared {
+		sharedMu.Lock()
+		if sharedDevice == d {
+			sharedDevice = nil
+		}
+		sharedMu.Unlock()
 	}
-	sharedMu.Unlock()
 	if d.dev != 0 && d.dp.deviceWaitIdle != 0 {
 		d.queueMu.Lock()
 		d.cs.call1(d.dp.deviceWaitIdle, d.dev)
@@ -752,6 +769,8 @@ func (d *Device) Close() {
 	destroyPL(&d.plQuad)
 	destroyPL(&d.plBlur)
 	destroyPL(&d.plBackdrop)
+	destroyPL(&d.plPassComposite)
+	destroyPL(&d.plPassBlend)
 
 	destroyDSL := func(dsl *vkDescriptorSetLayout) {
 		if *dsl != 0 {
@@ -856,6 +875,10 @@ func (d *Device) pipelineLayoutForKind(kind psoKind) vkPipelineLayout {
 		return d.plBlur
 	case psoBackdropComposite:
 		return d.plBackdrop
+	case psoPassComposite:
+		return d.plPassComposite
+	case psoPassBlend:
+		return d.plPassBlend
 	default:
 		return d.plQuad
 	}
@@ -885,6 +908,10 @@ func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool
 			return "fullscreen.vert", "backdrop_composite.frag", true, true, vkColorComponentAll
 		}
 		return "fullscreen.vert", "backdrop_composite_fallback.frag", true, false, vkColorComponentAll
+	case psoPassComposite:
+		return "fullscreen.vert", "pass_composite.frag", true, false, vkColorComponentAll
+	case psoPassBlend:
+		return "fullscreen.vert", "pass_blend.frag", false, false, vkColorComponentAll
 	case psoStencilWrite:
 		return "quad.vert", "stencil_write.frag", false, false, 0
 	case psoSDF:
@@ -898,7 +925,7 @@ func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool
 
 func psoTopology(kind psoKind) uint32 {
 	switch kind {
-	case psoBlurDown, psoBlurUp, psoBackdropComposite:
+	case psoBlurDown, psoBlurUp, psoBackdropComposite, psoPassComposite, psoPassBlend:
 		return vkPrimitiveTopologyTriangleList
 	default:
 		return vkPrimitiveTopologyTriangleStrip

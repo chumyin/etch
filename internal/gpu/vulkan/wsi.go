@@ -16,6 +16,7 @@ type vkSwapchainState struct {
 	width          uint32
 	height         uint32
 	canSample      bool
+	canTransferSrc bool
 	images         []vkImage
 	views          []vkImageView
 	descSets       []vkDescriptorSet
@@ -185,6 +186,10 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	if canSample {
 		usage |= vkImageUsageSampledBit
 	}
+	canTransferSrc := caps.SupportedUsageFlags&vkImageUsageTransferSrcBit != 0
+	if canTransferSrc {
+		usage |= vkImageUsageTransferSrcBit
+	}
 	compAlpha := uint32(vkCompositeAlphaOpaqueBitKHR)
 	if opaque {
 		if caps.SupportedCompositeAlpha&vkCompositeAlphaOpaqueBitKHR != 0 {
@@ -248,6 +253,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	s.width = ext.Width
 	s.height = ext.Height
 	s.canSample = canSample
+	s.canTransferSrc = canTransferSrc
 
 	var imgCount uint32
 	if res := cs.call4(d.dp.getSwapchainImagesKHR, d.dev, uintptr(newSC), uintptr(unsafe.Pointer(&imgCount)), 0); res != vkSuccess || imgCount == 0 {
