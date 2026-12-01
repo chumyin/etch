@@ -82,6 +82,12 @@ type Scene struct {
 	passes              []PassNode
 	passOps             []PassOp
 
+	// Reusable scratch buffers for sparse 3D layer trees (allocated only when active).
+	worldMat4        [][16]float32
+	layerHas3DTree   []bool
+	transforms3D     []Transform3DGPU
+	prevTransforms3D []Transform3DGPU
+
 	prevScale    float32
 	prevViewport image.Rectangle
 	prevSlabGen      uint64

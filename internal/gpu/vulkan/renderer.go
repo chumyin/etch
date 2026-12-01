@@ -845,13 +845,14 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 
 	r.fu = frameUniforms{
-		viewportW:  float32(r.width),
-		viewportH:  float32(r.height),
-		scale:      scale,
-		paramCount: uint32(len(plan.Params)),
-		clipCount:  uint32(len(plan.Clips)),
-		brushCount: uint32(len(plan.Brushes)),
-		stopCount:  uint32(len(plan.GradientStops)),
+		viewportW:    float32(r.width),
+		viewportH:    float32(r.height),
+		scale:        scale,
+		paramCount:   uint32(len(plan.Params)),
+		clipCount:    uint32(len(plan.Clips)),
+		brushCount:   uint32(len(plan.Brushes)),
+		stopCount:    uint32(len(plan.GradientStops)),
+		xform3DCount: uint32(len(plan.Transforms3D)),
 	}
 
 	var stencilVW vkImageView
@@ -1255,6 +1256,7 @@ func (r *Renderer) encodeBackdropBlur(
 	p *scene.Primitive,
 	layer *scene.LayerGPU,
 	params []scene.ParamEntry,
+	xforms3D []scene.Transform3DGPU,
 	scale float32,
 	clipCount uint32,
 	batchClip image.Rectangle,
@@ -1263,25 +1265,49 @@ func (r *Renderer) encodeBackdropBlur(
 	hasClipMask uint32,
 	frame uint64,
 ) (reopened bool, err error) {
-	_, _, rScale := gpu.TransformScale(layer.Transform)
+	rScale := float32(1)
+	if !layer.IsTransform3D() {
+		_, _, rScale = gpu.TransformScale(layer.Transform)
+	}
 	radiusPx := p.Extra[0] * rScale * scale
 	if radiusPx < 0 {
 		radiusPx = 0
 	}
-	x0, y0 := p.Bounds[0], p.Bounds[1]
-	x1, y1 := x0+p.Bounds[2], y0+p.Bounds[3]
-	tx0 := layer.Transform[0]*x0 + layer.Transform[2]*y0 + layer.Transform[4]
-	ty0 := layer.Transform[1]*x0 + layer.Transform[3]*y0 + layer.Transform[5]
-	tx1 := layer.Transform[0]*x1 + layer.Transform[2]*y0 + layer.Transform[4]
-	ty1 := layer.Transform[1]*x1 + layer.Transform[3]*y0 + layer.Transform[5]
-	tx2 := layer.Transform[0]*x0 + layer.Transform[2]*y1 + layer.Transform[4]
-	ty2 := layer.Transform[1]*x0 + layer.Transform[3]*y1 + layer.Transform[5]
-	tx3 := layer.Transform[0]*x1 + layer.Transform[2]*y1 + layer.Transform[4]
-	ty3 := layer.Transform[1]*x1 + layer.Transform[3]*y1 + layer.Transform[5]
-	bx0 := min(tx0, min(tx1, min(tx2, tx3))) * scale
-	by0 := min(ty0, min(ty1, min(ty2, ty3))) * scale
-	bx1 := max(tx0, max(tx1, max(tx2, tx3))) * scale
-	by1 := max(ty0, max(ty1, max(ty2, ty3))) * scale
+	var bx0, by0, bx1, by1 float32
+	if layer.IsTransform3D() {
+		idx := int(layer.Transform[0])
+		if idx < 0 || idx >= len(xforms3D) {
+			return false, nil
+		}
+		wb, ok := scene.ProjectRect(xforms3D[idx].M, platform.RectF{
+			X: float64(p.Bounds[0]),
+			Y: float64(p.Bounds[1]),
+			W: float64(p.Bounds[2]),
+			H: float64(p.Bounds[3]),
+		})
+		if !ok {
+			return false, nil
+		}
+		bx0 = float32(wb.X) * scale
+		by0 = float32(wb.Y) * scale
+		bx1 = float32(wb.X+wb.W) * scale
+		by1 = float32(wb.Y+wb.H) * scale
+	} else {
+		x0, y0 := p.Bounds[0], p.Bounds[1]
+		x1, y1 := x0+p.Bounds[2], y0+p.Bounds[3]
+		tx0 := layer.Transform[0]*x0 + layer.Transform[2]*y0 + layer.Transform[4]
+		ty0 := layer.Transform[1]*x0 + layer.Transform[3]*y0 + layer.Transform[5]
+		tx1 := layer.Transform[0]*x1 + layer.Transform[2]*y0 + layer.Transform[4]
+		ty1 := layer.Transform[1]*x1 + layer.Transform[3]*y0 + layer.Transform[5]
+		tx2 := layer.Transform[0]*x0 + layer.Transform[2]*y1 + layer.Transform[4]
+		ty2 := layer.Transform[1]*x0 + layer.Transform[3]*y1 + layer.Transform[5]
+		tx3 := layer.Transform[0]*x1 + layer.Transform[2]*y1 + layer.Transform[4]
+		ty3 := layer.Transform[1]*x1 + layer.Transform[3]*y1 + layer.Transform[5]
+		bx0 = min(tx0, min(tx1, min(tx2, tx3))) * scale
+		by0 = min(ty0, min(ty1, min(ty2, ty3))) * scale
+		bx1 = max(tx0, max(tx1, max(tx2, tx3))) * scale
+		by1 = max(ty0, max(ty1, max(ty2, ty3))) * scale
+	}
 
 	padPx := max(int(math.Ceil(float64(radiusPx))), 1)
 	damagedROI := damageUnion.Inset(-padPx).Intersect(batchClip)

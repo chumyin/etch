@@ -35,7 +35,8 @@ void main() {
     LayerGPU layer = layers[prim_layer_id(p)];
     float scale = u.scale;
 
-    float clip_cov = eval_layer_clip(layer, scale, v_world_px, u.clip_count, u.flags) * layer.opacity;
+    vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, scale, frag_px, u.clip_count, u.flags) * layer.opacity;
     if (clip_cov <= 0.0) {
         discard;
     }

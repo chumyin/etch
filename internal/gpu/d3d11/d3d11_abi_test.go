@@ -59,6 +59,7 @@ func TestD3D11StructSizesAndOffsets(t *testing.T) {
 		{"scene.BrushGPU", unsafe.Sizeof(scene.BrushGPU{}), 64},
 		{"scene.GradientStopGPU", unsafe.Sizeof(scene.GradientStopGPU{}), 32},
 		{"scene.ParamEntry", unsafe.Sizeof(scene.ParamEntry{}), 32},
+		{"scene.Transform3DGPU", unsafe.Sizeof(scene.Transform3DGPU{}), 128},
 	}
 	for _, tc := range sizeTests {
 		if tc.got != tc.want {
@@ -673,6 +674,24 @@ func TestHLSLStructABIParity(t *testing.T) {
 		f, ok := paramHLSL.fields[tc.hlslField]
 		if !ok || f.offset != tc.goOffset {
 			t.Errorf("ParamEntryGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
+		}
+	}
+
+	xform3DHLSL := parseHLSLBlockLayout(t, shaderSource, `struct\s+Transform3DGPU`, false)
+	if xform3DHLSL.size != unsafe.Sizeof(scene.Transform3DGPU{}) {
+		t.Fatalf("HLSL Transform3DGPU size = %d, Go scene.Transform3DGPU = %d", xform3DHLSL.size, unsafe.Sizeof(scene.Transform3DGPU{}))
+	}
+	for _, tc := range []struct {
+		hlslField string
+		goOffset  uintptr
+	}{
+		{"m0", unsafe.Offsetof(scene.Transform3DGPU{}.M)},
+		{"inv_h0", unsafe.Offsetof(scene.Transform3DGPU{}.InvH)},
+		{"meta", unsafe.Offsetof(scene.Transform3DGPU{}.Meta)},
+	} {
+		f, ok := xform3DHLSL.fields[tc.hlslField]
+		if !ok || f.offset != tc.goOffset {
+			t.Errorf("Transform3DGPU.%s offset = (%v, %d), want %d", tc.hlslField, ok, f.offset, tc.goOffset)
 		}
 	}
 

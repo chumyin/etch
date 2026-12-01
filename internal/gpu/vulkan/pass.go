@@ -717,7 +717,7 @@ func (r *Renderer) encodeBatches(
 			startIdx := int(batch.Range.Start)
 			endIdx := startIdx + int(batch.Range.Count)
 			for pIdx := startIdx; pIdx < endIdx && pIdx < len(plan.Primitives); pIdx++ {
-				reopened, err := r.encodeBackdropBlur(cmd, t, &plan.Primitives[pIdx], layer, plan.Params, scale, uint32(len(plan.Clips)), batchClip, damageUnion, clipDS, hasClipMask, frame)
+				reopened, err := r.encodeBackdropBlur(cmd, t, &plan.Primitives[pIdx], layer, plan.Params, plan.Transforms3D, scale, uint32(len(plan.Clips)), batchClip, damageUnion, clipDS, hasClipMask, frame)
 				if err != nil {
 					return err
 				}

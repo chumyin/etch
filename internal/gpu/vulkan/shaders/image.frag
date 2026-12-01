@@ -35,11 +35,7 @@ void main() {
     PrimitiveGPU p = prims[v_prim_id];
     LayerGPU layer = layers[prim_layer_id(p)];
     float scale = u.scale;
-
-    float clip_cov = eval_layer_clip(layer, scale, v_world_px, u.clip_count, u.flags) * layer.opacity;
-    if (clip_cov <= 0.0) {
-        discard;
-    }
+    bool is_3d = (layer_flags(layer) & LAYER_FLAG_TRANSFORM_3D) != 0u;
 
     float iw = p.bounds.z * scale;
     float ih = p.bounds.w * scale;
@@ -47,10 +43,19 @@ void main() {
     float hy = ih * 0.5;
     vec2 center = vec2(p.bounds.x * scale + hx, p.bounds.y * scale + hy);
     vec4 radii = max(p.extra * scale, vec4(0.0));
+    bool has_radii = radii.x > 0.0 || radii.y > 0.0 || radii.z > 0.0 || radii.w > 0.0;
+    float img_d = has_radii ? sd_box(v_local_px - center, vec2(hx, hy), radii, (prim_flags(p) & PRIM_FLAG_SQUIRCLE) != 0u) : 0.0;
+    float edge_aa = (is_3d && has_radii) ? max(length(vec2(dFdx(img_d), dFdy(img_d))), 1e-4) : 1.0;
+
+    vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, scale, frag_px, u.clip_count, u.flags) * layer.opacity;
+    if (clip_cov <= 0.0) {
+        discard;
+    }
 
     float edge_cov = 1.0;
-    if (radii.x > 0.0 || radii.y > 0.0 || radii.z > 0.0 || radii.w > 0.0) {
-        edge_cov = clamp(0.5 - sd_box(v_local_px - center, vec2(hx, hy), radii, (prim_flags(p) & PRIM_FLAG_SQUIRCLE) != 0u), 0.0, 1.0);
+    if (has_radii) {
+        edge_cov = clamp(0.5 - img_d / edge_aa, 0.0, 1.0);
     } else if (v_norm_uv.x < 0.0 || v_norm_uv.x >= 1.0 || v_norm_uv.y < 0.0 || v_norm_uv.y >= 1.0) {
         edge_cov = 0.0;
     }

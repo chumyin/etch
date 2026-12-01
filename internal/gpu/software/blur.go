@@ -44,7 +44,10 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 		return
 	}
 
-	_, _, rScale := gpu.TransformScale(pl.layer.Transform)
+	rScale := float32(1)
+	if !pl.is3D {
+		_, _, rScale = gpu.TransformScale(pl.layer.Transform)
+	}
 	radiusPx := max(p.Extra[0]*rScale*scale, 0)
 	levels := kawaseLevels(radiusPx)
 	pad := int(math.Ceil(float64(radiusPx*2))) + 8
@@ -96,7 +99,6 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 	cxLocal := bxPx + hx
 	cyLocal := byPx + hy
 	radii := scaleArr4(p.UVOrRadii, scale)
-	inv := pl.inv
 	opacity := pl.layer.Opacity
 	ox := r.target.originX
 	invBW := 1.0 / float32(bw)
@@ -118,8 +120,12 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 				if clipCov <= 0 {
 					continue
 				}
-				lx, ly := transformPt(inv, fpx, fpy)
-				cov := clamp01(0.5 - sdBox(lx-cxLocal, ly-cyLocal, hx, hy, radii, isSquircle))
+				lx, ly, okU := pl.unprojectPx(fpx, fpy)
+				if !okU {
+					continue
+				}
+				dist, aa := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, hx, hy, radii, isSquircle)
+				cov := clamp01(0.5 - dist/aa)
 				if cov <= 0 {
 					continue
 				}

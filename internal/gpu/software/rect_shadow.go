@@ -344,10 +344,10 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 		max(radii[3]-min(bb, bl), 0),
 	}
 
-	inv := pl.inv
 	invScale := pl.invScale
 	opacity := pl.layer.Opacity
 	ox := r.target.originX
+	is3D := pl.is3D
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr)
 		if area.Empty() {
@@ -362,9 +362,12 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 				if clipCov <= 0 {
 					continue
 				}
-				lx, ly := transformPt(inv, fpx, fpy)
-				dist := sdBox(lx-cxLocal, ly-cyLocal, hx, hy, radii, isSquircle)
-				covOut := clamp01(0.5 - dist)
+				lx, ly, okU := pl.unprojectPx(fpx, fpy)
+				if !okU {
+					continue
+				}
+				dist, aa := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, hx, hy, radii, isSquircle)
+				covOut := clamp01(0.5 - dist/aa)
 				if covOut <= 0 {
 					continue
 				}
@@ -401,19 +404,23 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 					var covIn, wBorder, fillCov float32
 					if isPerSide {
 						if inHX > 0 && inHY > 0 {
-							dIn := sdBox(lx-inCX, ly-inCY, inHX, inHY, inRadii, isSquircle)
-							covIn = clamp01(0.5 - dIn)
+							dIn, aaIn := pl.sdfBoxAA(lx, ly, fpx, fpy, inCX, inCY, inHX, inHY, inRadii, isSquircle)
+							covIn = clamp01(0.5 - dIn/aaIn)
 						}
 						wBorder = max(covOut-covIn, 0)
 						fillCov = covIn
 					} else {
-						covIn = clamp01(0.5 - (dist + borderW))
+						if is3D {
+							covIn = clamp01(0.5 - (dist+borderW)/aa)
+						} else {
+							covIn = clamp01(0.5 - (dist + borderW))
+						}
 						wBorder = max(covOut-covIn, 0)
 						switch subStyle {
 						case scene.BorderDouble:
 							bw3 := borderW * (1.0 / 3.0)
-							covOut1 := clamp01(0.5 - (dist + bw3))
-							covIn2 := clamp01(0.5 - (dist + 2.0*bw3))
+							covOut1 := clamp01(0.5 - (dist+bw3)/aa)
+							covIn2 := clamp01(0.5 - (dist+2.0*bw3)/aa)
 							wBorder = max(covOut-covOut1, 0) + max(covIn2-covIn, 0)
 							fillCov = clamp01(covOut - wBorder)
 						case scene.BorderDashed, scene.BorderDotted:
@@ -427,11 +434,11 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 								if p.Extra[2] > 0 {
 									dashW = min(p.Extra[2]*scale, period)
 								}
-								wBorder *= clamp01(0.5 - (abs32(dx) - dashW*0.5))
+								wBorder *= clamp01(0.5 - (abs32(dx)-dashW*0.5)/aa)
 							} else {
 								rDot := borderW * 0.5
 								dy := dist + rDot
-								dotCov := clamp01(0.5 - (float32(math.Hypot(float64(dx), float64(dy))) - rDot))
+								dotCov := clamp01(0.5 - (float32(math.Hypot(float64(dx), float64(dy)))-rDot)/aa)
 								wBorder = min(covOut, dotCov)
 							}
 							fillCov = clamp01(covOut - wBorder)
@@ -627,7 +634,6 @@ func (r *Renderer) drawShadow(p *scene.Primitive, pl *preparedLayer, params []sc
 
 	cxLocal := p.Bounds[0]*scale + boxHX
 	cyLocal := p.Bounds[1]*scale + boxHY
-	inv := pl.inv
 	opacity := pl.layer.Opacity
 	ox := r.target.originX
 
@@ -669,10 +675,14 @@ func (r *Renderer) drawShadow(p *scene.Primitive, pl *preparedLayer, params []sc
 				if clipCov <= 0 {
 					continue
 				}
-				lx, ly := transformPt(inv, fpx, fpy)
+				lx, ly, okU := pl.unprojectPx(fpx, fpy)
+				if !okU {
+					continue
+				}
 				var cov float32
 				if isInset {
-					covOut := clamp01(0.5 - sdBox(lx-cxLocal, ly-cyLocal, boxHX, boxHY, boxRadii, isSquircle))
+					dOut, aaOut := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, boxHX, boxHY, boxRadii, isSquircle)
+					covOut := clamp01(0.5 - dOut/aaOut)
 					if covOut <= 0 {
 						continue
 					}
@@ -959,7 +969,6 @@ func (r *Renderer) drawDecoration(p *scene.Primitive, pl *preparedLayer, params 
 	cy := p.Bounds[1]*scale + hy
 	pattern := scene.DecorationPattern(p.AuxID)
 
-	inv := pl.inv
 	opacity := pl.layer.Opacity
 	ox := r.target.originX
 	for _, dr := range r.dirtyRects {
@@ -976,7 +985,10 @@ func (r *Renderer) drawDecoration(p *scene.Primitive, pl *preparedLayer, params 
 				if clipCov <= 0 {
 					continue
 				}
-				lx, ly := transformPt(inv, fpx, fpy)
+				lx, ly, okU := pl.unprojectPx(fpx, fpy)
+				if !okU {
+					continue
+				}
 				cov := evalDecorationCov(lx-px0, ly-cy, bwPx, hy, pattern, p.Extra, scale)
 				if cov <= 0 {
 					continue

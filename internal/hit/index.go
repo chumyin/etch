@@ -69,6 +69,8 @@ type preparedLayer struct {
 	axisAligned  bool
 	identity     bool
 	visible      bool
+	is3D         bool
+	xform3DIdx   int32
 }
 
 type preparedRegion struct {
@@ -340,6 +342,29 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 			x.preparedLayers[li] = preparedLayer{}
 			continue
 		}
+		if lg.IsTransform3D() {
+			idx3d := int(lg.Transform[0])
+			if idx3d < 0 || idx3d >= len(plan.Transforms3D) {
+				x.preparedLayers[li] = preparedLayer{}
+				continue
+			}
+			t3d := plan.Transforms3D[idx3d]
+			if (lg.BackfaceCull() && t3d.Meta[0] <= 0) || t3d.Meta[1] == 0 {
+				x.preparedLayers[li] = preparedLayer{}
+				continue
+			}
+			x.preparedLayers[li] = preparedLayer{
+				clipBounds:   lg.ClipBounds,
+				clipRadii:    lg.ClipRadii,
+				clipTier:     lg.ClipTier(),
+				clipAux:      lg.ClipAux,
+				hasClipChain: lg.HasClipChain(),
+				visible:      true,
+				is3D:         true,
+				xform3DIdx:   int32(idx3d),
+			}
+			continue
+		}
 		inv, ok := scene.InvertTransform(lg.Transform)
 		if !ok {
 			x.preparedLayers[li] = preparedLayer{}
@@ -357,6 +382,7 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 			axisAligned:  tr[1] == 0 && tr[2] == 0 && tr[0] >= 0 && tr[3] >= 0,
 			identity:     tr == scene.IdentityTransform(),
 			visible:      true,
+			xform3DIdx:   -1,
 		}
 	}
 	// Fallback identity layer for regions without a backing Scene LayerGPU entry.
@@ -397,7 +423,20 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 		}
 
 		var minX, minY, maxX, maxY float32
-		if pl.identity {
+		if pl.is3D {
+			wb, okProj := scene.ProjectRect(plan.Transforms3D[pl.xform3DIdx].M, platform.RectF{
+				X: float64(lx0),
+				Y: float64(ly0),
+				W: float64(lw),
+				H: float64(lh),
+			})
+			if !okProj {
+				*p = culledAABB
+				continue
+			}
+			minX, minY = float32(wb.X), float32(wb.Y)
+			maxX, maxY = float32(wb.X+wb.W), float32(wb.Y+wb.H)
+		} else if pl.identity {
 			minX, minY, maxX, maxY = lx0, ly0, lx0+lw, ly0+lh
 		} else if pl.axisAligned {
 			minX = pl.tr[0]*lx0 + pl.tr[4]
@@ -448,7 +487,7 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 func (x *Index) ensurePrepared(plan *scene.FramePlan, viewport platform.RectF) {
 	if x.dirty || x.preparedVP != viewport || len(x.prepared) != len(x.regions) ||
 		len(x.preparedLayers) == 0 ||
-		(plan != nil && (x.preparedLayerVer != plan.LayersVersion || x.preparedResolveSeq != plan.LayersResolveSeq)) {
+		(plan != nil && (x.preparedLayerVer != plan.LayersVersion || x.preparedResolveSeq != plan.LayersResolveSeq || plan.Transforms3DDirty)) {
 		x.Prepare(plan, viewport)
 	}
 }
@@ -468,10 +507,19 @@ func (x *Index) matchPrepared(i int, plan *scene.FramePlan, px, py float32) (*Re
 		return nil, false
 	}
 	lx, ly := px, py
-	if !pl.identity {
+	if pl.is3D {
+		if plan == nil || pl.xform3DIdx < 0 || int(pl.xform3DIdx) >= len(plan.Transforms3D) {
+			return nil, false
+		}
+		var okU bool
+		lx, ly, okU = scene.UnprojectPoint(plan.Transforms3D[pl.xform3DIdx], px, py)
+		if !okU {
+			return nil, false
+		}
+	} else if !pl.identity {
 		lx, ly = applyAffine(pl.invXform, px, py)
 	}
-	if r.Radii != ([4]float32{}) || !pl.identity {
+	if r.Radii != ([4]float32{}) || !pl.identity || pl.is3D {
 		lx0, ly0, lw, lh, okBounds := expandedLocalBounds(r)
 		if !okBounds || !pointInRoundedRect(lx, ly, lx0, ly0, lw, lh, r.Radii) {
 			return nil, false

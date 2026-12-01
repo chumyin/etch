@@ -269,7 +269,7 @@ func (r *Renderer) renderBatchRange(batches []scene.DrawBatch, plan *scene.Frame
 		var pl preparedLayer
 		plOK := false
 		if layer.Visible() && layer.Opacity > 0 {
-			pl = prepareLayer(layer, scale, r.width, r.height, plan.Clips, res)
+			pl = prepareLayer(layer, plan.Transforms3D, scale, r.width, r.height, plan.Clips, res)
 			plOK = pl.invOK && (!pl.hasClip || !pl.clipPixRect.Empty())
 		}
 		if !crossLayer && !plOK {
@@ -288,7 +288,7 @@ func (r *Renderer) renderBatchRange(batches []scene.DrawBatch, plan *scene.Frame
 				if int(curLayerID) < len(plan.Layers) {
 					l := plan.Layers[curLayerID]
 					if l.Visible() && l.Opacity > 0 {
-						pl = prepareLayer(l, scale, r.width, r.height, plan.Clips, res)
+						pl = prepareLayer(l, plan.Transforms3D, scale, r.width, r.height, plan.Clips, res)
 						plOK = pl.invOK && (!pl.hasClip || !pl.clipPixRect.Empty())
 					}
 				}
@@ -372,6 +372,7 @@ func firstOpaqueBackgroundCover(batches []scene.DrawBatch, plan *scene.FramePlan
 			p.Flags&scene.PrimFlagGradient == 0 &&
 			p.Extra[0] <= 0 &&
 			p.UVOrRadii[0] <= 0 && p.UVOrRadii[1] <= 0 && p.UVOrRadii[2] <= 0 && p.UVOrRadii[3] <= 0 &&
+			!layer.IsTransform3D() &&
 			layer.ClipTier() <= scene.ClipScissor &&
 			layer.Transform[1] == 0 && layer.Transform[2] == 0 &&
 			layer.Transform[0] == 1 && layer.Transform[3] == 1 {
@@ -382,7 +383,7 @@ func firstOpaqueBackgroundCover(batches []scene.DrawBatch, plan *scene.FramePlan
 				wx1 := wx0 + p.Bounds[2]*scale
 				wy1 := wy0 + p.Bounds[3]*scale
 				if wx1 > wx0 && wy1 > wy0 {
-					pl := prepareLayer(layer, scale, width, height, plan.Clips, res)
+					pl := prepareLayer(layer, plan.Transforms3D, scale, width, height, plan.Clips, res)
 					cov := image.Rect(
 						int(math.Ceil(float64(wx0))),
 						int(math.Ceil(float64(wy0))),

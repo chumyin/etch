@@ -10,6 +10,11 @@ import (
 	"github.com/ekesti/etch/internal/platform"
 )
 
+// DrawBatch flags packed in DrawBatch.Flags.
+const (
+	BatchFlag3D uint8 = 1 << 0
+)
+
 // DrawBatch represents one contiguous GPU draw span emitted from visible
 // retained primitives with uniform pipeline state and texture binding.
 type DrawBatch struct {
@@ -19,6 +24,7 @@ type DrawBatch struct {
 	Shader    ShaderClass
 	Clip      ClipTier
 	AtlasKind AtlasKind
+	Flags     uint8
 }
 
 // PlanFlags summarizes frame-level pipeline requirements detected during Compile.
@@ -33,6 +39,7 @@ const (
 	PlanHasGradients
 	PlanHasClipChains
 	PlanHasPasses
+	PlanHasTransform3D
 )
 
 // CompileStats summarizes scene complexity, batching, and incremental churn
@@ -74,9 +81,11 @@ type FramePlan struct {
 	ClipsDirty       bool
 	StopsDirty       bool
 	SlabReallocated  bool
-	Batches          []DrawBatch
-	Passes           []PassNode
-	PassOps          []PassOp
+	Batches           []DrawBatch
+	Transforms3D      []Transform3DGPU
+	Transforms3DDirty bool
+	Passes            []PassNode
+	PassOps           []PassOp
 	CompositorLayers []platform.CompositorLayer
 	DamageRects      []image.Rectangle
 	DamageUnion      image.Rectangle
@@ -115,6 +124,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.plan.LayersDirty = false
 		s.plan.ClipsDirty = false
 		s.plan.StopsDirty = false
+		s.plan.Transforms3DDirty = false
 		s.plan.SlabReallocated = false
 		s.plan.DamageRects = damageRects
 		s.plan.DamageUnion = damageUnion
@@ -191,6 +201,11 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 			s.emitBatches()
 		}
 	}
+	if len(s.transforms3D) > 0 {
+		s.planFlags |= PlanHasTransform3D
+	} else {
+		s.planFlags &^= PlanHasTransform3D
+	}
 
 	s.damage.ExpandForBlur(s.blurRegions)
 	s.damage.CommitFrame()
@@ -205,6 +220,10 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	clipsDirty := !s.hasCompiled || !slices.Equal(s.clips, s.prevClips)
 	if clipsDirty {
 		s.prevClips = append(s.prevClips[:0], s.clips...)
+	}
+	transforms3DDirty := !s.hasCompiled || !slices.Equal(s.transforms3D, s.prevTransforms3D)
+	if transforms3DDirty {
+		s.prevTransforms3D = append(s.prevTransforms3D[:0], s.transforms3D...)
 	}
 
 	slabDirty := s.slab.DrainDirtyRanges()
@@ -258,31 +277,38 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		passOpsOut = s.passOps
 	}
 
+	var transforms3DOut []Transform3DGPU
+	if len(s.transforms3D) > 0 {
+		transforms3DOut = s.transforms3D
+	}
+
 	s.plan = FramePlan{
-		Viewport:         viewport,
-		Scale:            scale,
-		BufferAge:        bufferAge,
-		LayersVersion:    s.layers.Version(),
-		LayersResolveSeq: s.layersResolveSeq,
-		Flags:            s.planFlags,
-		Primitives:       prims,
-		Layers:           s.resolvedLayers[:nLayers],
-		LayerPaintRank:   s.layerPaintRank[:nLayers],
-		Clips:            s.clips,
-		Params:           s.params.Entries(),
-		Brushes:          s.brushes.Entries(),
-		GradientStops:    s.brushes.Stops(),
-		SlabDirty:        slabDirty,
-		ParamDirty:       paramDirty,
-		BrushDirty:       brushDirty,
-		LayerDirty:       layerDirtySpans,
-		LayersDirty:      layersDirty,
-		ClipsDirty:       clipsDirty,
-		StopsDirty:       stopsDirty,
-		SlabReallocated:  slabReallocated,
-		Batches:          s.batches,
-		Passes:           passesOut,
-		PassOps:          passOpsOut,
+		Viewport:          viewport,
+		Scale:             scale,
+		BufferAge:         bufferAge,
+		LayersVersion:     s.layers.Version(),
+		LayersResolveSeq:  s.layersResolveSeq,
+		Flags:             s.planFlags,
+		Primitives:        prims,
+		Layers:            s.resolvedLayers[:nLayers],
+		LayerPaintRank:    s.layerPaintRank[:nLayers],
+		Clips:             s.clips,
+		Params:            s.params.Entries(),
+		Brushes:           s.brushes.Entries(),
+		GradientStops:     s.brushes.Stops(),
+		SlabDirty:         slabDirty,
+		ParamDirty:        paramDirty,
+		BrushDirty:        brushDirty,
+		LayerDirty:        layerDirtySpans,
+		LayersDirty:       layersDirty,
+		ClipsDirty:        clipsDirty,
+		StopsDirty:        stopsDirty,
+		SlabReallocated:   slabReallocated,
+		Batches:           s.batches,
+		Transforms3D:      transforms3DOut,
+		Transforms3DDirty: transforms3DDirty,
+		Passes:            passesOut,
+		PassOps:           passOpsOut,
 		CompositorLayers: s.compLayers,
 		DamageRects:      damageRects,
 		DamageUnion:      damageUnion,
@@ -559,10 +585,31 @@ func (s *Scene) rebuildLayerOrder() {
 	}
 }
 
+func (s *Scene) ensure3DScratch(n int) {
+	if cap(s.worldMat4) < n {
+		s.worldMat4 = make([][16]float32, n)
+	} else {
+		s.worldMat4 = s.worldMat4[:n]
+	}
+	clear(s.worldMat4)
+	if cap(s.layerHas3DTree) < n {
+		s.layerHas3DTree = make([]bool, n)
+	} else {
+		s.layerHas3DTree = s.layerHas3DTree[:n]
+	}
+	clear(s.layerHas3DTree)
+}
+
 func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDirty *bool) (clipTiersChanged, promotedDirty, passGraphDirty bool, clipTiers [4]uint16) {
 	slots := s.layers.slots
 	hasPromotedNow := len(s.compLayers) > 0
 	s.clips = s.clips[:0]
+	s.transforms3D = s.transforms3D[:0]
+
+	has3DCandidate := s.layers.active3DCount > 0
+	if has3DCandidate {
+		s.ensure3DScratch(len(slots))
+	}
 
 	hasPassCandidate := s.prevHasPasses
 	if !hasPassCandidate {
@@ -624,7 +671,37 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		if desc.Flags&LayerIsolate != 0 {
 			flags |= LayerGPUFlagIsolate
 		}
-		if !inMotion && desc.Flags&LayerSnapOnSettle != 0 && IsAxisAligned(wt) {
+
+		is3D := false
+		var worldM [16]float32
+		if has3DCandidate {
+			own3D := int(id) < len(s.layers.has3D) && s.layers.has3D[id]
+			parent3D := id != 0 && s.layerHas3DTree[parentID]
+			is3D = own3D || parent3D
+			s.layerHas3DTree[id] = is3D
+			if is3D {
+				parentM := IdentityMat4()
+				if id != 0 {
+					if parent3D {
+						parentM = s.worldMat4[parentID]
+					} else {
+						parentM = FromTransform2D(pGPU.Transform)
+					}
+				}
+				localM := FromTransform2D(desc.Transform)
+				if own3D {
+					localM = MulMat4(localM, s.layers.transforms3D[id])
+				}
+				worldM = MulMat4(parentM, localM)
+				s.worldMat4[id] = worldM
+				flags |= LayerGPUFlagTransform3D
+				if desc.Flags&LayerBackfaceCull != 0 {
+					flags |= LayerGPUFlagBackfaceCull
+				}
+			}
+		}
+
+		if !is3D && !inMotion && desc.Flags&LayerSnapOnSettle != 0 && IsAxisAligned(wt) {
 			if scale > 0 {
 				inv := float64(scale)
 				wt[4] = float32(math.Round(float64(wt[4])*inv) / inv)
@@ -710,7 +787,19 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 			}
 		}
 
-		tier, clipBounds, clipRadii, clipAux, hasChain, clipHead, hasClipNode, clipNode := s.resolveLayerClip(id, desc, wt, pGPU)
+		var tier ClipTier
+		var clipBounds, clipRadii [4]float32
+		var clipAux, clipHead uint16
+		var hasChain, hasClipNode bool
+		var clipNode ClipNodeGPU
+		if is3D {
+			xformIdx := len(s.transforms3D)
+			s.transforms3D = append(s.transforms3D, BuildTransform3DGPU(worldM))
+			wt = Transform2D{float32(xformIdx), 0, 0, 1, 0, 0}
+			tier, clipBounds, clipRadii, clipAux, hasChain, clipHead = s.resolveLayerClip3D(id, desc, worldM, pGPU)
+		} else {
+			tier, clipBounds, clipRadii, clipAux, hasChain, clipHead, hasClipNode, clipNode = s.resolveLayerClip(id, desc, wt, pGPU)
+		}
 		s.clipHead[id] = clipHead
 		s.layerHasClip[id] = hasClipNode
 		s.layerClipNode[id] = clipNode
@@ -745,10 +834,11 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 			(hasClipNode && clipNode != s.prevLayerClipNode[id])
 		clipChainChanged := ownClipChanged || (id != 0 && s.layerClipDirty[parentID])
 		s.layerClipDirty[id] = clipChainChanged
-		if int(id) >= len(s.prevLayers) || gpu.ClipTier() != s.prevLayers[id].ClipTier() {
+		if int(id) >= len(s.prevLayers) || gpu.ClipTier() != s.prevLayers[id].ClipTier() || gpu.IsTransform3D() != s.prevLayers[id].IsTransform3D() {
 			clipTiersChanged = true
 		}
-		if changed || slot.dirty || opacityParamDirty || rankChanged || (s.hasCompiled && clipChainChanged) {
+		tree3DDirty := is3D && (slot.dirty || (id != 0 && s.layerHas3DTree[parentID] && s.layerDirty[parentID]))
+		if changed || slot.dirty || tree3DDirty || opacityParamDirty || rankChanged || (s.hasCompiled && clipChainChanged) {
 			s.layerDirty[id] = true
 			if desc.Flags&LayerPromoted != 0 || hasPromotedNow {
 				promotedDirty = true
@@ -771,6 +861,40 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		}
 	}
 	return clipTiersChanged, promotedDirty, passGraphDirty, clipTiers
+}
+
+func (s *Scene) resolveLayerClip3D(id LayerID, desc LayerDesc, worldM [16]float32, pGPU LayerGPU) (tier ClipTier, bounds, radii [4]float32, aux uint16, hasChain bool, head uint16) {
+	parentHead := ClipNodeNone
+	var pTier ClipTier
+	var pRect platform.RectF
+	if id != 0 {
+		parentHead = s.clipHead[s.layerParent[id]]
+		pTier = pGPU.ClipTier()
+		pRect = arrToRect(pGPU.ClipBounds)
+		if pTier != ClipNone && (pRect.W <= 0 || pRect.H <= 0) {
+			return ClipScissor, [4]float32{}, [4]float32{}, 0, pGPU.HasClipChain(), parentHead
+		}
+	}
+	hasA8 := desc.Flags&LayerClipA8Mask != 0
+	hasRounded := desc.Flags&(LayerClipRounded|LayerClipSquircle) != 0
+	hasRect := desc.Flags&LayerClipRect != 0
+	if !hasA8 && !hasRounded && !hasRect {
+		if id == 0 {
+			return ClipNone, [4]float32{}, [4]float32{}, 0, false, ClipNodeNone
+		}
+		return pTier, pGPU.ClipBounds, pGPU.ClipRadii, pGPU.ClipAux, pGPU.HasClipChain(), parentHead
+	}
+	wc, ok := ProjectRect(worldM, desc.ClipBounds)
+	if !ok {
+		return ClipScissor, [4]float32{}, [4]float32{}, 0, id != 0 && pGPU.HasClipChain(), parentHead
+	}
+	if pTier != ClipNone && pRect.W > 0 && pRect.H > 0 {
+		wc = intersectRectF(wc, pRect)
+	}
+	if hasA8 {
+		return ClipA8Mask, rectToArr(wc), [4]float32{}, desc.ClipMaskSlot, id != 0 && pGPU.HasClipChain(), parentHead
+	}
+	return ClipScissor, rectToArr(wc), [4]float32{}, pGPU.ClipAux, id != 0 && pGPU.HasClipChain(), parentHead
 }
 
 func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (tier ClipTier, bounds, radii [4]float32, aux uint16, hasChain bool, head uint16, hasNode bool, node ClipNodeGPU) {
@@ -978,11 +1102,28 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 			}
 		} else {
 			visible := layer.Visible() && layer.Opacity > 0
+			is3D := layer.IsTransform3D()
+			var t3d Transform3DGPU
+			if is3D {
+				idx3d := int(layer.Transform[0])
+				if idx3d >= 0 && idx3d < len(s.transforms3D) {
+					t3d = s.transforms3D[idx3d]
+					if layer.BackfaceCull() && t3d.Meta[0] <= 0 {
+						visible = false
+					}
+				} else {
+					visible = false
+				}
+			}
 			clipOK := layer.ClipTier() == ClipNone || (layer.ClipBounds[2] > 0 && layer.ClipBounds[3] > 0)
 			hasBounds = visible && clipOK && sl.localBounds.W > 0 && sl.localBounds.H > 0
 			if hasBounds {
-				worldBounds = TransformRect(layer.Transform, sl.localBounds)
-				if layer.ClipTier() != ClipNone {
+				if is3D {
+					worldBounds, hasBounds = ProjectRect(t3d.M, sl.localBounds)
+				} else {
+					worldBounds = TransformRect(layer.Transform, sl.localBounds)
+				}
+				if hasBounds && layer.ClipTier() != ClipNone {
 					clipRect := arrToRect(layer.ClipBounds)
 					worldBounds = intersectRectF(worldBounds, clipRect)
 					hasBounds = worldBounds.W > 0 && worldBounds.H > 0
@@ -1067,7 +1208,20 @@ func (s *Scene) collectBlurRegions(scale float32) {
 			if lb.W <= 0 || lb.H <= 0 {
 				continue
 			}
-			r := TransformRect(layer.Transform, lb)
+			var r platform.RectF
+			if layer.IsTransform3D() {
+				idx3d := int(layer.Transform[0])
+				if idx3d < 0 || idx3d >= len(s.transforms3D) {
+					continue
+				}
+				var ok bool
+				r, ok = ProjectRect(s.transforms3D[idx3d].M, lb)
+				if !ok {
+					continue
+				}
+			} else {
+				r = TransformRect(layer.Transform, lb)
+			}
 			if clipTier != ClipNone {
 				r = intersectRectF(r, clipRect)
 			}
@@ -1119,11 +1273,11 @@ func normalizeBatchKey(p Primitive) (sh ShaderClass, ak AtlasKind, ap atlas.Page
 	}
 }
 
-func (s *Scene) appendBatch(layer LayerID, clip ClipTier, start, count uint32, sh ShaderClass, ak AtlasKind, ap atlas.PageID) {
-	s.appendBatchBounded(0, layer, clip, start, count, sh, ak, ap)
+func (s *Scene) appendBatch(layer LayerID, clip ClipTier, flags uint8, start, count uint32, sh ShaderClass, ak AtlasKind, ap atlas.PageID) {
+	s.appendBatchBounded(0, layer, clip, flags, start, count, sh, ak, ap)
 }
 
-func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier, start, count uint32, sh ShaderClass, ak AtlasKind, ap atlas.PageID) {
+func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier, flags uint8, start, count uint32, sh ShaderClass, ak AtlasKind, ap atlas.PageID) {
 	switch clip {
 	case ClipStencil:
 		s.planFlags |= PlanHasStencil
@@ -1148,7 +1302,8 @@ func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier
 			prev.Clip == clip &&
 			prev.AtlasKind == ak &&
 			prev.AtlasPage == ap &&
-			(clip == ClipNone || prev.LayerID == layer) {
+			prev.Flags == flags &&
+			((clip == ClipNone && flags == 0) || prev.LayerID == layer) {
 			prev.Range.Count += count
 			return
 		}
@@ -1160,6 +1315,7 @@ func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier
 		Shader:    sh,
 		Clip:      clip,
 		AtlasKind: ak,
+		Flags:     flags,
 	})
 }
 
@@ -1177,6 +1333,10 @@ func (s *Scene) emitBatches() {
 		clip := layer.ClipTier()
 		if clip != ClipNone && (layer.ClipBounds[2] <= 0 || layer.ClipBounds[3] <= 0) {
 			continue
+		}
+		var bflags uint8
+		if layer.IsTransform3D() {
+			bflags |= BatchFlag3D
 		}
 		if sl.hasGradient() {
 			s.planFlags |= PlanHasGradients
@@ -1201,14 +1361,14 @@ func (s *Scene) emitBatches() {
 		for i := runStart + 1; i < end; i++ {
 			sh, ak, ap := normalizeBatchKey(prims[i])
 			if sh == ShaderBackdropBlur || runShader == ShaderBackdropBlur || sh != runShader || ak != runKind || ap != runPage {
-				s.appendBatch(sl.layer, clip, runStart, i-runStart, runShader, runKind, runPage)
+				s.appendBatch(sl.layer, clip, bflags, runStart, i-runStart, runShader, runKind, runPage)
 				runStart = i
 				runShader = sh
 				runKind = ak
 				runPage = ap
 			}
 		}
-		s.appendBatch(sl.layer, clip, runStart, end-runStart, runShader, runKind, runPage)
+		s.appendBatch(sl.layer, clip, bflags, runStart, end-runStart, runShader, runKind, runPage)
 	}
 }
 

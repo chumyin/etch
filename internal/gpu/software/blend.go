@@ -7,6 +7,7 @@ import (
 
 	"github.com/ekesti/etch/internal/atlas"
 	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/scene"
 )
 
@@ -17,6 +18,8 @@ type preparedLayer struct {
 	layer          scene.LayerGPU
 	inv            [6]float32
 	invOK          bool
+	is3D           bool
+	xform3D        scene.Transform3DGPU
 	axisAligned    bool
 	clipTier       scene.ClipTier
 	hasClip        bool
@@ -37,15 +40,35 @@ type preparedLayer struct {
 	clipSafe       image.Rectangle // interior safe bounds where ClipRoundedSDF == 1
 }
 
-func prepareLayer(layer scene.LayerGPU, scale float32, width, height int, clips []scene.ClipNodeGPU, res gpu.Resources) preparedLayer {
-	inv, ok := invertTransformPx(layer.Transform, scale)
+func prepareLayer(layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale float32, width, height int, clips []scene.ClipNodeGPU, res gpu.Resources) preparedLayer {
+	var inv [6]float32
+	var ok bool
+	var is3D bool
+	var x3d scene.Transform3DGPU
+	var axisAligned bool
+	if layer.IsTransform3D() {
+		idx := int(layer.Transform[0])
+		if idx >= 0 && idx < len(xforms3D) {
+			t3d := xforms3D[idx]
+			if (!layer.BackfaceCull() || t3d.Meta[0] > 0) && t3d.Meta[1] != 0 {
+				is3D = true
+				x3d = t3d
+				ok = true
+			}
+		}
+	} else {
+		inv, ok = invertTransformPx(layer.Transform, scale)
+		axisAligned = layer.Transform[1] == 0 && layer.Transform[2] == 0 && layer.Transform[0] == 1 && layer.Transform[3] == 1
+	}
 	tier := layer.ClipTier()
 	hasChain := layer.HasClipChain() && layer.ClipAux != scene.ClipNodeNone && int(layer.ClipAux) < len(clips)
 	pl := preparedLayer{
 		layer:        layer,
 		inv:          inv,
 		invOK:        ok,
-		axisAligned:  layer.Transform[1] == 0 && layer.Transform[2] == 0 && layer.Transform[0] == 1 && layer.Transform[3] == 1,
+		is3D:         is3D,
+		xform3D:      x3d,
+		axisAligned:  axisAligned,
 		clipTier:     tier,
 		hasClipChain: hasChain,
 		scale:        scale,
@@ -214,6 +237,44 @@ func evalClipNodeA8Mask(pa *atlas.PagedAtlas, slot uint16, bx, by, bw, bh, lx, l
 	return rectCov * sampleA8Box(pix, pg.W*pg.BPP, pg.BPP, ch, sb, su, sv)
 }
 
+func (pl *preparedLayer) unprojectPx(fpx, fpy float32) (lxPx, lyPx float32, ok bool) {
+	if !pl.is3D {
+		lx, ly := transformPt(pl.inv, fpx, fpy)
+		return lx, ly, true
+	}
+	lx, ly, okU := scene.UnprojectPoint(pl.xform3D, fpx*pl.invScale, fpy*pl.invScale)
+	if !okU {
+		return 0, 0, false
+	}
+	return lx * pl.scale, ly * pl.scale, true
+}
+
+func (pl *preparedLayer) sdfAAFromStep(d0, ddx, ddy float32) float32 {
+	if !pl.is3D {
+		return 1.0
+	}
+	aa := float32(math.Hypot(float64(ddx), float64(ddy)))
+	if aa < 1e-4 {
+		return 1e-4
+	}
+	return aa
+}
+
+func (pl *preparedLayer) sdfBoxAA(lx, ly, fpx, fpy, cx, cy, hx, hy float32, radii [4]float32, isSquircle bool) (dist, aa float32) {
+	dist = sdBox(lx-cx, ly-cy, hx, hy, radii, isSquircle)
+	if !pl.is3D {
+		return dist, 1.0
+	}
+	var dx, dy float32
+	if lx1, ly1, ok1 := pl.unprojectPx(fpx+1, fpy); ok1 {
+		dx = sdBox(lx1-cx, ly1-cy, hx, hy, radii, isSquircle) - dist
+	}
+	if lx2, ly2, ok2 := pl.unprojectPx(fpx, fpy+1); ok2 {
+		dy = sdBox(lx2-cx, ly2-cy, hx, hy, radii, isSquircle) - dist
+	}
+	return dist, pl.sdfAAFromStep(dist, dx, dy)
+}
+
 func primitivePixelBounds(p *scene.Primitive, pl *preparedLayer, scale, expandPx float32) image.Rectangle {
 	x, y, w, h := p.Bounds[0], p.Bounds[1], p.Bounds[2], p.Bounds[3]
 	if w <= 0 || h <= 0 {
@@ -225,16 +286,33 @@ func primitivePixelBounds(p *scene.Primitive, pl *preparedLayer, scale, expandPx
 	lx1 := x + w + expandDIP
 	ly1 := y + h + expandDIP
 
-	t := pl.layer.Transform
-	p0x, p0y := transformPt(t, lx0, ly0)
-	p1x, p1y := transformPt(t, lx1, ly0)
-	p2x, p2y := transformPt(t, lx1, ly1)
-	p3x, p3y := transformPt(t, lx0, ly1)
+	var minX, minY, maxX, maxY float32
+	if pl.is3D {
+		wb, ok := scene.ProjectRect(pl.xform3D.M, platform.RectF{
+			X: float64(lx0),
+			Y: float64(ly0),
+			W: float64(lx1 - lx0),
+			H: float64(ly1 - ly0),
+		})
+		if !ok {
+			return image.Rectangle{}
+		}
+		minX = float32(wb.X) * scale
+		minY = float32(wb.Y) * scale
+		maxX = float32(wb.X+wb.W) * scale
+		maxY = float32(wb.Y+wb.H) * scale
+	} else {
+		t := pl.layer.Transform
+		p0x, p0y := transformPt(t, lx0, ly0)
+		p1x, p1y := transformPt(t, lx1, ly0)
+		p2x, p2y := transformPt(t, lx1, ly1)
+		p3x, p3y := transformPt(t, lx0, ly1)
 
-	minX := min(min(p0x, p1x), min(p2x, p3x)) * scale
-	minY := min(min(p0y, p1y), min(p2y, p3y)) * scale
-	maxX := max(max(p0x, p1x), max(p2x, p3x)) * scale
-	maxY := max(max(p0y, p1y), max(p2y, p3y)) * scale
+		minX = min(min(p0x, p1x), min(p2x, p3x)) * scale
+		minY = min(min(p0y, p1y), min(p2y, p3y)) * scale
+		maxX = max(max(p0x, p1x), max(p2x, p3x)) * scale
+		maxY = max(max(p0y, p1y), max(p2y, p3y)) * scale
+	}
 
 	pad := 0
 	if expandPx > 0 {

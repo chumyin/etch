@@ -25,8 +25,9 @@ var (
 	layerStrideBytes = uint64(unsafe.Sizeof(scene.LayerGPU{}))    // 64 B
 	clipStrideBytes  = uint64(unsafe.Sizeof(scene.ClipNodeGPU{})) // 64 B
 	paramStrideBytes = uint64(unsafe.Sizeof(scene.ParamEntry{}))     // 32 B
-	brushStrideBytes = uint64(unsafe.Sizeof(scene.BrushGPU{}))       // 64 B
-	stopStrideBytes  = uint64(unsafe.Sizeof(scene.GradientStopGPU{})) // 32 B
+	brushStrideBytes   = uint64(unsafe.Sizeof(scene.BrushGPU{}))        // 64 B
+	stopStrideBytes    = uint64(unsafe.Sizeof(scene.GradientStopGPU{})) // 32 B
+	xform3DStrideBytes = uint64(unsafe.Sizeof(scene.Transform3DGPU{}))  // 128 B
 )
 
 type umaBuffer struct {
@@ -109,14 +110,16 @@ type umaSlabRing struct {
 	params    [maxInFlight]umaBuffer
 	brushes   [maxInFlight]umaBuffer
 	gradStops [maxInFlight]umaBuffer
+	xforms3D  [maxInFlight]umaBuffer
 
-	slotSynced       [maxInFlight]bool
-	slotFullPrim     [maxInFlight]bool
-	slotFullLayer    [maxInFlight]bool
-	slotClipsDirty   [maxInFlight]bool
-	slotFullParam    [maxInFlight]bool
-	slotFullBrush    [maxInFlight]bool
-	slotStopsDirty   [maxInFlight]bool
+	slotSynced        [maxInFlight]bool
+	slotFullPrim      [maxInFlight]bool
+	slotFullLayer     [maxInFlight]bool
+	slotClipsDirty    [maxInFlight]bool
+	slotFullParam     [maxInFlight]bool
+	slotFullBrush     [maxInFlight]bool
+	slotStopsDirty    [maxInFlight]bool
+	slotXforms3DDirty [maxInFlight]bool
 	slotLayerCount   [maxInFlight]int
 	primDirtyScratch [maxInFlight][maxTrackedDirtySpans]scene.SlabRange
 	primDirty        [maxInFlight][]scene.SlabRange
@@ -138,6 +141,7 @@ func newUMASlabRing(mtlDev id) umaSlabRing {
 		r.params[i].writeCombined = true
 		r.brushes[i].writeCombined = true
 		r.gradStops[i].writeCombined = true
+		r.xforms3D[i].writeCombined = true
 		r.primDirty[i] = r.primDirtyScratch[i][:0]
 		r.layerDirty[i] = r.layerDirtyBuf[i][:0]
 		r.paramDirty[i] = r.paramDirtyBuf[i][:0]
@@ -154,6 +158,7 @@ func (r *umaSlabRing) destroy() {
 		r.params[i].destroy()
 		r.brushes[i].destroy()
 		r.gradStops[i].destroy()
+		r.xforms3D[i].destroy()
 	}
 }
 
@@ -166,6 +171,7 @@ func (r *umaSlabRing) invalidateAll() {
 		r.slotFullParam[i] = true
 		r.slotFullBrush[i] = true
 		r.slotStopsDirty[i] = true
+		r.slotXforms3DDirty[i] = true
 		r.slotLayerCount[i] = 0
 	}
 }
@@ -252,6 +258,10 @@ func (r *umaSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 		if plan.StopsDirty || !r.slotSynced[i] {
 			r.slotStopsDirty[i] = true
 		}
+
+		if plan.Transforms3DDirty || !r.slotSynced[i] {
+			r.slotXforms3DDirty[i] = true
+		}
 	}
 
 	// Flush accumulated updates for the active ring slot.
@@ -304,6 +314,15 @@ func (r *umaSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 		}
 	}
 	r.slotStopsDirty[slotIdx] = false
+
+	x3dNeed := max(uint64(len(plan.Transforms3D))*xform3DStrideBytes, xform3DStrideBytes)
+	if r.xforms3D[slotIdx].ensure(r.mtlDev, x3dNeed) || r.slotXforms3DDirty[slotIdx] {
+		if len(plan.Transforms3D) > 0 && r.xforms3D[slotIdx].ptr != nil {
+			dst := unsafe.Slice((*scene.Transform3DGPU)(r.xforms3D[slotIdx].ptr), len(plan.Transforms3D))
+			copy(dst, plan.Transforms3D)
+		}
+	}
+	r.slotXforms3DDirty[slotIdx] = false
 
 	r.slotSynced[slotIdx] = true
 }

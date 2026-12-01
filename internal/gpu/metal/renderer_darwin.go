@@ -682,13 +682,14 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 
 	r.fu = frameUniforms{
-		viewportW:  float32(r.width),
-		viewportH:  float32(r.height),
-		scale:      scale,
-		paramCount: uint32(len(plan.Params)),
-		clipCount:  uint32(len(plan.Clips)),
-		brushCount: uint32(len(plan.Brushes)),
-		stopCount:  uint32(len(plan.GradientStops)),
+		viewportW:    float32(r.width),
+		viewportH:    float32(r.height),
+		scale:        scale,
+		paramCount:   uint32(len(plan.Params)),
+		clipCount:    uint32(len(plan.Clips)),
+		brushCount:   uint32(len(plan.Brushes)),
+		stopCount:    uint32(len(plan.GradientStops)),
+		xform3DCount: uint32(len(plan.Transforms3D)),
 	}
 
 	if plan.Flags&scene.PlanHasPasses != 0 && len(plan.Passes) > 0 {
@@ -845,7 +846,7 @@ func (r *Renderer) encodeBatches(
 			endIdx := startIdx + int(batch.Range.Count)
 			for pIdx := startIdx; pIdx < endIdx && pIdx < len(plan.Primitives); pIdx++ {
 				p := plan.Primitives[pIdx]
-				blurClip, compositeROI := r.blurDamageBounds(p, layer, scale, batchClip)
+				blurClip, compositeROI := r.blurDamageBounds(p, layer, plan.Transforms3D, scale, batchClip)
 				if compositeROI.Empty() {
 					continue
 				}
@@ -1198,10 +1199,14 @@ func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
 	uBuf := r.slabs.params[slotIdx].buf
 	bBuf := r.slabs.brushes[slotIdx].buf
 	sBuf := r.slabs.gradStops[slotIdx].buf
+	xBuf := r.slabs.xforms3D[slotIdx].buf
 
 	r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(pBuf), 0, 0)
 	r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(lBuf), 0, 1)
 	r.cs.msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 2)
+	if xBuf != 0 {
+		r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(xBuf), 0, 3)
+	}
 
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(pBuf), 0, 0)
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(lBuf), 0, 1)
@@ -1230,41 +1235,63 @@ func (r *Renderer) resolveClipMaskTex(hasShapeAtlas bool, layer scene.LayerGPU, 
 	return r.store.whiteTex, 0
 }
 
-func (r *Renderer) blurDamageBounds(p scene.Primitive, layer scene.LayerGPU, scale float32, batchClip image.Rectangle) (blurClip, compositeROI image.Rectangle) {
-	t := layer.Transform
+func (r *Renderer) blurDamageBounds(p scene.Primitive, layer scene.LayerGPU, xforms3D []scene.Transform3DGPU, scale float32, batchClip image.Rectangle) (blurClip, compositeROI image.Rectangle) {
 	var blurBoundsPx image.Rectangle
-	if scene.IsAxisAligned(t) {
-		wx := t[0]*p.Bounds[0] + t[4]
-		wy := t[3]*p.Bounds[1] + t[5]
-		ww := p.Bounds[2] * t[0]
-		wh := p.Bounds[3] * t[3]
+	if layer.IsTransform3D() {
+		idx := int(layer.Transform[0])
+		if idx < 0 || idx >= len(xforms3D) {
+			return image.Rectangle{}, image.Rectangle{}
+		}
+		wb, ok := scene.ProjectRect(xforms3D[idx].M, platform.RectF{
+			X: float64(p.Bounds[0]),
+			Y: float64(p.Bounds[1]),
+			W: float64(p.Bounds[2]),
+			H: float64(p.Bounds[3]),
+		})
+		if !ok {
+			return image.Rectangle{}, image.Rectangle{}
+		}
 		blurBoundsPx = image.Rect(
-			int(math.Floor(float64(wx*scale))),
-			int(math.Floor(float64(wy*scale))),
-			int(math.Ceil(float64((wx+ww)*scale))),
-			int(math.Ceil(float64((wy+wh)*scale))),
+			int(math.Floor(wb.X*float64(scale))),
+			int(math.Floor(wb.Y*float64(scale))),
+			int(math.Ceil((wb.X+wb.W)*float64(scale))),
+			int(math.Ceil((wb.Y+wb.H)*float64(scale))),
 		)
 	} else {
-		lx0, ly0 := p.Bounds[0], p.Bounds[1]
-		lx1, ly1 := p.Bounds[0]+p.Bounds[2], p.Bounds[1]+p.Bounds[3]
-		x0 := t[0]*lx0 + t[2]*ly0 + t[4]
-		y0 := t[1]*lx0 + t[3]*ly0 + t[5]
-		x1 := t[0]*lx1 + t[2]*ly0 + t[4]
-		y1 := t[1]*lx1 + t[3]*ly0 + t[5]
-		x2 := t[0]*lx1 + t[2]*ly1 + t[4]
-		y2 := t[1]*lx1 + t[3]*ly1 + t[5]
-		x3 := t[0]*lx0 + t[2]*ly1 + t[4]
-		y3 := t[1]*lx0 + t[3]*ly1 + t[5]
-		minX := min(min(x0, x1), min(x2, x3)) * scale
-		minY := min(min(y0, y1), min(y2, y3)) * scale
-		maxX := max(max(x0, x1), max(x2, x3)) * scale
-		maxY := max(max(y0, y1), max(y2, y3)) * scale
-		blurBoundsPx = image.Rect(
-			int(math.Floor(float64(minX))),
-			int(math.Floor(float64(minY))),
-			int(math.Ceil(float64(maxX))),
-			int(math.Ceil(float64(maxY))),
-		)
+		t := layer.Transform
+		if scene.IsAxisAligned(t) {
+			wx := t[0]*p.Bounds[0] + t[4]
+			wy := t[3]*p.Bounds[1] + t[5]
+			ww := p.Bounds[2] * t[0]
+			wh := p.Bounds[3] * t[3]
+			blurBoundsPx = image.Rect(
+				int(math.Floor(float64(wx*scale))),
+				int(math.Floor(float64(wy*scale))),
+				int(math.Ceil(float64((wx+ww)*scale))),
+				int(math.Ceil(float64((wy+wh)*scale))),
+			)
+		} else {
+			lx0, ly0 := p.Bounds[0], p.Bounds[1]
+			lx1, ly1 := p.Bounds[0]+p.Bounds[2], p.Bounds[1]+p.Bounds[3]
+			x0 := t[0]*lx0 + t[2]*ly0 + t[4]
+			y0 := t[1]*lx0 + t[3]*ly0 + t[5]
+			x1 := t[0]*lx1 + t[2]*ly0 + t[4]
+			y1 := t[1]*lx1 + t[3]*ly0 + t[5]
+			x2 := t[0]*lx1 + t[2]*ly1 + t[4]
+			y2 := t[1]*lx1 + t[3]*ly1 + t[5]
+			x3 := t[0]*lx0 + t[2]*ly1 + t[4]
+			y3 := t[1]*lx0 + t[3]*ly1 + t[5]
+			minX := min(min(x0, x1), min(x2, x3)) * scale
+			minY := min(min(y0, y1), min(y2, y3)) * scale
+			maxX := max(max(x0, x1), max(x2, x3)) * scale
+			maxY := max(max(y0, y1), max(y2, y3)) * scale
+			blurBoundsPx = image.Rect(
+				int(math.Floor(float64(minX))),
+				int(math.Floor(float64(minY))),
+				int(math.Ceil(float64(maxX))),
+				int(math.Ceil(float64(maxY))),
+			)
+		}
 	}
 	blurClip = blurBoundsPx.Intersect(batchClip)
 	if blurClip.Empty() {
@@ -1307,7 +1334,10 @@ func (r *Renderer) encodeBackdropBlur(
 	hasClipMask uint32,
 	frame uint64,
 ) (id, error) {
-	_, _, rScale := gpu.TransformScale(layer.Transform)
+	rScale := float32(1)
+	if !layer.IsTransform3D() {
+		_, _, rScale = gpu.TransformScale(layer.Transform)
+	}
 	radiusPx := p.Extra[0] * rScale * scale
 	if radiusPx < 0 {
 		radiusPx = 0
@@ -1453,6 +1483,9 @@ func (r *Renderer) encodeBackdropBlur(
 	}
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.layers[r.curSlot].buf), 0, 1)
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.clips[r.curSlot].buf), 0, 2)
+	if xBuf := r.slabs.xforms3D[r.curSlot].buf; xBuf != 0 {
+		r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(xBuf), 0, 3)
+	}
 	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(mips[0]), 0)
 	if clipTex != 0 {
 		r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)

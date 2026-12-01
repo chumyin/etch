@@ -22,6 +22,17 @@ struct ParamEntryGPU {
     vec4 scalars;
 };
 
+struct Transform3DGPU {
+    vec4 m0;
+    vec4 m1;
+    vec4 m2;
+    vec4 m3;
+    vec4 inv_h0;
+    vec4 inv_h1;
+    vec4 inv_h2;
+    vec4 meta;
+};
+
 struct ClipNodeGPU {
     float inv0, inv1, inv2, inv3, inv4, inv5; // world -> clip-local inverse affine (24 B)
     float b0, b1, b2, b3;                     // local clip rect x, y, w, h (16 B)
@@ -107,7 +118,9 @@ const uint BORDER_DOUBLE            = 3u;
 const uint LAYER_CLIP_TIER_MASK      = 0x7u;
 const uint LAYER_FLAG_SNAP_TEXT      = 1u << 4;
 const uint LAYER_FLAG_HAS_CLIP_CHAIN = 1u << 5;
+const uint LAYER_FLAG_TRANSFORM_3D   = 1u << 7;
 const uint LAYER_FLAG_SQUIRCLE_CLIP  = 1u << 8;
+const uint LAYER_FLAG_BACKFACE_CULL  = 1u << 9;
 const uint CLIP_NODE_NONE            = 0xFFFFu;
 const uint CLIP_NODE_FLAG_SQUIRCLE   = 1u << 0;
 

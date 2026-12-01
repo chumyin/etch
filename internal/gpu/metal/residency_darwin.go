@@ -38,6 +38,7 @@ func applyResidency(
 			restoreSlabBuf(cs, &slabs.params[i], slabs, i)
 			restoreSlabBuf(cs, &slabs.brushes[i], slabs, i)
 			restoreSlabBuf(cs, &slabs.gradStops[i], slabs, i)
+			restoreSlabBuf(cs, &slabs.xforms3D[i], slabs, i)
 			if store != nil {
 				sb := &store.stageBuf[i]
 				if sb.buf != 0 && sb.volatile {
@@ -109,6 +110,7 @@ func applyResidency(
 			purgeableBytes += markBufVolatile(cs, &slabs.params[i])
 			purgeableBytes += markBufVolatile(cs, &slabs.brushes[i])
 			purgeableBytes += markBufVolatile(cs, &slabs.gradStops[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.xforms3D[i])
 		}
 		if store != nil {
 			for idKey, img := range store.images {
@@ -136,6 +138,7 @@ func applyResidency(
 			purgeableBytes += markBufVolatile(cs, &slabs.params[i])
 			purgeableBytes += markBufVolatile(cs, &slabs.brushes[i])
 			purgeableBytes += markBufVolatile(cs, &slabs.gradStops[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.xforms3D[i])
 		}
 		if store != nil {
 			for k := range store.atlasPages {
@@ -177,6 +180,7 @@ func applyResidency(
 			purgeableBytes += trimOrMarkVolatile(cs, &slabs.params[i], slabs, i)
 			purgeableBytes += trimOrMarkVolatile(cs, &slabs.brushes[i], slabs, i)
 			purgeableBytes += trimOrMarkVolatile(cs, &slabs.gradStops[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(cs, &slabs.xforms3D[i], slabs, i)
 		}
 		if store != nil {
 			for k := range store.atlasPages {
@@ -220,6 +224,7 @@ func trimOrMarkVolatile(cs *callScratch, b *umaBuffer, slabs *umaSlabRing, slot 
 		slabs.slotFullParam[slot] = true
 		slabs.slotFullBrush[slot] = true
 		slabs.slotStopsDirty[slot] = true
+		slabs.slotXforms3DDirty[slot] = true
 		return 0
 	}
 	return markBufVolatile(cs, b)
@@ -250,5 +255,6 @@ func restoreSlabBuf(cs *callScratch, b *umaBuffer, slabs *umaSlabRing, slot int)
 		slabs.slotFullParam[slot] = true
 		slabs.slotFullBrush[slot] = true
 		slabs.slotStopsDirty[slot] = true
+		slabs.slotXforms3DDirty[slot] = true
 	}
 }

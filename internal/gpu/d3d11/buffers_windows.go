@@ -23,8 +23,9 @@ var (
 	layerStrideBytes = uint32(unsafe.Sizeof(scene.LayerGPU{}))    // 64 B
 	clipStrideBytes  = uint32(unsafe.Sizeof(scene.ClipNodeGPU{})) // 64 B
 	paramStrideBytes = uint32(unsafe.Sizeof(scene.ParamEntry{}))      // 32 B
-	brushStrideBytes = uint32(unsafe.Sizeof(scene.BrushGPU{}))        // 64 B
-	stopStrideBytes  = uint32(unsafe.Sizeof(scene.GradientStopGPU{})) // 32 B
+	brushStrideBytes   = uint32(unsafe.Sizeof(scene.BrushGPU{}))        // 64 B
+	stopStrideBytes    = uint32(unsafe.Sizeof(scene.GradientStopGPU{})) // 32 B
+	xform3DStrideBytes = uint32(unsafe.Sizeof(scene.Transform3DGPU{}))  // 128 B
 )
 
 type dirtySpan struct {
@@ -262,18 +263,20 @@ type slabStore struct {
 	params    [slabRingSlots]dynamicStructuredBuf
 	brushes   [slabRingSlots]dynamicStructuredBuf
 	gradStops [slabRingSlots]dynamicStructuredBuf
+	xforms3D  [slabRingSlots]dynamicStructuredBuf
 	primIdx   immutableIndexBuf
 
 	frameCB dynamicConstBuf
 	blurCB  dynamicConstBuf
 
-	slotSynced       [slabRingSlots]bool
-	slotFullPrim     [slabRingSlots]bool
-	slotFullLayer    [slabRingSlots]bool
-	slotClipsDirty   [slabRingSlots]bool
-	slotFullParam    [slabRingSlots]bool
-	slotFullBrush    [slabRingSlots]bool
-	slotStopsDirty   [slabRingSlots]bool
+	slotSynced        [slabRingSlots]bool
+	slotFullPrim      [slabRingSlots]bool
+	slotFullLayer     [slabRingSlots]bool
+	slotClipsDirty    [slabRingSlots]bool
+	slotFullParam     [slabRingSlots]bool
+	slotFullBrush     [slabRingSlots]bool
+	slotStopsDirty    [slabRingSlots]bool
+	slotXforms3DDirty [slabRingSlots]bool
 	primDirtyScratch [slabRingSlots][maxTrackedDirtySpans]dirtySpan
 	primDirty        [slabRingSlots][]dirtySpan
 	layerDirtyBuf    [slabRingSlots][maxTrackedDirtySpans]dirtySpan
@@ -301,6 +304,7 @@ func newSlabStore(dev *Device) (slabStore, error) {
 		s.params[i].stride = paramStrideBytes
 		s.brushes[i].stride = brushStrideBytes
 		s.gradStops[i].stride = stopStrideBytes
+		s.xforms3D[i].stride = xform3DStrideBytes
 		s.primDirty[i] = s.primDirtyScratch[i][:0]
 		s.layerDirty[i] = s.layerDirtyBuf[i][:0]
 		s.paramDirty[i] = s.paramDirtyBuf[i][:0]
@@ -326,6 +330,7 @@ func (s *slabStore) invalidateAll() {
 		s.slotFullParam[i] = true
 		s.slotFullBrush[i] = true
 		s.slotStopsDirty[i] = true
+		s.slotXforms3DDirty[i] = true
 		s.primDirty[i] = s.primDirty[i][:0]
 		s.layerDirty[i] = s.layerDirty[i][:0]
 		s.paramDirty[i] = s.paramDirty[i][:0]
@@ -355,12 +360,16 @@ func (s *slabStore) trimBytes() uint64 {
 		if s.gradStops[i].buf != 0 {
 			freed += uint64(s.gradStops[i].capElems) * uint64(s.gradStops[i].stride)
 		}
+		if s.xforms3D[i].buf != 0 {
+			freed += uint64(s.xforms3D[i].capElems) * uint64(s.xforms3D[i].stride)
+		}
 		s.prims[i].destroy()
 		s.layers[i].destroy()
 		s.clips[i].destroy()
 		s.params[i].destroy()
 		s.brushes[i].destroy()
 		s.gradStops[i].destroy()
+		s.xforms3D[i].destroy()
 	}
 	if s.primIdx.buf != 0 {
 		freed += uint64(s.primIdx.capElems) * 4
@@ -468,6 +477,10 @@ func (s *slabStore) sync(plan *scene.FramePlan, frame uint64) error {
 		if plan.StopsDirty || !s.slotSynced[i] {
 			s.slotStopsDirty[i] = true
 		}
+
+		if plan.Transforms3DDirty || !s.slotSynced[i] {
+			s.slotXforms3DDirty[i] = true
+		}
 	}
 
 	var primPtr unsafe.Pointer
@@ -532,6 +545,21 @@ func (s *slabStore) sync(plan *scene.FramePlan, frame uint64) error {
 	}
 	s.slotStopsDirty[slot] = false
 
+	x3dRealloc, err := s.xforms3D[slot].ensure(s.dev, len(plan.Transforms3D))
+	if err != nil {
+		return err
+	}
+	if x3dRealloc || s.slotXforms3DDirty[slot] {
+		var x3dPtr unsafe.Pointer
+		if len(plan.Transforms3D) > 0 {
+			x3dPtr = unsafe.Pointer(&plan.Transforms3D[0])
+		}
+		if err := s.xforms3D[slot].uploadFull(s.dev, x3dPtr, len(plan.Transforms3D)); err != nil {
+			return err
+		}
+	}
+	s.slotXforms3DDirty[slot] = false
+
 	s.slotSynced[slot] = true
 	return nil
 }
@@ -542,6 +570,7 @@ func (s *slabStore) activeClipsSRV() uintptr     { return s.clips[s.activeSlot].
 func (s *slabStore) activeParamsSRV() uintptr    { return s.params[s.activeSlot].srv }
 func (s *slabStore) activeBrushesSRV() uintptr   { return s.brushes[s.activeSlot].srv }
 func (s *slabStore) activeGradStopsSRV() uintptr { return s.gradStops[s.activeSlot].srv }
+func (s *slabStore) activeXforms3DSRV() uintptr  { return s.xforms3D[s.activeSlot].srv }
 func (s *slabStore) primIdxBuf() uintptr       { return s.primIdx.buf }
 
 func (s *slabStore) destroy() {

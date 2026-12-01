@@ -47,36 +47,38 @@ func isIntAligned1to1(wx, wy, w, h, u0, v0, uw, vh float32, texW, texH int) (dst
 func resolveGlyphPlacement(p *scene.Primitive, pl *preparedLayer, scale float32) (bounds image.Rectangle, wx, wy, gx, gy float32) {
 	gx = p.Bounds[0] * scale
 	gy = p.Bounds[1] * scale
-	t := pl.layer.Transform
-	if p.Flags&scene.PrimFlagSnapText != 0 && pl.layer.SnapText() && scene.IsAxisAligned(t) {
-		rawWX := (t[0]*p.Bounds[0] + t[4]) * scale
-		rawWY := (t[3]*p.Bounds[1] + t[5]) * scale
-		wx = float32(math.Round(float64(rawWX)))
-		wy = float32(math.Round(float64(rawWY)))
-		gwPx := p.Bounds[2] * t[0] * scale
-		ghPx := p.Bounds[3] * t[3] * scale
-		if gwPx > 0 && ghPx > 0 {
-			bounds = image.Rect(
-				int(math.Floor(float64(wx))),
-				int(math.Floor(float64(wy))),
-				int(math.Ceil(float64(wx+gwPx))),
-				int(math.Ceil(float64(wy+ghPx))),
-			)
-			if pl.hasClip {
-				bounds = bounds.Intersect(pl.clipPixRect)
+	if !pl.is3D {
+		t := pl.layer.Transform
+		if p.Flags&scene.PrimFlagSnapText != 0 && pl.layer.SnapText() && scene.IsAxisAligned(t) {
+			rawWX := (t[0]*p.Bounds[0] + t[4]) * scale
+			rawWY := (t[3]*p.Bounds[1] + t[5]) * scale
+			wx = float32(math.Round(float64(rawWX)))
+			wy = float32(math.Round(float64(rawWY)))
+			gwPx := p.Bounds[2] * t[0] * scale
+			ghPx := p.Bounds[3] * t[3] * scale
+			if gwPx > 0 && ghPx > 0 {
+				bounds = image.Rect(
+					int(math.Floor(float64(wx))),
+					int(math.Floor(float64(wy))),
+					int(math.Ceil(float64(wx+gwPx))),
+					int(math.Ceil(float64(wy+ghPx))),
+				)
+				if pl.hasClip {
+					bounds = bounds.Intersect(pl.clipPixRect)
+				}
 			}
+			if t[0] > 0 {
+				gx += (wx - rawWX) / t[0]
+			}
+			if t[3] > 0 {
+				gy += (wy - rawWY) / t[3]
+			}
+			return bounds, wx, wy, gx, gy
 		}
-		if t[0] > 0 {
-			gx += (wx - rawWX) / t[0]
-		}
-		if t[3] > 0 {
-			gy += (wy - rawWY) / t[3]
-		}
-		return bounds, wx, wy, gx, gy
+		wx = (p.Bounds[0] + t[4]) * scale
+		wy = (p.Bounds[1] + t[5]) * scale
 	}
 	bounds = primitivePixelBounds(p, pl, scale, 0)
-	wx = (p.Bounds[0] + t[4]) * scale
-	wy = (p.Bounds[1] + t[5]) * scale
 	return bounds, wx, wy, gx, gy
 }
 
@@ -144,8 +146,17 @@ func (r *Renderer) drawGlyph(p *scene.Primitive, pl *preparedLayer, params []sce
 				if clipCov <= 0 {
 					continue
 				}
-				lx := inv[0]*fpx + lxBase
-				ly := inv[1]*fpx + lyBase
+				var lx, ly float32
+				if pl.is3D {
+					var okU bool
+					lx, ly, okU = pl.unprojectPx(fpx, fpy)
+					if !okU {
+						continue
+					}
+				} else {
+					lx = inv[0]*fpx + lxBase
+					ly = inv[1]*fpx + lyBase
+				}
 				tx := (lx - gx) * invGW
 				ty := (ly - gy) * invGH
 				if tx < 0 || tx >= 1 || ty < 0 || ty >= 1 {
@@ -311,8 +322,17 @@ func (r *Renderer) drawMaskPage(
 				if clipCov <= 0 {
 					continue
 				}
-				lx := inv[0]*fpx + lxBase
-				ly := inv[1]*fpx + lyBase
+				var lx, ly float32
+				if pl.is3D {
+					var okU bool
+					lx, ly, okU = pl.unprojectPx(fpx, fpy)
+					if !okU {
+						continue
+					}
+				} else {
+					lx = inv[0]*fpx + lxBase
+					ly = inv[1]*fpx + lyBase
+				}
 				tx := (lx - mx) * invMW
 				ty := (ly - my) * invMH
 				if tx < 0 || tx >= 1 || ty < 0 || ty >= 1 {
@@ -469,11 +489,21 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 				if clipCov <= 0 {
 					continue
 				}
-				lx := inv[0]*fpx + lxBase
-				ly := inv[1]*fpx + lyBase
+				var lx, ly float32
+				if pl.is3D {
+					var okU bool
+					lx, ly, okU = pl.unprojectPx(fpx, fpy)
+					if !okU {
+						continue
+					}
+				} else {
+					lx = inv[0]*fpx + lxBase
+					ly = inv[1]*fpx + lyBase
+				}
 				var edgeCov float32 = 1
 				if hasRadius {
-					edgeCov = clamp01(0.5 - sdBox(lx-cxLocal, ly-cyLocal, hx, hy, radii, isSquircle))
+					dist, aa := pl.sdfBoxAA(lx, ly, fpx, fpy, cxLocal, cyLocal, hx, hy, radii, isSquircle)
+					edgeCov = clamp01(0.5 - dist/aa)
 				} else if lx < ix || lx >= ix+iw || ly < iy || ly >= iy+ih {
 					edgeCov = 0
 				}

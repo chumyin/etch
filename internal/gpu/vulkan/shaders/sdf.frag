@@ -256,30 +256,34 @@ void main() {
     PrimitiveGPU p = prims[v_prim_id];
     LayerGPU layer = layers[prim_layer_id(p)];
     float scale = u.scale;
-
-    float clip_cov = eval_layer_clip(layer, scale, v_world_px, u.clip_count, u.flags) * layer.opacity;
-    if (clip_cov <= 0.0) {
-        discard;
-    }
+    bool is_3d = (layer_flags(layer) & LAYER_FLAG_TRANSFORM_3D) != 0u;
+    vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
 
     uint pflags = prim_flags(p);
     bool is_squircle = (pflags & PRIM_FLAG_SQUIRCLE) != 0u;
     float box_hx = p.bounds.z * 0.5 * scale;
     float box_hy = p.bounds.w * 0.5 * scale;
     vec2 center = vec2(p.bounds.x * scale + box_hx, p.bounds.y * scale + box_hy);
+    vec4 radii = p.uv_or_radii * scale;
+    float dist = sd_box(v_local_px - center, vec2(box_hx, box_hy), radii, is_squircle);
+    float aa = is_3d ? max(length(vec2(dFdx(dist), dFdy(dist))), 1e-4) : 1.0;
+
+    float clip_cov = eval_layer_clip(layer, scale, frag_px, u.clip_count, u.flags) * layer.opacity;
+    if (clip_cov <= 0.0) {
+        discard;
+    }
 
     if (prim_kind(p) == PRIM_KIND_SHADOW) {
         float blur_px = max(p.extra.x * scale, 0.0);
         float spread_px = p.extra.y * scale;
         float cov;
         if ((pflags & PRIM_FLAG_INSET_SHADOW) != 0u) {
-            vec4 box_radii = p.uv_or_radii * scale;
-            float cov_out = clamp(0.5 - sd_box(v_local_px - center, vec2(box_hx, box_hy), box_radii, is_squircle), 0.0, 1.0);
+            float cov_out = clamp(0.5 - dist / aa, 0.0, 1.0);
             if (cov_out <= 0.0) {
                 discard;
             }
             vec2 in_half = max(vec2(box_hx, box_hy) - spread_px, 0.0);
-            vec4 in_radii = max(box_radii - spread_px, 0.0);
+            vec4 in_radii = max(radii - spread_px, 0.0);
             vec2 offset_px = vec2(p.extra.z, p.extra.w) * scale;
             float d_in = (in_half.x > 0.0 && in_half.y > 0.0)
                 ? sd_box(v_local_px - (center + offset_px), in_half, in_radii, is_squircle)
@@ -288,8 +292,8 @@ void main() {
         } else {
             float hx = max(box_hx + spread_px, 0.0);
             float hy = max(box_hy + spread_px, 0.0);
-            vec4 radii = max(p.uv_or_radii * scale + spread_px, 0.0);
-            float d = sd_box(v_local_px - center, vec2(hx, hy), radii, is_squircle);
+            vec4 s_radii = max(radii + spread_px, 0.0);
+            float d = sd_box(v_local_px - center, vec2(hx, hy), s_radii, is_squircle);
             cov = eval_shadow_cov(d, blur_px);
         }
         if (cov <= 0.0) {
@@ -309,14 +313,11 @@ void main() {
         return;
     }
 
-    vec4 radii = p.uv_or_radii * scale;
-    float dist = sd_box(v_local_px - center, vec2(box_hx, box_hy), radii, is_squircle);
-    float cov_out = clamp(0.5 - dist, 0.0, 1.0);
+    float cov_out = clamp(0.5 - dist / aa, 0.0, 1.0);
     if (cov_out <= 0.0) {
         discard;
     }
 
-    vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
     vec2 local_dip = v_local_px / max(scale, 1e-6);
     bool is_grad = (pflags & PRIM_FLAG_GRADIENT) != 0u;
     vec4 fill = is_grad ? apply_ign_dither(eval_brush_id(prim_aux_id(p), local_dip), frag_px) : resolve_color(p);
@@ -356,18 +357,18 @@ void main() {
             if (in_half.x > 0.0 && in_half.y > 0.0) {
                 vec2 in_center = center + vec2((bl - br) * 0.5, (bt - bb) * 0.5);
                 vec4 in_radii = max(radii - vec4(min(bt, bl), min(bt, br), min(bb, br), min(bb, bl)), 0.0);
-                cov_in = clamp(0.5 - sd_box(v_local_px - in_center, in_half, in_radii, is_squircle), 0.0, 1.0);
+                cov_in = clamp(0.5 - sd_box(v_local_px - in_center, in_half, in_radii, is_squircle) / aa, 0.0, 1.0);
             }
             w_border = max(cov_out - cov_in, 0.0);
             fill_cov = cov_in;
         } else {
-            cov_in = clamp(0.5 - (dist + border_w), 0.0, 1.0);
+            cov_in = clamp(0.5 - (dist + border_w) / aa, 0.0, 1.0);
             w_border = max(cov_out - cov_in, 0.0);
             uint substyle = prim_atlas_kind(p);
             if (substyle == BORDER_DOUBLE) {
                 float bw3 = border_w * (1.0 / 3.0);
-                float cov_out1 = clamp(0.5 - (dist + bw3), 0.0, 1.0);
-                float cov_in2 = clamp(0.5 - (dist + 2.0 * bw3), 0.0, 1.0);
+                float cov_out1 = clamp(0.5 - (dist + bw3) / aa, 0.0, 1.0);
+                float cov_in2 = clamp(0.5 - (dist + 2.0 * bw3) / aa, 0.0, 1.0);
                 w_border = max(cov_out - cov_out1, 0.0) + max(cov_in2 - cov_in, 0.0);
                 fill_cov = clamp(cov_out - w_border, 0.0, 1.0);
             } else if (substyle == BORDER_DASHED || substyle == BORDER_DOTTED) {
@@ -378,11 +379,11 @@ void main() {
                 float dx = u_arc - cell_c;
                 if (substyle == BORDER_DASHED) {
                     float dash_w = (p.extra.z > 0.0) ? min(p.extra.z * scale, period) : (period * 0.55);
-                    w_border *= clamp(0.5 - (abs(dx) - dash_w * 0.5), 0.0, 1.0);
+                    w_border *= clamp(0.5 - (abs(dx) - dash_w * 0.5) / aa, 0.0, 1.0);
                 } else {
                     float r_dot = border_w * 0.5;
                     float dy = dist + r_dot;
-                    float dot_cov = clamp(0.5 - (length(vec2(dx, dy)) - r_dot), 0.0, 1.0);
+                    float dot_cov = clamp(0.5 - (length(vec2(dx, dy)) - r_dot) / aa, 0.0, 1.0);
                     w_border = min(cov_out, dot_cov);
                 }
                 fill_cov = clamp(cov_out - w_border, 0.0, 1.0);

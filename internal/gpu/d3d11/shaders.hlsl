@@ -47,6 +47,17 @@ struct ParamEntryGPU {
     float4 scalars;
 };
 
+struct Transform3DGPU {
+    float4 m0;
+    float4 m1;
+    float4 m2;
+    float4 m3;
+    float4 inv_h0;
+    float4 inv_h1;
+    float4 inv_h2;
+    float4 meta;
+};
+
 cbuffer FrameCB : register(b0) {
     float viewport_w;
     float viewport_h;
@@ -88,6 +99,7 @@ StructuredBuffer<BrushGPU>        brushes       : register(t4);
 Texture2D                         tex0          : register(t5);
 Texture2D                         tex_clip_mask : register(t6);
 StructuredBuffer<GradientStopGPU> grad_stops    : register(t7);
+StructuredBuffer<Transform3DGPU>  xforms3d      : register(t8);
 Texture2D                         tex_dst_or_sharp : register(t9);
 Texture2D                         tex_pass_mask    : register(t10);
 SamplerState                    samp0      : register(s0);
@@ -125,7 +137,9 @@ static const uint LAYER_FLAG_VISIBLE       = 1u << 3;
 static const uint LAYER_FLAG_SNAP_TEXT     = 1u << 4;
 static const uint LAYER_FLAG_HAS_CLIP_CHAIN = 1u << 5;
 static const uint LAYER_FLAG_ISOLATE       = 1u << 6;
+static const uint LAYER_FLAG_TRANSFORM_3D  = 1u << 7;
 static const uint LAYER_FLAG_SQUIRCLE_CLIP = 1u << 8;
+static const uint LAYER_FLAG_BACKFACE_CULL = 1u << 9;
 static const uint CLIP_NODE_FLAG_SQUIRCLE  = 1u << 0;
 
 static const uint CLIP_NONE                = 0u;
@@ -573,6 +587,47 @@ QuadOut emit_quad(uint vid, uint prim_idx, float expand_px) {
     LayerGPU layer = layers[prim_layer_id(p)];
 
     float s = (scale > 0.0) ? scale : 1.0;
+    uint lflags = layer_flags(layer);
+    if ((lflags & LAYER_FLAG_TRANSFORM_3D) != 0u && xform3d_count > 0u) {
+        uint xidx = uint(layer.t0);
+        if (xidx < xform3d_count) {
+            Transform3DGPU xf = xforms3d[xidx];
+            if ((lflags & LAYER_FLAG_BACKFACE_CULL) != 0u && xf.meta.x <= 0.0) {
+                QuadOut culled;
+                culled.position = float4(0.0, 0.0, -2.0, 1.0);
+                culled.local_px = float2(0.0, 0.0);
+                culled.world_px = float2(0.0, 0.0);
+                culled.norm_uv = float2(-1.0, -1.0);
+                culled.prim_id = prim_idx;
+                return culled;
+            }
+            float expand_3d = max(expand_px, 2.0) / s;
+            float x0 = p.bounds.x - expand_3d;
+            float y0 = p.bounds.y - expand_3d;
+            float x1 = p.bounds.x + p.bounds.z + expand_3d;
+            float y1 = p.bounds.y + p.bounds.w + expand_3d;
+            float2 c = kQuadCorners[vid & 3u];
+            float lx = lerp(x0, x1, c.x);
+            float ly = lerp(y0, y1, c.y);
+            float4 clip_dip = xf.m0 * lx + xf.m1 * ly + xf.m3;
+            float target_x_w = clip_dip.x * s - pass_origin_x * clip_dip.w;
+            float target_y_w = clip_dip.y * s - pass_origin_y * clip_dip.w;
+            float clip_x = (target_x_w / viewport_w) * 2.0 - clip_dip.w;
+            float clip_y = clip_dip.w - (target_y_w / viewport_h) * 2.0;
+            float clip_z = 0.5 * (clip_dip.w - 1e-3);
+            QuadOut output3d;
+            output3d.position = float4(clip_x, clip_y, clip_z, clip_dip.w);
+            output3d.local_px = float2(lx * s, ly * s);
+            output3d.world_px = float2(0.0, 0.0);
+            output3d.norm_uv = float2(
+                (lx - p.bounds.x) / max(p.bounds.z, 1e-6),
+                (ly - p.bounds.y) / max(p.bounds.w, 1e-6)
+            );
+            output3d.prim_id = prim_idx;
+            return output3d;
+        }
+    }
+
     float expand_dip = expand_px / s;
 
     float2 snap_delta_px = float2(0.0, 0.0);
@@ -676,8 +731,20 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
     PrimitiveGPU p = prims[input.prim_id];
     LayerGPU layer = layers[prim_layer_id(p)];
     float s = (scale > 0.0) ? scale : 1.0;
+    float2 wpx = input.position.xy + float2(pass_origin_x, pass_origin_y);
+    bool is_3d = (layer_flags(layer) & LAYER_FLAG_TRANSFORM_3D) != 0u;
 
-    float clip_cov = eval_layer_clip(layer, s, input.world_px) * layer.opacity;
+    uint pflags = prim_flags(p);
+    bool is_squircle = (pflags & PRIM_FLAG_SQUIRCLE) != 0u;
+    float spread_px = p.extra.y * s;
+    float half_w = p.bounds.z * 0.5 * s;
+    float half_h = p.bounds.w * 0.5 * s;
+    float2 center = float2(p.bounds.x * s + half_w, p.bounds.y * s + half_h);
+    float4 radii = p.uv_or_radii * s;
+    float d = sd_box(input.local_px - center, float2(half_w, half_h), radii, is_squircle);
+    float aa = is_3d ? max(length(float2(ddx(d), ddy(d))), 1e-4) : 1.0;
+
+    float clip_cov = eval_layer_clip(layer, s, wpx) * layer.opacity;
     if (clip_cov <= 0.0) {
         discard;
     }
@@ -692,24 +759,16 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
         return resolve_color(p) * (cov * clip_cov);
     }
 
-    uint pflags = prim_flags(p);
-    bool is_squircle = (pflags & PRIM_FLAG_SQUIRCLE) != 0u;
-    float spread_px = p.extra.y * s;
-    float half_w = p.bounds.z * 0.5 * s;
-    float half_h = p.bounds.w * 0.5 * s;
-    float2 center = float2(p.bounds.x * s + half_w, p.bounds.y * s + half_h);
-
     if (is_shadow) {
         float blur_px = max(p.extra.x * s, 0.0);
         float cov;
         if ((pflags & PRIM_FLAG_INSET_SHADOW) != 0u) {
-            float4 box_radii = p.uv_or_radii * s;
-            float cov_out = clamp(0.5 - sd_box(input.local_px - center, float2(half_w, half_h), box_radii, is_squircle), 0.0, 1.0);
+            float cov_out = clamp(0.5 - d / aa, 0.0, 1.0);
             if (cov_out <= 0.0) {
                 discard;
             }
             float2 in_half = max(float2(half_w, half_h) - spread_px, 0.0);
-            float4 in_radii = max(box_radii - spread_px, 0.0);
+            float4 in_radii = max(radii - spread_px, 0.0);
             float2 offset_px = float2(p.extra.z, p.extra.w) * s;
             float d_in = (in_half.x > 0.0 && in_half.y > 0.0)
                 ? sd_box(input.local_px - (center + offset_px), in_half, in_radii, is_squircle)
@@ -718,9 +777,9 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
         } else {
             float hx = max(half_w + spread_px, 0.0);
             float hy = max(half_h + spread_px, 0.0);
-            float4 radii = max(p.uv_or_radii * s + spread_px, 0.0);
-            float d = sd_box(input.local_px - center, float2(hx, hy), radii, is_squircle);
-            cov = eval_shadow_cov(d, blur_px);
+            float4 s_radii = max(radii + spread_px, 0.0);
+            float d_sh = sd_box(input.local_px - center, float2(hx, hy), s_radii, is_squircle);
+            cov = eval_shadow_cov(d_sh, blur_px);
         }
         if (cov <= 0.0) {
             discard;
@@ -728,9 +787,7 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
         return resolve_color(p) * (cov * clip_cov);
     }
 
-    float4 radii = p.uv_or_radii * s;
-    float d = sd_box(input.local_px - center, float2(half_w, half_h), radii, is_squircle);
-    float cov_out = clamp(0.5 - d, 0.0, 1.0);
+    float cov_out = clamp(0.5 - d / aa, 0.0, 1.0);
     if (cov_out <= 0.0) {
         discard;
     }
@@ -742,7 +799,7 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
         uint bid = prim_aux_id(p);
         if (bid > 0u && bid < brush_count) {
             fill = eval_brush(brushes[bid], local_dip);
-            fill.rgb = apply_ign_dither(fill.rgb, fill.a, input.world_px);
+            fill.rgb = apply_ign_dither(fill.rgb, fill.a, wpx);
         } else {
             fill = resolve_color(p);
         }
@@ -777,7 +834,7 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
         float4 border;
         if ((pflags & PRIM_FLAG_BORDER_GRADIENT) != 0u && prim_extra_param_id(p) > 0u && prim_extra_param_id(p) < brush_count) {
             border = eval_brush(brushes[prim_extra_param_id(p)], local_dip);
-            border.rgb = apply_ign_dither(border.rgb, border.a, input.world_px);
+            border.rgb = apply_ign_dither(border.rgb, border.a, wpx);
         } else {
             border = resolve_extra_color(p);
         }
@@ -789,18 +846,18 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
             if (in_half.x > 0.0 && in_half.y > 0.0) {
                 float2 in_center = center + float2((bl - br) * 0.5, (bt - bb) * 0.5);
                 float4 in_radii = max(radii - float4(min(bt, bl), min(bt, br), min(bb, br), min(bb, bl)), 0.0);
-                cov_in = clamp(0.5 - sd_box(input.local_px - in_center, in_half, in_radii, is_squircle), 0.0, 1.0);
+                cov_in = clamp(0.5 - sd_box(input.local_px - in_center, in_half, in_radii, is_squircle) / aa, 0.0, 1.0);
             }
             w_border = max(cov_out - cov_in, 0.0);
             fill_cov = cov_in;
         } else {
-            cov_in = clamp(0.5 - (d + border_w), 0.0, 1.0);
+            cov_in = clamp(0.5 - (d + border_w) / aa, 0.0, 1.0);
             w_border = max(cov_out - cov_in, 0.0);
             uint substyle = prim_atlas_kind(p);
             if (substyle == BORDER_DOUBLE) {
                 float bw3 = border_w * (1.0 / 3.0);
-                float cov_out1 = clamp(0.5 - (d + bw3), 0.0, 1.0);
-                float cov_in2 = clamp(0.5 - (d + 2.0 * bw3), 0.0, 1.0);
+                float cov_out1 = clamp(0.5 - (d + bw3) / aa, 0.0, 1.0);
+                float cov_in2 = clamp(0.5 - (d + 2.0 * bw3) / aa, 0.0, 1.0);
                 w_border = max(cov_out - cov_out1, 0.0) + max(cov_in2 - cov_in, 0.0);
                 fill_cov = clamp(cov_out - w_border, 0.0, 1.0);
             } else if (substyle == BORDER_DASHED || substyle == BORDER_DOTTED) {
@@ -811,11 +868,11 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
                 float dx = u_arc - cell_c;
                 if (substyle == BORDER_DASHED) {
                     float dash_w = (p.extra.z > 0.0) ? min(p.extra.z * s, period) : (period * 0.55);
-                    w_border *= clamp(0.5 - (abs(dx) - dash_w * 0.5), 0.0, 1.0);
+                    w_border *= clamp(0.5 - (abs(dx) - dash_w * 0.5) / aa, 0.0, 1.0);
                 } else {
                     float r_dot = border_w * 0.5;
                     float dy = d + r_dot;
-                    float dot_cov = clamp(0.5 - (length(float2(dx, dy)) - r_dot), 0.0, 1.0);
+                    float dot_cov = clamp(0.5 - (length(float2(dx, dy)) - r_dot) / aa, 0.0, 1.0);
                     w_border = min(cov_out, dot_cov);
                 }
                 fill_cov = clamp(cov_out - w_border, 0.0, 1.0);
@@ -852,7 +909,8 @@ float4 ps_glyph_mask(QuadOut input) : SV_Target {
     LayerGPU layer = layers[prim_layer_id(p)];
     float s = (scale > 0.0) ? scale : 1.0;
 
-    float clip_cov = eval_layer_clip(layer, s, input.world_px) * layer.opacity;
+    float2 wpx = input.position.xy + float2(pass_origin_x, pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, s, wpx) * layer.opacity;
     if (clip_cov <= 0.0) {
         discard;
     }
@@ -875,7 +933,8 @@ float4 ps_glyph_color(QuadOut input) : SV_Target {
     LayerGPU layer = layers[prim_layer_id(p)];
     float s = (scale > 0.0) ? scale : 1.0;
 
-    float clip_cov = eval_layer_clip(layer, s, input.world_px) * layer.opacity;
+    float2 wpx = input.position.xy + float2(pass_origin_x, pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, s, wpx) * layer.opacity;
     if (clip_cov <= 0.0) {
         discard;
     }
@@ -904,7 +963,8 @@ PSOutSubpixel ps_glyph_subpixel(QuadOut input) {
     LayerGPU layer = layers[prim_layer_id(p)];
     float s = (scale > 0.0) ? scale : 1.0;
 
-    float clip_cov = eval_layer_clip(layer, s, input.world_px) * layer.opacity;
+    float2 wpx = input.position.xy + float2(pass_origin_x, pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, s, wpx) * layer.opacity;
     if (clip_cov <= 0.0) {
         discard;
     }
@@ -930,11 +990,7 @@ float4 ps_image(QuadOut input) : SV_Target {
     PrimitiveGPU p = prims[input.prim_id];
     LayerGPU layer = layers[prim_layer_id(p)];
     float s = (scale > 0.0) ? scale : 1.0;
-
-    float clip_cov = eval_layer_clip(layer, s, input.world_px) * layer.opacity;
-    if (clip_cov <= 0.0) {
-        discard;
-    }
+    bool is_3d = (layer_flags(layer) & LAYER_FLAG_TRANSFORM_3D) != 0u;
 
     float iw = p.bounds.z * s;
     float ih = p.bounds.w * s;
@@ -943,10 +999,19 @@ float4 ps_image(QuadOut input) : SV_Target {
     float2 center = float2(p.bounds.x * s + hx, p.bounds.y * s + hy);
     float4 radii = max(p.extra * s, 0.0);
     float max_rad = max(max(radii.x, radii.y), max(radii.z, radii.w));
+    bool has_radii = max_rad > 0.0;
+    float img_d = has_radii ? sd_box(input.local_px - center, float2(hx, hy), radii, (prim_flags(p) & PRIM_FLAG_SQUIRCLE) != 0u) : 0.0;
+    float edge_aa = (is_3d && has_radii) ? max(length(float2(ddx(img_d), ddy(img_d))), 1e-4) : 1.0;
+
+    float2 wpx = input.position.xy + float2(pass_origin_x, pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, s, wpx) * layer.opacity;
+    if (clip_cov <= 0.0) {
+        discard;
+    }
 
     float edge_cov = 1.0;
-    if (max_rad > 0.0) {
-        edge_cov = clamp(0.5 - sd_box(input.local_px - center, float2(hx, hy), radii, (prim_flags(p) & PRIM_FLAG_SQUIRCLE) != 0u), 0.0, 1.0);
+    if (has_radii) {
+        edge_cov = clamp(0.5 - img_d / edge_aa, 0.0, 1.0);
     } else if (input.norm_uv.x < 0.0 || input.norm_uv.x >= 1.0 || input.norm_uv.y < 0.0 || input.norm_uv.y >= 1.0) {
         edge_cov = 0.0;
     }
@@ -991,7 +1056,8 @@ float4 ps_clip_mask(QuadOut input) : SV_Target {
     LayerGPU layer = layers[prim_layer_id(p)];
     float s = (scale > 0.0) ? scale : 1.0;
 
-    float clip_cov = eval_layer_clip(layer, s, input.world_px) * layer.opacity;
+    float2 wpx = input.position.xy + float2(pass_origin_x, pass_origin_y);
+    float clip_cov = eval_layer_clip(layer, s, wpx) * layer.opacity;
     if (clip_cov <= 0.0) {
         discard;
     }
@@ -1199,26 +1265,50 @@ float4 eval_blend_mode(float4 src, float4 dst, uint mode) {
 PSOutSubpixel ps_backdrop_composite(FullscreenOut input) {
     float2 px = input.position.xy + float2(pass_origin_x, pass_origin_y);
     LayerGPU layer = layers[blur_layer_id];
-    float clip_cov = eval_layer_clip(layer, blur_scale, px);
-    if (clip_cov <= 0.0) {
-        discard;
-    }
+    uint lflags = layer_flags(layer);
+    bool is_3d = (lflags & LAYER_FLAG_TRANSFORM_3D) != 0u && xform3d_count > 0u;
     float2 local_px = px;
-    float det = layer.t0 * layer.t3 - layer.t1 * layer.t2;
-    if (abs(det) > 1e-12) {
-        float s = max(blur_scale, 1e-6);
-        float2 world_dip = px / s;
-        float dx = world_dip.x - layer.t4;
-        float dy = world_dip.y - layer.t5;
-        float inv_det = 1.0 / det;
-        local_px = float2(
-            ( layer.t3 * dx - layer.t2 * dy) * inv_det,
-            (-layer.t1 * dx + layer.t0 * dy) * inv_det
-        ) * s;
+    bool ok_3d = true;
+    float s = max(blur_scale, 1e-6);
+    if (is_3d) {
+        uint xidx = uint(layer.t0);
+        if (xidx < xform3d_count) {
+            Transform3DGPU xf = xforms3d[xidx];
+            float2 wdip = px / s;
+            float hx = xf.inv_h0.x * wdip.x + xf.inv_h0.y * wdip.y + xf.inv_h0.z;
+            float hy = xf.inv_h1.x * wdip.x + xf.inv_h1.y * wdip.y + xf.inv_h1.z;
+            float hw = xf.inv_h2.x * wdip.x + xf.inv_h2.y * wdip.y + xf.inv_h2.z;
+            if (xf.meta.y == 0.0 || hw <= 1e-9 || ((lflags & LAYER_FLAG_BACKFACE_CULL) != 0u && xf.meta.x <= 0.0)) {
+                ok_3d = false;
+            } else {
+                local_px = float2(hx / hw, hy / hw) * s;
+            }
+        } else {
+            ok_3d = false;
+        }
+    } else {
+        float det = layer.t0 * layer.t3 - layer.t1 * layer.t2;
+        if (abs(det) > 1e-12) {
+            float2 world_dip = px / s;
+            float dx = world_dip.x - layer.t4;
+            float dy = world_dip.y - layer.t5;
+            float inv_det = 1.0 / det;
+            local_px = float2(
+                ( layer.t3 * dx - layer.t2 * dy) * inv_det,
+                (-layer.t1 * dx + layer.t0 * dy) * inv_det
+            ) * s;
+        }
     }
     float2 half_size = blur_bounds_px.zw * 0.5;
     float2 center = blur_bounds_px.xy + half_size;
-    float cov = clamp(0.5 - sd_box(local_px - center, half_size, blur_radii_px, (blur_flags & 1u) != 0u), 0.0, 1.0) * blur_opacity * clip_cov;
+    float d_blur = sd_box(local_px - center, half_size, blur_radii_px, (blur_flags & 1u) != 0u);
+    float blur_aa = is_3d ? max(length(float2(ddx(d_blur), ddy(d_blur))), 1e-4) : 1.0;
+
+    float clip_cov = eval_layer_clip(layer, blur_scale, px);
+    if (!ok_3d || clip_cov <= 0.0) {
+        discard;
+    }
+    float cov = clamp(0.5 - d_blur / blur_aa, 0.0, 1.0) * blur_opacity * clip_cov;
     if (cov <= 0.0) {
         discard;
     }
@@ -1289,7 +1379,8 @@ float4 ps_stencil_write(QuadOut input) : SV_Target {
     PrimitiveGPU p = prims[input.prim_id];
     LayerGPU layer = layers[prim_layer_id(p)];
     float s = (scale > 0.0) ? scale : 1.0;
-    if (eval_layer_clip(layer, s, input.world_px) <= 0.0) {
+    float2 wpx = input.position.xy + float2(pass_origin_x, pass_origin_y);
+    if (eval_layer_clip(layer, s, wpx) <= 0.0) {
         discard;
     }
     return float4(0.0, 0.0, 0.0, 0.0);

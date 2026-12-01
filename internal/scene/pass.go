@@ -443,6 +443,10 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 					}
 					layer := s.resolvedLayers[sl.layer]
 					clip := layer.ClipTier()
+					var bflags uint8
+					if layer.IsTransform3D() {
+						bflags |= BatchFlag3D
+					}
 					if sl.hasGradient() {
 						s.planFlags |= PlanHasGradients
 					}
@@ -466,14 +470,14 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 					for i := runStart + 1; i < end; i++ {
 						sh, ak, ap := normalizeBatchKey(prims[i])
 						if sh == ShaderBackdropBlur || runShader == ShaderBackdropBlur || sh != runShader || ak != runKind || ap != runPage {
-							s.appendBatchBounded(minBatchIdx, sl.layer, clip, runStart, i-runStart, runShader, runKind, runPage)
+							s.appendBatchBounded(minBatchIdx, sl.layer, clip, bflags, runStart, i-runStart, runShader, runKind, runPage)
 							runStart = i
 							runShader = sh
 							runKind = ak
 							runPage = ap
 						}
 					}
-					s.appendBatchBounded(minBatchIdx, sl.layer, clip, runStart, end-runStart, runShader, runKind, runPage)
+					s.appendBatchBounded(minBatchIdx, sl.layer, clip, bflags, runStart, end-runStart, runShader, runKind, runPage)
 					ci++
 				}
 				batchCount := uint32(len(s.batches)) - batchStart

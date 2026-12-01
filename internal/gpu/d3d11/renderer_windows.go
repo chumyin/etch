@@ -1050,6 +1050,9 @@ func (r *Renderer) bindFrameState() {
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 0, 5, uintptr(unsafe.Pointer(&r.psSRVs[0])))
 	r.srvScratch = r.slabs.activeGradStopsSRV()
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 7, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+	r.srvScratch = r.slabs.activeXforms3DSRV()
+	comCall3(ctx, vtblID3D11DeviceContextVSSetShaderResources, 8, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
+	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 8, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 
 	r.samplers = [2]uintptr{r.dev.samplerLinear, r.dev.samplerPoint}
 	comCall3(ctx, vtblID3D11DeviceContextPSSetSamplers, 0, 2, uintptr(unsafe.Pointer(&r.samplers[0])))
@@ -1125,6 +1128,7 @@ func (r *Renderer) encodeBackdropBlurOn(
 	p scene.Primitive,
 	layer scene.LayerGPU,
 	params []scene.ParamEntry,
+	xforms3D []scene.Transform3DGPU,
 	scale float32,
 	batchClip image.Rectangle,
 	tv *d3dTargetView,
@@ -1144,46 +1148,70 @@ func (r *Renderer) encodeBackdropBlurOn(
 		return false, nil
 	}
 
-	t := layer.Transform
 	var blurBox image.Rectangle
-	if scene.IsAxisAligned(t) {
-		wx0 := (t[0]*p.Bounds[0] + t[4]) * scale
-		wy0 := (t[3]*p.Bounds[1] + t[5]) * scale
-		wx1 := (t[0]*(p.Bounds[0]+p.Bounds[2]) + t[4]) * scale
-		wy1 := (t[3]*(p.Bounds[1]+p.Bounds[3]) + t[5]) * scale
-		if wx1 < wx0 {
-			wx0, wx1 = wx1, wx0
+	rScale := float32(1)
+	if layer.IsTransform3D() {
+		idx := int(layer.Transform[0])
+		if idx < 0 || idx >= len(xforms3D) {
+			return false, nil
 		}
-		if wy1 < wy0 {
-			wy0, wy1 = wy1, wy0
+		wb, ok := scene.ProjectRect(xforms3D[idx].M, platform.RectF{
+			X: float64(p.Bounds[0]),
+			Y: float64(p.Bounds[1]),
+			W: float64(p.Bounds[2]),
+			H: float64(p.Bounds[3]),
+		})
+		if !ok {
+			return false, nil
 		}
 		blurBox = image.Rect(
-			int(math.Floor(float64(wx0))),
-			int(math.Floor(float64(wy0))),
-			int(math.Ceil(float64(wx1))),
-			int(math.Ceil(float64(wy1))),
+			int(math.Floor(wb.X*float64(scale))),
+			int(math.Floor(wb.Y*float64(scale))),
+			int(math.Ceil((wb.X+wb.W)*float64(scale))),
+			int(math.Ceil((wb.Y+wb.H)*float64(scale))),
 		)
 	} else {
-		lx0, ly0 := p.Bounds[0], p.Bounds[1]
-		lx1, ly1 := p.Bounds[0]+p.Bounds[2], p.Bounds[1]+p.Bounds[3]
-		x0 := t[0]*lx0 + t[2]*ly0 + t[4]
-		y0 := t[1]*lx0 + t[3]*ly0 + t[5]
-		x1 := t[0]*lx1 + t[2]*ly0 + t[4]
-		y1 := t[1]*lx1 + t[3]*ly0 + t[5]
-		x2 := t[0]*lx1 + t[2]*ly1 + t[4]
-		y2 := t[1]*lx1 + t[3]*ly1 + t[5]
-		x3 := t[0]*lx0 + t[2]*ly1 + t[4]
-		y3 := t[1]*lx0 + t[3]*ly1 + t[5]
-		minX := min(min(x0, x1), min(x2, x3)) * scale
-		minY := min(min(y0, y1), min(y2, y3)) * scale
-		maxX := max(max(x0, x1), max(x2, x3)) * scale
-		maxY := max(max(y0, y1), max(y2, y3)) * scale
-		blurBox = image.Rect(
-			int(math.Floor(float64(minX))),
-			int(math.Floor(float64(minY))),
-			int(math.Ceil(float64(maxX))),
-			int(math.Ceil(float64(maxY))),
-		)
+		t := layer.Transform
+		_, _, rScale = gpu.TransformScale(t)
+		if scene.IsAxisAligned(t) {
+			wx0 := (t[0]*p.Bounds[0] + t[4]) * scale
+			wy0 := (t[3]*p.Bounds[1] + t[5]) * scale
+			wx1 := (t[0]*(p.Bounds[0]+p.Bounds[2]) + t[4]) * scale
+			wy1 := (t[3]*(p.Bounds[1]+p.Bounds[3]) + t[5]) * scale
+			if wx1 < wx0 {
+				wx0, wx1 = wx1, wx0
+			}
+			if wy1 < wy0 {
+				wy0, wy1 = wy1, wy0
+			}
+			blurBox = image.Rect(
+				int(math.Floor(float64(wx0))),
+				int(math.Floor(float64(wy0))),
+				int(math.Ceil(float64(wx1))),
+				int(math.Ceil(float64(wy1))),
+			)
+		} else {
+			lx0, ly0 := p.Bounds[0], p.Bounds[1]
+			lx1, ly1 := p.Bounds[0]+p.Bounds[2], p.Bounds[1]+p.Bounds[3]
+			x0 := t[0]*lx0 + t[2]*ly0 + t[4]
+			y0 := t[1]*lx0 + t[3]*ly0 + t[5]
+			x1 := t[0]*lx1 + t[2]*ly0 + t[4]
+			y1 := t[1]*lx1 + t[3]*ly0 + t[5]
+			x2 := t[0]*lx1 + t[2]*ly1 + t[4]
+			y2 := t[1]*lx1 + t[3]*ly1 + t[5]
+			x3 := t[0]*lx0 + t[2]*ly1 + t[4]
+			y3 := t[1]*lx0 + t[3]*ly1 + t[5]
+			minX := min(min(x0, x1), min(x2, x3)) * scale
+			minY := min(min(y0, y1), min(y2, y3)) * scale
+			maxX := max(max(x0, x1), max(x2, x3)) * scale
+			maxY := max(max(y0, y1), max(y2, y3)) * scale
+			blurBox = image.Rect(
+				int(math.Floor(float64(minX))),
+				int(math.Floor(float64(minY))),
+				int(math.Ceil(float64(maxX))),
+				int(math.Ceil(float64(maxY))),
+			)
+		}
 	}
 	blurBoxLocal := blurBox.Sub(image.Pt(tv.originX, tv.originY))
 	compROI = compROI.Intersect(blurBoxLocal)
@@ -1191,7 +1219,6 @@ func (r *Renderer) encodeBackdropBlurOn(
 		return false, nil
 	}
 
-	_, _, rScale := gpu.TransformScale(t)
 	radiusPx := max(p.Extra[0]*rScale*scale, 0)
 	levels := 1
 	if radiusPx > 3 {

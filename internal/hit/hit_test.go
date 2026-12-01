@@ -946,3 +946,70 @@ func TestRouterPolicyDelegationFlagPreserveFocusAndDragSlop(t *testing.T) {
 		t.Fatal("expected DragExceeded at dx=3 with DragSlop=2")
 	}
 }
+
+func TestHitIndex3DPerspectiveAndBackfaceCull(t *testing.T) {
+	sc := scene.NewScene(nil)
+	cardLayer, ok := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Flags:     scene.LayerVisible | scene.LayerBackfaceCull,
+		Opacity:   1,
+		Transform: scene.TranslateTransform(160, 120),
+	})
+	if !ok {
+		t.Fatal("alloc cardLayer failed")
+	}
+	// Card spans local [-60, -40]..[+60, +40] rotated around Y with perspective(240).
+	rot45 := scene.MulMat4(scene.PerspectiveMat4(240), scene.RotateYMat4(45*math.Pi/180))
+	sc.Layers().SetTransform3D(cardLayer, rot45)
+
+	idx := NewIndex()
+	idx.Add(Region{
+		NodeID: 42,
+		Layer:  cardLayer,
+		Bounds: platform.RectF{X: -60, Y: -40, W: 120, H: 80},
+		Radii:  [4]float32{12, 12, 12, 12},
+		Flags:  FlagOpaque | FlagHoverable,
+	})
+
+	vp := platform.RectF{X: 0, Y: 0, W: 320, H: 240}
+	plan := sc.Compile(image.Rect(0, 0, 320, 240), 1, 0)
+
+	// Center projects to (160, 120).
+	if r, hitOK := idx.HitTest(plan, vp, 160, 120); !hitOK || r.NodeID != 42 {
+		t.Fatalf("expected center hit on 42, got %+v ok=%v", r, hitOK)
+	}
+
+	// Far-left tilted edge approaches viewer (w < 1 -> enlarged > 40 DIP half-height):
+	// (-55, 0) projects closer and wider, whereas (+55, 0) shrinks away from viewer.
+	mWorld := plan.Transforms3D[int(plan.Layers[cardLayer].Transform[0])].M
+	nx, ny, _, okN := scene.ProjectPoint(mWorld, -50, -35)
+	if !okN {
+		t.Fatal("expected near corner projection")
+	}
+	if r, hitOK := idx.HitTest(plan, vp, nx, ny); !hitOK || r.NodeID != 42 {
+		t.Fatalf("expected foreshortened interior point (%v, %v) to hit 42, got %+v ok=%v", nx, ny, r, hitOK)
+	}
+	// Rounding at exact sharp corner (-60, -40) must reject under r=12 rounded hit-test.
+	cx, cy, _, okC := scene.ProjectPoint(mWorld, -59.5, -39.5)
+	if !okC {
+		t.Fatal("expected corner projection")
+	}
+	if _, hitOK := idx.HitTest(plan, vp, cx, cy); hitOK {
+		t.Fatalf("expected rounded corner (%v, %v) to miss due to Radii=12", cx, cy)
+	}
+
+	// Zero allocs/op on 3D HitTest sweep.
+	if allocs := testing.AllocsPerRun(50, func() {
+		_, _ = idx.HitTest(plan, vp, 160, 120)
+	}); allocs != 0 {
+		t.Fatalf("3D HitTest allocs = %v, want 0", allocs)
+	}
+
+	// Flip past 90deg -> BackfaceCull hides card from HitTest.
+	rot135 := scene.MulMat4(scene.PerspectiveMat4(240), scene.RotateYMat4(135*math.Pi/180))
+	sc.Layers().SetTransform3D(cardLayer, rot135)
+	planBack := sc.Compile(image.Rect(0, 0, 320, 240), 1, 1)
+	if _, hitOK := idx.HitTest(planBack, vp, 160, 120); hitOK {
+		t.Fatal("expected backface-culled card to miss HitTest")
+	}
+}

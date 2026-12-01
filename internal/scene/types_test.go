@@ -29,6 +29,9 @@ func TestGPUStructSizes(t *testing.T) {
 	if got := unsafe.Sizeof(DrawBatch{}); got != 16 {
 		t.Fatalf("sizeof(DrawBatch) = %d, want exact 16", got)
 	}
+	if got := unsafe.Sizeof(Transform3DGPU{}); got != 128 {
+		t.Fatalf("sizeof(Transform3DGPU) = %d, want exact 128", got)
+	}
 }
 
 func TestTransformAndBounds(t *testing.T) {

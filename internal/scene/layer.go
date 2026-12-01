@@ -27,6 +27,8 @@ const (
 	LayerIsolate
 	// LayerClipSquircle uses superellipse (n=4) continuous corners for LayerClipRounded.
 	LayerClipSquircle
+	// LayerBackfaceCull culls 3D-transformed layers whose projected face determinant <= 0.
+	LayerBackfaceCull
 )
 
 // BlendMode selects the Porter-Duff / W3C compositing blend mode for an isolated layer pass.
@@ -75,6 +77,7 @@ const (
 	LayerGPUFlagIsolate      uint16 = 1 << 6
 	LayerGPUFlagTransform3D  uint16 = 1 << 7
 	LayerGPUFlagSquircleClip uint16 = 1 << 8
+	LayerGPUFlagBackfaceCull uint16 = 1 << 9
 )
 
 // LayerGPU is a resolved, 64-byte pointer-free per-layer GPU uniform block.
@@ -102,6 +105,12 @@ func (g LayerGPU) HasClipChain() bool { return g.Flags&LayerGPUFlagHasClipChain 
 
 // Isolated reports whether this layer is marked as an isolated compositing group.
 func (g LayerGPU) Isolated() bool { return g.Flags&LayerGPUFlagIsolate != 0 }
+
+// IsTransform3D reports whether this layer uses a projective 3D transform indexed by Transform[0].
+func (g LayerGPU) IsTransform3D() bool { return g.Flags&LayerGPUFlagTransform3D != 0 }
+
+// BackfaceCull reports whether back-facing 3D faces are culled on this layer.
+func (g LayerGPU) BackfaceCull() bool { return g.Flags&LayerGPUFlagBackfaceCull != 0 }
 
 // LayerDesc holds authoring properties for one retained LayerTable slot (100% pointer-free).
 type LayerDesc struct {
@@ -137,12 +146,15 @@ type layerSlot struct {
 // LayerTable owns the dense retained hierarchy of scene layers. Root layer 0
 // is always allocated and visible.
 type LayerTable struct {
-	slots     []layerSlot
-	free      []LayerID
-	freeHead  int
-	dirty     bool
-	version   uint64
-	structure bool
+	slots         []layerSlot
+	free          []LayerID
+	freeHead      int
+	transforms3D  [][16]float32
+	has3D         []bool
+	active3DCount int
+	dirty         bool
+	version       uint64
+	structure     bool
 }
 
 // NewLayerTable initializes a LayerTable with visible root layer 0.
@@ -210,6 +222,11 @@ func (t *LayerTable) Free(id LayerID) bool {
 		return false
 	}
 	t.slots[id] = layerSlot{}
+	if int(id) < len(t.has3D) && t.has3D[id] {
+		t.has3D[id] = false
+		t.transforms3D[id] = [16]float32{}
+		t.active3DCount--
+	}
 	t.free = append(t.free, id)
 	t.dirty = true
 	t.structure = true
@@ -422,6 +439,69 @@ func (t *LayerTable) SetBlurRadius(id LayerID, radius float32, param ParamID) bo
 	t.dirty = true
 	t.version++
 	return true
+}
+
+// SetTransform3D assigns a local column-major 4x4 projective DIP matrix to id.
+// When non-empty, 3D descendants compose 4x4 matrices in world space while pure
+// 2D subtrees keep zero 3D overhead.
+func (t *LayerTable) SetTransform3D(id LayerID, m [16]float32) bool {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false
+	}
+	if len(t.has3D) < len(t.slots) {
+		n := len(t.slots)
+		if cap(t.has3D) < n {
+			nh := make([]bool, n)
+			copy(nh, t.has3D)
+			t.has3D = nh
+			nt := make([][16]float32, n)
+			copy(nt, t.transforms3D)
+			t.transforms3D = nt
+		} else {
+			oldLen := len(t.has3D)
+			t.has3D = t.has3D[:n]
+			t.transforms3D = t.transforms3D[:n]
+			clear(t.has3D[oldLen:])
+			clear(t.transforms3D[oldLen:])
+		}
+	}
+	if t.has3D[id] && t.transforms3D[id] == m {
+		return true
+	}
+	if !t.has3D[id] {
+		t.has3D[id] = true
+		t.active3DCount++
+	}
+	t.transforms3D[id] = m
+	t.slots[id].dirty = true
+	t.dirty = true
+	t.version++
+	return true
+}
+
+// ClearTransform3D removes any projective 3D transform attached to id.
+func (t *LayerTable) ClearTransform3D(id LayerID) bool {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false
+	}
+	if int(id) >= len(t.has3D) || !t.has3D[id] {
+		return true
+	}
+	t.has3D[id] = false
+	t.transforms3D[id] = [16]float32{}
+	t.active3DCount--
+	t.slots[id].dirty = true
+	t.dirty = true
+	t.version++
+	return true
+}
+
+// Transform3D returns the local 4x4 matrix attached to id and whether one is set.
+func (t *LayerTable) Transform3D(id LayerID) ([16]float32, bool) {
+	if int(id) >= len(t.slots) || !t.slots[id].alive || int(id) >= len(t.has3D) || !t.has3D[id] {
+		return [16]float32{}, false
+	}
+	return t.transforms3D[id], true
 }
 
 // Get returns the LayerDesc for id and whether it is alive.

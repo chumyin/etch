@@ -386,13 +386,14 @@ func (r *Renderer) renderFrameScene(
 	}
 
 	r.fu = FrameUniforms{
-		ViewportW:  float32(r.width),
-		ViewportH:  float32(r.height),
-		Scale:      scale,
-		ParamCount: uint32(len(plan.Params)),
-		ClipCount:  uint32(len(plan.Clips)),
-		BrushCount: uint32(len(plan.Brushes)),
-		StopCount:  uint32(len(plan.GradientStops)),
+		ViewportW:    float32(r.width),
+		ViewportH:    float32(r.height),
+		Scale:        scale,
+		ParamCount:   uint32(len(plan.Params)),
+		ClipCount:    uint32(len(plan.Clips)),
+		BrushCount:   uint32(len(plan.Brushes)),
+		StopCount:    uint32(len(plan.GradientStops)),
+		Xform3DCount: uint32(len(plan.Transforms3D)),
 	}
 	if err := r.slabs.frameCB.update(r.dev, unsafe.Pointer(&r.fu), uint32(unsafe.Sizeof(r.fu))); err != nil {
 		return err
@@ -959,7 +960,7 @@ func (r *Renderer) encodeBatches(
 			endIdx := startIdx + int(batch.Range.Count)
 			for pIdx := startIdx; pIdx < endIdx && pIdx < len(plan.Primitives); pIdx++ {
 				p := plan.Primitives[pIdx]
-				rendered, err := r.encodeBackdropBlurOn(p, layer, plan.Params, scale, batchClip, tv, clipSRV, hasClipMask, st)
+				rendered, err := r.encodeBackdropBlurOn(p, layer, plan.Params, plan.Transforms3D, scale, batchClip, tv, clipSRV, hasClipMask, st)
 				if err != nil {
 					return err
 				}

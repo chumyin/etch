@@ -125,6 +125,7 @@ type vkSlabRing struct {
 	clips     [maxInFlight]vkBufferMem
 	brushes   [maxInFlight]vkBufferMem
 	gradStops [maxInFlight]vkBufferMem
+	xforms3D  [maxInFlight]vkBufferMem
 
 	descPool vkDescriptorPool
 	descSets [maxInFlight]vkDescriptorSet
@@ -137,6 +138,7 @@ type vkSlabRing struct {
 	slotFullBrush     [maxInFlight]bool
 	slotClipsDirty    [maxInFlight]bool
 	slotStopsDirty    [maxInFlight]bool
+	slotXforms3DDirty [maxInFlight]bool
 	primDirtyScratch  [maxInFlight][maxTrackedDirtySpans]scene.SlabRange
 	primDirty         [maxInFlight][]scene.SlabRange
 	layerDirtyScratch [maxInFlight][maxTrackedDirtySpans]scene.ParamRange
@@ -159,7 +161,7 @@ func newVKSlabRing(d *Device) (vkSlabRing, error) {
 
 	ps := vkDescriptorPoolSize{
 		Type:            vkDescriptorTypeStorageBuffer,
-		DescriptorCount: maxInFlight * 6,
+		DescriptorCount: maxInFlight * 7,
 	}
 	dpCI := vkDescriptorPoolCreateInfo{
 		SType:         vkStructureTypeDescriptorPoolCreateInfo,
@@ -191,6 +193,7 @@ func newVKSlabRing(d *Device) (vkSlabRing, error) {
 		r.clips[i].ensure(&r.cs, d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
 		r.brushes[i].ensure(&r.cs, d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
 		r.gradStops[i].ensure(&r.cs, d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
+		r.xforms3D[i].ensure(&r.cs, d, 4096, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit)
 		r.updateDescriptorSet(i)
 	}
 	return r, nil
@@ -200,16 +203,17 @@ func (r *vkSlabRing) updateDescriptorSet(slot int) {
 	if r.descSets[slot] == 0 {
 		return
 	}
-	bufInfos := [6]vkDescriptorBufferInfo{
+	bufInfos := [7]vkDescriptorBufferInfo{
 		{Buffer: r.prims[slot].buf, Offset: 0, Range: r.prims[slot].capBytes},
 		{Buffer: r.layers[slot].buf, Offset: 0, Range: r.layers[slot].capBytes},
 		{Buffer: r.params[slot].buf, Offset: 0, Range: r.params[slot].capBytes},
 		{Buffer: r.clips[slot].buf, Offset: 0, Range: r.clips[slot].capBytes},
 		{Buffer: r.brushes[slot].buf, Offset: 0, Range: r.brushes[slot].capBytes},
 		{Buffer: r.gradStops[slot].buf, Offset: 0, Range: r.gradStops[slot].capBytes},
+		{Buffer: r.xforms3D[slot].buf, Offset: 0, Range: r.xforms3D[slot].capBytes},
 	}
-	var writes [6]vkWriteDescriptorSet
-	for b := range 6 {
+	var writes [7]vkWriteDescriptorSet
+	for b := range 7 {
 		writes[b] = vkWriteDescriptorSet{
 			SType:           vkStructureTypeWriteDescriptorSet,
 			DstSet:          r.descSets[slot],
@@ -219,7 +223,7 @@ func (r *vkSlabRing) updateDescriptorSet(slot int) {
 			PBufferInfo:     &bufInfos[b],
 		}
 	}
-	r.cs.call5(r.d.dp.updateDescriptorSets, r.d.dev, 6, uintptr(unsafe.Pointer(&writes[0])), 0, 0)
+	r.cs.call5(r.d.dp.updateDescriptorSets, r.d.dev, 7, uintptr(unsafe.Pointer(&writes[0])), 0, 0)
 }
 
 func (r *vkSlabRing) destroy() {
@@ -230,6 +234,7 @@ func (r *vkSlabRing) destroy() {
 		r.clips[i].destroy(&r.cs, r.d)
 		r.brushes[i].destroy(&r.cs, r.d)
 		r.gradStops[i].destroy(&r.cs, r.d)
+		r.xforms3D[i].destroy(&r.cs, r.d)
 	}
 	if r.descPool != 0 {
 		r.cs.call3NoPtr(r.d.dp.destroyDescriptorPool, r.d.dev, uintptr(r.descPool), 0)
@@ -242,7 +247,8 @@ func (r *vkSlabRing) hasOversized(maxBytes uint64) bool {
 	for i := range maxInFlight {
 		if r.prims[i].capBytes > maxBytes || r.layers[i].capBytes > maxBytes ||
 			r.params[i].capBytes > maxBytes || r.clips[i].capBytes > maxBytes ||
-			r.brushes[i].capBytes > maxBytes || r.gradStops[i].capBytes > maxBytes {
+			r.brushes[i].capBytes > maxBytes || r.gradStops[i].capBytes > maxBytes ||
+			r.xforms3D[i].capBytes > maxBytes {
 			return true
 		}
 	}
@@ -288,6 +294,12 @@ func (r *vkSlabRing) trim(maxBytes uint64) uint64 {
 			r.slotStopsDirty[i] = true
 			r.slotSynced[i] = false
 		}
+		if r.xforms3D[i].capBytes > maxBytes {
+			released += r.xforms3D[i].capBytes
+			r.xforms3D[i].destroy(&r.cs, r.d)
+			r.slotXforms3DDirty[i] = true
+			r.slotSynced[i] = false
+		}
 	}
 	return released
 }
@@ -301,6 +313,7 @@ func (r *vkSlabRing) invalidateAll() {
 		r.slotFullBrush[i] = true
 		r.slotClipsDirty[i] = true
 		r.slotStopsDirty[i] = true
+		r.slotXforms3DDirty[i] = true
 	}
 }
 
@@ -365,6 +378,10 @@ func (r *vkSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 		if plan.StopsDirty || !r.slotSynced[i] {
 			r.slotStopsDirty[i] = true
 		}
+
+		if plan.Transforms3DDirty || !r.slotSynced[i] {
+			r.slotXforms3DDirty[i] = true
+		}
 	}
 
 	descDirty := false
@@ -412,6 +429,16 @@ func (r *vkSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 		descDirty = true
 	}
 	r.slotStopsDirty[slotIdx] = false
+
+	if x3dRealloc, _ := ensureAndFullCopy(&r.cs, r.d, &r.xforms3D[slotIdx], plan.Transforms3D, r.slotXforms3DDirty[slotIdx]); x3dRealloc {
+		descDirty = true
+	}
+	if r.xforms3D[slotIdx].buf == 0 {
+		if r.xforms3D[slotIdx].ensure(&r.cs, r.d, 128, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+			descDirty = true
+		}
+	}
+	r.slotXforms3DDirty[slotIdx] = false
 
 	r.slotSynced[slotIdx] = true
 
