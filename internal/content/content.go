@@ -208,6 +208,24 @@ func (c *Conn) DrainDirty() DirtyScope {
 	return DirtyScope(c.dirty.Swap(0))
 }
 
+// DrainDirtyMask atomically reads and clears only the bits in mask from the
+// coalesced DirtyScope, leaving other pending bits intact.
+func (c *Conn) DrainDirtyMask(mask DirtyScope) DirtyScope {
+	if mask == DirtyNone {
+		return DirtyNone
+	}
+	for {
+		old := c.dirty.Load()
+		hit := old & uint32(mask)
+		if hit == 0 {
+			return DirtyNone
+		}
+		if c.dirty.CompareAndSwap(old, old&^uint32(mask)) {
+			return DirtyScope(hit)
+		}
+	}
+}
+
 // Content is implemented by retained UI roots attached to a window.
 type Content interface {
 	AttachContent(conn *Conn)
@@ -226,6 +244,15 @@ type FlyoutSpec struct {
 	Radius    float64
 	// FadeIn fades it in as it shows (FlyoutOptions.FadeIn).
 	FadeIn bool
+	// NoFocus keeps keyboard focus on the parent window (tooltips, hover cards, autocomplete).
+	NoFocus bool
+	// Popover requests native popover presentation when supported (AppKit NSPopover).
+	Popover bool
+	// NoShadow disables the system flyout window shadow.
+	NoShadow bool
+	// Min/Max fit-content bounds in DIPs (0 = unbounded).
+	MinWidth, MinHeight int
+	MaxWidth, MaxHeight int
 }
 
 // Flyout is a flyout Conn.Flyout opened. Main thread only.
@@ -234,6 +261,8 @@ type Flyout interface {
 	Show(focus bool)
 	// Focus gives it the keyboard.
 	Focus()
+	// SetAnchor updates the anchor rectangle in DIPs relative to Parent.
+	SetAnchor(anchor [4]float64)
 	// Invalidate asks its content for a frame built anew.
 	Invalidate()
 	// Close closes it and the flyouts it holds.

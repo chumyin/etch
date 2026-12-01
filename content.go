@@ -140,8 +140,13 @@ func (w *Window) contentFlyout(spec content.FlyoutSpec, ct content.Content) cont
 		Placement:    Placement(spec.Placement),
 		Gap:          spec.Gap,
 		FitContent:   true,
-		Focusable:    true,
-		Shadow:       true,
+		MinWidth:     spec.MinWidth,
+		MinHeight:    spec.MinHeight,
+		MaxWidth:     spec.MaxWidth,
+		MaxHeight:    spec.MaxHeight,
+		Focusable:    !spec.NoFocus,
+		Popover:      spec.Popover,
+		Shadow:       !spec.NoShadow,
 		Hidden:       true,
 		Vibrancy:     material,
 		CornerRadius: int(math.Round(spec.Radius)),
@@ -161,7 +166,13 @@ func (f *flyoutOfContent) Show(focus bool) {
 		f.w.ShowInactive()
 	}
 }
-func (f *flyoutOfContent) Focus()            { f.w.Focus() }
+func (f *flyoutOfContent) Focus() { f.w.Focus() }
+func (f *flyoutOfContent) SetAnchor(a [4]float64) {
+	f.w.SetAnchor(Rectangle{
+		X: int(math.Round(a[0])), Y: int(math.Round(a[1])),
+		Width: int(math.Round(a[2])), Height: int(math.Round(a[3])),
+	})
+}
 func (f *flyoutOfContent) Invalidate()       { f.w.Invalidate() }
 func (f *flyoutOfContent) Close()            { f.w.Close() }
 func (f *flyoutOfContent) OnClose(fn func()) { f.w.OnClosed(fn) }

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1297,4 +1298,90 @@ func TestSurfaceDrivesTextLifecycleAndEnvSync(t *testing.T) {
 	// Runtime residency trims text shaping/memory cleanly.
 	h.Runtime.SetResidency(platform.ResidencyHidden)
 	h.Runtime.SetResidency(platform.ResidencyLowMemory)
+}
+
+func TestSurfaceInFrameMarkDirtyNoDoubleFrameReadyBlankConnRaceAndHooks(t *testing.T) {
+	// 1. In-frame MarkDirty during OnBuild/OnLayout/OnCommit must NOT queue a redundant second frame,
+	//    and OnLayout!=nil with dirty==0 must NOT fire Ready() prematurely on a blank frame.
+	var builds, layouts, commits, readyCount, fitCalls, detachCalls int
+	h, err := NewHarness(HarnessOptions{
+		Width: 160, Height: 120,
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, _ content.DirtyScope) {
+				builds++
+				s.MarkDirty(content.DirtyLayout | content.DirtyParam)
+			},
+			OnLayout: func(s *Surface, _ content.DirtyScope) {
+				layouts++
+				s.MarkDirty(content.DirtyPaint)
+			},
+			OnCommit: func(s *Surface, _ content.DirtyScope) {
+				commits++
+				s.MarkDirty(content.DirtyPaint | content.DirtyParam)
+			},
+			OnFit: func(s *Surface) bool {
+				fitCalls++
+				return true
+			},
+			OnDetach: func(s *Surface) {
+				detachCalls++
+				// Runtime and Conn must still be intact inside OnDetach.
+				if s.Runtime() == nil || s.Conn() == nil {
+					t.Error("expected Runtime and Conn intact inside OnDetach")
+				}
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	h.Conn.Ready = func() { readyCount++ }
+
+	// Idle frame with dirty==0 and OnLayout!=nil must NOT fire Ready().
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Timestamp: 4 * time.Millisecond})
+	if readyCount != 0 || layouts != 0 {
+		t.Fatalf("expected no Ready/Layout on blank dirty==0 frame, got ready=%d layouts=%d", readyCount, layouts)
+	}
+
+	// Single DirtyTree frame: OnBuild -> OnLayout -> OnCommit must fold in-frame dirty bits into 1 frame.
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(8 * time.Millisecond)
+	if builds != 1 || layouts != 1 || commits != 1 || readyCount != 1 {
+		t.Fatalf("unexpected counts after 1 frame: builds=%d layouts=%d commits=%d ready=%d", builds, layouts, commits, readyCount)
+	}
+	if h.Conn.Dirty() != content.DirtyNone || h.Fake.StepFrame(16*time.Millisecond) {
+		t.Fatalf("expected 0 pending dirty/follow-up frame after in-frame folding, dirty=%v", h.Conn.Dirty())
+	}
+
+	// OnFit callback wired to Conn.Fit.
+	if h.Conn.Fit == nil || !h.Conn.Fit() || fitCalls != 1 {
+		t.Fatalf("expected Conn.Fit wired to OnFit, fitCalls=%d", fitCalls)
+	}
+
+	// 2. Visible active rendering clears one-shot ResidencyLowMemory latch.
+	h.Surface.MemoryWarning()
+	if h.Surface.ResidencyTier() != platform.ResidencyLowMemory {
+		t.Fatalf("expected ResidencyLowMemory, got %v", h.Surface.ResidencyTier())
+	}
+	h.Surface.MarkDirty(content.DirtyParam)
+	h.StepFrame(24 * time.Millisecond)
+	if h.Surface.ResidencyTier() != platform.ResidencyActive {
+		t.Fatalf("expected visible active render to clear ResidencyLowMemory latch, got %v", h.Surface.ResidencyTier())
+	}
+
+	// 3. Concurrent MarkDirty + Detach under -race fires OnDetach cleanly once.
+	surf := h.Surface
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 100 {
+			surf.MarkDirty(content.DirtyParam)
+		}
+	}()
+	h.Close()
+	wg.Wait()
+	if detachCalls != 1 {
+		t.Fatalf("expected OnDetach once, got %d", detachCalls)
+	}
 }

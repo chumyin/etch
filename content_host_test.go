@@ -433,3 +433,30 @@ func TestMemoryWarningFanOutAndWindowHostEnv(t *testing.T) {
 		t.Fatalf("Window.Invalidate() dirty scope = %v, want DirtyTree", got)
 	}
 }
+
+func TestContentFlyoutExtendedSpecAndSetAnchor(t *testing.T) {
+	parentCt := &hostTestContent{}
+	_, parentWin := testWindow(t, WindowOptions{Hidden: true, Content: parentCt})
+
+	var fly content.Flyout
+	flyCt := &hostTestContent{}
+	onMain(func() {
+		fly = parentCt.conn.Flyout(content.FlyoutSpec{
+			Anchor:    [4]float64{10, 20, 40, 24},
+			Placement: string(PlacementBottomStart),
+			NoFocus:   true,
+			NoShadow:  true,
+			MinWidth:  120,
+			MinHeight: 40,
+			MaxWidth:  300,
+			MaxHeight: 200,
+		}, flyCt)
+		fly.SetAnchor([4]float64{30, 40, 50, 28})
+		fly.Show(false)
+		fly.Close()
+	})
+	_ = parentWin
+	if fly == nil || flyCt.conn == nil {
+		t.Fatal("expected content Flyout to attach content")
+	}
+}

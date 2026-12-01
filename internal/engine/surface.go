@@ -33,6 +33,8 @@ type Callbacks struct {
 	OnLayout     func(s *Surface, dirty content.DirtyScope)
 	OnCommit     func(s *Surface, dirty content.DirtyScope)
 	OnAccess     func(s *Surface)
+	OnFit        func(s *Surface) bool
+	OnDetach     func(s *Surface)
 }
 
 // SurfaceOptions configures a retained L1 Surface.
@@ -52,7 +54,7 @@ type Surface struct {
 	rt         *Runtime
 	ownsRT     bool
 	cb         Callbacks
-	conn       *content.Conn
+	conn       atomic.Pointer[content.Conn]
 	sc         *scene.Scene
 	driver     *gpu.SurfaceDriver
 	initR      gpu.Renderer
@@ -158,7 +160,12 @@ func NewSurface(opts SurfaceOptions) *Surface {
 func (s *Surface) Runtime() *Runtime { return s.rt }
 
 // Conn returns the attached content.Conn, or nil before AttachContent.
-func (s *Surface) Conn() *content.Conn { return s.conn }
+func (s *Surface) Conn() *content.Conn {
+	if s == nil {
+		return nil
+	}
+	return s.conn.Load()
+}
 
 // Scene returns the Surface's retained scene.Scene.
 func (s *Surface) Scene() *scene.Scene { return s.sc }
@@ -200,7 +207,14 @@ func (s *Surface) LastHit() hit.RouterResult { return s.lastHit }
 
 // AccessibilityOn reports whether assistive technology is currently active for s.
 func (s *Surface) AccessibilityOn() bool {
-	return s != nil && (s.accessOn || (s.conn != nil && s.conn.Env.AccessibilityOn))
+	if s == nil {
+		return false
+	}
+	if s.accessOn {
+		return true
+	}
+	c := s.conn.Load()
+	return c != nil && c.Env.AccessibilityOn
 }
 
 // DIPViewport returns the logical DIP bounds [0, 0, w, h] corresponding to s's viewport.
@@ -241,7 +255,7 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 		s.detached.Store(true)
 		return
 	}
-	s.conn = conn
+	s.conn.Store(conn)
 
 	var host platform.RenderHost
 	if conn != nil {
@@ -321,6 +335,9 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 		conn.Event = s.handleEvent
 		conn.EnvChanged = s.handleEnvChanged
 		conn.Capture = s.Capture
+		if s.cb.OnFit != nil {
+			conn.Fit = func() bool { return s.cb.OnFit(s) }
+		}
 		conn.Detach = s.Detach
 	}
 }
@@ -376,18 +393,19 @@ func (s *Surface) markDirtyOnMain(scope content.DirtyScope, reason probe.WakeRea
 }
 
 func (s *Surface) hasDirty() bool {
-	if s.conn != nil {
-		return s.conn.Dirty() != content.DirtyNone || s.dirtyBits.Load() != 0
+	if c := s.conn.Load(); c != nil {
+		return c.Dirty() != content.DirtyNone || s.dirtyBits.Load() != 0
 	}
 	return s.dirtyBits.Load() != 0
 }
 
 func (s *Surface) markDirtyWithWake(scope content.DirtyScope, reason probe.WakeReason, onMain bool) {
-	if scope == content.DirtyNone || s.detached.Load() {
+	if s == nil || scope == content.DirtyNone || s.detached.Load() {
 		return
 	}
-	if s.conn != nil {
-		s.conn.MarkDirty(scope)
+	c := s.conn.Load()
+	if c != nil {
+		c.MarkDirty(scope)
 	} else {
 		for {
 			old := s.dirtyBits.Load()
@@ -398,13 +416,16 @@ func (s *Surface) markDirtyWithWake(scope content.DirtyScope, reason probe.WakeR
 		}
 	}
 	s.wakeReason.CompareAndSwap(uint32(probe.WakeNone), uint32(reason))
+	if s.inRenderFrame.Load() {
+		return
+	}
 	if onMain {
 		s.requestFrameOnMain(reason)
 		return
 	}
-	if s.conn != nil && s.conn.Post != nil {
+	if c != nil && c.Post != nil {
 		if !s.framePosted.Swap(true) {
-			s.conn.Post(s.postFrameFn)
+			c.Post(s.postFrameFn)
 		}
 		return
 	}
@@ -436,7 +457,8 @@ func (s *Surface) requestFrameOnMain(reason probe.WakeReason) {
 		return
 	}
 	s.wakeReason.CompareAndSwap(uint32(probe.WakeNone), uint32(reason))
-	if s.conn == nil || s.conn.Host == nil {
+	c := s.conn.Load()
+	if c == nil || c.Host == nil {
 		s.frameRequested.Store(false)
 		return
 	}
@@ -445,7 +467,7 @@ func (s *Surface) requestFrameOnMain(reason probe.WakeReason) {
 		s.rt.Probe.NoteWakeupReason(reason)
 	}
 	urgency := s.pacer.Request(now)
-	s.conn.Host.RequestFrame(urgency)
+	c.Host.RequestFrame(urgency)
 }
 
 func (s *Surface) probeMask() probe.Mask {
@@ -565,8 +587,8 @@ func (s *Surface) applyVisibility(visible bool, now time.Duration) {
 	}
 	s.visible = visible
 	s.env.Occluded = !visible
-	if s.conn != nil {
-		s.conn.Env.Occluded = !visible
+	if c := s.conn.Load(); c != nil {
+		c.Env.Occluded = !visible
 	}
 	tier, nextCheck, changed := s.residency.SetHidden(!visible, now)
 	if changed {
@@ -590,8 +612,8 @@ func (s *Surface) applyFocus(focused bool, now time.Duration) {
 	}
 	s.focused = focused
 	s.env.Focused = focused
-	if s.conn != nil {
-		s.conn.Env.Focused = focused
+	if c := s.conn.Load(); c != nil {
+		c.Env.Focused = focused
 	}
 	tier, nextCheck, changed := s.residency.SetFocused(focused, now)
 	if changed {
@@ -606,8 +628,8 @@ func (s *Surface) applyAccessibility(on bool, wake probe.WakeReason) {
 	}
 	s.accessOn = on
 	s.env.AccessibilityOn = on
-	if s.conn != nil {
-		s.conn.Env.AccessibilityOn = on
+	if c := s.conn.Load(); c != nil {
+		c.Env.AccessibilityOn = on
 	}
 	if on {
 		s.markDirtyOnMain(content.DirtyAccess, wake)
@@ -625,8 +647,8 @@ func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
 	}
 	if mask&content.EnvScale != 0 && env.Scale > 0 {
 		var host platform.RenderHost
-		if s.conn != nil {
-			host = s.conn.Host
+		if c := s.conn.Load(); c != nil {
+			host = c.Host
 		}
 		prevVP, prevScale := s.viewport, s.scale
 		s.syncGeometryFromHost(host)
@@ -743,8 +765,8 @@ func (s *Surface) handleEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 
 func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duration) platform.EventOutcome {
 	var host platform.RenderHost
-	if s.conn != nil {
-		host = s.conn.Host
+	if c := s.conn.Load(); c != nil {
+		host = c.Host
 	}
 	switch ev.Kind {
 	case platform.SurfaceResize:
@@ -790,8 +812,10 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 			planPtr := s.sc.LastPlan()
 			res := s.router.HandleEvent(ev, s.hitIndex, planPtr, s.DIPViewport(), s.bindings, s.motion)
 			s.lastHit = res
-			if res.CursorChanged && s.conn != nil && s.conn.Surface != nil {
-				s.conn.Surface.SetCursor(res.Cursor)
+			if res.CursorChanged {
+				if c := s.conn.Load(); c != nil && c.Surface != nil {
+					c.Surface.SetCursor(res.Cursor)
+				}
 			}
 			if res.HoverChanged || res.PressChanged || res.FocusChanged || res.ScrollHandled {
 				dirtyMark := content.DirtyMotion
@@ -828,8 +852,8 @@ func (s *Surface) restoreDirty(dirty content.DirtyScope) {
 	if dirty == 0 || s.detached.Load() {
 		return
 	}
-	if s.conn != nil {
-		s.conn.MarkDirty(dirty)
+	if c := s.conn.Load(); c != nil {
+		c.MarkDirty(dirty)
 		return
 	}
 	for {
@@ -843,8 +867,30 @@ func (s *Surface) restoreDirty(dirty content.DirtyScope) {
 
 func (s *Surface) drainDirty() content.DirtyScope {
 	d := content.DirtyScope(s.dirtyBits.Swap(0))
-	if s.conn != nil {
-		d |= s.conn.DrainDirty()
+	if c := s.conn.Load(); c != nil {
+		d |= c.DrainDirty()
+	}
+	return d
+}
+
+func (s *Surface) drainDirtyMask(mask content.DirtyScope) content.DirtyScope {
+	if mask == content.DirtyNone {
+		return content.DirtyNone
+	}
+	var d content.DirtyScope
+	for {
+		old := s.dirtyBits.Load()
+		hit := old & uint32(mask)
+		if hit == 0 {
+			break
+		}
+		if s.dirtyBits.CompareAndSwap(old, old&^uint32(mask)) {
+			d |= content.DirtyScope(hit)
+			break
+		}
+	}
+	if c := s.conn.Load(); c != nil {
+		d |= c.DrainDirtyMask(mask)
 	}
 	return d
 }
@@ -970,6 +1016,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 			if wantPhases {
 				rec.Phases[probe.PhaseBuild] = max(platform.MonotonicNow()-tPhase, 0)
 			}
+			dirty |= s.drainDirtyMask(content.DirtyLayout | content.DirtyPaint | content.DirtyParam | content.DirtyAccess | content.DirtyMotion)
 		}
 		if dirty&(content.DirtyTree|content.DirtyLayout) != 0 {
 			var tPhase time.Duration
@@ -988,8 +1035,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 			if wantPhases {
 				rec.Phases[probe.PhaseLayout] = max(platform.MonotonicNow()-tPhase, 0)
 			}
-		} else if !s.builtOnce {
-			s.builtOnce = true
+			dirty |= s.drainDirtyMask(content.DirtyPaint | content.DirtyParam | content.DirtyAccess | content.DirtyMotion)
 		}
 	} else if dirty&(content.DirtyTree|content.DirtyLayout) != 0 && s.cb.OnBuild != nil {
 		var tPhase time.Duration
@@ -1013,6 +1059,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 				rec.Phases[probe.PhaseLayout] = dur
 			}
 		}
+		dirty |= s.drainDirtyMask(content.DirtyPaint | content.DirtyParam | content.DirtyAccess | content.DirtyMotion)
 	} else if s.cb.OnBuild == nil {
 		s.builtOnce = true
 	}
@@ -1043,6 +1090,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		if wantPhases {
 			rec.Phases[probe.PhaseCommit] = max(platform.MonotonicNow()-tPhase, 0)
 		}
+		dirty |= s.drainDirtyMask(content.DirtyPaint | content.DirtyParam | content.DirtyAccess)
 	}
 
 	if s.bindings != nil {
@@ -1068,7 +1116,11 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	s.overlay.syncBeforeFrame(s, dirty, motionActive)
 
 	if s.visible {
-		if tier, _, changed := s.residency.MarkActive(wallNow); changed {
+		clearedLow := false
+		if s.residency.Tier() == platform.ResidencyLowMemory {
+			_, _, clearedLow = s.residency.SetLowMemory(false, wallNow)
+		}
+		if tier, _, changed := s.residency.MarkActive(wallNow); changed || clearedLow {
 			s.applyResidency(tier, true)
 		}
 	}
@@ -1102,12 +1154,14 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		rec.Phases[probe.PhaseGPUPresent] = time.Duration(max(stats.PresentNS, 0))
 	}
 
-	if err == nil && s.conn != nil && s.conn.SyncCompositor != nil {
-		if plan := s.sc.LastPlan(); plan != nil {
-			layers := plan.CompositorLayers
-			if len(layers) > 0 || s.hadCompLayers {
-				s.conn.SyncCompositor(layers)
-				s.hadCompLayers = len(layers) > 0
+	if err == nil {
+		if c := s.conn.Load(); c != nil && c.SyncCompositor != nil {
+			if plan := s.sc.LastPlan(); plan != nil {
+				layers := plan.CompositorLayers
+				if len(layers) > 0 || s.hadCompLayers {
+					c.SyncCompositor(layers)
+					s.hadCompLayers = len(layers) > 0
+				}
 			}
 		}
 	}
@@ -1119,8 +1173,8 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		}
 	} else if !s.presentedFirst && s.builtOnce {
 		s.presentedFirst = true
-		if s.conn != nil && s.conn.Ready != nil {
-			s.conn.Ready()
+		if c := s.conn.Load(); c != nil && c.Ready != nil {
+			c.Ready()
 			if s.detached.Load() {
 				s.inRenderFrame.Store(false)
 				return
@@ -1128,7 +1182,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		}
 	}
 
-	if (s.accessOn || (s.conn != nil && s.conn.Env.AccessibilityOn)) && s.cb.OnAccess != nil &&
+	if s.AccessibilityOn() && s.cb.OnAccess != nil &&
 		dirty&(content.DirtyTree|content.DirtyLayout|content.DirtyAccess) != 0 {
 		var tAccess time.Duration
 		if wantPhases {
@@ -1219,8 +1273,8 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 
 func (s *Surface) applyResidency(tier platform.ResidencyTier, syncRuntime bool) {
 	s.resTier.Store(uint32(tier))
-	if s.conn != nil && s.conn.Host != nil {
-		s.conn.Host.SetResidency(tier)
+	if c := s.conn.Load(); c != nil && c.Host != nil {
+		c.Host.SetResidency(tier)
 	}
 	if s.driver != nil {
 		s.driver.SetResidency(tier)
@@ -1241,8 +1295,8 @@ func (s *Surface) onResidencyTimer() {
 	}
 	s.timerActive = false
 	s.timerMu.Unlock()
-	if s.conn != nil && s.conn.Post != nil {
-		s.conn.Post(func() {
+	if c := s.conn.Load(); c != nil && c.Post != nil {
+		c.Post(func() {
 			s.EvalResidency()
 		})
 	}
@@ -1402,6 +1456,11 @@ func (s *Surface) Detach() {
 	s.timerActive = false
 	s.timerMu.Unlock()
 
+	onDetach := s.cb.OnDetach
+	s.cb = Callbacks{}
+	if onDetach != nil {
+		onDetach(s)
+	}
 	if s.driver != nil {
 		s.driver.Destroy()
 		s.driver = nil
@@ -1416,20 +1475,18 @@ func (s *Surface) Detach() {
 	if s.bindings != nil {
 		s.bindings.Reset()
 	}
-	s.cb = Callbacks{}
 	s.pendingInputNS = 0
 	s.frameRebuiltScopes = 0
 	s.coldResumeNext = true
 	s.hasLastMemSample = false
 	s.lastMemSample = probe.MemSample{}
-	if s.conn != nil {
-		s.conn.Changed = nil
-		s.conn.Event = nil
-		s.conn.EnvChanged = nil
-		s.conn.Capture = nil
-		s.conn.Detach = nil
-		s.conn.Fit = nil
-		s.conn = nil
+	if c := s.conn.Swap(nil); c != nil {
+		c.Changed = nil
+		c.Event = nil
+		c.EnvChanged = nil
+		c.Capture = nil
+		c.Detach = nil
+		c.Fit = nil
 	}
 	if s.rt != nil {
 		s.rt.UnregisterSurface(s)

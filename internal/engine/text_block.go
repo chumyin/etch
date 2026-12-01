@@ -444,11 +444,15 @@ func (b *TextBlock) LineAtRune(runeIndex int) int {
 
 // SyncIME pushes the caret geometry and selection snapshot to Surface.Conn().Surface.SetTextInput.
 func (b *TextBlock) SyncIME(originX, originY float64, purpose platform.TextInputPurpose, active bool) {
-	if b == nil || b.surf == nil || b.surf.conn == nil || b.surf.conn.Surface == nil {
+	if b == nil || b.surf == nil {
+		return
+	}
+	c := b.surf.Conn()
+	if c == nil || c.Surface == nil {
 		return
 	}
 	if !active {
-		b.surf.conn.Surface.SetTextInput(platform.TextInputState{Active: false})
+		c.Surface.SetTextInput(platform.TextInputState{Active: false})
 		return
 	}
 	l := b.Layout()
@@ -473,7 +477,7 @@ func (b *TextBlock) SyncIME(originX, originY float64, purpose platform.TextInput
 	if selS == selE {
 		selS, selE = caretClamped, caretClamped
 	}
-	b.surf.conn.Surface.SetTextInput(platform.TextInputState{
+	c.Surface.SetTextInput(platform.TextInputState{
 		Active:  true,
 		Purpose: purpose,
 		Caret: platform.RectF{
