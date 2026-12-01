@@ -32,6 +32,7 @@ const (
 	PlanHasSubpixel
 	PlanHasGradients
 	PlanHasClipChains
+	PlanHasPasses
 )
 
 // CompileStats summarizes scene complexity, batching, and incremental churn
@@ -74,6 +75,8 @@ type FramePlan struct {
 	StopsDirty       bool
 	SlabReallocated  bool
 	Batches          []DrawBatch
+	Passes           []PassNode
+	PassOps          []PassOp
 	CompositorLayers []platform.CompositorLayer
 	DamageRects      []image.Rectangle
 	DamageUnion      image.Rectangle
@@ -142,9 +145,10 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	dirtyParamMask := s.params.DirtyMask()
 	structDirty := s.layers.StructureDirty()
 	layersDirty := len(s.prevLayers) != nLayers || structDirty
-	clipTiersChanged, promotedDirty, clipTiers := s.resolveLayers(scale, dirtyParamMask, &layersDirty)
+	clipTiersChanged, promotedDirty, passGraphDirty, clipTiers := s.resolveLayers(scale, dirtyParamMask, &layersDirty)
 
 	// Drain chunk removals before scanning live chunks and blur expansion.
+	hadRemovals := len(s.pendingRemovals) > 0
 	for _, rem := range s.pendingRemovals {
 		s.damage.AddRect(rem, scale)
 	}
@@ -160,20 +164,39 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 			}
 		}
 	}
+	needSort := needRebuildOrder || visibilityChanged
+	if needSort {
+		s.sortChunkOrder()
+	}
 	s.collectBlurRegions(scale)
+
+	if s.hasPasses {
+		s.emitPassGraph(viewport, scale, dirtyParamMask, hadRemovals)
+		for i := range s.passes {
+			pn := &s.passes[i]
+			if pn.Kind == PassBlur && pn.BlurRadius > 0 && !pn.BoundsPx.Empty() {
+				s.blurRegions = append(s.blurRegions, BlurRegion{
+					Bounds: pn.BoundsPx,
+					Radius: pn.BlurRadius,
+				})
+			}
+		}
+	} else {
+		if s.prevHasPasses {
+			s.clearPrevPassesAndDamage()
+			s.passes = s.passes[:0]
+			s.passOps = s.passOps[:0]
+		}
+		if needSort || s.slab.batchMetaDirty || clipTiersChanged || s.prevHasPasses || passGraphDirty {
+			s.emitBatches()
+		}
+	}
 
 	s.damage.ExpandForBlur(s.blurRegions)
 	s.damage.CommitFrame()
 	rawRects, rawFull := s.damage.DamageForBufferAge(bufferAge)
 	damageRects, damageUnion, fullDamage := s.finalizeDamage(viewport, rawRects, rawFull)
 
-	needSort := needRebuildOrder || visibilityChanged
-	if needSort {
-		s.sortChunkOrder()
-	}
-	if needSort || s.slab.batchMetaDirty || clipTiersChanged {
-		s.emitBatches()
-	}
 	if !s.hasCompiled || structDirty || promotedDirty {
 		s.emitCompositorLayers()
 	}
@@ -228,6 +251,13 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	slabReallocated := slabStats.Generation != s.prevSlabGen
 	s.prevSlabGen = slabStats.Generation
 
+	var passesOut []PassNode
+	var passOpsOut []PassOp
+	if s.hasPasses {
+		passesOut = s.passes
+		passOpsOut = s.passOps
+	}
+
 	s.plan = FramePlan{
 		Viewport:         viewport,
 		Scale:            scale,
@@ -251,6 +281,8 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		StopsDirty:       stopsDirty,
 		SlabReallocated:  slabReallocated,
 		Batches:          s.batches,
+		Passes:           passesOut,
+		PassOps:          passOpsOut,
 		CompositorLayers: s.compLayers,
 		DamageRects:      damageRects,
 		DamageUnion:      damageUnion,
@@ -267,6 +299,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 			ClipTiers:       clipTiers,
 		},
 	}
+	s.prevHasPasses = s.hasPasses
 	s.prevLayerVer = s.layers.Version()
 	s.prevParamVer = s.params.Version()
 	s.prevBrushVer = s.brushes.Version()
@@ -526,20 +559,50 @@ func (s *Scene) rebuildLayerOrder() {
 	}
 }
 
-func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDirty *bool) (clipTiersChanged, promotedDirty bool, clipTiers [4]uint16) {
+func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDirty *bool) (clipTiersChanged, promotedDirty, passGraphDirty bool, clipTiers [4]uint16) {
 	slots := s.layers.slots
 	hasPromotedNow := len(s.compLayers) > 0
 	s.clips = s.clips[:0]
+
+	hasPassCandidate := s.prevHasPasses
+	if !hasPassCandidate {
+		for _, id := range s.layerOrder {
+			if id == 0 {
+				continue
+			}
+			desc := slots[id].desc
+			if desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || desc.MaskMode != MaskNone || desc.BlurRadius > 0 || desc.BlurParam != 0 {
+				hasPassCandidate = true
+				break
+			}
+		}
+	}
+	s.hasPasses = false
+	if hasPassCandidate {
+		s.ensurePassScratch(len(slots))
+		s.resolveMaskRoots()
+	}
+
 	for _, id := range s.layerOrder {
 		slot := &slots[id]
 		desc := slot.desc
+		parentID := s.layerParent[id]
 		var pGPU LayerGPU
 		if id != 0 {
-			pGPU = s.resolvedLayers[s.layerParent[id]]
+			pGPU = s.resolvedLayers[parentID]
 		}
 
 		visible := desc.Flags&LayerVisible != 0
-		if id != 0 {
+		if hasPassCandidate {
+			if id != 0 {
+				visible = visible && s.layerRenderVisible[parentID]
+				if s.isMaskRoot[id] {
+					s.inMaskSubtree[id] = id
+				} else {
+					s.inMaskSubtree[id] = s.inMaskSubtree[parentID]
+				}
+			}
+		} else if id != 0 {
 			visible = visible && pGPU.Visible()
 		}
 
@@ -549,7 +612,7 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		}
 
 		inMotion := desc.Flags&LayerInMotion != 0
-		if id != 0 && s.layerInMotion[s.layerParent[id]] {
+		if id != 0 && s.layerInMotion[parentID] {
 			inMotion = true
 		}
 		s.layerInMotion[id] = inMotion
@@ -571,7 +634,7 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		}
 
 		op := desc.Opacity
-		if id != 0 {
+		if id != 0 && (!hasPassCandidate || !s.isMaskRoot[id]) {
 			op *= pGPU.Opacity
 		}
 		opacityParamDirty := false
@@ -585,6 +648,66 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 			op = 0
 		} else if op > 1 {
 			op = 1
+		}
+		if hasPassCandidate {
+			if !visible || op <= 0 {
+				visible = false
+				op = 0
+				flags &^= LayerGPUFlagVisible
+			}
+			s.layerRenderVisible[id] = visible
+
+			blurR, blurParamDirty := s.resolveLayerBlur(desc)
+			m := desc.MaskLayer
+			hasValidMask := id != 0 && visible && desc.MaskMode != MaskNone &&
+				m != 0 && m != id && int(m) < len(slots) && slots[m].alive &&
+				s.inMaskSubtree[id] != m
+
+			var pMeta layerPassMeta
+			if id != 0 && s.isMaskRoot[id] {
+				pMeta = layerPassMeta{
+					kind:       PassMask,
+					ownsPass:   true,
+					opacity:    1.0,
+					blurRadius: blurR,
+				}
+				if hasValidMask {
+					s.layerMaskTarget[id] = m
+					pMeta.maskLayer = m
+					pMeta.maskMode = desc.MaskMode
+				}
+				s.hasPasses = true
+				if !visible {
+					pMeta.opacity = 0
+				}
+			} else if id != 0 && visible && (desc.Flags&LayerIsolate != 0 || desc.Blend != BlendNormal || hasValidMask || blurR > 0) {
+				kind := PassIsolate
+				if blurR > 0 {
+					kind = PassBlur
+				}
+				pMeta = layerPassMeta{
+					kind:       kind,
+					ownsPass:   true,
+					blend:      desc.Blend,
+					opacity:    op,
+					blurRadius: blurR,
+				}
+				if hasValidMask {
+					s.layerMaskTarget[id] = m
+					pMeta.maskLayer = m
+					pMeta.maskMode = desc.MaskMode
+				}
+				s.hasPasses = true
+				op = 1.0
+				flags |= LayerGPUFlagIsolate
+			}
+			if id != 0 {
+				s.layerPassMeta[id] = pMeta
+				if int(id) >= len(s.prevLayerPassMeta) || s.prevLayerPassMeta[id] != pMeta || blurParamDirty {
+					s.layerPassDirty[id] = true
+					passGraphDirty = true
+				}
+			}
 		}
 
 		tier, clipBounds, clipRadii, clipAux, hasChain, clipHead, hasClipNode, clipNode := s.resolveLayerClip(id, desc, wt, pGPU)
@@ -620,7 +743,7 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		ownClipChanged := !s.hasCompiled || int(id) >= len(s.prevLayerHasClip) ||
 			hasClipNode != s.prevLayerHasClip[id] ||
 			(hasClipNode && clipNode != s.prevLayerClipNode[id])
-		clipChainChanged := ownClipChanged || (id != 0 && s.layerClipDirty[s.layerParent[id]])
+		clipChainChanged := ownClipChanged || (id != 0 && s.layerClipDirty[parentID])
 		s.layerClipDirty[id] = clipChainChanged
 		if int(id) >= len(s.prevLayers) || gpu.ClipTier() != s.prevLayers[id].ClipTier() {
 			clipTiersChanged = true
@@ -635,7 +758,19 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 			}
 		}
 	}
-	return clipTiersChanged, promotedDirty, clipTiers
+	if hasPassCandidate {
+		rootMeta := layerPassMeta{
+			kind:     PassRoot,
+			ownsPass: s.hasPasses,
+			opacity:  1.0,
+		}
+		s.layerPassMeta[0] = rootMeta
+		if len(s.prevLayerPassMeta) == 0 || s.prevLayerPassMeta[0] != rootMeta {
+			s.layerPassDirty[0] = true
+			passGraphDirty = true
+		}
+	}
+	return clipTiersChanged, promotedDirty, passGraphDirty, clipTiers
 }
 
 func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (tier ClipTier, bounds, radii [4]float32, aux uint16, hasChain bool, head uint16, hasNode bool, node ClipNodeGPU) {
@@ -985,6 +1120,10 @@ func normalizeBatchKey(p Primitive) (sh ShaderClass, ak AtlasKind, ap atlas.Page
 }
 
 func (s *Scene) appendBatch(layer LayerID, clip ClipTier, start, count uint32, sh ShaderClass, ak AtlasKind, ap atlas.PageID) {
+	s.appendBatchBounded(0, layer, clip, start, count, sh, ak, ap)
+}
+
+func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier, start, count uint32, sh ShaderClass, ak AtlasKind, ap atlas.PageID) {
 	switch clip {
 	case ClipStencil:
 		s.planFlags |= PlanHasStencil
@@ -1002,7 +1141,7 @@ func (s *Scene) appendBatch(layer LayerID, clip ClipTier, start, count uint32, s
 		s.planFlags |= PlanHasSubpixel
 	}
 
-	if n := len(s.batches); n > 0 && sh != ShaderBackdropBlur {
+	if n := len(s.batches); n > minBatchIdx && sh != ShaderBackdropBlur {
 		prev := &s.batches[n-1]
 		if prev.Range.Start+prev.Range.Count == start &&
 			prev.Shader == sh &&

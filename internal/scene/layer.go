@@ -29,6 +29,43 @@ const (
 	LayerClipSquircle
 )
 
+// BlendMode selects the Porter-Duff / W3C compositing blend mode for an isolated layer pass.
+type BlendMode uint8
+
+const (
+	BlendNormal BlendMode = iota
+	BlendMultiply
+	BlendScreen
+	BlendOverlay
+	BlendDarken
+	BlendLighten
+	BlendColorDodge
+	BlendColorBurn
+	BlendHardLight
+	BlendSoftLight
+	BlendDifference
+	BlendExclusion
+	BlendHue
+	BlendSaturation
+	BlendColor
+	BlendLuminosity
+	BlendPlus
+	BlendSrcIn
+	BlendDstIn
+	BlendSrcOut
+	BlendPlusLighter
+)
+
+// MaskMode selects how a referenced MaskLayer is sampled when compositing a masked layer pass.
+type MaskMode uint8
+
+const (
+	MaskNone MaskMode = iota
+	MaskAlpha
+	MaskLuminance
+	MaskInvertedAlpha
+)
+
 // GPU-side flags packed inside LayerGPU.Flags (low 3 bits store ClipTier).
 const (
 	LayerGPUClipTierMask     uint16 = 0x7
@@ -77,6 +114,11 @@ type LayerDesc struct {
 	ClipBounds   platform.RectF
 	ClipRadii    [4]float32
 	ClipMaskSlot uint16
+	Blend        BlendMode
+	MaskMode     MaskMode
+	MaskLayer    LayerID
+	BlurRadius   float32
+	BlurParam    ParamID // optional ParamID: if BlurRadius > 0 multiplies Scalars[0], else uses Scalars[0] directly
 
 	// Promotion hints used when Flags&LayerPromoted != 0.
 	CompositorKind     platform.CompositorLayerKind
@@ -311,7 +353,7 @@ func (t *LayerTable) SetClip(id LayerID, flags LayerFlags, bounds platform.RectF
 		return false
 	}
 	slot := &t.slots[id]
-	const clipMask = LayerClipRect | LayerClipRounded | LayerClipA8Mask
+	const clipMask = LayerClipRect | LayerClipRounded | LayerClipA8Mask | LayerClipSquircle
 	nextFlags := (slot.desc.Flags &^ clipMask) | (flags & clipMask)
 	if nextFlags == slot.desc.Flags && slot.desc.ClipBounds == bounds && slot.desc.ClipRadii == radii && slot.desc.ClipMaskSlot == maskSlot {
 		return true
@@ -320,6 +362,62 @@ func (t *LayerTable) SetClip(id LayerID, flags LayerFlags, bounds platform.RectF
 	slot.desc.ClipBounds = bounds
 	slot.desc.ClipRadii = radii
 	slot.desc.ClipMaskSlot = maskSlot
+	slot.dirty = true
+	t.dirty = true
+	t.version++
+	return true
+}
+
+// SetBlend updates the isolated compositing blend mode on id.
+func (t *LayerTable) SetBlend(id LayerID, mode BlendMode) bool {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false
+	}
+	slot := &t.slots[id]
+	if slot.desc.Blend == mode {
+		return true
+	}
+	slot.desc.Blend = mode
+	slot.dirty = true
+	t.dirty = true
+	t.version++
+	return true
+}
+
+// SetMask attaches a mask layer and sampling mode to id.
+func (t *LayerTable) SetMask(id LayerID, maskLayer LayerID, mode MaskMode) bool {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false
+	}
+	if mode == MaskNone {
+		maskLayer = 0
+	}
+	slot := &t.slots[id]
+	if slot.desc.MaskLayer == maskLayer && slot.desc.MaskMode == mode {
+		return true
+	}
+	slot.desc.MaskLayer = maskLayer
+	slot.desc.MaskMode = mode
+	slot.dirty = true
+	t.dirty = true
+	t.version++
+	return true
+}
+
+// SetBlurRadius updates the element blur radius (DIPs) and optional ParamID modulator on id.
+func (t *LayerTable) SetBlurRadius(id LayerID, radius float32, param ParamID) bool {
+	if int(id) >= len(t.slots) || !t.slots[id].alive {
+		return false
+	}
+	if radius < 0 {
+		radius = 0
+	}
+	slot := &t.slots[id]
+	if slot.desc.BlurRadius == radius && slot.desc.BlurParam == param {
+		return true
+	}
+	slot.desc.BlurRadius = radius
+	slot.desc.BlurParam = param
 	slot.dirty = true
 	t.dirty = true
 	t.version++

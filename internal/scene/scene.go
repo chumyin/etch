@@ -55,6 +55,33 @@ type Scene struct {
 	planFlags       PlanFlags
 	plan            FramePlan
 
+	// Reusable scratch buffers for PassGraph compilation (touched only when passes are active).
+	hasPasses           bool
+	prevHasPasses       bool
+	isMaskRoot          []bool
+	inMaskSubtree       []LayerID
+	layerRenderVisible  []bool
+	layerNearestPass    []LayerID
+	layerMaskTarget     []LayerID
+	layerToPassIdx      []uint16
+	layerPassMeta       []layerPassMeta
+	prevLayerPassMeta   []layerPassMeta
+	layerPassDirty      []bool
+	layerCurPassBounds  []image.Rectangle
+	prevLayerPassBounds []image.Rectangle
+	passChildHead       []int32
+	passChildTail       []int32
+	passChildNext       []int32
+	passVisitState      []uint8
+	passVisitStack      []passVisitItem
+	passChunkStart      []uint32
+	passChunkCursor     []uint32
+	passChunkCount      []uint32
+	passChunks          []uint32
+	passContentDirty    []bool
+	passes              []PassNode
+	passOps             []PassOp
+
 	prevScale    float32
 	prevViewport image.Rectangle
 	prevSlabGen      uint64
