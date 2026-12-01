@@ -6,9 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/internal/binding"
 	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/motion"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/probe"
 	"github.com/ekesti/etch/internal/scene"
@@ -491,5 +493,188 @@ func TestSurfaceResidencyTimerZeroAllocAndDetach(t *testing.T) {
 	surf.Detach()
 	if rt.Surfaces() != 0 {
 		t.Fatalf("Surfaces() after Detach = %d, want 0", rt.Surfaces())
+	}
+}
+
+func TestSurfaceMotionAndBindingOklabAuditParity(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("darwin Metal audit parity test requires darwin")
+	}
+	var layer scene.LayerID
+	var param scene.ParamID
+	var tokA, tokB binding.TokenID
+	var look binding.LookID
+	var spr motion.TrackID
+
+	h, err := NewHarness(HarnessOptions{
+		Width:   96,
+		Height:  96,
+		Backend: "metal",
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				sc := s.Scene()
+				tbl := s.Bindings()
+				mot := s.Motion()
+				tokA = tbl.AddColorToken(binding.PremulRGBA(0.8, 0.2, 0.2, 1))
+				tokB = tbl.AddColorToken(binding.PremulRGBA(0.2, 0.65, 0.9, 1))
+				look = tbl.AddLook(binding.DefaultLookSpec)
+				param, _ = sc.Params().Alloc(scene.ParamEntry{})
+				tbl.AddColorBinding(binding.ColorBindingSpec{
+					Target: param,
+					Base:   tokA,
+					Hover:  tokB,
+					Look:   look,
+					Mix:    binding.MixOklab,
+				})
+				layer, _ = sc.Layers().Alloc(scene.LayerDesc{
+					Parent:    0,
+					Flags:     scene.LayerVisible | scene.LayerSnapOnSettle,
+					Opacity:   1,
+					Transform: scene.IdentityTransform(),
+				})
+				spr = mot.AddSpring(motion.SpringSnappy, 0, 24, nil)
+				tbl.AddLayerBinding(binding.LayerBindingSpec{
+					Target:      layer,
+					BaseX:       12,
+					BaseY:       16,
+					BaseOpacity: 1,
+					TranslateX:  spr,
+					Look:        look,
+					PressScale:  0.95,
+				})
+				sc.AllocChunk(0, 0, []scene.Primitive{
+					scene.InlineRectPrimitive(0, 0, 0, 96, 96, [4]float32{}, 0, scene.PackRGBA8(16, 20, 26, 255)),
+				})
+				sc.AllocChunk(layer, 0, []scene.Primitive{
+					scene.RectPrimitive(layer, 0, 0, 32, 32, [4]float32{6, 6, 6, 6}, 0, param, 0),
+				})
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(0)
+	h.Surface.Bindings().SetLookFlag(h.Surface.Motion(), look, binding.LookHovered, true)
+	h.Surface.MarkDirty(content.DirtyMotion)
+
+	// Step motion & bindings to completion -> settles cleanly with 0 pending frames.
+	for range 120 {
+		if !h.StepFrame(8 * time.Millisecond) {
+			break
+		}
+	}
+	if h.Surface.Motion().ActiveCount() != 0 {
+		t.Fatalf("expected all motion tracks to settle, active=%d", h.Surface.Motion().ActiveCount())
+	}
+
+	h.AssertAuditParity(t, func(sc *scene.Scene) {
+		p, _ := sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.2, 0.65, 0.9, 1)})
+		l, _ := sc.Layers().Alloc(scene.LayerDesc{
+			Parent:    0,
+			Flags:     scene.LayerVisible | scene.LayerSnapOnSettle,
+			Opacity:   1,
+			Transform: scene.TranslateTransform(36, 16), // BaseX(12)+spr(24), BaseY(16)
+		})
+		sc.AllocChunk(0, 0, []scene.Primitive{
+			scene.InlineRectPrimitive(0, 0, 0, 96, 96, [4]float32{}, 0, scene.PackRGBA8(16, 20, 26, 255)),
+		})
+		sc.AllocChunk(l, 0, []scene.Primitive{
+			scene.RectPrimitive(l, 0, 0, 32, 32, [4]float32{6, 6, 6, 6}, 0, p, 0),
+		})
+	}, 1)
+
+	// Marking dirty inside OnAnimate / OnSettle drains into the same frame without
+	// scheduling a spurious extra frame once nothing remains active.
+	markCount := 0
+	h2, err := NewHarness(HarnessOptions{
+		Width:    64,
+		Height:   64,
+		Backend:  "software",
+		Renderer: software.NewRenderer(64, 64, 1),
+		Callbacks: Callbacks{
+			OnAnimate: func(s *Surface, _ time.Duration) bool {
+				markCount++
+				if markCount == 1 {
+					s.MarkDirty(content.DirtyPaint)
+				}
+				return false
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h2.Close()
+	h2.Surface.MarkDirty(content.DirtyTree)
+	if !h2.StepFrame(8 * time.Millisecond) {
+		t.Fatal("expected initial frame to fire")
+	}
+	if h2.StepFrame(8 * time.Millisecond) {
+		t.Fatal("expected MarkDirty inside OnAnimate during frame to drain without scheduling an extra frame")
+	}
+}
+
+func BenchmarkSurface100SpringsFrame(b *testing.B) {
+	var tracks [100]motion.TrackID
+	var looks [100]binding.LookID
+	h, err := NewHarness(HarnessOptions{
+		Width:    256,
+		Height:   256,
+		Backend:  "software",
+		Renderer: software.NewRenderer(256, 256, 1),
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				sc := s.Scene()
+				tbl := s.Bindings()
+				mot := s.Motion()
+				tokA := tbl.AddColorToken(binding.PremulRGBA(0.2, 0.3, 0.4, 1))
+				tokB := tbl.AddColorToken(binding.PremulRGBA(0.4, 0.7, 0.95, 1))
+				for i := range 100 {
+					looks[i] = tbl.AddLook(binding.DefaultLookSpec)
+					pid, _ := sc.Params().Alloc(scene.ParamEntry{})
+					tbl.AddColorBinding(binding.ColorBindingSpec{Target: pid, Base: tokA, Hover: tokB, Look: looks[i], Mix: binding.MixOklab})
+					lid, _ := sc.Layers().Alloc(scene.LayerDesc{Parent: 0, Flags: scene.LayerVisible, Opacity: 1})
+					tracks[i] = mot.AddSpring(motion.SpringSnappy, 0, 40, nil)
+					tbl.AddLayerBinding(binding.LayerBindingSpec{
+						Target:      lid,
+						BaseX:       float32((i % 10) * 20),
+						BaseY:       float32((i / 10) * 20),
+						BaseOpacity: 1,
+						TranslateX:  tracks[i],
+						Look:        looks[i],
+					})
+					sc.AllocChunk(lid, 0, []scene.Primitive{
+						scene.RectPrimitive(lid, 0, 0, 16, 16, [4]float32{2, 2, 2, 2}, 0, pid, 0),
+					})
+					tbl.SetLookFlag(mot, looks[i], binding.LookHovered, true)
+				}
+			},
+		},
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(0)
+
+	b.ReportAllocs()
+	for b.Loop() {
+		if !h.StepFrame(8 * time.Millisecond) {
+			mot := h.Surface.Motion()
+			tbl := h.Surface.Bindings()
+			for i := range 100 {
+				mot.SetSpringValue(tracks[i], 0)
+				mot.SetSpringTarget(tracks[i], 40, nil, nil)
+				tbl.SetLookFlag(mot, looks[i], binding.LookHovered, false)
+				tbl.SetLookFlag(mot, looks[i], binding.LookHovered, true)
+			}
+			h.Surface.MarkDirty(content.DirtyMotion)
+		}
 	}
 }

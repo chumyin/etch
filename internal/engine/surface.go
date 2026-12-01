@@ -8,10 +8,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ekesti/etch/internal/binding"
 	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/gpu/backend"
 	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/motion"
 	"github.com/ekesti/etch/internal/pacing"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/probe"
@@ -55,6 +57,8 @@ type Surface struct {
 	factory    gpu.RendererFactory
 	pacer      pacing.Pacer
 	residency  pacing.Residency
+	motion     *motion.Manager
+	bindings   *binding.Table
 	nowFn      func() time.Duration
 	noResTimer bool
 
@@ -68,6 +72,7 @@ type Surface struct {
 
 	frameRequested atomic.Bool
 	framePosted    atomic.Bool
+	inRenderFrame  atomic.Bool
 	dirtyBits      atomic.Uint32
 	wakeReason     atomic.Uint32
 	resTier        atomic.Uint32
@@ -112,6 +117,8 @@ func NewSurface(opts SurfaceOptions) *Surface {
 		initR:      opts.Renderer,
 		factory:    opts.Factory,
 		residency:  pacing.NewResidency(rt.ResidencyCfg),
+		motion:     motion.NewManager(),
+		bindings:   binding.NewTable(),
 		nowFn:      nowFn,
 		noResTimer: opts.NoResidencyTimer,
 		visible:    true,
@@ -139,6 +146,12 @@ func (s *Surface) Pacer() *pacing.Pacer { return &s.pacer }
 
 // Residency returns s's monotonic residency state machine.
 func (s *Surface) Residency() *pacing.Residency { return &s.residency }
+
+// Motion returns s's Tier-1/Tier-3 animation & scroll physics manager.
+func (s *Surface) Motion() *motion.Manager { return s.motion }
+
+// Bindings returns s's Oklab/palette/look/link GPU binding table.
+func (s *Surface) Bindings() *binding.Table { return s.bindings }
 
 // ResidencyTier returns s's latest observed ResidencyTier safely from any goroutine.
 func (s *Surface) ResidencyTier() platform.ResidencyTier {
@@ -326,7 +339,7 @@ func (s *Surface) RequestFrame(reason probe.WakeReason) {
 }
 
 func (s *Surface) requestFrameOnMain(reason probe.WakeReason) {
-	if s.detached.Load() || s.frameRequested.Swap(true) {
+	if s.detached.Load() || s.inRenderFrame.Load() || s.frameRequested.Swap(true) {
 		return
 	}
 	s.wakeReason.CompareAndSwap(uint32(probe.WakeNone), uint32(reason))
@@ -515,6 +528,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	}
 	sampleNow := s.pacer.SampleTime(ev)
 	s.pacer.BeginFrame(sampleNow, ev.RefreshPeriod)
+	s.inRenderFrame.Store(true)
 	s.frameRequested.Store(false)
 
 	wake := probe.WakeReason(s.wakeReason.Swap(uint32(probe.WakeNone)))
@@ -530,19 +544,29 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 
 	dirty := s.drainDirty()
 
-	var motionActive bool
-	if s.cb.OnAnimate != nil {
-		motionActive = s.cb.OnAnimate(s, sampleNow)
+	var motActiveCnt int
+	var motChanged bool
+	if s.motion != nil {
+		motActiveCnt, motChanged = s.motion.Step(sampleNow, s.env.Preferences.ReduceMotion)
+		if motChanged {
+			dirty |= content.DirtyMotion
+		}
 		if s.detached.Load() {
 			return
 		}
-		if probeOn {
-			now := s.nowFn()
-			rec.Phases[probe.PhaseAnimate] = max(now-tStage, 0)
-			tStage = now
+	}
+	var cbMotionActive bool
+	if s.cb.OnAnimate != nil {
+		cbMotionActive = s.cb.OnAnimate(s, sampleNow)
+		if s.detached.Load() {
+			return
 		}
 	}
-	s.pacer.SetMotionActive(motionActive)
+	if probeOn && (s.motion != nil || s.cb.OnAnimate != nil) {
+		now := s.nowFn()
+		rec.Phases[probe.PhaseAnimate] = max(now-tStage, 0)
+		tStage = now
+	}
 
 	dirty |= s.drainDirty()
 
@@ -567,7 +591,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		s.builtOnce = true
 	}
 
-	if (dirty != 0 || motionActive) && s.cb.OnCommit != nil {
+	if (dirty != 0 || cbMotionActive || motChanged) && s.cb.OnCommit != nil {
 		s.cb.OnCommit(s, dirty)
 		if s.detached.Load() {
 			return
@@ -579,10 +603,31 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		}
 	}
 
+	if s.bindings != nil {
+		pChg, bChg, lChg := s.bindings.Flush(s.sc, s.motion, sampleNow)
+		if pChg || bChg {
+			dirty |= content.DirtyParam
+		}
+		if lChg {
+			dirty |= content.DirtyMotion
+		}
+		if probeOn {
+			now := s.nowFn()
+			rec.Phases[probe.PhaseAnimate] += max(now-tStage, 0)
+			tStage = now
+		}
+	}
+
+	motionActive := cbMotionActive || (s.motion != nil && (motActiveCnt > 0 || s.motion.ActiveCount() > 0))
+	s.pacer.SetMotionActive(motionActive)
+
 	if s.visible {
 		if tier, _, changed := s.residency.MarkActive(sampleNow); changed {
 			s.applyResidency(tier, true)
 		}
+	}
+	if probeOn {
+		tStage = s.nowFn()
 	}
 
 	stats, err := s.driver.Frame(s.viewport, s.scale)
@@ -637,6 +682,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		s.scheduleResidencyTimer(nextCheck)
 	}
 
+	s.inRenderFrame.Store(false)
 	if motionActive {
 		s.requestFrameOnMain(probe.WakeMotion)
 	} else if s.dirtyBits.Load() != 0 {
