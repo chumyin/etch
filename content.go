@@ -166,7 +166,8 @@ func (f *flyoutOfContent) Invalidate()       { f.w.Invalidate() }
 func (f *flyoutOfContent) Close()            { f.w.Close() }
 func (f *flyoutOfContent) OnClose(fn func()) { f.w.OnClosed(fn) }
 
-// MarkDirty marks scope on the window's Content and coalesces a redraw.
+// MarkDirty marks scope on the window's Content and coalesces a redraw
+// without escalating narrow scopes (like DirtyParam or DirtyPaint) to DirtyTree.
 // Safe from any goroutine.
 func (w *Window) MarkDirty(scope content.DirtyScope) {
 	if !w.content {
@@ -175,14 +176,24 @@ func (w *Window) MarkDirty(scope content.DirtyScope) {
 	if c := w.conn.Load(); c != nil {
 		c.MarkDirty(scope)
 	}
-	w.Invalidate()
+	w.scheduleInvalidate()
 }
 
-// Invalidate redraws the window's Content, as after a change of the state
-// its user interface shows. It is safe from any goroutine; calls made
-// before the next frame make one frame.
+// Invalidate marks DirtyTree and redraws the window's Content, as after a
+// change of the state its user interface shows. Safe from any goroutine;
+// calls made before the next frame make one frame.
 func (w *Window) Invalidate() {
-	if !w.content || !w.invalidating.CompareAndSwap(false, true) {
+	if !w.content {
+		return
+	}
+	if c := w.conn.Load(); c != nil {
+		c.MarkDirty(content.DirtyTree)
+	}
+	w.scheduleInvalidate()
+}
+
+func (w *Window) scheduleInvalidate() {
+	if !w.invalidating.CompareAndSwap(false, true) {
 		return
 	}
 	postMain(func() {

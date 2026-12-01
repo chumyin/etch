@@ -412,4 +412,24 @@ func TestMemoryWarningFanOutAndWindowHostEnv(t *testing.T) {
 	if fs.Residency() != platform.ResidencyLowMemory {
 		t.Fatalf("FakeSurface Residency after MemoryWarning = %v, want ResidencyLowMemory", fs.Residency())
 	}
+
+	// MarkDirty(DirtyParam) must preserve narrow scope without escalating to DirtyTree.
+	changedCalls := 0
+	onMain(func() {
+		ct.conn.DrainDirty()
+		ct.onChanged = func() { changedCalls++ }
+	})
+	w.MarkDirty(content.DirtyParam)
+	onMain(func() {})
+	if got := ct.conn.DrainDirty(); got != content.DirtyParam {
+		t.Fatalf("Window.MarkDirty(DirtyParam) = %v, want only DirtyParam", got)
+	}
+	if changedCalls != 1 {
+		t.Fatalf("expected Changed callback once, got %d", changedCalls)
+	}
+	w.Invalidate()
+	onMain(func() {})
+	if got := ct.conn.DrainDirty(); got != content.DirtyTree {
+		t.Fatalf("Window.Invalidate() dirty scope = %v, want DirtyTree", got)
+	}
 }

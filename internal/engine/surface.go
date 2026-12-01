@@ -82,10 +82,15 @@ type Surface struct {
 	env            content.Env
 	viewport       image.Rectangle
 	scale          float32
+	driverW        int
+	driverH        int
+	driverScale    float32
 	visible        bool
+	focused        bool
 	accessOn       bool
 	builtOnce      bool
 	presentedFirst bool
+	hadCompLayers  bool
 
 	frameRequested atomic.Bool
 	framePosted    atomic.Bool
@@ -281,10 +286,14 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 		}
 	}
 	s.driver = gpu.NewSurfaceDriver(s.sc, s.rt.Resources(), r, factory)
-	_ = s.driver.Resize(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), maxFloat32(s.scale, 1))
+	s.resizeDriverIfNeeded(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), maxFloat32(s.scale, 1))
 
 	if conn != nil {
+		if pre := content.DirtyScope(s.dirtyBits.Swap(0)); pre != content.DirtyNone {
+			conn.MarkDirty(pre)
+		}
 		s.visible = !conn.Env.Occluded
+		s.focused = conn.Env.Focused
 		if conn.Env.Scale > 0 && s.scale <= 0 {
 			s.scale = float32(conn.Env.Scale)
 		}
@@ -303,13 +312,28 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 		s.scheduleResidencyTimer(nextCheck)
 
 		conn.Changed = func() {
-			s.MarkDirty(content.DirtyTree)
+			if conn.Dirty() == content.DirtyNone {
+				s.markDirtyOnMain(content.DirtyTree, probe.WakeDirty)
+			} else {
+				s.requestFrameOnMain(probe.WakeDirty)
+			}
 		}
 		conn.Event = s.handleEvent
 		conn.EnvChanged = s.handleEnvChanged
 		conn.Capture = s.Capture
 		conn.Detach = s.Detach
 	}
+}
+
+func (s *Surface) resizeDriverIfNeeded(w, h int, scale float32) bool {
+	if s.driver == nil || (s.driverW == w && s.driverH == h && s.driverScale == scale) {
+		return false
+	}
+	if err := s.driver.Resize(w, h, scale); err != nil {
+		return false
+	}
+	s.driverW, s.driverH, s.driverScale = w, h, scale
+	return true
 }
 
 func maxFloat32(a, b float32) float32 {
@@ -351,19 +375,27 @@ func (s *Surface) markDirtyOnMain(scope content.DirtyScope, reason probe.WakeRea
 	s.markDirtyWithWake(scope, reason, true)
 }
 
+func (s *Surface) hasDirty() bool {
+	if s.conn != nil {
+		return s.conn.Dirty() != content.DirtyNone || s.dirtyBits.Load() != 0
+	}
+	return s.dirtyBits.Load() != 0
+}
+
 func (s *Surface) markDirtyWithWake(scope content.DirtyScope, reason probe.WakeReason, onMain bool) {
 	if scope == content.DirtyNone || s.detached.Load() {
 		return
 	}
-	for {
-		old := s.dirtyBits.Load()
-		next := old | uint32(scope)
-		if next == old || s.dirtyBits.CompareAndSwap(old, next) {
-			break
-		}
-	}
 	if s.conn != nil {
 		s.conn.MarkDirty(scope)
+	} else {
+		for {
+			old := s.dirtyBits.Load()
+			next := old | uint32(scope)
+			if next == old || s.dirtyBits.CompareAndSwap(old, next) {
+				break
+			}
+		}
 	}
 	s.wakeReason.CompareAndSwap(uint32(probe.WakeNone), uint32(reason))
 	if onMain {
@@ -384,7 +416,7 @@ func (s *Surface) postRequestFrame() {
 	if s.detached.Load() {
 		return
 	}
-	if s.dirtyBits.Load() != 0 || s.wakeReason.Load() != uint32(probe.WakeNone) {
+	if s.hasDirty() || s.wakeReason.Load() != uint32(probe.WakeNone) {
 		reason := probe.WakeReason(s.wakeReason.Load())
 		if reason == probe.WakeNone {
 			reason = probe.WakeDirty
@@ -525,6 +557,63 @@ func (s *Surface) buildMemSample(sampleNow time.Duration, frame, purgeableBytes 
 	return m
 }
 
+func (s *Surface) applyVisibility(visible bool, now time.Duration) {
+	prevTier := s.residency.Tier()
+	wasVisible := s.visible
+	if wasVisible == visible && !(visible && prevTier == platform.ResidencyLowMemory) {
+		return
+	}
+	s.visible = visible
+	s.env.Occluded = !visible
+	if s.conn != nil {
+		s.conn.Env.Occluded = !visible
+	}
+	tier, nextCheck, changed := s.residency.SetHidden(!visible, now)
+	if changed {
+		s.applyResidency(tier, true)
+	}
+	s.scheduleResidencyTimer(nextCheck)
+	if visible {
+		if prevTier == platform.ResidencyHidden || prevTier == platform.ResidencyLowMemory {
+			s.sc.ResetSwapchainHistory()
+			s.coldResumeNext = true
+			s.markDirtyOnMain(content.DirtyPaint, probe.WakeExplicit)
+		} else {
+			s.requestFrameOnMain(probe.WakeExplicit)
+		}
+	}
+}
+
+func (s *Surface) applyFocus(focused bool, now time.Duration) {
+	if s.focused == focused {
+		return
+	}
+	s.focused = focused
+	s.env.Focused = focused
+	if s.conn != nil {
+		s.conn.Env.Focused = focused
+	}
+	tier, nextCheck, changed := s.residency.SetFocused(focused, now)
+	if changed {
+		s.applyResidency(tier, true)
+	}
+	s.scheduleResidencyTimer(nextCheck)
+}
+
+func (s *Surface) applyAccessibility(on bool, wake probe.WakeReason) {
+	if s.accessOn == on {
+		return
+	}
+	s.accessOn = on
+	s.env.AccessibilityOn = on
+	if s.conn != nil {
+		s.conn.Env.AccessibilityOn = on
+	}
+	if on {
+		s.markDirtyOnMain(content.DirtyAccess, wake)
+	}
+}
+
 func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
 	if s.detached.Load() {
 		return
@@ -539,36 +628,25 @@ func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
 		if s.conn != nil {
 			host = s.conn.Host
 		}
+		prevVP, prevScale := s.viewport, s.scale
 		s.syncGeometryFromHost(host)
 		if host == nil {
 			s.scale = float32(env.Scale)
 		}
-		if s.driver != nil {
-			_ = s.driver.Resize(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), s.scale)
+		if s.resizeDriverIfNeeded(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), maxFloat32(s.scale, 1)) ||
+			s.viewport != prevVP || s.scale != prevScale {
+			s.coldResumeNext = true
+			s.markDirtyOnMain(content.DirtyLayout, probe.WakeEnv)
 		}
-		s.coldResumeNext = true
-		s.markDirtyOnMain(content.DirtyLayout, probe.WakeEnv)
 	}
 	if mask&content.EnvOccluded != 0 {
-		s.visible = !env.Occluded
-		tier, nextCheck, changed := s.residency.SetHidden(env.Occluded, now)
-		if changed {
-			s.applyResidency(tier, true)
-		}
-		s.scheduleResidencyTimer(nextCheck)
+		s.applyVisibility(!env.Occluded, now)
 	}
 	if mask&content.EnvFocused != 0 {
-		tier, nextCheck, changed := s.residency.SetFocused(env.Focused, now)
-		if changed {
-			s.applyResidency(tier, true)
-		}
-		s.scheduleResidencyTimer(nextCheck)
+		s.applyFocus(env.Focused, now)
 	}
 	if mask&content.EnvAccessibility != 0 {
-		s.accessOn = env.AccessibilityOn
-		if env.AccessibilityOn {
-			s.markDirtyOnMain(content.DirtyAccess, probe.WakeEnv)
-		}
+		s.applyAccessibility(env.AccessibilityOn, probe.WakeEnv)
 	}
 	if s.cb.OnEnvChanged != nil {
 		s.cb.OnEnvChanged(s, env, mask)
@@ -653,58 +731,27 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent) platform.EventOu
 	switch ev.Kind {
 	case platform.SurfaceResize:
 		s.syncGeometryFromHost(host)
-		if s.driver != nil {
-			_ = s.driver.Resize(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), s.scale)
-		}
+		s.resizeDriverIfNeeded(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), maxFloat32(s.scale, 1))
 		s.coldResumeNext = true
 		s.markDirtyOnMain(content.DirtyLayout, probe.WakeResize)
 	case platform.SurfaceRenew:
 		if s.driver != nil {
 			_ = s.driver.Renew()
+			s.driverW, s.driverH, s.driverScale = 0, 0, 0
+			s.resizeDriverIfNeeded(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), maxFloat32(s.scale, 1))
 		}
 		s.coldResumeNext = true
 		s.markDirtyOnMain(content.DirtyLayout, probe.WakeResize)
 	case platform.SurfaceShown:
-		prevTier := s.residency.Tier()
-		s.visible = true
-		tier, nextCheck, changed := s.residency.SetHidden(false, now)
-		if changed {
-			s.applyResidency(tier, true)
-		}
-		s.scheduleResidencyTimer(nextCheck)
-		if prevTier == platform.ResidencyHidden || prevTier == platform.ResidencyLowMemory {
-			s.sc.ResetSwapchainHistory()
-			s.coldResumeNext = true
-			s.markDirtyOnMain(content.DirtyPaint, probe.WakeExplicit)
-		} else {
-			s.requestFrameOnMain(probe.WakeExplicit)
-		}
+		s.applyVisibility(true, now)
 	case platform.SurfaceHidden:
-		s.visible = false
-		tier, nextCheck, changed := s.residency.SetHidden(true, now)
-		if changed {
-			s.applyResidency(tier, true)
-		}
-		s.scheduleResidencyTimer(nextCheck)
+		s.applyVisibility(false, now)
 	case platform.SurfaceFocus, platform.SurfaceBlur:
-		tier, nextCheck, changed := s.residency.SetFocused(ev.Kind == platform.SurfaceFocus, now)
-		if changed {
-			s.applyResidency(tier, true)
-		}
-		s.scheduleResidencyTimer(nextCheck)
+		s.applyFocus(ev.Kind == platform.SurfaceFocus, now)
 	case platform.AccessibilityOn:
-		s.accessOn = true
-		s.env.AccessibilityOn = true
-		if s.conn != nil {
-			s.conn.Env.AccessibilityOn = true
-		}
-		s.markDirtyOnMain(content.DirtyAccess, probe.WakeExplicit)
+		s.applyAccessibility(true, probe.WakeExplicit)
 	case platform.AccessibilityOff:
-		s.accessOn = false
-		s.env.AccessibilityOn = false
-		if s.conn != nil {
-			s.conn.Env.AccessibilityOn = false
-		}
+		s.applyAccessibility(false, probe.WakeExplicit)
 	case platform.SurfaceLowMemory:
 		s.MemoryWarning()
 	default:
@@ -751,7 +798,7 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent) platform.EventOu
 		if s.detached.Load() {
 			return out
 		}
-		if out.Consumed() && s.dirtyBits.Load() == 0 {
+		if out.Consumed() && !s.hasDirty() {
 			s.requestFrameOnMain(probe.WakeInput)
 		}
 	}
@@ -760,6 +807,10 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent) platform.EventOu
 
 func (s *Surface) restoreDirty(dirty content.DirtyScope) {
 	if dirty == 0 || s.detached.Load() {
+		return
+	}
+	if s.conn != nil {
+		s.conn.MarkDirty(dirty)
 		return
 	}
 	for {
@@ -1012,6 +1063,13 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	if dirty != 0 || motionActive || overlayChanged || !s.hasPlan {
 		s.refreshLastPlan()
 	}
+	if err == nil && s.conn != nil && s.conn.SyncCompositor != nil && s.hasPlan {
+		layers := s.lastPlan.CompositorLayers
+		if len(layers) > 0 || s.hadCompLayers {
+			s.conn.SyncCompositor(layers)
+			s.hadCompLayers = len(layers) > 0
+		}
+	}
 
 	if err != nil {
 		s.restoreDirty(dirty)
@@ -1054,7 +1112,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	s.inRenderFrame.Store(false)
 	if motionActive {
 		s.requestFrameOnMain(probe.WakeMotion)
-	} else if s.dirtyBits.Load() != 0 {
+	} else if s.hasDirty() {
 		s.requestFrameOnMain(probe.WakeDirty)
 	}
 

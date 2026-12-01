@@ -1093,3 +1093,75 @@ func TestProbeA2TimelineMemCadenceAndRuntimeSnapshot(t *testing.T) {
 	}
 	<-done
 }
+
+func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
+	var syncCalls int
+	h, err := NewHarness(HarnessOptions{
+		Width:  200,
+		Height: 160,
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, _ content.DirtyScope) {
+				sc := s.Scene()
+				promo, _ := sc.Layers().Alloc(scene.LayerDesc{
+					Parent:             0,
+					Flags:              scene.LayerVisible | scene.LayerPromoted,
+					Opacity:            1,
+					Transform:          scene.IdentityTransform(),
+					CompositorKind:     platform.CompositorVibrancy,
+					CompositorMaterial: 1,
+					CompositorBounds:   platform.RectF{X: 10, Y: 10, W: 80, H: 60},
+				})
+				sc.AllocChunk(promo, 0, []scene.Primitive{
+					scene.InlineRectPrimitive(promo, 10, 10, 80, 60, [4]float32{}, 0, scene.PackRGBA8(40, 80, 120, 255)),
+				})
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Conn.SyncCompositor = func(layers []platform.CompositorLayer) bool {
+		syncCalls += len(layers)
+		return false
+	}
+	h.Runtime.Probe.SetMask(probe.MaskFrame)
+
+	// Narrow DirtyParam via Conn.Changed must NOT escalate to DirtyTree.
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(0)
+	if syncCalls == 0 {
+		t.Fatal("expected SyncCompositor to receive promoted layer")
+	}
+
+	h.Conn.MarkDirty(content.DirtyParam)
+	h.Conn.Changed()
+	if got := h.Conn.Dirty(); got != content.DirtyParam {
+		t.Fatalf("expected single dirty mask DirtyParam, got %v", got)
+	}
+	h.StepFrame(8 * time.Millisecond)
+	recs := h.Runtime.Probe.Recent(nil)
+	if last := recs[len(recs)-1]; last.RootRebuild {
+		t.Fatalf("expected DirtyParam frame not to trigger RootRebuild: %+v", last)
+	}
+
+	// Simulate content.go dispatchSurfaceEvent: EnvChanged(EnvOccluded:false) followed by SurfaceShown.
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
+	h.Advance(6 * time.Second)
+	if h.Surface.ResidencyTier() != platform.ResidencyHidden {
+		t.Fatalf("expected ResidencyHidden, got %v", h.Surface.ResidencyTier())
+	}
+	h.Conn.Env.Occluded = false
+	h.Conn.EnvChanged(h.Conn.Env, content.EnvOccluded)
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceShown})
+	h.StepFrame(8 * time.Millisecond)
+	recs = h.Runtime.Probe.Recent(nil)
+	last := recs[len(recs)-1]
+	if h.Surface.ResidencyTier() != platform.ResidencyActive {
+		t.Fatalf("expected ResidencyActive after SurfaceShown, got %v", h.Surface.ResidencyTier())
+	}
+	if last.Flags&probe.FrameFlagColdResume == 0 || !last.FullDamage {
+		t.Fatalf("expected cold-resume + FullDamage after Hidden->Shown via EnvChanged+SurfaceShown, got %+v", last)
+	}
+}

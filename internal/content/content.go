@@ -198,6 +198,11 @@ func (c *Conn) MarkDirty(scope DirtyScope) bool {
 	}
 }
 
+// Dirty returns the coalesced pending DirtyScope flags without clearing them.
+func (c *Conn) Dirty() DirtyScope {
+	return DirtyScope(c.dirty.Load())
+}
+
 // DrainDirty atomically reads and clears the coalesced DirtyScope flags.
 func (c *Conn) DrainDirty() DirtyScope {
 	return DirtyScope(c.dirty.Swap(0))
