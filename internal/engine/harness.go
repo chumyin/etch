@@ -3,7 +3,6 @@ package engine
 import (
 	"fmt"
 	"image"
-	"testing"
 	"time"
 
 	"github.com/ekesti/etch/internal/content"
@@ -266,15 +265,6 @@ func (h *Harness) Resize(width, height int, scale float64) {
 // Readback returns the current frame pixels in premultiplied RGBA8.
 func (h *Harness) Readback() (w, hPx int, rgba []byte) {
 	return h.Surface.Capture()
-}
-
-// AssertAuditParity compares the Harness's live incremental frame against a fresh
-// clean full scene built via rebuildFull and rendered with the same backend.
-func (h *Harness) AssertAuditParity(t testing.TB, rebuildFull func(*scene.Scene), maxDelta int) {
-	t.Helper()
-	if err := h.CompareAuditParity(rebuildFull, maxDelta); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // CompareAuditParity renders rebuildFull cleanly and returns any mismatch error.

@@ -45,6 +45,7 @@ type CompileStats struct {
 	DirtyPrimitives int
 	DirtyParams     int
 	DamageRectCount int
+	ClipTiers       [4]uint16 // [Scissor, RoundedSDF, Stencil, A8Mask]
 }
 
 // FramePlan holds the compiled per-frame draw plan, GPU upload ranges,
@@ -136,7 +137,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	dirtyParamMask := s.params.DirtyMask()
 	structDirty := s.layers.StructureDirty()
 	layersDirty := len(s.prevLayers) != nLayers || structDirty
-	clipTiersChanged, promotedDirty := s.resolveLayers(scale, dirtyParamMask, &layersDirty)
+	clipTiersChanged, promotedDirty, clipTiers := s.resolveLayers(scale, dirtyParamMask, &layersDirty)
 
 	// Drain chunk removals before scanning live chunks and blur expansion.
 	for _, rem := range s.pendingRemovals {
@@ -229,6 +230,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 			DirtyPrimitives: sumSlabDirty(slabDirty),
 			DirtyParams:     sumParamDirty(paramDirty),
 			DamageRectCount: len(damageRects),
+			ClipTiers:       clipTiers,
 		},
 	}
 	s.prevLayerVer = s.layers.Version()
@@ -469,7 +471,7 @@ func (s *Scene) rebuildLayerOrder() {
 	}
 }
 
-func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDirty *bool) (clipTiersChanged, promotedDirty bool) {
+func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDirty *bool) (clipTiersChanged, promotedDirty bool, clipTiers [4]uint16) {
 	slots := s.layers.slots
 	hasPromotedNow := len(s.compLayers) > 0
 	s.clips = s.clips[:0]
@@ -536,6 +538,10 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		if hasChain {
 			flags |= LayerGPUFlagHasClipChain
 		}
+		if visible && op > 0 && tier >= ClipScissor && tier <= ClipA8Mask &&
+			(hasChain || (clipBounds[2] > 0 && clipBounds[3] > 0)) {
+			clipTiers[tier-ClipScissor]++
+		}
 
 		gpu := LayerGPU{
 			Transform:  wt,
@@ -561,7 +567,7 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 			}
 		}
 	}
-	return clipTiersChanged, promotedDirty
+	return clipTiersChanged, promotedDirty, clipTiers
 }
 
 func (s *Scene) resolveLayerClip(id LayerID, desc LayerDesc, wt Transform2D, pGPU LayerGPU) (tier ClipTier, bounds, radii [4]float32, aux uint16, hasChain bool, head uint16) {

@@ -1132,6 +1132,9 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		if s.overlay.active() {
 			rec.Flags |= probe.FrameFlagOverlayActive
 			ovPrims := s.overlay.primCount()
+			if ovPrims > 0 && rec.Draws > 0 {
+				rec.Draws--
+			}
 			if inst >= ovPrims {
 				inst -= ovPrims
 			} else {
@@ -1150,22 +1153,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		if wantGPU {
 			rec.PurgeableBytes = stats.PurgeableBytes
 			if plan := s.sc.LastPlan(); plan != nil {
-				for i := range plan.Layers {
-					if scene.LayerID(i) == s.overlay.layer {
-						continue
-					}
-					lg := &plan.Layers[i]
-					if !lg.Visible() || lg.Opacity <= 0 {
-						continue
-					}
-					if !lg.HasClipChain() && (lg.ClipBounds[2] <= 0 || lg.ClipBounds[3] <= 0) {
-						continue
-					}
-					tier := lg.ClipTier()
-					if tier >= scene.ClipScissor && tier <= scene.ClipA8Mask {
-						rec.ClipTiers[tier-scene.ClipScissor]++
-					}
-				}
+				rec.ClipTiers = plan.Stats.ClipTiers
 			}
 		}
 		if s.rt != nil {

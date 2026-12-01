@@ -5,7 +5,6 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/probe"
 	"github.com/ekesti/etch/internal/scene"
 )
@@ -164,48 +163,27 @@ func (o *probeOverlay) syncBeforeFrame(s *Surface, dirty content.DirtyScope, mot
 }
 
 func (o *probeOverlay) appendClipTierOutlines(sc *scene.Scene) {
-	lt := sc.Layers()
-	n := lt.Len()
-	for i := 0; i < n; i++ {
-		lid := scene.LayerID(i)
-		if lid == o.layer {
+	plan := sc.LastPlan()
+	if plan == nil {
+		return
+	}
+	for i := range plan.Layers {
+		if scene.LayerID(i) == o.layer {
 			continue
 		}
-		desc, ok := lt.Get(lid)
-		if !ok || desc.Flags&scene.LayerVisible == 0 || desc.Opacity <= 0 {
+		lg := &plan.Layers[i]
+		if !lg.Visible() || lg.Opacity <= 0 {
 			continue
 		}
-		const clipMask = scene.LayerClipRect | scene.LayerClipRounded | scene.LayerClipA8Mask
-		if desc.Flags&clipMask == 0 || desc.ClipBounds.W <= 0 || desc.ClipBounds.H <= 0 {
+		if !lg.HasClipChain() && (lg.ClipBounds[2] <= 0 || lg.ClipBounds[3] <= 0) {
 			continue
 		}
-		// Compute world transform across parent layers synchronously for zero-lag current-frame bounds.
-		wt := desc.Transform
-		cur := desc.Parent
-		isChain := false
-		for depth := 0; cur != 0 && depth < 64; depth++ {
-			pd, pok := lt.Get(cur)
-			if !pok {
-				break
-			}
-			if pd.Flags&clipMask != 0 {
-				isChain = true
-			}
-			wt = scene.MulTransform(pd.Transform, wt)
-			cur = pd.Parent
+		tier := lg.ClipTier()
+		if tier == scene.ClipNone {
+			continue
 		}
-		tier := scene.ClipScissor
-		switch {
-		case desc.Flags&scene.LayerClipA8Mask != 0:
-			tier = scene.ClipA8Mask
-		case !scene.IsAxisAligned(wt) || (isChain && desc.Flags&scene.LayerClipRounded == 0):
-			tier = scene.ClipStencil
-		case desc.Flags&scene.LayerClipRounded != 0:
-			tier = scene.ClipRoundedSDF
-		}
-
-		cb := worldClipAABB(wt, desc.ClipBounds)
-		if cb.W <= 0 || cb.H <= 0 {
+		x, y, w, h := lg.ClipBounds[0], lg.ClipBounds[1], lg.ClipBounds[2], lg.ClipBounds[3]
+		if !(w > 0 && h > 0) {
 			continue
 		}
 		var fillCol, edgeCol uint32
@@ -223,22 +201,8 @@ func (o *probeOverlay) appendClipTierOutlines(sc *scene.Scene) {
 			fillCol = packPremulRGBA8(224, 64, 251, 36)
 			edgeCol = packPremulRGBA8(224, 64, 251, 220)
 		}
-		o.appendOutline(float32(cb.X), float32(cb.Y), float32(cb.W), float32(cb.H), 1.5, fillCol, edgeCol)
+		o.appendOutline(x, y, w, h, 1.5, fillCol, edgeCol)
 	}
-}
-
-func worldClipAABB(m scene.Transform2D, r platform.RectF) platform.RectF {
-	x0, y0 := float32(r.X), float32(r.Y)
-	x1, y1 := float32(r.X+r.W), float32(r.Y+r.H)
-	ax, ay := m[0]*x0+m[2]*y0+m[4], m[1]*x0+m[3]*y0+m[5]
-	bx, by := m[0]*x1+m[2]*y0+m[4], m[1]*x1+m[3]*y0+m[5]
-	cx, cy := m[0]*x1+m[2]*y1+m[4], m[1]*x1+m[3]*y1+m[5]
-	dx, dy := m[0]*x0+m[2]*y1+m[4], m[1]*x0+m[3]*y1+m[5]
-	minX := min(min(ax, bx), min(cx, dx))
-	minY := min(min(ay, by), min(cy, dy))
-	maxX := max(max(ax, bx), max(cx, dx))
-	maxY := max(max(ay, by), max(cy, dy))
-	return platform.RectF{X: float64(minX), Y: float64(minY), W: float64(maxX - minX), H: float64(maxY - minY)}
 }
 
 func (o *probeOverlay) recordDamage(s *Surface, dirty content.DirtyScope, motionActive bool) {
