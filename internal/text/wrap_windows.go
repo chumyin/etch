@@ -185,7 +185,11 @@ func (e *dwrite) endFrame() {
 			delete(e.wholes, k)
 		}
 	}
+	e.long = pruneLongEntries(e.long, e.frame, keptWholeFrames)
 }
 
 // releaseShaping lets go of all texts kept, as windows go idle.
-func (e *dwrite) releaseShaping() { clear(e.wholes) }
+func (e *dwrite) releaseShaping() {
+	clear(e.wholes)
+	e.long = nil
+}

@@ -439,6 +439,8 @@ type pangoEngine struct {
 	seg    segmenter.Segmenter
 	breaks []bool
 	kept   []bool
+	long   []*longEntry
+	frame  uint64
 
 	scratchSurf     uintptr
 	scratchW        int32
@@ -448,6 +450,7 @@ type pangoEngine struct {
 // setFontRendering takes the desktop's settings (platform.FontRendering)
 // for the fonts made from now on.
 func (e *pangoEngine) setFontRendering(antialias, hinting, subpixels string) {
+	e.long = nil
 	e.antialias = map[string]int32{"none": cairoAntialiasNone, "gray": cairoAntialiasGray, "subpixel": cairoAntialiasSubpixel}[antialias]
 	e.hintStyle = map[string]int32{"none": cairoHintStyleNone, "slight": cairoHintStyleSlight, "medium": cairoHintStyleMedium, "full": cairoHintStyleFull}[hinting]
 	e.subpixels = map[string]int32{"rgb": 1, "bgr": 2, "vrgb": 3, "vbgr": 4}[subpixels]
@@ -479,6 +482,7 @@ func (e *pangoEngine) setUIFamily(family string) {
 	if family == e.uiFamily {
 		return
 	}
+	e.long = nil
 	e.uiFamily = family
 	for _, d := range e.descs {
 		pangoLib.descFree(d)
@@ -754,6 +758,9 @@ func (e *pangoEngine) shape(text []rune, style Style, spans []Span, width float3
 	}
 	kept := e.keptWords(text, style, spans, width)
 	if kept == nil {
+		if width > 0 && len(text) >= longParagraphThreshold {
+			return e.shapeWindows(text, style, spans, width, rtl, wholeWords)
+		}
 		return e.layoutLines(text, style, spans, width, rtl, wholeWords, nil)
 	}
 	// Pango does not break a kept word even when it is longer than a line,
@@ -1547,6 +1554,7 @@ func writeCacheFile(dir, path string, data []byte) error {
 // register adds a font file to fontconfig's fonts for the app, from the
 // user's cache directory, and its faces again under family.
 func (e *pangoEngine) register(data []byte, family string) error {
+	e.long = nil
 	l := &pangoLib
 	if l.fcConfigAppFontAddFile == nil || l.fcFontSetAdd == nil || l.fontMapConfigChanged == nil {
 		return errors.New("etch: adding fonts needs fontconfig and PangoFT2")
@@ -1818,6 +1826,7 @@ func (e *pangoEngine) fontCount() int { return len(e.fonts) }
 
 // trimFonts evicts the oldest-used Fonts down to keep entries.
 func (e *pangoEngine) trimFonts(keep int) []*Font {
+	e.long = nil
 	if keep < 0 {
 		keep = 0
 	}
@@ -1862,6 +1871,7 @@ func (e *pangoEngine) forgetFonts() {
 	}
 	clear(e.scaled)
 	clear(e.fonts)
+	e.long = nil
 	e.dropScratch()
 }
 

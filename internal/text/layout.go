@@ -387,8 +387,18 @@ type Layout struct {
 	// populated lazily under lazyMu to permit concurrent hit testing/caret calls.
 	lazyMu        unsafe.Pointer // *sync.Mutex
 	boundaries    []int          // retained whole-grapheme offsets for visual navigation
+	decoCache     map[decoCacheKey][]Stroke
 	// Truncated reports that MaxLines cut the text.
 	Truncated bool
+}
+
+type decoCacheKey struct {
+	li, i, j int
+	scale    uint32
+	d        Decoration
+	thick    uint32
+	offset   uint32
+	hasOff   bool
 }
 
 func (l *Layout) lazyLocker() *sync.Mutex {

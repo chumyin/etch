@@ -73,7 +73,7 @@ func (s *System) Decorate(l *Layout, li, i, j int, x, y, scale float32, d Decora
 	if solid {
 		d = Underline
 	}
-	if l == nil || li < 0 || li >= len(l.Lines) {
+	if l == nil || li < 0 || li >= len(l.Lines) || !(scale > 0) || math.IsInf(float64(scale), 0) {
 		return nil
 	}
 	line := &l.Lines[li]
@@ -121,11 +121,13 @@ func (s *System) Decorate(l *Layout, li, i, j int, x, y, scale float32, d Decora
 // AppendDecorations appends retained scene.Primitive rect strokes for decoration
 // d on glyphs [i, j) of line li in layout-local DIPs (dividing pixel strokes by
 // scale). When colorParam is 0, inlineRGBA sets PrimFlagInlineColor.
+// Computed layout-relative strokes are cached per Layout so repeated emits
+// execute in zero allocations without hitting the native text stack.
 func (s *System) AppendDecorations(dst []scene.Primitive, l *Layout, li, i, j int, layerID scene.LayerID, colorParam scene.ParamID, inlineRGBA uint32, scale float32, d Decoration, ls LineStyle) []scene.Primitive {
-	if scale <= 0 {
+	if l == nil || !(scale > 0) || math.IsInf(float64(scale), 0) {
 		return dst
 	}
-	strokes := s.Decorate(l, li, i, j, 0, 0, scale, d, ls)
+	strokes := s.decoratedLocal(l, li, i, j, scale, d, ls)
 	if len(strokes) == 0 {
 		return dst
 	}
@@ -145,6 +147,51 @@ func (s *System) AppendDecorations(dst []scene.Primitive, l *Layout, li, i, j in
 		}
 	}
 	return dst
+}
+
+func (s *System) decoratedLocal(l *Layout, li, i, j int, scale float32, d Decoration, ls LineStyle) []Stroke {
+	if l == nil || li < 0 || li >= len(l.Lines) || !(scale > 0) || math.IsInf(float64(scale), 0) {
+		return nil
+	}
+	line := &l.Lines[li]
+	i, j = max(i, 0), min(j, len(line.Glyphs))
+	if i >= j {
+		return nil
+	}
+	key := decoCacheKey{
+		li:     li,
+		i:      i,
+		j:      j,
+		scale:  math.Float32bits(scale),
+		d:      d,
+		thick:  math.Float32bits(ls.Thick),
+		offset: math.Float32bits(ls.Offset),
+		hasOff: ls.HasOffset && d != Strikethrough,
+	}
+	mu := l.lazyLocker()
+	mu.Lock()
+	if cached, ok := l.decoCache[key]; ok {
+		mu.Unlock()
+		return cached
+	}
+	mu.Unlock()
+
+	computed := s.Decorate(l, li, i, j, 0, 0, scale, d, ls)
+	stored := slices.Clone(computed)
+	if stored == nil {
+		stored = []Stroke{}
+	}
+	mu.Lock()
+	if l.decoCache == nil {
+		l.decoCache = make(map[decoCacheKey][]Stroke, 4)
+	}
+	if prev, ok := l.decoCache[key]; ok {
+		mu.Unlock()
+		return prev
+	}
+	l.decoCache[key] = stored
+	mu.Unlock()
+	return stored
 }
 
 // runs calls fn for each run of glyphs of one font among [i, j).

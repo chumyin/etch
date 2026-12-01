@@ -430,6 +430,7 @@ type dwrite struct {
 	// the hashes of their keys, and frame counts the frames.
 	wholes    map[wholeKey]*keptWhole
 	wrapFonts map[formatKey]*wrapFont
+	long      []*longEntry
 	textSeed  maphash.Seed
 	frame     uint64
 	thin      map[uintptr]bool // whether a font face is too thin for antialiasing
@@ -1079,6 +1080,9 @@ func (e *dwrite) shape(text []rune, style Style, spans []Span, width float32, rt
 		if lines := e.wrapWhole(text, style, width); lines != nil {
 			return lines
 		}
+	}
+	if width > 0 && len(text) >= longParagraphThreshold && !keepsAnyWords(style.Lang, spans) {
+		return e.shapeWindows(text, style, spans, width, rtl, wholeWords)
 	}
 	return e.shapeText(text, style, spans, width, rtl, wholeWords)
 }
@@ -2076,6 +2080,7 @@ func (e *dwrite) colorGlyph(run *dwGlyphRun, dx float32) (bitmap, bool) {
 }
 
 func (e *dwrite) register(data []byte, family string) error {
+	e.long = nil
 	if e.factory5 == 0 {
 		return errors.New("etch: adding fonts needs Windows 10 version 1703 or later")
 	}
@@ -2496,6 +2501,7 @@ func (e *dwrite) fontCount() int { return len(e.fonts) }
 
 // trimFonts evicts the oldest-used Fonts down to keep entries.
 func (e *dwrite) trimFonts(keep int) []*Font {
+	e.long = nil
 	if keep < 0 {
 		keep = 0
 	}
@@ -2532,6 +2538,7 @@ func (e *dwrite) forgetFonts() {
 	clear(e.numbers)
 	clear(e.wholes)
 	clear(e.wrapFonts)
+	e.long = nil
 	e.dropScratch()
 }
 
