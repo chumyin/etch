@@ -731,7 +731,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
 				return stats, err
 			}
-			return stats, nil
+			return stats, gpu.ErrFrameSkipped
 		}
 		if acqRes != vkSuccess && acqRes != vkSuboptimalKHR {
 			return stats, r.dev.vkErr("vkAcquireNextImageKHR", acqRes)
@@ -1246,6 +1246,9 @@ func (r *Renderer) Present() error {
 		if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
 			return err
 		}
+		if presRes == vkErrorOutOfDateKHR {
+			return gpu.ErrFrameSkipped
+		}
 	} else if presRes < 0 {
 		return r.dev.vkErr("vkQueuePresentKHR", presRes)
 	}
@@ -1466,6 +1469,12 @@ func blurMipROI(bx0, by0, bx1, by1 float32, fullW, fullH, dstW, dstH, padMip int
 	}
 }
 
+func transformScale(t scene.Transform2D) (sx, sy, rScale float32) {
+	sx = float32(math.Hypot(float64(t[0]), float64(t[1])))
+	sy = float32(math.Hypot(float64(t[2]), float64(t[3])))
+	return sx, sy, min(sx, sy)
+}
+
 func (r *Renderer) encodeBackdropBlur(
 	cmd vkCommandBuffer,
 	targetImg vkImage,
@@ -1480,7 +1489,8 @@ func (r *Renderer) encodeBackdropBlur(
 	batchClip image.Rectangle,
 	damageUnion image.Rectangle,
 ) (reopened bool, err error) {
-	radiusPx := p.Extra[0] * scale
+	_, _, rScale := transformScale(layer.Transform)
+	radiusPx := p.Extra[0] * rScale * scale
 	if radiusPx < 0 {
 		radiusPx = 0
 	}
@@ -1518,7 +1528,10 @@ func (r *Renderer) encodeBackdropBlur(
 	if radiusPx > 10 {
 		levels = 3
 	}
-	r.ensureBlurPyramid(levels)
+	levels = r.ensureBlurPyramid(levels)
+	if levels <= 0 {
+		return false, nil
+	}
 
 	downPSO, err := r.pipeline(psoBlurDown, stencilModeNone)
 	if err != nil {
@@ -1737,12 +1750,14 @@ func (r *Renderer) ensureStencilAttachment() {
 	}
 }
 
-func (r *Renderer) ensureBlurPyramid(levels int) {
+func (r *Renderer) ensureBlurPyramid(levels int) int {
 	if levels > blurPyramidLevels {
 		levels = blurPyramidLevels
 	}
+	ready := 0
 	for i := range levels {
-		if r.blurMips[i].img != 0 {
+		if r.blurMips[i].img != 0 && r.blurMips[i].view != 0 && r.blurMips[i].descSet != 0 {
+			ready++
 			continue
 		}
 		oldDS := r.blurMips[i].descSet
@@ -1753,12 +1768,19 @@ func (r *Renderer) ensureBlurPyramid(levels int) {
 			vkImageUsageColorAttachmentBit|vkImageUsageSampledBit,
 		); ok {
 			t.descSet = r.store.reuseTexDescriptor(oldDS, t.view)
+			if t.descSet == 0 {
+				r.dev.destroyTexture(&r.cs, &t)
+				return ready
+			}
 			r.blurMips[i] = t
+			ready++
 		} else {
 			r.store.freeTexDescriptor(oldDS)
 			r.blurMips[i].descSet = 0
+			return ready
 		}
 	}
+	return ready
 }
 
 func (r *Renderer) hasBlurMips() bool {

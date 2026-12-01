@@ -4,6 +4,7 @@ package vulkan
 
 import (
 	"fmt"
+	"os"
 	"unsafe"
 )
 
@@ -139,14 +140,22 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	if modeCount > 0 {
 		modes := make([]uint32, modeCount)
 		if cs.call4(d.ip.getPhysicalDeviceSurfaceModes, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&modeCount)), uintptr(unsafe.Pointer(&modes[0]))) == vkSuccess {
-			hasFIFO := false
-			for _, m := range modes {
-				if m == vkPresentModeFIFOKHR {
-					hasFIFO = true
-					break
+			hasMode := func(want uint32) bool {
+				for _, m := range modes {
+					if m == want {
+						return true
+					}
 				}
+				return false
 			}
-			if !hasFIFO {
+			switch {
+			case os.Getenv("ETCH_UNCAPPED") == "1" && hasMode(vkPresentModeImmediateKHR):
+				presentMode = vkPresentModeImmediateKHR
+			case os.Getenv("ETCH_UNCAPPED") == "1" && hasMode(vkPresentModeMailboxKHR):
+				presentMode = vkPresentModeMailboxKHR
+			case hasMode(vkPresentModeFIFOKHR):
+				presentMode = vkPresentModeFIFOKHR
+			default:
 				presentMode = modes[0]
 			}
 		}

@@ -131,6 +131,7 @@ type vkSlabRing struct {
 	slotSynced        [maxInFlight]bool
 	slotFullPrim      [maxInFlight]bool
 	slotFullLayer     [maxInFlight]bool
+	slotLayerCount    [maxInFlight]int
 	slotFullParam     [maxInFlight]bool
 	slotFullBrush     [maxInFlight]bool
 	slotClipsDirty    [maxInFlight]bool
@@ -307,14 +308,19 @@ func (r *vkSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 			}
 		}
 
-		if plan.LayersDirty || !r.slotSynced[i] {
+		if !r.slotSynced[i] {
 			r.slotFullLayer[i] = true
-		} else if len(plan.LayerDirty) > 0 && !r.slotFullLayer[i] {
-			if len(r.layerDirty[i])+len(plan.LayerDirty) > maxTrackedDirtySpans {
+		} else if !r.slotFullLayer[i] {
+			if len(plan.LayerDirty) > 0 {
+				if len(r.layerDirty[i])+len(plan.LayerDirty) > maxTrackedDirtySpans {
+					r.slotFullLayer[i] = true
+					r.layerDirty[i] = r.layerDirty[i][:0]
+				} else {
+					r.layerDirty[i] = append(r.layerDirty[i], plan.LayerDirty...)
+				}
+			} else if plan.LayersDirty || len(plan.Layers) != r.slotLayerCount[i] {
 				r.slotFullLayer[i] = true
 				r.layerDirty[i] = r.layerDirty[i][:0]
-			} else {
-				r.layerDirty[i] = append(r.layerDirty[i], plan.LayerDirty...)
 			}
 		}
 
@@ -401,6 +407,7 @@ func (r *vkSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 	}
 	r.slotFullLayer[slotIdx] = false
 	r.layerDirty[slotIdx] = r.layerDirty[slotIdx][:0]
+	r.slotLayerCount[slotIdx] = len(plan.Layers)
 
 	paramNeed := uint64(len(plan.Params)) * paramStrideBytes
 	if paramRealloc := r.params[slotIdx].ensure(&r.cs, r.d, paramNeed, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit); paramRealloc {
