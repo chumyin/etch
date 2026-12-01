@@ -285,14 +285,12 @@ func (r *Recorder) RootRebuilds() uint64 {
 	return r.rootRebuilds.Load()
 }
 
-// NoteWakeup increments wakeup attribution when enabled.
+// NoteWakeup increments wakeup attribution when enabled using a lock-free atomic add.
 func (r *Recorder) NoteWakeup() {
 	if !r.Enabled() {
 		return
 	}
-	r.mu.Lock()
 	r.wakeups.Add(1)
-	r.mu.Unlock()
 }
 
 // Record pushes rec into r's fixed ring buffer if enabled.

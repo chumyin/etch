@@ -66,6 +66,7 @@ type ImageCache struct {
 	mu          sync.RWMutex
 	budget      uint64
 	usedBytes   uint64
+	usedAtomic  atomic.Uint64
 	nextGen     uint64
 	nextID      uint16
 	evictions   uint64
@@ -115,12 +116,12 @@ func (c *ImageCache) Budget() uint64 {
 	return b
 }
 
-// UsedBytes returns the total pixel bytes currently stored.
+// UsedBytes returns the total pixel bytes currently stored lock-free in O(1).
 func (c *ImageCache) UsedBytes() uint64 {
-	c.mu.RLock()
-	u := c.usedBytes
-	c.mu.RUnlock()
-	return u
+	if c == nil {
+		return 0
+	}
+	return c.usedAtomic.Load()
 }
 
 // Evictions returns the cumulative count of evicted entries.
@@ -216,6 +217,7 @@ func (c *ImageCache) Put(id uint16, width, height, stride int, format ImageForma
 		evOut = &ev
 	}
 	c.evictOverflowLocked(id, evOut)
+	c.usedAtomic.Store(c.usedBytes)
 	fn := c.onEvict
 	c.mu.Unlock()
 
@@ -541,6 +543,7 @@ func (c *ImageCache) removeNodeLocked(idx int32) evictedItem {
 	item := evictedItem{id: n.entry.ID, gen: n.entry.Generation}
 	sz := n.entry.ByteSize
 	c.usedBytes -= sz
+	c.usedAtomic.Store(c.usedBytes)
 	if n.entry.Volatile {
 		c.volatileAmt -= sz
 	}

@@ -276,6 +276,20 @@ func (s *ScopeSet) HasDirty() bool {
 	return false
 }
 
+// Count returns the number of dirty ScopeIDs currently marked in s.
+func (s *ScopeSet) Count() uint32 {
+	if s == nil {
+		return 0
+	}
+	var total uint32
+	for _, w := range s.bits {
+		if w != 0 {
+			total += uint32(bits.OnesCount64(w))
+		}
+	}
+	return total
+}
+
 // Drain appends all dirty ScopeIDs in ascending order into dst[:0] and clears s.
 func (s *ScopeSet) Drain(dst []uint32) []uint32 {
 	out := dst[:0]

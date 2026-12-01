@@ -77,6 +77,13 @@ func (d *SurfaceDriver) SetResidency(tier platform.ResidencyTier) {
 // Transient ErrFrameSkipped stops before Present without triggering recovery.
 // ErrDeviceLost rebuilds the Renderer via factory and retries once cleanly.
 func (d *SurfaceDriver) Frame(viewport image.Rectangle, scale float32) (FrameStats, error) {
+	return d.FrameWithTiming(viewport, scale, false)
+}
+
+// FrameWithTiming performs Frame and, when timing is true, measures Scene.Compile
+// and Renderer.Present durations into FrameStats.CompileNS and FrameStats.PresentNS
+// without touching the monotonic clock when timing is false.
+func (d *SurfaceDriver) FrameWithTiming(viewport image.Rectangle, scale float32, timing bool) (FrameStats, error) {
 	if viewport.Dx() > 0 && viewport.Dy() > 0 {
 		d.width = viewport.Dx()
 		d.height = viewport.Dy()
@@ -90,8 +97,19 @@ func (d *SurfaceDriver) Frame(viewport image.Rectangle, scale float32) (FrameSta
 		}
 	}
 	age := d.renderer.BufferAge()
+
+	var tCompile int64
+	if timing {
+		tCompile = platform.MonotonicNow().Nanoseconds()
+	}
 	plan := d.scene.Compile(viewport, scale, age)
+	var compileNS int64
+	if timing {
+		compileNS = max(platform.MonotonicNow().Nanoseconds()-tCompile, 0)
+	}
+
 	stats, err := d.renderer.Render(plan, d.res)
+	stats.CompileNS += compileNS
 	if err != nil {
 		if errors.Is(err, ErrFrameSkipped) {
 			if d.scene != nil {
@@ -103,16 +121,24 @@ func (d *SurfaceDriver) Frame(viewport image.Rectangle, scale float32) (FrameSta
 			if rerr := d.recoverDeviceLost(d.width, d.height, d.scale); rerr != nil {
 				return stats, rerr
 			}
+			if timing {
+				tCompile = platform.MonotonicNow().Nanoseconds()
+			}
 			plan = d.scene.Compile(viewport, scale, 0)
+			if timing {
+				compileNS += max(platform.MonotonicNow().Nanoseconds()-tCompile, 0)
+			}
 			stats, err = d.renderer.Render(plan, d.res)
+			stats.CompileNS += compileNS
 			if err != nil {
 				return stats, err
 			}
-			return stats, d.renderer.Present()
+			return d.presentWithTiming(stats, timing)
 		}
 		return stats, err
 	}
-	if perr := d.renderer.Present(); perr != nil {
+	stats, perr := d.presentWithTiming(stats, timing)
+	if perr != nil {
 		if errors.Is(perr, ErrFrameSkipped) {
 			if d.scene != nil {
 				d.scene.ResetSwapchainHistory()
@@ -123,16 +149,33 @@ func (d *SurfaceDriver) Frame(viewport image.Rectangle, scale float32) (FrameSta
 			if rerr := d.recoverDeviceLost(d.width, d.height, d.scale); rerr != nil {
 				return stats, rerr
 			}
+			if timing {
+				tCompile = platform.MonotonicNow().Nanoseconds()
+			}
 			plan = d.scene.Compile(viewport, scale, 0)
+			if timing {
+				compileNS += max(platform.MonotonicNow().Nanoseconds()-tCompile, 0)
+			}
 			stats, err = d.renderer.Render(plan, d.res)
+			stats.CompileNS += compileNS
 			if err != nil {
 				return stats, err
 			}
-			return stats, d.renderer.Present()
+			return d.presentWithTiming(stats, timing)
 		}
 		return stats, perr
 	}
 	return stats, nil
+}
+
+func (d *SurfaceDriver) presentWithTiming(stats FrameStats, timing bool) (FrameStats, error) {
+	if !timing {
+		return stats, d.renderer.Present()
+	}
+	t0 := platform.MonotonicNow().Nanoseconds()
+	err := d.renderer.Present()
+	stats.PresentNS = max(platform.MonotonicNow().Nanoseconds()-t0, 0)
+	return stats, err
 }
 
 // Renew recreates the bound Renderer via factory after native handle replacement

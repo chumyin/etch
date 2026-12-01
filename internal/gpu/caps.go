@@ -55,7 +55,9 @@ type FrameStats struct {
 	BlurPasses     uint32
 	StagedCopies   uint32
 	PurgeableBytes uint64
+	CompileNS      int64
 	EncodeNS       int64
+	PresentNS      int64
 	FullDamage     bool
 }
 

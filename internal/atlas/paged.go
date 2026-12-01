@@ -32,11 +32,12 @@ type Stats struct {
 // with reference-counted page pinning and coalesced multi-rect dirty tracking.
 // Caller synchronizes access (typically atlas pool mutex).
 type PagedAtlas struct {
-	opts        Options
-	pages       []*Page
-	nextGen     uint64
-	evictions   uint64
-	repackEpoch atomic.Uint64
+	opts         Options
+	pages        []*Page
+	nextGen      uint64
+	evictions    uint64
+	repackEpoch  atomic.Uint64
+	backingBytes atomic.Uint64
 }
 
 // NewPaged constructs a PagedAtlas with opts (MaxPages clamped to [1, MaxPages]).
@@ -115,13 +116,33 @@ func (pa *PagedAtlas) addPage(w, h int) *Page {
 	for _, p := range pa.pages {
 		if !p.Active() {
 			p.init(pa.opts.BPP, w, h, pa.allocGen())
+			pa.syncBackingBytes()
 			return p
 		}
 	}
 	id := PageID(len(pa.pages))
 	p := newPage(id, pa.opts.BPP, w, h, pa.allocGen())
 	pa.pages = append(pa.pages, p)
+	pa.syncBackingBytes()
 	return p
+}
+
+func (pa *PagedAtlas) syncBackingBytes() {
+	var total uint64
+	for _, p := range pa.pages {
+		if p.Active() {
+			total += uint64(len(p.Pix))
+		}
+	}
+	pa.backingBytes.Store(total)
+}
+
+// BackingBytes returns the total CPU pixel backing bytes across active pages lock-free in O(1).
+func (pa *PagedAtlas) BackingBytes() uint64 {
+	if pa == nil {
+		return 0
+	}
+	return pa.backingBytes.Load()
 }
 
 func (pa *PagedAtlas) canFitAutoPage(w, h int) bool {
@@ -224,12 +245,14 @@ func (pa *PagedAtlas) EnsurePageFor(minW, minH int, curFrame uint64) (reclaimed 
 		p := pa.pages[id]
 		p.init(pa.opts.BPP, max(pw, p.W), max(ph, p.H), pa.allocGen())
 		pa.evictions++
+		pa.syncBackingBytes()
 		return id, true, true
 	}
 	if id, okVictim := pa.findVictimPage(0); okVictim {
 		p := pa.pages[id]
 		p.init(pa.opts.BPP, max(pw, p.W), max(ph, p.H), pa.allocGen())
 		pa.evictions++
+		pa.syncBackingBytes()
 		return id, true, true
 	}
 	return 0, false, false
@@ -349,6 +372,7 @@ func (pa *PagedAtlas) EvictColdestPinned(minW, minH int) (id PageID, repackEpoch
 	if minW > 0 && minH > 0 && (best.W < minW || best.H < minH) {
 		pw, ph := pa.oversizedDims(minW, minH)
 		best.init(pa.opts.BPP, max(pw, best.W), max(ph, best.H), pa.allocGen())
+		pa.syncBackingBytes()
 	} else {
 		best.reset(pa.allocGen())
 	}
@@ -412,6 +436,7 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 			}
 		}
 		pa.trimTrailingInactive()
+		pa.syncBackingBytes()
 		return reclaimed
 	}
 
@@ -448,6 +473,7 @@ func (pa *PagedAtlas) Shrink(keepPages int) (reclaimed []PageID) {
 		reclaimed = append(reclaimed, p0.ID)
 	}
 	pa.trimTrailingInactive()
+	pa.syncBackingBytes()
 	return reclaimed
 }
 
@@ -467,6 +493,7 @@ func (pa *PagedAtlas) ForceReset() {
 	}
 	if pa.opts.LazyFirstPage {
 		pa.pages = pa.pages[:0]
+		pa.backingBytes.Store(0)
 		return
 	}
 	for _, p := range pa.pages {

@@ -392,4 +392,11 @@ func TestPagedAtlasEvictColdestPinnedBumpsRepackEpoch(t *testing.T) {
 	if _, ok := pa.Alloc(48, 48, 12); !ok {
 		t.Fatal("Alloc failed even after EvictColdestPinned")
 	}
+	if got, want := pa.BackingBytes(), uint64(pa.Stats().BackingBytes); got != want {
+		t.Fatalf("BackingBytes() = %d, want %d", got, want)
+	}
+	pa.Shrink(0)
+	if got, want := pa.BackingBytes(), uint64(pa.Stats().BackingBytes); got != want {
+		t.Fatalf("BackingBytes() after Shrink = %d, want %d", got, want)
+	}
 }
