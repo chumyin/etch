@@ -4,6 +4,7 @@ import (
 	"math"
 	"unsafe"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 )
@@ -48,6 +49,9 @@ func ZStack(c *Ctx) Handle { return newHandle(c, nodeZStack) }
 
 // AnchorBox creates an out-of-flow floating Box container for tooltips, popovers, and menus.
 func AnchorBox(c *Ctx) Handle { return Box(c).Float() }
+
+// Custom creates a container driven by a user-supplied CustomLayout.
+func Custom(c *Ctx, l CustomLayout) Handle { return Box(c).CustomLayout(l) }
 
 // Spacer creates an expanding flexible spacer inside Row/Col containers.
 func Spacer(c *Ctx) Handle {
@@ -692,6 +696,56 @@ func (h Handle) AnchorTo(targetKey NodeKey, opts AnchorOpts) Handle {
 		if opts.NoClamp {
 			anc.flags |= anchorFlagNoClamp
 		}
+	}
+	return h
+}
+
+// CustomLayout attaches a custom Measure/Arrange layout policy to this container.
+func (h Handle) CustomLayout(l CustomLayout) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		if l == nil {
+			n.layoutFlags &^= layoutFlagCustom
+			if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
+				v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx].custom = nil
+			}
+			return h
+		}
+		hk := v.allocNodeHook(h.id, v.allocColdLayout(n))
+		if hk.custom != l {
+			hk.custom = l
+			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+		}
+		n.layoutFlags |= layoutFlagCustom
+	}
+	return h
+}
+
+// OnLayout registers a post-layout hook invoked with the node's world bounds and clipped
+// local visible rectangle whenever either changes. If fn updates State during layout, View
+// performs at most one follow-up rebuild+layout pass within the same frame (e.g. Fold).
+func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		if fn == nil {
+			n.layoutFlags &^= layoutFlagOnLayout
+			if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
+				hk := &v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx]
+				if hk.onLayout != nil && v.onLayoutCount > 0 {
+					v.onLayoutCount--
+				}
+				hk.onLayout = nil
+			}
+			return h
+		}
+		hk := v.allocNodeHook(h.id, v.allocColdLayout(n))
+		if hk.onLayout == nil {
+			v.onLayoutCount++
+		}
+		hk.onLayout = fn
+		n.layoutFlags |= layoutFlagOnLayout
 	}
 	return h
 }

@@ -49,6 +49,9 @@ type View struct {
 	coldAnchors      []coldAnchor
 	freeAnchors      []uint32
 	liveAnchors      int
+	nodeHooks        []nodeHook
+	freeHooks        []uint32
+	onLayoutCount    int
 	keyToNode        map[NodeKey]NodeID
 	coldPaints       []coldPaint
 	freePaints       []uint32
@@ -89,6 +92,8 @@ type View struct {
 	gridTrackScratch   []gridTrackState
 	gridItemScratch    []gridItemState
 	gridOccScratch     []uint64
+	customChildScratch []NodeID
+	onLayoutScratch    []NodeID
 	layoutGen          uint32
 	lastLayoutW        float32
 	lastLayoutH        float32
@@ -183,6 +188,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldLayoutExtras: make([]coldLayoutExtra, 1, 8),
 		coldGrids:        make([]coldGrid, 1, 4),
 		coldAnchors:      make([]coldAnchor, 1, 4),
+		nodeHooks:        make([]nodeHook, 1, 4),
 		coldPaints:       make([]coldPaint, 1, 16),
 		coldBorders:      make([]coldBorder, 1, 8),
 		coldShadows:      make([]coldShadow, 1, 8),
@@ -746,6 +752,12 @@ func (v *View) onLayout(s *engine.Surface, dirty geom.DirtyScope) {
 	}
 	v.flushTextLeaves()
 	v.layoutAll()
+	if v.onLayoutCount > 0 && v.dispatchOnLayoutHooks() {
+		if v.rebuildDirtyScopesInPlace() {
+			v.flushTextLeaves()
+			v.layoutAll()
+		}
+	}
 }
 
 func (v *View) enqueueDirtyScope(scope ScopeID) {

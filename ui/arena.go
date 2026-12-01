@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"unsafe"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/binding"
@@ -270,6 +271,17 @@ type coldAnchor struct {
 	align       AnchorAlign
 	flags       uint8
 	_           byte
+}
+
+// nodeHook lives in a separate sparse slice on View so all hot/cold geometry
+// slabs remain 100% pointer-free (noscan).
+type nodeHook struct {
+	node        NodeID
+	custom      CustomLayout
+	onLayout    func(bounds, visible geom.RectF)
+	lastBounds  geom.RectF
+	lastVisible geom.RectF
+	firedOnce   bool
 }
 
 const (
@@ -1124,6 +1136,39 @@ func (v *View) freeColdAnchor(cl *coldLayout) {
 	}
 }
 
+func (v *View) allocNodeHook(id NodeID, cl *coldLayout) *nodeHook {
+	if cl.hookIdx != 0 {
+		hk := &v.nodeHooks[cl.hookIdx]
+		hk.node = id
+		return hk
+	}
+	var idx uint32
+	if c := len(v.freeHooks); c > 0 {
+		idx = v.freeHooks[c-1]
+		v.freeHooks = v.freeHooks[:c-1]
+	} else {
+		idx = uint32(len(v.nodeHooks))
+		v.nodeHooks = append(v.nodeHooks, nodeHook{})
+	}
+	v.nodeHooks[idx] = nodeHook{node: id}
+	cl.hookIdx = idx
+	return &v.nodeHooks[idx]
+}
+
+func (v *View) freeNodeHook(cl *coldLayout) {
+	if cl.hookIdx == 0 {
+		return
+	}
+	idx := cl.hookIdx
+	hk := &v.nodeHooks[idx]
+	if hk.onLayout != nil && v.onLayoutCount > 0 {
+		v.onLayoutCount--
+	}
+	*hk = nodeHook{}
+	v.freeHooks = append(v.freeHooks, idx)
+	cl.hookIdx = 0
+}
+
 type buildFrame struct {
 	parent       NodeID
 	oldStart     int
@@ -1334,6 +1379,7 @@ func (v *View) freeSubtree(id NodeID) {
 		v.freeColdLayoutExtra(cl)
 		v.freeColdGrid(cl)
 		v.freeColdAnchor(cl)
+		v.freeNodeHook(cl)
 		*cl = coldLayout{}
 		v.freeLayouts = append(v.freeLayouts, n.coldLayout)
 		n.coldLayout = 0
@@ -1569,6 +1615,16 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		}
 		if cl.anchorIdx != 0 {
 			v.freeColdAnchor(cl)
+		}
+		if cl.hookIdx != 0 {
+			hk := &v.nodeHooks[cl.hookIdx]
+			hk.custom = nil
+			if hk.onLayout != nil {
+				hk.onLayout = nil
+				if v.onLayoutCount > 0 {
+					v.onLayoutCount--
+				}
+			}
 		}
 	}
 	if n.coldText != 0 {

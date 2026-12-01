@@ -1,0 +1,330 @@
+package ui
+
+import (
+	"math"
+
+	"github.com/ekesti/etch/gfx/geom"
+)
+
+// Size2D holds resolved 2D dimensions in DIPs for CustomLayout.
+type Size2D struct {
+	W float32
+	H float32
+}
+
+// Constraints specifies inclusive min/max bounds in DIPs for CustomLayout measurement.
+type Constraints struct {
+	MinW float32
+	MaxW float32
+	MinH float32
+	MaxH float32
+}
+
+// CustomLayout allows custom 2-pass Measure + Arrange containers inside ui without heap churn.
+type CustomLayout interface {
+	Measure(lc *LayoutCtx, avail Constraints) Size2D
+	Arrange(lc *LayoutCtx, final Size2D)
+}
+
+// LayoutCtx is passed synchronously to CustomLayout.Measure and Arrange during layout.
+type LayoutCtx struct {
+	v          *View
+	parent     NodeID
+	insets     Edge
+	childBase  int
+	childCount int
+	rtl        bool
+}
+
+// ChildCount returns the number of flow (non-collapsed, non-float) children in the container.
+func (lc *LayoutCtx) ChildCount() int {
+	if lc == nil {
+		return 0
+	}
+	return lc.childCount
+}
+
+// MeasureChild measures child i within Constraints c and returns its clamped Size2D.
+func (lc *LayoutCtx) MeasureChild(i int, c Constraints) Size2D {
+	if lc == nil || i < 0 || i >= lc.childCount {
+		return Size2D{}
+	}
+	ch := lc.v.customChildScratch[lc.childBase+i]
+	maxW := c.MaxW
+	if maxW <= 0 && c.MinW <= 0 && c.MaxW == 0 {
+		maxW = math.MaxFloat32
+	}
+	maxH := c.MaxH
+	if maxH <= 0 && c.MinH <= 0 && c.MaxH == 0 {
+		maxH = math.MaxFloat32
+	}
+	if maxW < c.MinW {
+		maxW = c.MinW
+	}
+	if maxH < c.MinH {
+		maxH = c.MinH
+	}
+	fw := c.MinW == maxW && maxW < math.MaxFloat32*0.5
+	fh := c.MinH == maxH && maxH < math.MaxFloat32*0.5
+	availW := maxW
+	if fw {
+		availW = c.MinW
+	}
+	availH := maxH
+	if fh {
+		availH = c.MinH
+	}
+	mw, mh, _ := lc.v.measureNode(ch, availW, availH, fw, fh, lc.rtl)
+	mw = min(max(mw, c.MinW), maxW)
+	mh = min(max(mh, c.MinH), maxH)
+	return Size2D{W: mw, H: mh}
+}
+
+// PlaceChild positions and sizes flow child i in content-relative DIPs.
+func (lc *LayoutCtx) PlaceChild(i int, x, y, w, h float32) {
+	if lc == nil || i < 0 || i >= lc.childCount {
+		return
+	}
+	ch := lc.v.customChildScratch[lc.childBase+i]
+	lc.v.layoutNodeAt(ch, lc.insets.Left+x, lc.insets.Top+y, max(w, 0), max(h, 0), true, true, true, lc.rtl)
+}
+
+// VisibleRect returns this container's local clipped visible rectangle against the
+// viewport and all enclosing clip/scroll containers.
+func (lc *LayoutCtx) VisibleRect() geom.RectF {
+	if lc == nil || lc.v == nil || lc.parent == 0 {
+		return geom.RectF{}
+	}
+	_, vis := lc.v.nodeBoundsAndVisible(lc.parent)
+	return vis
+}
+
+func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
+	n := &v.nodes[id]
+	base := len(v.customChildScratch)
+	defer func() {
+		v.customChildScratch = v.customChildScratch[:base]
+	}()
+
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		cn := &v.nodes[ch]
+		if !measureOnly && cn.isCollapsed() {
+			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
+			continue
+		}
+		if cn.isFloat() {
+			hasFloat = true
+			continue
+		}
+		if cn.isCollapsed() {
+			continue
+		}
+		v.customChildScratch = append(v.customChildScratch, ch)
+	}
+	cnt := len(v.customChildScratch) - base
+	lc := LayoutCtx{
+		v:          v,
+		parent:     id,
+		insets:     insets,
+		childBase:  base,
+		childCount: cnt,
+		rtl:        rtl,
+	}
+
+	cMinW, cMaxW := innerW, innerW
+	if hugW {
+		cMinW = 0
+		cMaxW = innerW
+	}
+	cMinH, cMaxH := innerH, innerH
+	if hugH {
+		cMinH = 0
+		cMaxH = innerH
+	}
+	measured := custom.Measure(&lc, Constraints{
+		MinW: cMinW,
+		MaxW: cMaxW,
+		MinH: cMinH,
+		MaxH: cMaxH,
+	})
+	usedW = max(measured.W, 0)
+	usedH = max(measured.H, 0)
+	if !measureOnly {
+		finW, finH := innerW, innerH
+		if hugW {
+			finW = usedW
+		}
+		if hugH {
+			finH = usedH
+		}
+		custom.Arrange(&lc, Size2D{W: finW, H: finH})
+	}
+	if cnt > 0 {
+		ch0 := v.customChildScratch[base]
+		if b := v.nodeBaseline(ch0); b > 0 {
+			outBaseline = v.nodes[ch0].rect[1] + b
+		}
+	}
+	return usedW, usedH, outBaseline, hasFloat
+}
+
+func (v *View) nodeBoundsAndVisible(id NodeID) (bounds, visible geom.RectF) {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return geom.RectF{}, geom.RectF{}
+	}
+	n := &v.nodes[id]
+	w, h := n.rect[2], n.rect[3]
+	visX0, visY0 := float32(0), float32(0)
+	visX1, visY1 := w, h
+	var accX, accY float32
+
+	for cur := id; cur != 0 && int(cur) < len(v.nodes); {
+		cn := &v.nodes[cur]
+		dx, dy := cn.rect[0], cn.rect[1]
+		visX0 += dx
+		visX1 += dx
+		visY0 += dy
+		visY1 += dy
+		accX += dx
+		accY += dy
+
+		p := cn.parent
+		if p != 0 && int(p) < len(v.nodes) {
+			pn := &v.nodes[p]
+			if pn.layoutFlags&layoutFlagScroll != 0 || (pn.coldLayer != 0 && v.coldLayers[pn.coldLayer].clip != ClipNone) {
+				visX0 = max(visX0, 0)
+				visY0 = max(visY0, 0)
+				visX1 = min(visX1, pn.rect[2])
+				visY1 = min(visY1, pn.rect[3])
+			}
+		}
+		cur = p
+	}
+
+	vpW, vpH := v.lastLayoutW, v.lastLayoutH
+	if vpW <= 0 && v.surf != nil {
+		vp := v.surf.DIPViewport()
+		vpW, vpH = float32(vp.W), float32(vp.H)
+	}
+	if vpW > 0 {
+		visX0 = max(visX0, 0)
+		visX1 = min(visX1, vpW)
+	}
+	if vpH > 0 {
+		visY0 = max(visY0, 0)
+		visY1 = min(visY1, vpH)
+	}
+
+	bounds = geom.RectF{X: float64(accX), Y: float64(accY), W: float64(w), H: float64(h)}
+	if visX1 <= visX0 || visY1 <= visY0 {
+		return bounds, geom.RectF{}
+	}
+	return bounds, geom.RectF{
+		X: float64(visX0 - accX),
+		Y: float64(visY0 - accY),
+		W: float64(visX1 - visX0),
+		H: float64(visY1 - visY0),
+	}
+}
+
+func (v *View) dispatchOnLayoutHooks() bool {
+	if len(v.nodeHooks) <= 1 || v.onLayoutCount == 0 {
+		return false
+	}
+	v.onLayoutScratch = v.onLayoutScratch[:0]
+	for i := 1; i < len(v.nodeHooks); i++ {
+		hk := &v.nodeHooks[i]
+		if hk.onLayout != nil && hk.node != 0 && int(hk.node) < len(v.nodes) &&
+			v.nodes[hk.node].isAlive() && !v.nodes[hk.node].isCollapsed() {
+			v.onLayoutScratch = append(v.onLayoutScratch, hk.node)
+		}
+	}
+	if len(v.onLayoutScratch) == 0 {
+		return false
+	}
+	firedAny := false
+	for _, id := range v.onLayoutScratch {
+		if int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+			continue
+		}
+		clIdx := v.nodes[id].coldLayout
+		if clIdx == 0 {
+			continue
+		}
+		hIdx := v.coldLayouts[clIdx].hookIdx
+		if hIdx == 0 || int(hIdx) >= len(v.nodeHooks) {
+			continue
+		}
+		hk := &v.nodeHooks[hIdx]
+		if hk.onLayout == nil {
+			continue
+		}
+		bounds, vis := v.nodeBoundsAndVisible(id)
+		if !hk.firedOnce || bounds != hk.lastBounds || vis != hk.lastVisible {
+			hk.lastBounds = bounds
+			hk.lastVisible = vis
+			hk.firedOnce = true
+			fn := hk.onLayout
+			fn(bounds, vis)
+			firedAny = true
+		}
+	}
+	v.onLayoutScratch = v.onLayoutScratch[:0]
+	return firedAny
+}
+
+func (v *View) rebuildDirtyScopesInPlace() bool {
+	if v.surf == nil {
+		return false
+	}
+	v.scopeDrainBuf = v.surf.DrainDirtyScopes(v.scopeDrainBuf[:0])
+	if len(v.scopeDrainBuf) == 0 {
+		return false
+	}
+	anyMarked := false
+	for _, rawID := range v.scopeDrainBuf {
+		scID := ScopeID(rawID)
+		if int(scID) < len(v.scopes) && v.scopes[scID].alive {
+			v.scopes[scID].dirty = true
+			anyMarked = true
+		}
+	}
+	if !anyMarked {
+		return false
+	}
+
+	prevFull := v.fullLayoutNeeded
+	if v.scopes[1].dirty {
+		v.runScopeBuild(&v.ctx, 1, false)
+	}
+	v.scopeRunBuf = v.scopeRunBuf[:0]
+	for scID := ScopeID(2); int(scID) < len(v.scopes); scID++ {
+		ss := &v.scopes[scID]
+		if ss.alive && ss.dirty && ss.fn != nil && ss.node != 0 {
+			v.scopeRunBuf = append(v.scopeRunBuf, scID)
+		}
+	}
+	for i := 1; i < len(v.scopeRunBuf); i++ {
+		cur := v.scopeRunBuf[i]
+		curD := v.scopes[cur].depth
+		j := i - 1
+		for j >= 0 && v.scopes[v.scopeRunBuf[j]].depth > curD {
+			v.scopeRunBuf[j+1] = v.scopeRunBuf[j]
+			j--
+		}
+		v.scopeRunBuf[j+1] = cur
+	}
+	for _, scID := range v.scopeRunBuf {
+		ss := &v.scopes[scID]
+		if !ss.alive || !ss.dirty || ss.fn == nil || ss.node == 0 {
+			continue
+		}
+		baseDepth := len(v.ctx.ctxStack)
+		v.ctx.ctxStack = append(v.ctx.ctxStack, ss.inheritedCtx...)
+		v.runScopeBuild(&v.ctx, scID, false)
+		clear(v.ctx.ctxStack[baseDepth:])
+		v.ctx.ctxStack = v.ctx.ctxStack[:baseDepth]
+	}
+	v.fullLayoutNeeded = v.fullLayoutNeeded || prevFull
+	return true
+}

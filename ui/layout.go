@@ -473,6 +473,22 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if hugH {
 			innerH = availInnerH
 		}
+		if n.layoutFlags&layoutFlagCustom != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
+			if custom := v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx].custom; custom != nil {
+				var usedW, usedH, childBase float32
+				usedW, usedH, childBase, hasFloat = v.layoutCustom(id, custom, rtl, insets, innerW, innerH, hugW, hugH, false)
+				if hugW {
+					w = usedW + insets.Left + insets.Right
+				}
+				if hugH {
+					h = usedH + insets.Top + insets.Bottom
+				}
+				w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
+				baseline = childBase
+				v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
+				break
+			}
+		}
 		maxR, maxB := insets.Left, insets.Top
 		isScope := n.kind == nodeScope
 		alignBox := n.kind == nodeZStack || n.kind == nodeBox
@@ -1435,6 +1451,21 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 		}
 
 	default:
+		if n.layoutFlags&layoutFlagCustom != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
+			if custom := v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx].custom; custom != nil {
+				cw, ch, cb, _ := v.layoutCustom(id, custom, rtl, insets, innerAvailW, innerAvailH, w < 0, h < 0, true)
+				if w < 0 {
+					w = cw + insets.Left + insets.Right
+				}
+				if h < 0 {
+					h = ch + insets.Top + insets.Bottom
+				}
+				if cb > 0 {
+					firstBase = cb
+				}
+				break
+			}
+		}
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 			if v.nodes[ch].isCollapsed() || v.nodes[ch].isFloat() {
 				continue
