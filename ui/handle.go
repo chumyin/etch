@@ -46,6 +46,9 @@ func Grid(c *Ctx) Handle { return newHandle(c, nodeGrid) }
 // ZStack creates an overlapping stack container.
 func ZStack(c *Ctx) Handle { return newHandle(c, nodeZStack) }
 
+// AnchorBox creates an out-of-flow floating Box container for tooltips, popovers, and menus.
+func AnchorBox(c *Ctx) Handle { return Box(c).Float() }
+
 // Spacer creates an expanding flexible spacer inside Row/Col containers.
 func Spacer(c *Ctx) Handle {
 	h := newHandle(c, nodeSpacer)
@@ -600,6 +603,95 @@ func (h Handle) Pos(x, y float32) Handle {
 		n.flags |= nodeFlagExplicitPos
 		cl := v.allocColdLayout(n)
 		cl.posX, cl.posY = x, y
+	}
+	return h
+}
+
+// Float removes the node from its parent's normal flow and gap calculation.
+func (h Handle) Float() Handle {
+	if h.id != 0 {
+		h.c.v.nodes[h.id].flags |= nodeFlagFloat
+	}
+	return h
+}
+
+// Inset pins all 4 edges relative to the parent box (combining opposite edges stretches that axis).
+func (h Handle) Inset(e Edge) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex.inset = e
+		ex.flags |= extraFlagInsetTop | extraFlagInsetRight | extraFlagInsetBottom | extraFlagInsetLeft
+	}
+	return h
+}
+
+func (h Handle) InsetAll(dp float32) Handle { return h.Inset(PadAll(dp)) }
+
+func (h Handle) InsetXY(x, y float32) Handle { return h.Inset(PadXY(x, y)) }
+
+func (h Handle) InsetTop(dp float32) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex.inset.Top = dp
+		ex.flags |= extraFlagInsetTop
+	}
+	return h
+}
+
+func (h Handle) InsetRight(dp float32) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex.inset.Right = dp
+		ex.flags |= extraFlagInsetRight
+	}
+	return h
+}
+
+func (h Handle) InsetBottom(dp float32) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex.inset.Bottom = dp
+		ex.flags |= extraFlagInsetBottom
+	}
+	return h
+}
+
+func (h Handle) InsetLeft(dp float32) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		ex.inset.Left = dp
+		ex.flags |= extraFlagInsetLeft
+	}
+	return h
+}
+
+// AnchorTo floats this node and positions it relative to the node with targetKey,
+// flipping/clamping automatically within viewport bounds unless disabled in opts.
+func (h Handle) AnchorTo(targetKey NodeKey, opts AnchorOpts) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		n.flags |= nodeFlagFloat
+		anc := v.allocColdAnchor(v.allocColdLayout(n))
+		anc.node = h.id
+		anc.targetKey = targetKey
+		anc.side = opts.Side
+		anc.align = opts.Align
+		anc.offset = opts.Offset
+		anc.crossOffset = opts.CrossOffset
+		anc.margin = opts.Margin
+		anc.flags = 0
+		if opts.NoFlip {
+			anc.flags |= anchorFlagNoFlip
+		}
+		if opts.NoClamp {
+			anc.flags |= anchorFlagNoClamp
+		}
 	}
 	return h
 }

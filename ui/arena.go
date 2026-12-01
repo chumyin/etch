@@ -256,6 +256,23 @@ type coldGrid struct {
 }
 
 const (
+	anchorFlagNoFlip uint8 = 1 << iota
+	anchorFlagNoClamp
+)
+
+type coldAnchor struct {
+	targetKey   NodeKey
+	node        NodeID
+	offset      float32
+	crossOffset float32
+	margin      float32
+	side        AnchorSide
+	align       AnchorAlign
+	flags       uint8
+	_           byte
+}
+
+const (
 	paintFlagSquircle uint8 = 1 << iota
 	paintFlagCorners
 )
@@ -1076,6 +1093,37 @@ func (v *View) freeColdGrid(cl *coldLayout) {
 	}
 }
 
+func (v *View) allocColdAnchor(cl *coldLayout) *coldAnchor {
+	if cl.anchorIdx != 0 {
+		return &v.coldAnchors[cl.anchorIdx]
+	}
+	var idx uint32
+	if c := len(v.freeAnchors); c > 0 {
+		idx = v.freeAnchors[c-1]
+		v.freeAnchors = v.freeAnchors[:c-1]
+	} else {
+		idx = uint32(len(v.coldAnchors))
+		v.coldAnchors = append(v.coldAnchors, coldAnchor{})
+	}
+	v.coldAnchors[idx] = coldAnchor{}
+	v.liveAnchors++
+	cl.anchorIdx = idx
+	return &v.coldAnchors[idx]
+}
+
+func (v *View) freeColdAnchor(cl *coldLayout) {
+	if cl.anchorIdx == 0 {
+		return
+	}
+	idx := cl.anchorIdx
+	v.coldAnchors[idx] = coldAnchor{}
+	v.freeAnchors = append(v.freeAnchors, idx)
+	cl.anchorIdx = 0
+	if v.liveAnchors > 0 {
+		v.liveAnchors--
+	}
+}
+
 type buildFrame struct {
 	parent       NodeID
 	oldStart     int
@@ -1173,6 +1221,12 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) NodeID 
 		n := &v.nodes[id]
 		n.nextSibling = 0
 		n.scope = c.curScope
+		if explicit && v.keyToNode[key] != id {
+			if v.keyToNode == nil {
+				v.keyToNode = make(map[NodeKey]NodeID, 8)
+			}
+			v.keyToNode[key] = id
+		}
 		if kind != nodeScope {
 			n.dirty |= nodeDirtyBuild | nodeDirtyCommit
 		}
@@ -1181,6 +1235,10 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) NodeID 
 		v.nodes[id].parent = parent
 		if explicit {
 			v.nodes[id].flags |= nodeFlagExplicitKey
+			if v.keyToNode == nil {
+				v.keyToNode = make(map[NodeKey]NodeID, 8)
+			}
+			v.keyToNode[key] = id
 		}
 		fr.listChanged = true
 	}
@@ -1275,9 +1333,15 @@ func (v *View) freeSubtree(id NodeID) {
 		cl := &v.coldLayouts[n.coldLayout]
 		v.freeColdLayoutExtra(cl)
 		v.freeColdGrid(cl)
+		v.freeColdAnchor(cl)
 		*cl = coldLayout{}
 		v.freeLayouts = append(v.freeLayouts, n.coldLayout)
 		n.coldLayout = 0
+	}
+	if n.flags&nodeFlagExplicitKey != 0 && v.keyToNode != nil {
+		if v.keyToNode[n.key] == id {
+			delete(v.keyToNode, n.key)
+		}
 	}
 	if n.layer != 0 && v.surf != nil && v.surf.Scene() != nil {
 		v.surf.Scene().Layers().Free(n.layer)
@@ -1503,6 +1567,9 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 			g.flow = 0
 			g.flags = 0
 		}
+		if cl.anchorIdx != 0 {
+			v.freeColdAnchor(cl)
+		}
 	}
 	if n.coldText != 0 {
 		ct := &v.coldTexts[n.coldText]
@@ -1521,6 +1588,7 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.coldLayoutExtras)*int(unsafe.Sizeof(coldLayoutExtra{})) +
 		len(v.coldGrids)*int(unsafe.Sizeof(coldGrid{})) +
 		len(v.gridTracks)*int(unsafe.Sizeof(Track{})) +
+		len(v.coldAnchors)*int(unsafe.Sizeof(coldAnchor{})) +
 		len(v.coldPaints)*int(unsafe.Sizeof(coldPaint{})) +
 		len(v.coldBorders)*int(unsafe.Sizeof(coldBorder{})) +
 		len(v.coldShadows)*int(unsafe.Sizeof(coldShadow{})) +

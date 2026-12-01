@@ -31,10 +31,16 @@ func (v *View) layoutAll() {
 		if v.scopeLocalDirty && len(v.rebuiltScopes) > 0 && v.tryScopeLocalRelayout() {
 			if len(v.dirtyBoundaries) == 0 || (root.dirty&nodeDirtySubtreeLayout == 0 && v.tryDirtyBoundariesRelayout()) {
 				v.clearDirtyBoundaries()
+				if v.liveAnchors > 0 {
+					v.resolveAnchors(w, h)
+				}
 				return
 			}
 		}
 		if root.dirty&nodeDirtySubtreeLayout == 0 && len(v.dirtyBoundaries) > 0 && v.tryDirtyBoundariesRelayout() {
+			if v.liveAnchors > 0 {
+				v.resolveAnchors(w, h)
+			}
 			return
 		}
 	}
@@ -43,6 +49,9 @@ func (v *View) layoutAll() {
 	v.lastLayoutW = w
 	v.lastLayoutH = h
 	v.layoutNodeAt(v.rootNode, 0, 0, w, h, true, true, true, rootRTL)
+	if v.liveAnchors > 0 {
+		v.resolveAnchors(w, h)
+	}
 }
 
 func (v *View) clearDirtyBoundaries() {
@@ -345,6 +354,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	}
 
 	var baseline float32
+	hasFloat := false
 
 	switch n.kind {
 	case nodeText:
@@ -380,7 +390,8 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if hugH {
 			innerH = availInnerH
 		}
-		usedMain, maxCross, childBase := v.layoutLinear(id, horizontal, rtl, insets, innerW, innerH, hugW, hugH)
+		var usedMain, maxCross, childBase float32
+		usedMain, maxCross, childBase, hasFloat = v.layoutLinear(id, horizontal, rtl, insets, innerW, innerH, hugW, hugH)
 		if hugW {
 			if horizontal {
 				w = usedMain + insets.Left + insets.Right
@@ -412,7 +423,8 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if hugH {
 			innerH = availInnerH
 		}
-		usedW, usedH, childBase := v.layoutWrap(id, rtl, insets, innerW, innerH, hugW, hugH)
+		var usedW, usedH, childBase float32
+		usedW, usedH, childBase, hasFloat = v.layoutWrap(id, rtl, insets, innerW, innerH, hugW, hugH)
 		if hugW {
 			w = usedW + insets.Left + insets.Right
 		}
@@ -436,7 +448,8 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if hugH {
 			innerH = availInnerH
 		}
-		usedW, usedH, childBase := v.layoutGrid(id, rtl, insets, innerW, innerH, hugW, hugH)
+		var usedW, usedH, childBase float32
+		usedW, usedH, childBase, hasFloat = v.layoutGrid(id, rtl, insets, innerW, innerH, hugW, hugH)
 		if hugW {
 			w = usedW + insets.Left + insets.Right
 		}
@@ -476,6 +489,10 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			cn := &v.nodes[ch]
 			if cn.isCollapsed() {
 				v.layoutNodeAt(ch, insets.Left, insets.Top, 0, 0, true, true, true, rtl)
+				continue
+			}
+			if cn.isFloat() {
+				hasFloat = true
 				continue
 			}
 			effW := v.effectiveAxis(ch, 0)
@@ -568,6 +585,10 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 	}
 
+	if hasFloat {
+		v.layoutFloats(id, n.rect[2], n.rect[3], rtl)
+	}
+
 	n = &v.nodes[id]
 	n.dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
 	if n.coldLayout != 0 || n.firstChild != 0 || n.kind == nodeText || n.kind == nodeScope {
@@ -636,7 +657,7 @@ func (v *View) nodeShrinkWeight(id NodeID) float32 {
 	return 0
 }
 
-func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedMain, maxCross, outBaseline float32) {
+func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
 	n := &v.nodes[parent]
 	var gap float32
 	if n.coldLayout != 0 {
@@ -667,6 +688,10 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		cn := &v.nodes[ch]
 		if cn.isCollapsed() {
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
+			continue
+		}
+		if cn.isFloat() {
+			hasFloat = true
 			continue
 		}
 		mainAxis := v.effectiveAxis(ch, 0)
@@ -731,7 +756,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 
 	items := v.layoutChildScratch[baseIdx:]
 	if len(items) == 0 {
-		return 0, 0, 0
+		return 0, 0, 0, hasFloat
 	}
 
 	totalGaps := float32(0)
@@ -985,10 +1010,10 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		curMain += it.mainSize
 	}
 
-	return usedMain, maxCross, outBaseline
+	return usedMain, maxCross, outBaseline, hasFloat
 }
 
-func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32) {
+func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
 	n := &v.nodes[parent]
 	var colGap, rowGap float32
 	var alignContent Align
@@ -1016,6 +1041,10 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
 			continue
 		}
+		if cn.isFloat() {
+			hasFloat = true
+			continue
+		}
 		var cMinW, cMinH float32
 		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
 		if cn.coldLayout != 0 {
@@ -1032,7 +1061,7 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 	}
 	items := v.layoutChildScratch[childBase:]
 	if len(items) == 0 {
-		return 0, 0, 0
+		return 0, 0, 0, hasFloat
 	}
 
 	// Break items into horizontal lines against innerW (unless hugW is unconstrained without limit).
@@ -1230,7 +1259,7 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 	} else {
 		outBaseline = insets.Top + v.nodeBaseline(items[0].id)
 	}
-	return usedW, usedH, outBaseline
+	return usedW, usedH, outBaseline, hasFloat
 }
 
 // measureNode resolves intrinsic/constrained dimensions of id using the 2-slot
@@ -1347,7 +1376,7 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 		var lineW, lineH, wrapMaxW, wrapTotH float32
 		lineCnt := 0
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			if v.nodes[ch].isCollapsed() {
+			if v.nodes[ch].isCollapsed() || v.nodes[ch].isFloat() {
 				continue
 			}
 			cw, chSz, cb := v.measureNode(ch, innerAvailW, innerAvailH, false, false, rtl)
@@ -1407,7 +1436,7 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 
 	default:
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			if v.nodes[ch].isCollapsed() {
+			if v.nodes[ch].isCollapsed() || v.nodes[ch].isFloat() {
 				continue
 			}
 			cw, chSz, cb := v.measureNode(ch, innerAvailW, innerAvailH, false, false, rtl)

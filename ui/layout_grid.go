@@ -558,15 +558,16 @@ func (v *View) buildGridPlacement(parent NodeID, g *coldGrid) (itemBase, numCols
 	return itemBase, numCols, numRows, colMajor
 }
 
-func (v *View) layoutGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32) {
+func (v *View) layoutGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
 	return v.solveGrid(parent, rtl, insets, innerW, innerH, hugW, hugH, false)
 }
 
 func (v *View) measureGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedW, usedH, outBaseline float32) {
-	return v.solveGrid(parent, rtl, insets, innerW, innerH, hugW, hugH, true)
+	w, h, base, _ := v.solveGrid(parent, rtl, insets, innerW, innerH, hugW, hugH, true)
+	return w, h, base
 }
 
-func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32) {
+func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
 	n := &v.nodes[parent]
 	var g *coldGrid
 	var colGap, rowGap float32
@@ -587,12 +588,13 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		crossAl = n.crossAlign()
 	}
 
-	// Collapse hidden children with SizeCollapsed first when not measureOnly.
-	if !measureOnly {
-		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			if v.nodes[ch].isCollapsed() {
-				v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
-			}
+	// Collapse hidden children with SizeCollapsed and track whether floats exist.
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		cn := &v.nodes[ch]
+		if !measureOnly && cn.isCollapsed() {
+			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
+		} else if cn.isFloat() {
+			hasFloat = true
 		}
 	}
 
@@ -602,7 +604,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 	}()
 	numItems := len(v.gridItemScratch) - itemBase
 	if numItems == 0 {
-		return 0, 0, 0
+		return 0, 0, 0, hasFloat
 	}
 
 	trackBase := len(v.gridTrackScratch)
@@ -870,7 +872,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 	}
 
 	if measureOnly {
-		return usedW, usedH, firstRowBase
+		return usedW, usedH, firstRowBase, hasFloat
 	}
 
 	// Pass 3: Final child placement within cell bounds + RTL mirroring.
@@ -953,5 +955,5 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 			v.markNodeDirty(it.id, nodeDirtyCommit)
 		}
 	}
-	return usedW, usedH, firstRowBase
+	return usedW, usedH, firstRowBase, hasFloat
 }

@@ -189,6 +189,36 @@ type ScrollIntoOpts struct {
 	Margin Edge
 }
 
+// AnchorSide specifies which side of the target node an anchored overlay prefers.
+type AnchorSide uint8
+
+const (
+	AnchorBottom AnchorSide = iota
+	AnchorTop
+	AnchorLeft
+	AnchorRight
+)
+
+// AnchorAlign specifies cross-axis alignment relative to the anchor target node.
+type AnchorAlign uint8
+
+const (
+	AnchorStart AnchorAlign = iota
+	AnchorCenter
+	AnchorEnd
+)
+
+// AnchorOpts configures AnchorTo positioning, flipping, and viewport clamping.
+type AnchorOpts struct {
+	Side        AnchorSide
+	Align       AnchorAlign
+	Offset      float32
+	CrossOffset float32
+	NoFlip      bool
+	NoClamp     bool
+	Margin      float32
+}
+
 // TrackKind selects a Grid row or column sizing algorithm.
 type TrackKind uint8
 

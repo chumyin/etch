@@ -46,6 +46,10 @@ type View struct {
 	freeGrids        []uint32
 	gridTracks       []Track
 	liveGrids        int
+	coldAnchors      []coldAnchor
+	freeAnchors      []uint32
+	liveAnchors      int
+	keyToNode        map[NodeKey]NodeID
 	coldPaints       []coldPaint
 	freePaints       []uint32
 	coldBorders      []coldBorder
@@ -178,6 +182,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldLayouts:      make([]coldLayout, 1, 16),
 		coldLayoutExtras: make([]coldLayoutExtra, 1, 8),
 		coldGrids:        make([]coldGrid, 1, 4),
+		coldAnchors:      make([]coldAnchor, 1, 4),
 		coldPaints:       make([]coldPaint, 1, 16),
 		coldBorders:      make([]coldBorder, 1, 8),
 		coldShadows:      make([]coldShadow, 1, 8),

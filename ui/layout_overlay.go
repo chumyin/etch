@@ -1,0 +1,232 @@
+package ui
+
+func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
+	mainAl := v.nodes[parent].mainAlign()
+	crossAl := v.nodes[parent].crossAlign()
+
+	vpW, vpH := v.lastLayoutW, v.lastLayoutH
+	if vpW <= 0 {
+		vpW = parentW
+	}
+	if vpH <= 0 {
+		vpH = parentH
+	}
+
+	for ch := v.nodes[parent].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		cn := &v.nodes[ch]
+		if !cn.isFloat() {
+			continue
+		}
+		if cn.isCollapsed() {
+			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
+			continue
+		}
+
+		clIdx := cn.coldLayout
+		if clIdx != 0 && v.coldLayouts[clIdx].anchorIdx != 0 {
+			// Anchor-positioned float measures against viewport bounds; resolveAnchors places it.
+			prevX, prevY := cn.rect[0], cn.rect[1]
+			v.layoutNodeAt(ch, prevX, prevY, vpW, vpH, false, false, false, rtl)
+			continue
+		}
+
+		var hasT, hasR, hasB, hasL bool
+		var inT, inR, inB, inL float32
+		if clIdx != 0 {
+			if exIdx := v.coldLayouts[clIdx].extraIdx; exIdx != 0 {
+				ex := &v.coldLayoutExtras[exIdx]
+				hasT = ex.flags&extraFlagInsetTop != 0
+				hasR = ex.flags&extraFlagInsetRight != 0
+				hasB = ex.flags&extraFlagInsetBottom != 0
+				hasL = ex.flags&extraFlagInsetLeft != 0
+				inT, inR, inB, inL = ex.inset.Top, ex.inset.Right, ex.inset.Bottom, ex.inset.Left
+			}
+		}
+
+		availW := max(parentW-inL-inR, 0)
+		availH := max(parentH-inT-inB, 0)
+		stretchW := hasL && hasR
+		stretchH := hasT && hasB
+		if !hasL && !hasR {
+			availW = parentW
+		}
+		if !hasT && !hasB {
+			availH = parentH
+		}
+
+		prevRect := cn.rect
+		v.layoutNodeAt(ch, 0, 0, availW, availH, stretchW, stretchH, false, rtl)
+		cn = &v.nodes[ch]
+		cw, chSz := cn.rect[2], cn.rect[3]
+
+		var fx, fy float32
+		if hasL {
+			fx = inL
+		} else if hasR {
+			fx = parentW - inR - cw
+		} else if cn.flags&nodeFlagExplicitPos != 0 && cn.coldLayout != 0 {
+			fx = v.coldLayouts[cn.coldLayout].posX
+		} else {
+			axH := mainAl
+			if sa, ok := cn.alignSelf(); ok {
+				axH = sa
+			}
+			if rtl {
+				switch axH {
+				case AlignStart:
+					axH = AlignEnd
+				case AlignEnd:
+					axH = AlignStart
+				}
+			}
+			switch axH {
+			case AlignCenter:
+				fx = (parentW - cw) * 0.5
+			case AlignEnd:
+				fx = parentW - cw
+			}
+		}
+
+		if hasT {
+			fy = inT
+		} else if hasB {
+			fy = parentH - inB - chSz
+		} else if cn.flags&nodeFlagExplicitPos != 0 && cn.coldLayout != 0 {
+			fy = v.coldLayouts[cn.coldLayout].posY
+		} else {
+			axV := crossAl
+			if sa, ok := cn.alignSelf(); ok {
+				axV = sa
+			}
+			switch axV {
+			case AlignCenter:
+				fy = (parentH - chSz) * 0.5
+			case AlignEnd:
+				fy = parentH - chSz
+			}
+		}
+
+		cn.rect[0] = fx
+		cn.rect[1] = fy
+		if cn.rect != prevRect {
+			v.markNodeDirty(ch, nodeDirtyCommit)
+		}
+	}
+}
+
+func computeAnchorWorldPos(side AnchorSide, align AnchorAlign, tx, ty, tw, th, aw, ah, off, crossOff float32) (wx, wy float32) {
+	switch side {
+	case AnchorTop:
+		wy = ty - ah - off
+	case AnchorLeft:
+		wx = tx - aw - off
+	case AnchorRight:
+		wx = tx + tw + off
+	default: // AnchorBottom
+		wy = ty + th + off
+	}
+
+	if side == AnchorLeft || side == AnchorRight {
+		switch align {
+		case AnchorCenter:
+			wy = ty + (th-ah)*0.5 + crossOff
+		case AnchorEnd:
+			wy = ty + th - ah + crossOff
+		default:
+			wy = ty + crossOff
+		}
+	} else {
+		switch align {
+		case AnchorCenter:
+			wx = tx + (tw-aw)*0.5 + crossOff
+		case AnchorEnd:
+			wx = tx + tw - aw + crossOff
+		default:
+			wx = tx + crossOff
+		}
+	}
+	return wx, wy
+}
+
+func anchorAxisOverflow(side AnchorSide, wx, wy, aw, ah, m, vpW, vpH float32) float32 {
+	if side == AnchorLeft || side == AnchorRight {
+		return max((wx+aw)-(vpW-m), 0) + max(m-wx, 0)
+	}
+	return max((wy+ah)-(vpH-m), 0) + max(m-wy, 0)
+}
+
+func oppositeAnchorSide(side AnchorSide) AnchorSide {
+	switch side {
+	case AnchorBottom:
+		return AnchorTop
+	case AnchorTop:
+		return AnchorBottom
+	case AnchorLeft:
+		return AnchorRight
+	case AnchorRight:
+		return AnchorLeft
+	default:
+		return AnchorTop
+	}
+}
+
+func (v *View) nodeWorldOrigin(id NodeID) (wx, wy float32) {
+	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+		wx += v.nodes[cur].rect[0]
+		wy += v.nodes[cur].rect[1]
+	}
+	return wx, wy
+}
+
+func (v *View) resolveAnchors(vpW, vpH float32) {
+	if len(v.coldAnchors) <= 1 || len(v.keyToNode) == 0 {
+		return
+	}
+	for i := 1; i < len(v.coldAnchors); i++ {
+		anc := &v.coldAnchors[i]
+		aid := anc.node
+		if aid == 0 || int(aid) >= len(v.nodes) || !v.nodes[aid].isAlive() || v.nodes[aid].isCollapsed() {
+			continue
+		}
+		tid := v.keyToNode[anc.targetKey]
+		if tid == 0 || int(tid) >= len(v.nodes) || !v.nodes[tid].isAlive() {
+			continue
+		}
+
+		tx, ty := v.nodeWorldOrigin(tid)
+		tw, th := v.nodes[tid].rect[2], v.nodes[tid].rect[3]
+		aw, ah := v.nodes[aid].rect[2], v.nodes[aid].rect[3]
+
+		wx, wy := computeAnchorWorldPos(anc.side, anc.align, tx, ty, tw, th, aw, ah, anc.offset, anc.crossOffset)
+		m := max(anc.margin, 0)
+		if anc.flags&anchorFlagNoFlip == 0 {
+			over := anchorAxisOverflow(anc.side, wx, wy, aw, ah, m, vpW, vpH)
+			if over > 0 {
+				opp := oppositeAnchorSide(anc.side)
+				ox, oy := computeAnchorWorldPos(opp, anc.align, tx, ty, tw, th, aw, ah, anc.offset, anc.crossOffset)
+				if anchorAxisOverflow(opp, ox, oy, aw, ah, m, vpW, vpH) < over {
+					wx, wy = ox, oy
+				}
+			}
+		}
+		if anc.flags&anchorFlagNoClamp == 0 {
+			maxX := max(vpW-m-aw, m)
+			maxY := max(vpH-m-ah, m)
+			wx = min(max(wx, m), maxX)
+			wy = min(max(wy, m), maxY)
+		}
+
+		var px0, py0 float32
+		if p := v.nodes[aid].parent; p != 0 {
+			px0, py0 = v.nodeWorldOrigin(p)
+		}
+		nx := wx - px0
+		ny := wy - py0
+		an := &v.nodes[aid]
+		if an.rect[0] != nx || an.rect[1] != ny {
+			an.rect[0] = nx
+			an.rect[1] = ny
+			v.markNodeDirty(aid, nodeDirtyCommit)
+		}
+	}
+}
