@@ -1028,3 +1028,68 @@ func TestProbeIncrementAJankInputMemorySpansAndIsolation(t *testing.T) {
 		t.Fatalf("Release failed: hasStorage=%v frames=%d", rec.HasStorage(), rec.Frames())
 	}
 }
+
+func TestProbeA2TimelineMemCadenceAndRuntimeSnapshot(t *testing.T) {
+	rec := probe.NewRecorderMask(probe.MaskAll)
+	h, err := NewHarness(HarnessOptions{
+		Width:    96,
+		Height:   96,
+		Probe:    rec,
+		Backend:  "software",
+		Renderer: software.NewRenderer(96, 96, 1),
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				if dirty&content.DirtyTree == 0 {
+					return
+				}
+				sc := s.Scene()
+				pid, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.3, 0.4, 0.8, 1}})
+				sc.AllocChunk(0, 0, []scene.Primitive{
+					scene.RectPrimitive(0, 8, 8, 40, 40, [4]float32{}, 0, pid, 0),
+				})
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(0)
+	// Step 100 rapid 8ms frames (800ms < 1s) with unchanged metrics: memRing must record ~1 sample, not 100.
+	for range 100 {
+		h.Surface.MarkDirty(content.DirtyParam)
+		h.StepFrame(8 * time.Millisecond)
+	}
+	if mems := rec.RecentMemory(nil, 0); len(mems) != 1 {
+		t.Fatalf("expected 1 MemSample over 800ms unchanged window, got %d", len(mems))
+	}
+
+	// Step past 1s boundary -> records 2nd periodic sample + 2nd timeline bucket.
+	h.Surface.MarkDirty(content.DirtyParam)
+	h.StepFrame(500 * time.Millisecond)
+	if mems := rec.RecentMemory(nil, 0); len(mems) != 2 {
+		t.Fatalf("expected 2 MemSamples after >=1s boundary, got %d", len(mems))
+	}
+	if buckets := rec.RecentBuckets(nil, -1); len(buckets) < 2 {
+		t.Fatalf("expected >=2 1s timeline buckets, got %d: %+v", len(buckets), buckets)
+	}
+
+	// Concurrent Runtime.SnapshotMemory must be race-safe alongside active frame stepping.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 20 {
+			snap := h.Runtime.SnapshotMemory(true)
+			if !snap.HasGoMemStats || snap.HeapAlloc == 0 {
+				t.Errorf("invalid SnapshotMemory: %+v", snap)
+			}
+		}
+	}()
+	for range 20 {
+		h.Surface.MarkDirty(content.DirtyParam)
+		h.StepFrame(8 * time.Millisecond)
+	}
+	<-done
+}

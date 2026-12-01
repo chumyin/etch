@@ -75,6 +75,8 @@ type Surface struct {
 	frameRebuiltScopes uint32
 	frameSeq           uint64
 	coldResumeNext     bool
+	lastMemSample      probe.MemSample
+	hasLastMemSample   bool
 
 	env            content.Env
 	viewport       image.Rectangle
@@ -416,6 +418,22 @@ func isPointerOrBlurEvent(k platform.SurfaceEventKind) bool {
 	default:
 		return false
 	}
+}
+
+func memSampleMetricsChanged(a, b probe.MemSample) bool {
+	return a.AtlasMaskBytes != b.AtlasMaskBytes ||
+		a.AtlasShapeBytes != b.AtlasShapeBytes ||
+		a.AtlasColorBytes != b.AtlasColorBytes ||
+		a.ImageCacheBytes != b.ImageCacheBytes ||
+		a.PurgeableBytes != b.PurgeableBytes ||
+		a.ResidencyTier != b.ResidencyTier ||
+		a.LiveChunks != b.LiveChunks ||
+		a.LivePrims != b.LivePrims ||
+		a.LiveLayers != b.LiveLayers ||
+		a.LiveParams != b.LiveParams ||
+		a.LiveBindings != b.LiveBindings ||
+		a.ActiveMotions != b.ActiveMotions ||
+		a.HitRegions != b.HitRegions
 }
 
 // SnapshotMemory captures an immediate point-in-time residency, cardinality, and
@@ -1079,10 +1097,16 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		s.rt.Probe.Record(rec)
 
 		// Post-stopwatch memory snapshot so optional strided ReadMemStats never pollutes frame timing.
+		// Record into memRing only when metrics change, Go ReadMemStats fires, or >= 1s elapsed.
 		if wantMem {
+			ms := s.buildMemSample(sampleNow, rec.Frame, stats.PurgeableBytes)
 			stride := s.rt.Probe.MemSampleStride()
 			readGo := stride > 0 && rec.Frame%stride == 0
-			s.rt.Probe.RecordMemory(s.buildMemSample(sampleNow, rec.Frame, stats.PurgeableBytes), readGo)
+			if !s.hasLastMemSample || readGo || memSampleMetricsChanged(s.lastMemSample, ms) || sampleNow-s.lastMemSample.Timestamp >= time.Second {
+				s.rt.Probe.RecordMemory(ms, readGo)
+				s.lastMemSample = ms
+				s.hasLastMemSample = true
+			}
 		}
 	}
 }
@@ -1337,6 +1361,8 @@ func (s *Surface) Detach() {
 	s.pendingInputNS = 0
 	s.frameRebuiltScopes = 0
 	s.coldResumeNext = true
+	s.hasLastMemSample = false
+	s.lastMemSample = probe.MemSample{}
 	if s.conn != nil {
 		s.conn.Changed = nil
 		s.conn.Event = nil

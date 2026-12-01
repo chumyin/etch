@@ -106,6 +106,37 @@ func (r *Runtime) Surfaces() int {
 	return n
 }
 
+// SnapshotMemory returns a goroutine-safe snapshot combining live lock-free
+// AtlasPool/ImageCache byte counts, latest Probe scene cardinality, and optional
+// Go heap/GC metrics.
+func (r *Runtime) SnapshotMemory(includeGoMemStats bool) probe.MemSample {
+	var out probe.MemSample
+	if r == nil {
+		if includeGoMemStats {
+			probe.FillGoMemStats(&out)
+		}
+		return out
+	}
+	if r.Probe != nil {
+		var buf [64]probe.MemSample
+		if recent := r.Probe.RecentMemory(buf[:0], 0); len(recent) > 0 {
+			out = recent[len(recent)-1]
+		}
+	}
+	if r.AtlasPool != nil {
+		out.AtlasMaskBytes = r.AtlasPool.Mask.BackingBytes()
+		out.AtlasShapeBytes = r.AtlasPool.Shape.BackingBytes()
+		out.AtlasColorBytes = r.AtlasPool.Color.BackingBytes()
+	}
+	if r.Images != nil {
+		out.ImageCacheBytes = r.Images.UsedBytes()
+	}
+	if includeGoMemStats {
+		probe.FillGoMemStats(&out)
+	}
+	return out
+}
+
 // SetResidency applies tier to shared AtlasPool and ImageCache resources.
 func (r *Runtime) SetResidency(tier platform.ResidencyTier) {
 	if r == nil {
