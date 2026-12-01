@@ -1,0 +1,246 @@
+package engine
+
+import (
+	"github.com/ekesti/etch/internal/content"
+	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/internal/hit"
+	"github.com/ekesti/etch/internal/scene"
+)
+
+// Canvas is a low-overhead retained custom-canvas escape hatch (.Draw / DrawOver)
+// exposing direct access to retained ChunkIDs, LayerIDs, TextBlocks, PathCache,
+// pinned GPU ImageHandles, and spatial hit Regions without widget-tree overhead.
+type Canvas struct {
+	surf    *Surface
+	layer   scene.LayerID
+	zOrder  int32
+	chunk   scene.ChunkID
+	prims   []scene.Primitive
+	pinned  []gpu.ImageHandle
+	hitIDs  []uint64
+	drawFn  func(c *Canvas)
+	overFn  func(c *Canvas)
+	overZ   int32
+	overID  scene.ChunkID
+	overBuf []scene.Primitive
+	paths   *PathCache
+}
+
+// NewCanvas allocates a retained Canvas on s mapped to layer.
+func NewCanvas(s *Surface, layer scene.LayerID, zOrder int32) *Canvas {
+	var paths *PathCache
+	if s != nil && s.rt != nil {
+		paths = NewPathCache(s.rt)
+	}
+	return &Canvas{
+		surf:   s,
+		layer:  layer,
+		zOrder: zOrder,
+		overZ:  zOrder + 1024,
+		prims:  make([]scene.Primitive, 0, 32),
+		paths:  paths,
+	}
+}
+
+// Surface returns the parent engine.Surface.
+func (c *Canvas) Surface() *Surface {
+	if c == nil {
+		return nil
+	}
+	return c.surf
+}
+
+// Scene returns the retained scene.Scene.
+func (c *Canvas) Scene() *scene.Scene {
+	if c == nil || c.surf == nil {
+		return nil
+	}
+	return c.surf.sc
+}
+
+// Layer returns the owning scene.LayerID.
+func (c *Canvas) Layer() scene.LayerID { return c.layer }
+
+// Paths returns this canvas's retained AtlasShape PathCache.
+func (c *Canvas) Paths() *PathCache { return c.paths }
+
+// SetDraw registers the retained base canvas callback (e.g. page / PDF content).
+// Passing nil clears and frees the base canvas chunk.
+func (c *Canvas) SetDraw(fn func(c *Canvas)) {
+	if c == nil {
+		return
+	}
+	c.drawFn = fn
+	if fn == nil && c.surf != nil && c.surf.sc != nil && c.chunk != 0 {
+		c.surf.sc.FreeChunk(c.chunk)
+		c.chunk = 0
+	}
+	if c.surf != nil {
+		c.surf.MarkDirty(content.DirtyPaint)
+	}
+}
+
+// SetDrawOver registers a post-content overlay draw callback on the canvas layer.
+// Passing nil clears and frees the overlay chunk.
+func (c *Canvas) SetDrawOver(fn func(c *Canvas)) {
+	if c == nil {
+		return
+	}
+	c.overFn = fn
+	if fn == nil && c.surf != nil && c.surf.sc != nil && c.overID != 0 {
+		c.surf.sc.FreeChunk(c.overID)
+		c.overID = 0
+	}
+	if c.surf != nil {
+		c.surf.MarkDirty(content.DirtyPaint)
+	}
+}
+
+// AddPrimitive appends p into the active pass chunk buffer.
+func (c *Canvas) AddPrimitive(p scene.Primitive) {
+	if p.LayerID == 0 && c.layer != 0 {
+		p.LayerID = c.layer
+	}
+	c.prims = append(c.prims, p)
+}
+
+// AddPathFill rasterizes and appends a retained AtlasShape filled vector path.
+func (c *Canvas) AddPathFill(cmds []PathCmd, rule FillRule, ox, oy float32, colorParam scene.ParamID, inlineRGBA uint32) {
+	if c == nil || c.paths == nil {
+		return
+	}
+	scale := float32(1)
+	if c.surf != nil && c.surf.scale > 0 {
+		scale = c.surf.scale
+	}
+	c.prims = c.paths.EmitFill(c.prims, c.layer, cmds, rule, scale, ox, oy, colorParam, inlineRGBA)
+}
+
+// AddPathStroke rasterizes and appends a retained AtlasShape stroked vector path.
+func (c *Canvas) AddPathStroke(cmds []PathCmd, strokeWidth, ox, oy float32, colorParam scene.ParamID, inlineRGBA uint32) {
+	if c == nil || c.paths == nil {
+		return
+	}
+	scale := float32(1)
+	if c.surf != nil && c.surf.scale > 0 {
+		scale = c.surf.scale
+	}
+	c.prims = c.paths.EmitStroke(c.prims, c.layer, cmds, strokeWidth, scale, ox, oy, colorParam, inlineRGBA)
+}
+
+// PinImage allocates and pins a texture/PDF tile in Runtime.Images until UnpinAll/Free.
+func (c *Canvas) PinImage(w, h, stride int, format gpu.ImageFormat, pix []byte) (gpu.ImageHandle, bool) {
+	if c == nil || c.surf == nil || c.surf.rt == nil || c.surf.rt.Images == nil {
+		return gpu.ImageHandle{}, false
+	}
+	imgCache := c.surf.rt.Images
+	handle, ok := imgCache.AllocHandle(w, h, stride, format, pix)
+	if !ok {
+		return gpu.ImageHandle{}, false
+	}
+	imgCache.Pin(handle.ID)
+	c.pinned = append(c.pinned, handle)
+	return handle, true
+}
+
+// UnpinAll unpins and removes all ImageHandles pinned through c.
+func (c *Canvas) UnpinAll() {
+	if c == nil {
+		return
+	}
+	if c.surf != nil && c.surf.rt != nil && c.surf.rt.Images != nil {
+		for _, h := range c.pinned {
+			c.surf.rt.Images.Unpin(h.ID)
+			c.surf.rt.Images.RemoveHandle(h)
+		}
+	}
+	c.pinned = c.pinned[:0]
+}
+
+// AddImage emits a retained textured quad for a pinned ImageHandle.
+func (c *Canvas) AddImage(handle gpu.ImageHandle, x, y, w, h, radius float32, tintParam scene.ParamID) {
+	if handle.ID == 0 {
+		return
+	}
+	c.prims = append(c.prims, scene.ImagePrimitive(c.layer, handle.ID, x, y, w, h, 0, 0, 1, 1, radius, tintParam))
+}
+
+// AddHitRegion registers a retained hit region on the Surface's HitIndex,
+// replacing/removing Canvas-owned regions automatically across Flush and Free.
+func (c *Canvas) AddHitRegion(r hit.Region) {
+	if c == nil || c.surf == nil || c.surf.hitIndex == nil {
+		return
+	}
+	if r.Layer == 0 && c.layer != 0 {
+		r.Layer = c.layer
+	}
+	if r.NodeID != 0 {
+		c.hitIDs = append(c.hitIDs, r.NodeID)
+	}
+	c.surf.hitIndex.Add(r)
+}
+
+func (c *Canvas) clearHitRegions() {
+	if c.surf != nil && c.surf.hitIndex != nil && len(c.hitIDs) > 0 {
+		for _, id := range c.hitIDs {
+			c.surf.hitIndex.Remove(id)
+		}
+	}
+	c.hitIDs = c.hitIDs[:0]
+}
+
+// Flush runs SetDraw and SetDrawOver hooks (or commits direct AddPrimitive draws)
+// and patches the Canvas's retained chunks cleanly.
+func (c *Canvas) Flush() {
+	if c == nil || c.surf == nil || c.surf.sc == nil {
+		return
+	}
+	c.clearHitRegions()
+	if c.drawFn != nil {
+		c.prims = c.prims[:0]
+		c.drawFn(c)
+		c.commitChunk(&c.chunk, c.zOrder, c.prims)
+		c.prims = c.prims[:0]
+	} else if len(c.prims) > 0 {
+		c.commitChunk(&c.chunk, c.zOrder, c.prims)
+		c.prims = c.prims[:0]
+	}
+	if c.overFn != nil {
+		saved := c.prims
+		c.overBuf = c.overBuf[:0]
+		c.prims = c.overBuf
+		c.overFn(c)
+		c.overBuf = c.prims
+		c.prims = saved
+		c.commitChunk(&c.overID, c.overZ, c.overBuf)
+	}
+}
+
+func (c *Canvas) commitChunk(id *scene.ChunkID, zOrder int32, prims []scene.Primitive) {
+	if *id == 0 {
+		*id = c.surf.sc.AllocChunk(c.layer, zOrder, prims)
+		return
+	}
+	if !c.surf.sc.UpdateChunk(*id, prims) {
+		*id = c.surf.sc.AllocChunk(c.layer, zOrder, prims)
+	}
+}
+
+// Free releases the Canvas's chunks, hit regions, and pinned ImageHandles.
+func (c *Canvas) Free() {
+	if c == nil {
+		return
+	}
+	c.clearHitRegions()
+	if c.surf != nil && c.surf.sc != nil {
+		if c.chunk != 0 {
+			c.surf.sc.FreeChunk(c.chunk)
+			c.chunk = 0
+		}
+		if c.overID != 0 {
+			c.surf.sc.FreeChunk(c.overID)
+			c.overID = 0
+		}
+	}
+	c.UnpinAll()
+}

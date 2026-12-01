@@ -1,0 +1,316 @@
+package engine
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/internal/binding"
+	"github.com/ekesti/etch/internal/content"
+	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/hit"
+	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/scene"
+	"github.com/ekesti/etch/internal/text"
+)
+
+func TestSurfaceHitRouterZeroL2HoverAndCursor(t *testing.T) {
+	var onEventCalls int
+	var btnLook binding.LookID
+	var btnParam scene.ParamID
+	var tbl *binding.Table
+
+	h, err := NewHarness(HarnessOptions{
+		Width:  200,
+		Height: 120,
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, _ content.DirtyScope) {
+				sc := s.Scene()
+				tbl = s.Bindings()
+				tIdle := tbl.AddColorToken(binding.PremulRGBA(0.2, 0.2, 0.25, 1))
+				tHover := tbl.AddColorToken(binding.PremulRGBA(0.3, 0.7, 0.95, 1))
+				btnLook = tbl.AddLook(binding.DefaultLookSpec)
+				btnParam, _ = sc.Params().Alloc(scene.ParamEntry{})
+				tbl.AddColorBinding(binding.ColorBindingSpec{
+					Target: btnParam,
+					Base:   tIdle,
+					Hover:  tHover,
+					Look:   btnLook,
+					Mix:    binding.MixOklab,
+				})
+				sc.AllocChunk(0, 0, []scene.Primitive{
+					scene.RectPrimitive(0, 20, 20, 100, 40, [4]float32{6, 6, 6, 6}, 0, btnParam, 0),
+				})
+				s.Hit().Reset()
+				s.Hit().Add(hit.Region{
+					NodeID: 1,
+					Layer:  0,
+					Look:   btnLook,
+					Bounds: platform.RectF{X: 20, Y: 20, W: 100, H: 40},
+					Cursor: platform.CursorPointer,
+					Flags:  hit.FlagHoverable | hit.FlagPressable,
+					// HasHandler == false: hover must settle without calling OnEvent.
+				})
+			},
+			OnEvent: func(s *Surface, ev platform.SurfaceEvent) platform.EventOutcome {
+				onEventCalls++
+				return platform.OutcomeHandled
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(0)
+
+	// Sweep pointer over Look-backed button -> updates cursor + LookHovered with 0 OnEvent calls.
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 50, Y: 35})
+	if onEventCalls != 0 {
+		t.Fatalf("expected 0 L2 OnEvent callbacks on passive hover, got %d", onEventCalls)
+	}
+	if h.Fake.Cursor() != platform.CursorPointer {
+		t.Fatalf("expected CursorPointer, got %v", h.Fake.Cursor())
+	}
+	if tbl.LookFlagsOf(btnLook)&binding.LookHovered == 0 {
+		t.Fatal("expected LookHovered set by hit.Router")
+	}
+
+	// Animate hover spring to completion.
+	for range 80 {
+		if !h.StepFrame(8 * time.Millisecond) {
+			break
+		}
+	}
+	col := h.Surface.Scene().Params().Entries()[btnParam].Color
+	if col[2] < 0.8 {
+		t.Fatalf("expected settled hover tint in Scene ParamTable, got %v", col)
+	}
+}
+
+func TestTextBlockEditAuditParityRecolorAndIME(t *testing.T) {
+	var tb *TextBlock
+	var fgParam, selParam scene.ParamID
+	h, err := NewHarness(HarnessOptions{
+		Width:   220,
+		Height:  100,
+		Backend: "metal",
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				if dirty&content.DirtyTree == 0 {
+					return
+				}
+				sc := s.Scene()
+				fgParam, _ = sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.95, 0.95, 0.98, 1)})
+				selParam, _ = sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.2, 0.45, 0.85, 0.45)})
+				sc.AllocChunk(0, 0, []scene.Primitive{
+					scene.InlineRectPrimitive(0, 0, 0, 220, 100, [4]float32{}, 0, scene.PackRGBA8(18, 22, 28, 255)),
+				})
+				tb = NewTextBlock(s, TextBlockSpec{
+					Layer:    0,
+					ZOrder:   1,
+					FgParam:  fgParam,
+					SelParam: selParam,
+					Shade:    text.Flat,
+					Params:   text.Params{Text: "Hello", Style: text.Style{Size: 16}, Width: 200},
+				})
+				tb.Sync()
+			},
+			OnCommit: func(s *Surface, dirty content.DirtyScope) {
+				if dirty&(content.DirtyLayout|content.DirtyPaint) != 0 && tb != nil {
+					tb.Sync()
+				}
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness(metal): %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(0)
+
+	// Incremental TextBlock edit + selection + IME without DirtyTree rebuild.
+	beforeRebuilds := h.Runtime.Probe.Summary().RootRebuilds
+	tb.SetText("Hello Etch!")
+	tb.SetSelection(0, 5, 11, true)
+	tb.SyncIME(10, 12, platform.TextPurposeNormal, true)
+	h.StepFrame(8 * time.Millisecond)
+
+	if h.Runtime.Probe.Summary().RootRebuilds != beforeRebuilds {
+		t.Fatalf("TextBlock edit triggered unwanted RootRebuild (%d -> %d)", beforeRebuilds, h.Runtime.Probe.Summary().RootRebuilds)
+	}
+	imeOn, caret := h.Fake.TextInput()
+	if !imeOn || caret.H <= 0 {
+		t.Fatalf("expected active IME caret rect, got on=%v caret=%+v", imeOn, caret)
+	}
+
+	// Verify Metal incremental edit pixel-matches a clean fresh full rebuild.
+	h.AssertAuditParity(t, func(sc *scene.Scene) {
+		pFg, _ := sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.95, 0.95, 0.98, 1)})
+		pSel, _ := sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.2, 0.45, 0.85, 0.45)})
+		sc.AllocChunk(0, 0, []scene.Primitive{
+			scene.InlineRectPrimitive(0, 0, 0, 220, 100, [4]float32{}, 0, scene.PackRGBA8(18, 22, 28, 255)),
+		})
+		l := h.Runtime.Text.Layout(text.Params{Text: "Hello Etch!", Style: text.Style{Size: 16}, Width: 200})
+		var prims []scene.Primitive
+		for _, r := range l.SelectionVisual(0, 5, false) {
+			prims = append(prims, scene.RectPrimitive(0, r.X, r.Y, r.W, r.H, [4]float32{}, 0, pSel, 0))
+		}
+		for li := range l.Lines {
+			prims = h.Runtime.Text.AppendLinePrimitives(prims, l, li, 0, pFg, 0, 1, text.Flat, false)
+		}
+		cx, cy, ch := l.Caret(11)
+		prims = append(prims, scene.RectPrimitive(0, cx, cy, 1.5, ch, [4]float32{}, 0, pFg, 0))
+		sc.AllocChunk(0, 1, prims)
+	}, 1)
+}
+
+func TestPathCacheCanvasAndAccessSync(t *testing.T) {
+	var canvas *Canvas
+	var imgHandle gpu.ImageHandle
+	var acc *AccessSync
+	pb := &PathBuilder{}
+	pb.MoveTo(10, 10)
+	pb.CubicTo(40, 2, 50, 38, 80, 30)
+	pb.LineTo(80, 60)
+	pb.LineTo(10, 60)
+	pb.Close()
+
+	h, err := NewHarness(HarnessOptions{
+		Width:   128,
+		Height:  96,
+		Backend: "software",
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, _ content.DirtyScope) {
+				sc := s.Scene()
+				sc.AllocChunk(0, 0, []scene.Primitive{
+					scene.InlineRectPrimitive(0, 0, 0, 128, 96, [4]float32{}, 0, scene.PackRGBA8(20, 24, 30, 255)),
+				})
+				canvas = NewCanvas(s, 0, 1)
+				pix := make([]byte, 4*4*4)
+				for i := range 16 {
+					pix[i*4+0], pix[i*4+1], pix[i*4+2], pix[i*4+3] = 200, 100, 50, 255
+				}
+				imgHandle, _ = canvas.PinImage(4, 4, 16, gpu.FormatBGRA8Premul, pix)
+				canvas.SetDraw(func(c *Canvas) {
+					c.AddImage(imgHandle, 4, 4, 16, 16, 2, 0)
+					c.AddPathFill(pb.Commands(), FillNonZero, 0, 0, 0, scene.PackRGBA8(255, 255, 255, 255))
+				})
+				canvas.SetDrawOver(func(c *Canvas) {
+					c.AddPathStroke(pb.Commands(), 2, 0, 0, 0, scene.PackRGBA8(80, 200, 255, 255))
+				})
+				canvas.Flush()
+			},
+			OnAccess: func(s *Surface) {
+				if acc != nil {
+					acc.Flush(s)
+				}
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	acc = NewAccessSync()
+	acc.Upsert(platform.AccessNode{ID: 1, Label: "Canvas", Role: platform.RoleGroup, Bounds: platform.RectF{W: 128, H: 96}})
+	acc.Upsert(platform.AccessNode{ID: 2, ParentID: 1, Label: "Vector", Role: platform.RoleButton, Bounds: platform.RectF{X: 10, Y: 10, W: 70, H: 50}})
+	acc.SetFocus(2)
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(0)
+
+	// AccessibilityOff: AccessSync must NOT emit anything while disabled.
+	acc.Flush(h.Surface)
+	if tree, gen := h.Fake.Accessibility(); tree != nil || gen != 0 {
+		t.Fatalf("expected 0 AT updates when AccessibilityOff, got tree=%v gen=%d", tree, gen)
+	}
+
+	// Simulate low memory reclaim on ShapeAtlas, then verify PathCache re-bakes seamlessly!
+	bp1 := canvas.Paths().BakeFill(pb.Commands(), FillNonZero, 1)
+	if bp1 == nil || !bp1.Img.OK {
+		t.Fatal("expected valid BakedPath")
+	}
+	h.Runtime.AtlasPool.SetResidency(platform.ResidencyLowMemory)
+	bp2 := canvas.Paths().BakeFill(pb.Commands(), FillNonZero, 1)
+	if bp2 == nil || !bp2.Img.OK {
+		t.Fatal("expected PathCache to recover after ShapeAtlas reclaim")
+	}
+
+	// AccessibilityOn pushes initial tree via AccessDelta, then updates only changed node.
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+	h.StepFrame(8 * time.Millisecond)
+	tree, gen1 := h.Fake.Accessibility()
+	if tree == nil || len(tree.Nodes) != 2 || tree.Focus != 2 {
+		t.Fatalf("expected 2 AT nodes + focus 2, got tree=%+v", tree)
+	}
+	acc.Upsert(platform.AccessNode{ID: 2, ParentID: 1, Label: "Vector Updated", Role: platform.RoleButton, Bounds: platform.RectF{X: 10, Y: 10, W: 70, H: 50}})
+	h.Surface.MarkDirty(content.DirtyAccess)
+	h.StepFrame(8 * time.Millisecond)
+	tree2, gen2 := h.Fake.Accessibility()
+	if gen2 <= gen1 || tree2.Nodes[1].Label != "Vector Updated" {
+		t.Fatalf("expected incremental delta update gen %d -> %d, tree=%+v", gen1, gen2, tree2)
+	}
+
+	// AccessibilityOff -> AccessibilityOn re-emits clean reset tree.
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.AccessibilityOff})
+	acc.Flush(h.Surface)
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+	h.StepFrame(8 * time.Millisecond)
+	_, gen3 := h.Fake.Accessibility()
+	if gen3 <= gen2 {
+		t.Fatalf("expected AccessSync re-sync on AccessibilityOff->On toggle, gen2=%d gen3=%d", gen2, gen3)
+	}
+	canvas.Free()
+}
+
+func BenchmarkTextBlockRecolor0Alloc(b *testing.B) {
+	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	defer rt.Close()
+	r := software.NewRenderer(128, 64, 1)
+	defer r.Destroy()
+	s := NewSurface(SurfaceOptions{Runtime: rt, Renderer: r, NoResidencyTimer: true})
+	fg, _ := s.Scene().Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(1, 1, 1, 1)})
+	tb := NewTextBlock(s, TextBlockSpec{
+		FgParam: fg,
+		Params:  text.Params{Text: "Bench recolor", Style: text.Style{Size: 15}},
+	})
+	tb.Sync()
+	cA := binding.PremulRGBA(0.9, 0.2, 0.3, 1)
+	cB := binding.PremulRGBA(0.2, 0.8, 0.9, 1)
+
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if i&1 == 0 {
+			tb.SetForeground(cA)
+		} else {
+			tb.SetForeground(cB)
+		}
+	}
+}
+
+func BenchmarkPathCacheEmitCached(b *testing.B) {
+	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	defer rt.Close()
+	pc := NewPathCache(rt)
+	var pb PathBuilder
+	pb.MoveTo(4, 4)
+	pb.CubicTo(20, 0, 28, 24, 40, 12)
+	pb.LineTo(40, 36)
+	pb.Close()
+	cmds := pb.Commands()
+	rt.AtlasPool.BeginFrame()
+	pc.BakeFill(cmds, FillNonZero, 2)
+	rt.AtlasPool.EndFrame()
+
+	buf := make([]scene.Primitive, 0, 8)
+	b.ReportAllocs()
+	for b.Loop() {
+		buf = pc.EmitFill(buf[:0], 0, cmds, FillNonZero, 2, 10, 10, 0, 0xFFFFFFFF)
+	}
+}
