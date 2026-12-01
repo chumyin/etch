@@ -283,7 +283,7 @@ func (h *Harness) CompareAuditParity(rebuildFull func(*scene.Scene), maxDelta in
 	if w <= 0 || hPx <= 0 || len(got) == 0 {
 		return fmt.Errorf("audit: failed to read back incremental surface")
 	}
-	fullSc := scene.NewScene(h.Runtime.AtlasPool)
+	fullSc := scene.NewScene(nil)
 	rebuildFull(fullSc)
 	want, err := RenderSceneOffscreen(h.backendStr, fullSc, h.Runtime.Resources(), w, hPx, h.scale)
 	if err != nil {

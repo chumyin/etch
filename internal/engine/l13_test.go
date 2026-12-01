@@ -650,6 +650,79 @@ func TestSurfaceZeroL2ScrollRouting(t *testing.T) {
 	}
 }
 
+func TestSlabAutoPinProtectsTextBlockFromHiddenShrink(t *testing.T) {
+	var tb *TextBlock
+	var fgParam scene.ParamID
+	h, err := NewHarness(HarnessOptions{
+		Width:   180,
+		Height:  80,
+		Backend: "software",
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				if dirty&content.DirtyTree == 0 {
+					return
+				}
+				sc := s.Scene()
+				fgParam, _ = sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(1, 1, 1, 1)})
+				tb = NewTextBlock(s, TextBlockSpec{
+					Layer:   0,
+					ZOrder:  1,
+					FgParam: fgParam,
+					Shade:   text.Flat,
+					Params:  text.Params{Text: "Retained glyphs!", Style: text.Style{Size: 16}, Width: 160},
+				})
+				tb.Sync()
+			},
+			OnCommit: func(s *Surface, dirty content.DirtyScope) {
+				if dirty&content.DirtyPaint != 0 && tb != nil {
+					tb.Sync()
+				}
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(0)
+
+	maskPage := h.Runtime.AtlasPool.Mask.Page(0)
+	if maskPage == nil || maskPage.Pins() == 0 {
+		t.Fatalf("expected auto-pin on active TextBlock Mask page 0, got page=%v", maskPage)
+	}
+
+	// Hidden residency shrink must NOT reclaim the pinned glyph page.
+	genBefore := maskPage.Generation()
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
+	h.Advance(6 * time.Second)
+	if maskPage.Generation() != genBefore || maskPage.Pins() == 0 {
+		t.Fatalf("expected pinned glyph page to survive ResidencyHidden shrink, gen=%d->%d pins=%d", genBefore, maskPage.Generation(), maskPage.Pins())
+	}
+
+	// Forced repack bumps RepackEpoch -> next frame auto-rebuilds TextBlock cleanly.
+	h.Runtime.AtlasPool.Mask.ForceReset()
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceShown})
+	h.StepFrame(8 * time.Millisecond)
+	h.StepFrame(8 * time.Millisecond)
+
+	h.AssertAuditParity(t, func(sc *scene.Scene) {
+		pFg, _ := sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(1, 1, 1, 1)})
+		l := h.Runtime.Text.Layout(text.Params{Text: "Retained glyphs!", Style: text.Style{Size: 16}, Width: 160})
+		var prims []scene.Primitive
+		for li := range l.Lines {
+			prims = h.Runtime.Text.AppendLinePrimitives(prims, l, li, 0, pFg, 0, 1, text.Flat, false)
+		}
+		sc.AllocChunk(0, 1, prims)
+	}, 0)
+
+	tb.Free()
+	if maskPage.Pins() != 0 {
+		t.Fatalf("expected Mask page pins to drop to 0 after TextBlock.Free(), got %d", maskPage.Pins())
+	}
+}
+
 func BenchmarkTextBlockRecolor0Alloc(b *testing.B) {
 	rt := NewRuntime(RuntimeOptions{Backend: "software"})
 	defer rt.Close()

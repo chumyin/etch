@@ -53,11 +53,13 @@ type TextBlock struct {
 	caretRune   int
 	caretWidth  float32
 	caretShow   bool
-	clipY0      float32
-	clipY1      float32
-	hasClipWin  bool
-	layoutDirty bool
-	chunkDirty  bool
+	clipY0          float32
+	clipY1          float32
+	lastScale       float32
+	lastRepackEpoch uint64
+	hasClipWin      bool
+	layoutDirty     bool
+	chunkDirty      bool
 }
 
 // NewTextBlock constructs a retained TextBlock bound to s (laying out initial Params lazily or on Sync).
@@ -181,6 +183,9 @@ func (b *TextBlock) SetVisibleWindow(y0, y1 float32) {
 	b.clipY0 = y0
 	b.clipY1 = y1
 	b.chunkDirty = true
+	if b.surf != nil {
+		b.surf.MarkDirty(content.DirtyPaint)
+	}
 }
 
 func (b *TextBlock) rebuildLayout() {
@@ -203,15 +208,23 @@ func (b *TextBlock) Sync() bool {
 	if b.layoutDirty || b.layout == nil {
 		b.rebuildLayout()
 	}
-	if !b.chunkDirty {
-		return false
-	}
-	b.chunkDirty = false
-
 	scale := float32(1)
 	if b.surf != nil && b.surf.scale > 0 {
 		scale = b.surf.scale
 	}
+	var repackEpoch uint64
+	if b.surf != nil && b.surf.rt != nil && b.surf.rt.AtlasPool != nil {
+		repackEpoch = b.surf.rt.AtlasPool.RepackEpoch()
+	}
+	if b.lastScale != scale || b.lastRepackEpoch != repackEpoch {
+		b.chunkDirty = true
+	}
+	if !b.chunkDirty {
+		return false
+	}
+	b.chunkDirty = false
+	b.lastScale = scale
+	b.lastRepackEpoch = repackEpoch
 	l := b.layout
 	b.prims = b.prims[:0]
 	if l != nil && len(l.Lines) > 0 {

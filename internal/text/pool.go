@@ -294,6 +294,24 @@ func (p *AtlasPool) atlasForImage(g GlyphImage) *atlas.PagedAtlas {
 	return p.Mask
 }
 
+// PageGen returns the active generation of page in kind, or 0 if inactive.
+func (p *AtlasPool) PageGen(kind scene.AtlasKind, page atlas.PageID) uint64 {
+	if p == nil {
+		return 0
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	a := p.atlasFor(kind)
+	if a == nil {
+		return 0
+	}
+	pg := a.Page(page)
+	if pg == nil || !pg.Active() {
+		return 0
+	}
+	return pg.Generation()
+}
+
 // PinPage implements scene.AtlasPinner, pinning page at matching generation.
 func (p *AtlasPool) PinPage(kind scene.AtlasKind, page atlas.PageID, gen uint64) bool {
 	p.mu.Lock()

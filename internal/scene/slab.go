@@ -1,6 +1,7 @@
 package scene
 
 import (
+	"math/bits"
 	"slices"
 
 	"github.com/ekesti/etch/internal/atlas"
@@ -42,6 +43,19 @@ type AtlasPinner interface {
 	UnpinPage(kind AtlasKind, page atlas.PageID, gen uint64) bool
 }
 
+// AtlasGenPinner extends AtlasPinner with live page generation lookup for
+// automatic zero-alloc chunk page pinning.
+type AtlasGenPinner interface {
+	AtlasPinner
+	PageGen(kind AtlasKind, page atlas.PageID) uint64
+}
+
+type slabPagePin struct {
+	refs  uint32
+	gen   uint64
+	epoch uint64
+}
+
 // SlabStats summarizes capacity, utilization, and churn of a Slab.
 type SlabStats struct {
 	LiveChunks     int
@@ -69,20 +83,25 @@ type chunkSlot struct {
 	localBounds     platform.RectF
 	prevWorldBounds platform.RectF
 	paramMask       [2]uint64
-	atlasRefs       []AtlasRef
+	atlasMask       [3]uint64
+	atlasPinEpoch   uint64
 }
 
 // Slab manages a contiguous slice of 64-byte Primitives partitioned into
 // retained chunks with free-list coalescing, dirty upload-range coalescing,
-// per-chunk parameter bloom masks, and optional atlas page pinning.
+// per-chunk parameter bloom masks, and automatic noscan atlas page pinning.
 type Slab struct {
-	prims      []Primitive
-	slots      []chunkSlot
-	freeSlots  []uint32
-	freeRanges []SlabRange
-	dirty      []SlabRange
-	dirtyOut   []SlabRange
-	pinner     AtlasPinner
+	prims        []Primitive
+	slots        []chunkSlot
+	freeSlots    []uint32
+	freeRanges   []SlabRange
+	dirty        []SlabRange
+	dirtyOut     []SlabRange
+	pinner       AtlasPinner
+	genPinner    AtlasGenPinner
+	pagePins     [3][atlas.MaxPages]slabPagePin
+	pinEpochSeq  uint64
+	explicitRefs map[uint32][]AtlasRef
 
 	liveChunks     int
 	livePrims      int
@@ -94,16 +113,21 @@ type Slab struct {
 
 // NewSlab creates a retained primitive Slab with optional page pinner.
 func NewSlab(pinner AtlasPinner) *Slab {
+	gp, _ := pinner.(AtlasGenPinner)
 	return &Slab{
-		prims:  make([]Primitive, 0, 256),
-		slots:  make([]chunkSlot, 0, 64),
-		pinner: pinner,
-		gen:    1,
+		prims:     make([]Primitive, 0, 256),
+		slots:     make([]chunkSlot, 0, 64),
+		pinner:    pinner,
+		genPinner: gp,
+		gen:       1,
 	}
 }
 
 // SetPinner attaches or replaces the AtlasPinner used for chunk atlas refs.
-func (s *Slab) SetPinner(pinner AtlasPinner) { s.pinner = pinner }
+func (s *Slab) SetPinner(pinner AtlasPinner) {
+	s.pinner = pinner
+	s.genPinner, _ = pinner.(AtlasGenPinner)
+}
 
 // LiveChunks returns the number of currently allocated chunks in O(1).
 func (s *Slab) LiveChunks() int {
@@ -203,7 +227,7 @@ func (s *Slab) freeRange(start, capLen uint32) {
 	}
 }
 
-func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, mask [2]uint64, hasBlur, hasGradient bool) {
+func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, mask [2]uint64, atlasMask [3]uint64, hasBlur, hasGradient bool) {
 	first := true
 	for i := range prims {
 		p := &prims[i]
@@ -222,6 +246,16 @@ func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, 
 			w, bit := paramBloomBit(p.ExtraParamID)
 			mask[w] |= bit
 		}
+		switch p.Kind {
+		case PrimGlyph:
+			if k := p.AtlasKind; k <= AtlasColor && p.AuxID < atlas.MaxPages {
+				atlasMask[k] |= uint64(1) << p.AuxID
+			}
+		case PrimClipMask:
+			if p.AuxID < atlas.MaxPages {
+				atlasMask[AtlasShape] |= uint64(1) << p.AuxID
+			}
+		}
 		lb := p.LocalBounds()
 		if lb.W <= 0 || lb.H <= 0 {
 			continue
@@ -233,7 +267,77 @@ func computeChunkMeta(prims []Primitive, layer LayerID) (bounds platform.RectF, 
 			bounds = unionRectF(bounds, lb)
 		}
 	}
-	return bounds, mask, hasBlur, hasGradient
+	return bounds, mask, atlasMask, hasBlur, hasGradient
+}
+
+func (s *Slab) syncChunkAtlasMask(sl *chunkSlot, newMask [3]uint64) {
+	if s.genPinner == nil {
+		sl.atlasMask = newMask
+		return
+	}
+	oldMask := sl.atlasMask
+	oldEpoch := sl.atlasPinEpoch
+	if oldMask == newMask {
+		return
+	}
+	s.pinEpochSeq++
+	curEpoch := s.pinEpochSeq
+
+	// Pin newly referenced pages before unpinning released ones.
+	var actualNew [3]uint64
+	for k := range 3 {
+		actualNew[k] = newMask[k]
+		added := newMask[k] &^ oldMask[k]
+		for added != 0 {
+			bit := bits.TrailingZeros64(added)
+			added &^= uint64(1) << bit
+			pid := atlas.PageID(bit)
+			pp := &s.pagePins[k][pid]
+			curGen := s.genPinner.PageGen(AtlasKind(k), pid)
+			if curGen == 0 {
+				actualNew[k] &^= uint64(1) << bit
+				continue
+			}
+			if pp.refs == 0 || pp.gen != curGen {
+				if pp.refs > 0 && pp.gen != curGen {
+					// Forced repack recreated this page at curGen; advance epoch
+					// so pre-repack chunks never unpin the fresh generation.
+					pp.epoch = curEpoch
+					pp.refs = 0
+				}
+				if !s.genPinner.PinPage(AtlasKind(k), pid, curGen) {
+					actualNew[k] &^= uint64(1) << bit
+					continue
+				}
+				pp.gen = curGen
+				pp.refs = 1
+			} else {
+				pp.refs++
+			}
+		}
+	}
+
+	// Unpin pages no longer referenced by this chunk (ignoring entries superseded by repack).
+	for k := range 3 {
+		removed := oldMask[k] &^ actualNew[k]
+		for removed != 0 {
+			bit := bits.TrailingZeros64(removed)
+			removed &^= uint64(1) << bit
+			pid := atlas.PageID(bit)
+			pp := &s.pagePins[k][pid]
+			if pp.epoch > oldEpoch || pp.refs == 0 {
+				continue
+			}
+			pp.refs--
+			if pp.refs == 0 {
+				s.genPinner.UnpinPage(AtlasKind(k), pid, pp.gen)
+				pp.gen = 0
+			}
+		}
+	}
+
+	sl.atlasMask = actualNew
+	sl.atlasPinEpoch = curEpoch
 }
 
 func unionRectF(a, b platform.RectF) platform.RectF {
@@ -254,11 +358,9 @@ func unionRectF(a, b platform.RectF) platform.RectF {
 func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkID {
 	var idx uint32
 	var gen uint32
-	var prevRefs []AtlasRef
 	if n := len(s.freeSlots); n > 0 {
 		idx = s.freeSlots[n-1]
 		s.freeSlots = s.freeSlots[:n-1]
-		prevRefs = s.slots[idx].atlasRefs[:0]
 		gen = s.slots[idx].gen
 		if gen == 0 {
 			gen = 1
@@ -274,8 +376,9 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 	if count > 0 {
 		copy(s.prims[start:start+count], prims)
 	}
-	bounds, mask, hasBlur, hasGradient := computeChunkMeta(s.prims[start:start+count], layer)
-	s.slots[idx] = chunkSlot{
+	bounds, mask, atlasMask, hasBlur, hasGradient := computeChunkMeta(s.prims[start:start+count], layer)
+	sl := &s.slots[idx]
+	*sl = chunkSlot{
 		gen:         gen,
 		start:       start,
 		count:       count,
@@ -288,8 +391,8 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 		hasGradient: hasGradient,
 		localBounds: bounds,
 		paramMask:   mask,
-		atlasRefs:   prevRefs,
 	}
+	s.syncChunkAtlasMask(sl, atlasMask)
 	s.liveChunks++
 	s.livePrims += int(count)
 	s.version++
@@ -332,13 +435,14 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		if newCount < oldCount {
 			clear(s.prims[int(sl.start)+newCount : int(sl.start)+oldCount])
 		}
-		bounds, mask, hasBlur, hasGradient := computeChunkMeta(s.prims[sl.start:int(sl.start)+newCount], sl.layer)
+		bounds, mask, atlasMask, hasBlur, hasGradient := computeChunkMeta(s.prims[sl.start:int(sl.start)+newCount], sl.layer)
 		sl.count = uint32(newCount)
 		sl.localBounds = bounds
 		sl.paramMask = mask
 		sl.hasBlur = hasBlur
 		sl.hasGradient = hasGradient
 		sl.dirty = true
+		s.syncChunkAtlasMask(sl, atlasMask)
 		if newCount > 0 {
 			s.dirty = append(s.dirty, SlabRange{Start: sl.start, Count: uint32(newCount)})
 		}
@@ -347,7 +451,7 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		allocCap := chunkAllocCap(newCount)
 		start := s.allocRange(allocCap)
 		copy(s.prims[start:int(start)+newCount], prims)
-		bounds, mask, hasBlur, hasGradient := computeChunkMeta(s.prims[start:int(start)+newCount], sl.layer)
+		bounds, mask, atlasMask, hasBlur, hasGradient := computeChunkMeta(s.prims[start:int(start)+newCount], sl.layer)
 		sl.start = start
 		sl.cap = allocCap
 		sl.count = uint32(newCount)
@@ -356,6 +460,7 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		sl.hasBlur = hasBlur
 		sl.hasGradient = hasGradient
 		sl.dirty = true
+		s.syncChunkAtlasMask(sl, atlasMask)
 		s.dirty = append(s.dirty, SlabRange{Start: start, Count: uint32(newCount)})
 	}
 	s.livePrims += newCount - oldCount
@@ -388,11 +493,16 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 		fastOK = (p.Extra[0] > 0) == (oldP.Extra[0] > 0)
 	}
 	if !fastOK {
-		bounds, mask, hasBlur, hasGradient := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
+		bounds, mask, atlasMask, hasBlur, hasGradient := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
 		sl.localBounds = bounds
 		sl.paramMask = mask
 		sl.hasBlur = hasBlur
 		sl.hasGradient = hasGradient
+		s.syncChunkAtlasMask(sl, atlasMask)
+	} else if (p.Kind == PrimGlyph || p.Kind == PrimClipMask) &&
+		(p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID) {
+		_, _, atlasMask, _, _ := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
+		s.syncChunkAtlasMask(sl, atlasMask)
 	}
 	sl.dirty = true
 	s.dirty = append(s.dirty, SlabRange{Start: pos, Count: 1})
@@ -487,13 +597,18 @@ func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 	return true
 }
 
-// SetChunkAtlasRefs updates the retained atlas page pins held by chunk id,
+// SetChunkAtlasRefs updates explicit retained atlas page pins held by chunk id,
 // pinning new references before unpinning replaced ones. If any new reference
 // fails to pin, newly acquired pins are rolled back and false is returned.
 func (s *Slab) SetChunkAtlasRefs(id ChunkID, refs []AtlasRef) bool {
 	sl := s.slotFor(id)
 	if sl == nil {
 		return false
+	}
+	slotIdx := id.Index()
+	var oldRefs []AtlasRef
+	if s.explicitRefs != nil {
+		oldRefs = s.explicitRefs[slotIdx]
 	}
 	if s.pinner != nil {
 		for i, r := range refs {
@@ -505,14 +620,19 @@ func (s *Slab) SetChunkAtlasRefs(id ChunkID, refs []AtlasRef) bool {
 				return false
 			}
 		}
-		for _, old := range sl.atlasRefs {
+		for _, old := range oldRefs {
 			s.pinner.UnpinPage(old.Kind, old.Page, old.Gen)
 		}
 	}
 	if len(refs) == 0 {
-		sl.atlasRefs = sl.atlasRefs[:0]
+		if s.explicitRefs != nil {
+			delete(s.explicitRefs, slotIdx)
+		}
 	} else {
-		sl.atlasRefs = append(sl.atlasRefs[:0], refs...)
+		if s.explicitRefs == nil {
+			s.explicitRefs = make(map[uint32][]AtlasRef, 8)
+		}
+		s.explicitRefs[slotIdx] = append(oldRefs[:0], refs...)
 	}
 	return true
 }
@@ -524,9 +644,16 @@ func (s *Slab) FreeChunk(id ChunkID) (prevWorldBounds platform.RectF, hadPrev bo
 	if sl == nil {
 		return platform.RectF{}, false, false
 	}
-	if s.pinner != nil {
-		for _, ref := range sl.atlasRefs {
-			s.pinner.UnpinPage(ref.Kind, ref.Page, ref.Gen)
+	s.syncChunkAtlasMask(sl, [3]uint64{})
+	slotIdx := id.Index()
+	if s.explicitRefs != nil {
+		if refs := s.explicitRefs[slotIdx]; len(refs) > 0 {
+			if s.pinner != nil {
+				for _, ref := range refs {
+					s.pinner.UnpinPage(ref.Kind, ref.Page, ref.Gen)
+				}
+			}
+			delete(s.explicitRefs, slotIdx)
 		}
 	}
 	prevWorldBounds, hadPrev = sl.prevWorldBounds, sl.hasPrevBounds
@@ -537,8 +664,8 @@ func (s *Slab) FreeChunk(id ChunkID) (prevWorldBounds platform.RectF, hadPrev bo
 	if nextGen == 0 {
 		nextGen = 1
 	}
-	*sl = chunkSlot{gen: nextGen, atlasRefs: sl.atlasRefs[:0]}
-	s.freeSlots = append(s.freeSlots, id.Index())
+	*sl = chunkSlot{gen: nextGen}
+	s.freeSlots = append(s.freeSlots, slotIdx)
 	s.version++
 	s.orderDirty = true
 	s.batchMetaDirty = true

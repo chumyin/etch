@@ -73,6 +73,7 @@ type Surface struct {
 	coldResumeNext     bool
 	lastMemSample      probe.MemSample
 	hasLastMemSample   bool
+	lastRepackEpoch    uint64
 
 	env            content.Env
 	viewport       image.Rectangle
@@ -144,6 +145,9 @@ func NewSurface(opts SurfaceOptions) *Surface {
 		visible:        true,
 		scale:          1,
 		coldResumeNext: true,
+	}
+	if rt != nil && rt.AtlasPool != nil {
+		s.lastRepackEpoch = rt.AtlasPool.RepackEpoch()
 	}
 	s.postFrameFn = s.postRequestFrame
 	s.resTimerFn = s.onResidencyTimer
@@ -1043,8 +1047,17 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		s.coldResumeNext = false
 		s.overlay.recordDamage(s, dirty, motionActive)
 	}
-	if beganPool && s.rt != nil && s.rt.AtlasPool != nil {
-		s.rt.AtlasPool.EndFrame()
+	if s.rt != nil && s.rt.AtlasPool != nil {
+		if beganPool {
+			s.rt.AtlasPool.EndFrame()
+			if s.rt.AtlasPool.Full() {
+				s.rt.AtlasPool.MakeRoom()
+			}
+		}
+		if epoch := s.rt.AtlasPool.RepackEpoch(); epoch != s.lastRepackEpoch {
+			s.lastRepackEpoch = epoch
+			s.restoreDirty(content.DirtyPaint)
+		}
 	}
 
 	if wantPhases {

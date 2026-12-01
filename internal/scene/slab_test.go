@@ -164,3 +164,57 @@ func TestSlabAllocUpdatePatchFreeCoalescing(t *testing.T) {
 		}
 	}
 }
+
+type spyGenPinner struct {
+	spyPinner
+	gens map[AtlasKind]map[atlas.PageID]uint64
+}
+
+func (p *spyGenPinner) PageGen(kind AtlasKind, page atlas.PageID) uint64 {
+	if m := p.gens[kind]; m != nil {
+		return m[page]
+	}
+	return 0
+}
+
+func TestSlabAutoAtlasPinningAndRepackEpochSafety(t *testing.T) {
+	gp := &spyGenPinner{
+		gens: map[AtlasKind]map[atlas.PageID]uint64{
+			AtlasMask:  {0: 1, 1: 1},
+			AtlasShape: {2: 3},
+		},
+	}
+	s := NewSlab(gp)
+	g0 := GlyphPrimitive(0, AtlasMask, 0, 0, 0, 8, 8, 0, 0, 8, 8, 0, 0)
+	g1 := GlyphPrimitive(0, AtlasMask, 1, 10, 0, 8, 8, 0, 0, 8, 8, 0, 0)
+	cm := Primitive{Kind: PrimClipMask, AuxID: 2}
+
+	c1 := s.AllocChunk(0, 0, []Primitive{g0, cm})
+	c2 := s.AllocChunk(0, 1, []Primitive{g0, g1})
+	refM0g1 := AtlasRef{Kind: AtlasMask, Page: 0, Gen: 1}
+	refM1g1 := AtlasRef{Kind: AtlasMask, Page: 1, Gen: 1}
+	refS2g3 := AtlasRef{Kind: AtlasShape, Page: 2, Gen: 3}
+	if gp.pins[refM0g1] != 1 || gp.pins[refM1g1] != 1 || gp.pins[refS2g3] != 1 {
+		t.Fatalf("expected O(1) deduped auto-pins, got %+v", gp.pins)
+	}
+
+	// Simulate forced repack advancing AtlasMask page 0 from gen 1 -> gen 2 before c3 allocates.
+	gp.gens[AtlasMask][0] = 2
+	c3 := s.AllocChunk(0, 2, []Primitive{g0})
+	refM0g2 := AtlasRef{Kind: AtlasMask, Page: 0, Gen: 2}
+	if gp.pins[refM0g2] != 1 {
+		t.Fatalf("expected repacked gen 2 pin, got %+v", gp.pins)
+	}
+
+	// Freeing pre-repack c1 & c2 must unpin S2(gen3) & M1(gen1), but MUST NOT unpin M0(gen2)!
+	s.FreeChunk(c1)
+	s.FreeChunk(c2)
+	if gp.pins[refM0g2] != 1 || gp.pins[refM1g1] != 0 || gp.pins[refS2g3] != 0 {
+		t.Fatalf("stale chunk free corrupted post-repack pin counts: %+v", gp.pins)
+	}
+
+	s.FreeChunk(c3)
+	if gp.pins[refM0g2] != 0 {
+		t.Fatalf("expected all pins released after FreeChunk(c3), got %+v", gp.pins)
+	}
+}
