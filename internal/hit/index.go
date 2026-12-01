@@ -78,12 +78,13 @@ var culledAABB = preparedRegion{minX: 1, minY: 1, maxX: -1, maxY: -1}
 
 // Index is a retained, zero-alloc hit-test spatial table built per surface.
 type Index struct {
-	regions          []Region
-	prepared         []preparedRegion
-	preparedLayers   []preparedLayer
-	preparedVP       platform.RectF
-	preparedLayerVer uint64
-	nodeToIdx        map[uint64]int
+	regions            []Region
+	prepared           []preparedRegion
+	preparedLayers     []preparedLayer
+	preparedVP         platform.RectF
+	preparedLayerVer   uint64
+	preparedResolveSeq uint64
+	nodeToIdx          map[uint64]int
 	needsSort        bool
 	indexDirty       bool
 	orderSeq         uint32
@@ -404,7 +405,7 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 		} else {
 			minX, minY, maxX, maxY = transformAABB(pl.tr, lx0, ly0, lx0+lw, ly0+lh)
 		}
-		if !pl.hasClipChain && pl.clipTier != scene.ClipNone {
+		if pl.clipTier != scene.ClipNone {
 			cb := pl.clipBounds
 			if cb[2] > 0 && cb[3] > 0 {
 				minX = max(minX, cb[0])
@@ -415,7 +416,7 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 					*p = culledAABB
 					continue
 				}
-			} else if pl.clipTier == scene.ClipScissor || pl.clipTier == scene.ClipRoundedSDF {
+			} else if !pl.hasClipChain && (pl.clipTier == scene.ClipScissor || pl.clipTier == scene.ClipRoundedSDF) {
 				*p = culledAABB
 				continue
 			}
@@ -434,15 +435,18 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 	x.preparedVP = viewport
 	if plan != nil {
 		x.preparedLayerVer = plan.LayersVersion
+		x.preparedResolveSeq = plan.LayersResolveSeq
 	} else {
 		x.preparedLayerVer = 0
+		x.preparedResolveSeq = 0
 	}
 	x.dirty = false
 }
 
 func (x *Index) ensurePrepared(plan *scene.FramePlan, viewport platform.RectF) {
 	if x.dirty || x.preparedVP != viewport || len(x.prepared) != len(x.regions) ||
-		len(x.preparedLayers) == 0 || (plan != nil && x.preparedLayerVer != plan.LayersVersion) {
+		len(x.preparedLayers) == 0 ||
+		(plan != nil && (x.preparedLayerVer != plan.LayersVersion || x.preparedResolveSeq != plan.LayersResolveSeq)) {
 		x.Prepare(plan, viewport)
 	}
 }
@@ -507,6 +511,17 @@ func (x *Index) HitTest(plan *scene.FramePlan, viewport platform.RectF, px, py f
 // HitTestAll appends all matching hit Regions from front to back into dst[:0],
 // stopping after an FlagOpaque region.
 func (x *Index) HitTestAll(dst []Region, plan *scene.FramePlan, viewport platform.RectF, px, py float32) []Region {
+	return x.hitTestAll(dst, plan, viewport, px, py, true)
+}
+
+// HitTestScroll appends all matching hit Regions from front to back into dst[:0]
+// without stopping on FlagOpaque descendants so wheel/trackpad scrolling reaches
+// enclosing FlagScrollable containers.
+func (x *Index) HitTestScroll(dst []Region, plan *scene.FramePlan, viewport platform.RectF, px, py float32) []Region {
+	return x.hitTestAll(dst, plan, viewport, px, py, false)
+}
+
+func (x *Index) hitTestAll(dst []Region, plan *scene.FramePlan, viewport platform.RectF, px, py float32, stopAtOpaque bool) []Region {
 	out := dst[:0]
 	if x == nil || len(x.regions) == 0 {
 		return out
@@ -527,7 +542,7 @@ func (x *Index) HitTestAll(dst []Region, plan *scene.FramePlan, viewport platfor
 		}
 		if r, ok := x.matchPrepared(i, plan, px, py); ok {
 			out = append(out, *r)
-			if r.Flags&FlagOpaque != 0 {
+			if stopAtOpaque && r.Flags&FlagOpaque != 0 {
 				break
 			}
 		}

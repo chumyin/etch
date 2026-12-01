@@ -1195,3 +1195,53 @@ func TestSurfaceEventClockIsolatedFromFutureTargetPresent(t *testing.T) {
 		t.Fatalf("expected InputRecord.Timestamp=103ms (not clamped to 116ms), got %+v", inputs)
 	}
 }
+
+func TestSurfaceHoverLeaveReachesL2AndPendingSettleDrains(t *testing.T) {
+	var events []platform.SurfaceEvent
+	var immediateSettled bool
+	var h *Harness
+	var err error
+	h, err = NewHarness(HarnessOptions{
+		Width: 200, Height: 200,
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, _ content.DirtyScope) {
+				s.Hit().Reset()
+				s.Hit().Add(hit.Region{
+					NodeID:     1,
+					Bounds:     platform.RectF{X: 10, Y: 10, W: 80, H: 40},
+					Flags:      hit.FlagHoverable | hit.FlagOpaque,
+					HasHandler: true,
+				})
+				// Immediate-settle spring queues OnSettle into motion pending list.
+				s.Motion().AddSpring(motion.SpringSnappy, 50, 50, func() { immediateSettled = true })
+			},
+			OnEvent: func(s *Surface, ev platform.SurfaceEvent) platform.EventOutcome {
+				if ev.Kind == platform.PointerMove || ev.Kind == platform.PointerLeave {
+					events = append(events, ev)
+				}
+				return platform.OutcomeIgnored
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(8 * time.Millisecond)
+	if !h.Fake.StepFrame(16 * time.Millisecond) {
+		t.Fatal("expected Surface to keep a follow-up frame queued while PendingSettleCount > 0")
+	}
+	if !immediateSettled {
+		t.Fatal("expected immediate-settle callback to drain on next frame")
+	}
+
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 30, Y: 30})
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 150, Y: 150})
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 30, Y: 30})
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerLeave})
+	if len(events) != 4 {
+		t.Fatalf("expected all 4 enter/leave/leave-window events at L2 OnEvent, got %d (%+v)", len(events), events)
+	}
+}

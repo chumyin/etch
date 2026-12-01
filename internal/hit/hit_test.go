@@ -815,3 +815,75 @@ func BenchmarkHitUpdateBounds(b *testing.B) {
 		idx.UpdateBounds(100, rect)
 	}
 }
+
+func TestRouterHoverLeaveNestedScrollAxisLockPauseLiftAndOpacityParam(t *testing.T) {
+	sc := scene.NewScene(nil)
+	mot := motion.NewManager()
+	vp := platform.RectF{X: 0, Y: 0, W: 400, H: 400}
+
+	opParam, _ := sc.Params().Alloc(scene.ParamEntry{Scalars: [4]float32{1}})
+	modalLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent: 0, Flags: scene.LayerVisible, Opacity: 1, OpacityParam: opParam, Transform: scene.IdentityTransform(),
+	})
+
+	scrollY := mot.AddScroll(motion.ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 300, Friction: 3.2}, 0)
+	scrollX := mot.AddScroll(motion.ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 200, Friction: 3.2}, 0)
+
+	idx := NewIndex()
+	idx.Add(Region{NodeID: 1, Bounds: vp, Flags: FlagScrollable, ScrollY: scrollY, ZOrder: 1})
+	idx.Add(Region{NodeID: 2, Bounds: platform.RectF{X: 20, Y: 20, W: 200, H: 150}, Flags: FlagScrollable, ScrollX: scrollX, ZOrder: 2})
+	idx.Add(Region{NodeID: 3, Bounds: platform.RectF{X: 30, Y: 30, W: 80, H: 40}, Flags: FlagOpaque | FlagHoverable, HasHandler: true, ZOrder: 3})
+	idx.Add(Region{NodeID: 4, Layer: modalLayer, Bounds: platform.RectF{X: 300, Y: 300, W: 80, H: 80}, Flags: FlagOpaque | FlagHoverable, HasHandler: true, ZOrder: 10})
+
+	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+	r := NewRouter()
+
+	// 1. Enter handler node 3, then leave to empty space / PointerLeave -> NeedsL2 must be true on departure.
+	res := r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 50, Y: 50}, idx, plan, vp, nil, mot)
+	if !res.NeedsL2 || r.Hovered() != 3 {
+		t.Fatalf("expected hover enter on 3 with NeedsL2=true, got %+v", res)
+	}
+	res = r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 10, Y: 10}, idx, plan, vp, nil, mot)
+	if !res.HoverChanged || !res.NeedsL2 {
+		t.Fatalf("expected departing HasHandler hover to report NeedsL2=true, got %+v", res)
+	}
+	r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 50, Y: 50}, idx, plan, vp, nil, mot)
+	res = r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerLeave}, idx, plan, vp, nil, mot)
+	if !res.HoverChanged || !res.NeedsL2 {
+		t.Fatalf("expected PointerLeave from handler to report NeedsL2=true, got %+v", res)
+	}
+
+	// 2. FlagOpaque child (3) over horizontal carousel (2) inside vertical scroller (1):
+	// MayBegin(0,0) followed by vertical Changed must scroll vertical scroller (1), NOT lock carousel (2).
+	ts := 10 * time.Millisecond
+	r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerScroll, X: 50, Y: 50, ScrollPhase: platform.ScrollPhaseMayBegin, Precise: true, Timestamp: ts}, idx, plan, vp, nil, mot)
+	ts += 16 * time.Millisecond
+	res = r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerScroll, X: 50, Y: 50, DY: 40, ScrollPhase: platform.ScrollPhaseChanged, Precise: true, Timestamp: ts}, idx, plan, vp, nil, mot)
+	if !res.ScrollHandled || res.ScrollTarget != 1 {
+		t.Fatalf("expected vertical scroll through FlagOpaque child to hit ScrollY node 1, got target=%d handled=%v", res.ScrollTarget, res.ScrollHandled)
+	}
+
+	// 3. Pausing >50ms with zero delta before ScrollPhaseEnded zeros momentum velocity.
+	ts += 80 * time.Millisecond
+	r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerScroll, X: 50, Y: 50, ScrollPhase: platform.ScrollPhaseEnded, Precise: true, Timestamp: ts}, idx, plan, vp, nil, mot)
+	if act, _ := mot.Step(ts+16*time.Millisecond, false); act != 0 {
+		t.Fatalf("expected pause-before-lift to zero velocity (active=0), got active=%d", act)
+	}
+
+	// 4. Vanished capture notifies L2 even if fallback hits background.
+	r.SetCapture(999)
+	res = r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 10, Y: 10}, idx, plan, vp, nil, mot)
+	if !res.NeedsL2 || r.Captured() != 0 {
+		t.Fatalf("expected vanished capture to clear and notify L2, got captured=%d res=%+v", r.Captured(), res)
+	}
+
+	// 5. Animating modalLayer OpacityParam to 0 immediately makes node 4 unclickable without LayersVersion change.
+	if hitReg, ok := idx.HitTest(plan, vp, 320, 320); !ok || hitReg.NodeID != 4 {
+		t.Fatalf("expected node 4 hit when opacity=1, got %+v ok=%v", hitReg, ok)
+	}
+	sc.Params().SetScalars(opParam, [4]float32{0})
+	plan = sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+	if r2, ok := idx.HitTest(plan, vp, 320, 320); ok && r2.NodeID == 4 {
+		t.Fatalf("expected node 4 unclickable immediately after OpacityParam=0, got %+v", r2)
+	}
+}

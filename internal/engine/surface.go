@@ -775,7 +775,11 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 				s.conn.Surface.SetCursor(res.Cursor)
 			}
 			if res.HoverChanged || res.PressChanged || res.FocusChanged || res.ScrollHandled {
-				s.markDirtyOnMain(content.DirtyMotion, probe.WakeInput)
+				dirtyMark := content.DirtyMotion
+				if res.FocusChanged && s.AccessibilityOn() {
+					dirtyMark |= content.DirtyAccess
+				}
+				s.markDirtyOnMain(dirtyMark, probe.WakeInput)
 			}
 			if (ev.Kind == platform.PointerMove || ev.Kind == platform.PointerLeave) && hadRegions && !res.NeedsL2 {
 				return platform.OutcomeHandled
@@ -1033,7 +1037,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		}
 	}
 
-	motionActive := cbMotionActive || (s.motion != nil && (motActiveCnt > 0 || s.motion.ActiveCount() > 0))
+	motionActive := cbMotionActive || (s.motion != nil && (motActiveCnt > 0 || s.motion.ActiveCount() > 0 || s.motion.PendingSettleCount() > 0))
 	s.pacer.SetMotionActive(motionActive)
 
 	s.overlay.syncBeforeFrame(s, dirty, motionActive)
