@@ -17,6 +17,7 @@ import (
 	"github.com/ekesti/etch/internal/motion"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/internal/probe"
+	"github.com/ekesti/etch/internal/probe/ctl"
 	"github.com/ekesti/etch/internal/scene"
 	"github.com/ekesti/etch/internal/text"
 )
@@ -27,11 +28,12 @@ func main() {
 	windowMode := flag.Bool("window", false, "open a live OS window using engine.Surface")
 	bkPref := flag.String("backend", "", "backend preference (software, metal, vulkan, d3d11)")
 	overlayStr := flag.String("overlay", "off", "probe overlay (off, damage, clips, rebuilds, all)")
+	probeAddr := flag.String("probe-addr", os.Getenv("ETCH_PROBE_ADDR"), "optional local probe control endpoint (unix:///..., /path.sock, 127.0.0.1:PORT)")
 	frames := flag.Int("frames", 120, "frames per scenario in headless smoke mode")
 	flag.Parse()
 
 	if *windowMode {
-		runLiveWindow(*bkPref, probe.ParseOverlayMode(*overlayStr))
+		runLiveWindow(*bkPref, probe.ParseOverlayMode(*overlayStr), *probeAddr)
 		return
 	}
 	if err := runHeadlessSmoke(*bkPref, *frames, probe.ParseOverlayMode(*overlayStr)); err != nil {
@@ -187,13 +189,15 @@ func (h *liveWindowHandler) LeftFullScreen()    {}
 func (h *liveWindowHandler) TitleBarChanged()   {}
 
 type liveAppHandler struct {
-	b       platform.Backend
-	bkPref  string
-	overlay probe.OverlayMode
+	b         platform.Backend
+	bkPref    string
+	overlay   probe.OverlayMode
+	probeAddr string
 
-	rt   *engine.Runtime
-	surf *engine.Surface
-	win  platform.Window
+	ctlSrv *ctl.Server
+	rt     *engine.Runtime
+	surf   *engine.Surface
+	win    platform.Window
 
 	mu   sync.Mutex
 	q    []func()
@@ -201,6 +205,10 @@ type liveAppHandler struct {
 }
 
 func (a *liveAppHandler) cleanup() {
+	if a.ctlSrv != nil {
+		_ = a.ctlSrv.Close()
+		a.ctlSrv = nil
+	}
 	if a.surf != nil {
 		a.surf.Detach()
 		a.surf = nil
@@ -247,6 +255,21 @@ func (a *liveAppHandler) Ready() {
 	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: a.bkPref})
 	rt.Probe.SetOverlay(a.overlay)
 	a.rt = rt
+	if a.probeAddr != "" {
+		srv, err := ctl.Listen(a.probeAddr, rt.Probe, ctl.Hooks{
+			Info: func() ctl.RuntimeInfo {
+				return ctl.RuntimeInfo{Backend: rt.Backend, Surfaces: rt.Surfaces()}
+			},
+			SnapshotMemory: func(includeGC bool) probe.MemSample {
+				return rt.SnapshotMemory(includeGC)
+			},
+		})
+		if err != nil {
+			log.Printf("probe ctl listen %q: %v", a.probeAddr, err)
+		} else {
+			a.ctlSrv = srv
+		}
+	}
 	var tb *engine.TextBlock
 	var bgChunk scene.ChunkID
 	var cardTrack motion.TrackID
@@ -393,9 +416,9 @@ func (a *liveAppHandler) HotkeyBound(int, string)             {}
 func (a *liveAppHandler) NotificationClicked(string)          {}
 func (a *liveAppHandler) MemoryWarning()                      {}
 
-func runLiveWindow(bkPref string, ov probe.OverlayMode) {
+func runLiveWindow(bkPref string, ov probe.OverlayMode, probeAddr string) {
 	b := newNativeBackend()
-	app := &liveAppHandler{b: b, bkPref: bkPref, overlay: ov}
+	app := &liveAppHandler{b: b, bkPref: bkPref, overlay: ov, probeAddr: probeAddr}
 	if err := b.Init(app, platform.AppOptions{Name: "EtchStage2"}); err != nil {
 		log.Fatalf("backend init: %v", err)
 	}
