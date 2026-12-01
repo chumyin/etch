@@ -105,6 +105,22 @@ func NewSlab(pinner AtlasPinner) *Slab {
 // SetPinner attaches or replaces the AtlasPinner used for chunk atlas refs.
 func (s *Slab) SetPinner(pinner AtlasPinner) { s.pinner = pinner }
 
+// LiveChunks returns the number of currently allocated chunks in O(1).
+func (s *Slab) LiveChunks() int {
+	if s == nil {
+		return 0
+	}
+	return s.liveChunks
+}
+
+// LivePrims returns the total number of primitives across all live chunks in O(1).
+func (s *Slab) LivePrims() int {
+	if s == nil {
+		return 0
+	}
+	return s.livePrims
+}
+
 func chunkAllocCap(count int) uint32 {
 	if count <= 0 {
 		return 0

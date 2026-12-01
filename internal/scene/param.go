@@ -190,6 +190,14 @@ func (p *ParamTable) DrainDirtyRanges() []ParamRange {
 	return out
 }
 
+// LiveCount returns the number of currently allocated ParamTable slots in O(1).
+func (p *ParamTable) LiveCount() int {
+	if p == nil {
+		return 0
+	}
+	return max(len(p.entries)-1-len(p.free), 0)
+}
+
 // ClearDirty resets dirty flags without returning ranges.
 func (p *ParamTable) ClearDirty() {
 	for _, id := range p.dirtyIDs {

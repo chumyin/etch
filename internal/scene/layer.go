@@ -309,6 +309,14 @@ func (t *LayerTable) Get(id LayerID) (LayerDesc, bool) {
 // Len returns the upper bound of layer slots (including any freed holes).
 func (t *LayerTable) Len() int { return len(t.slots) }
 
+// LiveCount returns the number of currently alive layers (including root layer 0) in O(1).
+func (t *LayerTable) LiveCount() int {
+	if t == nil {
+		return 0
+	}
+	return max(len(t.slots)-(len(t.free)-t.freeHead), 0)
+}
+
 // Version increments on any structural or property mutation.
 func (t *LayerTable) Version() uint64 { return t.version }
 

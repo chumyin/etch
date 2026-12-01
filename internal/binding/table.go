@@ -398,6 +398,18 @@ func (t *Table) Reset() {
 // Epoch returns the monotonic table mutation epoch.
 func (t *Table) Epoch() uint64 { return t.epoch }
 
+// LiveBindings returns the number of currently allocated color, brush, layer,
+// and link bindings across t in O(1).
+func (t *Table) LiveBindings() int {
+	if t == nil {
+		return 0
+	}
+	return max(len(t.colors)-1-len(t.freeColors), 0) +
+		max(len(t.brushes)-1-len(t.freeBrushes), 0) +
+		max(len(t.layers)-1-len(t.freeLayers), 0) +
+		max(len(t.links)-1-len(t.freeLinks), 0)
+}
+
 // AddColorToken creates a theme/palette color token initialized to premulRGBA.
 func (t *Table) AddColorToken(premulRGBA [4]float32) TokenID {
 	var id TokenID

@@ -95,12 +95,21 @@ func (p *Pacer) MotionActive() bool {
 // preferring TargetPresent on paced SurfaceFrame events, then Timestamp,
 // falling back to MonotonicNow, and clamping to preserve monotonicity.
 func (p *Pacer) SampleTime(ev platform.SurfaceEvent) time.Duration {
+	return p.SampleTimeAt(ev, platform.MonotonicNow())
+}
+
+// SampleTimeAt resolves the event timestamp using fallbackNow if both TargetPresent
+// and Timestamp are unset, clamping monotonically against prior samples.
+func (p *Pacer) SampleTimeAt(ev platform.SurfaceEvent, fallbackNow time.Duration) time.Duration {
 	t := ev.TargetPresent
 	if t <= 0 {
 		t = ev.Timestamp
 	}
 	if t <= 0 {
-		t = platform.MonotonicNow()
+		t = fallbackNow
+	}
+	if t <= 0 {
+		t = p.lastSampleTime
 	}
 	if t < p.lastSampleTime {
 		t = p.lastSampleTime
