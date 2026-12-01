@@ -11,19 +11,21 @@ import (
 // exposing direct access to retained ChunkIDs, LayerIDs, TextBlocks, PathCache,
 // pinned GPU ImageHandles, and spatial hit Regions without widget-tree overhead.
 type Canvas struct {
-	surf    *Surface
-	layer   scene.LayerID
-	zOrder  int32
-	chunk   scene.ChunkID
-	prims   []scene.Primitive
-	pinned  []gpu.ImageHandle
-	hitIDs  []uint64
-	drawFn  func(c *Canvas)
-	overFn  func(c *Canvas)
-	overZ   int32
-	overID  scene.ChunkID
-	overBuf []scene.Primitive
-	paths   *PathCache
+	surf      *Surface
+	layer     scene.LayerID
+	zOrder    int32
+	chunk     scene.ChunkID
+	prims     []scene.Primitive
+	pinned    []gpu.ImageHandle
+	hitIDs    []uint64
+	drawFn    func(c *Canvas)
+	overFn    func(c *Canvas)
+	overZ     int32
+	overID    scene.ChunkID
+	overBuf   []scene.Primitive
+	subChunks []scene.ChunkID
+	subBuf    []scene.Primitive
+	paths     *PathCache
 }
 
 // NewCanvas allocates a retained Canvas on s mapped to layer.
@@ -229,7 +231,7 @@ func (c *Canvas) commitChunk(id *scene.ChunkID, zOrder int32, prims []scene.Prim
 	}
 }
 
-// Free releases the Canvas's chunks, hit regions, and pinned ImageHandles.
+// Free releases the Canvas's chunks, sub-chunks, hit regions, and pinned ImageHandles.
 func (c *Canvas) Free() {
 	if c == nil {
 		return
@@ -244,6 +246,121 @@ func (c *Canvas) Free() {
 			c.surf.sc.FreeChunk(c.overID)
 			c.overID = 0
 		}
+		for _, id := range c.subChunks {
+			if id != 0 {
+				c.surf.sc.FreeChunk(id)
+			}
+		}
 	}
+	c.subChunks = c.subChunks[:0]
 	c.UnpinAll()
+}
+
+// AllocSubChunk allocates an independent retained primitive chunk owned by c
+// that survives Canvas.Flush() and is automatically freed on Canvas.Free().
+func (c *Canvas) AllocSubChunk(zOrder int32, prims []scene.Primitive) scene.ChunkID {
+	if c == nil || c.surf == nil || c.surf.sc == nil {
+		return 0
+	}
+	p := c.prepareSubPrims(prims)
+	id := c.surf.sc.AllocChunk(c.layer, zOrder, p)
+	if id != 0 {
+		c.subChunks = append(c.subChunks, id)
+		c.surf.MarkDirty(content.DirtyPaint)
+	}
+	return id
+}
+
+// UpdateSubChunk replaces primitives in an owned sub-chunk (in place when capacity permits).
+func (c *Canvas) UpdateSubChunk(id scene.ChunkID, prims []scene.Primitive) bool {
+	if c == nil || c.surf == nil || c.surf.sc == nil || c.ownsSubChunk(id) < 0 {
+		return false
+	}
+	p := c.prepareSubPrims(prims)
+	if !c.surf.sc.UpdateChunk(id, p) {
+		return false
+	}
+	c.surf.MarkDirty(content.DirtyPaint)
+	return true
+}
+
+// PatchSubChunk updates a single 64-byte primitive inside an owned sub-chunk in place
+// with zero heap allocations.
+func (c *Canvas) PatchSubChunk(id scene.ChunkID, primIdx int, p scene.Primitive) bool {
+	if c == nil || c.surf == nil || c.surf.sc == nil || c.ownsSubChunk(id) < 0 {
+		return false
+	}
+	if p.LayerID == 0 && c.layer != 0 {
+		p.LayerID = c.layer
+	}
+	if !c.surf.sc.PatchPrimitive(id, primIdx, p) {
+		return false
+	}
+	c.surf.MarkDirty(content.DirtyPaint)
+	return true
+}
+
+// FreeSubChunk frees an owned sub-chunk and removes it from c.
+func (c *Canvas) FreeSubChunk(id scene.ChunkID) bool {
+	if c == nil || c.surf == nil || c.surf.sc == nil {
+		return false
+	}
+	idx := c.ownsSubChunk(id)
+	if idx < 0 {
+		return false
+	}
+	last := len(c.subChunks) - 1
+	c.subChunks[idx] = c.subChunks[last]
+	c.subChunks = c.subChunks[:last]
+	ok := c.surf.sc.FreeChunk(id)
+	c.surf.MarkDirty(content.DirtyPaint)
+	return ok
+}
+
+// SubChunkCount returns the number of active retained sub-chunks owned by c.
+func (c *Canvas) SubChunkCount() int {
+	if c == nil {
+		return 0
+	}
+	return len(c.subChunks)
+}
+
+func (c *Canvas) ownsSubChunk(id scene.ChunkID) int {
+	if id == 0 {
+		return -1
+	}
+	for i, sid := range c.subChunks {
+		if sid == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (c *Canvas) prepareSubPrims(prims []scene.Primitive) []scene.Primitive {
+	if c.layer == 0 || len(prims) == 0 {
+		return prims
+	}
+	needsStamp := false
+	for i := range prims {
+		if prims[i].LayerID == 0 {
+			needsStamp = true
+			break
+		}
+	}
+	if !needsStamp {
+		return prims
+	}
+	if cap(c.subBuf) < len(prims) {
+		c.subBuf = make([]scene.Primitive, len(prims))
+	} else {
+		c.subBuf = c.subBuf[:len(prims)]
+	}
+	copy(c.subBuf, prims)
+	for i := range c.subBuf {
+		if c.subBuf[i].LayerID == 0 {
+			c.subBuf[i].LayerID = c.layer
+		}
+	}
+	return c.subBuf
 }

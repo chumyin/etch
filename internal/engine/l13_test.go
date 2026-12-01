@@ -359,6 +359,91 @@ func TestPathCacheSharedLRUAndZeroAllocHit(t *testing.T) {
 	}
 }
 
+func TestCanvasSubChunksPatchAndAuditParity(t *testing.T) {
+	var canvas *Canvas
+	var sub1, sub2 scene.ChunkID
+	bgColor := scene.PackRGBA8(16, 20, 26, 255)
+	cInitial := scene.PackRGBA8(40, 120, 220, 255)
+	cPatched := scene.PackRGBA8(230, 90, 60, 255)
+	cSub2 := scene.PackRGBA8(70, 200, 110, 255)
+
+	h, err := NewHarness(HarnessOptions{
+		Width:   120,
+		Height:  80,
+		Backend: stage2Backends()[len(stage2Backends())-1],
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				if dirty&content.DirtyTree == 0 {
+					return
+				}
+				canvas = NewCanvas(s, 0, 0)
+				canvas.SetDraw(func(c *Canvas) {
+					c.AddPrimitive(scene.InlineRectPrimitive(0, 0, 0, 120, 80, [4]float32{}, 0, bgColor))
+				})
+				canvas.Flush()
+				sub1 = canvas.AllocSubChunk(2, []scene.Primitive{
+					scene.InlineRectPrimitive(0, 10, 10, 40, 40, [4]float32{}, 0, cInitial),
+				})
+				sub2 = canvas.AllocSubChunk(3, []scene.Primitive{
+					scene.InlineRectPrimitive(0, 60, 10, 40, 40, [4]float32{}, 0, cSub2),
+				})
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(0)
+
+	if canvas.SubChunkCount() != 2 || sub1 == 0 || sub2 == 0 {
+		t.Fatalf("expected 2 allocated sub-chunks, got count=%d sub1=%v sub2=%v", canvas.SubChunkCount(), sub1, sub2)
+	}
+
+	// Base Flush() must leave independent sub-chunks untouched.
+	canvas.Flush()
+	if canvas.SubChunkCount() != 2 {
+		t.Fatalf("expected sub-chunks to survive Flush, got count=%d", canvas.SubChunkCount())
+	}
+
+	// PatchSubChunk in place must run with 0 allocs/op.
+	patchedPrim := scene.InlineRectPrimitive(0, 10, 10, 40, 40, [4]float32{}, 0, cPatched)
+	allocs := testing.AllocsPerRun(50, func() {
+		if !canvas.PatchSubChunk(sub1, 0, patchedPrim) {
+			t.Fatal("PatchSubChunk failed")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on PatchSubChunk, got %v", allocs)
+	}
+
+	h.StepFrame(8 * time.Millisecond)
+
+	// Verify GPU/software output matches a fresh scene with patched primitive.
+	h.AssertAuditParity(t, func(sc *scene.Scene) {
+		sc.AllocChunk(0, 0, []scene.Primitive{
+			scene.InlineRectPrimitive(0, 0, 0, 120, 80, [4]float32{}, 0, bgColor),
+		})
+		sc.AllocChunk(0, 2, []scene.Primitive{patchedPrim})
+		sc.AllocChunk(0, 3, []scene.Primitive{
+			scene.InlineRectPrimitive(0, 60, 10, 40, 40, [4]float32{}, 0, cSub2),
+		})
+	}, 0)
+
+	// Explicit FreeSubChunk removes only sub2; Canvas.Free() cleans up remaining sub1.
+	if !canvas.FreeSubChunk(sub2) || canvas.SubChunkCount() != 1 || canvas.FreeSubChunk(sub2) {
+		t.Fatalf("unexpected FreeSubChunk behavior, count=%d", canvas.SubChunkCount())
+	}
+	beforeFree := h.Surface.Scene().Slab().Stats().LiveChunks
+	canvas.Free()
+	afterFree := h.Surface.Scene().Slab().Stats().LiveChunks
+	if canvas.SubChunkCount() != 0 || afterFree != beforeFree-2 {
+		t.Fatalf("expected Canvas.Free to release base + remaining sub-chunk (%d -> %d)", beforeFree, afterFree)
+	}
+}
+
 func BenchmarkTextBlockRecolor0Alloc(b *testing.B) {
 	rt := NewRuntime(RuntimeOptions{Backend: "software"})
 	defer rt.Close()
