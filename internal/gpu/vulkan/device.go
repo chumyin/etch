@@ -669,7 +669,7 @@ func (d *Device) initPipelineResources() error {
 		"glyph_subpixel.frag", "glyph_subpixel_fallback.frag",
 		"image.frag", "clip_mask.frag",
 		"blur_downsample.frag", "blur_upsample.frag",
-		"backdrop_composite.frag", "stencil_write.frag",
+		"backdrop_composite.frag", "backdrop_composite_fallback.frag", "stencil_write.frag",
 	}
 	for _, name := range shaderNames {
 		mod, err := d.loadShaderModule(&cs, name)
@@ -888,7 +888,10 @@ func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool
 	case psoBlurUp:
 		return "fullscreen.vert", "blur_upsample.frag", false, false, vkColorComponentAll
 	case psoBackdropComposite:
-		return "fullscreen.vert", "backdrop_composite.frag", true, false, vkColorComponentAll
+		if d.hasDualSrcBlend {
+			return "fullscreen.vert", "backdrop_composite.frag", true, true, vkColorComponentAll
+		}
+		return "fullscreen.vert", "backdrop_composite_fallback.frag", true, false, vkColorComponentAll
 	case psoStencilWrite:
 		return "quad.vert", "stencil_write.frag", false, false, 0
 	case psoSDF:

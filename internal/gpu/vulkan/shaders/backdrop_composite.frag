@@ -10,7 +10,8 @@ layout(push_constant) uniform PC {
 };
 
 layout(location = 0) in vec2 v_uv;
-layout(location = 0) out vec4 o_color;
+layout(location = 0, index = 0) out vec4 outColor;
+layout(location = 0, index = 1) out vec4 outMask;
 
 void main() {
     vec2 px = gl_FragCoord.xy;
@@ -42,5 +43,7 @@ void main() {
     if (bu.has_tint != 0u && bu.tint.a > 0.0) {
         blurred = bu.tint + blurred * (1.0 - bu.tint.a);
     }
-    o_color = apply_ign_dither(blurred * cov, px);
+    vec4 col = apply_ign_dither(blurred, px);
+    outColor = col * cov;
+    outMask = vec4(cov);
 }

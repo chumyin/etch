@@ -122,8 +122,8 @@ func TestEmbeddedSPIRVIntegrity(t *testing.T) {
 		t.Fatalf("read shaders.sha256: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 14 {
-		t.Fatalf("shaders.sha256 lines = %d, want 14", len(lines))
+	if len(lines) != 15 {
+		t.Fatalf("shaders.sha256 lines = %d, want 15", len(lines))
 	}
 	for _, line := range lines {
 		parts := strings.Fields(line)
