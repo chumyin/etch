@@ -68,7 +68,7 @@ var (
 	atkSelectionGetType                                     func() uintptr
 	atkRoleForName, atkStateTypeForName                     func(name *byte) int32
 	atkObjectSetName, atkObjectSetDescription               func(obj ptr, name *byte)
-	atkObjectSetAccessibleID                              func(obj ptr, id *byte)
+	atkObjectSetAccessibleID                                func(obj ptr, id *byte)
 	atkObjectSetRole                                        func(obj ptr, role int32)
 	atkObjectSetParent                                      func(obj, parent ptr)
 	atkObjectNotifyStateChange                              func(obj ptr, state uint64, value bool)

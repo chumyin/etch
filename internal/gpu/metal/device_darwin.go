@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/scene"
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 var (
@@ -48,10 +48,10 @@ type psoKey struct {
 // Device owns the shared Metal GPU device, command queue, precompiled shader
 // library, sampler states, depth-stencil states, and compiled PSO cache.
 type Device struct {
-	mtlDev   id
-	queue    id
-	library  id
-	libMode  librarySourceMode
+	mtlDev  id
+	queue   id
+	library id
+	libMode librarySourceMode
 
 	samplerLinear  id
 	samplerNearest id

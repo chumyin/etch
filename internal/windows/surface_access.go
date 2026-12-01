@@ -650,15 +650,15 @@ var listening = func() bool {
 func (t *uiaTree) update(tree *platform.AccessTree) {
 	notify := !t.quiet && listening()
 	var (
-		n                                   int
-		order                               []*uiaElement
-		prev                                []platform.AccessNode
-		fresh                               []bool
-		retired                             []*uiaElement
-		focusChanged                        bool
-		focusEl, announcerEl, alerterEl     *uiaElement
-		announceCount, alertCount           int
-		hwnd                                uintptr
+		n                               int
+		order                           []*uiaElement
+		prev                            []platform.AccessNode
+		fresh                           []bool
+		retired                         []*uiaElement
+		focusChanged                    bool
+		focusEl, announcerEl, alerterEl *uiaElement
+		announceCount, alertCount       int
+		hwnd                            uintptr
 	)
 	uiaMu.Lock()
 	t.tree = &platform.AccessTree{

@@ -4,8 +4,8 @@ import (
 	"image"
 	"math"
 
-	"github.com/ekesti/etch/internal/gpu"
-	"github.com/ekesti/etch/internal/scene"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 // erfcLUT stores 0.5*erfc(z) sampled uniformly on [0, 4.0] for fast shadow evaluation.

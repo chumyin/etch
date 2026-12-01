@@ -14,8 +14,8 @@ import (
 
 	"github.com/ebitengine/purego"
 
-	"github.com/ekesti/etch/internal/gpu"
-	"github.com/ekesti/etch/internal/scene"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 type psoKind uint8
@@ -74,14 +74,14 @@ type Device struct {
 	inst vkInstance
 	ip   instanceProcs
 
-	pd        vkPhysicalDevice
-	pdProps   vkPhysicalDeviceProperties
-	memProps  vkPhysicalDeviceMemoryProperties
-	qFamily   uint32
-	dev       vkDevice
-	dp        deviceProcs
-	queue     vkQueue
-	queueMu   sync.Mutex
+	pd       vkPhysicalDevice
+	pdProps  vkPhysicalDeviceProperties
+	memProps vkPhysicalDeviceMemoryProperties
+	qFamily  uint32
+	dev      vkDevice
+	dp       deviceProcs
+	queue    vkQueue
+	queueMu  sync.Mutex
 
 	hasWaylandWSI         bool
 	hasXlibWSI            bool
@@ -102,11 +102,11 @@ type Device struct {
 
 	setLayoutSSBO    vkDescriptorSetLayout
 	setLayoutSampler vkDescriptorSetLayout
-	plQuad          vkPipelineLayout
-	plBlur          vkPipelineLayout
-	plBackdrop      vkPipelineLayout
-	plPassComposite vkPipelineLayout
-	plPassBlend     vkPipelineLayout
+	plQuad           vkPipelineLayout
+	plBlur           vkPipelineLayout
+	plBackdrop       vkPipelineLayout
+	plPassComposite  vkPipelineLayout
+	plPassBlend      vkPipelineLayout
 
 	pipelineCache vkPipelineCache
 	shaders       map[string]vkShaderModule
@@ -814,7 +814,7 @@ func (d *Device) findMemoryType(typeBits, requiredProps, preferredProps uint32) 
 	wantAll := requiredProps | preferredProps
 	if preferredProps != 0 {
 		for i := uint32(0); i < d.memProps.MemoryTypeCount; i++ {
-			if (typeBits&(1<<i)) == 0 {
+			if (typeBits & (1 << i)) == 0 {
 				continue
 			}
 			p := d.memProps.MemoryTypes[i].PropertyFlags
@@ -824,7 +824,7 @@ func (d *Device) findMemoryType(typeBits, requiredProps, preferredProps uint32) 
 		}
 	}
 	for i := uint32(0); i < d.memProps.MemoryTypeCount; i++ {
-		if (typeBits&(1<<i)) == 0 {
+		if (typeBits & (1 << i)) == 0 {
 			continue
 		}
 		p := d.memProps.MemoryTypes[i].PropertyFlags

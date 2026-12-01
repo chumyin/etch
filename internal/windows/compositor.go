@@ -52,9 +52,9 @@ const (
 	dcompDevCreateVisual             = 7
 	dcompDevCreateSurface            = 8
 	dcompDevCheckDeviceState         = 26
-	dcompTargetSetRoot               = 3 // IDCompositionTarget
+	dcompTargetSetRoot               = 3  // IDCompositionTarget
 	dcompVisualSetContent            = 15 // IDCompositionVisual, whose overloads take a slot each
-	dcompSurfaceBeginDraw            = 3 // IDCompositionSurface
+	dcompSurfaceBeginDraw            = 3  // IDCompositionSurface
 	dcompSurfaceEndDraw              = 4
 
 	dxgiFormatB8G8R8A8     = 87

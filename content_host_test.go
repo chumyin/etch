@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/pacing"
 	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/rt/pacing"
 )
 
 type hostTestContent struct {

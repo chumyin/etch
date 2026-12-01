@@ -1,0 +1,304 @@
+package engine
+
+import (
+	"fmt"
+	"image"
+	"time"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/content"
+	"github.com/ekesti/etch/internal/fake"
+	"github.com/ekesti/etch/internal/gpu/backend"
+	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/rt/probe"
+)
+
+// HarnessOptions configures a deterministic virtual-clock L1 test/benchmark harness.
+type HarnessOptions struct {
+	Width     int
+	Height    int
+	Scale     float64
+	RefreshHz float64
+	Backend   string // "software" (default), "metal", "vulkan"
+	Runtime   *Runtime
+	Callbacks Callbacks
+	Probe     *probe.Recorder
+	Renderer  gpu.Renderer
+	Factory   gpu.RendererFactory
+}
+
+// Harness binds a fake.Backend/Window/Surface to an L1 engine.Surface using
+// a deterministic virtual clock and headless GPU or software renderer.
+type Harness struct {
+	backend *fake.Backend
+	window  *fake.Window
+	fake    *fake.Surface
+	Runtime *Runtime
+	Surface *Surface
+	conn    *content.Conn
+
+	ownsRT     bool
+	backendStr string
+	width      int
+	height     int
+	scale      float32
+}
+
+type harnessAppHandler struct{}
+
+func (harnessAppHandler) Ready()                                {}
+func (harnessAppHandler) Dispatch()                             {}
+func (harnessAppHandler) Post(fn func()) bool                   { fn(); return true }
+func (harnessAppHandler) QuitRequested() bool                   { return true }
+func (harnessAppHandler) Terminating()                          {}
+func (harnessAppHandler) Activated(bool)                        {}
+func (harnessAppHandler) DidBecomeActive()                      {}
+func (harnessAppHandler) DidResignActive()                      {}
+func (harnessAppHandler) OpenURLs([]string)                     {}
+func (harnessAppHandler) OpenFiles([]string)                    {}
+func (harnessAppHandler) MenuItemClicked(int)                   {}
+func (harnessAppHandler) ThemeChanged()                         {}
+func (harnessAppHandler) DisplaysChanged()                      {}
+func (harnessAppHandler) LocaleChanged()                        {}
+func (harnessAppHandler) PowerEvent(string)                     {}
+func (harnessAppHandler) NetworkChanged(platform.NetworkStatus) {}
+func (harnessAppHandler) HotkeyPressed(int)                     {}
+func (harnessAppHandler) HotkeyBound(int, string)               {}
+func (harnessAppHandler) NotificationClicked(string)            {}
+func (harnessAppHandler) MemoryWarning()                        {}
+
+type harnessWindowHandler struct {
+	surface *Surface
+	conn    *content.Conn
+	onClose func()
+}
+
+func (h *harnessWindowHandler) ShouldClose() bool { return true }
+func (h *harnessWindowHandler) Closed() {
+	if h.onClose != nil {
+		h.onClose()
+	}
+}
+func (h *harnessWindowHandler) Focused()            {}
+func (h *harnessWindowHandler) Blurred()            {}
+func (h *harnessWindowHandler) MenuItemClicked(int) {}
+func (h *harnessWindowHandler) Resized()            {}
+func (h *harnessWindowHandler) Moved()              {}
+func (h *harnessWindowHandler) Minimized()          {}
+func (h *harnessWindowHandler) Restored()           {}
+func (h *harnessWindowHandler) Maximized()          {}
+func (h *harnessWindowHandler) Unmaximized()        {}
+func (h *harnessWindowHandler) EnteredFullScreen()  {}
+func (h *harnessWindowHandler) LeftFullScreen()     {}
+func (h *harnessWindowHandler) TitleBarChanged()    {}
+func (h *harnessWindowHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
+	if h.conn != nil && h.conn.Event != nil {
+		return h.conn.Event(ev)
+	}
+	return platform.OutcomeIgnored
+}
+
+// NewHarness creates an isolated virtual-clock L1 harness backed by fake.Surface
+// and the requested offscreen/software renderer ("software", "metal", "vulkan").
+func NewHarness(opts HarnessOptions) (*Harness, error) {
+	if opts.Width <= 0 {
+		opts.Width = 128
+	}
+	if opts.Height <= 0 {
+		opts.Height = 128
+	}
+	if opts.Scale <= 0 {
+		opts.Scale = 1
+	}
+	if opts.RefreshHz <= 0 {
+		opts.RefreshHz = 60
+	}
+	pref := opts.Backend
+	if pref == "" {
+		pref = "software"
+	}
+
+	rt := opts.Runtime
+	ownsRT := false
+	if rt == nil {
+		rt = NewRuntime(RuntimeOptions{
+			Backend: pref,
+			Probe:   opts.Probe,
+		})
+		ownsRT = true
+	}
+
+	fb := fake.New()
+	_ = fb.Init(harnessAppHandler{}, platform.AppOptions{})
+	wh := &harnessWindowHandler{}
+	pw, err := fb.NewWindow(&platform.WindowOptions{
+		Width:   opts.Width,
+		Height:  opts.Height,
+		Surface: true,
+	}, wh)
+	if err != nil {
+		if ownsRT {
+			rt.Close()
+		}
+		return nil, err
+	}
+	fw := pw.(*fake.Window)
+	fs := fw.FakeSurface()
+	fs.Scale = opts.Scale
+	fs.SetRefreshRate(opts.RefreshHz)
+
+	physW := max(int(float64(opts.Width)*opts.Scale+0.5), 1)
+	physH := max(int(float64(opts.Height)*opts.Scale+0.5), 1)
+	scaleF := float32(opts.Scale)
+
+	r := opts.Renderer
+	if r == nil {
+		if pref == "software" {
+			r = software.NewHostRenderer(fs)
+		} else {
+			r, err = backend.OpenOffscreen(pref, physW, physH, scaleF)
+			if err != nil {
+				if ownsRT {
+					rt.Close()
+				}
+				return nil, fmt.Errorf("engine harness open %q: %w", pref, err)
+			}
+		}
+	}
+	factory := opts.Factory
+	if factory == nil {
+		factory = func(w, h int, sc float32) (gpu.Renderer, error) {
+			if pref == "software" {
+				nr := software.NewHostRenderer(fs)
+				_ = nr.Resize(w, h, sc)
+				return nr, nil
+			}
+			return backend.OpenOffscreen(pref, w, h, sc)
+		}
+	}
+
+	surf := NewSurface(SurfaceOptions{
+		Runtime:          rt,
+		Callbacks:        opts.Callbacks,
+		Renderer:         r,
+		Factory:          factory,
+		Now:              fs.Clock,
+		NoResidencyTimer: true,
+	})
+
+	conn := &content.Conn{
+		Surface: fs,
+		Host:    fs,
+		Env: content.Env{
+			Scale:         opts.Scale,
+			RefreshPeriod: time.Duration(float64(time.Second) / opts.RefreshHz),
+			Active:        true,
+			Focused:       true,
+		},
+		Post:       func(fn func()) { fn() },
+		Invalidate: func() { surf.MarkDirty(content.DirtyTree) },
+	}
+	wh.surface = surf
+	wh.conn = conn
+	surf.AttachContent(conn)
+
+	return &Harness{
+		backend:    fb,
+		window:     fw,
+		fake:       fs,
+		Runtime:    rt,
+		Surface:    surf,
+		conn:       conn,
+		ownsRT:     ownsRT,
+		backendStr: pref,
+		width:      physW,
+		height:     physH,
+		scale:      scaleF,
+	}, nil
+}
+
+// Advance moves the virtual clock by dt and evaluates scheduled residency transitions.
+func (h *Harness) Advance(dt time.Duration) time.Duration {
+	now := h.fake.Advance(dt)
+	h.Surface.EvalResidency()
+	return now
+}
+
+// StepFrame advances virtual time by dt and dispatches any pending SurfaceFrame.
+func (h *Harness) StepFrame(dt time.Duration) bool {
+	fired := h.fake.StepFrame(dt)
+	h.Surface.EvalResidency()
+	return fired
+}
+
+// SendEvent delivers ev through the fake surface into engine.Surface.
+func (h *Harness) SendEvent(ev geom.SurfaceEvent) geom.EventOutcome {
+	if ev.Timestamp == 0 {
+		ev.Timestamp = h.fake.Clock()
+	}
+	return h.fake.Send(ev)
+}
+
+// PushEnv mutates conn.Env via fn and notifies Surface.EnvChanged(env, mask).
+func (h *Harness) PushEnv(mask geom.EnvMask, fn func(*geom.Env)) {
+	if fn != nil {
+		fn(&h.conn.Env)
+	}
+	if h.conn.EnvChanged != nil {
+		h.conn.EnvChanged(h.conn.Env, mask)
+	}
+}
+
+// Resize updates the virtual window & surface size and triggers SurfaceResize.
+func (h *Harness) Resize(width, height int, scale float64) {
+	if scale > 0 {
+		h.fake.Scale = scale
+		h.scale = float32(scale)
+		h.conn.Env.Scale = scale
+	}
+	h.window.Opts.Width = width
+	h.window.Opts.Height = height
+	h.window.SetBounds(platform.Rect{Width: width, Height: height})
+	h.width = max(int(float64(width)*h.fake.Scale+0.5), 1)
+	h.height = max(int(float64(height)*h.fake.Scale+0.5), 1)
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceResize})
+}
+
+// Readback returns the current frame pixels in premultiplied RGBA8.
+func (h *Harness) Readback() (w, hPx int, rgba []byte) {
+	return h.Surface.Capture()
+}
+
+// CompareAuditParity renders rebuildFull cleanly and returns any mismatch error.
+func (h *Harness) CompareAuditParity(rebuildFull func(*scene.Scene), maxDelta int) error {
+	w, hPx, got := h.Readback()
+	if w <= 0 || hPx <= 0 || len(got) == 0 {
+		return fmt.Errorf("audit: failed to read back incremental surface")
+	}
+	fullSc := scene.NewScene(nil)
+	rebuildFull(fullSc)
+	want, err := RenderSceneOffscreen(h.backendStr, fullSc, h.Runtime.Resources(), w, hPx, h.scale)
+	if err != nil {
+		return err
+	}
+	return ComparePixels("incremental-vs-full", got, want, w, hPx, maxDelta)
+}
+
+// Close detaches the Surface and releases Runtime resources if owned by h.
+func (h *Harness) Close() {
+	if h == nil {
+		return
+	}
+	if h.Surface != nil {
+		h.Surface.Detach()
+		h.Surface = nil
+	}
+	if h.ownsRT && h.Runtime != nil {
+		h.Runtime.Close()
+		h.Runtime = nil
+	}
+	_ = image.Rect(0, 0, 0, 0)
+}

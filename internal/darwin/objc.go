@@ -181,7 +181,7 @@ func load() {
 }
 
 var (
-	selMu      sync.RWMutex
+	selMu        sync.RWMutex
 	selCache     = map[string]objc.SEL{}
 	clsCache     = map[string]id{}
 	superCache   = map[string]id{}

@@ -151,28 +151,28 @@ var (
 	gMainLoopUnref                 func(loop ptr)
 	gSignalConnectData             func(instance ptr, signal *byte, handler ptr, data ptr, destroy ptr, flags int32) uint64
 	gSignalHandlerDisconnect       func(instance ptr, id uint64)
-	gObjectRef               func(obj ptr) ptr
-	gObjectRefSink           func(obj ptr) ptr
-	gObjectUnref             func(obj ptr)
-	gObjectNewWithProperties func(t uintptr, n uint32, names *ptr, vals *gValue) ptr
-	gObjectSetProperty       func(obj ptr, name *byte, v *gValue)
-	gObjectGetProperty       func(obj ptr, name *byte, v *gValue)
-	gValueInit               func(v ptr, t uintptr) ptr
-	gValueUnset              func(v *gValue)
-	gValueSetBoolean         func(v *gValue, b bool)
-	gValueGetBoolean         func(v *gValue) bool
-	gValueSetInt             func(v *gValue, i int32)
-	gValueGetInt             func(v *gValue) int32
-	gValueSetUint            func(v *gValue, u uint32)
-	gValueSetDouble          func(v ptr, d float64)
-	gValueSetString          func(v *gValue, s *byte)
-	gValueGetString          func(v *gValue) ptr
-	gValueSetPointer         func(v *gValue, p ptr)
-	gValueSetObject          func(v *gValue, obj ptr)
-	gValueSetEnum            func(v *gValue, e int32)
-	gSignalParseName         func(detailed *byte, itype uintptr, id *uint32, detail *uint32, forceDetailQuark bool) bool
-	gSignalEmitv             func(instanceAndParams *gValue, id uint32, detail uint32, ret *gValue)
-	gTypeFundamental         func(t uintptr) uintptr
+	gObjectRef                     func(obj ptr) ptr
+	gObjectRefSink                 func(obj ptr) ptr
+	gObjectUnref                   func(obj ptr)
+	gObjectNewWithProperties       func(t uintptr, n uint32, names *ptr, vals *gValue) ptr
+	gObjectSetProperty             func(obj ptr, name *byte, v *gValue)
+	gObjectGetProperty             func(obj ptr, name *byte, v *gValue)
+	gValueInit                     func(v ptr, t uintptr) ptr
+	gValueUnset                    func(v *gValue)
+	gValueSetBoolean               func(v *gValue, b bool)
+	gValueGetBoolean               func(v *gValue) bool
+	gValueSetInt                   func(v *gValue, i int32)
+	gValueGetInt                   func(v *gValue) int32
+	gValueSetUint                  func(v *gValue, u uint32)
+	gValueSetDouble                func(v ptr, d float64)
+	gValueSetString                func(v *gValue, s *byte)
+	gValueGetString                func(v *gValue) ptr
+	gValueSetPointer               func(v *gValue, p ptr)
+	gValueSetObject                func(v *gValue, obj ptr)
+	gValueSetEnum                  func(v *gValue, e int32)
+	gSignalParseName               func(detailed *byte, itype uintptr, id *uint32, detail *uint32, forceDetailQuark bool) bool
+	gSignalEmitv                   func(instanceAndParams *gValue, id uint32, detail uint32, ret *gValue)
+	gTypeFundamental               func(t uintptr) uintptr
 	gSlistFree                     func(list ptr)
 	gListFree                      func(list ptr)
 	gUnixInputStreamNew            func(fd int32, closeFD bool) ptr

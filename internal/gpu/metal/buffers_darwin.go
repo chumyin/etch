@@ -7,9 +7,9 @@ import (
 	"runtime"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/atlas"
-	"github.com/ekesti/etch/internal/gpu"
-	"github.com/ekesti/etch/internal/scene"
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 const (
@@ -21,10 +21,10 @@ const (
 )
 
 var (
-	primStrideBytes  = uint64(unsafe.Sizeof(scene.Primitive{}))   // 64 B
-	layerStrideBytes = uint64(unsafe.Sizeof(scene.LayerGPU{}))    // 64 B
-	clipStrideBytes  = uint64(unsafe.Sizeof(scene.ClipNodeGPU{})) // 64 B
-	paramStrideBytes = uint64(unsafe.Sizeof(scene.ParamEntry{}))     // 32 B
+	primStrideBytes    = uint64(unsafe.Sizeof(scene.Primitive{}))       // 64 B
+	layerStrideBytes   = uint64(unsafe.Sizeof(scene.LayerGPU{}))        // 64 B
+	clipStrideBytes    = uint64(unsafe.Sizeof(scene.ClipNodeGPU{}))     // 64 B
+	paramStrideBytes   = uint64(unsafe.Sizeof(scene.ParamEntry{}))      // 32 B
 	brushStrideBytes   = uint64(unsafe.Sizeof(scene.BrushGPU{}))        // 64 B
 	stopStrideBytes    = uint64(unsafe.Sizeof(scene.GradientStopGPU{})) // 32 B
 	xform3DStrideBytes = uint64(unsafe.Sizeof(scene.Transform3DGPU{}))  // 128 B
@@ -104,9 +104,9 @@ func (b *umaBuffer) destroy() {
 type umaSlabRing struct {
 	mtlDev id
 
-	prims   [maxInFlight]umaBuffer
-	layers  [maxInFlight]umaBuffer
-	clips   [maxInFlight]umaBuffer
+	prims     [maxInFlight]umaBuffer
+	layers    [maxInFlight]umaBuffer
+	clips     [maxInFlight]umaBuffer
 	params    [maxInFlight]umaBuffer
 	brushes   [maxInFlight]umaBuffer
 	gradStops [maxInFlight]umaBuffer
@@ -120,15 +120,15 @@ type umaSlabRing struct {
 	slotFullBrush     [maxInFlight]bool
 	slotStopsDirty    [maxInFlight]bool
 	slotXforms3DDirty [maxInFlight]bool
-	slotLayerCount   [maxInFlight]int
-	primDirtyScratch [maxInFlight][maxTrackedDirtySpans]scene.SlabRange
-	primDirty        [maxInFlight][]scene.SlabRange
-	layerDirtyBuf    [maxInFlight][maxTrackedDirtySpans]scene.ParamRange
-	layerDirty       [maxInFlight][]scene.ParamRange
-	paramDirtyBuf    [maxInFlight][maxTrackedDirtySpans]scene.ParamRange
-	paramDirty       [maxInFlight][]scene.ParamRange
-	brushDirtyBuf    [maxInFlight][maxTrackedDirtySpans]scene.ParamRange
-	brushDirty       [maxInFlight][]scene.ParamRange
+	slotLayerCount    [maxInFlight]int
+	primDirtyScratch  [maxInFlight][maxTrackedDirtySpans]scene.SlabRange
+	primDirty         [maxInFlight][]scene.SlabRange
+	layerDirtyBuf     [maxInFlight][maxTrackedDirtySpans]scene.ParamRange
+	layerDirty        [maxInFlight][]scene.ParamRange
+	paramDirtyBuf     [maxInFlight][maxTrackedDirtySpans]scene.ParamRange
+	paramDirty        [maxInFlight][]scene.ParamRange
+	brushDirtyBuf     [maxInFlight][maxTrackedDirtySpans]scene.ParamRange
+	brushDirty        [maxInFlight][]scene.ParamRange
 }
 
 func newUMASlabRing(mtlDev id) umaSlabRing {
@@ -357,12 +357,12 @@ type stagedUploadStore struct {
 	queue  id
 	cs     callScratch
 
-	stageBuf     [maxInFlight]umaBuffer
-	retiredObjs  [maxInFlight][]id // per-slot retired buffers/textures released after waitUntilCompleted
-	stageOffset  uint64
-	stageSlot    int
-	activeCmd    id
-	activeBlit   id
+	stageBuf    [maxInFlight]umaBuffer
+	retiredObjs [maxInFlight][]id // per-slot retired buffers/textures released after waitUntilCompleted
+	stageOffset uint64
+	stageSlot   int
+	activeCmd   id
+	activeBlit  id
 
 	atlasPages [3][maxTrackedAtlasPages]gpuAtlasPage
 	images     map[uint16]gpuImageTex

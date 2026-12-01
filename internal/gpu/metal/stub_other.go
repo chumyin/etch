@@ -5,9 +5,9 @@ package metal
 import (
 	"errors"
 
-	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/scene"
 )
 
 // ErrUnsupported is returned by the Metal backend on non-Darwin platforms.
@@ -40,8 +40,8 @@ func (*Renderer) BufferAge() int { return 0 }
 func (*Renderer) Render(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
 	return gpu.FrameStats{}, ErrUnsupported
 }
-func (*Renderer) Present() error                       { return ErrUnsupported }
-func (*Renderer) Resize(_ int, _ int, _ float32) error { return ErrUnsupported }
-func (*Renderer) SetResidency(_ platform.ResidencyTier)         {}
-func (*Renderer) Destroy()                                      {}
-func (*Renderer) Readback(_ []byte) (int, int, int, bool)       { return 0, 0, 0, false }
+func (*Renderer) Present() error                          { return ErrUnsupported }
+func (*Renderer) Resize(_ int, _ int, _ float32) error    { return ErrUnsupported }
+func (*Renderer) SetResidency(_ platform.ResidencyTier)   {}
+func (*Renderer) Destroy()                                {}
+func (*Renderer) Readback(_ []byte) (int, int, int, bool) { return 0, 0, 0, false }

@@ -45,19 +45,19 @@ type GUID struct {
 
 // COM interface GUIDs from Windows SDK headers (dxgi.h, dxgi1_2.h, dxgi1_3.h, dxgi1_5.h, d3d11.h, d3d11_1.h, dcomp.h).
 var (
-	IID_IDXGIResource       = GUID{0x035f3ab4, 0x482e, 0x4e50, [8]byte{0xb4, 0x1f, 0x8a, 0x7f, 0x8b, 0xd8, 0x96, 0x0b}}
-	IID_IDXGIDevice         = GUID{0x54ec77fa, 0x1377, 0x44e6, [8]byte{0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}}
-	IID_IDXGIDevice3        = GUID{0x6007896c, 0x3244, 0x4afd, [8]byte{0xbf, 0x18, 0xa6, 0xd3, 0xbe, 0xda, 0x50, 0x23}}
-	IID_IDXGIDevice4        = GUID{0x95b4f95f, 0xd8da, 0x4ca4, [8]byte{0x9e, 0xe6, 0x3b, 0x76, 0xd5, 0x96, 0x8a, 0x10}}
-	IID_IDXGIAdapter        = GUID{0x2411e7e1, 0x12ac, 0x4ccf, [8]byte{0xbd, 0x14, 0x97, 0x98, 0xe8, 0x53, 0x4d, 0xc0}}
-	IID_IDXGIFactory2       = GUID{0x50c83a1c, 0xe072, 0x4c48, [8]byte{0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}}
-	IID_IDXGISwapChain1     = GUID{0x790a45f7, 0x0d42, 0x4876, [8]byte{0x98, 0x3a, 0x0a, 0x55, 0xcf, 0xe6, 0xf4, 0xaa}}
-	IID_IDXGISwapChain2     = GUID{0xa8be2ac4, 0x199f, 0x4946, [8]byte{0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7}}
-	IID_ID3D11Texture2D     = GUID{0x6f15aaf2, 0xd208, 0x4e89, [8]byte{0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}}
+	IID_IDXGIResource        = GUID{0x035f3ab4, 0x482e, 0x4e50, [8]byte{0xb4, 0x1f, 0x8a, 0x7f, 0x8b, 0xd8, 0x96, 0x0b}}
+	IID_IDXGIDevice          = GUID{0x54ec77fa, 0x1377, 0x44e6, [8]byte{0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}}
+	IID_IDXGIDevice3         = GUID{0x6007896c, 0x3244, 0x4afd, [8]byte{0xbf, 0x18, 0xa6, 0xd3, 0xbe, 0xda, 0x50, 0x23}}
+	IID_IDXGIDevice4         = GUID{0x95b4f95f, 0xd8da, 0x4ca4, [8]byte{0x9e, 0xe6, 0x3b, 0x76, 0xd5, 0x96, 0x8a, 0x10}}
+	IID_IDXGIAdapter         = GUID{0x2411e7e1, 0x12ac, 0x4ccf, [8]byte{0xbd, 0x14, 0x97, 0x98, 0xe8, 0x53, 0x4d, 0xc0}}
+	IID_IDXGIFactory2        = GUID{0x50c83a1c, 0xe072, 0x4c48, [8]byte{0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}}
+	IID_IDXGISwapChain1      = GUID{0x790a45f7, 0x0d42, 0x4876, [8]byte{0x98, 0x3a, 0x0a, 0x55, 0xcf, 0xe6, 0xf4, 0xaa}}
+	IID_IDXGISwapChain2      = GUID{0xa8be2ac4, 0x199f, 0x4946, [8]byte{0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7}}
+	IID_ID3D11Texture2D      = GUID{0x6f15aaf2, 0xd208, 0x4e89, [8]byte{0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}}
 	IID_ID3D11DeviceContext1 = GUID{0xbb2c6faa, 0xb5fb, 0x4082, [8]byte{0x8e, 0x6b, 0x38, 0x8b, 0x8c, 0xfa, 0x90, 0xe1}}
-	IID_IDCompositionDevice = GUID{0xc37ea93a, 0xe7aa, 0x450d, [8]byte{0xb1, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3}}
-	IID_IDCompositionVisual = GUID{0x4d93059d, 0x097b, 0x4651, [8]byte{0x9a, 0x60, 0xf0, 0xf2, 0x51, 0x16, 0xe2, 0xf3}}
-	IID_IDCompositionTarget = GUID{0xeacdd04c, 0x117e, 0x4e17, [8]byte{0x88, 0xf4, 0xd1, 0xb1, 0x2b, 0x0e, 0x3d, 0x89}}
+	IID_IDCompositionDevice  = GUID{0xc37ea93a, 0xe7aa, 0x450d, [8]byte{0xb1, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3}}
+	IID_IDCompositionVisual  = GUID{0x4d93059d, 0x097b, 0x4651, [8]byte{0x9a, 0x60, 0xf0, 0xf2, 0x51, 0x16, 0xe2, 0xf3}}
+	IID_IDCompositionTarget  = GUID{0xeacdd04c, 0x117e, 0x4e17, [8]byte{0x88, 0xf4, 0xd1, 0xb1, 0x2b, 0x0e, 0x3d, 0x89}}
 )
 
 // COM vtable slot indices from Windows SDK headers (unknwn.h, d3d11.h, d3d11_1.h, dxgi*.h, dcomp.h).
@@ -125,32 +125,32 @@ const (
 
 	// ID3D11DeviceContext (inherits ID3D11DeviceChild [slots 3..6] -> IUnknown [slots 0..2];
 	// ends at FinishCommandList = 114).
-	vtblID3D11DeviceContextVSSetConstantBuffers  = 7
-	vtblID3D11DeviceContextPSSetShaderResources  = 8
-	vtblID3D11DeviceContextPSSetShader           = 9
-	vtblID3D11DeviceContextPSSetSamplers         = 10
-	vtblID3D11DeviceContextVSSetShader           = 11
-	vtblID3D11DeviceContextDraw                  = 13
-	vtblID3D11DeviceContextMap                   = 14
-	vtblID3D11DeviceContextUnmap                 = 15
-	vtblID3D11DeviceContextPSSetConstantBuffers  = 16
-	vtblID3D11DeviceContextIASetInputLayout      = 17
-	vtblID3D11DeviceContextIASetVertexBuffers    = 18
-	vtblID3D11DeviceContextDrawInstanced         = 21
+	vtblID3D11DeviceContextVSSetConstantBuffers   = 7
+	vtblID3D11DeviceContextPSSetShaderResources   = 8
+	vtblID3D11DeviceContextPSSetShader            = 9
+	vtblID3D11DeviceContextPSSetSamplers          = 10
+	vtblID3D11DeviceContextVSSetShader            = 11
+	vtblID3D11DeviceContextDraw                   = 13
+	vtblID3D11DeviceContextMap                    = 14
+	vtblID3D11DeviceContextUnmap                  = 15
+	vtblID3D11DeviceContextPSSetConstantBuffers   = 16
+	vtblID3D11DeviceContextIASetInputLayout       = 17
+	vtblID3D11DeviceContextIASetVertexBuffers     = 18
+	vtblID3D11DeviceContextDrawInstanced          = 21
 	vtblID3D11DeviceContextIASetPrimitiveTopology = 24
-	vtblID3D11DeviceContextVSSetShaderResources  = 25
-	vtblID3D11DeviceContextOMSetRenderTargets    = 33
-	vtblID3D11DeviceContextOMSetBlendState       = 35
+	vtblID3D11DeviceContextVSSetShaderResources   = 25
+	vtblID3D11DeviceContextOMSetRenderTargets     = 33
+	vtblID3D11DeviceContextOMSetBlendState        = 35
 	vtblID3D11DeviceContextOMSetDepthStencilState = 36
-	vtblID3D11DeviceContextRSSetState            = 43
-	vtblID3D11DeviceContextRSSetViewports        = 44
-	vtblID3D11DeviceContextRSSetScissorRects     = 45
-	vtblID3D11DeviceContextCopySubresourceRegion = 46
-	vtblID3D11DeviceContextCopyResource          = 47
-	vtblID3D11DeviceContextUpdateSubresource     = 48
-	vtblID3D11DeviceContextClearRenderTargetView = 50
-	vtblID3D11DeviceContextClearState            = 110
-	vtblID3D11DeviceContextFlush                 = 111
+	vtblID3D11DeviceContextRSSetState             = 43
+	vtblID3D11DeviceContextRSSetViewports         = 44
+	vtblID3D11DeviceContextRSSetScissorRects      = 45
+	vtblID3D11DeviceContextCopySubresourceRegion  = 46
+	vtblID3D11DeviceContextCopyResource           = 47
+	vtblID3D11DeviceContextUpdateSubresource      = 48
+	vtblID3D11DeviceContextClearRenderTargetView  = 50
+	vtblID3D11DeviceContextClearState             = 110
+	vtblID3D11DeviceContextFlush                  = 111
 
 	// ID3D11DeviceContext1 (inherits ID3D11DeviceContext, starting at slot 115 in d3d11_1.h):
 	//   115: CopySubresourceRegion1
@@ -270,13 +270,13 @@ const (
 	d3d11PrimitiveTopologyTriangleStrip = 5
 
 	// D3D11_BLEND
-	d3d11BlendZero        = 1
-	d3d11BlendOne         = 2
-	d3d11BlendSrcAlpha    = 5
-	d3d11BlendInvSrcAlpha = 6
-	d3d11BlendSrc1Color   = 16
+	d3d11BlendZero         = 1
+	d3d11BlendOne          = 2
+	d3d11BlendSrcAlpha     = 5
+	d3d11BlendInvSrcAlpha  = 6
+	d3d11BlendSrc1Color    = 16
 	d3d11BlendInvSrc1Color = 17
-	d3d11BlendSrc1Alpha   = 18
+	d3d11BlendSrc1Alpha    = 18
 	d3d11BlendInvSrc1Alpha = 19
 
 	// D3D11_BLEND_OP

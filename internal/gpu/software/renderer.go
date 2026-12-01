@@ -6,9 +6,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/scene"
 )
 
 // Renderer is the deterministic CPU golden reference backend implementing
@@ -34,9 +34,9 @@ func (t *renderTarget) rowAt(py int) []byte {
 }
 
 type transientRT struct {
-	target   renderTarget
-	backing  []byte
-	inUse    bool
+	target  renderTarget
+	backing []byte
+	inUse   bool
 }
 
 type Renderer struct {
@@ -45,8 +45,8 @@ type Renderer struct {
 	height int
 	scale  float32
 
-	buf              []byte    // premultiplied RGBA8 (width * height * 4)
-	presentBuf       []byte    // premultiplied BGRA8 for RenderHost presentation
+	buf              []byte // premultiplied RGBA8 (width * height * 4)
+	presentBuf       []byte // premultiplied BGRA8 for RenderHost presentation
 	target           renderTarget
 	blurSrc          []byte    // packed RGBA8 snapshot for backdrop blur
 	blurMips         [3][]byte // pooled Dual-Kawase blur pyramid buffers

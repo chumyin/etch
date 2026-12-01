@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"runtime"
 
-	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/platform"
 )

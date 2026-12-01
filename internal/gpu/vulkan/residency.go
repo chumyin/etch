@@ -3,7 +3,7 @@
 package vulkan
 
 import (
-	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/platform"
 )
 

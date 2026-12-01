@@ -6,10 +6,10 @@ import (
 	"image"
 	"testing"
 
-	"github.com/ekesti/etch/internal/atlas"
-	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/scene"
 )
 
 func buildMetalBenchScene1000() (*scene.Scene, gpu.Resources) {
@@ -111,12 +111,12 @@ func BenchmarkMetalAtlasUploadB1(b *testing.B) {
 	}
 	res := gpu.Resources{ColorAtlas: pa}
 	plan := &scene.FramePlan{
-		Viewport:   image.Rect(0, 0, 256, 256),
-		Scale:      1,
-		FullDamage: false,
-		BufferAge:  1,
+		Viewport:    image.Rect(0, 0, 256, 256),
+		Scale:       1,
+		FullDamage:  false,
+		BufferAge:   1,
 		DamageRects: []image.Rectangle{image.Rect(0, 0, 16, 16)},
-		Layers:     []scene.LayerGPU{{Opacity: 1, Flags: scene.LayerGPUFlagVisible}},
+		Layers:      []scene.LayerGPU{{Opacity: 1, Flags: scene.LayerGPUFlagVisible}},
 	}
 	for range maxInFlight {
 		pa.Put(slot, rgba, 256)

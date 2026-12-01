@@ -537,13 +537,13 @@ func (b *Backend) PopupMenu(m *platform.Menu, pw platform.Window, pos *platform.
 // indicators, and the library reports that as the "activate" signal while
 // a handler is connected.
 type tray struct {
-	b       *Backend
-	h       platform.TrayHandler
-	id      int
-	name    string // the indicator's ID (trayName)
-	ind     ptr
-	menu    ptr
-	owner   int
+	b        *Backend
+	h        platform.TrayHandler
+	id       int
+	name     string // the indicator's ID (trayName)
+	ind      ptr
+	menu     ptr
+	owner    int
 	iconDir  string
 	iconFile string
 	icons    int

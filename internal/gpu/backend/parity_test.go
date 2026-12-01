@@ -6,10 +6,10 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/ekesti/etch/internal/atlas"
-	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/scene"
 )
 
 func buildParityScene() (*scene.Scene, gpu.Resources, image.Rectangle) {

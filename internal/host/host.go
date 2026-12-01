@@ -29,32 +29,32 @@ const (
 
 var (
 	// Core callbacks registered by package etch at init time.
-	Backend             func() platform.Backend
-	IsMainThread        func() bool
-	OnMain              func(func())
-	PostMain            func(func()) bool
-	NeedsApp            func(call string)
-	WaitReady           func()
-	WhenReady           func(func())
-	IsReady             func() bool
-	Stopped             func() bool
-	Initialized         func() bool
-	OnQuit              func(func()) func()
-	AppName             func() string
-	AppPath             func(name string) (string, error)
-	PackageInfo         func() (platform.PackageInfo, bool)
-	SetPackageMeta      func(name, version, id, schemes, exts string)
-	MenuSnapshot        func(menu any) *platform.Menu
-	ClearRecentLabel    func() string
-	FireOpenFile        func(string)
+	Backend               func() platform.Backend
+	IsMainThread          func() bool
+	OnMain                func(func())
+	PostMain              func(func()) bool
+	NeedsApp              func(call string)
+	WaitReady             func()
+	WhenReady             func(func())
+	IsReady               func() bool
+	Stopped               func() bool
+	Initialized           func() bool
+	OnQuit                func(func()) func()
+	AppName               func() string
+	AppPath               func(name string) (string, error)
+	PackageInfo           func() (platform.PackageInfo, bool)
+	SetPackageMeta        func(name, version, id, schemes, exts string)
+	MenuSnapshot          func(menu any) *platform.Menu
+	ClearRecentLabel      func() string
+	FireOpenFile          func(string)
 	FireNotificationClick func(string)
-	DeliverArgs         func(args []string, wd string)
-	URLArgs             func(args []string) []string
-	HandleScheme        func(scheme string) bool
-	RefreshMenus        func()
-	MakeTrayAnchor      func(native func() (platform.Tray, bool)) any
-	SetWindowThumbBar   func(win any, buttons []platform.ThumbButton, onClick func(int)) error
-	WindowThumbButtons  func(win any) []platform.ThumbButton
+	DeliverArgs           func(args []string, wd string)
+	URLArgs               func(args []string) []string
+	HandleScheme          func(scheme string) bool
+	RefreshMenus          func()
+	MakeTrayAnchor        func(native func() (platform.Tray, bool)) any
+	SetWindowThumbBar     func(win any, buttons []platform.ThumbButton, onClick func(int)) error
+	WindowThumbButtons    func(win any) []platform.ThumbButton
 
 	// Testing hooks registered by package etch.
 	SetTestBackend func(platform.Backend)

@@ -194,15 +194,15 @@ const (
 )
 
 var (
-	memPressureBindOnce      sync.Once
-	memPressureAvailable     bool
-	memDispatchQueueCreate   func(label *byte, attr uintptr) uintptr
-	memDispatchSourceCreate  func(sourceType, handle, mask, queue uintptr) uintptr
-	memDispatchSetHandler    func(source, handler uintptr)
-	memDispatchResume        func(obj uintptr)
-	memDispatchSourceCancel  func(source uintptr)
-	memDispatchRelease       func(obj uintptr)
-	memPressureSourceType    uintptr
+	memPressureBindOnce     sync.Once
+	memPressureAvailable    bool
+	memDispatchQueueCreate  func(label *byte, attr uintptr) uintptr
+	memDispatchSourceCreate func(sourceType, handle, mask, queue uintptr) uintptr
+	memDispatchSetHandler   func(source, handler uintptr)
+	memDispatchResume       func(obj uintptr)
+	memDispatchSourceCancel func(source uintptr)
+	memDispatchRelease      func(obj uintptr)
+	memPressureSourceType   uintptr
 )
 
 func bindMemoryPressureAPI() bool {

@@ -74,24 +74,24 @@ const (
 	mtlColorWriteMaskNone uint64 = 0
 	mtlColorWriteMaskAll  uint64 = 0xf
 
-	mtlBlendFactorOne                    uint64 = 1
-	mtlBlendFactorOneMinusSourceAlpha    uint64 = 5
-	mtlBlendFactorSource1Color           uint64 = 15
-	mtlBlendFactorOneMinusSource1Color   uint64 = 16
-	mtlBlendFactorSource1Alpha           uint64 = 17
-	mtlBlendFactorOneMinusSource1Alpha   uint64 = 18
-	mtlBlendOperationAdd                 uint64 = 0
+	mtlBlendFactorOne                  uint64 = 1
+	mtlBlendFactorOneMinusSourceAlpha  uint64 = 5
+	mtlBlendFactorSource1Color         uint64 = 15
+	mtlBlendFactorOneMinusSource1Color uint64 = 16
+	mtlBlendFactorSource1Alpha         uint64 = 17
+	mtlBlendFactorOneMinusSource1Alpha uint64 = 18
+	mtlBlendOperationAdd               uint64 = 0
 
 	mtlSamplerMinMagFilterNearest    uint64 = 0
 	mtlSamplerMinMagFilterLinear     uint64 = 1
 	mtlSamplerAddressModeClampToEdge uint64 = 0
 
-	mtlTextureSwizzleZero  uint8 = 0
-	mtlTextureSwizzleOne   uint8 = 1
-	mtlTextureSwizzleRed   uint8 = 2
-	mtlTextureSwizzleGreen uint8 = 3
-	mtlTextureSwizzleBlue  uint8 = 4
-	mtlTextureSwizzleAlpha uint8 = 5
+	mtlTextureSwizzleZero  uint8  = 0
+	mtlTextureSwizzleOne   uint8  = 1
+	mtlTextureSwizzleRed   uint8  = 2
+	mtlTextureSwizzleGreen uint8  = 3
+	mtlTextureSwizzleBlue  uint8  = 4
+	mtlTextureSwizzleAlpha uint8  = 5
 	mtlTextureSwizzleRRRR  uint32 = uint32(mtlTextureSwizzleRed) |
 		uint32(mtlTextureSwizzleRed)<<8 |
 		uint32(mtlTextureSwizzleRed)<<16 |
@@ -137,13 +137,13 @@ var (
 	clsMTLStencilDescriptor        objc.Class
 	clsMTLSamplerDescriptor        objc.Class
 
-	selAlloc                            sel
-	selInit                             sel
-	selRelease                          sel
-	selRetain                           sel
-	selLocalizedDescription             sel
-	selUTF8String                       sel
-	selStringWithUTF8String             sel
+	selAlloc                sel
+	selInit                 sel
+	selRelease              sel
+	selRetain               sel
+	selLocalizedDescription sel
+	selUTF8String           sel
+	selStringWithUTF8String sel
 
 	selNewCommandQueue                     sel
 	selNewLibraryWithDataError             sel
@@ -207,19 +207,19 @@ var (
 	selCommit                          sel
 	selWaitUntilCompleted              sel
 
-	selSetRenderPipelineState        sel
-	selSetDepthStencilState          sel
-	selSetStencilReferenceValue      sel
-	selSetViewport                   sel
-	selSetScissorRect                sel
-	selSetVertexBufferOffsetAtIndex  sel
-	selSetVertexBytesLengthAtIndex   sel
+	selSetRenderPipelineState         sel
+	selSetDepthStencilState           sel
+	selSetStencilReferenceValue       sel
+	selSetViewport                    sel
+	selSetScissorRect                 sel
+	selSetVertexBufferOffsetAtIndex   sel
+	selSetVertexBytesLengthAtIndex    sel
 	selSetFragmentBufferOffsetAtIndex sel
-	selSetFragmentBytesLengthAtIndex sel
-	selSetFragmentTextureAtIndex     sel
+	selSetFragmentBytesLengthAtIndex  sel
+	selSetFragmentTextureAtIndex      sel
 	selSetFragmentSamplerStateAtIndex sel
 	selDrawPrimitivesVertexStartCount sel
-	selDrawPrimitivesInstanced       sel
+	selDrawPrimitivesInstanced        sel
 
 	selReplaceRegionMipmapBytesBPR sel
 	selGetBytesFromRegionMipmap    sel
@@ -464,13 +464,13 @@ func goString(cstr unsafe.Pointer) string {
 // Renderer / upload store so hot-path ObjC/Metal dispatch performs zero Go heap
 // allocations even under purego.SyscallN's //go:uintptrescapes semantics.
 type callScratch struct {
-	args     [12]uintptr
-	viewport mtlViewport
-	scissor  mtlScissorRect
+	args      [12]uintptr
+	viewport  mtlViewport
+	scissor   mtlScissorRect
 	origin    mtlOrigin
 	dstOrigin mtlOrigin
 	size      mtlSize
-	region   mtlRegion
+	region    mtlRegion
 }
 
 func (c *callScratch) poolPush() uintptr {

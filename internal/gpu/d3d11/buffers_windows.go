@@ -7,9 +7,9 @@ import (
 	"runtime"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/atlas"
-	"github.com/ekesti/etch/internal/gpu"
-	"github.com/ekesti/etch/internal/scene"
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 const (
@@ -19,10 +19,10 @@ const (
 )
 
 var (
-	primStrideBytes  = uint32(unsafe.Sizeof(scene.Primitive{}))   // 64 B
-	layerStrideBytes = uint32(unsafe.Sizeof(scene.LayerGPU{}))    // 64 B
-	clipStrideBytes  = uint32(unsafe.Sizeof(scene.ClipNodeGPU{})) // 64 B
-	paramStrideBytes = uint32(unsafe.Sizeof(scene.ParamEntry{}))      // 32 B
+	primStrideBytes    = uint32(unsafe.Sizeof(scene.Primitive{}))       // 64 B
+	layerStrideBytes   = uint32(unsafe.Sizeof(scene.LayerGPU{}))        // 64 B
+	clipStrideBytes    = uint32(unsafe.Sizeof(scene.ClipNodeGPU{}))     // 64 B
+	paramStrideBytes   = uint32(unsafe.Sizeof(scene.ParamEntry{}))      // 32 B
 	brushStrideBytes   = uint32(unsafe.Sizeof(scene.BrushGPU{}))        // 64 B
 	stopStrideBytes    = uint32(unsafe.Sizeof(scene.GradientStopGPU{})) // 32 B
 	xform3DStrideBytes = uint32(unsafe.Sizeof(scene.Transform3DGPU{}))  // 128 B
@@ -257,9 +257,9 @@ type slabStore struct {
 	ringCount  int
 	activeSlot int
 
-	prims   [slabRingSlots]dynamicStructuredBuf
-	layers  [slabRingSlots]dynamicStructuredBuf
-	clips   [slabRingSlots]dynamicStructuredBuf
+	prims     [slabRingSlots]dynamicStructuredBuf
+	layers    [slabRingSlots]dynamicStructuredBuf
+	clips     [slabRingSlots]dynamicStructuredBuf
 	params    [slabRingSlots]dynamicStructuredBuf
 	brushes   [slabRingSlots]dynamicStructuredBuf
 	gradStops [slabRingSlots]dynamicStructuredBuf
@@ -277,15 +277,15 @@ type slabStore struct {
 	slotFullBrush     [slabRingSlots]bool
 	slotStopsDirty    [slabRingSlots]bool
 	slotXforms3DDirty [slabRingSlots]bool
-	primDirtyScratch [slabRingSlots][maxTrackedDirtySpans]dirtySpan
-	primDirty        [slabRingSlots][]dirtySpan
-	layerDirtyBuf    [slabRingSlots][maxTrackedDirtySpans]dirtySpan
-	layerDirty       [slabRingSlots][]dirtySpan
-	paramDirtyBuf    [slabRingSlots][maxTrackedDirtySpans]dirtySpan
-	paramDirty       [slabRingSlots][]dirtySpan
-	brushDirtyBuf    [slabRingSlots][maxTrackedDirtySpans]dirtySpan
-	brushDirty       [slabRingSlots][]dirtySpan
-	prevLayerCount   int
+	primDirtyScratch  [slabRingSlots][maxTrackedDirtySpans]dirtySpan
+	primDirty         [slabRingSlots][]dirtySpan
+	layerDirtyBuf     [slabRingSlots][maxTrackedDirtySpans]dirtySpan
+	layerDirty        [slabRingSlots][]dirtySpan
+	paramDirtyBuf     [slabRingSlots][maxTrackedDirtySpans]dirtySpan
+	paramDirty        [slabRingSlots][]dirtySpan
+	brushDirtyBuf     [slabRingSlots][maxTrackedDirtySpans]dirtySpan
+	brushDirty        [slabRingSlots][]dirtySpan
+	prevLayerCount    int
 }
 
 func newSlabStore(dev *Device) (slabStore, error) {
@@ -571,7 +571,7 @@ func (s *slabStore) activeParamsSRV() uintptr    { return s.params[s.activeSlot]
 func (s *slabStore) activeBrushesSRV() uintptr   { return s.brushes[s.activeSlot].srv }
 func (s *slabStore) activeGradStopsSRV() uintptr { return s.gradStops[s.activeSlot].srv }
 func (s *slabStore) activeXforms3DSRV() uintptr  { return s.xforms3D[s.activeSlot].srv }
-func (s *slabStore) primIdxBuf() uintptr       { return s.primIdx.buf }
+func (s *slabStore) primIdxBuf() uintptr         { return s.primIdx.buf }
 
 func (s *slabStore) destroy() {
 	s.trim()
@@ -622,9 +622,9 @@ type textureStore struct {
 	boxScratch     D3D11_BOX
 	lastEvictEpoch uint64
 
-	offerResScratch     [3 * maxTrackedAtlasPages]uintptr
-	offerRefScratch     [3 * maxTrackedAtlasPages]offerPageRef
-	reclaimResScratch   [3 * maxTrackedAtlasPages]uint32
+	offerResScratch   [3 * maxTrackedAtlasPages]uintptr
+	offerRefScratch   [3 * maxTrackedAtlasPages]offerPageRef
+	reclaimResScratch [3 * maxTrackedAtlasPages]uint32
 
 	frameUploaded uint64
 	frameCopies   uint32

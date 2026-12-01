@@ -28,9 +28,9 @@ type Backend struct {
 	flyouts []*window
 	nextID  int
 
-	appMenu   *platform.Menu
-	signaled  atomic.Bool
-	quitLoops []ptr
+	appMenu       *platform.Menu
+	signaled      atomic.Bool
+	quitLoops     []ptr
 	popups        []ptr // context menus being shown
 	modals        []modal
 	trays         map[int]*tray

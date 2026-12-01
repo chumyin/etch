@@ -3,9 +3,9 @@
 package d3d11
 
 import (
-	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/scene"
 )
 
 // Device is a placeholder Direct3D 11 device type on non-Windows targets.

@@ -8,8 +8,8 @@ import (
 
 	"github.com/ebitengine/purego"
 
-	"github.com/ekesti/etch/internal/pacing"
 	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/rt/pacing"
 )
 
 var (

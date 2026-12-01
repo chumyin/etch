@@ -5,8 +5,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ekesti/etch/internal/gpu"
-	"github.com/ekesti/etch/internal/scene"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 func rgbaAt(r *Renderer, x, y int) [4]uint8 {
@@ -70,7 +70,7 @@ func TestSoftwareAllBlendModesAndZeroSrcAlphaEdge(t *testing.T) {
 		mode scene.BlendMode
 		want [4]uint8
 	}{
-		{scene.BlendMultiply, [4]uint8{51, 51, 51, 255}},   // bg (0.5, 0.8, 0.5), fg (0.4, 0.25, 0.4) -> (0.2, 0.2, 0.2)
+		{scene.BlendMultiply, [4]uint8{51, 51, 51, 255}},    // bg (0.5, 0.8, 0.5), fg (0.4, 0.25, 0.4) -> (0.2, 0.2, 0.2)
 		{scene.BlendScreen, [4]uint8{179, 217, 179, 255}},   // 1 - (1-0.5)*(1-0.4) = 0.7 -> 179
 		{scene.BlendDifference, [4]uint8{26, 140, 26, 255}}, // |0.5 - 0.4| = 0.1, |0.8 - 0.25| = 0.55
 		{scene.BlendPlus, [4]uint8{230, 255, 230, 255}},     // min(1, 0.5+0.4)

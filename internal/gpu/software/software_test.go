@@ -6,11 +6,11 @@ import (
 	"math"
 	"testing"
 
-	"github.com/ekesti/etch/internal/atlas"
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/fake"
-	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/scene"
 )
 
 func buildTestScene(w, h int) (*scene.Scene, gpu.Resources, scene.ChunkID) {
@@ -106,20 +106,20 @@ func buildTestScene(w, h int) (*scene.Scene, gpu.Resources, scene.ChunkID) {
 
 type noopWindowHandler struct{}
 
-func (noopWindowHandler) ShouldClose() bool                       { return true }
-func (noopWindowHandler) Closed()                                 {}
-func (noopWindowHandler) Focused()                                {}
-func (noopWindowHandler) Blurred()                                {}
-func (noopWindowHandler) MenuItemClicked(int)                     {}
-func (noopWindowHandler) Resized()                                {}
-func (noopWindowHandler) Moved()                                  {}
-func (noopWindowHandler) Minimized()                              {}
-func (noopWindowHandler) Restored()                               {}
-func (noopWindowHandler) Maximized()                              {}
-func (noopWindowHandler) Unmaximized()                            {}
-func (noopWindowHandler) EnteredFullScreen()                      {}
-func (noopWindowHandler) LeftFullScreen()                         {}
-func (noopWindowHandler) TitleBarChanged()                        {}
+func (noopWindowHandler) ShouldClose() bool   { return true }
+func (noopWindowHandler) Closed()             {}
+func (noopWindowHandler) Focused()            {}
+func (noopWindowHandler) Blurred()            {}
+func (noopWindowHandler) MenuItemClicked(int) {}
+func (noopWindowHandler) Resized()            {}
+func (noopWindowHandler) Moved()              {}
+func (noopWindowHandler) Minimized()          {}
+func (noopWindowHandler) Restored()           {}
+func (noopWindowHandler) Maximized()          {}
+func (noopWindowHandler) Unmaximized()        {}
+func (noopWindowHandler) EnteredFullScreen()  {}
+func (noopWindowHandler) LeftFullScreen()     {}
+func (noopWindowHandler) TitleBarChanged()    {}
 func (noopWindowHandler) SurfaceEvent(platform.SurfaceEvent) platform.EventOutcome {
 	return platform.OutcomeIgnored
 }

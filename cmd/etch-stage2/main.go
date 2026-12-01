@@ -9,17 +9,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/internal/binding"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/engine"
 	"github.com/ekesti/etch/internal/gpu/backend"
-	"github.com/ekesti/etch/internal/hit"
-	"github.com/ekesti/etch/internal/motion"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/probe"
-	"github.com/ekesti/etch/internal/probe/ctl"
-	"github.com/ekesti/etch/internal/scene"
-	"github.com/ekesti/etch/internal/text"
+	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
 func init() { runtime.LockOSThread() }
@@ -175,18 +175,18 @@ func (h *liveWindowHandler) Closed() {
 	}
 	h.b.Quit()
 }
-func (h *liveWindowHandler) Focused()           {}
-func (h *liveWindowHandler) Blurred()           {}
+func (h *liveWindowHandler) Focused()            {}
+func (h *liveWindowHandler) Blurred()            {}
 func (h *liveWindowHandler) MenuItemClicked(int) {}
-func (h *liveWindowHandler) Moved()             {}
-func (h *liveWindowHandler) Resized()           {}
-func (h *liveWindowHandler) Minimized()         {}
-func (h *liveWindowHandler) Restored()          {}
-func (h *liveWindowHandler) Maximized()         {}
-func (h *liveWindowHandler) Unmaximized()       {}
-func (h *liveWindowHandler) EnteredFullScreen() {}
-func (h *liveWindowHandler) LeftFullScreen()    {}
-func (h *liveWindowHandler) TitleBarChanged()   {}
+func (h *liveWindowHandler) Moved()              {}
+func (h *liveWindowHandler) Resized()            {}
+func (h *liveWindowHandler) Minimized()          {}
+func (h *liveWindowHandler) Restored()           {}
+func (h *liveWindowHandler) Maximized()          {}
+func (h *liveWindowHandler) Unmaximized()        {}
+func (h *liveWindowHandler) EnteredFullScreen()  {}
+func (h *liveWindowHandler) LeftFullScreen()     {}
+func (h *liveWindowHandler) TitleBarChanged()    {}
 
 type liveAppHandler struct {
 	b         platform.Backend
@@ -400,21 +400,21 @@ func (a *liveAppHandler) Terminating() {
 	a.mu.Unlock()
 	a.cleanup()
 }
-func (a *liveAppHandler) Activated(bool)                      {}
-func (a *liveAppHandler) DidBecomeActive()                    {}
-func (a *liveAppHandler) DidResignActive()                    {}
-func (a *liveAppHandler) OpenURLs([]string)                   {}
-func (a *liveAppHandler) OpenFiles([]string)                  {}
-func (a *liveAppHandler) MenuItemClicked(int)                 {}
-func (a *liveAppHandler) ThemeChanged()                       {}
-func (a *liveAppHandler) DisplaysChanged()                    {}
-func (a *liveAppHandler) LocaleChanged()                      {}
-func (a *liveAppHandler) PowerEvent(string)                   {}
+func (a *liveAppHandler) Activated(bool)                        {}
+func (a *liveAppHandler) DidBecomeActive()                      {}
+func (a *liveAppHandler) DidResignActive()                      {}
+func (a *liveAppHandler) OpenURLs([]string)                     {}
+func (a *liveAppHandler) OpenFiles([]string)                    {}
+func (a *liveAppHandler) MenuItemClicked(int)                   {}
+func (a *liveAppHandler) ThemeChanged()                         {}
+func (a *liveAppHandler) DisplaysChanged()                      {}
+func (a *liveAppHandler) LocaleChanged()                        {}
+func (a *liveAppHandler) PowerEvent(string)                     {}
 func (a *liveAppHandler) NetworkChanged(platform.NetworkStatus) {}
-func (a *liveAppHandler) HotkeyPressed(int)                   {}
-func (a *liveAppHandler) HotkeyBound(int, string)             {}
-func (a *liveAppHandler) NotificationClicked(string)          {}
-func (a *liveAppHandler) MemoryWarning()                      {}
+func (a *liveAppHandler) HotkeyPressed(int)                     {}
+func (a *liveAppHandler) HotkeyBound(int, string)               {}
+func (a *liveAppHandler) NotificationClicked(string)            {}
+func (a *liveAppHandler) MemoryWarning()                        {}
 
 func runLiveWindow(bkPref string, ov probe.OverlayMode, probeAddr string) {
 	b := newNativeBackend()

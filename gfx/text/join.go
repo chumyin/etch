@@ -1,0 +1,311 @@
+package text
+
+import (
+	"image"
+	"math"
+	"strconv"
+	"strings"
+	"sync/atomic"
+
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/scene"
+)
+
+// JoinsGlyphs reports whether glyphs of a run whose edges share pixels
+// look as the system's text stack draws them only joined (GlyphRun), with
+// their coverage added before blending (cairo, GTK), rather than blended
+// each in turn as renderers do (Core Graphics, Direct2D).
+func (s *System) JoinsGlyphs() bool {
+	return s.ensureEngine().join()
+}
+
+// Shares reports whether glyphs a and b, their bitmaps' top-left corners
+// at (ax, ay) and (bx, by) device pixels, both cover a pixel.
+func (s *System) Shares(a GlyphImage, ax, ay float32, b GlyphImage, bx, by float32) bool {
+	if !a.OK || !b.OK || a.Colored || b.Colored || a.Subpixel != b.Subpixel {
+		return false
+	}
+	ra := image.Rect(int(ax), int(ay), int(ax)+int(a.W), int(ay)+int(a.H))
+	rb := image.Rect(int(bx), int(by), int(bx)+int(b.W), int(by)+int(b.H))
+	r := ra.Intersect(rb)
+	if r.Empty() {
+		return false
+	}
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	pa := s.pool.Mask
+	if a.Subpixel {
+		pa = s.pool.Color
+	}
+	pageA := pa.Page(atlas.PageID(a.Page))
+	pageB := pa.Page(atlas.PageID(b.Page))
+	if pageA == nil || pageB == nil || pageA.Generation() != a.Gen || pageB.Generation() != b.Gen {
+		return false
+	}
+	pixA := pageA.Pixels()
+	pixB := pageB.Pixels()
+	if pixA == nil || pixB == nil {
+		return false
+	}
+	covers := func(pix []byte, strideW int, g GlyphImage, x, y int) bool {
+		i := (int(g.Y)+y)*strideW + int(g.X) + x
+		if pa.Options().BPP == 1 {
+			return pix[i] != 0
+		}
+		p := pix[4*i:]
+		return p[0]|p[1]|p[2] != 0
+	}
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			if covers(pixA, pageA.W, a, x-ra.Min.X, y-ra.Min.Y) && covers(pixB, pageB.W, b, x-rb.Min.X, y-rb.Min.Y) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// GlyphRun returns glyphs ids of a font, their pens at xs device pixels
+// from the left, joined as the system's text stack draws a run whose
+// antialiased edges share pixels (JoinsGlyphs): their coverage added and
+// clamped. The glyphs are for text of a shade, on an opaque background or
+// not, as for Glyph. Left is relative to the pixel the first pen is in.
+func (s *System) GlyphRun(f *Font, ids []uint32, xs []float32, scale float32, shade Shade, opaque bool) GlyphImage {
+	if f == nil || f.color || len(ids) == 0 || len(ids) != len(xs) {
+		return GlyphImage{}
+	}
+	var gsBuf [64]GlyphImage
+	gs := gsBuf[:0]
+	if len(ids) > len(gsBuf) {
+		gs = make([]GlyphImage, 0, len(ids))
+	}
+	for i, id := range ids {
+		gs = append(gs, s.Glyph(f, id, scale, xs[i], shade, opaque))
+	}
+	s.Lock()
+	defer s.Unlock()
+	p := s.pool
+	shade = f.shadeFor(shade)
+	subpixel := opaque && p.subpixel.Load()
+	origin := math.Floor(float64(xs[0]))
+	var key strings.Builder
+	key.WriteString(strconv.FormatUint(uint64(uint32(scale*256+0.5)), 10))
+	key.WriteByte(byte('0' + shade))
+	if subpixel {
+		key.WriteByte('s')
+	}
+	for i, id := range ids {
+		q, _, carry := s.place(f, scale, subpixel, xs[i])
+		key.WriteByte(' ')
+		key.WriteString(strconv.FormatUint(uint64(id), 10))
+		key.WriteByte('@')
+		key.WriteString(strconv.Itoa(int(math.Floor(float64(xs[i])) - origin + float64(carry))))
+		key.WriteByte('+')
+		key.WriteString(strconv.Itoa(q))
+	}
+	face, fallbackFont := fontCacheKey(f)
+	fk := runFaceKey{face: face, font: fallbackFont}
+	g, _ := s.compositeGlyphRunLocked(fk, key.String(), f, ids, gs, xs, origin, scale, shade, opaque, false)
+	return g
+}
+
+type runFaceKey struct {
+	face glyphFaceKey
+	font *Font
+}
+
+// GlyphRunRetained returns a translation-invariant joined glyph run for retained
+// GPU text layers, quantizing glyph offsets relative to xs[0] while preserving
+// font-smoothing shade and subpixel parity.
+func (s *System) GlyphRunRetained(f *Font, ids []uint32, xs []float32, scale float32, shade Shade, opaque bool) GlyphImage {
+	if f == nil || f.color || len(ids) == 0 || len(ids) != len(xs) || s.closed.Load() {
+		return GlyphImage{}
+	}
+	atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
+	p := s.pool
+	shade = f.shadeFor(shade)
+	subpixel := opaque && p.subpixel.Load()
+	var relBuf [64]float32
+	rel := relBuf[:0]
+	if len(xs) > len(relBuf) {
+		rel = make([]float32, 0, len(xs))
+	}
+	var keyScratch [256]byte
+	keyBuf := keyScratch[:0]
+	keyBuf = append(keyBuf, 'R')
+	keyBuf = strconv.AppendUint(keyBuf, uint64(uint32(scale*256+0.5)), 10)
+	keyBuf = append(keyBuf, byte('0'+shade))
+	if subpixel {
+		keyBuf = append(keyBuf, 's')
+	}
+	x0 := xs[0]
+	for i, x := range xs {
+		r := float32(math.Round(float64(x - x0)))
+		rel = append(rel, r)
+		keyBuf = append(keyBuf, ' ')
+		keyBuf = strconv.AppendUint(keyBuf, uint64(ids[i]), 10)
+		keyBuf = append(keyBuf, '@')
+		keyBuf = strconv.AppendInt(keyBuf, int64(int(r)), 10)
+	}
+	face, fallbackFont := fontCacheKey(f)
+	fk := runFaceKey{face: face, font: fallbackFont}
+
+	p.mu.RLock()
+	if e, ok := p.runs[fk][string(keyBuf)]; ok {
+		touchEntry(p, e, p.frame.Load())
+		g := e.GlyphImage
+		p.mu.RUnlock()
+		return g
+	}
+	if _, out := p.outRuns[fk][string(keyBuf)]; out {
+		p.mu.RUnlock()
+		return GlyphImage{}
+	}
+	p.mu.RUnlock()
+
+	var gsBuf [64]GlyphImage
+	gs := gsBuf[:0]
+	if len(ids) > len(gsBuf) {
+		gs = make([]GlyphImage, 0, len(ids))
+	}
+	for _, id := range ids {
+		gs = append(gs, s.GlyphRetained(f, id, scale, shade, opaque))
+	}
+
+	keyStr := string(keyBuf)
+	s.pool.mu.Lock()
+	g, retryWithSysLock := s.compositeGlyphRunLocked(fk, keyStr, f, ids, gs, rel, 0, scale, shade, opaque, true)
+	s.pool.mu.Unlock()
+	if retryWithSysLock {
+		s.Lock()
+		g, _ = s.compositeGlyphRunLocked(fk, keyStr, f, ids, gs, rel, 0, scale, shade, opaque, true)
+		s.Unlock()
+	}
+	return g
+}
+
+func (s *System) compositeGlyphRunLocked(fk runFaceKey, keyStr string, f *Font, ids []uint32, gs []GlyphImage, xs []float32, origin float64, scale float32, shade Shade, opaque, retained bool) (GlyphImage, bool) {
+	p := s.pool
+	frame := p.frame.Load()
+	if e, ok := p.runs[fk][keyStr]; ok {
+		touchEntry(p, e, frame)
+		return e.GlyphImage, false
+	}
+	if _, out := p.outRuns[fk][keyStr]; out {
+		return GlyphImage{}, false
+	}
+	eng := s.eng
+	for i, g := range gs {
+		if !g.OK {
+			continue
+		}
+		pg := p.atlasForImage(g).Page(atlas.PageID(g.Page))
+		if pg != nil && pg.Active() && pg.Generation() == g.Gen {
+			continue
+		}
+		if retained && !s.concurrentRaster && !s.lockedLayout {
+			return GlyphImage{}, true
+		}
+		if eng == nil {
+			return GlyphImage{}, false
+		}
+		if retained {
+			gs[i] = s.glyphRetainedLocked(eng, f, ids[i], scale, shade, opaque)
+		} else {
+			gs[i] = s.glyphLocked(eng, f, ids[i], scale, xs[i], shade, opaque, 0, 0, nil)
+		}
+	}
+	b := s.addGlyphs(gs, xs, origin)
+	if b.w <= 0 || b.h <= 0 || b.w >= atlas.MaxAtlasSize || b.h > 2048 {
+		return GlyphImage{}, false
+	}
+	kind := scene.AtlasMask
+	if b.subpixel {
+		kind = scene.AtlasColor
+	}
+	slot, ok := s.alloc(kind, b.w, b.h)
+	if !ok {
+		if p.outRuns == nil {
+			p.outRuns = map[runFaceKey]map[string]struct{}{}
+		}
+		if p.outRuns[fk] == nil {
+			p.outRuns[fk] = map[string]struct{}{}
+		}
+		p.outRuns[fk][keyStr] = struct{}{}
+		return GlyphImage{}, false
+	}
+	a := p.atlasFor(kind)
+	if kind == scene.AtlasColor {
+		a.Put(slot, b.pix, 4*b.w)
+	} else {
+		a.Put(slot, b.pix, b.w)
+	}
+	g := GlyphImage{
+		OK: true, Subpixel: b.subpixel, Thin: f != nil && f.thin,
+		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
+		Left: float32(b.left), Top: float32(b.top), Gen: slot.Gen,
+	}
+	if p.runs[fk] == nil {
+		p.runs[fk] = map[string]*atlasEntry{}
+	}
+	p.runs[fk][keyStr] = newAtlasEntry(g, frame)
+	return g, false
+}
+
+// addGlyphs adds the coverage of glyphs placed alone, their pens at xs,
+// clamped, as cairo composites the glyphs of a run, into a bitmap placed
+// from the pixel origin.
+func (s *System) addGlyphs(gs []GlyphImage, xs []float32, origin float64) bitmap {
+	var box image.Rectangle
+	rects := make([]image.Rectangle, len(gs))
+	for i, g := range gs {
+		if !g.OK {
+			continue
+		}
+		x := int(math.Floor(float64(xs[i]))-origin) + int(g.Left)
+		rects[i] = image.Rect(x, int(g.Top), x+int(g.W), int(g.Top)+int(g.H))
+		box = box.Union(rects[i])
+	}
+	if box.Empty() {
+		return bitmap{}
+	}
+	subpixel := false
+	for _, g := range gs {
+		if g.OK {
+			if g.Colored {
+				return bitmap{}
+			}
+			subpixel = g.Subpixel
+			break
+		}
+	}
+	at, bpp := s.pool.Mask, 1
+	if subpixel {
+		at, bpp = s.pool.Color, 4
+	}
+	w, h := box.Dx(), box.Dy()
+	sum := make([]uint16, w*h*bpp)
+	for i, g := range gs {
+		if !g.OK || g.Colored || g.Subpixel != subpixel {
+			continue
+		}
+		page := at.Page(atlas.PageID(g.Page))
+		srcPix := page.Pixels()
+		if srcPix == nil || page.Generation() != g.Gen {
+			continue
+		}
+		r := rects[i]
+		for y := range int(g.H) {
+			src := srcPix[((int(g.Y)+y)*page.W+int(g.X))*bpp:]
+			dst := sum[((r.Min.Y-box.Min.Y+y)*w+r.Min.X-box.Min.X)*bpp:]
+			for k := range int(g.W) * bpp {
+				dst[k] += uint16(src[k])
+			}
+		}
+	}
+	pix := make([]byte, len(sum))
+	for i, v := range sum {
+		pix[i] = uint8(min(v, 255))
+	}
+	return bitmap{left: box.Min.X, top: box.Min.Y, w: w, h: h, pix: pix, subpixel: subpixel}
+}

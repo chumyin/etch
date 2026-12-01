@@ -133,9 +133,9 @@ type surface struct {
 	tracking bool
 	buttons  int
 	// pressure is the last WM_POINTER message's (mouseDevice).
-	pressure float64
-	clicks   platform.ClickCounter
-	cursor   platform.Cursor
+	pressure  float64
+	clicks    platform.ClickCounter
+	cursor    platform.Cursor
 	high      uint16 // a high surrogate of WM_CHAR waiting for its pair
 	ime       bool
 	imePlaced bool
@@ -171,8 +171,8 @@ type surface struct {
 	cachedMods     platform.Modifiers
 	cachedModsInit bool
 
-	reconvert  *[2]int // the runes a reconversion replaces
-	dropTarget uintptr // IDropTarget
+	reconvert       *[2]int // the runes a reconversion replaces
+	dropTarget      uintptr // IDropTarget
 	access          *uiaTree
 	accessOn        bool
 	accessDead      bool
@@ -198,15 +198,15 @@ type surface struct {
 	// cachedRefresh caches the monitor refresh rate in Hz so RefreshRate()
 	// avoids calling EnumDisplaySettingsW on every frame. Invalidated when
 	// the monitor handle, DPI, or display configuration changes.
-	cachedRefresh         float64
-	cachedRefreshMon      uintptr
-	cachedRefreshDPI      int
-	cachedRefreshGen      uint64
-	cachedRefreshValid    bool
-	residency             platform.ResidencyTier
-	wantOpaque            bool
-	opaque, opaqueSet     bool
-	immediateReq          bool
+	cachedRefresh      float64
+	cachedRefreshMon   uintptr
+	cachedRefreshDPI   int
+	cachedRefreshGen   uint64
+	cachedRefreshValid bool
+	residency          platform.ResidencyTier
+	wantOpaque         bool
+	opaque, opaqueSet  bool
+	immediateReq       bool
 	// drawn tells that the content's first frame reached the surface
 	// (FirstFrame), and cloaked that DWM keeps the window out of sight
 	// until a frame shows in it (cloak). hiddenFrame tells that the first

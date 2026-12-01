@@ -5,9 +5,9 @@ package metal
 import (
 	"runtime"
 
-	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/scene"
 )
 
 // applyResidencyTransitions manages 3-tier MTLPurgeableState transitions across

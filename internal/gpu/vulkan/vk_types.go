@@ -17,36 +17,36 @@ type (
 	vkCommandBuffer  = uintptr
 
 	// Non-dispatchable 64-bit Vulkan object handles.
-	vkBuffer                = uint64
-	vkImage                 = uint64
-	vkDeviceMemory          = uint64
-	vkSemaphore             = uint64
-	vkFence                 = uint64
-	vkImageView             = uint64
-	vkSampler               = uint64
-	vkShaderModule          = uint64
-	vkPipelineCache         = uint64
-	vkPipelineLayout        = uint64
-	vkPipeline              = uint64
-	vkDescriptorSetLayout   = uint64
-	vkDescriptorPool        = uint64
-	vkDescriptorSet         = uint64
-	vkCommandPool           = uint64
-	vkSurfaceKHR            = uint64
-	vkSwapchainKHR          = uint64
+	vkBuffer                 = uint64
+	vkImage                  = uint64
+	vkDeviceMemory           = uint64
+	vkSemaphore              = uint64
+	vkFence                  = uint64
+	vkImageView              = uint64
+	vkSampler                = uint64
+	vkShaderModule           = uint64
+	vkPipelineCache          = uint64
+	vkPipelineLayout         = uint64
+	vkPipeline               = uint64
+	vkDescriptorSetLayout    = uint64
+	vkDescriptorPool         = uint64
+	vkDescriptorSet          = uint64
+	vkCommandPool            = uint64
+	vkSurfaceKHR             = uint64
+	vkSwapchainKHR           = uint64
 	vkDebugUtilsMessengerEXT = uint64
 )
 
 const (
-	vkSuccess               vkResult = 0
-	vkNotReady              vkResult = 1
-	vkTimeout               vkResult = 2
-	vkErrorDeviceLost       vkResult = -4
-	vkErrorFragmentedPool   vkResult = -12
-	vkSuboptimalKHR         vkResult = 1000001003
-	vkErrorOutOfDateKHR     vkResult = -1000001004
-	vkErrorSurfaceLostKHR   vkResult = -1000000000
-	vkErrorOutOfPoolMemory  vkResult = -1000069000
+	vkSuccess              vkResult = 0
+	vkNotReady             vkResult = 1
+	vkTimeout              vkResult = 2
+	vkErrorDeviceLost      vkResult = -4
+	vkErrorFragmentedPool  vkResult = -12
+	vkSuboptimalKHR        vkResult = 1000001003
+	vkErrorOutOfDateKHR    vkResult = -1000001004
+	vkErrorSurfaceLostKHR  vkResult = -1000000000
+	vkErrorOutOfPoolMemory vkResult = -1000069000
 
 	vkTrue  vkBool32 = 1
 	vkFalse vkBool32 = 0
@@ -65,50 +65,50 @@ var (
 
 // VkStructureType values verified against vulkan_core.h.
 const (
-	vkStructureTypeApplicationInfo                          = 0
-	vkStructureTypeInstanceCreateInfo                       = 1
-	vkStructureTypeDeviceQueueCreateInfo                    = 2
-	vkStructureTypeDeviceCreateInfo                         = 3
-	vkStructureTypeSubmitInfo                               = 4
-	vkStructureTypeMemoryAllocateInfo                       = 5
-	vkStructureTypeFenceCreateInfo                          = 8
-	vkStructureTypeSemaphoreCreateInfo                      = 9
-	vkStructureTypeBufferCreateInfo                         = 12
-	vkStructureTypeImageCreateInfo                          = 14
-	vkStructureTypeImageViewCreateInfo                      = 15
-	vkStructureTypeShaderModuleCreateInfo                   = 16
-	vkStructureTypePipelineCacheCreateInfo                  = 17
-	vkStructureTypePipelineShaderStageCreateInfo            = 18
-	vkStructureTypePipelineVertexInputStateCreateInfo       = 19
-	vkStructureTypePipelineInputAssemblyStateCreateInfo     = 20
-	vkStructureTypePipelineViewportStateCreateInfo          = 22
-	vkStructureTypePipelineRasterizationStateCreateInfo     = 23
-	vkStructureTypePipelineMultisampleStateCreateInfo       = 24
-	vkStructureTypePipelineDepthStencilStateCreateInfo      = 25
-	vkStructureTypePipelineColorBlendStateCreateInfo        = 26
-	vkStructureTypePipelineDynamicStateCreateInfo           = 27
-	vkStructureTypeGraphicsPipelineCreateInfo               = 28
-	vkStructureTypePipelineLayoutCreateInfo                 = 30
-	vkStructureTypeSamplerCreateInfo                        = 31
-	vkStructureTypeDescriptorSetLayoutCreateInfo            = 32
-	vkStructureTypeDescriptorPoolCreateInfo                 = 33
-	vkStructureTypeDescriptorSetAllocateInfo                = 34
-	vkStructureTypeWriteDescriptorSet                       = 35
-	vkStructureTypeCommandPoolCreateInfo                    = 39
-	vkStructureTypeCommandBufferAllocateInfo                = 40
-	vkStructureTypeCommandBufferBeginInfo                   = 42
-	vkStructureTypeImageMemoryBarrier                       = 45
-	vkStructureTypePhysicalDeviceDynamicRenderingFeatures   = 1000044003
-	vkStructureTypePipelineRenderingCreateInfo              = 1000044002
-	vkStructureTypeRenderingInfo                            = 1000044000
-	vkStructureTypeRenderingAttachmentInfo                  = 1000044001
-	vkStructureTypeSwapchainCreateInfoKHR                   = 1000001000
-	vkStructureTypePresentInfoKHR                           = 1000001001
-	vkStructureTypeXlibSurfaceCreateInfoKHR                 = 1000004000
-	vkStructureTypeWaylandSurfaceCreateInfoKHR              = 1000006000
-	vkStructureTypePresentRegionsKHR                        = 1000084000
-	vkStructureTypeMetalSurfaceCreateInfoEXT                = 1000217000
-	vkStructureTypeDebugUtilsMessengerCreateInfoEXT         = 1000128004
+	vkStructureTypeApplicationInfo                        = 0
+	vkStructureTypeInstanceCreateInfo                     = 1
+	vkStructureTypeDeviceQueueCreateInfo                  = 2
+	vkStructureTypeDeviceCreateInfo                       = 3
+	vkStructureTypeSubmitInfo                             = 4
+	vkStructureTypeMemoryAllocateInfo                     = 5
+	vkStructureTypeFenceCreateInfo                        = 8
+	vkStructureTypeSemaphoreCreateInfo                    = 9
+	vkStructureTypeBufferCreateInfo                       = 12
+	vkStructureTypeImageCreateInfo                        = 14
+	vkStructureTypeImageViewCreateInfo                    = 15
+	vkStructureTypeShaderModuleCreateInfo                 = 16
+	vkStructureTypePipelineCacheCreateInfo                = 17
+	vkStructureTypePipelineShaderStageCreateInfo          = 18
+	vkStructureTypePipelineVertexInputStateCreateInfo     = 19
+	vkStructureTypePipelineInputAssemblyStateCreateInfo   = 20
+	vkStructureTypePipelineViewportStateCreateInfo        = 22
+	vkStructureTypePipelineRasterizationStateCreateInfo   = 23
+	vkStructureTypePipelineMultisampleStateCreateInfo     = 24
+	vkStructureTypePipelineDepthStencilStateCreateInfo    = 25
+	vkStructureTypePipelineColorBlendStateCreateInfo      = 26
+	vkStructureTypePipelineDynamicStateCreateInfo         = 27
+	vkStructureTypeGraphicsPipelineCreateInfo             = 28
+	vkStructureTypePipelineLayoutCreateInfo               = 30
+	vkStructureTypeSamplerCreateInfo                      = 31
+	vkStructureTypeDescriptorSetLayoutCreateInfo          = 32
+	vkStructureTypeDescriptorPoolCreateInfo               = 33
+	vkStructureTypeDescriptorSetAllocateInfo              = 34
+	vkStructureTypeWriteDescriptorSet                     = 35
+	vkStructureTypeCommandPoolCreateInfo                  = 39
+	vkStructureTypeCommandBufferAllocateInfo              = 40
+	vkStructureTypeCommandBufferBeginInfo                 = 42
+	vkStructureTypeImageMemoryBarrier                     = 45
+	vkStructureTypePhysicalDeviceDynamicRenderingFeatures = 1000044003
+	vkStructureTypePipelineRenderingCreateInfo            = 1000044002
+	vkStructureTypeRenderingInfo                          = 1000044000
+	vkStructureTypeRenderingAttachmentInfo                = 1000044001
+	vkStructureTypeSwapchainCreateInfoKHR                 = 1000001000
+	vkStructureTypePresentInfoKHR                         = 1000001001
+	vkStructureTypeXlibSurfaceCreateInfoKHR               = 1000004000
+	vkStructureTypeWaylandSurfaceCreateInfoKHR            = 1000006000
+	vkStructureTypePresentRegionsKHR                      = 1000084000
+	vkStructureTypeMetalSurfaceCreateInfoEXT              = 1000217000
+	vkStructureTypeDebugUtilsMessengerCreateInfoEXT       = 1000128004
 )
 
 // Instance & device flags / enums.
@@ -124,11 +124,11 @@ const (
 	vkQueueGraphicsBit = 0x00000001
 	vkQueueTransferBit = 0x00000004
 
-	vkMemoryPropertyDeviceLocalBit      = 0x00000001
-	vkMemoryPropertyHostVisibleBit      = 0x00000002
-	vkMemoryPropertyHostCoherentBit     = 0x00000004
-	vkMemoryPropertyHostCachedBit       = 0x00000008
-	vkMemoryPropertyLazilyAllocatedBit  = 0x00000010
+	vkMemoryPropertyDeviceLocalBit     = 0x00000001
+	vkMemoryPropertyHostVisibleBit     = 0x00000002
+	vkMemoryPropertyHostCoherentBit    = 0x00000004
+	vkMemoryPropertyHostCachedBit      = 0x00000008
+	vkMemoryPropertyLazilyAllocatedBit = 0x00000010
 
 	vkCommandPoolCreateTransientBit          = 0x00000001
 	vkCommandPoolCreateResetCommandBufferBit = 0x00000002
@@ -137,48 +137,48 @@ const (
 
 	vkFenceCreateSignaledBit = 0x00000001
 
-	vkBufferUsageTransferSrcBit    = 0x00000001
-	vkBufferUsageTransferDstBit    = 0x00000002
-	vkBufferUsageStorageBufferBit  = 0x00000020
+	vkBufferUsageTransferSrcBit   = 0x00000001
+	vkBufferUsageTransferDstBit   = 0x00000002
+	vkBufferUsageStorageBufferBit = 0x00000020
 
 	vkSharingModeExclusive = 0
 
-	vkFormatR8Unorm          = 9
-	vkFormatR8G8B8A8Unorm    = 37
-	vkFormatB8G8R8A8Unorm    = 44
+	vkFormatR8Unorm            = 9
+	vkFormatR8G8B8A8Unorm      = 37
+	vkFormatB8G8R8A8Unorm      = 44
 	vkFormatR16G16B16A16Sfloat = 97
-	vkFormatS8Uint           = 127
-	vkFormatD24UnormS8Uint   = 129
-	vkFormatD32SfloatS8Uint  = 130
+	vkFormatS8Uint             = 127
+	vkFormatD24UnormS8Uint     = 129
+	vkFormatD32SfloatS8Uint    = 130
 
 	vkFormatFeatureDepthStencilAttachmentBit = 0x00000200
 
 	vkColorSpaceSRGBNonlinearKHR = 0
 
-	vkImageType2D          = 1
-	vkImageViewType2D      = 1
-	vkImageTilingOptimal   = 0
-	vkSampleCount1Bit      = 0x00000001
+	vkImageType2D        = 1
+	vkImageViewType2D    = 1
+	vkImageTilingOptimal = 0
+	vkSampleCount1Bit    = 0x00000001
 
-	vkImageUsageTransferSrcBit             = 0x00000001
-	vkImageUsageTransferDstBit             = 0x00000002
-	vkImageUsageSampledBit                 = 0x00000004
-	vkImageUsageColorAttachmentBit         = 0x00000010
-	vkImageUsageDepthStencilAttachmentBit  = 0x00000020
-	vkImageUsageTransientAttachmentBit     = 0x00000040
+	vkImageUsageTransferSrcBit            = 0x00000001
+	vkImageUsageTransferDstBit            = 0x00000002
+	vkImageUsageSampledBit                = 0x00000004
+	vkImageUsageColorAttachmentBit        = 0x00000010
+	vkImageUsageDepthStencilAttachmentBit = 0x00000020
+	vkImageUsageTransientAttachmentBit    = 0x00000040
 
 	vkImageAspectColorBit   = 0x00000001
 	vkImageAspectDepthBit   = 0x00000002
 	vkImageAspectStencilBit = 0x00000004
 
-	vkImageLayoutUndefined                      = 0
-	vkImageLayoutGeneral                        = 1
-	vkImageLayoutColorAttachmentOptimal         = 2
-	vkImageLayoutDepthStencilAttachmentOptimal  = 3
-	vkImageLayoutShaderReadOnlyOptimal          = 5
-	vkImageLayoutTransferSrcOptimal             = 6
-	vkImageLayoutTransferDstOptimal             = 7
-	vkImageLayoutPresentSrcKHR                  = 1000001002
+	vkImageLayoutUndefined                     = 0
+	vkImageLayoutGeneral                       = 1
+	vkImageLayoutColorAttachmentOptimal        = 2
+	vkImageLayoutDepthStencilAttachmentOptimal = 3
+	vkImageLayoutShaderReadOnlyOptimal         = 5
+	vkImageLayoutTransferSrcOptimal            = 6
+	vkImageLayoutTransferDstOptimal            = 7
+	vkImageLayoutPresentSrcKHR                 = 1000001002
 
 	vkAttachmentLoadOpLoad      = 0
 	vkAttachmentLoadOpClear     = 1
@@ -186,23 +186,23 @@ const (
 	vkAttachmentStoreOpStore    = 0
 	vkAttachmentStoreOpDontCare = 1
 
-	vkShaderStageVertexBit      = 0x00000001
-	vkShaderStageFragmentBit    = 0x00000010
-	vkShaderStageAllGraphics    = 0x0000001F
+	vkShaderStageVertexBit   = 0x00000001
+	vkShaderStageFragmentBit = 0x00000010
+	vkShaderStageAllGraphics = 0x0000001F
 
 	vkDescriptorTypeCombinedImageSampler = 1
 	vkDescriptorTypeStorageBuffer        = 7
 
 	vkPrimitiveTopologyTriangleList  = 3
 	vkPrimitiveTopologyTriangleStrip = 4
-	vkPolygonModeFill               = 0
-	vkCullModeNone                  = 0
-	vkFrontFaceCounterClockwise     = 0
-	vkCompareOpEqual                = 2
-	vkCompareOpAlways               = 7
-	vkStencilOpKeep                 = 0
-	vkStencilOpReplace              = 2
-	vkStencilFaceFrontAndBack       = 3
+	vkPolygonModeFill                = 0
+	vkCullModeNone                   = 0
+	vkFrontFaceCounterClockwise      = 0
+	vkCompareOpEqual                 = 2
+	vkCompareOpAlways                = 7
+	vkStencilOpKeep                  = 0
+	vkStencilOpReplace               = 2
+	vkStencilFaceFrontAndBack        = 3
 
 	vkLogicOpCopy = 3
 
@@ -240,23 +240,23 @@ const (
 
 	vkPipelineBindPointGraphics = 0
 
-	vkPipelineStageTopOfPipeBit              = 0x00000001
-	vkPipelineStageFragmentShaderBit         = 0x00000080
-	vkPipelineStageEarlyFragmentTestsBit     = 0x00000100
-	vkPipelineStageLateFragmentTestsBit      = 0x00000200
-	vkPipelineStageColorAttachmentOutputBit  = 0x00000400
-	vkPipelineStageTransferBit               = 0x00001000
-	vkPipelineStageBottomOfPipeBit           = 0x00002000
-	vkPipelineStageAllCommandsBit            = 0x00010000
+	vkPipelineStageTopOfPipeBit             = 0x00000001
+	vkPipelineStageFragmentShaderBit        = 0x00000080
+	vkPipelineStageEarlyFragmentTestsBit    = 0x00000100
+	vkPipelineStageLateFragmentTestsBit     = 0x00000200
+	vkPipelineStageColorAttachmentOutputBit = 0x00000400
+	vkPipelineStageTransferBit              = 0x00001000
+	vkPipelineStageBottomOfPipeBit          = 0x00002000
+	vkPipelineStageAllCommandsBit           = 0x00010000
 
-	vkAccessShaderReadBit                = 0x00000020
-	vkAccessColorAttachmentReadBit       = 0x00000080
-	vkAccessColorAttachmentWriteBit      = 0x00000100
-	vkAccessDepthStencilReadBit          = 0x00000200
-	vkAccessDepthStencilWriteBit         = 0x00000400
-	vkAccessTransferReadBit              = 0x00000800
-	vkAccessTransferWriteBit             = 0x00001000
-	vkAccessHostReadBit                  = 0x00002000
+	vkAccessShaderReadBit           = 0x00000020
+	vkAccessColorAttachmentReadBit  = 0x00000080
+	vkAccessColorAttachmentWriteBit = 0x00000100
+	vkAccessDepthStencilReadBit     = 0x00000200
+	vkAccessDepthStencilWriteBit    = 0x00000400
+	vkAccessTransferReadBit         = 0x00000800
+	vkAccessTransferWriteBit        = 0x00001000
+	vkAccessHostReadBit             = 0x00002000
 
 	vkSubpassContentsInline = 0
 

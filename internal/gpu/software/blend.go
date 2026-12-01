@@ -5,10 +5,10 @@ import (
 	"image"
 	"math"
 
-	"github.com/ekesti/etch/internal/atlas"
-	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/scene"
 )
 
 const inv255 = float32(1.0 / 255.0)

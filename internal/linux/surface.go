@@ -168,11 +168,11 @@ type surface struct {
 	// key opens shows for.
 	lastKey ptr
 	// down are the keys held, which tell a press's auto-repeat.
-	down        keysDown
-	lastPointer ptr
-	curEvent    ptr
-	clicks  platform.ClickCounter
-	buttons uint8
+	down         keysDown
+	lastPointer  ptr
+	curEvent     ptr
+	clicks       platform.ClickCounter
+	buttons      uint8
 	dragContext  ptr
 	dragRequest  *platform.DragRequest
 	dragError    error

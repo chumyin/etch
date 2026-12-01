@@ -12,9 +12,9 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/scene"
 )
 
 type frameUniforms struct {
@@ -59,14 +59,14 @@ type Renderer struct {
 	dev *Device
 	cs  callScratch
 
-	isOffscreen   bool
-	host          platform.RenderHost
-	metalLayer    id // CAMetalLayer when presenting to a host view
-	pixelFmt      uint64
-	wideGamut     bool
-	fbOnly        bool
-	fbOnlyInit    bool
-	fbOnlyHold    int
+	isOffscreen       bool
+	host              platform.RenderHost
+	metalLayer        id // CAMetalLayer when presenting to a host view
+	pixelFmt          uint64
+	wideGamut         bool
+	fbOnly            bool
+	fbOnlyInit        bool
+	fbOnlyHold        int
 	seenDrawables     [maxInFlight]id
 	seenDrawableSeq   [maxInFlight]uint64
 	seenNext          int

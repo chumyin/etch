@@ -61,8 +61,8 @@ type Backend struct {
 	darkValue         bool
 	clipboardWatchGen uint64
 	badge             string
-	hidden      []*window
-	icon        uintptr // default window icon (SetDockIcon)
+	hidden            []*window
+	icon              uintptr // default window icon (SetDockIcon)
 
 	// captions are the windows of the controls of windows with a hidden
 	// title bar (titlebar.go), captionFonts their glyphs by DPI.

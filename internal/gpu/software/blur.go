@@ -4,8 +4,8 @@ import (
 	"image"
 	"math"
 
-	"github.com/ekesti/etch/internal/gpu"
-	"github.com/ekesti/etch/internal/scene"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 func kawaseLevels(radiusPx float32) int {

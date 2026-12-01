@@ -11,9 +11,9 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/scene"
 )
 
 const (
@@ -110,11 +110,11 @@ type Renderer struct {
 	vbOffset       uint32
 	vsCBScratch    uintptr
 	psCBs          [2]uintptr
-	vsSRVs        [2]uintptr
-	psSRVs        [5]uintptr
-	samplers      [2]uintptr
-	mappedScratch D3D11_MAPPED_SUBRESOURCE
-	blurSrcBox    D3D11_BOX
+	vsSRVs         [2]uintptr
+	psSRVs         [5]uintptr
+	samplers       [2]uintptr
+	mappedScratch  D3D11_MAPPED_SUBRESOURCE
+	blurSrcBox     D3D11_BOX
 
 	resizeErr        error
 	minimized        bool

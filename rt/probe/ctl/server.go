@@ -1,0 +1,749 @@
+// Package ctl implements an opt-in, loopback/Unix-only live control plane for
+// querying and toggling internal/probe telemetry while an Etch app runs.
+// When ETCH_PROBE_ADDR is unset, ListenEnv does nothing (0 goroutines, 0 B).
+package ctl
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/ekesti/etch/rt/probe"
+)
+
+const (
+	defaultStreamInterval = 250 * time.Millisecond
+	minStreamInterval     = 50 * time.Millisecond
+	maxStreamInterval     = 5 * time.Second
+)
+
+// RuntimeInfo describes high-level runtime state exposed on `status`.
+type RuntimeInfo struct {
+	Backend  string `json:"backend"`
+	Surfaces int    `json:"surfaces"`
+}
+
+// Hooks connects optional engine/runtime callbacks to the live control server.
+type Hooks struct {
+	Info           func() RuntimeInfo
+	SnapshotMemory func(includeGoMemStats bool) probe.MemSample
+}
+
+// Response is the single-line JSON envelope returned for every control command.
+type Response struct {
+	OK    bool            `json:"ok"`
+	Error string          `json:"error,omitempty"`
+	Data  json.RawMessage `json:"data,omitempty"`
+}
+
+type statusView struct {
+	Mask        uint32       `json:"mask"`
+	MaskNames   string       `json:"mask_names"`
+	Overlay     string       `json:"overlay"`
+	HasStorage  bool         `json:"has_storage"`
+	Epoch       uint64       `json:"epoch"`
+	Frames      uint64       `json:"frames"`
+	Wakeups     uint64       `json:"wakeups"`
+	RootRebuild uint64       `json:"root_rebuilds"`
+	JankCount   uint64       `json:"jank_count"`
+	Trigger     triggerView  `json:"trigger"`
+	Capture     captureView  `json:"capture"`
+	Runtime     *RuntimeInfo `json:"runtime,omitempty"`
+}
+
+type triggerView struct {
+	State       string `json:"state"`
+	Mask        uint8  `json:"mask"`
+	PostFrames  uint16 `json:"post_frames"`
+	BudgetNS    int64  `json:"budget_ns"`
+	OneShot     bool   `json:"one_shot"`
+	HasIncident bool   `json:"has_incident"`
+}
+
+type captureView struct {
+	Active   bool `json:"active"`
+	Count    int  `json:"count"`
+	Capacity int  `json:"capacity"`
+	Wrap     bool `json:"wrap"`
+}
+
+type spanBundle struct {
+	Stats   []probe.SpanTagStats `json:"stats"`
+	Records []probe.SpanRecord   `json:"records"`
+}
+
+type memoryBundle struct {
+	Snapshot probe.MemSample   `json:"snapshot"`
+	Recent   []probe.MemSample `json:"recent"`
+}
+
+type streamTick struct {
+	Epoch   uint64                   `json:"epoch"`
+	LastSeq uint64                   `json:"last_seq"`
+	Summary probe.Summary            `json:"summary"`
+	Frames  []probe.FrameRecord      `json:"frames,omitempty"`
+	Janks   []probe.FrameRecord      `json:"janks,omitempty"`
+	Buckets []probe.SecondBucket     `json:"buckets,omitempty"`
+	Inputs  []probe.InputRecord      `json:"inputs,omitempty"`
+	Scopes  []probe.ScopeAttribution `json:"scopes,omitempty"`
+	Spans   []probe.SpanRecord       `json:"spans,omitempty"`
+	Memory  []probe.MemSample        `json:"memory,omitempty"`
+}
+
+// Server serves local JSON line commands & NDJSON telemetry streams over Unix socket or loopback TCP.
+type Server struct {
+	rec      *probe.Recorder
+	hooks    Hooks
+	network  string
+	addr     string
+	unixPath string
+	ln       net.Listener
+
+	closed atomic.Bool
+	done   chan struct{}
+	wg     sync.WaitGroup
+
+	mu    sync.Mutex
+	conns map[net.Conn]struct{}
+}
+
+// ListenEnv starts a control Server if ETCH_PROBE_ADDR is non-empty; otherwise returns (nil, nil).
+func ListenEnv(rec *probe.Recorder, hooks Hooks) (*Server, error) {
+	addr := strings.TrimSpace(os.Getenv("ETCH_PROBE_ADDR"))
+	if addr == "" {
+		return nil, nil
+	}
+	return Listen(addr, rec, hooks)
+}
+
+// Listen binds a local-only probe control server at addr ("/path/to.sock",
+// "unix:///path/to.sock", "127.0.0.1:PORT", or "localhost:PORT").
+func Listen(addr string, rec *probe.Recorder, hooks Hooks) (*Server, error) {
+	if rec == nil {
+		rec = probe.Default()
+	}
+	network, target, err := parseLocalAddr(addr)
+	if err != nil {
+		return nil, err
+	}
+	if network == "unix" {
+		if fi, lerr := os.Lstat(target); lerr == nil {
+			if fi.Mode()&os.ModeSocket == 0 {
+				return nil, fmt.Errorf("ctl: %q exists and is not a socket", target)
+			}
+			if rerr := os.Remove(target); rerr != nil {
+				return nil, fmt.Errorf("ctl: remove stale socket %q: %w", target, rerr)
+			}
+		}
+	}
+	ln, err := net.Listen(network, target)
+	if err != nil {
+		return nil, err
+	}
+	var unixPath string
+	if network == "unix" {
+		unixPath = target
+		_ = os.Chmod(target, 0o600)
+	}
+	s := &Server{
+		rec:      rec,
+		hooks:    hooks,
+		network:  network,
+		addr:     ln.Addr().String(),
+		unixPath: unixPath,
+		ln:       ln,
+		done:     make(chan struct{}),
+		conns:    make(map[net.Conn]struct{}, 4),
+	}
+	s.wg.Add(1)
+	go s.acceptLoop()
+	return s, nil
+}
+
+// Addr returns the resolved bound listener address (e.g. "127.0.0.1:54321" or socket path).
+func (s *Server) Addr() string {
+	if s == nil {
+		return ""
+	}
+	return s.addr
+}
+
+// Close shuts down the listener and active connections cleanly and removes owned Unix socket files.
+func (s *Server) Close() error {
+	if s == nil || s.closed.Swap(true) {
+		return nil
+	}
+	close(s.done)
+	err := s.ln.Close()
+	s.mu.Lock()
+	for c := range s.conns {
+		_ = c.Close()
+	}
+	s.mu.Unlock()
+	s.wg.Wait()
+	if s.unixPath != "" {
+		_ = os.Remove(s.unixPath)
+	}
+	return err
+}
+
+func parseLocalAddr(raw string) (network, addr string, err error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", "", errors.New("ctl: empty probe address")
+	}
+	switch {
+	case strings.HasPrefix(raw, "unix://"):
+		p := strings.TrimPrefix(raw, "unix://")
+		if p == "" {
+			return "", "", errors.New("ctl: empty unix socket path")
+		}
+		return "unix", p, nil
+	case strings.HasPrefix(raw, "/"), strings.HasPrefix(raw, "."), strings.HasSuffix(raw, ".sock"):
+		return "unix", raw, nil
+	case strings.HasPrefix(raw, "tcp://"):
+		raw = strings.TrimPrefix(raw, "tcp://")
+	}
+
+	host, port, err := net.SplitHostPort(raw)
+	if err != nil {
+		return "", "", fmt.Errorf("ctl: invalid probe address %q: %w", raw, err)
+	}
+	if !isLoopbackHost(host) {
+		return "", "", fmt.Errorf("ctl: non-loopback probe host %q refused for safety", host)
+	}
+	return "tcp", net.JoinHostPort(host, port), nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func (s *Server) acceptLoop() {
+	defer s.wg.Done()
+	for {
+		conn, err := s.ln.Accept()
+		if err != nil {
+			if s.closed.Load() {
+				return
+			}
+			continue
+		}
+		s.mu.Lock()
+		if s.closed.Load() {
+			s.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
+		s.conns[conn] = struct{}{}
+		s.wg.Add(1)
+		s.mu.Unlock()
+		go s.serveConn(conn)
+	}
+}
+
+func (s *Server) serveConn(conn net.Conn) {
+	defer func() {
+		s.mu.Lock()
+		delete(s.conns, conn)
+		s.mu.Unlock()
+		_ = conn.Close()
+		s.wg.Done()
+	}()
+
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 4096), 64*1024)
+	enc := json.NewEncoder(conn)
+	enc.SetEscapeHTML(false)
+
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		cmd := strings.ToLower(fields[0])
+		args := fields[1:]
+
+		if cmd == "quit" || cmd == "exit" {
+			_ = writeOK(enc, map[string]bool{"bye": true})
+			return
+		}
+		if cmd == "stream" {
+			s.handleStream(conn, enc, args)
+			return
+		}
+		if err := s.dispatch(enc, cmd, args); err != nil {
+			_ = writeErr(enc, err.Error())
+		}
+	}
+}
+
+func (s *Server) dispatch(enc *json.Encoder, cmd string, args []string) error {
+	switch cmd {
+	case "status":
+		return writeOK(enc, s.buildStatus())
+
+	case "mask":
+		if len(args) == 0 || strings.EqualFold(args[0], "get") {
+			return writeOK(enc, s.buildStatus())
+		}
+		op := strings.ToLower(args[0])
+		if len(args) < 2 {
+			return fmt.Errorf("usage: mask [get|set <spec>|add <spec>|clear <spec>]")
+		}
+		spec := strings.Join(args[1:], ",")
+		m := probe.ParseMask(spec)
+		switch op {
+		case "set":
+			s.rec.SetMask(m)
+		case "add":
+			s.rec.EnableMask(m)
+		case "clear":
+			s.rec.DisableMask(m)
+		default:
+			return fmt.Errorf("unknown mask op %q", op)
+		}
+		return writeOK(enc, s.buildStatus())
+
+	case "overlay":
+		if len(args) == 0 || strings.EqualFold(args[0], "get") {
+			return writeOK(enc, map[string]string{"overlay": overlayName(s.rec.Overlay())})
+		}
+		val := args[0]
+		if strings.EqualFold(val, "set") {
+			if len(args) < 2 {
+				return errors.New("usage: overlay set <off|damage|clips|rebuilds|all>")
+			}
+			val = args[1]
+		}
+		mode := probe.ParseOverlayMode(val)
+		s.rec.SetOverlay(mode)
+		return writeOK(enc, map[string]string{"overlay": overlayName(mode)})
+
+	case "summary":
+		sum := s.rec.Summary()
+		if len(args) > 0 && strings.EqualFold(args[0], "reset") {
+			s.rec.Reset()
+		}
+		return writeOK(enc, sum)
+
+	case "buckets":
+		since := int64(-1)
+		if len(args) > 0 {
+			v, err := strconv.ParseInt(args[0], 10, 64)
+			if err != nil {
+				return fmt.Errorf("invalid sinceSec %q: %w", args[0], err)
+			}
+			since = v
+		}
+		return writeOK(enc, s.rec.RecentBuckets(nil, since))
+
+	case "frames":
+		since, err := parseSinceSeq(args)
+		if err != nil {
+			return err
+		}
+		return writeOK(enc, s.rec.RecentSince(nil, since))
+
+	case "jank":
+		since, err := parseSinceSeq(args)
+		if err != nil {
+			return err
+		}
+		return writeOK(enc, s.rec.RecentJank(nil, since))
+
+	case "inputs":
+		since, err := parseSinceSeq(args)
+		if err != nil {
+			return err
+		}
+		return writeOK(enc, s.rec.RecentInputs(nil, since))
+
+	case "scopes":
+		since, err := parseSinceSeq(args)
+		if err != nil {
+			return err
+		}
+		return writeOK(enc, s.rec.RecentAttributionsSince(nil, since))
+
+	case "spans":
+		since, err := parseSinceSeq(args)
+		if err != nil {
+			return err
+		}
+		return writeOK(enc, spanBundle{
+			Stats:   s.rec.SpanStats(nil),
+			Records: s.rec.RecentSpans(nil, since),
+		})
+
+	case "memory":
+		gcStats := len(args) > 0 && strings.EqualFold(args[0], "gc")
+		var snap probe.MemSample
+		if s.hooks.SnapshotMemory != nil {
+			snap = s.hooks.SnapshotMemory(gcStats)
+		} else if gcStats {
+			probe.FillGoMemStats(&snap)
+		}
+		return writeOK(enc, memoryBundle{
+			Snapshot: snap,
+			Recent:   s.rec.RecentMemory(nil, 0),
+		})
+
+	case "trigger":
+		return s.handleTrigger(enc, args)
+
+	case "capture":
+		return s.handleCapture(enc, args)
+
+	case "reset":
+		s.rec.Reset()
+		return writeOK(enc, s.buildStatus())
+
+	case "release":
+		s.rec.Release()
+		return writeOK(enc, s.buildStatus())
+
+	default:
+		return fmt.Errorf("unknown command %q", cmd)
+	}
+}
+
+func (s *Server) handleTrigger(enc *json.Encoder, args []string) error {
+	sub := "status"
+	if len(args) > 0 {
+		sub = strings.ToLower(args[0])
+	}
+	switch sub {
+	case "status":
+		return writeOK(enc, s.buildStatus().Trigger)
+	case "arm":
+		spec := probe.DefaultTriggerSpec()
+		if len(args) > 1 {
+			spec.Mask = probe.ParseTriggerMask(args[1])
+		}
+		if len(args) > 2 {
+			pf, err := strconv.ParseUint(args[2], 10, 16)
+			if err != nil {
+				return fmt.Errorf("invalid postFrames %q: %w", args[2], err)
+			}
+			spec.PostFrames = uint16(pf)
+		}
+		if len(args) > 3 {
+			ms, err := strconv.ParseFloat(args[3], 64)
+			if err != nil || ms < 0 {
+				return fmt.Errorf("invalid budgetMs %q", args[3])
+			}
+			spec.Budget = time.Duration(ms * float64(time.Millisecond))
+		}
+		if len(args) > 4 && strings.EqualFold(args[4], "repeat") {
+			spec.OneShot = false
+		}
+		s.rec.ArmTrigger(spec)
+		return writeOK(enc, s.buildStatus().Trigger)
+	case "disarm":
+		s.rec.DisarmTrigger()
+		return writeOK(enc, s.buildStatus().Trigger)
+	case "now":
+		s.rec.TriggerNow()
+		return writeOK(enc, s.buildStatus().Trigger)
+	case "dump":
+		inc, ok := s.rec.Incident()
+		if !ok {
+			return writeOK(enc, nil)
+		}
+		return writeOK(enc, inc)
+	case "clear":
+		s.rec.ClearIncident()
+		return writeOK(enc, s.buildStatus().Trigger)
+	default:
+		return fmt.Errorf("unknown trigger subcommand %q", sub)
+	}
+}
+
+func (s *Server) handleCapture(enc *json.Encoder, args []string) error {
+	sub := "status"
+	if len(args) > 0 {
+		sub = strings.ToLower(args[0])
+	}
+	switch sub {
+	case "status":
+		return writeOK(enc, s.buildStatus().Capture)
+	case "start":
+		maxFrames := 4096
+		wrap := true
+		for _, a := range args[1:] {
+			if strings.EqualFold(a, "nowrap") {
+				wrap = false
+				continue
+			}
+			if strings.EqualFold(a, "wrap") {
+				wrap = true
+				continue
+			}
+			v, err := strconv.Atoi(a)
+			if err != nil {
+				return fmt.Errorf("invalid maxFrames %q: %w", a, err)
+			}
+			maxFrames = v
+		}
+		s.rec.StartCapture(maxFrames, wrap)
+		return writeOK(enc, s.buildStatus().Capture)
+	case "stop":
+		s.rec.StopCapture()
+		return writeOK(enc, s.buildStatus().Capture)
+	case "release":
+		s.rec.ReleaseCapture()
+		return writeOK(enc, s.buildStatus().Capture)
+	case "dump":
+		since, err := parseSinceSeq(args[1:])
+		if err != nil {
+			return err
+		}
+		return writeOK(enc, s.rec.CapturedFrames(nil, since))
+	default:
+		return fmt.Errorf("unknown capture subcommand %q", sub)
+	}
+}
+
+func (s *Server) handleStream(conn net.Conn, enc *json.Encoder, args []string) {
+	interval := defaultStreamInterval
+	if len(args) > 0 {
+		if ms, err := strconv.Atoi(args[0]); err == nil {
+			d := time.Duration(ms) * time.Millisecond
+			if d < minStreamInterval {
+				d = minStreamInterval
+			}
+			if d > maxStreamInterval {
+				d = maxStreamInterval
+			}
+			interval = d
+		}
+	}
+	var sinceSeq uint64
+	if len(args) > 1 {
+		if v, err := strconv.ParseUint(args[1], 10, 64); err == nil {
+			sinceSeq = v
+		}
+	}
+	sinceBucket := int64(-1)
+
+	// Detect client EOF cleanly while streaming.
+	eofCh := make(chan struct{})
+	go func() {
+		defer close(eofCh)
+		var b [64]byte
+		for {
+			if _, err := conn.Read(b[:]); err != nil {
+				return
+			}
+		}
+	}()
+
+	var (
+		framesBuf  []probe.FrameRecord
+		jankBuf    []probe.FrameRecord
+		bucketBuf  []probe.SecondBucket
+		inputBuf   []probe.InputRecord
+		scopeBuf   []probe.ScopeAttribution
+		spanBuf    []probe.SpanRecord
+		memBuf     []probe.MemSample
+		lastMemSeq uint64
+	)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		framesBuf = s.rec.RecentSince(framesBuf[:0], sinceSeq)
+		jankBuf = s.rec.RecentJank(jankBuf[:0], sinceSeq)
+		bucketBuf = s.rec.RecentBuckets(bucketBuf[:0], sinceBucket)
+		inputBuf = s.rec.RecentInputs(inputBuf[:0], sinceSeq)
+		scopeBuf = s.rec.RecentAttributionsSince(scopeBuf[:0], sinceSeq)
+		spanBuf = s.rec.RecentSpans(spanBuf[:0], sinceSeq)
+		memBuf = s.rec.RecentMemory(memBuf[:0], lastMemSeq)
+
+		nextSeq := sinceSeq
+		for i := range framesBuf {
+			nextSeq = max(nextSeq, framesBuf[i].Seq)
+		}
+		for i := range jankBuf {
+			nextSeq = max(nextSeq, jankBuf[i].Seq)
+		}
+		for i := range inputBuf {
+			nextSeq = max(nextSeq, inputBuf[i].Seq)
+		}
+		for i := range scopeBuf {
+			nextSeq = max(nextSeq, scopeBuf[i].Seq)
+		}
+		for i := range spanBuf {
+			nextSeq = max(nextSeq, spanBuf[i].Seq)
+		}
+		for i := range memBuf {
+			lastMemSeq = max(lastMemSeq, memBuf[i].Seq)
+		}
+		if n := len(bucketBuf); n > 1 {
+			// Keep the currently open second bucket re-readable on the next tick.
+			sinceBucket = bucketBuf[n-2].SecIndex
+		}
+
+		tick := streamTick{
+			Epoch:   s.rec.Epoch(),
+			LastSeq: nextSeq,
+			Summary: s.rec.Summary(),
+			Frames:  framesBuf,
+			Janks:   jankBuf,
+			Buckets: bucketBuf,
+			Inputs:  inputBuf,
+			Scopes:  scopeBuf,
+			Spans:   spanBuf,
+			Memory:  memBuf,
+		}
+		sinceSeq = nextSeq
+
+		if err := enc.Encode(Response{OK: true, Data: mustMarshalRaw(tick)}); err != nil {
+			return
+		}
+		select {
+		case <-s.done:
+			return
+		case <-eofCh:
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Server) buildStatus() statusView {
+	m := s.rec.Mask()
+	st, spec, hasInc := s.rec.TriggerStatus()
+	cAct, cCnt, cCap, cWrap := s.rec.CaptureStatus()
+	var rtPtr *RuntimeInfo
+	if s.hooks.Info != nil {
+		ri := s.hooks.Info()
+		rtPtr = &ri
+	}
+	return statusView{
+		Mask:        uint32(m),
+		MaskNames:   formatMask(m),
+		Overlay:     overlayName(s.rec.Overlay()),
+		HasStorage:  s.rec.HasStorage(),
+		Epoch:       s.rec.Epoch(),
+		Frames:      s.rec.Frames(),
+		Wakeups:     s.rec.Wakeups(),
+		RootRebuild: s.rec.RootRebuilds(),
+		JankCount:   s.rec.JankCount(),
+		Trigger: triggerView{
+			State:       st.String(),
+			Mask:        uint8(spec.Mask),
+			PostFrames:  spec.PostFrames,
+			BudgetNS:    spec.Budget.Nanoseconds(),
+			OneShot:     spec.OneShot,
+			HasIncident: hasInc,
+		},
+		Capture: captureView{
+			Active:   cAct,
+			Count:    cCnt,
+			Capacity: cCap,
+			Wrap:     cWrap,
+		},
+		Runtime: rtPtr,
+	}
+}
+
+func parseSinceSeq(args []string) (uint64, error) {
+	if len(args) == 0 {
+		return 0, nil
+	}
+	v, err := strconv.ParseUint(args[0], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid sinceSeq %q: %w", args[0], err)
+	}
+	return v, nil
+}
+
+func formatMask(m probe.Mask) string {
+	if m == probe.MaskOff {
+		return "off"
+	}
+	if m == probe.MaskAll {
+		return "all"
+	}
+	var parts []string
+	if m&probe.MaskFrame != 0 {
+		parts = append(parts, "frame")
+	}
+	if m&probe.MaskPhases != 0 {
+		parts = append(parts, "phases")
+	}
+	if m&probe.MaskJank != 0 {
+		parts = append(parts, "jank")
+	}
+	if m&probe.MaskAttribution != 0 {
+		parts = append(parts, "attribution")
+	}
+	if m&probe.MaskGPU != 0 {
+		parts = append(parts, "gpu")
+	}
+	if m&probe.MaskMemory != 0 {
+		parts = append(parts, "memory")
+	}
+	if m&probe.MaskInput != 0 {
+		parts = append(parts, "input")
+	}
+	if m&probe.MaskSpans != 0 {
+		parts = append(parts, "spans")
+	}
+	return strings.Join(parts, ",")
+}
+
+func overlayName(o probe.OverlayMode) string {
+	switch o {
+	case probe.OverlayDamage:
+		return "damage"
+	case probe.OverlayClipTiers:
+		return "clips"
+	case probe.OverlayRebuildHotspots:
+		return "rebuilds"
+	case probe.OverlayAll:
+		return "all"
+	default:
+		return "off"
+	}
+}
+
+func writeOK(enc *json.Encoder, v any) error {
+	var raw json.RawMessage
+	if v != nil {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return writeErr(enc, err.Error())
+		}
+		raw = b
+	}
+	return enc.Encode(Response{OK: true, Data: raw})
+}
+
+func writeErr(enc *json.Encoder, msg string) error {
+	return enc.Encode(Response{OK: false, Error: msg})
+}
+
+func mustMarshalRaw(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+// Keep io referenced across all builds cleanly if only scanner/conn reads are used.
+var _ = io.EOF

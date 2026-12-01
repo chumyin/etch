@@ -5,9 +5,9 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/scene"
 )
 
 type stubHost struct {
@@ -15,20 +15,20 @@ type stubHost struct {
 	native      platform.SurfaceNative
 }
 
-func (s *stubHost) Caps() platform.HostCaps            { return 0 }
-func (s *stubHost) Native() platform.SurfaceNative     { return s.native }
-func (s *stubHost) Size() (float64, float64, float64)  { return s.w, s.h, s.scale }
-func (s *stubHost) RefreshRate() float64               { return 60 }
-func (s *stubHost) Occluded() bool                     { return false }
-func (s *stubHost) WideGamut() bool                    { return false }
-func (s *stubHost) ShowsMaterial() bool                { return false }
-func (s *stubHost) RequestFrame(platform.FrameUrgency) {}
-func (s *stubHost) FrameNow()                          {}
-func (s *stubHost) SetFrameRate(float64)               {}
+func (s *stubHost) Caps() platform.HostCaps             { return 0 }
+func (s *stubHost) Native() platform.SurfaceNative      { return s.native }
+func (s *stubHost) Size() (float64, float64, float64)   { return s.w, s.h, s.scale }
+func (s *stubHost) RefreshRate() float64                { return 60 }
+func (s *stubHost) Occluded() bool                      { return false }
+func (s *stubHost) WideGamut() bool                     { return false }
+func (s *stubHost) ShowsMaterial() bool                 { return false }
+func (s *stubHost) RequestFrame(platform.FrameUrgency)  {}
+func (s *stubHost) FrameNow()                           {}
+func (s *stubHost) SetFrameRate(float64)                {}
 func (s *stubHost) SetResidency(platform.ResidencyTier) {}
-func (s *stubHost) SetBackground(platform.Color)       {}
-func (s *stubHost) SetOpaque(bool)                     {}
-func (s *stubHost) FirstFrame()                        {}
+func (s *stubHost) SetBackground(platform.Color)        {}
+func (s *stubHost) SetOpaque(bool)                      {}
+func (s *stubHost) FirstFrame()                         {}
 func (s *stubHost) PresentPixels([]byte, int, int, int) {}
 
 func TestOpenSoftwareAndFallback(t *testing.T) {
