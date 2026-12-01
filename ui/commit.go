@@ -1340,11 +1340,17 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32) {
 	if n.coldText == 0 {
 		return
 	}
+	var insets Edge
+	if n.coldLayout != 0 || n.coldPaint != 0 {
+		insets = v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL)
+		ox += insets.Left
+		oy += insets.Top
+	}
 	ct := &v.coldTexts[n.coldText]
 	fgParam, fgLit, _ := v.materializeColorSlot(&ct.colorRes, ct.color, n.dirty&nodeDirtyBuild != 0)
 	maxW := ct.lastMaxW
 	if maxW <= 0 {
-		maxW = n.rect[2]
+		maxW = max(n.rect[2]-insets.Left-insets.Right, 0)
 	}
 	if ct.block == nil {
 		params := v.textParamsFor(id, ct, maxW)

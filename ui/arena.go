@@ -172,6 +172,7 @@ const (
 	memoForceW
 	memoForceH
 	memoHasBaseline
+	memoRTL
 )
 
 type measureCacheSlot struct {
@@ -692,9 +693,17 @@ func (v *View) markNodeDirty(id NodeID, bits uint8) {
 		return
 	}
 	v.nodes[id].dirty |= bits
+	stopLayout := v.nodes[id].isRelayoutBoundary() && bits&nodeDirtyBuild == 0
 	var prop uint8
 	if bits&nodeDirtyLayout != 0 {
-		prop |= nodeDirtySubtreeLayout
+		if stopLayout {
+			if v.nodes[id].dirty&nodeDirtyBoundary == 0 {
+				v.nodes[id].dirty |= nodeDirtyBoundary
+				v.dirtyBoundaries = append(v.dirtyBoundaries, id)
+			}
+		} else {
+			prop |= nodeDirtySubtreeLayout
+		}
 	}
 	if bits&nodeDirtyCommit != 0 {
 		prop |= nodeDirtySubtreeCommit
@@ -708,6 +717,16 @@ func (v *View) markNodeDirty(id NodeID, bits uint8) {
 			break
 		}
 		pn.dirty |= prop
+		if prop&nodeDirtySubtreeLayout != 0 && pn.isRelayoutBoundary() {
+			if pn.dirty&nodeDirtyBoundary == 0 {
+				pn.dirty |= nodeDirtyBoundary
+				v.dirtyBoundaries = append(v.dirtyBoundaries, p)
+			}
+			prop &^= nodeDirtySubtreeLayout
+			if prop == 0 {
+				break
+			}
+		}
 	}
 }
 

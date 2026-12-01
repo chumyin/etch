@@ -210,6 +210,9 @@ func (v *View) onEnvChanged(s *engine.Surface, _ geom.Env, mask geom.EnvMask) {
 	if v.opts.ReducedMotion != nil && s != nil && s.Motion() != nil {
 		s.Motion().SetReducedMotion(*v.opts.ReducedMotion)
 	}
+	if mask&geom.EnvRightToLeft != 0 {
+		v.fullLayoutNeeded = true
+	}
 	if v.builtOnce && mask&(geom.EnvDark|geom.EnvPreferences|geom.EnvUIFont|geom.EnvFontRendering|
 		geom.EnvLocale|geom.EnvRegion|geom.EnvRightToLeft|geom.EnvActive|geom.EnvVibrancy|geom.EnvWideGamut) != 0 {
 		v.surf.MarkScopeDirty(1)
