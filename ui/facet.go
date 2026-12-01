@@ -189,6 +189,46 @@ type ScrollIntoOpts struct {
 	Margin Edge
 }
 
+// TrackKind selects a Grid row or column sizing algorithm.
+type TrackKind uint8
+
+const (
+	TrackKindAuto TrackKind = iota
+	TrackKindFixed
+	TrackKindFr
+	TrackKindMinContent
+	TrackKindMaxContent
+	TrackKindFitContent
+	TrackKindMinMax
+)
+
+// Track describes one Grid column or row track (12 B, 0 GC pointers).
+type Track struct {
+	Kind TrackKind
+	Min  float32
+	Max  float32
+}
+
+func TrackAuto() Track                  { return Track{Kind: TrackKindAuto} }
+func TrackFixed(dp float32) Track       { return Track{Kind: TrackKindFixed, Min: dp, Max: dp} }
+func TrackFr(fr float32) Track          { return Track{Kind: TrackKindFr, Min: fr} }
+func TrackMinContent() Track            { return Track{Kind: TrackKindMinContent} }
+func TrackMaxContent() Track            { return Track{Kind: TrackKindMaxContent} }
+func TrackFitContent(max float32) Track { return Track{Kind: TrackKindFitContent, Max: max} }
+func TrackMinMax(min, max float32) Track {
+	return Track{Kind: TrackKindMinMax, Min: min, Max: max}
+}
+
+// GridAutoFlow selects how auto-placed children fill Grid cells.
+type GridAutoFlow uint8
+
+const (
+	GridFlowRow GridAutoFlow = iota
+	GridFlowColumn
+	GridFlowRowDense
+	GridFlowColumnDense
+)
+
 const (
 	styleW uint32 = 1 << iota
 	styleH

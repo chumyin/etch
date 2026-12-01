@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/scene"
@@ -263,7 +264,13 @@ func (h Handle) RowColGap(rowGap, colGap float32) Handle {
 
 func (h Handle) Align(main, cross Align) Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].setAlign(main, cross)
+		v := h.c.v
+		n := &v.nodes[h.id]
+		n.setAlign(main, cross)
+		if n.kind == nodeGrid {
+			g := v.allocColdGrid(v.allocColdLayout(n))
+			g.flags |= gridFlagAlignMain | gridFlagAlignCross
+		}
 	}
 	return h
 }
@@ -338,8 +345,13 @@ func (h Handle) Shrink(weight float32) Handle {
 
 func (h Handle) Justify(main Align) Handle {
 	if h.id != 0 {
-		n := &h.c.v.nodes[h.id]
+		v := h.c.v
+		n := &v.nodes[h.id]
 		n.setAlign(main, n.crossAlign())
+		if n.kind == nodeGrid {
+			g := v.allocColdGrid(v.allocColdLayout(n))
+			g.flags |= gridFlagAlignMain
+		}
 	}
 	return h
 }
@@ -355,6 +367,117 @@ func (h Handle) AlignContent(a Align) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id])).alignContent = a
+	}
+	return h
+}
+
+func (h Handle) GridCols(tracks ...Track) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		g := v.allocColdGrid(v.allocColdLayout(n))
+		if v.setGridTracks(&g.colOff, &g.colLen, &g.colCap, tracks) {
+			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+		}
+	}
+	return h
+}
+
+func (h Handle) GridRows(tracks ...Track) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		g := v.allocColdGrid(v.allocColdLayout(n))
+		if v.setGridTracks(&g.rowOff, &g.rowLen, &g.rowCap, tracks) {
+			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+		}
+	}
+	return h
+}
+
+func (h Handle) GridAutoRows(t Track) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		g := v.allocColdGrid(v.allocColdLayout(&v.nodes[h.id]))
+		if g.autoRow != t {
+			g.autoRow = t
+			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+		}
+	}
+	return h
+}
+
+func (h Handle) GridAutoCols(t Track) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		g := v.allocColdGrid(v.allocColdLayout(&v.nodes[h.id]))
+		if g.autoCol != t {
+			g.autoCol = t
+			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+		}
+	}
+	return h
+}
+
+func (h Handle) GridAutoFlow(f GridAutoFlow) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		g := v.allocColdGrid(v.allocColdLayout(&v.nodes[h.id]))
+		if g.flow != f {
+			g.flow = f
+			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+		}
+	}
+	return h
+}
+
+// GridPlacement positions a Grid child using 1-based column/row indices (0 = auto)
+// and cell spans (<= 0 defaults to 1).
+func (h Handle) GridPlacement(colStart, rowStart, colSpan, rowSpan int) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		var cs, rs, cw, rh uint16
+		if colStart > 0 {
+			cs = uint16(min(colStart, math.MaxUint16))
+		}
+		if rowStart > 0 {
+			rs = uint16(min(rowStart, math.MaxUint16))
+		}
+		cw = 1
+		if colSpan > 0 {
+			cw = uint16(min(colSpan, math.MaxUint16))
+		}
+		rh = 1
+		if rowSpan > 0 {
+			rh = uint16(min(rowSpan, math.MaxUint16))
+		}
+		if ex.gridColStart != cs || ex.gridRowStart != rs || ex.gridColSpan != cw || ex.gridRowSpan != rh {
+			ex.gridColStart, ex.gridRowStart = cs, rs
+			ex.gridColSpan, ex.gridRowSpan = cw, rh
+			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+		}
+	}
+	return h
+}
+
+// Span sets the Grid child column and row spans while preserving explicit start indices.
+func (h Handle) Span(cols, rows int) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
+		cw := uint16(1)
+		if cols > 0 {
+			cw = uint16(min(cols, math.MaxUint16))
+		}
+		rh := uint16(1)
+		if rows > 0 {
+			rh = uint16(min(rows, math.MaxUint16))
+		}
+		if ex.gridColSpan != cw || ex.gridRowSpan != rh {
+			ex.gridColSpan, ex.gridRowSpan = cw, rh
+			v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+		}
 	}
 	return h
 }

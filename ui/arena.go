@@ -227,9 +227,32 @@ type coldLayoutExtra struct {
 	inset        Edge
 	aspect       float32
 	shrink       float32
+	gridColStart uint16
+	gridRowStart uint16
+	gridColSpan  uint16
+	gridRowSpan  uint16
 	alignContent Align
 	flags        uint8
 	_            [2]byte
+}
+
+const (
+	gridFlagAlignMain uint8 = 1 << iota
+	gridFlagAlignCross
+)
+
+type coldGrid struct {
+	colOff  uint32
+	colLen  uint16
+	colCap  uint16
+	rowOff  uint32
+	rowLen  uint16
+	rowCap  uint16
+	autoRow Track
+	autoCol Track
+	flow    GridAutoFlow
+	flags   uint8
+	_       [2]byte
 }
 
 const (
@@ -991,6 +1014,68 @@ func (v *View) freeColdLayoutExtra(cl *coldLayout) {
 	cl.extraIdx = 0
 }
 
+func (v *View) allocColdGrid(cl *coldLayout) *coldGrid {
+	if cl.gridIdx != 0 {
+		return &v.coldGrids[cl.gridIdx]
+	}
+	var idx uint32
+	if c := len(v.freeGrids); c > 0 {
+		idx = v.freeGrids[c-1]
+		v.freeGrids = v.freeGrids[:c-1]
+	} else {
+		idx = uint32(len(v.coldGrids))
+		v.coldGrids = append(v.coldGrids, coldGrid{})
+	}
+	v.coldGrids[idx] = coldGrid{}
+	v.liveGrids++
+	cl.gridIdx = idx
+	return &v.coldGrids[idx]
+}
+
+func (v *View) setGridTracks(off *uint32, curLen, curCap *uint16, tracks []Track) bool {
+	if len(tracks) == 0 {
+		changed := *curLen != 0
+		*curLen = 0
+		return changed
+	}
+	if len(tracks) <= int(*curCap) {
+		dst := v.gridTracks[*off : *off+uint32(len(tracks))]
+		changed := int(*curLen) != len(tracks)
+		if !changed {
+			for i := range tracks {
+				if dst[i] != tracks[i] {
+					changed = true
+					break
+				}
+			}
+		}
+		copy(dst, tracks)
+		*curLen = uint16(len(tracks))
+		return changed
+	}
+	*off = uint32(len(v.gridTracks))
+	v.gridTracks = append(v.gridTracks, tracks...)
+	*curLen = uint16(len(tracks))
+	*curCap = uint16(len(tracks))
+	return true
+}
+
+func (v *View) freeColdGrid(cl *coldLayout) {
+	if cl.gridIdx == 0 {
+		return
+	}
+	idx := cl.gridIdx
+	v.coldGrids[idx] = coldGrid{}
+	v.freeGrids = append(v.freeGrids, idx)
+	cl.gridIdx = 0
+	if v.liveGrids > 0 {
+		v.liveGrids--
+		if v.liveGrids == 0 {
+			v.gridTracks = v.gridTracks[:0]
+		}
+	}
+}
+
 type buildFrame struct {
 	parent       NodeID
 	oldStart     int
@@ -1189,6 +1274,7 @@ func (v *View) freeSubtree(id NodeID) {
 	if n.coldLayout != 0 {
 		cl := &v.coldLayouts[n.coldLayout]
 		v.freeColdLayoutExtra(cl)
+		v.freeColdGrid(cl)
 		*cl = coldLayout{}
 		v.freeLayouts = append(v.freeLayouts, n.coldLayout)
 		n.coldLayout = 0
@@ -1408,6 +1494,15 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		if cl.extraIdx != 0 {
 			v.coldLayoutExtras[cl.extraIdx] = coldLayoutExtra{}
 		}
+		if cl.gridIdx != 0 {
+			g := &v.coldGrids[cl.gridIdx]
+			g.colLen = 0
+			g.rowLen = 0
+			g.autoRow = Track{}
+			g.autoCol = Track{}
+			g.flow = 0
+			g.flags = 0
+		}
 	}
 	if n.coldText != 0 {
 		ct := &v.coldTexts[n.coldText]
@@ -1424,6 +1519,8 @@ func (v *View) ArenaStats() ArenaStats {
 	hotB := len(v.nodes) * int(unsafe.Sizeof(hotNode{}))
 	coldB := len(v.coldLayouts)*int(unsafe.Sizeof(coldLayout{})) +
 		len(v.coldLayoutExtras)*int(unsafe.Sizeof(coldLayoutExtra{})) +
+		len(v.coldGrids)*int(unsafe.Sizeof(coldGrid{})) +
+		len(v.gridTracks)*int(unsafe.Sizeof(Track{})) +
 		len(v.coldPaints)*int(unsafe.Sizeof(coldPaint{})) +
 		len(v.coldBorders)*int(unsafe.Sizeof(coldBorder{})) +
 		len(v.coldShadows)*int(unsafe.Sizeof(coldShadow{})) +

@@ -423,7 +423,31 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		baseline = childBase
 		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 
-	default: // nodeBox, nodeZStack, nodeGrid, nodeScope, nodeSpacer
+	case nodeGrid:
+		hugW := !wFixed
+		hugH := !hFixed
+		availInnerW := max(min(availW, maxW)-insets.Left-insets.Right, 0)
+		availInnerH := max(min(availH, maxH)-insets.Top-insets.Bottom, 0)
+		innerW := max(w-insets.Left-insets.Right, 0)
+		innerH := max(h-insets.Top-insets.Bottom, 0)
+		if hugW {
+			innerW = availInnerW
+		}
+		if hugH {
+			innerH = availInnerH
+		}
+		usedW, usedH, childBase := v.layoutGrid(id, rtl, insets, innerW, innerH, hugW, hugH)
+		if hugW {
+			w = usedW + insets.Left + insets.Right
+		}
+		if hugH {
+			h = usedH + insets.Top + insets.Bottom
+		}
+		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
+		baseline = childBase
+		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
+
+	default: // nodeBox, nodeZStack, nodeScope, nodeSpacer
 		hugW := !wFixed
 		hugH := !hFixed
 		availInnerW := max(min(availW, maxW)-insets.Left-insets.Right, 0)
@@ -1367,6 +1391,18 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 		}
 		if h < 0 {
 			h = wrapTotH + insets.Top + insets.Bottom
+		}
+
+	case nodeGrid:
+		gw, gh, gb := v.measureGrid(id, rtl, insets, innerAvailW, innerAvailH, w < 0, h < 0)
+		if w < 0 {
+			w = gw + insets.Left + insets.Right
+		}
+		if h < 0 {
+			h = gh + insets.Top + insets.Bottom
+		}
+		if gb > 0 {
+			firstBase = gb
 		}
 
 	default:
