@@ -20,14 +20,61 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 	v.flushTokenAndScalarQueues()
 
 	// If only GPU param/motion/paint updated cleanly without structural/layout changes, skip arena walk.
-	if dirty&(geom.DirtyTree|geom.DirtyLayout) == 0 && v.rootNode != 0 && v.nodes[v.rootNode].dirty&nodeDirtyCommit == 0 {
+	if dirty&(geom.DirtyTree|geom.DirtyLayout) == 0 && v.rootNode != 0 &&
+		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
 		return
 	}
 
-	if v.rootNode == 0 || !v.nodes[v.rootNode].alive {
+	if v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
 		return
 	}
+	if !v.fullLayoutNeeded && v.scopeLocalDirty && len(v.rebuiltScopes) > 0 &&
+		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 {
+		if v.tryScopeLocalCommit() {
+			v.rebuiltScopes = v.rebuiltScopes[:0]
+			v.scopeLocalDirty = false
+			v.fullLayoutNeeded = false
+			return
+		}
+	}
+	v.rebuiltScopes = v.rebuiltScopes[:0]
+	v.scopeLocalDirty = false
+	v.fullLayoutNeeded = false
 	v.commitSubtree(v.rootNode, 0, 0, 0)
+}
+
+func (v *View) tryScopeLocalCommit() bool {
+	for _, scID := range v.rebuiltScopes {
+		if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+			return false
+		}
+		node := v.scopes[scID].node
+		if node == 0 || int(node) >= len(v.nodes) || !v.nodes[node].isAlive() {
+			return false
+		}
+		cn := &v.nodes[node]
+		if v.nodeNeedsLayer(cn) || cn.hasVisualPaint() || cn.firstChild == 0 || cn.chunk != 0 {
+			return false
+		}
+		memo, ok := v.chunkMemos[node]
+		if !ok || memo.count != 0 {
+			return false
+		}
+	}
+	for _, scID := range v.rebuiltScopes {
+		node := v.scopes[scID].node
+		cn := &v.nodes[node]
+		if cn.dirty == 0 {
+			continue
+		}
+		memo := v.chunkMemos[node]
+		v.commitChildList(node, memo.layer, memo.ox+cn.rect[0], memo.oy+cn.rect[1])
+		v.nodes[node].dirty = 0
+		for p := v.nodes[node].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
+			v.nodes[p].dirty &^= nodeDirtySubtreeCommit
+		}
+	}
+	return true
 }
 
 func (v *View) flushTextLeaves() {
@@ -58,7 +105,7 @@ func (v *View) flushTextLeaves() {
 			continue
 		}
 		n := &v.nodes[ct.node]
-		if !n.alive || n.coldText != idx || ct.st == nil || ct.block == nil {
+		if !n.isAlive() || n.coldText != idx || ct.st == nil || ct.block == nil {
 			continue
 		}
 		next := ct.st.Peek()
@@ -73,8 +120,9 @@ func (v *View) flushTextLeaves() {
 		ct.block.SetText(next)
 		ct.block.Sync()
 		if l := ct.block.Layout(); l != nil && (l.Width != oldW || l.Height != oldH) {
-			if n.size[0].Kind == SizeAuto || n.size[0].Kind == SizeHug || n.size[1].Kind == SizeAuto || n.size[1].Kind == SizeHug {
-				n.dirty |= nodeDirtyLayout | nodeDirtyCommit
+			if n.sizeKind(0) == SizeAuto || n.sizeKind(0) == SizeHug || n.sizeKind(1) == SizeAuto || n.sizeKind(1) == SizeHug {
+				v.markNodeDirty(ct.node, nodeDirtyLayout|nodeDirtyCommit)
+				v.fullLayoutNeeded = true
 			}
 		}
 	}
@@ -136,6 +184,20 @@ func (v *View) flushTokenAndScalarQueues() {
 	}
 }
 
+func (v *View) nodeRadii(n *hotNode) [4]float32 {
+	if n.coldPaint != 0 {
+		cp := &v.coldPaints[n.coldPaint]
+		if cp.flags&paintFlagCorners != 0 {
+			return cp.radii
+		}
+	}
+	if n.radius != 0 {
+		r := n.radius
+		return [4]float32{r, r, r, r}
+	}
+	return [4]float32{}
+}
+
 func (v *View) cleanupUnlayered(id NodeID) {
 	n := &v.nodes[id]
 	if n.layer != 0 {
@@ -145,41 +207,44 @@ func (v *View) cleanupUnlayered(id NodeID) {
 	if n.coldLayer != 0 {
 		v.freeColdLayerBindingsOnly(&v.coldLayers[n.coldLayer])
 	}
-	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowChunk != 0 {
-		v.surf.Scene().FreeChunk(v.coldPaints[n.coldPaint].shadowChunk)
-		v.coldPaints[n.coldPaint].shadowChunk = 0
+	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 {
+		cs := &v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx]
+		if cs.shadowChunk != 0 {
+			v.surf.Scene().FreeChunk(cs.shadowChunk)
+			cs.shadowChunk = 0
+		}
 	}
 }
 
 func (v *View) syncExternalClippedShadow(id NodeID, parentLayer scene.LayerID, cx, cy float32, active bool) {
 	n := &v.nodes[id]
-	if n.coldPaint == 0 {
+	if n.coldPaint == 0 || v.coldPaints[n.coldPaint].shadowIdx == 0 {
 		return
 	}
-	cp := &v.coldPaints[n.coldPaint]
+	cs := &v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx]
 	sc := v.surf.Scene()
 	if !active || n.rect[2] <= 0 || n.rect[3] <= 0 {
-		if cp.shadowChunk != 0 {
-			sc.FreeChunk(cp.shadowChunk)
-			cp.shadowChunk = 0
+		if cs.shadowChunk != 0 {
+			sc.FreeChunk(cs.shadowChunk)
+			cs.shadowChunk = 0
 		}
 		return
 	}
 	v.primBuf = v.primBuf[:0]
-	v.appendOuterShadowPrimitive(cp, parentLayer, cx, cy, n.rect[2], n.rect[3], n.dirty&nodeDirtyBuild != 0)
+	v.appendOuterShadowPrimitive(cs, v.nodeRadii(n), parentLayer, cx, cy, n.rect[2], n.rect[3], n.dirty&nodeDirtyBuild != 0)
 	if len(v.primBuf) == 0 {
-		if cp.shadowChunk != 0 {
-			sc.FreeChunk(cp.shadowChunk)
-			cp.shadowChunk = 0
+		if cs.shadowChunk != 0 {
+			sc.FreeChunk(cs.shadowChunk)
+			cs.shadowChunk = 0
 		}
 		return
 	}
-	if cp.shadowChunk == 0 {
-		cp.shadowChunk = sc.AllocChunk(parentLayer, n.zOrder, v.primBuf)
+	if cs.shadowChunk == 0 {
+		cs.shadowChunk = sc.AllocChunk(parentLayer, n.zOrder, v.primBuf)
 		return
 	}
-	sc.SetChunkLayer(cp.shadowChunk, parentLayer, n.zOrder)
-	sc.UpdateChunk(cp.shadowChunk, v.primBuf)
+	sc.SetChunkLayer(cs.shadowChunk, parentLayer, n.zOrder)
+	sc.UpdateChunk(cs.shadowChunk, v.primBuf)
 }
 
 func (v *View) minBgZForContainer(n *hotNode) int32 {
@@ -196,18 +261,25 @@ func (v *View) minBgZForContainer(n *hotNode) int32 {
 // ChunkID packing runs, and TextBlocks with zero allocations on steady updates.
 func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float32) {
 	n := &v.nodes[id]
+	if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
+		if memo, ok := v.chunkMemos[id]; ok && memo.count == 0 && memo.layer == parentLayer && memo.ox == ox && memo.oy == oy {
+			return
+		}
+	}
+
 	cx := ox + n.rect[0]
 	cy := oy + n.rect[1]
 
 	needsLayer := v.nodeNeedsLayer(n)
-	sc := v.surf.Scene()
 	var effLayer scene.LayerID
 	var childOX, childOY float32
 
 	clippedOuterShadow := false
 	if needsLayer {
 		hasClip := n.coldLayer != 0 && v.coldLayers[n.coldLayer].clip != ClipNone
-		hasOuterShadow := n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadow.Blur > 0 && !v.coldPaints[n.coldPaint].shadow.Inset
+		hasOuterShadow := n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 &&
+			v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx].shadow.Blur > 0 &&
+			!v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx].shadow.Inset
 		clippedOuterShadow = hasClip && hasOuterShadow
 		if clippedOuterShadow {
 			// Emit outer shadow into parentLayer BEFORE creating/placing child clip layer so it isn't clipped away.
@@ -233,89 +305,89 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 				z = -1
 			}
 			v.syncSingleChunk(id, effLayer, z)
+		} else if n.chunk != 0 {
+			v.surf.Scene().FreeChunk(n.chunk)
+			n.chunk = 0
 		}
 		if n.kind == nodeText {
 			v.syncTextNode(id, effLayer, childOX, childOY)
 		}
 		n.dirty = 0
+		v.chunkMemos[id] = chunkCommitMemo{layer: parentLayer, ox: ox, oy: oy}
 		return
 	}
 
+	var bgZ int32
 	if needsLayer {
-		v.primBuf = v.primBuf[:0]
-		v.appendNodePrimitives(id, effLayer, 0, 0, clippedOuterShadow)
-		v.syncSingleChunk(id, effLayer, v.minBgZForContainer(n))
+		bgZ = v.minBgZForContainer(n)
+		memo, ok := v.chunkMemos[id]
+		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
+			memo.layer != parentLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != bgZ {
+			v.primBuf = v.primBuf[:0]
+			v.appendNodePrimitives(id, effLayer, 0, 0, clippedOuterShadow)
+			v.syncSingleChunk(id, effLayer, bgZ)
+		}
 	} else if id == v.rootNode && n.hasVisualPaint() {
-		v.primBuf = v.primBuf[:0]
-		v.appendNodePrimitives(id, effLayer, cx, cy, false)
-		v.syncSingleChunk(id, effLayer, v.minBgZForContainer(n))
+		bgZ = v.minBgZForContainer(n)
+		memo, ok := v.chunkMemos[id]
+		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
+			memo.layer != parentLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != bgZ {
+			v.primBuf = v.primBuf[:0]
+			v.appendNodePrimitives(id, effLayer, cx, cy, false)
+			v.syncSingleChunk(id, effLayer, bgZ)
+		}
+	} else if n.chunk != 0 {
+		v.surf.Scene().FreeChunk(n.chunk)
+		n.chunk = 0
 	}
 
-	var runHead NodeID
-	var runScope ScopeID
-	var runZ int32
-	v.primBuf = v.primBuf[:0]
-
-	flushRun := func() {
-		if runHead == 0 {
-			return
-		}
-		if len(v.primBuf) > 0 {
-			v.syncSingleChunk(runHead, effLayer, runZ)
-		} else if v.nodes[runHead].chunk != 0 {
-			sc.FreeChunk(v.nodes[runHead].chunk)
-			v.nodes[runHead].chunk = 0
-		}
-		v.primBuf = v.primBuf[:0]
-		runHead = 0
-	}
-
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		cn := &v.nodes[ch]
-		chNeedsLayer := v.nodeNeedsLayer(cn)
-		isFlattenCandidate := !chNeedsLayer && cn.kind != nodeText && cn.firstChild == 0
-
-		if isFlattenCandidate {
-			v.cleanupUnlayered(ch)
-			if runHead == 0 || cn.scope != runScope || cn.zOrder != runZ {
-				flushRun()
-				runHead = ch
-				runScope = cn.scope
-				runZ = cn.zOrder
-			} else if cn.chunk != 0 {
-				sc.FreeChunk(cn.chunk)
-				cn.chunk = 0
-			}
-			v.appendNodePrimitives(ch, effLayer, childOX+cn.rect[0], childOY+cn.rect[1], false)
-			cn.dirty = 0
-		} else {
-			flushRun()
-			if !chNeedsLayer && cn.kind != nodeText && cn.firstChild != 0 {
-				v.cleanupUnlayered(ch)
-				if cn.hasVisualPaint() {
-					v.primBuf = v.primBuf[:0]
-					v.appendNodePrimitives(ch, effLayer, childOX+cn.rect[0], childOY+cn.rect[1], false)
-					v.syncSingleChunk(ch, effLayer, cn.zOrder)
-				} else if cn.chunk != 0 {
-					sc.FreeChunk(cn.chunk)
-					cn.chunk = 0
-				}
-				v.commitChildrenOnly(ch, effLayer, childOX+cn.rect[0], childOY+cn.rect[1])
-				cn.dirty = 0
-			} else {
-				v.commitSubtree(ch, effLayer, childOX, childOY)
-			}
-		}
-	}
-	flushRun()
-	n.dirty = 0
+	v.commitChildList(id, effLayer, childOX, childOY)
+	v.nodes[id].dirty = 0
+	v.chunkMemos[id] = chunkCommitMemo{layer: parentLayer, zOrder: bgZ, ox: ox, oy: oy}
 }
 
-func (v *View) commitChildrenOnly(parent NodeID, effLayer scene.LayerID, ox, oy float32) {
+func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chunkCommitMemo) (NodeID, bool) {
+	runScope := v.nodes[runHead].scope
+	cur := runHead
+	var last NodeID
+	for i := uint32(0); i < memo.count; i++ {
+		if cur == 0 {
+			return 0, false
+		}
+		cn := &v.nodes[cur]
+		if v.nodeNeedsLayer(cn) || cn.kind == nodeText || cn.firstChild != 0 ||
+			cn.scope != runScope || cn.zOrder != memo.zOrder ||
+			cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 {
+			return 0, false
+		}
+		if i == 0 && cn.chunk == 0 {
+			return 0, false
+		}
+		if i > 0 && cn.chunk != 0 {
+			return 0, false
+		}
+		last = cur
+		cur = cn.nextSibling
+	}
+	if last != memo.last {
+		return 0, false
+	}
+	if cur != 0 {
+		nx := &v.nodes[cur]
+		if !v.nodeNeedsLayer(nx) && nx.kind != nodeText && nx.firstChild == 0 &&
+			nx.scope == runScope && nx.zOrder == memo.zOrder {
+			return 0, false
+		}
+	}
+	return cur, true
+}
+
+func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy float32) {
 	sc := v.surf.Scene()
-	var runHead NodeID
+	var runHead, runLast NodeID
 	var runScope ScopeID
 	var runZ int32
+	var runCount uint32
 	v.primBuf = v.primBuf[:0]
 
 	flushRun := func() {
@@ -324,47 +396,83 @@ func (v *View) commitChildrenOnly(parent NodeID, effLayer scene.LayerID, ox, oy 
 		}
 		if len(v.primBuf) > 0 {
 			v.syncSingleChunk(runHead, effLayer, runZ)
+			v.chunkMemos[runHead] = chunkCommitMemo{
+				layer:  effLayer,
+				zOrder: runZ,
+				ox:     ox,
+				oy:     oy,
+				first:  runHead,
+				last:   runLast,
+				count:  runCount,
+			}
 		} else if v.nodes[runHead].chunk != 0 {
 			sc.FreeChunk(v.nodes[runHead].chunk)
 			v.nodes[runHead].chunk = 0
+			delete(v.chunkMemos, runHead)
 		}
 		v.primBuf = v.primBuf[:0]
-		runHead = 0
+		runHead, runLast, runCount = 0, 0, 0
 	}
 
-	for ch := v.nodes[parent].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+	for ch := v.nodes[parent].firstChild; ch != 0; {
 		cn := &v.nodes[ch]
 		chNeedsLayer := v.nodeNeedsLayer(cn)
 		if !chNeedsLayer && cn.kind != nodeText && cn.firstChild == 0 {
+			if runHead == 0 && cn.chunk != 0 && cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 {
+				if memo, ok := v.chunkMemos[ch]; ok && memo.count > 0 &&
+					memo.layer == effLayer && memo.ox == ox && memo.oy == oy && memo.zOrder == cn.zOrder {
+					if nextCh, skipped := v.trySkipCleanRun(ch, effLayer, memo); skipped {
+						ch = nextCh
+						continue
+					}
+				}
+			}
 			v.cleanupUnlayered(ch)
 			if runHead == 0 || cn.scope != runScope || cn.zOrder != runZ {
 				flushRun()
 				runHead = ch
 				runScope = cn.scope
 				runZ = cn.zOrder
+				runCount = 0
 			} else if cn.chunk != 0 {
 				sc.FreeChunk(cn.chunk)
 				cn.chunk = 0
+				delete(v.chunkMemos, ch)
 			}
 			v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false)
 			cn.dirty = 0
+			runLast = ch
+			runCount++
+			ch = cn.nextSibling
 		} else {
 			flushRun()
 			if !chNeedsLayer && cn.kind != nodeText && cn.firstChild != 0 {
+				if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
+					if memo, ok := v.chunkMemos[ch]; ok && memo.count == 0 && memo.layer == effLayer && memo.ox == ox && memo.oy == oy {
+						ch = cn.nextSibling
+						continue
+					}
+				}
 				v.cleanupUnlayered(ch)
 				if cn.hasVisualPaint() {
-					v.primBuf = v.primBuf[:0]
-					v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false)
-					v.syncSingleChunk(ch, effLayer, cn.zOrder)
+					memo, ok := v.chunkMemos[ch]
+					if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
+						memo.layer != effLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != cn.zOrder {
+						v.primBuf = v.primBuf[:0]
+						v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false)
+						v.syncSingleChunk(ch, effLayer, cn.zOrder)
+					}
 				} else if cn.chunk != 0 {
 					sc.FreeChunk(cn.chunk)
 					cn.chunk = 0
 				}
-				v.commitChildrenOnly(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1])
+				v.commitChildList(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1])
 				cn.dirty = 0
+				v.chunkMemos[ch] = chunkCommitMemo{layer: effLayer, zOrder: cn.zOrder, ox: ox, oy: oy}
 			} else {
 				v.commitSubtree(ch, effLayer, ox, oy)
 			}
+			ch = v.nodes[ch].nextSibling
 		}
 	}
 	flushRun()
@@ -375,12 +483,9 @@ func (n *hotNode) hasVisualPaint() bool {
 }
 
 func (v *View) nodeNeedsLayer(n *hotNode) bool {
-	if n.opacity < 1 {
-		return true
-	}
 	if n.coldLayer != 0 {
 		cl := &v.coldLayers[n.coldLayer]
-		if cl.clip != ClipNone || cl.isolate || cl.has3D ||
+		if cl.opacity < 1 || cl.clip != ClipNone || cl.isolate || cl.has3D ||
 			cl.tx.handle != 0 || cl.tx.val != 0 ||
 			cl.ty.handle != 0 || cl.ty.val != 0 ||
 			cl.sx.handle != 0 || !almostEqual32(cl.sx.val, 1) ||
@@ -390,8 +495,11 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 			return true
 		}
 	}
-	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].blur.Radius > 0 && !v.coldPaints[n.coldPaint].blur.Backdrop {
-		return true
+	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].blurIdx != 0 {
+		bl := v.coldBlurs[v.coldPaints[n.coldPaint].blurIdx].blur
+		if bl.Radius > 0 && !bl.Backdrop {
+			return true
+		}
 	}
 	return false
 }
@@ -416,8 +524,22 @@ func (v *View) syncSingleChunk(owner NodeID, layer scene.LayerID, zOrder int32) 
 
 func colorResActive(res *colorBindingRes) bool {
 	return res.param != 0 || res.bind != 0 || res.link != 0 || res.ownTok != 0 ||
-		res.mixTok != 0 || res.baseSt != nil || res.mixSt != nil ||
-		res.scSt != nil || res.opSt != nil || res.scalar != 0 || res.opSc != 0
+		res.mixTok != 0 || res.baseTokSlot != 0 || res.mixTokSlot != 0 ||
+		res.scSlot != 0 || res.opSlot != 0 || res.scalar != 0 || res.opSc != 0
+}
+
+func (v *View) slotStateColor(slot uint32) *State[Color] {
+	if slot == 0 || int(slot) >= len(v.sharedTokens) || !v.sharedTokens[slot].alive {
+		return nil
+	}
+	return v.sharedTokens[slot].state
+}
+
+func (v *View) slotStateScalar(slot uint32) *State[float32] {
+	if slot == 0 || int(slot) >= len(v.sharedScalars) || !v.sharedScalars[slot].alive {
+		return nil
+	}
+	return v.sharedScalars[slot].state
 }
 
 func (v *View) materializeColorSlot(slot *uint32, col Color, allowBuild bool) (param scene.ParamID, literalRGBA uint32, isLiteral bool) {
@@ -447,13 +569,13 @@ func (v *View) materializeColorSlot(slot *uint32, col Color, allowBuild bool) (p
 	return p, lit, isLit
 }
 
-func (v *View) appendOuterShadowPrimitive(cp *coldPaint, layer scene.LayerID, x, y, w, h float32, wasBuilt bool) {
-	if cp == nil || !(cp.shadow.Blur > 0) || cp.shadow.Inset {
+func (v *View) appendOuterShadowPrimitive(cs *coldShadow, radii [4]float32, layer scene.LayerID, x, y, w, h float32, wasBuilt bool) {
+	if cs == nil || !(cs.shadow.Blur > 0) || cs.shadow.Inset {
 		return
 	}
-	sp, spRGBA, isLit := v.materializeColorSlot(&cp.shadowRes, cp.shadow.Color, wasBuilt)
+	sp, spRGBA, isLit := v.materializeColorSlot(&cs.colorRes, cs.shadow.Color, wasBuilt)
 	if !isLit && sp == 0 {
-		spRGBA = cp.shadow.Color.PackRGBA8()
+		spRGBA = cs.shadow.Color.PackRGBA8()
 		isLit = true
 	}
 	if sp == 0 && spRGBA == 0 {
@@ -461,8 +583,8 @@ func (v *View) appendOuterShadowPrimitive(cp *coldPaint, layer scene.LayerID, x,
 	}
 	pr := scene.ShadowPrimitive(
 		layer,
-		x+cp.shadow.OffsetX, y+cp.shadow.OffsetY, w, h,
-		cp.radii, cp.shadow.Blur, cp.shadow.Spread, sp,
+		x+cs.shadow.OffsetX, y+cs.shadow.OffsetY, w, h,
+		radii, cs.shadow.Blur, cs.shadow.Spread, sp,
 	)
 	if sp == 0 {
 		pr = pr.WithInlineColor(spRGBA)
@@ -480,46 +602,62 @@ func (v *View) appendNodePrimitives(id NodeID, layer scene.LayerID, x, y float32
 		return
 	}
 	var cp *coldPaint
+	var cs *coldShadow
+	var cb *coldBorder
+	var bl *Blur
 	if n.coldPaint != 0 {
 		cp = &v.coldPaints[n.coldPaint]
+		if cp.shadowIdx != 0 {
+			cs = &v.coldShadows[cp.shadowIdx]
+		}
+		if cp.borderIdx != 0 {
+			cb = &v.coldBorders[cp.borderIdx]
+		}
+		if cp.blurIdx != 0 {
+			bl = &v.coldBlurs[cp.blurIdx].blur
+		}
 	}
 
 	wasBuilt := n.dirty&nodeDirtyBuild != 0
+	radii := v.nodeRadii(n)
+	squircle := cp != nil && cp.flags&paintFlagSquircle != 0
 
 	// Clean up shadow resources only when shadow is genuinely absent (NOT when shadow is Inset).
-	if cp != nil && !(cp.shadow.Blur > 0) && cp.shadowRes != 0 {
-		v.freeColorBind(&cp.shadowRes)
+	if cs != nil && !(cs.shadow.Blur > 0) && cs.colorRes != 0 {
+		v.freeColorBind(&cs.colorRes)
 	}
 
 	// 1. Outer shadow (drawn before fill, unless already placed outside clip layer).
-	if !skipOuterShadow && cp != nil && cp.shadow.Blur > 0 && !cp.shadow.Inset {
-		v.appendOuterShadowPrimitive(cp, layer, x, y, w, h, wasBuilt)
+	if !skipOuterShadow && cs != nil && cs.shadow.Blur > 0 && !cs.shadow.Inset {
+		v.appendOuterShadowPrimitive(cs, radii, layer, x, y, w, h, wasBuilt)
 	}
 
 	// 2. Background + Border.
-	hasBg := n.flags&nodeFlagHasBg != 0 && (n.bgRGBA != 0 || (cp != nil && cp.bg.handle != 0))
-	hasBorder := cp != nil && cp.border.active()
+	hasBg := n.flags&nodeFlagHasBg != 0 && (n.bgRGBA != 0 || (cp != nil && cp.bgHandle != 0))
+	hasBorder := cb != nil && cb.border.active()
 
 	if !hasBg && cp != nil && cp.bgRes != 0 {
 		v.freeColorBind(&cp.bgRes)
 	}
-	if !hasBorder && cp != nil && cp.borderRes != 0 {
-		v.freeColorBind(&cp.borderRes)
+	if !hasBorder && cb != nil {
+		if cb.colorRes != 0 {
+			v.freeColorBind(&cb.colorRes)
+		}
+		if cb.internedParam != 0 {
+			v.surf.Scene().Params().ReleaseColor(cb.internedParam)
+			cb.internedParam = 0
+		}
 	}
 
 	if hasBg || hasBorder {
-		var radii [4]float32
-		squircle := false
-		if cp != nil {
-			radii = cp.radii
-			squircle = cp.squircle
-		}
-
 		var fillParam scene.ParamID
 		var fillLitRGBA uint32
 		if hasBg {
-			if cp != nil && cp.bg.handle != 0 {
-				fillParam, fillLitRGBA, _ = v.materializeColorSlot(&cp.bgRes, cp.bg, wasBuilt)
+			if cp != nil && cp.bgHandle != 0 {
+				fillParam, fillLitRGBA, _ = v.materializeColorSlot(&cp.bgRes, Color{handle: cp.bgHandle}, wasBuilt)
+				if fillParam == 0 && fillLitRGBA == 0 {
+					fillLitRGBA = n.bgRGBA
+				}
 			} else {
 				fillLitRGBA = n.bgRGBA
 				if cp != nil && cp.bgRes != 0 {
@@ -534,38 +672,56 @@ func (v *View) appendNodePrimitives(id NodeID, layer scene.LayerID, x, y float32
 
 		var borderParam scene.ParamID
 		if hasBorder {
-			bp, _, okLit := v.materializeColorSlot(&cp.borderRes, cp.border.Color, wasBuilt)
-			if bp == 0 && okLit {
-				bp, _ = v.surf.Scene().Params().InternColor(cp.border.Color.Premul())
-				if bp != 0 {
-					res := v.allocColorBind(&cp.borderRes)
-					res.param = bp
-					res.isInterned = true
+			if cb.border.Color.handle == 0 {
+				if wasBuilt && cb.colorRes != 0 {
+					v.freeColorBind(&cb.colorRes)
 				}
+				if wasBuilt || cb.internedParam == 0 {
+					nextP, _ := v.surf.Scene().Params().InternColor(cb.border.Color.Premul())
+					if prevP := cb.internedParam; prevP != 0 {
+						v.surf.Scene().Params().ReleaseColor(prevP)
+					}
+					cb.internedParam = nextP
+				}
+				borderParam = cb.internedParam
+			} else {
+				if cb.internedParam != 0 {
+					v.surf.Scene().Params().ReleaseColor(cb.internedParam)
+					cb.internedParam = 0
+				}
+				bp, _, okLit := v.materializeColorSlot(&cb.colorRes, cb.border.Color, wasBuilt)
+				if bp == 0 && okLit {
+					bp, _ = v.surf.Scene().Params().InternColor(cb.border.Color.Premul())
+					if bp != 0 {
+						res := v.allocColorBind(&cb.colorRes)
+						res.param = bp
+						res.isInterned = true
+					}
+				}
+				borderParam = bp
 			}
-			borderParam = bp
 		}
 
-		if hasBorder && cp.border.Sides != [4]float32{} {
+		if hasBorder && cb.border.Sides != [4]float32{} {
 			var flags scene.PrimitiveFlags
 			if squircle {
 				flags |= scene.PrimFlagSquircle
 			}
 			pr := scene.PerSideBorderRectPrimitive(
-				layer, x, y, w, h, radii, cp.border.Sides, fillParam, borderParam, flags,
+				layer, x, y, w, h, radii, cb.border.Sides, fillParam, borderParam, flags,
 			)
 			if fillParam == 0 {
 				pr = pr.WithInlineColor(fillLitRGBA)
 			}
 			v.primBuf = append(v.primBuf, pr)
-		} else if hasBorder && cp.border.Style != 0 {
+		} else if hasBorder && cb.border.Style != 0 {
 			var flags scene.PrimitiveFlags
 			if squircle {
 				flags |= scene.PrimFlagSquircle
 			}
 			pr := scene.StyledBorderRectPrimitive(
-				layer, x, y, w, h, radii, cp.border.Style,
-				cp.border.Width, cp.border.DashPeriod, cp.border.DashLen, cp.border.DashPhase,
+				layer, x, y, w, h, radii, cb.border.Style,
+				cb.border.Width, cb.border.DashPeriod, cb.border.DashLen, cb.border.DashPhase,
 				fillParam, borderParam, flags,
 			)
 			if fillParam == 0 {
@@ -575,7 +731,7 @@ func (v *View) appendNodePrimitives(id NodeID, layer scene.LayerID, x, y float32
 		} else if squircle {
 			var bw float32
 			if hasBorder {
-				bw = cp.border.Width
+				bw = cb.border.Width
 			}
 			if fillParam != 0 || borderParam != 0 || fillLitRGBA != 0 {
 				pr := scene.SquircleRectPrimitive(
@@ -589,7 +745,7 @@ func (v *View) appendNodePrimitives(id NodeID, layer scene.LayerID, x, y float32
 		} else if fillParam != 0 || borderParam != 0 {
 			var bw float32
 			if hasBorder {
-				bw = cp.border.Width
+				bw = cb.border.Width
 			}
 			if fillParam == 0 && fillLitRGBA != 0 {
 				v.primBuf = append(v.primBuf, scene.InlineRectPrimitiveBorder(
@@ -608,16 +764,16 @@ func (v *View) appendNodePrimitives(id NodeID, layer scene.LayerID, x, y float32
 	}
 
 	// 3. Inset shadow (drawn after fill).
-	if cp != nil && cp.shadow.Blur > 0 && cp.shadow.Inset {
-		sp, spRGBA, isLit := v.materializeColorSlot(&cp.shadowRes, cp.shadow.Color, wasBuilt)
+	if cs != nil && cs.shadow.Blur > 0 && cs.shadow.Inset {
+		sp, spRGBA, isLit := v.materializeColorSlot(&cs.colorRes, cs.shadow.Color, wasBuilt)
 		if !isLit && sp == 0 {
-			spRGBA = cp.shadow.Color.PackRGBA8()
+			spRGBA = cs.shadow.Color.PackRGBA8()
 			isLit = true
 		}
 		if sp != 0 || spRGBA != 0 {
 			pr := scene.InsetShadowPrimitive(
-				layer, x, y, w, h, cp.radii,
-				cp.shadow.Blur, cp.shadow.Spread, cp.shadow.OffsetX, cp.shadow.OffsetY,
+				layer, x, y, w, h, radii,
+				cs.shadow.Blur, cs.shadow.Spread, cs.shadow.OffsetX, cs.shadow.OffsetY,
 				sp, 0,
 			)
 			if sp == 0 {
@@ -628,14 +784,14 @@ func (v *View) appendNodePrimitives(id NodeID, layer scene.LayerID, x, y float32
 	}
 
 	// 4. Backdrop blur primitive.
-	if cp != nil && cp.blur.Radius > 0 && cp.blur.Backdrop {
-		if cp.blur.Progressive {
+	if bl != nil && bl.Radius > 0 && bl.Backdrop {
+		if bl.Progressive {
 			v.primBuf = append(v.primBuf, scene.ProgressiveBackdropBlurPrimitive(
-				layer, x, y, w, h, cp.radii, cp.blur.Radius, cp.blur.DirX, cp.blur.DirY, cp.blur.StartFrac, 0,
+				layer, x, y, w, h, radii, bl.Radius, bl.DirX, bl.DirY, bl.StartFrac, 0,
 			))
 		} else {
 			v.primBuf = append(v.primBuf, scene.BackdropBlurPrimitive(
-				layer, x, y, w, h, cp.radii, cp.blur.Radius,
+				layer, x, y, w, h, radii, bl.Radius,
 			))
 		}
 	}
@@ -689,17 +845,18 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 		if expr.baseState == nil {
 			return 0, col.PackRGBA8(), true
 		}
-		if res.param != 0 && res.isSharedParam && res.baseSt == expr.baseState && res.sig.kind == colorExprState {
+		if res.param != 0 && res.isSharedParam && v.slotStateColor(res.baseTokSlot) == expr.baseState && res.sig.kind == colorExprState {
 			return res.param, 0, false
 		}
 		v.freeColorRes(res)
-		_, p := v.acquireStateColorSlot(expr.baseState)
+		tokSlot, _, p := v.acquireStateColorSlot(expr.baseState)
 		if p == 0 {
+			v.releaseStateColorSlot(tokSlot)
 			return 0, col.PackRGBA8(), true
 		}
 		*res = colorBindingRes{
 			param:         p,
-			baseSt:        expr.baseState,
+			baseTokSlot:   tokSlot,
 			isSharedParam: true,
 			sig:           colorSig{kind: colorExprState},
 		}
@@ -719,10 +876,10 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 	// Reuse existing ColorBindingID in place when expression shape matches!
 	canReuseInPlace := res.param != 0 && !res.isSharedParam && !res.isInterned && res.bind != 0 &&
 		res.sig.kind == expr.kind &&
-		res.baseSt == expr.baseState &&
-		res.mixSt == expr.mixState &&
-		res.scSt == mixSt &&
-		res.opSt == opSt &&
+		v.slotStateColor(res.baseTokSlot) == expr.baseState &&
+		v.slotStateColor(res.mixTokSlot) == expr.mixState &&
+		v.slotStateScalar(res.scSlot) == mixSt &&
+		v.slotStateScalar(res.opSlot) == opSt &&
 		res.sig.space == expr.space &&
 		res.sig.hasMix == hasMix &&
 		res.sig.mixMot == mixMot &&
@@ -745,44 +902,40 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 
 	v.freeColorRes(res)
 
-	var baseTok binding.TokenID
+	var baseTokSlot, mixTokSlot uint32
+	var baseTok, mixTok binding.TokenID
 	if expr.baseState != nil {
-		baseTok = v.acquireStateColorToken(expr.baseState)
+		baseTokSlot, baseTok, _ = v.acquireStateColorSlot(expr.baseState)
 	}
-	var mixTok binding.TokenID
 	if hasMix && expr.mixState != nil {
-		mixTok = v.acquireStateColorToken(expr.mixState)
+		mixTokSlot, mixTok, _ = v.acquireStateColorSlot(expr.mixState)
 	}
+	var scSlot, opSlot uint32
 	var mixScID, opScID binding.ScalarID
-	var linkScSt *State[float32]
 	if hasMix {
 		if mixSt != nil {
-			mixScID = v.acquireStateScalar(mixSt)
+			scSlot, mixScID = v.acquireStateScalarSlot(mixSt)
 		} else if !mixMot.IsValid() {
 			mixScID = tbl.AddScalar(mixVal)
 		}
 	}
 	if opSt != nil && !hasOpLink {
-		opScID = v.acquireStateScalar(opSt)
+		opSlot, opScID = v.acquireStateScalarSlot(opSt)
 	} else if wantAlphaScalar {
 		opScID = tbl.AddScalar(alphaVal)
 	}
 
 	p, okAlloc := sc.Params().Alloc(scene.ParamEntry{Color: col.Premul()})
 	if !okAlloc {
-		if expr.baseState != nil {
-			v.releaseStateColorToken(expr.baseState)
-		}
-		if expr.mixState != nil {
-			v.releaseStateColorToken(expr.mixState)
-		}
-		if mixSt != nil {
-			v.releaseStateScalar(mixSt)
+		v.releaseStateColorSlot(baseTokSlot)
+		v.releaseStateColorSlot(mixTokSlot)
+		if scSlot != 0 {
+			v.releaseStateScalarSlot(scSlot)
 		} else if mixScID != 0 {
 			tbl.FreeScalar(nil, mixScID)
 		}
-		if opSt != nil {
-			v.releaseStateScalar(opSt)
+		if opSlot != 0 {
+			v.releaseStateScalarSlot(opSlot)
 		} else if opScID != 0 {
 			tbl.FreeScalar(nil, opScID)
 		}
@@ -816,8 +969,7 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 			Clamp:      true,
 		}
 		if opLinkKind == floatExprState && opSt != nil {
-			ls.Scalar = v.acquireStateScalar(opSt)
-			linkScSt = opSt
+			opSlot, ls.Scalar = v.acquireStateScalarSlot(opSt)
 		} else if opLinkKind == floatExprTrack && opMot.IsValid() {
 			ls.Motion = opMot
 		}
@@ -827,15 +979,15 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 	}
 
 	*res = colorBindingRes{
-		param:  p,
-		bind:   bind,
-		link:   lk,
-		baseSt: expr.baseState,
-		mixSt:  expr.mixState,
-		scalar: mixScID,
-		scSt:   mixSt,
-		opSc:   opScID,
-		opSt:   linkScSt,
+		param:       p,
+		bind:        bind,
+		link:        lk,
+		baseTokSlot: baseTokSlot,
+		mixTokSlot:  mixTokSlot,
+		scalar:      mixScID,
+		scSlot:      scSlot,
+		opSc:        opScID,
+		opSlot:      opSlot,
 		sig: colorSig{
 			kind:     expr.kind,
 			baseTok:  baseTok,
@@ -852,9 +1004,6 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 			linkB:    opLinkB,
 		},
 	}
-	if !hasOpLink && opSt != nil {
-		res.opSt = opSt
-	}
 	return p, 0, false
 }
 
@@ -864,13 +1013,9 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 	n := &v.nodes[id]
 
 	flags := scene.LayerVisible | scene.LayerSnapOnSettle
-	var radii [4]float32
-	if n.coldPaint != 0 {
-		cp := &v.coldPaints[n.coldPaint]
-		radii = cp.radii
-		if cp.squircle {
-			flags |= scene.LayerClipSquircle
-		}
+	radii := v.nodeRadii(n)
+	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].flags&paintFlagSquircle != 0 {
+		flags |= scene.LayerClipSquircle
 	}
 	var cl *coldLayer
 	if n.coldLayer != 0 {
@@ -891,6 +1036,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 	txVal, tyVal := float32(0), float32(0)
 	sxVal, syVal := float32(1), float32(1)
 	rotVal := float32(0)
+	baseOp := float32(1)
 	if cl != nil {
 		if cl.tx.handle == 0 {
 			txVal = cl.tx.val
@@ -907,14 +1053,13 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 		if cl.rot.handle == 0 {
 			rotVal = cl.rot.val
 		}
+		if cl.op.handle == 0 {
+			baseOp = cl.opacity
+		}
 	}
 
 	baseX := x + txVal
 	baseY := y + tyVal
-	baseOp := n.opacity
-	if cl != nil && cl.op.handle != 0 {
-		baseOp = 1
-	}
 
 	var tr scene.Transform2D
 	if rotVal == 0 {
@@ -941,8 +1086,11 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 	if cl != nil {
 		desc.Blend = cl.blend
 	}
-	if n.coldPaint != 0 && !v.coldPaints[n.coldPaint].blur.Backdrop {
-		desc.BlurRadius = v.coldPaints[n.coldPaint].blur.Radius
+	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].blurIdx != 0 {
+		bl := v.coldBlurs[v.coldPaints[n.coldPaint].blurIdx].blur
+		if !bl.Backdrop {
+			desc.BlurRadius = bl.Radius
+		}
 	}
 
 	hasBindings := tbl != nil && cl != nil && v.coldLayerHasBindings(cl)
@@ -967,8 +1115,8 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 		sc.Layers().Set(n.layer, desc)
 	}
 
-	if cl != nil && cl.has3D {
-		sc.Layers().SetTransform3D(n.layer, cl.m3d)
+	if cl != nil && cl.has3D && cl.tr3dIdx != 0 {
+		sc.Layers().SetTransform3D(n.layer, v.coldTransforms3D[cl.tr3dIdx].m3d)
 	} else if n.layer != 0 {
 		sc.Layers().ClearTransform3D(n.layer)
 	}
@@ -1066,8 +1214,12 @@ func (v *View) attachFloatLink(cl *coldLayer, lb binding.LayerBindingID, kind bi
 		if fe.state == nil {
 			return
 		}
-		scID := v.acquireStateScalar(fe.state)
-		cl.scalars = append(cl.scalars, scalarRefKey{state: fe.state})
+		scSlot, scID := v.acquireStateScalarSlot(fe.state)
+		ll := v.allocColdLayerLinks(cl)
+		if int(ll.scalarCount) < len(ll.scalarSlots) {
+			ll.scalarSlots[ll.scalarCount] = scSlot
+			ll.scalarCount++
+		}
 		lk := tbl.AddLink(binding.LinkSpec{
 			Scalar:     scID,
 			TargetKind: kind,
@@ -1077,7 +1229,10 @@ func (v *View) attachFloatLink(cl *coldLayer, lb binding.LayerBindingID, kind bi
 			OutMin:     0,
 			OutMax:     1,
 		})
-		cl.links = append(cl.links, lk)
+		if int(ll.linkCount) < len(ll.links) {
+			ll.links[ll.linkCount] = lk
+			ll.linkCount++
+		}
 	case floatExprLerp:
 		ls := binding.LinkSpec{
 			TargetKind: kind,
@@ -1087,15 +1242,24 @@ func (v *View) attachFloatLink(cl *coldLayer, lb binding.LayerBindingID, kind bi
 			OutMin:     fe.a,
 			OutMax:     fe.b,
 		}
+		var scSlot uint32
 		if fe.tKind == floatExprState && fe.tSt != nil {
-			ls.Scalar = v.acquireStateScalar(fe.tSt)
-			cl.scalars = append(cl.scalars, scalarRefKey{state: fe.tSt})
+			scSlot, ls.Scalar = v.acquireStateScalarSlot(fe.tSt)
 		} else if fe.tKind == floatExprTrack && fe.tTrk.IsValid() {
 			ls.Motion = fe.tTrk
 		} else {
 			return
 		}
-		cl.links = append(cl.links, tbl.AddLink(ls))
+		ll := v.allocColdLayerLinks(cl)
+		if scSlot != 0 && int(ll.scalarCount) < len(ll.scalarSlots) {
+			ll.scalarSlots[ll.scalarCount] = scSlot
+			ll.scalarCount++
+		}
+		lk := tbl.AddLink(ls)
+		if int(ll.linkCount) < len(ll.links) {
+			ll.links[ll.linkCount] = lk
+			ll.linkCount++
+		}
 	}
 }
 
@@ -1104,21 +1268,27 @@ func (v *View) freeColdLayerBindingsOnly(cl *coldLayer) {
 		return
 	}
 	tbl := v.surf.Bindings()
-	if tbl != nil {
-		for _, lk := range cl.links {
-			tbl.FreeLink(lk)
-		}
-		if cl.layerBind != 0 {
-			tbl.FreeLayerBinding(cl.layerBind)
-		}
-		for _, sr := range cl.scalars {
-			if sr.state != nil {
-				v.releaseStateScalar(sr.state)
+	if cl.linksIdx != 0 {
+		ll := &v.coldLayerLinks[cl.linksIdx]
+		if tbl != nil {
+			for i := 0; i < int(ll.linkCount); i++ {
+				if ll.links[i] != 0 {
+					tbl.FreeLink(ll.links[i])
+				}
 			}
 		}
+		for i := 0; i < int(ll.scalarCount); i++ {
+			if ll.scalarSlots[i] != 0 {
+				v.releaseStateScalarSlot(ll.scalarSlots[i])
+			}
+		}
+		*ll = coldLayerLinks{}
+		v.freeLayerLinks = append(v.freeLayerLinks, cl.linksIdx)
+		cl.linksIdx = 0
 	}
-	cl.links = cl.links[:0]
-	cl.scalars = cl.scalars[:0]
+	if tbl != nil && cl.layerBind != 0 {
+		tbl.FreeLayerBinding(cl.layerBind)
+	}
 	cl.layerBind = 0
 	cl.lastSig = layerBindSig{}
 }

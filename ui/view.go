@@ -38,16 +38,28 @@ type View struct {
 	scopes      []scopeSlot
 	freeScopes  []ScopeID
 	liveScopes  int
-	coldLayouts []coldLayout
-	freeLayouts []uint32
-	coldPaints  []coldPaint
-	freePaints  []uint32
-	coldLayers  []coldLayer
-	freeLayers  []uint32
-	coldTexts      []coldText
-	freeTexts      []uint32
-	colorBinds     []colorBindingRes
-	freeColorBinds []uint32
+	coldLayouts      []coldLayout
+	freeLayouts      []uint32
+	coldPaints       []coldPaint
+	freePaints       []uint32
+	coldBorders      []coldBorder
+	freeBorders      []uint32
+	coldShadows      []coldShadow
+	freeShadows      []uint32
+	coldBlurs        []coldBlur
+	freeBlurs        []uint32
+	coldLayers       []coldLayer
+	freeLayers       []uint32
+	coldLayerLinks   []coldLayerLinks
+	freeLayerLinks   []uint32
+	coldTransforms3D []coldTransform3D
+	freeTransforms3D []uint32
+	coldTexts        []coldText
+	freeTexts        []uint32
+	colorBinds       []colorBindingRes
+	freeColorBinds   []uint32
+
+	chunkMemos map[NodeID]chunkCommitMemo
 
 	tokenMap      map[*State[Color]]uint32
 	sharedTokens  []sharedTokenSlot
@@ -58,8 +70,13 @@ type View struct {
 
 	primBuf []scene.Primitive
 
-	scopeDrainBuf []uint32
-	scopeRunBuf   []ScopeID
+	scopeDrainBuf    []uint32
+	scopeRunBuf      []ScopeID
+	rebuiltScopes    []ScopeID
+	lastLayoutW      float32
+	lastLayoutH      float32
+	scopeLocalDirty  bool
+	fullLayoutNeeded bool
 
 	// Goroutine-safe coalesced leaf queues drained on the main thread in OnLayout / OnCommit.
 	pendingMu        sync.Mutex
@@ -74,18 +91,29 @@ type View struct {
 	txtDrainBuf      []uint64
 }
 
+type chunkCommitMemo struct {
+	layer  scene.LayerID
+	zOrder int32
+	ox     float32
+	oy     float32
+	first  NodeID
+	last   NodeID
+	count  uint32
+}
+
 // Ctx is passed synchronously during UI scope execution. Main thread only.
 type Ctx struct {
-	v            *View
-	curScope     ScopeID
-	curParent    NodeID
-	nextKey      NodeKey
-	hasNextKey   bool
-	forceRebuild bool
-	buildFrames  []buildFrame
-	ctxStack     []contextEntry
-	colorScratch []colorExpr
-	floatScratch []floatExpr
+	v             *View
+	curScope      ScopeID
+	curParent     NodeID
+	nextKey       NodeKey
+	hasNextKey    bool
+	forceRebuild  bool
+	buildFrames   []buildFrame
+	oldSibScratch []NodeID
+	ctxStack      []contextEntry
+	colorScratch  []colorExpr
+	floatScratch  []floatExpr
 }
 
 // NewView constructs a View bound to rt and root builder function. Callers can pass
@@ -111,11 +139,17 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		opts:          opts,
 		nodes:         make([]hotNode, 1, 64),
 		scopes:        make([]scopeSlot, 2, 16),
-		coldLayouts:   make([]coldLayout, 1, 16),
-		coldPaints:    make([]coldPaint, 1, 16),
-		coldLayers:    make([]coldLayer, 1, 16),
-		coldTexts:     make([]coldText, 1, 16),
-		colorBinds:    make([]colorBindingRes, 1, 16),
+		coldLayouts:      make([]coldLayout, 1, 16),
+		coldPaints:       make([]coldPaint, 1, 16),
+		coldBorders:      make([]coldBorder, 1, 8),
+		coldShadows:      make([]coldShadow, 1, 8),
+		coldBlurs:        make([]coldBlur, 1, 4),
+		coldLayers:       make([]coldLayer, 1, 16),
+		coldLayerLinks:   make([]coldLayerLinks, 1, 8),
+		coldTransforms3D: make([]coldTransform3D, 1, 4),
+		coldTexts:        make([]coldText, 1, 16),
+		colorBinds:       make([]colorBindingRes, 1, 16),
+		chunkMemos:       make(map[NodeID]chunkCommitMemo, 16),
 		tokenMap:      make(map[*State[Color]]uint32, 8),
 		sharedTokens:  make([]sharedTokenSlot, 1, 8),
 		scalarMap:     make(map[*State[float32]]uint32, 8),
@@ -341,8 +375,9 @@ func (c *Ctx) pushContext(keyID uint32, val any) {
 }
 
 func (c *Ctx) popContext() {
-	if len(c.ctxStack) > 0 {
-		c.ctxStack = c.ctxStack[:len(c.ctxStack)-1]
+	if n := len(c.ctxStack); n > 0 {
+		c.ctxStack[n-1] = contextEntry{}
+		c.ctxStack = c.ctxStack[:n-1]
 	}
 }
 
@@ -359,25 +394,42 @@ func (c *Ctx) acquireSpring(key any, initial, target float32, spec motion.Spring
 	nk := c.KeyID(key)
 	ss := &c.v.scopes[c.curScope]
 	mot := c.v.surf.Motion()
-	for i := range ss.motions {
-		ms := &ss.motions[i]
-		if !ms.isTw && ms.key == nk {
-			ms.used = true
-			if val, ok := mot.Value(ms.track); ok {
-				ms.curVal = val
-			}
-			if !almostEqual32(ms.target, target) {
-				ms.target = target
-				mot.SetSpringTarget(ms.track, target, &spec, nil)
-			}
-			return ms
+	matchIdx := -1
+	if cur := ss.motionCursor; cur < len(ss.motions) && !ss.motions[cur].isTw && ss.motions[cur].key == nk {
+		matchIdx = cur
+		ss.motionCursor = cur + 1
+	} else if ss.motionIndex != nil {
+		if idx, ok := ss.motionIndex[nk]; ok && idx < len(ss.motions) && !ss.motions[idx].isTw && ss.motions[idx].key == nk {
+			matchIdx = idx
+			ss.motionCursor = idx + 1
 		}
+	} else {
+		for i := range ss.motions {
+			if !ss.motions[i].isTw && ss.motions[i].key == nk {
+				matchIdx = i
+				ss.motionCursor = i + 1
+				break
+			}
+		}
+	}
+	if matchIdx >= 0 {
+		ms := &ss.motions[matchIdx]
+		ms.used = true
+		if val, ok := mot.Value(ms.track); ok {
+			ms.curVal = val
+		}
+		if !almostEqual32(ms.target, target) {
+			ms.target = target
+			mot.SetSpringTarget(ms.track, target, &spec, nil)
+		}
+		return ms
 	}
 	trk := mot.AddSpring(spec, initial, target, nil)
 	cur := initial
 	if val, ok := mot.Value(trk); ok {
 		cur = val
 	}
+	newIdx := len(ss.motions)
 	ss.motions = append(ss.motions, motionSlot{
 		key:    nk,
 		isTw:   false,
@@ -386,32 +438,58 @@ func (c *Ctx) acquireSpring(key any, initial, target float32, spec motion.Spring
 		curVal: cur,
 		used:   true,
 	})
-	return &ss.motions[len(ss.motions)-1]
+	ss.motionCursor = newIdx + 1
+	if ss.motionIndex != nil {
+		ss.motionIndex[nk] = newIdx
+	} else if len(ss.motions) > 8 {
+		ss.motionIndex = make(map[NodeKey]int, len(ss.motions)*2)
+		for i := range ss.motions {
+			ss.motionIndex[ss.motions[i].key] = i
+		}
+	}
+	return &ss.motions[newIdx]
 }
 
 func (c *Ctx) acquireTween(key any, from, to float32, spec motion.TweenSpec) *motionSlot {
 	nk := c.KeyID(key)
 	ss := &c.v.scopes[c.curScope]
 	mot := c.v.surf.Motion()
-	for i := range ss.motions {
-		ms := &ss.motions[i]
-		if ms.isTw && ms.key == nk {
-			ms.used = true
-			if val, ok := mot.Value(ms.track); ok {
-				ms.curVal = val
-			}
-			if !almostEqual32(ms.target, to) {
-				ms.target = to
-				mot.RetargetTween(ms.track, spec, to, nil)
-			}
-			return ms
+	matchIdx := -1
+	if cur := ss.motionCursor; cur < len(ss.motions) && ss.motions[cur].isTw && ss.motions[cur].key == nk {
+		matchIdx = cur
+		ss.motionCursor = cur + 1
+	} else if ss.motionIndex != nil {
+		if idx, ok := ss.motionIndex[nk]; ok && idx < len(ss.motions) && ss.motions[idx].isTw && ss.motions[idx].key == nk {
+			matchIdx = idx
+			ss.motionCursor = idx + 1
 		}
+	} else {
+		for i := range ss.motions {
+			if ss.motions[i].isTw && ss.motions[i].key == nk {
+				matchIdx = i
+				ss.motionCursor = i + 1
+				break
+			}
+		}
+	}
+	if matchIdx >= 0 {
+		ms := &ss.motions[matchIdx]
+		ms.used = true
+		if val, ok := mot.Value(ms.track); ok {
+			ms.curVal = val
+		}
+		if !almostEqual32(ms.target, to) {
+			ms.target = to
+			mot.RetargetTween(ms.track, spec, to, nil)
+		}
+		return ms
 	}
 	trk := mot.AddTween(spec, from, to, nil)
 	cur := from
 	if val, ok := mot.Value(trk); ok {
 		cur = val
 	}
+	newIdx := len(ss.motions)
 	ss.motions = append(ss.motions, motionSlot{
 		key:    nk,
 		isTw:   true,
@@ -420,16 +498,30 @@ func (c *Ctx) acquireTween(key any, from, to float32, spec motion.TweenSpec) *mo
 		curVal: cur,
 		used:   true,
 	})
-	return &ss.motions[len(ss.motions)-1]
+	ss.motionCursor = newIdx + 1
+	if ss.motionIndex != nil {
+		ss.motionIndex[nk] = newIdx
+	} else if len(ss.motions) > 8 {
+		ss.motionIndex = make(map[NodeKey]int, len(ss.motions)*2)
+		for i := range ss.motions {
+			ss.motionIndex[ss.motions[i].key] = i
+		}
+	}
+	return &ss.motions[newIdx]
 }
 
 func (v *View) onBuild(s *engine.Surface, dirty geom.DirtyScope) {
 	if v == nil || v.detached.Load() || v.rootFn == nil {
 		return
 	}
+	clear(v.ctx.colorScratch)
+	clear(v.ctx.floatScratch)
 	v.ctx.colorScratch = v.ctx.colorScratch[:0]
 	v.ctx.floatScratch = v.ctx.floatScratch[:0]
 	v.ctx.hasNextKey = false
+	v.rebuiltScopes = v.rebuiltScopes[:0]
+	v.scopeLocalDirty = false
+	v.fullLayoutNeeded = false
 
 	// Drain dirty scopes from both State[T] goroutine writes and L1 Watch* bindings.
 	if v.surf != nil {
@@ -442,7 +534,7 @@ func (v *View) onBuild(s *engine.Surface, dirty geom.DirtyScope) {
 		}
 	}
 
-	if !v.builtOnce || v.rootNode == 0 || !v.nodes[v.rootNode].alive {
+	if !v.builtOnce || v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
 		if v.rootNode == 0 {
 			v.rootNode = v.allocNode(1, deriveNodeKey(1, "root", 1), nodeScope)
 		}
@@ -493,6 +585,7 @@ func (v *View) onBuild(s *engine.Surface, dirty geom.DirtyScope) {
 		baseDepth := len(v.ctx.ctxStack)
 		v.ctx.ctxStack = append(v.ctx.ctxStack, ss.inheritedCtx...)
 		v.runScopeBuild(&v.ctx, scID, false)
+		clear(v.ctx.ctxStack[baseDepth:])
 		v.ctx.ctxStack = v.ctx.ctxStack[:baseDepth]
 	}
 }
@@ -500,6 +593,11 @@ func (v *View) onBuild(s *engine.Surface, dirty geom.DirtyScope) {
 func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	ss := &v.scopes[scID]
 	ss.dirty = false
+	ss.useCursor = 0
+	ss.motionCursor = 0
+	prevUnsubs := len(ss.unsubs)
+	prevUses := len(ss.uses)
+	prevMots := len(ss.motions)
 	for i := range ss.unsubs {
 		ss.unsubs[i].used = false
 	}
@@ -532,6 +630,9 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 			ss.unsubs[i].unsub(v, scID)
 		}
 	}
+	if len(outUnsubs) < prevUnsubs {
+		clear(ss.unsubs[len(outUnsubs):prevUnsubs])
+	}
 	ss.unsubs = outUnsubs
 
 	// Deterministically dispose unused Use[T] slots in this scope.
@@ -541,6 +642,19 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 			outUses = append(outUses, ss.uses[i])
 		} else if ss.uses[i].dispose != nil {
 			ss.uses[i].dispose()
+		}
+	}
+	if len(outUses) < prevUses {
+		clear(ss.uses[len(outUses):prevUses])
+		if ss.useIndex != nil {
+			clear(ss.useIndex)
+			if len(outUses) > 8 {
+				for i := range outUses {
+					ss.useIndex[outUses[i].key] = i
+				}
+			} else {
+				ss.useIndex = nil
+			}
 		}
 	}
 	ss.uses = outUses
@@ -555,11 +669,27 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 			mot.Release(ss.motions[i].track)
 		}
 	}
+	if len(outMots) < prevMots {
+		clear(ss.motions[len(outMots):prevMots])
+		if ss.motionIndex != nil {
+			clear(ss.motionIndex)
+			if len(outMots) > 8 {
+				for i := range outMots {
+					ss.motionIndex[outMots[i].key] = i
+				}
+			} else {
+				ss.motionIndex = nil
+			}
+		}
+	}
 	ss.motions = outMots
 
-	v.nodes[ss.node].dirty |= nodeDirtyLayout | nodeDirtyCommit
-	if v.rootNode != 0 {
-		v.nodes[v.rootNode].dirty |= nodeDirtyCommit
+	v.markNodeDirty(ss.node, nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit)
+	if scID == 1 {
+		v.fullLayoutNeeded = true
+	} else {
+		v.rebuiltScopes = append(v.rebuiltScopes, scID)
+		v.scopeLocalDirty = true
 	}
 	v.surf.NoteScopeRebuilt(uint32(scID), probe.ReasonDirtyScope)
 }
@@ -603,14 +733,14 @@ func (v *View) registerScopeUnsub(scope ScopeID, ptr uintptr, fn func(*View, Sco
 	}
 }
 
-func (v *View) acquireStateColorSlot(st *State[Color]) (binding.TokenID, scene.ParamID) {
+func (v *View) acquireStateColorSlot(st *State[Color]) (uint32, binding.TokenID, scene.ParamID) {
 	if st == nil || v.surf == nil || v.surf.Bindings() == nil {
-		return 0, 0
+		return 0, 0, 0
 	}
 	if idx, ok := v.tokenMap[st]; ok && int(idx) < len(v.sharedTokens) && v.sharedTokens[idx].alive {
 		sl := &v.sharedTokens[idx]
 		sl.refs++
-		return sl.token, sl.param
+		return idx, sl.token, sl.param
 	}
 	var idx uint32
 	if n := len(v.freeTokens); n > 0 {
@@ -648,22 +778,13 @@ func (v *View) acquireStateColorSlot(st *State[Color]) (binding.TokenID, scene.P
 	slot.token = tok
 	slot.param = p
 	slot.bind = bind
-	slot.unsub = st.attachLeaf(v, packSlotGen(idx, gen), notifyColorLeaf)
+	st.attachLeaf(v, packSlotGen(idx, gen), notifyColorLeaf)
 	v.tokenMap[st] = idx
-	return tok, p
+	return idx, tok, p
 }
 
-func (v *View) acquireStateColorToken(st *State[Color]) binding.TokenID {
-	tok, _ := v.acquireStateColorSlot(st)
-	return tok
-}
-
-func (v *View) releaseStateColorToken(st *State[Color]) {
-	if st == nil {
-		return
-	}
-	idx, ok := v.tokenMap[st]
-	if !ok || int(idx) >= len(v.sharedTokens) || !v.sharedTokens[idx].alive {
+func (v *View) releaseStateColorSlot(idx uint32) {
+	if idx == 0 || int(idx) >= len(v.sharedTokens) || !v.sharedTokens[idx].alive {
 		return
 	}
 	slot := &v.sharedTokens[idx]
@@ -671,8 +792,8 @@ func (v *View) releaseStateColorToken(st *State[Color]) {
 	if slot.refs > 0 {
 		return
 	}
-	if slot.unsub != nil {
-		slot.unsub()
+	if slot.state != nil {
+		slot.state.detachLeaf(v, packSlotGen(idx, slot.gen))
 	}
 	if v.surf != nil {
 		if tbl := v.surf.Bindings(); tbl != nil {
@@ -687,19 +808,30 @@ func (v *View) releaseStateColorToken(st *State[Color]) {
 			sc.Params().Free(slot.param)
 		}
 	}
-	delete(v.tokenMap, st)
+	if slot.state != nil {
+		delete(v.tokenMap, slot.state)
+	}
 	gen := slot.gen
 	*slot = sharedTokenSlot{gen: gen}
 	v.freeTokens = append(v.freeTokens, idx)
 }
 
-func (v *View) acquireStateScalar(st *State[float32]) binding.ScalarID {
+func (v *View) releaseStateColorToken(st *State[Color]) {
+	if st == nil {
+		return
+	}
+	if idx, ok := v.tokenMap[st]; ok {
+		v.releaseStateColorSlot(idx)
+	}
+}
+
+func (v *View) acquireStateScalarSlot(st *State[float32]) (uint32, binding.ScalarID) {
 	if st == nil || v.surf == nil || v.surf.Bindings() == nil {
-		return 0
+		return 0, 0
 	}
 	if idx, ok := v.scalarMap[st]; ok && int(idx) < len(v.sharedScalars) && v.sharedScalars[idx].alive {
 		v.sharedScalars[idx].refs++
-		return v.sharedScalars[idx].scalar
+		return idx, v.sharedScalars[idx].scalar
 	}
 	var idx uint32
 	if n := len(v.freeScalars); n > 0 {
@@ -723,17 +855,13 @@ func (v *View) acquireStateScalar(st *State[float32]) binding.ScalarID {
 	slot.refs = 1
 	slot.state = st
 	slot.scalar = scID
-	slot.unsub = st.attachLeaf(v, packSlotGen(idx, gen), notifyScalarLeaf)
+	st.attachLeaf(v, packSlotGen(idx, gen), notifyScalarLeaf)
 	v.scalarMap[st] = idx
-	return scID
+	return idx, scID
 }
 
-func (v *View) releaseStateScalar(st *State[float32]) {
-	if st == nil {
-		return
-	}
-	idx, ok := v.scalarMap[st]
-	if !ok || int(idx) >= len(v.sharedScalars) || !v.sharedScalars[idx].alive {
+func (v *View) releaseStateScalarSlot(idx uint32) {
+	if idx == 0 || int(idx) >= len(v.sharedScalars) || !v.sharedScalars[idx].alive {
 		return
 	}
 	slot := &v.sharedScalars[idx]
@@ -741,16 +869,27 @@ func (v *View) releaseStateScalar(st *State[float32]) {
 	if slot.refs > 0 {
 		return
 	}
-	if slot.unsub != nil {
-		slot.unsub()
+	if slot.state != nil {
+		slot.state.detachLeaf(v, packSlotGen(idx, slot.gen))
 	}
 	if v.surf != nil && v.surf.Bindings() != nil && slot.scalar != 0 {
 		v.surf.Bindings().FreeScalar(nil, slot.scalar)
 	}
-	delete(v.scalarMap, st)
+	if slot.state != nil {
+		delete(v.scalarMap, slot.state)
+	}
 	gen := slot.gen
 	*slot = sharedScalarSlot{gen: gen}
 	v.freeScalars = append(v.freeScalars, idx)
+}
+
+func (v *View) releaseStateScalar(st *State[float32]) {
+	if st == nil {
+		return
+	}
+	if idx, ok := v.scalarMap[st]; ok {
+		v.releaseStateScalarSlot(idx)
+	}
 }
 
 func (v *View) enqueueColorToken(target uint64) {

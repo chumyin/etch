@@ -38,58 +38,50 @@ const (
 )
 
 const (
-	compPaint uint16 = 1 << iota
-	compLayer
-	compText
-	compLayout
-)
-
-const (
-	nodeFlagExplicitPos uint8 = 1 << iota
+	nodeFlagAlive uint8 = 1 << iota
+	nodeFlagExplicitPos
 	nodeFlagHasBg
 	nodeFlagHidden
 	nodeFlagExplicitKey
 )
 
 const (
-	nodeDirtyBuild uint16 = 1 << iota
+	nodeDirtyBuild uint8 = 1 << iota
 	nodeDirtyLayout
 	nodeDirtyCommit
+	nodeDirtySubtreeLayout
+	nodeDirtySubtreeCommit
 )
 
 // hotNode is the pointer-free hot per-node record kept in one contiguous arena
-// slice (~120 B, 0 GC pointers) so tree traversals stay cache-dense.
+// slice (96 B exact, 0 GC pointers) so tree traversals stay cache-dense.
 type hotNode struct {
 	key         NodeKey       // 8 B
 	chunk       scene.ChunkID // 8 B (head of static run chunk or own single chunk)
 	parent      NodeID        // 4 B
 	firstChild  NodeID        // 4 B
-	lastChild   NodeID        // 4 B
 	nextSibling NodeID        // 4 B
-	prevSibling NodeID        // 4 B
 	scope       ScopeID       // 4 B
 	ownedScope  ScopeID       // 4 B (non-zero for nodeScope boundaries)
 	zOrder      int32         // 4 B
-	dirty       uint16        // 2 B
-	layer       scene.LayerID // 2 B
-	kind        nodeKind      // 1 B
-	flags       uint8         // 1 B
-	align       [2]Align      // 2 B (main, cross)
-	compMask    uint16        // 2 B
-	alive       bool          // 1 B
-	_           byte          // 1 B pad
 	bgRGBA      uint32        // 4 B
-	opacity     float32       // 4 B
+	radius      float32       // 4 B (uniform corner radius; 0 coldPaint alloc when uniform)
 	rect        [4]float32    // 16 B: x, y, w, h resolved DIPs (parent-relative during layout)
-	size        [2]Size       // 16 B: width, height constraints
-	gap         [2]float32    // 8 B: gapX, gapY
+	sizeVal     [2]float32    // 8 B: width, height constraint values
 	coldPaint   uint32        // 4 B (1-based index into coldPaints)
 	coldLayer   uint32        // 4 B (1-based index into coldLayers)
 	coldText    uint32        // 4 B (1-based index into coldTexts)
 	coldLayout  uint32        // 4 B (1-based index into coldLayouts)
+	layer       scene.LayerID // 2 B
+	kind        nodeKind      // 1 B
+	flags       uint8         // 1 B
+	dirty       uint8         // 1 B
+	sizeKinds   uint8         // 1 B: low 4 bits W Kind, high 4 bits H Kind
+	align       uint8         // 1 B: low 4 bits Main, high 4 bits Cross
+	_           byte          // 1 B -> 96 B exact
 }
 
-var _ = [1]struct{}{}[boolToInt(unsafe.Sizeof(hotNode{}) <= 128)]
+var _ = [1]struct{}{}[boolToInt(unsafe.Sizeof(hotNode{}) <= 96)]
 
 func boolToInt(b bool) int {
 	if b {
@@ -98,50 +90,116 @@ func boolToInt(b bool) int {
 	return 2
 }
 
-type coldLayout struct {
-	pad  Edge
-	posX float32
-	posY float32
+func (n *hotNode) isAlive() bool { return n.flags&nodeFlagAlive != 0 }
+
+func (n *hotNode) sizeKind(axis int) SizeKind {
+	return SizeKind((n.sizeKinds >> (axis * 4)) & 0xF)
 }
 
+func (n *hotNode) setSizeKind(axis int, k SizeKind) {
+	shift := axis * 4
+	n.sizeKinds = (n.sizeKinds &^ (0xF << shift)) | ((uint8(k) & 0xF) << shift)
+}
+
+func (n *hotNode) sizeAt(axis int) Size {
+	return Size{Kind: n.sizeKind(axis), Val: n.sizeVal[axis]}
+}
+
+func (n *hotNode) setSizeAt(axis int, sz Size) {
+	n.setSizeKind(axis, sz.Kind)
+	n.sizeVal[axis] = sz.Val
+}
+
+func (n *hotNode) mainAlign() Align { return Align(n.align & 0xF) }
+
+func (n *hotNode) crossAlign() Align { return Align((n.align >> 4) & 0xF) }
+
+func (n *hotNode) setAlign(main, cross Align) {
+	n.align = (uint8(main) & 0xF) | ((uint8(cross) & 0xF) << 4)
+}
+
+const (
+	memoValid uint8 = 1 << iota
+	memoForceW
+	memoForceH
+)
+
+type coldLayout struct {
+	pad        Edge
+	gap        [2]float32
+	posX       float32
+	posY       float32
+	memoX      float32
+	memoY      float32
+	memoAvailW float32
+	memoAvailH float32
+	memoFlags  uint8
+	_          [3]byte
+}
+
+const (
+	paintFlagSquircle uint8 = 1 << iota
+	paintFlagCorners
+)
+
 type coldPaint struct {
-	bg          Color
-	bgRes       uint32
-	radii       [4]float32
-	squircle    bool
-	border      Border
-	borderRes   uint32
+	radii     [4]float32
+	bgHandle  uint32
+	bgRes     uint32
+	borderIdx uint32
+	shadowIdx uint32
+	blurIdx   uint32
+	flags     uint8
+	_         [3]byte
+}
+
+type coldBorder struct {
+	border        Border
+	colorRes      uint32
+	internedParam scene.ParamID
+}
+
+type coldShadow struct {
 	shadow      Shadow
-	shadowRes   uint32
+	colorRes    uint32
 	shadowChunk scene.ChunkID
-	blur        Blur
+}
+
+type coldBlur struct {
+	blur Blur
+}
+
+type coldTransform3D struct {
+	m3d [16]float32
+}
+
+type coldLayerLinks struct {
+	links       [6]binding.LinkID
+	scalarSlots [6]uint32
+	linkCount   uint8
+	scalarCount uint8
+	_           [2]byte
 }
 
 type coldLayer struct {
+	tx, ty    Float
+	sx, sy    Float
+	rot, op   Float
+	opacity   float32
+	layerBind binding.LayerBindingID
+	blurParam scene.ParamID
+	linksIdx  uint32
+	tr3dIdx   uint32
+	lastSig   layerBindSig
 	clip      ClipMode
 	blend     scene.BlendMode
 	isolate   bool
-	tx, ty    Float
-	sx, sy    Float
-	rot       Float
-	op        Float
 	has3D     bool
-	m3d       [16]float32
-	layerBind binding.LayerBindingID
-	links     []binding.LinkID
-	scalars   []scalarRefKey
-	blurParam scene.ParamID
-	lastSig   layerBindSig
 }
 
 type layerBindSig struct {
 	tx, ty, sx, sy, rot, op motion.TrackID
 	hasLinks                bool
-}
-
-type scalarRefKey struct {
-	state *State[float32]
-	slot  uint32
 }
 
 type coldText struct {
@@ -156,7 +214,6 @@ type coldText struct {
 	lastMaxW       float32
 	lastFgParam    scene.ParamID
 	lastInlineRGBA uint32
-	unsub          func()
 	dirty          bool
 }
 
@@ -177,7 +234,11 @@ type scopeSlot struct {
 	inheritedCtx []contextEntry
 	unsubs       []scopeSubSlot
 	uses         []useSlot
+	useIndex     map[NodeKey]int
+	useCursor    int
 	motions      []motionSlot
+	motionIndex  map[NodeKey]int
+	motionCursor int
 }
 
 type useSlot struct {
@@ -204,7 +265,6 @@ type sharedTokenSlot struct {
 	token binding.TokenID
 	param scene.ParamID
 	bind  binding.ColorBindingID
-	unsub func()
 }
 
 type sharedScalarSlot struct {
@@ -213,7 +273,6 @@ type sharedScalarSlot struct {
 	refs   uint32
 	state  *State[float32]
 	scalar binding.ScalarID
-	unsub  func()
 }
 
 // ArenaStats reports live node/scope/cold-slab occupancy and average bytes per node.
@@ -247,7 +306,6 @@ func Scope(c *Ctx, key any, fn func(*Ctx)) {
 	parentNode := c.curParent
 	id := v.reconcileChild(parentNode, nk, nodeScope)
 	n := &v.nodes[id]
-	n.dirty |= nodeDirtyBuild | nodeDirtyCommit
 
 	scID := n.ownedScope
 	var ss *scopeSlot
@@ -298,35 +356,61 @@ func Use[T any](c *Ctx, key any, init func() T) T {
 	}
 	nk := c.KeyID(key)
 	ss := &c.v.scopes[c.curScope]
-	for i := range ss.uses {
-		if ss.uses[i].key == nk {
-			ss.uses[i].used = true
-			if typed, ok := ss.uses[i].val.(T); ok {
-				return typed
-			}
-			// Key collision with different type: dispose old cleanly before re-init.
-			if ss.uses[i].dispose != nil {
-				ss.uses[i].dispose()
-			}
-			var val T
-			if init != nil {
-				val = init()
-			}
-			ss.uses[i].val = val
-			ss.uses[i].dispose = extractDisposer(val)
-			return val
+	matchIdx := -1
+	if cur := ss.useCursor; cur < len(ss.uses) && ss.uses[cur].key == nk {
+		matchIdx = cur
+		ss.useCursor = cur + 1
+	} else if ss.useIndex != nil {
+		if idx, ok := ss.useIndex[nk]; ok && idx < len(ss.uses) && ss.uses[idx].key == nk {
+			matchIdx = idx
+			ss.useCursor = idx + 1
 		}
+	} else {
+		for i := range ss.uses {
+			if ss.uses[i].key == nk {
+				matchIdx = i
+				ss.useCursor = i + 1
+				break
+			}
+		}
+	}
+	if matchIdx >= 0 {
+		u := &ss.uses[matchIdx]
+		u.used = true
+		if typed, ok := u.val.(T); ok {
+			return typed
+		}
+		if u.dispose != nil {
+			u.dispose()
+		}
+		var val T
+		if init != nil {
+			val = init()
+		}
+		u.val = val
+		u.dispose = extractDisposer(val)
+		return val
 	}
 	var val T
 	if init != nil {
 		val = init()
 	}
+	newIdx := len(ss.uses)
 	ss.uses = append(ss.uses, useSlot{
 		key:     nk,
 		val:     val,
 		used:    true,
 		dispose: extractDisposer(val),
 	})
+	ss.useCursor = newIdx + 1
+	if ss.useIndex != nil {
+		ss.useIndex[nk] = newIdx
+	} else if len(ss.uses) > 8 {
+		ss.useIndex = make(map[NodeKey]int, len(ss.uses))
+		for i := range ss.uses {
+			ss.useIndex[ss.uses[i].key] = i
+		}
+	}
 	return val
 }
 
@@ -508,6 +592,30 @@ func deriveNodeKey(scope ScopeID, salt any, ordinal uint32) NodeKey {
 	return NodeKey(h)
 }
 
+func (v *View) markNodeDirty(id NodeID, bits uint8) {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return
+	}
+	v.nodes[id].dirty |= bits
+	var prop uint8
+	if bits&nodeDirtyLayout != 0 {
+		prop |= nodeDirtySubtreeLayout
+	}
+	if bits&nodeDirtyCommit != 0 {
+		prop |= nodeDirtySubtreeCommit
+	}
+	if prop == 0 {
+		return
+	}
+	for p := v.nodes[id].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
+		pn := &v.nodes[p]
+		if !pn.isAlive() || pn.dirty&prop == prop {
+			break
+		}
+		pn.dirty |= prop
+	}
+}
+
 func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 	var id NodeID
 	if n := len(v.freeNodes); n > 0 {
@@ -518,12 +626,11 @@ func (v *View) allocNode(scope ScopeID, key NodeKey, kind nodeKind) NodeID {
 		v.nodes = append(v.nodes, hotNode{})
 	}
 	v.nodes[id] = hotNode{
-		key:     key,
-		scope:   scope,
-		kind:    kind,
-		alive:   true,
-		dirty:   nodeDirtyBuild | nodeDirtyLayout | nodeDirtyCommit,
-		opacity: 1,
+		key:   key,
+		scope: scope,
+		kind:  kind,
+		flags: nodeFlagAlive,
+		dirty: nodeDirtyBuild | nodeDirtyLayout | nodeDirtyCommit,
 	}
 	v.liveNodes++
 	return id
@@ -557,8 +664,132 @@ func (v *View) allocColdPaint(n *hotNode) *coldPaint {
 	}
 	v.coldPaints[idx] = coldPaint{}
 	n.coldPaint = idx
-	n.compMask |= compPaint
 	return &v.coldPaints[idx]
+}
+
+func (v *View) allocColdBorder(cp *coldPaint) *coldBorder {
+	if cp.borderIdx != 0 {
+		return &v.coldBorders[cp.borderIdx]
+	}
+	var idx uint32
+	if c := len(v.freeBorders); c > 0 {
+		idx = v.freeBorders[c-1]
+		v.freeBorders = v.freeBorders[:c-1]
+	} else {
+		idx = uint32(len(v.coldBorders))
+		v.coldBorders = append(v.coldBorders, coldBorder{})
+	}
+	v.coldBorders[idx] = coldBorder{}
+	cp.borderIdx = idx
+	return &v.coldBorders[idx]
+}
+
+func (v *View) freeColdBorder(cp *coldPaint) {
+	if cp.borderIdx == 0 {
+		return
+	}
+	idx := cp.borderIdx
+	cb := &v.coldBorders[idx]
+	v.freeColorBind(&cb.colorRes)
+	if cb.internedParam != 0 && v.surf != nil && v.surf.Scene() != nil {
+		v.surf.Scene().Params().ReleaseColor(cb.internedParam)
+	}
+	*cb = coldBorder{}
+	v.freeBorders = append(v.freeBorders, idx)
+	cp.borderIdx = 0
+}
+
+func (v *View) allocColdShadow(cp *coldPaint) *coldShadow {
+	if cp.shadowIdx != 0 {
+		return &v.coldShadows[cp.shadowIdx]
+	}
+	var idx uint32
+	if c := len(v.freeShadows); c > 0 {
+		idx = v.freeShadows[c-1]
+		v.freeShadows = v.freeShadows[:c-1]
+	} else {
+		idx = uint32(len(v.coldShadows))
+		v.coldShadows = append(v.coldShadows, coldShadow{})
+	}
+	v.coldShadows[idx] = coldShadow{}
+	cp.shadowIdx = idx
+	return &v.coldShadows[idx]
+}
+
+func (v *View) freeColdShadow(cp *coldPaint) {
+	if cp.shadowIdx == 0 {
+		return
+	}
+	idx := cp.shadowIdx
+	cs := &v.coldShadows[idx]
+	v.freeColorBind(&cs.colorRes)
+	if cs.shadowChunk != 0 && v.surf != nil && v.surf.Scene() != nil {
+		v.surf.Scene().FreeChunk(cs.shadowChunk)
+	}
+	*cs = coldShadow{}
+	v.freeShadows = append(v.freeShadows, idx)
+	cp.shadowIdx = 0
+}
+
+func (v *View) allocColdBlur(cp *coldPaint) *coldBlur {
+	if cp.blurIdx != 0 {
+		return &v.coldBlurs[cp.blurIdx]
+	}
+	var idx uint32
+	if c := len(v.freeBlurs); c > 0 {
+		idx = v.freeBlurs[c-1]
+		v.freeBlurs = v.freeBlurs[:c-1]
+	} else {
+		idx = uint32(len(v.coldBlurs))
+		v.coldBlurs = append(v.coldBlurs, coldBlur{})
+	}
+	v.coldBlurs[idx] = coldBlur{}
+	cp.blurIdx = idx
+	return &v.coldBlurs[idx]
+}
+
+func (v *View) freeColdBlur(cp *coldPaint) {
+	if cp.blurIdx == 0 {
+		return
+	}
+	idx := cp.blurIdx
+	v.coldBlurs[idx] = coldBlur{}
+	v.freeBlurs = append(v.freeBlurs, idx)
+	cp.blurIdx = 0
+}
+
+func (v *View) allocColdTransform3D(cl *coldLayer) *coldTransform3D {
+	if cl.tr3dIdx != 0 {
+		return &v.coldTransforms3D[cl.tr3dIdx]
+	}
+	var idx uint32
+	if c := len(v.freeTransforms3D); c > 0 {
+		idx = v.freeTransforms3D[c-1]
+		v.freeTransforms3D = v.freeTransforms3D[:c-1]
+	} else {
+		idx = uint32(len(v.coldTransforms3D))
+		v.coldTransforms3D = append(v.coldTransforms3D, coldTransform3D{})
+	}
+	v.coldTransforms3D[idx] = coldTransform3D{}
+	cl.tr3dIdx = idx
+	return &v.coldTransforms3D[idx]
+}
+
+func (v *View) allocColdLayerLinks(cl *coldLayer) *coldLayerLinks {
+	if cl.linksIdx != 0 {
+		return &v.coldLayerLinks[cl.linksIdx]
+	}
+	var idx uint32
+	if c := len(v.freeLayerLinks); c > 0 {
+		idx = v.freeLayerLinks[c-1]
+		v.freeLayerLinks = v.freeLayerLinks[:c-1]
+	} else {
+		idx = uint32(len(v.coldLayerLinks))
+		v.coldLayerLinks = append(v.coldLayerLinks, coldLayerLinks{})
+	}
+	v.coldLayerLinks[idx] = coldLayerLinks{}
+	cl.linksIdx = idx
+	return &v.coldLayerLinks[idx]
 }
 
 func (v *View) allocColdLayer(n *hotNode) *coldLayer {
@@ -573,9 +804,8 @@ func (v *View) allocColdLayer(n *hotNode) *coldLayer {
 		idx = uint32(len(v.coldLayers))
 		v.coldLayers = append(v.coldLayers, coldLayer{})
 	}
-	v.coldLayers[idx] = coldLayer{sx: Const(1), sy: Const(1), op: Const(1)}
+	v.coldLayers[idx] = coldLayer{sx: Const(1), sy: Const(1), op: Const(1), opacity: 1}
 	n.coldLayer = idx
-	n.compMask |= compLayer
 	return &v.coldLayers[idx]
 }
 
@@ -600,7 +830,6 @@ func (v *View) allocColdText(n *hotNode) *coldText {
 	}
 	v.coldTexts[idx] = coldText{gen: gen}
 	n.coldText = idx
-	n.compMask |= compText
 	return &v.coldTexts[idx]
 }
 
@@ -618,30 +847,35 @@ func (v *View) allocColdLayout(n *hotNode) *coldLayout {
 	}
 	v.coldLayouts[idx] = coldLayout{}
 	n.coldLayout = idx
-	n.compMask |= compLayout
 	return &v.coldLayouts[idx]
 }
 
-// buildCursor records where the next reconciled child should land inside a parent.
 type buildFrame struct {
-	parent      NodeID
-	prevCursor  NodeID
-	newLast     NodeID
-	ordinal     uint32
-	unmatched   []NodeID
-	usedKeys    map[NodeKey]struct{}
-	oldKeyCache map[NodeKey]NodeID
+	parent       NodeID
+	oldStart     int
+	oldCursor    int
+	oldEnd       int
+	newLast      NodeID
+	ordinal      uint32
+	listChanged  bool
+	oldKeyCache  map[NodeKey]int
 }
 
 func (v *View) pushParent(c *Ctx, parent NodeID) {
-	first := v.nodes[parent].firstChild
-	// Detach children temporarily from parent while building, tracking old cursor for O(1) ordered reuse.
-	c.buildFrames = append(c.buildFrames, buildFrame{
-		parent:     parent,
-		prevCursor: first,
-	})
+	oldStart := len(c.oldSibScratch)
+	for cur := v.nodes[parent].firstChild; cur != 0; {
+		nxt := v.nodes[cur].nextSibling
+		v.nodes[cur].nextSibling = 0
+		c.oldSibScratch = append(c.oldSibScratch, cur)
+		cur = nxt
+	}
 	v.nodes[parent].firstChild = 0
-	v.nodes[parent].lastChild = 0
+	c.buildFrames = append(c.buildFrames, buildFrame{
+		parent:    parent,
+		oldStart:  oldStart,
+		oldCursor: oldStart,
+		oldEnd:    len(c.oldSibScratch),
+	})
 	c.curParent = parent
 }
 
@@ -651,19 +885,21 @@ func (v *View) popParent(c *Ctx) {
 		return
 	}
 	fr := &c.buildFrames[nFrames-1]
-	// Free any remaining old children from prevCursor onward (plus unmatched slots skipped during out-of-order lookups).
-	for cur := fr.prevCursor; cur != 0; {
-		nxt := v.nodes[cur].nextSibling
-		v.nodes[cur].prevSibling = 0
-		v.nodes[cur].nextSibling = 0
-		v.freeSubtree(cur)
-		cur = nxt
-	}
-	for _, id := range fr.unmatched {
-		if id != 0 && int(id) < len(v.nodes) && v.nodes[id].alive && v.nodes[id].parent == fr.parent {
+	removed := false
+	for i := fr.oldStart; i < fr.oldEnd; i++ {
+		if id := c.oldSibScratch[i]; id != 0 {
+			removed = true
 			v.freeSubtree(id)
 		}
 	}
+	if removed || fr.listChanged {
+		v.markNodeDirty(fr.parent, nodeDirtyLayout|nodeDirtyCommit)
+	}
+	if fr.oldEnd > fr.oldStart {
+		clear(c.oldSibScratch[fr.oldStart:fr.oldEnd])
+	}
+	c.oldSibScratch = c.oldSibScratch[:fr.oldStart]
+	clear(c.buildFrames[nFrames-1 : nFrames])
 	c.buildFrames = c.buildFrames[:nFrames-1]
 	if nFrames >= 2 {
 		c.curParent = c.buildFrames[nFrames-2].parent
@@ -676,28 +912,32 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) NodeID 
 	if parent == 0 || len(v.ctx.buildFrames) == 0 {
 		return 0
 	}
-	fr := &v.ctx.buildFrames[len(v.ctx.buildFrames)-1]
+	c := &v.ctx
+	fr := &c.buildFrames[len(c.buildFrames)-1]
 	explicit := key != 0
 	if !explicit {
 		fr.ordinal++
-		key = deriveNodeKey(v.ctx.curScope, nil, fr.ordinal)
+		key = deriveNodeKey(c.curScope, nil, fr.ordinal)
+	}
+
+	for fr.oldCursor < fr.oldEnd && c.oldSibScratch[fr.oldCursor] == 0 {
+		fr.oldCursor++
 	}
 
 	var reused NodeID
-	cur := fr.prevCursor
-	if cur != 0 {
+	if fr.oldCursor < fr.oldEnd {
+		cur := c.oldSibScratch[fr.oldCursor]
 		curExplicit := v.nodes[cur].flags&nodeFlagExplicitKey != 0
 		if v.nodes[cur].key == key && v.nodes[cur].kind == kind && curExplicit == explicit {
 			reused = cur
+			c.oldSibScratch[fr.oldCursor] = 0
+			fr.oldCursor++
 			if explicit && fr.oldKeyCache != nil {
 				delete(fr.oldKeyCache, key)
 			}
-			fr.prevCursor = v.nodes[cur].nextSibling
-			if fr.prevCursor != 0 {
-				v.nodes[fr.prevCursor].prevSibling = 0
-			}
 		} else if explicit {
-			reused = v.findAndSpliceOldChild(fr, parent, key, kind)
+			reused = v.findAndRemoveOldChild(c, fr, key, kind)
+			fr.listChanged = true
 		}
 	}
 
@@ -705,93 +945,79 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) NodeID 
 	if reused != 0 {
 		id = reused
 		n := &v.nodes[id]
-		n.prevSibling = fr.newLast
 		n.nextSibling = 0
-		n.scope = v.ctx.curScope
-		n.dirty |= nodeDirtyBuild | nodeDirtyCommit
+		n.scope = c.curScope
+		if kind != nodeScope {
+			n.dirty |= nodeDirtyBuild | nodeDirtyCommit
+		}
 	} else {
-		id = v.allocNode(v.ctx.curScope, key, kind)
+		id = v.allocNode(c.curScope, key, kind)
 		v.nodes[id].parent = parent
-		v.nodes[id].prevSibling = fr.newLast
 		if explicit {
 			v.nodes[id].flags |= nodeFlagExplicitKey
 		}
+		fr.listChanged = true
 	}
 
-	// Append id to parent's rebuilt child list.
 	pNode := &v.nodes[parent]
 	if fr.newLast == 0 {
 		pNode.firstChild = id
 	} else {
 		v.nodes[fr.newLast].nextSibling = id
 	}
-	pNode.lastChild = id
 	fr.newLast = id
 	return id
 }
 
-func (v *View) findAndSpliceOldChild(fr *buildFrame, parent NodeID, key NodeKey, kind nodeKind) NodeID {
-	if fr.prevCursor == 0 {
+func (v *View) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind nodeKind) NodeID {
+	if fr.oldCursor >= fr.oldEnd {
 		return 0
 	}
-	scan := fr.prevCursor
-	steps := 0
-	var reused NodeID
-	for scan != 0 && steps < 4 {
-		if v.nodes[scan].key == key {
-			reused = scan
+	matchIdx := -1
+	scanLimit := min(fr.oldCursor+4, fr.oldEnd)
+	for i := fr.oldCursor; i < scanLimit; i++ {
+		if id := c.oldSibScratch[i]; id != 0 && v.nodes[id].key == key {
+			matchIdx = i
 			break
 		}
-		scan = v.nodes[scan].nextSibling
-		steps++
 	}
-	if reused == 0 && fr.oldKeyCache == nil {
-		m := make(map[NodeKey]NodeID, 8)
-		for p := fr.prevCursor; p != 0; p = v.nodes[p].nextSibling {
-			if _, exists := m[v.nodes[p].key]; !exists {
-				m[v.nodes[p].key] = p
+	if matchIdx < 0 && fr.oldKeyCache == nil && fr.oldEnd-fr.oldCursor > 4 {
+		m := make(map[NodeKey]int, fr.oldEnd-fr.oldCursor)
+		for i := fr.oldCursor; i < fr.oldEnd; i++ {
+			if id := c.oldSibScratch[i]; id != 0 {
+				if _, exists := m[v.nodes[id].key]; !exists {
+					m[v.nodes[id].key] = i
+				}
 			}
 		}
 		fr.oldKeyCache = m
 	}
-	if reused == 0 && fr.oldKeyCache != nil {
-		if cand, ok := fr.oldKeyCache[key]; ok && cand != 0 && v.nodes[cand].alive && v.nodes[cand].parent == parent {
-			reused = cand
+	if matchIdx < 0 && fr.oldKeyCache != nil {
+		if idx, ok := fr.oldKeyCache[key]; ok {
+			matchIdx = idx
 		}
 	}
-	if reused != 0 {
-		if fr.oldKeyCache != nil {
-			delete(fr.oldKeyCache, key)
-		}
-		if reused == fr.prevCursor {
-			fr.prevCursor = v.nodes[reused].nextSibling
-			if fr.prevCursor != 0 {
-				v.nodes[fr.prevCursor].prevSibling = 0
-			}
-		}
-		prev := v.nodes[reused].prevSibling
-		nxt := v.nodes[reused].nextSibling
-		if prev != 0 {
-			v.nodes[prev].nextSibling = nxt
-		}
-		if nxt != 0 {
-			v.nodes[nxt].prevSibling = prev
-		}
-		v.nodes[reused].prevSibling = 0
-		v.nodes[reused].nextSibling = 0
-		if v.nodes[reused].kind != kind {
-			fr.unmatched = append(fr.unmatched, reused)
-			return 0
-		}
+	if matchIdx < 0 {
+		return 0
 	}
-	return reused
+	cand := c.oldSibScratch[matchIdx]
+	c.oldSibScratch[matchIdx] = 0
+	if fr.oldKeyCache != nil {
+		delete(fr.oldKeyCache, key)
+	}
+	if cand == 0 || !v.nodes[cand].isAlive() || v.nodes[cand].kind != kind {
+		if cand != 0 {
+			v.freeSubtree(cand)
+		}
+		return 0
+	}
+	return cand
 }
 
 func (v *View) freeSubtree(id NodeID) {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].alive {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
 		return
 	}
-	// First recursively unmount all children.
 	for ch := v.nodes[id].firstChild; ch != 0; {
 		nxt := v.nodes[ch].nextSibling
 		v.freeSubtree(ch)
@@ -799,19 +1025,17 @@ func (v *View) freeSubtree(id NodeID) {
 	}
 	n := &v.nodes[id]
 
-	// Free owned scope if this was a scope boundary node.
 	if n.ownedScope != 0 {
 		v.freeScope(n.ownedScope)
 		n.ownedScope = 0
 	}
-
-	// Free retained scene ChunkID owned by this node.
 	if n.chunk != 0 && v.surf != nil && v.surf.Scene() != nil {
 		v.surf.Scene().FreeChunk(n.chunk)
 		n.chunk = 0
 	}
-
-	// Free cold slabs & their GPU/binding/text/State resources.
+	if v.chunkMemos != nil {
+		delete(v.chunkMemos, id)
+	}
 	if n.coldText != 0 {
 		v.freeColdText(id, n)
 	}
@@ -826,8 +1050,6 @@ func (v *View) freeSubtree(id NodeID) {
 		v.freeLayouts = append(v.freeLayouts, n.coldLayout)
 		n.coldLayout = 0
 	}
-
-	// Free owned scene LayerID after bindings referencing it are freed.
 	if n.layer != 0 && v.surf != nil && v.surf.Scene() != nil {
 		v.surf.Scene().Layers().Free(n.layer)
 		n.layer = 0
@@ -915,19 +1137,19 @@ func (v *View) freeColorRes(res *colorBindingRes) {
 	if tbl != nil && res.mixTok != 0 {
 		tbl.FreeToken(res.mixTok)
 	}
-	if res.baseSt != nil {
-		v.releaseStateColorToken(res.baseSt)
+	if res.baseTokSlot != 0 {
+		v.releaseStateColorSlot(res.baseTokSlot)
 	}
-	if res.mixSt != nil {
-		v.releaseStateColorToken(res.mixSt)
+	if res.mixTokSlot != 0 {
+		v.releaseStateColorSlot(res.mixTokSlot)
 	}
-	if res.scSt != nil {
-		v.releaseStateScalar(res.scSt)
+	if res.scSlot != 0 {
+		v.releaseStateScalarSlot(res.scSlot)
 	} else if tbl != nil && res.scalar != 0 {
 		tbl.FreeScalar(nil, res.scalar)
 	}
-	if res.opSt != nil {
-		v.releaseStateScalar(res.opSt)
+	if res.opSlot != 0 {
+		v.releaseStateScalarSlot(res.opSlot)
 	} else if tbl != nil && res.opSc != 0 {
 		tbl.FreeScalar(nil, res.opSc)
 	}
@@ -945,51 +1167,38 @@ func (v *View) freeColdPaint(n *hotNode) {
 	idx := n.coldPaint
 	cp := &v.coldPaints[idx]
 	v.freeColorBind(&cp.bgRes)
-	v.freeColorBind(&cp.borderRes)
-	v.freeColorBind(&cp.shadowRes)
-	if cp.shadowChunk != 0 && v.surf != nil && v.surf.Scene() != nil {
-		v.surf.Scene().FreeChunk(cp.shadowChunk)
-	}
+	v.freeColdBorder(cp)
+	v.freeColdShadow(cp)
+	v.freeColdBlur(cp)
 	*cp = coldPaint{}
 	v.freePaints = append(v.freePaints, idx)
 	n.coldPaint = 0
-	n.compMask &^= compPaint
 }
 
 func (v *View) freeColdLayer(n *hotNode) {
 	idx := n.coldLayer
 	cl := &v.coldLayers[idx]
-	if v.surf != nil {
-		tbl := v.surf.Bindings()
-		sc := v.surf.Scene()
-		if tbl != nil {
-			for _, lk := range cl.links {
-				tbl.FreeLink(lk)
-			}
-			if cl.layerBind != 0 {
-				tbl.FreeLayerBinding(cl.layerBind)
-			}
-			for _, sr := range cl.scalars {
-				if sr.state != nil {
-					v.releaseStateScalar(sr.state)
-				}
-			}
-		}
-		if sc != nil && cl.blurParam != 0 {
+	v.freeColdLayerBindingsOnly(cl)
+	if cl.tr3dIdx != 0 {
+		v.coldTransforms3D[cl.tr3dIdx] = coldTransform3D{}
+		v.freeTransforms3D = append(v.freeTransforms3D, cl.tr3dIdx)
+		cl.tr3dIdx = 0
+	}
+	if v.surf != nil && cl.blurParam != 0 {
+		if sc := v.surf.Scene(); sc != nil {
 			sc.Params().Free(cl.blurParam)
 		}
 	}
 	*cl = coldLayer{}
 	v.freeLayers = append(v.freeLayers, idx)
 	n.coldLayer = 0
-	n.compMask &^= compLayer
 }
 
 func (v *View) freeColdText(nodeID NodeID, n *hotNode) {
 	idx := n.coldText
 	ct := &v.coldTexts[idx]
-	if ct.unsub != nil {
-		ct.unsub()
+	if ct.st != nil {
+		ct.st.detachLeaf(v, packSlotGen(idx, ct.gen))
 	}
 	if ct.block != nil {
 		ct.block.Free()
@@ -999,44 +1208,56 @@ func (v *View) freeColdText(nodeID NodeID, n *hotNode) {
 	*ct = coldText{gen: gen}
 	v.freeTexts = append(v.freeTexts, idx)
 	n.coldText = 0
-	n.compMask &^= compText
 	_ = nodeID
 }
 
 func (v *View) resetNodePaintOnReuse(id NodeID) {
 	n := &v.nodes[id]
 	n.bgRGBA = 0
+	n.radius = 0
 	n.flags &^= nodeFlagHasBg | nodeFlagExplicitPos
-	n.opacity = 1
-	n.size = [2]Size{}
-	n.gap = [2]float32{}
-	n.align = [2]Align{}
+	n.sizeKinds = 0
+	n.sizeVal = [2]float32{}
+	n.align = 0
 	n.zOrder = 0
 	if n.coldPaint != 0 {
 		cp := &v.coldPaints[n.coldPaint]
-		cp.bg = Color{}
+		cp.bgHandle = 0
 		cp.radii = [4]float32{}
-		cp.squircle = false
-		cp.border = Border{}
-		cp.shadow = Shadow{}
-		cp.blur = Blur{}
-		// Preserve bgRes / borderRes / shadowRes for diff-in-place during commit!
+		cp.flags = 0
+		if cp.borderIdx != 0 {
+			cb := &v.coldBorders[cp.borderIdx]
+			cb.border = Border{}
+		}
+		if cp.shadowIdx != 0 {
+			cs := &v.coldShadows[cp.shadowIdx]
+			cs.shadow = Shadow{}
+		}
+		if cp.blurIdx != 0 {
+			v.coldBlurs[cp.blurIdx] = coldBlur{}
+		}
 	}
 	if n.coldLayer != 0 {
 		cl := &v.coldLayers[n.coldLayer]
 		cl.clip = ClipNone
 		cl.blend = scene.BlendNormal
 		cl.isolate = false
+		cl.opacity = 1
 		cl.tx, cl.ty = Float{}, Float{}
 		cl.sx, cl.sy = Const(1), Const(1)
 		cl.rot = Float{}
 		cl.op = Const(1)
 		cl.has3D = false
-		cl.m3d = [16]float32{}
-		// Preserve layerBind / links / scalars / blurParam for diff-in-place during commit!
+		if cl.tr3dIdx != 0 {
+			v.coldTransforms3D[cl.tr3dIdx] = coldTransform3D{}
+		}
 	}
 	if n.coldLayout != 0 {
-		v.coldLayouts[n.coldLayout] = coldLayout{}
+		cl := &v.coldLayouts[n.coldLayout]
+		cl.pad = Edge{}
+		cl.gap = [2]float32{}
+		cl.posX = 0
+		cl.posY = 0
 	}
 	if n.coldText != 0 {
 		ct := &v.coldTexts[n.coldText]
@@ -1052,7 +1273,12 @@ func (v *View) ArenaStats() ArenaStats {
 	hotB := len(v.nodes) * int(unsafe.Sizeof(hotNode{}))
 	coldB := len(v.coldLayouts)*int(unsafe.Sizeof(coldLayout{})) +
 		len(v.coldPaints)*int(unsafe.Sizeof(coldPaint{})) +
+		len(v.coldBorders)*int(unsafe.Sizeof(coldBorder{})) +
+		len(v.coldShadows)*int(unsafe.Sizeof(coldShadow{})) +
+		len(v.coldBlurs)*int(unsafe.Sizeof(coldBlur{})) +
 		len(v.coldLayers)*int(unsafe.Sizeof(coldLayer{})) +
+		len(v.coldLayerLinks)*int(unsafe.Sizeof(coldLayerLinks{})) +
+		len(v.coldTransforms3D)*int(unsafe.Sizeof(coldTransform3D{})) +
 		len(v.coldTexts)*int(unsafe.Sizeof(coldText{})) +
 		len(v.colorBinds)*int(unsafe.Sizeof(colorBindingRes{})) +
 		len(v.scopes)*int(unsafe.Sizeof(scopeSlot{}))

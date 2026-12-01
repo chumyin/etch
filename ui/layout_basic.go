@@ -9,7 +9,7 @@ import (
 // Col/ZStack/Spacer/Text nodes resolve deterministic DIP rectangles before commit.
 // L2.2 will replace this pass with full constraint solving + 2-slot caches.
 func (v *View) layoutAll() {
-	if v == nil || v.rootNode == 0 || !v.nodes[v.rootNode].alive {
+	if v == nil || v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
 		return
 	}
 	vp := v.surf.DIPViewport()
@@ -20,43 +20,113 @@ func (v *View) layoutAll() {
 	if h <= 0 {
 		h = 1
 	}
-	v.layoutNode(v.rootNode, 0, 0, w, h, true, true)
+	if !v.fullLayoutNeeded && v.scopeLocalDirty && len(v.rebuiltScopes) > 0 &&
+		v.lastLayoutW == w && v.lastLayoutH == h &&
+		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyLayout) == 0 {
+		if v.tryScopeLocalRelayout() {
+			return
+		}
+		v.fullLayoutNeeded = true
+	}
+	v.lastLayoutW = w
+	v.lastLayoutH = h
+	v.layoutNodeAt(v.rootNode, 0, 0, w, h, true, true, true)
+}
+
+func (v *View) tryScopeLocalRelayout() bool {
+	for _, scID := range v.rebuiltScopes {
+		if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+			return false
+		}
+		node := v.scopes[scID].node
+		if node == 0 || int(node) >= len(v.nodes) || !v.nodes[node].isAlive() {
+			return false
+		}
+		clIdx := v.nodes[node].coldLayout
+		if clIdx == 0 {
+			return false
+		}
+		cl := v.coldLayouts[clIdx]
+		if cl.memoFlags&memoValid == 0 {
+			return false
+		}
+	}
+	for _, scID := range v.rebuiltScopes {
+		node := v.scopes[scID].node
+		n := &v.nodes[node]
+		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
+			continue
+		}
+		cl := v.coldLayouts[n.coldLayout]
+		oldRect := n.rect
+		v.layoutNodeAt(node, cl.memoX, cl.memoY, cl.memoAvailW, cl.memoAvailH, cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false)
+		n = &v.nodes[node]
+		newRect := n.rect
+		n.rect[0] = oldRect[0]
+		n.rect[1] = oldRect[1]
+		if newRect[2] != oldRect[2] || newRect[3] != oldRect[3] {
+			v.markNodeDirty(node, nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit)
+			return false
+		}
+	}
+	for _, scID := range v.rebuiltScopes {
+		node := v.scopes[scID].node
+		for p := v.nodes[node].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
+			v.nodes[p].dirty &^= nodeDirtySubtreeLayout
+		}
+	}
+	return true
 }
 
 func (v *View) layoutNode(id NodeID, x, y, availW, availH float32, forceW, forceH bool) {
+	v.layoutNodeAt(id, x, y, availW, availH, forceW, forceH, true)
+}
+
+func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, forceH, markPosDirty bool) {
 	n := &v.nodes[id]
-	w := resolveAxis(n.size[0], availW, forceW)
-	h := resolveAxis(n.size[1], availH, forceH)
 
 	var pad Edge
 	if n.coldLayout != 0 {
-		cl := v.coldLayouts[n.coldLayout]
+		cl := &v.coldLayouts[n.coldLayout]
 		pad = cl.pad
 		if n.flags&nodeFlagExplicitPos != 0 {
 			x, y = cl.posX, cl.posY
 		}
+		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 &&
+			cl.memoFlags&memoValid != 0 &&
+			cl.memoX == x && cl.memoY == y &&
+			cl.memoAvailW == availW && cl.memoAvailH == availH &&
+			(cl.memoFlags&memoForceW != 0) == forceW &&
+			(cl.memoFlags&memoForceH != 0) == forceH {
+			v.setNodeRectLayout(id, x, y, n.rect[2], n.rect[3], markPosDirty)
+			return
+		}
 	}
+
+	szW := n.sizeAt(0)
+	szH := n.sizeAt(1)
+	w := resolveAxis(szW, availW, forceW)
+	h := resolveAxis(szH, availH, forceH)
 
 	switch n.kind {
 	case nodeText:
 		maxW := availW
-		if n.size[0].Kind == SizeFixed || n.size[0].Kind == SizePercent {
+		if szW.Kind == SizeFixed || szW.Kind == SizePercent {
 			maxW = w
 		}
 		mw, mh := v.measureTextNode(id, maxW)
-		if n.size[0].Kind == SizeAuto || n.size[0].Kind == SizeHug {
+		if szW.Kind == SizeAuto || szW.Kind == SizeHug {
 			w = mw
 		}
-		if n.size[1].Kind == SizeAuto || n.size[1].Kind == SizeHug {
+		if szH.Kind == SizeAuto || szH.Kind == SizeHug {
 			h = mh
 		}
-		v.setNodeRect(id, x, y, w, h)
-		return
+		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 
 	case nodeRow, nodeCol:
 		horizontal := n.kind == nodeRow
-		hugW := (n.size[0].Kind == SizeHug || n.size[0].Kind == SizeAuto) && !forceW
-		hugH := (n.size[1].Kind == SizeHug || n.size[1].Kind == SizeAuto) && !forceH
+		hugW := (szW.Kind == SizeHug || szW.Kind == SizeAuto) && !forceW
+		hugH := (szH.Kind == SizeHug || szH.Kind == SizeAuto) && !forceH
 		innerW := max(w-pad.Left-pad.Right, 0)
 		innerH := max(h-pad.Top-pad.Bottom, 0)
 		if hugW {
@@ -80,12 +150,11 @@ func (v *View) layoutNode(id NodeID, x, y, availW, availH float32, forceW, force
 				h = usedMain + pad.Top + pad.Bottom
 			}
 		}
-		v.setNodeRect(id, x, y, w, h)
-		return
+		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 
 	default: // nodeBox, nodeZStack, nodeWrap, nodeGrid, nodeScope, nodeSpacer
-		hugW := (n.size[0].Kind == SizeHug || n.size[0].Kind == SizeAuto) && !forceW
-		hugH := (n.size[1].Kind == SizeHug || n.size[1].Kind == SizeAuto) && !forceH
+		hugW := (szW.Kind == SizeHug || szW.Kind == SizeAuto) && !forceW
+		hugH := (szH.Kind == SizeHug || szH.Kind == SizeAuto) && !forceH
 		innerW := max(w-pad.Left-pad.Right, 0)
 		innerH := max(h-pad.Top-pad.Bottom, 0)
 		if hugW {
@@ -95,12 +164,13 @@ func (v *View) layoutNode(id NodeID, x, y, availW, availH float32, forceW, force
 			innerH = max(availH-pad.Top-pad.Bottom, 0)
 		}
 		maxR, maxB := pad.Left, pad.Top
+		isScope := n.kind == nodeScope
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 			effW := v.effectiveAxis(ch, 0)
 			effH := v.effectiveAxis(ch, 1)
-			cfw := effW.Kind == SizeFill || (n.kind == nodeScope && forceW && (effW.Kind == SizeAuto || effW.Kind == SizeFill))
-			cfh := effH.Kind == SizeFill || (n.kind == nodeScope && forceH && (effH.Kind == SizeAuto || effH.Kind == SizeFill))
-			v.layoutNode(ch, pad.Left, pad.Top, innerW, innerH, cfw, cfh)
+			cfw := effW.Kind == SizeFill || (isScope && forceW && (effW.Kind == SizeAuto || effW.Kind == SizeFill))
+			cfh := effH.Kind == SizeFill || (isScope && forceH && (effH.Kind == SizeAuto || effH.Kind == SizeFill))
+			v.layoutNodeAt(ch, pad.Left, pad.Top, innerW, innerH, cfw, cfh, true)
 			cr := v.nodes[ch].rect
 			if cr[0]+cr[2] > maxR {
 				maxR = cr[0] + cr[2]
@@ -115,7 +185,25 @@ func (v *View) layoutNode(id NodeID, x, y, availW, availH float32, forceW, force
 		if hugH {
 			h = maxB + pad.Bottom
 		}
-		v.setNodeRect(id, x, y, w, h)
+		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
+	}
+
+	n = &v.nodes[id]
+	n.dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
+	if n.coldLayout != 0 || n.firstChild != 0 || n.kind == nodeText || n.kind == nodeScope {
+		cl := v.allocColdLayout(n)
+		mf := memoValid
+		if forceW {
+			mf |= memoForceW
+		}
+		if forceH {
+			mf |= memoForceH
+		}
+		cl.memoX = x
+		cl.memoY = y
+		cl.memoAvailW = availW
+		cl.memoAvailH = availH
+		cl.memoFlags = mf
 	}
 }
 
@@ -123,8 +211,9 @@ func (v *View) effectiveAxis(id NodeID, axis int) Size {
 	cur := id
 	for cur != 0 {
 		n := &v.nodes[cur]
-		if n.size[axis].Kind != SizeAuto || n.kind != nodeScope || n.firstChild == 0 || v.nodes[n.firstChild].nextSibling != 0 {
-			return n.size[axis]
+		sz := n.sizeAt(axis)
+		if sz.Kind != SizeAuto || n.kind != nodeScope || n.firstChild == 0 || v.nodes[n.firstChild].nextSibling != 0 {
+			return sz
 		}
 		cur = n.firstChild
 	}
@@ -133,10 +222,16 @@ func (v *View) effectiveAxis(id NodeID, axis int) Size {
 
 func (v *View) layoutLinear(parent NodeID, horizontal bool, pad Edge, innerW, innerH float32) (usedMain, maxCross float32) {
 	n := &v.nodes[parent]
-	gap := n.gap[0]
-	if !horizontal {
-		gap = n.gap[1]
+	var gap float32
+	if n.coldLayout != 0 {
+		if horizontal {
+			gap = v.coldLayouts[n.coldLayout].gap[0]
+		} else {
+			gap = v.coldLayouts[n.coldLayout].gap[1]
+		}
 	}
+	mainAl := n.mainAlign()
+	crossAl := n.crossAlign()
 
 	childCount := 0
 	var fixedTotal, fillWeight float32
@@ -174,6 +269,7 @@ func (v *View) layoutLinear(parent NodeID, horizontal bool, pad Edge, innerW, in
 		availCross = innerW
 	}
 	remMain := max(availMain-fixedTotal-totalGaps, 0)
+	hasMainShiftAlign := mainAl == AlignCenter || mainAl == AlignEnd
 
 	pos := pad.Left
 	if !horizontal {
@@ -204,11 +300,12 @@ func (v *View) layoutLinear(parent NodeID, horizontal bool, pad Edge, innerW, in
 			}
 		}
 
-		crossFill := crossAxis.Kind == SizeFill || (n.align[1] == AlignStretch && crossAxis.Kind == SizeAuto)
+		prevRect := v.nodes[ch].rect
+		crossFill := crossAxis.Kind == SizeFill || (crossAl == AlignStretch && crossAxis.Kind == SizeAuto)
 		if horizontal {
-			v.layoutNode(ch, pos, pad.Top, cMain, innerH, true, crossFill)
+			v.layoutNodeAt(ch, pos, pad.Top, cMain, innerH, true, crossFill, false)
 		} else {
-			v.layoutNode(ch, pad.Left, pos, innerW, cMain, crossFill, true)
+			v.layoutNodeAt(ch, pad.Left, pos, innerW, cMain, crossFill, true, false)
 		}
 
 		cr := v.nodes[ch].rect
@@ -216,9 +313,9 @@ func (v *View) layoutLinear(parent NodeID, horizontal bool, pad Edge, innerW, in
 		if !horizontal {
 			crossUsed = cr[2]
 		}
-		if crossUsed < availCross && n.align[1] != AlignStart && n.align[1] != AlignStretch {
+		if crossUsed < availCross && crossAl != AlignStart && crossAl != AlignStretch {
 			offset := float32(0)
-			switch n.align[1] {
+			switch crossAl {
 			case AlignCenter:
 				offset = (availCross - crossUsed) * 0.5
 			case AlignEnd:
@@ -229,6 +326,9 @@ func (v *View) layoutLinear(parent NodeID, horizontal bool, pad Edge, innerW, in
 			} else {
 				v.nodes[ch].rect[0] += offset
 			}
+		}
+		if !hasMainShiftAlign && v.nodes[ch].rect != prevRect {
+			v.markNodeDirty(ch, nodeDirtyCommit)
 		}
 		if crossUsed > maxCross {
 			maxCross = crossUsed
@@ -244,9 +344,9 @@ func (v *View) layoutLinear(parent NodeID, horizontal bool, pad Edge, innerW, in
 		startOrigin = pad.Top
 	}
 	usedMain = pos - startOrigin
-	if fillWeight == 0 && usedMain < availMain && (n.align[0] == AlignCenter || n.align[0] == AlignEnd) {
+	if fillWeight == 0 && usedMain < availMain && hasMainShiftAlign {
 		mainShift := availMain - usedMain
-		if n.align[0] == AlignCenter {
+		if mainAl == AlignCenter {
 			mainShift *= 0.5
 		}
 		axisIdx := 0
@@ -255,6 +355,11 @@ func (v *View) layoutLinear(parent NodeID, horizontal bool, pad Edge, innerW, in
 		}
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 			v.nodes[ch].rect[axisIdx] += mainShift
+			v.markNodeDirty(ch, nodeDirtyCommit)
+		}
+	} else if hasMainShiftAlign {
+		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+			v.markNodeDirty(ch, nodeDirtyCommit)
 		}
 	}
 	return usedMain, maxCross
@@ -276,42 +381,47 @@ func availHFor(horizontal bool, m, c float32) float32 {
 
 func (v *View) measureIntrinsic(id NodeID, availW, availH float32) (w, h float32) {
 	n := &v.nodes[id]
+	szW := n.sizeAt(0)
+	szH := n.sizeAt(1)
 	if n.kind == nodeText {
 		textMaxW := availW
 		hasW := false
-		if n.size[0].Kind == SizeFixed {
-			textMaxW = n.size[0].Val
+		if szW.Kind == SizeFixed {
+			textMaxW = szW.Val
 			hasW = true
-		} else if n.size[0].Kind == SizePercent {
-			textMaxW = availW * n.size[0].Val
+		} else if szW.Kind == SizePercent {
+			textMaxW = availW * szW.Val
 			hasW = true
 		}
 		mw, mh := v.measureTextNode(id, textMaxW)
 		if hasW {
 			mw = max(textMaxW, 0)
 		}
-		if n.size[1].Kind == SizeFixed {
-			mh = max(n.size[1].Val, 0)
-		} else if n.size[1].Kind == SizePercent {
-			mh = max(availH*n.size[1].Val, 0)
+		if szH.Kind == SizeFixed {
+			mh = max(szH.Val, 0)
+		} else if szH.Kind == SizePercent {
+			mh = max(availH*szH.Val, 0)
 		}
 		return mw, mh
 	}
 	var pad Edge
+	var gap [2]float32
 	if n.coldLayout != 0 {
-		pad = v.coldLayouts[n.coldLayout].pad
+		cl := &v.coldLayouts[n.coldLayout]
+		pad = cl.pad
+		gap = cl.gap
 	}
 	w = -1
 	h = -1
-	if n.size[0].Kind == SizeFixed {
-		w = n.size[0].Val
-	} else if n.size[0].Kind == SizePercent {
-		w = availW * n.size[0].Val
+	if szW.Kind == SizeFixed {
+		w = szW.Val
+	} else if szW.Kind == SizePercent {
+		w = availW * szW.Val
 	}
-	if n.size[1].Kind == SizeFixed {
-		h = n.size[1].Val
-	} else if n.size[1].Kind == SizePercent {
-		h = availH * n.size[1].Val
+	if szH.Kind == SizeFixed {
+		h = szH.Val
+	} else if szH.Kind == SizePercent {
+		h = availH * szH.Val
 	}
 	if w >= 0 && h >= 0 {
 		return w, h
@@ -341,8 +451,8 @@ func (v *View) measureIntrinsic(id NodeID, availW, availH float32) (w, h float32
 	}
 	switch n.kind {
 	case nodeRow:
-		if cnt > 1 && n.gap[0] > 0 {
-			cwSum += n.gap[0] * float32(cnt-1)
+		if cnt > 1 && gap[0] > 0 {
+			cwSum += gap[0] * float32(cnt-1)
 		}
 		if w < 0 {
 			w = cwSum + pad.Left + pad.Right
@@ -351,8 +461,8 @@ func (v *View) measureIntrinsic(id NodeID, availW, availH float32) (w, h float32
 			h = chMax + pad.Top + pad.Bottom
 		}
 	case nodeCol:
-		if cnt > 1 && n.gap[1] > 0 {
-			chSum += n.gap[1] * float32(cnt-1)
+		if cnt > 1 && gap[1] > 0 {
+			chSum += gap[1] * float32(cnt-1)
 		}
 		if w < 0 {
 			w = cwMax + pad.Left + pad.Right
@@ -429,10 +539,17 @@ func resolveAxis(sz Size, avail float32, forceFill bool) float32 {
 }
 
 func (v *View) setNodeRect(id NodeID, x, y, w, h float32) {
+	v.setNodeRectLayout(id, x, y, w, h, true)
+}
+
+func (v *View) setNodeRectLayout(id NodeID, x, y, w, h float32, markPosDirty bool) {
 	n := &v.nodes[id]
 	r := [4]float32{x, y, w, h}
 	if n.rect != r {
+		posOnly := n.rect[2] == r[2] && n.rect[3] == r[3]
 		n.rect = r
-		n.dirty |= nodeDirtyCommit
+		if !posOnly || markPosDirty {
+			v.markNodeDirty(id, nodeDirtyCommit)
+		}
 	}
 }

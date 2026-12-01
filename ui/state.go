@@ -169,18 +169,17 @@ func (s *State[T]) detachScope(v *View, scope ScopeID) {
 	}
 }
 
-func (s *State[T]) attachLeaf(v *View, target uint64, fn func(*View, uint64, T)) func() {
+func (s *State[T]) attachLeaf(v *View, target uint64, fn func(*View, uint64, T)) {
 	s.mu.Lock()
 	for i := range s.leafSubs {
 		if s.leafSubs[i].view == v && s.leafSubs[i].target == target {
 			s.leafSubs[i].fn = fn
 			s.mu.Unlock()
-			return func() { s.detachLeaf(v, target) }
+			return
 		}
 	}
 	s.leafSubs = append(s.leafSubs, stateLeafSub[T]{view: v, target: target, fn: fn})
 	s.mu.Unlock()
-	return func() { s.detachLeaf(v, target) }
 }
 
 func (s *State[T]) detachLeaf(v *View, target uint64) {

@@ -261,21 +261,22 @@ func hashColorPair(a, b [4]float32) uint64 {
 	return h
 }
 
-// colorBindingRes owns materialized L0 ParamID and L1 ColorBinding/Token resources for one color slot.
+// colorBindingRes owns materialized L0 ParamID and L1 ColorBinding/Token resources
+// for one reactive/interned color slot (0 GC pointers; State refs stored via slot indices).
 type colorBindingRes struct {
 	param         scene.ParamID
+	isSharedParam bool
+	isInterned    bool
 	bind          binding.ColorBindingID
 	link          binding.LinkID
 	ownTok        binding.TokenID
 	mixTok        binding.TokenID
-	baseSt        *State[Color]
-	mixSt         *State[Color]
+	baseTokSlot   uint32
+	mixTokSlot    uint32
 	scalar        binding.ScalarID
-	scSt          *State[float32]
+	scSlot        uint32
 	opSc          binding.ScalarID
-	opSt          *State[float32]
-	isSharedParam bool
-	isInterned    bool
+	opSlot        uint32
 	sig           colorSig
 }
 

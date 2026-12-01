@@ -49,7 +49,9 @@ func ZStack(c *Ctx) Handle { return newHandle(c, nodeZStack) }
 func Spacer(c *Ctx) Handle {
 	h := newHandle(c, nodeSpacer)
 	if h.id != 0 {
-		h.c.v.nodes[h.id].size = [2]Size{Fill, Fill}
+		n := &h.c.v.nodes[h.id]
+		n.setSizeAt(0, Fill)
+		n.setSizeAt(1, Fill)
 	}
 	return h
 }
@@ -64,16 +66,18 @@ func Text(c *Ctx, s string, style text.Style) Handle {
 	n := &v.nodes[h.id]
 	ct := v.allocColdText(n)
 	ct.node = h.id
-	if ct.unsub != nil {
-		ct.unsub()
-		ct.unsub = nil
-	}
-	if ct.st != nil || ct.str != s || ct.style != style {
+	if ct.st != nil {
+		ct.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 		ct.st = nil
+		ct.dirty = true
+	}
+	if ct.str != s || ct.style != style {
 		ct.str = s
 		ct.style = style
 		ct.dirty = true
-		n.dirty |= nodeDirtyLayout | nodeDirtyCommit
+	}
+	if ct.dirty {
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	return h
 }
@@ -91,26 +95,25 @@ func TextState(c *Ctx, st *State[string], style text.Style) Handle {
 	ct.node = h.id
 	txt := st.Peek()
 	if ct.st != st {
-		if ct.unsub != nil {
-			ct.unsub()
-			ct.unsub = nil
+		if ct.st != nil {
+			ct.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 		}
 		ct.st = st
 		if st != nil {
-			ct.unsub = st.attachLeaf(v, packSlotGen(n.coldText, ct.gen), notifyTextLeaf)
+			st.attachLeaf(v, packSlotGen(n.coldText, ct.gen), notifyTextLeaf)
 		}
 		ct.str = txt
 		ct.dirty = true
-		n.dirty |= nodeDirtyLayout | nodeDirtyCommit
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	} else if ct.str != txt {
 		ct.str = txt
 		ct.dirty = true
-		n.dirty |= nodeDirtyLayout | nodeDirtyCommit
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if ct.style != style {
 		ct.style = style
 		ct.dirty = true
-		n.dirty |= nodeDirtyLayout | nodeDirtyCommit
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	return h
 }
@@ -171,7 +174,9 @@ func (h Handle) Apply(s Style) Handle {
 
 func (h Handle) Size(w, hSize Size) Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].size = [2]Size{w, hSize}
+		n := &h.c.v.nodes[h.id]
+		n.setSizeAt(0, w)
+		n.setSizeAt(1, hSize)
 	}
 	return h
 }
@@ -183,14 +188,14 @@ func (h Handle) Fill() Handle {
 
 func (h Handle) W(w Size) Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].size[0] = w
+		h.c.v.nodes[h.id].setSizeAt(0, w)
 	}
 	return h
 }
 
 func (h Handle) H(hSize Size) Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].size[1] = hSize
+		h.c.v.nodes[h.id].setSizeAt(1, hSize)
 	}
 	return h
 }
@@ -209,21 +214,23 @@ func (h Handle) PadXY(x, y float32) Handle { return h.Pad(PadXY(x, y)) }
 
 func (h Handle) Gap(dp float32) Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].gap = [2]float32{dp, dp}
+		v := h.c.v
+		v.allocColdLayout(&v.nodes[h.id]).gap = [2]float32{dp, dp}
 	}
 	return h
 }
 
 func (h Handle) RowColGap(rowGap, colGap float32) Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].gap = [2]float32{colGap, rowGap}
+		v := h.c.v
+		v.allocColdLayout(&v.nodes[h.id]).gap = [2]float32{colGap, rowGap}
 	}
 	return h
 }
 
 func (h Handle) Align(main, cross Align) Handle {
 	if h.id != 0 {
-		h.c.v.nodes[h.id].align = [2]Align{main, cross}
+		h.c.v.nodes[h.id].setAlign(main, cross)
 	}
 	return h
 }
@@ -246,15 +253,14 @@ func (h Handle) Bg(col Color) Handle {
 	v := h.c.v
 	n := &v.nodes[h.id]
 	n.flags |= nodeFlagHasBg
+	n.bgRGBA = col.PackRGBA8()
 	if col.handle == 0 {
-		n.bgRGBA = col.PackRGBA8()
 		if n.coldPaint != 0 {
-			v.coldPaints[n.coldPaint].bg = col
+			v.coldPaints[n.coldPaint].bgHandle = 0
 		}
 		return h
 	}
-	n.bgRGBA = col.PackRGBA8()
-	v.allocColdPaint(n).bg = col
+	v.allocColdPaint(n).bgHandle = col.handle
 	return h
 }
 
@@ -272,7 +278,7 @@ func (h Handle) Fg(col Color) Handle {
 	if ct.color != col {
 		ct.color = col
 		ct.dirty = true
-		n.dirty |= nodeDirtyCommit
+		v.markNodeDirty(h.id, nodeDirtyCommit)
 	}
 	return h
 }
@@ -284,23 +290,41 @@ func (h Handle) Opacity(alpha Float) Handle {
 	}
 	v := h.c.v
 	n := &v.nodes[h.id]
-	n.opacity = clamp01(alpha.val)
-	if alpha.handle == 0 {
+	a := clamp01(alpha.val)
+	if alpha.handle == 0 && a >= 1 {
 		if n.coldLayer != 0 {
-			v.coldLayers[n.coldLayer].op = Const(n.opacity)
+			cl := &v.coldLayers[n.coldLayer]
+			cl.opacity = 1
+			cl.op = Const(1)
 		}
 		return h
 	}
-	v.allocColdLayer(n).op = alpha
+	cl := v.allocColdLayer(n)
+	cl.opacity = a
+	cl.op = alpha
 	return h
 }
 
-func (h Handle) Radius(r float32) Handle { return h.Corners(r, r, r, r) }
+func (h Handle) Radius(r float32) Handle {
+	if h.id != 0 {
+		n := &h.c.v.nodes[h.id]
+		n.radius = r
+		if n.coldPaint != 0 {
+			h.c.v.coldPaints[n.coldPaint].flags &^= paintFlagCorners
+		}
+	}
+	return h
+}
 
 func (h Handle) Corners(tl, tr, br, bl float32) Handle {
 	if h.id != 0 {
+		if tl == tr && tl == br && tl == bl {
+			return h.Radius(tl)
+		}
 		v := h.c.v
-		v.allocColdPaint(&v.nodes[h.id]).radii = [4]float32{tl, tr, br, bl}
+		cp := v.allocColdPaint(&v.nodes[h.id])
+		cp.radii = [4]float32{tl, tr, br, bl}
+		cp.flags |= paintFlagCorners
 	}
 	return h
 }
@@ -308,7 +332,12 @@ func (h Handle) Corners(tl, tr, br, bl float32) Handle {
 func (h Handle) Squircle(on bool) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdPaint(&v.nodes[h.id]).squircle = on
+		n := &v.nodes[h.id]
+		if on {
+			v.allocColdPaint(n).flags |= paintFlagSquircle
+		} else if n.coldPaint != 0 {
+			v.coldPaints[n.coldPaint].flags &^= paintFlagSquircle
+		}
 	}
 	return h
 }
@@ -316,7 +345,13 @@ func (h Handle) Squircle(on bool) Handle {
 func (h Handle) Border(b Border) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdPaint(&v.nodes[h.id]).border = b
+		n := &v.nodes[h.id]
+		if b.active() {
+			cp := v.allocColdPaint(n)
+			v.allocColdBorder(cp).border = b
+		} else if n.coldPaint != 0 && v.coldPaints[n.coldPaint].borderIdx != 0 {
+			v.coldBorders[v.coldPaints[n.coldPaint].borderIdx].border = Border{}
+		}
 	}
 	return h
 }
@@ -324,7 +359,13 @@ func (h Handle) Border(b Border) Handle {
 func (h Handle) Shadow(s Shadow) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdPaint(&v.nodes[h.id]).shadow = s
+		n := &v.nodes[h.id]
+		if s.Blur > 0 {
+			cp := v.allocColdPaint(n)
+			v.allocColdShadow(cp).shadow = s
+		} else if n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 {
+			v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx].shadow = Shadow{}
+		}
 	}
 	return h
 }
@@ -332,7 +373,13 @@ func (h Handle) Shadow(s Shadow) Handle {
 func (h Handle) Blur(b Blur) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		v.allocColdPaint(&v.nodes[h.id]).blur = b
+		n := &v.nodes[h.id]
+		if b.Radius > 0 {
+			cp := v.allocColdPaint(n)
+			v.allocColdBlur(cp).blur = b
+		} else if n.coldPaint != 0 && v.coldPaints[n.coldPaint].blurIdx != 0 {
+			v.freeColdBlur(&v.coldPaints[n.coldPaint])
+		}
 	}
 	return h
 }
@@ -406,7 +453,7 @@ func (h Handle) Transform3D(m [16]float32) Handle {
 		v := h.c.v
 		cl := v.allocColdLayer(&v.nodes[h.id])
 		cl.has3D = true
-		cl.m3d = m
+		v.allocColdTransform3D(cl).m3d = m
 	}
 	return h
 }
