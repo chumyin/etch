@@ -887,3 +887,62 @@ func TestRouterHoverLeaveNestedScrollAxisLockPauseLiftAndOpacityParam(t *testing
 		t.Fatalf("expected node 4 unclickable immediately after OpacityParam=0, got %+v", r2)
 	}
 }
+
+func TestRouterPolicyDelegationFlagPreserveFocusAndDragSlop(t *testing.T) {
+	sc := scene.NewScene(nil)
+	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+	vp := platform.RectF{X: 0, Y: 0, W: 400, H: 400}
+
+	idx := NewIndex()
+	idx.Add(Region{NodeID: 1, Bounds: platform.RectF{X: 10, Y: 10, W: 80, H: 40}, Flags: FlagFocusable | FlagPressable | FlagOpaque})
+	idx.Add(Region{NodeID: 2, Bounds: platform.RectF{X: 100, Y: 10, W: 80, H: 40}, Flags: FlagPressable | FlagPreserveFocus | FlagOpaque | FlagHoverable})
+	idx.Add(Region{NodeID: 3, Bounds: platform.RectF{X: 200, Y: 10, W: 80, H: 40}, Flags: FlagDraggable | FlagOpaque})
+
+	r := NewRouter()
+	// Focus node 1.
+	r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerDown, X: 20, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+	r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerUp, X: 20, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+	if r.Focused() != 1 {
+		t.Fatalf("expected node 1 focused, got %d", r.Focused())
+	}
+
+	// Clicking FlagPreserveFocus node 2 must preserve focus on 1 even under default policy.
+	res := r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerDown, X: 110, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+	if res.FocusChanged || r.Focused() != 1 {
+		t.Fatalf("expected FlagPreserveFocus to preserve focus on node 1, focused=%d res=%+v", r.Focused(), res)
+	}
+	r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerUp, X: 110, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+
+	// Under NoAutoFocusClear + NoAutoModalDismiss + NoPressCapture + tight DragSlop(2.0):
+	r.SetPolicy(RouterPolicy{
+		NoAutoFocusClear:   true,
+		NoAutoModalDismiss: true,
+		NoPressCapture:     true,
+		DragSlop:           2,
+	})
+	r.PushModal(ModalScope{ID: 77, Layer: 0, MinZOrder: 0, DismissOnOut: true}, nil, nil)
+	// Empty click neither auto-dismisses modal nor clears focus.
+	res = r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerDown, X: 380, Y: 380, Button: 0}, idx, plan, vp, nil, nil)
+	if res.DismissedModal != 0 || res.FocusChanged || r.Focused() != 1 {
+		t.Fatalf("expected NoAutoFocusClear/NoAutoModalDismiss to keep focus=1 & modal=0, got res=%+v", res)
+	}
+	r.PopModal(77)
+
+	// NoPressCapture allows hover tracking while pressing FlagPressable (non-capturable) node 2.
+	r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerDown, X: 110, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+	if r.Captured() != 0 {
+		t.Fatalf("expected NoPressCapture not to capture plain FlagPressable, got %d", r.Captured())
+	}
+	r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 350, Y: 350}, idx, plan, vp, nil, nil)
+	if r.Hovered() != 0 {
+		t.Fatalf("expected hover to clear when moving outside non-captured pressed button, hovered=%d", r.Hovered())
+	}
+	r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerUp, X: 350, Y: 350, Button: 0}, idx, plan, vp, nil, nil)
+
+	// Custom DragSlop=2 triggers DragExceeded cleanly at delta=3.
+	r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerDown, X: 220, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+	res = r.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 223, Y: 20}, idx, plan, vp, nil, nil)
+	if !res.DragExceeded {
+		t.Fatal("expected DragExceeded at dx=3 with DragSlop=2")
+	}
+}

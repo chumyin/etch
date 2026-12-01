@@ -561,3 +561,110 @@ func TestReduceMotionSettlePropagatesAndBindingLifecycleHardening(t *testing.T) 
 	}
 	tbl.FreeColorBinding(cb)
 }
+
+func TestScalarIDChannelsDirectParamLinksAndZeroAlloc(t *testing.T) {
+	sc := scene.NewScene(nil)
+	mot := motion.NewManager()
+	tbl := NewTable()
+
+	pCol, _ := sc.Params().Alloc(scene.ParamEntry{})
+	pOpacity, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+	bID, _ := sc.Brushes().Alloc(scene.BrushGPU{})
+
+	tA := tbl.AddColorToken([4]float32{0, 0, 0, 1})
+	tB := tbl.AddColorToken([4]float32{1, 0.5, 0.25, 1})
+
+	tr := mot.AddTween(motion.TweenSpec{Duration: 100 * time.Millisecond}, 0, 1, nil)
+	mot.Step(0, false)
+	scMix := tbl.AddScalarTrack(tr, 0)
+	scChan := tbl.AddScalar(2.5)
+	tbl.WatchScalar(scChan, 17)
+
+	cb := tbl.AddColorBinding(ColorBindingSpec{
+		Target:         pCol,
+		Base:           tA,
+		Mix:            MixLinear,
+		MixScalar:      scMix,
+		MixTarget:      tB,
+		ScalarChannels: [4]ScalarID{scChan, 0, 0, 0},
+	})
+	bb := tbl.AddBrushBinding(BrushBindingSpec{
+		Target:    bID,
+		Kind:      scene.BrushLinearGradient,
+		StartBase: tA,
+		EndBase:   tA,
+		Mix:       MixLinear,
+		MixScalar: scMix,
+		StartMix:  tB,
+		EndMix:    tB,
+	})
+	lk := tbl.AddLink(LinkSpec{
+		Scalar:      scMix,
+		TargetKind:  LinkParamAlpha,
+		TargetParam: pOpacity,
+		InMin:       0,
+		InMax:       1,
+		OutMin:      0,
+		OutMax:      1,
+		Clamp:       true,
+	})
+
+	// Initial flush at t=0.
+	paramChg, brushChg, _ := tbl.Flush(sc, mot, 0)
+	if !paramChg || !brushChg {
+		t.Fatalf("expected initial scalar/brush flush changes, got param=%v brush=%v", paramChg, brushChg)
+	}
+	if got, _ := sc.Params().Get(pCol); got.Scalars[0] != 2.5 {
+		t.Fatalf("expected Scalars[0]=2.5 from scChan, got %+v", got)
+	}
+
+	// Mid-tween at 50ms updates color, brush, and direct TargetParam scalars.
+	mot.Step(50*time.Millisecond, false)
+	tbl.Flush(sc, mot, 50*time.Millisecond)
+	if v, ok := tbl.ScalarValue(scMix); !ok || v <= 0.4 || v >= 0.6 {
+		t.Fatalf("expected scMix around 0.5 at mid-tween, got %v ok=%v", v, ok)
+	}
+	if opEntry, _ := sc.Params().Get(pOpacity); opEntry.Color[3] != 1 || opEntry.Scalars[0] <= 0.4 {
+		t.Fatalf("expected TargetParam to keep Color[3]=1 and update Scalars[0]~0.5, got %+v", opEntry)
+	}
+
+	// Explicit SetScalar notifies watched scopeID and updates bound param in 0 allocs/op.
+	tbl.SetScalar(scChan, 9.0)
+	drained := tbl.Scopes.Drain(nil)
+	if len(drained) != 1 || drained[0] != 17 {
+		t.Fatalf("expected scope 17 dirtied by SetScalar, got %v", drained)
+	}
+	tbl.Flush(sc, mot, 50*time.Millisecond)
+	if got, _ := sc.Params().Get(pCol); got.Scalars[0] != 9.0 {
+		t.Fatalf("expected Scalars[0]=9.0, got %+v", got)
+	}
+
+	// Generational ScalarID prevents stale reuse aliasing, and SetScalar + Flush is 0 allocs/op.
+	scIter := 0
+	allocs := testing.AllocsPerRun(50, func() {
+		scIter++
+		if scIter&1 == 0 {
+			tbl.SetScalar(scChan, 3.0)
+		} else {
+			tbl.SetScalar(scChan, 4.0)
+		}
+		tbl.Flush(sc, mot, 50*time.Millisecond)
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on SetScalar+Flush, got %v", allocs)
+	}
+	tbl.FreeScalar(mot, scChan)
+	scNew := tbl.AddScalar(1.0)
+	if scNew == scChan || tbl.SetScalar(scChan, 99.0) {
+		t.Fatalf("expected stale ScalarID %v rejected after free/reuse %v", scChan, scNew)
+	}
+
+	// FreeLink cleanly resets TargetParam back to 0 without affecting other targets.
+	tbl.FreeLink(lk)
+	tbl.Flush(sc, mot, 60*time.Millisecond)
+	if opEntry, _ := sc.Params().Get(pOpacity); opEntry.Scalars[0] != 0 {
+		t.Fatalf("expected TargetParam Scalars[0] reset to 0 after FreeLink, got %+v", opEntry)
+	}
+	_ = cb
+	_ = bb
+}

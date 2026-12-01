@@ -49,6 +49,16 @@ type hoverEntry struct {
 	hasHandler bool
 }
 
+// RouterPolicy configures optional delegation of Router-owned behavioral defaults.
+// Zero value preserves built-in focus clearing, modal auto-dismissal, press capture,
+// and platform.TouchSlop drag thresholds.
+type RouterPolicy struct {
+	NoAutoFocusClear   bool
+	NoAutoModalDismiss bool
+	NoPressCapture     bool
+	DragSlop           float64 // <= 0 defaults to platform.TouchSlop
+}
+
 // Router manages Hover, Press, Pointer Capture, Drag Slop, Cursor, Focus, and
 // Modal barriers directly against binding.Table and motion.Manager with 0 allocations.
 type Router struct {
@@ -66,11 +76,27 @@ type Router struct {
 	downX, downY   float64
 	dragSlop       bool
 	cursor         platform.Cursor
+	policy         RouterPolicy
 	hitsBuf        []Region
 }
 
 // NewRouter constructs a clean pointer/focus Router.
 func NewRouter() *Router { return &Router{} }
+
+// SetPolicy configures behavioral delegation overrides on r.
+func (r *Router) SetPolicy(p RouterPolicy) {
+	if r != nil {
+		r.policy = p
+	}
+}
+
+// Policy returns the active behavioral policy on r.
+func (r *Router) Policy() RouterPolicy {
+	if r == nil {
+		return RouterPolicy{}
+	}
+	return r.policy
+}
 
 func (r *Router) Hovered() uint64 {
 	if r == nil || r.hoverLen == 0 {
@@ -126,7 +152,9 @@ func (r *Router) PushModal(scope ModalScope, tbl *binding.Table, mot *motion.Man
 	r.capturedNode = 0
 	r.scrollNode = 0
 	r.dragSlop = false
-	r.SetFocus(0, 0, tbl, mot)
+	if !r.policy.NoAutoFocusClear {
+		r.SetFocus(0, 0, tbl, mot)
+	}
 	r.cursor = platform.CursorDefault
 	return true
 }
@@ -214,7 +242,11 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 	switch ev.Kind {
 	case platform.PointerMove:
 		if r.capturedNode != 0 && idx != nil {
-			if !r.dragSlop && math.Hypot(ev.X-r.downX, ev.Y-r.downY) >= platform.TouchSlop {
+			slop := r.policy.DragSlop
+			if slop <= 0 {
+				slop = platform.TouchSlop
+			}
+			if !r.dragSlop && math.Hypot(ev.X-r.downX, ev.Y-r.downY) >= slop {
 				r.dragSlop = true
 			}
 			if capReg, ok := idx.Find(r.capturedNode); ok && r.regionAllowed(&capReg, plan) {
@@ -268,12 +300,12 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 					r.setHoverChain(nil, tbl, mot, &res)
 					r.setCursor(&res, platform.CursorDefault)
 					top := r.modals[r.modalLen-1]
-					if top.DismissOnOut {
+					if top.DismissOnOut && !r.policy.NoAutoModalDismiss {
 						res.DismissedModal = top.ID
 						res.NeedsL2 = true
 					}
 				}
-				if r.focusedNode != 0 {
+				if r.focusedNode != 0 && !r.policy.NoAutoFocusClear {
 					if r.SetFocus(0, 0, tbl, mot) {
 						res.FocusChanged = true
 						res.NeedsL2 = true
@@ -293,14 +325,14 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 			if reg.Flags&(FlagPressable|FlagCapturable|FlagDraggable) != 0 || reg.HasHandler {
 				r.setPress(reg.NodeID, reg.Look, tbl, mot, &res)
 			}
-			if reg.Flags&(FlagCapturable|FlagDraggable|FlagPressable) != 0 {
+			if reg.Flags&(FlagCapturable|FlagDraggable) != 0 || (!r.policy.NoPressCapture && reg.Flags&FlagPressable != 0) {
 				r.capturedNode = reg.NodeID
 			}
 			if reg.Flags&FlagFocusable != 0 {
 				if r.SetFocus(reg.NodeID, reg.Look, tbl, mot) {
 					res.FocusChanged = true
 				}
-			} else if r.focusedNode != 0 {
+			} else if r.focusedNode != 0 && !r.policy.NoAutoFocusClear && reg.Flags&FlagPreserveFocus == 0 {
 				if r.SetFocus(0, 0, tbl, mot) {
 					res.FocusChanged = true
 				}

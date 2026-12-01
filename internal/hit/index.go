@@ -32,6 +32,8 @@ const (
 	FlagPassThrough
 	// FlagScrollable marks a Region as a PointerScroll target/container.
 	FlagScrollable
+	// FlagPreserveFocus prevents PointerDown on a non-focusable Region from auto-clearing Focus.
+	FlagPreserveFocus
 )
 
 // Region describes one retained interactive hit region bound to a scene LayerID.
