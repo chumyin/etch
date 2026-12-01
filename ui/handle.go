@@ -750,6 +750,21 @@ func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
 	return h
 }
 
+// Scroll enables hardware-bound GPU scrolling along the requested axes (defaulting
+// Zero Axes to ScrollVertical) backed by rt/motion tracks and rt/binding.
+func (h Handle) Scroll(opts ScrollOpts) Handle {
+	return h.ScrollState(nil, opts)
+}
+
+// ScrollState enables scrolling with an external *ScrollState controller for imperative
+// ScrollTo/ScrollBy/ApplyScroll and live offset observation.
+func (h Handle) ScrollState(st *ScrollState, opts ScrollOpts) Handle {
+	if h.id != 0 {
+		h.c.v.attachScrollFacet(h.id, st, opts)
+	}
+	return h
+}
+
 func (h Handle) Bg(col Color) Handle {
 	if h.id == 0 {
 		return h

@@ -275,6 +275,9 @@ func (v *View) hideSubtreeResources(id NodeID) {
 		n.chunk = 0
 	}
 	v.cleanupUnlayered(id)
+	if n.coldLayout != 0 {
+		v.cleanupScrollLayer(n.coldLayout)
+	}
 	if n.coldText != 0 {
 		ct := &v.coldTexts[n.coldText]
 		if ct.block != nil {
@@ -377,6 +380,12 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		n.chunk = 0
 	}
 
+	if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
+		effLayer = v.syncScrollContentLayer(id, effLayer, n.coldLayout)
+		childOX, childOY = 0, 0
+	} else if n.layoutFlags&layoutFlagScroll == 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
+		v.freeColdScroll(&v.coldLayouts[n.coldLayout])
+	}
 	v.commitChildList(id, effLayer, childOX, childOY)
 	v.nodes[id].dirty = 0
 	v.chunkMemos[id] = chunkCommitMemo{layer: parentLayer, zOrder: bgZ, ox: ox, oy: oy}
@@ -525,6 +534,9 @@ func (n *hotNode) hasVisualPaint() bool {
 }
 
 func (v *View) nodeNeedsLayer(n *hotNode) bool {
+	if n.layoutFlags&layoutFlagScroll != 0 {
+		return true
+	}
 	if n.coldLayer != 0 {
 		cl := &v.coldLayers[n.coldLayer]
 		if cl.opacity < 1 || cl.clip != ClipNone || cl.isolate || cl.has3D ||
@@ -1074,6 +1086,13 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 			flags |= scene.LayerIsolate
 		}
 	}
+	if n.layoutFlags&layoutFlagScroll != 0 && flags&(scene.LayerClipRect|scene.LayerClipRounded) == 0 {
+		if radii != ([4]float32{}) {
+			flags |= scene.LayerClipRounded
+		} else {
+			flags |= scene.LayerClipRect
+		}
+	}
 
 	txVal, tyVal := float32(0), float32(0)
 	sxVal, syVal := float32(1), float32(1)
@@ -1172,7 +1191,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 
 	if n.dirty&nodeDirtyBuild == 0 && cl.layerBind != 0 {
 		tbl.SetLayerBaseExact(cl.layerBind, baseX, baseY, sxVal, syVal, rotVal, baseOp)
-		tbl.SetLayerClip(cl.layerBind, cl.clip != ClipNone, flags, desc.ClipBounds, radii, 0)
+		tbl.SetLayerClip(cl.layerBind, cl.clip != ClipNone || n.layoutFlags&layoutFlagScroll != 0, flags, desc.ClipBounds, radii, 0)
 		return
 	}
 
@@ -1185,7 +1204,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 		ExplicitBaseScale: true,
 		BaseRot:           rotVal,
 		BaseOpacity:       baseOp,
-		HasClip:           cl.clip != ClipNone,
+		HasClip:           cl.clip != ClipNone || n.layoutFlags&layoutFlagScroll != 0,
 		ClipFlags:         flags,
 		BaseClip:          desc.ClipBounds,
 		BaseClipRadii:     radii,

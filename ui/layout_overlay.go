@@ -174,6 +174,11 @@ func (v *View) nodeWorldOrigin(id NodeID) (wx, wy float32) {
 	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
 		wx += v.nodes[cur].rect[0]
 		wy += v.nodes[cur].rect[1]
+		if p := v.nodes[cur].parent; p != 0 && v.nodes[p].layoutFlags&layoutFlagScroll != 0 {
+			sx, sy := v.nodeScrollOffset(p)
+			wx -= sx
+			wy -= sy
+		}
 	}
 	return wx, wy
 }

@@ -191,6 +191,15 @@ func (v *View) nodeBoundsAndVisible(id NodeID) (bounds, visible geom.RectF) {
 		p := cn.parent
 		if p != 0 && int(p) < len(v.nodes) {
 			pn := &v.nodes[p]
+			if pn.layoutFlags&layoutFlagScroll != 0 {
+				sx, sy := v.nodeScrollOffset(p)
+				visX0 -= sx
+				visX1 -= sx
+				visY0 -= sy
+				visY1 -= sy
+				accX -= sx
+				accY -= sy
+			}
 			if pn.layoutFlags&layoutFlagScroll != 0 || (pn.coldLayer != 0 && v.coldLayers[pn.coldLayer].clip != ClipNone) {
 				visX0 = max(visX0, 0)
 				visY0 = max(visY0, 0)

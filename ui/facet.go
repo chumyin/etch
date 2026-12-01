@@ -189,6 +189,29 @@ type ScrollIntoOpts struct {
 	Margin Edge
 }
 
+// ScrollAxes selects which axes of a Scroll container can scroll.
+type ScrollAxes uint8
+
+const (
+	ScrollNone       ScrollAxes = 0
+	ScrollVertical   ScrollAxes = 1 << 0
+	ScrollHorizontal ScrollAxes = 1 << 1
+	ScrollBoth       ScrollAxes = ScrollVertical | ScrollHorizontal
+)
+
+// ScrollOpts configures momentum scrolling, rubber-band bounce, and snap points
+// on GPU-bound Scroll containers. Zero Axes defaults to ScrollVertical.
+type ScrollOpts struct {
+	Axes            ScrollAxes
+	Friction        float64
+	BounceStiffness float64
+	BounceDamping   float64
+	SnapIntervalX   float32
+	SnapIntervalY   float32
+	SnapPointsX     []float32
+	SnapPointsY     []float32
+}
+
 // AnchorSide specifies which side of the target node an anchored overlay prefers.
 type AnchorSide uint8
 

@@ -273,12 +273,35 @@ type coldAnchor struct {
 	_           byte
 }
 
+// coldScroll stores pointer-free (noscan) layout bounds and L1 GPU motion/layer handles
+// for scrollable containers; managed *ScrollState and snap slices live in nodeHook.
+type coldScroll struct {
+	contentW     float32
+	contentH     float32
+	viewportW    float32
+	viewportH    float32
+	snapIntX     float32
+	snapIntY     float32
+	friction     float64
+	bounceStiff  float64
+	bounceDamp   float64
+	trackX       motion.TrackID
+	trackY       motion.TrackID
+	contentLayer scene.LayerID
+	layerBind    binding.LayerBindingID
+	axes         ScrollAxes
+	_            [3]byte
+}
+
 // nodeHook lives in a separate sparse slice on View so all hot/cold geometry
 // slabs remain 100% pointer-free (noscan).
 type nodeHook struct {
 	node        NodeID
 	custom      CustomLayout
 	onLayout    func(bounds, visible geom.RectF)
+	scrollState *ScrollState
+	snapPointsX []float32
+	snapPointsY []float32
 	lastBounds  geom.RectF
 	lastVisible geom.RectF
 	firedOnce   bool
@@ -1379,6 +1402,7 @@ func (v *View) freeSubtree(id NodeID) {
 		v.freeColdLayoutExtra(cl)
 		v.freeColdGrid(cl)
 		v.freeColdAnchor(cl)
+		v.freeColdScroll(cl)
 		v.freeNodeHook(cl)
 		*cl = coldLayout{}
 		v.freeLayouts = append(v.freeLayouts, n.coldLayout)
@@ -1619,6 +1643,12 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		if cl.hookIdx != 0 {
 			hk := &v.nodeHooks[cl.hookIdx]
 			hk.custom = nil
+			if hk.scrollState != nil {
+				hk.scrollState.detach(v)
+				hk.scrollState = nil
+			}
+			hk.snapPointsX = nil
+			hk.snapPointsY = nil
 			if hk.onLayout != nil {
 				hk.onLayout = nil
 				if v.onLayoutCount > 0 {
@@ -1645,6 +1675,7 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.coldGrids)*int(unsafe.Sizeof(coldGrid{})) +
 		len(v.gridTracks)*int(unsafe.Sizeof(Track{})) +
 		len(v.coldAnchors)*int(unsafe.Sizeof(coldAnchor{})) +
+		len(v.coldScrolls)*int(unsafe.Sizeof(coldScroll{})) +
 		len(v.coldPaints)*int(unsafe.Sizeof(coldPaint{})) +
 		len(v.coldBorders)*int(unsafe.Sizeof(coldBorder{})) +
 		len(v.coldShadows)*int(unsafe.Sizeof(coldShadow{})) +

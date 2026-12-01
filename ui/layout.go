@@ -34,6 +34,7 @@ func (v *View) layoutAll() {
 				if v.liveAnchors > 0 {
 					v.resolveAnchors(w, h)
 				}
+				v.flushScrollIntoView()
 				return
 			}
 		}
@@ -41,6 +42,7 @@ func (v *View) layoutAll() {
 			if v.liveAnchors > 0 {
 				v.resolveAnchors(w, h)
 			}
+			v.flushScrollIntoView()
 			return
 		}
 	}
@@ -52,6 +54,7 @@ func (v *View) layoutAll() {
 	if v.liveAnchors > 0 {
 		v.resolveAnchors(w, h)
 	}
+	v.flushScrollIntoView()
 }
 
 func (v *View) clearDirtyBoundaries() {
@@ -355,6 +358,14 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 
 	var baseline float32
 	hasFloat := false
+	var scrollAxes ScrollAxes
+	if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
+		scrollAxes = v.coldScrolls[v.coldLayouts[n.coldLayout].scrollIdx].axes
+	}
+	scrollH := scrollAxes&ScrollHorizontal != 0
+	scrollV := scrollAxes&ScrollVertical != 0
+	const scrollUnbounded = float32(1e6)
+	var contentW, contentH float32
 
 	switch n.kind {
 	case nodeText:
@@ -373,6 +384,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			h = mh + insets.Top + insets.Bottom
 		}
 		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
+		contentW, contentH = w, h
 		baseline = insets.Top + tBase
 		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 
@@ -390,21 +402,27 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if hugH {
 			innerH = availInnerH
 		}
+		linInnerW, linInnerH := innerW, innerH
+		if scrollH {
+			linInnerW = scrollUnbounded
+		}
+		if scrollV {
+			linInnerH = scrollUnbounded
+		}
 		var usedMain, maxCross, childBase float32
-		usedMain, maxCross, childBase, hasFloat = v.layoutLinear(id, horizontal, rtl, insets, innerW, innerH, hugW, hugH)
+		usedMain, maxCross, childBase, hasFloat = v.layoutLinear(id, horizontal, rtl, insets, linInnerW, linInnerH, hugW || scrollH, hugH || scrollV)
+		if horizontal {
+			contentW = usedMain + insets.Left + insets.Right
+			contentH = maxCross + insets.Top + insets.Bottom
+		} else {
+			contentW = maxCross + insets.Left + insets.Right
+			contentH = usedMain + insets.Top + insets.Bottom
+		}
 		if hugW {
-			if horizontal {
-				w = usedMain + insets.Left + insets.Right
-			} else {
-				w = maxCross + insets.Left + insets.Right
-			}
+			w = contentW
 		}
 		if hugH {
-			if horizontal {
-				h = maxCross + insets.Top + insets.Bottom
-			} else {
-				h = usedMain + insets.Top + insets.Bottom
-			}
+			h = contentH
 		}
 		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 		baseline = childBase
@@ -423,13 +441,22 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if hugH {
 			innerH = availInnerH
 		}
+		wrapInnerW, wrapInnerH := innerW, innerH
+		if scrollH {
+			wrapInnerW = scrollUnbounded
+		}
+		if scrollV {
+			wrapInnerH = scrollUnbounded
+		}
 		var usedW, usedH, childBase float32
-		usedW, usedH, childBase, hasFloat = v.layoutWrap(id, rtl, insets, innerW, innerH, hugW, hugH)
+		usedW, usedH, childBase, hasFloat = v.layoutWrap(id, rtl, insets, wrapInnerW, wrapInnerH, hugW || scrollH, hugH || scrollV)
+		contentW = usedW + insets.Left + insets.Right
+		contentH = usedH + insets.Top + insets.Bottom
 		if hugW {
-			w = usedW + insets.Left + insets.Right
+			w = contentW
 		}
 		if hugH {
-			h = usedH + insets.Top + insets.Bottom
+			h = contentH
 		}
 		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 		baseline = childBase
@@ -448,13 +475,22 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if hugH {
 			innerH = availInnerH
 		}
+		gridInnerW, gridInnerH := innerW, innerH
+		if scrollH {
+			gridInnerW = scrollUnbounded
+		}
+		if scrollV {
+			gridInnerH = scrollUnbounded
+		}
 		var usedW, usedH, childBase float32
-		usedW, usedH, childBase, hasFloat = v.layoutGrid(id, rtl, insets, innerW, innerH, hugW, hugH)
+		usedW, usedH, childBase, hasFloat = v.layoutGrid(id, rtl, insets, gridInnerW, gridInnerH, hugW || scrollH, hugH || scrollV)
+		contentW = usedW + insets.Left + insets.Right
+		contentH = usedH + insets.Top + insets.Bottom
 		if hugW {
-			w = usedW + insets.Left + insets.Right
+			w = contentW
 		}
 		if hugH {
-			h = usedH + insets.Top + insets.Bottom
+			h = contentH
 		}
 		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 		baseline = childBase
@@ -473,15 +509,24 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if hugH {
 			innerH = availInnerH
 		}
+		childInnerW, childInnerH := innerW, innerH
+		if scrollH {
+			childInnerW = scrollUnbounded
+		}
+		if scrollV {
+			childInnerH = scrollUnbounded
+		}
 		if n.layoutFlags&layoutFlagCustom != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
 			if custom := v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx].custom; custom != nil {
 				var usedW, usedH, childBase float32
-				usedW, usedH, childBase, hasFloat = v.layoutCustom(id, custom, rtl, insets, innerW, innerH, hugW, hugH, false)
+				usedW, usedH, childBase, hasFloat = v.layoutCustom(id, custom, rtl, insets, childInnerW, childInnerH, hugW || scrollH, hugH || scrollV, false)
+				contentW = usedW + insets.Left + insets.Right
+				contentH = usedH + insets.Top + insets.Bottom
 				if hugW {
-					w = usedW + insets.Left + insets.Right
+					w = contentW
 				}
 				if hugH {
-					h = usedH + insets.Top + insets.Bottom
+					h = contentH
 				}
 				w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 				baseline = childBase
@@ -513,11 +558,11 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			}
 			effW := v.effectiveAxis(ch, 0)
 			effH := v.effectiveAxis(ch, 1)
-			cfw := effW.Kind == SizeFill || (isScope && forceW && (effW.Kind == SizeAuto || effW.Kind == SizeFill))
-			cfh := effH.Kind == SizeFill || (isScope && forceH && (effH.Kind == SizeAuto || effH.Kind == SizeFill))
+			cfw := (!scrollH && effW.Kind == SizeFill) || (isScope && forceW && (effW.Kind == SizeAuto || effW.Kind == SizeFill))
+			cfh := (!scrollV && effH.Kind == SizeFill) || (isScope && forceH && (effH.Kind == SizeAuto || effH.Kind == SizeFill))
 			markPos := !alignBox || cn.flags&nodeFlagExplicitPos != 0
 			px, py := cn.rect[0], cn.rect[1]
-			v.layoutNodeAt(ch, insets.Left, insets.Top, innerW, innerH, cfw, cfh, markPos, rtl)
+			v.layoutNodeAt(ch, insets.Left, insets.Top, childInnerW, childInnerH, cfw, cfh, markPos, rtl)
 			if alignBox && !markPos {
 				v.layoutChildScratch = append(v.layoutChildScratch, layoutChildItem{id: ch, x: px, y: py})
 			}
@@ -534,11 +579,13 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 				}
 			}
 		}
+		contentW = maxR + insets.Right
+		contentH = maxB + insets.Bottom
 		if hugW {
-			w = maxR + insets.Right
+			w = contentW
 		}
 		if hugH {
-			h = maxB + insets.Bottom
+			h = contentH
 		}
 		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 
@@ -603,6 +650,9 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 
 	if hasFloat {
 		v.layoutFloats(id, n.rect[2], n.rect[3], rtl)
+	}
+	if scrollAxes != 0 {
+		v.syncScrollLayoutState(id, max(contentW, n.rect[2]), max(contentH, n.rect[3]), n.rect[2], n.rect[3])
 	}
 
 	n = &v.nodes[id]
