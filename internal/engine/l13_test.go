@@ -444,6 +444,51 @@ func TestCanvasSubChunksPatchAndAuditParity(t *testing.T) {
 	}
 }
 
+func TestCanvasUnpinImageGranular(t *testing.T) {
+	h, err := NewHarness(HarnessOptions{Width: 128, Height: 96, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	c := NewCanvas(h.Surface, 0, 1)
+	defer c.Free()
+
+	pix := make([]byte, 8*8*4)
+	for i := range pix {
+		pix[i] = 200
+	}
+	t1, ok1 := c.PinImage(8, 8, 32, gpu.FormatBGRA8Premul, pix)
+	t2, ok2 := c.PinImage(8, 8, 32, gpu.FormatBGRA8Premul, pix)
+	t3, ok3 := c.PinImage(8, 8, 32, gpu.FormatBGRA8Premul, pix)
+	if !ok1 || !ok2 || !ok3 || c.PinnedCount() != 3 {
+		t.Fatalf("expected 3 pinned tiles, got ok=(%v,%v,%v) count=%d", ok1, ok2, ok3, c.PinnedCount())
+	}
+	tileBytes := uint64(8 * 8 * 4)
+	if used := h.Runtime.Images.UsedBytes(); used != 3*tileBytes {
+		t.Fatalf("expected %d image cache bytes, got %d", 3*tileBytes, used)
+	}
+
+	// Unpin middle tile: remaining tiles stay intact and UsedBytes drops by 1 tile.
+	if !c.UnpinImage(t2) || c.PinnedCount() != 2 {
+		t.Fatalf("expected UnpinImage(t2) to succeed cleanly, count=%d", c.PinnedCount())
+	}
+	if c.UnpinImage(t2) {
+		t.Fatal("expected duplicate UnpinImage(t2) to return false")
+	}
+	if used := h.Runtime.Images.UsedBytes(); used != 2*tileBytes {
+		t.Fatalf("expected %d image cache bytes after UnpinImage(t2), got %d", 2*tileBytes, used)
+	}
+	if !h.Runtime.Images.Has(t1.ID, t1.Generation) || h.Runtime.Images.Has(t2.ID, t2.Generation) || !h.Runtime.Images.Has(t3.ID, t3.Generation) {
+		t.Fatalf("expected t1 & t3 to remain resident and t2 removed")
+	}
+
+	c.UnpinAll()
+	if c.PinnedCount() != 0 || h.Runtime.Images.UsedBytes() != 0 {
+		t.Fatalf("expected UnpinAll to release all bytes, count=%d used=%d", c.PinnedCount(), h.Runtime.Images.UsedBytes())
+	}
+}
+
 func BenchmarkTextBlockRecolor0Alloc(b *testing.B) {
 	rt := NewRuntime(RuntimeOptions{Backend: "software"})
 	defer rt.Close()

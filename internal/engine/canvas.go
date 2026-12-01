@@ -148,6 +148,40 @@ func (c *Canvas) PinImage(w, h, stride int, format gpu.ImageFormat, pix []byte) 
 	return handle, true
 }
 
+// UnpinImage unpins and removes a single pinned ImageHandle from c in O(1) swap-remove.
+func (c *Canvas) UnpinImage(handle gpu.ImageHandle) bool {
+	if c == nil || handle.ID == 0 {
+		return false
+	}
+	idx := -1
+	for i, h := range c.pinned {
+		if h.ID == handle.ID && (handle.Generation == 0 || h.Generation == handle.Generation) {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	h := c.pinned[idx]
+	last := len(c.pinned) - 1
+	c.pinned[idx] = c.pinned[last]
+	c.pinned = c.pinned[:last]
+	if c.surf != nil && c.surf.rt != nil && c.surf.rt.Images != nil {
+		c.surf.rt.Images.Unpin(h.ID)
+		c.surf.rt.Images.RemoveHandle(h)
+	}
+	return true
+}
+
+// PinnedCount returns the number of ImageHandles currently pinned by c.
+func (c *Canvas) PinnedCount() int {
+	if c == nil {
+		return 0
+	}
+	return len(c.pinned)
+}
+
 // UnpinAll unpins and removes all ImageHandles pinned through c.
 func (c *Canvas) UnpinAll() {
 	if c == nil {
