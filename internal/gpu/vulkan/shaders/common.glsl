@@ -67,6 +67,12 @@ struct BlurUniforms {
 
 const uint PRIM_KIND_GLYPH         = 1u;
 const uint PRIM_KIND_SHADOW        = 3u;
+const uint PRIM_KIND_DECORATION    = 6u;
+
+const uint DECO_DOTTED             = 1u;
+const uint DECO_DASHED             = 2u;
+const uint DECO_WAVY               = 3u;
+const uint DECO_DOUBLE             = 4u;
 
 const uint PRIM_FLAG_INLINE_COLOR  = 1u << 0;
 const uint PRIM_FLAG_SNAP_TEXT     = 1u << 3;

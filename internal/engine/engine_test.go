@@ -1744,3 +1744,123 @@ func TestSurfaceTargetStandaloneWithoutConnOrWindow(t *testing.T) {
 		t.Fatalf("expected standalone Capture 400x200, got %dx%d len=%d", w, h, len(pix))
 	}
 }
+
+func TestTextBlockSpansDecorationsOrderAndZeroAlloc(t *testing.T) {
+	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	defer rt.Close()
+
+	s := NewSurface(SurfaceOptions{Runtime: rt, NoResidencyTimer: true})
+	defer s.Detach()
+	s.AttachTarget(SurfaceTarget{InitialWidth: 320, InitialHeight: 160, InitialScale: 1})
+
+	sc := s.Scene()
+	fgParam, _ := sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.95, 0.95, 0.95, 1)})
+	spanParam, _ := sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.95, 0.25, 0.25, 1)})
+	bgParam, _ := sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.2, 0.5, 0.9, 0.35)})
+	selParam, _ := sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.15, 0.4, 0.85, 0.5)})
+	caretParam, _ := sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(1, 1, 1, 1)})
+	decoParam, _ := sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.9, 0.8, 0.2, 1)})
+
+	// JoinedRuns: true exercises color-span run breaking; second block with JoinedRuns: false exercises AppendLinePrimitivesSpanned.
+	for _, joined := range []bool{true, false} {
+		tb := NewTextBlock(s, TextBlockSpec{
+			FgParam:    fgParam,
+			SelParam:   selParam,
+			CaretParam: caretParam,
+			Params:     text.Params{Text: "Hello World\nSecond Line!", Style: text.Style{Size: 16}, Width: 280},
+			Opaque:     joined,
+			JoinedRuns: joined,
+		})
+		// Unsorted spans should be sorted cleanly without corrupting output.
+		tb.SetFgSpans([]TextColorSpan{
+			{Start: 12, End: 18, InlineRGBA: scene.PackRGBA8(80, 220, 120, 255)},
+			{Start: 6, End: 11, Param: spanParam},
+		})
+		tb.SetBgSpans([]TextBgSpan{
+			{Start: 12, End: 18, Param: bgParam, Radii: [4]float32{3, 3, 3, 3}, PadY: 1},
+			{Start: 0, End: 5, InlineRGBA: scene.PackRGBA8(60, 60, 140, 200)},
+		})
+		tb.SetDecorations([]TextDecorationSpan{
+			{Start: 12, End: 18, Kind: text.Underline, Style: text.LineStyle{Pattern: text.PatternWavy, Thick: 1.5, Period: 8}, Param: decoParam},
+			{Start: 0, End: 5, Kind: text.Underline, Style: text.LineStyle{Pattern: text.PatternDotted, Thick: 1.5}, Param: decoParam},
+			{Start: 6, End: 11, Kind: text.Strikethrough, Style: text.LineStyle{Pattern: text.PatternDashed, Thick: 1.5}, Param: decoParam},
+			{Start: 19, End: 23, Kind: text.Underline, Style: text.LineStyle{Pattern: text.PatternDouble, Thick: 1}, Param: decoParam},
+		})
+		tb.SetSelection(2, 9, 9, true)
+		tb.Sync()
+
+		if !tb.selChunk.Valid() || !tb.chunk.Valid() || !tb.caretChunk.Valid() {
+			t.Fatalf("joined=%v expected sel/glyph/caret chunks valid, got %d/%d/%d", joined, tb.selChunk, tb.chunk, tb.caretChunk)
+		}
+		selPrims := sc.Slab().ChunkPrimitives(tb.selChunk)
+		if len(selPrims) < 3 {
+			t.Fatalf("joined=%v expected >= 3 overlay prims (2 bg + sel), got %d", joined, len(selPrims))
+		}
+		if selPrims[0].ParamID != 0 || (selPrims[0].Flags&scene.PrimFlagInlineColor) == 0 || selPrims[len(selPrims)-1].ParamID != selParam {
+			t.Fatalf("joined=%v expected bg spans ordered before selection rect, got %+v", joined, selPrims)
+		}
+
+		glyphPrims := sc.Slab().ChunkPrimitives(tb.chunk)
+		var sawDefaultFg, sawSpanParam, sawInlineSpan, sawDeco bool
+		for _, p := range glyphPrims {
+			if p.Kind == scene.PrimGlyph {
+				if p.ParamID == fgParam {
+					sawDefaultFg = true
+				}
+				if p.ParamID == spanParam {
+					sawSpanParam = true
+				}
+				if p.ParamID == 0 && (p.Flags&scene.PrimFlagInlineColor) != 0 {
+					sawInlineSpan = true
+				}
+			}
+			if p.Kind == scene.PrimDecoration {
+				sawDeco = true
+			}
+		}
+		if !sawDefaultFg || !sawSpanParam || !sawInlineSpan || !sawDeco {
+			t.Fatalf("joined=%v missing prim types: default=%v spanParam=%v inline=%v deco=%v", joined, sawDefaultFg, sawSpanParam, sawInlineSpan, sawDeco)
+		}
+
+		// Clearing bg+sel keeps selChunk alive cleanly and allocates 0 in steady Sync().
+		tb.Sync()
+		allocs := testing.AllocsPerRun(50, func() {
+			tb.Sync()
+		})
+		if allocs != 0 {
+			t.Fatalf("joined=%v expected 0 allocs/op on steady TextBlock.Sync(), got %v", joined, allocs)
+		}
+		tb.SetBgSpans(nil)
+		tb.SetSelection(0, 0, 0, false)
+		tb.Sync()
+		if !tb.selChunk.Valid() {
+			t.Fatalf("joined=%v expected empty selChunk kept alive cleanly", joined)
+		}
+		tb.Free()
+	}
+
+	// Render a frame with spans and verify pixels were produced.
+	tb2 := NewTextBlock(s, TextBlockSpec{
+		OriginX:    12,
+		OriginY:    12,
+		FgParam:    fgParam,
+		SelParam:   selParam,
+		CaretParam: caretParam,
+		Params:     text.Params{Text: "Etch Spans", Style: text.Style{Size: 18}},
+	})
+	tb2.SetDecorations([]TextDecorationSpan{{Start: 0, End: 10, Kind: text.Underline, Style: text.LineStyle{Pattern: text.PatternWavy, Thick: 1.5}, Param: decoParam}})
+	tb2.Sync()
+	defer tb2.Free()
+	s.StepFrame(platform.SurfaceEvent{Timestamp: 8 * time.Millisecond})
+	_, _, px := s.Capture()
+	nonZero := false
+	for _, b := range px {
+		if b != 0 {
+			nonZero = true
+			break
+		}
+	}
+	if !nonZero {
+		t.Fatal("expected TextBlock spans + wavy underline to render non-zero pixels")
+	}
+}

@@ -20,6 +20,17 @@ const (
 	SolidUnderline
 )
 
+// LinePattern chooses how a decoration stroke is rendered.
+type LinePattern uint8
+
+const (
+	PatternSolid LinePattern = iota
+	PatternDotted
+	PatternDashed
+	PatternWavy
+	PatternDouble
+)
+
 // LineStyle is how a decoration's line is drawn where the font leaves it
 // otherwise.
 type LineStyle struct {
@@ -33,6 +44,12 @@ type LineStyle struct {
 	// the glyphs where it is then. Strikethroughs stay where they are.
 	Offset    float32
 	HasOffset bool
+	// Pattern selects solid, dotted, dashed, wavy, or double rendering.
+	Pattern LinePattern
+	// Period optionally overrides the pattern repeat period in DIPs (<= 0 uses defaults).
+	Period float32
+	// Phase shifts repeating patterns along X in DIPs.
+	Phase float32
 }
 
 // A Stroke is a stretch of a decoration's line, in device pixels: from X0
@@ -140,11 +157,46 @@ func (s *System) AppendDecorations(dst []scene.Primitive, l *Layout, li, i, j in
 		}
 		x := st.X0 * invScale
 		y := st.Top * invScale
-		if colorParam != 0 {
-			dst = append(dst, scene.RectPrimitive(layerID, x, y, w, h, [4]float32{}, 0, colorParam, 0))
-		} else {
-			dst = append(dst, scene.InlineRectPrimitive(layerID, x, y, w, h, [4]float32{}, 0, inlineRGBA))
+		if ls.Pattern == PatternSolid {
+			if colorParam != 0 {
+				dst = append(dst, scene.RectPrimitive(layerID, x, y, w, h, [4]float32{}, 0, colorParam, 0))
+			} else {
+				dst = append(dst, scene.InlineRectPrimitive(layerID, x, y, w, h, [4]float32{}, 0, inlineRGBA))
+			}
+			continue
 		}
+		thick := h
+		midY := y + h*0.5
+		period := ls.Period
+		var ampOrDash float32
+		decoH := thick + 2
+		switch ls.Pattern {
+		case PatternWavy:
+			if period <= 0 {
+				period = max(thick*4.0, 6.0)
+			}
+			ampOrDash = max(thick*0.9, 1.25)
+			decoH = ampOrDash*2 + thick + 2
+		case PatternDotted:
+			if period <= 0 {
+				period = max(thick*2.5, 3.5)
+			}
+		case PatternDashed:
+			if period <= 0 {
+				period = max(thick*5.0, 8.0)
+			}
+			ampOrDash = period * 0.55
+		case PatternDouble:
+			sep := max(thick, 1.0)
+			ampOrDash = sep
+			decoH = sep*2 + thick + 2
+		}
+		decoY := midY - decoH*0.5
+		dst = append(dst, scene.DecorationPrimitive(
+			layerID, x, decoY, w, decoH,
+			scene.DecorationPattern(ls.Pattern), thick, period, ampOrDash, ls.Phase,
+			colorParam, inlineRGBA,
+		))
 	}
 	return dst
 }

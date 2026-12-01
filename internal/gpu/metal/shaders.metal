@@ -87,6 +87,12 @@ static_assert(__builtin_offsetof(BrushGPU, color1) == 40, "BrushGPU.color1 offse
 static_assert(__builtin_offsetof(BrushGPU, stops) == 56, "BrushGPU.stops offset must match Go");
 
 constant uint8_t  PRIM_KIND_SHADOW          = 3u;
+constant uint8_t  PRIM_KIND_DECORATION      = 6u;
+
+constant uint16_t DECO_DOTTED               = 1u;
+constant uint16_t DECO_DASHED               = 2u;
+constant uint16_t DECO_WAVY                 = 3u;
+constant uint16_t DECO_DOUBLE               = 4u;
 
 constant uint16_t PRIM_FLAG_INLINE_COLOR    = 1u << 0;
 constant uint16_t PRIM_FLAG_SNAP_TEXT       = 1u << 3;
@@ -164,6 +170,50 @@ inline float sd_rounded_box(float2 p, float2 b, float4 r) {
     rad = clamp(rad, 0.0f, min(b.x, b.y));
     float2 q = abs(p) - b + rad;
     return ((q.x > 0.0f && q.y > 0.0f) ? length(q) : max(q.x, q.y)) - rad;
+}
+
+inline float eval_decoration_cov(float rx, float ry, float bw_px, float hy, uint16_t pattern, float4 extra, float scale) {
+    float cap_x = max(-rx, rx - bw_px);
+    float clip_box = max(cap_x, fabs(ry) - hy);
+    float thick = max(extra.x * scale, 1.0f);
+    float r_half = thick * 0.5f;
+    float d;
+    if (pattern == DECO_DOTTED) {
+        float period = max(extra.y * scale, thick * 2.0f);
+        float phase = extra.w * scale;
+        float u = rx + phase;
+        float cx = (floor(u / period) + 0.5f) * period;
+        float dx = u - cx;
+        d = max(length(float2(dx, ry)) - r_half, clip_box);
+    } else if (pattern == DECO_DASHED) {
+        float period = max(extra.y * scale, thick * 3.0f);
+        float dash_w = (extra.z > 0.0f) ? min(extra.z * scale, period) : (period * 0.55f);
+        float phase = extra.w * scale;
+        float u = rx + phase;
+        float cx = (floor(u / period) + 0.5f) * period;
+        float qx = fabs(u - cx) - dash_w * 0.5f;
+        float qy = fabs(ry) - r_half;
+        float box_d = (qx > 0.0f && qy > 0.0f) ? length(float2(qx, qy)) : max(qx, qy);
+        d = max(box_d, clip_box);
+    } else if (pattern == DECO_WAVY) {
+        float period = max(extra.y * scale, thick * 3.0f);
+        float amp = (extra.z > 0.0f) ? (extra.z * scale) : (thick * 0.9f);
+        amp = min(amp, max(hy - r_half, 0.0f));
+        float phase = extra.w * scale;
+        float k = 6.28318530718f / period;
+        float theta = k * (rx + phase);
+        float wy = amp * sin(theta);
+        float dydx = amp * k * cos(theta);
+        float d_wave = fabs(ry - wy) * rsqrt(1.0f + dydx * dydx) - r_half;
+        d = max(d_wave, clip_box);
+    } else if (pattern == DECO_DOUBLE) {
+        float half_sep = (extra.z > 0.0f) ? (extra.z * scale) : thick;
+        half_sep = min(half_sep, max(hy - r_half, 0.0f));
+        d = max(fabs(fabs(ry) - half_sep) - r_half, clip_box);
+    } else {
+        d = max(cap_x, fabs(ry) - r_half);
+    }
+    return clamp(0.5f - d, 0.0f, 1.0f);
 }
 
 inline float ign_dither(float2 px) {
@@ -454,6 +504,15 @@ fragment float4 fs_sdf(
             float erfc_abs = t * (0.254829592f + t * (-0.284496736f + t * (1.421413741f + t * (-1.453152027f + t * 1.061405429f)))) * exp(-z * z);
             cov = (z >= 0.0f) ? (0.5f * erfc_abs) : (1.0f - 0.5f * erfc_abs);
         }
+        if (cov <= 0.0f) {
+            discard_fragment();
+        }
+        float4 col = float4(resolve_color(p, params, u.param_count));
+        return col * (cov * clip_cov);
+    }
+
+    if (p.kind == PRIM_KIND_DECORATION) {
+        float cov = eval_decoration_cov(in.local_px.x - p.bounds.x * scale, in.local_px.y - center.y, hx * 2.0f, hy, p.aux_id, p.extra, scale);
         if (cov <= 0.0f) {
             discard_fragment();
         }

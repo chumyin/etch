@@ -76,6 +76,50 @@ vec4 eval_brush(PrimitiveGPU p, vec2 local_dip) {
     return mix(c0, c1, t);
 }
 
+float eval_decoration_cov(float rx, float ry, float bw_px, float hy, uint pattern, vec4 extra, float scale) {
+    float cap_x = max(-rx, rx - bw_px);
+    float clip_box = max(cap_x, abs(ry) - hy);
+    float thick = max(extra.x * scale, 1.0);
+    float r_half = thick * 0.5;
+    float d;
+    if (pattern == DECO_DOTTED) {
+        float period = max(extra.y * scale, thick * 2.0);
+        float phase = extra.w * scale;
+        float u = rx + phase;
+        float cx = (floor(u / period) + 0.5) * period;
+        float dx = u - cx;
+        d = max(length(vec2(dx, ry)) - r_half, clip_box);
+    } else if (pattern == DECO_DASHED) {
+        float period = max(extra.y * scale, thick * 3.0);
+        float dash_w = (extra.z > 0.0) ? min(extra.z * scale, period) : (period * 0.55);
+        float phase = extra.w * scale;
+        float u = rx + phase;
+        float cx = (floor(u / period) + 0.5) * period;
+        float qx = abs(u - cx) - dash_w * 0.5;
+        float qy = abs(ry) - r_half;
+        float box_d = (qx > 0.0 && qy > 0.0) ? length(vec2(qx, qy)) : max(qx, qy);
+        d = max(box_d, clip_box);
+    } else if (pattern == DECO_WAVY) {
+        float period = max(extra.y * scale, thick * 3.0);
+        float amp = (extra.z > 0.0) ? (extra.z * scale) : (thick * 0.9);
+        amp = min(amp, max(hy - r_half, 0.0));
+        float phase = extra.w * scale;
+        float k = 6.28318530718 / period;
+        float theta = k * (rx + phase);
+        float wy = amp * sin(theta);
+        float dydx = amp * k * cos(theta);
+        float d_wave = abs(ry - wy) * inversesqrt(1.0 + dydx * dydx) - r_half;
+        d = max(d_wave, clip_box);
+    } else if (pattern == DECO_DOUBLE) {
+        float half_sep = (extra.z > 0.0) ? (extra.z * scale) : thick;
+        half_sep = min(half_sep, max(hy - r_half, 0.0));
+        d = max(abs(abs(ry) - half_sep) - r_half, clip_box);
+    } else {
+        d = max(cap_x, abs(ry) - r_half);
+    }
+    return clamp(0.5 - d, 0.0, 1.0);
+}
+
 void main() {
     PrimitiveGPU p = prims[v_prim_id];
     LayerGPU layer = layers[prim_layer_id(p)];
@@ -120,6 +164,14 @@ void main() {
     float hx = p.bounds.z * 0.5 * scale;
     float hy = p.bounds.w * 0.5 * scale;
     vec2 center = vec2(p.bounds.x * scale + hx, p.bounds.y * scale + hy);
+    if (prim_kind(p) == PRIM_KIND_DECORATION) {
+        float cov = eval_decoration_cov(v_local_px.x - p.bounds.x * scale, v_local_px.y - center.y, hx * 2.0, hy, prim_aux_id(p), p.extra, scale);
+        if (cov <= 0.0) {
+            discard;
+        }
+        o_color = resolve_color(p) * (cov * clip_cov);
+        return;
+    }
     vec4 radii = p.uv_or_radii * scale;
 
     float dist = sd_rounded_box(v_local_px - center, vec2(hx, hy), radii);

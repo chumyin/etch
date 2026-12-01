@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"sort"
 	"unicode/utf8"
 
@@ -10,6 +12,19 @@ import (
 	"github.com/ekesti/etch/internal/scene"
 	"github.com/ekesti/etch/internal/text"
 )
+
+// TextColorSpan overrides the glyph foreground ParamID (or InlineRGBA when Param == 0) over rune range [Start, End).
+type TextColorSpan = text.ColorSpan
+
+// TextBgSpan paints a background highlight behind rune range [Start, End) before selection and glyphs.
+type TextBgSpan struct {
+	Start      int
+	End        int
+	Param      scene.ParamID
+	InlineRGBA uint32
+	Radii      [4]float32
+	PadY       float32
+}
 
 // TextDecorationSpan attaches an underline or strikethrough to rune range [Start, End).
 type TextDecorationSpan struct {
@@ -52,6 +67,8 @@ type TextBlock struct {
 	caretChunk scene.ChunkID
 
 	caretPrims      [1]scene.Primitive
+	fgSpans         []text.ColorSpan
+	bgSpans         []TextBgSpan
 	decs            []TextDecorationSpan
 	selStart        int
 	selEnd          int
@@ -248,13 +265,70 @@ func (b *TextBlock) SetLayer(layer scene.LayerID) {
 	}
 }
 
-// SetDecorations replaces decoration spans for b.
-func (b *TextBlock) SetDecorations(decs []TextDecorationSpan) {
-	b.decs = append(b.decs[:0], decs...)
+// SetFgSpans replaces per-rune foreground color spans for b.
+func (b *TextBlock) SetFgSpans(spans []TextColorSpan) {
+	b.fgSpans = append(b.fgSpans[:0], spans...)
+	if !isSortedRange(len(b.fgSpans), func(i int) (int, int) { return b.fgSpans[i].Start, b.fgSpans[i].End }) {
+		slices.SortStableFunc(b.fgSpans, func(a, c text.ColorSpan) int {
+			if d := cmp.Compare(a.Start, c.Start); d != 0 {
+				return d
+			}
+			return cmp.Compare(a.End, c.End)
+		})
+	}
 	b.chunkDirty = true
 	if b.surf != nil {
 		b.surf.MarkDirty(content.DirtyPaint)
 	}
+}
+
+// SetBgSpans replaces per-rune background highlight spans for b (emitted before selection rects).
+func (b *TextBlock) SetBgSpans(spans []TextBgSpan) {
+	b.bgSpans = append(b.bgSpans[:0], spans...)
+	if !isSortedRange(len(b.bgSpans), func(i int) (int, int) { return b.bgSpans[i].Start, b.bgSpans[i].End }) {
+		slices.SortStableFunc(b.bgSpans, func(a, c TextBgSpan) int {
+			if d := cmp.Compare(a.Start, c.Start); d != 0 {
+				return d
+			}
+			return cmp.Compare(a.End, c.End)
+		})
+	}
+	b.overlayDirty = true
+	if b.surf != nil {
+		b.surf.MarkDirty(content.DirtyPaint)
+	}
+}
+
+// SetDecorations replaces decoration spans for b.
+func (b *TextBlock) SetDecorations(decs []TextDecorationSpan) {
+	b.decs = append(b.decs[:0], decs...)
+	if !isSortedRange(len(b.decs), func(i int) (int, int) { return b.decs[i].Start, b.decs[i].End }) {
+		slices.SortStableFunc(b.decs, func(a, c TextDecorationSpan) int {
+			if d := cmp.Compare(a.Start, c.Start); d != 0 {
+				return d
+			}
+			return cmp.Compare(a.End, c.End)
+		})
+	}
+	b.chunkDirty = true
+	if b.surf != nil {
+		b.surf.MarkDirty(content.DirtyPaint)
+	}
+}
+
+func isSortedRange(n int, bounds func(i int) (int, int)) bool {
+	if n <= 1 {
+		return true
+	}
+	ps, pe := bounds(0)
+	for i := 1; i < n; i++ {
+		cs, ce := bounds(i)
+		if cs < ps || (cs == ps && ce < pe) {
+			return false
+		}
+		ps, pe = cs, ce
+	}
+	return true
 }
 
 // SetVisibleWindow restricts primitive emission to lines overlapping local DIP Y [y0, y1).
@@ -317,9 +391,11 @@ func (b *TextBlock) Sync() bool {
 	}
 	l := b.layout
 	hasSel := l != nil && len(l.Lines) > 0 && b.spec.SelParam != 0 && b.selEnd > b.selStart
+	hasBg := l != nil && len(l.Lines) > 0 && len(b.bgSpans) > 0
+	hasOverlaySel := hasSel || hasBg
 	hasCaret := l != nil && b.caretShow && b.spec.CaretParam != 0
 	needGlyphs := b.chunkDirty || !b.chunk.Valid()
-	needOverlay := b.overlayDirty || (hasSel && !b.selChunk.Valid()) || (hasCaret && !b.caretChunk.Valid())
+	needOverlay := b.overlayDirty || (hasOverlaySel && !b.selChunk.Valid()) || (hasCaret && !b.caretChunk.Valid())
 	if !needGlyphs && !needOverlay {
 		return false
 	}
@@ -343,7 +419,7 @@ func (b *TextBlock) Sync() bool {
 
 	ox, oy := b.spec.OriginX, b.spec.OriginY
 	changed := false
-	// Maintain strict allocation order at b.spec.ZOrder: selChunk -> chunk -> caretChunk.
+	// Maintain strict allocation order at b.spec.ZOrder: selChunk (bg -> sel) -> chunk (glyph -> deco) -> caretChunk.
 	if needOverlay {
 		var selPrims []scene.Primitive
 		var selBuf []text.Rect
@@ -351,8 +427,39 @@ func (b *TextBlock) Sync() bool {
 			selPrims = b.surf.textSelScratch[:0]
 			selBuf = b.surf.textRectScratch[:0]
 		}
+		if hasBg && firstLine < lastLine {
+			bgIdx := 0
+			for li := firstLine; li < lastLine; li++ {
+				line := &l.Lines[li]
+				for bgIdx < len(b.bgSpans) && b.bgSpans[bgIdx].End <= line.Start {
+					bgIdx++
+				}
+				for bi := bgIdx; bi < len(b.bgSpans) && b.bgSpans[bi].Start < line.End; bi++ {
+					sp := &b.bgSpans[bi]
+					r0, r1 := max(sp.Start, line.Start), min(sp.End, line.End)
+					if r1 <= r0 || (sp.Param == 0 && sp.InlineRGBA == 0) {
+						continue
+					}
+					prevLen := len(selBuf)
+					selBuf = l.AppendLineRangeRects(selBuf, li, r0, r1)
+					for ri := prevLen; ri < len(selBuf); ri++ {
+						rect := selBuf[ri]
+						if b.hasClipWin && (rect.Y+rect.H+sp.PadY <= b.clipY0 || rect.Y-sp.PadY >= b.clipY1) {
+							continue
+						}
+						pr := scene.RectPrimitive(b.spec.Layer, rect.X+ox, rect.Y-sp.PadY+oy, rect.W, rect.H+2*sp.PadY, sp.Radii, 0, sp.Param, 0)
+						if sp.Param == 0 {
+							pr.InlineColor = sp.InlineRGBA
+							pr.Flags |= scene.PrimFlagInlineColor
+						}
+						selPrims = append(selPrims, pr)
+					}
+					selBuf = selBuf[:prevLen]
+				}
+			}
+		}
 		if hasSel {
-			selBuf = l.AppendSelection(selBuf, b.selStart, b.selEnd, false)
+			selBuf = l.AppendSelection(selBuf[:0], b.selStart, b.selEnd, false)
 			for i := range selBuf {
 				rect := selBuf[i]
 				if b.hasClipWin && (rect.Y+rect.H <= b.clipY0 || rect.Y >= b.clipY1) {
@@ -393,10 +500,14 @@ func (b *TextBlock) Sync() bool {
 			prims = b.surf.textPrimScratch[:0]
 		}
 		if l != nil && len(l.Lines) > 0 {
+			decIdx := 0
 			for li := firstLine; li < lastLine; li++ {
 				prims = b.appendLine(prims, l, li, scale)
 				line := &l.Lines[li]
-				for di := range b.decs {
+				for decIdx < len(b.decs) && b.decs[decIdx].End <= line.Start {
+					decIdx++
+				}
+				for di := decIdx; di < len(b.decs) && b.decs[di].Start < line.End; di++ {
 					dec := &b.decs[di]
 					r0, r1 := max(dec.Start, line.Start), min(dec.End, line.End)
 					if r1 <= r0 {
@@ -483,15 +594,25 @@ func (b *TextBlock) Sync() bool {
 
 func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, scale float32) []scene.Primitive {
 	if !b.spec.JoinedRuns || !b.spec.Opaque || len(l.Lines[li].Glyphs) <= 1 {
-		return b.sys.AppendLinePrimitives(dst, l, li, b.spec.Layer, b.spec.FgParam, b.spec.InlineRGBA, scale, b.spec.Shade, b.spec.Opaque)
+		if len(b.fgSpans) == 0 {
+			return b.sys.AppendLinePrimitives(dst, l, li, b.spec.Layer, b.spec.FgParam, b.spec.InlineRGBA, scale, b.spec.Shade, b.spec.Opaque)
+		}
+		return b.sys.AppendLinePrimitivesSpanned(dst, l, li, b.spec.Layer, b.spec.FgParam, b.spec.InlineRGBA, b.fgSpans, scale, b.spec.Shade, b.spec.Opaque)
 	}
 	invScale := 1 / scale
 	line := &l.Lines[li]
+	var lineSpans []text.ColorSpan
+	if len(b.fgSpans) > 0 {
+		hi := sort.Search(len(b.fgSpans), func(i int) bool { return b.fgSpans[i].Start >= line.End })
+		lineSpans = b.fgSpans[:hi]
+	}
+	spanCur := 0
 	var ids [64]uint32
 	var xs [64]float32
 	for i := 0; i < len(line.Glyphs); {
 		f := line.Glyphs[i].Font
 		baseY := line.Glyphs[i].Y
+		runParam, runRGBA := text.ResolveColorAt(lineSpans, line.Glyphs[i].Cluster, b.spec.FgParam, b.spec.InlineRGBA, &spanCur)
 		j := i + 1
 		for j < len(line.Glyphs) &&
 			line.Glyphs[j].Font == f &&
@@ -499,6 +620,12 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 			line.Glyphs[j].Advance > 0 &&
 			!line.Glyphs[j].Object &&
 			j-i < 64 {
+			if len(lineSpans) > 0 {
+				np, nc := text.ResolveColorAt(lineSpans, line.Glyphs[j].Cluster, b.spec.FgParam, b.spec.InlineRGBA, &spanCur)
+				if np != runParam || (runParam == 0 && nc != runRGBA) {
+					break
+				}
+			}
 			j++
 		}
 		if f != nil && !f.Color() && !line.Glyphs[i].Object && j-i > 1 && line.Glyphs[i].Advance > 0 {
@@ -510,7 +637,7 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 			img := b.sys.GlyphRunRetained(f, idS, xS, scale, b.spec.Shade, b.spec.Opaque)
 			if img.OK {
 				flags := img.PrimitiveFlags() | scene.PrimFlagSnapText
-				if b.spec.FgParam == 0 {
+				if runParam == 0 {
 					flags |= scene.PrimFlagInlineColor
 				}
 				gx := line.Glyphs[i].X + img.Left*invScale
@@ -521,9 +648,9 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 					b.spec.Layer, img.AtlasKind(), img.Page,
 					gx, gy, gw, gh,
 					float32(img.X), float32(img.Y), float32(img.W), float32(img.H),
-					flags, b.spec.FgParam,
+					flags, runParam,
 				)
-				pr.InlineColor = b.spec.InlineRGBA
+				pr.InlineColor = runRGBA
 				dst = append(dst, pr)
 				i = j
 				continue
@@ -539,8 +666,9 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 				b.chunkDirty = true
 				continue
 			}
+			gp, gc := runParam, runRGBA
 			flags := img.PrimitiveFlags() | scene.PrimFlagSnapText
-			if b.spec.FgParam == 0 {
+			if gp == 0 {
 				flags |= scene.PrimFlagInlineColor
 			}
 			gx := gl.X + img.Left*invScale
@@ -549,9 +677,9 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 				b.spec.Layer, img.AtlasKind(), img.Page,
 				gx, gy, float32(img.W)*invScale, float32(img.H)*invScale,
 				float32(img.X), float32(img.Y), float32(img.W), float32(img.H),
-				flags, b.spec.FgParam,
+				flags, gp,
 			)
-			pr.InlineColor = b.spec.InlineRGBA
+			pr.InlineColor = gc
 			dst = append(dst, pr)
 		}
 		i = j

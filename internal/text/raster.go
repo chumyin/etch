@@ -795,10 +795,65 @@ func (s *System) MaskRetainedOrigin(key uint64, draw func() (origin [2]float32, 
 	return g
 }
 
+// ColorSpan overrides glyph color inside rune range [Start, End) with Param (or InlineRGBA when Param == 0).
+type ColorSpan struct {
+	Start      int
+	End        int
+	Param      scene.ParamID
+	InlineRGBA uint32
+}
+
+// ResolveColorAt returns the (param, inlineRGBA) applying to cluster across sorted spans,
+// advancing cursorPtr monotonically when glyphs progress forward in cluster order.
+func ResolveColorAt(spans []ColorSpan, cluster int, defaultParam scene.ParamID, defaultRGBA uint32, cursorPtr *int) (scene.ParamID, uint32) {
+	if len(spans) == 0 {
+		return defaultParam, defaultRGBA
+	}
+	si := 0
+	if cursorPtr != nil {
+		si = *cursorPtr
+	}
+	if si < 0 {
+		si = 0
+	} else if si >= len(spans) {
+		si = len(spans) - 1
+	}
+	if spans[si].Start > cluster {
+		// Fallback to binary search on RTL / out-of-order clusters.
+		lo, hi := 0, si
+		for lo < hi {
+			mid := lo + (hi-lo)/2
+			if spans[mid].End <= cluster {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		si = lo
+	} else {
+		for si < len(spans) && spans[si].End <= cluster {
+			si++
+		}
+	}
+	if cursorPtr != nil {
+		*cursorPtr = si
+	}
+	if si < len(spans) && cluster >= spans[si].Start && cluster < spans[si].End {
+		return spans[si].Param, spans[si].InlineRGBA
+	}
+	return defaultParam, defaultRGBA
+}
+
 // AppendLinePrimitives appends retained scene.Primitive glyph quads for line li
 // of l in layout-local DIPs at scale pixels per DIP. When colorParam is 0,
 // inlineRGBA sets PrimFlagInlineColor.
 func (s *System) AppendLinePrimitives(dst []scene.Primitive, l *Layout, li int, layerID scene.LayerID, colorParam scene.ParamID, inlineRGBA uint32, scale float32, shade Shade, opaque bool) []scene.Primitive {
+	return s.AppendLinePrimitivesSpanned(dst, l, li, layerID, colorParam, inlineRGBA, nil, scale, shade, opaque)
+}
+
+// AppendLinePrimitivesSpanned appends retained glyph quads for line li, resolving
+// per-cluster colors from sorted spans in one RLock pass per line.
+func (s *System) AppendLinePrimitivesSpanned(dst []scene.Primitive, l *Layout, li int, layerID scene.LayerID, defaultParam scene.ParamID, defaultRGBA uint32, spans []ColorSpan, scale float32, shade Shade, opaque bool) []scene.Primitive {
 	if l == nil || li < 0 || li >= len(l.Lines) || scale <= 0 || s.closed.Load() {
 		return dst
 	}
@@ -810,6 +865,31 @@ func (s *System) AppendLinePrimitives(dst []scene.Primitive, l *Layout, li int, 
 	scaledQ := uint32(scale*256 + 0.5)
 	p := s.pool
 	subpixelAllowed := opaque && p.subpixel.Load()
+
+	// Pre-narrow sorted spans to [line.Start, line.End).
+	if len(spans) > 0 {
+		lo, hi := 0, len(spans)
+		for lo < hi {
+			mid := lo + (hi-lo)/2
+			if spans[mid].End <= line.Start {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		spans = spans[lo:]
+		lo, hi = 0, len(spans)
+		for lo < hi {
+			mid := lo + (hi-lo)/2
+			if spans[mid].Start < line.End {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		spans = spans[:lo]
+	}
+	spanCursor := 0
 
 	var (
 		lastFont     *Font
@@ -851,7 +931,11 @@ func (s *System) AppendLinePrimitives(dst []scene.Primitive, l *Layout, li int, 
 		if !img.OK {
 			continue
 		}
-		dst = appendRetainedGlyphPrimitive(dst, img, gl.X, gl.Y, invScale, layerID, colorParam, inlineRGBA)
+		cParam, cRGBA := defaultParam, defaultRGBA
+		if len(spans) > 0 {
+			cParam, cRGBA = ResolveColorAt(spans, gl.Cluster, defaultParam, defaultRGBA, &spanCursor)
+		}
+		dst = appendRetainedGlyphPrimitive(dst, img, gl.X, gl.Y, invScale, layerID, cParam, cRGBA)
 	}
 	if rlocked {
 		p.mu.RUnlock()

@@ -17,6 +17,18 @@ const (
 	PrimShadow
 	PrimBackdropBlur
 	PrimClipMask
+	PrimDecoration
+)
+
+// DecorationPattern selects the analytic SDF stroke pattern for PrimDecoration.
+type DecorationPattern uint16
+
+const (
+	DecoSolid DecorationPattern = iota
+	DecoDotted
+	DecoDashed
+	DecoWavy
+	DecoDouble
 )
 
 // AtlasKind identifies which paged atlas sheet a Primitive samples from.
@@ -217,6 +229,32 @@ func BackdropBlurPrimitive(layer LayerID, x, y, w, h float32, radii [4]float32, 
 		Bounds:    [4]float32{x, y, w, h},
 		UVOrRadii: radii,
 		Extra:     [4]float32{radius},
+	}
+}
+
+// DecorationPrimitive builds an analytic SDF text decoration stroke (solid, dotted,
+// dashed, wavy, or double) in layer-local DIPs with zero atlas allocations.
+func DecorationPrimitive(
+	layer LayerID,
+	x, y, w, h float32,
+	pattern DecorationPattern,
+	thick, period, amplitudeOrDashLen, phase float32,
+	colorParam ParamID,
+	inlineRGBA uint32,
+) Primitive {
+	var flags PrimitiveFlags
+	if colorParam == 0 {
+		flags |= PrimFlagInlineColor
+	}
+	return Primitive{
+		Kind:        PrimDecoration,
+		Flags:       flags,
+		LayerID:     layer,
+		ParamID:     colorParam,
+		AuxID:       uint16(pattern),
+		InlineColor: inlineRGBA,
+		Bounds:      [4]float32{x, y, w, h},
+		Extra:       [4]float32{thick, period, amplitudeOrDashLen, phase},
 	}
 }
 

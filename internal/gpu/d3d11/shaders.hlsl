@@ -78,6 +78,12 @@ SamplerState                    samp_point : register(s1);
 
 static const uint PRIM_KIND_RECT           = 0u;
 static const uint PRIM_KIND_SHADOW         = 3u;
+static const uint PRIM_KIND_DECORATION     = 6u;
+
+static const uint DECO_DOTTED              = 1u;
+static const uint DECO_DASHED              = 2u;
+static const uint DECO_WAVY                = 3u;
+static const uint DECO_DOUBLE              = 4u;
 
 static const uint PRIM_FLAG_INLINE_COLOR   = 1u << 0;
 static const uint PRIM_FLAG_SUBPIXEL       = 1u << 1;
@@ -402,6 +408,50 @@ QuadOut vs_sdf(uint vid : SV_VertexID, uint prim_idx : PRIM_INDEX) {
     return emit_quad(vid, prim_idx, expand_px);
 }
 
+float eval_decoration_cov(float rx, float ry, float bw_px, float hy, uint pattern, float4 extra, float s) {
+    float cap_x = max(-rx, rx - bw_px);
+    float clip_box = max(cap_x, abs(ry) - hy);
+    float thick = max(extra.x * s, 1.0);
+    float r_half = thick * 0.5;
+    float d;
+    if (pattern == DECO_DOTTED) {
+        float period = max(extra.y * s, thick * 2.0);
+        float phase = extra.w * s;
+        float u = rx + phase;
+        float cx = (floor(u / period) + 0.5) * period;
+        float dx = u - cx;
+        d = max(length(float2(dx, ry)) - r_half, clip_box);
+    } else if (pattern == DECO_DASHED) {
+        float period = max(extra.y * s, thick * 3.0);
+        float dash_w = (extra.z > 0.0) ? min(extra.z * s, period) : (period * 0.55);
+        float phase = extra.w * s;
+        float u = rx + phase;
+        float cx = (floor(u / period) + 0.5) * period;
+        float qx = abs(u - cx) - dash_w * 0.5;
+        float qy = abs(ry) - r_half;
+        float box_d = (qx > 0.0 && qy > 0.0) ? length(float2(qx, qy)) : max(qx, qy);
+        d = max(box_d, clip_box);
+    } else if (pattern == DECO_WAVY) {
+        float period = max(extra.y * s, thick * 3.0);
+        float amp = (extra.z > 0.0) ? (extra.z * s) : (thick * 0.9);
+        amp = min(amp, max(hy - r_half, 0.0));
+        float phase = extra.w * s;
+        float k = 6.28318530718 / period;
+        float theta = k * (rx + phase);
+        float wy = amp * sin(theta);
+        float dydx = amp * k * cos(theta);
+        float d_wave = abs(ry - wy) * rsqrt(1.0 + dydx * dydx) - r_half;
+        d = max(d_wave, clip_box);
+    } else if (pattern == DECO_DOUBLE) {
+        float half_sep = (extra.z > 0.0) ? (extra.z * s) : thick;
+        half_sep = min(half_sep, max(hy - r_half, 0.0));
+        d = max(abs(abs(ry) - half_sep) - r_half, clip_box);
+    } else {
+        d = max(cap_x, abs(ry) - r_half);
+    }
+    return clamp(0.5 - d, 0.0, 1.0);
+}
+
 float4 eval_sdf(QuadOut input, bool is_shadow) {
     PrimitiveGPU p = prims[input.prim_id];
     LayerGPU layer = layers[prim_layer_id(p)];
@@ -410,6 +460,16 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
     float clip_cov = eval_layer_clip(layer, s, input.world_px) * layer.opacity;
     if (clip_cov <= 0.0) {
         discard;
+    }
+
+    if (!is_shadow && prim_kind(p) == PRIM_KIND_DECORATION) {
+        float hy = p.bounds.w * 0.5 * s;
+        float cy = p.bounds.y * s + hy;
+        float cov = eval_decoration_cov(input.local_px.x - p.bounds.x * s, input.local_px.y - cy, p.bounds.z * s, hy, prim_aux_id(p), p.extra, s);
+        if (cov <= 0.0) {
+            discard;
+        }
+        return resolve_color(p) * (cov * clip_cov);
     }
 
     float spread_px = is_shadow ? (p.extra.y * s) : 0.0;

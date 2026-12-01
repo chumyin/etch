@@ -169,45 +169,7 @@ func (l *Layout) AppendSelection(dst []Rect, start, end int, on bool) []Rect {
 		if line.End < start {
 			continue
 		}
-		pieces := buf[:0]
-		for i := 0; i < len(line.Glyphs); {
-			first := line.Glyphs[i]
-			x0, x1 := first.X, first.X+first.Advance
-			i++
-			for i < len(line.Glyphs) && line.Glyphs[i].Cluster == first.Cluster && line.Glyphs[i].Runes == first.Runes {
-				x0, x1 = min(x0, line.Glyphs[i].X), max(x1, line.Glyphs[i].X+line.Glyphs[i].Advance)
-				i++
-			}
-			a, z := max(start, first.Cluster), min(end, first.Cluster+first.Runes)
-			if a >= z || first.Runes <= 0 {
-				continue
-			}
-			width := x1 - x0
-			left, right := float32(a-first.Cluster)/float32(first.Runes), float32(z-first.Cluster)/float32(first.Runes)
-			if first.RTL {
-				left, right = 1-right, 1-left
-			}
-			r := Rect{x0 + left*width, line.Y, (right - left) * width, line.Height}
-			// Clusters following each other join as they come, as most do.
-			if n := len(pieces); n > 0 && pieces[n-1].X+pieces[n-1].W >= r.X-0.01 && pieces[n-1].X <= r.X+0.01 {
-				pieces[n-1].W = max(pieces[n-1].X+pieces[n-1].W, r.X+r.W) - pieces[n-1].X
-				continue
-			}
-			pieces = append(pieces, r)
-		}
-		if start <= line.End && end > line.End && (li < len(l.Lines)-1 && l.Lines[li+1].Start > line.End || li == len(l.Lines)-1 && on) {
-			x, width := line.X+line.Width, l.Params.Style.FontSize()/3
-			if line.RTL {
-				x = line.X - width
-			}
-			pieces = append(pieces, Rect{x, line.Y, width, line.Height})
-		}
-		// By x, insertion sorted: pieces are mostly in order already.
-		for i := 1; i < len(pieces); i++ {
-			for j := i; j > 0 && pieces[j-1].X > pieces[j].X; j-- {
-				pieces[j-1], pieces[j] = pieces[j], pieces[j-1]
-			}
-		}
+		pieces := l.appendLineVisualPieces(buf[:0], li, start, end, on)
 		for _, r := range pieces {
 			if r.W <= 0 {
 				continue
@@ -220,6 +182,76 @@ func (l *Layout) AppendSelection(dst []Rect, start, end int, on bool) []Rect {
 		}
 	}
 	return out
+}
+
+// AppendLineRangeRects appends visual rectangles for rune range [start, end) on line li in 0 allocs.
+func (l *Layout) AppendLineRangeRects(dst []Rect, li, start, end int) []Rect {
+	if l == nil || li < 0 || li >= len(l.Lines) {
+		return dst
+	}
+	if start > end {
+		start, end = end, start
+	}
+	line := &l.Lines[li]
+	if line.Start >= end || line.End < start {
+		return dst
+	}
+	var buf [16]Rect
+	pieces := l.appendLineVisualPieces(buf[:0], li, start, end, false)
+	for _, r := range pieces {
+		if r.W <= 0 {
+			continue
+		}
+		if n := len(dst); n > 0 && dst[n-1].Y == r.Y && dst[n-1].X+dst[n-1].W >= r.X-0.01 {
+			dst[n-1].W = max(dst[n-1].X+dst[n-1].W, r.X+r.W) - dst[n-1].X
+		} else {
+			dst = append(dst, r)
+		}
+	}
+	return dst
+}
+
+func (l *Layout) appendLineVisualPieces(pieces []Rect, li, start, end int, on bool) []Rect {
+	line := &l.Lines[li]
+	for i := 0; i < len(line.Glyphs); {
+		first := line.Glyphs[i]
+		x0, x1 := first.X, first.X+first.Advance
+		i++
+		for i < len(line.Glyphs) && line.Glyphs[i].Cluster == first.Cluster && line.Glyphs[i].Runes == first.Runes {
+			x0, x1 = min(x0, line.Glyphs[i].X), max(x1, line.Glyphs[i].X+line.Glyphs[i].Advance)
+			i++
+		}
+		a, z := max(start, first.Cluster), min(end, first.Cluster+first.Runes)
+		if a >= z || first.Runes <= 0 {
+			continue
+		}
+		width := x1 - x0
+		left, right := float32(a-first.Cluster)/float32(first.Runes), float32(z-first.Cluster)/float32(first.Runes)
+		if first.RTL {
+			left, right = 1-right, 1-left
+		}
+		r := Rect{x0 + left*width, line.Y, (right - left) * width, line.Height}
+		// Clusters following each other join as they come, as most do.
+		if n := len(pieces); n > 0 && pieces[n-1].X+pieces[n-1].W >= r.X-0.01 && pieces[n-1].X <= r.X+0.01 {
+			pieces[n-1].W = max(pieces[n-1].X+pieces[n-1].W, r.X+r.W) - pieces[n-1].X
+			continue
+		}
+		pieces = append(pieces, r)
+	}
+	if start <= line.End && end > line.End && (li < len(l.Lines)-1 && l.Lines[li+1].Start > line.End || li == len(l.Lines)-1 && on) {
+		x, width := line.X+line.Width, l.Params.Style.FontSize()/3
+		if line.RTL {
+			x = line.X - width
+		}
+		pieces = append(pieces, Rect{x, line.Y, width, line.Height})
+	}
+	// By x, insertion sorted: pieces are mostly in order already.
+	for i := 1; i < len(pieces); i++ {
+		for j := i; j > 0 && pieces[j-1].X > pieces[j].X; j-- {
+			pieces[j-1], pieces[j] = pieces[j], pieces[j-1]
+		}
+	}
+	return pieces
 }
 
 // IsCombiningMark reports whether Backspace after r takes r alone, as

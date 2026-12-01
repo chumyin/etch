@@ -263,3 +263,85 @@ func TestCrossBackendFeatureParity(t *testing.T) {
 	compareSoftware("metal", mtlPix)
 	compareSoftware("vulkan", vkPix)
 }
+
+func TestCrossBackendParityDecoration(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("cross-backend metal vs vulkan decoration parity runs on darwin")
+	}
+	vp := image.Rect(0, 0, 192, 128)
+	sc := scene.NewScene(nil)
+	rotLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Flags:     scene.LayerVisible,
+		Opacity:   1,
+		Transform: [6]float32{0.96, 0.28, -0.28, 0.96, 20, 80},
+	})
+
+	pRed, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.92, 0.2, 0.18, 1}})
+	pBlue, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.18, 0.55, 0.95, 1}})
+	pGold, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.95, 0.78, 0.15, 1}})
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 192, 128, [4]float32{}, 0, scene.PackRGBA8(18, 22, 30, 255)),
+		scene.DecorationPrimitive(0, 12, 12, 160, 8, scene.DecoSolid, 2, 0, 0, 0, pGold, 0),
+		scene.DecorationPrimitive(0, 12, 28, 160, 8, scene.DecoDotted, 2.5, 8, 2.5, 0.5, pBlue, 0),
+		scene.DecorationPrimitive(0, 12, 46, 160, 8, scene.DecoDashed, 2, 12, 7, 1.5, 0, scene.PackRGBA8(90, 230, 140, 255)),
+		scene.DecorationPrimitive(0, 12, 64, 160, 12, scene.DecoWavy, 2, 12, 3, 2, pRed, 0),
+		scene.DecorationPrimitive(0, 12, 86, 160, 12, scene.DecoDouble, 2, 0, 4, 0, pGold, 0),
+	})
+	sc.AllocChunk(rotLayer, 1, []scene.Primitive{
+		scene.DecorationPrimitive(rotLayer, 0, 0, 120, 10, scene.DecoWavy, 2, 10, 2.5, 0, pBlue, 0),
+	})
+	plan := sc.Compile(vp, 1, 0)
+
+	renderOffscreen := func(pref string) []byte {
+		t.Helper()
+		r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
+		if err != nil {
+			t.Fatalf("OpenOffscreen(%q): %v", pref, err)
+		}
+		defer r.Destroy()
+		if _, err := r.Render(plan, gpu.Resources{}); err != nil {
+			t.Fatalf("Render(%q): %v", pref, err)
+		}
+		rr := r.(gpu.ReadbackRenderer)
+		buf := make([]byte, vp.Dx()*vp.Dy()*4)
+		stride, w, h, ok := rr.Readback(buf)
+		if !ok || w != vp.Dx() || h != vp.Dy() {
+			t.Fatalf("Readback(%q) failed", pref)
+		}
+		out := make([]byte, w*h*4)
+		for y := range h {
+			copy(out[y*w*4:(y+1)*w*4], buf[y*stride:y*stride+w*4])
+		}
+		return out
+	}
+
+	swPix := renderOffscreen("software")
+	mtlPix := renderOffscreen("metal")
+	vkPix := renderOffscreen("vulkan")
+
+	check := func(aName, bName string, a, b []byte) {
+		t.Helper()
+		var maxD, maxIdx int
+		for i := range a {
+			d := int(a[i]) - int(b[i])
+			if d < 0 {
+				d = -d
+			}
+			if d > maxD {
+				maxD = d
+				maxIdx = i
+			}
+		}
+		if maxD > 2 {
+			px := maxIdx / 4
+			t.Fatalf("%s vs %s PrimDecoration parity exceeded <= 2/255: maxDelta=%d at (%d,%d) %s=%v %s=%v",
+				aName, bName, maxD, px%vp.Dx(), px/vp.Dx(), aName, a[px*4:px*4+4], bName, b[px*4:px*4+4])
+		}
+		t.Logf("%s vs %s PrimDecoration maxDelta=%d/255", aName, bName, maxD)
+	}
+	check("metal", "vulkan", mtlPix, vkPix)
+	check("metal", "software", mtlPix, swPix)
+	check("vulkan", "software", vkPix, swPix)
+}

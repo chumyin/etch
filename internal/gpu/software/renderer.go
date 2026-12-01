@@ -255,6 +255,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				r.drawRect(p, &pl, plan.Params, plan.Brushes, scale)
 			case scene.PrimShadow:
 				r.drawShadow(p, &pl, plan.Params, scale)
+			case scene.PrimDecoration:
+				r.drawDecoration(p, &pl, plan.Params, scale)
 			case scene.PrimGlyph:
 				r.drawGlyph(p, &pl, plan.Params, res, scale)
 			case scene.PrimImage:
