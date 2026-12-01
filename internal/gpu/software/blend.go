@@ -265,12 +265,14 @@ func (pl *preparedLayer) sdfBoxAA(lx, ly, fpx, fpy, cx, cy, hx, hy float32, radi
 	if !pl.is3D {
 		return dist, 1.0
 	}
+	const step = 0.0625
+	const invStep = 16.0
 	var dx, dy float32
-	if lx1, ly1, ok1 := pl.unprojectPx(fpx+1, fpy); ok1 {
-		dx = sdBox(lx1-cx, ly1-cy, hx, hy, radii, isSquircle) - dist
+	if lx1, ly1, ok1 := pl.unprojectPx(fpx+step, fpy); ok1 {
+		dx = (sdBox(lx1-cx, ly1-cy, hx, hy, radii, isSquircle) - dist) * invStep
 	}
-	if lx2, ly2, ok2 := pl.unprojectPx(fpx, fpy+1); ok2 {
-		dy = sdBox(lx2-cx, ly2-cy, hx, hy, radii, isSquircle) - dist
+	if lx2, ly2, ok2 := pl.unprojectPx(fpx, fpy+step); ok2 {
+		dy = (sdBox(lx2-cx, ly2-cy, hx, hy, radii, isSquircle) - dist) * invStep
 	}
 	return dist, pl.sdfAAFromStep(dist, dx, dy)
 }

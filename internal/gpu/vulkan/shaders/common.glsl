@@ -210,6 +210,13 @@ float sd_box(vec2 p, vec2 b, vec4 r, bool squircle) {
     return max(q.x, q.y) - rad;
 }
 
+float sd_box_aa(vec2 p, vec2 half_size, vec4 radii, bool is_squircle, float dist, vec2 dpdx, vec2 dpdy) {
+    const float h = 0.0625;
+    float ddx = (sd_box(p + dpdx * h, half_size, radii, is_squircle) - dist) * 16.0;
+    float ddy = (sd_box(p + dpdy * h, half_size, radii, is_squircle) - dist) * 16.0;
+    return max(length(vec2(ddx, ddy)), 1e-4);
+}
+
 #ifdef HAS_CLIP_BUF
 layout(std430, set = 0, binding = 3) readonly buffer ClipBuf { ClipNodeGPU clips[]; };
 layout(set = 2, binding = 0) uniform sampler2D u_clip_mask;

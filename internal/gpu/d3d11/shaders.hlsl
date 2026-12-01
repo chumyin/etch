@@ -453,6 +453,13 @@ float sd_box(float2 p, float2 b, float4 r, bool squircle) {
     return max(q.x, q.y) - rad;
 }
 
+float sd_box_aa(float2 p, float2 half_size, float4 radii, bool is_squircle, float dist, float2 dpdx, float2 dpdy) {
+    static const float h = 0.0625;
+    float ddx_v = (sd_box(p + dpdx * h, half_size, radii, is_squircle) - dist) * 16.0;
+    float ddy_v = (sd_box(p + dpdy * h, half_size, radii, is_squircle) - dist) * 16.0;
+    return max(length(float2(ddx_v, ddy_v)), 1e-4);
+}
+
 float rect_perimeter_arc(float2 q, float hx, float hy) {
     if (abs(q.y) * hx >= abs(q.x) * hy) {
         return (q.y < 0.0) ? (q.x + hx) : (2.0 * hx + 2.0 * hy + (hx - q.x));
@@ -741,8 +748,11 @@ float4 eval_sdf(QuadOut input, bool is_shadow) {
     float half_h = p.bounds.w * 0.5 * s;
     float2 center = float2(p.bounds.x * s + half_w, p.bounds.y * s + half_h);
     float4 radii = p.uv_or_radii * s;
-    float d = sd_box(input.local_px - center, float2(half_w, half_h), radii, is_squircle);
-    float aa = is_3d ? max(length(float2(ddx(d), ddy(d))), 1e-4) : 1.0;
+    float2 box_p = input.local_px - center;
+    float d = sd_box(box_p, float2(half_w, half_h), radii, is_squircle);
+    float2 dpdx = ddx(input.local_px);
+    float2 dpdy = ddy(input.local_px);
+    float aa = is_3d ? sd_box_aa(box_p, float2(half_w, half_h), radii, is_squircle, d, dpdx, dpdy) : 1.0;
 
     float clip_cov = eval_layer_clip(layer, s, wpx) * layer.opacity;
     if (clip_cov <= 0.0) {
@@ -1000,8 +1010,12 @@ float4 ps_image(QuadOut input) : SV_Target {
     float4 radii = max(p.extra * s, 0.0);
     float max_rad = max(max(radii.x, radii.y), max(radii.z, radii.w));
     bool has_radii = max_rad > 0.0;
-    float img_d = has_radii ? sd_box(input.local_px - center, float2(hx, hy), radii, (prim_flags(p) & PRIM_FLAG_SQUIRCLE) != 0u) : 0.0;
-    float edge_aa = (is_3d && has_radii) ? max(length(float2(ddx(img_d), ddy(img_d))), 1e-4) : 1.0;
+    bool img_squircle = (prim_flags(p) & PRIM_FLAG_SQUIRCLE) != 0u;
+    float2 img_p = input.local_px - center;
+    float img_d = has_radii ? sd_box(img_p, float2(hx, hy), radii, img_squircle) : 0.0;
+    float2 dpdx = ddx(input.local_px);
+    float2 dpdy = ddy(input.local_px);
+    float edge_aa = (is_3d && has_radii) ? sd_box_aa(img_p, float2(hx, hy), radii, img_squircle, img_d, dpdx, dpdy) : 1.0;
 
     float2 wpx = input.position.xy + float2(pass_origin_x, pass_origin_y);
     float clip_cov = eval_layer_clip(layer, s, wpx) * layer.opacity;
@@ -1301,8 +1315,12 @@ PSOutSubpixel ps_backdrop_composite(FullscreenOut input) {
     }
     float2 half_size = blur_bounds_px.zw * 0.5;
     float2 center = blur_bounds_px.xy + half_size;
-    float d_blur = sd_box(local_px - center, half_size, blur_radii_px, (blur_flags & 1u) != 0u);
-    float blur_aa = is_3d ? max(length(float2(ddx(d_blur), ddy(d_blur))), 1e-4) : 1.0;
+    bool blur_squircle = (blur_flags & 1u) != 0u;
+    float2 blur_p = local_px - center;
+    float d_blur = sd_box(blur_p, half_size, blur_radii_px, blur_squircle);
+    float2 dpdx = ddx(local_px);
+    float2 dpdy = ddy(local_px);
+    float blur_aa = is_3d ? sd_box_aa(blur_p, half_size, blur_radii_px, blur_squircle, d_blur, dpdx, dpdy) : 1.0;
 
     float clip_cov = eval_layer_clip(layer, blur_scale, px);
     if (!ok_3d || clip_cov <= 0.0) {

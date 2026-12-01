@@ -44,8 +44,12 @@ void main() {
     vec2 center = vec2(p.bounds.x * scale + hx, p.bounds.y * scale + hy);
     vec4 radii = max(p.extra * scale, vec4(0.0));
     bool has_radii = radii.x > 0.0 || radii.y > 0.0 || radii.z > 0.0 || radii.w > 0.0;
-    float img_d = has_radii ? sd_box(v_local_px - center, vec2(hx, hy), radii, (prim_flags(p) & PRIM_FLAG_SQUIRCLE) != 0u) : 0.0;
-    float edge_aa = (is_3d && has_radii) ? max(length(vec2(dFdx(img_d), dFdy(img_d))), 1e-4) : 1.0;
+    bool img_squircle = (prim_flags(p) & PRIM_FLAG_SQUIRCLE) != 0u;
+    vec2 img_p = v_local_px - center;
+    float img_d = has_radii ? sd_box(img_p, vec2(hx, hy), radii, img_squircle) : 0.0;
+    vec2 dpdx = dFdx(v_local_px);
+    vec2 dpdy = dFdy(v_local_px);
+    float edge_aa = (is_3d && has_radii) ? sd_box_aa(img_p, vec2(hx, hy), radii, img_squircle, img_d, dpdx, dpdy) : 1.0;
 
     vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
     float clip_cov = eval_layer_clip(layer, scale, frag_px, u.clip_count, u.flags) * layer.opacity;

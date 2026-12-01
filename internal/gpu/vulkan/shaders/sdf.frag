@@ -265,8 +265,11 @@ void main() {
     float box_hy = p.bounds.w * 0.5 * scale;
     vec2 center = vec2(p.bounds.x * scale + box_hx, p.bounds.y * scale + box_hy);
     vec4 radii = p.uv_or_radii * scale;
-    float dist = sd_box(v_local_px - center, vec2(box_hx, box_hy), radii, is_squircle);
-    float aa = is_3d ? max(length(vec2(dFdx(dist), dFdy(dist))), 1e-4) : 1.0;
+    vec2 box_p = v_local_px - center;
+    float dist = sd_box(box_p, vec2(box_hx, box_hy), radii, is_squircle);
+    vec2 dpdx = dFdx(v_local_px);
+    vec2 dpdy = dFdy(v_local_px);
+    float aa = is_3d ? sd_box_aa(box_p, vec2(box_hx, box_hy), radii, is_squircle, dist, dpdx, dpdy) : 1.0;
 
     float clip_cov = eval_layer_clip(layer, scale, frag_px, u.clip_count, u.flags) * layer.opacity;
     if (clip_cov <= 0.0) {

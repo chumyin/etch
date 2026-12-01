@@ -50,8 +50,12 @@ void main() {
     }
     vec2 half_size = bu.bounds_px.zw * 0.5;
     vec2 center = bu.bounds_px.xy + half_size;
-    float d_blur = sd_box(local_px - center, half_size, bu.radii_px, (bu.flags & 1u) != 0u);
-    float blur_aa = is_3d ? max(length(vec2(dFdx(d_blur), dFdy(d_blur))), 1e-4) : 1.0;
+    bool blur_squircle = (bu.flags & 1u) != 0u;
+    vec2 blur_p = local_px - center;
+    float d_blur = sd_box(blur_p, half_size, bu.radii_px, blur_squircle);
+    vec2 dpdx = dFdx(local_px);
+    vec2 dpdy = dFdy(local_px);
+    float blur_aa = is_3d ? sd_box_aa(blur_p, half_size, bu.radii_px, blur_squircle, d_blur, dpdx, dpdy) : 1.0;
 
     uint has_clip_mask = (bu.flags >> 2u) & 1u;
     float clip_cov = eval_layer_clip(layer, bu.scale, px, bu.clip_count, has_clip_mask);
