@@ -13,6 +13,7 @@ import (
 	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/gpu/backend"
 	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/hit"
 	"github.com/ekesti/etch/internal/motion"
 	"github.com/ekesti/etch/internal/pacing"
 	"github.com/ekesti/etch/internal/platform"
@@ -59,6 +60,13 @@ type Surface struct {
 	residency  pacing.Residency
 	motion     *motion.Manager
 	bindings   *binding.Table
+	hitIndex   *hit.Index
+	router     *hit.Router
+	lastHit    hit.RouterResult
+	lastPlan   scene.FramePlan
+	planLayers []scene.LayerGPU
+	planClips  []scene.ClipNodeGPU
+	hasPlan    bool
 	nowFn      func() time.Duration
 	noResTimer bool
 
@@ -119,6 +127,8 @@ func NewSurface(opts SurfaceOptions) *Surface {
 		residency:  pacing.NewResidency(rt.ResidencyCfg),
 		motion:     motion.NewManager(),
 		bindings:   binding.NewTable(),
+		hitIndex:   hit.NewIndex(),
+		router:     hit.NewRouter(),
 		nowFn:      nowFn,
 		noResTimer: opts.NoResidencyTimer,
 		visible:    true,
@@ -152,6 +162,35 @@ func (s *Surface) Motion() *motion.Manager { return s.motion }
 
 // Bindings returns s's Oklab/palette/look/link GPU binding table.
 func (s *Surface) Bindings() *binding.Table { return s.bindings }
+
+// Hit returns s's retained spatial HitIndex.
+func (s *Surface) Hit() *hit.Index { return s.hitIndex }
+
+// Router returns s's pointer/focus Router.
+func (s *Surface) Router() *hit.Router { return s.router }
+
+// LastHit returns the RouterResult from the most recent pointer/blur event.
+func (s *Surface) LastHit() hit.RouterResult { return s.lastHit }
+
+// AccessibilityOn reports whether assistive technology is currently active for s.
+func (s *Surface) AccessibilityOn() bool {
+	return s != nil && (s.accessOn || (s.conn != nil && s.conn.Env.AccessibilityOn))
+}
+
+// DIPViewport returns the logical DIP bounds [0, 0, w, h] corresponding to s's viewport.
+func (s *Surface) DIPViewport() platform.RectF {
+	if s == nil {
+		return platform.RectF{}
+	}
+	sc := float64(s.scale)
+	if sc <= 0 {
+		sc = 1
+	}
+	return platform.RectF{
+		W: float64(s.viewport.Dx()) / sc,
+		H: float64(s.viewport.Dy()) / sc,
+	}
+}
 
 // ResidencyTier returns s's latest observed ResidencyTier safely from any goroutine.
 func (s *Surface) ResidencyTier() platform.ResidencyTier {
@@ -489,6 +528,29 @@ func (s *Surface) handleEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 	}
 
 	out := platform.OutcomeIgnored
+	if s.router != nil && s.hitIndex != nil {
+		hadRegions := s.hitIndex.Len() > 0
+		switch ev.Kind {
+		case platform.PointerMove, platform.PointerDown, platform.PointerUp,
+			platform.PointerLeave, platform.PointerCancel, platform.SurfaceBlur:
+			var planPtr *scene.FramePlan
+			if s.hasPlan {
+				planPtr = &s.lastPlan
+			}
+			res := s.router.HandleEvent(ev, s.hitIndex, planPtr, s.DIPViewport(), s.bindings, s.motion)
+			s.lastHit = res
+			if res.CursorChanged && s.conn != nil && s.conn.Surface != nil {
+				s.conn.Surface.SetCursor(res.Cursor)
+			}
+			if res.HoverChanged || res.PressChanged || res.FocusChanged {
+				s.markDirtyOnMain(content.DirtyMotion, probe.WakeInput)
+			}
+			if (ev.Kind == platform.PointerMove || ev.Kind == platform.PointerLeave) && hadRegions && !res.NeedsL2 {
+				return platform.OutcomeHandled
+			}
+		}
+	}
+
 	if s.cb.OnEvent != nil && !s.detached.Load() {
 		out = s.cb.OnEvent(s, ev)
 		if s.detached.Load() {
@@ -552,6 +614,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 			dirty |= content.DirtyMotion
 		}
 		if s.detached.Load() {
+			s.inRenderFrame.Store(false)
 			return
 		}
 	}
@@ -559,6 +622,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	if s.cb.OnAnimate != nil {
 		cbMotionActive = s.cb.OnAnimate(s, sampleNow)
 		if s.detached.Load() {
+			s.inRenderFrame.Store(false)
 			return
 		}
 	}
@@ -580,6 +644,10 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		s.cb.OnBuild(s, dirty)
 		s.builtOnce = true
 		if s.detached.Load() {
+			if beganPool {
+				s.rt.AtlasPool.EndFrame()
+			}
+			s.inRenderFrame.Store(false)
 			return
 		}
 		if probeOn {
@@ -594,6 +662,10 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 	if (dirty != 0 || cbMotionActive || motChanged) && s.cb.OnCommit != nil {
 		s.cb.OnCommit(s, dirty)
 		if s.detached.Load() {
+			if beganPool {
+				s.rt.AtlasPool.EndFrame()
+			}
+			s.inRenderFrame.Store(false)
 			return
 		}
 		if probeOn {
@@ -649,6 +721,10 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		tStage = now
 	}
 
+	if dirty != 0 || motionActive || !s.hasPlan {
+		s.refreshLastPlan()
+	}
+
 	if err != nil {
 		s.restoreDirty(dirty)
 		if errors.Is(err, gpu.ErrFrameSkipped) {
@@ -659,6 +735,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		if s.conn != nil && s.conn.Ready != nil {
 			s.conn.Ready()
 			if s.detached.Load() {
+				s.inRenderFrame.Store(false)
 				return
 			}
 		}
@@ -668,6 +745,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		dirty&(content.DirtyTree|content.DirtyLayout|content.DirtyAccess) != 0 {
 		s.cb.OnAccess(s)
 		if s.detached.Load() {
+			s.inRenderFrame.Store(false)
 			return
 		}
 		if probeOn {
@@ -700,6 +778,42 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		rec.FullDamage = stats.FullDamage
 		rec.Total = max(s.nowFn()-t0, 0)
 		s.rt.Probe.Record(rec)
+	}
+}
+
+func (s *Surface) refreshLastPlan() {
+	snap, ok := s.sc.SnapshotPlan(s.viewport, s.scale)
+	if !ok {
+		return
+	}
+	if n := len(snap.Layers); n > 0 {
+		if cap(s.planLayers) < n {
+			s.planLayers = make([]scene.LayerGPU, n)
+		} else {
+			s.planLayers = s.planLayers[:n]
+		}
+		copy(s.planLayers, snap.Layers)
+		snap.Layers = s.planLayers
+	} else {
+		s.planLayers = s.planLayers[:0]
+		snap.Layers = nil
+	}
+	if n := len(snap.Clips); n > 0 {
+		if cap(s.planClips) < n {
+			s.planClips = make([]scene.ClipNodeGPU, n)
+		} else {
+			s.planClips = s.planClips[:n]
+		}
+		copy(s.planClips, snap.Clips)
+		snap.Clips = s.planClips
+	} else {
+		s.planClips = s.planClips[:0]
+		snap.Clips = nil
+	}
+	s.lastPlan = snap
+	s.hasPlan = true
+	if s.hitIndex != nil && s.hitIndex.Len() > 0 {
+		s.hitIndex.Prepare(&s.lastPlan, s.DIPViewport())
 	}
 }
 
