@@ -793,35 +793,80 @@ func (s *System) AppendLinePrimitives(dst []scene.Primitive, l *Layout, li int, 
 	if l == nil || li < 0 || li >= len(l.Lines) || scale <= 0 || s.closed.Load() {
 		return dst
 	}
-	invScale := 1 / scale
 	line := &l.Lines[li]
+	if len(line.Glyphs) == 0 {
+		return dst
+	}
+	invScale := 1 / scale
+	scaledQ := uint32(scale*256 + 0.5)
+	p := s.pool
+	subpixelAllowed := opaque && p.subpixel.Load()
+
+	var (
+		lastFont     *Font
+		face         glyphFaceKey
+		fallbackFont *Font
+		sh           Shade
+		subpixel     bool
+	)
+
+	p.mu.RLock()
+	rlocked := true
+	frame := p.frame.Load()
 	for i := range line.Glyphs {
 		gl := &line.Glyphs[i]
-		img := s.GlyphRetained(gl.Font, gl.ID, scale, shade, opaque)
+		f := gl.Font
+		if f == nil {
+			continue
+		}
+		if f != lastFont {
+			lastFont = f
+			atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
+			sh = f.shadeFor(shade)
+			subpixel = subpixelAllowed
+			face, fallbackFont = fontCacheKey(f)
+		}
+		key := glyphKey{face: face, font: fallbackFont, id: gl.ID, scale: scaledQ, shade: sh, subpixel: subpixel}
+		var img GlyphImage
+		if entry, ok := p.glyphs[key]; ok {
+			touchEntry(p, entry, frame)
+			img = entry.GlyphImage
+		} else if _, out := p.outGlyphs[key]; !out {
+			p.mu.RUnlock()
+			rlocked = false
+			img = s.GlyphRetained(f, gl.ID, scale, shade, opaque)
+			p.mu.RLock()
+			rlocked = true
+			frame = p.frame.Load()
+		}
 		if !img.OK {
 			continue
 		}
-		flags := img.PrimitiveFlags() | scene.PrimFlagSnapText
-		if colorParam == 0 {
-			flags |= scene.PrimFlagInlineColor
-		}
-		gx := gl.X + img.Left*invScale
-		gy := gl.Y + img.Top*invScale
-		gw := float32(img.W) * invScale
-		gh := float32(img.H) * invScale
-		pr := scene.GlyphPrimitive(
-			layerID,
-			img.AtlasKind(),
-			img.Page,
-			gx, gy, gw, gh,
-			float32(img.X), float32(img.Y), float32(img.W), float32(img.H),
-			flags,
-			colorParam,
-		)
-		pr.InlineColor = inlineRGBA
-		dst = append(dst, pr)
+		dst = appendRetainedGlyphPrimitive(dst, img, gl.X, gl.Y, invScale, layerID, colorParam, inlineRGBA)
+	}
+	if rlocked {
+		p.mu.RUnlock()
 	}
 	return dst
+}
+
+func appendRetainedGlyphPrimitive(dst []scene.Primitive, img GlyphImage, x, y, invScale float32, layerID scene.LayerID, colorParam scene.ParamID, inlineRGBA uint32) []scene.Primitive {
+	flags := img.PrimitiveFlags() | scene.PrimFlagSnapText
+	if colorParam == 0 {
+		flags |= scene.PrimFlagInlineColor
+	}
+	pr := scene.GlyphPrimitive(
+		layerID,
+		img.AtlasKind(),
+		img.Page,
+		x+img.Left*invScale, y+img.Top*invScale,
+		float32(img.W)*invScale, float32(img.H)*invScale,
+		float32(img.X), float32(img.Y), float32(img.W), float32(img.H),
+		flags,
+		colorParam,
+	)
+	pr.InlineColor = inlineRGBA
+	return append(dst, pr)
 }
 
 // Unkeep lets the masks cached under keys go as the atlas makes room for

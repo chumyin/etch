@@ -860,6 +860,9 @@ func (s *Scene) sortChunkOrder() {
 		if sa.zOrder != sb.zOrder {
 			return cmp.Compare(sa.zOrder, sb.zOrder)
 		}
+		if sa.allocSeq != sb.allocSeq {
+			return cmp.Compare(sa.allocSeq, sb.allocSeq)
+		}
 		return cmp.Compare(a, b)
 	})
 }

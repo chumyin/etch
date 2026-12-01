@@ -72,6 +72,7 @@ type chunkSlot struct {
 	start           uint32
 	count           uint32
 	cap             uint32
+	allocSeq        uint64
 	layer           LayerID
 	zOrder          int32
 	alive           bool
@@ -105,6 +106,7 @@ type Slab struct {
 
 	liveChunks     int
 	livePrims      int
+	allocSeq       uint64
 	gen            uint64
 	version        uint64
 	orderDirty     bool
@@ -377,12 +379,14 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 		copy(s.prims[start:start+count], prims)
 	}
 	bounds, mask, atlasMask, hasBlur, hasGradient := computeChunkMeta(s.prims[start:start+count], layer)
+	s.allocSeq++
 	sl := &s.slots[idx]
 	*sl = chunkSlot{
 		gen:         gen,
 		start:       start,
 		count:       count,
 		cap:         allocCap,
+		allocSeq:    s.allocSeq,
 		layer:       layer,
 		zOrder:      zOrder,
 		alive:       true,

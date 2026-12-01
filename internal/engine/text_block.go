@@ -3,6 +3,7 @@ package engine
 import (
 	"math"
 	"sort"
+	"unicode/utf8"
 
 	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/platform"
@@ -39,20 +40,25 @@ type TextBlockSpec struct {
 // Editing text updates ONLY this TextBlock's ChunkID (zero root-tree rebuild), and
 // recoloring updates only ParamTable in zero relayout / zero allocations.
 type TextBlock struct {
-	surf   *Surface
-	sc     *scene.Scene
-	sys    *text.System
-	spec   TextBlockSpec
-	layout *text.Layout
-	chunk  scene.ChunkID
+	surf       *Surface
+	sc         *scene.Scene
+	sys        *text.System
+	spec       TextBlockSpec
+	layout     *text.Layout
+	selChunk   scene.ChunkID
+	chunk      scene.ChunkID
+	caretChunk scene.ChunkID
 
-	prims       []scene.Primitive
-	decs        []TextDecorationSpan
-	selStart    int
-	selEnd      int
-	caretRune   int
-	caretWidth  float32
-	caretShow   bool
+	prims           []scene.Primitive
+	selPrims        []scene.Primitive
+	caretPrims      [1]scene.Primitive
+	selBuf          []text.Rect
+	decs            []TextDecorationSpan
+	selStart        int
+	selEnd          int
+	caretRune       int
+	caretWidth      float32
+	caretShow       bool
 	clipY0          float32
 	clipY1          float32
 	lastScale       float32
@@ -60,6 +66,7 @@ type TextBlock struct {
 	hasClipWin      bool
 	layoutDirty     bool
 	chunkDirty      bool
+	overlayDirty    bool
 }
 
 // NewTextBlock constructs a retained TextBlock bound to s (laying out initial Params lazily or on Sync).
@@ -76,14 +83,15 @@ func NewTextBlock(s *Surface, spec TextBlockSpec) *TextBlock {
 		spec.CaretParam = spec.FgParam
 	}
 	return &TextBlock{
-		surf:        s,
-		sc:          sc,
-		sys:         sys,
-		spec:        spec,
-		caretWidth:  1.5,
-		layoutDirty: true,
-		chunkDirty:  true,
-		prims:       make([]scene.Primitive, 0, 64),
+		surf:         s,
+		sc:           sc,
+		sys:          sys,
+		spec:         spec,
+		caretWidth:   1.5,
+		layoutDirty:  true,
+		chunkDirty:   true,
+		overlayDirty: true,
+		prims:        make([]scene.Primitive, 0, 64),
 	}
 }
 
@@ -98,7 +106,7 @@ func (b *TextBlock) Layout() *text.Layout {
 	return b.layout
 }
 
-// SetText updates the block text (preserving layout params), dirtying only this chunk.
+// SetText updates the block text (preserving layout params), dirtying only this block.
 func (b *TextBlock) SetText(s string) bool {
 	if b.spec.Params.Text == s && b.layout != nil && !b.layoutDirty {
 		return false
@@ -106,6 +114,7 @@ func (b *TextBlock) SetText(s string) bool {
 	b.spec.Params.Text = s
 	b.layoutDirty = true
 	b.chunkDirty = true
+	b.overlayDirty = true
 	if b.surf != nil {
 		b.surf.MarkDirty(content.DirtyPaint)
 	}
@@ -120,6 +129,7 @@ func (b *TextBlock) SetParams(p text.Params) {
 	b.spec.Params = p
 	b.layoutDirty = true
 	b.chunkDirty = true
+	b.overlayDirty = true
 	if b.surf != nil {
 		b.surf.MarkDirty(content.DirtyPaint)
 	}
@@ -145,7 +155,8 @@ func (b *TextBlock) SetForeground(premulRGBA [4]float32) bool {
 	return ok
 }
 
-// SetSelection updates [start, end) selection runes, caret rune index, and visibility.
+// SetSelection updates [start, end) selection runes, caret rune index, and visibility
+// without triggering relayout or re-emitting retained glyph primitives.
 func (b *TextBlock) SetSelection(selStart, selEnd, caretRune int, showCaret bool) {
 	if selStart > selEnd {
 		selStart, selEnd = selEnd, selStart
@@ -157,7 +168,7 @@ func (b *TextBlock) SetSelection(selStart, selEnd, caretRune int, showCaret bool
 	b.selEnd = selEnd
 	b.caretRune = caretRune
 	b.caretShow = showCaret
-	b.chunkDirty = true
+	b.overlayDirty = true
 	if b.surf != nil {
 		b.surf.MarkDirty(content.DirtyPaint)
 	}
@@ -183,6 +194,7 @@ func (b *TextBlock) SetVisibleWindow(y0, y1 float32) {
 	b.clipY0 = y0
 	b.clipY1 = y1
 	b.chunkDirty = true
+	b.overlayDirty = true
 	if b.surf != nil {
 		b.surf.MarkDirty(content.DirtyPaint)
 	}
@@ -197,10 +209,12 @@ func (b *TextBlock) rebuildLayout() {
 	b.layout = b.sys.Layout(b.spec.Params)
 	b.layoutDirty = false
 	b.chunkDirty = true
+	b.overlayDirty = true
 }
 
-// Sync re-shapes only if needed and patches b's single retained ChunkID in Scene.
-// Returns true if the GPU chunk changed.
+// Sync re-shapes only if needed and patches b's retained chunks in Scene
+// (separating selection & caret overlays so selection/caret moves never
+// re-emit visible glyph primitives). Returns true if any GPU chunk changed.
 func (b *TextBlock) Sync() bool {
 	if b == nil || b.sc == nil || b.sys == nil {
 		return false
@@ -218,17 +232,22 @@ func (b *TextBlock) Sync() bool {
 	}
 	if b.lastScale != scale || b.lastRepackEpoch != repackEpoch {
 		b.chunkDirty = true
+		b.overlayDirty = true
 	}
-	if !b.chunkDirty {
+	needGlyphs := b.chunkDirty || !b.chunk.Valid()
+	needOverlay := b.overlayDirty || !b.selChunk.Valid() || !b.caretChunk.Valid()
+	if !needGlyphs && !needOverlay {
 		return false
 	}
 	b.chunkDirty = false
+	b.overlayDirty = false
 	b.lastScale = scale
 	b.lastRepackEpoch = repackEpoch
+
 	l := b.layout
-	b.prims = b.prims[:0]
+	firstLine, lastLine := 0, 0
 	if l != nil && len(l.Lines) > 0 {
-		firstLine, lastLine := 0, len(l.Lines)
+		firstLine, lastLine = 0, len(l.Lines)
 		if b.hasClipWin {
 			firstLine = sort.Search(len(l.Lines), func(i int) bool {
 				return l.Lines[i].Y+l.Lines[i].Height > b.clipY0
@@ -237,75 +256,92 @@ func (b *TextBlock) Sync() bool {
 				return l.Lines[i].Y >= b.clipY1
 			})
 		}
+	}
 
-		// 1. Selection highlights (behind glyphs).
-		if b.spec.SelParam != 0 && b.selEnd > b.selStart {
-			for _, rect := range l.SelectionVisual(b.selStart, b.selEnd, false) {
+	changed := false
+	// Maintain strict allocation order at b.spec.ZOrder: selChunk -> chunk -> caretChunk.
+	if needOverlay {
+		b.selPrims = b.selPrims[:0]
+		if l != nil && len(l.Lines) > 0 && b.spec.SelParam != 0 && b.selEnd > b.selStart {
+			b.selBuf = l.AppendSelection(b.selBuf[:0], b.selStart, b.selEnd, false)
+			for i := range b.selBuf {
+				rect := b.selBuf[i]
 				if b.hasClipWin && (rect.Y+rect.H <= b.clipY0 || rect.Y >= b.clipY1) {
 					continue
 				}
-				b.prims = append(b.prims, scene.RectPrimitive(b.spec.Layer, rect.X, rect.Y, rect.W, rect.H, [4]float32{}, 0, b.spec.SelParam, 0))
+				b.selPrims = append(b.selPrims, scene.RectPrimitive(b.spec.Layer, rect.X, rect.Y, rect.W, rect.H, [4]float32{}, 0, b.spec.SelParam, 0))
 			}
 		}
+		if b.selChunk == 0 || !b.sc.UpdateChunk(b.selChunk, b.selPrims) {
+			b.selChunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, b.selPrims)
+		}
+		changed = true
+	}
 
-		// 2. Visible line glyphs + cached layout-relative decorations.
-		for li := firstLine; li < lastLine; li++ {
-			b.prims = b.appendLine(b.prims, l, li, scale)
-			line := &l.Lines[li]
-			for di := range b.decs {
-				dec := &b.decs[di]
-				r0, r1 := max(dec.Start, line.Start), min(dec.End, line.End)
-				if r1 <= r0 {
-					continue
-				}
-				param := dec.Param
-				if param == 0 {
-					param = b.spec.FgParam
-				}
-				// Emit contiguous glyph runs overlapping [r0, r1) to handle RTL and multi-rune clusters cleanly.
-				inSpan := false
-				runStart := 0
-				for k := range line.Glyphs {
-					gl := &line.Glyphs[k]
-					c0 := gl.Cluster
-					c1 := c0 + max(gl.Runes, 1)
-					overlap := c0 < r1 && c1 > r0
-					if overlap && !inSpan {
-						runStart = k
-						inSpan = true
-					} else if !overlap && inSpan {
-						b.prims = b.sys.AppendDecorations(b.prims, l, li, runStart, k, b.spec.Layer, param, b.spec.InlineRGBA, scale, dec.Kind, dec.Style)
-						inSpan = false
+	if needGlyphs {
+		b.prims = b.prims[:0]
+		if l != nil && len(l.Lines) > 0 {
+			for li := firstLine; li < lastLine; li++ {
+				b.prims = b.appendLine(b.prims, l, li, scale)
+				line := &l.Lines[li]
+				for di := range b.decs {
+					dec := &b.decs[di]
+					r0, r1 := max(dec.Start, line.Start), min(dec.End, line.End)
+					if r1 <= r0 {
+						continue
+					}
+					param := dec.Param
+					if param == 0 {
+						param = b.spec.FgParam
+					}
+					// Emit contiguous glyph runs overlapping [r0, r1) to handle RTL and multi-rune clusters cleanly.
+					inSpan := false
+					runStart := 0
+					for k := range line.Glyphs {
+						gl := &line.Glyphs[k]
+						c0 := gl.Cluster
+						c1 := c0 + max(gl.Runes, 1)
+						overlap := c0 < r1 && c1 > r0
+						if overlap && !inSpan {
+							runStart = k
+							inSpan = true
+						} else if !overlap && inSpan {
+							b.prims = b.sys.AppendDecorations(b.prims, l, li, runStart, k, b.spec.Layer, param, b.spec.InlineRGBA, scale, dec.Kind, dec.Style)
+							inSpan = false
+						}
+					}
+					if inSpan {
+						b.prims = b.sys.AppendDecorations(b.prims, l, li, runStart, len(line.Glyphs), b.spec.Layer, param, b.spec.InlineRGBA, scale, dec.Kind, dec.Style)
 					}
 				}
-				if inSpan {
-					b.prims = b.sys.AppendDecorations(b.prims, l, li, runStart, len(line.Glyphs), b.spec.Layer, param, b.spec.InlineRGBA, scale, dec.Kind, dec.Style)
-				}
 			}
 		}
+		if b.chunk == 0 || !b.sc.UpdateChunk(b.chunk, b.prims) {
+			b.chunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, b.prims)
+		}
+		changed = true
+	}
 
-		// 3. Caret overlay.
-		if b.caretShow && b.spec.CaretParam != 0 {
+	if needOverlay {
+		var caretSlice []scene.Primitive
+		if l != nil && b.caretShow && b.spec.CaretParam != 0 {
 			cx, cy, ch := l.Caret(b.caretRune)
 			if ch > 0 && (!b.hasClipWin || (cy+ch > b.clipY0 && cy < b.clipY1)) {
 				w := b.caretWidth
 				if w <= 0 {
 					w = 1.5
 				}
-				b.prims = append(b.prims, scene.RectPrimitive(b.spec.Layer, cx, cy, w, ch, [4]float32{}, 0, b.spec.CaretParam, 0))
+				b.caretPrims[0] = scene.RectPrimitive(b.spec.Layer, cx, cy, w, ch, [4]float32{}, 0, b.spec.CaretParam, 0)
+				caretSlice = b.caretPrims[:1]
 			}
 		}
+		if b.caretChunk == 0 || !b.sc.UpdateChunk(b.caretChunk, caretSlice) {
+			b.caretChunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, caretSlice)
+		}
+		changed = true
 	}
 
-	if b.chunk == 0 {
-		b.chunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, b.prims)
-		return b.chunk != 0
-	}
-	if !b.sc.UpdateChunk(b.chunk, b.prims) {
-		b.chunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, b.prims)
-		return b.chunk != 0
-	}
-	return true
+	return changed
 }
 
 func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, scale float32) []scene.Primitive {
@@ -402,10 +438,12 @@ func (b *TextBlock) SyncIME(originX, originY float64, purpose platform.TextInput
 	}
 	l := b.Layout()
 	var cx, cy, ch float32
-	runeLen := len([]rune(b.spec.Params.Text))
+	var runeLen int
 	if l != nil {
 		runeLen = len(l.Runes)
 		cx, cy, ch = l.Caret(b.caretRune)
+	} else {
+		runeLen = utf8.RuneCountInString(b.spec.Params.Text)
 	}
 	if ch <= 0 {
 		ch = b.spec.Params.Style.FontSize()
@@ -435,11 +473,22 @@ func (b *TextBlock) SyncIME(originX, originY float64, purpose platform.TextInput
 	})
 }
 
-// Free releases the ChunkID owned by b from Scene.
+// Free releases all ChunkIDs owned by b from Scene.
 func (b *TextBlock) Free() {
-	if b != nil && b.sc != nil && b.chunk != 0 {
+	if b == nil || b.sc == nil {
+		return
+	}
+	if b.selChunk != 0 {
+		b.sc.FreeChunk(b.selChunk)
+		b.selChunk = 0
+	}
+	if b.chunk != 0 {
 		b.sc.FreeChunk(b.chunk)
 		b.chunk = 0
+	}
+	if b.caretChunk != 0 {
+		b.sc.FreeChunk(b.caretChunk)
+		b.caretChunk = 0
 	}
 }
 

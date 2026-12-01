@@ -168,6 +168,31 @@ func TestTextBlockEditAuditParityRecolorAndIME(t *testing.T) {
 		prims = append(prims, scene.RectPrimitive(0, cx, cy, 1.5, ch, [4]float32{}, 0, pFg, 0))
 		sc.AllocChunk(0, 1, prims)
 	}, 1)
+
+	// Verify selection/caret updates leave glyph ChunkID primitives untouched and allocate 0 bytes.
+	glyphPrimsBefore := append([]scene.Primitive(nil), h.Surface.Scene().Slab().ChunkPrimitives(tb.ChunkID())...)
+	// Warm once so selPrims/selBuf hit steady-state capacity, then assert 0 allocs/op.
+	tb.SetSelection(1, 6, 6, true)
+	tb.Sync()
+	tb.SyncIME(10, 12, platform.TextPurposeNormal, true)
+	caretFlip := 0
+	allocs := testing.AllocsPerRun(50, func() {
+		caretFlip++
+		if caretFlip&1 == 0 {
+			tb.SetSelection(0, 5, 5, true)
+		} else {
+			tb.SetSelection(1, 6, 6, true)
+		}
+		tb.Sync()
+		tb.SyncIME(10, 12, platform.TextPurposeNormal, true)
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on TextBlock SetSelection+Sync+SyncIME, got %v", allocs)
+	}
+	glyphPrimsAfter := h.Surface.Scene().Slab().ChunkPrimitives(tb.ChunkID())
+	if len(glyphPrimsAfter) != len(glyphPrimsBefore) || glyphPrimsAfter[0] != glyphPrimsBefore[0] {
+		t.Fatal("expected selection/caret update not to rewrite glyph ChunkID")
+	}
 }
 
 func TestPathCacheCanvasAndAccessSync(t *testing.T) {
