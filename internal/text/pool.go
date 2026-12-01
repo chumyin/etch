@@ -294,6 +294,43 @@ func (p *AtlasPool) atlasForImage(g GlyphImage) *atlas.PagedAtlas {
 	return p.Mask
 }
 
+// MaskValid reports whether shape page at generation gen is still live, lock-safely.
+func (p *AtlasPool) MaskValid(page atlas.PageID, gen uint64) bool {
+	if p == nil || p.Shape == nil {
+		return false
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	pg := p.Shape.Page(page)
+	return pg != nil && pg.Generation() == gen
+}
+
+// ForgetMask removes key from retained and transient mask maps so an outer cache
+// (such as PathCache) can bound AtlasPool mask metadata cleanly.
+func (p *AtlasPool) ForgetMask(key uint64) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.masks, key)
+	delete(p.recent, key)
+	delete(p.transient, key)
+	if p.outMasks != nil {
+		delete(p.outMasks, key)
+	}
+}
+
+// MaskCount returns the number of entries in p.masks safely.
+func (p *AtlasPool) MaskCount() int {
+	if p == nil {
+		return 0
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return len(p.masks)
+}
+
 // PageGen returns the active generation of page in kind, or 0 if inactive.
 func (p *AtlasPool) PageGen(kind scene.AtlasKind, page atlas.PageID) uint64 {
 	if p == nil {

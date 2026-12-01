@@ -736,6 +736,16 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 // MaskRetained allocates a coverage mask directly in the lasting zone of ShapeAtlas
 // without waiting for two-frame transient promotion, for retained L1/L2 scenes.
 func (s *System) MaskRetained(key uint64, draw func() (w, h int, pix []byte)) GlyphImage {
+	return s.MaskRetainedOrigin(key, func() (origin [2]float32, w, h int, pix []byte) {
+		w, h, pix = draw()
+		return [2]float32{}, w, h, pix
+	})
+}
+
+// MaskRetainedOrigin allocates a coverage mask directly in ShapeAtlas and
+// retains its logical origin [Left, Top] inside the cached GlyphImage so callers
+// never need to recompute bounds on cache hit.
+func (s *System) MaskRetainedOrigin(key uint64, draw func() (origin [2]float32, w, h int, pix []byte)) GlyphImage {
 	s.pool.mu.Lock()
 	defer s.pool.mu.Unlock()
 	p := s.pool
@@ -750,7 +760,7 @@ func (s *System) MaskRetained(key uint64, draw func() (w, h int, pix []byte)) Gl
 	if _, out := p.outMasks[key]; out {
 		return GlyphImage{}
 	}
-	w, h, pix := draw()
+	origin, w, h, pix := draw()
 	if w <= 0 || h <= 0 || pix == nil {
 		return GlyphImage{}
 	}
@@ -766,6 +776,7 @@ func (s *System) MaskRetained(key uint64, draw func() (w, h int, pix []byte)) Gl
 	p.Shape.Put(slot, pix, w)
 	g := GlyphImage{
 		OK: true, Shape: true,
+		Left: origin[0], Top: origin[1],
 		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
 		Gen: slot.Gen,
 	}

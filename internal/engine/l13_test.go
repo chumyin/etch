@@ -358,6 +358,35 @@ func TestPathCacheSharedLRUAndZeroAllocHit(t *testing.T) {
 	if allocs != 0 {
 		t.Fatalf("expected 0 allocs/op on cached LRU EmitFill, got %v", allocs)
 	}
+
+	// Evicting 200 distinct bakes from a cap-16 PathCache keeps AtlasPool.MaskCount() <= 16 and preserves origin on rehydrate.
+	bounded := NewPathCacheWithCap(h.Runtime, 16)
+	bounded.Clear()
+	h.Runtime.AtlasPool.BeginFrame()
+	var pbOff PathBuilder
+	pbOff.MoveTo(10, 20)
+	pbOff.LineTo(30, 20)
+	pbOff.LineTo(20, 40)
+	pbOff.Close()
+	bpOrig := bounded.BakeFill(pbOff.Commands(), FillNonZero, 2)
+	if bpOrig == nil || bpOrig.Origin[0] >= 10 || bpOrig.Origin[1] >= 20 {
+		t.Fatalf("expected valid offset Origin near (10,20), got %+v", bpOrig)
+	}
+	wantOrigin := bpOrig.Origin
+	for i := range 200 {
+		bounded.BakeFill(makeTri(float32(6+(i%40))+0.1*float32(i/40)), FillNonZero, 1)
+	}
+	h.Runtime.AtlasPool.EndFrame()
+	if mc := h.Runtime.AtlasPool.MaskCount(); mc > 16 {
+		t.Fatalf("expected AtlasPool.MaskCount() <= 16 after LRU eviction, got %d", mc)
+	}
+	// Re-baking pbOff recovers identical Origin cleanly from ShapeAtlas/PathCache.
+	h.Runtime.AtlasPool.BeginFrame()
+	bpRe := bounded.BakeFill(pbOff.Commands(), FillNonZero, 2)
+	h.Runtime.AtlasPool.EndFrame()
+	if bpRe == nil || bpRe.Origin != wantOrigin {
+		t.Fatalf("expected recovered Origin %v, got %+v", wantOrigin, bpRe)
+	}
 }
 
 func TestCanvasSubChunksPatchAndAuditParity(t *testing.T) {

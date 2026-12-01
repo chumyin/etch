@@ -73,11 +73,10 @@ type BakedPath struct {
 
 // Valid reports whether bp currently references an intact live ShapeAtlas generation.
 func (bp *BakedPath) Valid(pool *text.AtlasPool) bool {
-	if bp == nil || !bp.Img.OK || pool == nil || pool.Shape == nil {
+	if bp == nil || !bp.Img.OK || pool == nil {
 		return false
 	}
-	page := pool.Shape.Page(atlas.PageID(bp.Img.Page))
-	return page != nil && page.Generation() == bp.Img.Gen
+	return pool.MaskValid(atlas.PageID(bp.Img.Page), bp.Img.Gen)
 }
 
 // Primitive produces a retained AtlasShape GlyphPrimitive at offset (ox, oy) in layer.
@@ -102,7 +101,10 @@ func (bp *BakedPath) Primitive(layer scene.LayerID, ox, oy float32, colorParam s
 	return pr
 }
 
-const defaultPathCacheCap = 1024
+const (
+	defaultPathCacheCap  = 1024
+	maxRetainedPixBytes  = 256 * 1024
+)
 
 type bakedSlot struct {
 	baked BakedPath
@@ -122,14 +124,33 @@ type PathCache struct {
 	head       int32 // MRU (-1 if empty)
 	tail       int32 // LRU (-1 if empty)
 	maxEntries int
-	// scratch edges / flattened polylines reused on bake misses
-	flatScratch []polyContour
+	// pointer-free scratch slices reused across bake misses
+	ptsScratch     []polyPt
+	contourScratch []contourSpan
+	segsScratch    []strokeSeg
+	edgesScratch   []fillEdge
+	xsScratch      []fillCross
+	pixScratch     []byte
 }
 
 type polyPt struct{ x, y float32 }
-type polyContour struct {
-	pts    []polyPt
+type contourSpan struct {
+	start  uint32
+	count  uint32
 	closed bool
+}
+type strokeSeg struct {
+	ax, ay, bx, by, lenSq float32
+	minX, maxX            float32
+	minY, maxY            float32
+}
+type fillEdge struct {
+	x0, y0, x1, y1 float32
+	dir            int
+}
+type fillCross struct {
+	x   float32
+	dir int
 }
 
 // NewPathCache creates a retained ShapeAtlas path cache backed by rt with default capacity.
@@ -188,10 +209,15 @@ func (c *PathCache) BakeStroke(cmds []PathCmd, strokeWidth, scale float32) *Bake
 	return c.bake(cmds, true, strokeWidth, FillEvenOdd, scale)
 }
 
-// Clear discards c's Go-side BakedPath slots (ShapeAtlas reclaims stale pages via residency).
+// Clear discards c's Go-side BakedPath slots and forgets their keys in AtlasPool.
 func (c *PathCache) Clear() {
 	if c == nil {
 		return
+	}
+	if c.rt != nil && c.rt.AtlasPool != nil {
+		for k := range c.byKey {
+			c.rt.AtlasPool.ForgetMask(k)
+		}
 	}
 	clear(c.byKey)
 	c.slots = c.slots[:0]
@@ -212,7 +238,11 @@ func (c *PathCache) Trim(maxEntries int) {
 	for len(c.byKey) > maxEntries && c.tail >= 0 {
 		idx := c.tail
 		c.unlink(idx)
-		delete(c.byKey, c.slots[idx].baked.Key)
+		key := c.slots[idx].baked.Key
+		delete(c.byKey, key)
+		if c.rt != nil && c.rt.AtlasPool != nil {
+			c.rt.AtlasPool.ForgetMask(key)
+		}
 		c.slots[idx] = bakedSlot{prev: -1, next: -1}
 		c.freeList = append(c.freeList, idx)
 	}
@@ -296,30 +326,18 @@ func (c *PathCache) bake(cmds []PathCmd, isStroke bool, strokeWidth float32, rul
 }
 
 func (c *PathCache) rasterizeToBaked(key uint64, cmds []PathCmd, isStroke bool, strokeWidth float32, rule FillRule, scale float32) (BakedPath, bool) {
-	var origin [2]float32
-	var pixW, pixH int
-	var drawnOK bool
-	img := c.rt.Text.MaskRetained(key, func() (w, h int, pix []byte) {
-		origin, w, h, pix = c.rasterize(cmds, isStroke, strokeWidth, rule, scale)
-		pixW, pixH = w, h
-		drawnOK = len(pix) > 0
-		return w, h, pix
+	img := c.rt.Text.MaskRetainedOrigin(key, func() (origin [2]float32, w, h int, pix []byte) {
+		return c.rasterize(cmds, isStroke, strokeWidth, rule, scale)
 	})
-	if !img.OK {
+	if !img.OK || img.W == 0 || img.H == 0 {
 		return BakedPath{}, false
-	}
-	if !drawnOK {
-		// Rehydrated directly from Text.MaskRetained internal cache (common across callers).
-		boundsOrigin, bw, bh := computePathBounds(cmds, isStroke, strokeWidth, scale)
-		origin = boundsOrigin
-		pixW, pixH = bw, bh
 	}
 	return BakedPath{
 		Key:    key,
 		Img:    img,
-		Origin: origin,
-		Width:  float32(pixW) / scale,
-		Height: float32(pixH) / scale,
+		Origin: [2]float32{img.Left, img.Top},
+		Width:  float32(img.W) / scale,
+		Height: float32(img.H) / scale,
 		Scale:  scale,
 	}, true
 }
@@ -368,7 +386,11 @@ func (c *PathCache) evictTail() int32 {
 		return -1
 	}
 	c.unlink(idx)
-	delete(c.byKey, c.slots[idx].baked.Key)
+	key := c.slots[idx].baked.Key
+	delete(c.byKey, key)
+	if c.rt != nil && c.rt.AtlasPool != nil {
+		c.rt.AtlasPool.ForgetMask(key)
+	}
 	c.slots[idx] = bakedSlot{prev: -1, next: -1}
 	return idx
 }
@@ -408,48 +430,18 @@ func hashPath(cmds []PathCmd, isStroke bool, strokeWidth float32, rule FillRule,
 	return h | (uint64(1) << 63)
 }
 
-func computePathBounds(cmds []PathCmd, isStroke bool, strokeWidth, scale float32) (origin [2]float32, w, h int) {
-	contours := flattenPath(nil, cmds, scale)
-	if len(contours) == 0 {
-		return origin, 0, 0
-	}
-	minX, minY := float32(math.Inf(1)), float32(math.Inf(1))
-	maxX, maxY := float32(math.Inf(-1)), float32(math.Inf(-1))
-	for _, ct := range contours {
-		for _, p := range ct.pts {
-			minX, minY = min(minX, p.x), min(minY, p.y)
-			maxX, maxY = max(maxX, p.x), max(maxY, p.y)
-		}
-	}
-	if !isFinite32(minX) || !isFinite32(maxX) || !isFinite32(minY) || !isFinite32(maxY) {
-		return origin, 0, 0
-	}
-	padPx := float32(1)
-	if isStroke {
-		padPx += max(strokeWidth*scale*0.5, 0.5) + 1
-	}
-	x0 := float32(math.Floor(float64(minX - padPx)))
-	y0 := float32(math.Floor(float64(minY - padPx)))
-	x1 := float32(math.Ceil(float64(maxX + padPx)))
-	y1 := float32(math.Ceil(float64(maxY + padPx)))
-	w = max(min(int(x1-x0), 2048), 1)
-	h = max(min(int(y1-y0), 2048), 1)
-	return [2]float32{x0 / scale, y0 / scale}, w, h
-}
-
 func (c *PathCache) rasterize(cmds []PathCmd, isStroke bool, strokeWidth float32, rule FillRule, scale float32) (origin [2]float32, w, h int, pix []byte) {
-	c.flatScratch = flattenPath(c.flatScratch[:0], cmds, scale)
-	contours := c.flatScratch
-	if len(contours) == 0 {
+	c.ptsScratch, c.contourScratch = flattenPathFlat(c.ptsScratch[:0], c.contourScratch[:0], cmds, scale)
+	pts := c.ptsScratch
+	contours := c.contourScratch
+	if len(contours) == 0 || len(pts) == 0 {
 		return origin, 0, 0, nil
 	}
 	minX, minY := float32(math.Inf(1)), float32(math.Inf(1))
 	maxX, maxY := float32(math.Inf(-1)), float32(math.Inf(-1))
-	for _, ct := range contours {
-		for _, p := range ct.pts {
-			minX, minY = min(minX, p.x), min(minY, p.y)
-			maxX, maxY = max(maxX, p.x), max(maxY, p.y)
-		}
+	for _, p := range pts {
+		minX, minY = min(minX, p.x), min(minY, p.y)
+		maxX, maxY = max(maxX, p.x), max(maxY, p.y)
 	}
 	if !isFinite32(minX) || !isFinite32(maxX) || !isFinite32(minY) || !isFinite32(maxY) {
 		return origin, 0, 0, nil
@@ -464,30 +456,50 @@ func (c *PathCache) rasterize(cmds []PathCmd, isStroke bool, strokeWidth float32
 	oy := float32(math.Floor(float64(minY - padPx)))
 	w = min(max(int(math.Ceil(float64(maxX+padPx))-float64(ox)), 1), 2048)
 	h = min(max(int(math.Ceil(float64(maxY+padPx))-float64(oy)), 1), 2048)
-	pix = make([]byte, w*h)
+	need := w * h
+	if cap(c.pixScratch) < need {
+		pix = make([]byte, need)
+		if need <= maxRetainedPixBytes {
+			c.pixScratch = pix
+		}
+	} else {
+		pix = c.pixScratch[:need]
+		clear(pix)
+	}
 
 	if isStroke {
-		// Analytic capsule-distance coverage per pixel along flattened segments.
-		type seg struct{ ax, ay, bx, by, lenSq float32 }
-		var segs []seg
+		// Analytic capsule-distance coverage per pixel with segment AABB culling.
+		maxDistSq := (halfStroke + 0.5) * (halfStroke + 0.5)
+		expand := halfStroke + 0.5
+		segs := c.segsScratch[:0]
 		for _, ct := range contours {
-			n := len(ct.pts)
+			n := int(ct.count)
 			if n < 2 {
 				continue
 			}
+			cpts := pts[ct.start : ct.start+ct.count]
 			for i := 0; i < n-1; i++ {
-				ax, ay := ct.pts[i].x-ox, ct.pts[i].y-oy
-				bx, by := ct.pts[i+1].x-ox, ct.pts[i+1].y-oy
+				ax, ay := cpts[i].x-ox, cpts[i].y-oy
+				bx, by := cpts[i+1].x-ox, cpts[i+1].y-oy
 				dx, dy := bx-ax, by-ay
-				segs = append(segs, seg{ax, ay, bx, by, dx*dx + dy*dy})
+				segs = append(segs, strokeSeg{
+					ax: ax, ay: ay, bx: bx, by: by, lenSq: dx*dx + dy*dy,
+					minX: min(ax, bx) - expand, maxX: max(ax, bx) + expand,
+					minY: min(ay, by) - expand, maxY: max(ay, by) + expand,
+				})
 			}
 			if ct.closed {
-				ax, ay := ct.pts[n-1].x-ox, ct.pts[n-1].y-oy
-				bx, by := ct.pts[0].x-ox, ct.pts[0].y-oy
+				ax, ay := cpts[n-1].x-ox, cpts[n-1].y-oy
+				bx, by := cpts[0].x-ox, cpts[0].y-oy
 				dx, dy := bx-ax, by-ay
-				segs = append(segs, seg{ax, ay, bx, by, dx*dx + dy*dy})
+				segs = append(segs, strokeSeg{
+					ax: ax, ay: ay, bx: bx, by: by, lenSq: dx*dx + dy*dy,
+					minX: min(ax, bx) - expand, maxX: max(ax, bx) + expand,
+					minY: min(ay, by) - expand, maxY: max(ay, by) + expand,
+				})
 			}
 		}
+		c.segsScratch = segs
 		if len(segs) == 0 {
 			return [2]float32{ox / scale, oy / scale}, w, h, nil
 		}
@@ -496,12 +508,16 @@ func (c *PathCache) rasterize(cmds []PathCmd, isStroke bool, strokeWidth float32
 			row := pix[py*w:]
 			for px := range w {
 				cx := float32(px) + 0.5
-				minDist := float32(math.MaxFloat32)
-				for _, s := range segs {
-					var d float32
+				minDistSq := maxDistSq + 1
+				for i := range segs {
+					s := &segs[i]
+					if cy < s.minY || cy > s.maxY || cx < s.minX || cx > s.maxX {
+						continue
+					}
+					var dSq float32
 					if s.lenSq <= 1e-6 {
 						dx, dy := cx-s.ax, cy-s.ay
-						d = float32(math.Hypot(float64(dx), float64(dy)))
+						dSq = dx*dx + dy*dy
 					} else {
 						t := ((cx-s.ax)*(s.bx-s.ax) + (cy-s.ay)*(s.by-s.ay)) / s.lenSq
 						if t < 0 {
@@ -510,18 +526,20 @@ func (c *PathCache) rasterize(cmds []PathCmd, isStroke bool, strokeWidth float32
 							t = 1
 						}
 						dx, dy := cx-(s.ax+t*(s.bx-s.ax)), cy-(s.ay+t*(s.by-s.ay))
-						d = float32(math.Hypot(float64(dx), float64(dy)))
+						dSq = dx*dx + dy*dy
 					}
-					if d < minDist {
-						minDist = d
+					if dSq < minDistSq {
+						minDistSq = dSq
 					}
 				}
-				cov := halfStroke + 0.5 - minDist
-				if cov > 0 {
-					if cov > 1 {
-						cov = 1
+				if minDistSq < maxDistSq {
+					cov := halfStroke + 0.5 - float32(math.Sqrt(float64(minDistSq)))
+					if cov > 0 {
+						if cov > 1 {
+							cov = 1
+						}
+						row[px] = uint8(cov*255 + 0.5)
 					}
-					row[px] = uint8(cov*255 + 0.5)
 				}
 			}
 		}
@@ -529,18 +547,17 @@ func (c *PathCache) rasterize(cmds []PathCmd, isStroke bool, strokeWidth float32
 	}
 
 	// Fill: 4x4 stratified supersampled scanline winding rasterizer.
-	type edge struct{ x0, y0, x1, y1 float32; dir int }
-	type cross struct{ x float32; dir int }
-	var edges []edge
+	edges := c.edgesScratch[:0]
 	for _, ct := range contours {
-		n := len(ct.pts)
+		n := int(ct.count)
 		if n < 2 {
 			continue
 		}
+		cpts := pts[ct.start : ct.start+ct.count]
 		for i := range n {
 			j := (i + 1) % n
-			x0, y0 := ct.pts[i].x-ox, ct.pts[i].y-oy
-			x1, y1 := ct.pts[j].x-ox, ct.pts[j].y-oy
+			x0, y0 := cpts[i].x-ox, cpts[i].y-oy
+			x1, y1 := cpts[j].x-ox, cpts[j].y-oy
 			if y0 == y1 {
 				continue
 			}
@@ -549,9 +566,10 @@ func (c *PathCache) rasterize(cmds []PathCmd, isStroke bool, strokeWidth float32
 				x0, y0, x1, y1 = x1, y1, x0, y0
 				dir = -1
 			}
-			edges = append(edges, edge{x0, y0, x1, y1, dir})
+			edges = append(edges, fillEdge{x0, y0, x1, y1, dir})
 		}
 	}
+	c.edgesScratch = edges
 	if len(edges) == 0 {
 		return [2]float32{ox / scale, oy / scale}, w, h, nil
 	}
@@ -559,24 +577,25 @@ func (c *PathCache) rasterize(cmds []PathCmd, isStroke bool, strokeWidth float32
 	const subN = 4
 	const invSub = 1.0 / float32(subN)
 	var covRowBuf [2048]uint8
-	var xs []cross
+	xs := c.xsScratch[:0]
 	for py := range h {
 		covRow := covRowBuf[:w]
 		clear(covRow)
 		for sy := range subN {
 			sampleY := float32(py) + (float32(sy)+0.5)*invSub
 			xs = xs[:0]
-			for _, e := range edges {
+			for i := range edges {
+				e := &edges[i]
 				if sampleY < e.y0 || sampleY >= e.y1 {
 					continue
 				}
 				ix := e.x0 + (sampleY-e.y0)*(e.x1-e.x0)/(e.y1-e.y0)
-				xs = append(xs, cross{ix, e.dir})
+				xs = append(xs, fillCross{ix, e.dir})
 			}
 			if len(xs) == 0 {
 				continue
 			}
-			slices.SortFunc(xs, func(a, b cross) int { return cmp.Compare(a.x, b.x) })
+			slices.SortFunc(xs, func(a, b fillCross) int { return cmp.Compare(a.x, b.x) })
 			wn := 0
 			ci := 0
 			for px := range w {
@@ -603,68 +622,77 @@ func (c *PathCache) rasterize(cmds []PathCmd, isStroke bool, strokeWidth float32
 			}
 		}
 	}
+	c.xsScratch = xs
 	return [2]float32{ox / scale, oy / scale}, w, h, pix
 }
 
-func flattenPath(dst []polyContour, cmds []PathCmd, scale float32) []polyContour {
-	out := dst[:0]
-	var cur polyContour
+func flattenPathFlat(pts []polyPt, spans []contourSpan, cmds []PathCmd, scale float32) ([]polyPt, []contourSpan) {
+	pts = pts[:0]
+	spans = spans[:0]
 	var sx, sy, px, py float32
+	curStart := 0
 	hasCur := false
-	flush := func() {
-		if hasCur && len(cur.pts) > 0 {
-			out = append(out, cur)
-			cur = polyContour{}
+	flush := func(closed bool) {
+		if hasCur && len(pts) > curStart {
+			spans = append(spans, contourSpan{
+				start:  uint32(curStart),
+				count:  uint32(len(pts) - curStart),
+				closed: closed,
+			})
 		}
 		hasCur = false
+		curStart = len(pts)
 	}
 	for _, c := range cmds {
 		switch c.Op {
 		case PathMove:
-			flush()
+			flush(false)
 			x, y := c.X0*scale, c.Y0*scale
 			sx, sy, px, py = x, y, x, y
-			cur.pts = append(cur.pts, polyPt{x, y})
+			curStart = len(pts)
+			pts = append(pts, polyPt{x, y})
 			hasCur = true
 		case PathLine:
 			if !hasCur {
-				cur.pts = append(cur.pts, polyPt{px, py})
+				curStart = len(pts)
+				pts = append(pts, polyPt{px, py})
 				hasCur = true
 			}
 			x, y := c.X0*scale, c.Y0*scale
 			if x != px || y != py {
-				cur.pts = append(cur.pts, polyPt{x, y})
+				pts = append(pts, polyPt{x, y})
 				px, py = x, y
 			}
 		case PathQuad:
 			if !hasCur {
-				cur.pts = append(cur.pts, polyPt{px, py})
+				curStart = len(pts)
+				pts = append(pts, polyPt{px, py})
 				hasCur = true
 			}
 			cx, cy := c.X0*scale, c.Y0*scale
 			ex, ey := c.X1*scale, c.Y1*scale
-			cur.pts = flattenQuad(cur.pts, px, py, cx, cy, ex, ey, 0)
+			pts = flattenQuad(pts, px, py, cx, cy, ex, ey, 0)
 			px, py = ex, ey
 		case PathCubic:
 			if !hasCur {
-				cur.pts = append(cur.pts, polyPt{px, py})
+				curStart = len(pts)
+				pts = append(pts, polyPt{px, py})
 				hasCur = true
 			}
 			c1x, c1y := c.X0*scale, c.Y0*scale
 			c2x, c2y := c.X1*scale, c.Y1*scale
 			ex, ey := c.X2*scale, c.Y2*scale
-			cur.pts = flattenCubic(cur.pts, px, py, c1x, c1y, c2x, c2y, ex, ey, 0)
+			pts = flattenCubic(pts, px, py, c1x, c1y, c2x, c2y, ex, ey, 0)
 			px, py = ex, ey
 		case PathClose:
 			if hasCur {
-				cur.closed = true
-				flush()
+				flush(true)
 				px, py = sx, sy
 			}
 		}
 	}
-	flush()
-	return out
+	flush(false)
+	return pts, spans
 }
 
 func flattenQuad(dst []polyPt, x0, y0, cx, cy, x1, y1 float32, depth int) []polyPt {
