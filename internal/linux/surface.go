@@ -161,6 +161,7 @@ type surface struct {
 	points touchPoints
 
 	textInput bool
+	composing bool
 	caret     platform.RectF
 	input     platform.TextInputState
 	// lastKey is a copy of the last key press, which a context menu the
@@ -286,7 +287,10 @@ func (w *window) Surface() platform.Surface {
 }
 
 func (s *surface) Native() platform.SurfaceNative {
-	n := platform.SurfaceNative{Widget: s.area}
+	n := platform.SurfaceNative{
+		Widget:   s.area,
+		Composed: s.w != nil && s.w.opts != nil && (s.w.opts.Transparent || s.w.opts.Flyout != nil),
+	}
 	if s.w != nil && s.w.b != nil {
 		b := s.w.b
 		n.WaylandDisplay = uintptr(b.waylandDisplay)
@@ -547,6 +551,7 @@ func (s *surface) SetTextInput(t platform.TextInputState) {
 	active, caret := t.Active, t.Caret
 	if s.textInput && (!active || s.input.Client != t.Client || t.NoInputMethod) {
 		s.clientComposition.Reset()
+		s.composing = false
 		gtkIMContextReset(s.im)
 	}
 	// Without input methods, the input context loses the focus, as a
@@ -899,25 +904,11 @@ func (s *surface) keyEvent(event ptr) bool {
 		}
 		s.lastKey = gdkEventCopy(event)
 	}
-	if s.rawInput() {
-		if kind == platform.KeyPressed {
-			defer s.typed(event)
-		}
-	} else if s.textInput && gtkIMContextFilterKeypress(s.im, event) {
-		if kind == platform.KeyReleased {
-			// The input method took the release of a key the content
-			// got pressed, as the focus moved to a text input while
-			// the key was held: the key goes up all the same. One it
-			// hands back, as IBus and Fcitx do the keys they leave,
-			// comes again, which held keeps from the content.
-			s.held.Lift(keyvalKey(field[uint32](event, 28)), eventPhysicalKey(event), gdkMods(field[uint32](event, 24)), s.send)
-		}
-		return true
-	}
+	keyval := field[uint32](event, 28)
 	// A modifier key on its own: the state is the one before the
 	// event, so the key's own bit goes in or out, unless the same
 	// modifier of the other side stays held.
-	if bit := modifierKeyval(field[uint32](event, 28)); bit != 0 {
+	if bit := modifierKeyval(keyval); bit != 0 {
 		state := gdkMods(field[uint32](event, 24))
 		if kind == platform.KeyPressed || s.down.otherSideHeld(keycode) {
 			state |= bit
@@ -925,9 +916,24 @@ func (s *surface) keyEvent(event ptr) bool {
 			state &^= bit
 		}
 		s.send(platform.SurfaceEvent{Kind: platform.ModifiersChanged, Mods: state})
-		return s.rawKey(kind, event, state, repeat)
+		_, taken := s.rawKey(kind, event, state, repeat)
+		return taken
 	}
-	k := keyvalKey(field[uint32](event, 28))
+	// Let the IM consume key releases or active-composition presses before KeyPressed.
+	if s.textInput && !s.rawInput() && s.im != 0 && (kind == platform.KeyReleased || s.composing) {
+		if gtkIMContextFilterKeypress(s.im, event) {
+			if kind == platform.KeyReleased {
+				// The input method took the release of a key the content
+				// got pressed, as the focus moved to a text input while
+				// the key was held: the key goes up all the same. One it
+				// hands back, as IBus and Fcitx do the keys they leave,
+				// comes again, which held keeps from the content.
+				s.held.Lift(keyvalKey(keyval), eventPhysicalKey(event), gdkMods(field[uint32](event, 24)), s.send)
+			}
+			return true
+		}
+	}
+	k := keyvalKey(keyval)
 	mods := gdkMods(field[uint32](event, 24))
 	physical := eventPhysicalKey(event)
 	code := eventKeyCode(event)
@@ -941,26 +947,42 @@ func (s *surface) keyEvent(event ptr) bool {
 			s.send(platform.SurfaceEvent{Kind: kind, PhysicalKey: physical, Code: code, Mods: mods})
 			return false
 		case !platform.KeyByPosition(k, physical, mods):
-			return s.rawKey(kind, event, mods, repeat)
+			outcome, taken := s.rawKey(kind, event, mods, repeat)
+			if kind == platform.KeyPressed && outcome != platform.OutcomeHandled {
+				if s.rawInput() {
+					s.typed(event)
+				} else if s.textInput && !s.composing && s.im != 0 {
+					gtkIMContextFilterKeypress(s.im, event)
+				}
+			}
+			return taken
 		}
 	}
-	s.send(platform.SurfaceEvent{Kind: kind, Key: k, PhysicalKey: physical, Code: code, Mods: mods, Repeat: repeat})
+	outcome := s.send(platform.SurfaceEvent{Kind: kind, Key: k, PhysicalKey: physical, Code: code, Mods: mods, Repeat: repeat})
+	if kind == platform.KeyPressed && outcome != platform.OutcomeHandled {
+		if s.rawInput() {
+			s.typed(event)
+		} else if s.textInput && !s.composing && s.im != 0 {
+			gtkIMContextFilterKeypress(s.im, event)
+		}
+	}
 	return true
 }
 
 // rawKey sends a key shortcuts have no name for, whose keyval tells nothing
 // (a modifier, a lock key, one the layout types no US key for), by its
-// position, and reports whether the content took it.
-func (s *surface) rawKey(kind platform.SurfaceEventKind, event ptr, mods platform.Modifiers, repeat bool) bool {
+// position, and reports its outcome and whether the content consumed it.
+func (s *surface) rawKey(kind platform.SurfaceEventKind, event ptr, mods platform.Modifiers, repeat bool) (platform.EventOutcome, bool) {
 	code := eventKeyCode(event)
 	if code == platform.CodeUnknown {
-		return false
+		return platform.OutcomeIgnored, false
 	}
 	raw := platform.RawKeyPressed
 	if kind == platform.KeyReleased {
 		raw = platform.RawKeyReleased
 	}
-	return s.send(platform.SurfaceEvent{Kind: raw, PhysicalKey: eventPhysicalKey(event), Code: code, Mods: mods, Repeat: repeat}).Consumed()
+	out := s.send(platform.SurfaceEvent{Kind: raw, PhysicalKey: eventPhysicalKey(event), Code: code, Mods: mods, Repeat: repeat})
+	return out, out.Consumed()
 }
 
 func (b *Backend) surfaceOf(data ptr) *surface {
@@ -1232,6 +1254,7 @@ func initSurfaceCallbacks() {
 	cbSurfaceFocusOut = purego.NewCallback(func(widget, event, data ptr) bool {
 		if s := b().surfaceOf(data); s != nil {
 			s.buttons = 0
+			s.composing = false
 			gtkIMContextFocusOut(s.im)
 			s.down.clear()
 			s.send(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
@@ -1240,6 +1263,7 @@ func initSurfaceCallbacks() {
 	})
 	cbIMCommit = purego.NewCallback(func(im, str, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
+			s.composing = false
 			s.commit(goStr(str))
 		}
 	})
@@ -1252,6 +1276,7 @@ func initSurfaceCallbacks() {
 		var cursor int32
 		gtkIMContextGetPreedit(s.im, &str, nil, &cursor)
 		text := takeStr(str)
+		s.composing = text != ""
 		if c := s.input.Client; c != nil {
 			s.clientComposition.Reset()
 			runes := []rune(text)
@@ -1264,6 +1289,7 @@ func initSurfaceCallbacks() {
 	})
 	cbIMPreeditEnd = purego.NewCallback(func(im, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
+			s.composing = false
 			if c := s.input.Client; c != nil {
 				s.clientComposition.End(c)
 				return

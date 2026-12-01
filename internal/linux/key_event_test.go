@@ -211,3 +211,42 @@ func checkEvents(t *testing.T, got, want []platform.SurfaceEvent) {
 		}
 	}
 }
+
+func TestKeyEventOutcomeHandledSuppressesTextAndIM(t *testing.T) {
+	s, sink := keySurface(t)
+	origFilter := gtkIMContextFilterKeypress
+	t.Cleanup(func() { gtkIMContextFilterKeypress = origFilter })
+	var imCalls int
+	gtkIMContextFilterKeypress = func(im, ev ptr) bool {
+		imCalls++
+		return true
+	}
+
+	s.im = 1
+	s.textInput = true
+
+	// OutcomeHandled suppresses GTK IM filter when not composing.
+	sink.taken = func(ev platform.SurfaceEvent) bool { return ev.Kind == platform.KeyPressed }
+	sendKey(s, gdkKeyPress, 'a', 30, 0)
+	if imCalls != 0 {
+		t.Fatalf("expected 0 IM filter calls on OutcomeHandled, got %d", imCalls)
+	}
+
+	// OutcomeIgnored lets GTK IM filter run.
+	sink.taken = nil
+	sendKey(s, gdkKeyPress, 'a', 30, 0)
+	if imCalls != 1 {
+		t.Fatalf("expected 1 IM filter call when not handled, got %d", imCalls)
+	}
+
+	// Raw NoInputMethod mode: OutcomeHandled suppresses s.typed TextInput.
+	s.input.NoInputMethod = true
+	sink.got = nil
+	sink.taken = func(ev platform.SurfaceEvent) bool { return ev.Kind == platform.KeyPressed }
+	sendKey(s, gdkKeyPress, 'a', 30, 0)
+	for _, ev := range sink.got {
+		if ev.Kind == platform.TextInput {
+			t.Fatalf("expected no TextInput when OutcomeHandled in NoInputMethod mode, got %+v", sink.got)
+		}
+	}
+}

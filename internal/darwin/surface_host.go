@@ -90,6 +90,12 @@ func (s *surface) ShowsMaterial() bool {
 	return s.w != nil && (s.w.effect != 0 || s.w.popover != 0)
 }
 
+// needsAlpha reports whether the backing CALayer/CAMetalLayer must preserve
+// alpha transparency (material backdrop, transparent window, or flyout).
+func (s *surface) needsAlpha() bool {
+	return s.ShowsMaterial() || (s.w != nil && s.w.opts != nil && (s.w.opts.Transparent || s.w.opts.Flyout != nil))
+}
+
 func (s *surface) scale() float64 {
 	if s.w != nil && s.w.win != 0 {
 		if f := msgFloat(s.w.win, sel("backingScaleFactor")); f > 0 {
@@ -141,7 +147,7 @@ func (s *surface) ensureMetalLayer() uintptr {
 		if ml == 0 {
 			return
 		}
-		opaque := !s.ShowsMaterial()
+		opaque := !s.needsAlpha()
 		if s.opaqueSet {
 			opaque = s.opaque
 		}
@@ -270,10 +276,10 @@ func (s *surface) SetOpaque(opaque bool) {
 // syncOpacity reapplies effective layer opacity after SetOpaque or window
 // vibrancy toggles (SetVibrancy/removeEffect).
 func (s *surface) syncOpacity() {
-	if !s.opaqueSet && !s.wantOpaque && s.ShowsMaterial() {
+	if !s.opaqueSet && !s.wantOpaque && s.needsAlpha() {
 		return
 	}
-	effective := s.wantOpaque && !s.ShowsMaterial()
+	effective := s.wantOpaque && !s.needsAlpha()
 	if s.opaqueSet && effective == s.opaque {
 		return
 	}

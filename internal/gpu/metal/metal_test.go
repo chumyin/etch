@@ -1746,3 +1746,47 @@ func TestMetalClipA8MaskParity(t *testing.T) {
 		t.Logf("%s ClipA8Mask parity verified: non-blur maxDelta=%d/255", tc.name, maxDelta)
 	}
 }
+
+func TestMetalBlurPreservesSubsequentUnclippedScissor(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	sc := scene.NewScene(nil)
+	lBlur, _ := sc.Layers().Alloc(scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	lAfter, _ := sc.Layers().Alloc(scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(25, 25, 25, 255)),
+	})
+	sc.AllocChunk(lBlur, 1, []scene.Primitive{
+		scene.BackdropBlurPrimitive(lBlur, 12, 12, 20, 20, [4]float32{}, 6),
+	})
+	// Subsequent unclipped quad covering full viewport must NOT remain scissored to blur rect.
+	sc.AllocChunk(lAfter, 2, []scene.Primitive{
+		scene.InlineRectPrimitive(lAfter, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(230, 50, 50, 255)),
+	})
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := mtl.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	pix := make([]byte, w*h*4)
+	if _, _, _, ok := mtl.Readback(pix); !ok {
+		t.Fatal("Metal Readback failed")
+	}
+	// Pixel outside blur rect (56, 56) must have foreground red (~230), not blurred background.
+	o := (56*w + 56) * 4
+	if pix[o] < 200 || pix[o+1] > 80 {
+		t.Fatalf("expected full-viewport quad outside blur rect at (56,56), got RGBA=%v", pix[o:o+4])
+	}
+}

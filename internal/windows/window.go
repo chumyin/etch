@@ -65,6 +65,7 @@ type window struct {
 		placement      windowPlacement
 	}
 	state       int // last sizeRestored, sizeMinimized or sizeMaximized
+	sizedSeq    uint32
 	opacity     float64
 	bgBrush     uintptr
 	bg          *platform.Color
@@ -531,15 +532,30 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 		return 0, true
 	case wmDpiChanged:
 		invalidateScreenSpace()
+		oldDPI := 0
+		var seqBefore uint32
+		if w.surface != nil {
+			oldDPI = w.surface.cachedDPI
+			seqBefore = w.sizedSeq
+		}
 		r := (*rect)(native(lp))
 		if w.placing != nil {
 			r = w.placing
 		}
 		procSetWindowPos.Call(w.hwnd, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), swpNoZOrder|swpNoActivate)
 		if w.surface != nil {
-			w.surface.cachedDPI = dpiOf(w.hwnd)
+			newDPI := dpiOf(w.hwnd)
+			w.surface.cachedDPI = newDPI
 			w.surface.cachedRefresh = 0
 			w.surface.cachedRefreshValid = false
+			if w.sizedSeq == seqBefore && newDPI != oldDPI {
+				w.layoutControls()
+				if w.surface.ime {
+					w.surface.placeIME()
+				}
+				w.surface.send(platform.SurfaceEvent{Kind: platform.SurfaceResize})
+				w.surface.drawNow()
+			}
 		}
 		if w.b.badge != "" {
 			w.applyBadge() // drawn at the new DPI
@@ -625,6 +641,7 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 // sized lays the window out after it changed size or state (a WM_SIZE kind),
 // and tells the app.
 func (w *window) sized(kind uintptr) {
+	w.sizedSeq++
 	if w.surface != nil {
 		// What the window grew by shows the content's background, not
 		// black, until the surface presents the frame of its new size,

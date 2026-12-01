@@ -125,6 +125,7 @@ type Renderer struct {
 	curFullDamage      bool
 	hasAcquired        bool
 	suboptimal         bool
+	composed           bool
 	firstSent          bool
 	purgedBytes        uint64
 	offscreenLastFrame uint64
@@ -146,7 +147,8 @@ func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
 		return nil, fmt.Errorf("vulkan: RenderHost is nil")
 	}
 
-	surf, err := createPlatformSurface(dev, host.Native())
+	native := host.Native()
+	surf, err := createPlatformSurface(dev, native)
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +167,7 @@ func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
 		return nil, err
 	}
 	r.host = host
+	r.composed = native.Composed
 	r.wsi.surface = surf
 	if err := r.rebuildSwapchain(uint32(physW), uint32(physH)); err != nil {
 		r.Destroy()
@@ -288,7 +291,7 @@ func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	r.waitAllInFlightFences()
 	r.releaseBlurPyramid()
 	r.dev.destroyTexture(&r.cs, &r.stencilTex)
-	opaque := r.host == nil || !r.host.ShowsMaterial()
+	opaque := (r.host == nil || !r.host.ShowsMaterial()) && !r.composed
 	if err := r.wsi.initOrRebuild(r.dev, r.store, w, h, opaque); err != nil {
 		return err
 	}

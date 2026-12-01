@@ -158,8 +158,10 @@ type surface struct {
 	ateUp uint32
 
 	// keyTaken tells that the content took the key down, whose
-	// WM_SYSCHAR then opens no menu.
-	keyTaken bool
+	// WM_SYSCHAR then opens no menu. keyHandled tells that KeyPressed
+	// returned OutcomeHandled so WM_CHAR suppresses TextInput.
+	keyTaken   bool
+	keyHandled bool
 	// menuRan tells that the key down ran a menu item (menuShortcut): its
 	// character goes nowhere.
 	menuRan bool
@@ -1266,7 +1268,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		return 0, true
 	case wmKeyDown, wmSysKeyDown:
 		s.clientComposition.Reset()
-		s.keyTaken, s.menuRan = false, false
+		s.keyTaken, s.keyHandled, s.menuRan = false, false, false
 		modifiers := s.refreshMods()
 		if modifierKey(wp) {
 			s.send(platform.SurfaceEvent{Kind: platform.ModifiersChanged, Mods: modifiers})
@@ -1277,7 +1279,9 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		rawTaken := false
 		k, physical, ok := keyAndPosition(wp, lp, false, modifiers)
 		if ok {
-			s.keyTaken = s.send(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: k, PhysicalKey: physical, Code: keyCode(wp, lp), Mods: modifiers, Repeat: lp&(1<<30) != 0}).Consumed()
+			outcome := s.send(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: k, PhysicalKey: physical, Code: keyCode(wp, lp), Mods: modifiers, Repeat: lp&(1<<30) != 0})
+			s.keyTaken = outcome.Consumed()
+			s.keyHandled = outcome == platform.OutcomeHandled
 		} else {
 			rawTaken = s.rawKey(platform.RawKeyPressed, wp, lp, physical, modifiers)
 			s.keyTaken = rawTaken
@@ -1321,7 +1325,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			return 0, true
 		}
 	case wmChar:
-		if s.menuRan {
+		if s.menuRan || s.keyHandled {
 			return 0, true
 		}
 		c := uint16(wp)

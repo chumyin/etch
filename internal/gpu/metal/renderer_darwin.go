@@ -696,6 +696,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		Height: uint64(r.height),
 	}
 	lastScissor := fullScissor
+	hasScissor := true
 
 	// B3 partial damage clear pass when using MTLLoadActionLoad.
 	if loadAction == mtlLoadActionLoad {
@@ -713,9 +714,10 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				Width:  uint64(dr.Dx()),
 				Height: uint64(dr.Dy()),
 			}
-			if scRect != lastScissor {
+			if !hasScissor || scRect != lastScissor {
 				r.cs.setScissor(enc, scRect)
 				lastScissor = scRect
+				hasScissor = true
 			}
 			r.cs.msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
 		}
@@ -798,7 +800,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				boundDSS = r.dev.dssDisabled
 				stencilRef = 0
 				hasStencilLayer = false
-				lastScissor = fullScissor
+				hasScissor = false
 				stats.BlurPasses++
 				stats.Draws++
 				stats.Instances++
@@ -845,6 +847,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				stencilRef = 0
 				hasStencilLayer = false
 				lastScissor = fullScissor
+				hasScissor = true
 			}
 		}
 
@@ -903,9 +906,10 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 					Width:  uint64(area.Dx()),
 					Height: uint64(area.Dy()),
 				}
-				if scRect != lastScissor {
+				if !hasScissor || scRect != lastScissor {
 					r.cs.setScissor(enc, scRect)
 					lastScissor = scRect
+					hasScissor = true
 				}
 				r.cs.msg5(enc, selDrawPrimitivesInstanced,
 					uintptr(mtlPrimitiveTypeTriangleStrip),
@@ -941,9 +945,10 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				Width:  uint64(area.Dx()),
 				Height: uint64(area.Dy()),
 			}
-			if scRect != lastScissor {
+			if !hasScissor || scRect != lastScissor {
 				r.cs.setScissor(enc, scRect)
 				lastScissor = scRect
+				hasScissor = true
 			}
 			r.cs.msg5(enc, selDrawPrimitivesInstanced,
 				uintptr(mtlPrimitiveTypeTriangleStrip),
