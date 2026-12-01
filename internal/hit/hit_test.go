@@ -224,6 +224,82 @@ func TestHitIndexLayerPaintRankAndExplicitZ(t *testing.T) {
 	}
 }
 
+func TestRouterHoverChainAndOpaqueBarrier(t *testing.T) {
+	sc := scene.NewScene(nil)
+	mot := motion.NewManager()
+	tbl := binding.NewTable()
+	cardLook := tbl.AddLook(binding.DefaultLookSpec)
+	btnLook := tbl.AddLook(binding.DefaultLookSpec)
+	badgeLook := tbl.AddLook(binding.DefaultLookSpec)
+	plan := sc.Compile(image.Rect(0, 0, 300, 200), 1, 0)
+	vp := platform.RectF{X: 0, Y: 0, W: 300, H: 200}
+
+	idx := NewIndex()
+	idx.Add(Region{
+		NodeID: 1,
+		Look:   cardLook,
+		Bounds: platform.RectF{X: 10, Y: 10, W: 200, H: 120},
+		Flags:  FlagHoverable | FlagOpaque,
+	})
+	idx.Add(Region{
+		NodeID: 2,
+		Look:   btnLook,
+		Bounds: platform.RectF{X: 30, Y: 30, W: 80, H: 40},
+		Cursor: platform.CursorPointer,
+		Flags:  FlagHoverable | FlagPressable, // non-opaque: hover propagates to parent card
+	})
+	idx.Add(Region{
+		NodeID: 3,
+		Look:   badgeLook,
+		Bounds: platform.RectF{X: 140, Y: 30, W: 50, H: 40},
+		Flags:  FlagHoverable | FlagOpaque, // opaque barrier stops hover propagation to card
+	})
+	idx.Prepare(plan, vp)
+
+	router := NewRouter()
+	var chain [8]uint64
+
+	// Hover child button -> both btnLook and cardLook receive LookHovered with NeedsL2=false.
+	res := router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 50, Y: 50}, idx, plan, vp, tbl, mot)
+	if !res.HoverChanged || res.NeedsL2 || router.Hovered() != 2 {
+		t.Fatalf("expected hover node 2 without L2 wakeup, got res=%+v hovered=%d", res, router.Hovered())
+	}
+	got := router.HoveredChain(chain[:0])
+	if len(got) != 2 || got[0] != 2 || got[1] != 1 {
+		t.Fatalf("expected hover chain [2 1], got %v", got)
+	}
+	if tbl.LookFlagsOf(btnLook)&binding.LookHovered == 0 || tbl.LookFlagsOf(cardLook)&binding.LookHovered == 0 {
+		t.Fatalf("expected both btnLook and cardLook hovered, got btn=%v card=%v", tbl.LookFlagsOf(btnLook), tbl.LookFlagsOf(cardLook))
+	}
+
+	// Move from child button onto card area -> cardLook remains hovered without flicker.
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 20, Y: 20}, idx, plan, vp, tbl, mot)
+	if !res.HoverChanged || router.Hovered() != 1 || tbl.LookFlagsOf(btnLook)&binding.LookHovered != 0 || tbl.LookFlagsOf(cardLook)&binding.LookHovered == 0 {
+		t.Fatalf("expected cardLook to remain hovered cleanly, got res=%+v card=%v btn=%v", res, tbl.LookFlagsOf(cardLook), tbl.LookFlagsOf(btnLook))
+	}
+
+	// Move onto opaque badge -> badge hovered, cardLook cleared by FlagOpaque barrier.
+	res = router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 160, Y: 50}, idx, plan, vp, tbl, mot)
+	got = router.HoveredChain(chain[:0])
+	if len(got) != 1 || got[0] != 3 || tbl.LookFlagsOf(cardLook)&binding.LookHovered != 0 || tbl.LookFlagsOf(badgeLook)&binding.LookHovered == 0 {
+		t.Fatalf("expected FlagOpaque barrier to isolate badge [3], got chain=%v card=%v badge=%v", got, tbl.LookFlagsOf(cardLook), tbl.LookFlagsOf(badgeLook))
+	}
+
+	// Verify 0 allocs/op alternating across child button and opaque badge.
+	i := 0
+	allocs := testing.AllocsPerRun(50, func() {
+		i++
+		if i&1 == 0 {
+			router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 50, Y: 50}, idx, plan, vp, tbl, mot)
+		} else {
+			router.HandleEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 160, Y: 50}, idx, plan, vp, tbl, mot)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on Router hover chain transitions, got %v", allocs)
+	}
+}
+
 func BenchmarkHitSweep100Regions(b *testing.B) {
 	sc := scene.NewScene(nil)
 	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)

@@ -24,11 +24,18 @@ type RouterResult struct {
 	NeedsL2 bool
 }
 
+const maxHoverChain = 8
+
+type hoverEntry struct {
+	node uint64
+	look binding.LookID
+}
+
 // Router manages Hover, Press, Pointer Capture, Drag Slop, Cursor, and Focus
 // transitions directly against binding.Table and motion.Manager with 0 allocations.
 type Router struct {
-	hoveredNode  uint64
-	hoveredLook  binding.LookID
+	hoverChain   [maxHoverChain]hoverEntry
+	hoverLen     int
 	pressedNode  uint64
 	pressedLook  binding.LookID
 	capturedNode uint64
@@ -42,11 +49,29 @@ type Router struct {
 // NewRouter constructs a clean pointer/focus Router.
 func NewRouter() *Router { return &Router{} }
 
-func (r *Router) Hovered() uint64          { return r.hoveredNode }
-func (r *Router) Pressed() uint64          { return r.pressedNode }
-func (r *Router) Captured() uint64         { return r.capturedNode }
-func (r *Router) Focused() uint64          { return r.focusedNode }
-func (r *Router) Cursor() platform.Cursor  { return r.cursor }
+func (r *Router) Hovered() uint64 {
+	if r == nil || r.hoverLen == 0 {
+		return 0
+	}
+	return r.hoverChain[0].node
+}
+
+// HoveredChain appends the active hovered NodeIDs (front-to-back) into dst[:0].
+func (r *Router) HoveredChain(dst []uint64) []uint64 {
+	out := dst[:0]
+	if r == nil {
+		return out
+	}
+	for i := range r.hoverLen {
+		out = append(out, r.hoverChain[i].node)
+	}
+	return out
+}
+
+func (r *Router) Pressed() uint64         { return r.pressedNode }
+func (r *Router) Captured() uint64        { return r.capturedNode }
+func (r *Router) Focused() uint64         { return r.focusedNode }
+func (r *Router) Cursor() platform.Cursor { return r.cursor }
 
 // SetFocus transfers keyboard focus to nodeID (0 clears focus) and updates LookFocused.
 func (r *Router) SetFocus(nodeID uint64, look binding.LookID, tbl *binding.Table, mot *motion.Manager) bool {
@@ -91,15 +116,16 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 			r.dragSlop = false
 		}
 		if idx != nil {
-			reg, ok := idx.HitTest(plan, viewport, float32(ev.X), float32(ev.Y))
-			if ok {
-				res.Hit = reg
+			var hitBuf [16]Region
+			hits := idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y))
+			if len(hits) > 0 {
+				res.Hit = hits[0]
 				res.HasHit = true
-				r.setHover(reg.NodeID, reg.Look, tbl, mot, &res)
-				r.setCursor(&res, reg.Cursor)
-				res.NeedsL2 = reg.HasHandler
+				r.setHoverChain(hits, tbl, mot, &res)
+				r.setCursor(&res, hits[0].Cursor)
+				res.NeedsL2 = hitsAnyHandler(hits)
 			} else {
-				r.setHover(0, 0, tbl, mot, &res)
+				r.setHoverChain(nil, tbl, mot, &res)
 				r.setCursor(&res, platform.CursorDefault)
 			}
 		}
@@ -116,8 +142,9 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 		if idx == nil {
 			return res
 		}
-		reg, ok := idx.HitTest(plan, viewport, float32(ev.X), float32(ev.Y))
-		if !ok {
+		var hitBuf [16]Region
+		hits := idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y))
+		if len(hits) == 0 {
 			if ev.Button == 0 && r.focusedNode != 0 {
 				if r.SetFocus(0, 0, tbl, mot) {
 					res.FocusChanged = true
@@ -126,9 +153,10 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 			}
 			return res
 		}
+		reg := hits[0]
 		res.Hit = reg
 		res.HasHit = true
-		r.setHover(reg.NodeID, reg.Look, tbl, mot, &res)
+		r.setHoverChain(hits, tbl, mot, &res)
 		r.setCursor(&res, reg.Cursor)
 		if ev.Button == 0 {
 			r.downX, r.downY = ev.X, ev.Y
@@ -149,7 +177,7 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 				}
 			}
 		}
-		if reg.HasHandler || res.FocusChanged {
+		if hitsAnyHandler(hits) || res.FocusChanged {
 			res.NeedsL2 = true
 		}
 
@@ -183,20 +211,22 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 		r.clearPress(tbl, mot, &res)
 		r.capturedNode = 0
 		if idx != nil {
-			reg, ok := idx.HitTest(plan, viewport, float32(ev.X), float32(ev.Y))
-			if ok {
+			var hitBuf [16]Region
+			hits := idx.HitTestAll(hitBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y))
+			if len(hits) > 0 {
+				reg := hits[0]
 				res.Hit = reg
 				res.HasHit = true
-				r.setHover(reg.NodeID, reg.Look, tbl, mot, &res)
+				r.setHoverChain(hits, tbl, mot, &res)
 				r.setCursor(&res, reg.Cursor)
 				if !ev.Canceled && prevPressed != 0 && reg.NodeID == prevPressed && !r.dragSlop {
 					res.ClickedNode = reg.NodeID
 				}
-				if reg.HasHandler {
+				if hitsAnyHandler(hits) {
 					res.NeedsL2 = true
 				}
 			} else {
-				r.setHover(0, 0, tbl, mot, &res)
+				r.setHoverChain(nil, tbl, mot, &res)
 				r.setCursor(&res, platform.CursorDefault)
 			}
 		}
@@ -206,7 +236,7 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 		r.dragSlop = false
 
 	case platform.PointerLeave:
-		r.setHover(0, 0, tbl, mot, &res)
+		r.setHoverChain(nil, tbl, mot, &res)
 		if r.capturedNode == 0 {
 			r.setCursor(&res, platform.CursorDefault)
 		}
@@ -219,7 +249,7 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 
 	case platform.SurfaceBlur:
 		r.clearPress(tbl, mot, &res)
-		r.setHover(0, 0, tbl, mot, &res)
+		r.setHoverChain(nil, tbl, mot, &res)
 		r.capturedNode = 0
 		r.dragSlop = false
 		if r.SetFocus(0, 0, tbl, mot) {
@@ -231,18 +261,93 @@ func (r *Router) HandleEvent(ev platform.SurfaceEvent, idx *Index, plan *scene.F
 	return res
 }
 
-func (r *Router) setHover(node uint64, look binding.LookID, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
-	if r.hoveredNode == node && r.hoveredLook == look {
-		return
+func hitsAnyHandler(hits []Region) bool {
+	for i := range hits {
+		if hits[i].HasHandler {
+			return true
+		}
 	}
-	if tbl != nil && r.hoveredLook != 0 && r.hoveredLook != look {
-		tbl.SetLookFlag(mot, r.hoveredLook, binding.LookHovered, false)
+	return false
+}
+
+func (r *Router) setHoverChain(hits []Region, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+	var next [maxHoverChain]hoverEntry
+	nextLen := 0
+	for i := range hits {
+		h := &hits[i]
+		if h.NodeID == 0 {
+			continue
+		}
+		if i > 0 && h.Flags&FlagHoverable == 0 && h.Look == 0 {
+			continue
+		}
+		dup := false
+		for j := range nextLen {
+			if next[j].node == h.NodeID {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		next[nextLen] = hoverEntry{node: h.NodeID, look: h.Look}
+		nextLen++
+		if nextLen == maxHoverChain {
+			break
+		}
 	}
-	r.hoveredNode = node
-	r.hoveredLook = look
-	if tbl != nil && node != 0 && look != 0 {
-		tbl.SetLookFlag(mot, look, binding.LookHovered, true)
+
+	if nextLen == r.hoverLen {
+		same := true
+		for i := range nextLen {
+			if r.hoverChain[i] != next[i] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return
+		}
 	}
+
+	if tbl != nil {
+		for i := range r.hoverLen {
+			oldLook := r.hoverChain[i].look
+			if oldLook == 0 {
+				continue
+			}
+			keep := false
+			for j := range nextLen {
+				if next[j].look == oldLook {
+					keep = true
+					break
+				}
+			}
+			if !keep {
+				tbl.SetLookFlag(mot, oldLook, binding.LookHovered, false)
+			}
+		}
+		for i := range nextLen {
+			newLook := next[i].look
+			if newLook == 0 {
+				continue
+			}
+			wasActive := false
+			for j := range r.hoverLen {
+				if r.hoverChain[j].look == newLook {
+					wasActive = true
+					break
+				}
+			}
+			if !wasActive {
+				tbl.SetLookFlag(mot, newLook, binding.LookHovered, true)
+			}
+		}
+	}
+
+	r.hoverChain = next
+	r.hoverLen = nextLen
 	res.HoverChanged = true
 }
 
