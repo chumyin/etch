@@ -586,6 +586,85 @@ func TestHitIndexSlopAndCustomGeometry(t *testing.T) {
 	}
 }
 
+func TestHitIndexO1FindUpdateBoundsAndRegion(t *testing.T) {
+	sc := scene.NewScene(nil)
+	plan := sc.Compile(image.Rect(0, 0, 800, 600), 1, 0)
+	vp := platform.RectF{X: 0, Y: 0, W: 800, H: 600}
+
+	idx := NewIndex()
+	for i := 1; i <= 200; i++ {
+		z := int32(0)
+		if i == 150 {
+			z = -5 // force sort reordering during Prepare
+		}
+		idx.Add(Region{
+			NodeID: uint64(i),
+			ZOrder: z,
+			Bounds: platform.RectF{X: float64(i * 2), Y: 10, W: 20, H: 20},
+			Flags:  FlagHoverable,
+		})
+	}
+	idx.Prepare(plan, vp)
+
+	// Verify Find works cleanly after re-sort.
+	if r, ok := idx.Find(150); !ok || r.ZOrder != -5 {
+		t.Fatalf("expected Find(150) after sort to have ZOrder -5, got %+v ok=%v", r, ok)
+	}
+	if !idx.Remove(42) {
+		t.Fatal("expected Remove(42) to succeed")
+	}
+	if _, ok := idx.Find(42); ok {
+		t.Fatal("expected Find(42) false after Remove")
+	}
+	if idx.UpdateBounds(42, platform.RectF{W: 10, H: 10}) {
+		t.Fatal("expected UpdateBounds(42) false after Remove")
+	}
+
+	// UpdateBounds + Prepare reflects moved region on hit test.
+	newBounds := platform.RectF{X: 500, Y: 300, W: 60, H: 40}
+	if !idx.UpdateBounds(100, newBounds) {
+		t.Fatal("expected UpdateBounds(100) to succeed")
+	}
+	if r, ok := idx.HitTest(plan, vp, 520, 320); !ok || r.NodeID != 100 {
+		t.Fatalf("expected moved NodeID 100 at (520, 320), got %+v ok=%v", r, ok)
+	}
+
+	// UpdateRegion updates Cursor/Flags/ZOrder cleanly while preserving Order if omitted.
+	old120, _ := idx.Find(120)
+	if !idx.UpdateRegion(Region{
+		NodeID: 120,
+		ZOrder: 99,
+		Bounds: platform.RectF{X: 500, Y: 300, W: 60, H: 40},
+		Cursor: platform.CursorPointer,
+		Flags:  FlagHoverable | FlagOpaque,
+	}) {
+		t.Fatal("expected UpdateRegion(120) to succeed")
+	}
+	updated120, _ := idx.Find(120)
+	if updated120.Order != old120.Order || updated120.Cursor != platform.CursorPointer {
+		t.Fatalf("unexpected UpdateRegion result: %+v (oldOrder=%d)", updated120, old120.Order)
+	}
+	if r, ok := idx.HitTest(plan, vp, 520, 320); !ok || r.NodeID != 120 {
+		t.Fatalf("expected NodeID 120 with higher ZOrder to beat NodeID 100, got %+v ok=%v", r, ok)
+	}
+
+	// Verify 0 allocs/op on Find, UpdateBounds, and UpdateRegion after warm-up.
+	allocs := testing.AllocsPerRun(50, func() {
+		if _, ok := idx.Find(100); !ok {
+			t.Fatal("Find failed")
+		}
+		if !idx.UpdateBounds(100, newBounds) {
+			t.Fatal("UpdateBounds failed")
+		}
+		if !idx.UpdateRegion(updated120) {
+			t.Fatal("UpdateRegion failed")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op for Find+UpdateBounds+UpdateRegion, got %v", allocs)
+	}
+}
+
 func BenchmarkHitSweep100Regions(b *testing.B) {
 	sc := scene.NewScene(nil)
 	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
@@ -606,5 +685,23 @@ func BenchmarkHitSweep100Regions(b *testing.B) {
 	for b.Loop() {
 		px := float32(math.Mod(float64(b.N*17), 700))
 		idx.HitTest(plan, vp, px, 220)
+	}
+}
+
+func BenchmarkHitUpdateBounds(b *testing.B) {
+	idx := NewIndex()
+	for i := 1; i <= 200; i++ {
+		idx.Add(Region{
+			NodeID: uint64(i),
+			Bounds: platform.RectF{X: float64(i), Y: 10, W: 40, H: 20},
+			Flags:  FlagHoverable,
+		})
+	}
+	_, _ = idx.Find(100)
+	rect := platform.RectF{X: 50, Y: 20, W: 40, H: 20}
+
+	b.ReportAllocs()
+	for b.Loop() {
+		idx.UpdateBounds(100, rect)
 	}
 }

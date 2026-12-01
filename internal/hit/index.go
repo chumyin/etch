@@ -74,7 +74,9 @@ type Index struct {
 	regions    []Region
 	prepared   []preparedRegion
 	preparedVP platform.RectF
+	nodeToIdx  map[uint64]int
 	needsSort  bool
+	indexDirty bool
 	orderSeq   uint32
 	dirty      bool
 }
@@ -82,9 +84,10 @@ type Index struct {
 // NewIndex constructs an empty reusable HitIndex.
 func NewIndex() *Index {
 	return &Index{
-		regions:  make([]Region, 0, 64),
-		prepared: make([]preparedRegion, 0, 64),
-		dirty:    true,
+		regions:    make([]Region, 0, 64),
+		prepared:   make([]preparedRegion, 0, 64),
+		indexDirty: true,
+		dirty:      true,
 	}
 }
 
@@ -92,6 +95,7 @@ func NewIndex() *Index {
 func (x *Index) Reset() {
 	x.regions = x.regions[:0]
 	x.needsSort = false
+	x.indexDirty = true
 	x.orderSeq = 0
 	x.dirty = true
 }
@@ -112,6 +116,7 @@ func (x *Index) Remove(nodeID uint64) bool {
 	}
 	x.regions = dst
 	if removed {
+		x.indexDirty = true
 		x.dirty = true
 	}
 	return removed
@@ -134,6 +139,7 @@ func (x *Index) RemoveOwner(owner uint32) int {
 	}
 	x.regions = dst
 	if removed > 0 {
+		x.indexDirty = true
 		x.dirty = true
 	}
 	return removed
@@ -156,6 +162,7 @@ func (x *Index) RemoveOwnedNode(owner uint32, nodeID uint64) bool {
 	}
 	x.regions = dst
 	if removed {
+		x.indexDirty = true
 		x.dirty = true
 	}
 	return removed
@@ -174,23 +181,82 @@ func (x *Index) Add(r Region) {
 		}
 	}
 	x.regions = append(x.regions, r)
+	x.indexDirty = true
 	x.dirty = true
 }
 
 // Len returns the number of registered regions.
 func (x *Index) Len() int { return len(x.regions) }
 
-// Find looks up the first alive Region matching nodeID.
-func (x *Index) Find(nodeID uint64) (Region, bool) {
-	if x == nil || nodeID == 0 {
-		return Region{}, false
+func (x *Index) ensureNodeIndex() {
+	if !x.indexDirty && x.nodeToIdx != nil {
+		return
+	}
+	if x.nodeToIdx == nil {
+		initCap := max(len(x.regions), 16)
+		x.nodeToIdx = make(map[uint64]int, initCap)
+	} else {
+		clear(x.nodeToIdx)
 	}
 	for i := range x.regions {
-		if x.regions[i].NodeID == nodeID {
-			return x.regions[i], true
+		if id := x.regions[i].NodeID; id != 0 {
+			if _, exists := x.nodeToIdx[id]; !exists {
+				x.nodeToIdx[id] = i
+			}
 		}
 	}
-	return Region{}, false
+	x.indexDirty = false
+}
+
+// Find looks up the first alive Region matching nodeID in O(1) once the lazy index is built.
+func (x *Index) Find(nodeID uint64) (Region, bool) {
+	if x == nil || nodeID == 0 || len(x.regions) == 0 {
+		return Region{}, false
+	}
+	x.ensureNodeIndex()
+	i, ok := x.nodeToIdx[nodeID]
+	if !ok || i < 0 || i >= len(x.regions) || x.regions[i].NodeID != nodeID {
+		return Region{}, false
+	}
+	return x.regions[i], true
+}
+
+// UpdateBounds updates the bounds of nodeID in place in O(1) with zero heap allocations.
+func (x *Index) UpdateBounds(nodeID uint64, bounds platform.RectF) bool {
+	if x == nil || nodeID == 0 || len(x.regions) == 0 {
+		return false
+	}
+	x.ensureNodeIndex()
+	i, ok := x.nodeToIdx[nodeID]
+	if !ok || i < 0 || i >= len(x.regions) || x.regions[i].NodeID != nodeID {
+		return false
+	}
+	x.regions[i].Bounds = bounds
+	x.dirty = true
+	return true
+}
+
+// UpdateRegion replaces the matching Region (by r.NodeID) in O(1) with zero heap allocations.
+func (x *Index) UpdateRegion(r Region) bool {
+	if x == nil || r.NodeID == 0 || len(x.regions) == 0 {
+		return false
+	}
+	x.ensureNodeIndex()
+	i, ok := x.nodeToIdx[r.NodeID]
+	if !ok || i < 0 || i >= len(x.regions) || x.regions[i].NodeID != r.NodeID {
+		return false
+	}
+	old := &x.regions[i]
+	if r.Order == 0 {
+		r.Order = old.Order
+	}
+	if r.Layer != old.Layer || r.ZOrder != old.ZOrder || r.Order != old.Order ||
+		(r.Flags&FlagExplicitZ) != (old.Flags&FlagExplicitZ) {
+		x.needsSort = true
+	}
+	x.regions[i] = r
+	x.dirty = true
+	return true
 }
 
 func regionSortKey(r *Region, plan *scene.FramePlan) (k0, k1 int64, k2 uint32) {
@@ -236,6 +302,7 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 			return compareRegionKey(&a, &b, plan)
 		})
 		x.needsSort = false
+		x.indexDirty = true
 	}
 	n := len(x.regions)
 	if cap(x.prepared) < n {
