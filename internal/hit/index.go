@@ -45,12 +45,16 @@ type Region struct {
 	ScrollX    motion.TrackID
 	ScrollY    motion.TrackID
 	Bounds     platform.RectF // layer-local DIPs
+	HitSlop    [4]float32     // optional outward hit expansion [top, right, bottom, left] in local DIPs
 	Radii      [4]float32     // optional corner radii [tl, tr, br, bl] in local DIPs
 	Cursor     platform.Cursor
 	Flags      NodeFlags
 	ZOrder     int32
 	Order      uint32
 	HasHandler bool
+	// CustomHit optionally refines hit testing in layer-local DIP coordinates
+	// after world AABB, layer clip chain, and HitSlop-expanded bounds pass.
+	CustomHit func(localX, localY float32) bool
 }
 
 type preparedRegion struct {
@@ -249,7 +253,8 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 	for i := range n {
 		r := &x.regions[i]
 		p := &x.prepared[i]
-		if !(r.Bounds.W > 0 && r.Bounds.H > 0) {
+		lx0, ly0, lw, lh, okBounds := expandedLocalBounds(r)
+		if !okBounds {
 			*p = preparedRegion{}
 			continue
 		}
@@ -283,9 +288,7 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport platform.RectF) {
 			continue
 		}
 
-		lx0, ly0 := float32(r.Bounds.X), float32(r.Bounds.Y)
-		lx1, ly1 := float32(r.Bounds.X+r.Bounds.W), float32(r.Bounds.Y+r.Bounds.H)
-		minX, minY, maxX, maxY := transformAABB(tr, lx0, ly0, lx1, ly1)
+		minX, minY, maxX, maxY := transformAABB(tr, lx0, ly0, lx0+lw, ly0+lh)
 		if hasVP && (maxX <= vpMinX || minX >= vpMaxX || maxY <= vpMinY || minY >= vpMaxY) {
 			*p = preparedRegion{}
 			continue
@@ -340,8 +343,15 @@ func (x *Index) HitTest(plan *scene.FramePlan, viewport platform.RectF, px, py f
 		if r.Flags&FlagPassThrough != 0 {
 			continue
 		}
+		lx0, ly0, lw, lh, okBounds := expandedLocalBounds(r)
+		if !okBounds {
+			continue
+		}
 		lx, ly := applyAffine(p.invXform, px, py)
-		if !pointInRoundedRect(lx, ly, float32(r.Bounds.X), float32(r.Bounds.Y), float32(r.Bounds.W), float32(r.Bounds.H), r.Radii) {
+		if !pointInRoundedRect(lx, ly, lx0, ly0, lw, lh, r.Radii) {
+			continue
+		}
+		if r.CustomHit != nil && !r.CustomHit(lx, ly) {
 			continue
 		}
 		if regionIsInert(r) {
@@ -384,8 +394,15 @@ func (x *Index) HitTestAll(dst []Region, plan *scene.FramePlan, viewport platfor
 		if r.Flags&FlagPassThrough != 0 {
 			continue
 		}
+		lx0, ly0, lw, lh, okBounds := expandedLocalBounds(r)
+		if !okBounds {
+			continue
+		}
 		lx, ly := applyAffine(p.invXform, px, py)
-		if !pointInRoundedRect(lx, ly, float32(r.Bounds.X), float32(r.Bounds.Y), float32(r.Bounds.W), float32(r.Bounds.H), r.Radii) {
+		if !pointInRoundedRect(lx, ly, lx0, ly0, lw, lh, r.Radii) {
+			continue
+		}
+		if r.CustomHit != nil && !r.CustomHit(lx, ly) {
 			continue
 		}
 		if regionIsInert(r) {
@@ -399,8 +416,17 @@ func (x *Index) HitTestAll(dst []Region, plan *scene.FramePlan, viewport platfor
 	return out
 }
 
+func expandedLocalBounds(r *Region) (x, y, w, h float32, ok bool) {
+	lx0 := float32(r.Bounds.X) - r.HitSlop[3]
+	ly0 := float32(r.Bounds.Y) - r.HitSlop[0]
+	lx1 := float32(r.Bounds.X+r.Bounds.W) + r.HitSlop[1]
+	ly1 := float32(r.Bounds.Y+r.Bounds.H) + r.HitSlop[2]
+	w, h = lx1-lx0, ly1-ly0
+	return lx0, ly0, w, h, w > 0 && h > 0
+}
+
 func regionIsInert(r *Region) bool {
-	return r.Flags == 0 && !r.HasHandler && r.Look == 0 && r.Cursor == 0 && !r.ScrollX.IsValid() && !r.ScrollY.IsValid()
+	return r.Flags == 0 && !r.HasHandler && r.Look == 0 && r.Cursor == 0 && !r.ScrollX.IsValid() && !r.ScrollY.IsValid() && r.CustomHit == nil
 }
 
 func pointMatchesLayerClip(plan *scene.FramePlan, p *preparedRegion, px, py float32) bool {

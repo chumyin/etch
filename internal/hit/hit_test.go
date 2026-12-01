@@ -505,6 +505,87 @@ func TestRouterScrollRoutingAxisChainingAndModalBlock(t *testing.T) {
 	}
 }
 
+func diamondHit100x100(lx, ly float32) bool {
+	dx := lx - 150
+	dy := ly - 50
+	if dx < 0 {
+		dx = -dx
+	}
+	if dy < 0 {
+		dy = -dy
+	}
+	return dx+dy <= 40
+}
+
+func TestHitIndexSlopAndCustomGeometry(t *testing.T) {
+	sc := scene.NewScene(nil)
+	clipLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		Opacity:    1,
+		Transform:  scene.IdentityTransform(),
+		ClipBounds: platform.RectF{X: 14, Y: 0, W: 280, H: 200},
+	})
+	plan := sc.Compile(image.Rect(0, 0, 300, 200), 1, 0)
+	vp := platform.RectF{X: 0, Y: 0, W: 300, H: 200}
+
+	idx := NewIndex()
+	// Background pane behind custom shapes.
+	idx.Add(Region{NodeID: 1, Layer: 0, Bounds: platform.RectF{X: 0, Y: 0, W: 300, H: 200}, Flags: FlagHoverable | FlagOpaque})
+	// Thin 2px split divider at x=[20..22] expanded outward by 8px horizontally -> [12..30], clipped at x=14 by clipLayer!
+	idx.Add(Region{
+		NodeID:  2,
+		Layer:   clipLayer,
+		Bounds:  platform.RectF{X: 20, Y: 10, W: 2, H: 100},
+		HitSlop: [4]float32{0, 8, 0, 8},
+		Cursor:  platform.CursorResizeEW,
+		Flags:   FlagHoverable | FlagDraggable | FlagOpaque,
+	})
+	// Custom diamond centered at (150, 50) inside [100..200, 0..100].
+	idx.Add(Region{
+		NodeID:    3,
+		Layer:     0,
+		Bounds:    platform.RectF{X: 100, Y: 0, W: 100, H: 100},
+		Flags:     FlagHoverable | FlagOpaque,
+		CustomHit: diamondHit100x100,
+	})
+	idx.Prepare(plan, vp)
+
+	// Within HitSlop inside clip -> hits divider 2.
+	for _, px := range []float32{15, 21, 29} {
+		r, ok := idx.HitTest(plan, vp, px, 50)
+		if !ok || r.NodeID != 2 || r.Cursor != platform.CursorResizeEW {
+			t.Fatalf("expected HitSlop divider hit at x=%v, got %+v ok=%v", px, r, ok)
+		}
+	}
+	// At x=13 (within HitSlop [12..30], but outside clipLayer [14..]) -> falls back to background 1.
+	if r, ok := idx.HitTest(plan, vp, 13, 50); !ok || r.NodeID != 1 {
+		t.Fatalf("expected clipLayer to bound HitSlop at x=13, got %+v ok=%v", r, ok)
+	}
+	// Outside HitSlop (x=31) -> background 1.
+	if r, ok := idx.HitTest(plan, vp, 31, 50); !ok || r.NodeID != 1 {
+		t.Fatalf("expected miss outside HitSlop at x=31, got %+v ok=%v", r, ok)
+	}
+
+	// Custom diamond center hits NodeID 3; corner of bounding box falls through to background 1.
+	if r, ok := idx.HitTest(plan, vp, 150, 50); !ok || r.NodeID != 3 {
+		t.Fatalf("expected diamond center hit NodeID 3, got %+v ok=%v", r, ok)
+	}
+	if r, ok := idx.HitTest(plan, vp, 105, 5); !ok || r.NodeID != 1 {
+		t.Fatalf("expected diamond corner miss falling through to NodeID 1, got %+v ok=%v", r, ok)
+	}
+
+	allocs := testing.AllocsPerRun(50, func() {
+		r, ok := idx.HitTest(plan, vp, 150, 50)
+		if !ok || r.NodeID != 3 {
+			t.Fatal("unexpected custom hit miss")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on HitSlop + CustomHit sweep, got %v", allocs)
+	}
+}
+
 func BenchmarkHitSweep100Regions(b *testing.B) {
 	sc := scene.NewScene(nil)
 	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
