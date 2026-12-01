@@ -234,6 +234,27 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	return &s.plan
 }
 
+// SnapshotPlan returns a read-only full-frame FramePlan shallow copy of the most
+// recently compiled scene without draining dirty spans or advancing DamageTracker.
+func (s *Scene) SnapshotPlan(viewport image.Rectangle, scale float32) (FramePlan, bool) {
+	if s == nil || !s.hasCompiled {
+		return FramePlan{}, false
+	}
+	plan := s.plan
+	if !viewport.Empty() {
+		plan.Viewport = viewport
+	}
+	if scale > 0 {
+		plan.Scale = scale
+	}
+	plan.BufferAge = 0
+	plan.FullDamage = true
+	plan.DamageUnion = plan.Viewport
+	s.fullDamageBuf[0] = plan.Viewport
+	plan.DamageRects = s.fullDamageBuf[:1]
+	return plan, true
+}
+
 func (s *Scene) collectLayerDirtySpans(n int) []ParamRange {
 	out := s.layerDirtySpans[:0]
 	var cur ParamRange

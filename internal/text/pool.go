@@ -94,6 +94,14 @@ func NewAtlasPool(opts AtlasPoolOptions) *AtlasPool {
 // Options returns the resolved configuration of p.
 func (p *AtlasPool) Options() AtlasPoolOptions { return p.opts }
 
+// Frame returns the current monotonic pool frame counter.
+func (p *AtlasPool) Frame() uint64 {
+	if p == nil {
+		return 0
+	}
+	return p.frame.Load()
+}
+
 func (p *AtlasPool) initAtlases() {
 	p.Mask = atlas.NewPaged(atlas.Options{
 		BPP:         1,

@@ -1,0 +1,868 @@
+package engine
+
+import (
+	"errors"
+	"image"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/ekesti/etch/internal/content"
+	"github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/internal/gpu/backend"
+	"github.com/ekesti/etch/internal/gpu/software"
+	"github.com/ekesti/etch/internal/pacing"
+	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/probe"
+	"github.com/ekesti/etch/internal/scene"
+)
+
+const residencyTimerSlack = 100 * time.Millisecond
+
+// Callbacks connects upper layers (or direct L1 callers) to Surface events,
+// animation ticks, scoped build/layout/commit hooks, and accessibility sync.
+type Callbacks struct {
+	OnEvent      func(s *Surface, ev platform.SurfaceEvent) platform.EventOutcome
+	OnEnvChanged func(s *Surface, env content.Env, mask content.EnvMask)
+	OnAnimate    func(s *Surface, now time.Duration) (motionActive bool)
+	OnBuild      func(s *Surface, dirty content.DirtyScope)
+	OnCommit     func(s *Surface, dirty content.DirtyScope)
+	OnAccess     func(s *Surface)
+}
+
+// SurfaceOptions configures a retained L1 Surface.
+type SurfaceOptions struct {
+	Runtime          *Runtime
+	Callbacks        Callbacks
+	Scene            *scene.Scene
+	Renderer         gpu.Renderer
+	Factory          gpu.RendererFactory
+	Now              func() time.Duration
+	NoResidencyTimer bool
+}
+
+// Surface implements content.Content for one OS window, flyout, or harness
+// surface, wiring pacing, Residency, retained Scene, and gpu.SurfaceDriver.
+type Surface struct {
+	rt         *Runtime
+	ownsRT     bool
+	cb         Callbacks
+	conn       *content.Conn
+	sc         *scene.Scene
+	driver     *gpu.SurfaceDriver
+	initR      gpu.Renderer
+	factory    gpu.RendererFactory
+	pacer      pacing.Pacer
+	residency  pacing.Residency
+	nowFn      func() time.Duration
+	noResTimer bool
+
+	env            content.Env
+	viewport       image.Rectangle
+	scale          float32
+	visible        bool
+	accessOn       bool
+	builtOnce      bool
+	presentedFirst bool
+
+	frameRequested atomic.Bool
+	framePosted    atomic.Bool
+	dirtyBits      atomic.Uint32
+	wakeReason     atomic.Uint32
+	resTier        atomic.Uint32
+	detached       atomic.Bool
+
+	postFrameFn func()
+	resTimerFn  func()
+
+	timerMu      sync.Mutex
+	resTimer     *time.Timer
+	resDeadline  time.Duration
+	timerActive  bool
+	timerStopped atomic.Bool
+
+	captureBuf []byte
+}
+
+var _ content.Content = (*Surface)(nil)
+
+// NewSurface creates an unattached Surface bound to opts.Runtime (creating an
+// owned Runtime if nil that closes on Detach).
+func NewSurface(opts SurfaceOptions) *Surface {
+	rt := opts.Runtime
+	ownsRT := false
+	if rt == nil {
+		rt = NewRuntime(RuntimeOptions{})
+		ownsRT = true
+	}
+	sc := opts.Scene
+	if sc == nil {
+		sc = scene.NewScene(rt.AtlasPool)
+	}
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = platform.MonotonicNow
+	}
+	s := &Surface{
+		rt:         rt,
+		ownsRT:     ownsRT,
+		cb:         opts.Callbacks,
+		sc:         sc,
+		initR:      opts.Renderer,
+		factory:    opts.Factory,
+		residency:  pacing.NewResidency(rt.ResidencyCfg),
+		nowFn:      nowFn,
+		noResTimer: opts.NoResidencyTimer,
+		visible:    true,
+		scale:      1,
+	}
+	s.postFrameFn = s.postRequestFrame
+	s.resTimerFn = s.onResidencyTimer
+	return s
+}
+
+// Runtime returns the shared Runtime associated with s.
+func (s *Surface) Runtime() *Runtime { return s.rt }
+
+// Conn returns the attached content.Conn, or nil before AttachContent.
+func (s *Surface) Conn() *content.Conn { return s.conn }
+
+// Scene returns the Surface's retained scene.Scene.
+func (s *Surface) Scene() *scene.Scene { return s.sc }
+
+// Driver returns the active gpu.SurfaceDriver.
+func (s *Surface) Driver() *gpu.SurfaceDriver { return s.driver }
+
+// Pacer returns s's latency-first frame Pacer.
+func (s *Surface) Pacer() *pacing.Pacer { return &s.pacer }
+
+// Residency returns s's monotonic residency state machine.
+func (s *Surface) Residency() *pacing.Residency { return &s.residency }
+
+// ResidencyTier returns s's latest observed ResidencyTier safely from any goroutine.
+func (s *Surface) ResidencyTier() platform.ResidencyTier {
+	if s == nil {
+		return platform.ResidencyLowMemory
+	}
+	return platform.ResidencyTier(s.resTier.Load())
+}
+
+// Viewport returns the current physical pixel viewport.
+func (s *Surface) Viewport() image.Rectangle { return s.viewport }
+
+// Scale returns the current DPI scale factor.
+func (s *Surface) Scale() float32 { return s.scale }
+
+// AttachContent implements content.Content and wires GPU, pacing, and event hooks.
+func (s *Surface) AttachContent(conn *content.Conn) {
+	if s.detached.Load() {
+		return
+	}
+	if !s.rt.RegisterSurface(s) {
+		s.detached.Store(true)
+		return
+	}
+	s.conn = conn
+
+	var host platform.RenderHost
+	if conn != nil {
+		host = conn.Host
+		s.env = conn.Env
+		s.accessOn = conn.Env.AccessibilityOn
+	}
+	refreshPeriod := time.Second / 60
+	if conn != nil && conn.Env.RefreshPeriod > 0 {
+		refreshPeriod = conn.Env.RefreshPeriod
+	}
+	s.pacer = pacing.NewPacer(pacing.Config{
+		RefreshPeriod: refreshPeriod,
+		Uncapped:      pacing.Uncapped,
+	})
+	s.syncGeometryFromHost(host)
+
+	r := s.initR
+	s.initR = nil
+	if r == nil {
+		var err error
+		r, err = backend.OpenWithPreference(host, s.rt.Backend)
+		if err != nil {
+			if host != nil {
+				r = software.NewHostRenderer(host)
+			} else {
+				r = software.NewRenderer(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), maxFloat32(s.scale, 1))
+			}
+		}
+	}
+	factory := s.factory
+	if factory == nil {
+		pref := s.rt.Backend
+		factory = func(width, height int, scale float32) (gpu.Renderer, error) {
+			next, err := backend.OpenWithPreference(host, pref)
+			if err != nil {
+				return nil, err
+			}
+			_ = next.Resize(width, height, scale)
+			return next, nil
+		}
+	}
+	s.driver = gpu.NewSurfaceDriver(s.sc, s.rt.Resources(), r, factory)
+	_ = s.driver.Resize(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), maxFloat32(s.scale, 1))
+
+	if conn != nil {
+		s.visible = !conn.Env.Occluded
+		if conn.Env.Scale > 0 && s.scale <= 0 {
+			s.scale = float32(conn.Env.Scale)
+		}
+		now := s.nowFn()
+		tier, nextCheck, _ := s.residency.SetHidden(conn.Env.Occluded, now)
+		if t2, nc2, ch2 := s.residency.SetFocused(conn.Env.Focused, now); ch2 || t2 != tier {
+			tier = t2
+			nextCheck = nc2
+		}
+		s.resTier.Store(uint32(tier))
+		if host != nil {
+			host.SetResidency(tier)
+		}
+		s.driver.SetResidency(tier)
+		s.rt.SyncResidency()
+		s.scheduleResidencyTimer(nextCheck)
+
+		conn.Changed = func() {
+			s.MarkDirty(content.DirtyTree)
+		}
+		conn.Event = s.handleEvent
+		conn.EnvChanged = s.handleEnvChanged
+		conn.Capture = s.Capture
+		conn.Detach = s.Detach
+	}
+}
+
+func maxFloat32(a, b float32) float32 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func (s *Surface) syncGeometryFromHost(host platform.RenderHost) {
+	if host == nil {
+		if s.viewport.Empty() {
+			s.viewport = image.Rect(0, 0, 1, 1)
+		}
+		if s.scale <= 0 {
+			s.scale = 1
+		}
+		return
+	}
+	dw, dh, ds := host.Size()
+	if ds <= 0 {
+		ds = s.env.Scale
+	}
+	if ds <= 0 {
+		ds = 1
+	}
+	w := max(int(math.Round(dw*ds)), 1)
+	h := max(int(math.Round(dh*ds)), 1)
+	s.viewport = image.Rect(0, 0, w, h)
+	s.scale = float32(ds)
+}
+
+// MarkDirty marks scoped dirty bits on s thread-safely and schedules one frame if needed.
+func (s *Surface) MarkDirty(scope content.DirtyScope) {
+	s.markDirtyWithWake(scope, probe.WakeDirty, false)
+}
+
+func (s *Surface) markDirtyOnMain(scope content.DirtyScope, reason probe.WakeReason) {
+	s.markDirtyWithWake(scope, reason, true)
+}
+
+func (s *Surface) markDirtyWithWake(scope content.DirtyScope, reason probe.WakeReason, onMain bool) {
+	if scope == content.DirtyNone || s.detached.Load() {
+		return
+	}
+	for {
+		old := s.dirtyBits.Load()
+		next := old | uint32(scope)
+		if next == old || s.dirtyBits.CompareAndSwap(old, next) {
+			break
+		}
+	}
+	if s.conn != nil {
+		s.conn.MarkDirty(scope)
+	}
+	s.wakeReason.CompareAndSwap(uint32(probe.WakeNone), uint32(reason))
+	if onMain {
+		s.requestFrameOnMain(reason)
+		return
+	}
+	if s.conn != nil && s.conn.Post != nil {
+		if !s.framePosted.Swap(true) {
+			s.conn.Post(s.postFrameFn)
+		}
+		return
+	}
+	s.requestFrameOnMain(reason)
+}
+
+func (s *Surface) postRequestFrame() {
+	s.framePosted.Store(false)
+	if s.detached.Load() {
+		return
+	}
+	if s.dirtyBits.Load() != 0 || s.wakeReason.Load() != uint32(probe.WakeNone) {
+		reason := probe.WakeReason(s.wakeReason.Load())
+		if reason == probe.WakeNone {
+			reason = probe.WakeDirty
+		}
+		s.requestFrameOnMain(reason)
+	}
+}
+
+// RequestFrame asks the attached RenderHost for the next frame on the main thread,
+// coalescing duplicate requests until the next SurfaceFrame executes.
+func (s *Surface) RequestFrame(reason probe.WakeReason) {
+	s.requestFrameOnMain(reason)
+}
+
+func (s *Surface) requestFrameOnMain(reason probe.WakeReason) {
+	if s.detached.Load() || s.frameRequested.Swap(true) {
+		return
+	}
+	s.wakeReason.CompareAndSwap(uint32(probe.WakeNone), uint32(reason))
+	if s.conn == nil || s.conn.Host == nil {
+		s.frameRequested.Store(false)
+		return
+	}
+	now := s.nowFn()
+	if s.rt.Probe.Enabled() {
+		s.rt.Probe.NoteWakeup()
+	}
+	urgency := s.pacer.Request(now)
+	s.conn.Host.RequestFrame(urgency)
+}
+
+func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
+	if s.detached.Load() {
+		return
+	}
+	s.env = env
+	now := s.nowFn()
+	if mask&content.EnvRefreshPeriod != 0 && env.RefreshPeriod > 0 {
+		s.pacer.SetRefreshPeriod(env.RefreshPeriod)
+	}
+	if mask&content.EnvScale != 0 && env.Scale > 0 {
+		var host platform.RenderHost
+		if s.conn != nil {
+			host = s.conn.Host
+		}
+		s.syncGeometryFromHost(host)
+		if host == nil {
+			s.scale = float32(env.Scale)
+		}
+		if s.driver != nil {
+			_ = s.driver.Resize(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), s.scale)
+		}
+		s.markDirtyOnMain(content.DirtyLayout, probe.WakeEnv)
+	}
+	if mask&content.EnvOccluded != 0 {
+		s.visible = !env.Occluded
+		tier, nextCheck, changed := s.residency.SetHidden(env.Occluded, now)
+		if changed {
+			s.applyResidency(tier, true)
+		}
+		s.scheduleResidencyTimer(nextCheck)
+	}
+	if mask&content.EnvFocused != 0 {
+		tier, nextCheck, changed := s.residency.SetFocused(env.Focused, now)
+		if changed {
+			s.applyResidency(tier, true)
+		}
+		s.scheduleResidencyTimer(nextCheck)
+	}
+	if mask&content.EnvAccessibility != 0 {
+		s.accessOn = env.AccessibilityOn
+		if env.AccessibilityOn {
+			s.markDirtyOnMain(content.DirtyAccess, probe.WakeEnv)
+		}
+	}
+	if s.cb.OnEnvChanged != nil {
+		s.cb.OnEnvChanged(s, env, mask)
+		if s.detached.Load() {
+			return
+		}
+	}
+	var dirty content.DirtyScope
+	if mask&(content.EnvDark|content.EnvWideGamut|content.EnvVibrancy|content.EnvActive|content.EnvContentCorners|content.EnvPreferences) != 0 {
+		dirty |= content.DirtyParam
+	}
+	if mask&(content.EnvUIFont|content.EnvFontRendering|content.EnvLocale|content.EnvRegion|content.EnvRightToLeft|content.EnvPreferences|content.EnvTitleBar|content.EnvWindowButtons|content.EnvContentCorners) != 0 {
+		dirty |= content.DirtyLayout
+	}
+	if dirty != 0 {
+		s.markDirtyOnMain(dirty, probe.WakeEnv)
+	}
+}
+
+func (s *Surface) handleEvent(ev platform.SurfaceEvent) platform.EventOutcome {
+	if s.detached.Load() {
+		return platform.OutcomeIgnored
+	}
+	if ev.Kind == platform.SurfaceFrame {
+		s.renderFrame(ev)
+		return platform.OutcomeHandled
+	}
+
+	now := s.pacer.SampleTime(ev)
+	var host platform.RenderHost
+	if s.conn != nil {
+		host = s.conn.Host
+	}
+	switch ev.Kind {
+	case platform.SurfaceResize:
+		s.syncGeometryFromHost(host)
+		if s.driver != nil {
+			_ = s.driver.Resize(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), s.scale)
+		}
+		s.markDirtyOnMain(content.DirtyLayout, probe.WakeResize)
+	case platform.SurfaceRenew:
+		if s.driver != nil {
+			_ = s.driver.Renew()
+		}
+		s.markDirtyOnMain(content.DirtyLayout, probe.WakeResize)
+	case platform.SurfaceShown:
+		s.visible = true
+		tier, nextCheck, changed := s.residency.SetHidden(false, now)
+		if changed {
+			s.applyResidency(tier, true)
+		}
+		s.scheduleResidencyTimer(nextCheck)
+		s.requestFrameOnMain(probe.WakeExplicit)
+	case platform.SurfaceHidden:
+		s.visible = false
+		tier, nextCheck, changed := s.residency.SetHidden(true, now)
+		if changed {
+			s.applyResidency(tier, true)
+		}
+		s.scheduleResidencyTimer(nextCheck)
+	case platform.SurfaceFocus, platform.SurfaceBlur:
+		tier, nextCheck, changed := s.residency.SetFocused(ev.Kind == platform.SurfaceFocus, now)
+		if changed {
+			s.applyResidency(tier, true)
+		}
+		s.scheduleResidencyTimer(nextCheck)
+	case platform.AccessibilityOn:
+		s.accessOn = true
+		s.env.AccessibilityOn = true
+		if s.conn != nil {
+			s.conn.Env.AccessibilityOn = true
+		}
+		s.markDirtyOnMain(content.DirtyAccess, probe.WakeExplicit)
+	case platform.AccessibilityOff:
+		s.accessOn = false
+		s.env.AccessibilityOn = false
+		if s.conn != nil {
+			s.conn.Env.AccessibilityOn = false
+		}
+	case platform.SurfaceLowMemory:
+		s.MemoryWarning()
+	default:
+		if tier, nextCheck, changed := s.residency.MarkActive(now); changed {
+			s.applyResidency(tier, true)
+			s.scheduleResidencyTimer(nextCheck)
+		} else if nextCheck > 0 {
+			s.scheduleResidencyTimer(nextCheck)
+		}
+	}
+
+	out := platform.OutcomeIgnored
+	if s.cb.OnEvent != nil && !s.detached.Load() {
+		out = s.cb.OnEvent(s, ev)
+		if s.detached.Load() {
+			return out
+		}
+		if out.Consumed() && s.dirtyBits.Load() == 0 {
+			s.requestFrameOnMain(probe.WakeInput)
+		}
+	}
+	return out
+}
+
+func (s *Surface) restoreDirty(dirty content.DirtyScope) {
+	if dirty == 0 || s.detached.Load() {
+		return
+	}
+	for {
+		old := s.dirtyBits.Load()
+		next := old | uint32(dirty)
+		if next == old || s.dirtyBits.CompareAndSwap(old, next) {
+			break
+		}
+	}
+}
+
+func (s *Surface) drainDirty() content.DirtyScope {
+	d := content.DirtyScope(s.dirtyBits.Swap(0))
+	if s.conn != nil {
+		d |= s.conn.DrainDirty()
+	}
+	return d
+}
+
+func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
+	if s.detached.Load() || s.driver == nil {
+		return
+	}
+	sampleNow := s.pacer.SampleTime(ev)
+	s.pacer.BeginFrame(sampleNow, ev.RefreshPeriod)
+	s.frameRequested.Store(false)
+
+	wake := probe.WakeReason(s.wakeReason.Swap(uint32(probe.WakeNone)))
+	probeOn := s.rt.Probe.Enabled()
+	var t0, tStage time.Duration
+	var rec probe.FrameRecord
+	if probeOn {
+		t0 = s.nowFn()
+		tStage = t0
+		rec.Timestamp = sampleNow
+		rec.Wake = wake
+	}
+
+	dirty := s.drainDirty()
+
+	var motionActive bool
+	if s.cb.OnAnimate != nil {
+		motionActive = s.cb.OnAnimate(s, sampleNow)
+		if s.detached.Load() {
+			return
+		}
+		if probeOn {
+			now := s.nowFn()
+			rec.Phases[probe.PhaseAnimate] = max(now-tStage, 0)
+			tStage = now
+		}
+	}
+	s.pacer.SetMotionActive(motionActive)
+
+	dirty |= s.drainDirty()
+
+	beganPool := false
+	if dirty&(content.DirtyTree|content.DirtyLayout|content.DirtyPaint) != 0 && s.rt != nil && s.rt.AtlasPool != nil {
+		s.rt.AtlasPool.BeginFrame()
+		beganPool = true
+	}
+
+	if dirty&(content.DirtyTree|content.DirtyLayout) != 0 && s.cb.OnBuild != nil {
+		s.cb.OnBuild(s, dirty)
+		s.builtOnce = true
+		if s.detached.Load() {
+			return
+		}
+		if probeOn {
+			now := s.nowFn()
+			rec.Phases[probe.PhaseBuild] = max(now-tStage, 0)
+			tStage = now
+		}
+	} else if s.cb.OnBuild == nil {
+		s.builtOnce = true
+	}
+
+	if (dirty != 0 || motionActive) && s.cb.OnCommit != nil {
+		s.cb.OnCommit(s, dirty)
+		if s.detached.Load() {
+			return
+		}
+		if probeOn {
+			now := s.nowFn()
+			rec.Phases[probe.PhaseCommit] = max(now-tStage, 0)
+			tStage = now
+		}
+	}
+
+	if s.visible {
+		if tier, _, changed := s.residency.MarkActive(sampleNow); changed {
+			s.applyResidency(tier, true)
+		}
+	}
+
+	stats, err := s.driver.Frame(s.viewport, s.scale)
+	if beganPool && s.rt != nil && s.rt.AtlasPool != nil {
+		s.rt.AtlasPool.EndFrame()
+	} else if err == nil && s.rt != nil && s.rt.AtlasPool != nil && (dirty != 0 || motionActive) {
+		s.rt.AtlasPool.EndFrame()
+	}
+
+	if probeOn {
+		now := s.nowFn()
+		gpuDur := max(now-tStage, 0)
+		encodeDur := time.Duration(max(stats.EncodeNS, 0))
+		if encodeDur > gpuDur {
+			encodeDur = gpuDur
+		}
+		rec.Phases[probe.PhaseGPUEncode] = encodeDur
+		rec.Phases[probe.PhaseGPUPresent] = max(gpuDur-encodeDur, 0)
+		tStage = now
+	}
+
+	if err != nil {
+		s.restoreDirty(dirty)
+		if errors.Is(err, gpu.ErrFrameSkipped) {
+			rec.Skipped = true
+		}
+	} else if !s.presentedFirst && s.builtOnce {
+		s.presentedFirst = true
+		if s.conn != nil && s.conn.Ready != nil {
+			s.conn.Ready()
+			if s.detached.Load() {
+				return
+			}
+		}
+	}
+
+	if (s.accessOn || (s.conn != nil && s.conn.Env.AccessibilityOn)) && s.cb.OnAccess != nil &&
+		dirty&(content.DirtyTree|content.DirtyLayout|content.DirtyAccess) != 0 {
+		s.cb.OnAccess(s)
+		if s.detached.Load() {
+			return
+		}
+		if probeOn {
+			now := s.nowFn()
+			rec.Phases[probe.PhaseAccess] = max(now-tStage, 0)
+		}
+	}
+
+	s.pacer.EndFrame(s.nowFn())
+	if s.visible && !s.detached.Load() {
+		_, nextCheck, _ := s.residency.Eval(sampleNow)
+		s.scheduleResidencyTimer(nextCheck)
+	}
+
+	if motionActive {
+		s.requestFrameOnMain(probe.WakeMotion)
+	} else if s.dirtyBits.Load() != 0 {
+		s.requestFrameOnMain(probe.WakeDirty)
+	}
+
+	if probeOn {
+		rec.DirtyMask = uint8(dirty)
+		rec.RootRebuild = dirty&content.DirtyTree != 0
+		rec.Draws = stats.Draws
+		rec.Instances = stats.Instances
+		rec.UploadedBytes = stats.UploadedBytes
+		rec.DamageRects = stats.DamageRects
+		rec.BlurPasses = stats.BlurPasses
+		rec.FullDamage = stats.FullDamage
+		rec.Total = max(s.nowFn()-t0, 0)
+		s.rt.Probe.Record(rec)
+	}
+}
+
+func (s *Surface) applyResidency(tier platform.ResidencyTier, syncRuntime bool) {
+	s.resTier.Store(uint32(tier))
+	if s.conn != nil && s.conn.Host != nil {
+		s.conn.Host.SetResidency(tier)
+	}
+	if s.driver != nil {
+		s.driver.SetResidency(tier)
+	}
+	if syncRuntime && s.rt != nil {
+		s.rt.SyncResidency()
+	}
+}
+
+func (s *Surface) onResidencyTimer() {
+	if s.timerStopped.Load() || s.detached.Load() {
+		return
+	}
+	s.timerMu.Lock()
+	if s.timerStopped.Load() || !s.timerActive {
+		s.timerMu.Unlock()
+		return
+	}
+	s.timerActive = false
+	s.timerMu.Unlock()
+	if s.conn != nil && s.conn.Post != nil {
+		s.conn.Post(func() {
+			s.EvalResidency()
+		})
+	}
+}
+
+func (s *Surface) scheduleResidencyTimer(nextCheck time.Duration) {
+	if s.noResTimer || s.timerStopped.Load() || s.detached.Load() {
+		return
+	}
+	s.timerMu.Lock()
+	defer s.timerMu.Unlock()
+	if s.timerStopped.Load() || s.detached.Load() {
+		return
+	}
+	if nextCheck <= 0 {
+		if s.timerActive && s.resTimer != nil {
+			s.resTimer.Stop()
+			s.timerActive = false
+		}
+		return
+	}
+	deadline := s.nowFn() + nextCheck
+	if s.timerActive && s.resTimer != nil {
+		delta := deadline - s.resDeadline
+		if delta < 0 {
+			delta = -delta
+		}
+		if delta < residencyTimerSlack {
+			return
+		}
+	}
+	s.resDeadline = deadline
+	s.timerActive = true
+	if s.resTimer == nil {
+		s.resTimer = time.AfterFunc(nextCheck, s.resTimerFn)
+	} else {
+		s.resTimer.Reset(nextCheck)
+	}
+}
+
+// EvalResidency evaluates scheduled idle/hidden residency transitions using s.nowFn().
+func (s *Surface) EvalResidency() platform.ResidencyTier {
+	if s.detached.Load() {
+		return s.ResidencyTier()
+	}
+	tier, nextCheck, changed := s.residency.Eval(s.nowFn())
+	if changed {
+		s.applyResidency(tier, true)
+	}
+	s.scheduleResidencyTimer(nextCheck)
+	return tier
+}
+
+// MemoryWarning drops caches under OS memory pressure immediately.
+func (s *Surface) MemoryWarning() {
+	s.setMemoryWarning(true)
+}
+
+func (s *Surface) setMemoryWarning(syncRuntime bool) {
+	if s.detached.Load() {
+		return
+	}
+	tier, nextCheck, changed := s.residency.SetLowMemory(true, s.nowFn())
+	if changed {
+		s.applyResidency(tier, syncRuntime)
+	}
+	s.scheduleResidencyTimer(nextCheck)
+}
+
+// ClearMemoryWarning exits low-memory pressure state cleanly.
+func (s *Surface) ClearMemoryWarning() {
+	if s.detached.Load() {
+		return
+	}
+	tier, nextCheck, changed := s.residency.SetLowMemory(false, s.nowFn())
+	if changed {
+		s.applyResidency(tier, true)
+	}
+	s.scheduleResidencyTimer(nextCheck)
+}
+
+// Capture returns the latest rendered surface pixels in premultiplied RGBA8
+// without mutating the live Scene's incremental dirty tracking or DamageTracker.
+func (s *Surface) Capture() (width, height int, rgba []byte) {
+	if s.detached.Load() || s.driver == nil {
+		return 0, 0, nil
+	}
+	w, h := max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1)
+	r := s.driver.Renderer()
+	if rr, ok := r.(gpu.ReadbackRenderer); ok {
+		need := w * h * 4
+		if cap(s.captureBuf) < need {
+			s.captureBuf = make([]byte, need)
+		}
+		buf := s.captureBuf[:need]
+		stride, rw, rh, readOK := rr.Readback(buf)
+		if !readOK && stride > rw*4 && rw > 0 && rh > 0 {
+			need = stride * rh
+			if cap(s.captureBuf) < need {
+				s.captureBuf = make([]byte, need)
+			}
+			buf = s.captureBuf[:need]
+			stride, rw, rh, readOK = rr.Readback(buf)
+		}
+		if readOK && rw > 0 && rh > 0 && stride >= rw*4 && len(buf) >= (rh-1)*stride+rw*4 {
+			out := make([]byte, rw*rh*4)
+			if stride == rw*4 {
+				copy(out, buf[:rw*rh*4])
+			} else {
+				for y := range rh {
+					copy(out[y*rw*4:(y+1)*rw*4], buf[y*stride:y*stride+rw*4])
+				}
+			}
+			return rw, rh, out
+		}
+	}
+	// Fallback for live swapchain renderers without CPU readback: use a read-only
+	// SnapshotPlan of the live Scene so incremental DamageTracker state stays intact.
+	scale := maxFloat32(s.scale, 1)
+	snap, ok := s.sc.SnapshotPlan(image.Rect(0, 0, w, h), scale)
+	if !ok {
+		return 0, 0, nil
+	}
+	sw := software.NewRenderer(w, h, scale)
+	defer sw.Destroy()
+	if _, err := sw.Render(&snap, s.rt.Resources()); err != nil {
+		return 0, 0, nil
+	}
+	need := w * h * 4
+	if cap(s.captureBuf) < need {
+		s.captureBuf = make([]byte, need)
+	}
+	buf := s.captureBuf[:need]
+	stride, rw, rh, readOK := sw.Readback(buf)
+	if !readOK && stride > rw*4 && rw > 0 && rh > 0 {
+		need = stride * rh
+		if cap(s.captureBuf) < need {
+			s.captureBuf = make([]byte, need)
+		}
+		buf = s.captureBuf[:need]
+		stride, rw, rh, readOK = sw.Readback(buf)
+	}
+	if !readOK || rw <= 0 || rh <= 0 || stride < rw*4 || len(buf) < (rh-1)*stride+rw*4 {
+		return 0, 0, nil
+	}
+	out := make([]byte, rw*rh*4)
+	if stride == rw*4 {
+		copy(out, buf[:rw*rh*4])
+	} else {
+		for y := range rh {
+			copy(out[y*rw*4:(y+1)*rw*4], buf[y*stride:y*stride+rw*4])
+		}
+	}
+	return rw, rh, out
+}
+
+// Detach releases the SurfaceDriver, cancels any residency timer, unregisters from
+// Runtime, and closes owned Runtime resources if NewSurface allocated it.
+func (s *Surface) Detach() {
+	if s.detached.Swap(true) {
+		return
+	}
+	s.timerStopped.Store(true)
+	s.timerMu.Lock()
+	if s.resTimer != nil {
+		s.resTimer.Stop()
+	}
+	s.timerActive = false
+	s.timerMu.Unlock()
+
+	if s.driver != nil {
+		s.driver.Destroy()
+		s.driver = nil
+	}
+	if s.rt != nil {
+		s.rt.UnregisterSurface(s)
+		if s.ownsRT {
+			s.rt.Close()
+		} else {
+			s.rt.SyncResidency()
+		}
+	}
+}

@@ -77,9 +77,6 @@ func (d *SurfaceDriver) SetResidency(tier platform.ResidencyTier) {
 // Transient ErrFrameSkipped stops before Present without triggering recovery.
 // ErrDeviceLost rebuilds the Renderer via factory and retries once cleanly.
 func (d *SurfaceDriver) Frame(viewport image.Rectangle, scale float32) (FrameStats, error) {
-	if d.renderer == nil {
-		return FrameStats{}, ErrDeviceLost
-	}
 	if viewport.Dx() > 0 && viewport.Dy() > 0 {
 		d.width = viewport.Dx()
 		d.height = viewport.Dy()
@@ -87,11 +84,19 @@ func (d *SurfaceDriver) Frame(viewport image.Rectangle, scale float32) (FrameSta
 	if scale > 0 {
 		d.scale = scale
 	}
+	if d.renderer == nil {
+		if rerr := d.recoverDeviceLost(d.width, d.height, d.scale); rerr != nil {
+			return FrameStats{}, rerr
+		}
+	}
 	age := d.renderer.BufferAge()
 	plan := d.scene.Compile(viewport, scale, age)
 	stats, err := d.renderer.Render(plan, d.res)
 	if err != nil {
 		if errors.Is(err, ErrFrameSkipped) {
+			if d.scene != nil {
+				d.scene.ResetSwapchainHistory()
+			}
 			return stats, err
 		}
 		if errors.Is(err, ErrDeviceLost) {
@@ -109,6 +114,9 @@ func (d *SurfaceDriver) Frame(viewport image.Rectangle, scale float32) (FrameSta
 	}
 	if perr := d.renderer.Present(); perr != nil {
 		if errors.Is(perr, ErrFrameSkipped) {
+			if d.scene != nil {
+				d.scene.ResetSwapchainHistory()
+			}
 			return stats, perr
 		}
 		if errors.Is(perr, ErrDeviceLost) {
@@ -125,6 +133,15 @@ func (d *SurfaceDriver) Frame(viewport image.Rectangle, scale float32) (FrameSta
 		return stats, perr
 	}
 	return stats, nil
+}
+
+// Renew recreates the bound Renderer via factory after native handle replacement
+// (e.g. platform.SurfaceRenew) and resets swapchain damage history.
+func (d *SurfaceDriver) Renew() error {
+	if d == nil {
+		return nil
+	}
+	return d.recoverDeviceLost(d.width, d.height, d.scale)
 }
 
 func (d *SurfaceDriver) recoverDeviceLost(width, height int, scale float32) error {
