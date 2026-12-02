@@ -131,6 +131,7 @@ type Renderer struct {
 	curTexDS              vkDescriptorSet
 
 	curSlot            int
+	transientSnapIdx   int
 	curCmd             vkCommandBuffer
 	curImgIdx          uint32
 	curTargetImg       vkImage
@@ -229,14 +230,15 @@ func initBaseRenderer(dev *Device, offscreen bool, colorFmt uint32, w, h int, sc
 	}
 
 	r := &Renderer{
-		dev:         dev,
-		isOffscreen: offscreen,
-		colorFmt:    colorFmt,
-		width:       w,
-		height:      h,
-		scale:       scale,
-		slabs:       slabs,
-		store:       store,
+		dev:              dev,
+		isOffscreen:      offscreen,
+		colorFmt:         colorFmt,
+		width:            w,
+		height:           h,
+		scale:            scale,
+		slabs:            slabs,
+		store:            store,
+		transientSnapIdx: -1,
 	}
 	r.dirtyRects = r.dirtyScratch[:0]
 	r.waitIdleFn = r.waitAllInFlightFences
@@ -1372,6 +1374,10 @@ func (r *Renderer) encodeBackdropBlur(
 	}
 
 	r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+	if r.transientSnapIdx >= 0 && r.transientSnapIdx < len(r.passRTs) {
+		r.passRTs[r.transientSnapIdx].inUse = false
+	}
+	r.transientSnapIdx = -1
 
 	localBlur := blurRect.Sub(image.Pt(t.origX, t.origY))
 	rx0 := float32(localBlur.Min.X)
@@ -1389,12 +1395,13 @@ func (r *Renderer) encodeBackdropBlur(
 			if !copyROI.Empty() {
 				r.cmdCopyImageRegion(cmd,
 					t.img, vkImageLayoutColorAttachmentOptimal,
-					r.passRTs[snapIdx].tex.img, vkImageLayoutUndefined, vkImageLayoutShaderReadOnlyOptimal,
+					r.passRTs[snapIdx].tex.img, r.passRTs[snapIdx].tex.layout, vkImageLayoutShaderReadOnlyOptimal,
 					vkOffset3D{X: int32(copyROI.Min.X), Y: int32(copyROI.Min.Y)},
 					vkOffset3D{X: int32(copyROI.Min.X), Y: int32(copyROI.Min.Y)},
 					uint32(copyROI.Dx()), uint32(copyROI.Dy()),
 				)
 				r.passRTs[snapIdx].tex.layout = vkImageLayoutShaderReadOnlyOptimal
+				r.transientSnapIdx = snapIdx
 				snapDS = r.passRTs[snapIdx].tex.descSet
 				if isProgressive {
 					sharpDS = snapDS

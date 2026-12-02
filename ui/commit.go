@@ -878,7 +878,7 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 	}
 	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].blurIdx != 0 {
 		bl := v.coldBlurs[v.coldPaints[n.coldPaint].blurIdx].blur
-		if bl.Radius > 0 && !bl.Backdrop {
+		if bl.Radius > 0 {
 			return true
 		}
 	}
@@ -1013,12 +1013,31 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		v.freeColorBind(&cs.colorRes)
 	}
 
-	// 1. Outer shadow (drawn before fill, unless already placed outside clip layer).
+	// 1. Outer shadow (drawn before backdrop blur and fill, unless already placed outside clip layer).
 	if !skipOuterShadow && cs != nil && cs.shadow.Blur > 0 && !cs.shadow.Inset {
 		v.appendOuterShadowPrimitive(cs, radii, layer, x, y, w, h, wasBuilt)
 	}
 
-	// 2. Background + Border.
+	// 2. Backdrop blur primitive (samples scene behind this node before its translucent Bg + crisp Border draw on top).
+	if bl != nil && bl.Radius > 0 && bl.Backdrop {
+		var blurFlags scene.PrimitiveFlags
+		if squircle {
+			blurFlags |= scene.PrimFlagSquircle
+		}
+		if bl.Progressive {
+			v.primBuf = append(v.primBuf, scene.ProgressiveBackdropBlurPrimitive(
+				layer, x, y, w, h, radii, bl.Radius, bl.DirX, bl.DirY, bl.StartFrac, blurFlags,
+			))
+		} else {
+			pr := scene.BackdropBlurPrimitive(
+				layer, x, y, w, h, radii, bl.Radius,
+			)
+			pr.Flags |= blurFlags
+			v.primBuf = append(v.primBuf, pr)
+		}
+	}
+
+	// 3. Background + Border.
 	hasBg := n.flags&nodeFlagHasBg != 0 && (n.bgRGBA != 0 || (cp != nil && cp.bgHandle != 0))
 	hasBorder := cb != nil && cb.border.active()
 
@@ -1149,7 +1168,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		}
 	}
 
-	// 3. Inset shadow (drawn after fill).
+	// 4. Inset shadow (drawn after fill).
 	if cs != nil && cs.shadow.Blur > 0 && cs.shadow.Inset {
 		sp, spRGBA, isLit := v.materializeColorSlot(&cs.colorRes, cs.shadow.Color, wasBuilt)
 		if !isLit && sp == 0 {
@@ -1166,19 +1185,6 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 				pr = pr.WithInlineColor(spRGBA)
 			}
 			v.primBuf = append(v.primBuf, pr)
-		}
-	}
-
-	// 4. Backdrop blur primitive.
-	if bl != nil && bl.Radius > 0 && bl.Backdrop {
-		if bl.Progressive {
-			v.primBuf = append(v.primBuf, scene.ProgressiveBackdropBlurPrimitive(
-				layer, x, y, w, h, radii, bl.Radius, bl.DirX, bl.DirY, bl.StartFrac, 0,
-			))
-		} else {
-			v.primBuf = append(v.primBuf, scene.BackdropBlurPrimitive(
-				layer, x, y, w, h, radii, bl.Radius,
-			))
 		}
 	}
 }

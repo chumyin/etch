@@ -487,3 +487,80 @@ func TestAuditParityCrossBackend(t *testing.T) {
 		})
 	}
 }
+
+func TestProgressiveBackdropBlurOverScrollDrawsBlurAndBorder(t *testing.T) {
+	for _, bk := range []string{"software", "metal"} {
+		t.Run(bk, func(t *testing.T) {
+			scrollSt := ui.NewScrollState()
+			tv, err := ui.NewTestView(func(c *ui.Ctx) {
+				ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0a0f1c)).Body(func() {
+					ui.Col(c.KeyStr("scroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+						ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+						Body(func() {
+							// High-contrast vertical stripes across the top of the scroll view.
+							ui.Row(c.KeyStr("stripes")).Size(ui.Fill, ui.Px(140)).Body(func() {
+								for i := range 10 {
+									col := ui.Hex(0x0a0f1c)
+									if i%2 == 1 {
+										col = ui.Hex(0xf8fafc)
+									}
+									ui.Box(c.KeyInt(i)).Size(ui.Px(20), ui.Fill).Bg(col)
+								}
+							})
+						})
+					ui.Row(c.KeyStr("pill")).Size(ui.Px(160), ui.Px(60)).Pos(20, 20).
+						Bg(ui.RGBA(0.06, 0.09, 0.16, 0.35)).Radius(16).Squircle(true).
+						Blur(ui.Blur{Radius: 12, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.0}).
+						Border(ui.Border{Width: 2, Color: ui.Hex(0xfbbf24)})
+				})
+			}, ui.TestViewOptions{Width: 200, Height: 160, Scale: 1, Backend: bk})
+			if err != nil {
+				if bk == "software" {
+					t.Fatalf("NewTestView(software): %v", err)
+				}
+				t.Skipf("backend %s unavailable on host: %v", bk, err)
+			}
+			defer tv.Close()
+
+			tv.StepFrame(0)
+			if err := tv.AuditParity(2); err != nil {
+				t.Fatalf("%s AuditParity: %v", bk, err)
+			}
+
+			wPx, _, pixels := tv.Readback()
+			if len(pixels) == 0 {
+				t.Fatalf("%s Readback returned empty buffer", bk)
+			}
+			rgbaAt := func(x, y int) (r, g, b uint8) {
+				off := (y*wPx + x) * 4
+				return pixels[off], pixels[off+1], pixels[off+2]
+			}
+
+			// 1. Crisp border drawn ON TOP of backdrop blur (amber #fbbf24 along top edge center x=100, y=21).
+			br, bgc, bb := rgbaAt(100, 21)
+			if br < 180 || bgc < 120 || bb > 90 {
+				t.Fatalf("%s expected amber border on top of backdrop blur at (100,21), got RGB=(%d,%d,%d)", bk, br, bgc, bb)
+			}
+
+			// 2. Dark stripe column (x=10 in stripe 0 -> x=30 inside pill at 20..40 is white stripe 1, x=40..60 is dark stripe 2).
+			// At y=25 (near sharp top edge, DirY=1 -> pw ~ 0.08): white stripe x=30 is bright, dark stripe x=50 is dark (high contrast).
+			topWr, _, _ := rgbaAt(30, 25)
+			topDr, _, _ := rgbaAt(50, 25)
+			topContrast := int(topWr) - int(topDr)
+
+			// At y=72 (near blurred bottom edge, pw ~ 0.87): blur mixes adjacent dark/white 20px stripes together,
+			// so bright stripe drops AND dark stripe lifts, reducing contrast substantially.
+			botWr, _, _ := rgbaAt(30, 72)
+			botDr, _, _ := rgbaAt(50, 72)
+			botContrast := int(botWr) - int(botDr)
+
+			if topContrast < 80 {
+				t.Fatalf("%s expected sharp contrast near top edge (y=25), got white=%d dark=%d", bk, topWr, topDr)
+			}
+			if botDr <= topDr+10 || botContrast >= topContrast-25 {
+				t.Fatalf("%s expected stronger progressive blur near bottom edge (y=72) over scrolling stripes: top=(w=%d,d=%d,c=%d) bot=(w=%d,d=%d,c=%d)",
+					bk, topWr, topDr, topContrast, botWr, botDr, botContrast)
+			}
+		})
+	}
+}

@@ -131,6 +131,7 @@ func (r *Renderer) destroyPassRTAt(i int) uint64 {
 }
 
 func (r *Renderer) releaseFramePassRTs(frame uint64) {
+	r.transientSnapIdx = -1
 	n := len(r.passRTs)
 	for i := 0; i < n; i++ {
 		rt := &r.passRTs[i]

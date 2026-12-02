@@ -33,21 +33,22 @@ type frameUniforms struct {
 }
 
 type blurUniforms struct {
-	boundsPx  [4]float32
-	radiiPx   [4]float32
-	tint      [4]float32
-	texelX    float32
-	texelY    float32
-	radiusPx  float32
-	opacity   float32
-	hasTint   uint32
-	layerID   uint32
-	scale     float32
-	clipCount uint32
-	aux0      float32
-	aux1      float32
-	aux2      float32
-	flags     uint32
+	boundsPx     [4]float32
+	radiiPx      [4]float32
+	tint         [4]float32
+	sharpUVXform [4]float32
+	texelX       float32
+	texelY       float32
+	radiusPx     float32
+	opacity      float32
+	hasTint      uint32
+	layerID      uint32
+	scale        float32
+	clipCount    uint32
+	aux0         float32
+	aux1         float32
+	aux2         float32
+	flags        uint32
 }
 
 const blurPyramidLevels = 3
@@ -108,9 +109,10 @@ type Renderer struct {
 	blurMipsVolatile [blurPyramidLevels]bool
 
 	// Pooled transient render targets & scratch for PassGraph execution.
-	passRTs      []mtlPassRT
-	passRTIdx    []int
-	passDirtyBuf [1]image.Rectangle
+	passRTs           []mtlPassRT
+	passRTIdx         []int
+	passDirtyBuf      [1]image.Rectangle
+	transientSharpIdx int
 
 	// Triple-buffered in-flight synchronization.
 	inflightCmds      [maxInFlight]id
@@ -183,21 +185,22 @@ func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
 	setLayerDrawableSize(layer, float64(physW), float64(physH))
 
 	r := &Renderer{
-		dev:           dev,
-		isOffscreen:   false,
-		host:          host,
-		metalLayer:    layer,
-		pixelFmt:      pixelFmt,
-		wideGamut:     false,
-		fbOnly:        true,
-		fbOnlyInit:    true,
-		needFullFrame: true,
-		width:         physW,
-		height:        physH,
-		scale:         float32(scale),
-		slabs:         newUMASlabRing(dev.mtlDev),
-		store:         newRendererUploadStore(dev),
-		mainColorLoad: ^uint64(0),
+		dev:               dev,
+		isOffscreen:       false,
+		host:              host,
+		metalLayer:        layer,
+		pixelFmt:          pixelFmt,
+		wideGamut:         false,
+		fbOnly:            true,
+		fbOnlyInit:        true,
+		needFullFrame:     true,
+		width:             physW,
+		height:            physH,
+		scale:             float32(scale),
+		slabs:             newUMASlabRing(dev.mtlDev),
+		store:             newRendererUploadStore(dev),
+		mainColorLoad:     ^uint64(0),
+		transientSharpIdx: -1,
 	}
 	r.store.queue = dev.queue
 	r.store.beforeSharedOverwrite = r.waitAllInFlight
@@ -225,16 +228,17 @@ func NewOffscreenRenderer(dev *Device, width, height int, scale float32) (*Rende
 		scale = 1
 	}
 	r := &Renderer{
-		dev:           dev,
-		isOffscreen:   true,
-		pixelFmt:      mtlPixelFormatRGBA8Unorm,
-		needFullFrame: true,
-		width:         width,
-		height:        height,
-		scale:         scale,
-		slabs:         newUMASlabRing(dev.mtlDev),
-		store:         newRendererUploadStore(dev),
-		mainColorLoad: ^uint64(0),
+		dev:               dev,
+		isOffscreen:       true,
+		pixelFmt:          mtlPixelFormatRGBA8Unorm,
+		needFullFrame:     true,
+		width:             width,
+		height:            height,
+		scale:             scale,
+		slabs:             newUMASlabRing(dev.mtlDev),
+		store:             newRendererUploadStore(dev),
+		mainColorLoad:     ^uint64(0),
+		transientSharpIdx: -1,
 	}
 	r.store.queue = dev.queue
 	r.store.beforeSharedOverwrite = r.waitAllInFlight
@@ -1390,19 +1394,40 @@ func (r *Renderer) encodeBackdropBlur(
 		localROI = image.Rect(0, 0, t.w, t.h)
 	}
 
+	if r.transientSharpIdx >= 0 && r.transientSharpIdx < len(r.passRTs) {
+		r.passRTs[r.transientSharpIdx].inUse = false
+	}
+	r.transientSharpIdx = -1
+
 	var sharpTex id
+	var sharpXform [4]float32
 	isProgressive := p.Flags&scene.PrimFlagProgressiveBlur != 0
 	if isProgressive {
-		sharpIdx := r.acquirePassRT(t.w, t.h, frame)
+		sharpROI := compositeROI.Sub(image.Pt(t.origX, t.origY)).Intersect(image.Rect(0, 0, t.w, t.h))
+		if sharpROI.Empty() {
+			sharpROI = localROI
+		}
+		sharpW := max(sharpROI.Dx(), 1)
+		sharpH := max(sharpROI.Dy(), 1)
+		sharpIdx := r.acquirePassRT(sharpW, sharpH, frame)
 		sharpTex = r.passRTs[sharpIdx].tex
+		r.transientSharpIdx = sharpIdx
+		invW := 1.0 / float32(sharpW)
+		invH := 1.0 / float32(sharpH)
+		sharpXform = [4]float32{
+			-float32(sharpROI.Min.X) * invW,
+			-float32(sharpROI.Min.Y) * invH,
+			invW,
+			invH,
+		}
 		blit := r.cs.msg0(cmd, selBlitCommandEncoder)
 		r.cs.blitCopyTextureToTexture(
 			blit,
 			t.tex,
-			mtlOrigin{uint64(localROI.Min.X), uint64(localROI.Min.Y), 0},
-			mtlSize{uint64(localROI.Dx()), uint64(localROI.Dy()), 1},
+			mtlOrigin{uint64(sharpROI.Min.X), uint64(sharpROI.Min.Y), 0},
+			mtlSize{uint64(sharpW), uint64(sharpH), 1},
 			sharpTex,
-			mtlOrigin{uint64(localROI.Min.X), uint64(localROI.Min.Y), 0},
+			mtlOrigin{0, 0, 0},
 		)
 		r.cs.msg0(blit, selEndEncoding)
 	} else {
@@ -1473,11 +1498,12 @@ func (r *Renderer) encodeBackdropBlur(
 		blurFlags |= 4
 	}
 	r.bu = blurUniforms{
-		boundsPx:  [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
-		radiiPx:   [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
-		tint:      tint,
-		texelX:    float32(t.origX),
-		texelY:    float32(t.origY),
+		boundsPx:     [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
+		radiiPx:      [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
+		tint:         tint,
+		sharpUVXform: sharpXform,
+		texelX:       float32(t.origX),
+		texelY:       float32(t.origY),
 		opacity:   layer.Opacity,
 		hasTint:   hasTint,
 		layerID:   uint32(layerID),

@@ -83,9 +83,10 @@ struct FrameUniforms {
 };
 
 struct BlurUniforms {
-    float4   bounds_px;  // x, y, w, h in physical pixels
-    float4   radii_px;   // corner radii in physical pixels
-    float4   tint;       // premultiplied RGBA
+    float4   bounds_px;      // x, y, w, h in physical pixels
+    float4   radii_px;       // corner radii in physical pixels
+    float4   tint;           // premultiplied RGBA
+    float4   sharp_uv_xform; // sharp_uv = in.position.xy * zw + xy
     float    texel_x;
     float    texel_y;
     float    radius_px;
@@ -101,7 +102,7 @@ struct BlurUniforms {
 };
 
 static_assert(sizeof(FrameUniforms) == 48, "FrameUniforms must be 48 bytes");
-static_assert(sizeof(BlurUniforms) == 96, "BlurUniforms must be 96 bytes");
+static_assert(sizeof(BlurUniforms) == 112, "BlurUniforms must be 112 bytes");
 
 static_assert(sizeof(PrimitiveGPU) == 64, "PrimitiveGPU must be 64 bytes");
 static_assert(sizeof(LayerGPU) == 64, "LayerGPU must be 64 bytes");
@@ -1307,7 +1308,8 @@ fragment SubpixelOut fs_backdrop_composite(
     if ((bu.flags & 2u) != 0u) {
         float pw = eval_progressive_weight(local_px, bu.bounds_px, bu.aux0, bu.aux1, bu.aux2);
         if (pw < 1.0f) {
-            half4 sharp = sharpTex.sample(samp, in.uv);
+            float2 sharp_uv = in.position.xy * bu.sharp_uv_xform.zw + bu.sharp_uv_xform.xy;
+            half4 sharp = sharpTex.sample(samp, sharp_uv);
             blurred = mix(sharp, blurred, half(pw));
         }
     }
