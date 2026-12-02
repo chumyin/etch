@@ -319,7 +319,8 @@ func visualStopsFullScan(l *Layout, li int) []caretStop {
 		l.boundaries = b.GraphemeOffsets()
 	}
 	var stops []caretStop
-	line.upstream = slices.Clone(line.lineCarets())
+	ed := line.ensureEdit()
+	ed.upstream = slices.Clone(line.lineCarets())
 	for i := 0; i < len(line.Glyphs); {
 		g := line.Glyphs[i]
 		x0, x1 := g.X, g.X+g.Advance
@@ -352,7 +353,7 @@ func visualStopsFullScan(l *Layout, li int) []caretStop {
 				arrival = -arrival
 			}
 			if affinity == Upstream && at >= line.Start && at <= line.End {
-				line.upstream[at-line.Start] = x
+				ed.upstream[at-line.Start] = x
 			}
 			stops = append(stops, caretStop{CaretPosition{at, affinity}, x, arrival})
 		}

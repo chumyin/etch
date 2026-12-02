@@ -58,8 +58,8 @@ func (l *Layout) visualStops(li int) []caretStop {
 
 func (l *Layout) visualStopsLocked(li int) []caretStop {
 	line := &l.Lines[li]
-	if line.stops != nil {
-		return line.stops
+	if line.edit != nil && line.edit.stops != nil {
+		return line.edit.stops
 	}
 	l.graphemeBoundariesLocked()
 	lineLen := line.End - line.Start + 1
@@ -75,7 +75,8 @@ func (l *Layout) visualStopsLocked(li int) []caretStop {
 		marks[l.boundaries[k]-line.Start] |= markBound
 	}
 	stops := make([]caretStop, 0, min(len(line.Glyphs)*2+2, lineLen*2+2))
-	line.upstream = slices.Clone(line.lineCarets())
+	ed := line.ensureEdit()
+	ed.upstream = slices.Clone(line.lineCarets())
 	for i := 0; i < len(line.Glyphs); {
 		g := line.Glyphs[i]
 		x0, x1 := g.X, g.X+g.Advance
@@ -115,7 +116,7 @@ func (l *Layout) visualStopsLocked(li int) []caretStop {
 				arrival = -arrival
 			}
 			if affinity == Upstream && inRange {
-				line.upstream[at-line.Start] = x
+				ed.upstream[at-line.Start] = x
 			}
 			stops = append(stops, caretStop{CaretPosition{at, affinity}, x, arrival})
 			if inRange {
@@ -137,7 +138,7 @@ func (l *Layout) visualStopsLocked(li int) []caretStop {
 	slices.SortStableFunc(stops, func(a, b caretStop) int {
 		return cmp.Compare(a.x, b.x)
 	})
-	line.stops = stops
+	ed.stops = stops
 	return stops
 }
 
@@ -164,10 +165,11 @@ func (l *Layout) CaretAt(p CaretPosition) (x, y, h float32) {
 	mu.Lock()
 	l.visualStopsLocked(li)
 	line := &l.Lines[li]
-	i := max(0, min(p.Index-line.Start, len(line.carets)-1))
-	x = line.carets[i]
+	ed := line.edit
+	i := max(0, min(p.Index-line.Start, len(ed.carets)-1))
+	x = ed.carets[i]
 	if p.Affinity == Upstream {
-		x = line.upstream[i]
+		x = ed.upstream[i]
 	}
 	mu.Unlock()
 	return x, line.Y, line.Height

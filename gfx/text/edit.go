@@ -17,8 +17,8 @@ type Rect struct{ X, Y, W, H float32 }
 // split the cluster evenly. It caches them in the line, so a layout's
 // caret methods must be used from one goroutine at a time.
 func (line *Line) lineCarets() []float32 {
-	if line.carets != nil {
-		return line.carets
+	if line.edit != nil && line.edit.carets != nil {
+		return line.edit.carets
 	}
 	type cluster struct {
 		x0, x1       float32
@@ -77,7 +77,7 @@ func (line *Line) lineCarets() []float32 {
 			set[i] = true
 		}
 	}
-	line.carets = carets
+	line.ensureEdit().carets = carets
 	return carets
 }
 

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/ekesti/etch/gfx/scene"
 )
@@ -235,5 +236,14 @@ func TestLayoutIncrementalZeroCopySuffixAndQueries(t *testing.T) {
 	decoWant := freshSys.AppendDecorations(nil, want, newSuffixIdx, 0, len(want.Lines[newSuffixIdx].Glyphs), scene.LayerID(1), 2, 0xffffffff, 2, Underline, LineStyle{})
 	if len(decoGot) == 0 || !reflect.DeepEqual(decoGot, decoWant) {
 		t.Fatalf("AppendDecorations mismatch on shifted suffix: got=%+v want=%+v", decoGot, decoWant)
+	}
+}
+
+func TestPackedTextStructSizes(t *testing.T) {
+	if sz := unsafe.Sizeof(Glyph{}); sz > 48 {
+		t.Fatalf("Glyph size=%d, want <= 48", sz)
+	}
+	if sz := unsafe.Sizeof(Line{}); sz > 96 {
+		t.Fatalf("Line size=%d, want <= 96", sz)
 	}
 }

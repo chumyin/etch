@@ -424,28 +424,38 @@ type Line struct {
 	// Baseline is the y of the baseline; Ascent and Descent the extent of
 	// the fonts above and below it.
 	Baseline, Ascent, Descent float32
-	// Start and End are the line's runes; a newline ending it is not
-	// included.
-	Start, End int
+	// GlyphYOffset and GlyphClusterOffset are added when reading each entry of
+	// Glyphs (via Line.GlyphY and Line.GlyphCluster) so incremental updates can
+	// reuse untouched suffix lines in O(1) without cloning their Glyph slices.
+	GlyphYOffset float32
+	// padding is the room the padding of spans' pieces takes in the line
+	// (Span.PaddingX).
+	padding float32
 	// RTL reports a right-to-left paragraph.
 	RTL bool
+	// Start and End are the line's runes; a newline ending it is not
+	// included.
+	Start, End         int
+	GlyphClusterOffset int
 	// Glyphs are in visual order, from the left, on every engine: X
 	// ascends but for shaping offsets, and Cluster descends through a
 	// right-to-left run (Glyph.RTL). The glyphs of a cluster are next to
 	// each other.
 	Glyphs []Glyph
-	// GlyphYOffset and GlyphClusterOffset are added when reading each entry of
-	// Glyphs (via Line.GlyphY and Line.GlyphCluster) so incremental updates can
-	// reuse untouched suffix lines in O(1) without cloning their Glyph slices.
-	GlyphYOffset       float32
-	GlyphClusterOffset int
+	edit   *lineEdit
+}
 
+type lineEdit struct {
 	carets   []float32
 	stops    []caretStop
 	upstream []float32
-	// padding is the room the padding of spans' pieces takes in the line
-	// (Span.PaddingX).
-	padding float32
+}
+
+func (l *Line) ensureEdit() *lineEdit {
+	if l.edit == nil {
+		l.edit = new(lineEdit)
+	}
+	return l.edit
 }
 
 // GlyphY returns g's baseline Y position in layout coordinates.
@@ -470,15 +480,15 @@ type Glyph struct {
 	// baseline. Advance moves the pen independently of those offsets.
 	X, Y    float32
 	Advance float32
-	// Cluster is the first rune of the glyph's cluster, Runes how many
-	// runes the cluster holds; glyphs of the ellipsis have Runes 0.
-	Cluster, Runes int
 	// RTL marks a glyph of a right-to-left run, whose cluster's first
 	// rune is on its right.
 	RTL bool
 	// Object marks the box of an inline object (Span.ObjectWidth), which
 	// draws no glyph: what shows there is the caller's.
 	Object bool
+	// Cluster is the first rune of the glyph's cluster, Runes how many
+	// runes the cluster holds; glyphs of the ellipsis have Runes 0.
+	Cluster, Runes int
 }
 
 type engineBox struct {
@@ -1357,7 +1367,7 @@ func realign(n, l *Layout) int {
 	// Copy Line headers so lazy carets/stops/upstream caches never mutate l.
 	n.Lines = slices.Clone(l.Lines)
 	for i := range n.Lines {
-		n.Lines[i].carets, n.Lines[i].stops, n.Lines[i].upstream = nil, nil, nil
+		n.Lines[i].edit = nil
 	}
 	bytes := len(n.Lines) * int(unsafe.Sizeof(Line{}))
 	box := func(p Params) float32 {
@@ -2017,7 +2027,7 @@ func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
 	if prefixLineEnd > 0 {
 		lines = append(lines, prev.Lines[:prefixLineEnd]...)
 		for i := range lines {
-			lines[i].carets, lines[i].stops, lines[i].upstream = nil, nil, nil
+			lines[i].edit = nil
 		}
 		lastPre := &lines[prefixLineEnd-1]
 		y = lastPre.Y + lastPre.Height
@@ -2123,7 +2133,7 @@ func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
 		dy := y - suffix[0].Y
 		for i := range suffix {
 			sl := suffix[i]
-			sl.carets, sl.stops, sl.upstream = nil, nil, nil
+			sl.edit = nil
 			sl.Start += dRunes
 			sl.End += dRunes
 			sl.Y += dy
