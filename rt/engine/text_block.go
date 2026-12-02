@@ -585,7 +585,7 @@ func (b *TextBlock) Sync() bool {
 					runStart := 0
 					for k := range line.Glyphs {
 						gl := &line.Glyphs[k]
-						c0 := gl.Cluster
+						c0 := line.GlyphCluster(*gl)
 						c1 := c0 + max(gl.Runes, 1)
 						overlap := c0 < r1 && c1 > r0
 						if overlap && !inSpan {
@@ -674,17 +674,17 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 	var xs [64]float32
 	for i := 0; i < len(line.Glyphs); {
 		f := line.Glyphs[i].Font
-		baseY := line.Glyphs[i].Y
-		runParam, runRGBA := text.ResolveColorAt(lineSpans, line.Glyphs[i].Cluster, b.spec.FgParam, b.spec.InlineRGBA, &spanCur)
+		baseY := line.GlyphY(line.Glyphs[i])
+		runParam, runRGBA := text.ResolveColorAt(lineSpans, line.GlyphCluster(line.Glyphs[i]), b.spec.FgParam, b.spec.InlineRGBA, &spanCur)
 		j := i + 1
 		for j < len(line.Glyphs) &&
 			line.Glyphs[j].Font == f &&
-			line.Glyphs[j].Y == baseY &&
+			line.GlyphY(line.Glyphs[j]) == baseY &&
 			line.Glyphs[j].Advance > 0 &&
 			!line.Glyphs[j].Object &&
 			j-i < 64 {
 			if len(lineSpans) > 0 {
-				np, nc := text.ResolveColorAt(lineSpans, line.Glyphs[j].Cluster, b.spec.FgParam, b.spec.InlineRGBA, &spanCur)
+				np, nc := text.ResolveColorAt(lineSpans, line.GlyphCluster(line.Glyphs[j]), b.spec.FgParam, b.spec.InlineRGBA, &spanCur)
 				if np != runParam || (runParam == 0 && nc != runRGBA) {
 					break
 				}
@@ -704,7 +704,7 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 					flags |= scene.PrimFlagInlineColor
 				}
 				gx := line.Glyphs[i].X + img.Left*invScale
-				gy := line.Glyphs[i].Y + img.Top*invScale
+				gy := baseY + img.Top*invScale
 				gw := float32(img.W) * invScale
 				gh := float32(img.H) * invScale
 				pr := scene.GlyphPrimitive(
@@ -735,7 +735,7 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 				flags |= scene.PrimFlagInlineColor
 			}
 			gx := gl.X + img.Left*invScale
-			gy := gl.Y + img.Top*invScale
+			gy := line.GlyphY(*gl) + img.Top*invScale
 			pr := scene.GlyphPrimitive(
 				b.spec.Layer, img.AtlasKind(), img.Page,
 				gx, gy, float32(img.W)*invScale, float32(img.H)*invScale,

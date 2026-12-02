@@ -89,7 +89,7 @@ func (l *Layout) visualStopsLocked(li int) []caretStop {
 			continue
 		}
 		for k := 0; k <= g.Runes; k++ {
-			at := g.Cluster + k
+			at := line.GlyphCluster(g) + k
 			inRange := at >= line.Start && at <= line.End
 			var isBound bool
 			if inRange {

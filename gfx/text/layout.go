@@ -392,6 +392,8 @@ type Layout struct {
 	// Truncated reports that MaxLines cut the text.
 	Truncated bool
 	gen       uint64
+	validUTF8 bool
+	fonts     []*Font
 }
 
 type decoCacheKey struct {
@@ -432,6 +434,11 @@ type Line struct {
 	// right-to-left run (Glyph.RTL). The glyphs of a cluster are next to
 	// each other.
 	Glyphs []Glyph
+	// GlyphYOffset and GlyphClusterOffset are added when reading each entry of
+	// Glyphs (via Line.GlyphY and Line.GlyphCluster) so incremental updates can
+	// reuse untouched suffix lines in O(1) without cloning their Glyph slices.
+	GlyphYOffset       float32
+	GlyphClusterOffset int
 
 	carets   []float32
 	stops    []caretStop
@@ -439,6 +446,18 @@ type Line struct {
 	// padding is the room the padding of spans' pieces takes in the line
 	// (Span.PaddingX).
 	padding float32
+}
+
+// GlyphY returns g's baseline Y position in layout coordinates.
+func (l *Line) GlyphY(g Glyph) float32 { return g.Y + l.GlyphYOffset }
+
+// GlyphCluster returns g's rune cluster index in the owning Layout, preserving
+// negative sentinel values unchanged.
+func (l *Line) GlyphCluster(g Glyph) int {
+	if g.Cluster < 0 {
+		return g.Cluster
+	}
+	return g.Cluster + l.GlyphClusterOffset
 }
 
 // Glyph is a positioned glyph.
@@ -1178,8 +1197,8 @@ func (s *System) IntrinsicWidths(p Params) (minW, maxW float32) {
 				continue
 			}
 			var r rune
-			if g.Cluster >= 0 && g.Cluster < len(l.Runes) {
-				r = l.Runes[g.Cluster]
+			if c := line.GlyphCluster(*g); c >= 0 && c < len(l.Runes) {
+				r = l.Runes[c]
 			}
 			if unicode.IsSpace(r) {
 				flushWord()
@@ -1233,6 +1252,8 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 				Height:    l.Height,
 				Truncated: l.Truncated,
 				gen:       l.gen,
+				validUTF8: l.validUTF8,
+				fonts:     l.fonts,
 			},
 			bytes: int(unsafe.Sizeof(cached{})),
 		}
@@ -1267,6 +1288,8 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 						Height:    ul.Height,
 						Truncated: ul.Truncated,
 						gen:       ul.gen,
+						validUTF8: ul.validUTF8,
+						fonts:     ul.fonts,
 					},
 					bytes: int(unsafe.Sizeof(cached{})),
 				}
@@ -1278,7 +1301,7 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 			}
 		}
 	}
-	if superseded != nil && superseded.bytes > 512<<10 {
+	if superseded != nil && superseded.bytes > 128<<10 {
 		s.removeLayout(superseded)
 	}
 	// A large paragraph is kept only where it fits next to the layouts
@@ -1297,7 +1320,9 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 }
 
 func cloneParamsStrings(p Params) Params {
-	p.Text = strings.Clone(p.Text)
+	if len(p.Text) <= 64<<10 {
+		p.Text = strings.Clone(p.Text)
+	}
 	p.Spans = strings.Clone(p.Spans)
 	p.Ellipsis = strings.Clone(p.Ellipsis)
 	p.Style.Family = strings.Clone(p.Style.Family)
@@ -1608,7 +1633,7 @@ func (s *System) layout(p Params) *cached {
 	if p.Spans != "" {
 		spans = DecodeSpans(p.Spans)
 	}
-	c := &cached{layout: Layout{Params: p, Runes: runes, gen: s.gen}}
+	c := &cached{layout: Layout{Params: p, Runes: runes, gen: s.gen, validUTF8: utf8.ValidString(p.Text)}}
 	l := &c.layout
 	// The layout keeps its parameters as they came; the engine shapes in
 	// the system's language where they name none.
@@ -1661,6 +1686,7 @@ func (s *System) layout(p Params) *cached {
 	if s.rendering != nil {
 		rend = *s.rendering
 	}
+	var lastFont *Font
 	for i := range l.Lines {
 		line := &l.Lines[i]
 		lo, hi := float32(0), box
@@ -1705,16 +1731,24 @@ func (s *System) layout(p Params) *cached {
 			}
 		}
 		for j := range line.Glyphs {
-			if f := line.Glyphs[j].Font; f != nil {
-				atomic.StoreUint64(&f.lastUsed, useSeq)
-				if f.face.valid {
-					if priv != 0 {
-						f.face.privateSys = priv
-					}
-					if s.rendering != nil {
-						f.face.rendering = rend
-					}
-				}
+			f := line.Glyphs[j].Font
+			if f == nil || f == lastFont {
+				continue
+			}
+			lastFont = f
+			if !slices.Contains(l.fonts, f) {
+				l.fonts = append(l.fonts, f)
+			}
+		}
+	}
+	for _, f := range l.fonts {
+		atomic.StoreUint64(&f.lastUsed, useSeq)
+		if f.face.valid {
+			if priv != 0 {
+				f.face.privateSys = priv
+			}
+			if s.rendering != nil {
+				f.face.rendering = rend
 			}
 		}
 	}
@@ -1817,12 +1851,15 @@ func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
 	if !strings.ContainsRune(oldStr, '\n') || !strings.ContainsRune(newStr, '\n') {
 		return nil
 	}
-	if len(oldStr) != 0 && !utf8.ValidString(oldStr) || !utf8.ValidString(newStr) {
+	if !prev.validUTF8 && len(oldStr) != 0 && !utf8.ValidString(oldStr) {
 		return nil
 	}
 
 	nb := min(len(oldStr), len(newStr))
 	hb := 0
+	for hb+8 <= nb && oldStr[hb:hb+8] == newStr[hb:hb+8] {
+		hb += 8
+	}
 	for hb < nb && oldStr[hb] == newStr[hb] {
 		hb++
 	}
@@ -1832,7 +1869,12 @@ func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
 	}
 
 	sb := 0
-	for sb < nb-midStartByte && oldStr[len(oldStr)-1-sb] == newStr[len(newStr)-1-sb] {
+	rem := nb - midStartByte
+	endO, endN := len(oldStr), len(newStr)
+	for sb+8 <= rem && oldStr[endO-sb-8:endO-sb] == newStr[endN-sb-8:endN-sb] {
+		sb += 8
+	}
+	for sb < rem && oldStr[endO-1-sb] == newStr[endN-1-sb] {
 		sb++
 	}
 	oldUnchangedByte := len(oldStr) - sb
@@ -1848,6 +1890,13 @@ func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
 	tailBytes := len(oldStr) - oldTailByte
 	newTailByte := len(newStr) - tailBytes
 	if newTailByte < midStartByte || oldTailByte < midStartByte {
+		return nil
+	}
+	if prev.validUTF8 {
+		if newTailByte > midStartByte && !utf8.ValidString(newStr[midStartByte:newTailByte]) {
+			return nil
+		}
+	} else if !utf8.ValidString(newStr) {
 		return nil
 	}
 
@@ -1960,7 +2009,7 @@ func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
 		workP.Style.tabStop = s.tabStop(workP.Style)
 	}
 
-	c := &cached{layout: Layout{Params: p, Runes: newRunes, gen: s.gen}}
+	c := &cached{layout: Layout{Params: p, Runes: newRunes, gen: s.gen, validUTF8: true}}
 	l := &c.layout
 	lines := make([]Line, 0, prefixLineEnd+max(len(prev.Lines)-suffixLineStart, 0)+8)
 
@@ -2072,14 +2121,6 @@ func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
 		suffix := prev.Lines[suffixLineStart:]
 		dRunes := newTailStart - oldTailStart
 		dy := y - suffix[0].Y
-		totalGlyphs := 0
-		for i := range suffix {
-			totalGlyphs += len(suffix[i].Glyphs)
-		}
-		var room []Glyph
-		if totalGlyphs > 0 {
-			room = make([]Glyph, totalGlyphs)
-		}
 		for i := range suffix {
 			sl := suffix[i]
 			sl.carets, sl.stops, sl.upstream = nil, nil, nil
@@ -2087,30 +2128,16 @@ func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
 			sl.End += dRunes
 			sl.Y += dy
 			sl.Baseline += dy
+			sl.GlyphYOffset += dy
+			sl.GlyphClusterOffset += dRunes
 			l.Width = max(l.Width, sl.Width)
-			k := len(sl.Glyphs)
-			if k > 0 {
-				dst := room[:k:k]
-				room = room[k:]
-				copy(dst, sl.Glyphs)
-				if dy != 0 || dRunes != 0 {
-					for gi := range dst {
-						dst[gi].Y += dy
-						if dst[gi].Cluster >= 0 {
-							dst[gi].Cluster += dRunes
-						}
-					}
-				}
-				sl.Glyphs = dst
-			} else {
-				sl.Glyphs = nil
-			}
 			y = sl.Y + sl.Height
 			lines = append(lines, sl)
 		}
 	}
 
-	// Touch font residency timestamps once per font run across reused lines.
+	// Touch font residency timestamps once per distinct layout font instead of
+	// rescanning every glyph across untouched prefix/suffix paragraphs.
 	useSeq := s.fontUseSeq.Add(1)
 	var priv uint64
 	if s.hasPrivateFonts {
@@ -2120,25 +2147,47 @@ func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
 	if s.rendering != nil {
 		rend = *s.rendering
 	}
+	fonts := slices.Clone(prev.fonts)
+	if len(fonts) == 0 && len(prev.Lines) > 0 {
+		var seen *Font
+		for i := range prev.Lines {
+			for j := range prev.Lines[i].Glyphs {
+				f := prev.Lines[i].Glyphs[j].Font
+				if f == nil || f == seen {
+					continue
+				}
+				seen = f
+				if !slices.Contains(fonts, f) {
+					fonts = append(fonts, f)
+				}
+			}
+		}
+	}
 	var lastFont *Font
-	for i := range lines {
+	for i := midFirstLine; i < midLastLine; i++ {
 		for j := range lines[i].Glyphs {
 			f := lines[i].Glyphs[j].Font
 			if f == nil || f == lastFont {
 				continue
 			}
 			lastFont = f
-			atomic.StoreUint64(&f.lastUsed, useSeq)
-			if f.face.valid {
-				if priv != 0 {
-					f.face.privateSys = priv
-				}
-				if s.rendering != nil {
-					f.face.rendering = rend
-				}
+			if !slices.Contains(fonts, f) {
+				fonts = append(fonts, f)
 			}
 		}
 	}
+	for _, f := range fonts {
+		atomic.StoreUint64(&f.lastUsed, useSeq)
+		if f.face.valid {
+			if priv != 0 {
+				f.face.privateSys = priv
+			}
+			if s.rendering != nil {
+				f.face.rendering = rend
+			}
+		}
+	}
+	l.fonts = fonts
 
 	l.Lines = lines
 	l.Height = y

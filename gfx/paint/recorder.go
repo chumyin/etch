@@ -189,7 +189,8 @@ func (r *Recorder) Text(st *DrawState, pos PtF, layout *text.Layout, color Color
 		return
 	}
 	for li := range layout.Lines {
-		glyphs := layout.Lines[li].Glyphs
+		line := &layout.Lines[li]
+		glyphs := line.Glyphs
 		for gi := range glyphs {
 			g := &glyphs[gi]
 			if g.Object || g.Font == nil {
@@ -199,8 +200,9 @@ func (r *Recorder) Text(st *DrawState, pos PtF, layout *text.Layout, color Color
 			if len(segs) == 0 {
 				continue
 			}
+			gy := pos.Y + line.GlyphY(*g)
 			start := len(r.pathData)
-			r.pathData = AppendGlyphSegs(r.pathData, segs, pos.X+g.X, pos.Y+g.Y)
+			r.pathData = AppendGlyphSegs(r.pathData, segs, pos.X+g.X, gy)
 			added := len(r.pathData) - start
 			if added == 0 {
 				continue
@@ -212,7 +214,7 @@ func (r *Recorder) Text(st *DrawState, pos PtF, layout *text.Layout, color Color
 				FillRule:  FillNonZero,
 				PathStart: start,
 				PathLen:   added,
-				TextPos:   PtF{X: pos.X + g.X, Y: pos.Y + g.Y},
+				TextPos:   PtF{X: pos.X + g.X, Y: gy},
 				GlyphID:   g.ID,
 				GlyphFont: g.Font,
 			})

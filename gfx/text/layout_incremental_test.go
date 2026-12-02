@@ -3,8 +3,11 @@ package text
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 func assertLayoutBitExact(t *testing.T, name string, got, want *Layout) {
@@ -40,15 +43,17 @@ func assertLayoutBitExact(t *testing.T, name string, got, want *Layout) {
 		}
 		for gi := range wl.Glyphs {
 			gg, wg := &gl.Glyphs[gi], &wl.Glyphs[gi]
-			if gg.ID != wg.ID || gg.Cluster != wg.Cluster || gg.Runes != wg.Runes || gg.RTL != wg.RTL || gg.Object != wg.Object {
+			gc, wc := gl.GlyphCluster(*gg), wl.GlyphCluster(*wg)
+			gy, wy := gl.GlyphY(*gg), wl.GlyphY(*wg)
+			if gg.ID != wg.ID || gc != wc || gg.Runes != wg.Runes || gg.RTL != wg.RTL || gg.Object != wg.Object {
 				t.Fatalf("%s line %d glyph %d meta=(%d,%d,%d,%v), want=(%d,%d,%d,%v)",
-					name, i, gi, gg.ID, gg.Cluster, gg.Runes, gg.RTL, wg.ID, wg.Cluster, wg.Runes, wg.RTL)
+					name, i, gi, gg.ID, gc, gg.Runes, gg.RTL, wg.ID, wc, wg.Runes, wg.RTL)
 			}
 			if math.Abs(float64(gg.X-wg.X)) > 1e-3 ||
-				math.Abs(float64(gg.Y-wg.Y)) > 1e-3 ||
+				math.Abs(float64(gy-wy)) > 1e-3 ||
 				math.Abs(float64(gg.Advance-wg.Advance)) > 1e-3 {
 				t.Fatalf("%s line %d glyph %d pos=(%.4f,%.4f,adv=%.4f), want=(%.4f,%.4f,adv=%.4f)",
-					name, i, gi, gg.X, gg.Y, gg.Advance, wg.X, wg.Y, wg.Advance)
+					name, i, gi, gg.X, gy, gg.Advance, wg.X, wy, wg.Advance)
 			}
 		}
 	}
@@ -162,4 +167,73 @@ func TestLayoutFromMultiParagraphIncrementalParity(t *testing.T) {
 		Width: 260,
 	}
 	assertLayoutBitExact(t, "spans_crlf", sys.LayoutFrom(spPrev, spNext), sys.Shape(spNext))
+}
+
+func TestLayoutIncrementalZeroCopySuffixAndQueries(t *testing.T) {
+	sys := newSystem()
+	base := "First paragraph\nMiddle paragraph before edit\nSuffix paragraph one with 汉字 and Latin\nSuffix paragraph two final line"
+	p0 := Params{
+		Text:  base,
+		Style: Style{Size: 15, LineHeight: 1.4},
+		Width: 320,
+	}
+	prev := sys.LayoutFrom(nil, p0)
+
+	// Edit middle paragraph to change both vertical offset (wraps onto 2 lines -> dy != 0)
+	// and suffix rune offsets (dRunes != 0).
+	edited := strings.Replace(base, "Middle paragraph before edit", "Middle paragraph expanded enough to wrap onto a second line for dy shift", 1)
+	p1 := p0
+	p1.Text = edited
+	got := sys.LayoutFrom(prev, p1)
+	freshSys := newSystem()
+	want := freshSys.Shape(p1)
+	assertLayoutBitExact(t, "zero_copy_suffix", got, want)
+
+	// Locate first suffix line in prev and got and verify Glyph slices share backing array.
+	oldSuffixIdx := len(prev.Lines) - 1
+	newSuffixIdx := len(got.Lines) - 1
+	gl, pl := &got.Lines[newSuffixIdx], &prev.Lines[oldSuffixIdx]
+	if len(gl.Glyphs) == 0 || &gl.Glyphs[0] != &pl.Glyphs[0] {
+		t.Fatalf("expected zero-copy suffix Glyph slice sharing, got %p vs prev %p", gl.Glyphs, pl.Glyphs)
+	}
+	if gl.GlyphYOffset == 0 || gl.GlyphClusterOffset == 0 {
+		t.Fatalf("expected non-zero suffix offsets, got YOff=%v ClusterOff=%d", gl.GlyphYOffset, gl.GlyphClusterOffset)
+	}
+
+	// Verify Caret, PositionAt, Selection, AppendLinePrimitivesSpanned, and AppendDecorations match fresh Layout on shifted suffix line.
+	selStart := gl.Start + 2
+	selEnd := gl.End - 1
+	cxGot, cyGot, chGot := got.Caret(selStart)
+	cxWant, cyWant, chWant := want.Caret(selStart)
+	if math.Abs(float64(cxGot-cxWant)) > 1e-3 || math.Abs(float64(cyGot-cyWant)) > 1e-3 || math.Abs(float64(chGot-chWant)) > 1e-3 {
+		t.Fatalf("Caret mismatch on shifted suffix: got=(%.3f,%.3f,%.3f) want=(%.3f,%.3f,%.3f)",
+			cxGot, cyGot, chGot, cxWant, cyWant, chWant)
+	}
+	if pGot, pWant := got.PositionAt(cxGot, cyGot+chGot*0.5), want.PositionAt(cxWant, cyWant+chWant*0.5); pGot != pWant {
+		t.Fatalf("PositionAt mismatch on shifted suffix: got=%+v want=%+v", pGot, pWant)
+	}
+	if sGot, sWant := got.Selection(selStart, selEnd), want.Selection(selStart, selEnd); !reflect.DeepEqual(sGot, sWant) {
+		t.Fatalf("Selection mismatch on shifted suffix: got=%+v want=%+v", sGot, sWant)
+	}
+
+	spans := []ColorSpan{
+		{Start: gl.Start, End: gl.Start + 6, Param: 1},
+		{Start: gl.Start + 6, End: gl.End, InlineRGBA: 0xff112233},
+	}
+	primGot := sys.AppendLinePrimitivesSpanned(nil, got, newSuffixIdx, scene.LayerID(1), 2, 0xffffffff, spans, 2, Shade(0), true)
+	primWant := freshSys.AppendLinePrimitivesSpanned(nil, want, newSuffixIdx, scene.LayerID(1), 2, 0xffffffff, spans, 2, Shade(0), true)
+	if len(primGot) == 0 || len(primGot) != len(primWant) {
+		t.Fatalf("AppendLinePrimitivesSpanned len mismatch: got=%d want=%d", len(primGot), len(primWant))
+	}
+	for i := range primWant {
+		if primGot[i].Bounds != primWant[i].Bounds || primGot[i].ParamID != primWant[i].ParamID || primGot[i].InlineColor != primWant[i].InlineColor {
+			t.Fatalf("prim[%d] mismatch: got=%+v want=%+v", i, primGot[i], primWant[i])
+		}
+	}
+
+	decoGot := sys.AppendDecorations(nil, got, newSuffixIdx, 0, len(gl.Glyphs), scene.LayerID(1), 2, 0xffffffff, 2, Underline, LineStyle{})
+	decoWant := freshSys.AppendDecorations(nil, want, newSuffixIdx, 0, len(want.Lines[newSuffixIdx].Glyphs), scene.LayerID(1), 2, 0xffffffff, 2, Underline, LineStyle{})
+	if len(decoGot) == 0 || !reflect.DeepEqual(decoGot, decoWant) {
+		t.Fatalf("AppendDecorations mismatch on shifted suffix: got=%+v want=%+v", decoGot, decoWant)
+	}
 }

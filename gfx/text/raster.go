@@ -933,9 +933,9 @@ func (s *System) AppendLinePrimitivesSpanned(dst []scene.Primitive, l *Layout, l
 		}
 		cParam, cRGBA := defaultParam, defaultRGBA
 		if len(spans) > 0 {
-			cParam, cRGBA = ResolveColorAt(spans, gl.Cluster, defaultParam, defaultRGBA, &spanCursor)
+			cParam, cRGBA = ResolveColorAt(spans, line.GlyphCluster(*gl), defaultParam, defaultRGBA, &spanCursor)
 		}
-		dst = appendRetainedGlyphPrimitive(dst, img, gl.X, gl.Y, invScale, layerID, cParam, cRGBA)
+		dst = appendRetainedGlyphPrimitive(dst, img, gl.X, line.GlyphY(*gl), invScale, layerID, cParam, cRGBA)
 	}
 	if rlocked {
 		p.mu.RUnlock()

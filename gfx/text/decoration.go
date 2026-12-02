@@ -101,7 +101,7 @@ func (s *System) Decorate(l *Layout, li, i, j int, x, y, scale float32, d Decora
 	style := l.Params.Style
 	var shift float32
 	if l.Params.Spans != "" {
-		r := line.Glyphs[i].Cluster
+		r := line.GlyphCluster(line.Glyphs[i])
 		for _, sp := range DecodeSpans(l.Params.Spans) {
 			if r < sp.End {
 				style, shift = sp.style(style), sp.BaselineShift
@@ -273,7 +273,7 @@ func (r *decoRange) span(i, j int) (x0, x1 float32) {
 
 // rune returns the rune glyph k starts, or 0.
 func (r *decoRange) rune(k int) rune {
-	if c := r.line.Glyphs[k].Cluster; c >= 0 && c < len(r.l.Runes) {
+	if c := r.line.GlyphCluster(r.line.Glyphs[k]); c >= 0 && c < len(r.l.Runes) {
 		return r.l.Runes[c]
 	}
 	return 0

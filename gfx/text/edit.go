@@ -28,7 +28,7 @@ func (line *Line) lineCarets() []float32 {
 	var clusters []cluster
 	for g := 0; g < len(line.Glyphs); {
 		first := line.Glyphs[g]
-		c := cluster{first.X, first.X + first.Advance, first.Cluster, first.Runes, first.RTL}
+		c := cluster{first.X, first.X + first.Advance, line.GlyphCluster(first), first.Runes, first.RTL}
 		g++
 		for g < len(line.Glyphs) && line.Glyphs[g].Cluster == first.Cluster && line.Glyphs[g].Runes == first.Runes {
 			c.x0 = min(c.x0, line.Glyphs[g].X)
@@ -221,12 +221,13 @@ func (l *Layout) appendLineVisualPieces(pieces []Rect, li, start, end int, on bo
 			x0, x1 = min(x0, line.Glyphs[i].X), max(x1, line.Glyphs[i].X+line.Glyphs[i].Advance)
 			i++
 		}
-		a, z := max(start, first.Cluster), min(end, first.Cluster+first.Runes)
+		fc := line.GlyphCluster(first)
+		a, z := max(start, fc), min(end, fc+first.Runes)
 		if a >= z || first.Runes <= 0 {
 			continue
 		}
 		width := x1 - x0
-		left, right := float32(a-first.Cluster)/float32(first.Runes), float32(z-first.Cluster)/float32(first.Runes)
+		left, right := float32(a-fc)/float32(first.Runes), float32(z-fc)/float32(first.Runes)
 		if first.RTL {
 			left, right = 1-right, 1-left
 		}
