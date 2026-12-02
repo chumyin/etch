@@ -76,6 +76,8 @@ type View struct {
 	fullCommitOrder       bool
 	capturedNode          NodeID
 	eventPathBuf          []NodeID
+	eventScratch          []InputEvent
+	eventDepth            int
 	hoverChain            []NodeID
 	nextHoverBuf          []NodeID
 	layoutHoverChain      []NodeID

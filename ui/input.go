@@ -549,6 +549,20 @@ func (v *View) buildEventPath(target NodeID) []NodeID {
 	return path
 }
 
+func (v *View) borrowInputEvent() (*InputEvent, int) {
+	d := v.eventDepth
+	v.eventDepth = d + 1
+	if d >= len(v.eventScratch) {
+		v.eventScratch = append(v.eventScratch, InputEvent{})
+	}
+	return &v.eventScratch[d], d
+}
+
+func (v *View) releaseInputEvent(d int) {
+	v.eventScratch[d] = InputEvent{}
+	v.eventDepth = d
+}
+
 func (v *View) fillInputEventBase(ie *InputEvent, ev geom.SurfaceEvent, target NodeID) {
 	*ie = InputEvent{
 		Target:      v.nodes[target].key,
@@ -582,8 +596,8 @@ func (v *View) dispatchInputPath(target NodeID, ev geom.SurfaceEvent, invoke fun
 	if len(path) == 0 {
 		return false, false
 	}
-	var ie InputEvent
-	v.fillInputEventBase(&ie, ev, target)
+	ie, slot := v.borrowInputEvent()
+	v.fillInputEventBase(ie, ev, target)
 
 	// Capture phase: root -> target.
 	ie.Phase = PhaseCapture
@@ -593,9 +607,11 @@ func (v *View) dispatchInputPath(target NodeID, ev geom.SurfaceEvent, invoke fun
 			ie.currentID = nid
 			ie.Current = v.nodes[nid].key
 			ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
-			in.input.OnCapture(&ie)
+			in.input.OnCapture(ie)
 			if ie.stopProp {
-				return ie.handled, ie.prevent
+				h, p := ie.handled, ie.prevent
+				v.releaseInputEvent(slot)
+				return h, p
 			}
 		}
 	}
@@ -611,13 +627,17 @@ func (v *View) dispatchInputPath(target NodeID, ev geom.SurfaceEvent, invoke fun
 			ie.currentID = nid
 			ie.Current = v.nodes[nid].key
 			ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
-			invoke(in, &ie)
+			invoke(in, ie)
 			if ie.stopProp {
-				return ie.handled, ie.prevent
+				h, p := ie.handled, ie.prevent
+				v.releaseInputEvent(slot)
+				return h, p
 			}
 		}
 	}
-	return ie.handled, ie.prevent
+	h, p := ie.handled, ie.prevent
+	v.releaseInputEvent(slot)
+	return h, p
 }
 
 func (v *View) updatePointerHover(hitID NodeID, ev geom.SurfaceEvent) (consumed bool) {
@@ -627,8 +647,8 @@ func (v *View) updatePointerHover(hitID NodeID, ev geom.SurfaceEvent) (consumed 
 	}
 	v.nextHoverBuf = next
 
-	var ie InputEvent
-	v.fillInputEventBase(&ie, ev, hitID)
+	ie, slot := v.borrowInputEvent()
+	v.fillInputEventBase(ie, ev, hitID)
 	ie.Phase = PhaseTarget
 	ie.HoverSource = HoverPointer
 
@@ -645,7 +665,7 @@ func (v *View) updatePointerHover(hitID NodeID, ev geom.SurfaceEvent) (consumed 
 				ie.currentID = oldID
 				ie.Current = v.nodes[oldID].key
 				ie.LocalX, ie.LocalY = v.nodeLocalCoords(oldID, ie.WindowX, ie.WindowY)
-				in.input.OnPointerHover(false, &ie)
+				in.input.OnPointerHover(false, ie)
 			}
 		}
 	}
@@ -664,7 +684,7 @@ func (v *View) updatePointerHover(hitID NodeID, ev geom.SurfaceEvent) (consumed 
 				ie.currentID = newID
 				ie.Current = v.nodes[newID].key
 				ie.LocalX, ie.LocalY = v.nodeLocalCoords(newID, ie.WindowX, ie.WindowY)
-				in.input.OnPointerHover(true, &ie)
+				in.input.OnPointerHover(true, ie)
 			}
 		}
 	}
@@ -674,7 +694,9 @@ func (v *View) updatePointerHover(hitID NodeID, ev geom.SurfaceEvent) (consumed 
 		// Sync layoutHoverChain silently on pointer move so only subsequent layout/scroll shifts fire OnLayoutHover.
 		v.layoutHoverChain = append(v.layoutHoverChain[:0], next...)
 	}
-	return ie.handled
+	h := ie.handled
+	v.releaseInputEvent(slot)
+	return h
 }
 
 func (v *View) refreshLayoutHover(wx, wy float32) {
@@ -710,7 +732,8 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 		topID = next[len(next)-1]
 	}
 
-	ie := InputEvent{
+	ie, slot := v.borrowInputEvent()
+	*ie = InputEvent{
 		Target:      nodeKeySafe(v, topID),
 		Kind:        geom.PointerMove,
 		Phase:       PhaseTarget,
@@ -729,7 +752,7 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 			ie.currentID = oldID
 			ie.Current = v.nodes[oldID].key
 			ie.LocalX, ie.LocalY = v.nodeLocalCoords(oldID, wx, wy)
-			in.input.OnLayoutHover(false, &ie)
+			in.input.OnLayoutHover(false, ie)
 		}
 	}
 	for _, newID := range next {
@@ -740,9 +763,10 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 			ie.currentID = newID
 			ie.Current = v.nodes[newID].key
 			ie.LocalX, ie.LocalY = v.nodeLocalCoords(newID, wx, wy)
-			in.input.OnLayoutHover(true, &ie)
+			in.input.OnLayoutHover(true, ie)
 		}
 	}
+	v.releaseInputEvent(slot)
 	v.layoutHoverChain = append(v.layoutHoverChain[:0], next...)
 }
 
