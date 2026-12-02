@@ -2308,7 +2308,7 @@ func (s *System) paragraph(out []Line, p Params, spans []Span, runes []rune, sta
 			} else {
 				last = s.ellipsize(text, spans, from, p, width, rtl)
 			}
-			shaped = append(shaped[:maxLines-1], last)
+			shaped = append(shaped[:maxLines-1:maxLines-1], last)
 			truncated = true
 		}
 	}
@@ -2421,7 +2421,7 @@ func (s *System) prettyLines(text []rune, p Params, spans []Span, width, indent 
 		// The line before has no word to spare, only a part of one.
 		return shaped
 	}
-	offsetLines(best, from)
+	best = offsetLinesCopy(best, from)
 	return append(shaped[:n-2:n-2], best...)
 }
 

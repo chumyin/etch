@@ -222,3 +222,12 @@ func cloneLongResult(lines []shapedLine, text []rune, spans []Span, key longCach
 		lines: cloned,
 	}
 }
+
+func makeLongEntryOwned(lines []shapedLine, text []rune, spans []Span, key longCacheKey) *longEntry {
+	return &longEntry{
+		key:   key,
+		text:  slices.Clone(text),
+		spans: slices.Clone(spans),
+		lines: lines,
+	}
+}

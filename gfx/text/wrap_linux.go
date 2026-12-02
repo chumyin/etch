@@ -33,7 +33,7 @@ const keptWholeFrames = 8
 // wrapsFromWhole reports whether text of a style and spans, wrapped to width
 // in a direction, may be wrapped from its one line.
 func wrapsFromWhole(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) bool {
-	return width > 0 && len(spans) == 0 && !rtl && !wholeWords && style.tabStop <= 0 && style.LetterSpacing == 0 && style.Features == "" &&
+	return width > 0 && len(text) < longParagraphThreshold && len(spans) == 0 && !rtl && !wholeWords && style.tabStop <= 0 && style.LetterSpacing == 0 && style.Features == "" &&
 		!keepsAnyWords(style.Lang, nil) && plainLatin(text) && !languageShapes(text, style.Lang)
 }
 

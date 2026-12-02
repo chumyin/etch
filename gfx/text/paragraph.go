@@ -45,12 +45,12 @@ func (s *System) breakLines(text []rune, style Style, spans []Span, width, inden
 			// The lines after the first are for the width.
 			lines = lines[:1]
 		}
-		offsetLines(lines, pos)
+		lines = offsetLinesCopy(lines, pos)
 		for _, l := range lines {
 			if c := softBreak(l, text); c >= 0 && hy != nil && hy.lineWidth(l, text, c) > limit+1e-3 {
 				narrow := e.shape(text[l.start:l.end], style, spansIn(spans, l.start, l.end), max(limit-hy.width(c), 1), rtl, wholeWords)
 				if len(narrow) > 0 && narrow[0].end != l.end && hy.opportunity(text, l.start+narrow[0].end) {
-					offsetLines(narrow[:1], l.start)
+					narrow = offsetLinesCopy(narrow[:1], l.start)
 					out = append(out, narrow[0])
 					break
 				}
@@ -61,7 +61,7 @@ func (s *System) breakLines(text []rune, style Style, spans []Span, width, inden
 				if w, pad := paddedWidth(l, text, spans); w+pad > limit+1e-3 {
 					narrow := e.shape(text[l.start:l.end], style, spansIn(spans, l.start, l.end), max(limit-pad, 1), rtl, wholeWords)
 					if len(narrow) > 0 && narrow[0].end > 0 && narrow[0].end != l.end-l.start {
-						offsetLines(narrow[:1], l.start)
+						narrow = offsetLinesCopy(narrow[:1], l.start)
 						out = append(out, narrow[0])
 						break
 					}
@@ -178,6 +178,45 @@ func padLine(line *Line, spans []Span, offset int) {
 	dx += padSide(spans, k, false, rtl)
 	line.Width += dx
 	line.padding = dx
+}
+
+// offsetLinesCopy returns lines shifted by offset without mutating the input
+// slices, so cached long-paragraph lines remain immutable.
+func offsetLinesCopy(lines []shapedLine, offset int) []shapedLine {
+	if offset == 0 || len(lines) == 0 {
+		return lines
+	}
+	glyphCount, runCount := 0, 0
+	for _, sl := range lines {
+		runCount += len(sl.runs)
+		for _, r := range sl.runs {
+			glyphCount += len(r.glyphs)
+		}
+	}
+	gs := make([]Glyph, 0, glyphCount)
+	rs := make([]shapedRun, 0, runCount)
+	out := make([]shapedLine, 0, len(lines))
+	for _, sl := range lines {
+		r0 := len(rs)
+		for _, r := range sl.runs {
+			g0 := len(gs)
+			gs = append(gs, r.glyphs...)
+			for j := g0; j < len(gs); j++ {
+				if gs[j].Cluster >= 0 {
+					gs[j].Cluster += offset
+				}
+			}
+			r.glyphs = gs[g0:len(gs):len(gs)]
+			r.start += offset
+			r.end += offset
+			rs = append(rs, r)
+		}
+		sl.runs = rs[r0:len(rs):len(rs)]
+		sl.start += offset
+		sl.end += offset
+		out = append(out, sl)
+	}
+	return out
 }
 
 // offsetLines moves lines an engine shaped from rune offset of a
