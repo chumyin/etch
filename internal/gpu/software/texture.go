@@ -362,6 +362,68 @@ func (r *Renderer) drawMaskPage1to1(
 	ox := r.target.originX
 	noComplexClip := !pl.hasRoundedClip && !pl.hasClipChain && pl.clipTier != scene.ClipA8Mask
 
+	if noComplexClip {
+		inkR := clamp01(ink[0] * opacity)
+		inkG := clamp01(ink[1] * opacity)
+		inkB := clamp01(ink[2] * opacity)
+		inkA := clamp01(ink[3] * opacity)
+		if inkA <= 0 && inkR <= 0 && inkG <= 0 && inkB <= 0 {
+			return
+		}
+		// Pre-scaled by 65536 so multiplying by covByte (0..255) directly gives
+		// fixed-point 0..(255<<16) with zero float conversions in the inner loop.
+		sRFix := uint32(inkR*65536.0 + 0.5)
+		sGFix := uint32(inkG*65536.0 + 0.5)
+		sBFix := uint32(inkB*65536.0 + 0.5)
+		sAFix := uint32(inkA*65536.0 + 0.5)
+		opaqueInk := inkA >= 1
+		uR, uG, uB := toUint8(inkR), toUint8(inkG), toUint8(inkB)
+
+		for _, dr := range r.dirtyRects {
+			area := bounds.Intersect(dr).Intersect(pl.scissorRect)
+			if area.Empty() {
+				continue
+			}
+			for py := area.Min.Y; py < area.Max.Y; py++ {
+				row := r.target.rowAt(py)
+				srcRow := (srcY + (py - dstY)) * pStride
+				srcOff := srcRow + (srcX+(area.Min.X-dstX))*bpp + ch
+				dstOff := (area.Min.X - ox) * 4
+				for px := area.Min.X; px < area.Max.X; px++ {
+					covByte := pix[srcOff]
+					srcOff += bpp
+					if covByte == 0 {
+						dstOff += 4
+						continue
+					}
+					dst := row[dstOff : dstOff+4 : dstOff+4]
+					dstOff += 4
+					if covByte == 255 && opaqueInk {
+						dst[0] = uR
+						dst[1] = uG
+						dst[2] = uB
+						dst[3] = 255
+						continue
+					}
+					cov := uint32(covByte)
+					// Exact /255 for sAFix*cov <= 65536*255 via (x + 128 + ((x + 128) >> 8)) >> 8.
+					saScaled := sAFix * cov
+					sa16 := (saScaled + 128 + ((saScaled + 128) >> 8)) >> 8
+					invAFix := uint32(65536) - sa16
+					rVal := (uint32(dst[0])*invAFix + sRFix*cov + 32768) >> 16
+					gVal := (uint32(dst[1])*invAFix + sGFix*cov + 32768) >> 16
+					bVal := (uint32(dst[2])*invAFix + sBFix*cov + 32768) >> 16
+					aVal := (uint32(dst[3])*invAFix + saScaled + 32768) >> 16
+					dst[0] = uint8(min(rVal, 255))
+					dst[1] = uint8(min(gVal, 255))
+					dst[2] = uint8(min(bVal, 255))
+					dst[3] = uint8(min(aVal, 255))
+				}
+			}
+		}
+		return
+	}
+
 	for _, dr := range r.dirtyRects {
 		area := bounds.Intersect(dr).Intersect(pl.scissorRect)
 		if area.Empty() {
@@ -372,13 +434,10 @@ func (r *Renderer) drawMaskPage1to1(
 			row := r.target.rowAt(py)
 			srcRow := (srcY + (py - dstY)) * pStride
 			for px := area.Min.X; px < area.Max.X; px++ {
-				clipCov := opacity
-				if !noComplexClip {
-					fpx := float32(px) + 0.5
-					clipCov *= evalPreparedLayerClip(pl, px, py, fpx, fpy)
-					if clipCov <= 0 {
-						continue
-					}
+				fpx := float32(px) + 0.5
+				clipCov := opacity * evalPreparedLayerClip(pl, px, py, fpx, fpy)
+				if clipCov <= 0 {
+					continue
 				}
 				covByte := pix[srcRow+(srcX+(px-dstX))*bpp+ch]
 				if covByte == 0 {

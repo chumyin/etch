@@ -571,25 +571,67 @@ func drawRectEdgesRange(
 	borderW, opacity float32,
 ) {
 	hasBorder := borderW > 0
+	dy := fpy - cyWorld
+	absDy := abs32(dy)
+	maxRad := min(hx, hy)
+	var radL, radR float32
+	if dy < 0 {
+		radL = min(max(radii[0], 0), maxRad)
+		radR = min(max(radii[1], 0), maxRad)
+	} else {
+		radL = min(max(radii[3], 0), maxRad)
+		radR = min(max(radii[2], 0), maxRad)
+	}
+	fR := fill[0] * opacity
+	fG := fill[1] * opacity
+	fB := fill[2] * opacity
+	fA := fill[3] * opacity
+	opaqueFill := !hasBorder && fA >= 1
+	uR, uG, uB := toUint8(fR), toUint8(fG), toUint8(fB)
+
 	for px := xStart; px < xEnd; px++ {
-		fpx := float32(px) + 0.5
-		dist := sdRoundedBox(fpx-cxWorld, fpy-cyWorld, hx, hy, radii)
-		covOut := clamp01(0.5 - dist)
-		if covOut <= 0 {
+		dx := float32(px) + 0.5 - cxWorld
+		rad := radL
+		if dx >= 0 {
+			rad = radR
+		}
+		qx := abs32(dx) - hx + rad
+		qy := absDy - hy + rad
+		var dist float32
+		if qx > 0 && qy > 0 {
+			dist = float32(math.Sqrt(float64(qx*qx+qy*qy))) - rad
+		} else {
+			dist = max(qx, qy) - rad
+		}
+		if dist >= 0.5 {
 			continue
 		}
-		if hasBorder {
-			covIn := clamp01(0.5 - (dist + borderW))
-			wBorder := max(covOut-covIn, 0)
-			sr := (fill[0]*covIn + border[0]*wBorder) * opacity
-			sg := (fill[1]*covIn + border[1]*wBorder) * opacity
-			sb := (fill[2]*covIn + border[2]*wBorder) * opacity
-			sa := (fill[3]*covIn + border[3]*wBorder) * opacity
-			blendOverPremul(row[(px-originX)*4:], sr, sg, sb, sa)
-		} else {
-			m := covOut * opacity
-			blendOverPremul(row[(px-originX)*4:], fill[0]*m, fill[1]*m, fill[2]*m, fill[3]*m)
+		dst := row[(px-originX)*4:]
+		if !hasBorder {
+			if dist <= -0.5 {
+				if opaqueFill {
+					_ = dst[3]
+					dst[0] = uR
+					dst[1] = uG
+					dst[2] = uB
+					dst[3] = 255
+				} else {
+					blendOverPremul(dst, fR, fG, fB, fA)
+				}
+				continue
+			}
+			covOut := 0.5 - dist
+			blendOverPremul(dst, fR*covOut, fG*covOut, fB*covOut, fA*covOut)
+			continue
 		}
+		covOut := min(0.5-dist, 1)
+		covIn := clamp01(0.5 - (dist + borderW))
+		wBorder := max(covOut-covIn, 0)
+		sr := (fill[0]*covIn + border[0]*wBorder) * opacity
+		sg := (fill[1]*covIn + border[1]*wBorder) * opacity
+		sb := (fill[2]*covIn + border[2]*wBorder) * opacity
+		sa := (fill[3]*covIn + border[3]*wBorder) * opacity
+		blendOverPremul(dst, sr, sg, sb, sa)
 	}
 }
 
