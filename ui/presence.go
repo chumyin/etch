@@ -42,6 +42,7 @@ type presenceSlot struct {
 	childKey       NodeKey
 	childScope     ScopeID
 	status         presenceStatus
+	shown          bool
 	gen            uint64
 	track          motion.TrackID
 	waitRem        int
@@ -249,50 +250,52 @@ func Presence(c *Ctx, key any, shown bool, spec motion.TransitionSpec, body func
 		}
 	}
 
-	curProgress := float32(1)
-	if val, ok := mot.Value(ps.track); ok {
-		curProgress = val
-	} else if !shown {
-		curProgress = 0
-	}
-	var progFloat Float
-	if ps.track.IsValid() {
-		id := c.allocFloatExpr(floatExpr{
-			kind:  floatExprTrack,
-			track: ps.track,
-			val:   curProgress,
-		})
-		progFloat = Float{val: curProgress, handle: id}
-	} else {
-		progFloat = F(curProgress)
-	}
-
-	phase := PresencePresent
-	switch ps.status {
-	case presenceEntering:
-		phase = PresenceEntering
-	case presenceExiting:
-		phase = PresenceExiting
-	}
-
-	st := PresenceState{
-		Phase:    phase,
-		Shown:    shown,
-		Entering: phase == PresenceEntering,
-		Exiting:  phase == PresenceExiting,
-		Progress: progFloat,
-		WaitFor:  func(Float) {},
-		Done:     func() {},
-	}
-
+	ps.shown = shown
 	if needChildRebuild && ps.childScope != 0 && int(ps.childScope) < len(v.scopes) && v.scopes[ps.childScope].alive {
 		v.scopes[ps.childScope].dirty = true
 	}
 
 	Scope(c, ps.childKey, func(c *Ctx) {
-		if p := v.lookupPresenceSlotLive(parentScope, nk); p != nil {
-			p.childScope = c.curScope
-			v.setScopeExitingPresence(c.curScope, phase == PresenceExiting)
+		p := v.lookupPresenceSlotLive(parentScope, nk)
+		if p == nil || p.status == presenceUnmounted {
+			return
+		}
+		p.childScope = c.curScope
+		phase := PresencePresent
+		switch p.status {
+		case presenceEntering:
+			phase = PresenceEntering
+		case presenceExiting:
+			phase = PresenceExiting
+		}
+		v.setScopeExitingPresence(c.curScope, phase == PresenceExiting)
+
+		curProgress := float32(1)
+		if val, ok := mot.Value(p.track); ok {
+			curProgress = val
+		} else if !p.shown {
+			curProgress = 0
+		}
+		var progFloat Float
+		if p.track.IsValid() {
+			id := c.allocFloatExpr(floatExpr{
+				kind:  floatExprTrack,
+				track: p.track,
+				val:   curProgress,
+			})
+			progFloat = Float{val: curProgress, handle: id}
+		} else {
+			progFloat = F(curProgress)
+		}
+
+		st := PresenceState{
+			Phase:    phase,
+			Shown:    p.shown,
+			Entering: phase == PresenceEntering,
+			Exiting:  phase == PresenceExiting,
+			Progress: progFloat,
+			WaitFor:  func(Float) {},
+			Done:     func() {},
 		}
 		body(c, st)
 	})
@@ -376,27 +379,23 @@ func PresenceCustom(c *Ctx, key any, shown bool, body func(c *Ctx, st PresenceSt
 		enteredExitNow = true
 	}
 
-	phase := PresencePresent
-	if ps.status == presenceExiting {
-		phase = PresenceExiting
-	}
+	ps.shown = shown
 	curGen := ps.gen
 
 	if needChildRebuild && ps.childScope != 0 && int(ps.childScope) < len(v.scopes) && v.scopes[ps.childScope].alive {
 		v.scopes[ps.childScope].dirty = true
 	}
 
-	prog := F(1)
-	if phase == PresenceExiting {
-		prog = F(0)
-	}
-
 	Scope(c, ps.childKey, func(c *Ctx) {
 		p := v.lookupPresenceSlotLive(parentScope, nk)
-		if p == nil {
+		if p == nil || p.status == presenceUnmounted {
 			return
 		}
 		p.childScope = c.curScope
+		phase := PresencePresent
+		if p.status == presenceExiting {
+			phase = PresenceExiting
+		}
 		v.setScopeExitingPresence(c.curScope, phase == PresenceExiting)
 
 		if phase == PresenceExiting {
@@ -404,10 +403,14 @@ func PresenceCustom(c *Ctx, key any, shown bool, body func(c *Ctx, st PresenceSt
 			p.waitSawAny = false
 			p.exitDoneCalled = false
 		}
+		prog := F(1)
+		if phase == PresenceExiting {
+			prog = F(0)
+		}
 
 		st := PresenceState{
 			Phase:    phase,
-			Shown:    shown,
+			Shown:    p.shown,
 			Exiting:  phase == PresenceExiting,
 			Progress: prog,
 			WaitFor: func(f Float) {
