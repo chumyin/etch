@@ -884,6 +884,46 @@ func (h Handle) Focusable() Handle {
 	return h
 }
 
+// Key returns the deterministic NodeKey bound to this node (0 if invalid).
+func (h Handle) Key() NodeKey {
+	if h.id == 0 || h.c == nil || h.c.v == nil || int(h.id) >= len(h.c.v.nodes) {
+		return 0
+	}
+	return h.c.v.nodes[h.id].key
+}
+
+// TabIndex sets the Tab traversal priority of this focusable node (< 0 skips Tab).
+func (h Handle) TabIndex(idx int) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeTabIndex(idx, h.id)
+	}
+	return h
+}
+
+// Disabled enables or disables focus/activation semantics on this node.
+func (h Handle) Disabled(disabled bool) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeDisabled(h.id, disabled)
+	}
+	return h
+}
+
+// OnFocus registers a focus callback and marks the node focusable unless Disabled.
+func (h Handle) OnFocus(fn func(visible bool)) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeOnFocus(h.id, fn)
+	}
+	return h
+}
+
+// OnBlur registers a blur callback and marks the node focusable unless Disabled.
+func (h Handle) OnBlur(fn func()) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeOnBlur(h.id, fn)
+	}
+	return h
+}
+
 // FocusTrap constrains Tab/Shift-Tab traversal within this subtree and restores
 // the prior focus when unmounted or hidden.
 func (h Handle) FocusTrap() Handle {
@@ -1182,6 +1222,14 @@ func (h Handle) Access(a Access) Handle {
 func (h Handle) AccessVirtual(p AccessProvider) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeAccessProvider(h.id, p)
+	}
+	return h
+}
+
+// AccessLabel attaches an accessibility Role and Label without building an Access struct.
+func (h Handle) AccessLabel(role geom.AccessRole, label string) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeAccess(h.id, Access{Role: role, Label: label})
 	}
 	return h
 }

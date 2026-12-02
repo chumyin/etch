@@ -349,8 +349,12 @@ type Flyout struct {
 }
 
 // NewFlyout creates an OS flyout hosting a retained ui.View and wires View as opts.Content.
-func NewFlyout(rt *engine.Runtime, opts etch.FlyoutOptions, root func(*Ctx), viewOpts ViewOptions) *Flyout {
-	v := NewView(rt, root, viewOpts)
+func NewFlyout(rt *engine.Runtime, opts etch.FlyoutOptions, root func(*Ctx), viewOpts ...ViewOptions) *Flyout {
+	var vo ViewOptions
+	if len(viewOpts) > 0 {
+		vo = viewOpts[0]
+	}
+	v := NewView(rt, root, vo)
 	opts.Content = v.Content()
 	w := etch.NewFlyout(opts)
 	return &Flyout{Window: w, View: v}

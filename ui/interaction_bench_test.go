@@ -374,3 +374,94 @@ func BenchmarkInputBubbleDepth10(b *testing.B) {
 		b.Fatalf("hits = %d, want %d (10x b.N)", hits, b.N*10)
 	}
 }
+
+func BenchmarkReactiveColor1000Interactive120Hz(b *testing.B) {
+	col := ui.NewState(ui.Hex(0x224488))
+	builds, layouts := 0, 0
+
+	rt, v := newOffscreenBenchView(400, 400, "software", func(c *ui.Ctx) {
+		builds++
+		ui.Col(c).Size(ui.Fill, ui.Fill).OnLayout(func(_, _ geom.RectF) { layouts++ }).Body(func() {
+			for i := range 1000 {
+				h := ui.Box(c.KeyInt(i)).Size(ui.Px(40), ui.Px(10)).
+					Focusable().
+					Cursor(geom.CursorPointer).
+					OnClick(func(*ui.InputEvent) {})
+				if i == 0 {
+					h.Bg(ui.StateColor(c, col))
+				}
+			}
+		})
+	})
+	defer rt.Close()
+	defer v.Detach()
+
+	if builds != 1 || layouts != 1 {
+		b.Fatalf("initial builds=%d layouts=%d, want 1,1", builds, layouts)
+	}
+	c0 := ui.Hex(0x224488)
+	c1 := ui.Hex(0xcc5522)
+	ts := 16 * time.Millisecond
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if i&1 == 0 {
+			col.Set(c1)
+		} else {
+			col.Set(c0)
+		}
+		ts += 8 * time.Millisecond
+		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+	}
+	b.StopTimer()
+	if builds != 1 || layouts != 1 {
+		b.Fatalf("120Hz color tick triggered rebuild/relayout: builds=%d layouts=%d", builds, layouts)
+	}
+}
+
+func BenchmarkDragMove120Hz(b *testing.B) {
+	builds, layouts := 0, 0
+	overs := 0
+	payloadData := transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte("drag"))))
+	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		builds++
+		ui.Row(c).Size(ui.Fill, ui.Fill).OnLayout(func(_, _ geom.RectF) { layouts++ }).Body(func() {
+			ui.Box(c.KeyStr("src")).Size(ui.Px(80), ui.Px(80)).DragSource(ui.DragSource{
+				Threshold: 4,
+				OnDragStart: func(*ui.InputEvent) (ui.DragPayload, bool) {
+					return ui.DragPayload{Data: payloadData, Operations: transfer.Copy}, true
+				},
+			})
+			ui.Box(c.KeyStr("dst")).Size(ui.Px(200), ui.Px(80)).DropTarget(ui.DropTarget{
+				AcceptFormats: []transfer.Format{transfer.Text},
+				OnDragOver:    func(*ui.DragEvent) transfer.Operation { overs++; return transfer.Copy },
+				OnDrop:        func(*ui.DragEvent) bool { return true },
+			})
+		})
+	}, ui.TestViewOptions{Width: 320, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		b.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 140, Y: 40})
+	if overs == 0 {
+		b.Fatal("expected drag to be active before benchmark loop")
+	}
+
+	mv := geom.SurfaceEvent{Kind: geom.PointerMove, Y: 40}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		mv.X = float64(140 + (i % 60))
+		mv.Timestamp = time.Duration(i+10) * time.Millisecond
+		tv.SendEvent(mv)
+	}
+	b.StopTimer()
+	if builds != 1 || layouts != 1 {
+		b.Fatalf("drag move triggered rebuild/relayout: builds=%d layouts=%d", builds, layouts)
+	}
+}
