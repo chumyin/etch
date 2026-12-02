@@ -90,6 +90,8 @@ type chunkSlot struct {
 	count           uint32
 	cap             uint32
 	zOrder          int32
+	paramListIdx    int32
+	brushListIdx    int32
 	layer           LayerID
 	flags           chunkFlags
 }
@@ -131,6 +133,8 @@ type Slab struct {
 	prims        []Primitive
 	slots        []chunkSlot
 	freeSlots    []uint32
+	paramChunks  []uint32
+	brushChunks  []uint32
 	dirtyInline  [16]uint32
 	dirtyCount   uint8
 	dirtyAll     bool
@@ -145,6 +149,7 @@ type Slab struct {
 
 	liveChunks     int
 	livePrims      int
+	blurChunkCount int
 	allocSeq       uint64
 	gen            uint64
 	version        uint64
@@ -435,6 +440,73 @@ func unionRectF(a, b geom.RectF) geom.RectF {
 	return geom.RectF{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}
 }
 
+func (s *Slab) removeParamChunk(sl *chunkSlot) {
+	pos := int(sl.paramListIdx) - 1
+	if pos < 0 {
+		return
+	}
+	last := len(s.paramChunks) - 1
+	if pos != last {
+		moved := s.paramChunks[last]
+		s.paramChunks[pos] = moved
+		s.slots[moved].paramListIdx = int32(pos + 1)
+	}
+	s.paramChunks = s.paramChunks[:last]
+	sl.paramListIdx = 0
+}
+
+func (s *Slab) removeBrushChunk(sl *chunkSlot) {
+	pos := int(sl.brushListIdx) - 1
+	if pos < 0 {
+		return
+	}
+	last := len(s.brushChunks) - 1
+	if pos != last {
+		moved := s.brushChunks[last]
+		s.brushChunks[pos] = moved
+		s.slots[moved].brushListIdx = int32(pos + 1)
+	}
+	s.brushChunks = s.brushChunks[:last]
+	sl.brushListIdx = 0
+}
+
+func (s *Slab) syncChunkTracking(idx uint32, sl *chunkSlot, wasBlur bool) {
+	nowBlur := sl.hasBlur()
+	if !wasBlur && nowBlur {
+		s.blurChunkCount++
+	} else if wasBlur && !nowBlur && s.blurChunkCount > 0 {
+		s.blurChunkCount--
+	}
+
+	hasParam := (sl.paramMask[0] | sl.paramMask[1]) != 0
+	if hasParam && sl.paramListIdx == 0 {
+		s.paramChunks = append(s.paramChunks, idx)
+		sl.paramListIdx = int32(len(s.paramChunks))
+	} else if !hasParam && sl.paramListIdx != 0 {
+		s.removeParamChunk(sl)
+	}
+
+	hasBrush := sl.hasGradient()
+	if hasBrush && sl.brushListIdx == 0 {
+		s.brushChunks = append(s.brushChunks, idx)
+		sl.brushListIdx = int32(len(s.brushChunks))
+	} else if !hasBrush && sl.brushListIdx != 0 {
+		s.removeBrushChunk(sl)
+	}
+}
+
+func (s *Slab) clearChunkTracking(sl *chunkSlot) {
+	if sl.hasBlur() && s.blurChunkCount > 0 {
+		s.blurChunkCount--
+	}
+	if sl.paramListIdx != 0 {
+		s.removeParamChunk(sl)
+	}
+	if sl.brushListIdx != 0 {
+		s.removeBrushChunk(sl)
+	}
+}
+
 func (s *Slab) markSlotDirty(idx uint32, sl *chunkSlot) {
 	if !sl.isDirty() {
 		sl.flags |= chunkFlagDirty
@@ -487,6 +559,7 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 		paramMask:   mask,
 	}
 	s.markSlotDirty(idx, sl)
+	s.syncChunkTracking(idx, sl, false)
 	s.syncChunkAtlasMask(sl, atlasMask)
 	s.liveChunks++
 	s.livePrims += int(count)
@@ -536,6 +609,23 @@ func (s *Slab) slotFor(id ChunkID) *chunkSlot {
 	return sl
 }
 
+func primsBatchSignatureDiffers(a, b []Primitive) bool {
+	if len(a) != len(b) {
+		return true
+	}
+	for i := range a {
+		p := &a[i]
+		oldP := &b[i]
+		if p.ShaderClass() != oldP.ShaderClass() ||
+			(p.Kind == PrimBackdropBlur) != (oldP.Kind == PrimBackdropBlur) ||
+			((p.Kind == PrimGlyph || p.Kind == PrimClipMask || p.Kind == PrimImage) &&
+				(p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID)) {
+			return true
+		}
+	}
+	return false
+}
+
 // UpdateChunk replaces a chunk's primitives, rewriting in place when len(prims)
 // fits within the chunk's allocated slab capacity.
 func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
@@ -546,7 +636,12 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 	oldCount := int(sl.count)
 	newCount := len(prims)
 	wasDirty := sl.isDirty()
+	wasBlur := sl.hasBlur()
+	batchChanged := true
 	if uint32(newCount) <= sl.cap {
+		if newCount == oldCount {
+			batchChanged = primsBatchSignatureDiffers(prims, s.prims[sl.start:int(sl.start)+oldCount])
+		}
 		if newCount > 0 {
 			copy(s.prims[sl.start:int(sl.start)+newCount], prims)
 		}
@@ -557,7 +652,8 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		sl.count = uint32(newCount)
 		sl.localBounds = bounds
 		sl.paramMask = mask
-		sl.flags = packChunkFlags(true, true, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
+		sl.flags = packChunkFlags(true, wasDirty, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
+		s.syncChunkTracking(id.Index(), sl, wasBlur)
 		s.syncChunkAtlasMask(sl, atlasMask)
 		if newCount > 0 {
 			s.appendDirty(sl.start, uint32(newCount))
@@ -573,21 +669,17 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		sl.count = uint32(newCount)
 		sl.localBounds = bounds
 		sl.paramMask = mask
-		sl.flags = packChunkFlags(true, true, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
+		sl.flags = packChunkFlags(true, wasDirty, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
+		s.syncChunkTracking(id.Index(), sl, wasBlur)
 		s.syncChunkAtlasMask(sl, atlasMask)
 		s.appendDirty(start, uint32(newCount))
 	}
-	if !wasDirty && !s.dirtyAll {
-		if int(s.dirtyCount) < len(s.dirtyInline) {
-			s.dirtyInline[s.dirtyCount] = id.Index()
-			s.dirtyCount++
-		} else {
-			s.dirtyAll = true
-		}
-	}
+	s.markSlotDirty(id.Index(), sl)
 	s.livePrims += newCount - oldCount
 	s.version++
-	s.batchMetaDirty = true
+	if batchChanged {
+		s.batchMetaDirty = true
+	}
 	return true
 }
 
@@ -616,10 +708,13 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 		fastOK = (p.Extra[0] > 0) == (oldP.Extra[0] > 0)
 	}
 	if !fastOK {
+		wasBlur := sl.hasBlur()
+		wasDirty := sl.isDirty()
 		bounds, mask, atlasMask, hasBlur, hasGradient := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
 		sl.localBounds = bounds
 		sl.paramMask = mask
-		sl.flags = packChunkFlags(true, true, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
+		sl.flags = packChunkFlags(true, wasDirty, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
+		s.syncChunkTracking(id.Index(), sl, wasBlur)
 		s.syncChunkAtlasMask(sl, atlasMask)
 	} else if (p.Kind == PrimGlyph || p.Kind == PrimClipMask) &&
 		(p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID) {
@@ -779,6 +874,7 @@ func (s *Slab) FreeChunk(id ChunkID) (prevWorldBounds geom.RectF, hadPrev bool, 
 		}
 	}
 	prevWorldBounds, hadPrev = sl.prevWorldBounds, sl.hasPrevBounds()
+	s.clearChunkTracking(sl)
 	s.freeRange(sl.start, sl.cap)
 	s.livePrims -= int(sl.count)
 	s.liveChunks--

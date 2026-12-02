@@ -148,15 +148,46 @@ type layerSlot struct {
 // LayerTable owns the dense retained hierarchy of scene layers. Root layer 0
 // is always allocated and visible.
 type LayerTable struct {
-	slots         []layerSlot
-	free          []LayerID
-	freeHead      int
-	transforms3D  [][16]float32
-	has3D         []bool
-	active3DCount int
-	dirty         bool
-	version       uint64
-	structure     bool
+	slots           []layerSlot
+	free            []LayerID
+	freeHead        int
+	transforms3D    [][16]float32
+	has3D           []bool
+	active3DCount   int
+	paramLayerCount int
+	promotedCount   int
+	dirty           bool
+	version         uint64
+	structure       bool
+}
+
+// HasLayerParams reports whether any alive layer references a dynamic OpacityParam or BlurParam.
+func (t *LayerTable) HasLayerParams() bool { return t.paramLayerCount > 0 }
+
+// HasPromoted reports whether any alive layer carries LayerPromoted.
+func (t *LayerTable) HasPromoted() bool { return t.promotedCount > 0 }
+
+func descHasLayerParam(desc LayerDesc) bool {
+	return desc.OpacityParam != 0 || desc.BlurParam != 0
+}
+
+func (t *LayerTable) syncDescCounts(oldDesc, newDesc LayerDesc, oldAlive, newAlive bool) {
+	if oldAlive {
+		if descHasLayerParam(oldDesc) && t.paramLayerCount > 0 {
+			t.paramLayerCount--
+		}
+		if oldDesc.Flags&LayerPromoted != 0 && t.promotedCount > 0 {
+			t.promotedCount--
+		}
+	}
+	if newAlive {
+		if descHasLayerParam(newDesc) {
+			t.paramLayerCount++
+		}
+		if newDesc.Flags&LayerPromoted != 0 {
+			t.promotedCount++
+		}
+	}
 }
 
 // NewLayerTable initializes a LayerTable with visible root layer 0.
@@ -212,6 +243,7 @@ func (t *LayerTable) Alloc(desc LayerDesc) (LayerID, bool) {
 		desc.Parent = 0
 	}
 	t.slots[id] = layerSlot{desc: desc, alive: true, dirty: true}
+	t.syncDescCounts(LayerDesc{}, desc, false, true)
 	t.dirty = true
 	t.structure = true
 	t.version++
@@ -223,6 +255,7 @@ func (t *LayerTable) Free(id LayerID) bool {
 	if id == 0 || int(id) >= len(t.slots) || !t.slots[id].alive {
 		return false
 	}
+	t.syncDescCounts(t.slots[id].desc, LayerDesc{}, true, false)
 	t.slots[id] = layerSlot{}
 	if int(id) < len(t.has3D) && t.has3D[id] {
 		t.has3D[id] = false
@@ -259,6 +292,7 @@ func (t *LayerTable) Set(id LayerID, desc LayerDesc) bool {
 	if slot.desc.Parent != desc.Parent || slot.desc.ZOrder != desc.ZOrder {
 		t.structure = true
 	}
+	t.syncDescCounts(slot.desc, desc, true, true)
 	slot.desc = desc
 	slot.dirty = true
 	t.dirty = true
@@ -436,7 +470,13 @@ func (t *LayerTable) SetBlurRadius(id LayerID, radius float32, param ParamID) bo
 		return true
 	}
 	slot.desc.BlurRadius = radius
-	slot.desc.BlurParam = param
+	if (slot.desc.OpacityParam != 0 || slot.desc.BlurParam != 0) != (slot.desc.OpacityParam != 0 || param != 0) {
+		oldDesc := slot.desc
+		slot.desc.BlurParam = param
+		t.syncDescCounts(oldDesc, slot.desc, true, true)
+	} else {
+		slot.desc.BlurParam = param
+	}
 	slot.dirty = true
 	t.dirty = true
 	t.version++

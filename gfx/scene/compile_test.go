@@ -2,6 +2,7 @@ package scene
 
 import (
 	"image"
+	"slices"
 	"testing"
 	"unsafe"
 
@@ -1072,5 +1073,132 @@ func TestFramePlanLayerOrderSeqTopologyOnly(t *testing.T) {
 	plan = sc.Compile(vp, 1, 1)
 	if plan.LayerOrderSeq <= seq3 {
 		t.Fatalf("expected Free to advance LayerOrderSeq past %d, got %d", seq3, plan.LayerOrderSeq)
+	}
+}
+
+func assertCompileParity(t *testing.T, got, want *FramePlan, label string) {
+	t.Helper()
+	if got.FullDamage != want.FullDamage {
+		t.Fatalf("%s FullDamage mismatch: got %v want %v", label, got.FullDamage, want.FullDamage)
+	}
+	if !slices.Equal(got.DamageRects, want.DamageRects) {
+		t.Fatalf("%s DamageRects mismatch: got %v want %v", label, got.DamageRects, want.DamageRects)
+	}
+	if len(got.Batches) != len(want.Batches) {
+		t.Fatalf("%s Batches len mismatch: got %d want %d", label, len(got.Batches), len(want.Batches))
+	}
+	for i := range got.Batches {
+		if got.Batches[i] != want.Batches[i] {
+			t.Fatalf("%s Batch[%d] mismatch: got %+v want %+v", label, i, got.Batches[i], want.Batches[i])
+		}
+	}
+}
+
+func TestCompileDirtyFastPathParity(t *testing.T) {
+	vp := image.Rect(0, 0, 800, 600)
+	sc := NewScene(nil)
+	ref := NewScene(nil)
+
+	setupScene := func(s *Scene) (baseLayer, fadeLayer LayerID, colParam, opParam ParamID, brush BrushID, blurChunk ChunkID, listChunk ChunkID) {
+		colParam, _ = s.Params().Alloc(ParamEntry{Color: [4]float32{0.2, 0.4, 0.8, 1}})
+		opParam, _ = s.Params().Alloc(ParamEntry{Scalars: [4]float32{0.8}})
+		baseLayer, _ = s.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, Opacity: 1, Transform: IdentityTransform()})
+		fadeLayer, _ = s.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, Opacity: 1, OpacityParam: opParam, Transform: IdentityTransform()})
+		stops := []GradientStopGPU{
+			{Offset: 0, Color: [4]float32{1, 0, 0, 1}},
+			{Offset: 1, Color: [4]float32{0, 0, 1, 1}},
+		}
+		brush, _ = s.Brushes().AllocMultiStopLinear(0, 0, 80, 0, 0, stops)
+
+		listChunk = s.AllocChunk(baseLayer, 0, []Primitive{
+			RectPrimitive(baseLayer, 10, 10, 80, 40, [4]float32{}, 0, colParam, 0),
+			GradientRectPrimitive(baseLayer, 100, 10, 80, 40, [4]float32{}, 0, brush, 0),
+		})
+		s.AllocChunk(baseLayer, 1, []Primitive{
+			InlineRectPrimitive(baseLayer, 200, 10, 80, 40, [4]float32{}, 0, PackRGBA8(255, 255, 255, 255)),
+		})
+		s.AllocChunk(fadeLayer, 2, []Primitive{
+			InlineRectPrimitive(fadeLayer, 300, 10, 60, 40, [4]float32{}, 0, PackRGBA8(0, 255, 0, 255)),
+		})
+		blurChunk = s.AllocChunk(baseLayer, 3, []Primitive{
+			BackdropBlurPrimitive(baseLayer, 400, 10, 80, 80, [4]float32{}, 8),
+		})
+		_ = s.Compile(vp, 1, 1)
+		_ = s.Compile(vp, 1, 2)
+		return
+	}
+
+	b1, _, p1, op1, br1, blur1, lc1 := setupScene(sc)
+	_, _, p2, op2, br2, blur2, lc2 := setupScene(ref)
+
+	// 1. Single Param tick (OpacityParam triggers layer resolve, color Param hits paramChunks fast path).
+	sc.Params().SetColor(p1, [4]float32{0.9, 0.2, 0.1, 1})
+	ref.Params().SetColor(p2, [4]float32{0.9, 0.2, 0.1, 1})
+	pGot := sc.Compile(vp, 1, 2)
+	pWant := ref.Compile(vp, 1, 2)
+	assertCompileParity(t, pGot, pWant, "single-param")
+
+	// 2. Brush tick (hits brushChunks fast path).
+	updatedBrush := BrushGPU{Kind: BrushLinearGradient, P0: [2]float32{0, 0}, P1: [2]float32{80, 0}, Stops: [2]float32{0, 1}}
+	sc.Brushes().Set(br1, updatedBrush)
+	ref.Brushes().Set(br2, updatedBrush)
+	pGot = sc.Compile(vp, 1, 2)
+	pWant = ref.Compile(vp, 1, 2)
+	assertCompileParity(t, pGot, pWant, "brush-opacity")
+
+	// 3. Layer OpacityParam tick (needResolveLayers catches HasLayerParams).
+	sc.Params().SetScalars(op1, [4]float32{0.4})
+	ref.Params().SetScalars(op2, [4]float32{0.4})
+	pGot = sc.Compile(vp, 1, 2)
+	pWant = ref.Compile(vp, 1, 2)
+	if !pGot.LayersDirty {
+		t.Fatal("expected OpacityParam tick to mark LayersDirty=true")
+	}
+	assertCompileParity(t, pGot, pWant, "opacity-param")
+
+	// 4. In-place UpdateChunk preserving batch signatures + shader-changing UpdateChunk.
+	patchSame := []Primitive{
+		RectPrimitive(b1, 12, 12, 80, 40, [4]float32{}, 0, p1, 0),
+		GradientRectPrimitive(b1, 102, 12, 80, 40, [4]float32{}, 0, br1, 0),
+	}
+	sc.UpdateChunk(lc1, patchSame)
+	if sc.Slab().batchMetaDirty {
+		t.Fatal("expected matching signature in-place UpdateChunk to keep batchMetaDirty=false")
+	}
+	ref.UpdateChunk(lc2, []Primitive{
+		RectPrimitive(b1, 12, 12, 80, 40, [4]float32{}, 0, p2, 0),
+		GradientRectPrimitive(b1, 102, 12, 80, 40, [4]float32{}, 0, br2, 0),
+	})
+	pGot = sc.Compile(vp, 1, 2)
+	pWant = ref.Compile(vp, 1, 2)
+	assertCompileParity(t, pGot, pWant, "in-place-update")
+
+	// 5. Swap one primitive to blur and then free blur chunk; verify blurChunkCount tracks cleanly.
+	sc.FreeChunk(blur1)
+	ref.FreeChunk(blur2)
+	if sc.Slab().blurChunkCount != 0 {
+		t.Fatalf("expected blurChunkCount=0 after freeing blur chunk, got %d", sc.Slab().blurChunkCount)
+	}
+	pGot = sc.Compile(vp, 1, 2)
+	pWant = ref.Compile(vp, 1, 2)
+	assertCompileParity(t, pGot, pWant, "free-blur")
+
+	// Verify 0 allocs on steady single-param tick when no layer params exist.
+	noParamScene := NewScene(nil)
+	npCol, _ := noParamScene.Params().Alloc(ParamEntry{Color: [4]float32{0.1, 0.2, 0.3, 1}})
+	npLayer, _ := noParamScene.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, Opacity: 1, Transform: IdentityTransform()})
+	for i := range 20 {
+		noParamScene.AllocChunk(npLayer, int32(i), []Primitive{
+			RectPrimitive(npLayer, float32(i*10), 0, 8, 8, [4]float32{}, 0, npCol, 0),
+		})
+	}
+	_ = noParamScene.Compile(vp, 1, 1)
+	_ = noParamScene.Compile(vp, 1, 2)
+	allocs := testing.AllocsPerRun(20, func() {
+		noParamScene.Params().SetColor(npCol, [4]float32{0.4, 0.5, 0.6, 1})
+		_ = noParamScene.Compile(vp, 1, 2)
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on param fast-path Compile, got %v", allocs)
 	}
 }
