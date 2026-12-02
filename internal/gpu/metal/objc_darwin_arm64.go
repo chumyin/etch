@@ -96,6 +96,17 @@ func (c *callScratch) blitCopyTextureToTexture(blit, srcTex id, srcOrigin mtlOri
 	purego.SyscallN(msgSendAddr, c.args[:11]...)
 }
 
+func (c *callScratch) texReplaceRegion(tex id, reg mtlRegion, level uint64, bytes unsafe.Pointer, bpr uint64) {
+	c.region = reg
+	c.args[0] = uintptr(tex)
+	c.args[1] = uintptr(selReplaceRegionMipmapBytesBPR)
+	c.args[2] = uintptr(unsafe.Pointer(&c.region))
+	c.args[3] = uintptr(level)
+	c.args[4] = uintptr(bytes)
+	c.args[5] = uintptr(bpr)
+	purego.SyscallN(msgSendAddr, c.args[:6]...)
+}
+
 func texReplaceRegion(tex id, reg mtlRegion, level uint64, bytes unsafe.Pointer, bpr uint64) {
 	// MTLRegion is 48B (> 16B non-HFA): passed by pointer in x2.
 	purego.SyscallN(

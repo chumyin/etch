@@ -60,6 +60,10 @@ func (c *callScratch) blitCopyTextureToTexture(blit, srcTex id, srcOrigin mtlOri
 	fnBlitCopyTextureToTexture(uintptr(blit), uintptr(selCopyFromTextureToTexture), uintptr(srcTex), 0, 0, srcOrigin, sz, uintptr(dstTex), 0, 0, dstOrigin)
 }
 
+func (c *callScratch) texReplaceRegion(tex id, reg mtlRegion, level uint64, bytes unsafe.Pointer, bpr uint64) {
+	texReplaceRegion(tex, reg, level, bytes, bpr)
+}
+
 func texReplaceRegion(tex id, reg mtlRegion, level uint64, bytes unsafe.Pointer, bpr uint64) {
 	fnTexReplaceRegion(uintptr(tex), uintptr(selReplaceRegionMipmapBytesBPR), reg, level, bytes, bpr)
 }

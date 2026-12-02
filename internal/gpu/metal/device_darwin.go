@@ -68,7 +68,8 @@ type Device struct {
 	psoMu sync.RWMutex
 	psos  map[psoKey]id
 
-	closed bool
+	hasUnifiedMemory bool
+	closed           bool
 }
 
 // SharedDevice returns a process-wide shared Metal Device initialized once on
@@ -117,12 +118,13 @@ func NewDevice() (*Device, error) {
 	}
 
 	d := &Device{
-		mtlDev:  mtlDev,
-		queue:   queue,
-		library: lib,
-		libMode: mode,
-		funcs:   make(map[string]id, 16),
-		psos:    make(map[psoKey]id, 24),
+		mtlDev:           mtlDev,
+		queue:            queue,
+		library:          lib,
+		libMode:          mode,
+		funcs:            make(map[string]id, 16),
+		psos:             make(map[psoKey]id, 24),
+		hasUnifiedMemory: msg0(mtlDev, selHasUnifiedMemory)&0xff != 0,
 	}
 
 	funcNames := []string{

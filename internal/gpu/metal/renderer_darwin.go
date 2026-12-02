@@ -196,10 +196,11 @@ func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
 		height:        physH,
 		scale:         float32(scale),
 		slabs:         newUMASlabRing(dev.mtlDev),
-		store:         newStagedUploadStore(dev.mtlDev),
+		store:         newRendererUploadStore(dev),
 		mainColorLoad: ^uint64(0),
 	}
 	r.store.queue = dev.queue
+	r.store.beforeSharedOverwrite = r.waitAllInFlight
 	r.dirtyRects = r.dirtyScratch[:0]
 	return r, nil
 }
@@ -232,20 +233,30 @@ func NewOffscreenRenderer(dev *Device, width, height int, scale float32) (*Rende
 		height:        height,
 		scale:         scale,
 		slabs:         newUMASlabRing(dev.mtlDev),
-		store:         newStagedUploadStore(dev.mtlDev),
+		store:         newRendererUploadStore(dev),
 		mainColorLoad: ^uint64(0),
 	}
 	r.store.queue = dev.queue
+	r.store.beforeSharedOverwrite = r.waitAllInFlight
 	r.dirtyRects = r.dirtyScratch[:0]
 	r.Resize(width, height, scale)
 	return r, nil
+}
+
+func newRendererUploadStore(dev *Device) *stagedUploadStore {
+	useShared := dev != nil && dev.hasUnifiedMemory && os.Getenv("ETCH_METAL_STAGED_BLIT") != "1"
+	var mtlDev id
+	if dev != nil {
+		mtlDev = dev.mtlDev
+	}
+	return newStagedUploadStoreWithMode(mtlDev, useShared)
 }
 
 // Caps reports capabilities of the Metal backend.
 func (r *Renderer) Caps() gpu.Caps {
 	return gpu.Caps{
 		Backend:           gpu.BackendMetal,
-		UnifiedMemory:     true,
+		UnifiedMemory:     r.dev != nil && r.dev.hasUnifiedMemory,
 		PartialDamage:     true,
 		SubpixelText:      true,
 		MemorylessStencil: true,

@@ -146,6 +146,7 @@ var (
 	selStringWithUTF8String sel
 
 	selNewCommandQueue                     sel
+	selHasUnifiedMemory                    sel
 	selNewLibraryWithDataError             sel
 	selNewLibraryWithSourceOptionsError    sel
 	selNewFunctionWithName                 sel
@@ -287,6 +288,7 @@ func init() {
 	selStringWithUTF8String = objc.RegisterName("stringWithUTF8String:")
 
 	selNewCommandQueue = objc.RegisterName("newCommandQueue")
+	selHasUnifiedMemory = objc.RegisterName("hasUnifiedMemory")
 	selNewLibraryWithDataError = objc.RegisterName("newLibraryWithData:error:")
 	selNewLibraryWithSourceOptionsError = objc.RegisterName("newLibraryWithSource:options:error:")
 	selNewFunctionWithName = objc.RegisterName("newFunctionWithName:")

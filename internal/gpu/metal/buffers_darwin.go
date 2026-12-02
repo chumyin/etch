@@ -4,6 +4,7 @@ package metal
 
 import (
 	"image"
+	"os"
 	"runtime"
 	"unsafe"
 
@@ -330,14 +331,15 @@ func (r *umaSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 // --- B1 ring-staged MTLStorageModePrivate atlas and image textures ---
 
 type gpuAtlasPage struct {
-	tex      id
-	w        int
-	h        int
-	bpp      int
-	pixelFmt uint64
-	gen      uint64
-	byteSize uint64
-	volatile bool
+	tex          id
+	w            int
+	h            int
+	bpp          int
+	pixelFmt     uint64
+	gen          uint64
+	byteSize     uint64
+	volatile     bool
+	uploadedOnce bool
 }
 
 type gpuImageTex struct {
@@ -357,6 +359,9 @@ type stagedUploadStore struct {
 	queue  id
 	cs     callScratch
 
+	useSharedTextures     bool
+	beforeSharedOverwrite func()
+
 	stageBuf    [maxInFlight]umaBuffer
 	retiredObjs [maxInFlight][]id // per-slot retired buffers/textures released after waitUntilCompleted
 	stageOffset uint64
@@ -375,9 +380,15 @@ type stagedUploadStore struct {
 }
 
 func newStagedUploadStore(mtlDev id) *stagedUploadStore {
+	useShared := mtlDev != 0 && msg0(mtlDev, selHasUnifiedMemory)&0xff != 0 && os.Getenv("ETCH_METAL_STAGED_BLIT") != "1"
+	return newStagedUploadStoreWithMode(mtlDev, useShared)
+}
+
+func newStagedUploadStoreWithMode(mtlDev id, useShared bool) *stagedUploadStore {
 	s := &stagedUploadStore{
-		mtlDev: mtlDev,
-		images: make(map[uint16]gpuImageTex, 32),
+		mtlDev:            mtlDev,
+		useSharedTextures: useShared,
+		images:            make(map[uint16]gpuImageTex, 32),
 	}
 	for i := range s.stageBuf {
 		s.stageBuf[i].writeCombined = true
@@ -470,6 +481,18 @@ func (s *stagedUploadStore) ensureWhiteTex() id {
 	pool := s.cs.poolPush()
 	defer runtime.UnlockOSThread()
 	defer s.cs.poolPop(pool)
+
+	if s.useSharedTextures {
+		tex := createSharedTexture2D(s.mtlDev, mtlPixelFormatR8Unorm, 1, 1, mtlTextureUsageShaderRead)
+		if tex == 0 {
+			return 0
+		}
+		px := byte(0xFF)
+		s.cs.texReplaceRegion(tex, mtlRegion{Size: mtlSize{W: 1, H: 1, D: 1}}, 0, unsafe.Pointer(&px), 1)
+		runtime.KeepAlive(&px)
+		s.whiteTex = tex
+		return tex
+	}
 
 	tex := createPrivateTexture2D(s.mtlDev, mtlPixelFormatR8Unorm, 1, 1, mtlTextureUsageShaderRead)
 	if tex == 0 {
@@ -618,7 +641,7 @@ func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, 
 		pf = mtlPixelFormatRGBA8Unorm
 	}
 	slot := &s.atlasPages[kind][page]
-	if slot.tex != 0 && slot.w == width && slot.h == height && slot.pixelFmt == pf {
+	if slot.tex != 0 && slot.w == width && slot.h == height && slot.pixelFmt == pf && (!s.useSharedTextures || slot.gen == gen) {
 		if slot.volatile {
 			runtime.LockOSThread()
 			pool := s.cs.poolPush()
@@ -638,7 +661,12 @@ func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, 
 	}
 allocNew:
 	s.retireObj(slot.tex)
-	tex := createPrivateTexture2D(s.mtlDev, pf, width, height, mtlTextureUsageShaderRead)
+	var tex id
+	if s.useSharedTextures {
+		tex = createSharedTexture2D(s.mtlDev, pf, width, height, mtlTextureUsageShaderRead)
+	} else {
+		tex = createPrivateTexture2D(s.mtlDev, pf, width, height, mtlTextureUsageShaderRead)
+	}
 	*slot = gpuAtlasPage{
 		tex:      tex,
 		w:        width,
@@ -650,7 +678,8 @@ allocNew:
 	}
 }
 
-// UploadRect satisfies gpu.AtlasUploader using B1 staging ring blit copy into MTLStorageModePrivate textures.
+// UploadRect satisfies gpu.AtlasUploader using direct UMA shared replaceRegion
+// on unified memory or B1 staging ring blit copy into MTLStorageModePrivate textures.
 func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, rect image.Rectangle, pix []byte, stride int) {
 	if int(kind) >= len(s.atlasPages) || int(page) >= maxTrackedAtlasPages || rect.Empty() || len(pix) == 0 {
 		return
@@ -671,7 +700,27 @@ func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, 
 	rw, rh := rect.Dx(), rect.Dy()
 	rowBytes := rw * slot.bpp
 	totalBytes := uint64(rowBytes * rh)
-	if totalBytes == 0 {
+	if totalBytes == 0 || stride < rowBytes || len(pix) < (rh-1)*stride+rowBytes {
+		return
+	}
+	if s.useSharedTextures {
+		if kind == scene.AtlasShape && slot.uploadedOnce && s.beforeSharedOverwrite != nil {
+			s.beforeSharedOverwrite()
+		}
+		s.cs.texReplaceRegion(
+			slot.tex,
+			mtlRegion{
+				Origin: mtlOrigin{X: uint64(rect.Min.X), Y: uint64(rect.Min.Y), Z: 0},
+				Size:   mtlSize{W: uint64(rw), H: uint64(rh), D: 1},
+			},
+			0,
+			unsafe.Pointer(&pix[0]),
+			uint64(stride),
+		)
+		runtime.KeepAlive(pix)
+		slot.uploadedOnce = true
+		s.frameUploaded += totalBytes
+		s.frameCopies++
 		return
 	}
 	buf, ptr, off := s.allocStage(totalBytes)
@@ -794,6 +843,35 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 		return gt.tex
 	}
 
+	if s.useSharedTextures {
+		// Retire any prior texture so in-flight GPU reads are never overwritten on re-upload.
+		s.retireObj(gt.tex)
+		gt.tex = createSharedTexture2DWithSwizzle(s.mtlDev, pf, entry.Width, entry.Height, mtlTextureUsageShaderRead, swizzle)
+		gt.w = entry.Width
+		gt.h = entry.Height
+		gt.fmt = entry.Format
+		gt.pixelFmt = pf
+		gt.byteSize = uint64(entry.Width * entry.Height * entry.Format.BytesPerPixel())
+		rowBytes := entry.Width * entry.Format.BytesPerPixel()
+		totalBytes := uint64(rowBytes * entry.Height)
+		if gt.tex != 0 && totalBytes > 0 && entry.Stride >= rowBytes && len(entry.Pix) >= (entry.Height-1)*entry.Stride+rowBytes {
+			s.cs.texReplaceRegion(
+				gt.tex,
+				mtlRegion{Size: mtlSize{W: uint64(entry.Width), H: uint64(entry.Height), D: 1}},
+				0,
+				unsafe.Pointer(&entry.Pix[0]),
+				uint64(entry.Stride),
+			)
+			runtime.KeepAlive(entry.Pix)
+			s.frameUploaded += totalBytes
+			s.frameCopies++
+		}
+		gt.gen = entry.Generation
+		gt.lastUsed = curFrame
+		s.images[imageID] = gt
+		return gt.tex
+	}
+
 	if !exists || gt.w != entry.Width || gt.h != entry.Height || gt.pixelFmt != pf || gt.fmt != entry.Format || gt.tex == 0 {
 		s.retireObj(gt.tex)
 		gt.tex = createPrivateTexture2DWithSwizzle(s.mtlDev, pf, entry.Width, entry.Height, mtlTextureUsageShaderRead, swizzle)
@@ -843,10 +921,22 @@ func (s *stagedUploadStore) dropImage(imageID uint16) {
 }
 
 func createPrivateTexture2D(mtlDev id, pixelFmt uint64, w, h int, usage uint64) id {
-	return createPrivateTexture2DWithSwizzle(mtlDev, pixelFmt, w, h, usage, 0)
+	return createTexture2DWithSwizzle(mtlDev, pixelFmt, w, h, mtlStorageModePrivate, usage, 0)
 }
 
 func createPrivateTexture2DWithSwizzle(mtlDev id, pixelFmt uint64, w, h int, usage uint64, swizzle uint32) id {
+	return createTexture2DWithSwizzle(mtlDev, pixelFmt, w, h, mtlStorageModePrivate, usage, swizzle)
+}
+
+func createSharedTexture2D(mtlDev id, pixelFmt uint64, w, h int, usage uint64) id {
+	return createTexture2DWithSwizzle(mtlDev, pixelFmt, w, h, mtlStorageModeShared, usage, 0)
+}
+
+func createSharedTexture2DWithSwizzle(mtlDev id, pixelFmt uint64, w, h int, usage uint64, swizzle uint32) id {
+	return createTexture2DWithSwizzle(mtlDev, pixelFmt, w, h, mtlStorageModeShared, usage, swizzle)
+}
+
+func createTexture2DWithSwizzle(mtlDev id, pixelFmt uint64, w, h int, storageMode, usage uint64, swizzle uint32) id {
 	runtime.LockOSThread()
 	pool := poolPush()
 	defer runtime.UnlockOSThread()
@@ -854,7 +944,7 @@ func createPrivateTexture2DWithSwizzle(mtlDev id, pixelFmt uint64, w, h int, usa
 
 	desc := msg4(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat,
 		uintptr(pixelFmt), uintptr(w), uintptr(h), 0)
-	msg1(desc, selSetStorageMode, uintptr(mtlStorageModePrivate))
+	msg1(desc, selSetStorageMode, uintptr(storageMode))
 	msg1(desc, selSetUsage, uintptr(usage))
 	if swizzle != 0 {
 		msg1(desc, selSetSwizzle, uintptr(swizzle))
