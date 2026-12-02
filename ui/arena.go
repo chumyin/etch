@@ -402,6 +402,8 @@ type coldLayer struct {
 	sx, sy    Float
 	rot, op   Float
 	opacity   float32
+	originX   float32
+	originY   float32
 	layerBind binding.LayerBindingID
 	blurParam scene.ParamID
 	linksIdx  uint32
@@ -1720,6 +1722,8 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		cl.sx, cl.sy = Const(1), Const(1)
 		cl.rot = Float{}
 		cl.op = Const(1)
+		cl.originX = 0
+		cl.originY = 0
 		cl.has3D = false
 		if cl.tr3dIdx != 0 {
 			v.coldTransforms3D[cl.tr3dIdx] = coldTransform3D{}

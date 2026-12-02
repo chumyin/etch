@@ -1521,15 +1521,26 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 
 	baseX := sx + txVal
 	baseY := sy + tyVal
+	var origX, origY float32
+	if cl != nil {
+		origX = cl.originX * sw
+		origY = cl.originY * sh
+	}
 
-	var tr scene.Transform2D
+	var a, b, c, d float32
 	if rotVal == 0 {
-		tr = scene.Transform2D{sxVal, 0, 0, syVal, baseX, baseY}
+		a, b, c, d = sxVal, 0, 0, syVal
 	} else {
 		sn, cs := math.Sincos(float64(rotVal))
 		s32, c32 := float32(sn), float32(cs)
-		tr = scene.Transform2D{c32 * sxVal, s32 * sxVal, -s32 * syVal, c32 * syVal, baseX, baseY}
+		a, b, c, d = c32*sxVal, s32*sxVal, -s32*syVal, c32*syVal
 	}
+	trX, trY := baseX, baseY
+	if origX != 0 || origY != 0 {
+		trX = baseX + origX - (a*origX + c*origY)
+		trY = baseY + origY - (b*origX + d*origY)
+	}
+	tr := scene.Transform2D{a, b, c, d, trX, trY}
 	descFlags := flags
 	if tr == (scene.Transform2D{}) {
 		descFlags |= scene.LayerExplicitTransform
@@ -1593,6 +1604,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 	hasClip := (cl != nil && cl.clip != ClipNone) || n.layoutFlags&layoutFlagScroll != 0 || v.nodeHasAnchor(n)
 	if n.dirty&nodeDirtyBuild == 0 && cl.layerBind != 0 {
 		tbl.SetLayerBaseExact(cl.layerBind, baseX, baseY, sxVal, syVal, rotVal, baseOp)
+		tbl.SetLayerOrigin(cl.layerBind, origX, origY)
 		tbl.SetLayerClip(cl.layerBind, hasClip, flags, desc.ClipBounds, radii, 0)
 		return sx, sy, sw, sh
 	}
@@ -1606,6 +1618,8 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 		ExplicitBaseScale: true,
 		BaseRot:           rotVal,
 		BaseOpacity:       baseOp,
+		OriginX:           origX,
+		OriginY:           origY,
 		HasClip:           hasClip,
 		ClipFlags:         flags,
 		BaseClip:          desc.ClipBounds,

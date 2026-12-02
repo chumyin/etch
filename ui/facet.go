@@ -326,6 +326,7 @@ const (
 	styleAlignContent
 	styleVisibility
 	styleDir
+	styleOrigin
 )
 
 // Style is a reusable value bundle of node visual and layout properties applied
@@ -355,6 +356,8 @@ type Style struct {
 	blur         Blur
 	clip         ClipMode
 	blend        scene.BlendMode
+	originX      float32
+	originY      float32
 }
 
 func (s Style) W(w Size) Style                 { s.mask |= styleW; s.w = w; return s }
@@ -410,6 +413,14 @@ func (s Style) Clip(c ClipMode) Style   { s.mask |= styleClip; s.clip = c; retur
 func (s Style) Isolate(b BlendMode) Style {
 	s.mask |= styleIsolate
 	s.blend = b
+	return s
+}
+
+// TransformOrigin sets the fractional pivot within the node's border box for
+// Scale and Rotate transforms: (0, 0) is top-left, (0.5, 0.5) is center.
+func (s Style) TransformOrigin(ox, oy float32) Style {
+	s.mask |= styleOrigin
+	s.originX, s.originY = ox, oy
 	return s
 }
 
@@ -493,6 +504,9 @@ func (s Style) Merge(over Style) Style {
 	}
 	if m&styleDir != 0 {
 		s.dir = over.dir
+	}
+	if m&styleOrigin != 0 {
+		s.originX, s.originY = over.originX, over.originY
 	}
 	s.mask |= m
 	return s

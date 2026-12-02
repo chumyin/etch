@@ -564,3 +564,77 @@ func TestProgressiveBackdropBlurOverScrollDrawsBlurAndBorder(t *testing.T) {
 		})
 	}
 }
+
+func TestTransformOriginStaticAnimatedAndHitTest(t *testing.T) {
+	scSt := ui.NewState(float32(0.5))
+	hits := 0
+
+	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x000000)).Body(func() {
+			// 1. Static center-pivoted scale 0.5 on 80x40 at (20,20): occupies (40..80, 30..50).
+			ui.Box(c.KeyStr("static")).Pos(20, 20).Size(ui.Px(80), ui.Px(40)).
+				TransformOrigin(0.5, 0.5).Scale(ui.F(0.5)).Bg(ui.Hex(0x00ff00))
+
+			// 2. Animated/reactive bottom-right (1,1) pivot on 60x40 at (120,20):
+			// at scale=0.5 it anchors bottom-right at (180,60), occupying (150..180, 40..60).
+			ui.Box(c.KeyStr("anim")).Pos(120, 20).Size(ui.Px(60), ui.Px(40)).
+				TransformOrigin(1, 1).Scale(ui.StateFloat(c, scSt)).
+				OnClick(func(*ui.InputEvent) { hits++ }).
+				Bg(ui.Hex(0xff0000))
+		})
+	}, ui.TestViewOptions{Width: 220, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	wPx, _, pix := tv.Readback()
+	px := func(x, y int) (r, g, b uint8) {
+		o := (y*wPx + x) * 4
+		return pix[o], pix[o+1], pix[o+2]
+	}
+
+	// Verify static center pivot: (60,40) is inside (40..80,30..50) -> green; (25,25) is outside -> black.
+	if _, g, _ := px(60, 40); g < 240 {
+		t.Fatalf("static center-pivoted box missed center (60,40), g=%d", g)
+	}
+	if _, g, _ := px(25, 25); g > 10 {
+		t.Fatalf("static center-pivoted box unexpectedly filled top-left (25,25), g=%d", g)
+	}
+
+	// Verify reactive bottom-right (1,1) pivot at scale=0.5: (170,55) is red; (125,25) is black.
+	if r, _, _ := px(170, 55); r < 240 {
+		t.Fatalf("animated (1,1) pivot missed (170,55), r=%d", r)
+	}
+	if r, _, _ := px(125, 25); r > 10 {
+		t.Fatalf("animated (1,1) pivot unexpectedly filled (125,25), r=%d", r)
+	}
+
+	clickAt := func(x, y float64) {
+		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: x, Y: y})
+		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: x, Y: y})
+	}
+
+	// Hit-test parity: click inside scaled visual bounds (170,55) hits, click at unscaled top-left (125,25) misses.
+	clickAt(125, 25)
+	if hits != 0 {
+		t.Fatalf("click outside visual bottom-right-pivoted box hit (hits=%d)", hits)
+	}
+	clickAt(170, 55)
+	if hits != 1 {
+		t.Fatalf("click inside visual bottom-right-pivoted box missed (hits=%d)", hits)
+	}
+
+	// Mutate scale -> 1.0 without rebuild; top-left (125,25) becomes red and clickable.
+	scSt.Set(1.0)
+	tv.StepFrame(16 * time.Millisecond)
+	_, _, pix = tv.Readback()
+	if r, _, _ := px(125, 25); r < 240 {
+		t.Fatalf("scale=1.0 missed (125,25), r=%d", r)
+	}
+	clickAt(125, 25)
+	if hits != 2 {
+		t.Fatalf("click after scale=1.0 missed (hits=%d)", hits)
+	}
+}

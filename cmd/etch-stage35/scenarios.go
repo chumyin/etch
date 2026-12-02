@@ -305,15 +305,15 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 			deskOp := ui.Lerp(c, 1.0, 0.35, t)
 
 			ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgDesk).Body(func() {
-				ui.Col(c.KeyStr("deskGrid")).Size(ui.Fill, ui.Fill).Opacity(deskOp).
+				ui.Col(c.KeyStr("deskGrid")).Size(ui.Fill, ui.Fill).Opacity(deskOp).Isolate(ui.BlendNormal).
 					Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).Gap(16).
 					Body(func() {
 						ui.Text(c, fmt.Sprintf("Incipit Desk (%d Notebooks)", cfg.Pages), text.Style{Size: 16, Weight: 600}).Fg(fg)
 						ui.Wrap(c).Size(ui.Fill, ui.Fill).Gap(16).Body(func() {
 							for i := range cfg.Pages {
-								ui.Col(c.KeyInt(i)).Size(ui.Px(280), ui.Px(190)).Bg(bgThumb).Radius(14).Squircle(true).
+								ui.Col(c.KeyInt(i)).Size(ui.Px(280), ui.Px(190)).Bg(bgThumb).Radius(14).Clip(ui.ClipSquircle).
 									Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
-									Pad(ui.Edge{Left: 16, Top: 14, Right: 16}).Gap(8).
+									Pad(ui.Edge{Left: 16, Top: 14, Right: 16, Bottom: 12}).Gap(8).
 									Body(func() {
 										ui.Text(c, fmt.Sprintf("Notebook %02d", i+1), text.Style{Size: 14, Weight: 600}).Fg(fg)
 										ui.Text(c, paras[i%len(paras)], text.Style{Size: 11, LineHeight: 1.45}).Fg(muted).
@@ -323,7 +323,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 						})
 					})
 				ui.Col(c.KeyStr("activePage")).Size(ui.Px(900), ui.Px(700)).Pos(190, 50).
-					Translate(dx, dy).Scale(sc).
+					TransformOrigin(0.5, 0.5).Translate(dx, dy).Scale(sc).
 					Bg(bgPaper).Radius(18).Clip(ui.ClipSquircle).
 					Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.48), Blur: 30, OffsetY: 14}).
 					Border(ui.Border{Width: 1, Color: ui.Hex(0x38BDF8)}).

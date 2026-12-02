@@ -381,12 +381,12 @@ func runLiveWindow(cfg stage35Config) {
 							dy := ui.Lerp(c, -100, 0, t)
 							deskOp := ui.Lerp(c, 1.0, 0.35, t)
 							ui.ZStack(c).Size(ui.Fill, ui.Fill).Body(func() {
-								ui.Wrap(c.KeyStr("desk")).Size(ui.Fill, ui.Fill).Opacity(deskOp).
-									Pad(ui.Edge{Left: 24, Right: 24, Top: 24}).Gap(14).
+								ui.Wrap(c.KeyStr("desk")).Size(ui.Fill, ui.Fill).Opacity(deskOp).Isolate(ui.BlendNormal).
+									Pad(ui.Edge{Left: 24, Right: 24, Top: 24, Bottom: 24}).Gap(14).
 									Body(func() {
 										for i := range cfg.Pages {
-											ui.Col(c.KeyInt(i)).Size(ui.Px(220), ui.Px(160)).Bg(bgCard).Radius(12).Squircle(true).
-												Border(ui.Border{Width: 1, Color: bdHairline}).Pad(ui.Edge{Left: 14, Top: 12}).Gap(6).
+											ui.Col(c.KeyInt(i)).Size(ui.Px(220), ui.Px(160)).Bg(bgCard).Radius(12).Clip(ui.ClipSquircle).
+												Border(ui.Border{Width: 1, Color: bdHairline}).Pad(ui.Edge{Left: 14, Right: 14, Top: 12, Bottom: 12}).Gap(6).
 												Body(func() {
 													ui.Text(c, fmt.Sprintf("Notebook %02d", i+1), text.Style{Size: 13, Weight: 600}).Fg(fg)
 													ui.Text(c, paras[i%len(paras)], text.Style{Size: 11, LineHeight: 1.40}).Fg(muted).
@@ -395,7 +395,7 @@ func runLiveWindow(cfg stage35Config) {
 										}
 									})
 								ui.Col(c.KeyStr("activePage")).Size(ui.Px(760), ui.Px(620)).Pos(130, 50).
-									Translate(dx, dy).Scale(sc).
+									TransformOrigin(0.5, 0.5).Translate(dx, dy).Scale(sc).
 									Bg(bgElevated).Radius(18).Clip(ui.ClipSquircle).
 									Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 28, OffsetY: 14}).
 									Border(ui.Border{Width: 1, Color: accentBlue}).

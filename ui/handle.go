@@ -210,6 +210,9 @@ func (h Handle) Apply(s Style) Handle {
 	if m&styleIsolate != 0 {
 		h = h.Isolate(s.blend)
 	}
+	if m&styleOrigin != 0 {
+		h = h.TransformOrigin(s.originX, s.originY)
+	}
 	return h
 }
 
@@ -1165,6 +1168,17 @@ func (h Handle) Rotate(rad Float) Handle {
 	if h.id != 0 {
 		v := h.c.v
 		v.allocColdLayer(&v.nodes[h.id]).rot = rad
+	}
+	return h
+}
+
+// TransformOrigin sets the fractional pivot within the node's border box for
+// Scale and Rotate transforms: (0, 0) is top-left, (0.5, 0.5) is center.
+func (h Handle) TransformOrigin(ox, oy float32) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		cl := v.allocColdLayer(&v.nodes[h.id])
+		cl.originX, cl.originY = ox, oy
 	}
 	return h
 }

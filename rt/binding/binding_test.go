@@ -762,3 +762,41 @@ func TestBindingInPlaceUpdatesLiteralColorsScaleXYAndClipDiff(t *testing.T) {
 	tbl.FreeLink(lkSX)
 	tbl.FreeLink(lkSY)
 }
+
+func TestLayerBindingTransformOriginPivot(t *testing.T) {
+	sc := scene.NewScene(nil)
+	mot := motion.NewManager()
+	tbl := NewTable()
+
+	lid, ok := sc.Layers().Alloc(scene.LayerDesc{Opacity: 1, Transform: scene.IdentityTransform()})
+	if !ok {
+		t.Fatal("Alloc layer failed")
+	}
+	scScale := tbl.AddScalar(0.5)
+	lb := tbl.AddLayerBinding(LayerBindingSpec{
+		Target:      lid,
+		BaseX:       100,
+		BaseY:       80,
+		BaseOpacity: 1,
+		OriginX:     50, // center of 100x40 box
+		OriginY:     20,
+	})
+	lk := tbl.AddLink(LinkSpec{Scalar: scScale, TargetKind: LinkLayerScale, LayerBind: lb, InMax: 1, OutMax: 1})
+
+	tbl.Flush(sc, mot, 0)
+	ld, _ := sc.Layers().Get(lid)
+	// Expected centered scale 0.5 around (50, 20): tx = 100 + 50 - 0.5*50 = 125, ty = 80 + 20 - 0.5*20 = 90.
+	if ld.Transform[0] != 0.5 || ld.Transform[3] != 0.5 || ld.Transform[4] != 125 || ld.Transform[5] != 90 {
+		t.Fatalf("TransformOrigin (50,20) scale=0.5 got Transform=%v, want [0.5 0 0 0.5 125 90]", ld.Transform)
+	}
+
+	// Update pivot in place to (0, 0) -> top-left origin.
+	tbl.SetLayerOrigin(lb, 0, 0)
+	tbl.Flush(sc, mot, 16*time.Millisecond)
+	ld, _ = sc.Layers().Get(lid)
+	if ld.Transform[4] != 100 || ld.Transform[5] != 80 {
+		t.Fatalf("SetLayerOrigin(0,0) expected (100,80), got (%v,%v)", ld.Transform[4], ld.Transform[5])
+	}
+	tbl.FreeLink(lk)
+	tbl.FreeLayerBinding(lb)
+}

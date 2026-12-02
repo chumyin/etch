@@ -205,6 +205,8 @@ type LayerBindingSpec struct {
 	ExplicitBaseScale bool
 	BaseRot           float32
 	BaseOpacity       float32
+	OriginX           float32 // pivot X in layer-local DIPs
+	OriginY           float32 // pivot Y in layer-local DIPs
 
 	ScrollX    motion.TrackID
 	ScrollY    motion.TrackID
@@ -1239,6 +1241,19 @@ func (t *Table) SetLayerBaseExact(id LayerBindingID, x, y, scaleX, scaleY, rot, 
 	t.markLayerDirty(id)
 }
 
+// SetLayerOrigin updates the pivot origin (in layer-local DIPs) of LayerBinding id in place.
+func (t *Table) SetLayerOrigin(id LayerBindingID, ox, oy float32) {
+	if id == 0 || int(id) >= len(t.layers) || !t.layers[id].alive {
+		return
+	}
+	s := &t.layers[id].spec
+	if s.OriginX == ox && s.OriginY == oy {
+		return
+	}
+	s.OriginX, s.OriginY = ox, oy
+	t.markLayerDirty(id)
+}
+
 // FreeLayerBinding releases id, clears reverse dependencies, and queues clearing
 // LayerInMotion on the target layer if it was mid-motion.
 func (t *Table) FreeLayerBinding(id LayerBindingID) {
@@ -1765,14 +1780,21 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 		}
 	}
 
-	var tr scene.Transform2D
+	var a, b, c, d float32
 	if rot == 0 {
-		tr = scene.Transform2D{sx, 0, 0, sy, x, y}
+		a, b, c, d = sx, 0, 0, sy
 	} else {
 		sn, cs := math.Sincos(float64(rot))
 		s32, c32 := float32(sn), float32(cs)
-		tr = scene.Transform2D{c32 * sx, s32 * sx, -s32 * sy, c32 * sy, x, y}
+		a, b, c, d = c32*sx, s32*sx, -s32*sy, c32*sy
 	}
+	ox, oy := lb.spec.OriginX, lb.spec.OriginY
+	tx, ty := x, y
+	if ox != 0 || oy != 0 {
+		tx = x + ox - (a*ox + c*oy)
+		ty = y + oy - (b*ox + d*oy)
+	}
+	tr := scene.Transform2D{a, b, c, d, tx, ty}
 
 	firstInit := !lb.initialized
 	lb.initialized = true
