@@ -174,7 +174,7 @@ func newStage35LongDocScenario(tb testing.TB, backend string, rec *probe.Recorde
 								p.FillRect(geom.RectF{X: 28, Y: 64, W: 2, H: 20}, paint.Hex(0x38BDF8))
 							}).
 							Body(func() {
-								ui.TextState(c, s.docState, text.Style{Size: 15, LineHeight: 22}).Fg(fg)
+								ui.TextState(c, s.docState, text.Style{Size: 15, LineHeight: 1.46}).Fg(fg)
 							})
 					})
 			})
@@ -272,7 +272,7 @@ func newStage35ThemeMorphScenario(tb testing.TB, backend string, rec *probe.Reco
 						Pad(ui.Edge{Left: 28, Right: 28, Top: 22, Bottom: 22}).Gap(12).
 						Body(func() {
 							for i := range paras {
-								ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 20}).
+								ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
 									TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(ink)
 							}
 						})
@@ -361,7 +361,7 @@ func newStage35DeskPageScenario(tb testing.TB, backend string, rec *probe.Record
 								Pad(ui.Edge{Left: 16, Top: 14, Right: 16}).Gap(8).
 								Body(func() {
 									ui.Text(c, fmt.Sprintf("Notebook %02d", i+1), text.Style{Size: 14, Weight: 600}).Fg(fg)
-									ui.Text(c, paras[i%len(paras)], text.Style{Size: 11, LineHeight: 16}).Fg(muted).
+									ui.Text(c, paras[i%len(paras)], text.Style{Size: 11, LineHeight: 1.45}).Fg(muted).
 										TextOpts(ui.TextOpts{MaxLines: 4, Truncate: ui.TruncateEnd})
 								})
 						}
@@ -377,7 +377,7 @@ func newStage35DeskPageScenario(tb testing.TB, backend string, rec *probe.Record
 				Body(func() {
 					ui.Text(c, "Desk <-> Page Morphing Zoom (ClipSquircle + Rich Spans)", text.Style{Size: 20, Weight: 700}).Fg(fg)
 					for i := range paras {
-						ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 20}).
+						ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
 							TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
 					}
 					ui.Box(c.KeyStr("codeCard")).Size(ui.Fill, ui.Px(74)).Bg(ui.Hex(0x0B1120)).Radius(10).
@@ -442,7 +442,7 @@ func newStage35ProgressiveGlassScenario(tb testing.TB, backend string, rec *prob
 							Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 							Pad(ui.Edge{Left: 18, Right: 18, Top: 12, Bottom: 12}).
 							Body(func() {
-								ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 20}).
+								ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
 									TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
 							})
 					}
@@ -611,7 +611,7 @@ func newStage35CJKAtlasScenario(tb testing.TB, backend string, rec *probe.Record
 				Pad(ui.Edge{Left: 120, Right: 120, Top: 16, Bottom: 16}).Gap(10).
 				Body(func() {
 					for i := range texts {
-						st := text.Style{Size: sizes[i%4], Weight: weights[(i/2)%4], Italic: i%5 == 0, LineHeight: sizes[i%4] + 7}
+						st := text.Style{Size: sizes[i%4], Weight: weights[(i/2)%4], Italic: i%5 == 0, LineHeight: 1.45}
 						ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Hug).Bg(bgCard).Radius(8).
 							Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 							Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).

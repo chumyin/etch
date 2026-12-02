@@ -344,7 +344,7 @@ func runLiveWindow(cfg stage35Config) {
 										Bg(bgCard).Radius(12).Border(ui.Border{Width: 1, Color: bdHairline}).
 										Pad(ui.Edge{Left: 28, Right: 28, Top: 24, Bottom: 24}).
 										Focusable().TextInput(longDocIME, geom.TextPurposeNormal).
-										Body(func() { ui.TextState(c, longDocState, text.Style{Size: 15, LineHeight: 22}).Fg(fg) })
+										Body(func() { ui.TextState(c, longDocState, text.Style{Size: 15, LineHeight: 1.46}).Fg(fg) })
 								})
 
 						case "theme-morph":
@@ -363,7 +363,7 @@ func runLiveWindow(cfg stage35Config) {
 										Body(func() {
 											ui.Text(c, "Click 'Morph Theme' to animate 24 rich spans over 360ms", text.Style{Size: 14, Weight: 700}).Fg(mAcc)
 											for i := range min(20, len(paras)) {
-												ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 20}).
+												ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
 													TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(mInk)
 											}
 										})
@@ -389,7 +389,7 @@ func runLiveWindow(cfg stage35Config) {
 												Border(ui.Border{Width: 1, Color: bdHairline}).Pad(ui.Edge{Left: 14, Top: 12}).Gap(6).
 												Body(func() {
 													ui.Text(c, fmt.Sprintf("Notebook %02d", i+1), text.Style{Size: 13, Weight: 600}).Fg(fg)
-													ui.Text(c, paras[i%len(paras)], text.Style{Size: 11, LineHeight: 15}).Fg(muted).
+													ui.Text(c, paras[i%len(paras)], text.Style{Size: 11, LineHeight: 1.40}).Fg(muted).
 														TextOpts(ui.TextOpts{MaxLines: 4, Truncate: ui.TruncateEnd})
 												})
 										}
@@ -403,7 +403,7 @@ func runLiveWindow(cfg stage35Config) {
 									Body(func() {
 										ui.Text(c, "Desk <-> Page Morphing Zoom", text.Style{Size: 19, Weight: 700}).Fg(fg)
 										for i := range min(10, len(paras)) {
-											ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 20}).
+											ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
 												TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
 										}
 									})
@@ -419,7 +419,7 @@ func runLiveWindow(cfg stage35Config) {
 											ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Hug).Bg(bgCard).Radius(10).
 												Border(ui.Border{Width: 1, Color: bdHairline}).Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
 												Body(func() {
-													ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 20}).
+													ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
 														TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
 												})
 										}
@@ -472,7 +472,7 @@ func runLiveWindow(cfg stage35Config) {
 								Pad(ui.Edge{Left: 60, Right: 60, Top: 16, Bottom: 16}).Gap(10).
 								Body(func() {
 									for i := range cjkParas {
-										st := text.Style{Size: sizes[i%4], Weight: weights[(i/2)%4], Italic: i%5 == 0, LineHeight: sizes[i%4] + 7}
+										st := text.Style{Size: sizes[i%4], Weight: weights[(i/2)%4], Italic: i%5 == 0, LineHeight: 1.45}
 										ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Hug).Bg(bgCard).Radius(8).
 											Border(ui.Border{Width: 1, Color: bdHairline}).Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
 											Body(func() { ui.Text(c, cjkParas[i], st).Fg(fg) })

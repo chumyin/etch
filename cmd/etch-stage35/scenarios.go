@@ -158,7 +158,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 									p.RoundedRect(geom.RectF{X: 28, Y: 64, W: 280, H: 20}, [4]float32{3, 3, 3, 3}, paint.RGBA(0.22, 0.56, 0.96, 0.22))
 									p.FillRect(geom.RectF{X: 28, Y: 64, W: 2, H: 20}, paint.Hex(0x38BDF8))
 								}).
-								Body(func() { ui.TextState(c, docState, text.Style{Size: 15, LineHeight: 22}).Fg(fg) })
+								Body(func() { ui.TextState(c, docState, text.Style{Size: 15, LineHeight: 1.46}).Fg(fg) })
 						})
 				})
 			})
@@ -239,7 +239,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 							Pad(ui.Edge{Left: 28, Right: 28, Top: 22, Bottom: 22}).Gap(12).
 							Body(func() {
 								for i := range paras {
-									ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 20}).
+									ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
 										TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(ink)
 								}
 							})
@@ -316,7 +316,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 									Pad(ui.Edge{Left: 16, Top: 14, Right: 16}).Gap(8).
 									Body(func() {
 										ui.Text(c, fmt.Sprintf("Notebook %02d", i+1), text.Style{Size: 14, Weight: 600}).Fg(fg)
-										ui.Text(c, paras[i%len(paras)], text.Style{Size: 11, LineHeight: 16}).Fg(muted).
+										ui.Text(c, paras[i%len(paras)], text.Style{Size: 11, LineHeight: 1.45}).Fg(muted).
 											TextOpts(ui.TextOpts{MaxLines: 4, Truncate: ui.TruncateEnd})
 									})
 							}
@@ -331,7 +331,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 					Body(func() {
 						ui.Text(c, "Desk <-> Page Morphing Zoom", text.Style{Size: 20, Weight: 700}).Fg(fg)
 						for i := range paras {
-							ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 20}).
+							ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
 								TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
 						}
 					})
@@ -377,7 +377,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 								Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 								Pad(ui.Edge{Left: 18, Right: 18, Top: 12, Bottom: 12}).
 								Body(func() {
-									ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 20}).
+									ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
 										TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
 								})
 						}
@@ -518,7 +518,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 					Pad(ui.Edge{Left: 120, Right: 120, Top: 16, Bottom: 16}).Gap(10).
 					Body(func() {
 						for i := range texts {
-							st := text.Style{Size: sizes[i%4], Weight: weights[(i/2)%4], Italic: i%5 == 0, LineHeight: sizes[i%4] + 7}
+							st := text.Style{Size: sizes[i%4], Weight: weights[(i/2)%4], Italic: i%5 == 0, LineHeight: 1.45}
 							ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Hug).Bg(bgCard).Radius(8).
 								Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 								Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
