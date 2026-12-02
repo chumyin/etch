@@ -1220,6 +1220,16 @@ fragment half4 fs_blur_upsample(
     return sum * (1.0h / 12.0h);
 }
 
+fragment half4 fs_copy_roi(
+    FullscreenOut in [[stage_in]],
+    constant BlurUniforms &bu [[buffer(0)]],
+    texture2d<half> srcTex [[texture(0)]],
+    sampler samp [[sampler(0)]]
+) {
+    uint2 coord = uint2(in.position.xy) + uint2(uint(bu.texel_x), uint(bu.texel_y));
+    return srcTex.read(coord);
+}
+
 inline float eval_progressive_weight(float2 local_px, float4 bounds_px, float dir_x, float dir_y, float start_frac) {
     if (bounds_px.z <= 0.0f || bounds_px.w <= 0.0f) {
         return 1.0f;

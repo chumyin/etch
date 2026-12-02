@@ -1414,6 +1414,10 @@ func (r *Renderer) encodeBackdropBlur(
 	var sharpXform [4]float32
 	isProgressive := p.Flags&scene.PrimFlagProgressiveBlur != 0
 	if isProgressive {
+		copyPSO, err := r.pipeline(psoCopyROI, false)
+		if err != nil {
+			return 0, err
+		}
 		sharpROI := compositeROI.Sub(image.Pt(t.origX, t.origY)).Intersect(image.Rect(0, 0, t.w, t.h))
 		if sharpROI.Empty() {
 			sharpROI = localROI
@@ -1431,16 +1435,11 @@ func (r *Renderer) encodeBackdropBlur(
 			invW,
 			invH,
 		}
-		blit := r.cs.msg0(cmd, selBlitCommandEncoder)
-		r.cs.blitCopyTextureToTexture(
-			blit,
-			t.tex,
-			mtlOrigin{uint64(sharpROI.Min.X), uint64(sharpROI.Min.Y), 0},
-			mtlSize{uint64(sharpW), uint64(sharpH), 1},
-			sharpTex,
-			mtlOrigin{0, 0, 0},
-		)
-		r.cs.msg0(blit, selEndEncoding)
+		r.bu = blurUniforms{
+			texelX: float32(sharpROI.Min.X),
+			texelY: float32(sharpROI.Min.Y),
+		}
+		r.runFullscreenFilter(cmd, sharpTex, sharpW, sharpH, image.Rect(0, 0, sharpW, sharpH), copyPSO, t.tex)
 	} else {
 		sharpTex = r.store.whiteTex
 	}

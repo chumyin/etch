@@ -30,6 +30,7 @@ const (
 	psoClear
 	psoBlurDown
 	psoBlurUp
+	psoCopyROI
 	psoBackdropComposite
 	psoPassComposite
 	psoPassBlend
@@ -131,7 +132,7 @@ func NewDevice() (*Device, error) {
 		"vs_quad", "vs_sdf", "vs_fullscreen",
 		"fs_sdf", "fs_sdf_rich", "fs_glyph_mask", "fs_glyph_color",
 		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
-		"fs_clear", "fs_blur_downsample", "fs_blur_upsample",
+		"fs_clear", "fs_blur_downsample", "fs_blur_upsample", "fs_copy_roi",
 		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_stencil_write",
 	}
 	for _, name := range funcNames {
@@ -398,6 +399,8 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask u
 		return "vs_fullscreen", "fs_blur_downsample", blendNone, mtlColorWriteMaskAll
 	case psoBlurUp:
 		return "vs_fullscreen", "fs_blur_upsample", blendNone, mtlColorWriteMaskAll
+	case psoCopyROI:
+		return "vs_fullscreen", "fs_copy_roi", blendNone, mtlColorWriteMaskAll
 	case psoBackdropComposite:
 		return "vs_fullscreen", "fs_backdrop_composite", blendDualSourceAlpha, mtlColorWriteMaskAll
 	case psoPassComposite:

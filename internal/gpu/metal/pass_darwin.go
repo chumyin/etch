@@ -485,18 +485,17 @@ func (r *Renderer) encodeCompositePass(
 			enc = 0
 			r.curEnc = 0
 		}
+		copyPSO, err := r.pipeline(psoCopyROI, false)
+		if err != nil {
+			return 0, err
+		}
 		dstSnapIdx = r.acquirePassRT(localOp.Dx(), localOp.Dy(), frame)
 		dstSnapTex = r.passRTs[dstSnapIdx].tex
-		blit := r.cs.msg0(cmd, selBlitCommandEncoder)
-		r.cs.blitCopyTextureToTexture(
-			blit,
-			t.tex,
-			mtlOrigin{uint64(localOp.Min.X), uint64(localOp.Min.Y), 0},
-			mtlSize{uint64(localOp.Dx()), uint64(localOp.Dy()), 1},
-			dstSnapTex,
-			mtlOrigin{0, 0, 0},
-		)
-		r.cs.msg0(blit, selEndEncoding)
+		r.bu = blurUniforms{
+			texelX: float32(localOp.Min.X),
+			texelY: float32(localOp.Min.Y),
+		}
+		r.runFullscreenFilter(cmd, dstSnapTex, localOp.Dx(), localOp.Dy(), image.Rect(0, 0, localOp.Dx(), localOp.Dy()), copyPSO, t.tex)
 
 		enc = r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex)
 		if enc == 0 {
