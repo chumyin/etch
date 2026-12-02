@@ -14,6 +14,8 @@ import (
 type mtlPassRT struct {
 	tex           id
 	stencilTex    id
+	mipViews      [gpu.MaxProgressiveLevels + 1]id
+	mipLevels     int
 	w, h          int
 	inUse         bool
 	volatile      bool
@@ -59,22 +61,37 @@ func kawaseLevels(radiusPx float32) int {
 }
 
 func (r *Renderer) acquirePassRT(w, h int, frame uint64) int {
+	return r.acquirePoolPassRTWithMips(&r.passRTs, w, h, 1, frame)
+}
+
+func (r *Renderer) acquireMipPassRT(w, h, mipLevels int, frame uint64) int {
+	return r.acquirePoolPassRTWithMips(&r.passRTs, w, h, mipLevels, frame)
+}
+
+func (r *Renderer) acquirePoolPassRTWithMips(pool *[]mtlPassRT, w, h, mipLevels int, frame uint64) int {
 	if w < 1 {
 		w = 1
 	}
 	if h < 1 {
 		h = 1
 	}
-	for i := range r.passRTs {
-		rt := &r.passRTs[i]
-		if rt.inUse || rt.tex == 0 || rt.w != w || rt.h != h {
+	if mipLevels < 1 {
+		mipLevels = 1
+	}
+	if mipLevels > gpu.MaxProgressiveLevels+1 {
+		mipLevels = gpu.MaxProgressiveLevels + 1
+	}
+	rts := *pool
+	for i := range rts {
+		rt := &rts[i]
+		if rt.inUse || rt.tex == 0 || rt.w != w || rt.h != h || rt.mipLevels != mipLevels {
 			continue
 		}
 		if rt.volatile {
 			rt.volatile = false
 			prev := r.cs.msg1(rt.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 			if uint64(prev) == mtlPurgeableStateEmpty {
-				r.destroyPassRTAt(i)
+				r.destroyPassRTEntry(&rts[i])
 				continue
 			}
 		}
@@ -82,21 +99,39 @@ func (r *Renderer) acquirePassRT(w, h int, frame uint64) int {
 		rt.lastUsedFrame = frame
 		return i
 	}
-	tex := createPrivateTexture2D(
-		r.dev.mtlDev,
-		r.pixelFmt,
-		w, h,
-		mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead,
-	)
+	var tex id
+	var mipViews [gpu.MaxProgressiveLevels + 1]id
+	if mipLevels <= 1 {
+		tex = createPrivateTexture2D(
+			r.dev.mtlDev,
+			r.pixelFmt,
+			w, h,
+			mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead,
+		)
+	} else {
+		p := r.cs.poolPush()
+		desc := msg4(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat,
+			uintptr(r.pixelFmt), uintptr(w), uintptr(h), 0)
+		msg1(desc, selSetStorageMode, uintptr(mtlStorageModePrivate))
+		msg1(desc, selSetUsage, uintptr(mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead))
+		msg1(desc, selSetMipmapLevelCount, uintptr(mipLevels))
+		tex = msg1(r.dev.mtlDev, selNewTextureWithDescriptor, uintptr(desc))
+		for k := 0; k < mipLevels; k++ {
+			mipViews[k] = msgNewTextureView(tex, r.pixelFmt, uint64(k), 0)
+		}
+		r.cs.poolPop(p)
+	}
 	rt := mtlPassRT{
 		tex:           tex,
+		mipViews:      mipViews,
+		mipLevels:     mipLevels,
 		w:             w,
 		h:             h,
 		inUse:         true,
 		lastUsedFrame: frame,
 	}
-	r.passRTs = append(r.passRTs, rt)
-	return len(r.passRTs) - 1
+	*pool = append(*pool, rt)
+	return len(*pool) - 1
 }
 
 func (r *Renderer) ensurePassRTStencil(idx int) id {
@@ -108,7 +143,23 @@ func (r *Renderer) ensurePassRTStencil(idx int) id {
 }
 
 func (r *Renderer) destroyPassRTAt(i int) {
-	rt := &r.passRTs[i]
+	r.destroyPassRTEntry(&r.passRTs[i])
+}
+
+func (r *Renderer) destroyPassRTEntry(rt *mtlPassRT) {
+	for k := 0; k < rt.mipLevels && k < len(rt.mipViews); k++ {
+		if rt.mipViews[k] != 0 {
+			if r.blurColorTex == rt.mipViews[k] {
+				if r.blurColorAtt != 0 {
+					r.cs.msg1(r.blurColorAtt, selSetTexture, 0)
+				}
+				r.blurColorTex = 0
+			}
+			releaseObj(rt.mipViews[k])
+			rt.mipViews[k] = 0
+		}
+	}
+	rt.mipLevels = 0
 	if rt.tex != 0 {
 		if r.mainColorTex == rt.tex {
 			if r.mainColorAtt != 0 {
@@ -143,33 +194,48 @@ func (r *Renderer) destroyPassRTAt(i int) {
 
 func (r *Renderer) releaseFramePassRTs(frame uint64) {
 	r.transientSharpIdx = -1
-	n := len(r.passRTs)
+	r.releasePoolFramePassRTs(&r.passRTs, frame)
+	r.releasePoolFramePassRTs(&r.progTmpRTs, frame)
+}
+
+func (r *Renderer) releasePoolFramePassRTs(pool *[]mtlPassRT, frame uint64) {
+	rts := *pool
+	n := len(rts)
 	for i := 0; i < n; i++ {
-		rt := &r.passRTs[i]
+		rt := &rts[i]
 		rt.inUse = false
 		if rt.tex != 0 && frame > rt.lastUsedFrame && frame-rt.lastUsedFrame > 30 {
-			r.destroyPassRTAt(i)
+			r.destroyPassRTEntry(rt)
 		}
 	}
-	// Compact trailing empty slots.
-	for n > 0 && r.passRTs[n-1].tex == 0 {
+	for n > 0 && rts[n-1].tex == 0 {
 		n--
 	}
-	r.passRTs = r.passRTs[:n]
+	*pool = rts[:n]
 }
 
 func (r *Renderer) releaseAllPassRTs() {
-	for i := range r.passRTs {
-		r.destroyPassRTAt(i)
+	r.releaseAllPoolPassRTs(&r.passRTs)
+	r.releaseAllPoolPassRTs(&r.progTmpRTs)
+}
+
+func (r *Renderer) releaseAllPoolPassRTs(pool *[]mtlPassRT) {
+	rts := *pool
+	for i := range rts {
+		r.destroyPassRTEntry(&rts[i])
 	}
-	r.passRTs = r.passRTs[:0]
+	*pool = rts[:0]
 }
 
 func (r *Renderer) markPassRTsVolatile() uint64 {
-	var total uint64
 	bpp := r.pixelFormatBPP()
-	for i := range r.passRTs {
-		rt := &r.passRTs[i]
+	return r.markPoolVolatile(r.passRTs, bpp) + r.markPoolVolatile(r.progTmpRTs, bpp)
+}
+
+func (r *Renderer) markPoolVolatile(rts []mtlPassRT, bpp uint64) uint64 {
+	var total uint64
+	for i := range rts {
+		rt := &rts[i]
 		if rt.tex == 0 {
 			continue
 		}
@@ -177,7 +243,11 @@ func (r *Renderer) markPassRTsVolatile() uint64 {
 			r.cs.msg1(rt.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 			rt.volatile = true
 		}
-		total += uint64(rt.w*rt.h) * bpp
+		for k := 0; k < max(rt.mipLevels, 1); k++ {
+			mw := max(rt.w>>uint(k), 1)
+			mh := max(rt.h>>uint(k), 1)
+			total += uint64(mw*mh) * bpp
+		}
 	}
 	return total
 }

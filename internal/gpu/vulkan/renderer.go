@@ -33,10 +33,11 @@ type frameUniforms struct {
 }
 
 type blurUniforms struct {
-	boundsPx  [4]float32
-	radiiPx   [4]float32
-	tint      [4]float32
-	texelX    float32
+	boundsPx     [4]float32
+	radiiPx      [4]float32
+	tint         [4]float32
+	sharpUVXform [4]float32
+	texelX       float32
 	texelY    float32
 	radiusPx  float32
 	opacity   float32
@@ -85,6 +86,7 @@ type Renderer struct {
 
 	// Pooled transient render targets & scratch for PassGraph execution.
 	passRTs        []vkPassRT
+	progTmpRTs     []vkPassRT
 	passRTIdx      []int
 	passDirtyBuf   [1]image.Rectangle
 	imgCopyScratch vkImageCopy
@@ -1316,7 +1318,7 @@ func (r *Renderer) encodeBackdropBlur(
 		by1 = max(ty0, max(ty1, max(ty2, ty3))) * scale
 	}
 
-	padPx := max(int(math.Ceil(float64(radiusPx))), 1)
+	padPx := max(int(math.Ceil(float64(radiusPx*2))), 8)
 	damagedROI := damageUnion.Inset(-padPx).Intersect(batchClip)
 	targetRect := image.Rect(t.origX, t.origY, t.origX+t.w, t.origY+t.h)
 	blurRect := image.Rect(
@@ -1329,38 +1331,7 @@ func (r *Renderer) encodeBackdropBlur(
 		return false, nil
 	}
 
-	levels := kawaseLevels(radiusPx)
-	if levels == 0 {
-		levels = 1
-	}
-
-	useRootMips := t.w == r.width && t.h == r.height
-	var mips [blurPyramidLevels]*vkTex
-	if useRootMips {
-		levels = r.ensureBlurPyramid(levels)
-		if levels <= 0 {
-			return false, nil
-		}
-		for lvl := 0; lvl < levels; lvl++ {
-			mips[lvl] = &r.blurMips[lvl]
-		}
-	} else {
-		for lvl := 0; lvl < levels; lvl++ {
-			mw := max(t.w>>uint(lvl+1), 1)
-			mh := max(t.h>>uint(lvl+1), 1)
-			mIdx, ok := r.acquirePassRT(mw, mh, frame)
-			if !ok {
-				return false, nil
-			}
-			mips[lvl] = &r.passRTs[mIdx].tex
-		}
-	}
-
 	downPSO, err := r.pipeline(psoBlurDown, stencilModeNone)
-	if err != nil {
-		return false, err
-	}
-	upPSO, err := r.pipeline(psoBlurUp, stencilModeNone)
 	if err != nil {
 		return false, err
 	}
@@ -1386,119 +1357,261 @@ func (r *Renderer) encodeBackdropBlur(
 	ry1 := float32(localBlur.Max.Y)
 
 	isProgressive := p.Flags&scene.PrimFlagProgressiveBlur != 0
-	var snapDS vkDescriptorSet
-	sharpDS := r.store.whiteTex.descSet
-	if isProgressive || !t.canSample {
-		snapIdx, ok := r.acquirePassRT(t.w, t.h, frame)
-		if ok {
-			copyROI := localBlur.Inset(-padPx - 8).Intersect(image.Rect(0, 0, t.w, t.h))
-			if !copyROI.Empty() {
-				r.cmdCopyImageRegion(cmd,
-					t.img, vkImageLayoutColorAttachmentOptimal,
-					r.passRTs[snapIdx].tex.img, r.passRTs[snapIdx].tex.layout, vkImageLayoutShaderReadOnlyOptimal,
-					vkOffset3D{X: int32(copyROI.Min.X), Y: int32(copyROI.Min.Y)},
-					vkOffset3D{X: int32(copyROI.Min.X), Y: int32(copyROI.Min.Y)},
-					uint32(copyROI.Dx()), uint32(copyROI.Dy()),
-				)
-				r.passRTs[snapIdx].tex.layout = vkImageLayoutShaderReadOnlyOptimal
-				r.transientSnapIdx = snapIdx
-				snapDS = r.passRTs[snapIdx].tex.descSet
-				if isProgressive {
-					sharpDS = snapDS
+	var compositeDS vkDescriptorSet
+	var sharpXform [4]float32
+	var maxProgLevel uint32
+
+	if isProgressive {
+		localROI := localBlur.Inset(-padPx).Intersect(image.Rect(0, 0, t.w, t.h))
+		if localROI.Empty() {
+			localROI = image.Rect(0, 0, t.w, t.h)
+		}
+		roiW := max(localROI.Dx(), 1)
+		roiH := max(localROI.Dy(), 1)
+		levels := gpu.ProgressiveLevels(radiusPx, roiW, roiH)
+		pyrIdx, ok := r.acquireMipPassRT(roiW, roiH, levels+1, frame)
+		if !ok {
+			return false, nil
+		}
+		tmpIdx := -1
+		var upPSO vkPipeline
+		if levels > 0 {
+			upPSO, err = r.pipeline(psoBlurUp, stencilModeNone)
+			if err != nil {
+				return false, err
+			}
+			tmpIdx, ok = r.acquirePoolPassRTWithMips(&r.progTmpRTs, max(roiW>>1, 1), max(roiH>>1, 1), levels, frame)
+			if !ok {
+				return false, nil
+			}
+		}
+		pyr := &r.passRTs[pyrIdx]
+		r.transientSnapIdx = pyrIdx
+		compositeDS = pyr.tex.descSet
+		maxProgLevel = uint32(levels)
+		invW := 1.0 / float32(roiW)
+		invH := 1.0 / float32(roiH)
+		sharpXform = [4]float32{
+			-float32(localROI.Min.X) * invW,
+			-float32(localROI.Min.Y) * invH,
+			invW,
+			invH,
+		}
+
+		prevLayout := pyr.tex.layout
+		if t.canTransferSrc {
+			r.cmdCopyImageRegion(cmd,
+				t.img, vkImageLayoutColorAttachmentOptimal,
+				pyr.tex.img, prevLayout, vkImageLayoutShaderReadOnlyOptimal,
+				vkOffset3D{X: int32(localROI.Min.X), Y: int32(localROI.Min.Y)},
+				vkOffset3D{},
+				uint32(roiW), uint32(roiH),
+			)
+		} else {
+			copyPSO, err := r.pipeline(psoPassComposite, stencilModeNone)
+			if err != nil {
+				return false, err
+			}
+			cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, t.img, vkImageAspectColorBit,
+				vkImageLayoutColorAttachmentOptimal, vkImageLayoutShaderReadOnlyOptimal,
+				vkAccessColorAttachmentWriteBit, vkAccessShaderReadBit,
+				vkPipelineStageColorAttachmentOutputBit, vkPipelineStageFragmentShaderBit)
+			mip0VW := pyr.mipViews[0]
+			if mip0VW == 0 {
+				mip0VW = pyr.tex.view
+			}
+			r.bu = blurUniforms{
+				boundsPx: [4]float32{-float32(localROI.Min.X), -float32(localROI.Min.Y), float32(t.w), float32(t.h)},
+				opacity:  1,
+			}
+			r.runFullscreenFilterView(cmd, pyr.tex.img, mip0VW, 0, roiW, roiH,
+				vkRect2D{Extent: vkExtent2D{Width: uint32(roiW), Height: uint32(roiH)}},
+				copyPSO, r.dev.plPassComposite, t.ds, r.store.whiteTex.descSet, prevLayout, true)
+			cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, t.img, vkImageAspectColorBit,
+				vkImageLayoutShaderReadOnlyOptimal, vkImageLayoutColorAttachmentOptimal,
+				vkAccessShaderReadBit, vkAccessColorAttachmentReadBit|vkAccessColorAttachmentWriteBit,
+				vkPipelineStageFragmentShaderBit, vkPipelineStageColorAttachmentOutputBit)
+		}
+		pyr.tex.layout = vkImageLayoutShaderReadOnlyOptimal
+
+		if levels > 0 {
+			tmp := &r.progTmpRTs[tmpIdx]
+			tmpPrevLayout := tmp.tex.layout
+			srcDS := pyr.mipDS[0]
+			if srcDS == 0 {
+				srcDS = pyr.tex.descSet
+			}
+			srcW, srcH := roiW, roiH
+			for lvl := 1; lvl <= levels; lvl++ {
+				dstW := max(roiW>>uint(lvl), 1)
+				dstH := max(roiH>>uint(lvl), 1)
+				tmpVW := tmp.mipViews[lvl-1]
+				tmpDS := tmp.mipDS[lvl-1]
+				if tmpVW == 0 {
+					tmpVW = tmp.tex.view
+					tmpDS = tmp.tex.descSet
+				}
+				roi := vkRect2D{Extent: vkExtent2D{Width: uint32(dstW), Height: uint32(dstH)}}
+				r.bu = blurUniforms{
+					texelX: 0.5 / float32(srcW),
+					texelY: 0.5 / float32(srcH),
+				}
+				r.runFullscreenFilterView(cmd, tmp.tex.img, tmpVW, uint32(lvl-1), dstW, dstH,
+					roi, downPSO, r.dev.plBlur, srcDS, 0, tmpPrevLayout, true)
+				r.bu = blurUniforms{
+					texelX: 0.9 / float32(dstW),
+					texelY: 0.9 / float32(dstH),
+				}
+				r.runFullscreenFilterView(cmd, pyr.tex.img, pyr.mipViews[lvl], uint32(lvl), dstW, dstH,
+					roi, upPSO, r.dev.plBlur, tmpDS, 0, prevLayout, true)
+				srcDS = pyr.mipDS[lvl]
+				srcW, srcH = dstW, dstH
+			}
+			tmp.tex.layout = vkImageLayoutShaderReadOnlyOptimal
+			tmp.inUse = false
+		}
+	} else {
+		levels := kawaseLevels(radiusPx)
+		if levels == 0 {
+			levels = 1
+		}
+		useRootMips := t.w == r.width && t.h == r.height
+		var mips [blurPyramidLevels]*vkTex
+		if useRootMips {
+			levels = r.ensureBlurPyramid(levels)
+			if levels <= 0 {
+				return false, nil
+			}
+			for lvl := 0; lvl < levels; lvl++ {
+				mips[lvl] = &r.blurMips[lvl]
+			}
+		} else {
+			for lvl := 0; lvl < levels; lvl++ {
+				mw := max(t.w>>uint(lvl+1), 1)
+				mh := max(t.h>>uint(lvl+1), 1)
+				mIdx, ok := r.acquirePassRT(mw, mh, frame)
+				if !ok {
+					return false, nil
+				}
+				mips[lvl] = &r.passRTs[mIdx].tex
+			}
+		}
+		upPSO, err := r.pipeline(psoBlurUp, stencilModeNone)
+		if err != nil {
+			return false, err
+		}
+
+		var snapDS vkDescriptorSet
+		if !t.canSample {
+			snapIdx, ok := r.acquirePassRT(t.w, t.h, frame)
+			if ok {
+				copyROI := localBlur.Inset(-padPx).Intersect(image.Rect(0, 0, t.w, t.h))
+				if !copyROI.Empty() {
+					r.cmdCopyImageRegion(cmd,
+						t.img, vkImageLayoutColorAttachmentOptimal,
+						r.passRTs[snapIdx].tex.img, r.passRTs[snapIdx].tex.layout, vkImageLayoutShaderReadOnlyOptimal,
+						vkOffset3D{X: int32(copyROI.Min.X), Y: int32(copyROI.Min.Y)},
+						vkOffset3D{X: int32(copyROI.Min.X), Y: int32(copyROI.Min.Y)},
+						uint32(copyROI.Dx()), uint32(copyROI.Dy()),
+					)
+					r.passRTs[snapIdx].tex.layout = vkImageLayoutShaderReadOnlyOptimal
+					r.transientSnapIdx = snapIdx
+					snapDS = r.passRTs[snapIdx].tex.descSet
 				}
 			}
 		}
-	}
 
-	srcDS := t.ds
-	if !t.canSample && snapDS != 0 {
-		srcDS = snapDS
-	} else {
-		r.blurBars[0] = vkImageMemoryBarrier{
-			SType:               vkStructureTypeImageMemoryBarrier,
-			SrcAccessMask:       vkAccessColorAttachmentWriteBit,
-			DstAccessMask:       vkAccessShaderReadBit,
-			OldLayout:           vkImageLayoutColorAttachmentOptimal,
-			NewLayout:           vkImageLayoutShaderReadOnlyOptimal,
-			SrcQueueFamilyIndex: vkQueueFamilyIgnored,
-			DstQueueFamilyIndex: vkQueueFamilyIgnored,
-			Image:               t.img,
-			SubresourceRange: vkImageSubresourceRange{
-				AspectMask: vkImageAspectColorBit,
-				LevelCount: 1,
-				LayerCount: 1,
-			},
-		}
-		srcStage := vkFlags(vkPipelineStageColorAttachmentOutputBit)
-		barCount := 1
-		for lvl := 0; lvl < levels; lvl++ {
-			m := mips[lvl]
-			if m.img == 0 {
-				continue
-			}
-			if m.layout == vkImageLayoutShaderReadOnlyOptimal {
-				srcStage |= vkPipelineStageFragmentShaderBit
-			}
-			r.blurBars[barCount] = vkImageMemoryBarrier{
+		srcDS := t.ds
+		if !t.canSample && snapDS != 0 {
+			srcDS = snapDS
+		} else {
+			r.blurBars[0] = vkImageMemoryBarrier{
 				SType:               vkStructureTypeImageMemoryBarrier,
-				SrcAccessMask:       0,
-				DstAccessMask:       vkAccessColorAttachmentWriteBit,
-				OldLayout:           vkImageLayoutUndefined,
-				NewLayout:           vkImageLayoutColorAttachmentOptimal,
+				SrcAccessMask:       vkAccessColorAttachmentWriteBit,
+				DstAccessMask:       vkAccessShaderReadBit,
+				OldLayout:           vkImageLayoutColorAttachmentOptimal,
+				NewLayout:           vkImageLayoutShaderReadOnlyOptimal,
 				SrcQueueFamilyIndex: vkQueueFamilyIgnored,
 				DstQueueFamilyIndex: vkQueueFamilyIgnored,
-				Image:               m.img,
+				Image:               t.img,
 				SubresourceRange: vkImageSubresourceRange{
 					AspectMask: vkImageAspectColorBit,
 					LevelCount: 1,
 					LayerCount: 1,
 				},
 			}
-			m.layout = vkImageLayoutColorAttachmentOptimal
-			barCount++
+			srcStage := vkFlags(vkPipelineStageColorAttachmentOutputBit)
+			barCount := 1
+			for lvl := 0; lvl < levels; lvl++ {
+				m := mips[lvl]
+				if m.img == 0 {
+					continue
+				}
+				if m.layout == vkImageLayoutShaderReadOnlyOptimal {
+					srcStage |= vkPipelineStageFragmentShaderBit
+				}
+				r.blurBars[barCount] = vkImageMemoryBarrier{
+					SType:               vkStructureTypeImageMemoryBarrier,
+					SrcAccessMask:       0,
+					DstAccessMask:       vkAccessColorAttachmentWriteBit,
+					OldLayout:           vkImageLayoutUndefined,
+					NewLayout:           vkImageLayoutColorAttachmentOptimal,
+					SrcQueueFamilyIndex: vkQueueFamilyIgnored,
+					DstQueueFamilyIndex: vkQueueFamilyIgnored,
+					Image:               m.img,
+					SubresourceRange: vkImageSubresourceRange{
+						AspectMask: vkImageAspectColorBit,
+						LevelCount: 1,
+						LayerCount: 1,
+					},
+				}
+				m.layout = vkImageLayoutColorAttachmentOptimal
+				barCount++
+			}
+			r.cs.call10(r.dev.dp.cmdPipelineBarrier, cmd,
+				uintptr(srcStage),
+				uintptr(vkPipelineStageFragmentShaderBit|vkPipelineStageColorAttachmentOutputBit),
+				0, 0, 0, 0, 0,
+				uintptr(barCount), uintptr(unsafe.Pointer(&r.blurBars[0])))
 		}
-		r.cs.call10(r.dev.dp.cmdPipelineBarrier, cmd,
-			uintptr(srcStage),
-			uintptr(vkPipelineStageFragmentShaderBit|vkPipelineStageColorAttachmentOutputBit),
-			0, 0, 0, 0, 0,
-			uintptr(barCount), uintptr(unsafe.Pointer(&r.blurBars[0])))
-	}
 
-	srcW, srcH := t.w, t.h
-	for lvl := 0; lvl < levels; lvl++ {
-		dstW := max(t.w>>uint(lvl+1), 1)
-		dstH := max(t.h>>uint(lvl+1), 1)
-		dstTex := mips[lvl]
-		roi := blurMipROI(rx0, ry0, rx1, ry1, t.w, t.h, dstW, dstH, 4*(levels-lvl)+4)
-		r.bu = blurUniforms{
-			texelX: 0.5 / float32(srcW),
-			texelY: 0.5 / float32(srcH),
+		srcW, srcH := t.w, t.h
+		for lvl := 0; lvl < levels; lvl++ {
+			dstW := max(t.w>>uint(lvl+1), 1)
+			dstH := max(t.h>>uint(lvl+1), 1)
+			dstTex := mips[lvl]
+			roi := blurMipROI(rx0, ry0, rx1, ry1, t.w, t.h, dstW, dstH, 4*(levels-lvl)+4)
+			r.bu = blurUniforms{
+				texelX: 0.5 / float32(srcW),
+				texelY: 0.5 / float32(srcH),
+			}
+			r.runFullscreenFilter(cmd, dstTex, dstW, dstH, roi, downPSO, srcDS, !t.canSample)
+			srcDS = dstTex.descSet
+			srcW, srcH = dstW, dstH
 		}
-		r.runFullscreenFilter(cmd, dstTex, dstW, dstH, roi, downPSO, srcDS, !t.canSample)
-		srcDS = dstTex.descSet
-		srcW, srcH = dstW, dstH
-	}
 
-	for lvl := levels - 1; lvl > 0; lvl-- {
-		srcDS = mips[lvl].descSet
-		srcW = max(t.w>>(lvl+1), 1)
-		srcH = max(t.h>>(lvl+1), 1)
-		dstTex := mips[lvl-1]
-		dstW := max(t.w>>lvl, 1)
-		dstH := max(t.h>>lvl, 1)
-		roi := blurMipROI(rx0, ry0, rx1, ry1, t.w, t.h, dstW, dstH, 4*(levels-(lvl-1))+4)
-		r.bu = blurUniforms{
-			texelX: 0.5 / float32(srcW),
-			texelY: 0.5 / float32(srcH),
+		for lvl := levels - 1; lvl > 0; lvl-- {
+			srcDS = mips[lvl].descSet
+			srcW = max(t.w>>(lvl+1), 1)
+			srcH = max(t.h>>(lvl+1), 1)
+			dstTex := mips[lvl-1]
+			dstW := max(t.w>>lvl, 1)
+			dstH := max(t.h>>lvl, 1)
+			roi := blurMipROI(rx0, ry0, rx1, ry1, t.w, t.h, dstW, dstH, 4*(levels-(lvl-1))+4)
+			r.bu = blurUniforms{
+				texelX: 0.5 / float32(srcW),
+				texelY: 0.5 / float32(srcH),
+			}
+			r.runFullscreenFilter(cmd, dstTex, dstW, dstH, roi, upPSO, srcDS, true)
 		}
-		r.runFullscreenFilter(cmd, dstTex, dstW, dstH, roi, upPSO, srcDS, true)
-	}
 
-	if t.canSample {
-		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, t.img, vkImageAspectColorBit,
-			vkImageLayoutShaderReadOnlyOptimal, vkImageLayoutColorAttachmentOptimal,
-			vkAccessShaderReadBit, vkAccessColorAttachmentReadBit|vkAccessColorAttachmentWriteBit,
-			vkPipelineStageFragmentShaderBit, vkPipelineStageColorAttachmentOutputBit)
+		if t.canSample {
+			cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, t.img, vkImageAspectColorBit,
+				vkImageLayoutShaderReadOnlyOptimal, vkImageLayoutColorAttachmentOptimal,
+				vkAccessShaderReadBit, vkAccessColorAttachmentReadBit|vkAccessColorAttachmentWriteBit,
+				vkPipelineStageFragmentShaderBit, vkPipelineStageColorAttachmentOutputBit)
+		}
+		compositeDS = mips[0].descSet
 	}
 
 	tint := gpu.ResolvePrimitiveColor(*p, params)
@@ -1511,33 +1624,35 @@ func (r *Renderer) encodeBackdropBlur(
 		blurFlags |= 1
 	}
 	if isProgressive {
-		blurFlags |= 2
+		blurFlags |= 2 | (maxProgLevel << 8)
 	}
 	if hasClipMask != 0 {
 		blurFlags |= 4
 	}
 	r.bu = blurUniforms{
-		boundsPx:  [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
-		radiiPx:   [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
-		tint:      tint,
-		texelX:    float32(t.origX),
-		texelY:    float32(t.origY),
-		opacity:   layer.Opacity,
-		hasTint:   hasTint,
-		layerID:   uint32(p.LayerID),
-		scale:     scale,
-		clipCount: clipCount,
-		aux0:      p.Extra[1],
-		aux1:      p.Extra[2],
-		aux2:      p.Extra[3],
-		flags:     blurFlags,
+		boundsPx:     [4]float32{p.Bounds[0] * scale, p.Bounds[1] * scale, p.Bounds[2] * scale, p.Bounds[3] * scale},
+		radiiPx:      [4]float32{p.UVOrRadii[0] * scale, p.UVOrRadii[1] * scale, p.UVOrRadii[2] * scale, p.UVOrRadii[3] * scale},
+		tint:         tint,
+		sharpUVXform: sharpXform,
+		texelX:       float32(t.origX),
+		texelY:       float32(t.origY),
+		radiusPx:     radiusPx,
+		opacity:      layer.Opacity,
+		hasTint:      hasTint,
+		layerID:      uint32(p.LayerID),
+		scale:        scale,
+		clipCount:    clipCount,
+		aux0:         p.Extra[1],
+		aux1:         p.Extra[2],
+		aux2:         p.Extra[3],
+		flags:        blurFlags,
 	}
 
 	r.beginDynamicRenderingArea(cmd, t.vw, t.stencilVW, t.w, t.h, vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear)
 	r.cs.call3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointGraphics, uintptr(compPSO))
 	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 		uintptr(r.dev.plBackdrop), 0, 1, uintptr(unsafe.Pointer(&r.slabs.descSets[r.curSlot])), 0, 0)
-	r.curTexDS = mips[0].descSet
+	r.curTexDS = compositeDS
 	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 		uintptr(r.dev.plBackdrop), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 	if clipDS != 0 {
@@ -1545,9 +1660,6 @@ func (r *Renderer) encodeBackdropBlur(
 		r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 			uintptr(r.dev.plBackdrop), 2, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 	}
-	r.curTexDS = sharpDS
-	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
-		uintptr(r.dev.plBackdrop), 3, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 	r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(r.dev.plBackdrop),
 		vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.bu), uintptr(unsafe.Pointer(&r.bu)))
 
@@ -1567,21 +1679,37 @@ func (r *Renderer) encodeBackdropBlur(
 }
 
 func (r *Renderer) runFullscreenFilter(cmd vkCommandBuffer, dstTex *vkTex, dstW, dstH int, roi vkRect2D, pso vkPipeline, srcDS vkDescriptorSet, needsPreBarrier bool) {
+	r.runFullscreenFilterView(cmd, dstTex.img, dstTex.view, 0, dstW, dstH, roi, pso, r.dev.plBlur, srcDS, 0, dstTex.layout, needsPreBarrier)
+	dstTex.layout = vkImageLayoutShaderReadOnlyOptimal
+}
+
+func (r *Renderer) runFullscreenFilterView(
+	cmd vkCommandBuffer,
+	img vkImage,
+	view vkImageView,
+	baseLevel uint32,
+	dstW, dstH int,
+	roi vkRect2D,
+	pso vkPipeline,
+	layout vkPipelineLayout,
+	srcDS, auxDS vkDescriptorSet,
+	preLayout uint32,
+	needsPreBarrier bool,
+) {
 	if needsPreBarrier {
 		srcStage := uint32(vkPipelineStageTopOfPipeBit)
-		if dstTex.layout == vkImageLayoutShaderReadOnlyOptimal {
+		if preLayout == vkImageLayoutShaderReadOnlyOptimal {
 			srcStage = vkPipelineStageFragmentShaderBit
 		}
-		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, dstTex.img, vkImageAspectColorBit,
+		cmdTransitionImageLevels(&r.cs, r.dev, cmd, &r.barScratch, img, vkImageAspectColorBit, baseLevel, 1,
 			vkImageLayoutUndefined, vkImageLayoutColorAttachmentOptimal,
 			0, vkAccessColorAttachmentWriteBit,
 			srcStage, vkPipelineStageColorAttachmentOutputBit)
-		dstTex.layout = vkImageLayoutColorAttachmentOptimal
 	}
 
 	r.colorAttScratch = vkRenderingAttachmentInfo{
 		SType:       vkStructureTypeRenderingAttachmentInfo,
-		ImageView:   dstTex.view,
+		ImageView:   view,
 		ImageLayout: vkImageLayoutColorAttachmentOptimal,
 		LoadOp:      vkAttachmentLoadOpDontCare,
 		StoreOp:     vkAttachmentStoreOpStore,
@@ -1602,18 +1730,22 @@ func (r *Renderer) runFullscreenFilter(cmd vkCommandBuffer, dstTex *vkTex, dstW,
 		r.cs.call3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointGraphics, uintptr(pso))
 		r.curTexDS = srcDS
 		r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
-			uintptr(r.dev.plBlur), 0, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
-		r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(r.dev.plBlur),
+			uintptr(layout), 0, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
+		if auxDS != 0 {
+			r.curTexDS = auxDS
+			r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+				uintptr(layout), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
+		}
+		r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(layout),
 			vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.bu), uintptr(unsafe.Pointer(&r.bu)))
 		r.cs.call5NoPtr(r.dev.dp.cmdDraw, cmd, 3, 1, 0, 0)
 	}
 	r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
 
-	cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, dstTex.img, vkImageAspectColorBit,
+	cmdTransitionImageLevels(&r.cs, r.dev, cmd, &r.barScratch, img, vkImageAspectColorBit, baseLevel, 1,
 		vkImageLayoutColorAttachmentOptimal, vkImageLayoutShaderReadOnlyOptimal,
 		vkAccessColorAttachmentWriteBit, vkAccessShaderReadBit,
 		vkPipelineStageColorAttachmentOutputBit, vkPipelineStageFragmentShaderBit)
-	dstTex.layout = vkImageLayoutShaderReadOnlyOptimal
 }
 
 func (r *Renderer) ensureStencilAttachment() {

@@ -521,6 +521,13 @@ func (d *Device) createTexture2D(cs *callScratch, w, h uint32, vkFmt uint32, usa
 }
 
 func (d *Device) createTexture2DSwizzled(cs *callScratch, w, h uint32, vkFmt uint32, usage uint32, swizzle vkComponentMapping) (vkTex, bool) {
+	return d.createTexture2DMipsSwizzled(cs, w, h, 1, vkFmt, usage, swizzle)
+}
+
+func (d *Device) createTexture2DMipsSwizzled(cs *callScratch, w, h, mipLevels uint32, vkFmt uint32, usage uint32, swizzle vkComponentMapping) (vkTex, bool) {
+	if mipLevels < 1 {
+		mipLevels = 1
+	}
 	var t vkTex
 	t.w = int(w)
 	t.h = int(h)
@@ -532,7 +539,7 @@ func (d *Device) createTexture2DSwizzled(cs *callScratch, w, h uint32, vkFmt uin
 		ImageType:     vkImageType2D,
 		Format:        vkFmt,
 		Extent:        vkExtent3D{Width: max(w, 1), Height: max(h, 1), Depth: 1},
-		MipLevels:     1,
+		MipLevels:     mipLevels,
 		ArrayLayers:   1,
 		Samples:       vkSampleCount1Bit,
 		Tiling:        vkImageTilingOptimal,
@@ -596,7 +603,7 @@ func (d *Device) createTexture2DSwizzled(cs *callScratch, w, h uint32, vkFmt uin
 		Components: swizzle,
 		SubresourceRange: vkImageSubresourceRange{
 			AspectMask: aspect,
-			LevelCount: 1,
+			LevelCount: mipLevels,
 			LayerCount: 1,
 		},
 	}
@@ -606,6 +613,26 @@ func (d *Device) createTexture2DSwizzled(cs *callScratch, w, h uint32, vkFmt uin
 	}
 	t.byteSize = req.Size
 	return t, true
+}
+
+func (d *Device) createTexture2DViewLevel(cs *callScratch, img vkImage, vkFmt uint32, level uint32) vkImageView {
+	ivci := vkImageViewCreateInfo{
+		SType:    vkStructureTypeImageViewCreateInfo,
+		Image:    img,
+		ViewType: vkImageViewType2D,
+		Format:   vkFmt,
+		SubresourceRange: vkImageSubresourceRange{
+			AspectMask:   vkImageAspectColorBit,
+			BaseMipLevel: level,
+			LevelCount:   1,
+			LayerCount:   1,
+		},
+	}
+	var vw vkImageView
+	if res := cs.call4(d.dp.createImageView, d.dev, uintptr(unsafe.Pointer(&ivci)), 0, uintptr(unsafe.Pointer(&vw))); res != vkSuccess {
+		return 0
+	}
+	return vw
 }
 
 func (d *Device) destroyTexture(cs *callScratch, t *vkTex) {
@@ -644,6 +671,21 @@ func cmdTransitionImage(
 	srcAccess, dstAccess vkFlags,
 	srcStage, dstStage vkFlags,
 ) {
+	cmdTransitionImageLevels(cs, d, cmd, bar, img, aspect, 0, 1, oldLayout, newLayout, srcAccess, dstAccess, srcStage, dstStage)
+}
+
+func cmdTransitionImageLevels(
+	cs *callScratch,
+	d *Device,
+	cmd vkCommandBuffer,
+	bar *vkImageMemoryBarrier,
+	img vkImage,
+	aspect vkFlags,
+	baseLevel, levelCount uint32,
+	oldLayout, newLayout uint32,
+	srcAccess, dstAccess vkFlags,
+	srcStage, dstStage vkFlags,
+) {
 	*bar = vkImageMemoryBarrier{
 		SType:               vkStructureTypeImageMemoryBarrier,
 		SrcAccessMask:       srcAccess,
@@ -654,9 +696,10 @@ func cmdTransitionImage(
 		DstQueueFamilyIndex: vkQueueFamilyIgnored,
 		Image:               img,
 		SubresourceRange: vkImageSubresourceRange{
-			AspectMask: aspect,
-			LevelCount: 1,
-			LayerCount: 1,
+			AspectMask:   aspect,
+			BaseMipLevel: baseLevel,
+			LevelCount:   levelCount,
+			LayerCount:   1,
 		},
 	}
 	cs.call10(d.dp.cmdPipelineBarrier, cmd,

@@ -54,8 +54,9 @@ type Device struct {
 	library id
 	libMode librarySourceMode
 
-	samplerLinear  id
-	samplerNearest id
+	samplerLinear    id
+	samplerTrilinear id
+	samplerNearest   id
 
 	dssDisabled     id
 	dssStencilWrite id
@@ -144,8 +145,9 @@ func NewDevice() (*Device, error) {
 		d.funcs[name] = fn
 	}
 
-	d.samplerLinear = d.createSampler(mtlSamplerMinMagFilterLinear)
-	d.samplerNearest = d.createSampler(mtlSamplerMinMagFilterNearest)
+	d.samplerLinear = d.createSampler(mtlSamplerMinMagFilterLinear, mtlSamplerMipFilterNotMipmapped)
+	d.samplerTrilinear = d.createSampler(mtlSamplerMinMagFilterLinear, mtlSamplerMipFilterLinear)
+	d.samplerNearest = d.createSampler(mtlSamplerMinMagFilterNearest, mtlSamplerMipFilterNotMipmapped)
 	d.dssDisabled = d.createDepthStencilState(false, false)
 	d.dssStencilWrite = d.createDepthStencilState(true, true)
 	d.dssStencilTest = d.createDepthStencilState(true, false)
@@ -189,17 +191,21 @@ func (d *Device) Close() {
 	releaseObj(d.dssStencilWrite)
 	releaseObj(d.dssStencilTest)
 	releaseObj(d.samplerLinear)
+	releaseObj(d.samplerTrilinear)
 	releaseObj(d.samplerNearest)
 	releaseObj(d.library)
 	releaseObj(d.queue)
 	releaseObj(d.mtlDev)
 }
 
-func (d *Device) createSampler(filter uint64) id {
+func (d *Device) createSampler(filter, mipFilter uint64) id {
 	desc := msg0(msg0(id(clsMTLSamplerDescriptor), selAlloc), selInit)
 	defer releaseObj(desc)
 	msg1(desc, selSetMinFilter, uintptr(filter))
 	msg1(desc, selSetMagFilter, uintptr(filter))
+	if mipFilter != 0 {
+		msg1(desc, selSetMipFilter, uintptr(mipFilter))
+	}
 	msg1(desc, selSetSAddressMode, uintptr(mtlSamplerAddressModeClampToEdge))
 	msg1(desc, selSetTAddressMode, uintptr(mtlSamplerAddressModeClampToEdge))
 	return msg1(d.mtlDev, selNewSamplerStateWithDesc, uintptr(desc))

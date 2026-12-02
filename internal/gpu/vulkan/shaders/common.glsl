@@ -76,6 +76,7 @@ struct BlurUniforms {
     vec4  bounds_px;
     vec4  radii_px;
     vec4  tint;
+    vec4  sharp_uv_xform;
     float texel_x;
     float texel_y;
     float radius_px;
@@ -360,6 +361,25 @@ float eval_progressive_weight(vec2 local_px, vec4 bounds_px, float dir_x, float 
         return p_norm;
     }
     return clamp((p_norm - start_frac) / (1.0 - start_frac), 0.0, 1.0);
+}
+
+float eval_progressive_lod(float blur_px, float max_level) {
+    if (blur_px <= 0.0 || max_level <= 0.0) {
+        return 0.0;
+    }
+    float lod = 5.0;
+    if (blur_px <= 2.0) {
+        lod = blur_px * 0.5;
+    } else if (blur_px <= 4.5) {
+        lod = 1.0 + (blur_px - 2.0) / 2.5;
+    } else if (blur_px <= 9.5) {
+        lod = 2.0 + (blur_px - 4.5) / 5.0;
+    } else if (blur_px <= 19.5) {
+        lod = 3.0 + (blur_px - 9.5) / 10.0;
+    } else if (blur_px <= 39.5) {
+        lod = 4.0 + (blur_px - 19.5) / 20.0;
+    }
+    return clamp(lod, 0.0, max_level);
 }
 
 float eval_mask_cov(vec4 m, uint mode) {

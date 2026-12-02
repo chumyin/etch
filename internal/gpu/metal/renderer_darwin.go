@@ -110,6 +110,7 @@ type Renderer struct {
 
 	// Pooled transient render targets & scratch for PassGraph execution.
 	passRTs           []mtlPassRT
+	progTmpRTs        []mtlPassRT
 	passRTIdx         []int
 	passDirtyBuf      [1]image.Rectangle
 	transientSharpIdx int
@@ -1380,16 +1381,7 @@ func (r *Renderer) encodeBackdropBlur(
 		radiusPx = 0
 	}
 
-	levels := kawaseLevels(radiusPx)
-	if levels == 0 {
-		levels = 1
-	}
-
 	downPSO, err := r.pipeline(psoBlurDown, false)
-	if err != nil {
-		return 0, err
-	}
-	upPSO, err := r.pipeline(psoBlurUp, false)
 	if err != nil {
 		return 0, err
 	}
@@ -1416,86 +1408,142 @@ func (r *Renderer) encodeBackdropBlur(
 	}
 	r.transientSharpIdx = -1
 
-	var sharpTex id
-	var sharpXform [4]float32
 	isProgressive := p.Flags&scene.PrimFlagProgressiveBlur != 0
+	var compositeTex id
+	var compositeSampler = r.dev.samplerLinear
+	var sharpXform [4]float32
+	var maxProgLevel uint32
+
 	if isProgressive {
 		copyPSO, err := r.pipeline(psoCopyROI, false)
 		if err != nil {
 			return 0, err
 		}
-		sharpROI := compositeROI.Sub(image.Pt(t.origX, t.origY)).Intersect(image.Rect(0, 0, t.w, t.h))
-		if sharpROI.Empty() {
-			sharpROI = localROI
+		roiW := max(localROI.Dx(), 1)
+		roiH := max(localROI.Dy(), 1)
+		levels := gpu.ProgressiveLevels(radiusPx, roiW, roiH)
+		mipCount := levels + 1
+		pyrIdx := r.acquireMipPassRT(roiW, roiH, mipCount, frame)
+		tmpIdx := -1
+		var upPSO id
+		if levels > 0 {
+			upPSO, err = r.pipeline(psoBlurUp, false)
+			if err != nil {
+				return 0, err
+			}
+			tmpIdx = r.acquirePoolPassRTWithMips(&r.progTmpRTs, max(roiW>>1, 1), max(roiH>>1, 1), levels, frame)
 		}
-		sharpW := max(sharpROI.Dx(), 1)
-		sharpH := max(sharpROI.Dy(), 1)
-		sharpIdx := r.acquirePassRT(sharpW, sharpH, frame)
-		sharpTex = r.passRTs[sharpIdx].tex
-		r.transientSharpIdx = sharpIdx
-		invW := 1.0 / float32(sharpW)
-		invH := 1.0 / float32(sharpH)
+		pyrRT := &r.passRTs[pyrIdx]
+		r.transientSharpIdx = pyrIdx
+		compositeTex = pyrRT.tex
+		compositeSampler = r.dev.samplerTrilinear
+		maxProgLevel = uint32(levels)
+
+		invW := 1.0 / float32(roiW)
+		invH := 1.0 / float32(roiH)
 		sharpXform = [4]float32{
-			-float32(sharpROI.Min.X) * invW,
-			-float32(sharpROI.Min.Y) * invH,
+			-float32(localROI.Min.X) * invW,
+			-float32(localROI.Min.Y) * invH,
 			invW,
 			invH,
 		}
-		r.bu = blurUniforms{
-			texelX: float32(sharpROI.Min.X),
-			texelY: float32(sharpROI.Min.Y),
-		}
-		r.runFullscreenFilter(cmd, sharpTex, sharpW, sharpH, image.Rect(0, 0, sharpW, sharpH), copyPSO, t.tex)
-	} else {
-		sharpTex = r.store.whiteTex
-	}
 
-	useRootMips := t.w == r.width && t.h == r.height
-	var mips [blurPyramidLevels]id
-	if useRootMips {
-		r.ensureBlurPyramid(levels)
-		mips = r.blurMips
+		mip0Tex := pyrRT.mipViews[0]
+		if mip0Tex == 0 {
+			mip0Tex = pyrRT.tex
+		}
+		r.bu = blurUniforms{
+			texelX: float32(localROI.Min.X),
+			texelY: float32(localROI.Min.Y),
+		}
+		r.runFullscreenFilter(cmd, mip0Tex, roiW, roiH, image.Rect(0, 0, roiW, roiH), copyPSO, t.tex)
+
+		if levels > 0 {
+			tmpRT := &r.progTmpRTs[tmpIdx]
+			srcTex := mip0Tex
+			srcW, srcH := roiW, roiH
+			for lvl := 1; lvl <= levels; lvl++ {
+				dstW := max(roiW>>uint(lvl), 1)
+				dstH := max(roiH>>uint(lvl), 1)
+				tmpTex := tmpRT.mipViews[lvl-1]
+				if tmpTex == 0 {
+					tmpTex = tmpRT.tex
+				}
+				dstTex := pyrRT.mipViews[lvl]
+				sc := image.Rect(0, 0, dstW, dstH)
+				r.bu = blurUniforms{
+					texelX: 0.5 / float32(srcW),
+					texelY: 0.5 / float32(srcH),
+				}
+				r.runFullscreenFilter(cmd, tmpTex, dstW, dstH, sc, downPSO, srcTex)
+				r.bu = blurUniforms{
+					texelX: 0.9 / float32(dstW),
+					texelY: 0.9 / float32(dstH),
+				}
+				r.runFullscreenFilter(cmd, dstTex, dstW, dstH, sc, upPSO, tmpTex)
+				srcTex = dstTex
+				srcW, srcH = dstW, dstH
+			}
+			tmpRT.inUse = false
+		}
 	} else {
+		levels := kawaseLevels(radiusPx)
+		if levels == 0 {
+			levels = 1
+		}
+		upPSO, err := r.pipeline(psoBlurUp, false)
+		if err != nil {
+			return 0, err
+		}
+
+		useRootMips := t.w == r.width && t.h == r.height
+		var mips [blurPyramidLevels]id
+		if useRootMips {
+			r.ensureBlurPyramid(levels)
+			mips = r.blurMips
+		} else {
+			for lvl := 0; lvl < levels; lvl++ {
+				mw := max(t.w>>uint(lvl+1), 1)
+				mh := max(t.h>>uint(lvl+1), 1)
+				mips[lvl] = r.passRTs[r.acquirePassRT(mw, mh, frame)].tex
+			}
+		}
+
+		// Downsample pyramid: targetTex -> mips[0] -> ...
+		srcTex := t.tex
+		srcW, srcH := t.w, t.h
 		for lvl := 0; lvl < levels; lvl++ {
-			mw := max(t.w>>uint(lvl+1), 1)
-			mh := max(t.h>>uint(lvl+1), 1)
-			mips[lvl] = r.passRTs[r.acquirePassRT(mw, mh, frame)].tex
+			shift := uint(lvl + 1)
+			dstW := max(t.w>>shift, 1)
+			dstH := max(t.h>>shift, 1)
+			dstTex := mips[lvl]
+			scRect := mipScissorRect(localROI, shift, dstW, dstH)
+			r.bu = blurUniforms{
+				texelX: 0.5 / float32(srcW),
+				texelY: 0.5 / float32(srcH),
+			}
+			r.runFullscreenFilter(cmd, dstTex, dstW, dstH, scRect, downPSO, srcTex)
+			srcTex = dstTex
+			srcW, srcH = dstW, dstH
 		}
-	}
 
-	// Downsample pyramid: targetTex -> mips[0] -> ...
-	srcTex := t.tex
-	srcW, srcH := t.w, t.h
-	for lvl := 0; lvl < levels; lvl++ {
-		shift := uint(lvl + 1)
-		dstW := max(t.w>>shift, 1)
-		dstH := max(t.h>>shift, 1)
-		dstTex := mips[lvl]
-		scRect := mipScissorRect(localROI, shift, dstW, dstH)
-		r.bu = blurUniforms{
-			texelX: 0.5 / float32(srcW),
-			texelY: 0.5 / float32(srcH),
+		// Upsample tent filters back to mips[0].
+		for lvl := levels - 1; lvl > 0; lvl-- {
+			srcTex = mips[lvl]
+			srcW = max(t.w>>(lvl+1), 1)
+			srcH = max(t.h>>(lvl+1), 1)
+			shift := uint(lvl)
+			dstTex := mips[lvl-1]
+			dstW := max(t.w>>shift, 1)
+			dstH := max(t.h>>shift, 1)
+			scRect := mipScissorRect(localROI, shift, dstW, dstH)
+			r.bu = blurUniforms{
+				texelX: 0.5 / float32(srcW),
+				texelY: 0.5 / float32(srcH),
+			}
+			r.runFullscreenFilter(cmd, dstTex, dstW, dstH, scRect, upPSO, srcTex)
 		}
-		r.runFullscreenFilter(cmd, dstTex, dstW, dstH, scRect, downPSO, srcTex)
-		srcTex = dstTex
-		srcW, srcH = dstW, dstH
-	}
-
-	// Upsample tent filters back to mips[0].
-	for lvl := levels - 1; lvl > 0; lvl-- {
-		srcTex = mips[lvl]
-		srcW = max(t.w>>(lvl+1), 1)
-		srcH = max(t.h>>(lvl+1), 1)
-		shift := uint(lvl)
-		dstTex := mips[lvl-1]
-		dstW := max(t.w>>shift, 1)
-		dstH := max(t.h>>shift, 1)
-		scRect := mipScissorRect(localROI, shift, dstW, dstH)
-		r.bu = blurUniforms{
-			texelX: 0.5 / float32(srcW),
-			texelY: 0.5 / float32(srcH),
-		}
-		r.runFullscreenFilter(cmd, dstTex, dstW, dstH, scRect, upPSO, srcTex)
+		compositeTex = mips[0]
 	}
 
 	tint := gpu.ResolvePrimitiveColor(p, params)
@@ -1508,7 +1556,7 @@ func (r *Renderer) encodeBackdropBlur(
 		blurFlags |= 1
 	}
 	if isProgressive {
-		blurFlags |= 2
+		blurFlags |= 2 | (maxProgLevel << 8)
 	}
 	if hasClipMask != 0 {
 		blurFlags |= 4
@@ -1520,15 +1568,16 @@ func (r *Renderer) encodeBackdropBlur(
 		sharpUVXform: sharpXform,
 		texelX:       float32(t.origX),
 		texelY:       float32(t.origY),
-		opacity:   layer.Opacity,
-		hasTint:   hasTint,
-		layerID:   uint32(layerID),
-		scale:     scale,
-		clipCount: clipCount,
-		aux0:      p.Extra[1],
-		aux1:      p.Extra[2],
-		aux2:      p.Extra[3],
-		flags:     blurFlags,
+		radiusPx:     radiusPx,
+		opacity:      layer.Opacity,
+		hasTint:      hasTint,
+		layerID:      uint32(layerID),
+		scale:        scale,
+		clipCount:    clipCount,
+		aux0:         p.Extra[1],
+		aux1:         p.Extra[2],
+		aux2:         p.Extra[3],
+		flags:        blurFlags,
 	}
 
 	enc := r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex)
@@ -1544,14 +1593,11 @@ func (r *Renderer) encodeBackdropBlur(
 	if xBuf := r.slabs.xforms3D[r.curSlot].buf; xBuf != 0 {
 		r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(xBuf), 0, 3)
 	}
-	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(mips[0]), 0)
+	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(compositeTex), 0)
 	if clipTex != 0 {
 		r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)
 	}
-	if sharpTex != 0 {
-		r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(sharpTex), 2)
-	}
-	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
+	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(compositeSampler), 0)
 	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)
 
 	lastScissor := mtlScissorRect{X: 0, Y: 0, Width: uint64(t.w), Height: uint64(t.h)}

@@ -48,8 +48,9 @@ type Renderer struct {
 	buf              []byte // premultiplied RGBA8 (width * height * 4)
 	presentBuf       []byte // premultiplied BGRA8 for RenderHost presentation
 	target           renderTarget
-	blurSrc          []byte    // packed RGBA8 snapshot for backdrop blur
-	blurMips         [3][]byte // pooled Dual-Kawase blur pyramid buffers
+	blurSrc          []byte                         // packed RGBA8 snapshot for backdrop blur
+	blurMips         [gpu.MaxProgressiveLevels][]byte // pooled Dual-Kawase blur pyramid buffers
+	blurProgTmp      []byte                         // pooled scratch for progressive mip tent filter
 	blurFullTmp      []byte    // pooled scratch for full-res element blur upsample
 	rtPool           []transientRT
 	passRTIdx        []int
@@ -156,7 +157,8 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 
 func (r *Renderer) releaseBlurAndPassScratch() {
 	r.blurSrc = nil
-	r.blurMips = [3][]byte{}
+	r.blurMips = [gpu.MaxProgressiveLevels][]byte{}
+	r.blurProgTmp = nil
 	r.blurFullTmp = nil
 	r.shadowCovScratch = nil
 	r.rtPool = nil

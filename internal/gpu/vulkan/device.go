@@ -97,8 +97,9 @@ type Device struct {
 	validationOn   bool
 	validationErrs atomic.Uint64
 
-	samplerLinear  vkSampler
-	samplerNearest vkSampler
+	samplerLinear    vkSampler
+	samplerTrilinear vkSampler
+	samplerNearest   vkSampler
 
 	setLayoutSSBO    vkDescriptorSetLayout
 	setLayoutSampler vkDescriptorSetLayout
@@ -575,6 +576,13 @@ func (d *Device) initPipelineResources() error {
 		return d.vkErr("vkCreateSampler(linear)", res)
 	}
 
+	// Trilinear mipmap sampler for progressive BackdropBlur LOD chains.
+	sciTrilinear := sciLinear
+	sciTrilinear.MaxLod = 1000
+	if res := cs.call4(d.dp.createSampler, d.dev, uintptr(unsafe.Pointer(&sciTrilinear)), 0, uintptr(unsafe.Pointer(&d.samplerTrilinear))); res != vkSuccess {
+		return d.vkErr("vkCreateSampler(trilinear)", res)
+	}
+
 	// Nearest-neighbor sampler for PrimFlagFilterNearest.
 	sciNearest := vkSamplerCreateInfo{
 		SType:        vkStructureTypeSamplerCreateInfo,
@@ -633,7 +641,7 @@ func (d *Device) initPipelineResources() error {
 	blurPCR := vkPushConstantRange{
 		StageFlags: vkShaderStageFragmentBit,
 		Offset:     0,
-		Size:       96,
+		Size:       112,
 	}
 
 	createPL := func(layouts []vkDescriptorSetLayout, pc *vkPushConstantRange, out *vkPipelineLayout) error {
@@ -656,7 +664,7 @@ func (d *Device) initPipelineResources() error {
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSampler}, &blurPCR, &d.plBlur); err != nil {
 		return err
 	}
-	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler, d.setLayoutSampler}, &blurPCR, &d.plBackdrop); err != nil {
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler}, &blurPCR, &d.plBackdrop); err != nil {
 		return err
 	}
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSampler, d.setLayoutSampler}, &blurPCR, &d.plPassComposite); err != nil {
@@ -786,6 +794,10 @@ func (d *Device) closeInternal(detachShared bool) {
 	if d.samplerLinear != 0 {
 		d.cs.call3(d.dp.destroySampler, d.dev, uintptr(d.samplerLinear), 0)
 		d.samplerLinear = 0
+	}
+	if d.samplerTrilinear != 0 {
+		d.cs.call3(d.dp.destroySampler, d.dev, uintptr(d.samplerTrilinear), 0)
+		d.samplerTrilinear = 0
 	}
 	if d.samplerNearest != 0 {
 		d.cs.call3(d.dp.destroySampler, d.dev, uintptr(d.samplerNearest), 0)

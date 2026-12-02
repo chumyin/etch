@@ -85,7 +85,10 @@ const (
 
 	mtlSamplerMinMagFilterNearest    uint64 = 0
 	mtlSamplerMinMagFilterLinear     uint64 = 1
+	mtlSamplerMipFilterNotMipmapped  uint64 = 0
+	mtlSamplerMipFilterLinear        uint64 = 2
 	mtlSamplerAddressModeClampToEdge uint64 = 0
+	mtlTextureType2D                 uint64 = 2
 
 	mtlTextureSwizzleZero  uint8  = 0
 	mtlTextureSwizzleOne   uint8  = 1
@@ -162,7 +165,9 @@ var (
 	selTexture2DDescriptorWithPixelFormat sel
 	selSetUsage                           sel
 	selSetStorageMode                     sel
+	selSetMipmapLevelCount                sel
 	selSetSwizzle                         sel
+	selNewTextureViewWithPixelFormat      sel
 
 	selRenderPassDescriptor            sel
 	selSetVertexFunction               sel
@@ -190,6 +195,7 @@ var (
 
 	selSetMinFilter    sel
 	selSetMagFilter    sel
+	selSetMipFilter    sel
 	selSetSAddressMode sel
 	selSetTAddressMode sel
 
@@ -307,7 +313,9 @@ func init() {
 	selTexture2DDescriptorWithPixelFormat = objc.RegisterName("texture2DDescriptorWithPixelFormat:width:height:mipmapped:")
 	selSetUsage = objc.RegisterName("setUsage:")
 	selSetStorageMode = objc.RegisterName("setStorageMode:")
+	selSetMipmapLevelCount = objc.RegisterName("setMipmapLevelCount:")
 	selSetSwizzle = objc.RegisterName("setSwizzle:")
+	selNewTextureViewWithPixelFormat = objc.RegisterName("newTextureViewWithPixelFormat:textureType:levels:slices:")
 
 	selRenderPassDescriptor = objc.RegisterName("renderPassDescriptor")
 	selSetVertexFunction = objc.RegisterName("setVertexFunction:")
@@ -335,6 +343,7 @@ func init() {
 
 	selSetMinFilter = objc.RegisterName("setMinFilter:")
 	selSetMagFilter = objc.RegisterName("setMagFilter:")
+	selSetMipFilter = objc.RegisterName("setMipFilter:")
 	selSetSAddressMode = objc.RegisterName("setSAddressMode:")
 	selSetTAddressMode = objc.RegisterName("setTAddressMode:")
 
@@ -420,6 +429,18 @@ func msg4(obj id, s sel, a1, a2, a3, a4 uintptr) id {
 
 func msg5(obj id, s sel, a1, a2, a3, a4, a5 uintptr) id {
 	r, _, _ := purego.SyscallN(msgSendAddr, uintptr(obj), uintptr(s), a1, a2, a3, a4, a5)
+	return id(r)
+}
+
+func msgNewTextureView(tex id, pixelFmt, level, slice uint64) id {
+	r, _, _ := purego.SyscallN(msgSendAddr,
+		uintptr(tex),
+		uintptr(selNewTextureViewWithPixelFormat),
+		uintptr(pixelFmt),
+		uintptr(mtlTextureType2D),
+		uintptr(level), 1,
+		uintptr(slice), 1,
+	)
 	return id(r)
 }
 

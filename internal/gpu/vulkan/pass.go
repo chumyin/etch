@@ -15,6 +15,9 @@ import (
 type vkPassRT struct {
 	tex           vkTex
 	stencil       vkTex
+	mipViews      [gpu.MaxProgressiveLevels + 1]vkImageView
+	mipDS         [gpu.MaxProgressiveLevels + 1]vkDescriptorSet
+	mipLevels     uint32
 	w, h          int
 	inUse         bool
 	lastUsedFrame uint64
@@ -63,42 +66,90 @@ func kawaseLevels(radiusPx float32) int {
 }
 
 func (r *Renderer) acquirePassRT(w, h int, frame uint64) (int, bool) {
+	return r.acquirePoolPassRTWithMips(&r.passRTs, w, h, 1, frame)
+}
+
+func (r *Renderer) acquireMipPassRT(w, h, mipLevels int, frame uint64) (int, bool) {
+	return r.acquirePoolPassRTWithMips(&r.passRTs, w, h, mipLevels, frame)
+}
+
+func (r *Renderer) acquirePoolPassRTWithMips(pool *[]vkPassRT, w, h, mipLevels int, frame uint64) (int, bool) {
 	if w < 1 {
 		w = 1
 	}
 	if h < 1 {
 		h = 1
 	}
-	for i := range r.passRTs {
-		rt := &r.passRTs[i]
-		if !rt.inUse && rt.tex.img != 0 && rt.w == w && rt.h == h {
+	if mipLevels < 1 {
+		mipLevels = 1
+	}
+	if mipLevels > gpu.MaxProgressiveLevels+1 {
+		mipLevels = gpu.MaxProgressiveLevels + 1
+	}
+	rts := *pool
+	for i := range rts {
+		rt := &rts[i]
+		if !rt.inUse && rt.tex.img != 0 && rt.w == w && rt.h == h && int(max(rt.mipLevels, 1)) == mipLevels {
 			rt.inUse = true
 			rt.lastUsedFrame = frame
 			return i, true
 		}
 	}
-	tex, ok := r.dev.createTexture2D(
+	tex, ok := r.dev.createTexture2DMipsSwizzled(
 		&r.cs,
-		uint32(w), uint32(h),
+		uint32(w), uint32(h), uint32(mipLevels),
 		r.colorFmt,
 		vkImageUsageColorAttachmentBit|vkImageUsageSampledBit|vkImageUsageTransferSrcBit|vkImageUsageTransferDstBit,
+		vkComponentMapping{},
 	)
 	if !ok {
 		return -1, false
 	}
-	tex.descSet = r.store.reuseTexDescriptor(0, tex.view)
+	samp := r.dev.samplerLinear
+	if mipLevels > 1 {
+		samp = r.dev.samplerTrilinear
+	}
+	tex.descSet = r.store.allocTexDescriptorWithSampler(tex.view, samp)
 	if tex.descSet == 0 {
 		r.dev.destroyTexture(&r.cs, &tex)
 		return -1, false
 	}
-	r.passRTs = append(r.passRTs, vkPassRT{
+	var mipViews [gpu.MaxProgressiveLevels + 1]vkImageView
+	var mipDS [gpu.MaxProgressiveLevels + 1]vkDescriptorSet
+	if mipLevels > 1 {
+		for k := 0; k < mipLevels; k++ {
+			vw := r.dev.createTexture2DViewLevel(&r.cs, tex.img, r.colorFmt, uint32(k))
+			ds := r.store.allocTexDescriptorWithSampler(vw, r.dev.samplerLinear)
+			if vw == 0 || ds == 0 {
+				if ds != 0 {
+					r.store.freeTexDescriptor(ds)
+				}
+				if vw != 0 {
+					r.cs.call3NoPtr(r.dev.dp.destroyImageView, r.dev.dev, uintptr(vw), 0)
+				}
+				for j := 0; j < k; j++ {
+					r.store.freeTexDescriptor(mipDS[j])
+					r.cs.call3NoPtr(r.dev.dp.destroyImageView, r.dev.dev, uintptr(mipViews[j]), 0)
+				}
+				r.store.freeTexDescriptor(tex.descSet)
+				r.dev.destroyTexture(&r.cs, &tex)
+				return -1, false
+			}
+			mipViews[k] = vw
+			mipDS[k] = ds
+		}
+	}
+	*pool = append(*pool, vkPassRT{
 		tex:           tex,
+		mipViews:      mipViews,
+		mipDS:         mipDS,
+		mipLevels:     uint32(mipLevels),
 		w:             w,
 		h:             h,
 		inUse:         true,
 		lastUsedFrame: frame,
 	})
-	return len(r.passRTs) - 1, true
+	return len(*pool) - 1, true
 }
 
 func (r *Renderer) ensurePassRTStencil(idx int) vkTex {
@@ -115,8 +166,22 @@ func (r *Renderer) ensurePassRTStencil(idx int) vkTex {
 }
 
 func (r *Renderer) destroyPassRTAt(i int) uint64 {
-	rt := &r.passRTs[i]
+	return r.destroyPassRTEntry(&r.passRTs[i])
+}
+
+func (r *Renderer) destroyPassRTEntry(rt *vkPassRT) uint64 {
 	var freed uint64
+	for k := uint32(0); k < rt.mipLevels && int(k) < len(rt.mipViews); k++ {
+		if rt.mipDS[k] != 0 && r.store != nil {
+			r.store.freeTexDescriptor(rt.mipDS[k])
+			rt.mipDS[k] = 0
+		}
+		if rt.mipViews[k] != 0 {
+			r.cs.call3NoPtr(r.dev.dp.destroyImageView, r.dev.dev, uintptr(rt.mipViews[k]), 0)
+			rt.mipViews[k] = 0
+		}
+	}
+	rt.mipLevels = 0
 	if rt.tex.descSet != 0 && r.store != nil {
 		r.store.freeTexDescriptor(rt.tex.descSet)
 		rt.tex.descSet = 0
@@ -132,26 +197,37 @@ func (r *Renderer) destroyPassRTAt(i int) uint64 {
 
 func (r *Renderer) releaseFramePassRTs(frame uint64) {
 	r.transientSnapIdx = -1
-	n := len(r.passRTs)
+	r.releasePoolFramePassRTs(&r.passRTs, frame)
+	r.releasePoolFramePassRTs(&r.progTmpRTs, frame)
+}
+
+func (r *Renderer) releasePoolFramePassRTs(pool *[]vkPassRT, frame uint64) {
+	rts := *pool
+	n := len(rts)
 	for i := 0; i < n; i++ {
-		rt := &r.passRTs[i]
+		rt := &rts[i]
 		rt.inUse = false
 		if rt.tex.img != 0 && frame > rt.lastUsedFrame && frame-rt.lastUsedFrame > 30 {
-			r.destroyPassRTAt(i)
+			r.destroyPassRTEntry(rt)
 		}
 	}
-	for n > 0 && r.passRTs[n-1].tex.img == 0 {
+	for n > 0 && rts[n-1].tex.img == 0 {
 		n--
 	}
-	r.passRTs = r.passRTs[:n]
+	*pool = rts[:n]
 }
 
 func (r *Renderer) releaseAllPassRTs() uint64 {
+	return r.releaseAllPoolPassRTs(&r.passRTs) + r.releaseAllPoolPassRTs(&r.progTmpRTs)
+}
+
+func (r *Renderer) releaseAllPoolPassRTs(pool *[]vkPassRT) uint64 {
 	var freed uint64
-	for i := range r.passRTs {
-		freed += r.destroyPassRTAt(i)
+	rts := *pool
+	for i := range rts {
+		freed += r.destroyPassRTEntry(&rts[i])
 	}
-	r.passRTs = r.passRTs[:0]
+	*pool = rts[:0]
 	return freed
 }
 

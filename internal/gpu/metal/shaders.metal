@@ -1254,6 +1254,25 @@ inline float eval_progressive_weight(float2 local_px, float4 bounds_px, float di
     return clamp((p_norm - start_frac) / (1.0f - start_frac), 0.0f, 1.0f);
 }
 
+inline float eval_progressive_lod(float blur_px, float max_level) {
+    if (blur_px <= 0.0f || max_level <= 0.0f) {
+        return 0.0f;
+    }
+    float lod = 5.0f;
+    if (blur_px <= 2.0f) {
+        lod = blur_px * 0.5f;
+    } else if (blur_px <= 4.5f) {
+        lod = 1.0f + (blur_px - 2.0f) / 2.5f;
+    } else if (blur_px <= 9.5f) {
+        lod = 2.0f + (blur_px - 4.5f) / 5.0f;
+    } else if (blur_px <= 19.5f) {
+        lod = 3.0f + (blur_px - 9.5f) / 10.0f;
+    } else if (blur_px <= 39.5f) {
+        lod = 4.0f + (blur_px - 19.5f) / 20.0f;
+    }
+    return clamp(lod, 0.0f, max_level);
+}
+
 fragment SubpixelOut fs_backdrop_composite(
     FullscreenOut in [[stage_in]],
     constant BlurUniforms &bu [[buffer(0)]],
@@ -1262,7 +1281,6 @@ fragment SubpixelOut fs_backdrop_composite(
     device const Transform3DGPU *xforms3d [[buffer(3)]],
     texture2d<half> blurTex [[texture(0)]],
     texture2d<half> clipMaskTex [[texture(1)]],
-    texture2d<half> sharpTex [[texture(2)]],
     sampler samp [[sampler(0)]]
 ) {
     float2 px = in.position.xy + float2(bu.texel_x, bu.texel_y);
@@ -1314,14 +1332,15 @@ fragment SubpixelOut fs_backdrop_composite(
     if (cov <= 0.0f) {
         discard_fragment();
     }
-    half4 blurred = blurTex.sample(samp, in.uv);
+    half4 blurred;
     if ((bu.flags & 2u) != 0u) {
         float pw = eval_progressive_weight(local_px, bu.bounds_px, bu.aux0, bu.aux1, bu.aux2);
-        if (pw < 1.0f) {
-            float2 sharp_uv = in.position.xy * bu.sharp_uv_xform.zw + bu.sharp_uv_xform.xy;
-            half4 sharp = sharpTex.sample(samp, sharp_uv);
-            blurred = mix(sharp, blurred, half(pw));
-        }
+        float max_level = float((bu.flags >> 8u) & 0xFu);
+        float lod = eval_progressive_lod(bu.radius_px * pw, max_level);
+        float2 pyr_uv = in.position.xy * bu.sharp_uv_xform.zw + bu.sharp_uv_xform.xy;
+        blurred = blurTex.sample(samp, pyr_uv, level(lod));
+    } else {
+        blurred = blurTex.sample(samp, in.uv);
     }
     if (bu.has_tint != 0u && bu.tint.a > 0.0f) {
         half4 tint = half4(bu.tint);

@@ -48,8 +48,14 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 	if !pl.is3D {
 		_, _, rScale = gpu.TransformScale(pl.layer.Transform)
 	}
+	isSquircle := p.Flags&scene.PrimFlagSquircle != 0
+	isProgressive := p.Flags&scene.PrimFlagProgressiveBlur != 0
+
 	radiusPx := max(p.Extra[0]*rScale*scale, 0)
 	levels := kawaseLevels(radiusPx)
+	if isProgressive {
+		levels = gpu.ProgressiveLevels(radiusPx, targetRect.Dx(), targetRect.Dy())
+	}
 	pad := int(math.Ceil(float64(radiusPx*2))) + 8
 	blurRegion := activeArea.Inset(-pad).Intersect(targetRect)
 	if blurRegion.Empty() {
@@ -60,6 +66,9 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 		blurRegion.Min.Y = floorAlign(blurRegion.Min.Y, align)
 		blurRegion.Max.X = ceilAlign(blurRegion.Max.X, align)
 		blurRegion.Max.Y = ceilAlign(blurRegion.Max.Y, align)
+	}
+	if isProgressive {
+		levels = gpu.ProgressiveLevels(radiusPx, blurRegion.Dx(), blurRegion.Dy())
 	}
 
 	bw, bh := blurRegion.Dx(), blurRegion.Dy()
@@ -74,16 +83,18 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 
 	blurBuf := r.blurSrc
 	blurW, blurH, blurStride := bw, bh, localStride
-	if levels > 0 {
+	var progW, progH, progS [gpu.MaxProgressiveLevels]int
+	if isProgressive {
+		if levels > 0 {
+			progW, progH, progS = r.buildProgressiveMips(r.blurSrc, bw, bh, localStride, levels)
+		}
+	} else if levels > 0 {
 		mip0, m0w, m0h, m0s := r.runDualKawaseDownUp(r.blurSrc, bw, bh, localStride, levels, false)
 		blurBuf, blurW, blurH, blurStride = mip0, m0w, m0h, m0s
 	}
 
 	tint := gpu.ResolvePrimitiveColor(*p, params)
 	hasTint := (p.ParamID != 0 || p.Flags&scene.PrimFlagInlineColor != 0) && tint[3] > 0
-
-	isSquircle := p.Flags&scene.PrimFlagSquircle != 0
-	isProgressive := p.Flags&scene.PrimFlagProgressiveBlur != 0
 
 	if !isSquircle && !isProgressive && pl.axisAligned && pl.clipTier <= scene.ClipScissor && !pl.hasClipChain && pl.layer.Opacity >= 1 {
 		r.drawBackdropBlurAxisAligned(p, pl, blurRegion, blurBuf, blurW, blurH, blurStride, tint, hasTint, scale)
@@ -113,7 +124,6 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 			fpy := float32(py) + 0.5
 			row := r.target.rowAt(py)
 			v := (float32(py-blurRegion.Min.Y) + 0.5) * invBH
-			sharpRowOff := (py - blurRegion.Min.Y) * localStride
 			for px := area.Min.X; px < area.Max.X; px++ {
 				fpx := float32(px) + 0.5
 				clipCov := evalPreparedLayerClip(pl, px, py, fpx, fpy) * opacity
@@ -130,25 +140,46 @@ func (r *Renderer) drawBackdropBlur(p *scene.Primitive, pl *preparedLayer, param
 					continue
 				}
 				u := (float32(px-blurRegion.Min.X) + 0.5) * invBW
-				br, bg, bb, ba := sampleBilinearClamp(blurBuf, blurW, blurH, blurStride, u, v)
-				if isProgressive && levels > 0 {
-					t := evalProgressiveWeight(lx, ly, bxPx, byPx, bwPx, bhPx, p.Extra[1], p.Extra[2], p.Extra[3])
-					if t < 1 {
-						sOff := sharpRowOff + (px-blurRegion.Min.X)*4
-						sr := float32(r.blurSrc[sOff+0]) * inv255
-						sg := float32(r.blurSrc[sOff+1]) * inv255
-						sb := float32(r.blurSrc[sOff+2]) * inv255
-						sa := float32(r.blurSrc[sOff+3]) * inv255
-						br = sr + (br-sr)*t
-						bg = sg + (bg-sg)*t
-						bb = sb + (bb-sb)*t
-						ba = sa + (ba-sa)*t
+				var br, bg, bb, ba float32
+				if isProgressive {
+					if levels > 0 {
+						t := evalProgressiveWeight(lx, ly, bxPx, byPx, bwPx, bhPx, p.Extra[1], p.Extra[2], p.Extra[3])
+						lod := gpu.EvalProgressiveLOD(radiusPx*t, levels)
+						lo := int(lod)
+						hi := min(lo+1, levels)
+						frac := lod - float32(lo)
+						br, bg, bb, ba = sampleProgressiveMip(r.blurSrc, bw, bh, localStride, &r.blurMips, &progW, &progH, &progS, lo, u, v)
+						if frac > 0 && hi != lo {
+							r2, g2, b2, a2 := sampleProgressiveMip(r.blurSrc, bw, bh, localStride, &r.blurMips, &progW, &progH, &progS, hi, u, v)
+							br += (r2 - br) * frac
+							bg += (g2 - bg) * frac
+							bb += (b2 - bb) * frac
+							ba += (a2 - ba) * frac
+						}
+					} else {
+						br, bg, bb, ba = sampleBilinearClamp(r.blurSrc, bw, bh, localStride, u, v)
 					}
+				} else {
+					br, bg, bb, ba = sampleBilinearClamp(blurBuf, blurW, blurH, blurStride, u, v)
 				}
 				compositeBlurSample(row[(px-ox)*4:], br, bg, bb, ba, tint, hasTint, cov*clipCov, px, py)
 			}
 		}
 	}
+}
+
+func sampleProgressiveMip(
+	mip0 []byte, w0, h0, s0 int,
+	mips *[gpu.MaxProgressiveLevels][]byte,
+	mw, mh, ms *[gpu.MaxProgressiveLevels]int,
+	lvl int,
+	u, v float32,
+) (r, g, b, a float32) {
+	if lvl <= 0 {
+		return sampleBilinearClamp(mip0, w0, h0, s0, u, v)
+	}
+	idx := min(lvl-1, gpu.MaxProgressiveLevels-1)
+	return sampleBilinearClamp(mips[idx], mw[idx], mh[idx], ms[idx], u, v)
 }
 
 func (r *Renderer) drawBackdropBlurAxisAligned(
@@ -257,11 +288,38 @@ func (r *Renderer) blurRenderTargetKawase(rt *renderTarget, radiusPx float32) {
 	r.runDualKawaseDownUp(rt.buf, rt.width, rt.height, rt.stride, levels, true)
 }
 
-func (r *Renderer) runDualKawaseDownUp(src []byte, w, h, stride, levels int, upsampleToSrc bool) (out []byte, outW, outH, outStride int) {
-	var mipW, mipH, mipS [3]int
+func (r *Renderer) buildProgressiveMips(src []byte, w, h, stride, levels int) (mipW, mipH, mipS [gpu.MaxProgressiveLevels]int) {
 	curSrc := src
 	curW, curH, curS := w, h, stride
-	for lvl := 0; lvl < levels; lvl++ {
+	for lvl := 0; lvl < levels && lvl < gpu.MaxProgressiveLevels; lvl++ {
+		shift := uint(lvl + 1)
+		dw := max(w>>shift, 1)
+		dh := max(h>>shift, 1)
+		ds := dw * 4
+		need := ds * dh
+		if cap(r.blurProgTmp) < need {
+			r.blurProgTmp = make([]byte, need)
+		} else {
+			r.blurProgTmp = r.blurProgTmp[:need]
+		}
+		if cap(r.blurMips[lvl]) < need {
+			r.blurMips[lvl] = make([]byte, need)
+		} else {
+			r.blurMips[lvl] = r.blurMips[lvl][:need]
+		}
+		kawaseDownsample(r.blurProgTmp, curSrc, dw, dh, ds, curW, curH, curS)
+		dst := r.blurMips[lvl]
+		kawaseUpsampleScaled(dst, r.blurProgTmp, dw, dh, ds, dw, dh, ds, 0.9)
+		mipW[lvl], mipH[lvl], mipS[lvl] = dw, dh, ds
+		curSrc, curW, curH, curS = dst, dw, dh, ds
+	}
+	return mipW, mipH, mipS
+}
+
+func (r *Renderer) buildKawaseDownMips(src []byte, w, h, stride, levels int) (mipW, mipH, mipS [gpu.MaxProgressiveLevels]int) {
+	curSrc := src
+	curW, curH, curS := w, h, stride
+	for lvl := 0; lvl < levels && lvl < gpu.MaxProgressiveLevels; lvl++ {
 		shift := uint(lvl + 1)
 		dw := max(w>>shift, 1)
 		dh := max(h>>shift, 1)
@@ -277,6 +335,11 @@ func (r *Renderer) runDualKawaseDownUp(src []byte, w, h, stride, levels int, ups
 		mipW[lvl], mipH[lvl], mipS[lvl] = dw, dh, ds
 		curSrc, curW, curH, curS = dst, dw, dh, ds
 	}
+	return mipW, mipH, mipS
+}
+
+func (r *Renderer) runDualKawaseDownUp(src []byte, w, h, stride, levels int, upsampleToSrc bool) (out []byte, outW, outH, outStride int) {
+	mipW, mipH, mipS := r.buildKawaseDownMips(src, w, h, stride, levels)
 	for lvl := levels - 1; lvl > 0; lvl-- {
 		sBuf := r.blurMips[lvl]
 		sw, sh, ss := mipW[lvl], mipH[lvl], mipS[lvl]
@@ -323,8 +386,12 @@ func kawaseDownsample(dst, src []byte, dstW, dstH, dstStride, srcW, srcH, srcStr
 }
 
 func kawaseUpsample(dst, src []byte, dstW, dstH, dstStride, srcW, srcH, srcStride int) {
-	hpX := 0.5 / float32(srcW)
-	hpY := 0.5 / float32(srcH)
+	kawaseUpsampleScaled(dst, src, dstW, dstH, dstStride, srcW, srcH, srcStride, 0.5)
+}
+
+func kawaseUpsampleScaled(dst, src []byte, dstW, dstH, dstStride, srcW, srcH, srcStride int, step float32) {
+	hpX := step / float32(srcW)
+	hpY := step / float32(srcH)
 	hp2X := hpX * 2.0
 	hp2Y := hpY * 2.0
 	invW := 1.0 / float32(dstW)

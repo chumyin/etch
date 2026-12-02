@@ -489,7 +489,7 @@ func TestAuditParityCrossBackend(t *testing.T) {
 }
 
 func TestProgressiveBackdropBlurOverScrollDrawsBlurAndBorder(t *testing.T) {
-	for _, bk := range []string{"software", "metal"} {
+	for _, bk := range []string{"software", "metal", "vulkan"} {
 		t.Run(bk, func(t *testing.T) {
 			scrollSt := ui.NewScrollState()
 			tv, err := ui.NewTestView(func(c *ui.Ctx) {
@@ -560,6 +560,16 @@ func TestProgressiveBackdropBlurOverScrollDrawsBlurAndBorder(t *testing.T) {
 			if botDr <= topDr+10 || botContrast >= topContrast-25 {
 				t.Fatalf("%s expected stronger progressive blur near bottom edge (y=72) over scrolling stripes: top=(w=%d,d=%d,c=%d) bot=(w=%d,d=%d,c=%d)",
 					bk, topWr, topDr, topContrast, botWr, botDr, botContrast)
+			}
+
+			// 3. Monotonic mip-pyramid progression: mid-zone (y=48, pw=0.47) sits strictly
+			// between top sharp zone and bottom heavy blur zone in contrast.
+			midWr, _, _ := rgbaAt(30, 48)
+			midDr, _, _ := rgbaAt(50, 48)
+			midContrast := int(midWr) - int(midDr)
+			if midContrast >= topContrast-10 || midContrast <= botContrast+5 {
+				t.Fatalf("%s expected monotonic progressive blur contrast in mid-zone (y=48): top=%d mid=%d bot=%d",
+					bk, topContrast, midContrast, botContrast)
 			}
 		})
 	}

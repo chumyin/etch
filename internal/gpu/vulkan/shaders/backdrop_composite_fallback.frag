@@ -5,7 +5,6 @@
 layout(std430, set = 0, binding = 1) readonly buffer LayerBuf   { LayerGPU layers[]; };
 layout(std430, set = 0, binding = 6) readonly buffer Xform3DBuf { Transform3DGPU xforms3d[]; };
 layout(set = 1, binding = 0) uniform sampler2D tex0;
-layout(set = 3, binding = 0) uniform sampler2D sharpTex;
 
 layout(push_constant) uniform PC {
     BlurUniforms bu;
@@ -65,13 +64,15 @@ void main() {
     if (cov <= 0.0) {
         discard;
     }
-    vec4 blurred = texture(tex0, v_uv);
+    vec4 blurred;
     if ((bu.flags & 2u) != 0u) {
         float pw = eval_progressive_weight(local_px, bu.bounds_px, bu.aux0, bu.aux1, bu.aux2);
-        if (pw < 1.0) {
-            vec4 sharp = texture(sharpTex, v_uv);
-            blurred = mix(sharp, blurred, pw);
-        }
+        float max_level = float((bu.flags >> 8u) & 0xFu);
+        float lod = eval_progressive_lod(bu.radius_px * pw, max_level);
+        vec2 pyr_uv = gl_FragCoord.xy * bu.sharp_uv_xform.zw + bu.sharp_uv_xform.xy;
+        blurred = textureLod(tex0, pyr_uv, lod);
+    } else {
+        blurred = texture(tex0, v_uv);
     }
     if (bu.has_tint != 0u && bu.tint.a > 0.0) {
         blurred = bu.tint + blurred * (1.0 - bu.tint.a);
