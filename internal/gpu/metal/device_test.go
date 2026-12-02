@@ -94,7 +94,7 @@ func TestB1StagedPrivateAtlasAndResidencyPurge(t *testing.T) {
 	}
 	defer dev.Close()
 
-	store := newStagedUploadStore(dev.mtlDev)
+	store := newStagedUploadStoreWithMode(dev.mtlDev, false)
 	defer store.destroy()
 
 	pa := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
@@ -185,5 +185,149 @@ func TestDeviceLazyPSOCacheOnInit(t *testing.T) {
 	pso2, err := dev.pipelineForClass(scene.ShaderSDF, mtlPixelFormatBGRA8Unorm, 0)
 	if err != nil || pso2 != pso1 {
 		t.Fatalf("repeat lookup missed cached PSO: %v (%x vs %x)", err, pso2, pso1)
+	}
+}
+
+func TestUMASharedAtlasAndImageZeroBlitAndResidency(t *testing.T) {
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatalf("NewDevice failed: %v", err)
+	}
+	defer dev.Close()
+	if !dev.hasUnifiedMemory {
+		t.Skip("host Metal device does not report UnifiedMemory")
+	}
+
+	store := newStagedUploadStoreWithMode(dev.mtlDev, true)
+	defer store.destroy()
+
+	// 1. White fallback + Color/Mask atlases upload with zero blit commands or staging buffers.
+	if wtex := store.ensureWhiteTex(); wtex == 0 {
+		t.Fatal("ensureWhiteTex returned 0 in UMA mode")
+	}
+	paColor := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+	cSlot, _ := paColor.Alloc(4, 4, 1)
+	rgba := make([]byte, 4*4*4)
+	for i := 0; i < len(rgba); i += 4 {
+		rgba[i+0], rgba[i+1], rgba[i+2], rgba[i+3] = 0x11, 0x66, 0xCC, 0xFF
+	}
+	paColor.Put(cSlot, rgba, 16)
+
+	paMask := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+	mSlot, _ := paMask.Alloc(4, 4, 1)
+	mask := []byte{10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160}
+	paMask.Put(mSlot, mask, 4)
+
+	imgs := gpu.NewImageCache(1 << 20)
+	imgs.Put(7, 4, 4, 16, gpu.FormatRGBA8Premul, rgba)
+
+	store.beginFrame(0, 0)
+	var atlasSync gpu.AtlasSync
+	stColor := atlasSync.SyncKind(scene.AtlasColor, paColor, store)
+	stMask := atlasSync.SyncKind(scene.AtlasMask, paMask, store)
+	imgTex1 := store.ensureImage(imgs, 7, 1)
+	store.endBlitIfOpen()
+
+	if store.activeBlit != 0 || store.activeCmd != 0 {
+		t.Fatalf("UMA shared upload unexpectedly opened Blit/Cmd: blit=%v cmd=%v", store.activeBlit, store.activeCmd)
+	}
+	for i := range store.stageBuf {
+		if store.stageBuf[i].buf != 0 {
+			t.Fatalf("UMA shared upload allocated unused staging buffer slot %d", i)
+		}
+	}
+	if stColor.FullPages != 1 || stMask.FullPages != 1 || imgTex1 == 0 || store.frameCopies != 3 {
+		t.Fatalf("unexpected UMA sync counts: color=%+v mask=%+v img=%v copies=%d", stColor, stMask, imgTex1, store.frameCopies)
+	}
+
+	// Verify shared texture contents directly via texGetBytes.
+	gotColor := make([]byte, 64)
+	texGetBytes(store.atlasTexture(scene.AtlasColor, uint16(cSlot.Page)), unsafe.Pointer(&gotColor[0]), 16,
+		mtlRegion{Origin: mtlOrigin{X: uint64(cSlot.X), Y: uint64(cSlot.Y)}, Size: mtlSize{W: 4, H: 4, D: 1}}, 0)
+	for i := range gotColor {
+		if gotColor[i] != rgba[i] {
+			t.Fatalf("UMA ColorAtlas byte %d = %02x, want %02x", i, gotColor[i], rgba[i])
+		}
+	}
+
+	gotImg := make([]byte, 64)
+	texGetBytes(imgTex1, unsafe.Pointer(&gotImg[0]), 16,
+		mtlRegion{Size: mtlSize{W: 4, H: 4, D: 1}}, 0)
+	for i := range gotImg {
+		if gotImg[i] != rgba[i] {
+			t.Fatalf("UMA Image byte %d = %02x, want %02x", i, gotImg[i], rgba[i])
+		}
+	}
+
+	// 2. Updating image generation retires old shared texture rather than mutating it in place.
+	rgba2 := make([]byte, 64)
+	for i := 0; i < len(rgba2); i += 4 {
+		rgba2[i+0], rgba2[i+3] = 0xEE, 0xFF
+	}
+	imgs.Put(7, 4, 4, 16, gpu.FormatRGBA8Premul, rgba2)
+	imgTex2 := store.ensureImage(imgs, 7, 2)
+	if imgTex2 == 0 || imgTex2 == imgTex1 || len(store.retiredObjs[0]) == 0 {
+		t.Fatalf("image re-upload should retire old shared texture cleanly: t1=%v t2=%v retired=%d", imgTex1, imgTex2, len(store.retiredObjs[0]))
+	}
+	store.drainAllRetired()
+
+	// 3. ResidencyHidden marks shared atlas/image textures Volatile and recovers cleanly on Active.
+	slabs := newUMASlabRing(dev.mtlDev)
+	defer slabs.destroy()
+	slabs.prims[0].ensure(dev.mtlDev, 1024)
+	var cs callScratch
+	purgeBytes, _ := applyResidency(&cs, platform.ResidencyHidden, 10, 0, &slabs, store, &atlasSync)
+	if purgeBytes == 0 {
+		t.Fatal("expected non-zero purgeable byte count for UMA shared textures under ResidencyHidden")
+	}
+	applyResidency(&cs, platform.ResidencyActive, 11, 0, &slabs, store, &atlasSync)
+}
+
+func TestMetalRendererZeroBlitOnUMA(t *testing.T) {
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatalf("NewDevice failed: %v", err)
+	}
+	defer dev.Close()
+	if !dev.hasUnifiedMemory {
+		t.Skip("host Metal device does not report UnifiedMemory")
+	}
+
+	r, err := NewOffscreenRenderer(dev, 64, 64, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+	if !r.store.useSharedTextures {
+		t.Skip("UMA shared textures disabled (ETCH_METAL_STAGED_BLIT or non-UMA device)")
+	}
+
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 2})
+	ms, _ := maskAtlas.Alloc(4, 4, 1)
+	maskAtlas.Put(ms, make([]byte, 16), 4)
+
+	imgs := gpu.NewImageCache(1 << 20)
+	pix := make([]byte, 16)
+	pix[0], pix[3] = 255, 255
+	imgs.Put(1, 2, 2, 8, gpu.FormatRGBA8Premul, pix)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 64, 64, [4]float32{}, 0, scene.PackRGBA8(16, 20, 28, 255)),
+		scene.GlyphPrimitive(0, scene.AtlasMask, uint16(ms.Page), 8, 8, 4, 4, float32(ms.X), float32(ms.Y), 4, 4, 0, pInk),
+		scene.ImagePrimitive(0, 1, 20, 20, 2, 2, 0, 0, 1, 1, 0, 0),
+	})
+	plan := sc.Compile(image.Rect(0, 0, 64, 64), 1, 0)
+	res := gpu.Resources{MaskAtlas: maskAtlas, Images: imgs}
+	if _, err := r.Render(plan, res); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Present: %v", err)
+	}
+	if r.store.activeBlit != 0 || r.store.stageBuf[0].buf != 0 {
+		t.Fatalf("renderer opened Blit or allocated staging buffer on UMA: blit=%v stageBuf=%v", r.store.activeBlit, r.store.stageBuf[0].buf)
 	}
 }
