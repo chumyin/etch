@@ -675,15 +675,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		cl.memoAvailH = availH
 		cl.memoFlags = mf
 		cl.baseline = baseline
-		cl.cache[1] = measureCacheSlot{
-			availW:   availW,
-			availH:   availH,
-			outW:     n.rect[2],
-			outH:     n.rect[3],
-			baseline: baseline,
-			gen:      v.layoutGen,
-			flags:    mf,
-		}
+		v.storeMeasureCacheSlot(cl, availW, availH, n.rect[2], n.rect[3], baseline, mf)
 	}
 }
 
@@ -712,6 +704,9 @@ func (v *View) effectiveAxis(id NodeID, axis int) Size {
 
 func (v *View) nodeShrinkWeight(id NodeID) float32 {
 	n := &v.nodes[id]
+	if s, ok := n.shrinkInline(); ok {
+		return s
+	}
 	if n.coldLayout != 0 {
 		if exIdx := v.coldLayouts[n.coldLayout].extraIdx; exIdx != 0 {
 			ex := &v.coldLayoutExtras[exIdx]
@@ -768,9 +763,13 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		var cMinW, cMinH, cAspect float32
 		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
 		var shrinkW float32
-		if cn.coldLayout != 0 {
-			cMinW, cMaxW, cMinH, cMaxH, cAspect = v.sizeLimits(ch, innerW, innerH)
+		if s, ok := cn.shrinkInline(); ok {
+			shrinkW = s
+		} else if cn.coldLayout != 0 {
 			shrinkW = v.nodeShrinkWeight(ch)
+		}
+		if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
+			cMinW, cMaxW, cMinH, cMaxH, cAspect = v.sizeLimits(ch, innerW, innerH)
 		}
 		mMin, mMax := cMinW, cMaxW
 		cMin, cMax := cMinH, cMaxH
@@ -1328,12 +1327,17 @@ func (v *View) layoutWrap(parent NodeID, rtl bool, insets Edge, innerW, innerH f
 	return usedW, usedH, outBaseline, hasFloat
 }
 
-// measureNode resolves intrinsic/constrained dimensions of id using the 2-slot
+// measureNode resolves intrinsic/constrained dimensions of id using the 4-slot LRU
 // measure cache so nested containers stay O(N) instead of O(2^D).
 func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, parentRTL bool) (w, h, baseline float32) {
+	w, h, baseline, _, _ = v.measureNodeIndep(id, availW, availH, forceW, forceH, parentRTL)
+	return w, h, baseline
+}
+
+func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, forceH, parentRTL bool) (w, h, baseline float32, indepW, indepH bool) {
 	n := &v.nodes[id]
 	if n.isCollapsed() {
-		return 0, 0, 0
+		return 0, 0, 0, true, true
 	}
 	rtl := v.resolveRTL(id, parentRTL)
 	var cacheFlags uint8 = memoValid
@@ -1348,12 +1352,22 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 	}
 	if n.coldLayout != 0 {
 		cl := &v.coldLayouts[n.coldLayout]
-		for si := range cl.cache {
-			sl := &cl.cache[si]
-			if sl.flags&memoValid != 0 && sl.gen == v.layoutGen &&
-				sl.availW == availW && sl.availH == availH &&
-				(sl.flags&(memoForceW|memoForceH|memoRTL)) == (cacheFlags&(memoForceW|memoForceH|memoRTL)) {
-				return sl.outW, sl.outH, sl.baseline
+		if cl.cacheGen == v.layoutGen && cl.cacheLen > 0 {
+			modeMask := cacheFlags & (memoForceW | memoForceH | memoRTL)
+			for si := range int(cl.cacheLen) {
+				sl := &cl.cache[si]
+				if (sl.flags&(memoForceW|memoForceH|memoRTL)) != modeMask || sl.flags&memoValid == 0 {
+					continue
+				}
+				wOK := sl.availW == availW || (!forceW && (sl.flags&memoIndepW != 0 || (sl.flags&memoFitW != 0 && availW >= sl.outW-1e-4 && availW <= sl.availW+1e-4)))
+				if !wOK {
+					continue
+				}
+				hOK := sl.availH == availH || (!forceH && sl.flags&memoIndepH != 0)
+				if !hOK {
+					continue
+				}
+				return sl.outW, sl.outH, sl.baseline, sl.flags&memoIndepW != 0, sl.flags&memoIndepH != 0
 			}
 		}
 	}
@@ -1364,11 +1378,19 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 	}
 	var minW, minH, aspect float32
 	maxW, maxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
-	if n.coldLayout != 0 {
+	hasPctLimitW := false
+	hasPctLimitH := false
+	if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].extraIdx != 0 {
+		ex := &v.coldLayoutExtras[v.coldLayouts[n.coldLayout].extraIdx]
+		hasPctLimitW = ex.minW.Kind == SizePercent || ex.maxW.Kind == SizePercent
+		hasPctLimitH = ex.minH.Kind == SizePercent || ex.maxH.Kind == SizePercent
 		minW, maxW, minH, maxH, aspect = v.sizeLimits(id, availW, availH)
 	}
 	szW := n.sizeAt(0)
 	szH := n.sizeAt(1)
+	indepW = !forceW && szW.Kind != SizePercent && szW.Kind != SizeFill && !hasPctLimitW
+	indepH = !forceH && szH.Kind != SizePercent && szH.Kind != SizeFill && !hasPctLimitH
+	fitW := false
 
 	if n.kind == nodeText {
 		wFixed := forceW || szW.Kind == SizeFixed || szW.Kind == SizePercent
@@ -1396,8 +1418,28 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 		}
 		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 		baseline = insets.Top + tBase
+
+		noWrap := n.coldText != 0 && v.coldTexts[n.coldText].opts.NoWrap
+		if !wFixed && !noWrap && aspect == 0 {
+			if w < availW-0.5 && w < maxW-0.5 {
+				fitW = true
+			}
+			indepW = false
+			if !hFixed && !fitW {
+				indepH = false
+			}
+		}
+		if indepW {
+			cacheFlags |= memoIndepW
+		}
+		if indepH {
+			cacheFlags |= memoIndepH
+		}
+		if fitW {
+			cacheFlags |= memoFitW
+		}
 		v.storeMeasureCache(id, availW, availH, w, h, baseline, cacheFlags)
-		return w, h, baseline
+		return w, h, baseline, indepW, indepH
 	}
 
 	wKnown := forceW || szW.Kind == SizeFixed || szW.Kind == SizePercent
@@ -1416,8 +1458,14 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 	}
 	if w >= 0 && h >= 0 {
 		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, true, true)
+		if indepW {
+			cacheFlags |= memoIndepW
+		}
+		if indepH {
+			cacheFlags |= memoIndepH
+		}
 		v.storeMeasureCache(id, availW, availH, w, h, 0, cacheFlags)
-		return w, h, 0
+		return w, h, 0, indepW, indepH
 	}
 
 	var gap [2]float32
@@ -1437,15 +1485,22 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 	var cwSum, chSum, cwMax, chMax, firstBase float32
 	firstBase = -1
 	cnt := 0
+	wFixedOwn := szW.Kind == SizeFixed && !forceW && !hasPctLimitW
+	hFixedOwn := szH.Kind == SizeFixed && !forceH && !hasPctLimitH
 	switch n.kind {
 	case nodeWrap:
 		var lineW, lineH, wrapMaxW, wrapTotH float32
 		lineCnt := 0
+		lineCount := 0
+		allChildrenIndepW := true
+		allChildrenIndepH := true
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 			if v.nodes[ch].isCollapsed() || v.nodes[ch].isFloat() {
 				continue
 			}
-			cw, chSz, cb := v.measureNode(ch, innerAvailW, innerAvailH, false, false, rtl)
+			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
+			allChildrenIndepW = allChildrenIndepW && ciW
+			allChildrenIndepH = allChildrenIndepH && ciH
 			if firstBase < 0 && cb > 0 {
 				firstBase = insets.Top + cb
 			}
@@ -1464,12 +1519,16 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 				lineW = cw
 				lineH = chSz
 				lineCnt = 1
+				lineCount++
 			} else {
 				lineW += addW
 				if chSz > lineH {
 					lineH = chSz
 				}
 				lineCnt++
+				if lineCount == 0 {
+					lineCount = 1
+				}
 			}
 		}
 		if lineCnt > 0 {
@@ -1487,6 +1546,15 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 		if h < 0 {
 			h = wrapTotH + insets.Top + insets.Bottom
 		}
+		if !wFixedOwn {
+			if lineCount <= 1 && allChildrenIndepW && wrapMaxW < innerAvailW-0.5 && w < maxW-0.5 {
+				fitW = true
+			}
+			indepW = false
+		}
+		if !hFixedOwn {
+			indepH = indepH && allChildrenIndepH && (lineCount <= 1 && allChildrenIndepW)
+		}
 
 	case nodeGrid:
 		gw, gh, gb := v.measureGrid(id, rtl, insets, innerAvailW, innerAvailH, w < 0, h < 0)
@@ -1498,6 +1566,12 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 		}
 		if gb > 0 {
 			firstBase = gb
+		}
+		if !wFixedOwn {
+			indepW = false
+		}
+		if !hFixedOwn {
+			indepH = false
 		}
 
 	default:
@@ -1513,14 +1587,24 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 				if cb > 0 {
 					firstBase = cb
 				}
+				if !wFixedOwn {
+					indepW = false
+				}
+				if !hFixedOwn {
+					indepH = false
+				}
 				break
 			}
 		}
+		allChildrenIndepW := true
+		allChildrenIndepH := true
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 			if v.nodes[ch].isCollapsed() || v.nodes[ch].isFloat() {
 				continue
 			}
-			cw, chSz, cb := v.measureNode(ch, innerAvailW, innerAvailH, false, false, rtl)
+			cw, chSz, cb, ciW, ciH := v.measureNodeIndep(ch, innerAvailW, innerAvailH, false, false, rtl)
+			allChildrenIndepW = allChildrenIndepW && ciW
+			allChildrenIndepH = allChildrenIndepH && ciH
 			if firstBase < 0 && cb > 0 {
 				firstBase = insets.Top + cb
 			}
@@ -1533,6 +1617,15 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 				chMax = chSz
 			}
 			cnt++
+		}
+		if !wFixedOwn {
+			indepW = indepW && allChildrenIndepW
+			if aspect > 0 && !allChildrenIndepH {
+				indepW = false
+			}
+		}
+		if !hFixedOwn {
+			indepH = indepH && allChildrenIndepH && allChildrenIndepW
 		}
 		switch n.kind {
 		case nodeRow:
@@ -1566,11 +1659,27 @@ func (v *View) measureNode(id NodeID, availW, availH float32, forceW, forceH, pa
 	}
 
 	w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wKnown, hKnown)
+	if aspect > 0 {
+		if wKnown && !hKnown {
+			indepH = indepW
+		} else if hKnown && !wKnown {
+			indepW = indepH
+		}
+	}
 	if firstBase > 0 {
 		baseline = firstBase
 	}
+	if indepW {
+		cacheFlags |= memoIndepW
+	}
+	if indepH {
+		cacheFlags |= memoIndepH
+	}
+	if fitW {
+		cacheFlags |= memoFitW
+	}
 	v.storeMeasureCache(id, availW, availH, w, h, baseline, cacheFlags)
-	return w, h, baseline
+	return w, h, baseline, indepW, indepH
 }
 
 func (v *View) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline float32, flags uint8) {
@@ -1579,13 +1688,44 @@ func (v *View) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline
 		return
 	}
 	cl := v.allocColdLayout(n)
-	cl.cache[0] = measureCacheSlot{
+	v.storeMeasureCacheSlot(cl, availW, availH, outW, outH, baseline, flags)
+}
+
+func (v *View) storeMeasureCacheSlot(cl *coldLayout, availW, availH, outW, outH, baseline float32, flags uint8) {
+	if cl.cacheGen != v.layoutGen {
+		cl.cacheGen = v.layoutGen
+		cl.cacheLen = 0
+		cl.cacheNext = 0
+	}
+	modeMask := flags & (memoForceW | memoForceH | memoRTL)
+	for si := range int(cl.cacheLen) {
+		sl := &cl.cache[si]
+		if sl.availW == availW && sl.availH == availH && (sl.flags&(memoForceW|memoForceH|memoRTL)) == modeMask {
+			*sl = measureCacheSlot{
+				availW:   availW,
+				availH:   availH,
+				outW:     outW,
+				outH:     outH,
+				baseline: baseline,
+				flags:    flags,
+			}
+			return
+		}
+	}
+	var slot int
+	if cl.cacheLen < uint8(len(cl.cache)) {
+		slot = int(cl.cacheLen)
+		cl.cacheLen++
+	} else {
+		slot = int(cl.cacheNext)
+		cl.cacheNext = (cl.cacheNext + 1) & 3
+	}
+	cl.cache[slot] = measureCacheSlot{
 		availW:   availW,
 		availH:   availH,
 		outW:     outW,
 		outH:     outH,
 		baseline: baseline,
-		gen:      v.layoutGen,
 		flags:    flags,
 	}
 }

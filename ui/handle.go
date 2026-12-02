@@ -343,8 +343,29 @@ func (h Handle) Aspect(ratio float32) Handle {
 func (h Handle) Shrink(weight float32) Handle {
 	if h.id != 0 {
 		v := h.c.v
-		ex := v.allocColdLayoutExtra(v.allocColdLayout(&v.nodes[h.id]))
-		ex.shrink = max(weight, 0)
+		n := &v.nodes[h.id]
+		w := max(weight, 0)
+		if w == 1 {
+			n.sizeKinds = (n.sizeKinds | sizeFlagShrink1) &^ sizeFlagHasExtraShrink
+			if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].extraIdx != 0 {
+				ex := &v.coldLayoutExtras[v.coldLayouts[n.coldLayout].extraIdx]
+				ex.flags &^= extraFlagShrink
+				ex.shrink = 0
+			}
+			return h
+		}
+		if w == 0 {
+			n.sizeKinds &^= sizeFlagShrink1 | sizeFlagHasExtraShrink
+			if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].extraIdx != 0 {
+				ex := &v.coldLayoutExtras[v.coldLayouts[n.coldLayout].extraIdx]
+				ex.flags &^= extraFlagShrink
+				ex.shrink = 0
+			}
+			return h
+		}
+		n.sizeKinds = (n.sizeKinds &^ sizeFlagShrink1) | sizeFlagHasExtraShrink
+		ex := v.allocColdLayoutExtra(v.allocColdLayout(n))
+		ex.shrink = w
 		ex.flags |= extraFlagShrink
 	}
 	return h

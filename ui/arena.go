@@ -142,13 +142,28 @@ func (n *hotNode) setDir(d Dir) {
 	n.layoutFlags = (n.layoutFlags &^ layoutFlagDirMask) | ((uint8(d) & 0x3) << layoutFlagDirShift)
 }
 
+const (
+	sizeFlagShrink1        uint8 = 1 << 3 // packed into axis-0 unused high bit of sizeKinds
+	sizeFlagHasExtraShrink uint8 = 1 << 7 // packed into axis-1 unused high bit of sizeKinds
+)
+
 func (n *hotNode) sizeKind(axis int) SizeKind {
-	return SizeKind((n.sizeKinds >> (axis * 4)) & 0xF)
+	return SizeKind((n.sizeKinds >> (axis * 4)) & 0x7)
 }
 
 func (n *hotNode) setSizeKind(axis int, k SizeKind) {
 	shift := axis * 4
-	n.sizeKinds = (n.sizeKinds &^ (0xF << shift)) | ((uint8(k) & 0xF) << shift)
+	n.sizeKinds = (n.sizeKinds &^ (0x7 << shift)) | ((uint8(k) & 0x7) << shift)
+}
+
+func (n *hotNode) shrinkInline() (float32, bool) {
+	if n.sizeKinds&sizeFlagShrink1 != 0 {
+		return 1, true
+	}
+	if n.sizeKinds&sizeFlagHasExtraShrink == 0 {
+		return 0, true
+	}
+	return 0, false
 }
 
 func (n *hotNode) sizeAt(axis int) Size {
@@ -174,6 +189,9 @@ const (
 	memoForceH
 	memoHasBaseline
 	memoRTL
+	memoIndepW
+	memoIndepH
+	memoFitW
 )
 
 type measureCacheSlot struct {
@@ -182,7 +200,6 @@ type measureCacheSlot struct {
 	outW     float32
 	outH     float32
 	baseline float32
-	gen      uint32
 	flags    uint8
 	_        [3]byte
 }
@@ -200,15 +217,18 @@ type coldLayout struct {
 	intrMinW   float32
 	intrMaxW   float32
 	intrGen    uint32
+	cacheGen   uint32
 	extraIdx   uint32
 	gridIdx    uint32
 	scrollIdx  uint32
 	stickyIdx  uint32
 	anchorIdx  uint32
 	hookIdx    uint32
-	cache      [2]measureCacheSlot
+	cache      [4]measureCacheSlot
 	memoFlags  uint8
-	_          [3]byte
+	cacheLen   uint8
+	cacheNext  uint8
+	_          byte
 }
 
 const (
@@ -1646,7 +1666,9 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		cl.posY = 0
 		cl.baseline = 0
 		cl.intrGen = 0
-		cl.cache = [2]measureCacheSlot{}
+		cl.cacheGen = 0
+		cl.cacheLen = 0
+		cl.cacheNext = 0
 		if cl.extraIdx != 0 {
 			v.coldLayoutExtras[cl.extraIdx] = coldLayoutExtra{}
 		}

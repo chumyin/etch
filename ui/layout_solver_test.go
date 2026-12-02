@@ -183,7 +183,7 @@ func TestSolverRelayoutBoundaryIsolationAndRTLFlip(t *testing.T) {
 	_ = sibCol
 	genBefore := v.layoutGen
 	firstSib := v.nodes[v.nodes[v.nodes[rootRow].firstChild].nextSibling].firstChild
-	sibGenBefore := v.coldLayouts[v.nodes[firstSib].coldLayout].cache[1].gen
+	sibGenBefore := v.coldLayouts[v.nodes[firstSib].coldLayout].cacheGen
 
 	label.Set("updated-text")
 	tv.StepFrame(16 * time.Millisecond)
@@ -192,7 +192,7 @@ func TestSolverRelayoutBoundaryIsolationAndRTLFlip(t *testing.T) {
 		t.Fatalf("expected layoutGen to advance")
 	}
 	// Sibling list must NOT have been re-laid-out during boundary-isolated relayout!
-	sibGenAfter := v.coldLayouts[v.nodes[firstSib].coldLayout].cache[1].gen
+	sibGenAfter := v.coldLayouts[v.nodes[firstSib].coldLayout].cacheGen
 	if sibGenAfter != sibGenBefore {
 		t.Fatalf("relayout leaked past boundary: sib cache gen changed from %d to %d", sibGenBefore, sibGenAfter)
 	}
