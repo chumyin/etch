@@ -164,6 +164,18 @@ type DrawState struct {
 	Opacity   float32
 }
 
+// SaveMark captures the current Painter stack depths for O(1) zero-alloc Restore.
+type SaveMark struct {
+	clip uint16
+	xf   uint16
+	op   uint16
+}
+
+// Radii constructs uniform per-corner radii [r, r, r, r].
+func Radii(r float32) [4]float32 {
+	return [4]float32{r, r, r, r}
+}
+
 // BorderStyle configures a rectangle or rounded-box border stroke.
 type BorderStyle struct {
 	Width    float32

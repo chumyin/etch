@@ -6,11 +6,11 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 )
 
-const painterInlineDepth = 16
+const painterInlineDepth = 8
 
 // Painter is a stateful, push/pop 2D vector drawing frontend writing into any Sink.
 //
-// Stacks up to depth 16 live inline inside the struct and Reset reuses capacity
+// Stacks up to depth 8 live inline inside the struct and Reset reuses capacity
 // cleanly, making steady-state drawing completely allocation-free (0 closure allocs).
 type Painter struct {
 	sink Sink
@@ -28,7 +28,7 @@ type Painter struct {
 	opDepth  int
 	opSpill  []float32
 
-	scratchCmds [16]PathCmd
+	scratchCmds [6]PathCmd
 }
 
 // NewPainter constructs a Painter bound to sink.
@@ -55,6 +55,52 @@ func (p *Painter) Reset(sink Sink) {
 	p.xfSpill = p.xfSpill[:0]
 	p.opDepth = 0
 	p.opSpill = p.opSpill[:0]
+}
+
+// SetOrigin resets all stacks to base translation (ox, oy) cleanly so an
+// unbalanced PopTransform inside a caller callback cannot wipe the host offset.
+func (p *Painter) SetOrigin(ox, oy float32) {
+	if p == nil {
+		return
+	}
+	p.clipDepth = 0
+	p.clipSpill = p.clipSpill[:0]
+	p.xfDepth = 0
+	p.xfSpill = p.xfSpill[:0]
+	p.opDepth = 0
+	p.opSpill = p.opSpill[:0]
+	p.cur = DrawState{
+		Transform: Translate2D(ox, oy),
+		Opacity:   1,
+	}
+}
+
+// Save captures the current clip, transform, and opacity stack depths with zero allocations.
+func (p *Painter) Save() SaveMark {
+	if p == nil {
+		return SaveMark{}
+	}
+	return SaveMark{
+		clip: uint16(p.clipDepth),
+		xf:   uint16(p.xfDepth),
+		op:   uint16(p.opDepth),
+	}
+}
+
+// Restore unwinds clip, transform, and opacity stacks back to mark.
+func (p *Painter) Restore(mark SaveMark) {
+	if p == nil {
+		return
+	}
+	for p.clipDepth > int(mark.clip) {
+		p.PopClip()
+	}
+	for p.xfDepth > int(mark.xf) {
+		p.PopTransform()
+	}
+	for p.opDepth > int(mark.op) {
+		p.PopOpacity()
+	}
 }
 
 // State returns a snapshot of the active Transform, Clip, and Opacity state.
@@ -96,7 +142,8 @@ func (p *Painter) PushRoundedClip(r geom.RectF, radii [4]float32) {
 	}
 	if p.cur.Clip.HasClip {
 		worldRect = intersectRectF(p.cur.Clip.Rect, worldRect)
-		if p.cur.Clip.Radii != ([4]float32{}) && nextRadii == ([4]float32{}) {
+		// Preserve parent corner radii only if child bounds did not alter any edge.
+		if p.cur.Clip.Radii != ([4]float32{}) && nextRadii == ([4]float32{}) && worldRect == p.cur.Clip.Rect {
 			nextRadii = p.cur.Clip.Radii
 		}
 	}
@@ -235,6 +282,16 @@ func (p *Painter) RoundedRect(r geom.RectF, radii [4]float32, color Color) {
 	p.sink.FillRect(&p.cur, r, radii, color)
 }
 
+// FillRoundedRect draws a filled rounded rectangle with uniform corner radius.
+func (p *Painter) FillRoundedRect(r geom.RectF, radius float32, color Color) {
+	p.RoundedRect(r, Radii(radius), color)
+}
+
+// StrokeRect strokes an unrounded rectangle border inside r without heap allocations.
+func (p *Painter) StrokeRect(r geom.RectF, width float32, color Color) {
+	p.Border(r, BorderStyle{Width: width, Color: color})
+}
+
 // Border strokes a rectangle border inside r.
 func (p *Painter) Border(r geom.RectF, style BorderStyle) {
 	if !p.canEmit() || r.W <= 0 || r.H <= 0 || style.Width <= 0 || style.Color.A <= 0 {
@@ -289,6 +346,24 @@ func (p *Painter) Circle(center PtF, r float32, color Color) {
 		H: float64(r * 2),
 	}
 	p.sink.FillRect(&p.cur, rect, [4]float32{r, r, r, r}, color)
+}
+
+// StrokeCircle strokes a circle centered at center with radius r and stroke width
+// without heap allocation.
+func (p *Painter) StrokeCircle(center PtF, r, width float32, color Color) {
+	if !p.canEmit() || r <= 0 || width <= 0 || color.A <= 0 {
+		return
+	}
+	const k = float32(0.5522847498)
+	kr := r * k
+	cx, cy := center.X, center.Y
+	p.scratchCmds[0] = PathCmd{Op: PathMove, X0: cx, Y0: cy - r}
+	p.scratchCmds[1] = PathCmd{Op: PathCubic, X0: cx + kr, Y0: cy - r, X1: cx + r, Y1: cy - kr, X2: cx + r, Y2: cy}
+	p.scratchCmds[2] = PathCmd{Op: PathCubic, X0: cx + r, Y0: cy + kr, X1: cx + kr, Y1: cy + r, X2: cx, Y2: cy + r}
+	p.scratchCmds[3] = PathCmd{Op: PathCubic, X0: cx - kr, Y0: cy + r, X1: cx - r, Y1: cy + kr, X2: cx - r, Y2: cy}
+	p.scratchCmds[4] = PathCmd{Op: PathCubic, X0: cx - r, Y0: cy - kr, X1: cx - kr, Y1: cy - r, X2: cx, Y2: cy - r}
+	p.scratchCmds[5] = PathCmd{Op: PathClose}
+	p.sink.StrokePath(&p.cur, p.scratchCmds[:6], width, color)
 }
 
 // Image draws a retained GPU image into r with optional rounded corners, UV crop, and tint.

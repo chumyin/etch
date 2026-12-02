@@ -494,9 +494,31 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 	s.orderDirty = true
 	s.batchMetaDirty = true
 	if count > 0 {
-		s.dirty = append(s.dirty, SlabRange{Start: start, Count: count})
+		s.appendDirty(start, count)
 	}
 	return makeChunkID(idx, gen)
+}
+
+func (s *Slab) appendDirty(start, count uint32) {
+	if count == 0 {
+		return
+	}
+	if n := len(s.dirty); n > 0 {
+		last := &s.dirty[n-1]
+		lastEnd := last.Start + last.Count
+		end := start + count
+		if start <= lastEnd && last.Start <= end {
+			if start < last.Start {
+				last.Start = start
+			}
+			if end > lastEnd {
+				lastEnd = end
+			}
+			last.Count = lastEnd - last.Start
+			return
+		}
+	}
+	s.dirty = append(s.dirty, SlabRange{Start: start, Count: count})
 }
 
 func (s *Slab) slotFor(id ChunkID) *chunkSlot {
@@ -538,7 +560,7 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		sl.flags = packChunkFlags(true, true, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
 		s.syncChunkAtlasMask(sl, atlasMask)
 		if newCount > 0 {
-			s.dirty = append(s.dirty, SlabRange{Start: sl.start, Count: uint32(newCount)})
+			s.appendDirty(sl.start, uint32(newCount))
 		}
 	} else {
 		s.freeRange(sl.start, sl.cap)
@@ -553,7 +575,7 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		sl.paramMask = mask
 		sl.flags = packChunkFlags(true, true, hasBlur, hasGradient, sl.hasPrevBounds(), sl.wasVisible())
 		s.syncChunkAtlasMask(sl, atlasMask)
-		s.dirty = append(s.dirty, SlabRange{Start: start, Count: uint32(newCount)})
+		s.appendDirty(start, uint32(newCount))
 	}
 	if !wasDirty && !s.dirtyAll {
 		if int(s.dirtyCount) < len(s.dirtyInline) {
@@ -605,7 +627,7 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 		s.syncChunkAtlasMask(sl, atlasMask)
 	}
 	s.markSlotDirty(id.Index(), sl)
-	s.dirty = append(s.dirty, SlabRange{Start: pos, Count: 1})
+	s.appendDirty(pos, 1)
 	s.version++
 	return true
 }
@@ -686,7 +708,7 @@ func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 		for i := sl.start; i < sl.start+sl.count; i++ {
 			s.prims[i].LayerID = layer
 		}
-		s.dirty = append(s.dirty, SlabRange{Start: sl.start, Count: sl.count})
+		s.appendDirty(sl.start, sl.count)
 	}
 	sl.layer = layer
 	sl.zOrder = zOrder

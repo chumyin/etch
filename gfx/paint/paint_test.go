@@ -106,6 +106,32 @@ func TestPainterStackAndSpill(t *testing.T) {
 	if len(rec.Ops()) != 0 {
 		t.Fatalf("expected zero ops when culled by opacity/clip, got %d", len(rec.Ops()))
 	}
+
+	// Save/Restore, SetOrigin pop-safety, Radii, FillRoundedRect, StrokeRect, StrokeCircle,
+	// and non-inheritance of parent clip radii onto smaller unrounded child clip.
+	rec.Reset()
+	p.Reset(rec)
+	p.SetOrigin(20, 30)
+	p.PopTransform() // extra pop must not wipe SetOrigin(20, 30)
+	mark := p.Save()
+	p.PushRoundedClip(geom.RectF{X: 0, Y: 0, W: 100, H: 100}, Radii(8))
+	p.PushClip(geom.RectF{X: 10, Y: 10, W: 40, H: 40})
+	p.FillRoundedRect(geom.RectF{X: 0, Y: 0, W: 20, H: 20}, 4, White)
+	p.StrokeRect(geom.RectF{X: 0, Y: 0, W: 20, H: 20}, 2, White)
+	p.StrokeCircle(PtF{X: 10, Y: 10}, 6, 1.5, White)
+	p.Restore(mark)
+
+	st = p.State()
+	if st.Transform != Translate2D(20, 30) || st.Clip.HasClip || st.Opacity != 1 {
+		t.Fatalf("expected Restore/SetOrigin state cleanly preserved, got %+v", st)
+	}
+	ops = rec.Ops()
+	if len(ops) != 3 {
+		t.Fatalf("expected 3 ops (FillRoundedRect, StrokeRect, StrokeCircle), got %d", len(ops))
+	}
+	if ops[0].State.Clip.Radii != ([4]float32{}) {
+		t.Fatalf("expected unrounded smaller child PushClip not to inherit parent rounded clip radii, got %v", ops[0].State.Clip.Radii)
+	}
 }
 
 func TestRecorderSinglePassVectorAndGlyphOutlines(t *testing.T) {
@@ -247,6 +273,7 @@ func BenchmarkPainterZeroAlloc(b *testing.B) {
 		p.RoundedRect(rect, [4]float32{6, 6, 6, 6}, col)
 		p.Border(rect, border)
 		p.Line(PtF{X: 0, Y: 0}, PtF{X: 100, Y: 50}, 1.5, White)
+		p.StrokeCircle(PtF{X: 40, Y: 30}, 12, 1.5, White)
 		p.FillPath(cmds, FillNonZero, col)
 		p.PopOpacity()
 		p.PopTransform()
