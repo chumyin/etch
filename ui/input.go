@@ -138,6 +138,8 @@ type nodeInteract struct {
 	dragSource       DragSource
 	dropTarget       DropTarget
 	portal           PortalOpts
+	textInput        TextInputOpts
+	accessIdx        uint32
 	onHover          func(bool)
 	onClick          func(*InputEvent)
 	onKeyDown        func(*InputEvent)
@@ -158,6 +160,7 @@ type nodeInteract struct {
 	hasDragSource    bool
 	hasDropTarget    bool
 	hasPortal        bool
+	hasTextInput     bool
 }
 
 func (v *View) allocNodeInteract(id NodeID) *nodeInteract {
@@ -206,6 +209,7 @@ func (v *View) resetNodeInteractOnReuse(hk *nodeHook) {
 		return
 	}
 	in := &v.interacts[hk.interactIdx]
+	v.freeNodeAccess(in)
 	if in.hasDropTarget {
 		v.dropFormatsDirty = true
 	}
@@ -223,8 +227,12 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 	in := &v.interacts[idx]
 	v.onNodeFreedFocus(hk.node, in.focusTrap)
 	v.onNodeRemovedDrag(hk.node)
+	v.freeNodeAccess(in)
 	if in.hasPortal {
 		v.removePortalEntry(hk.node)
+	}
+	if hk.node == v.imeNode {
+		v.syncTextInput()
 	}
 	if in.hasDropTarget {
 		v.dropFormatsDirty = true
@@ -981,7 +989,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		}
 		target := v.defaultKeyTarget(s)
 		if target != 0 {
-			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+			handled, prevented := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
 				if in.input.OnTextInput != nil {
 					in.input.OnTextInput(ie)
 				}
@@ -989,7 +997,23 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 			if handled {
 				return geom.OutcomeTextInput
 			}
+			if !prevented && v.handleTextInputIME(ev) {
+				return geom.OutcomeTextInput
+			}
+		} else if v.handleTextInputIME(ev) {
+			return geom.OutcomeTextInput
 		}
+
+	case geom.TextComposition:
+		if v.handleTextCompositionIME(ev) {
+			return geom.OutcomeTextInput
+		}
+
+	case geom.AccessAction:
+		if v.handleAccessAction(ev) {
+			return geom.OutcomeHandled
+		}
+
 	case geom.DataDragOver, geom.DataDragLeave, geom.DataDrop,
 		geom.FileDragOver, geom.FileDragLeave, geom.FileDrop:
 		return v.handleExternalDragEvent(ev)

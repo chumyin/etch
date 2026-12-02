@@ -25,6 +25,9 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 			v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 		}
 		v.reconcileFocusState()
+		if v.imeActive && dirty&geom.DirtyMotion != 0 {
+			v.syncTextInput()
+		}
 		return
 	}
 
@@ -47,6 +50,7 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 			}
 			v.reconcileFocusState()
+			v.syncTextInput()
 			v.syncPortalModals()
 			v.syncDropFormats()
 			return
@@ -63,6 +67,7 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 		v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 	}
 	v.reconcileFocusState()
+	v.syncTextInput()
 	v.syncPortalModals()
 	v.syncDropFormats()
 }

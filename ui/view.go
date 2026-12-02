@@ -60,6 +60,15 @@ type View struct {
 	freeHooks             []uint32
 	interacts             []nodeInteract
 	freeInteracts         []uint32
+	accessNodes           []nodeAccess
+	freeAccesses          []uint32
+	accessSync            *engine.AccessSync
+	accessLiveGen         map[uint64]uint32
+	accessWalkGen         uint32
+	accessControlsBuf     []uint64
+	accessDescribedBuf    []uint64
+	accessErrMsgBuf       []uint64
+	accessOrderBuf        [][]uint64
 	onLayoutCount         int
 	layoutHoverCount      int
 	hitOwner              uint32
@@ -75,6 +84,16 @@ type View struct {
 	lastPointerY          float32
 	hasPointerPos         bool
 	suppressNextTextInput bool
+	imeActive             bool
+	imeNode               NodeID
+	imeLastPurpose        geom.TextInputPurpose
+	imeLastCaret          geom.RectF
+	imeLastText           string
+	imeLastStart          int
+	imeLastEnd            int
+	imeLastNoIM           bool
+	imeComp               geom.InputComposition
+	imeAdapter            viewTextInputClient
 	focusedNode           NodeID
 	focusVisible          bool
 	focusOrderScratch     []focusCandidate
@@ -233,6 +252,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldStickies:       make([]coldSticky, 1, 4),
 		nodeHooks:          make([]nodeHook, 1, 4),
 		interacts:          make([]nodeInteract, 1, 8),
+		accessNodes:        make([]nodeAccess, 1, 4),
 		coldPaints:         make([]coldPaint, 1, 16),
 		coldBorders:      make([]coldBorder, 1, 8),
 		coldShadows:      make([]coldShadow, 1, 8),
@@ -265,16 +285,20 @@ func (v *View) surfaceCallbacks() engine.Callbacks {
 		OnLayout:     v.onLayout,
 		OnCommit:     v.onCommit,
 		OnFit:        v.onFit,
+		OnAccess:     v.onAccess,
 		OnDetach:     v.onSurfaceDetach,
 	}
 }
 
-func (v *View) onEnvChanged(s *engine.Surface, _ geom.Env, mask geom.EnvMask) {
+func (v *View) onEnvChanged(s *engine.Surface, env geom.Env, mask geom.EnvMask) {
 	if v == nil || v.detached.Load() {
 		return
 	}
 	if v.opts.ReducedMotion != nil && s != nil && s.Motion() != nil {
 		s.Motion().SetReducedMotion(*v.opts.ReducedMotion)
+	}
+	if mask&geom.EnvAccessibility != 0 && !env.AccessibilityOn && v.accessSync != nil && s != nil {
+		v.accessSync.Flush(s)
 	}
 	if mask&geom.EnvRightToLeft != 0 {
 		v.fullLayoutNeeded = true
@@ -326,6 +350,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.trapStack = v.trapStack[:0]
 	v.portalStack = v.portalStack[:0]
 	v.cancelActiveDrag(true)
+	v.clearTextInputState()
 	v.surf.SetShortcutCapture(false)
 }
 

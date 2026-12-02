@@ -278,6 +278,7 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 	}
 
 	v.syncShortcutCapture()
+	v.syncTextInput()
 	if v.surf != nil && v.surf.AccessibilityOn() {
 		v.surf.MarkDirty(geom.DirtyAccess)
 	}

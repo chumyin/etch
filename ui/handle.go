@@ -1146,6 +1146,46 @@ func (h Handle) ZOrder(z int32) Handle {
 	return h
 }
 
+// TextInput binds a native UTF-16 geom.TextInputClient (and optional purpose)
+// to this node when focused.
+func (h Handle) TextInput(client geom.TextInputClient, purpose ...geom.TextInputPurpose) Handle {
+	if h.id != 0 {
+		var p geom.TextInputPurpose
+		if len(purpose) > 0 {
+			p = purpose[0]
+		}
+		h.c.v.setNodeTextInput(h.id, TextInputOpts{Client: client, Purpose: p})
+	}
+	return h
+}
+
+// TextInputOpts configures UTF-16 IME behavior (Purpose, NoInputMethod, CaretInWindow)
+// for a focusable node.
+func (h Handle) TextInputOpts(opts TextInputOpts) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeTextInput(h.id, opts)
+	}
+	return h
+}
+
+// Access attaches accessibility metadata and action handlers to this node.
+// Materialized lazily into rt/engine.AccessSync only when Surface.AccessibilityOn() is true.
+func (h Handle) Access(a Access) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeAccess(h.id, a)
+	}
+	return h
+}
+
+// AccessVirtual attaches a lazy AccessProvider for virtualized containers
+// (invoked only when assistive technology is active on the surface).
+func (h Handle) AccessVirtual(p AccessProvider) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeAccessProvider(h.id, p)
+	}
+	return h
+}
+
 // Body executes fn synchronously with this node as parent (zero heap AST),
 // reconciling any removed trailing children when fn returns.
 func (h Handle) Body(fn func()) Handle {
