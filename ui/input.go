@@ -728,7 +728,7 @@ func (v *View) releaseInputEvent(d int) {
 
 func (v *View) fillInputEventBase(ie *InputEvent, ev geom.SurfaceEvent, target NodeID) {
 	*ie = InputEvent{
-		Target:      v.nodes[target].key,
+		Target:      nodeKeySafe(v, target),
 		Kind:        ev.Kind,
 		WindowX:     float32(ev.X),
 		WindowY:     float32(ev.Y),
@@ -1082,6 +1082,17 @@ func containsNodeID(list []NodeID, id NodeID) bool {
 	return false
 }
 
+func (v *View) hitTargetNode(reg hit.Region) NodeID {
+	if v == nil || reg.Owner != v.hitOwner || reg.NodeID == 0 || int(reg.NodeID) >= len(v.nodes) {
+		return 0
+	}
+	id := NodeID(reg.NodeID)
+	if !v.nodes[id].isAlive() {
+		return 0
+	}
+	return id
+}
+
 func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcome {
 	if v == nil || v.detached.Load() || s == nil {
 		return geom.OutcomeIgnored
@@ -1105,7 +1116,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		if !isCaptured {
 			var hitID NodeID
 			if lh.HasHit {
-				hitID = NodeID(lh.Hit.NodeID)
+				hitID = v.hitTargetNode(lh.Hit)
 			}
 			hoverHandled = v.updatePointerHover(hitID, ev)
 		}
@@ -1113,9 +1124,12 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		if v.capturedNode != 0 {
 			target = v.capturedNode
 		} else if s.Router() != nil && s.Router().Captured() != 0 {
-			target = NodeID(s.Router().Captured())
+			capID := s.Router().Captured()
+			if capID < uint64(len(v.nodes)) && v.nodes[capID].isAlive() && (!lh.HasHit || lh.Hit.Owner == v.hitOwner) {
+				target = NodeID(capID)
+			}
 		} else if lh.HasHit {
-			target = NodeID(lh.Hit.NodeID)
+			target = v.hitTargetNode(lh.Hit)
 		}
 		if target != 0 {
 			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
@@ -1143,7 +1157,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		v.suppressNextTextInput = false
 		var target NodeID
 		if lh.HasHit && lh.Hit.NodeID != 0 {
-			target = NodeID(lh.Hit.NodeID)
+			target = v.hitTargetNode(lh.Hit)
 		}
 		if ev.Button == 0 && v.maybeDismissTopPortalOutside(ev, lh, target) {
 			return geom.OutcomeHandled
@@ -1175,7 +1189,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		if v.capturedNode != 0 {
 			target = v.capturedNode
 		} else if lh.HasHit && lh.Hit.NodeID != 0 {
-			target = NodeID(lh.Hit.NodeID)
+			target = v.hitTargetNode(lh.Hit)
 		}
 		if ev.Button == 0 {
 			v.capturedNode = 0
@@ -1189,7 +1203,8 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 			})
 		}
 		var clickHandled bool
-		if !upPrevented && lh.ClickedNode != 0 {
+		if !upPrevented && lh.ClickedNode != 0 && lh.HasHit && lh.Hit.Owner == v.hitOwner && lh.Hit.NodeID == lh.ClickedNode &&
+			int(lh.ClickedNode) < len(v.nodes) && v.nodes[lh.ClickedNode].isAlive() {
 			clickHandled, _ = v.dispatchInputPath(NodeID(lh.ClickedNode), ev, func(in *nodeInteract, ie *InputEvent) {
 				if in.onClick != nil {
 					in.onClick(ie)
@@ -1202,7 +1217,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		if ev.Button == 0 {
 			var hoverHit NodeID
 			if lh.HasHit {
-				hoverHit = NodeID(lh.Hit.NodeID)
+				hoverHit = v.hitTargetNode(lh.Hit)
 			}
 			v.updatePointerHover(hoverHit, ev)
 		}
@@ -1218,7 +1233,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 			v.cancelActiveDrag(false)
 			target := capTarget
 			if target == 0 && lh.HasHit && lh.Hit.NodeID != 0 {
-				target = NodeID(lh.Hit.NodeID)
+				target = v.hitTargetNode(lh.Hit)
 			}
 			if target != 0 {
 				handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
@@ -1252,10 +1267,10 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		}
 
 	case geom.PointerScroll:
-		if !lh.HasHit || lh.Hit.NodeID == 0 {
+		target := v.hitTargetNode(lh.Hit)
+		if !lh.HasHit || target == 0 {
 			return geom.OutcomeIgnored
 		}
-		target := NodeID(lh.Hit.NodeID)
 		handled, prevented := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
 			if in.input.OnScroll != nil {
 				in.input.OnScroll(ie)

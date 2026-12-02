@@ -7,19 +7,26 @@ import (
 	"github.com/ekesti/etch/rt/engine"
 )
 
+type viewDrawScratch struct {
+	painter paint.Painter
+	sink    engine.CanvasSink
+}
+
 type nodeDraw struct {
-	node      NodeID
-	drawFn    func(p *paint.Painter, bounds geom.RectF)
-	overFn    func(p *paint.Painter, bounds geom.RectF)
-	canvas    *engine.Canvas
-	lastLayer scene.LayerID
-	lastDrawZ int32
-	lastOverZ int32
-	lastOX    float32
-	lastOY    float32
-	lastW     float32
-	lastH     float32
-	dirty     bool
+	drawFn          func(p *paint.Painter, bounds geom.RectF)
+	overFn          func(p *paint.Painter, bounds geom.RectF)
+	canvas          *engine.Canvas
+	lastRepackEpoch uint64
+	node            NodeID
+	lastDrawZ       int32
+	lastOverZ       int32
+	lastOX          float32
+	lastOY          float32
+	lastW           float32
+	lastH           float32
+	lastScale       float32
+	lastLayer       scene.LayerID
+	dirty           bool
 }
 
 func (v *View) allocNodeDraw(id NodeID, hk *nodeHook) *nodeDraw {
@@ -38,6 +45,7 @@ func (v *View) allocNodeDraw(id NodeID, hk *nodeHook) *nodeDraw {
 	}
 	v.drawNodes[idx] = nodeDraw{node: id, dirty: true}
 	hk.drawIdx = idx
+	v.liveDraws++
 	return &v.drawNodes[idx]
 }
 
@@ -47,17 +55,20 @@ func (v *View) freeNodeDraw(hk *nodeHook) {
 	}
 	idx := hk.drawIdx
 	nd := &v.drawNodes[idx]
-	if nd.canvas != nil {
-		nd.canvas.Free()
-		nd.canvas = nil
-	}
+	canvas := nd.canvas
 	*nd = nodeDraw{}
 	v.freeDraws = append(v.freeDraws, idx)
 	hk.drawIdx = 0
+	if v.liveDraws > 0 {
+		v.liveDraws--
+	}
+	if canvas != nil {
+		canvas.Free()
+	}
 }
 
 func (v *View) nodeHasDraw(n *hotNode) bool {
-	if n == nil || n.coldLayout == 0 {
+	if v.liveDraws == 0 || n == nil || n.coldLayout == 0 {
 		return false
 	}
 	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
@@ -66,6 +77,26 @@ func (v *View) nodeHasDraw(n *hotNode) bool {
 	}
 	nd := &v.drawNodes[v.nodeHooks[hkIdx].drawIdx]
 	return nd.drawFn != nil || nd.overFn != nil
+}
+
+func (v *View) atlasRepackEpoch() uint64 {
+	if v.rt != nil && v.rt.AtlasPool != nil {
+		return v.rt.AtlasPool.RepackEpoch()
+	}
+	return 0
+}
+
+func (v *View) invalidateDrawNodes() {
+	if v.liveDraws == 0 {
+		return
+	}
+	for i := 1; i < len(v.drawNodes); i++ {
+		nd := &v.drawNodes[i]
+		if nd.node != 0 && (nd.drawFn != nil || nd.overFn != nil) {
+			nd.dirty = true
+			v.markNodeDirty(nd.node, nodeDirtyCommit)
+		}
+	}
 }
 
 // Draw attaches an immediate vector/primitive draw callback painted inside this
@@ -132,7 +163,7 @@ func (h Handle) DrawOver(fn func(p *paint.Painter, bounds geom.RectF)) Handle {
 
 func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h float32, drawZ, overZ int32) {
 	n := &v.nodes[id]
-	if n.coldLayout == 0 {
+	if v.liveDraws == 0 || n.coldLayout == 0 {
 		return
 	}
 	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
@@ -148,14 +179,17 @@ func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h floa
 		v.freeNodeDraw(hk)
 		return
 	}
+	curScale := v.commitScale()
+	repackEpoch := v.atlasRepackEpoch()
+	v.lastDrawRepackEpoch = repackEpoch
 	if nd.canvas == nil {
 		nd.canvas = engine.NewCanvas(v.surf, effLayer, drawZ)
-		nd.canvas.SetLayer(effLayer, drawZ, overZ)
 		nd.dirty = true
 	}
 	if !nd.dirty && n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 &&
 		nd.lastLayer == effLayer && nd.lastDrawZ == drawZ && nd.lastOverZ == overZ &&
-		nd.lastOX == ox && nd.lastOY == oy && nd.lastW == w && nd.lastH == h {
+		nd.lastOX == ox && nd.lastOY == oy && nd.lastW == w && nd.lastH == h &&
+		nd.lastScale == curScale && nd.lastRepackEpoch == repackEpoch {
 		return
 	}
 
@@ -167,21 +201,25 @@ func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h floa
 	nd.lastOY = oy
 	nd.lastW = w
 	nd.lastH = h
+	nd.lastScale = curScale
+	nd.lastRepackEpoch = repackEpoch
 	nd.dirty = false
 
+	ds := v.drawScratch
+	if ds == nil {
+		ds = &viewDrawScratch{}
+		v.drawScratch = ds
+	}
 	bounds := geom.RectF{X: 0, Y: 0, W: float64(w), H: float64(h)}
 	hasSize := w > 0 && h > 0
 
 	if nd.drawFn != nil && hasSize {
-		v.paintSink.Reset(nd.canvas, false)
-		v.painter.Reset(&v.paintSink)
+		ds.sink.Reset(nd.canvas, false)
+		ds.painter.Reset(&ds.sink)
 		if ox != 0 || oy != 0 {
-			v.painter.PushTranslate(ox, oy)
-			nd.drawFn(&v.painter, bounds)
-			v.painter.PopTransform()
-		} else {
-			nd.drawFn(&v.painter, bounds)
+			ds.painter.SetOrigin(ox, oy)
 		}
+		nd.drawFn(&ds.painter, bounds)
 		nd.canvas.CommitBase()
 	} else {
 		nd.canvas.ResetPrimitives()
@@ -189,15 +227,12 @@ func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h floa
 	}
 
 	if nd.overFn != nil && hasSize {
-		v.paintSink.Reset(nd.canvas, true)
-		v.painter.Reset(&v.paintSink)
+		ds.sink.Reset(nd.canvas, true)
+		ds.painter.Reset(&ds.sink)
 		if ox != 0 || oy != 0 {
-			v.painter.PushTranslate(ox, oy)
-			nd.overFn(&v.painter, bounds)
-			v.painter.PopTransform()
-		} else {
-			nd.overFn(&v.painter, bounds)
+			ds.painter.SetOrigin(ox, oy)
 		}
+		nd.overFn(&ds.painter, bounds)
 		nd.canvas.CommitOver()
 	} else {
 		nd.canvas.ResetPrimitives()
@@ -206,6 +241,9 @@ func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h floa
 }
 
 func (v *View) clearNodeDrawOnHide(id NodeID) {
+	if v.liveDraws == 0 {
+		return
+	}
 	n := &v.nodes[id]
 	if n.coldLayout == 0 {
 		return

@@ -11,24 +11,26 @@ import (
 // Callers may drive retained engine.Canvas SubChunks and ParamID spans directly
 // at 0 B/op without UI rebuilds or widget-tree overhead.
 type NodeAnchor struct {
-	Surface   *engine.Surface
-	Layer     scene.LayerID
-	HitOwner  uint32
-	Bounds    geom.RectF // Window-space resolved DIPs; Layer origin is (0, 0).
-	Visible   bool
-	OnUnmount func()
+	Surface     *engine.Surface
+	OnUnmount   func()
+	Bounds      geom.RectF // Window-space resolved DIPs; Layer origin is (0, 0).
+	VisibleRect geom.RectF // Clipped visible rectangle in layer-local DIPs.
+	HitOwner    uint32
+	Layer       scene.LayerID
+	Visible     bool
 }
 
 type nodeSurfaceAnchor struct {
-	node        NodeID
-	fn          func(a *NodeAnchor)
-	anchor      NodeAnchor
-	mounted     bool
-	unmounted   bool
-	lastBounds  geom.RectF
-	lastVisible bool
-	lastLayer   scene.LayerID
-	dirty       bool
+	fn              func(a *NodeAnchor)
+	anchor          NodeAnchor
+	lastBounds      geom.RectF
+	lastVisibleRect geom.RectF
+	node            NodeID
+	lastLayer       scene.LayerID
+	mounted         bool
+	unmounted       bool
+	lastVisible     bool
+	dirty           bool
 }
 
 func (v *View) allocNodeAnchor(id NodeID, hk *nodeHook) *nodeSurfaceAnchor {
@@ -47,6 +49,7 @@ func (v *View) allocNodeAnchor(id NodeID, hk *nodeHook) *nodeSurfaceAnchor {
 	}
 	v.rtAnchors[idx] = nodeSurfaceAnchor{node: id, dirty: true}
 	hk.rtAnchorIdx = idx
+	v.liveRtAnchors++
 	return &v.rtAnchors[idx]
 }
 
@@ -56,24 +59,27 @@ func (v *View) freeNodeAnchor(hk *nodeHook) {
 	}
 	idx := hk.rtAnchorIdx
 	sa := &v.rtAnchors[idx]
+	var onUnmount func()
 	if sa.mounted && !sa.unmounted {
-		sa.unmounted = true
-		if sa.anchor.OnUnmount != nil {
-			fn := sa.anchor.OnUnmount
-			sa.anchor.OnUnmount = nil
-			fn()
-		}
+		onUnmount = sa.anchor.OnUnmount
 	}
-	if sa.anchor.HitOwner != 0 && v.surf != nil && v.surf.Hit() != nil {
-		v.surf.Hit().RemoveOwner(sa.anchor.HitOwner)
-	}
+	hitOwner := sa.anchor.HitOwner
 	*sa = nodeSurfaceAnchor{}
 	v.freeRtAnchors = append(v.freeRtAnchors, idx)
 	hk.rtAnchorIdx = 0
+	if v.liveRtAnchors > 0 {
+		v.liveRtAnchors--
+	}
+	if onUnmount != nil {
+		onUnmount()
+	}
+	if hitOwner != 0 && v.surf != nil && v.surf.Hit() != nil {
+		v.surf.Hit().RemoveOwner(hitOwner)
+	}
 }
 
 func (v *View) nodeHasAnchor(n *hotNode) bool {
-	if n == nil || n.coldLayout == 0 {
+	if v.liveRtAnchors == 0 || n == nil || n.coldLayout == 0 {
 		return false
 	}
 	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
@@ -84,6 +90,9 @@ func (v *View) nodeHasAnchor(n *hotNode) bool {
 }
 
 func (v *View) pruneDroppedDrawAndAnchor(id NodeID) {
+	if v.liveDraws == 0 && v.liveRtAnchors == 0 {
+		return
+	}
 	n := &v.nodes[id]
 	if n.coldLayout == 0 {
 		return
@@ -107,9 +116,9 @@ func (v *View) pruneDroppedDrawAndAnchor(id NodeID) {
 // Anchor attaches a retained L1 anchor callback to this node.
 //
 // L2 allocates an isolated scene.LayerID participating in layout, clipping, scroll,
-// and z-order, invoking fn on mount and whenever Bounds, Visible, Layer, or the
-// owning build changes. On unmount or View.Detach, OnUnmount fires once cleanly
-// and retained hit regions / layer resources are freed automatically.
+// and z-order, invoking fn on mount and whenever Bounds, VisibleRect, Visible,
+// Layer, or the owning build changes. On unmount or View.Detach, OnUnmount fires
+// once cleanly and retained hit regions / layer resources are freed automatically.
 func (h Handle) Anchor(fn func(a *NodeAnchor)) Handle {
 	if h.id == 0 || h.c == nil || h.c.v == nil {
 		return h
@@ -135,6 +144,9 @@ func (h Handle) Anchor(fn func(a *NodeAnchor)) Handle {
 }
 
 func (v *View) syncNodeAnchor(id NodeID, layer scene.LayerID, w, h float32) {
+	if v.liveRtAnchors == 0 {
+		return
+	}
 	n := &v.nodes[id]
 	if n.coldLayout == 0 {
 		return
@@ -153,8 +165,11 @@ func (v *View) syncNodeAnchor(id NodeID, layer scene.LayerID, w, h float32) {
 		return
 	}
 
-	wx, wy := v.nodeWorldOrigin(id)
-	bounds := geom.RectF{X: float64(wx), Y: float64(wy), W: float64(w), H: float64(h)}
+	bounds, visRect := v.nodeBoundsAndVisible(id)
+	if bounds.W != float64(w) || bounds.H != float64(h) {
+		bounds.W = float64(w)
+		bounds.H = float64(h)
+	}
 
 	sa.anchor.Surface = v.surf
 	sa.anchor.Layer = layer
@@ -162,20 +177,50 @@ func (v *View) syncNodeAnchor(id NodeID, layer scene.LayerID, w, h float32) {
 		sa.anchor.HitOwner = v.surf.AllocHitOwner()
 	}
 	sa.anchor.Bounds = bounds
+	sa.anchor.VisibleRect = visRect
 	sa.anchor.Visible = true
 
-	if !sa.mounted || sa.dirty || sa.lastLayer != layer || sa.lastBounds != bounds || !sa.lastVisible {
+	if !sa.mounted || sa.dirty || sa.lastLayer != layer ||
+		sa.lastBounds != bounds || sa.lastVisibleRect != visRect || !sa.lastVisible {
 		sa.mounted = true
 		sa.unmounted = false
 		sa.dirty = false
 		sa.lastLayer = layer
 		sa.lastBounds = bounds
+		sa.lastVisibleRect = visRect
 		sa.lastVisible = true
 		sa.fn(&sa.anchor)
 	}
 }
 
+func (v *View) refreshAnchorsOnMotion() {
+	if v.liveRtAnchors == 0 {
+		return
+	}
+	for i := 1; i < len(v.rtAnchors); i++ {
+		sa := &v.rtAnchors[i]
+		if sa.node == 0 || !sa.mounted || sa.unmounted || !sa.lastVisible || sa.fn == nil {
+			continue
+		}
+		if int(sa.node) >= len(v.nodes) || !v.nodes[sa.node].isAlive() || !v.isNodeVisibleInTree(sa.node) {
+			continue
+		}
+		bounds, visRect := v.nodeBoundsAndVisible(sa.node)
+		if bounds == sa.lastBounds && visRect == sa.lastVisibleRect {
+			continue
+		}
+		sa.anchor.Bounds = bounds
+		sa.anchor.VisibleRect = visRect
+		sa.lastBounds = bounds
+		sa.lastVisibleRect = visRect
+		sa.fn(&sa.anchor)
+	}
+}
+
 func (v *View) hideNodeAnchor(id NodeID) {
+	if v.liveRtAnchors == 0 {
+		return
+	}
 	n := &v.nodes[id]
 	if n.coldLayout == 0 {
 		return
@@ -191,7 +236,9 @@ func (v *View) hideNodeAnchor(id NodeID) {
 	sa := &v.rtAnchors[idx]
 	if sa.mounted && !sa.unmounted && sa.lastVisible && sa.fn != nil {
 		sa.anchor.Visible = false
+		sa.anchor.VisibleRect = geom.RectF{}
 		sa.lastVisible = false
+		sa.lastVisibleRect = geom.RectF{}
 		sa.fn(&sa.anchor)
 	}
 }

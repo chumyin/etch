@@ -4,6 +4,7 @@ import (
 	"math"
 	"unsafe"
 
+	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/motion"
@@ -20,6 +21,24 @@ var _ = [1]struct{}{}[unsafe.Sizeof(Color{})-20]
 
 // Transparent is a zero-alpha literal Color.
 var Transparent Color
+
+// FromPaint converts a straight-alpha Tier-0 paint.Color into a premultiplied ui.Color.
+func FromPaint(c paint.Color) Color {
+	return RGBA(c.R, c.G, c.B, c.A)
+}
+
+// Paint converts premultiplied ui.Color into straight-alpha paint.Color for .Draw/.DrawOver.
+func (c Color) Paint() paint.Color {
+	a := clamp01(c.A)
+	if a <= 0 {
+		return paint.Color{}
+	}
+	if a >= 1 {
+		return paint.RGBA(clamp01(c.R), clamp01(c.G), clamp01(c.B), 1)
+	}
+	invA := 1.0 / a
+	return paint.RGBA(clamp01(c.R*invA), clamp01(c.G*invA), clamp01(c.B*invA), a)
+}
 
 // RGBA constructs a literal premultiplied Color from straight [0..1] RGBA channels.
 func RGBA(r, g, b, a float32) Color {

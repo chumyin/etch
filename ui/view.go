@@ -8,7 +8,6 @@ import (
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
@@ -61,10 +60,12 @@ type View struct {
 	freeHooks             []uint32
 	drawNodes             []nodeDraw
 	freeDraws             []uint32
+	liveDraws             int
 	rtAnchors             []nodeSurfaceAnchor
 	freeRtAnchors         []uint32
-	painter               paint.Painter
-	paintSink             engine.CanvasSink
+	liveRtAnchors         int
+	drawScratch           *viewDrawScratch
+	lastDrawRepackEpoch   uint64
 	interacts             []nodeInteract
 	freeInteracts         []uint32
 	accessNodes           []nodeAccess
@@ -1209,7 +1210,10 @@ func (tv *TestView) Settle(maxFrames int) int {
 	for frames < maxFrames {
 		tv.StepFrame(16 * time.Millisecond)
 		frames++
-		if tv.Harness.Surface.Motion().ActiveCount() == 0 {
+		mot := tv.Harness.Surface.Motion()
+		tbl := tv.Harness.Surface.Bindings()
+		pendingScopes := tbl != nil && tbl.Scopes.Count() > 0
+		if mot.ActiveCount() == 0 && mot.PendingSettleCount() == 0 && !pendingScopes {
 			break
 		}
 	}

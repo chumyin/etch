@@ -22,20 +22,28 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 	// If only GPU param/motion/paint updated cleanly without structural/layout changes, skip arena walk.
 	if dirty&(geom.DirtyTree|geom.DirtyLayout) == 0 && v.rootNode != 0 &&
 		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
-		if v.layoutHoverCount > 0 && dirty&geom.DirtyMotion != 0 {
-			if px, py, ok := s.LastPointerPos(); ok {
-				v.refreshLayoutHover(px, py)
-			} else if v.hasPointerPos {
-				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
+		if v.liveDraws > 0 && dirty&geom.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastDrawRepackEpoch {
+			v.invalidateDrawNodes()
+		}
+		if v.nodes[v.rootNode].dirty == 0 {
+			if v.liveRtAnchors > 0 && dirty&geom.DirtyMotion != 0 {
+				v.refreshAnchorsOnMotion()
 			}
+			if v.layoutHoverCount > 0 && dirty&geom.DirtyMotion != 0 {
+				if px, py, ok := s.LastPointerPos(); ok {
+					v.refreshLayoutHover(px, py)
+				} else if v.hasPointerPos {
+					v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
+				}
+			}
+			if v.imeActive && dirty&geom.DirtyMotion != 0 {
+				v.syncTextInput()
+			}
+			if dirty&geom.DirtyMotion != 0 && dirty&geom.DirtyAccess == 0 && s.AccessibilityOn() {
+				v.onAccess(s)
+			}
+			return
 		}
-		if v.imeActive && dirty&geom.DirtyMotion != 0 {
-			v.syncTextInput()
-		}
-		if dirty&geom.DirtyMotion != 0 && dirty&geom.DirtyAccess == 0 && s.AccessibilityOn() {
-			v.onAccess(s)
-		}
-		return
 	}
 
 	if v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
@@ -236,12 +244,7 @@ func (v *View) nodeRadii(n *hotNode) [4]float32 {
 	return [4]float32{}
 }
 
-func (v *View) cleanupUnlayered(id NodeID) {
-	n := &v.nodes[id]
-	if n.layer != 0 {
-		v.surf.Scene().Layers().Free(n.layer)
-		n.layer = 0
-	}
+func (v *View) cleanupLayerSidecars(n *hotNode) {
 	if n.coldLayer != 0 {
 		v.freeColdLayerBindingsOnly(&v.coldLayers[n.coldLayer])
 	}
@@ -252,6 +255,27 @@ func (v *View) cleanupUnlayered(id NodeID) {
 			cs.shadowChunk = 0
 		}
 	}
+}
+
+func (v *View) cleanupUnlayered(id NodeID) {
+	n := &v.nodes[id]
+	if n.layer != 0 {
+		v.surf.Scene().Layers().Free(n.layer)
+		n.layer = 0
+	}
+	v.cleanupLayerSidecars(n)
+}
+
+func (v *View) hideLayerInPlace(id NodeID) {
+	n := &v.nodes[id]
+	if n.layer != 0 {
+		sc := v.surf.Scene()
+		if cur, ok := sc.Layers().Get(n.layer); ok && cur.Flags&scene.LayerVisible != 0 {
+			cur.Flags &^= scene.LayerVisible
+			sc.Layers().Set(n.layer, cur)
+		}
+	}
+	v.cleanupLayerSidecars(n)
 }
 
 func (v *View) commitScale() float32 {
@@ -354,7 +378,11 @@ func (v *View) hideSubtreeResources(id NodeID) {
 		sc.FreeChunk(n.chunk)
 		n.chunk = 0
 	}
-	v.cleanupUnlayered(id)
+	if v.nodeHasAnchor(n) {
+		v.hideLayerInPlace(id)
+	} else {
+		v.cleanupUnlayered(id)
+	}
 	if n.coldLayout != 0 {
 		v.removeNodeHitRegion(id)
 		v.cleanupScrollLayer(n.coldLayout)
@@ -525,7 +553,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			drawZ = -1
 			overZ = 1
 		}
-		if needsLayer || id == v.rootNode || (n.kind == nodeText && n.hasVisualPaint()) {
+		if needsLayer || id == v.rootNode || (n.kind == nodeText && n.hasVisualPaint()) || (hasDraw && n.hasVisualPaint()) {
 			v.primBuf = v.primBuf[:0]
 			if needsLayer {
 				v.appendNodePrimitivesBox(id, effLayer, 0, 0, layerW, layerH, clippedOuterShadow)
@@ -568,7 +596,10 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	hasDraw := v.nodeHasDraw(n)
 	hasAnchor := v.nodeHasAnchor(n)
 	drawZ := v.minBgZForContainer(n)
-	overZ := v.maxOverZForContainer(n)
+	var overZ int32
+	if hasDraw {
+		overZ = v.maxOverZForContainer(n)
+	}
 	bgZ := drawZ
 	if hasDraw {
 		bgZ = drawZ - 1
@@ -615,14 +646,14 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			}
 		}
 	}
+	if hasAnchor {
+		v.syncNodeAnchor(id, effLayer, n.rect[2], n.rect[3])
+	}
 	if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
 		effLayer = v.syncScrollContentLayer(id, effLayer, n.coldLayout)
 		childOX, childOY = 0, 0
 	} else if n.layoutFlags&layoutFlagScroll == 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
 		v.freeColdScroll(&v.coldLayouts[n.coldLayout])
-	}
-	if hasAnchor {
-		v.syncNodeAnchor(id, effLayer, n.rect[2], n.rect[3])
 	}
 	v.commitChildList(id, effLayer, childOX, childOY)
 	v.nodes[id].dirty = 0
@@ -705,7 +736,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 			ch = v.nodes[ch].nextSibling
 			continue
 		}
-		if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].hookIdx != 0 {
+		if (v.liveDraws > 0 || v.liveRtAnchors > 0) && cn.dirty&nodeDirtyBuild != 0 && cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].hookIdx != 0 {
 			v.pruneDroppedDrawAndAnchor(ch)
 		}
 		chNeedsLayer := v.nodeNeedsLayer(cn)
@@ -805,11 +836,14 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 			if hk.interactIdx != 0 && v.interacts[hk.interactIdx].hasPortal {
 				return true
 			}
-			if hk.rtAnchorIdx != 0 && v.rtAnchors[hk.rtAnchorIdx].fn != nil {
+			if v.liveRtAnchors > 0 && hk.rtAnchorIdx != 0 && v.rtAnchors[hk.rtAnchorIdx].fn != nil {
 				return true
 			}
-			if hk.drawIdx != 0 && v.drawNodes[hk.drawIdx].overFn != nil && n.firstChild != 0 {
-				return true
+			if v.liveDraws > 0 && hk.drawIdx != 0 {
+				nd := &v.drawNodes[hk.drawIdx]
+				if (nd.drawFn != nil || nd.overFn != nil) && (n.firstChild != 0 || n.hasVisualPaint() || (nd.drawFn != nil && nd.overFn != nil)) {
+					return true
+				}
 			}
 		}
 	}
@@ -1481,9 +1515,10 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 		return sx, sy, sw, sh
 	}
 
+	hasClip := (cl != nil && cl.clip != ClipNone) || n.layoutFlags&layoutFlagScroll != 0 || v.nodeHasAnchor(n)
 	if n.dirty&nodeDirtyBuild == 0 && cl.layerBind != 0 {
 		tbl.SetLayerBaseExact(cl.layerBind, baseX, baseY, sxVal, syVal, rotVal, baseOp)
-		tbl.SetLayerClip(cl.layerBind, cl.clip != ClipNone || n.layoutFlags&layoutFlagScroll != 0, flags, desc.ClipBounds, radii, 0)
+		tbl.SetLayerClip(cl.layerBind, hasClip, flags, desc.ClipBounds, radii, 0)
 		return sx, sy, sw, sh
 	}
 
@@ -1496,7 +1531,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 		ExplicitBaseScale: true,
 		BaseRot:           rotVal,
 		BaseOpacity:       baseOp,
-		HasClip:           cl.clip != ClipNone || n.layoutFlags&layoutFlagScroll != 0,
+		HasClip:           hasClip,
 		ClipFlags:         flags,
 		BaseClip:          desc.ClipBounds,
 		BaseClipRadii:     radii,

@@ -9,12 +9,13 @@ import (
 
 // Zero-cost type and preset aliases so everyday apps need only import ui.
 type (
-	TextStyle   = text.Style
-	SpringSpec  = motion.SpringSpec
-	TweenSpec   = motion.TweenSpec
-	BlendMode   = scene.BlendMode
-	BorderStyle = scene.BorderSubStyle
-	MixSpace    = binding.MixSpace
+	TextStyle      = text.Style
+	SpringSpec     = motion.SpringSpec
+	TweenSpec      = motion.TweenSpec
+	TransitionSpec = motion.TransitionSpec
+	BlendMode      = scene.BlendMode
+	BorderStyle    = scene.BorderSubStyle
+	MixSpace       = binding.MixSpace
 )
 
 var (
@@ -26,6 +27,9 @@ var (
 	EaseStandard = motion.EaseStandard
 	EaseInOut    = motion.EaseInOut
 	EaseOutCubic = motion.EaseOutCubic
+
+	TransitionDefault = motion.DefaultTransitionSpec
+	TransitionInstant = motion.TransitionSpec{Instant: true}
 )
 
 const (
