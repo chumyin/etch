@@ -17,6 +17,7 @@ layout(location = 3) flat out uint v_prim_id;
 layout(location = 4) flat out vec4 v_color;
 layout(location = 5) flat out vec4 v_uv_rect;
 layout(location = 6) flat out uint v_meta;
+layout(location = 7) flat out vec4 v_tint;
 
 vec4 resolve_quad_color(PrimitiveGPU p) {
     if ((prim_flags(p) & PRIM_FLAG_INLINE_COLOR) != 0u) {
@@ -39,7 +40,10 @@ void main() {
     float scale = max(u.scale, 1e-6);
     uint lflags = layer_flags(layer);
     bool has_clip = ((lflags & LAYER_FLAG_HAS_CLIP_CHAIN) != 0u) || ((lflags & LAYER_CLIP_TIER_MASK) != CLIP_NONE);
-    v_color = resolve_quad_color(p) * layer.opacity;
+    vec4 raw_col = resolve_quad_color(p);
+    v_color = raw_col * layer.opacity;
+    bool has_explicit_col = (prim_param_id(p) != 0u) || ((prim_flags(p) & PRIM_FLAG_INLINE_COLOR) != 0u);
+    v_tint = (has_explicit_col && raw_col.a > 0.0) ? v_color : vec4(layer.opacity);
     v_uv_rect = p.uv_or_radii;
     v_meta = (layer_id << 16u) | (has_clip ? 2u : 0u);
     if ((lflags & LAYER_FLAG_TRANSFORM_3D) != 0u && u.xform3d_count > 0u) {

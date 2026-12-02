@@ -15,44 +15,31 @@ layout(location = 0) in vec2 v_local_px;
 layout(location = 1) in vec2 v_world_px;
 layout(location = 2) in vec2 v_norm_uv;
 layout(location = 3) flat in uint v_prim_id;
+layout(location = 4) flat in vec4 v_color;
+layout(location = 5) flat in vec4 v_uv_rect;
+layout(location = 6) flat in uint v_meta;
+layout(location = 7) flat in vec4 v_tint;
 
 layout(location = 0) out vec4 o_color;
 
-vec4 resolve_color(PrimitiveGPU p) {
-    if ((prim_flags(p) & PRIM_FLAG_INLINE_COLOR) != 0u) {
-        return unpack_rgba8(prim_inline_color(p));
-    }
-    uint pid = prim_param_id(p);
-    if (pid > 0u && pid < u.param_count) {
-        return params[pid].color;
-    }
-    return vec4(0.0);
-}
-
 void main() {
-    PrimitiveGPU p = prims[v_prim_id];
-    LayerGPU layer = layers[prim_layer_id(p)];
-    float scale = u.scale;
-
-    vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
-    float clip_cov = eval_layer_clip(layer, scale, frag_px, u.clip_count, u.flags) * layer.opacity;
-    if (clip_cov <= 0.0) {
-        discard;
-    }
     if (v_norm_uv.x < 0.0 || v_norm_uv.x >= 1.0 || v_norm_uv.y < 0.0 || v_norm_uv.y >= 1.0) {
         discard;
     }
+    float clip_cov = 1.0;
+    if ((v_meta & 2u) != 0u) {
+        LayerGPU layer = layers[v_meta >> 16u];
+        vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
+        clip_cov = eval_layer_clip(layer, u.scale, frag_px, u.clip_count, u.flags);
+        if (clip_cov <= 0.0) {
+            discard;
+        }
+    }
     vec2 sz = vec2(textureSize(tex0, 0));
-    vec2 uv = clamp_atlas_uv(p.uv_or_radii, v_norm_uv, sz);
+    vec2 uv = clamp_atlas_uv(v_uv_rect, v_norm_uv, sz);
     vec4 c = texture(tex0, uv);
     if (c.a <= 0.0) {
         discard;
     }
-    if (prim_param_id(p) != 0u || (prim_flags(p) & PRIM_FLAG_INLINE_COLOR) != 0u) {
-        vec4 tint = resolve_color(p);
-        if (tint.a > 0.0) {
-            c *= tint;
-        }
-    }
-    o_color = c * clip_cov;
+    o_color = c * v_tint * clip_cov;
 }
