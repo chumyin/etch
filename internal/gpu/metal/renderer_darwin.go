@@ -114,10 +114,10 @@ type Renderer struct {
 	passDirtyBuf      [1]image.Rectangle
 	transientSharpIdx int
 
-	// Triple-buffered in-flight synchronization.
-	inflightCmds      [maxInFlight]id
-	inflightDrawables [maxInFlight]id
-	frameIdx          uint64
+	// Triple-buffered in-flight synchronization + off-main-thread drawable prefetch.
+	inflightCmds [maxInFlight]id
+	fetcher      drawableFetcher
+	frameIdx     uint64
 	frameSeq          atomic.Uint64
 	residency         platform.ResidencyTier
 
@@ -180,7 +180,7 @@ func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
 	msg1(layer, selSetPixelFormat, uintptr(pixelFmt))
 	msg1(layer, selSetMaximumDrawableCount, maxInFlight)
 	msg1(layer, selSetDisplaySyncEnabled, displaySync)
-	msg1(layer, selSetAllowsNextDrawableTimeout, 0)
+	msg1(layer, selSetAllowsNextDrawableTimeout, 1)
 	msg1(layer, selSetFramebufferOnly, 1)
 	setLayerDrawableSize(layer, float64(physW), float64(physH))
 
@@ -320,10 +320,14 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		r.scale = scale
 	}
 	if width == r.width && height == r.height && (!r.isOffscreen || r.offscreenTex != 0) {
-		if r.metalLayer != 0 {
+		if !r.isOffscreen && r.metalLayer != 0 {
+			r.fetcher.drain()
 			setLayerDrawableSize(r.metalLayer, float64(width), float64(height))
 		}
 		return nil
+	}
+	if !r.isOffscreen {
+		r.fetcher.drain()
 	}
 	r.waitAllInFlight()
 	r.width = width
@@ -367,6 +371,9 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 
 	r.residency = tier
 	if tier != platform.ResidencyActive {
+		if !r.isOffscreen {
+			r.fetcher.drain()
+		}
 		r.waitAllInFlight()
 	}
 	var blurPurgeBytes uint64
@@ -406,6 +413,9 @@ func (r *Renderer) Destroy() {
 	defer r.endPool(pool)
 
 	r.abortFrame()
+	if !r.isOffscreen {
+		r.fetcher.stop()
+	}
 	r.waitAllInFlight()
 	r.seenDrawables = [maxInFlight]id{}
 	r.seenDrawableSeq = [maxInFlight]uint64{}
@@ -517,17 +527,13 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	frame := r.frameSeq.Add(1)
 	r.curSlot = slotIdx
 
-	// Wait on the 3-frames-old command buffer before releasing its drawable or reusing UMA memory.
+	// Wait on the 3-frames-old command buffer before reusing UMA memory.
 	if prevCmd := r.inflightCmds[slotIdx]; prevCmd != 0 {
 		t0 := time.Now()
 		r.cs.msg0(prevCmd, selWaitUntilCompleted)
 		stallNS += time.Since(t0).Nanoseconds()
 		r.cs.releaseObj(prevCmd)
 		r.inflightCmds[slotIdx] = 0
-	}
-	if prevDraw := r.inflightDrawables[slotIdx]; prevDraw != 0 {
-		r.cs.releaseObj(prevDraw)
-		r.inflightDrawables[slotIdx] = 0
 	}
 
 	needBlur := plan.Flags&scene.PlanHasBlur != 0
@@ -603,6 +609,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			wantFBOnly = true
 		}
 		if !r.fbOnlyInit || r.fbOnly != wantFBOnly {
+			r.fetcher.drain()
 			var v uintptr
 			if wantFBOnly {
 				v = 1
@@ -642,14 +649,13 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		targetTex = r.offscreenTex
 	} else {
 		t0 := time.Now()
-		drawable := r.cs.msg0(r.metalLayer, selNextDrawable)
+		drawable := r.fetcher.take(&r.cs, r.metalLayer)
 		stallNS += time.Since(t0).Nanoseconds()
 		if drawable == 0 {
 			r.abortFrame()
 			return stats, gpu.ErrFrameSkipped
 		}
-		// Retain autoreleased CAMetalDrawable until waitUntilCompleted after Present.
-		r.cs.msg0(drawable, selRetain)
+		// fetcher.take returns an already-retained CAMetalDrawable; Present releases it after commit.
 		r.curDrawable = drawable
 		targetTex = r.cs.msg0(drawable, selTexture)
 
@@ -1080,8 +1086,13 @@ func (r *Renderer) Present() error {
 			r.cs.releaseObj(drawable)
 		}
 	} else {
+		if drawable != 0 {
+			r.cs.releaseObj(drawable)
+		}
 		r.inflightCmds[r.curSlot] = cmd
-		r.inflightDrawables[r.curSlot] = drawable
+		if r.metalLayer != 0 && r.residency == platform.ResidencyActive {
+			r.fetcher.start(r.metalLayer)
+		}
 	}
 	if r.host != nil && !r.firstSent {
 		r.firstSent = true
@@ -1676,10 +1687,6 @@ func (r *Renderer) waitAllInFlight() {
 			r.cs.msg0(r.inflightCmds[i], selWaitUntilCompleted)
 			r.cs.releaseObj(r.inflightCmds[i])
 			r.inflightCmds[i] = 0
-		}
-		if r.inflightDrawables[i] != 0 {
-			r.cs.releaseObj(r.inflightDrawables[i])
-			r.inflightDrawables[i] = 0
 		}
 	}
 }

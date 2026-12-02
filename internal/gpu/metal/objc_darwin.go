@@ -25,6 +25,7 @@ var (
 	fnMTLCreateSystemDefaultDevice func() uintptr
 	fnDispatchDataCreate           func(buffer unsafe.Pointer, size uintptr, queue, destructor uintptr) uintptr
 	fnDispatchRelease              func(obj uintptr)
+	fnPthreadSetQoS                func(class uint32, relativePriority int32) int32
 	poolPushAddr                   uintptr
 	poolPopAddr                    uintptr
 
@@ -267,6 +268,9 @@ func init() {
 	purego.RegisterFunc(&fnMTLCreateSystemDefaultDevice, mustDlsym(libMetal, "MTLCreateSystemDefaultDevice"))
 	purego.RegisterFunc(&fnDispatchDataCreate, mustDlsym(libSystem, "dispatch_data_create"))
 	purego.RegisterFunc(&fnDispatchRelease, mustDlsym(libSystem, "dispatch_release"))
+	if qosAddr, qerr := purego.Dlsym(libSystem, "pthread_set_qos_class_self_np"); qerr == nil && qosAddr != 0 {
+		purego.RegisterFunc(&fnPthreadSetQoS, qosAddr)
+	}
 	poolPushAddr = mustDlsym(libObjc, "objc_autoreleasePoolPush")
 	poolPopAddr = mustDlsym(libObjc, "objc_autoreleasePoolPop")
 	purego.RegisterFunc(&fnMsgSendPtr, msgSendAddr)
