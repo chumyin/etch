@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"unicode"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/atlas"
@@ -390,6 +391,7 @@ type Layout struct {
 	decoCache  map[decoCacheKey][]Stroke
 	// Truncated reports that MaxLines cut the text.
 	Truncated bool
+	gen       uint64
 }
 
 type decoCacheKey struct {
@@ -1219,15 +1221,9 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 		s.useLayout(c)
 		return &c.layout
 	}
-	if l == nil || !alike(l, p) {
-		l = nil
-		if u, ok := s.layouts[unwrappedParams(p)]; ok && p.Width > 0 && alike(&u.layout, p) {
-			s.useLayout(u)
-			l = &u.layout
-		}
-	}
 	var c *cached
-	if l != nil {
+	var superseded *cached
+	if l != nil && alike(l, p) {
 		c = &cached{
 			layout: Layout{
 				Params:    l.Params,
@@ -1236,23 +1232,54 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 				Width:     l.Width,
 				Height:    l.Height,
 				Truncated: l.Truncated,
+				gen:       l.gen,
 			},
 			bytes: int(unsafe.Sizeof(cached{})),
 		}
 		c.layout.Params.Width, c.layout.Params.Justify, c.layout.Params.Balance, c.layout.Params.Pretty = p.Width, p.Justify, p.Balance, p.Pretty
 		c.bytes += realign(&c.layout, l)
 	} else {
-		// A short label may be a slice of a large document. Cache owned
-		// strings so the memory estimate reflects what those parameters
-		// keep alive.
-		p.Text = strings.Clone(p.Text)
-		p.Spans = strings.Clone(p.Spans)
-		p.Ellipsis = strings.Clone(p.Ellipsis)
-		p.Style.Family = strings.Clone(p.Style.Family)
-		p.Style.Features = strings.Clone(p.Style.Features)
-		p.Style.Lang = strings.Clone(p.Style.Lang)
-		c = s.layout(p)
-		c.bytes = layoutBytes(c)
+		// Clone strings before caching so a cached excerpt never pins a larger backing string.
+		clonedP := cloneParamsStrings(p)
+		if l != nil {
+			if cInc := s.layoutIncremental(l, clonedP); cInc != nil {
+				c = cInc
+				c.bytes = layoutBytes(c)
+				superseded = s.layouts[l.Params]
+			}
+		}
+		if c == nil {
+			var u *cached
+			if l == nil {
+				if uc, ok := s.layouts[unwrappedParams(p)]; ok && p.Width > 0 && alike(&uc.layout, p) {
+					s.useLayout(uc)
+					u = uc
+				}
+			}
+			if u != nil {
+				ul := &u.layout
+				c = &cached{
+					layout: Layout{
+						Params:    ul.Params,
+						Runes:     ul.Runes,
+						Lines:     ul.Lines,
+						Width:     ul.Width,
+						Height:    ul.Height,
+						Truncated: ul.Truncated,
+						gen:       ul.gen,
+					},
+					bytes: int(unsafe.Sizeof(cached{})),
+				}
+				c.layout.Params.Width, c.layout.Params.Justify, c.layout.Params.Balance, c.layout.Params.Pretty = p.Width, p.Justify, p.Balance, p.Pretty
+				c.bytes += realign(&c.layout, ul)
+			} else {
+				c = s.layout(clonedP)
+				c.bytes = layoutBytes(c)
+			}
+		}
+	}
+	if superseded != nil && superseded.bytes > 512<<10 {
+		s.removeLayout(superseded)
 	}
 	// A large paragraph is kept only where it fits next to the layouts
 	// recent frames used: evicting those for it would have the ordinary
@@ -1267,6 +1294,16 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 		s.useLayout(c)
 	}
 	return &c.layout
+}
+
+func cloneParamsStrings(p Params) Params {
+	p.Text = strings.Clone(p.Text)
+	p.Spans = strings.Clone(p.Spans)
+	p.Ellipsis = strings.Clone(p.Ellipsis)
+	p.Style.Family = strings.Clone(p.Style.Family)
+	p.Style.Features = strings.Clone(p.Style.Features)
+	p.Style.Lang = strings.Clone(p.Style.Lang)
+	return p
 }
 
 // alike reports whether p lays out as l, of the same text, but for where
@@ -1571,7 +1608,7 @@ func (s *System) layout(p Params) *cached {
 	if p.Spans != "" {
 		spans = DecodeSpans(p.Spans)
 	}
-	c := &cached{layout: Layout{Params: p, Runes: runes}}
+	c := &cached{layout: Layout{Params: p, Runes: runes, gen: s.gen}}
 	l := &c.layout
 	// The layout keeps its parameters as they came; the engine shapes in
 	// the system's language where they name none.
@@ -1691,6 +1728,420 @@ func (s *System) layout(p Params) *cached {
 			l.Width = max(l.Width, line.Width)
 		}
 	}
+	return c
+}
+
+func sameIncrementalShapeParams(a, b Params) bool {
+	a.Text, b.Text = "", ""
+	a.Spans, b.Spans = "", ""
+	return a == b
+}
+
+func commonSpanPrefixSuffix(a, b []Span, na, nb int) (head, tail int) {
+	if len(a) == 0 && len(b) == 0 {
+		return na, na
+	}
+	at := func(spans []Span, n, pos int) (Span, int) {
+		i := spanIndex(spans, pos)
+		if i == len(spans) {
+			return Span{}, n - pos
+		}
+		sp := spans[i]
+		left := sp.End - pos
+		sp.End = 0
+		return sp, left
+	}
+	atRev := func(spans []Span, pos int) (Span, int) {
+		i := spanIndex(spans, pos)
+		if i == len(spans) {
+			last := 0
+			if len(spans) > 0 {
+				last = spans[len(spans)-1].End
+			}
+			return Span{}, pos - last + 1
+		}
+		sp := spans[i]
+		start := 0
+		if i > 0 {
+			start = spans[i-1].End
+		}
+		sp.End = 0
+		return sp, pos - start + 1
+	}
+	n := min(na, nb)
+	for head < n {
+		sa, la := at(a, na, head)
+		sb, lb := at(b, nb, head)
+		if sa != sb {
+			break
+		}
+		head += max(min(la, lb), 1)
+	}
+	head = min(head, n)
+	rem := n - head
+	for tail < rem {
+		sa, la := atRev(a, na-1-tail)
+		sb, lb := atRev(b, nb-1-tail)
+		if sa != sb {
+			break
+		}
+		tail += max(min(la, lb), 1)
+	}
+	tail = min(tail, rem)
+	return head, tail
+}
+
+// layoutIncremental reuses unchanged '\n'-delimited prefix and suffix paragraphs
+// from prev when p edits only a localized subset of paragraphs under matching
+// style/width/alignment rules.
+func (s *System) layoutIncremental(prev *Layout, p Params) *cached {
+	if prev == nil || prev.gen != s.gen || len(prev.Lines) <= 1 || len(prev.Runes) == 0 ||
+		p.MaxLines > 0 || prev.Truncated || !sameIncrementalShapeParams(prev.Params, p) {
+		return nil
+	}
+	if p.Width <= 0 && p.Align != Left && p.Align != Start {
+		return nil
+	}
+	if p.Width <= 0 && p.Align == Start {
+		for i := range prev.Lines {
+			if prev.Lines[i].RTL {
+				return nil
+			}
+		}
+	}
+	oldStr := prev.Params.Text
+	newStr := p.Text
+	if oldStr == newStr && prev.Params.Spans == p.Spans {
+		return nil
+	}
+	if !strings.ContainsRune(oldStr, '\n') || !strings.ContainsRune(newStr, '\n') {
+		return nil
+	}
+	if len(oldStr) != 0 && !utf8.ValidString(oldStr) || !utf8.ValidString(newStr) {
+		return nil
+	}
+
+	nb := min(len(oldStr), len(newStr))
+	hb := 0
+	for hb < nb && oldStr[hb] == newStr[hb] {
+		hb++
+	}
+	midStartByte := hb
+	for midStartByte > 0 && oldStr[midStartByte-1] != '\n' {
+		midStartByte--
+	}
+
+	sb := 0
+	for sb < nb-midStartByte && oldStr[len(oldStr)-1-sb] == newStr[len(newStr)-1-sb] {
+		sb++
+	}
+	oldUnchangedByte := len(oldStr) - sb
+	oldTailByte := len(oldStr)
+	for pos := oldUnchangedByte; pos < len(oldStr); pos++ {
+		if oldStr[pos] == '\n' {
+			if pos+1 < len(oldStr) {
+				oldTailByte = pos + 1
+			}
+			break
+		}
+	}
+	tailBytes := len(oldStr) - oldTailByte
+	newTailByte := len(newStr) - tailBytes
+	if newTailByte < midStartByte || oldTailByte < midStartByte {
+		return nil
+	}
+
+	midStart := 0
+	if midStartByte > 0 {
+		midStart = utf8.RuneCountInString(oldStr[:midStartByte])
+	}
+	if midStart > len(prev.Runes) || (midStart > 0 && prev.Runes[midStart-1] != '\n') {
+		return nil
+	}
+	tailRunes := 0
+	if tailBytes > 0 {
+		tailRunes = utf8.RuneCountInString(oldStr[oldTailByte:])
+	}
+	oldTailStart := len(prev.Runes) - tailRunes
+	if tailRunes > 0 && (oldTailStart <= midStart || oldTailStart >= len(prev.Runes) || prev.Runes[oldTailStart-1] != '\n') {
+		oldTailStart = len(prev.Runes)
+		tailRunes = 0
+		oldTailByte = len(oldStr)
+		newTailByte = len(newStr)
+		tailBytes = 0
+	}
+
+	midRunes := []rune(newStr[midStartByte:newTailByte])
+	newRunes := make([]rune, midStart+len(midRunes)+tailRunes)
+	copy(newRunes[:midStart], prev.Runes[:midStart])
+	copy(newRunes[midStart:], midRunes)
+	copy(newRunes[midStart+len(midRunes):], prev.Runes[oldTailStart:])
+	newTailStart := midStart + len(midRunes)
+
+	var oldSpans, newSpans []Span
+	if prev.Params.Spans != "" {
+		oldSpans = DecodeSpans(prev.Params.Spans)
+	}
+	if p.Spans != "" {
+		newSpans = DecodeSpans(p.Spans)
+	}
+	if len(oldSpans) > 0 || len(newSpans) > 0 {
+		sHead, sTail := commonSpanPrefixSuffix(oldSpans, newSpans, len(prev.Runes), len(newRunes))
+		for midStart > sHead {
+			midStart--
+			for midStart > 0 && prev.Runes[midStart-1] != '\n' {
+				midStart--
+			}
+		}
+		if tailRunes > 0 {
+			minOldTail := len(prev.Runes) - sTail
+			for oldTailStart < minOldTail || oldTailStart <= midStart {
+				for oldTailStart < len(prev.Runes) && prev.Runes[oldTailStart-1] != '\n' {
+					oldTailStart++
+				}
+				if oldTailStart >= minOldTail && oldTailStart > midStart {
+					break
+				}
+				oldTailStart++
+				if oldTailStart >= len(prev.Runes) {
+					break
+				}
+			}
+			if oldTailStart >= len(prev.Runes) || prev.Runes[oldTailStart-1] != '\n' {
+				oldTailStart = len(prev.Runes)
+				tailRunes = 0
+			} else {
+				tailRunes = len(prev.Runes) - oldTailStart
+			}
+			newTailStart = len(newRunes) - tailRunes
+		}
+	}
+
+	prefixLineEnd := 0
+	if midStart > 0 {
+		prefixLineEnd, _ = slices.BinarySearchFunc(prev.Lines, midStart, func(l Line, target int) int {
+			if l.Start < target {
+				return -1
+			}
+			return 1
+		})
+		if prefixLineEnd == 0 || prev.Lines[prefixLineEnd-1].End != midStart-1 {
+			return nil
+		}
+	}
+
+	suffixLineStart := len(prev.Lines)
+	hasSuffix := tailRunes > 0 && oldTailStart > midStart
+	if hasSuffix {
+		suffixLineStart, _ = slices.BinarySearchFunc(prev.Lines, oldTailStart, func(l Line, target int) int {
+			if l.Start < target {
+				return -1
+			}
+			return 1
+		})
+		if suffixLineStart <= prefixLineEnd || suffixLineStart >= len(prev.Lines) || prev.Lines[suffixLineStart].Start != oldTailStart {
+			hasSuffix = false
+			suffixLineStart = len(prev.Lines)
+		}
+	}
+	if prefixLineEnd == 0 && !hasSuffix {
+		return nil
+	}
+
+	s.made++
+	s.engine().resetScratch()
+	m := metricsOf(s.font(p.Style), p.Style)
+
+	workP := p
+	if workP.Style.Lang == "" {
+		workP.Style.Lang = s.lang
+	}
+	if workP.Style.TabSize > 0 && strings.ContainsRune(p.Text, '\t') {
+		workP.Style.tabStop = s.tabStop(workP.Style)
+	}
+
+	c := &cached{layout: Layout{Params: p, Runes: newRunes, gen: s.gen}}
+	l := &c.layout
+	lines := make([]Line, 0, prefixLineEnd+max(len(prev.Lines)-suffixLineStart, 0)+8)
+
+	var y float32
+	if prefixLineEnd > 0 {
+		lines = append(lines, prev.Lines[:prefixLineEnd]...)
+		for i := range lines {
+			lines[i].carets, lines[i].stops, lines[i].upstream = nil, nil, nil
+		}
+		lastPre := &lines[prefixLineEnd-1]
+		y = lastPre.Y + lastPre.Height
+	}
+
+	midFirstLine := len(lines)
+	if hasSuffix {
+		midEnd := newTailStart - 1
+		for start := midStart; start <= midEnd; {
+			end := start
+			for end < midEnd && newRunes[end] != '\n' {
+				end++
+			}
+			lines, _ = s.paragraph(lines, workP, newSpans, newRunes, start, end, 0, true, m, &y)
+			start = end + 1
+		}
+	} else {
+		for start := midStart; start <= len(newRunes); {
+			end := start
+			for end < len(newRunes) && newRunes[end] != '\n' {
+				end++
+			}
+			lines, _ = s.paragraph(lines, workP, newSpans, newRunes, start, end, 0, end < len(newRunes), m, &y)
+			start = end + 1
+		}
+	}
+	midLastLine := len(lines)
+
+	indent := max(workP.Indent, 0)
+	if midFirstLine == 0 && len(lines) > 0 {
+		l.Width = max(l.Width, lines[0].Width+indent)
+	}
+	for i := 0; i < prefixLineEnd; i++ {
+		w := lines[i].Width
+		if i == 0 {
+			w += indent
+		}
+		l.Width = max(l.Width, w)
+	}
+	for i := midFirstLine; i < midLastLine; i++ {
+		w := lines[i].Width
+		if i == 0 {
+			w += indent
+		}
+		l.Width = max(l.Width, w)
+		if p.Width <= 0 && workP.Align == Start && lines[i].RTL {
+			// Fallback if middle paragraphs introduced RTL under unconstrained Start alignment.
+			return s.layout(p)
+		}
+	}
+
+	box := l.Width
+	if workP.Width > 0 {
+		box = workP.Width
+	}
+	justify := workP.Justify && workP.Width > 0 && !workP.NoWrap
+	for i := midFirstLine; i < midLastLine; i++ {
+		line := &lines[i]
+		lo, hi := float32(0), box
+		if i == 0 {
+			if line.RTL {
+				hi -= indent
+			} else {
+				lo += indent
+			}
+		}
+		align := workP.Align
+		if line.RTL {
+			switch align {
+			case Start:
+				align = End
+			case End:
+				align = Start
+			}
+		}
+		var dx float32
+		last := line.End == len(newRunes) || newRunes[line.End] == '\n'
+		if justify && !last {
+			if left, ok := justifyLine(line, newRunes, hi-lo); ok {
+				align, lo = Left, lo-left
+				l.Width = max(l.Width, line.Width)
+			}
+		}
+		switch align {
+		case Center:
+			dx = lo + (hi-lo-line.Width)/2
+		case End, Right:
+			dx = hi - line.Width
+		default:
+			dx = lo
+		}
+		if dx != 0 {
+			line.X += dx
+			for j := range line.Glyphs {
+				line.Glyphs[j].X += dx
+			}
+		}
+	}
+
+	if hasSuffix {
+		suffix := prev.Lines[suffixLineStart:]
+		dRunes := newTailStart - oldTailStart
+		dy := y - suffix[0].Y
+		totalGlyphs := 0
+		for i := range suffix {
+			totalGlyphs += len(suffix[i].Glyphs)
+		}
+		var room []Glyph
+		if totalGlyphs > 0 {
+			room = make([]Glyph, totalGlyphs)
+		}
+		for i := range suffix {
+			sl := suffix[i]
+			sl.carets, sl.stops, sl.upstream = nil, nil, nil
+			sl.Start += dRunes
+			sl.End += dRunes
+			sl.Y += dy
+			sl.Baseline += dy
+			l.Width = max(l.Width, sl.Width)
+			k := len(sl.Glyphs)
+			if k > 0 {
+				dst := room[:k:k]
+				room = room[k:]
+				copy(dst, sl.Glyphs)
+				if dy != 0 || dRunes != 0 {
+					for gi := range dst {
+						dst[gi].Y += dy
+						if dst[gi].Cluster >= 0 {
+							dst[gi].Cluster += dRunes
+						}
+					}
+				}
+				sl.Glyphs = dst
+			} else {
+				sl.Glyphs = nil
+			}
+			y = sl.Y + sl.Height
+			lines = append(lines, sl)
+		}
+	}
+
+	// Touch font residency timestamps once per font run across reused lines.
+	useSeq := s.fontUseSeq.Add(1)
+	var priv uint64
+	if s.hasPrivateFonts {
+		priv = s.id
+	}
+	var rend [3]string
+	if s.rendering != nil {
+		rend = *s.rendering
+	}
+	var lastFont *Font
+	for i := range lines {
+		for j := range lines[i].Glyphs {
+			f := lines[i].Glyphs[j].Font
+			if f == nil || f == lastFont {
+				continue
+			}
+			lastFont = f
+			atomic.StoreUint64(&f.lastUsed, useSeq)
+			if f.face.valid {
+				if priv != 0 {
+					f.face.privateSys = priv
+				}
+				if s.rendering != nil {
+					f.face.rendering = rend
+				}
+			}
+		}
+	}
+
+	l.Lines = lines
+	l.Height = y
 	return c
 }
 

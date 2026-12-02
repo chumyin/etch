@@ -417,7 +417,7 @@ func (b *TextBlock) rebuildLayout() {
 		b.layoutDirty = false
 		return
 	}
-	b.layout = b.sys.Layout(b.spec.Params)
+	b.layout = b.sys.LayoutFrom(b.layout, b.spec.Params)
 	b.layoutDirty = false
 	b.chunkDirty = true
 	b.overlayDirty = true
