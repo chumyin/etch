@@ -105,6 +105,9 @@ type Surface struct {
 	focused         bool
 	accessOn        bool
 	shortcutCapture bool
+	hasPointerPos   bool
+	lastPointerX    float32
+	lastPointerY    float32
 	builtOnce       bool
 	presentedFirst  bool
 	hadCompLayers   bool
@@ -325,14 +328,16 @@ func (s *Surface) ReportContentSize(w, h float64) {
 
 // AccessibilityOn reports whether assistive technology is currently active for s.
 func (s *Surface) AccessibilityOn() bool {
-	if s == nil {
-		return false
+	return s != nil && s.accessOn
+}
+
+// LastPointerPos returns the most recent surface-local pointer DIP coordinates and
+// whether the pointer is currently tracked inside the surface.
+func (s *Surface) LastPointerPos() (x, y float32, ok bool) {
+	if s == nil || !s.hasPointerPos {
+		return 0, 0, false
 	}
-	if s.accessOn {
-		return true
-	}
-	c := s.conn.Load()
-	return c != nil && c.Env.AccessibilityOn
+	return s.lastPointerX, s.lastPointerY, true
 }
 
 // DIPViewport returns the logical DIP bounds [0, 0, w, h] corresponding to s's viewport.
@@ -903,7 +908,7 @@ func (s *Surface) applyFocus(focused bool, now time.Duration) {
 	s.scheduleResidencyTimer(nextCheck)
 }
 
-func (s *Surface) applyAccessibility(on bool, wake probe.WakeReason) {
+func (s *Surface) applyAccessibility(on bool, wake probe.WakeReason, notify bool) {
 	if s.accessOn == on {
 		return
 	}
@@ -911,6 +916,9 @@ func (s *Surface) applyAccessibility(on bool, wake probe.WakeReason) {
 	s.env.AccessibilityOn = on
 	if on {
 		s.markDirtyOnMain(content.DirtyAccess, wake)
+	}
+	if notify && s.cb.OnEnvChanged != nil && !s.detached.Load() {
+		s.cb.OnEnvChanged(s, s.env, content.EnvAccessibility)
 	}
 }
 
@@ -948,7 +956,7 @@ func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
 		s.applyFocus(env.Focused, now)
 	}
 	if mask&content.EnvAccessibility != 0 {
-		s.applyAccessibility(env.AccessibilityOn, probe.WakeEnv)
+		s.applyAccessibility(env.AccessibilityOn, probe.WakeEnv, false)
 	}
 	s.syncTextEnv(env, mask)
 	if mask&content.EnvPreferences != 0 && s.motion != nil {
@@ -1069,9 +1077,9 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 	case platform.SurfaceFocus, platform.SurfaceBlur:
 		s.applyFocus(ev.Kind == platform.SurfaceFocus, now)
 	case platform.AccessibilityOn:
-		s.applyAccessibility(true, probe.WakeExplicit)
+		s.applyAccessibility(true, probe.WakeExplicit, true)
 	case platform.AccessibilityOff:
-		s.applyAccessibility(false, probe.WakeExplicit)
+		s.applyAccessibility(false, probe.WakeExplicit, true)
 	case platform.SurfaceLowMemory:
 		s.MemoryWarning()
 	default:
@@ -1081,6 +1089,15 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 		} else if nextCheck > 0 {
 			s.scheduleResidencyTimer(nextCheck)
 		}
+	}
+
+	switch ev.Kind {
+	case platform.PointerMove, platform.PointerDown, platform.PointerUp:
+		s.lastPointerX = float32(ev.X)
+		s.lastPointerY = float32(ev.Y)
+		s.hasPointerPos = true
+	case platform.PointerLeave, platform.SurfaceBlur:
+		s.hasPointerPos = false
 	}
 
 	out := platform.OutcomeIgnored
@@ -1104,7 +1121,7 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 				}
 				s.markDirtyOnMain(dirtyMark, probe.WakeInput)
 			}
-			if (ev.Kind == platform.PointerMove || ev.Kind == platform.PointerLeave) && hadRegions && !res.NeedsL2 {
+			if ev.Kind == platform.PointerMove && hadRegions && !res.NeedsL2 {
 				return platform.OutcomeHandled
 			}
 			if ev.Kind == platform.PointerDown && s.router.ModalDepth() > 0 && !res.HasHit && !res.NeedsL2 {
@@ -1777,6 +1794,12 @@ func captureReadbackTight(rr gpu.ReadbackRenderer, w, h int, scratch *[]byte) (r
 func (s *Surface) Detach() {
 	if s.detached.Swap(true) {
 		return
+	}
+	if s.shortcutCapture {
+		s.shortcutCapture = false
+		if t := s.target.Load(); t != nil && t.OnShortcutCapture != nil {
+			t.OnShortcutCapture(false)
+		}
 	}
 	s.timerStopped.Store(true)
 	s.timerMu.Lock()

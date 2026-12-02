@@ -313,6 +313,22 @@ func (h *Harness) FinishDataDrag(r transfer.Result) {
 	h.fake.FinishDataDrag(r)
 }
 
+// ShortcutCapture returns whether shortcut capture mode is active on the surface.
+func (h *Harness) ShortcutCapture() bool {
+	if h == nil || h.Surface == nil {
+		return false
+	}
+	return h.Surface.ShortcutCapture()
+}
+
+// DropFormats returns the drop transfer formats registered on the fake surface.
+func (h *Harness) DropFormats() []transfer.Format {
+	if h == nil || h.fake == nil {
+		return nil
+	}
+	return h.fake.DropFormats()
+}
+
 // SetAccessibility enables or disables accessibility on the virtual harness surface.
 func (h *Harness) SetAccessibility(on bool) {
 	if h == nil || h.fake == nil {

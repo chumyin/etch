@@ -1428,6 +1428,11 @@ func (s *Surface) SetDropFormats(f []transfer.Format) {
 	s.dropFormats = append([]transfer.Format(nil), f...)
 }
 
+// DropFormats returns the transfer formats registered by SetDropFormats.
+func (s *Surface) DropFormats() []transfer.Format {
+	return append([]transfer.Format(nil), s.dropFormats...)
+}
+
 // DataDrag returns the active native-source request. Main thread only.
 func (s *Surface) DataDrag() *platform.DragRequest { return s.dataDrag }
 

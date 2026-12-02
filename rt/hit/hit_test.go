@@ -1013,3 +1013,79 @@ func TestHitIndex3DPerspectiveAndBackfaceCull(t *testing.T) {
 		t.Fatal("expected backface-culled card to miss HitTest")
 	}
 }
+
+func TestHitIndexWorldToLocalSetOrderNoopUpdateAndRouterPushModal(t *testing.T) {
+	sc := scene.NewScene(nil)
+	layer2D, ok := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Flags:     scene.LayerVisible,
+		Opacity:   1,
+		Transform: scene.Transform2D{2, 0, 0, 2, 100, 50},
+	})
+	if !ok {
+		t.Fatal("alloc layer2D failed")
+	}
+	layerTop, ok := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:  0,
+		Flags:   scene.LayerVisible,
+		Opacity: 1,
+		ZOrder:  10,
+	})
+	if !ok {
+		t.Fatal("alloc layerTop failed")
+	}
+	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+	vp := geom.RectF{X: 0, Y: 0, W: 400, H: 400}
+
+	idx := NewIndex()
+	reg := Region{
+		NodeID:     10,
+		Layer:      layer2D,
+		Bounds:     geom.RectF{X: 15, Y: 10, W: 40, H: 20},
+		Flags:      FlagOpaque | FlagHoverable,
+		HasHandler: true,
+	}
+	idx.Add(reg)
+	idx.Add(Region{NodeID: 20, Layer: layerTop, Bounds: geom.RectF{X: 0, Y: 0, W: 50, H: 50}, Flags: FlagOpaque})
+
+	// WorldToLocal converts across 2x scale + layer pos + node bounds into (0..w, 0..h).
+	// Node local (5, 4) -> layer-local (20, 14) -> world (140, 78).
+	lx, ly, okL := idx.WorldToLocal(10, plan, vp, 140, 78)
+	if !okL || math.Abs(float64(lx-5)) > 1e-3 || math.Abs(float64(ly-4)) > 1e-3 {
+		t.Fatalf("WorldToLocal = (%v,%v,%v), want (5,4,true)", lx, ly, okL)
+	}
+
+	// No-op UpdateRegion does NOT re-dirty index.
+	if !idx.UpdateRegion(reg) {
+		t.Fatal("expected UpdateRegion(10) true")
+	}
+	if idx.dirty {
+		t.Fatal("expected identical UpdateRegion to keep idx.dirty=false")
+	}
+
+	// SetOrder updates order without resetting other fields and dirties only when changed.
+	if !idx.SetOrder(10, 77) || !idx.dirty {
+		t.Fatal("expected SetOrder to mark dirty when order changed")
+	}
+	idx.Prepare(plan, vp)
+	if !idx.SetOrder(10, 77) || idx.dirty {
+		t.Fatal("expected identical SetOrder to stay clean")
+	}
+
+	// Router PushModal updates existing ID in place without reordering top modal or clearing capture.
+	rt := NewRouter()
+	rt.PushModal(ModalScope{ID: 1, Layer: layer2D, DismissOnOut: false}, nil, nil)
+	rt.PushModal(ModalScope{ID: 2, Layer: layerTop, DismissOnOut: false}, nil, nil)
+	rt.SetCapture(10)
+	rt.PushModal(ModalScope{ID: 1, Layer: layer2D, DismissOnOut: true}, nil, nil)
+	top, okTop := rt.ActiveModal()
+	if !okTop || top.ID != 2 {
+		t.Fatalf("PushModal update reordered top modal: top=%+v ok=%v", top, okTop)
+	}
+	if rt.Captured() != 10 {
+		t.Fatalf("PushModal in-place update cleared capture: got %d", rt.Captured())
+	}
+	if filtered := rt.FilterHits([]Region{{NodeID: 10, Layer: layer2D}, {NodeID: 20, Layer: layerTop}}, plan); len(filtered) != 1 || filtered[0].NodeID != 20 {
+		t.Fatalf("FilterHits mismatch: %+v", filtered)
+	}
+}

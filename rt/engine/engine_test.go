@@ -2014,4 +2014,64 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 	if s.ShortcutCapture() || len(capEvents) != 2 || !capEvents[0] || capEvents[1] {
 		t.Fatalf("unexpected OnShortcutCapture sequence: active=%v events=%v", s.ShortcutCapture(), capEvents)
 	}
+
+	// AccessibilityOn() strictly reflects toggled AccessibilityOff even if InitialEnv started true.
+	var envChanges int
+	s2 := NewSurface(SurfaceOptions{
+		Runtime:          h.Runtime,
+		NoResidencyTimer: true,
+		Callbacks: Callbacks{
+			OnEnvChanged: func(_ *Surface, env geom.Env, mask geom.EnvMask) {
+				if mask&geom.EnvAccessibility != 0 {
+					envChanges++
+				}
+			},
+		},
+	})
+	s2.AttachTarget(SurfaceTarget{
+		InitialWidth:      100,
+		InitialHeight:     100,
+		InitialScale:      1,
+		InitialEnv:        geom.Env{AccessibilityOn: true, Scale: 1},
+		OnShortcutCapture: func(on bool) { capEvents = append(capEvents, on) },
+	})
+	s2.SetShortcutCapture(true)
+	s2.applyAccessibility(false, 0, true)
+	if s2.AccessibilityOn() || envChanges == 0 {
+		t.Fatalf("expected AccessibilityOn=false after AccessibilityOff and OnEnvChanged notified (on=%v envChanges=%d)", s2.AccessibilityOn(), envChanges)
+	}
+	// Detach cleanly notifies OnShortcutCapture(false).
+	capLenBefore := len(capEvents)
+	s2.Detach()
+	if len(capEvents) != capLenBefore+1 || capEvents[len(capEvents)-1] {
+		t.Fatalf("Detach did not notify OnShortcutCapture(false): events=%v", capEvents)
+	}
+
+	// Harness DropFormats & ShortcutCapture + Surface.LastPointerPos + AccessSync no-op Upsert.
+	h.Surface.SetDropFormats([]transfer.Format{transfer.Text})
+	if fmts := h.DropFormats(); len(fmts) != 1 || fmts[0] != transfer.Text {
+		t.Fatalf("Harness.DropFormats = %v, want [text/plain]", fmts)
+	}
+	h.Surface.SetShortcutCapture(true)
+	if !h.ShortcutCapture() {
+		t.Fatal("expected Harness.ShortcutCapture = true")
+	}
+	h.Surface.SetShortcutCapture(false)
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 42, Y: 77})
+	if px, py, okP := h.Surface.LastPointerPos(); !okP || px != 42 || py != 77 {
+		t.Fatalf("LastPointerPos = (%v,%v,%v), want (42,77,true)", px, py, okP)
+	}
+	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerLeave})
+	if _, _, okP := h.Surface.LastPointerPos(); okP {
+		t.Fatal("expected LastPointerPos ok=false after PointerLeave")
+	}
+	syncTest := NewAccessSync()
+	an := geom.AccessNode{ID: 7, Role: geom.RoleButton, Label: "Save", Controls: []uint64{8}}
+	syncTest.Upsert(an)
+	syncTest.dirty = false
+	if allocs := testing.AllocsPerRun(20, func() {
+		syncTest.Upsert(an)
+	}); allocs != 0 || syncTest.dirty {
+		t.Fatalf("expected 0 allocs and dirty=false on identical AccessSync.Upsert, got allocs=%v dirty=%v", allocs, syncTest.dirty)
+	}
 }

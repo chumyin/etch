@@ -265,11 +265,51 @@ func (x *Index) UpdateRegion(r Region) bool {
 	if r.Order == 0 {
 		r.Order = old.Order
 	}
+	if old.CustomHit == nil && r.CustomHit == nil && regionsComparableEqual(old, &r) {
+		return true
+	}
 	if r.Layer != old.Layer || r.ZOrder != old.ZOrder || r.Order != old.Order ||
 		(r.Flags&FlagExplicitZ) != (old.Flags&FlagExplicitZ) {
 		x.needsSort = true
 	}
 	x.regions[i] = r
+	x.dirty = true
+	return true
+}
+
+func regionsComparableEqual(a, b *Region) bool {
+	return a.NodeID == b.NodeID &&
+		a.Layer == b.Layer &&
+		a.Look == b.Look &&
+		a.ScopeID == b.ScopeID &&
+		a.Owner == b.Owner &&
+		a.ScrollX == b.ScrollX &&
+		a.ScrollY == b.ScrollY &&
+		a.Bounds == b.Bounds &&
+		a.HitSlop == b.HitSlop &&
+		a.Radii == b.Radii &&
+		a.Cursor == b.Cursor &&
+		a.Flags == b.Flags &&
+		a.ZOrder == b.ZOrder &&
+		a.Order == b.Order &&
+		a.HasHandler == b.HasHandler
+}
+
+// SetOrder updates the relative order key of nodeID in O(1) with zero allocations.
+func (x *Index) SetOrder(nodeID uint64, order uint32) bool {
+	if x == nil || nodeID == 0 || len(x.regions) == 0 {
+		return false
+	}
+	x.ensureNodeIndex()
+	i, ok := x.nodeToIdx[nodeID]
+	if !ok || i < 0 || i >= len(x.regions) || x.regions[i].NodeID != nodeID {
+		return false
+	}
+	if x.regions[i].Order == order {
+		return true
+	}
+	x.regions[i].Order = order
+	x.needsSort = true
 	x.dirty = true
 	return true
 }
@@ -492,6 +532,46 @@ func (x *Index) ensurePrepared(plan *scene.FramePlan, viewport geom.RectF) {
 	}
 }
 
+func worldToLayerLocal(pl *preparedLayer, plan *scene.FramePlan, px, py float32) (lx, ly float32, ok bool) {
+	lx, ly = px, py
+	if pl.is3D {
+		if plan == nil || pl.xform3DIdx < 0 || int(pl.xform3DIdx) >= len(plan.Transforms3D) {
+			return 0, 0, false
+		}
+		return scene.UnprojectPoint(plan.Transforms3D[pl.xform3DIdx], px, py)
+	}
+	if !pl.identity {
+		lx, ly = applyAffine(pl.invXform, px, py)
+	}
+	return lx, ly, true
+}
+
+// WorldToLocal maps surface/window DIP coordinates (wx, wy) into nodeID's
+// node-local DIP coordinates (0..w, 0..h) using the prepared layer transform.
+func (x *Index) WorldToLocal(nodeID uint64, plan *scene.FramePlan, viewport geom.RectF, wx, wy float32) (lx, ly float32, ok bool) {
+	if x == nil || nodeID == 0 || len(x.regions) == 0 {
+		return 0, 0, false
+	}
+	x.ensurePrepared(plan, viewport)
+	x.ensureNodeIndex()
+	i, exists := x.nodeToIdx[nodeID]
+	if !exists || i < 0 || i >= len(x.regions) || x.regions[i].NodeID != nodeID {
+		return 0, 0, false
+	}
+	r := &x.regions[i]
+	layerCount := len(x.preparedLayers) - 1
+	lIdx := layerCount
+	if int(r.Layer) < layerCount {
+		lIdx = int(r.Layer)
+	}
+	pl := &x.preparedLayers[lIdx]
+	lx, ly, ok = worldToLayerLocal(pl, plan, wx, wy)
+	if !ok {
+		return 0, 0, false
+	}
+	return lx - float32(r.Bounds.X), ly - float32(r.Bounds.Y), true
+}
+
 func (x *Index) matchPrepared(i int, plan *scene.FramePlan, px, py float32) (*Region, bool) {
 	r := &x.regions[i]
 	layerCount := len(x.preparedLayers) - 1
@@ -506,18 +586,9 @@ func (x *Index) matchPrepared(i int, plan *scene.FramePlan, px, py float32) (*Re
 	if (pl.hasClipChain || pl.clipTier != scene.ClipNone) && !pointMatchesLayerClip(plan, pl, px, py) {
 		return nil, false
 	}
-	lx, ly := px, py
-	if pl.is3D {
-		if plan == nil || pl.xform3DIdx < 0 || int(pl.xform3DIdx) >= len(plan.Transforms3D) {
-			return nil, false
-		}
-		var okU bool
-		lx, ly, okU = scene.UnprojectPoint(plan.Transforms3D[pl.xform3DIdx], px, py)
-		if !okU {
-			return nil, false
-		}
-	} else if !pl.identity {
-		lx, ly = applyAffine(pl.invXform, px, py)
+	lx, ly, okU := worldToLayerLocal(pl, plan, px, py)
+	if !okU {
+		return nil, false
 	}
 	if r.Radii != ([4]float32{}) || !pl.identity || pl.is3D {
 		lx0, ly0, lw, lh, okBounds := expandedLocalBounds(r)

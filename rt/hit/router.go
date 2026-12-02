@@ -138,10 +138,19 @@ func (r *Router) ActiveModal() (ModalScope, bool) {
 	return r.modals[r.modalLen-1], true
 }
 
-// PushModal activates a modal barrier scope, clearing any underlying active
-// hover chain, press, pointer capture, and keyboard focus.
+// PushModal activates a modal barrier scope (or updates an existing scope matching
+// scope.ID in place without reordering the stack or clearing live pointer state).
 func (r *Router) PushModal(scope ModalScope, tbl *binding.Table, mot *motion.Manager) bool {
-	if r == nil || scope.ID == 0 || r.modalLen >= maxModalStack {
+	if r == nil || scope.ID == 0 {
+		return false
+	}
+	for i := 0; i < r.modalLen; i++ {
+		if r.modals[i].ID == scope.ID {
+			r.modals[i] = scope
+			return true
+		}
+	}
+	if r.modalLen >= maxModalStack {
 		return false
 	}
 	r.modals[r.modalLen] = scope
@@ -512,7 +521,7 @@ func (r *Router) HandleEvent(ev geom.SurfaceEvent, idx *Index, plan *scene.Frame
 		r.capturedNode = 0
 		r.scrollNode = 0
 		r.dragSlop = false
-		if r.SetFocus(0, 0, tbl, mot) {
+		if !r.policy.NoAutoFocusClear && r.SetFocus(0, 0, tbl, mot) {
 			res.FocusChanged = true
 		}
 		r.setCursor(&res, geom.CursorDefault)
@@ -539,6 +548,14 @@ func (r *Router) regionAllowed(reg *Region, plan *scene.FramePlan) bool {
 		return true
 	}
 	return regionAllowedByModal(reg, r.modals[r.modalLen-1], plan)
+}
+
+// FilterHits filters hits in place to only those allowed by the topmost active ModalScope.
+func (r *Router) FilterHits(hits []Region, plan *scene.FramePlan) []Region {
+	if r == nil {
+		return hits
+	}
+	return r.filterModalHits(hits, plan)
 }
 
 func (r *Router) filterModalHits(hits []Region, plan *scene.FramePlan) []Region {

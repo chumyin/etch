@@ -77,23 +77,29 @@ func (a *AccessSync) Upsert(n geom.AccessNode) {
 	if a == nil || n.ID == 0 {
 		return
 	}
-	n = cloneAccessNode(n)
 	if prev, ok := a.desired[n.ID]; !ok {
 		a.desiredOrder = append(a.desiredOrder, n.ID)
 		if n.ParentID != 0 {
 			a.childCounts[n.ParentID]++
 		}
-	} else if prev.ParentID != n.ParentID {
-		if prev.ParentID != 0 {
-			if c := a.childCounts[prev.ParentID] - 1; c > 0 {
-				a.childCounts[prev.ParentID] = c
-			} else {
-				delete(a.childCounts, prev.ParentID)
+		n = cloneAccessNode(n)
+	} else {
+		if prev.Equal(n) {
+			return
+		}
+		if prev.ParentID != n.ParentID {
+			if prev.ParentID != 0 {
+				if c := a.childCounts[prev.ParentID] - 1; c > 0 {
+					a.childCounts[prev.ParentID] = c
+				} else {
+					delete(a.childCounts, prev.ParentID)
+				}
+			}
+			if n.ParentID != 0 {
+				a.childCounts[n.ParentID]++
 			}
 		}
-		if n.ParentID != 0 {
-			a.childCounts[n.ParentID]++
-		}
+		n = cloneAccessNode(n)
 	}
 	a.desired[n.ID] = n
 	a.dirty = true
