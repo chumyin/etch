@@ -1435,7 +1435,9 @@ func (s *Surface) DataDrag() *platform.DragRequest { return s.dataDrag }
 func (s *Surface) FinishDataDrag(r transfer.Result) {
 	if d := s.dataDrag; d != nil {
 		s.dataDrag = nil
-		d.Done(r)
+		if d.Done != nil {
+			d.Done(r)
+		}
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/transfer"
 )
 
 // HarnessOptions configures a deterministic virtual-clock L1 test/benchmark harness.
@@ -270,6 +271,58 @@ func (h *Harness) Resize(width, height int, scale float64) {
 // Readback returns the current frame pixels in premultiplied RGBA8.
 func (h *Harness) Readback() (w, hPx int, rgba []byte) {
 	return h.Surface.Capture()
+}
+
+// Cursor returns the latest cursor shape pushed to the fake surface.
+func (h *Harness) Cursor() geom.Cursor {
+	if h == nil || h.fake == nil {
+		return geom.CursorDefault
+	}
+	return h.fake.Cursor()
+}
+
+// TextInputState returns the latest IME TextInputState pushed to the fake surface.
+func (h *Harness) TextInputState() geom.TextInputState {
+	if h == nil || h.fake == nil {
+		return geom.TextInputState{}
+	}
+	return h.fake.TextInputState()
+}
+
+// AccessTree returns the latest synchronized accessibility tree and update count.
+func (h *Harness) AccessTree() (*geom.AccessTree, int) {
+	if h == nil || h.fake == nil {
+		return nil, 0
+	}
+	return h.fake.Accessibility()
+}
+
+// DataDrag returns the active OS DragRequest started by the surface, if any.
+func (h *Harness) DataDrag() *geom.DragRequest {
+	if h == nil || h.fake == nil {
+		return nil
+	}
+	return h.fake.DataDrag()
+}
+
+// FinishDataDrag completes the fake surface's active DragRequest with r.
+func (h *Harness) FinishDataDrag(r transfer.Result) {
+	if h == nil || h.fake == nil {
+		return
+	}
+	h.fake.FinishDataDrag(r)
+}
+
+// SetAccessibility enables or disables accessibility on the virtual harness surface.
+func (h *Harness) SetAccessibility(on bool) {
+	if h == nil || h.fake == nil {
+		return
+	}
+	kind := geom.AccessibilityOff
+	if on {
+		kind = geom.AccessibilityOn
+	}
+	h.SendEvent(geom.SurfaceEvent{Kind: kind})
 }
 
 // CompareAuditParity renders rebuildFull cleanly and returns any mismatch error.

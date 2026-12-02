@@ -21,6 +21,7 @@ import (
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/pacing"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/transfer"
 )
 
 const residencyTimerSlack = 100 * time.Millisecond
@@ -52,15 +53,16 @@ type SurfaceOptions struct {
 
 // SurfaceTarget binds Surface rendering, input, and frame pacing without requiring OS window chrome.
 type SurfaceTarget struct {
-	host           platform.RenderHost
-	input          platform.SurfaceInput
-	Post           func(func())
-	OnReady        func()
-	SyncCompositor func([]geom.CompositorLayer) bool
-	InitialEnv     geom.Env
-	InitialWidth   float64 // DIPs; used when host == nil
-	InitialHeight  float64 // DIPs; used when host == nil
-	InitialScale   float32 // DPI scale; used when host == nil
+	host              platform.RenderHost
+	input             platform.SurfaceInput
+	Post              func(func())
+	OnReady           func()
+	SyncCompositor    func([]geom.CompositorLayer) bool
+	OnShortcutCapture func(bool)
+	InitialEnv        geom.Env
+	InitialWidth      float64 // DIPs; used when host == nil
+	InitialHeight     float64 // DIPs; used when host == nil
+	InitialScale      float32 // DPI scale; used when host == nil
 }
 
 // Surface implements content.Content (and standalone SurfaceTarget driving) for
@@ -99,12 +101,13 @@ type Surface struct {
 	driverW        int
 	driverH        int
 	driverScale    float32
-	visible        bool
-	focused        bool
-	accessOn       bool
-	builtOnce      bool
-	presentedFirst bool
-	hadCompLayers  bool
+	visible         bool
+	focused         bool
+	accessOn        bool
+	shortcutCapture bool
+	builtOnce       bool
+	presentedFirst  bool
+	hadCompLayers   bool
 
 	frameRequested atomic.Bool
 	framePosted    atomic.Bool
@@ -229,6 +232,75 @@ func (s *Surface) Router() *hit.Router { return s.router }
 
 // LastHit returns the RouterResult from the most recent pointer/blur event.
 func (s *Surface) LastHit() hit.RouterResult { return s.lastHit }
+
+// SetCursor updates the host pointer cursor shape.
+func (s *Surface) SetCursor(c geom.Cursor) {
+	if s == nil || s.detached.Load() {
+		return
+	}
+	if inp := s.input(); inp != nil {
+		inp.SetCursor(c)
+	}
+}
+
+// SetTextInput pushes active IME state and caret geometry to the host.
+func (s *Surface) SetTextInput(st geom.TextInputState) {
+	if s == nil || s.detached.Load() {
+		return
+	}
+	if inp := s.input(); inp != nil {
+		inp.SetTextInput(st)
+	}
+}
+
+// StartDataDrag begins an OS data drag operation on the main thread.
+func (s *Surface) StartDataDrag(req geom.DragRequest) {
+	if s == nil || s.detached.Load() {
+		return
+	}
+	if inp := s.input(); inp != nil {
+		inp.StartDataDrag(req)
+	}
+}
+
+// CancelDataDrag cancels any OS data drag owned by this surface.
+func (s *Surface) CancelDataDrag() {
+	if s == nil || s.detached.Load() {
+		return
+	}
+	if inp := s.input(); inp != nil {
+		inp.CancelDataDrag()
+	}
+}
+
+// SetDropFormats registers the transfer formats accepted by this surface.
+func (s *Surface) SetDropFormats(formats []transfer.Format) {
+	if s == nil || s.detached.Load() {
+		return
+	}
+	if inp := s.input(); inp != nil {
+		inp.SetDropFormats(formats)
+	}
+}
+
+// SetShortcutCapture toggles keyboard shortcut capture mode on the host target.
+func (s *Surface) SetShortcutCapture(active bool) {
+	if s == nil || s.detached.Load() || s.shortcutCapture == active {
+		return
+	}
+	s.shortcutCapture = active
+	if t := s.target.Load(); t != nil && t.OnShortcutCapture != nil {
+		t.OnShortcutCapture(active)
+	}
+}
+
+// ShortcutCapture reports whether shortcut capture mode is active on s.
+func (s *Surface) ShortcutCapture() bool {
+	if s == nil {
+		return false
+	}
+	return s.shortcutCapture
+}
 
 // AccessibilityOn reports whether assistive technology is currently active for s.
 func (s *Surface) AccessibilityOn() bool {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
@@ -1928,5 +1929,89 @@ func TestTextBlockSetColorNoRelayoutAndSurfaceMarkScopeDirty(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("expected 0 allocs in MarkScopeDirty+DrainDirtyScopes, got %v", allocs)
+	}
+}
+
+func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
+	h, err := NewHarness(HarnessOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.SetCursor(geom.CursorText)
+	if got := h.Cursor(); got != geom.CursorText {
+		t.Fatalf("Cursor = %v, want CursorText", got)
+	}
+
+	client := &testTextInputClient{}
+	wantCaret := geom.RectF{X: 12, Y: 24, W: 2, H: 18}
+	h.Surface.SetTextInput(geom.TextInputState{
+		Active:  true,
+		Purpose: geom.TextPurposeSearch,
+		Caret:   wantCaret,
+		Text:    "etch",
+		Start:   1,
+		End:     4,
+		Client:  client,
+	})
+	gotIME := h.TextInputState()
+	if !gotIME.Active || gotIME.Caret != wantCaret || gotIME.Client != client || gotIME.Purpose != geom.TextPurposeSearch {
+		t.Fatalf("TextInputState mismatch: %+v", gotIME)
+	}
+
+	var doneRes transfer.Result
+	h.Surface.StartDataDrag(geom.DragRequest{
+		Data:       transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte("drag")))),
+		Operations: transfer.Copy | transfer.Move,
+		X:          10,
+		Y:          20,
+		Done:       func(r transfer.Result) { doneRes = r },
+	})
+	if req := h.DataDrag(); req == nil || req.X != 10 {
+		t.Fatalf("expected active DataDrag, got %+v", req)
+	}
+	h.FinishDataDrag(transfer.Result{Operation: transfer.Copy})
+	if doneRes.Operation != transfer.Copy || h.DataDrag() != nil {
+		t.Fatalf("FinishDataDrag mismatch: done=%+v drag=%+v", doneRes, h.DataDrag())
+	}
+	h.Surface.StartDataDrag(geom.DragRequest{Operations: transfer.Move})
+	h.Surface.CancelDataDrag()
+	if h.DataDrag() != nil {
+		t.Fatalf("CancelDataDrag did not clear drag")
+	}
+
+	h.Surface.SetDropFormats([]transfer.Format{transfer.Text, transfer.FileList})
+
+	h.SetAccessibility(true)
+	if !h.Surface.AccessibilityOn() {
+		t.Fatal("expected AccessibilityOn after SetAccessibility(true)")
+	}
+	acc := NewAccessSync()
+	acc.Upsert(geom.AccessNode{ID: 1, Role: geom.RoleButton, Label: "Run"})
+	acc.Flush(h.Surface)
+	tree, _ := h.AccessTree()
+	if tree == nil || len(tree.Nodes) != 1 || tree.Nodes[0].Label != "Run" {
+		t.Fatalf("unexpected AccessTree: %+v", tree)
+	}
+	h.SetAccessibility(false)
+	if h.Surface.AccessibilityOn() {
+		t.Fatal("expected !AccessibilityOn after SetAccessibility(false)")
+	}
+
+	var capEvents []bool
+	s := NewSurface(SurfaceOptions{Runtime: h.Runtime, NoResidencyTimer: true})
+	defer s.Detach()
+	s.AttachTarget(SurfaceTarget{
+		InitialWidth:      100,
+		InitialHeight:     100,
+		InitialScale:      1,
+		OnShortcutCapture: func(on bool) { capEvents = append(capEvents, on) },
+	})
+	s.SetShortcutCapture(true)
+	s.SetShortcutCapture(true) // idempotent
+	s.SetShortcutCapture(false)
+	if s.ShortcutCapture() || len(capEvents) != 2 || !capEvents[0] || capEvents[1] {
+		t.Fatalf("unexpected OnShortcutCapture sequence: active=%v events=%v", s.ShortcutCapture(), capEvents)
 	}
 }
