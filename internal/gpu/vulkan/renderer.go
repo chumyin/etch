@@ -1686,8 +1686,15 @@ func (r *Renderer) encodeBackdropBlur(
 	r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(r.dev.plBackdrop),
 		vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.bu), uintptr(unsafe.Pointer(&r.bu)))
 
+	blurScissor := image.Rect(
+		int(math.Floor(float64(bx0)))-2,
+		int(math.Floor(float64(by0)))-2,
+		int(math.Ceil(float64(bx1)))+2,
+		int(math.Ceil(float64(by1)))+2,
+	).Intersect(batchClip).Intersect(targetRect)
+
 	for _, dr := range r.dirtyRects {
-		area := batchClip.Intersect(dr).Sub(image.Pt(t.origX, t.origY))
+		area := blurScissor.Intersect(dr).Sub(image.Pt(t.origX, t.origY))
 		if area.Empty() {
 			continue
 		}
