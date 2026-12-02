@@ -50,6 +50,12 @@ type AccessProvider interface {
 	AccessAction(index int, action geom.AccessActionKind, ev geom.SurfaceEvent) bool
 }
 
+// AccessFocusedProvider may optionally be implemented alongside AccessProvider
+// to expose a focused virtual child index (exposed as its virtual AccessNode ID).
+type AccessFocusedProvider interface {
+	AccessFocusedChild() (index int, ok bool)
+}
+
 type nodeAccess struct {
 	node        NodeID
 	access      Access
@@ -174,7 +180,7 @@ func (v *View) resolveAccessKeys(keys []NodeKey, dst []uint64) []uint64 {
 		if k == 0 {
 			continue
 		}
-		if nid := v.keyToNode[k]; nid != 0 && int(nid) < len(v.nodes) && v.nodes[nid].isAlive() {
+		if nid := v.keyToNode[k]; nid != 0 && int(nid) < len(v.nodes) && v.nodes[nid].isAlive() && v.isNodeVisibleInTree(nid) {
 			out = append(out, uint64(nid))
 		}
 	}
@@ -197,8 +203,13 @@ func (v *View) onAccess(s *engine.Surface) {
 	}
 	v.accessOrderBuf[0] = v.accessOrderBuf[0][:0]
 
-	if v.rootNode != 0 && int(v.rootNode) < len(v.nodes) && v.nodes[v.rootNode].isAlive() {
-		v.appendAccessSubtree(v.rootNode, 0, 0, gen)
+	if topModal := v.topModalPortal(); topModal != nil {
+		mw, mh := v.nodeWorldOrigin(topModal.id)
+		ox := mw - v.nodes[topModal.id].rect[0]
+		oy := mh - v.nodes[topModal.id].rect[1]
+		v.appendAccessSubtree(topModal.id, 0, 0, gen, ox, oy)
+	} else if v.rootNode != 0 && int(v.rootNode) < len(v.nodes) && v.nodes[v.rootNode].isAlive() {
+		v.appendAccessSubtree(v.rootNode, 0, 0, gen, 0, 0)
 	}
 	syncer.SetChildOrder(0, v.accessOrderBuf[0])
 
@@ -213,6 +224,16 @@ func (v *View) onAccess(s *engine.Surface) {
 	for cur := v.focusedNode; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
 		if v.accessLiveGen[uint64(cur)] == gen {
 			focusAX = uint64(cur)
+			if na := v.nodeAccessIf(cur); na != nil && na.hasProvider && na.provider != nil {
+				if fp, ok := na.provider.(AccessFocusedProvider); ok {
+					if vidx, okF := fp.AccessFocusedChild(); okF && vidx >= 0 {
+						vid := virtualAccessID(cur, vidx)
+						if v.accessLiveGen[vid] == gen {
+							focusAX = vid
+						}
+					}
+				}
+			}
 			break
 		}
 	}
@@ -220,7 +241,7 @@ func (v *View) onAccess(s *engine.Surface) {
 	syncer.Flush(s)
 }
 
-func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen uint32) {
+func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen uint32, ox, oy float32) {
 	n := &v.nodes[id]
 	if !n.isAlive() || n.isCollapsed() || n.isHidden() {
 		return
@@ -244,11 +265,23 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 
 	hasExplicit := na != nil && na.hasAccess
 	hasProvider := na != nil && na.hasProvider && na.provider != nil
-	hasFocusable := in != nil && in.focusable
-	emit := hasExplicit || hasProvider || hasFocusable || hasText
+	hasFocusConfig := in != nil && (in.focusable || (in.hasFocus && in.focus.Disabled))
+	hasClick := in != nil && (in.onClick != nil || in.input.OnClick != nil)
+	hasTextInput := in != nil && in.hasTextInput
+	emit := hasExplicit || hasProvider || hasFocusConfig || hasClick || hasTextInput || hasText
+
+	wx := ox + n.rect[0]
+	wy := oy + n.rect[1]
+	if in != nil && in.hasPortal {
+		wx, wy = v.nodeWorldOrigin(id)
+	}
+	sx, sy := float32(0), float32(0)
+	if n.layoutFlags&layoutFlagScroll != 0 {
+		sx, sy = v.nodeScrollOffset(id)
+	}
+	childOX, childOY := wx-sx, wy-sy
 
 	if emit {
-		wx, wy := v.nodeWorldOrigin(id)
 		var an geom.AccessNode
 		if hasExplicit {
 			a := &na.access
@@ -296,13 +329,16 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 			an.Label = textLabel
 		}
 		if in != nil {
-			if in.focusable {
+			if hasFocusConfig {
 				if in.focus.Disabled {
 					an.States |= geom.AccessDisabled
-				} else {
+				} else if in.focusable {
 					an.States |= geom.AccessFocusable
 					an.Actions |= geom.ActionFocus
 				}
+			}
+			if hasTextInput && !hasExplicit && an.Role == geom.RoleGroup {
+				an.Role = geom.RoleTextField
 			}
 			if in.onClick != nil || in.input.OnClick != nil {
 				an.Actions |= geom.ActionPress
@@ -335,8 +371,8 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 				cn := na.provider.AccessChild(i)
 				cn.ID = virtualAccessID(id, i)
 				cn.ParentID = uint64(id)
-				cn.Bounds.X += float64(wx)
-				cn.Bounds.Y += float64(wy)
+				cn.Bounds.X += float64(childOX)
+				cn.Bounds.Y += float64(childOY)
 				v.accessSync.Upsert(cn)
 				v.accessLiveGen[cn.ID] = gen
 				v.accessOrderBuf[nextDepth] = append(v.accessOrderBuf[nextDepth], cn.ID)
@@ -344,24 +380,31 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 		}
 
 		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-			v.appendAccessSubtree(ch, uint64(id), nextDepth, gen)
+			v.appendAccessSubtree(ch, uint64(id), nextDepth, gen, childOX, childOY)
 		}
 		v.accessSync.SetChildOrder(uint64(id), v.accessOrderBuf[nextDepth])
 		return
 	}
 
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		v.appendAccessSubtree(ch, parentAXID, depth, gen)
+		v.appendAccessSubtree(ch, parentAXID, depth, gen, childOX, childOY)
 	}
 }
 
 func (v *View) handleAccessAction(ev geom.SurfaceEvent) bool {
+	topModal := v.topModalPortal()
 	if hostID, idx, isVirt := decodeVirtualAccessID(ev.ID); isVirt {
 		if int(hostID) >= len(v.nodes) || !v.nodes[hostID].isAlive() || !v.isNodeVisibleInTree(hostID) {
 			return false
 		}
+		if topModal != nil && !v.isDescendantOrEqual(hostID, topModal.id) {
+			return false
+		}
 		na := v.nodeAccessIf(hostID)
 		if na == nil || !na.hasProvider || na.provider == nil {
+			return false
+		}
+		if idx < 0 || idx >= na.provider.AccessChildCount() {
 			return false
 		}
 		return na.provider.AccessAction(idx, ev.Action, ev)
@@ -371,11 +414,16 @@ func (v *View) handleAccessAction(ev geom.SurfaceEvent) bool {
 	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() || !v.isNodeVisibleInTree(id) {
 		return false
 	}
+	if topModal != nil && !v.isDescendantOrEqual(id, topModal.id) {
+		return false
+	}
 	if na := v.nodeAccessIf(id); na != nil && na.hasAccess && na.access.OnAction != nil {
 		if na.access.OnAction(ev.Action, ev) {
 			return true
 		}
 	}
+	in := v.nodeInteractIf(id)
+	disabled := (in != nil && in.hasFocus && in.focus.Disabled)
 	switch ev.Action {
 	case geom.AccessFocus:
 		return v.setFocusedNode(id, FocusOpts{Quiet: false, PreventScroll: false}, true)
@@ -383,15 +431,21 @@ func (v *View) handleAccessAction(ev geom.SurfaceEvent) bool {
 		v.execScrollIntoViewID(id, ScrollIntoOpts{Margin: PadAll(8)})
 		return true
 	case geom.AccessPress:
+		if disabled {
+			return false
+		}
+		invoked := false
 		handled, _ := v.dispatchInputPath(id, ev, func(in *nodeInteract, ie *InputEvent) {
 			if in.onClick != nil {
+				invoked = true
 				in.onClick(ie)
 			}
-			if in.input.OnClick != nil {
+			if !ie.stopProp && in.input.OnClick != nil {
+				invoked = true
 				in.input.OnClick(ie)
 			}
 		})
-		return handled
+		return handled || invoked
 	}
 	return false
 }

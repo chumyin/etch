@@ -1,6 +1,10 @@
 package ui
 
-import "github.com/ekesti/etch/gfx/geom"
+import (
+	"unicode/utf16"
+
+	"github.com/ekesti/etch/gfx/geom"
+)
 
 // TextInputOpts configures native UTF-16 IME & text-editing integration for a focusable node.
 type TextInputOpts struct {
@@ -11,9 +15,10 @@ type TextInputOpts struct {
 }
 
 type viewTextInputClient struct {
-	v     *View
-	id    NodeID
-	inner geom.TextInputClient
+	v         *View
+	id        NodeID
+	inner     geom.TextInputClient
+	translate bool
 }
 
 func (c *viewTextInputClient) TextForRange(r geom.TextRange) (string, geom.TextRange) {
@@ -72,7 +77,7 @@ func (c *viewTextInputClient) BoundsForRange(r geom.TextRange) (geom.RectF, geom
 		return geom.RectF{}, geom.TextRange{}, false
 	}
 	rect, actual, ok := c.inner.BoundsForRange(r)
-	if ok && c.v != nil && c.id != 0 {
+	if ok && c.translate && c.v != nil && c.id != 0 {
 		wx, wy := c.v.nodeWorldOrigin(c.id)
 		rect.X += float64(wx)
 		rect.Y += float64(wy)
@@ -84,7 +89,7 @@ func (c *viewTextInputClient) IndexForPoint(x, y float64) (int, bool) {
 	if c == nil || c.inner == nil {
 		return 0, false
 	}
-	if c.v != nil && c.id != 0 {
+	if c.translate && c.v != nil && c.id != 0 {
 		wx, wy := c.v.nodeWorldOrigin(c.id)
 		x -= float64(wx)
 		y -= float64(wy)
@@ -93,9 +98,14 @@ func (c *viewTextInputClient) IndexForPoint(x, y float64) (int, bool) {
 }
 
 func (v *View) setNodeTextInput(id NodeID, opts TextInputOpts) {
+	v.imeClientGen++
 	in := v.allocNodeInteract(id)
 	in.textInput = opts
+	in.textInputGen = v.imeClientGen
 	in.hasTextInput = opts.Client != nil
+	if in.hasTextInput && !in.hasFocus {
+		in.focusable = true
+	}
 }
 
 // SyncTextInput pushes the focused text client's UTF-16 state and caret rectangle
@@ -127,6 +137,8 @@ func (v *View) clearTextInputState() {
 	v.imeLastStart = 0
 	v.imeLastEnd = 0
 	v.imeLastNoIM = false
+	v.imeLastClientGen = 0
+	v.imeLastCaretInWin = false
 	v.imeComp.Reset()
 	v.imeAdapter = viewTextInputClient{}
 	if v.surf != nil {
@@ -165,15 +177,16 @@ func (v *View) syncTextInput() {
 			H: max(14, float64(v.nodes[id].rect[3])),
 		}
 	}
-	clientOut := client
 	if !opts.CaretInWindow {
 		wx, wy := v.nodeWorldOrigin(id)
 		caretRect.X += float64(wx)
 		caretRect.Y += float64(wy)
-		v.imeAdapter = viewTextInputClient{v: v, id: id, inner: client}
-		clientOut = &v.imeAdapter
-	} else {
-		v.imeAdapter = viewTextInputClient{}
+	}
+	v.imeAdapter = viewTextInputClient{
+		v:         v,
+		id:        id,
+		inner:     client,
+		translate: !opts.CaretInWindow,
 	}
 
 	if !v.imeActive ||
@@ -183,7 +196,9 @@ func (v *View) syncTextInput() {
 		v.imeLastText != tc.Text ||
 		v.imeLastStart != tc.Start ||
 		v.imeLastEnd != tc.End ||
-		v.imeLastNoIM != opts.NoInputMethod {
+		v.imeLastNoIM != opts.NoInputMethod ||
+		v.imeLastClientGen != in.textInputGen ||
+		v.imeLastCaretInWin != opts.CaretInWindow {
 		v.imeActive = true
 		v.imeNode = id
 		v.imeLastPurpose = opts.Purpose
@@ -192,6 +207,8 @@ func (v *View) syncTextInput() {
 		v.imeLastStart = tc.Start
 		v.imeLastEnd = tc.End
 		v.imeLastNoIM = opts.NoInputMethod
+		v.imeLastClientGen = in.textInputGen
+		v.imeLastCaretInWin = opts.CaretInWindow
 		v.surf.SetTextInput(geom.TextInputState{
 			Active:        true,
 			Purpose:       opts.Purpose,
@@ -199,7 +216,7 @@ func (v *View) syncTextInput() {
 			Text:          tc.Text,
 			Start:         tc.Start,
 			End:           tc.End,
-			Client:        clientOut,
+			Client:        &v.imeAdapter,
 			NoInputMethod: opts.NoInputMethod,
 		})
 	}
@@ -232,20 +249,48 @@ func (v *View) handleTextInputIME(ev geom.SurfaceEvent) bool {
 	return true
 }
 
+func runeOffsetToUTF16(s string, runeOff int) int {
+	if runeOff <= 0 {
+		return 0
+	}
+	u := 0
+	i := 0
+	for _, r := range s {
+		if i >= runeOff {
+			break
+		}
+		u += max(utf16.RuneLen(r), 1)
+		i++
+	}
+	return u
+}
+
 func (v *View) handleTextCompositionIME(ev geom.SurfaceEvent) bool {
 	_, client, ok := v.focusedTextClient()
 	if !ok {
 		return false
 	}
+	if ev.Canceled {
+		v.imeComp.Cancel(client)
+		v.syncTextInput()
+		return true
+	}
+	var rr *geom.TextRange
+	if ev.Replace {
+		r := geom.TextRange{Start: ev.From, End: ev.To}
+		rr = &r
+	}
 	if ev.Text == "" {
 		v.imeComp.End(client)
 	} else {
 		v.imeComp.Reset()
-		selR := geom.TextRange{Start: ev.CompositionSelStart, End: ev.CompositionSelEnd}
-		if selR.Start == 0 && selR.End == 0 && ev.Caret > 0 {
-			selR = geom.TextRange{Start: ev.Caret, End: ev.Caret}
+		s16 := runeOffsetToUTF16(ev.Text, ev.CompositionSelStart)
+		e16 := runeOffsetToUTF16(ev.Text, ev.CompositionSelEnd)
+		if s16 == 0 && e16 == 0 && ev.Caret > 0 {
+			c16 := runeOffsetToUTF16(ev.Text, ev.Caret)
+			s16, e16 = c16, c16
 		}
-		client.SetMarkedText(nil, ev.Text, selR)
+		client.SetMarkedText(rr, ev.Text, geom.TextRange{Start: s16, End: e16})
 	}
 	v.syncTextInput()
 	return true

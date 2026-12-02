@@ -29,6 +29,9 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 		if v.imeActive && dirty&geom.DirtyMotion != 0 {
 			v.syncTextInput()
 		}
+		if dirty&geom.DirtyMotion != 0 && dirty&geom.DirtyAccess == 0 && s.AccessibilityOn() {
+			v.onAccess(s)
+		}
 		return
 	}
 

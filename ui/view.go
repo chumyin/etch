@@ -95,6 +95,9 @@ type View struct {
 	imeLastStart          int
 	imeLastEnd            int
 	imeLastNoIM           bool
+	imeLastClientGen      uint32
+	imeLastCaretInWin     bool
+	imeClientGen          uint32
 	imeComp               geom.InputComposition
 	imeAdapter            viewTextInputClient
 	focusedNode           NodeID
@@ -106,6 +109,8 @@ type View struct {
 	pendingFocus          pendingFocusReq
 	pendingDrag           pendingDragReq
 	activeDrag            activeDragSession
+	dragSeq               uint64
+	dragEventScratch      DragEvent
 	osDropTarget          NodeID
 	dropFormatsDirty      bool
 	dropFormatsScratch    []transfer.Format
@@ -353,7 +358,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.focusVisible = false
 	v.trapStack = v.trapStack[:0]
 	v.portalStack = v.portalStack[:0]
-	v.cancelActiveDrag(true)
+	v.cancelActiveDrag(false)
 	v.clearTextInputState()
 	v.surf.SetShortcutCapture(false)
 }

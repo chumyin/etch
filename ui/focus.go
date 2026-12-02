@@ -117,7 +117,18 @@ func (v *View) popTrapEntry(id NodeID, tryRestore bool) {
 				}
 			}
 			if v.isNodeFocusable(target) {
-				v.setFocusedNode(target, FocusOpts{Quiet: !ent.restoreVis, PreventScroll: true}, ent.restoreVis)
+				if len(v.ctx.buildFrames) > 0 && ent.restoreKey != 0 {
+					v.pendingFocus = pendingFocusReq{
+						key:     ent.restoreKey,
+						opts:    FocusOpts{Quiet: !ent.restoreVis, PreventScroll: true},
+						pending: true,
+					}
+					if v.surf != nil {
+						v.surf.MarkDirty(geom.DirtyLayout)
+					}
+				} else {
+					v.setFocusedNode(target, FocusOpts{Quiet: !ent.restoreVis, PreventScroll: true}, ent.restoreVis)
+				}
 			}
 		}
 		return
@@ -266,13 +277,16 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 	if prev != 0 && prev != next {
 		if in := v.nodeInteractIf(prev); in != nil && in.focus.OnBlur != nil {
 			in.focus.OnBlur()
+			if v.focusedNode != next {
+				return true
+			}
 		}
 	}
 	if next != 0 {
 		if in := v.nodeInteractIf(next); in != nil && in.focus.OnFocus != nil {
 			in.focus.OnFocus(v.focusVisible)
 		}
-		if !opts.PreventScroll {
+		if v.focusedNode == next && !opts.PreventScroll {
 			v.execScrollIntoViewID(next, ScrollIntoOpts{Margin: PadAll(8)})
 		}
 	}
@@ -287,12 +301,16 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 
 func (v *View) handlePointerDownFocus(target NodeID) bool {
 	for cur := target; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
-		if in := v.nodeInteractIf(cur); in != nil {
+		in := v.nodeInteractIf(cur)
+		if in != nil {
 			if in.focusable && !in.focus.Disabled {
 				return v.setFocusedNode(cur, FocusOpts{Quiet: true, PreventScroll: true}, false)
 			}
 			if in.preserveFocus {
 				return false
+			}
+			if in.hasPortal && in.portal.Modal {
+				break
 			}
 		}
 	}
@@ -303,14 +321,25 @@ func (v *View) handlePointerDownFocus(target NodeID) bool {
 }
 
 func (v *View) activeTrapRoot() NodeID {
+	var trapRoot NodeID
 	for i := len(v.trapStack) - 1; i >= 0; i-- {
 		tid := v.trapStack[i].trapID
 		if tid != 0 && int(tid) < len(v.nodes) && v.nodes[tid].isAlive() && v.isNodeVisibleInTree(tid) {
 			in := v.nodeInteractIf(tid)
 			if in != nil && in.focusTrap {
-				return tid
+				trapRoot = tid
+				break
 			}
 		}
+	}
+	if topModal := v.topModalPortal(); topModal != nil {
+		if trapRoot != 0 && v.isDescendantOrEqual(trapRoot, topModal.id) {
+			return trapRoot
+		}
+		return topModal.id
+	}
+	if trapRoot != 0 {
+		return trapRoot
 	}
 	return v.rootNode
 }
@@ -424,7 +453,7 @@ func (v *View) syncShortcutCapture() {
 	if !active {
 		for i := 1; i < len(v.interacts); i++ {
 			in := &v.interacts[i]
-			if in.node != 0 && in.captureShortcuts && !in.focusable && v.isNodeVisibleInTree(in.node) {
+			if in.node != 0 && in.captureShortcuts && !in.hasFocus && v.isNodeVisibleInTree(in.node) {
 				active = true
 				break
 			}

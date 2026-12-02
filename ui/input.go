@@ -139,6 +139,7 @@ type nodeInteract struct {
 	dropTarget       DropTarget
 	portal           PortalOpts
 	textInput        TextInputOpts
+	textInputGen     uint32
 	accessIdx        uint32
 	onHover          func(bool)
 	onClick          func(*InputEvent)
@@ -946,6 +947,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		v.lastPointerX = float32(ev.X)
 		v.lastPointerY = float32(ev.Y)
 		v.hasPointerPos = true
+		v.suppressNextTextInput = false
 		var target NodeID
 		if lh.HasHit && lh.Hit.NodeID != 0 {
 			target = NodeID(lh.Hit.NodeID)
@@ -975,9 +977,6 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 			v.dropInternalDrag(ev)
 			return geom.OutcomeHandled
 		}
-		if ev.Button == 0 {
-			v.pendingDrag = pendingDragReq{}
-		}
 		var upHandled, upPrevented bool
 		var target NodeID
 		if v.capturedNode != 0 {
@@ -987,6 +986,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		}
 		if ev.Button == 0 {
 			v.capturedNode = 0
+			v.clearPendingDrag()
 		}
 		if target != 0 {
 			upHandled, upPrevented = v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
@@ -1020,6 +1020,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 	case geom.PointerCancel, geom.SurfaceBlur:
 		capTarget := v.capturedNode
 		v.capturedNode = 0
+		v.suppressNextTextInput = false
 		if ev.Kind == geom.PointerCancel {
 			v.cancelActiveDrag(false)
 			target := capTarget
@@ -1039,7 +1040,22 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		}
 		if ev.Kind == geom.SurfaceBlur {
 			v.hasPointerPos = false
+			v.clearPendingDrag()
+			if v.activeDrag.state.Active && !v.activeDrag.state.Payload.Native {
+				v.cancelActiveDrag(false)
+			}
 			v.updatePointerHover(0, geom.SurfaceEvent{Kind: geom.PointerLeave, Timestamp: ev.Timestamp})
+		}
+
+	case geom.SurfaceFocus:
+		if v.surf != nil && v.surf.Router() != nil && v.focusedNode != 0 && v.isNodeFocusable(v.focusedNode) {
+			v.surf.Router().SetFocus(uint64(v.focusedNode), 0, v.surf.Bindings(), v.surf.Motion())
+			v.syncTextInput()
+		}
+
+	case geom.AccessibilityOff:
+		if v.accessSync != nil {
+			v.accessSync.Flush(s)
 		}
 
 	case geom.PointerScroll:
@@ -1084,12 +1100,17 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 			}
 		}
 		if ev.Key == geom.KeyEscape {
+			if v.activeDrag.state.Active {
+				v.cancelActiveDrag(true)
+				return geom.OutcomeHandled
+			}
 			if v.dismissTopPortalOnEscape() {
 				return geom.OutcomeHandled
 			}
 		}
 
 	case geom.KeyReleased:
+		v.suppressNextTextInput = false
 		target := v.defaultKeyTarget(s)
 		if target != 0 {
 			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
@@ -1103,10 +1124,11 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		}
 
 	case geom.TextInput:
-		if v.suppressNextTextInput {
+		if v.suppressNextTextInput && !ev.Replace {
 			v.suppressNextTextInput = false
 			return geom.OutcomeHandled
 		}
+		v.suppressNextTextInput = false
 		target := v.defaultKeyTarget(s)
 		if target != 0 {
 			handled, prevented := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
@@ -1114,10 +1136,10 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 					in.input.OnTextInput(ie)
 				}
 			})
-			if handled {
-				return geom.OutcomeTextInput
+			if prevented {
+				return geom.OutcomeHandled
 			}
-			if !prevented && v.handleTextInputIME(ev) {
+			if v.handleTextInputIME(ev) || handled {
 				return geom.OutcomeTextInput
 			}
 		} else if v.handleTextInputIME(ev) {
@@ -1125,6 +1147,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		}
 
 	case geom.TextComposition:
+		v.suppressNextTextInput = false
 		if v.handleTextCompositionIME(ev) {
 			return geom.OutcomeTextInput
 		}
@@ -1143,11 +1166,22 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 }
 
 func (v *View) defaultKeyTarget(s *engine.Surface) NodeID {
-	if v.focusedNode != 0 && int(v.focusedNode) < len(v.nodes) && v.nodes[v.focusedNode].isAlive() {
-		return v.focusedNode
+	topModal := v.topModalPortal()
+	if v.focusedNode != 0 && int(v.focusedNode) < len(v.nodes) && v.nodes[v.focusedNode].isAlive() && v.isNodeVisibleInTree(v.focusedNode) {
+		if topModal == nil || v.isDescendantOrEqual(v.focusedNode, topModal.id) {
+			return v.focusedNode
+		}
 	}
 	if s != nil && s.Router() != nil && s.Router().Focused() != 0 {
-		return NodeID(s.Router().Focused())
+		fid := NodeID(s.Router().Focused())
+		if int(fid) < len(v.nodes) && v.nodes[fid].isAlive() && v.isNodeVisibleInTree(fid) {
+			if topModal == nil || v.isDescendantOrEqual(fid, topModal.id) {
+				return fid
+			}
+		}
+	}
+	if topModal != nil {
+		return topModal.id
 	}
 	if v.rootNode != 0 && int(v.rootNode) < len(v.nodes) {
 		fc := v.nodes[v.rootNode].firstChild
