@@ -147,22 +147,8 @@ func NewDevice() (*Device, error) {
 	d.dssStencilWrite = d.createDepthStencilState(true, true)
 	d.dssStencilTest = d.createDepthStencilState(true, false)
 
-	// Warm common BGRA8Unorm and RGBA8Unorm pipelines without stencil up front;
-	// Stencil8 PSOs are compiled lazily on the first ClipStencil frame.
-	for _, k := range []psoKind{
-		psoRectShadow, psoSDFRich, psoGlyphMask, psoGlyphColor,
-		psoGlyphSubpixel, psoImage, psoClipMask,
-	} {
-		if _, err := d.pipeline(k, mtlPixelFormatBGRA8Unorm, 0); err != nil {
-			d.Close()
-			return nil, err
-		}
-		if _, err := d.pipeline(k, mtlPixelFormatRGBA8Unorm, 0); err != nil {
-			d.Close()
-			return nil, err
-		}
-	}
-
+	// All PSOs compile lazily on first draw in pipeline(...) and cache atomically in
+	// psoFast/psos, avoiding unused RGBA8Unorm and specialized Metal shader heaps at launch.
 	return d, nil
 }
 

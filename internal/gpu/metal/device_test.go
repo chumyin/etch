@@ -156,3 +156,34 @@ func TestB1StagedPrivateAtlasAndResidencyPurge(t *testing.T) {
 	applyResidency(&cs, platform.ResidencyActive, 11, 0, &slabs, store, &atlasSync)
 	_ = image.Rect(0, 0, 4, 4)
 }
+
+func TestDeviceLazyPSOCacheOnInit(t *testing.T) {
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatalf("NewDevice failed: %v", err)
+	}
+	defer dev.Close()
+
+	dev.psoMu.RLock()
+	initCount := len(dev.psos)
+	dev.psoMu.RUnlock()
+	if initCount != 0 {
+		t.Fatalf("expected 0 eager PSOs on NewDevice, got %d", initCount)
+	}
+
+	pso1, err := dev.pipelineForClass(scene.ShaderSDF, mtlPixelFormatBGRA8Unorm, 0)
+	if err != nil || pso1 == 0 {
+		t.Fatalf("lazy pipelineForClass failed: %v", err)
+	}
+	dev.psoMu.RLock()
+	afterOne := len(dev.psos)
+	dev.psoMu.RUnlock()
+	if afterOne != 1 {
+		t.Fatalf("expected exactly 1 cached PSO after first draw lookup, got %d", afterOne)
+	}
+
+	pso2, err := dev.pipelineForClass(scene.ShaderSDF, mtlPixelFormatBGRA8Unorm, 0)
+	if err != nil || pso2 != pso1 {
+		t.Fatalf("repeat lookup missed cached PSO: %v (%x vs %x)", err, pso2, pso1)
+	}
+}
