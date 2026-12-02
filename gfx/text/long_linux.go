@@ -70,4 +70,9 @@ func (e *pangoEngine) endFrame() {
 	e.long = pruneLongEntries(e.long, e.frame, 8)
 }
 
-func (e *pangoEngine) releaseShaping() { e.long = nil }
+func (e *pangoEngine) releaseShaping() {
+	e.long = nil
+	e.utf8Buf = nil
+	e.utf8Index = nil
+	e.resetLayout()
+}
