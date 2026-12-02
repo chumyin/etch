@@ -638,3 +638,89 @@ func TestTransformOriginStaticAnimatedAndHitTest(t *testing.T) {
 		t.Fatalf("click after scale=1.0 missed (hits=%d)", hits)
 	}
 }
+
+func TestIsolatedBackdropSiblingDrawsForegroundParity(t *testing.T) {
+	var swPixels []byte
+	var swW, swH int
+
+	for _, bk := range []string{"software", "metal", "vulkan"} {
+		t.Run(bk, func(t *testing.T) {
+			opSt := ui.NewState(float32(0.5))
+			scSt := ui.NewState(float32(0.85))
+			tv, err := ui.NewTestView(func(c *ui.Ctx) {
+				ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
+					ui.Col(c.KeyStr("desk")).Size(ui.Fill, ui.Fill).Opacity(ui.StateFloat(c, opSt)).Isolate(ui.BlendNormal).
+						Pad(ui.Edge{Left: 12, Top: 12, Right: 12, Bottom: 12}).
+						Body(func() {
+							ui.Box(c.KeyStr("card")).Size(ui.Px(100), ui.Px(80)).Bg(ui.Hex(0x162033)).Radius(10)
+						})
+					ui.Col(c.KeyStr("fg")).Pos(40, 20).Size(ui.Px(120), ui.Px(100)).
+						TransformOrigin(0.5, 0.5).Translate(ui.F(-10), ui.F(-5)).Scale(ui.StateFloat(c, scSt)).
+						Bg(ui.Hex(0x38BDF8)).Radius(12).Clip(ui.ClipSquircle).
+						Pad(ui.Edge{Left: 12, Top: 10}).
+						Body(func() {
+							ui.Text(c, "Foreground", text.Style{Size: 13, Weight: 700}).Fg(ui.Hex(0x0F172A))
+						})
+				})
+			}, ui.TestViewOptions{Width: 200, Height: 160, Scale: 1, Backend: bk})
+			if err != nil {
+				if bk == "software" {
+					t.Fatalf("NewTestView(software): %v", err)
+				}
+				t.Skipf("backend %s unavailable on host: %v", bk, err)
+			}
+			defer tv.Close()
+
+			tv.StepFrame(0)
+			if err := tv.AuditParity(2); err != nil {
+				t.Fatalf("%s AuditParity: %v", bk, err)
+			}
+
+			wPx, hPx, pix := tv.Readback()
+			if len(pix) == 0 {
+				t.Fatalf("%s Readback returned empty buffer", bk)
+			}
+			// Foreground box is at (40,20) 120x100 with center (100,70), translated (-10,-5) -> center (90,65).
+			off := (65*wPx + 90) * 4
+			r, g, b := pix[off], pix[off+1], pix[off+2]
+			if r > 90 || g < 160 || b < 220 {
+				t.Fatalf("%s missing cyan foreground sibling at (90,65): got RGB=(%d,%d,%d)", bk, r, g, b)
+			}
+
+			if bk == "software" {
+				swW, swH = wPx, hPx
+				swPixels = append([]byte(nil), pix...)
+				return
+			}
+			if wPx != swW || hPx != swH || len(pix) != len(swPixels) {
+				t.Fatalf("%s readback dims=(%d,%d) want (%d,%d)", bk, wPx, hPx, swW, swH)
+			}
+			maxDiff := 0
+			mismatches := 0
+			for i := 0; i < len(pix); i += 4 {
+				dr := int(pix[i]) - int(swPixels[i])
+				dg := int(pix[i+1]) - int(swPixels[i+1])
+				db := int(pix[i+2]) - int(swPixels[i+2])
+				if dr < 0 {
+					dr = -dr
+				}
+				if dg < 0 {
+					dg = -dg
+				}
+				if db < 0 {
+					db = -db
+				}
+				d := max(dr, max(dg, db))
+				if d > maxDiff {
+					maxDiff = d
+				}
+				if d > 12 {
+					mismatches++
+				}
+			}
+			if mismatches > 40 {
+				t.Fatalf("%s vs software pixel parity failed: mismatches(>12)=%d maxDiff=%d", bk, mismatches, maxDiff)
+			}
+		})
+	}
+}

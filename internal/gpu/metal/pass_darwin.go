@@ -546,7 +546,8 @@ func (r *Renderer) encodeCompositePass(
 	}
 	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
 	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)
-	// Texture(0)/(1) were changed for pass composite; force re-bind for subsequent draw batches.
+	// Fragment buffer(0) and textures(0)/(1) were clobbered by pass composite; force full re-bind for subsequent batches.
+	st.buffersBound = false
 	st.boundTex = 0
 	st.boundClipTex = 0
 

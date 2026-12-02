@@ -625,6 +625,7 @@ func (r *Renderer) encodeCompositePass(
 	}
 	r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
 		vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.bu), uintptr(unsafe.Pointer(&r.bu)))
+	st.slabsBound = false
 	st.boundTexDS = 0
 	st.boundClipDS = 0
 
