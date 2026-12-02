@@ -96,6 +96,61 @@ func Tween(c *Ctx, key any, from, to float32, spec motion.TweenSpec) Float {
 	return Float{val: slot.curVal, handle: id}
 }
 
+// Transition creates or smoothly retargets a key-pinned master-clock
+// motion.Transition track seeded at initial target.
+func Transition(c *Ctx, key any, target float32, spec motion.TransitionSpec) Float {
+	return TransitionFrom(c, key, target, target, spec)
+}
+
+// TransitionFrom creates or smoothly retargets a key-pinned master-clock
+// motion.Transition track starting at initial and animating toward target.
+func TransitionFrom(c *Ctx, key any, initial, target float32, spec motion.TransitionSpec) Float {
+	if c == nil || c.v == nil || c.v.surf == nil {
+		return Float{val: target}
+	}
+	slot := c.acquireTransition(key, initial, target, spec)
+	id := c.allocFloatExpr(floatExpr{
+		kind:  floatExprTrack,
+		track: slot.track,
+		val:   slot.curVal,
+	})
+	return Float{val: slot.curVal, handle: id}
+}
+
+// OnSettle attaches a one-shot callback invoked on the main thread when the
+// underlying motion.TrackID of f settles (if f is already settled, fires on the
+// next Motion.Step tick). No-op for constant or StateFloat values.
+func OnSettle(c *Ctx, f Float, fn func()) {
+	if c == nil || c.v == nil || c.v.surf == nil || fn == nil || f.handle == 0 {
+		return
+	}
+	mot := c.v.surf.Motion()
+	if mot == nil {
+		return
+	}
+	if trk, ok := c.resolveTrackID(f); ok && trk.IsValid() {
+		mot.SetOnSettle(trk, fn)
+	}
+}
+
+func (c *Ctx) resolveTrackID(f Float) (motion.TrackID, bool) {
+	if c == nil || f.handle == 0 {
+		return motion.TrackID{}, false
+	}
+	fe, ok := c.floatExprAt(f.handle)
+	if !ok {
+		return motion.TrackID{}, false
+	}
+	switch fe.kind {
+	case floatExprTrack:
+		return fe.track, fe.track.IsValid()
+	case floatExprLerp:
+		return fe.tTrk, fe.tKind == floatExprTrack && fe.tTrk.IsValid()
+	default:
+		return motion.TrackID{}, false
+	}
+}
+
 // Lerp linearly interpolates a -> b by normalized reactive t (mapped via rt/binding.LinkSpec
 // on GPU bindings, or constant-folded immediately when t is constant).
 func Lerp(c *Ctx, a, b float32, t Float) Float {

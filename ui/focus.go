@@ -200,7 +200,7 @@ func (v *View) isDescendantOrEqual(child, ancestor NodeID) bool {
 }
 
 func (v *View) isNodeFocusable(id NodeID) bool {
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() || !v.isNodeVisibleInTree(id) {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() || !v.isNodeVisibleInTree(id) || v.isNodeInExitingPresence(id) {
 		return false
 	}
 	in := v.nodeInteractIf(id)
@@ -410,7 +410,7 @@ func (v *View) collectFocusCandidates(root NodeID) []focusCandidate {
 			return
 		}
 		n := &v.nodes[id]
-		if !n.isAlive() || !n.isVisible() {
+		if !n.isAlive() || !n.isVisible() || v.isNodeInExitingPresence(id) {
 			return
 		}
 		if in := v.nodeInteractIf(id); in != nil && in.focusable && !in.focus.Disabled && in.focus.TabIndex >= 0 {
@@ -483,7 +483,7 @@ func (v *View) reconcileFocusState() {
 	for i := len(v.trapStack) - 1; i >= 0; i-- {
 		tid := v.trapStack[i].trapID
 		in := v.nodeInteractIf(tid)
-		if tid == 0 || int(tid) >= len(v.nodes) || !v.nodes[tid].isAlive() || !v.isNodeVisibleInTree(tid) || in == nil || !in.focusTrap {
+		if tid == 0 || int(tid) >= len(v.nodes) || !v.nodes[tid].isAlive() || !v.isNodeVisibleInTree(tid) || v.isNodeInExitingPresence(tid) || in == nil || !in.focusTrap {
 			v.popTrapEntry(tid, true)
 		}
 	}

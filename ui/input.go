@@ -531,7 +531,7 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 	}
 
 	hasScroll := cl.scrollIdx != 0
-	wantsHit := hasScroll || (in != nil && in.wantsHitRegion())
+	wantsHit := !v.isNodeInExitingPresence(id) && (hasScroll || (in != nil && in.wantsHitRegion()))
 	if !wantsHit {
 		if (hk != nil && hk.hasHitRegion) || (hasScroll && v.coldScrolls[cl.scrollIdx].hitSynced) {
 			v.removeNodeHitRegion(id)

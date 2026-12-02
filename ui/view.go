@@ -123,6 +123,7 @@ type View struct {
 	trapStack             []focusTrapEntry
 	portalStack           []portalEntry
 	portalSeq             uint32
+	exitingPresenceCount  int
 	pendingFocus          pendingFocusReq
 	pendingDrag           pendingDragReq
 	activeDrag            activeDragSession
@@ -559,49 +560,32 @@ func (c *Ctx) lookupContext(keyID uint32) (any, bool) {
 	return nil, false
 }
 
-func (c *Ctx) acquireSpring(key any, initial, target float32, spec motion.SpringSpec) *motionSlot {
-	nk := c.KeyID(key)
-	ss := &c.v.scopes[c.curScope]
-	mot := c.v.surf.Motion()
-	matchIdx := -1
-	if cur := ss.motionCursor; cur < len(ss.motions) && !ss.motions[cur].isTw && ss.motions[cur].key == nk {
-		matchIdx = cur
+func findMotionSlot(ss *scopeSlot, nk NodeKey, kind motion.TrackKind) int {
+	if cur := ss.motionCursor; cur < len(ss.motions) && ss.motions[cur].kind == kind && ss.motions[cur].key == nk {
 		ss.motionCursor = cur + 1
-	} else if ss.motionIndex != nil {
-		if idx, ok := ss.motionIndex[nk]; ok && idx < len(ss.motions) && !ss.motions[idx].isTw && ss.motions[idx].key == nk {
-			matchIdx = idx
+		return cur
+	}
+	if ss.motionIndex != nil {
+		if idx, ok := ss.motionIndex[nk]; ok && idx < len(ss.motions) && ss.motions[idx].kind == kind && ss.motions[idx].key == nk {
 			ss.motionCursor = idx + 1
+			return idx
 		}
-	} else {
-		for i := range ss.motions {
-			if !ss.motions[i].isTw && ss.motions[i].key == nk {
-				matchIdx = i
-				ss.motionCursor = i + 1
-				break
-			}
+		return -1
+	}
+	for i := range ss.motions {
+		if ss.motions[i].kind == kind && ss.motions[i].key == nk {
+			ss.motionCursor = i + 1
+			return i
 		}
 	}
-	if matchIdx >= 0 {
-		ms := &ss.motions[matchIdx]
-		ms.used = true
-		if val, ok := mot.Value(ms.track); ok {
-			ms.curVal = val
-		}
-		if !almostEqual32(ms.target, target) {
-			ms.target = target
-			mot.SetSpringTarget(ms.track, target, &spec, nil)
-		}
-		return ms
-	}
-	trk := mot.AddSpring(spec, initial, target, nil)
-	cur := initial
-	if val, ok := mot.Value(trk); ok {
-		cur = val
-	}
+	return -1
+}
+
+func appendMotionSlot(ss *scopeSlot, nk NodeKey, kind motion.TrackKind, trk motion.TrackID, target, cur float32) *motionSlot {
 	newIdx := len(ss.motions)
 	ss.motions = append(ss.motions, motionSlot{
 		key:    nk,
-		isTw:   false,
+		kind:   kind,
 		track:  trk,
 		target: target,
 		curVal: cur,
@@ -619,30 +603,36 @@ func (c *Ctx) acquireSpring(key any, initial, target float32, spec motion.Spring
 	return &ss.motions[newIdx]
 }
 
+func (c *Ctx) acquireSpring(key any, initial, target float32, spec motion.SpringSpec) *motionSlot {
+	nk := c.KeyID(key)
+	ss := &c.v.scopes[c.curScope]
+	mot := c.v.surf.Motion()
+	if idx := findMotionSlot(ss, nk, motion.TrackSpring); idx >= 0 {
+		ms := &ss.motions[idx]
+		ms.used = true
+		if val, ok := mot.Value(ms.track); ok {
+			ms.curVal = val
+		}
+		if !almostEqual32(ms.target, target) {
+			ms.target = target
+			mot.SetSpringTarget(ms.track, target, &spec, nil)
+		}
+		return ms
+	}
+	trk := mot.AddSpring(spec, initial, target, nil)
+	cur := initial
+	if val, ok := mot.Value(trk); ok {
+		cur = val
+	}
+	return appendMotionSlot(ss, nk, motion.TrackSpring, trk, target, cur)
+}
+
 func (c *Ctx) acquireTween(key any, from, to float32, spec motion.TweenSpec) *motionSlot {
 	nk := c.KeyID(key)
 	ss := &c.v.scopes[c.curScope]
 	mot := c.v.surf.Motion()
-	matchIdx := -1
-	if cur := ss.motionCursor; cur < len(ss.motions) && ss.motions[cur].isTw && ss.motions[cur].key == nk {
-		matchIdx = cur
-		ss.motionCursor = cur + 1
-	} else if ss.motionIndex != nil {
-		if idx, ok := ss.motionIndex[nk]; ok && idx < len(ss.motions) && ss.motions[idx].isTw && ss.motions[idx].key == nk {
-			matchIdx = idx
-			ss.motionCursor = idx + 1
-		}
-	} else {
-		for i := range ss.motions {
-			if ss.motions[i].isTw && ss.motions[i].key == nk {
-				matchIdx = i
-				ss.motionCursor = i + 1
-				break
-			}
-		}
-	}
-	if matchIdx >= 0 {
-		ms := &ss.motions[matchIdx]
+	if idx := findMotionSlot(ss, nk, motion.TrackTween); idx >= 0 {
+		ms := &ss.motions[idx]
 		ms.used = true
 		if val, ok := mot.Value(ms.track); ok {
 			ms.curVal = val
@@ -658,25 +648,31 @@ func (c *Ctx) acquireTween(key any, from, to float32, spec motion.TweenSpec) *mo
 	if val, ok := mot.Value(trk); ok {
 		cur = val
 	}
-	newIdx := len(ss.motions)
-	ss.motions = append(ss.motions, motionSlot{
-		key:    nk,
-		isTw:   true,
-		track:  trk,
-		target: to,
-		curVal: cur,
-		used:   true,
-	})
-	ss.motionCursor = newIdx + 1
-	if ss.motionIndex != nil {
-		ss.motionIndex[nk] = newIdx
-	} else if len(ss.motions) > 8 {
-		ss.motionIndex = make(map[NodeKey]int, len(ss.motions)*2)
-		for i := range ss.motions {
-			ss.motionIndex[ss.motions[i].key] = i
+	return appendMotionSlot(ss, nk, motion.TrackTween, trk, to, cur)
+}
+
+func (c *Ctx) acquireTransition(key any, initial, target float32, spec motion.TransitionSpec) *motionSlot {
+	nk := c.KeyID(key)
+	ss := &c.v.scopes[c.curScope]
+	mot := c.v.surf.Motion()
+	if idx := findMotionSlot(ss, nk, motion.TrackTransition); idx >= 0 {
+		ms := &ss.motions[idx]
+		ms.used = true
+		if val, ok := mot.Value(ms.track); ok {
+			ms.curVal = val
 		}
+		if !almostEqual32(ms.target, target) {
+			ms.target = target
+			mot.RetargetTransition(ms.track, spec, target, nil)
+		}
+		return ms
 	}
-	return &ss.motions[newIdx]
+	trk := mot.AddTransition(spec, initial, target, nil)
+	cur := initial
+	if val, ok := mot.Value(trk); ok {
+		cur = val
+	}
+	return appendMotionSlot(ss, nk, motion.TrackTransition, trk, target, cur)
 }
 
 func (v *View) onBuild(s *engine.Surface, dirty geom.DirtyScope) {
@@ -764,9 +760,11 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	ss.dirty = false
 	ss.useCursor = 0
 	ss.motionCursor = 0
+	ss.presenceCursor = 0
 	prevUnsubs := len(ss.unsubs)
 	prevUses := len(ss.uses)
 	prevMots := len(ss.motions)
+	prevPres := len(ss.presences)
 	for i := range ss.unsubs {
 		ss.unsubs[i].used = false
 	}
@@ -775,6 +773,9 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	}
 	for i := range ss.motions {
 		ss.motions[i].used = false
+	}
+	for i := range ss.presences {
+		ss.presences[i].used = false
 	}
 
 	prevScope := c.curScope
@@ -852,6 +853,35 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 		}
 	}
 	ss.motions = outMots
+
+	// Release unused Presence slots pinned to this scope.
+	outPres := ss.presences[:0]
+	for i := range ss.presences {
+		if ss.presences[i].used {
+			outPres = append(outPres, ss.presences[i])
+		} else {
+			if ss.presences[i].childScope != 0 {
+				v.setScopeExitingPresence(ss.presences[i].childScope, false)
+			}
+			if mot != nil && ss.presences[i].track.IsValid() {
+				mot.Release(ss.presences[i].track)
+			}
+		}
+	}
+	if len(outPres) < prevPres {
+		clear(ss.presences[len(outPres):prevPres])
+		if ss.presenceIndex != nil {
+			clear(ss.presenceIndex)
+			if len(outPres) > 8 {
+				for i := range outPres {
+					ss.presenceIndex[outPres[i].key] = i
+				}
+			} else {
+				ss.presenceIndex = nil
+			}
+		}
+	}
+	ss.presences = outPres
 
 	v.markNodeDirty(ss.node, nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit)
 	if scID == 1 {

@@ -441,21 +441,25 @@ type scopeSubSlot struct {
 }
 
 type scopeSlot struct {
-	alive        bool
-	dirty        bool
-	depth        uint16
-	node         NodeID
-	parent       ScopeID
-	key          NodeKey
-	fn           func(*Ctx)
-	inheritedCtx []contextEntry
-	unsubs       []scopeSubSlot
-	uses         []useSlot
-	useIndex     map[NodeKey]int
-	useCursor    int
-	motions      []motionSlot
-	motionIndex  map[NodeKey]int
-	motionCursor int
+	alive           bool
+	dirty           bool
+	exitingPresence bool
+	depth           uint16
+	node            NodeID
+	parent          ScopeID
+	key             NodeKey
+	fn              func(*Ctx)
+	inheritedCtx    []contextEntry
+	unsubs          []scopeSubSlot
+	uses            []useSlot
+	useIndex        map[NodeKey]int
+	useCursor       int
+	motions         []motionSlot
+	motionIndex     map[NodeKey]int
+	motionCursor    int
+	presences       []presenceSlot
+	presenceIndex   map[NodeKey]int
+	presenceCursor  int
 }
 
 type useSlot struct {
@@ -467,7 +471,7 @@ type useSlot struct {
 
 type motionSlot struct {
 	key    NodeKey
-	isTw   bool
+	kind   motion.TrackKind
 	track  motion.TrackID
 	target float32
 	curVal float32
@@ -1505,11 +1509,19 @@ func (v *View) freeScope(scID ScopeID) {
 			ss.uses[i].dispose()
 		}
 	}
+	if ss.exitingPresence && v.exitingPresenceCount > 0 {
+		v.exitingPresenceCount--
+	}
 	if v.surf != nil && v.surf.Motion() != nil {
 		mot := v.surf.Motion()
 		for i := range ss.motions {
 			if ss.motions[i].track.IsValid() {
 				mot.Release(ss.motions[i].track)
+			}
+		}
+		for i := range ss.presences {
+			if ss.presences[i].track.IsValid() {
+				mot.Release(ss.presences[i].track)
 			}
 		}
 	}
