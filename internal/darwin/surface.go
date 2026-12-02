@@ -98,6 +98,7 @@ type surface struct {
 	// the view changed size or scale since.
 	linkRunning bool
 	due         bool
+	customFPS   float64
 	// deferred tells that the content left the last paced frame to draw
 	// later (FrameNow): the link keeps running meanwhile. soon tells that
 	// a frame waits for the backend's queue (drawSoon), asked for while

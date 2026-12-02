@@ -1468,9 +1468,15 @@ func (v *View) applyScrollFallback(start NodeID, ev geom.SurfaceEvent) bool {
 	if mot == nil {
 		return false
 	}
-	dtSec := float64(1.0 / 60.0)
+	dtSec := float64(1.0 / 120.0)
 	if ev.RefreshPeriod > 0 {
 		dtSec = ev.RefreshPeriod.Seconds()
+	}
+	if ev.Timestamp > 0 {
+		if v.lastScrollTS > 0 && ev.Timestamp > v.lastScrollTS {
+			dtSec = min(max((ev.Timestamp-v.lastScrollTS).Seconds(), 0.002), 0.05)
+		}
+		v.lastScrollTS = ev.Timestamp
 	}
 	for cur := start; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
 		n := &v.nodes[cur]
@@ -1479,12 +1485,12 @@ func (v *View) applyScrollFallback(start NodeID, ev geom.SurfaceEvent) bool {
 				cs := &v.coldScrolls[scIdx]
 				applied := false
 				if cs.trackX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
-					if mot.ApplyScroll(cs.trackX, float32(ev.DX), ev.ScrollPhase, ev.Precise, dtSec, nil) {
+					if mot.ApplyScrollMomentum(cs.trackX, float32(ev.DX), ev.ScrollPhase, ev.Precise, ev.Momentum, dtSec, nil) {
 						applied = true
 					}
 				}
 				if cs.trackY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
-					if mot.ApplyScroll(cs.trackY, float32(ev.DY), ev.ScrollPhase, ev.Precise, dtSec, nil) {
+					if mot.ApplyScrollMomentum(cs.trackY, float32(ev.DY), ev.ScrollPhase, ev.Precise, ev.Momentum, dtSec, nil) {
 						applied = true
 					}
 				}

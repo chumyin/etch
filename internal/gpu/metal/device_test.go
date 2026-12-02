@@ -62,7 +62,7 @@ func TestUMATripleBufferDirtyAccumulation(t *testing.T) {
 	// Frame 0 -> slot 0 syncs full.
 	ring.syncSlot(0, plan)
 
-	// Frame 1 modifies prim[1] -> slot 1 syncs full (since first time), slot 2 & slot 0 queue SlabDirty.
+	// Frame 1 modifies prim[1] -> slot 1 syncs full (since first time), slot 0 queues SlabDirty.
 	p2b := p2
 	p2b.InlineColor = scene.PackRGBA8(99, 88, 77, 255)
 	plan.Primitives[1] = p2b
@@ -71,18 +71,14 @@ func TestUMATripleBufferDirtyAccumulation(t *testing.T) {
 	plan.LayersDirty = false
 	ring.syncSlot(1, plan)
 
-	// Frame 2 modifies prim[0] -> slot 2 syncs full, slot 0 MUST have BOTH prim[1]=p2b AND prim[0]=p3!
+	// Frame 2 cycles back to slot 0 while prim[0] also changes -> slot 0 MUST apply both queued prim[1]=p2b AND prim[0]=p3!
 	plan.Primitives[0] = p3
 	plan.SlabDirty = []scene.SlabRange{{Start: 0, Count: 1}}
-	ring.syncSlot(2, plan)
-
-	// Frame 3 cycles back to slot 0 with no new edits -> accumulated dirty spans from frames 1 and 2 must flush cleanly!
-	plan.SlabDirty = nil
 	ring.syncSlot(0, plan)
 
 	got0 := unsafe.Slice((*scene.Primitive)(ring.prims[0].ptr), 2)
 	if got0[0].InlineColor != p3.InlineColor || got0[1].InlineColor != p2b.InlineColor {
-		t.Fatalf("triple-buffer slot 0 stale after dirty accumulation: got=(%#x,%#x) want=(%#x,%#x)",
+		t.Fatalf("ring slot 0 stale after dirty accumulation: got=(%#x,%#x) want=(%#x,%#x)",
 			got0[0].InlineColor, got0[1].InlineColor, p3.InlineColor, p2b.InlineColor)
 	}
 }

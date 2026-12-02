@@ -21,6 +21,7 @@ type drawableFetcher struct {
 	fetching bool
 	started  bool
 	stopped  bool
+	wake     func()
 
 	// Optional test hooks overriding ObjC nextDrawable/release calls.
 	nextFn    func(layer id) id // returns an already-retained drawable
@@ -55,6 +56,47 @@ func (f *drawableFetcher) releaseDrawable(d id) {
 		return
 	}
 	releaseObj(d)
+}
+
+// ready reports whether a retained drawable is immediately available without
+// blocking. If none is buffered yet and layer != 0, it starts a background fetch
+// if idle, records wake to run once a drawable arrives, and returns false.
+func (f *drawableFetcher) ready(layer id, wake func()) bool {
+	if layer == 0 {
+		return true
+	}
+	f.mu.Lock()
+	f.ensureInitLocked()
+	if f.stopped {
+		f.wake = nil
+		f.mu.Unlock()
+		return true
+	}
+	if f.drawable != 0 {
+		f.wake = nil
+		f.mu.Unlock()
+		return true
+	}
+	if wake != nil {
+		f.wake = wake
+	}
+	startFetch := !f.fetching
+	var ch chan id
+	if startFetch {
+		if !f.started {
+			f.started = true
+			f.fetchCh = make(chan id, 1)
+			f.doneCh = make(chan struct{})
+			go f.run(f.fetchCh, f.doneCh)
+		}
+		f.fetching = true
+		ch = f.fetchCh
+	}
+	f.mu.Unlock()
+	if startFetch {
+		ch <- layer
+	}
+	return false
 }
 
 // start schedules an asynchronous prefetch of layer's next drawable unless one
@@ -96,8 +138,13 @@ func (f *drawableFetcher) run(ch <-chan id, done chan<- struct{}) {
 		f.mu.Lock()
 		f.drawable = d
 		f.fetching = false
+		cb := f.wake
+		f.wake = nil
 		f.cond.Broadcast()
 		f.mu.Unlock()
+		if cb != nil {
+			cb()
+		}
 	}
 }
 
@@ -107,6 +154,7 @@ func (f *drawableFetcher) run(ch <-chan id, done chan<- struct{}) {
 func (f *drawableFetcher) take(cs *callScratch, layer id) id {
 	f.mu.Lock()
 	f.ensureInitLocked()
+	f.wake = nil
 	for f.fetching {
 		f.cond.Wait()
 	}
@@ -129,6 +177,10 @@ func (f *drawableFetcher) drain() {
 
 // stop drains any held drawable and shuts down the background thread cleanly.
 func (f *drawableFetcher) stop() {
+	f.mu.Lock()
+	f.ensureInitLocked()
+	f.wake = nil
+	f.mu.Unlock()
 	f.drain()
 	f.mu.Lock()
 	if f.stopped {

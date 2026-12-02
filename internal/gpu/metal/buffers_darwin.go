@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	maxInFlight          = 3
+	maxInFlight          = 2
 	maxTrackedDirtySpans = 64
 	maxTrackedAtlasPages = 64
 	defaultStagingBytes  = 64 << 10  // 64 KiB baseline staging ring

@@ -41,6 +41,18 @@ func (d *SurfaceDriver) Scene() *scene.Scene { return d.scene }
 // Renderer returns the currently active GPU or software Renderer.
 func (d *SurfaceDriver) Renderer() Renderer { return d.renderer }
 
+// Ready reports whether the bound Renderer can acquire a swapchain target for
+// the next frame without blocking the main thread, arming wake if deferred.
+func (d *SurfaceDriver) Ready(wake func()) bool {
+	if d == nil || d.renderer == nil {
+		return true
+	}
+	if fw, ok := d.renderer.(FrameWaiter); ok {
+		return fw.Ready(wake)
+	}
+	return true
+}
+
 // Resize updates surface bounds/scale, resetting swapchain damage history cleanly.
 func (d *SurfaceDriver) Resize(width, height int, scale float32) error {
 	if width <= 0 {

@@ -103,3 +103,67 @@ func TestDrawableFetcherPrefetchDrainStopAndZero(t *testing.T) {
 		t.Fatalf("goroutine count after stop=%d (before=%d)", cur, beforeGoroutines)
 	}
 }
+
+func TestDrawableFetcherReadyWakeAndDrain(t *testing.T) {
+	entered := make(chan struct{}, 2)
+	gate := make(chan id, 2)
+	var released atomic.Int32
+	f := &drawableFetcher{
+		nextFn: func(layer id) id {
+			entered <- struct{}{}
+			return <-gate
+		},
+		releaseFn: func(obj id) {
+			if obj != 0 {
+				released.Add(1)
+			}
+		},
+	}
+	defer f.stop()
+
+	const layer = id(0x5678)
+	woke := make(chan struct{}, 2)
+	if f.ready(layer, func() { woke <- struct{}{} }) {
+		t.Fatal("ready() returned true while drawable fetch had not finished")
+	}
+	<-entered
+	select {
+	case <-woke:
+		t.Fatal("wake invoked before drawable arrived")
+	case <-time.After(15 * time.Millisecond):
+	}
+
+	gate <- id(0xBB01)
+	select {
+	case <-woke:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ready() wake callback")
+	}
+	if !f.ready(layer, nil) {
+		t.Fatal("ready() should return true once drawable is buffered")
+	}
+	if got := f.take(nil, layer); got != id(0xBB01) {
+		t.Fatalf("take() = %v, want 0xBB01", got)
+	}
+
+	// drain() cancels pending wake before waiting.
+	wokeDropped := make(chan struct{}, 1)
+	if f.ready(layer, func() { wokeDropped <- struct{}{} }) {
+		t.Fatal("expected ready()=false on empty fetcher")
+	}
+	<-entered
+	done := make(chan struct{})
+	go func() {
+		f.drain()
+		close(done)
+	}()
+	time.Sleep(15 * time.Millisecond)
+	gate <- id(0xBB02)
+	<-done
+	if len(wokeDropped) != 0 {
+		t.Fatal("drain() should cancel pending wake callback")
+	}
+	if released.Load() != 1 {
+		t.Fatalf("released = %d, want 1", released.Load())
+	}
+}

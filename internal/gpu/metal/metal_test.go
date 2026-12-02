@@ -1128,16 +1128,16 @@ func TestMetalZeroDamageUploadPersistenceAndBufferAge(t *testing.T) {
 		t.Fatalf("unseen swapchain BufferAge() = %d, want 0", age)
 	}
 	swap.needFullFrame = false
-	swap.frameSeq.Store(3)
-	swap.seenDrawables = [maxInFlight]id{101, 102, 103}
-	swap.seenDrawableSeq = [maxInFlight]uint64{1, 2, 3}
-	if age := swap.BufferAge(); age != 3 {
-		t.Fatalf("triple-buffered swapchain BufferAge() = %d, want 3", age)
+	swap.frameSeq.Store(2)
+	swap.seenDrawables = [maxInFlight]id{101, 102}
+	swap.seenDrawableSeq = [maxInFlight]uint64{1, 2}
+	if age := swap.BufferAge(); age != 2 {
+		t.Fatalf("double-buffered swapchain BufferAge() = %d, want 2", age)
 	}
 	swap.seenDrawables[0] = 0
 	swap.seenDrawableSeq[0] = 0
-	if age := swap.BufferAge(); age != 2 {
-		t.Fatalf("2-drawable swapchain BufferAge() = %d, want 2", age)
+	if age := swap.BufferAge(); age != 1 {
+		t.Fatalf("1-drawable swapchain BufferAge() = %d, want 1", age)
 	}
 	swap.SetResidency(platform.ResidencyHidden)
 	if age := swap.BufferAge(); age != 0 {

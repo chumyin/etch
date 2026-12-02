@@ -480,3 +480,18 @@ type eventFuncHandler struct {
 func (f eventFuncHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 	return f.fn(ev)
 }
+
+func TestProMotionFrameRateRange(t *testing.T) {
+	if r, ok := proMotionFrameRateRange(0, 120, true); !ok || r != (caFrameRateRange{Minimum: 80, Maximum: 120, Preferred: 120}) {
+		t.Fatalf("active ProMotion range = %+v (ok=%v), want 80..120/120", r, ok)
+	}
+	if r, ok := proMotionFrameRateRange(0, 120, false); !ok || r != (caFrameRateRange{}) {
+		t.Fatalf("idle ProMotion range = %+v (ok=%v), want default zero range", r, ok)
+	}
+	if r, ok := proMotionFrameRateRange(0, 60, true); !ok || r != (caFrameRateRange{}) {
+		t.Fatalf("60Hz range = %+v (ok=%v), want default zero range", r, ok)
+	}
+	if r, ok := proMotionFrameRateRange(60, 120, true); !ok || r != (caFrameRateRange{Minimum: 60, Maximum: 60, Preferred: 60}) {
+		t.Fatalf("custom 60fps override = %+v (ok=%v)", r, ok)
+	}
+}

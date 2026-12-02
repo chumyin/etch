@@ -498,12 +498,12 @@ func (r *Router) HandleEvent(ev geom.SurfaceEvent, idx *Index, plan *scene.Frame
 		if mot != nil {
 			applied := false
 			if target.ScrollX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
-				if mot.ApplyScroll(target.ScrollX, float32(ev.DX), ev.ScrollPhase, ev.Precise, applyDt, nil) {
+				if mot.ApplyScrollMomentum(target.ScrollX, float32(ev.DX), ev.ScrollPhase, ev.Precise, ev.Momentum, applyDt, nil) {
 					applied = true
 				}
 			}
 			if target.ScrollY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
-				if mot.ApplyScroll(target.ScrollY, float32(ev.DY), ev.ScrollPhase, ev.Precise, applyDt, nil) {
+				if mot.ApplyScrollMomentum(target.ScrollY, float32(ev.DY), ev.ScrollPhase, ev.Precise, ev.Momentum, applyDt, nil) {
 					applied = true
 				}
 			}

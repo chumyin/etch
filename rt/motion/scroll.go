@@ -148,6 +148,14 @@ func (m *Manager) SetScrollBounds(id TrackID, minOff, maxOff, viewportSize float
 // ApplyScroll feeds a trackpad ScrollPhase delta or discrete wheel impulse (in DIPs)
 // into scroll track id. dtSec is used to estimate release velocity during 1:1 tracking.
 func (m *Manager) ApplyScroll(id TrackID, delta float32, phase geom.ScrollPhase, precise bool, dtSec float64, onSettle func()) bool {
+	return m.ApplyScrollMomentum(id, delta, phase, precise, false, dtSec, onSettle)
+}
+
+// ApplyScrollMomentum feeds a trackpad/wheel scroll event into scroll track id,
+// distinguishing OS-generated momentum tail events (momentum == true) from direct
+// finger tracking so active bounds springs are not cancelled or stalled during
+// overscroll reversals.
+func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase geom.ScrollPhase, precise, momentum bool, dtSec float64, onSettle func()) bool {
 	if m == nil || id.Kind != TrackScroll || int(id.Slot) >= len(m.scrolls) {
 		return false
 	}
@@ -172,20 +180,38 @@ func (m *Manager) ApplyScroll(id TrackID, delta float32, phase geom.ScrollPhase,
 		}
 		sc.armCoastOrBounce()
 	} else {
+		minO, maxO := float64(sc.spec.MinOffset), float64(sc.spec.MaxOffset)
+		pushesOutward := (sc.offset < minO && d < 0) || (sc.offset > maxO && d > 0)
 		switch phase {
 		case geom.ScrollPhaseMayBegin:
 			sc.dragging = true
-			sc.bouncing = false
+			if sc.inBounds(sc.offset) {
+				sc.bouncing = false
+			}
 			sc.velocity = 0
 			sc.hasSnap = false
 		case geom.ScrollPhaseBegan:
-			sc.dragging = true
-			sc.bouncing = false
-			sc.velocity = 0
-			sc.hasSnap = false
-			sc.applyDirectDelta(d, dtSec)
+			if momentum {
+				if !(sc.bouncing && !sc.inBounds(sc.offset) && (d == 0 || pushesOutward)) {
+					sc.dragging = false
+					sc.bouncing = false
+					sc.velocity = 0
+					sc.hasSnap = false
+					sc.applyDirectDelta(d, dtSec)
+				}
+			} else {
+				sc.dragging = true
+				sc.bouncing = false
+				sc.velocity = 0
+				sc.hasSnap = false
+				sc.applyDirectDelta(d, dtSec)
+			}
 		case geom.ScrollPhaseChanged:
-			sc.dragging = true
+			if momentum && sc.bouncing && !sc.inBounds(sc.offset) && (d == 0 || pushesOutward) {
+				// Preserve active bounds bounce instead of fighting it with OS momentum tails.
+				break
+			}
+			sc.dragging = !momentum
 			sc.bouncing = false
 			sc.hasSnap = false
 			sc.applyDirectDelta(d, dtSec)

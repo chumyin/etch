@@ -112,17 +112,20 @@ type Surface struct {
 	presentedFirst  bool
 	hadCompLayers   bool
 
-	frameRequested atomic.Bool
-	framePosted    atomic.Bool
-	inRenderFrame  atomic.Bool
-	dirtyBits      atomic.Uint32
-	wakeReason     atomic.Uint32
-	resTier        atomic.Uint32
-	detached       atomic.Bool
-	nextHitOwner   atomic.Uint32
+	frameRequested     atomic.Bool
+	framePosted        atomic.Bool
+	drawableWaitPosted atomic.Bool
+	inRenderFrame      atomic.Bool
+	dirtyBits          atomic.Uint32
+	wakeReason         atomic.Uint32
+	resTier            atomic.Uint32
+	detached           atomic.Bool
+	nextHitOwner       atomic.Uint32
 
-	postFrameFn func()
-	resTimerFn  func()
+	postFrameFn    func()
+	postDrawableFn func()
+	wakeDrawableFn func()
+	resTimerFn     func()
 
 	timerMu      sync.Mutex
 	resTimer     *time.Timer
@@ -180,6 +183,8 @@ func NewSurface(opts SurfaceOptions) *Surface {
 		s.lastRepackEpoch = rt.AtlasPool.RepackEpoch()
 	}
 	s.postFrameFn = s.postRequestFrame
+	s.postDrawableFn = s.callFrameNow
+	s.wakeDrawableFn = s.wakeDrawableReady
 	s.resTimerFn = s.onResidencyTimer
 	return s
 }
@@ -733,6 +738,36 @@ func (s *Surface) postRequestFrame() {
 	}
 }
 
+func (s *Surface) wakeDrawableReady() {
+	if s.detached.Load() {
+		return
+	}
+	if !s.drawableWaitPosted.CompareAndSwap(false, true) {
+		return
+	}
+	var postFn func(func())
+	if t := s.target.Load(); t != nil && t.Post != nil {
+		postFn = t.Post
+	} else if c := s.conn.Load(); c != nil && c.Post != nil {
+		postFn = c.Post
+	}
+	if postFn != nil {
+		postFn(s.postDrawableFn)
+		return
+	}
+	s.callFrameNow()
+}
+
+func (s *Surface) callFrameNow() {
+	s.drawableWaitPosted.Store(false)
+	if s.detached.Load() {
+		return
+	}
+	if h := s.host(); h != nil {
+		h.FrameNow()
+	}
+}
+
 // RequestFrame asks the attached RenderHost for the next frame on the main thread,
 // coalescing duplicate requests until the next SurfaceFrame executes.
 func (s *Surface) RequestFrame(reason probe.WakeReason) {
@@ -1002,8 +1037,7 @@ func (s *Surface) handleEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 		return platform.OutcomeIgnored
 	}
 	if ev.Kind == platform.SurfaceFrame {
-		s.renderFrame(ev)
-		return platform.OutcomeHandled
+		return s.renderFrame(ev)
 	}
 	now := pacing.EventTime(ev, s.nowFn)
 	pm := s.probeMask()
@@ -1242,15 +1276,22 @@ func (s *Surface) DrainDirtyScopes(dst []uint32) []uint32 {
 	return dst[:0]
 }
 
-func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
+func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 	if s.detached.Load() || s.driver == nil {
-		return
+		return platform.OutcomeHandled
+	}
+	s.inRenderFrame.Store(true)
+	s.drawableWaitPosted.Store(false)
+	s.frameRequested.Store(false)
+	if ev.Paced && s.visible && (s.hasDirty() || (s.motion != nil && s.motion.ActiveCount() > 0) || s.cb.OnAnimate != nil) {
+		if !s.driver.Ready(s.wakeDrawableFn) {
+			s.inRenderFrame.Store(false)
+			return platform.OutcomeDeferred
+		}
 	}
 	wallNow := s.nowFn()
 	animNow := s.pacer.FrameSampleTime(ev, wallNow)
 	s.pacer.BeginFrame(wallNow, ev.RefreshPeriod)
-	s.inRenderFrame.Store(true)
-	s.frameRequested.Store(false)
 
 	wake := probe.WakeReason(s.wakeReason.Swap(uint32(probe.WakeNone)))
 	pm := s.probeMask()
@@ -1297,7 +1338,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		}
 		if s.detached.Load() {
 			s.inRenderFrame.Store(false)
-			return
+			return platform.OutcomeHandled
 		}
 	}
 	var cbMotionActive bool
@@ -1305,7 +1346,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		cbMotionActive = s.cb.OnAnimate(s, animNow)
 		if s.detached.Load() {
 			s.inRenderFrame.Store(false)
-			return
+			return platform.OutcomeHandled
 		}
 	}
 	if wantPhases && (s.motion != nil || s.cb.OnAnimate != nil) {
@@ -1346,7 +1387,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 					s.rt.AtlasPool.EndFrame()
 				}
 				s.inRenderFrame.Store(false)
-				return
+				return platform.OutcomeHandled
 			}
 			if wantPhases {
 				rec.Phases[probe.PhaseBuild] = max(platform.MonotonicNow()-tPhase, 0)
@@ -1365,7 +1406,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 					s.rt.AtlasPool.EndFrame()
 				}
 				s.inRenderFrame.Store(false)
-				return
+				return platform.OutcomeHandled
 			}
 			if wantPhases {
 				rec.Phases[probe.PhaseLayout] = max(platform.MonotonicNow()-tPhase, 0)
@@ -1384,7 +1425,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 				s.rt.AtlasPool.EndFrame()
 			}
 			s.inRenderFrame.Store(false)
-			return
+			return platform.OutcomeHandled
 		}
 		if wantPhases {
 			dur := max(platform.MonotonicNow()-tPhase, 0)
@@ -1420,7 +1461,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 				s.rt.AtlasPool.EndFrame()
 			}
 			s.inRenderFrame.Store(false)
-			return
+			return platform.OutcomeHandled
 		}
 		if wantPhases {
 			rec.Phases[probe.PhaseCommit] = max(platform.MonotonicNow()-tPhase, 0)
@@ -1524,7 +1565,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 			onReady()
 			if s.detached.Load() {
 				s.inRenderFrame.Store(false)
-				return
+				return platform.OutcomeHandled
 			}
 		}
 	}
@@ -1538,7 +1579,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 		s.cb.OnAccess(s)
 		if s.detached.Load() {
 			s.inRenderFrame.Store(false)
-			return
+			return platform.OutcomeHandled
 		}
 		if wantPhases {
 			rec.Phases[probe.PhaseAccess] = max(platform.MonotonicNow()-tAccess, 0)
@@ -1616,6 +1657,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) {
 			}
 		}
 	}
+	return platform.OutcomeHandled
 }
 
 func (s *Surface) applyResidency(tier platform.ResidencyTier, syncRuntime bool) {

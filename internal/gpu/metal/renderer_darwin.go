@@ -1059,6 +1059,15 @@ func (r *Renderer) encodeBatches(
 	return enc, nil
 }
 
+// Ready implements gpu.FrameWaiter so paced Engine frames defer without
+// stalling the main thread when WindowServer has not released a drawable yet.
+func (r *Renderer) Ready(wake func()) bool {
+	if r == nil || r.isOffscreen || r.metalLayer == 0 || r.residency != platform.ResidencyActive {
+		return true
+	}
+	return r.fetcher.ready(r.metalLayer, wake)
+}
+
 // Present commits the encoded frame (presenting CAMetalLayer drawable on live
 // hosts or executing the offscreen command buffer cleanly).
 func (r *Renderer) Present() error {
@@ -1090,9 +1099,6 @@ func (r *Renderer) Present() error {
 			r.cs.releaseObj(drawable)
 		}
 		r.inflightCmds[r.curSlot] = cmd
-		if r.metalLayer != 0 && r.residency == platform.ResidencyActive {
-			r.fetcher.start(r.metalLayer)
-		}
 	}
 	if r.host != nil && !r.firstSent {
 		r.firstSent = true

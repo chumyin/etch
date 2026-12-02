@@ -50,6 +50,12 @@ type ReadbackRenderer interface {
 	Readback(dst []byte) (stride, width, height int, ok bool)
 }
 
+// FrameWaiter is an optional interface implemented by GPU renderers whose
+// swapchain acquire can report readiness without blocking the main thread.
+type FrameWaiter interface {
+	Ready(wake func()) bool
+}
+
 // Renderer executes compiled scene.FramePlan command streams on CPU or GPU.
 type Renderer interface {
 	Caps() Caps

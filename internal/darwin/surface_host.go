@@ -194,6 +194,7 @@ func (s *surface) RequestFrame(urgency platform.FrameUrgency) {
 			s.drawSoon()
 		default:
 			s.due, s.linkRunning = true, true
+			s.applyDisplayRate(true)
 			send(s.link, "setPaused:", 0)
 		}
 		return
@@ -300,6 +301,7 @@ func (s *surface) pauseLink(link id) {
 		send(link, "setPaused:", 1)
 	}
 	s.linkRunning = false
+	s.applyDisplayRate(false)
 }
 
 // drawSoon draws a frame in this pass of the run loop, from the backend's
@@ -336,21 +338,45 @@ func (s *surface) drawSoon() {
 	})
 }
 
-// SetFrameRate has the display link tick fps times a second, or at the
-// display's rate for 0: on a ProMotion display, the display then refreshes
-// as often, while nothing else on it asks for more. Without a display
-// link, the timer goes on at the display's rate, and package ui draws only
-// the frames due.
-func (s *surface) SetFrameRate(fps float64) {
-	if s.link == 0 {
+func proMotionFrameRateRange(customFPS, maxFPS float64, active bool) (caFrameRateRange, bool) {
+	if customFPS > 0 {
+		f := float32(customFPS)
+		return caFrameRateRange{Minimum: f, Maximum: f, Preferred: f}, true
+	}
+	if !active || maxFPS < 90 {
+		return caFrameRateRange{}, true
+	}
+	f := float32(maxFPS)
+	return caFrameRateRange{Minimum: 80, Maximum: f, Preferred: f}, true
+}
+
+func (s *surface) applyDisplayRate(active bool) {
+	if s.link == 0 || s.customFPS > 0 || msgSetRateRange == nil {
 		return
 	}
-	r := caFrameRateRange{} // CAFrameRateRangeDefault: the display's
-	if fps > 0 {
-		f := float32(fps)
-		r = caFrameRateRange{Minimum: f, Maximum: f, Preferred: f}
+	maxFPS := float64(0)
+	if active {
+		maxFPS = s.RefreshRate()
 	}
-	msgSetRateRange(s.link, sel("setPreferredFrameRateRange:"), r)
+	if r, ok := proMotionFrameRateRange(0, maxFPS, active); ok {
+		msgSetRateRange(s.link, sel("setPreferredFrameRateRange:"), r)
+	}
+}
+
+// SetFrameRate has the display link tick fps times a second, or at the
+// display's rate for 0: on a ProMotion display, active animations lock to the
+// high-refresh band and restore CAFrameRateRangeDefault when paused/idle.
+func (s *surface) SetFrameRate(fps float64) {
+	s.customFPS = fps
+	if s.link == 0 || msgSetRateRange == nil {
+		return
+	}
+	if fps > 0 {
+		r, _ := proMotionFrameRateRange(fps, fps, true)
+		msgSetRateRange(s.link, sel("setPreferredFrameRateRange:"), r)
+		return
+	}
+	s.applyDisplayRate(s.linkRunning)
 }
 
 // FrameNow draws a frame at once, for one the display link's tick left to

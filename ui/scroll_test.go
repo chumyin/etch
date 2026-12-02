@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/rt/probe"
 )
 
 func TestScrollGPUOnlyZeroRelayoutSnapAndScrollIntoView(t *testing.T) {
@@ -136,4 +137,87 @@ func TestScrollNestedVisibleRectAnd2DScroll(t *testing.T) {
 	assertNear(t, "nested scrolled VisibleRect W", float32(visAfter.W), 90)
 	assertNear(t, "nested scrolled VisibleRect Y", float32(visAfter.Y), 30)
 	assertNear(t, "nested scrolled VisibleRect H", float32(visAfter.H), 70)
+}
+
+func TestScrollBottomReversalSteadyFramesWithProbe(t *testing.T) {
+	st := NewScrollState()
+	rec := probe.NewRecorder(true)
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c).Size(Px(240), Px(160)).ScrollState(st, ScrollOpts{
+			Axes: ScrollVertical,
+		}).Body(func() {
+			for i := 0; i < 16; i++ {
+				Box(c).Size(Px(240), Px(40)).Bg(RGBA(0.2, 0.3, 0.5, 1))
+			}
+		})
+	}, TestViewOptions{
+		Width:     240,
+		Height:    160,
+		Scale:     2,
+		RefreshHz: 120,
+		Backend:   "software",
+		Probe:     rec,
+	})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	const frameDT = 8333 * time.Microsecond
+	ts := frameDT
+
+	// Drive downward trackpad scroll past bottom maxOffset (640 - 160 = 480).
+	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: 520, Precise: true, ScrollPhase: geom.ScrollPhaseBegan, Timestamp: ts, RefreshPeriod: frameDT})
+	tv.StepFrame(frameDT)
+	ts += frameDT
+	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: 60, Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts, RefreshPeriod: frameDT})
+	tv.StepFrame(frameDT)
+	ts += frameDT
+	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: 20, Precise: true, ScrollPhase: geom.ScrollPhaseEnded, Timestamp: ts, RefreshPeriod: frameDT})
+
+	// Step several bounce frames, plus an OS momentum tail pushing further out of bounds.
+	for i := 0; i < 4; i++ {
+		tv.StepFrame(frameDT)
+		_, beforeSend := st.Offset()
+		ts += frameDT
+		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: 6, Precise: true, Momentum: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts, RefreshPeriod: frameDT})
+		_, afterSend := st.Offset()
+		if afterSend != beforeSend {
+			t.Fatalf("momentum tail mutated offset during active bounce: %.2f -> %.2f", beforeSend, afterSend)
+		}
+	}
+	genBeforeReversal := tv.View.layoutGen
+
+	// Touch down lightly (MayBegin) then immediately reverse upward.
+	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, Precise: true, ScrollPhase: geom.ScrollPhaseMayBegin, Timestamp: ts, RefreshPeriod: frameDT})
+	ts += frameDT
+	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: -30, Precise: true, ScrollPhase: geom.ScrollPhaseBegan, Timestamp: ts, RefreshPeriod: frameDT})
+	tv.StepFrame(frameDT)
+	_, yStartRev := st.Offset()
+
+	for i := 0; i < 8; i++ {
+		ts += frameDT
+		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: -40, Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts, RefreshPeriod: frameDT})
+		tv.StepFrame(frameDT)
+	}
+	ts += frameDT
+	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: 0, Precise: true, ScrollPhase: geom.ScrollPhaseEnded, Timestamp: ts, RefreshPeriod: frameDT})
+	tv.StepFrame(frameDT)
+
+	_, yEndRev := st.Offset()
+	if yEndRev >= yStartRev-50 {
+		t.Fatalf("expected crisp upward reversal at bottom, got start=%.2f end=%.2f", yStartRev, yEndRev)
+	}
+	if tv.View.layoutGen != genBeforeReversal {
+		t.Fatalf("expected 0 Go relayouts across bottom turnaround, layoutGen %d -> %d", genBeforeReversal, tv.View.layoutGen)
+	}
+
+	sum := rec.Summary()
+	if sum.RootRebuilds > 1 {
+		t.Fatalf("expected <=1 root rebuilds (initial only), got %d", sum.RootRebuilds)
+	}
+	if sum.JankCount != 0 {
+		t.Fatalf("expected 0 jank frames in probe across scroll reversal, got %d (max=%v)", sum.JankCount, sum.TotalMax)
+	}
 }
