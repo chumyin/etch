@@ -1288,6 +1288,7 @@ func (v *View) popParent(c *Ctx) {
 		}
 	}
 	if removed || fr.listChanged {
+		v.hitOrderDirty = true
 		v.markNodeDirty(fr.parent, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if fr.oldEnd > fr.oldStart {

@@ -227,6 +227,7 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 	in := &v.interacts[idx]
 	v.onNodeFreedFocus(hk.node, in.focusTrap)
 	v.onNodeRemovedDrag(hk.node)
+	v.removeFromHoverChains(hk.node, false)
 	v.freeNodeAccess(in)
 	if in.hasPortal {
 		v.removePortalEntry(hk.node)
@@ -282,13 +283,10 @@ func (v *View) setNodeInput(id NodeID, inp Input) {
 	if inp.HitSlop != (Edge{}) {
 		in.hitSlop = inp.HitSlop
 		in.hasHitSlop = true
-	} else {
-		in.hitSlop = Edge{}
-		in.hasHitSlop = false
 	}
-	in.opaque = inp.Opaque
-	in.passThrough = inp.PassThrough
-	in.preserveFocus = inp.PreserveFocus
+	in.opaque = in.opaque || inp.Opaque
+	in.passThrough = in.passThrough || inp.PassThrough
+	in.preserveFocus = in.preserveFocus || inp.PreserveFocus
 	in.syncDerivedFlags(v)
 }
 
@@ -301,7 +299,9 @@ func (v *View) setNodeCursor(id NodeID, cur geom.Cursor) {
 func (v *View) setNodeOnClick(id NodeID, fn func(*InputEvent)) {
 	in := v.allocNodeInteract(id)
 	in.onClick = fn
-	in.opaque = true
+	if fn != nil {
+		in.opaque = true
+	}
 }
 
 func (v *View) setNodeOnHover(id NodeID, fn func(bool)) {
@@ -341,7 +341,9 @@ func (v *View) removeNodeHitRegion(id NodeID) {
 		v.capturedNode = 0
 	}
 	if idx := v.surf.Hit(); idx != nil {
-		idx.Remove(uint64(id))
+		if idx.Remove(uint64(id)) {
+			v.hitOrderDirty = true
+		}
 	}
 	if r := v.surf.Router(); r != nil {
 		r.InvalidateNode(uint64(id), v.surf.Bindings(), v.surf.Motion())
@@ -357,7 +359,7 @@ func (v *View) removeNodeHitRegion(id NodeID) {
 	}
 }
 
-func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h float32) {
+func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h float32, regZ int32) {
 	if v.surf == nil {
 		return
 	}
@@ -425,8 +427,8 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		if in.hasDropTarget {
 			flags |= hit.FlagDraggable
 		}
-		if in.hasPortal {
-			flags |= hit.FlagExplicitZ
+		if in.input.OnScroll != nil {
+			flags |= hit.FlagScrollable
 		}
 		if in.hasHitSlop {
 			slop = [4]float32{in.hitSlop.Top, in.hitSlop.Right, in.hitSlop.Bottom, in.hitSlop.Left}
@@ -434,7 +436,16 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		if in.hasCursor {
 			cursor = in.cursor
 		}
-		customHit = in.input.CustomHit
+		if fn := in.input.CustomHit; fn != nil {
+			if lx == 0 && ly == 0 {
+				customHit = fn
+			} else {
+				ox, oy := lx, ly
+				customHit = func(x, y float32) bool {
+					return fn(x-ox, y-oy)
+				}
+			}
+		}
 	}
 
 	var scrollX, scrollY motion.TrackID
@@ -449,10 +460,8 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 	if idx == nil {
 		return
 	}
-	if v.fullCommitOrder {
-		v.hitRegionOrder++
-		order = v.hitRegionOrder
-	} else if existing, ok := idx.Find(uint64(id)); ok {
+	alreadySynced := (hk != nil && hk.hasHitRegion) || (hasScroll && v.coldScrolls[cl.scrollIdx].hitSynced)
+	if existing, ok := idx.Find(uint64(id)); ok {
 		order = existing.Order
 	} else {
 		v.hitRegionOrder++
@@ -466,10 +475,6 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		radii = v.coldPaints[n.coldPaint].radii
 	}
 
-	regZ := n.zOrder
-	if in != nil && in.hasPortal {
-		regZ = v.portalEffectiveZ(id)
-	}
 	reg := hit.Region{
 		NodeID:     uint64(id),
 		Layer:      layer,
@@ -488,9 +493,9 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		CustomHit:  customHit,
 	}
 
-	alreadySynced := (hk != nil && hk.hasHitRegion) || (hasScroll && v.coldScrolls[cl.scrollIdx].hitSynced)
 	if !alreadySynced || !idx.UpdateRegion(reg) {
 		idx.Add(reg)
+		v.hitOrderDirty = true
 	}
 	if hk != nil {
 		hk.hasHitRegion = true
@@ -510,43 +515,52 @@ func (v *View) nodeWindowBounds(id NodeID) geom.RectF {
 		if idx := v.surf.Hit(); idx != nil {
 			if reg, ok := idx.Find(uint64(id)); ok {
 				if plan := v.surf.Scene().LastPlan(); plan != nil && int(reg.Layer) < len(plan.Layers) {
-					m := plan.Layers[reg.Layer].Transform
-					x0 := float64(m[0])*reg.Bounds.X + float64(m[2])*reg.Bounds.Y + float64(m[4])
-					y0 := float64(m[1])*reg.Bounds.X + float64(m[3])*reg.Bounds.Y + float64(m[5])
-					return geom.RectF{X: x0, Y: y0, W: reg.Bounds.W, H: reg.Bounds.H}
+					lg := plan.Layers[reg.Layer]
+					if lg.IsTransform3D() {
+						xi := int(lg.Transform[0])
+						if xi >= 0 && xi < len(plan.Transforms3D) {
+							m := plan.Transforms3D[xi].M
+							px, py, _, okP := scene.ProjectPoint(m, float32(reg.Bounds.X), float32(reg.Bounds.Y))
+							if okP {
+								return geom.RectF{X: float64(px), Y: float64(py), W: reg.Bounds.W, H: reg.Bounds.H}
+							}
+						}
+					} else {
+						m := lg.Transform
+						x0 := float64(m[0])*reg.Bounds.X + float64(m[2])*reg.Bounds.Y + float64(m[4])
+						y0 := float64(m[1])*reg.Bounds.X + float64(m[3])*reg.Bounds.Y + float64(m[5])
+						return geom.RectF{X: x0, Y: y0, W: reg.Bounds.W, H: reg.Bounds.H}
+					}
 				}
 			}
 		}
 	}
-	var ax, ay float32
-	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
-		cn := &v.nodes[cur]
-		ax += cn.rect[0]
-		ay += cn.rect[1]
-		if cur != id && cn.layoutFlags&layoutFlagScroll != 0 {
-			sx, sy := v.nodeScrollOffset(cur)
-			ax -= sx
-			ay -= sy
-		}
-	}
-	return geom.RectF{X: float64(ax), Y: float64(ay), W: w, H: h}
+	wx, wy := v.nodeWorldOrigin(id)
+	return geom.RectF{X: float64(wx), Y: float64(wy), W: w, H: h}
 }
 
 func (v *View) nodeLocalCoords(id NodeID, wx, wy float32) (float32, float32) {
-	b := v.nodeWindowBounds(id)
-	return wx - float32(b.X), wy - float32(b.Y)
+	if v.surf != nil {
+		if idx := v.surf.Hit(); idx != nil {
+			if lx, ly, ok := idx.WorldToLocal(uint64(id), v.surf.Scene().LastPlan(), v.surf.DIPViewport(), wx, wy); ok {
+				return lx, ly
+			}
+		}
+	}
+	ox, oy := v.nodeWorldOrigin(id)
+	return wx - ox, wy - oy
 }
 
-func (v *View) buildEventPath(target NodeID) []NodeID {
-	path := v.eventPathBuf[:0]
+func (v *View) pushEventPath(target NodeID) (base int, path []NodeID) {
+	base = len(v.eventPathBuf)
 	for cur := target; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
-		path = append(path, cur)
+		v.eventPathBuf = append(v.eventPathBuf, cur)
 	}
+	path = v.eventPathBuf[base:]
 	for i, j := 0, len(path)-1; i < j; i, j = i+1, j-1 {
 		path[i], path[j] = path[j], path[i]
 	}
-	v.eventPathBuf = path
-	return path
+	return base, path
 }
 
 func (v *View) borrowInputEvent() (*InputEvent, int) {
@@ -592,17 +606,19 @@ func (v *View) fillInputEventBase(ie *InputEvent, ev geom.SurfaceEvent, target N
 }
 
 func (v *View) dispatchInputPath(target NodeID, ev geom.SurfaceEvent, invoke func(*nodeInteract, *InputEvent)) (handled, prevented bool) {
-	path := v.buildEventPath(target)
+	base, path := v.pushEventPath(target)
 	if len(path) == 0 {
+		v.eventPathBuf = v.eventPathBuf[:base]
 		return false, false
 	}
+	pathLen := len(path)
 	ie, slot := v.borrowInputEvent()
 	v.fillInputEventBase(ie, ev, target)
 
 	// Capture phase: root -> target.
 	ie.Phase = PhaseCapture
-	for i := range path {
-		nid := path[i]
+	for i := 0; i < pathLen; i++ {
+		nid := v.eventPathBuf[base+i]
 		if in := v.nodeInteractIf(nid); in != nil && in.input.OnCapture != nil {
 			ie.currentID = nid
 			ie.Current = v.nodes[nid].key
@@ -611,16 +627,17 @@ func (v *View) dispatchInputPath(target NodeID, ev geom.SurfaceEvent, invoke fun
 			if ie.stopProp {
 				h, p := ie.handled, ie.prevent
 				v.releaseInputEvent(slot)
+				v.eventPathBuf = v.eventPathBuf[:base]
 				return h, p
 			}
 		}
 	}
 
 	// Target -> Bubble phase: target -> root.
-	for i := len(path) - 1; i >= 0; i-- {
-		nid := path[i]
+	for i := pathLen - 1; i >= 0; i-- {
+		nid := v.eventPathBuf[base+i]
 		ie.Phase = PhaseBubble
-		if i == len(path)-1 {
+		if i == pathLen-1 {
 			ie.Phase = PhaseTarget
 		}
 		if in := v.nodeInteractIf(nid); in != nil {
@@ -631,21 +648,96 @@ func (v *View) dispatchInputPath(target NodeID, ev geom.SurfaceEvent, invoke fun
 			if ie.stopProp {
 				h, p := ie.handled, ie.prevent
 				v.releaseInputEvent(slot)
+				v.eventPathBuf = v.eventPathBuf[:base]
 				return h, p
 			}
 		}
 	}
 	h, p := ie.handled, ie.prevent
 	v.releaseInputEvent(slot)
+	v.eventPathBuf = v.eventPathBuf[:base]
 	return h, p
 }
 
-func (v *View) updatePointerHover(hitID NodeID, ev geom.SurfaceEvent) (consumed bool) {
-	next := v.nextHoverBuf[:0]
-	for cur := hitID; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
-		next = append(next, cur)
+func (v *View) removeFromHoverChains(id NodeID, fireExit bool) {
+	if fireExit {
+		if containsNodeID(v.hoverChain, id) {
+			if in := v.nodeInteractIf(id); in != nil && (in.onHover != nil || in.input.OnPointerHover != nil) {
+				if in.onHover != nil {
+					in.onHover(false)
+				}
+				if in.input.OnPointerHover != nil {
+					ie, slot := v.borrowInputEvent()
+					*ie = InputEvent{
+						Target:      nodeKeySafe(v, id),
+						Current:     nodeKeySafe(v, id),
+						Kind:        geom.PointerLeave,
+						Phase:       PhaseTarget,
+						WindowX:     v.lastPointerX,
+						WindowY:     v.lastPointerY,
+						HoverSource: HoverPointer,
+						v:           v,
+						targetID:    id,
+						currentID:   id,
+					}
+					in.input.OnPointerHover(false, ie)
+					v.releaseInputEvent(slot)
+				}
+			}
+		}
+		if containsNodeID(v.layoutHoverChain, id) {
+			if in := v.nodeInteractIf(id); in != nil && in.input.OnLayoutHover != nil {
+				ie, slot := v.borrowInputEvent()
+				*ie = InputEvent{
+					Target:      nodeKeySafe(v, id),
+					Current:     nodeKeySafe(v, id),
+					Kind:        geom.PointerLeave,
+					Phase:       PhaseTarget,
+					WindowX:     v.lastPointerX,
+					WindowY:     v.lastPointerY,
+					HoverSource: HoverLayout,
+					v:           v,
+					targetID:    id,
+					currentID:   id,
+				}
+				in.input.OnLayoutHover(false, ie)
+				v.releaseInputEvent(slot)
+			}
+		}
 	}
-	v.nextHoverBuf = next
+	dst := v.hoverChain[:0]
+	for _, x := range v.hoverChain {
+		if x != id {
+			dst = append(dst, x)
+		}
+	}
+	v.hoverChain = dst
+
+	ldst := v.layoutHoverChain[:0]
+	for _, x := range v.layoutHoverChain {
+		if x != id {
+			ldst = append(ldst, x)
+		}
+	}
+	v.layoutHoverChain = ldst
+}
+
+func (v *View) updatePointerHover(hitID NodeID, ev geom.SurfaceEvent) (consumed bool) {
+	nextBase := len(v.nextHoverBuf)
+	for cur := hitID; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+		v.nextHoverBuf = append(v.nextHoverBuf, cur)
+	}
+	nextLen := len(v.nextHoverBuf) - nextBase
+
+	prevBase := len(v.prevHoverScratch)
+	v.prevHoverScratch = append(v.prevHoverScratch, v.hoverChain...)
+	prevLen := len(v.prevHoverScratch) - prevBase
+
+	v.hoverChain = append(v.hoverChain[:0], v.nextHoverBuf[nextBase:nextBase+nextLen]...)
+	if v.layoutHoverCount > 0 {
+		// Sync layoutHoverChain silently on pointer move so only subsequent layout/scroll shifts fire OnLayoutHover.
+		v.layoutHoverChain = append(v.layoutHoverChain[:0], v.nextHoverBuf[nextBase:nextBase+nextLen]...)
+	}
 
 	ie, slot := v.borrowInputEvent()
 	v.fillInputEventBase(ie, ev, hitID)
@@ -653,7 +745,9 @@ func (v *View) updatePointerHover(hitID NodeID, ev geom.SurfaceEvent) (consumed 
 	ie.HoverSource = HoverPointer
 
 	// Fire exits on ancestors no longer hovered (child-to-parent order).
-	for _, oldID := range v.hoverChain {
+	for i := 0; i < prevLen; i++ {
+		oldID := v.prevHoverScratch[prevBase+i]
+		next := v.nextHoverBuf[nextBase : nextBase+nextLen]
 		if containsNodeID(next, oldID) {
 			continue
 		}
@@ -671,9 +765,10 @@ func (v *View) updatePointerHover(hitID NodeID, ev geom.SurfaceEvent) (consumed 
 	}
 
 	// Fire enters on newly hovered ancestors (parent-to-child order).
-	for i := len(next) - 1; i >= 0; i-- {
-		newID := next[i]
-		if containsNodeID(v.hoverChain, newID) {
+	for i := nextLen - 1; i >= 0; i-- {
+		newID := v.nextHoverBuf[nextBase+i]
+		prev := v.prevHoverScratch[prevBase : prevBase+prevLen]
+		if containsNodeID(prev, newID) {
 			continue
 		}
 		if in := v.nodeInteractIf(newID); in != nil && (in.input.OnPointerHover != nil || in.onHover != nil) {
@@ -689,13 +784,10 @@ func (v *View) updatePointerHover(hitID NodeID, ev geom.SurfaceEvent) (consumed 
 		}
 	}
 
-	v.hoverChain = append(v.hoverChain[:0], next...)
-	if v.layoutHoverCount > 0 {
-		// Sync layoutHoverChain silently on pointer move so only subsequent layout/scroll shifts fire OnLayoutHover.
-		v.layoutHoverChain = append(v.layoutHoverChain[:0], next...)
-	}
 	h := ie.handled
 	v.releaseInputEvent(slot)
+	v.nextHoverBuf = v.nextHoverBuf[:nextBase]
+	v.prevHoverScratch = v.prevHoverScratch[:prevBase]
 	return h
 }
 
@@ -858,6 +950,9 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		if lh.HasHit && lh.Hit.NodeID != 0 {
 			target = NodeID(lh.Hit.NodeID)
 		}
+		if ev.Button == 0 && v.maybeDismissTopPortalOutside(ev, lh, target) {
+			return geom.OutcomeHandled
+		}
 		var handled, prevented bool
 		if target != 0 {
 			handled, prevented = v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
@@ -868,9 +963,6 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		}
 		focusChanged := false
 		if ev.Button == 0 && !prevented {
-			if v.maybeDismissTopPortalOutside(ev, lh, target) {
-				return geom.OutcomeHandled
-			}
 			focusChanged = v.handlePointerDownFocus(target)
 			v.armPendingDrag(target, ev)
 		}
@@ -909,10 +1001,17 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 				if in.onClick != nil {
 					in.onClick(ie)
 				}
-				if in.input.OnClick != nil {
+				if !ie.stopProp && in.input.OnClick != nil {
 					in.input.OnClick(ie)
 				}
 			})
+		}
+		if ev.Button == 0 {
+			var hoverHit NodeID
+			if lh.HasHit {
+				hoverHit = NodeID(lh.Hit.NodeID)
+			}
+			v.updatePointerHover(hoverHit, ev)
 		}
 		if upHandled || clickHandled {
 			return geom.OutcomeHandled
@@ -970,7 +1069,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 				if in.onKeyDown != nil {
 					in.onKeyDown(ie)
 				}
-				if in.input.OnKeyDown != nil {
+				if !ie.stopProp && in.input.OnKeyDown != nil {
 					in.input.OnKeyDown(ie)
 				}
 			})
@@ -985,10 +1084,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 			}
 		}
 		if ev.Key == geom.KeyEscape {
-			if top := v.topVisiblePortal(); top != nil && top.opts.DismissOnEscape {
-				if top.opts.OnDismiss != nil {
-					top.opts.OnDismiss()
-				}
+			if v.dismissTopPortalOnEscape() {
 				return geom.OutcomeHandled
 			}
 		}
@@ -1073,28 +1169,28 @@ func (v *View) applyScrollFallback(start NodeID, ev geom.SurfaceEvent) bool {
 	}
 	for cur := start; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
 		n := &v.nodes[cur]
-		if n.layoutFlags&layoutFlagScroll == 0 || n.coldLayout == 0 {
-			continue
-		}
-		scIdx := v.coldLayouts[n.coldLayout].scrollIdx
-		if scIdx == 0 {
-			continue
-		}
-		cs := &v.coldScrolls[scIdx]
-		applied := false
-		if cs.trackX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
-			if mot.ApplyScroll(cs.trackX, float32(ev.DX), ev.ScrollPhase, ev.Precise, dtSec, nil) {
-				applied = true
+		if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 {
+			if scIdx := v.coldLayouts[n.coldLayout].scrollIdx; scIdx != 0 {
+				cs := &v.coldScrolls[scIdx]
+				applied := false
+				if cs.trackX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
+					if mot.ApplyScroll(cs.trackX, float32(ev.DX), ev.ScrollPhase, ev.Precise, dtSec, nil) {
+						applied = true
+					}
+				}
+				if cs.trackY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
+					if mot.ApplyScroll(cs.trackY, float32(ev.DY), ev.ScrollPhase, ev.Precise, dtSec, nil) {
+						applied = true
+					}
+				}
+				if applied {
+					v.surf.MarkDirty(geom.DirtyMotion)
+					return true
+				}
 			}
 		}
-		if cs.trackY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
-			if mot.ApplyScroll(cs.trackY, float32(ev.DY), ev.ScrollPhase, ev.Precise, dtSec, nil) {
-				applied = true
-			}
-		}
-		if applied {
-			v.surf.MarkDirty(geom.DirtyMotion)
-			return true
+		if v.isPortalNode(cur) {
+			break
 		}
 	}
 	return false

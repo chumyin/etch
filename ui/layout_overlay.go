@@ -47,11 +47,21 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		availH := max(parentH-inT-inB, 0)
 		stretchW := hasL && hasR
 		stretchH := hasT && hasB
+		boxW, boxH := parentW, parentH
+		offX, offY := float32(0), float32(0)
+		isPortalFloat := len(v.portalStack) > 0 && v.isPortalNode(ch) && (hasT || hasR || hasB || hasL)
+		if isPortalFloat {
+			boxW, boxH = vpW, vpH
+			pwx, pwy := v.nodeWorldOrigin(parent)
+			offX, offY = -pwx, -pwy
+			availW = max(vpW-inL-inR, 0)
+			availH = max(vpH-inT-inB, 0)
+		}
 		if !hasL && !hasR {
-			availW = parentW
+			availW = boxW
 		}
 		if !hasT && !hasB {
-			availH = parentH
+			availH = boxH
 		}
 
 		prevRect := cn.rect
@@ -61,9 +71,9 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 
 		var fx, fy float32
 		if hasL {
-			fx = inL
+			fx = offX + inL
 		} else if hasR {
-			fx = parentW - inR - cw
+			fx = offX + boxW - inR - cw
 		} else if cn.flags&nodeFlagExplicitPos != 0 && cn.coldLayout != 0 {
 			fx = v.coldLayouts[cn.coldLayout].posX
 		} else {
@@ -88,9 +98,9 @@ func (v *View) layoutFloats(parent NodeID, parentW, parentH float32, rtl bool) {
 		}
 
 		if hasT {
-			fy = inT
+			fy = offY + inT
 		} else if hasB {
-			fy = parentH - inB - chSz
+			fy = offY + boxH - inB - chSz
 		} else if cn.flags&nodeFlagExplicitPos != 0 && cn.coldLayout != 0 {
 			fy = v.coldLayouts[cn.coldLayout].posY
 		} else {

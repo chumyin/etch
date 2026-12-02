@@ -7,6 +7,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 )
 
@@ -41,11 +42,13 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 	}
 	if !v.fullLayoutNeeded && v.scopeLocalDirty && len(v.rebuiltScopes) > 0 &&
 		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 {
-		v.fullCommitOrder = false
 		if v.tryScopeLocalCommit() {
 			v.rebuiltScopes = v.rebuiltScopes[:0]
 			v.scopeLocalDirty = false
 			v.fullLayoutNeeded = false
+			if v.hitOrderDirty {
+				v.syncHitRegionOrders()
+			}
 			if v.layoutHoverCount > 0 && v.hasPointerPos {
 				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 			}
@@ -59,10 +62,10 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 	v.rebuiltScopes = v.rebuiltScopes[:0]
 	v.scopeLocalDirty = false
 	v.fullLayoutNeeded = false
-	v.fullCommitOrder = true
-	v.hitRegionOrder = 0
 	v.commitSubtree(v.rootNode, 0, 0, 0)
-	v.fullCommitOrder = false
+	if v.hitOrderDirty {
+		v.syncHitRegionOrders()
+	}
 	if v.layoutHoverCount > 0 && v.hasPointerPos {
 		v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 	}
@@ -351,6 +354,7 @@ func (v *View) hideSubtreeResources(id NodeID) {
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		v.hideSubtreeResources(ch)
 	}
+	v.removeFromHoverChains(id, true)
 	v.onNodeHiddenFocus(id)
 	v.onNodeRemovedDrag(id)
 	if n.coldLayout != 0 {
@@ -367,6 +371,56 @@ func (v *View) hideSubtreeResources(id NodeID) {
 	v.chunkMemos[id] = chunkCommitMemo{zOrder: hiddenMemoZ}
 }
 
+func (v *View) restoreUnhiddenResources(id NodeID) {
+	if v.nodes[id].coldLayout == 0 {
+		return
+	}
+	in := v.nodeInteractIf(id)
+	if in == nil {
+		return
+	}
+	if in.hasPortal {
+		v.upsertPortalStack(id, in.portal)
+	}
+	if in.focusTrap {
+		v.ensureTrapEntry(id, in.focus.RestoreFocus)
+	}
+	if in.hasDropTarget {
+		v.dropFormatsDirty = true
+	}
+}
+
+func (v *View) syncHitRegionOrders() {
+	v.hitOrderDirty = false
+	if v.surf == nil || v.rootNode == 0 {
+		return
+	}
+	idx := v.surf.Hit()
+	if idx == nil || idx.Len() <= 1 {
+		return
+	}
+	var order uint32
+	v.syncHitOrderSubtree(v.rootNode, idx, &order)
+	v.hitRegionOrder = order
+}
+
+func (v *View) syncHitOrderSubtree(id NodeID, idx *hit.Index, order *uint32) {
+	n := &v.nodes[id]
+	if !n.isAlive() || !n.isVisible() {
+		return
+	}
+	if n.coldLayout != 0 {
+		cl := &v.coldLayouts[n.coldLayout]
+		if (cl.hookIdx != 0 && v.nodeHooks[cl.hookIdx].hasHitRegion) || (cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced) {
+			*order++
+			idx.SetOrder(uint64(id), *order)
+		}
+	}
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		v.syncHitOrderSubtree(ch, idx, order)
+	}
+}
+
 // commitSubtree walks a container/scope subtree, updating layers, static sibling
 // ChunkID packing runs, and TextBlocks with zero allocations on steady updates.
 func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float32) {
@@ -376,10 +430,14 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		return
 	}
 	isPortal := v.isPortalNode(id)
+	prevMemo, hasMemo := v.chunkMemos[id]
 	if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 && !isPortal {
-		if memo, ok := v.chunkMemos[id]; ok && memo.count == 0 && memo.zOrder != hiddenMemoZ && memo.layer == parentLayer && memo.ox == ox && memo.oy == oy {
+		if hasMemo && prevMemo.count == 0 && prevMemo.zOrder != hiddenMemoZ && prevMemo.layer == parentLayer && prevMemo.ox == ox && prevMemo.oy == oy {
 			return
 		}
+	}
+	if hasMemo && prevMemo.zOrder == hiddenMemoZ {
+		v.restoreUnhiddenResources(id)
 	}
 
 	cx := ox + n.rect[0]
@@ -454,9 +512,9 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		}
 		if n.coldLayout != 0 {
 			if needsLayer {
-				v.syncNodeHitRegion(id, effLayer, 0, 0, layerW, layerH)
+				v.syncNodeHitRegion(id, effLayer, 0, 0, layerW, layerH, 0)
 			} else {
-				v.syncNodeHitRegion(id, effLayer, childOX, childOY, n.rect[2], n.rect[3])
+				v.syncNodeHitRegion(id, effLayer, childOX, childOY, n.rect[2], n.rect[3], n.zOrder)
 			}
 		}
 		n.dirty = 0
@@ -490,9 +548,9 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 
 	if n.coldLayout != 0 {
 		if needsLayer {
-			v.syncNodeHitRegion(id, effLayer, 0, 0, layerW, layerH)
+			v.syncNodeHitRegion(id, effLayer, 0, 0, layerW, layerH, bgZ)
 		} else {
-			v.syncNodeHitRegion(id, effLayer, cx, cy, n.rect[2], n.rect[3])
+			v.syncNodeHitRegion(id, effLayer, cx, cy, n.rect[2], n.rect[3], n.zOrder)
 		}
 	}
 	if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
@@ -607,7 +665,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 			}
 			v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false)
 			if cn.coldLayout != 0 {
-				v.syncNodeHitRegion(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], cn.rect[2], cn.rect[3])
+				v.syncNodeHitRegion(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], cn.rect[2], cn.rect[3], cn.zOrder)
 			}
 			cn.dirty = 0
 			runLast = ch
@@ -616,11 +674,15 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 		} else {
 			flushRun()
 			if !chNeedsLayer && cn.kind != nodeText && cn.firstChild != 0 {
+				prevMemo, hasMemo := v.chunkMemos[ch]
 				if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
-					if memo, ok := v.chunkMemos[ch]; ok && memo.count == 0 && memo.zOrder != hiddenMemoZ && memo.layer == effLayer && memo.ox == ox && memo.oy == oy {
+					if hasMemo && prevMemo.count == 0 && prevMemo.zOrder != hiddenMemoZ && prevMemo.layer == effLayer && prevMemo.ox == ox && prevMemo.oy == oy {
 						ch = cn.nextSibling
 						continue
 					}
+				}
+				if hasMemo && prevMemo.zOrder == hiddenMemoZ {
+					v.restoreUnhiddenResources(ch)
 				}
 				v.cleanupUnlayered(ch)
 				if cn.hasVisualPaint() {
@@ -636,7 +698,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 					cn.chunk = 0
 				}
 				if v.nodes[ch].coldLayout != 0 {
-					v.syncNodeHitRegion(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], v.nodes[ch].rect[2], v.nodes[ch].rect[3])
+					v.syncNodeHitRegion(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], v.nodes[ch].rect[2], v.nodes[ch].rect[3], cn.zOrder)
 				}
 				v.commitChildList(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1])
 				v.nodes[ch].dirty = 0

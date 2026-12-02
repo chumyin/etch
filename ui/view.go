@@ -73,13 +73,14 @@ type View struct {
 	layoutHoverCount      int
 	hitOwner              uint32
 	hitRegionOrder        uint32
-	fullCommitOrder       bool
+	hitOrderDirty         bool
 	capturedNode          NodeID
 	eventPathBuf          []NodeID
 	eventScratch          []InputEvent
 	eventDepth            int
 	hoverChain            []NodeID
 	nextHoverBuf          []NodeID
+	prevHoverScratch      []NodeID
 	layoutHoverChain      []NodeID
 	layoutHitScratch      []hit.Region
 	lastPointerX          float32
@@ -101,6 +102,7 @@ type View struct {
 	focusOrderScratch     []focusCandidate
 	trapStack             []focusTrapEntry
 	portalStack           []portalEntry
+	portalSeq             uint32
 	pendingFocus          pendingFocusReq
 	pendingDrag           pendingDragReq
 	activeDrag            activeDragSession
@@ -1117,6 +1119,10 @@ func NewTestView(root func(*Ctx), opts TestViewOptions) (*TestView, error) {
 	}
 	v.rt = h.Runtime
 	v.surf = h.Surface
+	v.hitOwner = v.surf.AllocHitOwner()
+	if r := v.surf.Router(); r != nil {
+		r.SetPolicy(hit.RouterPolicy{NoAutoFocusClear: true})
+	}
 	if opts.ReducedMotion != nil && v.surf.Motion() != nil {
 		v.surf.Motion().SetReducedMotion(*opts.ReducedMotion)
 	}
