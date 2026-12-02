@@ -122,11 +122,17 @@ func TestDrawableFetcherReadyWakeAndDrain(t *testing.T) {
 	defer f.stop()
 
 	const layer = id(0x5678)
-	woke := make(chan struct{}, 2)
-	if f.ready(layer, func() { woke <- struct{}{} }) {
-		t.Fatal("ready() returned true while drawable fetch had not finished")
+	// Idle fetcher reports ready immediately so VSync frames do not bounce off-VSync.
+	if !f.ready(layer, nil) {
+		t.Fatal("ready() returned false while no prefetch was in flight")
 	}
+
+	woke := make(chan struct{}, 2)
+	f.start(layer)
 	<-entered
+	if f.ready(layer, func() { woke <- struct{}{} }) {
+		t.Fatal("ready() returned true while drawable fetch was in flight")
+	}
 	select {
 	case <-woke:
 		t.Fatal("wake invoked before drawable arrived")
@@ -148,10 +154,11 @@ func TestDrawableFetcherReadyWakeAndDrain(t *testing.T) {
 
 	// drain() cancels pending wake before waiting.
 	wokeDropped := make(chan struct{}, 1)
-	if f.ready(layer, func() { wokeDropped <- struct{}{} }) {
-		t.Fatal("expected ready()=false on empty fetcher")
-	}
+	f.start(layer)
 	<-entered
+	if f.ready(layer, func() { wokeDropped <- struct{}{} }) {
+		t.Fatal("expected ready()=false while prefetch is in flight")
+	}
 	done := make(chan struct{})
 	go func() {
 		f.drain()

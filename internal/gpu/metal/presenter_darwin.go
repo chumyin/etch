@@ -58,21 +58,16 @@ func (f *drawableFetcher) releaseDrawable(d id) {
 	releaseObj(d)
 }
 
-// ready reports whether a retained drawable is immediately available without
-// blocking. If none is buffered yet and layer != 0, it starts a background fetch
-// if idle, records wake to run once a drawable arrives, and returns false.
+// ready reports whether a frame can acquire a drawable immediately without
+// stalling on an in-flight background fetch. When a prefetch is in flight,
+// it records wake to run once the drawable arrives and returns false.
 func (f *drawableFetcher) ready(layer id, wake func()) bool {
 	if layer == 0 {
 		return true
 	}
 	f.mu.Lock()
 	f.ensureInitLocked()
-	if f.stopped {
-		f.wake = nil
-		f.mu.Unlock()
-		return true
-	}
-	if f.drawable != 0 {
+	if f.stopped || !f.fetching {
 		f.wake = nil
 		f.mu.Unlock()
 		return true
@@ -80,22 +75,7 @@ func (f *drawableFetcher) ready(layer id, wake func()) bool {
 	if wake != nil {
 		f.wake = wake
 	}
-	startFetch := !f.fetching
-	var ch chan id
-	if startFetch {
-		if !f.started {
-			f.started = true
-			f.fetchCh = make(chan id, 1)
-			f.doneCh = make(chan struct{})
-			go f.run(f.fetchCh, f.doneCh)
-		}
-		f.fetching = true
-		ch = f.fetchCh
-	}
 	f.mu.Unlock()
-	if startFetch {
-		ch <- layer
-	}
 	return false
 }
 
