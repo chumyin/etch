@@ -47,13 +47,12 @@ func (v *View) layoutAll() {
 		}
 	}
 
+	v.propagateDirtyBoundariesUp()
 	v.clearDirtyBoundaries()
 	v.lastLayoutW = w
 	v.lastLayoutH = h
-	if v.layoutGen == 1 && len(v.nodes) > 64 && cap(v.coldLayouts) < len(v.nodes)/3 {
-		grown := make([]coldLayout, len(v.coldLayouts), max(len(v.nodes)/2, 64))
-		copy(grown, v.coldLayouts)
-		v.coldLayouts = grown
+	if v.layoutScratchHint > cap(v.layoutChildScratch) {
+		v.layoutChildScratch = make([]layoutChildItem, 0, v.layoutScratchHint)
 	}
 	v.layoutNodeAt(v.rootNode, 0, 0, w, h, true, true, true, rootRTL)
 	if v.liveAnchors > 0 {
@@ -69,6 +68,24 @@ func (v *View) clearDirtyBoundaries() {
 		}
 	}
 	v.dirtyBoundaries = v.dirtyBoundaries[:0]
+}
+
+func (v *View) propagateDirtyBoundariesUp() {
+	for _, bid := range v.dirtyBoundaries {
+		if bid == 0 || int(bid) >= len(v.nodes) || !v.nodes[bid].isAlive() {
+			continue
+		}
+		if v.nodes[bid].dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
+			continue
+		}
+		for p := v.nodes[bid].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
+			pn := &v.nodes[p]
+			if !pn.isAlive() || pn.dirty&nodeDirtySubtreeLayout != 0 {
+				break
+			}
+			pn.dirty |= nodeDirtySubtreeLayout
+		}
+	}
 }
 
 func (v *View) nodeDepth(id NodeID) int {
@@ -149,17 +166,24 @@ func (v *View) tryDirtyBoundariesRelayout() bool {
 		if !b.isAlive() || b.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
 			continue
 		}
-		if b.coldLayout == 0 {
-			v.clearDirtyBoundaries()
-			return false
-		}
-		cl := v.coldLayouts[b.coldLayout]
-		if cl.memoFlags&memoValid == 0 {
-			v.clearDirtyBoundaries()
-			return false
-		}
 		oldRect := b.rect
-		v.layoutNodeAt(bid, cl.memoX, cl.memoY, cl.memoAvailW, cl.memoAvailH, cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false, v.parentRTL(bid))
+		if b.coldLayout == 0 {
+			if b.sizeKind(0) == SizeFixed && b.sizeKind(1) == SizeFixed && b.flags&nodeFlagRelayoutBound == 0 &&
+				(b.sizeVal[0] == 0 || b.rect[2] > 0) && (b.sizeVal[1] == 0 || b.rect[3] > 0) {
+				v.layoutNodeAt(bid, oldRect[0], oldRect[1], oldRect[2], oldRect[3], true, true, false, v.parentRTL(bid))
+			} else {
+				v.allocColdLayout(b)
+				v.clearDirtyBoundaries()
+				return false
+			}
+		} else {
+			cl := v.coldLayouts[b.coldLayout]
+			if cl.memoFlags&memoValid == 0 {
+				v.clearDirtyBoundaries()
+				return false
+			}
+			v.layoutNodeAt(bid, cl.memoX, cl.memoY, cl.memoAvailW, cl.memoAvailH, cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false, v.parentRTL(bid))
+		}
 		b = &v.nodes[bid]
 		newRect := b.rect
 		b.rect[0] = oldRect[0]
@@ -319,6 +343,7 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 	}
 
 	rtl := v.resolveRTL(id, parentRTL)
+	wasClean := n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0
 
 	if n.coldLayout != 0 {
 		cl := &v.coldLayouts[n.coldLayout]
@@ -676,7 +701,10 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 
 	n = &v.nodes[id]
 	n.dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
-	if n.coldLayout != 0 || n.firstChild != 0 || n.kind == nodeText || n.kind == nodeScope {
+	needMemo := n.coldLayout != 0 || n.kind == nodeText || n.kind == nodeScope ||
+		n.flags&nodeFlagRelayoutBound != 0 || baseline > 0 ||
+		(wasClean && v.layoutGen > 1 && n.firstChild != 0)
+	if needMemo {
 		cl := v.allocColdLayout(n)
 		mf := memoValid
 		if forceW {

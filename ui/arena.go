@@ -1268,6 +1268,9 @@ func (v *View) popParent(c *Ctx) {
 		return
 	}
 	fr := &c.buildFrames[nFrames-1]
+	if hint := int(fr.ordinal) + nFrames*4; hint > v.layoutScratchHint {
+		v.layoutScratchHint = hint
+	}
 	removed := false
 	for i := fr.oldStart; i < fr.oldEnd; i++ {
 		if id := c.oldSibScratch[i]; id != 0 {

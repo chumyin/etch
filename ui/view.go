@@ -93,6 +93,7 @@ type View struct {
 	rebuiltScopes      []ScopeID
 	dirtyBoundaries    []NodeID
 	layoutChildScratch []layoutChildItem
+	layoutScratchHint  int
 	layoutLineScratch  []wrapLineItem
 	gridTrackScratch   []gridTrackState
 	gridItemScratch    []gridItemState
@@ -211,7 +212,8 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		sharedTokens:  make([]sharedTokenSlot, 1, 8),
 		scalarMap:     make(map[*State[float32]]uint32, 8),
 		sharedScalars: make([]sharedScalarSlot, 1, 8),
-		primBuf:       make([]scene.Primitive, 0, 64),
+		primBuf:            make([]scene.Primitive, 0, 64),
+		layoutChildScratch: make([]layoutChildItem, 0, 64),
 	}
 	v.pendingTokQueued = make([]bool, 1, 8)
 	v.pendingScQueued = make([]bool, 1, 8)

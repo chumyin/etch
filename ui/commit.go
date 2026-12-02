@@ -123,10 +123,10 @@ func (v *View) flushTextLeaves() {
 		ct.str = next
 		ct.block.SetText(next)
 		ct.block.Sync()
+		v.scopeLocalDirty = false
 		if l := ct.block.Layout(); l != nil && (l.Width != oldW || l.Height != oldH) {
 			if n.sizeKind(0) == SizeAuto || n.sizeKind(0) == SizeHug || n.sizeKind(1) == SizeAuto || n.sizeKind(1) == SizeHug {
 				v.markNodeDirty(ct.node, nodeDirtyLayout|nodeDirtyCommit)
-				v.fullLayoutNeeded = true
 			}
 		}
 	}
