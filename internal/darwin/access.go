@@ -31,6 +31,7 @@ import (
 type accessElement struct {
 	obj      id // EtchAccessibilityElement, owned
 	s        *surface
+	treeIdx  int
 	node     platform.AccessNode
 	parent   id
 	children []uint64
@@ -718,12 +719,141 @@ func (s *surface) ApplyAccessibilityDelta(delta *platform.AccessDelta) {
 	if delta == nil || s.w.closed || s.accessDead {
 		return
 	}
+	if s.tryPatchAccessibilityDelta(delta) {
+		return
+	}
 	base := &s.access
 	if s.updating && s.accessPending != nil {
 		base = s.accessPending
 	}
 	next := delta.Apply(base)
 	s.UpdateAccessibility(next)
+}
+
+type accessMoved struct {
+	obj id
+	c   platform.TextSelectionChange
+}
+
+func accessNodeParentID(n platform.AccessNode, nodes []platform.AccessNode) uint64 {
+	if n.ParentID != 0 {
+		return n.ParentID
+	}
+	if n.Parent >= 0 && n.Parent < len(nodes) {
+		return nodes[n.Parent].ID
+	}
+	return 0
+}
+
+func isTabularOrListRole(r platform.AccessRole) bool {
+	return r == platform.RoleList || r == platform.RoleTree || r.Tabular() ||
+		rowRole(r) || cell(r) || r == platform.RoleColumnHeader
+}
+
+// tryPatchAccessibilityDelta updates existing cached elements and nodes in O(delta)
+// when no structural hierarchy, role, or list/table membership changed.
+func (s *surface) tryPatchAccessibilityDelta(delta *platform.AccessDelta) bool {
+	if s.updating || delta.Reset || len(delta.Removes) > 0 || len(delta.Orders) > 0 ||
+		len(s.elements) == 0 || len(s.access.Nodes) == 0 {
+		return false
+	}
+	if delta.SetFocus && delta.Focus != 0 && s.elements[delta.Focus] == nil {
+		return false
+	}
+	nodes := s.access.Nodes
+	for _, u := range delta.Upserts {
+		el := s.elements[u.ID]
+		if el == nil || el.treeIdx < 0 || el.treeIdx >= len(nodes) || nodes[el.treeIdx].ID != u.ID {
+			return false
+		}
+		old := nodes[el.treeIdx]
+		if accessNodeParentID(u, nodes) != accessNodeParentID(old, nodes) {
+			return false
+		}
+		if u.Role != old.Role || u.View != old.View || !slices.Equal(u.Controls, old.Controls) {
+			return false
+		}
+		if isTabularOrListRole(u.Role) {
+			return false
+		}
+		if old.Parent >= 0 && old.Parent < len(nodes) && isTabularOrListRole(nodes[old.Parent].Role) {
+			return false
+		}
+	}
+
+	loadAccess()
+	withPool(func() {
+		view, win := retain(s.view), retain(s.w.win)
+		defer release(view)
+		defer release(win)
+		s.updating = true
+		defer func() {
+			s.updating = false
+			if s.accessDead {
+				s.destroyAccess()
+			}
+		}()
+
+		var valBuf, busyBuf [4]id
+		var selBuf [4]accessMoved
+		valueChanged := valBuf[:0]
+		busyChanged := busyBuf[:0]
+		selMoved := selBuf[:0]
+
+		for _, u := range delta.Upserts {
+			el := s.elements[u.ID]
+			old := s.access.Nodes[el.treeIdx]
+			u.Parent = old.Parent
+			u.ParentID = accessNodeParentID(old, s.access.Nodes)
+
+			wasBusy := el.node.States & platform.AccessBusy
+			o := &el.node
+			if textual(u.Role) && textual(o.Role) && u.Value == o.Value && (u.SelStart != o.SelStart || u.SelEnd != o.SelEnd) {
+				selMoved = append(selMoved, accessMoved{el.obj, platform.SelectionChange(u.Value, o.SelStart, o.SelEnd, u.SelStart, u.SelEnd)})
+			}
+			if el.apply(u, false) {
+				valueChanged = append(valueChanged, el.obj)
+			}
+			if u.States&platform.AccessBusy != wasBusy {
+				busyChanged = append(busyChanged, el.obj)
+			}
+			s.access.Nodes[el.treeIdx] = u
+		}
+
+		prevFocus := s.access.Focus
+		if delta.SetFocus {
+			s.access.Focus = delta.Focus
+		}
+		if s.w.closed || s.accessDead {
+			return
+		}
+		for _, obj := range valueChanged {
+			postNote(obj, "AXValueChanged")
+		}
+		for _, m := range selMoved {
+			postSelectionChange(m.obj, m.c)
+		}
+		for _, obj := range busyChanged {
+			postNote(obj, "AXElementBusyChanged")
+		}
+		if delta.SetFocus && delta.Focus != prevFocus {
+			if el := s.elements[delta.Focus]; el != nil {
+				postNote(el.obj, "AXFocusedUIElementChanged")
+			}
+		}
+		for _, text := range delta.Announcements {
+			announce(s.w.b.app, text, false)
+		}
+		for _, text := range delta.Alerts {
+			announce(s.w.b.app, text, true)
+		}
+	})
+	if s.accessPending != nil && !s.w.closed && !s.accessDead {
+		pending := s.accessPending
+		s.accessPending = nil
+		s.UpdateAccessibility(pending)
+	}
+	return true
 }
 
 func (s *surface) UpdateAccessibility(tree *platform.AccessTree) {
@@ -768,12 +898,7 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 		sc.prepareTree(len(tree.Nodes))
 		objs := sc.objs
 		var valueChanged, busyChanged []id
-		// Text fields whose selection alone moved, and how.
-		type moved struct {
-			obj id
-			c   platform.TextSelectionChange
-		}
-		var selMoved []moved
+		var selMoved []accessMoved
 		for i, n := range tree.Nodes {
 			el := s.elements[n.ID]
 			if el == nil {
@@ -790,7 +915,7 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 				wasBusy := el.node.States & platform.AccessBusy
 				o := &el.node
 				if textual(n.Role) && textual(o.Role) && n.Value == o.Value && (n.SelStart != o.SelStart || n.SelEnd != o.SelEnd) {
-					selMoved = append(selMoved, moved{el.obj, platform.SelectionChange(n.Value, o.SelStart, o.SelEnd, n.SelStart, n.SelEnd)})
+					selMoved = append(selMoved, accessMoved{el.obj, platform.SelectionChange(n.Value, o.SelStart, o.SelEnd, n.SelStart, n.SelEnd)})
 				}
 				if el.apply(n, false) {
 					valueChanged = append(valueChanged, el.obj)
@@ -799,6 +924,7 @@ func (s *surface) updateAccessibility(tree *platform.AccessTree) {
 					busyChanged = append(busyChanged, el.obj)
 				}
 			}
+			el.treeIdx = i
 			objs[i] = el.obj
 		}
 		if s.w.closed || s.accessDead {

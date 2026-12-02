@@ -240,3 +240,117 @@ func TestAccessibilityDeltaNativePatch(t *testing.T) {
 		t.Fatalf("incremental delta did not reuse element or update label/focus")
 	}
 }
+
+func TestAccessibilityDeltaInPlaceFastPath(t *testing.T) {
+	s := accessFixture(t)
+	var d platform.DeltaAccessSurface = s
+
+	const count = 2000
+	initNodes := make([]platform.AccessNode, count)
+	initNodes[0] = platform.AccessNode{ID: 1, Parent: -1, Role: platform.RoleGroup, Label: "Root"}
+	for i := 1; i < count; i++ {
+		initNodes[i] = platform.AccessNode{
+			ID:       uint64(i + 1),
+			ParentID: 1,
+			Role:     platform.RoleTextField,
+			Label:    "Item",
+			Value:    "v0",
+			Bounds:   platform.RectF{X: 8, Y: float64(i * 24), W: 200, H: 20},
+		}
+	}
+	d.ApplyAccessibilityDelta(&platform.AccessDelta{Upserts: initNodes})
+	if len(s.access.Nodes) != count || s.elements[1000] == nil {
+		t.Fatalf("unexpected initial tree size=%d el1000=%v", len(s.access.Nodes), s.elements[1000])
+	}
+
+	slicePtr := &s.access.Nodes[0]
+	el1000 := s.elements[1000]
+	obj1000 := el1000.obj
+	idx1000 := el1000.treeIdx
+
+	var noteCount int
+	var reentered bool
+	observeAccessNotes(t, func(obj id) {
+		if obj == obj1000 {
+			noteCount++
+		}
+	})
+
+	// Single-leaf non-structural update must patch in place without cloning s.access.Nodes.
+	d.ApplyAccessibilityDelta(&platform.AccessDelta{
+		Upserts: []platform.AccessNode{
+			{
+				ID:       1000,
+				ParentID: 1,
+				Role:     platform.RoleTextField,
+				Label:    "ItemUpdated",
+				Value:    "v1",
+				Bounds:   platform.RectF{X: 8, Y: 999 * 24, W: 240, H: 22},
+			},
+		},
+		SetFocus: true,
+		Focus:    1000,
+	})
+	if &s.access.Nodes[0] != slicePtr {
+		t.Fatal("in-place fast path reallocated s.access.Nodes slice")
+	}
+	if s.elements[1000] != el1000 || el1000.obj != obj1000 {
+		t.Fatal("in-place fast path did not reuse native element")
+	}
+	if el1000.node.Value != "v1" || s.access.Nodes[idx1000].Value != "v1" || s.access.Nodes[idx1000].Label != "ItemUpdated" || s.access.Focus != 1000 {
+		t.Fatalf("in-place fast path left stale state: node=%+v treeNode=%+v focus=%d", el1000.node, s.access.Nodes[idx1000], s.access.Focus)
+	}
+	if noteCount < 2 {
+		t.Fatalf("expected AXValueChanged + AXFocusedUIElementChanged notifications, got %d", noteCount)
+	}
+
+	// Reentrant delta inside a notification must queue to accessPending and settle cleanly.
+	observeAccessNotes(t, func(obj id) {
+		if obj == obj1000 && !reentered {
+			reentered = true
+			d.ApplyAccessibilityDelta(&platform.AccessDelta{
+				Upserts: []platform.AccessNode{
+					{ID: 2001, ParentID: 1, Role: platform.RoleButton, Label: "Nested"},
+				},
+			})
+		}
+	})
+	d.ApplyAccessibilityDelta(&platform.AccessDelta{
+		Upserts: []platform.AccessNode{
+			{ID: 1000, ParentID: 1, Role: platform.RoleTextField, Label: "ItemUpdated", Value: "v2"},
+		},
+	})
+	if !reentered || s.updating || len(s.access.Nodes) != count+1 || s.elements[2001] == nil || s.elements[2001].node.Label != "Nested" {
+		t.Fatalf("reentrant delta during in-place patch did not settle: reentered=%v updating=%v len=%d el2001=%v",
+			reentered, s.updating, len(s.access.Nodes), s.elements[2001])
+	}
+
+	// Structural removal/role change must fall back cleanly to UpdateAccessibility.
+	d.ApplyAccessibilityDelta(&platform.AccessDelta{
+		Removes: []uint64{2001},
+		Upserts: []platform.AccessNode{
+			{ID: 1000, ParentID: 1, Role: platform.RoleButton, Label: "ChangedRole"},
+		},
+	})
+	if len(s.access.Nodes) != count || s.elements[2001] != nil || s.elements[1000].node.Role != platform.RoleButton {
+		t.Fatalf("structural fallback failed: len=%d el2001=%v role=%v", len(s.access.Nodes), s.elements[2001], s.elements[1000].node.Role)
+	}
+
+	// Verify O(1) allocations on a 2,000-node tree for repeated single-node patch.
+	observeAccessNotes(t, nil)
+	patchDelta := platform.AccessDelta{
+		Upserts: []platform.AccessNode{
+			{ID: 500, ParentID: 1, Role: platform.RoleTextField, Label: "Item", Value: "steady", Bounds: platform.RectF{X: 8, Y: 499 * 24, W: 200, H: 20}},
+		},
+	}
+	d.ApplyAccessibilityDelta(&patchDelta)
+	allocs := testing.AllocsPerRun(50, func() {
+		patchDelta.Upserts[0].Bounds.W = 201
+		d.ApplyAccessibilityDelta(&patchDelta)
+		patchDelta.Upserts[0].Bounds.W = 200
+		d.ApplyAccessibilityDelta(&patchDelta)
+	})
+	if allocs >= 20 {
+		t.Fatalf("expected O(1) allocs (<20) for single-node delta patch on %d nodes, got %.1f", count, allocs)
+	}
+}
