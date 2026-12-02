@@ -7,59 +7,35 @@ import (
 	"slices"
 
 	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 )
 
 // PathOp identifies one geometric segment command inside a vector PathSpec.
-type PathOp uint8
+type PathOp = paint.PathOp
 
 const (
-	PathMove PathOp = iota
-	PathLine
-	PathQuad
-	PathCubic
-	PathClose
+	PathMove  = paint.PathMove
+	PathLine  = paint.PathLine
+	PathQuad  = paint.PathQuad
+	PathCubic = paint.PathCubic
+	PathClose = paint.PathClose
 )
 
 // FillRule controls interior classification for filled vector paths.
-type FillRule uint8
+type FillRule = paint.FillRule
 
 const (
-	FillEvenOdd FillRule = iota
-	FillNonZero
+	FillEvenOdd = paint.FillEvenOdd
+	FillNonZero = paint.FillNonZero
 )
 
 // PathCmd represents one vector drawing step in logical DIP coordinates.
-type PathCmd struct {
-	Op     PathOp
-	X0, Y0 float32
-	X1, Y1 float32
-	X2, Y2 float32
-}
+type PathCmd = paint.PathCmd
 
 // PathBuilder constructs compact PathCmd slices without redundant boilerplate.
-type PathBuilder struct {
-	cmds []PathCmd
-}
-
-func (p *PathBuilder) Reset() { p.cmds = p.cmds[:0] }
-func (p *PathBuilder) MoveTo(x, y float32) {
-	p.cmds = append(p.cmds, PathCmd{Op: PathMove, X0: x, Y0: y})
-}
-func (p *PathBuilder) LineTo(x, y float32) {
-	p.cmds = append(p.cmds, PathCmd{Op: PathLine, X0: x, Y0: y})
-}
-func (p *PathBuilder) QuadTo(cx, cy, x, y float32) {
-	p.cmds = append(p.cmds, PathCmd{Op: PathQuad, X0: cx, Y0: cy, X1: x, Y1: y})
-}
-func (p *PathBuilder) CubicTo(c1x, c1y, c2x, c2y, x, y float32) {
-	p.cmds = append(p.cmds, PathCmd{Op: PathCubic, X0: c1x, Y0: c1y, X1: c2x, Y1: c2y, X2: x, Y2: y})
-}
-func (p *PathBuilder) Close() {
-	p.cmds = append(p.cmds, PathCmd{Op: PathClose})
-}
-func (p *PathBuilder) Commands() []PathCmd { return p.cmds }
+type PathBuilder = paint.PathBuilder
 
 // BakedPath holds a GPU-retained ShapeAtlas mask entry baked from a vector path.
 type BakedPath struct {

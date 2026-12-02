@@ -1,0 +1,170 @@
+package engine
+
+import (
+	"math"
+	"testing"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/content"
+)
+
+func TestCanvasSinkDrawsAndOverlays(t *testing.T) {
+	var canvas *Canvas
+	var sink CanvasSink
+	var painter paint.Painter
+
+	h, err := NewHarness(HarnessOptions{
+		Width:  96,
+		Height: 96,
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, _ content.DirtyScope) {
+				canvas = NewCanvas(s, 0, 0)
+				lay := s.Runtime().Text.Layout(text.Params{
+					Text:  "Hi",
+					Style: text.Style{Size: 14},
+				})
+				sink.Reset(canvas, false)
+				painter.Reset(&sink)
+				painter.PushClip(geom.RectF{X: 0, Y: 0, W: 96, H: 96})
+				painter.PushTranslate(8, 8)
+				painter.Shadow(geom.RectF{X: 0, Y: 0, W: 40, H: 24}, paint.ShadowStyle{Blur: 4, OffsetY: 2, Color: paint.RGBA(0, 0, 0, 0.5)})
+				painter.RoundedRect(geom.RectF{X: 0, Y: 0, W: 40, H: 24}, [4]float32{4, 4, 4, 4}, paint.Hex(0x2563EB))
+				painter.Border(geom.RectF{X: 0, Y: 0, W: 40, H: 24}, paint.BorderStyle{Width: 2, Color: paint.White, SubStyle: scene.BorderSolid})
+				painter.Border(geom.RectF{X: 44, Y: 0, W: 24, H: 24}, paint.BorderStyle{Width: 2, Color: paint.Hex(0x22C55E), Radii: [4]float32{6, 6, 6, 6}})
+
+				var pb paint.PathBuilder
+				pb.Circle(60, 48, 10)
+				painter.FillPath(pb.Commands(), paint.FillNonZero, paint.Hex(0xF59E0B))
+				painter.StrokePath(pb.Commands(), 2, paint.White)
+				painter.Text(paint.PtF{X: 6, Y: 4}, lay, paint.White)
+
+				// Rotated FillRect falls back cleanly to FillPath.
+				painter.PushRotate(float32(math.Pi / 6))
+				painter.FillRect(geom.RectF{X: 2, Y: 36, W: 16, H: 12}, paint.Hex(0xEC4899))
+				painter.PopTransform()
+				painter.PopTransform()
+				painter.PopClip()
+				canvas.CommitBase()
+
+				// Overlay stream
+				sink.Reset(canvas, true)
+				painter.Reset(&sink)
+				painter.OverlayFill(geom.RectF{X: 12, Y: 12, W: 20, H: 10}, [4]float32{}, paint.HexA(0xFF000080))
+				canvas.CommitOver()
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.Surface.MarkDirty(content.DirtyTree)
+	if !h.StepFrame(0) {
+		t.Fatal("frame did not execute")
+	}
+	if canvas == nil || !canvas.chunk.Valid() || !canvas.overID.Valid() {
+		t.Fatalf("expected valid base and overlay chunks on Canvas, chunk=%v over=%v", canvas.chunk, canvas.overID)
+	}
+	_, _, pix := h.Readback()
+	if len(pix) == 0 {
+		t.Fatal("expected non-empty rendered pixels")
+	}
+	// Verify blue card pixel around (20, 20) was drawn (accounting for overlay tint).
+	off := (20*96 + 20) * 4
+	if pix[off+3] == 0 || pix[off+2] == 0 {
+		t.Fatalf("expected painted pixels at (20,20), got RGBA=%v", pix[off:off+4])
+	}
+
+	// Verify Clear() releases chunks without freeing Canvas.
+	canvas.Clear()
+	if canvas.chunk.Valid() || canvas.overID.Valid() {
+		t.Fatal("expected Clear() to release base and overlay chunks")
+	}
+	canvas.Free()
+}
+
+func TestCanvasSinkImageAndClipCull(t *testing.T) {
+	h, err := NewHarness(HarnessOptions{Width: 48, Height: 48})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	canvas := NewCanvas(h.Surface, 0, 0)
+	defer canvas.Free()
+
+	imgPix := make([]byte, 4*4*4)
+	for i := 0; i < len(imgPix); i += 4 {
+		imgPix[i], imgPix[i+1], imgPix[i+2], imgPix[i+3] = 0, 255, 0, 255
+	}
+	imgH, ok := canvas.PinImage(4, 4, 16, 0, imgPix)
+	if !ok {
+		t.Fatal("PinImage failed")
+	}
+
+	var sink CanvasSink
+	var p paint.Painter
+	sink.Reset(canvas, false)
+	p.Reset(&sink)
+	p.PushClip(geom.RectF{X: 0, Y: 0, W: 24, H: 24})
+	p.Image(geom.RectF{X: 4, Y: 4, W: 8, H: 8}, [4]float32{}, imgH, geom.RectF{W: 1, H: 1}, paint.White)
+	// Outside clip -> culled cleanly.
+	p.FillRect(geom.RectF{X: 30, Y: 30, W: 10, H: 10}, paint.Hex(0xFF0000))
+	p.PopClip()
+
+	if len(canvas.prims) != 1 {
+		t.Fatalf("expected 1 primitive (second culled by clip), got %d", len(canvas.prims))
+	}
+	canvas.CommitBase()
+	if !canvas.chunk.Valid() {
+		t.Fatal("expected valid chunk after Image CommitBase")
+	}
+}
+
+func BenchmarkCanvasSinkZeroAlloc(b *testing.B) {
+	h, err := NewHarness(HarnessOptions{Width: 256, Height: 256})
+	if err != nil {
+		b.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	canvas := NewCanvas(h.Surface, 0, 0)
+	defer canvas.Free()
+
+	var pb paint.PathBuilder
+	pb.RoundedRect(0, 0, 80, 40, [4]float32{6, 6, 6, 6})
+	cmds := pb.Commands()
+
+	var sink CanvasSink
+	var p paint.Painter
+	rect := geom.RectF{X: 0, Y: 0, W: 120, H: 60}
+	col := paint.Hex(0x3B82F6)
+	border := paint.BorderStyle{Width: 1, Color: paint.White, SubStyle: scene.BorderSolid}
+
+	// Warm up slice capacities & PathCache.
+	sink.Reset(canvas, false)
+	p.Reset(&sink)
+	p.PushTranslate(12, 16)
+	p.RoundedRect(rect, [4]float32{6, 6, 6, 6}, col)
+	p.Border(rect, border)
+	p.FillPath(cmds, paint.FillNonZero, col)
+	p.PopTransform()
+	canvas.CommitBase()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		sink.Reset(canvas, false)
+		p.Reset(&sink)
+		p.PushTranslate(12, 16)
+		p.RoundedRect(rect, [4]float32{6, 6, 6, 6}, col)
+		p.Border(rect, border)
+		p.FillPath(cmds, paint.FillNonZero, col)
+		p.PopTransform()
+		canvas.CommitBase()
+	}
+}

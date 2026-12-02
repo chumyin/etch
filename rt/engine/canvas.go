@@ -75,6 +75,97 @@ func (c *Canvas) Scene() *scene.Scene {
 // Layer returns the owning scene.LayerID.
 func (c *Canvas) Layer() scene.LayerID { return c.layer }
 
+// SetLayer updates the owning layer and z-orders for base and overlay chunks.
+func (c *Canvas) SetLayer(layer scene.LayerID, zOrder, overZ int32) {
+	if c == nil {
+		return
+	}
+	changed := c.layer != layer || c.zOrder != zOrder || c.overZ != overZ
+	c.layer = layer
+	c.zOrder = zOrder
+	c.overZ = overZ
+	if !changed || c.surf == nil || c.surf.sc == nil {
+		return
+	}
+	if c.chunk != 0 {
+		c.surf.sc.SetChunkLayer(c.chunk, layer, zOrder)
+	}
+	if c.overID != 0 {
+		c.surf.sc.SetChunkLayer(c.overID, layer, overZ)
+	}
+	c.surf.MarkDirty(content.DirtyPaint)
+}
+
+// Clear frees base and overlay immediate chunks and clears transient hit regions
+// while keeping the Canvas reusable (preserving retained sub-chunks and pinned images).
+func (c *Canvas) Clear() {
+	if c == nil {
+		return
+	}
+	c.clearTransientHitRegions()
+	c.prims = c.prims[:0]
+	if c.surf != nil && c.surf.sc != nil {
+		freed := false
+		if c.chunk != 0 {
+			c.surf.sc.FreeChunk(c.chunk)
+			c.chunk = 0
+			freed = true
+		}
+		if c.overID != 0 {
+			c.surf.sc.FreeChunk(c.overID)
+			c.overID = 0
+			freed = true
+		}
+		if freed {
+			c.surf.MarkDirty(content.DirtyPaint)
+		}
+	}
+}
+
+// ResetPrimitives clears the staging primitive slice for immediate sink recording.
+func (c *Canvas) ResetPrimitives() {
+	if c == nil {
+		return
+	}
+	c.prims = c.prims[:0]
+}
+
+// CommitBase commits staged primitives into c's base chunk (or frees the base chunk if empty).
+func (c *Canvas) CommitBase() {
+	if c == nil || c.surf == nil || c.surf.sc == nil {
+		return
+	}
+	if len(c.prims) == 0 {
+		if c.chunk != 0 {
+			c.surf.sc.FreeChunk(c.chunk)
+			c.chunk = 0
+			c.surf.MarkDirty(content.DirtyPaint)
+		}
+		return
+	}
+	c.commitChunk(&c.chunk, c.zOrder, c.prims)
+	c.prims = c.prims[:0]
+	c.surf.MarkDirty(content.DirtyPaint)
+}
+
+// CommitOver commits staged primitives into c's overlay chunk (or frees it if empty).
+func (c *Canvas) CommitOver() {
+	if c == nil || c.surf == nil || c.surf.sc == nil {
+		return
+	}
+	if len(c.prims) == 0 {
+		if c.overID != 0 {
+			c.surf.sc.FreeChunk(c.overID)
+			c.overID = 0
+			c.surf.MarkDirty(content.DirtyPaint)
+		}
+		return
+	}
+	c.commitChunk(&c.overID, c.overZ, c.prims)
+	c.prims = c.prims[:0]
+	c.surf.MarkDirty(content.DirtyPaint)
+}
+
 // Paths returns this canvas's retained AtlasShape PathCache.
 func (c *Canvas) Paths() *PathCache { return c.paths }
 

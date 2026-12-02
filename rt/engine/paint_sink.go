@@ -1,0 +1,369 @@
+package engine
+
+import (
+	"math"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/text"
+)
+
+// CanvasSink adapts Tier-0 gfx/paint.Sink calls directly onto a retained
+// rt/engine.Canvas with zero steady-frame heap allocations.
+type CanvasSink struct {
+	canvas      *Canvas
+	overlay     bool
+	pathBuilder paint.PathBuilder
+	pathScratch []paint.PathCmd
+}
+
+var _ paint.Sink = (*CanvasSink)(nil)
+
+// NewCanvasSink constructs a reusable CanvasSink targeting c.
+func NewCanvasSink(c *Canvas) *CanvasSink {
+	return &CanvasSink{canvas: c}
+}
+
+// Reset binds s to c and resets staging primitives cleanly without shrinking scratch buffers.
+func (s *CanvasSink) Reset(c *Canvas, overlay bool) {
+	if s == nil {
+		return
+	}
+	s.canvas = c
+	s.overlay = overlay
+	s.pathBuilder.Reset()
+	s.pathScratch = s.pathScratch[:0]
+	if c != nil {
+		c.ResetPrimitives()
+	}
+}
+
+func (s *CanvasSink) ready() bool {
+	return s != nil && s.canvas != nil && s.canvas.surf != nil && s.canvas.surf.sc != nil
+}
+
+func (s *CanvasSink) FillRect(st *paint.DrawState, r geom.RectF, radii [4]float32, color paint.Color) {
+	if !s.ready() {
+		return
+	}
+	eff := color.MulAlpha(st.Opacity)
+	if eff.A <= 0 || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	rgba := eff.PremulRGBA8()
+	if paint.IsAxisAlignedMat2D(st.Transform) {
+		tr := paint.TransformRectF(st.Transform, r)
+		rad := scaleRadii(radii, st.Transform)
+		if st.Clip.HasClip {
+			tr = intersectRectF(tr, st.Clip.Rect)
+			if tr.W <= 0 || tr.H <= 0 {
+				return
+			}
+		}
+		s.canvas.AddPrimitive(scene.InlineRectPrimitive(
+			s.canvas.layer,
+			float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
+			rad, 0, rgba,
+		))
+		return
+	}
+
+	s.pathBuilder.Reset()
+	s.pathBuilder.RoundedRect(float32(r.X), float32(r.Y), float32(r.W), float32(r.H), radii)
+	cmds := s.transformPath(s.pathBuilder.Commands(), st.Transform)
+	s.canvas.AddPathFill(cmds, paint.FillNonZero, 0, 0, 0, rgba)
+}
+
+func (s *CanvasSink) Border(st *paint.DrawState, r geom.RectF, style paint.BorderStyle) {
+	if !s.ready() {
+		return
+	}
+	eff := style.Color.MulAlpha(st.Opacity)
+	if eff.A <= 0 || style.Width <= 0 || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	rgba := eff.PremulRGBA8()
+
+	if paint.IsAxisAlignedMat2D(st.Transform) && style.SubStyle == scene.BorderSolid &&
+		style.Radii == ([4]float32{}) {
+		tr := paint.TransformRectF(st.Transform, r)
+		scaleW := min(st.Transform[0], st.Transform[3])
+		if scaleW <= 0 {
+			scaleW = 1
+		}
+		bw := min(style.Width*scaleW, float32(min(tr.W, tr.H))*0.5)
+		if bw <= 0 {
+			return
+		}
+		x0, y0 := float32(tr.X), float32(tr.Y)
+		w, h := float32(tr.W), float32(tr.H)
+		// Top, bottom, left, right strips (non-overlapping so semi-transparent borders look clean).
+		s.emitClippedRect(st, x0, y0, w, bw, rgba)
+		if h > bw {
+			s.emitClippedRect(st, x0, y0+h-bw, w, bw, rgba)
+		}
+		midH := h - 2*bw
+		if midH > 0 {
+			s.emitClippedRect(st, x0, y0+bw, bw, midH, rgba)
+			if w > bw {
+				s.emitClippedRect(st, x0+w-bw, y0+bw, bw, midH, rgba)
+			}
+		}
+		return
+	}
+
+	// Inset by half stroke width so the border stays inside r.
+	half := style.Width * 0.5
+	iw := max(float32(r.W)-style.Width, 0)
+	ih := max(float32(r.H)-style.Width, 0)
+	if iw <= 0 || ih <= 0 {
+		return
+	}
+	var ir [4]float32
+	for i := range 4 {
+		ir[i] = max(style.Radii[i]-half, 0)
+	}
+	s.pathBuilder.Reset()
+	s.pathBuilder.RoundedRect(float32(r.X)+half, float32(r.Y)+half, iw, ih, ir)
+	s.emitPath(st, s.pathBuilder.Commands(), true, paint.FillEvenOdd, style.Width, rgba)
+}
+
+func (s *CanvasSink) emitClippedRect(st *paint.DrawState, x, y, w, h float32, rgba uint32) {
+	r := geom.RectF{X: float64(x), Y: float64(y), W: float64(w), H: float64(h)}
+	if st.Clip.HasClip {
+		r = intersectRectF(r, st.Clip.Rect)
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+	}
+	s.canvas.AddPrimitive(scene.InlineRectPrimitive(
+		s.canvas.layer,
+		float32(r.X), float32(r.Y), float32(r.W), float32(r.H),
+		[4]float32{}, 0, rgba,
+	))
+}
+
+func (s *CanvasSink) Shadow(st *paint.DrawState, r geom.RectF, style paint.ShadowStyle) {
+	if !s.ready() {
+		return
+	}
+	eff := style.Color.MulAlpha(st.Opacity)
+	if eff.A <= 0 || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	if !paint.IsAxisAlignedMat2D(st.Transform) {
+		// Rotated fallback uses path fill on offset rect.
+		s.pathBuilder.Reset()
+		s.pathBuilder.RoundedRect(float32(r.X)+style.OffsetX, float32(r.Y)+style.OffsetY, float32(r.W), float32(r.H), style.Radii)
+		cmds := s.transformPath(s.pathBuilder.Commands(), st.Transform)
+		s.canvas.AddPathFill(cmds, paint.FillNonZero, 0, 0, 0, eff.PremulRGBA8())
+		return
+	}
+	sx, sy := st.Transform[0], st.Transform[3]
+	ms := min(sx, sy)
+	tr := paint.TransformRectF(st.Transform, r)
+	if st.Clip.HasClip && rectsDisjoint(tr, expandRect(st.Clip.Rect, float64(3*style.Blur*ms+max(style.Spread*ms, 0)+max(float32(math.Abs(float64(style.OffsetX*sx))), float32(math.Abs(float64(style.OffsetY*sy))))))) {
+		return
+	}
+	rad := scaleRadii(style.Radii, st.Transform)
+	rgba := eff.PremulRGBA8()
+	var pr scene.Primitive
+	if style.Inset {
+		pr = scene.InsetShadowPrimitive(
+			s.canvas.layer,
+			float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
+			rad, style.Blur*ms, style.Spread*ms, style.OffsetX*sx, style.OffsetY*sy,
+			0, 0,
+		).WithInlineColor(rgba)
+	} else {
+		pr = scene.ShadowPrimitive(
+			s.canvas.layer,
+			float32(tr.X)+style.OffsetX*sx, float32(tr.Y)+style.OffsetY*sy, float32(tr.W), float32(tr.H),
+			rad, style.Blur*ms, style.Spread*ms, 0,
+		).WithInlineColor(rgba)
+	}
+	s.canvas.AddPrimitive(pr)
+}
+
+func (s *CanvasSink) FillPath(st *paint.DrawState, cmds []paint.PathCmd, rule paint.FillRule, color paint.Color) {
+	if !s.ready() || len(cmds) == 0 {
+		return
+	}
+	eff := color.MulAlpha(st.Opacity)
+	if eff.A <= 0 {
+		return
+	}
+	s.emitPath(st, cmds, false, rule, 0, eff.PremulRGBA8())
+}
+
+func (s *CanvasSink) StrokePath(st *paint.DrawState, cmds []paint.PathCmd, width float32, color paint.Color) {
+	if !s.ready() || len(cmds) == 0 || width <= 0 {
+		return
+	}
+	eff := color.MulAlpha(st.Opacity)
+	if eff.A <= 0 {
+		return
+	}
+	s.emitPath(st, cmds, true, paint.FillEvenOdd, width, eff.PremulRGBA8())
+}
+
+func (s *CanvasSink) emitPath(st *paint.DrawState, cmds []paint.PathCmd, isStroke bool, rule paint.FillRule, width float32, rgba uint32) {
+	if paint.IsTranslationMat2D(st.Transform) {
+		ox, oy := st.Transform[4], st.Transform[5]
+		if isStroke {
+			s.canvas.AddPathStroke(cmds, width, ox, oy, 0, rgba)
+		} else {
+			s.canvas.AddPathFill(cmds, rule, ox, oy, 0, rgba)
+		}
+		return
+	}
+	linear := st.Transform
+	ox, oy := linear[4], linear[5]
+	linear[4], linear[5] = 0, 0
+	tCmds := s.transformPath(cmds, linear)
+	if isStroke {
+		sx, sy, mScale := gpu.TransformScale(scene.Transform2D(st.Transform))
+		_ = sx
+		_ = sy
+		if mScale <= 0 {
+			mScale = 1
+		}
+		s.canvas.AddPathStroke(tCmds, width*mScale, ox, oy, 0, rgba)
+	} else {
+		s.canvas.AddPathFill(tCmds, rule, ox, oy, 0, rgba)
+	}
+}
+
+func (s *CanvasSink) transformPath(cmds []paint.PathCmd, m paint.Mat2D) []paint.PathCmd {
+	s.pathScratch = s.pathScratch[:0]
+	for i := range cmds {
+		c := cmds[i]
+		switch c.Op {
+		case paint.PathMove, paint.PathLine:
+			c.X0, c.Y0 = paint.ApplyMat2D(m, c.X0, c.Y0)
+		case paint.PathQuad:
+			c.X0, c.Y0 = paint.ApplyMat2D(m, c.X0, c.Y0)
+			c.X1, c.Y1 = paint.ApplyMat2D(m, c.X1, c.Y1)
+		case paint.PathCubic:
+			c.X0, c.Y0 = paint.ApplyMat2D(m, c.X0, c.Y0)
+			c.X1, c.Y1 = paint.ApplyMat2D(m, c.X1, c.Y1)
+			c.X2, c.Y2 = paint.ApplyMat2D(m, c.X2, c.Y2)
+		}
+		s.pathScratch = append(s.pathScratch, c)
+	}
+	return s.pathScratch
+}
+
+func (s *CanvasSink) Image(st *paint.DrawState, r geom.RectF, radii [4]float32, img gpu.ImageHandle, uv geom.RectF, tint paint.Color) {
+	if !s.ready() || img.ID == 0 || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	eff := tint.MulAlpha(st.Opacity)
+	if eff.A <= 0 {
+		return
+	}
+	tr := paint.TransformRectF(st.Transform, r)
+	if st.Clip.HasClip && rectsDisjoint(tr, st.Clip.Rect) {
+		return
+	}
+	rad := scaleRadii(radii, st.Transform)
+	flags := scene.PrimFlagInlineColor
+	if uv.W > 0 && uv.H > 0 {
+		flags |= scene.PrimFlagNormalizedUV
+	}
+	pr := scene.ImagePrimitiveRounded(
+		s.canvas.layer, img.ID,
+		float32(tr.X), float32(tr.Y), float32(tr.W), float32(tr.H),
+		float32(uv.X), float32(uv.Y), float32(uv.W), float32(uv.H),
+		rad, 0, flags,
+	).WithInlineColor(eff.PremulRGBA8())
+	s.canvas.AddPrimitive(pr)
+}
+
+func (s *CanvasSink) Text(st *paint.DrawState, pos paint.PtF, layout *text.Layout, color paint.Color) {
+	if !s.ready() || layout == nil || len(layout.Lines) == 0 || s.canvas.surf.rt == nil || s.canvas.surf.rt.Text == nil {
+		return
+	}
+	eff := color.MulAlpha(st.Opacity)
+	if eff.A <= 0 {
+		return
+	}
+	ox, oy := paint.ApplyMat2D(st.Transform, pos.X, pos.Y)
+	if st.Clip.HasClip {
+		bounds := geom.RectF{
+			X: float64(ox),
+			Y: float64(oy),
+			W: float64(layout.Width),
+			H: float64(layout.Height),
+		}
+		if rectsDisjoint(bounds, st.Clip.Rect) {
+			return
+		}
+	}
+	scale := s.canvas.surf.scale
+	if scale <= 0 {
+		scale = 1
+	}
+	rgba := eff.PremulRGBA8()
+	sys := s.canvas.surf.rt.Text
+	opaque := eff.A >= 1
+	start := len(s.canvas.prims)
+	for li := range layout.Lines {
+		line := &layout.Lines[li]
+		if st.Clip.HasClip {
+			ly0 := float64(oy + line.Y)
+			ly1 := ly0 + float64(line.Height)
+			if ly1 <= st.Clip.Rect.Y || ly0 >= st.Clip.Rect.Y+st.Clip.Rect.H {
+				continue
+			}
+		}
+		s.canvas.prims = sys.AppendLinePrimitives(
+			s.canvas.prims, layout, li, s.canvas.layer, 0, rgba, scale, text.Shade(0), opaque,
+		)
+	}
+	if ox != 0 || oy != 0 {
+		for i := start; i < len(s.canvas.prims); i++ {
+			s.canvas.prims[i].Bounds[0] += ox
+			s.canvas.prims[i].Bounds[1] += oy
+		}
+	}
+}
+
+func (s *CanvasSink) OverlayFill(st *paint.DrawState, r geom.RectF, radii [4]float32, color paint.Color) {
+	s.FillRect(st, r, radii, color)
+}
+
+func scaleRadii(radii [4]float32, m paint.Mat2D) [4]float32 {
+	if radii == ([4]float32{}) || paint.IsTranslationMat2D(m) {
+		return radii
+	}
+	s := min(m[0], m[3])
+	if s <= 0 || s == 1 {
+		return radii
+	}
+	return [4]float32{radii[0] * s, radii[1] * s, radii[2] * s, radii[3] * s}
+}
+
+func intersectRectF(a, b geom.RectF) geom.RectF {
+	x0 := max(a.X, b.X)
+	y0 := max(a.Y, b.Y)
+	x1 := min(a.X+a.W, b.X+b.W)
+	y1 := min(a.Y+a.H, b.Y+b.H)
+	if x1 <= x0 || y1 <= y0 {
+		return geom.RectF{}
+	}
+	return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+func rectsDisjoint(a, b geom.RectF) bool {
+	return a.X+a.W <= b.X || b.X+b.W <= a.X || a.Y+a.H <= b.Y || b.Y+b.H <= a.Y
+}
+
+func expandRect(r geom.RectF, pad float64) geom.RectF {
+	if pad <= 0 {
+		return r
+	}
+	return geom.RectF{X: r.X - pad, Y: r.Y - pad, W: r.W + 2*pad, H: r.H + 2*pad}
+}
