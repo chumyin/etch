@@ -902,6 +902,22 @@ func (h Handle) CaptureShortcuts(on bool) Handle {
 	return h
 }
 
+// DragSource configures same-frame drag initiation and completion callbacks on this node.
+func (h Handle) DragSource(ds DragSource) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeDragSource(h.id, ds)
+	}
+	return h
+}
+
+// DropTarget accepts compatible in-app or OS drags with multi-type format negotiation.
+func (h Handle) DropTarget(dt DropTarget) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeDropTarget(h.id, dt)
+	}
+	return h
+}
+
 func (h Handle) Bg(col Color) Handle {
 	if h.id == 0 {
 		return h

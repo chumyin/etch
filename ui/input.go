@@ -135,6 +135,8 @@ type nodeInteract struct {
 	node             NodeID
 	input            Input
 	focus            FocusNode
+	dragSource       DragSource
+	dropTarget       DropTarget
 	onHover          func(bool)
 	onClick          func(*InputEvent)
 	onKeyDown        func(*InputEvent)
@@ -152,6 +154,8 @@ type nodeInteract struct {
 	hasFocus         bool
 	focusTrap        bool
 	captureShortcuts bool
+	hasDragSource    bool
+	hasDropTarget    bool
 }
 
 func (v *View) allocNodeInteract(id NodeID) *nodeInteract {
@@ -200,6 +204,9 @@ func (v *View) resetNodeInteractOnReuse(hk *nodeHook) {
 		return
 	}
 	in := &v.interacts[hk.interactIdx]
+	if in.hasDropTarget {
+		v.dropFormatsDirty = true
+	}
 	if in.hasLayoutHover && v.layoutHoverCount > 0 {
 		v.layoutHoverCount--
 	}
@@ -213,6 +220,10 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 	idx := hk.interactIdx
 	in := &v.interacts[idx]
 	v.onNodeFreedFocus(hk.node, in.focusTrap)
+	v.onNodeRemovedDrag(hk.node)
+	if in.hasDropTarget {
+		v.dropFormatsDirty = true
+	}
 	if in.hasLayoutHover && v.layoutHoverCount > 0 {
 		v.layoutHoverCount--
 	}
@@ -234,7 +245,7 @@ func (in *nodeInteract) syncDerivedFlags(v *View) {
 }
 
 func (in *nodeInteract) wantsPointerHandler() bool {
-	if in.onHover != nil || in.onClick != nil || (in.focusable && !in.focus.Disabled) {
+	if in.onHover != nil || in.onClick != nil || (in.focusable && !in.focus.Disabled) || in.hasDragSource {
 		return true
 	}
 	inp := &in.input
@@ -245,7 +256,8 @@ func (in *nodeInteract) wantsPointerHandler() bool {
 
 func (in *nodeInteract) wantsHitRegion() bool {
 	return in.wantsPointerHandler() || in.hasCursor || in.hasHitSlop || in.opaque ||
-		in.passThrough || in.preserveFocus || in.focusable || in.input.CustomHit != nil ||
+		in.passThrough || in.preserveFocus || in.focusable || in.hasDropTarget ||
+		in.input.CustomHit != nil ||
 		in.input.OnLayoutHover != nil || in.input.OnKeyDown != nil || in.onKeyDown != nil ||
 		in.input.OnKeyUp != nil || in.input.OnTextInput != nil
 }
@@ -393,6 +405,12 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		}
 		if in.focusable && !in.focus.Disabled {
 			flags |= hit.FlagFocusable
+		}
+		if in.hasDragSource {
+			flags |= hit.FlagDraggable | hit.FlagCapturable | hit.FlagPressable
+		}
+		if in.hasDropTarget {
+			flags |= hit.FlagDraggable
 		}
 		if in.hasHitSlop {
 			slop = [4]float32{in.hitSlop.Top, in.hitSlop.Right, in.hitSlop.Bottom, in.hitSlop.Left}
@@ -745,6 +763,13 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		v.lastPointerX = float32(ev.X)
 		v.lastPointerY = float32(ev.Y)
 		v.hasPointerPos = true
+		if v.maybeStartDragOnMove(ev) {
+			return geom.OutcomeHandled
+		}
+		if v.activeDrag.state.Active {
+			v.updateInternalDragOver(ev)
+			return geom.OutcomeHandled
+		}
 		var hoverHandled bool
 		isCaptured := v.capturedNode != 0 || (s.Router() != nil && s.Router().Captured() != 0)
 		if !isCaptured {
@@ -800,12 +825,20 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		focusChanged := false
 		if ev.Button == 0 && !prevented {
 			focusChanged = v.handlePointerDownFocus(target)
+			v.armPendingDrag(target, ev)
 		}
 		if handled || focusChanged {
 			return geom.OutcomeHandled
 		}
 
 	case geom.PointerUp:
+		if ev.Button == 0 && v.activeDrag.state.Active {
+			v.dropInternalDrag(ev)
+			return geom.OutcomeHandled
+		}
+		if ev.Button == 0 {
+			v.pendingDrag = pendingDragReq{}
+		}
 		var upHandled, upPrevented bool
 		var target NodeID
 		if v.capturedNode != 0 {
@@ -842,6 +875,7 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		capTarget := v.capturedNode
 		v.capturedNode = 0
 		if ev.Kind == geom.PointerCancel {
+			v.cancelActiveDrag(false)
 			target := capTarget
 			if target == 0 && lh.HasHit && lh.Hit.NodeID != 0 {
 				target = NodeID(lh.Hit.NodeID)
@@ -933,6 +967,9 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 				return geom.OutcomeTextInput
 			}
 		}
+	case geom.DataDragOver, geom.DataDragLeave, geom.DataDrop,
+		geom.FileDragOver, geom.FileDragLeave, geom.FileDrop:
+		return v.handleExternalDragEvent(ev)
 	}
 
 	return geom.OutcomeIgnored

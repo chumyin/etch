@@ -47,6 +47,7 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 			}
 			v.reconcileFocusState()
+			v.syncDropFormats()
 			return
 		}
 	}
@@ -61,6 +62,7 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 		v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 	}
 	v.reconcileFocusState()
+	v.syncDropFormats()
 }
 
 func (v *View) tryScopeLocalCommit() bool {
@@ -343,6 +345,12 @@ func (v *View) hideSubtreeResources(id NodeID) {
 		v.hideSubtreeResources(ch)
 	}
 	v.onNodeHiddenFocus(id)
+	v.onNodeRemovedDrag(id)
+	if n.coldLayout != 0 {
+		if in := v.nodeInteractIf(id); in != nil && in.hasDropTarget {
+			v.dropFormatsDirty = true
+		}
+	}
 	n.dirty = 0
 	v.chunkMemos[id] = chunkCommitMemo{zOrder: hiddenMemoZ}
 }

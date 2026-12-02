@@ -14,6 +14,7 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/transfer"
 )
 
 // ViewOptions configures an L2 retained ui.View.
@@ -79,6 +80,12 @@ type View struct {
 	focusOrderScratch     []focusCandidate
 	trapStack             []focusTrapEntry
 	pendingFocus          pendingFocusReq
+	pendingDrag           pendingDragReq
+	activeDrag            activeDragSession
+	osDropTarget          NodeID
+	dropFormatsDirty      bool
+	dropFormatsScratch    []transfer.Format
+	lastDropFormats       []transfer.Format
 	keyToNode             map[NodeKey]NodeID
 	coldPaints       []coldPaint
 	freePaints       []uint32
@@ -315,6 +322,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.focusedNode = 0
 	v.focusVisible = false
 	v.trapStack = v.trapStack[:0]
+	v.cancelActiveDrag(true)
 	v.surf.SetShortcutCapture(false)
 }
 
