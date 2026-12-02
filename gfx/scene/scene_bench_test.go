@@ -194,6 +194,77 @@ func BenchmarkCompactBuild(b *testing.B) {
 	})
 }
 
+func build5000RealisticChunksScene() (*Scene, []ChunkID, LayerID, ParamID) {
+	sc := NewScene(nil)
+	dynParam, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.2, 0.5, 0.9, 1}})
+	listLayer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerSnapOnSettle | LayerClipRect,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: geom.RectF{X: 0, Y: 0, W: 1440, H: 900},
+	})
+	const numChunks = 5000
+	ids := make([]ChunkID, numChunks)
+	var row [2]Primitive
+	for c := range numChunks {
+		y := float32((c * 24) % 860)
+		if c == 0 {
+			row[0] = RectPrimitive(listLayer, 16, 12, 240, 20, [4]float32{4, 4, 4, 4}, 0, dynParam, 0)
+			row[1] = InlineRectPrimitive(listLayer, 24, 14, 120, 12, [4]float32{}, 0, PackRGBA8(226, 232, 240, 255))
+		} else {
+			col := PackRGBA8(uint8(30+(c&63)), 41, 59, 255)
+			row[0] = InlineRectPrimitive(listLayer, 16, y, 280, 20, [4]float32{4, 4, 4, 4}, 0, col)
+			row[1] = InlineRectPrimitive(listLayer, 24, y+4, 140, 12, [4]float32{}, 0, PackRGBA8(226, 232, 240, 255))
+		}
+		ids[c] = sc.AllocChunk(listLayer, int32(c), row[:])
+	}
+	vp := image.Rect(0, 0, 1440, 900)
+	_ = sc.Compile(vp, 1, 1)
+	_ = sc.Compile(vp, 1, 2)
+	return sc, ids, listLayer, dynParam
+}
+
+func BenchmarkSceneSingleParamTick5000Chunks(b *testing.B) {
+	sc, _, _, dynParam := build5000RealisticChunksScene()
+	vp := image.Rect(0, 0, 1440, 900)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		v := float32(i&255) / 255.0
+		sc.Params().SetColor(dynParam, [4]float32{v, 0.5, 0.8, 1})
+		plan := sc.Compile(vp, 1, 2)
+		if len(plan.DamageRects) == 0 || plan.Stats.DirtyParams != 1 || len(plan.SlabDirty) != 0 {
+			b.Fatalf("unexpected compile stats: dmg=%d params=%d slabDirty=%d",
+				len(plan.DamageRects), plan.Stats.DirtyParams, len(plan.SlabDirty))
+		}
+	}
+}
+
+func BenchmarkSceneSingleChunkEdit5000Chunks(b *testing.B) {
+	sc, ids, layer, dynParam := build5000RealisticChunksScene()
+	target := ids[0]
+	vp := image.Rect(0, 0, 1440, 900)
+	var patch [2]Primitive
+	patch[0] = RectPrimitive(layer, 16, 12, 240, 20, [4]float32{4, 4, 4, 4}, 0, dynParam, 0)
+	patch[1] = InlineRectPrimitive(layer, 24, 14, 120, 12, [4]float32{}, 0, PackRGBA8(226, 232, 240, 255))
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		patch[0].Bounds[0] = float32(16 + (i & 31))
+		if !sc.UpdateChunk(target, patch[:]) {
+			b.Fatal("UpdateChunk failed")
+		}
+		plan := sc.Compile(vp, 1, 2)
+		if len(plan.DamageRects) == 0 || plan.Stats.DirtyPrimitives != 2 {
+			b.Fatalf("unexpected chunk edit compile: dmg=%d dirtyPrims=%d",
+				len(plan.DamageRects), plan.Stats.DirtyPrimitives)
+		}
+	}
+}
+
 func BenchmarkDamageBufferAge(b *testing.B) {
 	vp := image.Rect(0, 0, 2560, 1600)
 	blur := []BlurRegion{{Bounds: image.Rect(0, 0, 480, 1600), Radius: 12}}
