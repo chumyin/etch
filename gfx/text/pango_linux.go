@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"log"
 	"math"
 	"os"
@@ -507,6 +508,11 @@ type pangoEngine struct {
 	long   []*longEntry
 	frame  uint64
 
+	textSeed  maphash.Seed
+	numbers   map[pangoStyleKey]*numberFont
+	wrapFonts map[pangoStyleKey]*wrapFont
+	wholes    map[pangoWholeKey]*keptWhole
+
 	scratchSurf   uintptr
 	scratchCr     uintptr
 	scratchData   *byte
@@ -557,6 +563,9 @@ func (e *pangoEngine) resetScratchCr() {
 // for the fonts made from now on.
 func (e *pangoEngine) setFontRendering(antialias, hinting, subpixels string) {
 	e.long = nil
+	clear(e.numbers)
+	clear(e.wrapFonts)
+	clear(e.wholes)
 	e.antialias = map[string]int32{"none": cairoAntialiasNone, "gray": cairoAntialiasGray, "subpixel": cairoAntialiasSubpixel}[antialias]
 	e.hintStyle = map[string]int32{"none": cairoHintStyleNone, "slight": cairoHintStyleSlight, "medium": cairoHintStyleMedium, "full": cairoHintStyleFull}[hinting]
 	e.subpixels = map[string]int32{"rgb": 1, "bgr": 2, "vrgb": 3, "vbgr": 4}[subpixels]
@@ -590,6 +599,9 @@ func (e *pangoEngine) setUIFamily(family string) {
 		return
 	}
 	e.long = nil
+	clear(e.numbers)
+	clear(e.wrapFonts)
+	clear(e.wholes)
 	e.uiFamily = family
 	e.resetLayout()
 	for _, d := range e.descs {
@@ -621,6 +633,10 @@ func newPango() (*pangoEngine, error) {
 		appFamily:   map[string]string{},
 		languages:   map[string]uintptr{},
 		hanFamilies: map[[2]string]string{},
+		textSeed:    maphash.MakeSeed(),
+		numbers:     map[pangoStyleKey]*numberFont{},
+		wrapFonts:   map[pangoStyleKey]*wrapFont{},
+		wholes:      map[pangoWholeKey]*keptWhole{},
 	}
 	// A font map of our own: the default one belongs to the thread that
 	// asks for it, and goroutines move between threads.
@@ -864,6 +880,14 @@ func (e *pangoEngine) fontOf(font uintptr) *Font {
 func (e *pangoEngine) shape(text []rune, style Style, spans []Span, width float32, rtl, wholeWords bool) []shapedLine {
 	if len(text) == 0 {
 		return nil
+	}
+	if lines := e.shapeNumber(text, style, spans, width, rtl); lines != nil {
+		return lines
+	}
+	if wrapsFromWhole(text, style, spans, width, rtl, wholeWords) {
+		if lines := e.wrapWhole(text, style, width); lines != nil {
+			return lines
+		}
 	}
 	kept := e.keptWords(text, style, spans, width)
 	if kept == nil {
@@ -1813,6 +1837,9 @@ func (e *pangoEngine) register(data []byte, family string) error {
 	// Fonts and descriptions found before may resolve differently now.
 	e.resetLayout()
 	clear(e.inkCache[:])
+	clear(e.numbers)
+	clear(e.wrapFonts)
+	clear(e.wholes)
 	for _, d := range e.descs {
 		l.descFree(d)
 	}
@@ -2074,6 +2101,9 @@ func (e *pangoEngine) trimFonts(keep int) []*Font {
 		}
 	}
 	clear(e.inkCache[:])
+	clear(e.numbers)
+	clear(e.wrapFonts)
+	clear(e.wholes)
 	e.dropScratch()
 	return evicted
 }
@@ -2085,6 +2115,9 @@ func (e *pangoEngine) forgetFonts() {
 	e.resetLayout()
 	e.resetScratchCr()
 	clear(e.inkCache[:])
+	clear(e.numbers)
+	clear(e.wrapFonts)
+	clear(e.wholes)
 	for _, sf := range e.scaled {
 		pangoLib.cairoScaledFontDestroy(sf)
 	}

@@ -67,10 +67,16 @@ windows:
 
 func (e *pangoEngine) endFrame() {
 	e.frame++
-	e.long = pruneLongEntries(e.long, e.frame, 8)
+	for k, t := range e.wholes {
+		if e.frame-t.used > keptWholeFrames {
+			delete(e.wholes, k)
+		}
+	}
+	e.long = pruneLongEntries(e.long, e.frame, keptWholeFrames)
 }
 
 func (e *pangoEngine) releaseShaping() {
+	clear(e.wholes)
 	e.long = nil
 	e.utf8Buf = nil
 	e.utf8Index = nil
