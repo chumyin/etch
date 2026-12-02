@@ -184,7 +184,7 @@ func (v *View) maybeStartDragOnMove(ev geom.SurfaceEvent) bool {
 		return false
 	}
 	srcID := v.pendingDrag.sourceID
-	if !v.isNodeVisibleInTree(srcID) {
+	if !v.isNodeVisibleInTree(srcID) || v.isNodeInExitingPresence(srcID) {
 		v.clearPendingDrag()
 		return false
 	}
@@ -312,6 +312,9 @@ func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format,
 
 func (v *View) matchDropChain(start NodeID, offered []transfer.Format, isLocal bool) NodeID {
 	for cur := start; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+		if v.isNodeInExitingPresence(cur) {
+			continue
+		}
 		in := v.nodeInteractIf(cur)
 		if in != nil && in.hasDropTarget {
 			if dt := in.dropTargetAt(v); dt != nil {
@@ -654,7 +657,7 @@ func (v *View) syncDropFormats() {
 	if len(v.dropTargets) > 1 {
 		for i := 1; i < len(v.interacts); i++ {
 			in := &v.interacts[i]
-			if in.node == 0 || !in.hasDropTarget || !v.isNodeVisibleInTree(in.node) {
+			if in.node == 0 || !in.hasDropTarget || !v.isNodeVisibleInTree(in.node) || v.isNodeInExitingPresence(in.node) {
 				continue
 			}
 			if dt := in.dropTargetAt(v); dt != nil {

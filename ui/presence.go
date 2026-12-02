@@ -28,6 +28,11 @@ type PresenceState struct {
 	Done func()
 }
 
+var (
+	noopWaitFor = func(Float) {}
+	noopDone    = func() {}
+)
+
 type presenceStatus uint8
 
 const (
@@ -38,17 +43,86 @@ const (
 )
 
 type presenceSlot struct {
+	gen            uint64
+	body           func(*Ctx, PresenceState)
+	scopeFn        func(*Ctx)
+	track          motion.TrackID
+	waitSpill      []motion.TrackID
+	waitTracks     [4]motion.TrackID
 	key            NodeKey
 	childKey       NodeKey
 	childScope     ScopeID
+	waitRem        int32
 	status         presenceStatus
+	waitTrackLen   uint8
 	shown          bool
-	gen            uint64
-	track          motion.TrackID
-	waitRem        int
 	waitSawAny     bool
 	exitDoneCalled bool
 	used           bool
+}
+
+func (p *presenceSlot) resetWaitTracks() {
+	p.waitRem = 0
+	p.waitTrackLen = 0
+	p.waitSpill = p.waitSpill[:0]
+	p.waitSawAny = false
+	p.exitDoneCalled = false
+}
+
+func (p *presenceSlot) hasWaitedTrack(trk motion.TrackID) bool {
+	for i := uint8(0); i < p.waitTrackLen; i++ {
+		if p.waitTracks[i] == trk {
+			return true
+		}
+	}
+	for _, t := range p.waitSpill {
+		if t == trk {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *presenceSlot) addWaitedTrack(trk motion.TrackID) {
+	if int(p.waitTrackLen) < len(p.waitTracks) {
+		p.waitTracks[p.waitTrackLen] = trk
+		p.waitTrackLen++
+		return
+	}
+	p.waitSpill = append(p.waitSpill, trk)
+}
+
+func (v *View) clearExitingSubtreeInteraction(id NodeID) {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return
+	}
+	v.removeNodeHitRegion(id)
+	v.removeFromHoverChains(id, true)
+	v.onNodeRemovedDrag(id)
+	if in := v.nodeInteractIf(id); in != nil && in.hasDropTarget {
+		v.dropFormatsDirty = true
+	}
+	for ch := v.nodes[id].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		v.clearExitingSubtreeInteraction(ch)
+	}
+}
+
+func (v *View) restoreExitingSubtreeCommit(id NodeID) {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return
+	}
+	if clIdx := v.nodes[id].coldLayout; clIdx != 0 {
+		cl := &v.coldLayouts[clIdx]
+		if cl.hookIdx != 0 || cl.scrollIdx != 0 {
+			v.markNodeDirty(id, nodeDirtyCommit)
+		}
+	}
+	if in := v.nodeInteractIf(id); in != nil && in.hasDropTarget {
+		v.dropFormatsDirty = true
+	}
+	for ch := v.nodes[id].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		v.restoreExitingSubtreeCommit(ch)
+	}
 }
 
 func (v *View) setScopeExitingPresence(scID ScopeID, exiting bool) {
@@ -62,8 +136,16 @@ func (v *View) setScopeExitingPresence(scID ScopeID, exiting bool) {
 	ss.exitingPresence = exiting
 	if exiting {
 		v.exitingPresenceCount++
-	} else if v.exitingPresenceCount > 0 {
-		v.exitingPresenceCount--
+		if ss.node != 0 {
+			v.clearExitingSubtreeInteraction(ss.node)
+		}
+	} else {
+		if v.exitingPresenceCount > 0 {
+			v.exitingPresenceCount--
+		}
+		if ss.node != 0 {
+			v.restoreExitingSubtreeCommit(ss.node)
+		}
 	}
 }
 
@@ -149,6 +231,97 @@ func acquirePresenceSlot(c *Ctx, key any) (ScopeID, NodeKey, *presenceSlot) {
 	return parentScope, nk, &ss.presences[newIdx]
 }
 
+func makePresenceEnterSettle(v *View, parentScope ScopeID, nk NodeKey, expectedGen uint64) func() {
+	return func() {
+		p := v.lookupPresenceSlotLive(parentScope, nk)
+		if p == nil || p.gen != expectedGen || p.status != presenceEntering {
+			return
+		}
+		p.status = presencePresent
+		if p.childScope != 0 && int(p.childScope) < len(v.scopes) && v.scopes[p.childScope].alive {
+			v.enqueueDirtyScope(p.childScope)
+		}
+	}
+}
+
+func makePresenceExitSettle(v *View, parentScope ScopeID, nk NodeKey, mot *motion.Manager, expectedGen uint64) func() {
+	return func() {
+		p := v.lookupPresenceSlotLive(parentScope, nk)
+		if p == nil || p.gen != expectedGen || p.status != presenceExiting {
+			return
+		}
+		p.status = presenceUnmounted
+		if p.childScope != 0 {
+			v.setScopeExitingPresence(p.childScope, false)
+			p.childScope = 0
+		}
+		if mot != nil && p.track.IsValid() {
+			mot.Release(p.track)
+			p.track = motion.TrackID{}
+		}
+		v.enqueueDirtyScope(parentScope)
+	}
+}
+
+func makePresenceScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*Ctx) {
+	return func(c *Ctx) {
+		p := v.lookupPresenceSlotLive(parentScope, nk)
+		if p == nil || p.status == presenceUnmounted {
+			if p != nil {
+				p.childScope = 0
+			}
+			return
+		}
+		p.childScope = c.curScope
+		phase := PresencePresent
+		switch p.status {
+		case presenceEntering:
+			phase = PresenceEntering
+		case presenceExiting:
+			phase = PresenceExiting
+		}
+		v.setScopeExitingPresence(c.curScope, phase == PresenceExiting)
+
+		var mot *motion.Manager
+		if v.surf != nil {
+			mot = v.surf.Motion()
+		}
+		curProgress := float32(1)
+		if mot != nil {
+			if val, ok := mot.Value(p.track); ok {
+				curProgress = val
+			} else if !p.shown {
+				curProgress = 0
+			}
+		} else if !p.shown {
+			curProgress = 0
+		}
+		var progFloat Float
+		if p.track.IsValid() {
+			id := c.allocFloatExpr(floatExpr{
+				kind:  floatExprTrack,
+				track: p.track,
+				val:   curProgress,
+			})
+			progFloat = Float{val: curProgress, handle: id}
+		} else {
+			progFloat = F(curProgress)
+		}
+
+		if p.body != nil {
+			p.body(c, PresenceState{
+				Phase:    phase,
+				Shown:    p.shown,
+				Entering: phase == PresenceEntering,
+				Exiting:  phase == PresenceExiting,
+				Progress: progFloat,
+				WaitFor:  noopWaitFor,
+				Done:     noopDone,
+			})
+		}
+	}
+}
+
 // Presence manages declarative enter/exit choreography using one master-clock
 // motion.Transition track (Progress 0 -> 1 on enter, 1 -> 0 on exit).
 //
@@ -166,8 +339,8 @@ func Presence(c *Ctx, key any, shown bool, spec motion.TransitionSpec, body func
 				Phase:    PresencePresent,
 				Shown:    true,
 				Progress: F(1),
-				WaitFor:  func(Float) {},
-				Done:     func() {},
+				WaitFor:  noopWaitFor,
+				Done:     noopDone,
 			})
 		}
 		return
@@ -177,37 +350,8 @@ func Presence(c *Ctx, key any, shown bool, spec motion.TransitionSpec, body func
 	parentScope, nk, ps := acquirePresenceSlot(c, key)
 
 	if !shown && ps.status == presenceUnmounted {
+		ps.childScope = 0
 		return
-	}
-
-	makeEnterSettle := func(expectedGen uint64) func() {
-		return func() {
-			p := v.lookupPresenceSlotLive(parentScope, nk)
-			if p == nil || p.gen != expectedGen || p.status != presenceEntering {
-				return
-			}
-			p.status = presencePresent
-			if p.childScope != 0 && int(p.childScope) < len(v.scopes) && v.scopes[p.childScope].alive {
-				v.enqueueDirtyScope(p.childScope)
-			}
-		}
-	}
-	makeExitSettle := func(expectedGen uint64) func() {
-		return func() {
-			p := v.lookupPresenceSlotLive(parentScope, nk)
-			if p == nil || p.gen != expectedGen || p.status != presenceExiting {
-				return
-			}
-			p.status = presenceUnmounted
-			if p.childScope != 0 {
-				v.setScopeExitingPresence(p.childScope, false)
-			}
-			if mot != nil && p.track.IsValid() {
-				mot.Release(p.track)
-				p.track = motion.TrackID{}
-			}
-			v.enqueueDirtyScope(parentScope)
-		}
 	}
 
 	needChildRebuild := false
@@ -218,7 +362,7 @@ func Presence(c *Ctx, key any, shown bool, spec motion.TransitionSpec, body func
 			ps.track = mot.AddTransition(spec, 0, 1, nil)
 			if mot.IsActive(ps.track) {
 				ps.status = presenceEntering
-				mot.SetOnSettle(ps.track, makeEnterSettle(ps.gen))
+				mot.SetOnSettle(ps.track, makePresenceEnterSettle(v, parentScope, nk, ps.gen))
 			} else {
 				ps.status = presencePresent
 			}
@@ -232,73 +376,143 @@ func Presence(c *Ctx, key any, shown bool, spec motion.TransitionSpec, body func
 			mot.RetargetTransition(ps.track, spec, 1, nil)
 			if mot.IsActive(ps.track) {
 				ps.status = presenceEntering
-				mot.SetOnSettle(ps.track, makeEnterSettle(ps.gen))
+				mot.SetOnSettle(ps.track, makePresenceEnterSettle(v, parentScope, nk, ps.gen))
 			} else {
 				ps.status = presencePresent
 			}
 			needChildRebuild = true
 		}
-	} else {
-		if ps.status == presenceEntering || ps.status == presencePresent {
-			ps.gen++
-			ps.status = presenceExiting
+	} else if ps.status == presenceEntering || ps.status == presencePresent {
+		ps.gen++
+		mot.RetargetTransition(ps.track, spec, 0, nil)
+		if !mot.IsActive(ps.track) {
+			ps.status = presenceUnmounted
+			ps.shown = false
 			if ps.childScope != 0 {
-				v.setScopeExitingPresence(ps.childScope, true)
+				v.setScopeExitingPresence(ps.childScope, false)
+				ps.childScope = 0
 			}
-			mot.RetargetTransition(ps.track, spec, 0, makeExitSettle(ps.gen))
-			needChildRebuild = true
+			if ps.track.IsValid() {
+				mot.Release(ps.track)
+				ps.track = motion.TrackID{}
+			}
+			return
 		}
+		ps.status = presenceExiting
+		mot.SetOnSettle(ps.track, makePresenceExitSettle(v, parentScope, nk, mot, ps.gen))
+		if ps.childScope != 0 {
+			v.setScopeExitingPresence(ps.childScope, true)
+		}
+		needChildRebuild = true
 	}
 
 	ps.shown = shown
+	ps.body = body
+	if ps.scopeFn == nil {
+		ps.scopeFn = makePresenceScopeFn(v, parentScope, nk)
+	}
 	if needChildRebuild && ps.childScope != 0 && int(ps.childScope) < len(v.scopes) && v.scopes[ps.childScope].alive {
 		v.scopes[ps.childScope].dirty = true
 	}
 
-	Scope(c, ps.childKey, func(c *Ctx) {
+	scopeWithNodeKey(c, ps.childKey, ps.scopeFn)
+}
+
+func completePresenceCustomExit(v *View, parentScope ScopeID, nk NodeKey, expectedGen uint64) {
+	p := v.lookupPresenceSlotLive(parentScope, nk)
+	if p == nil || p.gen != expectedGen || p.status != presenceExiting {
+		return
+	}
+	p.status = presenceUnmounted
+	p.resetWaitTracks()
+	if p.childScope != 0 {
+		v.setScopeExitingPresence(p.childScope, false)
+		p.childScope = 0
+	}
+	v.enqueueDirtyScope(parentScope)
+}
+
+func makePresenceCustomScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*Ctx) {
+	return func(c *Ctx) {
 		p := v.lookupPresenceSlotLive(parentScope, nk)
 		if p == nil || p.status == presenceUnmounted {
+			if p != nil {
+				p.childScope = 0
+			}
 			return
 		}
 		p.childScope = c.curScope
+		curGen := p.gen
 		phase := PresencePresent
-		switch p.status {
-		case presenceEntering:
-			phase = PresenceEntering
-		case presenceExiting:
+		if p.status == presenceExiting {
 			phase = PresenceExiting
 		}
 		v.setScopeExitingPresence(c.curScope, phase == PresenceExiting)
 
-		curProgress := float32(1)
-		if val, ok := mot.Value(p.track); ok {
-			curProgress = val
-		} else if !p.shown {
-			curProgress = 0
+		var mot *motion.Manager
+		if v.surf != nil {
+			mot = v.surf.Motion()
 		}
-		var progFloat Float
-		if p.track.IsValid() {
-			id := c.allocFloatExpr(floatExpr{
-				kind:  floatExprTrack,
-				track: p.track,
-				val:   curProgress,
-			})
-			progFloat = Float{val: curProgress, handle: id}
-		} else {
-			progFloat = F(curProgress)
+		prog := F(1)
+		waitFn := noopWaitFor
+		doneFn := noopDone
+		if phase == PresenceExiting {
+			p.resetWaitTracks()
+			prog = F(0)
+			waitFn = func(f Float) {
+				pl := v.lookupPresenceSlotLive(parentScope, nk)
+				if pl == nil || pl.status != presenceExiting || pl.gen != curGen || mot == nil {
+					return
+				}
+				pl.waitSawAny = true
+				trk, ok := c.resolveTrackID(f)
+				if !ok || !mot.IsActive(trk) || pl.hasWaitedTrack(trk) {
+					return
+				}
+				pl.addWaitedTrack(trk)
+				pl.waitRem++
+				mot.SetOnSettle(trk, func() {
+					p2 := v.lookupPresenceSlotLive(parentScope, nk)
+					if p2 == nil || p2.status != presenceExiting || p2.gen != curGen {
+						return
+					}
+					if p2.waitRem > 0 {
+						p2.waitRem--
+					}
+					if p2.waitRem == 0 {
+						completePresenceCustomExit(v, parentScope, nk, curGen)
+					}
+				})
+			}
+			doneFn = func() {
+				p2 := v.lookupPresenceSlotLive(parentScope, nk)
+				if p2 == nil || p2.status != presenceExiting || p2.gen != curGen {
+					return
+				}
+				p2.exitDoneCalled = true
+				completePresenceCustomExit(v, parentScope, nk, curGen)
+			}
 		}
 
-		st := PresenceState{
-			Phase:    phase,
-			Shown:    p.shown,
-			Entering: phase == PresenceEntering,
-			Exiting:  phase == PresenceExiting,
-			Progress: progFloat,
-			WaitFor:  func(Float) {},
-			Done:     func() {},
+		if p.body != nil {
+			p.body(c, PresenceState{
+				Phase:    phase,
+				Shown:    p.shown,
+				Exiting:  phase == PresenceExiting,
+				Progress: prog,
+				WaitFor:  waitFn,
+				Done:     doneFn,
+			})
 		}
-		body(c, st)
-	})
+
+		if phase == PresenceExiting {
+			if p2 := v.lookupPresenceSlotLive(parentScope, nk); p2 != nil && p2.gen == curGen && p2.status == presenceExiting {
+				if p2.exitDoneCalled || (p2.waitSawAny && p2.waitRem == 0) {
+					completePresenceCustomExit(v, parentScope, nk, curGen)
+				}
+			}
+		}
+	}
 }
 
 // PresenceCustom manages enter/exit lifecycle choreography driven by user-supplied
@@ -317,50 +531,32 @@ func PresenceCustom(c *Ctx, key any, shown bool, body func(c *Ctx, st PresenceSt
 				Phase:    PresencePresent,
 				Shown:    true,
 				Progress: F(1),
-				WaitFor:  func(Float) {},
-				Done:     func() {},
+				WaitFor:  noopWaitFor,
+				Done:     noopDone,
 			})
 		}
 		return
 	}
 	v := c.v
-	mot := v.surf.Motion()
 	parentScope, nk, ps := acquirePresenceSlot(c, key)
 
 	if !shown && ps.status == presenceUnmounted {
+		ps.childScope = 0
 		return
 	}
 
-	completeExit := func(expectedGen uint64) {
-		p := v.lookupPresenceSlotLive(parentScope, nk)
-		if p == nil || p.gen != expectedGen || p.status != presenceExiting {
-			return
-		}
-		p.status = presenceUnmounted
-		p.waitRem = 0
-		if p.childScope != 0 {
-			v.setScopeExitingPresence(p.childScope, false)
-		}
-		v.enqueueDirtyScope(parentScope)
-	}
-
 	needChildRebuild := false
-	enteredExitNow := false
 	if shown {
 		switch ps.status {
 		case presenceUnmounted:
 			ps.gen++
 			ps.status = presencePresent
-			ps.waitRem = 0
-			ps.waitSawAny = false
-			ps.exitDoneCalled = false
+			ps.resetWaitTracks()
 			needChildRebuild = true
 		case presenceExiting:
 			ps.gen++
 			ps.status = presencePresent
-			ps.waitRem = 0
-			ps.waitSawAny = false
-			ps.exitDoneCalled = false
+			ps.resetWaitTracks()
 			if ps.childScope != 0 {
 				v.setScopeExitingPresence(ps.childScope, false)
 			}
@@ -369,91 +565,21 @@ func PresenceCustom(c *Ctx, key any, shown bool, body func(c *Ctx, st PresenceSt
 	} else if ps.status != presenceExiting {
 		ps.gen++
 		ps.status = presenceExiting
-		ps.waitRem = 0
-		ps.waitSawAny = false
-		ps.exitDoneCalled = false
+		ps.resetWaitTracks()
 		if ps.childScope != 0 {
 			v.setScopeExitingPresence(ps.childScope, true)
 		}
 		needChildRebuild = true
-		enteredExitNow = true
 	}
 
 	ps.shown = shown
-	curGen := ps.gen
-
+	ps.body = body
+	if ps.scopeFn == nil {
+		ps.scopeFn = makePresenceCustomScopeFn(v, parentScope, nk)
+	}
 	if needChildRebuild && ps.childScope != 0 && int(ps.childScope) < len(v.scopes) && v.scopes[ps.childScope].alive {
 		v.scopes[ps.childScope].dirty = true
 	}
 
-	Scope(c, ps.childKey, func(c *Ctx) {
-		p := v.lookupPresenceSlotLive(parentScope, nk)
-		if p == nil || p.status == presenceUnmounted {
-			return
-		}
-		p.childScope = c.curScope
-		phase := PresencePresent
-		if p.status == presenceExiting {
-			phase = PresenceExiting
-		}
-		v.setScopeExitingPresence(c.curScope, phase == PresenceExiting)
-
-		if phase == PresenceExiting {
-			p.waitRem = 0
-			p.waitSawAny = false
-			p.exitDoneCalled = false
-		}
-		prog := F(1)
-		if phase == PresenceExiting {
-			prog = F(0)
-		}
-
-		st := PresenceState{
-			Phase:    phase,
-			Shown:    p.shown,
-			Exiting:  phase == PresenceExiting,
-			Progress: prog,
-			WaitFor: func(f Float) {
-				pl := v.lookupPresenceSlotLive(parentScope, nk)
-				if pl == nil || pl.status != presenceExiting || pl.gen != curGen || mot == nil {
-					return
-				}
-				pl.waitSawAny = true
-				trk, ok := c.resolveTrackID(f)
-				if !ok || !mot.IsActive(trk) {
-					return
-				}
-				pl.waitRem++
-				mot.SetOnSettle(trk, func() {
-					p2 := v.lookupPresenceSlotLive(parentScope, nk)
-					if p2 == nil || p2.status != presenceExiting || p2.gen != curGen {
-						return
-					}
-					if p2.waitRem > 0 {
-						p2.waitRem--
-					}
-					if p2.waitRem == 0 {
-						completeExit(curGen)
-					}
-				})
-			},
-			Done: func() {
-				p2 := v.lookupPresenceSlotLive(parentScope, nk)
-				if p2 == nil || p2.status != presenceExiting || p2.gen != curGen {
-					return
-				}
-				p2.exitDoneCalled = true
-				completeExit(curGen)
-			},
-		}
-		body(c, st)
-
-		if phase == PresenceExiting && enteredExitNow {
-			if p2 := v.lookupPresenceSlotLive(parentScope, nk); p2 != nil && p2.gen == curGen && p2.status == presenceExiting {
-				if p2.exitDoneCalled || (p2.waitSawAny && p2.waitRem == 0) {
-					completeExit(curGen)
-				}
-			}
-		}
-	})
+	scopeWithNodeKey(c, ps.childKey, ps.scopeFn)
 }

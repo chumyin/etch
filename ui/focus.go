@@ -505,6 +505,9 @@ func (v *View) syncShortcutCapture() {
 	active := false
 	// Active if focused node (or any alive ancestor) enables CaptureShortcuts.
 	for cur := v.focusedNode; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+		if v.isNodeInExitingPresence(cur) {
+			continue
+		}
 		if in := v.nodeInteractIf(cur); in != nil && in.captureShortcuts {
 			active = true
 			break
@@ -514,7 +517,7 @@ func (v *View) syncShortcutCapture() {
 	if !active {
 		for i := 1; i < len(v.interacts); i++ {
 			in := &v.interacts[i]
-			if in.node != 0 && in.captureShortcuts && !in.hasFocus && v.isNodeVisibleInTree(in.node) {
+			if in.node != 0 && in.captureShortcuts && !in.hasFocus && v.isNodeVisibleInTree(in.node) && !v.isNodeInExitingPresence(in.node) {
 				active = true
 				break
 			}

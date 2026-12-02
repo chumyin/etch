@@ -983,7 +983,7 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 			continue
 		}
 		in := v.nodeInteractIf(id)
-		if in == nil || !in.hasLayoutHover || in.passThrough || !v.isNodeVisibleInTree(id) {
+		if in == nil || !in.hasLayoutHover || in.passThrough || !v.isNodeVisibleInTree(id) || v.isNodeInExitingPresence(id) {
 			continue
 		}
 		bounds, vis := v.nodeBoundsAndVisible(id)

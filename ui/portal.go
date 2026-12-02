@@ -143,7 +143,7 @@ func (v *View) setPortalLayer(id NodeID, layer scene.LayerID, z int32) {
 func (v *View) topVisiblePortal() *portalEntry {
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		p := &v.portalStack[i]
-		if v.isNodeVisibleInTree(p.id) {
+		if v.isNodeVisibleInTree(p.id) && !v.isNodeInExitingPresence(p.id) {
 			in := v.nodeInteractIf(p.id)
 			if in != nil && in.hasPortal {
 				return p
@@ -156,7 +156,7 @@ func (v *View) topVisiblePortal() *portalEntry {
 func (v *View) topModalPortal() *portalEntry {
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		p := &v.portalStack[i]
-		if p.opts.Modal && v.isNodeVisibleInTree(p.id) {
+		if p.opts.Modal && v.isNodeVisibleInTree(p.id) && !v.isNodeInExitingPresence(p.id) {
 			in := v.nodeInteractIf(p.id)
 			if in != nil && in.hasPortal {
 				return p
@@ -189,7 +189,7 @@ func (v *View) syncPortalModals() {
 			continue
 		}
 		if r != nil {
-			wantActive := p.opts.Modal && v.isNodeVisibleInTree(p.id) && p.layer != 0
+			wantActive := p.opts.Modal && v.isNodeVisibleInTree(p.id) && !v.isNodeInExitingPresence(p.id) && p.layer != 0
 			wantScope := hit.ModalScope{
 				ID:           uint64(p.id),
 				Layer:        p.layer,
@@ -248,7 +248,7 @@ func (v *View) maybeDismissTopPortalOutside(ev geom.SurfaceEvent, lh hit.RouterR
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		p := v.portalStack[i]
 		in := v.nodeInteractIf(p.id)
-		if in == nil || !in.hasPortal || !v.isNodeVisibleInTree(p.id) {
+		if in == nil || !in.hasPortal || !v.isNodeVisibleInTree(p.id) || v.isNodeInExitingPresence(p.id) {
 			continue
 		}
 		inside := target != 0 && v.isDescendantOrEqual(target, p.id)
@@ -278,7 +278,7 @@ func (v *View) dismissTopPortalOnEscape() bool {
 	for i := len(v.portalStack) - 1; i >= 0; i-- {
 		p := v.portalStack[i]
 		in := v.nodeInteractIf(p.id)
-		if in == nil || !in.hasPortal || !v.isNodeVisibleInTree(p.id) {
+		if in == nil || !in.hasPortal || !v.isNodeVisibleInTree(p.id) || v.isNodeInExitingPresence(p.id) {
 			continue
 		}
 		if p.opts.DismissOnEscape {

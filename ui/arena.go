@@ -517,13 +517,26 @@ func Scope(c *Ctx, key any, fn func(*Ctx)) {
 		fn(c)
 		return
 	}
-	v := c.v
 	var nk NodeKey
 	if key != nil {
 		nk = c.KeyID(key)
 	} else if c.hasNextKey {
 		nk = c.consumeNextKey()
 	}
+	scopeWithNodeKey(c, nk, fn)
+}
+
+func scopeWithNodeKey(c *Ctx, nk NodeKey, fn func(*Ctx)) {
+	if fn == nil {
+		return
+	}
+	if c == nil || c.v == nil {
+		fn(c)
+		return
+	}
+	// Never leak a staged c.Key(...) from an enclosing scope into nested fn builds.
+	c.hasNextKey = false
+	v := c.v
 	parentNode := c.curParent
 	id := v.reconcileChild(parentNode, nk, nodeScope)
 	n := &v.nodes[id]
