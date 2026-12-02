@@ -73,8 +73,14 @@ func BenchmarkMetalEncodeSteadyFrame1000Prims(b *testing.B) {
 	steady.BufferAge = 1
 	steady.DamageRects = []image.Rectangle{image.Rect(0, 0, 1920, 1080)}
 	steady.LayersDirty = false
+	steady.LayerDirty = nil
+	steady.SlabReallocated = false
 	steady.SlabDirty = nil
 	steady.ParamDirty = nil
+	steady.ClipsDirty = false
+	steady.BrushDirty = nil
+	steady.StopsDirty = false
+	steady.Transforms3DDirty = false
 
 	b.ReportAllocs()
 	b.ResetTimer()
