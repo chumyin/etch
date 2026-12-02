@@ -490,3 +490,95 @@ func TestPostIdleJumpSnapTargetReducedMotionInstantAndForDIP(t *testing.T) {
 		t.Fatalf("ReducedMotion tween v=%v active=%v", v, m.IsActive(twRM))
 	}
 }
+
+func TestTransitionMasterClockRetargetProportionalAndSetOnSettle(t *testing.T) {
+	m := NewManager()
+	settled := 0
+	spec := TransitionSpec{
+		Duration: 200 * time.Millisecond,
+		Bezier:   EaseStandard,
+	}
+	id := m.AddTransition(spec, 0, 1, func() { settled++ })
+	if id.Kind != TrackTransition || !m.IsActive(id) {
+		t.Fatalf("expected active TrackTransition, got %+v active=%v", id, m.IsActive(id))
+	}
+	now := time.Duration(0)
+	m.Step(now, false)
+	for range 5 {
+		now += 10 * time.Millisecond // 50ms of 200ms -> partial forward progress
+		m.Step(now, false)
+	}
+	midVal, _ := m.Value(id)
+	if midVal <= 0.1 || midVal >= 0.99 {
+		t.Fatalf("unexpected midpoint value %v", midVal)
+	}
+
+	// Interrupt mid-flight and reverse back to 0: proportional duration <= ~midVal * 200ms.
+	revSettled := 0
+	if !m.RetargetTransition(id, spec, 0, func() { revSettled++ }) {
+		t.Fatal("RetargetTransition failed")
+	}
+	if settled != 0 {
+		t.Fatalf("expected interrupted forward callback not to fire, got settled=%d", settled)
+	}
+	m.Step(now, false) // anchor frame
+	steps := 0
+	for m.IsActive(id) && steps < 40 {
+		now += 10 * time.Millisecond
+		m.Step(now, false)
+		steps++
+	}
+	vEnd, _ := m.Value(id)
+	if vEnd != 0 || m.IsActive(id) || revSettled != 1 {
+		t.Fatalf("reverse settle failed: vEnd=%v active=%v revSettled=%d", vEnd, m.IsActive(id), revSettled)
+	}
+	// Proportional duration: at midVal (~0.5..0.7), should finish noticeably faster than full 200ms (20 steps).
+	if steps >= 20 {
+		t.Fatalf("expected proportional reverse duration < 200ms (20 steps), took %d steps", steps)
+	}
+
+	// SetOnSettle on already-settled track schedules callback cleanly into next Step.
+	lateCalled := 0
+	if !m.SetOnSettle(id, func() { lateCalled++ }) {
+		t.Fatal("SetOnSettle on live settled transition returned false")
+	}
+	if m.PendingSettleCount() != 1 {
+		t.Fatalf("expected PendingSettleCount=1, got %d", m.PendingSettleCount())
+	}
+	m.Step(now+10*time.Millisecond, false)
+	if lateCalled != 1 {
+		t.Fatalf("expected late SetOnSettle callback to fire on Step, got %d", lateCalled)
+	}
+
+	// Instant & ReducedMotion snap.
+	instDone := 0
+	inst := m.AddTransition(TransitionSpec{Duration: time.Second, Instant: true}, 0, 1, func() { instDone++ })
+	if v, _ := m.Value(inst); v != 1 || m.IsActive(inst) {
+		t.Fatalf("Instant transition did not snap: v=%v active=%v", v, m.IsActive(inst))
+	}
+	m.Step(now+20*time.Millisecond, false)
+	if instDone != 1 {
+		t.Fatalf("expected Instant transition OnSettle to fire, got %d", instDone)
+	}
+	if !m.ReleaseTransition(id) || !m.ReleaseTransition(inst) {
+		t.Fatal("ReleaseTransition failed")
+	}
+}
+
+func BenchmarkMotionTransitionStepZeroAlloc(b *testing.B) {
+	m := NewManager()
+	spec := TransitionSpec{Duration: time.Hour, Bezier: EaseStandard}
+	id := m.AddTransition(spec, 0, 1, nil)
+	now := time.Duration(0)
+	m.Step(now, false)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		now += 8 * time.Millisecond
+		act, _ := m.Step(now, false)
+		if act == 0 {
+			m.RetargetTransition(id, spec, 1-float32(i&1), nil)
+		}
+	}
+}
