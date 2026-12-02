@@ -91,7 +91,7 @@ func (v *View) tryScopeLocalCommit() bool {
 			return false
 		}
 		cn := &v.nodes[node]
-		if v.nodeNeedsLayer(cn) || cn.hasVisualPaint() || cn.firstChild == 0 || cn.chunk != 0 {
+		if v.nodeNeedsLayer(cn) || cn.hasVisualPaint() || v.nodeHasDraw(cn) || cn.firstChild == 0 || cn.chunk != 0 {
 			return false
 		}
 		memo, ok := v.chunkMemos[node]
@@ -326,6 +326,16 @@ func (v *View) minBgZForContainer(n *hotNode) int32 {
 	return bgZ
 }
 
+func (v *View) maxOverZForContainer(n *hotNode) int32 {
+	overZ := int32(1)
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		if z := v.nodes[ch].zOrder; z >= overZ {
+			overZ = z + 1
+		}
+	}
+	return overZ
+}
+
 const hiddenMemoZ = int32(-1 << 30)
 
 func (n *hotNode) isVisible() bool {
@@ -349,6 +359,8 @@ func (v *View) hideSubtreeResources(id NodeID) {
 		v.removeNodeHitRegion(id)
 		v.cleanupScrollLayer(n.coldLayout)
 		v.cleanupStickyLinks(n.coldLayout)
+		v.clearNodeDrawOnHide(id)
+		v.hideNodeAnchor(id)
 	}
 	if n.coldText != 0 {
 		ct := &v.coldTexts[n.coldText]
@@ -447,6 +459,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	if hasMemo && prevMemo.zOrder == hiddenMemoZ {
 		v.restoreUnhiddenResources(id)
 	}
+	v.pruneDroppedDrawAndAnchor(id)
 
 	cx := ox + n.rect[0]
 	cy := oy + n.rect[1]
@@ -499,6 +512,19 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	}
 
 	if n.firstChild == 0 {
+		hasDraw := v.nodeHasDraw(n)
+		hasAnchor := v.nodeHasAnchor(n)
+		bgZ := n.zOrder
+		drawZ := n.zOrder
+		overZ := n.zOrder
+		if needsLayer {
+			bgZ = -1
+			if hasDraw {
+				bgZ = -2
+			}
+			drawZ = -1
+			overZ = 1
+		}
 		if needsLayer || id == v.rootNode || (n.kind == nodeText && n.hasVisualPaint()) {
 			v.primBuf = v.primBuf[:0]
 			if needsLayer {
@@ -506,23 +532,29 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			} else {
 				v.appendNodePrimitives(id, effLayer, childOX, childOY, clippedOuterShadow)
 			}
-			z := n.zOrder
-			if needsLayer {
-				z = -1
-			}
-			v.syncSingleChunk(id, effLayer, z)
+			v.syncSingleChunk(id, effLayer, bgZ)
 		} else if n.chunk != 0 {
 			v.surf.Scene().FreeChunk(n.chunk)
 			n.chunk = 0
 		}
+		if hasDraw {
+			if needsLayer {
+				v.syncNodeDraw(id, effLayer, 0, 0, n.rect[2], n.rect[3], drawZ, overZ)
+			} else {
+				v.syncNodeDraw(id, effLayer, childOX, childOY, n.rect[2], n.rect[3], drawZ, overZ)
+			}
+		}
 		if n.kind == nodeText {
 			v.syncTextNode(id, effLayer, childOX, childOY)
+		}
+		if hasAnchor {
+			v.syncNodeAnchor(id, effLayer, n.rect[2], n.rect[3])
 		}
 		if clIdx := n.coldLayout; clIdx != 0 {
 			cl := &v.coldLayouts[clIdx]
 			if cl.hookIdx != 0 || cl.scrollIdx != 0 {
 				if needsLayer {
-					v.syncNodeHitRegion(id, effLayer, 0, 0, layerW, layerH, 0)
+					v.syncNodeHitRegion(id, effLayer, 0, 0, layerW, layerH, bgZ)
 				} else {
 					v.syncNodeHitRegion(id, effLayer, childOX, childOY, n.rect[2], n.rect[3], n.zOrder)
 				}
@@ -533,9 +565,15 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		return
 	}
 
-	var bgZ int32
+	hasDraw := v.nodeHasDraw(n)
+	hasAnchor := v.nodeHasAnchor(n)
+	drawZ := v.minBgZForContainer(n)
+	overZ := v.maxOverZForContainer(n)
+	bgZ := drawZ
+	if hasDraw {
+		bgZ = drawZ - 1
+	}
 	if needsLayer {
-		bgZ = v.minBgZForContainer(n)
 		memo, ok := v.chunkMemos[id]
 		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
 			memo.layer != parentLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != bgZ {
@@ -544,7 +582,10 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			v.syncSingleChunk(id, effLayer, bgZ)
 		}
 	} else if id == v.rootNode && n.hasVisualPaint() {
-		bgZ = v.minBgZForContainer(n)
+		bgZ = drawZ
+		if hasDraw {
+			bgZ = drawZ - 1
+		}
 		memo, ok := v.chunkMemos[id]
 		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
 			memo.layer != parentLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != bgZ {
@@ -555,6 +596,13 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	} else if n.chunk != 0 {
 		v.surf.Scene().FreeChunk(n.chunk)
 		n.chunk = 0
+	}
+	if hasDraw {
+		if needsLayer {
+			v.syncNodeDraw(id, effLayer, 0, 0, n.rect[2], n.rect[3], drawZ, overZ)
+		} else {
+			v.syncNodeDraw(id, effLayer, cx, cy, n.rect[2], n.rect[3], drawZ, overZ)
+		}
 	}
 
 	if clIdx := n.coldLayout; clIdx != 0 {
@@ -573,6 +621,9 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	} else if n.layoutFlags&layoutFlagScroll == 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
 		v.freeColdScroll(&v.coldLayouts[n.coldLayout])
 	}
+	if hasAnchor {
+		v.syncNodeAnchor(id, effLayer, n.rect[2], n.rect[3])
+	}
 	v.commitChildList(id, effLayer, childOX, childOY)
 	v.nodes[id].dirty = 0
 	v.chunkMemos[id] = chunkCommitMemo{layer: parentLayer, zOrder: bgZ, ox: ox, oy: oy}
@@ -587,7 +638,7 @@ func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chun
 			return 0, false
 		}
 		cn := &v.nodes[cur]
-		if !cn.isVisible() || v.nodeNeedsLayer(cn) || cn.kind == nodeText || cn.firstChild != 0 ||
+		if !cn.isVisible() || v.nodeNeedsLayer(cn) || cn.kind == nodeText || v.nodeHasDraw(cn) || cn.firstChild != 0 ||
 			cn.scope != runScope || cn.zOrder != memo.zOrder ||
 			cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 {
 			return 0, false
@@ -606,7 +657,7 @@ func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chun
 	}
 	if cur != 0 {
 		nx := &v.nodes[cur]
-		if nx.isVisible() && !v.nodeNeedsLayer(nx) && nx.kind != nodeText && nx.firstChild == 0 &&
+		if nx.isVisible() && !v.nodeNeedsLayer(nx) && nx.kind != nodeText && !v.nodeHasDraw(nx) && nx.firstChild == 0 &&
 			nx.scope == runScope && nx.zOrder == memo.zOrder {
 			return 0, false
 		}
@@ -654,8 +705,12 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 			ch = v.nodes[ch].nextSibling
 			continue
 		}
+		if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].hookIdx != 0 {
+			v.pruneDroppedDrawAndAnchor(ch)
+		}
 		chNeedsLayer := v.nodeNeedsLayer(cn)
-		if !chNeedsLayer && cn.kind != nodeText && cn.firstChild == 0 {
+		chHasDraw := v.nodeHasDraw(cn)
+		if !chNeedsLayer && cn.kind != nodeText && !chHasDraw && cn.firstChild == 0 {
 			if runHead == 0 && cn.chunk != 0 && cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 {
 				if memo, ok := v.chunkMemos[ch]; ok && memo.count > 0 &&
 					memo.layer == effLayer && memo.ox == ox && memo.oy == oy && memo.zOrder == cn.zOrder {
@@ -690,7 +745,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 			ch = cn.nextSibling
 		} else {
 			flushRun()
-			if !chNeedsLayer && cn.kind != nodeText && cn.firstChild != 0 {
+			if !chNeedsLayer && cn.kind != nodeText && !chHasDraw && cn.firstChild != 0 {
 				prevMemo, hasMemo := v.chunkMemos[ch]
 				if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
 					if hasMemo && prevMemo.count == 0 && prevMemo.zOrder != hiddenMemoZ && prevMemo.layer == effLayer && prevMemo.ox == ox && prevMemo.oy == oy {
@@ -746,7 +801,14 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 			return true
 		}
 		if cl.hookIdx != 0 {
-			if iIdx := v.nodeHooks[cl.hookIdx].interactIdx; iIdx != 0 && v.interacts[iIdx].hasPortal {
+			hk := &v.nodeHooks[cl.hookIdx]
+			if hk.interactIdx != 0 && v.interacts[hk.interactIdx].hasPortal {
+				return true
+			}
+			if hk.rtAnchorIdx != 0 && v.rtAnchors[hk.rtAnchorIdx].fn != nil {
+				return true
+			}
+			if hk.drawIdx != 0 && v.drawNodes[hk.drawIdx].overFn != nil && n.firstChild != 0 {
 				return true
 			}
 		}
@@ -1315,7 +1377,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 			flags |= scene.LayerIsolate
 		}
 	}
-	if n.layoutFlags&layoutFlagScroll != 0 && flags&(scene.LayerClipRect|scene.LayerClipRounded) == 0 {
+	if (n.layoutFlags&layoutFlagScroll != 0 || v.nodeHasAnchor(n)) && flags&(scene.LayerClipRect|scene.LayerClipRounded) == 0 {
 		if radii != ([4]float32{}) {
 			flags |= scene.LayerClipRounded
 		} else {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
@@ -58,6 +59,12 @@ type View struct {
 	freeStickies     []uint32
 	nodeHooks             []nodeHook
 	freeHooks             []uint32
+	drawNodes             []nodeDraw
+	freeDraws             []uint32
+	rtAnchors             []nodeSurfaceAnchor
+	freeRtAnchors         []uint32
+	painter               paint.Painter
+	paintSink             engine.CanvasSink
 	interacts             []nodeInteract
 	freeInteracts         []uint32
 	accessNodes           []nodeAccess
@@ -270,6 +277,8 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldScrolls:      make([]coldScroll, 1, 4),
 		coldStickies:       make([]coldSticky, 1, 4),
 		nodeHooks:          make([]nodeHook, 1, 4),
+		drawNodes:          make([]nodeDraw, 1),
+		rtAnchors:          make([]nodeSurfaceAnchor, 1),
 		interacts:          make([]nodeInteract, 1, 8),
 		accessNodes:        make([]nodeAccess, 1, 4),
 		dragSources:        make([]DragSource, 1, 2),

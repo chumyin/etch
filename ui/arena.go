@@ -340,6 +340,8 @@ type coldSticky struct {
 type nodeHook struct {
 	node         NodeID
 	interactIdx  uint32
+	drawIdx      uint32
+	rtAnchorIdx  uint32
 	hasHitRegion bool
 	custom       CustomLayout
 	onLayout     func(bounds, visible geom.RectF)
@@ -1237,6 +1239,12 @@ func (v *View) freeNodeHook(cl *coldLayout) {
 	if hk.interactIdx != 0 {
 		v.freeNodeInteract(hk)
 	}
+	if hk.drawIdx != 0 {
+		v.freeNodeDraw(hk)
+	}
+	if hk.rtAnchorIdx != 0 {
+		v.freeNodeAnchor(hk)
+	}
 	*hk = nodeHook{}
 	v.freeHooks = append(v.freeHooks, idx)
 	cl.hookIdx = 0
@@ -1716,6 +1724,17 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 			if hk.interactIdx != 0 {
 				v.resetNodeInteractOnReuse(hk)
 			}
+			if hk.drawIdx != 0 {
+				nd := &v.drawNodes[hk.drawIdx]
+				nd.drawFn = nil
+				nd.overFn = nil
+				nd.dirty = true
+			}
+			if hk.rtAnchorIdx != 0 {
+				sa := &v.rtAnchors[hk.rtAnchorIdx]
+				sa.fn = nil
+				sa.dirty = true
+			}
 		}
 	}
 	if n.coldText != 0 {
@@ -1748,6 +1767,8 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.coldTexts)*int(unsafe.Sizeof(coldText{})) +
 		len(v.colorBinds)*int(unsafe.Sizeof(colorBindingRes{})) +
 		len(v.nodeHooks)*int(unsafe.Sizeof(nodeHook{})) +
+		len(v.drawNodes)*int(unsafe.Sizeof(nodeDraw{})) +
+		len(v.rtAnchors)*int(unsafe.Sizeof(nodeSurfaceAnchor{})) +
 		len(v.interacts)*int(unsafe.Sizeof(nodeInteract{})) +
 		len(v.accessNodes)*int(unsafe.Sizeof(nodeAccess{})) +
 		len(v.dragSources)*int(unsafe.Sizeof(DragSource{})) +
