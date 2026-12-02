@@ -495,3 +495,52 @@ func TestProMotionFrameRateRange(t *testing.T) {
 		t.Fatalf("custom 60fps override = %+v (ok=%v)", r, ok)
 	}
 }
+
+func TestDisplayLinkIdleCoastHysteresis(t *testing.T) {
+	h := &frameHandler{}
+	s := &surface{w: &window{h: h}, linkRunning: true}
+
+	for i := range displayLinkIdleCoastTicks {
+		s.handleDisplayLinkTick(0)
+		if !s.linkRunning {
+			t.Fatalf("tick %d paused link early before %d coast ticks", i+1, displayLinkIdleCoastTicks)
+		}
+		if s.idleTicks != uint8(i+1) {
+			t.Fatalf("tick %d idleTicks = %d, want %d", i+1, s.idleTicks, i+1)
+		}
+		if len(h.events) != 0 {
+			t.Fatalf("tick %d dispatched unexpected frame events: %d", i+1, len(h.events))
+		}
+	}
+
+	// A due frame resets idleTicks and keeps the link running.
+	s.due = true
+	s.handleDisplayLinkTick(0)
+	if len(h.events) != 1 || !s.linkRunning || s.idleTicks != 0 {
+		t.Fatalf("due tick: events=%d linkRunning=%v idleTicks=%d", len(h.events), s.linkRunning, s.idleTicks)
+	}
+
+	// Deferred frames keep the link running without incrementing idleTicks.
+	h.wait = true
+	s.deferred = true
+	for i := range displayLinkIdleCoastTicks + 2 {
+		s.handleDisplayLinkTick(0)
+		if !s.linkRunning || s.idleTicks != 0 {
+			t.Fatalf("deferred tick %d: linkRunning=%v idleTicks=%d", i+1, s.linkRunning, s.idleTicks)
+		}
+	}
+
+	// Clearing deferred allows displayLinkIdleCoastTicks empty ticks before pausing on the next.
+	h.wait = false
+	s.deferred = false
+	for range displayLinkIdleCoastTicks {
+		s.handleDisplayLinkTick(0)
+		if !s.linkRunning {
+			t.Fatal("link paused before coast window elapsed after deferred cleared")
+		}
+	}
+	s.handleDisplayLinkTick(0)
+	if s.linkRunning || s.idleTicks != 0 {
+		t.Fatalf("after coast elapsed: linkRunning=%v idleTicks=%d, want false/0", s.linkRunning, s.idleTicks)
+	}
+}

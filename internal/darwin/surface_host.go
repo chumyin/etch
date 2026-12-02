@@ -27,6 +27,10 @@ const (
 	caCommitOrder = 2000000
 	// caLayerWidthHeightSizable is kCALayerWidthSizable | kCALayerHeightSizable.
 	caLayerWidthHeightSizable = (1 << 1) | (1 << 4)
+	// displayLinkIdleCoastTicks keeps CADisplayLink and ProMotion's high-refresh
+	// band warm across brief gaps (~125ms at 120Hz) between animations, gestures,
+	// or async ticks before pausing the link and releasing ProMotion.
+	displayLinkIdleCoastTicks = 15
 )
 
 var (
@@ -190,10 +194,18 @@ func (s *surface) RequestFrame(urgency platform.FrameUrgency) {
 		switch {
 		case s.linkRunning:
 			s.due = true
+			s.idleTicks = 0
 		case (urgency == platform.FrameImmediate || time.Since(s.lastFrame) > 2*s.refresh()) && (s.visible() || !s.drawn):
 			s.drawSoon()
+			if s.visible() {
+				s.linkRunning = true
+				s.idleTicks = 0
+				s.applyDisplayRate(true)
+				send(s.link, "setPaused:", 0)
+			}
 		default:
 			s.due, s.linkRunning = true, true
+			s.idleTicks = 0
 			s.applyDisplayRate(true)
 			send(s.link, "setPaused:", 0)
 		}
@@ -301,6 +313,7 @@ func (s *surface) pauseLink(link id) {
 		send(link, "setPaused:", 1)
 	}
 	s.linkRunning = false
+	s.idleTicks = 0
 	s.applyDisplayRate(false)
 }
 
@@ -406,6 +419,7 @@ func (s *surface) frameNow(paced bool) {
 
 func (s *surface) frameWithTiming(paced bool, ts, targetPresent, refreshPeriod time.Duration) {
 	s.resized = false
+	s.idleTicks = 0
 	s.framePass = caPass
 	armPass()
 	s.frameSeq++
@@ -478,12 +492,17 @@ func (s *surface) handleUpdateLayer() {
 
 func (s *surface) handleDisplayLinkTick(link id) {
 	if !s.due && !s.deferred {
-		// No frame was asked for since the last refresh, nor
+		if s.idleTicks < displayLinkIdleCoastTicks {
+			s.idleTicks++
+			return
+		}
+		// No frame was asked for across the coast window, nor
 		// does the content wait to draw the last one.
 		s.pauseLink(link)
 		return
 	}
 	s.due = false
+	s.idleTicks = 0
 	if s.view != 0 && sendBool(send(s.view, "layer"), "needsDisplay") {
 		// AppKit displays the view in this pass, as after a
 		// resize (the view's needsDisplay tells nothing): the
