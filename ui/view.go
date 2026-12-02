@@ -79,6 +79,7 @@ type View struct {
 	focusVisible          bool
 	focusOrderScratch     []focusCandidate
 	trapStack             []focusTrapEntry
+	portalStack           []portalEntry
 	pendingFocus          pendingFocusReq
 	pendingDrag           pendingDragReq
 	activeDrag            activeDragSession
@@ -263,6 +264,7 @@ func (v *View) surfaceCallbacks() engine.Callbacks {
 		OnBuild:      v.onBuild,
 		OnLayout:     v.onLayout,
 		OnCommit:     v.onCommit,
+		OnFit:        v.onFit,
 		OnDetach:     v.onSurfaceDetach,
 	}
 }
@@ -322,6 +324,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.focusedNode = 0
 	v.focusVisible = false
 	v.trapStack = v.trapStack[:0]
+	v.portalStack = v.portalStack[:0]
 	v.cancelActiveDrag(true)
 	v.surf.SetShortcutCapture(false)
 }

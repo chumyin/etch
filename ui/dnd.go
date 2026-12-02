@@ -279,6 +279,9 @@ func (v *View) findMatchingDropTarget(wx, wy float32, formats []transfer.Format,
 }
 
 func (v *View) regionAllowedByModal(reg hit.Region, r *hit.Router, plan *scene.FramePlan) bool {
+	if top := v.topModalPortal(); top != nil {
+		return v.isDescendantOrEqual(NodeID(reg.NodeID), top.id)
+	}
 	return true
 }
 

@@ -137,6 +137,7 @@ type nodeInteract struct {
 	focus            FocusNode
 	dragSource       DragSource
 	dropTarget       DropTarget
+	portal           PortalOpts
 	onHover          func(bool)
 	onClick          func(*InputEvent)
 	onKeyDown        func(*InputEvent)
@@ -156,6 +157,7 @@ type nodeInteract struct {
 	captureShortcuts bool
 	hasDragSource    bool
 	hasDropTarget    bool
+	hasPortal        bool
 }
 
 func (v *View) allocNodeInteract(id NodeID) *nodeInteract {
@@ -221,6 +223,9 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 	in := &v.interacts[idx]
 	v.onNodeFreedFocus(hk.node, in.focusTrap)
 	v.onNodeRemovedDrag(hk.node)
+	if in.hasPortal {
+		v.removePortalEntry(hk.node)
+	}
 	if in.hasDropTarget {
 		v.dropFormatsDirty = true
 	}
@@ -245,7 +250,7 @@ func (in *nodeInteract) syncDerivedFlags(v *View) {
 }
 
 func (in *nodeInteract) wantsPointerHandler() bool {
-	if in.onHover != nil || in.onClick != nil || (in.focusable && !in.focus.Disabled) || in.hasDragSource {
+	if in.onHover != nil || in.onClick != nil || (in.focusable && !in.focus.Disabled) || in.hasDragSource || in.hasPortal {
 		return true
 	}
 	inp := &in.input
@@ -412,6 +417,9 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		if in.hasDropTarget {
 			flags |= hit.FlagDraggable
 		}
+		if in.hasPortal {
+			flags |= hit.FlagExplicitZ
+		}
 		if in.hasHitSlop {
 			slop = [4]float32{in.hitSlop.Top, in.hitSlop.Right, in.hitSlop.Bottom, in.hitSlop.Left}
 		}
@@ -450,6 +458,10 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		radii = v.coldPaints[n.coldPaint].radii
 	}
 
+	regZ := n.zOrder
+	if in != nil && in.hasPortal {
+		regZ = v.portalEffectiveZ(id)
+	}
 	reg := hit.Region{
 		NodeID:     uint64(id),
 		Layer:      layer,
@@ -462,7 +474,7 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		Radii:      radii,
 		Cursor:     cursor,
 		Flags:      flags,
-		ZOrder:     n.zOrder,
+		ZOrder:     regZ,
 		Order:      order,
 		HasHandler: hasHandler,
 		CustomHit:  customHit,
@@ -824,6 +836,9 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		}
 		focusChanged := false
 		if ev.Button == 0 && !prevented {
+			if v.maybeDismissTopPortalOutside(ev, lh, target) {
+				return geom.OutcomeHandled
+			}
 			focusChanged = v.handlePointerDownFocus(target)
 			v.armPendingDrag(target, ev)
 		}
@@ -934,6 +949,14 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		}
 		if ev.Key == geom.KeyTab {
 			if v.handleTabNavigation(ev.Mods&geom.ModShift != 0) {
+				return geom.OutcomeHandled
+			}
+		}
+		if ev.Key == geom.KeyEscape {
+			if top := v.topVisiblePortal(); top != nil && top.opts.DismissOnEscape {
+				if top.opts.OnDismiss != nil {
+					top.opts.OnDismiss()
+				}
 				return geom.OutcomeHandled
 			}
 		}

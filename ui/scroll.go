@@ -608,6 +608,9 @@ func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
 		ty1 += cn.rect[1]
 
 		p := cn.parent
+		if v.isPortalNode(cur) {
+			break
+		}
 		if p != 0 && int(p) < len(v.nodes) {
 			pn := &v.nodes[p]
 			if pn.layoutFlags&layoutFlagScroll != 0 && pn.coldLayout != 0 && v.coldLayouts[pn.coldLayout].scrollIdx != 0 {

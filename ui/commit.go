@@ -47,6 +47,7 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 			}
 			v.reconcileFocusState()
+			v.syncPortalModals()
 			v.syncDropFormats()
 			return
 		}
@@ -62,6 +63,7 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 		v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 	}
 	v.reconcileFocusState()
+	v.syncPortalModals()
 	v.syncDropFormats()
 }
 
@@ -347,8 +349,13 @@ func (v *View) hideSubtreeResources(id NodeID) {
 	v.onNodeHiddenFocus(id)
 	v.onNodeRemovedDrag(id)
 	if n.coldLayout != 0 {
-		if in := v.nodeInteractIf(id); in != nil && in.hasDropTarget {
-			v.dropFormatsDirty = true
+		if in := v.nodeInteractIf(id); in != nil {
+			if in.hasDropTarget {
+				v.dropFormatsDirty = true
+			}
+			if in.hasPortal {
+				v.removePortalEntry(id)
+			}
 		}
 	}
 	n.dirty = 0
@@ -363,7 +370,8 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		v.hideSubtreeResources(id)
 		return
 	}
-	if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
+	isPortal := v.isPortalNode(id)
+	if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 && !isPortal {
 		if memo, ok := v.chunkMemos[id]; ok && memo.count == 0 && memo.zOrder != hiddenMemoZ && memo.layer == parentLayer && memo.ox == ox && memo.oy == oy {
 			return
 		}
@@ -371,6 +379,11 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 
 	cx := ox + n.rect[0]
 	cy := oy + n.rect[1]
+	layerParent := parentLayer
+	if isPortal {
+		layerParent = 0
+		cx, cy = v.nodeWorldOrigin(id)
+	}
 
 	needsLayer := v.nodeNeedsLayer(n)
 	var effLayer scene.LayerID
@@ -385,14 +398,17 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			!v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx].shadow.Inset
 		clippedOuterShadow = hasClip && hasOuterShadow
 		if clippedOuterShadow {
-			// Emit outer shadow into parentLayer BEFORE creating/placing child clip layer so it isn't clipped away.
-			v.syncExternalClippedShadow(id, parentLayer, cx, cy, true)
+			// Emit outer shadow into layerParent BEFORE creating/placing child clip layer so it isn't clipped away.
+			v.syncExternalClippedShadow(id, layerParent, cx, cy, true)
 		} else {
-			v.syncExternalClippedShadow(id, parentLayer, cx, cy, false)
+			v.syncExternalClippedShadow(id, layerParent, cx, cy, false)
 		}
 		var sx float32
 		var sy float32
-		sx, sy, layerW, layerH = v.syncNodeLayer(id, parentLayer, cx, cy)
+		sx, sy, layerW, layerH = v.syncNodeLayer(id, layerParent, cx, cy)
+		if isPortal {
+			v.setPortalLayer(id, v.nodes[id].layer, v.portalEffectiveZ(id))
+		}
 		if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].stickyIdx != 0 {
 			if v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].flags&stickyActive != 0 {
 				v.syncStickyLinks(id, sx, sy)
@@ -637,8 +653,16 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 	if n.layoutFlags&layoutFlagScroll != 0 {
 		return true
 	}
-	if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].stickyIdx != 0 && v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].flags&stickyActive != 0 {
-		return true
+	if n.coldLayout != 0 {
+		cl := &v.coldLayouts[n.coldLayout]
+		if cl.stickyIdx != 0 && v.coldStickies[cl.stickyIdx].flags&stickyActive != 0 {
+			return true
+		}
+		if cl.hookIdx != 0 {
+			if iIdx := v.nodeHooks[cl.hookIdx].interactIdx; iIdx != 0 && v.interacts[iIdx].hasPortal {
+				return true
+			}
+		}
 	}
 	if n.coldLayer != 0 {
 		cl := &v.coldLayers[n.coldLayer]
@@ -1178,6 +1202,10 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 	layerZ := n.zOrder
 	if hasSticky && layerZ == 0 {
 		layerZ = 1
+	}
+	if v.isPortalNode(id) {
+		parentLayer = 0
+		layerZ = v.portalEffectiveZ(id)
 	}
 
 	flags := scene.LayerVisible | scene.LayerSnapOnSettle

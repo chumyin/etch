@@ -302,6 +302,27 @@ func (s *Surface) ShortcutCapture() bool {
 	return s.shortcutCapture
 }
 
+// FitWidths returns the platform-constrained (minW, maxW) DIPs if hosted in a FitContent flyout.
+func (s *Surface) FitWidths() (minW, maxW float64) {
+	if s == nil {
+		return 0, 0
+	}
+	if c := s.conn.Load(); c != nil && c.FitWidth != nil {
+		return c.FitWidth()
+	}
+	return 0, 0
+}
+
+// ReportContentSize informs a FitContent host of the surface's measured DIP content size.
+func (s *Surface) ReportContentSize(w, h float64) {
+	if s == nil || s.detached.Load() {
+		return
+	}
+	if c := s.conn.Load(); c != nil && c.ContentSize != nil {
+		c.ContentSize(w, h)
+	}
+}
+
 // AccessibilityOn reports whether assistive technology is currently active for s.
 func (s *Surface) AccessibilityOn() bool {
 	if s == nil {

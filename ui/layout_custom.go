@@ -187,7 +187,7 @@ func (v *View) nodeBoundsAndVisible(id NodeID) (bounds, visible geom.RectF) {
 		accY += dy
 
 		p := cn.parent
-		if p != 0 && int(p) < len(v.nodes) {
+		if p != 0 && int(p) < len(v.nodes) && !v.isPortalNode(cur) {
 			pn := &v.nodes[p]
 			if pn.layoutFlags&layoutFlagScroll != 0 {
 				sx, sy := v.nodeScrollOffset(p)

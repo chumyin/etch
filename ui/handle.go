@@ -918,6 +918,15 @@ func (h Handle) DropTarget(dt DropTarget) Handle {
 	return h
 }
 
+// Portal promotes this node onto an independent root-parented overlay layer
+// escaping ancestor clip/scroll/opacity with optional Modal/FocusTrap/Anchor/Dismiss behavior.
+func (h Handle) Portal(opts PortalOpts) Handle {
+	if h.id != 0 {
+		h.c.v.setNodePortal(h.id, opts)
+	}
+	return h
+}
+
 func (h Handle) Bg(col Color) Handle {
 	if h.id == 0 {
 		return h
