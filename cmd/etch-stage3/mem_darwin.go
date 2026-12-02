@@ -1,21 +1,42 @@
-//go:build darwin && cgo
+//go:build darwin && !ios
 
 package main
 
-/*
-#include <mach/mach.h>
+import (
+	"encoding/binary"
+	"os"
+	"sync"
+	"unsafe"
 
-static uint64_t etch_task_phys_footprint(void) {
-	task_vm_info_data_t vmInfo;
-	mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
-	if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vmInfo, &count) != KERN_SUCCESS) {
-		return 0;
+	"github.com/ebitengine/purego"
+)
+
+const rusageInfoV2 = 2
+
+var (
+	rusageOnce    sync.Once
+	procPidRusage func(pid, flavor int32, buf unsafe.Pointer) int32
+)
+
+func initProcPidRusage() {
+	lib, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	if err != nil {
+		return
 	}
-	return (uint64_t)vmInfo.phys_footprint;
+	purego.RegisterLibFunc(&procPidRusage, lib, "proc_pid_rusage")
 }
-*/
-import "C"
 
+// processFootprintBytes returns the process's macOS phys_footprint (ri_phys_footprint
+// from RUSAGE_INFO_V2, byte offset 72), matching Activity Monitor and footprint(1)
+// without requiring cgo.
 func processFootprintBytes() uint64 {
-	return uint64(C.etch_task_phys_footprint())
+	rusageOnce.Do(initProcPidRusage)
+	if procPidRusage == nil {
+		return 0
+	}
+	var info [512]byte
+	if procPidRusage(int32(os.Getpid()), rusageInfoV2, unsafe.Pointer(&info[0])) != 0 {
+		return 0
+	}
+	return binary.LittleEndian.Uint64(info[72:80])
 }
