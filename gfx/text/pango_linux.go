@@ -259,27 +259,41 @@ var pangoLib struct {
 	symCairoSurfaceFlush        uintptr
 }
 
+type pangoCallScratch struct {
+	args [4]uintptr
+}
+
 //go:uintptrescapes
-func pangoCall1(fn, a1 uintptr) uintptr {
-	r1, _, _ := purego.SyscallN(fn, a1)
+func (c *pangoCallScratch) call1(fn, a0 uintptr) uintptr {
+	c.args[0] = a0
+	r1, _, _ := purego.SyscallN(fn, c.args[:1]...)
 	return r1
 }
 
 //go:uintptrescapes
-func pangoCall2(fn, a1, a2 uintptr) uintptr {
-	r1, _, _ := purego.SyscallN(fn, a1, a2)
+func (c *pangoCallScratch) call2(fn, a0, a1 uintptr) uintptr {
+	c.args[0] = a0
+	c.args[1] = a1
+	r1, _, _ := purego.SyscallN(fn, c.args[:2]...)
 	return r1
 }
 
 //go:uintptrescapes
-func pangoCall3(fn, a1, a2, a3 uintptr) uintptr {
-	r1, _, _ := purego.SyscallN(fn, a1, a2, a3)
+func (c *pangoCallScratch) call3(fn, a0, a1, a2 uintptr) uintptr {
+	c.args[0] = a0
+	c.args[1] = a1
+	c.args[2] = a2
+	r1, _, _ := purego.SyscallN(fn, c.args[:3]...)
 	return r1
 }
 
 //go:uintptrescapes
-func pangoCall4(fn, a1, a2, a3, a4 uintptr) uintptr {
-	r1, _, _ := purego.SyscallN(fn, a1, a2, a3, a4)
+func (c *pangoCallScratch) call4(fn, a0, a1, a2, a3 uintptr) uintptr {
+	c.args[0] = a0
+	c.args[1] = a1
+	c.args[2] = a2
+	c.args[3] = a3
+	r1, _, _ := purego.SyscallN(fn, c.args[:4]...)
 	return r1
 }
 
@@ -511,6 +525,7 @@ type pangoEngine struct {
 	utf8Buf        []byte
 	utf8Index      []int
 
+	cs           pangoCallScratch
 	inkScratch   pangoRectangle
 	inkCache     [256]pangoInkCacheEntry
 	glyphScratch cairoGlyph
@@ -519,7 +534,7 @@ type pangoEngine struct {
 
 func (e *pangoEngine) resetLayout() {
 	if e.pangoLayout != 0 {
-		pangoCall1(pangoLib.symGObjectUnref, e.pangoLayout)
+		e.cs.call1(pangoLib.symGObjectUnref, e.pangoLayout)
 		e.pangoLayout = 0
 	}
 	e.layoutDesc = 0
@@ -982,46 +997,46 @@ func (e *pangoEngine) layoutLines(text []rune, style Style, spans []Span, width 
 	}
 	if e.pangoLayout == 0 {
 		e.layoutDir = -1
-		pangoCall2(l.symContextSetBaseDir, e.context, uintptr(dir))
+		e.cs.call2(l.symContextSetBaseDir, e.context, uintptr(dir))
 		e.layoutDir = dir
 		e.pangoLayout = l.layoutNew(e.context)
 		if e.pangoLayout == 0 {
 			return nil
 		}
-		pangoCall2(l.symLayoutSetAutoDir, e.pangoLayout, uintptr(gFalse))
+		e.cs.call2(l.symLayoutSetAutoDir, e.pangoLayout, uintptr(gFalse))
 		e.layoutDesc = 0
 		e.layoutWidth = -1
 		e.layoutWrap = -1
 		e.layoutHasAttrs = false
 		e.layoutHasTabs = false
 	} else if dir != e.layoutDir {
-		pangoCall2(l.symContextSetBaseDir, e.context, uintptr(dir))
+		e.cs.call2(l.symContextSetBaseDir, e.context, uintptr(dir))
 		e.layoutDir = dir
 	}
 	layout := e.pangoLayout
 	desc := e.desc(style)
 	if desc != e.layoutDesc {
-		pangoCall2(l.symLayoutSetFontDescription, layout, desc)
+		e.cs.call2(l.symLayoutSetFontDescription, layout, desc)
 		e.layoutDesc = desc
 	}
-	pangoCall3(l.symLayoutSetText, layout, uintptr(unsafe.Pointer(&utf8Bytes[0])), uintptr(int32(len(utf8Bytes))))
+	e.cs.call3(l.symLayoutSetText, layout, uintptr(unsafe.Pointer(&utf8Bytes[0])), uintptr(int32(len(utf8Bytes))))
 	if attrs := e.attributes(style, spans, text, kept); attrs != 0 {
-		pangoCall2(l.symLayoutSetAttributes, layout, attrs)
-		pangoCall1(l.symAttrListUnref, attrs)
+		e.cs.call2(l.symLayoutSetAttributes, layout, attrs)
+		e.cs.call1(l.symAttrListUnref, attrs)
 		e.layoutHasAttrs = true
 	} else if e.layoutHasAttrs {
-		pangoCall2(l.symLayoutSetAttributes, layout, 0)
+		e.cs.call2(l.symLayoutSetAttributes, layout, 0)
 		e.layoutHasAttrs = false
 	}
 	if style.tabStop > 0 {
 		// One stop, which Pango repeats at multiples of its position.
 		tabs := l.tabArrayNew(1, int32(gFalse))
 		l.tabArraySetTab(tabs, 0, pangoTabLeft, int32(min(math.Round(float64(style.tabStop)*pangoScale), math.MaxInt32)))
-		pangoCall2(l.symLayoutSetTabs, layout, tabs)
+		e.cs.call2(l.symLayoutSetTabs, layout, tabs)
 		l.tabArrayFree(tabs)
 		e.layoutHasTabs = true
 	} else if e.layoutHasTabs {
-		pangoCall2(l.symLayoutSetTabs, layout, 0)
+		e.cs.call2(l.symLayoutSetTabs, layout, 0)
 		e.layoutHasTabs = false
 	}
 	wantW := int32(-1)
@@ -1042,20 +1057,20 @@ func (e *pangoEngine) layoutLines(text []rune, style Style, spans []Span, width 
 			wantWrap = pangoWrapWord
 		}
 		if wantWrap != e.layoutWrap {
-			pangoCall2(l.symLayoutSetWrap, layout, uintptr(wantWrap))
+			e.cs.call2(l.symLayoutSetWrap, layout, uintptr(wantWrap))
 			e.layoutWrap = wantWrap
 		}
 	}
 	if wantW != e.layoutWidth {
-		pangoCall2(l.symLayoutSetWidth, layout, uintptr(wantW))
+		e.cs.call2(l.symLayoutSetWidth, layout, uintptr(wantW))
 		e.layoutWidth = wantW
 	}
 	at := func(b int32) int { return index[max(0, min(int(b), len(utf8Bytes)))] }
-	n := int32(pangoCall1(l.symLayoutGetLineCount, layout))
+	n := int32(e.cs.call1(l.symLayoutGetLineCount, layout))
 	var lines []shapedLine
 	mark := len(e.lines)
 	for i := range n {
-		linePtr := pangoCall2(l.symLayoutGetLineReadonly, layout, uintptr(i))
+		linePtr := e.cs.call2(l.symLayoutGetLineReadonly, layout, uintptr(i))
 		if linePtr == 0 {
 			continue
 		}
@@ -1435,7 +1450,7 @@ func (e *pangoEngine) ink(f *Font, id uint32) (a, b float32, ok bool) {
 	if ce.font == f.native && ce.id == id {
 		return ce.a, ce.b, ce.ok
 	}
-	pangoCall4(pangoLib.symFontGetGlyphExtents, f.native, uintptr(id), uintptr(unsafe.Pointer(&e.inkScratch)), 0)
+	e.cs.call4(pangoLib.symFontGetGlyphExtents, f.native, uintptr(id), uintptr(unsafe.Pointer(&e.inkScratch)), 0)
 	if e.inkScratch.width <= 0 {
 		*ce = pangoInkCacheEntry{font: f.native, id: id}
 		return 0, 0, false
@@ -1502,7 +1517,7 @@ func (e *pangoEngine) getScratchSurface(w, h int) (surface, cr uintptr, data *by
 		e.scratchData = l.cairoImageSurfaceData(e.scratchSurf)
 		e.scratchStride = int(l.cairoImageSurfaceStride(e.scratchSurf))
 	} else {
-		pangoCall1(l.symCairoSurfaceFlush, e.scratchSurf)
+		e.cs.call1(l.symCairoSurfaceFlush, e.scratchSurf)
 		if e.scratchData != nil && e.scratchStride > 0 {
 			rowBytes := w * 4
 			if rowBytes*2 < e.scratchStride {
@@ -1536,7 +1551,7 @@ func (e *pangoEngine) draw(f *Font, id uint32, scale, dx float32, subpixel bool)
 	}
 	l := &pangoLib
 	e.glyphScratch = cairoGlyph{index: uint64(id)}
-	pangoCall4(l.symCairoScaledFontExtents, sf, uintptr(unsafe.Pointer(&e.glyphScratch)), 1, uintptr(unsafe.Pointer(&e.extScratch)))
+	e.cs.call4(l.symCairoScaledFontExtents, sf, uintptr(unsafe.Pointer(&e.glyphScratch)), 1, uintptr(unsafe.Pointer(&e.extScratch)))
 	ext := e.extScratch
 	if ext.width <= 0 || ext.height <= 0 {
 		return bitmap{}
@@ -1563,14 +1578,14 @@ func (e *pangoEngine) draw(f *Font, id uint32, scale, dx float32, subpixel bool)
 			l.cairoDestroy(cr)
 			l.cairoSurfaceDestroy(surface)
 		}()
-		pangoCall2(l.symCairoSetScaledFont, cr, sf)
+		e.cs.call2(l.symCairoSetScaledFont, cr, sf)
 	} else if sf != e.scratchSF {
-		pangoCall2(l.symCairoSetScaledFont, cr, sf)
+		e.cs.call2(l.symCairoSetScaledFont, cr, sf)
 		e.scratchSF = sf
 	}
 	e.glyphScratch.x, e.glyphScratch.y = float64(dx)-float64(left), -float64(top)
-	pangoCall3(l.symCairoShowGlyphs, cr, uintptr(unsafe.Pointer(&e.glyphScratch)), 1)
-	pangoCall1(l.symCairoSurfaceFlush, surface)
+	e.cs.call3(l.symCairoShowGlyphs, cr, uintptr(unsafe.Pointer(&e.glyphScratch)), 1)
+	e.cs.call1(l.symCairoSurfaceFlush, surface)
 	src := unsafe.Slice(data, stride*h)
 	if subpixel {
 		// White glyphs with subpixel antialiasing: the coverage of each
