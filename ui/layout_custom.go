@@ -102,9 +102,6 @@ func (lc *LayoutCtx) VisibleRect() geom.RectF {
 func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH, measureOnly bool) (usedW, usedH, outBaseline float32, hasFloat bool) {
 	n := &v.nodes[id]
 	base := len(v.customChildScratch)
-	defer func() {
-		v.customChildScratch = v.customChildScratch[:base]
-	}()
 
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
@@ -165,6 +162,7 @@ func (v *View) layoutCustom(id NodeID, custom CustomLayout, rtl bool, insets Edg
 			outBaseline = v.nodes[ch0].rect[1] + b
 		}
 	}
+	v.customChildScratch = v.customChildScratch[:base]
 	return usedW, usedH, outBaseline, hasFloat
 }
 

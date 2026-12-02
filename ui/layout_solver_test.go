@@ -238,3 +238,259 @@ func TestSolverRelayoutBoundaryIsolationAndRTLFlip(t *testing.T) {
 	tvRTL.StepFrame(16 * time.Millisecond)
 	assertNear(t, "restored LTR child A x", vr.nodes[a].rect[0], 0)
 }
+
+func TestSolverInlineShrinkZeroColdAllocAndWeights(t *testing.T) {
+	tv, err := NewTestView(func(c *Ctx) {
+		Row(c).Size(Px(100), Px(40)).Body(func() {
+			Box(c).Size(Px(60), Px(20)).Shrink(1)
+			Box(c).Size(Px(60), Px(20)).Shrink(0)
+			Box(c).Size(Px(60), Px(20)).Shrink(2.5)
+		})
+		// Empty leaf with Shrink(1) and Shrink(0) inside fixed container must not allocate coldLayout.
+		Box(c).Size(Px(50), Px(10)).Shrink(1)
+		Box(c).Size(Px(50), Px(10)).Shrink(0)
+	}, TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	v := tv.View
+	rootRow := v.nodes[v.rootNode].firstChild
+	s1 := v.nodes[rootRow].firstChild
+	s0 := v.nodes[s1].nextSibling
+	sCustom := v.nodes[s0].nextSibling
+	if v.nodes[s1].coldLayout != 0 {
+		t.Fatalf("Shrink(1) empty leaf allocated coldLayout=%d, want 0", v.nodes[s1].coldLayout)
+	}
+	if v.nodes[s0].coldLayout != 0 {
+		t.Fatalf("Shrink(0) empty leaf allocated coldLayout=%d, want 0", v.nodes[s0].coldLayout)
+	}
+	if v.nodes[sCustom].coldLayout == 0 {
+		t.Fatalf("Shrink(2.5) failed to allocate coldLayout")
+	}
+
+	// Row width=100, 3 items x 60 = 180 -> deficit=80.
+	// Shrink weights: 1 + 0 + 2.5 = 3.5 -> s1 loses 80/3.5=22.86 -> 37.14; s0 stays 60; sCustom loses 80*2.5/3.5=57.14 -> 2.86.
+	assertNear(t, "Shrink(1) width", v.nodes[s1].rect[2], 60-80/3.5)
+	assertNear(t, "Shrink(0) width", v.nodes[s0].rect[2], 60)
+	assertNear(t, "Shrink(2.5) width", v.nodes[sCustom].rect[2], 60-80*2.5/3.5)
+	if err := v.AuditParity(0); err != nil {
+		t.Fatalf("AuditParity: %v", err)
+	}
+}
+
+func TestSolverMeasureCacheIndependenceLRUGuards(t *testing.T) {
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c).Size(Px(300), Px(400)).Body(func() {
+			// Wrapped text inside Hug container must re-wrap when availW shrinks below measured width.
+			Text(c, "one two three four five six seven eight nine ten", text.Style{Size: 16}).Fg(RGBA(1, 1, 1, 1))
+			// Wrap container must re-break lines when availW changes.
+			Wrap(c).Size(Hug, Hug).Gap(4).Body(func() {
+				for range 6 {
+					Box(c).Size(Px(40), Px(15))
+				}
+			})
+			// Pct child depends on availW/availH so must NOT mark indepW/indepH.
+			Box(c).Size(Pct(0.5), Pct(0.25))
+			// Fill child depends on availW so must NOT mark indepW.
+			Box(c).W(Fill).H(Px(20))
+			// Fixed child with Aspect/MinMax inside Hug container.
+			Box(c).W(Px(60)).H(Hug).Aspect(2.0).MinW(Px(40)).MaxW(Px(80))
+		})
+	}, TestViewOptions{Width: 300, Height: 400, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	v := tv.View
+	rootCol := v.nodes[v.rootNode].firstChild
+	txtNode := v.nodes[rootCol].firstChild
+	wrapNode := v.nodes[txtNode].nextSibling
+	pctNode := v.nodes[wrapNode].nextSibling
+	fillNode := v.nodes[pctNode].nextSibling
+	aspectNode := v.nodes[fillNode].nextSibling
+
+	// Measure at wide availW=260, then narrow availW=100, then wide again, checking 4-slot LRU returns exact dims.
+	wWideT, hWideT, _ := v.measureNode(txtNode, 260, 400, false, false, false)
+	wNarT, hNarT, _ := v.measureNode(txtNode, 100, 400, false, false, false)
+	if !(hNarT > hWideT && wNarT < wWideT) {
+		t.Fatalf("wrapped text cache mis-hit: wide=(%.1f,%.1f) narrow=(%.1f,%.1f)", wWideT, hWideT, wNarT, hNarT)
+	}
+	wWideT2, hWideT2, _ := v.measureNode(txtNode, 260, 400, false, false, false)
+	assertNear(t, "text LRU wide W", wWideT2, wWideT)
+	assertNear(t, "text LRU wide H", hWideT2, hWideT)
+
+	wWideWr, hWideWr, _ := v.measureNode(wrapNode, 260, 400, false, false, false)
+	wNarWr, hNarWr, _ := v.measureNode(wrapNode, 100, 400, false, false, false)
+	if !(hNarWr > hWideWr && wNarWr <= 100) {
+		t.Fatalf("wrap LRU cache mis-hit: wide=(%.1f,%.1f) narrow=(%.1f,%.1f)", wWideWr, hWideWr, wNarWr, hNarWr)
+	}
+
+	wp1, hp1, _ := v.measureNode(pctNode, 200, 100, false, false, false)
+	wp2, hp2, _ := v.measureNode(pctNode, 120, 60, false, false, false)
+	assertNear(t, "pct W 200", wp1, 100)
+	assertNear(t, "pct H 100", hp1, 25)
+	assertNear(t, "pct W 120", wp2, 60)
+	assertNear(t, "pct H 60", hp2, 15)
+
+	wf1, _, _ := v.measureNode(fillNode, 200, 100, false, false, false)
+	wf2, _, _ := v.measureNode(fillNode, 90, 100, false, false, false)
+	assertNear(t, "fill W 200", wf1, 200)
+	assertNear(t, "fill W 90", wf2, 90)
+
+	wa, ha, _ := v.measureNode(aspectNode, 200, 100, false, false, false)
+	assertNear(t, "aspect cached W", wa, 60)
+	assertNear(t, "aspect cached H", ha, 30)
+}
+
+func TestSolverHugLinearFastPathAndPass3SkipParity(t *testing.T) {
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c).Size(Px(400), Px(400)).Gap(4).Body(func() {
+			// 1. layoutLinearHugMain fast path (AlignStart + AlignStretch) with Min/Max/Aspect.
+			Row(c).Size(Hug, Hug).Gap(5).Body(func() {
+				Box(c).Size(Px(30), Px(20))
+				Box(c).Size(Px(40), Px(50))
+				Box(c).W(Px(40)).H(Hug).Aspect(2.0).MinH(Px(15))
+			})
+			// 2. layoutLinearHugMain with mid-loop AlignSelf triggering backfill!
+			Row(c).Size(Hug, Hug).Align(AlignStart, AlignStart).Body(func() {
+				Box(c).Size(Px(20), Px(10))
+				Box(c).Size(Px(20), Px(60))
+				Box(c).Size(Px(20), Px(20)).AlignSelf(AlignCenter)
+				Box(c).Size(Px(20), Px(20)).AlignSelf(AlignEnd)
+			})
+			// 3. layoutLinearHugMain RTL + AlignBaseline.
+			Row(c).Dir(DirRTL).Size(Hug, Hug).Align(AlignStart, AlignBaseline).Body(func() {
+				Text(c, "A", text.Style{Size: 12}).Fg(RGBA(1, 1, 1, 1))
+				Text(c, "B", text.Style{Size: 24}).Fg(RGBA(1, 1, 1, 1))
+			})
+			// 4. Non-hug linear container exercising Pass-3 skip (AlignStart, LTR, AlignStretch).
+			Row(c).Size(Px(200), Px(30)).Gap(10).Body(func() {
+				Box(c).Size(Px(40), Px(20))
+				Box(c).W(Flex(1)).H(Px(20))
+				Box(c).Size(Px(30), Px(20))
+			})
+		})
+	}, TestViewOptions{Width: 400, Height: 400, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	v := tv.View
+	rootCol := v.nodes[v.rootNode].firstChild
+
+	rHug := v.nodes[rootCol].firstChild
+	assertNear(t, "hugRow W (30+5+40+5+40)", v.nodes[rHug].rect[2], 120)
+	assertNear(t, "hugRow H", v.nodes[rHug].rect[3], 50)
+	h3 := v.nodes[v.nodes[v.nodes[rHug].firstChild].nextSibling].nextSibling
+	assertNear(t, "hugRow aspect child H", v.nodes[h3].rect[3], 20)
+
+	rBackfill := v.nodes[rHug].nextSibling
+	b0 := v.nodes[rBackfill].firstChild
+	b1 := v.nodes[b0].nextSibling
+	b2 := v.nodes[b1].nextSibling
+	b3 := v.nodes[b2].nextSibling
+	assertNear(t, "backfill start Y", v.nodes[b0].rect[1], 0)
+	assertNear(t, "backfill tall H", v.nodes[b1].rect[3], 60)
+	assertNear(t, "backfill AlignSelf Center Y", v.nodes[b2].rect[1], 20)
+	assertNear(t, "backfill AlignSelf End Y", v.nodes[b3].rect[1], 40)
+
+	rRTL := v.nodes[rBackfill].nextSibling
+	tA := v.nodes[rRTL].firstChild
+	tB := v.nodes[tA].nextSibling
+	if !(v.nodes[tA].rect[0] > v.nodes[tB].rect[0]) {
+		t.Fatalf("RTL hug row did not mirror: A.x=%.1f B.x=%.1f", v.nodes[tA].rect[0], v.nodes[tB].rect[0])
+	}
+	assertNear(t, "RTL hug baseline match", v.nodes[tA].rect[1]+v.nodeBaseline(tA), v.nodes[tB].rect[1]+v.nodeBaseline(tB))
+
+	rFixed := v.nodes[rRTL].nextSibling
+	f0 := v.nodes[rFixed].firstChild
+	f1 := v.nodes[f0].nextSibling
+	f2 := v.nodes[f1].nextSibling
+	assertNear(t, "pass3-skip f0 X", v.nodes[f0].rect[0], 0)
+	assertNear(t, "pass3-skip f1 X", v.nodes[f1].rect[0], 50)
+	assertNear(t, "pass3-skip f1 W", v.nodes[f1].rect[2], 110)
+	assertNear(t, "pass3-skip f2 X", v.nodes[f2].rect[0], 170)
+
+	if err := v.AuditParity(0); err != nil {
+		t.Fatalf("AuditParity: %v", err)
+	}
+}
+
+func TestSolverTaffyArchetypesParity(t *testing.T) {
+	// Representative Taffy-style seeded trees exercising nested fixed, wide random,
+	// deep Fill+pad, deep Pure Auto, and SuperDeep chains must pass AuditParity(0).
+	buildCase := func(kind string) func(*Ctx) {
+		return func(c *Ctx) {
+			Row(c).Size(Px(800), Px(600)).Body(func() {
+				var rec func(depth, branch int, pad float32, w, h Size)
+				rec = func(depth, branch int, pad float32, w, h Size) {
+					rb := Row(c).Size(w, h).Shrink(1)
+					if pad > 0 {
+						rb = rb.PadAll(pad)
+					}
+					if depth > 0 {
+						rb.Body(func() {
+							for range branch {
+								rec(depth-1, branch, pad, w, h)
+							}
+						})
+					}
+				}
+				switch kind {
+				case "HugeNested":
+					rec(3, 4, 0, Px(10), Px(10))
+				case "DeepAuto":
+					rec(5, 2, 4, Fill, Auto)
+				case "DeepAutoPure":
+					rec(5, 2, 4, Auto, Auto)
+				case "SuperDeepPureAuto":
+					var chain func(d int)
+					chain = func(d int) {
+						if d == 0 {
+							return
+						}
+						Row(c).Shrink(1).PadAll(2).Body(func() {
+							chain(d - 1)
+						})
+					}
+					chain(30)
+				case "WideRandom":
+					for i := range 80 {
+						w := Px(float32(20 + (i*17)%100))
+						h := Px(float32(10 + (i*13)%40))
+						if i%5 == 0 {
+							w = Auto
+						} else if i%7 == 0 {
+							w = Pct(0.25)
+						}
+						Row(c).Size(w, h).Shrink(1).Body(func() {
+							Box(c).Size(Px(8), Px(8))
+							Box(c).Size(Auto, Px(8))
+						})
+					}
+				}
+			})
+		}
+	}
+
+	for _, name := range []string{"HugeNested", "DeepAuto", "DeepAutoPure", "SuperDeepPureAuto", "WideRandom"} {
+		t.Run(name, func(t *testing.T) {
+			tv, err := NewTestView(buildCase(name), TestViewOptions{Width: 800, Height: 600, Scale: 1, Backend: "software"})
+			if err != nil {
+				t.Fatalf("NewTestView(%s): %v", name, err)
+			}
+			defer tv.Close()
+			tv.StepFrame(0)
+			if err := tv.View.AuditParity(0); err != nil {
+				t.Fatalf("AuditParity(%s): %v", name, err)
+			}
+		})
+	}
+}

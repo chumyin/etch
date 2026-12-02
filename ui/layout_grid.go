@@ -358,9 +358,6 @@ func resolveGridTracks(tracks []gridTrackState, avail float32, gap float32, hug 
 func (v *View) buildGridPlacement(parent NodeID, g *coldGrid) (itemBase, numCols, numRows int, colMajor bool) {
 	itemBase = len(v.gridItemScratch)
 	occBase := len(v.gridOccScratch)
-	defer func() {
-		v.gridOccScratch = v.gridOccScratch[:occBase]
-	}()
 
 	flow := GridFlowRow
 	if g != nil {
@@ -417,6 +414,7 @@ func (v *View) buildGridPlacement(parent NodeID, g *coldGrid) (itemBase, numCols
 
 	items := v.gridItemScratch[itemBase:]
 	if len(items) == 0 {
+		v.gridOccScratch = v.gridOccScratch[:occBase]
 		return itemBase, 0, 0, colMajor
 	}
 
@@ -555,6 +553,7 @@ func (v *View) buildGridPlacement(parent NodeID, g *coldGrid) (itemBase, numCols
 			}
 		}
 	}
+	v.gridOccScratch = v.gridOccScratch[:occBase]
 	return itemBase, numCols, numRows, colMajor
 }
 
@@ -599,18 +598,13 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 	}
 
 	itemBase, numCols, numRows, _ := v.buildGridPlacement(parent, g)
-	defer func() {
-		v.gridItemScratch = v.gridItemScratch[:itemBase]
-	}()
 	numItems := len(v.gridItemScratch) - itemBase
 	if numItems == 0 {
+		v.gridItemScratch = v.gridItemScratch[:itemBase]
 		return 0, 0, 0, hasFloat
 	}
 
 	trackBase := len(v.gridTrackScratch)
-	defer func() {
-		v.gridTrackScratch = v.gridTrackScratch[:trackBase]
-	}()
 
 	// Populate column & row track descriptors on scratch.
 	colTmpls := v.gridTemplates(g, false)
@@ -872,6 +866,8 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 	}
 
 	if measureOnly {
+		v.gridTrackScratch = v.gridTrackScratch[:trackBase]
+		v.gridItemScratch = v.gridItemScratch[:itemBase]
 		return usedW, usedH, firstRowBase, hasFloat
 	}
 
@@ -952,8 +948,10 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 		cn.rect[0] = cellX + offX
 		cn.rect[1] = cellY + offY
 		if it.sizeChanged || cn.rect[0] != it.prevX || cn.rect[1] != it.prevY {
-			v.markNodeDirty(it.id, nodeDirtyCommit)
+			v.markLayoutCommitDirty(it.id)
 		}
 	}
+	v.gridTrackScratch = v.gridTrackScratch[:trackBase]
+	v.gridItemScratch = v.gridItemScratch[:itemBase]
 	return usedW, usedH, firstRowBase, hasFloat
 }
