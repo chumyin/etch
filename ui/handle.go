@@ -867,6 +867,41 @@ func (h Handle) PreserveFocus() Handle {
 	return h
 }
 
+// FocusNode configures focusability, TabIndex ordering, FocusTrap, RestoreFocus,
+// CaptureShortcuts, and focus/blur callbacks on this node.
+func (h Handle) FocusNode(fn FocusNode) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeFocusNode(h.id, fn)
+	}
+	return h
+}
+
+// Focusable marks this node focusable with default TabIndex 0.
+func (h Handle) Focusable() Handle {
+	if h.id != 0 {
+		h.c.v.setNodeFocusable(h.id)
+	}
+	return h
+}
+
+// FocusTrap constrains Tab/Shift-Tab traversal within this subtree and restores
+// the prior focus when unmounted or hidden.
+func (h Handle) FocusTrap() Handle {
+	if h.id != 0 {
+		h.c.v.setNodeFocusTrap(h.id)
+	}
+	return h
+}
+
+// CaptureShortcuts suspends conflicting OS menu bar accelerators cleanly while
+// this node is active (when focused if focusable, or while visible otherwise).
+func (h Handle) CaptureShortcuts(on bool) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeCaptureShortcuts(h.id, on)
+	}
+	return h
+}
+
 func (h Handle) Bg(col Color) Handle {
 	if h.id == 0 {
 		return h

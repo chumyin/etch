@@ -34,6 +34,7 @@ func (v *View) layoutAll() {
 				if v.liveAnchors > 0 {
 					v.resolveAnchors(w, h)
 				}
+				v.flushPendingFocus()
 				v.flushScrollIntoView()
 				return
 			}
@@ -42,6 +43,7 @@ func (v *View) layoutAll() {
 			if v.liveAnchors > 0 {
 				v.resolveAnchors(w, h)
 			}
+			v.flushPendingFocus()
 			v.flushScrollIntoView()
 			return
 		}
@@ -58,6 +60,7 @@ func (v *View) layoutAll() {
 	if v.liveAnchors > 0 {
 		v.resolveAnchors(w, h)
 	}
+	v.flushPendingFocus()
 	v.flushScrollIntoView()
 }
 

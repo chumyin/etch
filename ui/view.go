@@ -74,6 +74,11 @@ type View struct {
 	lastPointerY          float32
 	hasPointerPos         bool
 	suppressNextTextInput bool
+	focusedNode           NodeID
+	focusVisible          bool
+	focusOrderScratch     []focusCandidate
+	trapStack             []focusTrapEntry
+	pendingFocus          pendingFocusReq
 	keyToNode             map[NodeKey]NodeID
 	coldPaints       []coldPaint
 	freePaints       []uint32
@@ -194,6 +199,9 @@ func NewView(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		Callbacks: v.surfaceCallbacks(),
 	})
 	v.hitOwner = v.surf.AllocHitOwner()
+	if r := v.surf.Router(); r != nil {
+		r.SetPolicy(hit.RouterPolicy{NoAutoFocusClear: true})
+	}
 	if opts.ReducedMotion != nil && v.surf.Motion() != nil {
 		v.surf.Motion().SetReducedMotion(*opts.ReducedMotion)
 	}
@@ -304,6 +312,10 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	}
 	v.hoverChain = v.hoverChain[:0]
 	v.layoutHoverChain = v.layoutHoverChain[:0]
+	v.focusedNode = 0
+	v.focusVisible = false
+	v.trapStack = v.trapStack[:0]
+	v.surf.SetShortcutCapture(false)
 }
 
 // Env returns the latest environment snapshot from the bound surface.

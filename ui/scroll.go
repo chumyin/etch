@@ -583,6 +583,13 @@ func (v *View) execScrollIntoView(key NodeKey, opts ScrollIntoOpts) {
 	if tid == 0 || int(tid) >= len(v.nodes) || !v.nodes[tid].isAlive() {
 		return
 	}
+	v.execScrollIntoViewID(tid, opts)
+}
+
+func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
+	if tid == 0 || int(tid) >= len(v.nodes) || !v.nodes[tid].isAlive() || v.surf == nil {
+		return
+	}
 	mot := v.surf.Motion()
 	if mot == nil {
 		return

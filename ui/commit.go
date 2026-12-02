@@ -24,6 +24,7 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 		if v.layoutHoverCount > 0 && v.hasPointerPos && dirty&geom.DirtyMotion != 0 {
 			v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 		}
+		v.reconcileFocusState()
 		return
 	}
 
@@ -45,6 +46,7 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 			if v.layoutHoverCount > 0 && v.hasPointerPos {
 				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 			}
+			v.reconcileFocusState()
 			return
 		}
 	}
@@ -58,6 +60,7 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 	if v.layoutHoverCount > 0 && v.hasPointerPos {
 		v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 	}
+	v.reconcileFocusState()
 }
 
 func (v *View) tryScopeLocalCommit() bool {
@@ -339,6 +342,7 @@ func (v *View) hideSubtreeResources(id NodeID) {
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		v.hideSubtreeResources(ch)
 	}
+	v.onNodeHiddenFocus(id)
 	n.dirty = 0
 	v.chunkMemos[id] = chunkCommitMemo{zOrder: hiddenMemoZ}
 }

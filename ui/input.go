@@ -132,21 +132,26 @@ type Input struct {
 }
 
 type nodeInteract struct {
-	node           NodeID
-	input          Input
-	onHover        func(bool)
-	onClick        func(*InputEvent)
-	onKeyDown      func(*InputEvent)
-	cursor         geom.Cursor
-	hasCursor      bool
-	hasInput       bool
-	hasHoverFn     bool
-	hasLayoutHover bool
-	hasHitSlop     bool
-	hitSlop        Edge
-	opaque         bool
-	passThrough    bool
-	preserveFocus  bool
+	node             NodeID
+	input            Input
+	focus            FocusNode
+	onHover          func(bool)
+	onClick          func(*InputEvent)
+	onKeyDown        func(*InputEvent)
+	cursor           geom.Cursor
+	hasCursor        bool
+	hasInput         bool
+	hasHoverFn       bool
+	hasLayoutHover   bool
+	hasHitSlop       bool
+	hitSlop          Edge
+	opaque           bool
+	passThrough      bool
+	preserveFocus    bool
+	focusable        bool
+	hasFocus         bool
+	focusTrap        bool
+	captureShortcuts bool
 }
 
 func (v *View) allocNodeInteract(id NodeID) *nodeInteract {
@@ -207,6 +212,7 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 	}
 	idx := hk.interactIdx
 	in := &v.interacts[idx]
+	v.onNodeFreedFocus(hk.node, in.focusTrap)
 	if in.hasLayoutHover && v.layoutHoverCount > 0 {
 		v.layoutHoverCount--
 	}
@@ -228,7 +234,7 @@ func (in *nodeInteract) syncDerivedFlags(v *View) {
 }
 
 func (in *nodeInteract) wantsPointerHandler() bool {
-	if in.onHover != nil || in.onClick != nil {
+	if in.onHover != nil || in.onClick != nil || (in.focusable && !in.focus.Disabled) {
 		return true
 	}
 	inp := &in.input
@@ -239,7 +245,7 @@ func (in *nodeInteract) wantsPointerHandler() bool {
 
 func (in *nodeInteract) wantsHitRegion() bool {
 	return in.wantsPointerHandler() || in.hasCursor || in.hasHitSlop || in.opaque ||
-		in.passThrough || in.preserveFocus || in.input.CustomHit != nil ||
+		in.passThrough || in.preserveFocus || in.focusable || in.input.CustomHit != nil ||
 		in.input.OnLayoutHover != nil || in.input.OnKeyDown != nil || in.onKeyDown != nil ||
 		in.input.OnKeyUp != nil || in.input.OnTextInput != nil
 }
@@ -384,6 +390,9 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		}
 		if in.preserveFocus {
 			flags |= hit.FlagPreserveFocus
+		}
+		if in.focusable && !in.focus.Disabled {
+			flags |= hit.FlagFocusable
 		}
 		if in.hasHitSlop {
 			slop = [4]float32{in.hitSlop.Top, in.hitSlop.Right, in.hitSlop.Bottom, in.hitSlop.Left}
@@ -776,15 +785,24 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 		v.lastPointerX = float32(ev.X)
 		v.lastPointerY = float32(ev.Y)
 		v.hasPointerPos = true
+		var target NodeID
 		if lh.HasHit && lh.Hit.NodeID != 0 {
-			handled, _ := v.dispatchInputPath(NodeID(lh.Hit.NodeID), ev, func(in *nodeInteract, ie *InputEvent) {
+			target = NodeID(lh.Hit.NodeID)
+		}
+		var handled, prevented bool
+		if target != 0 {
+			handled, prevented = v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
 				if in.input.OnPointerDown != nil {
 					in.input.OnPointerDown(ie)
 				}
 			})
-			if handled {
-				return geom.OutcomeHandled
-			}
+		}
+		focusChanged := false
+		if ev.Button == 0 && !prevented {
+			focusChanged = v.handlePointerDownFocus(target)
+		}
+		if handled || focusChanged {
+			return geom.OutcomeHandled
 		}
 
 	case geom.PointerUp:
@@ -880,6 +898,11 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 				return geom.OutcomeHandled
 			}
 		}
+		if ev.Key == geom.KeyTab {
+			if v.handleTabNavigation(ev.Mods&geom.ModShift != 0) {
+				return geom.OutcomeHandled
+			}
+		}
 
 	case geom.KeyReleased:
 		target := v.defaultKeyTarget(s)
@@ -916,6 +939,9 @@ func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcom
 }
 
 func (v *View) defaultKeyTarget(s *engine.Surface) NodeID {
+	if v.focusedNode != 0 && int(v.focusedNode) < len(v.nodes) && v.nodes[v.focusedNode].isAlive() {
+		return v.focusedNode
+	}
 	if s != nil && s.Router() != nil && s.Router().Focused() != 0 {
 		return NodeID(s.Router().Focused())
 	}
