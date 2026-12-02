@@ -347,7 +347,7 @@ func proMotionFrameRateRange(customFPS, maxFPS float64, active bool) (caFrameRat
 		return caFrameRateRange{}, true
 	}
 	f := float32(maxFPS)
-	return caFrameRateRange{Minimum: 80, Maximum: f, Preferred: f}, true
+	return caFrameRateRange{Minimum: f, Maximum: f, Preferred: f}, true
 }
 
 func (s *surface) applyDisplayRate(active bool) {

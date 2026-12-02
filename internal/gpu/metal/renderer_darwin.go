@@ -179,7 +179,7 @@ func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
 	layer := id(layerPtr)
 	msg1(layer, selSetDevice, uintptr(dev.mtlDev))
 	msg1(layer, selSetPixelFormat, uintptr(pixelFmt))
-	msg1(layer, selSetMaximumDrawableCount, maxInFlight)
+	msg1(layer, selSetMaximumDrawableCount, 3)
 	msg1(layer, selSetDisplaySyncEnabled, displaySync)
 	msg1(layer, selSetAllowsNextDrawableTimeout, 1)
 	msg1(layer, selSetFramebufferOnly, 1)
@@ -1100,6 +1100,9 @@ func (r *Renderer) Present() error {
 			r.cs.releaseObj(drawable)
 		}
 		r.inflightCmds[r.curSlot] = cmd
+		if r.metalLayer != 0 {
+			r.fetcher.start(r.metalLayer)
+		}
 	}
 	if r.host != nil && !r.firstSent {
 		r.firstSent = true

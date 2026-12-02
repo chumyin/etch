@@ -482,8 +482,8 @@ func (f eventFuncHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventO
 }
 
 func TestProMotionFrameRateRange(t *testing.T) {
-	if r, ok := proMotionFrameRateRange(0, 120, true); !ok || r != (caFrameRateRange{Minimum: 80, Maximum: 120, Preferred: 120}) {
-		t.Fatalf("active ProMotion range = %+v (ok=%v), want 80..120/120", r, ok)
+	if r, ok := proMotionFrameRateRange(0, 120, true); !ok || r != (caFrameRateRange{Minimum: 120, Maximum: 120, Preferred: 120}) {
+		t.Fatalf("active ProMotion range = %+v (ok=%v), want 120..120/120", r, ok)
 	}
 	if r, ok := proMotionFrameRateRange(0, 120, false); !ok || r != (caFrameRateRange{}) {
 		t.Fatalf("idle ProMotion range = %+v (ok=%v), want default zero range", r, ok)
