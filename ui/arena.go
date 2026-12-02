@@ -427,11 +427,18 @@ type coldText struct {
 	colorRes       uint32
 	block          *engine.TextBlock
 	node           NodeID
+	scrollAnc      NodeID
 	gen            uint32
 	lastMaxW       float32
+	scrollRelY     float32
+	winY0          float32
+	winY1          float32
 	lastFgParam    scene.ParamID
 	lastInlineRGBA uint32
 	dirty          bool
+	winActive      bool
+	scrollInvalid  bool
+	inWindowList   bool
 }
 
 type scopeSubSlot struct {
@@ -1659,6 +1666,9 @@ func (v *View) freeColdLayer(n *hotNode) {
 func (v *View) freeColdText(nodeID NodeID, n *hotNode) {
 	idx := n.coldText
 	ct := &v.coldTexts[idx]
+	if ct.inWindowList {
+		v.removeWindowedText(idx)
+	}
 	if ct.st != nil {
 		ct.st.detachLeaf(v, packSlotGen(idx, ct.gen))
 	}

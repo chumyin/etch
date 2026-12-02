@@ -154,6 +154,7 @@ type View struct {
 	freeTransforms3D []uint32
 	coldTexts        []coldText
 	freeTexts        []uint32
+	windowedTexts    []uint32
 	colorBinds       []colorBindingRes
 	freeColorBinds   []uint32
 
@@ -317,6 +318,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 func (v *View) surfaceCallbacks() engine.Callbacks {
 	return engine.Callbacks{
 		OnEvent:      v.onEvent,
+		OnAnimate:    v.onAnimate,
 		OnEnvChanged: v.onEnvChanged,
 		OnBuild:      v.onBuild,
 		OnLayout:     v.onLayout,
@@ -395,6 +397,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.layoutHoverCount = 0
 	v.shortcutCaptureNodes = v.shortcutCaptureNodes[:0]
 	v.dropTargetNodes = v.dropTargetNodes[:0]
+	v.windowedTexts = v.windowedTexts[:0]
 	v.hitRegionOrder = 0
 	v.hitOrderDirty = false
 }
