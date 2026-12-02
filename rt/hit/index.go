@@ -77,19 +77,33 @@ type preparedRegion struct {
 	minX, minY, maxX, maxY float32
 }
 
-// culledAABB has inverted bounds so `px < p.minX || px >= p.maxX` always rejects in one check.
+type preparedLayerPoint struct {
+	lx, ly float32
+	ok     bool
+}
+
+// culledAABB has inverted bounds so `!(px >= p.minX && px < p.maxX ...)` always rejects in one check.
 var culledAABB = preparedRegion{minX: 1, minY: 1, maxX: -1, maxY: -1}
 
 // Index is a retained, zero-alloc hit-test spatial table built per surface.
 type Index struct {
 	regions            []Region
 	prepared           []preparedRegion
+	preparedLayerIdx   []uint16
 	preparedLayers     []preparedLayer
+	layerPts           []preparedLayerPoint
 	preparedVP         geom.RectF
 	preparedLayerVer   uint64
 	preparedResolveSeq uint64
+	preparedOrderSeq   uint64
 	nodeToIdx          map[uint64]int
+	dupNodeIDCount     int
+	singleLayer        uint16
+	isSingleLayer      bool
+	hasPrepared        bool
 	needsSort          bool
+	needsOrderCheck    bool
+	regionsDirty       bool
 	indexDirty         bool
 	orderSeq           uint32
 	dirty              bool
@@ -98,27 +112,71 @@ type Index struct {
 // NewIndex constructs an empty reusable HitIndex.
 func NewIndex() *Index {
 	return &Index{
-		regions:        make([]Region, 0, 64),
-		prepared:       make([]preparedRegion, 0, 64),
-		preparedLayers: make([]preparedLayer, 0, 16),
-		indexDirty:     true,
-		dirty:          true,
+		regions:          make([]Region, 0, 64),
+		prepared:         make([]preparedRegion, 0, 64),
+		preparedLayerIdx: make([]uint16, 0, 64),
+		preparedLayers:   make([]preparedLayer, 0, 16),
+		layerPts:         make([]preparedLayerPoint, 0, 16),
+		nodeToIdx:        make(map[uint64]int, 64),
+		regionsDirty:     true,
+		dirty:            true,
 	}
 }
 
-// Reset clears all regions while retaining allocated slice capacity.
+// Reset clears all regions while retaining allocated slice/map capacity.
 func (x *Index) Reset() {
+	clear(x.regions)
 	x.regions = x.regions[:0]
+	if x.nodeToIdx != nil {
+		clear(x.nodeToIdx)
+	}
+	x.dupNodeIDCount = 0
+	x.singleLayer = 0
+	x.isSingleLayer = false
+	x.hasPrepared = false
 	x.needsSort = false
-	x.indexDirty = true
+	x.needsOrderCheck = false
+	x.indexDirty = false
+	x.regionsDirty = true
 	x.orderSeq = 0
 	x.dirty = true
 }
 
-// Remove deletes the region matching nodeID (if any), preserving relative order.
+func (x *Index) swapRemoveAt(i int) {
+	last := len(x.regions) - 1
+	remID := x.regions[i].NodeID
+	if !x.indexDirty && x.nodeToIdx != nil && remID != 0 {
+		delete(x.nodeToIdx, remID)
+	}
+	if i != last {
+		moved := x.regions[last]
+		x.regions[i] = moved
+		if !x.indexDirty && x.nodeToIdx != nil && moved.NodeID != 0 {
+			x.nodeToIdx[moved.NodeID] = i
+		}
+		x.needsSort = true
+	}
+	x.regions[last] = Region{}
+	x.regions = x.regions[:last]
+	x.regionsDirty = true
+	x.dirty = true
+}
+
+// Remove deletes the region(s) matching nodeID in O(1) when NodeIDs are unique.
 func (x *Index) Remove(nodeID uint64) bool {
-	if x == nil || nodeID == 0 {
+	if x == nil || nodeID == 0 || len(x.regions) == 0 {
 		return false
+	}
+	if x.indexDirty {
+		x.ensureNodeIndex()
+	}
+	if x.dupNodeIDCount == 0 {
+		i, ok := x.nodeToIdx[nodeID]
+		if !ok || i < 0 || i >= len(x.regions) || x.regions[i].NodeID != nodeID {
+			return false
+		}
+		x.swapRemoveAt(i)
+		return true
 	}
 	removed := false
 	dst := x.regions[:0]
@@ -129,9 +187,11 @@ func (x *Index) Remove(nodeID uint64) bool {
 		}
 		dst = append(dst, x.regions[i])
 	}
-	x.regions = dst
 	if removed {
+		clear(x.regions[len(dst):])
+		x.regions = dst
 		x.indexDirty = true
+		x.regionsDirty = true
 		x.dirty = true
 	}
 	return removed
@@ -152,19 +212,32 @@ func (x *Index) RemoveOwner(owner uint32) int {
 		}
 		dst = append(dst, x.regions[i])
 	}
-	x.regions = dst
 	if removed > 0 {
+		clear(x.regions[len(dst):])
+		x.regions = dst
 		x.indexDirty = true
+		x.regionsDirty = true
 		x.dirty = true
 	}
 	return removed
 }
 
-// RemoveOwnedNode deletes regions matching both owner and nodeID in one O(N) pass,
-// preserving relative order of remaining regions with 0 allocations.
+// RemoveOwnedNode deletes regions matching both owner and nodeID in O(1) when
+// NodeIDs are unique, with 0 allocations.
 func (x *Index) RemoveOwnedNode(owner uint32, nodeID uint64) bool {
-	if x == nil || owner == 0 || nodeID == 0 {
+	if x == nil || owner == 0 || nodeID == 0 || len(x.regions) == 0 {
 		return false
+	}
+	if x.indexDirty {
+		x.ensureNodeIndex()
+	}
+	if x.dupNodeIDCount == 0 {
+		i, ok := x.nodeToIdx[nodeID]
+		if !ok || i < 0 || i >= len(x.regions) || x.regions[i].NodeID != nodeID || x.regions[i].Owner != owner {
+			return false
+		}
+		x.swapRemoveAt(i)
+		return true
 	}
 	removed := false
 	dst := x.regions[:0]
@@ -175,9 +248,11 @@ func (x *Index) RemoveOwnedNode(owner uint32, nodeID uint64) bool {
 		}
 		dst = append(dst, x.regions[i])
 	}
-	x.regions = dst
 	if removed {
+		clear(x.regions[len(dst):])
+		x.regions = dst
 		x.indexDirty = true
+		x.regionsDirty = true
 		x.dirty = true
 	}
 	return removed
@@ -191,12 +266,27 @@ func (x *Index) Add(r Region) {
 	}
 	if n := len(x.regions); n > 0 {
 		prev := &x.regions[n-1]
-		if r.ZOrder < prev.ZOrder || (r.ZOrder == prev.ZOrder && r.Order < prev.Order) {
+		if r.Flags&FlagExplicitZ != 0 || prev.Flags&FlagExplicitZ != 0 {
+			if r.ZOrder < prev.ZOrder || (r.ZOrder == prev.ZOrder && r.Order < prev.Order) || (r.Flags&FlagExplicitZ) != (prev.Flags&FlagExplicitZ) {
+				x.needsSort = true
+			}
+			x.needsOrderCheck = true
+		} else if r.Layer != prev.Layer {
+			x.needsOrderCheck = true
+		} else if r.ZOrder < prev.ZOrder || (r.ZOrder == prev.ZOrder && r.Order < prev.Order) {
 			x.needsSort = true
 		}
 	}
+	idx := len(x.regions)
 	x.regions = append(x.regions, r)
-	x.indexDirty = true
+	if !x.indexDirty && x.nodeToIdx != nil && r.NodeID != 0 {
+		if _, exists := x.nodeToIdx[r.NodeID]; exists {
+			x.dupNodeIDCount++
+		} else {
+			x.nodeToIdx[r.NodeID] = idx
+		}
+	}
+	x.regionsDirty = true
 	x.dirty = true
 }
 
@@ -208,18 +298,22 @@ func (x *Index) ensureNodeIndex() {
 		return
 	}
 	if x.nodeToIdx == nil {
-		initCap := max(len(x.regions), 16)
+		initCap := max(len(x.regions), 64)
 		x.nodeToIdx = make(map[uint64]int, initCap)
 	} else {
 		clear(x.nodeToIdx)
 	}
+	dups := 0
 	for i := range x.regions {
 		if id := x.regions[i].NodeID; id != 0 {
-			if _, exists := x.nodeToIdx[id]; !exists {
+			if _, exists := x.nodeToIdx[id]; exists {
+				dups++
+			} else {
 				x.nodeToIdx[id] = i
 			}
 		}
 	}
+	x.dupNodeIDCount = dups
 	x.indexDirty = false
 }
 
@@ -246,7 +340,11 @@ func (x *Index) UpdateBounds(nodeID uint64, bounds geom.RectF) bool {
 	if !ok || i < 0 || i >= len(x.regions) || x.regions[i].NodeID != nodeID {
 		return false
 	}
+	if x.regions[i].Bounds == bounds {
+		return true
+	}
 	x.regions[i].Bounds = bounds
+	x.regionsDirty = true
 	x.dirty = true
 	return true
 }
@@ -273,6 +371,7 @@ func (x *Index) UpdateRegion(r Region) bool {
 		x.needsSort = true
 	}
 	x.regions[i] = r
+	x.regionsDirty = true
 	x.dirty = true
 	return true
 }
@@ -337,35 +436,15 @@ func compareRegionKey(a, b *Region, plan *scene.FramePlan) int {
 	return cmp.Compare(a2, b2)
 }
 
-// Prepare caches world AABBs, inverse transforms, and viewport visibility for plan.
-// Calling Prepare before HitTest sweeps makes hit testing strictly zero-alloc.
+// Prepare caches layer transforms and layer-local hit AABBs for plan.
+// Transform/scroll updates only rebuild the small O(L) layer table when LayerOrderSeq
+// and regions are unchanged, making hit preparation and sweeps strictly zero-alloc.
 func (x *Index) Prepare(plan *scene.FramePlan, viewport geom.RectF) {
 	if x == nil {
 		return
 	}
-	needSort := x.needsSort
-	if !needSort && len(x.regions) > 1 {
-		for i := 1; i < len(x.regions); i++ {
-			if compareRegionKey(&x.regions[i-1], &x.regions[i], plan) > 0 {
-				needSort = true
-				break
-			}
-		}
-	}
-	if needSort {
-		slices.SortStableFunc(x.regions, func(a, b Region) int {
-			return compareRegionKey(&a, &b, plan)
-		})
-		x.needsSort = false
-		x.indexDirty = true
-	}
-	n := len(x.regions)
-	if cap(x.prepared) < n {
-		x.prepared = make([]preparedRegion, n)
-	} else {
-		x.prepared = x.prepared[:n]
-	}
 
+	// Stage 1: O(L) layer table.
 	layerCount := 0
 	if plan != nil {
 		layerCount = len(plan.Layers)
@@ -376,9 +455,20 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport geom.RectF) {
 	} else {
 		x.preparedLayers = x.preparedLayers[:needLayers]
 	}
+	if cap(x.layerPts) < needLayers {
+		x.layerPts = make([]preparedLayerPoint, needLayers)
+	} else {
+		x.layerPts = x.layerPts[:needLayers]
+	}
 	for li := range layerCount {
 		lg := &plan.Layers[li]
 		if !lg.Visible() || lg.Opacity <= 0 {
+			x.preparedLayers[li] = preparedLayer{}
+			continue
+		}
+		clipTier := lg.ClipTier()
+		if !lg.HasClipChain() && (clipTier == scene.ClipScissor || clipTier == scene.ClipRoundedSDF) &&
+			(lg.ClipBounds[2] <= 0 || lg.ClipBounds[3] <= 0) {
 			x.preparedLayers[li] = preparedLayer{}
 			continue
 		}
@@ -396,7 +486,7 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport geom.RectF) {
 			x.preparedLayers[li] = preparedLayer{
 				clipBounds:   lg.ClipBounds,
 				clipRadii:    lg.ClipRadii,
-				clipTier:     lg.ClipTier(),
+				clipTier:     clipTier,
 				clipAux:      lg.ClipAux,
 				hasClipChain: lg.HasClipChain(),
 				visible:      true,
@@ -416,7 +506,7 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport geom.RectF) {
 			invXform:     inv,
 			clipBounds:   lg.ClipBounds,
 			clipRadii:    lg.ClipRadii,
-			clipTier:     lg.ClipTier(),
+			clipTier:     clipTier,
 			clipAux:      lg.ClipAux,
 			hasClipChain: lg.HasClipChain(),
 			axisAligned:  tr[1] == 0 && tr[2] == 0 && tr[0] >= 0 && tr[3] >= 0,
@@ -432,102 +522,108 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport geom.RectF) {
 		axisAligned: true,
 		identity:    true,
 		visible:     true,
+		xform3DIdx:  -1,
 	}
 
-	hasVP := viewport.W > 0 && viewport.H > 0
-	vpMaxX := float32(viewport.X + viewport.W)
-	vpMaxY := float32(viewport.Y + viewport.H)
-	vpMinX := float32(viewport.X)
-	vpMinY := float32(viewport.Y)
-
-	for i := range n {
-		r := &x.regions[i]
-		p := &x.prepared[i]
-		if r.Flags&FlagPassThrough != 0 || regionIsInert(r) {
-			*p = culledAABB
-			continue
-		}
-		lx0, ly0, lw, lh, okBounds := expandedLocalBounds(r)
-		if !okBounds {
-			*p = culledAABB
-			continue
-		}
-		lIdx := layerCount
-		if int(r.Layer) < layerCount {
-			lIdx = int(r.Layer)
-		}
-		pl := &x.preparedLayers[lIdx]
-		if !pl.visible {
-			*p = culledAABB
-			continue
-		}
-
-		var minX, minY, maxX, maxY float32
-		if pl.is3D {
-			wb, okProj := scene.ProjectRect(plan.Transforms3D[pl.xform3DIdx].M, geom.RectF{
-				X: float64(lx0),
-				Y: float64(ly0),
-				W: float64(lw),
-				H: float64(lh),
-			})
-			if !okProj {
-				*p = culledAABB
-				continue
+	// Stage 2: Region sorting and layer-local AABB cache (skipped on pure transform/scroll frames).
+	orderSeqChanged := !x.hasPrepared
+	if plan != nil {
+		if plan.LayerOrderSeq != 0 {
+			if plan.LayerOrderSeq != x.preparedOrderSeq {
+				orderSeqChanged = true
 			}
-			minX, minY = float32(wb.X), float32(wb.Y)
-			maxX, maxY = float32(wb.X+wb.W), float32(wb.Y+wb.H)
-		} else if pl.identity {
-			minX, minY, maxX, maxY = lx0, ly0, lx0+lw, ly0+lh
-		} else if pl.axisAligned {
-			minX = pl.tr[0]*lx0 + pl.tr[4]
-			minY = pl.tr[3]*ly0 + pl.tr[5]
-			maxX = pl.tr[0]*(lx0+lw) + pl.tr[4]
-			maxY = pl.tr[3]*(ly0+lh) + pl.tr[5]
+		} else if plan.LayersVersion != x.preparedLayerVer || plan.LayersResolveSeq != x.preparedResolveSeq {
+			orderSeqChanged = true
+		}
+	}
+
+	n := len(x.regions)
+	needSort := x.needsSort
+	if !needSort && n > 1 && (orderSeqChanged || x.needsOrderCheck) {
+		for i := 1; i < n; i++ {
+			if compareRegionKey(&x.regions[i-1], &x.regions[i], plan) > 0 {
+				needSort = true
+				break
+			}
+		}
+	}
+	if needSort {
+		slices.SortStableFunc(x.regions, func(a, b Region) int {
+			return compareRegionKey(&a, &b, plan)
+		})
+		x.needsSort = false
+		x.indexDirty = true
+	}
+	x.needsOrderCheck = false
+
+	if needSort || x.regionsDirty || !x.hasPrepared || len(x.prepared) != n || len(x.preparedLayerIdx) != n {
+		if cap(x.prepared) < n {
+			x.prepared = make([]preparedRegion, n)
 		} else {
-			minX, minY, maxX, maxY = transformAABB(pl.tr, lx0, ly0, lx0+lw, ly0+lh)
+			x.prepared = x.prepared[:n]
 		}
-		if pl.clipTier != scene.ClipNone {
-			cb := pl.clipBounds
-			if cb[2] > 0 && cb[3] > 0 {
-				minX = max(minX, cb[0])
-				minY = max(minY, cb[1])
-				maxX = min(maxX, cb[0]+cb[2])
-				maxY = min(maxY, cb[1]+cb[3])
-				if minX >= maxX || minY >= maxY {
-					*p = culledAABB
-					continue
-				}
-			} else if !pl.hasClipChain && (pl.clipTier == scene.ClipScissor || pl.clipTier == scene.ClipRoundedSDF) {
+		if cap(x.preparedLayerIdx) < n {
+			x.preparedLayerIdx = make([]uint16, n)
+		} else {
+			x.preparedLayerIdx = x.preparedLayerIdx[:n]
+		}
+		singleLayer := uint16(0)
+		isSingleLayer := n > 0
+		if isSingleLayer {
+			singleLayer = uint16(x.regions[0].Layer)
+		}
+		for i := range n {
+			r := &x.regions[i]
+			lRaw := uint16(r.Layer)
+			x.preparedLayerIdx[i] = lRaw
+			if lRaw != singleLayer {
+				isSingleLayer = false
+			}
+			p := &x.prepared[i]
+			if r.Flags&FlagPassThrough != 0 || regionIsInert(r) {
 				*p = culledAABB
 				continue
 			}
+			lx0, ly0, lw, lh, okBounds := expandedLocalBounds(r)
+			if !okBounds {
+				*p = culledAABB
+				continue
+			}
+			*p = preparedRegion{
+				minX: lx0,
+				minY: ly0,
+				maxX: lx0 + lw,
+				maxY: ly0 + lh,
+			}
 		}
-		if hasVP && (maxX <= vpMinX || minX >= vpMaxX || maxY <= vpMinY || minY >= vpMaxY) {
-			*p = culledAABB
-			continue
-		}
-		*p = preparedRegion{
-			minX: minX,
-			minY: minY,
-			maxX: maxX,
-			maxY: maxY,
-		}
+		x.singleLayer = singleLayer
+		x.isSingleLayer = isSingleLayer
+		x.regionsDirty = false
 	}
+
 	x.preparedVP = viewport
 	if plan != nil {
 		x.preparedLayerVer = plan.LayersVersion
 		x.preparedResolveSeq = plan.LayersResolveSeq
+		x.preparedOrderSeq = plan.LayerOrderSeq
 	} else {
 		x.preparedLayerVer = 0
 		x.preparedResolveSeq = 0
+		x.preparedOrderSeq = 0
 	}
+	x.hasPrepared = true
 	x.dirty = false
 }
 
 func (x *Index) ensurePrepared(plan *scene.FramePlan, viewport geom.RectF) {
-	if x.dirty || x.preparedVP != viewport || len(x.prepared) != len(x.regions) ||
-		len(x.preparedLayers) == 0 ||
-		(plan != nil && (x.preparedLayerVer != plan.LayersVersion || x.preparedResolveSeq != plan.LayersResolveSeq)) {
+	layerChanged := false
+	if plan != nil {
+		layerChanged = x.preparedLayerVer != plan.LayersVersion ||
+			x.preparedResolveSeq != plan.LayersResolveSeq ||
+			(plan.LayerOrderSeq != 0 && x.preparedOrderSeq != plan.LayerOrderSeq)
+	}
+	if x.dirty || !x.hasPrepared || x.preparedVP != viewport || len(x.prepared) != len(x.regions) ||
+		len(x.preparedLayers) == 0 || layerChanged {
 		x.Prepare(plan, viewport)
 	}
 }
@@ -572,27 +668,32 @@ func (x *Index) WorldToLocal(nodeID uint64, plan *scene.FramePlan, viewport geom
 	return lx - float32(r.Bounds.X), ly - float32(r.Bounds.Y), true
 }
 
-func (x *Index) matchPrepared(i int, plan *scene.FramePlan, px, py float32) (*Region, bool) {
+func (x *Index) prepareLayerPoints(plan *scene.FramePlan, px, py float32) {
+	layers := x.preparedLayers
+	pts := x.layerPts
+	for li := range layers {
+		pl := &layers[li]
+		if !pl.visible {
+			pts[li] = preparedLayerPoint{ok: false}
+			continue
+		}
+		if (pl.hasClipChain || pl.clipTier != scene.ClipNone) && !pointMatchesLayerClip(plan, pl, px, py) {
+			pts[li] = preparedLayerPoint{ok: false}
+			continue
+		}
+		lx, ly, okU := worldToLayerLocal(pl, plan, px, py)
+		if !okU || lx != lx || ly != ly {
+			pts[li] = preparedLayerPoint{ok: false}
+			continue
+		}
+		pts[li] = preparedLayerPoint{lx: lx, ly: ly, ok: true}
+	}
+}
+
+func (x *Index) matchLocalPrepared(i int, p *preparedRegion, lx, ly float32) (*Region, bool) {
 	r := &x.regions[i]
-	layerCount := len(x.preparedLayers) - 1
-	lIdx := layerCount
-	if int(r.Layer) < layerCount {
-		lIdx = int(r.Layer)
-	}
-	pl := &x.preparedLayers[lIdx]
-	if !pl.visible {
-		return nil, false
-	}
-	if (pl.hasClipChain || pl.clipTier != scene.ClipNone) && !pointMatchesLayerClip(plan, pl, px, py) {
-		return nil, false
-	}
-	lx, ly, okU := worldToLayerLocal(pl, plan, px, py)
-	if !okU {
-		return nil, false
-	}
-	if r.Radii != ([4]float32{}) || !pl.identity || pl.is3D {
-		lx0, ly0, lw, lh, okBounds := expandedLocalBounds(r)
-		if !okBounds || !pointInRoundedRect(lx, ly, lx0, ly0, lw, lh, r.Radii) {
+	if r.Radii != ([4]float32{}) {
+		if !pointInRoundedRect(lx, ly, p.minX, p.minY, p.maxX-p.minX, p.maxY-p.minY, r.Radii) {
 			return nil, false
 		}
 	}
@@ -605,24 +706,59 @@ func (x *Index) matchPrepared(i int, plan *scene.FramePlan, px, py float32) (*Re
 // HitTest returns the topmost visible, unclipped Region containing world (px, py)
 // within viewport, running in zero allocations.
 func (x *Index) HitTest(plan *scene.FramePlan, viewport geom.RectF, px, py float32) (Region, bool) {
-	if x == nil || len(x.regions) == 0 {
+	if x == nil || len(x.regions) == 0 || px != px || py != py {
 		return Region{}, false
 	}
-	x.ensurePrepared(plan, viewport)
 	if viewport.W > 0 && viewport.H > 0 {
 		if float64(px) < viewport.X || float64(py) < viewport.Y ||
 			float64(px) >= viewport.X+viewport.W || float64(py) >= viewport.Y+viewport.H {
 			return Region{}, false
 		}
 	}
+	x.ensurePrepared(plan, viewport)
+	x.prepareLayerPoints(plan, px, py)
 
 	prepared := x.prepared
+	layerCount := len(x.preparedLayers) - 1
+	layerPts := x.layerPts
+	if x.isSingleLayer {
+		lIdx := int(x.singleLayer)
+		if lIdx >= layerCount {
+			lIdx = layerCount
+		}
+		lp := layerPts[lIdx]
+		if !lp.ok {
+			return Region{}, false
+		}
+		lx, ly := lp.lx, lp.ly
+		for i := len(prepared) - 1; i >= 0; i-- {
+			p := &prepared[i]
+			if !(lx >= p.minX && lx < p.maxX && ly >= p.minY && ly < p.maxY) {
+				continue
+			}
+			if r, ok := x.matchLocalPrepared(i, p, lx, ly); ok {
+				return *r, true
+			}
+		}
+		return Region{}, false
+	}
+
+	layerIdx := x.preparedLayerIdx
 	for i := len(prepared) - 1; i >= 0; i-- {
-		p := &prepared[i]
-		if px < p.minX || px >= p.maxX || py < p.minY || py >= p.maxY {
+		lIdx := int(layerIdx[i])
+		if lIdx >= layerCount {
+			lIdx = layerCount
+		}
+		lp := &layerPts[lIdx]
+		if !lp.ok {
 			continue
 		}
-		if r, ok := x.matchPrepared(i, plan, px, py); ok {
+		p := &prepared[i]
+		lx, ly := lp.lx, lp.ly
+		if !(lx >= p.minX && lx < p.maxX && ly >= p.minY && ly < p.maxY) {
+			continue
+		}
+		if r, ok := x.matchLocalPrepared(i, p, lx, ly); ok {
 			return *r, true
 		}
 	}
@@ -644,24 +780,62 @@ func (x *Index) HitTestScroll(dst []Region, plan *scene.FramePlan, viewport geom
 
 func (x *Index) hitTestAll(dst []Region, plan *scene.FramePlan, viewport geom.RectF, px, py float32, stopAtOpaque bool) []Region {
 	out := dst[:0]
-	if x == nil || len(x.regions) == 0 {
+	if x == nil || len(x.regions) == 0 || px != px || py != py {
 		return out
 	}
-	x.ensurePrepared(plan, viewport)
 	if viewport.W > 0 && viewport.H > 0 {
 		if float64(px) < viewport.X || float64(py) < viewport.Y ||
 			float64(px) >= viewport.X+viewport.W || float64(py) >= viewport.Y+viewport.H {
 			return out
 		}
 	}
+	x.ensurePrepared(plan, viewport)
+	x.prepareLayerPoints(plan, px, py)
 
 	prepared := x.prepared
+	layerCount := len(x.preparedLayers) - 1
+	layerPts := x.layerPts
+	if x.isSingleLayer {
+		lIdx := int(x.singleLayer)
+		if lIdx >= layerCount {
+			lIdx = layerCount
+		}
+		lp := layerPts[lIdx]
+		if !lp.ok {
+			return out
+		}
+		lx, ly := lp.lx, lp.ly
+		for i := len(prepared) - 1; i >= 0; i-- {
+			p := &prepared[i]
+			if !(lx >= p.minX && lx < p.maxX && ly >= p.minY && ly < p.maxY) {
+				continue
+			}
+			if r, ok := x.matchLocalPrepared(i, p, lx, ly); ok {
+				out = append(out, *r)
+				if stopAtOpaque && r.Flags&FlagOpaque != 0 {
+					break
+				}
+			}
+		}
+		return out
+	}
+
+	layerIdx := x.preparedLayerIdx
 	for i := len(prepared) - 1; i >= 0; i-- {
-		p := &prepared[i]
-		if px < p.minX || px >= p.maxX || py < p.minY || py >= p.maxY {
+		lIdx := int(layerIdx[i])
+		if lIdx >= layerCount {
+			lIdx = layerCount
+		}
+		lp := &layerPts[lIdx]
+		if !lp.ok {
 			continue
 		}
-		if r, ok := x.matchPrepared(i, plan, px, py); ok {
+		p := &prepared[i]
+		lx, ly := lp.lx, lp.ly
+		if !(lx >= p.minX && lx < p.maxX && ly >= p.minY && ly < p.maxY) {
+			continue
+		}
+		if r, ok := x.matchLocalPrepared(i, p, lx, ly); ok {
 			out = append(out, *r)
 			if stopAtOpaque && r.Flags&FlagOpaque != 0 {
 				break

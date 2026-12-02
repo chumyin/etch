@@ -752,19 +752,25 @@ func TestHitPreparedRegionSizeAndPreCull(t *testing.T) {
 	for i := range idx.regions {
 		got := idx.prepared[i]
 		switch id := idx.regions[i].NodeID; id {
-		case 1, 2, 3, 4:
+		case 1, 2:
 			if got != culledAABB {
 				t.Fatalf("node %d expected pre-culled AABB, got %+v", id, got)
 			}
 		case 5:
-			want := preparedRegion{minX: 110, minY: 110, maxX: 150, maxY: 150}
+			want := preparedRegion{minX: 110, minY: 110, maxX: 190, maxY: 190}
 			if got != want {
-				t.Fatalf("node 5 tightened AABB = %+v, want %+v", got, want)
+				t.Fatalf("node 5 local AABB = %+v, want %+v", got, want)
 			}
 		}
 	}
+	if int(emptyClipLayer) >= len(idx.preparedLayers) || idx.preparedLayers[emptyClipLayer].visible {
+		t.Fatalf("expected empty scissor clip layer %d marked non-visible", emptyClipLayer)
+	}
 	if r, ok := idx.HitTest(plan, vp, 160, 160); ok {
-		t.Fatalf("expected hit outside tightened clip to miss, got %+v", r)
+		t.Fatalf("expected hit outside layer clip to miss, got %+v", r)
+	}
+	if r, ok := idx.HitTest(plan, vp, 20, 20); ok {
+		t.Fatalf("expected hit on node 3/4 outside clip or on empty clip layer to miss, got %+v", r)
 	}
 	if r, ok := idx.HitTest(plan, vp, 120, 120); !ok || r.NodeID != 5 {
 		t.Fatalf("expected hit on region 5 at (120,120), got %+v ok=%v", r, ok)
@@ -772,6 +778,49 @@ func TestHitPreparedRegionSizeAndPreCull(t *testing.T) {
 	// NaN coordinates must never match.
 	if r, ok := idx.HitTest(plan, vp, float32(math.NaN()), float32(math.NaN())); ok {
 		t.Fatalf("NaN coordinates matched region %+v", r)
+	}
+}
+
+func TestHitIndexSwapRemoveAndDuplicates(t *testing.T) {
+	sc := scene.NewScene(nil)
+	vp := geom.RectF{X: 0, Y: 0, W: 400, H: 400}
+	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+
+	idx := NewIndex()
+	for i := range 20 {
+		idx.Add(Region{NodeID: uint64(i + 1), Owner: 1, Bounds: geom.RectF{X: 0, Y: float64(i * 10), W: 50, H: 10}, Flags: FlagHoverable})
+	}
+	allocs := testing.AllocsPerRun(50, func() {
+		idx.Add(Region{NodeID: 999, Owner: 1, Bounds: geom.RectF{X: 0, Y: 0, W: 10, H: 10}, Flags: FlagHoverable})
+		if !idx.Remove(999) {
+			t.Fatal("Remove(999) failed")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op for Add+Remove fast path, got %v", allocs)
+	}
+
+	// Overlapping regions must still resolve in exact ascending Order after swap-remove.
+	idx.Reset()
+	idx.Add(Region{NodeID: 1, Owner: 1, Order: 1, Bounds: geom.RectF{X: 0, Y: 0, W: 40, H: 40}, Flags: FlagHoverable})
+	idx.Add(Region{NodeID: 2, Owner: 1, Order: 2, Bounds: geom.RectF{X: 0, Y: 0, W: 40, H: 40}, Flags: FlagHoverable})
+	idx.Add(Region{NodeID: 3, Owner: 1, Order: 3, Bounds: geom.RectF{X: 0, Y: 0, W: 40, H: 40}, Flags: FlagHoverable})
+	if !idx.Remove(1) {
+		t.Fatal("Remove(1) failed")
+	}
+	if r, ok := idx.HitTest(plan, vp, 10, 10); !ok || r.NodeID != 3 {
+		t.Fatalf("expected Order=3 region 3 on top after swap-remove of region 1, got %+v ok=%v", r, ok)
+	}
+
+	// Duplicate NodeID across different owners falls back safely to linear compaction.
+	idx.Reset()
+	idx.Add(Region{NodeID: 7, Owner: 10, Bounds: geom.RectF{X: 0, Y: 0, W: 20, H: 20}, Flags: FlagHoverable})
+	idx.Add(Region{NodeID: 7, Owner: 20, Bounds: geom.RectF{X: 30, Y: 0, W: 20, H: 20}, Flags: FlagHoverable})
+	if !idx.RemoveOwnedNode(10, 7) || idx.Len() != 1 {
+		t.Fatalf("expected RemoveOwnedNode(10, 7) to remove 1 leaving 1, len=%d", idx.Len())
+	}
+	if !idx.Remove(7) || idx.Len() != 0 {
+		t.Fatalf("expected Remove(7) to clear remaining duplicate, len=%d", idx.Len())
 	}
 }
 
