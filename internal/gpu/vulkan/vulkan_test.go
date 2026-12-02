@@ -1450,3 +1450,63 @@ func TestVulkanClipA8MaskParity(t *testing.T) {
 		t.Logf("%s ClipA8Mask parity verified: non-blur maxDelta=%d/255", tc.name, maxDelta)
 	}
 }
+
+func TestProgressiveBlurRootPassReusesPassRTs(t *testing.T) {
+	const w, h = 128, 128
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	vk, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vk.Destroy()
+
+	sc := scene.NewScene(nil)
+	lBlur, _ := sc.Layers().Alloc(scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	bgParam, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.1, 0.2, 0.3, 1}})
+	_ = sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.RectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, bgParam, 0),
+	})
+	cBlur := sc.AllocChunk(lBlur, 1, []scene.Primitive{
+		scene.ProgressiveBackdropBlurPrimitive(lBlur, 8, 8, 96, 28, [4]float32{8, 8, 8, 8}, 10, 0, 1, 0.1, scene.PrimFlagInlineColor),
+		scene.ProgressiveBackdropBlurPrimitive(lBlur, 8, 88, 96, 28, [4]float32{8, 8, 8, 8}, 10, 0, -1, 0.1, scene.PrimFlagInlineColor),
+	})
+
+	for i := range 40 {
+		sc.Params().Set(bgParam, scene.ParamEntry{Color: [4]float32{0.1 + float32(i%5)*0.05, 0.2, 0.35, 1}})
+		plan := sc.Compile(image.Rect(0, 0, w, h), 1, i+1)
+		if _, err := vk.Render(plan, gpu.Resources{}); err != nil {
+			t.Fatalf("frame %d render: %v", i, err)
+		}
+		if len(vk.passRTs) > 2 {
+			t.Fatalf("frame %d: passRTs leaked (len=%d > 2)", i, len(vk.passRTs))
+		}
+		for idx, rt := range vk.passRTs {
+			if rt.inUse {
+				t.Fatalf("frame %d: passRT[%d] remained inUse=true after Render", i, idx)
+			}
+		}
+	}
+	if len(vk.passRTs) == 0 {
+		t.Fatal("expected pooled passRTs to be acquired during progressive blur frames")
+	}
+
+	sc.FreeChunk(cBlur)
+	for i := range 35 {
+		sc.Params().Set(bgParam, scene.ParamEntry{Color: [4]float32{0.15 + float32(i%5)*0.04, 0.25, 0.35, 1}})
+		plan := sc.Compile(image.Rect(0, 0, w, h), 1, 41+i)
+		if _, err := vk.Render(plan, gpu.Resources{}); err != nil {
+			t.Fatalf("cooldown frame %d render: %v", i, err)
+		}
+	}
+	if len(vk.passRTs) != 0 {
+		t.Fatalf("expected stale passRTs to be reaped after 35 frames without blur, got len=%d", len(vk.passRTs))
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d", errs)
+	}
+}

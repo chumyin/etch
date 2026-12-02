@@ -1790,3 +1790,61 @@ func TestMetalBlurPreservesSubsequentUnclippedScissor(t *testing.T) {
 		t.Fatalf("expected full-viewport quad outside blur rect at (56,56), got RGBA=%v", pix[o:o+4])
 	}
 }
+
+func TestProgressiveBlurRootPassReusesPassRTs(t *testing.T) {
+	const w, h = 128, 128
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	sc := scene.NewScene(nil)
+	lBlur, _ := sc.Layers().Alloc(scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	bgParam, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.1, 0.2, 0.3, 1}})
+	_ = sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.RectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, bgParam, 0),
+	})
+	cBlur := sc.AllocChunk(lBlur, 1, []scene.Primitive{
+		scene.ProgressiveBackdropBlurPrimitive(lBlur, 8, 8, 96, 28, [4]float32{8, 8, 8, 8}, 10, 0, 1, 0.1, scene.PrimFlagInlineColor),
+		scene.ProgressiveBackdropBlurPrimitive(lBlur, 8, 88, 96, 28, [4]float32{8, 8, 8, 8}, 10, 0, -1, 0.1, scene.PrimFlagInlineColor),
+	})
+
+	for i := range 40 {
+		sc.Params().Set(bgParam, scene.ParamEntry{Color: [4]float32{0.1 + float32(i%5)*0.05, 0.2, 0.35, 1}})
+		plan := sc.Compile(image.Rect(0, 0, w, h), 1, i+1)
+		if _, err := mtl.Render(plan, gpu.Resources{}); err != nil {
+			t.Fatalf("frame %d render: %v", i, err)
+		}
+		if len(mtl.passRTs) > 2 {
+			t.Fatalf("frame %d: passRTs leaked (len=%d > 2)", i, len(mtl.passRTs))
+		}
+		for idx, rt := range mtl.passRTs {
+			if rt.inUse {
+				t.Fatalf("frame %d: passRT[%d] remained inUse=true after Render", i, idx)
+			}
+		}
+	}
+	if len(mtl.passRTs) == 0 {
+		t.Fatal("expected pooled passRTs to be acquired during progressive blur frames")
+	}
+
+	// Render 35 frames without progressive blur to verify idle reaping returns len(passRTs) to 0.
+	sc.FreeChunk(cBlur)
+	for i := range 35 {
+		sc.Params().Set(bgParam, scene.ParamEntry{Color: [4]float32{0.15 + float32(i%5)*0.04, 0.25, 0.35, 1}})
+		plan := sc.Compile(image.Rect(0, 0, w, h), 1, 41+i)
+		if _, err := mtl.Render(plan, gpu.Resources{}); err != nil {
+			t.Fatalf("cooldown frame %d render: %v", i, err)
+		}
+	}
+	if len(mtl.passRTs) != 0 {
+		t.Fatalf("expected stale passRTs to be reaped after 35 frames without blur, got len=%d", len(mtl.passRTs))
+	}
+}

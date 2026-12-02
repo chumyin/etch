@@ -703,6 +703,11 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		xform3DCount: uint32(len(plan.Transforms3D)),
 	}
 
+	defer func() {
+		if len(r.passRTs) > 0 {
+			r.releaseFramePassRTs(frame)
+		}
+	}()
 	if plan.Flags&scene.PlanHasPasses != 0 && len(plan.Passes) > 0 {
 		if err := r.encodePassGraph(cmd, targetTex, loadAction, needStencil, plan, res, scale, frame, &stats); err != nil {
 			r.abortFrame()

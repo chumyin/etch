@@ -886,6 +886,11 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			needStencil:    stencilVW != 0,
 		}
 
+		defer func() {
+			if len(r.passRTs) > 0 {
+				r.releaseFramePassRTs(frame)
+			}
+		}()
 		if plan.Flags&scene.PlanHasPasses != 0 && len(plan.Passes) > 0 {
 			if err := r.renderPassGraph(cmd, rootT, colorLoad, plan, res, scale, frame, damageUnion, &stats); err != nil {
 				return abortRender(err)
