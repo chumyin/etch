@@ -324,15 +324,20 @@ func (v *View) nodeInteractIf(id NodeID) *nodeInteract {
 	return &v.interacts[iIdx]
 }
 
-func (v *View) removeLayoutHoverNode(id NodeID) {
-	for i, x := range v.layoutHoverNodes {
+func removeNodeIDFromSlice(dst *[]NodeID, id NodeID) {
+	s := *dst
+	for i, x := range s {
 		if x == id {
-			last := len(v.layoutHoverNodes) - 1
-			v.layoutHoverNodes[i] = v.layoutHoverNodes[last]
-			v.layoutHoverNodes = v.layoutHoverNodes[:last]
+			last := len(s) - 1
+			s[i] = s[last]
+			*dst = s[:last]
 			return
 		}
 	}
+}
+
+func (v *View) removeLayoutHoverNode(id NodeID) {
+	removeNodeIDFromSlice(&v.layoutHoverNodes, id)
 }
 
 func (v *View) resetNodeInteractOnReuse(hk *nodeHook) {
@@ -343,6 +348,7 @@ func (v *View) resetNodeInteractOnReuse(hk *nodeHook) {
 	v.freeNodeAccess(in)
 	v.releaseInteractRareSlabs(in)
 	if in.hasDropTarget {
+		removeNodeIDFromSlice(&v.dropTargetNodes, hk.node)
 		v.dropFormatsDirty = true
 	}
 	if in.hasLayoutHover {
@@ -351,8 +357,8 @@ func (v *View) resetNodeInteractOnReuse(hk *nodeHook) {
 			v.layoutHoverCount--
 		}
 	}
-	if in.captureShortcuts && v.shortcutCaptureCount > 0 {
-		v.shortcutCaptureCount--
+	if in.captureShortcuts {
+		removeNodeIDFromSlice(&v.shortcutCaptureNodes, hk.node)
 	}
 	*in = nodeInteract{node: hk.node}
 }
@@ -375,6 +381,7 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 		v.syncTextInput()
 	}
 	if in.hasDropTarget {
+		removeNodeIDFromSlice(&v.dropTargetNodes, hk.node)
 		v.dropFormatsDirty = true
 	}
 	if in.hasLayoutHover {
@@ -383,8 +390,8 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 			v.layoutHoverCount--
 		}
 	}
-	if in.captureShortcuts && v.shortcutCaptureCount > 0 {
-		v.shortcutCaptureCount--
+	if in.captureShortcuts {
+		removeNodeIDFromSlice(&v.shortcutCaptureNodes, hk.node)
 	}
 	*in = nodeInteract{}
 	v.freeInteracts = append(v.freeInteracts, idx)

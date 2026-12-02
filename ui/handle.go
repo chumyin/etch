@@ -754,8 +754,8 @@ func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
 			n.layoutFlags &^= layoutFlagOnLayout
 			if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].hookIdx != 0 {
 				hk := &v.nodeHooks[v.coldLayouts[n.coldLayout].hookIdx]
-				if hk.onLayout != nil && v.onLayoutCount > 0 {
-					v.onLayoutCount--
+				if hk.onLayout != nil {
+					removeNodeIDFromSlice(&v.onLayoutNodes, h.id)
 				}
 				hk.onLayout = nil
 			}
@@ -763,7 +763,7 @@ func (h Handle) OnLayout(fn func(bounds, visible geom.RectF)) Handle {
 		}
 		hk := v.allocNodeHook(h.id, v.allocColdLayout(n))
 		if hk.onLayout == nil {
-			v.onLayoutCount++
+			v.onLayoutNodes = append(v.onLayoutNodes, h.id)
 		}
 		hk.onLayout = fn
 		n.layoutFlags |= layoutFlagOnLayout

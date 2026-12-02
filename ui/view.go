@@ -85,10 +85,11 @@ type View struct {
 	accessDescribedBuf    []uint64
 	accessErrMsgBuf       []uint64
 	accessOrderBuf        [][]uint64
-	onLayoutCount         int
+	onLayoutNodes         []NodeID
 	layoutHoverCount      int
 	layoutHoverNodes      []NodeID
-	shortcutCaptureCount  int
+	shortcutCaptureNodes  []NodeID
+	dropTargetNodes       []NodeID
 	hitOwner              uint32
 	hitRegionOrder        uint32
 	hitOrderDirty         bool
@@ -389,6 +390,11 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.clearTextInputState()
 	v.surf.SetShortcutCapture(false)
 	v.hitSubtreeBits = v.hitSubtreeBits[:0]
+	v.onLayoutNodes = v.onLayoutNodes[:0]
+	v.layoutHoverNodes = v.layoutHoverNodes[:0]
+	v.layoutHoverCount = 0
+	v.shortcutCaptureNodes = v.shortcutCaptureNodes[:0]
+	v.dropTargetNodes = v.dropTargetNodes[:0]
 	v.hitRegionOrder = 0
 	v.hitOrderDirty = false
 }
@@ -905,7 +911,7 @@ func (v *View) onLayout(s *engine.Surface, dirty geom.DirtyScope) {
 	}
 	v.flushTextLeaves()
 	v.layoutAll()
-	if v.onLayoutCount > 0 && v.dispatchOnLayoutHooks() {
+	if len(v.onLayoutNodes) > 0 && v.dispatchOnLayoutHooks() {
 		if v.rebuildDirtyScopesInPlace() {
 			v.flushTextLeaves()
 			v.layoutAll()

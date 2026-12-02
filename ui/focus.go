@@ -47,9 +47,9 @@ func (v *View) setNodeFocusNode(id NodeID, fn FocusNode) {
 	in.captureShortcuts = fn.CaptureShortcuts
 	if fn.CaptureShortcuts != prevCap {
 		if fn.CaptureShortcuts {
-			v.shortcutCaptureCount++
-		} else if v.shortcutCaptureCount > 0 {
-			v.shortcutCaptureCount--
+			v.shortcutCaptureNodes = append(v.shortcutCaptureNodes, id)
+		} else {
+			removeNodeIDFromSlice(&v.shortcutCaptureNodes, id)
 		}
 	}
 	if fn.Trap {
@@ -118,9 +118,9 @@ func (v *View) setNodeCaptureShortcuts(id NodeID, on bool) {
 	in.captureShortcuts = on
 	if on != prevCap {
 		if on {
-			v.shortcutCaptureCount++
-		} else if v.shortcutCaptureCount > 0 {
-			v.shortcutCaptureCount--
+			v.shortcutCaptureNodes = append(v.shortcutCaptureNodes, id)
+		} else {
+			removeNodeIDFromSlice(&v.shortcutCaptureNodes, id)
 		}
 	}
 }
@@ -498,7 +498,7 @@ func (v *View) syncShortcutCapture() {
 	if v.surf == nil {
 		return
 	}
-	if v.shortcutCaptureCount == 0 {
+	if len(v.shortcutCaptureNodes) == 0 {
 		v.surf.SetShortcutCapture(false)
 		return
 	}
@@ -515,9 +515,9 @@ func (v *View) syncShortcutCapture() {
 	}
 	// Also active if a visible non-focusable container enables CaptureShortcuts while mounted.
 	if !active {
-		for i := 1; i < len(v.interacts); i++ {
-			in := &v.interacts[i]
-			if in.node != 0 && in.captureShortcuts && !in.hasFocus && v.isNodeVisibleInTree(in.node) && !v.isNodeInExitingPresence(in.node) {
+		for _, id := range v.shortcutCaptureNodes {
+			in := v.nodeInteractIf(id)
+			if in != nil && in.captureShortcuts && !in.hasFocus && v.isNodeVisibleInTree(id) && !v.isNodeInExitingPresence(id) {
 				active = true
 				break
 			}

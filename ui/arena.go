@@ -1247,8 +1247,8 @@ func (v *View) freeNodeHook(cl *coldLayout) {
 	}
 	idx := cl.hookIdx
 	hk := &v.nodeHooks[idx]
-	if hk.onLayout != nil && v.onLayoutCount > 0 {
-		v.onLayoutCount--
+	if hk.onLayout != nil {
+		removeNodeIDFromSlice(&v.onLayoutNodes, hk.node)
 	}
 	if hk.hasHitRegion {
 		v.removeNodeHitRegion(hk.node)
@@ -1749,9 +1749,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 			hk.custom = nil
 			if hk.onLayout != nil {
 				hk.onLayout = nil
-				if v.onLayoutCount > 0 {
-					v.onLayoutCount--
-				}
+				removeNodeIDFromSlice(&v.onLayoutNodes, hk.node)
 			}
 			if hk.interactIdx != 0 {
 				v.resetNodeInteractOnReuse(hk)

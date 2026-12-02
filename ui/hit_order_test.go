@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/transfer"
 )
 
 func TestHitOrderReorderInsertUnhideAndTrailingModal(t *testing.T) {
@@ -114,5 +115,88 @@ func TestHitOrderReorderInsertUnhideAndTrailingModal(t *testing.T) {
 	clickAt(120, 10, 50*time.Millisecond)
 	if bgClicks != 1 {
 		t.Fatalf("expected bg click after unmounting trailing modal, bg=%d", bgClicks)
+	}
+}
+
+func TestCompactActiveHookListsLifecycle(t *testing.T) {
+	mounted := NewState(true)
+	enabled := NewState(true)
+	onLayoutCount := 0
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c).Size(Px(200), Px(200)).Body(func() {
+			if mounted.Get(c) {
+				h := Box(c.KeyStr("target")).Size(Px(100), Px(50))
+				if enabled.Get(c) {
+					h.OnLayout(func(_, _ geom.RectF) { onLayoutCount++ }).
+						CaptureShortcuts(true).
+						DropTarget(DropTarget{AcceptFormats: []transfer.Format{transfer.Text}})
+				} else {
+					h.OnLayout(nil).
+						CaptureShortcuts(false)
+				}
+			}
+		})
+	}, TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	if len(tv.View.onLayoutNodes) != 1 || len(tv.View.shortcutCaptureNodes) != 1 || len(tv.View.dropTargetNodes) != 1 {
+		t.Fatalf("expected 1 active entry in each compact list on mount, got onLayout=%d shortcut=%d drop=%d",
+			len(tv.View.onLayoutNodes), len(tv.View.shortcutCaptureNodes), len(tv.View.dropTargetNodes))
+	}
+	if onLayoutCount != 1 {
+		t.Fatalf("expected initial OnLayout call, got %d", onLayoutCount)
+	}
+	if !tv.Harness.ShortcutCapture() {
+		t.Fatal("expected ShortcutCapture() true while CaptureShortcuts node mounted")
+	}
+	if fmts := tv.Harness.DropFormats(); len(fmts) != 1 || fmts[0] != transfer.Text {
+		t.Fatalf("expected [Text] DropFormats(), got %v", fmts)
+	}
+
+	// Toggle off in place (reuses node cleanly without leaking compact list entries).
+	enabled.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	if len(tv.View.onLayoutNodes) != 0 || len(tv.View.shortcutCaptureNodes) != 0 || len(tv.View.dropTargetNodes) != 0 {
+		t.Fatalf("expected 0 entries after disabling hooks on reuse, got onLayout=%d shortcut=%d drop=%d",
+			len(tv.View.onLayoutNodes), len(tv.View.shortcutCaptureNodes), len(tv.View.dropTargetNodes))
+	}
+	if tv.Harness.ShortcutCapture() {
+		t.Fatal("expected ShortcutCapture() false after disabling")
+	}
+	if fmts := tv.Harness.DropFormats(); len(fmts) != 0 {
+		t.Fatalf("expected empty DropFormats() after disabling, got %v", fmts)
+	}
+
+	// Re-enable in place.
+	enabled.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	if len(tv.View.onLayoutNodes) != 1 || len(tv.View.shortcutCaptureNodes) != 1 || len(tv.View.dropTargetNodes) != 1 {
+		t.Fatalf("expected 1 active entry in each list after re-enable, got onLayout=%d shortcut=%d drop=%d",
+			len(tv.View.onLayoutNodes), len(tv.View.shortcutCaptureNodes), len(tv.View.dropTargetNodes))
+	}
+	if !tv.Harness.ShortcutCapture() {
+		t.Fatal("expected ShortcutCapture() true after re-enable")
+	}
+	if fmts := tv.Harness.DropFormats(); len(fmts) != 1 || fmts[0] != transfer.Text {
+		t.Fatalf("expected [Text] DropFormats() after re-enable, got %v", fmts)
+	}
+
+	// Unmount cleanly clears all compact active lists.
+	mounted.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	if len(tv.View.onLayoutNodes) != 0 || len(tv.View.shortcutCaptureNodes) != 0 || len(tv.View.dropTargetNodes) != 0 {
+		t.Fatalf("expected 0 entries after unmount, got onLayout=%d shortcut=%d drop=%d",
+			len(tv.View.onLayoutNodes), len(tv.View.shortcutCaptureNodes), len(tv.View.dropTargetNodes))
+	}
+	if tv.Harness.ShortcutCapture() {
+		t.Fatal("expected ShortcutCapture() false after unmount")
+	}
+	if fmts := tv.Harness.DropFormats(); len(fmts) != 0 {
+		t.Fatalf("expected empty DropFormats() after unmount, got %v", fmts)
 	}
 }

@@ -235,15 +235,17 @@ func (v *View) nodeBoundsAndVisible(id NodeID) (bounds, visible geom.RectF) {
 }
 
 func (v *View) dispatchOnLayoutHooks() bool {
-	if len(v.nodeHooks) <= 1 || v.onLayoutCount == 0 {
+	if len(v.onLayoutNodes) == 0 {
 		return false
 	}
 	v.onLayoutScratch = v.onLayoutScratch[:0]
-	for i := 1; i < len(v.nodeHooks); i++ {
-		hk := &v.nodeHooks[i]
-		if hk.onLayout != nil && hk.node != 0 && int(hk.node) < len(v.nodes) &&
-			v.nodes[hk.node].isAlive() && !v.nodes[hk.node].isCollapsed() {
-			v.onLayoutScratch = append(v.onLayoutScratch, hk.node)
+	for _, id := range v.onLayoutNodes {
+		if id != 0 && int(id) < len(v.nodes) && v.nodes[id].isAlive() && !v.nodes[id].isCollapsed() {
+			if clIdx := v.nodes[id].coldLayout; clIdx != 0 {
+				if hkIdx := v.coldLayouts[clIdx].hookIdx; hkIdx != 0 && v.nodeHooks[hkIdx].onLayout != nil {
+					v.onLayoutScratch = append(v.onLayoutScratch, id)
+				}
+			}
 		}
 	}
 	if len(v.onLayoutScratch) == 0 {

@@ -113,9 +113,18 @@ func (v *View) setNodeDragSource(id NodeID, ds DragSource) {
 
 func (v *View) setNodeDropTarget(id NodeID, dt DropTarget) {
 	in := v.allocNodeInteract(id)
+	prevDrop := in.hasDropTarget
 	v.allocDropTargetSlot(in, dt)
-	in.hasDropTarget = dt.OnDragOver != nil || dt.OnDrop != nil || dt.OnDragEnter != nil || dt.OnDragLeave != nil || len(dt.AcceptFormats) > 0
-	if in.hasDropTarget {
+	wantDrop := dt.OnDragOver != nil || dt.OnDrop != nil || dt.OnDragEnter != nil || dt.OnDragLeave != nil || len(dt.AcceptFormats) > 0
+	in.hasDropTarget = wantDrop
+	if wantDrop != prevDrop {
+		if wantDrop {
+			v.dropTargetNodes = append(v.dropTargetNodes, id)
+		} else {
+			removeNodeIDFromSlice(&v.dropTargetNodes, id)
+		}
+		v.dropFormatsDirty = true
+	} else if wantDrop {
 		v.dropFormatsDirty = true
 	}
 }
@@ -654,10 +663,10 @@ func (v *View) syncDropFormats() {
 	}
 	v.dropFormatsDirty = false
 	fmts := v.dropFormatsScratch[:0]
-	if len(v.dropTargets) > 1 {
-		for i := 1; i < len(v.interacts); i++ {
-			in := &v.interacts[i]
-			if in.node == 0 || !in.hasDropTarget || !v.isNodeVisibleInTree(in.node) || v.isNodeInExitingPresence(in.node) {
+	if len(v.dropTargetNodes) > 0 {
+		for _, id := range v.dropTargetNodes {
+			in := v.nodeInteractIf(id)
+			if in == nil || !in.hasDropTarget || !v.isNodeVisibleInTree(id) || v.isNodeInExitingPresence(id) {
 				continue
 			}
 			if dt := in.dropTargetAt(v); dt != nil {
