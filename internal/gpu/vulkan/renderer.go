@@ -131,6 +131,8 @@ type Renderer struct {
 	blurBars              [1 + blurPyramidLevels]vkImageMemoryBarrier
 	regScratch            vkBufferImageCopy
 	curTexDS              vkDescriptorSet
+	backdropDSScratch     [3]vkDescriptorSet
+	curRenderArea         image.Rectangle
 
 	curSlot            int
 	transientSnapIdx   int
@@ -866,9 +868,15 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 
 	if len(r.dirtyRects) > 0 {
 		clearFull := fullDamage || (len(r.dirtyRects) == 1 && r.dirtyRects[0] == fullRect)
+		renderArea := fullRect
 		colorLoad := uint32(vkAttachmentLoadOpLoad)
 		if clearFull {
 			colorLoad = vkAttachmentLoadOpClear
+		} else if len(r.dirtyRects) == 1 {
+			renderArea = r.dirtyRects[0]
+			colorLoad = vkAttachmentLoadOpClear
+		} else if !damageUnion.Empty() {
+			renderArea = damageUnion
 		}
 		abortRender := func(err error) (gpu.FrameStats, error) {
 			_ = r.cs.call1NoPtr(r.dev.dp.endCommandBuffer, cmd)
@@ -896,11 +904,11 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			}
 		}()
 		if plan.Flags&scene.PlanHasPasses != 0 && len(plan.Passes) > 0 {
-			if err := r.renderPassGraph(cmd, rootT, colorLoad, plan, res, scale, frame, damageUnion, &stats); err != nil {
+			if err := r.renderPassGraph(cmd, rootT, renderArea, colorLoad, plan, res, scale, frame, damageUnion, &stats); err != nil {
 				return abortRender(err)
 			}
 		} else {
-			r.beginDynamicRenderingArea(cmd, targetVW, stencilVW, r.width, r.height, colorLoad, vkAttachmentLoadOpClear)
+			r.beginDynamicRenderingRect(cmd, targetVW, stencilVW, r.width, r.height, renderArea, colorLoad, vkAttachmentLoadOpClear)
 			if colorLoad == vkAttachmentLoadOpLoad {
 				r.clearDirtyColorRects(cmd)
 			}
@@ -1191,6 +1199,11 @@ func (r *Renderer) clearStencilAttachment(cmd vkCommandBuffer, area image.Rectan
 }
 
 func (r *Renderer) beginDynamicRenderingArea(cmd vkCommandBuffer, colorVW, stencilVW vkImageView, w, h int, colorLoad, stencilLoad uint32) {
+	r.beginDynamicRenderingRect(cmd, colorVW, stencilVW, w, h, image.Rect(0, 0, w, h), colorLoad, stencilLoad)
+}
+
+func (r *Renderer) beginDynamicRenderingRect(cmd vkCommandBuffer, colorVW, stencilVW vkImageView, w, h int, renderArea image.Rectangle, colorLoad, stencilLoad uint32) {
+	r.curRenderArea = renderArea
 	r.colorAttScratch = vkRenderingAttachmentInfo{
 		SType:       vkStructureTypeRenderingAttachmentInfo,
 		ImageView:   colorVW,
@@ -1210,8 +1223,11 @@ func (r *Renderer) beginDynamicRenderingArea(cmd vkCommandBuffer, colorVW, stenc
 		pStencil = &r.stencilAttScratch
 	}
 	r.riScratch = vkRenderingInfo{
-		SType:                vkStructureTypeRenderingInfo,
-		RenderArea:           vkRect2D{Extent: vkExtent2D{Width: uint32(w), Height: uint32(h)}},
+		SType: vkStructureTypeRenderingInfo,
+		RenderArea: vkRect2D{
+			Offset: vkOffset2D{X: int32(renderArea.Min.X), Y: int32(renderArea.Min.Y)},
+			Extent: vkExtent2D{Width: uint32(renderArea.Dx()), Height: uint32(renderArea.Dy())},
+		},
 		LayerCount:           1,
 		ColorAttachmentCount: 1,
 		PColorAttachments:    &r.colorAttScratch,
@@ -1648,18 +1664,25 @@ func (r *Renderer) encodeBackdropBlur(
 		flags:        blurFlags,
 	}
 
-	r.beginDynamicRenderingArea(cmd, t.vw, t.stencilVW, t.w, t.h, vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear)
-	r.cs.call3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointGraphics, uintptr(compPSO))
-	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
-		uintptr(r.dev.plBackdrop), 0, 1, uintptr(unsafe.Pointer(&r.slabs.descSets[r.curSlot])), 0, 0)
-	r.curTexDS = compositeDS
-	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
-		uintptr(r.dev.plBackdrop), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
-	if clipDS != 0 {
-		r.curTexDS = clipDS
-		r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
-			uintptr(r.dev.plBackdrop), 2, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
+	reopenArea := image.Rect(0, 0, t.w, t.h)
+	if !damageUnion.Empty() {
+		if clamped := damageUnion.Sub(image.Pt(t.origX, t.origY)).Intersect(reopenArea); !clamped.Empty() {
+			reopenArea = clamped
+		}
 	}
+	r.beginDynamicRenderingRect(cmd, t.vw, t.stencilVW, t.w, t.h, reopenArea, vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear)
+	r.cs.call3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointGraphics, uintptr(compPSO))
+	effClipDS := clipDS
+	if effClipDS == 0 {
+		effClipDS = r.store.whiteTex.descSet
+	}
+	r.backdropDSScratch = [3]vkDescriptorSet{
+		r.slabs.descSets[r.curSlot],
+		compositeDS,
+		effClipDS,
+	}
+	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+		uintptr(r.dev.plBackdrop), 0, 3, uintptr(unsafe.Pointer(&r.backdropDSScratch[0])), 0, 0)
 	r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(r.dev.plBackdrop),
 		vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.bu), uintptr(unsafe.Pointer(&r.bu)))
 

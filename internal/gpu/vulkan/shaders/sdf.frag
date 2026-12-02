@@ -11,22 +11,15 @@ layout(push_constant) uniform PC {
 };
 
 layout(location = 0) in vec2 v_local_px;
-layout(location = 1) in vec2 v_world_px;
+layout(location = 1) in vec2 v_p_centered;
 layout(location = 2) in vec2 v_norm_uv;
 layout(location = 3) flat in uint v_prim_id;
+layout(location = 4) flat in vec4 v_color;
+layout(location = 5) flat in vec4 v_radii;
+layout(location = 6) flat in vec4 v_half_extra;
+layout(location = 7) flat in uint v_meta;
 
 layout(location = 0) out vec4 o_color;
-
-vec4 resolve_color(PrimitiveGPU p) {
-    if ((prim_flags(p) & PRIM_FLAG_INLINE_COLOR) != 0u) {
-        return unpack_rgba8(prim_inline_color(p));
-    }
-    uint pid = prim_param_id(p);
-    if (pid > 0u && pid < u.param_count) {
-        return params[pid].color;
-    }
-    return vec4(0.0);
-}
 
 vec4 resolve_extra_color(PrimitiveGPU p) {
     uint eid = prim_extra_param_id(p);
@@ -36,12 +29,11 @@ vec4 resolve_extra_color(PrimitiveGPU p) {
     return vec4(0.0);
 }
 
-float eval_shadow_cov(float d, float blur_px) {
+float eval_shadow_cov(float d, float blur_px, float inv_sigma_sqrt2) {
     if (blur_px <= 0.5) {
         return clamp(0.5 - d, 0.0, 1.0);
     }
-    float sigma = blur_px * 0.5;
-    float z = d / (sigma * 1.41421356);
+    float z = d * inv_sigma_sqrt2;
     float az = abs(z);
     float t = 1.0 / (1.0 + 0.3275911 * az);
     float erfc_abs = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429)))) * exp(-z * z);
@@ -49,55 +41,39 @@ float eval_shadow_cov(float d, float blur_px) {
 }
 
 void main() {
-    PrimitiveGPU p = prims[v_prim_id];
-    LayerGPU layer = layers[prim_layer_id(p)];
-    float scale = u.scale;
-    vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
-
-    float clip_cov = eval_layer_clip(layer, scale, frag_px, u.clip_count, u.flags) * layer.opacity;
-    if (clip_cov <= 0.0) {
-        discard;
+    float clip_cov = 1.0;
+    if ((v_meta & 2u) != 0u) {
+        LayerGPU layer = layers[v_meta >> 16u];
+        vec2 frag_px = gl_FragCoord.xy + vec2(u.pass_origin_x, u.pass_origin_y);
+        clip_cov = eval_layer_clip(layer, u.scale, frag_px, u.clip_count, u.flags);
+        if (clip_cov <= 0.0) {
+            discard;
+        }
     }
 
-    float hx = p.bounds.z * 0.5 * scale;
-    float hy = p.bounds.w * 0.5 * scale;
-    vec2 center = vec2(p.bounds.x * scale + hx, p.bounds.y * scale + hy);
-
-    if (prim_kind(p) == PRIM_KIND_SHADOW) {
-        float blur_px = max(p.extra.x * scale, 0.0);
-        float spread_px = p.extra.y * scale;
-        vec2 half_size = max(vec2(hx, hy) + spread_px, 0.0);
-        vec4 s_radii = max(p.uv_or_radii * scale + spread_px, 0.0);
-        float d = sd_rounded_box(v_local_px - center, half_size, s_radii);
-        float cov = eval_shadow_cov(d, blur_px);
+    if ((v_meta & 1u) != 0u) {
+        float d = sd_rounded_box(v_p_centered, v_half_extra.xy, v_radii);
+        float cov = eval_shadow_cov(d, v_half_extra.z, v_half_extra.w);
         if (cov <= 0.0) {
             discard;
         }
-        o_color = resolve_color(p) * (cov * clip_cov);
+        o_color = v_color * (cov * clip_cov);
         return;
     }
 
-    vec4 radii = p.uv_or_radii * scale;
-    float dist = sd_rounded_box(v_local_px - center, vec2(hx, hy), radii);
+    float dist = sd_rounded_box(v_p_centered, v_half_extra.xy, v_radii);
     float cov_out = clamp(0.5 - dist, 0.0, 1.0);
     if (cov_out <= 0.0) {
         discard;
     }
 
-    vec4 fill = resolve_color(p);
-    float border_w = max(p.extra.x * scale, 0.0);
-    if ((prim_flags(p) & PRIM_FLAG_HAIRLINE) != 0u && p.extra.x > 0.0 && border_w < 1.0) {
-        border_w = 1.0;
-    }
-
-    vec4 out_col;
-    if (border_w > 0.0) {
-        vec4 border = resolve_extra_color(p);
-        float cov_in = clamp(0.5 - (dist + border_w), 0.0, 1.0);
+    if ((v_meta & 4u) != 0u) {
+        PrimitiveGPU p = prims[v_prim_id];
+        vec4 border = resolve_extra_color(p) * v_half_extra.w;
+        float cov_in = clamp(0.5 - (dist + v_half_extra.z), 0.0, 1.0);
         float w_border = max(cov_out - cov_in, 0.0);
-        out_col = fill * cov_in + border * w_border;
+        o_color = (v_color * cov_in + border * w_border) * clip_cov;
     } else {
-        out_col = fill * cov_out;
+        o_color = v_color * (cov_out * clip_cov);
     }
-    o_color = out_col * clip_cov;
 }

@@ -358,6 +358,7 @@ func (r *Renderer) cmdCopyImageRegion(
 func (r *Renderer) renderPassGraph(
 	cmd vkCommandBuffer,
 	rootTarget vkTargetInfo,
+	rootRenderArea image.Rectangle,
 	rootLoad uint32,
 	plan *scene.FramePlan,
 	res gpu.Resources,
@@ -388,7 +389,7 @@ func (r *Renderer) renderPassGraph(
 
 		if pn.Kind == scene.PassRoot {
 			r.dirtyRects = rootDirty
-			r.beginDynamicRenderingArea(cmd, rootTarget.vw, rootTarget.stencilVW, rootTarget.w, rootTarget.h, rootLoad, vkAttachmentLoadOpClear)
+			r.beginDynamicRenderingRect(cmd, rootTarget.vw, rootTarget.stencilVW, rootTarget.w, rootTarget.h, rootRenderArea, rootLoad, vkAttachmentLoadOpClear)
 			st := vkBatchState{}
 			if rootTarget.stencilVW != 0 {
 				st.stBase = stencilModeDisabled
@@ -651,7 +652,7 @@ func (r *Renderer) encodeCompositePass(
 				vkOffset3D{}, uint32(localOp.Dx()), uint32(localOp.Dy()),
 			)
 			snapTex.layout = vkImageLayoutShaderReadOnlyOptimal
-			r.beginDynamicRenderingArea(cmd, t.vw, t.stencilVW, t.w, t.h, vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear)
+			r.beginDynamicRenderingRect(cmd, t.vw, t.stencilVW, t.w, t.h, r.curRenderArea, vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear)
 			st.slabsBound = false
 			st.boundPSO = 0
 			st.boundTexDS = 0
@@ -905,7 +906,7 @@ func (r *Renderer) encodeBatches(
 			if !st.hasActiveStencil || batch.LayerID != st.activeStencilLayer {
 				st.curStencilRef++
 				if st.curStencilRef > 255 {
-					r.clearStencilAttachment(cmd, image.Rect(0, 0, t.w, t.h))
+					r.clearStencilAttachment(cmd, r.curRenderArea)
 					st.curStencilRef = 1
 				}
 				st.activeStencilLayer = batch.LayerID
