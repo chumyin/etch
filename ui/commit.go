@@ -19,40 +19,39 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 	// binding.Table.Flush runs in engine.Surface.
 	v.flushTokenAndScalarQueues()
 
-	// If only GPU param/motion/paint updated cleanly without structural/layout changes, skip arena walk.
-	if dirty&(geom.DirtyTree|geom.DirtyLayout) == 0 && v.rootNode != 0 &&
-		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
-		if v.liveDraws > 0 && dirty&geom.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastDrawRepackEpoch {
-			v.invalidateDrawNodes()
-		}
-		if v.nodes[v.rootNode].dirty == 0 {
-			if v.liveRtAnchors > 0 && dirty&geom.DirtyMotion != 0 {
-				v.refreshAnchorsOnMotion()
-			}
-			if v.layoutHoverCount > 0 && dirty&geom.DirtyMotion != 0 {
-				if px, py, ok := s.LastPointerPos(); ok {
-					v.refreshLayoutHover(px, py)
-				} else if v.hasPointerPos {
-					v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
-				}
-			}
-			if v.imeActive && dirty&geom.DirtyMotion != 0 {
-				v.syncTextInput()
-			}
-			if dirty&geom.DirtyMotion != 0 && dirty&geom.DirtyAccess == 0 && s.AccessibilityOn() {
-				v.onAccess(s)
-			}
-			return
-		}
-	}
-
 	if v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
 		return
 	}
 	curScale := v.commitScale()
-	if v.lastCommitScale != curScale {
+	scaleChanged := v.lastCommitScale != curScale
+	if scaleChanged {
 		v.lastCommitScale = curScale
 		v.fullLayoutNeeded = true
+	}
+	if v.liveDraws > 0 && (scaleChanged || (dirty&geom.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastDrawRepackEpoch)) {
+		v.invalidateDrawNodes()
+	}
+
+	// If only GPU param/motion/paint updated cleanly without structural/layout changes, skip arena walk.
+	if dirty&(geom.DirtyTree|geom.DirtyLayout) == 0 && !scaleChanged &&
+		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
+		if v.liveRtAnchors > 0 && dirty&geom.DirtyMotion != 0 {
+			v.refreshAnchorsOnMotion()
+		}
+		if v.layoutHoverCount > 0 && dirty&geom.DirtyMotion != 0 {
+			if px, py, ok := s.LastPointerPos(); ok {
+				v.refreshLayoutHover(px, py)
+			} else if v.hasPointerPos {
+				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
+			}
+		}
+		if v.imeActive && dirty&geom.DirtyMotion != 0 {
+			v.syncTextInput()
+		}
+		if dirty&geom.DirtyMotion != 0 && dirty&geom.DirtyAccess == 0 && s.AccessibilityOn() {
+			v.onAccess(s)
+		}
+		return
 	}
 	if !v.fullLayoutNeeded && v.scopeLocalDirty && len(v.rebuiltScopes) > 0 &&
 		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 {

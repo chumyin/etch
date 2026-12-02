@@ -64,8 +64,8 @@ func (v *View) freeNodeAnchor(hk *nodeHook) {
 		onUnmount = sa.anchor.OnUnmount
 	}
 	hitOwner := sa.anchor.HitOwner
-	*sa = nodeSurfaceAnchor{}
-	v.freeRtAnchors = append(v.freeRtAnchors, idx)
+	sa.unmounted = true
+	sa.anchor.OnUnmount = nil
 	hk.rtAnchorIdx = 0
 	if v.liveRtAnchors > 0 {
 		v.liveRtAnchors--
@@ -73,6 +73,10 @@ func (v *View) freeNodeAnchor(hk *nodeHook) {
 	if onUnmount != nil {
 		onUnmount()
 	}
+	if int(idx) < len(v.rtAnchors) {
+		v.rtAnchors[idx] = nodeSurfaceAnchor{}
+	}
+	v.freeRtAnchors = append(v.freeRtAnchors, idx)
 	if hitOwner != 0 && v.surf != nil && v.surf.Hit() != nil {
 		v.surf.Hit().RemoveOwner(hitOwner)
 	}
