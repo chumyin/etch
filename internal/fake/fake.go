@@ -1583,7 +1583,12 @@ func (s *Surface) RequestFrame(urgency platform.FrameUrgency) {
 func (s *Surface) storePixelsLocked(pix []byte, stride, width, height int) {
 	s.frames++
 	s.pixW, s.pixH = width, height
-	s.pixels = make([]byte, 4*width*height)
+	need := 4 * width * height
+	if cap(s.pixels) < need || cap(s.pixels) > need*2 {
+		s.pixels = make([]byte, need)
+	} else {
+		s.pixels = s.pixels[:need]
+	}
 	for y := 0; y < height; y++ {
 		copy(s.pixels[y*4*width:(y+1)*4*width], pix[y*stride:])
 	}
@@ -1598,9 +1603,30 @@ func (s *Surface) PresentPixels(pix []byte, stride, width, height int) {
 func (s *Surface) PresentDamage(pix []byte, stride, width, height int, damage []image.Rectangle) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.storePixelsLocked(pix, stride, width, height)
 	s.damageCalls++
-	s.lastDamage = slices.Clone(damage)
+	s.lastDamage = append(s.lastDamage[:0], damage...)
+	if s.frames > 0 && s.pixW == width && s.pixH == height && len(s.pixels) == 4*width*height && len(damage) > 0 {
+		s.frames++
+		rowBytes := width * 4
+		for _, dr := range damage {
+			x0 := max(dr.Min.X, 0)
+			y0 := max(dr.Min.Y, 0)
+			x1 := min(dr.Max.X, width)
+			y1 := min(dr.Max.Y, height)
+			if x0 >= x1 || y0 >= y1 {
+				continue
+			}
+			xOff := x0 * 4
+			span := (x1 - x0) * 4
+			for y := y0; y < y1; y++ {
+				dstOff := y*rowBytes + xOff
+				srcOff := y*stride + xOff
+				copy(s.pixels[dstOff:dstOff+span], pix[srcOff:srcOff+span])
+			}
+		}
+		return
+	}
+	s.storePixelsLocked(pix, stride, width, height)
 }
 
 func (s *Surface) SyncCompositor(layers []platform.CompositorLayer) bool {

@@ -249,6 +249,15 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	return stats, nil
 }
 
+func localDamageBounds(layer scene.LayerGPU, damageUnion image.Rectangle, invScale float32) (minX, minY, maxX, maxY float32) {
+	tx, ty := layer.Transform[4], layer.Transform[5]
+	minX = float32(damageUnion.Min.X-4)*invScale - tx
+	minY = float32(damageUnion.Min.Y-4)*invScale - ty
+	maxX = float32(damageUnion.Max.X+4)*invScale - tx
+	maxY = float32(damageUnion.Max.Y+4)*invScale - ty
+	return minX, minY, maxX, maxY
+}
+
 func (r *Renderer) renderBatchRange(batches []scene.DrawBatch, plan *scene.FramePlan, res gpu.Resources, scale float32, frame uint64, stats *gpu.FrameStats) {
 	for _, batch := range batches {
 		if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
@@ -272,8 +281,14 @@ func (r *Renderer) renderBatchRange(batches []scene.DrawBatch, plan *scene.Frame
 			pl = prepareLayer(layer, plan.Transforms3D, scale, r.width, r.height, plan.Clips, res)
 			plOK = pl.invOK && (!pl.hasClip || !pl.clipPixRect.Empty())
 		}
-		if !crossLayer && !plOK {
+		if !crossLayer && (!plOK || (pl.hasClip && pl.clipPixRect.Intersect(r.damageUnion).Empty())) {
 			continue
+		}
+
+		useLocalCull := plOK && pl.axisAligned && !pl.is3D
+		var dmgMinX, dmgMinY, dmgMaxX, dmgMaxY float32
+		if useLocalCull {
+			dmgMinX, dmgMinY, dmgMaxX, dmgMaxY = localDamageBounds(pl.layer, r.damageUnion, pl.invScale)
 		}
 
 		prims := plan.Primitives[startIdx:endIdx]
@@ -285,16 +300,30 @@ func (r *Renderer) renderBatchRange(batches []scene.DrawBatch, plan *scene.Frame
 			if crossLayer && p.LayerID != curLayerID {
 				curLayerID = p.LayerID
 				plOK = false
+				useLocalCull = false
 				if int(curLayerID) < len(plan.Layers) {
 					l := plan.Layers[curLayerID]
 					if l.Visible() && l.Opacity > 0 {
 						pl = prepareLayer(l, plan.Transforms3D, scale, r.width, r.height, plan.Clips, res)
 						plOK = pl.invOK && (!pl.hasClip || !pl.clipPixRect.Empty())
+						if plOK && pl.axisAligned && !pl.is3D {
+							useLocalCull = true
+							dmgMinX, dmgMinY, dmgMaxX, dmgMaxY = localDamageBounds(pl.layer, r.damageUnion, pl.invScale)
+						}
 					}
 				}
 			}
 			if !plOK {
 				continue
+			}
+			if useLocalCull {
+				switch p.Kind {
+				case scene.PrimRect, scene.PrimGlyph, scene.PrimImage, scene.PrimDecoration:
+					if p.Bounds[1] > dmgMaxY || p.Bounds[1]+p.Bounds[3] < dmgMinY ||
+						p.Bounds[0] > dmgMaxX || p.Bounds[0]+p.Bounds[2] < dmgMinX {
+						continue
+					}
+				}
 			}
 			switch p.Kind {
 			case scene.PrimRect:
