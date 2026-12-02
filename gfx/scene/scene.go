@@ -96,6 +96,7 @@ type Scene struct {
 	prevBrushVer     uint64
 	prevSlabVer      uint64
 	layersResolveSeq uint64
+	layerOrderSeq    uint64
 	hasCompiled      bool
 }
 

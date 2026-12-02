@@ -65,6 +65,9 @@ type FramePlan struct {
 	BufferAge         int
 	LayersVersion     uint64
 	LayersResolveSeq  uint64
+	// LayerOrderSeq advances only when layer hierarchy or paint order (LayerPaintRank)
+	// changes — not on pure transform, opacity, clip, or parameter updates.
+	LayerOrderSeq     uint64
 	Flags             PlanFlags
 	Primitives        []Primitive
 	Layers            []LayerGPU
@@ -116,6 +119,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.plan.BufferAge = bufferAge
 		s.plan.LayersVersion = layerVer
 		s.plan.LayersResolveSeq = s.layersResolveSeq
+		s.plan.LayerOrderSeq = s.layerOrderSeq
 		s.plan.Flags = s.planFlags
 		s.plan.SlabDirty = nil
 		s.plan.ParamDirty = nil
@@ -288,6 +292,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		BufferAge:         bufferAge,
 		LayersVersion:     s.layers.Version(),
 		LayersResolveSeq:  s.layersResolveSeq,
+		LayerOrderSeq:     s.layerOrderSeq,
 		Flags:             s.planFlags,
 		Primitives:        prims,
 		Layers:            s.resolvedLayers[:nLayers],
@@ -458,6 +463,7 @@ func (s *Scene) ensureLayerScratch(n int) {
 }
 
 func (s *Scene) rebuildLayerOrder() {
+	s.layerOrderSeq++
 	n := s.layers.Len()
 	if cap(s.layerVisited) < n {
 		s.layerVisited = make([]uint8, n)

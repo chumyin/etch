@@ -1004,3 +1004,73 @@ func TestCompileDamageRectsDisjoint(t *testing.T) {
 		t.Fatalf("missing c2 damage coverage in %v", plan.DamageRects)
 	}
 }
+
+func TestFramePlanLayerOrderSeqTopologyOnly(t *testing.T) {
+	sc := NewScene(nil)
+	vp := image.Rect(0, 0, 400, 400)
+	pID, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+	l1, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible | LayerClipRect,
+		Opacity:   1,
+		Transform: IdentityTransform(),
+	})
+	l2, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible,
+		Opacity:   1,
+		ZOrder:    5,
+		Transform: IdentityTransform(),
+	})
+	sc.AllocChunk(l1, 0, []Primitive{RectPrimitive(l1, 0, 0, 40, 40, [4]float32{}, 0, pID, 0)})
+
+	plan := sc.Compile(vp, 1, 0)
+	seq0 := plan.LayerOrderSeq
+	if seq0 == 0 {
+		t.Fatalf("expected initial LayerOrderSeq >= 1, got %d", seq0)
+	}
+
+	// Transform, opacity, clip, and param updates must NOT advance LayerOrderSeq.
+	sc.Layers().SetTransform(l1, TranslateTransform(12, 24))
+	sc.Layers().SetOpacity(l1, 0.5)
+	sc.Layers().SetClip(l1, LayerVisible|LayerClipRect, geom.RectF{X: 0, Y: 0, W: 80, H: 80}, [4]float32{}, 0)
+	sc.Params().SetColor(pID, [4]float32{0.2, 0.4, 0.8, 1})
+	plan = sc.Compile(vp, 1, 1)
+	if plan.LayerOrderSeq != seq0 {
+		t.Fatalf("expected non-structural updates to preserve LayerOrderSeq %d, got %d", seq0, plan.LayerOrderSeq)
+	}
+
+	// ZOrder change advances LayerOrderSeq.
+	desc, _ := sc.Layers().Get(l1)
+	desc.ZOrder = 10
+	sc.Layers().Set(l1, desc)
+	plan = sc.Compile(vp, 1, 1)
+	if plan.LayerOrderSeq <= seq0 {
+		t.Fatalf("expected ZOrder change to advance LayerOrderSeq past %d, got %d", seq0, plan.LayerOrderSeq)
+	}
+	seq1 := plan.LayerOrderSeq
+
+	// Reparenting advances LayerOrderSeq.
+	desc2, _ := sc.Layers().Get(l2)
+	desc2.Parent = l1
+	sc.Layers().Set(l2, desc2)
+	plan = sc.Compile(vp, 1, 1)
+	if plan.LayerOrderSeq <= seq1 {
+		t.Fatalf("expected reparenting to advance LayerOrderSeq past %d, got %d", seq1, plan.LayerOrderSeq)
+	}
+	seq2 := plan.LayerOrderSeq
+
+	// Alloc and Free advance LayerOrderSeq.
+	l3, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, Opacity: 1, Transform: IdentityTransform()})
+	plan = sc.Compile(vp, 1, 1)
+	if plan.LayerOrderSeq <= seq2 {
+		t.Fatalf("expected Alloc to advance LayerOrderSeq past %d, got %d", seq2, plan.LayerOrderSeq)
+	}
+	seq3 := plan.LayerOrderSeq
+
+	sc.Layers().Free(l3)
+	plan = sc.Compile(vp, 1, 1)
+	if plan.LayerOrderSeq <= seq3 {
+		t.Fatalf("expected Free to advance LayerOrderSeq past %d, got %d", seq3, plan.LayerOrderSeq)
+	}
+}
