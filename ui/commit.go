@@ -75,7 +75,14 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 	v.rebuiltScopes = v.rebuiltScopes[:0]
 	v.scopeLocalDirty = false
 	v.fullLayoutNeeded = false
+	if v.surf != nil {
+		if idx := v.surf.Hit(); idx != nil && idx.Len() == 0 {
+			v.hitRegionOrder = 0
+			v.hitOrderFullDFS = true
+		}
+	}
 	v.commitSubtree(v.rootNode, 0, 0, 0)
+	v.hitOrderFullDFS = false
 	if v.hitOrderDirty {
 		v.syncHitRegionOrders()
 	}
@@ -451,21 +458,32 @@ func (v *View) syncHitRegionOrders() {
 	v.hitRegionOrder = order
 }
 
-func (v *View) syncHitOrderSubtree(id NodeID, idx *hit.Index, order *uint32) {
+func (v *View) syncHitOrderSubtree(id NodeID, idx *hit.Index, order *uint32) bool {
+	if !v.hasHitSubtree(id) {
+		return false
+	}
 	n := &v.nodes[id]
 	if !n.isAlive() || !n.isVisible() {
-		return
+		return false
 	}
+	found := false
 	if n.coldLayout != 0 {
 		cl := &v.coldLayouts[n.coldLayout]
 		if (cl.hookIdx != 0 && v.nodeHooks[cl.hookIdx].hasHitRegion) || (cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced) {
 			*order++
 			idx.SetOrder(uint64(id), *order)
+			found = true
 		}
 	}
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		v.syncHitOrderSubtree(ch, idx, order)
+		if v.syncHitOrderSubtree(ch, idx, order) {
+			found = true
+		}
 	}
+	if !found {
+		v.clearHitSubtreeBit(id)
+	}
+	return found
 }
 
 // commitSubtree walks a container/scope subtree, updating layers, static sibling

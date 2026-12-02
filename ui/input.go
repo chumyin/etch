@@ -482,6 +482,57 @@ func (v *View) setNodePreserveFocus(id NodeID, preserve bool) {
 	v.allocNodeInteract(id).preserveFocus = preserve
 }
 
+func (v *View) hasHitSubtree(id NodeID) bool {
+	w := int(id >> 6)
+	return w < len(v.hitSubtreeBits) && (v.hitSubtreeBits[w]&(uint64(1)<<(id&63))) != 0
+}
+
+func (v *View) markHitSubtree(id NodeID) {
+	if id == 0 {
+		return
+	}
+	if need := int(len(v.nodes)>>6) + 1; len(v.hitSubtreeBits) < need {
+		grown := make([]uint64, need)
+		copy(grown, v.hitSubtreeBits)
+		v.hitSubtreeBits = grown
+	}
+	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+		w := int(cur >> 6)
+		mask := uint64(1) << (cur & 63)
+		if v.hitSubtreeBits[w]&mask != 0 {
+			break
+		}
+		v.hitSubtreeBits[w] |= mask
+	}
+}
+
+func (v *View) clearHitSubtreeBit(id NodeID) {
+	w := int(id >> 6)
+	if w < len(v.hitSubtreeBits) {
+		v.hitSubtreeBits[w] &^= uint64(1) << (id & 63)
+	}
+}
+
+func (v *View) hasFollowingHitSibling(id NodeID) bool {
+	for ch := v.nodes[id].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		if v.hasHitSubtree(ch) {
+			return true
+		}
+	}
+	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+		for sib, steps := v.nodes[cur].nextSibling, 0; sib != 0; sib = v.nodes[sib].nextSibling {
+			if v.hasHitSubtree(sib) {
+				return true
+			}
+			steps++
+			if steps >= 16 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (v *View) removeNodeHitRegion(id NodeID) {
 	if id == 0 || v.surf == nil {
 		return
@@ -490,9 +541,7 @@ func (v *View) removeNodeHitRegion(id NodeID) {
 		v.capturedNode = 0
 	}
 	if idx := v.surf.Hit(); idx != nil {
-		if idx.Remove(uint64(id)) {
-			v.hitOrderDirty = true
-		}
+		idx.Remove(uint64(id))
 	}
 	if r := v.surf.Router(); r != nil {
 		r.InvalidateNode(uint64(id), v.surf.Bindings(), v.surf.Motion())
@@ -604,18 +653,11 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		flags |= hit.FlagScrollable
 	}
 
-	var order uint32
 	idx := v.surf.Hit()
 	if idx == nil {
 		return
 	}
 	alreadySynced := (hk != nil && hk.hasHitRegion) || (hasScroll && v.coldScrolls[cl.scrollIdx].hitSynced)
-	if existing, ok := idx.Find(uint64(id)); ok {
-		order = existing.Order
-	} else {
-		v.hitRegionOrder++
-		order = v.hitRegionOrder
-	}
 
 	var radii [4]float32
 	if n.radius > 0 {
@@ -637,14 +679,28 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		Cursor:     cursor,
 		Flags:      flags,
 		ZOrder:     regZ,
-		Order:      order,
 		HasHandler: hasHandler,
 		CustomHit:  customHit,
 	}
 
-	if !alreadySynced || !idx.UpdateRegion(reg) {
-		idx.Add(reg)
-		v.hitOrderDirty = true
+	if alreadySynced && idx.UpdateRegion(reg) {
+		if hk != nil {
+			hk.hasHitRegion = true
+		}
+		if hasScroll {
+			v.coldScrolls[cl.scrollIdx].hitSynced = true
+		}
+		return
+	}
+
+	v.hitRegionOrder++
+	reg.Order = v.hitRegionOrder
+	idx.Add(reg)
+	v.markHitSubtree(id)
+	if !v.hitOrderFullDFS && !v.hitOrderDirty {
+		if v.hitRegionOrder > (1<<30) || v.hasFollowingHitSibling(id) {
+			v.hitOrderDirty = true
+		}
 	}
 	if hk != nil {
 		hk.hasHitRegion = true

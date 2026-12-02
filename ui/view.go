@@ -92,6 +92,8 @@ type View struct {
 	hitOwner              uint32
 	hitRegionOrder        uint32
 	hitOrderDirty         bool
+	hitOrderFullDFS       bool
+	hitSubtreeBits        []uint64
 	capturedNode          NodeID
 	eventPathBuf          []NodeID
 	eventScratch          []InputEvent
@@ -386,6 +388,9 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.cancelActiveDrag(false)
 	v.clearTextInputState()
 	v.surf.SetShortcutCapture(false)
+	v.hitSubtreeBits = v.hitSubtreeBits[:0]
+	v.hitRegionOrder = 0
+	v.hitOrderDirty = false
 }
 
 // Env returns the latest environment snapshot from the bound surface.

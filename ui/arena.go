@@ -1275,6 +1275,7 @@ type buildFrame struct {
 	newLast      NodeID
 	ordinal      uint32
 	listChanged  bool
+	reordered    bool
 	oldKeyCache  map[NodeKey]int
 }
 
@@ -1312,8 +1313,10 @@ func (v *View) popParent(c *Ctx) {
 			v.freeSubtree(id)
 		}
 	}
-	if removed || fr.listChanged {
+	if fr.reordered && v.hasHitSubtree(fr.parent) {
 		v.hitOrderDirty = true
+	}
+	if removed || fr.listChanged {
 		v.markNodeDirty(fr.parent, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if fr.oldEnd > fr.oldStart {
@@ -1359,6 +1362,9 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) NodeID 
 		} else if explicit {
 			reused = v.findAndRemoveOldChild(c, fr, key, kind)
 			fr.listChanged = true
+			if reused != 0 {
+				fr.reordered = true
+			}
 		}
 	}
 
@@ -1502,6 +1508,7 @@ func (v *View) freeSubtree(id NodeID) {
 		n.layer = 0
 	}
 
+	v.clearHitSubtreeBit(id)
 	*n = hotNode{}
 	v.freeNodes = append(v.freeNodes, id)
 	v.liveNodes--
