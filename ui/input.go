@@ -1,0 +1,967 @@
+package ui
+
+import (
+	"time"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/rt/motion"
+)
+
+// EventPhase identifies the propagation phase of an InputEvent.
+type EventPhase uint8
+
+const (
+	PhaseCapture EventPhase = iota + 1
+	PhaseTarget
+	PhaseBubble
+)
+
+// HoverSource distinguishes cursor movement from scroll/layout displacement.
+type HoverSource uint8
+
+const (
+	HoverPointer HoverSource = iota
+	HoverLayout
+)
+
+// InputEvent delivers normalized pointer, wheel, hover, key, and text events
+// during Capture -> Target -> Bubble propagation. The pointer passed to handlers
+// is stack-allocated and valid only for the duration of the callback.
+type InputEvent struct {
+	Phase       EventPhase
+	Target      NodeKey
+	Current     NodeKey
+	Kind        geom.SurfaceEventKind
+	LocalX      float32
+	LocalY      float32
+	WindowX     float32
+	WindowY     float32
+	DX          float32
+	DY          float32
+	Button      int
+	Buttons     uint8
+	Clicks      int
+	Pointer     geom.PointerKind
+	Key         geom.Key
+	PhysicalKey geom.Key
+	Code        geom.KeyCode
+	Mods        geom.Modifiers
+	Repeat      bool
+	Text        string
+	ScrollPhase geom.ScrollPhase
+	Precise     bool
+	Momentum    bool
+	Timestamp   time.Duration
+	HoverSource HoverSource
+
+	v         *View
+	targetID  NodeID
+	currentID NodeID
+	stopProp  bool
+	prevent   bool
+	handled   bool
+}
+
+// StopPropagation halts further Capture/Bubble propagation while marking the event handled.
+func (e *InputEvent) StopPropagation() {
+	if e != nil {
+		e.stopProp = true
+		e.handled = true
+	}
+}
+
+// PreventDefault suppresses built-in default behavior (e.g. L1 fallback scroll or text insertion)
+// and marks the event handled.
+func (e *InputEvent) PreventDefault() {
+	if e != nil {
+		e.prevent = true
+		e.handled = true
+	}
+}
+
+// Handled reports whether any listener stopped propagation or prevented default.
+func (e *InputEvent) Handled() bool {
+	return e != nil && e.handled
+}
+
+// SetCapture directs subsequent pointer moves and releases to the Current node
+// until ReleaseCapture or PointerUp/PointerCancel.
+func (e *InputEvent) SetCapture() {
+	if e == nil || e.v == nil || e.v.surf == nil || e.currentID == 0 {
+		return
+	}
+	e.v.capturedNode = e.currentID
+	if r := e.v.surf.Router(); r != nil {
+		r.SetCapture(uint64(e.currentID))
+	}
+}
+
+// ReleaseCapture releases pointer capture on the backing Router.
+func (e *InputEvent) ReleaseCapture() {
+	if e == nil || e.v == nil || e.v.surf == nil {
+		return
+	}
+	e.v.capturedNode = 0
+	if r := e.v.surf.Router(); r != nil {
+		r.ReleaseCapture()
+	}
+}
+
+// Input configures pointer, hover, wheel, keyboard, text, and hit-test behavior on a node.
+type Input struct {
+	OnCapture       func(*InputEvent)
+	OnPointerDown   func(*InputEvent)
+	OnPointerMove   func(*InputEvent)
+	OnPointerUp     func(*InputEvent)
+	OnPointerCancel func(*InputEvent)
+	OnClick         func(*InputEvent)
+	OnPointerHover  func(entered bool, ev *InputEvent)
+	OnLayoutHover   func(entered bool, ev *InputEvent)
+	OnScroll        func(*InputEvent)
+	OnKeyDown       func(*InputEvent)
+	OnKeyUp         func(*InputEvent)
+	OnTextInput     func(*InputEvent)
+	HitSlop         Edge
+	Opaque          bool
+	PassThrough     bool
+	PreserveFocus   bool
+	CustomHit       func(localX, localY float32) bool
+}
+
+type nodeInteract struct {
+	node           NodeID
+	input          Input
+	onHover        func(bool)
+	onClick        func(*InputEvent)
+	onKeyDown      func(*InputEvent)
+	cursor         geom.Cursor
+	hasCursor      bool
+	hasInput       bool
+	hasHoverFn     bool
+	hasLayoutHover bool
+	hasHitSlop     bool
+	hitSlop        Edge
+	opaque         bool
+	passThrough    bool
+	preserveFocus  bool
+}
+
+func (v *View) allocNodeInteract(id NodeID) *nodeInteract {
+	n := &v.nodes[id]
+	cl := v.allocColdLayout(n)
+	hk := v.allocNodeHook(id, cl)
+	if hk.interactIdx != 0 {
+		in := &v.interacts[hk.interactIdx]
+		in.node = id
+		return in
+	}
+	var idx uint32
+	if c := len(v.freeInteracts); c > 0 {
+		idx = v.freeInteracts[c-1]
+		v.freeInteracts = v.freeInteracts[:c-1]
+	} else {
+		idx = uint32(len(v.interacts))
+		v.interacts = append(v.interacts, nodeInteract{})
+	}
+	v.interacts[idx] = nodeInteract{node: id}
+	hk.interactIdx = idx
+	return &v.interacts[idx]
+}
+
+func (v *View) nodeInteractIf(id NodeID) *nodeInteract {
+	if id == 0 || int(id) >= len(v.nodes) {
+		return nil
+	}
+	n := &v.nodes[id]
+	if n.coldLayout == 0 {
+		return nil
+	}
+	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
+	if hkIdx == 0 {
+		return nil
+	}
+	iIdx := v.nodeHooks[hkIdx].interactIdx
+	if iIdx == 0 {
+		return nil
+	}
+	return &v.interacts[iIdx]
+}
+
+func (v *View) resetNodeInteractOnReuse(hk *nodeHook) {
+	if hk.interactIdx == 0 {
+		return
+	}
+	in := &v.interacts[hk.interactIdx]
+	if in.hasLayoutHover && v.layoutHoverCount > 0 {
+		v.layoutHoverCount--
+	}
+	*in = nodeInteract{node: hk.node}
+}
+
+func (v *View) freeNodeInteract(hk *nodeHook) {
+	if hk.interactIdx == 0 {
+		return
+	}
+	idx := hk.interactIdx
+	in := &v.interacts[idx]
+	if in.hasLayoutHover && v.layoutHoverCount > 0 {
+		v.layoutHoverCount--
+	}
+	*in = nodeInteract{}
+	v.freeInteracts = append(v.freeInteracts, idx)
+	hk.interactIdx = 0
+}
+
+func (in *nodeInteract) syncDerivedFlags(v *View) {
+	wantLayoutHover := in.input.OnLayoutHover != nil
+	if wantLayoutHover != in.hasLayoutHover {
+		if wantLayoutHover {
+			v.layoutHoverCount++
+		} else if v.layoutHoverCount > 0 {
+			v.layoutHoverCount--
+		}
+		in.hasLayoutHover = wantLayoutHover
+	}
+}
+
+func (in *nodeInteract) wantsPointerHandler() bool {
+	if in.onHover != nil || in.onClick != nil {
+		return true
+	}
+	inp := &in.input
+	return inp.OnCapture != nil || inp.OnPointerDown != nil || inp.OnPointerMove != nil ||
+		inp.OnPointerUp != nil || inp.OnPointerCancel != nil || inp.OnClick != nil ||
+		inp.OnPointerHover != nil || inp.OnLayoutHover != nil || inp.OnScroll != nil
+}
+
+func (in *nodeInteract) wantsHitRegion() bool {
+	return in.wantsPointerHandler() || in.hasCursor || in.hasHitSlop || in.opaque ||
+		in.passThrough || in.preserveFocus || in.input.CustomHit != nil ||
+		in.input.OnLayoutHover != nil || in.input.OnKeyDown != nil || in.onKeyDown != nil ||
+		in.input.OnKeyUp != nil || in.input.OnTextInput != nil
+}
+
+func (v *View) setNodeInput(id NodeID, inp Input) {
+	in := v.allocNodeInteract(id)
+	in.input = inp
+	in.hasInput = true
+	if inp.HitSlop != (Edge{}) {
+		in.hitSlop = inp.HitSlop
+		in.hasHitSlop = true
+	} else {
+		in.hitSlop = Edge{}
+		in.hasHitSlop = false
+	}
+	in.opaque = inp.Opaque
+	in.passThrough = inp.PassThrough
+	in.preserveFocus = inp.PreserveFocus
+	in.syncDerivedFlags(v)
+}
+
+func (v *View) setNodeCursor(id NodeID, cur geom.Cursor) {
+	in := v.allocNodeInteract(id)
+	in.cursor = cur
+	in.hasCursor = true
+}
+
+func (v *View) setNodeOnClick(id NodeID, fn func(*InputEvent)) {
+	in := v.allocNodeInteract(id)
+	in.onClick = fn
+	in.opaque = true
+}
+
+func (v *View) setNodeOnHover(id NodeID, fn func(bool)) {
+	in := v.allocNodeInteract(id)
+	in.onHover = fn
+	in.hasHoverFn = fn != nil
+}
+
+func (v *View) setNodeOnKeyDown(id NodeID, fn func(*InputEvent)) {
+	in := v.allocNodeInteract(id)
+	in.onKeyDown = fn
+}
+
+func (v *View) setNodeHitSlop(id NodeID, e Edge) {
+	in := v.allocNodeInteract(id)
+	in.hitSlop = e
+	in.hasHitSlop = e != (Edge{})
+}
+
+func (v *View) setNodeOpaque(id NodeID, opaque bool) {
+	v.allocNodeInteract(id).opaque = opaque
+}
+
+func (v *View) setNodePassThrough(id NodeID, pass bool) {
+	v.allocNodeInteract(id).passThrough = pass
+}
+
+func (v *View) setNodePreserveFocus(id NodeID, preserve bool) {
+	v.allocNodeInteract(id).preserveFocus = preserve
+}
+
+func (v *View) removeNodeHitRegion(id NodeID) {
+	if id == 0 || v.surf == nil {
+		return
+	}
+	if v.capturedNode == id {
+		v.capturedNode = 0
+	}
+	if idx := v.surf.Hit(); idx != nil {
+		idx.Remove(uint64(id))
+	}
+	if r := v.surf.Router(); r != nil {
+		r.InvalidateNode(uint64(id), v.surf.Bindings(), v.surf.Motion())
+	}
+	if int(id) < len(v.nodes) && v.nodes[id].coldLayout != 0 {
+		cl := &v.coldLayouts[v.nodes[id].coldLayout]
+		if cl.scrollIdx != 0 {
+			v.coldScrolls[cl.scrollIdx].hitSynced = false
+		}
+		if cl.hookIdx != 0 {
+			v.nodeHooks[cl.hookIdx].hasHitRegion = false
+		}
+	}
+}
+
+func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h float32) {
+	if v.surf == nil {
+		return
+	}
+	n := &v.nodes[id]
+	if n.coldLayout == 0 {
+		return
+	}
+	cl := &v.coldLayouts[n.coldLayout]
+	if cl.hookIdx == 0 && cl.scrollIdx == 0 {
+		return
+	}
+
+	var in *nodeInteract
+	var hk *nodeHook
+	if cl.hookIdx != 0 {
+		hk = &v.nodeHooks[cl.hookIdx]
+		if hk.interactIdx != 0 {
+			in = &v.interacts[hk.interactIdx]
+		}
+	}
+
+	hasScroll := cl.scrollIdx != 0
+	wantsHit := hasScroll || (in != nil && in.wantsHitRegion())
+	if !wantsHit {
+		if (hk != nil && hk.hasHitRegion) || (hasScroll && v.coldScrolls[cl.scrollIdx].hitSynced) {
+			v.removeNodeHitRegion(id)
+		}
+		return
+	}
+
+	var flags hit.NodeFlags
+	var slop [4]float32
+	var cursor geom.Cursor
+	var customHit func(float32, float32) bool
+	hasHandler := false
+
+	if in != nil {
+		if in.wantsPointerHandler() {
+			hasHandler = true
+		}
+		if in.onHover != nil || in.input.OnPointerHover != nil || in.hasCursor || in.input.OnLayoutHover != nil {
+			flags |= hit.FlagHoverable
+		}
+		if in.onClick != nil || in.input.OnClick != nil || in.input.OnPointerDown != nil || in.input.OnPointerUp != nil || in.input.OnPointerCancel != nil {
+			flags |= hit.FlagPressable
+		}
+		if in.input.OnCapture != nil || in.input.OnPointerDown != nil || in.input.OnPointerMove != nil {
+			flags |= hit.FlagCapturable
+		}
+		if in.opaque {
+			flags |= hit.FlagOpaque
+		}
+		if in.passThrough {
+			flags |= hit.FlagPassThrough
+		}
+		if in.preserveFocus {
+			flags |= hit.FlagPreserveFocus
+		}
+		if in.hasHitSlop {
+			slop = [4]float32{in.hitSlop.Top, in.hitSlop.Right, in.hitSlop.Bottom, in.hitSlop.Left}
+		}
+		if in.hasCursor {
+			cursor = in.cursor
+		}
+		customHit = in.input.CustomHit
+	}
+
+	var scrollX, scrollY motion.TrackID
+	if hasScroll {
+		cs := &v.coldScrolls[cl.scrollIdx]
+		scrollX, scrollY = cs.trackX, cs.trackY
+		flags |= hit.FlagScrollable
+	}
+
+	var order uint32
+	idx := v.surf.Hit()
+	if idx == nil {
+		return
+	}
+	if v.fullCommitOrder {
+		v.hitRegionOrder++
+		order = v.hitRegionOrder
+	} else if existing, ok := idx.Find(uint64(id)); ok {
+		order = existing.Order
+	} else {
+		v.hitRegionOrder++
+		order = v.hitRegionOrder
+	}
+
+	var radii [4]float32
+	if n.radius > 0 {
+		radii = [4]float32{n.radius, n.radius, n.radius, n.radius}
+	} else if n.coldPaint != 0 && v.coldPaints[n.coldPaint].flags&paintFlagCorners != 0 {
+		radii = v.coldPaints[n.coldPaint].radii
+	}
+
+	reg := hit.Region{
+		NodeID:     uint64(id),
+		Layer:      layer,
+		ScopeID:    uint32(n.scope),
+		Owner:      v.hitOwner,
+		ScrollX:    scrollX,
+		ScrollY:    scrollY,
+		Bounds:     geom.RectF{X: float64(lx), Y: float64(ly), W: float64(w), H: float64(h)},
+		HitSlop:    slop,
+		Radii:      radii,
+		Cursor:     cursor,
+		Flags:      flags,
+		ZOrder:     n.zOrder,
+		Order:      order,
+		HasHandler: hasHandler,
+		CustomHit:  customHit,
+	}
+
+	alreadySynced := (hk != nil && hk.hasHitRegion) || (hasScroll && v.coldScrolls[cl.scrollIdx].hitSynced)
+	if !alreadySynced || !idx.UpdateRegion(reg) {
+		idx.Add(reg)
+	}
+	if hk != nil {
+		hk.hasHitRegion = true
+	}
+	if hasScroll {
+		v.coldScrolls[cl.scrollIdx].hitSynced = true
+	}
+}
+
+func (v *View) nodeWindowBounds(id NodeID) geom.RectF {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return geom.RectF{}
+	}
+	n := &v.nodes[id]
+	w, h := float64(n.rect[2]), float64(n.rect[3])
+	if v.surf != nil {
+		if idx := v.surf.Hit(); idx != nil {
+			if reg, ok := idx.Find(uint64(id)); ok {
+				if plan := v.surf.Scene().LastPlan(); plan != nil && int(reg.Layer) < len(plan.Layers) {
+					m := plan.Layers[reg.Layer].Transform
+					x0 := float64(m[0])*reg.Bounds.X + float64(m[2])*reg.Bounds.Y + float64(m[4])
+					y0 := float64(m[1])*reg.Bounds.X + float64(m[3])*reg.Bounds.Y + float64(m[5])
+					return geom.RectF{X: x0, Y: y0, W: reg.Bounds.W, H: reg.Bounds.H}
+				}
+			}
+		}
+	}
+	var ax, ay float32
+	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+		cn := &v.nodes[cur]
+		ax += cn.rect[0]
+		ay += cn.rect[1]
+		if cur != id && cn.layoutFlags&layoutFlagScroll != 0 {
+			sx, sy := v.nodeScrollOffset(cur)
+			ax -= sx
+			ay -= sy
+		}
+	}
+	return geom.RectF{X: float64(ax), Y: float64(ay), W: w, H: h}
+}
+
+func (v *View) nodeLocalCoords(id NodeID, wx, wy float32) (float32, float32) {
+	b := v.nodeWindowBounds(id)
+	return wx - float32(b.X), wy - float32(b.Y)
+}
+
+func (v *View) buildEventPath(target NodeID) []NodeID {
+	path := v.eventPathBuf[:0]
+	for cur := target; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+		path = append(path, cur)
+	}
+	for i, j := 0, len(path)-1; i < j; i, j = i+1, j-1 {
+		path[i], path[j] = path[j], path[i]
+	}
+	v.eventPathBuf = path
+	return path
+}
+
+func (v *View) fillInputEventBase(ie *InputEvent, ev geom.SurfaceEvent, target NodeID) {
+	*ie = InputEvent{
+		Target:      v.nodes[target].key,
+		Kind:        ev.Kind,
+		WindowX:     float32(ev.X),
+		WindowY:     float32(ev.Y),
+		DX:          float32(ev.DX),
+		DY:          float32(ev.DY),
+		Button:      ev.Button,
+		Buttons:     ev.Buttons,
+		Clicks:      ev.Clicks,
+		Pointer:     ev.Pointer,
+		Key:         ev.Key,
+		PhysicalKey: ev.PhysicalKey,
+		Code:        ev.Code,
+		Mods:        ev.Mods,
+		Repeat:      ev.Repeat,
+		Text:        ev.Text,
+		ScrollPhase: ev.ScrollPhase,
+		Precise:     ev.Precise,
+		Momentum:    ev.Momentum,
+		Timestamp:   ev.Timestamp,
+		HoverSource: HoverPointer,
+		v:           v,
+		targetID:    target,
+	}
+}
+
+func (v *View) dispatchInputPath(target NodeID, ev geom.SurfaceEvent, invoke func(*nodeInteract, *InputEvent)) (handled, prevented bool) {
+	path := v.buildEventPath(target)
+	if len(path) == 0 {
+		return false, false
+	}
+	var ie InputEvent
+	v.fillInputEventBase(&ie, ev, target)
+
+	// Capture phase: root -> target.
+	ie.Phase = PhaseCapture
+	for i := range path {
+		nid := path[i]
+		if in := v.nodeInteractIf(nid); in != nil && in.input.OnCapture != nil {
+			ie.currentID = nid
+			ie.Current = v.nodes[nid].key
+			ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
+			in.input.OnCapture(&ie)
+			if ie.stopProp {
+				return ie.handled, ie.prevent
+			}
+		}
+	}
+
+	// Target -> Bubble phase: target -> root.
+	for i := len(path) - 1; i >= 0; i-- {
+		nid := path[i]
+		ie.Phase = PhaseBubble
+		if i == len(path)-1 {
+			ie.Phase = PhaseTarget
+		}
+		if in := v.nodeInteractIf(nid); in != nil {
+			ie.currentID = nid
+			ie.Current = v.nodes[nid].key
+			ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
+			invoke(in, &ie)
+			if ie.stopProp {
+				return ie.handled, ie.prevent
+			}
+		}
+	}
+	return ie.handled, ie.prevent
+}
+
+func (v *View) updatePointerHover(hitID NodeID, ev geom.SurfaceEvent) (consumed bool) {
+	next := v.nextHoverBuf[:0]
+	for cur := hitID; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+		next = append(next, cur)
+	}
+	v.nextHoverBuf = next
+
+	var ie InputEvent
+	v.fillInputEventBase(&ie, ev, hitID)
+	ie.Phase = PhaseTarget
+	ie.HoverSource = HoverPointer
+
+	// Fire exits on ancestors no longer hovered (child-to-parent order).
+	for _, oldID := range v.hoverChain {
+		if containsNodeID(next, oldID) {
+			continue
+		}
+		if in := v.nodeInteractIf(oldID); in != nil && (in.input.OnPointerHover != nil || in.onHover != nil) {
+			if in.onHover != nil {
+				in.onHover(false)
+			}
+			if in.input.OnPointerHover != nil {
+				ie.currentID = oldID
+				ie.Current = v.nodes[oldID].key
+				ie.LocalX, ie.LocalY = v.nodeLocalCoords(oldID, ie.WindowX, ie.WindowY)
+				in.input.OnPointerHover(false, &ie)
+			}
+		}
+	}
+
+	// Fire enters on newly hovered ancestors (parent-to-child order).
+	for i := len(next) - 1; i >= 0; i-- {
+		newID := next[i]
+		if containsNodeID(v.hoverChain, newID) {
+			continue
+		}
+		if in := v.nodeInteractIf(newID); in != nil && (in.input.OnPointerHover != nil || in.onHover != nil) {
+			if in.onHover != nil {
+				in.onHover(true)
+			}
+			if in.input.OnPointerHover != nil {
+				ie.currentID = newID
+				ie.Current = v.nodes[newID].key
+				ie.LocalX, ie.LocalY = v.nodeLocalCoords(newID, ie.WindowX, ie.WindowY)
+				in.input.OnPointerHover(true, &ie)
+			}
+		}
+	}
+
+	v.hoverChain = append(v.hoverChain[:0], next...)
+	if v.layoutHoverCount > 0 {
+		// Sync layoutHoverChain silently on pointer move so only subsequent layout/scroll shifts fire OnLayoutHover.
+		v.layoutHoverChain = append(v.layoutHoverChain[:0], next...)
+	}
+	return ie.handled
+}
+
+func (v *View) refreshLayoutHover(wx, wy float32) {
+	if v.layoutHoverCount == 0 || !v.hasPointerPos || v.surf == nil {
+		return
+	}
+	next := v.nextHoverBuf[:0]
+	for i := 1; i < len(v.interacts); i++ {
+		in := &v.interacts[i]
+		id := in.node
+		if id == 0 || !in.hasLayoutHover || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+			continue
+		}
+		if !v.isNodeVisibleInTree(id) {
+			continue
+		}
+		bounds, vis := v.nodeBoundsAndVisible(id)
+		if vis.W <= 0 || vis.H <= 0 {
+			continue
+		}
+		vx0 := float32(bounds.X + vis.X)
+		vy0 := float32(bounds.Y + vis.Y)
+		vx1 := vx0 + float32(vis.W)
+		vy1 := vy0 + float32(vis.H)
+		if wx >= vx0 && wx < vx1 && wy >= vy0 && wy < vy1 {
+			next = append(next, id)
+		}
+	}
+	v.nextHoverBuf = next
+
+	var topID NodeID
+	if len(next) > 0 {
+		topID = next[len(next)-1]
+	}
+
+	ie := InputEvent{
+		Target:      nodeKeySafe(v, topID),
+		Kind:        geom.PointerMove,
+		Phase:       PhaseTarget,
+		WindowX:     wx,
+		WindowY:     wy,
+		HoverSource: HoverLayout,
+		v:           v,
+		targetID:    topID,
+	}
+
+	for _, oldID := range v.layoutHoverChain {
+		if containsNodeID(next, oldID) {
+			continue
+		}
+		if in := v.nodeInteractIf(oldID); in != nil && in.input.OnLayoutHover != nil {
+			ie.currentID = oldID
+			ie.Current = v.nodes[oldID].key
+			ie.LocalX, ie.LocalY = v.nodeLocalCoords(oldID, wx, wy)
+			in.input.OnLayoutHover(false, &ie)
+		}
+	}
+	for _, newID := range next {
+		if containsNodeID(v.layoutHoverChain, newID) {
+			continue
+		}
+		if in := v.nodeInteractIf(newID); in != nil && in.input.OnLayoutHover != nil {
+			ie.currentID = newID
+			ie.Current = v.nodes[newID].key
+			ie.LocalX, ie.LocalY = v.nodeLocalCoords(newID, wx, wy)
+			in.input.OnLayoutHover(true, &ie)
+		}
+	}
+	v.layoutHoverChain = append(v.layoutHoverChain[:0], next...)
+}
+
+func (v *View) isNodeVisibleInTree(id NodeID) bool {
+	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+		n := &v.nodes[cur]
+		if !n.isAlive() || !n.isVisible() {
+			return false
+		}
+	}
+	return true
+}
+
+func nodeKeySafe(v *View, id NodeID) NodeKey {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return 0
+	}
+	return v.nodes[id].key
+}
+
+func containsNodeID(list []NodeID, id NodeID) bool {
+	for _, x := range list {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcome {
+	if v == nil || v.detached.Load() || s == nil {
+		return geom.OutcomeIgnored
+	}
+	lh := s.LastHit()
+
+	switch ev.Kind {
+	case geom.PointerMove:
+		v.lastPointerX = float32(ev.X)
+		v.lastPointerY = float32(ev.Y)
+		v.hasPointerPos = true
+		var hoverHandled bool
+		isCaptured := v.capturedNode != 0 || (s.Router() != nil && s.Router().Captured() != 0)
+		if !isCaptured {
+			var hitID NodeID
+			if lh.HasHit {
+				hitID = NodeID(lh.Hit.NodeID)
+			}
+			hoverHandled = v.updatePointerHover(hitID, ev)
+		}
+		var target NodeID
+		if v.capturedNode != 0 {
+			target = v.capturedNode
+		} else if s.Router() != nil && s.Router().Captured() != 0 {
+			target = NodeID(s.Router().Captured())
+		} else if lh.HasHit {
+			target = NodeID(lh.Hit.NodeID)
+		}
+		if target != 0 {
+			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.input.OnPointerMove != nil {
+					in.input.OnPointerMove(ie)
+				}
+			})
+			if handled || hoverHandled {
+				return geom.OutcomeHandled
+			}
+		} else if hoverHandled {
+			return geom.OutcomeHandled
+		}
+
+	case geom.PointerLeave:
+		v.hasPointerPos = false
+		if v.updatePointerHover(0, ev) {
+			return geom.OutcomeHandled
+		}
+
+	case geom.PointerDown:
+		v.lastPointerX = float32(ev.X)
+		v.lastPointerY = float32(ev.Y)
+		v.hasPointerPos = true
+		if lh.HasHit && lh.Hit.NodeID != 0 {
+			handled, _ := v.dispatchInputPath(NodeID(lh.Hit.NodeID), ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.input.OnPointerDown != nil {
+					in.input.OnPointerDown(ie)
+				}
+			})
+			if handled {
+				return geom.OutcomeHandled
+			}
+		}
+
+	case geom.PointerUp:
+		var upHandled, upPrevented bool
+		var target NodeID
+		if v.capturedNode != 0 {
+			target = v.capturedNode
+		} else if lh.HasHit && lh.Hit.NodeID != 0 {
+			target = NodeID(lh.Hit.NodeID)
+		}
+		if ev.Button == 0 {
+			v.capturedNode = 0
+		}
+		if target != 0 {
+			upHandled, upPrevented = v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.input.OnPointerUp != nil {
+					in.input.OnPointerUp(ie)
+				}
+			})
+		}
+		var clickHandled bool
+		if !upPrevented && lh.ClickedNode != 0 {
+			clickHandled, _ = v.dispatchInputPath(NodeID(lh.ClickedNode), ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.onClick != nil {
+					in.onClick(ie)
+				}
+				if in.input.OnClick != nil {
+					in.input.OnClick(ie)
+				}
+			})
+		}
+		if upHandled || clickHandled {
+			return geom.OutcomeHandled
+		}
+
+	case geom.PointerCancel, geom.SurfaceBlur:
+		capTarget := v.capturedNode
+		v.capturedNode = 0
+		if ev.Kind == geom.PointerCancel {
+			target := capTarget
+			if target == 0 && lh.HasHit && lh.Hit.NodeID != 0 {
+				target = NodeID(lh.Hit.NodeID)
+			}
+			if target != 0 {
+				handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+					if in.input.OnPointerCancel != nil {
+						in.input.OnPointerCancel(ie)
+					}
+				})
+				if handled {
+					return geom.OutcomeHandled
+				}
+			}
+		}
+		if ev.Kind == geom.SurfaceBlur {
+			v.hasPointerPos = false
+			v.updatePointerHover(0, geom.SurfaceEvent{Kind: geom.PointerLeave, Timestamp: ev.Timestamp})
+		}
+
+	case geom.PointerScroll:
+		if !lh.HasHit || lh.Hit.NodeID == 0 {
+			return geom.OutcomeIgnored
+		}
+		target := NodeID(lh.Hit.NodeID)
+		handled, prevented := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+			if in.input.OnScroll != nil {
+				in.input.OnScroll(ie)
+			}
+		})
+		if !prevented {
+			if v.applyScrollFallback(target, ev) {
+				return geom.OutcomeHandled
+			}
+		}
+		if handled {
+			return geom.OutcomeHandled
+		}
+
+	case geom.KeyPressed:
+		v.suppressNextTextInput = false
+		target := v.defaultKeyTarget(s)
+		if target != 0 {
+			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.onKeyDown != nil {
+					in.onKeyDown(ie)
+				}
+				if in.input.OnKeyDown != nil {
+					in.input.OnKeyDown(ie)
+				}
+			})
+			if handled {
+				v.suppressNextTextInput = true
+				return geom.OutcomeHandled
+			}
+		}
+
+	case geom.KeyReleased:
+		target := v.defaultKeyTarget(s)
+		if target != 0 {
+			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.input.OnKeyUp != nil {
+					in.input.OnKeyUp(ie)
+				}
+			})
+			if handled {
+				return geom.OutcomeHandled
+			}
+		}
+
+	case geom.TextInput:
+		if v.suppressNextTextInput {
+			v.suppressNextTextInput = false
+			return geom.OutcomeHandled
+		}
+		target := v.defaultKeyTarget(s)
+		if target != 0 {
+			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.input.OnTextInput != nil {
+					in.input.OnTextInput(ie)
+				}
+			})
+			if handled {
+				return geom.OutcomeTextInput
+			}
+		}
+	}
+
+	return geom.OutcomeIgnored
+}
+
+func (v *View) defaultKeyTarget(s *engine.Surface) NodeID {
+	if s != nil && s.Router() != nil && s.Router().Focused() != 0 {
+		return NodeID(s.Router().Focused())
+	}
+	if v.rootNode != 0 && int(v.rootNode) < len(v.nodes) {
+		fc := v.nodes[v.rootNode].firstChild
+		if fc != 0 && v.nodes[fc].nextSibling == 0 {
+			return fc
+		}
+	}
+	return v.rootNode
+}
+
+func (v *View) applyScrollFallback(start NodeID, ev geom.SurfaceEvent) bool {
+	mot := v.surf.Motion()
+	if mot == nil {
+		return false
+	}
+	dtSec := float64(1.0 / 60.0)
+	if ev.RefreshPeriod > 0 {
+		dtSec = ev.RefreshPeriod.Seconds()
+	}
+	for cur := start; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+		n := &v.nodes[cur]
+		if n.layoutFlags&layoutFlagScroll == 0 || n.coldLayout == 0 {
+			continue
+		}
+		scIdx := v.coldLayouts[n.coldLayout].scrollIdx
+		if scIdx == 0 {
+			continue
+		}
+		cs := &v.coldScrolls[scIdx]
+		applied := false
+		if cs.trackX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
+			if mot.ApplyScroll(cs.trackX, float32(ev.DX), ev.ScrollPhase, ev.Precise, dtSec, nil) {
+				applied = true
+			}
+		}
+		if cs.trackY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
+			if mot.ApplyScroll(cs.trackY, float32(ev.DY), ev.ScrollPhase, ev.Precise, dtSec, nil) {
+				applied = true
+			}
+		}
+		if applied {
+			v.surf.MarkDirty(geom.DirtyMotion)
+			return true
+		}
+	}
+	return false
+}

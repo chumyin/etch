@@ -11,6 +11,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
 )
@@ -54,10 +55,26 @@ type View struct {
 	pendingScrolls   []pendingScrollIntoReq
 	coldStickies     []coldSticky
 	freeStickies     []uint32
-	nodeHooks        []nodeHook
-	freeHooks        []uint32
-	onLayoutCount    int
-	keyToNode        map[NodeKey]NodeID
+	nodeHooks             []nodeHook
+	freeHooks             []uint32
+	interacts             []nodeInteract
+	freeInteracts         []uint32
+	onLayoutCount         int
+	layoutHoverCount      int
+	hitOwner              uint32
+	hitRegionOrder        uint32
+	fullCommitOrder       bool
+	capturedNode          NodeID
+	eventPathBuf          []NodeID
+	hoverChain            []NodeID
+	nextHoverBuf          []NodeID
+	layoutHoverChain      []NodeID
+	layoutHitScratch      []hit.Region
+	lastPointerX          float32
+	lastPointerY          float32
+	hasPointerPos         bool
+	suppressNextTextInput bool
+	keyToNode             map[NodeKey]NodeID
 	coldPaints       []coldPaint
 	freePaints       []uint32
 	coldBorders      []coldBorder
@@ -176,6 +193,7 @@ func NewView(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		Runtime:   rt,
 		Callbacks: v.surfaceCallbacks(),
 	})
+	v.hitOwner = v.surf.AllocHitOwner()
 	if opts.ReducedMotion != nil && v.surf.Motion() != nil {
 		v.surf.Motion().SetReducedMotion(*opts.ReducedMotion)
 	}
@@ -196,9 +214,10 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldGrids:        make([]coldGrid, 1, 4),
 		coldAnchors:      make([]coldAnchor, 1, 4),
 		coldScrolls:      make([]coldScroll, 1, 4),
-		coldStickies:     make([]coldSticky, 1, 4),
-		nodeHooks:        make([]nodeHook, 1, 4),
-		coldPaints:       make([]coldPaint, 1, 16),
+		coldStickies:       make([]coldSticky, 1, 4),
+		nodeHooks:          make([]nodeHook, 1, 4),
+		interacts:          make([]nodeInteract, 1, 8),
+		coldPaints:         make([]coldPaint, 1, 16),
 		coldBorders:      make([]coldBorder, 1, 8),
 		coldShadows:      make([]coldShadow, 1, 8),
 		coldBlurs:        make([]coldBlur, 1, 4),
@@ -224,6 +243,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 
 func (v *View) surfaceCallbacks() engine.Callbacks {
 	return engine.Callbacks{
+		OnEvent:      v.onEvent,
 		OnEnvChanged: v.onEnvChanged,
 		OnBuild:      v.onBuild,
 		OnLayout:     v.onLayout,
@@ -277,6 +297,13 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	if len(v.scopes) > 1 && v.scopes[1].alive {
 		v.freeScope(1)
 	}
+	if v.surf != nil && v.hitOwner != 0 {
+		if idx := v.surf.Hit(); idx != nil {
+			idx.RemoveOwner(v.hitOwner)
+		}
+	}
+	v.hoverChain = v.hoverChain[:0]
+	v.layoutHoverChain = v.layoutHoverChain[:0]
 }
 
 // Env returns the latest environment snapshot from the bound surface.

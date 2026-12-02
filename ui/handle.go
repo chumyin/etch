@@ -795,6 +795,78 @@ func (h Handle) Sticky(opts StickyOpts) Handle {
 	return h
 }
 
+// Input configures pointer, wheel, hover, key, and hit-test handlers on the node.
+func (h Handle) Input(inp Input) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeInput(h.id, inp)
+	}
+	return h
+}
+
+// Cursor sets the pointer cursor shape shown while hovering over this node.
+func (h Handle) Cursor(cur geom.Cursor) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeCursor(h.id, cur)
+	}
+	return h
+}
+
+// OnClick registers a click handler (and marks the node opaque to pointer hits).
+func (h Handle) OnClick(fn func(*InputEvent)) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeOnClick(h.id, fn)
+	}
+	return h
+}
+
+// OnHover registers a pointer enter/leave callback (distinct from OnLayoutHover scroll shifts).
+func (h Handle) OnHover(fn func(entered bool)) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeOnHover(h.id, fn)
+	}
+	return h
+}
+
+// OnKeyDown registers a key-press handler on this node (fires before TextInput when focused).
+func (h Handle) OnKeyDown(fn func(*InputEvent)) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeOnKeyDown(h.id, fn)
+	}
+	return h
+}
+
+// HitSlop expands the node's hit-testing rectangle outward by e in local DIPs.
+func (h Handle) HitSlop(e Edge) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeHitSlop(h.id, e)
+	}
+	return h
+}
+
+// Opaque stops pointer hit-testing from falling through this node to siblings underneath.
+func (h Handle) Opaque() Handle {
+	if h.id != 0 {
+		h.c.v.setNodeOpaque(h.id, true)
+	}
+	return h
+}
+
+// PassThrough lets pointer hits pass through this node even if decorated.
+func (h Handle) PassThrough() Handle {
+	if h.id != 0 {
+		h.c.v.setNodePassThrough(h.id, true)
+	}
+	return h
+}
+
+// PreserveFocus keeps the currently focused node intact when this node receives PointerDown.
+func (h Handle) PreserveFocus() Handle {
+	if h.id != 0 {
+		h.c.v.setNodePreserveFocus(h.id, true)
+	}
+	return h
+}
+
 func (h Handle) Bg(col Color) Handle {
 	if h.id == 0 {
 		return h

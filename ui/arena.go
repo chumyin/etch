@@ -310,7 +310,8 @@ type coldScroll struct {
 	contentLayer scene.LayerID
 	layerBind    binding.LayerBindingID
 	axes         ScrollAxes
-	_            [3]byte
+	hitSynced    bool
+	_            [2]byte
 }
 
 const (
@@ -337,15 +338,17 @@ type coldSticky struct {
 // nodeHook lives in a separate sparse slice on View so all hot/cold geometry
 // slabs remain 100% pointer-free (noscan).
 type nodeHook struct {
-	node        NodeID
-	custom      CustomLayout
-	onLayout    func(bounds, visible geom.RectF)
-	scrollState *ScrollState
-	snapPointsX []float32
-	snapPointsY []float32
-	lastBounds  geom.RectF
-	lastVisible geom.RectF
-	firedOnce   bool
+	node         NodeID
+	interactIdx  uint32
+	hasHitRegion bool
+	custom       CustomLayout
+	onLayout     func(bounds, visible geom.RectF)
+	scrollState  *ScrollState
+	snapPointsX  []float32
+	snapPointsY  []float32
+	lastBounds   geom.RectF
+	lastVisible  geom.RectF
+	firedOnce    bool
 }
 
 const (
@@ -1228,6 +1231,12 @@ func (v *View) freeNodeHook(cl *coldLayout) {
 	if hk.onLayout != nil && v.onLayoutCount > 0 {
 		v.onLayoutCount--
 	}
+	if hk.hasHitRegion {
+		v.removeNodeHitRegion(hk.node)
+	}
+	if hk.interactIdx != 0 {
+		v.freeNodeInteract(hk)
+	}
 	*hk = nodeHook{}
 	v.freeHooks = append(v.freeHooks, idx)
 	cl.hookIdx = 0
@@ -1443,6 +1452,10 @@ func (v *View) freeSubtree(id NodeID) {
 	}
 	if n.coldLayout != 0 {
 		cl := &v.coldLayouts[n.coldLayout]
+		if cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced {
+			v.removeNodeHitRegion(id)
+			v.coldScrolls[cl.scrollIdx].hitSynced = false
+		}
 		v.freeColdLayoutExtra(cl)
 		v.freeColdGrid(cl)
 		v.freeColdAnchor(cl)
@@ -1698,6 +1711,9 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 				if v.onLayoutCount > 0 {
 					v.onLayoutCount--
 				}
+			}
+			if hk.interactIdx != 0 {
+				v.resetNodeInteractOnReuse(hk)
 			}
 		}
 	}
