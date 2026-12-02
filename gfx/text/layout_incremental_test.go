@@ -247,3 +247,42 @@ func TestPackedTextStructSizes(t *testing.T) {
 		t.Fatalf("Line size=%d, want <= 96", sz)
 	}
 }
+
+func TestLayoutFromLargeDocBypassCache(t *testing.T) {
+	sys := newSystem()
+	var sb strings.Builder
+	for i := range 320 {
+		fmt.Fprintf(&sb, "Paragraph %03d: Incremental text editing over large buffers must skip map hash churn.\n", i)
+	}
+	base := sb.String()
+	if len(base) <= largeIncrementalBypassBytes {
+		t.Fatalf("test setup too short: len=%d", len(base))
+	}
+	p0 := Params{Text: base, Width: 520, Style: Style{Size: 13}}
+	l0 := sys.LayoutFrom(nil, p0)
+	if !l0.inCache || sys.layoutBytes == 0 {
+		t.Fatalf("expected initial LayoutFrom(nil) to cache large doc (inCache=%v layoutBytes=%d)", l0.inCache, sys.layoutBytes)
+	}
+	made0 := sys.LayoutsMade()
+	if same := sys.LayoutFrom(l0, p0); same != l0 || sys.LayoutsMade() != made0 {
+		t.Fatalf("expected unchanged Params fast return to preserve pointer & zero LayoutsMade")
+	}
+
+	edited1 := strings.Replace(base, "Paragraph 010:", "Paragraph 010 edited:", 1)
+	p1 := Params{Text: edited1, Width: 520, Style: Style{Size: 13}}
+	l1 := sys.LayoutFrom(l0, p1)
+	if l1.inCache || sys.layoutBytes != 0 || len(sys.layouts) != 0 {
+		t.Fatalf("expected large incremental edit to evict l0 and bypass s.layouts: inCache=%v layoutBytes=%d len=%d",
+			l1.inCache, sys.layoutBytes, len(sys.layouts))
+	}
+	assertLayoutBitExact(t, "large_doc_edit1", l1, sys.Shape(p1))
+
+	edited2 := strings.Replace(edited1, "Paragraph 020:", "Paragraph 020 edited again:", 1)
+	p2 := Params{Text: edited2, Width: 520, Style: Style{Size: 13}}
+	l2 := sys.LayoutFrom(l1, p2)
+	if l2.inCache || sys.layoutBytes != 0 || len(sys.layouts) != 0 {
+		t.Fatalf("expected subsequent large incremental edit to keep s.layouts empty: inCache=%v layoutBytes=%d len=%d",
+			l2.inCache, sys.layoutBytes, len(sys.layouts))
+	}
+	assertLayoutBitExact(t, "large_doc_edit2", l2, sys.Shape(p2))
+}

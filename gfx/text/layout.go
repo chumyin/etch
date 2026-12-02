@@ -393,6 +393,7 @@ type Layout struct {
 	Truncated bool
 	gen       uint64
 	validUTF8 bool
+	inCache   bool
 	fonts     []*Font
 }
 
@@ -1236,6 +1237,28 @@ func (s *System) IntrinsicWidths(p Params) (minW, maxW float32) {
 	return minW, maxW
 }
 
+const largeIncrementalBypassBytes = 16 << 10
+
+func realignCached(l *Layout, p Params) *cached {
+	c := &cached{
+		layout: Layout{
+			Params:    l.Params,
+			Runes:     l.Runes,
+			Lines:     l.Lines,
+			Width:     l.Width,
+			Height:    l.Height,
+			Truncated: l.Truncated,
+			gen:       l.gen,
+			validUTF8: l.validUTF8,
+			fonts:     l.fonts,
+		},
+		bytes: int(unsafe.Sizeof(cached{})),
+	}
+	c.layout.Params.Width, c.layout.Params.Justify, c.layout.Params.Balance, c.layout.Params.Pretty = p.Width, p.Justify, p.Balance, p.Pretty
+	c.bytes += realign(&c.layout, l)
+	return c
+}
+
 // LayoutFrom lays out p as Layout does, from l, if not nil, a layout of the
 // same text at another width, as a box growing or shrinking lays its text
 // out at each width: where l wraps none of its lines and fits p's width, p
@@ -1246,6 +1269,25 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.takeAppFonts()
+	if l != nil && l.gen == s.gen && len(p.Text) > largeIncrementalBypassBytes {
+		if l.Params == p {
+			return l
+		}
+		if l.inCache {
+			if prevC, ok := s.layouts[l.Params]; ok {
+				s.removeLayout(prevC)
+			}
+		}
+		clonedP := cloneParamsStrings(p, false)
+		if cInc := s.layoutIncremental(l, clonedP); cInc != nil {
+			return &cInc.layout
+		}
+		if alike(l, p) {
+			return &realignCached(l, clonedP).layout
+		}
+		c := s.layout(clonedP)
+		return &c.layout
+	}
 	if c, ok := s.layouts[p]; ok {
 		s.useLayout(c)
 		return &c.layout
@@ -1253,30 +1295,17 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 	var c *cached
 	var superseded *cached
 	if l != nil && alike(l, p) {
-		c = &cached{
-			layout: Layout{
-				Params:    l.Params,
-				Runes:     l.Runes,
-				Lines:     l.Lines,
-				Width:     l.Width,
-				Height:    l.Height,
-				Truncated: l.Truncated,
-				gen:       l.gen,
-				validUTF8: l.validUTF8,
-				fonts:     l.fonts,
-			},
-			bytes: int(unsafe.Sizeof(cached{})),
-		}
-		c.layout.Params.Width, c.layout.Params.Justify, c.layout.Params.Balance, c.layout.Params.Pretty = p.Width, p.Justify, p.Balance, p.Pretty
-		c.bytes += realign(&c.layout, l)
+		c = realignCached(l, p)
 	} else {
 		// Clone strings before caching so a cached excerpt never pins a larger backing string.
-		clonedP := cloneParamsStrings(p)
+		clonedP := cloneParamsStrings(p, true)
 		if l != nil {
 			if cInc := s.layoutIncremental(l, clonedP); cInc != nil {
 				c = cInc
 				c.bytes = layoutBytes(c)
-				superseded = s.layouts[l.Params]
+				if l.inCache {
+					superseded = s.layouts[l.Params]
+				}
 			}
 		}
 		if c == nil {
@@ -1288,23 +1317,7 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 				}
 			}
 			if u != nil {
-				ul := &u.layout
-				c = &cached{
-					layout: Layout{
-						Params:    ul.Params,
-						Runes:     ul.Runes,
-						Lines:     ul.Lines,
-						Width:     ul.Width,
-						Height:    ul.Height,
-						Truncated: ul.Truncated,
-						gen:       ul.gen,
-						validUTF8: ul.validUTF8,
-						fonts:     ul.fonts,
-					},
-					bytes: int(unsafe.Sizeof(cached{})),
-				}
-				c.layout.Params.Width, c.layout.Params.Justify, c.layout.Params.Balance, c.layout.Params.Pretty = p.Width, p.Justify, p.Balance, p.Pretty
-				c.bytes += realign(&c.layout, ul)
+				c = realignCached(&u.layout, p)
 			} else {
 				c = s.layout(clonedP)
 				c.bytes = layoutBytes(c)
@@ -1322,6 +1335,7 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 		for s.oldest != nil && (s.overLayoutBudget(c.bytes) || len(s.layouts) >= maxLayouts) {
 			s.removeLayout(s.oldest)
 		}
+		c.layout.inCache = true
 		s.layouts[c.layout.Params] = c
 		s.layoutBytes += c.bytes
 		s.useLayout(c)
@@ -1329,8 +1343,8 @@ func (s *System) LayoutFrom(l *Layout, p Params) *Layout {
 	return &c.layout
 }
 
-func cloneParamsStrings(p Params) Params {
-	if len(p.Text) <= 64<<10 {
+func cloneParamsStrings(p Params, cloneText bool) Params {
+	if cloneText && len(p.Text) <= 64<<10 {
 		p.Text = strings.Clone(p.Text)
 	}
 	p.Spans = strings.Clone(p.Spans)
@@ -1518,6 +1532,7 @@ func (s *System) useLayout(c *cached) {
 }
 
 func (s *System) removeLayout(c *cached) {
+	c.layout.inCache = false
 	s.unlinkLayout(c)
 	delete(s.layouts, c.layout.Params)
 	s.layoutBytes -= c.bytes
@@ -1525,6 +1540,7 @@ func (s *System) removeLayout(c *cached) {
 
 func (s *System) clearLayouts() {
 	for s.oldest != nil {
+		s.oldest.layout.inCache = false
 		s.unlinkLayout(s.oldest)
 	}
 	clear(s.layouts)
