@@ -7,6 +7,11 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 )
 
+type subChunkEntry struct {
+	id     scene.ChunkID
+	zOrder int32
+}
+
 // Canvas is a low-overhead retained custom-canvas escape hatch (.Draw / DrawOver)
 // exposing direct access to retained ChunkIDs, LayerIDs, TextBlocks, PathCache,
 // pinned GPU ImageHandles, and spatial hit Regions without widget-tree overhead.
@@ -26,7 +31,7 @@ type Canvas struct {
 	overZ            int32
 	overID           scene.ChunkID
 	overBuf          []scene.Primitive
-	subChunks        []scene.ChunkID
+	subChunks        []subChunkEntry
 	paths            *PathCache
 }
 
@@ -75,12 +80,13 @@ func (c *Canvas) Scene() *scene.Scene {
 // Layer returns the owning scene.LayerID.
 func (c *Canvas) Layer() scene.LayerID { return c.layer }
 
-// SetLayer updates the owning layer and z-orders for base and overlay chunks.
+// SetLayer updates the owning layer and z-orders for base, overlay, and sub-chunks.
 func (c *Canvas) SetLayer(layer scene.LayerID, zOrder, overZ int32) {
 	if c == nil {
 		return
 	}
-	changed := c.layer != layer || c.zOrder != zOrder || c.overZ != overZ
+	layerChanged := c.layer != layer
+	changed := layerChanged || c.zOrder != zOrder || c.overZ != overZ
 	c.layer = layer
 	c.zOrder = zOrder
 	c.overZ = overZ
@@ -92,6 +98,14 @@ func (c *Canvas) SetLayer(layer scene.LayerID, zOrder, overZ int32) {
 	}
 	if c.overID != 0 {
 		c.surf.sc.SetChunkLayer(c.overID, layer, overZ)
+	}
+	if layerChanged {
+		for i := range c.subChunks {
+			sc := c.subChunks[i]
+			if sc.id != 0 {
+				c.surf.sc.SetChunkLayer(sc.id, layer, sc.zOrder)
+			}
+		}
 	}
 	c.surf.MarkDirty(content.DirtyPaint)
 }
@@ -399,9 +413,9 @@ func (c *Canvas) Free() {
 			c.surf.sc.FreeChunk(c.overID)
 			c.overID = 0
 		}
-		for _, id := range c.subChunks {
-			if id != 0 {
-				c.surf.sc.FreeChunk(id)
+		for _, sc := range c.subChunks {
+			if sc.id != 0 {
+				c.surf.sc.FreeChunk(sc.id)
 			}
 		}
 	}
@@ -417,7 +431,7 @@ func (c *Canvas) AllocSubChunk(zOrder int32, prims []scene.Primitive) scene.Chun
 	}
 	id := c.surf.sc.AllocChunk(c.layer, zOrder, prims)
 	if id != 0 {
-		c.subChunks = append(c.subChunks, id)
+		c.subChunks = append(c.subChunks, subChunkEntry{id: id, zOrder: zOrder})
 		c.surf.MarkDirty(content.DirtyPaint)
 	}
 	return id
@@ -480,8 +494,8 @@ func (c *Canvas) ownsSubChunk(id scene.ChunkID) int {
 	if id == 0 {
 		return -1
 	}
-	for i, sid := range c.subChunks {
-		if sid == id {
+	for i, sc := range c.subChunks {
+		if sc.id == id {
 			return i
 		}
 	}

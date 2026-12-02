@@ -14,9 +14,9 @@ import (
 // rt/engine.Canvas with zero steady-frame heap allocations.
 type CanvasSink struct {
 	canvas      *Canvas
-	overlay     bool
 	pathBuilder paint.PathBuilder
 	pathScratch []paint.PathCmd
+	overlay     bool
 }
 
 var _ paint.Sink = (*CanvasSink)(nil)
@@ -40,6 +40,18 @@ func (s *CanvasSink) Reset(c *Canvas, overlay bool) {
 	}
 }
 
+// Commit commits the staged primitives to either base (overlay == false) or over (overlay == true).
+func (s *CanvasSink) Commit() {
+	if s == nil || s.canvas == nil {
+		return
+	}
+	if s.overlay {
+		s.canvas.CommitOver()
+	} else {
+		s.canvas.CommitBase()
+	}
+}
+
 func (s *CanvasSink) ready() bool {
 	return s != nil && s.canvas != nil && s.canvas.surf != nil && s.canvas.surf.sc != nil
 }
@@ -57,10 +69,25 @@ func (s *CanvasSink) FillRect(st *paint.DrawState, r geom.RectF, radii [4]float3
 		tr := paint.TransformRectF(st.Transform, r)
 		rad := scaleRadii(radii, st.Transform)
 		if st.Clip.HasClip {
-			tr = intersectRectF(tr, st.Clip.Rect)
-			if tr.W <= 0 || tr.H <= 0 {
+			clipped := intersectRectF(tr, st.Clip.Rect)
+			if clipped.W <= 0 || clipped.H <= 0 {
 				return
 			}
+			if rad != ([4]float32{}) {
+				if clipped.X > tr.X {
+					rad[0], rad[3] = 0, 0
+				}
+				if clipped.X+clipped.W < tr.X+tr.W {
+					rad[1], rad[2] = 0, 0
+				}
+				if clipped.Y > tr.Y {
+					rad[0], rad[1] = 0, 0
+				}
+				if clipped.Y+clipped.H < tr.Y+tr.H {
+					rad[2], rad[3] = 0, 0
+				}
+			}
+			tr = clipped
 		}
 		s.canvas.AddPrimitive(scene.InlineRectPrimitive(
 			s.canvas.layer,
@@ -72,8 +99,7 @@ func (s *CanvasSink) FillRect(st *paint.DrawState, r geom.RectF, radii [4]float3
 
 	s.pathBuilder.Reset()
 	s.pathBuilder.RoundedRect(float32(r.X), float32(r.Y), float32(r.W), float32(r.H), radii)
-	cmds := s.transformPath(s.pathBuilder.Commands(), st.Transform)
-	s.canvas.AddPathFill(cmds, paint.FillNonZero, 0, 0, 0, rgba)
+	s.emitPath(st, s.pathBuilder.Commands(), false, paint.FillNonZero, 0, rgba)
 }
 
 func (s *CanvasSink) Border(st *paint.DrawState, r geom.RectF, style paint.BorderStyle) {
@@ -99,7 +125,6 @@ func (s *CanvasSink) Border(st *paint.DrawState, r geom.RectF, style paint.Borde
 		}
 		x0, y0 := float32(tr.X), float32(tr.Y)
 		w, h := float32(tr.W), float32(tr.H)
-		// Top, bottom, left, right strips (non-overlapping so semi-transparent borders look clean).
 		s.emitClippedRect(st, x0, y0, w, bw, rgba)
 		if h > bw {
 			s.emitClippedRect(st, x0, y0+h-bw, w, bw, rgba)
@@ -114,13 +139,15 @@ func (s *CanvasSink) Border(st *paint.DrawState, r geom.RectF, style paint.Borde
 		return
 	}
 
-	// Inset by half stroke width so the border stays inside r.
-	half := style.Width * 0.5
-	iw := max(float32(r.W)-style.Width, 0)
-	ih := max(float32(r.H)-style.Width, 0)
-	if iw <= 0 || ih <= 0 {
+	// If stroke fills or exceeds the entire box width/height, fill the rounded box solidly.
+	if style.Width >= float32(min(r.W, r.H)) {
+		s.FillRect(st, r, style.Radii, style.Color)
 		return
 	}
+
+	half := style.Width * 0.5
+	iw := float32(r.W) - style.Width
+	ih := float32(r.H) - style.Width
 	var ir [4]float32
 	for i := range 4 {
 		ir[i] = max(style.Radii[i]-half, 0)
@@ -154,11 +181,9 @@ func (s *CanvasSink) Shadow(st *paint.DrawState, r geom.RectF, style paint.Shado
 		return
 	}
 	if !paint.IsAxisAlignedMat2D(st.Transform) {
-		// Rotated fallback uses path fill on offset rect.
 		s.pathBuilder.Reset()
 		s.pathBuilder.RoundedRect(float32(r.X)+style.OffsetX, float32(r.Y)+style.OffsetY, float32(r.W), float32(r.H), style.Radii)
-		cmds := s.transformPath(s.pathBuilder.Commands(), st.Transform)
-		s.canvas.AddPathFill(cmds, paint.FillNonZero, 0, 0, 0, eff.PremulRGBA8())
+		s.emitPath(st, s.pathBuilder.Commands(), false, paint.FillNonZero, 0, eff.PremulRGBA8())
 		return
 	}
 	sx, sy := st.Transform[0], st.Transform[3]
@@ -212,6 +237,9 @@ func (s *CanvasSink) StrokePath(st *paint.DrawState, cmds []paint.PathCmd, width
 func (s *CanvasSink) emitPath(st *paint.DrawState, cmds []paint.PathCmd, isStroke bool, rule paint.FillRule, width float32, rgba uint32) {
 	if paint.IsTranslationMat2D(st.Transform) {
 		ox, oy := st.Transform[4], st.Transform[5]
+		if st.Clip.HasClip && pathDisjointFromClip(cmds, ox, oy, width*0.5+1, st.Clip.Rect) {
+			return
+		}
 		if isStroke {
 			s.canvas.AddPathStroke(cmds, width, ox, oy, 0, rgba)
 		} else {
@@ -223,17 +251,50 @@ func (s *CanvasSink) emitPath(st *paint.DrawState, cmds []paint.PathCmd, isStrok
 	ox, oy := linear[4], linear[5]
 	linear[4], linear[5] = 0, 0
 	tCmds := s.transformPath(cmds, linear)
+	strokeScale := float32(1)
 	if isStroke {
-		sx, sy, mScale := gpu.TransformScale(scene.Transform2D(st.Transform))
-		_ = sx
-		_ = sy
-		if mScale <= 0 {
-			mScale = 1
+		_, _, strokeScale = gpu.TransformScale(scene.Transform2D(st.Transform))
+		if strokeScale <= 0 {
+			strokeScale = 1
 		}
-		s.canvas.AddPathStroke(tCmds, width*mScale, ox, oy, 0, rgba)
+	}
+	if st.Clip.HasClip && pathDisjointFromClip(tCmds, ox, oy, width*strokeScale*0.5+1, st.Clip.Rect) {
+		return
+	}
+	if isStroke {
+		s.canvas.AddPathStroke(tCmds, width*strokeScale, ox, oy, 0, rgba)
 	} else {
 		s.canvas.AddPathFill(tCmds, rule, ox, oy, 0, rgba)
 	}
+}
+
+func pathDisjointFromClip(cmds []paint.PathCmd, ox, oy, pad float32, clip geom.RectF) bool {
+	minX, minY := float32(math.Inf(1)), float32(math.Inf(1))
+	maxX, maxY := float32(math.Inf(-1)), float32(math.Inf(-1))
+	for i := range cmds {
+		c := cmds[i]
+		switch c.Op {
+		case paint.PathMove, paint.PathLine:
+			minX, maxX = min(minX, c.X0), max(maxX, c.X0)
+			minY, maxY = min(minY, c.Y0), max(maxY, c.Y0)
+		case paint.PathQuad:
+			minX, maxX = min(minX, min(c.X0, c.X1)), max(maxX, max(c.X0, c.X1))
+			minY, maxY = min(minY, min(c.Y0, c.Y1)), max(maxY, max(c.Y0, c.Y1))
+		case paint.PathCubic:
+			minX, maxX = min(minX, min(c.X0, min(c.X1, c.X2))), max(maxX, max(c.X0, max(c.X1, c.X2)))
+			minY, maxY = min(minY, min(c.Y0, min(c.Y1, c.Y2))), max(maxY, max(c.Y0, max(c.Y1, c.Y2)))
+		}
+	}
+	if minX > maxX || minY > maxY {
+		return true
+	}
+	bb := geom.RectF{
+		X: float64(minX + ox - pad),
+		Y: float64(minY + oy - pad),
+		W: float64(maxX - minX + 2*pad),
+		H: float64(maxY - minY + 2*pad),
+	}
+	return rectsDisjoint(bb, clip)
 }
 
 func (s *CanvasSink) transformPath(cmds []paint.PathCmd, m paint.Mat2D) []paint.PathCmd {
@@ -270,7 +331,7 @@ func (s *CanvasSink) Image(st *paint.DrawState, r geom.RectF, radii [4]float32, 
 	}
 	rad := scaleRadii(radii, st.Transform)
 	flags := scene.PrimFlagInlineColor
-	if uv.W > 0 && uv.H > 0 {
+	if uv.W > 0 && uv.H > 0 && uv.X >= 0 && uv.Y >= 0 && uv.X+uv.W <= 1.0001 && uv.Y+uv.H <= 1.0001 {
 		flags |= scene.PrimFlagNormalizedUV
 	}
 	pr := scene.ImagePrimitiveRounded(
@@ -315,7 +376,10 @@ func (s *CanvasSink) Text(st *paint.DrawState, pos paint.PtF, layout *text.Layou
 		if st.Clip.HasClip {
 			ly0 := float64(oy + line.Y)
 			ly1 := ly0 + float64(line.Height)
-			if ly1 <= st.Clip.Rect.Y || ly0 >= st.Clip.Rect.Y+st.Clip.Rect.H {
+			lx0 := float64(ox + line.X)
+			lx1 := lx0 + float64(line.Width)
+			if ly1 <= st.Clip.Rect.Y || ly0 >= st.Clip.Rect.Y+st.Clip.Rect.H ||
+				lx1 <= st.Clip.Rect.X || lx0 >= st.Clip.Rect.X+st.Clip.Rect.W {
 				continue
 			}
 		}

@@ -79,10 +79,18 @@ func TestCanvasSinkDrawsAndOverlays(t *testing.T) {
 		t.Fatalf("expected painted pixels at (20,20), got RGBA=%v", pix[off:off+4])
 	}
 
-	// Verify Clear() releases chunks without freeing Canvas.
+	// Clear() releases immediate chunks, SetLayer migrates retained sub-chunks cleanly.
+	sub := canvas.AllocSubChunk(2, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 10, 10, [4]float32{}, 0, scene.PackRGBA8(255, 255, 255, 255)),
+	})
+	newLayer, _ := h.Surface.Scene().Layers().Alloc(scene.LayerDesc{Parent: 0, Flags: scene.LayerVisible, Opacity: 1})
+	canvas.SetLayer(newLayer, 0, 1)
+	if sp := h.Surface.Scene().Slab().ChunkPrimitives(sub); len(sp) != 1 || sp[0].LayerID != newLayer {
+		t.Fatalf("expected Canvas.SetLayer to migrate sub-chunks to layer %d, got %v", newLayer, sp)
+	}
 	canvas.Clear()
-	if canvas.chunk.Valid() || canvas.overID.Valid() {
-		t.Fatal("expected Clear() to release base and overlay chunks")
+	if canvas.chunk.Valid() || canvas.overID.Valid() || !sub.Valid() {
+		t.Fatal("expected Clear() to release base and overlay chunks while preserving sub-chunks")
 	}
 	canvas.Free()
 }

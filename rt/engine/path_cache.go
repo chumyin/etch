@@ -386,12 +386,24 @@ func hashPath(cmds []PathCmd, isStroke bool, strokeWidth float32, rule FillRule,
 	if isStroke {
 		h |= 1 << 40
 	}
-	h = mixWord64(h, uint64(math.Float32bits(strokeWidth))|(uint64(math.Float32bits(scale))<<32))
+	h = mixWord64(h, uint64(math.Float32bits(strokeWidth+0))|(uint64(math.Float32bits(scale+0))<<32))
 	for _, cmd := range cmds {
-		h = mixWord64(h, uint64(cmd.Op)|(uint64(math.Float32bits(cmd.X0))<<32))
-		h = mixWord64(h, uint64(math.Float32bits(cmd.Y0))|(uint64(math.Float32bits(cmd.X1))<<32))
-		h = mixWord64(h, uint64(math.Float32bits(cmd.Y1))|(uint64(math.Float32bits(cmd.X2))<<32))
-		h = mixWord64(h, uint64(math.Float32bits(cmd.Y2)))
+		switch cmd.Op {
+		case PathClose:
+			h = mixWord64(h, uint64(cmd.Op))
+		case PathMove, PathLine:
+			h = mixWord64(h, uint64(cmd.Op)|(uint64(math.Float32bits(cmd.X0+0))<<32))
+			h = mixWord64(h, uint64(math.Float32bits(cmd.Y0+0)))
+		case PathQuad:
+			h = mixWord64(h, uint64(cmd.Op)|(uint64(math.Float32bits(cmd.X0+0))<<32))
+			h = mixWord64(h, uint64(math.Float32bits(cmd.Y0+0))|(uint64(math.Float32bits(cmd.X1+0))<<32))
+			h = mixWord64(h, uint64(math.Float32bits(cmd.Y1+0)))
+		default:
+			h = mixWord64(h, uint64(cmd.Op)|(uint64(math.Float32bits(cmd.X0+0))<<32))
+			h = mixWord64(h, uint64(math.Float32bits(cmd.Y0+0))|(uint64(math.Float32bits(cmd.X1+0))<<32))
+			h = mixWord64(h, uint64(math.Float32bits(cmd.Y1+0))|(uint64(math.Float32bits(cmd.X2+0))<<32))
+			h = mixWord64(h, uint64(math.Float32bits(cmd.Y2+0)))
+		}
 	}
 	h ^= h >> 33
 	h *= 0xff51afd7ed558ccd

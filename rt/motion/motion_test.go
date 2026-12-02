@@ -563,6 +563,53 @@ func TestTransitionMasterClockRetargetProportionalAndSetOnSettle(t *testing.T) {
 	if !m.ReleaseTransition(id) || !m.ReleaseTransition(inst) {
 		t.Fatal("ReleaseTransition failed")
 	}
+
+	// Verify initial AddTransition [0.2 -> 0.6] uses full Duration (not shrunk to 40%),
+	// proportional reverse works on [0 -> 100], RetargetTransition(..., nil) preserves SetOnSettle,
+	// and SetOnSettle(id, nil) cancels a queued pending callback.
+	trFwd := m.AddTransition(TransitionSpec{Duration: 100 * time.Millisecond}, 0.2, 0.6, nil)
+	now += 10 * time.Millisecond
+	m.Step(now, false)
+	now += 50 * time.Millisecond
+	m.Step(now, false) // 50ms into 100ms -> ~0.4 (must still be active, NOT finished at 40ms!)
+	if !m.IsActive(trFwd) {
+		t.Fatal("initial AddTransition(0.2->0.6) shrunk duration unexpectedly")
+	}
+	if !m.ReleaseTransition(trFwd) {
+		t.Fatal("ReleaseTransition(trFwd) failed")
+	}
+
+	preserved := 0
+	trRange := m.AddTransition(TransitionSpec{Duration: 200 * time.Millisecond}, 0, 100, nil)
+	m.SetOnSettle(trRange, func() { preserved++ })
+	now += 10 * time.Millisecond
+	m.Step(now, false)
+	now += 50 * time.Millisecond // 25% of 0->100 -> value=25
+	m.Step(now, false)
+	// Reverse to 0 with nil onSettle -> preserves SetOnSettle callback AND reverses in ~50ms!
+	if !m.RetargetTransition(trRange, TransitionSpec{Duration: 200 * time.Millisecond}, 0, nil) {
+		t.Fatal("RetargetTransition failed")
+	}
+	now += 10 * time.Millisecond
+	m.Step(now, false)
+	stepsRev := 0
+	for m.IsActive(trRange) && stepsRev < 20 {
+		now += 10 * time.Millisecond
+		m.Step(now, false)
+		stepsRev++
+	}
+	if preserved != 1 || stepsRev >= 10 {
+		t.Fatalf("proportional reverse [0->100] / preserved SetOnSettle failed: preserved=%d stepsRev=%d", preserved, stepsRev)
+	}
+
+	cancelled := 0
+	m.SetOnSettle(trRange, func() { cancelled++ })
+	m.SetOnSettle(trRange, nil) // cancel queued task before Step
+	m.Step(now+10*time.Millisecond, false)
+	if cancelled != 0 {
+		t.Fatalf("expected SetOnSettle(id, nil) to cancel queued pending callback, got %d", cancelled)
+	}
+	m.ReleaseTransition(trRange)
 }
 
 func BenchmarkMotionTransitionStepZeroAlloc(b *testing.B) {

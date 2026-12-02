@@ -1,6 +1,9 @@
 package motion
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 // TransitionSpec configures a shared master-clock Transition track used to
 // coordinate lockstep UI enter/exit, layout morphs, and multi-property choreography.
@@ -26,17 +29,17 @@ var DefaultTransitionSpec = TransitionSpec{
 }
 
 type transitionSlot struct {
-	alive       bool
-	active      bool
-	gen         uint16
-	spec        TransitionSpec
-	started     bool
-	elapsed     time.Duration
-	effective   time.Duration
-	from        float32
-	to          float32
-	value       float32
-	onSettle    func()
+	onSettle  func()
+	spec      TransitionSpec
+	elapsed   time.Duration
+	effective time.Duration
+	from      float32
+	to        float32
+	value     float32
+	gen       uint16
+	alive     bool
+	active    bool
+	started   bool
 }
 
 // AddTransition allocates a master-clock Transition track initialized at initial
@@ -62,12 +65,13 @@ func (m *Manager) AddTransition(spec TransitionSpec, initial, target float32, on
 	if gen == 0 {
 		gen = 1
 	}
-	eff := effectiveTransitionDuration(spec, initial, target)
+	id := TrackID{Kind: TrackTransition, Gen: gen, Slot: slotIdx}
+	eff := spec.Duration
 	active := !spec.Instant && !m.reducedMotion && initial != target && (eff > 0 || spec.Delay > 0)
 	if !active {
 		val := target
 		if onSettle != nil {
-			m.pending = append(m.pending, settleTask{fn: onSettle})
+			m.pending = append(m.pending, settleTask{track: id, fn: onSettle})
 		}
 		*tr = transitionSlot{
 			alive:     true,
@@ -82,7 +86,7 @@ func (m *Manager) AddTransition(spec TransitionSpec, initial, target float32, on
 		}
 		m.snapSeq++
 		m.mutateSeq++
-		return TrackID{Kind: TrackTransition, Gen: gen, Slot: slotIdx}
+		return id
 	}
 
 	*tr = transitionSlot{
@@ -98,12 +102,12 @@ func (m *Manager) AddTransition(spec TransitionSpec, initial, target float32, on
 	}
 	m.activeCount++
 	m.mutateSeq++
-	return TrackID{Kind: TrackTransition, Gen: gen, Slot: slotIdx}
+	return id
 }
 
 // RetargetTransition smoothly redirects an existing Transition track from its
 // current value toward newTarget without jumping, optionally scaling duration
-// proportionally when interrupting mid-flight.
+// proportionally when interrupting an active transition in reverse.
 func (m *Manager) RetargetTransition(id TrackID, spec TransitionSpec, newTarget float32, onSettle func()) bool {
 	if m == nil || id.Kind != TrackTransition || int(id.Slot) >= len(m.transitions) {
 		return false
@@ -113,6 +117,7 @@ func (m *Manager) RetargetTransition(id TrackID, spec TransitionSpec, newTarget 
 		return false
 	}
 	wasActive := tr.active
+	prevSpan := tr.to - tr.from
 	spec = sanitizeTransitionSpec(spec)
 	newTarget = sanitizeFloat32(newTarget)
 	tr.spec = spec
@@ -120,11 +125,9 @@ func (m *Manager) RetargetTransition(id TrackID, spec TransitionSpec, newTarget 
 	tr.to = newTarget
 	tr.elapsed = 0
 	tr.started = false
-	tr.effective = effectiveTransitionDuration(spec, tr.from, newTarget)
+	tr.effective = reverseDuration(spec, wasActive, prevSpan, tr.from, newTarget)
 	if onSettle != nil {
 		tr.onSettle = onSettle
-	} else {
-		tr.onSettle = nil
 	}
 
 	if spec.Instant || m.reducedMotion || tr.from == newTarget || (tr.effective == 0 && spec.Delay == 0) {
@@ -140,7 +143,7 @@ func (m *Manager) RetargetTransition(id TrackID, spec TransitionSpec, newTarget 
 		if tr.onSettle != nil {
 			fn := tr.onSettle
 			tr.onSettle = nil
-			m.pending = append(m.pending, settleTask{fn: fn})
+			m.pending = append(m.pending, settleTask{track: id, fn: fn})
 		}
 	} else {
 		tr.active = true
@@ -164,6 +167,7 @@ func (m *Manager) ReleaseTransition(id TrackID) bool {
 	if tr.active {
 		m.activeCount--
 	}
+	m.cancelPendingSettle(id)
 	m.mutateSeq++
 	gen := tr.gen
 	*tr = transitionSlot{gen: gen}
@@ -236,18 +240,17 @@ func sanitizeTransitionSpec(spec TransitionSpec) TransitionSpec {
 	return spec
 }
 
-func effectiveTransitionDuration(spec TransitionSpec, from, to float32) time.Duration {
+func reverseDuration(spec TransitionSpec, wasActive bool, prevSpan, cur, newTarget float32) time.Duration {
 	dur := spec.Duration
-	if dur <= 0 || spec.NoProportionalReverse {
+	if dur <= 0 || spec.NoProportionalReverse || !wasActive || prevSpan == 0 {
 		return dur
 	}
-	if from >= 0 && from <= 1 && to >= 0 && to <= 1 {
-		delta := to - from
-		if delta < 0 {
-			delta = -delta
-		}
-		if delta > 0 && delta < 0.999 {
-			scaled := time.Duration(float64(dur) * float64(delta))
+	newDelta := newTarget - cur
+	// Scale only when interrupting in the opposite direction of prevSpan.
+	if (newDelta > 0 && prevSpan < 0) || (newDelta < 0 && prevSpan > 0) {
+		frac := math.Abs(float64(newDelta) / float64(prevSpan))
+		if frac > 0 && frac < 0.999 {
+			scaled := time.Duration(float64(dur) * frac)
 			if scaled < time.Millisecond {
 				scaled = time.Millisecond
 			}
