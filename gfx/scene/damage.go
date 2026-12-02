@@ -273,28 +273,9 @@ func (d *DamageTracker) DamageForBufferAge(age int) (rects []image.Rectangle, fu
 	return d.outBuf[:outLen], false
 }
 
-func unionInline(a, b image.Rectangle) (u image.Rectangle, area int) {
-	x0 := a.Min.X
-	if b.Min.X < x0 {
-		x0 = b.Min.X
-	}
-	y0 := a.Min.Y
-	if b.Min.Y < y0 {
-		y0 = b.Min.Y
-	}
-	x1 := a.Max.X
-	if b.Max.X > x1 {
-		x1 = b.Max.X
-	}
-	y1 := a.Max.Y
-	if b.Max.Y > y1 {
-		y1 = b.Max.Y
-	}
-	return image.Rectangle{Min: image.Point{X: x0, Y: y0}, Max: image.Point{X: x1, Y: y1}}, (x1 - x0) * (y1 - y0)
-}
-
 func addCoalescedRect(buf *[maxDamageRects]image.Rectangle, areas *[maxDamageRects]int, n *int, areaSum *int, r image.Rectangle) {
-	ra := (r.Max.X - r.Min.X) * (r.Max.Y - r.Min.Y)
+	rx0, ry0, rx1, ry1 := r.Min.X, r.Min.Y, r.Max.X, r.Max.Y
+	ra := (rx1 - rx0) * (ry1 - ry0)
 	if ra <= 0 {
 		return
 	}
@@ -305,12 +286,33 @@ func addCoalescedRect(buf *[maxDamageRects]image.Rectangle, areas *[maxDamageRec
 	var bestUA int
 	// Scan backward to hit recently added spatially local buckets first.
 	for i := count - 1; i >= 0; i-- {
-		u, ua := unionInline(buf[i], r)
+		bi := buf[i]
+		// Fast exit: r is already completely covered by an existing damage bucket.
+		if rx0 >= bi.Min.X && ry0 >= bi.Min.Y && rx1 <= bi.Max.X && ry1 <= bi.Max.Y {
+			return
+		}
+		x0 := bi.Min.X
+		if rx0 < x0 {
+			x0 = rx0
+		}
+		y0 := bi.Min.Y
+		if ry0 < y0 {
+			y0 = ry0
+		}
+		x1 := bi.Max.X
+		if rx1 > x1 {
+			x1 = rx1
+		}
+		y1 := bi.Max.Y
+		if ry1 > y1 {
+			y1 = ry1
+		}
+		ua := (x1 - x0) * (y1 - y0)
 		waste := ua - areas[i] - ra
 		if waste < bestWaste {
 			bestWaste = waste
 			bestIdx = i
-			bestU = u
+			bestU = image.Rectangle{Min: image.Point{X: x0, Y: y0}, Max: image.Point{X: x1, Y: y1}}
 			bestUA = ua
 			if waste <= 0 {
 				break
@@ -331,7 +333,7 @@ func addCoalescedRect(buf *[maxDamageRects]image.Rectangle, areas *[maxDamageRec
 		*areaSum += ra
 		return
 	}
-	pa, pb, pairWaste, pu, pua := bestMergePair(buf[:count], areas[:count])
+	pa, pb, pairWaste, pu, pua := bestMergePair(buf[:count], areas[:count], bestWaste)
 	if pa >= 0 && pairWaste < bestWaste {
 		*areaSum += pua - areas[pa] - areas[pb] + ra
 		buf[pa] = pu
@@ -351,15 +353,38 @@ func collapseZeroWaste(buf *[maxDamageRects]image.Rectangle, areas *[maxDamageRe
 	for {
 		merged := false
 		count := *n
+		bi := buf[idx]
+		ai := areas[idx]
 		for j := 0; j < count; j++ {
 			if j == idx {
 				continue
 			}
-			u, ua := unionInline(buf[idx], buf[j])
-			diff := ua - areas[idx] - areas[j]
+			bj := buf[j]
+			// Strictly separated rectangles cannot merge with <= 0 waste.
+			if bj.Min.X > bi.Max.X || bj.Max.X < bi.Min.X || bj.Min.Y > bi.Max.Y || bj.Max.Y < bi.Min.Y {
+				continue
+			}
+			x0 := bi.Min.X
+			if bj.Min.X < x0 {
+				x0 = bj.Min.X
+			}
+			y0 := bi.Min.Y
+			if bj.Min.Y < y0 {
+				y0 = bj.Min.Y
+			}
+			x1 := bi.Max.X
+			if bj.Max.X > x1 {
+				x1 = bj.Max.X
+			}
+			y1 := bi.Max.Y
+			if bj.Max.Y > y1 {
+				y1 = bj.Max.Y
+			}
+			ua := (x1 - x0) * (y1 - y0)
+			diff := ua - ai - areas[j]
 			if diff <= 0 {
 				*areaSum += diff
-				buf[idx] = u
+				buf[idx] = image.Rectangle{Min: image.Point{X: x0, Y: y0}, Max: image.Point{X: x1, Y: y1}}
 				areas[idx] = ua
 				last := count - 1
 				if j != last {
@@ -380,19 +405,38 @@ func collapseZeroWaste(buf *[maxDamageRects]image.Rectangle, areas *[maxDamageRe
 	}
 }
 
-func bestMergePair(rects []image.Rectangle, areas []int) (a, b, waste int, bestU image.Rectangle, bestUA int) {
+func bestMergePair(rects []image.Rectangle, areas []int, limit int) (a, b, waste int, bestU image.Rectangle, bestUA int) {
 	a, b = -1, -1
-	waste = math.MaxInt
-	for i := range rects {
+	waste = limit
+	n := len(rects)
+	for i := 0; i < n; i++ {
 		ri := rects[i]
+		rix0, riy0, rix1, riy1 := ri.Min.X, ri.Min.Y, ri.Max.X, ri.Max.Y
 		ai := areas[i]
-		for j := i + 1; j < len(rects); j++ {
-			u, ua := unionInline(ri, rects[j])
+		for j := i + 1; j < n; j++ {
+			rj := rects[j]
+			x0 := rix0
+			if rj.Min.X < x0 {
+				x0 = rj.Min.X
+			}
+			y0 := riy0
+			if rj.Min.Y < y0 {
+				y0 = rj.Min.Y
+			}
+			x1 := rix1
+			if rj.Max.X > x1 {
+				x1 = rj.Max.X
+			}
+			y1 := riy1
+			if rj.Max.Y > y1 {
+				y1 = rj.Max.Y
+			}
+			ua := (x1 - x0) * (y1 - y0)
 			w := ua - ai - areas[j]
 			if w < waste {
 				waste = w
 				a, b = i, j
-				bestU = u
+				bestU = image.Rectangle{Min: image.Point{X: x0, Y: y0}, Max: image.Point{X: x1, Y: y1}}
 				bestUA = ua
 				if waste <= 0 {
 					return a, b, waste, bestU, bestUA
