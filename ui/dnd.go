@@ -107,13 +107,13 @@ type activeDragSession struct {
 
 func (v *View) setNodeDragSource(id NodeID, ds DragSource) {
 	in := v.allocNodeInteract(id)
-	in.dragSource = ds
+	v.allocDragSourceSlot(in, ds)
 	in.hasDragSource = ds.OnDragStart != nil
 }
 
 func (v *View) setNodeDropTarget(id NodeID, dt DropTarget) {
 	in := v.allocNodeInteract(id)
-	in.dropTarget = dt
+	v.allocDropTargetSlot(in, dt)
 	in.hasDropTarget = dt.OnDragOver != nil || dt.OnDrop != nil || dt.OnDragEnter != nil || dt.OnDragLeave != nil || len(dt.AcceptFormats) > 0
 	if in.hasDropTarget {
 		v.dropFormatsDirty = true
@@ -142,25 +142,29 @@ func (v *View) armPendingDrag(hitID NodeID, ev geom.SurfaceEvent) {
 		return
 	}
 	for cur := hitID; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
-		if in := v.nodeInteractIf(cur); in != nil && in.hasDragSource && in.dragSource.OnDragStart != nil {
-			routerCaptured := false
-			if v.surf != nil && v.surf.Router() != nil && v.surf.Router().Captured() == 0 {
-				v.surf.Router().SetCapture(uint64(cur))
-				routerCaptured = true
+		if in := v.nodeInteractIf(cur); in != nil && in.hasDragSource {
+			if ds := in.dragSourceAt(v); ds != nil && ds.OnDragStart != nil {
+				routerCaptured := false
+				if v.surf != nil && v.surf.Router() != nil && v.surf.Router().Captured() == 0 {
+					v.surf.Router().SetCapture(uint64(cur))
+					routerCaptured = true
+				}
+				v.pendingDrag = pendingDragReq{
+					armed:          true,
+					routerCaptured: routerCaptured,
+					sourceID:       cur,
+					startX:         ev.X,
+					startY:         ev.Y,
+					downEv:         ev,
+				}
+				return
 			}
-			v.pendingDrag = pendingDragReq{
-				armed:          true,
-				routerCaptured: routerCaptured,
-				sourceID:       cur,
-				startX:         ev.X,
-				startY:         ev.Y,
-				downEv:         ev,
-			}
-			return
 		}
 		if v.isPortalNode(cur) {
-			if in := v.nodeInteractIf(cur); in != nil && in.portal.Modal {
-				break
+			if in := v.nodeInteractIf(cur); in != nil {
+				if po := in.portalAt(v); po != nil && po.Modal {
+					break
+				}
 			}
 		}
 	}
@@ -185,11 +189,12 @@ func (v *View) maybeStartDragOnMove(ev geom.SurfaceEvent) bool {
 		return false
 	}
 	in := v.nodeInteractIf(srcID)
-	if in == nil || !in.hasDragSource || in.dragSource.OnDragStart == nil {
+	ds := in.dragSourceAt(v)
+	if in == nil || !in.hasDragSource || ds == nil || ds.OnDragStart == nil {
 		v.clearPendingDrag()
 		return false
 	}
-	thresh := float64(in.dragSource.Threshold)
+	thresh := float64(ds.Threshold)
 	if thresh <= 0 {
 		thresh = geom.TouchSlop
 	}
@@ -205,7 +210,7 @@ func (v *View) maybeStartDragOnMove(ev geom.SurfaceEvent) bool {
 	ie.LocalX, ie.LocalY = v.nodeLocalCoords(srcID, float32(v.pendingDrag.startX), float32(v.pendingDrag.startY))
 
 	v.pendingDrag = pendingDragReq{}
-	payload, ok := in.dragSource.OnDragStart(ie)
+	payload, ok := ds.OnDragStart(ie)
 	v.releaseInputEvent(slot)
 	if !ok {
 		if v.surf != nil && v.surf.Router() != nil && v.surf.Router().Captured() == uint64(srcID) && v.capturedNode != srcID {
@@ -231,7 +236,7 @@ func (v *View) maybeStartDragOnMove(ev geom.SurfaceEvent) bool {
 		},
 		sourceID: srcID,
 		formats:  fmts,
-		onEnd:    in.dragSource.OnDragEnd,
+		onEnd:    ds.OnDragEnd,
 	}
 
 	v.capturedNode = srcID
@@ -309,16 +314,20 @@ func (v *View) matchDropChain(start NodeID, offered []transfer.Format, isLocal b
 	for cur := start; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
 		in := v.nodeInteractIf(cur)
 		if in != nil && in.hasDropTarget {
-			if len(in.dropTarget.AcceptFormats) == 0 {
-				if isLocal || len(offered) > 0 {
+			if dt := in.dropTargetAt(v); dt != nil {
+				if len(dt.AcceptFormats) == 0 {
+					if isLocal || len(offered) > 0 {
+						return cur
+					}
+				} else if _, ok := transfer.PreferredFormat(offered, dt.AcceptFormats...); ok {
 					return cur
 				}
-			} else if _, ok := transfer.PreferredFormat(offered, in.dropTarget.AcceptFormats...); ok {
-				return cur
 			}
 		}
-		if v.isPortalNode(cur) && in != nil && in.portal.Modal {
-			break
+		if v.isPortalNode(cur) && in != nil {
+			if po := in.portalAt(v); po != nil && po.Modal {
+				break
+			}
 		}
 	}
 	return 0
@@ -340,24 +349,24 @@ func (v *View) updateInternalDragOver(ev geom.SurfaceEvent) {
 	}
 	if prevTarget != nextTarget {
 		if prevTarget != 0 {
-			if in := v.nodeInteractIf(prevTarget); in != nil && in.hasDropTarget && in.dropTarget.OnDragLeave != nil {
-				in.dropTarget.OnDragLeave()
+			if dt := v.nodeInteractIf(prevTarget).dropTargetAt(v); dt != nil && dt.OnDragLeave != nil {
+				dt.OnDragLeave()
 			}
 		}
 		v.activeDrag.hoverTarget = nextTarget
 		if nextTarget != 0 {
-			if in := v.nodeInteractIf(nextTarget); in != nil && in.hasDropTarget && in.dropTarget.OnDragEnter != nil {
-				in.dropTarget.OnDragEnter(de)
+			if dt := v.nodeInteractIf(nextTarget).dropTargetAt(v); dt != nil && dt.OnDragEnter != nil {
+				dt.OnDragEnter(de)
 			}
 		}
 	}
 
 	eff := transfer.None
 	if nextTarget != 0 {
-		if in := v.nodeInteractIf(nextTarget); in != nil && in.hasDropTarget {
-			if in.dropTarget.OnDragOver != nil {
-				eff = in.dropTarget.OnDragOver(de)
-			} else if in.dropTarget.OnDrop != nil {
+		if dt := v.nodeInteractIf(nextTarget).dropTargetAt(v); dt != nil {
+			if dt.OnDragOver != nil {
+				eff = dt.OnDragOver(de)
+			} else if dt.OnDrop != nil {
 				eff = de.Allowed
 			}
 		}
@@ -382,26 +391,26 @@ func (v *View) dropInternalDrag(ev geom.SurfaceEvent) {
 	target := v.activeDrag.hoverTarget
 	eff := transfer.None
 	if target != 0 {
-		if in := v.nodeInteractIf(target); in != nil && in.hasDropTarget {
+		if dt := v.nodeInteractIf(target).dropTargetAt(v); dt != nil {
 			overEff := v.activeDrag.state.Effect
-			if in.dropTarget.OnDragOver != nil && overEff == transfer.None {
-				if in.dropTarget.OnDragLeave != nil {
-					in.dropTarget.OnDragLeave()
+			if dt.OnDragOver != nil && overEff == transfer.None {
+				if dt.OnDragLeave != nil {
+					dt.OnDragLeave()
 				}
 			} else {
 				de := v.fillInternalDragEvent(target, wx, wy)
 				de.Effect = overEff
 				accepted := true
-				if in.dropTarget.OnDrop != nil {
-					accepted = in.dropTarget.OnDrop(de)
+				if dt.OnDrop != nil {
+					accepted = dt.OnDrop(de)
 				}
 				if accepted {
 					eff = de.Effect
 					if eff == transfer.None {
 						eff = de.Allowed
 					}
-				} else if in.dropTarget.OnDragLeave != nil {
-					in.dropTarget.OnDragLeave()
+				} else if dt.OnDragLeave != nil {
+					dt.OnDragLeave()
 				}
 			}
 		}
@@ -425,8 +434,8 @@ func (v *View) finishActiveDrag(res transfer.Result, skipLeave bool) {
 		return
 	}
 	if !skipLeave && res.Canceled && v.activeDrag.hoverTarget != 0 {
-		if in := v.nodeInteractIf(v.activeDrag.hoverTarget); in != nil && in.hasDropTarget && in.dropTarget.OnDragLeave != nil {
-			in.dropTarget.OnDragLeave()
+		if dt := v.nodeInteractIf(v.activeDrag.hoverTarget).dropTargetAt(v); dt != nil && dt.OnDragLeave != nil {
+			dt.OnDragLeave()
 		}
 	}
 	onEnd := v.activeDrag.onEnd
@@ -463,8 +472,8 @@ func (v *View) handleExternalDragEvent(ev geom.SurfaceEvent) geom.EventOutcome {
 	switch ev.Kind {
 	case geom.DataDragLeave, geom.FileDragLeave:
 		if v.osDropTarget != 0 {
-			if in := v.nodeInteractIf(v.osDropTarget); in != nil && in.hasDropTarget && in.dropTarget.OnDragLeave != nil {
-				in.dropTarget.OnDragLeave()
+			if dt := v.nodeInteractIf(v.osDropTarget).dropTargetAt(v); dt != nil && dt.OnDragLeave != nil {
+				dt.OnDragLeave()
 			}
 			v.osDropTarget = 0
 			return geom.OutcomeHandled
@@ -485,8 +494,8 @@ func (v *View) handleExternalDragEvent(ev geom.SurfaceEvent) geom.EventOutcome {
 		target := v.findMatchingDropTarget(wx, wy, formats, ev.Drag.Local != nil)
 		if target == 0 {
 			if v.osDropTarget != 0 {
-				if in := v.nodeInteractIf(v.osDropTarget); in != nil && in.hasDropTarget && in.dropTarget.OnDragLeave != nil {
-					in.dropTarget.OnDragLeave()
+				if dt := v.nodeInteractIf(v.osDropTarget).dropTargetAt(v); dt != nil && dt.OnDragLeave != nil {
+					dt.OnDragLeave()
 				}
 				v.osDropTarget = 0
 			}
@@ -496,23 +505,26 @@ func (v *View) handleExternalDragEvent(ev geom.SurfaceEvent) geom.EventOutcome {
 			}
 			return geom.OutcomeIgnored
 		}
-		in := v.nodeInteractIf(target)
+		dt := v.nodeInteractIf(target).dropTargetAt(v)
+		if dt == nil {
+			return geom.OutcomeIgnored
+		}
 		de := v.fillExternalDragEvent(target, wx, wy, ev.Drag, formats, ev.Files)
 		if ev.Kind == geom.DataDragOver && target != v.osDropTarget {
 			if v.osDropTarget != 0 {
-				if prev := v.nodeInteractIf(v.osDropTarget); prev != nil && prev.hasDropTarget && prev.dropTarget.OnDragLeave != nil {
-					prev.dropTarget.OnDragLeave()
+				if prev := v.nodeInteractIf(v.osDropTarget).dropTargetAt(v); prev != nil && prev.OnDragLeave != nil {
+					prev.OnDragLeave()
 				}
 			}
 			v.osDropTarget = target
-			if in.dropTarget.OnDragEnter != nil {
-				in.dropTarget.OnDragEnter(de)
+			if dt.OnDragEnter != nil {
+				dt.OnDragEnter(de)
 			}
 		}
 		if ev.Kind == geom.DataDragOver {
 			eff := de.Allowed
-			if in.dropTarget.OnDragOver != nil {
-				eff = in.dropTarget.OnDragOver(de)
+			if dt.OnDragOver != nil {
+				eff = dt.OnDragOver(de)
 			}
 			ev.Drag.Operation = eff
 			ev.Drag.Resolved = true
@@ -520,11 +532,11 @@ func (v *View) handleExternalDragEvent(ev geom.SurfaceEvent) geom.EventOutcome {
 		}
 		v.osDropTarget = 0
 		eff := de.Allowed
-		if in.dropTarget.OnDragOver != nil {
-			eff = in.dropTarget.OnDragOver(de)
+		if dt.OnDragOver != nil {
+			eff = dt.OnDragOver(de)
 			if eff == transfer.None {
-				if in.dropTarget.OnDragLeave != nil {
-					in.dropTarget.OnDragLeave()
+				if dt.OnDragLeave != nil {
+					dt.OnDragLeave()
 				}
 				ev.Drag.Operation = transfer.None
 				ev.Drag.Resolved = true
@@ -533,8 +545,8 @@ func (v *View) handleExternalDragEvent(ev geom.SurfaceEvent) geom.EventOutcome {
 		}
 		de.Effect = eff
 		accepted := true
-		if in.dropTarget.OnDrop != nil {
-			accepted = in.dropTarget.OnDrop(de)
+		if dt.OnDrop != nil {
+			accepted = dt.OnDrop(de)
 		}
 		if accepted {
 			ev.Drag.Operation = de.Effect
@@ -542,8 +554,8 @@ func (v *View) handleExternalDragEvent(ev geom.SurfaceEvent) geom.EventOutcome {
 				ev.Drag.Operation = de.Allowed
 			}
 		} else {
-			if in.dropTarget.OnDragLeave != nil {
-				in.dropTarget.OnDragLeave()
+			if dt.OnDragLeave != nil {
+				dt.OnDragLeave()
 			}
 			ev.Drag.Operation = transfer.None
 		}
@@ -555,30 +567,33 @@ func (v *View) handleExternalDragEvent(ev geom.SurfaceEvent) geom.EventOutcome {
 		target := v.findMatchingDropTarget(wx, wy, formats, false)
 		if target == 0 {
 			if v.osDropTarget != 0 {
-				if prev := v.nodeInteractIf(v.osDropTarget); prev != nil && prev.hasDropTarget && prev.dropTarget.OnDragLeave != nil {
-					prev.dropTarget.OnDragLeave()
+				if prev := v.nodeInteractIf(v.osDropTarget).dropTargetAt(v); prev != nil && prev.OnDragLeave != nil {
+					prev.OnDragLeave()
 				}
 				v.osDropTarget = 0
 			}
 			return geom.OutcomeIgnored
 		}
-		in := v.nodeInteractIf(target)
+		dt := v.nodeInteractIf(target).dropTargetAt(v)
+		if dt == nil {
+			return geom.OutcomeIgnored
+		}
 		de := v.fillExternalDragEvent(target, wx, wy, nil, formats, ev.Files)
 		if ev.Kind == geom.FileDragOver && target != v.osDropTarget {
 			if v.osDropTarget != 0 {
-				if prev := v.nodeInteractIf(v.osDropTarget); prev != nil && prev.hasDropTarget && prev.dropTarget.OnDragLeave != nil {
-					prev.dropTarget.OnDragLeave()
+				if prev := v.nodeInteractIf(v.osDropTarget).dropTargetAt(v); prev != nil && prev.OnDragLeave != nil {
+					prev.OnDragLeave()
 				}
 			}
 			v.osDropTarget = target
-			if in.dropTarget.OnDragEnter != nil {
-				in.dropTarget.OnDragEnter(de)
+			if dt.OnDragEnter != nil {
+				dt.OnDragEnter(de)
 			}
 		}
 		if ev.Kind == geom.FileDragOver {
 			eff := transfer.Copy
-			if in.dropTarget.OnDragOver != nil {
-				eff = in.dropTarget.OnDragOver(de)
+			if dt.OnDragOver != nil {
+				eff = dt.OnDragOver(de)
 			}
 			if eff != transfer.None {
 				return geom.OutcomeHandled
@@ -587,21 +602,21 @@ func (v *View) handleExternalDragEvent(ev geom.SurfaceEvent) geom.EventOutcome {
 		}
 		v.osDropTarget = 0
 		eff := transfer.Copy
-		if in.dropTarget.OnDragOver != nil {
-			eff = in.dropTarget.OnDragOver(de)
+		if dt.OnDragOver != nil {
+			eff = dt.OnDragOver(de)
 			if eff == transfer.None {
-				if in.dropTarget.OnDragLeave != nil {
-					in.dropTarget.OnDragLeave()
+				if dt.OnDragLeave != nil {
+					dt.OnDragLeave()
 				}
 				return geom.OutcomeIgnored
 			}
 		}
 		de.Effect = eff
-		if in.dropTarget.OnDrop != nil && in.dropTarget.OnDrop(de) {
+		if dt.OnDrop != nil && dt.OnDrop(de) {
 			return geom.OutcomeHandled
 		}
-		if in.dropTarget.OnDragLeave != nil {
-			in.dropTarget.OnDragLeave()
+		if dt.OnDragLeave != nil {
+			dt.OnDragLeave()
 		}
 		return geom.OutcomeIgnored
 	}
@@ -636,14 +651,18 @@ func (v *View) syncDropFormats() {
 	}
 	v.dropFormatsDirty = false
 	fmts := v.dropFormatsScratch[:0]
-	for i := 1; i < len(v.interacts); i++ {
-		in := &v.interacts[i]
-		if in.node == 0 || !in.hasDropTarget || !v.isNodeVisibleInTree(in.node) {
-			continue
-		}
-		for _, f := range in.dropTarget.AcceptFormats {
-			if !slices.Contains(fmts, f) {
-				fmts = append(fmts, f)
+	if len(v.dropTargets) > 1 {
+		for i := 1; i < len(v.interacts); i++ {
+			in := &v.interacts[i]
+			if in.node == 0 || !in.hasDropTarget || !v.isNodeVisibleInTree(in.node) {
+				continue
+			}
+			if dt := in.dropTargetAt(v); dt != nil {
+				for _, f := range dt.AcceptFormats {
+					if !slices.Contains(fmts, f) {
+						fmts = append(fmts, f)
+					}
+				}
 			}
 		}
 	}

@@ -42,7 +42,7 @@ func Portal(c *Ctx, opts PortalOpts) Handle {
 func (v *View) setNodePortal(id NodeID, opts PortalOpts) {
 	v.nodes[id].flags |= nodeFlagFloat
 	in := v.allocNodeInteract(id)
-	in.portal = opts
+	v.allocPortalSlot(in, opts)
 	in.hasPortal = true
 	in.opaque = true
 	if opts.FocusTrap {
@@ -109,6 +109,9 @@ func (v *View) removePortalEntry(id NodeID) {
 }
 
 func (v *View) isPortalNode(id NodeID) bool {
+	if len(v.portalStack) == 0 {
+		return false
+	}
 	in := v.nodeInteractIf(id)
 	return in != nil && in.hasPortal
 }
@@ -119,8 +122,10 @@ func (v *View) portalEffectiveZ(id NodeID) int32 {
 			return v.portalStack[i].zOrder
 		}
 	}
-	if in := v.nodeInteractIf(id); in != nil && in.hasPortal && in.portal.ZOrder != 0 {
-		return in.portal.ZOrder
+	if in := v.nodeInteractIf(id); in != nil && in.hasPortal {
+		if po := in.portalAt(v); po != nil && po.ZOrder != 0 {
+			return po.ZOrder
+		}
 	}
 	return 1000
 }

@@ -22,10 +22,13 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 	// If only GPU param/motion/paint updated cleanly without structural/layout changes, skip arena walk.
 	if dirty&(geom.DirtyTree|geom.DirtyLayout) == 0 && v.rootNode != 0 &&
 		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
-		if v.layoutHoverCount > 0 && v.hasPointerPos && dirty&geom.DirtyMotion != 0 {
-			v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
+		if v.layoutHoverCount > 0 && dirty&geom.DirtyMotion != 0 {
+			if px, py, ok := s.LastPointerPos(); ok {
+				v.refreshLayoutHover(px, py)
+			} else if v.hasPointerPos {
+				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
+			}
 		}
-		v.reconcileFocusState()
 		if v.imeActive && dirty&geom.DirtyMotion != 0 {
 			v.syncTextInput()
 		}
@@ -383,7 +386,9 @@ func (v *View) restoreUnhiddenResources(id NodeID) {
 		return
 	}
 	if in.hasPortal {
-		v.upsertPortalStack(id, in.portal)
+		if po := in.portalAt(v); po != nil {
+			v.upsertPortalStack(id, *po)
+		}
 	}
 	if in.focusTrap {
 		v.ensureTrapEntry(id, in.focus.RestoreFocus)
@@ -513,11 +518,14 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		if n.kind == nodeText {
 			v.syncTextNode(id, effLayer, childOX, childOY)
 		}
-		if n.coldLayout != 0 {
-			if needsLayer {
-				v.syncNodeHitRegion(id, effLayer, 0, 0, layerW, layerH, 0)
-			} else {
-				v.syncNodeHitRegion(id, effLayer, childOX, childOY, n.rect[2], n.rect[3], n.zOrder)
+		if clIdx := n.coldLayout; clIdx != 0 {
+			cl := &v.coldLayouts[clIdx]
+			if cl.hookIdx != 0 || cl.scrollIdx != 0 {
+				if needsLayer {
+					v.syncNodeHitRegion(id, effLayer, 0, 0, layerW, layerH, 0)
+				} else {
+					v.syncNodeHitRegion(id, effLayer, childOX, childOY, n.rect[2], n.rect[3], n.zOrder)
+				}
 			}
 		}
 		n.dirty = 0
@@ -549,11 +557,14 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		n.chunk = 0
 	}
 
-	if n.coldLayout != 0 {
-		if needsLayer {
-			v.syncNodeHitRegion(id, effLayer, 0, 0, layerW, layerH, bgZ)
-		} else {
-			v.syncNodeHitRegion(id, effLayer, cx, cy, n.rect[2], n.rect[3], n.zOrder)
+	if clIdx := n.coldLayout; clIdx != 0 {
+		cl := &v.coldLayouts[clIdx]
+		if cl.hookIdx != 0 || cl.scrollIdx != 0 {
+			if needsLayer {
+				v.syncNodeHitRegion(id, effLayer, 0, 0, layerW, layerH, bgZ)
+			} else {
+				v.syncNodeHitRegion(id, effLayer, cx, cy, n.rect[2], n.rect[3], n.zOrder)
+			}
 		}
 	}
 	if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
@@ -667,8 +678,11 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 				delete(v.chunkMemos, ch)
 			}
 			v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false)
-			if cn.coldLayout != 0 {
-				v.syncNodeHitRegion(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], cn.rect[2], cn.rect[3], cn.zOrder)
+			if clIdx := cn.coldLayout; clIdx != 0 {
+				cl := &v.coldLayouts[clIdx]
+				if cl.hookIdx != 0 || cl.scrollIdx != 0 {
+					v.syncNodeHitRegion(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], cn.rect[2], cn.rect[3], cn.zOrder)
+				}
 			}
 			cn.dirty = 0
 			runLast = ch
@@ -700,8 +714,11 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 					sc.FreeChunk(cn.chunk)
 					cn.chunk = 0
 				}
-				if v.nodes[ch].coldLayout != 0 {
-					v.syncNodeHitRegion(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], v.nodes[ch].rect[2], v.nodes[ch].rect[3], cn.zOrder)
+				if clIdx := v.nodes[ch].coldLayout; clIdx != 0 {
+					cl := &v.coldLayouts[clIdx]
+					if cl.hookIdx != 0 || cl.scrollIdx != 0 {
+						v.syncNodeHitRegion(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], v.nodes[ch].rect[2], v.nodes[ch].rect[3], cn.zOrder)
+					}
 				}
 				v.commitChildList(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1])
 				v.nodes[ch].dirty = 0

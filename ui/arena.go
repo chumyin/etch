@@ -1747,6 +1747,13 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.coldTransforms3D)*int(unsafe.Sizeof(coldTransform3D{})) +
 		len(v.coldTexts)*int(unsafe.Sizeof(coldText{})) +
 		len(v.colorBinds)*int(unsafe.Sizeof(colorBindingRes{})) +
+		len(v.nodeHooks)*int(unsafe.Sizeof(nodeHook{})) +
+		len(v.interacts)*int(unsafe.Sizeof(nodeInteract{})) +
+		len(v.accessNodes)*int(unsafe.Sizeof(nodeAccess{})) +
+		len(v.dragSources)*int(unsafe.Sizeof(DragSource{})) +
+		len(v.dropTargets)*int(unsafe.Sizeof(DropTarget{})) +
+		len(v.portalConfigs)*int(unsafe.Sizeof(PortalOpts{})) +
+		len(v.textInputs)*int(unsafe.Sizeof(TextInputOpts{})) +
 		len(v.scopes)*int(unsafe.Sizeof(scopeSlot{}))
 	tot := hotB + coldB
 	per := 0.0

@@ -39,11 +39,19 @@ type pendingFocusReq struct {
 
 func (v *View) setNodeFocusNode(id NodeID, fn FocusNode) {
 	in := v.allocNodeInteract(id)
+	prevCap := in.captureShortcuts
 	in.focus = fn
 	in.hasFocus = true
 	in.focusable = !fn.Disabled
 	in.focusTrap = fn.Trap
 	in.captureShortcuts = fn.CaptureShortcuts
+	if fn.CaptureShortcuts != prevCap {
+		if fn.CaptureShortcuts {
+			v.shortcutCaptureCount++
+		} else if v.shortcutCaptureCount > 0 {
+			v.shortcutCaptureCount--
+		}
+	}
 	if fn.Trap {
 		v.ensureTrapEntry(id, fn.RestoreFocus)
 	}
@@ -66,8 +74,16 @@ func (v *View) setNodeFocusTrap(id NodeID) {
 
 func (v *View) setNodeCaptureShortcuts(id NodeID, on bool) {
 	in := v.allocNodeInteract(id)
+	prevCap := in.captureShortcuts
 	in.focus.CaptureShortcuts = on
 	in.captureShortcuts = on
+	if on != prevCap {
+		if on {
+			v.shortcutCaptureCount++
+		} else if v.shortcutCaptureCount > 0 {
+			v.shortcutCaptureCount--
+		}
+	}
 }
 
 func (v *View) ensureTrapEntry(id NodeID, restore bool) {
@@ -309,8 +325,10 @@ func (v *View) handlePointerDownFocus(target NodeID) bool {
 			if in.preserveFocus {
 				return false
 			}
-			if in.hasPortal && in.portal.Modal {
-				break
+			if in.hasPortal {
+				if po := in.portalAt(v); po != nil && po.Modal {
+					break
+				}
 			}
 		}
 	}
@@ -439,6 +457,10 @@ func (v *View) reconcileFocusState() {
 
 func (v *View) syncShortcutCapture() {
 	if v.surf == nil {
+		return
+	}
+	if v.shortcutCaptureCount == 0 {
+		v.surf.SetShortcutCapture(false)
 		return
 	}
 	active := false

@@ -135,10 +135,10 @@ type nodeInteract struct {
 	node             NodeID
 	input            Input
 	focus            FocusNode
-	dragSource       DragSource
-	dropTarget       DropTarget
-	portal           PortalOpts
-	textInput        TextInputOpts
+	dragSourceIdx    uint32
+	dropTargetIdx    uint32
+	portalIdx        uint32
+	textInputIdx     uint32
 	textInputGen     uint32
 	accessIdx        uint32
 	onHover          func(bool)
@@ -162,6 +162,125 @@ type nodeInteract struct {
 	hasDropTarget    bool
 	hasPortal        bool
 	hasTextInput     bool
+}
+
+func (v *View) allocDragSourceSlot(in *nodeInteract, ds DragSource) {
+	idx := in.dragSourceIdx
+	if idx == 0 {
+		if c := len(v.freeDragSources); c > 0 {
+			idx = v.freeDragSources[c-1]
+			v.freeDragSources = v.freeDragSources[:c-1]
+		} else {
+			idx = uint32(len(v.dragSources))
+			v.dragSources = append(v.dragSources, DragSource{})
+		}
+		in.dragSourceIdx = idx
+	}
+	v.dragSources[idx] = ds
+}
+
+func (v *View) allocDropTargetSlot(in *nodeInteract, dt DropTarget) {
+	idx := in.dropTargetIdx
+	if idx == 0 {
+		if c := len(v.freeDropTargets); c > 0 {
+			idx = v.freeDropTargets[c-1]
+			v.freeDropTargets = v.freeDropTargets[:c-1]
+		} else {
+			idx = uint32(len(v.dropTargets))
+			v.dropTargets = append(v.dropTargets, DropTarget{})
+		}
+		in.dropTargetIdx = idx
+	}
+	v.dropTargets[idx] = dt
+}
+
+func (v *View) allocPortalSlot(in *nodeInteract, opts PortalOpts) {
+	idx := in.portalIdx
+	if idx == 0 {
+		if c := len(v.freePortalConfigs); c > 0 {
+			idx = v.freePortalConfigs[c-1]
+			v.freePortalConfigs = v.freePortalConfigs[:c-1]
+		} else {
+			idx = uint32(len(v.portalConfigs))
+			v.portalConfigs = append(v.portalConfigs, PortalOpts{})
+		}
+		in.portalIdx = idx
+	}
+	v.portalConfigs[idx] = opts
+}
+
+func (v *View) allocTextInputSlot(in *nodeInteract, opts TextInputOpts) {
+	idx := in.textInputIdx
+	if idx == 0 {
+		if c := len(v.freeTextInputs); c > 0 {
+			idx = v.freeTextInputs[c-1]
+			v.freeTextInputs = v.freeTextInputs[:c-1]
+		} else {
+			idx = uint32(len(v.textInputs))
+			v.textInputs = append(v.textInputs, TextInputOpts{})
+		}
+		in.textInputIdx = idx
+	}
+	v.textInputs[idx] = opts
+}
+
+func (in *nodeInteract) dragSourceAt(v *View) *DragSource {
+	if in == nil || in.dragSourceIdx == 0 || int(in.dragSourceIdx) >= len(v.dragSources) {
+		return nil
+	}
+	return &v.dragSources[in.dragSourceIdx]
+}
+
+func (in *nodeInteract) dropTargetAt(v *View) *DropTarget {
+	if in == nil || in.dropTargetIdx == 0 || int(in.dropTargetIdx) >= len(v.dropTargets) {
+		return nil
+	}
+	return &v.dropTargets[in.dropTargetIdx]
+}
+
+func (in *nodeInteract) portalAt(v *View) *PortalOpts {
+	if in == nil || in.portalIdx == 0 || int(in.portalIdx) >= len(v.portalConfigs) {
+		return nil
+	}
+	return &v.portalConfigs[in.portalIdx]
+}
+
+func (in *nodeInteract) textInputAt(v *View) *TextInputOpts {
+	if in == nil || in.textInputIdx == 0 || int(in.textInputIdx) >= len(v.textInputs) {
+		return nil
+	}
+	return &v.textInputs[in.textInputIdx]
+}
+
+func (v *View) releaseInteractRareSlabs(in *nodeInteract) {
+	if in.dragSourceIdx != 0 {
+		if int(in.dragSourceIdx) < len(v.dragSources) {
+			v.dragSources[in.dragSourceIdx] = DragSource{}
+			v.freeDragSources = append(v.freeDragSources, in.dragSourceIdx)
+		}
+		in.dragSourceIdx = 0
+	}
+	if in.dropTargetIdx != 0 {
+		if int(in.dropTargetIdx) < len(v.dropTargets) {
+			v.dropTargets[in.dropTargetIdx] = DropTarget{}
+			v.freeDropTargets = append(v.freeDropTargets, in.dropTargetIdx)
+		}
+		in.dropTargetIdx = 0
+	}
+	if in.portalIdx != 0 {
+		if int(in.portalIdx) < len(v.portalConfigs) {
+			v.portalConfigs[in.portalIdx] = PortalOpts{}
+			v.freePortalConfigs = append(v.freePortalConfigs, in.portalIdx)
+		}
+		in.portalIdx = 0
+	}
+	if in.textInputIdx != 0 {
+		if int(in.textInputIdx) < len(v.textInputs) {
+			v.textInputs[in.textInputIdx] = TextInputOpts{}
+			v.freeTextInputs = append(v.freeTextInputs, in.textInputIdx)
+		}
+		in.textInputIdx = 0
+	}
 }
 
 func (v *View) allocNodeInteract(id NodeID) *nodeInteract {
@@ -205,17 +324,35 @@ func (v *View) nodeInteractIf(id NodeID) *nodeInteract {
 	return &v.interacts[iIdx]
 }
 
+func (v *View) removeLayoutHoverNode(id NodeID) {
+	for i, x := range v.layoutHoverNodes {
+		if x == id {
+			last := len(v.layoutHoverNodes) - 1
+			v.layoutHoverNodes[i] = v.layoutHoverNodes[last]
+			v.layoutHoverNodes = v.layoutHoverNodes[:last]
+			return
+		}
+	}
+}
+
 func (v *View) resetNodeInteractOnReuse(hk *nodeHook) {
 	if hk.interactIdx == 0 {
 		return
 	}
 	in := &v.interacts[hk.interactIdx]
 	v.freeNodeAccess(in)
+	v.releaseInteractRareSlabs(in)
 	if in.hasDropTarget {
 		v.dropFormatsDirty = true
 	}
-	if in.hasLayoutHover && v.layoutHoverCount > 0 {
-		v.layoutHoverCount--
+	if in.hasLayoutHover {
+		v.removeLayoutHoverNode(hk.node)
+		if v.layoutHoverCount > 0 {
+			v.layoutHoverCount--
+		}
+	}
+	if in.captureShortcuts && v.shortcutCaptureCount > 0 {
+		v.shortcutCaptureCount--
 	}
 	*in = nodeInteract{node: hk.node}
 }
@@ -230,6 +367,7 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 	v.onNodeRemovedDrag(hk.node)
 	v.removeFromHoverChains(hk.node, false)
 	v.freeNodeAccess(in)
+	v.releaseInteractRareSlabs(in)
 	if in.hasPortal {
 		v.removePortalEntry(hk.node)
 	}
@@ -239,8 +377,14 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 	if in.hasDropTarget {
 		v.dropFormatsDirty = true
 	}
-	if in.hasLayoutHover && v.layoutHoverCount > 0 {
-		v.layoutHoverCount--
+	if in.hasLayoutHover {
+		v.removeLayoutHoverNode(hk.node)
+		if v.layoutHoverCount > 0 {
+			v.layoutHoverCount--
+		}
+	}
+	if in.captureShortcuts && v.shortcutCaptureCount > 0 {
+		v.shortcutCaptureCount--
 	}
 	*in = nodeInteract{}
 	v.freeInteracts = append(v.freeInteracts, idx)
@@ -252,8 +396,12 @@ func (in *nodeInteract) syncDerivedFlags(v *View) {
 	if wantLayoutHover != in.hasLayoutHover {
 		if wantLayoutHover {
 			v.layoutHoverCount++
-		} else if v.layoutHoverCount > 0 {
-			v.layoutHoverCount--
+			v.layoutHoverNodes = append(v.layoutHoverNodes, in.node)
+		} else {
+			v.removeLayoutHoverNode(in.node)
+			if v.layoutHoverCount > 0 {
+				v.layoutHoverCount--
+			}
 		}
 		in.hasLayoutHover = wantLayoutHover
 	}
@@ -606,6 +754,29 @@ func (v *View) fillInputEventBase(ie *InputEvent, ev geom.SurfaceEvent, target N
 	}
 }
 
+func (in *nodeInteract) hasBubbleHandlerFor(kind geom.SurfaceEventKind) bool {
+	switch kind {
+	case geom.PointerMove:
+		return in.input.OnPointerMove != nil
+	case geom.PointerDown:
+		return in.input.OnPointerDown != nil
+	case geom.PointerUp, geom.AccessAction:
+		return in.input.OnPointerUp != nil || in.onClick != nil || in.input.OnClick != nil
+	case geom.PointerCancel:
+		return in.input.OnPointerCancel != nil
+	case geom.PointerScroll:
+		return in.input.OnScroll != nil
+	case geom.KeyPressed:
+		return in.onKeyDown != nil || in.input.OnKeyDown != nil
+	case geom.KeyReleased:
+		return in.input.OnKeyUp != nil
+	case geom.TextInput:
+		return in.input.OnTextInput != nil
+	default:
+		return true
+	}
+}
+
 func (v *View) dispatchInputPath(target NodeID, ev geom.SurfaceEvent, invoke func(*nodeInteract, *InputEvent)) (handled, prevented bool) {
 	base, path := v.pushEventPath(target)
 	if len(path) == 0 {
@@ -615,6 +786,8 @@ func (v *View) dispatchInputPath(target NodeID, ev geom.SurfaceEvent, invoke fun
 	pathLen := len(path)
 	ie, slot := v.borrowInputEvent()
 	v.fillInputEventBase(ie, ev, target)
+	needLocal := ev.Kind == geom.PointerMove || ev.Kind == geom.PointerDown ||
+		ev.Kind == geom.PointerUp || ev.Kind == geom.PointerScroll || ev.Kind == geom.PointerCancel
 
 	// Capture phase: root -> target.
 	ie.Phase = PhaseCapture
@@ -623,7 +796,9 @@ func (v *View) dispatchInputPath(target NodeID, ev geom.SurfaceEvent, invoke fun
 		if in := v.nodeInteractIf(nid); in != nil && in.input.OnCapture != nil {
 			ie.currentID = nid
 			ie.Current = v.nodes[nid].key
-			ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
+			if needLocal {
+				ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
+			}
 			in.input.OnCapture(ie)
 			if ie.stopProp {
 				h, p := ie.handled, ie.prevent
@@ -641,10 +816,12 @@ func (v *View) dispatchInputPath(target NodeID, ev geom.SurfaceEvent, invoke fun
 		if i == pathLen-1 {
 			ie.Phase = PhaseTarget
 		}
-		if in := v.nodeInteractIf(nid); in != nil {
+		if in := v.nodeInteractIf(nid); in != nil && in.hasBubbleHandlerFor(ev.Kind) {
 			ie.currentID = nid
 			ie.Current = v.nodes[nid].key
-			ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
+			if needLocal {
+				ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
+			}
 			invoke(in, ie)
 			if ie.stopProp {
 				h, p := ie.handled, ie.prevent
@@ -796,14 +973,17 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 	if v.layoutHoverCount == 0 || !v.hasPointerPos || v.surf == nil {
 		return
 	}
-	next := v.nextHoverBuf[:0]
-	for i := 1; i < len(v.interacts); i++ {
-		in := &v.interacts[i]
-		id := in.node
-		if id == 0 || !in.hasLayoutHover || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+	nextBase := len(v.nextHoverBuf)
+	topModal := v.topModalPortal()
+	for _, id := range v.layoutHoverNodes {
+		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
 			continue
 		}
-		if !v.isNodeVisibleInTree(id) {
+		if topModal != nil && !v.isDescendantOrEqual(id, topModal.id) {
+			continue
+		}
+		in := v.nodeInteractIf(id)
+		if in == nil || !in.hasLayoutHover || in.passThrough || !v.isNodeVisibleInTree(id) {
 			continue
 		}
 		bounds, vis := v.nodeBoundsAndVisible(id)
@@ -815,15 +995,19 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 		vx1 := vx0 + float32(vis.W)
 		vy1 := vy0 + float32(vis.H)
 		if wx >= vx0 && wx < vx1 && wy >= vy0 && wy < vy1 {
-			next = append(next, id)
+			v.nextHoverBuf = append(v.nextHoverBuf, id)
 		}
 	}
-	v.nextHoverBuf = next
+	nextLen := len(v.nextHoverBuf) - nextBase
+	prevBase := len(v.prevHoverScratch)
+	v.prevHoverScratch = append(v.prevHoverScratch, v.layoutHoverChain...)
+	prevLen := len(v.prevHoverScratch) - prevBase
 
 	var topID NodeID
-	if len(next) > 0 {
-		topID = next[len(next)-1]
+	if nextLen > 0 {
+		topID = v.nextHoverBuf[nextBase+nextLen-1]
 	}
+	v.layoutHoverChain = append(v.layoutHoverChain[:0], v.nextHoverBuf[nextBase:nextBase+nextLen]...)
 
 	ie, slot := v.borrowInputEvent()
 	*ie = InputEvent{
@@ -837,30 +1021,39 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 		targetID:    topID,
 	}
 
-	for _, oldID := range v.layoutHoverChain {
+	next := v.nextHoverBuf[nextBase : nextBase+nextLen]
+	for i := 0; i < prevLen; i++ {
+		oldID := v.prevHoverScratch[prevBase+i]
 		if containsNodeID(next, oldID) {
 			continue
 		}
 		if in := v.nodeInteractIf(oldID); in != nil && in.input.OnLayoutHover != nil {
+			bounds, _ := v.nodeBoundsAndVisible(oldID)
 			ie.currentID = oldID
 			ie.Current = v.nodes[oldID].key
-			ie.LocalX, ie.LocalY = v.nodeLocalCoords(oldID, wx, wy)
+			ie.LocalX = wx - float32(bounds.X)
+			ie.LocalY = wy - float32(bounds.Y)
 			in.input.OnLayoutHover(false, ie)
 		}
 	}
-	for _, newID := range next {
-		if containsNodeID(v.layoutHoverChain, newID) {
+	prev := v.prevHoverScratch[prevBase : prevBase+prevLen]
+	for i := 0; i < nextLen; i++ {
+		newID := v.nextHoverBuf[nextBase+i]
+		if containsNodeID(prev, newID) {
 			continue
 		}
 		if in := v.nodeInteractIf(newID); in != nil && in.input.OnLayoutHover != nil {
+			bounds, _ := v.nodeBoundsAndVisible(newID)
 			ie.currentID = newID
 			ie.Current = v.nodes[newID].key
-			ie.LocalX, ie.LocalY = v.nodeLocalCoords(newID, wx, wy)
+			ie.LocalX = wx - float32(bounds.X)
+			ie.LocalY = wy - float32(bounds.Y)
 			in.input.OnLayoutHover(true, ie)
 		}
 	}
 	v.releaseInputEvent(slot)
-	v.layoutHoverChain = append(v.layoutHoverChain[:0], next...)
+	v.nextHoverBuf = v.nextHoverBuf[:nextBase]
+	v.prevHoverScratch = v.prevHoverScratch[:prevBase]
 }
 
 func (v *View) isNodeVisibleInTree(id NodeID) bool {

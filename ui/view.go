@@ -62,6 +62,14 @@ type View struct {
 	freeInteracts         []uint32
 	accessNodes           []nodeAccess
 	freeAccesses          []uint32
+	dragSources           []DragSource
+	freeDragSources       []uint32
+	dropTargets           []DropTarget
+	freeDropTargets       []uint32
+	portalConfigs         []PortalOpts
+	freePortalConfigs     []uint32
+	textInputs            []TextInputOpts
+	freeTextInputs        []uint32
 	accessSync            *engine.AccessSync
 	accessLiveGen         map[uint64]uint32
 	accessWalkGen         uint32
@@ -71,6 +79,8 @@ type View struct {
 	accessOrderBuf        [][]uint64
 	onLayoutCount         int
 	layoutHoverCount      int
+	layoutHoverNodes      []NodeID
+	shortcutCaptureCount  int
 	hitOwner              uint32
 	hitRegionOrder        uint32
 	hitOrderDirty         bool
@@ -262,6 +272,10 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		nodeHooks:          make([]nodeHook, 1, 4),
 		interacts:          make([]nodeInteract, 1, 8),
 		accessNodes:        make([]nodeAccess, 1, 4),
+		dragSources:        make([]DragSource, 1, 2),
+		dropTargets:        make([]DropTarget, 1, 2),
+		portalConfigs:      make([]PortalOpts, 1, 2),
+		textInputs:         make([]TextInputOpts, 1, 2),
 		coldPaints:         make([]coldPaint, 1, 16),
 		coldBorders:      make([]coldBorder, 1, 8),
 		coldShadows:      make([]coldShadow, 1, 8),

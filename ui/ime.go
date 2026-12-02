@@ -100,7 +100,7 @@ func (c *viewTextInputClient) IndexForPoint(x, y float64) (int, bool) {
 func (v *View) setNodeTextInput(id NodeID, opts TextInputOpts) {
 	v.imeClientGen++
 	in := v.allocNodeInteract(id)
-	in.textInput = opts
+	v.allocTextInputSlot(in, opts)
 	in.textInputGen = v.imeClientGen
 	in.hasTextInput = opts.Client != nil
 	if in.hasTextInput && !in.hasFocus {
@@ -156,11 +156,16 @@ func (v *View) syncTextInput() {
 		return
 	}
 	in := v.nodeInteractIf(id)
-	if in == nil || !in.hasTextInput || in.textInput.Client == nil {
+	if in == nil || !in.hasTextInput {
 		v.clearTextInputState()
 		return
 	}
-	opts := in.textInput
+	ti := in.textInputAt(v)
+	if ti == nil || ti.Client == nil {
+		v.clearTextInputState()
+		return
+	}
+	opts := *ti
 	client := opts.Client
 	if v.imeNode != id {
 		v.imeComp.Reset()
@@ -228,10 +233,14 @@ func (v *View) focusedTextClient() (NodeID, geom.TextInputClient, bool) {
 		return 0, nil, false
 	}
 	in := v.nodeInteractIf(id)
-	if in == nil || !in.hasTextInput || in.textInput.Client == nil {
+	if in == nil || !in.hasTextInput {
 		return 0, nil, false
 	}
-	return id, in.textInput.Client, true
+	ti := in.textInputAt(v)
+	if ti == nil || ti.Client == nil {
+		return 0, nil, false
+	}
+	return id, ti.Client, true
 }
 
 func (v *View) handleTextInputIME(ev geom.SurfaceEvent) bool {
