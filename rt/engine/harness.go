@@ -102,6 +102,19 @@ func (h *harnessWindowHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.E
 	return platform.OutcomeIgnored
 }
 
+// AvailableBackends returns the offscreen/rendering backends available on this host
+// in capability order, always including "software".
+func AvailableBackends() []string {
+	out := []string{"software"}
+	for _, cand := range []string{"metal", "vulkan", "d3d11"} {
+		if r, err := backend.OpenOffscreen(cand, 64, 64, 1); err == nil {
+			r.Destroy()
+			out = append(out, cand)
+		}
+	}
+	return out
+}
+
 // NewHarness creates an isolated virtual-clock L1 harness backed by fake.Surface
 // and the requested offscreen/software renderer ("software", "metal", "vulkan").
 func NewHarness(opts HarnessOptions) (*Harness, error) {

@@ -1159,6 +1159,7 @@ type TestViewOptions struct {
 	RefreshHz     float64
 	Backend       string
 	Runtime       *engine.Runtime
+	Probe         *probe.Recorder
 	ReducedMotion *bool
 }
 
@@ -1182,6 +1183,7 @@ func NewTestView(root func(*Ctx), opts TestViewOptions) (*TestView, error) {
 		RefreshHz: opts.RefreshHz,
 		Backend:   opts.Backend,
 		Runtime:   opts.Runtime,
+		Probe:     opts.Probe,
 		Callbacks: v.surfaceCallbacks(),
 	})
 	if err != nil {
