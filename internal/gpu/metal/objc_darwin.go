@@ -40,6 +40,9 @@ const (
 	mtlPixelFormatRGBA16Float uint64 = 115
 	mtlPixelFormatStencil8    uint64 = 253
 
+	mtlDataTypeBool    uint64 = 53
+	mtlGPUFamilyApple1 uint64 = 1001
+
 	mtlStorageModeShared     uint64 = 0
 	mtlStorageModePrivate    uint64 = 2
 	mtlStorageModeMemoryless uint64 = 3
@@ -140,6 +143,7 @@ var (
 	clsMTLDepthStencilDescriptor   objc.Class
 	clsMTLStencilDescriptor        objc.Class
 	clsMTLSamplerDescriptor        objc.Class
+	clsMTLFunctionConstantValues   objc.Class
 
 	selAlloc                sel
 	selInit                 sel
@@ -151,9 +155,12 @@ var (
 
 	selNewCommandQueue                     sel
 	selHasUnifiedMemory                    sel
+	selSupportsFamily                      sel
 	selNewLibraryWithDataError             sel
 	selNewLibraryWithSourceOptionsError    sel
 	selNewFunctionWithName                 sel
+	selNewFunctionWithNameConstantValues   sel
+	selSetConstantValueTypeAtIndex         sel
 	selNewRenderPipelineStateWithDescError sel
 	selNewDepthStencilStateWithDesc        sel
 	selNewSamplerStateWithDesc             sel
@@ -219,12 +226,15 @@ var (
 	selSetStencilReferenceValue       sel
 	selSetViewport                    sel
 	selSetScissorRect                 sel
-	selSetVertexBufferOffsetAtIndex   sel
-	selSetVertexBytesLengthAtIndex    sel
-	selSetFragmentBufferOffsetAtIndex sel
-	selSetFragmentBytesLengthAtIndex  sel
-	selSetFragmentTextureAtIndex      sel
-	selSetFragmentSamplerStateAtIndex sel
+	selSetVertexBufferOffsetAtIndex    sel
+	selSetVertexBuffersOffsetsWithRange sel
+	selSetVertexBytesLengthAtIndex     sel
+	selSetFragmentBufferOffsetAtIndex  sel
+	selSetFragmentBuffersOffsetsWithRange sel
+	selSetFragmentBytesLengthAtIndex   sel
+	selSetFragmentTextureAtIndex       sel
+	selSetFragmentTexturesWithRange    sel
+	selSetFragmentSamplerStateAtIndex  sel
 	selDrawPrimitivesVertexStartCount sel
 	selDrawPrimitivesInstanced        sel
 
@@ -287,6 +297,7 @@ func init() {
 	clsMTLDepthStencilDescriptor = objc.GetClass("MTLDepthStencilDescriptor")
 	clsMTLStencilDescriptor = objc.GetClass("MTLStencilDescriptor")
 	clsMTLSamplerDescriptor = objc.GetClass("MTLSamplerDescriptor")
+	clsMTLFunctionConstantValues = objc.GetClass("MTLFunctionConstantValues")
 
 	selAlloc = objc.RegisterName("alloc")
 	selInit = objc.RegisterName("init")
@@ -298,9 +309,12 @@ func init() {
 
 	selNewCommandQueue = objc.RegisterName("newCommandQueue")
 	selHasUnifiedMemory = objc.RegisterName("hasUnifiedMemory")
+	selSupportsFamily = objc.RegisterName("supportsFamily:")
 	selNewLibraryWithDataError = objc.RegisterName("newLibraryWithData:error:")
 	selNewLibraryWithSourceOptionsError = objc.RegisterName("newLibraryWithSource:options:error:")
 	selNewFunctionWithName = objc.RegisterName("newFunctionWithName:")
+	selNewFunctionWithNameConstantValues = objc.RegisterName("newFunctionWithName:constantValues:error:")
+	selSetConstantValueTypeAtIndex = objc.RegisterName("setConstantValue:type:atIndex:")
 	selNewRenderPipelineStateWithDescError = objc.RegisterName("newRenderPipelineStateWithDescriptor:error:")
 	selNewDepthStencilStateWithDesc = objc.RegisterName("newDepthStencilStateWithDescriptor:")
 	selNewSamplerStateWithDesc = objc.RegisterName("newSamplerStateWithDescriptor:")
@@ -367,10 +381,13 @@ func init() {
 	selSetViewport = objc.RegisterName("setViewport:")
 	selSetScissorRect = objc.RegisterName("setScissorRect:")
 	selSetVertexBufferOffsetAtIndex = objc.RegisterName("setVertexBuffer:offset:atIndex:")
+	selSetVertexBuffersOffsetsWithRange = objc.RegisterName("setVertexBuffers:offsets:withRange:")
 	selSetVertexBytesLengthAtIndex = objc.RegisterName("setVertexBytes:length:atIndex:")
 	selSetFragmentBufferOffsetAtIndex = objc.RegisterName("setFragmentBuffer:offset:atIndex:")
+	selSetFragmentBuffersOffsetsWithRange = objc.RegisterName("setFragmentBuffers:offsets:withRange:")
 	selSetFragmentBytesLengthAtIndex = objc.RegisterName("setFragmentBytes:length:atIndex:")
 	selSetFragmentTextureAtIndex = objc.RegisterName("setFragmentTexture:atIndex:")
+	selSetFragmentTexturesWithRange = objc.RegisterName("setFragmentTextures:withRange:")
 	selSetFragmentSamplerStateAtIndex = objc.RegisterName("setFragmentSamplerState:atIndex:")
 	selDrawPrimitivesVertexStartCount = objc.RegisterName("drawPrimitives:vertexStart:vertexCount:")
 	selDrawPrimitivesInstanced = objc.RegisterName("drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:")
@@ -490,6 +507,11 @@ func goString(cstr unsafe.Pointer) string {
 // allocations even under purego.SyscallN's //go:uintptrescapes semantics.
 type callScratch struct {
 	args      [12]uintptr
+	vbufs     [8]uintptr
+	voffs     [8]uintptr
+	fbufs     [8]uintptr
+	foffs     [8]uintptr
+	ftexs     [64]uintptr
 	viewport  mtlViewport
 	scissor   mtlScissorRect
 	origin    mtlOrigin
@@ -552,6 +574,35 @@ func (c *callScratch) msg5(obj id, s sel, a1, a2, a3, a4, a5 uintptr) id {
 	c.args[6] = a5
 	r, _, _ := purego.SyscallN(msgSendAddr, c.args[:7]...)
 	return id(r)
+}
+
+func (c *callScratch) setVertexBuffers(enc id, start, count uint64) {
+	c.args[0] = uintptr(enc)
+	c.args[1] = uintptr(selSetVertexBuffersOffsetsWithRange)
+	c.args[2] = uintptr(unsafe.Pointer(&c.vbufs[0]))
+	c.args[3] = uintptr(unsafe.Pointer(&c.voffs[0]))
+	c.args[4] = uintptr(start)
+	c.args[5] = uintptr(count)
+	purego.SyscallN(msgSendAddr, c.args[:6]...)
+}
+
+func (c *callScratch) setFragmentBuffers(enc id, start, count uint64) {
+	c.args[0] = uintptr(enc)
+	c.args[1] = uintptr(selSetFragmentBuffersOffsetsWithRange)
+	c.args[2] = uintptr(unsafe.Pointer(&c.fbufs[0]))
+	c.args[3] = uintptr(unsafe.Pointer(&c.foffs[0]))
+	c.args[4] = uintptr(start)
+	c.args[5] = uintptr(count)
+	purego.SyscallN(msgSendAddr, c.args[:6]...)
+}
+
+func (c *callScratch) setFragmentTextures(enc id, start, count uint64) {
+	c.args[0] = uintptr(enc)
+	c.args[1] = uintptr(selSetFragmentTexturesWithRange)
+	c.args[2] = uintptr(unsafe.Pointer(&c.ftexs[0]))
+	c.args[3] = uintptr(start)
+	c.args[4] = uintptr(count)
+	purego.SyscallN(msgSendAddr, c.args[:5]...)
 }
 
 func (c *callScratch) releaseObj(obj id) {

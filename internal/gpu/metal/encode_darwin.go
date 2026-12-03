@@ -243,7 +243,8 @@ func (r *Renderer) encodeBatches(
 			st.boundHasClipMask = hasClipMask
 		}
 
-		pso, err := r.pipeline(kind, st.encHasStencil)
+		hasClip := batch.Clip != scene.ClipNone || layer.ClipTier() != scene.ClipNone || layer.HasClipChain()
+		pso, err := r.pipelineClip(kind, st.encHasStencil, hasClip)
 		if err != nil {
 			return 0, err
 		}
@@ -325,22 +326,36 @@ func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
 	sBuf := r.slabs.gradStops[slotIdx].buf
 	xBuf := r.slabs.xforms3D[slotIdx].buf
 
-	r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(pBuf), 0, 0)
-	r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(lBuf), 0, 1)
-	r.cs.msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 2)
+	r.cs.vbufs[0] = uintptr(pBuf)
+	r.cs.vbufs[1] = uintptr(lBuf)
+	r.cs.vbufs[2] = uintptr(uBuf)
+	r.cs.voffs[0], r.cs.voffs[1], r.cs.voffs[2] = 0, 0, 0
+	nv := uint64(3)
 	if xBuf != 0 {
-		r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(xBuf), 0, 3)
+		r.cs.vbufs[3] = uintptr(xBuf)
+		r.cs.voffs[3] = 0
+		nv = 4
 	}
+	r.cs.setVertexBuffers(enc, 0, nv)
+	r.cs.msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 4)
 
-	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(pBuf), 0, 0)
-	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(lBuf), 0, 1)
-	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(uBuf), 0, 2)
+	r.cs.fbufs[0] = uintptr(pBuf)
+	r.cs.fbufs[1] = uintptr(lBuf)
+	r.cs.fbufs[2] = uintptr(uBuf)
+	r.cs.foffs[0], r.cs.foffs[1], r.cs.foffs[2] = 0, 0, 0
+	r.cs.setFragmentBuffers(enc, 0, 3)
 	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
-	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(cBuf), 0, 4)
-	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(bBuf), 0, 5)
+
+	r.cs.fbufs[0] = uintptr(cBuf)
+	r.cs.fbufs[1] = uintptr(bBuf)
+	r.cs.foffs[0], r.cs.foffs[1] = 0, 0
+	nfb := uint64(2)
 	if sBuf != 0 {
-		r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(sBuf), 0, 6)
+		r.cs.fbufs[2] = uintptr(sBuf)
+		r.cs.foffs[2] = 0
+		nfb = 3
 	}
+	r.cs.setFragmentBuffers(enc, 4, nfb)
 	if r.store.whiteTex != 0 {
 		r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.store.whiteTex), 1)
 	}

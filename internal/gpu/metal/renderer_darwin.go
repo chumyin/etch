@@ -46,8 +46,8 @@ type Renderer struct {
 	store     *stagedUploadStore
 	atlasSync gpu.AtlasSync
 
-	// Non-atomic per-Renderer PSO cache for r.pixelFmt indexed by [hasStencil][psoKind].
-	localPSOs [2][psoKindCount]id
+	// Non-atomic per-Renderer PSO cache for r.pixelFmt indexed by [hasStencil][hasClip][psoKind].
+	localPSOs [2][2][psoKindCount]id
 
 	// Retained render pass descriptors to avoid per-pass ObjC allocations.
 	mainRPD        id

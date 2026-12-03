@@ -37,6 +37,7 @@ type psoKey struct {
 	kind       psoKind
 	colorFmt   uint64
 	stencilFmt uint64
+	hasClip    bool
 }
 
 type psoBlendMode uint8
@@ -136,21 +137,41 @@ func fastPSOIndices(kind psoKind, colorFmt, stencilFmt uint64) (cfIdx, stIdx, kI
 	return cfIdx, stIdx, int(kind), true
 }
 
+func usesClipSpecialization(kind psoKind) bool {
+	switch kind {
+	case psoRectShadow, psoSDFRich, psoGlyphMask, psoGlyphColor, psoGlyphSubpixel, psoImage, psoClipMask:
+		return true
+	default:
+		return false
+	}
+}
+
 func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error) {
+	return d.pipelineClip(kind, colorFmt, stencilFmt, true)
+}
+
+func (d *Device) pipelineClip(kind psoKind, colorFmt, stencilFmt uint64, hasClip bool) (id, error) {
+	if !usesClipSpecialization(kind) {
+		hasClip = false
+	}
+	clipIdx := 0
+	if hasClip {
+		clipIdx = 1
+	}
 	cfIdx, stIdx, kIdx, fastOK := fastPSOIndices(kind, colorFmt, stencilFmt)
 	if fastOK {
-		if pso := id(d.psoFast[cfIdx][stIdx][kIdx].Load()); pso != 0 {
+		if pso := id(d.psoFast[cfIdx][stIdx][clipIdx][kIdx].Load()); pso != 0 {
 			return pso, nil
 		}
 	}
 
-	key := psoKey{kind: kind, colorFmt: colorFmt, stencilFmt: stencilFmt}
+	key := psoKey{kind: kind, colorFmt: colorFmt, stencilFmt: stencilFmt, hasClip: hasClip}
 	d.psoMu.RLock()
 	pso, ok := d.psos[key]
 	d.psoMu.RUnlock()
 	if ok {
 		if fastOK {
-			d.psoFast[cfIdx][stIdx][kIdx].Store(uintptr(pso))
+			d.psoFast[cfIdx][stIdx][clipIdx][kIdx].Store(uintptr(pso))
 		}
 		return pso, nil
 	}
@@ -159,7 +180,7 @@ func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error)
 	defer d.psoMu.Unlock()
 	if pso, ok = d.psos[key]; ok {
 		if fastOK {
-			d.psoFast[cfIdx][stIdx][kIdx].Store(uintptr(pso))
+			d.psoFast[cfIdx][stIdx][clipIdx][kIdx].Store(uintptr(pso))
 		}
 		return pso, nil
 	}
@@ -171,9 +192,14 @@ func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error)
 
 	vsName, fsName, blendMode, colorMask := psoShaderSpec(kind)
 	vs := d.funcs[vsName]
-	fs := d.funcs[fsName]
+	var fs id
+	if usesClipSpecialization(kind) {
+		fs = d.funcsClip[clipIdx][fsName]
+	} else {
+		fs = d.funcs[fsName]
+	}
 	if vs == 0 || fs == 0 {
-		return 0, fmt.Errorf("metal: missing shader pair (%s, %s)", vsName, fsName)
+		return 0, fmt.Errorf("metal: missing shader pair (%s, %s clip=%v)", vsName, fsName, hasClip)
 	}
 
 	desc := msg0(msg0(id(clsMTLRenderPipelineDescriptor), selAlloc), selInit)
@@ -219,7 +245,7 @@ func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error)
 	}
 	d.psos[key] = pso
 	if fastOK {
-		d.psoFast[cfIdx][stIdx][kIdx].Store(uintptr(pso))
+		d.psoFast[cfIdx][stIdx][clipIdx][kIdx].Store(uintptr(pso))
 	}
 	return pso, nil
 }
@@ -227,7 +253,7 @@ func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error)
 func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask uint64) {
 	switch kind {
 	case psoRectShadow:
-		return "vs_sdf", "fs_sdf", blendPremul, mtlColorWriteMaskAll
+		return "vs_sdf_fast", "fs_sdf", blendPremul, mtlColorWriteMaskAll
 	case psoSDFRich:
 		return "vs_sdf", "fs_sdf_rich", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphMask:
@@ -257,11 +283,22 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask u
 	case psoStencilWrite:
 		return "vs_sdf", "fs_stencil_write", blendNone, mtlColorWriteMaskNone
 	default:
-		return "vs_sdf", "fs_sdf", blendPremul, mtlColorWriteMaskAll
+		return "vs_sdf_fast", "fs_sdf", blendPremul, mtlColorWriteMaskAll
 	}
 }
 
 func (r *Renderer) pipeline(kind psoKind, hasStencil bool) (id, error) {
+	return r.pipelineClip(kind, hasStencil, true)
+}
+
+func (r *Renderer) pipelineClip(kind psoKind, hasStencil, hasClip bool) (id, error) {
+	if !usesClipSpecialization(kind) {
+		hasClip = false
+	}
+	clipIdx := 0
+	if hasClip {
+		clipIdx = 1
+	}
 	stIdx := 0
 	stencilFmt := uint64(0)
 	if hasStencil {
@@ -269,13 +306,13 @@ func (r *Renderer) pipeline(kind psoKind, hasStencil bool) (id, error) {
 		stencilFmt = mtlPixelFormatStencil8
 	}
 	if int(kind) < psoKindCount {
-		if pso := r.localPSOs[stIdx][kind]; pso != 0 {
+		if pso := r.localPSOs[stIdx][clipIdx][kind]; pso != 0 {
 			return pso, nil
 		}
 	}
-	pso, err := r.dev.pipeline(kind, r.pixelFmt, stencilFmt)
+	pso, err := r.dev.pipelineClip(kind, r.pixelFmt, stencilFmt, hasClip)
 	if err == nil && int(kind) < psoKindCount {
-		r.localPSOs[stIdx][kind] = pso
+		r.localPSOs[stIdx][clipIdx][kind] = pso
 	}
 	return pso, err
 }

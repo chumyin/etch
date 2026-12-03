@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 )
 
 var (
@@ -30,16 +31,18 @@ type Device struct {
 	dssStencilWrite id
 	dssStencilTest  id
 
-	funcs map[string]id
+	funcs     map[string]id
+	funcsClip [2]map[string]id
 
-	// Lock-free fast-path PSO lookup indexed by [colorFmtSlot][hasStencil][psoKind].
-	psoFast [3][2][psoKindCount]atomic.Uintptr
+	// Lock-free fast-path PSO lookup indexed by [colorFmtSlot][hasStencil][hasClip][psoKind].
+	psoFast [3][2][2][psoKindCount]atomic.Uintptr
 
 	psoMu sync.RWMutex
 	psos  map[psoKey]id
 
-	hasUnifiedMemory bool
-	closed           bool
+	hasUnifiedMemory         bool
+	supportsFramebufferFetch bool
+	closed                   bool
 }
 
 // SharedDevice returns a process-wide shared Metal Device initialized once on
@@ -88,17 +91,19 @@ func NewDevice() (*Device, error) {
 	}
 
 	d := &Device{
-		mtlDev:           mtlDev,
-		queue:            queue,
-		library:          lib,
-		libMode:          mode,
-		funcs:            make(map[string]id, 16),
-		psos:             make(map[psoKey]id, 24),
-		hasUnifiedMemory: msg0(mtlDev, selHasUnifiedMemory)&0xff != 0,
+		mtlDev:                   mtlDev,
+		queue:                    queue,
+		library:                  lib,
+		libMode:                  mode,
+		funcs:                    make(map[string]id, 24),
+		funcsClip:                [2]map[string]id{make(map[string]id, 8), make(map[string]id, 8)},
+		psos:                     make(map[psoKey]id, 32),
+		hasUnifiedMemory:         msg0(mtlDev, selHasUnifiedMemory)&0xff != 0,
+		supportsFramebufferFetch: msg1(mtlDev, selSupportsFamily, uintptr(mtlGPUFamilyApple1))&0xff != 0,
 	}
 
 	funcNames := []string{
-		"vs_quad", "vs_sdf", "vs_fullscreen",
+		"vs_quad", "vs_sdf", "vs_sdf_fast", "vs_fullscreen",
 		"fs_sdf", "fs_sdf_rich", "fs_glyph_mask", "fs_glyph_color",
 		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
 		"fs_clear", "fs_blur_downsample", "fs_blur_upsample", "fs_copy_roi",
@@ -111,6 +116,27 @@ func NewDevice() (*Device, error) {
 			return nil, fmt.Errorf("metal: missing shader function %q", name)
 		}
 		d.funcs[name] = fn
+	}
+
+	clipFuncs := []string{
+		"fs_sdf", "fs_sdf_rich", "fs_glyph_mask", "fs_glyph_color",
+		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
+	}
+	for ci := range 2 {
+		cv := msg0(msg0(id(clsMTLFunctionConstantValues), selAlloc), selInit)
+		val := uint8(ci)
+		msg3(cv, selSetConstantValueTypeAtIndex, uintptr(unsafe.Pointer(&val)), uintptr(mtlDataTypeBool), 0)
+		for _, name := range clipFuncs {
+			var fnErr id
+			fn := msg3(lib, selNewFunctionWithNameConstantValues, uintptr(nsString(name)), uintptr(cv), uintptr(unsafe.Pointer(&fnErr)))
+			if fn == 0 {
+				releaseObj(cv)
+				d.Close()
+				return nil, fmt.Errorf("metal: missing specialized function %q (clip=%d): %s", name, ci, nsErrorMessage(fnErr))
+			}
+			d.funcsClip[ci][name] = fn
+		}
+		releaseObj(cv)
 	}
 
 	d.samplerLinear = d.createSampler(mtlSamplerMinMagFilterLinear, mtlSamplerMipFilterNotMipmapped)
@@ -143,13 +169,21 @@ func (d *Device) Close() {
 	clear(d.psos)
 	for f := range d.psoFast {
 		for s := range d.psoFast[f] {
-			for k := range d.psoFast[f][s] {
-				d.psoFast[f][s][k].Store(0)
+			for c := range d.psoFast[f][s] {
+				for k := range d.psoFast[f][s][c] {
+					d.psoFast[f][s][c][k].Store(0)
+				}
 			}
 		}
 	}
 	d.psoMu.Unlock()
 
+	for ci := range d.funcsClip {
+		for _, fn := range d.funcsClip[ci] {
+			releaseObj(fn)
+		}
+		clear(d.funcsClip[ci])
+	}
 	for _, fn := range d.funcs {
 		releaseObj(fn)
 	}
