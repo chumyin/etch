@@ -664,3 +664,8 @@ func (b *TextBlock) ClearChunks() {
 func (b *TextBlock) HasActiveOverlay() bool {
 	return b != nil && (b.caretShow || b.selEnd > b.selStart || len(b.bgSpans) > 0)
 }
+
+// HasChunks reports whether b currently owns any committed Scene chunk.
+func (b *TextBlock) HasChunks() bool {
+	return b != nil && (b.chunk != 0 || b.selChunk != 0 || b.caretChunk != 0)
+}

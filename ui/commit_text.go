@@ -33,8 +33,8 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		maxW = max(n.rect[2]-insets.Left-insets.Right, 0)
 	}
 	outlineCurves := sctx.hasZoomOrRotate && ct.src == nil && len(ct.str) <= 2048
-	wasExistingBlock := ct.block != nil
-	if !wasExistingBlock {
+	canDeferOffscreen := ct.deferredSync || (ct.block != nil && ct.block.HasChunks())
+	if ct.block == nil {
 		params := v.textParamsFor(id, ct, maxW)
 		var srcPtr *text.Source
 		var srcVer uint64
@@ -87,7 +87,7 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 			ct.dirty = false
 		}
 	}
-	if wasExistingBlock && sctx.scrollNode != 0 && !sctx.invalid && ct.src == nil && !ct.winActive && !ct.block.HasActiveOverlay() &&
+	if canDeferOffscreen && sctx.scrollNode != 0 && !sctx.invalid && ct.src == nil && !ct.winActive && !ct.block.HasActiveOverlay() &&
 		v.isScrollRectOffscreen(sctx.scrollNode, ct.scrollRelX, ct.scrollRelY, ct.scrollW, ct.scrollH, sctx.vpW, sctx.vpH) {
 		ct.block.ClearChunks()
 		ct.deferredSync = true
