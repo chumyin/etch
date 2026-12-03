@@ -1,0 +1,441 @@
+package hit
+
+import (
+	"math"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/motion"
+)
+
+type hoverEntry struct {
+	node       uint64
+	look       binding.LookID
+	hasHandler bool
+}
+
+func (r *Router) queryModalHits(idx *Index, plan *scene.FramePlan, viewport geom.RectF, x, y float64) []Region {
+	r.hitsBuf = r.filterModalHits(idx.HitTestAll(r.hitsBuf[:0], plan, viewport, float32(x), float32(y)), plan)
+	return r.hitsBuf
+}
+
+func (r *Router) applyHoverFromHits(hits []Region, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+	if len(hits) > 0 {
+		res.Hit = hits[0]
+		res.HasHit = true
+		r.setHoverChain(hits, tbl, mot, res)
+		r.setCursor(res, hits[0].Cursor)
+		if hitsAnyHandler(hits) {
+			res.NeedsL2 = true
+		}
+		return
+	}
+	r.setHoverChain(nil, tbl, mot, res)
+	r.setCursor(res, geom.CursorDefault)
+}
+
+func (r *Router) handlePointerMove(ev geom.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+	if r.capturedNode != 0 && idx != nil {
+		slop := r.policy.DragSlop
+		if slop <= 0 {
+			slop = geom.TouchSlop
+		}
+		if !r.dragSlop && math.Hypot(ev.X-r.downX, ev.Y-r.downY) >= slop {
+			r.dragSlop = true
+		}
+		if capReg, ok := idx.Find(r.capturedNode); ok && r.regionAllowed(&capReg, plan) {
+			res.Hit = capReg
+			res.HasHit = true
+			res.DragExceeded = r.dragSlop
+			res.NeedsL2 = capReg.HasHandler
+			r.setCursor(res, capReg.Cursor)
+			return
+		}
+		// Captured region vanished or fell behind active modal; clear stale capture.
+		r.clearPress(tbl, mot, res)
+		r.capturedNode = 0
+		r.dragSlop = false
+		res.NeedsL2 = true
+	}
+	if idx != nil {
+		hits := r.queryModalHits(idx, plan, viewport, ev.X, ev.Y)
+		r.applyHoverFromHits(hits, tbl, mot, res)
+	}
+}
+
+func (r *Router) handlePointerDown(ev geom.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+	if ev.Button != 0 && r.capturedNode != 0 && idx != nil {
+		if capReg, ok := idx.Find(r.capturedNode); ok && r.regionAllowed(&capReg, plan) {
+			res.Hit = capReg
+			res.HasHit = true
+			res.NeedsL2 = capReg.HasHandler
+			return
+		}
+	}
+	if idx == nil {
+		return
+	}
+	hits := r.queryModalHits(idx, plan, viewport, ev.X, ev.Y)
+	if len(hits) == 0 {
+		if ev.Button == 0 {
+			if r.modalLen > 0 {
+				r.setHoverChain(nil, tbl, mot, res)
+				r.setCursor(res, geom.CursorDefault)
+				top := r.modals[r.modalLen-1]
+				if top.DismissOnOut && !r.policy.NoAutoModalDismiss {
+					res.DismissedModal = top.ID
+					res.NeedsL2 = true
+				}
+			}
+			if r.focusedNode != 0 && !r.policy.NoAutoFocusClear {
+				if r.SetFocus(0, 0, tbl, mot) {
+					res.FocusChanged = true
+					res.NeedsL2 = true
+				}
+			}
+		}
+		return
+	}
+	reg := hits[0]
+	res.Hit = reg
+	res.HasHit = true
+	r.setHoverChain(hits, tbl, mot, res)
+	r.setCursor(res, reg.Cursor)
+	if ev.Button == 0 {
+		r.downX, r.downY = ev.X, ev.Y
+		r.dragSlop = false
+		if reg.Flags&(FlagPressable|FlagCapturable|FlagDraggable) != 0 || reg.HasHandler {
+			r.setPress(reg.NodeID, reg.Look, tbl, mot, res)
+		}
+		if reg.Flags&(FlagCapturable|FlagDraggable) != 0 || (!r.policy.NoPressCapture && reg.Flags&FlagPressable != 0) {
+			r.capturedNode = reg.NodeID
+		}
+		if reg.Flags&FlagFocusable != 0 {
+			if r.SetFocus(reg.NodeID, reg.Look, tbl, mot) {
+				res.FocusChanged = true
+			}
+		} else if r.focusedNode != 0 && !r.policy.NoAutoFocusClear && reg.Flags&FlagPreserveFocus == 0 {
+			if r.SetFocus(0, 0, tbl, mot) {
+				res.FocusChanged = true
+			}
+		}
+	}
+	if hitsAnyHandler(hits) || res.FocusChanged {
+		res.NeedsL2 = true
+	}
+}
+
+func (r *Router) handlePointerUp(ev geom.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+	if ev.Button != 0 {
+		if r.capturedNode != 0 && idx != nil {
+			if capReg, ok := idx.Find(r.capturedNode); ok && r.regionAllowed(&capReg, plan) {
+				res.Hit = capReg
+				res.HasHit = true
+				res.NeedsL2 = capReg.HasHandler
+			}
+		} else if idx != nil {
+			hits := r.queryModalHits(idx, plan, viewport, ev.X, ev.Y)
+			if len(hits) > 0 {
+				res.Hit = hits[0]
+				res.HasHit = true
+				res.NeedsL2 = hits[0].HasHandler
+			}
+		}
+		return
+	}
+	var prevPressed uint64
+	var prevWasHandler bool
+	if r.pressedNode != 0 {
+		prevPressed = r.pressedNode
+		if idx != nil {
+			if pr, ok := idx.Find(prevPressed); ok {
+				prevWasHandler = pr.HasHandler
+			}
+		}
+	}
+	r.clearPress(tbl, mot, res)
+	r.capturedNode = 0
+	if idx != nil {
+		hits := r.queryModalHits(idx, plan, viewport, ev.X, ev.Y)
+		r.applyHoverFromHits(hits, tbl, mot, res)
+		if len(hits) > 0 && !ev.Canceled && prevPressed != 0 && hits[0].NodeID == prevPressed && !r.dragSlop {
+			res.ClickedNode = hits[0].NodeID
+		}
+	}
+	if prevWasHandler || res.ClickedNode != 0 {
+		res.NeedsL2 = true
+	}
+	r.dragSlop = false
+}
+
+func (r *Router) handlePointerScroll(ev geom.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, mot *motion.Manager, res *RouterResult) {
+	dtSec := 1.0 / 60.0
+	rawDtSec := dtSec
+	if ev.Timestamp > 0 {
+		if r.lastScrollTime > 0 && ev.Timestamp > r.lastScrollTime {
+			raw := (ev.Timestamp - r.lastScrollTime).Seconds()
+			if raw < 0.001 {
+				raw = 0.001
+			}
+			rawDtSec = raw
+			dtSec = min(raw, 0.05)
+		}
+		r.lastScrollTime = ev.Timestamp
+	}
+	applyDt := dtSec
+	if ev.ScrollPhase == geom.ScrollPhaseEnded {
+		applyDt = rawDtSec
+	}
+	if idx == nil {
+		return
+	}
+	var target Region
+	found := false
+	if r.scrollNode != 0 && (ev.ScrollPhase == geom.ScrollPhaseChanged ||
+		ev.ScrollPhase == geom.ScrollPhaseEnded ||
+		ev.ScrollPhase == geom.ScrollPhaseCancelled) {
+		if lockReg, ok := idx.Find(r.scrollNode); ok && r.regionAllowed(&lockReg, plan) {
+			target = lockReg
+			found = true
+		} else {
+			r.scrollNode = 0
+		}
+	}
+	if !found {
+		r.hitsBuf = r.filterModalHits(idx.HitTestScroll(r.hitsBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
+		hits := r.hitsBuf
+		for i := range hits {
+			h := &hits[i]
+			if h.Flags&FlagScrollable == 0 && !h.ScrollX.IsValid() && !h.ScrollY.IsValid() {
+				continue
+			}
+			if h.HasHandler {
+				target = *h
+				found = true
+				break
+			}
+			if (ev.DX != 0 && h.ScrollX.IsValid()) ||
+				(ev.DY != 0 && h.ScrollY.IsValid()) ||
+				(ev.DX == 0 && ev.DY == 0 && (h.ScrollX.IsValid() || h.ScrollY.IsValid())) {
+				target = *h
+				found = true
+				break
+			}
+		}
+	}
+	if (ev.ScrollPhase == geom.ScrollPhaseMayBegin || ev.ScrollPhase == geom.ScrollPhaseBegan ||
+		(ev.ScrollPhase == geom.ScrollPhaseChanged && r.scrollNode == 0)) &&
+		found && (ev.DX != 0 || ev.DY != 0 || target.HasHandler) {
+		r.scrollNode = target.NodeID
+	} else if ev.ScrollPhase == geom.ScrollPhaseEnded || ev.ScrollPhase == geom.ScrollPhaseCancelled {
+		r.scrollNode = 0
+	}
+	if !found {
+		return
+	}
+	res.Hit = target
+	res.HasHit = true
+	res.ScrollTarget = target.NodeID
+	if target.HasHandler {
+		res.NeedsL2 = true
+		return
+	}
+	if mot != nil {
+		applied := false
+		if target.ScrollX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
+			if mot.ApplyScrollMomentum(target.ScrollX, float32(ev.DX), ev.ScrollPhase, ev.Precise, ev.Momentum, applyDt, nil) {
+				applied = true
+			}
+		}
+		if target.ScrollY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
+			if mot.ApplyScrollMomentum(target.ScrollY, float32(ev.DY), ev.ScrollPhase, ev.Precise, ev.Momentum, applyDt, nil) {
+				applied = true
+			}
+		}
+		if applied {
+			res.ScrollHandled = true
+			res.NeedsL2 = false
+			return
+		}
+	}
+	res.NeedsL2 = true
+}
+
+func (r *Router) setHoverChain(hits []Region, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+	var next [maxHoverChain]hoverEntry
+	nextLen := 0
+	for i := range hits {
+		h := &hits[i]
+		if h.NodeID == 0 {
+			continue
+		}
+		if i > 0 && h.Flags&FlagHoverable == 0 && h.Look == 0 {
+			continue
+		}
+		dup := false
+		for j := range nextLen {
+			if next[j].node == h.NodeID {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		next[nextLen] = hoverEntry{node: h.NodeID, look: h.Look, hasHandler: h.HasHandler}
+		nextLen++
+		if nextLen == maxHoverChain {
+			break
+		}
+	}
+
+	if nextLen == r.hoverLen {
+		same := true
+		for i := range nextLen {
+			if r.hoverChain[i] != next[i] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return
+		}
+	}
+
+	for i := range r.hoverLen {
+		old := r.hoverChain[i]
+		keepNode := false
+		for j := range nextLen {
+			if next[j].node == old.node {
+				keepNode = true
+				break
+			}
+		}
+		if !keepNode && old.hasHandler {
+			res.NeedsL2 = true
+			break
+		}
+	}
+	if !res.NeedsL2 {
+		for i := range nextLen {
+			if !next[i].hasHandler {
+				continue
+			}
+			wasPresent := false
+			for j := range r.hoverLen {
+				if r.hoverChain[j].node == next[i].node {
+					wasPresent = true
+					break
+				}
+			}
+			if !wasPresent {
+				res.NeedsL2 = true
+				break
+			}
+		}
+	}
+
+	if tbl != nil {
+		for i := range r.hoverLen {
+			oldLook := r.hoverChain[i].look
+			if oldLook == 0 {
+				continue
+			}
+			keep := false
+			for j := range nextLen {
+				if next[j].look == oldLook {
+					keep = true
+					break
+				}
+			}
+			if !keep {
+				tbl.SetLookFlag(mot, oldLook, binding.LookHovered, false)
+			}
+		}
+		for i := range nextLen {
+			newLook := next[i].look
+			if newLook == 0 {
+				continue
+			}
+			wasActive := false
+			for j := range r.hoverLen {
+				if r.hoverChain[j].look == newLook {
+					wasActive = true
+					break
+				}
+			}
+			if !wasActive {
+				tbl.SetLookFlag(mot, newLook, binding.LookHovered, true)
+			}
+		}
+	}
+
+	r.hoverChain = next
+	r.hoverLen = nextLen
+	res.HoverChanged = true
+}
+
+func (r *Router) removeHoverNode(nodeID uint64, tbl *binding.Table, mot *motion.Manager) {
+	pos := -1
+	for i := range r.hoverLen {
+		if r.hoverChain[i].node == nodeID {
+			pos = i
+			break
+		}
+	}
+	if pos < 0 {
+		return
+	}
+	oldLook := r.hoverChain[pos].look
+	copy(r.hoverChain[pos:r.hoverLen-1], r.hoverChain[pos+1:r.hoverLen])
+	r.hoverLen--
+	r.hoverChain[r.hoverLen] = hoverEntry{}
+	if tbl != nil && oldLook != 0 {
+		keep := false
+		for i := range r.hoverLen {
+			if r.hoverChain[i].look == oldLook {
+				keep = true
+				break
+			}
+		}
+		if !keep {
+			tbl.SetLookFlag(mot, oldLook, binding.LookHovered, false)
+		}
+	}
+}
+
+func (r *Router) setPress(node uint64, look binding.LookID, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+	if r.pressedNode == node && r.pressedLook == look {
+		return
+	}
+	if tbl != nil && r.pressedLook != 0 && r.pressedLook != look {
+		tbl.SetLookFlag(mot, r.pressedLook, binding.LookPressed, false)
+	}
+	r.pressedNode = node
+	r.pressedLook = look
+	if tbl != nil && node != 0 && look != 0 {
+		tbl.SetLookFlag(mot, look, binding.LookPressed, true)
+	}
+	res.PressChanged = true
+}
+
+func (r *Router) clearPress(tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+	if r.pressedNode == 0 && r.pressedLook == 0 {
+		return
+	}
+	if tbl != nil && r.pressedLook != 0 {
+		tbl.SetLookFlag(mot, r.pressedLook, binding.LookPressed, false)
+	}
+	r.pressedNode = 0
+	r.pressedLook = 0
+	res.PressChanged = true
+}
+
+func (r *Router) setCursor(res *RouterResult, c geom.Cursor) {
+	res.Cursor = c
+	if r.cursor != c {
+		r.cursor = c
+		res.CursorChanged = true
+	}
+}
