@@ -41,6 +41,7 @@ const (
 	PlanHasTransform3D
 	PlanHasOpaqueEarlyZ
 	PlanHasIndirect
+	PlanHasTileCache
 )
 
 // CompileStats summarizes scene complexity, batching, and incremental churn
@@ -97,6 +98,7 @@ type FramePlan struct {
 	Transforms3DDirty bool
 	Passes            []PassNode
 	PassOps           []PassOp
+	CachedLayers      []CachedLayer
 	CompositorLayers  []geom.CompositorLayer
 	DamageRects       []image.Rectangle
 	DamageUnion       image.Rectangle
@@ -124,11 +126,15 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.damage.CommitFrame()
 		rawRects, rawFull := s.damage.DamageForBufferAge(bufferAge)
 		damageRects, damageUnion, fullDamage := s.finalizeDamage(viewport, rawRects, rawFull)
+		if s.hasTileCandidates && s.planFlags&PlanHasTileCache == 0 {
+			s.advanceTileCacheFastPath()
+		}
 		s.plan.BufferAge = bufferAge
 		s.plan.LayersVersion = layerVer
 		s.plan.LayersResolveSeq = s.layersResolveSeq
 		s.plan.LayerOrderSeq = s.layerOrderSeq
 		s.plan.Flags = s.planFlags
+		s.plan.CachedLayers = s.tileCacheOutLayers()
 		s.plan.SlabDirty = nil
 		s.plan.ParamDirty = nil
 		s.plan.BrushDirty = nil
@@ -207,6 +213,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.sortChunkOrder()
 	}
 	s.collectBlurRegions(scale)
+	stopsDirty := !s.hasCompiled || s.brushes.DrainStopsDirty()
 
 	if s.hasPasses {
 		s.emitPassGraph(viewport, scale, dirtyParamMask, hadRemovals)
@@ -221,6 +228,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		}
 		s.rebuildEarlyZPassGraph(scale)
 		s.clearIndirect()
+		s.clearTileCache(nLayers)
 	} else {
 		if s.prevHasPasses {
 			s.clearPrevPassesAndDamage()
@@ -229,12 +237,17 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		}
 		earlyZDirty := scaleChanged || s.paramOpacityChanged() || s.layerOpaqueDirty(nLayers)
 		if needSort || s.slab.batchMetaDirty || clipTiersChanged || s.prevHasPasses || passGraphDirty {
+			s.prepareTileCacheLayers(nLayers, dirtyParamMask, stopsDirty)
 			s.emitBatches()
 			s.rebuildEarlyZRoot(scale)
 			s.rebuildIndirectRoot()
-		} else if earlyZDirty {
-			s.rebuildEarlyZRoot(scale)
-			s.rebuildIndirectRoot()
+			s.finalizeTileCache(nLayers)
+		} else {
+			if earlyZDirty {
+				s.rebuildEarlyZRoot(scale)
+				s.rebuildIndirectRoot()
+			}
+			s.updateTileCacheNoRebatch(nLayers, dirtyParamMask, stopsDirty, needResolveLayers)
 		}
 	}
 	if len(s.transforms3D) > 0 {
@@ -269,7 +282,6 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	slabDirty := s.slab.DrainDirtyRanges()
 	paramDirty := s.params.DrainDirtyRanges()
 	brushDirty := s.brushes.DrainDirtyRanges()
-	stopsDirty := !s.hasCompiled || s.brushes.DrainStopsDirty()
 	s.slab.ClearDirty()
 	s.layers.ClearDirty()
 
@@ -346,6 +358,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		Transforms3DDirty: transforms3DDirty,
 		Passes:            passesOut,
 		PassOps:           passOpsOut,
+		CachedLayers:      s.tileCacheOutLayers(),
 		CompositorLayers:  s.compLayers,
 		DamageRects:       damageRects,
 		DamageUnion:       damageUnion,

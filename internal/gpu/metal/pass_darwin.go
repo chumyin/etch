@@ -24,16 +24,20 @@ type mtlPassRT struct {
 }
 
 type mtlTargetInfo struct {
-	tex         id
-	stencilTex  id
-	depthTex    id
-	w, h        int
-	origX       int
-	origY       int
-	needStencil bool
-	needDepth   bool
-	depthStep   float32
-	orders      []uint32
+	tex          id
+	stencilTex   id
+	depthTex     id
+	w, h         int
+	origX        int
+	origY        int
+	passOrigFX   float32
+	passOrigFY   float32
+	useFloatOrig bool
+	skipClip     bool
+	needStencil  bool
+	needDepth    bool
+	depthStep    float32
+	orders       []uint32
 }
 
 func (r *Renderer) acquirePassRT(w, h int, frame uint64) int {

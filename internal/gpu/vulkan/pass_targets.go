@@ -31,6 +31,10 @@ type vkTargetInfo struct {
 	depthImg       vkImage
 	w, h           int
 	origX, origY   int
+	passOrigFX     float32
+	passOrigFY     float32
+	useFloatOrig   bool
+	skipClip       bool
 	canSample      bool
 	canTransferSrc bool
 	needStencil    bool

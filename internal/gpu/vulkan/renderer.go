@@ -53,6 +53,7 @@ type Renderer struct {
 	store     *vkUploadStore
 	atlasSync gpu.AtlasSync
 	indirect  vkIndirectState
+	tileCache vkTileCache
 
 	// Persistent offscreen color target & host-visible readback buffer.
 	offscreenTex vkTex
@@ -293,6 +294,7 @@ func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	r.waitAllInFlightFences()
 	r.releaseBlurPyramid()
 	r.releaseAllPassRTs()
+	r.tileCache.purge(&r.cs, r.dev, r.store)
 	r.dev.destroyTexture(&r.cs, &r.stencilTex)
 	opaque := (r.host == nil || !r.host.ShowsMaterial()) && !r.composed
 	if err := r.wsi.initOrRebuild(r.dev, r.store, w, h, opaque); err != nil {
@@ -442,6 +444,13 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 			}
 			r.indirect.destroy(r.dev)
 		}
+		if len(r.tileCache.entries) > 0 {
+			if !waited {
+				r.waitAllInFlightFences()
+				waited = true
+			}
+			extraReleased += r.tileCache.purge(&r.cs, r.dev, r.store)
+		}
 	}
 	waitFn := r.waitIdleFn
 	if waited {
@@ -473,6 +482,7 @@ func (r *Renderer) Destroy() {
 	r.releaseBlurPyramid()
 	r.releaseAllPassRTs()
 	r.readbackBuf.destroy(&r.cs, r.dev)
+	r.tileCache.purge(&r.cs, r.dev, r.store)
 	r.indirect.destroy(r.dev)
 	r.slabs.destroy()
 	if r.store != nil {

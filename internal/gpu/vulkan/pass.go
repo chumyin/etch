@@ -432,7 +432,7 @@ func (r *Renderer) encodeBatches(
 		}
 
 		batchClip := targetRect
-		if batch.Clip != scene.ClipNone {
+		if batch.Clip != scene.ClipNone && !t.skipClip {
 			cb := layer.ClipBounds
 			if cb[2] <= 0 || cb[3] <= 0 {
 				if !layer.HasClipChain() && layer.ClipTier() == scene.ClipA8Mask && hasClipMask == 0 {
@@ -674,24 +674,33 @@ func (r *Renderer) encodeBatches(
 			r.fu.depthStep = 0
 		}
 
+		flags := hasClipMask
+		if t.skipClip {
+			flags |= 2
+		}
 		pl := r.dev.pipelineLayoutForKind(kind)
 		if !st.slabsBound || st.boundPL != pl {
 			r.fu.viewportW = float32(t.w)
 			r.fu.viewportH = float32(t.h)
-			r.fu.passOriginX = float32(t.origX)
-			r.fu.passOriginY = float32(t.origY)
-			r.fu.flags = hasClipMask
+			if t.useFloatOrig {
+				r.fu.passOriginX = t.passOrigFX
+				r.fu.passOriginY = t.passOrigFY
+			} else {
+				r.fu.passOriginX = float32(t.origX)
+				r.fu.passOriginY = float32(t.origY)
+			}
+			r.fu.flags = flags
 			r.bindSlabs(cmd, r.curSlot, pl)
 			st.slabsBound = true
 			st.boundPL = pl
-			st.boundHasClipMask = hasClipMask
+			st.boundHasClipMask = flags
 			st.boundClipDS = 0
 			st.boundTexDS = 0
-		} else if hasClipMask != st.boundHasClipMask || (t.needDepth && firstIdx < len(t.orders)) {
-			r.fu.flags = hasClipMask
+		} else if flags != st.boundHasClipMask || (t.needDepth && firstIdx < len(t.orders)) {
+			r.fu.flags = flags
 			r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
 				vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.fu), uintptr(unsafe.Pointer(&r.fu)))
-			st.boundHasClipMask = hasClipMask
+			st.boundHasClipMask = flags
 		}
 		if clipDS != 0 && clipDS != st.boundClipDS {
 			r.curTexDS = clipDS

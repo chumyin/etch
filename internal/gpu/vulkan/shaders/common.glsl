@@ -228,6 +228,9 @@ layout(std430, set = 0, binding = 3) readonly buffer ClipBuf { ClipNodeGPU clips
 layout(set = 2, binding = 0) uniform sampler2D u_clip_mask;
 
 float eval_layer_clip(LayerGPU l, float scale, vec2 world_px, uint clip_count, uint has_clip_mask) {
+    if ((has_clip_mask & 2u) != 0u) {
+        return 1.0;
+    }
     uint lflags = layer_flags(l);
     if ((lflags & LAYER_FLAG_HAS_CLIP_CHAIN) != 0u) {
         uint idx = layer_clip_aux(l);

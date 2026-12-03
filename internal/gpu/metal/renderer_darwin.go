@@ -44,6 +44,7 @@ type Renderer struct {
 
 	slabs     umaSlabRing
 	indirect  metalIndirectState
+	tileCache metalTileCache
 	store     *stagedUploadStore
 	atlasSync gpu.AtlasSync
 
@@ -350,6 +351,7 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 	case platform.ResidencyHidden, platform.ResidencyLowMemory:
 		r.releaseBlurPyramid()
 		r.releaseAllPassRTs()
+		blurPurgeBytes += r.tileCache.purge()
 		r.clearPassDescriptorTextures()
 		if !r.isOffscreen {
 			r.seenDrawables = [maxInFlight]id{}
@@ -410,6 +412,7 @@ func (r *Renderer) Destroy() {
 	r.readbackBuf.destroy()
 	r.releaseBlurPyramid()
 	r.releaseAllPassRTs()
+	r.tileCache.purge()
 	r.indirect.destroy()
 	r.slabs.destroy()
 	if r.store != nil {
@@ -677,7 +680,19 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			return stats, err
 		}
 	} else {
-		useIndirect := plan.Flags&scene.PlanHasIndirect != 0 && len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) > 0
+		useTileCache := false
+		if plan.Flags&scene.PlanHasTileCache != 0 && len(plan.CachedLayers) > 0 {
+			var err error
+			useTileCache, err = r.prepareTileCache(cmd, plan, res, scale, frame, &stats)
+			if err != nil {
+				r.abortFrame()
+				return stats, err
+			}
+			if useTileCache {
+				needDepth = false
+			}
+		}
+		useIndirect := !useTileCache && plan.Flags&scene.PlanHasIndirect != 0 && len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) > 0
 		if useIndirect {
 			if err := r.encodeComputeCull(cmd, slotIdx, plan, scale); err != nil {
 				r.abortFrame()
@@ -726,7 +741,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			orders:      orders,
 		}
 		var err error
-		if useIndirect {
+		if useTileCache {
+			enc, err = r.encodeMainWithTileCache(cmd, enc, t, &st, plan, res, scale, frame, &stats)
+		} else if useIndirect {
 			err = r.encodeIndirectGroups(enc, t, &st, plan, res, scale, &stats)
 		} else {
 			enc, err = r.encodeBatches(cmd, enc, t, &st, batches, plan, res, scale, frame, &stats)

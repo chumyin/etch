@@ -418,7 +418,45 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				return abortRender(err)
 			}
 		} else {
-			useIndirect := plan.Flags&scene.PlanHasIndirect != 0 && len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) > 0
+			useTileCache := false
+			if plan.Flags&scene.PlanHasTileCache != 0 && len(plan.CachedLayers) > 0 {
+				var err error
+				useTileCache, err = r.prepareTileCache(cmd, plan, res, scale, frame, &stats)
+				if err != nil {
+					return abortRender(err)
+				}
+				if useTileCache {
+					rootT.depthVW = 0
+					rootT.depthImg = 0
+					rootT.needDepth = false
+					rootT.orders = nil
+					rootT.depthStep = 0
+					depthVW = 0
+					depthImg = 0
+					if !needStencil {
+						stencilVW = 0
+						stencilImg = 0
+						rootT.stencilVW = 0
+						rootT.stencilImg = 0
+						rootT.needStencil = false
+					} else {
+						r.ensureStencilAttachment()
+						if r.stencilTex.img != 0 && r.stencilTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
+							cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.stencilTex.img, stencilAspectMask(r.dev.stencilFmt),
+								r.stencilTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
+								0, vkAccessDepthStencilReadBit|vkAccessDepthStencilWriteBit,
+								vkPipelineStageTopOfPipeBit, vkPipelineStageEarlyFragmentTestsBit)
+							r.stencilTex.layout = vkImageLayoutDepthStencilAttachmentOptimal
+						}
+						stencilVW = r.stencilTex.view
+						stencilImg = r.stencilTex.img
+						rootT.stencilVW = stencilVW
+						rootT.stencilImg = stencilImg
+						rootT.needStencil = stencilVW != 0
+					}
+				}
+			}
+			useIndirect := !useTileCache && plan.Flags&scene.PlanHasIndirect != 0 && len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) > 0
 			if useIndirect && (!r.dev.hasBindless || r.store.bindlessPool == 0) {
 				for gi := range plan.IndirectGroups {
 					if plan.IndirectGroups[gi].Bindless {
@@ -472,7 +510,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				st.stBase = stencilModeDisabled
 			}
 			var encErr error
-			if useIndirect {
+			if useTileCache {
+				encErr = r.encodeMainWithTileCache(cmd, rootT, &st, plan, res, scale, frame, damageUnion, &stats)
+			} else if useIndirect {
 				encErr = r.encodeIndirectGroups(cmd, rootT, &st, plan, res, scale, &stats)
 			} else {
 				encErr = r.encodeBatches(cmd, rootT, &st, batches, plan, res, scale, frame, damageUnion, &stats)

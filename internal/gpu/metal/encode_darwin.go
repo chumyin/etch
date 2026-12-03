@@ -142,7 +142,7 @@ func (r *Renderer) encodeBatches(
 
 		// Intersect batch clip rect with target bounds.
 		batchClip := targetRect
-		if batch.Clip != scene.ClipNone {
+		if batch.Clip != scene.ClipNone && !t.skipClip {
 			if hasClipCache && batch.LayerID == lastClipLayerID {
 				batchClip = lastBatchClip
 			} else {
@@ -333,8 +333,13 @@ func (r *Renderer) encodeBatches(
 		if !st.buffersBound {
 			r.fu.viewportW = float32(t.w)
 			r.fu.viewportH = float32(t.h)
-			r.fu.passOriginX = float32(t.origX)
-			r.fu.passOriginY = float32(t.origY)
+			if t.useFloatOrig {
+				r.fu.passOriginX = t.passOrigFX
+				r.fu.passOriginY = t.passOrigFY
+			} else {
+				r.fu.passOriginX = float32(t.origX)
+				r.fu.passOriginY = float32(t.origY)
+			}
 			r.fu.flags = hasClipMask
 			r.bindFrameBuffers(enc, r.curSlot)
 			st.buffersBound = true
@@ -353,7 +358,7 @@ func (r *Renderer) encodeBatches(
 			st.boundHasClipMask = hasClipMask
 		}
 
-		hasClip := !isOpaque && (batch.Clip != scene.ClipNone || layer.ClipTier() != scene.ClipNone || layer.HasClipChain())
+		hasClip := !t.skipClip && !isOpaque && (batch.Clip != scene.ClipNone || layer.ClipTier() != scene.ClipNone || layer.HasClipChain())
 		pso, err := r.pipelineDepthClip(kind, st.encHasStencil, st.encHasDepth, hasClip)
 		if err != nil {
 			return 0, err

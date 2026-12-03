@@ -43,13 +43,15 @@ func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier
 
 	if n := len(s.batches); n > minBatchIdx && sh != ShaderBackdropBlur {
 		prev := &s.batches[n-1]
+		canMergeLayers := prev.LayerID == layer ||
+			(clip == ClipNone && flags == 0 && !s.isLayerTileEligible(prev.LayerID) && !s.isLayerTileEligible(layer))
 		if prev.Range.Start+prev.Range.Count == start &&
 			prev.Shader == sh &&
 			prev.Clip == clip &&
 			prev.AtlasKind == ak &&
 			prev.AtlasPage == ap &&
 			prev.Flags == flags &&
-			((clip == ClipNone && flags == 0) || prev.LayerID == layer) {
+			canMergeLayers {
 			prev.Range.Count += count
 			return
 		}

@@ -1101,3 +1101,157 @@ func TestFragmented10kIndirectParityAndDrawCount(t *testing.T) {
 	assertParityMaxDiff(t, "Indirect10k-f2", "metal", "software", mtl2, sw2, vp, 2)
 	assertParityMaxDiff(t, "Indirect10k-f2", "vulkan", "software", vk2, sw2, vp, 2)
 }
+
+func TestTileCacheColdHitScrollInvalidatePurgeParity(t *testing.T) {
+	vp := image.Rect(0, 0, 320, 280)
+	maskAt := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: 4})
+	sl, ok := maskAt.Alloc(12, 12, 1)
+	if !ok {
+		t.Fatalf("Alloc mask glyph failed")
+	}
+	gpix := make([]byte, 12*12)
+	for y := range 12 {
+		for x := range 12 {
+			gpix[y*12+x] = uint8(140 + (x*7+y*5)%115)
+		}
+	}
+	maskAt.Put(sl, gpix, 12)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	l1, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform:  scene.IdentityTransform(),
+		Opacity:    1,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		ClipBounds: geom.RectF{X: 16, Y: 16, W: 288, H: 248},
+	})
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.96, 0.92, 0.88, 1}})
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 320, 280, [4]float32{}, 0, scene.PackRGBA8(18, 22, 32, 255)),
+	})
+	prims := make([]scene.Primitive, 60)
+	for i := range prims {
+		col := i % 10
+		row := i / 10
+		x := float32(20 + col*26)
+		y := float32(20 + row*36)
+		if i%2 == 0 {
+			prims[i] = scene.InlineRectPrimitive(l1, x, y, 22, 22, [4]float32{4, 4, 4, 4}, 0,
+				scene.PackRGBA8(uint8(70+col*15), uint8(100+row*20), 210, 255))
+		} else {
+			prims[i] = scene.GlyphPrimitive(l1, scene.AtlasMask, uint16(sl.Page),
+				x+4, y+4, 12, 12, float32(sl.X), float32(sl.Y), float32(sl.W), float32(sl.H), 0, pInk)
+		}
+	}
+	cid := sc.AllocChunk(l1, 1, prims)
+	res := gpu.Resources{MaskAtlas: maskAt}
+
+	openR := func(pref string) gpu.Renderer {
+		r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
+		if err != nil {
+			t.Fatalf("OpenOffscreen(%s): %v", pref, err)
+		}
+		return r
+	}
+	swR := openR("software")
+	defer swR.Destroy()
+	mtlR := openR("metal")
+	defer mtlR.Destroy()
+	vkR := openR("vulkan")
+	defer vkR.Destroy()
+
+	renderCheck := func(label string, plan *scene.FramePlan) (gpu.FrameStats, gpu.FrameStats) {
+		renderOne := func(r gpu.Renderer, name string) ([]byte, gpu.FrameStats) {
+			st, err := r.Render(plan, res)
+			if err != nil {
+				t.Fatalf("%s Render(%s) failed: %v", label, name, err)
+			}
+			pix := make([]byte, vp.Dx()*vp.Dy()*4)
+			rr := r.(gpu.ReadbackRenderer)
+			if _, _, _, ok := rr.Readback(pix); !ok {
+				t.Fatalf("%s Readback(%s) failed", label, name)
+			}
+			return pix, st
+		}
+		swPix, _ := renderOne(swR, "software")
+		mtlPix, mtlSt := renderOne(mtlR, "metal")
+		vkPix, vkSt := renderOne(vkR, "vulkan")
+		assertParityMaxDiff(t, label, "metal", "vulkan", mtlPix, vkPix, vp, 2)
+		assertParityMaxDiff(t, label, "metal", "software", mtlPix, swPix, vp, 2)
+		assertParityMaxDiff(t, label, "vulkan", "software", vkPix, swPix, vp, 2)
+		return mtlSt, vkSt
+	}
+
+	// 1. Cold frame: not tile-cached yet.
+	p1 := sc.Compile(vp, 1, 0)
+	if p1.Flags&scene.PlanHasTileCache != 0 {
+		t.Fatalf("cold frame unexpectedly used tile cache")
+	}
+	renderCheck("TileCold", p1)
+
+	// 2. Second steady frame: promoted to tile cache (populates 512x512 tile).
+	p2 := sc.Compile(vp, 1, 0)
+	if p2.Flags&scene.PlanHasTileCache == 0 || len(p2.CachedLayers) != 1 {
+		t.Fatalf("expected frame 2 tile promotion, flags=%v len=%d", p2.Flags, len(p2.CachedLayers))
+	}
+	renderCheck("TilePopulate", p2)
+
+	// 3. Steady warm hit: composites single cached tile + background (<= 2 draws).
+	p3 := sc.Compile(vp, 1, 0)
+	mtl3, vk3 := renderCheck("TileWarmHit", p3)
+	if mtl3.Draws > 2 || vk3.Draws > 2 {
+		t.Fatalf("expected warm tile hit Draws<=2, got metal=%d vulkan=%d", mtl3.Draws, vk3.Draws)
+	}
+
+	// 4. Integer scroll hit (clip stays fixed while layer translates +12,+16).
+	sc.Layers().Set(l1, scene.LayerDesc{
+		Transform:  [6]float32{1, 0, 0, 1, 12, 16},
+		Opacity:    1,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		ClipBounds: geom.RectF{X: 16, Y: 16, W: 288, H: 248},
+	})
+	p4 := sc.Compile(vp, 1, 0)
+	if p4.Flags&scene.PlanHasTileCache == 0 {
+		t.Fatalf("expected scroll frame still tile-cached")
+	}
+	mtl4, vk4 := renderCheck("TileScrollHit", p4)
+	if mtl4.Draws > 2 || vk4.Draws > 2 {
+		t.Fatalf("expected scroll tile hit Draws<=2, got metal=%d vulkan=%d", mtl4.Draws, vk4.Draws)
+	}
+
+	// 5. Content mutation invalidates tile cache immediately and renders updated pixels.
+	prims[0] = scene.InlineRectPrimitive(l1, 20, 20, 22, 22, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(255, 40, 40, 255))
+	sc.UpdateChunk(cid, prims)
+	p5 := sc.Compile(vp, 1, 0)
+	if p5.Flags&scene.PlanHasTileCache != 0 {
+		t.Fatalf("expected content mutation to invalidate tile cache")
+	}
+	mtl5, vk5 := renderCheck("TileMutated", p5)
+	if mtl5.Draws < 4 || vk5.Draws < 4 {
+		t.Fatalf("expected invalidated fallback draws >=4, got metal=%d vulkan=%d", mtl5.Draws, vk5.Draws)
+	}
+
+	// 6-7. Re-promote new content and verify warm hit.
+	p6 := sc.Compile(vp, 1, 0)
+	renderCheck("TileRewarm", p6)
+	p7 := sc.Compile(vp, 1, 0)
+	mtl7, vk7 := renderCheck("TileRewarmHit", p7)
+	if mtl7.Draws > 2 || vk7.Draws > 2 {
+		t.Fatalf("expected re-warmed hit Draws<=2, got metal=%d vulkan=%d", mtl7.Draws, vk7.Draws)
+	}
+
+	// 8-9. ResidencyHidden purges all GPU tiles; next frame repopulates cleanly and following frame hits again.
+	mtlR.SetResidency(platform.ResidencyHidden)
+	vkR.SetResidency(platform.ResidencyHidden)
+	p8 := sc.Compile(vp, 1, 0)
+	mtl8, vk8 := renderCheck("TileAfterPurge", p8)
+	if mtl8.Draws <= 2 || vk8.Draws <= 2 {
+		t.Fatalf("expected re-populate after purge (Draws>2), got metal=%d vulkan=%d", mtl8.Draws, vk8.Draws)
+	}
+	p9 := sc.Compile(vp, 1, 0)
+	mtl9, vk9 := renderCheck("TileHitAfterPurge", p9)
+	if mtl9.Draws > 2 || vk9.Draws > 2 {
+		t.Fatalf("expected hit after re-populate (Draws<=2), got metal=%d vulkan=%d", mtl9.Draws, vk9.Draws)
+	}
+}
