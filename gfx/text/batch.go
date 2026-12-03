@@ -1,6 +1,7 @@
 package text
 
 import (
+	"math"
 	"runtime"
 	"strings"
 	"sync"
@@ -47,55 +48,87 @@ func (s *System) newWorkerSystem(uiFamily string, hasRen bool, renCopy [3]string
 	return w
 }
 
-func (s *System) acquireBatchWorkers(n int, uiFamily string, hasRen bool, renCopy [3]string, lang string) []*System {
-	s.workerMu.Lock()
-	defer s.workerMu.Unlock()
-	out := make([]*System, 0, n)
-	for len(out) < n && len(s.workers) > 0 {
-		last := len(s.workers) - 1
-		w := s.workers[last]
-		s.workers = s.workers[:last]
-		if w != nil && !w.closed.Load() {
-			out = append(out, w)
-		}
+func fnv1aString(s string) uint64 {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	h := uint64(offset64)
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= prime64
 	}
-	for len(out) < n {
-		out = append(out, s.newWorkerSystem(uiFamily, hasRen, renCopy, lang))
-	}
-	return out
+	return h
 }
 
-func (s *System) releaseBatchWorkers(ws []*System) {
-	if len(ws) == 0 {
-		return
+func hashParams(p Params) uint64 {
+	const prime64 = 1099511628211
+	h := fnv1aString(p.Text)
+	h = (h ^ uint64(math.Float32bits(p.Width))) * prime64
+	h = (h ^ uint64(math.Float32bits(p.Style.Size))) * prime64
+	h = (h ^ uint64(p.Style.Weight)) * prime64
+	h = (h ^ uint64(math.Float32bits(p.Style.LineHeight))) * prime64
+	h = (h ^ uint64(p.Align)) * prime64
+	if p.Style.Family != "" {
+		h ^= fnv1aString(p.Style.Family)
+		h *= prime64
 	}
-	if s.closed.Load() {
-		for _, w := range ws {
-			if w != nil {
-				w.CloseEngine()
-			}
-		}
-		return
+	if p.Spans != "" {
+		h ^= fnv1aString(p.Spans)
+		h *= prime64
 	}
+	return h
+}
+
+func (s *System) batchWorkerCount() int {
+	n := min(runtime.GOMAXPROCS(0), 6)
+	if n < 2 {
+		return 1
+	}
+	return n
+}
+
+func (s *System) acquireAffinityWorkers(n int, uiFamily string, hasRen bool, renCopy [3]string, lang string) []*System {
 	s.workerMu.Lock()
-	const maxPooledWorkers = 16
-	for _, w := range ws {
-		if w == nil || w.closed.Load() {
-			continue
+	defer s.workerMu.Unlock()
+	for len(s.workers) < n {
+		s.workers = append(s.workers, s.newWorkerSystem(uiFamily, hasRen, renCopy, lang))
+	}
+	for i := range n {
+		if s.workers[i] == nil || s.workers[i].closed.Load() {
+			s.workers[i] = s.newWorkerSystem(uiFamily, hasRen, renCopy, lang)
 		}
-		if len(s.workers) < maxPooledWorkers {
-			s.workers = append(s.workers, w)
-		} else {
-			w.CloseEngine()
+	}
+	s.batchWorkers = append(s.batchWorkers[:0], s.workers[:n]...)
+	return s.batchWorkers
+}
+
+func (s *System) releaseWorkerShaping() {
+	if s == nil {
+		return
+	}
+	s.batchRunMu.Lock()
+	defer s.batchRunMu.Unlock()
+	s.workerMu.Lock()
+	for _, w := range s.workers {
+		if w != nil && !w.closed.Load() {
+			w.mu.Lock()
+			if k, ok := w.eng.(shapingKeeper); ok {
+				k.releaseShaping()
+			}
+			w.mu.Unlock()
 		}
 	}
 	s.workerMu.Unlock()
 }
 
 func (s *System) closeWorkers() {
+	s.batchRunMu.Lock()
+	defer s.batchRunMu.Unlock()
 	s.workerMu.Lock()
 	ws := s.workers
 	s.workers = nil
+	s.batchWorkers = nil
 	s.workerMu.Unlock()
 	for _, w := range ws {
 		if w != nil {
@@ -110,6 +143,9 @@ func (s *System) PreLayoutBatch(params []Params) {
 	if s == nil || len(params) < preLayoutMinBatch || s.closed.Load() || !s.ConcurrentShaping() {
 		return
 	}
+
+	s.batchRunMu.Lock()
+	defer s.batchRunMu.Unlock()
 
 	s.mu.Lock()
 	if s.closed.Load() || s.hasPrivateFonts {
@@ -126,21 +162,18 @@ func (s *System) PreLayoutBatch(params []Params) {
 	lang := s.lang
 	gen := s.gen
 
-	if s.batchSeen == nil {
-		s.batchSeen = make(map[Params]struct{}, len(params))
+	if s.batchMissSeen == nil {
+		s.batchMissSeen = make(map[uint64]int, 64)
 	} else {
-		clear(s.batchSeen)
+		clear(s.batchMissSeen)
 	}
-	misses := make([]Params, 0, len(params))
+	misses := s.batchMisses[:0]
+	missHashes := s.batchMissHashes[:0]
 	for i := range params {
 		p := params[i]
 		if p.Text == "" {
 			continue
 		}
-		if _, dup := s.batchSeen[p]; dup {
-			continue
-		}
-		s.batchSeen[p] = struct{}{}
 		if _, ok := s.layouts[p]; ok {
 			continue
 		}
@@ -149,70 +182,112 @@ func (s *System) PreLayoutBatch(params []Params) {
 				continue
 			}
 		}
+		h := hashParams(p)
+		if first, dup := s.batchMissSeen[h]; dup {
+			matched := false
+			for j := first; j < len(misses); j++ {
+				if missHashes[j] == h && misses[j] == p {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				continue
+			}
+		} else {
+			s.batchMissSeen[h] = len(misses)
+		}
 		misses = append(misses, cloneParamsStrings(p, true))
+		missHashes = append(missHashes, h)
 	}
-	clear(s.batchSeen)
+	s.batchMisses = misses
+	s.batchMissHashes = missHashes
+	clear(s.batchMissSeen)
 	s.mu.Unlock()
 
-	if len(misses) < preLayoutMinBatch {
+	nMiss := len(misses)
+	if nMiss < preLayoutMinBatch {
+		clear(misses)
+		s.batchMisses = misses[:0]
 		return
 	}
 
-	nWorkers := min(runtime.GOMAXPROCS(0), 8, (len(misses)+3)/4)
+	nWorkers := min(s.batchWorkerCount(), max((nMiss+15)/16, 1))
 	if nWorkers < 2 {
 		for i := range misses {
 			s.LayoutFrom(nil, misses[i])
 		}
+		clear(misses)
+		s.batchMisses = misses[:0]
 		return
 	}
 
-	workers := s.acquireBatchWorkers(nWorkers, uiFamily, hasRen, renCopy, lang)
-	results := make([]*cached, len(misses))
-	var next atomic.Uint32
+	if cap(s.batchResults) < nMiss {
+		s.batchResults = make([]*cached, nMiss)
+	}
+	results := s.batchResults[:nMiss]
+	clear(results)
+
+	for len(s.batchBuckets) < nWorkers {
+		s.batchBuckets = append(s.batchBuckets, nil)
+	}
+	buckets := s.batchBuckets[:nWorkers]
+	for i := range buckets {
+		buckets[i] = buckets[i][:0]
+	}
+	for i := range misses {
+		shard := int(fnv1aString(misses[i].Text) % uint64(nWorkers))
+		buckets[shard] = append(buckets[shard], i)
+	}
+
+	workers := s.acquireAffinityWorkers(nWorkers, uiFamily, hasRen, renCopy, lang)
 	var wg sync.WaitGroup
-	wg.Add(len(workers))
 	for wi := range workers {
+		shard := buckets[wi]
+		if len(shard) == 0 {
+			continue
+		}
 		w := workers[wi]
-		go func() {
+		wg.Add(1)
+		go func(w *System, shard []int) {
 			defer wg.Done()
 			w.takeAppFonts()
-			for {
-				idx := int(next.Add(1) - 1)
-				if idx >= len(misses) {
-					return
-				}
+			for _, idx := range shard {
 				c := w.layout(misses[idx])
 				c.bytes = layoutBytes(c)
 				results[idx] = c
 			}
-		}()
+		}(w, shard)
 	}
 	wg.Wait()
-	s.releaseBatchWorkers(workers)
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed.Load() || s.gen != gen {
-		return
-	}
-	s.made += uint64(len(misses))
-	for _, c := range results {
-		if c == nil {
-			continue
-		}
-		if _, exists := s.layouts[c.layout.Params]; exists {
-			continue
-		}
-		if c.bytes <= maxLayoutBytes || c.bytes <= maxLargeLayoutBytes && s.roomBesideLive(c.bytes) {
-			for s.oldest != nil && (s.overLayoutBudget(c.bytes) || len(s.layouts) >= maxLayouts) {
-				s.removeLayout(s.oldest)
+	if !s.closed.Load() && s.gen == gen {
+		s.made += uint64(nMiss)
+		for _, c := range results {
+			if c == nil {
+				continue
 			}
-			c.layout.inCache = true
-			s.layouts[c.layout.Params] = c
-			s.layoutBytes += c.bytes
-			s.useLayout(c)
+			if _, exists := s.layouts[c.layout.Params]; exists {
+				continue
+			}
+			if c.bytes <= maxLayoutBytes || c.bytes <= maxLargeLayoutBytes && s.roomBesideLive(c.bytes) {
+				for s.oldest != nil && (s.overLayoutBudget(c.bytes) || len(s.layouts) >= maxLayouts) {
+					s.removeLayout(s.oldest)
+				}
+				c.layout.inCache = true
+				s.layouts[c.layout.Params] = c
+				s.layoutBytes += c.bytes
+				s.useLayout(c)
+			}
 		}
 	}
+	s.mu.Unlock()
+
+	clear(results)
+	s.batchResults = results[:0]
+	clear(misses)
+	s.batchMisses = misses[:0]
 }
 
 type docParaJob struct {
@@ -235,6 +310,8 @@ func (d *DocLayout) preShapeParagraphs(todo []int) {
 	if len(todo) < docParaMinBatch || d.sys == nil || d.sys.closed.Load() || !d.sys.ConcurrentShaping() {
 		return
 	}
+	d.sys.batchRunMu.Lock()
+	defer d.sys.batchRunMu.Unlock()
 	d.sys.mu.Lock()
 	if d.sys.closed.Load() || d.sys.hasPrivateFonts {
 		d.sys.mu.Unlock()
@@ -266,7 +343,7 @@ func (d *DocLayout) preShapeParagraphs(todo []int) {
 		}
 	}
 
-	nWorkers := min(runtime.GOMAXPROCS(0), 8, (len(jobs)+3)/4)
+	nWorkers := min(d.sys.batchWorkerCount(), max((len(jobs)+15)/16, 1))
 	if nWorkers < 2 {
 		return
 	}
@@ -275,7 +352,7 @@ func (d *DocLayout) preShapeParagraphs(todo []int) {
 		baseParams.Style.Lang = lang
 	}
 
-	workers := d.sys.acquireBatchWorkers(nWorkers, uiFamily, hasRen, renCopy, lang)
+	workers := d.sys.acquireAffinityWorkers(nWorkers, uiFamily, hasRen, renCopy, lang)
 	res := make([]docParaResult, len(jobs))
 	var next atomic.Uint32
 	var wg sync.WaitGroup
@@ -351,7 +428,6 @@ func (d *DocLayout) preShapeParagraphs(todo []int) {
 		}()
 	}
 	wg.Wait()
-	d.sys.releaseBatchWorkers(workers)
 
 	for ji, jb := range jobs {
 		r := res[ji]

@@ -112,9 +112,14 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 		innerW = max(nodeW-insets.Left-insets.Right, 0)
 	}
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		if v.nodes[ch].isFloat() {
+		cn := &v.nodes[ch]
+		if cn.isFloat() {
 			continue
 		}
-		v.collectNodeTexts(ch, innerW, rtl, depth+1)
+		cw := innerW
+		if n.kind == nodeRow && cn.sizeAt(0).Kind == SizeHug {
+			cw = 0
+		}
+		v.collectNodeTexts(ch, cw, rtl, depth+1)
 	}
 }

@@ -81,9 +81,15 @@ type System struct {
 	// marks caches the width of the ellipsis of each style.
 	marks map[markKey]float32
 
-	workerMu  sync.Mutex
-	workers   []*System
-	batchSeen map[Params]struct{}
+	workerMu        sync.Mutex
+	batchRunMu      sync.Mutex
+	workers         []*System
+	batchWorkers    []*System
+	batchMisses     []Params
+	batchMissHashes []uint64
+	batchMissSeen   map[uint64]int
+	batchResults    []*cached
+	batchBuckets    [][]int
 }
 
 type markKey struct {
@@ -660,6 +666,7 @@ func (s *System) EndFrame() {
 // ReleaseShaping lets go of what the engine keeps of text shaped lately, and
 // shrinks oversized transient shape atlases while keeping glyph atlases warm.
 func (s *System) ReleaseShaping() {
+	s.releaseWorkerShaping()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if k, ok := s.eng.(shapingKeeper); ok {
@@ -673,6 +680,7 @@ func (s *System) ReleaseShaping() {
 // TrimMemory releases shaping state and shrinks unpinned cold glyph, shape,
 // and color atlas pages under memory pressure.
 func (s *System) TrimMemory() {
+	s.releaseWorkerShaping()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if k, ok := s.eng.(shapingKeeper); ok {
