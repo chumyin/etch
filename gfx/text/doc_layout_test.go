@@ -400,3 +400,53 @@ func BenchmarkDocLayout1MEdit(b *testing.B) {
 	}
 	b.ReportMetric(float64(dl.ShapeOps()-opsBefore)/float64(b.N), "shaped_paras/op")
 }
+
+func TestDocLayoutApplyStringDiffUTF8AndNewlines(t *testing.T) {
+	sys := newSystem()
+	defer sys.CloseEngine()
+
+	var sb strings.Builder
+	for i := range 80 {
+		if i == 3 {
+			sb.WriteString("Para 003: 中文排版汉与法 shared-leading-byte edit check.\n")
+		} else {
+			fmt.Fprintf(&sb, "Para %03d: Steady unchanged wrapped text across the viewport.\n", i)
+		}
+	}
+	orig := sb.String()
+	p := Params{Style: Style{Size: 14}, Width: 360}
+	dl := NewDocLayout(sys, p, nil)
+	// Seed owned source with orig cleanly.
+	pOrig := p
+	pOrig.Text = orig
+	dl = NewDocLayout(sys, pOrig, nil)
+	dl.EnsureWindow(0, 600)
+
+	// Edit a multi-byte UTF-8 character sharing the 0xE6 leading byte ("汉" -> "法") in Para 003.
+	editedCJK := strings.Replace(orig, "汉", "法", 1)
+	opsBefore := dl.ShapeOps()
+	if !dl.ApplyStringDiff(orig, editedCJK) {
+		t.Fatal("expected ApplyStringDiff to report change")
+	}
+	dl.EnsureWindow(0, 600)
+	if dl.Source().String() != editedCJK {
+		t.Fatalf("Source mismatch after CJK diff")
+	}
+	if ops := dl.ShapeOps() - opsBefore; ops != 1 {
+		t.Fatalf("expected only 1 dirty paragraph re-shaped on single-para CJK diff, got %d", ops)
+	}
+
+	// Verify SetParams with updated p.Text also routes through ApplyStringDiff cleanly.
+	withNewline := strings.Replace(editedCJK, "shared-leading-byte", "shared-\nleading-byte", 1)
+	p2 := p
+	p2.Text = withNewline
+	dl.SetParams(p2)
+	dl.EnsureWindow(0, 600)
+	if dl.Source().String() != withNewline {
+		t.Fatalf("Source mismatch after SetParams newline diff")
+	}
+	fresh := NewDocLayout(sys, p2, nil)
+	if got, want := dl.MaterializeLayout(), fresh.MaterializeLayout(); abs(got.Height-want.Height) > 0.05 || len(got.Lines) != len(want.Lines) {
+		t.Fatalf("materialized layout drift: got (h=%v lines=%d), want (h=%v lines=%d)", got.Height, len(got.Lines), want.Height, len(want.Lines))
+	}
+}

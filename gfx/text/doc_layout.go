@@ -110,8 +110,8 @@ func (d *DocLayout) SetParams(p Params) {
 	if d == nil {
 		return
 	}
-	if p.Text != "" && d.ownsSource && p.Text != d.src.String() {
-		d.src = NewSource(p.Text)
+	if p.Text != "" && d.ownsSource {
+		d.ApplyStringDiff(d.src.String(), p.Text)
 	}
 	p.Text = ""
 	if d.params == p && (d.sys == nil || d.gen == d.sys.Generation()) {
@@ -122,6 +122,61 @@ func (d *DocLayout) SetParams(p Params) {
 	d.materialized = nil
 	d.refreshMetrics()
 	d.reestimateAll()
+}
+
+func diffUTF8Strings(oldText, newText string) (byteOff, delLen int, insert string, changed bool) {
+	if oldText == newText {
+		return 0, 0, "", false
+	}
+	nOld, nNew := len(oldText), len(newText)
+	limit := min(nOld, nNew)
+	pref := 0
+	const chunk = 4096
+	for pref+chunk <= limit && oldText[pref:pref+chunk] == newText[pref:pref+chunk] {
+		pref += chunk
+	}
+	for pref < limit && oldText[pref] == newText[pref] {
+		pref++
+	}
+	for pref > 0 && ((pref < nOld && !utf8.RuneStart(oldText[pref])) || (pref < nNew && !utf8.RuneStart(newText[pref]))) {
+		pref--
+	}
+
+	maxSuff := min(nOld-pref, nNew-pref)
+	suff := 0
+	for suff+chunk <= maxSuff && oldText[nOld-suff-chunk:nOld-suff] == newText[nNew-suff-chunk:nNew-suff] {
+		suff += chunk
+	}
+	for suff < maxSuff && oldText[nOld-1-suff] == newText[nNew-1-suff] {
+		suff++
+	}
+	for suff > 0 && (!utf8.RuneStart(oldText[nOld-suff]) || !utf8.RuneStart(newText[nNew-suff])) {
+		suff--
+	}
+
+	return pref, nOld - pref - suff, newText[pref : nNew-suff], true
+}
+
+// ApplyStringDiff incrementally updates an owned Source from oldText to newText
+// via a UTF-8 safe prefix-suffix diff so single-paragraph edits avoid rebuilding
+// the entire DocLayout, Fenwick index, or unaffected shaped paragraphs.
+func (d *DocLayout) ApplyStringDiff(oldText, newText string) bool {
+	if d == nil || !d.ownsSource {
+		return false
+	}
+	if d.src == nil || d.src.ByteLen() != len(oldText) {
+		d.src = NewSource(newText)
+		d.materialized = nil
+		d.initFromSource()
+		return true
+	}
+	off, delLen, ins, changed := diffUTF8Strings(oldText, newText)
+	if !changed {
+		return false
+	}
+	d.src.Edit(off, delLen, ins)
+	d.SyncSource()
+	return true
 }
 
 // Version returns the latest synced Source version.
@@ -300,10 +355,10 @@ func (d *DocLayout) estimateParagraph(i int) (estLines int, estH float64, runeLe
 		avail = max(avail-d.params.Indent, d.params.Style.FontSize())
 	}
 	fontSize := d.params.Style.FontSize()
-	avgCharW := fontSize * 0.52
+	avgCharW := fontSize * 0.47
 	if bLen > rLen {
 		nonASCII := min(float32(bLen-rLen)/float32(rLen), 1)
-		avgCharW = fontSize * (0.52 + 0.38*nonASCII)
+		avgCharW = fontSize * (0.47 + 0.43*nonASCII)
 	}
 	charsPerLine := max(int(avail/max(avgCharW, 1)), 1)
 	lines := max((rLen+charsPerLine-1)/charsPerLine, 1)

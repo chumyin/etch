@@ -335,11 +335,18 @@ func (b *TextBlock) SetText(s string) bool {
 	if b.spec.Source == nil && b.spec.Params.Text == s && !b.layoutDirty && (b.layout != nil || b.doc != nil) {
 		return false
 	}
+	oldText := b.spec.Params.Text
+	hadSource := b.spec.Source != nil
 	b.spec.Source = nil
 	b.spec.Params.Text = s
 	b.layout = nil
-	b.doc = nil
-	b.layoutDirty = true
+	if !hadSource && b.doc != nil && shouldUseDocLayout(b.spec) {
+		b.doc.ApplyStringDiff(oldText, s)
+		b.layoutDirty = false
+	} else {
+		b.doc = nil
+		b.layoutDirty = true
+	}
 	b.chunkDirty = true
 	b.overlayDirty = true
 	b.markPaintDirty()
@@ -351,15 +358,18 @@ func (b *TextBlock) SetParams(p text.Params) {
 	if b.spec.Source == nil && b.spec.Params == p && !b.layoutDirty && (b.layout != nil || b.doc != nil) {
 		return
 	}
-	textChanged := b.spec.Params.Text != p.Text
+	oldText := b.spec.Params.Text
+	hadSource := b.spec.Source != nil
+	textChanged := oldText != p.Text
 	b.spec.Params = p
 	b.layout = nil
 	if shouldUseDocLayout(b.spec) {
 		if b.doc != nil {
-			docP := p
-			if !textChanged || b.spec.Source != nil {
-				docP.Text = ""
+			if textChanged && !hadSource && b.spec.Source == nil {
+				b.doc.ApplyStringDiff(oldText, p.Text)
 			}
+			docP := p
+			docP.Text = ""
 			b.doc.SetParams(docP)
 		}
 		b.layoutDirty = false

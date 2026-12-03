@@ -215,3 +215,96 @@ func TestTextBlockAutoDocLayoutThresholdAndFallbackMaterialize(t *testing.T) {
 		t.Fatalf("expected all paragraphs shaped after MaterializeLayout, got %d / %d", dl.ShapedCount(), dl.ParagraphCount())
 	}
 }
+
+func TestTextBlockSetTextPreservesDocLayout(t *testing.T) {
+	largeDoc := buildLargeMultiParaText(24 * 1024)
+	h, err := NewHarness(HarnessOptions{Width: 400, Height: 300, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	tb := NewTextBlock(h.Surface, TextBlockSpec{
+		Layer:      0,
+		ZOrder:     1,
+		InlineRGBA: scene.PackRGBA8(240, 240, 240, 255),
+		Params: text.Params{
+			Text:  largeDoc,
+			Style: text.Style{Size: 14},
+			Width: 320,
+		},
+	})
+	defer tb.Free()
+
+	tb.Sync()
+	dl := tb.DocLayout()
+	if dl == nil {
+		t.Fatal("expected DocLayout for 24 KiB wrapped doc")
+	}
+
+	opsBefore := dl.ShapeOps()
+	edited := strings.Replace(largeDoc, "Line 00001:", "Line XXXXX:", 1)
+	if !tb.SetText(edited) {
+		t.Fatal("expected SetText to return true")
+	}
+	tb.Sync()
+	if tb.DocLayout() != dl {
+		t.Fatal("expected SetText to preserve existing DocLayout instance")
+	}
+	if ops := dl.ShapeOps() - opsBefore; ops != 1 {
+		t.Fatalf("expected SetText diff to reshape only 1 paragraph, got %d", ops)
+	}
+	if dl.Source().String() != edited {
+		t.Fatal("DocLayout Source text did not match edited string")
+	}
+}
+
+func TestTextBlockSetText240LinesMidEdit(t *testing.T) {
+	var sb strings.Builder
+	for i := range 240 {
+		if i == 120 {
+			sb.WriteString("MIDDLE_MARKER_LINE_TO_REVEAL\n")
+		} else if i == 220 {
+			sb.WriteString("BOTTOM_MARKER_LINE_TO_REVEAL\n")
+		} else {
+			fmt.Fprintf(&sb, "Line %03d: Scrollable document content with consistent metrics and glyphs.\n", i)
+		}
+	}
+	orig := sb.String()
+	h, err := NewHarness(HarnessOptions{Width: 640, Height: 300, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	tb := NewTextBlock(h.Surface, TextBlockSpec{
+		Layer:      0,
+		ZOrder:     1,
+		InlineRGBA: scene.PackRGBA8(248, 250, 252, 255),
+		Params: text.Params{
+			Text:  orig,
+			Style: text.Style{Size: 16, LineHeight: 1.5},
+			Width: 600,
+		},
+	})
+	defer tb.Free()
+
+	tb.SetVisibleWindow(0, 812)
+	tb.Sync()
+	_, _ = tb.Size()
+
+	tb.SetVisibleWindow(4946, 5758)
+	tb.Sync()
+	_, h1 := tb.Size()
+
+	parts := strings.SplitAfter(orig, "MIDDLE_MARKER_LINE_TO_REVEAL\n")
+	edited := parts[0] + "EDITED_VISIBLE_INSERTION\n" + parts[1]
+	tb.SetText(edited)
+	_, h2 := tb.Size()
+	if !tb.Sync() {
+		t.Fatal("expected Sync() after SetText to return true")
+	}
+	if h2 == h1 {
+		t.Fatalf("expected height change after newline insert: h1=%.1f h2=%.1f", h1, h2)
+	}
+}
