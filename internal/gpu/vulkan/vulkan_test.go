@@ -1510,3 +1510,91 @@ func TestProgressiveBlurRootPassReusesPassRTs(t *testing.T) {
 		t.Fatalf("Vulkan validation errors = %d", errs)
 	}
 }
+
+func TestBackdropBlurEarlyReturnKeepsRenderPassActive(t *testing.T) {
+	if err := loadVulkanLoader(); err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDeviceWithOptions(DeviceOptions{Validation: true})
+	if err != nil {
+		t.Fatalf("NewDeviceWithOptions: %v", err)
+	}
+	defer dev.Close()
+
+	r, err := NewOffscreenRenderer(dev, 64, 64, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	// Prime offscreen target and white texture via a normal frame.
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 64, 64, [4]float32{}, 0, scene.PackRGBA8(40, 80, 120, 255)),
+	})
+	plan := sc.Compile(image.Rect(0, 0, 64, 64), 1, 1)
+	if _, err := r.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatalf("Render prime: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Present prime: %v", err)
+	}
+
+	// Open a dynamic rendering pass manually and invoke encodeBackdropBlur where
+	// acquirePassRT fails (dimensions > MaxImageDimension2D). Dynamic rendering
+	// must remain active so the caller's cmdEndRendering is balanced.
+	r.uploadSlot = 0
+	r.curSlot = 0
+	r.curCmd = 0
+	cmd := r.ensureUploadCmd()
+	if cmd == 0 {
+		t.Fatalf("ensureUploadCmd failed: %v", r.uploadErr)
+	}
+	cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.offscreenTex.img, vkImageAspectColorBit,
+		r.offscreenTex.layout, vkImageLayoutColorAttachmentOptimal,
+		vkAccessColorAttachmentWriteBit, vkAccessColorAttachmentReadBit|vkAccessColorAttachmentWriteBit,
+		vkPipelineStageColorAttachmentOutputBit, vkPipelineStageColorAttachmentOutputBit)
+	r.offscreenTex.layout = vkImageLayoutColorAttachmentOptimal
+
+	r.dirtyRects = append(r.dirtyScratch[:0], image.Rect(0, 0, 64, 64))
+	r.beginDynamicRenderingArea(cmd, r.offscreenTex.view, 0, 64, 64, vkAttachmentLoadOpLoad, vkAttachmentLoadOpDontCare)
+
+	layer := scene.LayerGPU{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerGPUFlagVisible}
+	blurPrim := scene.BackdropBlurPrimitive(0, 8, 8, 48, 48, [4]float32{4, 4, 4, 4}, 10)
+	oversizedTarget := vkTargetInfo{
+		img:            r.offscreenTex.img,
+		vw:             r.offscreenTex.view,
+		ds:             r.offscreenTex.descSet,
+		w:              1 << 20,
+		h:              1 << 20,
+		canSample:      true,
+		canTransferSrc: true,
+	}
+	reopened, err := r.encodeBackdropBlur(cmd, oversizedTarget, &blurPrim, &layer, nil, nil, 1, 0, image.Rect(0, 0, 64, 64), image.Rect(0, 0, 64, 64), r.store.whiteTex.descSet, 0, 2)
+	if err != nil || reopened {
+		t.Fatalf("oversized encodeBackdropBlur = (%v, %v), want (false, nil)", reopened, err)
+	}
+
+	// Also exercise the non-sampleable (canSample=false, canTransferSrc=true) Kawase path.
+	nonSampleTarget := vkTargetInfo{
+		img:            r.offscreenTex.img,
+		vw:             r.offscreenTex.view,
+		w:              64,
+		h:              64,
+		canSample:      false,
+		canTransferSrc: true,
+	}
+	reopened, err = r.encodeBackdropBlur(cmd, nonSampleTarget, &blurPrim, &layer, nil, nil, 1, 0, image.Rect(0, 0, 64, 64), image.Rect(0, 0, 64, 64), r.store.whiteTex.descSet, 0, 2)
+	if err != nil || !reopened {
+		t.Fatalf("non-sampleable encodeBackdropBlur = (%v, %v), want (true, nil)", reopened, err)
+	}
+	r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+	r.releaseFramePassRTs(2)
+	if err := r.Present(); err != nil {
+		t.Fatalf("Present after backdrop blur: %v", err)
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}

@@ -53,6 +53,9 @@ func (d *Device) createTexture2DSwizzled(cs *callScratch, w, h uint32, vkFmt uin
 }
 
 func (d *Device) createTexture2DMipsSwizzled(cs *callScratch, w, h, mipLevels uint32, vkFmt uint32, usage uint32, swizzle vkComponentMapping) (vkTex, bool) {
+	if maxDim := d.pdProps.Limits.MaxImageDimension2D; maxDim > 0 && (w > maxDim || h > maxDim) {
+		return vkTex{}, false
+	}
 	if mipLevels < 1 {
 		mipLevels = 1
 	}
