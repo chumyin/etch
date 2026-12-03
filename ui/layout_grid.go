@@ -732,6 +732,7 @@ func (v *View) solveGrid(parent NodeID, rtl bool, insets Edge, innerW, innerH fl
 	}
 
 	// Pass 2: Lay out / measure each item in its resolved column span width, collecting row sizes.
+	v.preLayoutGridItems(v.gridItemScratch[itemBase:itemBase+numItems], v.gridTrackScratch[trackBase:trackBase+numCols], colGap, rtl)
 	maxRowSpan := 1
 	for i := range numItems {
 		it := v.gridItemScratch[itemBase+i]

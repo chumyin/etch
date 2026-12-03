@@ -9,6 +9,7 @@ import (
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
@@ -154,6 +155,7 @@ type View struct {
 	coldTexts             []coldText
 	freeTexts             []uint32
 	windowedTexts         []uint32
+	preLayoutScratch      []text.Params
 	colorBinds            []colorBindingRes
 	freeColorBinds        []uint32
 

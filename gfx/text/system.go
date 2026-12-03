@@ -80,6 +80,10 @@ type System struct {
 	ellipsized []rune
 	// marks caches the width of the ellipsis of each style.
 	marks map[markKey]float32
+
+	workerMu  sync.Mutex
+	workers   []*System
+	batchSeen map[Params]struct{}
 }
 
 type markKey struct {
@@ -355,6 +359,7 @@ func (s *System) CloseEngine() {
 	s.eng = nil
 	s.pool.mu.Unlock()
 	s.mu.Unlock()
+	s.closeWorkers()
 }
 
 // closeEngine closes an engine whose System is unreachable, one engine at

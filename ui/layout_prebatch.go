@@ -1,0 +1,120 @@
+package ui
+
+import "math"
+
+const uiPreLayoutMinChildren = 24
+
+func (v *View) canPreLayoutText() bool {
+	return v != nil && v.rt != nil && v.rt.Text != nil && v.rt.Text.ConcurrentShaping()
+}
+
+func (v *View) preLayoutWrapOrColChildren(parent NodeID, childAvailW float32, rtl bool) {
+	if !v.canPreLayoutText() {
+		return
+	}
+	n := &v.nodes[parent]
+	count := 0
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		cn := &v.nodes[ch]
+		if !cn.isCollapsed() && !cn.isFloat() {
+			count++
+			if count >= uiPreLayoutMinChildren {
+				break
+			}
+		}
+	}
+	if count < uiPreLayoutMinChildren {
+		return
+	}
+	v.preLayoutScratch = v.preLayoutScratch[:0]
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		cn := &v.nodes[ch]
+		if cn.isCollapsed() || cn.isFloat() {
+			continue
+		}
+		v.collectNodeTexts(ch, childAvailW, rtl, 0)
+	}
+	if len(v.preLayoutScratch) >= 16 {
+		v.rt.Text.PreLayoutBatch(v.preLayoutScratch)
+	}
+	v.preLayoutScratch = v.preLayoutScratch[:0]
+}
+
+func (v *View) preLayoutGridItems(items []gridItemState, cols []gridTrackState, colGap float32, rtl bool) {
+	if len(items) < uiPreLayoutMinChildren || !v.canPreLayoutText() {
+		return
+	}
+	v.preLayoutScratch = v.preLayoutScratch[:0]
+	for i := range items {
+		it := items[i]
+		var spanW float32
+		for c := int(it.col); c < int(it.col+it.colSpan) && c < len(cols); c++ {
+			if c > int(it.col) {
+				spanW += colGap
+			}
+			spanW += cols[c].size
+		}
+		v.collectNodeTexts(it.id, spanW, rtl, 0)
+	}
+	if len(v.preLayoutScratch) >= 16 {
+		v.rt.Text.PreLayoutBatch(v.preLayoutScratch)
+	}
+	v.preLayoutScratch = v.preLayoutScratch[:0]
+}
+
+func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth int) {
+	if depth > 6 {
+		return
+	}
+	n := &v.nodes[id]
+	if n.isCollapsed() {
+		return
+	}
+	rtl := v.resolveRTL(id, parentRTL)
+	var insets Edge
+	if n.coldLayout != 0 || n.coldPaint != 0 {
+		insets = v.nodeContentInsets(id, rtl)
+	}
+	maxW := float32(math.MaxFloat32)
+	var minW float32
+	if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].extraIdx != 0 {
+		minW, maxW, _, _, _ = v.sizeLimits(id, availW, math.MaxFloat32)
+	}
+	szW := n.sizeAt(0)
+	if n.kind == nodeText {
+		if n.coldText == 0 {
+			return
+		}
+		ct := &v.coldTexts[n.coldText]
+		if ct.src != nil && ct.src.Source != nil {
+			return
+		}
+		textAvailW := max(availW, 0)
+		if szW.Kind == SizeFixed || szW.Kind == SizePercent {
+			textAvailW = min(max(resolveAxis(szW, availW, false), minW), maxW)
+		} else if maxW < textAvailW {
+			textAvailW = maxW
+		}
+		w := max(textAvailW-insets.Left-insets.Right, 0)
+		if ct.block != nil && ct.block.HasContent() && !ct.dirty && ct.lastMaxW == w {
+			return
+		}
+		p := v.textParamsForRTL(ct, w, rtl)
+		if p.Text != "" {
+			v.preLayoutScratch = append(v.preLayoutScratch, p)
+		}
+		return
+	}
+
+	innerW := max(min(availW, maxW)-insets.Left-insets.Right, 0)
+	if szW.Kind == SizeFixed || szW.Kind == SizePercent {
+		nodeW := min(max(resolveAxis(szW, availW, false), minW), maxW)
+		innerW = max(nodeW-insets.Left-insets.Right, 0)
+	}
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		if v.nodes[ch].isFloat() {
+			continue
+		}
+		v.collectNodeTexts(ch, innerW, rtl, depth+1)
+	}
+}

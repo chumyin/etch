@@ -29,6 +29,10 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 
 	baseIdx := len(v.layoutChildScratch)
 
+	if !horizontal {
+		v.preLayoutWrapOrColChildren(parent, innerW, rtl)
+	}
+
 	var fixedSum, totalFlex float32
 	hasShrink := false
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
@@ -358,6 +362,10 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 	hasBaselineChild := false
 	pos := startMain
 	visCount := 0
+
+	if !horizontal {
+		v.preLayoutWrapOrColChildren(parent, innerW, rtl)
+	}
 
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
