@@ -534,63 +534,74 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 		return gt.tex
 	}
 
+	rowBytes := entry.Width * entry.Format.BytesPerPixel()
+	totalBytes := uint64(rowBytes * entry.Height)
+	if totalBytes == 0 || entry.Stride < rowBytes || len(entry.Pix) < (entry.Height-1)*entry.Stride+rowBytes {
+		return 0
+	}
+
 	if s.useSharedTextures {
+		newTex := createTexture2DWithSwizzle(s.mtlDev, pf, entry.Width, entry.Height, mtlStorageModeShared, mtlTextureUsageShaderRead, swizzle)
+		if newTex == 0 {
+			return 0
+		}
 		// Retire any prior texture so in-flight GPU reads are never overwritten on re-upload.
 		s.retireObj(gt.tex)
-		gt.tex = createTexture2DWithSwizzle(s.mtlDev, pf, entry.Width, entry.Height, mtlStorageModeShared, mtlTextureUsageShaderRead, swizzle)
+		gt.tex = newTex
 		gt.w = entry.Width
 		gt.h = entry.Height
 		gt.fmt = entry.Format
 		gt.pixelFmt = pf
-		gt.byteSize = uint64(entry.Width * entry.Height * entry.Format.BytesPerPixel())
-		rowBytes := entry.Width * entry.Format.BytesPerPixel()
-		totalBytes := uint64(rowBytes * entry.Height)
-		if gt.tex != 0 && totalBytes > 0 && entry.Stride >= rowBytes && len(entry.Pix) >= (entry.Height-1)*entry.Stride+rowBytes {
-			s.cs.texReplaceRegion(
-				gt.tex,
-				mtlRegion{Size: mtlSize{W: uint64(entry.Width), H: uint64(entry.Height), D: 1}},
-				0,
-				unsafe.Pointer(&entry.Pix[0]),
-				uint64(entry.Stride),
-			)
-			runtime.KeepAlive(entry.Pix)
-			s.frameUploaded += totalBytes
-			s.frameCopies++
-		}
+		gt.byteSize = totalBytes
+		s.cs.texReplaceRegion(
+			gt.tex,
+			mtlRegion{Size: mtlSize{W: uint64(entry.Width), H: uint64(entry.Height), D: 1}},
+			0,
+			unsafe.Pointer(&entry.Pix[0]),
+			uint64(entry.Stride),
+		)
+		runtime.KeepAlive(entry.Pix)
+		s.frameUploaded += totalBytes
+		s.frameCopies++
 		gt.gen = entry.Generation
 		gt.lastUsed = curFrame
 		s.images[imageID] = gt
 		return gt.tex
 	}
 
-	if !exists || gt.w != entry.Width || gt.h != entry.Height || gt.pixelFmt != pf || gt.fmt != entry.Format || gt.tex == 0 {
-		s.retireObj(gt.tex)
-		gt.tex = createTexture2DWithSwizzle(s.mtlDev, pf, entry.Width, entry.Height, mtlStorageModePrivate, mtlTextureUsageShaderRead, swizzle)
-		gt.w = entry.Width
-		gt.h = entry.Height
-		gt.fmt = entry.Format
-		gt.pixelFmt = pf
-		gt.byteSize = uint64(entry.Width * entry.Height * entry.Format.BytesPerPixel())
+	blit := s.ensureBlit()
+	if blit == 0 {
+		return 0
 	}
-
-	rowBytes := entry.Width * entry.Format.BytesPerPixel()
-	totalBytes := uint64(rowBytes * entry.Height)
 	buf, ptr, off := s.allocStage(totalBytes)
 	if ptr == nil {
 		return 0
 	}
-	copyStridedBytes(unsafe.Slice((*byte)(ptr), totalBytes), entry.Pix, entry.Height, rowBytes, entry.Stride)
-	if blit := s.ensureBlit(); blit != 0 {
-		s.cs.blitCopyBufferToTexture(
-			blit,
-			buf, off, uint64(rowBytes), totalBytes,
-			mtlSize{W: uint64(entry.Width), H: uint64(entry.Height), D: 1},
-			gt.tex, 0, 0,
-			mtlOrigin{X: 0, Y: 0, Z: 0},
-		)
-		s.frameUploaded += totalBytes
-		s.frameCopies++
+
+	if !exists || gt.w != entry.Width || gt.h != entry.Height || gt.pixelFmt != pf || gt.fmt != entry.Format || gt.tex == 0 {
+		newTex := createTexture2DWithSwizzle(s.mtlDev, pf, entry.Width, entry.Height, mtlStorageModePrivate, mtlTextureUsageShaderRead, swizzle)
+		if newTex == 0 {
+			return 0
+		}
+		s.retireObj(gt.tex)
+		gt.tex = newTex
+		gt.w = entry.Width
+		gt.h = entry.Height
+		gt.fmt = entry.Format
+		gt.pixelFmt = pf
+		gt.byteSize = totalBytes
 	}
+
+	copyStridedBytes(unsafe.Slice((*byte)(ptr), totalBytes), entry.Pix, entry.Height, rowBytes, entry.Stride)
+	s.cs.blitCopyBufferToTexture(
+		blit,
+		buf, off, uint64(rowBytes), totalBytes,
+		mtlSize{W: uint64(entry.Width), H: uint64(entry.Height), D: 1},
+		gt.tex, 0, 0,
+		mtlOrigin{X: 0, Y: 0, Z: 0},
+	)
+	s.frameUploaded += totalBytes
+	s.frameCopies++
 	gt.gen = entry.Generation
 	gt.lastUsed = curFrame
 	s.images[imageID] = gt

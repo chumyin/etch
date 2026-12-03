@@ -390,3 +390,43 @@ func TestResidencyPurgedUMASlabBufferReallocates(t *testing.T) {
 		}
 	}
 }
+
+func TestStagedImageEnsureNoBlitAndRecovery(t *testing.T) {
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatalf("NewDevice failed: %v", err)
+	}
+	defer dev.Close()
+
+	store := newStagedUploadStoreWithMode(dev.mtlDev, false)
+	defer store.destroy()
+
+	imgs := gpu.NewImageCache(1 << 20)
+	pix := make([]byte, 4*4*4)
+	for i := range pix {
+		pix[i] = 0xAA
+	}
+	imgs.Put(1, 4, 4, 16, gpu.FormatRGBA8Premul, pix)
+
+	// Without an active command buffer or queue, ensureBlit() returns 0;
+	// ensureImage must not allocate or cache an uninitialized private texture.
+	store.beginFrame(0, 0)
+	if tex := store.ensureImage(imgs, 1, 1); tex != 0 {
+		t.Fatalf("expected 0 texture when no blit encoder is available, got %v", tex)
+	}
+	if len(store.images) != 0 {
+		t.Fatalf("expected no cached image entry when blit failed, got %d", len(store.images))
+	}
+
+	// With a valid command buffer, the same image must upload and cache cleanly.
+	cmd := msg0(dev.queue, selCommandBuffer)
+	store.beginFrame(cmd, 0)
+	tex := store.ensureImage(imgs, 1, 2)
+	store.endBlitIfOpen()
+	msg0(cmd, selCommit)
+	msg0(cmd, selWaitUntilCompleted)
+
+	if tex == 0 || len(store.images) != 1 || store.frameCopies != 1 {
+		t.Fatalf("expected clean staged upload recovery, tex=%v images=%d copies=%d", tex, len(store.images), store.frameCopies)
+	}
+}
