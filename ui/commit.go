@@ -555,6 +555,9 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		v.restoreUnhiddenResources(id)
 	}
 	v.pruneDroppedDrawAndAnchor(id)
+	if n.dirty&nodeDirtyBuild != 0 {
+		v.pruneDroppedScroll(id)
+	}
 
 	cx := ox + n.rect[0]
 	cy := oy + n.rect[1]
@@ -729,16 +732,11 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		effLayer = v.syncScrollContentLayer(id, effLayer, n.coldLayout)
 		childOX, childOY = 0, 0
 		childSctx = commitScrollCtx{scrollNode: id, vpH: n.rect[3]}
-	} else {
-		if n.layoutFlags&layoutFlagScroll == 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
-			v.freeColdScroll(&v.coldLayouts[n.coldLayout])
-		}
-		if !isPortal && childSctx.scrollNode != 0 && !childSctx.invalid {
-			if v.nodeInvalidatesScrollWindow(n) {
-				childSctx.invalid = true
-			} else {
-				childSctx.relY += n.rect[1]
-			}
+	} else if !isPortal && childSctx.scrollNode != 0 && !childSctx.invalid {
+		if v.nodeInvalidatesScrollWindow(n) {
+			childSctx.invalid = true
+		} else {
+			childSctx.relY += n.rect[1]
 		}
 	}
 	v.commitChildList(id, effLayer, childOX, childOY, childSctx)
@@ -822,8 +820,11 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 			ch = v.nodes[ch].nextSibling
 			continue
 		}
-		if (v.liveDraws > 0 || v.liveRtAnchors > 0) && cn.dirty&nodeDirtyBuild != 0 && cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].hookIdx != 0 {
-			v.pruneDroppedDrawAndAnchor(ch)
+		if cn.dirty&nodeDirtyBuild != 0 && cn.coldLayout != 0 {
+			if v.liveDraws > 0 || v.liveRtAnchors > 0 {
+				v.pruneDroppedDrawAndAnchor(ch)
+			}
+			v.pruneDroppedScroll(ch)
 		}
 		chNeedsLayer := v.nodeNeedsLayer(cn)
 		chHasDraw := v.nodeHasDraw(cn)
