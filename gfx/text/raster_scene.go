@@ -68,8 +68,11 @@ func (s *System) AppendLinePrimitivesSpanned(dst []scene.Primitive, l *Layout, l
 	if l == nil || li < 0 || li >= len(l.Lines) || scale <= 0 || s.closed.Load() {
 		return dst
 	}
-	line := &l.Lines[li]
-	if len(line.Glyphs) == 0 {
+	return s.appendLinePrimitivesSpanned(dst, &l.Lines[li], 0, 0, layerID, defaultParam, defaultRGBA, spans, scale, shade, opaque)
+}
+
+func (s *System) appendLinePrimitivesSpanned(dst []scene.Primitive, line *Line, runeOffset int, yOffset float32, layerID scene.LayerID, defaultParam scene.ParamID, defaultRGBA uint32, spans []ColorSpan, scale float32, shade Shade, opaque bool) []scene.Primitive {
+	if line == nil || len(line.Glyphs) == 0 || scale <= 0 || s.closed.Load() {
 		return dst
 	}
 	invScale := 1 / scale
@@ -77,12 +80,14 @@ func (s *System) AppendLinePrimitivesSpanned(dst []scene.Primitive, l *Layout, l
 	p := s.pool
 	subpixelAllowed := opaque && p.subpixel.Load()
 
-	// Pre-narrow sorted spans to [line.Start, line.End).
+	// Pre-narrow sorted spans to [lineStart, lineEnd).
+	lineStart := line.Start + runeOffset
+	lineEnd := line.End + runeOffset
 	if len(spans) > 0 {
 		lo, hi := 0, len(spans)
 		for lo < hi {
 			mid := lo + (hi-lo)/2
-			if spans[mid].End <= line.Start {
+			if spans[mid].End <= lineStart {
 				lo = mid + 1
 			} else {
 				hi = mid
@@ -92,7 +97,7 @@ func (s *System) AppendLinePrimitivesSpanned(dst []scene.Primitive, l *Layout, l
 		lo, hi = 0, len(spans)
 		for lo < hi {
 			mid := lo + (hi-lo)/2
-			if spans[mid].Start < line.End {
+			if spans[mid].Start < lineEnd {
 				lo = mid + 1
 			} else {
 				hi = mid
@@ -144,9 +149,9 @@ func (s *System) AppendLinePrimitivesSpanned(dst []scene.Primitive, l *Layout, l
 		}
 		cParam, cRGBA := defaultParam, defaultRGBA
 		if len(spans) > 0 {
-			cParam, cRGBA = ResolveColorAt(spans, line.GlyphCluster(*gl), defaultParam, defaultRGBA, &spanCursor)
+			cParam, cRGBA = ResolveColorAt(spans, line.GlyphCluster(*gl)+runeOffset, defaultParam, defaultRGBA, &spanCursor)
 		}
-		dst = appendRetainedGlyphPrimitive(dst, img, gl.X, line.GlyphY(*gl), invScale, layerID, cParam, cRGBA)
+		dst = appendRetainedGlyphPrimitive(dst, img, gl.X, line.GlyphY(*gl)+yOffset, invScale, layerID, cParam, cRGBA)
 	}
 	if rlocked {
 		p.mu.RUnlock()

@@ -1,0 +1,402 @@
+package text
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+func TestSourceEditsASCIIAndUTF16Coalescing(t *testing.T) {
+	initial := "hello world\n你好世界\nemoji 😀🎉 test\nlast line"
+	src := NewSource(initial)
+	if src.ParagraphCount() != 4 {
+		t.Fatalf("ParagraphCount = %d, want 4", src.ParagraphCount())
+	}
+	if src.String() != initial {
+		t.Fatalf("String() mismatch: %q vs %q", src.String(), initial)
+	}
+	if _, _, _, ok := src.ConsumeDirtyRange(); ok {
+		t.Fatal("expected no dirty range initially")
+	}
+
+	// Check UTF-16 lengths and ranges for emoji surrogate pairs.
+	// "emoji 😀🎉 test": "emoji " (6) + 😀 (2) + 🎉 (2) + " test" (5) = 15 UTF-16 units.
+	uStart, uEnd := src.ParagraphUTF16Range(2)
+	if uEnd-uStart != 15 {
+		t.Fatalf("para 2 utf16 len = %d, want 15", uEnd-uStart)
+	}
+	bStart, bEnd := src.ParagraphByteRange(2)
+	if bEnd-bStart != len("emoji 😀🎉 test") {
+		t.Fatalf("para 2 byte len = %d, want %d", bEnd-bStart, len("emoji 😀🎉 test"))
+	}
+
+	// UTF-16 edit: replace 🎉 (at para2 local UTF-16 offset 8, 2 units) with "🚀✨".
+	src.EditUTF16(uStart+8, 2, "🚀✨")
+	want := "hello world\n你好世界\nemoji 😀🚀✨ test\nlast line"
+	if src.String() != want {
+		t.Fatalf("after EditUTF16 got %q, want %q", src.String(), want)
+	}
+	sp, oe, ne, ok := src.ConsumeDirtyRange()
+	if !ok || sp != 2 || oe != 3 || ne != 3 {
+		t.Fatalf("dirty range = (%d, %d, %d, %v), want (2, 3, 3, true)", sp, oe, ne, ok)
+	}
+
+	// Coalesced sequential edits: split para 1 (CJK), then delete newline between 0 and 1.
+	b1Start, _ := src.ParagraphByteRange(1)
+	src.Edit(b1Start+len("你好"), 0, "\n中间\n")
+	// Now paragraphs: ["hello world", "你好", "中间", "世界", "emoji ...", "last line"] (delta +2).
+	src.Edit(len("hello world"), 1, " ") // merges para 0 and para 1 ("你好") (delta -1)
+	want2 := "hello world 你好\n中间\n世界\nemoji 😀🚀✨ test\nlast line"
+	if src.String() != want2 {
+		t.Fatalf("after coalesced edits got %q, want %q", src.String(), want2)
+	}
+	sp, oe, ne, ok = src.ConsumeDirtyRange()
+	// Original 4 paragraphs -> now 5 paragraphs, touching [0, 2) -> [0, 3).
+	if !ok || sp != 0 || oe != 2 || ne != 3 {
+		t.Fatalf("coalesced dirty range = (%d, %d, %d, %v), want (0, 2, 3, true)", sp, oe, ne, ok)
+	}
+	if _, _, _, ok := src.ConsumeDirtyRange(); ok {
+		t.Fatal("dirty range should be empty after ConsumeDirtyRange")
+	}
+}
+
+func TestSourceRandomizedAgainstReference(t *testing.T) {
+	rng := rand.New(rand.NewPCG(42, 99))
+	tokens := []string{"alpha ", "beta", "\n", "汉字", "😀", "line\nbreak", " ", "xyz"}
+	var initB strings.Builder
+	for i := 0; i < 300; i++ {
+		initB.WriteString(tokens[rng.IntN(len(tokens))])
+	}
+	ref := initB.String()
+	src := NewSource(ref)
+
+	assertMatch := func(step int) {
+		t.Helper()
+		if src.String() != ref {
+			t.Fatalf("step %d: String mismatch (len %d vs %d)", step, src.ByteLen(), len(ref))
+		}
+		if src.ByteLen() != len(ref) {
+			t.Fatalf("step %d: ByteLen = %d, want %d", step, src.ByteLen(), len(ref))
+		}
+		wantParas := strings.Split(ref, "\n")
+		if src.ParagraphCount() != len(wantParas) {
+			t.Fatalf("step %d: ParagraphCount = %d, want %d", step, src.ParagraphCount(), len(wantParas))
+		}
+		byteOff := 0
+		u16Off := 0
+		runeOff := 0
+		for i, wp := range wantParas {
+			if got := src.Paragraph(i); got != wp {
+				t.Fatalf("step %d para %d: %q != %q", step, i, got, wp)
+			}
+			bs, be := src.ParagraphByteRange(i)
+			if bs != byteOff || be != byteOff+len(wp) {
+				t.Fatalf("step %d para %d byte range = (%d,%d), want (%d,%d)", step, i, bs, be, byteOff, byteOff+len(wp))
+			}
+			uLen := utf16LenString(wp)
+			us, ue := src.ParagraphUTF16Range(i)
+			if us != u16Off || ue != u16Off+uLen {
+				t.Fatalf("step %d para %d utf16 range = (%d,%d), want (%d,%d)", step, i, us, ue, u16Off, u16Off+uLen)
+			}
+			rLen := utf8.RuneCountInString(wp)
+			rs, re := src.ParagraphRuneRange(i)
+			if rs != runeOff || re != runeOff+rLen {
+				t.Fatalf("step %d para %d rune range = (%d,%d), want (%d,%d)", step, i, rs, re, runeOff, runeOff+rLen)
+			}
+			byteOff += len(wp) + 1
+			u16Off += uLen + 1
+			runeOff += rLen + 1
+		}
+	}
+
+	assertMatch(-1)
+	var prevParas []string
+	prevParas = strings.Split(ref, "\n")
+	for step := 0; step < 250; step++ {
+		// Pick a valid rune boundary in ref so reference splice stays valid UTF-8.
+		runeStarts := make([]int, 0, len(ref)+1)
+		for idx := range ref {
+			runeStarts = append(runeStarts, idx)
+		}
+		runeStarts = append(runeStarts, len(ref))
+		a := rng.IntN(len(runeStarts))
+		b := rng.IntN(len(runeStarts))
+		if a > b {
+			a, b = b, a
+		}
+		byteOff := runeStarts[a]
+		delLen := runeStarts[b] - byteOff
+
+		var insB strings.Builder
+		nTok := rng.IntN(4)
+		for k := 0; k < nTok; k++ {
+			insB.WriteString(tokens[rng.IntN(len(tokens))])
+		}
+		ins := insB.String()
+
+		if step%3 == 0 {
+			uOff := utf16LenString(ref[:byteOff])
+			uDel := utf16LenString(ref[byteOff : byteOff+delLen])
+			src.EditUTF16(uOff, uDel, ins)
+		} else {
+			src.Edit(byteOff, delLen, ins)
+		}
+		ref = ref[:byteOff] + ins + ref[byteOff+delLen:]
+
+		if step%5 == 4 || step == 249 {
+			curParas := strings.Split(ref, "\n")
+			sp, oe, ne, ok := src.ConsumeDirtyRange()
+			if ok {
+				if sp < 0 || oe > len(prevParas) || ne > len(curParas) {
+					t.Fatalf("step %d: invalid dirty range (%d, %d, %d) prev=%d cur=%d", step, sp, oe, ne, len(prevParas), len(curParas))
+				}
+				if ne-oe != len(curParas)-len(prevParas) {
+					t.Fatalf("step %d: dirty delta %d != para delta %d", step, ne-oe, len(curParas)-len(prevParas))
+				}
+				// All prefix paragraphs < sp and suffix paragraphs >= oe must match exactly.
+				for i := 0; i < sp; i++ {
+					if prevParas[i] != curParas[i] {
+						t.Fatalf("step %d: untouched prefix para %d changed", step, i)
+					}
+				}
+				for i := 0; i < len(prevParas)-oe; i++ {
+					if prevParas[oe+i] != curParas[ne+i] {
+						t.Fatalf("step %d: untouched suffix para %d changed", step, i)
+					}
+				}
+				prevParas = curParas
+			}
+		}
+		if step%25 == 0 {
+			assertMatch(step)
+		}
+	}
+	assertMatch(999)
+}
+
+func utf16LenString(s string) int {
+	n := 0
+	for _, r := range s {
+		if r >= 0x10000 {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+func TestDocLayoutFenwickAndScrollJump(t *testing.T) {
+	sys := newSystem()
+	defer sys.CloseEngine()
+
+	// Build ~1 MiB multi-paragraph document (~10,000 paragraphs).
+	doc := buildMultiParaDoc(1<<20, 100)
+	src := NewSource(doc)
+	p := Params{
+		Style: Style{Size: 14},
+		Width: 420,
+	}
+	dl := NewDocLayout(sys, p, src)
+
+	if dl.ShapedCount() != 0 {
+		t.Fatalf("expected 0 shaped paragraphs on NewDocLayout, got %d", dl.ShapedCount())
+	}
+	if dl.ParagraphCount() != src.ParagraphCount() {
+		t.Fatalf("ParagraphCount mismatch: %d vs %d", dl.ParagraphCount(), src.ParagraphCount())
+	}
+
+	// Verify Fenwick prefix sums and ParagraphAtY before shaping.
+	totalH := dl.TotalHeight()
+	if totalH <= 0 {
+		t.Fatalf("expected positive TotalHeight, got %v", totalH)
+	}
+	for _, idx := range []int{0, 1, 17, 500, dl.ParagraphCount()/2, dl.ParagraphCount() - 1} {
+		py := dl.ParagraphY(idx)
+		got := dl.ParagraphAtY(py + 0.1)
+		if got != idx {
+			t.Fatalf("ParagraphAtY(ParagraphY(%d)+0.1) = %d, want %d (py=%v)", idx, got, idx, py)
+		}
+	}
+
+	// Arbitrary scrollbar jump to ~75% down the 1 MiB document.
+	jumpY := totalH * 0.75
+	winH := float32(600)
+	dl.EnsureWindow(jumpY, jumpY+winH)
+
+	shaped := dl.ShapedCount()
+	if shaped == 0 {
+		t.Fatal("expected EnsureWindow at deep scroll offset to shape visible paragraphs")
+	}
+	if shaped*20 >= dl.ParagraphCount() {
+		t.Fatalf("expected << 5%% paragraphs shaped on deep scroll jump, got %d / %d", shaped, dl.ParagraphCount())
+	}
+
+	// Verify ForEachVisibleLine covers [jumpY, jumpY+winH) monotonically.
+	var seenLines int
+	prevY := float32(-1e9)
+	dl.ForEachVisibleLine(jumpY, jumpY+winH, func(lineIdx int, paraIdx int, paraY float32, line *Line) bool {
+		ly := paraY + line.Y
+		if ly+line.Height <= jumpY || ly >= jumpY+winH {
+			t.Fatalf("line (%d, %d) outside window [%v, %v): [%v, %v)", paraIdx, lineIdx, jumpY, jumpY+winH, ly, ly+line.Height)
+		}
+		if ly < prevY-1e-4 {
+			t.Fatalf("non-monotonic line Y: %v < %v", ly, prevY)
+		}
+		prevY = ly
+		seenLines++
+		return true
+	})
+	if seenLines == 0 {
+		t.Fatal("expected visible lines after scroll jump")
+	}
+
+	// Verify Fenwick sum consistency after shaping a deep window.
+	var sum float64
+	for i := 0; i < dl.ParagraphCount(); i++ {
+		if i%1000 == 0 {
+			got := dl.ParagraphY(i)
+			if diff := abs(got - float32(sum)); diff > 0.05 {
+				t.Fatalf("Fenwick ParagraphY(%d) = %v, direct sum = %v", i, got, sum)
+			}
+		}
+		sum += dl.paras[i].height
+	}
+	if diff := abs(dl.TotalHeight() - float32(sum)); diff > 0.1 {
+		t.Fatalf("Fenwick TotalHeight = %v, direct sum = %v", dl.TotalHeight(), sum)
+	}
+
+	// Edit a paragraph inside the visible window and verify only that paragraph is re-shaped.
+	targetPara := dl.ParagraphAtY(jumpY + 100)
+	bStart, _ := src.ParagraphByteRange(targetPara)
+	opsBefore := dl.ShapeOps()
+	src.Edit(bStart+5, 0, " [EDITED]")
+	if !dl.SyncSource() {
+		t.Fatal("expected SyncSource to report dirty change")
+	}
+	// SyncSource must NOT shape eagerly.
+	if dl.ShapeOps() != opsBefore {
+		t.Fatalf("SyncSource shaped eagerly: ops %d -> %d", opsBefore, dl.ShapeOps())
+	}
+	dl.EnsureWindow(jumpY, jumpY+winH)
+	opsDelta := dl.ShapeOps() - opsBefore
+	if opsDelta == 0 || opsDelta > 4 {
+		t.Fatalf("expected only edited visible paragraph(s) shaped, got opsDelta=%d", opsDelta)
+	}
+}
+
+func TestDocLayoutMaterializeParityWithLayout(t *testing.T) {
+	sys := newSystem()
+	defer sys.CloseEngine()
+
+	text := "First indented paragraph wrapping across multiple words to test layout parity.\n" +
+		"第二段中文测试换行和字符宽度对齐。\n" +
+		"\n" +
+		"Final paragraph with 😀 emoji and numbers 12345."
+	p := Params{
+		Text:   text,
+		Style:  Style{Size: 15},
+		Width:  260,
+		Indent: 18,
+		Align:  Start,
+	}
+
+	ref := sys.Layout(p)
+	dl := NewDocLayout(sys, p, nil)
+	dl.EnsureWindow(0, 120)
+	mat := dl.MaterializeLayout()
+
+	if len(mat.Runes) != len(ref.Runes) {
+		t.Fatalf("Runes len = %d, want %d", len(mat.Runes), len(ref.Runes))
+	}
+	if len(mat.Lines) != len(ref.Lines) {
+		t.Fatalf("Lines len = %d, want %d", len(mat.Lines), len(ref.Lines))
+	}
+	if abs(mat.Height-ref.Height) > 0.01 || abs(mat.Width-ref.Width) > 0.01 {
+		t.Fatalf("Size (%v, %v) != ref (%v, %v)", mat.Width, mat.Height, ref.Width, ref.Height)
+	}
+	for i := range ref.Lines {
+		a, b := &mat.Lines[i], &ref.Lines[i]
+		if a.Start != b.Start || a.End != b.End || abs(a.Y-b.Y) > 0.01 || abs(a.X-b.X) > 0.01 || len(a.Glyphs) != len(b.Glyphs) {
+			t.Fatalf("line %d mismatch: got %+v, want %+v", i, *a, *b)
+		}
+	}
+
+	// CaretAt parity on DocLayout without needing full MaterializeLayout.
+	dl2 := NewDocLayout(sys, p, nil)
+	for _, rIdx := range []int{0, 15, len(ref.Runes) / 2, len(ref.Runes)} {
+		gx, gy, gh := dl2.CaretAt(CaretPosition{Index: rIdx})
+		rx, ry, rh := ref.CaretAt(CaretPosition{Index: rIdx})
+		if abs(gx-rx) > 0.05 || abs(gy-ry) > 0.05 || abs(gh-rh) > 0.05 {
+			t.Fatalf("CaretAt(%d) = (%v,%v,%v), want (%v,%v,%v)", rIdx, gx, gy, gh, rx, ry, rh)
+		}
+	}
+}
+
+func buildMultiParaDoc(targetBytes, approxParaBytes int) string {
+	const line = "The quick brown fox jumps over the lazy dog while typing code in Etch. "
+	var b strings.Builder
+	b.Grow(targetBytes + approxParaBytes + 16)
+	i := 0
+	for b.Len() < targetBytes {
+		fmt.Fprintf(&b, "Para %05d: ", i)
+		for b.Len()%approxParaBytes < approxParaBytes-20 && b.Len() < targetBytes {
+			b.WriteString(line)
+			break
+		}
+		b.WriteByte('\n')
+		i++
+	}
+	return b.String()
+}
+
+func BenchmarkDocLayout1MColdOpen(b *testing.B) {
+	sys := newSystem()
+	defer sys.CloseEngine()
+	doc := buildMultiParaDoc(1<<20, 96)
+	p := Params{Style: Style{Size: 14}, Width: 640}
+	// Warm font lookup once so cold-open measures layout + viewport shaping, not font discovery.
+	sys.Metrics(p.Style)
+
+	var lastShaped, lastTotal int
+	b.ReportAllocs()
+	for b.Loop() {
+		src := NewSource(doc)
+		dl := NewDocLayout(sys, p, src)
+		dl.EnsureWindow(0, 900)
+		lastShaped = dl.ShapedCount()
+		lastTotal = dl.ParagraphCount()
+	}
+	b.ReportMetric(float64(lastShaped), "shaped_paras/op")
+	b.ReportMetric(float64(lastTotal), "total_paras")
+}
+
+func BenchmarkDocLayout1MEdit(b *testing.B) {
+	sys := newSystem()
+	defer sys.CloseEngine()
+	doc := buildMultiParaDoc(1<<20, 96)
+	p := Params{Style: Style{Size: 14}, Width: 640}
+	src := NewSource(doc)
+	dl := NewDocLayout(sys, p, src)
+
+	// Jump to the middle of the 1 MiB document and warm the visible window.
+	midY := dl.TotalHeight() * 0.5
+	dl.EnsureWindow(midY, midY+900)
+	midPara := dl.ParagraphAtY(midY + 200)
+	bStart, _ := src.ParagraphByteRange(midPara)
+
+	opsBefore := dl.ShapeOps()
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		if i&1 == 0 {
+			src.Edit(bStart+6, 1, "X")
+		} else {
+			src.Edit(bStart+6, 1, "Y")
+		}
+		dl.SyncSource()
+		dl.EnsureWindow(midY, midY+900)
+	}
+	b.ReportMetric(float64(dl.ShapeOps()-opsBefore)/float64(b.N), "shaped_paras/op")
+}
