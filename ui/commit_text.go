@@ -22,7 +22,10 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 	oy = snapEdgeDIP(oy, sc)
 	ct := &v.coldTexts[n.coldText]
 	ct.scrollAnc = sctx.scrollNode
+	ct.scrollRelX = sctx.relX + n.rect[0] + insets.Left
 	ct.scrollRelY = sctx.relY + n.rect[1] + insets.Top
+	ct.scrollW = n.rect[2]
+	ct.scrollH = n.rect[3]
 	ct.scrollInvalid = sctx.invalid
 	fgParam, fgLit, _ := v.materializeColorSlot(&ct.colorRes, ct.color, n.dirty&nodeDirtyBuild != 0)
 	maxW := ct.lastMaxW
@@ -30,7 +33,8 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		maxW = max(n.rect[2]-insets.Left-insets.Right, 0)
 	}
 	outlineCurves := sctx.hasZoomOrRotate && ct.src == nil && len(ct.str) <= 2048
-	if ct.block == nil {
+	wasExistingBlock := ct.block != nil
+	if !wasExistingBlock {
 		params := v.textParamsFor(id, ct, maxW)
 		var srcPtr *text.Source
 		var srcVer uint64
@@ -83,6 +87,17 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 			ct.dirty = false
 		}
 	}
+	if wasExistingBlock && sctx.scrollNode != 0 && !sctx.invalid && ct.src == nil && !ct.winActive && !ct.block.HasActiveOverlay() &&
+		v.isScrollRectOffscreen(sctx.scrollNode, ct.scrollRelX, ct.scrollRelY, ct.scrollW, ct.scrollH, sctx.vpW, sctx.vpH) {
+		ct.block.ClearChunks()
+		ct.deferredSync = true
+		v.addDeferredText(n.coldText)
+		return
+	}
+	if ct.inDeferredList || ct.deferredSync {
+		ct.deferredSync = false
+		v.removeDeferredText(n.coldText)
+	}
 	v.updateTextVisibleWindow(n.coldText, ct, false)
 	ct.block.Sync()
 }
@@ -109,7 +124,9 @@ func (v *View) nodeInvalidatesScrollWindow(n *hotNode) bool {
 func (v *View) resolveScrollCtxForContainer(id NodeID) commitScrollCtx {
 	var (
 		scrollNode NodeID
+		vpW        float32
 		vpH        float32
+		relX       float32
 		relY       float32
 		invalid    bool
 		zoomRot    bool
@@ -126,11 +143,13 @@ func (v *View) resolveScrollCtxForContainer(id NodeID) commitScrollCtx {
 		if scrollNode == 0 {
 			if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
 				scrollNode = cur
+				vpW = n.rect[2]
 				vpH = n.rect[3]
 			} else {
 				if v.nodeInvalidatesScrollWindow(n) {
 					invalid = true
 				}
+				relX += n.rect[0]
 				relY += n.rect[1]
 			}
 		}
@@ -138,7 +157,9 @@ func (v *View) resolveScrollCtxForContainer(id NodeID) commitScrollCtx {
 	}
 	return commitScrollCtx{
 		scrollNode:      scrollNode,
+		vpW:             vpW,
 		vpH:             vpH,
+		relX:            relX,
 		relY:            relY,
 		invalid:         invalid,
 		hasZoomOrRotate: zoomRot,
@@ -210,6 +231,164 @@ func (v *View) addWindowedText(idx uint32) {
 	}
 	v.coldTexts[idx].inWindowList = true
 	v.windowedTexts = append(v.windowedTexts, idx)
+}
+
+const scrollDeferOverscan = float32(256)
+
+func (v *View) isScrollRectOffscreen(scrollNode NodeID, relX, relY, w, h, vpW, vpH float32) bool {
+	if scrollNode == 0 || int(scrollNode) >= len(v.nodes) {
+		return false
+	}
+	sn := &v.nodes[scrollNode]
+	if sn.coldLayout == 0 {
+		return false
+	}
+	scIdx := v.coldLayouts[sn.coldLayout].scrollIdx
+	if scIdx == 0 {
+		return false
+	}
+	axes := v.coldScrolls[scIdx].axes
+	sx, sy := v.nodeScrollOffset(scrollNode)
+	if axes&ScrollVertical != 0 && vpH > 0 {
+		if relY+h < sy-scrollDeferOverscan || relY > sy+vpH+scrollDeferOverscan {
+			return true
+		}
+	}
+	if axes&ScrollHorizontal != 0 && vpW > 0 {
+		if relX+w < sx-scrollDeferOverscan || relX > sx+vpW+scrollDeferOverscan {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *View) addDeferredText(idx uint32) {
+	if idx == 0 || int(idx) >= len(v.coldTexts) {
+		return
+	}
+	ct := &v.coldTexts[idx]
+	if sn := ct.scrollAnc; sn != 0 && int(sn) < len(v.nodes) && v.nodes[sn].coldLayout != 0 {
+		if scIdx := v.coldLayouts[v.nodes[sn].coldLayout].scrollIdx; scIdx != 0 {
+			v.coldScrolls[scIdx].deferredSyncPosValid = false
+		}
+	}
+	if ct.inDeferredList {
+		return
+	}
+	ct.inDeferredList = true
+	v.deferredTexts = append(v.deferredTexts, idx)
+}
+
+func (v *View) removeDeferredText(idx uint32) {
+	if idx == 0 || int(idx) >= len(v.coldTexts) || !v.coldTexts[idx].inDeferredList {
+		return
+	}
+	v.coldTexts[idx].inDeferredList = false
+	for i, w := range v.deferredTexts {
+		if w == idx {
+			last := len(v.deferredTexts) - 1
+			v.deferredTexts[i] = v.deferredTexts[last]
+			v.deferredTexts = v.deferredTexts[:last]
+			return
+		}
+	}
+}
+
+func (v *View) syncDeferredTexts() {
+	var moved [8]NodeID
+	var movedSX [8]float32
+	var movedSY [8]float32
+	movedCount := 0
+	var lastAnc NodeID
+	var lastSX, lastSY float32
+	var lastStatic bool
+
+	for i := 0; i < len(v.deferredTexts); {
+		idx := v.deferredTexts[i]
+		if int(idx) >= len(v.coldTexts) {
+			last := len(v.deferredTexts) - 1
+			v.deferredTexts[i] = v.deferredTexts[last]
+			v.deferredTexts = v.deferredTexts[:last]
+			continue
+		}
+		ct := &v.coldTexts[idx]
+		if ct.node == 0 || int(ct.node) >= len(v.nodes) || !v.nodes[ct.node].isAlive() || v.nodes[ct.node].coldText != idx || ct.block == nil || !ct.deferredSync {
+			ct.deferredSync = false
+			ct.inDeferredList = false
+			last := len(v.deferredTexts) - 1
+			v.deferredTexts[i] = v.deferredTexts[last]
+			v.deferredTexts = v.deferredTexts[:last]
+			continue
+		}
+		anc := ct.scrollAnc
+		if anc == lastAnc && lastStatic {
+			i++
+			continue
+		}
+		aliveAnc := anc != 0 && int(anc) < len(v.nodes) && v.nodes[anc].isAlive() && v.nodes[anc].coldLayout != 0 && v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx != 0
+		if !aliveAnc || ct.scrollInvalid {
+			ct.deferredSync = false
+			ct.inDeferredList = false
+			last := len(v.deferredTexts) - 1
+			v.deferredTexts[i] = v.deferredTexts[last]
+			v.deferredTexts = v.deferredTexts[:last]
+			v.updateTextVisibleWindow(idx, ct, false)
+			ct.block.Sync()
+			continue
+		}
+		scIdx := v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx
+		cs := &v.coldScrolls[scIdx]
+		var sx, sy float32
+		if anc == lastAnc {
+			sx, sy = lastSX, lastSY
+		} else {
+			sx, sy = v.nodeScrollOffset(anc)
+			lastAnc = anc
+			lastSX, lastSY = sx, sy
+			lastStatic = cs.deferredSyncPosValid && sx == cs.deferredSyncSX && sy == cs.deferredSyncSY
+			if lastStatic {
+				i++
+				continue
+			}
+			recorded := false
+			for m := range movedCount {
+				if moved[m] == anc {
+					recorded = true
+					break
+				}
+			}
+			if !recorded && movedCount < len(moved) {
+				moved[movedCount] = anc
+				movedSX[movedCount] = sx
+				movedSY[movedCount] = sy
+				movedCount++
+			}
+		}
+		vpW, vpH := v.nodes[anc].rect[2], v.nodes[anc].rect[3]
+		off := (cs.axes&ScrollVertical != 0 && vpH > 0 && (ct.scrollRelY+ct.scrollH < sy-scrollDeferOverscan || ct.scrollRelY > sy+vpH+scrollDeferOverscan)) ||
+			(cs.axes&ScrollHorizontal != 0 && vpW > 0 && (ct.scrollRelX+ct.scrollW < sx-scrollDeferOverscan || ct.scrollRelX > sx+vpW+scrollDeferOverscan))
+		if off {
+			i++
+			continue
+		}
+		ct.deferredSync = false
+		ct.inDeferredList = false
+		last := len(v.deferredTexts) - 1
+		v.deferredTexts[i] = v.deferredTexts[last]
+		v.deferredTexts = v.deferredTexts[:last]
+		v.updateTextVisibleWindow(idx, ct, false)
+		ct.block.Sync()
+	}
+	for m := range movedCount {
+		anc := moved[m]
+		if int(anc) < len(v.nodes) && v.nodes[anc].coldLayout != 0 {
+			if scIdx := v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx; scIdx != 0 {
+				v.coldScrolls[scIdx].deferredSyncSX = movedSX[m]
+				v.coldScrolls[scIdx].deferredSyncSY = movedSY[m]
+				v.coldScrolls[scIdx].deferredSyncPosValid = true
+			}
+		}
+	}
 }
 
 func (v *View) removeWindowedText(idx uint32) {

@@ -325,6 +325,9 @@ func (v *View) freeColdText(n *hotNode) {
 	if ct.inWindowList {
 		v.removeWindowedText(idx)
 	}
+	if ct.inDeferredList {
+		v.removeDeferredText(idx)
+	}
 	if ct.st != nil {
 		ct.st.detachLeaf(v, packSlotGen(idx, ct.gen))
 	}

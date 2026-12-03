@@ -10,17 +10,24 @@ import (
 
 type commitScrollCtx struct {
 	scrollNode      NodeID
+	vpW             float32
 	vpH             float32
+	relX            float32
 	relY            float32
 	invalid         bool
 	hasZoomOrRotate bool
 }
 
 func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
-	if v == nil || v.detached.Load() || len(v.windowedTexts) == 0 {
+	if v == nil || v.detached.Load() {
 		return false
 	}
-	v.syncWindowedTexts(true)
+	if len(v.windowedTexts) > 0 {
+		v.syncWindowedTexts(true)
+	}
+	if len(v.deferredTexts) > 0 {
+		v.syncDeferredTexts()
+	}
 	return false
 }
 
@@ -475,11 +482,12 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
 		effLayer = v.syncScrollContentLayer(id, effLayer, n.coldLayout)
 		childOX, childOY = 0, 0
-		childSctx = commitScrollCtx{scrollNode: id, vpH: n.rect[3], hasZoomOrRotate: childZoomRot}
+		childSctx = commitScrollCtx{scrollNode: id, vpW: n.rect[2], vpH: n.rect[3], hasZoomOrRotate: childZoomRot}
 	} else if !isPortal && childSctx.scrollNode != 0 && !childSctx.invalid {
 		if v.nodeInvalidatesScrollWindow(n) {
 			childSctx.invalid = true
 		} else {
+			childSctx.relX += n.rect[0]
 			childSctx.relY += n.rect[1]
 		}
 	}

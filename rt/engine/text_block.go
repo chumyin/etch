@@ -648,3 +648,19 @@ func (b *TextBlock) Free() {
 		b.caretChunk = 0
 	}
 }
+
+// ClearChunks releases retained Scene chunks without freeing b's spec or layout,
+// marking b dirty so a subsequent Sync re-emits primitives on demand.
+func (b *TextBlock) ClearChunks() {
+	if b == nil || b.sc == nil {
+		return
+	}
+	b.Free()
+	b.chunkDirty = true
+	b.overlayDirty = true
+}
+
+// HasActiveOverlay reports whether b has an active selection or caret overlay.
+func (b *TextBlock) HasActiveOverlay() bool {
+	return b != nil && (b.caretShow || b.selEnd > b.selStart || len(b.bgSpans) > 0)
+}

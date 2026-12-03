@@ -1,6 +1,7 @@
 package ui_test
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -107,5 +108,99 @@ func TestScrollVisibleWindowCullsLongTextAndUpdatesOnScrollAndEdit(t *testing.T)
 	tv.StepFrame(8 * time.Millisecond)
 	if bp := countBrightPixels(); bp < 100 {
 		t.Fatalf("expected rendered text pixels near bottom after scroll, got bright=%d", bp)
+	}
+}
+
+func TestScrollDeferredTextSyncParity(t *testing.T) {
+	buildGridView := func(wideInit bool) (*ui.TestView, *ui.State[bool], *ui.ScrollState) {
+		wide := ui.NewState(wideInit)
+		scrollSt := ui.NewScrollState()
+		bodies := make([]string, 120)
+		for i := range bodies {
+			bodies[i] = fmt.Sprintf("Card %03d summary: mixed 中文排版 and English metrics force wrapping across reflow.", i+1)
+		}
+		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+			gridW := float32(660)
+			cardW := float32(204)
+			if wide.Get(c) {
+				gridW = 900
+				cardW = 168
+			}
+			ui.Col(c.KeyStr("scroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+				ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Bg(ui.Hex(0x0A0F1C)).
+				Pad(ui.Edge{Left: 16, Right: 16, Top: 16, Bottom: 16}).
+				Body(func() {
+					ui.Wrap(c.KeyStr("wrapGrid")).Size(ui.Px(gridW), ui.Hug).Gap(10).Body(func() {
+						for i := range bodies {
+							ui.Col(c.KeyInt(i)).Size(ui.Px(cardW), ui.Hug).Bg(ui.Hex(0x162033)).Radius(8).
+								Pad(ui.Edge{Left: 10, Right: 10, Top: 8, Bottom: 8}).Gap(4).
+								Body(func() {
+									ui.Text(c, fmt.Sprintf("Item #%03d", i+1), text.Style{Size: 12, Weight: 600}).Fg(ui.Hex(0xF8FAFC))
+									ui.Text(c, bodies[i], text.Style{Size: 11, LineHeight: 1.35}).Fg(ui.Hex(0x94A3B8))
+								})
+						}
+					})
+				})
+		}, ui.TestViewOptions{Width: 960, Height: 480, Scale: 1, Backend: "software"})
+		if err != nil {
+			t.Fatalf("NewTestView: %v", err)
+		}
+		tv.StepFrame(0)
+		return tv, wide, scrollSt
+	}
+
+	tv, wide, scrollSt := buildGridView(true)
+	defer tv.Close()
+	chunksInit := tv.Harness.Surface.Scene().Slab().LiveChunks()
+
+	// Reflow wide -> narrow: offscreen card TextBlocks defer chunk emission until scrolled near viewport.
+	wide.Set(false)
+	tv.StepFrame(8 * time.Millisecond)
+	chunksReflow := tv.Harness.Surface.Scene().Slab().LiveChunks()
+	if chunksReflow >= chunksInit {
+		t.Fatalf("expected offscreen deferred sync to reduce live chunks on reflow: before=%d after=%d", chunksInit, chunksReflow)
+	}
+
+	// Scroll to middle and compare pixel-for-pixel against a fresh non-deferred view built directly at narrow width.
+	_, ch := scrollSt.ContentSize()
+	_, vh := scrollSt.ViewportSize()
+	midY := max(ch*0.5-vh*0.5, 0)
+	scrollSt.ScrollTo(0, midY)
+	tv.StepFrame(8 * time.Millisecond)
+	_, _, gotMid := tv.Readback()
+	gotMidCopy := append([]byte(nil), gotMid...)
+
+	ref, _, refScroll := buildGridView(false)
+	defer ref.Close()
+	refScroll.ScrollTo(0, midY)
+	ref.StepFrame(8 * time.Millisecond)
+	_, _, wantMid := ref.Readback()
+	if !bytes.Equal(gotMidCopy, wantMid) {
+		t.Fatalf("scrolled deferred mid-viewport framebuffer mismatch vs fresh reference (scrollY=%.1f)", midY)
+	}
+
+	// Scroll further via PointerScroll and confirm pixel parity holds at bottom-ish scroll offsets too.
+	tv.SendEvent(geom.SurfaceEvent{
+		Kind: geom.PointerScroll, X: 480, Y: 240, DY: 600,
+		Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: 24 * time.Millisecond,
+	})
+	tv.StepFrame(8 * time.Millisecond)
+	ref.SendEvent(geom.SurfaceEvent{
+		Kind: geom.PointerScroll, X: 480, Y: 240, DY: 600,
+		Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: 24 * time.Millisecond,
+	})
+	ref.StepFrame(8 * time.Millisecond)
+	_, _, gotBot := tv.Readback()
+	_, _, wantBot := ref.Readback()
+	if !bytes.Equal(gotBot, wantBot) {
+		t.Fatal("wheel-scrolled deferred framebuffer mismatch vs fresh reference")
+	}
+
+	// Toggle width back while scrolled and confirm live chunks stay below full eager count.
+	wide.Set(true)
+	tv.StepFrame(8 * time.Millisecond)
+	if got := tv.Harness.Surface.Scene().Slab().LiveChunks(); got >= chunksInit {
+		t.Fatalf("expected deferred sync to keep live chunks bounded on reverse reflow: got=%d init=%d", got, chunksInit)
 	}
 }

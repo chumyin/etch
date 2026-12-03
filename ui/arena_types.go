@@ -309,9 +309,11 @@ type coldScroll struct {
 	offsetYExpr      binding.ExprID
 	progressYRawExpr binding.ExprID
 	progressYExpr    binding.ExprID
-	axes             ScrollAxes
-	hitSynced        bool
-	_                [2]byte
+	axes                 ScrollAxes
+	hitSynced            bool
+	deferredSyncPosValid bool
+	deferredSyncSX       float32
+	deferredSyncSY       float32
 }
 
 const (
@@ -439,7 +441,10 @@ type coldText struct {
 	gen            uint32
 	lastSrcVer     uint64
 	lastMaxW       float32
+	scrollRelX     float32
 	scrollRelY     float32
+	scrollW        float32
+	scrollH        float32
 	winY0          float32
 	winY1          float32
 	lastFgParam    scene.ParamID
@@ -448,6 +453,8 @@ type coldText struct {
 	winActive      bool
 	scrollInvalid  bool
 	inWindowList   bool
+	deferredSync   bool
+	inDeferredList bool
 }
 
 type scopeSubSlot struct {

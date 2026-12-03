@@ -155,6 +155,7 @@ type View struct {
 	coldTexts             []coldText
 	freeTexts             []uint32
 	windowedTexts         []uint32
+	deferredTexts         []uint32
 	preLayoutScratch      []text.Params
 	colorBinds            []colorBindingRes
 	freeColorBinds        []uint32
@@ -399,6 +400,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.shortcutCaptureNodes = v.shortcutCaptureNodes[:0]
 	v.dropTargetNodes = v.dropTargetNodes[:0]
 	v.windowedTexts = v.windowedTexts[:0]
+	v.deferredTexts = v.deferredTexts[:0]
 	v.hitRegionOrder = 0
 	v.hitOrderDirty = false
 }
