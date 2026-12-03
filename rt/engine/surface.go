@@ -122,14 +122,15 @@ type Surface struct {
 	detached           atomic.Bool
 	nextHitOwner       atomic.Uint32
 
-	postFrameFn    func()
-	postDrawableFn func()
-	wakeDrawableFn func()
-	resTimerFn     func()
+	postFrameFn     func()
+	postDrawableFn  func()
+	wakeDrawableFn  func()
+	evalResidencyFn func()
 
 	timerMu      sync.Mutex
 	resTimer     *time.Timer
 	resDeadline  time.Duration
+	timerGen     uint64
 	timerActive  bool
 	timerStopped atomic.Bool
 
@@ -178,6 +179,7 @@ func NewSurface(opts SurfaceOptions) *Surface {
 		visible:        true,
 		scale:          1,
 		coldResumeNext: true,
+		timerGen:       1,
 	}
 	if rt != nil && rt.AtlasPool != nil {
 		s.lastRepackEpoch = rt.AtlasPool.RepackEpoch()
@@ -185,7 +187,7 @@ func NewSurface(opts SurfaceOptions) *Surface {
 	s.postFrameFn = s.postRequestFrame
 	s.postDrawableFn = s.callFrameNow
 	s.wakeDrawableFn = s.wakeDrawableReady
-	s.resTimerFn = s.onResidencyTimer
+	s.evalResidencyFn = func() { s.EvalResidency() }
 	return s
 }
 
@@ -1673,21 +1675,19 @@ func (s *Surface) applyResidency(tier platform.ResidencyTier, syncRuntime bool) 
 	}
 }
 
-func (s *Surface) onResidencyTimer() {
+func (s *Surface) onResidencyTimer(gen uint64) {
 	if s.timerStopped.Load() || s.detached.Load() {
 		return
 	}
 	s.timerMu.Lock()
-	if s.timerStopped.Load() || !s.timerActive {
+	if s.timerStopped.Load() || !s.timerActive || gen != s.timerGen {
 		s.timerMu.Unlock()
 		return
 	}
 	s.timerActive = false
 	s.timerMu.Unlock()
 	if post := s.postFn(); post != nil {
-		post(func() {
-			s.EvalResidency()
-		})
+		post(s.evalResidencyFn)
 	}
 }
 
@@ -1702,7 +1702,10 @@ func (s *Surface) scheduleResidencyTimer(nextCheck time.Duration) {
 	}
 	if nextCheck <= 0 {
 		if s.timerActive && s.resTimer != nil {
-			s.resTimer.Stop()
+			if !s.resTimer.Stop() {
+				s.timerGen++
+				s.resTimer = nil
+			}
 			s.timerActive = false
 		}
 		return
@@ -1716,11 +1719,18 @@ func (s *Surface) scheduleResidencyTimer(nextCheck time.Duration) {
 		if delta < residencyTimerSlack {
 			return
 		}
+		if !s.resTimer.Stop() {
+			// Previous timer already fired and its callback may still be waiting on timerMu.
+			// Supersede it with a fresh generation so the stale callback is ignored.
+			s.timerGen++
+			s.resTimer = nil
+		}
 	}
 	s.resDeadline = deadline
 	s.timerActive = true
 	if s.resTimer == nil {
-		s.resTimer = time.AfterFunc(nextCheck, s.resTimerFn)
+		gen := s.timerGen
+		s.resTimer = time.AfterFunc(nextCheck, func() { s.onResidencyTimer(gen) })
 	} else {
 		s.resTimer.Reset(nextCheck)
 	}

@@ -519,6 +519,76 @@ func TestSurfaceResidencyTimerZeroAllocAndDetach(t *testing.T) {
 	}
 }
 
+func TestSurfaceResidencyTimerStaleFireRace(t *testing.T) {
+	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	defer rt.Close()
+
+	var postCalls atomic.Int32
+	var nowNS atomic.Int64
+	nowNS.Store(int64(time.Second))
+
+	surf := NewSurface(SurfaceOptions{
+		Runtime:  rt,
+		Renderer: software.NewRenderer(32, 32, 1),
+		Now:      func() time.Duration { return time.Duration(nowNS.Load()) },
+	})
+	defer surf.Detach()
+
+	surf.AttachTarget(SurfaceTarget{
+		InitialWidth:  32,
+		InitialHeight: 32,
+		InitialScale:  1,
+		Post: func(fn func()) {
+			postCalls.Add(1)
+			fn()
+		},
+	})
+
+	// Schedule a timer at gen0, then simulate an already-fired callback from gen0
+	// arriving after scheduleResidencyTimer cancelled or superseded it.
+	surf.scheduleResidencyTimer(5 * time.Second)
+	surf.timerMu.Lock()
+	staleGen := surf.timerGen
+	surf.timerMu.Unlock()
+
+	// Supersede by cancelling (nextCheck <= 0) when timer is already stopped/cancelled,
+	// or bumping generation as happens when Stop() returns false.
+	surf.timerMu.Lock()
+	surf.timerGen++
+	curGen := surf.timerGen
+	surf.timerMu.Unlock()
+
+	// Stale callback must not clear timerActive or post EvalResidency.
+	surf.onResidencyTimer(staleGen)
+	if postCalls.Load() != 0 {
+		t.Fatalf("stale timer generation posted %d times, want 0", postCalls.Load())
+	}
+	surf.timerMu.Lock()
+	active := surf.timerActive
+	surf.timerMu.Unlock()
+	if !active {
+		t.Fatal("stale timer callback cleared timerActive for newer generation")
+	}
+
+	// Current generation callback fires cleanly and posts EvalResidency.
+	surf.onResidencyTimer(curGen)
+	if postCalls.Load() != 1 {
+		t.Fatalf("current timer generation posted %d times, want 1", postCalls.Load())
+	}
+
+	// Exercise real concurrent timer expiry + rescheduling + cancellation under -race.
+	for i := range 20 {
+		nowNS.Add(int64(200 * time.Millisecond))
+		surf.scheduleResidencyTimer(time.Millisecond)
+		if i%2 == 0 {
+			nowNS.Add(int64(200 * time.Millisecond))
+			surf.scheduleResidencyTimer(500 * time.Millisecond)
+		} else {
+			surf.scheduleResidencyTimer(0)
+		}
+	}
+}
+
 func TestSurfaceMotionAndBindingOklabAuditParity(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("darwin Metal audit parity test requires darwin")
