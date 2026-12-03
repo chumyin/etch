@@ -1,0 +1,749 @@
+//go:build (linux || darwin) && !android && (amd64 || arm64)
+
+package vulkan
+
+import (
+	"image"
+	"runtime"
+	"time"
+	"unsafe"
+
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/platform"
+)
+
+func (r *Renderer) pipeline(kind psoKind, stencilMode uint8) (vkPipeline, error) {
+	if r.psoLocalFmt != r.colorFmt {
+		r.psoLocal = [3][psoKindCount]vkPipeline{}
+		r.psoLocalFmt = r.colorFmt
+	}
+	if int(stencilMode) < 3 && int(kind) < psoKindCount {
+		if p := r.psoLocal[stencilMode][kind]; p != 0 {
+			return p, nil
+		}
+	}
+	p, err := r.dev.pipeline(kind, r.colorFmt, stencilMode)
+	if err == nil && int(stencilMode) < 3 && int(kind) < psoKindCount {
+		r.psoLocal[stencilMode][kind] = p
+	}
+	return p, err
+}
+
+func (r *Renderer) bindSlabs(cmd vkCommandBuffer, slotIdx int, layout vkPipelineLayout) {
+	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+		uintptr(layout), 0, 1, uintptr(unsafe.Pointer(&r.slabs.descSets[slotIdx])), 0, 0)
+	r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(layout),
+		vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.fu), uintptr(unsafe.Pointer(&r.fu)))
+}
+
+func (r *Renderer) ensureUploadCmd() vkCommandBuffer {
+	if r.curCmd != 0 {
+		return r.curCmd
+	}
+	slotIdx := r.uploadSlot
+	cmd := r.cmds[slotIdx]
+	if res := r.cs.call3NoPtr(r.dev.dp.resetCommandPool, r.dev.dev, uintptr(r.cmdPools[slotIdx]), 0); res != vkSuccess {
+		r.uploadErr = r.dev.vkErr("vkResetCommandPool", res)
+		return 0
+	}
+	r.cbBeginScratch = vkCommandBufferBeginInfo{
+		SType: vkStructureTypeCommandBufferBeginInfo,
+		Flags: vkCommandBufferUsageOneTimeSubmitBit,
+	}
+	if res := r.cs.call2(r.dev.dp.beginCommandBuffer, cmd, uintptr(unsafe.Pointer(&r.cbBeginScratch))); res != vkSuccess {
+		r.uploadErr = r.dev.vkErr("vkBeginCommandBuffer", res)
+		return 0
+	}
+	r.curCmd = cmd
+	return cmd
+}
+
+func (r *Renderer) syncPlanImages(plan *scene.FramePlan, res gpu.Resources, frame uint64) {
+	if res.Images == nil {
+		return
+	}
+	r.store.sweepEvictedImages(res.Images)
+	if plan.Flags&scene.PlanHasImages != 0 {
+		var prevImgID uint16
+		for i := range plan.Batches {
+			if plan.Batches[i].Shader == scene.ShaderImage {
+				imgID := uint16(plan.Batches[i].AtlasPage)
+				if imgID != prevImgID {
+					r.store.prepareImage(imgID, res.Images, frame)
+					prevImgID = imgID
+				}
+			}
+		}
+	}
+}
+
+func (r *Renderer) submitUploadOnly(slotIdx int) error {
+	cmd := r.curCmd
+	r.curCmd = 0
+	if cmd == 0 {
+		return nil
+	}
+	if res := r.cs.call1NoPtr(r.dev.dp.endCommandBuffer, cmd); res != vkSuccess {
+		return r.dev.vkErr("vkEndCommandBuffer(upload)", res)
+	}
+	fence := r.inFlightFences[slotIdx]
+	if res := r.cs.call3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slotIdx]))); res != vkSuccess {
+		return r.dev.vkErr("vkResetFences(upload)", res)
+	}
+	r.siScratch = vkSubmitInfo{
+		SType:              vkStructureTypeSubmitInfo,
+		CommandBufferCount: 1,
+		PCommandBuffers:    &r.cmds[slotIdx],
+	}
+	r.dev.queueMu.Lock()
+	subRes := r.cs.call4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
+	if subRes == vkSuccess {
+		r.slotPending[slotIdx] = true
+	}
+	r.dev.queueMu.Unlock()
+	if subRes != vkSuccess {
+		return r.dev.vkErr("vkQueueSubmit(upload)", subRes)
+	}
+	r.frameIdx++
+	if r.isOffscreen {
+		if res := r.cs.call5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slotIdx])), uintptr(vkTrue), ^uintptr(0)); res != vkSuccess {
+			return r.dev.vkErr("vkWaitForFences(upload)", res)
+		}
+		r.slotPending[slotIdx] = false
+		r.store.gcSlot(slotIdx)
+	}
+	return nil
+}
+
+func stencilAspectMask(fmt uint32) vkFlags {
+	if fmt == vkFormatD24UnormS8Uint || fmt == vkFormatD32SfloatS8Uint {
+		return vkImageAspectDepthBit | vkImageAspectStencilBit
+	}
+	return vkImageAspectStencilBit
+}
+
+// Render records atlas uploads (B1), UMA slab sync, B5 blur passes, B3 partial
+// damage, and instanced draw calls onto the triple-buffered command buffer.
+func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameStats, error) {
+	start := time.Now()
+	var stats gpu.FrameStats
+	if r == nil || r.destroyed.Load() || r.dev == nil || r.dev.closed.Load() || r.dev.lost.Load() {
+		return stats, gpu.ErrDeviceLost
+	}
+	if plan == nil {
+		return stats, nil
+	}
+
+	if !plan.Viewport.Empty() && (plan.Viewport.Dx() != r.width || plan.Viewport.Dy() != r.height) {
+		if err := r.Resize(plan.Viewport.Dx(), plan.Viewport.Dy(), plan.Scale); err != nil {
+			return stats, err
+		}
+	}
+	scale := plan.Scale
+	if scale <= 0 {
+		scale = r.scale
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+
+	if r.residency != platform.ResidencyActive {
+		r.purgedBytes = applyResidency(r.dev, platform.ResidencyActive, r.frameSeq.Load(), r.store, &r.atlasSync, nil)
+		r.residency = platform.ResidencyActive
+	}
+
+	needStencil := plan.Flags&scene.PlanHasStencil != 0
+	if needStencil {
+		r.ensureStencilAttachment()
+	}
+
+	slotIdx := int(r.frameIdx % maxInFlight)
+	if r.slotPending[slotIdx] {
+		if waitRes := r.cs.call5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slotIdx])), uintptr(vkTrue), ^uintptr(0)); waitRes != vkSuccess {
+			return stats, r.dev.vkErr("vkWaitForFences", waitRes)
+		}
+		r.slotPending[slotIdx] = false
+		r.store.gcSlot(slotIdx)
+	} else if !r.anySlotPending() {
+		r.store.gcSlot(slotIdx)
+	}
+
+	fullRect := image.Rect(0, 0, r.width, r.height)
+	r.dirtyRects = r.dirtyScratch[:0]
+	fullDamage := plan.FullDamage || plan.BufferAge == 0
+	if !fullDamage {
+		for _, dr := range plan.DamageRects {
+			clamped := dr.Intersect(fullRect)
+			if !clamped.Empty() {
+				r.dirtyRects = append(r.dirtyRects, clamped)
+			}
+		}
+	}
+
+	// Always sync dirty slabs/layers/clips/params/brushes and flush pending atlas/image uploads,
+	// even when len(DamageRects) == 0 && !FullDamage, so incremental updates are never dropped.
+	r.slabs.syncSlot(slotIdx, plan)
+
+	canSkipRender := !fullDamage && len(r.dirtyRects) == 0 &&
+		((r.isOffscreen && r.offscreenTex.layout != vkImageLayoutUndefined && r.offscreenLastFrame != 0) ||
+			(!r.isOffscreen && r.wsi.swapchain != 0 && !r.wsi.hasUndefinedLayout() && !r.wsi.hasUnrenderedImage()))
+	if canSkipRender {
+		r.uploadSlot = slotIdx
+		r.uploadErr = nil
+		r.curCmd = 0
+		r.hasAcquired = false
+		r.store.beginUploads(0, slotIdx)
+		r.atlasSync.Sync(res, r.store)
+		r.syncPlanImages(plan, res, r.frameSeq.Load())
+		r.store.endUploads()
+		if r.uploadErr != nil {
+			r.curCmd = 0
+			return stats, r.uploadErr
+		}
+		if r.curCmd != 0 {
+			if err := r.submitUploadOnly(slotIdx); err != nil {
+				return stats, err
+			}
+		}
+		stats.UploadedBytes = r.store.uploadedBytes
+		stats.StagedCopies = r.store.stagedCopies
+		stats.PurgeableBytes = r.purgedBytes
+		stats.EncodeNS = time.Since(start).Nanoseconds()
+		return stats, nil
+	}
+
+	r.hasAcquired = false
+	r.suboptimal = false
+	var targetImg vkImage
+	var targetVW vkImageView
+	var targetDS vkDescriptorSet
+	var oldTargetLayout uint32
+	if r.isOffscreen {
+		targetImg = r.offscreenTex.img
+		targetVW = r.offscreenTex.view
+		targetDS = r.offscreenTex.descSet
+		oldTargetLayout = r.offscreenTex.layout
+		if r.offscreenLastFrame == 0 {
+			fullDamage = true
+		}
+	} else {
+		if r.wsi.swapchain == 0 {
+			if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
+				return stats, err
+			}
+		}
+		acqRes := r.cs.call6(r.dev.dp.acquireNextImageKHR, r.dev.dev, uintptr(r.wsi.swapchain),
+			^uintptr(0), uintptr(r.imgAvailSems[slotIdx]), 0, uintptr(unsafe.Pointer(&r.curImgIdx)))
+		if acqRes == vkErrorOutOfDateKHR {
+			if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
+				return stats, err
+			}
+			return stats, gpu.ErrFrameSkipped
+		}
+		if acqRes != vkSuccess && acqRes != vkSuboptimalKHR {
+			return stats, r.dev.vkErr("vkAcquireNextImageKHR", acqRes)
+		}
+		r.suboptimal = acqRes == vkSuboptimalKHR
+		r.hasAcquired = true
+		imgIdx := r.curImgIdx
+		targetImg = r.wsi.images[imgIdx]
+		targetVW = r.wsi.views[imgIdx]
+		targetDS = r.wsi.descSets[imgIdx]
+		oldTargetLayout = r.wsi.layouts[imgIdx]
+		if r.wsi.lastFrames[imgIdx] == 0 {
+			fullDamage = true
+		}
+	}
+
+	// Never LOAD an UNDEFINED target image: force fullDamage on first touch.
+	if oldTargetLayout == vkImageLayoutUndefined {
+		fullDamage = true
+	}
+	if fullDamage {
+		r.dirtyRects = append(r.dirtyScratch[:0], fullRect)
+		stats.FullDamage = true
+	}
+	r.curFullDamage = fullDamage
+	stats.DamageRects = uint32(len(r.dirtyRects))
+
+	var damageUnion image.Rectangle
+	if fullDamage {
+		damageUnion = fullRect
+	} else if !plan.DamageUnion.Empty() {
+		damageUnion = plan.DamageUnion.Intersect(fullRect)
+	} else {
+		for _, dr := range r.dirtyRects {
+			damageUnion = damageUnion.Union(dr)
+		}
+	}
+
+	r.uploadSlot = slotIdx
+	r.uploadErr = nil
+	r.curCmd = 0
+	cmd := r.ensureUploadCmd()
+	if cmd == 0 {
+		r.hasAcquired = false
+		return stats, r.uploadErr
+	}
+
+	r.frameIdx++
+	frame := r.frameSeq.Add(1)
+	r.curSlot = slotIdx
+	r.curCmd = cmd
+	r.curTargetImg = targetImg
+	r.curTargetVW = targetVW
+	r.curTargetDS = targetDS
+
+	// Run B1 staged atlas/image uploads.
+	r.store.beginUploads(cmd, slotIdx)
+	r.store.ensureWhiteTex()
+	r.atlasSync.Sync(res, r.store)
+	r.syncPlanImages(plan, res, frame)
+	r.store.endUploads()
+
+	// Transition render target -> COLOR_ATTACHMENT_OPTIMAL.
+	srcStage := uint32(vkPipelineStageTopOfPipeBit)
+	srcAcc := uint32(0)
+	if oldTargetLayout == vkImageLayoutTransferSrcOptimal {
+		srcStage = vkPipelineStageTransferBit
+		srcAcc = vkAccessTransferReadBit
+	} else if oldTargetLayout == vkImageLayoutColorAttachmentOptimal {
+		srcStage = vkPipelineStageColorAttachmentOutputBit
+		srcAcc = vkAccessColorAttachmentWriteBit
+	} else if oldTargetLayout == vkImageLayoutPresentSrcKHR {
+		srcStage = vkPipelineStageBottomOfPipeBit
+		srcAcc = 0
+	} else if oldTargetLayout == vkImageLayoutShaderReadOnlyOptimal {
+		srcStage = vkPipelineStageFragmentShaderBit
+		srcAcc = vkAccessShaderReadBit
+	}
+	if oldTargetLayout != vkImageLayoutColorAttachmentOptimal {
+		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, targetImg, vkImageAspectColorBit,
+			oldTargetLayout, vkImageLayoutColorAttachmentOptimal,
+			srcAcc, vkAccessColorAttachmentReadBit|vkAccessColorAttachmentWriteBit,
+			srcStage, vkPipelineStageColorAttachmentOutputBit)
+	}
+	if needStencil && r.stencilTex.img != 0 && r.stencilTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
+		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.stencilTex.img, stencilAspectMask(r.dev.stencilFmt),
+			r.stencilTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
+			0, vkAccessDepthStencilReadBit|vkAccessDepthStencilWriteBit,
+			vkPipelineStageTopOfPipeBit, vkPipelineStageEarlyFragmentTestsBit)
+		r.stencilTex.layout = vkImageLayoutDepthStencilAttachmentOptimal
+	}
+
+	r.fu = frameUniforms{
+		viewportW:    float32(r.width),
+		viewportH:    float32(r.height),
+		scale:        scale,
+		paramCount:   uint32(len(plan.Params)),
+		clipCount:    uint32(len(plan.Clips)),
+		brushCount:   uint32(len(plan.Brushes)),
+		stopCount:    uint32(len(plan.GradientStops)),
+		xform3DCount: uint32(len(plan.Transforms3D)),
+	}
+
+	var stencilVW vkImageView
+	if needStencil && r.stencilTex.view != 0 {
+		stencilVW = r.stencilTex.view
+	}
+
+	if len(r.dirtyRects) > 0 {
+		clearFull := fullDamage || (len(r.dirtyRects) == 1 && r.dirtyRects[0] == fullRect)
+		renderArea := fullRect
+		colorLoad := uint32(vkAttachmentLoadOpLoad)
+		if clearFull {
+			colorLoad = vkAttachmentLoadOpClear
+		} else if len(r.dirtyRects) == 1 {
+			renderArea = r.dirtyRects[0]
+			colorLoad = vkAttachmentLoadOpClear
+		} else if !damageUnion.Empty() {
+			renderArea = damageUnion
+		}
+		abortRender := func(err error) (gpu.FrameStats, error) {
+			_ = r.cs.call1NoPtr(r.dev.dp.endCommandBuffer, cmd)
+			r.curCmd = 0
+			r.hasAcquired = false
+			return stats, err
+		}
+
+		rootT := vkTargetInfo{
+			img:            targetImg,
+			vw:             targetVW,
+			ds:             targetDS,
+			stencilVW:      stencilVW,
+			stencilImg:     r.stencilTex.img,
+			w:              r.width,
+			h:              r.height,
+			canSample:      targetDS != 0,
+			canTransferSrc: r.isOffscreen || r.wsi.canTransferSrc,
+			needStencil:    stencilVW != 0,
+		}
+
+		defer func() {
+			if len(r.passRTs) > 0 {
+				r.releaseFramePassRTs(frame)
+			}
+		}()
+		if plan.Flags&scene.PlanHasPasses != 0 && len(plan.Passes) > 0 {
+			if err := r.renderPassGraph(cmd, rootT, renderArea, colorLoad, plan, res, scale, frame, damageUnion, &stats); err != nil {
+				return abortRender(err)
+			}
+		} else {
+			r.beginDynamicRenderingRect(cmd, targetVW, stencilVW, r.width, r.height, renderArea, colorLoad, vkAttachmentLoadOpClear)
+			if colorLoad == vkAttachmentLoadOpLoad {
+				r.clearDirtyColorRects(cmd)
+			}
+			st := vkBatchState{}
+			if stencilVW != 0 {
+				st.stBase = stencilModeDisabled
+			}
+			if err := r.encodeBatches(cmd, rootT, &st, plan.Batches, plan, res, scale, frame, damageUnion, &stats); err != nil {
+				r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+				return abortRender(err)
+			}
+			r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+		}
+	}
+	if r.isOffscreen {
+		r.offscreenTex.layout = vkImageLayoutColorAttachmentOptimal
+		if len(r.dirtyRects) > 0 {
+			r.offscreenLastFrame = frame
+		}
+	} else {
+		r.wsi.layouts[r.curImgIdx] = vkImageLayoutColorAttachmentOptimal
+		if len(r.dirtyRects) > 0 {
+			r.wsi.lastFrames[r.curImgIdx] = frame
+		}
+	}
+
+	stats.UploadedBytes = r.store.uploadedBytes
+	stats.StagedCopies = r.store.stagedCopies
+	stats.PurgeableBytes = r.purgedBytes
+	stats.EncodeNS = time.Since(start).Nanoseconds()
+	return stats, nil
+}
+
+// Present finishes recording, submits the Vulkan command buffer onto the shared
+// graphics queue, and presents the swapchain image (when WSI-backed) or waits
+// cleanly on the offscreen fence when headless.
+func (r *Renderer) Present() error {
+	if r == nil || r.destroyed.Load() || r.dev == nil || r.dev.closed.Load() || r.dev.lost.Load() {
+		return gpu.ErrDeviceLost
+	}
+	if r.curCmd == 0 {
+		return nil
+	}
+	cmd := r.curCmd
+	r.curCmd = 0
+	slot := r.curSlot
+
+	if !r.isOffscreen && r.hasAcquired {
+		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.curTargetImg, vkImageAspectColorBit,
+			vkImageLayoutColorAttachmentOptimal, vkImageLayoutPresentSrcKHR,
+			vkAccessColorAttachmentWriteBit, 0,
+			vkPipelineStageColorAttachmentOutputBit, vkPipelineStageBottomOfPipeBit)
+		r.wsi.layouts[r.curImgIdx] = vkImageLayoutPresentSrcKHR
+	}
+
+	if res := r.cs.call1NoPtr(r.dev.dp.endCommandBuffer, cmd); res != vkSuccess {
+		return r.dev.vkErr("vkEndCommandBuffer", res)
+	}
+
+	r.waitStageScratch = vkPipelineStageColorAttachmentOutputBit
+	r.siScratch = vkSubmitInfo{
+		SType:              vkStructureTypeSubmitInfo,
+		CommandBufferCount: 1,
+		PCommandBuffers:    &r.cmds[slot],
+	}
+	if r.hasAcquired {
+		r.siScratch.WaitSemaphoreCount = 1
+		r.siScratch.PWaitSemaphores = &r.imgAvailSems[slot]
+		r.siScratch.PWaitDstStageMask = &r.waitStageScratch
+		r.siScratch.SignalSemaphoreCount = 1
+		r.siScratch.PSignalSemaphores = &r.wsi.renderDoneSems[r.curImgIdx]
+	}
+
+	fence := r.inFlightFences[slot]
+	if res := r.cs.call3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot]))); res != vkSuccess {
+		return r.dev.vkErr("vkResetFences", res)
+	}
+	r.dev.queueMu.Lock()
+	subRes := r.cs.call4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
+	if subRes == vkSuccess {
+		r.slotPending[slot] = true
+	}
+	var presRes vkResult
+	if subRes == vkSuccess && !r.isOffscreen && r.hasAcquired {
+		r.piScratch = vkPresentInfoKHR{
+			SType:              vkStructureTypePresentInfoKHR,
+			WaitSemaphoreCount: 1,
+			PWaitSemaphores:    &r.wsi.renderDoneSems[r.curImgIdx],
+			SwapchainCount:     1,
+			PSwapchains:        &r.wsi.swapchain,
+			PImageIndices:      &r.curImgIdx,
+		}
+		if r.dev.hasIncrementalPresent && !r.curFullDamage && len(r.dirtyRects) > 0 && len(r.dirtyRects) <= len(r.presentRectsScratch) {
+			n := len(r.dirtyRects)
+			for i := 0; i < n; i++ {
+				dr := r.dirtyRects[i]
+				r.presentRectsScratch[i] = vkRectLayerKHR{
+					Offset: vkOffset2D{X: int32(dr.Min.X), Y: int32(dr.Min.Y)},
+					Extent: vkExtent2D{Width: uint32(dr.Dx()), Height: uint32(dr.Dy())},
+					Layer:  0,
+				}
+			}
+			r.presentRegionScratch = vkPresentRegionKHR{
+				RectangleCount: uint32(n),
+				PRectangles:    &r.presentRectsScratch[0],
+			}
+			r.presentRegionsScratch = vkPresentRegionsKHR{
+				SType:          vkStructureTypePresentRegionsKHR,
+				SwapchainCount: 1,
+				PRegions:       &r.presentRegionScratch,
+			}
+			r.piScratch.PNext = uintptr(unsafe.Pointer(&r.presentRegionsScratch))
+		}
+		presRes = r.cs.call2(r.dev.dp.queuePresentKHR, r.dev.queue, uintptr(unsafe.Pointer(&r.piScratch)))
+		runtime.KeepAlive(r)
+	}
+	r.dev.queueMu.Unlock()
+	if subRes != vkSuccess {
+		return r.dev.vkErr("vkQueueSubmit", subRes)
+	}
+	if presRes == vkErrorOutOfDateKHR || presRes == vkSuboptimalKHR || r.suboptimal {
+		if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
+			return err
+		}
+		if presRes == vkErrorOutOfDateKHR {
+			return gpu.ErrFrameSkipped
+		}
+	} else if presRes < 0 {
+		return r.dev.vkErr("vkQueuePresentKHR", presRes)
+	}
+
+	if r.isOffscreen {
+		if res := r.cs.call5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot])), uintptr(vkTrue), ^uintptr(0)); res != vkSuccess {
+			return r.dev.vkErr("vkWaitForFences(offscreen)", res)
+		}
+		r.slotPending[slot] = false
+		r.store.gcSlot(slot)
+	}
+	if r.host != nil && !r.firstSent {
+		r.firstSent = true
+		r.host.FirstFrame()
+	}
+	return nil
+}
+
+// Readback copies the offscreen RGBA8_UNORM color attachment into dst.
+func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
+	if r == nil || r.destroyed.Load() || r.dev == nil || r.dev.closed.Load() || r.dev.lost.Load() {
+		return 0, 0, 0, false
+	}
+	if !r.isOffscreen || r.offscreenTex.img == 0 || r.width <= 0 || r.height <= 0 {
+		return 0, 0, 0, false
+	}
+	stride = r.width * 4
+	need := stride * r.height
+	if len(dst) < need {
+		return stride, r.width, r.height, false
+	}
+
+	if r.curCmd != 0 {
+		if err := r.Present(); err != nil {
+			return 0, 0, 0, false
+		}
+	}
+
+	r.readbackBuf.ensure(&r.cs, r.dev, uint64(need), vkBufferUsageTransferDstBit, vkMemoryPropertyHostCachedBit)
+	if r.readbackBuf.buf == 0 || r.readbackBuf.ptr == nil {
+		return 0, 0, 0, false
+	}
+
+	slot := r.curSlot
+	fence := r.inFlightFences[slot]
+	if r.slotPending[slot] {
+		if r.cs.call5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot])), uintptr(vkTrue), ^uintptr(0)) != vkSuccess {
+			return 0, 0, 0, false
+		}
+		r.slotPending[slot] = false
+		r.store.gcSlot(slot)
+	}
+
+	cmd := r.cmds[slot]
+	_ = r.cs.call3NoPtr(r.dev.dp.resetCommandPool, r.dev.dev, uintptr(r.cmdPools[slot]), 0)
+	r.cbBeginScratch = vkCommandBufferBeginInfo{
+		SType: vkStructureTypeCommandBufferBeginInfo,
+		Flags: vkCommandBufferUsageOneTimeSubmitBit,
+	}
+	r.cs.call2(r.dev.dp.beginCommandBuffer, cmd, uintptr(unsafe.Pointer(&r.cbBeginScratch)))
+
+	oldLayout := r.offscreenTex.layout
+	if oldLayout != vkImageLayoutTransferSrcOptimal {
+		var srcStage, srcAcc uint32
+		switch oldLayout {
+		case vkImageLayoutUndefined:
+			srcStage = vkPipelineStageTopOfPipeBit
+		case vkImageLayoutColorAttachmentOptimal:
+			srcStage = vkPipelineStageColorAttachmentOutputBit
+			srcAcc = vkAccessColorAttachmentWriteBit
+		case vkImageLayoutShaderReadOnlyOptimal:
+			srcStage = vkPipelineStageFragmentShaderBit
+			srcAcc = vkAccessShaderReadBit
+		default:
+			srcStage = vkPipelineStageAllCommandsBit
+			srcAcc = vkAccessColorAttachmentWriteBit
+		}
+		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.offscreenTex.img, vkImageAspectColorBit,
+			oldLayout, vkImageLayoutTransferSrcOptimal,
+			srcAcc, vkAccessTransferReadBit,
+			srcStage, vkPipelineStageTransferBit)
+		r.offscreenTex.layout = vkImageLayoutTransferSrcOptimal
+	}
+
+	r.regScratch = vkBufferImageCopy{
+		BufferRowLength:   uint32(r.width),
+		BufferImageHeight: uint32(r.height),
+		ImageSubresource: vkImageSubresourceLayers{
+			AspectMask: vkImageAspectColorBit,
+			LayerCount: 1,
+		},
+		ImageExtent: vkExtent3D{Width: uint32(r.width), Height: uint32(r.height), Depth: 1},
+	}
+	r.cs.call6(r.dev.dp.cmdCopyImageToBuffer, cmd,
+		uintptr(r.offscreenTex.img), uintptr(vkImageLayoutTransferSrcOptimal),
+		uintptr(r.readbackBuf.buf), 1, uintptr(unsafe.Pointer(&r.regScratch)))
+
+	r.cs.call1NoPtr(r.dev.dp.endCommandBuffer, cmd)
+
+	if r.cs.call3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot]))) != vkSuccess {
+		return 0, 0, 0, false
+	}
+	r.siScratch = vkSubmitInfo{
+		SType:              vkStructureTypeSubmitInfo,
+		CommandBufferCount: 1,
+		PCommandBuffers:    &r.cmds[slot],
+	}
+	r.dev.queueMu.Lock()
+	subRes := r.cs.call4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
+	if subRes == vkSuccess {
+		r.slotPending[slot] = true
+	}
+	r.dev.queueMu.Unlock()
+	if subRes != vkSuccess {
+		_ = r.dev.vkErr("vkQueueSubmit(readback)", subRes)
+		return 0, 0, 0, false
+	}
+	if waitRes := r.cs.call5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot])), uintptr(vkTrue), ^uintptr(0)); waitRes != vkSuccess {
+		_ = r.dev.vkErr("vkWaitForFences(readback)", waitRes)
+		return 0, 0, 0, false
+	}
+	r.slotPending[slot] = false
+	r.store.gcSlot(slot)
+
+	src := unsafe.Slice((*byte)(r.readbackBuf.ptr), need)
+	copy(dst[:need], src)
+	return stride, r.width, r.height, true
+}
+
+func (r *Renderer) clearDirtyColorRects(cmd vkCommandBuffer) {
+	r.clearAttScratch = vkClearAttachment{
+		AspectMask:      vkImageAspectColorBit,
+		ColorAttachment: 0,
+	}
+	for off := 0; off < len(r.dirtyRects); off += len(r.clearRectsScratch) {
+		n := min(len(r.dirtyRects)-off, len(r.clearRectsScratch))
+		for i := 0; i < n; i++ {
+			dr := r.dirtyRects[off+i]
+			r.clearRectsScratch[i] = vkClearRect{
+				Rect: vkRect2D{
+					Offset: vkOffset2D{X: int32(dr.Min.X), Y: int32(dr.Min.Y)},
+					Extent: vkExtent2D{Width: uint32(dr.Dx()), Height: uint32(dr.Dy())},
+				},
+				LayerCount: 1,
+			}
+		}
+		r.cs.call5(r.dev.dp.cmdClearAttachments, cmd,
+			1, uintptr(unsafe.Pointer(&r.clearAttScratch)),
+			uintptr(n), uintptr(unsafe.Pointer(&r.clearRectsScratch[0])))
+	}
+}
+
+func (r *Renderer) clearStencilAttachment(cmd vkCommandBuffer, area image.Rectangle) {
+	if area.Empty() {
+		return
+	}
+	r.clearAttScratch = vkClearAttachment{
+		AspectMask: vkImageAspectStencilBit,
+	}
+	r.clearRectsScratch[0] = vkClearRect{
+		Rect: vkRect2D{
+			Offset: vkOffset2D{X: int32(area.Min.X), Y: int32(area.Min.Y)},
+			Extent: vkExtent2D{Width: uint32(area.Dx()), Height: uint32(area.Dy())},
+		},
+		LayerCount: 1,
+	}
+	r.cs.call5(r.dev.dp.cmdClearAttachments, cmd,
+		1, uintptr(unsafe.Pointer(&r.clearAttScratch)),
+		1, uintptr(unsafe.Pointer(&r.clearRectsScratch[0])))
+}
+
+func (r *Renderer) beginDynamicRenderingArea(cmd vkCommandBuffer, colorVW, stencilVW vkImageView, w, h int, colorLoad, stencilLoad uint32) {
+	r.beginDynamicRenderingRect(cmd, colorVW, stencilVW, w, h, image.Rect(0, 0, w, h), colorLoad, stencilLoad)
+}
+
+func (r *Renderer) beginDynamicRenderingRect(cmd vkCommandBuffer, colorVW, stencilVW vkImageView, w, h int, renderArea image.Rectangle, colorLoad, stencilLoad uint32) {
+	r.curRenderArea = renderArea
+	r.colorAttScratch = vkRenderingAttachmentInfo{
+		SType:       vkStructureTypeRenderingAttachmentInfo,
+		ImageView:   colorVW,
+		ImageLayout: vkImageLayoutColorAttachmentOptimal,
+		LoadOp:      colorLoad,
+		StoreOp:     vkAttachmentStoreOpStore,
+	}
+	var pStencil *vkRenderingAttachmentInfo
+	if stencilVW != 0 {
+		r.stencilAttScratch = vkRenderingAttachmentInfo{
+			SType:       vkStructureTypeRenderingAttachmentInfo,
+			ImageView:   stencilVW,
+			ImageLayout: vkImageLayoutDepthStencilAttachmentOptimal,
+			LoadOp:      stencilLoad,
+			StoreOp:     vkAttachmentStoreOpDontCare,
+		}
+		pStencil = &r.stencilAttScratch
+	}
+	r.riScratch = vkRenderingInfo{
+		SType: vkStructureTypeRenderingInfo,
+		RenderArea: vkRect2D{
+			Offset: vkOffset2D{X: int32(renderArea.Min.X), Y: int32(renderArea.Min.Y)},
+			Extent: vkExtent2D{Width: uint32(renderArea.Dx()), Height: uint32(renderArea.Dy())},
+		},
+		LayerCount:           1,
+		ColorAttachmentCount: 1,
+		PColorAttachments:    &r.colorAttScratch,
+		PStencilAttachment:   pStencil,
+	}
+	r.cs.call2(r.dev.dp.cmdBeginRendering, cmd, uintptr(unsafe.Pointer(&r.riScratch)))
+	r.vpScratch = vkViewport{
+		X:        0,
+		Y:        0,
+		Width:    float32(w),
+		Height:   float32(h),
+		MinDepth: 0,
+		MaxDepth: 1,
+	}
+	r.cs.call4(r.dev.dp.cmdSetViewport, cmd, 0, 1, uintptr(unsafe.Pointer(&r.vpScratch)))
+}
+
+func (r *Renderer) resolveClipMaskDS(hasShapeAtlas bool, layer *scene.LayerGPU, clips []scene.ClipNodeGPU) (vkDescriptorSet, uint32) {
+	if hasShapeAtlas {
+		if page, ok := gpu.ResolveClipMaskPage(*layer, clips); ok {
+			if ds := r.store.atlasDescriptor(scene.AtlasShape, atlas.PageID(page)); ds != 0 {
+				return ds, 1
+			}
+		}
+	}
+	return r.store.whiteTex.descSet, 0
+}
