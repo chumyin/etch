@@ -58,10 +58,11 @@ type stagedUploadStore struct {
 	images     map[uint16]gpuImageTex
 	whiteTex   id
 
-	lastEvictEpoch uint64
-	frameUploaded  uint64
-	frameCopies    uint32
-	needResync     bool
+	lastEvictEpoch   uint64
+	frameUploaded    uint64
+	frameCopies      uint32
+	needResync       bool
+	hasVolatileAtlas bool
 }
 
 func newStagedUploadStore(mtlDev id) *stagedUploadStore {
@@ -269,17 +270,19 @@ func (s *stagedUploadStore) allocStage(size uint64) (buf id, ptr unsafe.Pointer,
 // checkPurgedAtlases inspects tracked GPU atlas textures before AtlasSync.Sync
 // runs; any kind with an MTLPurgeableStateEmpty page has that dead texture
 // retired and its tracking reset via atlasSync.ResetKind so it re-uploads in one pass.
-func (s *stagedUploadStore) checkPurgedAtlases(atlasSync *gpu.AtlasSync) {
-	runtime.LockOSThread()
-	pool := s.cs.poolPush()
-	defer runtime.UnlockOSThread()
-	defer s.cs.poolPop(pool)
+// Active non-volatile pages are only probed on startup or every 64 frames to avoid
+// per-frame kernel purgeable-state synchronization overhead.
+func (s *stagedUploadStore) checkPurgedAtlases(atlasSync *gpu.AtlasSync, frame uint64) {
+	probeNonVolatile := frame <= 4 || frame%64 == 0
+	if !s.hasVolatileAtlas && !probeNonVolatile {
+		return
+	}
 
 	for k := range s.atlasPages {
 		purged := false
 		for p := range s.atlasPages[k] {
 			slot := &s.atlasPages[k][p]
-			if slot.tex == 0 {
+			if slot.tex == 0 || (!slot.volatile && !probeNonVolatile) {
 				continue
 			}
 			state := mtlPurgeableStateKeepCurrent
@@ -298,6 +301,7 @@ func (s *stagedUploadStore) checkPurgedAtlases(atlasSync *gpu.AtlasSync) {
 			atlasSync.ResetKind(scene.AtlasKind(k))
 		}
 	}
+	s.hasVolatileAtlas = false
 }
 
 // sweepEvictedImages retires GPU image textures that were evicted or replaced

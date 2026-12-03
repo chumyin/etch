@@ -862,7 +862,7 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 func (r *Renderer) syncTextures(cmd id, plan *scene.FramePlan, res gpu.Resources, frame uint64) {
 	r.store.beginFrame(cmd, r.curSlot)
 	r.store.ensureWhiteTex()
-	r.store.checkPurgedAtlases(&r.atlasSync)
+	r.store.checkPurgedAtlases(&r.atlasSync, frame)
 	r.atlasSync.Sync(res, r.store)
 	if r.store.needResync {
 		r.atlasSync.Reset()

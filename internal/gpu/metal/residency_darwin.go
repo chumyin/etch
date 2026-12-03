@@ -75,6 +75,7 @@ func applyResidency(
 					atlasSync.ResetKind(scene.AtlasKind(k))
 				}
 			}
+			store.hasVolatileAtlas = false
 			for idKey, img := range store.images {
 				if img.tex == 0 || !img.volatile {
 					continue
@@ -162,6 +163,7 @@ func applyResidency(
 					if !ap.volatile {
 						cs.msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 						ap.volatile = true
+						store.hasVolatileAtlas = true
 					}
 					purgeableBytes += ap.byteSize
 				}
@@ -208,6 +210,7 @@ func applyResidency(
 					if !ap.volatile {
 						cs.msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 						ap.volatile = true
+						store.hasVolatileAtlas = true
 					}
 					purgeableBytes += ap.byteSize
 				}
