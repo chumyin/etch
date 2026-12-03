@@ -379,6 +379,7 @@ type coldShadow struct {
 	shadow      Shadow
 	colorRes    uint32
 	shadowChunk scene.ChunkID
+	clipLayer   scene.LayerID
 }
 
 type coldBlur struct {
@@ -986,6 +987,9 @@ func (v *View) freeColdShadow(cp *coldPaint) {
 	v.freeColorBind(&cs.colorRes)
 	if cs.shadowChunk != 0 && v.surf != nil && v.surf.Scene() != nil {
 		v.surf.Scene().FreeChunk(cs.shadowChunk)
+	}
+	if cs.clipLayer != 0 && v.surf != nil && v.surf.Scene() != nil {
+		v.surf.Scene().Layers().Free(cs.clipLayer)
 	}
 	*cs = coldShadow{}
 	v.freeShadows = append(v.freeShadows, idx)

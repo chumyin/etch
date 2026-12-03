@@ -476,3 +476,83 @@ func TestAuditLayoutBasicStyleFluentAndTestViewHelpers(t *testing.T) {
 	}
 	_ = math.NaN
 }
+
+func TestClippedOuterShadowTracksTransformAndOpacity(t *testing.T) {
+	tx := ui.NewState(float32(0))
+	sc := ui.NewState(float32(1))
+	op := ui.NewState(float32(1))
+	clipped := ui.NewState(true)
+
+	builds := 0
+	tv := mustTestView(t, 240, 160, ui.TestViewOptions{}, func(c *ui.Ctx) {
+		builds++
+		ui.Box(c).Fill().Bg(ui.Hex(0x10141c)).Body(func() {
+			box := ui.Box(c.KeyStr("card")).Pos(20, 20).Size(ui.Fixed(40), ui.Fixed(40)).
+				Radius(10).
+				TransformOrigin(0.5, 0.5).
+				TranslateX(ui.StateFloat(c, tx)).
+				Scale(ui.StateFloat(c, sc)).
+				Opacity(ui.StateFloat(c, op)).
+				Bg(ui.Hex(0x2244aa))
+			if clipped.Get(c) {
+				box.Clip(ui.ClipSquircle).
+					Shadow(ui.Shadow{Blur: 10, OffsetY: 6, Color: ui.HexA(0xffffffdd)})
+			}
+		})
+	})
+
+	tv.StepFrame(0)
+	if err := tv.AuditParity(2); err != nil {
+		t.Fatalf("frame 1 AuditParity: %v", err)
+	}
+	if got := tv.Harness.Surface.Scene().Layers().LiveCount(); got != 3 {
+		t.Fatalf("frame 1: expected 3 live layers (root + transform wrapper + clipLayer), got LiveCount=%d", got)
+	}
+	bgPx := pxAt(tv, 5, 5)
+	if !anyPixelChanged(tv, 24, 62, 56, 72, bgPx) {
+		t.Fatal("frame 1: clipped outer shadow missing below initial card")
+	}
+	if anyPixelChanged(tv, 144, 62, 176, 72, bgPx) {
+		t.Fatal("frame 1: unexpected shadow pixels at untransformed target")
+	}
+
+	// Translate +120 DIP and scale 0.5x around center (Zero Go rebuilds).
+	beforeBuilds := builds
+	tx.Set(120)
+	sc.Set(0.5)
+	tv.StepFrame(16 * time.Millisecond)
+	if builds != beforeBuilds {
+		t.Fatalf("reactive transform triggered %d unexpected rebuilds", builds-beforeBuilds)
+	}
+	if err := tv.AuditParity(2); err != nil {
+		t.Fatalf("frame 2 (translated+scaled) AuditParity: %v", err)
+	}
+	if anyPixelChanged(tv, 18, 18, 62, 74, bgPx) {
+		t.Fatal("frame 2: stale shadow or card remained at initial untransformed bounds")
+	}
+	// Card at tx=120, sc=0.5 occupies [150..170, 30..50]; shadow drops below y=51.
+	if !anyPixelChanged(tv, 152, 52, 168, 62, bgPx) {
+		t.Fatal("frame 2: clipped outer shadow failed to move/scale with card")
+	}
+
+	// Opacity 0 hides both card and its clipped outer shadow with zero ghosting.
+	op.Set(0)
+	tv.StepFrame(16 * time.Millisecond)
+	if err := tv.AuditParity(2); err != nil {
+		t.Fatalf("frame 3 (opacity=0) AuditParity: %v", err)
+	}
+	if anyPixelChanged(tv, 140, 20, 180, 75, bgPx) {
+		t.Fatal("frame 3: ghost shadow or card visible at opacity=0")
+	}
+
+	// Restore and remove clip/shadow cleanly with zero leaked clip layers.
+	op.Set(1)
+	clipped.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	if err := tv.AuditParity(2); err != nil {
+		t.Fatalf("frame 4 (clip removed) AuditParity: %v", err)
+	}
+	if got := tv.Harness.Surface.Scene().Layers().LiveCount(); got != 2 {
+		t.Fatalf("frame 4: expected 2 live layers (root + transform layer) after freeing clipLayer, got LiveCount=%d", got)
+	}
+}

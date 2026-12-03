@@ -280,6 +280,10 @@ func (v *View) cleanupLayerSidecars(n *hotNode) {
 			v.surf.Scene().FreeChunk(cs.shadowChunk)
 			cs.shadowChunk = 0
 		}
+		if cs.clipLayer != 0 {
+			v.surf.Scene().Layers().Free(cs.clipLayer)
+			cs.clipLayer = 0
+		}
 	}
 }
 
@@ -334,36 +338,58 @@ func (v *View) snapRectDIP(x, y, w, h float32) (sx, sy, sw, sh float32) {
 	return x0, y0, sw, sh
 }
 
-func (v *View) syncExternalClippedShadow(id NodeID, parentLayer scene.LayerID, cx, cy float32, active bool) {
+func (v *View) syncClippedOuterShadow(id NodeID, outerLayer scene.LayerID, sw, sh float32, clipFlags scene.LayerFlags, radii [4]float32, active bool) scene.LayerID {
 	n := &v.nodes[id]
 	if n.coldPaint == 0 || v.coldPaints[n.coldPaint].shadowIdx == 0 {
-		return
+		return outerLayer
 	}
 	cs := &v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx]
 	sc := v.surf.Scene()
-	if !active || n.rect[2] <= 0 || n.rect[3] <= 0 {
+	if !active || sw <= 0 || sh <= 0 {
 		if cs.shadowChunk != 0 {
 			sc.FreeChunk(cs.shadowChunk)
 			cs.shadowChunk = 0
 		}
-		return
+		if cs.clipLayer != 0 {
+			sc.Layers().Free(cs.clipLayer)
+			cs.clipLayer = 0
+		}
+		return outerLayer
 	}
-	sx, sy, sw, sh := v.snapRectDIP(cx, cy, n.rect[2], n.rect[3])
 	v.primBuf = v.primBuf[:0]
-	v.appendOuterShadowPrimitive(cs, v.nodeRadii(n), parentLayer, sx, sy, sw, sh, n.dirty&nodeDirtyBuild != 0)
+	v.appendOuterShadowPrimitive(cs, radii, outerLayer, 0, 0, sw, sh, n.dirty&nodeDirtyBuild != 0)
 	if len(v.primBuf) == 0 {
 		if cs.shadowChunk != 0 {
 			sc.FreeChunk(cs.shadowChunk)
 			cs.shadowChunk = 0
 		}
-		return
+		if cs.clipLayer != 0 {
+			sc.Layers().Free(cs.clipLayer)
+			cs.clipLayer = 0
+		}
+		return outerLayer
 	}
 	if cs.shadowChunk == 0 {
-		cs.shadowChunk = sc.AllocChunk(parentLayer, n.zOrder, v.primBuf)
-		return
+		cs.shadowChunk = sc.AllocChunk(outerLayer, -1, v.primBuf)
+	} else {
+		sc.SetChunkLayer(cs.shadowChunk, outerLayer, -1)
+		sc.UpdateChunk(cs.shadowChunk, v.primBuf)
 	}
-	sc.SetChunkLayer(cs.shadowChunk, parentLayer, n.zOrder)
-	sc.UpdateChunk(cs.shadowChunk, v.primBuf)
+	clipDesc := scene.LayerDesc{
+		Parent:     outerLayer,
+		Flags:      scene.LayerVisible | scene.LayerSnapOnSettle | clipFlags,
+		ZOrder:     0,
+		Opacity:    1,
+		Transform:  scene.Transform2D{1, 0, 0, 1, 0, 0},
+		ClipBounds: geom.RectF{X: 0, Y: 0, W: float64(sw), H: float64(sh)},
+		ClipRadii:  radii,
+	}
+	if cs.clipLayer == 0 {
+		cs.clipLayer, _ = sc.Layers().Alloc(clipDesc)
+	} else {
+		sc.Layers().Set(cs.clipLayer, clipDesc)
+	}
+	return cs.clipLayer
 }
 
 func (v *View) minBgZForContainer(n *hotNode) int32 {
@@ -545,20 +571,17 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	clippedOuterShadow := false
 	var layerW, layerH float32
 	if needsLayer {
-		hasClip := n.coldLayer != 0 && v.coldLayers[n.coldLayer].clip != ClipNone
+		hasClip := (n.coldLayer != 0 && v.coldLayers[n.coldLayer].clip != ClipNone) ||
+			n.layoutFlags&layoutFlagScroll != 0 ||
+			v.nodeHasAnchor(n)
 		hasOuterShadow := n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 &&
 			v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx].shadow.Blur > 0 &&
 			!v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx].shadow.Inset
 		clippedOuterShadow = hasClip && hasOuterShadow
-		if clippedOuterShadow {
-			// Emit outer shadow into layerParent BEFORE creating/placing child clip layer so it isn't clipped away.
-			v.syncExternalClippedShadow(id, layerParent, cx, cy, true)
-		} else {
-			v.syncExternalClippedShadow(id, layerParent, cx, cy, false)
-		}
 		var sx float32
 		var sy float32
-		sx, sy, layerW, layerH = v.syncNodeLayer(id, layerParent, cx, cy)
+		var clipFlags scene.LayerFlags
+		sx, sy, layerW, layerH, clipFlags = v.syncNodeLayer(id, layerParent, cx, cy, clippedOuterShadow)
 		if isPortal {
 			v.setPortalLayer(id, v.nodes[id].layer, v.portalEffectiveZ(id))
 		}
@@ -569,7 +592,9 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 				v.freeColdSticky(&v.coldLayouts[n.coldLayout])
 			}
 		}
-		effLayer = n.layer
+		// Keep transform/opacity bindings on n.layer while hosting the outer shadow
+		// unclipped inside n.layer (z = -1) and moving node clipping onto cs.clipLayer (z = 0).
+		effLayer = v.syncClippedOuterShadow(id, n.layer, layerW, layerH, clipFlags, v.nodeRadii(n), clippedOuterShadow)
 		childOX, childOY = 0, 0
 	} else {
 		v.cleanupUnlayered(id)
@@ -1451,7 +1476,7 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 	return p, 0, false
 }
 
-func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32) (sx, sy, sw, sh float32) {
+func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32, splitOuterShadowClip bool) (sx, sy, sw, sh float32, clipFlags scene.LayerFlags) {
 	sc := v.surf.Scene()
 	tbl := v.surf.Bindings()
 	n := &v.nodes[id]
@@ -1492,6 +1517,12 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 		} else {
 			flags |= scene.LayerClipRect
 		}
+	}
+	const layerClipMask = scene.LayerClipRect | scene.LayerClipRounded | scene.LayerClipSquircle
+	clipFlags = flags & layerClipMask
+	hasClip := !splitOuterShadowClip && clipFlags != 0
+	if splitOuterShadowClip {
+		flags &^= layerClipMask
 	}
 
 	txVal, tyVal := float32(0), float32(0)
@@ -1598,15 +1629,14 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 		if cl != nil && cl.layerBind != 0 {
 			v.freeColdLayerBindingsOnly(cl)
 		}
-		return sx, sy, sw, sh
+		return sx, sy, sw, sh, clipFlags
 	}
 
-	hasClip := (cl != nil && cl.clip != ClipNone) || n.layoutFlags&layoutFlagScroll != 0 || v.nodeHasAnchor(n)
 	if n.dirty&nodeDirtyBuild == 0 && cl.layerBind != 0 {
 		tbl.SetLayerBaseExact(cl.layerBind, baseX, baseY, sxVal, syVal, rotVal, baseOp)
 		tbl.SetLayerOrigin(cl.layerBind, origX, origY)
 		tbl.SetLayerClip(cl.layerBind, hasClip, flags, desc.ClipBounds, radii, 0)
-		return sx, sy, sw, sh
+		return sx, sy, sw, sh, clipFlags
 	}
 
 	spec := binding.LayerBindingSpec{
@@ -1654,7 +1684,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32)
 	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerScaleY, cl.sy)
 	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerRot, cl.rot)
 	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerOpacity, cl.op)
-	return sx, sy, sw, sh
+	return sx, sy, sw, sh, clipFlags
 }
 
 func (v *View) coldLayerHasBindings(cl *coldLayer) bool {
