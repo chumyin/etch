@@ -101,6 +101,7 @@ type Index struct {
 	singleLayer        uint16
 	isSingleLayer      bool
 	hasPrepared        bool
+	preparedHasPlan    bool
 	needsSort          bool
 	needsOrderCheck    bool
 	regionsDirty       bool
@@ -134,6 +135,7 @@ func (x *Index) Reset() {
 	x.singleLayer = 0
 	x.isSingleLayer = false
 	x.hasPrepared = false
+	x.preparedHasPlan = false
 	x.needsSort = false
 	x.needsOrderCheck = false
 	x.indexDirty = false
@@ -603,10 +605,12 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport geom.RectF) {
 
 	x.preparedVP = viewport
 	if plan != nil {
+		x.preparedHasPlan = true
 		x.preparedLayerVer = plan.LayersVersion
 		x.preparedResolveSeq = plan.LayersResolveSeq
 		x.preparedOrderSeq = plan.LayerOrderSeq
 	} else {
+		x.preparedHasPlan = false
 		x.preparedLayerVer = 0
 		x.preparedResolveSeq = 0
 		x.preparedOrderSeq = 0
@@ -616,11 +620,13 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport geom.RectF) {
 }
 
 func (x *Index) ensurePrepared(plan *scene.FramePlan, viewport geom.RectF) {
-	layerChanged := false
+	layerChanged := x.preparedHasPlan
 	if plan != nil {
-		layerChanged = x.preparedLayerVer != plan.LayersVersion ||
+		layerChanged = !x.preparedHasPlan ||
+			x.preparedLayerVer != plan.LayersVersion ||
 			x.preparedResolveSeq != plan.LayersResolveSeq ||
-			(plan.LayerOrderSeq != 0 && x.preparedOrderSeq != plan.LayerOrderSeq)
+			(plan.LayerOrderSeq != 0 && x.preparedOrderSeq != plan.LayerOrderSeq) ||
+			len(x.preparedLayers) != len(plan.Layers)+1
 	}
 	if x.dirty || !x.hasPrepared || x.preparedVP != viewport || len(x.prepared) != len(x.regions) ||
 		len(x.preparedLayers) == 0 || layerChanged {

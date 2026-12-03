@@ -117,10 +117,37 @@ func (r *Router) HoveredChain(dst []uint64) []uint64 {
 	return out
 }
 
-func (r *Router) Pressed() uint64     { return r.pressedNode }
-func (r *Router) Captured() uint64    { return r.capturedNode }
-func (r *Router) Focused() uint64     { return r.focusedNode }
-func (r *Router) Cursor() geom.Cursor { return r.cursor }
+// Pressed returns the currently pressed NodeID (0 if none).
+func (r *Router) Pressed() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.pressedNode
+}
+
+// Captured returns the currently pointer-captured NodeID (0 if none).
+func (r *Router) Captured() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.capturedNode
+}
+
+// Focused returns the currently keyboard-focused NodeID (0 if none).
+func (r *Router) Focused() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.focusedNode
+}
+
+// Cursor returns the active cursor shape resolved by the router.
+func (r *Router) Cursor() geom.Cursor {
+	if r == nil {
+		return geom.CursorDefault
+	}
+	return r.cursor
+}
 
 // ModalDepth returns the number of active modal barriers on r.
 func (r *Router) ModalDepth() int {
@@ -227,6 +254,9 @@ func (r *Router) InvalidateNode(nodeID uint64, tbl *binding.Table, mot *motion.M
 
 // SetFocus transfers keyboard focus to nodeID (0 clears focus) and updates LookFocused.
 func (r *Router) SetFocus(nodeID uint64, look binding.LookID, tbl *binding.Table, mot *motion.Manager) bool {
+	if nodeID == 0 {
+		look = 0
+	}
 	if r == nil || (r.focusedNode == nodeID && r.focusedLook == look) {
 		return false
 	}
