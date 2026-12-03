@@ -412,7 +412,6 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 	}
 
 	// Emit PassOps & DrawBatches for each PassNode using a 2-cursor merge over sorted chunks & child passes.
-	prims := s.slab.prims
 	for p := 0; p < numPasses; p++ {
 		pn := &s.passes[p]
 		opStart := uint32(len(s.passOps))
@@ -441,44 +440,7 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 					if cChild != -1 && s.layerZ[sl.layer] >= childRank {
 						break
 					}
-					layer := s.resolvedLayers[sl.layer]
-					clip := layer.ClipTier()
-					var bflags uint8
-					if layer.IsTransform3D() {
-						bflags |= BatchFlag3D
-					}
-					if sl.hasGradient() {
-						s.planFlags |= PlanHasGradients
-					}
-					if layer.HasClipChain() {
-						s.planFlags |= PlanHasClipChains
-						if s.planFlags&PlanHasClipMask == 0 {
-							idx := layer.ClipAux
-							for step := 0; step < 8 && idx != ClipNodeNone && int(idx) < len(s.clips); step++ {
-								cn := s.clips[idx]
-								if ClipTier(cn.Tier) == ClipA8Mask {
-									s.planFlags |= PlanHasClipMask
-									break
-								}
-								idx = cn.ParentIndex
-							}
-						}
-					}
-					is3D := bflags&BatchFlag3D != 0
-					runStart := sl.start
-					runShader, runKind, runPage := normalizeBatchKey(prims[runStart], is3D)
-					end := sl.start + sl.count
-					for i := runStart + 1; i < end; i++ {
-						sh, ak, ap := normalizeBatchKey(prims[i], is3D)
-						if sh == ShaderBackdropBlur || runShader == ShaderBackdropBlur || sh != runShader || ak != runKind || ap != runPage {
-							s.appendBatchBounded(minBatchIdx, sl.layer, clip, bflags, runStart, i-runStart, runShader, runKind, runPage)
-							runStart = i
-							runShader = sh
-							runKind = ak
-							runPage = ap
-						}
-					}
-					s.appendBatchBounded(minBatchIdx, sl.layer, clip, bflags, runStart, end-runStart, runShader, runKind, runPage)
+					s.emitChunkBatches(sl, minBatchIdx)
 					ci++
 				}
 				batchCount := uint32(len(s.batches)) - batchStart
