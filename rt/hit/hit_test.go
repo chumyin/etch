@@ -3,6 +3,8 @@ package hit
 import (
 	"image"
 	"math"
+	"math/rand/v2"
+	"reflect"
 	"testing"
 	"time"
 	"unsafe"
@@ -1193,5 +1195,283 @@ func TestHitIndexPlanTransitionToNilAndRouterNilAndFocusClear(t *testing.T) {
 	}
 	if !rt.SetFocus(0, look, tbl, mot) || rt.Focused() != 0 || tbl.LookFlagsOf(look)&binding.LookFocused != 0 {
 		t.Fatalf("expected SetFocus(0, look) to clear LookFocused, flags=%v focused=%d", tbl.LookFlagsOf(look), rt.Focused())
+	}
+}
+
+func assertNoGoPointers(t *testing.T, typ reflect.Type, path string) {
+	t.Helper()
+	switch typ.Kind() {
+	case reflect.Ptr, reflect.UnsafePointer, reflect.Func, reflect.Map, reflect.Slice, reflect.String, reflect.Interface, reflect.Chan:
+		t.Fatalf("%s contains Go pointer/reference type %v (%v)", path, typ, typ.Kind())
+	case reflect.Array:
+		assertNoGoPointers(t, typ.Elem(), path+"[]")
+	case reflect.Struct:
+		for i := range typ.NumField() {
+			f := typ.Field(i)
+			assertNoGoPointers(t, f.Type, path+"."+f.Name)
+		}
+	}
+}
+
+func TestHitRegionCoreNoscanAndSparseCustomHit(t *testing.T) {
+	assertNoGoPointers(t, reflect.TypeOf(hitRegionCore{}), "hitRegionCore")
+
+	vp := geom.RectF{X: 0, Y: 0, W: 400, H: 400}
+	idx := NewIndex()
+	hitOdd := func(lx, ly float32) bool { return int(lx+ly)%2 == 1 }
+	hitLeft := func(lx, ly float32) bool { return lx < 25 }
+	hitRight := func(lx, ly float32) bool { return lx >= 25 }
+
+	// Duplicate NodeIDs and zero NodeIDs with distinct CustomHit callbacks.
+	idx.Add(Region{NodeID: 0, Bounds: geom.RectF{X: 0, Y: 0, W: 50, H: 50}, Flags: FlagHoverable, CustomHit: hitLeft})
+	idx.Add(Region{NodeID: 0, Bounds: geom.RectF{X: 0, Y: 0, W: 50, H: 50}, Flags: FlagHoverable, CustomHit: hitRight})
+	idx.Add(Region{NodeID: 7, Owner: 1, Bounds: geom.RectF{X: 0, Y: 0, W: 50, H: 50}, Flags: FlagHoverable, CustomHit: hitLeft})
+	idx.Add(Region{NodeID: 7, Owner: 2, Bounds: geom.RectF{X: 0, Y: 0, W: 50, H: 50}, Flags: FlagHoverable, CustomHit: hitRight})
+	idx.Add(Region{NodeID: 9, Owner: 1, Bounds: geom.RectF{X: 100, Y: 100, W: 50, H: 50}, Flags: FlagHoverable, CustomHit: hitOdd})
+
+	if len(idx.customHits) != 5 {
+		t.Fatalf("customHits len = %d, want 5", len(idx.customHits))
+	}
+	if r, ok := idx.HitTest(nil, vp, 10, 10); !ok || r.NodeID != 7 || r.Owner != 1 {
+		t.Fatalf("expected dup NodeID=7 Owner=1 at (10,10), got %+v ok=%v", r, ok)
+	}
+	if r, ok := idx.HitTest(nil, vp, 35, 10); !ok || r.NodeID != 7 || r.Owner != 2 {
+		t.Fatalf("expected dup NodeID=7 Owner=2 at (35,10), got %+v ok=%v", r, ok)
+	}
+
+	// UpdateRegion swapping CustomHit func -> new func -> nil -> func.
+	if !idx.UpdateRegion(Region{NodeID: 9, Owner: 1, Bounds: geom.RectF{X: 100, Y: 100, W: 50, H: 50}, Flags: FlagHoverable, CustomHit: func(lx, ly float32) bool { return lx > 120 }}) {
+		t.Fatal("UpdateRegion failed")
+	}
+	if _, ok := idx.HitTest(nil, vp, 110, 110); ok {
+		t.Fatal("expected miss at (110,110) after CustomHit update")
+	}
+	if r, ok := idx.HitTest(nil, vp, 130, 110); !ok || r.NodeID != 9 {
+		t.Fatalf("expected hit at (130,110) after CustomHit update, got %+v ok=%v", r, ok)
+	}
+	if !idx.UpdateRegion(Region{NodeID: 9, Owner: 1, Bounds: geom.RectF{X: 100, Y: 100, W: 50, H: 50}, Flags: FlagHoverable, CustomHit: nil}) {
+		t.Fatal("UpdateRegion clear CustomHit failed")
+	}
+	if r, ok := idx.HitTest(nil, vp, 110, 110); !ok || r.NodeID != 9 {
+		t.Fatalf("expected hit at (110,110) after clearing CustomHit, got %+v ok=%v", r, ok)
+	}
+
+	// RemoveOwner releases CustomHit slots to free-list and clears closure pointers.
+	if removed := idx.RemoveOwner(1); removed != 2 {
+		t.Fatalf("RemoveOwner(1) = %d, want 2", removed)
+	}
+	if len(idx.freeCustomHits) == 0 {
+		t.Fatal("expected freed CustomHit slots in freeCustomHits")
+	}
+	idx.Reset()
+	if len(idx.customHits) != 0 || len(idx.freeCustomHits) != 0 {
+		t.Fatalf("Reset did not clear customHits: len=%d free=%d", len(idx.customHits), len(idx.freeCustomHits))
+	}
+}
+
+func assertRegionsMatchParity(t *testing.T, label string, got, want []Region) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: hit count mismatch: grid=%d linear=%d", label, len(got), len(want))
+	}
+	for i := range got {
+		g, w := got[i], want[i]
+		if g.NodeID != w.NodeID || g.Layer != w.Layer || g.Owner != w.Owner ||
+			g.Flags != w.Flags || g.ZOrder != w.ZOrder || g.Order != w.Order ||
+			g.Bounds != w.Bounds || (g.CustomHit != nil) != (w.CustomHit != nil) {
+			t.Fatalf("%s[%d]: mismatch grid=%+v linear=%+v", label, i, g, w)
+		}
+	}
+}
+
+func TestHitSpatialGridParityWithLinear(t *testing.T) {
+	sc := scene.NewScene(nil)
+	smallLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Flags:     scene.LayerVisible,
+		ZOrder:    1,
+		Opacity:   1,
+		Transform: scene.IdentityTransform(),
+	})
+	scrollLayer1, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		ZOrder:     2,
+		Opacity:    1,
+		Transform:  scene.IdentityTransform(),
+		ClipBounds: geom.RectF{X: 20, Y: 20, W: 760, H: 560},
+	})
+	scrollLayer2, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible | scene.LayerClipRounded,
+		ZOrder:     3,
+		Opacity:    1,
+		Transform:  scene.TranslateTransform(40, 30),
+		ClipBounds: geom.RectF{X: 0, Y: 0, W: 500, H: 400},
+		ClipRadii:  [4]float32{24, 24, 24, 24},
+	})
+	overlayLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Flags:     scene.LayerVisible,
+		ZOrder:    4,
+		Opacity:   1,
+		Transform: scene.IdentityTransform(),
+	})
+
+	compiled := sc.Compile(image.Rect(0, 0, 800, 600), 1, 1)
+	plan := *compiled
+	plan.Layers = append([]scene.LayerGPU(nil), compiled.Layers...)
+	vp := geom.RectF{X: 0, Y: 0, W: 800, H: 600}
+
+	idxGrid := NewIndex()
+	idxLin := NewIndex()
+	addBoth := func(r Region) {
+		idxGrid.Add(r)
+		idxLin.Add(r)
+	}
+
+	rng := rand.New(rand.NewPCG(42, 99))
+	// Small layer (< 128).
+	for i := range 20 {
+		addBoth(Region{
+			NodeID: uint64(100 + i),
+			Layer:  smallLayer,
+			Bounds: geom.RectF{X: float64(i * 35), Y: float64((i % 4) * 120), W: 60, H: 90},
+			Flags:  FlagHoverable | FlagScrollable,
+			ZOrder: int32(i % 5),
+		})
+	}
+	// Large layer 1 (>= 128) with mixed FlagOpaque, FlagExplicitZ, FlagPassThrough, Radii, HitSlop, CustomHit, and oversize region.
+	addBoth(Region{
+		NodeID: 5000,
+		Layer:  scrollLayer1,
+		Bounds: geom.RectF{X: 0, Y: 0, W: 2400, H: 3000},
+		Flags:  FlagHoverable | FlagScrollable,
+		ZOrder: -10,
+	})
+	for i := range 320 {
+		x := float64(rng.IntN(2000))
+		y := float64(rng.IntN(2600))
+		w := float64(20 + rng.IntN(140))
+		h := float64(16 + rng.IntN(80))
+		flags := FlagHoverable | FlagPressable
+		if i%3 == 0 {
+			flags |= FlagOpaque
+		}
+		if i%13 == 0 {
+			flags |= FlagPassThrough
+		}
+		if i%17 == 0 {
+			flags |= FlagExplicitZ
+		}
+		var radii [4]float32
+		if i%7 == 0 {
+			radii = [4]float32{6, 6, 6, 6}
+		}
+		var slop [4]float32
+		if i%9 == 0 {
+			slop = [4]float32{3, 3, 3, 3}
+		}
+		var custom func(float32, float32) bool
+		if i%19 == 0 {
+			custom = func(lx, ly float32) bool { return int(lx+ly)%2 == 0 }
+		}
+		addBoth(Region{
+			NodeID:    uint64(1000 + i),
+			Layer:     scrollLayer1,
+			Bounds:    geom.RectF{X: x, Y: y, W: w, H: h},
+			HitSlop:   slop,
+			Radii:     radii,
+			Flags:     flags,
+			ZOrder:    int32(rng.IntN(40) - 10),
+			CustomHit: custom,
+		})
+	}
+	// Large layer 2 (>= 128) overlapping layer 1 with ExplicitZ regions.
+	for i := range 180 {
+		x := float64(rng.IntN(800))
+		y := float64(rng.IntN(900))
+		flags := FlagHoverable
+		if i%4 == 0 {
+			flags |= FlagOpaque
+		}
+		if i%11 == 0 {
+			flags |= FlagExplicitZ
+		}
+		addBoth(Region{
+			NodeID: uint64(3000 + i),
+			Layer:  scrollLayer2,
+			Bounds: geom.RectF{X: x, Y: y, W: 70, H: 40},
+			Flags:  flags,
+			ZOrder: int32(rng.IntN(30)),
+		})
+	}
+	// Small overlay layer + out-of-range fallback layer.
+	addBoth(Region{
+		NodeID: 9001,
+		Layer:  overlayLayer,
+		Bounds: geom.RectF{X: 300, Y: 200, W: 120, H: 80},
+		Flags:  FlagHoverable | FlagOpaque,
+		ZOrder: 5,
+	})
+	addBoth(Region{
+		NodeID: 9002,
+		Layer:  scene.LayerID(99),
+		Bounds: geom.RectF{X: 100, Y: 100, W: 80, H: 80},
+		Flags:  FlagHoverable,
+	})
+
+	idxGrid.Prepare(&plan, vp)
+	idxLin.Prepare(&plan, vp)
+	// Force idxLin to stay on the linear scan path while sharing exact same prepared order/AABBs.
+	idxLin.ensureGridMeta(len(plan.Layers))
+	idxLin.hasAnyGrid = false
+
+	// Run initial query so idxGrid lazily builds grids for scrollLayer1 and scrollLayer2.
+	_, _ = idxGrid.HitTest(&plan, vp, 250, 250)
+	if !idxGrid.layerGridActive[scrollLayer1] || !idxGrid.layerGridActive[scrollLayer2] {
+		t.Fatal("expected spatial grids active for >= 128 region layers")
+	}
+	if !idxGrid.layerGrids[scrollLayer1].built || !idxGrid.layerGrids[scrollLayer2].built {
+		t.Fatal("expected grids to be built lazily on query")
+	}
+
+	var gridAll, linAll, gridScroll, linScroll []Region
+	scrollOffsets := [][2]float32{{0, 0}, {0, -240}, {-150, -600}, {-400, -1200}}
+	for step, off := range scrollOffsets {
+		if step > 0 {
+			plan.Layers[scrollLayer1].Transform = scene.TranslateTransform(off[0], off[1])
+			plan.Layers[scrollLayer2].Transform = scene.TranslateTransform(40+off[0]*0.5, 30+off[1]*0.5)
+			plan.LayersVersion++
+
+			// Clear built flags? NO — verify Prepare does NOT invalidate built grids on transform-only update!
+			idxGrid.Prepare(&plan, vp)
+			idxLin.Prepare(&plan, vp)
+			if !idxGrid.gridMetaValid || !idxGrid.layerGrids[scrollLayer1].built || !idxGrid.layerGrids[scrollLayer2].built {
+				t.Fatalf("step %d: transform-only Prepare invalidated spatial grids", step)
+			}
+		}
+
+		for q := range 120 {
+			px := float32(rng.IntN(820) - 10)
+			py := float32(rng.IntN(620) - 10)
+
+			gTop, gOK := idxGrid.HitTest(&plan, vp, px, py)
+			lTop, lOK := idxLin.HitTest(&plan, vp, px, py)
+			if gOK != lOK {
+				t.Fatalf("step=%d q=%d (%.1f,%.1f): HitTest ok mismatch: grid=%v lin=%v", step, q, px, py, gOK, lOK)
+			}
+			if gOK {
+				assertRegionsMatchParity(t, "HitTest", []Region{gTop}, []Region{lTop})
+			}
+
+			gridAll = idxGrid.HitTestAll(gridAll[:0], &plan, vp, px, py)
+			linAll = idxLin.HitTestAll(linAll[:0], &plan, vp, px, py)
+			assertRegionsMatchParity(t, "HitTestAll", gridAll, linAll)
+
+			gridScroll = idxGrid.HitTestScroll(gridScroll[:0], &plan, vp, px, py)
+			linScroll = idxLin.HitTestScroll(linScroll[:0], &plan, vp, px, py)
+			assertRegionsMatchParity(t, "HitTestScroll", gridScroll, linScroll)
+		}
 	}
 }

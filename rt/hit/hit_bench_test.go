@@ -96,3 +96,71 @@ func BenchmarkHitScrollPrepare3000(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkHitPanAndSweep5000Regions(b *testing.B) {
+	const n = 5000
+	vpRect := image.Rect(0, 0, 1440, 900)
+	vp := geom.RectF{X: 0, Y: 0, W: 1440, H: 900}
+
+	sc := scene.NewScene(nil)
+	scrollLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		ZOrder:     1,
+		Opacity:    1,
+		Transform:  scene.IdentityTransform(),
+		ClipBounds: vp,
+	})
+	overlayLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:     0,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		ZOrder:     2,
+		Opacity:    1,
+		Transform:  scene.IdentityTransform(),
+		ClipBounds: geom.RectF{X: 1120, Y: 0, W: 320, H: 900},
+	})
+	compiled := sc.Compile(vpRect, 1, 1)
+	plan := *compiled
+	plan.Layers = append([]scene.LayerGPU(nil), compiled.Layers...)
+
+	idx := NewIndex()
+	for i := range n {
+		col := i % 5
+		row := i / 5
+		idx.Add(Region{
+			NodeID:     uint64(i + 1),
+			Layer:      scrollLayer,
+			Owner:      1,
+			Bounds:     geom.RectF{X: float64(col * 220), Y: float64(row * 24), W: 200, H: 24},
+			Flags:      FlagHoverable | FlagPressable | FlagOpaque,
+			HasHandler: true,
+		})
+	}
+	for i := range 8 {
+		idx.Add(Region{
+			NodeID: uint64(10000 + i),
+			Layer:  overlayLayer,
+			Owner:  2,
+			Bounds: geom.RectF{X: 1140, Y: float64(20 + i*40), W: 260, H: 32},
+			Flags:  FlagHoverable | FlagOpaque,
+		})
+	}
+
+	// Warm up Prepare + lazy spatial grid build + mergeStreams capacity.
+	idx.Prepare(&plan, vp)
+	_, _ = idx.HitTest(&plan, vp, 100, 100)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		scrollY := -float32((i % 800) * 18)
+		plan.Layers[scrollLayer].Transform = scene.TranslateTransform(0, scrollY)
+		plan.LayersVersion++
+		px := float32(100 + (i%5)*220)
+		py := float32(10 + (i%30)*24)
+		r, ok := idx.HitTest(&plan, vp, px, py)
+		if !ok || r.NodeID == 0 {
+			b.Fatalf("expected valid hit at (%v, %v) on iter %d (scrollY=%v)", px, py, i, scrollY)
+		}
+	}
+}

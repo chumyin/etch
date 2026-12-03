@@ -139,15 +139,15 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport geom.RectF) {
 	needSort := x.needsSort
 	if !needSort && n > 1 && (orderSeqChanged || x.needsOrderCheck) {
 		for i := 1; i < n; i++ {
-			if compareRegionKey(&x.regions[i-1], &x.regions[i], plan) > 0 {
+			if compareCoreKey(&x.regions[i-1], &x.regions[i], plan) > 0 {
 				needSort = true
 				break
 			}
 		}
 	}
 	if needSort {
-		slices.SortStableFunc(x.regions, func(a, b Region) int {
-			return compareRegionKey(&a, &b, plan)
+		slices.SortStableFunc(x.regions, func(a, b hitRegionCore) int {
+			return compareCoreKey(&a, &b, plan)
 		})
 		x.needsSort = false
 		x.indexDirty = true
@@ -197,6 +197,7 @@ func (x *Index) Prepare(plan *scene.FramePlan, viewport geom.RectF) {
 		x.singleLayer = singleLayer
 		x.isSingleLayer = isSingleLayer
 		x.regionsDirty = false
+		x.gridMetaValid = false
 	}
 
 	x.preparedVP = viewport
@@ -266,7 +267,7 @@ func (x *Index) prepareLayerPoints(plan *scene.FramePlan, px, py float32) {
 	}
 }
 
-func expandedLocalBounds(r *Region) (x, y, w, h float32, ok bool) {
+func expandedLocalBounds(r *hitRegionCore) (x, y, w, h float32, ok bool) {
 	lx0 := float32(r.Bounds.X) - r.HitSlop[3]
 	ly0 := float32(r.Bounds.Y) - r.HitSlop[0]
 	lx1 := float32(r.Bounds.X+r.Bounds.W) + r.HitSlop[1]
@@ -275,8 +276,8 @@ func expandedLocalBounds(r *Region) (x, y, w, h float32, ok bool) {
 	return lx0, ly0, w, h, w > 0 && h > 0
 }
 
-func regionIsInert(r *Region) bool {
-	return r.Flags == 0 && !r.HasHandler && r.Look == 0 && r.Cursor == 0 && !r.ScrollX.IsValid() && !r.ScrollY.IsValid() && r.CustomHit == nil
+func regionIsInert(r *hitRegionCore) bool {
+	return r.Flags == 0 && !r.HasHandler && r.Look == 0 && r.Cursor == 0 && !r.ScrollX.IsValid() && !r.ScrollY.IsValid() && r.CustomHitID == 0
 }
 
 func pointMatchesLayerClip(plan *scene.FramePlan, p *preparedLayer, px, py float32) bool {

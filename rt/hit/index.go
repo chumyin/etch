@@ -57,13 +57,84 @@ type Region struct {
 	CustomHit func(localX, localY float32) bool
 }
 
+// hitRegionCore holds all pointer-free value fields of a Region so the hot
+// region slice has zero Go pointers (noscan) and never triggers GC scanning.
+type hitRegionCore struct {
+	NodeID      uint64
+	Layer       scene.LayerID
+	Look        binding.LookID
+	ScopeID     uint32
+	Owner       uint32
+	ScrollX     motion.TrackID
+	ScrollY     motion.TrackID
+	Bounds      geom.RectF // layer-local DIPs
+	HitSlop     [4]float32 // optional outward hit expansion [top, right, bottom, left] in local DIPs
+	Radii       [4]float32 // optional corner radii [tl, tr, br, bl] in local DIPs
+	Cursor      geom.Cursor
+	Flags       NodeFlags
+	ZOrder      int32
+	Order       uint32
+	CustomHitID uint32 // 0 = nil; >= 1 = 1-based slot in Index.customHits
+	HasHandler  bool
+}
+
+func coreFromRegion(r Region, customHitID uint32) hitRegionCore {
+	return hitRegionCore{
+		NodeID:      r.NodeID,
+		Layer:       r.Layer,
+		Look:        r.Look,
+		ScopeID:     r.ScopeID,
+		Owner:       r.Owner,
+		ScrollX:     r.ScrollX,
+		ScrollY:     r.ScrollY,
+		Bounds:      r.Bounds,
+		HitSlop:     r.HitSlop,
+		Radii:       r.Radii,
+		Cursor:      r.Cursor,
+		Flags:       r.Flags,
+		ZOrder:      r.ZOrder,
+		Order:       r.Order,
+		CustomHitID: customHitID,
+		HasHandler:  r.HasHandler,
+	}
+}
+
+func (x *Index) regionAt(i int) Region {
+	c := x.regions[i]
+	return Region{
+		NodeID:     c.NodeID,
+		Layer:      c.Layer,
+		Look:       c.Look,
+		ScopeID:    c.ScopeID,
+		Owner:      c.Owner,
+		ScrollX:    c.ScrollX,
+		ScrollY:    c.ScrollY,
+		Bounds:     c.Bounds,
+		HitSlop:    c.HitSlop,
+		Radii:      c.Radii,
+		Cursor:     c.Cursor,
+		Flags:      c.Flags,
+		ZOrder:     c.ZOrder,
+		Order:      c.Order,
+		HasHandler: c.HasHandler,
+		CustomHit:  x.getCustomHit(c.CustomHitID),
+	}
+}
+
 // Index is a retained, zero-alloc hit-test spatial table built per surface.
 type Index struct {
-	regions            []Region
+	regions            []hitRegionCore
+	customHits         []func(localX, localY float32) bool
+	freeCustomHits     []uint32
 	prepared           []preparedRegion
 	preparedLayerIdx   []uint16
 	preparedLayers     []preparedLayer
 	layerPts           []preparedLayerPoint
+	layerRegionCounts  []uint32
+	layerGridActive    []bool
+	layerGrids         []hitLayerGrid
+	nonGridIndices     []uint32
+	mergeStreams       []hitIndexStream
 	preparedVP         geom.RectF
 	preparedLayerVer   uint64
 	preparedResolveSeq uint64
@@ -74,6 +145,8 @@ type Index struct {
 	isSingleLayer      bool
 	hasPrepared        bool
 	preparedHasPlan    bool
+	gridMetaValid      bool
+	hasAnyGrid         bool
 	needsSort          bool
 	needsOrderCheck    bool
 	regionsDirty       bool
@@ -85,7 +158,7 @@ type Index struct {
 // NewIndex constructs an empty reusable HitIndex.
 func NewIndex() *Index {
 	return &Index{
-		regions:          make([]Region, 0, 64),
+		regions:          make([]hitRegionCore, 0, 64),
 		prepared:         make([]preparedRegion, 0, 64),
 		preparedLayerIdx: make([]uint16, 0, 64),
 		preparedLayers:   make([]preparedLayer, 0, 16),
@@ -96,10 +169,43 @@ func NewIndex() *Index {
 	}
 }
 
+func (x *Index) allocCustomHit(fn func(localX, localY float32) bool) uint32 {
+	if fn == nil {
+		return 0
+	}
+	if n := len(x.freeCustomHits); n > 0 {
+		id := x.freeCustomHits[n-1]
+		x.freeCustomHits = x.freeCustomHits[:n-1]
+		x.customHits[id-1] = fn
+		return id
+	}
+	x.customHits = append(x.customHits, fn)
+	return uint32(len(x.customHits))
+}
+
+func (x *Index) releaseCustomHit(id uint32) {
+	if id == 0 || int(id) > len(x.customHits) {
+		return
+	}
+	x.customHits[id-1] = nil
+	x.freeCustomHits = append(x.freeCustomHits, id)
+}
+
+func (x *Index) getCustomHit(id uint32) func(localX, localY float32) bool {
+	if id == 0 || int(id) > len(x.customHits) {
+		return nil
+	}
+	return x.customHits[id-1]
+}
+
 // Reset clears all regions while retaining allocated slice/map capacity.
 func (x *Index) Reset() {
 	clear(x.regions)
 	x.regions = x.regions[:0]
+	clear(x.customHits)
+	x.customHits = x.customHits[:0]
+	x.freeCustomHits = x.freeCustomHits[:0]
+	x.nonGridIndices = x.nonGridIndices[:0]
 	if x.nodeToIdx != nil {
 		clear(x.nodeToIdx)
 	}
@@ -108,6 +214,8 @@ func (x *Index) Reset() {
 	x.isSingleLayer = false
 	x.hasPrepared = false
 	x.preparedHasPlan = false
+	x.gridMetaValid = false
+	x.hasAnyGrid = false
 	x.needsSort = false
 	x.needsOrderCheck = false
 	x.indexDirty = false
@@ -122,6 +230,7 @@ func (x *Index) Len() int { return len(x.regions) }
 func (x *Index) swapRemoveAt(i int) {
 	last := len(x.regions) - 1
 	remID := x.regions[i].NodeID
+	x.releaseCustomHit(x.regions[i].CustomHitID)
 	if !x.indexDirty && x.nodeToIdx != nil && remID != 0 {
 		delete(x.nodeToIdx, remID)
 	}
@@ -133,17 +242,19 @@ func (x *Index) swapRemoveAt(i int) {
 		}
 		x.needsSort = true
 	}
-	x.regions[last] = Region{}
+	x.regions[last] = hitRegionCore{}
 	x.regions = x.regions[:last]
+	x.gridMetaValid = false
 	x.regionsDirty = true
 	x.dirty = true
 }
 
-func (x *Index) compactWhere(drop func(r *Region) bool) int {
+func (x *Index) compactWhere(drop func(r *hitRegionCore) bool) int {
 	removed := 0
 	dst := x.regions[:0]
 	for i := range x.regions {
 		if drop(&x.regions[i]) {
+			x.releaseCustomHit(x.regions[i].CustomHitID)
 			removed++
 			continue
 		}
@@ -153,6 +264,7 @@ func (x *Index) compactWhere(drop func(r *Region) bool) int {
 		clear(x.regions[len(dst):])
 		x.regions = dst
 		x.indexDirty = true
+		x.gridMetaValid = false
 		x.regionsDirty = true
 		x.dirty = true
 	}
@@ -175,7 +287,7 @@ func (x *Index) Remove(nodeID uint64) bool {
 		x.swapRemoveAt(i)
 		return true
 	}
-	return x.compactWhere(func(r *Region) bool { return r.NodeID == nodeID }) > 0
+	return x.compactWhere(func(r *hitRegionCore) bool { return r.NodeID == nodeID }) > 0
 }
 
 // RemoveOwner deletes all regions matching owner in a single O(N) pass,
@@ -184,7 +296,7 @@ func (x *Index) RemoveOwner(owner uint32) int {
 	if x == nil || owner == 0 {
 		return 0
 	}
-	return x.compactWhere(func(r *Region) bool { return r.Owner == owner })
+	return x.compactWhere(func(r *hitRegionCore) bool { return r.Owner == owner })
 }
 
 // RemoveOwnedNode deletes regions matching both owner and nodeID in O(1) when
@@ -204,7 +316,7 @@ func (x *Index) RemoveOwnedNode(owner uint32, nodeID uint64) bool {
 		x.swapRemoveAt(i)
 		return true
 	}
-	return x.compactWhere(func(r *Region) bool { return r.Owner == owner && r.NodeID == nodeID }) > 0
+	return x.compactWhere(func(r *hitRegionCore) bool { return r.Owner == owner && r.NodeID == nodeID }) > 0
 }
 
 // Add registers r in tree/paint order with zero allocations once capacity warms up.
@@ -227,7 +339,8 @@ func (x *Index) Add(r Region) {
 		}
 	}
 	idx := len(x.regions)
-	x.regions = append(x.regions, r)
+	customID := x.allocCustomHit(r.CustomHit)
+	x.regions = append(x.regions, coreFromRegion(r, customID))
 	if !x.indexDirty && x.nodeToIdx != nil && r.NodeID != 0 {
 		if _, exists := x.nodeToIdx[r.NodeID]; exists {
 			x.dupNodeIDCount++
@@ -235,6 +348,7 @@ func (x *Index) Add(r Region) {
 			x.nodeToIdx[r.NodeID] = idx
 		}
 	}
+	x.gridMetaValid = false
 	x.regionsDirty = true
 	x.dirty = true
 }
@@ -281,7 +395,7 @@ func (x *Index) Find(nodeID uint64) (Region, bool) {
 	if !ok {
 		return Region{}, false
 	}
-	return x.regions[i], true
+	return x.regionAt(i), true
 }
 
 // UpdateBounds updates the bounds of nodeID in place in O(1) with zero heap allocations.
@@ -294,6 +408,7 @@ func (x *Index) UpdateBounds(nodeID uint64, bounds geom.RectF) bool {
 		return true
 	}
 	x.regions[i].Bounds = bounds
+	x.gridMetaValid = false
 	x.regionsDirty = true
 	x.dirty = true
 	return true
@@ -309,20 +424,34 @@ func (x *Index) UpdateRegion(r Region) bool {
 	if r.Order == 0 {
 		r.Order = old.Order
 	}
-	if old.CustomHit == nil && r.CustomHit == nil && regionsComparableEqual(old, &r) {
+	if old.CustomHitID == 0 && r.CustomHit == nil && coreComparableEqual(old, &r) {
 		return true
 	}
 	if r.Layer != old.Layer || r.ZOrder != old.ZOrder || r.Order != old.Order ||
 		(r.Flags&FlagExplicitZ) != (old.Flags&FlagExplicitZ) {
 		x.needsSort = true
 	}
-	x.regions[i] = r
+	customID := old.CustomHitID
+	if r.CustomHit == nil {
+		if customID != 0 {
+			x.releaseCustomHit(customID)
+			customID = 0
+		}
+	} else {
+		if customID != 0 {
+			x.customHits[customID-1] = r.CustomHit
+		} else {
+			customID = x.allocCustomHit(r.CustomHit)
+		}
+	}
+	x.regions[i] = coreFromRegion(r, customID)
+	x.gridMetaValid = false
 	x.regionsDirty = true
 	x.dirty = true
 	return true
 }
 
-func regionsComparableEqual(a, b *Region) bool {
+func coreComparableEqual(a *hitRegionCore, b *Region) bool {
 	return a.NodeID == b.NodeID &&
 		a.Layer == b.Layer &&
 		a.Look == b.Look &&
@@ -350,6 +479,7 @@ func (x *Index) SetOrder(nodeID uint64, order uint32) bool {
 		return true
 	}
 	x.regions[i].Order = order
+	x.gridMetaValid = false
 	x.needsSort = true
 	x.dirty = true
 	return true
@@ -366,9 +496,20 @@ func regionSortKey(r *Region, plan *scene.FramePlan) (k0, k1 int64, k2 uint32) {
 	return rank, int64(r.ZOrder), r.Order
 }
 
-func compareRegionKey(a, b *Region, plan *scene.FramePlan) int {
-	a0, a1, a2 := regionSortKey(a, plan)
-	b0, b1, b2 := regionSortKey(b, plan)
+func coreSortKey(r *hitRegionCore, plan *scene.FramePlan) (k0, k1 int64, k2 uint32) {
+	var rank int64
+	if plan != nil && int(r.Layer) < len(plan.LayerPaintRank) {
+		rank = int64(plan.LayerPaintRank[r.Layer])
+	}
+	if r.Flags&FlagExplicitZ != 0 {
+		return int64(r.ZOrder), rank, r.Order
+	}
+	return rank, int64(r.ZOrder), r.Order
+}
+
+func compareCoreKey(a, b *hitRegionCore, plan *scene.FramePlan) int {
+	a0, a1, a2 := coreSortKey(a, plan)
+	b0, b1, b2 := coreSortKey(b, plan)
 	if a0 != b0 {
 		return cmp.Compare(a0, b0)
 	}

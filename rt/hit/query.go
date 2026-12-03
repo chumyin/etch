@@ -42,17 +42,19 @@ func (x *Index) WorldToLocal(nodeID uint64, plan *scene.FramePlan, viewport geom
 	return lx - float32(r.Bounds.X), ly - float32(r.Bounds.Y), true
 }
 
-func (x *Index) matchLocalPrepared(i int, p *preparedRegion, lx, ly float32) (*Region, bool) {
-	r := &x.regions[i]
-	if r.Radii != ([4]float32{}) {
-		if !pointInRoundedRect(lx, ly, p.minX, p.minY, p.maxX-p.minX, p.maxY-p.minY, r.Radii) {
-			return nil, false
+func (x *Index) matchLocalPrepared(i int, p *preparedRegion, lx, ly float32) bool {
+	c := &x.regions[i]
+	if c.Radii != ([4]float32{}) {
+		if !pointInRoundedRect(lx, ly, p.minX, p.minY, p.maxX-p.minX, p.maxY-p.minY, c.Radii) {
+			return false
 		}
 	}
-	if r.CustomHit != nil && !r.CustomHit(lx, ly) {
-		return nil, false
+	if c.CustomHitID != 0 {
+		if fn := x.getCustomHit(c.CustomHitID); fn != nil && !fn(lx, ly) {
+			return false
+		}
 	}
-	return r, true
+	return true
 }
 
 // HitTest returns the topmost visible, unclipped Region containing world (px, py)
@@ -67,6 +69,59 @@ func (x *Index) HitTest(plan *scene.FramePlan, viewport geom.RectF, px, py float
 	prepared := x.prepared
 	layerCount := len(x.preparedLayers) - 1
 	layerPts := x.layerPts
+	x.ensureGridMeta(layerCount)
+	if x.hasAnyGrid {
+		streams := x.gatherQueryStreams(layerCount)
+		if len(streams) == 0 {
+			return Region{}, false
+		}
+		if len(streams) == 1 && !streams[0].isNonGrid {
+			items := streams[0].items
+			lp := layerPts[streams[0].li]
+			lx, ly := lp.lx, lp.ly
+			for k := len(items) - 1; k >= 0; k-- {
+				idx := int(items[k])
+				p := &prepared[idx]
+				if !(lx >= p.minX && lx < p.maxX && ly >= p.minY && ly < p.maxY) {
+					continue
+				}
+				if x.matchLocalPrepared(idx, p, lx, ly) {
+					x.mergeStreams = streams
+					return x.regionAt(idx), true
+				}
+			}
+			x.mergeStreams = streams
+			return Region{}, false
+		}
+		layerIdx := x.preparedLayerIdx
+		for len(streams) > 0 {
+			var bestIdx uint32
+			var stLayer int
+			var stIsNonGrid bool
+			streams, bestIdx, stLayer, stIsNonGrid = popTopStreamIndex(streams)
+			var lp preparedLayerPoint
+			if stIsNonGrid {
+				lp = layerPts[clampedLayerIdx(layerIdx[bestIdx], layerCount)]
+			} else {
+				lp = layerPts[stLayer]
+			}
+			if !lp.ok {
+				continue
+			}
+			idx := int(bestIdx)
+			p := &prepared[idx]
+			if !(lp.lx >= p.minX && lp.lx < p.maxX && lp.ly >= p.minY && lp.ly < p.maxY) {
+				continue
+			}
+			if x.matchLocalPrepared(idx, p, lp.lx, lp.ly) {
+				x.mergeStreams = streams
+				return x.regionAt(idx), true
+			}
+		}
+		x.mergeStreams = streams
+		return Region{}, false
+	}
+
 	if x.isSingleLayer {
 		lp := layerPts[clampedLayerIdx(x.singleLayer, layerCount)]
 		if !lp.ok {
@@ -78,8 +133,8 @@ func (x *Index) HitTest(plan *scene.FramePlan, viewport geom.RectF, px, py float
 			if !(lx >= p.minX && lx < p.maxX && ly >= p.minY && ly < p.maxY) {
 				continue
 			}
-			if r, ok := x.matchLocalPrepared(i, p, lx, ly); ok {
-				return *r, true
+			if x.matchLocalPrepared(i, p, lx, ly) {
+				return x.regionAt(i), true
 			}
 		}
 		return Region{}, false
@@ -96,8 +151,8 @@ func (x *Index) HitTest(plan *scene.FramePlan, viewport geom.RectF, px, py float
 		if !(lx >= p.minX && lx < p.maxX && ly >= p.minY && ly < p.maxY) {
 			continue
 		}
-		if r, ok := x.matchLocalPrepared(i, p, lx, ly); ok {
-			return *r, true
+		if x.matchLocalPrepared(i, p, lx, ly) {
+			return x.regionAt(i), true
 		}
 	}
 	return Region{}, false
@@ -127,6 +182,63 @@ func (x *Index) hitTestAll(dst []Region, plan *scene.FramePlan, viewport geom.Re
 	prepared := x.prepared
 	layerCount := len(x.preparedLayers) - 1
 	layerPts := x.layerPts
+	x.ensureGridMeta(layerCount)
+	if x.hasAnyGrid {
+		streams := x.gatherQueryStreams(layerCount)
+		if len(streams) == 0 {
+			return out
+		}
+		if len(streams) == 1 && !streams[0].isNonGrid {
+			items := streams[0].items
+			lp := layerPts[streams[0].li]
+			lx, ly := lp.lx, lp.ly
+			for k := len(items) - 1; k >= 0; k-- {
+				idx := int(items[k])
+				p := &prepared[idx]
+				if !(lx >= p.minX && lx < p.maxX && ly >= p.minY && ly < p.maxY) {
+					continue
+				}
+				if x.matchLocalPrepared(idx, p, lx, ly) {
+					out = append(out, x.regionAt(idx))
+					if stopAtOpaque && x.regions[idx].Flags&FlagOpaque != 0 {
+						break
+					}
+				}
+			}
+			x.mergeStreams = streams
+			return out
+		}
+		layerIdx := x.preparedLayerIdx
+		for len(streams) > 0 {
+			var bestIdx uint32
+			var stLayer int
+			var stIsNonGrid bool
+			streams, bestIdx, stLayer, stIsNonGrid = popTopStreamIndex(streams)
+			var lp preparedLayerPoint
+			if stIsNonGrid {
+				lp = layerPts[clampedLayerIdx(layerIdx[bestIdx], layerCount)]
+			} else {
+				lp = layerPts[stLayer]
+			}
+			if !lp.ok {
+				continue
+			}
+			idx := int(bestIdx)
+			p := &prepared[idx]
+			if !(lp.lx >= p.minX && lp.lx < p.maxX && lp.ly >= p.minY && lp.ly < p.maxY) {
+				continue
+			}
+			if x.matchLocalPrepared(idx, p, lp.lx, lp.ly) {
+				out = append(out, x.regionAt(idx))
+				if stopAtOpaque && x.regions[idx].Flags&FlagOpaque != 0 {
+					break
+				}
+			}
+		}
+		x.mergeStreams = streams
+		return out
+	}
+
 	if x.isSingleLayer {
 		lp := layerPts[clampedLayerIdx(x.singleLayer, layerCount)]
 		if !lp.ok {
@@ -138,9 +250,9 @@ func (x *Index) hitTestAll(dst []Region, plan *scene.FramePlan, viewport geom.Re
 			if !(lx >= p.minX && lx < p.maxX && ly >= p.minY && ly < p.maxY) {
 				continue
 			}
-			if r, ok := x.matchLocalPrepared(i, p, lx, ly); ok {
-				out = append(out, *r)
-				if stopAtOpaque && r.Flags&FlagOpaque != 0 {
+			if x.matchLocalPrepared(i, p, lx, ly) {
+				out = append(out, x.regionAt(i))
+				if stopAtOpaque && x.regions[i].Flags&FlagOpaque != 0 {
 					break
 				}
 			}
@@ -159,9 +271,9 @@ func (x *Index) hitTestAll(dst []Region, plan *scene.FramePlan, viewport geom.Re
 		if !(lx >= p.minX && lx < p.maxX && ly >= p.minY && ly < p.maxY) {
 			continue
 		}
-		if r, ok := x.matchLocalPrepared(i, p, lx, ly); ok {
-			out = append(out, *r)
-			if stopAtOpaque && r.Flags&FlagOpaque != 0 {
+		if x.matchLocalPrepared(i, p, lx, ly) {
+			out = append(out, x.regionAt(i))
+			if stopAtOpaque && x.regions[i].Flags&FlagOpaque != 0 {
 				break
 			}
 		}
