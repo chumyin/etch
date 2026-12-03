@@ -9,11 +9,9 @@ import (
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
-	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/transfer"
 )
 
@@ -34,28 +32,28 @@ type View struct {
 	builtOnce bool
 	detached  atomic.Bool
 
-	nodes       []hotNode
-	freeNodes   []NodeID
-	liveNodes   int
-	scopes      []scopeSlot
-	freeScopes  []ScopeID
-	liveScopes  int
-	coldLayouts      []coldLayout
-	freeLayouts      []uint32
-	coldLayoutExtras []coldLayoutExtra
-	freeLayoutExtras []uint32
-	coldGrids        []coldGrid
-	freeGrids        []uint32
-	gridTracks       []Track
-	liveGrids        int
-	coldAnchors      []coldAnchor
-	freeAnchors      []uint32
-	liveAnchors      int
-	coldScrolls      []coldScroll
-	freeScrolls      []uint32
-	pendingScrolls   []pendingScrollIntoReq
-	coldStickies     []coldSticky
-	freeStickies     []uint32
+	nodes                 []hotNode
+	freeNodes             []NodeID
+	liveNodes             int
+	scopes                []scopeSlot
+	freeScopes            []ScopeID
+	liveScopes            int
+	coldLayouts           []coldLayout
+	freeLayouts           []uint32
+	coldLayoutExtras      []coldLayoutExtra
+	freeLayoutExtras      []uint32
+	coldGrids             []coldGrid
+	freeGrids             []uint32
+	gridTracks            []Track
+	liveGrids             int
+	coldAnchors           []coldAnchor
+	freeAnchors           []uint32
+	liveAnchors           int
+	coldScrolls           []coldScroll
+	freeScrolls           []uint32
+	pendingScrolls        []pendingScrollIntoReq
+	coldStickies          []coldSticky
+	freeStickies          []uint32
 	nodeHooks             []nodeHook
 	freeHooks             []uint32
 	drawNodes             []nodeDraw
@@ -139,25 +137,25 @@ type View struct {
 	dropFormatsScratch    []transfer.Format
 	lastDropFormats       []transfer.Format
 	keyToNode             map[NodeKey]NodeID
-	coldPaints       []coldPaint
-	freePaints       []uint32
-	coldBorders      []coldBorder
-	freeBorders      []uint32
-	coldShadows      []coldShadow
-	freeShadows      []uint32
-	coldBlurs        []coldBlur
-	freeBlurs        []uint32
-	coldLayers       []coldLayer
-	freeLayers       []uint32
-	coldLayerLinks   []coldLayerLinks
-	freeLayerLinks   []uint32
-	coldTransforms3D []coldTransform3D
-	freeTransforms3D []uint32
-	coldTexts        []coldText
-	freeTexts        []uint32
-	windowedTexts    []uint32
-	colorBinds       []colorBindingRes
-	freeColorBinds   []uint32
+	coldPaints            []coldPaint
+	freePaints            []uint32
+	coldBorders           []coldBorder
+	freeBorders           []uint32
+	coldShadows           []coldShadow
+	freeShadows           []uint32
+	coldBlurs             []coldBlur
+	freeBlurs             []uint32
+	coldLayers            []coldLayer
+	freeLayers            []uint32
+	coldLayerLinks        []coldLayerLinks
+	freeLayerLinks        []uint32
+	coldTransforms3D      []coldTransform3D
+	freeTransforms3D      []uint32
+	coldTexts             []coldText
+	freeTexts             []uint32
+	windowedTexts         []uint32
+	colorBinds            []colorBindingRes
+	freeColorBinds        []uint32
 
 	chunkMemos map[NodeID]chunkCommitMemo
 
@@ -272,16 +270,16 @@ func NewView(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 
 func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 	v := &View{
-		rt:            rt,
-		rootFn:        root,
-		opts:          opts,
-		nodes:         make([]hotNode, 1, 64),
-		scopes:        make([]scopeSlot, 2, 16),
-		coldLayouts:      make([]coldLayout, 1, 16),
-		coldLayoutExtras: make([]coldLayoutExtra, 1, 8),
-		coldGrids:        make([]coldGrid, 1, 4),
-		coldAnchors:      make([]coldAnchor, 1, 4),
-		coldScrolls:      make([]coldScroll, 1, 4),
+		rt:                 rt,
+		rootFn:             root,
+		opts:               opts,
+		nodes:              make([]hotNode, 1, 64),
+		scopes:             make([]scopeSlot, 2, 16),
+		coldLayouts:        make([]coldLayout, 1, 16),
+		coldLayoutExtras:   make([]coldLayoutExtra, 1, 8),
+		coldGrids:          make([]coldGrid, 1, 4),
+		coldAnchors:        make([]coldAnchor, 1, 4),
+		coldScrolls:        make([]coldScroll, 1, 4),
 		coldStickies:       make([]coldSticky, 1, 4),
 		nodeHooks:          make([]nodeHook, 1, 4),
 		drawNodes:          make([]nodeDraw, 1),
@@ -293,19 +291,19 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		portalConfigs:      make([]PortalOpts, 1, 2),
 		textInputs:         make([]TextInputOpts, 1, 2),
 		coldPaints:         make([]coldPaint, 1, 16),
-		coldBorders:      make([]coldBorder, 1, 8),
-		coldShadows:      make([]coldShadow, 1, 8),
-		coldBlurs:        make([]coldBlur, 1, 4),
-		coldLayers:       make([]coldLayer, 1, 16),
-		coldLayerLinks:   make([]coldLayerLinks, 1, 8),
-		coldTransforms3D: make([]coldTransform3D, 1, 4),
-		coldTexts:        make([]coldText, 1, 16),
-		colorBinds:       make([]colorBindingRes, 1, 16),
-		chunkMemos:       make(map[NodeID]chunkCommitMemo, 16),
-		tokenMap:      make(map[*State[Color]]uint32, 8),
-		sharedTokens:  make([]sharedTokenSlot, 1, 8),
-		scalarMap:     make(map[*State[float32]]uint32, 8),
-		sharedScalars: make([]sharedScalarSlot, 1, 8),
+		coldBorders:        make([]coldBorder, 1, 8),
+		coldShadows:        make([]coldShadow, 1, 8),
+		coldBlurs:          make([]coldBlur, 1, 4),
+		coldLayers:         make([]coldLayer, 1, 16),
+		coldLayerLinks:     make([]coldLayerLinks, 1, 8),
+		coldTransforms3D:   make([]coldTransform3D, 1, 4),
+		coldTexts:          make([]coldText, 1, 16),
+		colorBinds:         make([]colorBindingRes, 1, 16),
+		chunkMemos:         make(map[NodeID]chunkCommitMemo, 16),
+		tokenMap:           make(map[*State[Color]]uint32, 8),
+		sharedTokens:       make([]sharedTokenSlot, 1, 8),
+		scalarMap:          make(map[*State[float32]]uint32, 8),
+		sharedScalars:      make([]sharedScalarSlot, 1, 8),
 		primBuf:            make([]scene.Primitive, 0, 64),
 		layoutChildScratch: make([]layoutChildItem, 0, 64),
 	}
@@ -689,632 +687,6 @@ func (c *Ctx) acquireTransition(key any, initial, target float32, spec motion.Tr
 		cur = val
 	}
 	return appendMotionSlot(ss, nk, motion.TrackTransition, trk, target, cur)
-}
-
-func (v *View) onBuild(s *engine.Surface, dirty geom.DirtyScope) {
-	if v == nil || v.detached.Load() || v.rootFn == nil {
-		return
-	}
-	clear(v.ctx.colorScratch)
-	clear(v.ctx.floatScratch)
-	v.ctx.colorScratch = v.ctx.colorScratch[:0]
-	v.ctx.floatScratch = v.ctx.floatScratch[:0]
-	v.ctx.hasNextKey = false
-	v.rebuiltScopes = v.rebuiltScopes[:0]
-	v.scopeLocalDirty = false
-	v.fullLayoutNeeded = false
-
-	// Drain dirty scopes from both State[T] goroutine writes and L1 Watch* bindings.
-	if v.surf != nil {
-		v.scopeDrainBuf = v.surf.DrainDirtyScopes(v.scopeDrainBuf)
-		for _, rawID := range v.scopeDrainBuf {
-			scID := ScopeID(rawID)
-			if int(scID) < len(v.scopes) && v.scopes[scID].alive {
-				v.scopes[scID].dirty = true
-			}
-		}
-	}
-
-	if !v.builtOnce || v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
-		if v.rootNode == 0 {
-			v.rootNode = v.allocNode(1, deriveNodeKey(1, "root", 1), nodeScope)
-		}
-		v.scopes[1] = scopeSlot{
-			alive: true,
-			dirty: true,
-			depth: 0,
-			node:  v.rootNode,
-			fn:    v.rootFn,
-			key:   v.nodes[v.rootNode].key,
-		}
-		v.liveScopes = max(v.liveScopes, 1)
-		v.nodes[v.rootNode].ownedScope = 1
-		v.runScopeBuild(&v.ctx, 1, false)
-		v.builtOnce = true
-		return
-	}
-
-	if v.scopes[1].dirty {
-		v.runScopeBuild(&v.ctx, 1, false)
-	}
-
-	// Collect still-dirty descendant scopes and sort by depth ascending so parent
-	// scopes always rebuild before descendants even after ScopeID recycling.
-	v.scopeRunBuf = v.scopeRunBuf[:0]
-	for scID := ScopeID(2); int(scID) < len(v.scopes); scID++ {
-		ss := &v.scopes[scID]
-		if ss.alive && ss.dirty && ss.fn != nil && ss.node != 0 {
-			v.scopeRunBuf = append(v.scopeRunBuf, scID)
-		}
-	}
-	for i := 1; i < len(v.scopeRunBuf); i++ {
-		cur := v.scopeRunBuf[i]
-		curD := v.scopes[cur].depth
-		j := i - 1
-		for j >= 0 && v.scopes[v.scopeRunBuf[j]].depth > curD {
-			v.scopeRunBuf[j+1] = v.scopeRunBuf[j]
-			j--
-		}
-		v.scopeRunBuf[j+1] = cur
-	}
-
-	for _, scID := range v.scopeRunBuf {
-		ss := &v.scopes[scID]
-		if !ss.alive || !ss.dirty || ss.fn == nil || ss.node == 0 {
-			continue
-		}
-		baseDepth := len(v.ctx.ctxStack)
-		v.ctx.ctxStack = append(v.ctx.ctxStack, ss.inheritedCtx...)
-		v.runScopeBuild(&v.ctx, scID, false)
-		clear(v.ctx.ctxStack[baseDepth:])
-		v.ctx.ctxStack = v.ctx.ctxStack[:baseDepth]
-	}
-}
-
-func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
-	ss := &v.scopes[scID]
-	ss.dirty = false
-	ss.useCursor = 0
-	ss.motionCursor = 0
-	ss.presenceCursor = 0
-	prevUnsubs := len(ss.unsubs)
-	prevUses := len(ss.uses)
-	prevMots := len(ss.motions)
-	prevPres := len(ss.presences)
-	for i := range ss.unsubs {
-		ss.unsubs[i].used = false
-	}
-	for i := range ss.uses {
-		ss.uses[i].used = false
-	}
-	for i := range ss.motions {
-		ss.motions[i].used = false
-	}
-	for i := range ss.presences {
-		ss.presences[i].used = false
-	}
-
-	prevScope := c.curScope
-	prevForce := c.forceRebuild
-	c.curScope = scID
-	c.forceRebuild = force
-
-	v.pushParent(c, ss.node)
-	ss.fn(c)
-	c.hasNextKey = false
-	v.popParent(c)
-
-	c.curScope = prevScope
-	c.forceRebuild = prevForce
-
-	// Trim conditional State[T].Get subscriptions that were not read in this build.
-	outUnsubs := ss.unsubs[:0]
-	for i := range ss.unsubs {
-		if ss.unsubs[i].used {
-			outUnsubs = append(outUnsubs, ss.unsubs[i])
-		} else if ss.unsubs[i].unsub != nil {
-			ss.unsubs[i].unsub(v, scID)
-		}
-	}
-	if len(outUnsubs) < prevUnsubs {
-		clear(ss.unsubs[len(outUnsubs):prevUnsubs])
-	}
-	ss.unsubs = outUnsubs
-
-	// Deterministically dispose unused Use[T] slots in this scope.
-	outUses := ss.uses[:0]
-	for i := range ss.uses {
-		if ss.uses[i].used {
-			outUses = append(outUses, ss.uses[i])
-		} else if ss.uses[i].dispose != nil {
-			ss.uses[i].dispose()
-		}
-	}
-	if len(outUses) < prevUses {
-		clear(ss.uses[len(outUses):prevUses])
-		if ss.useIndex != nil {
-			clear(ss.useIndex)
-			if len(outUses) > 8 {
-				for i := range outUses {
-					ss.useIndex[outUses[i].key] = i
-				}
-			} else {
-				ss.useIndex = nil
-			}
-		}
-	}
-	ss.uses = outUses
-
-	// Release unused motion tracks pinned to this scope.
-	mot := v.surf.Motion()
-	outMots := ss.motions[:0]
-	for i := range ss.motions {
-		if ss.motions[i].used {
-			outMots = append(outMots, ss.motions[i])
-		} else if mot != nil && ss.motions[i].track.IsValid() {
-			mot.Release(ss.motions[i].track)
-		}
-	}
-	if len(outMots) < prevMots {
-		clear(ss.motions[len(outMots):prevMots])
-		if ss.motionIndex != nil {
-			clear(ss.motionIndex)
-			if len(outMots) > 8 {
-				for i := range outMots {
-					ss.motionIndex[outMots[i].key] = i
-				}
-			} else {
-				ss.motionIndex = nil
-			}
-		}
-	}
-	ss.motions = outMots
-
-	// Release unused Presence slots pinned to this scope.
-	outPres := ss.presences[:0]
-	for i := range ss.presences {
-		if ss.presences[i].used {
-			outPres = append(outPres, ss.presences[i])
-		} else {
-			if ss.presences[i].childScope != 0 {
-				v.setScopeExitingPresence(ss.presences[i].childScope, false)
-			}
-			if mot != nil && ss.presences[i].track.IsValid() {
-				mot.Release(ss.presences[i].track)
-			}
-		}
-	}
-	if len(outPres) < prevPres {
-		clear(ss.presences[len(outPres):prevPres])
-		if ss.presenceIndex != nil {
-			clear(ss.presenceIndex)
-			if len(outPres) > 8 {
-				for i := range outPres {
-					ss.presenceIndex[outPres[i].key] = i
-				}
-			} else {
-				ss.presenceIndex = nil
-			}
-		}
-	}
-	ss.presences = outPres
-
-	v.markNodeDirty(ss.node, nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit)
-	if scID == 1 {
-		v.fullLayoutNeeded = true
-	} else {
-		v.rebuiltScopes = append(v.rebuiltScopes, scID)
-		v.scopeLocalDirty = true
-	}
-	v.surf.NoteScopeRebuilt(uint32(scID), probe.ReasonDirtyScope)
-}
-
-func (v *View) onLayout(s *engine.Surface, dirty geom.DirtyScope) {
-	if v == nil || v.detached.Load() {
-		return
-	}
-	v.flushTextLeaves()
-	v.layoutAll()
-	if len(v.onLayoutNodes) > 0 && v.dispatchOnLayoutHooks() {
-		if v.rebuildDirtyScopesInPlace() {
-			v.flushTextLeaves()
-			v.layoutAll()
-		}
-	}
-}
-
-func (v *View) enqueueDirtyScope(scope ScopeID) {
-	if v == nil || v.detached.Load() || v.surf == nil || scope == 0 {
-		return
-	}
-	v.surf.MarkScopeDirty(uint32(scope))
-}
-
-func (v *View) touchScopeSub(scope ScopeID, ptr uintptr) bool {
-	if int(scope) >= len(v.scopes) || !v.scopes[scope].alive {
-		return false
-	}
-	subs := v.scopes[scope].unsubs
-	for i := range subs {
-		if subs[i].ptr == ptr {
-			subs[i].used = true
-			return true
-		}
-	}
-	return false
-}
-
-func (v *View) registerScopeUnsub(scope ScopeID, ptr uintptr, fn func(*View, ScopeID)) {
-	if int(scope) < len(v.scopes) && v.scopes[scope].alive {
-		v.scopes[scope].unsubs = append(v.scopes[scope].unsubs, scopeSubSlot{
-			ptr:   ptr,
-			unsub: fn,
-			used:  true,
-		})
-	}
-}
-
-func (v *View) acquireStateColorSlot(st *State[Color]) (uint32, binding.TokenID, scene.ParamID) {
-	if st == nil || v.surf == nil || v.surf.Bindings() == nil {
-		return 0, 0, 0
-	}
-	if idx, ok := v.tokenMap[st]; ok && int(idx) < len(v.sharedTokens) && v.sharedTokens[idx].alive {
-		sl := &v.sharedTokens[idx]
-		sl.refs++
-		return idx, sl.token, sl.param
-	}
-	var idx uint32
-	if n := len(v.freeTokens); n > 0 {
-		idx = v.freeTokens[n-1]
-		v.freeTokens = v.freeTokens[:n-1]
-	} else {
-		idx = uint32(len(v.sharedTokens))
-		v.sharedTokens = append(v.sharedTokens, sharedTokenSlot{})
-		v.pendingMu.Lock()
-		v.pendingTokQueued = append(v.pendingTokQueued, false)
-		v.pendingMu.Unlock()
-	}
-	slot := &v.sharedTokens[idx]
-	gen := slot.gen + 1
-	if gen == 0 {
-		gen = 1
-	}
-	premul := st.Peek().Premul()
-	tok := v.surf.Bindings().AddColorToken(premul)
-	var p scene.ParamID
-	var bind binding.ColorBindingID
-	if sc := v.surf.Scene(); sc != nil {
-		if allocP, ok := sc.Params().Alloc(scene.ParamEntry{Color: premul}); ok {
-			p = allocP
-			bind = v.surf.Bindings().AddColorBinding(binding.ColorBindingSpec{
-				Target: p,
-				Base:   tok,
-			})
-		}
-	}
-	slot.alive = true
-	slot.gen = gen
-	slot.refs = 1
-	slot.state = st
-	slot.token = tok
-	slot.param = p
-	slot.bind = bind
-	st.attachLeaf(v, packSlotGen(idx, gen), notifyColorLeaf)
-	v.tokenMap[st] = idx
-	return idx, tok, p
-}
-
-func (v *View) releaseStateColorSlot(idx uint32) {
-	if idx == 0 || int(idx) >= len(v.sharedTokens) || !v.sharedTokens[idx].alive {
-		return
-	}
-	slot := &v.sharedTokens[idx]
-	slot.refs--
-	if slot.refs > 0 {
-		return
-	}
-	if slot.state != nil {
-		slot.state.detachLeaf(v, packSlotGen(idx, slot.gen))
-	}
-	if v.surf != nil {
-		if tbl := v.surf.Bindings(); tbl != nil {
-			if slot.bind != 0 {
-				tbl.FreeColorBinding(slot.bind)
-			}
-			if slot.token != 0 {
-				tbl.FreeToken(slot.token)
-			}
-		}
-		if sc := v.surf.Scene(); sc != nil && slot.param != 0 {
-			sc.Params().Free(slot.param)
-		}
-	}
-	if slot.state != nil {
-		delete(v.tokenMap, slot.state)
-	}
-	gen := slot.gen
-	*slot = sharedTokenSlot{gen: gen}
-	v.freeTokens = append(v.freeTokens, idx)
-}
-
-func (v *View) releaseStateColorToken(st *State[Color]) {
-	if st == nil {
-		return
-	}
-	if idx, ok := v.tokenMap[st]; ok {
-		v.releaseStateColorSlot(idx)
-	}
-}
-
-func (v *View) acquireStateScalarSlot(st *State[float32]) (uint32, binding.ScalarID) {
-	if st == nil || v.surf == nil || v.surf.Bindings() == nil {
-		return 0, 0
-	}
-	if idx, ok := v.scalarMap[st]; ok && int(idx) < len(v.sharedScalars) && v.sharedScalars[idx].alive {
-		v.sharedScalars[idx].refs++
-		return idx, v.sharedScalars[idx].scalar
-	}
-	var idx uint32
-	if n := len(v.freeScalars); n > 0 {
-		idx = v.freeScalars[n-1]
-		v.freeScalars = v.freeScalars[:n-1]
-	} else {
-		idx = uint32(len(v.sharedScalars))
-		v.sharedScalars = append(v.sharedScalars, sharedScalarSlot{})
-		v.pendingMu.Lock()
-		v.pendingScQueued = append(v.pendingScQueued, false)
-		v.pendingMu.Unlock()
-	}
-	slot := &v.sharedScalars[idx]
-	gen := slot.gen + 1
-	if gen == 0 {
-		gen = 1
-	}
-	scID := v.surf.Bindings().AddScalar(st.Peek())
-	slot.alive = true
-	slot.gen = gen
-	slot.refs = 1
-	slot.state = st
-	slot.scalar = scID
-	st.attachLeaf(v, packSlotGen(idx, gen), notifyScalarLeaf)
-	v.scalarMap[st] = idx
-	return idx, scID
-}
-
-func (v *View) releaseStateScalarSlot(idx uint32) {
-	if idx == 0 || int(idx) >= len(v.sharedScalars) || !v.sharedScalars[idx].alive {
-		return
-	}
-	slot := &v.sharedScalars[idx]
-	slot.refs--
-	if slot.refs > 0 {
-		return
-	}
-	if slot.state != nil {
-		slot.state.detachLeaf(v, packSlotGen(idx, slot.gen))
-	}
-	if v.surf != nil && v.surf.Bindings() != nil && slot.scalar != 0 {
-		v.surf.Bindings().FreeScalar(nil, slot.scalar)
-	}
-	if slot.state != nil {
-		delete(v.scalarMap, slot.state)
-	}
-	gen := slot.gen
-	*slot = sharedScalarSlot{gen: gen}
-	v.freeScalars = append(v.freeScalars, idx)
-}
-
-func (v *View) releaseStateScalar(st *State[float32]) {
-	if st == nil {
-		return
-	}
-	if idx, ok := v.scalarMap[st]; ok {
-		v.releaseStateScalarSlot(idx)
-	}
-}
-
-func (v *View) enqueueColorToken(target uint64) {
-	if v == nil || v.detached.Load() || v.surf == nil {
-		return
-	}
-	idx := uint32(target)
-	v.pendingMu.Lock()
-	if int(idx) < len(v.pendingTokQueued) && !v.pendingTokQueued[idx] {
-		v.pendingTokQueued[idx] = true
-		v.pendingTokIDs = append(v.pendingTokIDs, target)
-	}
-	v.pendingMu.Unlock()
-	v.surf.MarkDirty(geom.DirtyParam)
-}
-
-func (v *View) enqueueScalar(target uint64) {
-	if v == nil || v.detached.Load() || v.surf == nil {
-		return
-	}
-	idx := uint32(target)
-	v.pendingMu.Lock()
-	if int(idx) < len(v.pendingScQueued) && !v.pendingScQueued[idx] {
-		v.pendingScQueued[idx] = true
-		v.pendingScIDs = append(v.pendingScIDs, target)
-	}
-	v.pendingMu.Unlock()
-	v.surf.MarkDirty(geom.DirtyParam | geom.DirtyMotion)
-}
-
-func (v *View) enqueueText(target uint64) {
-	if v == nil || v.detached.Load() || v.surf == nil || target == 0 {
-		return
-	}
-	idx := uint32(target)
-	v.pendingMu.Lock()
-	if int(idx) < len(v.pendingTxtQueued) && !v.pendingTxtQueued[idx] {
-		v.pendingTxtQueued[idx] = true
-		v.pendingTxtSlots = append(v.pendingTxtSlots, target)
-	}
-	v.pendingMu.Unlock()
-	v.surf.MarkDirty(geom.DirtyLayout | geom.DirtyPaint)
-}
-
-// TestViewOptions configures an isolated virtual-clock L2 test/benchmark harness.
-type TestViewOptions struct {
-	Width         int
-	Height        int
-	Scale         float64
-	RefreshHz     float64
-	Backend       string
-	Runtime       *engine.Runtime
-	Probe         *probe.Recorder
-	ReducedMotion *bool
-}
-
-// TestView pairs a ui.View with a deterministic virtual-clock rt/engine.Harness.
-type TestView struct {
-	View    *View
-	Harness *engine.Harness
-	backend string
-	opts    TestViewOptions
-}
-
-// NewTestView constructs an isolated virtual-clock L2 TestView.
-func NewTestView(root func(*Ctx), opts TestViewOptions) (*TestView, error) {
-	v := newViewCore(opts.Runtime, root, ViewOptions{
-		ReducedMotion: opts.ReducedMotion,
-	})
-	h, err := engine.NewHarness(engine.HarnessOptions{
-		Width:     opts.Width,
-		Height:    opts.Height,
-		Scale:     opts.Scale,
-		RefreshHz: opts.RefreshHz,
-		Backend:   opts.Backend,
-		Runtime:   opts.Runtime,
-		Probe:     opts.Probe,
-		Callbacks: v.surfaceCallbacks(),
-	})
-	if err != nil {
-		return nil, err
-	}
-	v.rt = h.Runtime
-	v.surf = h.Surface
-	v.hitOwner = v.surf.AllocHitOwner()
-	if r := v.surf.Router(); r != nil {
-		r.SetPolicy(hit.RouterPolicy{NoAutoFocusClear: true})
-	}
-	if opts.ReducedMotion != nil && v.surf.Motion() != nil {
-		v.surf.Motion().SetReducedMotion(*opts.ReducedMotion)
-	}
-	v.surf.MarkDirty(geom.DirtyTree)
-	return &TestView{
-		View:    v,
-		Harness: h,
-		backend: opts.Backend,
-		opts:    opts,
-	}, nil
-}
-
-func (tv *TestView) StepFrame(dt time.Duration) bool { return tv.Harness.StepFrame(dt) }
-func (tv *TestView) Advance(dt time.Duration) time.Duration {
-	return tv.Harness.Advance(dt)
-}
-func (tv *TestView) Resize(w, h int, scale float64) { tv.Harness.Resize(w, h, scale) }
-func (tv *TestView) SetEnv(env geom.Env, mask geom.EnvMask) {
-	tv.Harness.Surface.SetEnv(env, mask)
-}
-func (tv *TestView) Settle(maxFrames int) int {
-	if maxFrames <= 0 {
-		maxFrames = 180
-	}
-	frames := 0
-	for frames < maxFrames {
-		tv.StepFrame(16 * time.Millisecond)
-		frames++
-		mot := tv.Harness.Surface.Motion()
-		tbl := tv.Harness.Surface.Bindings()
-		pendingScopes := tbl != nil && tbl.Scopes.Count() > 0
-		if mot.ActiveCount() == 0 && mot.PendingSettleCount() == 0 && !pendingScopes {
-			break
-		}
-	}
-	return frames
-}
-func (tv *TestView) SendEvent(ev geom.SurfaceEvent) geom.EventOutcome {
-	return tv.Harness.SendEvent(ev)
-}
-func (tv *TestView) Readback() (w, h int, rgba []byte) { return tv.Harness.Readback() }
-
-func (tv *TestView) Close() {
-	if tv == nil {
-		return
-	}
-	if tv.View != nil {
-		tv.View.Detach()
-	}
-	if tv.Harness != nil {
-		tv.Harness.Close()
-	}
-}
-
-// AuditParity renders a fresh full rebuild from scratch at current state and compares
-// pixel output against tv's incremental state.
-func (tv *TestView) AuditParity(maxDelta int) error {
-	w, hPx, got := tv.Readback()
-	if w <= 0 || hPx <= 0 || len(got) == 0 {
-		return tv.View.AuditParity(maxDelta)
-	}
-	sc := float64(tv.View.surf.Scale())
-	if sc <= 0 {
-		sc = 1
-	}
-	dipW := max(int(float64(w)/sc+0.5), 1)
-	dipH := max(int(float64(hPx)/sc+0.5), 1)
-	fresh, err := NewTestView(tv.View.rootFn, TestViewOptions{
-		Width:         dipW,
-		Height:        dipH,
-		Scale:         sc,
-		RefreshHz:     tv.opts.RefreshHz,
-		Backend:       tv.backend,
-		ReducedMotion: tv.View.opts.ReducedMotion,
-	})
-	if err != nil {
-		return err
-	}
-	defer fresh.Close()
-	fresh.View.surf.SetEnv(tv.View.surf.Env(), geom.EnvAll)
-	fresh.StepFrame(0)
-	_, _, want := fresh.Readback()
-	return engine.ComparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)
-}
-
-// AuditParity builds a fresh offscreen View from scratch with the same root, viewport,
-// scale, and backend, and verifies pixel parity against v's incremental frame.
-func (v *View) AuditParity(maxDelta int) error {
-	if v == nil || v.surf == nil {
-		return nil
-	}
-	w, hPx, got := v.surf.Capture()
-	sc := float64(v.surf.Scale())
-	if sc <= 0 {
-		sc = 1
-	}
-	dipW := float64(max(w, 1)) / sc
-	dipH := float64(max(hPx, 1)) / sc
-	bk := ""
-	if v.rt != nil {
-		bk = v.rt.Backend
-	}
-	freshRT := engine.NewRuntime(engine.RuntimeOptions{Backend: bk})
-	defer freshRT.Close()
-	freshView := NewView(freshRT, v.rootFn, v.opts)
-	defer freshView.Detach()
-	freshView.surf.AttachTarget(engine.SurfaceTarget{
-		InitialWidth:  dipW,
-		InitialHeight: dipH,
-		InitialScale:  float32(sc),
-		InitialEnv:    v.surf.Env(),
-	})
-	freshView.surf.MarkDirty(geom.DirtyTree)
-	freshView.surf.StepFrame(geom.SurfaceEvent{Timestamp: 16 * time.Millisecond})
-	_, _, want := freshView.surf.Capture()
-	return engine.ComparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)
 }
 
 var _ = unsafe.Sizeof(Color{})
