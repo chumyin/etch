@@ -29,7 +29,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 	s.inRenderFrame.Store(true)
 	s.drawableWaitPosted.Store(false)
 	s.frameRequested.Store(false)
-	if ev.Paced && s.visible && (s.hasDirty() || (s.motion != nil && s.motion.ActiveCount() > 0) || s.cb.OnAnimate != nil) {
+	if ev.Paced && s.visible && (s.hasDirty() || s.activeMotionCountL1() > 0 || s.cb.OnAnimate != nil) {
 		if !s.driver.Ready(s.wakeDrawableFn) {
 			s.inRenderFrame.Store(false)
 			return platform.OutcomeDeferred
@@ -64,19 +64,75 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 			rec.Phases[probe.PhaseInput] = s.pendingInputNS
 		}
 		s.pendingInputNS = 0
-		s.frameRebuiltScopes = 0
+		s.frameRebuiltScopes.Store(0)
 	} else if s.pendingInputNS != 0 {
 		s.pendingInputNS = 0
 	}
 
-	dirty := s.drainDirty()
-	motActiveCnt, motChanged, cbMotionActive, detached := s.runAnimatePhase(animNow, &dirty, wantPhases, &rec)
+	async := s.asyncPipeline.Load()
+	uiLocked := false
+	deferredAsyncBuild := false
+	if async {
+		if s.builtOnce.Load() {
+			uiLocked = s.uiMu.TryLock()
+		} else {
+			s.uiMu.Lock()
+			uiLocked = true
+		}
+	}
+
+	var dirty content.DirtyScope
+	if !async || uiLocked {
+		dirty = s.drainDirty()
+		if async && s.builtOnce.Load() {
+			if treeDirty := dirty & (content.DirtyTree | content.DirtyLayout); treeDirty != 0 {
+				s.enqueueAsyncBuild(treeDirty)
+				dirty &^= content.DirtyTree | content.DirtyLayout
+				deferredAsyncBuild = true
+			}
+		}
+	} else {
+		dirty = s.drainDirtyMask(content.DirtyMotion)
+	}
+
+	l1Locked := false
+	if async {
+		s.l1Mu.Lock()
+		l1Locked = true
+	}
+	motActiveCnt, motChanged, detached := s.stepMotionL1(animNow, &dirty, wantPhases, &rec)
+	if l1Locked {
+		s.l1Mu.Unlock()
+		l1Locked = false
+	}
 	if detached {
+		if uiLocked {
+			s.uiMu.Unlock()
+		}
 		s.inRenderFrame.Store(false)
 		return platform.OutcomeHandled
 	}
+	var cbMotionActive bool
+	if !async || uiLocked {
+		cbMotionActive, detached = s.runAnimateCallback(animNow, wantPhases, &rec)
+		if detached {
+			if uiLocked {
+				s.uiMu.Unlock()
+			}
+			s.inRenderFrame.Store(false)
+			return platform.OutcomeHandled
+		}
+	}
 
-	dirty |= s.drainDirty()
+	if !async || uiLocked {
+		if deferredAsyncBuild {
+			dirty |= s.drainDirtyMask(content.DirtyPaint | content.DirtyParam | content.DirtyAccess | content.DirtyMotion)
+		} else {
+			dirty |= s.drainDirty()
+		}
+	} else {
+		dirty |= s.drainDirtyMask(content.DirtyMotion)
+	}
 	if s.rt != nil && s.rt.AtlasPool != nil {
 		if epoch := s.rt.AtlasPool.RepackEpoch(); epoch != s.lastRepackEpoch {
 			s.lastRepackEpoch = epoch
@@ -94,19 +150,22 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 	}
 
 	var dirtyScopesBefore uint32
-	if wantFrame && s.bindings != nil {
+	if wantFrame && s.bindings != nil && (!async || uiLocked) {
 		dirtyScopesBefore = s.bindings.Scopes.Count()
 	}
 
-	if s.runBuildLayoutPhase(&dirty, wantPhases, &rec) {
+	if (!async || (uiLocked && !s.builtOnce.Load())) && s.runBuildLayoutPhase(&dirty, wantPhases, &rec) {
+		if uiLocked {
+			s.uiMu.Unlock()
+		}
 		s.finishAtlasPoolOnDetach(beganPool)
 		s.inRenderFrame.Store(false)
 		return platform.OutcomeHandled
 	}
 
 	if wantFrame {
-		rec.RebuiltScopes = s.frameRebuiltScopes
-		if rec.RebuiltScopes == 0 && s.bindings != nil {
+		rec.RebuiltScopes = s.frameRebuiltScopes.Load()
+		if rec.RebuiltScopes == 0 && s.bindings != nil && (!async || uiLocked) {
 			dirtyScopesAfter := s.bindings.Scopes.Count()
 			if dirtyScopesBefore > dirtyScopesAfter {
 				rec.RebuiltScopes = dirtyScopesBefore - dirtyScopesAfter
@@ -114,11 +173,27 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 		}
 	}
 
-	if s.runCommitAndFlush(&dirty, cbMotionActive, motChanged, animNow, wantPhases, &rec) {
-		s.finishAtlasPoolOnDetach(beganPool)
-		s.inRenderFrame.Store(false)
-		return platform.OutcomeHandled
+	hadUIWork := !async || uiLocked
+	if hadUIWork {
+		if s.runCommitCallback(&dirty, cbMotionActive, motChanged, wantPhases, &rec) {
+			if uiLocked {
+				s.uiMu.Unlock()
+			}
+			s.finishAtlasPoolOnDetach(beganPool)
+			s.inRenderFrame.Store(false)
+			return platform.OutcomeHandled
+		}
+		if uiLocked {
+			s.uiMu.Unlock()
+			uiLocked = false
+		}
 	}
+
+	if async {
+		s.l1Mu.Lock()
+		l1Locked = true
+	}
+	s.flushBindingsL1(&dirty, animNow, wantPhases, &rec)
 
 	motionActive := cbMotionActive || (s.motion != nil && (motActiveCnt > 0 || s.motion.ActiveCount() > 0 || s.motion.PendingSettleCount() > 0))
 	s.pacer.SetMotionActive(motionActive)
@@ -149,7 +224,12 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 		rec.Phases[probe.PhaseGPUPresent] = time.Duration(max(stats.PresentNS, 0))
 	}
 
-	if err == nil && s.syncCompositorLayers() {
+	compDetached := err == nil && s.syncCompositorLayers()
+	if l1Locked {
+		s.l1Mu.Unlock()
+		l1Locked = false
+	}
+	if compDetached {
 		s.inRenderFrame.Store(false)
 		return platform.OutcomeHandled
 	}
@@ -164,13 +244,15 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 		return platform.OutcomeHandled
 	}
 
-	if s.AccessibilityOn() && s.cb.OnAccess != nil &&
+	if hadUIWork && s.AccessibilityOn() && s.cb.OnAccess != nil &&
 		dirty&(content.DirtyTree|content.DirtyLayout|content.DirtyAccess) != 0 {
 		var tAccess time.Duration
 		if wantPhases {
 			tAccess = platform.MonotonicNow()
 		}
+		accLocked := s.lockUI()
 		s.cb.OnAccess(s)
+		s.unlockUI(accLocked)
 		if s.detached.Load() {
 			s.inRenderFrame.Store(false)
 			return platform.OutcomeHandled
@@ -199,9 +281,19 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 	return platform.OutcomeHandled
 }
 
-func (s *Surface) runAnimatePhase(animNow time.Duration, dirty *content.DirtyScope, wantPhases bool, rec *probe.FrameRecord) (motActiveCnt int, motChanged, cbMotionActive, detached bool) {
+func (s *Surface) activeMotionCountL1() int {
+	if s.motion == nil {
+		return 0
+	}
+	locked := s.LockL1()
+	cnt := s.motion.ActiveCount()
+	s.UnlockL1(locked)
+	return cnt
+}
+
+func (s *Surface) stepMotionL1(animNow time.Duration, dirty *content.DirtyScope, wantPhases bool, rec *probe.FrameRecord) (motActiveCnt int, motChanged, detached bool) {
 	var tAnimate time.Duration
-	if wantPhases && (s.motion != nil || s.cb.OnAnimate != nil) {
+	if wantPhases && s.motion != nil {
 		tAnimate = platform.MonotonicNow()
 	}
 	if s.motion != nil {
@@ -210,19 +302,31 @@ func (s *Surface) runAnimatePhase(animNow time.Duration, dirty *content.DirtySco
 			*dirty |= content.DirtyMotion
 		}
 		if s.detached.Load() {
-			return motActiveCnt, motChanged, false, true
+			return motActiveCnt, motChanged, true
 		}
 	}
-	if s.cb.OnAnimate != nil {
-		cbMotionActive = s.cb.OnAnimate(s, animNow)
-		if s.detached.Load() {
-			return motActiveCnt, motChanged, cbMotionActive, true
-		}
+	if wantPhases && s.motion != nil {
+		rec.Phases[probe.PhaseAnimate] += max(platform.MonotonicNow()-tAnimate, 0)
 	}
-	if wantPhases && (s.motion != nil || s.cb.OnAnimate != nil) {
-		rec.Phases[probe.PhaseAnimate] = max(platform.MonotonicNow()-tAnimate, 0)
+	return motActiveCnt, motChanged, false
+}
+
+func (s *Surface) runAnimateCallback(animNow time.Duration, wantPhases bool, rec *probe.FrameRecord) (cbMotionActive, detached bool) {
+	if s.cb.OnAnimate == nil {
+		return false, false
 	}
-	return motActiveCnt, motChanged, cbMotionActive, false
+	var tAnimate time.Duration
+	if wantPhases {
+		tAnimate = platform.MonotonicNow()
+	}
+	cbMotionActive = s.cb.OnAnimate(s, animNow)
+	if s.detached.Load() {
+		return cbMotionActive, true
+	}
+	if wantPhases {
+		rec.Phases[probe.PhaseAnimate] += max(platform.MonotonicNow()-tAnimate, 0)
+	}
+	return cbMotionActive, false
 }
 
 func (s *Surface) runBuildLayoutPhase(dirty *content.DirtyScope, wantPhases bool, rec *probe.FrameRecord) (detached bool) {
@@ -247,7 +351,7 @@ func (s *Surface) runBuildLayoutPhase(dirty *content.DirtyScope, wantPhases bool
 				tPhase = platform.MonotonicNow()
 			}
 			s.cb.OnLayout(s, *dirty)
-			s.builtOnce = true
+			s.builtOnce.Store(true)
 			if s.detached.Load() {
 				return true
 			}
@@ -262,7 +366,7 @@ func (s *Surface) runBuildLayoutPhase(dirty *content.DirtyScope, wantPhases bool
 			tPhase = platform.MonotonicNow()
 		}
 		s.cb.OnBuild(s, *dirty)
-		s.builtOnce = true
+		s.builtOnce.Store(true)
 		if s.detached.Load() {
 			return true
 		}
@@ -276,12 +380,12 @@ func (s *Surface) runBuildLayoutPhase(dirty *content.DirtyScope, wantPhases bool
 		}
 		*dirty |= s.drainDirtyMask(content.DirtyPaint | content.DirtyParam | content.DirtyAccess | content.DirtyMotion)
 	} else if s.cb.OnBuild == nil {
-		s.builtOnce = true
+		s.builtOnce.Store(true)
 	}
 	return false
 }
 
-func (s *Surface) runCommitAndFlush(dirty *content.DirtyScope, cbMotionActive, motChanged bool, animNow time.Duration, wantPhases bool, rec *probe.FrameRecord) (detached bool) {
+func (s *Surface) runCommitCallback(dirty *content.DirtyScope, cbMotionActive, motChanged, wantPhases bool, rec *probe.FrameRecord) (detached bool) {
 	if (*dirty != 0 || cbMotionActive || motChanged) && s.cb.OnCommit != nil {
 		var tPhase time.Duration
 		if wantPhases {
@@ -296,6 +400,10 @@ func (s *Surface) runCommitAndFlush(dirty *content.DirtyScope, cbMotionActive, m
 		}
 		*dirty |= s.drainDirtyMask(content.DirtyPaint | content.DirtyParam | content.DirtyAccess)
 	}
+	return false
+}
+
+func (s *Surface) flushBindingsL1(dirty *content.DirtyScope, animNow time.Duration, wantPhases bool, rec *probe.FrameRecord) {
 	if s.bindings != nil {
 		var tFlush time.Duration
 		if wantPhases {
@@ -312,7 +420,6 @@ func (s *Surface) runCommitAndFlush(dirty *content.DirtyScope, cbMotionActive, m
 			rec.Phases[probe.PhaseAnimate] += max(platform.MonotonicNow()-tFlush, 0)
 		}
 	}
-	return false
 }
 
 func (s *Surface) finishAtlasPoolOnDetach(beganPool bool) {
@@ -360,7 +467,7 @@ func (s *Surface) syncCompositorLayers() (detached bool) {
 }
 
 func (s *Surface) notifyReadyIfFirst() (detached bool) {
-	if s.presentedFirst || !s.builtOnce {
+	if s.presentedFirst || !s.builtOnce.Load() {
 		return false
 	}
 	s.presentedFirst = true
@@ -528,6 +635,8 @@ func (s *Surface) Capture() (width, height int, rgba []byte) {
 	if s == nil || s.detached.Load() || s.driver == nil {
 		return 0, 0, nil
 	}
+	l1Locked := s.LockL1()
+	defer s.UnlockL1(l1Locked)
 	w, h := max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1)
 	r := s.driver.Renderer()
 	if rr, ok := r.(gpu.ReadbackRenderer); ok {

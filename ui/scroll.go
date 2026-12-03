@@ -654,6 +654,12 @@ func (v *View) syncScrollContentLayer(id NodeID, parentLayer scene.LayerID, clId
 }
 
 func (v *View) nodeScrollOffset(id NodeID) (sx, sy float32) {
+	l1 := v.surf.LockL1()
+	defer v.surf.UnlockL1(l1)
+	return v.nodeScrollOffsetLocked(id)
+}
+
+func (v *View) nodeScrollOffsetLocked(id NodeID) (sx, sy float32) {
 	if id == 0 || int(id) >= len(v.nodes) {
 		return 0, 0
 	}
@@ -733,6 +739,8 @@ func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
 	if mot == nil {
 		return
 	}
+	l1 := v.surf.LockL1()
+	defer v.surf.UnlockL1(l1)
 	tn := &v.nodes[tid]
 	tx0 := -opts.Margin.Left
 	ty0 := -opts.Margin.Top
@@ -754,7 +762,7 @@ func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
 			pn := &v.nodes[p]
 			if pn.layoutFlags&layoutFlagScroll != 0 && pn.coldLayout != 0 && v.coldLayouts[pn.coldLayout].scrollIdx != 0 {
 				cs := &v.coldScrolls[v.coldLayouts[pn.coldLayout].scrollIdx]
-				sx, sy := v.nodeScrollOffset(p)
+				sx, sy := v.nodeScrollOffsetLocked(p)
 				vpW, vpH := cs.viewportW, cs.viewportH
 				if cs.axes&ScrollHorizontal != 0 && cs.trackX.IsValid() && vpW > 0 {
 					maxX := max(cs.contentW-vpW, 0)

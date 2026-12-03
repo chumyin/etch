@@ -19,16 +19,17 @@ import (
 
 // HarnessOptions configures a deterministic virtual-clock L1 test/benchmark harness.
 type HarnessOptions struct {
-	Width     int
-	Height    int
-	Scale     float64
-	RefreshHz float64
-	Backend   string // "software" (default), "metal", "vulkan"
-	Runtime   *Runtime
-	Callbacks Callbacks
-	Probe     *probe.Recorder
-	Renderer  gpu.Renderer
-	Factory   gpu.RendererFactory
+	Width         int
+	Height        int
+	Scale         float64
+	RefreshHz     float64
+	Backend       string // "software" (default), "metal", "vulkan"
+	Runtime       *Runtime
+	Callbacks     Callbacks
+	Probe         *probe.Recorder
+	Renderer      gpu.Renderer
+	Factory       gpu.RendererFactory
+	AsyncPipeline bool
 }
 
 // Harness binds a fake.Backend/Window/Surface to an L1 engine.Surface using
@@ -201,6 +202,7 @@ func NewHarness(opts HarnessOptions) (*Harness, error) {
 		Factory:          factory,
 		Now:              fs.Clock,
 		NoResidencyTimer: true,
+		AsyncPipeline:    opts.AsyncPipeline,
 	})
 
 	conn := &content.Conn{
@@ -306,6 +308,9 @@ func (h *Harness) TextInputState() geom.TextInputState {
 func (h *Harness) AccessTree() (*geom.AccessTree, int) {
 	if h == nil || h.fake == nil {
 		return nil, 0
+	}
+	if h.Surface != nil {
+		h.Surface.FlushPipeline()
 	}
 	return h.fake.Accessibility()
 }

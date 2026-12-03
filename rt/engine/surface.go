@@ -45,6 +45,7 @@ type SurfaceOptions struct {
 	Factory          gpu.RendererFactory
 	Now              func() time.Duration
 	NoResidencyTimer bool
+	AsyncPipeline    bool
 }
 
 // SurfaceTarget binds Surface rendering, input, and frame pacing without requiring OS window chrome.
@@ -84,7 +85,7 @@ type Surface struct {
 	nowFn              func() time.Duration
 	noResTimer         bool
 	pendingInputNS     time.Duration
-	frameRebuiltScopes uint32
+	frameRebuiltScopes atomic.Uint32
 	frameSeq           uint64
 	coldResumeNext     bool
 	lastMemSample      probe.MemSample
@@ -104,9 +105,20 @@ type Surface struct {
 	hasPointerPos   bool
 	lastPointerX    float32
 	lastPointerY    float32
-	builtOnce       bool
+	builtOnce       atomic.Bool
 	presentedFirst  bool
 	hadCompLayers   bool
+
+	asyncPipeline    atomic.Bool
+	uiMu             sync.Mutex
+	l1Mu             sync.Mutex
+	pipeMu           sync.Mutex
+	pipeCond         *sync.Cond
+	pipeWg           sync.WaitGroup
+	pipePendingDirty content.DirtyScope
+	pipeWorking      bool
+	pipeStopping     bool
+	pipeRunning      bool
 
 	frameRequested     atomic.Bool
 	framePosted        atomic.Bool
@@ -233,6 +245,10 @@ func NewSurface(opts SurfaceOptions) *Surface {
 	}
 	if rt != nil && rt.AtlasPool != nil {
 		s.lastRepackEpoch = rt.AtlasPool.RepackEpoch()
+	}
+	s.pipeCond = sync.NewCond(&s.pipeMu)
+	if opts.AsyncPipeline {
+		s.SetAsyncPipeline(true)
 	}
 	s.postFrameFn = s.postRequestFrame
 	s.postDrawableFn = s.callFrameNow
@@ -450,7 +466,13 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 		conn.EnvChanged = s.handleEnvChanged
 		conn.Capture = s.Capture
 		if s.cb.OnFit != nil {
-			conn.Fit = func() bool { return s.cb.OnFit(s) }
+			conn.Fit = func() bool {
+				s.FlushPipeline()
+				uiLocked := s.lockUI()
+				ok := s.cb.OnFit(s)
+				s.unlockUI(uiLocked)
+				return ok
+			}
 		}
 		conn.Detach = s.Detach
 	}
@@ -683,10 +705,14 @@ func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
 	}
 	s.syncTextEnv(env, mask)
 	if mask&content.EnvPreferences != 0 && s.motion != nil {
+		l1Locked := s.LockL1()
 		s.motion.SetReducedMotion(env.Preferences.ReduceMotion)
+		s.UnlockL1(l1Locked)
 	}
 	if s.cb.OnEnvChanged != nil {
+		uiLocked := s.lockUI()
 		s.cb.OnEnvChanged(s, env, mask)
+		s.unlockUI(uiLocked)
 		if s.detached.Load() {
 			return
 		}
@@ -745,6 +771,7 @@ func (s *Surface) Detach() {
 	s.frameRequested.Store(false)
 	s.framePosted.Store(false)
 	s.drawableWaitPosted.Store(false)
+	s.stopPipeline()
 
 	onDetach := s.cb.OnDetach
 	s.cb = Callbacks{}
@@ -774,7 +801,7 @@ func (s *Surface) Detach() {
 	s.lastPointerX = 0
 	s.lastPointerY = 0
 	s.pendingInputNS = 0
-	s.frameRebuiltScopes = 0
+	s.frameRebuiltScopes.Store(0)
 	s.coldResumeNext = true
 	s.hasLastMemSample = false
 	s.lastMemSample = probe.MemSample{}

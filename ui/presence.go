@@ -288,7 +288,10 @@ func makePresenceScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*Ctx) {
 		}
 		curProgress := float32(1)
 		if mot != nil {
-			if val, ok := mot.Value(p.track); ok {
+			l1 := v.surf.LockL1()
+			val, ok := mot.Value(p.track)
+			v.surf.UnlockL1(l1)
+			if ok {
 				curProgress = val
 			} else if !p.shown {
 				curProgress = 0
@@ -359,13 +362,16 @@ func Presence(c *Ctx, key any, shown bool, spec motion.TransitionSpec, body func
 		switch ps.status {
 		case presenceUnmounted:
 			ps.gen++
+			l1 := v.surf.LockL1()
 			ps.track = mot.AddTransition(spec, 0, 1, nil)
-			if mot.IsActive(ps.track) {
+			active := mot.IsActive(ps.track)
+			if active {
 				ps.status = presenceEntering
 				mot.SetOnSettle(ps.track, makePresenceEnterSettle(v, parentScope, nk, ps.gen))
 			} else {
 				ps.status = presencePresent
 			}
+			v.surf.UnlockL1(l1)
 			needChildRebuild = true
 		case presenceExiting:
 			// Re-entering mid-exit: cancel pending exit settle and smoothly reverse in place.
@@ -373,33 +379,40 @@ func Presence(c *Ctx, key any, shown bool, spec motion.TransitionSpec, body func
 			if ps.childScope != 0 {
 				v.setScopeExitingPresence(ps.childScope, false)
 			}
+			l1 := v.surf.LockL1()
 			mot.RetargetTransition(ps.track, spec, 1, nil)
-			if mot.IsActive(ps.track) {
+			active := mot.IsActive(ps.track)
+			if active {
 				ps.status = presenceEntering
 				mot.SetOnSettle(ps.track, makePresenceEnterSettle(v, parentScope, nk, ps.gen))
 			} else {
 				ps.status = presencePresent
 			}
+			v.surf.UnlockL1(l1)
 			needChildRebuild = true
 		}
 	} else if ps.status == presenceEntering || ps.status == presencePresent {
 		ps.gen++
+		l1 := v.surf.LockL1()
 		mot.RetargetTransition(ps.track, spec, 0, nil)
-		if !mot.IsActive(ps.track) {
+		active := mot.IsActive(ps.track)
+		if !active {
+			if ps.track.IsValid() {
+				mot.Release(ps.track)
+				ps.track = motion.TrackID{}
+			}
+			v.surf.UnlockL1(l1)
 			ps.status = presenceUnmounted
 			ps.shown = false
 			if ps.childScope != 0 {
 				v.setScopeExitingPresence(ps.childScope, false)
 				ps.childScope = 0
 			}
-			if ps.track.IsValid() {
-				mot.Release(ps.track)
-				ps.track = motion.TrackID{}
-			}
 			return
 		}
 		ps.status = presenceExiting
 		mot.SetOnSettle(ps.track, makePresenceExitSettle(v, parentScope, nk, mot, ps.gen))
+		v.surf.UnlockL1(l1)
 		if ps.childScope != 0 {
 			v.setScopeExitingPresence(ps.childScope, true)
 		}
@@ -466,7 +479,12 @@ func makePresenceCustomScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*C
 				}
 				pl.waitSawAny = true
 				trk, ok := c.resolveTrackID(f)
-				if !ok || !mot.IsActive(trk) || pl.hasWaitedTrack(trk) {
+				if !ok || pl.hasWaitedTrack(trk) {
+					return
+				}
+				l1 := v.surf.LockL1()
+				if !mot.IsActive(trk) {
+					v.surf.UnlockL1(l1)
 					return
 				}
 				pl.addWaitedTrack(trk)
@@ -483,6 +501,7 @@ func makePresenceCustomScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*C
 						completePresenceCustomExit(v, parentScope, nk, curGen)
 					}
 				})
+				v.surf.UnlockL1(l1)
 			}
 			doneFn = func() {
 				p2 := v.lookupPresenceSlotLive(parentScope, nk)

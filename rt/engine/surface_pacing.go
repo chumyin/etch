@@ -182,7 +182,7 @@ func (s *Surface) NoteScopeRebuilt(scopeID uint32, reason probe.AttributionReaso
 	if pm == probe.MaskOff {
 		return
 	}
-	s.frameRebuiltScopes++
+	s.frameRebuiltScopes.Add(1)
 	if pm&probe.MaskAttribution != 0 {
 		s.rt.Probe.RecordScope(s.frameSeq, scopeID, reason)
 	}

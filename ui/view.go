@@ -623,6 +623,8 @@ func (c *Ctx) acquireSpring(key any, initial, target float32, spec motion.Spring
 	nk := c.KeyID(key)
 	ss := &c.v.scopes[c.curScope]
 	mot := c.v.surf.Motion()
+	l1 := c.v.surf.LockL1()
+	defer c.v.surf.UnlockL1(l1)
 	if idx := findMotionSlot(ss, nk, motion.TrackSpring); idx >= 0 {
 		ms := &ss.motions[idx]
 		ms.used = true
@@ -647,6 +649,8 @@ func (c *Ctx) acquireTween(key any, from, to float32, spec motion.TweenSpec) *mo
 	nk := c.KeyID(key)
 	ss := &c.v.scopes[c.curScope]
 	mot := c.v.surf.Motion()
+	l1 := c.v.surf.LockL1()
+	defer c.v.surf.UnlockL1(l1)
 	if idx := findMotionSlot(ss, nk, motion.TrackTween); idx >= 0 {
 		ms := &ss.motions[idx]
 		ms.used = true
@@ -671,6 +675,8 @@ func (c *Ctx) acquireTransition(key any, initial, target float32, spec motion.Tr
 	nk := c.KeyID(key)
 	ss := &c.v.scopes[c.curScope]
 	mot := c.v.surf.Motion()
+	l1 := c.v.surf.LockL1()
+	defer c.v.surf.UnlockL1(l1)
 	if idx := findMotionSlot(ss, nk, motion.TrackTransition); idx >= 0 {
 		ms := &ss.motions[idx]
 		ms.used = true

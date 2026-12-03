@@ -165,12 +165,21 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	// Release unused motion tracks pinned to this scope.
 	mot := v.surf.Motion()
 	outMots := ss.motions[:0]
+	var releasedL1 bool
+	var releasedAny bool
 	for i := range ss.motions {
 		if ss.motions[i].used {
 			outMots = append(outMots, ss.motions[i])
 		} else if mot != nil && ss.motions[i].track.IsValid() {
+			if !releasedAny {
+				releasedL1 = v.surf.LockL1()
+				releasedAny = true
+			}
 			mot.Release(ss.motions[i].track)
 		}
+	}
+	if releasedAny {
+		v.surf.UnlockL1(releasedL1)
 	}
 	if len(outMots) < prevMots {
 		clear(ss.motions[len(outMots):prevMots])

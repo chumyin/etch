@@ -139,7 +139,9 @@ func OnSettle(c *Ctx, f Float, fn func()) {
 		return
 	}
 	if trk, ok := c.resolveTrackID(f); ok && trk.IsValid() {
+		l1 := c.v.surf.LockL1()
 		mot.SetOnSettle(trk, fn)
+		c.v.surf.UnlockL1(l1)
 	}
 }
 

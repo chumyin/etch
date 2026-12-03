@@ -267,12 +267,14 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 
 	out := platform.OutcomeIgnored
 	if s.router != nil && s.hitIndex != nil && isPointerOrBlurEvent(ev.Kind) {
+		l1Locked := s.LockL1()
 		hadRegions := s.hitIndex.Len() > 0
 		var planPtr *scene.FramePlan
 		if s.sc != nil {
 			planPtr = s.sc.LastPlan()
 		}
 		res := s.router.HandleEvent(ev, s.hitIndex, planPtr, s.DIPViewport(), s.bindings, s.motion)
+		s.UnlockL1(l1Locked)
 		s.lastHit = res
 		if res.CursorChanged {
 			if inp := s.input(); inp != nil {
@@ -298,7 +300,9 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 	}
 
 	if s.cb.OnEvent != nil && !s.detached.Load() {
+		uiLocked := s.lockUI()
 		out = s.cb.OnEvent(s, ev)
+		s.unlockUI(uiLocked)
 		if s.detached.Load() {
 			return out
 		}

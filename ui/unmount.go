@@ -114,9 +114,18 @@ func (v *View) freeSubtree(id NodeID) {
 	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
 		return
 	}
+	l1 := v.surf.LockL1()
+	v.freeSubtreeRec(id)
+	v.surf.UnlockL1(l1)
+}
+
+func (v *View) freeSubtreeRec(id NodeID) {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return
+	}
 	for ch := v.nodes[id].firstChild; ch != 0; {
 		nxt := v.nodes[ch].nextSibling
-		v.freeSubtree(ch)
+		v.freeSubtreeRec(ch)
 		ch = nxt
 	}
 	n := &v.nodes[id]

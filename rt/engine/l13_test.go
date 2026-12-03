@@ -2,6 +2,7 @@ package engine
 
 import (
 	"math"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -929,4 +930,117 @@ func TestCurveGlyphOutlineZoomRotateParity(t *testing.T) {
 	checkDiff("metal", "vulkan", mtlPix, vkPix, 4)
 	checkDiff("metal", "software", mtlPix, swPix, 8)
 	checkDiff("vulkan", "software", vkPix, swPix, 8)
+}
+
+func TestP6AsyncPipelineStallIsolation(t *testing.T) {
+	var stallArmed atomic.Bool
+	var builds atomic.Int32
+	var commits atomic.Int32
+	var scrollTrack motion.TrackID
+	var rectChunk scene.ChunkID
+
+	h, err := NewHarness(HarnessOptions{
+		Width:         320,
+		Height:        240,
+		Scale:         1,
+		RefreshHz:     120,
+		Backend:       "software",
+		AsyncPipeline: true,
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				if stallArmed.Load() {
+					time.Sleep(15 * time.Millisecond)
+				}
+				builds.Add(1)
+				if rectChunk == 0 {
+					sc := s.Scene()
+					tbl := s.Bindings()
+					scrollTrack = s.Motion().AddScroll(motion.ScrollSpec{
+						MinOffset:    0,
+						MaxOffset:    1000,
+						ViewportSize: 240,
+					}, 0)
+					layerID, _ := sc.Layers().Alloc(scene.LayerDesc{
+						Parent:     0,
+						Flags:      scene.LayerVisible | scene.LayerInMotion | scene.LayerClipRect,
+						Opacity:    1,
+						Transform:  scene.IdentityTransform(),
+						ClipBounds: platform.RectF{W: 320, H: 240},
+					})
+					rectChunk = sc.AllocChunk(layerID, 0, []scene.Primitive{
+						scene.InlineRectPrimitive(layerID, 10, 10, 180, 300, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(60, 130, 220, 255)),
+					})
+					s.Hit().Reset()
+					s.Hit().Add(hit.Region{
+						NodeID:  1,
+						Layer:   0,
+						Bounds:  platform.RectF{W: 320, H: 240},
+						Flags:   hit.FlagScrollable | hit.FlagOpaque,
+						ScrollY: scrollTrack,
+					})
+					tbl.AddLayerBinding(binding.LayerBindingSpec{
+						Target:            layerID,
+						BaseScaleX:        1,
+						BaseScaleY:        1,
+						ExplicitBaseScale: true,
+						BaseOpacity:       1,
+						ScrollY:           scrollTrack,
+					})
+				}
+			},
+			OnCommit: func(s *Surface, dirty content.DirtyScope) {
+				commits.Add(1)
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	// Frame 0 builds synchronously so initial scene and scroll region exist.
+	h.Surface.MarkDirty(content.DirtyTree)
+	h.StepFrame(0)
+	if builds.Load() != 1 || commits.Load() == 0 {
+		t.Fatalf("expected initial synchronous build+commit, got builds=%d commits=%d", builds.Load(), commits.Load())
+	}
+
+	stallArmed.Store(true)
+	// Trigger a stalling L2 rebuild while sending PointerScroll + StepFrame ticks.
+	h.Surface.MarkDirty(content.DirtyTree)
+	const frames = 8
+	var maxFrame time.Duration
+	for f := range frames {
+		t0 := time.Now()
+		phase := platform.ScrollPhaseChanged
+		if f == 0 {
+			phase = platform.ScrollPhaseBegan
+		}
+		h.SendEvent(platform.SurfaceEvent{
+			Kind:        platform.PointerScroll,
+			X:           160,
+			Y:           120,
+			DY:          15,
+			Precise:     true,
+			ScrollPhase: phase,
+			Timestamp:   time.Duration(f+1) * 8 * time.Millisecond,
+		})
+		h.StepFrame(8 * time.Millisecond)
+		if dt := time.Since(t0); dt > maxFrame {
+			maxFrame = dt
+		}
+	}
+	if maxFrame >= 6*time.Millisecond {
+		t.Fatalf("async pipeline failed to isolate 15ms L2 build stall: maxFrame=%v", maxFrame)
+	}
+
+	h.Surface.FlushPipeline()
+	h.StepFrame(8 * time.Millisecond)
+	if builds.Load() < 2 {
+		t.Fatalf("expected async build to complete after FlushPipeline, got builds=%d", builds.Load())
+	}
+	val, ok := h.Surface.Motion().Value(scrollTrack)
+	if !ok || val == 0 {
+		t.Fatalf("expected L1 scroll motion active and non-zero during L2 stall, got val=%v ok=%v", val, ok)
+	}
 }

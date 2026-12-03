@@ -1276,6 +1276,7 @@ func newStage35StallIsolationScenario(tb testing.TB, backend string, rec *probe.
 		tb.Fatalf("stage35 stallIsolation NewTestView(%s): %v", backend, err)
 	}
 	s.tv = tv
+	tv.Harness.Surface.SetAsyncPipeline(true)
 	tv.StepFrame(0)
 	s.stallArmed = true
 	return s
