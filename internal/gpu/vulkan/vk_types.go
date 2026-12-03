@@ -97,9 +97,12 @@ const (
 	vkStructureTypeCommandPoolCreateInfo                  = 39
 	vkStructureTypeCommandBufferAllocateInfo              = 40
 	vkStructureTypeCommandBufferBeginInfo                 = 42
-	vkStructureTypeImageMemoryBarrier                     = 45
-	vkStructureTypePhysicalDeviceDynamicRenderingFeatures = 1000044003
-	vkStructureTypePipelineRenderingCreateInfo            = 1000044002
+	vkStructureTypeImageMemoryBarrier                          = 45
+	vkStructureTypePhysicalDeviceDynamicRenderingFeatures      = 1000044003
+	vkStructureTypePhysicalDeviceFeatures2                     = 1000059000
+	vkStructureTypeDescriptorSetLayoutBindingFlagsCreateInfo   = 1000161000
+	vkStructureTypePhysicalDeviceDescriptorIndexingFeatures    = 1000161001
+	vkStructureTypePipelineRenderingCreateInfo                 = 1000044002
 	vkStructureTypeRenderingInfo                          = 1000044000
 	vkStructureTypeRenderingAttachmentInfo                = 1000044001
 	vkStructureTypeSwapchainCreateInfoKHR                 = 1000001000
@@ -113,7 +116,11 @@ const (
 
 // Instance & device flags / enums.
 const (
-	vkInstanceCreateEnumeratePortabilityBitKHR = 0x00000001
+	vkInstanceCreateEnumeratePortabilityBitKHR         = 0x00000001
+	vkDescriptorSetLayoutCreateUpdateAfterBindPoolBit vkFlags = 0x00000002
+	vkDescriptorPoolCreateUpdateAfterBindBit          vkFlags = 0x00000002
+	vkDescriptorBindingPartiallyBoundBit              vkFlags = 0x00000004
+	vkEXTDescriptorIndexingExt                                = "VK_EXT_descriptor_indexing"
 
 	vkDebugUtilsMessageSeverityWarningBitEXT = 0x00000100
 	vkDebugUtilsMessageSeverityErrorBitEXT   = 0x00001000
@@ -616,6 +623,49 @@ type vkPhysicalDeviceDynamicRenderingFeatures struct {
 	PNext            uintptr
 	DynamicRendering vkBool32
 	_                uint32
+}
+
+type vkPhysicalDeviceFeatures2 struct {
+	SType    uint32
+	_        uint32
+	PNext    uintptr
+	Features vkPhysicalDeviceFeatures
+	_        uint32
+}
+
+type vkPhysicalDeviceDescriptorIndexingFeatures struct {
+	SType                                              uint32
+	_                                                  uint32
+	PNext                                              uintptr
+	ShaderInputAttachmentArrayDynamicIndexing          vkBool32
+	ShaderUniformTexelBufferArrayDynamicIndexing       vkBool32
+	ShaderStorageTexelBufferArrayDynamicIndexing       vkBool32
+	ShaderUniformBufferArrayNonUniformIndexing         vkBool32
+	ShaderSampledImageArrayNonUniformIndexing          vkBool32
+	ShaderStorageBufferArrayNonUniformIndexing         vkBool32
+	ShaderStorageImageArrayNonUniformIndexing          vkBool32
+	ShaderInputAttachmentArrayNonUniformIndexing       vkBool32
+	ShaderUniformTexelBufferArrayNonUniformIndexing    vkBool32
+	ShaderStorageTexelBufferArrayNonUniformIndexing    vkBool32
+	DescriptorBindingUniformBufferUpdateAfterBind      vkBool32
+	DescriptorBindingSampledImageUpdateAfterBind       vkBool32
+	DescriptorBindingStorageImageUpdateAfterBind       vkBool32
+	DescriptorBindingStorageBufferUpdateAfterBind      vkBool32
+	DescriptorBindingUniformTexelBufferUpdateAfterBind vkBool32
+	DescriptorBindingStorageTexelBufferUpdateAfterBind vkBool32
+	DescriptorBindingUpdateUnusedWhilePending          vkBool32
+	DescriptorBindingPartiallyBound                    vkBool32
+	DescriptorBindingVariableDescriptorCount           vkBool32
+	RuntimeDescriptorArray                             vkBool32
+}
+
+type vkDescriptorSetLayoutBindingFlagsCreateInfo struct {
+	SType         uint32
+	_             uint32
+	PNext         uintptr
+	BindingCount  uint32
+	_             uint32
+	PBindingFlags *vkFlags
 }
 
 type vkBufferCreateInfo struct {

@@ -893,3 +893,95 @@ func TestEarlyZStackedOpaqueTranslucentParity(t *testing.T) {
 	assertParityMaxDiff(t, "EarlyZ", "metal", "software", mtlPix, swPix, vp, 2)
 	assertParityMaxDiff(t, "EarlyZ", "vulkan", "software", vkPix, swPix, vp, 2)
 }
+
+func TestBindlessMultiPageAndMultiImageParity(t *testing.T) {
+	vp := image.Rect(0, 0, 160, 120)
+	maskAt := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 8})
+	var glyphSlots [4]atlas.Slot
+	for p := range 4 {
+		sl, ok := maskAt.Alloc(16, 16, 1)
+		if !ok {
+			t.Fatalf("Alloc mask page %d failed", p)
+		}
+		pix := make([]byte, 16*16)
+		for y := range 16 {
+			for x := range 16 {
+				pix[y*16+x] = uint8(160 + (p*20+x*3+y*2)%95)
+			}
+		}
+		maskAt.Put(sl, pix, 16)
+		glyphSlots[p] = sl
+	}
+
+	imgs := gpu.NewImageCache(64 << 20)
+	for i := uint16(1); i <= 4; i++ {
+		pix := make([]byte, 8*8*4)
+		for y := range 8 {
+			for x := range 8 {
+				off := (y*8 + x) * 4
+				pix[off+0] = uint8(30 * i)
+				pix[off+1] = uint8(40 + x*25)
+				pix[off+2] = uint8(40 + y*25)
+				pix[off+3] = 255
+			}
+		}
+		imgs.Put(i, 8, 8, 32, gpu.FormatRGBA8Premul, pix)
+	}
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.92, 0.88, 0.98, 1}})
+
+	prims := make([]scene.Primitive, 0, 13)
+	// Order 0: dark background.
+	prims = append(prims, scene.InlineRectPrimitive(0, 0, 0, 160, 120, [4]float32{}, 0, scene.PackRGBA8(14, 18, 28, 255)))
+	// 4 mask glyphs across 4 distinct atlas pages (contiguous in stream).
+	for p := range 4 {
+		sl := glyphSlots[p]
+		prims = append(prims, scene.GlyphPrimitive(0, scene.AtlasMask, uint16(sl.Page),
+			float32(10+p*24), 16, 16, 16, float32(sl.X), float32(sl.Y), float32(sl.W), float32(sl.H), 0, pInk))
+	}
+	// 4 distinct images across IDs 1..4 (contiguous in stream).
+	for i := uint16(1); i <= 4; i++ {
+		prims = append(prims, scene.ImagePrimitive(0, i, float32(10+int(i-1)*28), 52, 20, 20, 0, 0, 1, 1, 3, 0))
+	}
+	sc.AllocChunk(0, 0, prims)
+
+	plan := sc.Compile(vp, 1, 0)
+	res := gpu.Resources{MaskAtlas: maskAt, Images: imgs}
+
+	swPix := renderParityOffscreen(t, "software", plan, res, vp)
+
+	renderWithStats := func(pref string) ([]byte, gpu.FrameStats) {
+		r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
+		if err != nil {
+			t.Fatalf("OpenOffscreen(%s): %v", pref, err)
+		}
+		defer r.Destroy()
+		stats, err := r.Render(plan, res)
+		if err != nil {
+			t.Fatalf("Render(%s): %v", pref, err)
+		}
+		pix := make([]byte, vp.Dx()*vp.Dy()*4)
+		rr := r.(gpu.ReadbackRenderer)
+		if _, _, _, ok := rr.Readback(pix); !ok {
+			t.Fatalf("Readback(%s) failed", pref)
+		}
+		return pix, stats
+	}
+
+	mtlPix, mtlStats := renderWithStats("metal")
+	vkPix, vkStats := renderWithStats("vulkan")
+
+	// Expect <= 3 total draws (1 bg + 1 bindless glyphs + 1 bindless images) instead of 9.
+	if mtlStats.Draws > 3 {
+		t.Fatalf("Metal bindless coalescing failed: Draws=%d (want <= 3)", mtlStats.Draws)
+	}
+	if vkStats.Draws > 3 {
+		t.Fatalf("Vulkan bindless coalescing failed: Draws=%d (want <= 3)", vkStats.Draws)
+	}
+
+	assertParityMaxDiff(t, "Bindless", "metal", "vulkan", mtlPix, vkPix, vp, 2)
+	assertParityMaxDiff(t, "Bindless", "metal", "software", mtlPix, swPix, vp, 2)
+	assertParityMaxDiff(t, "Bindless", "vulkan", "software", vkPix, swPix, vp, 2)
+}

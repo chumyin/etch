@@ -54,6 +54,8 @@ type Device struct {
 	hasSwapchain          bool
 	hasIncrementalPresent bool
 	hasDualSrcBlend       bool
+	hasBindless           bool
+	hasDynSampledIdx      bool
 	unifiedMemory         bool
 	memorylessStencil     bool
 	stencilFmt            uint32
@@ -67,9 +69,11 @@ type Device struct {
 	samplerTrilinear vkSampler
 	samplerNearest   vkSampler
 
-	setLayoutSSBO    vkDescriptorSetLayout
-	setLayoutSampler vkDescriptorSetLayout
-	plQuad           vkPipelineLayout
+	setLayoutSSBO     vkDescriptorSetLayout
+	setLayoutSampler  vkDescriptorSetLayout
+	setLayoutBindless vkDescriptorSetLayout
+	plQuad            vkPipelineLayout
+	plBindless        vkPipelineLayout
 	plBlur           vkPipelineLayout
 	plBackdrop       vkPipelineLayout
 	plPassComposite  vkPipelineLayout
@@ -391,6 +395,23 @@ func (d *Device) pickPhysicalDevice() error {
 		var feats vkPhysicalDeviceFeatures
 		cs.call2(d.ip.getPhysicalDeviceFeatures, d.pd, uintptr(unsafe.Pointer(&feats)))
 		d.hasDualSrcBlend = feats.DualSrcBlend != 0
+		d.hasDynSampledIdx = feats.ShaderSampledImageArrayDynamicIndexing != 0
+	}
+	if d.ip.getPhysicalDeviceFeatures2 != 0 {
+		descIdx := vkPhysicalDeviceDescriptorIndexingFeatures{
+			SType: vkStructureTypePhysicalDeviceDescriptorIndexingFeatures,
+		}
+		feats2 := vkPhysicalDeviceFeatures2{
+			SType: vkStructureTypePhysicalDeviceFeatures2,
+			PNext: uintptr(unsafe.Pointer(&descIdx)),
+		}
+		cs.call2(d.ip.getPhysicalDeviceFeatures2, d.pd, uintptr(unsafe.Pointer(&feats2)))
+		runtime.KeepAlive(descIdx)
+		if descIdx.ShaderSampledImageArrayNonUniformIndexing != 0 &&
+			descIdx.DescriptorBindingPartiallyBound != 0 &&
+			descIdx.DescriptorBindingSampledImageUpdateAfterBind != 0 {
+			d.hasBindless = true
+		}
 	}
 	cs.call2(d.ip.getPhysicalDeviceMemProperties, d.pd, uintptr(unsafe.Pointer(&d.memProps)))
 	hasDevHost := false
@@ -438,6 +459,11 @@ func (d *Device) createLogicalDevice() error {
 	addDevExt(vkKHRDepthStencilResolveExt)
 	addDevExt(vkKHRCreateRenderPass2Ext)
 	addDevExt(vkKHRPortabilitySubsetExt)
+	if d.hasBindless && d.pdProps.APIVersion < vkAPIVersion1_2 {
+		if !addDevExt(vkEXTDescriptorIndexingExt) {
+			d.hasBindless = false
+		}
+	}
 
 	if !hasDynRender && d.pdProps.APIVersion < vkAPIVersion1_3 {
 		return fmt.Errorf("vulkan: device %q lacks VK_KHR_dynamic_rendering and Vulkan 1.3", goString(d.pdProps.DeviceName[:]))
@@ -454,6 +480,16 @@ func (d *Device) createLogicalDevice() error {
 		SType:            vkStructureTypePhysicalDeviceDynamicRenderingFeatures,
 		DynamicRendering: vkTrue,
 	}
+	var descIdxEnable vkPhysicalDeviceDescriptorIndexingFeatures
+	if d.hasBindless {
+		descIdxEnable = vkPhysicalDeviceDescriptorIndexingFeatures{
+			SType: vkStructureTypePhysicalDeviceDescriptorIndexingFeatures,
+			ShaderSampledImageArrayNonUniformIndexing: vkTrue,
+			DescriptorBindingSampledImageUpdateAfterBind: vkTrue,
+			DescriptorBindingPartiallyBound:              vkTrue,
+		}
+		dynFeat.PNext = uintptr(unsafe.Pointer(&descIdxEnable))
+	}
 	dci := vkDeviceCreateInfo{
 		SType:                 vkStructureTypeDeviceCreateInfo,
 		PNext:                 uintptr(unsafe.Pointer(&dynFeat)),
@@ -462,8 +498,16 @@ func (d *Device) createLogicalDevice() error {
 		EnabledExtensionCount: uint32(len(extPtrs)),
 	}
 	var enabledFeats vkPhysicalDeviceFeatures
+	hasCoreFeats := false
 	if d.hasDualSrcBlend {
 		enabledFeats.DualSrcBlend = vkTrue
+		hasCoreFeats = true
+	}
+	if d.hasBindless && d.hasDynSampledIdx {
+		enabledFeats.ShaderSampledImageArrayDynamicIndexing = vkTrue
+		hasCoreFeats = true
+	}
+	if hasCoreFeats {
 		dci.PEnabledFeatures = uintptr(unsafe.Pointer(&enabledFeats))
 	}
 	if len(extPtrs) > 0 {
@@ -474,6 +518,7 @@ func (d *Device) createLogicalDevice() error {
 	res := cs.call4(d.ip.createDevice, d.pd, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&dev)))
 	runtime.KeepAlive(dci)
 	runtime.KeepAlive(enabledFeats)
+	runtime.KeepAlive(descIdxEnable)
 	runtime.KeepAlive(dynFeat)
 	runtime.KeepAlive(qci)
 	runtime.KeepAlive(prio)
@@ -577,6 +622,7 @@ func (d *Device) closeInternal(detachShared bool) {
 		}
 	}
 	destroyPL(&d.plQuad)
+	destroyPL(&d.plBindless)
 	destroyPL(&d.plBlur)
 	destroyPL(&d.plBackdrop)
 	destroyPL(&d.plPassComposite)
@@ -590,6 +636,7 @@ func (d *Device) closeInternal(detachShared bool) {
 	}
 	destroyDSL(&d.setLayoutSSBO)
 	destroyDSL(&d.setLayoutSampler)
+	destroyDSL(&d.setLayoutBindless)
 
 	if d.samplerLinear != 0 {
 		d.cs.call3(d.dp.destroySampler, d.dev, uintptr(d.samplerLinear), 0)

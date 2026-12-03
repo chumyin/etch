@@ -17,9 +17,12 @@ const (
 	psoSDFRich
 	psoSolidOpaque
 	psoGlyphMask
+	psoGlyphMaskBindless
 	psoGlyphColor
+	psoGlyphColorBindless
 	psoGlyphSubpixel
 	psoImage
+	psoImageBindless
 	psoClipMask
 	psoClear
 	psoBlurDown
@@ -165,7 +168,8 @@ func dsFormats(hasStencil, hasDepth bool) (dsIdx int, depthFmt, stencilFmt uint6
 
 func usesClipSpecialization(kind psoKind) bool {
 	switch kind {
-	case psoRectShadow, psoSDFRich, psoGlyphMask, psoGlyphColor, psoGlyphSubpixel, psoImage, psoClipMask:
+	case psoRectShadow, psoSDFRich, psoGlyphMask, psoGlyphMaskBindless,
+		psoGlyphColor, psoGlyphColorBindless, psoGlyphSubpixel, psoImage, psoImageBindless, psoClipMask:
 		return true
 	default:
 		return false
@@ -289,12 +293,18 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask u
 		return "vs_solid_opaque", "fs_solid_opaque", blendNone, mtlColorWriteMaskAll
 	case psoGlyphMask:
 		return "vs_quad", "fs_glyph_mask", blendPremul, mtlColorWriteMaskAll
+	case psoGlyphMaskBindless:
+		return "vs_quad", "fs_glyph_mask_bindless", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphColor:
 		return "vs_quad", "fs_glyph_color", blendPremul, mtlColorWriteMaskAll
+	case psoGlyphColorBindless:
+		return "vs_quad", "fs_glyph_color_bindless", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphSubpixel:
 		return "vs_quad", "fs_glyph_subpixel", blendDualSourceColor, mtlColorWriteMaskAll
 	case psoImage:
 		return "vs_quad", "fs_image", blendPremul, mtlColorWriteMaskAll
+	case psoImageBindless:
+		return "vs_quad", "fs_image_bindless", blendPremul, mtlColorWriteMaskAll
 	case psoClipMask:
 		return "vs_quad", "fs_clip_mask", blendPremul, mtlColorWriteMaskAll
 	case psoClear:

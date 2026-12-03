@@ -47,6 +47,14 @@ type vkUploadStore struct {
 	copyImg         vkImage
 	copyRegions     [64]vkBufferImageCopy
 	copyCount       int
+
+	bindlessPool          vkDescriptorPool
+	bindlessSets          [maxInFlight][3]vkDescriptorSet
+	bindlessCachedViews   [maxInFlight][3][64]vkImageView
+	bindlessCachedSamps   [maxInFlight][3][64]vkSampler
+	bindlessInfoScratch   [64]vkDescriptorImageInfo
+	bindlessWantViews     [64]vkImageView
+	bindlessWantSamplers  [64]vkSampler
 }
 
 func newVKUploadStore(d *Device) (*vkUploadStore, error) {
@@ -59,7 +67,95 @@ func newVKUploadStore(d *Device) (*vkUploadStore, error) {
 	if err := s.addDescPool(); err != nil {
 		return nil, err
 	}
+	if d.hasBindless && d.setLayoutBindless != 0 {
+		s.initBindlessPool()
+	}
 	return s, nil
+}
+
+func (s *vkUploadStore) initBindlessPool() {
+	const numSets = maxInFlight * 3
+	ps := vkDescriptorPoolSize{
+		Type:            vkDescriptorTypeCombinedImageSampler,
+		DescriptorCount: numSets * 64,
+	}
+	dpCI := vkDescriptorPoolCreateInfo{
+		SType:         vkStructureTypeDescriptorPoolCreateInfo,
+		Flags:         vkDescriptorPoolCreateUpdateAfterBindBit,
+		MaxSets:       numSets,
+		PoolSizeCount: 1,
+		PPoolSizes:    &ps,
+	}
+	var pool vkDescriptorPool
+	if res := s.cs.call4(s.d.dp.createDescriptorPool, s.d.dev, uintptr(unsafe.Pointer(&dpCI)), 0, uintptr(unsafe.Pointer(&pool))); res != vkSuccess || pool == 0 {
+		return
+	}
+	var layouts [numSets]vkDescriptorSetLayout
+	for i := range layouts {
+		layouts[i] = s.d.setLayoutBindless
+	}
+	var sets [numSets]vkDescriptorSet
+	allocInfo := vkDescriptorSetAllocateInfo{
+		SType:              vkStructureTypeDescriptorSetAllocateInfo,
+		DescriptorPool:     pool,
+		DescriptorSetCount: numSets,
+		PSetLayouts:        &layouts[0],
+	}
+	if res := s.cs.call3(s.d.dp.allocateDescriptorSets, s.d.dev, uintptr(unsafe.Pointer(&allocInfo)), uintptr(unsafe.Pointer(&sets[0]))); res != vkSuccess {
+		s.cs.call3NoPtr(s.d.dp.destroyDescriptorPool, s.d.dev, uintptr(pool), 0)
+		return
+	}
+	s.bindlessPool = pool
+	for slot := range maxInFlight {
+		for bucket := range 3 {
+			s.bindlessSets[slot][bucket] = sets[slot*3+bucket]
+		}
+	}
+}
+
+func (s *vkUploadStore) syncBindlessSet(slot, bucket int) vkDescriptorSet {
+	ds := s.bindlessSets[slot][bucket]
+	if ds == 0 {
+		return 0
+	}
+	changed := false
+	for k := range 64 {
+		if s.bindlessWantViews[k] != s.bindlessCachedViews[slot][bucket][k] ||
+			s.bindlessWantSamplers[k] != s.bindlessCachedSamps[slot][bucket][k] {
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		return ds
+	}
+	for k := range 64 {
+		vw := s.bindlessWantViews[k]
+		if vw == 0 {
+			vw = s.whiteTex.view
+		}
+		sp := s.bindlessWantSamplers[k]
+		if sp == 0 {
+			sp = s.d.samplerLinear
+		}
+		s.bindlessInfoScratch[k] = vkDescriptorImageInfo{
+			Sampler:     sp,
+			ImageView:   vw,
+			ImageLayout: vkImageLayoutShaderReadOnlyOptimal,
+		}
+		s.bindlessCachedViews[slot][bucket][k] = s.bindlessWantViews[k]
+		s.bindlessCachedSamps[slot][bucket][k] = s.bindlessWantSamplers[k]
+	}
+	w := vkWriteDescriptorSet{
+		SType:           vkStructureTypeWriteDescriptorSet,
+		DstSet:          ds,
+		DstBinding:      0,
+		DescriptorCount: 64,
+		DescriptorType:  vkDescriptorTypeCombinedImageSampler,
+		PImageInfo:      &s.bindlessInfoScratch[0],
+	}
+	s.cs.call5(s.d.dp.updateDescriptorSets, s.d.dev, 1, uintptr(unsafe.Pointer(&w)), 0, 0)
+	return ds
 }
 
 func (s *vkUploadStore) addDescPool() error {
@@ -629,6 +725,20 @@ func (s *vkUploadStore) sweepEvictedImages(cache *gpu.ImageCache) {
 	}
 }
 
+func (s *vkUploadStore) imageView(idKey uint16) vkImageView {
+	if cur := s.images[idKey]; cur != nil && cur.img != 0 {
+		return cur.view
+	}
+	return 0
+}
+
+func (s *vkUploadStore) atlasView(kind scene.AtlasKind, page atlas.PageID) vkImageView {
+	if int(kind) < len(s.atlasPages) && int(page) < maxTrackedAtlasPages {
+		return s.atlasPages[kind][page].view
+	}
+	return 0
+}
+
 func (s *vkUploadStore) imageDescriptor(idKey uint16) vkDescriptorSet {
 	if cur := s.images[idKey]; cur != nil && cur.img != 0 {
 		return cur.descSet
@@ -679,4 +789,9 @@ func (s *vkUploadStore) destroy() {
 		}
 	}
 	s.descPools = nil
+	if s.bindlessPool != 0 {
+		s.cs.call3NoPtr(s.d.dp.destroyDescriptorPool, s.d.dev, uintptr(s.bindlessPool), 0)
+		s.bindlessPool = 0
+		s.bindlessSets = [maxInFlight][3]vkDescriptorSet{}
+	}
 }

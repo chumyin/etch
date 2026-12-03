@@ -197,9 +197,14 @@ func (r *Renderer) encodeBatches(
 			continue
 		}
 
+		firstIdx := i
 		isOpaque := t.needDepth && batch.Flags&scene.BatchFlagOpaque != 0
 		var kind psoKind
 		var tex id
+		useBindless := false
+		runStart := batch.Range.Start
+		runCount := batch.Range.Count
+
 		if isOpaque {
 			kind = psoSolidOpaque
 		} else {
@@ -217,10 +222,88 @@ func (r *Renderer) encodeBatches(
 				batch.Shader == scene.ShaderClipMask) && tex == 0 {
 				continue
 			}
-		}
 
-		runStart := batch.Range.Start
-		runCount := batch.Range.Count
+			// P2.1: Coalesce contiguous multi-page glyph / multi-image runs (< 64) via bindless descriptor array.
+			if (batch.Shader == scene.ShaderGlyphMask || batch.Shader == scene.ShaderGlyphColor || batch.Shader == scene.ShaderImage) &&
+				batch.AtlasPage < 64 && batch.Clip != scene.ClipStencil &&
+				(batch.Clip == scene.ClipNone || (!layer.HasClipChain() && layer.ClipTier() == batch.Clip)) {
+				endIdx := i
+				multiPage := false
+				prevPage := batch.AtlasPage
+				prevEnd := runStart + runCount
+				for j := i + 1; j < len(batches); j++ {
+					nb := batches[j]
+					if nb.Range.Count == 0 || int(nb.LayerID) >= len(plan.Layers) {
+						break
+					}
+					if nb.Range.Start != prevEnd ||
+						nb.Shader != batch.Shader ||
+						nb.AtlasKind != batch.AtlasKind ||
+						nb.Clip != batch.Clip ||
+						nb.AtlasPage >= 64 ||
+						(t.needDepth && nb.Flags&scene.BatchFlagOpaque != 0) {
+						break
+					}
+					nl := plan.Layers[nb.LayerID]
+					if !nl.Visible() || nl.Opacity <= 0 {
+						break
+					}
+					if nb.Clip != scene.ClipNone {
+						if nb.LayerID != batch.LayerID {
+							break
+						}
+					} else if nl.HasClipChain() || nl.ClipTier() != scene.ClipNone {
+						break
+					}
+					if t.needDepth && j < len(t.orders) && t.orders[j] != t.orders[j-1]+batches[j-1].Range.Count {
+						break
+					}
+					var nextTex id
+					if nb.Shader == scene.ShaderImage {
+						nextTex = r.store.imageTexture(uint16(nb.AtlasPage))
+					} else {
+						nextTex = r.store.atlasTexture(nb.AtlasKind, uint16(nb.AtlasPage))
+					}
+					if nextTex == 0 {
+						break
+					}
+					if nb.AtlasPage != prevPage {
+						multiPage = true
+					}
+					prevEnd += nb.Range.Count
+					endIdx = j
+				}
+				if multiPage {
+					useBindless = true
+					runCount = prevEnd - runStart
+					for s := range 64 {
+						r.cs.ftexs[s] = uintptr(r.store.whiteTex)
+					}
+					for k := i; k <= endIdx; k++ {
+						kb := batches[k]
+						var kt id
+						if kb.Shader == scene.ShaderImage {
+							kt = r.store.imageTexture(uint16(kb.AtlasPage))
+						} else {
+							kt = r.store.atlasTexture(kb.AtlasKind, uint16(kb.AtlasPage))
+						}
+						if kt != 0 {
+							r.cs.ftexs[kb.AtlasPage] = uintptr(kt)
+						}
+					}
+					switch batch.Shader {
+					case scene.ShaderGlyphMask:
+						kind = psoGlyphMaskBindless
+					case scene.ShaderGlyphColor:
+						kind = psoGlyphColorBindless
+					case scene.ShaderImage:
+						kind = psoImageBindless
+					}
+					tex = 0
+					i = endIdx
+				}
+			}
+		}
 
 		useStencil := !isOpaque && batch.Clip == scene.ClipStencil && t.stencilTex != 0
 		if useStencil {
@@ -238,8 +321,8 @@ func (r *Renderer) encodeBatches(
 			}
 		}
 
-		if t.needDepth && i < len(t.orders) {
-			r.fu.depthOrder = float32(t.orders[i])
+		if t.needDepth && firstIdx < len(t.orders) {
+			r.fu.depthOrder = float32(t.orders[firstIdx])
 			r.fu.depthStep = t.depthStep
 			r.fu.baseInstance = runStart
 			r.fu.revEnd = runStart + runCount - 1
@@ -257,7 +340,7 @@ func (r *Renderer) encodeBatches(
 			st.buffersBound = true
 			st.boundClipTex = r.store.whiteTex
 			st.boundHasClipMask = hasClipMask
-		} else if t.needDepth && i < len(t.orders) {
+		} else if t.needDepth && firstIdx < len(t.orders) {
 			r.cs.msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 4)
 		}
 		if clipTex != 0 && clipTex != st.boundClipTex {
@@ -335,7 +418,9 @@ func (r *Renderer) encodeBatches(
 			r.cs.msg1(enc, selSetRenderPipelineState, uintptr(pso))
 			st.boundPSO = pso
 		}
-		if tex != 0 && tex != st.boundTex {
+		if useBindless {
+			r.cs.setFragmentTextures(enc, 2, 64)
+		} else if tex != 0 && tex != st.boundTex {
 			r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), 0)
 			st.boundTex = tex
 		}

@@ -17,9 +17,12 @@ const (
 	psoSDFRich
 	psoSolidOpaque
 	psoGlyphMask
+	psoGlyphMaskBindless
 	psoGlyphColor
+	psoGlyphColorBindless
 	psoGlyphSubpixel
 	psoImage
+	psoImageBindless
 	psoClipMask
 	psoBlurDown
 	psoBlurUp
@@ -32,7 +35,7 @@ const (
 )
 
 const (
-	psoKindCount = 16
+	psoKindCount = 19
 
 	stencilModeNone      = 0 // no stencil attachment in pass
 	stencilModeDisabled  = 1 // stencil attachment present, stencil test disabled
@@ -142,6 +145,31 @@ func (d *Device) initPipelineResources() error {
 		return d.vkErr("vkCreateDescriptorSetLayout(sampler)", res)
 	}
 
+	if d.hasBindless {
+		bindlessFlag := vkDescriptorBindingPartiallyBoundBit
+		bfCI := vkDescriptorSetLayoutBindingFlagsCreateInfo{
+			SType:         vkStructureTypeDescriptorSetLayoutBindingFlagsCreateInfo,
+			BindingCount:  1,
+			PBindingFlags: &bindlessFlag,
+		}
+		bBinding := vkDescriptorSetLayoutBinding{
+			Binding:         0,
+			DescriptorType:  vkDescriptorTypeCombinedImageSampler,
+			DescriptorCount: 64,
+			StageFlags:      vkShaderStageFragmentBit,
+		}
+		dslB := vkDescriptorSetLayoutCreateInfo{
+			SType:        vkStructureTypeDescriptorSetLayoutCreateInfo,
+			PNext:        uintptr(unsafe.Pointer(&bfCI)),
+			Flags:        vkDescriptorSetLayoutCreateUpdateAfterBindPoolBit,
+			BindingCount: 1,
+			PBindings:    &bBinding,
+		}
+		if res := cs.call4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dslB)), 0, uintptr(unsafe.Pointer(&d.setLayoutBindless))); res != vkSuccess {
+			d.hasBindless = false
+		}
+	}
+
 	framePCR := vkPushConstantRange{
 		StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit,
 		Offset:     0,
@@ -170,6 +198,11 @@ func (d *Device) initPipelineResources() error {
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler}, &framePCR, &d.plQuad); err != nil {
 		return err
 	}
+	if d.hasBindless {
+		if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutBindless, d.setLayoutSampler}, &framePCR, &d.plBindless); err != nil {
+			d.hasBindless = false
+		}
+	}
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSampler}, &blurPCR, &d.plBlur); err != nil {
 		return err
 	}
@@ -196,6 +229,9 @@ func (d *Device) initPipelineResources() error {
 		"blur_downsample.frag", "blur_upsample.frag",
 		"backdrop_composite.frag", "backdrop_composite_fallback.frag",
 		"pass_composite.frag", "pass_blend.frag", "stencil_write.frag",
+	}
+	if d.hasBindless {
+		shaderNames = append(shaderNames, "glyph_mask_bindless.frag", "glyph_color_bindless.frag", "image_bindless.frag")
 	}
 	for _, name := range shaderNames {
 		mod, err := d.loadShaderModule(&cs, name)
@@ -270,6 +306,8 @@ func fastPSOIndices(kind psoKind, colorFmt uint32, stencilMode, depthMode uint8)
 
 func (d *Device) pipelineLayoutForKind(kind psoKind) vkPipelineLayout {
 	switch kind {
+	case psoGlyphMaskBindless, psoGlyphColorBindless, psoImageBindless:
+		return d.plBindless
 	case psoBlurDown, psoBlurUp:
 		return d.plBlur
 	case psoBackdropComposite:
@@ -287,8 +325,12 @@ func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool
 	switch kind {
 	case psoGlyphMask:
 		return "quad.vert", "glyph_mask.frag", true, false, vkColorComponentAll
+	case psoGlyphMaskBindless:
+		return "quad.vert", "glyph_mask_bindless.frag", true, false, vkColorComponentAll
 	case psoGlyphColor:
 		return "quad.vert", "glyph_color.frag", true, false, vkColorComponentAll
+	case psoGlyphColorBindless:
+		return "quad.vert", "glyph_color_bindless.frag", true, false, vkColorComponentAll
 	case psoGlyphSubpixel:
 		if d.hasDualSrcBlend {
 			return "quad.vert", "glyph_subpixel.frag", true, true, vkColorComponentAll
@@ -296,6 +338,8 @@ func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool
 		return "quad.vert", "glyph_subpixel_fallback.frag", true, false, vkColorComponentAll
 	case psoImage, psoImageA8:
 		return "quad.vert", "image.frag", true, false, vkColorComponentAll
+	case psoImageBindless:
+		return "quad.vert", "image_bindless.frag", true, false, vkColorComponentAll
 	case psoClipMask:
 		return "quad.vert", "clip_mask.frag", true, false, vkColorComponentAll
 	case psoBlurDown:

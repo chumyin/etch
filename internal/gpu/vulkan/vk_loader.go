@@ -296,6 +296,7 @@ type instanceProcs struct {
 	enumeratePhysicalDevices        uintptr
 	getPhysicalDeviceProperties     uintptr
 	getPhysicalDeviceFeatures       uintptr
+	getPhysicalDeviceFeatures2      uintptr
 	getPhysicalDeviceFormatProps    uintptr
 	getPhysicalDeviceMemProperties  uintptr
 	getPhysicalDeviceQueueFamilies  uintptr
@@ -315,11 +316,16 @@ type instanceProcs struct {
 
 func resolveInstanceProcs(inst vkInstance) instanceProcs {
 	p := func(name string) uintptr { return instanceProc(inst, name) }
+	getFeatures2 := p("vkGetPhysicalDeviceFeatures2\x00")
+	if getFeatures2 == 0 {
+		getFeatures2 = p("vkGetPhysicalDeviceFeatures2KHR\x00")
+	}
 	return instanceProcs{
 		destroyInstance:                 p("vkDestroyInstance\x00"),
 		enumeratePhysicalDevices:        p("vkEnumeratePhysicalDevices\x00"),
 		getPhysicalDeviceProperties:     p("vkGetPhysicalDeviceProperties\x00"),
 		getPhysicalDeviceFeatures:       p("vkGetPhysicalDeviceFeatures\x00"),
+		getPhysicalDeviceFeatures2:      getFeatures2,
 		getPhysicalDeviceFormatProps:    p("vkGetPhysicalDeviceFormatProperties\x00"),
 		getPhysicalDeviceMemProperties:  p("vkGetPhysicalDeviceMemoryProperties\x00"),
 		getPhysicalDeviceQueueFamilies:  p("vkGetPhysicalDeviceQueueFamilyProperties\x00"),

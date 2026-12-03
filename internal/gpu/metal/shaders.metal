@@ -1074,6 +1074,40 @@ fragment half4 fs_glyph_mask(
     return in.color0 * (kHasClip ? (cov * half(clip_cov)) : cov);
 }
 
+fragment half4 fs_glyph_mask_bindless(
+    QuadOut in [[stage_in]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
+    array<texture2d<half>, 64> bindlessTex [[texture(2)]],
+    sampler samp [[sampler(0)]]
+) {
+    (void)params;
+    if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
+        discard_fragment();
+    }
+    device const PrimitiveGPU &p = prims[in.prim_id];
+    float clip_cov = 1.0f;
+    if (kHasClip) {
+        device const LayerGPU &layer = layers[p.layer_id];
+        float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+        clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, px, clipMaskTex, samp, u.flags);
+        if (clip_cov <= 0.0f) {
+            discard_fragment();
+        }
+    }
+    texture2d<half> atlasTex = bindlessTex[min(uint(p.aux_id), 63u)];
+    float2 uv = clamp_atlas_uv(in.uv_rect, in.norm_uv, float2(atlasTex.get_width(), atlasTex.get_height()));
+    half cov = atlasTex.sample(samp, uv).r;
+    if (cov <= 0.0h) {
+        discard_fragment();
+    }
+    return in.color0 * (kHasClip ? (cov * half(clip_cov)) : cov);
+}
+
 fragment half4 fs_glyph_color(
     QuadOut in [[stage_in]],
     device const PrimitiveGPU *prims [[buffer(0)]],
@@ -1099,6 +1133,40 @@ fragment half4 fs_glyph_color(
             discard_fragment();
         }
     }
+    float2 uv = clamp_atlas_uv(in.uv_rect, in.norm_uv, float2(atlasTex.get_width(), atlasTex.get_height()));
+    half4 c = atlasTex.sample(samp, uv);
+    if (c.a <= 0.0h) {
+        discard_fragment();
+    }
+    return c * in.color0 * (kHasClip ? half(clip_cov) : 1.0h);
+}
+
+fragment half4 fs_glyph_color_bindless(
+    QuadOut in [[stage_in]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
+    array<texture2d<half>, 64> bindlessTex [[texture(2)]],
+    sampler samp [[sampler(0)]]
+) {
+    (void)params;
+    if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
+        discard_fragment();
+    }
+    device const PrimitiveGPU &p = prims[in.prim_id];
+    float clip_cov = 1.0f;
+    if (kHasClip) {
+        device const LayerGPU &layer = layers[p.layer_id];
+        float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+        clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, px, clipMaskTex, samp, u.flags);
+        if (clip_cov <= 0.0f) {
+            discard_fragment();
+        }
+    }
+    texture2d<half> atlasTex = bindlessTex[min(uint(p.aux_id), 63u)];
     float2 uv = clamp_atlas_uv(in.uv_rect, in.norm_uv, float2(atlasTex.get_width(), atlasTex.get_height()));
     half4 c = atlasTex.sample(samp, uv);
     if (c.a <= 0.0h) {
@@ -1194,6 +1262,75 @@ fragment half4 fs_image(
         discard_fragment();
     }
 
+    float tw = float(imgTex.get_width());
+    float th = float(imgTex.get_height());
+    float4 uv_rect = in.uv_rect;
+    if (uv_rect.z <= 0.0f || uv_rect.w <= 0.0f) {
+        uv_rect = float4(0.0f, 0.0f, tw, th);
+    } else if ((p.flags & PRIM_FLAG_NORMALIZED_UV) != 0u ||
+               (uv_rect.x >= 0.0f && uv_rect.y >= 0.0f &&
+                uv_rect.x + uv_rect.z <= 1.0001f && uv_rect.y + uv_rect.w <= 1.0001f &&
+                (tw > 1.0f || th > 1.0f))) {
+        uv_rect = float4(uv_rect.x * tw, uv_rect.y * th, uv_rect.z * tw, uv_rect.w * th);
+    }
+    float2 uv = clamp_atlas_uv(uv_rect, in.norm_uv, float2(tw, th));
+    half4 sample_col = ((p.flags & PRIM_FLAG_FILTER_NEAREST) != 0u)
+        ? imgTex.sample(sampNearest, uv)
+        : imgTex.sample(sampLinear, uv);
+
+    return sample_col * in.color0 * half(kHasClip ? (edge_cov * clip_cov) : edge_cov);
+}
+
+fragment half4 fs_image_bindless(
+    QuadOut in [[stage_in]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    constant FrameUniforms &u [[buffer(3)]],
+    device const ClipNodeGPU *clips [[buffer(4)]],
+    texture2d<half> clipMaskTex [[texture(1)]],
+    array<texture2d<half>, 64> bindlessTex [[texture(2)]],
+    sampler sampLinear [[sampler(0)]],
+    sampler sampNearest [[sampler(1)]]
+) {
+    (void)params;
+    device const PrimitiveGPU &p = prims[in.prim_id];
+    device const LayerGPU &layer = layers[p.layer_id];
+    float scale = u.scale;
+    bool is_3d = (layer.flags & LAYER_FLAG_TRANSFORM_3D) != 0u;
+
+    float hx = p.bounds.z * 0.5f * scale;
+    float hy = p.bounds.w * 0.5f * scale;
+    float2 center = p.bounds.xy * scale + float2(hx, hy);
+    float4 radii = max(p.extra * scale, 0.0f);
+    bool has_radii = radii.x > 0.0f || radii.y > 0.0f || radii.z > 0.0f || radii.w > 0.0f;
+    bool img_squircle = (p.flags & PRIM_FLAG_SQUIRCLE) != 0u;
+    float2 img_p = in.local_px - center;
+    float img_d = has_radii ? sd_box(img_p, float2(hx, hy), radii, img_squircle) : 0.0f;
+    float2 dpdx = dfdx(in.local_px);
+    float2 dpdy = dfdy(in.local_px);
+    float edge_aa = (is_3d && has_radii) ? sd_box_aa(img_p, float2(hx, hy), radii, img_squircle, img_d, dpdx, dpdy) : 1.0f;
+
+    float clip_cov = 1.0f;
+    if (kHasClip) {
+        float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
+        clip_cov = eval_layer_clip(layer, clips, u.clip_count, scale, px, clipMaskTex, sampLinear, u.flags);
+        if (clip_cov <= 0.0f) {
+            discard_fragment();
+        }
+    }
+
+    float edge_cov = 1.0f;
+    if (has_radii) {
+        edge_cov = clamp(0.5f - img_d / edge_aa, 0.0f, 1.0f);
+    } else if (any(in.norm_uv < 0.0f) || any(in.norm_uv >= 1.0f)) {
+        edge_cov = 0.0f;
+    }
+    if (edge_cov <= 0.0f) {
+        discard_fragment();
+    }
+
+    texture2d<half> imgTex = bindlessTex[min(uint(p.aux_id), 63u)];
     float tw = float(imgTex.get_width());
     float th = float(imgTex.get_height());
     float4 uv_rect = in.uv_rect;

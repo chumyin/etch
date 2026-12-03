@@ -14,6 +14,7 @@ import (
 
 type vkBatchState struct {
 	slabsBound         bool
+	boundPL            vkPipelineLayout
 	boundPSO           vkPipeline
 	boundTexDS         vkDescriptorSet
 	boundClipDS        vkDescriptorSet
@@ -29,6 +30,7 @@ type vkBatchState struct {
 
 func (st *vkBatchState) resetAfterReopen() {
 	st.slabsBound = false
+	st.boundPL = 0
 	st.boundPSO = 0
 	st.boundTexDS = 0
 	st.boundClipDS = 0
@@ -483,6 +485,7 @@ func (r *Renderer) encodeBatches(
 			continue
 		}
 
+		firstIdx := i
 		start := batch.Range.Start
 		count := batch.Range.Count
 		shader := batch.Shader
@@ -491,6 +494,8 @@ func (r *Renderer) encodeBatches(
 		var texDS vkDescriptorSet
 		var texDSNearest vkDescriptorSet
 		hasMixedImageSampler := false
+		useBindless := false
+		var bindlessKind psoKind
 		if !isOpaque {
 			switch shader {
 			case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderGlyphSubpixel:
@@ -527,6 +532,114 @@ func (r *Renderer) encodeBatches(
 				shader == scene.ShaderClipMask) && texDS == 0 {
 				continue
 			}
+
+			// P2.1: Coalesce contiguous multi-page glyph / multi-image runs (< 64) via bindless descriptor array.
+			if r.dev.hasBindless && r.store.bindlessPool != 0 &&
+				(shader == scene.ShaderGlyphMask || shader == scene.ShaderGlyphColor || (shader == scene.ShaderImage && !hasMixedImageSampler && !r.store.imageIsA8(uint16(batch.AtlasPage)))) &&
+				batch.AtlasPage < 64 && batch.Clip != scene.ClipStencil &&
+				(batch.Clip == scene.ClipNone || (!layer.HasClipChain() && layer.ClipTier() == batch.Clip)) {
+				endIdx := i
+				multiPage := false
+				prevPage := batch.AtlasPage
+				prevEnd := start + count
+				for j := i + 1; j < len(batches); j++ {
+					nb := batches[j]
+					if nb.Range.Count == 0 || int(nb.LayerID) >= len(plan.Layers) {
+						break
+					}
+					if nb.Range.Start != prevEnd ||
+						nb.Shader != shader ||
+						nb.AtlasKind != batch.AtlasKind ||
+						nb.Clip != batch.Clip ||
+						nb.AtlasPage >= 64 ||
+						(t.needDepth && nb.Flags&scene.BatchFlagOpaque != 0) {
+						break
+					}
+					nl := plan.Layers[nb.LayerID]
+					if !nl.Visible() || nl.Opacity <= 0 {
+						break
+					}
+					if nb.Clip != scene.ClipNone {
+						if nb.LayerID != batch.LayerID {
+							break
+						}
+					} else if nl.HasClipChain() || nl.ClipTier() != scene.ClipNone {
+						break
+					}
+					if t.needDepth && j < len(t.orders) && t.orders[j] != t.orders[j-1]+batches[j-1].Range.Count {
+						break
+					}
+					if shader == scene.ShaderImage {
+						if r.store.imageIsA8(uint16(nb.AtlasPage)) || r.store.imageView(uint16(nb.AtlasPage)) == 0 {
+							break
+						}
+						nEnd := min(int(nb.Range.Start+nb.Range.Count), len(plan.Primitives))
+						if int(nb.Range.Start) < nEnd {
+							nFirst := plan.Primitives[nb.Range.Start].Flags&scene.PrimFlagFilterNearest != 0
+							mixed := false
+							for pIdx := int(nb.Range.Start) + 1; pIdx < nEnd; pIdx++ {
+								if (plan.Primitives[pIdx].Flags&scene.PrimFlagFilterNearest != 0) != nFirst {
+									mixed = true
+									break
+								}
+							}
+							if mixed {
+								break
+							}
+						}
+					} else if r.store.atlasView(nb.AtlasKind, atlas.PageID(nb.AtlasPage)) == 0 {
+						break
+					}
+					if nb.AtlasPage != prevPage {
+						multiPage = true
+					}
+					prevEnd += nb.Range.Count
+					endIdx = j
+				}
+				if multiPage {
+					useBindless = true
+					count = prevEnd - start
+					for k := range 64 {
+						r.store.bindlessWantViews[k] = r.store.whiteTex.view
+						r.store.bindlessWantSamplers[k] = r.dev.samplerLinear
+					}
+					bucket := 0
+					switch shader {
+					case scene.ShaderGlyphMask:
+						bucket = 0
+						bindlessKind = psoGlyphMaskBindless
+					case scene.ShaderGlyphColor:
+						bucket = 1
+						bindlessKind = psoGlyphColorBindless
+					case scene.ShaderImage:
+						bucket = 2
+						bindlessKind = psoImageBindless
+					}
+					for k := i; k <= endIdx; k++ {
+						kb := batches[k]
+						var vw vkImageView
+						sp := r.dev.samplerLinear
+						if shader == scene.ShaderImage {
+							vw = r.store.imageView(uint16(kb.AtlasPage))
+							if int(kb.Range.Start) < len(plan.Primitives) && plan.Primitives[kb.Range.Start].Flags&scene.PrimFlagFilterNearest != 0 {
+								sp = r.dev.samplerNearest
+							}
+						} else {
+							vw = r.store.atlasView(kb.AtlasKind, atlas.PageID(kb.AtlasPage))
+						}
+						if vw != 0 {
+							r.store.bindlessWantViews[kb.AtlasPage] = vw
+							r.store.bindlessWantSamplers[kb.AtlasPage] = sp
+						}
+					}
+					if ds := r.store.syncBindlessSet(r.curSlot, bucket); ds != 0 {
+						texDS = ds
+						i = endIdx
+					} else {
+						useBindless = false
+					}
+				}
+			}
 		}
 
 		hasBatchArea := false
@@ -543,6 +656,8 @@ func (r *Renderer) encodeBatches(
 		var kind psoKind
 		if isOpaque {
 			kind = psoSolidOpaque
+		} else if useBindless {
+			kind = bindlessKind
 		} else {
 			kind = psoKindForClass(shader)
 			if shader == scene.ShaderImage && r.store.imageIsA8(uint16(batch.AtlasPage)) {
@@ -550,8 +665,8 @@ func (r *Renderer) encodeBatches(
 			}
 		}
 
-		if t.needDepth && i < len(t.orders) {
-			r.fu.depthOrder = float32(t.orders[i])
+		if t.needDepth && firstIdx < len(t.orders) {
+			r.fu.depthOrder = float32(t.orders[firstIdx])
 			r.fu.depthStep = t.depthStep
 			r.fu.baseInstance = start
 			r.fu.revEnd = start + count - 1
@@ -560,7 +675,7 @@ func (r *Renderer) encodeBatches(
 		}
 
 		pl := r.dev.pipelineLayoutForKind(kind)
-		if !st.slabsBound {
+		if !st.slabsBound || st.boundPL != pl {
 			r.fu.viewportW = float32(t.w)
 			r.fu.viewportH = float32(t.h)
 			r.fu.passOriginX = float32(t.origX)
@@ -568,8 +683,11 @@ func (r *Renderer) encodeBatches(
 			r.fu.flags = hasClipMask
 			r.bindSlabs(cmd, r.curSlot, pl)
 			st.slabsBound = true
+			st.boundPL = pl
 			st.boundHasClipMask = hasClipMask
-		} else if hasClipMask != st.boundHasClipMask || (t.needDepth && i < len(t.orders)) {
+			st.boundClipDS = 0
+			st.boundTexDS = 0
+		} else if hasClipMask != st.boundHasClipMask || (t.needDepth && firstIdx < len(t.orders)) {
 			r.fu.flags = hasClipMask
 			r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
 				vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.fu), uintptr(unsafe.Pointer(&r.fu)))

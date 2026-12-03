@@ -107,8 +107,9 @@ func NewDevice() (*Device, error) {
 
 	funcNames := []string{
 		"vs_quad", "vs_sdf", "vs_sdf_fast", "vs_solid_opaque", "vs_fullscreen",
-		"fs_sdf", "fs_sdf_rich", "fs_solid_opaque", "fs_glyph_mask", "fs_glyph_color",
-		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
+		"fs_sdf", "fs_sdf_rich", "fs_solid_opaque", "fs_glyph_mask", "fs_glyph_mask_bindless",
+		"fs_glyph_color", "fs_glyph_color_bindless",
+		"fs_glyph_subpixel", "fs_image", "fs_image_bindless", "fs_clip_mask",
 		"fs_clear", "fs_blur_downsample", "fs_blur_upsample", "fs_copy_roi",
 		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_pass_blend_fbfetch", "fs_stencil_write",
 	}
@@ -122,8 +123,9 @@ func NewDevice() (*Device, error) {
 	}
 
 	clipFuncs := []string{
-		"fs_sdf", "fs_sdf_rich", "fs_glyph_mask", "fs_glyph_color",
-		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
+		"fs_sdf", "fs_sdf_rich", "fs_glyph_mask", "fs_glyph_mask_bindless",
+		"fs_glyph_color", "fs_glyph_color_bindless",
+		"fs_glyph_subpixel", "fs_image", "fs_image_bindless", "fs_clip_mask",
 	}
 	for ci := range 2 {
 		cv := msg0(msg0(id(clsMTLFunctionConstantValues), selAlloc), selInit)
