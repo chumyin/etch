@@ -800,3 +800,27 @@ func TestLayerBindingTransformOriginPivot(t *testing.T) {
 	tbl.FreeLink(lk)
 	tbl.FreeLayerBinding(lb)
 }
+
+func TestLinkInvalidLookChannelNoPanic(t *testing.T) {
+	sc := scene.NewScene(nil)
+	mot := motion.NewManager()
+	tbl := NewTable()
+
+	pid, _ := sc.Params().Alloc(scene.ParamEntry{})
+	look := tbl.AddLook(DefaultLookSpec)
+	tbl.AddLink(LinkSpec{
+		Look:        look,
+		Channel:     LookChannel(99),
+		TargetKind:  LinkParamScalar0,
+		TargetParam: pid,
+		InMin:       0,
+		InMax:       1,
+		OutMin:      5,
+		OutMax:      10,
+	})
+	tbl.SetLookFlag(mot, look, LookHovered, true)
+	tbl.Flush(sc, mot, 0)
+	if e, _ := sc.Params().Get(pid); e.Scalars[0] != 5 {
+		t.Fatalf("expected invalid LookChannel to evaluate source as 0 (OutMin=5), got %v", e.Scalars[0])
+	}
+}

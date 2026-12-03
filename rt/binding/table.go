@@ -1850,7 +1850,9 @@ func (t *Table) evalLinkValue(mot *motion.Manager, lk *linkSlot) (out float32, s
 			srcActive = scSlot.active
 		}
 	} else if _, look := t.lookSlotFor(lk.spec.Look); look != nil {
-		srcVal = look.weights[lk.spec.Channel]
+		if int(lk.spec.Channel) < len(look.weights) {
+			srcVal = look.weights[lk.spec.Channel]
+		}
 		srcActive = look.active
 	}
 	lk.lastSrc = srcVal
