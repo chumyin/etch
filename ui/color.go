@@ -258,6 +258,7 @@ type colorSig struct {
 	baseTok  binding.TokenID
 	mixTok   binding.TokenID
 	litHash  uint64
+	exprHash uint64
 	space    binding.MixSpace
 	scalar   binding.ScalarID
 	opScalar binding.ScalarID
@@ -283,20 +284,24 @@ func hashColorPair(a, b [4]float32) uint64 {
 // colorBindingRes owns materialized L0 ParamID and L1 ColorBinding/Token resources
 // for one reactive/interned color slot (0 GC pointers; State refs stored via slot indices).
 type colorBindingRes struct {
-	param         scene.ParamID
-	isSharedParam bool
-	isInterned    bool
-	bind          binding.ColorBindingID
-	link          binding.LinkID
-	ownTok        binding.TokenID
-	mixTok        binding.TokenID
-	baseTokSlot   uint32
-	mixTokSlot    uint32
-	scalar        binding.ScalarID
-	scSlot        uint32
-	opSc          binding.ScalarID
-	opSlot        uint32
-	sig           colorSig
+	param            scene.ParamID
+	isSharedParam    bool
+	isInterned       bool
+	bind             binding.ColorBindingID
+	link             binding.LinkID
+	ownTok           binding.TokenID
+	mixTok           binding.TokenID
+	baseTokSlot      uint32
+	mixTokSlot       uint32
+	scalar           binding.ScalarID
+	scSlot           uint32
+	opSc             binding.ScalarID
+	opSlot           uint32
+	exprs            [8]binding.ExprID
+	extraScalarSlots [4]uint32
+	exprCount        uint8
+	extraScalarCount uint8
+	sig              colorSig
 }
 
 func clamp01(v float32) float32 {

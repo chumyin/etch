@@ -18,24 +18,27 @@ type pendingScrollIntoReq struct {
 // Mutations mark only DirtyMotion on the host Surface so scrolling runs at 120 Hz on GPU
 // with zero Go tree rebuilds and zero Go layout passes.
 type ScrollState struct {
-	mu           sync.Mutex
-	v            *View
-	trackX       motion.TrackID
-	trackY       motion.TrackID
-	axes         ScrollAxes
-	offsetX      float32
-	offsetY      float32
-	contentW     float32
-	contentH     float32
-	viewportW    float32
-	viewportH    float32
-	pendHasPos   bool
-	pendAnim     bool
-	pendX        float32
-	pendY        float32
-	pendHasDelta bool
-	pendDX       float32
-	pendDY       float32
+	mu            sync.Mutex
+	v             *View
+	trackX        motion.TrackID
+	trackY        motion.TrackID
+	offsetYExpr   binding.ExprID
+	progressYExpr binding.ExprID
+	axes          ScrollAxes
+	offsetX       float32
+	offsetY       float32
+	maxY          float32
+	contentW      float32
+	contentH      float32
+	viewportW     float32
+	viewportH     float32
+	pendHasPos    bool
+	pendAnim      bool
+	pendX         float32
+	pendY         float32
+	pendHasDelta  bool
+	pendDX        float32
+	pendDY        float32
 }
 
 // NewScrollState creates a detached ScrollState bound cleanly via Handle.ScrollState.
@@ -52,8 +55,54 @@ func (s *ScrollState) detach(v *View) {
 		s.v = nil
 		s.trackX = motion.TrackID{}
 		s.trackY = motion.TrackID{}
+		s.offsetYExpr = 0
+		s.progressYExpr = 0
+		s.maxY = 0
 	}
 	s.mu.Unlock()
+}
+
+// OffsetY returns a reactive Float tracking the vertical scroll offset in DIPs
+// directly in L1 rt/binding without triggering L2 scope rebuilds.
+func (s *ScrollState) OffsetY(c *Ctx) Float {
+	if s == nil {
+		return Float{}
+	}
+	_, y := s.Offset()
+	if c == nil {
+		return Float{val: y}
+	}
+	id := c.allocFloatExpr(floatExpr{
+		kind:   floatExprScrollY,
+		scroll: s,
+		val:    y,
+	})
+	return Float{val: y, handle: id}
+}
+
+// ProgressY returns a normalized [0..1] reactive Float tracking vertical scroll
+// progress directly in L1 rt/binding without triggering L2 scope rebuilds.
+func (s *ScrollState) ProgressY(c *Ctx) Float {
+	if s == nil {
+		return Float{}
+	}
+	_, y := s.Offset()
+	s.mu.Lock()
+	maxY := s.maxY
+	s.mu.Unlock()
+	var p float32
+	if maxY > 0 {
+		p = clamp01(y / maxY)
+	}
+	if c == nil {
+		return Float{val: p}
+	}
+	id := c.allocFloatExpr(floatExpr{
+		kind:   floatExprScrollProgressY,
+		scroll: s,
+		val:    p,
+	})
+	return Float{val: p, handle: id}
 }
 
 // Offset returns the current (x, y) scroll offset in DIPs.
@@ -254,8 +303,19 @@ func (v *View) cleanupScrollLayer(clIdx uint32) {
 	}
 	cs := &v.coldScrolls[cl.scrollIdx]
 	if v.surf != nil {
-		if tbl := v.surf.Bindings(); tbl != nil && cs.layerBind != 0 {
-			tbl.FreeLayerBinding(cs.layerBind)
+		if tbl := v.surf.Bindings(); tbl != nil {
+			if cs.progressYExpr != 0 {
+				tbl.RemoveExpr(cs.progressYExpr)
+			}
+			if cs.progressYRawExpr != 0 {
+				tbl.RemoveExpr(cs.progressYRawExpr)
+			}
+			if cs.offsetYExpr != 0 {
+				tbl.RemoveExpr(cs.offsetYExpr)
+			}
+			if cs.layerBind != 0 {
+				tbl.FreeLayerBinding(cs.layerBind)
+			}
 		}
 		if sc := v.surf.Scene(); sc != nil && cs.contentLayer != 0 {
 			sc.Layers().Free(cs.contentLayer)
@@ -272,8 +332,19 @@ func (v *View) freeColdScroll(cl *coldLayout) {
 	idx := cl.scrollIdx
 	cs := &v.coldScrolls[idx]
 	if v.surf != nil {
-		if tbl := v.surf.Bindings(); tbl != nil && cs.layerBind != 0 {
-			tbl.FreeLayerBinding(cs.layerBind)
+		if tbl := v.surf.Bindings(); tbl != nil {
+			if cs.progressYExpr != 0 {
+				tbl.RemoveExpr(cs.progressYExpr)
+			}
+			if cs.progressYRawExpr != 0 {
+				tbl.RemoveExpr(cs.progressYRawExpr)
+			}
+			if cs.offsetYExpr != 0 {
+				tbl.RemoveExpr(cs.offsetYExpr)
+			}
+			if cs.layerBind != 0 {
+				tbl.FreeLayerBinding(cs.layerBind)
+			}
 		}
 		if sc := v.surf.Scene(); sc != nil && cs.contentLayer != 0 {
 			sc.Layers().Free(cs.contentLayer)
@@ -459,12 +530,65 @@ func (v *View) syncScrollLayoutState(id NodeID, contentW, contentH, vpW, vpH flo
 		}
 	}
 
+	if v.surf != nil {
+		if tbl := v.surf.Bindings(); tbl != nil {
+			if cs.axes&ScrollVertical != 0 && cs.trackY.IsValid() {
+				offSpec := binding.ExprSpec{Op: binding.ExprMotion, Motion: cs.trackY}
+				if cs.offsetYExpr == 0 {
+					cs.offsetYExpr = tbl.AddExpr(offSpec)
+				} else {
+					tbl.UpdateExpr(cs.offsetYExpr, offSpec)
+				}
+				rawSpec := binding.ExprSpec{
+					Op:     binding.ExprRemap,
+					A:      cs.offsetYExpr,
+					Const0: 0,
+					Const1: maxY,
+					Const2: 0,
+					Const3: 1,
+				}
+				if cs.progressYRawExpr == 0 {
+					cs.progressYRawExpr = tbl.AddExpr(rawSpec)
+				} else {
+					tbl.UpdateExpr(cs.progressYRawExpr, rawSpec)
+				}
+				clampSpec := binding.ExprSpec{
+					Op:     binding.ExprClamp,
+					A:      cs.progressYRawExpr,
+					Const0: 0,
+					Const1: 1,
+				}
+				if cs.progressYExpr == 0 {
+					cs.progressYExpr = tbl.AddExpr(clampSpec)
+				} else {
+					tbl.UpdateExpr(cs.progressYExpr, clampSpec)
+				}
+			} else {
+				if cs.progressYExpr != 0 {
+					tbl.RemoveExpr(cs.progressYExpr)
+					cs.progressYExpr = 0
+				}
+				if cs.progressYRawExpr != 0 {
+					tbl.RemoveExpr(cs.progressYRawExpr)
+					cs.progressYRawExpr = 0
+				}
+				if cs.offsetYExpr != 0 {
+					tbl.RemoveExpr(cs.offsetYExpr)
+					cs.offsetYExpr = 0
+				}
+			}
+		}
+	}
+
 	if st != nil {
 		st.mu.Lock()
 		st.v = v
 		st.trackX = cs.trackX
 		st.trackY = cs.trackY
+		st.offsetYExpr = cs.offsetYExpr
+		st.progressYExpr = cs.progressYExpr
 		st.axes = cs.axes
+		st.maxY = maxY
 		st.contentW = contentW
 		st.contentH = contentH
 		st.viewportW = vpW

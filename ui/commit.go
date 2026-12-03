@@ -172,23 +172,47 @@ func (v *View) flushTextLeaves() {
 			continue
 		}
 		n := &v.nodes[ct.node]
-		if !n.isAlive() || n.coldText != idx || ct.st == nil || ct.block == nil {
+		if !n.isAlive() || n.coldText != idx || ct.block == nil {
+			continue
+		}
+		if ct.src != nil && ct.src.Source != nil {
+			ver := ct.src.Version()
+			if ver == ct.lastSrcVer {
+				continue
+			}
+			oldW, oldH := ct.block.Size()
+			ct.lastSrcVer = ver
+			if dl := ct.block.DocLayout(); dl == nil || dl.Source() != ct.src.Source {
+				ct.block.SetSource(ct.src.Source)
+			} else {
+				ct.block.NotifySourceEdit()
+			}
+			v.updateTextVisibleWindow(idx, ct, false)
+			ct.block.Sync()
+			v.scopeLocalDirty = false
+			newW, newH := ct.block.Size()
+			if newW != oldW || newH != oldH {
+				if n.sizeKind(0) == SizeAuto || n.sizeKind(0) == SizeHug || n.sizeKind(1) == SizeAuto || n.sizeKind(1) == SizeHug {
+					v.markNodeDirty(ct.node, nodeDirtyLayout|nodeDirtyCommit)
+				}
+			}
+			continue
+		}
+		if ct.st == nil {
 			continue
 		}
 		next := ct.st.Peek()
 		if next == ct.str {
 			continue
 		}
-		var oldW, oldH float32
-		if l := ct.block.Layout(); l != nil {
-			oldW, oldH = l.Width, l.Height
-		}
+		oldW, oldH := ct.block.Size()
 		ct.str = next
 		ct.block.SetText(next)
 		v.updateTextVisibleWindow(idx, ct, false)
 		ct.block.Sync()
 		v.scopeLocalDirty = false
-		if l := ct.block.Layout(); l != nil && (l.Width != oldW || l.Height != oldH) {
+		newW, newH := ct.block.Size()
+		if newW != oldW || newH != oldH {
 			if n.sizeKind(0) == SizeAuto || n.sizeKind(0) == SizeHug || n.sizeKind(1) == SizeAuto || n.sizeKind(1) == SizeHug {
 				v.markNodeDirty(ct.node, nodeDirtyLayout|nodeDirtyCommit)
 			}

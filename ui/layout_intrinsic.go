@@ -438,8 +438,12 @@ func (v *View) textParamsFor(id NodeID, ct *coldText, maxW float32) text.Params 
 }
 
 func (v *View) textParamsForRTL(ct *coldText, maxW float32, rtl bool) text.Params {
+	str := ct.str
+	if ct.src != nil {
+		str = ""
+	}
 	return text.Params{
-		Text:           ct.str,
+		Text:           str,
 		Style:          ct.style,
 		Width:          maxW,
 		MaxLines:       ct.opts.MaxLines,
@@ -455,6 +459,24 @@ func (v *View) textParamsForRTL(ct *coldText, maxW float32, rtl bool) text.Param
 		Indent:         ct.opts.Indent,
 		RTL:            rtl,
 		Spans:          ct.opts.Spans,
+	}
+}
+
+func (v *View) syncColdTextBlockSource(ct *coldText) {
+	if ct.block == nil {
+		return
+	}
+	if ct.src != nil && ct.src.Source != nil {
+		if dl := ct.block.DocLayout(); dl == nil || dl.Source() != ct.src.Source {
+			ct.block.SetSource(ct.src.Source)
+			ct.lastSrcVer = ct.src.Version()
+		} else if ver := ct.src.Version(); ver != ct.lastSrcVer {
+			ct.block.NotifySourceEdit()
+			ct.lastSrcVer = ver
+		}
+	} else if dl := ct.block.DocLayout(); dl != nil && dl.Source() != nil {
+		ct.block.SetSource(nil)
+		ct.lastSrcVer = 0
 	}
 }
 
@@ -474,26 +496,34 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 		if v.surf == nil {
 			return 0, 0, 0
 		}
+		var srcPtr *text.Source
+		var srcVer uint64
+		if ct.src != nil && ct.src.Source != nil {
+			srcPtr = ct.src.Source
+			srcVer = ct.src.Version()
+		}
 		ct.block = engine.NewTextBlock(v.surf, engine.TextBlockSpec{
 			Params:     params,
+			Source:     srcPtr,
 			InlineRGBA: ct.color.PackRGBA8(),
 			JoinedRuns: true,
 		})
 		ct.lastMaxW = maxW
+		ct.lastParams = params
+		ct.lastSrcVer = srcVer
 		ct.dirty = true
 	} else {
-		p := ct.block.Layout()
-		if p == nil || ct.dirty || ct.lastMaxW != maxW || p.Params != params {
+		v.syncColdTextBlockSource(ct)
+		if !ct.block.HasContent() || ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params {
 			ct.lastMaxW = maxW
+			ct.lastParams = params
 			ct.block.SetParams(params)
 		}
 	}
-	l := ct.block.Layout()
-	if l == nil {
+	w, h = ct.block.Size()
+	if !ct.block.HasContent() && h == 0 && w == 0 {
 		return 0, 0, 0
 	}
-	if len(l.Lines) > 0 {
-		baseline = l.Lines[0].Baseline
-	}
-	return l.Width, l.Height, baseline
+	baseline = ct.block.FirstBaseline()
+	return w, h, baseline
 }

@@ -479,11 +479,22 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 	v.bindFloatAxis(cl.op, &spec.Opacity)
 
 	hasLinks := v.floatUsesLink(cl.tx) || v.floatUsesLink(cl.ty) || v.floatUsesLink(cl.sx) || v.floatUsesLink(cl.sy) || v.floatUsesLink(cl.rot) || v.floatUsesLink(cl.op)
+	var exprHash uint64
+	if hasLinks {
+		exprHash = fnvOffset64
+		exprHash = fnvMixU64(exprHash, v.hashFloatExpr(cl.tx))
+		exprHash = fnvMixU64(exprHash, v.hashFloatExpr(cl.ty))
+		exprHash = fnvMixU64(exprHash, v.hashFloatExpr(cl.sx))
+		exprHash = fnvMixU64(exprHash, v.hashFloatExpr(cl.sy))
+		exprHash = fnvMixU64(exprHash, v.hashFloatExpr(cl.rot))
+		exprHash = fnvMixU64(exprHash, v.hashFloatExpr(cl.op))
+	}
 	sig := layerBindSig{
 		tx: spec.TranslateX, ty: spec.TranslateY,
 		sx: spec.ScaleX, sy: spec.ScaleY,
 		rot: spec.Rotation, op: spec.Opacity,
 		hasLinks: hasLinks,
+		exprHash: exprHash,
 	}
 	if cl.layerBind != 0 && cl.lastSig == sig && !hasLinks {
 		tbl.SetLayerBinding(cl.layerBind, spec)
@@ -512,7 +523,14 @@ func (v *View) floatUsesLink(f Float) bool {
 		return false
 	}
 	fe, ok := v.ctx.floatExprAt(f.handle)
-	return ok && (fe.kind == floatExprState || fe.kind == floatExprLerp)
+	if !ok {
+		return false
+	}
+	switch fe.kind {
+	case floatExprState, floatExprLerp, floatExprScrollY, floatExprScrollProgressY, floatExprOp:
+		return true
+	}
+	return false
 }
 
 func (v *View) bindFloatAxis(f Float, outTrack *motion.TrackID) {
@@ -584,6 +602,33 @@ func (v *View) attachFloatLink(cl *coldLayer, lb binding.LayerBindingID, kind bi
 			ll.links[ll.linkCount] = lk
 			ll.linkCount++
 		}
+	case floatExprScrollY, floatExprScrollProgressY, floatExprOp:
+		ll := v.allocColdLayerLinks(cl)
+		addExpr := func(id binding.ExprID) {
+			if id != 0 && int(ll.exprCount) < len(ll.exprs) {
+				ll.exprs[ll.exprCount] = id
+				ll.exprCount++
+			}
+		}
+		addScalar := func(slot uint32) {
+			if slot != 0 && int(ll.scalarCount) < len(ll.scalarSlots) {
+				ll.scalarSlots[ll.scalarCount] = slot
+				ll.scalarCount++
+			}
+		}
+		exprID := v.compileFloatExpr(tbl, f, addExpr, addScalar)
+		if exprID == 0 {
+			return
+		}
+		lk := tbl.AddLink(binding.LinkSpec{
+			Expr:       exprID,
+			TargetKind: kind,
+			LayerBind:  lb,
+		})
+		if int(ll.linkCount) < len(ll.links) {
+			ll.links[ll.linkCount] = lk
+			ll.linkCount++
+		}
 	}
 }
 
@@ -598,6 +643,11 @@ func (v *View) freeColdLayerBindingsOnly(cl *coldLayer) {
 			for i := 0; i < int(ll.linkCount); i++ {
 				if ll.links[i] != 0 {
 					tbl.FreeLink(ll.links[i])
+				}
+			}
+			for i := int(ll.exprCount) - 1; i >= 0; i-- {
+				if ll.exprs[i] != 0 {
+					tbl.RemoveExpr(ll.exprs[i])
 				}
 			}
 		}

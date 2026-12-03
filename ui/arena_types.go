@@ -293,22 +293,25 @@ type coldAnchor struct {
 // coldScroll stores pointer-free (noscan) layout bounds and L1 GPU motion/layer handles
 // for scrollable containers; managed *ScrollState and snap slices live in nodeHook.
 type coldScroll struct {
-	contentW     float32
-	contentH     float32
-	viewportW    float32
-	viewportH    float32
-	snapIntX     float32
-	snapIntY     float32
-	friction     float64
-	bounceStiff  float64
-	bounceDamp   float64
-	trackX       motion.TrackID
-	trackY       motion.TrackID
-	contentLayer scene.LayerID
-	layerBind    binding.LayerBindingID
-	axes         ScrollAxes
-	hitSynced    bool
-	_            [2]byte
+	contentW      float32
+	contentH      float32
+	viewportW     float32
+	viewportH     float32
+	snapIntX      float32
+	snapIntY      float32
+	friction      float64
+	bounceStiff   float64
+	bounceDamp    float64
+	trackX        motion.TrackID
+	trackY        motion.TrackID
+	contentLayer  scene.LayerID
+	layerBind     binding.LayerBindingID
+	offsetYExpr      binding.ExprID
+	progressYRawExpr binding.ExprID
+	progressYExpr    binding.ExprID
+	axes             ScrollAxes
+	hitSynced        bool
+	_                [2]byte
 }
 
 const (
@@ -390,9 +393,11 @@ type coldTransform3D struct {
 type coldLayerLinks struct {
 	links       [6]binding.LinkID
 	scalarSlots [6]uint32
+	exprs       [16]binding.ExprID
 	linkCount   uint8
 	scalarCount uint8
-	_           [2]byte
+	exprCount   uint8
+	_           byte
 }
 
 type coldLayer struct {
@@ -416,19 +421,23 @@ type coldLayer struct {
 type layerBindSig struct {
 	tx, ty, sx, sy, rot, op motion.TrackID
 	hasLinks                bool
+	exprHash                uint64
 }
 
 type coldText struct {
 	str            string
 	st             *State[string]
+	src            *TextSource
 	style          text.Style
 	opts           TextOpts
+	lastParams     text.Params
 	color          Color
 	colorRes       uint32
 	block          *engine.TextBlock
 	node           NodeID
 	scrollAnc      NodeID
 	gen            uint32
+	lastSrcVer     uint64
 	lastMaxW       float32
 	scrollRelY     float32
 	winY0          float32

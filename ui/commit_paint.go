@@ -410,13 +410,34 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 
 	// Unified reactive Mix / Alpha / MixAlpha binding via ColorBindingSpec.
 	hasMix := expr.kind == colorExprMix || expr.kind == colorExprMixAlpha
-	mixSt, mixMot, _, _, _, _ := v.resolveFloatBinding(expr.mixFloat)
-	opSt, opMot, opLinkKind, opLinkA, opLinkB, hasOpLink := v.resolveFloatBinding(expr.alphaFloat)
+	mixIsExpr := hasMix && v.floatUsesExpr(expr.mixFloat)
+	opIsExpr := expr.hasAlpha && v.floatUsesExpr(expr.alphaFloat)
+	var mixSt, opSt *State[float32]
+	var mixMot, opMot motion.TrackID
+	var opLinkKind floatExprKind
+	var opLinkA, opLinkB float32
+	var hasOpLink bool
+	if !mixIsExpr {
+		mixSt, mixMot, _, _, _, _ = v.resolveFloatBinding(expr.mixFloat)
+	}
+	if !opIsExpr {
+		opSt, opMot, opLinkKind, opLinkA, opLinkB, hasOpLink = v.resolveFloatBinding(expr.alphaFloat)
+	}
 
 	mixVal := clamp01(expr.mixFloat.val)
 	alphaVal := clamp01(expr.alphaFloat.val)
-	wantAlphaScalar := expr.hasAlpha && !hasOpLink && opSt == nil && !opMot.IsValid() && alphaVal != 1
+	wantAlphaScalar := expr.hasAlpha && !opIsExpr && !hasOpLink && opSt == nil && !opMot.IsValid() && alphaVal != 1
 	litHash := hashColorPair(expr.baseLit, expr.mixLit)
+	var exprHash uint64
+	if mixIsExpr || opIsExpr {
+		exprHash = fnvOffset64
+		if mixIsExpr {
+			exprHash = fnvMixU64(exprHash, v.hashFloatExpr(expr.mixFloat))
+		}
+		if opIsExpr {
+			exprHash = fnvMixU64(exprHash, v.hashFloatExpr(expr.alphaFloat)^0x9e3779b97f4a7c15)
+		}
+	}
 
 	// Reuse existing ColorBindingID in place when expression shape matches!
 	canReuseInPlace := res.param != 0 && !res.isSharedParam && !res.isInterned && res.bind != 0 &&
@@ -431,15 +452,16 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 		res.sig.opMotion == opMot &&
 		res.sig.linkKind == opLinkKind &&
 		res.sig.litHash == litHash &&
+		res.sig.exprHash == exprHash &&
 		(!hasOpLink || (res.sig.linkA == opLinkA && res.sig.linkB == opLinkB))
 
 	if canReuseInPlace {
-		if hasMix && mixSt == nil && !mixMot.IsValid() && res.scalar != 0 {
+		if hasMix && !mixIsExpr && mixSt == nil && !mixMot.IsValid() && res.scalar != 0 {
 			tbl.SetScalar(res.scalar, mixVal)
 		}
 		if wantAlphaScalar && res.opSc != 0 {
 			tbl.SetScalar(res.opSc, alphaVal)
-		} else if !wantAlphaScalar && expr.hasAlpha && !hasOpLink && opSt == nil && !opMot.IsValid() && res.opSc != 0 {
+		} else if !wantAlphaScalar && !opIsExpr && expr.hasAlpha && !hasOpLink && opSt == nil && !opMot.IsValid() && res.opSc != 0 {
 			tbl.SetScalar(res.opSc, 1)
 		}
 		return res.param, 0, false
@@ -457,14 +479,14 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 	}
 	var scSlot, opSlot uint32
 	var mixScID, opScID binding.ScalarID
-	if hasMix {
+	if hasMix && !mixIsExpr {
 		if mixSt != nil {
 			scSlot, mixScID = v.acquireStateScalarSlot(mixSt)
 		} else if !mixMot.IsValid() {
 			mixScID = tbl.AddScalar(mixVal)
 		}
 	}
-	if opSt != nil && !hasOpLink {
+	if opSt != nil && !hasOpLink && !opIsExpr {
 		opSlot, opScID = v.acquireStateScalarSlot(opSt)
 	} else if wantAlphaScalar {
 		opScID = tbl.AddScalar(alphaVal)
@@ -487,6 +509,28 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 		return 0, col.PackRGBA8(), true
 	}
 
+	var exprs [8]binding.ExprID
+	var exprCount uint8
+	var extraScalarSlots [4]uint32
+	var extraScalarCount uint8
+	addExpr := func(id binding.ExprID) {
+		if id != 0 && int(exprCount) < len(exprs) {
+			exprs[exprCount] = id
+			exprCount++
+		}
+	}
+	addExtraScalar := func(slot uint32) {
+		if slot != 0 && int(extraScalarCount) < len(extraScalarSlots) {
+			extraScalarSlots[extraScalarCount] = slot
+			extraScalarCount++
+		}
+	}
+
+	var mixExprID binding.ExprID
+	if mixIsExpr {
+		mixExprID = v.compileFloatExpr(tbl, expr.mixFloat, addExpr, addExtraScalar)
+	}
+
 	spec := binding.ColorBindingSpec{
 		Target:        p,
 		Base:          baseTok,
@@ -497,13 +541,28 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 		Mix:           expr.space,
 		MixScalar:     mixScID,
 		MixMotion:     mixMot,
+		MixExpr:       mixExprID,
 		OpacityScalar: opScID,
 		OpacityMotion: opMot,
 	}
 	bind := tbl.AddColorBinding(spec)
 
 	var lk binding.LinkID
-	if hasOpLink {
+	if opIsExpr {
+		opExprID := v.compileFloatExpr(tbl, expr.alphaFloat, addExpr, addExtraScalar)
+		if opExprID != 0 {
+			lk = tbl.AddLink(binding.LinkSpec{
+				Expr:       opExprID,
+				TargetKind: binding.LinkParamAlpha,
+				ColorBind:  bind,
+				InMin:      0,
+				InMax:      1,
+				OutMin:     0,
+				OutMax:     1,
+				Clamp:      true,
+			})
+		}
+	} else if hasOpLink {
 		ls := binding.LinkSpec{
 			TargetKind: binding.LinkParamAlpha,
 			ColorBind:  bind,
@@ -524,20 +583,25 @@ func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool
 	}
 
 	*res = colorBindingRes{
-		param:       p,
-		bind:        bind,
-		link:        lk,
-		baseTokSlot: baseTokSlot,
-		mixTokSlot:  mixTokSlot,
-		scalar:      mixScID,
-		scSlot:      scSlot,
-		opSc:        opScID,
-		opSlot:      opSlot,
+		param:            p,
+		bind:             bind,
+		link:             lk,
+		baseTokSlot:      baseTokSlot,
+		mixTokSlot:       mixTokSlot,
+		scalar:           mixScID,
+		scSlot:           scSlot,
+		opSc:             opScID,
+		opSlot:           opSlot,
+		exprs:            exprs,
+		exprCount:        exprCount,
+		extraScalarSlots: extraScalarSlots,
+		extraScalarCount: extraScalarCount,
 		sig: colorSig{
 			kind:     expr.kind,
 			baseTok:  baseTok,
 			mixTok:   mixTok,
 			litHash:  litHash,
+			exprHash: exprHash,
 			space:    expr.space,
 			scalar:   mixScID,
 			opScalar: opScID,

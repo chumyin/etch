@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/engine"
 )
 
@@ -30,6 +31,12 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 	}
 	if ct.block == nil {
 		params := v.textParamsFor(id, ct, maxW)
+		var srcPtr *text.Source
+		var srcVer uint64
+		if ct.src != nil && ct.src.Source != nil {
+			srcPtr = ct.src.Source
+			srcVer = ct.src.Version()
+		}
 		spec := engine.TextBlockSpec{
 			Layer:      layer,
 			ZOrder:     n.zOrder,
@@ -38,6 +45,7 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 			FgParam:    fgParam,
 			InlineRGBA: fgLit,
 			Params:     params,
+			Source:     srcPtr,
 			JoinedRuns: true,
 		}
 		if fgParam != 0 {
@@ -47,6 +55,8 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		ct.lastFgParam = fgParam
 		ct.lastInlineRGBA = fgLit
 		ct.lastMaxW = maxW
+		ct.lastParams = params
+		ct.lastSrcVer = srcVer
 		ct.dirty = false
 	} else {
 		ct.block.SetLayer(layer)
@@ -59,10 +69,14 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		}
 		ct.lastFgParam = fgParam
 		ct.lastInlineRGBA = fgLit
+		v.syncColdTextBlockSource(ct)
 		params := v.textParamsFor(id, ct, maxW)
-		if ct.dirty || ct.block.Layout() == nil || ct.lastMaxW != maxW || ct.block.Layout().Params != params {
+		if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (ct.src == nil && !ct.block.HasContent() && ct.str != "") {
 			ct.lastMaxW = maxW
+			ct.lastParams = params
 			ct.block.SetParams(params)
+			ct.dirty = false
+		} else if ct.dirty {
 			ct.dirty = false
 		}
 	}
@@ -189,13 +203,17 @@ func (v *View) updateTextVisibleWindow(idx uint32, ct *coldText, syncBlock bool)
 		disable()
 		return
 	}
-	l := ct.block.Layout()
-	if l == nil || len(l.Lines) == 0 {
+	if !ct.block.HasContent() {
+		disable()
+		return
+	}
+	_, blockH := ct.block.Size()
+	if blockH <= 0 {
 		disable()
 		return
 	}
 	overscan := max(vpH*0.5, 256)
-	if l.Height <= vpH+2*overscan {
+	if blockH <= vpH+2*overscan {
 		disable()
 		return
 	}
@@ -207,14 +225,14 @@ func (v *View) updateTextVisibleWindow(idx uint32, ct *coldText, syncBlock bool)
 	hyst := overscan * 0.25
 	needUpdate := !ct.winActive ||
 		(visY0 < ct.winY0+hyst && ct.winY0 > 0) ||
-		(visY1 > ct.winY1-hyst && ct.winY1 < l.Height) ||
-		ct.winY1 > l.Height+overscan
+		(visY1 > ct.winY1-hyst && ct.winY1 < blockH) ||
+		ct.winY1 > blockH+overscan
 	if !needUpdate {
 		return
 	}
 
 	wantY0 := max(visY0-overscan, 0)
-	wantY1 := min(visY1+overscan, l.Height)
+	wantY1 := min(visY1+overscan, blockH)
 	if wantY1 <= wantY0 {
 		wantY1 = wantY0 + 1
 	}

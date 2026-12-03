@@ -235,6 +235,18 @@ func (v *View) freeColorRes(res *colorBindingRes) {
 	if tbl != nil && res.bind != 0 {
 		tbl.FreeColorBinding(res.bind)
 	}
+	if tbl != nil {
+		for i := int(res.exprCount) - 1; i >= 0; i-- {
+			if res.exprs[i] != 0 {
+				tbl.RemoveExpr(res.exprs[i])
+			}
+		}
+	}
+	for i := 0; i < int(res.extraScalarCount); i++ {
+		if res.extraScalarSlots[i] != 0 {
+			v.releaseStateScalarSlot(res.extraScalarSlots[i])
+		}
+	}
 	if tbl != nil && res.ownTok != 0 {
 		tbl.FreeToken(res.ownTok)
 	}
@@ -306,6 +318,9 @@ func (v *View) freeColdText(n *hotNode) {
 	}
 	if ct.st != nil {
 		ct.st.detachLeaf(v, packSlotGen(idx, ct.gen))
+	}
+	if ct.src != nil {
+		ct.src.detachLeaf(v, packSlotGen(idx, ct.gen))
 	}
 	if ct.block != nil {
 		ct.block.Free()

@@ -168,6 +168,38 @@ func (b *TextBlock) DocLayout() *text.DocLayout {
 // ChunkID returns the retained scene ChunkID owned by b.
 func (b *TextBlock) ChunkID() scene.ChunkID { return b.chunk }
 
+// Params returns the current text.Params configured on b without triggering full layout.
+func (b *TextBlock) Params() text.Params {
+	if b == nil {
+		return text.Params{}
+	}
+	return b.spec.Params
+}
+
+// FirstBaseline returns the baseline Y of the first line without forcing full-document layout.
+func (b *TextBlock) FirstBaseline() float32 {
+	if b == nil {
+		return 0
+	}
+	if shouldUseDocLayout(b.spec) {
+		doc := b.ensureDocLayout()
+		if doc == nil {
+			return 0
+		}
+		var baseline float32
+		doc.ForEachVisibleLine(0, 128, func(_ int, _ int, _ float32, ln *text.Line) bool {
+			baseline = ln.Baseline
+			return false
+		})
+		return baseline
+	}
+	l := b.Layout()
+	if l == nil || len(l.Lines) == 0 {
+		return 0
+	}
+	return l.Lines[0].Baseline
+}
+
 // Layout returns the cached text.Layout (lazily materializing if backed by DocLayout).
 func (b *TextBlock) Layout() *text.Layout {
 	if b == nil {

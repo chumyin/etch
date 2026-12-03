@@ -78,6 +78,12 @@ func Text(c *Ctx, s string, style text.Style) Handle {
 		ct.st = nil
 		ct.dirty = true
 	}
+	if ct.src != nil {
+		ct.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+		ct.src = nil
+		ct.lastSrcVer = 0
+		ct.dirty = true
+	}
 	if ct.str != s || ct.style != style {
 		ct.str = s
 		ct.style = style
@@ -114,6 +120,55 @@ func TextState(c *Ctx, st *State[string], style text.Style) Handle {
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	} else if ct.str != txt {
 		ct.str = txt
+		ct.dirty = true
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+	}
+	if ct.src != nil {
+		ct.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+		ct.src = nil
+		ct.lastSrcVer = 0
+		ct.dirty = true
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+	}
+	if ct.style != style {
+		ct.style = style
+		ct.dirty = true
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+	}
+	return h
+}
+
+// TextDocument creates a retained text leaf bound directly to a piecewise TextSource
+// so large-document in-place edits re-shape only modified paragraphs with zero
+// string copies and zero parent scope rebuilds.
+func TextDocument(c *Ctx, src *TextSource, style text.Style) Handle {
+	h := newHandle(c, nodeText)
+	if h.id == 0 {
+		return h
+	}
+	v := h.c.v
+	n := &v.nodes[h.id]
+	ct := v.allocColdText(n)
+	ct.node = h.id
+	if ct.st != nil {
+		ct.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+		ct.st = nil
+		ct.str = ""
+		ct.dirty = true
+	}
+	if ct.src != src {
+		if ct.src != nil {
+			ct.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
+		}
+		ct.src = src
+		if src != nil {
+			src.attachLeaf(v, packSlotGen(n.coldText, ct.gen))
+		}
+		ct.str = ""
+		ct.lastSrcVer = 0
+		ct.dirty = true
+		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
+	} else if src != nil && src.Source != nil && ct.lastSrcVer != src.Version() {
 		ct.dirty = true
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}

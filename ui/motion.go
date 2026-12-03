@@ -3,12 +3,13 @@ package ui
 import (
 	"unsafe"
 
+	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/motion"
 )
 
 // Float is an 8 B pointer-free scalar value holding either a literal float32
 // (handle == 0) or a build-scratch handle to a reactive State[float32], Spring,
-// Tween, or Lerp expression.
+// Tween, ScrollState offset/progress, or L1 expression DAG combinator.
 type Float struct {
 	val    float32
 	handle uint32
@@ -32,17 +33,26 @@ const (
 	floatExprState
 	floatExprTrack
 	floatExprLerp
+	floatExprScrollY
+	floatExprScrollProgressY
+	floatExprOp
 )
 
 type floatExpr struct {
-	kind  floatExprKind
-	state *State[float32]
-	track motion.TrackID
-	a, b  float32
-	tKind floatExprKind
-	tSt   *State[float32]
-	tTrk  motion.TrackID
-	val   float32
+	kind           floatExprKind
+	state          *State[float32]
+	track          motion.TrackID
+	scroll         *ScrollState
+	a, b           float32
+	tKind          floatExprKind
+	tSt            *State[float32]
+	tTrk           motion.TrackID
+	op             binding.ExprOp
+	argA           uint32
+	argB           uint32
+	argC           uint32
+	c0, c1, c2, c3 float32
+	val            float32
 }
 
 // StateFloat binds st directly into L1 ScalarID / LayerBinding / ColorBinding
@@ -195,7 +205,126 @@ func Lerp(c *Ctx, a, b float32, t Float) Float {
 			val:   cur,
 		})
 		return Float{val: cur, handle: id}
+	case floatExprScrollY, floatExprScrollProgressY, floatExprOp:
+		id := c.allocFloatExpr(floatExpr{
+			kind: floatExprOp,
+			op:   binding.ExprLerp,
+			argC: t.handle,
+			c0:   a,
+			c1:   b,
+			val:  cur,
+		})
+		return Float{val: cur, handle: id}
 	default:
 		return Float{val: cur}
 	}
+}
+
+// Remap linearly maps f from [inMin..inMax] to [outMin..outMax], constant-folding
+// when f is constant or building an L1 rt/binding.ExprRemap node when reactive.
+func (f Float) Remap(c *Ctx, inMin, inMax, outMin, outMax float32) Float {
+	cur := outMin
+	if span := inMax - inMin; span != 0 {
+		cur = outMin + (outMax-outMin)*((f.val-inMin)/span)
+	}
+	if f.handle == 0 || c == nil {
+		return Float{val: cur}
+	}
+	id := c.allocFloatExpr(floatExpr{
+		kind: floatExprOp,
+		op:   binding.ExprRemap,
+		argA: f.handle,
+		c0:   inMin,
+		c1:   inMax,
+		c2:   outMin,
+		c3:   outMax,
+		val:  cur,
+	})
+	return Float{val: cur, handle: id}
+}
+
+// Clamp constrains f to [lo..hi] (swapping bounds if lo > hi), constant-folding
+// when f is constant or building an L1 rt/binding.ExprClamp node when reactive.
+func (f Float) Clamp(c *Ctx, lo, hi float32) Float {
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	cur := f.val
+	if !(cur >= lo) {
+		cur = lo
+	} else if cur > hi {
+		cur = hi
+	}
+	if f.handle == 0 || c == nil {
+		return Float{val: cur}
+	}
+	id := c.allocFloatExpr(floatExpr{
+		kind: floatExprOp,
+		op:   binding.ExprClamp,
+		argA: f.handle,
+		c0:   lo,
+		c1:   hi,
+		val:  cur,
+	})
+	return Float{val: cur, handle: id}
+}
+
+// Mul multiplies f by k, constant-folding when f is constant or building an
+// L1 rt/binding.ExprMul node when reactive.
+func (f Float) Mul(c *Ctx, k float32) Float {
+	cur := f.val * k
+	if f.handle == 0 || c == nil {
+		return Float{val: cur}
+	}
+	id := c.allocFloatExpr(floatExpr{
+		kind: floatExprOp,
+		op:   binding.ExprMul,
+		argA: f.handle,
+		c1:   k,
+		val:  cur,
+	})
+	return Float{val: cur, handle: id}
+}
+
+// Add offsets f by d, constant-folding when f is constant or building an
+// L1 rt/binding.ExprAdd node when reactive.
+func (f Float) Add(c *Ctx, d float32) Float {
+	cur := f.val + d
+	if f.handle == 0 || c == nil {
+		return Float{val: cur}
+	}
+	id := c.allocFloatExpr(floatExpr{
+		kind: floatExprOp,
+		op:   binding.ExprAdd,
+		argA: f.handle,
+		c1:   d,
+		val:  cur,
+	})
+	return Float{val: cur, handle: id}
+}
+
+// Smoothstep evaluates Hermite smoothstep across [edge0, edge1] for t, constant-folding
+// when t is constant or building an L1 rt/binding.ExprSmoothstep node when reactive.
+func Smoothstep(c *Ctx, edge0, edge1 float32, t Float) Float {
+	var cur float32
+	if span := edge1 - edge0; span == 0 {
+		if t.val >= edge1 {
+			cur = 1
+		}
+	} else {
+		u := clamp01((t.val - edge0) / span)
+		cur = u * u * (3 - 2*u)
+	}
+	if t.handle == 0 || c == nil {
+		return Float{val: cur}
+	}
+	id := c.allocFloatExpr(floatExpr{
+		kind: floatExprOp,
+		op:   binding.ExprSmoothstep,
+		argA: t.handle,
+		c0:   edge0,
+		c1:   edge1,
+		val:  cur,
+	})
+	return Float{val: cur, handle: id}
 }
