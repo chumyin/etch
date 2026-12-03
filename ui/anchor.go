@@ -15,7 +15,9 @@ type NodeAnchor struct {
 	OnUnmount   func()
 	Bounds      geom.RectF // Window-space resolved DIPs; Layer origin is (0, 0).
 	VisibleRect geom.RectF // Clipped visible rectangle in layer-local DIPs.
+	AtlasEpoch  uint64
 	HitOwner    uint32
+	Scale       float32
 	Layer       scene.LayerID
 	Visible     bool
 }
@@ -25,7 +27,9 @@ type nodeSurfaceAnchor struct {
 	anchor          NodeAnchor
 	lastBounds      geom.RectF
 	lastVisibleRect geom.RectF
+	lastAtlasEpoch  uint64
 	node            NodeID
+	lastScale       float32
 	lastLayer       scene.LayerID
 	mounted         bool
 	unmounted       bool
@@ -91,6 +95,19 @@ func (v *View) nodeHasAnchor(n *hotNode) bool {
 		return false
 	}
 	return v.rtAnchors[v.nodeHooks[hkIdx].rtAnchorIdx].fn != nil
+}
+
+func (v *View) invalidateAnchorNodes() {
+	if v.liveRtAnchors == 0 {
+		return
+	}
+	for i := 1; i < len(v.rtAnchors); i++ {
+		sa := &v.rtAnchors[i]
+		if sa.node != 0 && sa.fn != nil {
+			sa.dirty = true
+			v.markNodeDirty(sa.node, nodeDirtyCommit)
+		}
+	}
 }
 
 func (v *View) pruneDroppedDrawAndAnchor(id NodeID) {
@@ -175,6 +192,10 @@ func (v *View) syncNodeAnchor(id NodeID, layer scene.LayerID, w, h float32) {
 		bounds.H = float64(h)
 	}
 
+	curScale := v.commitScale()
+	repackEpoch := v.atlasRepackEpoch()
+	v.lastAnchorRepackEpoch = repackEpoch
+
 	sa.anchor.Surface = v.surf
 	sa.anchor.Layer = layer
 	if sa.anchor.HitOwner == 0 && v.surf != nil {
@@ -182,16 +203,21 @@ func (v *View) syncNodeAnchor(id NodeID, layer scene.LayerID, w, h float32) {
 	}
 	sa.anchor.Bounds = bounds
 	sa.anchor.VisibleRect = visRect
+	sa.anchor.Scale = curScale
+	sa.anchor.AtlasEpoch = repackEpoch
 	sa.anchor.Visible = true
 
 	if !sa.mounted || sa.dirty || sa.lastLayer != layer ||
-		sa.lastBounds != bounds || sa.lastVisibleRect != visRect || !sa.lastVisible {
+		sa.lastBounds != bounds || sa.lastVisibleRect != visRect || !sa.lastVisible ||
+		sa.lastScale != curScale || sa.lastAtlasEpoch != repackEpoch {
 		sa.mounted = true
 		sa.unmounted = false
 		sa.dirty = false
 		sa.lastLayer = layer
 		sa.lastBounds = bounds
 		sa.lastVisibleRect = visRect
+		sa.lastScale = curScale
+		sa.lastAtlasEpoch = repackEpoch
 		sa.lastVisible = true
 		sa.fn(&sa.anchor)
 	}
@@ -201,6 +227,9 @@ func (v *View) refreshAnchorsOnMotion() {
 	if v.liveRtAnchors == 0 {
 		return
 	}
+	curScale := v.commitScale()
+	repackEpoch := v.atlasRepackEpoch()
+	v.lastAnchorRepackEpoch = repackEpoch
 	for i := 1; i < len(v.rtAnchors); i++ {
 		sa := &v.rtAnchors[i]
 		if sa.node == 0 || !sa.mounted || sa.unmounted || !sa.lastVisible || sa.fn == nil {
@@ -210,13 +239,18 @@ func (v *View) refreshAnchorsOnMotion() {
 			continue
 		}
 		bounds, visRect := v.nodeBoundsAndVisible(sa.node)
-		if bounds == sa.lastBounds && visRect == sa.lastVisibleRect {
+		if bounds == sa.lastBounds && visRect == sa.lastVisibleRect &&
+			sa.lastScale == curScale && sa.lastAtlasEpoch == repackEpoch {
 			continue
 		}
 		sa.anchor.Bounds = bounds
 		sa.anchor.VisibleRect = visRect
+		sa.anchor.Scale = curScale
+		sa.anchor.AtlasEpoch = repackEpoch
 		sa.lastBounds = bounds
 		sa.lastVisibleRect = visRect
+		sa.lastScale = curScale
+		sa.lastAtlasEpoch = repackEpoch
 		sa.fn(&sa.anchor)
 	}
 }

@@ -65,6 +65,7 @@ type View struct {
 	liveRtAnchors         int
 	drawScratch           *viewDrawScratch
 	lastDrawRepackEpoch   uint64
+	lastAnchorRepackEpoch uint64
 	interacts             []nodeInteract
 	freeInteracts         []uint32
 	accessNodes           []nodeAccess

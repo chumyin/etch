@@ -51,11 +51,14 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 	if v.liveDraws > 0 && (scaleChanged || (dirty&geom.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastDrawRepackEpoch)) {
 		v.invalidateDrawNodes()
 	}
+	if v.liveRtAnchors > 0 && scaleChanged {
+		v.invalidateAnchorNodes()
+	}
 
 	// If only GPU param/motion/paint updated cleanly without structural/layout changes, skip arena walk.
 	if dirty&(geom.DirtyTree|geom.DirtyLayout) == 0 && !scaleChanged &&
 		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
-		if v.liveRtAnchors > 0 && dirty&geom.DirtyMotion != 0 {
+		if v.liveRtAnchors > 0 && (dirty&geom.DirtyMotion != 0 || (dirty&geom.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch)) {
 			v.refreshAnchorsOnMotion()
 		}
 		if v.layoutHoverCount > 0 && dirty&geom.DirtyMotion != 0 {
@@ -83,6 +86,9 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 				v.syncHitRegionOrders()
 			}
 			v.syncWindowedTexts(true)
+			if v.liveRtAnchors > 0 && dirty&geom.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch {
+				v.refreshAnchorsOnMotion()
+			}
 			if v.layoutHoverCount > 0 && v.hasPointerPos {
 				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 			}
@@ -108,6 +114,9 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 		v.syncHitRegionOrders()
 	}
 	v.syncWindowedTexts(true)
+	if v.liveRtAnchors > 0 && dirty&geom.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch {
+		v.refreshAnchorsOnMotion()
+	}
 	if v.layoutHoverCount > 0 && v.hasPointerPos {
 		v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 	}

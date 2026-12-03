@@ -572,3 +572,51 @@ func BenchmarkDrawHoisted120Hz(b *testing.B) {
 		surf.StepFrame(geom.SurfaceEvent{Timestamp: ts})
 	}
 }
+
+func TestAnchorScaleAndAtlasEpochInvalidation(t *testing.T) {
+	calls := 0
+	var lastScale float32
+	var lastEpoch uint64
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Box(c.KeyStr("anchored")).Size(Px(180), Px(90)).Anchor(func(a *NodeAnchor) {
+			if !a.Visible {
+				return
+			}
+			calls++
+			lastScale = a.Scale
+			lastEpoch = a.AtlasEpoch
+		})
+	}, TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	if calls != 1 || lastScale != 1 {
+		t.Fatalf("initial anchor call = (%d, scale=%v), want (1, 1)", calls, lastScale)
+	}
+
+	// Steady clean frame must not re-fire anchor callback.
+	tv.StepFrame(8 * time.Millisecond)
+	if calls != 1 {
+		t.Fatalf("expected steady frame not to re-fire anchor, got %d", calls)
+	}
+
+	// Scale change fires anchor with new Scale.
+	tv.Harness.Surface.Resize(200, 120, 2)
+	tv.StepFrame(8 * time.Millisecond)
+	if calls != 2 || lastScale != 2 {
+		t.Fatalf("expected scale change to fire anchor with scale=2, got calls=%d scale=%v", calls, lastScale)
+	}
+
+	// Forced AtlasPool repack fires anchor with updated AtlasEpoch.
+	prevEpoch := lastEpoch
+	tv.Harness.Runtime.AtlasPool.Mask.ForceReset()
+	tv.Harness.Surface.MarkDirty(geom.DirtyPaint)
+	tv.StepFrame(8 * time.Millisecond)
+	if calls != 3 || lastEpoch <= prevEpoch {
+		t.Fatalf("expected ForceReset repack to fire anchor with bumped epoch: calls=%d epoch=%d prev=%d", calls, lastEpoch, prevEpoch)
+	}
+}
