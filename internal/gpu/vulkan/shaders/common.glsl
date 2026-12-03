@@ -57,6 +57,26 @@ struct GradientStopGPU {
     float pad0, pad1, pad2;
 };
 
+struct CurveSegGPU {
+    vec2 p0;
+    vec2 p1;
+    vec2 p2;
+    vec2 pad;
+};
+
+struct CurveBandGPU {
+    uint start;
+    uint count;
+};
+
+struct CurveShapeGPU {
+    vec4 bbox;
+    uint h_band_start;
+    uint v_band_start;
+    uint seg_start;
+    uint counts;
+};
+
 struct FrameUniforms {
     float viewport_w;
     float viewport_h;

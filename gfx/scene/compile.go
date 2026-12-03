@@ -42,6 +42,7 @@ const (
 	PlanHasOpaqueEarlyZ
 	PlanHasIndirect
 	PlanHasTileCache
+	PlanHasCurves
 )
 
 // CompileStats summarizes scene complexity, batching, and incremental churn
@@ -78,6 +79,11 @@ type FramePlan struct {
 	Params            []ParamEntry
 	Brushes           []BrushGPU
 	GradientStops     []GradientStopGPU
+	CurveShapes       []CurveShapeGPU
+	CurveSegs         []CurveSegGPU
+	CurveBands        []CurveBandGPU
+	CurveIndices      []uint32
+	CurvesDirty       bool
 	SlabDirty         []SlabRange
 	ParamDirty        []ParamRange
 	BrushDirty        []ParamRange
@@ -113,6 +119,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	layerVer := s.layers.Version()
 	paramVer := s.params.Version()
 	brushVer := s.brushes.Version()
+	curveVer := s.curves.Version()
 	slabVer := s.slab.Stats().Version
 	if s.hasCompiled &&
 		viewport == s.prevViewport &&
@@ -120,6 +127,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		layerVer == s.prevLayerVer &&
 		paramVer == s.prevParamVer &&
 		brushVer == s.prevBrushVer &&
+		curveVer == s.prevCurveVer &&
 		slabVer == s.prevSlabVer &&
 		len(s.pendingRemovals) == 0 &&
 		!s.damage.HasPending() {
@@ -142,6 +150,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.plan.LayersDirty = false
 		s.plan.ClipsDirty = false
 		s.plan.StopsDirty = false
+		s.plan.CurvesDirty = false
 		s.plan.Transforms3DDirty = false
 		s.plan.SlabReallocated = false
 		s.plan.IndirectDirty = false
@@ -289,6 +298,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	slabDirty := s.slab.DrainDirtyRanges()
 	paramDirty := s.params.DrainDirtyRanges()
 	brushDirty := s.brushes.DrainDirtyRanges()
+	curvesDirty := !s.hasCompiled || s.curves.DrainDirty()
 	s.slab.ClearDirty()
 	s.layers.ClearDirty()
 
@@ -345,6 +355,11 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		Params:            s.params.Entries(),
 		Brushes:           s.brushes.Entries(),
 		GradientStops:     s.brushes.Stops(),
+		CurveShapes:       s.curves.Shapes(),
+		CurveSegs:         s.curves.Segs(),
+		CurveBands:        s.curves.Bands(),
+		CurveIndices:      s.curves.Indices(),
+		CurvesDirty:       curvesDirty,
 		SlabDirty:         slabDirty,
 		ParamDirty:        paramDirty,
 		BrushDirty:        brushDirty,
@@ -386,6 +401,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	s.prevLayerVer = s.layers.Version()
 	s.prevParamVer = s.params.Version()
 	s.prevBrushVer = s.brushes.Version()
+	s.prevCurveVer = s.curves.Version()
 	s.prevSlabVer = slabStats.Version
 	s.hasCompiled = true
 	return &s.plan

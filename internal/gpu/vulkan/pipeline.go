@@ -41,10 +41,11 @@ const (
 	psoGlyphColorBindlessIndexed
 	psoImageIndexed
 	psoImageBindlessIndexed
+	psoCurve
 )
 
 const (
-	psoKindCount = 28
+	psoKindCount = 29
 
 	stencilModeNone      = 0 // no stencil attachment in pass
 	stencilModeDisabled  = 1 // stencil attachment present, stencil test disabled
@@ -119,8 +120,8 @@ func (d *Device) initPipelineResources() error {
 		return d.vkErr("vkCreateSampler(nearest)", res)
 	}
 
-	// Descriptor set layout 0: 7 storage buffers (prims, layers, params, clips, brushes, gradStops, xforms3D).
-	ssboBindings := [7]vkDescriptorSetLayoutBinding{
+	// Descriptor set layout 0: 11 storage buffers (prims, layers, params, clips, brushes, gradStops, xforms3D, curveShapes, curveSegs, curveBands, curveIndices).
+	ssboBindings := [11]vkDescriptorSetLayoutBinding{
 		{Binding: 0, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit},
 		{Binding: 1, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit},
 		{Binding: 2, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit},
@@ -128,6 +129,10 @@ func (d *Device) initPipelineResources() error {
 		{Binding: 4, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
 		{Binding: 5, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
 		{Binding: 6, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit},
+		{Binding: 7, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
+		{Binding: 8, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
+		{Binding: 9, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
+		{Binding: 10, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageFragmentBit},
 	}
 	dsl0CI := vkDescriptorSetLayoutCreateInfo{
 		SType:        vkStructureTypeDescriptorSetLayoutCreateInfo,
@@ -280,7 +285,7 @@ func (d *Device) initPipelineResources() error {
 		"quad.vert", "sdf.vert", "solid_opaque.vert", "fullscreen.vert",
 		"sdf.frag", "sdf_rich.frag", "solid_opaque.frag", "glyph_mask.frag", "glyph_color.frag",
 		"glyph_subpixel.frag", "glyph_subpixel_fallback.frag",
-		"image.frag", "clip_mask.frag",
+		"image.frag", "clip_mask.frag", "curve.frag",
 		"blur_downsample.frag", "blur_upsample.frag",
 		"backdrop_composite.frag", "backdrop_composite_fallback.frag",
 		"pass_composite.frag", "pass_blend.frag", "stencil_write.frag",
@@ -302,7 +307,7 @@ func (d *Device) initPipelineResources() error {
 			for _, cls := range []scene.ShaderClass{
 				scene.ShaderSDF, scene.ShaderSDFRich, scene.ShaderGlyphMask, scene.ShaderGlyphColor,
 				scene.ShaderGlyphSubpixel, scene.ShaderImage,
-				scene.ShaderClipMask,
+				scene.ShaderClipMask, scene.ShaderCurve,
 			} {
 				if _, err := d.pipeline(psoKindForClass(cls), fm, st); err != nil {
 					return err
@@ -337,6 +342,8 @@ func psoKindForClass(c scene.ShaderClass) psoKind {
 		return psoBackdropComposite
 	case scene.ShaderClipMask:
 		return psoClipMask
+	case scene.ShaderCurve:
+		return psoCurve
 	default:
 		return psoSDF
 	}
@@ -451,6 +458,8 @@ func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool
 		return "quad.vert", "image_bindless.frag", true, false, vkColorComponentAll
 	case psoClipMask:
 		return "quad.vert", "clip_mask.frag", true, false, vkColorComponentAll
+	case psoCurve:
+		return "quad.vert", "curve.frag", true, false, vkColorComponentAll
 	case psoBlurDown:
 		return "fullscreen.vert", "blur_downsample.frag", false, false, vkColorComponentAll
 	case psoBlurUp:

@@ -620,6 +620,9 @@ func (d *Device) shaderPairForClass(c scene.ShaderClass) (vs, ps, blend uintptr)
 		return d.vsSDF, d.psSDF, d.blendPremul
 	case scene.ShaderSDFRich:
 		return d.vsSDF, d.psSDFRich, d.blendPremul
+	case scene.ShaderCurve:
+		// D3D11 curve shader placeholder: avoids unrecognized-class errors during cross-platform checks.
+		return d.vsSDF, d.psSDF, d.blendPremul
 	default:
 		return d.vsSDF, d.psSDF, d.blendPremul
 	}

@@ -18,6 +18,7 @@ const (
 	PrimBackdropBlur
 	PrimClipMask
 	PrimDecoration
+	PrimCurve
 )
 
 // DecorationPattern selects the analytic SDF stroke pattern for PrimDecoration.
@@ -95,6 +96,7 @@ const (
 	ShaderBackdropBlur
 	ShaderClipMask
 	ShaderSDFRich
+	ShaderCurve
 )
 
 // ClipTier classifies the cheapest exact GPU clip execution path for a layer.
@@ -358,6 +360,40 @@ func DecorationPrimitive(
 	}
 }
 
+// CurvePrimitive builds a GPU-native quadratic Bezier fill or stroke Primitive
+// referencing an interned CurveTable shape via AuxID.
+//   - mode: CurveFillNonZero, CurveFillEvenOdd, or CurveStroke
+//   - bounds: [x, y, w, h] in layer-local DIPs enclosing the transformed/stroked shape
+//   - invMat: [inv00, inv10, inv01, inv11] column-major 2x2 mapping (localDIP - origin) -> shapeDIP
+//   - extra: [originX, originY, halfStrokeShapeDIP, curveScale]
+func CurvePrimitive(
+	layer LayerID,
+	shapeID uint16,
+	mode uint8,
+	bounds [4]float32,
+	invMat [4]float32,
+	originX, originY, halfStroke, curveScale float32,
+	flags PrimitiveFlags,
+	colorParam ParamID,
+	inlineRGBA uint32,
+) Primitive {
+	if colorParam == 0 {
+		flags |= PrimFlagInlineColor
+	}
+	return Primitive{
+		Kind:        PrimCurve,
+		AtlasKind:   AtlasKind(mode),
+		Flags:       flags,
+		LayerID:     layer,
+		ParamID:     colorParam,
+		AuxID:       shapeID,
+		InlineColor: inlineRGBA,
+		Bounds:      bounds,
+		UVOrRadii:   invMat,
+		Extra:       [4]float32{originX, originY, halfStroke, curveScale},
+	}
+}
+
 // ShaderClass returns the coarse GPU pipeline permutation required for p.
 func (p Primitive) ShaderClass() ShaderClass {
 	switch p.Kind {
@@ -377,6 +413,8 @@ func (p Primitive) ShaderClass() ShaderClass {
 		return ShaderClipMask
 	case PrimDecoration:
 		return ShaderSDFRich
+	case PrimCurve:
+		return ShaderCurve
 	case PrimShadow:
 		if p.Flags&(PrimFlagInsetShadow|PrimFlagSquircle) != 0 {
 			return ShaderSDFRich

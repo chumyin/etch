@@ -39,6 +39,8 @@ func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier
 		s.planFlags |= PlanHasClipMask
 	case ShaderGlyphSubpixel:
 		s.planFlags |= PlanHasSubpixel
+	case ShaderCurve:
+		s.planFlags |= PlanHasCurves
 	}
 
 	if n := len(s.batches); n > minBatchIdx && sh != ShaderBackdropBlur {

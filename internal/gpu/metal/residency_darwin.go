@@ -39,6 +39,10 @@ func applyResidency(
 			restoreSlabBuf(cs, &slabs.brushes[i], slabs, i)
 			restoreSlabBuf(cs, &slabs.gradStops[i], slabs, i)
 			restoreSlabBuf(cs, &slabs.xforms3D[i], slabs, i)
+			restoreSlabBuf(cs, &slabs.curveShapes[i], slabs, i)
+			restoreSlabBuf(cs, &slabs.curveSegs[i], slabs, i)
+			restoreSlabBuf(cs, &slabs.curveBands[i], slabs, i)
+			restoreSlabBuf(cs, &slabs.curveIndices[i], slabs, i)
 			if store != nil {
 				sb := &store.stageBuf[i]
 				if sb.buf != 0 && sb.volatile {
@@ -111,6 +115,10 @@ func applyResidency(
 			purgeableBytes += markBufVolatile(cs, &slabs.brushes[i])
 			purgeableBytes += markBufVolatile(cs, &slabs.gradStops[i])
 			purgeableBytes += markBufVolatile(cs, &slabs.xforms3D[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.curveShapes[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.curveSegs[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.curveBands[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.curveIndices[i])
 		}
 		if store != nil {
 			for idKey, img := range store.images {
@@ -139,6 +147,10 @@ func applyResidency(
 			purgeableBytes += markBufVolatile(cs, &slabs.brushes[i])
 			purgeableBytes += markBufVolatile(cs, &slabs.gradStops[i])
 			purgeableBytes += markBufVolatile(cs, &slabs.xforms3D[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.curveShapes[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.curveSegs[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.curveBands[i])
+			purgeableBytes += markBufVolatile(cs, &slabs.curveIndices[i])
 		}
 		if store != nil {
 			for k := range store.atlasPages {
@@ -181,6 +193,10 @@ func applyResidency(
 			purgeableBytes += trimOrMarkVolatile(cs, &slabs.brushes[i], slabs, i)
 			purgeableBytes += trimOrMarkVolatile(cs, &slabs.gradStops[i], slabs, i)
 			purgeableBytes += trimOrMarkVolatile(cs, &slabs.xforms3D[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(cs, &slabs.curveShapes[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(cs, &slabs.curveSegs[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(cs, &slabs.curveBands[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(cs, &slabs.curveIndices[i], slabs, i)
 		}
 		if store != nil {
 			for k := range store.atlasPages {

@@ -320,7 +320,7 @@ func (r *Renderer) renderBatchRange(batches []scene.DrawBatch, plan *scene.Frame
 			}
 			if useLocalCull {
 				switch p.Kind {
-				case scene.PrimRect, scene.PrimGlyph, scene.PrimImage, scene.PrimDecoration:
+				case scene.PrimRect, scene.PrimGlyph, scene.PrimImage, scene.PrimDecoration, scene.PrimCurve:
 					if p.Bounds[1] > dmgMaxY || p.Bounds[1]+p.Bounds[3] < dmgMinY ||
 						p.Bounds[0] > dmgMaxX || p.Bounds[0]+p.Bounds[2] < dmgMinX {
 						continue
@@ -343,6 +343,8 @@ func (r *Renderer) renderBatchRange(batches []scene.DrawBatch, plan *scene.Frame
 				r.drawBackdropBlur(p, &pl, plan.Params, scale)
 			case scene.PrimClipMask:
 				r.drawClipMask(p, &pl, plan.Params, res, scale)
+			case scene.PrimCurve:
+				r.drawCurve(p, &pl, plan.Params, plan.Brushes, plan.GradientStops, plan.CurveShapes, plan.CurveSegs, plan.CurveBands, plan.CurveIndices, scale)
 			}
 		}
 	}

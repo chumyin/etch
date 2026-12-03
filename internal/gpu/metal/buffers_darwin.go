@@ -23,8 +23,12 @@ var (
 	clipStrideBytes    = uint64(unsafe.Sizeof(scene.ClipNodeGPU{}))     // 64 B
 	paramStrideBytes   = uint64(unsafe.Sizeof(scene.ParamEntry{}))      // 32 B
 	brushStrideBytes   = uint64(unsafe.Sizeof(scene.BrushGPU{}))        // 64 B
-	stopStrideBytes    = uint64(unsafe.Sizeof(scene.GradientStopGPU{})) // 32 B
-	xform3DStrideBytes = uint64(unsafe.Sizeof(scene.Transform3DGPU{}))  // 128 B
+	stopStrideBytes       = uint64(unsafe.Sizeof(scene.GradientStopGPU{})) // 32 B
+	xform3DStrideBytes    = uint64(unsafe.Sizeof(scene.Transform3DGPU{}))  // 128 B
+	curveShapeStrideBytes = uint64(unsafe.Sizeof(scene.CurveShapeGPU{}))   // 32 B
+	curveSegStrideBytes   = uint64(unsafe.Sizeof(scene.CurveSegGPU{}))     // 32 B
+	curveBandStrideBytes  = uint64(unsafe.Sizeof(scene.CurveBandGPU{}))    // 8 B
+	curveIdxStrideBytes   = uint64(4)                                      // 4 B
 )
 
 type umaBuffer struct {
@@ -105,9 +109,13 @@ type umaSlabRing struct {
 	layers    [maxInFlight]umaBuffer
 	clips     [maxInFlight]umaBuffer
 	params    [maxInFlight]umaBuffer
-	brushes   [maxInFlight]umaBuffer
-	gradStops [maxInFlight]umaBuffer
-	xforms3D  [maxInFlight]umaBuffer
+	brushes      [maxInFlight]umaBuffer
+	gradStops    [maxInFlight]umaBuffer
+	xforms3D     [maxInFlight]umaBuffer
+	curveShapes  [maxInFlight]umaBuffer
+	curveSegs    [maxInFlight]umaBuffer
+	curveBands   [maxInFlight]umaBuffer
+	curveIndices [maxInFlight]umaBuffer
 
 	slotSynced        [maxInFlight]bool
 	slotFullPrim      [maxInFlight]bool
@@ -117,6 +125,7 @@ type umaSlabRing struct {
 	slotFullBrush     [maxInFlight]bool
 	slotStopsDirty    [maxInFlight]bool
 	slotXforms3DDirty [maxInFlight]bool
+	slotCurvesDirty   [maxInFlight]bool
 	slotLayerCount    [maxInFlight]int
 	primDirtyScratch  [maxInFlight][maxTrackedDirtySpans]scene.SlabRange
 	primDirty         [maxInFlight][]scene.SlabRange
@@ -139,6 +148,10 @@ func newUMASlabRing(mtlDev id) umaSlabRing {
 		r.brushes[i].writeCombined = true
 		r.gradStops[i].writeCombined = true
 		r.xforms3D[i].writeCombined = true
+		r.curveShapes[i].writeCombined = true
+		r.curveSegs[i].writeCombined = true
+		r.curveBands[i].writeCombined = true
+		r.curveIndices[i].writeCombined = true
 		r.primDirty[i] = r.primDirtyScratch[i][:0]
 		r.layerDirty[i] = r.layerDirtyBuf[i][:0]
 		r.paramDirty[i] = r.paramDirtyBuf[i][:0]
@@ -156,6 +169,10 @@ func (r *umaSlabRing) destroy() {
 		r.brushes[i].destroy()
 		r.gradStops[i].destroy()
 		r.xforms3D[i].destroy()
+		r.curveShapes[i].destroy()
+		r.curveSegs[i].destroy()
+		r.curveBands[i].destroy()
+		r.curveIndices[i].destroy()
 	}
 }
 
@@ -168,6 +185,7 @@ func (r *umaSlabRing) invalidateSlot(slot int) {
 	r.slotFullBrush[slot] = true
 	r.slotStopsDirty[slot] = true
 	r.slotXforms3DDirty[slot] = true
+	r.slotCurvesDirty[slot] = true
 	r.slotLayerCount[slot] = 0
 }
 
@@ -263,6 +281,10 @@ func (r *umaSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 		if plan.Transforms3DDirty || !r.slotSynced[i] {
 			r.slotXforms3DDirty[i] = true
 		}
+
+		if plan.CurvesDirty || !r.slotSynced[i] {
+			r.slotCurvesDirty[i] = true
+		}
 	}
 
 	// Flush accumulated updates for the active ring slot.
@@ -324,6 +346,28 @@ func (r *umaSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 		}
 	}
 	r.slotXforms3DDirty[slotIdx] = false
+
+	if r.curveShapes[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveShapes))*curveShapeStrideBytes) || r.slotCurvesDirty[slotIdx] {
+		if len(plan.CurveShapes) > 0 && r.curveShapes[slotIdx].ptr != nil {
+			copy(unsafe.Slice((*scene.CurveShapeGPU)(r.curveShapes[slotIdx].ptr), len(plan.CurveShapes)), plan.CurveShapes)
+		}
+	}
+	if r.curveSegs[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveSegs))*curveSegStrideBytes) || r.slotCurvesDirty[slotIdx] {
+		if len(plan.CurveSegs) > 0 && r.curveSegs[slotIdx].ptr != nil {
+			copy(unsafe.Slice((*scene.CurveSegGPU)(r.curveSegs[slotIdx].ptr), len(plan.CurveSegs)), plan.CurveSegs)
+		}
+	}
+	if r.curveBands[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveBands))*curveBandStrideBytes) || r.slotCurvesDirty[slotIdx] {
+		if len(plan.CurveBands) > 0 && r.curveBands[slotIdx].ptr != nil {
+			copy(unsafe.Slice((*scene.CurveBandGPU)(r.curveBands[slotIdx].ptr), len(plan.CurveBands)), plan.CurveBands)
+		}
+	}
+	if r.curveIndices[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveIndices))*curveIdxStrideBytes) || r.slotCurvesDirty[slotIdx] {
+		if len(plan.CurveIndices) > 0 && r.curveIndices[slotIdx].ptr != nil {
+			copy(unsafe.Slice((*uint32)(r.curveIndices[slotIdx].ptr), len(plan.CurveIndices)), plan.CurveIndices)
+		}
+	}
+	r.slotCurvesDirty[slotIdx] = false
 
 	r.slotSynced[slotIdx] = true
 }

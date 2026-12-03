@@ -235,6 +235,9 @@ func (s *CanvasSink) StrokePath(st *paint.DrawState, cmds []paint.PathCmd, width
 }
 
 func (s *CanvasSink) emitPath(st *paint.DrawState, cmds []paint.PathCmd, isStroke bool, rule paint.FillRule, width float32, rgba uint32) {
+	if s.emitCurvePath(st, cmds, isStroke, rule, width, rgba) {
+		return
+	}
 	if paint.IsTranslationMat2D(st.Transform) {
 		ox, oy := st.Transform[4], st.Transform[5]
 		if st.Clip.HasClip && pathDisjointFromClip(cmds, ox, oy, width*0.5+1, st.Clip.Rect) {
@@ -265,6 +268,115 @@ func (s *CanvasSink) emitPath(st *paint.DrawState, cmds []paint.PathCmd, isStrok
 		s.canvas.AddPathStroke(tCmds, width*strokeScale, ox, oy, 0, rgba)
 	} else {
 		s.canvas.AddPathFill(tCmds, rule, ox, oy, 0, rgba)
+	}
+}
+
+func (s *CanvasSink) emitCurvePath(st *paint.DrawState, cmds []paint.PathCmd, isStroke bool, rule paint.FillRule, width float32, rgba uint32) bool {
+	curves := s.canvas.surf.sc.Curves()
+	if curves == nil {
+		return false
+	}
+	t := scene.Transform2D(st.Transform)
+	lin := scene.Transform2D{t[0], t[1], t[2], t[3], 0, 0}
+	linInv, okInv := scene.InvertTransform(lin)
+	if !okInv {
+		return false
+	}
+	autoClose := !isStroke
+	ck := hashPathCmds(cmds)
+	shapeID, bbox, ok := curves.Lookup(ck, autoClose)
+	if !ok {
+		shapeID, bbox, ok = curves.Intern(ck, autoClose, func(b *scene.CurveBuilder) {
+			buildCurveFromPathCmds(b, cmds)
+		})
+		if !ok {
+			return false
+		}
+	}
+	var halfStroke float32
+	if isStroke {
+		halfStroke = width * 0.5
+	}
+	if !isStroke && (bbox[2] <= bbox[0] || bbox[3] <= bbox[1]) {
+		return true
+	}
+	shapeRect := geom.RectF{
+		X: float64(bbox[0] - halfStroke),
+		Y: float64(bbox[1] - halfStroke),
+		W: float64(bbox[2] - bbox[0] + 2*halfStroke),
+		H: float64(bbox[3] - bbox[1] + 2*halfStroke),
+	}
+	layerRect := scene.TransformRect(t, shapeRect)
+	if layerRect.W <= 0 || layerRect.H <= 0 {
+		return true
+	}
+	if st.Clip.HasClip && rectsDisjoint(layerRect, expandRect(st.Clip.Rect, 2)) {
+		return true
+	}
+	sx, sy, avgScale := gpu.TransformScale(t)
+	if avgScale <= 0 {
+		avgScale = max(sx, sy)
+	}
+	if avgScale <= 0 {
+		avgScale = 1
+	}
+	mode := scene.CurveFillNonZero
+	if isStroke {
+		mode = scene.CurveStroke
+	} else if rule == paint.FillEvenOdd {
+		mode = scene.CurveFillEvenOdd
+	}
+	pr := scene.CurvePrimitive(
+		s.canvas.layer,
+		shapeID,
+		mode,
+		[4]float32{float32(layerRect.X), float32(layerRect.Y), float32(layerRect.W), float32(layerRect.H)},
+		[4]float32{linInv[0], linInv[1], linInv[2], linInv[3]},
+		t[4], t[5], halfStroke, avgScale,
+		0, 0, rgba,
+	)
+	s.canvas.AddPrimitive(pr)
+	return true
+}
+
+func hashPathCmds(cmds []paint.PathCmd) uint64 {
+	h := uint64(14695981039346656037) ^ (uint64(len(cmds)) * 0x9e3779b97f4a7c15)
+	for i := range cmds {
+		c := cmds[i]
+		h = (h ^ uint64(c.Op)) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(c.X0))) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(c.Y0))) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(c.X1))) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(c.Y1))) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(c.X2))) * 1099511628211
+		h = (h ^ uint64(math.Float32bits(c.Y2))) * 1099511628211
+	}
+	h ^= h >> 30
+	h *= 0xbf58476d1ce4e5b9
+	h ^= h >> 27
+	h *= 0x94d049bb133111eb
+	h ^= h >> 31
+	if h == 0 {
+		h = 1
+	}
+	return h
+}
+
+func buildCurveFromPathCmds(b *scene.CurveBuilder, cmds []paint.PathCmd) {
+	for i := range cmds {
+		c := cmds[i]
+		switch c.Op {
+		case paint.PathMove:
+			b.MoveTo(c.X0, c.Y0)
+		case paint.PathLine:
+			b.LineTo(c.X0, c.Y0)
+		case paint.PathQuad:
+			b.QuadTo(c.X0, c.Y0, c.X1, c.Y1)
+		case paint.PathCubic:
+			b.CubicTo(c.X0, c.Y0, c.X1, c.Y1, c.X2, c.Y2)
+		case paint.PathClose:
+			b.Close()
+		}
 	}
 }
 

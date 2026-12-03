@@ -13,6 +13,7 @@ type Scene struct {
 	layers  *LayerTable
 	params  *ParamTable
 	brushes *BrushTable
+	curves  *CurveTable
 	slab    *Slab
 	damage  *DamageTracker
 
@@ -133,6 +134,7 @@ type Scene struct {
 	prevLayerVer     uint64
 	prevParamVer     uint64
 	prevBrushVer     uint64
+	prevCurveVer     uint64
 	prevSlabVer      uint64
 	layersResolveSeq uint64
 	layerOrderSeq    uint64
@@ -145,6 +147,7 @@ func NewScene(pinner AtlasPinner) *Scene {
 		layers:            NewLayerTable(),
 		params:            NewParamTable(),
 		brushes:           NewBrushTable(),
+		curves:            NewCurveTable(),
 		slab:              NewSlab(pinner),
 		damage:            NewDamageTracker(),
 		prevLayers:        make([]LayerGPU, 0, 16),
@@ -194,6 +197,9 @@ func (s *Scene) Params() *ParamTable { return s.params }
 
 // Brushes returns the Scene's retained BrushTable.
 func (s *Scene) Brushes() *BrushTable { return s.brushes }
+
+// Curves returns the Scene's retained CurveTable for GPU-native vector outlines.
+func (s *Scene) Curves() *CurveTable { return s.curves }
 
 // Slab returns the Scene's retained primitive Slab.
 func (s *Scene) Slab() *Slab { return s.slab }

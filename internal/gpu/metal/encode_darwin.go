@@ -488,6 +488,18 @@ func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
 		nfb = 3
 	}
 	r.cs.setFragmentBuffers(enc, 4, nfb)
+	csBuf := r.slabs.curveShapes[slotIdx].buf
+	cgBuf := r.slabs.curveSegs[slotIdx].buf
+	cbBuf := r.slabs.curveBands[slotIdx].buf
+	ciBuf := r.slabs.curveIndices[slotIdx].buf
+	if csBuf != 0 && cgBuf != 0 && cbBuf != 0 && ciBuf != 0 {
+		r.cs.fbufs[0] = uintptr(csBuf)
+		r.cs.fbufs[1] = uintptr(cgBuf)
+		r.cs.fbufs[2] = uintptr(cbBuf)
+		r.cs.fbufs[3] = uintptr(ciBuf)
+		r.cs.foffs[0], r.cs.foffs[1], r.cs.foffs[2], r.cs.foffs[3] = 0, 0, 0, 0
+		r.cs.setFragmentBuffers(enc, 7, 4)
+	}
 	if r.store.whiteTex != 0 {
 		r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.store.whiteTex), 1)
 	}

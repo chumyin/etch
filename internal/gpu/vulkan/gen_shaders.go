@@ -45,6 +45,7 @@ var shaderSources = []string{
 	"pass_composite.frag",
 	"pass_blend.frag",
 	"stencil_write.frag",
+	"curve.frag",
 	"cull_count.comp",
 	"cull_scan.comp",
 	"cull_scatter.comp",

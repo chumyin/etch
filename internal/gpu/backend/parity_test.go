@@ -1345,3 +1345,156 @@ func TestTileCacheBlurOverlayAndClipScrollParity(t *testing.T) {
 		checkStep("BlurOverlayScroll", ps)
 	}
 }
+
+func TestCurveFillStrokeZoomRotateParity(t *testing.T) {
+	vp := image.Rect(0, 0, 256, 256)
+	sc := scene.NewScene(nil)
+	lBg, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform: scene.IdentityTransform(),
+		Opacity:   1,
+		Flags:     scene.LayerVisible,
+	})
+	lCurve, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform: scene.IdentityTransform(),
+		Opacity:   1,
+		Flags:     scene.LayerVisible,
+	})
+	ang := float32(0.35)
+	cA, sA := float32(math.Cos(float64(ang))), float32(math.Sin(float64(ang)))
+	z := float32(2.2)
+	lRotLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform:  [6]float32{cA * z, sA * z, -sA * z, cA * z, 150, 90},
+		Opacity:    0.9,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		ClipBounds: geom.RectF{X: 110, Y: 70, W: 130, H: 150},
+	})
+
+	sc.AllocChunk(lBg, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(lBg, 0, 0, 256, 256, [4]float32{}, 0, scene.PackRGBA8(16, 20, 32, 255)),
+	})
+
+	// 1. Filled Bezier leaf (NonZero)
+	leafID, leafBox, ok := sc.Curves().Intern(101, true, func(b *scene.CurveBuilder) {
+		b.MoveTo(0, 0)
+		b.CubicTo(30, -25, 60, 15, 70, 50)
+		b.CubicTo(25, 65, 5, 35, 0, 0)
+		b.Close()
+	})
+	if !ok {
+		t.Fatal("failed to intern leaf curve")
+	}
+
+	// 2. Concentric ring (EvenOdd hole punch)
+	ringID, ringBox, ok := sc.Curves().Intern(102, true, func(b *scene.CurveBuilder) {
+		addCircle := func(cx, cy, r float32) {
+			k := r * 0.55228475
+			b.MoveTo(cx, cy-r)
+			b.CubicTo(cx+k, cy-r, cx+r, cy-k, cx+r, cy)
+			b.CubicTo(cx+r, cy+k, cx+k, cy+r, cx, cy+r)
+			b.CubicTo(cx-k, cy+r, cx-r, cy+k, cx-r, cy)
+			b.CubicTo(cx-r, cy-k, cx-k, cy-r, cx, cy-r)
+			b.Close()
+		}
+		addCircle(0, 0, 32)
+		addCircle(0, 0, 16)
+	})
+	if !ok {
+		t.Fatal("failed to intern ring curve")
+	}
+
+	// 3. Open cubic stroke
+	waveID, waveBox, ok := sc.Curves().Intern(103, false, func(b *scene.CurveBuilder) {
+		b.MoveTo(0, 20)
+		b.CubicTo(20, -10, 40, 50, 60, 20)
+		b.QuadTo(75, 0, 90, 25)
+	})
+	if !ok {
+		t.Fatal("failed to intern wave stroke curve")
+	}
+
+	cLeaf := scene.CurvePrimitive(
+		lCurve, leafID, scene.CurveFillNonZero,
+		[4]float32{20 + leafBox[0], 20 + leafBox[1], leafBox[2] - leafBox[0], leafBox[3] - leafBox[1]},
+		[4]float32{1, 0, 0, 1}, 20, 20, 0, 1,
+		0, 0, scene.PackRGBA8(72, 196, 255, 255),
+	)
+
+	// Stroked wave rotated & zoomed via invMat (1.5x, rotated -0.25 rad)
+	wAng := float32(-0.25)
+	wScale := float32(1.5)
+	wc, ws := float32(math.Cos(float64(wAng))), float32(math.Sin(float64(wAng)))
+	wt := scene.Transform2D{wc * wScale, ws * wScale, -ws * wScale, wc * wScale, 20, 155}
+	wInv, _ := scene.InvertTransform(scene.Transform2D{wt[0], wt[1], wt[2], wt[3], 0, 0})
+	hs := float32(2.2)
+	wRect := scene.TransformRect(wt, geom.RectF{
+		X: float64(waveBox[0] - hs), Y: float64(waveBox[1] - hs),
+		W: float64(waveBox[2] - waveBox[0] + 2*hs), H: float64(waveBox[3] - waveBox[1] + 2*hs),
+	})
+	cWave := scene.CurvePrimitive(
+		lCurve, waveID, scene.CurveStroke,
+		[4]float32{float32(wRect.X), float32(wRect.Y), float32(wRect.W), float32(wRect.H)},
+		[4]float32{wInv[0], wInv[1], wInv[2], wInv[3]},
+		wt[4], wt[5], hs, wScale,
+		0, 0, scene.PackRGBA8(255, 160, 64, 255),
+	)
+	sc.AllocChunk(lCurve, 10, []scene.Primitive{cLeaf, cWave})
+
+	// Concentric EvenOdd ring inside zoomed+rotated+clipped lRotLayer
+	cRing := scene.CurvePrimitive(
+		lRotLayer, ringID, scene.CurveFillEvenOdd,
+		[4]float32{ringBox[0], ringBox[1], ringBox[2] - ringBox[0], ringBox[3] - ringBox[1]},
+		[4]float32{1, 0, 0, 1}, 0, 0, 0, 1,
+		0, 0, scene.PackRGBA8(110, 240, 170, 255),
+	)
+	sc.AllocChunk(lRotLayer, 20, []scene.Primitive{cRing})
+
+	pixVp := image.Rect(0, 0, vp.Dx()*2, vp.Dy()*2)
+	plan := sc.Compile(pixVp, 2, 0)
+	if plan.Flags&scene.PlanHasCurves == 0 {
+		t.Fatalf("expected PlanHasCurves set, flags=%v", plan.Flags)
+	}
+
+	openR := func(pref string) gpu.Renderer {
+		r, err := OpenOffscreen(pref, pixVp.Dx(), pixVp.Dy(), 2)
+		if err != nil {
+			t.Fatalf("OpenOffscreen(%s): %v", pref, err)
+		}
+		return r
+	}
+	render := func(r gpu.Renderer, name string) []byte {
+		if _, err := r.Render(plan, gpu.Resources{}); err != nil {
+			t.Fatalf("Render(%s): %v", name, err)
+		}
+		pix := make([]byte, pixVp.Dx()*pixVp.Dy()*4)
+		if _, _, _, ok := r.(gpu.ReadbackRenderer).Readback(pix); !ok {
+			t.Fatalf("Readback(%s) failed", name)
+		}
+		return pix
+	}
+
+	swR := openR("software")
+	defer swR.Destroy()
+	mtlR := openR("metal")
+	defer mtlR.Destroy()
+	vkR := openR("vulkan")
+	defer vkR.Destroy()
+
+	swPix := render(swR, "software")
+	mtlPix := render(mtlR, "metal")
+	vkPix := render(vkR, "vulkan")
+
+	// Assert non-blank rendering in leaf/wave/ring regions
+	var nonBg int
+	for i := 0; i < len(mtlPix); i += 4 {
+		if mtlPix[i] > 30 || mtlPix[i+1] > 40 || mtlPix[i+2] > 60 {
+			nonBg++
+		}
+	}
+	if nonBg < 1000 {
+		t.Fatalf("expected rendered curve coverage, got nonBg=%d", nonBg)
+	}
+
+	assertParityMaxDiff(t, "CurveFillStrokeZoomRotate", "metal", "vulkan", mtlPix, vkPix, pixVp, 4)
+	assertParityMaxDiff(t, "CurveFillStrokeZoomRotate", "metal", "software", mtlPix, swPix, pixVp, 4)
+	assertParityMaxDiff(t, "CurveFillStrokeZoomRotate", "vulkan", "software", vkPix, swPix, pixVp, 4)
+}
