@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	tileCacheSize      = 512
-	tileCacheMaxTiles  = 64
-	tileCacheMaxPerLyr = 16
-	tileCacheByteSize  = uint64(tileCacheSize * tileCacheSize * 4)
+	tileCacheSize         = 512
+	tileCacheMaxTiles     = 64
+	tileCacheMaxPerLyr    = 16
+	tileCacheMaxActiveLyr = 16
+	tileCacheByteSize     = uint64(tileCacheSize * tileCacheSize * 4)
 )
 
 type tileKey struct {
@@ -48,13 +49,16 @@ type mtlActiveCachedLayer struct {
 }
 
 type metalTileCache struct {
-	entries     []mtlCachedTile
-	dirtyBuf    [1]image.Rectangle
-	active      []mtlActiveCachedLayer
-	activeTexs  []id
-	savedDirty  []image.Rectangle
-	hits        uint64
-	misses      uint64
+	entriesBuf   [tileCacheMaxTiles]mtlCachedTile
+	entries      []mtlCachedTile
+	dirtyBuf     [1]image.Rectangle
+	activeBuf    [tileCacheMaxActiveLyr]mtlActiveCachedLayer
+	active       []mtlActiveCachedLayer
+	activeTexBuf [tileCacheMaxTiles]id
+	activeTexs   []id
+	savedDirty   []image.Rectangle
+	hits         uint64
+	misses       uint64
 }
 
 func (tc *metalTileCache) purge() uint64 {
@@ -94,6 +98,9 @@ func (tc *metalTileCache) acquireTile(mtlDev id, pixelFmt uint64, key tileKey, f
 		if tex == 0 {
 			return 0, false
 		}
+		if tc.entries == nil {
+			tc.entries = tc.entriesBuf[:0]
+		}
 		tc.entries = append(tc.entries, mtlCachedTile{
 			key:      key,
 			tex:      tex,
@@ -132,8 +139,8 @@ func (r *Renderer) prepareTileCache(
 	stats *gpu.FrameStats,
 ) (bool, error) {
 	tc := &r.tileCache
-	tc.active = tc.active[:0]
-	tc.activeTexs = tc.activeTexs[:0]
+	tc.active = tc.activeBuf[:0]
+	tc.activeTexs = tc.activeTexBuf[:0]
 	if plan.Flags&scene.PlanHasTileCache == 0 || len(plan.CachedLayers) == 0 {
 		return false, nil
 	}
@@ -143,6 +150,9 @@ func (r *Renderer) prepareTileCache(
 	anyActive := false
 
 	for ci := range plan.CachedLayers {
+		if len(tc.active) >= len(tc.activeBuf) {
+			break
+		}
 		cl := plan.CachedLayers[ci]
 		var al mtlActiveCachedLayer
 		al.batchStart = cl.BatchStart
@@ -225,6 +235,10 @@ func (r *Renderer) prepareTileCache(
 		failed := false
 		for ty := ty0; ty <= ty1 && !failed; ty++ {
 			for tx := tx0; tx <= tx1; tx++ {
+				if len(tc.activeTexs) >= len(tc.activeTexBuf) {
+					failed = true
+					break
+				}
 				k := tileKey{
 					layerID:     uint16(cl.LayerID),
 					tx:          tx,

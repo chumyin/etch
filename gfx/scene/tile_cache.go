@@ -6,7 +6,10 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 )
 
-const tileCacheMinPrims = 48
+const (
+	tileCacheMinPrims = 48
+	tileCacheSizePx   = 512.0
+)
 
 // CachedLayer identifies a retained root-pass layer whose stable content can be
 // backed by automatic 512x512 GPU picture tiles.
@@ -20,6 +23,42 @@ type CachedLayer struct {
 
 func (s *Scene) isLayerTileEligible(id LayerID) bool {
 	return int(id) < len(s.layerTileEligible) && s.layerTileEligible[id]
+}
+
+// layerCullClipRect snaps a tile-cached ClipScissor layer's clip bounds outward
+// to 512px tile boundaries so every chunk intersecting any visible tile is kept
+// emitted cleanly across scroll boundaries while screen damage stays exact.
+func (s *Scene) layerCullClipRect(lid LayerID, layer LayerGPU, scale float32, clipRect geom.RectF) geom.RectF {
+	if !s.isLayerTileEligible(lid) || layer.ClipTier() != ClipScissor ||
+		layer.HasClipChain() || layer.IsTransform3D() ||
+		!IsAxisAligned(layer.Transform) || layer.Transform[0] <= 0 ||
+		math.Abs(float64(layer.Transform[0]-layer.Transform[3])) >= 1e-6 ||
+		clipRect.W <= 0 || clipRect.H <= 0 {
+		return clipRect
+	}
+	effScale := float64(scale)
+	if effScale <= 0 {
+		effScale = 1
+	}
+	tx := float64(layer.Transform[4]) * effScale
+	ty := float64(layer.Transform[5]) * effScale
+	cb0Px := clipRect.X * effScale
+	cb1Px := clipRect.Y * effScale
+	cb2Px := clipRect.W * effScale
+	cb3Px := clipRect.H * effScale
+
+	tileX0 := math.Floor((cb0Px-tx-2.0)/tileCacheSizePx) * tileCacheSizePx
+	tileY0 := math.Floor((cb1Px-ty-2.0)/tileCacheSizePx) * tileCacheSizePx
+	tileX1 := math.Ceil((cb0Px+cb2Px-tx+2.0)/tileCacheSizePx) * tileCacheSizePx
+	tileY1 := math.Ceil((cb1Px+cb3Px-ty+2.0)/tileCacheSizePx) * tileCacheSizePx
+
+	invScale := 1.0 / effScale
+	return geom.RectF{
+		X: (tx + tileX0) * invScale,
+		Y: (ty + tileY0) * invScale,
+		W: (tileX1 - tileX0) * invScale,
+		H: (tileY1 - tileY0) * invScale,
+	}
 }
 
 func (s *Scene) tileCacheOutLayers() []CachedLayer {
@@ -37,6 +76,7 @@ func (s *Scene) clearTileCache(nLayers int) {
 		s.layerTileEligible = growClearSlice(s.layerTileEligible, nLayers)
 		s.layerStableCount = growClearSlice(s.layerStableCount, nLayers)
 		s.prevContentHash = growClearSlice(s.prevContentHash, nLayers)
+		s.tileCachedGridValid = growClearSlice(s.tileCachedGridValid, nLayers)
 	}
 }
 
@@ -55,8 +95,14 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 	s.layerContentHash = growSlice(s.layerContentHash, nLayers)
 	s.prevContentHash = growSlice(s.prevContentHash, nLayers)
 	s.layerStableCount = growSlice(s.layerStableCount, nLayers)
+	s.tileCachedGridVer = growSlice(s.tileCachedGridVer, nLayers)
+	s.tileCachedGridValid = growSlice(s.tileCachedGridValid, nLayers)
+	s.tileCachedFullPrims = growSlice(s.tileCachedFullPrims, nLayers)
+	s.tileCachedFullBounds = growSlice(s.tileCachedFullBounds, nLayers)
+	s.tileCachedStructHash = growSlice(s.tileCachedStructHash, nLayers)
+	s.tileLayerEpochBump = growClearSlice(s.tileLayerEpochBump, nLayers)
 
-	if s.hasPasses || s.planFlags&(PlanHasBlur|PlanHasTransform3D) != 0 || len(s.chunkOrder) == 0 {
+	if s.hasPasses || len(s.transforms3D) > 0 || s.slab.LiveChunks() == 0 {
 		clear(s.layerStableCount[:nLayers])
 		clear(s.prevContentHash[:nLayers])
 		return
@@ -66,43 +112,114 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 		fnvOffset = uint64(14695981039346656037)
 		fnvPrime  = uint64(1099511628211)
 	)
-	for i := range nLayers {
-		s.layerContentHash[i] = fnvOffset
-	}
 
+	slots := s.slab.slots
 	hasAnyDirtyParam := (dirtyParamMask[0] | dirtyParamMask[1]) != 0
 	hasAnyDirtyBrush := s.brushes.HasDirty()
-	slots := s.slab.slots
 
-	for _, chunkIdx := range s.chunkOrder {
-		if int(chunkIdx) >= len(slots) {
-			continue
+	if s.slab.dirtyAll {
+		for i := range nLayers {
+			s.tileLayerEpochBump[i] = true
 		}
-		sl := &slots[chunkIdx]
-		lid := sl.layer
-		if !sl.isAlive() || int(lid) >= nLayers || sl.count == 0 {
-			continue
+	} else {
+		for _, idx := range s.slab.dirtyInline[:s.slab.dirtyCount] {
+			if int(idx) < len(slots) {
+				sl := &slots[idx]
+				if sl.isAlive() && int(sl.layer) < nLayers {
+					s.tileLayerEpochBump[sl.layer] = true
+				}
+			}
 		}
-		s.layerPrimCount[lid] += sl.count
-		s.layerLocalBounds[lid] = unionRectF(s.layerLocalBounds[lid], sl.localBounds)
-		if sl.isDirty() ||
-			((hasAnyDirtyParam || hasAnyDirtyBrush) && s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush)) ||
-			(stopsDirty && sl.hasGradient()) {
-			s.layerContentEpoch[lid]++
+		if hasAnyDirtyParam {
+			for _, idx := range s.slab.paramChunks {
+				if int(idx) < len(slots) {
+					sl := &slots[idx]
+					if sl.isAlive() && int(sl.layer) < nLayers && !s.tileLayerEpochBump[sl.layer] &&
+						s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, true, false) {
+						s.tileLayerEpochBump[sl.layer] = true
+					}
+				}
+			}
 		}
-		h := s.layerContentHash[lid]
-		h ^= uint64(chunkIdx) | (uint64(sl.gen) << 32)
-		h *= fnvPrime
-		h ^= sl.allocSeq
-		h *= fnvPrime
-		h ^= uint64(sl.start) | (uint64(sl.count) << 32)
-		h *= fnvPrime
-		s.layerContentHash[lid] = h
+		if hasAnyDirtyBrush {
+			for _, idx := range s.slab.brushChunks {
+				if int(idx) < len(slots) {
+					sl := &slots[idx]
+					if sl.isAlive() && int(sl.layer) < nLayers && !s.tileLayerEpochBump[sl.layer] &&
+						s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, false, true) {
+						s.tileLayerEpochBump[sl.layer] = true
+					}
+				}
+			}
+		}
+	}
+	if stopsDirty {
+		s.stopsEpoch++
+		for _, idx := range s.slab.brushChunks {
+			if int(idx) < len(slots) {
+				sl := &slots[idx]
+				if sl.isAlive() && sl.hasGradient() && int(sl.layer) < nLayers {
+					s.tileLayerEpochBump[sl.layer] = true
+				}
+			}
+		}
 	}
 
+	layerChunks := s.slab.layerChunks
+	layerGridVer := s.slab.layerGridVer
 	for i := range nLayers {
-		pc := s.layerPrimCount[i]
-		lb := s.layerLocalBounds[i]
+		if s.tileLayerEpochBump[i] {
+			s.layerContentEpoch[i]++
+		}
+		if i >= len(layerChunks) || len(layerChunks[i]) == 0 {
+			s.tileCachedGridValid[i] = true
+			if i < len(layerGridVer) {
+				s.tileCachedGridVer[i] = layerGridVer[i]
+			}
+			s.tileCachedFullPrims[i] = 0
+			s.tileCachedFullBounds[i] = geom.RectF{}
+			s.tileCachedStructHash[i] = 0
+			s.layerStableCount[i] = 0
+			s.prevContentHash[i] = 0
+			continue
+		}
+
+		curGridVer := uint64(0)
+		if i < len(layerGridVer) {
+			curGridVer = layerGridVer[i]
+		}
+		if !s.tileCachedGridValid[i] || s.tileCachedGridVer[i] != curGridVer {
+			var fullPrims uint32
+			var fullBounds geom.RectF
+			h := fnvOffset
+			for _, idx := range layerChunks[i] {
+				if int(idx) >= len(slots) {
+					continue
+				}
+				sl := &slots[idx]
+				if !sl.isAlive() || sl.count == 0 {
+					continue
+				}
+				fullPrims += sl.count
+				fullBounds = unionRectF(fullBounds, sl.localBounds)
+				h ^= uint64(idx) | (uint64(sl.gen) << 32)
+				h *= fnvPrime
+				h ^= sl.allocSeq
+				h *= fnvPrime
+				h ^= uint64(sl.start) | (uint64(sl.count) << 32)
+				h *= fnvPrime
+			}
+			s.tileCachedFullPrims[i] = fullPrims
+			s.tileCachedFullBounds[i] = fullBounds
+			s.tileCachedStructHash[i] = h
+			s.tileCachedGridVer[i] = curGridVer
+			s.tileCachedGridValid[i] = true
+		}
+
+		pc := s.tileCachedFullPrims[i]
+		lb := s.tileCachedFullBounds[i]
+		s.layerPrimCount[i] = pc
+		s.layerLocalBounds[i] = lb
 		if pc < tileCacheMinPrims || lb.W <= 0 || lb.H <= 0 {
 			s.layerStableCount[i] = 0
 			s.prevContentHash[i] = 0
@@ -127,7 +244,7 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 			continue
 		}
 
-		h := s.layerContentHash[i]
+		h := s.tileCachedStructHash[i]
 		h ^= uint64(s.layerContentEpoch[i]) | (uint64(tier) << 32) | (uint64(pc) << 40)
 		h *= fnvPrime
 		h ^= uint64(math.Float32bits(l.Opacity)) | (uint64(math.Float32bits(sx)) << 32)
@@ -150,7 +267,7 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 func (s *Scene) finalizeTileCache(nLayers int) {
 	s.planFlags &^= PlanHasTileCache
 	s.cachedLayers = s.cachedLayers[:0]
-	if nLayers <= 0 || !s.hasTileCandidates || s.hasPasses || s.planFlags&(PlanHasBlur|PlanHasTransform3D) != 0 {
+	if nLayers <= 0 || !s.hasTileCandidates || s.hasPasses || len(s.transforms3D) > 0 {
 		return
 	}
 
@@ -209,20 +326,9 @@ func (s *Scene) finalizeTileCache(nLayers int) {
 	}
 }
 
-func (s *Scene) updateTileCacheNoRebatch(nLayers int, dirtyParamMask [2]uint64, stopsDirty, layersResolved bool) {
-	hasDirtySlab := s.slab.Stats().Version != s.prevSlabVer
-	hasDirtyParam := (dirtyParamMask[0] | dirtyParamMask[1]) != 0
-	hasDirtyBrush := s.brushes.HasDirty()
-	if !hasDirtySlab && !hasDirtyParam && !hasDirtyBrush && !stopsDirty && !layersResolved && !s.hasTileCandidates {
-		return
-	}
-	s.prepareTileCacheLayers(nLayers, dirtyParamMask, stopsDirty)
-	s.finalizeTileCache(nLayers)
-}
-
 func (s *Scene) advanceTileCacheFastPath() {
 	nLayers := len(s.resolvedLayers)
-	if nLayers <= 0 || !s.hasTileCandidates || s.hasPasses || s.planFlags&(PlanHasBlur|PlanHasTransform3D) != 0 {
+	if nLayers <= 0 || !s.hasTileCandidates || s.hasPasses || len(s.transforms3D) > 0 {
 		return
 	}
 	for i := range nLayers {

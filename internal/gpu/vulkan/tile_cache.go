@@ -12,10 +12,11 @@ import (
 )
 
 const (
-	tileCacheSize      = 512
-	tileCacheMaxTiles  = 64
-	tileCacheMaxPerLyr = 16
-	tileCacheByteSize  = uint64(tileCacheSize * tileCacheSize * 4)
+	tileCacheSize         = 512
+	tileCacheMaxTiles     = 64
+	tileCacheMaxPerLyr    = 16
+	tileCacheMaxActiveLyr = 16
+	tileCacheByteSize     = uint64(tileCacheSize * tileCacheSize * 4)
 )
 
 type tileKey struct {
@@ -46,13 +47,16 @@ type vkActiveCachedLayer struct {
 }
 
 type vkTileCache struct {
-	entries    []vkCachedTile
-	dirtyBuf   [1]image.Rectangle
-	active     []vkActiveCachedLayer
-	activeIdx  []int
-	savedDirty []image.Rectangle
-	hits       uint64
-	misses     uint64
+	entriesBuf   [tileCacheMaxTiles]vkCachedTile
+	entries      []vkCachedTile
+	dirtyBuf     [1]image.Rectangle
+	activeBuf    [tileCacheMaxActiveLyr]vkActiveCachedLayer
+	active       []vkActiveCachedLayer
+	activeIdxBuf [tileCacheMaxTiles]int
+	activeIdx    []int
+	savedDirty   []image.Rectangle
+	hits         uint64
+	misses       uint64
 }
 
 func (tc *vkTileCache) purge(cs *callScratch, d *Device, store *vkUploadStore) uint64 {
@@ -102,6 +106,9 @@ func (tc *vkTileCache) acquireTile(cs *callScratch, d *Device, store *vkUploadSt
 			d.destroyTexture(cs, &nt)
 			return -1, false
 		}
+		if tc.entries == nil {
+			tc.entries = tc.entriesBuf[:0]
+		}
 		tc.entries = append(tc.entries, vkCachedTile{
 			key:      key,
 			tex:      nt,
@@ -139,8 +146,8 @@ func (r *Renderer) prepareTileCache(
 	stats *gpu.FrameStats,
 ) (bool, error) {
 	tc := &r.tileCache
-	tc.active = tc.active[:0]
-	tc.activeIdx = tc.activeIdx[:0]
+	tc.active = tc.activeBuf[:0]
+	tc.activeIdx = tc.activeIdxBuf[:0]
 	if plan.Flags&scene.PlanHasTileCache == 0 || len(plan.CachedLayers) == 0 {
 		return false, nil
 	}
@@ -150,6 +157,9 @@ func (r *Renderer) prepareTileCache(
 	anyActive := false
 
 	for ci := range plan.CachedLayers {
+		if len(tc.active) >= len(tc.activeBuf) {
+			break
+		}
 		cl := plan.CachedLayers[ci]
 		var al vkActiveCachedLayer
 		al.batchStart = cl.BatchStart
@@ -232,6 +242,10 @@ func (r *Renderer) prepareTileCache(
 		failed := false
 		for ty := ty0; ty <= ty1 && !failed; ty++ {
 			for tx := tx0; tx <= tx1; tx++ {
+				if len(tc.activeIdx) >= len(tc.activeIdxBuf) {
+					failed = true
+					break
+				}
 				k := tileKey{
 					layerID:     uint16(cl.LayerID),
 					tx:          tx,

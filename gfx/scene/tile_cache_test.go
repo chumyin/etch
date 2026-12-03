@@ -79,3 +79,64 @@ func TestTileCachePromotionScrollAndInvalidation(t *testing.T) {
 		t.Fatalf("expected ClipRounded layer not to use tile cache")
 	}
 }
+
+func TestTileCacheBlurOverlayAndClipScrollInvariant(t *testing.T) {
+	vp := image.Rect(0, 0, 800, 600)
+	sc := NewScene(nil)
+	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	lList, _ := sc.Layers().Alloc(LayerDesc{
+		Transform:  IdentityTransform(),
+		Opacity:    1,
+		Flags:      LayerVisible | LayerClipRect,
+		ClipBounds: geom.RectF{X: 0, Y: 60, W: 800, H: 540},
+	})
+	lHud, _ := sc.Layers().Alloc(LayerDesc{
+		Transform: IdentityTransform(),
+		Opacity:   1,
+		Flags:     LayerVisible,
+	})
+
+	sc.AllocChunk(0, 0, []Primitive{
+		InlineRectPrimitive(0, 0, 0, 800, 600, [4]float32{}, 0, PackRGBA8(14, 18, 28, 255)),
+	})
+	// Tall scrollable content spanning y = 0..1100 across chunks so ClipBounds boundary shifts every scroll.
+	for row := range 12 {
+		prims := make([]Primitive, 6)
+		yBase := float32(row * 90)
+		for col := range 6 {
+			prims[col] = InlineRectPrimitive(lList, float32(40+col*120), yBase, 100, 72, [4]float32{6, 6, 6, 6}, 0, PackRGBA8(40+uint8(row*12), 110, 210, 255))
+		}
+		sc.AllocChunk(lList, int32(row+1), prims)
+	}
+	sc.AllocChunk(lHud, 100, []Primitive{
+		BackdropBlurPrimitive(lHud, 0, 0, 800, 56, [4]float32{}, 12),
+		InlineRectPrimitive(lHud, 0, 0, 800, 56, [4]float32{}, 0, PackRGBA8(20, 24, 40, 180)),
+	})
+
+	_ = sc.Compile(vp, 1, 0)
+	p2 := sc.Compile(vp, 1, 0)
+	if p2.Flags&PlanHasTileCache == 0 || p2.Flags&PlanHasBlur == 0 {
+		t.Fatalf("expected PlanHasTileCache and PlanHasBlur coexistent, flags=%v", p2.Flags)
+	}
+	if len(p2.CachedLayers) != 1 || p2.CachedLayers[0].LayerID != lList {
+		t.Fatalf("expected lList tile-cached, got %+v", p2.CachedLayers)
+	}
+	baseHash := p2.CachedLayers[0].ContentHash
+
+	// Scroll across ClipBounds chunk boundaries and 512px tile boundary: ContentHash must remain invariant!
+	for _, dy := range []float32{-80, -200, -450} {
+		sc.Layers().Set(lList, LayerDesc{
+			Transform:  [6]float32{1, 0, 0, 1, 0, dy},
+			Opacity:    1,
+			Flags:      LayerVisible | LayerClipRect,
+			ClipBounds: geom.RectF{X: 0, Y: 60, W: 800, H: 540},
+		})
+		ps := sc.Compile(vp, 1, 0)
+		if ps.Flags&PlanHasTileCache == 0 || len(ps.CachedLayers) != 1 {
+			t.Fatalf("dy=%v dropped tile cache, flags=%v cached=%+v", dy, ps.Flags, ps.CachedLayers)
+		}
+		if ps.CachedLayers[0].ContentHash != baseHash {
+			t.Fatalf("dy=%v mutated ContentHash: got %x want %x", dy, ps.CachedLayers[0].ContentHash, baseHash)
+		}
+	}
+}

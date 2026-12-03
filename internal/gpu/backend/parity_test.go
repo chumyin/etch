@@ -1255,3 +1255,93 @@ func TestTileCacheColdHitScrollInvalidatePurgeParity(t *testing.T) {
 		t.Fatalf("expected hit after re-populate (Draws<=2), got metal=%d vulkan=%d", mtl9.Draws, vk9.Draws)
 	}
 }
+
+func TestTileCacheBlurOverlayAndClipScrollParity(t *testing.T) {
+	vp := image.Rect(0, 0, 320, 280)
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	lList, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform:  scene.IdentityTransform(),
+		Opacity:    1,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		ClipBounds: geom.RectF{X: 0, Y: 48, W: 320, H: 232},
+	})
+	lHud, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Transform: scene.IdentityTransform(),
+		Opacity:   1,
+		Flags:     scene.LayerVisible,
+	})
+
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 320, 280, [4]float32{}, 0, scene.PackRGBA8(14, 18, 28, 255)),
+	})
+	// Tall list spanning y = 0..1080 (> 2 tiles high) so scrolling moves chunks across ClipBounds and 512px tile boundary.
+	for row := range 18 {
+		prims := make([]scene.Primitive, 5)
+		yBase := float32(row * 60)
+		for col := range 5 {
+			prims[col] = scene.InlineRectPrimitive(lList, float32(12+col*60), yBase+6, 52, 48, [4]float32{6, 6, 6, 6}, 0,
+				scene.PackRGBA8(uint8(40+row*10), uint8(90+col*25), 210, 255))
+		}
+		sc.AllocChunk(lList, int32(row+1), prims)
+	}
+	sc.AllocChunk(lHud, 100, []scene.Primitive{
+		scene.BackdropBlurPrimitive(lHud, 16, 6, 288, 38, [4]float32{10, 10, 10, 10}, 8),
+		scene.InlineRectPrimitive(lHud, 16, 6, 288, 38, [4]float32{10, 10, 10, 10}, 0, scene.PackRGBA8(22, 28, 46, 150)),
+	})
+
+	openR := func(pref string) gpu.Renderer {
+		r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
+		if err != nil {
+			t.Fatalf("OpenOffscreen(%s): %v", pref, err)
+		}
+		return r
+	}
+	swR := openR("software")
+	defer swR.Destroy()
+	mtlR := openR("metal")
+	defer mtlR.Destroy()
+	vkR := openR("vulkan")
+	defer vkR.Destroy()
+
+	checkStep := func(label string, plan *scene.FramePlan) {
+		renderOne := func(r gpu.Renderer, name string) []byte {
+			if _, err := r.Render(plan, gpu.Resources{}); err != nil {
+				t.Fatalf("%s Render(%s) failed: %v", label, name, err)
+			}
+			pix := make([]byte, vp.Dx()*vp.Dy()*4)
+			rr := r.(gpu.ReadbackRenderer)
+			if _, _, _, ok := rr.Readback(pix); !ok {
+				t.Fatalf("%s Readback(%s) failed", label, name)
+			}
+			return pix
+		}
+		swPix := renderOne(swR, "software")
+		mtlPix := renderOne(mtlR, "metal")
+		vkPix := renderOne(vkR, "vulkan")
+		assertParityMaxDiff(t, label, "metal", "vulkan", mtlPix, vkPix, vp, 2)
+		assertParityMaxDiff(t, label, "metal", "software", mtlPix, swPix, vp, 2)
+		assertParityMaxDiff(t, label, "vulkan", "software", vkPix, swPix, vp, 2)
+	}
+
+	_ = sc.Compile(vp, 1, 0)
+	pWarm := sc.Compile(vp, 1, 0)
+	if pWarm.Flags&scene.PlanHasTileCache == 0 || pWarm.Flags&scene.PlanHasBlur == 0 {
+		t.Fatalf("expected PlanHasTileCache+PlanHasBlur active, flags=%v", pWarm.Flags)
+	}
+	checkStep("BlurOverlayWarm", pWarm)
+
+	for _, dy := range []float32{-140, -360, -560} {
+		sc.Layers().Set(lList, scene.LayerDesc{
+			Transform:  [6]float32{1, 0, 0, 1, 0, dy},
+			Opacity:    1,
+			Flags:      scene.LayerVisible | scene.LayerClipRect,
+			ClipBounds: geom.RectF{X: 0, Y: 48, W: 320, H: 232},
+		})
+		ps := sc.Compile(vp, 1, 0)
+		if ps.Flags&scene.PlanHasTileCache == 0 {
+			t.Fatalf("expected scroll dy=%v to remain tile-cached, flags=%v", dy, ps.Flags)
+		}
+		checkStep("BlurOverlayScroll", ps)
+	}
+}

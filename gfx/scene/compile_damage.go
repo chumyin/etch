@@ -176,19 +176,32 @@ func (s *Scene) processChunkSlot(idx uint32, sl *chunkSlot, scale float32, dirty
 		}
 		clipOK := layer.ClipTier() == ClipNone || (layer.ClipBounds[2] > 0 && layer.ClipBounds[3] > 0)
 		hasBounds = visible && clipOK && sl.localBounds.W > 0 && sl.localBounds.H > 0
+		chunkInView := false
 		if hasBounds {
+			var rawWorld geom.RectF
 			if is3D {
-				worldBounds, hasBounds = ProjectRect(t3d.M, sl.localBounds)
+				rawWorld, hasBounds = ProjectRect(t3d.M, sl.localBounds)
 			} else {
-				worldBounds = TransformRect(layer.Transform, sl.localBounds)
+				rawWorld = TransformRect(layer.Transform, sl.localBounds)
 			}
+			worldBounds = rawWorld
+			chunkInView = hasBounds
 			if hasBounds && layer.ClipTier() != ClipNone {
 				clipRect := arrToRect(layer.ClipBounds)
-				worldBounds = intersectRectF(worldBounds, clipRect)
+				worldBounds = intersectRectF(rawWorld, clipRect)
 				hasBounds = worldBounds.W > 0 && worldBounds.H > 0
+				if !hasBounds {
+					cullRect := s.layerCullClipRect(sl.layer, layer, scale, clipRect)
+					if cullRect != clipRect {
+						cullWorld := intersectRectF(rawWorld, cullRect)
+						chunkInView = cullWorld.W > 0 && cullWorld.H > 0
+					} else {
+						chunkInView = false
+					}
+				}
 			}
 		}
-		chunkVisible = visible && clipOK && sl.count > 0 && (hasBounds || sl.localBounds.W <= 0 || sl.localBounds.H <= 0)
+		chunkVisible = visible && clipOK && sl.count > 0 && (chunkInView || sl.localBounds.W <= 0 || sl.localBounds.H <= 0)
 
 		paramHit := s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush)
 		if sl.isDirty() || (layersResolved && s.layerDirty[sl.layer]) || paramHit {
@@ -299,7 +312,7 @@ func (s *Scene) processDirtyLayerChunks(lid LayerID, scale float32, dirtyParamMa
 			return visibilityChanged
 		}
 
-		clipRect := arrToRect(layer.ClipBounds)
+		clipRect := s.layerCullClipRect(lid, layer, scale, arrToRect(layer.ClipBounds))
 		invSx := 1.0 / float64(t[0])
 		invSy := 1.0 / float64(t[3])
 		localMinX := (clipRect.X - float64(t[4])) * invSx

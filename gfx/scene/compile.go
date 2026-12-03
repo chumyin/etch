@@ -198,6 +198,13 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	}
 	s.pendingRemovals = s.pendingRemovals[:0]
 
+	stopsDirty := !s.hasCompiled || s.brushes.DrainStopsDirty()
+	if !s.hasPasses {
+		s.prepareTileCacheLayers(nLayers, dirtyParamMask, stopsDirty)
+	} else {
+		s.clearTileCache(nLayers)
+	}
+
 	needRebuildOrder := !s.hasCompiled || structDirty || s.slab.orderDirty
 	visibilityChanged := s.gatherChunkDamageAndOrder(scale, dirtyParamMask, needRebuildOrder, needResolveLayers)
 	if !promotedDirty && s.layers.HasPromoted() {
@@ -213,7 +220,6 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.sortChunkOrder()
 	}
 	s.collectBlurRegions(scale)
-	stopsDirty := !s.hasCompiled || s.brushes.DrainStopsDirty()
 
 	if s.hasPasses {
 		s.emitPassGraph(viewport, scale, dirtyParamMask, hadRemovals)
@@ -237,7 +243,6 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		}
 		earlyZDirty := scaleChanged || s.paramOpacityChanged() || s.layerOpaqueDirty(nLayers)
 		if needSort || s.slab.batchMetaDirty || clipTiersChanged || s.prevHasPasses || passGraphDirty {
-			s.prepareTileCacheLayers(nLayers, dirtyParamMask, stopsDirty)
 			s.emitBatches()
 			s.rebuildEarlyZRoot(scale)
 			s.rebuildIndirectRoot()
@@ -247,7 +252,9 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 				s.rebuildEarlyZRoot(scale)
 				s.rebuildIndirectRoot()
 			}
-			s.updateTileCacheNoRebatch(nLayers, dirtyParamMask, stopsDirty, needResolveLayers)
+			if s.hasTileCandidates {
+				s.finalizeTileCache(nLayers)
+			}
 		}
 	}
 	if len(s.transforms3D) > 0 {

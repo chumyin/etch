@@ -68,19 +68,25 @@ type Scene struct {
 	prevIndirectHash   uint64
 	prevIndirectPrims  int
 	indirectDirty      bool
-	layerPrimCount     []uint32
-	layerTileEligible  []bool
-	layerLocalBounds   []geom.RectF
-	layerContentEpoch  []uint32
-	layerContentHash   []uint64
-	prevContentHash    []uint64
-	layerStableCount   []uint16
-	cachedLayers       []CachedLayer
-	tileLayerSpanStart []int32
-	tileLayerSpanCount []uint32
-	tileLayerDisqual   []bool
-	hasTileCandidates  bool
-	stopsEpoch         uint32
+	layerPrimCount       []uint32
+	layerTileEligible    []bool
+	layerLocalBounds     []geom.RectF
+	layerContentEpoch    []uint32
+	layerContentHash     []uint64
+	prevContentHash      []uint64
+	layerStableCount     []uint16
+	tileCachedGridVer    []uint64
+	tileCachedGridValid  []bool
+	tileCachedFullPrims  []uint32
+	tileCachedFullBounds []geom.RectF
+	tileCachedStructHash []uint64
+	tileLayerEpochBump   []bool
+	cachedLayers         []CachedLayer
+	tileLayerSpanStart   []int32
+	tileLayerSpanCount   []uint32
+	tileLayerDisqual     []bool
+	hasTileCandidates    bool
+	stopsEpoch           uint32
 	compLayers         []geom.CompositorLayer
 	fullDamageBuf   [1]image.Rectangle
 	damageOut       []image.Rectangle
