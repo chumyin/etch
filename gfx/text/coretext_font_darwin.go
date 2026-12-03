@@ -1,0 +1,626 @@
+//go:build darwin
+
+package text
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"runtime"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"unsafe"
+
+	"github.com/ebitengine/purego/objc"
+)
+
+// nsWeight converts a CSS weight to NSFont's (and Core Text's) scale, from
+// -1 to 1.
+func nsWeight(w int) float64 {
+	steps := [...]float64{-0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62}
+	f := (float64(max(100, min(w, 900))) - 100) / 100
+	i := min(int(f), len(steps)-2)
+	return steps[i] + (steps[i+1]-steps[i])*(f-float64(i))
+}
+
+// systemFont returns the system font, or its monospaced kind, owned.
+func (e *coreText) systemFont(size float32, weight int, italic, mono bool) uintptr {
+	// An autorelease pool belongs to a thread, which the goroutine must
+	// not leave before popping it, or Objective-C crashes.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := ct.poolPush()
+	defer ct.poolPop(pool)
+	sel := "systemFontOfSize:weight:"
+	if mono {
+		sel = "monospacedSystemFontOfSize:weight:"
+	}
+	var font uintptr
+	if cls := objc.ID(objc.GetClass("NSFont")); cls != 0 && objc.Send[bool](cls, objc.RegisterName("respondsToSelector:"), objc.RegisterName(sel)) {
+		if font = uintptr(cls.Send(objc.RegisterName(sel), float64(size), nsWeight(weight))); font != 0 {
+			ct.retain(font)
+		}
+	}
+	if font == 0 {
+		if mono {
+			font = e.named("Menlo", size, weight, false)
+		} else {
+			font = ct.uiFontForLanguage(ctFontUIFontSystem, float64(size), 0)
+			// iOS has no NSFont: the weight goes in the system font's
+			// descriptor, as UIFont's systemFontOfSize:weight: does.
+			if runtime.GOOS == "ios" && font != 0 && weight != 400 {
+				if f := e.weighted(font, size, weight); f != 0 {
+					ct.release(font)
+					font = f
+				}
+			}
+		}
+	}
+	if font != 0 && italic {
+		if f := ct.fontWithTraits(font, 0, 0, ctFontItalicTrait, ctFontItalicTrait); f != 0 {
+			ct.release(font)
+			font = f
+		}
+	}
+	return font
+}
+
+// weighted returns font at a weight, owned, or 0: a copy of it with the
+// weight trait in its descriptor, which picks the system font's face of
+// that weight.
+func (e *coreText) weighted(font uintptr, size float32, weight int) uintptr {
+	w := cfFloat(nsWeight(weight))
+	defer ct.release(w)
+	traits := cfDictionary([]uintptr{ct.weightTrait}, []uintptr{w})
+	defer ct.release(traits)
+	attrs := cfDictionary([]uintptr{ct.traitsAttribute}, []uintptr{traits})
+	defer ct.release(attrs)
+	desc := ct.descriptorWithAttrs(attrs)
+	if desc == 0 {
+		return 0
+	}
+	defer ct.release(desc)
+	return ct.fontWithAttrs(font, float64(size), 0, desc)
+}
+
+// named returns a font of a family the system has, owned, or 0.
+func (e *coreText) named(family string, size float32, weight int, italic bool) uintptr {
+	desc := namedDesc(family, weight, italic)
+	if desc == 0 {
+		return 0
+	}
+	defer ct.release(desc)
+	return ct.fontWithDescriptor(desc, float64(size), 0)
+}
+
+// namedDesc returns the descriptor of the face of a family the system has
+// that best matches a weight and italics, owned, or 0.
+func namedDesc(family string, weight int, italic bool) uintptr {
+	name := cfString(family)
+	defer ct.release(name)
+	symbolic := int32(0)
+	if italic {
+		symbolic = ctFontItalicTrait
+	}
+	w := cfFloat(nsWeight(weight))
+	defer ct.release(w)
+	s := ct.numberCreate(0, cfNumberSInt32Type, unsafe.Pointer(&symbolic))
+	defer ct.release(s)
+	traits := cfDictionary([]uintptr{ct.weightTrait, ct.symbolicTrait}, []uintptr{w, s})
+	defer ct.release(traits)
+	attrs := cfDictionary([]uintptr{ct.familyNameAttribute, ct.traitsAttribute}, []uintptr{name, traits})
+	defer ct.release(attrs)
+	desc := ct.descriptorWithAttrs(attrs)
+	if desc == 0 {
+		return 0
+	}
+	defer ct.release(desc)
+	mandatory := []uintptr{ct.familyNameAttribute}
+	set := ct.setCreate(0, &mandatory[0], 1, ct.setCallbacks)
+	defer ct.release(set)
+	return ct.descriptorMatching(desc, set)
+}
+
+// ctFont returns the CTFont of a style.
+func (e *coreText) ctFont(style Style) uintptr {
+	key := Style{Family: style.Family, Size: style.FontSize(), Weight: style.weight(), Italic: style.Italic, Features: style.Features}
+	if f, ok := e.primary[key]; ok {
+		return f
+	}
+	if len(e.primary) >= 256 {
+		e.forgetPrimary()
+	}
+	if key.Features != "" {
+		// The font without the features, with them.
+		base := key
+		base.Features = ""
+		font := e.ctFont(base)
+		if with := withFeatures(font, features(key.Features)); with != 0 {
+			font = with
+		} else {
+			ct.retain(font)
+		}
+		e.primary[key] = font
+		return font
+	}
+	var font uintptr
+	families, chosen := familyList(key.Family), -1
+	for i, family := range families {
+		chosen = i
+		switch generic(family) {
+		case "system-ui", "sans-serif":
+			font = e.systemFont(key.Size, key.Weight, key.Italic, false)
+		case "monospace":
+			font = e.systemFont(key.Size, key.Weight, key.Italic, true)
+		case "serif":
+			for _, name := range []string{"Times New Roman", "Times", "Georgia"} {
+				if font = e.named(name, key.Size, key.Weight, key.Italic); font != 0 {
+					break
+				}
+			}
+		default:
+			if faces, ok := e.registered[strings.ToLower(family)]; ok {
+				font = registeredFont(faces, key)
+			} else {
+				font = e.named(family, key.Size, key.Weight, key.Italic)
+			}
+		}
+		if font != 0 {
+			break
+		}
+	}
+	if font == 0 {
+		font = e.systemFont(key.Size, key.Weight, key.Italic, false)
+	} else if ct.cascadeList != 0 {
+		// The families after it come before the system's for what it
+		// lacks.
+		var descs []uintptr
+		for _, family := range families[chosen+1:] {
+			if generic(family) != "" {
+				continue
+			}
+			if faces, ok := e.registered[strings.ToLower(family)]; ok {
+				d := registeredDesc(faces, key)
+				ct.retain(d)
+				descs = append(descs, d)
+			} else if d := namedDesc(family, key.Weight, key.Italic); d != 0 {
+				descs = append(descs, d)
+			}
+		}
+		if len(descs) > 0 {
+			array := ct.arrayCreate(0, &descs[0], len(descs), ct.arrayCallbacks)
+			attrs := cfDictionary([]uintptr{ct.cascadeList}, []uintptr{array})
+			desc := ct.descriptorWithAttrs(attrs)
+			if with := ct.fontWithAttrs(font, 0, 0, desc); with != 0 {
+				ct.release(font)
+				font = with
+			}
+			for _, obj := range append(descs, array, attrs, desc) {
+				ct.release(obj)
+			}
+		}
+	}
+	e.primary[key] = font
+	return font
+}
+
+// obliqueSkew slants synthetic italics by 14°, as WebKit does.
+var obliqueSkew = math.Tan(14 * math.Pi / 180)
+
+// syntheticItalic returns a slanted copy of a font without an italic face,
+// owned, or 0 when it has one. Core Text's y axis points up, so a positive
+// c moves the glyph's top right. A font already transformed is left as it
+// is, and color glyphs stay upright, as Core Text draws their bitmaps.
+func syntheticItalic(font uintptr) uintptr {
+	if font == 0 || ct.fontGetSymbolicTraits(font)&(ctFontItalicTrait|ctFontColorGlyphsTrait) != 0 {
+		return 0
+	}
+	matrix := ct.fontGetMatrix(font)
+	if matrix.c != 0 {
+		return 0
+	}
+	matrix.c = obliqueSkew
+	with := ct.fontWithAttrs(font, 0, uintptr(unsafe.Pointer(&matrix)), 0)
+	runtime.KeepAlive(&matrix)
+	return with
+}
+
+// runFont returns the Font of a run's CTFont, slanted when the run is
+// italic and the font has no italic face: the font of an italic style, or
+// one Core Text fell back to for glyphs it lacks, as CJK fonts.
+func (e *coreText) runFont(font uintptr, italic bool) *Font {
+	base := e.fontOf(font)
+	if !italic {
+		return base
+	}
+	if f, ok := e.oblique[base]; ok {
+		return f
+	}
+	f := base
+	if with := syntheticItalic(font); with != 0 {
+		f = e.fontOf(with)
+		ct.release(with)
+	}
+	e.oblique[base] = f
+	return f
+}
+
+// noKerning reports whether features turn kerning off, which Core Text
+// does by a kern of 0 rather than by the feature.
+func noKerning(list string) bool {
+	for _, f := range features(list) {
+		if f.tag == [4]byte{'k', 'e', 'r', 'n'} && f.value == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// withFeatures returns a copy of font with OpenType features, owned, or 0
+// when Core Text takes no features by tag.
+func withFeatures(font uintptr, fs []feature) uintptr {
+	if len(fs) == 0 || ct.featureSettings == 0 || ct.featureTag == 0 || ct.featureValue == 0 {
+		return 0
+	}
+	settings := make([]uintptr, len(fs))
+	for i, f := range fs {
+		tag := cfString(string(f.tag[:]))
+		v := int64(f.value)
+		value := ct.numberCreate(0, cfNumberSInt64Type, unsafe.Pointer(&v))
+		settings[i] = cfDictionary([]uintptr{ct.featureTag, ct.featureValue}, []uintptr{tag, value})
+		ct.release(tag)
+		ct.release(value)
+	}
+	array := ct.arrayCreate(0, &settings[0], len(settings), ct.arrayCallbacks)
+	for _, s := range settings {
+		ct.release(s)
+	}
+	attrs := cfDictionary([]uintptr{ct.featureSettings}, []uintptr{array})
+	ct.release(array)
+	desc := ct.descriptorWithAttrs(attrs)
+	ct.release(attrs)
+	defer ct.release(desc)
+	return ct.fontWithAttrs(font, 0, 0, desc) // size 0 keeps the font's
+}
+
+// registeredFont returns the font of the face of a registered family that
+// best matches a style, owned.
+func registeredFont(faces []registeredFace, style Style) uintptr {
+	return ct.fontWithDescriptor(registeredDesc(faces, style), float64(style.FontSize()), 0)
+}
+
+// registeredDesc returns the descriptor of the face of a registered family
+// that best matches a style, not owned.
+func registeredDesc(faces []registeredFace, style Style) uintptr {
+	want := nsWeight(style.weight())
+	best := -1
+	score := func(f registeredFace) float64 {
+		s := math.Abs(f.weight - want)
+		if f.italic != style.Italic {
+			s += 4
+		}
+		return s
+	}
+	for i, f := range faces {
+		if best < 0 || score(f) < score(faces[best]) {
+			best = i
+		}
+	}
+	return faces[best].desc
+}
+
+func (e *coreText) font(style Style) *Font {
+	f := e.ctFont(style)
+	if f == 0 {
+		return nil
+	}
+	return e.fontOf(f)
+}
+
+// fontOf returns the Font of a CTFont.
+func (e *coreText) fontOf(font uintptr) *Font {
+	if f, ok := e.native[font]; ok {
+		return f
+	}
+	h := ct.hash(font)
+	for _, f := range e.fonts[h] {
+		if f.native == font || ct.equal(f.native, font) {
+			return f
+		}
+	}
+	ct.retain(font)
+	color := ct.fontGetSymbolicTraits(font)&ctFontColorGlyphsTrait != 0
+	var psName string
+	if ct.fontCopyPostScript != nil {
+		if ps := ct.fontCopyPostScript(font); ps != 0 {
+			psName = goString(ps)
+			ct.release(ps)
+		}
+	}
+	if psName != "" {
+		if m := ct.fontGetMatrix(font); m.c != 0 {
+			psName = fmt.Sprintf("%s|m%g", psName, m.c)
+		}
+	}
+	size := float32(ct.fontGetSize(font))
+	f := &Font{
+		Size:      size,
+		Ascent:    float32(ct.fontGetAscent(font)),
+		Descent:   float32(ct.fontGetDescent(font)),
+		LineGap:   float32(ct.fontGetLeading(font)),
+		CapHeight: float32(ct.fontGetCapHeight(font)),
+		native:    font,
+		shaded:    e.smooth && !color,
+		// Smoothing thickens glyphs, whatever the user's setting.
+		thickens: !color,
+		color:    color,
+		face: glyphFaceKey{
+			faceName: psName,
+			sizeBits: math.Float32bits(size),
+			color:    color,
+			valid:    psName != "",
+		},
+	}
+	e.own(f)
+	e.fonts[h] = append(e.fonts[h], f)
+	e.native[font] = f
+	return f
+}
+
+// appFamilies lists the families of the app's fonts, monospaced when
+// a registered face's symbolic traits say so.
+func (e *coreText) appFamilies() []FontFamily {
+	var out []FontFamily
+	for _, name := range e.names {
+		mono := slices.ContainsFunc(e.registered[strings.ToLower(name)], func(f registeredFace) bool { return f.mono })
+		out = append(out, FontFamily{Name: name, Monospaced: mono})
+	}
+	return out
+}
+
+// systemFamilies lists the font manager's families, which hold none of the
+// app's, monospaced when their regular font's symbolic traits say so: Core
+// Text alone, which is thread-safe, without the engine's state.
+func (e *coreText) systemFamilies() func() []FontFamily {
+	return func() []FontFamily {
+		arr := ct.availableFamilyNames()
+		if arr == 0 {
+			return nil
+		}
+		defer ct.release(arr)
+		var out []FontFamily
+		for i := range ct.arrayGetCount(arr) {
+			name := goString(ct.arrayGetValueAtIndex(arr, i))
+			if name == "" || strings.HasPrefix(name, ".") {
+				continue // the system's hidden families
+			}
+			out = append(out, FontFamily{Name: name, Monospaced: monospacedFamily(name)})
+		}
+		return out
+	}
+}
+
+// monospacedFamily reports whether a family's regular font is monospaced.
+func monospacedFamily(family string) bool {
+	desc := namedDesc(family, 400, false)
+	if desc == 0 {
+		return false
+	}
+	defer ct.release(desc)
+	traits := ct.descriptorAttribute(desc, ct.traitsAttribute)
+	if traits == 0 {
+		return false
+	}
+	defer ct.release(traits)
+	s := ct.dictionaryGetValue(traits, ct.symbolicTrait)
+	if s == 0 {
+		return false
+	}
+	var v int64
+	ct.numberGetValue(s, cfNumberSInt64Type, unsafe.Pointer(&v))
+	return v&ctFontMonoSpaceTrait != 0
+}
+
+func (e *coreText) register(data []byte, family string) error {
+	if ct.descriptorsFromData == nil {
+		return errors.New("etch: adding fonts needs macOS 10.13 or later")
+	}
+	if len(data) == 0 {
+		return errors.New("etch: no font data")
+	}
+	d := ct.dataCreate(0, &data[0], len(data))
+	defer ct.release(d)
+	descs := ct.descriptorsFromData(d)
+	if descs == 0 {
+		return errors.New("etch: cannot add font: not a font Core Text reads")
+	}
+	defer ct.release(descs)
+	n := ct.arrayGetCount(descs)
+	if n == 0 {
+		return errors.New("etch: cannot add font: not a font Core Text reads")
+	}
+	for i := range n {
+		desc := ct.arrayGetValueAtIndex(descs, i)
+		face := registeredFace{desc: ct.retain(desc)}
+		var name string
+		if s := ct.descriptorAttribute(desc, ct.familyNameAttribute); s != 0 {
+			name = goString(s)
+			ct.release(s)
+		}
+		if traits := ct.descriptorAttribute(desc, ct.traitsAttribute); traits != 0 {
+			if w := ct.dictionaryGetValue(traits, ct.weightTrait); w != 0 {
+				ct.numberGetValue(w, cfNumberFloat64Type, unsafe.Pointer(&face.weight))
+			}
+			if s := ct.dictionaryGetValue(traits, ct.symbolicTrait); s != 0 {
+				var v int64
+				ct.numberGetValue(s, cfNumberSInt64Type, unsafe.Pointer(&v))
+				face.italic = v&ctFontItalicTrait != 0
+			}
+			ct.release(traits)
+		}
+		if font := ct.fontWithDescriptor(desc, 12, 0); font != 0 {
+			face.mono = ct.fontGetSymbolicTraits(font)&ctFontMonoSpaceTrait != 0
+			ct.release(font)
+		}
+		// A family the app gives holds only the faces it gave it, apart
+		// from their own family's, so the faces of a family that declare
+		// the same weight, as Selawik's Light and Semilight, are told
+		// apart whichever the app registers first (#1224).
+		if gave := strings.ToLower(cmp.Or(family, name)); gave != "" {
+			e.gaveFaces[gave] = append(e.gaveFaces[gave], face)
+			if own := strings.ToLower(name); own != "" && own != gave {
+				e.ownFaces[own] = append(e.ownFaces[own], face)
+			}
+		}
+		// Listed under the name the app gave it, which is the one it
+		// uses, or its own.
+		e.names = append(e.names, cmp.Or(family, name))
+	}
+	clear(e.registered)
+	maps.Copy(e.registered, e.ownFaces)
+	maps.Copy(e.registered, e.gaveFaces)
+	e.forgetPrimary()
+	return nil
+}
+
+// forgetPrimary lets go of the fonts of styles, and of their attributes.
+func (e *coreText) forgetPrimary() {
+	for _, f := range e.primary {
+		ct.release(f)
+	}
+	clear(e.primary)
+	for _, a := range e.attrs {
+		ct.release(a)
+	}
+	clear(e.attrs)
+	e.releaseShaping()
+	clear(e.numbers)
+	clear(e.wrapFonts)
+}
+
+func (e *coreText) fontCount() int {
+	n := 0
+	for _, fs := range e.fonts {
+		n += len(fs)
+	}
+	return n
+}
+
+// trimFonts evicts the least-recently-used Fonts down to keep entries without
+// clearing warm active fonts or cached layouts.
+func (e *coreText) trimFonts(keep int) []*Font {
+	if keep < 0 {
+		keep = 0
+	}
+	total := e.fontCount()
+	if total <= keep {
+		return nil
+	}
+	all := make([]*Font, 0, total)
+	for _, fs := range e.fonts {
+		all = append(all, fs...)
+	}
+	slices.SortFunc(all, func(a, b *Font) int {
+		return cmp.Compare(atomic.LoadUint64(&a.lastUsed), atomic.LoadUint64(&b.lastUsed))
+	})
+	dropN := len(all) - keep
+	evicted := all[:dropN]
+	gone := make(map[*Font]struct{}, len(evicted))
+	for _, f := range evicted {
+		gone[f] = struct{}{}
+		delete(e.native, f.native)
+		delete(e.oblique, f)
+		delete(e.wrapFonts, f.native)
+	}
+	for f, ob := range e.oblique {
+		if _, ok := gone[ob]; ok {
+			delete(e.oblique, f)
+		}
+	}
+	for k := range e.bands {
+		if _, ok := gone[k.font]; ok {
+			delete(e.bands, k)
+		}
+	}
+	for h, fs := range e.fonts {
+		kept := fs[:0]
+		for _, f := range fs {
+			if _, ok := gone[f]; !ok {
+				kept = append(kept, f)
+			}
+		}
+		if len(kept) == 0 {
+			delete(e.fonts, h)
+		} else {
+			e.fonts[h] = kept
+		}
+	}
+	e.dropScratch()
+	return evicted
+}
+
+// forgetFonts lets go of the Fonts made so far, and of what is known of
+// them; the fonts of styles stay. Their CTFonts go with them, once
+// nothing refers to them (releaseFonts).
+func (e *coreText) forgetFonts() {
+	clear(e.fonts)
+	clear(e.native)
+	clear(e.oblique)
+	clear(e.bands)
+	clear(e.numbers)
+	clear(e.wrapFonts)
+	e.long = nil
+	e.dropScratch()
+}
+
+// releaseFonts releases the CTFonts of the Fonts nothing refers to.
+func (e *coreText) releaseFonts() { e.releaseDead(ct.release) }
+
+// close releases what the engine holds of Core Text and Core Graphics
+// once its System is unreachable (engineCloser): the fonts of its styles,
+// with their attributes and typesetters, its CTFonts, its paragraph
+// styles, its color space, its italic attribute's name and the
+// descriptors of the app's fonts it registered.
+func (e *coreText) close() {
+	e.forgetPrimary()
+	e.forgetFonts()
+	e.closeFonts(ct.release)
+	release := func(obj uintptr) {
+		if obj != 0 {
+			ct.release(obj)
+		}
+	}
+	for _, p := range e.tabStyles {
+		release(p)
+	}
+	clear(e.tabStyles)
+	for i, p := range e.styles {
+		release(p)
+		e.styles[i] = 0
+	}
+	if e.maskCtx != 0 {
+		ct.contextRelease(e.maskCtx)
+		e.maskCtx = 0
+	}
+	if e.colorCtx != 0 {
+		ct.contextRelease(e.colorCtx)
+		e.colorCtx = 0
+	}
+	e.maskBuf, e.colorBuf, e.glyphOut = nil, nil, nil
+	release(e.srgb)
+	release(e.italic)
+	e.srgb, e.italic = 0, 0
+	// Each face is in gaveFaces once, retained once; ownFaces and
+	// registered hold the same faces.
+	for _, faces := range e.gaveFaces {
+		for _, f := range faces {
+			release(f.desc)
+		}
+	}
+	clear(e.gaveFaces)
+	clear(e.ownFaces)
+	clear(e.registered)
+}
