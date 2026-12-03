@@ -54,8 +54,8 @@ func (c *PathCache) rasterize(cmds []PathCmd, isStroke bool, strokeWidth float32
 	}
 	ox := float32(math.Floor(float64(minX - padPx)))
 	oy := float32(math.Floor(float64(minY - padPx)))
-	w = min(max(int(math.Ceil(float64(maxX+padPx))-float64(ox)), 1), 2048)
-	h = min(max(int(math.Ceil(float64(maxY+padPx))-float64(oy)), 1), 2048)
+	w = clampRasterExtent(math.Ceil(float64(maxX+padPx))-float64(ox), 2048)
+	h = clampRasterExtent(math.Ceil(float64(maxY+padPx))-float64(oy), 2048)
 	need := w * h
 	if cap(c.pixScratch) < need {
 		pix = make([]byte, need)
@@ -333,6 +333,16 @@ func flattenCubic(dst []polyPt, x0, y0, c1x, c1y, c2x, c2y, x1, y1 float32, dept
 	mx, my := 0.5*(a1x+b2x), 0.5*(a1y+b2y)
 	dst = flattenCubic(dst, x0, y0, m01x, m01y, a1x, a1y, mx, my, depth+1)
 	return flattenCubic(dst, mx, my, b2x, b2y, m23x, m23y, x1, y1, depth+1)
+}
+
+func clampRasterExtent(span float64, maxPx int) int {
+	if !(span > 1) {
+		return 1
+	}
+	if span >= float64(maxPx) {
+		return maxPx
+	}
+	return int(span)
 }
 
 func isFinite32(v float32) bool {

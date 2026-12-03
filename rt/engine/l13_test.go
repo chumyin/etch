@@ -822,3 +822,16 @@ func BenchmarkPathCacheEmitCached(b *testing.B) {
 		buf = pc.EmitFill(buf[:0], 0, cmds, FillNonZero, 2, 10, 10, 0, 0xFFFFFFFF)
 	}
 }
+
+func TestPathCacheRasterExtentClamp(t *testing.T) {
+	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	defer rt.Close()
+	pc := NewPathCache(rt)
+	var pb PathBuilder
+	pb.MoveTo(0, 0)
+	pb.LineTo(1e25, 20)
+	_, w, h, _ := pc.rasterize(pb.Commands(), true, 2, FillEvenOdd, 1)
+	if w != 2048 || h <= 1 {
+		t.Fatalf("rasterize huge path = (%d, %d), want w=2048 and h>1", w, h)
+	}
+}
