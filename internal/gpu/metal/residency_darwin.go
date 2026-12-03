@@ -241,6 +241,7 @@ func restoreSlabBuf(cs *callScratch, b *umaBuffer, slabs *umaSlabRing, slot int)
 	b.volatile = false
 	prev := cs.msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 	if uint64(prev) == mtlPurgeableStateEmpty {
+		b.destroy()
 		slabs.invalidateSlot(slot)
 	}
 }
