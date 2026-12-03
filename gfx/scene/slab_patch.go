@@ -64,7 +64,8 @@ func computeChunkMeta(prims []Primitive, layer LayerID) (bounds geom.RectF, mask
 
 func (s *Slab) syncChunkAtlasMask(sl *chunkSlot, newMask [3]uint64) {
 	if s.genPinner == nil {
-		sl.atlasMask = newMask
+		sl.atlasMask = [3]uint64{}
+		sl.atlasPinEpoch = 0
 		return
 	}
 	oldMask := sl.atlasMask
@@ -81,7 +82,7 @@ func (s *Slab) syncChunkAtlasMask(sl *chunkSlot, newMask [3]uint64) {
 				pid := atlas.PageID(bit)
 				curGen := s.genPinner.PageGen(AtlasKind(k), pid)
 				pp := &s.pagePins[k][pid]
-				if curGen == 0 || pp.refs == 0 || pp.gen != curGen {
+				if curGen == 0 || pp.refs == 0 || pp.gen != curGen || pp.epoch > sl.atlasPinEpoch {
 					allLive = false
 					break
 				}
@@ -109,9 +110,9 @@ func (s *Slab) syncChunkAtlasMask(sl *chunkSlot, newMask [3]uint64) {
 		for m != 0 {
 			bit := bits.TrailingZeros64(m)
 			m &^= uint64(1) << bit
-			wasPresent := oldMask[k]&(uint64(1)<<bit) != 0
 			pid := atlas.PageID(bit)
 			pp := &s.pagePins[k][pid]
+			wasPresent := oldMask[k]&(uint64(1)<<bit) != 0 && oldEpoch >= pp.epoch
 			curGen := s.genPinner.PageGen(AtlasKind(k), pid)
 			if curGen == 0 {
 				actualNew[k] &^= uint64(1) << bit

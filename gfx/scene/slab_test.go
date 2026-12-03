@@ -304,3 +304,52 @@ func TestSlabRePinsRepackedSamePageMaskOnInPlaceUpdate(t *testing.T) {
 		t.Fatalf("expected gen-2 pin released on FreeChunk, got %+v", gp.pins)
 	}
 }
+
+func TestSlabPreRepackChunkInPlaceUpdateAfterNewPinAndSetPinner(t *testing.T) {
+	gp := &spyGenPinner{
+		gens: map[AtlasKind]map[atlas.PageID]uint64{
+			AtlasMask: {0: 1},
+		},
+	}
+	s := NewSlab(gp)
+	g0 := GlyphPrimitive(0, AtlasMask, 0, 0, 0, 8, 8, 0, 0, 8, 8, 0, 0)
+
+	// c1 pins gen=1, then repack moves page 0 -> gen=2 and c2 pins gen=2 first.
+	c1 := s.AllocChunk(0, 0, []Primitive{g0})
+	gp.gens[AtlasMask][0] = 2
+	c2 := s.AllocChunk(0, 1, []Primitive{g0})
+	refG2 := AtlasRef{Kind: AtlasMask, Page: 0, Gen: 2}
+	if gp.pins[refG2] != 1 {
+		t.Fatalf("expected gen-2 pin after c2 alloc, got %+v", gp.pins)
+	}
+
+	// Updating pre-repack c1 in-place with same mask must join gen=2's pin refcount.
+	s.UpdateChunk(c1, []Primitive{g0})
+	s.FreeChunk(c2)
+	if gp.pins[refG2] != 1 {
+		t.Fatalf("gen-2 pin prematurely unpinned while updated c1 still alive: %+v", gp.pins)
+	}
+	s.FreeChunk(c1)
+	if gp.pins[refG2] != 0 {
+		t.Fatalf("expected gen-2 pin released after c1 freed, got %+v", gp.pins)
+	}
+
+	// Chunk allocated before SetPinner must not hold phantom mask bits that unpin later pins.
+	s2 := NewSlab(nil)
+	pre := s2.AllocChunk(0, 0, []Primitive{g0})
+	gp2 := &spyGenPinner{
+		gens: map[AtlasKind]map[atlas.PageID]uint64{
+			AtlasMask: {0: 1},
+		},
+	}
+	s2.SetPinner(gp2)
+	post := s2.AllocChunk(0, 1, []Primitive{g0})
+	s2.FreeChunk(pre)
+	if gp2.pins[AtlasRef{Kind: AtlasMask, Page: 0, Gen: 1}] != 1 {
+		t.Fatalf("pre-SetPinner chunk free corrupted post-SetPinner pin: %+v", gp2.pins)
+	}
+	s2.FreeChunk(post)
+	if gp2.pins[AtlasRef{Kind: AtlasMask, Page: 0, Gen: 1}] != 0 {
+		t.Fatalf("expected pin released after post freed, got %+v", gp2.pins)
+	}
+}
