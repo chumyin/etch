@@ -1,0 +1,546 @@
+package ui
+
+import (
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+)
+
+// Apply applies all explicitly set properties in s onto the node.
+func (h Handle) Apply(s Style) Handle {
+	if h.id == 0 || h.c == nil || h.c.v == nil {
+		return h
+	}
+	m := s.mask
+	if m&styleW != 0 {
+		h = h.W(s.w)
+	}
+	if m&styleH != 0 {
+		h = h.H(s.h)
+	}
+	if m&stylePad != 0 {
+		h = h.Pad(s.pad)
+	}
+	if m&styleGap != 0 {
+		h = h.RowColGap(s.gapY, s.gapX)
+	}
+	if m&styleAlign != 0 {
+		h = h.Align(s.mainAlign, s.crossAlign)
+	}
+	if m&styleMinW != 0 {
+		h = h.MinW(s.minW)
+	}
+	if m&styleMinH != 0 {
+		h = h.MinH(s.minH)
+	}
+	if m&styleMaxW != 0 {
+		h = h.MaxW(s.maxW)
+	}
+	if m&styleMaxH != 0 {
+		h = h.MaxH(s.maxH)
+	}
+	if m&styleAspect != 0 {
+		h = h.Aspect(s.aspect)
+	}
+	if m&styleShrink != 0 {
+		h = h.Shrink(s.shrink)
+	}
+	if m&styleJustify != 0 {
+		h = h.Justify(s.justify)
+	}
+	if m&styleAlignSelf != 0 {
+		h = h.AlignSelf(s.alignSelf)
+	}
+	if m&styleAlignContent != 0 {
+		h = h.AlignContent(s.alignContent)
+	}
+	if m&styleVisibility != 0 {
+		h = h.Visibility(s.vis)
+	}
+	if m&styleDir != 0 {
+		h = h.Dir(s.dir)
+	}
+	if m&styleBg != 0 {
+		h = h.Bg(s.bg)
+	}
+	if m&styleFg != 0 {
+		h = h.Fg(s.fg)
+	}
+	if m&styleOpacity != 0 {
+		h = h.Opacity(s.opacity)
+	}
+	if m&styleRadii != 0 {
+		h = h.Corners(s.radii[0], s.radii[1], s.radii[2], s.radii[3])
+	}
+	if m&styleSquircle != 0 {
+		h = h.Squircle(s.squircle)
+	}
+	if m&styleBorder != 0 {
+		h = h.Border(s.border)
+	}
+	if m&styleShadow != 0 {
+		h = h.Shadow(s.shadow)
+	}
+	if m&styleBlur != 0 {
+		h = h.Blur(s.blur)
+	}
+	if m&styleClip != 0 {
+		h = h.Clip(s.clip)
+	}
+	if m&styleIsolate != 0 {
+		h = h.Isolate(s.blend)
+	}
+	if m&styleOrigin != 0 {
+		h = h.TransformOrigin(s.originX, s.originY)
+	}
+	return h
+}
+
+// Input configures pointer, hover, wheel, keyboard, text, and hit-test handlers on the node.
+func (h Handle) Input(inp Input) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeInput(h.id, inp)
+	}
+	return h
+}
+
+// Cursor sets the pointer cursor shape shown while hovering over this node.
+func (h Handle) Cursor(cur geom.Cursor) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeCursor(h.id, cur)
+	}
+	return h
+}
+
+// OnClick registers a click handler (and marks the node opaque to pointer hits).
+func (h Handle) OnClick(fn func(*InputEvent)) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeOnClick(h.id, fn)
+	}
+	return h
+}
+
+// OnHover registers a pointer enter/leave callback (distinct from OnLayoutHover scroll shifts).
+func (h Handle) OnHover(fn func(entered bool)) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeOnHover(h.id, fn)
+	}
+	return h
+}
+
+// OnKeyDown registers a key-press handler on this node (fires before TextInput when focused).
+func (h Handle) OnKeyDown(fn func(*InputEvent)) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeOnKeyDown(h.id, fn)
+	}
+	return h
+}
+
+// HitSlop expands the node's hit-testing rectangle outward by e in local DIPs.
+func (h Handle) HitSlop(e Edge) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeHitSlop(h.id, e)
+	}
+	return h
+}
+
+// Opaque stops pointer hit-testing from falling through this node to siblings underneath.
+func (h Handle) Opaque() Handle {
+	if h.id != 0 {
+		h.c.v.setNodeOpaque(h.id, true)
+	}
+	return h
+}
+
+// PassThrough lets pointer hits pass through this node even if decorated.
+func (h Handle) PassThrough() Handle {
+	if h.id != 0 {
+		h.c.v.setNodePassThrough(h.id, true)
+	}
+	return h
+}
+
+// PreserveFocus keeps the currently focused node intact when this node receives PointerDown.
+func (h Handle) PreserveFocus() Handle {
+	if h.id != 0 {
+		h.c.v.setNodePreserveFocus(h.id, true)
+	}
+	return h
+}
+
+// FocusNode configures focusability, TabIndex ordering, FocusTrap, RestoreFocus,
+// CaptureShortcuts, and focus/blur callbacks on this node.
+func (h Handle) FocusNode(fn FocusNode) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeFocusNode(h.id, fn)
+	}
+	return h
+}
+
+// Focusable marks this node focusable with default TabIndex 0.
+func (h Handle) Focusable() Handle {
+	if h.id != 0 {
+		h.c.v.setNodeFocusable(h.id)
+	}
+	return h
+}
+
+// Key returns the deterministic NodeKey bound to this node (0 if invalid).
+func (h Handle) Key() NodeKey {
+	if h.id == 0 || h.c == nil || h.c.v == nil || int(h.id) >= len(h.c.v.nodes) {
+		return 0
+	}
+	return h.c.v.nodes[h.id].key
+}
+
+// TabIndex sets the Tab traversal priority of this focusable node (< 0 skips Tab).
+func (h Handle) TabIndex(idx int) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeTabIndex(idx, h.id)
+	}
+	return h
+}
+
+// Disabled enables or disables focus/activation semantics on this node.
+func (h Handle) Disabled(disabled bool) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeDisabled(h.id, disabled)
+	}
+	return h
+}
+
+// OnFocus registers a focus callback and marks the node focusable unless Disabled.
+func (h Handle) OnFocus(fn func(visible bool)) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeOnFocus(h.id, fn)
+	}
+	return h
+}
+
+// OnBlur registers a blur callback and marks the node focusable unless Disabled.
+func (h Handle) OnBlur(fn func()) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeOnBlur(h.id, fn)
+	}
+	return h
+}
+
+// FocusTrap constrains Tab/Shift-Tab traversal within this subtree and restores
+// the prior focus when unmounted or hidden.
+func (h Handle) FocusTrap() Handle {
+	if h.id != 0 {
+		h.c.v.setNodeFocusTrap(h.id)
+	}
+	return h
+}
+
+// CaptureShortcuts suspends conflicting OS menu bar accelerators cleanly while
+// this node is active (when focused if focusable, or while visible otherwise).
+func (h Handle) CaptureShortcuts(on bool) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeCaptureShortcuts(h.id, on)
+	}
+	return h
+}
+
+// DragSource configures same-frame drag initiation and completion callbacks on this node.
+func (h Handle) DragSource(ds DragSource) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeDragSource(h.id, ds)
+	}
+	return h
+}
+
+// DropTarget accepts compatible in-app or OS drags with multi-type format negotiation.
+func (h Handle) DropTarget(dt DropTarget) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeDropTarget(h.id, dt)
+	}
+	return h
+}
+
+// Portal promotes this node onto an independent root-parented overlay layer
+// escaping ancestor clip/scroll/opacity with optional Modal/FocusTrap/Anchor/Dismiss behavior.
+func (h Handle) Portal(opts PortalOpts) Handle {
+	if h.id != 0 {
+		h.c.v.setNodePortal(h.id, opts)
+	}
+	return h
+}
+
+func (h Handle) Bg(col Color) Handle {
+	if h.id == 0 {
+		return h
+	}
+	v := h.c.v
+	n := &v.nodes[h.id]
+	n.flags |= nodeFlagHasBg
+	n.bgRGBA = col.PackRGBA8()
+	if col.handle == 0 {
+		if n.coldPaint != 0 {
+			v.coldPaints[n.coldPaint].bgHandle = 0
+		}
+		return h
+	}
+	v.allocColdPaint(n).bgHandle = col.handle
+	return h
+}
+
+// Fg sets foreground text color on a Text/TextState node.
+func (h Handle) Fg(col Color) Handle {
+	if h.id == 0 {
+		return h
+	}
+	v := h.c.v
+	n := &v.nodes[h.id]
+	if n.kind != nodeText {
+		return h
+	}
+	ct := v.allocColdText(n)
+	if ct.color != col {
+		ct.color = col
+		ct.dirty = true
+		v.markNodeDirty(h.id, nodeDirtyCommit)
+	}
+	return h
+}
+
+// Opacity sets layer opacity from a constant or reactive Float (e.g. ui.F(0.5), Spring, StateFloat).
+func (h Handle) Opacity(alpha Float) Handle {
+	if h.id == 0 {
+		return h
+	}
+	v := h.c.v
+	n := &v.nodes[h.id]
+	a := clamp01(alpha.val)
+	if alpha.handle == 0 && a >= 1 {
+		if n.coldLayer != 0 {
+			cl := &v.coldLayers[n.coldLayer]
+			cl.opacity = 1
+			cl.op = Const(1)
+		}
+		return h
+	}
+	cl := v.allocColdLayer(n)
+	cl.opacity = a
+	cl.op = alpha
+	return h
+}
+
+func (h Handle) Radius(r float32) Handle {
+	if h.id != 0 {
+		n := &h.c.v.nodes[h.id]
+		n.radius = r
+		if n.coldPaint != 0 {
+			h.c.v.coldPaints[n.coldPaint].flags &^= paintFlagCorners
+		}
+	}
+	return h
+}
+
+func (h Handle) Corners(tl, tr, br, bl float32) Handle {
+	if h.id != 0 {
+		if tl == tr && tl == br && tl == bl {
+			return h.Radius(tl)
+		}
+		v := h.c.v
+		cp := v.allocColdPaint(&v.nodes[h.id])
+		cp.radii = [4]float32{tl, tr, br, bl}
+		cp.flags |= paintFlagCorners
+	}
+	return h
+}
+
+func (h Handle) Squircle(on bool) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		if on {
+			v.allocColdPaint(n).flags |= paintFlagSquircle
+		} else if n.coldPaint != 0 {
+			v.coldPaints[n.coldPaint].flags &^= paintFlagSquircle
+		}
+	}
+	return h
+}
+
+func (h Handle) Border(b Border) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		if b.active() {
+			cp := v.allocColdPaint(n)
+			v.allocColdBorder(cp).border = b
+		} else if n.coldPaint != 0 && v.coldPaints[n.coldPaint].borderIdx != 0 {
+			v.coldBorders[v.coldPaints[n.coldPaint].borderIdx].border = Border{}
+		}
+	}
+	return h
+}
+
+func (h Handle) Shadow(s Shadow) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		if s.Blur > 0 {
+			cp := v.allocColdPaint(n)
+			v.allocColdShadow(cp).shadow = s
+		} else if n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 {
+			v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx].shadow = Shadow{}
+		}
+	}
+	return h
+}
+
+func (h Handle) Blur(b Blur) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		n := &v.nodes[h.id]
+		if b.Radius > 0 {
+			cp := v.allocColdPaint(n)
+			v.allocColdBlur(cp).blur = b
+		} else if n.coldPaint != 0 && v.coldPaints[n.coldPaint].blurIdx != 0 {
+			v.freeColdBlur(&v.coldPaints[n.coldPaint])
+		}
+	}
+	return h
+}
+
+func (h Handle) Clip(mode ClipMode) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		v.allocColdLayer(&v.nodes[h.id]).clip = mode
+	}
+	return h
+}
+
+func (h Handle) Isolate(blend scene.BlendMode) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		cl := v.allocColdLayer(&v.nodes[h.id])
+		cl.isolate = true
+		cl.blend = blend
+	}
+	return h
+}
+
+func (h Handle) Translate(x, y Float) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		cl := v.allocColdLayer(&v.nodes[h.id])
+		cl.tx, cl.ty = x, y
+	}
+	return h
+}
+
+func (h Handle) TranslateX(x Float) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		v.allocColdLayer(&v.nodes[h.id]).tx = x
+	}
+	return h
+}
+
+func (h Handle) TranslateY(y Float) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		v.allocColdLayer(&v.nodes[h.id]).ty = y
+	}
+	return h
+}
+
+func (h Handle) Scale(s Float) Handle {
+	return h.ScaleXY(s, s)
+}
+
+func (h Handle) ScaleXY(sx, sy Float) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		cl := v.allocColdLayer(&v.nodes[h.id])
+		cl.sx, cl.sy = sx, sy
+	}
+	return h
+}
+
+func (h Handle) Rotate(rad Float) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		v.allocColdLayer(&v.nodes[h.id]).rot = rad
+	}
+	return h
+}
+
+// TransformOrigin sets the fractional pivot within the node's border box for
+// Scale and Rotate transforms: (0, 0) is top-left, (0.5, 0.5) is center.
+func (h Handle) TransformOrigin(ox, oy float32) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		cl := v.allocColdLayer(&v.nodes[h.id])
+		cl.originX, cl.originY = ox, oy
+	}
+	return h
+}
+
+func (h Handle) Transform3D(m [16]float32) Handle {
+	if h.id != 0 {
+		v := h.c.v
+		cl := v.allocColdLayer(&v.nodes[h.id])
+		cl.has3D = true
+		v.allocColdTransform3D(cl).m3d = m
+	}
+	return h
+}
+
+func (h Handle) ZOrder(z int32) Handle {
+	if h.id != 0 {
+		h.c.v.nodes[h.id].zOrder = z
+	}
+	return h
+}
+
+// TextInput binds a native UTF-16 geom.TextInputClient (and optional purpose)
+// to this node when focused.
+func (h Handle) TextInput(client geom.TextInputClient, purpose ...geom.TextInputPurpose) Handle {
+	if h.id != 0 {
+		var p geom.TextInputPurpose
+		if len(purpose) > 0 {
+			p = purpose[0]
+		}
+		h.c.v.setNodeTextInput(h.id, TextInputOpts{Client: client, Purpose: p})
+	}
+	return h
+}
+
+// TextInputOpts configures UTF-16 IME behavior (Purpose, NoInputMethod, CaretInWindow)
+// for a focusable node.
+func (h Handle) TextInputOpts(opts TextInputOpts) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeTextInput(h.id, opts)
+	}
+	return h
+}
+
+// Access attaches accessibility metadata and action handlers to this node.
+// Materialized lazily into rt/engine.AccessSync only when Surface.AccessibilityOn() is true.
+func (h Handle) Access(a Access) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeAccess(h.id, a)
+	}
+	return h
+}
+
+// AccessVirtual attaches a lazy AccessProvider for virtualized containers
+// (invoked only when assistive technology is active on the surface).
+func (h Handle) AccessVirtual(p AccessProvider) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeAccessProvider(h.id, p)
+	}
+	return h
+}
+
+// AccessLabel attaches an accessibility Role and Label without building an Access struct.
+func (h Handle) AccessLabel(role geom.AccessRole, label string) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeAccess(h.id, Access{Role: role, Label: label})
+	}
+	return h
+}
