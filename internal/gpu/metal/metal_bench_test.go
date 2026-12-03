@@ -206,3 +206,202 @@ func BenchmarkMetalResidencyCycle(b *testing.B) {
 		r.SetResidency(platform.ResidencyActive)
 	}
 }
+
+func buildMetalOverdrawScene4K() (*scene.Scene, gpu.Resources) {
+	sc := scene.NewScene(nil)
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 128, MaxPageSize: 256, MaxPages: 2})
+	gSlot, _ := maskAtlas.Alloc(12, 16, 1)
+	pix := make([]byte, 12*16)
+	for i := range pix {
+		pix[i] = 220
+	}
+	maskAtlas.Put(gSlot, pix, 12)
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.96, 0.97, 0.99, 1}})
+
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	for li := range 5 {
+		lay, _ := sc.Layers().Alloc(scene.LayerDesc{
+			Parent:    0,
+			Transform: scene.IdentityTransform(),
+			Opacity:   1,
+			Flags:     scene.LayerVisible,
+		})
+		colA := scene.PackRGBA8(uint8(24+li*20), uint8(32+li*18), uint8(52+li*16), 255)
+		colB := scene.PackRGBA8(uint8(30+li*20), uint8(40+li*18), uint8(64+li*16), 255)
+		sc.AllocChunk(lay, int32(li*2), []scene.Primitive{
+			scene.InlineRectPrimitive(lay, 0, 0, 2560, 1440, [4]float32{}, 0, colA),
+			scene.InlineRectPrimitive(lay, 40, 40, 2480, 1360, [4]float32{}, 0, colB),
+		})
+	}
+	topPrims := make([]scene.Primitive, 0, 65)
+	topPrims = append(topPrims, scene.InlineRectPrimitive(0, 80, 80, 640, 180, [4]float32{12, 12, 12, 12}, 0, scene.PackRGBA8(16, 24, 40, 180)))
+	for i := range 64 {
+		topPrims = append(topPrims, scene.GlyphPrimitive(0, scene.AtlasMask, uint16(gSlot.Page), float32(100+i*14), 120, 12, 16, float32(gSlot.X), float32(gSlot.Y), float32(gSlot.W), float32(gSlot.H), 0, pInk))
+	}
+	sc.AllocChunk(0, 100, topPrims)
+	return sc, gpu.Resources{MaskAtlas: maskAtlas}
+}
+
+func BenchmarkMetalOverdraw5Layers4K(b *testing.B) {
+	dev, err := NewDevice()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer dev.Close()
+
+	r, err := NewOffscreenRenderer(dev, 2560, 1440, 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Destroy()
+
+	sc, res := buildMetalOverdrawScene4K()
+	plan := sc.Compile(image.Rect(0, 0, 2560, 1440), 1, 0)
+	for range maxInFlight {
+		_, _ = r.Render(plan, res)
+		_ = r.Present()
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := r.Render(plan, res); err != nil {
+			b.Fatal(err)
+		}
+		if err := r.Present(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func buildMetalFragmented10kScene() (*scene.Scene, gpu.Resources) {
+	sc := scene.NewScene(nil)
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 8})
+	var slots [4]atlas.Slot
+	pix := make([]byte, 20*20)
+	for i := range pix {
+		pix[i] = 240
+	}
+	for p := range 4 {
+		slot, _ := maskAtlas.Alloc(20, 20, 1)
+		maskAtlas.Put(slot, pix, 20)
+		slots[p] = slot
+	}
+	pRect, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.18, 0.24, 0.34, 1}})
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.94, 0.96, 1.0, 1}})
+
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	for cIdx := range 200 {
+		prims := make([]scene.Primitive, 0, 50)
+		for j := range 25 {
+			n := cIdx*25 + j
+			x := float32((n % 95) * 20)
+			y := float32((n / 95) * 20)
+			sl := slots[n&3]
+			prims = append(prims,
+				scene.RectPrimitive(0, x, y, 16, 16, [4]float32{}, 0, pRect, 0),
+				scene.GlyphPrimitive(0, scene.AtlasMask, uint16(sl.Page), x+2, y+2, 12, 12, float32(sl.X), float32(sl.Y), float32(sl.W), float32(sl.H), 0, pInk),
+			)
+		}
+		sc.AllocChunk(0, int32(cIdx), prims)
+	}
+	return sc, gpu.Resources{MaskAtlas: maskAtlas}
+}
+
+func BenchmarkMetalFragmented10kPrims(b *testing.B) {
+	dev, err := NewDevice()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer dev.Close()
+
+	r, err := NewOffscreenRenderer(dev, 1920, 1080, 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Destroy()
+
+	sc, res := buildMetalFragmented10kScene()
+	plan := sc.Compile(image.Rect(0, 0, 1920, 1080), 1, 0)
+	for range maxInFlight {
+		_, _ = r.Render(plan, res)
+		_ = r.Present()
+	}
+
+	steady := *plan
+	steady.FullDamage = false
+	steady.BufferAge = 1
+	steady.DamageRects = []image.Rectangle{image.Rect(0, 0, 1920, 1080)}
+	steady.LayersDirty = false
+	steady.LayerDirty = nil
+	steady.SlabReallocated = false
+	steady.SlabDirty = nil
+	steady.ParamDirty = nil
+	steady.ClipsDirty = false
+	steady.BrushDirty = nil
+	steady.StopsDirty = false
+	steady.Transforms3DDirty = false
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := r.Render(&steady, res); err != nil {
+			b.Fatal(err)
+		}
+		cmd := r.curCmd
+		r.curCmd = 0
+		r.cs.msg0(cmd, selCommit)
+		r.inflightCmds[r.curSlot] = cmd
+	}
+}
+
+func BenchmarkMetalBlendModesZeroCopy(b *testing.B) {
+	dev, err := NewDevice()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer dev.Close()
+
+	r, err := NewOffscreenRenderer(dev, 1280, 800, 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 1280, 800, [4]float32{}, 0, scene.PackRGBA8(30, 50, 90, 255)),
+	})
+	modes := []scene.BlendMode{scene.BlendMultiply, scene.BlendScreen, scene.BlendOverlay, scene.BlendDifference}
+	for i := range 16 {
+		x := float32((i%4)*260 + 80)
+		y := float32((i/4)*170 + 40)
+		lay, _ := sc.Layers().Alloc(scene.LayerDesc{
+			Parent:    0,
+			Transform: scene.IdentityTransform(),
+			Opacity:   0.85,
+			Flags:     scene.LayerVisible | scene.LayerIsolate,
+			Blend:     modes[i%len(modes)],
+		})
+		sc.AllocChunk(lay, int32(i+1), []scene.Primitive{
+			scene.InlineRectPrimitive(lay, x, y, 280, 200, [4]float32{14, 14, 14, 14}, 0, scene.PackRGBA8(220, 140, 80, 230)),
+		})
+	}
+	plan := sc.Compile(image.Rect(0, 0, 1280, 800), 1, 0)
+	for range maxInFlight {
+		_, _ = r.Render(plan, gpu.Resources{})
+		_ = r.Present()
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := r.Render(plan, gpu.Resources{}); err != nil {
+			b.Fatal(err)
+		}
+		if err := r.Present(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
