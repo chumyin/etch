@@ -169,7 +169,6 @@ var (
 	selSetSwizzle                         sel
 	selNewTextureViewWithPixelFormat      sel
 
-	selRenderPassDescriptor            sel
 	selSetVertexFunction               sel
 	selSetFragmentFunction             sel
 	selSetStencilAttachmentPixelFormat sel
@@ -317,7 +316,6 @@ func init() {
 	selSetSwizzle = objc.RegisterName("setSwizzle:")
 	selNewTextureViewWithPixelFormat = objc.RegisterName("newTextureViewWithPixelFormat:textureType:levels:slices:")
 
-	selRenderPassDescriptor = objc.RegisterName("renderPassDescriptor")
 	selSetVertexFunction = objc.RegisterName("setVertexFunction:")
 	selSetFragmentFunction = objc.RegisterName("setFragmentFunction:")
 	selSetStencilAttachmentPixelFormat = objc.RegisterName("setStencilAttachmentPixelFormat:")

@@ -327,3 +327,106 @@ func TestMetalRendererZeroBlitOnUMA(t *testing.T) {
 		t.Fatalf("renderer opened Blit or allocated staging buffer on UMA: blit=%v stageBuf=%v", r.store.activeBlit, r.store.stageBuf[0].buf)
 	}
 }
+
+func TestResidencyPurgedUMASlabBufferReallocates(t *testing.T) {
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatalf("NewDevice failed: %v", err)
+	}
+	defer dev.Close()
+
+	r, err := NewOffscreenRenderer(dev, 64, 64, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	// Create >= 16 KiB of primitives so Metal's purgeable VM page tracking supports Empty.
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	prims := make([]scene.Primitive, 300) // 300 * 64B = 19,200 B > 16 KiB
+	for i := range prims {
+		prims[i] = scene.InlineRectPrimitive(0, 0, 0, 64, 64, [4]float32{}, 0, scene.PackRGBA8(40, 120, 200, 255))
+	}
+	sc.AllocChunk(0, 0, prims)
+	plan := sc.Compile(image.Rect(0, 0, 64, 64), 1, 0)
+	if _, err := r.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	golden := make([]byte, 64*64*4)
+	if _, _, _, ok := r.Readback(golden); !ok {
+		t.Fatal("Readback failed")
+	}
+
+	// Transition to Hidden (marks slabs Volatile), then simulate kernel reclamation (Empty).
+	r.SetResidency(platform.ResidencyHidden)
+	oldBuf := r.slabs.prims[0].buf
+	if oldBuf == 0 || !r.slabs.prims[0].volatile {
+		t.Fatalf("expected prims[0] volatile after Hidden, buf=%v volatile=%v", oldBuf, r.slabs.prims[0].volatile)
+	}
+	msg1(oldBuf, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
+	if cur := uint64(msg1(oldBuf, selSetPurgeableState, uintptr(mtlPurgeableStateKeepCurrent))); cur != mtlPurgeableStateEmpty {
+		t.Fatalf("expected prims[0] purgeable state Empty (%d), got %d", mtlPurgeableStateEmpty, cur)
+	}
+
+	// Transitioning back to Active must destroy the purged MTLBuffer rather than retaining an Empty buffer.
+	r.SetResidency(platform.ResidencyActive)
+	if r.slabs.prims[0].buf != 0 {
+		t.Fatalf("expected purged prims[0] buffer to be destroyed on ResidencyActive, still have buf=%v", r.slabs.prims[0].buf)
+	}
+
+	planRecover := *plan
+	planRecover.FullDamage = true
+	if _, err := r.Render(&planRecover, gpu.Resources{}); err != nil {
+		t.Fatalf("Render after Empty recovery: %v", err)
+	}
+	recovered := make([]byte, 64*64*4)
+	if _, _, _, ok := r.Readback(recovered); !ok {
+		t.Fatal("Readback after recovery failed")
+	}
+	for i := range golden {
+		if golden[i] != recovered[i] {
+			t.Fatalf("output mismatch at byte %d after Empty slab recovery: got %d want %d", i, recovered[i], golden[i])
+		}
+	}
+}
+
+func TestStagedImageEnsureNoBlitAndRecovery(t *testing.T) {
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatalf("NewDevice failed: %v", err)
+	}
+	defer dev.Close()
+
+	store := newStagedUploadStoreWithMode(dev.mtlDev, false)
+	defer store.destroy()
+
+	imgs := gpu.NewImageCache(1 << 20)
+	pix := make([]byte, 4*4*4)
+	for i := range pix {
+		pix[i] = 0xAA
+	}
+	imgs.Put(1, 4, 4, 16, gpu.FormatRGBA8Premul, pix)
+
+	// Without an active command buffer or queue, ensureBlit() returns 0;
+	// ensureImage must not allocate or cache an uninitialized private texture.
+	store.beginFrame(0, 0)
+	if tex := store.ensureImage(imgs, 1, 1); tex != 0 {
+		t.Fatalf("expected 0 texture when no blit encoder is available, got %v", tex)
+	}
+	if len(store.images) != 0 {
+		t.Fatalf("expected no cached image entry when blit failed, got %d", len(store.images))
+	}
+
+	// With a valid command buffer, the same image must upload and cache cleanly.
+	cmd := msg0(dev.queue, selCommandBuffer)
+	store.beginFrame(cmd, 0)
+	tex := store.ensureImage(imgs, 1, 2)
+	store.endBlitIfOpen()
+	msg0(cmd, selCommit)
+	msg0(cmd, selWaitUntilCompleted)
+
+	if tex == 0 || len(store.images) != 1 || store.frameCopies != 1 {
+		t.Fatalf("expected clean staged upload recovery, tex=%v images=%d copies=%d", tex, len(store.images), store.frameCopies)
+	}
+}

@@ -217,14 +217,7 @@ func trimOrMarkVolatile(cs *callScratch, b *umaBuffer, slabs *umaSlabRing, slot 
 	}
 	if b.capBytes > maxIdleStagingBytes {
 		b.destroy()
-		slabs.slotSynced[slot] = false
-		slabs.slotFullPrim[slot] = true
-		slabs.slotFullLayer[slot] = true
-		slabs.slotClipsDirty[slot] = true
-		slabs.slotFullParam[slot] = true
-		slabs.slotFullBrush[slot] = true
-		slabs.slotStopsDirty[slot] = true
-		slabs.slotXforms3DDirty[slot] = true
+		slabs.invalidateSlot(slot)
 		return 0
 	}
 	return markBufVolatile(cs, b)
@@ -248,13 +241,7 @@ func restoreSlabBuf(cs *callScratch, b *umaBuffer, slabs *umaSlabRing, slot int)
 	b.volatile = false
 	prev := cs.msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 	if uint64(prev) == mtlPurgeableStateEmpty {
-		slabs.slotSynced[slot] = false
-		slabs.slotFullPrim[slot] = true
-		slabs.slotFullLayer[slot] = true
-		slabs.slotClipsDirty[slot] = true
-		slabs.slotFullParam[slot] = true
-		slabs.slotFullBrush[slot] = true
-		slabs.slotStopsDirty[slot] = true
-		slabs.slotXforms3DDirty[slot] = true
+		b.destroy()
+		slabs.invalidateSlot(slot)
 	}
 }

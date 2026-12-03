@@ -1,0 +1,360 @@
+//go:build darwin
+
+package metal
+
+import (
+	"fmt"
+	"image"
+	"math"
+	"unsafe"
+
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
+)
+
+type frameUniforms struct {
+	viewportW    float32
+	viewportH    float32
+	scale        float32
+	paramCount   uint32
+	clipCount    uint32
+	brushCount   uint32
+	imageIsA8    uint32
+	flags        uint32
+	passOriginX  float32
+	passOriginY  float32
+	stopCount    uint32
+	xform3DCount uint32
+}
+
+type metalBatchState struct {
+	buffersBound     bool
+	boundPSO         id
+	boundTex         id
+	boundClipTex     id
+	boundHasClipMask uint32
+	boundDSS         id
+	stencilRef       uint8
+	lastStencilLayer scene.LayerID
+	hasStencilLayer  bool
+	lastScissor      mtlScissorRect
+	hasScissor       bool
+	encHasStencil    bool
+}
+
+func (st *metalBatchState) reset(encHasStencil bool, dssDisabled id) {
+	st.encHasStencil = encHasStencil
+	st.buffersBound = false
+	st.boundPSO = 0
+	st.boundTex = 0
+	st.boundClipTex = 0
+	st.boundHasClipMask = 0
+	st.boundDSS = dssDisabled
+	st.stencilRef = 0
+	st.lastStencilLayer = 0
+	st.hasStencilLayer = false
+	st.hasScissor = false
+}
+
+func rectToScissor(area image.Rectangle) mtlScissorRect {
+	return mtlScissorRect{
+		X:      uint64(area.Min.X),
+		Y:      uint64(area.Min.Y),
+		Width:  uint64(area.Dx()),
+		Height: uint64(area.Dy()),
+	}
+}
+
+func (st *metalBatchState) setScissorRect(cs *callScratch, enc id, area image.Rectangle) {
+	scRect := rectToScissor(area)
+	if !st.hasScissor || scRect != st.lastScissor {
+		cs.setScissor(enc, scRect)
+		st.lastScissor = scRect
+		st.hasScissor = true
+	}
+}
+
+func (r *Renderer) clearDirtyRects(enc id, targetW, targetH int, st *metalBatchState) error {
+	clearPSO, err := r.pipeline(psoClear, st.encHasStencil)
+	if err != nil {
+		return err
+	}
+	r.cs.msg1(enc, selSetRenderPipelineState, uintptr(clearPSO))
+	st.boundPSO = clearPSO
+	if !st.hasScissor {
+		st.lastScissor = mtlScissorRect{X: 0, Y: 0, Width: uint64(targetW), Height: uint64(targetH)}
+		st.hasScissor = true
+	}
+	for _, dr := range r.dirtyRects {
+		st.setScissorRect(&r.cs, enc, dr)
+		r.cs.msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
+	}
+	return nil
+}
+
+func (r *Renderer) encodeBatches(
+	cmd, enc id,
+	t mtlTargetInfo,
+	st *metalBatchState,
+	batches []scene.DrawBatch,
+	plan *scene.FramePlan,
+	res gpu.Resources,
+	scale float32,
+	frame uint64,
+	stats *gpu.FrameStats,
+) (id, error) {
+	targetRect := image.Rect(t.origX, t.origY, t.origX+t.w, t.origY+t.h)
+	fullScissor := mtlScissorRect{X: 0, Y: 0, Width: uint64(t.w), Height: uint64(t.h)}
+	if !st.hasScissor {
+		st.lastScissor = fullScissor
+		st.hasScissor = true
+	}
+
+	var lastClipLayerID scene.LayerID
+	var lastBatchClip image.Rectangle
+	hasClipCache := false
+	hasA8Clips := res.ShapeAtlas != nil && plan.Flags&scene.PlanHasClipMask != 0
+
+	for i := 0; i < len(batches); i++ {
+		batch := batches[i]
+		if batch.Range.Count == 0 || int(batch.LayerID) >= len(plan.Layers) {
+			continue
+		}
+		layer := plan.Layers[batch.LayerID]
+		if !layer.Visible() || layer.Opacity <= 0 {
+			continue
+		}
+
+		clipTex, hasClipMask := r.store.whiteTex, uint32(0)
+		if hasA8Clips {
+			clipTex, hasClipMask = r.resolveClipMaskTex(true, layer, plan.Clips)
+		}
+
+		// Intersect batch clip rect with target bounds.
+		batchClip := targetRect
+		if batch.Clip != scene.ClipNone {
+			if hasClipCache && batch.LayerID == lastClipLayerID {
+				batchClip = lastBatchClip
+			} else {
+				cb := layer.ClipBounds
+				if cb[2] <= 0 || cb[3] <= 0 {
+					if !layer.HasClipChain() && layer.ClipTier() == scene.ClipA8Mask && hasClipMask == 0 {
+						batchClip = targetRect
+					} else {
+						continue
+					}
+				} else {
+					batchClip = image.Rect(
+						int(math.Floor(float64(cb[0]*scale))),
+						int(math.Floor(float64(cb[1]*scale))),
+						int(math.Ceil(float64((cb[0]+cb[2])*scale))),
+						int(math.Ceil(float64((cb[1]+cb[3])*scale))),
+					).Intersect(targetRect)
+				}
+				lastClipLayerID = batch.LayerID
+				lastBatchClip = batchClip
+				hasClipCache = true
+			}
+			if batchClip.Empty() {
+				continue
+			}
+		}
+
+		if batch.Shader == scene.ShaderBackdropBlur {
+			startIdx := int(batch.Range.Start)
+			endIdx := startIdx + int(batch.Range.Count)
+			for pIdx := startIdx; pIdx < endIdx && pIdx < len(plan.Primitives); pIdx++ {
+				p := plan.Primitives[pIdx]
+				blurClip, compositeROI := r.blurDamageBounds(p, layer, plan.Transforms3D, scale, batchClip)
+				if compositeROI.Empty() {
+					continue
+				}
+				if enc != 0 {
+					r.cs.msg0(enc, selEndEncoding)
+					r.curEnc = 0
+				}
+				var err error
+				enc, err = r.encodeBackdropBlur(cmd, t, p, batch.LayerID, layer, plan.Params, uint32(len(plan.Clips)), scale, blurClip, compositeROI, clipTex, hasClipMask, frame)
+				if err != nil {
+					return 0, err
+				}
+				r.curEnc = enc
+				st.reset(t.needStencil, r.dev.dssDisabled)
+				stats.BlurPasses++
+				stats.Draws++
+				stats.Instances++
+			}
+			continue
+		}
+
+		kind := psoKindForClass(batch.Shader)
+		var tex id
+		switch batch.Shader {
+		case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderGlyphSubpixel:
+			tex = r.store.atlasTexture(batch.AtlasKind, uint16(batch.AtlasPage))
+		case scene.ShaderClipMask:
+			tex = r.store.atlasTexture(scene.AtlasShape, uint16(batch.AtlasPage))
+		case scene.ShaderImage:
+			tex = r.store.imageTexture(uint16(batch.AtlasPage))
+		}
+		if (batch.Shader == scene.ShaderGlyphMask || batch.Shader == scene.ShaderGlyphColor ||
+			batch.Shader == scene.ShaderGlyphSubpixel || batch.Shader == scene.ShaderImage ||
+			batch.Shader == scene.ShaderClipMask) && tex == 0 {
+			continue
+		}
+
+		runStart := batch.Range.Start
+		runCount := batch.Range.Count
+
+		useStencil := batch.Clip == scene.ClipStencil && t.stencilTex != 0
+		if useStencil {
+			if !st.encHasStencil || ((!st.hasStencilLayer || batch.LayerID != st.lastStencilLayer) && st.stencilRef == 255) {
+				r.cs.msg0(enc, selEndEncoding)
+				r.curEnc = 0
+				enc = r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex)
+				if enc == 0 {
+					return 0, fmt.Errorf("metal: failed to reopen stencil render encoder")
+				}
+				r.curEnc = enc
+				st.reset(true, r.dev.dssDisabled)
+				st.lastScissor = fullScissor
+				st.hasScissor = true
+			}
+		}
+
+		if !st.buffersBound {
+			r.fu.viewportW = float32(t.w)
+			r.fu.viewportH = float32(t.h)
+			r.fu.passOriginX = float32(t.origX)
+			r.fu.passOriginY = float32(t.origY)
+			r.fu.flags = hasClipMask
+			r.bindFrameBuffers(enc, r.curSlot)
+			st.buffersBound = true
+			st.boundClipTex = r.store.whiteTex
+			st.boundHasClipMask = hasClipMask
+		}
+		if clipTex != 0 && clipTex != st.boundClipTex {
+			r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)
+			st.boundClipTex = clipTex
+		}
+		if hasClipMask != st.boundHasClipMask {
+			r.fu.flags = hasClipMask
+			r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
+			st.boundHasClipMask = hasClipMask
+		}
+
+		pso, err := r.pipeline(kind, st.encHasStencil)
+		if err != nil {
+			return 0, err
+		}
+
+		// Handle Memoryless stencil pass when layer uses ClipStencil.
+		if useStencil {
+			stWritePSO, err := r.pipeline(psoStencilWrite, true)
+			if err != nil {
+				return 0, err
+			}
+			if st.boundPSO != stWritePSO {
+				r.cs.msg1(enc, selSetRenderPipelineState, uintptr(stWritePSO))
+				st.boundPSO = stWritePSO
+			}
+			if st.boundDSS != r.dev.dssStencilWrite {
+				r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssStencilWrite))
+				st.boundDSS = r.dev.dssStencilWrite
+			}
+			if !st.hasStencilLayer || batch.LayerID != st.lastStencilLayer {
+				st.stencilRef++
+				st.lastStencilLayer = batch.LayerID
+				st.hasStencilLayer = true
+				r.cs.msg1(enc, selSetStencilReferenceValue, uintptr(st.stencilRef))
+			}
+			for _, dr := range r.dirtyRects {
+				area := batchClip.Intersect(dr).Sub(image.Pt(t.origX, t.origY))
+				if area.Empty() {
+					continue
+				}
+				st.setScissorRect(&r.cs, enc, area)
+				r.cs.msg5(enc, selDrawPrimitivesInstanced,
+					uintptr(mtlPrimitiveTypeTriangleStrip),
+					0, 4,
+					uintptr(runCount),
+					uintptr(runStart),
+				)
+			}
+			r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssStencilTest))
+			st.boundDSS = r.dev.dssStencilTest
+		} else if st.boundDSS != r.dev.dssDisabled {
+			r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
+			st.boundDSS = r.dev.dssDisabled
+		}
+
+		if pso != st.boundPSO {
+			r.cs.msg1(enc, selSetRenderPipelineState, uintptr(pso))
+			st.boundPSO = pso
+		}
+		if tex != 0 && tex != st.boundTex {
+			r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), 0)
+			st.boundTex = tex
+		}
+
+		for _, dr := range r.dirtyRects {
+			area := batchClip.Intersect(dr).Sub(image.Pt(t.origX, t.origY))
+			if area.Empty() {
+				continue
+			}
+			st.setScissorRect(&r.cs, enc, area)
+			r.cs.msg5(enc, selDrawPrimitivesInstanced,
+				uintptr(mtlPrimitiveTypeTriangleStrip),
+				0, 4,
+				uintptr(runCount),
+				uintptr(runStart),
+			)
+			stats.Draws++
+			stats.Instances += runCount
+		}
+	}
+	return enc, nil
+}
+
+func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
+	pBuf := r.slabs.prims[slotIdx].buf
+	lBuf := r.slabs.layers[slotIdx].buf
+	cBuf := r.slabs.clips[slotIdx].buf
+	uBuf := r.slabs.params[slotIdx].buf
+	bBuf := r.slabs.brushes[slotIdx].buf
+	sBuf := r.slabs.gradStops[slotIdx].buf
+	xBuf := r.slabs.xforms3D[slotIdx].buf
+
+	r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(pBuf), 0, 0)
+	r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(lBuf), 0, 1)
+	r.cs.msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 2)
+	if xBuf != 0 {
+		r.cs.msg3(enc, selSetVertexBufferOffsetAtIndex, uintptr(xBuf), 0, 3)
+	}
+
+	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(pBuf), 0, 0)
+	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(lBuf), 0, 1)
+	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(uBuf), 0, 2)
+	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
+	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(cBuf), 0, 4)
+	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(bBuf), 0, 5)
+	if sBuf != 0 {
+		r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(sBuf), 0, 6)
+	}
+	if r.store.whiteTex != 0 {
+		r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.store.whiteTex), 1)
+	}
+	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
+	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerNearest), 1)
+}
+
+func (r *Renderer) resolveClipMaskTex(hasShapeAtlas bool, layer scene.LayerGPU, clips []scene.ClipNodeGPU) (tex id, hasMask uint32) {
+	if hasShapeAtlas {
+		if page, ok := gpu.ResolveClipMaskPage(layer, clips); ok {
+			if t := r.store.atlasTexture(scene.AtlasShape, page); t != 0 {
+				return t, 1
+			}
+		}
+	}
+	return r.store.whiteTex, 0
+}
