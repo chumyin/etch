@@ -91,6 +91,7 @@ type chunkSlot struct {
 	zOrder          int32
 	paramListIdx    int32
 	brushListIdx    int32
+	layerListIdx    int32
 	layer           LayerID
 	flags           chunkFlags
 }
@@ -134,6 +135,8 @@ type Slab struct {
 	freeSlots    []uint32
 	paramChunks  []uint32
 	brushChunks  []uint32
+	layerChunks  [][]uint32
+	layerGridVer []uint64
 	dirtyInline  [16]uint32
 	dirtyCount   uint8
 	dirtyAll     bool
@@ -320,6 +323,7 @@ func (s *Slab) AllocChunk(layer LayerID, zOrder int32, prims []Primitive) ChunkI
 		layer:    layer,
 		zOrder:   zOrder,
 	}
+	s.addLayerChunk(idx, sl)
 	s.refreshChunkMeta(idx, sl, false, false)
 	s.markSlotDirty(idx, sl)
 	s.liveChunks++
@@ -423,13 +427,63 @@ func (s *Slab) FreeChunk(id ChunkID) (prevWorldBounds geom.RectF, hadPrev bool, 
 
 // ChunksForLayer appends every live ChunkID assigned to layer into dst.
 func (s *Slab) ChunksForLayer(layer LayerID, dst []ChunkID) []ChunkID {
-	for idx := range s.slots {
+	if int(layer) >= len(s.layerChunks) {
+		return dst
+	}
+	for _, idx := range s.layerChunks[layer] {
 		sl := &s.slots[idx]
-		if sl.isAlive() && sl.layer == layer {
-			dst = append(dst, makeChunkID(uint32(idx), sl.gen))
+		if sl.isAlive() {
+			dst = append(dst, makeChunkID(idx, sl.gen))
 		}
 	}
 	return dst
+}
+
+// Reset frees all retained chunks, unpins their atlas references, and resets
+// slab storage while preserving backing slice capacities.
+func (s *Slab) Reset() {
+	for idx := range s.slots {
+		sl := &s.slots[idx]
+		if !sl.isAlive() {
+			continue
+		}
+		s.syncChunkAtlasMask(sl, [3]uint64{})
+		if s.explicitRefs != nil {
+			if refs := s.explicitRefs[uint32(idx)]; len(refs) > 0 {
+				if s.pinner != nil {
+					for _, ref := range refs {
+						s.pinner.UnpinPage(ref.Kind, ref.Page, ref.Gen)
+					}
+				}
+				delete(s.explicitRefs, uint32(idx))
+			}
+		}
+	}
+	clear(s.prims)
+	s.prims = s.prims[:0]
+	clear(s.slots)
+	s.slots = s.slots[:0]
+	s.freeSlots = s.freeSlots[:0]
+	s.paramChunks = s.paramChunks[:0]
+	s.brushChunks = s.brushChunks[:0]
+	for i := range s.layerChunks {
+		if len(s.layerChunks[i]) > 0 {
+			s.layerChunks[i] = s.layerChunks[i][:0]
+			s.layerGridVer[i]++
+		}
+	}
+	s.freeRanges = s.freeRanges[:0]
+	s.dirty = s.dirty[:0]
+	s.dirtyOut = s.dirtyOut[:0]
+	s.dirtyCount = 0
+	s.dirtyAll = false
+	s.liveChunks = 0
+	s.livePrims = 0
+	s.blurChunkCount = 0
+	s.gen++
+	s.version++
+	s.orderDirty = true
+	s.batchMetaDirty = true
 }
 
 // Primitives returns the contiguous GPU primitive slab slice (aliased).

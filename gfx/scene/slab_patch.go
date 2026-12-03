@@ -195,6 +195,52 @@ func (s *Slab) removeTrackingChunk(list *[]uint32, idxPtr func(*chunkSlot) *int3
 
 func paramListIdxPtr(sl *chunkSlot) *int32 { return &sl.paramListIdx }
 func brushListIdxPtr(sl *chunkSlot) *int32 { return &sl.brushListIdx }
+func layerListIdxPtr(sl *chunkSlot) *int32 { return &sl.layerListIdx }
+
+func (s *Slab) ensureLayerList(layer LayerID) {
+	need := int(layer) + 1
+	if need <= len(s.layerChunks) {
+		return
+	}
+	if cap(s.layerChunks) >= need {
+		oldLen := len(s.layerChunks)
+		s.layerChunks = s.layerChunks[:need]
+		clear(s.layerChunks[oldLen:])
+	} else {
+		grown := make([][]uint32, need, max(cap(s.layerChunks)*2, need, 16))
+		copy(grown, s.layerChunks)
+		s.layerChunks = grown
+	}
+	if cap(s.layerGridVer) >= need {
+		oldLen := len(s.layerGridVer)
+		s.layerGridVer = s.layerGridVer[:need]
+		clear(s.layerGridVer[oldLen:])
+	} else {
+		grown := make([]uint64, need, max(cap(s.layerGridVer)*2, need, 16))
+		copy(grown, s.layerGridVer)
+		s.layerGridVer = grown
+	}
+}
+
+func (s *Slab) addLayerChunk(idx uint32, sl *chunkSlot) {
+	if sl.layerListIdx != 0 {
+		return
+	}
+	layer := sl.layer
+	s.ensureLayerList(layer)
+	s.layerChunks[layer] = append(s.layerChunks[layer], idx)
+	sl.layerListIdx = int32(len(s.layerChunks[layer]))
+	s.layerGridVer[layer]++
+}
+
+func (s *Slab) removeLayerChunk(sl *chunkSlot) {
+	if sl.layerListIdx == 0 {
+		return
+	}
+	layer := sl.layer
+	s.removeTrackingChunk(&s.layerChunks[layer], layerListIdxPtr, sl)
+	s.layerGridVer[layer]++
+}
 
 func (s *Slab) syncChunkTracking(idx uint32, sl *chunkSlot, wasBlur bool) {
 	nowBlur := sl.hasBlur()
@@ -230,6 +276,9 @@ func (s *Slab) clearChunkTracking(sl *chunkSlot) {
 	}
 	if sl.brushListIdx != 0 {
 		s.removeTrackingChunk(&s.brushChunks, brushListIdxPtr, sl)
+	}
+	if sl.layerListIdx != 0 {
+		s.removeLayerChunk(sl)
 	}
 }
 
@@ -307,6 +356,8 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 	}
 	oldCount := int(sl.count)
 	newCount := len(prims)
+	oldBounds := sl.localBounds
+	oldNonEmpty := sl.count > 0
 	wasDirty := sl.isDirty()
 	wasBlur := sl.hasBlur()
 	batchChanged := true
@@ -335,6 +386,9 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 		sl.count = uint32(newCount)
 		s.refreshChunkMeta(id.Index(), sl, wasBlur, wasDirty)
 		s.appendDirty(start, uint32(newCount))
+	}
+	if (sl.localBounds != oldBounds || (sl.count > 0) != oldNonEmpty) && int(sl.layer) < len(s.layerGridVer) {
+		s.layerGridVer[sl.layer]++
 	}
 	s.markSlotDirty(id.Index(), sl)
 	s.livePrims += newCount - oldCount
@@ -371,7 +425,11 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 		fastOK = (p.Extra[0] > 0) == (oldP.Extra[0] > 0)
 	}
 	if !fastOK {
+		oldBounds := sl.localBounds
 		s.refreshChunkMeta(id.Index(), sl, sl.hasBlur(), sl.isDirty())
+		if sl.localBounds != oldBounds && int(sl.layer) < len(s.layerGridVer) {
+			s.layerGridVer[sl.layer]++
+		}
 	} else if (p.Kind == PrimGlyph || p.Kind == PrimClipMask) &&
 		(p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID) {
 		_, _, atlasMask, _, _ := computeChunkMeta(s.prims[sl.start:sl.start+sl.count], sl.layer)
@@ -392,13 +450,17 @@ func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 	if sl.layer == layer && sl.zOrder == zOrder {
 		return true
 	}
-	if sl.layer != layer && sl.count > 0 {
-		for i := sl.start; i < sl.start+sl.count; i++ {
-			s.prims[i].LayerID = layer
+	if sl.layer != layer {
+		s.removeLayerChunk(sl)
+		if sl.count > 0 {
+			for i := sl.start; i < sl.start+sl.count; i++ {
+				s.prims[i].LayerID = layer
+			}
+			s.appendDirty(sl.start, sl.count)
 		}
-		s.appendDirty(sl.start, sl.count)
+		sl.layer = layer
+		s.addLayerChunk(id.Index(), sl)
 	}
-	sl.layer = layer
 	sl.zOrder = zOrder
 	s.markSlotDirty(id.Index(), sl)
 	s.version++

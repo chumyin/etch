@@ -47,6 +47,11 @@ type Scene struct {
 
 	blurRegions     []BlurRegion
 	chunkOrder      []uint32
+	layerGrids      []layerSpatialGrid
+	layerVis        [][]uint32
+	visListIdx      []int32
+	visitStamp      []uint32
+	visitEpoch      uint32
 	pendingRemovals []geom.RectF
 	batches         []DrawBatch
 	compLayers      []geom.CompositorLayer

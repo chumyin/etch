@@ -35,7 +35,96 @@ func (s *Scene) chunkHasDirtyParamOrBrush(sl *chunkSlot, dirtyParamMask [2]uint6
 	return false
 }
 
-func (s *Scene) processChunkSlot(idx uint32, sl *chunkSlot, scale float32, dirtyParamMask [2]uint64, hasAnyDirtyParam, hasAnyDirtyBrush, rebuildOrder, layersResolved, hasPromoted bool) (visibilityChanged bool) {
+func (s *Scene) beginChunkVisit(nSlots int) {
+	if cap(s.visitStamp) < nSlots {
+		s.visitStamp = make([]uint32, nSlots)
+		s.visitEpoch = 0
+	} else if len(s.visitStamp) < nSlots {
+		clear(s.visitStamp[len(s.visitStamp):nSlots])
+		s.visitStamp = s.visitStamp[:nSlots]
+	}
+	s.visitEpoch++
+	if s.visitEpoch == 0 {
+		clear(s.visitStamp)
+		s.visitEpoch = 1
+	}
+}
+
+func (s *Scene) isChunkVisited(idx uint32) bool {
+	return int(idx) < len(s.visitStamp) && s.visitStamp[idx] == s.visitEpoch
+}
+
+func (s *Scene) markChunkVisited(idx uint32) bool {
+	if s.visitStamp[idx] == s.visitEpoch {
+		return false
+	}
+	s.visitStamp[idx] = s.visitEpoch
+	return true
+}
+
+func (s *Scene) ensureLayerVis(nLayers int) {
+	if len(s.layerVis) >= nLayers {
+		return
+	}
+	if cap(s.layerVis) >= nLayers {
+		oldLen := len(s.layerVis)
+		s.layerVis = s.layerVis[:nLayers]
+		clear(s.layerVis[oldLen:])
+	} else {
+		grown := make([][]uint32, nLayers)
+		copy(grown, s.layerVis)
+		s.layerVis = grown
+	}
+}
+
+func (s *Scene) ensureLayerGrids(nLayers int) {
+	if len(s.layerGrids) >= nLayers {
+		return
+	}
+	if cap(s.layerGrids) >= nLayers {
+		oldLen := len(s.layerGrids)
+		s.layerGrids = s.layerGrids[:nLayers]
+		clear(s.layerGrids[oldLen:])
+	} else {
+		grown := make([]layerSpatialGrid, nLayers)
+		copy(grown, s.layerGrids)
+		s.layerGrids = grown
+	}
+}
+
+func (s *Scene) addVisChunk(idx uint32, layer LayerID) {
+	if s.visListIdx[idx] != 0 {
+		return
+	}
+	s.layerVis[layer] = append(s.layerVis[layer], idx)
+	s.visListIdx[idx] = int32(len(s.layerVis[layer]))
+}
+
+func (s *Scene) removeVisChunk(idx uint32, layer LayerID) {
+	pos := int(s.visListIdx[idx]) - 1
+	if pos < 0 {
+		return
+	}
+	list := s.layerVis[layer]
+	last := len(list) - 1
+	if pos != last {
+		moved := list[last]
+		list[pos] = moved
+		s.visListIdx[moved] = int32(pos + 1)
+	}
+	s.layerVis[layer] = list[:last]
+	s.visListIdx[idx] = 0
+}
+
+func (s *Scene) setChunkVisible(idx uint32, layer LayerID, visible bool) {
+	if visible {
+		s.addVisChunk(idx, layer)
+	} else {
+		s.removeVisChunk(idx, layer)
+	}
+}
+
+func (s *Scene) processChunkSlot(idx uint32, sl *chunkSlot, scale float32, dirtyParamMask [2]uint64, hasAnyDirtyParam, hasAnyDirtyBrush, rebuildOrder, layersResolved, hasPromoted, fullScan bool) (visibilityChanged bool) {
 	if !sl.isAlive() {
 		return false
 	}
@@ -50,6 +139,9 @@ func (s *Scene) processChunkSlot(idx uint32, sl *chunkSlot, scale float32, dirty
 		if sl.wasVisible() {
 			sl.flags &^= chunkFlagWasVisible
 			visibilityChanged = true
+			if !fullScan && int(sl.layer) < len(s.layerVis) {
+				s.removeVisChunk(idx, sl.layer)
+			}
 		}
 		return visibilityChanged
 	}
@@ -124,12 +216,129 @@ func (s *Scene) processChunkSlot(idx uint32, sl *chunkSlot, scale float32, dirty
 		}
 	}
 
+	if fullScan {
+		if chunkVisible {
+			s.addVisChunk(idx, sl.layer)
+		}
+	} else if visibilityChanged {
+		s.setChunkVisible(idx, sl.layer, chunkVisible)
+	}
+
 	if chunkVisible {
 		if rebuildOrder {
 			s.chunkOrder = append(s.chunkOrder, idx)
 		}
 		if hasPromoted && hasBounds && layerSlots[sl.layer].desc.Flags&LayerPromoted != 0 {
 			s.layerChunks[sl.layer] = unionRectF(s.layerChunks[sl.layer], worldBounds)
+		}
+	}
+	return visibilityChanged
+}
+
+func (s *Scene) visitLayerPrevVisible(lid LayerID, scale float32, dirtyParamMask [2]uint64, hasAnyDirtyParam, hasAnyDirtyBrush bool) (visibilityChanged bool) {
+	if int(lid) >= len(s.layerVis) {
+		return false
+	}
+	slots := s.slab.slots
+	vis := s.layerVis[lid]
+	// Iterate backwards so swap-remove from layerVis during processChunkSlot never skips unprocessed elements.
+	for i := len(vis) - 1; i >= 0; i-- {
+		idx := vis[i]
+		if s.markChunkVisited(idx) {
+			if s.processChunkSlot(idx, &slots[idx], scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush, false, true, false, false) {
+				visibilityChanged = true
+			}
+		}
+	}
+	return visibilityChanged
+}
+
+func (s *Scene) processDirtyLayerChunks(lid LayerID, scale float32, dirtyParamMask [2]uint64, hasAnyDirtyParam, hasAnyDirtyBrush bool) (visibilityChanged bool) {
+	if int(lid) >= len(s.slab.layerChunks) {
+		return false
+	}
+	chunks := s.slab.layerChunks[lid]
+	if len(chunks) == 0 {
+		return false
+	}
+	slots := s.slab.slots
+	if len(chunks) < spatialGridMinChunks {
+		for _, idx := range chunks {
+			if s.markChunkVisited(idx) {
+				if s.processChunkSlot(idx, &slots[idx], scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush, false, true, false, false) {
+					visibilityChanged = true
+				}
+			}
+		}
+		return visibilityChanged
+	}
+
+	layer := s.resolvedLayers[lid]
+	clipOK := layer.ClipTier() == ClipNone || (layer.ClipBounds[2] > 0 && layer.ClipBounds[3] > 0)
+	if !layer.Visible() || layer.Opacity <= 0 || !clipOK {
+		return s.visitLayerPrevVisible(lid, scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush)
+	}
+
+	t := layer.Transform
+	if layer.ClipTier() != ClipNone && !layer.IsTransform3D() && IsAxisAligned(t) && t[0] > 1e-6 && t[3] > 1e-6 {
+		s.ensureLayerGrids(len(s.resolvedLayers))
+		grid := &s.layerGrids[lid]
+		grid.ensureBuilt(s.slab, lid)
+
+		if s.visitLayerPrevVisible(lid, scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush) {
+			visibilityChanged = true
+		}
+		for _, idx := range grid.unbounded {
+			if s.markChunkVisited(idx) {
+				if s.processChunkSlot(idx, &slots[idx], scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush, false, true, false, false) {
+					visibilityChanged = true
+				}
+			}
+		}
+		if grid.cols == 0 || grid.rows == 0 {
+			return visibilityChanged
+		}
+
+		clipRect := arrToRect(layer.ClipBounds)
+		invSx := 1.0 / float64(t[0])
+		invSy := 1.0 / float64(t[3])
+		localMinX := (clipRect.X - float64(t[4])) * invSx
+		localMinY := (clipRect.Y - float64(t[5])) * invSy
+		localMaxX := (clipRect.X + clipRect.W - float64(t[4])) * invSx
+		localMaxY := (clipRect.Y + clipRect.H - float64(t[5])) * invSy
+		epsX := 1e-4 * max(1.0, max(math.Abs(localMinX), math.Abs(localMaxX)))
+		epsY := 1e-4 * max(1.0, max(math.Abs(localMinY), math.Abs(localMaxY)))
+		localMinX -= epsX
+		localMinY -= epsY
+		localMaxX += epsX
+		localMaxY += epsY
+
+		if localMaxX >= grid.minX && localMinX <= grid.maxX && localMaxY >= grid.minY && localMinY <= grid.maxY {
+			cx0, cx1, cy0, cy1 := grid.cellSpan(localMinX, localMinY, localMaxX, localMaxY)
+			for cy := cy0; cy <= cy1; cy++ {
+				rowOff := cy * grid.cols
+				for cx := cx0; cx <= cx1; cx++ {
+					cell := rowOff + cx
+					start := grid.cellOffsets[cell]
+					end := grid.cellOffsets[cell+1]
+					for _, idx := range grid.entries[start:end] {
+						if s.markChunkVisited(idx) {
+							if s.processChunkSlot(idx, &slots[idx], scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush, false, true, false, false) {
+								visibilityChanged = true
+							}
+						}
+					}
+				}
+			}
+		}
+		return visibilityChanged
+	}
+
+	for _, idx := range chunks {
+		if s.markChunkVisited(idx) {
+			if s.processChunkSlot(idx, &slots[idx], scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush, false, true, false, false) {
+				visibilityChanged = true
+			}
 		}
 	}
 	return visibilityChanged
@@ -144,41 +353,69 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 	hasAnyDirtyBrush := s.brushes.HasDirty()
 	hasPromoted := s.layers.HasPromoted()
 
-	if !rebuildOrder && !layersResolved && !s.slab.dirtyAll && !hasPromoted && !s.prevHasPasses && !s.hasPasses {
+	if !rebuildOrder && !s.slab.dirtyAll && !hasPromoted {
+		s.beginChunkVisit(len(slots))
 		for _, idx := range s.slab.dirtyInline[:s.slab.dirtyCount] {
-			if int(idx) < len(slots) {
-				if s.processChunkSlot(idx, &slots[idx], scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush, false, false, false) {
+			if int(idx) < len(slots) && s.markChunkVisited(idx) {
+				if s.processChunkSlot(idx, &slots[idx], scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush, false, layersResolved, false, false) {
+					visibilityChanged = true
+				}
+			}
+		}
+		if layersResolved {
+			for _, lid := range s.layerOrder {
+				if !s.layerDirty[lid] {
+					continue
+				}
+				if s.processDirtyLayerChunks(lid, scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush) {
 					visibilityChanged = true
 				}
 			}
 		}
 		if hasAnyDirtyParam {
 			for _, idx := range s.slab.paramChunks {
+				if s.isChunkVisited(idx) {
+					continue
+				}
 				sl := &slots[idx]
-				if !sl.isAlive() || sl.isDirty() {
+				if !sl.isAlive() {
 					continue
 				}
 				if sl.hasPrevBounds() && s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, true, false) {
 					s.damage.AddRect(sl.prevWorldBounds, scale)
+					s.markChunkVisited(idx)
 				}
 			}
 		}
 		if hasAnyDirtyBrush {
 			for _, idx := range s.slab.brushChunks {
-				sl := &slots[idx]
-				if !sl.isAlive() || sl.isDirty() {
+				if s.isChunkVisited(idx) {
 					continue
 				}
-				if sl.hasPrevBounds() &&
-					(!hasAnyDirtyParam || !s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, true, false)) &&
-					s.chunkHasDirtyParamOrBrush(sl, [2]uint64{}, false, true) {
+				sl := &slots[idx]
+				if !sl.isAlive() {
+					continue
+				}
+				if sl.hasPrevBounds() && s.chunkHasDirtyParamOrBrush(sl, [2]uint64{}, false, true) {
 					s.damage.AddRect(sl.prevWorldBounds, scale)
+					s.markChunkVisited(idx)
 				}
 			}
 		}
 	} else {
+		nLayers := len(s.resolvedLayers)
+		s.ensureLayerVis(nLayers)
+		for i := range nLayers {
+			s.layerVis[i] = s.layerVis[i][:0]
+		}
+		if cap(s.visListIdx) < len(slots) {
+			s.visListIdx = make([]int32, len(slots))
+		} else {
+			s.visListIdx = s.visListIdx[:len(slots)]
+			clear(s.visListIdx)
+		}
 		for idx := range slots {
-			if s.processChunkSlot(uint32(idx), &slots[idx], scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush, rebuildOrder, layersResolved, hasPromoted) {
+			if s.processChunkSlot(uint32(idx), &slots[idx], scale, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush, rebuildOrder, layersResolved, hasPromoted, true) {
 				visibilityChanged = true
 			}
 		}
@@ -186,10 +423,9 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 
 	if !rebuildOrder && visibilityChanged {
 		s.chunkOrder = s.chunkOrder[:0]
-		for idx := range slots {
-			sl := &slots[idx]
-			if sl.isAlive() && sl.wasVisible() {
-				s.chunkOrder = append(s.chunkOrder, uint32(idx))
+		for _, lid := range s.layerOrder {
+			if int(lid) < len(s.layerVis) {
+				s.chunkOrder = append(s.chunkOrder, s.layerVis[lid]...)
 			}
 		}
 	}

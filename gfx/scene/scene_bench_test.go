@@ -313,3 +313,56 @@ func BenchmarkDamageBufferAge(b *testing.B) {
 		}
 	})
 }
+
+func BenchmarkScenePan50kChunksWithBlur(b *testing.B) {
+	sc := NewScene(nil)
+	scrollLayer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerInMotion | LayerClipRect,
+		ZOrder:     1,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: geom.RectF{X: 0, Y: 0, W: 1440, H: 900},
+	})
+	blurLayer, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerClipRect,
+		ZOrder:     2,
+		Opacity:    0.9,
+		BlurRadius: 12,
+		Transform:  IdentityTransform(),
+		ClipBounds: geom.RectF{X: 0, Y: 0, W: 320, H: 900},
+	})
+
+	const numChunks = 50000
+	var row [2]Primitive
+	for c := range numChunks {
+		y := float32(c * 24)
+		col := PackRGBA8(uint8(30+(c&63)), 41, 59, 255)
+		row[0] = InlineRectPrimitive(scrollLayer, 340, y, 600, 20, [4]float32{4, 4, 4, 4}, 0, col)
+		row[1] = InlineRectPrimitive(scrollLayer, 352, y+4, 240, 12, [4]float32{}, 0, PackRGBA8(226, 232, 240, 255))
+		sc.AllocChunk(scrollLayer, int32(c), row[:])
+	}
+	sc.AllocChunk(blurLayer, 0, []Primitive{
+		BackdropBlurPrimitive(blurLayer, 0, 0, 320, 900, [4]float32{}, 12),
+	})
+
+	vp := image.Rect(0, 0, 1440, 900)
+	// Warm up initial compile + spatial grid + steady-state scratch capacities.
+	_ = sc.Compile(vp, 1, 1)
+	for i := range 8 {
+		sc.Layers().SetTransform(scrollLayer, TranslateTransform(0, -float32(i*12+1)))
+		_ = sc.Compile(vp, 1, 2)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		dy := -float32(((i + 1) * 16) % 1000000)
+		sc.Layers().SetTransform(scrollLayer, TranslateTransform(0, dy))
+		plan := sc.Compile(vp, 1, 2)
+		if plan.Stats.DirtyPrimitives != 0 || len(plan.Passes) == 0 {
+			b.Fatalf("unexpected compile state: dirtyPrims=%d passes=%d", plan.Stats.DirtyPrimitives, len(plan.Passes))
+		}
+	}
+}

@@ -353,3 +353,56 @@ func TestSlabPreRepackChunkInPlaceUpdateAfterNewPinAndSetPinner(t *testing.T) {
 		t.Fatalf("expected pin released after post freed, got %+v", gp2.pins)
 	}
 }
+
+func TestSlabLayerChunkListsAndReset(t *testing.T) {
+	s := NewSlab(nil)
+	q := func(l LayerID, x float32) Primitive {
+		return InlineRectPrimitive(l, x, 0, 10, 10, [4]float32{}, 0, PackRGBA8(1, 2, 3, 255))
+	}
+	c1 := s.AllocChunk(1, 0, []Primitive{q(1, 0)})
+	c2 := s.AllocChunk(1, 1, []Primitive{q(1, 20)})
+	c3 := s.AllocChunk(2, 0, []Primitive{q(2, 40)})
+
+	if got := s.ChunksForLayer(1, nil); len(got) != 2 {
+		t.Fatalf("layer 1 chunks = %d, want 2", len(got))
+	}
+	if got := s.ChunksForLayer(2, nil); len(got) != 1 || got[0] != c3 {
+		t.Fatalf("layer 2 chunks = %+v, want [%v]", got, c3)
+	}
+
+	v1 := s.layerGridVer[1]
+	v2 := s.layerGridVer[2]
+	// Same-layer zOrder change does not bump layerGridVer.
+	s.SetChunkLayer(c1, 1, 99)
+	if s.layerGridVer[1] != v1 {
+		t.Fatalf("same-layer SetChunkLayer bumped layerGridVer: %d -> %d", v1, s.layerGridVer[1])
+	}
+
+	// Cross-layer move updates both layer lists and bumps both grid versions.
+	s.SetChunkLayer(c1, 2, 5)
+	if s.layerGridVer[1] == v1 || s.layerGridVer[2] == v2 {
+		t.Fatalf("cross-layer SetChunkLayer did not bump grid versions: l1=%d->%d l2=%d->%d",
+			v1, s.layerGridVer[1], v2, s.layerGridVer[2])
+	}
+	if got := s.ChunksForLayer(1, nil); len(got) != 1 || got[0] != c2 {
+		t.Fatalf("layer 1 after move = %+v, want [%v]", got, c2)
+	}
+	if got := s.ChunksForLayer(2, nil); len(got) != 2 {
+		t.Fatalf("layer 2 after move = %d, want 2", len(got))
+	}
+
+	// FreeChunk removes from layer list.
+	s.FreeChunk(c2)
+	if got := s.ChunksForLayer(1, nil); len(got) != 0 {
+		t.Fatalf("layer 1 after free = %+v, want empty", got)
+	}
+
+	// Reset clears all layer lists and live counts.
+	s.Reset()
+	if s.LiveChunks() != 0 || s.LivePrims() != 0 {
+		t.Fatalf("after Reset: liveChunks=%d livePrims=%d", s.LiveChunks(), s.LivePrims())
+	}
+	if got := s.ChunksForLayer(2, nil); len(got) != 0 {
+		t.Fatalf("layer 2 after Reset = %+v, want empty", got)
+	}
+}

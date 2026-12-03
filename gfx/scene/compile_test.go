@@ -1334,3 +1334,327 @@ func TestPlanFlagsSyncOnSameShaderGradientAndSameTierClipChain(t *testing.T) {
 		t.Fatalf("expected PlanHasClipChains=0 after parent clip removed, got %v", p.Flags)
 	}
 }
+
+func assertPlansBitEqual(t *testing.T, step string, scFast *Scene, pFast *FramePlan, scRef *Scene, pRef *FramePlan) {
+	t.Helper()
+	if !slices.Equal(scFast.chunkOrder, scRef.chunkOrder) {
+		t.Fatalf("%s: chunkOrder mismatch: fast=%d ref=%d", step, len(scFast.chunkOrder), len(scRef.chunkOrder))
+	}
+	if !slices.Equal(pFast.Batches, pRef.Batches) {
+		t.Fatalf("%s: Batches mismatch:\nfast=%+v\nref=%+v", step, pFast.Batches, pRef.Batches)
+	}
+	if !slices.Equal(pFast.Passes, pRef.Passes) {
+		t.Fatalf("%s: Passes mismatch:\nfast=%+v\nref=%+v", step, pFast.Passes, pRef.Passes)
+	}
+	if !slices.Equal(pFast.PassOps, pRef.PassOps) {
+		t.Fatalf("%s: PassOps mismatch:\nfast=%+v\nref=%+v", step, pFast.PassOps, pRef.PassOps)
+	}
+	if !slices.Equal(scFast.blurRegions, scRef.blurRegions) {
+		t.Fatalf("%s: blurRegions mismatch:\nfast=%+v\nref=%+v", step, scFast.blurRegions, scRef.blurRegions)
+	}
+	if pFast.Flags != pRef.Flags {
+		t.Fatalf("%s: Flags mismatch: fast=%v ref=%v", step, pFast.Flags, pRef.Flags)
+	}
+	fastStats := pFast.Stats
+	refStats := pRef.Stats
+	if fastStats.DamageRectCount != len(pFast.DamageRects) {
+		t.Fatalf("%s: DamageRectCount=%d != len(DamageRects)=%d", step, fastStats.DamageRectCount, len(pFast.DamageRects))
+	}
+	fastStats.DamageRectCount = 0
+	refStats.DamageRectCount = 0
+	if fastStats != refStats {
+		t.Fatalf("%s: Stats mismatch: fast=%+v ref=%+v", step, pFast.Stats, pRef.Stats)
+	}
+	// When neither frame escalated to FullDamage due to order-dependent greedy
+	// 16-bucket coalescing waste, DamageUnion must match and every visible chunk
+	// on a dirty layer must be covered by DamageRects.
+	if !pFast.FullDamage && !pRef.FullDamage {
+		if pFast.DamageUnion != pRef.DamageUnion {
+			t.Fatalf("%s: DamageUnion mismatch: fast=%v ref=%v", step, pFast.DamageUnion, pRef.DamageUnion)
+		}
+	}
+	if !pFast.FullDamage {
+		vp := pFast.Viewport
+		for _, idx := range scFast.chunkOrder {
+			sl := &scFast.slab.slots[idx]
+			if sl.hasPrevBounds() && scFast.layerDirty[sl.layer] {
+				rPx := rectFToPixelRect(sl.prevWorldBounds, pFast.Scale).Intersect(vp)
+				if rPx.Empty() {
+					continue
+				}
+				covered := 0
+				for _, dr := range pFast.DamageRects {
+					covered += rectArea(rPx.Intersect(dr))
+				}
+				if covered != rectArea(rPx) {
+					t.Fatalf("%s: chunk %d bounds %v only %d/%d px covered by DamageRects %+v",
+						step, idx, rPx, covered, rectArea(rPx), pFast.DamageRects)
+				}
+			}
+		}
+	}
+}
+
+func TestScenePanLargeLayerWithBlurSpatialGrid(t *testing.T) {
+	build := func() (*Scene, LayerID, LayerID, ParamID) {
+		sc := NewScene(nil)
+		pCol, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.3, 0.6, 0.9, 1}})
+		scrollLayer, _ := sc.Layers().Alloc(LayerDesc{
+			Parent:     0,
+			Flags:      LayerVisible | LayerInMotion | LayerClipRect,
+			ZOrder:     1,
+			Opacity:    1,
+			Transform:  IdentityTransform(),
+			ClipBounds: geom.RectF{X: 0, Y: 0, W: 800, H: 600},
+		})
+		blurLayer, _ := sc.Layers().Alloc(LayerDesc{
+			Parent:     0,
+			Flags:      LayerVisible | LayerClipRect,
+			ZOrder:     2,
+			Opacity:    0.9,
+			BlurRadius: 10,
+			Transform:  IdentityTransform(),
+			ClipBounds: geom.RectF{X: 20, Y: 20, W: 240, H: 120},
+		})
+		// Populate 1,000 chunks in scrollLayer (>= 256 threshold for spatial grid),
+		// including some wide chunks, multi-row chunks, and a zero-bounds chunk.
+		for i := range 1000 {
+			y := float32(i * 22)
+			x := float32((i % 7) * 90)
+			if i == 17 {
+				// Degenerate zero-size primitive chunk (still counted visible when layer is visible).
+				sc.AllocChunk(scrollLayer, int32(i), []Primitive{
+					InlineRectPrimitive(scrollLayer, x, y, 0, 0, [4]float32{}, 0, PackRGBA8(10, 20, 30, 255)),
+				})
+				continue
+			}
+			var prims [2]Primitive
+			if i%5 == 0 {
+				prims[0] = RectPrimitive(scrollLayer, x, y, 80, 18, [4]float32{2, 2, 2, 2}, 0, pCol, 0)
+			} else {
+				prims[0] = InlineRectPrimitive(scrollLayer, x, y, 80, 18, [4]float32{2, 2, 2, 2}, 0, PackRGBA8(uint8(i), 100, 180, 255))
+			}
+			prims[1] = GlyphPrimitive(scrollLayer, AtlasMask, 0, x+4, y+2, 10, 12, 0, 0, 10, 12, PrimFlagSnapText, pCol)
+			sc.AllocChunk(scrollLayer, int32(i), prims[:])
+		}
+		// Add backdrop blur and foreground rect in blurLayer.
+		sc.AllocChunk(blurLayer, 0, []Primitive{
+			BackdropBlurPrimitive(blurLayer, 20, 20, 240, 120, [4]float32{8, 8, 8, 8}, 10),
+			InlineRectPrimitive(blurLayer, 30, 30, 200, 30, [4]float32{}, 0, PackRGBA8(240, 240, 255, 255)),
+		})
+		return sc, scrollLayer, blurLayer, pCol
+	}
+
+	scFast, scrollFast, _, paramFast := build()
+	scRef, scrollRef, _, paramRef := build()
+	vp := image.Rect(0, 0, 800, 600)
+
+	pFast := scFast.Compile(vp, 1, 1)
+	pRef := scRef.Compile(vp, 1, 1)
+	assertPlansBitEqual(t, "init", scFast, pFast, scRef, pRef)
+
+	// Trigger grid build on first pan frame.
+	scFast.Layers().SetTransform(scrollFast, TranslateTransform(0, -16))
+	scRef.Layers().SetTransform(scrollRef, TranslateTransform(0, -16))
+	scRef.slab.dirtyAll = true
+	pFast = scFast.Compile(vp, 1, 2)
+	pRef = scRef.Compile(vp, 1, 2)
+	assertPlansBitEqual(t, "first_pan", scFast, pFast, scRef, pRef)
+
+	if int(scrollFast) >= len(scFast.layerGrids) || !scFast.layerGrids[scrollFast].valid {
+		t.Fatal("expected spatial grid to be lazily built on first pan of large layer")
+	}
+	initGridVer := scFast.slab.layerGridVer[scrollFast]
+	initBuiltVer := scFast.layerGrids[scrollFast].builtVer
+
+	// Pan across many offsets, verifying bit-for-bit parity and that grid is never rebuilt.
+	offsets := []float32{-48, -120, -350, -900, -3500, -10000, -21500, -18000, -500, 0}
+	for i, dy := range offsets {
+		scFast.Layers().SetTransform(scrollFast, TranslateTransform(0, dy))
+		scRef.Layers().SetTransform(scrollRef, TranslateTransform(0, dy))
+		if i%3 == 0 {
+			scFast.Params().SetColor(paramFast, [4]float32{float32(i) / 10.0, 0.5, 0.8, 1})
+			scRef.Params().SetColor(paramRef, [4]float32{float32(i) / 10.0, 0.5, 0.8, 1})
+		}
+		scRef.slab.dirtyAll = true
+		pFast = scFast.Compile(vp, 1, 2)
+		pRef = scRef.Compile(vp, 1, 2)
+		assertPlansBitEqual(t, "pan_step", scFast, pFast, scRef, pRef)
+		if scFast.slab.layerGridVer[scrollFast] != initGridVer {
+			t.Fatalf("layerGridVer bumped during pure pan: got %d, want %d", scFast.slab.layerGridVer[scrollFast], initGridVer)
+		}
+		if scFast.layerGrids[scrollFast].builtVer != initBuiltVer {
+			t.Fatalf("spatial grid rebuilt during pure pan: got %d, want %d", scFast.layerGrids[scrollFast].builtVer, initBuiltVer)
+		}
+	}
+
+	// Steady-state pan with blur must allocate 0 bytes/op.
+	var panY float32 = -400
+	allocs := testing.AllocsPerRun(50, func() {
+		panY -= 12
+		if panY < -5000 {
+			panY = -400
+		}
+		scFast.Layers().SetTransform(scrollFast, TranslateTransform(0, panY))
+		p := scFast.Compile(vp, 1, 2)
+		if len(p.Passes) == 0 || p.Stats.DirtyPrimitives != 0 {
+			t.Fatal("unexpected compile state during spatial grid pan")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("spatial grid pan with blur allocs = %.1f, want 0", allocs)
+	}
+}
+
+func TestSceneVisibilityChurnPreservesOrder(t *testing.T) {
+	build := func() (*Scene, LayerID, LayerID, LayerID, []ChunkID, ParamID, BrushID) {
+		sc := NewScene(nil)
+		pDyn, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.2, 0.7, 0.4, 1}})
+		bDyn, _ := sc.Brushes().Alloc(BrushGPU{
+			Kind:   BrushLinearGradient,
+			P1:     [2]float32{100, 0},
+			Color0: [4]float32{1, 0, 0, 1},
+			Color1: [4]float32{0, 1, 0, 1},
+			Stops:  [2]float32{0, 1},
+		})
+		bgLayer, _ := sc.Layers().Alloc(LayerDesc{
+			Parent:    0,
+			Flags:     LayerVisible,
+			ZOrder:    0,
+			Opacity:   1,
+			Transform: IdentityTransform(),
+		})
+		scrollLayer, _ := sc.Layers().Alloc(LayerDesc{
+			Parent:     0,
+			Flags:      LayerVisible | LayerClipRect,
+			ZOrder:     5,
+			Opacity:    1,
+			Transform:  IdentityTransform(),
+			ClipBounds: geom.RectF{X: 0, Y: 0, W: 600, H: 400},
+		})
+		fgLayer, _ := sc.Layers().Alloc(LayerDesc{
+			Parent:     0,
+			Flags:      LayerVisible | LayerClipRect,
+			ZOrder:     10,
+			Opacity:    0.85,
+			BlurRadius: 6,
+			Transform:  IdentityTransform(),
+			ClipBounds: geom.RectF{X: 50, Y: 50, W: 200, H: 150},
+		})
+		sc.AllocChunk(bgLayer, 0, []Primitive{
+			InlineRectPrimitive(bgLayer, 0, 0, 800, 600, [4]float32{}, 0, PackRGBA8(15, 23, 42, 255)),
+		})
+		chunks := make([]ChunkID, 400)
+		for i := range chunks {
+			y := float32(i * 18)
+			z := int32((i * 17) % 50) // interleaved ZOrders to stress sort stability
+			p := RectPrimitive(scrollLayer, float32((i%5)*100), y, 90, 14, [4]float32{}, 0, pDyn, 0)
+			if i%11 == 0 {
+				p.Flags |= PrimFlagGradient
+				p.AuxID = uint16(bDyn)
+			}
+			chunks[i] = sc.AllocChunk(scrollLayer, z, []Primitive{p})
+		}
+		sc.AllocChunk(fgLayer, 0, []Primitive{
+			BackdropBlurPrimitive(fgLayer, 50, 50, 200, 150, [4]float32{4, 4, 4, 4}, 6),
+		})
+		return sc, bgLayer, scrollLayer, fgLayer, chunks, pDyn, bDyn
+	}
+
+	scFast, _, scrollFast, fgFast, chunksFast, pFastID, bFastID := build()
+	scRef, _, scrollRef, fgRef, chunksRef, pRefID, bRefID := build()
+	vp := image.Rect(0, 0, 800, 600)
+
+	compileBoth := func(step string) {
+		t.Helper()
+		scRef.slab.dirtyAll = true
+		pF := scFast.Compile(vp, 1, 2)
+		pR := scRef.Compile(vp, 1, 2)
+		assertPlansBitEqual(t, step, scFast, pF, scRef, pR)
+	}
+
+	// Initial compile.
+	pF := scFast.Compile(vp, 1, 1)
+	pR := scRef.Compile(vp, 1, 1)
+	assertPlansBitEqual(t, "init", scFast, pF, scRef, pR)
+
+	// 1. Pan to build spatial grid, then churn visibility across clip edges.
+	for i, dy := range []float32{-15, -180, -1200, -5400, -2500, -100, 200} {
+		scFast.Layers().SetTransform(scrollFast, TranslateTransform(0, dy))
+		scRef.Layers().SetTransform(scrollRef, TranslateTransform(0, dy))
+		compileBoth("pan_" + string(rune('0'+i)))
+	}
+
+	// 2. Edit a chunk from offscreen to onscreen and another from onscreen to offscreen.
+	scFast.Layers().SetTransform(scrollFast, TranslateTransform(0, 0))
+	scRef.Layers().SetTransform(scrollRef, TranslateTransform(0, 0))
+	compileBoth("reset_pan")
+
+	onscreenPrim := InlineRectPrimitive(scrollFast, 10, 100, 80, 16, [4]float32{}, 0, PackRGBA8(255, 0, 0, 255))
+	offscreenPrim := InlineRectPrimitive(scrollFast, 10, 5000, 80, 16, [4]float32{}, 0, PackRGBA8(0, 255, 0, 255))
+	scFast.UpdateChunk(chunksFast[350], []Primitive{onscreenPrim})
+	onscreenPrim.LayerID = scrollRef
+	scRef.UpdateChunk(chunksRef[350], []Primitive{onscreenPrim})
+	scFast.UpdateChunk(chunksFast[2], []Primitive{offscreenPrim})
+	offscreenPrim.LayerID = scrollRef
+	scRef.UpdateChunk(chunksRef[2], []Primitive{offscreenPrim})
+	compileBoth("chunk_cross_clip")
+
+	// 3. Toggle scrollLayer visibility off & back on, and toggle opacity to 0 & back to 1.
+	scFast.Layers().SetVisible(scrollFast, false)
+	scRef.Layers().SetVisible(scrollRef, false)
+	compileBoth("hide_scroll")
+
+	scFast.Layers().SetVisible(scrollFast, true)
+	scRef.Layers().SetVisible(scrollRef, true)
+	compileBoth("show_scroll")
+
+	scFast.Layers().SetOpacity(scrollFast, 0)
+	scRef.Layers().SetOpacity(scrollRef, 0)
+	compileBoth("opacity_zero")
+
+	scFast.Layers().SetOpacity(scrollFast, 1)
+	scRef.Layers().SetOpacity(scrollRef, 1)
+	compileBoth("opacity_one")
+
+	// 4. Toggle clip off (ClipNone), empty clip, and restored clip.
+	scFast.Layers().SetClip(scrollFast, 0, geom.RectF{}, [4]float32{}, 0)
+	scRef.Layers().SetClip(scrollRef, 0, geom.RectF{}, [4]float32{}, 0)
+	compileBoth("clip_none")
+
+	scFast.Layers().SetClip(scrollFast, LayerClipRect, geom.RectF{X: 0, Y: 0, W: 0, H: 0}, [4]float32{}, 0)
+	scRef.Layers().SetClip(scrollRef, LayerClipRect, geom.RectF{X: 0, Y: 0, W: 0, H: 0}, [4]float32{}, 0)
+	compileBoth("clip_empty")
+
+	scFast.Layers().SetClip(scrollFast, LayerClipRect, geom.RectF{X: 0, Y: 0, W: 600, H: 400}, [4]float32{}, 0)
+	scRef.Layers().SetClip(scrollRef, LayerClipRect, geom.RectF{X: 0, Y: 0, W: 600, H: 400}, [4]float32{}, 0)
+	compileBoth("clip_restored")
+
+	// 5. Dirty param + brush while fg blur pass is active, then remove blur pass.
+	scFast.Params().SetColor(pFastID, [4]float32{0.9, 0.2, 0.2, 1})
+	scRef.Params().SetColor(pRefID, [4]float32{0.9, 0.2, 0.2, 1})
+	scFast.Brushes().Set(bFastID, BrushGPU{
+		Kind:   BrushLinearGradient,
+		P1:     [2]float32{120, 0},
+		Color0: [4]float32{0, 0, 1, 1},
+		Color1: [4]float32{1, 1, 0, 1},
+		Stops:  [2]float32{0, 1},
+	})
+	scRef.Brushes().Set(bRefID, BrushGPU{
+		Kind:   BrushLinearGradient,
+		P1:     [2]float32{120, 0},
+		Color0: [4]float32{0, 0, 1, 1},
+		Color1: [4]float32{1, 1, 0, 1},
+		Stops:  [2]float32{0, 1},
+	})
+	compileBoth("param_and_brush_dirty")
+
+	// 6. Free and reassign chunks across layers + drop fg blur pass.
+	scFast.FreeChunk(chunksFast[5])
+	scRef.FreeChunk(chunksRef[5])
+	scFast.SetChunkLayer(chunksFast[10], fgFast, 1)
+	scRef.SetChunkLayer(chunksRef[10], fgRef, 1)
+	scFast.Layers().SetBlurRadius(fgFast, 0, 0)
+	scRef.Layers().SetBlurRadius(fgRef, 0, 0)
+	compileBoth("free_move_drop_blur")
+}
