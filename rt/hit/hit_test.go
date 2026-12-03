@@ -1138,3 +1138,60 @@ func TestHitIndexWorldToLocalSetOrderNoopUpdateAndRouterPushModal(t *testing.T) 
 		t.Fatalf("FilterHits mismatch: %+v", filtered)
 	}
 }
+
+func TestHitIndexPlanTransitionToNilAndRouterNilAndFocusClear(t *testing.T) {
+	sc := scene.NewScene(nil)
+	translatedLayer, ok := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Flags:     scene.LayerVisible,
+		Opacity:   1,
+		Transform: scene.TranslateTransform(100, 100),
+	})
+	if !ok {
+		t.Fatal("alloc translatedLayer failed")
+	}
+	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+	vp := geom.RectF{X: 0, Y: 0, W: 400, H: 400}
+
+	idx := NewIndex()
+	idx.Add(Region{
+		NodeID: 1,
+		Layer:  translatedLayer,
+		Bounds: geom.RectF{X: 0, Y: 0, W: 50, H: 50},
+		Flags:  FlagHoverable | FlagOpaque,
+	})
+
+	// With plan, translatedLayer maps (0..50, 0..50) -> world (100..150, 100..150).
+	if r, hitOK := idx.HitTest(plan, vp, 120, 120); !hitOK || r.NodeID != 1 {
+		t.Fatalf("expected hit with plan at (120,120), got %+v ok=%v", r, hitOK)
+	}
+	// Transitioning to plan == nil must invalidate cached preparedLayers and fall back to identity.
+	if _, hitOK := idx.HitTest(nil, vp, 120, 120); hitOK {
+		t.Fatal("expected miss at (120,120) after transitioning to nil plan")
+	}
+	if r, hitOK := idx.HitTest(nil, vp, 20, 20); !hitOK || r.NodeID != 1 {
+		t.Fatalf("expected identity hit at (20,20) with nil plan, got %+v ok=%v", r, hitOK)
+	}
+	// Transitioning back from nil -> plan must re-apply translatedLayer.
+	if r, hitOK := idx.HitTest(plan, vp, 120, 120); !hitOK || r.NodeID != 1 {
+		t.Fatalf("expected hit after transitioning nil -> plan, got %+v ok=%v", r, hitOK)
+	}
+
+	// Nil *Router getters are safe.
+	var nilRouter *Router
+	if nilRouter.Pressed() != 0 || nilRouter.Captured() != 0 || nilRouter.Focused() != 0 || nilRouter.Cursor() != geom.CursorDefault {
+		t.Fatal("expected zero values from nil Router getters")
+	}
+
+	// SetFocus(0, staleLook, ...) must still clear LookFocused on the previously focused look.
+	tbl := binding.NewTable()
+	mot := motion.NewManager()
+	look := tbl.AddLook(binding.DefaultLookSpec)
+	rt := NewRouter()
+	if !rt.SetFocus(7, look, tbl, mot) || tbl.LookFlagsOf(look)&binding.LookFocused == 0 {
+		t.Fatal("expected LookFocused set on focus")
+	}
+	if !rt.SetFocus(0, look, tbl, mot) || rt.Focused() != 0 || tbl.LookFlagsOf(look)&binding.LookFocused != 0 {
+		t.Fatalf("expected SetFocus(0, look) to clear LookFocused, flags=%v focused=%d", tbl.LookFlagsOf(look), rt.Focused())
+	}
+}
