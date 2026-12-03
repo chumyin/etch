@@ -634,7 +634,6 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 
 	case "scroll-choreography":
 		scrollSt := ui.NewScrollState()
-		scrollFrac := ui.NewState(float32(0))
 		paras := make([]string, 200)
 		spans := make([]string, 200)
 		for i := range paras {
@@ -663,15 +662,13 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 								})
 						}
 					})
-				frac := scrollFrac.Get(c)
-				hdrH := float32(72 - 22*frac)
-				hdrOp := float32(1.0 - 0.18*frac)
-				progW := float32(120 + 680*frac)
-				badgeShift := float32(frac * 24)
-				badgeCol := ui.Mix(c, accentA, accentB, ui.F(frac))
+				frac := scrollSt.ProgressY(c)
+				badgeCol := ui.Mix(c, accentA, accentB, frac)
 
-				ui.Col(c.KeyStr("choreoHeader")).Size(ui.Px(840), ui.Px(hdrH)).Pos(220, 14).
-					Opacity(ui.F(hdrOp)).
+				ui.Col(c.KeyStr("choreoHeader")).Size(ui.Px(840), ui.Px(72)).Pos(220, 14).
+					TransformOrigin(0.5, 0).
+					ScaleXY(ui.F(1), frac.Remap(c, 0, 1, 1.0, 50.0/72.0)).
+					Opacity(frac.Remap(c, 0, 1, 1.0, 0.82)).
 					Bg(ui.RGBA(0.06, 0.09, 0.16, 0.65)).Radius(18).Squircle(true).
 					Blur(ui.Blur{Radius: 14, Backdrop: true}).
 					Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
@@ -681,15 +678,18 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 							ui.Text(c, "Stage 3.5 — Scroll Choreography Header", text.Style{Size: 14, Weight: 600}).Fg(fg)
 							ui.Spacer(c)
 							ui.Box(c.KeyStr("stickyBadge")).Size(ui.Px(84), ui.Px(20)).
-								Translate(ui.F(-badgeShift), ui.F(0)).
+								Translate(frac.Remap(c, 0, 1, 0, -24), ui.F(0)).
 								Bg(badgeCol).Radius(10).Pad(ui.Edge{Left: 10, Top: 3}).
 								Body(func() {
-									ui.Text(c, fmt.Sprintf("%3d%% read", int(frac*100)), text.Style{Size: 10, Weight: 700}).Fg(bgRoot)
+									ui.Text(c, "Scroll DAG", text.Style{Size: 10, Weight: 700}).Fg(bgRoot)
 								})
 							ui.Text(c, "200 cards", text.Style{Size: 11}).Fg(muted)
 						})
 						ui.Box(c.KeyStr("progressTrack")).Size(ui.Px(800), ui.Px(4)).Bg(ui.RGBA(1, 1, 1, 0.12)).Radius(2).Body(func() {
-							ui.Box(c.KeyStr("progressFill")).Size(ui.Px(progW), ui.Px(4)).Bg(badgeCol).Radius(2)
+							ui.Box(c.KeyStr("progressFill")).Size(ui.Px(800), ui.Px(4)).
+								TransformOrigin(0, 0.5).
+								ScaleXY(frac.Remap(c, 0, 1, 0.15, 1.0), ui.F(1)).
+								Bg(badgeCol).Radius(2)
 						})
 					})
 			})
@@ -698,12 +698,9 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 			return nil, err
 		}
 		tv.StepFrame(0)
-		_, ch := scrollSt.ContentSize()
-		_, vh := scrollSt.ViewportSize()
-		maxScrollY := max(ch-vh, 1)
 		return &headlessRunner{
 			name: name, chunks: tv.Harness.Surface.Scene().Slab().LiveChunks(),
-			rebuilds: &rebuilds, rec: rec,
+			rebuilds: &rebuilds, strictSteady: true, rec: rec,
 			step: func(i int) {
 				ts := time.Duration(i+1) * 8 * time.Millisecond
 				dy := 32.0
@@ -714,8 +711,6 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 					Kind: geom.PointerScroll, X: 640, Y: 420, DY: dy,
 					Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
 				})
-				_, sy := scrollSt.Offset()
-				scrollFrac.Set(max(float32(0), min(sy/maxScrollY, float32(1))))
 				tv.StepFrame(8 * time.Millisecond)
 			},
 			close: tv.Close,

@@ -748,15 +748,12 @@ type stage35ScrollChoreoScenario struct {
 	tv         *ui.TestView
 	rootBuilds int
 	scrollSt   *ui.ScrollState
-	scrollFrac *ui.State[float32]
-	maxScrollY float32
 }
 
 func newStage35ScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35ScrollChoreoScenario {
 	tb.Helper()
 	s := &stage35ScrollChoreoScenario{
-		scrollSt:   ui.NewScrollState(),
-		scrollFrac: ui.NewState(float32(0)),
+		scrollSt: ui.NewScrollState(),
 	}
 	paras := make([]string, 200)
 	spans := make([]string, 200)
@@ -790,16 +787,14 @@ func newStage35ScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Re
 					}
 				})
 
-			// Scroll-linked collapsing glass header + progress bar + Oklab accent
-			frac := s.scrollFrac.Get(c)
-			hdrH := float32(72 - 22*frac)
-			hdrOp := float32(1.0 - 0.18*frac)
-			progW := float32(120 + 680*frac)
-			badgeShift := float32(frac * 24)
-			badgeCol := ui.Mix(c, accentA, accentB, ui.F(frac))
+			// Scroll-linked collapsing glass header + progress bar + Oklab accent driven purely via L1 Expr DAG.
+			frac := s.scrollSt.ProgressY(c)
+			badgeCol := ui.Mix(c, accentA, accentB, frac)
 
-			ui.Col(c.KeyStr("choreoHeader")).Size(ui.Px(840), ui.Px(hdrH)).Pos(220, 14).
-				Opacity(ui.F(hdrOp)).
+			ui.Col(c.KeyStr("choreoHeader")).Size(ui.Px(840), ui.Px(72)).Pos(220, 14).
+				TransformOrigin(0.5, 0).
+				ScaleXY(ui.F(1), frac.Remap(c, 0, 1, 1.0, 50.0/72.0)).
+				Opacity(frac.Remap(c, 0, 1, 1.0, 0.82)).
 				Bg(ui.RGBA(0.06, 0.09, 0.16, 0.65)).Radius(18).Squircle(true).
 				Blur(ui.Blur{Radius: 14, Backdrop: true}).
 				Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
@@ -809,15 +804,18 @@ func newStage35ScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Re
 						ui.Text(c, "Stage 3.5 — Scroll Choreography Header", text.Style{Size: 14, Weight: 600}).Fg(fg)
 						ui.Spacer(c)
 						ui.Box(c.KeyStr("stickyBadge")).Size(ui.Px(84), ui.Px(20)).
-							Translate(ui.F(-badgeShift), ui.F(0)).
+							Translate(frac.Remap(c, 0, 1, 0, -24), ui.F(0)).
 							Bg(badgeCol).Radius(10).Pad(ui.Edge{Left: 10, Top: 3}).
 							Body(func() {
-								ui.Text(c, fmt.Sprintf("%3d%% read", int(frac*100)), text.Style{Size: 10, Weight: 700}).Fg(bgRoot)
+								ui.Text(c, "Scroll DAG", text.Style{Size: 10, Weight: 700}).Fg(bgRoot)
 							})
 						ui.Text(c, "200 cards", text.Style{Size: 11}).Fg(muted)
 					})
 					ui.Box(c.KeyStr("progressTrack")).Size(ui.Px(800), ui.Px(4)).Bg(ui.RGBA(1, 1, 1, 0.12)).Radius(2).Body(func() {
-						ui.Box(c.KeyStr("progressFill")).Size(ui.Px(progW), ui.Px(4)).Bg(badgeCol).Radius(2)
+						ui.Box(c.KeyStr("progressFill")).Size(ui.Px(800), ui.Px(4)).
+							TransformOrigin(0, 0.5).
+							ScaleXY(frac.Remap(c, 0, 1, 0.15, 1.0), ui.F(1)).
+							Bg(badgeCol).Radius(2)
 					})
 				})
 		})
@@ -827,9 +825,6 @@ func newStage35ScrollChoreoScenario(tb testing.TB, backend string, rec *probe.Re
 	}
 	s.tv = tv
 	tv.StepFrame(0)
-	_, ch := s.scrollSt.ContentSize()
-	_, vh := s.scrollSt.ViewportSize()
-	s.maxScrollY = max(ch-vh, 1)
 	return s
 }
 
@@ -843,9 +838,89 @@ func (s *stage35ScrollChoreoScenario) step(i int) {
 		Kind: geom.PointerScroll, X: 640, Y: 420, DY: dy,
 		Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
 	})
-	_, sy := s.scrollSt.Offset()
-	frac := max(float32(0), min(sy/s.maxScrollY, float32(1)))
-	s.scrollFrac.Set(frac)
+	s.tv.StepFrame(8 * time.Millisecond)
+}
+
+type stage35LongDocSourceScenario struct {
+	tv         *ui.TestView
+	rootBuilds int
+	src        *ui.TextSource
+	scrollSt   *ui.ScrollState
+	editOff    int
+	pendingDel int
+}
+
+func newStage35LongDocSourceScenario(tb testing.TB, backend string, rec *probe.Recorder, docKB int) *stage35LongDocSourceScenario {
+	tb.Helper()
+	seed := stage35LongDocSeed(max(docKB, 8) * 1024)
+	mid := len(seed) / 2
+	editOff := mid
+	if rel := strings.Index(seed[mid:], "In complex"); rel >= 0 {
+		editOff = mid + rel
+	}
+	s := &stage35LongDocSourceScenario{
+		src:      ui.NewTextSource(seed),
+		scrollSt: ui.NewScrollState(),
+		editOff:  editOff,
+	}
+	bgRoot, bgPaper, bgRail := ui.Hex(0x0A0F1C), ui.Hex(0x111827), ui.Hex(0x0F172A)
+	fg, muted := ui.Hex(0xF1F5F9), ui.Hex(0x94A3B8)
+
+	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+		s.rootBuilds++
+		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
+			ui.Row(c.KeyStr("top")).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
+				Pad(ui.Edge{Left: 20, Right: 20, Top: 12}).Gap(12).
+				Body(func() {
+					ui.Text(c, fmt.Sprintf("Stage 3.5 — Piece-Table TextDocument (%d KiB)", docKB), text.Style{Size: 14}).Fg(fg)
+					ui.Spacer(c)
+					ui.Text(c, "O(log P) Mid-Doc Edit + Fenwick Height", text.Style{Size: 12}).Fg(muted)
+				})
+			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Pad(ui.Edge{Left: 32, Right: 32, Top: 20, Bottom: 20}).
+				Body(func() {
+					ui.Box(c.KeyStr("longEditor")).Size(ui.Px(760), ui.Hug).RelayoutBoundary().
+						Bg(bgPaper).Radius(12).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
+						Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).
+						Body(func() {
+							ui.TextDocument(c, s.src, text.Style{Size: 15, LineHeight: 1.46}).Fg(fg)
+						})
+				})
+		})
+	})
+	if err != nil {
+		tb.Fatalf("stage35 longDocSource NewTestView(%s): %v", backend, err)
+	}
+	s.tv = tv
+	tv.StepFrame(0)
+	_, ch := s.scrollSt.ContentSize()
+	_, vh := s.scrollSt.ViewportSize()
+	s.scrollSt.ScrollTo(0, max(ch/2-vh/3, 0))
+	tv.StepFrame(4 * time.Millisecond)
+	return s
+}
+
+func (s *stage35LongDocSourceScenario) step(i int) {
+	var ins string
+	switch i % 4 {
+	case 0:
+		ins = "han"
+	case 1:
+		ins = "汉字"
+	case 2:
+		ins = "xy"
+	default:
+		ins = "ok "
+	}
+	if s.pendingDel > 120 {
+		s.src.Edit(s.editOff, s.pendingDel, "")
+		s.pendingDel = 0
+	} else {
+		s.src.Edit(s.editOff+s.pendingDel, 0, ins)
+		s.pendingDel += len(ins)
+	}
+	s.src.Touch()
 	s.tv.StepFrame(8 * time.Millisecond)
 }
 
@@ -976,6 +1051,21 @@ func TestStage35Wave1ScenariosSmoke(t *testing.T) {
 				stage3AssertPixelsDiffer(t, "longDoc1M-delta", before, after, w, h)
 			})
 
+			t.Run("long-doc-1m-source", func(t *testing.T) {
+				s := newStage35LongDocSourceScenario(t, bk, probe.NewRecorder(true), 1024)
+				defer s.tv.Close()
+				w, h, before := s.tv.Readback()
+				stage3AssertNonBlank(t, "longDoc1MSource-before", w, h, before)
+				for i := range 4 {
+					s.step(i)
+				}
+				if s.rootBuilds != 1 {
+					t.Fatalf("longDoc1MSource caused unexpected root rebuilds: %d", s.rootBuilds)
+				}
+				_, _, after := s.tv.Readback()
+				stage3AssertPixelsDiffer(t, "longDoc1MSource-delta", before, after, w, h)
+			})
+
 			t.Run("canvas-glass-pan", func(t *testing.T) {
 				s := newStage35CanvasPanScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
@@ -998,6 +1088,9 @@ func TestStage35Wave1ScenariosSmoke(t *testing.T) {
 				stage3AssertNonBlank(t, "scrollChoreo-f0", w, h, f0)
 				for i := range 8 {
 					s.step(i)
+				}
+				if s.rootBuilds != 1 {
+					t.Fatalf("scrollChoreo caused unexpected root rebuilds: %d", s.rootBuilds)
 				}
 				_, _, f1 := s.tv.Readback()
 				stage3AssertPixelsDiffer(t, "scrollChoreo-delta", f0, f1, w, h)
@@ -1128,6 +1221,24 @@ func BenchmarkStage35LongDoc1MEdit(b *testing.B) {
 	}
 }
 
+func BenchmarkStage35LongDoc1MSourceEdit(b *testing.B) {
+	for _, bk := range engine.AvailableBackends() {
+		b.Run(bk, func(b *testing.B) {
+			s := newStage35LongDocSourceScenario(b, bk, probe.NewRecorder(true), 1024)
+			defer s.tv.Close()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				s.step(i)
+			}
+			b.StopTimer()
+			if s.rootBuilds != 1 {
+				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
+			}
+		})
+	}
+}
+
 func BenchmarkStage35LongDoc1MColdOpen(b *testing.B) {
 	seed := stage35LongDocSeed(1024 * 1024)
 	bgRoot, bgPaper, bgRail := ui.Hex(0x0A0F1C), ui.Hex(0x111827), ui.Hex(0x0F172A)
@@ -1197,6 +1308,10 @@ func BenchmarkStage35ScrollChoreography(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				s.step(i)
+			}
+			b.StopTimer()
+			if s.rootBuilds != 1 {
+				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
 			}
 		})
 	}
