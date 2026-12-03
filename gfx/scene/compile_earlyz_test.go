@@ -69,3 +69,32 @@ func TestEarlyZPartitionAndEligibility(t *testing.T) {
 		t.Fatalf("expected PlanHasOpaqueEarlyZ cleared when only order-0 background rect is opaque, got batches=%+v", plan.EarlyZBatches)
 	}
 }
+
+func TestEarlyZGatesOutNonOverlappingAndSlivers(t *testing.T) {
+	vp := image.Rect(0, 0, 400, 400) // 160,000 px (4% threshold = 6,400 px)
+
+	// Case 1: Diagonal non-overlapping opaque cards should not pay D32S8 Early-Z overhead.
+	scFlat := NewScene(nil)
+	scFlat.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	scFlat.AllocChunk(0, 0, []Primitive{
+		InlineRectPrimitive(0, 0, 0, 80, 80, [4]float32{}, 0, PackRGBA8(200, 40, 40, 255)),
+		InlineRectPrimitive(0, 90, 90, 80, 80, [4]float32{}, 0, PackRGBA8(40, 200, 40, 255)),
+		InlineRectPrimitive(0, 180, 0, 80, 80, [4]float32{}, 0, PackRGBA8(40, 40, 200, 255)),
+		InlineRectPrimitive(0, 0, 180, 80, 80, [4]float32{}, 0, PackRGBA8(200, 200, 40, 255)),
+	})
+	if p := scFlat.Compile(vp, 1, 0); p.Flags&PlanHasOpaqueEarlyZ != 0 {
+		t.Fatalf("expected non-overlapping diagonal opaque rects to skip Early-Z")
+	}
+
+	// Case 2: Background rect + small (<4%) opaque divider slivers should also skip Early-Z.
+	scSliver := NewScene(nil)
+	scSliver.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	scSliver.AllocChunk(0, 0, []Primitive{
+		InlineRectPrimitive(0, 0, 0, 400, 400, [4]float32{}, 0, PackRGBA8(16, 20, 28, 255)),
+		InlineRectPrimitive(0, 20, 100, 360, 2, [4]float32{}, 0, PackRGBA8(80, 90, 110, 255)),
+		InlineRectPrimitive(0, 20, 200, 360, 2, [4]float32{}, 0, PackRGBA8(80, 90, 110, 255)),
+	})
+	if p := scSliver.Compile(vp, 1, 0); p.Flags&PlanHasOpaqueEarlyZ != 0 {
+		t.Fatalf("expected tiny <4%% opaque dividers over background to skip Early-Z")
+	}
+}

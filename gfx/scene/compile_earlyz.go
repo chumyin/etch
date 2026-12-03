@@ -1,9 +1,53 @@
 package scene
 
-import "math"
+import (
+	"math"
+
+	"github.com/ekesti/etch/gfx/geom"
+)
 
 func isPixelAligned(v float32) bool {
 	return math.Abs(float64(v)-math.Round(float64(v))) <= 1e-4
+}
+
+func primScreenRect(p Primitive, layer LayerGPU, effScale float32) geom.RectF {
+	sx := layer.Transform[0] * effScale
+	sy := layer.Transform[3] * effScale
+	tx := layer.Transform[4] * effScale
+	ty := layer.Transform[5] * effScale
+	x0 := p.Bounds[0]*sx + tx
+	y0 := p.Bounds[1]*sy + ty
+	x1 := (p.Bounds[0]+p.Bounds[2])*sx + tx
+	y1 := (p.Bounds[1]+p.Bounds[3])*sy + ty
+	if layer.ClipTier() == ClipScissor {
+		cb := layer.ClipBounds
+		cx0 := cb[0] * effScale
+		cy0 := cb[1] * effScale
+		cx1 := (cb[0] + cb[2]) * effScale
+		cy1 := (cb[1] + cb[3]) * effScale
+		if cx0 > x0 {
+			x0 = cx0
+		}
+		if cy0 > y0 {
+			y0 = cy0
+		}
+		if cx1 < x1 {
+			x1 = cx1
+		}
+		if cy1 < y1 {
+			y1 = cy1
+		}
+	}
+	if x1 <= x0 || y1 <= y0 {
+		return geom.RectF{}
+	}
+	return geom.RectF{X: float64(x0), Y: float64(y0), W: float64(x1 - x0), H: float64(y1 - y0)}
+}
+
+func rectsOverlap(a, b geom.RectF) bool {
+	return a.W > 0 && a.H > 0 && b.W > 0 && b.H > 0 &&
+		a.X < b.X+b.W && a.X+a.W > b.X &&
+		a.Y < b.Y+b.H && a.Y+a.H > b.Y
 }
 
 func isLayerOpaqueEligible(layer LayerGPU, scale float32) bool {
@@ -154,16 +198,52 @@ func appendEarlyZTransMerged(dst []DrawBatch, dstOrd []uint32, b DrawBatch, ord 
 	return append(dst, b), append(dstOrd, ord)
 }
 
-func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32, paintCursor *uint32, alwaysEmit bool) (count uint32, hasOpaque bool) {
+func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32, viewportArea float64, paintCursor *uint32, alwaysEmit bool) (count uint32, hasOpaque bool) {
 	s.earlyZOpaque = s.earlyZOpaque[:0]
 	s.earlyZOpaqueOrders = s.earlyZOpaqueOrders[:0]
 	s.earlyZTrans = s.earlyZTrans[:0]
 	s.earlyZTransOrders = s.earlyZTransOrders[:0]
 	prims := s.slab.prims
 	layers := s.resolvedLayers
-	segStartOrder := *paintCursor
 	var opaquePrimCount uint32
-	var maxOpaqueOrder uint32
+	var occludingOpaqueAreaPx float64
+	var opaqueOverlapsEarlier bool
+	var prevUnion geom.RectF
+	var prevRects [32]geom.RectF
+	prevCount := 0
+	exceededExact := false
+
+	recordEarlierRect := func(r geom.RectF) {
+		if r.W <= 0 || r.H <= 0 {
+			return
+		}
+		if prevCount < len(prevRects) && !exceededExact {
+			prevRects[prevCount] = r
+			prevCount++
+		} else {
+			exceededExact = true
+		}
+		prevUnion = unionRectF(prevUnion, r)
+	}
+	overlapsEarlier := func(r geom.RectF) bool {
+		if r.W <= 0 || r.H <= 0 || prevUnion.W <= 0 || prevUnion.H <= 0 {
+			return false
+		}
+		if !exceededExact {
+			for i := 0; i < prevCount; i++ {
+				if rectsOverlap(r, prevRects[i]) {
+					return true
+				}
+			}
+			return false
+		}
+		return rectsOverlap(r, prevUnion)
+	}
+	resetSubSegTrackers := func() {
+		prevUnion = geom.RectF{}
+		prevCount = 0
+		exceededExact = false
+	}
 
 	outStart := len(s.earlyZBatches)
 	var cachedLayerID LayerID
@@ -182,6 +262,7 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 			s.earlyZTrans = s.earlyZTrans[:0]
 			s.earlyZTransOrders = s.earlyZTransOrders[:0]
 		}
+		resetSubSegTrackers()
 	}
 
 	for bi := range srcBatches {
@@ -202,6 +283,13 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 		if b.Shader != ShaderSDF || b.Flags&BatchFlag3D != 0 || (b.Clip != ClipNone && b.Clip != ClipScissor) {
 			b.Flags &^= BatchFlagOpaque
 			s.earlyZTrans, s.earlyZTransOrders = appendEarlyZTransMerged(s.earlyZTrans, s.earlyZTransOrders, b, order)
+			end := min(int(b.Range.Start+b.Range.Count), len(prims))
+			for pi := int(b.Range.Start); pi < end; pi++ {
+				p := prims[pi]
+				if int(p.LayerID) < len(layers) {
+					recordEarlierRect(primScreenRect(p, layers[p.LayerID], effScale))
+				}
+			}
 			continue
 		}
 
@@ -218,7 +306,14 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 				cachedLayerOK = isLayerOpaqueEligible(layers[p.LayerID], effScale)
 				hasCachedLayer = true
 			}
-			return cachedLayerOK && isPrimOpaqueEligible(p, layers[p.LayerID], effScale, s.params)
+			op := cachedLayerOK && isPrimOpaqueEligible(p, layers[p.LayerID], effScale, s.params)
+			r := primScreenRect(p, layers[p.LayerID], effScale)
+			if op && overlapsEarlier(r) {
+				opaqueOverlapsEarlier = true
+				occludingOpaqueAreaPx += r.W * r.H
+			}
+			recordEarlierRect(r)
+			return op
 		}
 
 		runStart := start
@@ -234,9 +329,6 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 					s.earlyZOpaque = append(s.earlyZOpaque, sub)
 					s.earlyZOpaqueOrders = append(s.earlyZOpaqueOrders, subOrd)
 					opaquePrimCount += sub.Range.Count
-					if endOrd := subOrd + sub.Range.Count - 1; endOrd > maxOpaqueOrder {
-						maxOpaqueOrder = endOrd
-					}
 					hasOpaque = true
 				} else {
 					sub.Flags &^= BatchFlagOpaque
@@ -254,9 +346,6 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 			s.earlyZOpaque = append(s.earlyZOpaque, sub)
 			s.earlyZOpaqueOrders = append(s.earlyZOpaqueOrders, subOrd)
 			opaquePrimCount += sub.Range.Count
-			if endOrd := subOrd + sub.Range.Count - 1; endOrd > maxOpaqueOrder {
-				maxOpaqueOrder = endOrd
-			}
 			hasOpaque = true
 		} else {
 			sub.Flags &^= BatchFlagOpaque
@@ -264,7 +353,8 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 		}
 	}
 
-	usefulOpaque := hasOpaque && (opaquePrimCount >= 2 || maxOpaqueOrder > segStartOrder)
+	usefulOpaque := hasOpaque && opaquePrimCount >= 2 && opaqueOverlapsEarlier &&
+		(viewportArea <= 0 || occludingOpaqueAreaPx >= 0.04*viewportArea)
 	if !usefulOpaque && !alwaysEmit {
 		s.earlyZBatches = s.earlyZBatches[:outStart]
 		s.earlyZOrders = s.earlyZOrders[:outStart]
@@ -296,8 +386,9 @@ func (s *Scene) rebuildEarlyZRoot(scale float32) {
 	if effScale <= 0 {
 		effScale = 1
 	}
+	vpArea := float64(max(s.prevViewport.Dx(), 0)) * float64(max(s.prevViewport.Dy(), 0))
 	var cursor uint32
-	cnt, hasOpq := s.partitionEarlyZSegment(s.batches, effScale, &cursor, false)
+	cnt, hasOpq := s.partitionEarlyZSegment(s.batches, effScale, vpArea, &cursor, false)
 	if !hasOpq || cursor < 2 || cnt == 0 {
 		s.earlyZBatches = s.earlyZBatches[:0]
 		s.earlyZOrders = s.earlyZOrders[:0]
@@ -328,6 +419,7 @@ func (s *Scene) rebuildEarlyZPassGraph(scale float32) {
 			continue
 		}
 		passStartBatch := len(s.earlyZBatches)
+		vpArea := float64(max(pn.BoundsPx.Dx(), 0)) * float64(max(pn.BoundsPx.Dy(), 0))
 		var cursor uint32
 		passHasOpaque := false
 		ops := s.passOps[pn.OpStart : pn.OpStart+pn.OpCount]
@@ -340,7 +432,7 @@ func (s *Scene) rebuildEarlyZPassGraph(scale float32) {
 			}
 			src := s.batches[op.BatchStart : op.BatchStart+op.BatchCount]
 			ezStart := uint32(len(s.earlyZBatches))
-			cnt, hasOpq := s.partitionEarlyZSegment(src, effScale, &cursor, true)
+			cnt, hasOpq := s.partitionEarlyZSegment(src, effScale, vpArea, &cursor, true)
 			op.EarlyZStart = ezStart
 			op.EarlyZCount = cnt
 			if hasOpq {
