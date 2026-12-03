@@ -1,0 +1,515 @@
+package ui
+
+import (
+	"unsafe"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/motion"
+)
+
+// NodeID identifies a retained slot inside View's dense node arena (0 is invalid).
+type NodeID uint32
+
+// ScopeID identifies an incremental rebuild boundary inside View (0 is invalid; 1 is root).
+type ScopeID uint32
+
+// NodeKey uniquely identifies a node or resource within its parent scope.
+type NodeKey uint64
+
+type nodeKind uint8
+
+const (
+	nodeNone nodeKind = iota
+	nodeBox
+	nodeRow
+	nodeCol
+	nodeWrap
+	nodeGrid
+	nodeZStack
+	nodeSpacer
+	nodeText
+	nodeScope
+)
+
+const (
+	nodeFlagAlive uint8 = 1 << iota
+	nodeFlagExplicitPos
+	nodeFlagHasBg
+	nodeFlagHidden
+	nodeFlagExplicitKey
+	nodeFlagCollapsed
+	nodeFlagFloat
+	nodeFlagRelayoutBound
+)
+
+const (
+	nodeDirtyBuild uint8 = 1 << iota
+	nodeDirtyLayout
+	nodeDirtyCommit
+	nodeDirtySubtreeLayout
+	nodeDirtySubtreeCommit
+	nodeDirtyBoundary
+)
+
+const (
+	layoutFlagAlignSelfMask uint8 = 0x07
+	layoutFlagDirShift            = 3
+	layoutFlagDirMask       uint8 = 0x18
+	layoutFlagCustom        uint8 = 1 << 5
+	layoutFlagOnLayout      uint8 = 1 << 6
+	layoutFlagScroll        uint8 = 1 << 7
+)
+
+// hotNode is the pointer-free hot per-node record kept in one contiguous arena
+// slice (96 B exact, 0 GC pointers) so tree traversals stay cache-dense.
+type hotNode struct {
+	key         NodeKey       // 8 B
+	chunk       scene.ChunkID // 8 B (head of static run chunk or own single chunk)
+	parent      NodeID        // 4 B
+	firstChild  NodeID        // 4 B
+	nextSibling NodeID        // 4 B
+	scope       ScopeID       // 4 B
+	ownedScope  ScopeID       // 4 B (non-zero for nodeScope boundaries)
+	zOrder      int32         // 4 B
+	bgRGBA      uint32        // 4 B
+	radius      float32       // 4 B (uniform corner radius; 0 coldPaint alloc when uniform)
+	rect        [4]float32    // 16 B: x, y, w, h resolved DIPs (parent-relative during layout)
+	sizeVal     [2]float32    // 8 B: width, height constraint values
+	coldPaint   uint32        // 4 B (1-based index into coldPaints)
+	coldLayer   uint32        // 4 B (1-based index into coldLayers)
+	coldText    uint32        // 4 B (1-based index into coldTexts)
+	coldLayout  uint32        // 4 B (1-based index into coldLayouts)
+	layer       scene.LayerID // 2 B
+	kind        nodeKind      // 1 B
+	flags       uint8         // 1 B
+	dirty       uint8         // 1 B
+	sizeKinds   uint8         // 1 B: low 4 bits W Kind, high 4 bits H Kind
+	align       uint8         // 1 B: low 4 bits Main, high 4 bits Cross
+	layoutFlags uint8         // 1 B: bits 0..2 alignSelf(+1), 3..4 dir, 5 custom, 6 onLayout, 7 scroll -> 96 B
+}
+
+var _ = [1]struct{}{}[boolToInt(unsafe.Sizeof(hotNode{}) <= 96)]
+
+func boolToInt(b bool) int {
+	if b {
+		return 0
+	}
+	return 2
+}
+
+func (n *hotNode) isAlive() bool     { return n.flags&nodeFlagAlive != 0 }
+func (n *hotNode) isHidden() bool    { return n.flags&nodeFlagHidden != 0 }
+func (n *hotNode) isCollapsed() bool { return n.flags&nodeFlagCollapsed != 0 }
+func (n *hotNode) isFloat() bool     { return n.flags&nodeFlagFloat != 0 }
+
+func (n *hotNode) isRelayoutBoundary() bool {
+	if n.flags&nodeFlagRelayoutBound != 0 {
+		return true
+	}
+	if n.kind == nodeScope {
+		return false
+	}
+	wk, hk := n.sizeKind(0), n.sizeKind(1)
+	return (wk == SizeFixed || wk == SizePercent) && (hk == SizeFixed || hk == SizePercent)
+}
+
+func (n *hotNode) alignSelf() (Align, bool) {
+	v := n.layoutFlags & layoutFlagAlignSelfMask
+	if v == 0 {
+		return AlignStart, false
+	}
+	return Align(v - 1), true
+}
+
+func (n *hotNode) setAlignSelf(a Align) {
+	if a > AlignBaseline {
+		n.layoutFlags &^= layoutFlagAlignSelfMask
+		return
+	}
+	n.layoutFlags = (n.layoutFlags &^ layoutFlagAlignSelfMask) | (uint8(a) + 1)
+}
+
+func (n *hotNode) dir() Dir { return Dir((n.layoutFlags & layoutFlagDirMask) >> layoutFlagDirShift) }
+
+func (n *hotNode) setDir(d Dir) {
+	n.layoutFlags = (n.layoutFlags &^ layoutFlagDirMask) | ((uint8(d) & 0x3) << layoutFlagDirShift)
+}
+
+const (
+	sizeFlagShrink1        uint8 = 1 << 3 // packed into axis-0 unused high bit of sizeKinds
+	sizeFlagHasExtraShrink uint8 = 1 << 7 // packed into axis-1 unused high bit of sizeKinds
+)
+
+func (n *hotNode) sizeKind(axis int) SizeKind {
+	return SizeKind((n.sizeKinds >> (axis * 4)) & 0x7)
+}
+
+func (n *hotNode) setSizeKind(axis int, k SizeKind) {
+	shift := axis * 4
+	n.sizeKinds = (n.sizeKinds &^ (0x7 << shift)) | ((uint8(k) & 0x7) << shift)
+}
+
+func (n *hotNode) shrinkInline() (float32, bool) {
+	if n.sizeKinds&sizeFlagShrink1 != 0 {
+		return 1, true
+	}
+	if n.sizeKinds&sizeFlagHasExtraShrink == 0 {
+		return 0, true
+	}
+	return 0, false
+}
+
+func (n *hotNode) sizeAt(axis int) Size {
+	return Size{Kind: n.sizeKind(axis), Val: n.sizeVal[axis]}
+}
+
+func (n *hotNode) setSizeAt(axis int, sz Size) {
+	n.setSizeKind(axis, sz.Kind)
+	n.sizeVal[axis] = sz.Val
+}
+
+func (n *hotNode) mainAlign() Align { return Align(n.align & 0xF) }
+
+func (n *hotNode) crossAlign() Align { return Align((n.align >> 4) & 0xF) }
+
+func (n *hotNode) setAlign(main, cross Align) {
+	n.align = (uint8(main) & 0xF) | ((uint8(cross) & 0xF) << 4)
+}
+
+const (
+	memoValid uint8 = 1 << iota
+	memoForceW
+	memoForceH
+	memoHasBaseline
+	memoRTL
+	memoIndepW
+	memoIndepH
+	memoFitW
+)
+
+type measureCacheSlot struct {
+	availW   float32
+	availH   float32
+	outW     float32
+	outH     float32
+	baseline float32
+	flags    uint8
+	_        [3]byte
+}
+
+type coldLayout struct {
+	pad        Edge
+	gap        [2]float32
+	posX       float32
+	posY       float32
+	memoX      float32
+	memoY      float32
+	memoAvailW float32
+	memoAvailH float32
+	baseline   float32
+	intrMinW   float32
+	intrMaxW   float32
+	intrGen    uint32
+	cacheGen   uint32
+	extraIdx   uint32
+	gridIdx    uint32
+	scrollIdx  uint32
+	stickyIdx  uint32
+	anchorIdx  uint32
+	hookIdx    uint32
+	cache      [4]measureCacheSlot
+	memoFlags  uint8
+	cacheLen   uint8
+	cacheNext  uint8
+	_          byte
+}
+
+const (
+	extraFlagShrink uint8 = 1 << iota
+	extraFlagLogicalPad
+	extraFlagInsetTop
+	extraFlagInsetRight
+	extraFlagInsetBottom
+	extraFlagInsetLeft
+)
+
+type coldLayoutExtra struct {
+	minW         Size
+	minH         Size
+	maxW         Size
+	maxH         Size
+	inset        Edge
+	aspect       float32
+	shrink       float32
+	gridColStart uint16
+	gridRowStart uint16
+	gridColSpan  uint16
+	gridRowSpan  uint16
+	alignContent Align
+	flags        uint8
+	_            [2]byte
+}
+
+const (
+	gridFlagAlignMain uint8 = 1 << iota
+	gridFlagAlignCross
+)
+
+type coldGrid struct {
+	colOff  uint32
+	colLen  uint16
+	colCap  uint16
+	rowOff  uint32
+	rowLen  uint16
+	rowCap  uint16
+	autoRow Track
+	autoCol Track
+	flow    GridAutoFlow
+	flags   uint8
+	_       [2]byte
+}
+
+const (
+	anchorFlagNoFlip uint8 = 1 << iota
+	anchorFlagNoClamp
+)
+
+type coldAnchor struct {
+	targetKey   NodeKey
+	node        NodeID
+	offset      float32
+	crossOffset float32
+	margin      float32
+	side        AnchorSide
+	align       AnchorAlign
+	flags       uint8
+	_           byte
+}
+
+// coldScroll stores pointer-free (noscan) layout bounds and L1 GPU motion/layer handles
+// for scrollable containers; managed *ScrollState and snap slices live in nodeHook.
+type coldScroll struct {
+	contentW     float32
+	contentH     float32
+	viewportW    float32
+	viewportH    float32
+	snapIntX     float32
+	snapIntY     float32
+	friction     float64
+	bounceStiff  float64
+	bounceDamp   float64
+	trackX       motion.TrackID
+	trackY       motion.TrackID
+	contentLayer scene.LayerID
+	layerBind    binding.LayerBindingID
+	axes         ScrollAxes
+	hitSynced    bool
+	_            [2]byte
+}
+
+const (
+	stickyPinTop uint8 = 1 << iota
+	stickyPinBottom
+	stickyPinLeft
+	stickyPinRight
+	stickyActive
+)
+
+// coldSticky stores pointer-free (noscan) sticky offsets and GPU L1 link handles.
+type coldSticky struct {
+	top       float32
+	bottom    float32
+	left      float32
+	right     float32
+	layerBind binding.LayerBindingID
+	linkX     binding.LinkID
+	linkY     binding.LinkID
+	flags     uint8
+	_         [3]byte
+}
+
+// nodeHook lives in a separate sparse slice on View so all hot/cold geometry
+// slabs remain 100% pointer-free (noscan).
+type nodeHook struct {
+	node         NodeID
+	interactIdx  uint32
+	drawIdx      uint32
+	rtAnchorIdx  uint32
+	hasHitRegion bool
+	custom       CustomLayout
+	onLayout     func(bounds, visible geom.RectF)
+	scrollState  *ScrollState
+	snapPointsX  []float32
+	snapPointsY  []float32
+	lastBounds   geom.RectF
+	lastVisible  geom.RectF
+	firedOnce    bool
+}
+
+const (
+	paintFlagSquircle uint8 = 1 << iota
+	paintFlagCorners
+)
+
+type coldPaint struct {
+	radii     [4]float32
+	bgHandle  uint32
+	bgRes     uint32
+	borderIdx uint32
+	shadowIdx uint32
+	blurIdx   uint32
+	flags     uint8
+	_         [3]byte
+}
+
+type coldBorder struct {
+	border        Border
+	colorRes      uint32
+	internedParam scene.ParamID
+}
+
+type coldShadow struct {
+	shadow      Shadow
+	colorRes    uint32
+	shadowChunk scene.ChunkID
+	clipLayer   scene.LayerID
+}
+
+type coldBlur struct {
+	blur Blur
+}
+
+type coldTransform3D struct {
+	m3d [16]float32
+}
+
+type coldLayerLinks struct {
+	links       [6]binding.LinkID
+	scalarSlots [6]uint32
+	linkCount   uint8
+	scalarCount uint8
+	_           [2]byte
+}
+
+type coldLayer struct {
+	tx, ty    Float
+	sx, sy    Float
+	rot, op   Float
+	opacity   float32
+	originX   float32
+	originY   float32
+	layerBind binding.LayerBindingID
+	blurParam scene.ParamID
+	linksIdx  uint32
+	tr3dIdx   uint32
+	lastSig   layerBindSig
+	clip      ClipMode
+	blend     scene.BlendMode
+	isolate   bool
+	has3D     bool
+}
+
+type layerBindSig struct {
+	tx, ty, sx, sy, rot, op motion.TrackID
+	hasLinks                bool
+}
+
+type coldText struct {
+	str            string
+	st             *State[string]
+	style          text.Style
+	opts           TextOpts
+	color          Color
+	colorRes       uint32
+	block          *engine.TextBlock
+	node           NodeID
+	scrollAnc      NodeID
+	gen            uint32
+	lastMaxW       float32
+	scrollRelY     float32
+	winY0          float32
+	winY1          float32
+	lastFgParam    scene.ParamID
+	lastInlineRGBA uint32
+	dirty          bool
+	winActive      bool
+	scrollInvalid  bool
+	inWindowList   bool
+}
+
+type scopeSubSlot struct {
+	ptr   uintptr
+	unsub func(*View, ScopeID)
+	used  bool
+}
+
+type scopeSlot struct {
+	alive           bool
+	dirty           bool
+	exitingPresence bool
+	depth           uint16
+	node            NodeID
+	parent          ScopeID
+	key             NodeKey
+	fn              func(*Ctx)
+	inheritedCtx    []contextEntry
+	unsubs          []scopeSubSlot
+	uses            []useSlot
+	useIndex        map[NodeKey]int
+	useCursor       int
+	motions         []motionSlot
+	motionIndex     map[NodeKey]int
+	motionCursor    int
+	presences       []presenceSlot
+	presenceIndex   map[NodeKey]int
+	presenceCursor  int
+}
+
+type useSlot struct {
+	key     NodeKey
+	val     any
+	used    bool
+	dispose func()
+}
+
+type motionSlot struct {
+	key    NodeKey
+	kind   motion.TrackKind
+	track  motion.TrackID
+	target float32
+	curVal float32
+	used   bool
+}
+
+type sharedTokenSlot struct {
+	alive bool
+	gen   uint32
+	refs  uint32
+	state *State[Color]
+	token binding.TokenID
+	param scene.ParamID
+	bind  binding.ColorBindingID
+}
+
+type sharedScalarSlot struct {
+	alive  bool
+	gen    uint32
+	refs   uint32
+	state  *State[float32]
+	scalar binding.ScalarID
+}
+
+// ArenaStats reports live node/scope/cold-slab occupancy and average bytes per node.
+type ArenaStats struct {
+	LiveNodes     int
+	LiveScopes    int
+	HotBytes      int
+	ColdBytes     int
+	TotalBytes    int
+	BytesPerNode  float64
+	HotNodeSizeOf int
+}

@@ -1,0 +1,425 @@
+package ui
+
+import "github.com/ekesti/etch/gfx/scene"
+
+func (v *View) freeColdBorder(cp *coldPaint) {
+	if cp.borderIdx == 0 {
+		return
+	}
+	idx := cp.borderIdx
+	cb := &v.coldBorders[idx]
+	v.freeColorBind(&cb.colorRes)
+	if cb.internedParam != 0 && v.surf != nil && v.surf.Scene() != nil {
+		v.surf.Scene().Params().ReleaseColor(cb.internedParam)
+	}
+	*cb = coldBorder{}
+	v.freeBorders = append(v.freeBorders, idx)
+	cp.borderIdx = 0
+}
+
+func (v *View) freeColdShadow(cp *coldPaint) {
+	if cp.shadowIdx == 0 {
+		return
+	}
+	idx := cp.shadowIdx
+	cs := &v.coldShadows[idx]
+	v.freeColorBind(&cs.colorRes)
+	if cs.shadowChunk != 0 && v.surf != nil && v.surf.Scene() != nil {
+		v.surf.Scene().FreeChunk(cs.shadowChunk)
+	}
+	if cs.clipLayer != 0 && v.surf != nil && v.surf.Scene() != nil {
+		v.surf.Scene().Layers().Free(cs.clipLayer)
+	}
+	*cs = coldShadow{}
+	v.freeShadows = append(v.freeShadows, idx)
+	cp.shadowIdx = 0
+}
+
+func (v *View) freeColdBlur(cp *coldPaint) {
+	if cp.blurIdx == 0 {
+		return
+	}
+	idx := cp.blurIdx
+	v.coldBlurs[idx] = coldBlur{}
+	v.freeBlurs = append(v.freeBlurs, idx)
+	cp.blurIdx = 0
+}
+
+func (v *View) freeColdLayoutExtra(cl *coldLayout) {
+	if cl.extraIdx == 0 {
+		return
+	}
+	idx := cl.extraIdx
+	v.coldLayoutExtras[idx] = coldLayoutExtra{}
+	v.freeLayoutExtras = append(v.freeLayoutExtras, idx)
+	cl.extraIdx = 0
+}
+
+func (v *View) freeColdGrid(cl *coldLayout) {
+	if cl.gridIdx == 0 {
+		return
+	}
+	idx := cl.gridIdx
+	v.coldGrids[idx] = coldGrid{}
+	v.freeGrids = append(v.freeGrids, idx)
+	cl.gridIdx = 0
+	if v.liveGrids > 0 {
+		v.liveGrids--
+		if v.liveGrids == 0 {
+			v.gridTracks = v.gridTracks[:0]
+		}
+	}
+}
+
+func (v *View) freeColdAnchor(cl *coldLayout) {
+	if cl.anchorIdx == 0 {
+		return
+	}
+	idx := cl.anchorIdx
+	v.coldAnchors[idx] = coldAnchor{}
+	v.freeAnchors = append(v.freeAnchors, idx)
+	cl.anchorIdx = 0
+	if v.liveAnchors > 0 {
+		v.liveAnchors--
+	}
+}
+
+func (v *View) freeNodeHook(cl *coldLayout) {
+	if cl.hookIdx == 0 {
+		return
+	}
+	idx := cl.hookIdx
+	hk := &v.nodeHooks[idx]
+	if hk.onLayout != nil {
+		removeNodeIDFromSlice(&v.onLayoutNodes, hk.node)
+	}
+	if hk.hasHitRegion {
+		v.removeNodeHitRegion(hk.node)
+	}
+	if hk.interactIdx != 0 {
+		v.freeNodeInteract(hk)
+	}
+	if hk.drawIdx != 0 {
+		v.freeNodeDraw(hk)
+	}
+	if hk.rtAnchorIdx != 0 {
+		v.freeNodeAnchor(hk)
+	}
+	*hk = nodeHook{}
+	v.freeHooks = append(v.freeHooks, idx)
+	cl.hookIdx = 0
+}
+
+func (v *View) freeSubtree(id NodeID) {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return
+	}
+	for ch := v.nodes[id].firstChild; ch != 0; {
+		nxt := v.nodes[ch].nextSibling
+		v.freeSubtree(ch)
+		ch = nxt
+	}
+	n := &v.nodes[id]
+
+	if n.ownedScope != 0 {
+		v.freeScope(n.ownedScope)
+		n.ownedScope = 0
+	}
+	if n.chunk != 0 && v.surf != nil && v.surf.Scene() != nil {
+		v.surf.Scene().FreeChunk(n.chunk)
+		n.chunk = 0
+	}
+	if v.chunkMemos != nil {
+		delete(v.chunkMemos, id)
+	}
+	if n.coldText != 0 {
+		v.freeColdText(n)
+	}
+	if n.coldPaint != 0 {
+		v.freeColdPaint(n)
+	}
+	if n.coldLayer != 0 {
+		v.freeColdLayer(n)
+	}
+	if n.coldLayout != 0 {
+		cl := &v.coldLayouts[n.coldLayout]
+		if cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced {
+			v.removeNodeHitRegion(id)
+			v.coldScrolls[cl.scrollIdx].hitSynced = false
+		}
+		v.freeColdLayoutExtra(cl)
+		v.freeColdGrid(cl)
+		v.freeColdAnchor(cl)
+		v.freeColdScroll(cl)
+		v.freeColdSticky(cl)
+		v.freeNodeHook(cl)
+		*cl = coldLayout{}
+		v.freeLayouts = append(v.freeLayouts, n.coldLayout)
+		n.coldLayout = 0
+	}
+	if n.flags&nodeFlagExplicitKey != 0 && v.keyToNode != nil {
+		if v.keyToNode[n.key] == id {
+			delete(v.keyToNode, n.key)
+		}
+	}
+	if n.layer != 0 && v.surf != nil && v.surf.Scene() != nil {
+		v.surf.Scene().Layers().Free(n.layer)
+		n.layer = 0
+	}
+
+	v.clearHitSubtreeBit(id)
+	*n = hotNode{}
+	v.freeNodes = append(v.freeNodes, id)
+	v.liveNodes--
+}
+
+func (v *View) freeScope(scID ScopeID) {
+	if scID == 0 || int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+		return
+	}
+	ss := &v.scopes[scID]
+	for _, sub := range ss.unsubs {
+		if sub.unsub != nil {
+			sub.unsub(v, scID)
+		}
+	}
+	for i := len(ss.uses) - 1; i >= 0; i-- {
+		if ss.uses[i].dispose != nil {
+			ss.uses[i].dispose()
+		}
+	}
+	if ss.exitingPresence && v.exitingPresenceCount > 0 {
+		v.exitingPresenceCount--
+	}
+	if v.surf != nil && v.surf.Motion() != nil {
+		mot := v.surf.Motion()
+		for i := range ss.motions {
+			if ss.motions[i].track.IsValid() {
+				mot.Release(ss.motions[i].track)
+			}
+		}
+		for i := range ss.presences {
+			if ss.presences[i].track.IsValid() {
+				mot.Release(ss.presences[i].track)
+			}
+		}
+	}
+	*ss = scopeSlot{}
+	if scID != 1 {
+		v.freeScopes = append(v.freeScopes, scID)
+	}
+	v.liveScopes--
+}
+
+func (v *View) freeColorBind(slot *uint32) {
+	if *slot == 0 {
+		return
+	}
+	idx := *slot
+	res := &v.colorBinds[idx]
+	v.freeColorRes(res)
+	v.freeColorBinds = append(v.freeColorBinds, idx)
+	*slot = 0
+}
+
+func (v *View) freeColorRes(res *colorBindingRes) {
+	if v.surf == nil {
+		*res = colorBindingRes{}
+		return
+	}
+	sc := v.surf.Scene()
+	tbl := v.surf.Bindings()
+	if tbl != nil && res.link != 0 {
+		tbl.FreeLink(res.link)
+	}
+	if tbl != nil && res.bind != 0 {
+		tbl.FreeColorBinding(res.bind)
+	}
+	if tbl != nil && res.ownTok != 0 {
+		tbl.FreeToken(res.ownTok)
+	}
+	if tbl != nil && res.mixTok != 0 {
+		tbl.FreeToken(res.mixTok)
+	}
+	if res.baseTokSlot != 0 {
+		v.releaseStateColorSlot(res.baseTokSlot)
+	}
+	if res.mixTokSlot != 0 {
+		v.releaseStateColorSlot(res.mixTokSlot)
+	}
+	if res.scSlot != 0 {
+		v.releaseStateScalarSlot(res.scSlot)
+	} else if tbl != nil && res.scalar != 0 {
+		tbl.FreeScalar(nil, res.scalar)
+	}
+	if res.opSlot != 0 {
+		v.releaseStateScalarSlot(res.opSlot)
+	} else if tbl != nil && res.opSc != 0 {
+		tbl.FreeScalar(nil, res.opSc)
+	}
+	if sc != nil && res.param != 0 && !res.isSharedParam {
+		if res.isInterned {
+			sc.Params().ReleaseColor(res.param)
+		} else {
+			sc.Params().Free(res.param)
+		}
+	}
+	*res = colorBindingRes{}
+}
+
+func (v *View) freeColdPaint(n *hotNode) {
+	idx := n.coldPaint
+	cp := &v.coldPaints[idx]
+	v.freeColorBind(&cp.bgRes)
+	v.freeColdBorder(cp)
+	v.freeColdShadow(cp)
+	v.freeColdBlur(cp)
+	*cp = coldPaint{}
+	v.freePaints = append(v.freePaints, idx)
+	n.coldPaint = 0
+}
+
+func (v *View) freeColdLayer(n *hotNode) {
+	idx := n.coldLayer
+	cl := &v.coldLayers[idx]
+	v.freeColdLayerBindingsOnly(cl)
+	if cl.tr3dIdx != 0 {
+		v.coldTransforms3D[cl.tr3dIdx] = coldTransform3D{}
+		v.freeTransforms3D = append(v.freeTransforms3D, cl.tr3dIdx)
+		cl.tr3dIdx = 0
+	}
+	if v.surf != nil && cl.blurParam != 0 {
+		if sc := v.surf.Scene(); sc != nil {
+			sc.Params().Free(cl.blurParam)
+		}
+	}
+	*cl = coldLayer{}
+	v.freeLayers = append(v.freeLayers, idx)
+	n.coldLayer = 0
+}
+
+func (v *View) freeColdText(n *hotNode) {
+	idx := n.coldText
+	ct := &v.coldTexts[idx]
+	if ct.inWindowList {
+		v.removeWindowedText(idx)
+	}
+	if ct.st != nil {
+		ct.st.detachLeaf(v, packSlotGen(idx, ct.gen))
+	}
+	if ct.block != nil {
+		ct.block.Free()
+	}
+	v.freeColorBind(&ct.colorRes)
+	gen := ct.gen
+	*ct = coldText{gen: gen}
+	v.freeTexts = append(v.freeTexts, idx)
+	n.coldText = 0
+}
+
+func (v *View) resetNodePaintOnReuse(id NodeID) {
+	n := &v.nodes[id]
+	n.bgRGBA = 0
+	n.radius = 0
+	n.flags &^= nodeFlagHasBg | nodeFlagExplicitPos | nodeFlagHidden | nodeFlagCollapsed | nodeFlagFloat | nodeFlagRelayoutBound
+	n.sizeKinds = 0
+	n.sizeVal = [2]float32{}
+	n.align = 0
+	n.layoutFlags = 0
+	n.zOrder = 0
+	if n.coldPaint != 0 {
+		cp := &v.coldPaints[n.coldPaint]
+		cp.bgHandle = 0
+		cp.radii = [4]float32{}
+		cp.flags = 0
+		if cp.borderIdx != 0 {
+			cb := &v.coldBorders[cp.borderIdx]
+			cb.border = Border{}
+		}
+		if cp.shadowIdx != 0 {
+			cs := &v.coldShadows[cp.shadowIdx]
+			cs.shadow = Shadow{}
+		}
+		if cp.blurIdx != 0 {
+			v.coldBlurs[cp.blurIdx] = coldBlur{}
+		}
+	}
+	if n.coldLayer != 0 {
+		cl := &v.coldLayers[n.coldLayer]
+		cl.clip = ClipNone
+		cl.blend = scene.BlendNormal
+		cl.isolate = false
+		cl.opacity = 1
+		cl.tx, cl.ty = Float{}, Float{}
+		cl.sx, cl.sy = Const(1), Const(1)
+		cl.rot = Float{}
+		cl.op = Const(1)
+		cl.originX = 0
+		cl.originY = 0
+		cl.has3D = false
+		if cl.tr3dIdx != 0 {
+			v.coldTransforms3D[cl.tr3dIdx] = coldTransform3D{}
+		}
+	}
+	if n.coldLayout != 0 {
+		cl := &v.coldLayouts[n.coldLayout]
+		cl.pad = Edge{}
+		cl.gap = [2]float32{}
+		cl.posX = 0
+		cl.posY = 0
+		cl.baseline = 0
+		cl.intrGen = 0
+		cl.cacheGen = 0
+		cl.cacheLen = 0
+		cl.cacheNext = 0
+		if cl.extraIdx != 0 {
+			v.coldLayoutExtras[cl.extraIdx] = coldLayoutExtra{}
+		}
+		if cl.gridIdx != 0 {
+			g := &v.coldGrids[cl.gridIdx]
+			g.colLen = 0
+			g.rowLen = 0
+			g.autoRow = Track{}
+			g.autoCol = Track{}
+			g.flow = 0
+			g.flags = 0
+		}
+		if cl.anchorIdx != 0 {
+			v.freeColdAnchor(cl)
+		}
+		if cl.stickyIdx != 0 {
+			v.coldStickies[cl.stickyIdx].flags &^= stickyActive
+		}
+		if cl.hookIdx != 0 {
+			hk := &v.nodeHooks[cl.hookIdx]
+			hk.custom = nil
+			if hk.onLayout != nil {
+				hk.onLayout = nil
+				removeNodeIDFromSlice(&v.onLayoutNodes, hk.node)
+			}
+			if hk.interactIdx != 0 {
+				v.resetNodeInteractOnReuse(hk)
+			}
+			if hk.drawIdx != 0 {
+				nd := &v.drawNodes[hk.drawIdx]
+				nd.drawFn = nil
+				nd.overFn = nil
+				nd.dirty = true
+			}
+			if hk.rtAnchorIdx != 0 {
+				sa := &v.rtAnchors[hk.rtAnchorIdx]
+				sa.fn = nil
+				sa.dirty = true
+			}
+		}
+	}
+	if n.coldText != 0 {
+		ct := &v.coldTexts[n.coldText]
+		if ct.color != (Color{}) || ct.opts != (TextOpts{}) {
+			ct.color = Color{}
+			ct.opts = TextOpts{}
+			ct.dirty = true
+			n.dirty |= nodeDirtyLayout | nodeDirtyCommit
+		}
+	}
+}
