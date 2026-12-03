@@ -53,6 +53,7 @@ type Scene struct {
 	fullDamageBuf   [1]image.Rectangle
 	damageOut       []image.Rectangle
 	planFlags       PlanFlags
+	clipTiers       [4]uint16
 	plan            FramePlan
 
 	// Reusable scratch buffers for PassGraph compilation (touched only when passes are active).

@@ -163,11 +163,10 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 
 	layersDirty := false
 	var clipTiersChanged, promotedDirty, passGraphDirty bool
-	var clipTiers [4]uint16
 	if needResolveLayers {
 		s.ensureLayerScratch(nLayers)
 		layersDirty = len(s.prevLayers) != nLayers || structDirty
-		clipTiersChanged, promotedDirty, passGraphDirty, clipTiers = s.resolveLayers(scale, dirtyParamMask, &layersDirty)
+		clipTiersChanged, promotedDirty, passGraphDirty, s.clipTiers = s.resolveLayers(scale, dirtyParamMask, &layersDirty)
 	}
 
 	// Drain chunk removals before scanning live chunks and blur expansion.
@@ -326,7 +325,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 			DirtyPrimitives: sumSlabDirty(slabDirty),
 			DirtyParams:     sumParamDirty(paramDirty),
 			DamageRectCount: len(damageRects),
-			ClipTiers:       clipTiers,
+			ClipTiers:       s.clipTiers,
 		},
 	}
 	s.prevHasPasses = s.hasPasses

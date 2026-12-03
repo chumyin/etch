@@ -1202,3 +1202,43 @@ func TestCompileDirtyFastPathParity(t *testing.T) {
 		t.Fatalf("expected 0 allocs/op on param fast-path Compile, got %v", allocs)
 	}
 }
+
+func TestClipTiersPreservedAcrossNonLayerCompiles(t *testing.T) {
+	s := NewScene(nil)
+	vp := image.Rect(0, 0, 800, 600)
+	col, _ := s.Params().Alloc(ParamEntry{Color: [4]float32{1, 0, 0, 1}})
+	scissorL, _ := s.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerClipRect,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: geom.RectF{X: 0, Y: 0, W: 200, H: 200},
+	})
+	roundedL, _ := s.Layers().Alloc(LayerDesc{
+		Parent:     0,
+		Flags:      LayerVisible | LayerClipRounded,
+		Opacity:    1,
+		Transform:  IdentityTransform(),
+		ClipBounds: geom.RectF{X: 250, Y: 0, W: 200, H: 200},
+		ClipRadii:  [4]float32{8, 8, 8, 8},
+	})
+	c := s.AllocChunk(scissorL, 0, []Primitive{RectPrimitive(scissorL, 10, 10, 50, 50, [4]float32{}, 0, col, 0)})
+	s.AllocChunk(roundedL, 1, []Primitive{RectPrimitive(roundedL, 260, 10, 50, 50, [4]float32{}, 0, col, 0)})
+
+	want := [4]uint16{1, 1, 0, 0}
+	if p := s.Compile(vp, 1, 0); p.Stats.ClipTiers != want {
+		t.Fatalf("initial ClipTiers = %v, want %v", p.Stats.ClipTiers, want)
+	}
+
+	// Mutate only a primitive (needResolveLayers == false): ClipTiers must be preserved.
+	s.PatchPrimitive(c, 0, RectPrimitive(scissorL, 20, 20, 50, 50, [4]float32{}, 0, col, 0))
+	if p := s.Compile(vp, 1, 1); p.Stats.ClipTiers != want {
+		t.Fatalf("ClipTiers after PatchPrimitive = %v, want %v", p.Stats.ClipTiers, want)
+	}
+
+	// Mutate only a param color (needResolveLayers == false): ClipTiers must be preserved.
+	s.Params().SetColor(col, [4]float32{0, 1, 0, 1})
+	if p := s.Compile(vp, 1, 1); p.Stats.ClipTiers != want {
+		t.Fatalf("ClipTiers after SetColor = %v, want %v", p.Stats.ClipTiers, want)
+	}
+}
