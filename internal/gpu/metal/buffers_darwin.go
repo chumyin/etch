@@ -347,27 +347,29 @@ func (r *umaSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 	}
 	r.slotXforms3DDirty[slotIdx] = false
 
-	if r.curveShapes[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveShapes))*curveShapeStrideBytes) || r.slotCurvesDirty[slotIdx] {
-		if len(plan.CurveShapes) > 0 && r.curveShapes[slotIdx].ptr != nil {
-			copy(unsafe.Slice((*scene.CurveShapeGPU)(r.curveShapes[slotIdx].ptr), len(plan.CurveShapes)), plan.CurveShapes)
+	if len(plan.CurveShapes) > 0 {
+		if r.curveShapes[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveShapes))*curveShapeStrideBytes) || r.slotCurvesDirty[slotIdx] {
+			if r.curveShapes[slotIdx].ptr != nil {
+				copy(unsafe.Slice((*scene.CurveShapeGPU)(r.curveShapes[slotIdx].ptr), len(plan.CurveShapes)), plan.CurveShapes)
+			}
 		}
-	}
-	if r.curveSegs[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveSegs))*curveSegStrideBytes) || r.slotCurvesDirty[slotIdx] {
-		if len(plan.CurveSegs) > 0 && r.curveSegs[slotIdx].ptr != nil {
-			copy(unsafe.Slice((*scene.CurveSegGPU)(r.curveSegs[slotIdx].ptr), len(plan.CurveSegs)), plan.CurveSegs)
+		if len(plan.CurveSegs) > 0 && (r.curveSegs[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveSegs))*curveSegStrideBytes) || r.slotCurvesDirty[slotIdx]) {
+			if r.curveSegs[slotIdx].ptr != nil {
+				copy(unsafe.Slice((*scene.CurveSegGPU)(r.curveSegs[slotIdx].ptr), len(plan.CurveSegs)), plan.CurveSegs)
+			}
 		}
-	}
-	if r.curveBands[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveBands))*curveBandStrideBytes) || r.slotCurvesDirty[slotIdx] {
-		if len(plan.CurveBands) > 0 && r.curveBands[slotIdx].ptr != nil {
-			copy(unsafe.Slice((*scene.CurveBandGPU)(r.curveBands[slotIdx].ptr), len(plan.CurveBands)), plan.CurveBands)
+		if len(plan.CurveBands) > 0 && (r.curveBands[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveBands))*curveBandStrideBytes) || r.slotCurvesDirty[slotIdx]) {
+			if r.curveBands[slotIdx].ptr != nil {
+				copy(unsafe.Slice((*scene.CurveBandGPU)(r.curveBands[slotIdx].ptr), len(plan.CurveBands)), plan.CurveBands)
+			}
 		}
-	}
-	if r.curveIndices[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveIndices))*curveIdxStrideBytes) || r.slotCurvesDirty[slotIdx] {
-		if len(plan.CurveIndices) > 0 && r.curveIndices[slotIdx].ptr != nil {
-			copy(unsafe.Slice((*uint32)(r.curveIndices[slotIdx].ptr), len(plan.CurveIndices)), plan.CurveIndices)
+		if len(plan.CurveIndices) > 0 && (r.curveIndices[slotIdx].ensure(r.mtlDev, uint64(len(plan.CurveIndices))*curveIdxStrideBytes) || r.slotCurvesDirty[slotIdx]) {
+			if r.curveIndices[slotIdx].ptr != nil {
+				copy(unsafe.Slice((*uint32)(r.curveIndices[slotIdx].ptr), len(plan.CurveIndices)), plan.CurveIndices)
+			}
 		}
+		r.slotCurvesDirty[slotIdx] = false
 	}
-	r.slotCurvesDirty[slotIdx] = false
 
 	r.slotSynced[slotIdx] = true
 }

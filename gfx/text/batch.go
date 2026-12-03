@@ -7,7 +7,10 @@ import (
 	"sync/atomic"
 )
 
-const preLayoutMinBatch = 16
+const (
+	preLayoutMinBatch = 16
+	docParaMinBatch   = 64
+)
 
 // ConcurrentShaping reports whether parallel text shaping across isolated worker
 // engines is supported and safe on this System.
@@ -229,7 +232,7 @@ type docParaResult struct {
 
 // preShapeParagraphs shapes uncached DocLayout paragraphs in parallel across isolated worker engines.
 func (d *DocLayout) preShapeParagraphs(todo []int) {
-	if len(todo) < preLayoutMinBatch || d.sys == nil || d.sys.closed.Load() || !d.sys.ConcurrentShaping() {
+	if len(todo) < docParaMinBatch || d.sys == nil || d.sys.closed.Load() || !d.sys.ConcurrentShaping() {
 		return
 	}
 	d.sys.mu.Lock()

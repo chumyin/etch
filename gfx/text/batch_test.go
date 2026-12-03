@@ -48,9 +48,9 @@ func TestPreLayoutBatchAndDocLayoutParallel(t *testing.T) {
 		}
 	}
 
-	// Verify DocLayout parallel cold EnsureWindow on 40 paragraphs.
+	// Verify DocLayout parallel cold EnsureWindow on 72 paragraphs.
 	var b strings.Builder
-	for i := range 40 {
+	for i := range 72 {
 		fmt.Fprintf(&b, "Paragraph %02d: mixed 中文段落 formatting and multi-line English prose that wraps inside 420 DIPs.\n", i)
 	}
 	src := NewSource(b.String())
@@ -58,8 +58,8 @@ func TestPreLayoutBatchAndDocLayoutParallel(t *testing.T) {
 	docPar := NewDocLayout(sys, pDoc, src)
 	docSeq := NewDocLayout(seq, pDoc, NewSource(b.String()))
 
-	docPar.EnsureWindow(0, 4000)
-	docSeq.EnsureWindow(0, 4000)
+	docPar.EnsureWindow(0, 8000)
+	docSeq.EnsureWindow(0, 8000)
 
 	if docPar.ParagraphCount() != docSeq.ParagraphCount() || docPar.ShapedCount() == 0 {
 		t.Fatalf("DocLayout counts mismatch: par=(%d/%d) seq=(%d/%d)",

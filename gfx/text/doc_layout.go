@@ -504,8 +504,8 @@ func (d *DocLayout) EnsureWindow(y0, y1 float32) {
 	p0 := d.ParagraphAtY(y0)
 	curY := d.fenwickSum(p0)
 
-	// Cold multi-paragraph windows (>= 16 unshaped paragraphs) shape in parallel.
-	var todo []int
+	// Cold multi-paragraph windows (>= docParaMinBatch unshaped paragraphs) shape in parallel.
+	unshaped := 0
 	scanY := curY
 	for p := p0; p < len(d.paras); p++ {
 		if float32(scanY) >= y1 {
@@ -513,11 +513,23 @@ func (d *DocLayout) EnsureWindow(y0, y1 float32) {
 		}
 		pl := &d.paras[p]
 		if scanY+pl.height > float64(y0) && (!pl.shaped || pl.dirty) {
-			todo = append(todo, p)
+			unshaped++
 		}
 		scanY += pl.height
 	}
-	if len(todo) >= preLayoutMinBatch {
+	if unshaped >= docParaMinBatch && d.sys.ConcurrentShaping() {
+		todo := make([]int, 0, unshaped)
+		scanY = curY
+		for p := p0; p < len(d.paras); p++ {
+			if float32(scanY) >= y1 {
+				break
+			}
+			pl := &d.paras[p]
+			if scanY+pl.height > float64(y0) && (!pl.shaped || pl.dirty) {
+				todo = append(todo, p)
+			}
+			scanY += pl.height
+		}
 		d.preShapeParagraphs(todo)
 		curY = d.fenwickSum(p0)
 	}
