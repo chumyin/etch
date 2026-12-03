@@ -285,6 +285,30 @@ func (s *System) GlyphLocked(f *Font, id uint32, scale, x float32, shade Shade, 
 	return s.glyphLocked(s.eng, f, id, scale, x, shade, opaque, 0, 0, nil)
 }
 
+func recordGlyphEntryLocked(p *AtlasPool, key glyphKey, g GlyphImage, frame uint64, failedBefore int) GlyphImage {
+	e := newAtlasEntry(g, frame)
+	if p.failed == failedBefore { // not left out of a full atlas
+		if !g.OK && g.W == 0 {
+			if p.blankGlyphs >= 2048 {
+				for k, existing := range p.glyphs {
+					if !existing.OK && existing.W == 0 {
+						delete(p.glyphs, k)
+					}
+				}
+				p.blankGlyphs = 0
+			}
+			p.blankGlyphs++
+		}
+		p.glyphs[key] = e
+	} else {
+		if p.outGlyphs == nil {
+			p.outGlyphs = map[glyphKey]struct{}{}
+		}
+		p.outGlyphs[key] = struct{}{}
+	}
+	return e.GlyphImage
+}
+
 // GlyphRetained returns a translation-invariant glyph entry for retained GPU
 // text layers, keyed by font, glyph ID, scale, font-smoothing shade, and
 // subpixel mode (dx = 0).
@@ -359,37 +383,16 @@ func (s *System) glyphRetainedLocked(eng engine, f *Font, id uint32, scale float
 	subpixel := opaque && p.subpixel.Load()
 	face, fallbackFont := fontCacheKey(f)
 	key := glyphKey{face: face, font: fallbackFont, id: id, scale: uint32(scale*256 + 0.5), shade: sh, subpixel: subpixel}
-	e, ok := p.glyphs[key]
-	if !ok {
-		if _, out := p.outGlyphs[key]; out {
-			return GlyphImage{}
-		}
-		failed := p.failed
-		g := s.rasterizeWith(eng, f, id, scale, 0, key.shade, key.subpixel)
-		e = newAtlasEntry(g, frame)
-		if p.failed == failed {
-			if !g.OK && g.W == 0 {
-				if p.blankGlyphs >= 2048 {
-					for k, existing := range p.glyphs {
-						if !existing.OK && existing.W == 0 {
-							delete(p.glyphs, k)
-						}
-					}
-					p.blankGlyphs = 0
-				}
-				p.blankGlyphs++
-			}
-			p.glyphs[key] = e
-		} else {
-			if p.outGlyphs == nil {
-				p.outGlyphs = map[glyphKey]struct{}{}
-			}
-			p.outGlyphs[key] = struct{}{}
-		}
-	} else {
+	if e, ok := p.glyphs[key]; ok {
 		touchEntry(p, e, frame)
+		return e.GlyphImage
 	}
-	return e.GlyphImage
+	if _, out := p.outGlyphs[key]; out {
+		return GlyphImage{}
+	}
+	failed := p.failed
+	g := s.rasterizeWith(eng, f, id, scale, 0, key.shade, key.subpixel)
+	return recordGlyphEntryLocked(p, key, g, frame, failed)
 }
 
 func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque bool, stroke, shadow uint16, derive func(s *System, f *Font, id uint32, scale, dx float32, shade Shade, amount float32) GlyphImage) GlyphImage {
@@ -452,13 +455,15 @@ func (s *System) glyphLocked(eng engine, f *Font, id uint32, scale, x float32, s
 	q, n, carry := s.placeWith(eng, f, scale, subpixel, x)
 	face, fallbackFont := fontCacheKey(f)
 	key := glyphKey{face: face, font: fallbackFont, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: shade, subpixel: subpixel, stroke: stroke, shadow: shadow}
-	e, ok := p.glyphs[key]
-	if !ok {
+	var g GlyphImage
+	if e, ok := p.glyphs[key]; ok {
+		touchEntry(p, e, frame)
+		g = e.GlyphImage
+	} else {
 		if _, out := p.outGlyphs[key]; out {
 			return GlyphImage{}
 		}
 		failed := p.failed
-		var g GlyphImage
 		switch {
 		case stroke > 0:
 			g = derive(s, f, id, scale, float32(q)/float32(n), key.shade, float32(stroke)/16)
@@ -467,30 +472,8 @@ func (s *System) glyphLocked(eng engine, f *Font, id uint32, scale, x float32, s
 		default:
 			g = s.rasterizeWith(eng, f, id, scale, float32(q)/float32(n), key.shade, key.subpixel)
 		}
-		e = newAtlasEntry(g, frame)
-		if p.failed == failed { // not left out of a full atlas
-			if !g.OK && g.W == 0 {
-				if p.blankGlyphs >= 2048 {
-					for k, existing := range p.glyphs {
-						if !existing.OK && existing.W == 0 {
-							delete(p.glyphs, k)
-						}
-					}
-					p.blankGlyphs = 0
-				}
-				p.blankGlyphs++
-			}
-			p.glyphs[key] = e
-		} else {
-			if p.outGlyphs == nil {
-				p.outGlyphs = map[glyphKey]struct{}{}
-			}
-			p.outGlyphs[key] = struct{}{}
-		}
-	} else {
-		touchEntry(p, e, frame)
+		g = recordGlyphEntryLocked(p, key, g, frame, failed)
 	}
-	g := e.GlyphImage
 	g.Left += carry
 	return g
 }
@@ -591,14 +574,7 @@ func (s *System) rasterizeWith(eng engine, f *Font, id uint32, scale, dx float32
 	}
 }
 
-// rasterizeStroke puts the mask of a stroke width pixels wide along the
-// outline of a glyph into the mask atlas (StrokeGlyph).
-func (s *System) rasterizeStroke(f *Font, id uint32, scale, dx float32, shade Shade, width float32) GlyphImage {
-	b := s.eng.glyph(f, id, scale, dx, shade, false)
-	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
-		return GlyphImage{}
-	}
-	b = strokeBitmap(b, width/2)
+func (s *System) uploadMaskBitmap(b bitmap) GlyphImage {
 	if b.w > 2048 || b.h > 2048 {
 		return GlyphImage{}
 	}
@@ -614,6 +590,16 @@ func (s *System) rasterizeStroke(f *Font, id uint32, scale, dx float32, shade Sh
 	}
 }
 
+// rasterizeStroke puts the mask of a stroke width pixels wide along the
+// outline of a glyph into the mask atlas (StrokeGlyph).
+func (s *System) rasterizeStroke(f *Font, id uint32, scale, dx float32, shade Shade, width float32) GlyphImage {
+	b := s.eng.glyph(f, id, scale, dx, shade, false)
+	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
+		return GlyphImage{}
+	}
+	return s.uploadMaskBitmap(strokeBitmap(b, width/2))
+}
+
 // rasterizeShadow puts the mask of a glyph blurred by sigma pixels into
 // the mask atlas (ShadowGlyph).
 func (s *System) rasterizeShadow(f *Font, id uint32, scale, dx float32, shade Shade, sigma float32) GlyphImage {
@@ -621,20 +607,7 @@ func (s *System) rasterizeShadow(f *Font, id uint32, scale, dx float32, shade Sh
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
 		return GlyphImage{}
 	}
-	b = blurBitmap(b, sigma)
-	if b.w > 2048 || b.h > 2048 {
-		return GlyphImage{}
-	}
-	slot, ok := s.alloc(scene.AtlasMask, b.w, b.h)
-	if !ok {
-		return GlyphImage{}
-	}
-	s.pool.Mask.Put(slot, b.pix, b.w)
-	return GlyphImage{
-		OK:   true,
-		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
-		Left: float32(b.left), Top: float32(b.top), Gen: slot.Gen,
-	}
+	return s.uploadMaskBitmap(blurBitmap(b, sigma))
 }
 
 // TextParams returns how renderers correct the coverage of glyphs, as
@@ -657,324 +630,6 @@ func (s *System) alloc(kind scene.AtlasKind, w, h int) (atlas.Slot, bool) {
 	}
 	p.leftOut(kind, w, h)
 	return atlas.Slot{}, false
-}
-
-// Mask returns a coverage mask cached under key in the shape atlas.
-func (s *System) Mask(key uint64, draw func() (w, h int, pix []byte)) GlyphImage {
-	return s.mask(key, draw, true)
-}
-
-// TryMask is Mask without asking for room on miss.
-func (s *System) TryMask(key uint64, draw func() (w, h int, pix []byte)) GlyphImage {
-	return s.mask(key, draw, false)
-}
-
-func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) GlyphImage {
-	s.pool.mu.Lock()
-	defer s.pool.mu.Unlock()
-	p := s.pool
-	frame := p.frame.Load()
-	if e, ok := p.masks[key]; ok {
-		if e.used.Load() != frame {
-			e.used.Store(frame)
-			p.Shape.Touch(atlas.PageID(e.Page), frame)
-		}
-		return e.GlyphImage
-	}
-	if g, ok := p.transient[key]; ok {
-		p.transientUses++
-		return g
-	}
-	if _, out := p.outMasks[key]; out {
-		return GlyphImage{}
-	}
-	last, seen := p.recent[key]
-	lasting := seen && last != frame
-	seenAt := frame
-	if lasting {
-		seenAt--
-	}
-	w, h, pix := draw()
-	if w <= 0 || h <= 0 {
-		return GlyphImage{}
-	}
-	var slot atlas.Slot
-	var ok bool
-	if pix != nil {
-		if lasting {
-			slot, ok = p.Shape.Alloc(w, h, frame)
-			if !ok && p.rooms > 0 {
-				slot, ok = p.Shape.AllocTransient(w, h)
-				if ok {
-					lasting = false
-				}
-			}
-		} else {
-			slot, ok = p.Shape.AllocTransient(w, h)
-		}
-	}
-	if !ok {
-		p.recent[key] = seenAt
-		if !ask {
-			return GlyphImage{}
-		}
-		p.leftOut(scene.AtlasShape, w, h)
-		if p.outMasks == nil {
-			p.outMasks = map[uint64]struct{}{}
-		}
-		p.outMasks[key] = struct{}{}
-		return GlyphImage{}
-	}
-	p.Shape.Put(slot, pix, w)
-	g := GlyphImage{
-		OK: true, Shape: true,
-		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
-		Gen: slot.Gen,
-	}
-	if lasting {
-		delete(p.recent, key)
-		p.masks[key] = newAtlasEntry(g, frame)
-	} else {
-		p.transient[key] = g
-		p.recent[key] = seenAt
-		p.transientUses++
-	}
-	return g
-}
-
-// MaskRetained allocates a coverage mask directly in the lasting zone of ShapeAtlas
-// without waiting for two-frame transient promotion, for retained L1/L2 scenes.
-func (s *System) MaskRetained(key uint64, draw func() (w, h int, pix []byte)) GlyphImage {
-	return s.MaskRetainedOrigin(key, func() (origin [2]float32, w, h int, pix []byte) {
-		w, h, pix = draw()
-		return [2]float32{}, w, h, pix
-	})
-}
-
-// MaskRetainedOrigin allocates a coverage mask directly in ShapeAtlas and
-// retains its logical origin [Left, Top] inside the cached GlyphImage so callers
-// never need to recompute bounds on cache hit.
-func (s *System) MaskRetainedOrigin(key uint64, draw func() (origin [2]float32, w, h int, pix []byte)) GlyphImage {
-	s.pool.mu.Lock()
-	defer s.pool.mu.Unlock()
-	p := s.pool
-	frame := p.frame.Load()
-	if e, ok := p.masks[key]; ok {
-		if e.used.Load() != frame {
-			e.used.Store(frame)
-			p.Shape.Touch(atlas.PageID(e.Page), frame)
-		}
-		return e.GlyphImage
-	}
-	if _, out := p.outMasks[key]; out {
-		return GlyphImage{}
-	}
-	origin, w, h, pix := draw()
-	if w <= 0 || h <= 0 || pix == nil {
-		return GlyphImage{}
-	}
-	slot, ok := p.Shape.Alloc(w, h, frame)
-	if !ok {
-		p.leftOut(scene.AtlasShape, w, h)
-		if p.outMasks == nil {
-			p.outMasks = map[uint64]struct{}{}
-		}
-		p.outMasks[key] = struct{}{}
-		return GlyphImage{}
-	}
-	p.Shape.Put(slot, pix, w)
-	g := GlyphImage{
-		OK: true, Shape: true,
-		Left: origin[0], Top: origin[1],
-		Page: uint16(slot.Page), X: slot.X, Y: slot.Y, W: slot.W, H: slot.H,
-		Gen: slot.Gen,
-	}
-	delete(p.recent, key)
-	delete(p.transient, key)
-	p.masks[key] = newAtlasEntry(g, frame)
-	return g
-}
-
-// ColorSpan overrides glyph color inside rune range [Start, End) with Param (or InlineRGBA when Param == 0).
-type ColorSpan struct {
-	Start      int
-	End        int
-	Param      scene.ParamID
-	InlineRGBA uint32
-}
-
-// ResolveColorAt returns the (param, inlineRGBA) applying to cluster across sorted spans,
-// advancing cursorPtr monotonically when glyphs progress forward in cluster order.
-func ResolveColorAt(spans []ColorSpan, cluster int, defaultParam scene.ParamID, defaultRGBA uint32, cursorPtr *int) (scene.ParamID, uint32) {
-	if len(spans) == 0 {
-		return defaultParam, defaultRGBA
-	}
-	si := 0
-	if cursorPtr != nil {
-		si = *cursorPtr
-	}
-	if si < 0 {
-		si = 0
-	} else if si >= len(spans) {
-		si = len(spans) - 1
-	}
-	if spans[si].Start > cluster {
-		// Fallback to binary search on RTL / out-of-order clusters.
-		lo, hi := 0, si
-		for lo < hi {
-			mid := lo + (hi-lo)/2
-			if spans[mid].End <= cluster {
-				lo = mid + 1
-			} else {
-				hi = mid
-			}
-		}
-		si = lo
-	} else {
-		for si < len(spans) && spans[si].End <= cluster {
-			si++
-		}
-	}
-	if cursorPtr != nil {
-		*cursorPtr = si
-	}
-	if si < len(spans) && cluster >= spans[si].Start && cluster < spans[si].End {
-		return spans[si].Param, spans[si].InlineRGBA
-	}
-	return defaultParam, defaultRGBA
-}
-
-// AppendLinePrimitives appends retained scene.Primitive glyph quads for line li
-// of l in layout-local DIPs at scale pixels per DIP. When colorParam is 0,
-// inlineRGBA sets PrimFlagInlineColor.
-func (s *System) AppendLinePrimitives(dst []scene.Primitive, l *Layout, li int, layerID scene.LayerID, colorParam scene.ParamID, inlineRGBA uint32, scale float32, shade Shade, opaque bool) []scene.Primitive {
-	return s.AppendLinePrimitivesSpanned(dst, l, li, layerID, colorParam, inlineRGBA, nil, scale, shade, opaque)
-}
-
-// AppendLinePrimitivesSpanned appends retained glyph quads for line li, resolving
-// per-cluster colors from sorted spans in one RLock pass per line.
-func (s *System) AppendLinePrimitivesSpanned(dst []scene.Primitive, l *Layout, li int, layerID scene.LayerID, defaultParam scene.ParamID, defaultRGBA uint32, spans []ColorSpan, scale float32, shade Shade, opaque bool) []scene.Primitive {
-	if l == nil || li < 0 || li >= len(l.Lines) || scale <= 0 || s.closed.Load() {
-		return dst
-	}
-	line := &l.Lines[li]
-	if len(line.Glyphs) == 0 {
-		return dst
-	}
-	invScale := 1 / scale
-	scaledQ := uint32(scale*256 + 0.5)
-	p := s.pool
-	subpixelAllowed := opaque && p.subpixel.Load()
-
-	// Pre-narrow sorted spans to [line.Start, line.End).
-	if len(spans) > 0 {
-		lo, hi := 0, len(spans)
-		for lo < hi {
-			mid := lo + (hi-lo)/2
-			if spans[mid].End <= line.Start {
-				lo = mid + 1
-			} else {
-				hi = mid
-			}
-		}
-		spans = spans[lo:]
-		lo, hi = 0, len(spans)
-		for lo < hi {
-			mid := lo + (hi-lo)/2
-			if spans[mid].Start < line.End {
-				lo = mid + 1
-			} else {
-				hi = mid
-			}
-		}
-		spans = spans[:lo]
-	}
-	spanCursor := 0
-
-	var (
-		lastFont     *Font
-		face         glyphFaceKey
-		fallbackFont *Font
-		sh           Shade
-		subpixel     bool
-	)
-
-	p.mu.RLock()
-	rlocked := true
-	frame := p.frame.Load()
-	for i := range line.Glyphs {
-		gl := &line.Glyphs[i]
-		f := gl.Font
-		if f == nil || gl.Object {
-			continue
-		}
-		if f != lastFont {
-			lastFont = f
-			atomic.StoreUint64(&f.lastUsed, s.fontUseSeq.Add(1))
-			sh = f.shadeFor(shade)
-			subpixel = subpixelAllowed
-			face, fallbackFont = fontCacheKey(f)
-		}
-		key := glyphKey{face: face, font: fallbackFont, id: gl.ID, scale: scaledQ, shade: sh, subpixel: subpixel}
-		var img GlyphImage
-		if entry, ok := p.glyphs[key]; ok {
-			touchEntry(p, entry, frame)
-			img = entry.GlyphImage
-		} else if _, out := p.outGlyphs[key]; !out {
-			p.mu.RUnlock()
-			rlocked = false
-			img = s.GlyphRetained(f, gl.ID, scale, shade, opaque)
-			p.mu.RLock()
-			rlocked = true
-			frame = p.frame.Load()
-		}
-		if !img.OK {
-			continue
-		}
-		cParam, cRGBA := defaultParam, defaultRGBA
-		if len(spans) > 0 {
-			cParam, cRGBA = ResolveColorAt(spans, line.GlyphCluster(*gl), defaultParam, defaultRGBA, &spanCursor)
-		}
-		dst = appendRetainedGlyphPrimitive(dst, img, gl.X, line.GlyphY(*gl), invScale, layerID, cParam, cRGBA)
-	}
-	if rlocked {
-		p.mu.RUnlock()
-	}
-	return dst
-}
-
-func appendRetainedGlyphPrimitive(dst []scene.Primitive, img GlyphImage, x, y, invScale float32, layerID scene.LayerID, colorParam scene.ParamID, inlineRGBA uint32) []scene.Primitive {
-	flags := img.PrimitiveFlags() | scene.PrimFlagSnapText
-	if colorParam == 0 {
-		flags |= scene.PrimFlagInlineColor
-	}
-	pr := scene.GlyphPrimitive(
-		layerID,
-		img.AtlasKind(),
-		img.Page,
-		x+img.Left*invScale, y+img.Top*invScale,
-		float32(img.W)*invScale, float32(img.H)*invScale,
-		float32(img.X), float32(img.Y), float32(img.W), float32(img.H),
-		flags,
-		colorParam,
-	)
-	pr.InlineColor = inlineRGBA
-	return append(dst, pr)
-}
-
-// Unkeep lets the masks cached under keys go as the atlas makes room for
-// the frame being painted (MakeRoom), unless it draws them again first.
-func (s *System) Unkeep(keys []uint64) {
-	s.pool.mu.Lock()
-	defer s.pool.mu.Unlock()
-	p := s.pool
-	frame := p.frame.Load()
-	for _, k := range keys {
-		if e, ok := p.masks[k]; ok && e.used.Load() == frame {
-			e.used.Store(0)
-			p.recent[k] = frame - 1
-		}
-	}
 }
 
 // GlyphBitmap rasterizes a glyph of f for drawing on the CPU, as the text

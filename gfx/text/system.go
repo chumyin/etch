@@ -1,0 +1,679 @@
+package text
+
+import (
+	"bytes"
+	"cmp"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/scene"
+)
+
+type engineBox struct {
+	e          engine
+	concurrent bool
+}
+
+// System lays out text and rasterizes glyphs with the system's own text
+// engine. Use Shared.
+type System struct {
+	mu               sync.Mutex // guards layouts, fonts, shaping scratch, and decoration metrics (always lock before pool.mu)
+	eng              engine
+	concurrentRaster bool // initialized before engReady.Store(true)
+	engReady         atomic.Bool
+	engBox           atomic.Pointer[engineBox]
+	closed           atomic.Bool
+	lockedLayout     bool // protected by pool.mu across Lock/Unlock for non-concurrent engines
+	// uiFamily is the family system-ui stands for where the engine does
+	// not know it (SetUIFamily), and rendering the desktop's settings for
+	// rasterizing text, if the app gave them (SetFontRendering).
+	uiFamily  string
+	rendering *[3]string
+	// families are the system's font families as FontFamilies last listed
+	// them, while listed; RegisterFont forgets them, counting familiesGen.
+	families    []FontFamily
+	listed      bool
+	familiesGen uint64
+	// lang is the language of texts whose style names none (SetLanguage).
+	lang string
+	// apart is a System New made, which takes the app's fonts
+	// (RegisterAppFont) itself: appFonts of them so far.
+	apart           bool
+	sharedPool      bool
+	hasPrivateFonts bool
+	id              uint64
+	appFonts        int
+	// closer has the engine of a System New made close once the System is
+	// unreachable (closeWhenUnreachable), so that apps that make none do
+	// not link closing engines; closeNow closes it at once instead
+	// (CloseEngine).
+	closer   func(s *System)
+	closeNow func()
+	// fonts caches the font of each style.
+	fonts map[Style]*Font
+
+	// Layouts are kept by recency within a memory budget, not by how
+	// many frames a scrolling window has drawn.
+	layouts        map[Params]*cached
+	oldest, newest *cached
+	layoutBytes    int
+	frame          uint64
+	layoutTTL      uint64
+	// made counts the layouts made (LayoutsMade), and gen the times the
+	// system forgot its layouts (Generation).
+	made, gen  uint64
+	fontUseSeq atomic.Uint64
+
+	// Fonts and glyph/shape atlases live in pool so multiple Systems (windows,
+	// flyouts) on one GPU device can share warm glyph and color atlas pages.
+	pool *AtlasPool
+	// MaskAtlas, ShapeAtlas, and ColorAtlas expose the pool's paged atlases.
+	MaskAtlas, ShapeAtlas, ColorAtlas *atlas.PagedAtlas
+	// Buffers layouts reuse: the first runes of clusters (line), and the
+	// advances and text of a line ending with an ellipsis (ellipsize).
+	starts     []int
+	advances   []float32
+	ellipsized []rune
+	// marks caches the width of the ellipsis of each style.
+	marks map[markKey]float32
+}
+
+type markKey struct {
+	style Style
+	mark  string // Params.Ellipsis
+	rtl   bool
+	// space keys the advance of a space of the style instead (tabStop).
+	space bool
+}
+
+// cached is a layout, with room for one line, as most layouts have, and
+// the frame that used it last.
+type cached struct {
+	layout     Layout
+	line       [1]Line
+	used       uint64
+	bytes      int
+	prev, next *cached
+}
+
+var nextSystemID atomic.Uint64
+
+var shared = sync.OnceValue(newSystem)
+
+func newSystem() *System {
+	return newSystemWithPool(nil)
+}
+
+func newSystemWithPool(pool *AtlasPool) *System {
+	sharedPool := pool != nil
+	if pool == nil {
+		pool = NewAtlasPool(AtlasPoolOptions{})
+	}
+	return &System{
+		id:         nextSystemID.Add(1),
+		sharedPool: sharedPool,
+		fonts:      map[Style]*Font{},
+		layouts:    map[Params]*cached{},
+		marks:      map[markKey]float32{},
+		pool:       pool,
+		MaskAtlas:  pool.Mask,
+		ShapeAtlas: pool.Shape,
+		ColorAtlas: pool.Color,
+	}
+}
+
+// Pool returns the AtlasPool backing this System's glyph, shape, and color sheets.
+func (s *System) Pool() *AtlasPool { return s.pool }
+
+// Pin pins the page holding g against eviction and shrink until Unpin is called
+// a matching number of times.
+func (s *System) Pin(g GlyphImage) bool { return s.pool.Pin(g) }
+
+// Unpin decrements the pin count on the page holding g.
+func (s *System) Unpin(g GlyphImage) bool { return s.pool.Unpin(g) }
+
+// Shared returns the process-wide text system.
+func Shared() *System { return shared() }
+
+// New returns a text system apart from the shared one with an isolated AtlasPool.
+func New() *System {
+	s := newSystemWithPool(nil)
+	s.apart = true
+	s.closer = closeWhenUnreachable
+	return s
+}
+
+// NewWithPool returns a text system with its own layout caches that shares pool's
+// glyph, shape, and color atlas pages with other Systems on the same GPU device.
+func NewWithPool(pool *AtlasPool) *System {
+	s := newSystemWithPool(pool)
+	s.apart = true
+	s.closer = closeWhenUnreachable
+	return s
+}
+
+// Reuse readies a System New made, which a window drew in, for another
+// window, as a Tester takes the one an earlier Tester left.
+func (s *System) Reuse() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lang != "" {
+		s.lang = ""
+		s.gen++
+		s.clearLayouts()
+		clear(s.marks)
+	}
+	if k, ok := s.eng.(shapingKeeper); ok {
+		k.releaseShaping()
+	}
+	s.frame += liveLayoutFrames
+	if !s.sharedPool {
+		s.pool.mu.Lock()
+		s.pool.resetAllLocked()
+		s.MaskAtlas, s.ShapeAtlas, s.ColorAtlas = s.pool.Mask, s.pool.Shape, s.pool.Color
+		s.pool.mu.Unlock()
+	} else {
+		s.lang = ""
+		clear(s.fonts)
+	}
+}
+
+// appFonts are the fonts the app registered for all its text
+// (RegisterAppFont), which each System New makes takes in turn, each
+// once: register serializes RegisterAppFont, which leaves out a font
+// already there.
+var appFonts struct {
+	mu       sync.Mutex
+	register sync.Mutex
+	fonts    []appFontData
+}
+
+type appFontData struct {
+	data   []byte
+	family string
+}
+
+// RegisterAppFont registers a font in Shared, as its RegisterFont does,
+// and in every System New makes: before it lays out text, or at its next
+// layout when it was made before. A Tester's window, which shapes in a
+// System of its own, then draws the app's fonts as its windows do.
+//
+// Registering again the same data under the same family does nothing:
+// each System, Shared too, would otherwise register it again, as a test
+// package's Testers each would (#1902). The data is kept, and must not
+// change afterwards.
+func RegisterAppFont(data []byte, family string) error {
+	appFonts.register.Lock()
+	defer appFonts.register.Unlock()
+	if hasAppFont(data, family) {
+		return nil
+	}
+	if err := Shared().RegisterFont(data, family); err != nil {
+		return err
+	}
+	appFonts.mu.Lock()
+	appFonts.fonts = append(appFonts.fonts, appFontData{data, family})
+	appFonts.mu.Unlock()
+	return nil
+}
+
+// hasAppFont reports whether the app registered data under family
+// already (RegisterAppFont).
+func hasAppFont(data []byte, family string) bool {
+	appFonts.mu.Lock()
+	defer appFonts.mu.Unlock()
+	return slices.ContainsFunc(appFonts.fonts, func(f appFontData) bool {
+		return f.family == family && bytes.Equal(f.data, data)
+	})
+}
+
+// takeAppFonts registers in a System New made the app's fonts registered
+// since it last looked (RegisterAppFont). s.mu is held.
+func (s *System) takeAppFonts() {
+	if !s.apart {
+		return
+	}
+	appFonts.mu.Lock()
+	fonts := appFonts.fonts[s.appFonts:]
+	s.appFonts = len(appFonts.fonts)
+	appFonts.mu.Unlock()
+	if len(fonts) == 0 {
+		return
+	}
+	for _, f := range fonts {
+		// Shared's engine read it already.
+		_ = s.engine().register(f.data, f.family)
+	}
+	s.fontsChanged()
+}
+
+// engine starts the system's text engine on first use. s.mu must be held.
+func (s *System) engine() engine {
+	if s.eng == nil {
+		s.start(newEngine())
+	} else if !s.engReady.Load() {
+		s.concurrentRaster = isConcurrentRaster(s.eng)
+		s.engBox.Store(&engineBox{e: s.eng, concurrent: s.concurrentRaster})
+		s.engReady.Store(true)
+	}
+	return s.eng
+}
+
+// ensureEngine initializes s.eng if needed without requiring callers to hold s.mu.
+// Returns nil after CloseEngine. Must never be called while holding pool.mu.
+func (s *System) ensureEngine() engine {
+	if s.closed.Load() {
+		return nil
+	}
+	if box := s.engBox.Load(); box != nil {
+		return box.e
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed.Load() {
+		return nil
+	}
+	return s.engine()
+}
+
+// start makes e the system's engine. The engine of a System New made
+// closes once the System is unreachable (closer); Shared's lives as long
+// as the process. s.mu must be held.
+func (s *System) start(e engine) {
+	s.eng = e
+	s.concurrentRaster = isConcurrentRaster(e)
+	if s.closer != nil {
+		s.closer(s)
+	}
+	if u, ok := e.(uiFamilySetter); ok {
+		u.setUIFamily(s.uiFamily)
+	}
+	if f, ok := e.(fontRenderer); ok && s.rendering != nil {
+		r := s.rendering
+		f.setFontRendering(r[0], r[1], r[2])
+	}
+	s.engBox.Store(&engineBox{e: e, concurrent: s.concurrentRaster})
+	s.engReady.Store(true)
+}
+
+// maxFonts is how many Fonts an engine keeps before the System lets them
+// go: a Font holds a font of the system at one size.
+const maxFonts = 512
+
+// fontForgetter is an engine whose Fonts the System lets go of when they
+// are many. forgetFonts forgets the Fonts made so far without releasing
+// their native fonts, which layouts kept elsewhere may still draw with;
+// releaseFonts releases those of the Fonts nothing refers to anymore
+// (nativeFonts).
+type fontForgetter interface {
+	fontCount() int
+	forgetFonts()
+	releaseFonts()
+}
+
+// engineCloser is an engine holding what a System New made gives back
+// once unreachable: a Tester's window makes one, and a test binary
+// hundreds, which on Linux kept as many Pango font maps, each with a
+// thread of fontconfig's (#1902). close releases it on a cleanup
+// goroutine of the runtime (closeWhenUnreachable), when nothing uses the
+// engine anymore; the engine must not refer to its System, which would
+// then stay reachable for good. Layouts kept elsewhere may still hold its
+// Fonts (nativeFonts.closeFonts).
+type engineCloser interface{ close() }
+
+// closeWhenUnreachable has the engine of s closed once s is unreachable.
+func closeWhenUnreachable(s *System) {
+	if c, ok := s.eng.(engineCloser); ok {
+		left := runtime.AddCleanup(s, closeEngine, c)
+		s.closeNow = func() {
+			left.Stop()
+			closeEngine(c)
+		}
+	}
+}
+
+// CloseEngine closes the engine of a System New made at once, on the
+// caller's goroutine, rather than once the System is unreachable on a
+// cleanup goroutine of the runtime, as package ui does with the text
+// systems of ended Testers it doesn't keep. Nothing may use the System
+// after.
+func (s *System) CloseEngine() {
+	s.mu.Lock()
+	s.pool.mu.Lock()
+	s.closed.Store(true)
+	s.engBox.Store(nil)
+	s.engReady.Store(false)
+	f := s.closeNow
+	s.closeNow = nil
+	if f != nil {
+		f()
+	}
+	s.eng = nil
+	s.pool.mu.Unlock()
+	s.mu.Unlock()
+}
+
+// closeEngine closes an engine whose System is unreachable, one engine at
+// a time (closing).
+func closeEngine(e engineCloser) {
+	closing.Lock()
+	defer closing.Unlock()
+	e.close()
+}
+
+// shapingKeeper is an engine that keeps what shaping a text took across
+// frames: endFrame runs after each frame, and releaseShaping as windows go
+// idle.
+type shapingKeeper interface {
+	endFrame()
+	releaseShaping()
+}
+
+// uiFamilySetter is an engine that takes the family of the desktop's
+// interface font from the app.
+type uiFamilySetter interface{ setUIFamily(family string) }
+
+// fontRenderer is an engine that takes the desktop's settings for
+// rasterizing text from the app (platform.FontRendering).
+type fontRenderer interface {
+	setFontRendering(antialias, hinting, subpixels string)
+}
+
+// SetFontRendering sets how text is rasterized where the system's text
+// stack does not know the desktop's settings, as Pango on Linux:
+// antialiasing ("none", "gray" or "subpixel"), hinting ("none", "slight",
+// "medium" or "full") and the order of the screen's subpixels ("rgb",
+// "bgr", "vrgb" or "vbgr"), "" for the default. Other engines ignore it.
+func (s *System) SetFontRendering(antialias, hinting, subpixels string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := [3]string{antialias, hinting, subpixels}
+	if s.rendering != nil && *s.rendering == r {
+		return
+	}
+	s.rendering = &r
+	// An engine started already takes them now, and forgets what it drew.
+	if f, ok := s.eng.(fontRenderer); ok {
+		f.setFontRendering(antialias, hinting, subpixels)
+		s.gen++
+		clear(s.fonts)
+		s.clearLayouts()
+		clear(s.marks)
+		s.pool.mu.Lock()
+		if s.pool != nil {
+			if s.pool.Mask != nil {
+				s.pool.Mask.ForceReset()
+			}
+			if s.pool.Color != nil {
+				s.pool.Color.ForceReset()
+			}
+			clear(s.pool.glyphs)
+			s.pool.blankGlyphs = 0
+			clear(s.pool.places)
+			clear(s.pool.runs)
+			s.pool.forgetLeftOutKind(scene.AtlasMask)
+			s.pool.forgetLeftOutKind(scene.AtlasColor)
+		}
+		s.pool.mu.Unlock()
+	}
+}
+
+// SetUIFamily sets the family "system-ui" stands for where the system's
+// text stack does not know the desktop's interface font, as Pango on
+// Linux, which finds fontconfig's default sans-serif. Other engines ignore
+// it.
+func (s *System) SetUIFamily(family string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if family == s.uiFamily {
+		return
+	}
+	s.uiFamily = family
+	// An engine started already takes it now, and forgets what it found.
+	if u, ok := s.eng.(uiFamilySetter); ok {
+		u.setUIFamily(family)
+		s.gen++
+		clear(s.fonts)
+		s.clearLayouts()
+		clear(s.marks)
+	}
+}
+
+// SetLanguage sets the language of the texts whose Style names none, a
+// BCP 47 tag, or "" for none: the system's text stack then picks glyphs
+// and fallback fonts as it does by default, by the user's settings. The
+// ui package sets the language the app shows. The layouts made before are
+// made anew (Generation).
+func (s *System) SetLanguage(tag string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if tag == s.lang {
+		return
+	}
+	s.lang = tag
+	s.gen++
+	s.clearLayouts()
+	clear(s.marks)
+}
+
+// Language returns the language SetLanguage set.
+func (s *System) Language() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lang
+}
+
+// SetLayoutTTL configures an optional idle frame TTL for cached layouts in s.
+// Zero (the default) disables frame-count expiry so retained layouts rely on
+// memory budgets and explicit ReleaseShaping/Forget calls.
+func (s *System) SetLayoutTTL(frames uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.layoutTTL = frames
+}
+
+// RegisterFont adds a TrueType or OpenType font (or collection) to the
+// fonts text can use, under family, or the font's own family name when
+// family is empty.
+func (s *System) RegisterFont(data []byte, family string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.engine().register(data, family); err != nil {
+		return err
+	}
+	s.hasPrivateFonts = true
+	s.fontsChanged()
+	return nil
+}
+
+// fontsChanged forgets what the fonts registered so far made. s.mu is
+// held.
+func (s *System) fontsChanged() {
+	// The system's families may hold the app's under their own names.
+	s.families, s.listed = nil, false
+	s.familiesGen++
+	s.gen++
+	clear(s.fonts)
+	s.clearLayouts()
+	clear(s.marks)
+}
+
+// A FontFamily is a font family text can use.
+type FontFamily struct {
+	Name string
+	// Monospaced is whether its regular font gives every character the
+	// same advance.
+	Monospaced bool
+	// Registered is whether the app registered it (RegisterFont).
+	Registered bool
+}
+
+// FontFamilies lists the families text can use: the app's registered ones
+// first, under the names it gave them, or their own when it gave none,
+// then the system's, each once and sorted without regard to case. The
+// system's are listed once, outside the lock, and kept until RegisterFont.
+func (s *System) FontFamilies() []FontFamily {
+	s.mu.Lock()
+	s.takeAppFonts()
+	app := s.engine().appFamilies()
+	system, listed, gen := s.families, s.listed, s.familiesGen
+	var list func() []FontFamily
+	if !listed {
+		list = s.eng.systemFamilies()
+	}
+	s.mu.Unlock()
+	if !listed {
+		if list != nil {
+			system = list()
+		}
+		s.mu.Lock()
+		if s.familiesGen == gen {
+			s.families, s.listed = system, true
+		}
+		s.mu.Unlock()
+	}
+	seen := map[string]int{} // the index of each family, by lowercased name
+	var out []FontFamily
+	add := func(families []FontFamily, registered bool) {
+		from := len(out)
+		for _, f := range families {
+			key := strings.ToLower(f.Name)
+			i, ok := seen[key]
+			switch {
+			case f.Name == "":
+			case !ok:
+				f.Registered = registered
+				seen[key] = len(out)
+				out = append(out, f)
+			case i >= from:
+				// Fonts of one family, as its bold after its regular: it is
+				// monospaced if one of them is.
+				out[i].Monospaced = out[i].Monospaced || f.Monospaced
+			}
+		}
+		slices.SortFunc(out[from:], func(a, b FontFamily) int {
+			return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.Name, b.Name))
+		})
+	}
+	add(app, true)
+	add(system, false)
+	return out
+}
+
+// Preload starts the text engine and finds the system UI font, which the
+// first layout otherwise waits for.
+func (s *System) Preload() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.font(Style{})
+}
+
+// forgetAll lets go of the fonts and what refers to them.
+func (s *System) forgetAll(f fontForgetter) {
+	s.gen++
+	s.clearLayouts()
+	clear(s.marks)
+	clear(s.fonts)
+	if !s.sharedPool {
+		s.pool.mu.Lock()
+		clear(s.pool.glyphs)
+		s.pool.blankGlyphs = 0
+		clear(s.pool.places)
+		clear(s.pool.runs)
+		s.pool.mu.Unlock()
+	}
+	f.forgetFonts()
+}
+
+// Forget lets go of what the System can make again: layouts, fonts, glyphs,
+// as the system runs short of memory.
+func (s *System) Forget() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f, ok := s.eng.(fontForgetter); ok {
+		s.forgetAll(f)
+		f.releaseFonts()
+	}
+}
+
+// EndFrame forgets evicted fonts, oversized cached layouts, and optional TTL
+// entries after each frame. Shared AtlasPool frame counters are stepped once by
+// the pool owner via AtlasPool.EndFrame.
+func (s *System) EndFrame() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.sharedPool {
+		s.pool.EndFrame()
+	}
+
+	s.frame++
+	if k, ok := s.eng.(shapingKeeper); ok {
+		k.endFrame()
+	}
+	f, ok := s.eng.(fontForgetter)
+	if ok {
+		f.releaseFonts()
+	}
+	if ok && f.fontCount() > maxFonts {
+		if trimmer, ok := s.eng.(fontTrimmer); ok {
+			evicted := trimmer.trimFonts(3 * maxFonts / 4)
+			if len(evicted) > 0 {
+				gone := make(map[*Font]struct{}, len(evicted))
+				for _, ef := range evicted {
+					gone[ef] = struct{}{}
+				}
+				for k, sf := range s.fonts {
+					if _, ok := gone[sf]; ok {
+						delete(s.fonts, k)
+					}
+				}
+				if s.pool != nil {
+					s.pool.mu.Lock()
+					s.pool.deleteFontEntriesLocked(evicted)
+					s.pool.mu.Unlock()
+				}
+			}
+		} else {
+			s.forgetAll(f)
+			return
+		}
+	}
+	for s.oldest != nil && s.overLayoutBudget(0) {
+		s.removeLayout(s.oldest)
+	}
+	if s.layoutTTL > 0 {
+		for s.oldest != nil && s.frame-s.oldest.used > s.layoutTTL {
+			s.removeLayout(s.oldest)
+		}
+	}
+}
+
+// ReleaseShaping lets go of what the engine keeps of text shaped lately, and
+// shrinks oversized transient shape atlases while keeping glyph atlases warm.
+func (s *System) ReleaseShaping() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if k, ok := s.eng.(shapingKeeper); ok {
+		k.releaseShaping()
+	}
+	s.pool.mu.Lock()
+	s.pool.shrinkShapeAtlasLocked()
+	s.pool.mu.Unlock()
+}
+
+// TrimMemory releases shaping state and shrinks unpinned cold glyph, shape,
+// and color atlas pages under memory pressure.
+func (s *System) TrimMemory() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if k, ok := s.eng.(shapingKeeper); ok {
+		k.releaseShaping()
+	}
+	s.pool.mu.Lock()
+	s.pool.shrinkAtlasesLocked()
+	s.pool.mu.Unlock()
+}

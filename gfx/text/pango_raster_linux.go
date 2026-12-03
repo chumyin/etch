@@ -1,0 +1,359 @@
+//go:build linux && !android && (amd64 || arm64)
+
+package text
+
+import (
+	"math"
+	"unsafe"
+)
+
+// scaledFont returns the cairo font of f at scale pixels per DIP, with the
+// context's options, but grayscale antialiasing instead of subpixel unless
+// subpixel.
+func (e *pangoEngine) scaledFont(f *Font, scale float32, subpixel bool) uintptr {
+	key := scaledKey{f, scale, subpixel}
+	if sf, ok := e.scaled[key]; ok {
+		return sf
+	}
+	l := &pangoLib
+	if len(e.scaled) >= 256 {
+		for _, sf := range e.scaled {
+			l.cairoScaledFontDestroy(sf)
+		}
+		clear(e.scaled)
+	}
+	src := l.fontGetScaledFont(f.native)
+	if src == 0 {
+		return 0
+	}
+	var m cairoMatrix
+	l.cairoScaledFontMatrix(src, &m)
+	s := float64(scale)
+	m.xx, m.yx, m.xy, m.yy = m.xx*s, m.yx*s, m.xy*s, m.yy*s
+	identity := cairoMatrix{xx: 1, yy: 1}
+	opts := l.cairoFontOptionsCreate()
+	l.cairoScaledFontOptions(src, opts)
+	if !subpixel && e.antialias != cairoAntialiasNone {
+		// Also where the desktop's settings leave antialiasing to
+		// fontconfig (cairo's default), which may give the font subpixel
+		// antialiasing (rgba): cairo would draw the glyph so, and draw
+		// would take its colored coverage for a color glyph's, white
+		// whatever the text's color (#1426). Fonts fontconfig draws
+		// without antialiasing keep it off.
+		l.cairoFontOptionsAntialias(opts, cairoAntialiasGray)
+	}
+	face := l.cairoScaledFontFace(src)
+	// The grayscale face has no fontconfig subpixel order.
+	if !subpixel && l.fcPatternAddInteger != nil {
+		var original uintptr
+		l.gObjectGetPointer(f.native, "pattern", &original, 0)
+		if original == 0 {
+			l.cairoFontOptionsDestroy(opts)
+			return 0
+		}
+		pattern := l.fcPatternDuplicate(original)
+		if pattern == 0 {
+			l.cairoFontOptionsDestroy(opts)
+			return 0
+		}
+		l.fcPatternDel(pattern, "rgba")
+		l.fcPatternAddInteger(pattern, "rgba", fcRGBANone)
+		face = l.cairoFontFaceFromPattern(pattern)
+		l.fcPatternDestroy(pattern)
+		if face == 0 {
+			l.cairoFontOptionsDestroy(opts)
+			return 0
+		}
+		defer l.cairoFontFaceDestroy(face)
+	}
+	sf := l.cairoScaledFontCreate(face, &m, &identity, opts)
+	l.cairoFontOptionsDestroy(opts)
+	if sf == 0 || l.cairoScaledFontStatus(sf) != cairoStatusSuccess {
+		if sf != 0 {
+			l.cairoScaledFontDestroy(sf)
+		}
+		return 0
+	}
+	e.scaled[key] = sf
+	return sf
+}
+
+// textParams leaves coverage as it is: cairo blends glyphs in sRGB space,
+// as renderers do, with subpixel antialiasing where the desktop's settings
+// ask for it.
+func (e *pangoEngine) textParams() (TextParams, bool) {
+	return TextParams{}, e.antialias == cairoAntialiasSubpixel
+}
+
+// positions puts glyphs on whole pixels, as GTK does: Pango rounds their
+// positions, and labels sit on whole pixels.
+func (e *pangoEngine) positions(*Font, float32, bool) (int, bool) { return 1, true }
+
+// decorate places underlines and strikethroughs as GTK draws a label's
+// (PangoRenderer): at the positions and thicknesses of the run's font,
+// whole pixels, from the label's baseline, an underline along the ink and
+// advances of the run, a strikethrough along its ink.
+func (e *pangoEngine) decorate(r decoRange) []Stroke {
+	s := r.scale
+	base := e.baseline(r.baseline() * s)
+	var out []Stroke
+	r.runs(func(f *Font, i, j int) {
+		ink0, ink1 := float32(math.MaxFloat32), float32(-math.MaxFloat32)
+		for _, g := range r.line.Glyphs[i:j] {
+			if a, b, ok := e.ink(f, g.ID); ok {
+				ink0, ink1 = min(ink0, g.X+a), max(ink1, g.X+b)
+			}
+		}
+		x0, x1 := r.span(i, j)
+		top, thick := f.strikeTop, f.strikeThick
+		if r.d == Underline {
+			top, thick = f.underlineTop, f.underlineThick
+			x0, x1 = min(x0, ink0), max(x1, ink1)
+		} else {
+			if ink0 > ink1 {
+				return
+			}
+			x0, x1 = ink0, ink1
+		}
+		st := Stroke{X0: (r.x + x0) * s, X1: (r.x + x1) * s, Top: base - top*s, Bottom: base - top*s + thick*s}
+		// Runs whose lines meet make one, as PangoRenderer draws them.
+		if n := len(out); n > 0 && out[n-1].Top == st.Top && out[n-1].Bottom == st.Bottom {
+			out[n-1].X1 = max(out[n-1].X1, st.X1)
+			return
+		}
+		out = append(out, st)
+	})
+	return out
+}
+
+// join: cairo adds the coverage of a run's glyphs before compositing it.
+func (e *pangoEngine) join() bool { return true }
+
+// ink returns how far left and right of its origin a glyph's ink reaches,
+// in DIPs.
+func (e *pangoEngine) ink(f *Font, id uint32) (a, b float32, ok bool) {
+	if id == pangoGlyphEmpty || id&pangoGlyphUnknow != 0 {
+		return 0, 0, false
+	}
+	idx := ((f.native >> 4) ^ uintptr(id)*2654435761) & 255
+	ce := &e.inkCache[idx]
+	if ce.font == f.native && ce.id == id {
+		return ce.a, ce.b, ce.ok
+	}
+	e.cs.call4(pangoLib.symFontGetGlyphExtents, f.native, uintptr(id), uintptr(unsafe.Pointer(&e.inkScratch)), 0)
+	if e.inkScratch.width <= 0 {
+		*ce = pangoInkCacheEntry{font: f.native, id: id}
+		return 0, 0, false
+	}
+	a = float32(e.inkScratch.x) / pangoScale
+	b = float32(e.inkScratch.x+e.inkScratch.width) / pangoScale
+	*ce = pangoInkCacheEntry{font: f.native, id: id, ok: true, a: a, b: b}
+	return a, b, true
+}
+
+// baseline is the whole pixel at or above y, as a GTK label's.
+func (e *pangoEngine) baseline(y float32) float32 { return float32(math.Floor(float64(y) + 1e-3)) }
+
+func (e *pangoEngine) glyph(f *Font, id uint32, scale, dx float32, _ Shade, subpixel bool) bitmap {
+	if id == pangoGlyphEmpty {
+		return bitmap{}
+	}
+	if id&pangoGlyphUnknow != 0 {
+		return missingGlyphTofu(f, scale)
+	}
+	if subpixel && e.antialias == cairoAntialiasSubpixel && f.colorKnown && !f.color {
+		return e.draw(f, id, scale, dx, true)
+	}
+	b := e.draw(f, id, scale, dx, false)
+	if b.pix != nil {
+		f.color, f.colorKnown = b.color, true
+	}
+	if b.color || b.pix == nil || !subpixel || e.antialias != cairoAntialiasSubpixel {
+		return b
+	}
+	return e.draw(f, id, scale, dx, true)
+}
+
+func (e *pangoEngine) getScratchSurface(w, h int) (surface, cr uintptr, data *byte, stride int, owned bool) {
+	l := &pangoLib
+	if w > 1024 || h > 1024 {
+		s := l.cairoImageSurfaceCreate(cairoFormatARGB32, int32(w), int32(h))
+		if s == 0 {
+			return 0, 0, nil, 0, true
+		}
+		c := l.cairoCreate(s)
+		if c == 0 {
+			l.cairoSurfaceDestroy(s)
+			return 0, 0, nil, 0, true
+		}
+		l.cairoSetSourceRGBA(c, 1, 1, 1, 1)
+		return s, c, l.cairoImageSurfaceData(s), int(l.cairoImageSurfaceStride(s)), true
+	}
+	if e.scratchSurf == 0 || int32(w) > e.scratchW || int32(h) > e.scratchH {
+		e.resetScratchCr()
+		if e.scratchSurf != 0 {
+			l.cairoSurfaceDestroy(e.scratchSurf)
+			e.scratchSurf = 0
+		}
+		sw := max(e.scratchW, int32(w))
+		sh := max(e.scratchH, int32(h))
+		e.scratchSurf = l.cairoImageSurfaceCreate(cairoFormatARGB32, sw, sh)
+		if e.scratchSurf == 0 {
+			e.scratchW, e.scratchH = 0, 0
+			e.scratchData, e.scratchStride = nil, 0
+			return 0, 0, nil, 0, false
+		}
+		e.scratchW, e.scratchH = sw, sh
+		e.scratchData = l.cairoImageSurfaceData(e.scratchSurf)
+		e.scratchStride = int(l.cairoImageSurfaceStride(e.scratchSurf))
+	} else {
+		e.cs.call1(l.symCairoSurfaceFlush, e.scratchSurf)
+		if e.scratchData != nil && e.scratchStride > 0 {
+			rowBytes := w * 4
+			if rowBytes*2 < e.scratchStride {
+				buf := unsafe.Slice(e.scratchData, e.scratchStride*h)
+				for y := range h {
+					off := y * e.scratchStride
+					clear(buf[off : off+rowBytes])
+				}
+			} else {
+				clear(unsafe.Slice(e.scratchData, e.scratchStride*h))
+			}
+		}
+	}
+	if e.scratchCr == 0 {
+		e.scratchCr = l.cairoCreate(e.scratchSurf)
+		if e.scratchCr == 0 {
+			return 0, 0, nil, 0, false
+		}
+		l.cairoSetSourceRGBA(e.scratchCr, 1, 1, 1, 1)
+		e.scratchSF = 0
+	}
+	return e.scratchSurf, e.scratchCr, e.scratchData, e.scratchStride, false
+}
+
+// draw rasterizes a glyph with cairo: with subpixel antialiasing if
+// subpixel, else in grayscale, or in color for color fonts.
+func (e *pangoEngine) draw(f *Font, id uint32, scale, dx float32, subpixel bool) bitmap {
+	sf := e.scaledFont(f, scale, subpixel)
+	if sf == 0 {
+		return bitmap{}
+	}
+	l := &pangoLib
+	e.glyphScratch = cairoGlyph{index: uint64(id)}
+	e.cs.call4(l.symCairoScaledFontExtents, sf, uintptr(unsafe.Pointer(&e.glyphScratch)), 1, uintptr(unsafe.Pointer(&e.extScratch)))
+	ext := e.extScratch
+	if ext.width <= 0 || ext.height <= 0 {
+		return bitmap{}
+	}
+	// The LCD filter spreads subpixel glyphs a pixel further.
+	pad := 1
+	if subpixel {
+		pad = 2
+	}
+	left := int(math.Floor(ext.xBearing+float64(dx))) - pad
+	top := int(math.Floor(ext.yBearing)) - pad
+	right := int(math.Ceil(ext.xBearing+ext.width+float64(dx))) + pad
+	bottom := int(math.Ceil(ext.yBearing+ext.height)) + pad
+	w, h := right-left, bottom-top
+	if w > 2048 || h > 2048 {
+		return bitmap{}
+	}
+	surface, cr, data, stride, scratchOwned := e.getScratchSurface(w, h)
+	if surface == 0 || cr == 0 || data == nil {
+		return bitmap{}
+	}
+	if scratchOwned {
+		defer func() {
+			l.cairoDestroy(cr)
+			l.cairoSurfaceDestroy(surface)
+		}()
+		e.cs.call2(l.symCairoSetScaledFont, cr, sf)
+	} else if sf != e.scratchSF {
+		e.cs.call2(l.symCairoSetScaledFont, cr, sf)
+		e.scratchSF = sf
+	}
+	e.glyphScratch.x, e.glyphScratch.y = float64(dx)-float64(left), -float64(top)
+	e.cs.call3(l.symCairoShowGlyphs, cr, uintptr(unsafe.Pointer(&e.glyphScratch)), 1)
+	e.cs.call1(l.symCairoSurfaceFlush, surface)
+	src := unsafe.Slice(data, stride*h)
+	if subpixel {
+		// White glyphs with subpixel antialiasing: the coverage of each
+		// subpixel in R, G and B (B, G, R in memory).
+		b := bitmap{left: left, top: top, w: w, h: h, pix: make([]byte, 4*w*h), subpixel: true}
+		for y := range h {
+			row := src[y*stride:]
+			for x := range w {
+				p, q := b.pix[4*(y*w+x):], row[4*x:]
+				p[0], p[1], p[2] = q[2], q[1], q[0]
+				p[3] = uint8((uint16(q[0]) + uint16(q[1]) + uint16(q[2]) + 1) / 3)
+			}
+		}
+		return b
+	}
+	// White glyphs of a plain font come out gray: B, G, R and A (in
+	// memory order) are the same, and the alpha is the coverage. Others
+	// are colored.
+	color := false
+	if !f.colorKnown || f.color {
+		for y := 0; y < h && !color; y++ {
+			row := src[y*stride : y*stride+4*w]
+			for x := 0; x < 4*w; x += 4 {
+				if a := row[x+3]; row[x] != a || row[x+1] != a || row[x+2] != a {
+					color = true
+					break
+				}
+			}
+		}
+	}
+	b := bitmap{left: left, top: top, w: w, h: h, color: color}
+	if color {
+		b.pix = make([]byte, 4*w*h)
+		for y := range h {
+			row := src[y*stride:]
+			for x := range w {
+				p, q := b.pix[4*(y*w+x):], row[4*x:]
+				p[0], p[1], p[2], p[3] = q[2], q[1], q[0], q[3]
+			}
+		}
+		return b
+	}
+	b.pix = make([]byte, w*h)
+	for y := range h {
+		row := src[y*stride : y*stride+4*w]
+		dst := b.pix[y*w : (y+1)*w]
+		for x := range w {
+			dst[x] = row[4*x+3]
+		}
+	}
+	return b
+}
+
+// missingGlyphTofu draws a 1px rectangular outline so missing characters render
+// visibly on minimal Linux systems instead of disappearing as blank whitespace.
+func missingGlyphTofu(f *Font, scale float32) bitmap {
+	em := float32(12)
+	capH := float32(9)
+	if f != nil && f.Size > 0 {
+		em = f.Size
+		if f.CapHeight > 0 {
+			capH = f.CapHeight
+		} else if f.Ascent > 0 {
+			capH = f.Ascent * 0.72
+		} else {
+			capH = em * 0.72
+		}
+	}
+	w := max(int(math.Round(float64(em*0.56*scale))), 4)
+	h := max(int(math.Round(float64(capH*scale))), 6)
+	pix := make([]byte, w*h)
+	for x := range w {
+		pix[x] = 220
+		pix[(h-1)*w+x] = 220
+	}
+	for y := range h {
+		pix[y*w] = 220
+		pix[y*w+w-1] = 220
+	}
+	return bitmap{left: max(int(math.Round(float64(0.06*em*scale))), 1), top: -h, w: w, h: h, pix: pix}
+}
