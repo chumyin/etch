@@ -438,7 +438,7 @@ func (s *Surface) postFn() func(func()) {
 
 // AttachContent implements content.Content and adapts conn onto AttachTarget.
 func (s *Surface) AttachContent(conn *content.Conn) {
-	if s.detached.Load() {
+	if s == nil || s.detached.Load() {
 		return
 	}
 	var target SurfaceTarget
@@ -475,11 +475,11 @@ func (s *Surface) AttachContent(conn *content.Conn) {
 
 // AttachTarget attaches a standalone SurfaceTarget (with optional RenderHost and no window chrome).
 func (s *Surface) AttachTarget(target SurfaceTarget) {
-	if s.detached.Load() {
+	if s == nil || s.detached.Load() {
 		return
 	}
 	if !s.rt.RegisterSurface(s) {
-		s.detached.Store(true)
+		s.Detach()
 		return
 	}
 	tCopy := target
@@ -558,6 +558,11 @@ func (s *Surface) AttachTarget(target SurfaceTarget) {
 			return next, nil
 		}
 	}
+	if s.driver != nil {
+		s.driver.Destroy()
+		s.driver = nil
+	}
+	s.driverW, s.driverH, s.driverScale = 0, 0, 0
 	s.driver = gpu.NewSurfaceDriver(s.sc, s.rt.Resources(), r, factory)
 	s.resizeDriverIfNeeded(initW, initH, initS)
 
@@ -583,11 +588,17 @@ func (s *Surface) AttachTarget(target SurfaceTarget) {
 
 // DispatchEvent feeds one SurfaceEvent directly into a Surface without a content.Conn.
 func (s *Surface) DispatchEvent(ev geom.SurfaceEvent) geom.EventOutcome {
+	if s == nil {
+		return platform.OutcomeIgnored
+	}
 	return s.handleEvent(ev)
 }
 
 // StepFrame executes one frame render directly against the Surface's driver.
 func (s *Surface) StepFrame(ev geom.SurfaceEvent) {
+	if s == nil {
+		return
+	}
 	ev.Kind = geom.SurfaceFrame
 	s.renderFrame(ev)
 }
@@ -624,6 +635,9 @@ func (s *Surface) Resize(widthDIP, heightDIP float64, scale float32) {
 
 // SetEnv applies an updated geom.Env snapshot directly to a standalone Surface.
 func (s *Surface) SetEnv(env geom.Env, mask geom.EnvMask) {
+	if s == nil {
+		return
+	}
 	s.handleEnvChanged(env, mask)
 }
 
@@ -773,6 +787,9 @@ func (s *Surface) callFrameNow() {
 // RequestFrame asks the attached RenderHost for the next frame on the main thread,
 // coalescing duplicate requests until the next SurfaceFrame executes.
 func (s *Surface) RequestFrame(reason probe.WakeReason) {
+	if s == nil {
+		return
+	}
 	s.requestFrameOnMain(reason)
 }
 
@@ -1544,6 +1561,10 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 				layers := plan.CompositorLayers
 				if len(layers) > 0 || s.hadCompLayers {
 					syncComp(layers)
+					if s.detached.Load() {
+						s.inRenderFrame.Store(false)
+						return platform.OutcomeHandled
+					}
 					s.hadCompLayers = len(layers) > 0
 				}
 			}
@@ -1738,7 +1759,7 @@ func (s *Surface) scheduleResidencyTimer(nextCheck time.Duration) {
 
 // EvalResidency evaluates scheduled idle/hidden residency transitions using s.nowFn().
 func (s *Surface) EvalResidency() geom.ResidencyTier {
-	if s.detached.Load() {
+	if s == nil || s.detached.Load() {
 		return s.ResidencyTier()
 	}
 	tier, nextCheck, changed := s.residency.Eval(s.nowFn())
@@ -1751,11 +1772,14 @@ func (s *Surface) EvalResidency() geom.ResidencyTier {
 
 // MemoryWarning drops caches under OS memory pressure immediately.
 func (s *Surface) MemoryWarning() {
+	if s == nil {
+		return
+	}
 	s.setMemoryWarning(true)
 }
 
 func (s *Surface) setMemoryWarning(syncRuntime bool) {
-	if s.detached.Load() {
+	if s == nil || s.detached.Load() {
 		return
 	}
 	tier, nextCheck, changed := s.residency.SetLowMemory(true, s.nowFn())
@@ -1767,7 +1791,7 @@ func (s *Surface) setMemoryWarning(syncRuntime bool) {
 
 // ClearMemoryWarning exits low-memory pressure state cleanly.
 func (s *Surface) ClearMemoryWarning() {
-	if s.detached.Load() {
+	if s == nil || s.detached.Load() {
 		return
 	}
 	tier, nextCheck, changed := s.residency.SetLowMemory(false, s.nowFn())
@@ -1780,7 +1804,7 @@ func (s *Surface) ClearMemoryWarning() {
 // Capture returns the latest rendered surface pixels in premultiplied RGBA8
 // without mutating the live Scene's incremental dirty tracking or DamageTracker.
 func (s *Surface) Capture() (width, height int, rgba []byte) {
-	if s.detached.Load() || s.driver == nil {
+	if s == nil || s.detached.Load() || s.driver == nil {
 		return 0, 0, nil
 	}
 	w, h := max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1)
@@ -1844,7 +1868,7 @@ func captureReadbackTight(rr gpu.ReadbackRenderer, w, h int, scratch *[]byte) (r
 // Detach releases the SurfaceDriver, cancels any residency timer, unregisters from
 // Runtime, and closes owned Runtime resources if NewSurface allocated it.
 func (s *Surface) Detach() {
-	if s.detached.Swap(true) {
+	if s == nil || s.detached.Swap(true) {
 		return
 	}
 	if s.shortcutCapture {
@@ -1857,9 +1881,15 @@ func (s *Surface) Detach() {
 	s.timerMu.Lock()
 	if s.resTimer != nil {
 		s.resTimer.Stop()
+		s.resTimer = nil
 	}
+	s.timerGen++
 	s.timerActive = false
 	s.timerMu.Unlock()
+
+	s.frameRequested.Store(false)
+	s.framePosted.Store(false)
+	s.drawableWaitPosted.Store(false)
 
 	onDetach := s.cb.OnDetach
 	s.cb = Callbacks{}
@@ -1870,6 +1900,7 @@ func (s *Surface) Detach() {
 		s.driver.Destroy()
 		s.driver = nil
 	}
+	s.driverW, s.driverH, s.driverScale = 0, 0, 0
 	s.overlay.free(s.sc)
 	if s.hitIndex != nil {
 		s.hitIndex.Reset()
@@ -1883,11 +1914,19 @@ func (s *Surface) Detach() {
 	s.scopeMu.Lock()
 	s.pendingScopes.Drain(nil)
 	s.scopeMu.Unlock()
+	s.lastHit = hit.RouterResult{}
+	s.hasPointerPos = false
+	s.lastPointerX = 0
+	s.lastPointerY = 0
 	s.pendingInputNS = 0
 	s.frameRebuiltScopes = 0
 	s.coldResumeNext = true
 	s.hasLastMemSample = false
 	s.lastMemSample = probe.MemSample{}
+	s.captureBuf = nil
+	s.textPrimScratch = nil
+	s.textSelScratch = nil
+	s.textRectScratch = nil
 	s.target.Store(nil)
 	if c := s.conn.Swap(nil); c != nil {
 		c.Changed = nil
