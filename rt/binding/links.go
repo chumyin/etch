@@ -47,13 +47,15 @@ const (
 	linkParamBitActive
 )
 
-// LinkSpec maps a scalar Motion track, Look channel, or ScalarID through [InMin..InMax] ->
-// [OutMin..OutMax] directly onto a GPU slot.
+// LinkSpec maps a scalar Motion track, Look channel, ScalarID, or ExprID through
+// [InMin..InMax] -> [OutMin..OutMax] (or direct identity when Expr != 0 and InMin == InMax)
+// directly onto a GPU slot.
 type LinkSpec struct {
 	Motion      motion.TrackID
 	Look        LookID
 	Channel     LookChannel
 	Scalar      ScalarID
+	Expr        ExprID
 	TargetKind  LinkTargetKind
 	LayerBind   LayerBindingID
 	ColorBind   ColorBindingID
@@ -100,6 +102,9 @@ func (t *Table) attachLinkDeps(id LinkID, spec LinkSpec) uint32 {
 	if _, scSlot := t.scalarSlotFor(spec.Scalar); scSlot != nil {
 		scSlot.linkDeps = appendUniqueID(scSlot.linkDeps, id)
 	}
+	if _, ex := t.exprSlotFor(spec.Expr); ex != nil {
+		t.addExprEdgeUnique(&ex.outLinkHead, uint32(id))
+	}
 	return targGen
 }
 
@@ -109,6 +114,9 @@ func (t *Table) detachLinkDeps(id LinkID, lk *linkSlot) {
 	}
 	if _, scSlot := t.scalarSlotFor(lk.spec.Scalar); scSlot != nil {
 		scSlot.linkDeps = swapRemoveID(scSlot.linkDeps, id)
+	}
+	if _, ex := t.exprSlotFor(lk.spec.Expr); ex != nil {
+		t.removeExprEdge(&ex.outLinkHead, uint32(id))
 	}
 	if lk.spec.Motion.IsValid() {
 		t.motionLinks = swapRemoveID(t.motionLinks, id)
@@ -304,7 +312,10 @@ func (t *Table) evalLinkValue(mot *motion.Manager, lk *linkSlot) (out float32, s
 	wasDirty := lk.dirty
 	lk.dirty = false
 	srcVal := float32(0)
-	if lk.spec.Motion.IsValid() && mot != nil {
+	hasExpr := lk.spec.Expr != 0
+	if hasExpr {
+		srcVal, srcActive = t.exprValueAndActive(lk.spec.Expr)
+	} else if lk.spec.Motion.IsValid() && mot != nil {
 		srcVal, _ = mot.Value(lk.spec.Motion)
 		srcActive = mot.IsActive(lk.spec.Motion)
 	} else if lk.spec.Scalar != 0 {
@@ -319,15 +330,22 @@ func (t *Table) evalLinkValue(mot *motion.Manager, lk *linkSlot) (out float32, s
 		srcActive = look.active
 	}
 	lk.lastSrc = srcVal
-	norm := float32(0)
 	span := lk.spec.InMax - lk.spec.InMin
-	if span != 0 {
-		norm = (srcVal - lk.spec.InMin) / span
+	if hasExpr && span == 0 {
+		out = srcVal
+		if lk.spec.Clamp {
+			out = clamp01f(out)
+		}
+	} else {
+		norm := float32(0)
+		if span != 0 {
+			norm = (srcVal - lk.spec.InMin) / span
+		}
+		if lk.spec.Clamp {
+			norm = clamp01f(norm)
+		}
+		out = lk.spec.OutMin + (lk.spec.OutMax-lk.spec.OutMin)*norm
 	}
-	if lk.spec.Clamp {
-		norm = clamp01f(norm)
-	}
-	out = lk.spec.OutMin + (lk.spec.OutMax-lk.spec.OutMin)*norm
 	changed = out != lk.last || srcActive != lk.lastActive || wasDirty
 	lk.last = out
 	lk.lastActive = srcActive

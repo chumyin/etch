@@ -109,6 +109,7 @@ type scalarSlot struct {
 	brushDeps    []BrushBindingID
 	linkDeps     []LinkID
 	scopeDeps    []uint32
+	exprHead     uint32
 }
 
 func (t *Table) scalarSlotFor(id ScalarID) (uint32, *scalarSlot) {
@@ -143,10 +144,7 @@ func (t *Table) AddScalar(initial float32) ScalarID {
 		idx = uint32(len(t.scalars))
 		t.scalars = append(t.scalars, scalarSlot{})
 	}
-	gen := (t.scalars[idx].gen + 1) & lookGenMask
-	if gen == 0 {
-		gen = 1
-	}
+	gen := nextGen12(t.scalars[idx].gen)
 	t.scalars[idx] = scalarSlot{alive: true, gen: gen, value: initial}
 	return makeScalarID(idx, gen)
 }
@@ -236,6 +234,7 @@ func (t *Table) FreeScalar(mot *motion.Manager, id ScalarID) {
 		t.activeScalars = swapRemoveID(t.activeScalars, idx)
 	}
 	t.markScalarDepsDirty(idx, true)
+	t.freeExprEdgeList(&s.exprHead)
 	gen := s.gen
 	*s = scalarSlot{gen: gen}
 	t.freeScalars = append(t.freeScalars, idx)
@@ -251,6 +250,9 @@ func (t *Table) markScalarDepsDirty(idx uint32, markScopes bool) {
 	}
 	for _, lk := range s.linkDeps {
 		t.markLinkDirty(lk)
+	}
+	for edge := s.exprHead; edge != 0; edge = t.exprEdges[edge].next {
+		t.markExprDirty(t.exprEdges[edge].target, false)
 	}
 	if markScopes {
 		for _, scID := range s.scopeDeps {

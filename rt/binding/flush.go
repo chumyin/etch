@@ -54,6 +54,20 @@ func (t *Table) syncExternalMotion(mot *motion.Manager) {
 			}
 		}
 	}
+	for _, idx := range t.trackExprs {
+		e := &t.exprs[idx]
+		if !e.alive || e.spec.Op != ExprMotion || !e.spec.Motion.IsValid() {
+			continue
+		}
+		v, ok := mot.Value(e.spec.Motion)
+		if snapped || mot.IsActive(e.spec.Motion) || (ok && v != e.value) {
+			t.markExprDirty(idx, false)
+			if !e.inActiveList {
+				e.inActiveList = true
+				t.activeExprs = append(t.activeExprs, idx)
+			}
+		}
+	}
 	for _, cid := range t.trackColors {
 		cb := &t.colors[cid]
 		if !cb.alive {
@@ -85,9 +99,7 @@ func (t *Table) flushActiveLooks(mot *motion.Manager) {
 		l := &t.looks[id]
 		if !l.alive {
 			l.inActiveList = false
-			last := len(t.activeLooks) - 1
-			t.activeLooks[i] = t.activeLooks[last]
-			t.activeLooks = t.activeLooks[:last]
+			t.activeLooks = swapRemoveAt(t.activeLooks, i)
 			continue
 		}
 		changed := l.dirty
@@ -116,9 +128,7 @@ func (t *Table) flushActiveLooks(mot *motion.Manager) {
 		}
 		if !nowActive && !l.dirty {
 			l.inActiveList = false
-			last := len(t.activeLooks) - 1
-			t.activeLooks[i] = t.activeLooks[last]
-			t.activeLooks = t.activeLooks[:last]
+			t.activeLooks = swapRemoveAt(t.activeLooks, i)
 			continue
 		}
 		i++
@@ -131,9 +141,7 @@ func (t *Table) flushActiveScalars(mot *motion.Manager) {
 		s := &t.scalars[idx]
 		if !s.alive {
 			s.inActiveList = false
-			last := len(t.activeScalars) - 1
-			t.activeScalars[i] = t.activeScalars[last]
-			t.activeScalars = t.activeScalars[:last]
+			t.activeScalars = swapRemoveAt(t.activeScalars, i)
 			continue
 		}
 		changed := s.dirty
@@ -158,9 +166,7 @@ func (t *Table) flushActiveScalars(mot *motion.Manager) {
 		}
 		if !nowActive && !s.dirty {
 			s.inActiveList = false
-			last := len(t.activeScalars) - 1
-			t.activeScalars[i] = t.activeScalars[last]
-			t.activeScalars = t.activeScalars[:last]
+			t.activeScalars = swapRemoveAt(t.activeScalars, i)
 			continue
 		}
 		i++
@@ -176,6 +182,11 @@ func (t *Table) flushColorBinding(sc *scene.Scene, mot *motion.Manager, id Color
 	cb.dirty = false
 	opActive := cb.spec.OpacityMotion.IsValid() && mot != nil && mot.IsActive(cb.spec.OpacityMotion)
 	mixActive := cb.spec.MixMotion.IsValid() && mot != nil && mot.IsActive(cb.spec.MixMotion)
+	if !mixActive && cb.spec.MixExpr != 0 {
+		if _, ex := t.exprSlotFor(cb.spec.MixExpr); ex != nil && ex.active {
+			mixActive = true
+		}
+	}
 	cb.lastMotion = opActive || mixActive
 	if cb.lastMotion && !cb.inMotionList {
 		cb.inMotionList = true
@@ -191,7 +202,9 @@ func (t *Table) flushColorBinding(sc *scene.Scene, mot *motion.Manager, id Color
 	col := t.resolveColorFromBase(baseCol, cb.spec.Hover, cb.spec.Press, cb.spec.Focus, cb.spec.Disabled, cb.spec.Look, cb.spec.Mix)
 	if cb.spec.MixTarget != 0 || cb.spec.HasMixColor {
 		w := float32(0)
-		if cb.spec.MixMotion.IsValid() && mot != nil {
+		if cb.spec.MixExpr != 0 {
+			w = clamp01f(t.exprValueOrZero(cb.spec.MixExpr))
+		} else if cb.spec.MixMotion.IsValid() && mot != nil {
 			if v, ok := mot.Value(cb.spec.MixMotion); ok {
 				w = clamp01f(v)
 			}
@@ -452,12 +465,18 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 	// Detect external track mutations/snaps (SetSpringTarget, ApplyScroll, SetSpringValue, etc.) once per mutation.
 	t.syncExternalMotion(mot)
 
-	// 1. Update active Looks and Scalars from their motion tracks.
+	// 1. Update active Looks and Scalars from their motion tracks, then evaluate dirty Expr DAGs in topological order.
 	if len(t.activeLooks) > 0 {
 		t.flushActiveLooks(mot)
 	}
 	if len(t.activeScalars) > 0 {
 		t.flushActiveScalars(mot)
+	}
+	if len(t.activeExprs) > 0 {
+		t.flushActiveExprs(mot)
+	}
+	if len(t.dirtyExprs) > 0 {
+		t.flushExprs(mot)
 	}
 
 	// 2. Evaluate only targets touched by dirty, active, or recently freed Tier-2 Links.
@@ -481,9 +500,7 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 			if int(cid) < len(t.colors) {
 				t.colors[cid].inMotionList = false
 			}
-			last := len(t.motionColors) - 1
-			t.motionColors[i] = t.motionColors[last]
-			t.motionColors = t.motionColors[:last]
+			t.motionColors = swapRemoveAt(t.motionColors, i)
 			continue
 		}
 		if t.colors[cid].flushEpoch != t.flushEpoch {
@@ -493,9 +510,7 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 		}
 		if !t.colors[cid].lastMotion {
 			t.colors[cid].inMotionList = false
-			last := len(t.motionColors) - 1
-			t.motionColors[i] = t.motionColors[last]
-			t.motionColors = t.motionColors[:last]
+			t.motionColors = swapRemoveAt(t.motionColors, i)
 			continue
 		}
 		i++
@@ -529,9 +544,7 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 			if int(lid) < len(t.layers) {
 				t.layers[lid].inMotionList = false
 			}
-			last := len(t.motionLayers) - 1
-			t.motionLayers[i] = t.motionLayers[last]
-			t.motionLayers = t.motionLayers[:last]
+			t.motionLayers = swapRemoveAt(t.motionLayers, i)
 			continue
 		}
 		if t.layers[lid].flushEpoch != t.flushEpoch {
@@ -541,9 +554,7 @@ func (t *Table) Flush(sc *scene.Scene, mot *motion.Manager, _ time.Duration) (pa
 		}
 		if !t.layers[lid].lastMotion {
 			t.layers[lid].inMotionList = false
-			last := len(t.motionLayers) - 1
-			t.motionLayers[i] = t.motionLayers[last]
-			t.motionLayers = t.motionLayers[:last]
+			t.motionLayers = swapRemoveAt(t.motionLayers, i)
 			continue
 		}
 		i++

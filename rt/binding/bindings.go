@@ -21,6 +21,7 @@ type ColorBindingSpec struct {
 	MixMotion      motion.TrackID
 	Scalars        [4]float32
 	MixScalar      ScalarID
+	MixExpr        ExprID
 	MixTarget      TokenID
 	MixColor       [4]float32 // literal premultiplied RGBA mix target when MixTarget == 0 && HasMixColor
 	HasMixColor    bool
@@ -55,6 +56,11 @@ func (t *Table) attachColorDeps(id ColorBindingID, spec ColorBindingSpec) {
 			scSlot.colorDeps = appendUniqueID(scSlot.colorDeps, id)
 		}
 	}
+	if spec.MixExpr != 0 {
+		if _, ex := t.exprSlotFor(spec.MixExpr); ex != nil {
+			t.addExprEdgeUnique(&ex.outColorHead, uint32(id))
+		}
+	}
 	if spec.OpacityMotion.IsValid() || spec.MixMotion.IsValid() {
 		t.trackColors = appendUniqueID(t.trackColors, id)
 	}
@@ -74,6 +80,16 @@ func (t *Table) detachColorDeps(id ColorBindingID, spec ColorBindingSpec) {
 			scSlot.colorDeps = swapRemoveID(scSlot.colorDeps, id)
 		}
 	}
+	if spec.MixExpr != 0 {
+		if _, ex := t.exprSlotFor(spec.MixExpr); ex != nil {
+			t.addExprEdgeUnique(&ex.outColorHead, uint32(id))
+		}
+	}
+	if spec.MixExpr != 0 {
+		if _, ex := t.exprSlotFor(spec.MixExpr); ex != nil {
+			t.removeExprEdge(&ex.outColorHead, uint32(id))
+		}
+	}
 	if spec.OpacityMotion.IsValid() || spec.MixMotion.IsValid() {
 		t.trackColors = swapRemoveID(t.trackColors, id)
 	}
@@ -89,10 +105,7 @@ func (t *Table) AddColorBinding(spec ColorBindingSpec) ColorBindingID {
 		id = ColorBindingID(len(t.colors))
 		t.colors = append(t.colors, colorBindSlot{})
 	}
-	gen := t.colors[id].gen + 1
-	if gen == 0 {
-		gen = 1
-	}
+	gen := nextGen32(t.colors[id].gen)
 	t.colors[id] = colorBindSlot{alive: true, gen: gen, spec: spec}
 	t.attachColorDeps(id, spec)
 	t.markColorDirty(id)
@@ -209,10 +222,7 @@ func (t *Table) AddBrushBinding(spec BrushBindingSpec) BrushBindingID {
 		id = BrushBindingID(len(t.brushes))
 		t.brushes = append(t.brushes, brushBindSlot{})
 	}
-	gen := t.brushes[id].gen + 1
-	if gen == 0 {
-		gen = 1
-	}
+	gen := nextGen32(t.brushes[id].gen)
 	t.brushes[id] = brushBindSlot{alive: true, gen: gen, spec: spec}
 	t.attachBrushDeps(id, spec)
 	t.markBrushDirty(id)
@@ -329,10 +339,7 @@ func (t *Table) AddLayerBinding(spec LayerBindingSpec) LayerBindingID {
 		id = LayerBindingID(len(t.layers))
 		t.layers = append(t.layers, layerBindSlot{})
 	}
-	gen := t.layers[id].gen + 1
-	if gen == 0 {
-		gen = 1
-	}
+	gen := nextGen32(t.layers[id].gen)
 	hasTracks := layerSpecHasTracks(spec)
 	t.layers[id] = layerBindSlot{alive: true, gen: gen, hasMotionTracks: hasTracks, spec: spec}
 	if _, l := t.lookSlotFor(spec.Look); l != nil {

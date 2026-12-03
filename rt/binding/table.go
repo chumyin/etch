@@ -28,6 +28,22 @@ func unpackGenID(id uint32) (idx, gen uint32) {
 func makeLookID(idx, gen uint32) LookID     { return LookID(packGenID(idx, gen)) }
 func makeScalarID(idx, gen uint32) ScalarID { return ScalarID(packGenID(idx, gen)) }
 
+func nextGen12(prev uint32) uint32 {
+	g := (prev + 1) & lookGenMask
+	if g == 0 {
+		g = 1
+	}
+	return g
+}
+
+func nextGen32(prev uint32) uint32 {
+	g := prev + 1
+	if g == 0 {
+		g = 1
+	}
+	return g
+}
+
 // Dense handle types (0 is unset/invalid). LookID and ScalarID pack a 12-bit generation
 // and 20-bit slot index so freed slots never alias active handles.
 type (
@@ -109,22 +125,31 @@ type Table struct {
 	brushes []brushBindSlot
 	layers  []layerBindSlot
 	links   []linkSlot
+	exprs   []exprSlot
 
-	freeTokens  []TokenID
-	freeLooks   []uint32
-	freeScalars []uint32
-	freeColors  []ColorBindingID
-	freeBrushes []BrushBindingID
-	freeLayers  []LayerBindingID
-	freeLinks   []LinkID
+	freeTokens    []TokenID
+	freeLooks     []uint32
+	freeScalars   []uint32
+	freeColors    []ColorBindingID
+	freeBrushes   []BrushBindingID
+	freeLayers    []LayerBindingID
+	freeLinks     []LinkID
+	freeExprs     []uint32
+	exprEdges     []exprEdge
+	freeExprEdges []uint32
 
 	dirtyColors              []ColorBindingID
 	dirtyBrushes             []BrushBindingID
 	dirtyLayers              []LayerBindingID
 	dirtyLinks               []LinkID
+	dirtyExprs               []uint32
 	activeLooks              []uint32
 	activeScalars            []uint32
+	activeExprs              []uint32
 	trackScalars             []uint32
+	trackExprs               []uint32
+	evalExprSubgraph         []uint32
+	exprQueue                []uint32
 	motionColors             []ColorBindingID
 	trackColors              []ColorBindingID
 	motionLayers             []LayerBindingID
@@ -169,18 +194,20 @@ type Table struct {
 // NewTable constructs a binding Table with reserved sentinel 0 slots.
 func NewTable() *Table {
 	return &Table{
-		epoch:   1,
-		tokens:  make([]tokenSlot, 1, 32),
-		looks:   make([]lookSlot, 1, 32),
-		scalars: make([]scalarSlot, 1, 32),
-		colors:  make([]colorBindSlot, 1, 32),
-		brushes: make([]brushBindSlot, 1, 16),
-		layers:  make([]layerBindSlot, 1, 32),
-		links:   make([]linkSlot, 1, 16),
+		epoch:     1,
+		tokens:    make([]tokenSlot, 1, 32),
+		looks:     make([]lookSlot, 1, 32),
+		scalars:   make([]scalarSlot, 1, 32),
+		colors:    make([]colorBindSlot, 1, 32),
+		brushes:   make([]brushBindSlot, 1, 16),
+		layers:    make([]layerBindSlot, 1, 32),
+		links:     make([]linkSlot, 1, 16),
+		exprs:     make([]exprSlot, 1, 32),
+		exprEdges: make([]exprEdge, 1, 64),
 	}
 }
 
-// Reset clears all tokens, looks, scalars, bindings, links, and scratch buffers cleanly.
+// Reset clears all tokens, looks, scalars, expressions, bindings, links, and scratch buffers cleanly.
 func (t *Table) Reset() {
 	if t == nil {
 		return
@@ -206,13 +233,24 @@ func (t *Table) Reset() {
 	clear(t.links[1:])
 	t.links = t.links[:1]
 	t.freeLinks = t.freeLinks[:0]
+	clear(t.exprs[1:])
+	t.exprs = t.exprs[:1]
+	t.freeExprs = t.freeExprs[:0]
+	clear(t.exprEdges[1:])
+	t.exprEdges = t.exprEdges[:1]
+	t.freeExprEdges = t.freeExprEdges[:0]
 	t.dirtyColors = t.dirtyColors[:0]
 	t.dirtyBrushes = t.dirtyBrushes[:0]
 	t.dirtyLayers = t.dirtyLayers[:0]
 	t.dirtyLinks = t.dirtyLinks[:0]
+	t.dirtyExprs = t.dirtyExprs[:0]
 	t.activeLooks = t.activeLooks[:0]
 	t.activeScalars = t.activeScalars[:0]
+	t.activeExprs = t.activeExprs[:0]
 	t.trackScalars = t.trackScalars[:0]
+	t.trackExprs = t.trackExprs[:0]
+	t.evalExprSubgraph = t.evalExprSubgraph[:0]
+	t.exprQueue = t.exprQueue[:0]
 	t.motionColors = t.motionColors[:0]
 	t.trackColors = t.trackColors[:0]
 	t.motionLayers = t.motionLayers[:0]
@@ -302,6 +340,14 @@ func appendUniqueID[T comparable](dst []T, id T) []T {
 		}
 	}
 	return append(dst, id)
+}
+
+func swapRemoveAt[T any](dst []T, i int) []T {
+	last := len(dst) - 1
+	dst[i] = dst[last]
+	var zero T
+	dst[last] = zero
+	return dst[:last]
 }
 
 func swapRemoveID[T comparable](dst []T, id T) []T {

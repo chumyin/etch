@@ -59,6 +59,7 @@ type lookSlot struct {
 	layerDeps    []LayerBindingID
 	linkDeps     []LinkID
 	scopeDeps    []uint32
+	exprHead     uint32
 }
 
 func (t *Table) lookSlotFor(id LookID) (uint32, *lookSlot) {
@@ -89,10 +90,7 @@ func (t *Table) AddLook(spec LookSpec) LookID {
 		idx = uint32(len(t.looks))
 		t.looks = append(t.looks, lookSlot{})
 	}
-	gen := (t.looks[idx].gen + 1) & lookGenMask
-	if gen == 0 {
-		gen = 1
-	}
+	gen := nextGen12(t.looks[idx].gen)
 	t.looks[idx] = lookSlot{alive: true, gen: gen, spec: spec}
 	return makeLookID(idx, gen)
 }
@@ -114,6 +112,7 @@ func (t *Table) FreeLook(mot *motion.Manager, id LookID) {
 		t.activeLooks = swapRemoveID(t.activeLooks, idx)
 	}
 	t.markLookDepsDirty(idx)
+	t.freeExprEdgeList(&l.exprHead)
 	for _, scID := range l.scopeDeps {
 		t.Scopes.Mark(scID)
 	}
@@ -217,5 +216,8 @@ func (t *Table) markLookDepsDirty(idx uint32) {
 	}
 	for _, lk := range l.linkDeps {
 		t.markLinkDirty(lk)
+	}
+	for edge := l.exprHead; edge != 0; edge = t.exprEdges[edge].next {
+		t.markExprDirty(t.exprEdges[edge].target, false)
 	}
 }
