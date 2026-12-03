@@ -13,7 +13,8 @@ func (e *pangoEngine) shapeWindows(text []rune, style Style, spans []Span, width
 		delta = len(text) - len(last.text)
 		var head []shapedLine
 		head, base, rest = last.reuse(text, spans)
-		appendCloneShapedLines(&out, head, 0)
+		out = make([]shapedLine, 0, len(last.lines)+8)
+		out = append(out, head...)
 	}
 
 	size := longWindowRunes
@@ -50,7 +51,11 @@ windows:
 			for i := range kept {
 				if was := rest(kept[i].end); was != nil {
 					out = out[:len(out)-(len(kept)-1-i)]
-					appendCloneShapedLines(&out, was, delta)
+					if delta == 0 {
+						out = append(out, was...)
+					} else {
+						appendCloneShapedLines(&out, was, delta)
+					}
 					base = len(text)
 					break windows
 				}
@@ -60,14 +65,27 @@ windows:
 
 	if len(out) == 0 || base < len(text) {
 		out = e.layoutLines(text, style, spans, width, rtl, wholeWords, nil)
+		e.long = keepLongEntry(e.long, cloneLongResult(out, text, spans, key), e.frame)
+		return out
 	}
-	e.long = keepLongEntry(e.long, cloneLongResult(out, text, spans, key), e.frame)
-	return out
+	e.long = keepLongEntry(e.long, makeLongEntryOwned(out, text, spans, key), e.frame)
+	return out[:len(out):len(out)]
 }
 
 func (e *pangoEngine) endFrame() {
 	e.frame++
-	e.long = pruneLongEntries(e.long, e.frame, 8)
+	for k, t := range e.wholes {
+		if e.frame-t.used > keptWholeFrames {
+			delete(e.wholes, k)
+		}
+	}
+	e.long = pruneLongEntries(e.long, e.frame, keptWholeFrames)
 }
 
-func (e *pangoEngine) releaseShaping() { e.long = nil }
+func (e *pangoEngine) releaseShaping() {
+	clear(e.wholes)
+	e.long = nil
+	e.utf8Buf = nil
+	e.utf8Index = nil
+	e.resetLayout()
+}

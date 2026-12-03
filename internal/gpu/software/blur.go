@@ -243,11 +243,33 @@ func (r *Renderer) drawBackdropBlurAxisAligned(
 				ix1 := min(area.Max.X, int(math.Floor(float64(xMax))))
 				if ix0 < ix1 {
 					innerX0, innerX1 = ix0, ix1
+					fy := v*float32(blurH) - 0.5
+					y0 := fastFloor32(fy)
+					ty := fy - float32(y0)
+					y0c := min(max(y0, 0), blurH-1)
+					y1c := min(max(y0+1, 0), blurH-1)
+					bRow0 := blurBuf[y0c*blurStride : y0c*blurStride+blurW*4]
+					bRow1 := blurBuf[y1c*blurStride : y1c*blurStride+blurW*4]
+					oneMinusTy := (1 - ty) * inv255
+					tyInv255 := ty * inv255
+					uScale := invBW * float32(blurW)
+					uBase := (float32(ix0-blurRegion.Min.X)+0.5)*uScale - 0.5
+					invTA := 1.0 - tint[3]
 					for px := ix0; px < ix1; px++ {
-						u := (float32(px-blurRegion.Min.X) + 0.5) * invBW
-						br, bg, bb, ba := sampleBilinearClamp(blurBuf, blurW, blurH, blurStride, u, v)
+						fx := uBase + float32(px-ix0)*uScale
+						x0 := fastFloor32(fx)
+						tx := fx - float32(x0)
+						x0c := min(max(x0, 0), blurW-1) * 4
+						x1c := min(max(x0+1, 0), blurW-1) * 4
+						w00 := (1 - tx) * oneMinusTy
+						w10 := tx * oneMinusTy
+						w01 := (1 - tx) * tyInv255
+						w11 := tx * tyInv255
+						br := float32(bRow0[x0c+0])*w00 + float32(bRow0[x1c+0])*w10 + float32(bRow1[x0c+0])*w01 + float32(bRow1[x1c+0])*w11
+						bg := float32(bRow0[x0c+1])*w00 + float32(bRow0[x1c+1])*w10 + float32(bRow1[x0c+1])*w01 + float32(bRow1[x1c+1])*w11
+						bb := float32(bRow0[x0c+2])*w00 + float32(bRow0[x1c+2])*w10 + float32(bRow1[x0c+2])*w01 + float32(bRow1[x1c+2])*w11
+						ba := float32(bRow0[x0c+3])*w00 + float32(bRow0[x1c+3])*w10 + float32(bRow1[x0c+3])*w01 + float32(bRow1[x1c+3])*w11
 						if hasTint {
-							invTA := 1.0 - tint[3]
 							br = tint[0] + br*invTA
 							bg = tint[1] + bg*invTA
 							bb = tint[2] + bb*invTA
@@ -361,26 +383,106 @@ func (r *Renderer) runDualKawaseDownUp(src []byte, w, h, stride, levels int, ups
 	return r.blurMips[0], mipW[0], mipH[0], mipS[0]
 }
 
+func fastFloor32(x float32) int {
+	i := int(x)
+	if x < float32(i) {
+		i--
+	}
+	return i
+}
+
+type bilinearRow struct {
+	r0, r1 []byte
+	wy0    uint32 // 0..256
+	wy1    uint32 // 0..256
+}
+
+func makeBilinearRow(src []byte, srcW, srcH, srcStride int, fy float32) bilinearRow {
+	y0 := fastFloor32(fy)
+	ty := uint32((fy-float32(y0))*256.0 + 0.5)
+	if ty > 256 {
+		ty = 256
+	}
+	y0c := min(max(y0, 0), srcH-1)
+	y1c := min(max(y0+1, 0), srcH-1)
+	rowBytes := srcW * 4
+	return bilinearRow{
+		r0:  src[y0c*srcStride : y0c*srcStride+rowBytes],
+		r1:  src[y1c*srcStride : y1c*srcStride+rowBytes],
+		wy0: 256 - ty,
+		wy1: ty,
+	}
+}
+
+// sampleFixed returns RGBA in 0..(255<<16) fixed-point scale.
+func (br bilinearRow) sampleFixed(srcW int, fx float32) (r, g, b, a uint32) {
+	x0 := fastFloor32(fx)
+	tx := uint32((fx-float32(x0))*256.0 + 0.5)
+	if tx > 256 {
+		tx = 256
+	}
+	x0c := min(max(x0, 0), srcW-1) * 4
+	x1c := min(max(x0+1, 0), srcW-1) * 4
+	wx0 := 256 - tx
+	w00 := wx0 * br.wy0
+	w10 := tx * br.wy0
+	w01 := wx0 * br.wy1
+	w11 := tx * br.wy1
+	p00 := br.r0[x0c : x0c+4 : x0c+4]
+	p10 := br.r0[x1c : x1c+4 : x1c+4]
+	p01 := br.r1[x0c : x0c+4 : x0c+4]
+	p11 := br.r1[x1c : x1c+4 : x1c+4]
+	r = uint32(p00[0])*w00 + uint32(p10[0])*w10 + uint32(p01[0])*w01 + uint32(p11[0])*w11
+	g = uint32(p00[1])*w00 + uint32(p10[1])*w10 + uint32(p01[1])*w01 + uint32(p11[1])*w11
+	b = uint32(p00[2])*w00 + uint32(p10[2])*w10 + uint32(p01[2])*w01 + uint32(p11[2])*w11
+	a = uint32(p00[3])*w00 + uint32(p10[3])*w10 + uint32(p01[3])*w01 + uint32(p11[3])*w11
+	return r, g, b, a
+}
+
 func kawaseDownsample(dst, src []byte, dstW, dstH, dstStride, srcW, srcH, srcStride int) {
-	hpX := 0.5 / float32(srcW)
-	hpY := 0.5 / float32(srcH)
-	invW := 1.0 / float32(dstW)
-	invH := 1.0 / float32(dstH)
+	// Exact 2x downsample fast path: all 5 Dual-Kawase taps collapse algebraically
+	// to the exact 2x2 box average of the 4 source texels.
+	if srcW == dstW*2 && srcH == dstH*2 {
+		srcRowBytes := srcW * 4
+		for dy := 0; dy < dstH; dy++ {
+			s0 := src[(dy*2)*srcStride : (dy*2)*srcStride+srcRowBytes]
+			s1 := src[(dy*2+1)*srcStride : (dy*2+1)*srcStride+srcRowBytes]
+			dRow := dst[dy*dstStride : dy*dstStride+dstW*4]
+			for dx := 0; dx < dstW; dx++ {
+				so := dx * 8
+				do := dx * 4
+				p0 := s0[so : so+8 : so+8]
+				p1 := s1[so : so+8 : so+8]
+				d := dRow[do : do+4 : do+4]
+				d[0] = uint8((uint32(p0[0]) + uint32(p0[4]) + uint32(p1[0]) + uint32(p1[4]) + 2) >> 2)
+				d[1] = uint8((uint32(p0[1]) + uint32(p0[5]) + uint32(p1[1]) + uint32(p1[5]) + 2) >> 2)
+				d[2] = uint8((uint32(p0[2]) + uint32(p0[6]) + uint32(p1[2]) + uint32(p1[6]) + 2) >> 2)
+				d[3] = uint8((uint32(p0[3]) + uint32(p0[7]) + uint32(p1[3]) + uint32(p1[7]) + 2) >> 2)
+			}
+		}
+		return
+	}
+
+	uScale := float32(srcW) / float32(dstW)
+	vScale := float32(srcH) / float32(dstH)
 	for dy := 0; dy < dstH; dy++ {
-		v := (float32(dy) + 0.5) * invH
-		rowOff := dy * dstStride
+		fy := (float32(dy)+0.5)*vScale - 0.5
+		rowC := makeBilinearRow(src, srcW, srcH, srcStride, fy)
+		rowM := makeBilinearRow(src, srcW, srcH, srcStride, fy-0.5)
+		rowP := makeBilinearRow(src, srcW, srcH, srcStride, fy+0.5)
+		dRow := dst[dy*dstStride : dy*dstStride+dstW*4]
 		for dx := 0; dx < dstW; dx++ {
-			u := (float32(dx) + 0.5) * invW
-			r0, g0, b0, a0 := sampleBilinearClamp(src, srcW, srcH, srcStride, u, v)
-			r1, g1, b1, a1 := sampleBilinearClamp(src, srcW, srcH, srcStride, u-hpX, v-hpY)
-			r2, g2, b2, a2 := sampleBilinearClamp(src, srcW, srcH, srcStride, u+hpX, v+hpY)
-			r3, g3, b3, a3 := sampleBilinearClamp(src, srcW, srcH, srcStride, u+hpX, v-hpY)
-			r4, g4, b4, a4 := sampleBilinearClamp(src, srcW, srcH, srcStride, u-hpX, v+hpY)
-			off := rowOff + dx*4
-			dst[off+0] = toUint8((r0*4 + r1 + r2 + r3 + r4) * 0.125)
-			dst[off+1] = toUint8((g0*4 + g1 + g2 + g3 + g4) * 0.125)
-			dst[off+2] = toUint8((b0*4 + b1 + b2 + b3 + b4) * 0.125)
-			dst[off+3] = toUint8((a0*4 + a1 + a2 + a3 + a4) * 0.125)
+			fx := (float32(dx)+0.5)*uScale - 0.5
+			r0, g0, b0, a0 := rowC.sampleFixed(srcW, fx)
+			r1, g1, b1, a1 := rowM.sampleFixed(srcW, fx-0.5)
+			r2, g2, b2, a2 := rowP.sampleFixed(srcW, fx+0.5)
+			r3, g3, b3, a3 := rowM.sampleFixed(srcW, fx+0.5)
+			r4, g4, b4, a4 := rowP.sampleFixed(srcW, fx-0.5)
+			off := dx * 4
+			dRow[off+0] = uint8((r0*4 + r1 + r2 + r3 + r4 + (1 << 18)) >> 19)
+			dRow[off+1] = uint8((g0*4 + g1 + g2 + g3 + g4 + (1 << 18)) >> 19)
+			dRow[off+2] = uint8((b0*4 + b1 + b2 + b3 + b4 + (1 << 18)) >> 19)
+			dRow[off+3] = uint8((a0*4 + a1 + a2 + a3 + a4 + (1 << 18)) >> 19)
 		}
 	}
 }
@@ -390,31 +492,34 @@ func kawaseUpsample(dst, src []byte, dstW, dstH, dstStride, srcW, srcH, srcStrid
 }
 
 func kawaseUpsampleScaled(dst, src []byte, dstW, dstH, dstStride, srcW, srcH, srcStride int, step float32) {
-	hpX := step / float32(srcW)
-	hpY := step / float32(srcH)
-	hp2X := hpX * 2.0
-	hp2Y := hpY * 2.0
-	invW := 1.0 / float32(dstW)
-	invH := 1.0 / float32(dstH)
-	const inv12 = float32(1.0 / 12.0)
+	uScale := float32(srcW) / float32(dstW)
+	vScale := float32(srcH) / float32(dstH)
+	step2 := step * 2.0
+	const denom = 12 << 16
+	const half = denom >> 1
 	for dy := 0; dy < dstH; dy++ {
-		v := (float32(dy) + 0.5) * invH
-		rowOff := dy * dstStride
+		fy := (float32(dy)+0.5)*vScale - 0.5
+		rowC := makeBilinearRow(src, srcW, srcH, srcStride, fy)
+		rowP1 := makeBilinearRow(src, srcW, srcH, srcStride, fy+step)
+		rowP2 := makeBilinearRow(src, srcW, srcH, srcStride, fy+step2)
+		rowM1 := makeBilinearRow(src, srcW, srcH, srcStride, fy-step)
+		rowM2 := makeBilinearRow(src, srcW, srcH, srcStride, fy-step2)
+		dRow := dst[dy*dstStride : dy*dstStride+dstW*4]
 		for dx := 0; dx < dstW; dx++ {
-			u := (float32(dx) + 0.5) * invW
-			r0, g0, b0, a0 := sampleBilinearClamp(src, srcW, srcH, srcStride, u-hp2X, v)
-			r1, g1, b1, a1 := sampleBilinearClamp(src, srcW, srcH, srcStride, u-hpX, v+hpY)
-			r2, g2, b2, a2 := sampleBilinearClamp(src, srcW, srcH, srcStride, u, v+hp2Y)
-			r3, g3, b3, a3 := sampleBilinearClamp(src, srcW, srcH, srcStride, u+hpX, v+hpY)
-			r4, g4, b4, a4 := sampleBilinearClamp(src, srcW, srcH, srcStride, u+hp2X, v)
-			r5, g5, b5, a5 := sampleBilinearClamp(src, srcW, srcH, srcStride, u+hpX, v-hpY)
-			r6, g6, b6, a6 := sampleBilinearClamp(src, srcW, srcH, srcStride, u, v-hp2Y)
-			r7, g7, b7, a7 := sampleBilinearClamp(src, srcW, srcH, srcStride, u-hpX, v-hpY)
-			off := rowOff + dx*4
-			dst[off+0] = toUint8((r0 + r1*2 + r2 + r3*2 + r4 + r5*2 + r6 + r7*2) * inv12)
-			dst[off+1] = toUint8((g0 + g1*2 + g2 + g3*2 + g4 + g5*2 + g6 + g7*2) * inv12)
-			dst[off+2] = toUint8((b0 + b1*2 + b2 + b3*2 + b4 + b5*2 + b6 + b7*2) * inv12)
-			dst[off+3] = toUint8((a0 + a1*2 + a2 + a3*2 + a4 + a5*2 + a6 + a7*2) * inv12)
+			fx := (float32(dx)+0.5)*uScale - 0.5
+			r0, g0, b0, a0 := rowC.sampleFixed(srcW, fx-step2)
+			r1, g1, b1, a1 := rowP1.sampleFixed(srcW, fx-step)
+			r2, g2, b2, a2 := rowP2.sampleFixed(srcW, fx)
+			r3, g3, b3, a3 := rowP1.sampleFixed(srcW, fx+step)
+			r4, g4, b4, a4 := rowC.sampleFixed(srcW, fx+step2)
+			r5, g5, b5, a5 := rowM1.sampleFixed(srcW, fx+step)
+			r6, g6, b6, a6 := rowM2.sampleFixed(srcW, fx)
+			r7, g7, b7, a7 := rowM1.sampleFixed(srcW, fx-step)
+			off := dx * 4
+			dRow[off+0] = uint8((r0 + r1*2 + r2 + r3*2 + r4 + r5*2 + r6 + r7*2 + half) / denom)
+			dRow[off+1] = uint8((g0 + g1*2 + g2 + g3*2 + g4 + g5*2 + g6 + g7*2 + half) / denom)
+			dRow[off+2] = uint8((b0 + b1*2 + b2 + b3*2 + b4 + b5*2 + b6 + b7*2 + half) / denom)
+			dRow[off+3] = uint8((a0 + a1*2 + a2 + a3*2 + a4 + a5*2 + a6 + a7*2 + half) / denom)
 		}
 	}
 }
@@ -422,8 +527,8 @@ func kawaseUpsampleScaled(dst, src []byte, dstW, dstH, dstStride, srcW, srcH, sr
 func sampleBilinearClamp(buf []byte, w, h, stride int, u, v float32) (r, g, b, a float32) {
 	fx := u*float32(w) - 0.5
 	fy := v*float32(h) - 0.5
-	x0 := int(math.Floor(float64(fx)))
-	y0 := int(math.Floor(float64(fy)))
+	x0 := fastFloor32(fx)
+	y0 := fastFloor32(fy)
 	tx := fx - float32(x0)
 	ty := fy - float32(y0)
 	x0c := min(max(x0, 0), w-1)
