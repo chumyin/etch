@@ -249,6 +249,13 @@ func (pl *preparedLayer) unprojectPx(fpx, fpy float32) (lxPx, lyPx float32, ok b
 	return lx * pl.scale, ly * pl.scale, true
 }
 
+func (pl *preparedLayer) localPxFromRow(fpx, fpy, lxBase, lyBase float32) (lx, ly float32, ok bool) {
+	if pl.is3D {
+		return pl.unprojectPx(fpx, fpy)
+	}
+	return pl.inv[0]*fpx + lxBase, pl.inv[1]*fpx + lyBase, true
+}
+
 func (pl *preparedLayer) sdfAAFromStep(d0, ddx, ddy float32) float32 {
 	if !pl.is3D {
 		return 1.0
@@ -484,22 +491,19 @@ func scaleArr4(v [4]float32, s float32) [4]float32 {
 	return [4]float32{v[0] * s, v[1] * s, v[2] * s, v[3] * s}
 }
 
-func sdBox(px, py, hx, hy float32, r [4]float32, squircle bool) float32 {
-	if !squircle {
-		return sdRoundedBox(px, py, hx, hy, r)
-	}
+func selectClampedCornerRadius(px, py, hx, hy float32, r [4]float32) float32 {
 	var rad float32
 	if px >= 0 {
 		if py < 0 {
-			rad = r[1]
+			rad = r[1] // top-right
 		} else {
-			rad = r[2]
+			rad = r[2] // bottom-right
 		}
 	} else {
 		if py < 0 {
-			rad = r[0]
+			rad = r[0] // top-left
 		} else {
-			rad = r[3]
+			rad = r[3] // bottom-left
 		}
 	}
 	maxR := min(hx, hy)
@@ -509,6 +513,14 @@ func sdBox(px, py, hx, hy float32, r [4]float32, squircle bool) float32 {
 	if rad < 0 {
 		rad = 0
 	}
+	return rad
+}
+
+func sdBox(px, py, hx, hy float32, r [4]float32, squircle bool) float32 {
+	if !squircle {
+		return sdRoundedBox(px, py, hx, hy, r)
+	}
+	rad := selectClampedCornerRadius(px, py, hx, hy, r)
 	qx := abs32(px) - hx + rad
 	qy := abs32(py) - hy + rad
 	if qx > 0 && qy > 0 {
@@ -533,33 +545,33 @@ func sdBox(px, py, hx, hy float32, r [4]float32, squircle bool) float32 {
 }
 
 func sdRoundedBox(px, py, hx, hy float32, r [4]float32) float32 {
-	var rad float32
-	if px >= 0 {
-		if py < 0 {
-			rad = r[1] // top-right
-		} else {
-			rad = r[2] // bottom-right
-		}
-	} else {
-		if py < 0 {
-			rad = r[0] // top-left
-		} else {
-			rad = r[3] // bottom-left
-		}
-	}
-	maxR := min(hx, hy)
-	if rad > maxR {
-		rad = maxR
-	}
-	if rad < 0 {
-		rad = 0
-	}
+	rad := selectClampedCornerRadius(px, py, hx, hy, r)
 	qx := abs32(px) - hx + rad
 	qy := abs32(py) - hy + rad
 	if qx > 0 && qy > 0 {
 		return float32(math.Sqrt(float64(qx*qx+qy*qy))) - rad
 	}
 	return max(qx, qy) - rad
+}
+
+func aaInteriorSpanX(area image.Rectangle, fpy, wx0, wx1, wy0, wy1, leftR, rightR, topR, botR, borderW float32) (int, int) {
+	var xMin, xMax float32
+	if fpy >= wy0+topR && fpy <= wy1-botR {
+		xMin, xMax = wx0+borderW, wx1-borderW
+	} else {
+		xMin, xMax = wx0+max(leftR, borderW), wx1-max(rightR, borderW)
+	}
+	ix0 := max(area.Min.X, int(math.Ceil(float64(xMin))))
+	ix1 := min(area.Max.X, int(math.Floor(float64(xMax))))
+	return ix0, ix1
+}
+
+func fastFloor32(x float32) int {
+	i := int(x)
+	if x < float32(i) {
+		i--
+	}
+	return i
 }
 
 func toUint8(v float32) uint8 {
@@ -596,4 +608,9 @@ func fract32(v float32) float32 {
 func ignDither(px, py int) float32 {
 	n := fract32(52.9829189 * fract32(0.06711056*float32(px)+0.00583715*float32(py)))
 	return (n - 0.5) / 255.0
+}
+
+func applyDitherPremulRGBA(r, g, b, a float32, px, py int) (float32, float32, float32) {
+	d := ignDither(px, py)
+	return min(max(r+d, 0), a), min(max(g+d, 0), a), min(max(b+d, 0), a)
 }

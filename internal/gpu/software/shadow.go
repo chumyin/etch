@@ -292,6 +292,14 @@ func evalShadowCov(d, blurPx float32) float32 {
 	return shadowGaussianCov(d, blurPx)
 }
 
+func lookupErfcLUT(az float32) float32 {
+	const scaleLUT = float32(512.0 / 4.0)
+	pos := az * scaleLUT
+	idx := int(pos)
+	frac := pos - float32(idx)
+	return erfcLUT[idx] + (erfcLUT[idx+1]-erfcLUT[idx])*frac
+}
+
 // shadowGaussianCov evaluates 0.5*erfc(z) via linear interpolation of erfcLUT.
 func shadowGaussianCov(distPx, blurPx float32) float32 {
 	if blurPx <= 0 {
@@ -299,22 +307,15 @@ func shadowGaussianCov(distPx, blurPx float32) float32 {
 	}
 	sigma := blurPx * 0.5
 	z := distPx / (sigma * 1.41421356)
-	const scaleLUT = float32(512.0 / 4.0)
 	if z >= 0 {
 		if z >= 4.0 {
 			return 0
 		}
-		pos := z * scaleLUT
-		idx := int(pos)
-		frac := pos - float32(idx)
-		return erfcLUT[idx] + (erfcLUT[idx+1]-erfcLUT[idx])*frac
+		return lookupErfcLUT(z)
 	}
 	az := -z
 	if az >= 4.0 {
 		return 1
 	}
-	pos := az * scaleLUT
-	idx := int(pos)
-	frac := pos - float32(idx)
-	return 1.0 - (erfcLUT[idx] + (erfcLUT[idx+1]-erfcLUT[idx])*frac)
+	return 1.0 - lookupErfcLUT(az)
 }

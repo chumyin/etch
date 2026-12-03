@@ -146,16 +146,9 @@ func (r *Renderer) drawGlyph(p *scene.Primitive, pl *preparedLayer, params []sce
 				if clipCov <= 0 {
 					continue
 				}
-				var lx, ly float32
-				if pl.is3D {
-					var okU bool
-					lx, ly, okU = pl.unprojectPx(fpx, fpy)
-					if !okU {
-						continue
-					}
-				} else {
-					lx = inv[0]*fpx + lxBase
-					ly = inv[1]*fpx + lyBase
+				lx, ly, okU := pl.localPxFromRow(fpx, fpy, lxBase, lyBase)
+				if !okU {
+					continue
 				}
 				tx := (lx - gx) * invGW
 				ty := (ly - gy) * invGH
@@ -322,16 +315,9 @@ func (r *Renderer) drawMaskPage(
 				if clipCov <= 0 {
 					continue
 				}
-				var lx, ly float32
-				if pl.is3D {
-					var okU bool
-					lx, ly, okU = pl.unprojectPx(fpx, fpy)
-					if !okU {
-						continue
-					}
-				} else {
-					lx = inv[0]*fpx + lxBase
-					ly = inv[1]*fpx + lyBase
+				lx, ly, okU := pl.localPxFromRow(fpx, fpy, lxBase, lyBase)
+				if !okU {
+					continue
 				}
 				tx := (lx - mx) * invMW
 				ty := (ly - my) * invMH
@@ -548,16 +534,9 @@ func (r *Renderer) drawImage(p *scene.Primitive, pl *preparedLayer, params []sce
 				if clipCov <= 0 {
 					continue
 				}
-				var lx, ly float32
-				if pl.is3D {
-					var okU bool
-					lx, ly, okU = pl.unprojectPx(fpx, fpy)
-					if !okU {
-						continue
-					}
-				} else {
-					lx = inv[0]*fpx + lxBase
-					ly = inv[1]*fpx + lyBase
+				lx, ly, okU := pl.localPxFromRow(fpx, fpy, lxBase, lyBase)
+				if !okU {
+					continue
 				}
 				var edgeCov float32 = 1
 				if hasRadius {
@@ -679,28 +658,25 @@ func makeSampleBox(w, h int, u0, v0, uw, vh float32) (sampleBox, bool) {
 	return sampleBox{minX: minX, minY: minY, maxX: maxX, maxY: maxY}, true
 }
 
-func fastFloor(x float32) int {
-	xi := int(x)
-	if float32(xi) > x {
-		xi--
-	}
-	return xi
-}
-
-func sampleA8Box(pix []byte, stride, bpp, ch int, sb sampleBox, su, sv float32) float32 {
+func bilinearTapCoords(sb sampleBox, su, sv float32) (x0, y0, x1, y1 int, fx, fy float32) {
 	su = min(max(su, float32(sb.minX)+0.5), float32(sb.maxX)+0.5)
 	sv = min(max(sv, float32(sb.minY)+0.5), float32(sb.maxY)+0.5)
 	x := su - 0.5
 	y := sv - 0.5
-	fxInt := fastFloor(x)
-	fyInt := fastFloor(y)
-	fx := clamp01(x - float32(fxInt))
-	fy := clamp01(y - float32(fyInt))
+	fxInt := fastFloor32(x)
+	fyInt := fastFloor32(y)
+	fx = clamp01(x - float32(fxInt))
+	fy = clamp01(y - float32(fyInt))
 
-	x0 := min(max(fxInt, sb.minX), sb.maxX)
-	y0 := min(max(fyInt, sb.minY), sb.maxY)
-	x1 := min(x0+1, sb.maxX)
-	y1 := min(y0+1, sb.maxY)
+	x0 = min(max(fxInt, sb.minX), sb.maxX)
+	y0 = min(max(fyInt, sb.minY), sb.maxY)
+	x1 = min(x0+1, sb.maxX)
+	y1 = min(y0+1, sb.maxY)
+	return x0, y0, x1, y1, fx, fy
+}
+
+func sampleA8Box(pix []byte, stride, bpp, ch int, sb sampleBox, su, sv float32) float32 {
+	x0, y0, x1, y1, fx, fy := bilinearTapCoords(sb, su, sv)
 
 	y0Off := y0*stride + ch
 	y1Off := y1*stride + ch
@@ -710,19 +686,7 @@ func sampleA8Box(pix []byte, stride, bpp, ch int, sb sampleBox, su, sv float32) 
 }
 
 func sampleRGBA8Box(pix []byte, stride int, sb sampleBox, su, sv float32) (r, g, b, a float32) {
-	su = min(max(su, float32(sb.minX)+0.5), float32(sb.maxX)+0.5)
-	sv = min(max(sv, float32(sb.minY)+0.5), float32(sb.maxY)+0.5)
-	x := su - 0.5
-	y := sv - 0.5
-	fxInt := fastFloor(x)
-	fyInt := fastFloor(y)
-	fx := clamp01(x - float32(fxInt))
-	fy := clamp01(y - float32(fyInt))
-
-	x0 := min(max(fxInt, sb.minX), sb.maxX)
-	y0 := min(max(fyInt, sb.minY), sb.maxY)
-	x1 := min(x0+1, sb.maxX)
-	y1 := min(y0+1, sb.maxY)
+	x0, y0, x1, y1, fx, fy := bilinearTapCoords(sb, su, sv)
 
 	row0 := y0 * stride
 	row1 := y1 * stride
@@ -753,8 +717,8 @@ func sampleImageBox(img gpu.ImageEntry, sb sampleBox, su, sv float32) (r, g, b, 
 }
 
 func sampleImageNearest(img gpu.ImageEntry, sb sampleBox, su, sv float32) (r, g, b, a float32) {
-	x := min(max(fastFloor(su), sb.minX), sb.maxX)
-	y := min(max(fastFloor(sv), sb.minY), sb.maxY)
+	x := min(max(fastFloor32(su), sb.minX), sb.maxX)
+	y := min(max(fastFloor32(sv), sb.minY), sb.maxY)
 	if img.Format == gpu.FormatA8 {
 		cov := float32(img.Pix[y*img.Stride+x]) * inv255
 		return cov, cov, cov, cov

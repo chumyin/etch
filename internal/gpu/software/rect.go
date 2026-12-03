@@ -146,10 +146,7 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 					if hasBrush {
 						fill = evalBrushGradient(brush, stops, lx*invScale, ly*invScale)
 						if fill[3] > 0 {
-							d := ignDither(px, py)
-							fill[0] = min(max(fill[0]+d, 0), fill[3])
-							fill[1] = min(max(fill[1]+d, 0), fill[3])
-							fill[2] = min(max(fill[2]+d, 0), fill[3])
+							fill[0], fill[1], fill[2] = applyDitherPremulRGBA(fill[0], fill[1], fill[2], fill[3], px, py)
 						}
 					} else {
 						fill = gpu.ColorF{}
@@ -162,10 +159,7 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 						if hasBorderBrush {
 							border = evalBrushGradient(borderBrush, stops, lx*invScale, ly*invScale)
 							if border[3] > 0 {
-								d := ignDither(px, py)
-								border[0] = min(max(border[0]+d, 0), border[3])
-								border[1] = min(max(border[1]+d, 0), border[3])
-								border[2] = min(max(border[2]+d, 0), border[3])
+								border[0], border[1], border[2] = applyDitherPremulRGBA(border[0], border[1], border[2], border[3], px, py)
 							}
 						} else {
 							border = gpu.ColorF{}
@@ -291,14 +285,7 @@ func (r *Renderer) drawRectAxisAligned(p *scene.Primitive, pl *preparedLayer, pa
 
 			innerX0, innerX1 := area.Max.X, area.Min.X
 			if py >= spanClipMinY && py < spanClipMaxY {
-				var xMin, xMax float32
-				if fpy >= wy0+topR && fpy <= wy1-botR {
-					xMin, xMax = wx0+borderW, wx1-borderW
-				} else {
-					xMin, xMax = wx0+max(leftR, borderW), wx1-max(rightR, borderW)
-				}
-				ix0 := max(area.Min.X, int(math.Ceil(float64(xMin))))
-				ix1 := min(area.Max.X, int(math.Floor(float64(xMax))))
+				ix0, ix1 := aaInteriorSpanX(area, fpy, wx0, wx1, wy0, wy1, leftR, rightR, topR, botR, borderW)
 				if ix0 < ix1 {
 					innerX0, innerX1 = ix0, ix1
 					if hasFill {
