@@ -626,6 +626,308 @@ func newScrollChoreoDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(i int) e
 	}
 }
 
+func s35CustomEditorSeedParas(targetBytes int) []string {
+	var paras []string
+	total := 0
+	for p := 0; total < targetBytes; p++ {
+		var line string
+		switch p % 12 {
+		case 0:
+			line = fmt.Sprintf("Heading %04d: Incremental Rich Blocks & Scene Choreography", p)
+		case 5:
+			line = fmt.Sprintf("Quote %04d: Retained GPU chunks keep 120 Hz scrolling and localized edits isolated from unaffected prose.", p)
+		case 9:
+			line = fmt.Sprintf("func updateVisibleBlock%04d(start, end int) int { return end - start } // CJK 注释", p)
+		default:
+			line = fmt.Sprintf("Para %04d: Graceful bold prose, inline codeToken(), mixed 汉字排版 with α+β, and clean wrapping.", p)
+		}
+		paras = append(paras, line)
+		total += len(line) + 1
+	}
+	return paras
+}
+
+type s35CustomParaBlock struct {
+	text    string
+	layout  *ui.TextLayout
+	height  float32
+	before  float32
+	after   float32
+	marginL float32
+	marginR float32
+	fg      ui.Color
+}
+
+type s35CustomEditorDoc struct {
+	paras     []s35CustomParaBlock
+	bit       []float64
+	colW      float32
+	fg        ui.Color
+	headFg    ui.Color
+	headBar   ui.Color
+	quoteBar  ui.Color
+	codeBg    ui.Color
+	codeFg    ui.Color
+	codeKw    ui.Color
+	codeMuted ui.Color
+	codeAcc   ui.Color
+	selCol    ui.Color
+	caretCol  ui.Color
+}
+
+func newS35CustomEditorDoc(targetBytes int, colW float32) *s35CustomEditorDoc {
+	raw := s35CustomEditorSeedParas(targetBytes)
+	d := &s35CustomEditorDoc{
+		paras:     make([]s35CustomParaBlock, len(raw)),
+		bit:       make([]float64, len(raw)+1),
+		colW:      colW,
+		fg:        s35Hex(0xF1F5F9),
+		headFg:    s35Hex(0xF8FAFC),
+		headBar:   s35Hex(0x38BDF8),
+		quoteBar:  s35Hex(0x64748B),
+		codeBg:    s35Hex(0x0B1220),
+		codeFg:    s35Hex(0xCBD5E1),
+		codeKw:    s35Hex(0x7DD3FC),
+		codeMuted: s35Hex(0x94A3B8),
+		codeAcc:   s35Hex(0x38BDF8),
+		selCol:    ui.RGBA(56, 143, 245, 0.22),
+		caretCol:  s35Hex(0x38BDF8),
+	}
+	for i, s := range raw {
+		b := s35CustomParaBlock{text: s, fg: d.fg}
+		switch i % 12 {
+		case 0:
+			b.before, b.after, b.fg = 10, 4, d.headFg
+			b.height = 10 + 26 + 4
+		case 5:
+			b.marginL, b.before, b.after = 20, 4, 4
+			b.height = 4 + 44 + 4
+		case 9:
+			b.marginL, b.marginR, b.before, b.after, b.fg = 14, 14, 6, 6, d.codeFg
+			b.height = 6 + 20 + 6
+		default:
+			b.height = 44
+		}
+		d.paras[i] = b
+		d.bit[i+1] = float64(b.height)
+	}
+	for i := 1; i <= len(d.paras); i++ {
+		if j := i + (i & -i); j <= len(d.paras) {
+			d.bit[j] += d.bit[i]
+		}
+	}
+	return d
+}
+
+func (d *s35CustomEditorDoc) fenwickAdd(idx int, delta float64) {
+	n := len(d.paras)
+	for i := idx + 1; i <= n; i += i & -i {
+		d.bit[i] += delta
+	}
+}
+
+func (d *s35CustomEditorDoc) fenwickSum(count int) float64 {
+	if count <= 0 {
+		return 0
+	}
+	if count > len(d.paras) {
+		count = len(d.paras)
+	}
+	var sum float64
+	for i := count; i > 0; i -= i & -i {
+		sum += d.bit[i]
+	}
+	return sum
+}
+
+func (d *s35CustomEditorDoc) paraAtY(y float32) int {
+	n := len(d.paras)
+	if n == 0 || y <= 0 {
+		return 0
+	}
+	target := float64(y)
+	idx := 0
+	var acc float64
+	bitMask := 1
+	for bitMask<<1 <= n {
+		bitMask <<= 1
+	}
+	for ; bitMask > 0; bitMask >>= 1 {
+		next := idx + bitMask
+		if next <= n && acc+d.bit[next] <= target {
+			idx = next
+			acc += d.bit[next]
+		}
+	}
+	if idx >= n {
+		return n - 1
+	}
+	return idx
+}
+
+func (d *s35CustomEditorDoc) ensurePara(p int) *s35CustomParaBlock {
+	b := &d.paras[p]
+	if b.layout != nil {
+		return b
+	}
+	width := max(d.colW-b.marginL-b.marginR, 1)
+	var (
+		font  ui.Font
+		spans []ui.Span
+	)
+	switch p % 12 {
+	case 0:
+		font = ui.Font{Size: 20, Weight: 700, LineHeight: 1.3}
+		spans = []ui.Span{{Text: b.text}}
+	case 5:
+		font = ui.Font{Size: 15, Italic: true, LineHeight: 1.46}
+		spans = []ui.Span{{Text: b.text}}
+	case 9:
+		font = ui.Font{Size: 13.5, LineHeight: 1.4}
+		if cIdx := strings.Index(b.text, "//"); cIdx >= 0 && len(b.text) > 4 {
+			spans = []ui.Span{
+				{Text: b.text[:4], Color: d.codeKw},
+				{Text: b.text[4:cIdx]},
+				{Text: b.text[cIdx:], Color: d.codeMuted},
+			}
+		} else {
+			spans = []ui.Span{{Text: b.text}}
+		}
+	default:
+		font = ui.Font{Size: 15, LineHeight: 1.46}
+		boldIdx := strings.Index(b.text, "bold prose")
+		tokIdx := strings.Index(b.text, "codeToken()")
+		mixIdx := strings.Index(b.text, "mixed")
+		if boldIdx >= 0 && tokIdx > boldIdx && mixIdx > tokIdx {
+			spans = []ui.Span{
+				{Text: b.text[:boldIdx]},
+				{Text: "bold prose", Weight: 700},
+				{Text: b.text[boldIdx+len("bold prose") : tokIdx]},
+				{Text: "codeToken()", Color: d.codeAcc},
+				{Text: b.text[tokIdx+len("codeToken()") : mixIdx]},
+				{Text: "mixed", Italic: true},
+				{Text: b.text[mixIdx+len("mixed"):]},
+			}
+		} else {
+			spans = []ui.Span{{Text: b.text}}
+		}
+	}
+	b.layout = ui.ShapeRichTextWith(spans, font, ui.TextShape{Width: width})
+	_, h := b.layout.Size()
+	newH := b.before + h + b.after
+	if delta := float64(newH - b.height); delta != 0 {
+		b.height = newH
+		d.fenwickAdd(p, delta)
+	}
+	return b
+}
+
+func newCustomEditorDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(int) error) {
+	tb.Helper()
+	const colW = float32(760 - 56)
+	d := newS35CustomEditorDoc(1024*1024, colW)
+	midPara := len(d.paras) / 2
+	for midPara%12 != 3 && midPara > 0 {
+		midPara--
+	}
+	var scrollSt ui.ScrollState
+	pendingDel := 0
+	bgRoot, bgPaper, bgRail := s35Hex(0x0A0F1C), s35Hex(0x111827), s35Hex(0x0F172A)
+	fg, muted := s35Hex(0xF1F5F9), s35Hex(0x94A3B8)
+	docH := max(float32(d.fenwickSum(len(d.paras))), 800)
+
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(bgRoot).Children(func() {
+			ui.Row(c.Key("top")).FillWidth().Height(46).Background(bgRail).
+				Padding(12, 20, 0, 20).Gap(12).Children(func() {
+				ui.Text(c, "Stage 3.5 — Custom Editor (1 MiB Block-Virtualized)").FontSize(14).TextColor(fg)
+				ui.Box(c).Grow(1)
+				ui.Text(c, "Block TextLayout Cache + Painter").FontSize(12).TextColor(muted)
+			})
+			ui.Scroll(c.Key("docScroll")).Fill().TrackScroll(&scrollSt).
+				Padding(20, 32, 20, 32).Children(func() {
+				ui.Box(c.Key("longEditor")).Width(760).Background(bgPaper).Radius(12).
+					Border(1, s35Hex(0x243249)).Padding(24, 28, 24, 28).Children(func() {
+					ui.Box(c.Key("customEditor")).Size(colW, docH).Draw(func(p *ui.Painter, _ ui.Rect) {
+						y0 := max(scrollSt.Y-40, 0)
+						y1 := y0 + 840
+						p0 := d.paraAtY(y0)
+						curY := float32(d.fenwickSum(p0))
+						for idx := p0; idx < len(d.paras); idx++ {
+							if curY >= y1 {
+								break
+							}
+							blk := d.ensurePara(idx)
+							paraY := curY
+							paraH := blk.height
+							if paraY+paraH > y0 {
+								switch idx % 12 {
+								case 0:
+									p.Fill(ui.Rect{X: 0, Y: paraY + 11, W: 3, H: max(paraH-16, 12)}, d.headBar, 1.5)
+								case 5:
+									p.Fill(ui.Rect{X: 6, Y: paraY + 4, W: 3, H: max(paraH-8, 12)}, d.quoteBar, 1.5)
+								case 9:
+									p.Fill(ui.Rect{X: 4, Y: paraY + 3, W: colW - 8, H: max(paraH-6, 18)}, d.codeBg, 6)
+								}
+								if idx == midPara {
+									uLen := len(utf16.Encode([]rune(blk.text)))
+									selEnd := min(22, uLen)
+									if selEnd > 4 {
+										for _, rc := range blk.layout.SelectionRects(ui.TextInputRange{Start: 4, End: selEnd}) {
+											p.Fill(ui.Rect{X: rc.X + blk.marginL, Y: paraY + blk.before + rc.Y, W: rc.W, H: rc.H}, d.selCol, 2)
+										}
+									}
+									cIdx := min(14+(pendingDel%40), uLen)
+									cr := blk.layout.Caret(cIdx)
+									p.Fill(ui.Rect{X: cr.X + blk.marginL, Y: paraY + blk.before + cr.Y, W: 2, H: max(cr.H, 14)}, d.caretCol, 0)
+								}
+								p.TextLayout(blk.layout, blk.marginL, paraY+blk.before, blk.fg)
+							}
+							curY += paraH
+						}
+					})
+				})
+			})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	midY := float32(d.fenwickSum(midPara))
+	if scrollSt.MaxY > 0 {
+		scrollSt.Y = min(max(midY-240, 0), scrollSt.MaxY)
+		_ = drv.Step(4*time.Millisecond, true)
+	}
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		var ins string
+		switch i % 4 {
+		case 0:
+			ins = "han"
+		case 1:
+			ins = "汉字"
+		case 2:
+			ins = "xy"
+		default:
+			ins = "ok "
+		}
+		txt := d.paras[midPara].text
+		editAt := min(len("Para 0000: "), len(txt))
+		if pendingDel > 120 && editAt+pendingDel <= len(txt) {
+			d.paras[midPara].text = txt[:editAt] + txt[editAt+pendingDel:]
+			pendingDel = 0
+		} else {
+			pos := editAt + pendingDel
+			d.paras[midPara].text = txt[:pos] + ins + txt[pos:]
+			pendingDel += len(ins)
+		}
+		d.paras[midPara].layout = nil
+		d.ensurePara(midPara)
+		return drv.Step(8*time.Millisecond, true)
+	}
+}
+
 func runStage35Bench(b *testing.B, drv *ui.Stage35MetalDriver, step func(int) error) {
 	b.Helper()
 	defer drv.Close()
@@ -651,6 +953,7 @@ func TestStage35CompareSmoke(t *testing.T) {
 	}{
 		{"long-doc-edit", func(tb testing.TB) (*ui.Stage35MetalDriver, func(int) error) { return newLongDocDriver(tb, 64) }},
 		{"long-doc-1m", func(tb testing.TB) (*ui.Stage35MetalDriver, func(int) error) { return newLongDocDriver(tb, 1024) }},
+		{"custom-editor-1m", newCustomEditorDriver},
 		{"theme-morph", newThemeMorphDriver},
 		{"desk-page-zoom", newDeskPageZoomDriver},
 		{"progressive-glass-scroll", newProgressiveGlassDriver},
@@ -687,6 +990,11 @@ func TestStage35CompareSmoke(t *testing.T) {
 
 func BenchmarkStage35LongDocEdit(b *testing.B) {
 	drv, step := newLongDocDriver(b, 64)
+	runStage35Bench(b, drv, step)
+}
+
+func BenchmarkStage35CustomEditor1MEdit(b *testing.B) {
+	drv, step := newCustomEditorDriver(b)
 	runStage35Bench(b, drv, step)
 }
 

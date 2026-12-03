@@ -7,9 +7,11 @@ import (
 	"testing"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/motion"
@@ -1554,6 +1556,391 @@ func TestStage35Wave3ScenariosSmoke(t *testing.T) {
 	}
 }
 
+func stage35CustomEditorSeed(targetBytes int) string {
+	var sb strings.Builder
+	sb.Grow(targetBytes + 256)
+	for p := 0; sb.Len() < targetBytes; p++ {
+		if p > 0 {
+			sb.WriteByte('\n')
+		}
+		switch p % 12 {
+		case 0:
+			fmt.Fprintf(&sb, "Heading %04d: Incremental Rich Blocks & Scene Choreography", p)
+		case 5:
+			fmt.Fprintf(&sb, "Quote %04d: Retained GPU chunks keep 120 Hz scrolling and localized edits isolated from unaffected prose.", p)
+		case 9:
+			fmt.Fprintf(&sb, "func updateVisibleBlock%04d(start, end int) int { return end - start } // CJK 注释", p)
+		default:
+			fmt.Fprintf(&sb, "Para %04d: Graceful bold prose, inline codeToken(), mixed 汉字排版 with α+β, and clean wrapping.", p)
+		}
+	}
+	return sb.String()
+}
+
+func stage35CustomEditorColorSpans(p int, paraText string, dst []text.ColorSpan) []text.ColorSpan {
+	dst = dst[:0]
+	if p%12 == 9 {
+		rLen := utf8.RuneCountInString(paraText)
+		if cIdx := strings.Index(paraText, "//"); cIdx >= 0 {
+			rComment := utf8.RuneCountInString(paraText[:cIdx])
+			dst = append(dst,
+				text.ColorSpan{Start: 0, End: 4, InlineRGBA: scene.PackRGBA8(125, 211, 252, 255)},
+				text.ColorSpan{Start: rComment, End: rLen, InlineRGBA: scene.PackRGBA8(148, 163, 184, 255)},
+			)
+		}
+		return dst
+	}
+	if p%12 != 0 && p%12 != 5 {
+		if tok := strings.Index(paraText, "codeToken()"); tok >= 0 {
+			rTok := utf8.RuneCountInString(paraText[:tok])
+			dst = append(dst, text.ColorSpan{Start: rTok, End: rTok + len("codeToken()"), InlineRGBA: scene.PackRGBA8(56, 189, 248, 255)})
+		}
+	}
+	return dst
+}
+
+type customEditorChunk struct {
+	id    scene.ChunkID
+	y     float32
+	h     float32
+	dirty bool
+}
+
+type stage35CustomEditorScenario struct {
+	tv             *ui.TestView
+	rootBuilds     int
+	unmountCount   int
+	scrollSt       *ui.ScrollState
+	src            *text.Source
+	doc            *text.DocLayout
+	canvas         *engine.Canvas
+	chunks         map[int]customEditorChunk
+	overlayChunk   scene.ChunkID
+	primsBuf       []scene.Primitive
+	colorBuf       []text.ColorSpan
+	rectBuf        []text.Rect
+	visSeen        map[int]struct{}
+	evictBuf       []int
+	lastLayer      scene.LayerID
+	lastScale      float32
+	lastAtlasEpoch uint64
+	lastVisY0      float32
+	lastVisY1      float32
+	editPara       int
+	pendingDel     int
+}
+
+func newStage35CustomEditorScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35CustomEditorScenario {
+	tb.Helper()
+	seed := stage35CustomEditorSeed(1024 * 1024)
+	src := text.NewSource(seed)
+	midPara := (src.ParagraphCount() / 2)
+	for midPara%12 != 3 && midPara > 0 {
+		midPara--
+	}
+
+	s := &stage35CustomEditorScenario{
+		scrollSt:  ui.NewScrollState(),
+		src:       src,
+		chunks:    make(map[int]customEditorChunk, 48),
+		visSeen:   make(map[int]struct{}, 48),
+		lastScale: 0,
+		editPara:  midPara,
+	}
+
+	const (
+		colW = float32(760 - 56)
+	)
+	bgRoot, bgPaper, bgRail := ui.Hex(0x0A0F1C), ui.Hex(0x111827), ui.Hex(0x0F172A)
+	fg, muted := ui.Hex(0xF1F5F9), ui.Hex(0x94A3B8)
+
+	styler := func(p int, paraText string) text.ParagraphStyle {
+		switch p % 12 {
+		case 0:
+			return text.ParagraphStyle{
+				Style:       text.Style{Size: 20, Weight: 700, LineHeight: 1.3},
+				SpaceBefore: 10,
+				SpaceAfter:  4,
+			}
+		case 5:
+			return text.ParagraphStyle{
+				Style:       text.Style{Italic: true},
+				MarginLeft:  20,
+				SpaceBefore: 4,
+				SpaceAfter:  4,
+			}
+		case 9:
+			return text.ParagraphStyle{
+				Style:       text.Style{Size: 13.5, LineHeight: 1.4},
+				MarginLeft:  14,
+				MarginRight: 14,
+				SpaceBefore: 6,
+				SpaceAfter:  6,
+			}
+		default:
+			var spans []text.Span
+			boldStart := strings.Index(paraText, "bold prose")
+			italicStart := strings.Index(paraText, "mixed")
+			if boldStart >= 0 && italicStart > boldStart {
+				rBold := utf8.RuneCountInString(paraText[:boldStart])
+				rBoldEnd := rBold + len("bold prose")
+				rIt := utf8.RuneCountInString(paraText[:italicStart])
+				rItEnd := rIt + len("mixed")
+				rLen := utf8.RuneCountInString(paraText)
+				spans = []text.Span{
+					{End: rBold},
+					{End: rBoldEnd, Weight: 700},
+					{End: rIt},
+					{End: rItEnd, Italic: true},
+					{End: rLen},
+				}
+			}
+			return text.ParagraphStyle{Spans: spans}
+		}
+	}
+
+	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+		s.rootBuilds++
+		if s.doc == nil {
+			baseParams := text.Params{
+				Style: text.Style{Size: 15, LineHeight: 1.46},
+				Width: colW,
+			}
+			s.doc = text.NewDocLayout(c.Runtime().Text, baseParams, s.src)
+			s.doc.SetParagraphStyler(styler)
+		}
+		docH := max(s.doc.TotalHeight(), 800)
+
+		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
+			ui.Row(c.KeyStr("top")).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
+				Pad(ui.Edge{Left: 20, Right: 20, Top: 12}).Gap(12).
+				Body(func() {
+					ui.Text(c, "Stage 3.5 — Custom Editor (1 MiB Rich Prose + NodeAnchor/DocLayout)", text.Style{Size: 14}).Fg(fg)
+					ui.Spacer(c)
+					ui.Text(c, "L0 DocLayout + L1 Retained SubChunks (0 UI Leakage)", text.Style{Size: 12}).Fg(muted)
+				})
+			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Pad(ui.Edge{Left: 32, Right: 32, Top: 20, Bottom: 20}).
+				Body(func() {
+					ui.Box(c.KeyStr("longEditor")).Size(ui.Px(760), ui.Hug).
+						Bg(bgPaper).Radius(12).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
+						Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).
+						Body(func() {
+							ui.Box(c.KeyStr("customEditor")).Size(ui.Px(colW), ui.Px(docH)).Anchor(func(a *ui.NodeAnchor) {
+								if !a.Visible {
+									if s.canvas != nil {
+										s.canvas.Free()
+										s.canvas = nil
+										clear(s.chunks)
+										s.overlayChunk = 0
+									}
+									return
+								}
+								if s.canvas == nil {
+									s.canvas = engine.NewCanvas(a.Surface, a.Layer, 0)
+									a.OnUnmount = func() {
+										s.unmountCount++
+										if s.canvas != nil {
+											s.canvas.Free()
+											s.canvas = nil
+										}
+										clear(s.chunks)
+										s.overlayChunk = 0
+									}
+								} else if s.lastLayer != a.Layer {
+									s.canvas.SetLayer(a.Layer, 0, 1)
+								}
+								forceAll := s.lastLayer != a.Layer || s.lastScale != a.Scale || s.lastAtlasEpoch != a.AtlasEpoch
+								s.lastLayer = a.Layer
+								s.lastScale = a.Scale
+								s.lastAtlasEpoch = a.AtlasEpoch
+
+								visY0 := max(float32(a.VisibleRect.Y-a.Bounds.Y)-40, 0)
+								visY1 := max(float32(a.VisibleRect.Y+a.VisibleRect.H-a.Bounds.Y)+40, visY0+800)
+								s.lastVisY0, s.lastVisY1 = visY0, visY1
+								s.syncVisibleChunks(forceAll)
+							})
+						})
+				})
+		})
+	})
+	if err != nil {
+		tb.Fatalf("stage35 customEditor NewTestView(%s): %v", backend, err)
+	}
+	s.tv = tv
+	tv.StepFrame(0)
+
+	midY := s.doc.ParagraphY(s.editPara)
+	s.scrollSt.ScrollTo(0, max(midY-240, 0))
+	tv.StepFrame(4 * time.Millisecond)
+	return s
+}
+
+func (s *stage35CustomEditorScenario) syncVisibleChunks(forceAll bool) {
+	if s.canvas == nil || s.doc == nil {
+		return
+	}
+	layer := s.canvas.Layer()
+	scale := s.lastScale
+	if scale <= 0 {
+		scale = 1
+	}
+	y0, y1 := s.lastVisY0, s.lastVisY1
+	if y1 <= y0 {
+		y1 = y0 + 800
+	}
+	const (
+		colW = float32(760 - 56)
+	)
+	fgRGBA := scene.PackRGBA8(241, 245, 249, 255)
+	headRGBA := scene.PackRGBA8(248, 250, 252, 255)
+	headBarRGBA := scene.PackRGBA8(56, 189, 248, 255)
+	quoteBarRGBA := scene.PackRGBA8(100, 116, 139, 255)
+	codeBgRGBA := scene.PackRGBA8(11, 18, 32, 255)
+	codeFgRGBA := scene.PackRGBA8(203, 213, 225, 255)
+	selRGBA := scene.PackRGBA8(56, 143, 245, 56)
+	caretRGBA := scene.PackRGBA8(56, 189, 248, 255)
+
+	s.doc.EnsureWindow(y0, y1)
+	clear(s.visSeen)
+	s.doc.ForEachVisibleParagraph(y0, y1, func(p int, paraY, paraH float32) bool {
+		s.visSeen[p] = struct{}{}
+		cur, ok := s.chunks[p]
+		if ok && !forceAll && !cur.dirty && cur.y == paraY && cur.h == paraH && cur.id != 0 {
+			return true
+		}
+
+		prims := s.primsBuf[:0]
+		paraText := s.src.Paragraph(p)
+		defRGBA := fgRGBA
+		switch p % 12 {
+		case 0:
+			defRGBA = headRGBA
+			prims = append(prims, scene.InlineRectPrimitive(layer, 0, paraY+11, 3, max(paraH-16, 12), [4]float32{1.5, 1.5, 1.5, 1.5}, 0, headBarRGBA))
+		case 5:
+			prims = append(prims, scene.InlineRectPrimitive(layer, 6, paraY+4, 3, max(paraH-8, 12), [4]float32{1.5, 1.5, 1.5, 1.5}, 0, quoteBarRGBA))
+		case 9:
+			defRGBA = codeFgRGBA
+			prims = append(prims, scene.InlineRectPrimitive(layer, 4, paraY+3, colW-8, max(paraH-6, 18), [4]float32{6, 6, 6, 6}, 0, codeBgRGBA))
+		}
+		s.colorBuf = stage35CustomEditorColorSpans(p, paraText, s.colorBuf)
+		prims = s.doc.AppendParagraphPrimitives(prims, p, 0, paraY, layer, 0, defRGBA, s.colorBuf, scale, text.Shade(0), false)
+		s.primsBuf = prims[:0]
+
+		if cur.id == 0 {
+			cur.id = s.canvas.AllocSubChunk(0, prims)
+		} else {
+			s.canvas.UpdateSubChunk(cur.id, prims)
+		}
+		cur.y = paraY
+		cur.h = paraH
+		cur.dirty = false
+		s.chunks[p] = cur
+		return true
+	})
+
+	s.evictBuf = s.evictBuf[:0]
+	for p := range s.chunks {
+		if _, ok := s.visSeen[p]; !ok {
+			s.evictBuf = append(s.evictBuf, p)
+		}
+	}
+	for _, p := range s.evictBuf {
+		if ch := s.chunks[p]; ch.id != 0 {
+			s.canvas.FreeSubChunk(ch.id)
+		}
+		delete(s.chunks, p)
+	}
+
+	// Sync selection + caret overlay sub-chunk on the active edited paragraph.
+	rStart, rEnd := s.src.ParagraphRuneRange(s.editPara)
+	selStart := min(rStart+4, rEnd)
+	selEnd := min(selStart+18, rEnd)
+	s.rectBuf = s.doc.AppendSelection(s.rectBuf[:0], selStart, selEnd, y0, y1)
+	ovPrims := s.primsBuf[:0]
+	for i := range s.rectBuf {
+		rc := s.rectBuf[i]
+		ovPrims = append(ovPrims, scene.InlineRectPrimitive(layer, rc.X, rc.Y, rc.W, rc.H, [4]float32{2, 2, 2, 2}, 0, selRGBA))
+	}
+	caretIdx := min(rStart+14+(s.pendingDel%40), rEnd)
+	cx, cy, ch := s.doc.CaretAt(text.CaretPosition{Index: caretIdx})
+	if ch > 0 {
+		ovPrims = append(ovPrims, scene.InlineRectPrimitive(layer, cx, cy, 2, ch, [4]float32{}, 0, caretRGBA))
+	}
+	s.primsBuf = ovPrims[:0]
+	if s.overlayChunk == 0 {
+		s.overlayChunk = s.canvas.AllocSubChunk(1, ovPrims)
+	} else {
+		s.canvas.UpdateSubChunk(s.overlayChunk, ovPrims)
+	}
+}
+
+func (s *stage35CustomEditorScenario) step(i int) {
+	var ins string
+	switch i % 4 {
+	case 0:
+		ins = "han"
+	case 1:
+		ins = "汉字"
+	case 2:
+		ins = "xy"
+	default:
+		ins = "ok "
+	}
+	bStart, bEnd := s.src.ParagraphByteRange(s.editPara)
+	editAt := min(bStart+len("Para 0000: "), bEnd)
+	if s.pendingDel > 120 && editAt+s.pendingDel <= bEnd {
+		s.src.Edit(editAt, s.pendingDel, "")
+		s.pendingDel = 0
+	} else {
+		s.src.Edit(editAt+s.pendingDel, 0, ins)
+		s.pendingDel += len(ins)
+	}
+	if sp, oe, ne, changed := s.doc.SyncSourceDelta(); changed {
+		if oe != ne {
+			for p, ch := range s.chunks {
+				ch.dirty = true
+				s.chunks[p] = ch
+			}
+		} else {
+			for p := sp; p < ne; p++ {
+				if ch, ok := s.chunks[p]; ok {
+					ch.dirty = true
+					s.chunks[p] = ch
+				}
+			}
+		}
+	}
+	s.syncVisibleChunks(false)
+	s.tv.StepFrame(8 * time.Millisecond)
+}
+
+func TestStage35CustomEditorSmoke(t *testing.T) {
+	for _, bk := range engine.AvailableBackends() {
+		t.Run(bk, func(t *testing.T) {
+			s := newStage35CustomEditorScenario(t, bk, probe.NewRecorder(true))
+			w, h, before := s.tv.Readback()
+			stage3AssertNonBlank(t, "customEditor-before", w, h, before)
+			if shaped, total := s.doc.ShapedCount(), s.src.ParagraphCount(); shaped == 0 || shaped >= 120 || total < 4000 {
+				t.Fatalf("unexpected lazy shaping ratio: shaped=%d total=%d", shaped, total)
+			}
+			for i := range 4 {
+				s.step(i)
+			}
+			if s.rootBuilds != 1 {
+				t.Fatalf("customEditor caused unexpected root rebuilds: %d", s.rootBuilds)
+			}
+			_, _, after := s.tv.Readback()
+			stage3AssertPixelsDiffer(t, "customEditor-delta", before, after, w, h)
+			s.tv.Close()
+			if s.unmountCount != 1 {
+				t.Fatalf("expected OnUnmount once on Close, got %d", s.unmountCount)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Stage 3.5 Incipit Benchmarks
 // ---------------------------------------------------------------------------
@@ -1680,6 +2067,24 @@ func BenchmarkStage35LongDoc1MSourceEdit(b *testing.B) {
 	for _, bk := range engine.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			s := newStage35LongDocSourceScenario(b, bk, probe.NewRecorder(true), 1024)
+			defer s.tv.Close()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				s.step(i)
+			}
+			b.StopTimer()
+			if s.rootBuilds != 1 {
+				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
+			}
+		})
+	}
+}
+
+func BenchmarkStage35CustomEditor1MEdit(b *testing.B) {
+	for _, bk := range engine.AvailableBackends() {
+		b.Run(bk, func(b *testing.B) {
+			s := newStage35CustomEditorScenario(b, bk, probe.NewRecorder(true))
 			defer s.tv.Close()
 			b.ReportAllocs()
 			b.ResetTimer()

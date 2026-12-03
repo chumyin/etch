@@ -24,6 +24,7 @@ BENCH_TMPL = HERE / "mygo_stage35_bench_test.go.tmpl"
 STEADY_REGEX = (
     "^BenchmarkStage35("
     "LongDocEdit|"
+    "CustomEditor1MEdit|"
     "ThemeMorph|"
     "DeskPageZoom|"
     "ProgressiveGlassScroll|"
@@ -54,6 +55,7 @@ SCENARIOS = [
     ("LongDocEdit", "64 KiB wrapped doc mid-IME edit (`P5` baseline)"),
     ("LongDoc1MEdit", "1 MiB wrapped doc mid-IME edit (`P5` gate)"),
     ("LongDoc1MColdOpen", "1 MiB wrapped doc cold first frame (`P5` cold open)"),
+    ("CustomEditor1MEdit", "1 MiB mixed-block custom editor (NodeAnchor/DocLayout SubChunks vs block-virtualized Draw)"),
     ("ThemeMorph", "360ms Light/Dark theme transition over 24 rich paras"),
     ("DeskPageZoom", "12 Desk thumbnails + continuous scaled active Page"),
     ("ProgressiveGlassScroll", "120 rich cards scrolling under 2 progressive blur pills"),
@@ -112,7 +114,7 @@ def bench_etch(smoke_only: bool, wave3_only: bool = False) -> str:
         out_file.unlink(missing_ok=True)
     run_nix_go(
         ETCH_DIR,
-        ["test", "-count=1", "-run", "^TestStage35(IncipitFairnessAndParity|Wave1ScenariosSmoke|Wave3ScenariosSmoke)$", "./ui"],
+        ["test", "-count=1", "-run", "^TestStage35(IncipitFairnessAndParity|Wave1ScenariosSmoke|Wave3ScenariosSmoke|CustomEditorSmoke)$", "./ui"],
     )
     if smoke_only:
         return ""
