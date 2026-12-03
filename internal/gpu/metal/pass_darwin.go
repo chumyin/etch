@@ -31,35 +31,6 @@ type mtlTargetInfo struct {
 	needStencil bool
 }
 
-type metalBatchState struct {
-	buffersBound     bool
-	boundPSO         id
-	boundTex         id
-	boundClipTex     id
-	boundHasClipMask uint32
-	boundDSS         id
-	stencilRef       uint8
-	lastStencilLayer scene.LayerID
-	hasStencilLayer  bool
-	lastScissor      mtlScissorRect
-	hasScissor       bool
-	encHasStencil    bool
-}
-
-func kawaseLevels(radiusPx float32) int {
-	if radiusPx <= 0 {
-		return 0
-	}
-	levels := 1
-	if radiusPx > 3 {
-		levels = 2
-	}
-	if radiusPx > 10 {
-		levels = 3
-	}
-	return levels
-}
-
 func (r *Renderer) acquirePassRT(w, h int, frame uint64) int {
 	return r.acquirePoolPassRTWithMips(&r.passRTs, w, h, 1, frame)
 }
@@ -140,10 +111,6 @@ func (r *Renderer) ensurePassRTStencil(idx int) id {
 		rt.stencilTex = createMemorylessTexture2D(r.dev.mtlDev, mtlPixelFormatStencil8, rt.w, rt.h)
 	}
 	return rt.stencilTex
-}
-
-func (r *Renderer) destroyPassRTAt(i int) {
-	r.destroyPassRTEntry(&r.passRTs[i])
 }
 
 func (r *Renderer) destroyPassRTEntry(rt *mtlPassRT) {
@@ -282,6 +249,33 @@ func passNeedsStencil(plan *scene.FramePlan, ops []scene.PassOp) bool {
 	return false
 }
 
+func (r *Renderer) encodePassOps(
+	cmd, enc id,
+	t mtlTargetInfo,
+	st *metalBatchState,
+	ops []scene.PassOp,
+	plan *scene.FramePlan,
+	res gpu.Resources,
+	scale float32,
+	frame uint64,
+	stats *gpu.FrameStats,
+) (id, error) {
+	for i := range ops {
+		op := &ops[i]
+		var err error
+		if op.Kind == scene.OpDrawBatches {
+			batches := plan.Batches[op.BatchStart : op.BatchStart+op.BatchCount]
+			enc, err = r.encodeBatches(cmd, enc, t, st, batches, plan, res, scale, frame, stats)
+		} else {
+			enc, err = r.encodeCompositePass(cmd, enc, t, st, op, plan, frame, stats)
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+	return enc, nil
+}
+
 func (r *Renderer) encodePassGraph(
 	cmd id,
 	rootTarget id,
@@ -337,22 +331,10 @@ func (r *Renderer) encodePassGraph(
 					return err
 				}
 			}
-			for i := range ops {
-				op := &ops[i]
-				if op.Kind == scene.OpDrawBatches {
-					batches := plan.Batches[op.BatchStart : op.BatchStart+op.BatchCount]
-					var err error
-					enc, err = r.encodeBatches(cmd, enc, t, &st, batches, plan, res, scale, frame, stats)
-					if err != nil {
-						return err
-					}
-				} else {
-					var err error
-					enc, err = r.encodeCompositePass(cmd, enc, t, &st, op, plan, frame, stats)
-					if err != nil {
-						return err
-					}
-				}
+			var err error
+			enc, err = r.encodePassOps(cmd, enc, t, &st, ops, plan, res, scale, frame, stats)
+			if err != nil {
+				return err
 			}
 			if enc != 0 {
 				r.cs.msg0(enc, selEndEncoding)
@@ -394,22 +376,10 @@ func (r *Renderer) encodePassGraph(
 		}
 		st := metalBatchState{encHasStencil: needSt, boundDSS: r.dev.dssDisabled}
 
-		for i := range ops {
-			op := &ops[i]
-			if op.Kind == scene.OpDrawBatches {
-				batches := plan.Batches[op.BatchStart : op.BatchStart+op.BatchCount]
-				var err error
-				enc, err = r.encodeBatches(cmd, enc, t, &st, batches, plan, res, scale, frame, stats)
-				if err != nil {
-					return err
-				}
-			} else {
-				var err error
-				enc, err = r.encodeCompositePass(cmd, enc, t, &st, op, plan, frame, stats)
-				if err != nil {
-					return err
-				}
-			}
+		var err error
+		enc, err = r.encodePassOps(cmd, enc, t, &st, ops, plan, res, scale, frame, stats)
+		if err != nil {
+			return err
 		}
 		if enc != 0 {
 			r.cs.msg0(enc, selEndEncoding)
@@ -426,67 +396,6 @@ func (r *Renderer) encodePassGraph(
 		}
 	}
 	return nil
-}
-
-func (r *Renderer) encodeElementBlur(cmd id, srcRTIdx int, radiusPx float32, frame uint64) (int, error) {
-	levels := kawaseLevels(radiusPx)
-	if levels == 0 {
-		return srcRTIdx, nil
-	}
-	srcRT := r.passRTs[srcRTIdx]
-	w, h := srcRT.w, srcRT.h
-	downPSO, err := r.pipeline(psoBlurDown, false)
-	if err != nil {
-		return srcRTIdx, err
-	}
-	upPSO, err := r.pipeline(psoBlurUp, false)
-	if err != nil {
-		return srcRTIdx, err
-	}
-
-	var mipIdxs [blurPyramidLevels]int
-	curTex := srcRT.tex
-	curW, curH := w, h
-	for lvl := 0; lvl < levels; lvl++ {
-		shift := uint(lvl + 1)
-		mw := max(w>>shift, 1)
-		mh := max(h>>shift, 1)
-		mIdx := r.acquirePassRT(mw, mh, frame)
-		mipIdxs[lvl] = mIdx
-		mipTex := r.passRTs[mIdx].tex
-		r.bu = blurUniforms{
-			texelX: 0.5 / float32(curW),
-			texelY: 0.5 / float32(curH),
-		}
-		r.runFullscreenFilter(cmd, mipTex, mw, mh, image.Rect(0, 0, mw, mh), downPSO, curTex)
-		curTex = mipTex
-		curW, curH = mw, mh
-	}
-	for lvl := levels - 1; lvl > 0; lvl-- {
-		sIdx := mipIdxs[lvl]
-		dIdx := mipIdxs[lvl-1]
-		sRT := r.passRTs[sIdx]
-		dRT := r.passRTs[dIdx]
-		r.bu = blurUniforms{
-			texelX: 0.5 / float32(sRT.w),
-			texelY: 0.5 / float32(sRT.h),
-		}
-		r.runFullscreenFilter(cmd, dRT.tex, dRT.w, dRT.h, image.Rect(0, 0, dRT.w, dRT.h), upPSO, sRT.tex)
-	}
-	dstIdx := r.acquirePassRT(w, h, frame)
-	dstTex := r.passRTs[dstIdx].tex
-	mip0 := r.passRTs[mipIdxs[0]]
-	r.bu = blurUniforms{
-		texelX: 0.5 / float32(mip0.w),
-		texelY: 0.5 / float32(mip0.h),
-	}
-	r.runFullscreenFilter(cmd, dstTex, w, h, image.Rect(0, 0, w, h), upPSO, mip0.tex)
-
-	for lvl := 0; lvl < levels; lvl++ {
-		r.passRTs[mipIdxs[lvl]].inUse = false
-	}
-	r.passRTs[srcRTIdx].inUse = false
-	return dstIdx, nil
 }
 
 func (r *Renderer) encodeCompositePass(
@@ -572,15 +481,7 @@ func (r *Renderer) encodeCompositePass(
 			return 0, fmt.Errorf("metal: failed to reopen pass encoder after blend snapshot")
 		}
 		r.curEnc = enc
-		st.buffersBound = false
-		st.boundPSO = 0
-		st.boundTex = 0
-		st.boundClipTex = 0
-		st.boundHasClipMask = 0
-		st.boundDSS = r.dev.dssDisabled
-		st.stencilRef = 0
-		st.hasStencilLayer = false
-		st.hasScissor = false
+		st.reset(st.encHasStencil, r.dev.dssDisabled)
 	}
 
 	pso, err := r.pipeline(psoKindUse, st.encHasStencil)
@@ -626,17 +527,7 @@ func (r *Renderer) encodeCompositePass(
 		if area.Empty() {
 			continue
 		}
-		scRect := mtlScissorRect{
-			X:      uint64(area.Min.X),
-			Y:      uint64(area.Min.Y),
-			Width:  uint64(area.Dx()),
-			Height: uint64(area.Dy()),
-		}
-		if !st.hasScissor || scRect != st.lastScissor {
-			r.cs.setScissor(enc, scRect)
-			st.lastScissor = scRect
-			st.hasScissor = true
-		}
+		st.setScissorRect(&r.cs, enc, area)
 		r.cs.msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
 		stats.Draws++
 		stats.Instances++
