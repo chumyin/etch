@@ -1,0 +1,532 @@
+package ui
+
+import (
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/hit"
+)
+
+func (v *View) pushEventPath(target NodeID) (base int, path []NodeID) {
+	base = len(v.eventPathBuf)
+	for cur := target; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+		v.eventPathBuf = append(v.eventPathBuf, cur)
+	}
+	path = v.eventPathBuf[base:]
+	for i, j := 0, len(path)-1; i < j; i, j = i+1, j-1 {
+		path[i], path[j] = path[j], path[i]
+	}
+	return base, path
+}
+
+func (v *View) borrowInputEvent() (*InputEvent, int) {
+	d := v.eventDepth
+	v.eventDepth = d + 1
+	if d >= len(v.eventScratch) {
+		v.eventScratch = append(v.eventScratch, InputEvent{})
+	}
+	return &v.eventScratch[d], d
+}
+
+func (v *View) releaseInputEvent(d int) {
+	v.eventScratch[d] = InputEvent{}
+	v.eventDepth = d
+}
+
+func (v *View) fillInputEventBase(ie *InputEvent, ev geom.SurfaceEvent, target NodeID) {
+	*ie = InputEvent{
+		Target:      nodeKeySafe(v, target),
+		Kind:        ev.Kind,
+		WindowX:     float32(ev.X),
+		WindowY:     float32(ev.Y),
+		DX:          float32(ev.DX),
+		DY:          float32(ev.DY),
+		Button:      ev.Button,
+		Buttons:     ev.Buttons,
+		Clicks:      ev.Clicks,
+		Pointer:     ev.Pointer,
+		Key:         ev.Key,
+		PhysicalKey: ev.PhysicalKey,
+		Code:        ev.Code,
+		Mods:        ev.Mods,
+		Repeat:      ev.Repeat,
+		Text:        ev.Text,
+		ScrollPhase: ev.ScrollPhase,
+		Precise:     ev.Precise,
+		Momentum:    ev.Momentum,
+		Timestamp:   ev.Timestamp,
+		HoverSource: HoverPointer,
+		v:           v,
+		targetID:    target,
+	}
+}
+
+func (in *nodeInteract) hasBubbleHandlerFor(kind geom.SurfaceEventKind) bool {
+	switch kind {
+	case geom.PointerMove:
+		return in.input.OnPointerMove != nil
+	case geom.PointerDown:
+		return in.input.OnPointerDown != nil
+	case geom.PointerUp, geom.AccessAction:
+		return in.input.OnPointerUp != nil || in.onClick != nil || in.input.OnClick != nil
+	case geom.PointerCancel:
+		return in.input.OnPointerCancel != nil
+	case geom.PointerScroll:
+		return in.input.OnScroll != nil
+	case geom.KeyPressed:
+		return in.onKeyDown != nil || in.input.OnKeyDown != nil
+	case geom.KeyReleased:
+		return in.input.OnKeyUp != nil
+	case geom.TextInput:
+		return in.input.OnTextInput != nil
+	default:
+		return true
+	}
+}
+
+func (v *View) dispatchInputPath(target NodeID, ev geom.SurfaceEvent, invoke func(*nodeInteract, *InputEvent)) (handled, prevented bool) {
+	base, path := v.pushEventPath(target)
+	if len(path) == 0 {
+		v.eventPathBuf = v.eventPathBuf[:base]
+		return false, false
+	}
+	pathLen := len(path)
+	ie, slot := v.borrowInputEvent()
+	v.fillInputEventBase(ie, ev, target)
+	needLocal := ev.Kind == geom.PointerMove || ev.Kind == geom.PointerDown ||
+		ev.Kind == geom.PointerUp || ev.Kind == geom.PointerScroll || ev.Kind == geom.PointerCancel
+
+	// Capture phase: root -> target.
+	ie.Phase = PhaseCapture
+	for i := 0; i < pathLen; i++ {
+		nid := v.eventPathBuf[base+i]
+		if in := v.nodeInteractIf(nid); in != nil && in.input.OnCapture != nil {
+			ie.currentID = nid
+			ie.Current = v.nodes[nid].key
+			if needLocal {
+				ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
+			}
+			in.input.OnCapture(ie)
+			if ie.stopProp {
+				h, p := ie.handled, ie.prevent
+				v.releaseInputEvent(slot)
+				v.eventPathBuf = v.eventPathBuf[:base]
+				return h, p
+			}
+		}
+	}
+
+	// Target -> Bubble phase: target -> root.
+	for i := pathLen - 1; i >= 0; i-- {
+		nid := v.eventPathBuf[base+i]
+		ie.Phase = PhaseBubble
+		if i == pathLen-1 {
+			ie.Phase = PhaseTarget
+		}
+		if in := v.nodeInteractIf(nid); in != nil && in.hasBubbleHandlerFor(ev.Kind) {
+			ie.currentID = nid
+			ie.Current = v.nodes[nid].key
+			if needLocal {
+				ie.LocalX, ie.LocalY = v.nodeLocalCoords(nid, ie.WindowX, ie.WindowY)
+			}
+			invoke(in, ie)
+			if ie.stopProp {
+				h, p := ie.handled, ie.prevent
+				v.releaseInputEvent(slot)
+				v.eventPathBuf = v.eventPathBuf[:base]
+				return h, p
+			}
+		}
+	}
+	h, p := ie.handled, ie.prevent
+	v.releaseInputEvent(slot)
+	v.eventPathBuf = v.eventPathBuf[:base]
+	return h, p
+}
+
+func (v *View) isNodeVisibleInTree(id NodeID) bool {
+	for cur := id; cur != 0 && int(cur) < len(v.nodes); cur = v.nodes[cur].parent {
+		n := &v.nodes[cur]
+		if !n.isAlive() || !n.isVisible() {
+			return false
+		}
+	}
+	return true
+}
+
+func nodeKeySafe(v *View, id NodeID) NodeKey {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return 0
+	}
+	return v.nodes[id].key
+}
+
+func containsNodeID(list []NodeID, id NodeID) bool {
+	for _, x := range list {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *View) hitTargetNode(reg hit.Region) NodeID {
+	if v == nil || reg.Owner != v.hitOwner || reg.NodeID == 0 || int(reg.NodeID) >= len(v.nodes) {
+		return 0
+	}
+	id := NodeID(reg.NodeID)
+	if !v.nodes[id].isAlive() {
+		return 0
+	}
+	return id
+}
+
+func (v *View) onEvent(s *engine.Surface, ev geom.SurfaceEvent) geom.EventOutcome {
+	if v == nil || v.detached.Load() || s == nil {
+		return geom.OutcomeIgnored
+	}
+	lh := s.LastHit()
+
+	switch ev.Kind {
+	case geom.PointerMove:
+		v.lastPointerX = float32(ev.X)
+		v.lastPointerY = float32(ev.Y)
+		v.hasPointerPos = true
+		if v.maybeStartDragOnMove(ev) {
+			return geom.OutcomeHandled
+		}
+		if v.activeDrag.state.Active {
+			v.updateInternalDragOver(ev)
+			return geom.OutcomeHandled
+		}
+		var hoverHandled bool
+		isCaptured := v.capturedNode != 0 || (s.Router() != nil && s.Router().Captured() != 0)
+		if !isCaptured {
+			var hitID NodeID
+			if lh.HasHit {
+				hitID = v.hitTargetNode(lh.Hit)
+			}
+			hoverHandled = v.updatePointerHover(hitID, ev)
+		}
+		var target NodeID
+		if v.capturedNode != 0 {
+			target = v.capturedNode
+		} else if s.Router() != nil && s.Router().Captured() != 0 {
+			capID := s.Router().Captured()
+			if capID < uint64(len(v.nodes)) && v.nodes[capID].isAlive() && (!lh.HasHit || lh.Hit.Owner == v.hitOwner) {
+				target = NodeID(capID)
+			}
+		} else if lh.HasHit {
+			target = v.hitTargetNode(lh.Hit)
+		}
+		if target != 0 {
+			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.input.OnPointerMove != nil {
+					in.input.OnPointerMove(ie)
+				}
+			})
+			if handled || hoverHandled {
+				return geom.OutcomeHandled
+			}
+		} else if hoverHandled {
+			return geom.OutcomeHandled
+		}
+
+	case geom.PointerLeave:
+		v.hasPointerPos = false
+		if v.updatePointerHover(0, ev) {
+			return geom.OutcomeHandled
+		}
+
+	case geom.PointerDown:
+		v.lastPointerX = float32(ev.X)
+		v.lastPointerY = float32(ev.Y)
+		v.hasPointerPos = true
+		v.suppressNextTextInput = false
+		var target NodeID
+		if lh.HasHit && lh.Hit.NodeID != 0 {
+			target = v.hitTargetNode(lh.Hit)
+		}
+		if ev.Button == 0 && v.maybeDismissTopPortalOutside(ev, lh, target) {
+			return geom.OutcomeHandled
+		}
+		var handled, prevented bool
+		if target != 0 {
+			handled, prevented = v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.input.OnPointerDown != nil {
+					in.input.OnPointerDown(ie)
+				}
+			})
+		}
+		focusChanged := false
+		if ev.Button == 0 && !prevented {
+			focusChanged = v.handlePointerDownFocus(target)
+			v.armPendingDrag(target, ev)
+		}
+		if handled || focusChanged {
+			return geom.OutcomeHandled
+		}
+
+	case geom.PointerUp:
+		if ev.Button == 0 && v.activeDrag.state.Active {
+			v.dropInternalDrag(ev)
+			return geom.OutcomeHandled
+		}
+		var upHandled, upPrevented bool
+		var target NodeID
+		if v.capturedNode != 0 {
+			target = v.capturedNode
+		} else if lh.HasHit && lh.Hit.NodeID != 0 {
+			target = v.hitTargetNode(lh.Hit)
+		}
+		if ev.Button == 0 {
+			v.capturedNode = 0
+			v.clearPendingDrag()
+		}
+		if target != 0 {
+			upHandled, upPrevented = v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.input.OnPointerUp != nil {
+					in.input.OnPointerUp(ie)
+				}
+			})
+		}
+		var clickHandled bool
+		if !upPrevented && lh.ClickedNode != 0 && lh.HasHit && lh.Hit.Owner == v.hitOwner && lh.Hit.NodeID == lh.ClickedNode &&
+			int(lh.ClickedNode) < len(v.nodes) && v.nodes[lh.ClickedNode].isAlive() {
+			clickHandled, _ = v.dispatchInputPath(NodeID(lh.ClickedNode), ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.onClick != nil {
+					in.onClick(ie)
+				}
+				if !ie.stopProp && in.input.OnClick != nil {
+					in.input.OnClick(ie)
+				}
+			})
+		}
+		if ev.Button == 0 {
+			var hoverHit NodeID
+			if lh.HasHit {
+				hoverHit = v.hitTargetNode(lh.Hit)
+			}
+			v.updatePointerHover(hoverHit, ev)
+		}
+		if upHandled || clickHandled {
+			return geom.OutcomeHandled
+		}
+
+	case geom.PointerCancel, geom.SurfaceBlur:
+		capTarget := v.capturedNode
+		v.capturedNode = 0
+		v.suppressNextTextInput = false
+		if ev.Kind == geom.PointerCancel {
+			v.cancelActiveDrag(false)
+			target := capTarget
+			if target == 0 && lh.HasHit && lh.Hit.NodeID != 0 {
+				target = v.hitTargetNode(lh.Hit)
+			}
+			if target != 0 {
+				handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+					if in.input.OnPointerCancel != nil {
+						in.input.OnPointerCancel(ie)
+					}
+				})
+				if handled {
+					return geom.OutcomeHandled
+				}
+			}
+		}
+		if ev.Kind == geom.SurfaceBlur {
+			v.hasPointerPos = false
+			v.clearPendingDrag()
+			if v.activeDrag.state.Active && !v.activeDrag.state.Payload.Native {
+				v.cancelActiveDrag(false)
+			}
+			v.updatePointerHover(0, geom.SurfaceEvent{Kind: geom.PointerLeave, Timestamp: ev.Timestamp})
+		}
+
+	case geom.SurfaceFocus:
+		if v.surf != nil && v.surf.Router() != nil && v.focusedNode != 0 && v.isNodeFocusable(v.focusedNode) {
+			v.surf.Router().SetFocus(uint64(v.focusedNode), 0, v.surf.Bindings(), v.surf.Motion())
+			v.syncTextInput()
+		}
+
+	case geom.AccessibilityOff:
+		if v.accessSync != nil {
+			v.accessSync.Flush(s)
+		}
+
+	case geom.PointerScroll:
+		target := v.hitTargetNode(lh.Hit)
+		if !lh.HasHit || target == 0 {
+			return geom.OutcomeIgnored
+		}
+		handled, prevented := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+			if in.input.OnScroll != nil {
+				in.input.OnScroll(ie)
+			}
+		})
+		if !prevented {
+			if v.applyScrollFallback(target, ev) {
+				return geom.OutcomeHandled
+			}
+		}
+		if handled {
+			return geom.OutcomeHandled
+		}
+
+	case geom.KeyPressed:
+		v.suppressNextTextInput = false
+		target := v.defaultKeyTarget(s)
+		if target != 0 {
+			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.onKeyDown != nil {
+					in.onKeyDown(ie)
+				}
+				if !ie.stopProp && in.input.OnKeyDown != nil {
+					in.input.OnKeyDown(ie)
+				}
+			})
+			if handled {
+				v.suppressNextTextInput = true
+				return geom.OutcomeHandled
+			}
+		}
+		if ev.Key == geom.KeyTab {
+			if v.handleTabNavigation(ev.Mods&geom.ModShift != 0) {
+				return geom.OutcomeHandled
+			}
+		}
+		if ev.Key == geom.KeyEscape {
+			if v.activeDrag.state.Active {
+				v.cancelActiveDrag(true)
+				return geom.OutcomeHandled
+			}
+			if v.dismissTopPortalOnEscape() {
+				return geom.OutcomeHandled
+			}
+		}
+
+	case geom.KeyReleased:
+		v.suppressNextTextInput = false
+		target := v.defaultKeyTarget(s)
+		if target != 0 {
+			handled, _ := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.input.OnKeyUp != nil {
+					in.input.OnKeyUp(ie)
+				}
+			})
+			if handled {
+				return geom.OutcomeHandled
+			}
+		}
+
+	case geom.TextInput:
+		if v.suppressNextTextInput && !ev.Replace {
+			v.suppressNextTextInput = false
+			return geom.OutcomeHandled
+		}
+		v.suppressNextTextInput = false
+		target := v.defaultKeyTarget(s)
+		if target != 0 {
+			handled, prevented := v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
+				if in.input.OnTextInput != nil {
+					in.input.OnTextInput(ie)
+				}
+			})
+			if prevented {
+				return geom.OutcomeHandled
+			}
+			if v.handleTextInputIME(ev) || handled {
+				return geom.OutcomeTextInput
+			}
+		} else if v.handleTextInputIME(ev) {
+			return geom.OutcomeTextInput
+		}
+
+	case geom.TextComposition:
+		v.suppressNextTextInput = false
+		if v.handleTextCompositionIME(ev) {
+			return geom.OutcomeTextInput
+		}
+
+	case geom.AccessAction:
+		if v.handleAccessAction(ev) {
+			return geom.OutcomeHandled
+		}
+
+	case geom.DataDragOver, geom.DataDragLeave, geom.DataDrop,
+		geom.FileDragOver, geom.FileDragLeave, geom.FileDrop:
+		return v.handleExternalDragEvent(ev)
+	}
+
+	return geom.OutcomeIgnored
+}
+
+func (v *View) defaultKeyTarget(s *engine.Surface) NodeID {
+	topModal := v.topModalPortal()
+	if v.focusedNode != 0 && int(v.focusedNode) < len(v.nodes) && v.nodes[v.focusedNode].isAlive() && v.isNodeVisibleInTree(v.focusedNode) {
+		if topModal == nil || v.isDescendantOrEqual(v.focusedNode, topModal.id) {
+			return v.focusedNode
+		}
+	}
+	if s != nil && s.Router() != nil && s.Router().Focused() != 0 {
+		fid := NodeID(s.Router().Focused())
+		if int(fid) < len(v.nodes) && v.nodes[fid].isAlive() && v.isNodeVisibleInTree(fid) {
+			if topModal == nil || v.isDescendantOrEqual(fid, topModal.id) {
+				return fid
+			}
+		}
+	}
+	if topModal != nil {
+		return topModal.id
+	}
+	if v.rootNode != 0 && int(v.rootNode) < len(v.nodes) {
+		fc := v.nodes[v.rootNode].firstChild
+		if fc != 0 && v.nodes[fc].nextSibling == 0 {
+			return fc
+		}
+	}
+	return v.rootNode
+}
+
+func (v *View) applyScrollFallback(start NodeID, ev geom.SurfaceEvent) bool {
+	mot := v.surf.Motion()
+	if mot == nil {
+		return false
+	}
+	dtSec := float64(1.0 / 120.0)
+	if ev.RefreshPeriod > 0 {
+		dtSec = ev.RefreshPeriod.Seconds()
+	}
+	if ev.Timestamp > 0 {
+		if v.lastScrollTS > 0 && ev.Timestamp > v.lastScrollTS {
+			dtSec = min(max((ev.Timestamp-v.lastScrollTS).Seconds(), 0.002), 0.05)
+		}
+		v.lastScrollTS = ev.Timestamp
+	}
+	for cur := start; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+		n := &v.nodes[cur]
+		if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 {
+			if scIdx := v.coldLayouts[n.coldLayout].scrollIdx; scIdx != 0 {
+				cs := &v.coldScrolls[scIdx]
+				applied := false
+				if cs.trackX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
+					if mot.ApplyScrollMomentum(cs.trackX, float32(ev.DX), ev.ScrollPhase, ev.Precise, ev.Momentum, dtSec, nil) {
+						applied = true
+					}
+				}
+				if cs.trackY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
+					if mot.ApplyScrollMomentum(cs.trackY, float32(ev.DY), ev.ScrollPhase, ev.Precise, ev.Momentum, dtSec, nil) {
+						applied = true
+					}
+				}
+				if applied {
+					v.surf.MarkDirty(geom.DirtyMotion)
+					return true
+				}
+			}
+		}
+		if v.isPortalNode(cur) {
+			break
+		}
+	}
+	return false
+}
