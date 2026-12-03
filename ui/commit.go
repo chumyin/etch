@@ -9,10 +9,11 @@ import (
 )
 
 type commitScrollCtx struct {
-	scrollNode NodeID
-	vpH        float32
-	relY       float32
-	invalid    bool
+	scrollNode      NodeID
+	vpH             float32
+	relY            float32
+	invalid         bool
+	hasZoomOrRotate bool
 }
 
 func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
@@ -348,6 +349,11 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		childOX, childOY = cx, cy
 	}
 
+	childZoomRot := sctx.hasZoomOrRotate || v.nodeHasZoomOrRotate(n)
+	if isPortal {
+		childZoomRot = v.nodeHasZoomOrRotate(n)
+	}
+
 	if n.firstChild == 0 {
 		hasDraw := v.nodeHasDraw(n)
 		hasAnchor := v.nodeHasAnchor(n)
@@ -383,8 +389,9 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		}
 		if n.kind == nodeText {
 			textSctx := sctx
+			textSctx.hasZoomOrRotate = childZoomRot
 			if isPortal {
-				textSctx = commitScrollCtx{}
+				textSctx = commitScrollCtx{hasZoomOrRotate: childZoomRot}
 			} else if !textSctx.invalid && textSctx.scrollNode != 0 && v.nodeInvalidatesScrollWindow(n) {
 				textSctx.invalid = true
 			}
@@ -461,13 +468,14 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		v.syncNodeAnchor(id, effLayer, n.rect[2], n.rect[3])
 	}
 	childSctx := sctx
+	childSctx.hasZoomOrRotate = childZoomRot
 	if isPortal {
-		childSctx = commitScrollCtx{}
+		childSctx = commitScrollCtx{hasZoomOrRotate: childZoomRot}
 	}
 	if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
 		effLayer = v.syncScrollContentLayer(id, effLayer, n.coldLayout)
 		childOX, childOY = 0, 0
-		childSctx = commitScrollCtx{scrollNode: id, vpH: n.rect[3]}
+		childSctx = commitScrollCtx{scrollNode: id, vpH: n.rect[3], hasZoomOrRotate: childZoomRot}
 	} else if !isPortal && childSctx.scrollNode != 0 && !childSctx.invalid {
 		if v.nodeInvalidatesScrollWindow(n) {
 			childSctx.invalid = true

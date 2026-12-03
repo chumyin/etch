@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -834,4 +835,98 @@ func TestPathCacheRasterExtentClamp(t *testing.T) {
 	if w != 2048 || h <= 1 {
 		t.Fatalf("rasterize huge path = (%d, %d), want w=2048 and h>1", w, h)
 	}
+}
+
+func TestCurveGlyphOutlineZoomRotateParity(t *testing.T) {
+	renderBackend := func(bk string) []byte {
+		var tb *TextBlock
+		var lRot scene.LayerID
+		h, err := NewHarness(HarnessOptions{
+			Width:   160,
+			Height:  96,
+			Scale:   2,
+			Backend: bk,
+			Callbacks: Callbacks{
+				OnBuild: func(s *Surface, _ content.DirtyScope) {
+					sc := s.Scene()
+					ang := float32(0.25)
+					z := float32(2.4)
+					cA, sA := float32(math.Cos(float64(ang))), float32(math.Sin(float64(ang)))
+					lRot, _ = sc.Layers().Alloc(scene.LayerDesc{
+						Transform: [6]float32{cA * z, sA * z, -sA * z, cA * z, 28, 12},
+						Opacity:   1,
+						Flags:     scene.LayerVisible,
+					})
+					sc.AllocChunk(0, 0, []scene.Primitive{
+						scene.InlineRectPrimitive(0, 0, 0, 160, 96, [4]float32{}, 0, scene.PackRGBA8(16, 20, 30, 255)),
+					})
+					tb = NewTextBlock(s, TextBlockSpec{
+						Layer:         lRot,
+						ZOrder:        1,
+						InlineRGBA:    scene.PackRGBA8(240, 246, 255, 255),
+						OutlineCurves: true,
+						Params: text.Params{
+							Text: "OeA 123",
+							Style: text.Style{
+								Size: 16,
+							},
+						},
+					})
+					tb.Sync()
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewHarness(%s): %v", bk, err)
+		}
+		defer h.Close()
+		h.Surface.MarkDirty(content.DirtyTree)
+		h.StepFrame(0)
+		_, _, pix := h.Surface.Capture()
+		if len(pix) == 0 {
+			t.Fatalf("empty Capture on %s", bk)
+		}
+		return append([]byte(nil), pix...)
+	}
+
+	swPix := renderBackend("software")
+	mtlPix := renderBackend("metal")
+	vkPix := renderBackend("vulkan")
+
+	var nonBg int
+	for i := 0; i < len(mtlPix); i += 4 {
+		if mtlPix[i] > 50 || mtlPix[i+1] > 50 || mtlPix[i+2] > 60 {
+			nonBg++
+		}
+	}
+	if nonBg < 100 {
+		t.Fatalf("expected non-blank glyph outline coverage, got nonBg=%d", nonBg)
+	}
+
+	checkDiff := func(aName, bName string, a, b []byte, maxTol int) {
+		var maxDiff int
+		var badCount int
+		for i := 0; i < len(a); i += 4 {
+			for c := range 3 {
+				d := int(a[i+c]) - int(b[i+c])
+				if d < 0 {
+					d = -d
+				}
+				if d > maxDiff {
+					maxDiff = d
+				}
+				if d > maxTol {
+					badCount++
+				}
+			}
+		}
+		t.Logf("CurveGlyphOutline %s vs %s maxDelta=%d/255 badChannels=%d", aName, bName, maxDiff, badCount)
+		if maxDiff > maxTol {
+			t.Fatalf("%s vs %s maxDiff=%d > tol=%d (bad=%d)", aName, bName, maxDiff, maxTol, badCount)
+		}
+	}
+
+	checkDiff("metal", "vulkan", mtlPix, vkPix, 4)
+	checkDiff("metal", "software", mtlPix, swPix, 8)
+	checkDiff("vulkan", "software", vkPix, swPix, 8)
 }

@@ -140,6 +140,7 @@ func evalCurveFillSoft(
 	vCount := shape.VBandCount()
 	bbox := shape.BBox
 
+	invPx := 1.0 / pxPerUnit
 	var wH float32
 	minDH := float32(1e6)
 	if hCount > 0 && qy >= bbox[1]-1e-4 && qy <= bbox[3]+1e-4 {
@@ -156,6 +157,9 @@ func evalCurveFillSoft(
 			p0x, p0y := s.P0[0]-qx, s.P0[1]-qy
 			p1x, p1y := s.P1[0]-qx, s.P1[1]-qy
 			p2x, p2y := s.P2[0]-qx, s.P2[1]-qy
+			if max(p0x, max(p1x, p2x)) < -invPx {
+				break
+			}
 			var code uint32
 			if p0y > 0 {
 				code |= 1
@@ -168,6 +172,14 @@ func evalCurveFillSoft(
 			}
 			mask := (uint32(0x2E74) >> (code * 2)) & 3
 			if mask == 0 {
+				continue
+			}
+			if min(p0x, min(p1x, p2x)) >= invPx {
+				if mask == 1 {
+					wH -= 1.0
+				} else if mask == 2 {
+					wH += 1.0
+				}
 				continue
 			}
 			t1, t2 := solveQuadRootsSoft(p0y, p1y, p2y)
@@ -204,6 +216,9 @@ func evalCurveFillSoft(
 			p0x, p0y := s.P0[0]-qx, s.P0[1]-qy
 			p1x, p1y := s.P1[0]-qx, s.P1[1]-qy
 			p2x, p2y := s.P2[0]-qx, s.P2[1]-qy
+			if max(p0y, max(p1y, p2y)) < -invPx {
+				break
+			}
 			var code uint32
 			if p0x > 0 {
 				code |= 1
@@ -216,6 +231,14 @@ func evalCurveFillSoft(
 			}
 			mask := (uint32(0x2E74) >> (code * 2)) & 3
 			if mask == 0 {
+				continue
+			}
+			if min(p0y, min(p1y, p2y)) >= invPx {
+				if mask == 1 {
+					wV -= 1.0
+				} else if mask == 2 {
+					wV += 1.0
+				}
 				continue
 			}
 			t1, t2 := solveQuadRootsSoft(p0x, p1x, p2x)
@@ -365,6 +388,14 @@ func (r *Renderer) drawCurve(
 							band := bands[shape.HBandStart+uint32(b)]
 							for i := uint32(0); i < band.Count; i++ {
 								s := segs[indices[band.Start+i]]
+								maxX := max(s.P0[0], max(s.P1[0], s.P2[0]))
+								if maxX < qx-pad {
+									break
+								}
+								minX := min(s.P0[0], min(s.P1[0], s.P2[0]))
+								if minX > qx+pad {
+									continue
+								}
 								d := sdQuadBezierSoft(qx, qy, s.P0[0], s.P0[1], s.P1[0], s.P1[1], s.P2[0], s.P2[1])
 								if d < minD {
 									minD = d

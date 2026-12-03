@@ -134,9 +134,63 @@ type Surface struct {
 	textPrimScratch []scene.Primitive
 	textSelScratch  []scene.Primitive
 	textRectScratch []text.Rect
+	glyphCurves     map[glyphCurveKey]glyphCurveEntry
 
 	scopeMu       sync.Mutex
 	pendingScopes binding.ScopeSet
+}
+
+type glyphCurveKey struct {
+	font *text.Font
+	id   uint32
+}
+
+type glyphCurveEntry struct {
+	shapeID uint16
+	bbox    [4]float32
+	valid   bool
+}
+
+func (s *Surface) internGlyphCurve(f *text.Font, id uint32) (uint16, [4]float32, bool) {
+	if s == nil || s.sc == nil || f == nil || f.Color() {
+		return 0, [4]float32{}, false
+	}
+	if s.glyphCurves == nil {
+		s.glyphCurves = make(map[glyphCurveKey]glyphCurveEntry, 256)
+	}
+	key := glyphCurveKey{font: f, id: id}
+	if e, ok := s.glyphCurves[key]; ok {
+		return e.shapeID, e.bbox, e.valid
+	}
+	segs := text.GlyphPath(f, id)
+	if len(segs) == 0 {
+		s.glyphCurves[key] = glyphCurveEntry{valid: false}
+		return 0, [4]float32{}, false
+	}
+	curves := s.sc.Curves()
+	if curves == nil {
+		return 0, [4]float32{}, false
+	}
+	shapeID, bbox, ok := curves.Intern(0, true, func(b *scene.CurveBuilder) {
+		for i := range segs {
+			seg := segs[i]
+			switch seg.Op {
+			case text.PathMove:
+				b.MoveTo(seg.Pts[0][0], -seg.Pts[0][1])
+			case text.PathLine:
+				b.LineTo(seg.Pts[0][0], -seg.Pts[0][1])
+			case text.PathQuad:
+				b.QuadTo(seg.Pts[0][0], -seg.Pts[0][1], seg.Pts[1][0], -seg.Pts[1][1])
+			case text.PathCubic:
+				b.CubicTo(seg.Pts[0][0], -seg.Pts[0][1], seg.Pts[1][0], -seg.Pts[1][1], seg.Pts[2][0], -seg.Pts[2][1])
+			case text.PathClose:
+				b.Close()
+			}
+		}
+	})
+	e := glyphCurveEntry{shapeID: shapeID, bbox: bbox, valid: ok}
+	s.glyphCurves[key] = e
+	return e.shapeID, e.bbox, e.valid
 }
 
 var _ content.Content = (*Surface)(nil)

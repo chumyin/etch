@@ -49,6 +49,9 @@ type TextBlockSpec struct {
 	// JoinedRuns coalesces opaque glyphs sharing font into translation-invariant runs
 	// via text.System.GlyphRunRetained when possible.
 	JoinedRuns bool
+	// OutlineCurves emits GPU-native analytical quadratic Bezier curve primitives
+	// from font outlines instead of rasterized atlas bitmaps (for zoom+rotate layers).
+	OutlineCurves bool
 }
 
 const (
@@ -418,6 +421,17 @@ func (b *TextBlock) SetColor(fgParam scene.ParamID, inlineRGBA uint32) bool {
 		b.spec.CaretParam = fgParam
 		b.overlayDirty = true
 	}
+	b.chunkDirty = true
+	b.markPaintDirty()
+	return true
+}
+
+// SetOutlineCurves toggles GPU-native outline curve emission for b without re-shaping text.
+func (b *TextBlock) SetOutlineCurves(on bool) bool {
+	if b == nil || b.spec.OutlineCurves == on {
+		return false
+	}
+	b.spec.OutlineCurves = on
 	b.chunkDirty = true
 	b.markPaintDirty()
 	return true

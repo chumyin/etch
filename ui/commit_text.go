@@ -29,6 +29,7 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 	if maxW <= 0 {
 		maxW = max(n.rect[2]-insets.Left-insets.Right, 0)
 	}
+	outlineCurves := sctx.hasZoomOrRotate && ct.src == nil && len(ct.str) <= 2048
 	if ct.block == nil {
 		params := v.textParamsFor(id, ct, maxW)
 		var srcPtr *text.Source
@@ -38,15 +39,16 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 			srcVer = ct.src.Version()
 		}
 		spec := engine.TextBlockSpec{
-			Layer:      layer,
-			ZOrder:     n.zOrder,
-			OriginX:    ox,
-			OriginY:    oy,
-			FgParam:    fgParam,
-			InlineRGBA: fgLit,
-			Params:     params,
-			Source:     srcPtr,
-			JoinedRuns: true,
+			Layer:         layer,
+			ZOrder:        n.zOrder,
+			OriginX:       ox,
+			OriginY:       oy,
+			FgParam:       fgParam,
+			InlineRGBA:    fgLit,
+			Params:        params,
+			Source:        srcPtr,
+			JoinedRuns:    true,
+			OutlineCurves: outlineCurves,
 		}
 		if fgParam != 0 {
 			spec.InlineRGBA = 0
@@ -62,6 +64,7 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		ct.block.SetLayer(layer)
 		ct.block.SetZOrder(n.zOrder)
 		ct.block.SetOrigin(ox, oy)
+		ct.block.SetOutlineCurves(outlineCurves)
 		if fgParam != 0 {
 			ct.block.SetColor(fgParam, 0)
 		} else {
@@ -104,29 +107,101 @@ func (v *View) nodeInvalidatesScrollWindow(n *hotNode) bool {
 }
 
 func (v *View) resolveScrollCtxForContainer(id NodeID) commitScrollCtx {
-	var relY float32
-	invalid := false
+	var (
+		scrollNode NodeID
+		vpH        float32
+		relY       float32
+		invalid    bool
+		zoomRot    bool
+	)
 	cur := id
 	for cur != 0 && int(cur) < len(v.nodes) {
 		n := &v.nodes[cur]
-		if v.isPortalNode(cur) {
-			return commitScrollCtx{}
+		if !zoomRot && v.nodeHasZoomOrRotate(n) {
+			zoomRot = true
 		}
-		if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
-			return commitScrollCtx{
-				scrollNode: cur,
-				vpH:        n.rect[3],
-				relY:       relY,
-				invalid:    invalid,
+		if v.isPortalNode(cur) {
+			break
+		}
+		if scrollNode == 0 {
+			if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
+				scrollNode = cur
+				vpH = n.rect[3]
+			} else {
+				if v.nodeInvalidatesScrollWindow(n) {
+					invalid = true
+				}
+				relY += n.rect[1]
 			}
 		}
-		if v.nodeInvalidatesScrollWindow(n) {
-			invalid = true
-		}
-		relY += n.rect[1]
 		cur = n.parent
 	}
-	return commitScrollCtx{}
+	return commitScrollCtx{
+		scrollNode:      scrollNode,
+		vpH:             vpH,
+		relY:            relY,
+		invalid:         invalid,
+		hasZoomOrRotate: zoomRot,
+	}
+}
+
+func (v *View) floatExceedsScale(f Float, threshold float32) bool {
+	if f.handle == 0 {
+		return f.val > threshold
+	}
+	if fe, ok := v.ctx.floatExprAt(f.handle); ok {
+		switch fe.kind {
+		case floatExprLerp:
+			return max(fe.a, fe.b) > threshold
+		case floatExprState:
+			return fe.state != nil && fe.state.Peek() > threshold
+		case floatExprTrack:
+			if v.surf != nil && v.surf.Motion() != nil {
+				val, okV := v.surf.Motion().Value(fe.track)
+				tgt, okT := v.surf.Motion().Target(fe.track)
+				if (okV && val > threshold) || (okT && tgt > threshold) {
+					return true
+				}
+			}
+			return fe.val > threshold
+		}
+	}
+	return f.val > threshold
+}
+
+func (v *View) floatNonZero(f Float) bool {
+	if f.handle == 0 {
+		return f.val != 0
+	}
+	if fe, ok := v.ctx.floatExprAt(f.handle); ok {
+		switch fe.kind {
+		case floatExprLerp:
+			return fe.a != 0 || fe.b != 0
+		case floatExprState:
+			return fe.state != nil && fe.state.Peek() != 0
+		case floatExprTrack:
+			if v.surf != nil && v.surf.Motion() != nil {
+				val, okV := v.surf.Motion().Value(fe.track)
+				tgt, okT := v.surf.Motion().Target(fe.track)
+				if (okV && val != 0) || (okT && tgt != 0) {
+					return true
+				}
+			}
+			return fe.val != 0
+		}
+	}
+	return f.val != 0
+}
+
+func (v *View) nodeHasZoomOrRotate(n *hotNode) bool {
+	if n == nil || n.coldLayer == 0 {
+		return false
+	}
+	cl := &v.coldLayers[n.coldLayer]
+	if cl.has3D || v.floatNonZero(cl.rot) {
+		return true
+	}
+	return v.floatExceedsScale(cl.sx, 1.05) || v.floatExceedsScale(cl.sy, 1.05)
 }
 
 func (v *View) addWindowedText(idx uint32) {

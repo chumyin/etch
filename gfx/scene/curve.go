@@ -1,7 +1,9 @@
 package scene
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"structs"
 )
 
@@ -409,6 +411,17 @@ func (t *CurveTable) Intern(callerKey uint64, autoClose bool, build func(*CurveB
 				t.indices = append(t.indices, segStart+uint32(i))
 			}
 		}
+		// Lengyel descending control-X max sort enables fragment early-break once max(p0.x,p1.x,p2.x) < q.x - pad.
+		bandIdx := t.indices[bStart:]
+		if len(bandIdx) > 1 {
+			slices.SortFunc(bandIdx, func(a, c uint32) int {
+				sa := t.segs[a]
+				sc := t.segs[c]
+				maxA := max(sa.P0[0], max(sa.P1[0], sa.P2[0]))
+				maxC := max(sc.P0[0], max(sc.P1[0], sc.P2[0]))
+				return cmp.Compare(maxC, maxA)
+			})
+		}
 		t.bands = append(t.bands, CurveBandGPU{
 			Start: bStart,
 			Count: uint32(len(t.indices)) - bStart,
@@ -441,6 +454,17 @@ func (t *CurveTable) Intern(callerKey uint64, autoClose bool, build func(*CurveB
 			if r[1] >= bMin && r[0] <= bMax {
 				t.indices = append(t.indices, segStart+uint32(i))
 			}
+		}
+		// Descending control-Y max sort enables fragment early-break once max(p0.y,p1.y,p2.y) < q.y - pad.
+		bandIdx := t.indices[bStart:]
+		if len(bandIdx) > 1 {
+			slices.SortFunc(bandIdx, func(a, c uint32) int {
+				sa := t.segs[a]
+				sc := t.segs[c]
+				maxA := max(sa.P0[1], max(sa.P1[1], sa.P2[1]))
+				maxC := max(sc.P0[1], max(sc.P1[1], sc.P2[1]))
+				return cmp.Compare(maxC, maxA)
+			})
 		}
 		t.bands = append(t.bands, CurveBandGPU{
 			Start: bStart,

@@ -228,6 +228,17 @@ struct SubpixelOut {
     float4 mask  [[color(0), index(1)]];
 };
 
+struct CurveOut {
+    float4   position    [[position]];
+    float2   q;
+    float2   local_dip;
+    half4    color0      [[flat]];
+    float    px_per_unit [[flat]];
+    float    half_stroke [[flat]];
+    uint32_t prim_id     [[flat]];
+    uint32_t shape_meta  [[flat]];
+};
+
 inline float2 transform_pt(device const LayerGPU &layer, float x, float y) {
     return float2(
         layer.transform[0] * x + layer.transform[2] * y + layer.transform[4],
@@ -1390,6 +1401,7 @@ inline float eval_curve_fill(
     uint32_t v_count = (shape.counts >> 8u) & 0xffu;
     float4 bbox = shape.bbox;
 
+    float inv_px = 1.0f / px_per_unit;
     float w_h = 0.0f;
     float min_dh = 1e6f;
     if (h_count > 0u && q.y >= bbox.y - 1e-4f && q.y <= bbox.w + 1e-4f) {
@@ -1401,9 +1413,20 @@ inline float eval_curve_fill(
             float2 p0 = s.p0 - q;
             float2 p1 = s.p1 - q;
             float2 p2 = s.p2 - q;
+            if (max(p0.x, max(p1.x, p2.x)) < -inv_px) {
+                break;
+            }
             uint32_t code = ((p0.y > 0.0f) ? 1u : 0u) | ((p1.y > 0.0f) ? 2u : 0u) | ((p2.y > 0.0f) ? 4u : 0u);
             uint32_t mask = (0x2E74u >> (code * 2u)) & 3u;
             if (mask == 0u) {
+                continue;
+            }
+            if (min(p0.x, min(p1.x, p2.x)) >= inv_px) {
+                if (mask == 1u) {
+                    w_h -= 1.0f;
+                } else if (mask == 2u) {
+                    w_h += 1.0f;
+                }
                 continue;
             }
             float t1, t2;
@@ -1432,9 +1455,20 @@ inline float eval_curve_fill(
             float2 p0 = s.p0 - q;
             float2 p1 = s.p1 - q;
             float2 p2 = s.p2 - q;
+            if (max(p0.y, max(p1.y, p2.y)) < -inv_px) {
+                break;
+            }
             uint32_t code = ((p0.x > 0.0f) ? 1u : 0u) | ((p1.x > 0.0f) ? 2u : 0u) | ((p2.x > 0.0f) ? 4u : 0u);
             uint32_t mask = (0x2E74u >> (code * 2u)) & 3u;
             if (mask == 0u) {
+                continue;
+            }
+            if (min(p0.y, min(p1.y, p2.y)) >= inv_px) {
+                if (mask == 1u) {
+                    w_v -= 1.0f;
+                } else if (mask == 2u) {
+                    w_v += 1.0f;
+                }
                 continue;
             }
             float t1, t2;
@@ -1465,8 +1499,71 @@ inline float eval_curve_fill(
     return (cov_h * wh + cov_v * wv) / (wh + wv);
 }
 
+inline CurveOut emit_curve_ex(
+    uint vid,
+    uint pid,
+    float z_override,
+    bool use_z_override,
+    device const PrimitiveGPU *prims,
+    device const LayerGPU *layers,
+    device const ParamEntryGPU *params,
+    device const Transform3DGPU *xforms3d,
+    constant FrameUniforms &u
+) {
+    QuadOut qo = emit_quad_ex(vid, pid, z_override, use_z_override, prims, layers, params, xforms3d, u, 1.0f);
+    device const PrimitiveGPU &p = prims[pid];
+    device const LayerGPU &layer = layers[p.layer_id];
+    float scale = max(u.scale, 1e-6f);
+    float2 local_dip = qo.local_px / scale;
+    float2 d = local_dip - p.extra.xy;
+    float layer_scale = 0.5f * (
+        length(float2(layer.transform[0], layer.transform[1])) +
+        length(float2(layer.transform[2], layer.transform[3]))
+    );
+
+    CurveOut out;
+    out.position = qo.position;
+    out.q = float2(
+        p.uv_or_radii.x * d.x + p.uv_or_radii.z * d.y,
+        p.uv_or_radii.y * d.x + p.uv_or_radii.w * d.y
+    );
+    out.local_dip = local_dip;
+    out.color0 = qo.color0;
+    out.px_per_unit = max(scale * max(layer_scale, 1e-4f) * max(p.extra.w, 1e-4f), 1e-4f);
+    out.half_stroke = p.extra.z;
+    out.prim_id = pid;
+    out.shape_meta = uint32_t(p.aux_id) | (uint32_t(p.atlas_kind) << 16u) | (((p.flags & PRIM_FLAG_GRADIENT) != 0u) ? (1u << 24u) : 0u);
+    return out;
+}
+
+vertex CurveOut vs_curve(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    device const Transform3DGPU *xforms3d [[buffer(3)]],
+    constant FrameUniforms &u [[buffer(4)]]
+) {
+    return emit_curve_ex(vid, iid, 0.0f, false, prims, layers, params, xforms3d, u);
+}
+
+vertex CurveOut vs_curve_indexed(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    device const Transform3DGPU *xforms3d [[buffer(3)]],
+    constant FrameUniforms &u [[buffer(4)]],
+    device const uint32_t *visIndices [[buffer(5)]],
+    device const float *visDepths [[buffer(6)]]
+) {
+    return emit_curve_ex(vid, visIndices[iid], visDepths[iid], true, prims, layers, params, xforms3d, u);
+}
+
 fragment half4 fs_curve(
-    QuadOut in [[stage_in]],
+    CurveOut in [[stage_in]],
     device const PrimitiveGPU *prims [[buffer(0)]],
     device const LayerGPU *layers [[buffer(1)]],
     device const ParamEntryGPU *params [[buffer(2)]],
@@ -1481,10 +1578,11 @@ fragment half4 fs_curve(
     texture2d<half> clipMaskTex [[texture(1)]],
     sampler samp [[sampler(0)]]
 ) {
-    device const PrimitiveGPU &p = prims[in.prim_id];
-    device const LayerGPU &layer = layers[p.layer_id];
+    (void)params;
     float clip_cov = 1.0f;
     if (kHasClip) {
+        device const PrimitiveGPU &p = prims[in.prim_id];
+        device const LayerGPU &layer = layers[p.layer_id];
         float2 px = in.position.xy + float2(u.pass_origin_x, u.pass_origin_y);
         clip_cov = eval_layer_clip(layer, clips, u.clip_count, u.scale, px, clipMaskTex, samp, u.flags);
         if (clip_cov <= 0.0f) {
@@ -1492,23 +1590,16 @@ fragment half4 fs_curve(
         }
     }
 
-    float scale = max(u.scale, 1e-6f);
-    float2 local_dip = in.local_px / scale;
-    float2 d = local_dip - p.extra.xy;
-    float2 q = float2(
-        p.uv_or_radii.x * d.x + p.uv_or_radii.z * d.y,
-        p.uv_or_radii.y * d.x + p.uv_or_radii.w * d.y
-    );
-    float layer_scale = 0.5f * (
-        length(float2(layer.transform[0], layer.transform[1])) +
-        length(float2(layer.transform[2], layer.transform[3]))
-    );
-    float px_per_unit = max(scale * max(layer_scale, 1e-4f) * max(p.extra.w, 1e-4f), 1e-4f);
+    float2 q = in.q;
+    float px_per_unit = in.px_per_unit;
+    uint32_t shape_id = in.shape_meta & 0xffffu;
+    uint32_t mode = (in.shape_meta >> 16u) & 0xffu;
+    bool has_gradient = (in.shape_meta & (1u << 24u)) != 0u;
 
-    CurveShapeGPU shape = curve_shapes[p.aux_id];
+    CurveShapeGPU shape = curve_shapes[shape_id];
     float cov = 0.0f;
-    if (p.atlas_kind == 2u) {
-        float half_stroke = p.extra.z;
+    if (mode == 2u) {
+        float half_stroke = in.half_stroke;
         float pad = half_stroke + 1.5f / px_per_unit;
         float4 bbox = shape.bbox;
         if (q.x < bbox.x - pad || q.x > bbox.z + pad || q.y < bbox.y - pad || q.y > bbox.w + pad) {
@@ -1524,6 +1615,14 @@ fragment half4 fs_curve(
                 CurveBandGPU band = curve_bands[shape.h_band_start + uint32_t(b)];
                 for (uint32_t i = 0u; i < band.count; i++) {
                     CurveSegGPU s = curve_segs[curve_indices[band.start + i]];
+                    float max_x = max(s.p0.x, max(s.p1.x, s.p2.x));
+                    if (max_x < q.x - pad) {
+                        break;
+                    }
+                    float min_x = min(s.p0.x, min(s.p1.x, s.p2.x));
+                    if (min_x > q.x + pad) {
+                        continue;
+                    }
                     min_d = min(min_d, sd_quad_bezier(q, s.p0, s.p1, s.p2));
                 }
             }
@@ -1535,15 +1634,19 @@ fragment half4 fs_curve(
         if (q.x < bbox.x - pad || q.x > bbox.z + pad || q.y < bbox.y - pad || q.y > bbox.w + pad) {
             discard_fragment();
         }
-        cov = eval_curve_fill(q, px_per_unit, p.atlas_kind == 1u, shape, curve_segs, curve_bands, curve_indices);
+        cov = eval_curve_fill(q, px_per_unit, mode == 1u, shape, curve_segs, curve_bands, curve_indices);
     }
 
     if (cov <= 0.0f) {
         discard_fragment();
     }
     half4 col = in.color0;
-    if ((p.flags & PRIM_FLAG_GRADIENT) != 0u && p.extra_param_id > 0u && uint(p.extra_param_id) < u.brush_count) {
-        col = half4(eval_brush(brushes[p.extra_param_id], grad_stops, u.stop_count, local_dip) * layer.opacity);
+    if (has_gradient) {
+        device const PrimitiveGPU &p = prims[in.prim_id];
+        if (p.extra_param_id > 0u && uint(p.extra_param_id) < u.brush_count) {
+            device const LayerGPU &layer = layers[p.layer_id];
+            col = half4(eval_brush(brushes[p.extra_param_id], grad_stops, u.stop_count, in.local_dip) * layer.opacity);
+        }
     }
     return col * half(cov * clip_cov);
 }

@@ -82,7 +82,7 @@ func (s *Scene) rebuildIndirectRoot() {
 		}
 		// Require homogeneous rasterizer/blend/clip states without encoder barriers.
 		if b.Shader == ShaderBackdropBlur || b.Shader == ShaderClipMask ||
-			b.Shader == ShaderGlyphSubpixel || b.Shader == ShaderCurve || b.Clip == ClipStencil ||
+			b.Shader == ShaderGlyphSubpixel || b.Clip == ClipStencil ||
 			b.Flags&BatchFlag3D != 0 {
 			return
 		}

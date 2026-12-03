@@ -248,6 +248,8 @@ func indexedPSOKind(g scene.IndirectGroup, needDepth bool) psoKind {
 	switch g.Shader {
 	case scene.ShaderSDFRich:
 		return psoSDFRichIndexed
+	case scene.ShaderCurve:
+		return psoCurveIndexed
 	case scene.ShaderGlyphMask:
 		if g.Bindless {
 			return psoGlyphMaskBindlessIndexed

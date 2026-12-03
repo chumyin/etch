@@ -42,10 +42,11 @@ const (
 	psoImageIndexed
 	psoImageBindlessIndexed
 	psoCurve
+	psoCurveIndexed
 )
 
 const (
-	psoKindCount = 29
+	psoKindCount = 30
 
 	stencilModeNone      = 0 // no stencil attachment in pass
 	stencilModeDisabled  = 1 // stencil attachment present, stencil test disabled
@@ -373,7 +374,7 @@ func (d *Device) pipelineLayoutForKind(kind psoKind) vkPipelineLayout {
 	case psoGlyphMaskBindlessIndexed, psoGlyphColorBindlessIndexed, psoImageBindlessIndexed:
 		return d.plBindlessIndexed
 	case psoSDFIndexed, psoSDFRichIndexed, psoSolidOpaqueIndexed,
-		psoGlyphMaskIndexed, psoGlyphColorIndexed, psoImageIndexed:
+		psoGlyphMaskIndexed, psoGlyphColorIndexed, psoImageIndexed, psoCurveIndexed:
 		return d.plQuadIndexed
 	case psoBlurDown, psoBlurUp:
 		return d.plBlur
@@ -460,6 +461,8 @@ func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool
 		return "quad.vert", "clip_mask.frag", true, false, vkColorComponentAll
 	case psoCurve:
 		return "quad.vert", "curve.frag", true, false, vkColorComponentAll
+	case psoCurveIndexed:
+		return "quad_indexed.vert", "curve.frag", true, false, vkColorComponentAll
 	case psoBlurDown:
 		return "fullscreen.vert", "blur_downsample.frag", false, false, vkColorComponentAll
 	case psoBlurUp:

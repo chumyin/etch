@@ -34,6 +34,7 @@ const (
 	psoImageBindlessIndexed
 	psoClipMask
 	psoCurve
+	psoCurveIndexed
 	psoClear
 	psoBlurDown
 	psoBlurUp
@@ -186,7 +187,7 @@ func usesClipSpecialization(kind psoKind) bool {
 		psoGlyphColor, psoGlyphColorIndexed, psoGlyphColorBindless, psoGlyphColorBindlessIndexed,
 		psoGlyphSubpixel,
 		psoImage, psoImageIndexed, psoImageBindless, psoImageBindlessIndexed,
-		psoClipMask, psoCurve:
+		psoClipMask, psoCurve, psoCurveIndexed:
 		return true
 	default:
 		return false
@@ -343,7 +344,9 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask u
 	case psoClipMask:
 		return "vs_quad", "fs_clip_mask", blendPremul, mtlColorWriteMaskAll
 	case psoCurve:
-		return "vs_quad", "fs_curve", blendPremul, mtlColorWriteMaskAll
+		return "vs_curve", "fs_curve", blendPremul, mtlColorWriteMaskAll
+	case psoCurveIndexed:
+		return "vs_curve_indexed", "fs_curve", blendPremul, mtlColorWriteMaskAll
 	case psoClear:
 		return "vs_fullscreen", "fs_clear", blendNone, mtlColorWriteMaskAll
 	case psoBlurDown:

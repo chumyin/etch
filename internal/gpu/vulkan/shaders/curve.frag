@@ -253,6 +253,7 @@ float eval_curve_fill(vec2 q, float px_per_unit, bool even_odd, CurveShapeGPU sh
     uint v_count = (shape.counts >> 8u) & 0xffu;
     vec4 bbox = shape.bbox;
 
+    float inv_px = 1.0 / px_per_unit;
     float w_h = 0.0;
     float min_dh = 1e6;
     if (h_count > 0u && q.y >= bbox.y - 1e-4 && q.y <= bbox.w + 1e-4) {
@@ -264,9 +265,20 @@ float eval_curve_fill(vec2 q, float px_per_unit, bool even_odd, CurveShapeGPU sh
             vec2 p0 = s.p0 - q;
             vec2 p1 = s.p1 - q;
             vec2 p2 = s.p2 - q;
+            if (max(p0.x, max(p1.x, p2.x)) < -inv_px) {
+                break;
+            }
             uint code = ((p0.y > 0.0) ? 1u : 0u) | ((p1.y > 0.0) ? 2u : 0u) | ((p2.y > 0.0) ? 4u : 0u);
             uint mask = (0x2E74u >> (code * 2u)) & 3u;
             if (mask == 0u) {
+                continue;
+            }
+            if (min(p0.x, min(p1.x, p2.x)) >= inv_px) {
+                if (mask == 1u) {
+                    w_h -= 1.0;
+                } else if (mask == 2u) {
+                    w_h += 1.0;
+                }
                 continue;
             }
             float t1, t2;
@@ -295,9 +307,20 @@ float eval_curve_fill(vec2 q, float px_per_unit, bool even_odd, CurveShapeGPU sh
             vec2 p0 = s.p0 - q;
             vec2 p1 = s.p1 - q;
             vec2 p2 = s.p2 - q;
+            if (max(p0.y, max(p1.y, p2.y)) < -inv_px) {
+                break;
+            }
             uint code = ((p0.x > 0.0) ? 1u : 0u) | ((p1.x > 0.0) ? 2u : 0u) | ((p2.x > 0.0) ? 4u : 0u);
             uint mask = (0x2E74u >> (code * 2u)) & 3u;
             if (mask == 0u) {
+                continue;
+            }
+            if (min(p0.y, min(p1.y, p2.y)) >= inv_px) {
+                if (mask == 1u) {
+                    w_v -= 1.0;
+                } else if (mask == 2u) {
+                    w_v += 1.0;
+                }
                 continue;
             }
             float t1, t2;
@@ -370,6 +393,14 @@ void main() {
                 CurveBandGPU band = curve_bands[shape.h_band_start + uint(b)];
                 for (uint i = 0u; i < band.count; i++) {
                     CurveSegGPU s = curve_segs[curve_indices[band.start + i]];
+                    float max_x = max(s.p0.x, max(s.p1.x, s.p2.x));
+                    if (max_x < q.x - pad) {
+                        break;
+                    }
+                    float min_x = min(s.p0.x, min(s.p1.x, s.p2.x));
+                    if (min_x > q.x + pad) {
+                        continue;
+                    }
                     min_d = min(min_d, sd_quad_bezier(q, s.p0, s.p1, s.p2));
                 }
             }

@@ -293,6 +293,10 @@ func (b *TextBlock) commitGlyphPrims(prims []scene.Primitive) (needOverlay bool)
 		for i := range prims {
 			prims[i].Bounds[0] += ox
 			prims[i].Bounds[1] += oy
+			if prims[i].Kind == scene.PrimCurve {
+				prims[i].Extra[0] += ox
+				prims[i].Extra[1] += oy
+			}
 		}
 	}
 	if !b.chunk.Valid() || !b.sc.UpdateChunk(b.chunk, prims) {
@@ -466,6 +470,9 @@ func (b *TextBlock) syncDocCaretOverlay(doc *text.DocLayout, y0, y1 float32, has
 }
 
 func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, scale float32) []scene.Primitive {
+	if b.spec.OutlineCurves && b.surf != nil {
+		return b.appendOutlineLine(dst, &l.Lines[li], 0, 0, scale)
+	}
 	if !b.spec.JoinedRuns || !b.spec.Opaque || len(l.Lines[li].Glyphs) <= 1 {
 		if len(b.fgSpans) == 0 {
 			return b.sys.AppendLinePrimitives(dst, l, li, b.spec.Layer, b.spec.FgParam, b.spec.InlineRGBA, scale, b.spec.Shade, b.spec.Opaque)
@@ -473,6 +480,84 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 		return b.sys.AppendLinePrimitivesSpanned(dst, l, li, b.spec.Layer, b.spec.FgParam, b.spec.InlineRGBA, b.fgSpans, scale, b.spec.Shade, b.spec.Opaque)
 	}
 	return b.appendJoinedLine(dst, &l.Lines[li], 0, 0, scale)
+}
+
+func (b *TextBlock) appendOutlineLine(dst []scene.Primitive, line *text.Line, runeOff int, yOff, scale float32) []scene.Primitive {
+	var lineSpans []text.ColorSpan
+	if len(b.fgSpans) > 0 {
+		lineEnd := runeOff + line.End
+		hi := sort.Search(len(b.fgSpans), func(i int) bool { return b.fgSpans[i].Start >= lineEnd })
+		lineSpans = b.fgSpans[:hi]
+	}
+	spanCur := 0
+	invScale := 1 / max(scale, float32(1))
+	for k := range line.Glyphs {
+		gl := &line.Glyphs[k]
+		if gl.Font == nil || gl.Object {
+			continue
+		}
+		gp, gc := b.spec.FgParam, b.spec.InlineRGBA
+		if len(lineSpans) > 0 {
+			gp, gc = text.ResolveColorAt(lineSpans, runeOff+line.GlyphCluster(*gl), b.spec.FgParam, b.spec.InlineRGBA, &spanCur)
+		}
+		gx := gl.X
+		gy := line.GlyphY(*gl) + yOff
+		if !gl.Font.Color() {
+			if shapeID, bbox, ok := b.surf.internGlyphCurve(gl.Font, gl.ID); ok {
+				bw := bbox[2] - bbox[0]
+				bh := bbox[3] - bbox[1]
+				if bw <= 0 || bh <= 0 {
+					continue
+				}
+				gScale := float32(1)
+				invGScale := float32(1)
+				if gl.Size > 0 && gl.Font.Size > 0 && abs32(gl.Size-gl.Font.Size) > 1e-3 {
+					gScale = gl.Size / gl.Font.Size
+					invGScale = 1 / gScale
+				}
+				var flags scene.PrimitiveFlags
+				if gp == 0 {
+					flags = scene.PrimFlagInlineColor
+				}
+				pr := scene.CurvePrimitive(
+					b.spec.Layer,
+					shapeID,
+					scene.CurveFillNonZero,
+					[4]float32{gx + bbox[0]*gScale, gy + bbox[1]*gScale, bw * gScale, bh * gScale},
+					[4]float32{invGScale, 0, 0, invGScale},
+					gx, gy, 0, gScale,
+					flags, gp, gc,
+				)
+				dst = append(dst, pr)
+				continue
+			}
+		}
+		img := b.sys.GlyphRetained(gl.Font, gl.ID, scale, b.spec.Shade, b.spec.Opaque)
+		if !img.OK || img.W <= 0 || img.H <= 0 {
+			continue
+		}
+		flags := img.PrimitiveFlags() | scene.PrimFlagSnapText
+		if gp == 0 {
+			flags |= scene.PrimFlagInlineColor
+		}
+		pr := scene.GlyphPrimitive(
+			b.spec.Layer, img.AtlasKind(), img.Page,
+			gx+img.Left*invScale, gy+img.Top*invScale,
+			float32(img.W)*invScale, float32(img.H)*invScale,
+			float32(img.X), float32(img.Y), float32(img.W), float32(img.H),
+			flags, gp,
+		)
+		pr.InlineColor = gc
+		dst = append(dst, pr)
+	}
+	return dst
+}
+
+func abs32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 func (b *TextBlock) appendJoinedLine(dst []scene.Primitive, line *text.Line, runeOff int, yOff float32, scale float32) []scene.Primitive {
