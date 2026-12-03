@@ -458,30 +458,34 @@ func (r *Renderer) encodeCompositePass(
 	var dstSnapTex id
 	psoKindUse := psoPassComposite
 	if op.Blend != scene.BlendNormal {
-		psoKindUse = psoPassBlend
-		if enc != 0 {
-			r.cs.msg0(enc, selEndEncoding)
-			enc = 0
-			r.curEnc = 0
-		}
-		copyPSO, err := r.pipeline(psoCopyROI, false)
-		if err != nil {
-			return 0, err
-		}
-		dstSnapIdx = r.acquirePassRT(localOp.Dx(), localOp.Dy(), frame)
-		dstSnapTex = r.passRTs[dstSnapIdx].tex
-		r.bu = blurUniforms{
-			texelX: float32(localOp.Min.X),
-			texelY: float32(localOp.Min.Y),
-		}
-		r.runFullscreenFilter(cmd, dstSnapTex, localOp.Dx(), localOp.Dy(), image.Rect(0, 0, localOp.Dx(), localOp.Dy()), copyPSO, t.tex)
+		if r.dev.supportsFramebufferFetch {
+			psoKindUse = psoPassBlendFBFetch
+		} else {
+			psoKindUse = psoPassBlend
+			if enc != 0 {
+				r.cs.msg0(enc, selEndEncoding)
+				enc = 0
+				r.curEnc = 0
+			}
+			copyPSO, err := r.pipeline(psoCopyROI, false)
+			if err != nil {
+				return 0, err
+			}
+			dstSnapIdx = r.acquirePassRT(localOp.Dx(), localOp.Dy(), frame)
+			dstSnapTex = r.passRTs[dstSnapIdx].tex
+			r.bu = blurUniforms{
+				texelX: float32(localOp.Min.X),
+				texelY: float32(localOp.Min.Y),
+			}
+			r.runFullscreenFilter(cmd, dstSnapTex, localOp.Dx(), localOp.Dy(), image.Rect(0, 0, localOp.Dx(), localOp.Dy()), copyPSO, t.tex)
 
-		enc = r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex)
-		if enc == 0 {
-			return 0, fmt.Errorf("metal: failed to reopen pass encoder after blend snapshot")
+			enc = r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex)
+			if enc == 0 {
+				return 0, fmt.Errorf("metal: failed to reopen pass encoder after blend snapshot")
+			}
+			r.curEnc = enc
+			st.reset(st.encHasStencil, r.dev.dssDisabled)
 		}
-		r.curEnc = enc
-		st.reset(st.encHasStencil, r.dev.dssDisabled)
 	}
 
 	pso, err := r.pipeline(psoKindUse, st.encHasStencil)

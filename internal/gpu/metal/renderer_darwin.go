@@ -485,7 +485,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 
 	needBlur := plan.Flags&scene.PlanHasBlur != 0
 	needStencil := plan.Flags&scene.PlanHasStencil != 0
-	needRWTarget := needBlur || planNeedsPassDstCopy(plan)
+	needRWTarget := needBlur || (!r.dev.supportsFramebufferFetch && planNeedsPassDstCopy(plan))
 	r.curNeedBlur = needBlur
 
 	// Clamp damage rects (B3) and promote full-viewport damage to MTLLoadActionClear.

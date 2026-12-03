@@ -27,6 +27,7 @@ const (
 	psoBackdropComposite
 	psoPassComposite
 	psoPassBlend
+	psoPassBlendFBFetch
 	psoStencilWrite
 	psoKindSentinel
 )
@@ -280,6 +281,8 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask u
 		return "vs_fullscreen", "fs_pass_composite", blendPremul, mtlColorWriteMaskAll
 	case psoPassBlend:
 		return "vs_fullscreen", "fs_pass_blend", blendNone, mtlColorWriteMaskAll
+	case psoPassBlendFBFetch:
+		return "vs_fullscreen", "fs_pass_blend_fbfetch", blendNone, mtlColorWriteMaskAll
 	case psoStencilWrite:
 		return "vs_sdf", "fs_stencil_write", blendNone, mtlColorWriteMaskNone
 	default:

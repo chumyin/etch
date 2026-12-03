@@ -107,7 +107,7 @@ func NewDevice() (*Device, error) {
 		"fs_sdf", "fs_sdf_rich", "fs_glyph_mask", "fs_glyph_color",
 		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
 		"fs_clear", "fs_blur_downsample", "fs_blur_upsample", "fs_copy_roi",
-		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_stencil_write",
+		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_pass_blend_fbfetch", "fs_stencil_write",
 	}
 	for _, name := range funcNames {
 		fn := msg1(lib, selNewFunctionWithName, uintptr(nsString(name)))

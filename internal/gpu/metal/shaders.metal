@@ -1600,6 +1600,18 @@ fragment half4 fs_pass_blend(
     return half4(eval_blend_mode(bu.has_tint, src, dst));
 }
 
+fragment half4 fs_pass_blend_fbfetch(
+    FullscreenOut in [[stage_in]],
+    constant BlurUniforms &bu [[buffer(0)]],
+    texture2d<half> srcTex [[texture(0)]],
+    texture2d<half> maskTex [[texture(1)]],
+    sampler samp [[sampler(0)]],
+    half4 dst [[color(0)]]
+) {
+    float4 src = sample_pass_src_masked(in.position.xy, bu, srcTex, maskTex, samp);
+    return half4(eval_blend_mode(bu.has_tint, src, float4(dst)));
+}
+
 fragment void fs_stencil_write(
     QuadOut in [[stage_in]],
     device const PrimitiveGPU *prims [[buffer(0)]],
