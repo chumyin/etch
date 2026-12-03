@@ -582,10 +582,19 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 
 	oldLayout := r.offscreenTex.layout
 	if oldLayout != vkImageLayoutTransferSrcOptimal {
-		srcStage := uint32(vkPipelineStageAllCommandsBit)
-		srcAcc := uint32(vkAccessColorAttachmentWriteBit)
-		if oldLayout == vkImageLayoutColorAttachmentOptimal {
+		var srcStage, srcAcc uint32
+		switch oldLayout {
+		case vkImageLayoutUndefined:
+			srcStage = vkPipelineStageTopOfPipeBit
+		case vkImageLayoutColorAttachmentOptimal:
 			srcStage = vkPipelineStageColorAttachmentOutputBit
+			srcAcc = vkAccessColorAttachmentWriteBit
+		case vkImageLayoutShaderReadOnlyOptimal:
+			srcStage = vkPipelineStageFragmentShaderBit
+			srcAcc = vkAccessShaderReadBit
+		default:
+			srcStage = vkPipelineStageAllCommandsBit
+			srcAcc = vkAccessColorAttachmentWriteBit
 		}
 		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.offscreenTex.img, vkImageAspectColorBit,
 			oldLayout, vkImageLayoutTransferSrcOptimal,

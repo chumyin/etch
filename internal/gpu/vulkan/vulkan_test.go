@@ -1598,3 +1598,29 @@ func TestBackdropBlurEarlyReturnKeepsRenderPassActive(t *testing.T) {
 		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
 	}
 }
+
+func TestReadbackBeforeRenderValidation(t *testing.T) {
+	if err := loadVulkanLoader(); err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDeviceWithOptions(DeviceOptions{Validation: true})
+	if err != nil {
+		t.Fatalf("NewDeviceWithOptions: %v", err)
+	}
+	defer dev.Close()
+
+	r, err := NewOffscreenRenderer(dev, 32, 32, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	buf := make([]byte, 32*32*4)
+	stride, w, h, ok := r.Readback(buf)
+	if !ok || stride != 32*4 || w != 32 || h != 32 {
+		t.Fatalf("Readback before Render = (%d, %d, %d, %v), want (%d, 32, 32, true)", stride, w, h, ok, 32*4)
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}
