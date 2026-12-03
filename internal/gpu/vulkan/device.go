@@ -69,15 +69,24 @@ type Device struct {
 	samplerTrilinear vkSampler
 	samplerNearest   vkSampler
 
-	setLayoutSSBO     vkDescriptorSetLayout
-	setLayoutSampler  vkDescriptorSetLayout
-	setLayoutBindless vkDescriptorSetLayout
-	plQuad            vkPipelineLayout
-	plBindless        vkPipelineLayout
-	plBlur           vkPipelineLayout
-	plBackdrop       vkPipelineLayout
-	plPassComposite  vkPipelineLayout
-	plPassBlend      vkPipelineLayout
+	setLayoutSSBO        vkDescriptorSetLayout
+	setLayoutSampler     vkDescriptorSetLayout
+	setLayoutBindless    vkDescriptorSetLayout
+	setLayoutIndirect    vkDescriptorSetLayout
+	setLayoutComputeCull vkDescriptorSetLayout
+	plQuad               vkPipelineLayout
+	plBindless           vkPipelineLayout
+	plQuadIndexed        vkPipelineLayout
+	plBindlessIndexed    vkPipelineLayout
+	plComputeCull        vkPipelineLayout
+	plBlur               vkPipelineLayout
+	plBackdrop           vkPipelineLayout
+	plPassComposite      vkPipelineLayout
+	plPassBlend          vkPipelineLayout
+
+	cpsCullCount   vkPipeline
+	cpsCullScan    vkPipeline
+	cpsCullScatter vkPipeline
 
 	pipelineCache vkPipelineCache
 	shaders       map[string]vkShaderModule
@@ -587,6 +596,12 @@ func (d *Device) closeInternal(detachShared bool) {
 	}
 
 	d.psoMu.Lock()
+	for _, cp := range []*vkPipeline{&d.cpsCullCount, &d.cpsCullScan, &d.cpsCullScatter} {
+		if *cp != 0 {
+			d.cs.call3(d.dp.destroyPipeline, d.dev, uintptr(*cp), 0)
+			*cp = 0
+		}
+	}
 	for _, pso := range d.psos {
 		if pso != 0 {
 			d.cs.call3(d.dp.destroyPipeline, d.dev, uintptr(pso), 0)
@@ -623,6 +638,9 @@ func (d *Device) closeInternal(detachShared bool) {
 	}
 	destroyPL(&d.plQuad)
 	destroyPL(&d.plBindless)
+	destroyPL(&d.plQuadIndexed)
+	destroyPL(&d.plBindlessIndexed)
+	destroyPL(&d.plComputeCull)
 	destroyPL(&d.plBlur)
 	destroyPL(&d.plBackdrop)
 	destroyPL(&d.plPassComposite)
@@ -637,6 +655,8 @@ func (d *Device) closeInternal(detachShared bool) {
 	destroyDSL(&d.setLayoutSSBO)
 	destroyDSL(&d.setLayoutSampler)
 	destroyDSL(&d.setLayoutBindless)
+	destroyDSL(&d.setLayoutIndirect)
+	destroyDSL(&d.setLayoutComputeCull)
 
 	if d.samplerLinear != 0 {
 		d.cs.call3(d.dp.destroySampler, d.dev, uintptr(d.samplerLinear), 0)

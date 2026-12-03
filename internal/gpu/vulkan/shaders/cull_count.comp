@@ -1,0 +1,109 @@
+#version 450
+#include "common.glsl"
+#include "cull_common.glsl"
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly  buffer PrimBuf       { PrimitiveGPU  prims[]; };
+layout(std430, set = 0, binding = 1) readonly  buffer LayerBuf      { LayerGPU      layers[]; };
+layout(std430, set = 0, binding = 2) readonly  buffer GroupBuf      { CullGroupGPU  groups[]; };
+layout(std430, set = 0, binding = 3) readonly  buffer BlockMetaBuf  { CullBlockMeta blockMeta[]; };
+layout(std430, set = 0, binding = 4) readonly  buffer InIndicesBuf  { uint          inIndices[]; };
+layout(std430, set = 0, binding = 6) writeonly buffer VisFlagsBuf   { uint          visFlags[]; };
+layout(std430, set = 0, binding = 7) writeonly buffer BlockCountBuf { uint          blockCounts[]; };
+
+layout(push_constant) uniform PC {
+    float scale;
+    float cull_min_x;
+    float cull_min_y;
+    float cull_max_x;
+    float cull_max_y;
+    uint  group_count;
+    uint  total_blocks;
+    uint  pad0;
+} cu;
+
+shared uint s_sum[256];
+
+uint eval_prim_visible(PrimitiveGPU p) {
+    uint layer_id = prim_layer_id(p);
+    LayerGPU layer = layers[layer_id];
+    uint lflags = layer_flags(layer);
+    if ((lflags & LAYER_FLAG_VISIBLE) == 0u || layer.opacity <= 0.0) {
+        return 0u;
+    }
+    float scale = max(cu.scale, 1e-6);
+    float expand_px = 1.0;
+    if (prim_kind(p) == PRIM_KIND_SHADOW && (prim_flags(p) & PRIM_FLAG_INSET_SHADOW) == 0u) {
+        float blur_px = max(p.extra.x * scale, 0.0);
+        float spread_px = p.extra.y * scale;
+        expand_px = 3.0 * blur_px + max(spread_px, 0.0) + 1.0;
+    }
+    float expand_dip = expand_px / scale;
+    float x0 = p.bounds.x - expand_dip;
+    float y0 = p.bounds.y - expand_dip;
+    float x1 = p.bounds.x + p.bounds.z + expand_dip;
+    float y1 = p.bounds.y + p.bounds.w + expand_dip;
+
+    vec2 c0 = transform_pt(layer, x0, y0) * scale;
+    vec2 c1 = transform_pt(layer, x1, y0) * scale;
+    vec2 c2 = transform_pt(layer, x0, y1) * scale;
+    vec2 c3 = transform_pt(layer, x1, y1) * scale;
+    float min_x = min(min(c0.x, c1.x), min(c2.x, c3.x));
+    float min_y = min(min(c0.y, c1.y), min(c2.y, c3.y));
+    float max_x = max(max(c0.x, c1.x), max(c2.x, c3.x));
+    float max_y = max(max(c0.y, c1.y), max(c2.y, c3.y));
+
+    uint tier = lflags & LAYER_CLIP_TIER_MASK;
+    if (tier != CLIP_NONE && (lflags & LAYER_FLAG_HAS_CLIP_CHAIN) == 0u) {
+        if (tier == CLIP_A8_MASK && (layer.cb2 <= 0.0 || layer.cb3 <= 0.0)) {
+            // Empty clip_bounds on CLIP_A8_MASK acts as unclipped (matches eval_layer_clip).
+        } else {
+            if (layer.cb2 <= 0.0 || layer.cb3 <= 0.0) {
+                return 0u;
+            }
+            float cx0 = layer.cb0 * scale;
+            float cy0 = layer.cb1 * scale;
+            float cx1 = (layer.cb0 + layer.cb2) * scale;
+            float cy1 = (layer.cb1 + layer.cb3) * scale;
+            min_x = max(min_x, cx0);
+            min_y = max(min_y, cy0);
+            max_x = min(max_x, cx1);
+            max_y = min(max_y, cy1);
+        }
+    }
+    if (max_x < cu.cull_min_x || min_x > cu.cull_max_x ||
+        max_y < cu.cull_min_y || min_y > cu.cull_max_y ||
+        min_x > max_x || min_y > max_y) {
+        return 0u;
+    }
+    return 1u;
+}
+
+void main() {
+    uint block_idx = gl_WorkGroupID.x;
+    uint tid = gl_LocalInvocationID.x;
+    uint vis = 0u;
+    if (block_idx < cu.total_blocks) {
+        CullBlockMeta bm = blockMeta[block_idx];
+        CullGroupGPU grp = groups[bm.group_idx];
+        uint local_idx = bm.local_block_idx * 256u + tid;
+        if (local_idx < grp.count) {
+            uint elem_idx = grp.start + local_idx;
+            uint pid = inIndices[elem_idx];
+            vis = eval_prim_visible(prims[pid]);
+            visFlags[elem_idx] = vis;
+        }
+    }
+    s_sum[tid] = vis;
+    barrier();
+    for (uint s = 128u; s > 0u; s >>= 1u) {
+        if (tid < s) {
+            s_sum[tid] += s_sum[tid + s];
+        }
+        barrier();
+    }
+    if (tid == 0u && block_idx < cu.total_blocks) {
+        blockCounts[block_idx] = s_sum[0];
+    }
+}

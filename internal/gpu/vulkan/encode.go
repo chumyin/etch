@@ -366,10 +366,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	if needRootDepth && r.depthStencilTex.view != 0 {
 		depthVW = r.depthStencilTex.view
 		depthImg = r.depthStencilTex.img
-		if needStencil {
-			stencilVW = depthVW
-			stencilImg = depthImg
-		}
+		stencilVW = depthVW
+		stencilImg = depthImg
 	} else if needStencil && r.stencilTex.view != 0 {
 		stencilVW = r.stencilTex.view
 		stencilImg = r.stencilTex.img
@@ -420,6 +418,45 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				return abortRender(err)
 			}
 		} else {
+			useIndirect := plan.Flags&scene.PlanHasIndirect != 0 && len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) > 0
+			if useIndirect && (!r.dev.hasBindless || r.store.bindlessPool == 0) {
+				for gi := range plan.IndirectGroups {
+					if plan.IndirectGroups[gi].Bindless {
+						useIndirect = false
+						break
+					}
+				}
+			}
+			if useIndirect && r.store != nil {
+				// Fallback if any indirect ShaderImage group contains an A8 image (needs psoImageA8 specialization).
+				for gi := range plan.IndirectGroups {
+					g := plan.IndirectGroups[gi]
+					if g.Shader == scene.ShaderImage {
+						if r.store.imageIsA8(uint16(g.AtlasPage)) {
+							useIndirect = false
+							break
+						}
+						if g.Bindless {
+							end := min(int(g.Start+g.Count), len(plan.PrimIndices))
+							for k := int(g.Start); k < end; k++ {
+								pid := plan.PrimIndices[k]
+								if int(pid) < len(plan.Primitives) && r.store.imageIsA8(plan.Primitives[pid].AuxID) {
+									useIndirect = false
+									break
+								}
+							}
+							if !useIndirect {
+								break
+							}
+						}
+					}
+				}
+			}
+			if useIndirect {
+				if err := r.encodeComputeCull(cmd, slotIdx, plan, scale); err != nil {
+					return abortRender(err)
+				}
+			}
 			batches := plan.Batches
 			if rootT.needDepth && len(plan.EarlyZBatches) > 0 && plan.EarlyZTotalPrims > 0 {
 				batches = plan.EarlyZBatches
@@ -434,9 +471,15 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			if stencilVW != 0 {
 				st.stBase = stencilModeDisabled
 			}
-			if err := r.encodeBatches(cmd, rootT, &st, batches, plan, res, scale, frame, damageUnion, &stats); err != nil {
+			var encErr error
+			if useIndirect {
+				encErr = r.encodeIndirectGroups(cmd, rootT, &st, plan, res, scale, &stats)
+			} else {
+				encErr = r.encodeBatches(cmd, rootT, &st, batches, plan, res, scale, frame, damageUnion, &stats)
+			}
+			if encErr != nil {
 				r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
-				return abortRender(err)
+				return abortRender(encErr)
 			}
 			r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
 		}

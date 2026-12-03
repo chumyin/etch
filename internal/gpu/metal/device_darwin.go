@@ -34,6 +34,10 @@ type Device struct {
 	dssTranslucentTest        id
 	dssTranslucentStencilTest id
 
+	cpsCullCount   id
+	cpsCullScan    id
+	cpsCullScatter id
+
 	funcs     map[string]id
 	funcsClip [2]map[string]id
 
@@ -106,12 +110,14 @@ func NewDevice() (*Device, error) {
 	}
 
 	funcNames := []string{
-		"vs_quad", "vs_sdf", "vs_sdf_fast", "vs_solid_opaque", "vs_fullscreen",
+		"vs_quad", "vs_quad_indexed", "vs_sdf", "vs_sdf_indexed", "vs_sdf_fast", "vs_sdf_fast_indexed",
+		"vs_solid_opaque", "vs_solid_opaque_indexed", "vs_fullscreen",
 		"fs_sdf", "fs_sdf_rich", "fs_solid_opaque", "fs_glyph_mask", "fs_glyph_mask_bindless",
 		"fs_glyph_color", "fs_glyph_color_bindless",
 		"fs_glyph_subpixel", "fs_image", "fs_image_bindless", "fs_clip_mask",
 		"fs_clear", "fs_blur_downsample", "fs_blur_upsample", "fs_copy_roi",
 		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_pass_blend_fbfetch", "fs_stencil_write",
+		"cs_cull_count", "cs_cull_scan", "cs_cull_scatter",
 	}
 	for _, name := range funcNames {
 		fn := msg1(lib, selNewFunctionWithName, uintptr(nsString(name)))
@@ -203,6 +209,9 @@ func (d *Device) Close() {
 	releaseObj(d.dssOpaqueWrite)
 	releaseObj(d.dssTranslucentTest)
 	releaseObj(d.dssTranslucentStencilTest)
+	releaseObj(d.cpsCullCount)
+	releaseObj(d.cpsCullScan)
+	releaseObj(d.cpsCullScatter)
 	releaseObj(d.samplerLinear)
 	releaseObj(d.samplerTrilinear)
 	releaseObj(d.samplerNearest)

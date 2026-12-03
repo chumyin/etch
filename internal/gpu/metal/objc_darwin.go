@@ -163,7 +163,8 @@ var (
 	selNewFunctionWithName                 sel
 	selNewFunctionWithNameConstantValues   sel
 	selSetConstantValueTypeAtIndex         sel
-	selNewRenderPipelineStateWithDescError sel
+	selNewRenderPipelineStateWithDescError    sel
+	selNewComputePipelineStateWithFunctionErr sel
 	selNewDepthStencilStateWithDesc        sel
 	selNewSamplerStateWithDesc             sel
 	selNewBufferWithLengthOptions          sel
@@ -222,6 +223,7 @@ var (
 	selCommandBuffer                   sel
 	selCommandBufferWithUnretainedRefs sel
 	selBlitCommandEncoder              sel
+	selComputeCommandEncoder           sel
 	selRenderCommandEncoderWithDesc    sel
 	selEndEncoding                     sel
 	selPresentDrawable                 sel
@@ -244,6 +246,12 @@ var (
 	selSetFragmentSamplerStateAtIndex  sel
 	selDrawPrimitivesVertexStartCount sel
 	selDrawPrimitivesInstanced        sel
+	selDrawPrimitivesIndirect         sel
+
+	selSetComputePipelineState        sel
+	selSetComputeBufferOffsetAtIndex  sel
+	selSetComputeBytesLengthAtIndex   sel
+	selDispatchThreadgroups           sel
 
 	selReplaceRegionMipmapBytesBPR sel
 	selGetBytesFromRegionMipmap    sel
@@ -323,6 +331,7 @@ func init() {
 	selNewFunctionWithNameConstantValues = objc.RegisterName("newFunctionWithName:constantValues:error:")
 	selSetConstantValueTypeAtIndex = objc.RegisterName("setConstantValue:type:atIndex:")
 	selNewRenderPipelineStateWithDescError = objc.RegisterName("newRenderPipelineStateWithDescriptor:error:")
+	selNewComputePipelineStateWithFunctionErr = objc.RegisterName("newComputePipelineStateWithFunction:error:")
 	selNewDepthStencilStateWithDesc = objc.RegisterName("newDepthStencilStateWithDescriptor:")
 	selNewSamplerStateWithDesc = objc.RegisterName("newSamplerStateWithDescriptor:")
 	selNewBufferWithLengthOptions = objc.RegisterName("newBufferWithLength:options:")
@@ -381,6 +390,7 @@ func init() {
 	selCommandBuffer = objc.RegisterName("commandBuffer")
 	selCommandBufferWithUnretainedRefs = objc.RegisterName("commandBufferWithUnretainedReferences")
 	selBlitCommandEncoder = objc.RegisterName("blitCommandEncoder")
+	selComputeCommandEncoder = objc.RegisterName("computeCommandEncoder")
 	selRenderCommandEncoderWithDesc = objc.RegisterName("renderCommandEncoderWithDescriptor:")
 	selEndEncoding = objc.RegisterName("endEncoding")
 	selPresentDrawable = objc.RegisterName("presentDrawable:")
@@ -403,6 +413,12 @@ func init() {
 	selSetFragmentSamplerStateAtIndex = objc.RegisterName("setFragmentSamplerState:atIndex:")
 	selDrawPrimitivesVertexStartCount = objc.RegisterName("drawPrimitives:vertexStart:vertexCount:")
 	selDrawPrimitivesInstanced = objc.RegisterName("drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:")
+	selDrawPrimitivesIndirect = objc.RegisterName("drawPrimitives:indirectBuffer:indirectBufferOffset:")
+
+	selSetComputePipelineState = objc.RegisterName("setComputePipelineState:")
+	selSetComputeBufferOffsetAtIndex = objc.RegisterName("setBuffer:offset:atIndex:")
+	selSetComputeBytesLengthAtIndex = objc.RegisterName("setBytes:length:atIndex:")
+	selDispatchThreadgroups = objc.RegisterName("dispatchThreadgroups:threadsPerThreadgroup:")
 
 	selReplaceRegionMipmapBytesBPR = objc.RegisterName("replaceRegion:mipmapLevel:withBytes:bytesPerRow:")
 	selGetBytesFromRegionMipmap = objc.RegisterName("getBytes:bytesPerRow:fromRegion:mipmapLevel:")
@@ -529,6 +545,7 @@ type callScratch struct {
 	origin    mtlOrigin
 	dstOrigin mtlOrigin
 	size      mtlSize
+	size2     mtlSize
 	region    mtlRegion
 }
 

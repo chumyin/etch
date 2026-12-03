@@ -14,6 +14,7 @@ var (
 	fnSetClearDepth            func(obj, sel uintptr, d float64)
 	fnSetViewport              func(obj, sel uintptr, vp mtlViewport)
 	fnSetScissorRect           func(obj, sel uintptr, sc mtlScissorRect)
+	fnDispatchThreadgroups     func(ce, sel uintptr, grid, tg mtlSize)
 	fnTexReplaceRegion         func(tex, sel uintptr, reg mtlRegion, level uint64, bytes unsafe.Pointer, bpr uint64)
 	fnTexGetBytes              func(tex, sel uintptr, dst unsafe.Pointer, bpr uint64, reg mtlRegion, level uint64)
 	fnBlitCopyBufferToTexture  func(blit, sel, srcBuf uintptr, srcOff, srcBPR, srcBPI uint64, sz mtlSize, dstTex uintptr, dstSlice, dstLevel uint64, origin mtlOrigin)
@@ -27,6 +28,7 @@ func init() {
 	purego.RegisterFunc(&fnSetClearDepth, msgSendAddr)
 	purego.RegisterFunc(&fnSetViewport, msgSendAddr)
 	purego.RegisterFunc(&fnSetScissorRect, msgSendAddr)
+	purego.RegisterFunc(&fnDispatchThreadgroups, msgSendAddr)
 	purego.RegisterFunc(&fnTexReplaceRegion, msgSendAddr)
 	purego.RegisterFunc(&fnTexGetBytes, msgSendAddr)
 	purego.RegisterFunc(&fnBlitCopyBufferToTexture, msgSendAddr)
@@ -52,6 +54,10 @@ func (c *callScratch) setViewport(enc id, vp mtlViewport) {
 
 func (c *callScratch) setScissor(enc id, sc mtlScissorRect) {
 	fnSetScissorRect(uintptr(enc), uintptr(selSetScissorRect), sc)
+}
+
+func (c *callScratch) dispatchThreadgroups(ce id, grid, tg mtlSize) {
+	fnDispatchThreadgroups(uintptr(ce), uintptr(selDispatchThreadgroups), grid, tg)
 }
 
 func (c *callScratch) blitCopyBufferToTexture(blit, srcBuf id, srcOff, srcBPR, srcBPI uint64, sz mtlSize, dstTex id, dstSlice, dstLevel uint64, origin mtlOrigin) {

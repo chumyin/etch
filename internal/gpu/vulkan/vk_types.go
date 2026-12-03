@@ -88,6 +88,7 @@ const (
 	vkStructureTypePipelineColorBlendStateCreateInfo      = 26
 	vkStructureTypePipelineDynamicStateCreateInfo         = 27
 	vkStructureTypeGraphicsPipelineCreateInfo             = 28
+	vkStructureTypeComputePipelineCreateInfo              = 29
 	vkStructureTypePipelineLayoutCreateInfo               = 30
 	vkStructureTypeSamplerCreateInfo                      = 31
 	vkStructureTypeDescriptorSetLayoutCreateInfo          = 32
@@ -97,6 +98,7 @@ const (
 	vkStructureTypeCommandPoolCreateInfo                  = 39
 	vkStructureTypeCommandBufferAllocateInfo              = 40
 	vkStructureTypeCommandBufferBeginInfo                 = 42
+	vkStructureTypeBufferMemoryBarrier                    = 44
 	vkStructureTypeImageMemoryBarrier                          = 45
 	vkStructureTypePhysicalDeviceDynamicRenderingFeatures      = 1000044003
 	vkStructureTypePhysicalDeviceFeatures2                     = 1000059000
@@ -144,9 +146,10 @@ const (
 
 	vkFenceCreateSignaledBit = 0x00000001
 
-	vkBufferUsageTransferSrcBit   = 0x00000001
-	vkBufferUsageTransferDstBit   = 0x00000002
-	vkBufferUsageStorageBufferBit = 0x00000020
+	vkBufferUsageTransferSrcBit    = 0x00000001
+	vkBufferUsageTransferDstBit    = 0x00000002
+	vkBufferUsageStorageBufferBit  = 0x00000020
+	vkBufferUsageIndirectBufferBit = 0x00000100
 
 	vkSharingModeExclusive = 0
 
@@ -196,6 +199,7 @@ const (
 	vkShaderStageVertexBit   = 0x00000001
 	vkShaderStageFragmentBit = 0x00000010
 	vkShaderStageAllGraphics = 0x0000001F
+	vkShaderStageComputeBit  = 0x00000020
 
 	vkDescriptorTypeCombinedImageSampler = 1
 	vkDescriptorTypeStorageBuffer        = 7
@@ -247,17 +251,23 @@ const (
 	vkComponentSwizzleA        = 6
 
 	vkPipelineBindPointGraphics = 0
+	vkPipelineBindPointCompute  = 1
 
 	vkPipelineStageTopOfPipeBit             = 0x00000001
+	vkPipelineStageDrawIndirectBit          = 0x00000002
+	vkPipelineStageVertexShaderBit          = 0x00000008
 	vkPipelineStageFragmentShaderBit        = 0x00000080
 	vkPipelineStageEarlyFragmentTestsBit    = 0x00000100
 	vkPipelineStageLateFragmentTestsBit     = 0x00000200
 	vkPipelineStageColorAttachmentOutputBit = 0x00000400
+	vkPipelineStageComputeShaderBit         = 0x00000800
 	vkPipelineStageTransferBit              = 0x00001000
 	vkPipelineStageBottomOfPipeBit          = 0x00002000
 	vkPipelineStageAllCommandsBit           = 0x00010000
 
+	vkAccessIndirectCommandReadBit  = 0x00000001
 	vkAccessShaderReadBit           = 0x00000020
+	vkAccessShaderWriteBit          = 0x00000040
 	vkAccessColorAttachmentReadBit  = 0x00000080
 	vkAccessColorAttachmentWriteBit = 0x00000100
 	vkAccessDepthStencilReadBit     = 0x00000200
@@ -1070,6 +1080,26 @@ type vkGraphicsPipelineCreateInfo struct {
 	_                   uint32
 }
 
+type vkComputePipelineCreateInfo struct {
+	SType              uint32
+	_                  uint32
+	PNext              uintptr
+	Flags              vkFlags
+	_                  uint32
+	Stage              vkPipelineShaderStageCreateInfo
+	Layout             vkPipelineLayout
+	BasePipelineHandle vkPipeline
+	BasePipelineIndex  int32
+	_                  uint32
+}
+
+type vkDrawIndirectCommand struct {
+	VertexCount   uint32
+	InstanceCount uint32
+	FirstVertex   uint32
+	FirstInstance uint32
+}
+
 type vkCommandPoolCreateInfo struct {
 	SType            uint32
 	_                uint32
@@ -1145,6 +1175,19 @@ type vkRenderingInfo struct {
 	PColorAttachments    *vkRenderingAttachmentInfo
 	PDepthAttachment     *vkRenderingAttachmentInfo
 	PStencilAttachment   *vkRenderingAttachmentInfo
+}
+
+type vkBufferMemoryBarrier struct {
+	SType               uint32
+	_                   uint32
+	PNext               uintptr
+	SrcAccessMask       vkFlags
+	DstAccessMask       vkFlags
+	SrcQueueFamilyIndex uint32
+	DstQueueFamilyIndex uint32
+	Buffer              vkBuffer
+	Offset              vkDeviceSize
+	Size                vkDeviceSize
 }
 
 type vkImageMemoryBarrier struct {

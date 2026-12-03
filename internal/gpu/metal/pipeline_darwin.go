@@ -14,15 +14,24 @@ type psoKind uint8
 
 const (
 	psoRectShadow psoKind = iota
+	psoRectShadowIndexed
 	psoSDFRich
+	psoSDFRichIndexed
 	psoSolidOpaque
+	psoSolidOpaqueIndexed
 	psoGlyphMask
+	psoGlyphMaskIndexed
 	psoGlyphMaskBindless
+	psoGlyphMaskBindlessIndexed
 	psoGlyphColor
+	psoGlyphColorIndexed
 	psoGlyphColorBindless
+	psoGlyphColorBindlessIndexed
 	psoGlyphSubpixel
 	psoImage
+	psoImageIndexed
 	psoImageBindless
+	psoImageBindlessIndexed
 	psoClipMask
 	psoClear
 	psoBlurDown
@@ -168,8 +177,13 @@ func dsFormats(hasStencil, hasDepth bool) (dsIdx int, depthFmt, stencilFmt uint6
 
 func usesClipSpecialization(kind psoKind) bool {
 	switch kind {
-	case psoRectShadow, psoSDFRich, psoGlyphMask, psoGlyphMaskBindless,
-		psoGlyphColor, psoGlyphColorBindless, psoGlyphSubpixel, psoImage, psoImageBindless, psoClipMask:
+	case psoRectShadow, psoRectShadowIndexed,
+		psoSDFRich, psoSDFRichIndexed,
+		psoGlyphMask, psoGlyphMaskIndexed, psoGlyphMaskBindless, psoGlyphMaskBindlessIndexed,
+		psoGlyphColor, psoGlyphColorIndexed, psoGlyphColorBindless, psoGlyphColorBindlessIndexed,
+		psoGlyphSubpixel,
+		psoImage, psoImageIndexed, psoImageBindless, psoImageBindlessIndexed,
+		psoClipMask:
 		return true
 	default:
 		return false
@@ -287,24 +301,42 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask u
 	switch kind {
 	case psoRectShadow:
 		return "vs_sdf_fast", "fs_sdf", blendPremul, mtlColorWriteMaskAll
+	case psoRectShadowIndexed:
+		return "vs_sdf_fast_indexed", "fs_sdf", blendPremul, mtlColorWriteMaskAll
 	case psoSDFRich:
 		return "vs_sdf", "fs_sdf_rich", blendPremul, mtlColorWriteMaskAll
+	case psoSDFRichIndexed:
+		return "vs_sdf_indexed", "fs_sdf_rich", blendPremul, mtlColorWriteMaskAll
 	case psoSolidOpaque:
 		return "vs_solid_opaque", "fs_solid_opaque", blendNone, mtlColorWriteMaskAll
+	case psoSolidOpaqueIndexed:
+		return "vs_solid_opaque_indexed", "fs_solid_opaque", blendNone, mtlColorWriteMaskAll
 	case psoGlyphMask:
 		return "vs_quad", "fs_glyph_mask", blendPremul, mtlColorWriteMaskAll
+	case psoGlyphMaskIndexed:
+		return "vs_quad_indexed", "fs_glyph_mask", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphMaskBindless:
 		return "vs_quad", "fs_glyph_mask_bindless", blendPremul, mtlColorWriteMaskAll
+	case psoGlyphMaskBindlessIndexed:
+		return "vs_quad_indexed", "fs_glyph_mask_bindless", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphColor:
 		return "vs_quad", "fs_glyph_color", blendPremul, mtlColorWriteMaskAll
+	case psoGlyphColorIndexed:
+		return "vs_quad_indexed", "fs_glyph_color", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphColorBindless:
 		return "vs_quad", "fs_glyph_color_bindless", blendPremul, mtlColorWriteMaskAll
+	case psoGlyphColorBindlessIndexed:
+		return "vs_quad_indexed", "fs_glyph_color_bindless", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphSubpixel:
 		return "vs_quad", "fs_glyph_subpixel", blendDualSourceColor, mtlColorWriteMaskAll
 	case psoImage:
 		return "vs_quad", "fs_image", blendPremul, mtlColorWriteMaskAll
+	case psoImageIndexed:
+		return "vs_quad_indexed", "fs_image", blendPremul, mtlColorWriteMaskAll
 	case psoImageBindless:
 		return "vs_quad", "fs_image_bindless", blendPremul, mtlColorWriteMaskAll
+	case psoImageBindlessIndexed:
+		return "vs_quad_indexed", "fs_image_bindless", blendPremul, mtlColorWriteMaskAll
 	case psoClipMask:
 		return "vs_quad", "fs_clip_mask", blendPremul, mtlColorWriteMaskAll
 	case psoClear:

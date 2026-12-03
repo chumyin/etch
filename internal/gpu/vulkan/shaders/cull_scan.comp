@@ -1,0 +1,57 @@
+#version 450
+#include "cull_common.glsl"
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 2)  readonly  buffer GroupBuf      { CullGroupGPU        groups[]; };
+layout(std430, set = 0, binding = 7)  readonly  buffer BlockCountBuf { uint                blockCounts[]; };
+layout(std430, set = 0, binding = 8)  writeonly buffer BlockOffBuf   { uint                blockOffsets[]; };
+layout(std430, set = 0, binding = 11) writeonly buffer DrawArgsBuf   { DrawIndirectCommand drawArgs[]; };
+
+layout(push_constant) uniform PC {
+    float scale;
+    float cull_min_x;
+    float cull_min_y;
+    float cull_max_x;
+    float cull_max_y;
+    uint  group_count;
+    uint  total_blocks;
+    uint  pad0;
+} cu;
+
+shared uint s_scan[256];
+
+void main() {
+    uint gidx = gl_WorkGroupID.x;
+    uint tid = gl_LocalInvocationID.x;
+    if (gidx >= cu.group_count) {
+        return;
+    }
+    CullGroupGPU grp = groups[gidx];
+    uint carry = 0u;
+    for (uint b0 = 0u; b0 < grp.block_count; b0 += 256u) {
+        uint b = b0 + tid;
+        uint cnt = (b < grp.block_count) ? blockCounts[grp.block_start + b] : 0u;
+        s_scan[tid] = cnt;
+        barrier();
+        for (uint off = 1u; off < 256u; off <<= 1u) {
+            uint v = (tid >= off) ? s_scan[tid - off] : 0u;
+            barrier();
+            s_scan[tid] += v;
+            barrier();
+        }
+        uint inclusive = s_scan[tid];
+        if (b < grp.block_count) {
+            blockOffsets[grp.block_start + b] = carry + (inclusive - cnt);
+        }
+        uint chunk_total = s_scan[255];
+        barrier();
+        carry += chunk_total;
+    }
+    if (tid == 0u) {
+        drawArgs[gidx].vertex_count = 4u;
+        drawArgs[gidx].instance_count = carry;
+        drawArgs[gidx].first_vertex = 0u;
+        drawArgs[gidx].first_instance = grp.out_base;
+    }
+}

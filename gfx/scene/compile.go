@@ -40,6 +40,7 @@ const (
 	PlanHasPasses
 	PlanHasTransform3D
 	PlanHasOpaqueEarlyZ
+	PlanHasIndirect
 )
 
 // CompileStats summarizes scene complexity, batching, and incremental churn
@@ -88,6 +89,10 @@ type FramePlan struct {
 	EarlyZBatches     []DrawBatch
 	EarlyZOrders      []uint32
 	EarlyZTotalPrims  uint32
+	IndirectGroups    []IndirectGroup
+	PrimIndices       []uint32
+	PrimDepths        []float32
+	IndirectDirty     bool
 	Transforms3D      []Transform3DGPU
 	Transforms3DDirty bool
 	Passes            []PassNode
@@ -133,6 +138,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.plan.StopsDirty = false
 		s.plan.Transforms3DDirty = false
 		s.plan.SlabReallocated = false
+		s.plan.IndirectDirty = false
 		s.plan.DamageRects = damageRects
 		s.plan.DamageUnion = damageUnion
 		s.plan.FullDamage = fullDamage
@@ -214,6 +220,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 			}
 		}
 		s.rebuildEarlyZPassGraph(scale)
+		s.clearIndirect()
 	} else {
 		if s.prevHasPasses {
 			s.clearPrevPassesAndDamage()
@@ -224,8 +231,10 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		if needSort || s.slab.batchMetaDirty || clipTiersChanged || s.prevHasPasses || passGraphDirty {
 			s.emitBatches()
 			s.rebuildEarlyZRoot(scale)
+			s.rebuildIndirectRoot()
 		} else if earlyZDirty {
 			s.rebuildEarlyZRoot(scale)
+			s.rebuildIndirectRoot()
 		}
 	}
 	if len(s.transforms3D) > 0 {
@@ -299,6 +308,9 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		transforms3DOut = s.transforms3D
 	}
 
+	indirectDirty := s.indirectDirty
+	s.indirectDirty = false
+
 	s.plan = FramePlan{
 		Viewport:          viewport,
 		Scale:             scale,
@@ -326,6 +338,10 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		EarlyZBatches:     s.earlyZOutBatches(),
 		EarlyZOrders:      s.earlyZOutOrders(),
 		EarlyZTotalPrims:  s.earlyZTotalPrims,
+		IndirectGroups:    s.indirectOutGroups(),
+		PrimIndices:       s.indirectOutIndices(),
+		PrimDepths:        s.indirectOutDepths(),
+		IndirectDirty:     indirectDirty,
 		Transforms3D:      transforms3DOut,
 		Transforms3DDirty: transforms3DDirty,
 		Passes:            passesOut,

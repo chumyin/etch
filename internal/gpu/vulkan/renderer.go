@@ -52,6 +52,7 @@ type Renderer struct {
 	slabs     vkSlabRing
 	store     *vkUploadStore
 	atlasSync gpu.AtlasSync
+	indirect  vkIndirectState
 
 	// Persistent offscreen color target & host-visible readback buffer.
 	offscreenTex vkTex
@@ -433,6 +434,15 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 			r.dev.destroyTexture(&r.cs, &r.depthStencilTex)
 		}
 	}
+	if tier == platform.ResidencyHidden || tier == platform.ResidencyLowMemory {
+		if r.indirect.descPool != 0 {
+			if !waited {
+				r.waitAllInFlightFences()
+				waited = true
+			}
+			r.indirect.destroy(r.dev)
+		}
+	}
 	waitFn := r.waitIdleFn
 	if waited {
 		waitFn = nil
@@ -463,6 +473,7 @@ func (r *Renderer) Destroy() {
 	r.releaseBlurPyramid()
 	r.releaseAllPassRTs()
 	r.readbackBuf.destroy(&r.cs, r.dev)
+	r.indirect.destroy(r.dev)
 	r.slabs.destroy()
 	if r.store != nil {
 		r.store.destroy()

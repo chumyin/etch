@@ -20,8 +20,11 @@ import (
 
 var shaderSources = []string{
 	"quad.vert",
+	"quad_indexed.vert",
 	"sdf.vert",
+	"sdf_indexed.vert",
 	"solid_opaque.vert",
+	"solid_opaque_indexed.vert",
 	"fullscreen.vert",
 	"sdf.frag",
 	"sdf_rich.frag",
@@ -42,6 +45,9 @@ var shaderSources = []string{
 	"pass_composite.frag",
 	"pass_blend.frag",
 	"stencil_write.frag",
+	"cull_count.comp",
+	"cull_scan.comp",
+	"cull_scatter.comp",
 }
 
 func main() {

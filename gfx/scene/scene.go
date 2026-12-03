@@ -62,6 +62,12 @@ type Scene struct {
 	earlyZTransOrders  []uint32
 	earlyZTotalPrims   uint32
 	prevParamOpaque    []bool
+	indirectGroups     []IndirectGroup
+	primIndices        []uint32
+	primDepths         []float32
+	prevIndirectHash   uint64
+	prevIndirectPrims  int
+	indirectDirty      bool
 	compLayers         []geom.CompositorLayer
 	fullDamageBuf   [1]image.Rectangle
 	damageOut       []image.Rectangle

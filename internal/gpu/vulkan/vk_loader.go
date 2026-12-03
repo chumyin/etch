@@ -170,6 +170,15 @@ func (c *callScratch) call3NoPtr(fn, a0, a1, a2 uintptr) vkResult {
 	return vkResult(int32(r))
 }
 
+func (c *callScratch) call4NoPtr(fn, a0, a1, a2, a3 uintptr) vkResult {
+	c.args[0] = a0
+	c.args[1] = a1
+	c.args[2] = a2
+	c.args[3] = a3
+	r, _, _ := purego.SyscallN(fn, c.args[:4]...)
+	return vkResult(int32(r))
+}
+
 func (c *callScratch) call5NoPtr(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
 	c.args[0] = a0
 	c.args[1] = a1
@@ -388,6 +397,7 @@ type deviceProcs struct {
 	createPipelineLayout       uintptr
 	destroyPipelineLayout      uintptr
 	createGraphicsPipelines    uintptr
+	createComputePipelines     uintptr
 	destroyPipeline            uintptr
 	createSemaphore            uintptr
 	destroySemaphore           uintptr
@@ -404,6 +414,8 @@ type deviceProcs struct {
 	cmdBindDescriptorSets      uintptr
 	cmdPushConstants           uintptr
 	cmdDraw                    uintptr
+	cmdDrawIndirect            uintptr
+	cmdDispatch                uintptr
 	cmdClearAttachments        uintptr
 	cmdPipelineBarrier         uintptr
 	cmdCopyBufferToImage       uintptr
@@ -469,6 +481,7 @@ func resolveDeviceProcs(dev vkDevice, inst vkInstance) deviceProcs {
 		createPipelineLayout:       p("vkCreatePipelineLayout\x00"),
 		destroyPipelineLayout:      p("vkDestroyPipelineLayout\x00"),
 		createGraphicsPipelines:    p("vkCreateGraphicsPipelines\x00"),
+		createComputePipelines:     p("vkCreateComputePipelines\x00"),
 		destroyPipeline:            p("vkDestroyPipeline\x00"),
 		createSemaphore:            p("vkCreateSemaphore\x00"),
 		destroySemaphore:           p("vkDestroySemaphore\x00"),
@@ -485,6 +498,8 @@ func resolveDeviceProcs(dev vkDevice, inst vkInstance) deviceProcs {
 		cmdBindDescriptorSets:      p("vkCmdBindDescriptorSets\x00"),
 		cmdPushConstants:           p("vkCmdPushConstants\x00"),
 		cmdDraw:                    p("vkCmdDraw\x00"),
+		cmdDrawIndirect:            p("vkCmdDrawIndirect\x00"),
+		cmdDispatch:                p("vkCmdDispatch\x00"),
 		cmdClearAttachments:        p("vkCmdClearAttachments\x00"),
 		cmdPipelineBarrier:         p("vkCmdPipelineBarrier\x00"),
 		cmdCopyBufferToImage:       p("vkCmdCopyBufferToImage\x00"),

@@ -145,6 +145,7 @@ constant uint8_t  BORDER_DOTTED             = 2u;
 constant uint8_t  BORDER_DOUBLE             = 3u;
 
 constant uint16_t LAYER_CLIP_TIER_MASK      = 0x7u;
+constant uint16_t LAYER_FLAG_VISIBLE        = 1u << 3;
 constant uint16_t LAYER_FLAG_SNAP_TEXT      = 1u << 4;
 constant uint16_t LAYER_FLAG_HAS_CLIP_CHAIN = 1u << 5;
 constant uint16_t LAYER_FLAG_TRANSFORM_3D   = 1u << 7;
@@ -460,9 +461,11 @@ inline float eval_layer_clip(
     return 1.0f;
 }
 
-inline QuadOut emit_quad(
+inline QuadOut emit_quad_ex(
     uint vid,
     uint iid,
+    float z_override,
+    bool use_z_override,
     device const PrimitiveGPU *prims,
     device const LayerGPU *layers,
     device const ParamEntryGPU *params,
@@ -505,9 +508,14 @@ inline QuadOut emit_quad(
             float target_y_w = clip_dip.y * scale - u.pass_origin_y * clip_dip.w;
             float clip_x = (target_x_w / u.viewport_w) * 2.0f - clip_dip.w;
             float clip_y = clip_dip.w - (target_y_w / u.viewport_h) * 2.0f;
-            float clip_z = (u.depth_step > 0.0f)
-                ? ((1.0f - (u.depth_order + float(iid - u.base_instance) + 1.0f) * u.depth_step) * clip_dip.w)
-                : (0.5f * (clip_dip.w - 1e-3f));
+            float clip_z;
+            if (use_z_override) {
+                clip_z = (z_override > 0.0f) ? (z_override * clip_dip.w) : (0.5f * (clip_dip.w - 1e-3f));
+            } else {
+                clip_z = (u.depth_step > 0.0f)
+                    ? ((1.0f - (u.depth_order + float(iid - u.base_instance) + 1.0f) * u.depth_step) * clip_dip.w)
+                    : (0.5f * (clip_dip.w - 1e-3f));
+            }
 
             out.position = float4(clip_x, clip_y, clip_z, clip_dip.w);
             out.local_px = float2(lx * scale, ly * scale);
@@ -547,7 +555,9 @@ inline QuadOut emit_quad(
     float ndc_x = (target_px.x / u.viewport_w) * 2.0f - 1.0f;
     float ndc_y = 1.0f - (target_px.y / u.viewport_h) * 2.0f;
 
-    float out_z = (u.depth_step > 0.0f) ? (1.0f - (u.depth_order + float(iid - u.base_instance) + 1.0f) * u.depth_step) : 0.0f;
+    float out_z = use_z_override
+        ? z_override
+        : ((u.depth_step > 0.0f) ? (1.0f - (u.depth_order + float(iid - u.base_instance) + 1.0f) * u.depth_step) : 0.0f);
     out.position = float4(ndc_x, ndc_y, out_z, 1.0f);
     out.local_px = float2(lx * scale, ly * scale);
     out.norm_uv = float2(
@@ -560,46 +570,16 @@ inline QuadOut emit_quad(
     return out;
 }
 
-vertex QuadOut vs_quad(
-    uint vid [[vertex_id]],
-    uint iid [[instance_id]],
-    device const PrimitiveGPU *prims [[buffer(0)]],
-    device const LayerGPU *layers [[buffer(1)]],
-    device const ParamEntryGPU *params [[buffer(2)]],
-    device const Transform3DGPU *xforms3d [[buffer(3)]],
-    constant FrameUniforms &u [[buffer(4)]]
-) {
-    return emit_quad(vid, iid, prims, layers, params, xforms3d, u, 1.0f);
-}
-
-vertex QuadOut vs_sdf(
-    uint vid [[vertex_id]],
-    uint iid [[instance_id]],
-    device const PrimitiveGPU *prims [[buffer(0)]],
-    device const LayerGPU *layers [[buffer(1)]],
-    device const ParamEntryGPU *params [[buffer(2)]],
-    device const Transform3DGPU *xforms3d [[buffer(3)]],
-    constant FrameUniforms &u [[buffer(4)]]
-) {
-    device const PrimitiveGPU &p = prims[iid];
-    float expand_px = 1.0f;
-    if (p.kind == PRIM_KIND_SHADOW && (p.flags & PRIM_FLAG_INSET_SHADOW) == 0u) {
-        float scale = u.scale;
-        float blur_px = max(p.extra.x * scale, 0.0f);
-        float spread_px = p.extra.y * scale;
-        expand_px = 3.0f * blur_px + max(spread_px, 0.0f) + 1.0f;
-    }
-    return emit_quad(vid, iid, prims, layers, params, xforms3d, u, expand_px);
-}
-
-vertex SDFOut vs_sdf_fast(
-    uint vid [[vertex_id]],
-    uint iid [[instance_id]],
-    device const PrimitiveGPU *prims [[buffer(0)]],
-    device const LayerGPU *layers [[buffer(1)]],
-    device const ParamEntryGPU *params [[buffer(2)]],
-    device const Transform3DGPU *xforms3d [[buffer(3)]],
-    constant FrameUniforms &u [[buffer(4)]]
+inline SDFOut emit_sdf_fast_ex(
+    uint vid,
+    uint iid,
+    float z_override,
+    bool use_z_override,
+    device const PrimitiveGPU *prims,
+    device const LayerGPU *layers,
+    device const ParamEntryGPU *params,
+    device const Transform3DGPU *xforms3d,
+    constant FrameUniforms &u
 ) {
     device const PrimitiveGPU &p = prims[iid];
     device const LayerGPU &layer = layers[p.layer_id];
@@ -630,7 +610,7 @@ vertex SDFOut vs_sdf_fast(
         ? (resolve_extra_color(p, params, u.param_count) * op)
         : half4(0.0h);
 
-    QuadOut q = emit_quad(vid, iid, prims, layers, params, xforms3d, u, expand_px);
+    QuadOut q = emit_quad_ex(vid, iid, z_override, use_z_override, prims, layers, params, xforms3d, u, expand_px);
     SDFOut out;
     out.position = q.position;
     out.local_px = q.local_px;
@@ -642,6 +622,101 @@ vertex SDFOut vs_sdf_fast(
     out.prim_id = iid;
     out.kind = p.kind;
     return out;
+}
+
+vertex QuadOut vs_quad(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    device const Transform3DGPU *xforms3d [[buffer(3)]],
+    constant FrameUniforms &u [[buffer(4)]]
+) {
+    return emit_quad_ex(vid, iid, 0.0f, false, prims, layers, params, xforms3d, u, 1.0f);
+}
+
+vertex QuadOut vs_quad_indexed(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    device const Transform3DGPU *xforms3d [[buffer(3)]],
+    constant FrameUniforms &u [[buffer(4)]],
+    device const uint32_t *visIndices [[buffer(5)]],
+    device const float *visDepths [[buffer(6)]]
+) {
+    return emit_quad_ex(vid, visIndices[iid], visDepths[iid], true, prims, layers, params, xforms3d, u, 1.0f);
+}
+
+vertex QuadOut vs_sdf(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    device const Transform3DGPU *xforms3d [[buffer(3)]],
+    constant FrameUniforms &u [[buffer(4)]]
+) {
+    device const PrimitiveGPU &p = prims[iid];
+    float expand_px = 1.0f;
+    if (p.kind == PRIM_KIND_SHADOW && (p.flags & PRIM_FLAG_INSET_SHADOW) == 0u) {
+        float scale = u.scale;
+        float blur_px = max(p.extra.x * scale, 0.0f);
+        float spread_px = p.extra.y * scale;
+        expand_px = 3.0f * blur_px + max(spread_px, 0.0f) + 1.0f;
+    }
+    return emit_quad_ex(vid, iid, 0.0f, false, prims, layers, params, xforms3d, u, expand_px);
+}
+
+vertex QuadOut vs_sdf_indexed(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    device const Transform3DGPU *xforms3d [[buffer(3)]],
+    constant FrameUniforms &u [[buffer(4)]],
+    device const uint32_t *visIndices [[buffer(5)]],
+    device const float *visDepths [[buffer(6)]]
+) {
+    uint32_t pid = visIndices[iid];
+    device const PrimitiveGPU &p = prims[pid];
+    float expand_px = 1.0f;
+    if (p.kind == PRIM_KIND_SHADOW && (p.flags & PRIM_FLAG_INSET_SHADOW) == 0u) {
+        float scale = u.scale;
+        float blur_px = max(p.extra.x * scale, 0.0f);
+        float spread_px = p.extra.y * scale;
+        expand_px = 3.0f * blur_px + max(spread_px, 0.0f) + 1.0f;
+    }
+    return emit_quad_ex(vid, pid, visDepths[iid], true, prims, layers, params, xforms3d, u, expand_px);
+}
+
+vertex SDFOut vs_sdf_fast(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    device const Transform3DGPU *xforms3d [[buffer(3)]],
+    constant FrameUniforms &u [[buffer(4)]]
+) {
+    return emit_sdf_fast_ex(vid, iid, 0.0f, false, prims, layers, params, xforms3d, u);
+}
+
+vertex SDFOut vs_sdf_fast_indexed(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    device const Transform3DGPU *xforms3d [[buffer(3)]],
+    constant FrameUniforms &u [[buffer(4)]],
+    device const uint32_t *visIndices [[buffer(5)]],
+    device const float *visDepths [[buffer(6)]]
+) {
+    return emit_sdf_fast_ex(vid, visIndices[iid], visDepths[iid], true, prims, layers, params, xforms3d, u);
 }
 
 inline float srgb_to_linear_c(float c) {
@@ -1789,8 +1864,248 @@ vertex SolidOut vs_solid_opaque(
     return out;
 }
 
+vertex SolidOut vs_solid_opaque_indexed(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    constant FrameUniforms &u [[buffer(4)]],
+    device const uint32_t *visIndices [[buffer(5)]],
+    device const float *visDepths [[buffer(6)]]
+) {
+    uint32_t pid = visIndices[iid];
+    device const PrimitiveGPU &p = prims[pid];
+    device const LayerGPU &layer = layers[p.layer_id];
+    float scale = max(u.scale, 1e-6f);
+    float2 c = float2(float(vid & 1u), float((vid >> 1u) & 1u));
+    float lx = mix(p.bounds.x, p.bounds.x + p.bounds.z, c.x);
+    float ly = mix(p.bounds.y, p.bounds.y + p.bounds.w, c.y);
+    float2 world_px = transform_pt(layer, lx, ly) * scale;
+    float2 target_px = world_px - float2(u.pass_origin_x, u.pass_origin_y);
+    float ndc_x = (target_px.x / u.viewport_w) * 2.0f - 1.0f;
+    float ndc_y = 1.0f - (target_px.y / u.viewport_h) * 2.0f;
+
+    SolidOut out;
+    out.position = float4(ndc_x, ndc_y, visDepths[iid], 1.0f);
+    out.color0 = resolve_color(p, params, u.param_count);
+    return out;
+}
+
 fragment half4 fs_solid_opaque(SolidOut in [[stage_in]]) {
     return in.color0;
+}
+
+struct CullGroupGPU {
+    uint32_t start;
+    uint32_t count;
+    uint32_t block_start;
+    uint32_t block_count;
+    uint32_t out_base;
+    uint32_t pad0;
+    uint32_t pad1;
+    uint32_t pad2;
+};
+
+struct CullBlockMeta {
+    uint32_t group_idx;
+    uint32_t local_block_idx;
+};
+
+struct CullUniforms {
+    float    scale;
+    float    cull_min_x;
+    float    cull_min_y;
+    float    cull_max_x;
+    float    cull_max_y;
+    uint32_t group_count;
+    uint32_t total_blocks;
+    uint32_t pad0;
+};
+
+struct DrawIndirectArgs {
+    uint32_t vertex_count;
+    uint32_t instance_count;
+    uint32_t vertex_start;
+    uint32_t base_instance;
+};
+
+static_assert(sizeof(CullGroupGPU) == 32, "CullGroupGPU must be 32 bytes");
+static_assert(sizeof(CullBlockMeta) == 8, "CullBlockMeta must be 8 bytes");
+static_assert(sizeof(CullUniforms) == 32, "CullUniforms must be 32 bytes");
+static_assert(sizeof(DrawIndirectArgs) == 16, "DrawIndirectArgs must be 16 bytes");
+
+inline uint32_t eval_prim_visible(device const PrimitiveGPU &p, device const LayerGPU *layers, constant CullUniforms &cu) {
+    device const LayerGPU &layer = layers[p.layer_id];
+    if ((layer.flags & LAYER_FLAG_VISIBLE) == 0u || layer.opacity <= 0.0f) {
+        return 0u;
+    }
+    float scale = max(cu.scale, 1e-6f);
+    float expand_px = 1.0f;
+    if (p.kind == PRIM_KIND_SHADOW && (p.flags & PRIM_FLAG_INSET_SHADOW) == 0u) {
+        float blur_px = max(p.extra.x * scale, 0.0f);
+        float spread_px = p.extra.y * scale;
+        expand_px = 3.0f * blur_px + max(spread_px, 0.0f) + 1.0f;
+    }
+    float expand_dip = expand_px / scale;
+    float x0 = p.bounds.x - expand_dip;
+    float y0 = p.bounds.y - expand_dip;
+    float x1 = p.bounds.x + p.bounds.z + expand_dip;
+    float y1 = p.bounds.y + p.bounds.w + expand_dip;
+
+    float2 c0 = transform_pt(layer, x0, y0) * scale;
+    float2 c1 = transform_pt(layer, x1, y0) * scale;
+    float2 c2 = transform_pt(layer, x0, y1) * scale;
+    float2 c3 = transform_pt(layer, x1, y1) * scale;
+    float min_x = min(min(c0.x, c1.x), min(c2.x, c3.x));
+    float min_y = min(min(c0.y, c1.y), min(c2.y, c3.y));
+    float max_x = max(max(c0.x, c1.x), max(c2.x, c3.x));
+    float max_y = max(max(c0.y, c1.y), max(c2.y, c3.y));
+
+    uint16_t tier = layer.flags & LAYER_CLIP_TIER_MASK;
+    if (tier != CLIP_NONE && (layer.flags & LAYER_FLAG_HAS_CLIP_CHAIN) == 0u) {
+        if (tier == CLIP_A8_MASK && (layer.clip_bounds[2] <= 0.0f || layer.clip_bounds[3] <= 0.0f)) {
+            // Empty clip_bounds on CLIP_A8_MASK acts as unclipped (matches eval_layer_clip).
+        } else {
+            if (layer.clip_bounds[2] <= 0.0f || layer.clip_bounds[3] <= 0.0f) {
+                return 0u;
+            }
+            float cx0 = layer.clip_bounds[0] * scale;
+            float cy0 = layer.clip_bounds[1] * scale;
+            float cx1 = (layer.clip_bounds[0] + layer.clip_bounds[2]) * scale;
+            float cy1 = (layer.clip_bounds[1] + layer.clip_bounds[3]) * scale;
+            min_x = max(min_x, cx0);
+            min_y = max(min_y, cy0);
+            max_x = min(max_x, cx1);
+            max_y = min(max_y, cy1);
+        }
+    }
+    if (max_x < cu.cull_min_x || min_x > cu.cull_max_x || max_y < cu.cull_min_y || min_y > cu.cull_max_y || min_x > max_x || min_y > max_y) {
+        return 0u;
+    }
+    return 1u;
+}
+
+kernel void cs_cull_count(
+    uint block_idx [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const CullGroupGPU *groups [[buffer(2)]],
+    device const CullBlockMeta *blockMeta [[buffer(3)]],
+    device const uint32_t *inIndices [[buffer(4)]],
+    device uint32_t *visFlags [[buffer(6)]],
+    device uint32_t *blockCounts [[buffer(7)]],
+    constant CullUniforms &cu [[buffer(12)]]
+) {
+    threadgroup uint32_t s_sum[256];
+    uint32_t vis = 0u;
+    if (block_idx < cu.total_blocks) {
+        CullBlockMeta bm = blockMeta[block_idx];
+        CullGroupGPU grp = groups[bm.group_idx];
+        uint32_t local_idx = bm.local_block_idx * 256u + tid;
+        if (local_idx < grp.count) {
+            uint32_t elem_idx = grp.start + local_idx;
+            uint32_t pid = inIndices[elem_idx];
+            vis = eval_prim_visible(prims[pid], layers, cu);
+            visFlags[elem_idx] = vis;
+        }
+    }
+    s_sum[tid] = vis;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint s = 128u; s > 0u; s >>= 1u) {
+        if (tid < s) {
+            s_sum[tid] += s_sum[tid + s];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (tid == 0u && block_idx < cu.total_blocks) {
+        blockCounts[block_idx] = s_sum[0];
+    }
+}
+
+kernel void cs_cull_scan(
+    uint gidx [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    device const CullGroupGPU *groups [[buffer(2)]],
+    device const uint32_t *blockCounts [[buffer(7)]],
+    device uint32_t *blockOffsets [[buffer(8)]],
+    device DrawIndirectArgs *drawArgs [[buffer(11)]],
+    constant CullUniforms &cu [[buffer(12)]]
+) {
+    threadgroup uint32_t s_scan[256];
+    if (gidx >= cu.group_count) {
+        return;
+    }
+    CullGroupGPU grp = groups[gidx];
+    uint32_t carry = 0u;
+    for (uint32_t b0 = 0u; b0 < grp.block_count; b0 += 256u) {
+        uint32_t b = b0 + tid;
+        uint32_t cnt = (b < grp.block_count) ? blockCounts[grp.block_start + b] : 0u;
+        s_scan[tid] = cnt;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint off = 1u; off < 256u; off <<= 1u) {
+            uint32_t v = (tid >= off) ? s_scan[tid - off] : 0u;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            s_scan[tid] += v;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+        uint32_t inclusive = s_scan[tid];
+        if (b < grp.block_count) {
+            blockOffsets[grp.block_start + b] = carry + (inclusive - cnt);
+        }
+        uint32_t chunk_total = s_scan[255];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        carry += chunk_total;
+    }
+    if (tid == 0u) {
+        drawArgs[gidx].vertex_count = 4u;
+        drawArgs[gidx].instance_count = carry;
+        drawArgs[gidx].vertex_start = 0u;
+        drawArgs[gidx].base_instance = grp.out_base;
+    }
+}
+
+kernel void cs_cull_scatter(
+    uint block_idx [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    device const CullGroupGPU *groups [[buffer(2)]],
+    device const CullBlockMeta *blockMeta [[buffer(3)]],
+    device const uint32_t *inIndices [[buffer(4)]],
+    device const float *inDepths [[buffer(5)]],
+    device const uint32_t *visFlags [[buffer(6)]],
+    device const uint32_t *blockOffsets [[buffer(8)]],
+    device uint32_t *outIndices [[buffer(9)]],
+    device float *outDepths [[buffer(10)]],
+    constant CullUniforms &cu [[buffer(12)]]
+) {
+    threadgroup uint32_t s_scan[256];
+    uint32_t vis = 0u;
+    uint32_t elem_idx = 0u;
+    uint32_t dst_base = 0u;
+    if (block_idx < cu.total_blocks) {
+        CullBlockMeta bm = blockMeta[block_idx];
+        CullGroupGPU grp = groups[bm.group_idx];
+        uint32_t local_idx = bm.local_block_idx * 256u + tid;
+        if (local_idx < grp.count) {
+            elem_idx = grp.start + local_idx;
+            vis = visFlags[elem_idx];
+            dst_base = grp.out_base + blockOffsets[block_idx];
+        }
+    }
+    s_scan[tid] = vis;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint off = 1u; off < 256u; off <<= 1u) {
+        uint32_t v = (tid >= off) ? s_scan[tid - off] : 0u;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        s_scan[tid] += v;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (vis != 0u) {
+        uint32_t dst = dst_base + (s_scan[tid] - vis);
+        outIndices[dst] = inIndices[elem_idx];
+        outDepths[dst] = inDepths[elem_idx];
+    }
 }
 
 fragment void fs_stencil_write(

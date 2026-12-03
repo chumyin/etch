@@ -985,3 +985,119 @@ func TestBindlessMultiPageAndMultiImageParity(t *testing.T) {
 	assertParityMaxDiff(t, "Bindless", "metal", "software", mtlPix, swPix, vp, 2)
 	assertParityMaxDiff(t, "Bindless", "vulkan", "software", vkPix, swPix, vp, 2)
 }
+
+func TestFragmented10kIndirectParityAndDrawCount(t *testing.T) {
+	vp := image.Rect(0, 0, 240, 180)
+	maskAt := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 8})
+	var glyphSlots [4]atlas.Slot
+	for p := range 4 {
+		sl, ok := maskAt.Alloc(12, 12, 1)
+		if !ok {
+			t.Fatalf("Alloc mask page %d failed", p)
+		}
+		pix := make([]byte, 12*12)
+		for y := range 12 {
+			for x := range 12 {
+				pix[y*12+x] = uint8(150 + (p*19+x*4+y*3)%105)
+			}
+		}
+		maskAt.Put(sl, pix, 12)
+		glyphSlots[p] = sl
+	}
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.94, 0.90, 0.98, 1}})
+
+	const chunks = 200
+	const primsPerChunk = 50
+	for ch := range chunks {
+		prims := make([]scene.Primitive, 0, primsPerChunk)
+		yBase := float32(ch * 22)
+		for j := range primsPerChunk {
+			if j%2 == 0 {
+				x := float32((j / 2) * 9)
+				c := scene.PackRGBA8(uint8(40+(ch*7)%180), uint8(50+(j*5)%180), uint8(80+(ch+j)%150), 255)
+				prims = append(prims, scene.InlineRectPrimitive(0, x, yBase, 16, 16, [4]float32{}, 0, c))
+			} else {
+				pg := (ch + j/2) % 4
+				sl := glyphSlots[pg]
+				x := float32((j/2)*9 + 2)
+				prims = append(prims, scene.GlyphPrimitive(0, scene.AtlasMask, uint16(sl.Page),
+					x, yBase+2, 12, 12, float32(sl.X), float32(sl.Y), float32(sl.W), float32(sl.H), 0, pInk))
+			}
+		}
+		sc.AllocChunk(0, 0, prims)
+	}
+
+	res := gpu.Resources{MaskAtlas: maskAt}
+	openR := func(pref string) gpu.Renderer {
+		r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
+		if err != nil {
+			t.Fatalf("OpenOffscreen(%s): %v", pref, err)
+		}
+		return r
+	}
+	swR := openR("software")
+	defer swR.Destroy()
+	mtlR := openR("metal")
+	defer mtlR.Destroy()
+	vkR := openR("vulkan")
+	defer vkR.Destroy()
+
+	renderPix := func(r gpu.Renderer, plan *scene.FramePlan) ([]byte, gpu.FrameStats) {
+		stats, err := r.Render(plan, res)
+		if err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+		pix := make([]byte, vp.Dx()*vp.Dy()*4)
+		rr := r.(gpu.ReadbackRenderer)
+		if _, _, _, ok := rr.Readback(pix); !ok {
+			t.Fatalf("Readback failed")
+		}
+		return pix, stats
+	}
+
+	// Frame 1: initial scroll Y = 0.
+	plan1 := sc.Compile(vp, 1, 0)
+	if plan1.Flags&scene.PlanHasIndirect == 0 {
+		t.Fatalf("expected PlanHasIndirect active on 200-chunk fragmented scene, flags=%v", plan1.Flags)
+	}
+	if len(plan1.IndirectGroups) > 4 {
+		t.Fatalf("expected <= 4 indirect groups, got %d", len(plan1.IndirectGroups))
+	}
+	sw1, _ := renderPix(swR, plan1)
+	mtl1, mtlStats1 := renderPix(mtlR, plan1)
+	vk1, vkStats1 := renderPix(vkR, plan1)
+	if mtlStats1.Draws > 4 {
+		t.Fatalf("Metal indirect draws=%d (want <= 4)", mtlStats1.Draws)
+	}
+	if vkStats1.Draws > 4 {
+		t.Fatalf("Vulkan indirect draws=%d (want <= 4)", vkStats1.Draws)
+	}
+	assertParityMaxDiff(t, "Indirect10k-f1", "metal", "vulkan", mtl1, vk1, vp, 2)
+	assertParityMaxDiff(t, "Indirect10k-f1", "metal", "software", mtl1, sw1, vp, 2)
+	assertParityMaxDiff(t, "Indirect10k-f1", "vulkan", "software", vk1, sw1, vp, 2)
+
+	// Frame 2: scroll layer Y by -440 DIPs (IndirectDirty should stay false; compute cull picks newly visible chunks).
+	sc.Layers().Set(0, scene.LayerDesc{Transform: [6]float32{1, 0, 0, 1, 0, -440}, Opacity: 1, Flags: scene.LayerVisible})
+	plan2 := sc.Compile(vp, 1, 0)
+	if plan2.Flags&scene.PlanHasIndirect == 0 {
+		t.Fatalf("expected PlanHasIndirect still active on scroll, flags=%v", plan2.Flags)
+	}
+	if plan2.IndirectDirty {
+		t.Fatalf("expected IndirectDirty=false on pure layer scroll")
+	}
+	sw2, _ := renderPix(swR, plan2)
+	mtl2, mtlStats2 := renderPix(mtlR, plan2)
+	vk2, vkStats2 := renderPix(vkR, plan2)
+	if mtlStats2.Draws > 4 {
+		t.Fatalf("Metal scroll indirect draws=%d (want <= 4)", mtlStats2.Draws)
+	}
+	if vkStats2.Draws > 4 {
+		t.Fatalf("Vulkan scroll indirect draws=%d (want <= 4)", vkStats2.Draws)
+	}
+	assertParityMaxDiff(t, "Indirect10k-f2", "metal", "vulkan", mtl2, vk2, vp, 2)
+	assertParityMaxDiff(t, "Indirect10k-f2", "metal", "software", mtl2, sw2, vp, 2)
+	assertParityMaxDiff(t, "Indirect10k-f2", "vulkan", "software", vk2, sw2, vp, 2)
+}

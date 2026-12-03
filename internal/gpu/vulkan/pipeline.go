@@ -32,10 +32,19 @@ const (
 	psoStencilWrite
 	psoStencilWriteSDF
 	psoImageA8
+	psoSDFIndexed
+	psoSDFRichIndexed
+	psoSolidOpaqueIndexed
+	psoGlyphMaskIndexed
+	psoGlyphMaskBindlessIndexed
+	psoGlyphColorIndexed
+	psoGlyphColorBindlessIndexed
+	psoImageIndexed
+	psoImageBindlessIndexed
 )
 
 const (
-	psoKindCount = 19
+	psoKindCount = 28
 
 	stencilModeNone      = 0 // no stencil attachment in pass
 	stencilModeDisabled  = 1 // stencil attachment present, stencil test disabled
@@ -170,10 +179,48 @@ func (d *Device) initPipelineResources() error {
 		}
 	}
 
+	// Descriptor set layout 3 for indexed vertex shaders: visIndices + visDepths.
+	indBindings := [2]vkDescriptorSetLayoutBinding{
+		{Binding: 0, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageVertexBit},
+		{Binding: 1, DescriptorType: vkDescriptorTypeStorageBuffer, DescriptorCount: 1, StageFlags: vkShaderStageVertexBit},
+	}
+	dslIndCI := vkDescriptorSetLayoutCreateInfo{
+		SType:        vkStructureTypeDescriptorSetLayoutCreateInfo,
+		BindingCount: uint32(len(indBindings)),
+		PBindings:    &indBindings[0],
+	}
+	if res := cs.call4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dslIndCI)), 0, uintptr(unsafe.Pointer(&d.setLayoutIndirect))); res != vkSuccess {
+		return d.vkErr("vkCreateDescriptorSetLayout(indirect)", res)
+	}
+
+	// Descriptor set layout 0 for compute culling: 12 storage buffer bindings.
+	var compBindings [12]vkDescriptorSetLayoutBinding
+	for b := range 12 {
+		compBindings[b] = vkDescriptorSetLayoutBinding{
+			Binding:         uint32(b),
+			DescriptorType:  vkDescriptorTypeStorageBuffer,
+			DescriptorCount: 1,
+			StageFlags:      vkShaderStageComputeBit,
+		}
+	}
+	dslCompCI := vkDescriptorSetLayoutCreateInfo{
+		SType:        vkStructureTypeDescriptorSetLayoutCreateInfo,
+		BindingCount: uint32(len(compBindings)),
+		PBindings:    &compBindings[0],
+	}
+	if res := cs.call4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dslCompCI)), 0, uintptr(unsafe.Pointer(&d.setLayoutComputeCull))); res != vkSuccess {
+		return d.vkErr("vkCreateDescriptorSetLayout(compute_cull)", res)
+	}
+
 	framePCR := vkPushConstantRange{
 		StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit,
 		Offset:     0,
 		Size:       64,
+	}
+	cullPCR := vkPushConstantRange{
+		StageFlags: vkShaderStageComputeBit,
+		Offset:     0,
+		Size:       32,
 	}
 	blurPCR := vkPushConstantRange{
 		StageFlags: vkShaderStageFragmentBit,
@@ -198,8 +245,16 @@ func (d *Device) initPipelineResources() error {
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler}, &framePCR, &d.plQuad); err != nil {
 		return err
 	}
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler, d.setLayoutIndirect}, &framePCR, &d.plQuadIndexed); err != nil {
+		return err
+	}
+	if err := createPL([]vkDescriptorSetLayout{d.setLayoutComputeCull}, &cullPCR, &d.plComputeCull); err != nil {
+		return err
+	}
 	if d.hasBindless {
 		if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutBindless, d.setLayoutSampler}, &framePCR, &d.plBindless); err != nil {
+			d.hasBindless = false
+		} else if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutBindless, d.setLayoutSampler, d.setLayoutIndirect}, &framePCR, &d.plBindlessIndexed); err != nil {
 			d.hasBindless = false
 		}
 	}
@@ -308,6 +363,11 @@ func (d *Device) pipelineLayoutForKind(kind psoKind) vkPipelineLayout {
 	switch kind {
 	case psoGlyphMaskBindless, psoGlyphColorBindless, psoImageBindless:
 		return d.plBindless
+	case psoGlyphMaskBindlessIndexed, psoGlyphColorBindlessIndexed, psoImageBindlessIndexed:
+		return d.plBindlessIndexed
+	case psoSDFIndexed, psoSDFRichIndexed, psoSolidOpaqueIndexed,
+		psoGlyphMaskIndexed, psoGlyphColorIndexed, psoImageIndexed:
+		return d.plQuadIndexed
 	case psoBlurDown, psoBlurUp:
 		return d.plBlur
 	case psoBackdropComposite:
@@ -319,6 +379,55 @@ func (d *Device) pipelineLayoutForKind(kind psoKind) vkPipelineLayout {
 	default:
 		return d.plQuad
 	}
+}
+
+func (d *Device) ensureComputeCulling() error {
+	if d.cpsCullCount != 0 && d.cpsCullScan != 0 && d.cpsCullScatter != 0 {
+		return nil
+	}
+	d.psoMu.Lock()
+	defer d.psoMu.Unlock()
+	makeCPS := func(name string) (vkPipeline, error) {
+		mod, err := d.loadShaderModule(&d.cs, name)
+		if err != nil {
+			return 0, err
+		}
+		defer d.cs.call3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(mod), 0)
+		entry := cstr("main")
+		cpCI := vkComputePipelineCreateInfo{
+			SType: vkStructureTypeComputePipelineCreateInfo,
+			Stage: vkPipelineShaderStageCreateInfo{
+				SType:  vkStructureTypePipelineShaderStageCreateInfo,
+				Stage:  vkShaderStageComputeBit,
+				Module: mod,
+				PName:  &entry[0],
+			},
+			Layout: d.plComputeCull,
+		}
+		var out vkPipeline
+		if res := d.cs.call6(d.dp.createComputePipelines, d.dev, uintptr(d.pipelineCache), 1, uintptr(unsafe.Pointer(&cpCI)), 0, uintptr(unsafe.Pointer(&out))); res != vkSuccess || out == 0 {
+			return 0, vkErr("vkCreateComputePipelines("+name+")", res)
+		}
+		runtime.KeepAlive(entry)
+		return out, nil
+	}
+	var err error
+	if d.cpsCullCount == 0 {
+		if d.cpsCullCount, err = makeCPS("cull_count.comp"); err != nil {
+			return err
+		}
+	}
+	if d.cpsCullScan == 0 {
+		if d.cpsCullScan, err = makeCPS("cull_scan.comp"); err != nil {
+			return err
+		}
+	}
+	if d.cpsCullScatter == 0 {
+		if d.cpsCullScatter, err = makeCPS("cull_scatter.comp"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool, colorMask vkFlags) {
@@ -363,6 +472,24 @@ func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool
 		return "sdf.vert", "sdf_rich.frag", true, false, vkColorComponentAll
 	case psoSolidOpaque:
 		return "solid_opaque.vert", "solid_opaque.frag", false, false, vkColorComponentAll
+	case psoSDFIndexed:
+		return "sdf_indexed.vert", "sdf.frag", true, false, vkColorComponentAll
+	case psoSDFRichIndexed:
+		return "sdf_indexed.vert", "sdf_rich.frag", true, false, vkColorComponentAll
+	case psoSolidOpaqueIndexed:
+		return "solid_opaque_indexed.vert", "solid_opaque.frag", false, false, vkColorComponentAll
+	case psoGlyphMaskIndexed:
+		return "quad_indexed.vert", "glyph_mask.frag", true, false, vkColorComponentAll
+	case psoGlyphMaskBindlessIndexed:
+		return "quad_indexed.vert", "glyph_mask_bindless.frag", true, false, vkColorComponentAll
+	case psoGlyphColorIndexed:
+		return "quad_indexed.vert", "glyph_color.frag", true, false, vkColorComponentAll
+	case psoGlyphColorBindlessIndexed:
+		return "quad_indexed.vert", "glyph_color_bindless.frag", true, false, vkColorComponentAll
+	case psoImageIndexed:
+		return "quad_indexed.vert", "image.frag", true, false, vkColorComponentAll
+	case psoImageBindlessIndexed:
+		return "quad_indexed.vert", "image_bindless.frag", true, false, vkColorComponentAll
 	case psoStencilWriteSDF:
 		return "sdf.vert", "stencil_write.frag", false, false, 0
 	default:

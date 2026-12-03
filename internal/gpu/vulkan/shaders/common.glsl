@@ -121,6 +121,7 @@ const uint BORDER_DOTTED            = 2u;
 const uint BORDER_DOUBLE            = 3u;
 
 const uint LAYER_CLIP_TIER_MASK      = 0x7u;
+const uint LAYER_FLAG_VISIBLE        = 1u << 3;
 const uint LAYER_FLAG_SNAP_TEXT      = 1u << 4;
 const uint LAYER_FLAG_HAS_CLIP_CHAIN = 1u << 5;
 const uint LAYER_FLAG_TRANSFORM_3D   = 1u << 7;

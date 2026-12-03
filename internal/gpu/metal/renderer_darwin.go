@@ -43,6 +43,7 @@ type Renderer struct {
 	scale  float32
 
 	slabs     umaSlabRing
+	indirect  metalIndirectState
 	store     *stagedUploadStore
 	atlasSync gpu.AtlasSync
 
@@ -362,6 +363,7 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 		r.stencilTex = 0
 		releaseObj(r.depthStencilTex)
 		r.depthStencilTex = 0
+		r.indirect.destroy()
 		r.readbackBuf.destroy()
 		if r.store != nil {
 			r.store.drainAllRetired()
@@ -408,6 +410,7 @@ func (r *Renderer) Destroy() {
 	r.readbackBuf.destroy()
 	r.releaseBlurPyramid()
 	r.releaseAllPassRTs()
+	r.indirect.destroy()
 	r.slabs.destroy()
 	if r.store != nil {
 		r.store.destroy()
@@ -674,6 +677,13 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			return stats, err
 		}
 	} else {
+		useIndirect := plan.Flags&scene.PlanHasIndirect != 0 && len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) > 0
+		if useIndirect {
+			if err := r.encodeComputeCull(cmd, slotIdx, plan, scale); err != nil {
+				r.abortFrame()
+				return stats, err
+			}
+		}
 		var depthTex, stencilTex id
 		if needDepth {
 			depthTex = r.depthStencilTex
@@ -716,7 +726,11 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			orders:      orders,
 		}
 		var err error
-		enc, err = r.encodeBatches(cmd, enc, t, &st, batches, plan, res, scale, frame, &stats)
+		if useIndirect {
+			err = r.encodeIndirectGroups(enc, t, &st, plan, res, scale, &stats)
+		} else {
+			enc, err = r.encodeBatches(cmd, enc, t, &st, batches, plan, res, scale, frame, &stats)
+		}
 		if err != nil {
 			r.abortFrame()
 			return stats, err

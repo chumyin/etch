@@ -50,6 +50,16 @@ func (c *callScratch) setScissor(enc id, sc mtlScissorRect) {
 	purego.SyscallN(msgSendAddr, c.args[:3]...)
 }
 
+func (c *callScratch) dispatchThreadgroups(ce id, grid, tg mtlSize) {
+	c.size = grid
+	c.size2 = tg
+	c.args[0] = uintptr(ce)
+	c.args[1] = uintptr(selDispatchThreadgroups)
+	c.args[2] = uintptr(unsafe.Pointer(&c.size))
+	c.args[3] = uintptr(unsafe.Pointer(&c.size2))
+	purego.SyscallN(msgSendAddr, c.args[:4]...)
+}
+
 func (c *callScratch) blitCopyBufferToTexture(blit, srcBuf id, srcOff, srcBPR, srcBPI uint64, sz mtlSize, dstTex id, dstSlice, dstLevel uint64, origin mtlOrigin) {
 	c.size = sz
 	c.origin = origin
