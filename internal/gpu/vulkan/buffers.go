@@ -397,10 +397,13 @@ func (r *vkSlabRing) syncSlot(slotIdx int, plan *scene.FramePlan) {
 func ensureAndFullCopy[T any](cs *callScratch, d *Device, b *vkBufferMem, src []T, forceFull bool) (descDirty, copied bool) {
 	need := uint64(len(src)) * uint64(unsafe.Sizeof(*new(T)))
 	if b.ensure(cs, d, need, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
-		if len(src) > 0 {
+		if len(src) > 0 && b.ptr != nil {
 			copy(unsafe.Slice((*T)(b.ptr), len(src)), src)
 		}
 		return true, true
+	}
+	if b.ptr == nil {
+		return false, false
 	}
 	if forceFull {
 		if len(src) > 0 {
@@ -413,7 +416,7 @@ func ensureAndFullCopy[T any](cs *callScratch, d *Device, b *vkBufferMem, src []
 
 func syncSlabDirty[T any, R ~struct{ Start, Count uint32 }](cs *callScratch, d *Device, b *vkBufferMem, src []T, forceFull bool, dirty []R) bool {
 	descDirty, copied := ensureAndFullCopy(cs, d, b, src, forceFull)
-	if !copied && len(dirty) > 0 && len(src) > 0 {
+	if !copied && len(dirty) > 0 && len(src) > 0 && b.ptr != nil {
 		dst := unsafe.Slice((*T)(b.ptr), len(src))
 		for _, dr := range dirty {
 			span := struct{ Start, Count uint32 }(dr)

@@ -430,7 +430,7 @@ func (s *vkUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, rect
 	rowBytes := rect.Dx() * ap.bpp
 	h := rect.Dy()
 	totalBytes := uint64(rowBytes * h)
-	if totalBytes == 0 || len(pix) < (h-1)*stride+rowBytes {
+	if totalBytes == 0 || stride < rowBytes || len(pix) < (h-1)*stride+rowBytes {
 		return
 	}
 	cmd := s.ensureActiveCmd()
@@ -513,10 +513,25 @@ func (s *vkUploadStore) prepareImage(idKey uint16, cache *gpu.ImageCache, curFra
 	if !ok || ent.Width <= 0 || ent.Height <= 0 || len(ent.Pix) == 0 {
 		return
 	}
+	bpp := ent.Format.BytesPerPixel()
+	rowBytes := ent.Width * bpp
+	totalBytes := uint64(rowBytes * ent.Height)
+	if totalBytes == 0 || ent.Stride < rowBytes || len(ent.Pix) < (ent.Height-1)*ent.Stride+rowBytes {
+		return
+	}
 	vkFmt := vkFormatForImage(ent.Format)
 	cur := s.images[idKey]
 	if cur != nil && cur.img != 0 && cur.gen == ent.Generation && cur.w == ent.Width && cur.h == ent.Height && cur.fmt == vkFmt {
 		cur.lastUsed = curFrame
+		return
+	}
+
+	cmd := s.ensureActiveCmd()
+	if cmd == 0 {
+		return
+	}
+	stBuf, stOff, stPtr, ok := s.allocStaging(totalBytes)
+	if !ok {
 		return
 	}
 
@@ -542,11 +557,19 @@ func (s *vkUploadStore) prepareImage(idKey uint16, cache *gpu.ImageCache, curFra
 		}
 		return
 	}
-	bpp := ent.Format.BytesPerPixel()
 	nt.bpp = bpp
 	nt.gen = ent.Generation
 	nt.lastUsed = curFrame
 	nt.descSet = s.reuseTexDescriptor(oldDS, nt.view)
+	if nt.descSet == 0 {
+		s.freeTexDescriptor(oldNearestDS)
+		s.d.destroyTexture(&s.cs, &nt)
+		if cur != nil {
+			*cur = vkTex{}
+			delete(s.images, idKey)
+		}
+		return
+	}
 	if oldNearestDS != 0 {
 		s.freeTexDescriptor(oldNearestDS)
 		nt.descSetNearest = s.allocTexDescriptorWithSampler(nt.view, s.d.samplerNearest)
@@ -558,30 +581,24 @@ func (s *vkUploadStore) prepareImage(idKey uint16, cache *gpu.ImageCache, curFra
 	}
 	*cur = nt
 
-	rowBytes := ent.Width * bpp
-	totalBytes := uint64(rowBytes * ent.Height)
-	if cmd := s.ensureActiveCmd(); cmd != 0 && len(ent.Pix) >= (ent.Height-1)*ent.Stride+rowBytes {
-		if stBuf, stOff, stPtr, ok := s.allocStaging(totalBytes); ok {
-			copyPixelsToStaging(stPtr, ent.Pix, rowBytes, ent.Height, ent.Stride)
-			if s.copyCount > 0 {
-				s.flushCopyRegions()
-			}
-			cmdTransitionImage(&s.cs, s.d, cmd, &s.barScratch, cur.img, vkImageAspectColorBit,
-				vkImageLayoutUndefined, vkImageLayoutTransferDstOptimal,
-				0, vkAccessTransferWriteBit,
-				vkPipelineStageTopOfPipeBit, vkPipelineStageTransferBit)
-			cur.layout = vkImageLayoutTransferDstOptimal
-			s.queueCopyRegion(stBuf, cur, vkBufferImageCopy{
-				BufferOffset:      stOff,
-				BufferRowLength:   uint32(ent.Width),
-				BufferImageHeight: uint32(ent.Height),
-				ImageSubresource:  vkImageSubresourceLayers{AspectMask: vkImageAspectColorBit, LayerCount: 1},
-				ImageExtent:       vkExtent3D{Width: uint32(ent.Width), Height: uint32(ent.Height), Depth: 1},
-			})
-			s.uploadedBytes += totalBytes
-			s.stagedCopies++
-		}
+	copyPixelsToStaging(stPtr, ent.Pix, rowBytes, ent.Height, ent.Stride)
+	if s.copyCount > 0 {
+		s.flushCopyRegions()
 	}
+	cmdTransitionImage(&s.cs, s.d, cmd, &s.barScratch, cur.img, vkImageAspectColorBit,
+		vkImageLayoutUndefined, vkImageLayoutTransferDstOptimal,
+		0, vkAccessTransferWriteBit,
+		vkPipelineStageTopOfPipeBit, vkPipelineStageTransferBit)
+	cur.layout = vkImageLayoutTransferDstOptimal
+	s.queueCopyRegion(stBuf, cur, vkBufferImageCopy{
+		BufferOffset:      stOff,
+		BufferRowLength:   uint32(ent.Width),
+		BufferImageHeight: uint32(ent.Height),
+		ImageSubresource:  vkImageSubresourceLayers{AspectMask: vkImageAspectColorBit, LayerCount: 1},
+		ImageExtent:       vkExtent3D{Width: uint32(ent.Width), Height: uint32(ent.Height), Depth: 1},
+	})
+	s.uploadedBytes += totalBytes
+	s.stagedCopies++
 }
 
 func (s *vkUploadStore) sweepEvictedImages(cache *gpu.ImageCache) {

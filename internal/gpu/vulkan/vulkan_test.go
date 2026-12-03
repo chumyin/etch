@@ -1624,3 +1624,50 @@ func TestReadbackBeforeRenderValidation(t *testing.T) {
 		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
 	}
 }
+
+func TestPrepareImageAndBufferCopyGuards(t *testing.T) {
+	if err := loadVulkanLoader(); err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDeviceWithOptions(DeviceOptions{Validation: true})
+	if err != nil {
+		t.Fatalf("NewDeviceWithOptions: %v", err)
+	}
+	defer dev.Close()
+
+	store, err := newVKUploadStore(dev)
+	if err != nil {
+		t.Fatalf("newVKUploadStore: %v", err)
+	}
+	defer store.destroy()
+
+	cache := gpu.NewImageCache(1 << 20)
+	pix := make([]byte, 4*4*4)
+	cache.Put(1, 4, 4, 16, gpu.FormatRGBA8Premul, pix)
+
+	// Without an active command buffer, prepareImage must not commit an
+	// uninitialized (VK_IMAGE_LAYOUT_UNDEFINED) texture into store.images.
+	store.beginUploads(0, 0)
+	store.prepareImage(1, cache, 1)
+	if ds := store.imageDescriptor(1); ds != 0 {
+		t.Fatalf("prepareImage without active cmd committed descriptor %d, want 0", ds)
+	}
+
+	// ensureAndFullCopy / syncSlabDirty must not panic if vkBufferMem has nil ptr
+	// (e.g. when buffer allocation fails under OOM).
+	var cs callScratch
+	var emptyBuf vkBufferMem
+	emptyBuf.buf = 1 // pretend capBytes >= need with nil mapped ptr
+	emptyBuf.capBytes = 4096
+	src := []scene.ParamEntry{{Color: [4]float32{1, 1, 1, 1}}}
+	dirty := []scene.ParamRange{{Start: 0, Count: 1}}
+	if descDirty, copied := ensureAndFullCopy(&cs, dev, &emptyBuf, src, true); descDirty || copied {
+		t.Fatalf("ensureAndFullCopy with nil ptr = (%v, %v), want (false, false)", descDirty, copied)
+	}
+	if descDirty := syncSlabDirty(&cs, dev, &emptyBuf, src, false, dirty); descDirty {
+		t.Fatalf("syncSlabDirty with nil ptr = true, want false")
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}
