@@ -2,6 +2,7 @@ package ui_test
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -925,6 +926,388 @@ func (s *stage35LongDocSourceScenario) step(i int) {
 }
 
 // ---------------------------------------------------------------------------
+// WAVE 3 SCENARIOS (P3.1, P3.2, P6.1, P6.2)
+// ---------------------------------------------------------------------------
+
+// 10. VECTOR ZOOM CURVES (P3.1: 120 distinct multi-curve Bezier items @ live zoom+rot)
+
+type stage35VectorZoomItem struct {
+	fills   []paint.PathCmd
+	strokes []paint.PathCmd
+	colFill paint.Color
+	colStrk paint.Color
+}
+
+func stage35BuildVectorZoomItems(n int) []stage35VectorZoomItem {
+	items := make([]stage35VectorZoomItem, n)
+	var pb paint.PathBuilder
+	for i := range items {
+		ang := float32(i) * 0.37
+		rx := 14 + float32(i%7)*1.4
+		ry := 10 + float32(i%5)*1.6
+		k := float32(0.55)
+
+		// Closed 14-segment multi-curve emblem (MoveTo + 6 Cubics + 6 Quads + Close).
+		pb.Reset()
+		pb.MoveTo(0, -ry)
+		for seg := range 6 {
+			a0 := float64(seg)*math.Pi/3.0 + float64(ang)*0.1
+			a1 := float64(seg+1)*math.Pi/3.0 + float64(ang)*0.1
+			x0, y0 := float32(math.Sin(a0))*rx, -float32(math.Cos(a0))*ry
+			x1, y1 := float32(math.Sin(a1))*rx, -float32(math.Cos(a1))*ry
+			pb.CubicTo(
+				x0*(1+k*0.35)+float32(seg), y0*(1-k*0.25),
+				x1*(1-k*0.25), y1*(1+k*0.35)-float32(seg%3),
+				x1, y1,
+			)
+		}
+		for seg := range 6 {
+			a := float64(seg)*math.Pi/3.0 + 0.4
+			qx := float32(math.Cos(a)) * (rx * 0.48)
+			qy := float32(math.Sin(a)) * (ry * 0.48)
+			pb.QuadTo(qx*1.4, qy*0.6, qx, qy)
+		}
+		pb.Close()
+		fills := append([]paint.PathCmd(nil), pb.Commands()...)
+
+		// Stroked 10-segment cubic + quadratic wave ribbon.
+		pb.Reset()
+		pb.MoveTo(-rx, ry*0.6)
+		for seg := range 5 {
+			t0 := float32(seg) / 5.0
+			t1 := float32(seg+1) / 5.0
+			sx0 := -rx + t0*rx*2
+			sx1 := -rx + t1*rx*2
+			sy0 := float32(math.Sin(float64(seg+i)*0.7)) * (ry * 0.45)
+			sy1 := float32(math.Cos(float64(seg+i)*0.7)) * (ry * 0.45)
+			pb.CubicTo((sx0+sx1)*0.5, sy0-6, (sx0+sx1)*0.5, sy1+6, sx1, sy1)
+		}
+		for seg := range 5 {
+			t1 := float32(seg+1) / 5.0
+			sx1 := rx - t1*rx*2
+			sy1 := float32(math.Sin(float64(seg+i)*0.9)) * (ry * 0.35)
+			pb.QuadTo(sx1*0.9, -sy1*1.3, sx1, sy1)
+		}
+		strokes := append([]paint.PathCmd(nil), pb.Commands()...)
+
+		items[i] = stage35VectorZoomItem{
+			fills:   fills,
+			strokes: strokes,
+			colFill: paint.RGBA(0.22+0.55*float32(i%5)/4.0, 0.45+0.4*float32((i/3)%4)/3.0, 0.85, 0.88),
+			colStrk: paint.RGBA(0.92, 0.95, 1.0-0.35*float32(i%4)/3.0, 0.92),
+		}
+	}
+	return items
+}
+
+type stage35VectorZoomScenario struct {
+	tv         *ui.TestView
+	rootBuilds int
+	zoomStep   *ui.State[int]
+}
+
+func newStage35VectorZoomScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35VectorZoomScenario {
+	tb.Helper()
+	items := stage35BuildVectorZoomItems(120)
+	s := &stage35VectorZoomScenario{
+		zoomStep: ui.NewState(0),
+	}
+	bgRoot, fg, muted := ui.Hex(0x0A0F1C), ui.Hex(0xF8FAFC), ui.Hex(0x94A3B8)
+
+	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+		s.rootBuilds++
+		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
+			ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(44)).Bg(ui.Hex(0x0F172A)).
+				Pad(ui.Edge{Left: 24, Right: 24, Top: 12}).Gap(12).
+				Body(func() {
+					ui.Text(c, "Stage 3.5 — P3.1 Vector Zoom Curves (120 Items × 24 Cubics/Quads)", text.Style{Size: 14, Weight: 600}).Fg(fg)
+					ui.Spacer(c)
+					ui.Text(c, "Live 0.55x–2.8x Scale + Rotate", text.Style{Size: 12}).Fg(muted)
+				})
+			ui.Scope(c, "vectorScope", func(c *ui.Ctx) {
+				step := s.zoomStep.Get(c)
+				phase := step % 24
+				if phase >= 12 {
+					phase = 24 - phase
+				}
+				u := float32(phase) / 12.0
+				sc := float32(0.55 + (2.8-0.55)*u)
+				rotRad := float32((-12.0 + 24.0*float64(u)) * math.Pi / 180.0)
+				ui.Box(c.KeyStr("vecCanvas")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+					Draw(func(p *paint.Painter, _ geom.RectF) {
+						const (
+							cols  = 12
+							cellW = 96.0
+							cellH = 68.0
+						)
+						for idx := range items {
+							it := &items[idx]
+							col := idx % cols
+							row := idx / cols
+							cx := float32(72 + col*cellW)
+							cy := float32(48 + row*cellH)
+							p.PushTranslate(cx, cy)
+							p.PushScale(sc, sc)
+							p.PushRotate(rotRad)
+							p.FillPath(it.fills, paint.FillNonZero, it.colFill)
+							p.StrokePath(it.strokes, 1.8, it.colStrk)
+							p.PopTransform()
+							p.PopTransform()
+							p.PopTransform()
+						}
+					})
+			})
+		})
+	})
+	if err != nil {
+		tb.Fatalf("stage35 vectorZoom NewTestView(%s): %v", backend, err)
+	}
+	s.tv = tv
+	tv.StepFrame(0)
+	return s
+}
+
+func (s *stage35VectorZoomScenario) step(i int) {
+	s.zoomStep.Set(i + 1)
+	s.tv.StepFrame(8 * time.Millisecond)
+}
+
+// 11. ZOOM ROTATE GLYPH CANVAS (P3.2: 24 floating typography cards @ live Scale + Rotate)
+
+type stage35ZoomGlyphScenario struct {
+	tv         *ui.TestView
+	rootBuilds int
+	zoomedIn   *ui.State[bool]
+}
+
+func newStage35ZoomGlyphScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35ZoomGlyphScenario {
+	tb.Helper()
+	s := &stage35ZoomGlyphScenario{
+		zoomedIn: ui.NewState(false),
+	}
+	cards := make([]string, 24)
+	for i := range cards {
+		cards[i] = fmt.Sprintf("卡片 %02d · GPU Bezier 文本缩放旋转 α²+β²=γ² — Resolution-independent crisp outlines across 0.45x–3.2x zoom.", i+1)
+	}
+	zoomSpec := motion.TransitionSpec{Duration: 360 * time.Millisecond, Bezier: motion.EaseInOut}
+	bgRoot, bgCard, bd, fg, muted := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0x2B3B55), ui.Hex(0xF8FAFC), ui.Hex(0x94A3B8)
+
+	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+		s.rootBuilds++
+		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Clip(ui.ClipRect).Body(func() {
+			ui.Scope(c, "glyphZoomScope", func(c *ui.Ctx) {
+				target := float32(0)
+				if s.zoomedIn.Get(c) {
+					target = 1
+				}
+				t := ui.Transition(c, "glyphZoom", target, zoomSpec)
+				sc := ui.Lerp(c, 0.45, 3.2, t)
+				rotRad := ui.Lerp(c, float32(-14.0*math.Pi/180.0), float32(14.0*math.Pi/180.0), t)
+
+				ui.Wrap(c.KeyStr("glyphCanvas")).Size(ui.Px(1120), ui.Px(680)).Pos(80, 60).
+					TransformOrigin(0.5, 0.5).Scale(sc).Rotate(rotRad).Gap(12).
+					Body(func() {
+						for i := range cards {
+							ui.Col(c.KeyInt(i)).Size(ui.Px(268), ui.Px(102)).Bg(bgCard).Radius(12).
+								Border(ui.Border{Width: 1, Color: bd}).
+								Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(4).
+								Body(func() {
+									ui.Text(c, fmt.Sprintf("Note #%02d — Typographic Node", i+1), text.Style{Size: 13, Weight: 600}).Fg(fg)
+									ui.Text(c, cards[i], text.Style{Size: 11, LineHeight: 1.38}).Fg(muted).
+										TextOpts(ui.TextOpts{MaxLines: 3, Truncate: ui.TruncateEnd})
+								})
+						}
+					})
+			})
+		})
+	})
+	if err != nil {
+		tb.Fatalf("stage35 zoomGlyph NewTestView(%s): %v", backend, err)
+	}
+	s.tv = tv
+	tv.StepFrame(0)
+	s.zoomedIn.Set(true)
+	tv.StepFrame(4 * time.Millisecond)
+	return s
+}
+
+func (s *stage35ZoomGlyphScenario) step(i int) {
+	if i > 0 && i%30 == 0 {
+		s.zoomedIn.Set(!s.zoomedIn.Peek())
+	}
+	s.tv.StepFrame(8 * time.Millisecond)
+}
+
+// 12. PARALLEL GRID REFLOW (P6.2: 240 independent multi-line cards reflowing & re-wrapping)
+
+type stage35GridReflowScenario struct {
+	tv         *ui.TestView
+	rootBuilds int
+	wide       *ui.State[bool]
+	scrollSt   *ui.ScrollState
+}
+
+func newStage35GridReflowScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35GridReflowScenario {
+	tb.Helper()
+	s := &stage35GridReflowScenario{
+		wide:     ui.NewState(true),
+		scrollSt: ui.NewScrollState(),
+	}
+	bodies := make([]string, 240)
+	for i := range bodies {
+		bodies[i] = fmt.Sprintf("Card %03d summary: mixed 中文排版 and English metrics force multi-line paragraph wrapping on container resize.", i+1)
+	}
+	bgRoot, bgCard, bd, fg, muted, acc := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0x243249), ui.Hex(0xF8FAFC), ui.Hex(0x94A3B8), ui.Hex(0x38BDF8)
+
+	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+		s.rootBuilds++
+		ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
+			ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(44)).Bg(ui.Hex(0x0F172A)).
+				Pad(ui.Edge{Left: 24, Right: 24, Top: 12}).Gap(12).
+				Body(func() {
+					ui.Text(c, "Stage 3.5 — P6.2 Parallel Grid Reflow (240 Cards)", text.Style{Size: 14, Weight: 600}).Fg(fg)
+					ui.Spacer(c)
+					ui.Text(c, "Width 1220 <-> 960 Subtree Layout + Text Wrap", text.Style{Size: 12}).Fg(muted)
+				})
+			ui.Col(c.KeyStr("gridScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Pad(ui.Edge{Left: 20, Right: 20, Top: 16, Bottom: 16}).
+				Body(func() {
+					ui.Scope(c, "gridHost", func(c *ui.Ctx) {
+						gridW := float32(960)
+						cardW := float32(226)
+						if s.wide.Get(c) {
+							gridW = 1220
+							cardW = 188
+						}
+						ui.Wrap(c.KeyStr("wrapGrid")).Size(ui.Px(gridW), ui.Hug).Gap(10).Body(func() {
+							for i := range bodies {
+								ui.Col(c.KeyInt(i)).Size(ui.Px(cardW), ui.Hug).Bg(bgCard).Radius(10).
+									Border(ui.Border{Width: 1, Color: bd}).
+									Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(6).
+									Body(func() {
+										ui.Row(c.KeyInt(1000+i)).Size(ui.Fill, ui.Hug).Gap(6).Body(func() {
+											ui.Text(c, fmt.Sprintf("Item #%03d", i+1), text.Style{Size: 12, Weight: 600}).Fg(fg)
+											ui.Spacer(c)
+											ui.Box(c.KeyInt(2000+i)).Size(ui.Px(34), ui.Px(14)).Bg(acc).Radius(7)
+										})
+										ui.Text(c, bodies[i], text.Style{Size: 11, LineHeight: 1.38}).Fg(muted)
+									})
+							}
+						})
+					})
+				})
+		})
+	})
+	if err != nil {
+		tb.Fatalf("stage35 gridReflow NewTestView(%s): %v", backend, err)
+	}
+	s.tv = tv
+	tv.StepFrame(0)
+	return s
+}
+
+func (s *stage35GridReflowScenario) step(i int) {
+	s.wide.Set(i%2 != 0)
+	s.tv.StepFrame(8 * time.Millisecond)
+}
+
+// 13. STALL MOTION ISOLATION (P6.1: 120Hz scroll burst across 15ms L2 rebuild stall)
+
+type stage35StallIsolationScenario struct {
+	tv         *ui.TestView
+	rootBuilds int
+	scrollSt   *ui.ScrollState
+	stallTick  *ui.State[int]
+	stallArmed bool
+	maxFrameNs int64
+	dropped    int
+}
+
+func newStage35StallIsolationScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage35StallIsolationScenario {
+	tb.Helper()
+	s := &stage35StallIsolationScenario{
+		scrollSt:  ui.NewScrollState(),
+		stallTick: ui.NewState(0),
+	}
+	paras := make([]string, 120)
+	spans := make([]string, 120)
+	for i := range paras {
+		paras[i], spans[i] = stage35RichParagraphAndSpans(i)
+	}
+	bgRoot, bgCard, fg, acc := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0xF1F5F9), ui.Hex(0x38BDF8)
+
+	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
+		s.rootBuilds++
+		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
+			ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+				Pad(ui.Edge{Left: 200, Right: 200, Top: 74, Bottom: 40}).Gap(12).
+				Body(func() {
+					for i := range paras {
+						ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Hug).Bg(bgCard).Radius(10).
+							Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
+							Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
+							Body(func() {
+								ui.Text(c, paras[i], text.Style{Size: 14, LineHeight: 1.43}).
+									TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
+							})
+					}
+				})
+
+			ui.Scope(c, "l2Stall", func(c *ui.Ctx) {
+				tick := s.stallTick.Get(c)
+				if s.stallArmed && tick > 0 {
+					time.Sleep(15 * time.Millisecond)
+				}
+				ui.Row(c.KeyStr("stallHud")).Size(ui.Px(540), ui.Px(46)).Pos(370, 14).
+					Bg(ui.RGBA(0.06, 0.09, 0.16, 0.72)).Radius(18).
+					Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
+					Pad(ui.Edge{Left: 18, Right: 18, Top: 13}).Gap(12).
+					Body(func() {
+						ui.Text(c, "Stage 3.5 — P6.1 Motion Isolation", text.Style{Size: 13, Weight: 600}).Fg(fg)
+						ui.Spacer(c)
+						ui.Box(c.KeyStr("tickBar")).Size(ui.Px(float32(36+(tick%6)*8)), ui.Px(14)).Bg(acc).Radius(7)
+					})
+			})
+		})
+	})
+	if err != nil {
+		tb.Fatalf("stage35 stallIsolation NewTestView(%s): %v", backend, err)
+	}
+	s.tv = tv
+	tv.StepFrame(0)
+	s.stallArmed = true
+	return s
+}
+
+func (s *stage35StallIsolationScenario) step(i int) {
+	for f := range 12 {
+		t0 := time.Now()
+		if f == 6 {
+			s.stallTick.Set(s.stallTick.Peek() + 1)
+		}
+		dy := 22.0
+		if (i*12+f)&64 != 0 {
+			dy = -22.0
+		}
+		ts := time.Duration(i*12+f+1) * 8 * time.Millisecond
+		s.tv.SendEvent(geom.SurfaceEvent{
+			Kind: geom.PointerScroll, X: 640, Y: 400, DY: dy,
+			Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+		})
+		s.tv.StepFrame(8 * time.Millisecond)
+		dt := time.Since(t0)
+		if dt.Nanoseconds() > s.maxFrameNs {
+			s.maxFrameNs = dt.Nanoseconds()
+		}
+		if dt > 8333*time.Microsecond {
+			s.dropped += int(dt / (8333 * time.Microsecond))
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Fairness & Multi-Backend Verification
 // ---------------------------------------------------------------------------
 
@@ -1094,6 +1477,77 @@ func TestStage35Wave1ScenariosSmoke(t *testing.T) {
 				}
 				_, _, f1 := s.tv.Readback()
 				stage3AssertPixelsDiffer(t, "scrollChoreo-delta", f0, f1, w, h)
+			})
+		})
+	}
+}
+
+func TestStage35Wave3ScenariosSmoke(t *testing.T) {
+	backends := engine.AvailableBackends()
+	if len(backends) == 0 {
+		t.Fatal("expected at least software backend")
+	}
+	for _, bk := range backends {
+		t.Run(bk, func(t *testing.T) {
+			t.Run("vector-zoom-curves", func(t *testing.T) {
+				s := newStage35VectorZoomScenario(t, bk, probe.NewRecorder(true))
+				defer s.tv.Close()
+				w, h, f0 := s.tv.Readback()
+				stage3AssertNonBlank(t, "vectorZoom-f0", w, h, f0)
+				for i := range 4 {
+					s.step(i)
+				}
+				if s.rootBuilds != 1 {
+					t.Fatalf("vectorZoom caused unexpected root rebuilds: %d", s.rootBuilds)
+				}
+				_, _, f1 := s.tv.Readback()
+				stage3AssertPixelsDiffer(t, "vectorZoom-delta", f0, f1, w, h)
+			})
+
+			t.Run("zoom-rotate-glyph-canvas", func(t *testing.T) {
+				s := newStage35ZoomGlyphScenario(t, bk, probe.NewRecorder(true))
+				defer s.tv.Close()
+				w, h, f0 := s.tv.Readback()
+				stage3AssertNonBlank(t, "zoomGlyph-f0", w, h, f0)
+				for i := range 8 {
+					s.step(i)
+				}
+				if s.rootBuilds != 1 {
+					t.Fatalf("zoomGlyph caused unexpected root rebuilds: %d", s.rootBuilds)
+				}
+				_, _, f1 := s.tv.Readback()
+				stage3AssertPixelsDiffer(t, "zoomGlyph-delta", f0, f1, w, h)
+			})
+
+			t.Run("parallel-grid-reflow", func(t *testing.T) {
+				s := newStage35GridReflowScenario(t, bk, probe.NewRecorder(true))
+				defer s.tv.Close()
+				w, h, f0 := s.tv.Readback()
+				stage3AssertNonBlank(t, "gridReflow-f0", w, h, f0)
+				for i := range 3 {
+					s.step(i)
+				}
+				if s.rootBuilds != 1 {
+					t.Fatalf("gridReflow caused unexpected root rebuilds: %d", s.rootBuilds)
+				}
+				_, _, f1 := s.tv.Readback()
+				stage3AssertPixelsDiffer(t, "gridReflow-delta", f0, f1, w, h)
+			})
+
+			t.Run("stall-motion-isolation", func(t *testing.T) {
+				s := newStage35StallIsolationScenario(t, bk, probe.NewRecorder(true))
+				defer s.tv.Close()
+				w, h, f0 := s.tv.Readback()
+				stage3AssertNonBlank(t, "stallIso-f0", w, h, f0)
+				s.step(0)
+				if s.rootBuilds != 1 {
+					t.Fatalf("stallIso caused unexpected root rebuilds: %d", s.rootBuilds)
+				}
+				if _, sy := s.scrollSt.Offset(); sy <= 0 {
+					t.Fatalf("stallIso expected positive scrollY, got %v", sy)
+				}
+				_, _, f1 := s.tv.Readback()
+				stage3AssertPixelsDiffer(t, "stallIso-delta", f0, f1, w, h)
 			})
 		})
 	}
@@ -1312,6 +1766,82 @@ func BenchmarkStage35ScrollChoreography(b *testing.B) {
 			b.StopTimer()
 			if s.rootBuilds != 1 {
 				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
+			}
+		})
+	}
+}
+
+func BenchmarkStage35VectorZoomCurves(b *testing.B) {
+	for _, bk := range engine.AvailableBackends() {
+		b.Run(bk, func(b *testing.B) {
+			s := newStage35VectorZoomScenario(b, bk, probe.NewRecorder(true))
+			defer s.tv.Close()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				s.step(i)
+			}
+			b.StopTimer()
+			if s.rootBuilds != 1 {
+				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
+			}
+		})
+	}
+}
+
+func BenchmarkStage35ZoomRotateGlyphCanvas(b *testing.B) {
+	for _, bk := range engine.AvailableBackends() {
+		b.Run(bk, func(b *testing.B) {
+			s := newStage35ZoomGlyphScenario(b, bk, probe.NewRecorder(true))
+			defer s.tv.Close()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				s.step(i)
+			}
+			b.StopTimer()
+			if s.rootBuilds != 1 {
+				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
+			}
+		})
+	}
+}
+
+func BenchmarkStage35ParallelGridReflow(b *testing.B) {
+	for _, bk := range engine.AvailableBackends() {
+		b.Run(bk, func(b *testing.B) {
+			s := newStage35GridReflowScenario(b, bk, probe.NewRecorder(true))
+			defer s.tv.Close()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				s.step(i)
+			}
+			b.StopTimer()
+			if s.rootBuilds != 1 {
+				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
+			}
+		})
+	}
+}
+
+func BenchmarkStage35StallMotionIsolation(b *testing.B) {
+	for _, bk := range engine.AvailableBackends() {
+		b.Run(bk, func(b *testing.B) {
+			s := newStage35StallIsolationScenario(b, bk, probe.NewRecorder(true))
+			defer s.tv.Close()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				s.step(i)
+			}
+			b.StopTimer()
+			if s.rootBuilds != 1 {
+				b.Fatalf("unexpected rootBuilds=%d", s.rootBuilds)
+			}
+			if b.N > 0 {
+				b.ReportMetric(float64(s.maxFrameNs)/1e6, "max-frame-ms")
+				b.ReportMetric(float64(s.dropped)/float64(b.N), "dropped-vsyncs/op")
 			}
 		})
 	}

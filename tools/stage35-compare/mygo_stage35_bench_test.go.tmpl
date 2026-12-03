@@ -4,6 +4,7 @@ package glass_test
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -657,12 +658,25 @@ func TestStage35CompareSmoke(t *testing.T) {
 		{"cjk-atlas-scroll", newCJKAtlasDriver},
 		{"canvas-glass-pan", newCanvasGlassPanDriver},
 		{"scroll-choreography", newScrollChoreoDriver},
+		{"vector-zoom-curves", newVectorZoomDriver},
+		{"zoom-rotate-glyph-canvas", newZoomGlyphDriver},
+		{"parallel-grid-reflow", newGridReflowDriver},
+		{"stall-motion-isolation", func(tb testing.TB) (*ui.Stage35MetalDriver, func(int) error) {
+			drv, step, _ := newStallIsolationDriver(tb)
+			return drv, step
+		}},
 	}
 	for _, m := range makers {
 		t.Run(m.name, func(t *testing.T) {
 			drv, step := m.make(t)
 			defer drv.Close()
-			for i := range 4 {
+			steps := 4
+			if m.name == "parallel-grid-reflow" {
+				steps = 3
+			} else if m.name == "stall-motion-isolation" {
+				steps = 1
+			}
+			for i := range steps {
 				if err := step(i); err != nil {
 					t.Fatal(err)
 				}
@@ -745,4 +759,340 @@ func BenchmarkStage35CanvasGlassPan(b *testing.B) {
 func BenchmarkStage35ScrollChoreography(b *testing.B) {
 	drv, step := newScrollChoreoDriver(b)
 	runStage35Bench(b, drv, step)
+}
+
+type s35VectorZoomItem struct {
+	fills   *ui.Path
+	strokes *ui.Path
+	colFill ui.Color
+	colStrk ui.Color
+}
+
+func s35BuildVectorZoomItems(n int) []s35VectorZoomItem {
+	items := make([]s35VectorZoomItem, n)
+	for i := range items {
+		ang := float32(i) * 0.37
+		rx := 14 + float32(i%7)*1.4
+		ry := 10 + float32(i%5)*1.6
+		k := float32(0.55)
+
+		fills := &ui.Path{}
+		fills.MoveTo(0, -ry)
+		for seg := range 6 {
+			a0 := float64(seg)*math.Pi/3.0 + float64(ang)*0.1
+			a1 := float64(seg+1)*math.Pi/3.0 + float64(ang)*0.1
+			x0, y0 := float32(math.Sin(a0))*rx, -float32(math.Cos(a0))*ry
+			x1, y1 := float32(math.Sin(a1))*rx, -float32(math.Cos(a1))*ry
+			fills.CubeTo(
+				x0*(1+k*0.35)+float32(seg), y0*(1-k*0.25),
+				x1*(1-k*0.25), y1*(1+k*0.35)-float32(seg%3),
+				x1, y1,
+			)
+		}
+		for seg := range 6 {
+			a := float64(seg)*math.Pi/3.0 + 0.4
+			qx := float32(math.Cos(a)) * (rx * 0.48)
+			qy := float32(math.Sin(a)) * (ry * 0.48)
+			fills.QuadTo(qx*1.4, qy*0.6, qx, qy)
+		}
+		fills.Close()
+
+		strokes := &ui.Path{}
+		strokes.MoveTo(-rx, ry*0.6)
+		for seg := range 5 {
+			t0 := float32(seg) / 5.0
+			t1 := float32(seg+1) / 5.0
+			sx0 := -rx + t0*rx*2
+			sx1 := -rx + t1*rx*2
+			sy0 := float32(math.Sin(float64(seg+i)*0.7)) * (ry * 0.45)
+			sy1 := float32(math.Cos(float64(seg+i)*0.7)) * (ry * 0.45)
+			strokes.CubeTo((sx0+sx1)*0.5, sy0-6, (sx0+sx1)*0.5, sy1+6, sx1, sy1)
+		}
+		for seg := range 5 {
+			t1 := float32(seg+1) / 5.0
+			sx1 := rx - t1*rx*2
+			sy1 := float32(math.Sin(float64(seg+i)*0.9)) * (ry * 0.35)
+			strokes.QuadTo(sx1*0.9, -sy1*1.3, sx1, sy1)
+		}
+
+		items[i] = s35VectorZoomItem{
+			fills:   fills,
+			strokes: strokes,
+			colFill: ui.RGBA(uint8(56+35*(i%5)), uint8(115+34*((i/3)%4)), 217, 0.88),
+			colStrk: ui.RGBA(235, 242, uint8(255-30*(i%4)), 0.92),
+		}
+	}
+	return items
+}
+
+func newVectorZoomDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(int) error) {
+	tb.Helper()
+	items := s35BuildVectorZoomItems(120)
+	zoomStep := 0
+	bgRoot, fg, muted := s35Hex(0x0A0F1C), s35Hex(0xF8FAFC), s35Hex(0x94A3B8)
+
+	view := func(c *ui.Context) {
+		phase := zoomStep % 24
+		if phase >= 12 {
+			phase = 24 - phase
+		}
+		u := float32(phase) / 12.0
+		sc := float32(0.55 + (2.8-0.55)*u)
+		rotDeg := float32(-12.0 + 24.0*float64(u))
+		xfBase := ui.Scaling(sc, sc).Then(ui.Rotation(rotDeg))
+
+		ui.Column(c).Fill().Background(bgRoot).Children(func() {
+			ui.Row(c.Key("bar")).FillWidth().Height(44).Background(s35Hex(0x0F172A)).
+				Padding(12, 24, 0, 24).Gap(12).Children(func() {
+				ui.Text(c, "Stage 3.5 — P3.1 Vector Zoom Curves (120 Items × 24 Cubics/Quads)").FontSize(14).FontWeight(600).TextColor(fg)
+				ui.Box(c).Grow(1)
+				ui.Text(c, "Live 0.55x–2.8x Scale + Rotate").FontSize(12).TextColor(muted)
+			})
+			ui.Box(c.Key("vecCanvas")).Fill().Clip().Draw(func(p *ui.Painter, _ ui.Rect) {
+				const (
+					cols  = 12
+					cellW = 96.0
+					cellH = 68.0
+				)
+				for idx := range items {
+					it := &items[idx]
+					col := idx % cols
+					row := idx / cols
+					cx := float32(72 + col*cellW)
+					cy := float32(48 + row*cellH)
+					p.Transform(xfBase.Then(ui.Translation(cx, cy)), 0, 0, func() {
+						p.FillPath(it.fills, it.colFill)
+						p.StrokePath(it.strokes, 1.8, it.colStrk)
+					})
+				}
+			})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		zoomStep = i + 1
+		return drv.Step(8*time.Millisecond, true)
+	}
+}
+
+func newZoomGlyphDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(int) error) {
+	tb.Helper()
+	cards := make([]string, 24)
+	for i := range cards {
+		cards[i] = fmt.Sprintf("卡片 %02d · GPU Bezier 文本缩放旋转 α²+β²=γ² — Resolution-independent crisp outlines across 0.45x–3.2x zoom.", i+1)
+	}
+	bgRoot, bgCard, bd, fg, muted := s35Hex(0x0A0F1C), s35Hex(0x162033), s35Hex(0x2B3B55), s35Hex(0xF8FAFC), s35Hex(0x94A3B8)
+	target := float32(1)
+
+	view := func(c *ui.Context) {
+		root := ui.Box(c).Fill().Background(bgRoot).Clip()
+		t := root.AnimateWith("glyphZoom", target, 360*time.Millisecond, ui.EaseInOut)
+		sc := 0.45 + (3.2-0.45)*t
+		rotDeg := -14.0 + 28.0*t
+
+		root.Children(func() {
+			ui.Row(c.Key("glyphCanvas")).Absolute().Left(80).Top(60).Size(1120, 680).
+				Wrap().Gap(12).
+				TransformOrigin(0.5, 0.5).Scale(sc, sc).Rotate(rotDeg).
+				Children(func() {
+					for i := range cards {
+						ui.Column(c.Key(i)).Size(268, 102).Background(bgCard).Radius(12).
+							Border(1, bd).Padding(10, 12, 10, 12).Gap(4).Children(func() {
+							ui.Text(c, fmt.Sprintf("Note #%02d — Typographic Node", i+1)).FontSize(13).FontWeight(600).TextColor(fg)
+							ui.Text(c, cards[i]).FontSize(11).LineHeight(1.38).TextColor(muted).MaxLines(3)
+						})
+					}
+				})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	_ = drv.Step(4*time.Millisecond, true)
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		changed := false
+		if i > 0 && i%30 == 0 {
+			if target == 0 {
+				target = 1
+			} else {
+				target = 0
+			}
+			changed = true
+		}
+		return drv.Step(8*time.Millisecond, changed)
+	}
+}
+
+func newGridReflowDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(int) error) {
+	tb.Helper()
+	var scrollSt ui.ScrollState
+	wide := true
+	bodies := make([]string, 240)
+	for i := range bodies {
+		bodies[i] = fmt.Sprintf("Card %03d summary: mixed 中文排版 and English metrics force multi-line paragraph wrapping on container resize.", i+1)
+	}
+	bgRoot, bgCard, bd, fg, muted, acc := s35Hex(0x0A0F1C), s35Hex(0x162033), s35Hex(0x243249), s35Hex(0xF8FAFC), s35Hex(0x94A3B8), s35Hex(0x38BDF8)
+
+	view := func(c *ui.Context) {
+		gridW := float32(960)
+		cardW := float32(226)
+		if wide {
+			gridW = 1220
+			cardW = 188
+		}
+		ui.Column(c).Fill().Background(bgRoot).Children(func() {
+			ui.Row(c.Key("bar")).FillWidth().Height(44).Background(s35Hex(0x0F172A)).
+				Padding(12, 24, 0, 24).Gap(12).Children(func() {
+				ui.Text(c, "Stage 3.5 — P6.2 Parallel Grid Reflow (240 Cards)").FontSize(14).FontWeight(600).TextColor(fg)
+				ui.Box(c).Grow(1)
+				ui.Text(c, "Width 1220 <-> 960 Subtree Layout + Text Wrap").FontSize(12).TextColor(muted)
+			})
+			ui.Scroll(c.Key("gridScroll")).Fill().TrackScroll(&scrollSt).
+				Padding(16, 20, 16, 20).Children(func() {
+				ui.Row(c.Key("wrapGrid")).Width(gridW).Wrap().Gap(10).Children(func() {
+					for i := range bodies {
+						ui.Column(c.Key(i)).Width(cardW).Background(bgCard).Radius(10).
+							Border(1, bd).Padding(10, 12, 10, 12).Gap(6).Children(func() {
+							ui.Row(c.Key(1000+i)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, fmt.Sprintf("Item #%03d", i+1)).FontSize(12).FontWeight(600).TextColor(fg)
+								ui.Box(c).Grow(1)
+								ui.Box(c.Key(2000+i)).Size(34, 14).Background(acc).Radius(7)
+							})
+							ui.Text(c, bodies[i]).FontSize(11).LineHeight(1.38).TextColor(muted)
+						})
+					}
+				})
+			})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		wide = i%2 != 0
+		return drv.Step(8*time.Millisecond, true)
+	}
+}
+
+type s35StallStats struct {
+	maxFrameNs int64
+	dropped    int
+}
+
+func newStallIsolationDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(int) error, *s35StallStats) {
+	tb.Helper()
+	var scrollSt ui.ScrollState
+	paras := make([]string, 120)
+	spans := make([][]ui.Span, 120)
+	bgRoot, bgCard, fg, acc := s35Hex(0x0A0F1C), s35Hex(0x162033), s35Hex(0xF1F5F9), s35Hex(0x38BDF8)
+	for i := range paras {
+		spans[i] = s35RichSpans(i, fg)
+	}
+	stallTick := 0
+	lastTick := 0
+	stallArmed := false
+	st := &s35StallStats{}
+
+	view := func(c *ui.Context) {
+		if stallArmed && stallTick != lastTick {
+			lastTick = stallTick
+			time.Sleep(15 * time.Millisecond)
+		}
+		ui.Box(c).Fill().Background(bgRoot).Children(func() {
+			ui.Scroll(c.Key("docScroll")).Fill().TrackScroll(&scrollSt).
+				Padding(74, 200, 40, 200).Gap(12).Children(func() {
+				for i := range spans {
+					ui.Box(c.Key(i)).FillWidth().Background(bgCard).Radius(10).
+						Border(1, s35Hex(0x243249)).Padding(12, 16, 12, 16).Children(func() {
+						ui.RichText(c, spans[i]...).FontSize(14).LineHeight(1.43)
+					})
+				}
+			})
+			ui.Row(c.Key("stallHud")).Absolute().Left(370).Top(14).Size(540, 46).
+				Background(ui.RGBA(15, 23, 41, 0.72)).Radius(18).
+				Border(1, ui.RGBA(255, 255, 255, 0.18)).Padding(13, 18, 0, 18).Gap(12).
+				Children(func() {
+					ui.Text(c, "Stage 3.5 — P6.1 Motion Isolation").FontSize(13).FontWeight(600).TextColor(fg)
+					ui.Box(c).Grow(1)
+					ui.Box(c.Key("tickBar")).Size(float32(36+(stallTick%6)*8), 14).Background(acc).Radius(7)
+				})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	stallArmed = true
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		for f := range 12 {
+			t0 := time.Now()
+			if f == 6 {
+				stallTick++
+				if err := drv.Step(0, true); err != nil {
+					return err
+				}
+			}
+			dy := float32(22)
+			if (i*12+f)&64 != 0 {
+				dy = -22
+			}
+			if err := drv.Scroll(640, 400, 0, dy, 8*time.Millisecond); err != nil {
+				return err
+			}
+			dt := time.Since(t0)
+			if dt.Nanoseconds() > st.maxFrameNs {
+				st.maxFrameNs = dt.Nanoseconds()
+			}
+			if dt > 8333*time.Microsecond {
+				st.dropped += int(dt / (8333 * time.Microsecond))
+			}
+		}
+		return nil
+	}, st
+}
+
+func BenchmarkStage35VectorZoomCurves(b *testing.B) {
+	drv, step := newVectorZoomDriver(b)
+	runStage35Bench(b, drv, step)
+}
+
+func BenchmarkStage35ZoomRotateGlyphCanvas(b *testing.B) {
+	drv, step := newZoomGlyphDriver(b)
+	runStage35Bench(b, drv, step)
+}
+
+func BenchmarkStage35ParallelGridReflow(b *testing.B) {
+	drv, step := newGridReflowDriver(b)
+	runStage35Bench(b, drv, step)
+}
+
+func BenchmarkStage35StallMotionIsolation(b *testing.B) {
+	drv, step, st := newStallIsolationDriver(b)
+	defer drv.Close()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := step(i); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.StopTimer()
+	gpu, enc, frames := drv.Metrics()
+	if frames > 0 {
+		b.ReportMetric(gpu.Seconds()*1000/float64(frames), "GPU-ms")
+		b.ReportMetric(enc.Seconds()*1000/float64(frames), "encode-ms")
+	}
+	if b.N > 0 {
+		b.ReportMetric(float64(st.maxFrameNs)/1e6, "max-frame-ms")
+		b.ReportMetric(float64(st.dropped)/float64(b.N), "dropped-vsyncs/op")
+	}
 }
