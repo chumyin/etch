@@ -1,0 +1,368 @@
+package scene
+
+import "math"
+
+func isPixelAligned(v float32) bool {
+	return math.Abs(float64(v)-math.Round(float64(v))) <= 1e-4
+}
+
+func isLayerOpaqueEligible(layer LayerGPU, scale float32) bool {
+	if !layer.Visible() || layer.Opacity < 1.0-1e-4 {
+		return false
+	}
+	if layer.IsTransform3D() || layer.HasClipChain() {
+		return false
+	}
+	clip := layer.ClipTier()
+	if clip != ClipNone && clip != ClipScissor {
+		return false
+	}
+	t := layer.Transform
+	if t[1] != 0 || t[2] != 0 || t[0] <= 0 || t[3] <= 0 {
+		return false
+	}
+	if clip == ClipScissor {
+		cb := layer.ClipBounds
+		if cb[2] <= 0 || cb[3] <= 0 {
+			return false
+		}
+		if !isPixelAligned(cb[0]*scale) || !isPixelAligned(cb[1]*scale) ||
+			!isPixelAligned((cb[0]+cb[2])*scale) || !isPixelAligned((cb[1]+cb[3])*scale) {
+			return false
+		}
+	}
+	return true
+}
+
+func isPrimOpaqueEligible(p Primitive, layer LayerGPU, scale float32, params *ParamTable) bool {
+	if p.Kind != PrimRect || p.Flags&^PrimFlagInlineColor != 0 || p.ExtraParamID != 0 {
+		return false
+	}
+	if p.UVOrRadii != ([4]float32{}) || p.Extra != ([4]float32{}) {
+		return false
+	}
+	if p.Bounds[2] <= 0 || p.Bounds[3] <= 0 {
+		return false
+	}
+	if p.Flags&PrimFlagInlineColor != 0 {
+		if p.InlineColor>>24 != 0xff {
+			return false
+		}
+	} else {
+		pe, ok := params.Get(p.ParamID)
+		if !ok || pe.Color[3] < 1.0-1e-4 {
+			return false
+		}
+	}
+	sx := layer.Transform[0] * scale
+	sy := layer.Transform[3] * scale
+	tx := layer.Transform[4] * scale
+	ty := layer.Transform[5] * scale
+	x0 := p.Bounds[0]*sx + tx
+	y0 := p.Bounds[1]*sy + ty
+	x1 := (p.Bounds[0]+p.Bounds[2])*sx + tx
+	y1 := (p.Bounds[1]+p.Bounds[3])*sy + ty
+	return x1-x0 >= 1 && y1-y0 >= 1 &&
+		isPixelAligned(x0) && isPixelAligned(y0) && isPixelAligned(x1) && isPixelAligned(y1)
+}
+
+func (s *Scene) paramOpacityChanged() bool {
+	entries := s.params.Entries()
+	n := len(entries)
+	changed := len(s.prevParamOpaque) != n
+	if cap(s.prevParamOpaque) < n {
+		next := make([]bool, n)
+		copy(next, s.prevParamOpaque)
+		s.prevParamOpaque = next
+	} else {
+		s.prevParamOpaque = s.prevParamOpaque[:n]
+	}
+	for i := 1; i < n; i++ {
+		op := s.params.alive[i] && entries[i].Color[3] >= 1.0-1e-4
+		if s.prevParamOpaque[i] != op {
+			s.prevParamOpaque[i] = op
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (s *Scene) layerOpaqueDirty(nLayers int) bool {
+	if len(s.prevLayers) != nLayers {
+		return true
+	}
+	for i := range nLayers {
+		cur := s.resolvedLayers[i]
+		prev := s.prevLayers[i]
+		if cur == prev {
+			continue
+		}
+		if (cur.Opacity >= 1.0-1e-4) != (prev.Opacity >= 1.0-1e-4) ||
+			cur.Flags != prev.Flags ||
+			cur.Transform != prev.Transform ||
+			cur.ClipBounds != prev.ClipBounds {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Scene) earlyZOutBatches() []DrawBatch {
+	if s.planFlags&PlanHasOpaqueEarlyZ != 0 {
+		return s.earlyZBatches
+	}
+	return nil
+}
+
+func (s *Scene) earlyZOutOrders() []uint32 {
+	if s.planFlags&PlanHasOpaqueEarlyZ != 0 {
+		return s.earlyZOrders
+	}
+	return nil
+}
+
+func appendEarlyZOpaqueMerged(dst []DrawBatch, dstOrd []uint32, b DrawBatch, ord uint32) ([]DrawBatch, []uint32) {
+	if n := len(dst); n > 0 {
+		prev := &dst[n-1]
+		// In front-to-back reverse order, earlier-in-painter batch ends where prev begins.
+		if b.Range.Start+b.Range.Count == prev.Range.Start &&
+			prev.Flags == b.Flags &&
+			prev.Clip == ClipNone && b.Clip == ClipNone {
+			prev.Range.Start = b.Range.Start
+			prev.Range.Count += b.Range.Count
+			dstOrd[n-1] = ord
+			return dst, dstOrd
+		}
+	}
+	return append(dst, b), append(dstOrd, ord)
+}
+
+func appendEarlyZTransMerged(dst []DrawBatch, dstOrd []uint32, b DrawBatch, ord uint32) ([]DrawBatch, []uint32) {
+	if n := len(dst); n > 0 && b.Shader != ShaderBackdropBlur {
+		prev := &dst[n-1]
+		if prev.Range.Start+prev.Range.Count == b.Range.Start &&
+			prev.Shader == b.Shader &&
+			prev.Clip == b.Clip &&
+			prev.AtlasKind == b.AtlasKind &&
+			prev.AtlasPage == b.AtlasPage &&
+			prev.Flags == b.Flags &&
+			((b.Clip == ClipNone && b.Flags == 0) || prev.LayerID == b.LayerID) {
+			prev.Range.Count += b.Range.Count
+			return dst, dstOrd
+		}
+	}
+	return append(dst, b), append(dstOrd, ord)
+}
+
+func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32, paintCursor *uint32, alwaysEmit bool) (count uint32, hasOpaque bool) {
+	s.earlyZOpaque = s.earlyZOpaque[:0]
+	s.earlyZOpaqueOrders = s.earlyZOpaqueOrders[:0]
+	s.earlyZTrans = s.earlyZTrans[:0]
+	s.earlyZTransOrders = s.earlyZTransOrders[:0]
+	prims := s.slab.prims
+	layers := s.resolvedLayers
+	segStartOrder := *paintCursor
+	var opaquePrimCount uint32
+	var maxOpaqueOrder uint32
+
+	outStart := len(s.earlyZBatches)
+	var cachedLayerID LayerID
+	var cachedLayerOK, hasCachedLayer bool
+	flushSubSegment := func() {
+		if len(s.earlyZOpaque) > 0 {
+			for i := len(s.earlyZOpaque) - 1; i >= 0; i-- {
+				s.earlyZBatches, s.earlyZOrders = appendEarlyZOpaqueMerged(s.earlyZBatches, s.earlyZOrders, s.earlyZOpaque[i], s.earlyZOpaqueOrders[i])
+			}
+			s.earlyZOpaque = s.earlyZOpaque[:0]
+			s.earlyZOpaqueOrders = s.earlyZOpaqueOrders[:0]
+		}
+		if len(s.earlyZTrans) > 0 {
+			s.earlyZBatches = append(s.earlyZBatches, s.earlyZTrans...)
+			s.earlyZOrders = append(s.earlyZOrders, s.earlyZTransOrders...)
+			s.earlyZTrans = s.earlyZTrans[:0]
+			s.earlyZTransOrders = s.earlyZTransOrders[:0]
+		}
+	}
+
+	for bi := range srcBatches {
+		b := srcBatches[bi]
+		if b.Range.Count == 0 || int(b.LayerID) >= len(layers) {
+			continue
+		}
+		order := *paintCursor
+		*paintCursor += b.Range.Count
+
+		if b.Shader == ShaderBackdropBlur {
+			flushSubSegment()
+			b.Flags &^= BatchFlagOpaque
+			s.earlyZBatches = append(s.earlyZBatches, b)
+			s.earlyZOrders = append(s.earlyZOrders, order)
+			continue
+		}
+		if b.Shader != ShaderSDF || b.Flags&BatchFlag3D != 0 || (b.Clip != ClipNone && b.Clip != ClipScissor) {
+			b.Flags &^= BatchFlagOpaque
+			s.earlyZTrans, s.earlyZTransOrders = appendEarlyZTransMerged(s.earlyZTrans, s.earlyZTransOrders, b, order)
+			continue
+		}
+
+		// ClipNone coalesced batches can contain primitives from multiple layers, so inspect p.LayerID per prim.
+		start := int(b.Range.Start)
+		end := min(start+int(b.Range.Count), len(prims))
+		primOpaque := func(pi int) bool {
+			p := prims[pi]
+			if int(p.LayerID) >= len(layers) {
+				return false
+			}
+			if !hasCachedLayer || p.LayerID != cachedLayerID {
+				cachedLayerID = p.LayerID
+				cachedLayerOK = isLayerOpaqueEligible(layers[p.LayerID], effScale)
+				hasCachedLayer = true
+			}
+			return cachedLayerOK && isPrimOpaqueEligible(p, layers[p.LayerID], effScale, s.params)
+		}
+
+		runStart := start
+		runOpaque := primOpaque(start)
+		for pi := start + 1; pi < end; pi++ {
+			op := primOpaque(pi)
+			if op != runOpaque {
+				sub := b
+				sub.Range = SlabRange{Start: uint32(runStart), Count: uint32(pi - runStart)}
+				subOrd := order + uint32(runStart-start)
+				if runOpaque {
+					sub.Flags |= BatchFlagOpaque
+					s.earlyZOpaque = append(s.earlyZOpaque, sub)
+					s.earlyZOpaqueOrders = append(s.earlyZOpaqueOrders, subOrd)
+					opaquePrimCount += sub.Range.Count
+					if endOrd := subOrd + sub.Range.Count - 1; endOrd > maxOpaqueOrder {
+						maxOpaqueOrder = endOrd
+					}
+					hasOpaque = true
+				} else {
+					sub.Flags &^= BatchFlagOpaque
+					s.earlyZTrans, s.earlyZTransOrders = appendEarlyZTransMerged(s.earlyZTrans, s.earlyZTransOrders, sub, subOrd)
+				}
+				runStart = pi
+				runOpaque = op
+			}
+		}
+		sub := b
+		sub.Range = SlabRange{Start: uint32(runStart), Count: uint32(end - runStart)}
+		subOrd := order + uint32(runStart-start)
+		if runOpaque {
+			sub.Flags |= BatchFlagOpaque
+			s.earlyZOpaque = append(s.earlyZOpaque, sub)
+			s.earlyZOpaqueOrders = append(s.earlyZOpaqueOrders, subOrd)
+			opaquePrimCount += sub.Range.Count
+			if endOrd := subOrd + sub.Range.Count - 1; endOrd > maxOpaqueOrder {
+				maxOpaqueOrder = endOrd
+			}
+			hasOpaque = true
+		} else {
+			sub.Flags &^= BatchFlagOpaque
+			s.earlyZTrans, s.earlyZTransOrders = appendEarlyZTransMerged(s.earlyZTrans, s.earlyZTransOrders, sub, subOrd)
+		}
+	}
+
+	usefulOpaque := hasOpaque && (opaquePrimCount >= 2 || maxOpaqueOrder > segStartOrder)
+	if !usefulOpaque && !alwaysEmit {
+		s.earlyZBatches = s.earlyZBatches[:outStart]
+		s.earlyZOrders = s.earlyZOrders[:outStart]
+		return 0, false
+	}
+	if !usefulOpaque {
+		hasOpaque = false
+		for i := range s.earlyZOpaque {
+			b := s.earlyZOpaque[i]
+			b.Flags &^= BatchFlagOpaque
+			s.earlyZOpaque[i] = b
+		}
+	}
+
+	flushSubSegment()
+	return uint32(len(s.earlyZBatches) - outStart), hasOpaque
+}
+
+func (s *Scene) rebuildEarlyZRoot(scale float32) {
+	s.earlyZBatches = s.earlyZBatches[:0]
+	s.earlyZOrders = s.earlyZOrders[:0]
+	s.earlyZTotalPrims = 0
+	s.planFlags &^= PlanHasOpaqueEarlyZ
+
+	if len(s.batches) == 0 {
+		return
+	}
+	effScale := scale
+	if effScale <= 0 {
+		effScale = 1
+	}
+	var cursor uint32
+	cnt, hasOpq := s.partitionEarlyZSegment(s.batches, effScale, &cursor, false)
+	if !hasOpq || cursor < 2 || cnt == 0 {
+		s.earlyZBatches = s.earlyZBatches[:0]
+		s.earlyZOrders = s.earlyZOrders[:0]
+		return
+	}
+	s.earlyZTotalPrims = cursor
+	s.planFlags |= PlanHasOpaqueEarlyZ
+}
+
+func (s *Scene) rebuildEarlyZPassGraph(scale float32) {
+	s.earlyZBatches = s.earlyZBatches[:0]
+	s.earlyZOrders = s.earlyZOrders[:0]
+	s.earlyZTotalPrims = 0
+	s.planFlags &^= PlanHasOpaqueEarlyZ
+
+	if len(s.passes) == 0 || len(s.batches) == 0 {
+		return
+	}
+	effScale := scale
+	if effScale <= 0 {
+		effScale = 1
+	}
+	anyPass := false
+	for p := range s.passes {
+		pn := &s.passes[p]
+		pn.EarlyZTotalPrims = 0
+		if pn.OpCount == 0 {
+			continue
+		}
+		passStartBatch := len(s.earlyZBatches)
+		var cursor uint32
+		passHasOpaque := false
+		ops := s.passOps[pn.OpStart : pn.OpStart+pn.OpCount]
+		for oi := range ops {
+			op := &ops[oi]
+			op.EarlyZStart = 0
+			op.EarlyZCount = 0
+			if op.Kind != OpDrawBatches || op.BatchCount == 0 {
+				continue
+			}
+			src := s.batches[op.BatchStart : op.BatchStart+op.BatchCount]
+			ezStart := uint32(len(s.earlyZBatches))
+			cnt, hasOpq := s.partitionEarlyZSegment(src, effScale, &cursor, true)
+			op.EarlyZStart = ezStart
+			op.EarlyZCount = cnt
+			if hasOpq {
+				passHasOpaque = true
+			}
+		}
+		if !passHasOpaque || cursor < 2 {
+			for oi := range ops {
+				ops[oi].EarlyZStart = 0
+				ops[oi].EarlyZCount = 0
+			}
+			s.earlyZBatches = s.earlyZBatches[:passStartBatch]
+			s.earlyZOrders = s.earlyZOrders[:passStartBatch]
+		} else {
+			pn.EarlyZTotalPrims = cursor
+			anyPass = true
+		}
+	}
+	if anyPass {
+		s.planFlags |= PlanHasOpaqueEarlyZ
+	} else {
+		s.earlyZBatches = s.earlyZBatches[:0]
+		s.earlyZOrders = s.earlyZOrders[:0]
+	}
+}

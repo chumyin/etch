@@ -46,15 +46,17 @@ type Renderer struct {
 	store     *stagedUploadStore
 	atlasSync gpu.AtlasSync
 
-	// Non-atomic per-Renderer PSO cache for r.pixelFmt indexed by [hasStencil][hasClip][psoKind].
-	localPSOs [2][2][psoKindCount]id
+	// Non-atomic per-Renderer PSO cache for r.pixelFmt indexed by [dsIdx][hasClip][psoKind].
+	localPSOs [4][2][psoKindCount]id
 
 	// Retained render pass descriptors to avoid per-pass ObjC allocations.
 	mainRPD        id
 	mainColorAtt   id
+	mainDepthAtt   id
 	mainStencilAtt id
 	mainColorTex   id
 	mainColorLoad  uint64
+	mainDepthTex   id
 	mainStencilTex id
 
 	blurRPD      id
@@ -65,8 +67,9 @@ type Renderer struct {
 	offscreenTex id
 	readbackBuf  umaBuffer
 
-	// Lazy on-chip Memoryless stencil attachment for ClipStencil layers.
-	stencilTex id
+	// Lazy on-chip Memoryless stencil and depth+stencil attachments.
+	stencilTex      id
+	depthStencilTex id
 
 	// Transient B5 Dual-Kawase backdrop blur mip pyramid textures (released on Hidden+).
 	blurMips         [blurPyramidLevels]id
@@ -308,6 +311,8 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	r.clearPassDescriptorTextures()
 	releaseObj(r.stencilTex)
 	r.stencilTex = 0
+	releaseObj(r.depthStencilTex)
+	r.depthStencilTex = 0
 
 	if r.isOffscreen {
 		releaseObj(r.offscreenTex)
@@ -355,6 +360,8 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 	if tier == platform.ResidencyLowMemory {
 		releaseObj(r.stencilTex)
 		r.stencilTex = 0
+		releaseObj(r.depthStencilTex)
+		r.depthStencilTex = 0
 		r.readbackBuf.destroy()
 		if r.store != nil {
 			r.store.drainAllRetired()
@@ -384,11 +391,15 @@ func (r *Renderer) Destroy() {
 	r.offscreenTex = 0
 	releaseObj(r.stencilTex)
 	r.stencilTex = 0
+	releaseObj(r.depthStencilTex)
+	r.depthStencilTex = 0
 	releaseObj(r.mainRPD)
 	r.mainRPD = 0
 	r.mainColorAtt = 0
+	r.mainDepthAtt = 0
 	r.mainStencilAtt = 0
 	r.mainColorTex = 0
+	r.mainDepthTex = 0
 	r.mainStencilTex = 0
 	releaseObj(r.blurRPD)
 	r.blurRPD = 0
@@ -485,6 +496,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 
 	needBlur := plan.Flags&scene.PlanHasBlur != 0
 	needStencil := plan.Flags&scene.PlanHasStencil != 0
+	needDepth := plan.Flags&scene.PlanHasOpaqueEarlyZ != 0
 	needRWTarget := needBlur || (!r.dev.supportsFramebufferFetch && planNeedsPassDstCopy(plan))
 	r.curNeedBlur = needBlur
 
@@ -537,7 +549,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		return stats, nil
 	}
 
-	if needStencil {
+	if needDepth {
+		r.ensureDepthStencilAttachment()
+	} else if needStencil {
 		r.ensureStencilAttachment()
 	}
 
@@ -655,37 +669,54 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		}
 	}()
 	if plan.Flags&scene.PlanHasPasses != 0 && len(plan.Passes) > 0 {
-		if err := r.encodePassGraph(cmd, targetTex, loadAction, needStencil, plan, res, scale, frame, &stats); err != nil {
+		if err := r.encodePassGraph(cmd, targetTex, loadAction, needStencil, needDepth, plan, res, scale, frame, &stats); err != nil {
 			r.abortFrame()
 			return stats, err
 		}
 	} else {
-		var stencilTex id
-		if needStencil {
+		var depthTex, stencilTex id
+		if needDepth {
+			depthTex = r.depthStencilTex
+			if needStencil {
+				stencilTex = r.depthStencilTex
+			}
+		} else if needStencil {
 			stencilTex = r.stencilTex
 		}
-		enc := r.beginRenderPass(cmd, targetTex, r.width, r.height, loadAction, stencilTex)
+		enc := r.beginRenderPass(cmd, targetTex, r.width, r.height, loadAction, stencilTex, depthTex)
 		if enc == 0 {
 			r.abortFrame()
 			return stats, fmt.Errorf("metal: failed to begin render encoder")
 		}
 		r.curEnc = enc
-		st := metalBatchState{encHasStencil: needStencil, boundDSS: r.dev.dssDisabled}
+		st := metalBatchState{encHasStencil: needStencil, encHasDepth: needDepth, boundDSS: r.dev.dssDisabled}
 		if loadAction == mtlLoadActionLoad {
 			if err := r.clearDirtyRects(enc, r.width, r.height, &st); err != nil {
 				r.abortFrame()
 				return stats, err
 			}
 		}
+		batches := plan.Batches
+		var orders []uint32
+		var depthStep float32
+		if needDepth && len(plan.EarlyZBatches) > 0 && plan.EarlyZTotalPrims > 0 {
+			batches = plan.EarlyZBatches
+			orders = plan.EarlyZOrders
+			depthStep = 0.5 / float32(plan.EarlyZTotalPrims+2)
+		}
 		t := mtlTargetInfo{
 			tex:         targetTex,
 			stencilTex:  stencilTex,
+			depthTex:    depthTex,
 			w:           r.width,
 			h:           r.height,
 			needStencil: needStencil,
+			needDepth:   needDepth,
+			depthStep:   depthStep,
+			orders:      orders,
 		}
 		var err error
-		enc, err = r.encodeBatches(cmd, enc, t, &st, plan.Batches, plan, res, scale, frame, &stats)
+		enc, err = r.encodeBatches(cmd, enc, t, &st, batches, plan, res, scale, frame, &stats)
 		if err != nil {
 			r.abortFrame()
 			return stats, err

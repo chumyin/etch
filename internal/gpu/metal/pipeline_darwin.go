@@ -15,6 +15,7 @@ type psoKind uint8
 const (
 	psoRectShadow psoKind = iota
 	psoSDFRich
+	psoSolidOpaque
 	psoGlyphMask
 	psoGlyphColor
 	psoGlyphSubpixel
@@ -37,6 +38,7 @@ const psoKindCount = int(psoKindSentinel)
 type psoKey struct {
 	kind       psoKind
 	colorFmt   uint64
+	depthFmt   uint64
 	stencilFmt uint64
 	hasClip    bool
 }
@@ -63,10 +65,16 @@ func (d *Device) createSampler(filter, mipFilter uint64) id {
 	return msg1(d.mtlDev, selNewSamplerStateWithDesc, uintptr(desc))
 }
 
-func (d *Device) createDepthStencilState(enabled, writePass bool) id {
+func (d *Device) createDepthStencilState(stencilEnabled, writePass bool, depthCompare uint64, depthWrite bool) id {
 	desc := msg0(msg0(id(clsMTLDepthStencilDescriptor), selAlloc), selInit)
 	defer releaseObj(desc)
-	if enabled {
+	msg1(desc, selSetDepthCompareFunction, uintptr(depthCompare))
+	var dw uintptr
+	if depthWrite {
+		dw = 1
+	}
+	msg1(desc, selSetDepthWriteEnabled, dw)
+	if stencilEnabled {
 		st := msg0(msg0(id(clsMTLStencilDescriptor), selAlloc), selInit)
 		defer releaseObj(st)
 		if writePass {
@@ -113,7 +121,7 @@ func (d *Device) pipelineForClass(c scene.ShaderClass, colorFmt, stencilFmt uint
 	return d.pipeline(psoKindForClass(c), colorFmt, stencilFmt)
 }
 
-func fastPSOIndices(kind psoKind, colorFmt, stencilFmt uint64) (cfIdx, stIdx, kIdx int, ok bool) {
+func fastPSOIndices(kind psoKind, colorFmt, depthFmt, stencilFmt uint64) (cfIdx, dsIdx, kIdx int, ok bool) {
 	if int(kind) >= psoKindCount {
 		return 0, 0, 0, false
 	}
@@ -127,15 +135,32 @@ func fastPSOIndices(kind psoKind, colorFmt, stencilFmt uint64) (cfIdx, stIdx, kI
 	default:
 		return 0, 0, 0, false
 	}
-	switch stencilFmt {
-	case 0:
-		stIdx = 0
-	case mtlPixelFormatStencil8:
-		stIdx = 1
+	switch {
+	case depthFmt == 0 && stencilFmt == 0:
+		dsIdx = 0
+	case depthFmt == 0 && stencilFmt == mtlPixelFormatStencil8:
+		dsIdx = 1
+	case depthFmt == mtlPixelFormatDepth32FloatStencil8 && stencilFmt == 0:
+		dsIdx = 2
+	case depthFmt == mtlPixelFormatDepth32FloatStencil8 && stencilFmt == mtlPixelFormatDepth32FloatStencil8:
+		dsIdx = 3
 	default:
 		return 0, 0, 0, false
 	}
-	return cfIdx, stIdx, int(kind), true
+	return cfIdx, dsIdx, int(kind), true
+}
+
+func dsFormats(hasStencil, hasDepth bool) (dsIdx int, depthFmt, stencilFmt uint64) {
+	if hasDepth {
+		if hasStencil {
+			return 3, mtlPixelFormatDepth32FloatStencil8, mtlPixelFormatDepth32FloatStencil8
+		}
+		return 2, mtlPixelFormatDepth32FloatStencil8, 0
+	}
+	if hasStencil {
+		return 1, 0, mtlPixelFormatStencil8
+	}
+	return 0, 0, 0
 }
 
 func usesClipSpecialization(kind psoKind) bool {
@@ -148,10 +173,10 @@ func usesClipSpecialization(kind psoKind) bool {
 }
 
 func (d *Device) pipeline(kind psoKind, colorFmt, stencilFmt uint64) (id, error) {
-	return d.pipelineClip(kind, colorFmt, stencilFmt, true)
+	return d.pipelineDepthClip(kind, colorFmt, 0, stencilFmt, true)
 }
 
-func (d *Device) pipelineClip(kind psoKind, colorFmt, stencilFmt uint64, hasClip bool) (id, error) {
+func (d *Device) pipelineDepthClip(kind psoKind, colorFmt, depthFmt, stencilFmt uint64, hasClip bool) (id, error) {
 	if !usesClipSpecialization(kind) {
 		hasClip = false
 	}
@@ -159,20 +184,20 @@ func (d *Device) pipelineClip(kind psoKind, colorFmt, stencilFmt uint64, hasClip
 	if hasClip {
 		clipIdx = 1
 	}
-	cfIdx, stIdx, kIdx, fastOK := fastPSOIndices(kind, colorFmt, stencilFmt)
+	cfIdx, dsIdx, kIdx, fastOK := fastPSOIndices(kind, colorFmt, depthFmt, stencilFmt)
 	if fastOK {
-		if pso := id(d.psoFast[cfIdx][stIdx][clipIdx][kIdx].Load()); pso != 0 {
+		if pso := id(d.psoFast[cfIdx][dsIdx][clipIdx][kIdx].Load()); pso != 0 {
 			return pso, nil
 		}
 	}
 
-	key := psoKey{kind: kind, colorFmt: colorFmt, stencilFmt: stencilFmt, hasClip: hasClip}
+	key := psoKey{kind: kind, colorFmt: colorFmt, depthFmt: depthFmt, stencilFmt: stencilFmt, hasClip: hasClip}
 	d.psoMu.RLock()
 	pso, ok := d.psos[key]
 	d.psoMu.RUnlock()
 	if ok {
 		if fastOK {
-			d.psoFast[cfIdx][stIdx][clipIdx][kIdx].Store(uintptr(pso))
+			d.psoFast[cfIdx][dsIdx][clipIdx][kIdx].Store(uintptr(pso))
 		}
 		return pso, nil
 	}
@@ -181,7 +206,7 @@ func (d *Device) pipelineClip(kind psoKind, colorFmt, stencilFmt uint64, hasClip
 	defer d.psoMu.Unlock()
 	if pso, ok = d.psos[key]; ok {
 		if fastOK {
-			d.psoFast[cfIdx][stIdx][clipIdx][kIdx].Store(uintptr(pso))
+			d.psoFast[cfIdx][dsIdx][clipIdx][kIdx].Store(uintptr(pso))
 		}
 		return pso, nil
 	}
@@ -208,6 +233,9 @@ func (d *Device) pipelineClip(kind psoKind, colorFmt, stencilFmt uint64, hasClip
 
 	msg1(desc, selSetVertexFunction, uintptr(vs))
 	msg1(desc, selSetFragmentFunction, uintptr(fs))
+	if depthFmt != 0 {
+		msg1(desc, selSetDepthAttachmentPixelFormat, uintptr(depthFmt))
+	}
 	if stencilFmt != 0 {
 		msg1(desc, selSetStencilAttachmentPixelFormat, uintptr(stencilFmt))
 	}
@@ -246,7 +274,7 @@ func (d *Device) pipelineClip(kind psoKind, colorFmt, stencilFmt uint64, hasClip
 	}
 	d.psos[key] = pso
 	if fastOK {
-		d.psoFast[cfIdx][stIdx][clipIdx][kIdx].Store(uintptr(pso))
+		d.psoFast[cfIdx][dsIdx][clipIdx][kIdx].Store(uintptr(pso))
 	}
 	return pso, nil
 }
@@ -257,6 +285,8 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask u
 		return "vs_sdf_fast", "fs_sdf", blendPremul, mtlColorWriteMaskAll
 	case psoSDFRich:
 		return "vs_sdf", "fs_sdf_rich", blendPremul, mtlColorWriteMaskAll
+	case psoSolidOpaque:
+		return "vs_solid_opaque", "fs_solid_opaque", blendNone, mtlColorWriteMaskAll
 	case psoGlyphMask:
 		return "vs_quad", "fs_glyph_mask", blendPremul, mtlColorWriteMaskAll
 	case psoGlyphColor:
@@ -291,10 +321,14 @@ func psoShaderSpec(kind psoKind) (vs, fs string, blend psoBlendMode, colorMask u
 }
 
 func (r *Renderer) pipeline(kind psoKind, hasStencil bool) (id, error) {
-	return r.pipelineClip(kind, hasStencil, true)
+	return r.pipelineDepthClip(kind, hasStencil, false, true)
 }
 
-func (r *Renderer) pipelineClip(kind psoKind, hasStencil, hasClip bool) (id, error) {
+func (r *Renderer) pipelineDepth(kind psoKind, hasStencil, hasDepth bool) (id, error) {
+	return r.pipelineDepthClip(kind, hasStencil, hasDepth, true)
+}
+
+func (r *Renderer) pipelineDepthClip(kind psoKind, hasStencil, hasDepth, hasClip bool) (id, error) {
 	if !usesClipSpecialization(kind) {
 		hasClip = false
 	}
@@ -302,20 +336,15 @@ func (r *Renderer) pipelineClip(kind psoKind, hasStencil, hasClip bool) (id, err
 	if hasClip {
 		clipIdx = 1
 	}
-	stIdx := 0
-	stencilFmt := uint64(0)
-	if hasStencil {
-		stIdx = 1
-		stencilFmt = mtlPixelFormatStencil8
-	}
+	dsIdx, depthFmt, stencilFmt := dsFormats(hasStencil, hasDepth)
 	if int(kind) < psoKindCount {
-		if pso := r.localPSOs[stIdx][clipIdx][kind]; pso != 0 {
+		if pso := r.localPSOs[dsIdx][clipIdx][kind]; pso != 0 {
 			return pso, nil
 		}
 	}
-	pso, err := r.dev.pipelineClip(kind, r.pixelFmt, stencilFmt, hasClip)
+	pso, err := r.dev.pipelineDepthClip(kind, r.pixelFmt, depthFmt, stencilFmt, hasClip)
 	if err == nil && int(kind) < psoKindCount {
-		r.localPSOs[stIdx][clipIdx][kind] = pso
+		r.localPSOs[dsIdx][clipIdx][kind] = pso
 	}
 	return pso, err
 }
@@ -329,6 +358,11 @@ func (r *Renderer) ensureMainRPD() {
 	r.cs.msg1(ca, selSetStoreAction, uintptr(mtlStoreActionStore))
 	r.cs.setClearColor(ca, 0, 0, 0, 0)
 
+	da := r.cs.msg0(rpd, selDepthAttachment)
+	r.cs.msg1(da, selSetLoadAction, uintptr(mtlLoadActionClear))
+	r.cs.msg1(da, selSetStoreAction, uintptr(mtlStoreActionDontCare))
+	r.cs.setClearDepth(da, 1.0)
+
 	sa := r.cs.msg0(rpd, selStencilAttachment)
 	r.cs.msg1(sa, selSetLoadAction, uintptr(mtlLoadActionClear))
 	r.cs.msg1(sa, selSetStoreAction, uintptr(mtlStoreActionDontCare))
@@ -336,6 +370,7 @@ func (r *Renderer) ensureMainRPD() {
 
 	r.mainRPD = rpd
 	r.mainColorAtt = ca
+	r.mainDepthAtt = da
 	r.mainStencilAtt = sa
 	r.mainColorLoad = ^uint64(0)
 }
@@ -353,7 +388,7 @@ func (r *Renderer) ensureBlurRPD() {
 	r.blurColorAtt = ca
 }
 
-func (r *Renderer) beginRenderPass(cmd, colorTex id, w, h int, colorLoad uint64, stencilTex id) id {
+func (r *Renderer) beginRenderPass(cmd, colorTex id, w, h int, colorLoad uint64, stencilTex, depthTex id) id {
 	r.ensureMainRPD()
 	if colorTex != r.mainColorTex {
 		r.cs.msg1(r.mainColorAtt, selSetTexture, uintptr(colorTex))
@@ -362,6 +397,10 @@ func (r *Renderer) beginRenderPass(cmd, colorTex id, w, h int, colorLoad uint64,
 	if colorLoad != r.mainColorLoad {
 		r.cs.msg1(r.mainColorAtt, selSetLoadAction, uintptr(colorLoad))
 		r.mainColorLoad = colorLoad
+	}
+	if depthTex != r.mainDepthTex {
+		r.cs.msg1(r.mainDepthAtt, selSetTexture, uintptr(depthTex))
+		r.mainDepthTex = depthTex
 	}
 	if stencilTex != r.mainStencilTex {
 		r.cs.msg1(r.mainStencilAtt, selSetTexture, uintptr(stencilTex))
@@ -385,10 +424,20 @@ func (r *Renderer) ensureStencilAttachment() {
 	}
 }
 
+func (r *Renderer) ensureDepthStencilAttachment() {
+	if r.depthStencilTex == 0 && r.width > 0 && r.height > 0 {
+		r.depthStencilTex = createMemorylessTexture2D(r.dev.mtlDev, mtlPixelFormatDepth32FloatStencil8, r.width, r.height)
+	}
+}
+
 func (r *Renderer) clearPassDescriptorTextures() {
 	if r.mainColorAtt != 0 && r.mainColorTex != 0 {
 		r.cs.msg1(r.mainColorAtt, selSetTexture, 0)
 		r.mainColorTex = 0
+	}
+	if r.mainDepthAtt != 0 && r.mainDepthTex != 0 {
+		r.cs.msg1(r.mainDepthAtt, selSetTexture, 0)
+		r.mainDepthTex = 0
 	}
 	if r.mainStencilAtt != 0 && r.mainStencilTex != 0 {
 		r.cs.msg1(r.mainStencilAtt, selSetTexture, 0)

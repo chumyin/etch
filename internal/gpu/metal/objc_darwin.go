@@ -37,8 +37,9 @@ const (
 	mtlPixelFormatR8Unorm     uint64 = 10
 	mtlPixelFormatRGBA8Unorm  uint64 = 70
 	mtlPixelFormatBGRA8Unorm  uint64 = 80
-	mtlPixelFormatRGBA16Float uint64 = 115
-	mtlPixelFormatStencil8    uint64 = 253
+	mtlPixelFormatRGBA16Float        uint64 = 115
+	mtlPixelFormatStencil8           uint64 = 253
+	mtlPixelFormatDepth32FloatStencil8 uint64 = 260
 
 	mtlDataTypeBool    uint64 = 53
 	mtlGPUFamilyApple1 uint64 = 1001
@@ -69,8 +70,9 @@ const (
 	mtlPrimitiveTypeTriangle      uint64 = 3
 	mtlPrimitiveTypeTriangleStrip uint64 = 4
 
-	mtlCompareFunctionAlways uint64 = 7
+	mtlCompareFunctionLess   uint64 = 1
 	mtlCompareFunctionEqual  uint64 = 2
+	mtlCompareFunctionAlways uint64 = 7
 
 	mtlStencilOperationKeep    uint64 = 0
 	mtlStencilOperationReplace uint64 = 2
@@ -179,6 +181,7 @@ var (
 	selSetVertexFunction               sel
 	selSetFragmentFunction             sel
 	selSetStencilAttachmentPixelFormat sel
+	selSetDepthAttachmentPixelFormat   sel
 	selColorAttachments                sel
 	selObjectAtIndexedSubscript        sel
 	selSetPixelFormat                  sel
@@ -198,6 +201,8 @@ var (
 	selSetReadMask                  sel
 	selSetFrontFaceStencil          sel
 	selSetBackFaceStencil           sel
+	selSetDepthCompareFunction      sel
+	selSetDepthWriteEnabled         sel
 
 	selSetMinFilter    sel
 	selSetMagFilter    sel
@@ -210,7 +215,9 @@ var (
 	selSetStoreAction    sel
 	selSetClearColor     sel
 	selSetClearStencil   sel
+	selSetClearDepth     sel
 	selStencilAttachment sel
+	selDepthAttachment   sel
 
 	selCommandBuffer                   sel
 	selCommandBufferWithUnretainedRefs sel
@@ -333,6 +340,7 @@ func init() {
 	selSetVertexFunction = objc.RegisterName("setVertexFunction:")
 	selSetFragmentFunction = objc.RegisterName("setFragmentFunction:")
 	selSetStencilAttachmentPixelFormat = objc.RegisterName("setStencilAttachmentPixelFormat:")
+	selSetDepthAttachmentPixelFormat   = objc.RegisterName("setDepthAttachmentPixelFormat:")
 	selColorAttachments = objc.RegisterName("colorAttachments")
 	selObjectAtIndexedSubscript = objc.RegisterName("objectAtIndexedSubscript:")
 	selSetPixelFormat = objc.RegisterName("setPixelFormat:")
@@ -351,7 +359,9 @@ func init() {
 	selSetDepthStencilPassOperation = objc.RegisterName("setDepthStencilPassOperation:")
 	selSetReadMask = objc.RegisterName("setReadMask:")
 	selSetFrontFaceStencil = objc.RegisterName("setFrontFaceStencil:")
-	selSetBackFaceStencil = objc.RegisterName("setBackFaceStencil:")
+	selSetBackFaceStencil  = objc.RegisterName("setBackFaceStencil:")
+	selSetDepthCompareFunction = objc.RegisterName("setDepthCompareFunction:")
+	selSetDepthWriteEnabled    = objc.RegisterName("setDepthWriteEnabled:")
 
 	selSetMinFilter = objc.RegisterName("setMinFilter:")
 	selSetMagFilter = objc.RegisterName("setMagFilter:")
@@ -362,9 +372,11 @@ func init() {
 	selSetTexture = objc.RegisterName("setTexture:")
 	selSetLoadAction = objc.RegisterName("setLoadAction:")
 	selSetStoreAction = objc.RegisterName("setStoreAction:")
-	selSetClearColor = objc.RegisterName("setClearColor:")
+	selSetClearColor   = objc.RegisterName("setClearColor:")
 	selSetClearStencil = objc.RegisterName("setClearStencil:")
+	selSetClearDepth   = objc.RegisterName("setClearDepth:")
 	selStencilAttachment = objc.RegisterName("stencilAttachment")
+	selDepthAttachment   = objc.RegisterName("depthAttachment")
 
 	selCommandBuffer = objc.RegisterName("commandBuffer")
 	selCommandBufferWithUnretainedRefs = objc.RegisterName("commandBufferWithUnretainedReferences")

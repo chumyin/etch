@@ -223,7 +223,11 @@ func (r *Renderer) encodeBackdropBlur(
 	if t.stencilVW != 0 {
 		stComp = stencilModeDisabled
 	}
-	compPSO, err := r.pipeline(psoBackdropComposite, stComp)
+	dm := uint8(depthModeNone)
+	if t.needDepth {
+		dm = depthModeAttDisabled
+	}
+	compPSO, err := r.pipelineDepth(psoBackdropComposite, stComp, dm)
 	if err != nil {
 		return false, err
 	}
@@ -589,7 +593,7 @@ func (r *Renderer) encodeBackdropBlur(
 			reopenArea = clamped
 		}
 	}
-	r.beginDynamicRenderingRect(cmd, t.vw, t.stencilVW, t.w, t.h, reopenArea, vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear)
+	r.beginDynamicRenderingRect(cmd, t.vw, t.depthVW, t.stencilVW, t.w, t.h, reopenArea, vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear)
 	r.cs.call3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointGraphics, uintptr(compPSO))
 	effClipDS := clipDS
 	if effClipDS == 0 {

@@ -160,7 +160,7 @@ func (r *Renderer) encodeBackdropBlur(
 	if err != nil {
 		return 0, err
 	}
-	compPSO, err := r.pipeline(psoBackdropComposite, t.needStencil)
+	compPSO, err := r.pipelineDepth(psoBackdropComposite, t.needStencil, t.needDepth)
 	if err != nil {
 		return 0, err
 	}
@@ -360,12 +360,12 @@ func (r *Renderer) encodeBackdropBlur(
 		flags:        blurFlags,
 	}
 
-	enc := r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex)
+	enc := r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex, t.depthTex)
 	if enc == 0 {
 		return 0, fmt.Errorf("metal: failed to begin backdrop composite encoder")
 	}
 	r.cs.msg1(enc, selSetRenderPipelineState, uintptr(compPSO))
-	if t.needStencil {
+	if t.needStencil || t.needDepth {
 		r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
 	}
 	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.layers[r.curSlot].buf), 0, 1)

@@ -34,33 +34,36 @@ const (
 
 // PassOp is a single ordered operation within a PassNode's pass command list.
 type PassOp struct {
-	Kind       PassOpKind
-	PassIndex  uint16
-	BatchStart uint32
-	BatchCount uint32
-	MaskPass   uint16
-	Blend      BlendMode
-	MaskMode   MaskMode
-	Opacity    float32
-	BlurRadius float32
-	BoundsPx   image.Rectangle
+	Kind        PassOpKind
+	PassIndex   uint16
+	BatchStart  uint32
+	BatchCount  uint32
+	EarlyZStart uint32
+	EarlyZCount uint32
+	MaskPass    uint16
+	Blend       BlendMode
+	MaskMode    MaskMode
+	Opacity     float32
+	BlurRadius  float32
+	BoundsPx    image.Rectangle
 }
 
 // PassNode describes one render pass in topological post-order (children and
 // referenced mask passes always precede their consumers; PassRoot is always last).
 type PassNode struct {
-	Kind         PassKind
-	LayerID      LayerID
-	ParentPass   uint16
-	MaskPass     uint16
-	Blend        BlendMode
-	MaskMode     MaskMode
-	Opacity      float32
-	BlurRadius   float32
-	OpStart      uint32
-	OpCount      uint32
-	BoundsPx     image.Rectangle
-	NeedsDstCopy bool
+	Kind             PassKind
+	LayerID          LayerID
+	ParentPass       uint16
+	MaskPass         uint16
+	Blend            BlendMode
+	MaskMode         MaskMode
+	Opacity          float32
+	BlurRadius       float32
+	OpStart          uint32
+	OpCount          uint32
+	EarlyZTotalPrims uint32
+	BoundsPx         image.Rectangle
+	NeedsDstCopy     bool
 }
 
 // Ops returns the contiguous slice of PassOp commands belonging to n within plan.

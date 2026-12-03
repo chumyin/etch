@@ -11,6 +11,7 @@ import (
 var (
 	fnSetDrawableSize          func(obj, sel uintptr, sz cgSize)
 	fnSetClearColor            func(obj, sel uintptr, cc mtlClearColor)
+	fnSetClearDepth            func(obj, sel uintptr, d float64)
 	fnSetViewport              func(obj, sel uintptr, vp mtlViewport)
 	fnSetScissorRect           func(obj, sel uintptr, sc mtlScissorRect)
 	fnTexReplaceRegion         func(tex, sel uintptr, reg mtlRegion, level uint64, bytes unsafe.Pointer, bpr uint64)
@@ -23,6 +24,7 @@ var (
 func init() {
 	purego.RegisterFunc(&fnSetDrawableSize, msgSendAddr)
 	purego.RegisterFunc(&fnSetClearColor, msgSendAddr)
+	purego.RegisterFunc(&fnSetClearDepth, msgSendAddr)
 	purego.RegisterFunc(&fnSetViewport, msgSendAddr)
 	purego.RegisterFunc(&fnSetScissorRect, msgSendAddr)
 	purego.RegisterFunc(&fnTexReplaceRegion, msgSendAddr)
@@ -38,6 +40,10 @@ func setLayerDrawableSize(layer id, w, h float64) {
 
 func (c *callScratch) setClearColor(att id, r, g, b, a float64) {
 	fnSetClearColor(uintptr(att), uintptr(selSetClearColor), mtlClearColor{R: r, G: g, B: b, A: a})
+}
+
+func (c *callScratch) setClearDepth(att id, d float64) {
+	fnSetClearDepth(uintptr(att), uintptr(selSetClearDepth), d)
 }
 
 func (c *callScratch) setViewport(enc id, vp mtlViewport) {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/platform"
@@ -841,4 +842,54 @@ func TestCrossBackendParityL05d(t *testing.T) {
 	assertParityMaxDiff(t, "L0.5d", "metal", "vulkan", mtlPix, vkPix, vp, 2)
 	assertParityMaxDiff(t, "L0.5d", "metal", "software", mtlPix, swPix, vp, 2)
 	assertParityMaxDiff(t, "L0.5d", "vulkan", "software", vkPix, swPix, vp, 2)
+}
+
+func TestEarlyZStackedOpaqueTranslucentParity(t *testing.T) {
+	vp := image.Rect(0, 0, 160, 120)
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+
+	layTrans, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent: 0, Transform: scene.IdentityTransform(), Opacity: 0.65, Flags: scene.LayerVisible,
+	})
+	layClippedOpaque, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent: 0, Transform: scene.IdentityTransform(), Opacity: 1,
+		Flags:      scene.LayerVisible | scene.LayerClipRect,
+		ClipBounds: geom.RectF{X: 30, Y: 20, W: 90, H: 80},
+	})
+	pSemiGreen, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.05, 0.45, 0.15, 0.55}})
+
+	// Interleaved opaque and translucent draw stack:
+	// order 0: opaque dark blue background
+	// order 1: semi-transparent green rect
+	// order 2: translucent layer rect (z=2)
+	// order 3: clipped opaque red rect (occludes order 0..2 inside [30,20,90,80])
+	// order 4: rounded translucent gold card on top of order 3
+	// order 5: opaque cyan square partially covering order 4
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 160, 120, [4]float32{}, 0, scene.PackRGBA8(18, 28, 56, 255)),
+		scene.RectPrimitive(0, 10, 10, 120, 90, [4]float32{}, 0, pSemiGreen, 0),
+	})
+	sc.AllocChunk(layTrans, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(layTrans, 20, 15, 100, 75, [4]float32{}, 0, scene.PackRGBA8(120, 80, 190, 255)),
+	})
+	sc.AllocChunk(layClippedOpaque, 2, []scene.Primitive{
+		scene.InlineRectPrimitive(layClippedOpaque, 20, 10, 110, 95, [4]float32{}, 0, scene.PackRGBA8(200, 48, 48, 255)),
+	})
+	sc.AllocChunk(0, 3, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 40, 30, 80, 50, [4]float32{8, 8, 8, 8}, 0, scene.PackRGBA8(180, 140, 20, 200)),
+		scene.InlineRectPrimitive(0, 60, 40, 40, 30, [4]float32{}, 0, scene.PackRGBA8(24, 190, 210, 255)),
+	})
+
+	plan := sc.Compile(vp, 1, 0)
+	if plan.Flags&scene.PlanHasOpaqueEarlyZ == 0 {
+		t.Fatalf("expected PlanHasOpaqueEarlyZ active, flags=%v", plan.Flags)
+	}
+	swPix := renderParityOffscreen(t, "software", plan, gpu.Resources{}, vp)
+	mtlPix := renderParityOffscreen(t, "metal", plan, gpu.Resources{}, vp)
+	vkPix := renderParityOffscreen(t, "vulkan", plan, gpu.Resources{}, vp)
+
+	assertParityMaxDiff(t, "EarlyZ", "metal", "vulkan", mtlPix, vkPix, vp, 2)
+	assertParityMaxDiff(t, "EarlyZ", "metal", "software", mtlPix, swPix, vp, 2)
+	assertParityMaxDiff(t, "EarlyZ", "vulkan", "software", vkPix, swPix, vp, 2)
 }

@@ -12,23 +12,28 @@ import (
 )
 
 type mtlPassRT struct {
-	tex           id
-	stencilTex    id
-	mipViews      [gpu.MaxProgressiveLevels + 1]id
-	mipLevels     int
-	w, h          int
-	inUse         bool
-	volatile      bool
-	lastUsedFrame uint64
+	tex             id
+	stencilTex      id
+	depthStencilTex id
+	mipViews        [gpu.MaxProgressiveLevels + 1]id
+	mipLevels       int
+	w, h            int
+	inUse           bool
+	volatile        bool
+	lastUsedFrame   uint64
 }
 
 type mtlTargetInfo struct {
 	tex         id
 	stencilTex  id
+	depthTex    id
 	w, h        int
 	origX       int
 	origY       int
 	needStencil bool
+	needDepth   bool
+	depthStep   float32
+	orders      []uint32
 }
 
 func (r *Renderer) acquirePassRT(w, h int, frame uint64) int {
@@ -113,6 +118,14 @@ func (r *Renderer) ensurePassRTStencil(idx int) id {
 	return rt.stencilTex
 }
 
+func (r *Renderer) ensurePassRTDepthStencil(idx int) id {
+	rt := &r.passRTs[idx]
+	if rt.depthStencilTex == 0 && rt.w > 0 && rt.h > 0 {
+		rt.depthStencilTex = createMemorylessTexture2D(r.dev.mtlDev, mtlPixelFormatDepth32FloatStencil8, rt.w, rt.h)
+	}
+	return rt.depthStencilTex
+}
+
 func (r *Renderer) destroyPassRTEntry(rt *mtlPassRT) {
 	for k := 0; k < rt.mipLevels && k < len(rt.mipViews); k++ {
 		if rt.mipViews[k] != 0 {
@@ -152,6 +165,22 @@ func (r *Renderer) destroyPassRTEntry(rt *mtlPassRT) {
 		}
 		releaseObj(rt.stencilTex)
 		rt.stencilTex = 0
+	}
+	if rt.depthStencilTex != 0 {
+		if r.mainDepthTex == rt.depthStencilTex {
+			if r.mainDepthAtt != 0 {
+				r.cs.msg1(r.mainDepthAtt, selSetTexture, 0)
+			}
+			r.mainDepthTex = 0
+		}
+		if r.mainStencilTex == rt.depthStencilTex {
+			if r.mainStencilAtt != 0 {
+				r.cs.msg1(r.mainStencilAtt, selSetTexture, 0)
+			}
+			r.mainStencilTex = 0
+		}
+		releaseObj(rt.depthStencilTex)
+		rt.depthStencilTex = 0
 	}
 	rt.w = 0
 	rt.h = 0
@@ -260,11 +289,17 @@ func (r *Renderer) encodePassOps(
 	frame uint64,
 	stats *gpu.FrameStats,
 ) (id, error) {
+	useEarlyZ := plan.Flags&scene.PlanHasOpaqueEarlyZ != 0
 	for i := range ops {
 		op := &ops[i]
 		var err error
 		if op.Kind == scene.OpDrawBatches {
 			batches := plan.Batches[op.BatchStart : op.BatchStart+op.BatchCount]
+			t.orders = nil
+			if useEarlyZ && op.EarlyZCount > 0 {
+				batches = plan.EarlyZBatches[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
+				t.orders = plan.EarlyZOrders[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
+			}
 			enc, err = r.encodeBatches(cmd, enc, t, st, batches, plan, res, scale, frame, stats)
 		} else {
 			enc, err = r.encodeCompositePass(cmd, enc, t, st, op, plan, frame, stats)
@@ -280,7 +315,7 @@ func (r *Renderer) encodePassGraph(
 	cmd id,
 	rootTarget id,
 	rootLoad uint64,
-	rootNeedStencil bool,
+	rootNeedStencil, rootNeedDepth bool,
 	plan *scene.FramePlan,
 	res gpu.Resources,
 	scale float32,
@@ -309,11 +344,17 @@ func (r *Renderer) encodePassGraph(
 
 		if pn.Kind == scene.PassRoot {
 			r.dirtyRects = rootDirty
-			var rootStencil id
-			if rootNeedStencil {
+			useDepth := rootNeedDepth && pn.EarlyZTotalPrims > 0
+			var rootDepth, rootStencil id
+			if useDepth {
+				rootDepth = r.depthStencilTex
+				if rootNeedStencil {
+					rootStencil = r.depthStencilTex
+				}
+			} else if rootNeedStencil {
 				rootStencil = r.stencilTex
 			}
-			enc := r.beginRenderPass(cmd, rootTarget, r.width, r.height, rootLoad, rootStencil)
+			enc := r.beginRenderPass(cmd, rootTarget, r.width, r.height, rootLoad, rootStencil, rootDepth)
 			if enc == 0 {
 				return fmt.Errorf("metal: failed to begin root render pass")
 			}
@@ -321,11 +362,16 @@ func (r *Renderer) encodePassGraph(
 			t := mtlTargetInfo{
 				tex:         rootTarget,
 				stencilTex:  rootStencil,
+				depthTex:    rootDepth,
 				w:           r.width,
 				h:           r.height,
 				needStencil: rootNeedStencil,
+				needDepth:   useDepth,
 			}
-			st := metalBatchState{encHasStencil: rootNeedStencil, boundDSS: r.dev.dssDisabled}
+			if useDepth {
+				t.depthStep = 0.5 / float32(pn.EarlyZTotalPrims+2)
+			}
+			st := metalBatchState{encHasStencil: rootNeedStencil, encHasDepth: useDepth, boundDSS: r.dev.dssDisabled}
 			if rootLoad == mtlLoadActionLoad {
 				if err := r.clearDirtyRects(enc, r.width, r.height, &st); err != nil {
 					return err
@@ -352,15 +398,21 @@ func (r *Renderer) encodePassGraph(
 		rt := &r.passRTs[rtIdx]
 
 		needSt := passNeedsStencil(plan, ops)
-		var passStencil id
-		if needSt {
+		needPassDepth := plan.Flags&scene.PlanHasOpaqueEarlyZ != 0 && pn.EarlyZTotalPrims > 0
+		var passDepth, passStencil id
+		if needPassDepth {
+			passDepth = r.ensurePassRTDepthStencil(rtIdx)
+			if needSt {
+				passStencil = passDepth
+			}
+		} else if needSt {
 			passStencil = r.ensurePassRTStencil(rtIdx)
 		}
 
 		r.passDirtyBuf[0] = pn.BoundsPx
 		r.dirtyRects = r.passDirtyBuf[:1]
 
-		enc := r.beginRenderPass(cmd, rt.tex, pw, ph, mtlLoadActionClear, passStencil)
+		enc := r.beginRenderPass(cmd, rt.tex, pw, ph, mtlLoadActionClear, passStencil, passDepth)
 		if enc == 0 {
 			return fmt.Errorf("metal: failed to begin transient pass encoder")
 		}
@@ -368,13 +420,18 @@ func (r *Renderer) encodePassGraph(
 		t := mtlTargetInfo{
 			tex:         rt.tex,
 			stencilTex:  passStencil,
+			depthTex:    passDepth,
 			w:           pw,
 			h:           ph,
 			origX:       pn.BoundsPx.Min.X,
 			origY:       pn.BoundsPx.Min.Y,
 			needStencil: needSt,
+			needDepth:   needPassDepth,
 		}
-		st := metalBatchState{encHasStencil: needSt, boundDSS: r.dev.dssDisabled}
+		if needPassDepth {
+			t.depthStep = 0.5 / float32(pn.EarlyZTotalPrims+2)
+		}
+		st := metalBatchState{encHasStencil: needSt, encHasDepth: needPassDepth, boundDSS: r.dev.dssDisabled}
 
 		var err error
 		enc, err = r.encodePassOps(cmd, enc, t, &st, ops, plan, res, scale, frame, stats)
@@ -479,20 +536,20 @@ func (r *Renderer) encodeCompositePass(
 			}
 			r.runFullscreenFilter(cmd, dstSnapTex, localOp.Dx(), localOp.Dy(), image.Rect(0, 0, localOp.Dx(), localOp.Dy()), copyPSO, t.tex)
 
-			enc = r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex)
+			enc = r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex, t.depthTex)
 			if enc == 0 {
 				return 0, fmt.Errorf("metal: failed to reopen pass encoder after blend snapshot")
 			}
 			r.curEnc = enc
-			st.reset(st.encHasStencil, r.dev.dssDisabled)
+			st.reset(st.encHasStencil, st.encHasDepth, r.dev.dssDisabled)
 		}
 	}
 
-	pso, err := r.pipeline(psoKindUse, st.encHasStencil)
+	pso, err := r.pipelineDepth(psoKindUse, st.encHasStencil, st.encHasDepth)
 	if err != nil {
 		return enc, err
 	}
-	if st.encHasStencil && st.boundDSS != r.dev.dssDisabled {
+	if (st.encHasStencil || st.encHasDepth) && st.boundDSS != r.dev.dssDisabled {
 		r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
 		st.boundDSS = r.dev.dssDisabled
 	}

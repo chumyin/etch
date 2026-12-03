@@ -27,15 +27,18 @@ type Device struct {
 	samplerTrilinear id
 	samplerNearest   id
 
-	dssDisabled     id
-	dssStencilWrite id
-	dssStencilTest  id
+	dssDisabled               id
+	dssStencilWrite           id
+	dssStencilTest            id
+	dssOpaqueWrite            id
+	dssTranslucentTest        id
+	dssTranslucentStencilTest id
 
 	funcs     map[string]id
 	funcsClip [2]map[string]id
 
-	// Lock-free fast-path PSO lookup indexed by [colorFmtSlot][hasStencil][hasClip][psoKind].
-	psoFast [3][2][2][psoKindCount]atomic.Uintptr
+	// Lock-free fast-path PSO lookup indexed by [colorFmtSlot][dsIdx][hasClip][psoKind].
+	psoFast [3][4][2][psoKindCount]atomic.Uintptr
 
 	psoMu sync.RWMutex
 	psos  map[psoKey]id
@@ -103,8 +106,8 @@ func NewDevice() (*Device, error) {
 	}
 
 	funcNames := []string{
-		"vs_quad", "vs_sdf", "vs_sdf_fast", "vs_fullscreen",
-		"fs_sdf", "fs_sdf_rich", "fs_glyph_mask", "fs_glyph_color",
+		"vs_quad", "vs_sdf", "vs_sdf_fast", "vs_solid_opaque", "vs_fullscreen",
+		"fs_sdf", "fs_sdf_rich", "fs_solid_opaque", "fs_glyph_mask", "fs_glyph_color",
 		"fs_glyph_subpixel", "fs_image", "fs_clip_mask",
 		"fs_clear", "fs_blur_downsample", "fs_blur_upsample", "fs_copy_roi",
 		"fs_backdrop_composite", "fs_pass_composite", "fs_pass_blend", "fs_pass_blend_fbfetch", "fs_stencil_write",
@@ -142,9 +145,12 @@ func NewDevice() (*Device, error) {
 	d.samplerLinear = d.createSampler(mtlSamplerMinMagFilterLinear, mtlSamplerMipFilterNotMipmapped)
 	d.samplerTrilinear = d.createSampler(mtlSamplerMinMagFilterLinear, mtlSamplerMipFilterLinear)
 	d.samplerNearest = d.createSampler(mtlSamplerMinMagFilterNearest, mtlSamplerMipFilterNotMipmapped)
-	d.dssDisabled = d.createDepthStencilState(false, false)
-	d.dssStencilWrite = d.createDepthStencilState(true, true)
-	d.dssStencilTest = d.createDepthStencilState(true, false)
+	d.dssDisabled = d.createDepthStencilState(false, false, mtlCompareFunctionAlways, false)
+	d.dssStencilWrite = d.createDepthStencilState(true, true, mtlCompareFunctionAlways, false)
+	d.dssStencilTest = d.createDepthStencilState(true, false, mtlCompareFunctionAlways, false)
+	d.dssOpaqueWrite = d.createDepthStencilState(false, false, mtlCompareFunctionLess, true)
+	d.dssTranslucentTest = d.createDepthStencilState(false, false, mtlCompareFunctionLess, false)
+	d.dssTranslucentStencilTest = d.createDepthStencilState(true, false, mtlCompareFunctionLess, false)
 
 	// All PSOs compile lazily on first draw in pipeline(...) and cache atomically in
 	// psoFast/psos, avoiding unused RGBA8Unorm and specialized Metal shader heaps at launch.
@@ -192,6 +198,9 @@ func (d *Device) Close() {
 	releaseObj(d.dssDisabled)
 	releaseObj(d.dssStencilWrite)
 	releaseObj(d.dssStencilTest)
+	releaseObj(d.dssOpaqueWrite)
+	releaseObj(d.dssTranslucentTest)
+	releaseObj(d.dssTranslucentStencilTest)
 	releaseObj(d.samplerLinear)
 	releaseObj(d.samplerTrilinear)
 	releaseObj(d.samplerNearest)

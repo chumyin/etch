@@ -15,18 +15,22 @@ import (
 )
 
 func (r *Renderer) pipeline(kind psoKind, stencilMode uint8) (vkPipeline, error) {
+	return r.pipelineDepth(kind, stencilMode, depthModeNone)
+}
+
+func (r *Renderer) pipelineDepth(kind psoKind, stencilMode, depthMode uint8) (vkPipeline, error) {
 	if r.psoLocalFmt != r.colorFmt {
-		r.psoLocal = [3][psoKindCount]vkPipeline{}
+		r.psoLocal = [3][4][psoKindCount]vkPipeline{}
 		r.psoLocalFmt = r.colorFmt
 	}
-	if int(stencilMode) < 3 && int(kind) < psoKindCount {
-		if p := r.psoLocal[stencilMode][kind]; p != 0 {
+	if int(stencilMode) < 3 && int(depthMode) < 4 && int(kind) < psoKindCount {
+		if p := r.psoLocal[stencilMode][depthMode][kind]; p != 0 {
 			return p, nil
 		}
 	}
-	p, err := r.dev.pipeline(kind, r.colorFmt, stencilMode)
-	if err == nil && int(stencilMode) < 3 && int(kind) < psoKindCount {
-		r.psoLocal[stencilMode][kind] = p
+	p, err := r.dev.pipelineDepth(kind, r.colorFmt, stencilMode, depthMode)
+	if err == nil && int(stencilMode) < 3 && int(depthMode) < 4 && int(kind) < psoKindCount {
+		r.psoLocal[stencilMode][depthMode][kind] = p
 	}
 	return p, err
 }
@@ -155,7 +159,13 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 
 	needStencil := plan.Flags&scene.PlanHasStencil != 0
-	if needStencil {
+	needRootDepth := plan.Flags&scene.PlanHasOpaqueEarlyZ != 0 && r.dev.depthStencilFmt != 0 &&
+		((plan.Flags&scene.PlanHasPasses == 0 && len(plan.EarlyZBatches) > 0 && plan.EarlyZTotalPrims > 0) ||
+			(plan.Flags&scene.PlanHasPasses != 0 && len(plan.Passes) > 0 && plan.Passes[len(plan.Passes)-1].EarlyZTotalPrims > 0))
+	if needRootDepth {
+		r.ensureDepthStencilAttachment()
+	}
+	if needStencil && !needRootDepth {
 		r.ensureStencilAttachment()
 	}
 
@@ -325,12 +335,19 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			srcAcc, vkAccessColorAttachmentReadBit|vkAccessColorAttachmentWriteBit,
 			srcStage, vkPipelineStageColorAttachmentOutputBit)
 	}
-	if needStencil && r.stencilTex.img != 0 && r.stencilTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
+	if needStencil && !needRootDepth && r.stencilTex.img != 0 && r.stencilTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
 		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.stencilTex.img, stencilAspectMask(r.dev.stencilFmt),
 			r.stencilTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
 			0, vkAccessDepthStencilReadBit|vkAccessDepthStencilWriteBit,
 			vkPipelineStageTopOfPipeBit, vkPipelineStageEarlyFragmentTestsBit)
 		r.stencilTex.layout = vkImageLayoutDepthStencilAttachmentOptimal
+	}
+	if needRootDepth && r.depthStencilTex.img != 0 && r.depthStencilTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
+		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.depthStencilTex.img, stencilAspectMask(r.dev.depthStencilFmt),
+			r.depthStencilTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
+			0, vkAccessDepthStencilReadBit|vkAccessDepthStencilWriteBit,
+			vkPipelineStageTopOfPipeBit, vkPipelineStageEarlyFragmentTestsBit)
+		r.depthStencilTex.layout = vkImageLayoutDepthStencilAttachmentOptimal
 	}
 
 	r.fu = frameUniforms{
@@ -344,9 +361,18 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		xform3DCount: uint32(len(plan.Transforms3D)),
 	}
 
-	var stencilVW vkImageView
-	if needStencil && r.stencilTex.view != 0 {
+	var stencilVW, depthVW vkImageView
+	var stencilImg, depthImg vkImage
+	if needRootDepth && r.depthStencilTex.view != 0 {
+		depthVW = r.depthStencilTex.view
+		depthImg = r.depthStencilTex.img
+		if needStencil {
+			stencilVW = depthVW
+			stencilImg = depthImg
+		}
+	} else if needStencil && r.stencilTex.view != 0 {
 		stencilVW = r.stencilTex.view
+		stencilImg = r.stencilTex.img
 	}
 
 	if len(r.dirtyRects) > 0 {
@@ -373,12 +399,15 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			vw:             targetVW,
 			ds:             targetDS,
 			stencilVW:      stencilVW,
-			stencilImg:     r.stencilTex.img,
+			stencilImg:     stencilImg,
+			depthVW:        depthVW,
+			depthImg:       depthImg,
 			w:              r.width,
 			h:              r.height,
 			canSample:      targetDS != 0,
 			canTransferSrc: r.isOffscreen || r.wsi.canTransferSrc,
 			needStencil:    stencilVW != 0,
+			needDepth:      depthVW != 0,
 		}
 
 		defer func() {
@@ -391,7 +420,13 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				return abortRender(err)
 			}
 		} else {
-			r.beginDynamicRenderingRect(cmd, targetVW, stencilVW, r.width, r.height, renderArea, colorLoad, vkAttachmentLoadOpClear)
+			batches := plan.Batches
+			if rootT.needDepth && len(plan.EarlyZBatches) > 0 && plan.EarlyZTotalPrims > 0 {
+				batches = plan.EarlyZBatches
+				rootT.orders = plan.EarlyZOrders
+				rootT.depthStep = 0.5 / float32(plan.EarlyZTotalPrims+2)
+			}
+			r.beginDynamicRenderingRect(cmd, targetVW, depthVW, stencilVW, r.width, r.height, renderArea, colorLoad, vkAttachmentLoadOpClear)
 			if colorLoad == vkAttachmentLoadOpLoad {
 				r.clearDirtyColorRects(cmd)
 			}
@@ -399,7 +434,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			if stencilVW != 0 {
 				st.stBase = stencilModeDisabled
 			}
-			if err := r.encodeBatches(cmd, rootT, &st, plan.Batches, plan, res, scale, frame, damageUnion, &stats); err != nil {
+			if err := r.encodeBatches(cmd, rootT, &st, batches, plan, res, scale, frame, damageUnion, &stats); err != nil {
 				r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
 				return abortRender(err)
 			}
@@ -690,11 +725,11 @@ func (r *Renderer) clearStencilAttachment(cmd vkCommandBuffer, area image.Rectan
 		1, uintptr(unsafe.Pointer(&r.clearRectsScratch[0])))
 }
 
-func (r *Renderer) beginDynamicRenderingArea(cmd vkCommandBuffer, colorVW, stencilVW vkImageView, w, h int, colorLoad, stencilLoad uint32) {
-	r.beginDynamicRenderingRect(cmd, colorVW, stencilVW, w, h, image.Rect(0, 0, w, h), colorLoad, stencilLoad)
+func (r *Renderer) beginDynamicRenderingArea(cmd vkCommandBuffer, colorVW, depthVW, stencilVW vkImageView, w, h int, colorLoad, stencilLoad uint32) {
+	r.beginDynamicRenderingRect(cmd, colorVW, depthVW, stencilVW, w, h, image.Rect(0, 0, w, h), colorLoad, stencilLoad)
 }
 
-func (r *Renderer) beginDynamicRenderingRect(cmd vkCommandBuffer, colorVW, stencilVW vkImageView, w, h int, renderArea image.Rectangle, colorLoad, stencilLoad uint32) {
+func (r *Renderer) beginDynamicRenderingRect(cmd vkCommandBuffer, colorVW, depthVW, stencilVW vkImageView, w, h int, renderArea image.Rectangle, colorLoad, stencilLoad uint32) {
 	r.curRenderArea = renderArea
 	r.colorAttScratch = vkRenderingAttachmentInfo{
 		SType:       vkStructureTypeRenderingAttachmentInfo,
@@ -702,6 +737,18 @@ func (r *Renderer) beginDynamicRenderingRect(cmd vkCommandBuffer, colorVW, stenc
 		ImageLayout: vkImageLayoutColorAttachmentOptimal,
 		LoadOp:      colorLoad,
 		StoreOp:     vkAttachmentStoreOpStore,
+	}
+	var pDepth *vkRenderingAttachmentInfo
+	if depthVW != 0 {
+		r.depthAttScratch = vkRenderingAttachmentInfo{
+			SType:       vkStructureTypeRenderingAttachmentInfo,
+			ImageView:   depthVW,
+			ImageLayout: vkImageLayoutDepthStencilAttachmentOptimal,
+			LoadOp:      vkAttachmentLoadOpClear,
+			StoreOp:     vkAttachmentStoreOpDontCare,
+		}
+		*(*vkClearDepthStencilValue)(unsafe.Pointer(&r.depthAttScratch.ClearValue[0])) = vkClearDepthStencilValue{Depth: 1.0}
+		pDepth = &r.depthAttScratch
 	}
 	var pStencil *vkRenderingAttachmentInfo
 	if stencilVW != 0 {
@@ -723,6 +770,7 @@ func (r *Renderer) beginDynamicRenderingRect(cmd vkCommandBuffer, colorVW, stenc
 		LayerCount:           1,
 		ColorAttachmentCount: 1,
 		PColorAttachments:    &r.colorAttScratch,
+		PDepthAttachment:     pDepth,
 		PStencilAttachment:   pStencil,
 	}
 	r.cs.call2(r.dev.dp.cmdBeginRendering, cmd, uintptr(unsafe.Pointer(&r.riScratch)))

@@ -10,7 +10,8 @@ import (
 
 // DrawBatch flags packed in DrawBatch.Flags.
 const (
-	BatchFlag3D uint8 = 1 << 0
+	BatchFlag3D     uint8 = 1 << 0
+	BatchFlagOpaque uint8 = 1 << 1
 )
 
 // DrawBatch represents one contiguous GPU draw span emitted from visible
@@ -38,6 +39,7 @@ const (
 	PlanHasClipChains
 	PlanHasPasses
 	PlanHasTransform3D
+	PlanHasOpaqueEarlyZ
 )
 
 // CompileStats summarizes scene complexity, batching, and incremental churn
@@ -83,6 +85,9 @@ type FramePlan struct {
 	StopsDirty        bool
 	SlabReallocated   bool
 	Batches           []DrawBatch
+	EarlyZBatches     []DrawBatch
+	EarlyZOrders      []uint32
+	EarlyZTotalPrims  uint32
 	Transforms3D      []Transform3DGPU
 	Transforms3DDirty bool
 	Passes            []PassNode
@@ -137,10 +142,11 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		return &s.plan
 	}
 
-	vpOrScaleChanged := viewport != s.prevViewport || scale != s.prevScale
+	scaleChanged := scale != s.prevScale
+	vpOrScaleChanged := viewport != s.prevViewport || scaleChanged
 	s.damage.SetViewport(viewport)
 	if vpOrScaleChanged {
-		if scale != s.prevScale {
+		if scaleChanged {
 			s.damage.ResetHistory()
 		}
 		s.damage.MarkFull()
@@ -207,14 +213,19 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 				})
 			}
 		}
+		s.rebuildEarlyZPassGraph(scale)
 	} else {
 		if s.prevHasPasses {
 			s.clearPrevPassesAndDamage()
 			s.passes = s.passes[:0]
 			s.passOps = s.passOps[:0]
 		}
+		earlyZDirty := scaleChanged || s.paramOpacityChanged() || s.layerOpaqueDirty(nLayers)
 		if needSort || s.slab.batchMetaDirty || clipTiersChanged || s.prevHasPasses || passGraphDirty {
 			s.emitBatches()
+			s.rebuildEarlyZRoot(scale)
+		} else if earlyZDirty {
+			s.rebuildEarlyZRoot(scale)
 		}
 	}
 	if len(s.transforms3D) > 0 {
@@ -312,6 +323,9 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		StopsDirty:        stopsDirty,
 		SlabReallocated:   slabReallocated,
 		Batches:           s.batches,
+		EarlyZBatches:     s.earlyZOutBatches(),
+		EarlyZOrders:      s.earlyZOutOrders(),
+		EarlyZTotalPrims:  s.earlyZTotalPrims,
 		Transforms3D:      transforms3DOut,
 		Transforms3DDirty: transforms3DDirty,
 		Passes:            passesOut,

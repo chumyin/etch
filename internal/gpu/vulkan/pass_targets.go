@@ -12,6 +12,7 @@ import (
 type vkPassRT struct {
 	tex           vkTex
 	stencil       vkTex
+	depthStencil  vkTex
 	mipViews      [gpu.MaxProgressiveLevels + 1]vkImageView
 	mipDS         [gpu.MaxProgressiveLevels + 1]vkDescriptorSet
 	mipLevels     uint32
@@ -26,11 +27,16 @@ type vkTargetInfo struct {
 	ds             vkDescriptorSet
 	stencilVW      vkImageView
 	stencilImg     vkImage
+	depthVW        vkImageView
+	depthImg       vkImage
 	w, h           int
 	origX, origY   int
 	canSample      bool
 	canTransferSrc bool
 	needStencil    bool
+	needDepth      bool
+	depthStep      float32
+	orders         []uint32
 }
 
 func (r *Renderer) acquirePassRT(w, h int, frame uint64) (int, bool) {
@@ -133,6 +139,19 @@ func (r *Renderer) ensurePassRTStencil(idx int) vkTex {
 	return rt.stencil
 }
 
+func (r *Renderer) ensurePassRTDepthStencil(idx int) vkTex {
+	rt := &r.passRTs[idx]
+	if rt.depthStencil.img == 0 && rt.w > 0 && rt.h > 0 && r.dev.depthStencilFmt != 0 {
+		if ds, ok := r.dev.createTexture2D(
+			&r.cs, uint32(rt.w), uint32(rt.h), r.dev.depthStencilFmt,
+			vkImageUsageDepthStencilAttachmentBit|vkImageUsageTransientAttachmentBit,
+		); ok {
+			rt.depthStencil = ds
+		}
+	}
+	return rt.depthStencil
+}
+
 func (r *Renderer) destroyPassRTEntry(rt *vkPassRT) uint64 {
 	var freed uint64
 	for k := uint32(0); k < rt.mipLevels && int(k) < len(rt.mipViews); k++ {
@@ -150,9 +169,10 @@ func (r *Renderer) destroyPassRTEntry(rt *vkPassRT) uint64 {
 		r.store.freeTexDescriptor(rt.tex.descSet)
 		rt.tex.descSet = 0
 	}
-	freed += rt.tex.byteSize + rt.stencil.byteSize
+	freed += rt.tex.byteSize + rt.stencil.byteSize + rt.depthStencil.byteSize
 	r.dev.destroyTexture(&r.cs, &rt.tex)
 	r.dev.destroyTexture(&r.cs, &rt.stencil)
+	r.dev.destroyTexture(&r.cs, &rt.depthStencil)
 	rt.w = 0
 	rt.h = 0
 	rt.inUse = false

@@ -26,6 +26,10 @@ type frameUniforms struct {
 	passOriginY  float32
 	stopCount    uint32
 	xform3DCount uint32
+	depthOrder   float32
+	depthStep    float32
+	baseInstance uint32
+	revEnd       uint32
 }
 
 // Renderer executes scene.FramePlan command streams on Vulkan 1.2/1.3 using
@@ -53,8 +57,9 @@ type Renderer struct {
 	offscreenTex vkTex
 	readbackBuf  vkBufferMem
 
-	// Transient stencil attachment for ClipStencil layers (prefers LAZILY_ALLOCATED).
-	stencilTex vkTex
+	// Transient stencil and depth+stencil attachments (prefer LAZILY_ALLOCATED).
+	stencilTex      vkTex
+	depthStencilTex vkTex
 
 	// Transient B5 Dual-Kawase backdrop blur mip pyramid textures.
 	blurMips [blurPyramidLevels]vkTex
@@ -83,13 +88,14 @@ type Renderer struct {
 	fu           frameUniforms
 	bu           blurUniforms
 	psoLocalFmt  uint32
-	psoLocal     [3][psoKindCount]vkPipeline
+	psoLocal     [3][4][psoKindCount]vkPipeline
 	waitIdleFn   func()
 
 	// Pre-allocated C-ABI call structs so purego //go:uintptrescapes keeps
 	// steady-state Render + Present at 0.0 allocs/run.
 	cbBeginScratch        vkCommandBufferBeginInfo
 	colorAttScratch       vkRenderingAttachmentInfo
+	depthAttScratch       vkRenderingAttachmentInfo
 	stencilAttScratch     vkRenderingAttachmentInfo
 	riScratch             vkRenderingInfo
 	vpScratch             vkViewport
@@ -359,6 +365,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		r.releaseBlurPyramid()
 		r.releaseAllPassRTs()
 		r.dev.destroyTexture(&r.cs, &r.stencilTex)
+		r.dev.destroyTexture(&r.cs, &r.depthStencilTex)
 		oldDS := r.offscreenTex.descSet
 		r.dev.destroyTexture(&r.cs, &r.offscreenTex)
 		r.offscreenTex = vkTex{}
@@ -417,6 +424,14 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 			extraReleased += r.stencilTex.byteSize
 			r.dev.destroyTexture(&r.cs, &r.stencilTex)
 		}
+		if r.depthStencilTex.img != 0 || r.depthStencilTex.view != 0 || r.depthStencilTex.mem != 0 {
+			if !waited {
+				r.waitAllInFlightFences()
+				waited = true
+			}
+			extraReleased += r.depthStencilTex.byteSize
+			r.dev.destroyTexture(&r.cs, &r.depthStencilTex)
+		}
 	}
 	waitFn := r.waitIdleFn
 	if waited {
@@ -444,6 +459,7 @@ func (r *Renderer) Destroy() {
 	}
 	r.dev.destroyTexture(&r.cs, &r.offscreenTex)
 	r.dev.destroyTexture(&r.cs, &r.stencilTex)
+	r.dev.destroyTexture(&r.cs, &r.depthStencilTex)
 	r.releaseBlurPyramid()
 	r.releaseAllPassRTs()
 	r.readbackBuf.destroy(&r.cs, r.dev)
@@ -513,6 +529,17 @@ func (r *Renderer) ensureStencilAttachment() {
 			vkImageUsageDepthStencilAttachmentBit|vkImageUsageTransientAttachmentBit,
 		); ok {
 			r.stencilTex = st
+		}
+	}
+}
+
+func (r *Renderer) ensureDepthStencilAttachment() {
+	if r.depthStencilTex.img == 0 && r.width > 0 && r.height > 0 && r.dev.depthStencilFmt != 0 {
+		if ds, ok := r.dev.createTexture2D(
+			&r.cs, uint32(r.width), uint32(r.height), r.dev.depthStencilFmt,
+			vkImageUsageDepthStencilAttachmentBit|vkImageUsageTransientAttachmentBit,
+		); ok {
+			r.depthStencilTex = ds
 		}
 	}
 }

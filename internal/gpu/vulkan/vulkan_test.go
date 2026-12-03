@@ -1558,7 +1558,7 @@ func TestBackdropBlurEarlyReturnKeepsRenderPassActive(t *testing.T) {
 	r.offscreenTex.layout = vkImageLayoutColorAttachmentOptimal
 
 	r.dirtyRects = append(r.dirtyScratch[:0], image.Rect(0, 0, 64, 64))
-	r.beginDynamicRenderingArea(cmd, r.offscreenTex.view, 0, 64, 64, vkAttachmentLoadOpLoad, vkAttachmentLoadOpDontCare)
+	r.beginDynamicRenderingArea(cmd, r.offscreenTex.view, 0, 0, 64, 64, vkAttachmentLoadOpLoad, vkAttachmentLoadOpDontCare)
 
 	layer := scene.LayerGPU{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerGPUFlagVisible}
 	blurPrim := scene.BackdropBlurPrimitive(0, 8, 8, 48, 48, [4]float32{4, 4, 4, 4}, 10)

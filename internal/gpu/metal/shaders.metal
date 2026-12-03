@@ -80,6 +80,10 @@ struct FrameUniforms {
     float    pass_origin_y;
     uint32_t stop_count;
     uint32_t xform3d_count;
+    float    depth_order;
+    float    depth_step;
+    uint32_t base_instance;
+    uint32_t rev_end;
 };
 
 struct BlurUniforms {
@@ -101,7 +105,7 @@ struct BlurUniforms {
     uint32_t flags;
 };
 
-static_assert(sizeof(FrameUniforms) == 48, "FrameUniforms must be 48 bytes");
+static_assert(sizeof(FrameUniforms) == 64, "FrameUniforms must be 64 bytes");
 static_assert(sizeof(BlurUniforms) == 112, "BlurUniforms must be 112 bytes");
 
 static_assert(sizeof(PrimitiveGPU) == 64, "PrimitiveGPU must be 64 bytes");
@@ -501,7 +505,9 @@ inline QuadOut emit_quad(
             float target_y_w = clip_dip.y * scale - u.pass_origin_y * clip_dip.w;
             float clip_x = (target_x_w / u.viewport_w) * 2.0f - clip_dip.w;
             float clip_y = clip_dip.w - (target_y_w / u.viewport_h) * 2.0f;
-            float clip_z = 0.5f * (clip_dip.w - 1e-3f);
+            float clip_z = (u.depth_step > 0.0f)
+                ? ((1.0f - (u.depth_order + float(iid - u.base_instance) + 1.0f) * u.depth_step) * clip_dip.w)
+                : (0.5f * (clip_dip.w - 1e-3f));
 
             out.position = float4(clip_x, clip_y, clip_z, clip_dip.w);
             out.local_px = float2(lx * scale, ly * scale);
@@ -541,7 +547,8 @@ inline QuadOut emit_quad(
     float ndc_x = (target_px.x / u.viewport_w) * 2.0f - 1.0f;
     float ndc_y = 1.0f - (target_px.y / u.viewport_h) * 2.0f;
 
-    out.position = float4(ndc_x, ndc_y, 0.0f, 1.0f);
+    float out_z = (u.depth_step > 0.0f) ? (1.0f - (u.depth_order + float(iid - u.base_instance) + 1.0f) * u.depth_step) : 0.0f;
+    out.position = float4(ndc_x, ndc_y, out_z, 1.0f);
     out.local_px = float2(lx * scale, ly * scale);
     out.norm_uv = float2(
         (lx - p.bounds.x) / max(p.bounds.z, 1e-6f),
@@ -1610,6 +1617,43 @@ fragment half4 fs_pass_blend_fbfetch(
 ) {
     float4 src = sample_pass_src_masked(in.position.xy, bu, srcTex, maskTex, samp);
     return half4(eval_blend_mode(bu.has_tint, src, float4(dst)));
+}
+
+struct SolidOut {
+    float4 position [[position]];
+    half4  color0 [[flat]];
+};
+
+vertex SolidOut vs_solid_opaque(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const PrimitiveGPU *prims [[buffer(0)]],
+    device const LayerGPU *layers [[buffer(1)]],
+    device const ParamEntryGPU *params [[buffer(2)]],
+    constant FrameUniforms &u [[buffer(4)]]
+) {
+    uint32_t pid = (u.base_instance + u.rev_end) - iid;
+    device const PrimitiveGPU &p = prims[pid];
+    device const LayerGPU &layer = layers[p.layer_id];
+    float scale = max(u.scale, 1e-6f);
+    float2 c = float2(float(vid & 1u), float((vid >> 1u) & 1u));
+    float lx = mix(p.bounds.x, p.bounds.x + p.bounds.z, c.x);
+    float ly = mix(p.bounds.y, p.bounds.y + p.bounds.w, c.y);
+    float2 world_px = transform_pt(layer, lx, ly) * scale;
+    float2 target_px = world_px - float2(u.pass_origin_x, u.pass_origin_y);
+    float ndc_x = (target_px.x / u.viewport_w) * 2.0f - 1.0f;
+    float ndc_y = 1.0f - (target_px.y / u.viewport_h) * 2.0f;
+    float order = u.depth_order + float(pid - u.base_instance);
+    float z = (u.depth_step > 0.0f) ? (1.0f - (order + 1.0f) * u.depth_step) : 0.0f;
+
+    SolidOut out;
+    out.position = float4(ndc_x, ndc_y, z, 1.0f);
+    out.color0 = resolve_color(p, params, u.param_count);
+    return out;
+}
+
+fragment half4 fs_solid_opaque(SolidOut in [[stage_in]]) {
+    return in.color0;
 }
 
 fragment void fs_stencil_write(

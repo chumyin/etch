@@ -52,9 +52,17 @@ type Scene struct {
 	visListIdx      []int32
 	visitStamp      []uint32
 	visitEpoch      uint32
-	pendingRemovals []geom.RectF
-	batches         []DrawBatch
-	compLayers      []geom.CompositorLayer
+	pendingRemovals    []geom.RectF
+	batches            []DrawBatch
+	earlyZBatches      []DrawBatch
+	earlyZOrders       []uint32
+	earlyZOpaque       []DrawBatch
+	earlyZOpaqueOrders []uint32
+	earlyZTrans        []DrawBatch
+	earlyZTransOrders  []uint32
+	earlyZTotalPrims   uint32
+	prevParamOpaque    []bool
+	compLayers         []geom.CompositorLayer
 	fullDamageBuf   [1]image.Rectangle
 	damageOut       []image.Rectangle
 	planFlags       PlanFlags

@@ -123,8 +123,10 @@ func (d *Device) createTexture2DMipsSwizzled(cs *callScratch, w, h, mipLevels ui
 	}
 
 	aspect := uint32(vkImageAspectColorBit)
-	if vkFmt == vkFormatS8Uint || vkFmt == vkFormatD24UnormS8Uint || vkFmt == vkFormatD32SfloatS8Uint {
+	if vkFmt == vkFormatS8Uint {
 		aspect = vkImageAspectStencilBit
+	} else if vkFmt == vkFormatD24UnormS8Uint || vkFmt == vkFormatD32SfloatS8Uint {
+		aspect = vkImageAspectDepthBit | vkImageAspectStencilBit
 	}
 	ivci := vkImageViewCreateInfo{
 		SType:      vkStructureTypeImageViewCreateInfo,

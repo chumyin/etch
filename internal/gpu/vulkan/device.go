@@ -57,6 +57,7 @@ type Device struct {
 	unifiedMemory         bool
 	memorylessStencil     bool
 	stencilFmt            uint32
+	depthStencilFmt       uint32
 
 	debugMessenger vkDebugUtilsMessengerEXT
 	validationOn   bool
@@ -79,8 +80,8 @@ type Device struct {
 
 	imgPool vkImageMemPool
 
-	// Lock-free fast-path PSO lookup: [colorFmtSlot][stencilMode][psoKind].
-	psoFast [3][3][psoKindCount]atomic.Uintptr
+	// Lock-free fast-path PSO lookup: [colorFmtSlot][stencilMode][depthMode][psoKind].
+	psoFast [3][3][4][psoKindCount]atomic.Uintptr
 	psoMu   sync.RWMutex
 	psos    map[psoKey]vkPipeline
 
@@ -488,6 +489,7 @@ func (d *Device) createLogicalDevice() error {
 	}
 	cs.call4(d.dp.getDeviceQueue, dev, uintptr(d.qFamily), 0, uintptr(unsafe.Pointer(&d.queue)))
 	d.stencilFmt = d.pickStencilFormat(&cs)
+	d.depthStencilFmt = d.pickDepthStencilFormat(&cs)
 	return nil
 }
 
@@ -502,6 +504,19 @@ func (d *Device) pickStencilFormat(cs *callScratch) uint32 {
 		}
 	}
 	return vkFormatS8Uint
+}
+
+func (d *Device) pickDepthStencilFormat(cs *callScratch) uint32 {
+	if d.ip.getPhysicalDeviceFormatProps != 0 {
+		for _, fmt := range []uint32{vkFormatD32SfloatS8Uint, vkFormatD24UnormS8Uint} {
+			var fp vkFormatProperties
+			cs.call3(d.ip.getPhysicalDeviceFormatProps, d.pd, uintptr(fmt), uintptr(unsafe.Pointer(&fp)))
+			if fp.OptimalTilingFeatures&vkFormatFeatureDepthStencilAttachmentBit != 0 {
+				return fmt
+			}
+		}
+	}
+	return vkFormatD32SfloatS8Uint
 }
 
 // Close releases all Vulkan objects owned by Device.
@@ -535,8 +550,10 @@ func (d *Device) closeInternal(detachShared bool) {
 	clear(d.psos)
 	for f := range d.psoFast {
 		for s := range d.psoFast[f] {
-			for k := range d.psoFast[f][s] {
-				d.psoFast[f][s][k].Store(0)
+			for dm := range d.psoFast[f][s] {
+				for k := range d.psoFast[f][s][dm] {
+					d.psoFast[f][s][dm][k].Store(0)
+				}
 			}
 		}
 	}

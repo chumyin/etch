@@ -70,6 +70,10 @@ struct FrameUniforms {
     float pass_origin_y;
     uint  stop_count;
     uint  xform3d_count;
+    float depth_order;
+    float depth_step;
+    uint  base_instance;
+    uint  rev_end;
 };
 
 struct BlurUniforms {

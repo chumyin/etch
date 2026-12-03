@@ -21,9 +21,11 @@ import (
 var shaderSources = []string{
 	"quad.vert",
 	"sdf.vert",
+	"solid_opaque.vert",
 	"fullscreen.vert",
 	"sdf.frag",
 	"sdf_rich.frag",
+	"solid_opaque.frag",
 	"glyph_mask.frag",
 	"glyph_color.frag",
 	"glyph_subpixel.frag",

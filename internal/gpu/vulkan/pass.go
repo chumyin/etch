@@ -112,23 +112,36 @@ func (r *Renderer) renderPassGraph(
 
 		if pn.Kind == scene.PassRoot {
 			r.dirtyRects = rootDirty
-			r.beginDynamicRenderingRect(cmd, rootTarget.vw, rootTarget.stencilVW, rootTarget.w, rootTarget.h, rootRenderArea, rootLoad, vkAttachmentLoadOpClear)
+			rtInfo := rootTarget
+			if rtInfo.needDepth && pn.EarlyZTotalPrims > 0 {
+				rtInfo.depthStep = 0.5 / float32(pn.EarlyZTotalPrims+2)
+			} else {
+				rtInfo.needDepth = false
+				rtInfo.depthVW = 0
+			}
+			r.beginDynamicRenderingRect(cmd, rtInfo.vw, rtInfo.depthVW, rtInfo.stencilVW, rtInfo.w, rtInfo.h, rootRenderArea, rootLoad, vkAttachmentLoadOpClear)
 			st := vkBatchState{}
-			if rootTarget.stencilVW != 0 {
+			if rtInfo.stencilVW != 0 {
 				st.stBase = stencilModeDisabled
 			}
 			if rootLoad == vkAttachmentLoadOpLoad {
 				r.clearDirtyColorRects(cmd)
 			}
+			useEarlyZ := plan.Flags&scene.PlanHasOpaqueEarlyZ != 0 && rtInfo.needDepth
 			for i := range ops {
 				op := &ops[i]
 				if op.Kind == scene.OpDrawBatches {
 					batches := plan.Batches[op.BatchStart : op.BatchStart+op.BatchCount]
-					if err := r.encodeBatches(cmd, rootTarget, &st, batches, plan, res, scale, frame, damageUnion, stats); err != nil {
+					rtInfo.orders = nil
+					if useEarlyZ && op.EarlyZCount > 0 {
+						batches = plan.EarlyZBatches[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
+						rtInfo.orders = plan.EarlyZOrders[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
+					}
+					if err := r.encodeBatches(cmd, rtInfo, &st, batches, plan, res, scale, frame, damageUnion, stats); err != nil {
 						return err
 					}
 				} else {
-					if err := r.encodeCompositePass(cmd, rootTarget, &st, op, plan, frame, stats); err != nil {
+					if err := r.encodeCompositePass(cmd, rtInfo, &st, op, plan, frame, stats); err != nil {
 						return err
 					}
 				}
@@ -160,8 +173,21 @@ func (r *Renderer) renderPassGraph(
 		rt.tex.layout = vkImageLayoutColorAttachmentOptimal
 
 		needSt := passNeedsStencil(plan, ops)
-		var stTex vkTex
-		if needSt {
+		needPassDepth := plan.Flags&scene.PlanHasOpaqueEarlyZ != 0 && r.dev.depthStencilFmt != 0 && pn.EarlyZTotalPrims > 0
+		var stTex, dsTex vkTex
+		if needPassDepth {
+			dsTex = r.ensurePassRTDepthStencil(rtIdx)
+			if dsTex.img != 0 && dsTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
+				cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, dsTex.img, stencilAspectMask(r.dev.depthStencilFmt),
+					dsTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
+					0, vkAccessDepthStencilReadBit|vkAccessDepthStencilWriteBit,
+					vkPipelineStageTopOfPipeBit, vkPipelineStageEarlyFragmentTestsBit)
+				r.passRTs[rtIdx].depthStencil.layout = vkImageLayoutDepthStencilAttachmentOptimal
+			}
+			if needSt {
+				stTex = dsTex
+			}
+		} else if needSt {
 			stTex = r.ensurePassRTStencil(rtIdx)
 			if stTex.img != 0 && stTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
 				cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, stTex.img, stencilAspectMask(r.dev.stencilFmt),
@@ -181,6 +207,8 @@ func (r *Renderer) renderPassGraph(
 			ds:             rt.tex.descSet,
 			stencilVW:      stTex.view,
 			stencilImg:     stTex.img,
+			depthVW:        dsTex.view,
+			depthImg:       dsTex.img,
 			w:              pw,
 			h:              ph,
 			origX:          pn.BoundsPx.Min.X,
@@ -188,8 +216,12 @@ func (r *Renderer) renderPassGraph(
 			canSample:      true,
 			canTransferSrc: true,
 			needStencil:    stTex.view != 0,
+			needDepth:      dsTex.view != 0,
 		}
-		r.beginDynamicRenderingArea(cmd, t.vw, t.stencilVW, pw, ph, vkAttachmentLoadOpClear, vkAttachmentLoadOpClear)
+		if t.needDepth {
+			t.depthStep = 0.5 / float32(pn.EarlyZTotalPrims+2)
+		}
+		r.beginDynamicRenderingArea(cmd, t.vw, t.depthVW, t.stencilVW, pw, ph, vkAttachmentLoadOpClear, vkAttachmentLoadOpClear)
 		st := vkBatchState{}
 		if t.stencilVW != 0 {
 			st.stBase = stencilModeDisabled
@@ -198,6 +230,11 @@ func (r *Renderer) renderPassGraph(
 			op := &ops[i]
 			if op.Kind == scene.OpDrawBatches {
 				batches := plan.Batches[op.BatchStart : op.BatchStart+op.BatchCount]
+				t.orders = nil
+				if t.needDepth && op.EarlyZCount > 0 {
+					batches = plan.EarlyZBatches[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
+					t.orders = plan.EarlyZOrders[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
+				}
 				if err := r.encodeBatches(cmd, t, &st, batches, plan, res, scale, frame, pn.BoundsPx, stats); err != nil {
 					return err
 				}
@@ -308,12 +345,16 @@ func (r *Renderer) encodeCompositePass(
 				vkOffset3D{}, uint32(localOp.Dx()), uint32(localOp.Dy()),
 			)
 			snapTex.layout = vkImageLayoutShaderReadOnlyOptimal
-			r.beginDynamicRenderingRect(cmd, t.vw, t.stencilVW, t.w, t.h, r.curRenderArea, vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear)
+			r.beginDynamicRenderingRect(cmd, t.vw, t.depthVW, t.stencilVW, t.w, t.h, r.curRenderArea, vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear)
 			st.resetAfterReopen()
 		}
 	}
 
-	pso, err := r.pipeline(kind, st.stBase)
+	dm := uint8(depthModeNone)
+	if t.needDepth {
+		dm = depthModeAttDisabled
+	}
+	pso, err := r.pipelineDepth(kind, st.stBase, dm)
 	if err != nil {
 		return err
 	}
@@ -445,44 +486,47 @@ func (r *Renderer) encodeBatches(
 		start := batch.Range.Start
 		count := batch.Range.Count
 		shader := batch.Shader
+		isOpaque := t.needDepth && batch.Flags&scene.BatchFlagOpaque != 0
 
 		var texDS vkDescriptorSet
 		var texDSNearest vkDescriptorSet
 		hasMixedImageSampler := false
-		switch shader {
-		case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderGlyphSubpixel:
-			texDS = r.store.atlasDescriptor(batch.AtlasKind, atlas.PageID(batch.AtlasPage))
-		case scene.ShaderClipMask:
-			texDS = r.store.atlasDescriptor(scene.AtlasShape, atlas.PageID(batch.AtlasPage))
-		case scene.ShaderImage:
-			imgID := uint16(batch.AtlasPage)
-			baseDS := r.store.imageDescriptor(imgID)
-			if baseDS != 0 {
-				endPrim := min(int(start+count), len(plan.Primitives))
-				firstNearest := false
-				if int(start) < endPrim {
-					firstNearest = plan.Primitives[start].Flags&scene.PrimFlagFilterNearest != 0
-					for pIdx := int(start) + 1; pIdx < endPrim; pIdx++ {
-						if (plan.Primitives[pIdx].Flags&scene.PrimFlagFilterNearest != 0) != firstNearest {
-							hasMixedImageSampler = true
-							break
+		if !isOpaque {
+			switch shader {
+			case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderGlyphSubpixel:
+				texDS = r.store.atlasDescriptor(batch.AtlasKind, atlas.PageID(batch.AtlasPage))
+			case scene.ShaderClipMask:
+				texDS = r.store.atlasDescriptor(scene.AtlasShape, atlas.PageID(batch.AtlasPage))
+			case scene.ShaderImage:
+				imgID := uint16(batch.AtlasPage)
+				baseDS := r.store.imageDescriptor(imgID)
+				if baseDS != 0 {
+					endPrim := min(int(start+count), len(plan.Primitives))
+					firstNearest := false
+					if int(start) < endPrim {
+						firstNearest = plan.Primitives[start].Flags&scene.PrimFlagFilterNearest != 0
+						for pIdx := int(start) + 1; pIdx < endPrim; pIdx++ {
+							if (plan.Primitives[pIdx].Flags&scene.PrimFlagFilterNearest != 0) != firstNearest {
+								hasMixedImageSampler = true
+								break
+							}
 						}
 					}
-				}
-				if hasMixedImageSampler {
-					texDS = baseDS
-					texDSNearest = r.store.imageDescriptorNearest(imgID)
-				} else if firstNearest {
-					texDS = r.store.imageDescriptorNearest(imgID)
-				} else {
-					texDS = baseDS
+					if hasMixedImageSampler {
+						texDS = baseDS
+						texDSNearest = r.store.imageDescriptorNearest(imgID)
+					} else if firstNearest {
+						texDS = r.store.imageDescriptorNearest(imgID)
+					} else {
+						texDS = baseDS
+					}
 				}
 			}
-		}
-		if (shader == scene.ShaderGlyphMask || shader == scene.ShaderGlyphColor ||
-			shader == scene.ShaderGlyphSubpixel || shader == scene.ShaderImage ||
-			shader == scene.ShaderClipMask) && texDS == 0 {
-			continue
+			if (shader == scene.ShaderGlyphMask || shader == scene.ShaderGlyphColor ||
+				shader == scene.ShaderGlyphSubpixel || shader == scene.ShaderImage ||
+				shader == scene.ShaderClipMask) && texDS == 0 {
+				continue
+			}
 		}
 
 		hasBatchArea := false
@@ -496,9 +540,23 @@ func (r *Renderer) encodeBatches(
 			continue
 		}
 
-		kind := psoKindForClass(shader)
-		if shader == scene.ShaderImage && r.store.imageIsA8(uint16(batch.AtlasPage)) {
-			kind = psoImageA8
+		var kind psoKind
+		if isOpaque {
+			kind = psoSolidOpaque
+		} else {
+			kind = psoKindForClass(shader)
+			if shader == scene.ShaderImage && r.store.imageIsA8(uint16(batch.AtlasPage)) {
+				kind = psoImageA8
+			}
+		}
+
+		if t.needDepth && i < len(t.orders) {
+			r.fu.depthOrder = float32(t.orders[i])
+			r.fu.depthStep = t.depthStep
+			r.fu.baseInstance = start
+			r.fu.revEnd = start + count - 1
+		} else {
+			r.fu.depthStep = 0
 		}
 
 		pl := r.dev.pipelineLayoutForKind(kind)
@@ -511,7 +569,7 @@ func (r *Renderer) encodeBatches(
 			r.bindSlabs(cmd, r.curSlot, pl)
 			st.slabsBound = true
 			st.boundHasClipMask = hasClipMask
-		} else if hasClipMask != st.boundHasClipMask {
+		} else if hasClipMask != st.boundHasClipMask || (t.needDepth && i < len(t.orders)) {
 			r.fu.flags = hasClipMask
 			r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
 				vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.fu), uintptr(unsafe.Pointer(&r.fu)))
@@ -525,7 +583,15 @@ func (r *Renderer) encodeBatches(
 		}
 
 		drawStMode := st.stBase
-		if batch.Clip == scene.ClipStencil && t.stencilVW != 0 {
+		drawDepthMode := uint8(depthModeNone)
+		if t.needDepth {
+			if isOpaque {
+				drawDepthMode = depthModeOpaqueWrite
+			} else {
+				drawDepthMode = depthModeTranslucentTest
+			}
+		}
+		if !isOpaque && batch.Clip == scene.ClipStencil && t.stencilVW != 0 {
 			if !st.hasActiveStencil || batch.LayerID != st.activeStencilLayer {
 				st.curStencilRef++
 				if st.curStencilRef > 255 {
@@ -539,7 +605,11 @@ func (r *Renderer) encodeBatches(
 			if kind == psoSDF || kind == psoSDFRich {
 				stKind = psoStencilWriteSDF
 			}
-			stPSO, err := r.pipeline(stKind, stencilModeDisabled)
+			stDepthMode := uint8(depthModeNone)
+			if t.needDepth {
+				stDepthMode = depthModeAttDisabled
+			}
+			stPSO, err := r.pipelineDepth(stKind, stencilModeDisabled, stDepthMode)
 			if err != nil {
 				return err
 			}
@@ -550,7 +620,7 @@ func (r *Renderer) encodeBatches(
 			drawStMode = stencilModeTestEqual
 		}
 
-		pso, err := r.pipeline(kind, drawStMode)
+		pso, err := r.pipelineDepth(kind, drawStMode, drawDepthMode)
 		if err != nil {
 			return err
 		}

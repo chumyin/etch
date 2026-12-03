@@ -198,6 +198,7 @@ const (
 	vkPolygonModeFill                = 0
 	vkCullModeNone                   = 0
 	vkFrontFaceCounterClockwise      = 0
+	vkCompareOpLess                  = 1
 	vkCompareOpEqual                 = 2
 	vkCompareOpAlways                = 7
 	vkStencilOpKeep                  = 0

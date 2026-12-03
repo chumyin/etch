@@ -12,12 +12,14 @@ import (
 var (
 	fnSetDrawableSize func(obj, sel uintptr, w, h float64)
 	fnSetClearColor   func(obj, sel uintptr, r, g, b, a float64)
+	fnSetClearDepth   func(obj, sel uintptr, d float64)
 )
 
 func init() {
 	// CGSize (2x float64) and MTLClearColor (4x float64) are HFAs on arm64 (d0..d3).
 	purego.RegisterFunc(&fnSetDrawableSize, msgSendAddr)
 	purego.RegisterFunc(&fnSetClearColor, msgSendAddr)
+	purego.RegisterFunc(&fnSetClearDepth, msgSendAddr)
 }
 
 func setLayerDrawableSize(layer id, w, h float64) {
@@ -26,6 +28,10 @@ func setLayerDrawableSize(layer id, w, h float64) {
 
 func (c *callScratch) setClearColor(att id, r, g, b, a float64) {
 	fnSetClearColor(uintptr(att), uintptr(selSetClearColor), r, g, b, a)
+}
+
+func (c *callScratch) setClearDepth(att id, d float64) {
+	fnSetClearDepth(uintptr(att), uintptr(selSetClearDepth), d)
 }
 
 func (c *callScratch) setViewport(enc id, vp mtlViewport) {

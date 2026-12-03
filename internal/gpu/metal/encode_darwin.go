@@ -25,6 +25,10 @@ type frameUniforms struct {
 	passOriginY  float32
 	stopCount    uint32
 	xform3DCount uint32
+	depthOrder   float32
+	depthStep    float32
+	baseInstance uint32
+	revEnd       uint32
 }
 
 type metalBatchState struct {
@@ -40,10 +44,12 @@ type metalBatchState struct {
 	lastScissor      mtlScissorRect
 	hasScissor       bool
 	encHasStencil    bool
+	encHasDepth      bool
 }
 
-func (st *metalBatchState) reset(encHasStencil bool, dssDisabled id) {
+func (st *metalBatchState) reset(encHasStencil, encHasDepth bool, dssDisabled id) {
 	st.encHasStencil = encHasStencil
+	st.encHasDepth = encHasDepth
 	st.buffersBound = false
 	st.boundPSO = 0
 	st.boundTex = 0
@@ -75,12 +81,16 @@ func (st *metalBatchState) setScissorRect(cs *callScratch, enc id, area image.Re
 }
 
 func (r *Renderer) clearDirtyRects(enc id, targetW, targetH int, st *metalBatchState) error {
-	clearPSO, err := r.pipeline(psoClear, st.encHasStencil)
+	clearPSO, err := r.pipelineDepth(psoClear, st.encHasStencil, st.encHasDepth)
 	if err != nil {
 		return err
 	}
 	r.cs.msg1(enc, selSetRenderPipelineState, uintptr(clearPSO))
 	st.boundPSO = clearPSO
+	if (st.encHasStencil || st.encHasDepth) && st.boundDSS != r.dev.dssDisabled {
+		r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
+		st.boundDSS = r.dev.dssDisabled
+	}
 	if !st.hasScissor {
 		st.lastScissor = mtlScissorRect{X: 0, Y: 0, Width: uint64(targetW), Height: uint64(targetH)}
 		st.hasScissor = true
@@ -179,7 +189,7 @@ func (r *Renderer) encodeBatches(
 					return 0, err
 				}
 				r.curEnc = enc
-				st.reset(t.needStencil, r.dev.dssDisabled)
+				st.reset(t.needStencil, t.needDepth, r.dev.dssDisabled)
 				stats.BlurPasses++
 				stats.Draws++
 				stats.Instances++
@@ -187,39 +197,54 @@ func (r *Renderer) encodeBatches(
 			continue
 		}
 
-		kind := psoKindForClass(batch.Shader)
+		isOpaque := t.needDepth && batch.Flags&scene.BatchFlagOpaque != 0
+		var kind psoKind
 		var tex id
-		switch batch.Shader {
-		case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderGlyphSubpixel:
-			tex = r.store.atlasTexture(batch.AtlasKind, uint16(batch.AtlasPage))
-		case scene.ShaderClipMask:
-			tex = r.store.atlasTexture(scene.AtlasShape, uint16(batch.AtlasPage))
-		case scene.ShaderImage:
-			tex = r.store.imageTexture(uint16(batch.AtlasPage))
-		}
-		if (batch.Shader == scene.ShaderGlyphMask || batch.Shader == scene.ShaderGlyphColor ||
-			batch.Shader == scene.ShaderGlyphSubpixel || batch.Shader == scene.ShaderImage ||
-			batch.Shader == scene.ShaderClipMask) && tex == 0 {
-			continue
+		if isOpaque {
+			kind = psoSolidOpaque
+		} else {
+			kind = psoKindForClass(batch.Shader)
+			switch batch.Shader {
+			case scene.ShaderGlyphMask, scene.ShaderGlyphColor, scene.ShaderGlyphSubpixel:
+				tex = r.store.atlasTexture(batch.AtlasKind, uint16(batch.AtlasPage))
+			case scene.ShaderClipMask:
+				tex = r.store.atlasTexture(scene.AtlasShape, uint16(batch.AtlasPage))
+			case scene.ShaderImage:
+				tex = r.store.imageTexture(uint16(batch.AtlasPage))
+			}
+			if (batch.Shader == scene.ShaderGlyphMask || batch.Shader == scene.ShaderGlyphColor ||
+				batch.Shader == scene.ShaderGlyphSubpixel || batch.Shader == scene.ShaderImage ||
+				batch.Shader == scene.ShaderClipMask) && tex == 0 {
+				continue
+			}
 		}
 
 		runStart := batch.Range.Start
 		runCount := batch.Range.Count
 
-		useStencil := batch.Clip == scene.ClipStencil && t.stencilTex != 0
+		useStencil := !isOpaque && batch.Clip == scene.ClipStencil && t.stencilTex != 0
 		if useStencil {
 			if !st.encHasStencil || ((!st.hasStencilLayer || batch.LayerID != st.lastStencilLayer) && st.stencilRef == 255) {
 				r.cs.msg0(enc, selEndEncoding)
 				r.curEnc = 0
-				enc = r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex)
+				enc = r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex, t.depthTex)
 				if enc == 0 {
 					return 0, fmt.Errorf("metal: failed to reopen stencil render encoder")
 				}
 				r.curEnc = enc
-				st.reset(true, r.dev.dssDisabled)
+				st.reset(true, t.needDepth, r.dev.dssDisabled)
 				st.lastScissor = fullScissor
 				st.hasScissor = true
 			}
+		}
+
+		if t.needDepth && i < len(t.orders) {
+			r.fu.depthOrder = float32(t.orders[i])
+			r.fu.depthStep = t.depthStep
+			r.fu.baseInstance = runStart
+			r.fu.revEnd = runStart + runCount - 1
+		} else {
+			r.fu.depthStep = 0
 		}
 
 		if !st.buffersBound {
@@ -232,6 +257,8 @@ func (r *Renderer) encodeBatches(
 			st.buffersBound = true
 			st.boundClipTex = r.store.whiteTex
 			st.boundHasClipMask = hasClipMask
+		} else if t.needDepth && i < len(t.orders) {
+			r.cs.msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 4)
 		}
 		if clipTex != 0 && clipTex != st.boundClipTex {
 			r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)
@@ -243,15 +270,20 @@ func (r *Renderer) encodeBatches(
 			st.boundHasClipMask = hasClipMask
 		}
 
-		hasClip := batch.Clip != scene.ClipNone || layer.ClipTier() != scene.ClipNone || layer.HasClipChain()
-		pso, err := r.pipelineClip(kind, st.encHasStencil, hasClip)
+		hasClip := !isOpaque && (batch.Clip != scene.ClipNone || layer.ClipTier() != scene.ClipNone || layer.HasClipChain())
+		pso, err := r.pipelineDepthClip(kind, st.encHasStencil, st.encHasDepth, hasClip)
 		if err != nil {
 			return 0, err
 		}
 
-		// Handle Memoryless stencil pass when layer uses ClipStencil.
-		if useStencil {
-			stWritePSO, err := r.pipeline(psoStencilWrite, true)
+		// Handle Memoryless stencil and Early-Z depth state transitions.
+		if isOpaque {
+			if st.boundDSS != r.dev.dssOpaqueWrite {
+				r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssOpaqueWrite))
+				st.boundDSS = r.dev.dssOpaqueWrite
+			}
+		} else if useStencil {
+			stWritePSO, err := r.pipelineDepthClip(psoStencilWrite, true, st.encHasDepth, false)
 			if err != nil {
 				return 0, err
 			}
@@ -282,11 +314,21 @@ func (r *Renderer) encodeBatches(
 					uintptr(runStart),
 				)
 			}
-			r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssStencilTest))
-			st.boundDSS = r.dev.dssStencilTest
-		} else if st.boundDSS != r.dev.dssDisabled {
-			r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
-			st.boundDSS = r.dev.dssDisabled
+			wantDSS := r.dev.dssStencilTest
+			if st.encHasDepth {
+				wantDSS = r.dev.dssTranslucentStencilTest
+			}
+			r.cs.msg1(enc, selSetDepthStencilState, uintptr(wantDSS))
+			st.boundDSS = wantDSS
+		} else {
+			wantDSS := r.dev.dssDisabled
+			if st.encHasDepth {
+				wantDSS = r.dev.dssTranslucentTest
+			}
+			if st.boundDSS != wantDSS {
+				r.cs.msg1(enc, selSetDepthStencilState, uintptr(wantDSS))
+				st.boundDSS = wantDSS
+			}
 		}
 
 		if pso != st.boundPSO {

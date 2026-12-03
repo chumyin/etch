@@ -15,6 +15,7 @@ type psoKind uint8
 const (
 	psoSDF psoKind = iota
 	psoSDFRich
+	psoSolidOpaque
 	psoGlyphMask
 	psoGlyphColor
 	psoGlyphSubpixel
@@ -31,17 +32,23 @@ const (
 )
 
 const (
-	psoKindCount = 15
+	psoKindCount = 16
 
 	stencilModeNone      = 0 // no stencil attachment in pass
 	stencilModeDisabled  = 1 // stencil attachment present, stencil test disabled
 	stencilModeTestEqual = 2 // stencil attachment present, compare EQUAL
+
+	depthModeNone            = 0 // no depth attachment in pass
+	depthModeOpaqueWrite     = 1 // depth test LESS, write ON
+	depthModeTranslucentTest = 2 // depth test LESS, write OFF
+	depthModeAttDisabled     = 3 // depth attachment present, test/write OFF
 )
 
 type psoKey struct {
 	kind        psoKind
 	colorFmt    uint32
 	stencilMode uint8
+	depthMode   uint8
 }
 
 func (d *Device) loadShaderModule(cs *callScratch, name string) (vkShaderModule, error) {
@@ -138,7 +145,7 @@ func (d *Device) initPipelineResources() error {
 	framePCR := vkPushConstantRange{
 		StageFlags: vkShaderStageVertexBit | vkShaderStageFragmentBit,
 		Offset:     0,
-		Size:       48,
+		Size:       64,
 	}
 	blurPCR := vkPushConstantRange{
 		StageFlags: vkShaderStageFragmentBit,
@@ -182,8 +189,8 @@ func (d *Device) initPipelineResources() error {
 	}
 
 	shaderNames := []string{
-		"quad.vert", "sdf.vert", "fullscreen.vert",
-		"sdf.frag", "sdf_rich.frag", "glyph_mask.frag", "glyph_color.frag",
+		"quad.vert", "sdf.vert", "solid_opaque.vert", "fullscreen.vert",
+		"sdf.frag", "sdf_rich.frag", "solid_opaque.frag", "glyph_mask.frag", "glyph_color.frag",
 		"glyph_subpixel.frag", "glyph_subpixel_fallback.frag",
 		"image.frag", "clip_mask.frag",
 		"blur_downsample.frag", "blur_upsample.frag",
@@ -244,9 +251,9 @@ func psoKindForClass(c scene.ShaderClass) psoKind {
 	}
 }
 
-func fastPSOIndices(kind psoKind, colorFmt uint32, stencilMode uint8) (cfIdx, stIdx, kIdx int, ok bool) {
-	if int(kind) >= psoKindCount || int(stencilMode) >= 3 {
-		return 0, 0, 0, false
+func fastPSOIndices(kind psoKind, colorFmt uint32, stencilMode, depthMode uint8) (cfIdx, stIdx, dmIdx, kIdx int, ok bool) {
+	if int(kind) >= psoKindCount || int(stencilMode) >= 3 || int(depthMode) >= 4 {
+		return 0, 0, 0, 0, false
 	}
 	switch colorFmt {
 	case vkFormatB8G8R8A8Unorm:
@@ -256,9 +263,9 @@ func fastPSOIndices(kind psoKind, colorFmt uint32, stencilMode uint8) (cfIdx, st
 	case vkFormatR16G16B16A16Sfloat:
 		cfIdx = 2
 	default:
-		return 0, 0, 0, false
+		return 0, 0, 0, 0, false
 	}
-	return cfIdx, int(stencilMode), int(kind), true
+	return cfIdx, int(stencilMode), int(depthMode), int(kind), true
 }
 
 func (d *Device) pipelineLayoutForKind(kind psoKind) vkPipelineLayout {
@@ -310,6 +317,8 @@ func (d *Device) psoShaderSpec(kind psoKind) (vs, fs string, blend, dualSrc bool
 		return "sdf.vert", "sdf.frag", true, false, vkColorComponentAll
 	case psoSDFRich:
 		return "sdf.vert", "sdf_rich.frag", true, false, vkColorComponentAll
+	case psoSolidOpaque:
+		return "solid_opaque.vert", "solid_opaque.frag", false, false, vkColorComponentAll
 	case psoStencilWriteSDF:
 		return "sdf.vert", "stencil_write.frag", false, false, 0
 	default:
@@ -331,20 +340,24 @@ func (d *Device) pipelineForClass(c scene.ShaderClass, colorFmt uint32, stencilM
 }
 
 func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkPipeline, error) {
-	cfIdx, stIdx, kIdx, fastOK := fastPSOIndices(kind, colorFmt, stencilMode)
+	return d.pipelineDepth(kind, colorFmt, stencilMode, depthModeNone)
+}
+
+func (d *Device) pipelineDepth(kind psoKind, colorFmt uint32, stencilMode, depthMode uint8) (vkPipeline, error) {
+	cfIdx, stIdx, dmIdx, kIdx, fastOK := fastPSOIndices(kind, colorFmt, stencilMode, depthMode)
 	if fastOK {
-		if pso := vkPipeline(d.psoFast[cfIdx][stIdx][kIdx].Load()); pso != 0 {
+		if pso := vkPipeline(d.psoFast[cfIdx][stIdx][dmIdx][kIdx].Load()); pso != 0 {
 			return pso, nil
 		}
 	}
 
-	key := psoKey{kind: kind, colorFmt: colorFmt, stencilMode: stencilMode}
+	key := psoKey{kind: kind, colorFmt: colorFmt, stencilMode: stencilMode, depthMode: depthMode}
 	d.psoMu.RLock()
 	pso, ok := d.psos[key]
 	d.psoMu.RUnlock()
 	if ok {
 		if fastOK {
-			d.psoFast[cfIdx][stIdx][kIdx].Store(uintptr(pso))
+			d.psoFast[cfIdx][stIdx][dmIdx][kIdx].Store(uintptr(pso))
 		}
 		return pso, nil
 	}
@@ -353,7 +366,7 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 	defer d.psoMu.Unlock()
 	if pso, ok = d.psos[key]; ok {
 		if fastOK {
-			d.psoFast[cfIdx][stIdx][kIdx].Store(uintptr(pso))
+			d.psoFast[cfIdx][stIdx][dmIdx][kIdx].Store(uintptr(pso))
 		}
 		return pso, nil
 	}
@@ -445,9 +458,31 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 	ds := vkPipelineDepthStencilStateCreateInfo{
 		SType: vkStructureTypePipelineDepthStencilStateCreateInfo,
 	}
+	var depthFmt uint32
+	if depthMode != depthModeNone {
+		depthFmt = d.depthStencilFmt
+		switch depthMode {
+		case depthModeOpaqueWrite:
+			ds.DepthTestEnable = vkTrue
+			ds.DepthWriteEnable = vkTrue
+			ds.DepthCompareOp = vkCompareOpLess
+		case depthModeTranslucentTest:
+			ds.DepthTestEnable = vkTrue
+			ds.DepthWriteEnable = vkFalse
+			ds.DepthCompareOp = vkCompareOpLess
+		default:
+			ds.DepthTestEnable = vkFalse
+			ds.DepthWriteEnable = vkFalse
+			ds.DepthCompareOp = vkCompareOpAlways
+		}
+	}
 	var stencilFmt uint32
 	if stencilMode != stencilModeNone {
-		stencilFmt = d.stencilFmt
+		if depthMode != depthModeNone {
+			stencilFmt = d.depthStencilFmt
+		} else {
+			stencilFmt = d.stencilFmt
+		}
 		if kind == psoStencilWrite || kind == psoStencilWriteSDF {
 			ds.StencilTestEnable = vkTrue
 			op := vkStencilOpState{
@@ -515,6 +550,7 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 		SType:                   vkStructureTypePipelineRenderingCreateInfo,
 		ColorAttachmentCount:    1,
 		PColorAttachmentFormats: &fmtCopy,
+		DepthAttachmentFormat:   depthFmt,
 		StencilAttachmentFormat: stencilFmt,
 	}
 
@@ -545,7 +581,7 @@ func (d *Device) pipeline(kind psoKind, colorFmt uint32, stencilMode uint8) (vkP
 
 	d.psos[key] = outPSO
 	if fastOK {
-		d.psoFast[cfIdx][stIdx][kIdx].Store(uintptr(outPSO))
+		d.psoFast[cfIdx][stIdx][dmIdx][kIdx].Store(uintptr(outPSO))
 	}
 	return outPSO, nil
 }

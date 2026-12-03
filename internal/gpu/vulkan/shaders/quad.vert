@@ -72,7 +72,9 @@ void main() {
             float target_y_w = clip_dip.y * scale - u.pass_origin_y * clip_dip.w;
             float clip_x = (target_x_w / u.viewport_w) * 2.0 - clip_dip.w;
             float clip_y = (target_y_w / u.viewport_h) * 2.0 - clip_dip.w;
-            float clip_z = 0.5 * (clip_dip.w - 1e-3);
+            float clip_z = (u.depth_step > 0.0)
+                ? ((1.0 - (u.depth_order + float(iid - u.base_instance) + 1.0) * u.depth_step) * clip_dip.w)
+                : (0.5 * (clip_dip.w - 1e-3));
 
             gl_Position = vec4(clip_x, clip_y, clip_z, clip_dip.w);
             v_local_px = vec2(lx * scale, ly * scale);
@@ -113,7 +115,8 @@ void main() {
     float ndc_x = (target_px.x / u.viewport_w) * 2.0 - 1.0;
     float ndc_y = (target_px.y / u.viewport_h) * 2.0 - 1.0;
 
-    gl_Position = vec4(ndc_x, ndc_y, 0.0, 1.0);
+    float out_z = (u.depth_step > 0.0) ? (1.0 - (u.depth_order + float(iid - u.base_instance) + 1.0) * u.depth_step) : 0.0;
+    gl_Position = vec4(ndc_x, ndc_y, out_z, 1.0);
     v_local_px = vec2(lx * scale, ly * scale);
     v_world_px = world_px;
     v_norm_uv = vec2(
