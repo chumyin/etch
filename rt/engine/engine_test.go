@@ -519,6 +519,163 @@ func TestSurfaceResidencyTimerZeroAllocAndDetach(t *testing.T) {
 	}
 }
 
+func TestSurfaceResidencyTimerStaleFireRace(t *testing.T) {
+	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	defer rt.Close()
+
+	var postCalls atomic.Int32
+	var nowNS atomic.Int64
+	nowNS.Store(int64(time.Second))
+
+	surf := NewSurface(SurfaceOptions{
+		Runtime:  rt,
+		Renderer: software.NewRenderer(32, 32, 1),
+		Now:      func() time.Duration { return time.Duration(nowNS.Load()) },
+	})
+	defer surf.Detach()
+
+	surf.AttachTarget(SurfaceTarget{
+		InitialWidth:  32,
+		InitialHeight: 32,
+		InitialScale:  1,
+		Post: func(fn func()) {
+			postCalls.Add(1)
+			fn()
+		},
+	})
+
+	// Schedule a timer at gen0, then simulate an already-fired callback from gen0
+	// arriving after scheduleResidencyTimer cancelled or superseded it.
+	surf.scheduleResidencyTimer(5 * time.Second)
+	surf.timerMu.Lock()
+	staleGen := surf.timerGen
+	surf.timerMu.Unlock()
+
+	// Supersede by cancelling (nextCheck <= 0) when timer is already stopped/cancelled,
+	// or bumping generation as happens when Stop() returns false.
+	surf.timerMu.Lock()
+	surf.timerGen++
+	curGen := surf.timerGen
+	surf.timerMu.Unlock()
+
+	// Stale callback must not clear timerActive or post EvalResidency.
+	surf.onResidencyTimer(staleGen)
+	if postCalls.Load() != 0 {
+		t.Fatalf("stale timer generation posted %d times, want 0", postCalls.Load())
+	}
+	surf.timerMu.Lock()
+	active := surf.timerActive
+	surf.timerMu.Unlock()
+	if !active {
+		t.Fatal("stale timer callback cleared timerActive for newer generation")
+	}
+
+	// Current generation callback fires cleanly and posts EvalResidency.
+	surf.onResidencyTimer(curGen)
+	if postCalls.Load() != 1 {
+		t.Fatalf("current timer generation posted %d times, want 1", postCalls.Load())
+	}
+
+	// Exercise real concurrent timer expiry + rescheduling + cancellation under -race.
+	for i := range 20 {
+		nowNS.Add(int64(200 * time.Millisecond))
+		surf.scheduleResidencyTimer(time.Millisecond)
+		if i%2 == 0 {
+			nowNS.Add(int64(200 * time.Millisecond))
+			surf.scheduleResidencyTimer(500 * time.Millisecond)
+		} else {
+			surf.scheduleResidencyTimer(0)
+		}
+	}
+}
+
+func TestSurfaceAttachClosedRuntimeCleansConnAndDetachIsIdempotent(t *testing.T) {
+	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	rt.Close()
+
+	var detachCalls int
+	surf := NewSurface(SurfaceOptions{
+		Runtime:          rt,
+		NoResidencyTimer: true,
+		Callbacks: Callbacks{
+			OnFit:    func(*Surface) bool { return true },
+			OnDetach: func(*Surface) { detachCalls++ },
+		},
+	})
+	conn := &content.Conn{Env: content.Env{Scale: 1}}
+	surf.AttachContent(conn)
+
+	if conn.Changed != nil || conn.Event != nil || conn.EnvChanged != nil || conn.Capture != nil || conn.Detach != nil || conn.Fit != nil {
+		t.Fatal("AttachContent against closed Runtime left dangling conn callbacks")
+	}
+	if surf.attachedConn() != nil {
+		t.Fatal("AttachContent against closed Runtime left conn attached")
+	}
+	if detachCalls != 1 {
+		t.Fatalf("expected OnDetach once on failed AttachContent, got %d", detachCalls)
+	}
+	surf.Detach()
+	if detachCalls != 1 {
+		t.Fatalf("expected Detach to be idempotent, got %d calls", detachCalls)
+	}
+
+	// Nil Surface guards must be safe across lifecycle/frame/residency entrypoints.
+	var nilSurf *Surface
+	nilSurf.AttachContent(&content.Conn{})
+	nilSurf.AttachTarget(SurfaceTarget{})
+	nilSurf.DispatchEvent(geom.SurfaceEvent{Kind: geom.PointerMove})
+	nilSurf.StepFrame(geom.SurfaceEvent{})
+	nilSurf.SetEnv(geom.Env{}, 0)
+	nilSurf.RequestFrame(probe.WakeExplicit)
+	nilSurf.EvalResidency()
+	nilSurf.MemoryWarning()
+	nilSurf.ClearMemoryWarning()
+	if w, h, px := nilSurf.Capture(); w != 0 || h != 0 || px != nil {
+		t.Fatalf("nil Surface.Capture() = (%d,%d,%v), want (0,0,nil)", w, h, px)
+	}
+	nilSurf.Detach()
+
+	// Detaching inside SyncCompositor must abort renderFrame before OnReady / OnAccess.
+	rt2 := NewRuntime(RuntimeOptions{Backend: "software"})
+	defer rt2.Close()
+	var readyCalled, accessCalled bool
+	var s2 *Surface
+	s2 = NewSurface(SurfaceOptions{
+		Runtime:          rt2,
+		Renderer:         software.NewRenderer(32, 32, 1),
+		NoResidencyTimer: true,
+		Callbacks: Callbacks{
+			OnBuild: func(s *Surface, dirty geom.DirtyScope) {
+				lid, _ := s.Scene().Layers().Alloc(scene.LayerDesc{
+					Parent:  0,
+					Flags:   scene.LayerVisible | scene.LayerPromoted,
+					Opacity: 1,
+				})
+				s.Scene().AllocChunk(lid, 0, []scene.Primitive{
+					scene.InlineRectPrimitive(lid, 0, 0, 16, 16, [4]float32{}, 0, scene.PackRGBA8(255, 0, 0, 255)),
+				})
+			},
+			OnAccess: func(*Surface) { accessCalled = true },
+		},
+	})
+	s2.AttachTarget(SurfaceTarget{
+		InitialWidth:  32,
+		InitialHeight: 32,
+		InitialScale:  1,
+		InitialEnv:    geom.Env{Scale: 1, AccessibilityOn: true},
+		OnReady:       func() { readyCalled = true },
+		SyncCompositor: func([]geom.CompositorLayer) bool {
+			s2.Detach()
+			return true
+		},
+	})
+	s2.MarkDirty(geom.DirtyTree | geom.DirtyAccess)
+	s2.StepFrame(geom.SurfaceEvent{Timestamp: 16 * time.Millisecond})
+	if readyCalled || accessCalled {
+		t.Fatalf("expected OnReady/OnAccess skipped after Detach in SyncCompositor (ready=%v access=%v)", readyCalled, accessCalled)
+	}
+}
+
 func TestSurfaceMotionAndBindingOklabAuditParity(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("darwin Metal audit parity test requires darwin")
