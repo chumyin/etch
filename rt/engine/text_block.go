@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"slices"
+	"strings"
 
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
@@ -42,6 +43,7 @@ type TextBlockSpec struct {
 	CaretParam scene.ParamID
 	InlineRGBA uint32
 	Params     text.Params
+	Source     *text.Source
 	Shade      text.Shade
 	Opaque     bool
 	// JoinedRuns coalesces opaque glyphs sharing font into translation-invariant runs
@@ -49,7 +51,24 @@ type TextBlockSpec struct {
 	JoinedRuns bool
 }
 
-// TextBlock owns one retained text.Layout + ChunkID + ParamIDs inside a Surface.
+const (
+	docAutoThresholdBytes = 16 * 1024
+	defaultDocClipHeight  = float32(1200)
+)
+
+func shouldUseDocLayout(spec TextBlockSpec) bool {
+	if spec.Source != nil {
+		return true
+	}
+	p := spec.Params
+	return len(p.Text) >= docAutoThresholdBytes &&
+		strings.ContainsRune(p.Text, '\n') &&
+		p.MaxLines == 0 &&
+		p.Spans == "" &&
+		p.Width > 0
+}
+
+// TextBlock owns one retained text.Layout (or lazy text.DocLayout) + ChunkID + ParamIDs inside a Surface.
 // Editing text updates ONLY this TextBlock's ChunkID (zero root-tree rebuild), and
 // recoloring updates only ParamTable in zero relayout / zero allocations.
 type TextBlock struct {
@@ -58,6 +77,7 @@ type TextBlock struct {
 	sys        *text.System
 	spec       TextBlockSpec
 	layout     *text.Layout
+	doc        *text.DocLayout
 	selChunk   scene.ChunkID
 	chunk      scene.ChunkID
 	caretChunk scene.ChunkID
@@ -107,15 +127,145 @@ func NewTextBlock(s *Surface, spec TextBlockSpec) *TextBlock {
 	}
 }
 
+func (b *TextBlock) useDocLayout() bool {
+	return b != nil && (b.doc != nil || shouldUseDocLayout(b.spec))
+}
+
+func (b *TextBlock) activeWindow() (y0, y1 float32) {
+	if b.hasClipWin {
+		return b.clipY0, b.clipY1
+	}
+	return 0, defaultDocClipHeight
+}
+
+func (b *TextBlock) ensureDocLayout() *text.DocLayout {
+	if b == nil || !shouldUseDocLayout(b.spec) {
+		return nil
+	}
+	if b.doc == nil {
+		b.doc = text.NewDocLayout(b.sys, b.spec.Params, b.spec.Source)
+		b.layoutDirty = false
+		return b.doc
+	}
+	if b.doc.SyncSource() {
+		b.layout = nil
+		b.chunkDirty = true
+		b.overlayDirty = true
+	}
+	b.layoutDirty = false
+	return b.doc
+}
+
+// DocLayout returns the active lazy DocLayout when b is backed by a Source or
+// large multi-paragraph wrapped text, or nil for single-layout blocks.
+func (b *TextBlock) DocLayout() *text.DocLayout {
+	if b == nil || !shouldUseDocLayout(b.spec) {
+		return nil
+	}
+	return b.ensureDocLayout()
+}
+
 // ChunkID returns the retained scene ChunkID owned by b.
 func (b *TextBlock) ChunkID() scene.ChunkID { return b.chunk }
 
-// Layout returns the cached text.Layout (rebuilding first if invalidated).
+// Layout returns the cached text.Layout (lazily materializing if backed by DocLayout).
 func (b *TextBlock) Layout() *text.Layout {
+	if b == nil {
+		return nil
+	}
+	if shouldUseDocLayout(b.spec) {
+		doc := b.ensureDocLayout()
+		if doc == nil {
+			return nil
+		}
+		if b.layout == nil || b.layoutDirty || (doc.Source() != nil && doc.Source().Version() != doc.Version()) {
+			b.layout = doc.MaterializeLayout()
+			b.layoutDirty = false
+		}
+		return b.layout
+	}
 	if b.layoutDirty {
 		b.rebuildLayout()
 	}
 	return b.layout
+}
+
+// Size returns the block's layout width and height in DIPs. When backed by DocLayout,
+// it shapes only the active visible window and reads TotalHeight from the Fenwick index.
+func (b *TextBlock) Size() (w, h float32) {
+	if b == nil {
+		return 0, 0
+	}
+	if shouldUseDocLayout(b.spec) {
+		doc := b.ensureDocLayout()
+		if doc == nil {
+			return 0, 0
+		}
+		y0, y1 := b.activeWindow()
+		doc.EnsureWindow(y0, y1)
+		return doc.Width(), doc.TotalHeight()
+	}
+	l := b.Layout()
+	if l == nil {
+		return 0, 0
+	}
+	return l.Width, l.Height
+}
+
+// HasContent reports whether the block holds non-empty text.
+func (b *TextBlock) HasContent() bool {
+	if b == nil {
+		return false
+	}
+	if b.spec.Source != nil {
+		return b.spec.Source.ByteLen() > 0
+	}
+	if b.doc != nil && b.doc.Source() != nil {
+		return b.doc.Source().ByteLen() > 0
+	}
+	return b.spec.Params.Text != ""
+}
+
+// SetSource attaches or replaces a mutable text.Source backing b.
+func (b *TextBlock) SetSource(src *text.Source) {
+	if b == nil {
+		return
+	}
+	b.spec.Source = src
+	b.layout = nil
+	if src != nil {
+		if b.doc != nil {
+			b.doc.SetSource(src)
+		} else {
+			b.doc = text.NewDocLayout(b.sys, b.spec.Params, src)
+		}
+		b.layoutDirty = false
+	} else {
+		if shouldUseDocLayout(b.spec) {
+			b.doc = text.NewDocLayout(b.sys, b.spec.Params, nil)
+		} else {
+			b.doc = nil
+		}
+		b.layoutDirty = true
+	}
+	b.chunkDirty = true
+	b.overlayDirty = true
+	b.markPaintDirty()
+}
+
+// NotifySourceEdit syncs dirty paragraph edits from the attached Source into DocLayout
+// and marks only the retained chunks dirty for the next Sync.
+func (b *TextBlock) NotifySourceEdit() {
+	if b == nil {
+		return
+	}
+	if b.doc != nil {
+		b.doc.SyncSource()
+	}
+	b.layout = nil
+	b.chunkDirty = true
+	b.overlayDirty = true
+	b.markPaintDirty()
 }
 
 // LineAtRune delegates line lookup onto the cached Layout.
@@ -150,10 +300,13 @@ func (b *TextBlock) updateChunkLayers(layer scene.LayerID, z int32) {
 
 // SetText updates the block text (preserving layout params), dirtying only this block.
 func (b *TextBlock) SetText(s string) bool {
-	if b.spec.Params.Text == s && b.layout != nil && !b.layoutDirty {
+	if b.spec.Source == nil && b.spec.Params.Text == s && !b.layoutDirty && (b.layout != nil || b.doc != nil) {
 		return false
 	}
+	b.spec.Source = nil
 	b.spec.Params.Text = s
+	b.layout = nil
+	b.doc = nil
 	b.layoutDirty = true
 	b.chunkDirty = true
 	b.overlayDirty = true
@@ -163,11 +316,25 @@ func (b *TextBlock) SetText(s string) bool {
 
 // SetParams replaces the full text.Params (font/width/wrap/spans) and marks dirty.
 func (b *TextBlock) SetParams(p text.Params) {
-	if b.spec.Params == p && b.layout != nil && !b.layoutDirty {
+	if b.spec.Source == nil && b.spec.Params == p && !b.layoutDirty && (b.layout != nil || b.doc != nil) {
 		return
 	}
+	textChanged := b.spec.Params.Text != p.Text
 	b.spec.Params = p
-	b.layoutDirty = true
+	b.layout = nil
+	if shouldUseDocLayout(b.spec) {
+		if b.doc != nil {
+			docP := p
+			if !textChanged || b.spec.Source != nil {
+				docP.Text = ""
+			}
+			b.doc.SetParams(docP)
+		}
+		b.layoutDirty = false
+	} else {
+		b.doc = nil
+		b.layoutDirty = true
+	}
 	b.chunkDirty = true
 	b.overlayDirty = true
 	b.markPaintDirty()

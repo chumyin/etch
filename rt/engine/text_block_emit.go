@@ -24,9 +24,6 @@ func (b *TextBlock) Sync() bool {
 		b.overlayDirty = true
 		b.lastTextGen = textGen
 	}
-	if b.layoutDirty || b.layout == nil {
-		b.rebuildLayout()
-	}
 	scale := float32(1)
 	if b.surf != nil && b.surf.scale > 0 {
 		scale = b.surf.scale
@@ -38,6 +35,14 @@ func (b *TextBlock) Sync() bool {
 	if b.lastScale != scale || b.lastRepackEpoch != repackEpoch {
 		b.chunkDirty = true
 		b.overlayDirty = true
+	}
+
+	if b.useDocLayout() {
+		return b.syncDoc(scale, repackEpoch)
+	}
+
+	if b.layoutDirty || b.layout == nil {
+		b.rebuildLayout()
 	}
 	l := b.layout
 	hasSel := l != nil && len(l.Lines) > 0 && b.spec.SelParam != 0 && b.selEnd > b.selStart
@@ -83,6 +88,54 @@ func (b *TextBlock) Sync() bool {
 	return changed
 }
 
+func (b *TextBlock) syncDoc(scale float32, repackEpoch uint64) bool {
+	doc := b.ensureDocLayout()
+	if doc == nil {
+		return false
+	}
+	hasContent := doc.ParagraphCount() > 0
+	hasSel := hasContent && b.spec.SelParam != 0 && b.selEnd > b.selStart
+	hasBg := hasContent && len(b.bgSpans) > 0
+	hasOverlaySel := hasSel || hasBg
+	hasCaret := hasContent && b.caretShow && b.spec.CaretParam != 0
+	needGlyphs := b.chunkDirty || !b.chunk.Valid()
+	needOverlay := b.overlayDirty || (hasOverlaySel && !b.selChunk.Valid()) || (hasCaret && !b.caretChunk.Valid())
+	if !needGlyphs && !needOverlay {
+		return false
+	}
+	b.chunkDirty = false
+	b.overlayDirty = false
+	b.lastScale = scale
+	b.lastRepackEpoch = repackEpoch
+
+	y0, y1 := b.activeWindow()
+	doc.EnsureWindow(y0, y1)
+	changed := false
+
+	if needOverlay {
+		recheckGlyphs, ovChanged := b.syncDocSelectionOverlay(doc, y0, y1, hasBg, hasSel)
+		if recheckGlyphs {
+			needGlyphs = true
+		}
+		if ovChanged {
+			changed = true
+		}
+	}
+
+	if needGlyphs {
+		if b.syncDocGlyphChunk(doc, y0, y1, scale) {
+			needOverlay = true
+		}
+		changed = true
+	}
+
+	if needOverlay && b.syncDocCaretOverlay(doc, y0, y1, hasCaret) {
+		changed = true
+	}
+
+	return changed
+}
+
 func (b *TextBlock) visibleLineRange(l *text.Layout) (firstLine, lastLine int) {
 	if l == nil || len(l.Lines) == 0 {
 		return 0, 0
@@ -97,6 +150,34 @@ func (b *TextBlock) visibleLineRange(l *text.Layout) (firstLine, lastLine int) {
 		})
 	}
 	return firstLine, lastLine
+}
+
+func (b *TextBlock) commitSelectionPrims(selPrims []scene.Primitive, selBuf []text.Rect) (needGlyphs, changed bool) {
+	if b.selChunk.Valid() {
+		if !b.sc.UpdateChunk(b.selChunk, selPrims) {
+			b.selChunk = 0
+		}
+		changed = true
+	}
+	if !b.selChunk.Valid() && len(selPrims) > 0 {
+		b.selChunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, selPrims)
+		// Re-allocate glyph/caret chunks strictly after newly allocated selChunk.
+		if b.chunk.Valid() {
+			b.sc.FreeChunk(b.chunk)
+			b.chunk = 0
+			needGlyphs = true
+		}
+		if b.caretChunk.Valid() {
+			b.sc.FreeChunk(b.caretChunk)
+			b.caretChunk = 0
+		}
+		changed = true
+	}
+	if b.surf != nil {
+		b.surf.textSelScratch = selPrims[:0]
+		b.surf.textRectScratch = selBuf[:0]
+	}
+	return needGlyphs, changed
 }
 
 func (b *TextBlock) syncSelectionOverlay(l *text.Layout, firstLine, lastLine int, hasBg, hasSel bool) (needGlyphs, changed bool) {
@@ -148,31 +229,87 @@ func (b *TextBlock) syncSelectionOverlay(l *text.Layout, firstLine, lastLine int
 			selPrims = append(selPrims, scene.RectPrimitive(b.spec.Layer, rect.X+ox, rect.Y+oy, rect.W, rect.H, [4]float32{}, 0, b.spec.SelParam, 0))
 		}
 	}
-	if b.selChunk.Valid() {
-		if !b.sc.UpdateChunk(b.selChunk, selPrims) {
-			b.selChunk = 0
-		}
-		changed = true
+	return b.commitSelectionPrims(selPrims, selBuf)
+}
+
+func (b *TextBlock) syncDocSelectionOverlay(doc *text.DocLayout, y0, y1 float32, hasBg, hasSel bool) (needGlyphs, changed bool) {
+	var selPrims []scene.Primitive
+	var selBuf []text.Rect
+	if b.surf != nil {
+		selPrims = b.surf.textSelScratch[:0]
+		selBuf = b.surf.textRectScratch[:0]
 	}
-	if !b.selChunk.Valid() && len(selPrims) > 0 {
-		b.selChunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, selPrims)
-		// Re-allocate glyph/caret chunks strictly after newly allocated selChunk.
-		if b.chunk.Valid() {
-			b.sc.FreeChunk(b.chunk)
-			b.chunk = 0
-			needGlyphs = true
+	ox, oy := b.spec.OriginX, b.spec.OriginY
+	if hasBg {
+		bgIdx := 0
+		src := doc.Source()
+		doc.ForEachVisibleLine(y0, y1, func(lineIdx int, paraIdx int, paraY float32, line *text.Line) bool {
+			rStart, _ := src.ParagraphRuneRange(paraIdx)
+			lineStart, lineEnd := rStart+line.Start, rStart+line.End
+			for bgIdx < len(b.bgSpans) && b.bgSpans[bgIdx].End <= lineStart {
+				bgIdx++
+			}
+			for bi := bgIdx; bi < len(b.bgSpans) && b.bgSpans[bi].Start < lineEnd; bi++ {
+				sp := &b.bgSpans[bi]
+				r0, r1 := max(sp.Start, lineStart), min(sp.End, lineEnd)
+				if r1 <= r0 || (sp.Param == 0 && sp.InlineRGBA == 0) {
+					continue
+				}
+				prevLen := len(selBuf)
+				selBuf = doc.AppendLineRangeRects(selBuf, paraIdx, lineIdx, paraY, r0, r1)
+				for ri := prevLen; ri < len(selBuf); ri++ {
+					rect := selBuf[ri]
+					if rect.Y+rect.H+sp.PadY <= y0 || rect.Y-sp.PadY >= y1 {
+						continue
+					}
+					pr := scene.RectPrimitive(b.spec.Layer, rect.X+ox, rect.Y-sp.PadY+oy, rect.W, rect.H+2*sp.PadY, sp.Radii, 0, sp.Param, 0)
+					if sp.Param == 0 {
+						pr.InlineColor = sp.InlineRGBA
+						pr.Flags |= scene.PrimFlagInlineColor
+					}
+					selPrims = append(selPrims, pr)
+				}
+				selBuf = selBuf[:prevLen]
+			}
+			return true
+		})
+	}
+	if hasSel {
+		selBuf = doc.AppendSelection(selBuf[:0], b.selStart, b.selEnd, y0, y1)
+		for i := range selBuf {
+			rect := selBuf[i]
+			if rect.Y+rect.H <= y0 || rect.Y >= y1 {
+				continue
+			}
+			selPrims = append(selPrims, scene.RectPrimitive(b.spec.Layer, rect.X+ox, rect.Y+oy, rect.W, rect.H, [4]float32{}, 0, b.spec.SelParam, 0))
 		}
+	}
+	return b.commitSelectionPrims(selPrims, selBuf)
+}
+
+func (b *TextBlock) commitGlyphPrims(prims []scene.Primitive) (needOverlay bool) {
+	ox, oy := b.spec.OriginX, b.spec.OriginY
+	if ox != 0 || oy != 0 {
+		for i := range prims {
+			prims[i].Bounds[0] += ox
+			prims[i].Bounds[1] += oy
+		}
+	}
+	if !b.chunk.Valid() || !b.sc.UpdateChunk(b.chunk, prims) {
+		b.chunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, prims)
 		if b.caretChunk.Valid() {
 			b.sc.FreeChunk(b.caretChunk)
 			b.caretChunk = 0
+			needOverlay = true
 		}
-		changed = true
 	}
 	if b.surf != nil {
-		b.surf.textSelScratch = selPrims[:0]
-		b.surf.textRectScratch = selBuf[:0]
+		b.surf.textPrimScratch = prims[:0]
+		if b.surf.rt != nil && b.surf.rt.AtlasPool != nil && b.surf.rt.AtlasPool.Full() {
+			b.chunkDirty = true
+		}
 	}
-	return needGlyphs, changed
+	return needOverlay
 }
 
 func (b *TextBlock) syncGlyphChunk(l *text.Layout, firstLine, lastLine int, scale float32) (needOverlay bool) {
@@ -220,28 +357,80 @@ func (b *TextBlock) syncGlyphChunk(l *text.Layout, firstLine, lastLine int, scal
 			}
 		}
 	}
-	ox, oy := b.spec.OriginX, b.spec.OriginY
-	if ox != 0 || oy != 0 {
-		for i := range prims {
-			prims[i].Bounds[0] += ox
-			prims[i].Bounds[1] += oy
-		}
+	return b.commitGlyphPrims(prims)
+}
+
+func (b *TextBlock) syncDocGlyphChunk(doc *text.DocLayout, y0, y1, scale float32) (needOverlay bool) {
+	var prims []scene.Primitive
+	if b.surf != nil {
+		prims = b.surf.textPrimScratch[:0]
 	}
-	if !b.chunk.Valid() || !b.sc.UpdateChunk(b.chunk, prims) {
-		b.chunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, prims)
+	decIdx := 0
+	src := doc.Source()
+	doc.ForEachVisibleLine(y0, y1, func(lineIdx int, paraIdx int, paraY float32, line *text.Line) bool {
+		var runeOff int
+		if len(b.fgSpans) > 0 || len(b.decs) > 0 {
+			runeOff, _ = src.ParagraphRuneRange(paraIdx)
+		}
+		if b.spec.JoinedRuns && b.spec.Opaque && len(line.Glyphs) > 1 {
+			prims = b.appendJoinedLine(prims, line, runeOff, paraY, scale)
+		} else {
+			prims = doc.AppendLinePrimitives(prims, paraIdx, lineIdx, paraY, b.spec.Layer, b.spec.FgParam, b.spec.InlineRGBA, b.fgSpans, scale, b.spec.Shade, b.spec.Opaque)
+		}
+		if len(b.decs) == 0 {
+			return true
+		}
+		lineStart, lineEnd := runeOff+line.Start, runeOff+line.End
+		for decIdx < len(b.decs) && b.decs[decIdx].End <= lineStart {
+			decIdx++
+		}
+		for di := decIdx; di < len(b.decs) && b.decs[di].Start < lineEnd; di++ {
+			dec := &b.decs[di]
+			r0, r1 := max(dec.Start, lineStart), min(dec.End, lineEnd)
+			if r1 <= r0 {
+				continue
+			}
+			param := dec.Param
+			if param == 0 {
+				param = b.spec.FgParam
+			}
+			inSpan := false
+			runStart := 0
+			for k := range line.Glyphs {
+				gl := &line.Glyphs[k]
+				c0 := runeOff + line.GlyphCluster(*gl)
+				c1 := c0 + max(gl.Runes, 1)
+				overlap := c0 < r1 && c1 > r0
+				if overlap && !inSpan {
+					runStart = k
+					inSpan = true
+				} else if !overlap && inSpan {
+					prims = doc.AppendDecorations(prims, paraIdx, lineIdx, paraY, runStart, k, b.spec.Layer, param, b.spec.InlineRGBA, scale, dec.Kind, dec.Style)
+					inSpan = false
+				}
+			}
+			if inSpan {
+				prims = doc.AppendDecorations(prims, paraIdx, lineIdx, paraY, runStart, len(line.Glyphs), b.spec.Layer, param, b.spec.InlineRGBA, scale, dec.Kind, dec.Style)
+			}
+		}
+		return true
+	})
+	return b.commitGlyphPrims(prims)
+}
+
+func (b *TextBlock) commitCaretSlice(caretSlice []scene.Primitive) bool {
+	if len(caretSlice) == 0 {
 		if b.caretChunk.Valid() {
 			b.sc.FreeChunk(b.caretChunk)
 			b.caretChunk = 0
-			needOverlay = true
+			return true
 		}
+		return false
 	}
-	if b.surf != nil {
-		b.surf.textPrimScratch = prims[:0]
-		if b.surf.rt != nil && b.surf.rt.AtlasPool != nil && b.surf.rt.AtlasPool.Full() {
-			b.chunkDirty = true
-		}
+	if !b.caretChunk.Valid() || !b.sc.UpdateChunk(b.caretChunk, caretSlice) {
+		b.caretChunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, caretSlice)
 	}
-	return needOverlay
+	return true
 }
 
 func (b *TextBlock) syncCaretOverlay(l *text.Layout, hasCaret bool) bool {
@@ -257,18 +446,23 @@ func (b *TextBlock) syncCaretOverlay(l *text.Layout, hasCaret bool) bool {
 			caretSlice = b.caretPrims[:1]
 		}
 	}
-	if len(caretSlice) == 0 {
-		if b.caretChunk.Valid() {
-			b.sc.FreeChunk(b.caretChunk)
-			b.caretChunk = 0
-			return true
+	return b.commitCaretSlice(caretSlice)
+}
+
+func (b *TextBlock) syncDocCaretOverlay(doc *text.DocLayout, y0, y1 float32, hasCaret bool) bool {
+	var caretSlice []scene.Primitive
+	if hasCaret {
+		cx, cy, ch := doc.CaretAt(b.caret)
+		if ch > 0 && cy+ch > y0 && cy < y1 {
+			w := b.caretWidth
+			if w <= 0 {
+				w = 1.5
+			}
+			b.caretPrims[0] = scene.RectPrimitive(b.spec.Layer, cx+b.spec.OriginX, cy+b.spec.OriginY, w, ch, [4]float32{}, 0, b.spec.CaretParam, 0)
+			caretSlice = b.caretPrims[:1]
 		}
-		return false
 	}
-	if !b.caretChunk.Valid() || !b.sc.UpdateChunk(b.caretChunk, caretSlice) {
-		b.caretChunk = b.sc.AllocChunk(b.spec.Layer, b.spec.ZOrder, caretSlice)
-	}
-	return true
+	return b.commitCaretSlice(caretSlice)
 }
 
 func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, scale float32) []scene.Primitive {
@@ -278,11 +472,15 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 		}
 		return b.sys.AppendLinePrimitivesSpanned(dst, l, li, b.spec.Layer, b.spec.FgParam, b.spec.InlineRGBA, b.fgSpans, scale, b.spec.Shade, b.spec.Opaque)
 	}
+	return b.appendJoinedLine(dst, &l.Lines[li], 0, 0, scale)
+}
+
+func (b *TextBlock) appendJoinedLine(dst []scene.Primitive, line *text.Line, runeOff int, yOff float32, scale float32) []scene.Primitive {
 	invScale := 1 / scale
-	line := &l.Lines[li]
 	var lineSpans []text.ColorSpan
 	if len(b.fgSpans) > 0 {
-		hi := sort.Search(len(b.fgSpans), func(i int) bool { return b.fgSpans[i].Start >= line.End })
+		lineEnd := runeOff + line.End
+		hi := sort.Search(len(b.fgSpans), func(i int) bool { return b.fgSpans[i].Start >= lineEnd })
 		lineSpans = b.fgSpans[:hi]
 	}
 	spanCur := 0
@@ -290,17 +488,17 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 	var xs [64]float32
 	for i := 0; i < len(line.Glyphs); {
 		f := line.Glyphs[i].Font
-		baseY := line.GlyphY(line.Glyphs[i])
-		runParam, runRGBA := text.ResolveColorAt(lineSpans, line.GlyphCluster(line.Glyphs[i]), b.spec.FgParam, b.spec.InlineRGBA, &spanCur)
+		baseY := line.GlyphY(line.Glyphs[i]) + yOff
+		runParam, runRGBA := text.ResolveColorAt(lineSpans, runeOff+line.GlyphCluster(line.Glyphs[i]), b.spec.FgParam, b.spec.InlineRGBA, &spanCur)
 		j := i + 1
 		for j < len(line.Glyphs) &&
 			line.Glyphs[j].Font == f &&
-			line.GlyphY(line.Glyphs[j]) == baseY &&
+			line.GlyphY(line.Glyphs[j])+yOff == baseY &&
 			line.Glyphs[j].Advance > 0 &&
 			!line.Glyphs[j].Object &&
 			j-i < 64 {
 			if len(lineSpans) > 0 {
-				np, nc := text.ResolveColorAt(lineSpans, line.GlyphCluster(line.Glyphs[j]), b.spec.FgParam, b.spec.InlineRGBA, &spanCur)
+				np, nc := text.ResolveColorAt(lineSpans, runeOff+line.GlyphCluster(line.Glyphs[j]), b.spec.FgParam, b.spec.InlineRGBA, &spanCur)
 				if np != runParam || (runParam == 0 && nc != runRGBA) {
 					break
 				}
@@ -351,7 +549,7 @@ func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, sc
 				flags |= scene.PrimFlagInlineColor
 			}
 			gx := gl.X + img.Left*invScale
-			gy := line.GlyphY(*gl) + img.Top*invScale
+			gy := line.GlyphY(*gl) + yOff + img.Top*invScale
 			pr := scene.GlyphPrimitive(
 				b.spec.Layer, img.AtlasKind(), img.Page,
 				gx, gy, float32(img.W)*invScale, float32(img.H)*invScale,
@@ -387,14 +585,41 @@ func (b *TextBlock) SyncIMEWithOptions(layerOriginX, layerOriginY float64, purpo
 		input.SetTextInput(platform.TextInputState{Active: false})
 		return
 	}
-	l := b.Layout()
 	var cx, cy, ch float32
-	var runeLen int
-	if l != nil {
-		runeLen = len(l.Runes)
-		cx, cy, ch = l.CaretAt(b.caret)
+	var imeText string
+	var selS, selE int
+	if b.useDocLayout() {
+		doc := b.ensureDocLayout()
+		src := doc.Source()
+		runeLen := src.RuneLen()
+		caretClamped := max(0, min(b.caret.Index, runeLen))
+		cx, cy, ch = doc.CaretAt(text.CaretPosition{Index: caretClamped, Affinity: b.caret.Affinity})
+		paraIdx := src.ParagraphAtRune(caretClamped)
+		rStart, rEnd := src.ParagraphRuneRange(paraIdx)
+		paraRuneLen := rEnd - rStart
+		imeText = src.Paragraph(paraIdx)
+		localCaret := max(0, min(caretClamped-rStart, paraRuneLen))
+		selS = max(0, min(min(b.selStart, b.selEnd)-rStart, paraRuneLen))
+		selE = max(0, min(max(b.selStart, b.selEnd)-rStart, paraRuneLen))
+		if selS == selE {
+			selS, selE = localCaret, localCaret
+		}
 	} else {
-		runeLen = utf8.RuneCountInString(b.spec.Params.Text)
+		l := b.Layout()
+		var runeLen int
+		if l != nil {
+			runeLen = len(l.Runes)
+			cx, cy, ch = l.CaretAt(b.caret)
+		} else {
+			runeLen = utf8.RuneCountInString(b.spec.Params.Text)
+		}
+		imeText = b.spec.Params.Text
+		caretClamped := max(0, min(b.caret.Index, runeLen))
+		selS = max(0, min(min(b.selStart, b.selEnd), runeLen))
+		selE = max(0, min(max(b.selStart, b.selEnd), runeLen))
+		if selS == selE {
+			selS, selE = caretClamped, caretClamped
+		}
 	}
 	if ch <= 0 {
 		ch = b.spec.Params.Style.FontSize()
@@ -402,12 +627,6 @@ func (b *TextBlock) SyncIMEWithOptions(layerOriginX, layerOriginY float64, purpo
 	w := b.caretWidth
 	if w <= 0 {
 		w = 1
-	}
-	caretClamped := max(0, min(b.caret.Index, runeLen))
-	selS := max(0, min(min(b.selStart, b.selEnd), runeLen))
-	selE := max(0, min(max(b.selStart, b.selEnd), runeLen))
-	if selS == selE {
-		selS, selE = caretClamped, caretClamped
 	}
 	input.SetTextInput(platform.TextInputState{
 		Active:  true,
@@ -418,7 +637,7 @@ func (b *TextBlock) SyncIMEWithOptions(layerOriginX, layerOriginY float64, purpo
 			W: float64(w),
 			H: float64(ch),
 		},
-		Text:          b.spec.Params.Text,
+		Text:          imeText,
 		Start:         selS,
 		End:           selE,
 		Client:        client,
