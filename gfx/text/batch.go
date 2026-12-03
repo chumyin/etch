@@ -294,6 +294,8 @@ type docParaJob struct {
 	idx       int
 	text      string
 	spans     []Span
+	style     ParagraphStyle
+	hasStyle  bool
 	continues bool
 }
 
@@ -328,10 +330,18 @@ func (d *DocLayout) preShapeParagraphs(todo []int) {
 	d.sys.mu.Unlock()
 
 	jobs := make([]docParaJob, len(todo))
+	hasStyler := d.styler != nil
 	for i, p := range todo {
 		paraText := d.src.Paragraph(p)
-		var paraSpans []Span
-		if len(d.spans) > 0 {
+		var (
+			ps        ParagraphStyle
+			paraSpans []Span
+		)
+		if hasStyler {
+			ps = d.styler(p, paraText)
+			paraSpans = ps.Spans
+		}
+		if paraSpans == nil && len(d.spans) > 0 {
 			rStart, rEnd := d.src.ParagraphRuneRange(p)
 			paraSpans = spansIn(d.spans, rStart, rEnd)
 		}
@@ -339,6 +349,8 @@ func (d *DocLayout) preShapeParagraphs(todo []int) {
 			idx:       p,
 			text:      paraText,
 			spans:     paraSpans,
+			style:     ps,
+			hasStyle:  hasStyler,
 			continues: p < len(d.paras)-1,
 		}
 	}
@@ -363,59 +375,81 @@ func (d *DocLayout) preShapeParagraphs(todo []int) {
 			defer wg.Done()
 			w.takeAppFonts()
 			w.engine().resetScratch()
-			m := metricsOf(w.font(baseParams.Style), baseParams.Style)
+			baseM := metricsOf(w.font(baseParams.Style), baseParams.Style)
 			for {
 				ji := int(next.Add(1) - 1)
 				if ji >= len(jobs) {
 					return
 				}
 				jb := jobs[ji]
-				wp := baseParams
-				wp.Text = ""
+				var (
+					wp Params
+					m  lineMetrics
+				)
+				if jb.hasStyle {
+					var changed bool
+					wp, changed = applyParagraphStyle(baseParams, jb.idx, jb.style, lang)
+					if changed {
+						m = metricsOf(w.font(wp.Style), wp.Style)
+					} else {
+						m = baseM
+					}
+				} else {
+					wp = baseParams
+					wp.Text = ""
+					if jb.idx > 0 {
+						wp.Indent = 0
+					}
+					m = baseM
+				}
 				if wp.Style.TabSize > 0 && strings.ContainsRune(jb.text, '\t') {
 					wp.Style.tabStop = w.tabStop(wp.Style)
-				}
-				if jb.idx > 0 {
-					wp.Indent = 0
 				}
 				paraRunes := []rune(jb.text)
 				var y float32
 				lines, _ := w.paragraph(nil, wp, jb.spans, paraRunes, 0, len(paraRunes), 0, jb.continues, m, &y)
 
 				indent := float32(0)
-				if jb.idx == 0 {
-					indent = max(baseParams.Indent, 0)
+				if jb.idx == 0 || (jb.hasStyle && jb.style.Indent != 0) {
+					indent = max(wp.Indent, 0)
 				}
 				var paraW float32
 				for li := range lines {
 					lw := lines[li].Width
-					if jb.idx == 0 && li == 0 {
+					if li == 0 {
 						lw += indent
 					}
 					if lw > paraW {
 						paraW = lw
 					}
 				}
-				box := baseParams.Width
+				box := wp.Width
 				if box <= 0 {
-					box = max(d.width, paraW)
+					availW := d.width
+					if jb.hasStyle {
+						availW = max(d.width-jb.style.MarginLeft-jb.style.MarginRight, 0)
+					}
+					box = max(availW, paraW)
 				}
 				justify := wp.Justify && wp.Width > 0 && !wp.NoWrap
 				for li := range lines {
 					alignIdx := 1
-					if jb.idx == 0 && li == 0 {
+					if (jb.idx == 0 || (jb.hasStyle && jb.style.Indent != 0)) && li == 0 {
 						alignIdx = 0
 					}
 					last := li == len(lines)-1
 					if alignLine(&lines[li], paraRunes, wp, alignIdx, box, indent, justify, last) {
 						lw := lines[li].Width
-						if jb.idx == 0 && li == 0 {
+						if li == 0 {
 							lw += indent
 						}
 						if lw > paraW {
 							paraW = lw
 						}
 					}
+				}
+				if jb.hasStyle {
+					y, paraW = shiftStyledLines(lines, jb.style, y, paraW)
 				}
 				res[ji] = docParaResult{
 					lines: lines,

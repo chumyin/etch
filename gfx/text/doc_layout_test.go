@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/ekesti/etch/gfx/scene"
 )
 
 func TestSourceEditsASCIIAndUTF16Coalescing(t *testing.T) {
@@ -448,5 +450,176 @@ func TestDocLayoutApplyStringDiffUTF8AndNewlines(t *testing.T) {
 	fresh := NewDocLayout(sys, p2, nil)
 	if got, want := dl.MaterializeLayout(), fresh.MaterializeLayout(); abs(got.Height-want.Height) > 0.05 || len(got.Lines) != len(want.Lines) {
 		t.Fatalf("materialized layout drift: got (h=%v lines=%d), want (h=%v lines=%d)", got.Height, len(got.Lines), want.Height, len(want.Lines))
+	}
+}
+
+func TestDocLayoutParagraphStylerAndDelta(t *testing.T) {
+	sys := newSystem()
+	defer sys.CloseEngine()
+
+	var sb strings.Builder
+	const totalParas = 1000
+	for i := range totalParas {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		switch i % 12 {
+		case 0:
+			fmt.Fprintf(&sb, "Heading %04d: Rich Section Overview", i)
+		case 5:
+			fmt.Fprintf(&sb, "Quoted %04d: Graceful degradation and incremental updates hold steady under reflow.", i)
+		case 9:
+			fmt.Fprintf(&sb, "func renderBlock%04d(w float32) float32 { return w * 1.46 }", i)
+		default:
+			fmt.Fprintf(&sb, "Paragraph %04d with **bold** inline phrasing, \uFFFC pill box, and calm prose wrapping cleanly across lines.", i)
+		}
+	}
+	src := NewSource(sb.String())
+
+	stylerCalls := 0
+	styler := func(paraIdx int, paraText string) ParagraphStyle {
+		stylerCalls++
+		switch paraIdx % 12 {
+		case 0:
+			return ParagraphStyle{
+				Style:       Style{Size: 22, Weight: 700, LineHeight: 1.3},
+				SpaceBefore: 10,
+				SpaceAfter:  4,
+			}
+		case 5:
+			return ParagraphStyle{
+				Style:       Style{Italic: true},
+				MarginLeft:  24,
+				SpaceBefore: 4,
+				SpaceAfter:  4,
+			}
+		case 9:
+			return ParagraphStyle{
+				Style:       Style{Size: 13},
+				MarginLeft:  14,
+				MarginRight: 14,
+				SpaceBefore: 6,
+				SpaceAfter:  6,
+				NoWrap:      true,
+			}
+		default:
+			rLen := utf8.RuneCountInString(paraText)
+			var spans []Span
+			if obj := strings.IndexRune(paraText, '\uFFFC'); obj >= 0 {
+				rObj := utf8.RuneCountInString(paraText[:obj])
+				spans = append(spans,
+					Span{End: rObj, Weight: 700},
+					Span{End: rObj + 1, ObjectWidth: 28, ObjectHeight: 14, ObjectDescent: 2},
+					Span{End: rLen},
+				)
+			}
+			return ParagraphStyle{Spans: spans}
+		}
+	}
+
+	baseParams := Params{Style: Style{Size: 15, LineHeight: 1.45}, Width: 420}
+	dl := NewDocLayout(sys, baseParams, src)
+	dl.SetParagraphStyler(styler)
+	if stylerCalls != 0 || dl.ShapedCount() != 0 {
+		t.Fatalf("expected zero eager styler/shape calls on setup, got calls=%d shaped=%d", stylerCalls, dl.ShapedCount())
+	}
+
+	// Sequential small window (< docParaMinBatch).
+	dl.EnsureWindow(0, 480)
+	if dl.ShapedCount() == 0 || dl.ShapedCount() >= totalParas/10 {
+		t.Fatalf("unexpected ShapedCount=%d on initial window out of %d", dl.ShapedCount(), totalParas)
+	}
+	if !dl.ParagraphShaped(0) || dl.ParagraphShaped(900) {
+		t.Fatalf("expected para 0 shaped and para 900 unshaped")
+	}
+
+	// Verify MarginLeft + SpaceBefore geometry on Heading (0) and Blockquote (5).
+	h0 := dl.ParagraphHeight(0)
+	lines0 := dl.ParagraphLines(0)
+	if len(lines0) == 0 || lines0[0].Y < 9.5 || h0 <= lines0[len(lines0)-1].Y+lines0[len(lines0)-1].Height+3.5 {
+		t.Fatalf("expected Heading SpaceBefore/SpaceAfter reflected in line Y and ParagraphHeight: h0=%v lines=%+v", h0, lines0)
+	}
+	rStart5, _ := src.ParagraphRuneRange(5)
+	cx5, cy5, ch5 := dl.CaretAt(CaretPosition{Index: rStart5})
+	if cx5 < 23.5 || cy5 < dl.ParagraphY(5)+3.5 || ch5 <= 0 {
+		t.Fatalf("expected CaretAt quote to include MarginLeft=24 and SpaceBefore=4, got (%v, %v, %v) vs paraY=%v", cx5, cy5, ch5, dl.ParagraphY(5))
+	}
+	pos5 := dl.PositionAt(cx5+1, cy5+ch5*0.5)
+	if pos5.Index < rStart5 || pos5.Index > rStart5+2 {
+		t.Fatalf("PositionAt round-trip missed quote para start %d: got %+v", rStart5, pos5)
+	}
+
+	// Verify ForEachVisibleParagraph & AppendParagraphPrimitives with ox/oy + ColorSpans.
+	var visParas []int
+	dl.ForEachVisibleParagraph(0, 480, func(paraIdx int, paraY, paraH float32) bool {
+		visParas = append(visParas, paraIdx)
+		if paraIdx == 0 && abs(paraY) > 0.01 {
+			t.Fatalf("expected para 0 paraY=0, got %v", paraY)
+		}
+		if paraH <= 0 {
+			t.Fatalf("expected positive paraH on para %d, got %v", paraIdx, paraH)
+		}
+		return true
+	})
+	if len(visParas) < 5 {
+		t.Fatalf("expected at least 5 visible paragraphs, got %d", len(visParas))
+	}
+	prims := dl.AppendParagraphPrimitives(nil, 5, 12, 100, scene.LayerID(1), 0, scene.PackRGBA8(240, 240, 240, 255), []ColorSpan{
+		{Start: 0, End: 6, InlineRGBA: scene.PackRGBA8(100, 200, 255, 255)},
+	}, 2, Shade(0), false)
+	if len(prims) == 0 {
+		t.Fatal("expected non-empty glyph primitives from AppendParagraphPrimitives")
+	}
+	if prims[0].Bounds[0] < 12+22 || prims[0].Bounds[1] < 100 {
+		t.Fatalf("expected shifted primitive bounds (ox=12+margin=24, oy=100+before=4), got %+v", prims[0].Bounds)
+	}
+
+	// Verify SyncSourceDelta & InvalidateParagraphs.
+	b5, _ := src.ParagraphByteRange(5)
+	src.Edit(b5+len("Quoted 0005:"), 0, " updated")
+	sp, oe, ne, changed := dl.SyncSourceDelta()
+	if !changed || sp != 5 || oe != 6 || ne != 6 {
+		t.Fatalf("SyncSourceDelta = (%d,%d,%d,%v), want (5,6,6,true)", sp, oe, ne, changed)
+	}
+	if dl.ParagraphShaped(5) {
+		t.Fatal("expected edited para 5 to be marked dirty/unshaped")
+	}
+	dl.EnsureWindow(0, 480)
+	if !dl.ParagraphShaped(5) {
+		t.Fatal("expected edited para 5 to re-shape inside EnsureWindow")
+	}
+	dl.InvalidateParagraphs(2, 4)
+	if dl.ParagraphShaped(2) || dl.ParagraphShaped(3) || !dl.ParagraphShaped(1) || !dl.ParagraphShaped(4) {
+		t.Fatal("InvalidateParagraphs did not scope invalidation strictly to [2, 4)")
+	}
+
+	// Verify parallel preShapeParagraphs parity against sequential per-paragraph shaping (>= 64 unshaped paragraphs).
+	sysSeq := newSystem()
+	defer sysSeq.CloseEngine()
+	sysPar := newSystem()
+	defer sysPar.CloseEngine()
+
+	dlSeq := NewDocLayout(sysSeq, baseParams, src)
+	dlPar := NewDocLayout(sysPar, baseParams, src)
+	dlSeq.SetParagraphStyler(styler)
+	dlPar.SetParagraphStyler(styler)
+
+	for p := 400; p < 485; p++ {
+		dlSeq.ensurePara(p)
+	}
+	dlPar.EnsureWindow(dlPar.ParagraphY(400), dlPar.ParagraphY(485))
+	for p := 400; p < 485; p++ {
+		if abs(dlSeq.ParagraphHeight(p)-dlPar.ParagraphHeight(p)) > 0.05 {
+			t.Fatalf("parallel vs sequential height mismatch at para %d: par=%v seq=%v", p, dlPar.ParagraphHeight(p), dlSeq.ParagraphHeight(p))
+		}
+		ls, lp := dlSeq.ParagraphLines(p), dlPar.ParagraphLines(p)
+		if len(ls) != len(lp) {
+			t.Fatalf("parallel vs sequential line count mismatch at para %d: par=%d seq=%d", p, len(lp), len(ls))
+		}
+		for li := range ls {
+			if abs(ls[li].X-lp[li].X) > 0.05 || abs(ls[li].Y-lp[li].Y) > 0.05 || abs(ls[li].Width-lp[li].Width) > 0.05 {
+				t.Fatalf("parallel vs sequential line geometry mismatch at (%d,%d): par=%+v seq=%+v", p, li, lp[li], ls[li])
+			}
+		}
 	}
 }

@@ -68,10 +68,10 @@ func (s *System) AppendLinePrimitivesSpanned(dst []scene.Primitive, l *Layout, l
 	if l == nil || li < 0 || li >= len(l.Lines) || scale <= 0 || s.closed.Load() {
 		return dst
 	}
-	return s.appendLinePrimitivesSpanned(dst, &l.Lines[li], 0, 0, layerID, defaultParam, defaultRGBA, spans, scale, shade, opaque)
+	return s.appendLinePrimitivesSpanned(dst, &l.Lines[li], 0, 0, 0, layerID, defaultParam, defaultRGBA, spans, scale, shade, opaque)
 }
 
-func (s *System) appendLinePrimitivesSpanned(dst []scene.Primitive, line *Line, runeOffset int, yOffset float32, layerID scene.LayerID, defaultParam scene.ParamID, defaultRGBA uint32, spans []ColorSpan, scale float32, shade Shade, opaque bool) []scene.Primitive {
+func (s *System) appendLinePrimitivesSpanned(dst []scene.Primitive, line *Line, runeOffset int, xOffset, yOffset float32, layerID scene.LayerID, defaultParam scene.ParamID, defaultRGBA uint32, spans []ColorSpan, scale float32, shade Shade, opaque bool) []scene.Primitive {
 	if line == nil || len(line.Glyphs) == 0 || scale <= 0 || s.closed.Load() {
 		return dst
 	}
@@ -151,7 +151,7 @@ func (s *System) appendLinePrimitivesSpanned(dst []scene.Primitive, line *Line, 
 		if len(spans) > 0 {
 			cParam, cRGBA = ResolveColorAt(spans, line.GlyphCluster(*gl)+runeOffset, defaultParam, defaultRGBA, &spanCursor)
 		}
-		dst = appendRetainedGlyphPrimitive(dst, img, gl.X, line.GlyphY(*gl)+yOffset, invScale, layerID, cParam, cRGBA)
+		dst = appendRetainedGlyphPrimitive(dst, img, gl.X+xOffset, line.GlyphY(*gl)+yOffset, invScale, layerID, cParam, cRGBA)
 	}
 	if rlocked {
 		p.mu.RUnlock()
