@@ -277,6 +277,8 @@ func (s *Slab) appendDirty(start, count uint32) {
 	s.dirty = append(s.dirty, SlabRange{Start: start, Count: count})
 }
 
+const batchGradientFlags = PrimFlagGradient | PrimFlagBorderGradient
+
 func primsBatchSignatureDiffers(a, b []Primitive) bool {
 	if len(a) != len(b) {
 		return true
@@ -286,6 +288,7 @@ func primsBatchSignatureDiffers(a, b []Primitive) bool {
 		oldP := &b[i]
 		if p.ShaderClass() != oldP.ShaderClass() ||
 			(p.Kind == PrimBackdropBlur) != (oldP.Kind == PrimBackdropBlur) ||
+			(p.Flags&batchGradientFlags) != (oldP.Flags&batchGradientFlags) ||
 			((p.Kind == PrimGlyph || p.Kind == PrimClipMask || p.Kind == PrimImage) &&
 				(p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID)) {
 			return true
@@ -352,6 +355,7 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 	p.LayerID = sl.layer
 	oldP := s.prims[pos]
 	if p.ShaderClass() != oldP.ShaderClass() ||
+		(p.Flags&batchGradientFlags) != (oldP.Flags&batchGradientFlags) ||
 		((p.Kind == PrimGlyph || p.Kind == PrimClipMask || p.Kind == PrimImage) && (p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID)) {
 		s.batchMetaDirty = true
 	}

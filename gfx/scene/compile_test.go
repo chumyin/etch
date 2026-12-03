@@ -1267,3 +1267,70 @@ func TestPromotedLayerBoundsUpdateOnChunkEdit(t *testing.T) {
 		t.Fatalf("CompositorLayers[0].Rect after chunk shrink = %+v, want %+v", p.CompositorLayers[0].Rect, wantRect)
 	}
 }
+
+func TestPlanFlagsSyncOnSameShaderGradientAndSameTierClipChain(t *testing.T) {
+	s := NewScene(nil)
+	vp := image.Rect(0, 0, 800, 600)
+	col, _ := s.Params().Alloc(ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+	brush, _ := s.Brushes().Alloc(BrushGPU{
+		Kind:   BrushLinearGradient,
+		P1:     [2]float32{100, 0},
+		Color0: [4]float32{1, 0, 0, 1},
+		Color1: [4]float32{0, 0, 1, 1},
+		Stops:  [2]float32{0, 1},
+	})
+
+	parent, _ := s.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible,
+		Opacity:   1,
+		Transform: IdentityTransform(),
+	})
+	child, _ := s.Layers().Alloc(LayerDesc{
+		Parent:       parent,
+		Flags:        LayerVisible | LayerClipA8Mask,
+		Opacity:      1,
+		Transform:    IdentityTransform(),
+		ClipBounds:   geom.RectF{X: 0, Y: 0, W: 100, H: 100},
+		ClipMaskSlot: 2,
+	})
+
+	// Squircle rect uses ShaderSDFRich both with and without PrimFlagGradient.
+	squircle := SquircleRectPrimitive(child, 10, 10, 80, 80, [4]float32{8, 8, 8, 8}, 0, col, 0)
+	c := s.AllocChunk(child, 0, []Primitive{squircle})
+
+	p := s.Compile(vp, 1, 0)
+	if p.Flags&PlanHasGradients != 0 {
+		t.Fatalf("expected PlanHasGradients=0 initially, got %v", p.Flags)
+	}
+	if p.Flags&PlanHasClipChains != 0 {
+		t.Fatalf("expected PlanHasClipChains=0 initially, got %v", p.Flags)
+	}
+
+	// PatchPrimitive toggling PrimFlagGradient within ShaderSDFRich must update PlanHasGradients.
+	gradSquircle := squircle
+	gradSquircle.Flags |= PrimFlagGradient
+	gradSquircle.AuxID = uint16(brush)
+	s.PatchPrimitive(c, 0, gradSquircle)
+	if p = s.Compile(vp, 1, 1); p.Flags&PlanHasGradients == 0 {
+		t.Fatalf("expected PlanHasGradients=1 after PatchPrimitive adding gradient, got %v", p.Flags)
+	}
+
+	// In-place UpdateChunk removing PrimFlagGradient must clear PlanHasGradients.
+	s.UpdateChunk(c, []Primitive{squircle})
+	if p = s.Compile(vp, 1, 1); p.Flags&PlanHasGradients != 0 {
+		t.Fatalf("expected PlanHasGradients=0 after UpdateChunk removing gradient, got %v", p.Flags)
+	}
+
+	// Adding parent LayerClipRect keeps child ClipTier=ClipA8Mask but introduces a clip chain.
+	s.Layers().SetClip(parent, LayerClipRect, geom.RectF{X: 0, Y: 0, W: 200, H: 200}, [4]float32{}, 0)
+	if p = s.Compile(vp, 1, 1); p.Flags&PlanHasClipChains == 0 {
+		t.Fatalf("expected PlanHasClipChains=1 when parent adds clip under ClipA8Mask child, got %v", p.Flags)
+	}
+
+	// Removing parent clip keeps child ClipTier=ClipA8Mask and clears PlanHasClipChains.
+	s.Layers().SetClip(parent, 0, geom.RectF{}, [4]float32{}, 0)
+	if p = s.Compile(vp, 1, 1); p.Flags&PlanHasClipChains != 0 {
+		t.Fatalf("expected PlanHasClipChains=0 after parent clip removed, got %v", p.Flags)
+	}
+}

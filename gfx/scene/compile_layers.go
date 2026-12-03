@@ -348,7 +348,11 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 			(hasClipNode && clipNode != s.prevLayerClipNode[id])
 		clipChainChanged := ownClipChanged || (id != 0 && s.layerClipDirty[parentID])
 		s.layerClipDirty[id] = clipChainChanged
-		if int(id) >= len(s.prevLayers) || gpu.ClipTier() != s.prevLayers[id].ClipTier() || gpu.IsTransform3D() != s.prevLayers[id].IsTransform3D() {
+		if int(id) >= len(s.prevLayers) ||
+			gpu.ClipTier() != s.prevLayers[id].ClipTier() ||
+			gpu.HasClipChain() != s.prevLayers[id].HasClipChain() ||
+			gpu.IsTransform3D() != s.prevLayers[id].IsTransform3D() ||
+			(gpu.HasClipChain() && clipChainChanged) {
 			clipTiersChanged = true
 		}
 		tree3DDirty := is3D && (slot.dirty || (id != 0 && s.layerHas3DTree[parentID] && s.layerDirty[parentID]))
