@@ -1,0 +1,618 @@
+package ui
+
+import (
+	"math"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/rt/motion"
+)
+
+const hiddenMemoZ = int32(-1 << 30)
+
+func (n *hotNode) isVisible() bool {
+	return !n.isHidden() && !n.isCollapsed()
+}
+
+func (v *View) cleanupLayerSidecars(n *hotNode) {
+	if n.coldLayer != 0 {
+		v.freeColdLayerBindingsOnly(&v.coldLayers[n.coldLayer])
+	}
+	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 {
+		cs := &v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx]
+		if cs.shadowChunk != 0 {
+			v.surf.Scene().FreeChunk(cs.shadowChunk)
+			cs.shadowChunk = 0
+		}
+		if cs.clipLayer != 0 {
+			v.surf.Scene().Layers().Free(cs.clipLayer)
+			cs.clipLayer = 0
+		}
+	}
+}
+
+func (v *View) cleanupUnlayered(id NodeID) {
+	n := &v.nodes[id]
+	if n.layer != 0 {
+		v.surf.Scene().Layers().Free(n.layer)
+		n.layer = 0
+	}
+	v.cleanupLayerSidecars(n)
+}
+
+func (v *View) hideLayerInPlace(id NodeID) {
+	n := &v.nodes[id]
+	if n.layer != 0 {
+		sc := v.surf.Scene()
+		if cur, ok := sc.Layers().Get(n.layer); ok && cur.Flags&scene.LayerVisible != 0 {
+			cur.Flags &^= scene.LayerVisible
+			sc.Layers().Set(n.layer, cur)
+		}
+	}
+	v.cleanupLayerSidecars(n)
+}
+
+func (v *View) syncClippedOuterShadow(id NodeID, outerLayer scene.LayerID, sw, sh float32, clipFlags scene.LayerFlags, radii [4]float32, active bool) scene.LayerID {
+	n := &v.nodes[id]
+	if n.coldPaint == 0 || v.coldPaints[n.coldPaint].shadowIdx == 0 {
+		return outerLayer
+	}
+	cs := &v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx]
+	sc := v.surf.Scene()
+	if !active || sw <= 0 || sh <= 0 {
+		if cs.shadowChunk != 0 {
+			sc.FreeChunk(cs.shadowChunk)
+			cs.shadowChunk = 0
+		}
+		if cs.clipLayer != 0 {
+			sc.Layers().Free(cs.clipLayer)
+			cs.clipLayer = 0
+		}
+		return outerLayer
+	}
+	v.primBuf = v.primBuf[:0]
+	v.appendOuterShadowPrimitive(cs, radii, outerLayer, 0, 0, sw, sh, n.dirty&nodeDirtyBuild != 0)
+	if len(v.primBuf) == 0 {
+		if cs.shadowChunk != 0 {
+			sc.FreeChunk(cs.shadowChunk)
+			cs.shadowChunk = 0
+		}
+		if cs.clipLayer != 0 {
+			sc.Layers().Free(cs.clipLayer)
+			cs.clipLayer = 0
+		}
+		return outerLayer
+	}
+	if cs.shadowChunk == 0 {
+		cs.shadowChunk = sc.AllocChunk(outerLayer, -1, v.primBuf)
+	} else {
+		sc.SetChunkLayer(cs.shadowChunk, outerLayer, -1)
+		sc.UpdateChunk(cs.shadowChunk, v.primBuf)
+	}
+	clipDesc := scene.LayerDesc{
+		Parent:     outerLayer,
+		Flags:      scene.LayerVisible | scene.LayerSnapOnSettle | clipFlags,
+		ZOrder:     0,
+		Opacity:    1,
+		Transform:  scene.Transform2D{1, 0, 0, 1, 0, 0},
+		ClipBounds: geom.RectF{X: 0, Y: 0, W: float64(sw), H: float64(sh)},
+		ClipRadii:  radii,
+	}
+	if cs.clipLayer == 0 {
+		cs.clipLayer, _ = sc.Layers().Alloc(clipDesc)
+	} else {
+		sc.Layers().Set(cs.clipLayer, clipDesc)
+	}
+	return cs.clipLayer
+}
+
+func (v *View) minBgZForContainer(n *hotNode) int32 {
+	bgZ := int32(-1)
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		if z := v.nodes[ch].zOrder; z <= bgZ {
+			bgZ = z - 1
+		}
+	}
+	return bgZ
+}
+
+func (v *View) maxOverZForContainer(n *hotNode) int32 {
+	overZ := int32(1)
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		if z := v.nodes[ch].zOrder; z >= overZ {
+			overZ = z + 1
+		}
+	}
+	return overZ
+}
+
+func (v *View) hideSubtreeResources(id NodeID) {
+	n := &v.nodes[id]
+	if n.dirty == 0 && n.chunk == 0 && n.layer == 0 && n.coldLayer == 0 && n.coldText == 0 && n.coldLayout == 0 {
+		if memo, ok := v.chunkMemos[id]; ok && memo.zOrder == hiddenMemoZ {
+			return
+		}
+	}
+	sc := v.surf.Scene()
+	if n.chunk != 0 {
+		sc.FreeChunk(n.chunk)
+		n.chunk = 0
+	}
+	if v.nodeHasAnchor(n) {
+		v.hideLayerInPlace(id)
+	} else {
+		v.cleanupUnlayered(id)
+	}
+	if n.coldLayout != 0 {
+		v.removeNodeHitRegion(id)
+		v.cleanupScrollLayer(n.coldLayout)
+		v.cleanupStickyLinks(n.coldLayout)
+		v.clearNodeDrawOnHide(id)
+		v.hideNodeAnchor(id)
+	}
+	if n.coldText != 0 {
+		ct := &v.coldTexts[n.coldText]
+		if ct.inWindowList {
+			v.removeWindowedText(n.coldText)
+		}
+		ct.winActive = false
+		if ct.block != nil {
+			ct.block.Free()
+			ct.block = nil
+		}
+	}
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		v.hideSubtreeResources(ch)
+	}
+	v.removeFromHoverChains(id, true)
+	v.onNodeHiddenFocus(id)
+	v.onNodeRemovedDrag(id)
+	if n.coldLayout != 0 {
+		if in := v.nodeInteractIf(id); in != nil {
+			if in.hasDropTarget {
+				v.dropFormatsDirty = true
+			}
+			if in.hasPortal {
+				v.removePortalEntry(id)
+			}
+		}
+	}
+	n.dirty = 0
+	v.chunkMemos[id] = chunkCommitMemo{zOrder: hiddenMemoZ}
+}
+
+func (v *View) restoreUnhiddenResources(id NodeID) {
+	if v.nodes[id].coldLayout == 0 {
+		return
+	}
+	in := v.nodeInteractIf(id)
+	if in == nil {
+		return
+	}
+	if in.hasPortal {
+		if po := in.portalAt(v); po != nil {
+			v.upsertPortalStack(id, *po)
+		}
+	}
+	if in.focusTrap {
+		v.ensureTrapEntry(id, in.focus.RestoreFocus)
+	}
+	if in.hasDropTarget {
+		v.dropFormatsDirty = true
+	}
+}
+
+func (v *View) syncHitRegionOrders() {
+	v.hitOrderDirty = false
+	if v.surf == nil || v.rootNode == 0 {
+		return
+	}
+	idx := v.surf.Hit()
+	if idx == nil || idx.Len() <= 1 {
+		return
+	}
+	var order uint32
+	v.syncHitOrderSubtree(v.rootNode, idx, &order)
+	v.hitRegionOrder = order
+}
+
+func (v *View) syncHitOrderSubtree(id NodeID, idx *hit.Index, order *uint32) bool {
+	if !v.hasHitSubtree(id) {
+		return false
+	}
+	n := &v.nodes[id]
+	if !n.isAlive() || !n.isVisible() {
+		return false
+	}
+	found := false
+	if n.coldLayout != 0 {
+		cl := &v.coldLayouts[n.coldLayout]
+		if (cl.hookIdx != 0 && v.nodeHooks[cl.hookIdx].hasHitRegion) || (cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced) {
+			*order++
+			idx.SetOrder(uint64(id), *order)
+			found = true
+		}
+	}
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		if v.syncHitOrderSubtree(ch, idx, order) {
+			found = true
+		}
+	}
+	if !found {
+		v.clearHitSubtreeBit(id)
+	}
+	return found
+}
+
+func (v *View) nodeNeedsLayer(n *hotNode) bool {
+	if n.layoutFlags&layoutFlagScroll != 0 {
+		return true
+	}
+	if n.coldLayout != 0 {
+		cl := &v.coldLayouts[n.coldLayout]
+		if cl.stickyIdx != 0 && v.coldStickies[cl.stickyIdx].flags&stickyActive != 0 {
+			return true
+		}
+		if cl.hookIdx != 0 {
+			hk := &v.nodeHooks[cl.hookIdx]
+			if hk.interactIdx != 0 && v.interacts[hk.interactIdx].hasPortal {
+				return true
+			}
+			if v.liveRtAnchors > 0 && hk.rtAnchorIdx != 0 && v.rtAnchors[hk.rtAnchorIdx].fn != nil {
+				return true
+			}
+			if v.liveDraws > 0 && hk.drawIdx != 0 {
+				nd := &v.drawNodes[hk.drawIdx]
+				if (nd.drawFn != nil || nd.overFn != nil) && (n.firstChild != 0 || n.hasVisualPaint() || (nd.drawFn != nil && nd.overFn != nil)) {
+					return true
+				}
+			}
+		}
+	}
+	if n.coldLayer != 0 {
+		cl := &v.coldLayers[n.coldLayer]
+		if cl.opacity < 1 || cl.clip != ClipNone || cl.isolate || cl.has3D ||
+			cl.tx.handle != 0 || cl.tx.val != 0 ||
+			cl.ty.handle != 0 || cl.ty.val != 0 ||
+			cl.sx.handle != 0 || !almostEqual32(cl.sx.val, 1) ||
+			cl.sy.handle != 0 || !almostEqual32(cl.sy.val, 1) ||
+			cl.rot.handle != 0 || cl.rot.val != 0 ||
+			cl.op.handle != 0 || !almostEqual32(cl.op.val, 1) {
+			return true
+		}
+	}
+	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].blurIdx != 0 {
+		bl := v.coldBlurs[v.coldPaints[n.coldPaint].blurIdx].blur
+		if bl.Radius > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32, splitOuterShadowClip bool) (sx, sy, sw, sh float32, clipFlags scene.LayerFlags) {
+	sc := v.surf.Scene()
+	tbl := v.surf.Bindings()
+	n := &v.nodes[id]
+	sx, sy, sw, sh = v.snapRectDIP(x, y, n.rect[2], n.rect[3])
+	hasSticky := n.coldLayout != 0 && v.coldLayouts[n.coldLayout].stickyIdx != 0 && v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].flags&stickyActive != 0
+	layerZ := n.zOrder
+	if hasSticky && layerZ == 0 {
+		layerZ = 1
+	}
+	if v.isPortalNode(id) {
+		parentLayer = 0
+		layerZ = v.portalEffectiveZ(id)
+	}
+
+	flags := scene.LayerVisible | scene.LayerSnapOnSettle
+	radii := v.nodeRadii(n)
+	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].flags&paintFlagSquircle != 0 {
+		flags |= scene.LayerClipSquircle
+	}
+	var cl *coldLayer
+	if n.coldLayer != 0 {
+		cl = &v.coldLayers[n.coldLayer]
+		switch cl.clip {
+		case ClipRect:
+			flags |= scene.LayerClipRect
+		case ClipRounded:
+			flags |= scene.LayerClipRounded
+		case ClipSquircle:
+			flags |= scene.LayerClipRounded | scene.LayerClipSquircle
+		}
+		if cl.isolate {
+			flags |= scene.LayerIsolate
+		}
+	}
+	if (n.layoutFlags&layoutFlagScroll != 0 || v.nodeHasAnchor(n)) && flags&(scene.LayerClipRect|scene.LayerClipRounded) == 0 {
+		if radii != ([4]float32{}) {
+			flags |= scene.LayerClipRounded
+		} else {
+			flags |= scene.LayerClipRect
+		}
+	}
+	const layerClipMask = scene.LayerClipRect | scene.LayerClipRounded | scene.LayerClipSquircle
+	clipFlags = flags & layerClipMask
+	hasClip := !splitOuterShadowClip && clipFlags != 0
+	if splitOuterShadowClip {
+		flags &^= layerClipMask
+	}
+
+	txVal, tyVal := float32(0), float32(0)
+	sxVal, syVal := float32(1), float32(1)
+	rotVal := float32(0)
+	baseOp := float32(1)
+	if cl != nil {
+		if cl.tx.handle == 0 {
+			txVal = cl.tx.val
+		}
+		if cl.ty.handle == 0 {
+			tyVal = cl.ty.val
+		}
+		if cl.sx.handle == 0 {
+			sxVal = cl.sx.val
+		}
+		if cl.sy.handle == 0 {
+			syVal = cl.sy.val
+		}
+		if cl.rot.handle == 0 {
+			rotVal = cl.rot.val
+		}
+		if cl.op.handle == 0 {
+			baseOp = cl.opacity
+		}
+	}
+
+	baseX := sx + txVal
+	baseY := sy + tyVal
+	var origX, origY float32
+	if cl != nil {
+		origX = cl.originX * sw
+		origY = cl.originY * sh
+	}
+
+	var a, b, c, d float32
+	if rotVal == 0 {
+		a, b, c, d = sxVal, 0, 0, syVal
+	} else {
+		sn, cs := math.Sincos(float64(rotVal))
+		s32, c32 := float32(sn), float32(cs)
+		a, b, c, d = c32*sxVal, s32*sxVal, -s32*syVal, c32*syVal
+	}
+	trX, trY := baseX, baseY
+	if origX != 0 || origY != 0 {
+		trX = baseX + origX - (a*origX + c*origY)
+		trY = baseY + origY - (b*origX + d*origY)
+	}
+	tr := scene.Transform2D{a, b, c, d, trX, trY}
+	descFlags := flags
+	if tr == (scene.Transform2D{}) {
+		descFlags |= scene.LayerExplicitTransform
+	}
+
+	desc := scene.LayerDesc{
+		Parent:     parentLayer,
+		Flags:      descFlags,
+		ZOrder:     layerZ,
+		Opacity:    baseOp,
+		Transform:  tr,
+		ClipBounds: geom.RectF{X: 0, Y: 0, W: float64(sw), H: float64(sh)},
+		ClipRadii:  radii,
+	}
+	if cl != nil {
+		desc.Blend = cl.blend
+	}
+	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].blurIdx != 0 {
+		bl := v.coldBlurs[v.coldPaints[n.coldPaint].blurIdx].blur
+		if !bl.Backdrop {
+			desc.BlurRadius = bl.Radius
+		}
+	}
+
+	hasBindings := tbl != nil && cl != nil && v.coldLayerHasBindings(cl)
+	hasStickyBind := hasSticky && v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].layerBind != 0
+	if n.layer == 0 {
+		n.layer, _ = sc.Layers().Alloc(desc)
+	} else if (hasBindings && cl.layerBind != 0) || hasStickyBind {
+		// Preserve live/settled LayerBinding Transform, Opacity, Clip, and LayerInMotion;
+		// update only structural/non-binding layer attributes in place.
+		if cur, ok := sc.Layers().Get(n.layer); ok {
+			motionBit := cur.Flags & scene.LayerInMotion
+			cur.Parent = parentLayer
+			cur.ZOrder = layerZ
+			cur.Blend = desc.Blend
+			cur.BlurRadius = desc.BlurRadius
+			cur.Flags = flags | motionBit
+			if cur.Transform == (scene.Transform2D{}) {
+				cur.Flags |= scene.LayerExplicitTransform
+			}
+			sc.Layers().Set(n.layer, cur)
+		}
+	} else {
+		sc.Layers().Set(n.layer, desc)
+	}
+
+	if cl != nil && cl.has3D && cl.tr3dIdx != 0 {
+		sc.Layers().SetTransform3D(n.layer, v.coldTransforms3D[cl.tr3dIdx].m3d)
+	} else if n.layer != 0 {
+		sc.Layers().ClearTransform3D(n.layer)
+	}
+
+	if !hasBindings {
+		if cl != nil && cl.layerBind != 0 {
+			v.freeColdLayerBindingsOnly(cl)
+		}
+		return sx, sy, sw, sh, clipFlags
+	}
+
+	if n.dirty&nodeDirtyBuild == 0 && cl.layerBind != 0 {
+		tbl.SetLayerBaseExact(cl.layerBind, baseX, baseY, sxVal, syVal, rotVal, baseOp)
+		tbl.SetLayerOrigin(cl.layerBind, origX, origY)
+		tbl.SetLayerClip(cl.layerBind, hasClip, flags, desc.ClipBounds, radii, 0)
+		return sx, sy, sw, sh, clipFlags
+	}
+
+	spec := binding.LayerBindingSpec{
+		Target:            n.layer,
+		BaseX:             baseX,
+		BaseY:             baseY,
+		BaseScaleX:        sxVal,
+		BaseScaleY:        syVal,
+		ExplicitBaseScale: true,
+		BaseRot:           rotVal,
+		BaseOpacity:       baseOp,
+		OriginX:           origX,
+		OriginY:           origY,
+		HasClip:           hasClip,
+		ClipFlags:         flags,
+		BaseClip:          desc.ClipBounds,
+		BaseClipRadii:     radii,
+	}
+	v.bindFloatAxis(cl.tx, &spec.TranslateX)
+	v.bindFloatAxis(cl.ty, &spec.TranslateY)
+	v.bindFloatAxis(cl.sx, &spec.ScaleX)
+	v.bindFloatAxis(cl.sy, &spec.ScaleY)
+	v.bindFloatAxis(cl.rot, &spec.Rotation)
+	v.bindFloatAxis(cl.op, &spec.Opacity)
+
+	hasLinks := v.floatUsesLink(cl.tx) || v.floatUsesLink(cl.ty) || v.floatUsesLink(cl.sx) || v.floatUsesLink(cl.sy) || v.floatUsesLink(cl.rot) || v.floatUsesLink(cl.op)
+	sig := layerBindSig{
+		tx: spec.TranslateX, ty: spec.TranslateY,
+		sx: spec.ScaleX, sy: spec.ScaleY,
+		rot: spec.Rotation, op: spec.Opacity,
+		hasLinks: hasLinks,
+	}
+	if cl.layerBind != 0 && cl.lastSig == sig && !hasLinks {
+		tbl.SetLayerBinding(cl.layerBind, spec)
+		return sx, sy, sw, sh, clipFlags
+	}
+
+	v.freeColdLayerBindingsOnly(cl)
+	cl.lastSig = sig
+	cl.layerBind = tbl.AddLayerBinding(spec)
+	// Attach Tier-2 Links for StateFloat or Lerp expressions.
+	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerDX, cl.tx)
+	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerDY, cl.ty)
+	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerScaleX, cl.sx)
+	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerScaleY, cl.sy)
+	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerRot, cl.rot)
+	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerOpacity, cl.op)
+	return sx, sy, sw, sh, clipFlags
+}
+
+func (v *View) coldLayerHasBindings(cl *coldLayer) bool {
+	return cl.tx.handle != 0 || cl.ty.handle != 0 || cl.sx.handle != 0 || cl.sy.handle != 0 || cl.rot.handle != 0 || cl.op.handle != 0
+}
+
+func (v *View) floatUsesLink(f Float) bool {
+	if f.handle == 0 {
+		return false
+	}
+	fe, ok := v.ctx.floatExprAt(f.handle)
+	return ok && (fe.kind == floatExprState || fe.kind == floatExprLerp)
+}
+
+func (v *View) bindFloatAxis(f Float, outTrack *motion.TrackID) {
+	if f.handle == 0 {
+		return
+	}
+	if fe, ok := v.ctx.floatExprAt(f.handle); ok && fe.kind == floatExprTrack {
+		*outTrack = fe.track
+	}
+}
+
+func (v *View) attachFloatLink(cl *coldLayer, lb binding.LayerBindingID, kind binding.LinkTargetKind, f Float) {
+	if f.handle == 0 || lb == 0 {
+		return
+	}
+	fe, ok := v.ctx.floatExprAt(f.handle)
+	if !ok {
+		return
+	}
+	tbl := v.surf.Bindings()
+	switch fe.kind {
+	case floatExprState:
+		if fe.state == nil {
+			return
+		}
+		scSlot, scID := v.acquireStateScalarSlot(fe.state)
+		ll := v.allocColdLayerLinks(cl)
+		if int(ll.scalarCount) < len(ll.scalarSlots) {
+			ll.scalarSlots[ll.scalarCount] = scSlot
+			ll.scalarCount++
+		}
+		lk := tbl.AddLink(binding.LinkSpec{
+			Scalar:     scID,
+			TargetKind: kind,
+			LayerBind:  lb,
+			InMin:      0,
+			InMax:      1,
+			OutMin:     0,
+			OutMax:     1,
+		})
+		if int(ll.linkCount) < len(ll.links) {
+			ll.links[ll.linkCount] = lk
+			ll.linkCount++
+		}
+	case floatExprLerp:
+		ls := binding.LinkSpec{
+			TargetKind: kind,
+			LayerBind:  lb,
+			InMin:      0,
+			InMax:      1,
+			OutMin:     fe.a,
+			OutMax:     fe.b,
+		}
+		var scSlot uint32
+		if fe.tKind == floatExprState && fe.tSt != nil {
+			scSlot, ls.Scalar = v.acquireStateScalarSlot(fe.tSt)
+		} else if fe.tKind == floatExprTrack && fe.tTrk.IsValid() {
+			ls.Motion = fe.tTrk
+		} else {
+			return
+		}
+		ll := v.allocColdLayerLinks(cl)
+		if scSlot != 0 && int(ll.scalarCount) < len(ll.scalarSlots) {
+			ll.scalarSlots[ll.scalarCount] = scSlot
+			ll.scalarCount++
+		}
+		lk := tbl.AddLink(ls)
+		if int(ll.linkCount) < len(ll.links) {
+			ll.links[ll.linkCount] = lk
+			ll.linkCount++
+		}
+	}
+}
+
+func (v *View) freeColdLayerBindingsOnly(cl *coldLayer) {
+	if v.surf == nil {
+		return
+	}
+	tbl := v.surf.Bindings()
+	if cl.linksIdx != 0 {
+		ll := &v.coldLayerLinks[cl.linksIdx]
+		if tbl != nil {
+			for i := 0; i < int(ll.linkCount); i++ {
+				if ll.links[i] != 0 {
+					tbl.FreeLink(ll.links[i])
+				}
+			}
+		}
+		for i := 0; i < int(ll.scalarCount); i++ {
+			if ll.scalarSlots[i] != 0 {
+				v.releaseStateScalarSlot(ll.scalarSlots[i])
+			}
+		}
+		*ll = coldLayerLinks{}
+		v.freeLayerLinks = append(v.freeLayerLinks, cl.linksIdx)
+		cl.linksIdx = 0
+	}
+	if tbl != nil && cl.layerBind != 0 {
+		tbl.FreeLayerBinding(cl.layerBind)
+	}
+	cl.layerBind = 0
+	cl.lastSig = layerBindSig{}
+}

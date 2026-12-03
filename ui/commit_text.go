@@ -1,0 +1,228 @@
+package ui
+
+import (
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/engine"
+)
+
+func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx commitScrollCtx) {
+	n := &v.nodes[id]
+	if n.coldText == 0 {
+		return
+	}
+	var insets Edge
+	if n.coldLayout != 0 || n.coldPaint != 0 {
+		insets = v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL)
+		ox += insets.Left
+		oy += insets.Top
+	}
+	sc := v.commitScale()
+	ox = snapEdgeDIP(ox, sc)
+	oy = snapEdgeDIP(oy, sc)
+	ct := &v.coldTexts[n.coldText]
+	ct.scrollAnc = sctx.scrollNode
+	ct.scrollRelY = sctx.relY + n.rect[1] + insets.Top
+	ct.scrollInvalid = sctx.invalid
+	fgParam, fgLit, _ := v.materializeColorSlot(&ct.colorRes, ct.color, n.dirty&nodeDirtyBuild != 0)
+	maxW := ct.lastMaxW
+	if maxW <= 0 {
+		maxW = max(n.rect[2]-insets.Left-insets.Right, 0)
+	}
+	if ct.block == nil {
+		params := v.textParamsFor(id, ct, maxW)
+		spec := engine.TextBlockSpec{
+			Layer:      layer,
+			ZOrder:     n.zOrder,
+			OriginX:    ox,
+			OriginY:    oy,
+			FgParam:    fgParam,
+			InlineRGBA: fgLit,
+			Params:     params,
+			JoinedRuns: true,
+		}
+		if fgParam != 0 {
+			spec.InlineRGBA = 0
+		}
+		ct.block = engine.NewTextBlock(v.surf, spec)
+		ct.lastFgParam = fgParam
+		ct.lastInlineRGBA = fgLit
+		ct.lastMaxW = maxW
+		ct.dirty = false
+	} else {
+		ct.block.SetLayer(layer)
+		ct.block.SetZOrder(n.zOrder)
+		ct.block.SetOrigin(ox, oy)
+		if fgParam != 0 {
+			ct.block.SetColor(fgParam, 0)
+		} else {
+			ct.block.SetColor(0, fgLit)
+		}
+		ct.lastFgParam = fgParam
+		ct.lastInlineRGBA = fgLit
+		params := v.textParamsFor(id, ct, maxW)
+		if ct.dirty || ct.block.Layout() == nil || ct.lastMaxW != maxW || ct.block.Layout().Params != params {
+			ct.lastMaxW = maxW
+			ct.block.SetParams(params)
+			ct.dirty = false
+		}
+	}
+	v.updateTextVisibleWindow(n.coldText, ct, false)
+	ct.block.Sync()
+}
+
+func (v *View) nodeInvalidatesScrollWindow(n *hotNode) bool {
+	if n.coldLayer != 0 {
+		cl := &v.coldLayers[n.coldLayer]
+		if cl.has3D ||
+			cl.tx.handle != 0 || cl.tx.val != 0 ||
+			cl.ty.handle != 0 || cl.ty.val != 0 ||
+			cl.sx.handle != 0 || !almostEqual32(cl.sx.val, 1) ||
+			cl.sy.handle != 0 || !almostEqual32(cl.sy.val, 1) ||
+			cl.rot.handle != 0 || cl.rot.val != 0 {
+			return true
+		}
+	}
+	if n.coldLayout != 0 && v.coldLayouts[n.coldLayout].stickyIdx != 0 &&
+		v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].flags&stickyActive != 0 {
+		return true
+	}
+	return false
+}
+
+func (v *View) resolveScrollCtxForContainer(id NodeID) commitScrollCtx {
+	var relY float32
+	invalid := false
+	cur := id
+	for cur != 0 && int(cur) < len(v.nodes) {
+		n := &v.nodes[cur]
+		if v.isPortalNode(cur) {
+			return commitScrollCtx{}
+		}
+		if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
+			return commitScrollCtx{
+				scrollNode: cur,
+				vpH:        n.rect[3],
+				relY:       relY,
+				invalid:    invalid,
+			}
+		}
+		if v.nodeInvalidatesScrollWindow(n) {
+			invalid = true
+		}
+		relY += n.rect[1]
+		cur = n.parent
+	}
+	return commitScrollCtx{}
+}
+
+func (v *View) addWindowedText(idx uint32) {
+	if idx == 0 || int(idx) >= len(v.coldTexts) || v.coldTexts[idx].inWindowList {
+		return
+	}
+	v.coldTexts[idx].inWindowList = true
+	v.windowedTexts = append(v.windowedTexts, idx)
+}
+
+func (v *View) removeWindowedText(idx uint32) {
+	if idx == 0 || int(idx) >= len(v.coldTexts) || !v.coldTexts[idx].inWindowList {
+		return
+	}
+	v.coldTexts[idx].inWindowList = false
+	for i, w := range v.windowedTexts {
+		if w == idx {
+			last := len(v.windowedTexts) - 1
+			v.windowedTexts[i] = v.windowedTexts[last]
+			v.windowedTexts = v.windowedTexts[:last]
+			return
+		}
+	}
+}
+
+func (v *View) syncWindowedTexts(syncBlock bool) {
+	for i := 0; i < len(v.windowedTexts); {
+		idx := v.windowedTexts[i]
+		if int(idx) >= len(v.coldTexts) {
+			last := len(v.windowedTexts) - 1
+			v.windowedTexts[i] = v.windowedTexts[last]
+			v.windowedTexts = v.windowedTexts[:last]
+			continue
+		}
+		ct := &v.coldTexts[idx]
+		if ct.node == 0 || int(ct.node) >= len(v.nodes) || !v.nodes[ct.node].isAlive() || v.nodes[ct.node].coldText != idx || ct.block == nil {
+			ct.winActive = false
+			ct.inWindowList = false
+			last := len(v.windowedTexts) - 1
+			v.windowedTexts[i] = v.windowedTexts[last]
+			v.windowedTexts = v.windowedTexts[:last]
+			continue
+		}
+		v.updateTextVisibleWindow(idx, ct, syncBlock)
+		if len(v.windowedTexts) <= i || v.windowedTexts[i] != idx {
+			continue
+		}
+		i++
+	}
+}
+
+func (v *View) updateTextVisibleWindow(idx uint32, ct *coldText, syncBlock bool) {
+	if ct == nil || ct.block == nil {
+		return
+	}
+	disable := func() {
+		if ct.winActive {
+			ct.winActive = false
+			ct.block.SetVisibleWindow(0, 0)
+			if syncBlock {
+				ct.block.Sync()
+			}
+		}
+		if ct.inWindowList {
+			v.removeWindowedText(idx)
+		}
+	}
+	if ct.scrollAnc == 0 || ct.scrollInvalid || int(ct.scrollAnc) >= len(v.nodes) || !v.nodes[ct.scrollAnc].isAlive() {
+		disable()
+		return
+	}
+	vpH := v.nodes[ct.scrollAnc].rect[3]
+	if vpH <= 0 {
+		disable()
+		return
+	}
+	l := ct.block.Layout()
+	if l == nil || len(l.Lines) == 0 {
+		disable()
+		return
+	}
+	overscan := max(vpH*0.5, 256)
+	if l.Height <= vpH+2*overscan {
+		disable()
+		return
+	}
+
+	v.addWindowedText(idx)
+	_, sy := v.nodeScrollOffset(ct.scrollAnc)
+	visY0 := sy - ct.scrollRelY
+	visY1 := visY0 + vpH
+	hyst := overscan * 0.25
+	needUpdate := !ct.winActive ||
+		(visY0 < ct.winY0+hyst && ct.winY0 > 0) ||
+		(visY1 > ct.winY1-hyst && ct.winY1 < l.Height) ||
+		ct.winY1 > l.Height+overscan
+	if !needUpdate {
+		return
+	}
+
+	wantY0 := max(visY0-overscan, 0)
+	wantY1 := min(visY1+overscan, l.Height)
+	if wantY1 <= wantY0 {
+		wantY1 = wantY0 + 1
+	}
+	ct.winY0 = wantY0
+	ct.winY1 = wantY1
+	ct.winActive = true
+	ct.block.SetVisibleWindow(wantY0, wantY1)
+	if syncBlock {
+		ct.block.Sync()
+	}
+}
