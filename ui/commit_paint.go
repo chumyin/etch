@@ -1,0 +1,553 @@
+package ui
+
+import (
+	"math"
+
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/motion"
+)
+
+func (n *hotNode) hasVisualPaint() bool {
+	return n.flags&nodeFlagHasBg != 0 || n.coldPaint != 0
+}
+
+func (v *View) nodeRadii(n *hotNode) [4]float32 {
+	if n.coldPaint != 0 {
+		cp := &v.coldPaints[n.coldPaint]
+		if cp.flags&paintFlagCorners != 0 {
+			return cp.radii
+		}
+	}
+	if n.radius != 0 {
+		r := n.radius
+		return [4]float32{r, r, r, r}
+	}
+	return [4]float32{}
+}
+
+func (v *View) commitScale() float32 {
+	if v.surf != nil {
+		if s := float32(v.surf.Scale()); s > 0 {
+			return s
+		}
+	}
+	return 1
+}
+
+func snapEdgeDIP(val, scale float32) float32 {
+	return float32(math.Round(float64(val)*float64(scale))) / scale
+}
+
+func (v *View) snapRectDIP(x, y, w, h float32) (sx, sy, sw, sh float32) {
+	s := v.commitScale()
+	x0 := snapEdgeDIP(x, s)
+	y0 := snapEdgeDIP(y, s)
+	x1 := snapEdgeDIP(x+w, s)
+	y1 := snapEdgeDIP(y+h, s)
+	sw = max(x1-x0, 0)
+	sh = max(y1-y0, 0)
+	if w > 0 && sw == 0 {
+		sw = 1 / s
+	}
+	if h > 0 && sh == 0 {
+		sh = 1 / s
+	}
+	return x0, y0, sw, sh
+}
+
+func colorResActive(res *colorBindingRes) bool {
+	return res.param != 0 || res.bind != 0 || res.link != 0 || res.ownTok != 0 ||
+		res.mixTok != 0 || res.baseTokSlot != 0 || res.mixTokSlot != 0 ||
+		res.scSlot != 0 || res.opSlot != 0 || res.scalar != 0 || res.opSc != 0
+}
+
+func (v *View) slotStateColor(slot uint32) *State[Color] {
+	if slot == 0 || int(slot) >= len(v.sharedTokens) || !v.sharedTokens[slot].alive {
+		return nil
+	}
+	return v.sharedTokens[slot].state
+}
+
+func (v *View) slotStateScalar(slot uint32) *State[float32] {
+	if slot == 0 || int(slot) >= len(v.sharedScalars) || !v.sharedScalars[slot].alive {
+		return nil
+	}
+	return v.sharedScalars[slot].state
+}
+
+func (v *View) materializeColorSlot(slot *uint32, col Color, allowBuild bool) (param scene.ParamID, literalRGBA uint32, isLiteral bool) {
+	if col.handle == 0 {
+		if *slot == 0 {
+			return 0, col.PackRGBA8(), true
+		}
+		res := &v.colorBinds[*slot]
+		if allowBuild && colorResActive(res) {
+			v.freeColorBind(slot)
+		} else if !allowBuild && res.param != 0 {
+			return res.param, 0, !res.isInterned && !res.isSharedParam
+		}
+		return 0, col.PackRGBA8(), true
+	}
+	if !allowBuild {
+		if *slot != 0 && v.colorBinds[*slot].param != 0 {
+			return v.colorBinds[*slot].param, 0, false
+		}
+		return 0, col.PackRGBA8(), true
+	}
+	res := v.allocColorBind(slot)
+	p, lit, isLit := v.materializeColor(res, col, true)
+	if !colorResActive(res) {
+		v.freeColorBind(slot)
+	}
+	return p, lit, isLit
+}
+
+func (v *View) appendOuterShadowPrimitive(cs *coldShadow, radii [4]float32, layer scene.LayerID, x, y, w, h float32, wasBuilt bool) {
+	if cs == nil || !(cs.shadow.Blur > 0) || cs.shadow.Inset {
+		return
+	}
+	sp, spRGBA, isLit := v.materializeColorSlot(&cs.colorRes, cs.shadow.Color, wasBuilt)
+	if !isLit && sp == 0 {
+		spRGBA = cs.shadow.Color.PackRGBA8()
+		isLit = true
+	}
+	if sp == 0 && spRGBA == 0 {
+		return
+	}
+	pr := scene.ShadowPrimitive(
+		layer,
+		x+cs.shadow.OffsetX, y+cs.shadow.OffsetY, w, h,
+		radii, cs.shadow.Blur, cs.shadow.Spread, sp,
+	)
+	if sp == 0 {
+		pr = pr.WithInlineColor(spRGBA)
+	}
+	v.primBuf = append(v.primBuf, pr)
+}
+
+func (v *View) appendNodePrimitives(id NodeID, layer scene.LayerID, x, y float32, skipOuterShadow bool) {
+	n := &v.nodes[id]
+	sx, sy, sw, sh := v.snapRectDIP(x, y, n.rect[2], n.rect[3])
+	v.appendNodePrimitivesBox(id, layer, sx, sy, sw, sh, skipOuterShadow)
+}
+
+func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, h float32, skipOuterShadow bool) {
+	n := &v.nodes[id]
+	if w <= 0 || h <= 0 {
+		return
+	}
+	if !n.hasVisualPaint() {
+		return
+	}
+	var cp *coldPaint
+	var cs *coldShadow
+	var cb *coldBorder
+	var bl *Blur
+	if n.coldPaint != 0 {
+		cp = &v.coldPaints[n.coldPaint]
+		if cp.shadowIdx != 0 {
+			cs = &v.coldShadows[cp.shadowIdx]
+		}
+		if cp.borderIdx != 0 {
+			cb = &v.coldBorders[cp.borderIdx]
+		}
+		if cp.blurIdx != 0 {
+			bl = &v.coldBlurs[cp.blurIdx].blur
+		}
+	}
+
+	wasBuilt := n.dirty&nodeDirtyBuild != 0
+	radii := v.nodeRadii(n)
+	squircle := cp != nil && cp.flags&paintFlagSquircle != 0
+
+	// Clean up shadow resources only when shadow is genuinely absent (NOT when shadow is Inset).
+	if cs != nil && !(cs.shadow.Blur > 0) && cs.colorRes != 0 {
+		v.freeColorBind(&cs.colorRes)
+	}
+
+	// 1. Outer shadow (drawn before backdrop blur and fill, unless already placed outside clip layer).
+	if !skipOuterShadow && cs != nil && cs.shadow.Blur > 0 && !cs.shadow.Inset {
+		v.appendOuterShadowPrimitive(cs, radii, layer, x, y, w, h, wasBuilt)
+	}
+
+	// 2. Backdrop blur primitive (samples scene behind this node before its translucent Bg + crisp Border draw on top).
+	if bl != nil && bl.Radius > 0 && bl.Backdrop {
+		var blurFlags scene.PrimitiveFlags
+		if squircle {
+			blurFlags |= scene.PrimFlagSquircle
+		}
+		if bl.Progressive {
+			v.primBuf = append(v.primBuf, scene.ProgressiveBackdropBlurPrimitive(
+				layer, x, y, w, h, radii, bl.Radius, bl.DirX, bl.DirY, bl.StartFrac, blurFlags,
+			))
+		} else {
+			pr := scene.BackdropBlurPrimitive(
+				layer, x, y, w, h, radii, bl.Radius,
+			)
+			pr.Flags |= blurFlags
+			v.primBuf = append(v.primBuf, pr)
+		}
+	}
+
+	// 3. Background + Border.
+	hasBg := n.flags&nodeFlagHasBg != 0 && (n.bgRGBA != 0 || (cp != nil && cp.bgHandle != 0))
+	hasBorder := cb != nil && cb.border.active()
+
+	if !hasBg && cp != nil && cp.bgRes != 0 {
+		v.freeColorBind(&cp.bgRes)
+	}
+	if !hasBorder && cb != nil {
+		if cb.colorRes != 0 {
+			v.freeColorBind(&cb.colorRes)
+		}
+		if cb.internedParam != 0 {
+			v.surf.Scene().Params().ReleaseColor(cb.internedParam)
+			cb.internedParam = 0
+		}
+	}
+
+	if hasBg || hasBorder {
+		var fillParam scene.ParamID
+		var fillLitRGBA uint32
+		if hasBg {
+			if cp != nil && cp.bgHandle != 0 {
+				fillParam, fillLitRGBA, _ = v.materializeColorSlot(&cp.bgRes, Color{handle: cp.bgHandle}, wasBuilt)
+				if fillParam == 0 && fillLitRGBA == 0 {
+					fillLitRGBA = n.bgRGBA
+				}
+			} else {
+				fillLitRGBA = n.bgRGBA
+				if cp != nil && cp.bgRes != 0 {
+					if wasBuilt {
+						v.freeColorBind(&cp.bgRes)
+					} else if v.colorBinds[cp.bgRes].param != 0 {
+						fillParam = v.colorBinds[cp.bgRes].param
+					}
+				}
+			}
+		}
+
+		var borderParam scene.ParamID
+		if hasBorder {
+			if cb.border.Color.handle == 0 {
+				if wasBuilt && cb.colorRes != 0 {
+					v.freeColorBind(&cb.colorRes)
+				}
+				if wasBuilt || cb.internedParam == 0 {
+					nextP, _ := v.surf.Scene().Params().InternColor(cb.border.Color.Premul())
+					if prevP := cb.internedParam; prevP != 0 {
+						v.surf.Scene().Params().ReleaseColor(prevP)
+					}
+					cb.internedParam = nextP
+				}
+				borderParam = cb.internedParam
+			} else {
+				if cb.internedParam != 0 {
+					v.surf.Scene().Params().ReleaseColor(cb.internedParam)
+					cb.internedParam = 0
+				}
+				bp, _, okLit := v.materializeColorSlot(&cb.colorRes, cb.border.Color, wasBuilt)
+				if bp == 0 && okLit {
+					bp, _ = v.surf.Scene().Params().InternColor(cb.border.Color.Premul())
+					if bp != 0 {
+						res := v.allocColorBind(&cb.colorRes)
+						res.param = bp
+						res.isInterned = true
+					}
+				}
+				borderParam = bp
+			}
+		}
+
+		if hasBorder && cb.border.Sides != [4]float32{} {
+			var flags scene.PrimitiveFlags
+			if squircle {
+				flags |= scene.PrimFlagSquircle
+			}
+			pr := scene.PerSideBorderRectPrimitive(
+				layer, x, y, w, h, radii, cb.border.Sides, fillParam, borderParam, flags,
+			)
+			if fillParam == 0 {
+				pr = pr.WithInlineColor(fillLitRGBA)
+			}
+			v.primBuf = append(v.primBuf, pr)
+		} else if hasBorder && cb.border.Style != 0 {
+			var flags scene.PrimitiveFlags
+			if squircle {
+				flags |= scene.PrimFlagSquircle
+			}
+			pr := scene.StyledBorderRectPrimitive(
+				layer, x, y, w, h, radii, cb.border.Style,
+				cb.border.Width, cb.border.DashPeriod, cb.border.DashLen, cb.border.DashPhase,
+				fillParam, borderParam, flags,
+			)
+			if fillParam == 0 {
+				pr = pr.WithInlineColor(fillLitRGBA)
+			}
+			v.primBuf = append(v.primBuf, pr)
+		} else if squircle {
+			var bw float32
+			if hasBorder {
+				bw = cb.border.Width
+			}
+			if fillParam != 0 || borderParam != 0 || fillLitRGBA != 0 {
+				pr := scene.SquircleRectPrimitive(
+					layer, x, y, w, h, radii, bw, fillParam, borderParam,
+				)
+				if fillParam == 0 {
+					pr = pr.WithInlineColor(fillLitRGBA)
+				}
+				v.primBuf = append(v.primBuf, pr)
+			}
+		} else if fillParam != 0 || borderParam != 0 {
+			var bw float32
+			if hasBorder {
+				bw = cb.border.Width
+			}
+			if fillParam == 0 && fillLitRGBA != 0 {
+				v.primBuf = append(v.primBuf, scene.InlineRectPrimitiveBorder(
+					layer, x, y, w, h, radii, bw, fillLitRGBA, borderParam,
+				))
+			} else {
+				v.primBuf = append(v.primBuf, scene.RectPrimitive(
+					layer, x, y, w, h, radii, bw, fillParam, borderParam,
+				))
+			}
+		} else if fillLitRGBA != 0 {
+			v.primBuf = append(v.primBuf, scene.InlineRectPrimitive(
+				layer, x, y, w, h, radii, 0, fillLitRGBA,
+			))
+		}
+	}
+
+	// 4. Inset shadow (drawn after fill).
+	if cs != nil && cs.shadow.Blur > 0 && cs.shadow.Inset {
+		sp, spRGBA, isLit := v.materializeColorSlot(&cs.colorRes, cs.shadow.Color, wasBuilt)
+		if !isLit && sp == 0 {
+			spRGBA = cs.shadow.Color.PackRGBA8()
+			isLit = true
+		}
+		if sp != 0 || spRGBA != 0 {
+			pr := scene.InsetShadowPrimitive(
+				layer, x, y, w, h, radii,
+				cs.shadow.Blur, cs.shadow.Spread, cs.shadow.OffsetX, cs.shadow.OffsetY,
+				sp, 0,
+			)
+			if sp == 0 {
+				pr = pr.WithInlineColor(spRGBA)
+			}
+			v.primBuf = append(v.primBuf, pr)
+		}
+	}
+}
+
+func (v *View) resolveFloatBinding(f Float) (st *State[float32], trk motion.TrackID, linkKind floatExprKind, linkA, linkB float32, okLink bool) {
+	if f.handle == 0 {
+		return nil, motion.TrackID{}, 0, 0, 0, false
+	}
+	fe, ok := v.ctx.floatExprAt(f.handle)
+	if !ok {
+		return nil, motion.TrackID{}, 0, 0, 0, false
+	}
+	switch fe.kind {
+	case floatExprState:
+		return fe.state, motion.TrackID{}, 0, 0, 0, false
+	case floatExprTrack:
+		return nil, fe.track, 0, 0, 0, false
+	case floatExprLerp:
+		return fe.tSt, fe.tTrk, fe.tKind, fe.a, fe.b, true
+	}
+	return nil, motion.TrackID{}, 0, 0, 0, false
+}
+
+// materializeColor realizes reactive Color into a retained ParamID + binding.ColorBindingID
+// when col.handle != 0, reusing existing bindings whenever structural signature matches.
+func (v *View) materializeColor(res *colorBindingRes, col Color, allowBuild bool) (param scene.ParamID, literalRGBA uint32, isLiteral bool) {
+	if col.handle == 0 {
+		if allowBuild && colorResActive(res) {
+			v.freeColorRes(res)
+		} else if !allowBuild && res.param != 0 {
+			return res.param, 0, !res.isInterned && !res.isSharedParam
+		}
+		return 0, col.PackRGBA8(), true
+	}
+	if !allowBuild {
+		if res.param != 0 {
+			return res.param, 0, false
+		}
+		return 0, col.PackRGBA8(), true
+	}
+	expr, ok := v.ctx.colorExprAt(col.handle)
+	if !ok {
+		return 0, col.PackRGBA8(), true
+	}
+
+	sc := v.surf.Scene()
+	tbl := v.surf.Bindings()
+
+	if expr.kind == colorExprState {
+		if expr.baseState == nil {
+			return 0, col.PackRGBA8(), true
+		}
+		if res.param != 0 && res.isSharedParam && v.slotStateColor(res.baseTokSlot) == expr.baseState && res.sig.kind == colorExprState {
+			return res.param, 0, false
+		}
+		v.freeColorRes(res)
+		tokSlot, _, p := v.acquireStateColorSlot(expr.baseState)
+		if p == 0 {
+			v.releaseStateColorSlot(tokSlot)
+			return 0, col.PackRGBA8(), true
+		}
+		*res = colorBindingRes{
+			param:         p,
+			baseTokSlot:   tokSlot,
+			isSharedParam: true,
+			sig:           colorSig{kind: colorExprState},
+		}
+		return p, 0, false
+	}
+
+	// Unified reactive Mix / Alpha / MixAlpha binding via ColorBindingSpec.
+	hasMix := expr.kind == colorExprMix || expr.kind == colorExprMixAlpha
+	mixSt, mixMot, _, _, _, _ := v.resolveFloatBinding(expr.mixFloat)
+	opSt, opMot, opLinkKind, opLinkA, opLinkB, hasOpLink := v.resolveFloatBinding(expr.alphaFloat)
+
+	mixVal := clamp01(expr.mixFloat.val)
+	alphaVal := clamp01(expr.alphaFloat.val)
+	wantAlphaScalar := expr.hasAlpha && !hasOpLink && opSt == nil && !opMot.IsValid() && alphaVal != 1
+	litHash := hashColorPair(expr.baseLit, expr.mixLit)
+
+	// Reuse existing ColorBindingID in place when expression shape matches!
+	canReuseInPlace := res.param != 0 && !res.isSharedParam && !res.isInterned && res.bind != 0 &&
+		res.sig.kind == expr.kind &&
+		v.slotStateColor(res.baseTokSlot) == expr.baseState &&
+		v.slotStateColor(res.mixTokSlot) == expr.mixState &&
+		v.slotStateScalar(res.scSlot) == mixSt &&
+		v.slotStateScalar(res.opSlot) == opSt &&
+		res.sig.space == expr.space &&
+		res.sig.hasMix == hasMix &&
+		res.sig.mixMot == mixMot &&
+		res.sig.opMotion == opMot &&
+		res.sig.linkKind == opLinkKind &&
+		res.sig.litHash == litHash &&
+		(!hasOpLink || (res.sig.linkA == opLinkA && res.sig.linkB == opLinkB))
+
+	if canReuseInPlace {
+		if hasMix && mixSt == nil && !mixMot.IsValid() && res.scalar != 0 {
+			tbl.SetScalar(res.scalar, mixVal)
+		}
+		if wantAlphaScalar && res.opSc != 0 {
+			tbl.SetScalar(res.opSc, alphaVal)
+		} else if !wantAlphaScalar && expr.hasAlpha && !hasOpLink && opSt == nil && !opMot.IsValid() && res.opSc != 0 {
+			tbl.SetScalar(res.opSc, 1)
+		}
+		return res.param, 0, false
+	}
+
+	v.freeColorRes(res)
+
+	var baseTokSlot, mixTokSlot uint32
+	var baseTok, mixTok binding.TokenID
+	if expr.baseState != nil {
+		baseTokSlot, baseTok, _ = v.acquireStateColorSlot(expr.baseState)
+	}
+	if hasMix && expr.mixState != nil {
+		mixTokSlot, mixTok, _ = v.acquireStateColorSlot(expr.mixState)
+	}
+	var scSlot, opSlot uint32
+	var mixScID, opScID binding.ScalarID
+	if hasMix {
+		if mixSt != nil {
+			scSlot, mixScID = v.acquireStateScalarSlot(mixSt)
+		} else if !mixMot.IsValid() {
+			mixScID = tbl.AddScalar(mixVal)
+		}
+	}
+	if opSt != nil && !hasOpLink {
+		opSlot, opScID = v.acquireStateScalarSlot(opSt)
+	} else if wantAlphaScalar {
+		opScID = tbl.AddScalar(alphaVal)
+	}
+
+	p, okAlloc := sc.Params().Alloc(scene.ParamEntry{Color: col.Premul()})
+	if !okAlloc {
+		v.releaseStateColorSlot(baseTokSlot)
+		v.releaseStateColorSlot(mixTokSlot)
+		if scSlot != 0 {
+			v.releaseStateScalarSlot(scSlot)
+		} else if mixScID != 0 {
+			tbl.FreeScalar(nil, mixScID)
+		}
+		if opSlot != 0 {
+			v.releaseStateScalarSlot(opSlot)
+		} else if opScID != 0 {
+			tbl.FreeScalar(nil, opScID)
+		}
+		return 0, col.PackRGBA8(), true
+	}
+
+	spec := binding.ColorBindingSpec{
+		Target:        p,
+		Base:          baseTok,
+		BaseColor:     expr.baseLit,
+		MixTarget:     mixTok,
+		MixColor:      expr.mixLit,
+		HasMixColor:   hasMix && mixTok == 0,
+		Mix:           expr.space,
+		MixScalar:     mixScID,
+		MixMotion:     mixMot,
+		OpacityScalar: opScID,
+		OpacityMotion: opMot,
+	}
+	bind := tbl.AddColorBinding(spec)
+
+	var lk binding.LinkID
+	if hasOpLink {
+		ls := binding.LinkSpec{
+			TargetKind: binding.LinkParamAlpha,
+			ColorBind:  bind,
+			InMin:      0,
+			InMax:      1,
+			OutMin:     opLinkA,
+			OutMax:     opLinkB,
+			Clamp:      true,
+		}
+		if opLinkKind == floatExprState && opSt != nil {
+			opSlot, ls.Scalar = v.acquireStateScalarSlot(opSt)
+		} else if opLinkKind == floatExprTrack && opMot.IsValid() {
+			ls.Motion = opMot
+		}
+		if ls.Scalar != 0 || ls.Motion.IsValid() {
+			lk = tbl.AddLink(ls)
+		}
+	}
+
+	*res = colorBindingRes{
+		param:       p,
+		bind:        bind,
+		link:        lk,
+		baseTokSlot: baseTokSlot,
+		mixTokSlot:  mixTokSlot,
+		scalar:      mixScID,
+		scSlot:      scSlot,
+		opSc:        opScID,
+		opSlot:      opSlot,
+		sig: colorSig{
+			kind:     expr.kind,
+			baseTok:  baseTok,
+			mixTok:   mixTok,
+			litHash:  litHash,
+			space:    expr.space,
+			scalar:   mixScID,
+			opScalar: opScID,
+			opMotion: opMot,
+			mixMot:   mixMot,
+			hasMix:   hasMix,
+			linkKind: opLinkKind,
+			linkA:    opLinkA,
+			linkB:    opLinkB,
+		},
+	}
+	return p, 0, false
+}

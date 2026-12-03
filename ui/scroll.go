@@ -301,6 +301,21 @@ func (v *View) freeColdScroll(cl *coldLayout) {
 	cl.scrollIdx = 0
 }
 
+func (v *View) pruneDroppedScroll(id NodeID) {
+	n := &v.nodes[id]
+	if n.layoutFlags&layoutFlagScroll != 0 || n.coldLayout == 0 {
+		return
+	}
+	cl := &v.coldLayouts[n.coldLayout]
+	if cl.scrollIdx == 0 {
+		return
+	}
+	if v.coldScrolls[cl.scrollIdx].hitSynced {
+		v.removeNodeHitRegion(id)
+	}
+	v.freeColdScroll(cl)
+}
+
 func floatSlicesEqual(a, b []float32) bool {
 	if len(a) != len(b) {
 		return false

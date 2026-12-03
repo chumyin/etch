@@ -1,0 +1,582 @@
+package ui
+
+import "math"
+
+func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH float32, hugW, hugH bool) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
+	n := &v.nodes[parent]
+	var gap float32
+	if n.coldLayout != 0 {
+		if horizontal {
+			gap = v.coldLayouts[n.coldLayout].gap[0]
+		} else {
+			gap = v.coldLayouts[n.coldLayout].gap[1]
+		}
+	}
+	mainAl := n.mainAlign()
+	crossAl := n.crossAlign()
+
+	availMain, availCross := innerW, innerH
+	hugMain := hugW
+	hugCross := hugH
+	if !horizontal {
+		availMain, availCross = innerH, innerW
+		hugMain, hugCross = hugH, hugW
+	}
+
+	if hugMain {
+		return v.layoutLinearHugMain(parent, horizontal, rtl, insets, innerW, innerH, availMain, availCross, hugCross, gap, crossAl)
+	}
+
+	baseIdx := len(v.layoutChildScratch)
+
+	var fixedSum, totalFlex float32
+	hasShrink := false
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		cn := &v.nodes[ch]
+		if cn.isCollapsed() {
+			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
+			continue
+		}
+		if cn.isFloat() {
+			hasFloat = true
+			continue
+		}
+		mainAxis := v.effectiveAxis(ch, 0)
+		crossAxis := v.effectiveAxis(ch, 1)
+		if !horizontal {
+			mainAxis, crossAxis = crossAxis, mainAxis
+		}
+		var cMinW, cMinH, cAspect float32
+		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
+		var shrinkW float32
+		if s, ok := cn.shrinkInline(); ok {
+			shrinkW = s
+		} else if cn.coldLayout != 0 {
+			shrinkW = v.nodeShrinkWeight(ch)
+		}
+		if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0 {
+			cMinW, cMaxW, cMinH, cMaxH, cAspect = v.sizeLimits(ch, innerW, innerH)
+		}
+		mMin, mMax := cMinW, cMaxW
+		cMin, cMax := cMinH, cMaxH
+		if !horizontal {
+			mMin, mMax = cMinH, cMaxH
+			cMin, cMax = cMinW, cMaxW
+		}
+
+		it := layoutChildItem{
+			id:       ch,
+			mainMin:  mMin,
+			mainMax:  mMax,
+			crossMin: cMin,
+			crossMax: cMax,
+			shrinkW:  shrinkW,
+		}
+
+		if mainAxis.Kind == SizeFill {
+			it.flexW = mainAxis.Val
+			if it.shrinkW == 0 {
+				it.shrinkW = mainAxis.Val
+			}
+			it.mainSize = mMin
+			totalFlex += it.flexW
+			fixedSum += it.mainSize
+		} else if mainAxis.Kind == SizeFixed || mainAxis.Kind == SizePercent {
+			sz := resolveAxis(mainAxis, availMain, false)
+			it.mainSize = min(max(sz, mMin), mMax)
+			fixedSum += it.mainSize
+		} else {
+			if cn.firstChild == 0 && cn.coldLayout == 0 && cn.coldPaint == 0 && cn.layoutFlags == 0 &&
+				cn.kind != nodeText && cn.kind != nodeScope {
+				it.mainSize = 0
+			} else {
+				mw, mh, _ := v.measureNode(ch, innerW, innerH, false, false, rtl)
+				if horizontal {
+					it.mainSize = min(max(mw, mMin), mMax)
+				} else {
+					it.mainSize = min(max(mh, mMin), mMax)
+				}
+				if cAspect > 0 && (crossAxis.Kind == SizeFixed || crossAxis.Kind == SizePercent) {
+					cv := min(max(resolveAxis(crossAxis, availCross, false), cMin), cMax)
+					if horizontal {
+						it.mainSize = min(max(cv*cAspect, mMin), mMax)
+					} else {
+						it.mainSize = min(max(cv/cAspect, mMin), mMax)
+					}
+				}
+			}
+			fixedSum += it.mainSize
+		}
+		if it.shrinkW > 0 {
+			hasShrink = true
+		}
+		v.layoutChildScratch = append(v.layoutChildScratch, it)
+	}
+
+	items := v.layoutChildScratch[baseIdx:]
+	if len(items) == 0 {
+		v.layoutChildScratch = v.layoutChildScratch[:baseIdx]
+		return 0, 0, 0, hasFloat
+	}
+
+	totalGaps := float32(0)
+	if len(items) > 1 && gap > 0 {
+		totalGaps = gap * float32(len(items)-1)
+	}
+
+	// Freeze-and-redistribute flex loop for both surplus (Fill) and deficit (Shrink) clamping.
+	rem := availMain - fixedSum - totalGaps
+	if totalFlex > 0 && rem > 1e-4 {
+		for iter := 0; iter < len(items); iter++ {
+			flexSum := float32(0)
+			for i := range items {
+				if !items[i].frozen && items[i].flexW > 0 {
+					flexSum += items[i].flexW
+				}
+			}
+			if flexSum <= 0 || rem <= 1e-4 {
+				break
+			}
+			clampedAny := false
+			for i := range items {
+				it := &items[i]
+				if it.frozen || it.flexW <= 0 {
+					continue
+				}
+				alloc := it.mainMin + rem*(it.flexW/flexSum)
+				if alloc > it.mainMax {
+					rem -= it.mainMax - it.mainMin
+					it.mainSize = it.mainMax
+					it.frozen = true
+					clampedAny = true
+				}
+			}
+			if !clampedAny {
+				for i := range items {
+					it := &items[i]
+					if !it.frozen && it.flexW > 0 {
+						it.mainSize = it.mainMin + rem*(it.flexW/flexSum)
+					}
+				}
+				break
+			}
+		}
+	} else if hasShrink && rem < -1e-4 {
+		deficit := -rem
+		for iter := 0; iter < len(items); iter++ {
+			shrinkSum := float32(0)
+			for i := range items {
+				if !items[i].frozen && items[i].shrinkW > 0 && items[i].mainSize > items[i].mainMin {
+					shrinkSum += items[i].shrinkW
+				}
+			}
+			if shrinkSum <= 0 || deficit <= 1e-4 {
+				break
+			}
+			clampedAny := false
+			for i := range items {
+				it := &items[i]
+				if it.frozen || it.shrinkW <= 0 || it.mainSize <= it.mainMin {
+					continue
+				}
+				cut := deficit * (it.shrinkW / shrinkSum)
+				if it.mainSize-cut <= it.mainMin {
+					deficit -= it.mainSize - it.mainMin
+					it.mainSize = it.mainMin
+					it.frozen = true
+					clampedAny = true
+				}
+			}
+			if !clampedAny {
+				for i := range items {
+					it := &items[i]
+					if !it.frozen && it.shrinkW > 0 && it.mainSize > it.mainMin {
+						it.mainSize -= deficit * (it.shrinkW / shrinkSum)
+					}
+				}
+				break
+			}
+		}
+	}
+
+	// Place & lay out children along main axis, measuring cross & baseline.
+	startMain := insets.Left
+	startCross := insets.Top
+	if !horizontal {
+		startMain = insets.Top
+		startCross = insets.Left
+	}
+
+	var maxAscentBase, maxDescentBase float32
+	hasBaselineChild := false
+	needPass3 := rtl || mainAl != AlignStart || (crossAl != AlignStart && crossAl != AlignStretch)
+
+	pos := startMain
+	for i := range items {
+		it := &items[i]
+		if i > 0 {
+			pos += gap
+		}
+		cn := &v.nodes[it.id]
+		ca := crossAl
+		if sa, ok := cn.alignSelf(); ok {
+			ca = sa
+			if ca != AlignStart && ca != AlignStretch {
+				needPass3 = true
+			}
+		}
+		crossAxis := v.effectiveAxis(it.id, 1)
+		if !horizontal {
+			crossAxis = v.effectiveAxis(it.id, 0)
+		}
+		crossFill := crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)
+
+		prevRect := cn.rect
+		if horizontal {
+			v.layoutNodeAt(it.id, pos, startCross, it.mainSize, innerH, true, crossFill, !needPass3, rtl)
+		} else {
+			v.layoutNodeAt(it.id, startCross, pos, innerW, it.mainSize, crossFill, true, !needPass3, rtl)
+		}
+
+		cr := v.nodes[it.id].rect
+		rawBase := v.nodeBaseline(it.id)
+		if horizontal {
+			it.mainSize = cr[2]
+			it.crossSz = cr[3]
+			it.baseline = rawBase
+			if it.baseline <= 0 {
+				it.baseline = cr[3]
+			}
+		} else {
+			it.mainSize = cr[3]
+			it.crossSz = cr[2]
+			it.baseline = rawBase
+		}
+		if horizontal && ca == AlignBaseline {
+			hasBaselineChild = true
+			needPass3 = true
+			if it.baseline > maxAscentBase {
+				maxAscentBase = it.baseline
+			}
+			if remDesc := it.crossSz - it.baseline; remDesc > maxDescentBase {
+				maxDescentBase = remDesc
+			}
+		} else if it.crossSz > maxCross {
+			maxCross = it.crossSz
+		}
+		if i == 0 && !hasBaselineChild && rawBase > 0 {
+			outBaseline = cr[1] + rawBase
+		}
+
+		it.x = prevRect[0]
+		it.y = prevRect[1]
+		it.frozen = prevRect[2] != cr[2] || prevRect[3] != cr[3]
+
+		pos += it.mainSize
+	}
+
+	if hasBaselineChild {
+		if totalBaseH := maxAscentBase + maxDescentBase; totalBaseH > maxCross {
+			maxCross = totalBaseH
+		}
+		outBaseline = insets.Top + maxAscentBase
+	}
+
+	rawUsedMain := pos - startMain
+	usedMain = rawUsedMain
+
+	if !needPass3 {
+		v.layoutChildScratch = v.layoutChildScratch[:baseIdx]
+		return usedMain, maxCross, outBaseline, hasFloat
+	}
+
+	finalCrossAvail := availCross
+	if hugCross {
+		finalCrossAvail = maxCross
+	}
+
+	leadExtra, stepExtra := justifyDistribution(mainAl, max(availMain-rawUsedMain, 0), len(items))
+	curMain := startMain + leadExtra
+	finalMainExtent := availMain
+	for i := range items {
+		it := &items[i]
+		if i > 0 {
+			curMain += gap + stepExtra
+		}
+		cn := &v.nodes[it.id]
+		ca := crossAl
+		if sa, ok := cn.alignSelf(); ok {
+			ca = sa
+		}
+		ca = flipRTLAlign(ca, rtl && !horizontal)
+
+		var crossOff float32
+		if horizontal && ca == AlignBaseline {
+			crossOff = maxAscentBase - it.baseline
+		} else {
+			crossOff = crossAlignOffset(ca, it.crossSz, finalCrossAvail)
+		}
+
+		px, py := curMain, startCross+crossOff
+		if !horizontal {
+			px, py = startCross+crossOff, curMain
+		}
+		if horizontal && rtl {
+			px = insets.Left + (finalMainExtent - (curMain - insets.Left + it.mainSize))
+		}
+		cn.rect[0] = px
+		cn.rect[1] = py
+		if i == 0 && !hasBaselineChild {
+			if b0 := v.nodeBaseline(it.id); b0 > 0 {
+				outBaseline = py + b0
+			}
+		}
+		if it.frozen || cn.rect[0] != it.x || cn.rect[1] != it.y {
+			v.markLayoutCommitDirty(it.id)
+		}
+		curMain += it.mainSize
+	}
+
+	v.layoutChildScratch = v.layoutChildScratch[:baseIdx]
+	return usedMain, maxCross, outBaseline, hasFloat
+}
+
+// layoutLinearHugMain lays out wrap-content linear containers in one direct pass
+// without a speculative pre-measure walk (neither fill-grow nor shrink can fire when hugMain is true).
+func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets Edge, innerW, innerH, availMain, availCross float32, hugCross bool, gap float32, crossAl Align) (usedMain, maxCross, outBaseline float32, hasFloat bool) {
+	n := &v.nodes[parent]
+	startMain := insets.Left
+	startCross := insets.Top
+	if !horizontal {
+		startMain = insets.Top
+		startCross = insets.Left
+	}
+
+	needFixup := rtl || (crossAl != AlignStart && crossAl != AlignStretch)
+	baseIdx := len(v.layoutChildScratch)
+	var maxAscentBase, maxDescentBase float32
+	hasBaselineChild := false
+	pos := startMain
+	visCount := 0
+
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		cn := &v.nodes[ch]
+		if cn.isCollapsed() {
+			v.layoutNodeAt(ch, 0, 0, 0, 0, true, true, true, rtl)
+			continue
+		}
+		if cn.isFloat() {
+			hasFloat = true
+			continue
+		}
+		if visCount > 0 {
+			pos += gap
+		}
+
+		ca := crossAl
+		if sa, ok := cn.alignSelf(); ok {
+			ca = sa
+			if !needFixup && ca != AlignStart && ca != AlignStretch {
+				needFixup = true
+				for prev := n.firstChild; prev != ch; prev = v.nodes[prev].nextSibling {
+					pn := &v.nodes[prev]
+					if pn.isCollapsed() || pn.isFloat() {
+						continue
+					}
+					pr := pn.rect
+					pMain, pCross := pr[2], pr[3]
+					if !horizontal {
+						pMain, pCross = pr[3], pr[2]
+					}
+					pb := v.nodeBaseline(prev)
+					if horizontal && pb <= 0 {
+						pb = pr[3]
+					}
+					v.layoutChildScratch = append(v.layoutChildScratch, layoutChildItem{
+						id:       prev,
+						mainSize: pMain,
+						crossSz:  pCross,
+						baseline: pb,
+						x:        pr[0],
+						y:        pr[1],
+					})
+				}
+			}
+		}
+
+		mainAxis := v.effectiveAxis(ch, 0)
+		crossAxis := v.effectiveAxis(ch, 1)
+		if !horizontal {
+			mainAxis, crossAxis = crossAxis, mainAxis
+		}
+		crossFill := crossAxis.Kind == SizeFill || (ca == AlignStretch && crossAxis.Kind == SizeAuto)
+
+		var cMinW, cMinH, cAspect float32
+		cMaxW, cMaxH := float32(math.MaxFloat32), float32(math.MaxFloat32)
+		hasExtra := cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].extraIdx != 0
+		if hasExtra {
+			cMinW, cMaxW, cMinH, cMaxH, cAspect = v.sizeLimits(ch, innerW, innerH)
+		}
+		mMin, mMax := cMinW, cMaxW
+		cMin, cMax := cMinH, cMaxH
+		if !horizontal {
+			mMin, mMax = cMinH, cMaxH
+			cMin, cMax = cMinW, cMaxW
+		}
+
+		prevRect := cn.rect
+		childX, childY := pos, startCross
+		if !horizontal {
+			childX, childY = startCross, pos
+		}
+
+		if mainAxis.Kind == SizeFixed || mainAxis.Kind == SizePercent {
+			sz := resolveAxis(mainAxis, availMain, false)
+			mainSz := min(max(sz, mMin), mMax)
+			if horizontal {
+				v.layoutNodeAt(ch, childX, childY, mainSz, innerH, true, crossFill, !needFixup, rtl)
+			} else {
+				v.layoutNodeAt(ch, childX, childY, innerW, mainSz, crossFill, true, !needFixup, rtl)
+			}
+		} else if mainAxis.Kind == SizeFill {
+			if horizontal {
+				v.layoutNodeAt(ch, childX, childY, mMin, innerH, true, crossFill, !needFixup, rtl)
+			} else {
+				v.layoutNodeAt(ch, childX, childY, innerW, mMin, crossFill, true, !needFixup, rtl)
+			}
+		} else if hasExtra {
+			mw, mh, _ := v.measureNode(ch, innerW, innerH, false, false, rtl)
+			var mainSz float32
+			if horizontal {
+				mainSz = min(max(mw, mMin), mMax)
+			} else {
+				mainSz = min(max(mh, mMin), mMax)
+			}
+			if cAspect > 0 && (crossAxis.Kind == SizeFixed || crossAxis.Kind == SizePercent) {
+				cv := min(max(resolveAxis(crossAxis, availCross, false), cMin), cMax)
+				if horizontal {
+					mainSz = min(max(cv*cAspect, mMin), mMax)
+				} else {
+					mainSz = min(max(cv/cAspect, mMin), mMax)
+				}
+			}
+			if horizontal {
+				v.layoutNodeAt(ch, childX, childY, mainSz, innerH, true, crossFill, !needFixup, rtl)
+			} else {
+				v.layoutNodeAt(ch, childX, childY, innerW, mainSz, crossFill, true, !needFixup, rtl)
+			}
+		} else {
+			if horizontal {
+				v.layoutNodeAt(ch, childX, childY, innerW, innerH, false, crossFill, !needFixup, rtl)
+			} else {
+				v.layoutNodeAt(ch, childX, childY, innerW, innerH, crossFill, false, !needFixup, rtl)
+			}
+		}
+
+		cr := v.nodes[ch].rect
+		var cMain, cCross float32
+		if horizontal {
+			cMain, cCross = cr[2], cr[3]
+		} else {
+			cMain, cCross = cr[3], cr[2]
+		}
+		rawBase := v.nodeBaseline(ch)
+		itemBase := rawBase
+		if horizontal && itemBase <= 0 {
+			itemBase = cr[3]
+		}
+		if horizontal && ca == AlignBaseline {
+			hasBaselineChild = true
+			if itemBase > maxAscentBase {
+				maxAscentBase = itemBase
+			}
+			if remDesc := cCross - itemBase; remDesc > maxDescentBase {
+				maxDescentBase = remDesc
+			}
+		} else if cCross > maxCross {
+			maxCross = cCross
+		}
+		if visCount == 0 && !hasBaselineChild && rawBase > 0 {
+			outBaseline = cr[1] + rawBase
+		}
+		if needFixup {
+			v.layoutChildScratch = append(v.layoutChildScratch, layoutChildItem{
+				id:       ch,
+				mainSize: cMain,
+				crossSz:  cCross,
+				baseline: itemBase,
+				x:        prevRect[0],
+				y:        prevRect[1],
+				frozen:   prevRect[2] != cr[2] || prevRect[3] != cr[3],
+			})
+		}
+
+		pos += cMain
+		visCount++
+	}
+
+	if visCount == 0 {
+		v.layoutChildScratch = v.layoutChildScratch[:baseIdx]
+		return 0, 0, 0, hasFloat
+	}
+
+	if hasBaselineChild {
+		if totalBaseH := maxAscentBase + maxDescentBase; totalBaseH > maxCross {
+			maxCross = totalBaseH
+		}
+		outBaseline = insets.Top + maxAscentBase
+	}
+
+	usedMain = pos - startMain
+	if !needFixup {
+		return usedMain, maxCross, outBaseline, hasFloat
+	}
+
+	items := v.layoutChildScratch[baseIdx:]
+	finalCrossAvail := availCross
+	if hugCross {
+		finalCrossAvail = maxCross
+	}
+	curMain := startMain
+	for i := range items {
+		it := &items[i]
+		if i > 0 {
+			curMain += gap
+		}
+		cn := &v.nodes[it.id]
+		ca := crossAl
+		if sa, ok := cn.alignSelf(); ok {
+			ca = sa
+		}
+		ca = flipRTLAlign(ca, rtl && !horizontal)
+
+		var crossOff float32
+		if horizontal && ca == AlignBaseline {
+			crossOff = maxAscentBase - it.baseline
+		} else {
+			crossOff = crossAlignOffset(ca, it.crossSz, finalCrossAvail)
+		}
+
+		px, py := curMain, startCross+crossOff
+		if !horizontal {
+			px, py = startCross+crossOff, curMain
+		}
+		if horizontal && rtl {
+			px = insets.Left + (usedMain - (curMain - insets.Left + it.mainSize))
+		}
+		cn.rect[0] = px
+		cn.rect[1] = py
+		if i == 0 && !hasBaselineChild {
+			if b0 := v.nodeBaseline(it.id); b0 > 0 {
+				outBaseline = py + b0
+			}
+		}
+		if it.frozen || cn.rect[0] != it.x || cn.rect[1] != it.y {
+			v.markLayoutCommitDirty(it.id)
+		}
+		curMain += it.mainSize
+	}
+
+	v.layoutChildScratch = v.layoutChildScratch[:baseIdx]
+	return usedMain, maxCross, outBaseline, hasFloat
+}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/probe"
 )
 
@@ -219,5 +220,71 @@ func TestScrollBottomReversalSteadyFramesWithProbe(t *testing.T) {
 	}
 	if sum.JankCount != 0 {
 		t.Fatalf("expected 0 jank frames in probe across scroll reversal, got %d (max=%v)", sum.JankCount, sum.TotalMax)
+	}
+}
+
+func TestScrollDropOnRebuildCleansFacetAndHitRegion(t *testing.T) {
+	scrollable := NewState(true)
+	stLeaf := NewScrollState()
+	stContainer := NewScrollState()
+	var clickKey NodeKey
+
+	tv, err := NewTestView(func(c *Ctx) {
+		on := scrollable.Get(c)
+		clickKey = c.KeyStrID("clickable")
+		Col(c).Size(Px(120), Px(240)).Body(func() {
+			leaf := Box(c).Size(Px(120), Px(80))
+			if on {
+				leaf = leaf.ScrollState(stLeaf, ScrollOpts{Axes: ScrollVertical})
+			}
+			cont := Col(c).Size(Px(120), Px(80))
+			if on {
+				cont = cont.ScrollState(stContainer, ScrollOpts{Axes: ScrollVertical})
+			}
+			cont.Body(func() {
+				Box(c).Size(Px(120), Px(120))
+			})
+			c.KeyStr("clickable")
+			clickBox := Box(c).Size(Px(120), Px(80)).OnClick(func(*InputEvent) {})
+			if on {
+				clickBox = clickBox.Scroll(ScrollOpts{Axes: ScrollVertical})
+			}
+		})
+	}, TestViewOptions{Width: 120, Height: 240, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	hitIdx := tv.Harness.Surface.Hit()
+	if hitIdx == nil || hitIdx.Len() != 3 {
+		t.Fatalf("expected 3 hit regions initially, got %d", hitIdx.Len())
+	}
+	clickID := tv.View.keyToNode[clickKey]
+	if reg, ok := hitIdx.Find(uint64(clickID)); !ok || reg.Flags&hit.FlagScrollable == 0 {
+		t.Fatalf("expected clickable node initially FlagScrollable, ok=%v flags=%v", ok, reg.Flags)
+	}
+
+	scrollable.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+
+	if got := hitIdx.Len(); got != 1 {
+		t.Fatalf("expected 1 hit region (clickable only) after dropping Scroll, got %d", got)
+	}
+	if reg, ok := hitIdx.Find(uint64(clickID)); !ok || reg.Flags&hit.FlagScrollable != 0 {
+		t.Fatalf("expected clickable node FlagScrollable cleared after dropping Scroll, ok=%v flags=%v", ok, reg.Flags)
+	}
+	stLeaf.mu.Lock()
+	leafBound := stLeaf.v != nil || stLeaf.trackY.IsValid()
+	stLeaf.mu.Unlock()
+	if leafBound {
+		t.Fatalf("expected leaf ScrollState detached after Scroll removal")
+	}
+	stContainer.mu.Lock()
+	contBound := stContainer.v != nil || stContainer.trackY.IsValid()
+	stContainer.mu.Unlock()
+	if contBound {
+		t.Fatalf("expected container ScrollState detached after Scroll removal")
 	}
 }
