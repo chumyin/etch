@@ -233,14 +233,7 @@ func (r *Renderer) drawBackdropBlurAxisAligned(
 
 			innerX0, innerX1 := area.Max.X, area.Min.X
 			if py >= spanMinY && py < spanMaxY {
-				var xMin, xMax float32
-				if fpy >= wy0+topR && fpy <= wy1-botR {
-					xMin, xMax = wx0, wx1
-				} else {
-					xMin, xMax = wx0+leftR, wx1-rightR
-				}
-				ix0 := max(area.Min.X, int(math.Ceil(float64(xMin))))
-				ix1 := min(area.Max.X, int(math.Floor(float64(xMax))))
+				ix0, ix1 := aaInteriorSpanX(area, fpy, wx0, wx1, wy0, wy1, leftR, rightR, topR, botR, 0)
 				if ix0 < ix1 {
 					innerX0, innerX1 = ix0, ix1
 					fy := v*float32(blurH) - 0.5
@@ -275,10 +268,7 @@ func (r *Renderer) drawBackdropBlurAxisAligned(
 							bb = tint[2] + bb*invTA
 							ba = tint[3] + ba*invTA
 						}
-						d := ignDither(px, py)
-						br = min(max(br+d, 0), ba)
-						bg = min(max(bg+d, 0), ba)
-						bb = min(max(bb+d, 0), ba)
+						br, bg, bb = applyDitherPremulRGBA(br, bg, bb, ba, px, py)
 						dst := row[(px-ox)*4:]
 						dst[0] = toUint8(br)
 						dst[1] = toUint8(bg)
@@ -381,14 +371,6 @@ func (r *Renderer) runDualKawaseDownUp(src []byte, w, h, stride, levels int, ups
 		return src, w, h, stride
 	}
 	return r.blurMips[0], mipW[0], mipH[0], mipS[0]
-}
-
-func fastFloor32(x float32) int {
-	i := int(x)
-	if x < float32(i) {
-		i--
-	}
-	return i
 }
 
 type bilinearRow struct {
@@ -616,10 +598,7 @@ func compositeBlurSample(dst []byte, br, bg, bb, ba float32, tint gpu.ColorF, ha
 		bb = tint[2] + bb*invTA
 		ba = tint[3] + ba*invTA
 	}
-	d := ignDither(px, py)
-	br = min(max(br+d, 0), ba)
-	bg = min(max(bg+d, 0), ba)
-	bb = min(max(bb+d, 0), ba)
+	br, bg, bb = applyDitherPremulRGBA(br, bg, bb, ba, px, py)
 	drOld := float32(dst[0]) * inv255
 	dgOld := float32(dst[1]) * inv255
 	dbOld := float32(dst[2]) * inv255
