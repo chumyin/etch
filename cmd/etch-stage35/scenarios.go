@@ -114,8 +114,12 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 	w, h, scale := cfg.Width, cfg.Height, cfg.Scale
 
 	switch name {
-	case "long-doc-edit":
-		seed := longDocSeed(cfg.DocKB * 1024)
+	case "long-doc-edit", "long-doc-1m":
+		docKB := cfg.DocKB
+		if name == "long-doc-1m" {
+			docKB = 1024
+		}
+		seed := longDocSeed(docKB * 1024)
 		docState := ui.NewState(seed)
 		ime := newStage35IMEClient(seed)
 		baseUnits := len(ime.units)
@@ -131,7 +135,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 				ui.Row(c.KeyStr("top")).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
 					Pad(ui.Edge{Left: 20, Right: 20, Top: 12}).Gap(12).
 					Body(func() {
-						ui.Text(c, fmt.Sprintf("Stage 3.5 — Long Document Edit (%d KiB)", cfg.DocKB), text.Style{Size: 14}).Fg(fg)
+						ui.Text(c, fmt.Sprintf("Stage 3.5 — Long Document Edit (%d KiB)", docKB), text.Style{Size: 14}).Fg(fg)
 						ui.Spacer(c)
 						ui.Text(c, "Mid-Doc IME + Wrapped CJK/ASCII", text.Style{Size: 12}).Fg(muted)
 					})
@@ -173,7 +177,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 		scrollSt.ScrollTo(0, max(ch/2-vh/3, 0))
 		tv.StepFrame(4 * time.Millisecond)
 		return &headlessRunner{
-			name: fmt.Sprintf("%s(%dKiB)", name, cfg.DocKB), chunks: tv.Harness.Surface.Scene().Slab().LiveChunks(),
+			name: fmt.Sprintf("%s(%dKiB)", name, docKB), chunks: tv.Harness.Surface.Scene().Slab().LiveChunks(),
 			rebuilds: &rebuilds, strictSteady: true, rec: rec,
 			step: func(i int) {
 				switch i % 4 {
@@ -544,6 +548,174 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 					Kind: geom.PointerScroll, X: 640, Y: 400, DY: dy,
 					Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
 				})
+				tv.StepFrame(8 * time.Millisecond)
+			},
+			close: tv.Close,
+		}, nil
+
+	case "canvas-glass-pan":
+		const (
+			cols  = 60
+			rows  = 40
+			cardW = 180
+			cardH = 96
+			gap   = 14
+		)
+		panX := ui.NewState(float32(-120))
+		panY := ui.NewState(float32(-90))
+		bgRoot, bgCard, bdCard := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0x243249)
+		fg, muted := ui.Hex(0xF8FAFC), ui.Hex(0x94A3B8)
+		titles := make([]string, cols*rows)
+		for i := range titles {
+			titles[i] = fmt.Sprintf("Node #%04d · Stage", i+1)
+		}
+		rebuilds := 0
+		noop := func(*ui.InputEvent) {}
+
+		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+			rebuilds++
+			px := ui.StateFloat(c, panX)
+			py := ui.StateFloat(c, panY)
+			ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Clip(ui.ClipRect).Body(func() {
+				ui.Col(c.KeyStr("panCanvas")).Size(ui.Px(cols*(cardW+gap)), ui.Px(rows*(cardH+gap))).
+					Translate(px, py).Gap(gap).
+					Body(func() {
+						for r := range rows {
+							ui.Row(c.KeyInt(10000+r)).Size(ui.Fill, ui.Px(cardH)).Gap(gap).Body(func() {
+								for col := range cols {
+									idx := r*cols + col
+									ui.Col(c.KeyInt(idx)).Size(ui.Px(cardW), ui.Px(cardH)).
+										Bg(bgCard).Radius(10).Border(ui.Border{Width: 1, Color: bdCard}).
+										Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(4).
+										Cursor(geom.CursorPointer).OnClick(noop).
+										Body(func() {
+											ui.Text(c, titles[idx], text.Style{Size: 12, Weight: 600}).Fg(fg)
+											ui.Text(c, "Spatial grid + GPU pan node", text.Style{Size: 10}).Fg(muted)
+										})
+								}
+							})
+						}
+					})
+				ui.Row(c.KeyStr("canvasHud")).Size(ui.Px(540), ui.Px(48)).Pos(370, 16).
+					Bg(ui.RGBA(0.06, 0.09, 0.16, 0.62)).Radius(22).Squircle(true).
+					Blur(ui.Blur{Radius: 14, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.1}).
+					Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 16, OffsetY: 6}).
+					Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
+					Pad(ui.Edge{Left: 18, Right: 18, Top: 14}).Gap(12).
+					Body(func() {
+						ui.Text(c, "Stage 3.5 — 2,400 Card Infinite Canvas + Glass HUD", text.Style{Size: 13, Weight: 600}).Fg(fg)
+						ui.Spacer(c)
+						ui.Text(c, "O(dirty) Gate", text.Style{Size: 11}).Fg(ui.Hex(0x38BDF8))
+					})
+			})
+		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		if err != nil {
+			return nil, err
+		}
+		tv.StepFrame(0)
+		return &headlessRunner{
+			name: name, chunks: tv.Harness.Surface.Scene().Slab().LiveChunks(),
+			rebuilds: &rebuilds, strictSteady: true, rec: rec,
+			step: func(i int) {
+				phase := float32(i % 120)
+				if phase >= 60 {
+					phase = 120 - phase
+				}
+				panX.Set(-60 - phase*6)
+				panY.Set(-40 - phase*4)
+				tv.SendEvent(geom.SurfaceEvent{
+					Kind: geom.PointerMove, X: float64(220 + (i*37)%820), Y: float64(130 + (i*29)%540),
+					Timestamp: time.Duration(i+1) * 8 * time.Millisecond,
+				})
+				tv.StepFrame(8 * time.Millisecond)
+			},
+			close: tv.Close,
+		}, nil
+
+	case "scroll-choreography":
+		scrollSt := ui.NewScrollState()
+		scrollFrac := ui.NewState(float32(0))
+		paras := make([]string, 200)
+		spans := make([]string, 200)
+		for i := range paras {
+			paras[i], spans[i] = richParagraphAndSpans(i)
+		}
+		bgRoot, bgCardA, bgCardB := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0x1E293B)
+		fg, muted := ui.Hex(0xF8FAFC), ui.Hex(0x94A3B8)
+		accentA, accentB := ui.Hex(0x38BDF8), ui.Hex(0xA855F7)
+		rebuilds := 0
+
+		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+			rebuilds++
+			ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
+				ui.Col(c.KeyStr("choreoScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+					ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+					Pad(ui.Edge{Left: 180, Right: 180, Top: 96, Bottom: 80}).Gap(12).
+					Body(func() {
+						for i := range paras {
+							ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Hug).
+								Bg(ui.Mix(c, bgCardA, bgCardB, ui.F(float32(i%5)*0.2))).
+								Radius(10).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
+								Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
+								Body(func() {
+									ui.Text(c, paras[i], text.Style{Size: 13, LineHeight: 1.42}).
+										TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
+								})
+						}
+					})
+				frac := scrollFrac.Get(c)
+				hdrH := float32(72 - 22*frac)
+				hdrOp := float32(1.0 - 0.18*frac)
+				progW := float32(120 + 680*frac)
+				badgeShift := float32(frac * 24)
+				badgeCol := ui.Mix(c, accentA, accentB, ui.F(frac))
+
+				ui.Col(c.KeyStr("choreoHeader")).Size(ui.Px(840), ui.Px(hdrH)).Pos(220, 14).
+					Opacity(ui.F(hdrOp)).
+					Bg(ui.RGBA(0.06, 0.09, 0.16, 0.65)).Radius(18).Squircle(true).
+					Blur(ui.Blur{Radius: 14, Backdrop: true}).
+					Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
+					Pad(ui.Edge{Left: 20, Right: 20, Top: 10, Bottom: 8}).Gap(6).
+					Body(func() {
+						ui.Row(c.KeyStr("hdrTop")).Size(ui.Fill, ui.Hug).Gap(10).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+							ui.Text(c, "Stage 3.5 — Scroll Choreography Header", text.Style{Size: 14, Weight: 600}).Fg(fg)
+							ui.Spacer(c)
+							ui.Box(c.KeyStr("stickyBadge")).Size(ui.Px(84), ui.Px(20)).
+								Translate(ui.F(-badgeShift), ui.F(0)).
+								Bg(badgeCol).Radius(10).Pad(ui.Edge{Left: 10, Top: 3}).
+								Body(func() {
+									ui.Text(c, fmt.Sprintf("%3d%% read", int(frac*100)), text.Style{Size: 10, Weight: 700}).Fg(bgRoot)
+								})
+							ui.Text(c, "200 cards", text.Style{Size: 11}).Fg(muted)
+						})
+						ui.Box(c.KeyStr("progressTrack")).Size(ui.Px(800), ui.Px(4)).Bg(ui.RGBA(1, 1, 1, 0.12)).Radius(2).Body(func() {
+							ui.Box(c.KeyStr("progressFill")).Size(ui.Px(progW), ui.Px(4)).Bg(badgeCol).Radius(2)
+						})
+					})
+			})
+		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		if err != nil {
+			return nil, err
+		}
+		tv.StepFrame(0)
+		_, ch := scrollSt.ContentSize()
+		_, vh := scrollSt.ViewportSize()
+		maxScrollY := max(ch-vh, 1)
+		return &headlessRunner{
+			name: name, chunks: tv.Harness.Surface.Scene().Slab().LiveChunks(),
+			rebuilds: &rebuilds, rec: rec,
+			step: func(i int) {
+				ts := time.Duration(i+1) * 8 * time.Millisecond
+				dy := 32.0
+				if i&64 != 0 {
+					dy = -32.0
+				}
+				tv.SendEvent(geom.SurfaceEvent{
+					Kind: geom.PointerScroll, X: 640, Y: 420, DY: dy,
+					Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+				})
+				_, sy := scrollSt.Offset()
+				scrollFrac.Set(max(float32(0), min(sy/maxScrollY, float32(1))))
 				tv.StepFrame(8 * time.Millisecond)
 			},
 			close: tv.Close,

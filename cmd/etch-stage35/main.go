@@ -37,7 +37,7 @@ type stage35Config struct {
 
 func main() {
 	windowMode := flag.Bool("window", false, "open live OS window running the Incipit Stage 3.5 Workbench")
-	scenario := flag.String("scenario", "all", "scenario: all|long-doc-edit|theme-morph|desk-page-zoom|progressive-glass-scroll|math-formula-canvas|cjk-atlas-scroll|idle")
+	scenario := flag.String("scenario", "all", "scenario: all|long-doc-edit|long-doc-1m|theme-morph|desk-page-zoom|progressive-glass-scroll|math-formula-canvas|cjk-atlas-scroll|canvas-glass-pan|scroll-choreography|idle")
 	backend := flag.String("backend", "", "backend preference (software, metal, vulkan, d3d11); default tests all available backends")
 	frames := flag.Int("frames", 180, "measured frames per scenario in headless mode")
 	warmup := flag.Int("warmup", 20, "warmup frames before resetting probe telemetry")
@@ -90,16 +90,19 @@ func main() {
 func resolveScenarios(arg string) ([]string, error) {
 	all := []string{
 		"long-doc-edit",
+		"long-doc-1m",
 		"theme-morph",
 		"desk-page-zoom",
 		"progressive-glass-scroll",
 		"math-formula-canvas",
 		"cjk-atlas-scroll",
+		"canvas-glass-pan",
+		"scroll-choreography",
 	}
 	switch arg {
 	case "", "all":
 		return all, nil
-	case "long-doc-edit", "theme-morph", "desk-page-zoom", "progressive-glass-scroll", "math-formula-canvas", "cjk-atlas-scroll":
+	case "long-doc-edit", "long-doc-1m", "theme-morph", "desk-page-zoom", "progressive-glass-scroll", "math-formula-canvas", "cjk-atlas-scroll", "canvas-glass-pan", "scroll-choreography":
 		return []string{arg}, nil
 	default:
 		return nil, fmt.Errorf("unknown scenario %q", arg)

@@ -24,11 +24,14 @@ type stage35Meta struct {
 
 var stage35Scenarios = []stage35Meta{
 	{"long-doc-edit", "Long Doc Edit", "Wrapped 64+ KiB CJK/English paragraph with mid-doc IME typing"},
+	{"long-doc-1m", "Long Doc 1 MiB", "Wrapped 1 MiB CJK/English document cold open + mid-doc IME edit"},
 	{"theme-morph", "Theme Morph", "360ms live Light/Dark/Sepia color transition across rich spans"},
 	{"desk-page-zoom", "Desk <-> Page Zoom", "Continuous scaled ClipSquircle document morph over Desk grid"},
 	{"progressive-glass-scroll", "Progressive Glass", "Scrollable rich prose beneath progressive DirY backdrop pills"},
 	{"math-formula-canvas", "Math Formulas", "Cubic/Quadratic Bezier integrals & summations via Fill/StrokePath"},
 	{"cjk-atlas-scroll", "CJK Atlas Scroll", "High-diversity U+4E00..U+9FFF multi-weight/size glyph scrolling"},
+	{"canvas-glass-pan", "Canvas Glass Pan", "2,400 interactive cards panning beneath floating BackdropBlur HUD"},
+	{"scroll-choreography", "Scroll Choreography", "200 cards driving scroll-linked collapsing glass header & progress"},
 	{"idle", "Idle Wakeup Guard", "Settled passive window verifying 0.00 wakeups/s"},
 }
 
@@ -112,6 +115,15 @@ func runLiveWindow(cfg stage35Config) {
 	progScroll := ui.NewScrollState()
 	formulaScroll := ui.NewScrollState()
 	cjkScroll := ui.NewScrollState()
+	panX := ui.NewState(float32(-120))
+	panY := ui.NewState(float32(-90))
+	choreoScroll := ui.NewScrollState()
+	choreoFrac := ui.NewState(float32(0))
+	oneMSeed := longDocSeed(1024 * 1024)
+	oneMDocState := ui.NewState(oneMSeed)
+	oneMDocIME := newStage35IMEClient(oneMSeed)
+	oneMBaseUnits := len(oneMDocIME.units)
+	oneMScroll := ui.NewScrollState()
 
 	paras := make([]string, cfg.Paragraphs)
 	spans := make([]string, cfg.Paragraphs)
@@ -180,6 +192,23 @@ func runLiveWindow(cfg stage35Config) {
 							longDocIME.resetMid(seed)
 						}
 						longDocState.Set(longDocIME.String())
+					case "long-doc-1m":
+						if step%2 == 0 {
+							oneMDocIME.ReplaceText(nil, "汉字")
+						} else {
+							oneMDocIME.ReplaceText(nil, "ok ")
+						}
+						if len(oneMDocIME.units) > oneMBaseUnits+300 {
+							oneMDocIME.resetMid(oneMSeed)
+						}
+						oneMDocState.Set(oneMDocIME.String())
+					case "canvas-glass-pan":
+						phase := float32(step % 120)
+						if phase >= 60 {
+							phase = 120 - phase
+						}
+						panX.Set(-60 - phase*6)
+						panY.Set(-40 - phase*4)
 					case "theme-morph":
 						if step%45 == 0 {
 							if themeTarget.Peek() == 0 {
@@ -478,6 +507,83 @@ func runLiveWindow(cfg stage35Config) {
 											Body(func() { ui.Text(c, cjkParas[i], st).Fg(fg) })
 									}
 								})
+
+						case "long-doc-1m":
+							ui.Col(c.KeyStr("longScroll1M")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+								ScrollState(oneMScroll, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+								Pad(ui.Edge{Left: 32, Right: 32, Top: 22, Bottom: 22}).
+								Body(func() {
+									ui.Box(c.KeyStr("longEditor1M")).Size(ui.Px(780), ui.Hug).RelayoutBoundary().
+										Bg(bgCard).Radius(12).Border(ui.Border{Width: 1, Color: bdHairline}).
+										Pad(ui.Edge{Left: 28, Right: 28, Top: 24, Bottom: 24}).
+										Focusable().TextInput(oneMDocIME, geom.TextPurposeNormal).
+										Body(func() { ui.TextState(c, oneMDocState, text.Style{Size: 15, LineHeight: 1.46}).Fg(fg) })
+								})
+
+						case "canvas-glass-pan":
+							px := ui.StateFloat(c, panX)
+							py := ui.StateFloat(c, panY)
+							noop := func(*ui.InputEvent) {}
+							ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgApp).Clip(ui.ClipRect).Body(func() {
+								ui.Col(c.KeyStr("panCanvas")).Size(ui.Px(60*194), ui.Px(40*110)).
+									Translate(px, py).Gap(14).
+									Body(func() {
+										for r := range 40 {
+											ui.Row(c.KeyInt(10000+r)).Size(ui.Fill, ui.Px(96)).Gap(14).Body(func() {
+												for col := range 60 {
+													idx := r*60 + col
+													ui.Col(c.KeyInt(idx)).Size(ui.Px(180), ui.Px(96)).
+														Bg(bgCard).Radius(10).Border(ui.Border{Width: 1, Color: bdHairline}).
+														Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(4).
+														Cursor(geom.CursorPointer).OnClick(noop).
+														Body(func() {
+															ui.Text(c, fmt.Sprintf("Node #%04d", idx+1), text.Style{Size: 12, Weight: 600}).Fg(fg)
+															ui.Text(c, "Spatial grid + GPU pan node", text.Style{Size: 10}).Fg(muted)
+														})
+												}
+											})
+										}
+									})
+								ui.Row(c.KeyStr("canvasHud")).Size(ui.Px(540), ui.Px(48)).Pos(220, 14).
+									Bg(ui.RGBA(0.06, 0.09, 0.16, 0.62)).Radius(22).Squircle(true).
+									Blur(ui.Blur{Radius: 14, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.1}).
+									Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
+									Pad(ui.Edge{Left: 18, Right: 18, Top: 14}).
+									Body(func() { ui.Text(c, "Stage 3.5 — 2,400 Card Infinite Canvas + Glass HUD", text.Style{Size: 13}).Fg(fg) })
+							})
+
+						case "scroll-choreography":
+							ui.ZStack(c).Size(ui.Fill, ui.Fill).Body(func() {
+								ui.Col(c.KeyStr("choreoScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
+									ScrollState(choreoScroll, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+									Pad(ui.Edge{Left: 120, Right: 120, Top: 92, Bottom: 80}).Gap(12).
+									Body(func() {
+										for i := range paras {
+											ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Hug).
+												Bg(ui.Mix(c, bgCard, bgElevated, ui.F(float32(i%5)*0.2))).
+												Radius(10).Border(ui.Border{Width: 1, Color: bdHairline}).
+												Pad(ui.Edge{Left: 16, Right: 16, Top: 12, Bottom: 12}).
+												Body(func() {
+													ui.Text(c, paras[i], text.Style{Size: 13, LineHeight: 1.42}).
+														TextOpts(ui.TextOpts{Spans: spans[i]}).Fg(fg)
+												})
+										}
+									})
+								frac := choreoFrac.Get(c)
+								badgeCol := ui.Mix(c, accentBlue, ui.Hex(0xA855F7), ui.F(frac))
+								ui.Col(c.KeyStr("choreoHeader")).Size(ui.Px(740), ui.Px(70-22*frac)).Pos(140, 14).
+									Opacity(ui.F(1 - 0.18*frac)).
+									Bg(ui.RGBA(0.06, 0.09, 0.16, 0.65)).Radius(18).Squircle(true).
+									Blur(ui.Blur{Radius: 14, Backdrop: true}).
+									Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
+									Pad(ui.Edge{Left: 18, Right: 18, Top: 10, Bottom: 8}).Gap(6).
+									Body(func() {
+										ui.Text(c, "Scroll Choreography Header", text.Style{Size: 13, Weight: 600}).Fg(fg)
+										ui.Box(c.KeyStr("progressTrack")).Size(ui.Px(700), ui.Px(4)).Bg(ui.RGBA(1, 1, 1, 0.12)).Radius(2).Body(func() {
+											ui.Box(c.KeyStr("progressFill")).Size(ui.Px(100+600*frac), ui.Px(4)).Bg(badgeCol).Radius(2)
+										})
+									})
+							})
 
 						default: // idle
 							ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.Edge{Left: 28, Top: 28}).Gap(8).Body(func() {

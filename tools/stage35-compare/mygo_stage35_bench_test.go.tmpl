@@ -1,0 +1,748 @@
+//go:build darwin && !ios
+
+package glass_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf16"
+
+	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/ui"
+)
+
+const (
+	s35W     = 1280
+	s35H     = 800
+	s35Scale = 2
+)
+
+func s35Hex(rgb uint32) ui.Color {
+	return ui.RGB(uint8(rgb>>16), uint8(rgb>>8), uint8(rgb))
+}
+
+func s35LongDocSeed(targetBytes int) string {
+	const unit = "In complex retained-UI engines, shaping a multi-kilobyte wrapped paragraph requires stable cache keys and incremental line reuse across CJK 排版与混合输入法编辑，确保在高频键盘敲击与光标移动期间仍能保持流畅的 120 Hz 帧率。Let us also mix inline formulas α² + β² = γ² and structured code identifiers renderSubtreeWithRelayoutBoundary() to stress hyphenation, fallback fonts, and bidi boundaries.\n\n"
+	var sb strings.Builder
+	sb.Grow(targetBytes + len(unit))
+	for sb.Len() < targetBytes {
+		sb.WriteString(unit)
+	}
+	return sb.String()[:targetBytes]
+}
+
+func s35CJKParagraph(idx int) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "第 %03d 节 · 多字号字形缓存与连续滚动压力测试：", idx+1)
+	base := rune(0x4E00 + (idx*37)%3800)
+	for k := range 72 {
+		r := base + rune((k*17)%420)
+		if r > 0x9FA0 {
+			r = 0x4E00 + (r - 0x9FA0)
+		}
+		sb.WriteRune(r)
+	}
+	sb.WriteString(" — Mixed inline prose & typographic fallback check.")
+	return sb.String()
+}
+
+func s35RichSpans(idx int, ink ui.Color) []ui.Span {
+	return []ui.Span{
+		{Text: fmt.Sprintf("§%02d Retained Scene Graph & Typography: ", idx+1), Color: ink},
+		{Text: "incremental invalidation", Weight: 700, Color: ink},
+		{Text: " avoids rebuilding unaffected layout subtrees while ", Italic: true, Color: ink},
+		{Text: "encodeRichSpans(ctx, bounds)", Font: "Menlo", Size: 13, Color: ink},
+		{Text: " preserves 120Hz frame pacing across混合中文排版与英文混排段落。", Color: ink},
+	}
+}
+
+func s35PlainRichSample(idx int) string {
+	return fmt.Sprintf("§%02d Retained Scene Graph & Typography: incremental invalidation avoids rebuilding unaffected layout subtrees while encodeRichSpans(ctx, bounds) preserves 120Hz frame pacing across混合中文排版与英文混排段落。", idx+1)
+}
+
+type s35UTF16Editor struct {
+	units    []uint16
+	selStart int
+	seed     string
+	baseLen  int
+}
+
+func newS35UTF16Editor(seed string) *s35UTF16Editor {
+	u := utf16.Encode([]rune(seed))
+	mid := len(u) / 2
+	return &s35UTF16Editor{
+		units:    u,
+		selStart: mid,
+		seed:     seed,
+		baseLen:  len(u),
+	}
+}
+
+func (e *s35UTF16Editor) stepSplice(i int) string {
+	var insert string
+	switch i % 4 {
+	case 0:
+		insert = "han"
+	case 1:
+		insert = "汉字"
+	case 2:
+		insert = "xy"
+	default:
+		insert = "ok "
+	}
+	ins := utf16.Encode([]rune(insert))
+	next := make([]uint16, 0, len(e.units)+len(ins))
+	next = append(next, e.units[:e.selStart]...)
+	next = append(next, ins...)
+	next = append(next, e.units[e.selStart:]...)
+	e.units = next
+	e.selStart += len(ins)
+	if len(e.units) > e.baseLen+400 {
+		u := utf16.Encode([]rune(e.seed))
+		e.units = u
+		e.selStart = len(u) / 2
+	}
+	return string(utf16.Decode(e.units))
+}
+
+func newLongDocDriver(tb testing.TB, docKB int) (*ui.Stage35MetalDriver, func(i int) error) {
+	tb.Helper()
+	seed := s35LongDocSeed(docKB * 1024)
+	ed := newS35UTF16Editor(seed)
+	docText := seed
+	var scrollSt ui.ScrollState
+	bgRoot, bgPaper, bgRail := s35Hex(0x0A0F1C), s35Hex(0x111827), s35Hex(0x0F172A)
+	fg, muted := s35Hex(0xF1F5F9), s35Hex(0x94A3B8)
+
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(bgRoot).Children(func() {
+			ui.Row(c.Key("top")).FillWidth().Height(46).Background(bgRail).
+				Padding(12, 20, 0, 20).Gap(12).Children(func() {
+				ui.Text(c, fmt.Sprintf("Stage 3.5 — Long Doc (%d KiB)", docKB)).FontSize(14).TextColor(fg)
+				ui.Box(c).Grow(1)
+				ui.Text(c, "Mid-Doc IME + Wrapped CJK/ASCII").FontSize(12).TextColor(muted)
+			})
+			ui.Row(c.Key("body")).Fill().Children(func() {
+				ui.Column(c.Key("outline")).Width(220).FillHeight().Background(bgRail).
+					Padding(16, 14, 0, 14).Gap(6).Children(func() {
+					for i := range 14 {
+						ui.Box(c.Key(i)).FillWidth().Height(26).Background(bgPaper).Radius(5).
+							Padding(5, 0, 0, 10).Children(func() {
+							ui.Text(c, fmt.Sprintf("§ %d. Section Heading", i+1)).FontSize(11).TextColor(muted)
+						})
+					}
+				})
+				ui.Scroll(c.Key("docScroll")).Fill().TrackScroll(&scrollSt).
+					Padding(20, 32, 20, 32).Children(func() {
+					ui.Box(c.Key("longEditor")).Width(760).Background(bgPaper).Radius(12).
+						Border(1, s35Hex(0x243249)).Padding(24, 28, 24, 28).
+						DrawOver(func(p *ui.Painter, _ ui.Rect) {
+							p.Fill(ui.Rect{X: 28, Y: 64, W: 280, H: 20}, ui.RGBA(56, 143, 245, 0.22), 3)
+							p.Fill(ui.Rect{X: 28, Y: 64, W: 2, H: 20}, s35Hex(0x38BDF8), 0)
+						}).Children(func() {
+						ui.Text(c, docText).FontSize(15).LineHeight(1.46).TextColor(fg)
+					})
+				})
+			})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	if scrollSt.MaxY > 0 {
+		scrollSt.Y = scrollSt.MaxY / 2
+		_ = drv.Step(4*time.Millisecond, true)
+	}
+	for range 3 {
+		docText = ed.stepSplice(0)
+		_ = drv.Step(8*time.Millisecond, true)
+	}
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		docText = ed.stepSplice(i)
+		return drv.Step(8*time.Millisecond, true)
+	}
+}
+
+func newThemeMorphDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(i int) error) {
+	tb.Helper()
+	paras := make([][]ui.Span, 24)
+	lightBg, darkBg := s35Hex(0xF8FAFC), s35Hex(0x0B1120)
+	lightPaper, darkPaper := s35Hex(0xFFFFFF), s35Hex(0x162033)
+	lightBorder, darkBorder := s35Hex(0xE2E8F0), s35Hex(0x243249)
+	lightInk, darkInk := s35Hex(0x0F172A), s35Hex(0xF1F5F9)
+	lightMuted, darkMuted := s35Hex(0x475569), s35Hex(0x94A3B8)
+	lightAccent, darkAccent := s35Hex(0x2563EB), s35Hex(0x38BDF8)
+	target := float32(1)
+
+	view := func(c *ui.Context) {
+		root := ui.Column(c).Fill()
+		t := root.AnimateWith("incipitTheme", target, 360*time.Millisecond, ui.EaseInOut)
+		bgRoot := lightBg.MixOklab(darkBg, t)
+		bgPaper := lightPaper.MixOklab(darkPaper, t)
+		bd := lightBorder.MixOklab(darkBorder, t)
+		ink := lightInk.MixOklab(darkInk, t)
+		muted := lightMuted.MixOklab(darkMuted, t)
+		acc := lightAccent.MixOklab(darkAccent, t)
+		root.Background(bgRoot).Children(func() {
+			ui.Row(c.Key("bar")).FillWidth().Height(48).Background(bgPaper).
+				BorderWidth(0, 0, 1, 0).BorderColor(bd).Padding(12, 24, 0, 24).Gap(12).Children(func() {
+				ui.Text(c, "Stage 3.5 — 360ms Theme Color Morph (Rich Text)").FontSize(15).FontWeight(600).TextColor(ink)
+				ui.Box(c).Grow(1)
+				ui.Box(c.Key("pill")).Size(110, 24).Background(acc).Radius(12).Padding(4, 0, 0, 12).Children(func() {
+					ui.Text(c, "Oklab Mix").FontSize(11).TextColor(bgPaper)
+				})
+			})
+			ui.Row(c.Key("workspace")).Fill().Padding(18, 24, 0, 24).Gap(20).Children(func() {
+				ui.Column(c.Key("page")).Fill().Background(bgPaper).Radius(14).Border(1, bd).
+					Padding(22, 28, 22, 28).Gap(12).Children(func() {
+					for i := range paras {
+						ui.RichText(c, s35RichSpans(i, ink)...).FontSize(14).LineHeight(1.43)
+					}
+				})
+				ui.Column(c.Key("rail")).Width(180).FillHeight().Background(bgPaper).Radius(12).
+					Border(1, bd).Padding(14, 0, 0, 14).Gap(8).Children(func() {
+					ui.Text(c, "OUTLINE RAILS").FontSize(11).FontWeight(700).TextColor(acc)
+					for i := range 12 {
+						ui.Row(c.Key(100+i)).FillWidth().Height(20).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Box(c.Key(200+i)).Size(14, 3).Radius(2).Background(acc)
+							ui.Text(c, fmt.Sprintf("§ %d. Section Heading", i+1)).FontSize(11).TextColor(muted)
+						})
+					}
+				})
+			})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	_ = drv.Step(4*time.Millisecond, true)
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		changed := false
+		if i > 0 && i%45 == 0 {
+			if target == 0 {
+				target = 1
+			} else {
+				target = 0
+			}
+			changed = true
+		}
+		return drv.Step(8*time.Millisecond, changed)
+	}
+}
+
+func newDeskPageZoomDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(i int) error) {
+	tb.Helper()
+	samples := make([]string, 10)
+	for i := range samples {
+		samples[i] = s35PlainRichSample(i)
+	}
+	bgDesk, bgThumb, bgPaper, fg, muted := s35Hex(0x0B1120), s35Hex(0x162033), s35Hex(0x131C2E), s35Hex(0xF8FAFC), s35Hex(0x94A3B8)
+	target := float32(0)
+
+	view := func(c *ui.Context) {
+		root := ui.Box(c).Fill().Background(bgDesk)
+		t := root.AnimateWith("deskZoom", target, 320*time.Millisecond, ui.EaseInOut)
+		sc := 0.38 + (1.0-0.38)*t
+		dx := -260 * (1 - t)
+		dy := -120 * (1 - t)
+		deskOp := 1.0 + (0.35-1.0)*t
+
+		root.Children(func() {
+			ui.Column(c.Key("deskGrid")).Fill().Opacity(deskOp).Padding(24, 28, 24, 28).Gap(16).Children(func() {
+				ui.Text(c, "Incipit Desk (12 Live Document Thumbnails)").FontSize(16).FontWeight(600).TextColor(fg)
+				ui.Row(c.Key("deskWrap")).Fill().Wrap().Gap(16).Children(func() {
+					for i := range 12 {
+						ui.Column(c.Key(i)).Size(280, 190).Background(bgThumb).Radius(14).Clip().
+							Border(1, s35Hex(0x243249)).Padding(14, 16, 12, 16).Gap(8).Children(func() {
+							ui.Text(c, fmt.Sprintf("Notebook %02d", i+1)).FontSize(14).FontWeight(600).TextColor(fg)
+							ui.Text(c, samples[i%len(samples)]).FontSize(11).LineHeight(1.45).TextColor(muted).MaxLines(4)
+						})
+					}
+				})
+			})
+			ui.Column(c.Key("activePage")).Absolute().Left(190).Top(50).Size(900, 700).
+				TransformOrigin(0.5, 0.5).Translate(dx, dy).Scale(sc, sc).
+				Background(bgPaper).Radius(18).Clip().
+				Shadow(0, 14, 30, 0, ui.RGBA(0, 0, 0, 0.48)).
+				Border(1, s35Hex(0x38BDF8)).Padding(30, 36, 30, 36).Gap(14).Children(func() {
+				ui.Text(c, "Desk <-> Page Morphing Zoom").FontSize(20).FontWeight(700).TextColor(fg)
+				for i := range 10 {
+					ui.RichText(c, s35RichSpans(i, fg)...).FontSize(14).LineHeight(1.43)
+				}
+				ui.Box(c.Key("codeCard")).FillWidth().Height(74).Background(s35Hex(0x0B1120)).Radius(10).
+					Border(1, s35Hex(0x334155)).Padding(12, 0, 0, 14).Children(func() {
+					ui.Text(c, "func (s *Scene) RetainScalePhase(scale float32) { /* steady */ }").
+						Font("Menlo").FontSize(12).TextColor(s35Hex(0x38BDF8))
+				})
+			})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	_ = drv.Step(4*time.Millisecond, true)
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		changed := false
+		if i > 0 && i%22 == 0 {
+			if target == 0 {
+				target = 1
+			} else {
+				target = 0
+			}
+			changed = true
+		}
+		return drv.Step(8*time.Millisecond, changed)
+	}
+}
+
+func newProgressiveGlassDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(i int) error) {
+	tb.Helper()
+	var scrollSt ui.ScrollState
+	bgRoot, bgCard, fg, muted := s35Hex(0x0A0F1C), s35Hex(0x162033), s35Hex(0xF1F5F9), s35Hex(0x94A3B8)
+	topMask := &ui.LinearGradient{From: ui.RGB(0, 0, 0), To: ui.RGBA(0, 0, 0, 0), Angle: 180}
+	botMask := &ui.LinearGradient{From: ui.RGB(0, 0, 0), To: ui.RGBA(0, 0, 0, 0), Angle: 0}
+
+	view := func(c *ui.Context) {
+		ui.Box(c).Fill().Background(bgRoot).Children(func() {
+			ui.Scroll(c.Key("docScroll")).Fill().TrackScroll(&scrollSt).
+				Padding(90, 200, 100, 200).Gap(14).Children(func() {
+				for i := range 120 {
+					if i%6 == 0 {
+						ui.Text(c, fmt.Sprintf("§ %d. Section Heading", (i/6)%16+1)).
+							FontSize(18).FontWeight(700).TextColor(s35Hex(0x38BDF8))
+					}
+					ui.Box(c.Key(i)).FillWidth().Background(bgCard).Radius(10).
+						Border(1, s35Hex(0x243249)).Padding(12, 18, 12, 18).Children(func() {
+						ui.RichText(c, s35RichSpans(i, fg)...).FontSize(14).LineHeight(1.43)
+					})
+				}
+			})
+			ui.Row(c.Key("topPill")).Absolute().Left(300).Top(14).Size(680, 54).
+				Radius(24).Material(glass.Blur{Radius: 14, Mask: topMask}).
+				Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, 0.35)).
+				Border(1, ui.RGBA(255, 255, 255, 0.18)).Padding(16, 20, 0, 20).Gap(12).Children(func() {
+				ui.Text(c, "Incipit Progressive Pill Header").FontSize(14).FontWeight(600).TextColor(fg)
+				ui.Box(c).Grow(1)
+				ui.Text(c, "BackdropBlur + Progressive Mask").FontSize(12).TextColor(muted)
+			})
+			ui.Row(c.Key("botDock")).Absolute().Left(410).Top(732).Size(460, 52).
+				Radius(22).Material(glass.Blur{Radius: 12, Mask: botMask}).
+				Border(1, ui.RGBA(255, 255, 255, 0.18)).Padding(16, 20, 0, 20).Gap(10).Children(func() {
+				ui.Text(c, "Action Dock · Highlight · Copy · Format · Share").FontSize(12).TextColor(fg)
+			})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	for i := range 3 {
+		_ = drv.Scroll(640, 400, 0, 22, 8*time.Millisecond)
+		_ = i
+	}
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		dy := float32(22)
+		if i&64 != 0 {
+			dy = -22
+		}
+		return drv.Scroll(640, 400, 0, dy, 8*time.Millisecond)
+	}
+}
+
+func s35BuildFormulaPaths(variant int) (fills, strokes *ui.Path) {
+	dy := float32(variant%5) * 1.5
+	fills = &ui.Path{}
+	fills.MoveTo(34, 62+dy).
+		CubeTo(30, 62+dy, 27, 56+dy, 31, 44+dy).
+		CubeTo(35, 32+dy, 36, 18+dy, 42, 16+dy).
+		CubeTo(46, 15+dy, 47, 19+dy, 44, 21+dy).
+		CubeTo(41, 20+dy, 39, 25+dy, 36, 38+dy).
+		CubeTo(33, 50+dy, 32, 58+dy, 37, 60+dy).
+		Close()
+	fills.MoveTo(220, 20).LineTo(246, 20).LineTo(246, 25).LineTo(228, 25).
+		LineTo(239, 39).LineTo(228, 53).LineTo(246, 53).LineTo(246, 58).
+		LineTo(220, 58).LineTo(232, 39).Close()
+	fills.MoveTo(72, 37).LineTo(200, 37).LineTo(200, 39.5).LineTo(72, 39.5).Close()
+
+	strokes = &ui.Path{}
+	strokes.MoveTo(82, 24).LineTo(88, 32).LineTo(97, 14).LineTo(192, 14)
+	strokes.MoveTo(56, 16).QuadTo(48, 38, 56, 62)
+	strokes.MoveTo(202, 16).QuadTo(210, 38, 202, 62)
+	strokes.MoveTo(270, 54).CubeTo(295, 16+dy, 320, 62-dy, 355, 22+dy)
+	return fills, strokes
+}
+
+func newMathFormulaDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(i int) error) {
+	tb.Helper()
+	var scrollSt ui.ScrollState
+	type fgeom struct{ fills, strokes *ui.Path }
+	variants := make([]fgeom, 5)
+	for v := range variants {
+		variants[v].fills, variants[v].strokes = s35BuildFormulaPaths(v)
+	}
+	bgRoot, bgCard, fg := s35Hex(0x0A0F1C), s35Hex(0x162033), s35Hex(0xF1F5F9)
+	pathCol, strokeCol := s35Hex(0x38BDF8), s35Hex(0xE2E8F0)
+
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(bgRoot).Children(func() {
+			ui.Row(c.Key("bar")).FillWidth().Height(46).Background(s35Hex(0x0F172A)).Padding(13, 0, 0, 24).Children(func() {
+				ui.Text(c, "Stage 3.5 — 48 Dense Cubic/Quad Bezier Math Formula Cards").FontSize(15).FontWeight(600).TextColor(fg)
+			})
+			ui.Scroll(c.Key("formulaScroll")).Fill().TrackScroll(&scrollSt).Padding(16, 180, 16, 180).Gap(12).Children(func() {
+				for i := range 48 {
+					g := variants[i%len(variants)]
+					ui.Row(c.Key(i)).FillWidth().Height(88).Background(bgCard).Radius(12).
+						Border(1, s35Hex(0x243249)).Padding(10, 18, 0, 18).Gap(18).
+						Draw(func(p *ui.Painter, _ ui.Rect) {
+							p.Transform(ui.Translation(420, 8), 0, 0, func() {
+								p.FillPath(g.fills, pathCol)
+								p.StrokePath(g.strokes, 2.0, strokeCol)
+							})
+						}).Children(func() {
+						ui.Column(c.Key(1000+i)).Width(380).FillHeight().Gap(4).Children(func() {
+							ui.Text(c, fmt.Sprintf("Equation (%d): Variational Energy Integral", i+1)).FontSize(13).FontWeight(600).TextColor(fg)
+							ui.Text(c, "Cubic + quadratic Bezier glyph outlines, summation, & curve plot").FontSize(11).TextColor(s35Hex(0x94A3B8))
+						})
+					})
+				}
+			})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	for range 3 {
+		_ = drv.Scroll(640, 400, 0, 24, 8*time.Millisecond)
+	}
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		dy := float32(24)
+		if i&64 != 0 {
+			dy = -24
+		}
+		return drv.Scroll(640, 400, 0, dy, 8*time.Millisecond)
+	}
+}
+
+func newCJKAtlasDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(i int) error) {
+	tb.Helper()
+	var scrollSt ui.ScrollState
+	texts := make([]string, 120)
+	for i := range texts {
+		texts[i] = s35CJKParagraph(i)
+	}
+	sizes := [4]float32{13, 15, 18, 21}
+	weights := [4]int{400, 500, 600, 700}
+	bgRoot, bgCard, fg := s35Hex(0x0A0F1C), s35Hex(0x162033), s35Hex(0xF8FAFC)
+
+	view := func(c *ui.Context) {
+		ui.Column(c).Fill().Background(bgRoot).Children(func() {
+			ui.Row(c.Key("bar")).FillWidth().Height(46).Background(s35Hex(0x0F172A)).Padding(13, 0, 0, 24).Children(func() {
+				ui.Text(c, "Stage 3.5 — High-Diversity CJK Glyph Atlas Scroll (120 Blocks)").FontSize(15).TextColor(fg)
+			})
+			ui.Scroll(c.Key("cjkScroll")).Fill().TrackScroll(&scrollSt).Padding(16, 120, 16, 120).Gap(10).Children(func() {
+				for i := range texts {
+					el := ui.Box(c.Key(i)).FillWidth().Background(bgCard).Radius(8).
+						Border(1, s35Hex(0x243249)).Padding(12, 16, 12, 16).Children(func() {
+						tx := ui.Text(c, texts[i]).FontSize(sizes[i%4]).FontWeight(weights[(i/2)%4]).LineHeight(1.45).TextColor(fg)
+						if i%5 == 0 {
+							tx.Italic()
+						}
+					})
+					_ = el
+				}
+			})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	for range 3 {
+		_ = drv.Scroll(640, 400, 0, 28, 8*time.Millisecond)
+	}
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		dy := float32(28)
+		if i&64 != 0 {
+			dy = -28
+		}
+		return drv.Scroll(640, 400, 0, dy, 8*time.Millisecond)
+	}
+}
+
+func newCanvasGlassPanDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(i int) error) {
+	tb.Helper()
+	const (
+		cols  = 60
+		rows  = 40
+		cardW = 180
+		cardH = 96
+		gap   = 14
+	)
+	panX, panY := float32(-120), float32(-90)
+	bgRoot, bgCard, bdCard := s35Hex(0x0A0F1C), s35Hex(0x162033), s35Hex(0x243249)
+	fg, muted := s35Hex(0xF8FAFC), s35Hex(0x94A3B8)
+	hudMask := &ui.LinearGradient{From: ui.RGB(0, 0, 0), To: ui.RGBA(0, 0, 0, 0), Angle: 180}
+	titles := make([]string, cols*rows)
+	for i := range titles {
+		titles[i] = fmt.Sprintf("Node #%04d · Stage", i+1)
+	}
+	noop := func() {}
+
+	view := func(c *ui.Context) {
+		ui.Box(c).Fill().Background(bgRoot).Clip().Children(func() {
+			ui.Column(c.Key("panCanvas")).Size(cols*(cardW+gap), rows*(cardH+gap)).
+				Translate(panX, panY).Gap(gap).Children(func() {
+				for r := range rows {
+					ui.Row(c.Key(10000+r)).FillWidth().Height(cardH).Gap(gap).Children(func() {
+						for col := range cols {
+							idx := r*cols + col
+							ui.Column(c.Key(idx)).Size(cardW, cardH).
+								Background(bgCard).Radius(10).Border(1, bdCard).
+								Padding(10, 12, 10, 12).Gap(4).OnClick(noop).Children(func() {
+								ui.Text(c, titles[idx]).FontSize(12).FontWeight(600).TextColor(fg)
+								ui.Text(c, "Spatial grid + GPU pan node").FontSize(10).TextColor(muted)
+							})
+						}
+					})
+				}
+			})
+			ui.Row(c.Key("canvasHud")).Absolute().Left(370).Top(16).Size(540, 48).
+				Radius(22).Material(glass.Blur{Radius: 14, Mask: hudMask}).
+				Shadow(0, 6, 16, 0, ui.RGBA(0, 0, 0, 0.35)).
+				Border(1, ui.RGBA(255, 255, 255, 0.18)).Padding(14, 18, 0, 18).Gap(12).Children(func() {
+				ui.Text(c, "Stage 3.5 — 2,400 Card Infinite Canvas + Glass HUD").FontSize(13).FontWeight(600).TextColor(fg)
+				ui.Box(c).Grow(1)
+				ui.Text(c, "O(dirty) Gate").FontSize(11).TextColor(s35Hex(0x38BDF8))
+			})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	for i := range 3 {
+		_ = drv.Move(float32(220+i*37), float32(130+i*29), 8*time.Millisecond)
+	}
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		phase := float32(i % 120)
+		if phase >= 60 {
+			phase = 120 - phase
+		}
+		panX = -60 - phase*6
+		panY = -40 - phase*4
+		// Update pan coordinates via Step(markChanged=true) then sweep pointer.
+		if err := drv.Step(0, true); err != nil {
+			return err
+		}
+		px := float32(220 + (i*37)%820)
+		py := float32(130 + (i*29)%540)
+		return drv.Move(px, py, 8*time.Millisecond)
+	}
+}
+
+func newScrollChoreoDriver(tb testing.TB) (*ui.Stage35MetalDriver, func(i int) error) {
+	tb.Helper()
+	var scrollSt ui.ScrollState
+	var scrollFrac float32
+	bgRoot := s35Hex(0x0A0F1C)
+	bgCardA, bgCardB := s35Hex(0x162033), s35Hex(0x1E293B)
+	fg, muted := s35Hex(0xF8FAFC), s35Hex(0x94A3B8)
+	accentA, accentB := s35Hex(0x38BDF8), s35Hex(0xA855F7)
+
+	view := func(c *ui.Context) {
+		ui.Box(c).Fill().Background(bgRoot).Children(func() {
+			ui.Scroll(c.Key("choreoScroll")).Fill().TrackScroll(&scrollSt).
+				Padding(96, 180, 80, 180).Gap(12).Children(func() {
+				for i := range 200 {
+					ui.Box(c.Key(i)).FillWidth().Background(bgCardA.MixOklab(bgCardB, float32(i%5)*0.2)).
+						Radius(10).Border(1, s35Hex(0x243249)).Padding(12, 16, 12, 16).Children(func() {
+						ui.RichText(c, s35RichSpans(i, fg)...).FontSize(13).LineHeight(1.42)
+					})
+				}
+			})
+			hdrH := float32(72 - 22*scrollFrac)
+			hdrOp := float32(1.0 - 0.18*scrollFrac)
+			progW := float32(120 + 680*scrollFrac)
+			badgeShift := float32(scrollFrac * 24)
+			badgeCol := accentA.MixOklab(accentB, scrollFrac)
+
+			ui.Column(c.Key("choreoHeader")).Absolute().Left(220).Top(14).Size(840, hdrH).
+				Opacity(hdrOp).Radius(18).Material(glass.Blur{Radius: 14}).
+				Border(1, ui.RGBA(255, 255, 255, 0.18)).Padding(10, 20, 8, 20).Gap(6).Children(func() {
+				ui.Row(c.Key("hdrTop")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "Stage 3.5 — Scroll Choreography Header").FontSize(14).FontWeight(600).TextColor(fg)
+					ui.Box(c).Grow(1)
+					ui.Box(c.Key("stickyBadge")).Size(84, 20).Translate(-badgeShift, 0).
+						Background(badgeCol).Radius(10).Padding(3, 0, 0, 10).Children(func() {
+						ui.Text(c, fmt.Sprintf("%3d%% read", int(scrollFrac*100))).FontSize(10).FontWeight(700).TextColor(bgRoot)
+					})
+					ui.Text(c, "200 cards").FontSize(11).TextColor(muted)
+				})
+				ui.Box(c.Key("progressTrack")).Size(800, 4).Background(ui.RGBA(255, 255, 255, 0.12)).Radius(2).Children(func() {
+					ui.Box(c.Key("progressFill")).Size(progW, 4).Background(badgeCol).Radius(2)
+				})
+			})
+		})
+	}
+	drv, err := ui.NewStage35MetalDriver(view, s35W, s35H, s35Scale)
+	if err != nil {
+		tb.Skip("no Metal:", err)
+	}
+	for range 3 {
+		_ = drv.Scroll(640, 420, 0, 32, 8*time.Millisecond)
+		if scrollSt.MaxY > 0 {
+			scrollFrac = max(float32(0), min(scrollSt.Y/scrollSt.MaxY, float32(1)))
+			_ = drv.Step(0, true)
+		}
+	}
+	drv.ResetMetrics()
+	return drv, func(i int) error {
+		dy := float32(32)
+		if i&64 != 0 {
+			dy = -32
+		}
+		if err := drv.Scroll(640, 420, 0, dy, 8*time.Millisecond); err != nil {
+			return err
+		}
+		if scrollSt.MaxY > 0 {
+			scrollFrac = max(float32(0), min(scrollSt.Y/scrollSt.MaxY, float32(1)))
+			return drv.Step(0, true)
+		}
+		return nil
+	}
+}
+
+func runStage35Bench(b *testing.B, drv *ui.Stage35MetalDriver, step func(int) error) {
+	b.Helper()
+	defer drv.Close()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := step(i); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.StopTimer()
+	gpu, enc, frames := drv.Metrics()
+	if frames > 0 {
+		b.ReportMetric(gpu.Seconds()*1000/float64(frames), "GPU-ms")
+		b.ReportMetric(enc.Seconds()*1000/float64(frames), "encode-ms")
+	}
+}
+
+func TestStage35CompareSmoke(t *testing.T) {
+	makers := []struct {
+		name string
+		make func(testing.TB) (*ui.Stage35MetalDriver, func(int) error)
+	}{
+		{"long-doc-edit", func(tb testing.TB) (*ui.Stage35MetalDriver, func(int) error) { return newLongDocDriver(tb, 64) }},
+		{"long-doc-1m", func(tb testing.TB) (*ui.Stage35MetalDriver, func(int) error) { return newLongDocDriver(tb, 1024) }},
+		{"theme-morph", newThemeMorphDriver},
+		{"desk-page-zoom", newDeskPageZoomDriver},
+		{"progressive-glass-scroll", newProgressiveGlassDriver},
+		{"math-formula-canvas", newMathFormulaDriver},
+		{"cjk-atlas-scroll", newCJKAtlasDriver},
+		{"canvas-glass-pan", newCanvasGlassPanDriver},
+		{"scroll-choreography", newScrollChoreoDriver},
+	}
+	for _, m := range makers {
+		t.Run(m.name, func(t *testing.T) {
+			drv, step := m.make(t)
+			defer drv.Close()
+			for i := range 4 {
+				if err := step(i); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkStage35LongDocEdit(b *testing.B) {
+	drv, step := newLongDocDriver(b, 64)
+	runStage35Bench(b, drv, step)
+}
+
+func BenchmarkStage35LongDoc1MEdit(b *testing.B) {
+	drv, step := newLongDocDriver(b, 1024)
+	runStage35Bench(b, drv, step)
+}
+
+func BenchmarkStage35LongDoc1MColdOpen(b *testing.B) {
+	seed := s35LongDocSeed(1024 * 1024)
+	bgRoot, bgPaper, bgRail := s35Hex(0x0A0F1C), s35Hex(0x111827), s35Hex(0x0F172A)
+	fg, muted := s35Hex(0xF1F5F9), s35Hex(0x94A3B8)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		var scrollSt ui.ScrollState
+		drv, err := ui.NewStage35MetalDriver(func(c *ui.Context) {
+			ui.Column(c).Fill().Background(bgRoot).Children(func() {
+				ui.Row(c.Key("top")).FillWidth().Height(46).Background(bgRail).
+					Padding(12, 20, 0, 20).Gap(12).Children(func() {
+					ui.Text(c, "Stage 3.5 — 1 MiB Cold Open").FontSize(14).TextColor(fg)
+					ui.Box(c).Grow(1)
+					ui.Text(c, "Viewport First Frame").FontSize(12).TextColor(muted)
+				})
+				ui.Scroll(c.Key("docScroll")).Fill().TrackScroll(&scrollSt).
+					Padding(20, 32, 20, 32).Children(func() {
+					ui.Box(c.Key("longEditor")).Width(760).Background(bgPaper).Radius(12).
+						Border(1, s35Hex(0x243249)).Padding(24, 28, 24, 28).Children(func() {
+						ui.Text(c, seed).FontSize(15).LineHeight(1.46).TextColor(fg)
+					})
+				})
+			})
+		}, s35W, s35H, s35Scale)
+		if err != nil {
+			b.Skip("no Metal:", err)
+		}
+		drv.Close()
+	}
+}
+
+func BenchmarkStage35ThemeMorph(b *testing.B) {
+	drv, step := newThemeMorphDriver(b)
+	runStage35Bench(b, drv, step)
+}
+
+func BenchmarkStage35DeskPageZoom(b *testing.B) {
+	drv, step := newDeskPageZoomDriver(b)
+	runStage35Bench(b, drv, step)
+}
+
+func BenchmarkStage35ProgressiveGlassScroll(b *testing.B) {
+	drv, step := newProgressiveGlassDriver(b)
+	runStage35Bench(b, drv, step)
+}
+
+func BenchmarkStage35MathFormulaCanvas(b *testing.B) {
+	drv, step := newMathFormulaDriver(b)
+	runStage35Bench(b, drv, step)
+}
+
+func BenchmarkStage35CJKAtlasScroll(b *testing.B) {
+	drv, step := newCJKAtlasDriver(b)
+	runStage35Bench(b, drv, step)
+}
+
+func BenchmarkStage35CanvasGlassPan(b *testing.B) {
+	drv, step := newCanvasGlassPanDriver(b)
+	runStage35Bench(b, drv, step)
+}
+
+func BenchmarkStage35ScrollChoreography(b *testing.B) {
+	drv, step := newScrollChoreoDriver(b)
+	runStage35Bench(b, drv, step)
+}
