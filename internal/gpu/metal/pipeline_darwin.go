@@ -344,3 +344,18 @@ func (r *Renderer) ensureStencilAttachment() {
 		r.stencilTex = createMemorylessTexture2D(r.dev.mtlDev, mtlPixelFormatStencil8, r.width, r.height)
 	}
 }
+
+func (r *Renderer) clearPassDescriptorTextures() {
+	if r.mainColorAtt != 0 && r.mainColorTex != 0 {
+		r.cs.msg1(r.mainColorAtt, selSetTexture, 0)
+		r.mainColorTex = 0
+	}
+	if r.mainStencilAtt != 0 && r.mainStencilTex != 0 {
+		r.cs.msg1(r.mainStencilAtt, selSetTexture, 0)
+		r.mainStencilTex = 0
+	}
+	if r.blurColorAtt != 0 && r.blurColorTex != 0 {
+		r.cs.msg1(r.blurColorAtt, selSetTexture, 0)
+		r.blurColorTex = 0
+	}
+}

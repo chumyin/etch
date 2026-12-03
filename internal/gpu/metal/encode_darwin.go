@@ -206,7 +206,8 @@ func (r *Renderer) encodeBatches(
 		runStart := batch.Range.Start
 		runCount := batch.Range.Count
 
-		if batch.Clip == scene.ClipStencil {
+		useStencil := batch.Clip == scene.ClipStencil && t.stencilTex != 0
+		if useStencil {
 			if !st.encHasStencil || ((!st.hasStencilLayer || batch.LayerID != st.lastStencilLayer) && st.stencilRef == 255) {
 				r.cs.msg0(enc, selEndEncoding)
 				r.curEnc = 0
@@ -248,7 +249,7 @@ func (r *Renderer) encodeBatches(
 		}
 
 		// Handle Memoryless stencil pass when layer uses ClipStencil.
-		if batch.Clip == scene.ClipStencil {
+		if useStencil {
 			stWritePSO, err := r.pipeline(psoStencilWrite, true)
 			if err != nil {
 				return 0, err

@@ -305,12 +305,9 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 
 	r.releaseBlurPyramid()
 	r.releaseAllPassRTs()
+	r.clearPassDescriptorTextures()
 	releaseObj(r.stencilTex)
 	r.stencilTex = 0
-	if r.mainStencilAtt != 0 && r.mainStencilTex != 0 {
-		msg1(r.mainStencilAtt, selSetTexture, 0)
-	}
-	r.mainStencilTex = 0
 
 	if r.isOffscreen {
 		releaseObj(r.offscreenTex)
@@ -321,7 +318,6 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 			height,
 			mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead,
 		)
-		r.mainColorTex = 0
 	} else if r.metalLayer != 0 {
 		setLayerDrawableSize(r.metalLayer, float64(width), float64(height))
 	}
@@ -348,6 +344,7 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 	case platform.ResidencyHidden, platform.ResidencyLowMemory:
 		r.releaseBlurPyramid()
 		r.releaseAllPassRTs()
+		r.clearPassDescriptorTextures()
 		if !r.isOffscreen {
 			r.seenDrawables = [maxInFlight]id{}
 			r.seenDrawableSeq = [maxInFlight]uint64{}
@@ -358,10 +355,6 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 	if tier == platform.ResidencyLowMemory {
 		releaseObj(r.stencilTex)
 		r.stencilTex = 0
-		if r.mainStencilAtt != 0 && r.mainStencilTex != 0 {
-			r.cs.msg1(r.mainStencilAtt, selSetTexture, 0)
-		}
-		r.mainStencilTex = 0
 		r.readbackBuf.destroy()
 		if r.store != nil {
 			r.store.drainAllRetired()
@@ -427,6 +420,7 @@ func (r *Renderer) abortFrame() {
 	r.cs.releaseObj(r.curDrawable)
 	r.curDrawable = 0
 	r.curTarget = 0
+	r.clearPassDescriptorTextures()
 	r.cs.releaseObj(r.curCmd)
 	r.curCmd = 0
 }

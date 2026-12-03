@@ -1848,3 +1848,56 @@ func TestProgressiveBlurRootPassReusesPassRTs(t *testing.T) {
 		t.Fatalf("expected stale passRTs to be reaped after 35 frames without blur, got len=%d", len(mtl.passRTs))
 	}
 }
+
+func TestMetalBlendPassReusesDstSnapAndResidencyClearsRPD(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(200, 200, 200, 255)),
+	})
+	for i := range 4 {
+		lid, _ := sc.Layers().Alloc(scene.LayerDesc{
+			Parent:    0,
+			Transform: scene.IdentityTransform(),
+			Opacity:   1,
+			Flags:     scene.LayerVisible,
+			Blend:     scene.BlendMultiply,
+		})
+		x := float32((i % 2) * 16)
+		y := float32((i / 2) * 16)
+		sc.AllocChunk(lid, int32(i+1), []scene.Primitive{
+			scene.InlineRectPrimitive(lid, x, y, 32, 32, [4]float32{}, 0, scene.PackRGBA8(180, 120, 220, 255)),
+		})
+	}
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := mtl.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mtl.Present(); err != nil {
+		t.Fatal(err)
+	}
+	// 4 isolated pass RTs + 1 reused dstSnap RT = 5 (without reuse this allocates 8).
+	if len(mtl.passRTs) > 5 {
+		t.Fatalf("expected blend dstSnap passRT reuse across 4 blend passes (len<=5), got len=%d", len(mtl.passRTs))
+	}
+
+	// Hidden residency and Resize must clear cached RPD texture attachments.
+	mtl.SetResidency(platform.ResidencyHidden)
+	if mtl.mainColorTex != 0 || mtl.blurColorTex != 0 {
+		t.Fatalf("expected RPD textures cleared on ResidencyHidden, got mainColorTex=%v blurColorTex=%v",
+			mtl.mainColorTex, mtl.blurColorTex)
+	}
+}

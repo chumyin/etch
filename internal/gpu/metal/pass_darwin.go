@@ -532,5 +532,8 @@ func (r *Renderer) encodeCompositePass(
 		stats.Draws++
 		stats.Instances++
 	}
+	if dstSnapIdx >= 0 {
+		r.passRTs[dstSnapIdx].inUse = false
+	}
 	return enc, nil
 }

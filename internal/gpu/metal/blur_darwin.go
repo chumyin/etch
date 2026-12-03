@@ -188,6 +188,8 @@ func (r *Renderer) encodeBackdropBlur(
 	var compositeSampler = r.dev.samplerLinear
 	var sharpXform [4]float32
 	var maxProgLevel uint32
+	var transientMipIdxs [blurPyramidLevels]int
+	var transientMipCount int
 
 	if isProgressive {
 		copyPSO, err := r.pipeline(psoCopyROI, false)
@@ -277,10 +279,13 @@ func (r *Renderer) encodeBackdropBlur(
 			r.ensureBlurPyramid(levels)
 			mips = r.blurMips
 		} else {
+			transientMipCount = levels
 			for lvl := 0; lvl < levels; lvl++ {
 				mw := max(t.w>>uint(lvl+1), 1)
 				mh := max(t.h>>uint(lvl+1), 1)
-				mips[lvl] = r.passRTs[r.acquirePassRT(mw, mh, frame)].tex
+				mIdx := r.acquirePassRT(mw, mh, frame)
+				transientMipIdxs[lvl] = mIdx
+				mips[lvl] = r.passRTs[mIdx].tex
 			}
 		}
 
@@ -387,6 +392,9 @@ func (r *Renderer) encodeBackdropBlur(
 			lastScissor = scRect
 		}
 		r.cs.msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
+	}
+	for lvl := 0; lvl < transientMipCount; lvl++ {
+		r.passRTs[transientMipIdxs[lvl]].inUse = false
 	}
 	return enc, nil
 }
