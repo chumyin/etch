@@ -80,7 +80,7 @@ func (s *Scene) clearTileCache(nLayers int) {
 	}
 }
 
-func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, stopsDirty bool) {
+func (s *Scene) prepareTileCacheLayers(nLayers int, scale float32, dirtyParamMask [2]uint64, stopsDirty bool) {
 	s.planFlags &^= PlanHasTileCache
 	s.cachedLayers = s.cachedLayers[:0]
 	s.hasTileCandidates = false
@@ -91,15 +91,15 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 	s.layerPrimCount = growClearSlice(s.layerPrimCount, nLayers)
 	s.layerTileEligible = growClearSlice(s.layerTileEligible, nLayers)
 	s.layerLocalBounds = growClearSlice(s.layerLocalBounds, nLayers)
-	s.layerContentEpoch = growSlice(s.layerContentEpoch, nLayers)
-	s.layerContentHash = growSlice(s.layerContentHash, nLayers)
-	s.prevContentHash = growSlice(s.prevContentHash, nLayers)
-	s.layerStableCount = growSlice(s.layerStableCount, nLayers)
-	s.tileCachedGridVer = growSlice(s.tileCachedGridVer, nLayers)
-	s.tileCachedGridValid = growSlice(s.tileCachedGridValid, nLayers)
-	s.tileCachedFullPrims = growSlice(s.tileCachedFullPrims, nLayers)
-	s.tileCachedFullBounds = growSlice(s.tileCachedFullBounds, nLayers)
-	s.tileCachedStructHash = growSlice(s.tileCachedStructHash, nLayers)
+	s.layerContentEpoch = growCopySlice(s.layerContentEpoch, nLayers)
+	s.layerContentHash = growCopySlice(s.layerContentHash, nLayers)
+	s.prevContentHash = growCopySlice(s.prevContentHash, nLayers)
+	s.layerStableCount = growCopySlice(s.layerStableCount, nLayers)
+	s.tileCachedGridVer = growCopySlice(s.tileCachedGridVer, nLayers)
+	s.tileCachedGridValid = growCopySlice(s.tileCachedGridValid, nLayers)
+	s.tileCachedFullPrims = growCopySlice(s.tileCachedFullPrims, nLayers)
+	s.tileCachedFullBounds = growCopySlice(s.tileCachedFullBounds, nLayers)
+	s.tileCachedStructHash = growCopySlice(s.tileCachedStructHash, nLayers)
 	s.tileLayerEpochBump = growClearSlice(s.tileLayerEpochBump, nLayers)
 
 	if s.hasPasses || len(s.transforms3D) > 0 || s.slab.LiveChunks() == 0 {
@@ -244,10 +244,23 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, st
 			continue
 		}
 
+		effScale := float64(scale)
+		if effScale <= 0 {
+			effScale = 1
+		}
+		var snapPhase uint64
+		if l.SnapText() {
+			fx := uint64(int64(math.Round(float64(l.Transform[4])*effScale*256.0)) & 0xff)
+			fy := uint64(int64(math.Round(float64(l.Transform[5])*effScale*256.0)) & 0xff)
+			snapPhase = fx | (fy << 8)
+		}
+
 		h := s.tileCachedStructHash[i]
-		h ^= uint64(s.layerContentEpoch[i]) | (uint64(tier) << 32) | (uint64(pc) << 40)
+		h ^= uint64(s.layerContentEpoch[i]) | (uint64(l.Flags) << 32) | (snapPhase << 48)
 		h *= fnvPrime
-		h ^= uint64(math.Float32bits(l.Opacity)) | (uint64(math.Float32bits(sx)) << 32)
+		h ^= uint64(pc) | (uint64(math.Float32bits(l.Opacity)) << 32)
+		h *= fnvPrime
+		h ^= uint64(math.Float32bits(sx))
 		h *= fnvPrime
 		s.layerContentHash[i] = h
 

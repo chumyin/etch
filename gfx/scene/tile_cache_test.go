@@ -140,3 +140,77 @@ func TestTileCacheBlurOverlayAndClipScrollInvariant(t *testing.T) {
 		}
 	}
 }
+
+func TestTileCacheSnapTextTransitionAndLayerGrowth(t *testing.T) {
+	vp := image.Rect(0, 0, 800, 600)
+	sc := NewScene(nil)
+	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	lList, _ := sc.Layers().Alloc(LayerDesc{
+		Transform:  [6]float32{1, 0, 0, 1, 0, -48},
+		Opacity:    1,
+		Flags:      LayerVisible | LayerClipRect | LayerInMotion | LayerSnapOnSettle,
+		ClipBounds: geom.RectF{X: 0, Y: 48, W: 800, H: 552},
+	})
+	prims := make([]Primitive, 60)
+	for i := range prims {
+		p := GlyphPrimitive(lList, AtlasMask, 0, 36, float32(16+i*24)+0.1, 8, 12, 0, 0, 8, 12, PrimFlagSnapText|PrimFlagInlineColor, 0)
+		p.InlineColor = PackRGBA8(226, 232, 240, 255)
+		prims[i] = p
+	}
+	sc.AllocChunk(lList, 1, prims)
+
+	_ = sc.Compile(vp, 2, 0)
+	pMotion := sc.Compile(vp, 2, 0)
+	if pMotion.Flags&PlanHasTileCache == 0 || len(pMotion.CachedLayers) != 1 {
+		t.Fatalf("expected motion frame cached, flags=%v", pMotion.Flags)
+	}
+	motionHash := pMotion.CachedLayers[0].ContentHash
+
+	// Growing LayerTable with a transient modal layer must preserve lList's stability count.
+	modalIDs := make([]LayerID, 12)
+	for i := range modalIDs {
+		id, _ := sc.Layers().Alloc(LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+		modalIDs[i] = id
+	}
+	pModal := sc.Compile(vp, 2, 0)
+	if pModal.Flags&PlanHasTileCache == 0 || len(pModal.CachedLayers) != 1 || pModal.CachedLayers[0].LayerID != lList {
+		t.Fatalf("expected layer table growth to preserve lList cache, flags=%v cached=%+v", pModal.Flags, pModal.CachedLayers)
+	}
+	for _, id := range modalIDs {
+		sc.Layers().Free(id)
+	}
+
+	// Clearing LayerInMotion enables LayerGPUFlagSnapText, which must invalidate the old
+	// motion tiles immediately on the transition frame and settle with a distinct ContentHash.
+	sc.Layers().Set(lList, LayerDesc{
+		Transform:  [6]float32{1, 0, 0, 1, 0, 48},
+		Opacity:    1,
+		Flags:      LayerVisible | LayerClipRect | LayerSnapOnSettle,
+		ClipBounds: geom.RectF{X: 0, Y: 48, W: 800, H: 552},
+	})
+	pTransition := sc.Compile(vp, 2, 0)
+	if pTransition.Flags&PlanHasTileCache != 0 {
+		t.Fatalf("expected SnapText transition frame not to reuse stale un-snapped tiles, flags=%v", pTransition.Flags)
+	}
+	pSettled := sc.Compile(vp, 2, 0)
+	if pSettled.Flags&PlanHasTileCache == 0 || len(pSettled.CachedLayers) != 1 {
+		t.Fatalf("expected settled frame cached, flags=%v", pSettled.Flags)
+	}
+	settledHash := pSettled.CachedLayers[0].ContentHash
+	if settledHash == motionHash {
+		t.Fatalf("expected LayerGPUFlagSnapText transition to change ContentHash (%x)", settledHash)
+	}
+
+	// Integer pixel scroll while settled must preserve settledHash.
+	sc.Layers().Set(lList, LayerDesc{
+		Transform:  [6]float32{1, 0, 0, 1, 0, -12},
+		Opacity:    1,
+		Flags:      LayerVisible | LayerClipRect | LayerSnapOnSettle,
+		ClipBounds: geom.RectF{X: 0, Y: 48, W: 800, H: 552},
+	})
+	pIntScroll := sc.Compile(vp, 2, 0)
+	if pIntScroll.Flags&PlanHasTileCache == 0 || pIntScroll.CachedLayers[0].ContentHash != settledHash {
+		t.Fatalf("expected integer settled scroll to preserve ContentHash %x, got %x (flags=%v)",
+			settledHash, pIntScroll.CachedLayers[0].ContentHash, pIntScroll.Flags)
+	}
+}

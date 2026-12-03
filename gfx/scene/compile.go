@@ -200,7 +200,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 
 	stopsDirty := !s.hasCompiled || s.brushes.DrainStopsDirty()
 	if !s.hasPasses {
-		s.prepareTileCacheLayers(nLayers, dirtyParamMask, stopsDirty)
+		s.prepareTileCacheLayers(nLayers, scale, dirtyParamMask, stopsDirty)
 	} else {
 		s.clearTileCache(nLayers)
 	}
@@ -451,6 +451,20 @@ func growSlice[T any](s []T, n int) []T {
 		return make([]T, n)
 	}
 	return s[:n]
+}
+
+func growCopySlice[T any](s []T, n int) []T {
+	oldLen := len(s)
+	if cap(s) < n {
+		grown := make([]T, n)
+		copy(grown, s)
+		return grown
+	}
+	s = s[:n]
+	if n > oldLen {
+		clear(s[oldLen:n])
+	}
+	return s
 }
 
 func growClearSlice[T any](s []T, n int) []T {
