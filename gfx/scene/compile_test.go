@@ -1242,3 +1242,28 @@ func TestClipTiersPreservedAcrossNonLayerCompiles(t *testing.T) {
 		t.Fatalf("ClipTiers after SetColor = %v, want %v", p.Stats.ClipTiers, want)
 	}
 }
+
+func TestPromotedLayerBoundsUpdateOnChunkEdit(t *testing.T) {
+	s := NewScene(nil)
+	vp := image.Rect(0, 0, 800, 600)
+	col, _ := s.Params().Alloc(ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+	promoted, _ := s.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible | LayerPromoted,
+		Opacity:   1,
+		Transform: IdentityTransform(),
+	})
+	c := s.AllocChunk(promoted, 0, []Primitive{RectPrimitive(promoted, 10, 20, 200, 100, [4]float32{}, 0, col, 0)})
+	p := s.Compile(vp, 1, 0)
+	if len(p.CompositorLayers) != 1 || p.CompositorLayers[0].Rect != (geom.RectF{X: 10, Y: 20, W: 200, H: 100}) {
+		t.Fatalf("initial CompositorLayers = %+v", p.CompositorLayers)
+	}
+
+	// Shrink/move chunk without touching LayerTable (needResolveLayers == false).
+	s.UpdateChunk(c, []Primitive{RectPrimitive(promoted, 50, 40, 80, 30, [4]float32{}, 0, col, 0)})
+	p = s.Compile(vp, 1, 1)
+	wantRect := geom.RectF{X: 50, Y: 40, W: 80, H: 30}
+	if len(p.CompositorLayers) != 1 || p.CompositorLayers[0].Rect != wantRect {
+		t.Fatalf("CompositorLayers[0].Rect after chunk shrink = %+v, want %+v", p.CompositorLayers[0].Rect, wantRect)
+	}
+}
