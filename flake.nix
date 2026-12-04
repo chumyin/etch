@@ -57,6 +57,8 @@
               LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
                 pkgs.vulkan-loader
                 pkgs.vulkan-validation-layers
+                pkgs.wayland
+                pkgs.libxkbcommon
                 pkgs.glib
                 pkgs.pango
                 pkgs.cairo
