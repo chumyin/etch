@@ -419,3 +419,40 @@ func TestInteractiveStyleLazyLookTransitionLifecycle(t *testing.T) {
 		t.Fatalf("LookTransition lifecycle triggered rebuild: builds=%d", builds)
 	}
 }
+
+func TestInteractiveStyleVariadicLookTransitionDefault(t *testing.T) {
+	cBase := RGBA(0, 0, 0, 1)
+	cHover := RGBA(0, 1, 0, 1)
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Box(c).
+			Size(Px(80), Px(40)).
+			Bg(cBase).
+			HoverBg(cHover).
+			LookTransition()
+	}, TestViewOptions{Width: 100, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20, Timestamp: time.Millisecond})
+	for range 3 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	_, midG, _, _ := readbackPixelAt(tv, 20, 20)
+	if midG == 0 || midG == 255 {
+		t.Fatalf("expected 0-arg LookTransition() to animate with DefaultLookSpec, got green=%d", midG)
+	}
+	tv.Settle(180)
+	_, endG, _, _ := readbackPixelAt(tv, 20, 20)
+	if endG != 255 {
+		t.Fatalf("settled hover green = %d, want 255", endG)
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 95, Y: 20, Timestamp: 200 * time.Millisecond})
+	tv.Settle(180)
+	if looks := tv.Harness.Surface.Bindings().LiveLooks(); looks != 0 {
+		t.Fatalf("expected settled 0-arg LookTransition LookID reclaimed to 0 after unhover, got %d", looks)
+	}
+}
