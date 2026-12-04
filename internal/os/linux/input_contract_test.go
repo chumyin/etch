@@ -727,9 +727,9 @@ func TestAxisStopWithoutSourceTouchRemoveAndFrameTimerIsolation(t *testing.T) {
 
 	// onFrameTimerTick must not clobber a window waiting on paced wl_surface.frame.
 	pacedSink := &keySink{}
-	pacedWin := &window{b: b, h: pacedSink, surface: 0x2222, frameRequested: true, frameImmediate: false}
+	pacedWin := &window{b: b, h: pacedSink, surface: 0x2222, configured: true, visible: true, frameRequested: true, frameImmediate: false}
 	immSink := &keySink{}
-	immWin := &window{b: b, h: immSink, surface: 0x3333, frameRequested: true, frameImmediate: true}
+	immWin := &window{b: b, h: immSink, surface: 0x3333, configured: true, visible: true, frameRequested: true, frameImmediate: true}
 	b.windows[pacedWin.surface] = pacedWin
 	b.windows[immWin.surface] = immWin
 	b.onFrameTimerTick()

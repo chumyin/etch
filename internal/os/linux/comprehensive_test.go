@@ -777,3 +777,18 @@ func TestChromeCanvasPopupMessageBoxAndButtons(t *testing.T) {
 		t.Fatalf("TitleBar in fullscreen = %+v, want zero", tb)
 	}
 }
+
+func TestHiddenWindowRequestFrameGuard(t *testing.T) {
+	// Verify RequestFrame(FrameImmediate) while hidden after first frame does not
+	// arm an immediate frame onto an unmapped Wayland xdg_surface.
+	hiddenWin := &window{
+		configured:     true,
+		visible:        false,
+		firstFrameDone: true,
+	}
+	hiddenWin.RequestFrame(driver.FrameImmediate)
+	if !hiddenWin.frameRequested || hiddenWin.frameImmediate {
+		t.Fatalf("hidden RequestFrame(Immediate): requested=%v immediate=%v, want (true, false)",
+			hiddenWin.frameRequested, hiddenWin.frameImmediate)
+	}
+}

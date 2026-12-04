@@ -106,6 +106,7 @@ type window struct {
 	frameImmediate bool
 	frameDeferred  bool
 	firstFrameDone bool
+	unmapped       bool
 	cursor         driver.Cursor
 	resizeEdge     uint32
 	textInputState driver.TextInputState
@@ -694,10 +695,15 @@ func (w *window) armFrameCallback() {
 	if w.closed || w.surface == 0 || !w.configured {
 		return
 	}
+	if !w.visible && w.firstFrameDone {
+		// Already-mapped windows unmap on Hide(); never present while hidden
+		// or Wayland kills the connection with xdg_surface error 3.
+		return
+	}
 	// On Wayland, wl_surface.frame never fires for an unmapped/bufferless surface
-	// (such as a window drawing its initial frame before Show). Drive hidden and
-	// pre-first-frame ticks with the loop timer so OnReadyToShow never stalls.
-	if driver.PacingUncapped || !w.firstFrameDone || !w.visible {
+	// (initial map before FirstFrame, or remap after Hide()). Drive those frames
+	// with the loop timer so the surface attaches a buffer and maps immediately.
+	if driver.PacingUncapped || !w.firstFrameDone || w.unmapped {
 		w.frameImmediate = true
 		w.b.loop.armFrameTimer(time.Microsecond)
 		return
@@ -723,11 +729,17 @@ func (w *window) armFrameCallback() {
 }
 
 func (w *window) deliverFrame(paced bool) {
-	if w.closed || !w.frameRequested || w.h == nil {
+	if w.closed || !w.frameRequested || w.h == nil || !w.configured {
+		return
+	}
+	if !w.visible && w.firstFrameDone {
 		return
 	}
 	w.frameRequested = false
 	w.frameImmediate = false
+	if w.visible {
+		w.unmapped = false
+	}
 	ts := driver.MonotonicNow()
 	var period, targetPresent time.Duration
 	if rr := w.RefreshRate(); rr > 0 {
@@ -993,14 +1005,9 @@ func (w *window) show(activate bool) {
 		// configure + ack_configure sequence before attaching a new buffer.
 		w.b.wl.commit(w.surface)
 		w.b.wl.displayRoundtrip(w.b.display)
-		// If Hide ran before any buffer was ever mapped, the compositor keeps
-		// the earlier configure valid and sends no second configure.
-		if !w.configured {
-			w.configured = true
-			if !wasVisible {
-				w.send(driver.SurfaceEvent{Kind: driver.SurfaceShown})
-			}
-		}
+		// Only mark configured if the compositor actually sent+acked configure;
+		// if configure arrives asynchronously, finishConfigure delivers SurfaceShown
+		// and arms the pending frame safely after ack_configure.
 	} else if w.configured && !wasVisible {
 		w.send(driver.SurfaceEvent{Kind: driver.SurfaceShown})
 	}
@@ -1017,16 +1024,19 @@ func (w *window) Hide() {
 		return
 	}
 	w.visible = false
+	w.frameImmediate = false
+	w.frameDeferred = false
 	wl := w.b.wl
 	if w.frameCallback != 0 {
 		wl.destroyProxy(w.frameCallback)
 		w.frameCallback = 0
 	}
-	// Detach buffer to unmap surface on Wayland; both xdg-shell and
-	// wlr-layer-shell reset configured state on unmap and require a fresh
-	// commit + configure + ack_configure sequence before remapping.
-	if w.xdgSurface != 0 || w.layerSurface != 0 {
+	// Detach buffer to unmap surface on Wayland; once a buffer has been mapped,
+	// both xdg-shell and wlr-layer-shell reset configured state on unmap and
+	// require a fresh commit + configure + ack_configure before remapping.
+	if (w.xdgSurface != 0 || w.layerSurface != 0) && w.firstFrameDone {
 		w.configured = false
+		w.unmapped = true
 	}
 	wl.unmap(w.b.display, w.surface)
 	w.send(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
@@ -1386,6 +1396,12 @@ func (w *window) RequestFrame(urgency driver.FrameUrgency) {
 		return
 	}
 	w.frameRequested = true
+	if !w.configured || (!w.visible && w.firstFrameDone) {
+		// Hold the request until Show() -> ack_configure completes; firing
+		// while hidden/unconfigured causes Vulkan to attach a buffer to an
+		// unconfigured xdg_surface (fatal Wayland protocol error 3).
+		return
+	}
 	if urgency == driver.FrameImmediate {
 		w.frameImmediate = true
 		w.b.loop.armFrameTimer(time.Microsecond)
