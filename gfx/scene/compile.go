@@ -135,6 +135,9 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		len(s.pendingRemovals) == 0 &&
 		!s.damage.HasPending() {
 		s.damage.CommitFrame()
+		if s.appDamage != nil {
+			s.appDamage.CommitFrame()
+		}
 		rawRects, rawFull := s.damage.DamageForBufferAge(bufferAge)
 		damageRects, damageUnion, fullDamage := s.finalizeDamage(viewport, rawRects, rawFull)
 		if s.hasTileCandidates && s.planFlags&PlanHasTileCache == 0 {
@@ -169,11 +172,20 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	scaleChanged := scale != s.prevScale
 	vpOrScaleChanged := viewport != s.prevViewport || scaleChanged
 	s.damage.SetViewport(viewport)
+	if s.appDamage != nil {
+		s.appDamage.SetViewport(viewport)
+	}
 	if vpOrScaleChanged {
 		if scaleChanged {
 			s.damage.ResetHistory()
+			if s.appDamage != nil {
+				s.appDamage.ResetHistory()
+			}
 		}
 		s.damage.MarkFull()
+		if s.appDamage != nil {
+			s.appDamage.MarkFull()
+		}
 		s.prevViewport = viewport
 		s.prevScale = scale
 	}
@@ -209,7 +221,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 	// Drain chunk removals before scanning live chunks and blur expansion.
 	hadRemovals := len(s.pendingRemovals) > 0
 	for _, rem := range s.pendingRemovals {
-		s.damage.AddRect(rem, scale)
+		s.recordDamageRect(rem.layer, rem.rect, scale)
 	}
 	s.pendingRemovals = s.pendingRemovals[:0]
 
@@ -281,6 +293,10 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 
 	s.damage.ExpandForBlur(s.blurRegions)
 	s.damage.CommitFrame()
+	if s.appDamage != nil {
+		s.appDamage.ExpandForBlur(s.blurRegions)
+		s.appDamage.CommitFrame()
+	}
 	rawRects, rawFull := s.damage.DamageForBufferAge(bufferAge)
 	damageRects, damageUnion, fullDamage := s.finalizeDamage(viewport, rawRects, rawFull)
 

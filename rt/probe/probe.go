@@ -358,6 +358,10 @@ type Recorder struct {
 	store atomic.Pointer[probeStore]
 	mu    sync.Mutex
 
+	overlayMu     sync.Mutex
+	overlayNextID uint64
+	overlayHooks  []overlayListener
+
 	// T2 Dashcam trigger state (0 allocs once armed; nil incident when clear).
 	trigState    atomic.Uint32
 	trigSpec     TriggerSpec
@@ -503,10 +507,58 @@ func (r *Recorder) Overlay() OverlayMode {
 	return OverlayMode(r.overlay.Load())
 }
 
-// SetOverlay sets the debug overlay mode on r.
+// SetOverlay sets the debug overlay mode on r and notifies registered overlay listeners.
 func (r *Recorder) SetOverlay(m OverlayMode) {
-	if r != nil {
-		r.overlay.Store(uint32(m))
+	if r == nil {
+		return
+	}
+	prev := OverlayMode(r.overlay.Swap(uint32(m)))
+	if prev == m {
+		return
+	}
+	r.overlayMu.Lock()
+	var buf [8]func(OverlayMode)
+	hooks := buf[:0]
+	for i := range r.overlayHooks {
+		if r.overlayHooks[i].fn != nil {
+			hooks = append(hooks, r.overlayHooks[i].fn)
+		}
+	}
+	r.overlayMu.Unlock()
+	for _, fn := range hooks {
+		fn(m)
+	}
+}
+
+type overlayListener struct {
+	id uint64
+	fn func(OverlayMode)
+}
+
+// OnOverlayChange registers a callback invoked whenever SetOverlay changes the active
+// overlay mode, returning an idempotent unregister function.
+func (r *Recorder) OnOverlayChange(fn func(OverlayMode)) func() {
+	if r == nil || fn == nil {
+		return func() {}
+	}
+	r.overlayMu.Lock()
+	r.overlayNextID++
+	id := r.overlayNextID
+	r.overlayHooks = append(r.overlayHooks, overlayListener{id: id, fn: fn})
+	r.overlayMu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.overlayMu.Lock()
+			for i := range r.overlayHooks {
+				if r.overlayHooks[i].id == id {
+					r.overlayHooks = slices.Delete(r.overlayHooks, i, i+1)
+					break
+				}
+			}
+			r.overlayMu.Unlock()
+		})
 	}
 }
 

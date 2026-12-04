@@ -233,6 +233,15 @@ func (v *View) attachDev() {
 
 	if hasCtl {
 		d.unsubs = append(d.unsubs,
+			probe.Default().OnOverlayChange(func(mode probe.OverlayMode) {
+				if v.surf != nil && !v.detached.Load() {
+					v.surf.Post(func() {
+						if !v.detached.Load() {
+							v.syncDevOverlayIfActive(true)
+						}
+					})
+				}
+			}),
 			ctl.RegisterCommand("tree", func(_ []string) (any, error) {
 				return v.runOnViewThread(func() (any, error) {
 					return v.DevTreeSnapshot(), nil
@@ -383,6 +392,23 @@ func (v *View) applyDevPostLayout() {
 	} else if d.layoutOverlayPrev {
 		d.layoutOverlayPrev = false
 		v.syncDevDebugOverlay(false)
+	}
+}
+
+func (v *View) syncDevOverlayIfActive(force bool) {
+	if v == nil || v.dev == nil || v.detached.Load() {
+		return
+	}
+	mode := probe.Default().Overlay()
+	layoutActive := mode == probe.OverlayLayout || mode == probe.OverlayAll
+	if layoutActive || v.dev.layoutOverlayPrev || v.dev.highlightID != 0 || force {
+		if layoutActive {
+			v.syncDevDebugOverlay(true)
+			v.dev.layoutOverlayPrev = true
+		} else if v.dev.layoutOverlayPrev || v.dev.highlightID != 0 {
+			v.dev.layoutOverlayPrev = false
+			v.syncDevDebugOverlay(false)
+		}
 	}
 }
 
@@ -585,15 +611,16 @@ func (v *View) syncDevDebugOverlay(includeLayout bool) {
 			if !n.isAlive() || n.kind == nodeScope || !v.isNodeVisibleInTree(NodeID(i)) || n.isCollapsed() {
 				continue
 			}
-			b, _ := v.nodeBoundsAndVisible(NodeID(i))
-			if b.W > 0 && b.H > 0 {
-				rects = append(rects, engine.DebugRect{
-					Rect:      b,
-					Color:     0xa040c4ff,
-					FillColor: 0x1040c4ff,
-					Stroke:    1,
-				})
+			b, vis := v.nodeBoundsAndVisible(NodeID(i))
+			if vis.W <= 0 || vis.H <= 0 {
+				continue
 			}
+			rects = append(rects, engine.DebugRect{
+				Rect:      b,
+				Color:     0xa06366f1, // calm 1px indigo hairline, no fill wash on scroll
+				FillColor: 0,
+				Stroke:    1,
+			})
 		}
 	}
 	if v.dev != nil && v.dev.highlightID != 0 {
@@ -603,9 +630,9 @@ func (v *View) syncDevDebugOverlay(includeLayout bool) {
 			if b.W > 0 && b.H > 0 {
 				rects = append(rects, engine.DebugRect{
 					Rect:      b,
-					Color:     0xf0ff4081,
-					FillColor: 0x30ff4081,
-					Stroke:    2,
+					Color:     0xecff4081,
+					FillColor: 0x1aff4081,
+					Stroke:    1.5,
 				})
 			}
 		}

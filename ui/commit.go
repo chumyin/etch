@@ -93,6 +93,9 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 		if dirty&input.DirtyMotion != 0 && dirty&input.DirtyAccess == 0 && s.AccessibilityOn() {
 			v.onAccess(s)
 		}
+		if v.dev != nil && dirty != 0 {
+			v.syncDevOverlayIfActive(false)
+		}
 		return
 	}
 	if !v.fullLayoutNeeded && v.scopeLocalDirty && len(v.rebuiltScopes) > 0 &&
@@ -163,6 +166,9 @@ func (v *View) finishCommitFrame(dirty input.DirtyScope) {
 	v.syncTextInput()
 	v.syncPortalModals()
 	v.syncDropFormats()
+	if v.dev != nil {
+		v.syncDevOverlayIfActive(false)
+	}
 }
 
 func (v *View) tryScopeLocalCommit() bool {

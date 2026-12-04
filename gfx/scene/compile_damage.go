@@ -170,7 +170,7 @@ func (s *Scene) processChunkSlot(idx uint32, sl *chunkSlot, scale float32, dirty
 	nLayers := len(s.resolvedLayers)
 	if int(sl.layer) >= nLayers || !layerSlots[sl.layer].alive {
 		if sl.hasPrevBounds() {
-			s.damage.AddRect(sl.prevWorldBounds, scale)
+			s.recordDamageRect(sl.layer, sl.prevWorldBounds, scale)
 			sl.flags &^= chunkFlagHasPrevBounds
 			sl.prevWorldBounds = geom.RectF{}
 		}
@@ -196,7 +196,7 @@ func (s *Scene) processChunkSlot(idx uint32, sl *chunkSlot, scale float32, dirty
 		hasBounds = sl.hasPrevBounds()
 		chunkVisible = sl.wasVisible()
 		if hasBounds && s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush) {
-			s.damage.AddRect(worldBounds, scale)
+			s.recordDamageRect(sl.layer, worldBounds, scale)
 		}
 	} else {
 		visible := layer.Visible() && layer.Opacity > 0
@@ -245,10 +245,10 @@ func (s *Scene) processChunkSlot(idx uint32, sl *chunkSlot, scale float32, dirty
 		paramHit := s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, hasAnyDirtyParam, hasAnyDirtyBrush)
 		if sl.isDirty() || (layersResolved && s.layerDirty[sl.layer]) || paramHit {
 			if sl.hasPrevBounds() {
-				s.damage.AddRect(sl.prevWorldBounds, scale)
+				s.recordDamageRect(sl.layer, sl.prevWorldBounds, scale)
 			}
 			if hasBounds {
-				s.damage.AddRect(worldBounds, scale)
+				s.recordDamageRect(sl.layer, worldBounds, scale)
 			}
 		}
 
@@ -444,7 +444,7 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 					continue
 				}
 				if sl.hasPrevBounds() && s.chunkHasDirtyParamOrBrush(sl, dirtyParamMask, true, false) {
-					s.damage.AddRect(sl.prevWorldBounds, scale)
+					s.recordDamageRect(sl.layer, sl.prevWorldBounds, scale)
 					s.markChunkVisited(idx)
 				}
 			}
@@ -459,7 +459,7 @@ func (s *Scene) gatherChunkDamageAndOrder(scale float32, dirtyParamMask [2]uint6
 					continue
 				}
 				if sl.hasPrevBounds() && s.chunkHasDirtyParamOrBrush(sl, [2]uint64{}, false, true) {
-					s.damage.AddRect(sl.prevWorldBounds, scale)
+					s.recordDamageRect(sl.layer, sl.prevWorldBounds, scale)
 					s.markChunkVisited(idx)
 				}
 			}

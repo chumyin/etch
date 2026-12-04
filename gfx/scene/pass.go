@@ -398,7 +398,7 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 		}
 		if i >= len(layerSlots) || !layerSlots[i].alive || !s.layerPassMeta[i].ownsPass {
 			if !prevB.Empty() {
-				s.damage.AddPixelRect(prevB)
+				s.recordDamagePixelRect(LayerID(i), prevB)
 			}
 		}
 	}
@@ -407,10 +407,10 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 		id := pn.LayerID
 		if s.layerPassDirty[id] || (pn.Kind == PassMask && s.passContentDirty[p]) {
 			if int(id) < len(s.prevLayerPassBounds) && !s.prevLayerPassBounds[id].Empty() {
-				s.damage.AddPixelRect(s.prevLayerPassBounds[id])
+				s.recordDamagePixelRect(id, s.prevLayerPassBounds[id])
 			}
 			if !pn.BoundsPx.Empty() {
-				s.damage.AddPixelRect(pn.BoundsPx)
+				s.recordDamagePixelRect(id, pn.BoundsPx)
 			}
 		}
 	}
@@ -531,7 +531,7 @@ func (s *Scene) syncPrevPassState(nLayers int) {
 func (s *Scene) clearPrevPassesAndDamage() {
 	for i, meta := range s.prevLayerPassMeta {
 		if meta.ownsPass && i < len(s.prevLayerPassBounds) && !s.prevLayerPassBounds[i].Empty() {
-			s.damage.AddPixelRect(s.prevLayerPassBounds[i])
+			s.recordDamagePixelRect(LayerID(i), s.prevLayerPassBounds[i])
 		}
 	}
 	s.prevLayerPassMeta = s.prevLayerPassMeta[:0]

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -173,4 +174,53 @@ func TestSurfaceDevTraceAndDebugRectsOverlay(t *testing.T) {
 		t.Fatalf("expected TimeScale=0.25 via ctl, got %+v", st)
 	}
 	s2.Detach()
+}
+
+func TestSurfaceOverlayWakesOnChangeAndFadesWithoutSelfFeedback(t *testing.T) {
+	now := time.Duration(0)
+	rec := probe.NewRecorderMask(probe.MaskDefault)
+	rt := NewRuntime(RuntimeOptions{Probe: rec})
+	defer rt.Close()
+
+	s := NewSurface(SurfaceOptions{
+		Runtime:          rt,
+		Now:              func() time.Duration { return now },
+		NoResidencyTimer: true,
+	})
+	defer s.Detach()
+	s.AttachTarget(SurfaceTarget{InitialWidth: 320, InitialHeight: 200, InitialScale: 1})
+
+	appChunk := s.Scene().AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 10, 10, 40, 20, [4]float32{}, 0, 0xffffffff),
+	})
+	s.StepFrame(input.SurfaceEvent{Timestamp: 0})
+
+	// Toggling overlay must wake Surface (set dirtyBits) immediately.
+	rec.SetOverlay(probe.OverlayDamage)
+	if !s.hasDirty() {
+		t.Fatal("expected Surface to be marked dirty immediately on Recorder.SetOverlay")
+	}
+
+	// Simulate app chunk update inside viewport, verify flash is pushed and then fades cleanly to 0 wakeups.
+	s.Scene().UpdateChunk(appChunk, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 12, 12, 44, 22, [4]float32{}, 0, 0xff00ff00),
+	})
+	s.MarkDirty(input.DirtyPaint)
+	now = 10 * time.Millisecond
+	s.StepFrame(input.SurfaceEvent{Timestamp: now})
+	if !s.overlay.active() || s.overlay.flashCount == 0 {
+		t.Fatal("expected active fading damage flash after app damage")
+	}
+
+	// Advance past damageFlashTTL (260ms) -> flash must expire and stop scheduling fading frames.
+	now = 320 * time.Millisecond
+	s.StepFrame(input.SurfaceEvent{Timestamp: now})
+	if s.overlay.flashCount != 0 {
+		t.Fatalf("expected damage flashes to expire after TTL, got %d", s.overlay.flashCount)
+	}
+	now = 350 * time.Millisecond
+	s.StepFrame(input.SurfaceEvent{Timestamp: now})
+	if s.overlay.activePrims != 0 {
+		t.Fatalf("expected 0 active overlay prims once flash expired, got %d", s.overlay.activePrims)
+	}
 }

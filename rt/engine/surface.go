@@ -81,6 +81,7 @@ type Surface struct {
 	router             *hit.Router
 	lastHit            hit.RouterResult
 	overlay            probeOverlay
+	overlayUnsub       func()
 	dev                *surfaceDevState
 	nowFn              func() time.Duration
 	noResTimer         bool
@@ -539,6 +540,11 @@ func (s *Surface) AttachTarget(target SurfaceTarget) {
 	s.driver.SetResidency(tier)
 	s.rt.SyncResidency()
 	s.scheduleResidencyTimer(nextCheck)
+	if s.rt != nil && s.rt.Probe != nil && s.overlayUnsub == nil {
+		s.overlayUnsub = s.rt.Probe.OnOverlayChange(func(_ probe.OverlayMode) {
+			s.MarkDirty(sysinput.DirtyPaint)
+		})
+	}
 	s.attachDevControl()
 }
 
@@ -742,6 +748,10 @@ func (s *Surface) Detach() {
 	}
 	s.driverW, s.driverH, s.driverScale = 0, 0, 0
 	s.overlay.free(s.sc)
+	if s.overlayUnsub != nil {
+		s.overlayUnsub()
+		s.overlayUnsub = nil
+	}
 	s.detachDev()
 	if s.hitIndex != nil {
 		s.hitIndex.Reset()

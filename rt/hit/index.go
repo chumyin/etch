@@ -266,6 +266,50 @@ func (x *Index) AppendRegionBounds(dst []geom.RectF, plan *scene.FramePlan) []ge
 	return dst
 }
 
+// AppendLiveRegionBounds appends visible screen-space DIP bounds of registered
+// hit regions (excluding FlagPassThrough) using sc's live post-flush layer
+// transforms when available, avoiding 1-frame FramePlan scroll lag.
+func (x *Index) AppendLiveRegionBounds(dst []geom.RectF, sc *scene.Scene) []geom.RectF {
+	if x == nil || len(x.regions) == 0 {
+		return dst
+	}
+	var plan *scene.FramePlan
+	if sc != nil {
+		plan = sc.LastPlan()
+	}
+	for i := range x.regions {
+		r := &x.regions[i]
+		if r.Flags&FlagPassThrough != 0 {
+			continue
+		}
+		b := r.Bounds
+		if b.W <= 0 || b.H <= 0 {
+			continue
+		}
+		if sc != nil {
+			tr, vis := sc.ResolveLayerTransform(r.Layer)
+			if !vis {
+				continue
+			}
+			b = scene.TransformRect(tr, b)
+		}
+		if plan != nil && int(r.Layer) < len(plan.Layers) {
+			lg := &plan.Layers[r.Layer]
+			if !lg.HasClipChain() && lg.ClipTier() != scene.ClipNone && lg.ClipBounds[2] > 0 && lg.ClipBounds[3] > 0 {
+				x0 := max(b.X, float64(lg.ClipBounds[0]))
+				y0 := max(b.Y, float64(lg.ClipBounds[1]))
+				x1 := min(b.X+b.W, float64(lg.ClipBounds[0])+float64(lg.ClipBounds[2]))
+				y1 := min(b.Y+b.H, float64(lg.ClipBounds[1])+float64(lg.ClipBounds[3]))
+				b = geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+			}
+		}
+		if b.W > 0 && b.H > 0 {
+			dst = append(dst, b)
+		}
+	}
+	return dst
+}
+
 func (x *Index) swapRemoveAt(i int) {
 	last := len(x.regions) - 1
 	remID := x.regions[i].NodeID

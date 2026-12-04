@@ -5,16 +5,23 @@ import (
 	"image"
 )
 
+type pendingRemoval struct {
+	rect  geom.RectF
+	layer LayerID
+}
+
 // Scene coordinates the retained LayerTable, ParamTable, primitive Slab, and
 // multi-buffered DamageTracker, compiling them into a reused FramePlan with
 // zero heap allocations in steady state.
 type Scene struct {
-	layers  *LayerTable
-	params  *ParamTable
-	brushes *BrushTable
-	curves  *CurveTable
-	slab    *Slab
-	damage  *DamageTracker
+	layers       *LayerTable
+	params       *ParamTable
+	brushes      *BrushTable
+	curves       *CurveTable
+	slab         *Slab
+	damage       *DamageTracker
+	appDamage    *DamageTracker
+	overlayLayer LayerID
 
 	prevLayers        []LayerGPU
 	resolvedLayers    []LayerGPU
@@ -53,7 +60,7 @@ type Scene struct {
 	visLayer             []LayerID
 	visitStamp           []uint32
 	visitEpoch           uint32
-	pendingRemovals      []geom.RectF
+	pendingRemovals      []pendingRemoval
 	batches              []DrawBatch
 	batchBounds          []geom.RectF
 	earlyZBatches        []DrawBatch
@@ -179,7 +186,7 @@ func NewScene(pinner AtlasPinner) *Scene {
 		dfsStack:          make([]LayerID, 0, 16),
 		blurRegions:       make([]BlurRegion, 0, 8),
 		chunkOrder:        make([]uint32, 0, 64),
-		pendingRemovals:   make([]geom.RectF, 0, 16),
+		pendingRemovals:   make([]pendingRemoval, 0, 16),
 		batches:           make([]DrawBatch, 0, 64),
 		compLayers:        make([]CompositorLayer, 0, 8),
 		damageOut:         make([]image.Rectangle, 0, maxDamageRects),
@@ -191,6 +198,117 @@ func NewScene(pinner AtlasPinner) *Scene {
 func (s *Scene) ResetSwapchainHistory() {
 	s.damage.ResetHistory()
 	s.damage.MarkFull()
+	if s.appDamage != nil {
+		s.appDamage.ResetHistory()
+		s.appDamage.MarkFull()
+	}
+}
+
+// SetOverlayLayer designates an optional non-app debug overlay layer whose chunk
+// mutations contribute to GPU redraw damage without polluting LastAppDamageRects.
+// Passing 0 disables overlay damage separation with zero steady-state overhead.
+func (s *Scene) SetOverlayLayer(id LayerID) {
+	if s == nil {
+		return
+	}
+	if id == 0 {
+		s.overlayLayer = 0
+		return
+	}
+	if s.appDamage == nil {
+		s.appDamage = NewDamageTracker()
+		if !s.prevViewport.Empty() {
+			s.appDamage.SetViewport(s.prevViewport)
+			s.appDamage.CommitFrame()
+		}
+	}
+	s.overlayLayer = id
+}
+
+// LastAppDamageRects appends the most recently compiled application damage rects
+// (excluding any designated overlay layer) into dst[:0].
+func (s *Scene) LastAppDamageRects(dst []image.Rectangle) ([]image.Rectangle, bool) {
+	if s == nil {
+		return dst[:0], false
+	}
+	if s.appDamage != nil {
+		return s.appDamage.LastCommittedRects(dst)
+	}
+	return s.damage.LastCommittedRects(dst)
+}
+
+func (s *Scene) recordDamageRect(layer LayerID, r geom.RectF, scale float32) {
+	s.damage.AddRect(r, scale)
+	if s.appDamage != nil && (s.overlayLayer == 0 || layer != s.overlayLayer) {
+		s.appDamage.AddRect(r, scale)
+	}
+}
+
+func (s *Scene) recordDamagePixelRect(layer LayerID, r image.Rectangle) {
+	s.damage.AddPixelRect(r)
+	if s.appDamage != nil && (s.overlayLayer == 0 || layer != s.overlayLayer) {
+		s.appDamage.AddPixelRect(r)
+	}
+}
+
+// ResolveLayerTransform resolves the current world 2D affine transform and visibility
+// of layer id directly from live LayerTable slots without heap allocations (up to depth 32).
+func (s *Scene) ResolveLayerTransform(id LayerID) (Transform2D, bool) {
+	if s == nil || s.layers == nil {
+		return IdentityTransform(), false
+	}
+	slots := s.layers.slots
+	has3D := s.layers.has3D
+	n := len(slots)
+	if int(id) >= n || !slots[id].alive {
+		return IdentityTransform(), false
+	}
+	var stack [32]LayerID
+	count := 0
+	cur := id
+	for steps := 0; steps < n; steps++ {
+		if int(cur) >= n || !slots[cur].alive {
+			return IdentityTransform(), false
+		}
+		desc := &slots[cur].desc
+		is3D := int(cur) < len(has3D) && has3D[cur]
+		if desc.Flags&LayerVisible == 0 || desc.Opacity <= 0 || is3D || (desc.Flags&LayerExplicitTransform != 0 && desc.Transform == (Transform2D{})) {
+			return IdentityTransform(), false
+		}
+		if desc.Transform == (Transform2D{}) && desc.Flags&LayerExplicitTransform == 0 {
+			// Identity implicit.
+		}
+		if count < len(stack) {
+			stack[count] = cur
+			count++
+		}
+		if cur == 0 || desc.Parent == cur {
+			break
+		}
+		cur = desc.Parent
+		if cur == 0 {
+			if slots[0].alive {
+				if slots[0].desc.Flags&LayerVisible == 0 || slots[0].desc.Opacity <= 0 {
+					return IdentityTransform(), false
+				}
+				if count < len(stack) {
+					stack[count] = 0
+					count++
+				}
+			}
+			break
+		}
+	}
+	world := IdentityTransform()
+	for i := count - 1; i >= 0; i-- {
+		desc := &slots[stack[i]].desc
+		tr := desc.Transform
+		if tr == (Transform2D{}) && desc.Flags&LayerExplicitTransform == 0 {
+			continue
+		}
+		world = MulTransform(world, tr)
+	}
+	return world, true
 }
 
 // Layers returns the Scene's retained LayerTable.
@@ -228,9 +346,13 @@ func (s *Scene) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 
 // FreeChunk releases chunk id and queues its previous world bounds for screen damage.
 func (s *Scene) FreeChunk(id ChunkID) bool {
+	var layer LayerID
+	if sl := s.slab.slotFor(id); sl != nil {
+		layer = sl.layer
+	}
 	prevBounds, hadPrev, ok := s.slab.FreeChunk(id)
 	if ok && hadPrev {
-		s.pendingRemovals = append(s.pendingRemovals, prevBounds)
+		s.pendingRemovals = append(s.pendingRemovals, pendingRemoval{rect: prevBounds, layer: layer})
 	}
 	return ok
 }

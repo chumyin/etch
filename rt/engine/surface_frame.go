@@ -201,9 +201,12 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	if s.dev != nil && s.dev.isMotionPaused() {
 		motionActive = false
 	}
-	s.pacer.SetMotionActive(motionActive)
-
-	s.overlay.syncBeforeFrame(s, dirty, motionActive)
+	overlayNow := wallNow
+	if ev.Timestamp > overlayNow {
+		overlayNow = ev.Timestamp
+	}
+	_, overlayFading := s.overlay.syncBeforeFrame(s, dirty, motionActive, overlayNow)
+	s.pacer.SetMotionActive(motionActive || overlayFading)
 
 	if s.visible {
 		clearedLow := false
@@ -219,7 +222,10 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	stats, err := s.driver.FrameWithTiming(s.viewport, s.scale, wantPhases)
 	if err == nil {
 		s.coldResumeNext = false
-		s.overlay.recordDamage(s, dirty, motionActive)
+		s.overlay.recordDamage(s, dirty, motionActive, overlayNow)
+		if s.overlay.flashCount > 0 {
+			overlayFading = true
+		}
 	}
 	s.finishAtlasPoolFrame(beganPool)
 
@@ -274,7 +280,7 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	}
 
 	s.inRenderFrame.Store(false)
-	if motionActive {
+	if motionActive || overlayFading {
 		s.requestFrameOnMain(probe.WakeMotion)
 	} else if s.hasDirty() {
 		s.requestFrameOnMain(probe.WakeDirty)

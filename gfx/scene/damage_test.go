@@ -327,3 +327,65 @@ func containsRect(rects []image.Rectangle, target image.Rectangle) bool {
 	}
 	return false
 }
+
+func TestSceneOverlayDamageIsolationAndLiveTransform(t *testing.T) {
+	sc := NewScene(nil)
+	vp := image.Rect(0, 0, 400, 300)
+	appLayer, ok := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible,
+		Opacity:   1,
+		Transform: TranslateTransform(10, 20),
+	})
+	if !ok {
+		t.Fatal("failed to alloc appLayer")
+	}
+	childLayer, ok := sc.Layers().Alloc(LayerDesc{
+		Parent:    appLayer,
+		Flags:     LayerVisible,
+		Opacity:   1,
+		Transform: TranslateTransform(5, 7),
+	})
+	if !ok {
+		t.Fatal("failed to alloc childLayer")
+	}
+	overlayLayer, ok := sc.Layers().Alloc(LayerDesc{
+		Parent:  0,
+		Flags:   LayerVisible,
+		ZOrder:  1 << 20,
+		Opacity: 1,
+	})
+	if !ok {
+		t.Fatal("failed to alloc overlayLayer")
+	}
+	sc.SetOverlayLayer(overlayLayer)
+
+	sc.AllocChunk(appLayer, 0, []Primitive{
+		InlineRectPrimitive(appLayer, 10, 10, 40, 20, [4]float32{}, 0, 0xffffffff),
+	})
+	ovChunk := sc.AllocChunk(overlayLayer, 1<<20, []Primitive{
+		InlineRectPrimitive(overlayLayer, 0, 0, 400, 300, [4]float32{}, 0, 0x10ffffff),
+	})
+	sc.Compile(vp, 1, 1)
+
+	// Update ONLY overlay chunk -> hardware DamageRects records overlay redraw,
+	// while LastAppDamageRects stays empty (zero self-feedback!).
+	sc.UpdateChunk(ovChunk, []Primitive{
+		InlineRectPrimitive(overlayLayer, 20, 20, 60, 30, [4]float32{}, 0, 0x20ffffff),
+	})
+	plan := sc.Compile(vp, 1, 1)
+	if len(plan.DamageRects) == 0 && !plan.FullDamage {
+		t.Fatal("expected hardware damage when overlay chunk updates")
+	}
+	appRects, appFull := sc.LastAppDamageRects(nil)
+	if appFull || len(appRects) != 0 {
+		t.Fatalf("expected 0 app damage rects from overlay-only update, got rects=%v full=%v", appRects, appFull)
+	}
+
+	// Verify ResolveLayerTransform tracks live LayerTable updates immediately before Compile.
+	sc.Layers().SetTransform(appLayer, TranslateTransform(100, 200))
+	tr, vis := sc.ResolveLayerTransform(childLayer)
+	if !vis || tr[4] != 105 || tr[5] != 207 {
+		t.Fatalf("ResolveLayerTransform = (%v, %v), want tx=105, ty=207, vis=true", tr, vis)
+	}
+}
