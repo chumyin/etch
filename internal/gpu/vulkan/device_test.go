@@ -94,10 +94,10 @@ func TestVulkanSlabRingAndResidency(t *testing.T) {
 		QueueFamilyIndex: dev.qFamily,
 	}
 	var cp vkCommandPool
-	if res := dev.cs.call4(dev.dp.createCommandPool, dev.dev, uintptr(unsafe.Pointer(&cpCI)), 0, uintptr(unsafe.Pointer(&cp))); res != vkSuccess {
+	if res := vkCall4(dev.dp.createCommandPool, dev.dev, uintptr(unsafe.Pointer(&cpCI)), 0, uintptr(unsafe.Pointer(&cp))); res != vkSuccess {
 		t.Fatalf("vkCreateCommandPool failed: %d", res)
 	}
-	defer dev.cs.call3(dev.dp.destroyCommandPool, dev.dev, uintptr(cp), 0)
+	defer vkCall3(dev.dp.destroyCommandPool, dev.dev, uintptr(cp), 0)
 
 	cbAI := vkCommandBufferAllocateInfo{
 		SType:              vkStructureTypeCommandBufferAllocateInfo,
@@ -106,23 +106,23 @@ func TestVulkanSlabRingAndResidency(t *testing.T) {
 		CommandBufferCount: 1,
 	}
 	var cmd vkCommandBuffer
-	if res := dev.cs.call3(dev.dp.allocateCommandBuffers, dev.dev, uintptr(unsafe.Pointer(&cbAI)), uintptr(unsafe.Pointer(&cmd))); res != vkSuccess {
+	if res := vkCall3(dev.dp.allocateCommandBuffers, dev.dev, uintptr(unsafe.Pointer(&cbAI)), uintptr(unsafe.Pointer(&cmd))); res != vkSuccess {
 		t.Fatalf("vkAllocateCommandBuffers failed: %d", res)
 	}
 	beginInfo := vkCommandBufferBeginInfo{
 		SType: vkStructureTypeCommandBufferBeginInfo,
 		Flags: vkCommandBufferUsageOneTimeSubmitBit,
 	}
-	dev.cs.call2(dev.dp.beginCommandBuffer, cmd, uintptr(unsafe.Pointer(&beginInfo)))
+	vkCall2(dev.dp.beginCommandBuffer, cmd, uintptr(unsafe.Pointer(&beginInfo)))
 	store.beginUploads(cmd, 0)
 	sync.SyncKind(scene.AtlasMask, pa, store)
 	store.endUploads()
-	dev.cs.call1(dev.dp.endCommandBuffer, cmd)
+	vkCall1(dev.dp.endCommandBuffer, cmd)
 
 	// Submit and wait idle before releasing residency.
 	waitIdle := func() {
 		dev.queueMu.Lock()
-		dev.cs.call1(dev.dp.queueWaitIdle, dev.queue)
+		vkCall1(dev.dp.queueWaitIdle, dev.queue)
 		dev.queueMu.Unlock()
 	}
 	si := vkSubmitInfo{
@@ -131,11 +131,11 @@ func TestVulkanSlabRingAndResidency(t *testing.T) {
 		PCommandBuffers:    &cmd,
 	}
 	dev.queueMu.Lock()
-	if res := dev.cs.call4(dev.dp.queueSubmit, dev.queue, 1, uintptr(unsafe.Pointer(&si)), 0); res != vkSuccess {
+	if res := vkCall4(dev.dp.queueSubmit, dev.queue, 1, uintptr(unsafe.Pointer(&si)), 0); res != vkSuccess {
 		dev.queueMu.Unlock()
 		t.Fatalf("vkQueueSubmit failed: %d", res)
 	}
-	dev.cs.call1(dev.dp.queueWaitIdle, dev.queue)
+	vkCall1(dev.dp.queueWaitIdle, dev.queue)
 	dev.queueMu.Unlock()
 
 	if ds := store.atlasDescriptor(scene.AtlasMask, slot.Page); ds == 0 {

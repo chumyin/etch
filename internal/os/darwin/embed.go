@@ -8,7 +8,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 
 	"github.com/ekesti/etch/internal/os/driver"
@@ -142,13 +141,26 @@ func (s *surface) PlaceViews(views []driver.ViewPlacement) {
 }
 
 var (
-	paneOnce        sync.Once
-	msgPointToLayer func(obj id, sel objc.SEL, p NSPoint) NSPoint
-	cgPathCreate    func() uintptr
-	cgPathMoveTo    func(path, transform uintptr, x, y float64)
-	cgPathArcTo     func(path, transform uintptr, x1, y1, x2, y2, radius float64)
-	cgPathClose     func(path uintptr)
-	cgPathRelease   func(path uintptr)
+	paneOnce         sync.Once
+	symCGPathCreate  uintptr
+	symCGPathMoveTo  uintptr
+	symCGPathArcTo   uintptr
+	symCGPathClose   uintptr
+	symCGPathRelease uintptr
+)
+
+//c0:c noreenter
+var (
+	//c0:fn symCGPathCreate
+	cgPathCreate func() uintptr
+	//c0:fn symCGPathMoveTo
+	cgPathMoveTo func(path, transform uintptr, x, y float64)
+	//c0:fn symCGPathArcTo
+	cgPathArcTo func(path, transform uintptr, x1, y1, x2, y2, radius float64)
+	//c0:fn symCGPathClose
+	cgPathClose func(path uintptr)
+	//c0:fn symCGPathRelease
+	cgPathRelease func(path uintptr)
 )
 
 // roundPane cuts the pane of the web view w, its bounds width by height,
@@ -156,12 +168,11 @@ var (
 // as continuous as the content's when they are the same.
 func (w *window) roundPane(radii [4]float64, width, height float64) {
 	paneOnce.Do(func() {
-		purego.RegisterFunc(&msgPointToLayer, msgSendAddr)
-		purego.RegisterLibFunc(&cgPathCreate, libCG, "CGPathCreateMutable")
-		purego.RegisterLibFunc(&cgPathMoveTo, libCG, "CGPathMoveToPoint")
-		purego.RegisterLibFunc(&cgPathArcTo, libCG, "CGPathAddArcToPoint")
-		purego.RegisterLibFunc(&cgPathClose, libCG, "CGPathCloseSubpath")
-		purego.RegisterLibFunc(&cgPathRelease, libCG, "CGPathRelease")
+		symCGPathCreate = mustDlsym(libCG, "CGPathCreateMutable")
+		symCGPathMoveTo = mustDlsym(libCG, "CGPathMoveToPoint")
+		symCGPathArcTo = mustDlsym(libCG, "CGPathAddArcToPoint")
+		symCGPathClose = mustDlsym(libCG, "CGPathCloseSubpath")
+		symCGPathRelease = mustDlsym(libCG, "CGPathRelease")
 	})
 	layer := send(w.pane, "layer")
 	if radii == [4]float64{} {
@@ -171,7 +182,7 @@ func (w *window) roundPane(radii [4]float64, width, height float64) {
 	}
 	// The pane's corners in its layer, which AppKit scales and flips as
 	// it does: by the layer's own transform, or its sublayers'.
-	toLayer := func(x, y float64) NSPoint { return msgPointToLayer(w.pane, sel("convertPointToLayer:"), NSPoint{x, y}) }
+	toLayer := func(x, y float64) NSPoint { return msgPointToPoint(w.pane, sel("convertPointToLayer:"), NSPoint{x, y}) }
 	corners := [4]NSPoint{toLayer(0, 0), toLayer(width, 0), toLayer(width, height), toLayer(0, height)}
 	k := math.Abs(corners[1].X-corners[0].X) / width // the layer's units per the bounds'
 	same, r := true, 0.0

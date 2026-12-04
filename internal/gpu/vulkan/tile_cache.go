@@ -59,7 +59,7 @@ type vkTileCache struct {
 	misses       uint64
 }
 
-func (tc *vkTileCache) purge(cs *callScratch, d *Device, store *vkUploadStore) uint64 {
+func (tc *vkTileCache) purge(d *Device, store *vkUploadStore) uint64 {
 	var freed uint64
 	for i := range tc.entries {
 		t := &tc.entries[i].tex
@@ -71,7 +71,7 @@ func (tc *vkTileCache) purge(cs *callScratch, d *Device, store *vkUploadStore) u
 			t.descSet = 0
 		}
 		if d != nil {
-			d.destroyTexture(cs, t)
+			d.destroyTexture(t)
 		}
 	}
 	tc.entries = tc.entries[:0]
@@ -91,10 +91,9 @@ func (tc *vkTileCache) findTile(key tileKey, frame uint64) (int, bool) {
 	return -1, false
 }
 
-func (tc *vkTileCache) acquireTile(cs *callScratch, d *Device, store *vkUploadStore, colorFmt uint32, key tileKey, frame uint64) (int, bool) {
+func (tc *vkTileCache) acquireTile(d *Device, store *vkUploadStore, colorFmt uint32, key tileKey, frame uint64) (int, bool) {
 	if len(tc.entries) < tileCacheMaxTiles {
 		nt, ok := d.createTexture2D(
-			cs,
 			tileCacheSize, tileCacheSize, colorFmt,
 			vkImageUsageColorAttachmentBit|vkImageUsageSampledBit,
 		)
@@ -103,7 +102,7 @@ func (tc *vkTileCache) acquireTile(cs *callScratch, d *Device, store *vkUploadSt
 		}
 		nt.descSet = store.allocTexDescriptor(nt.view)
 		if nt.descSet == 0 {
-			d.destroyTexture(cs, &nt)
+			d.destroyTexture(&nt)
 			return -1, false
 		}
 		if tc.entries == nil {
@@ -256,7 +255,7 @@ func (r *Renderer) prepareTileCache(
 				eIdx, hit := tc.findTile(k, frame)
 				if !hit {
 					var ok bool
-					eIdx, ok = tc.acquireTile(&r.cs, r.dev, r.store, r.colorFmt, k, frame)
+					eIdx, ok = tc.acquireTile(r.dev, r.store, r.colorFmt, k, frame)
 					if !ok {
 						failed = true
 						break
@@ -305,7 +304,7 @@ func (r *Renderer) populateTile(
 		oldStage = vkPipelineStageFragmentShaderBit
 		oldAcc = vkAccessShaderReadBit
 	}
-	cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, entry.tex.img, vkImageAspectColorBit,
+	cmdTransitionImage(r.dev, cmd, &r.barScratch, entry.tex.img, vkImageAspectColorBit,
 		vkImageLayoutUndefined, vkImageLayoutColorAttachmentOptimal,
 		oldAcc, vkAccessColorAttachmentReadBit|vkAccessColorAttachmentWriteBit,
 		oldStage, vkPipelineStageColorAttachmentOutputBit)
@@ -326,12 +325,12 @@ func (r *Renderer) populateTile(
 		canSample:    true,
 	}
 	if err := r.encodeBatches(cmd, t, &st, batches, plan, res, scale, frame, tc.dirtyBuf[0], stats); err != nil {
-		r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+		vkCall1NoPtr(r.dev.dp.cmdEndRendering, cmd)
 		return err
 	}
-	r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+	vkCall1NoPtr(r.dev.dp.cmdEndRendering, cmd)
 
-	cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, entry.tex.img, vkImageAspectColorBit,
+	cmdTransitionImage(r.dev, cmd, &r.barScratch, entry.tex.img, vkImageAspectColorBit,
 		vkImageLayoutColorAttachmentOptimal, vkImageLayoutShaderReadOnlyOptimal,
 		vkAccessColorAttachmentWriteBit, vkAccessShaderReadBit,
 		vkPipelineStageColorAttachmentOutputBit, vkPipelineStageFragmentShaderBit)
@@ -357,7 +356,7 @@ func (r *Renderer) compositeActiveTileLayer(
 	r.bindPipelineIfChanged(cmd, st, pso)
 
 	r.curTexDS = r.store.whiteTex.descSet
-	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+	vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 		uintptr(pl), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 	st.slabsBound = false
 	st.boundPL = 0
@@ -419,9 +418,9 @@ func (r *Renderer) compositeActiveTileLayer(
 				opacity: 1,
 			}
 			r.curTexDS = tileDS
-			r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+			vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 				uintptr(pl), 0, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
-			r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
+			vkCall6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
 				vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.bu), uintptr(unsafe.Pointer(&r.bu)))
 
 			draws := r.drawClippedDirtyRects(cmd, st, origin, tileRect, 3, 1, 0)

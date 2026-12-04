@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	c0rt "github.com/ekesti/c0/rt"
 	"github.com/go-text/typesetting/segmenter"
 )
 
@@ -117,7 +118,6 @@ type (
 
 var pangoLib struct {
 	gObjectRef        func(obj uintptr) uintptr
-	gObjectUnref      func(obj uintptr)
 	gObjectGetPointer func(object uintptr, name string, value *uintptr, end uintptr)
 	gFree             func(p uintptr)
 
@@ -129,7 +129,6 @@ var pangoLib struct {
 	fontMapCreateContext      func(fontMap uintptr) uintptr
 	fontMapLoadFont           func(fontMap, context, desc uintptr) uintptr
 	contextSetFontOptions     func(context, options uintptr)
-	contextSetBaseDir         func(context uintptr, dir int32)
 	contextSetRoundPositions  func(context uintptr, round int32)
 	fontGetScaledFont         func(font uintptr) uintptr
 	fontGetMetrics            func(font, language uintptr) uintptr
@@ -142,7 +141,6 @@ var pangoLib struct {
 	metricsGetUnderlineThick  func(metrics uintptr) int32
 	metricsGetStrikePos       func(metrics uintptr) int32
 	metricsGetStrikeThick     func(metrics uintptr) int32
-	fontGetGlyphExtents       func(font uintptr, glyph uint32, ink, logical *pangoRectangle)
 	metricsGetDescent         func(metrics uintptr) int32
 	metricsGetHeight          func(metrics uintptr) int32
 	metricsUnref              func(metrics uintptr)
@@ -157,20 +155,10 @@ var pangoLib struct {
 	descGetWeight             func(desc uintptr) int32
 	descGetStyle              func(desc uintptr) int32
 	layoutNew                 func(context uintptr) uintptr
-	layoutSetText             func(layout uintptr, text *byte, length int32)
-	layoutSetFontDescription  func(layout, desc uintptr)
-	layoutSetWidth            func(layout uintptr, width int32)
-	layoutSetWrap             func(layout uintptr, wrap int32)
-	layoutSetAutoDir          func(layout uintptr, auto int32)
-	layoutSetTabs             func(layout, tabs uintptr)
 	tabArrayNew               func(size, pixels int32) uintptr
 	tabArraySetTab            func(tabs uintptr, index, align, location int32)
 	tabArrayFree              func(tabs uintptr)
-	layoutGetLineCount        func(layout uintptr) int32
-	layoutGetLineReadonly     func(layout uintptr, line int32) *pangoLayoutLine
-	layoutSetAttributes       func(layout, attrs uintptr)
 	attrListNew               func() uintptr
-	attrListUnref             func(list uintptr)
 	attrListInsert            func(list, attr uintptr)
 	attrLetterSpacingNew      func(spacing int32) uintptr
 	attrFontFeaturesNew       func(features string) uintptr // Pango 1.38
@@ -198,18 +186,14 @@ var pangoLib struct {
 	cairoScaledFontCreate     func(face uintptr, fontMatrix, ctm *cairoMatrix, options uintptr) uintptr
 	cairoScaledFontStatus     func(font uintptr) int32
 	cairoScaledFontDestroy    func(font uintptr)
-	cairoScaledFontExtents    func(font uintptr, glyphs *cairoGlyph, n int32, extents *cairoTextExtents)
 	cairoScaledFontTextExtent func(font uintptr, utf8 *byte, extents *cairoTextExtents)
 	cairoImageSurfaceCreate   func(format, width, height int32) uintptr
 	cairoImageSurfaceData     func(surface uintptr) *byte
 	cairoImageSurfaceStride   func(surface uintptr) int32
-	cairoSurfaceFlush         func(surface uintptr)
 	cairoSurfaceDestroy       func(surface uintptr)
 	cairoCreate               func(surface uintptr) uintptr
 	cairoDestroy              func(cr uintptr)
-	cairoSetScaledFont        func(cr, font uintptr)
 	cairoSetSourceRGBA        func(cr uintptr, r, g, b, a float64)
-	cairoShowGlyphs           func(cr uintptr, glyphs *cairoGlyph, n int32)
 	cairoVersion              func() int32
 	fcConfigGetCurrent        func() uintptr
 	fcConfigAppFontAddFile    func(config uintptr, file string) int32
@@ -229,7 +213,7 @@ var pangoLib struct {
 	fcDefaultSubstitute       func(pattern uintptr)
 	fcFontMatch               func(config, pattern uintptr, result *int32) uintptr
 
-	// Direct C function symbols for zero-alloc hot-path purego.SyscallN calls.
+	// Direct C function symbols for zero-alloc hot-path c0rt calls.
 	symGObjectUnref             uintptr
 	symContextSetBaseDir        uintptr
 	symFontGetGlyphExtents      uintptr
@@ -249,43 +233,19 @@ var pangoLib struct {
 	symCairoSurfaceFlush        uintptr
 }
 
-type pangoCallScratch struct {
-	args [4]uintptr
-}
+func gObjectUnref(obj uintptr) { c0rt.GP1(pangoLib.symGObjectUnref, obj) }
 
 //go:uintptrescapes
-func (c *pangoCallScratch) call1(fn, a0 uintptr) uintptr {
-	c.args[0] = a0
-	r1, _, _ := purego.SyscallN(fn, c.args[:1]...)
-	return r1
-}
+func pangoCall1(fn, a0 uintptr) uintptr { return c0rt.GP1(fn, a0) }
 
 //go:uintptrescapes
-func (c *pangoCallScratch) call2(fn, a0, a1 uintptr) uintptr {
-	c.args[0] = a0
-	c.args[1] = a1
-	r1, _, _ := purego.SyscallN(fn, c.args[:2]...)
-	return r1
-}
+func pangoCall2(fn, a0, a1 uintptr) uintptr { return c0rt.GP2(fn, a0, a1) }
 
 //go:uintptrescapes
-func (c *pangoCallScratch) call3(fn, a0, a1, a2 uintptr) uintptr {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	r1, _, _ := purego.SyscallN(fn, c.args[:3]...)
-	return r1
-}
+func pangoCall3(fn, a0, a1, a2 uintptr) uintptr { return c0rt.GP3(fn, a0, a1, a2) }
 
 //go:uintptrescapes
-func (c *pangoCallScratch) call4(fn, a0, a1, a2, a3 uintptr) uintptr {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	c.args[3] = a3
-	r1, _, _ := purego.SyscallN(fn, c.args[:4]...)
-	return r1
-}
+func pangoCall4(fn, a0, a1, a2, a3 uintptr) uintptr { return c0rt.GP4(fn, a0, a1, a2, a3) }
 
 type pangoInkCacheEntry struct {
 	font uintptr
@@ -327,19 +287,23 @@ func loadPango() error {
 		return err
 	}
 	var missing []string
-	bind := func(lib uintptr, fn any, name string) uintptr {
-		sym, err := purego.Dlsym(lib, name)
-		if err != nil || sym == 0 {
+	sym := func(lib uintptr, name string) uintptr {
+		p, err := purego.Dlsym(lib, name)
+		if err != nil || p == 0 {
 			missing = append(missing, name)
 			return 0
 		}
-		purego.RegisterFunc(fn, sym)
-		return sym
+		return p
+	}
+	bind := func(lib uintptr, fn any, name string) {
+		if p := sym(lib, name); p != 0 {
+			purego.RegisterFunc(fn, p)
+		}
 	}
 	l := &pangoLib
 	bind(gobject, &l.gObjectRef, "g_object_ref")
 	bind(gobject, &l.gObjectGetPointer, "g_object_get")
-	l.symGObjectUnref = bind(gobject, &l.gObjectUnref, "g_object_unref")
+	l.symGObjectUnref = sym(gobject, "g_object_unref")
 	bind(glib, &l.gFree, "g_free")
 	bind(pango, &l.fontMapListFamilies, "pango_font_map_list_families")
 	bind(pango, &l.fontFamilyGetName, "pango_font_family_get_name")
@@ -349,7 +313,7 @@ func loadPango() error {
 	bind(pangocairo, &l.fontGetScaledFont, "pango_cairo_font_get_scaled_font")
 	bind(pango, &l.fontMapCreateContext, "pango_font_map_create_context")
 	bind(pango, &l.fontMapLoadFont, "pango_font_map_load_font")
-	l.symContextSetBaseDir = bind(pango, &l.contextSetBaseDir, "pango_context_set_base_dir")
+	l.symContextSetBaseDir = sym(pango, "pango_context_set_base_dir")
 	bind(pango, &l.fontGetMetrics, "pango_font_get_metrics")
 	bind(pango, &l.fontDescribeAbsolute, "pango_font_describe_with_absolute_size")
 	bind(pango, &l.metricsGetAscent, "pango_font_metrics_get_ascent")
@@ -357,7 +321,7 @@ func loadPango() error {
 	bind(pango, &l.metricsGetUnderlineThick, "pango_font_metrics_get_underline_thickness")
 	bind(pango, &l.metricsGetStrikePos, "pango_font_metrics_get_strikethrough_position")
 	bind(pango, &l.metricsGetStrikeThick, "pango_font_metrics_get_strikethrough_thickness")
-	l.symFontGetGlyphExtents = bind(pango, &l.fontGetGlyphExtents, "pango_font_get_glyph_extents")
+	l.symFontGetGlyphExtents = sym(pango, "pango_font_get_glyph_extents")
 	bind(pango, &l.metricsGetDescent, "pango_font_metrics_get_descent")
 	bind(pango, &l.metricsUnref, "pango_font_metrics_unref")
 	bind(pango, &l.descNew, "pango_font_description_new")
@@ -368,20 +332,20 @@ func loadPango() error {
 	bind(pango, &l.descSetAbsoluteSize, "pango_font_description_set_absolute_size")
 	bind(pango, &l.descGetSize, "pango_font_description_get_size")
 	bind(pango, &l.layoutNew, "pango_layout_new")
-	l.symLayoutSetText = bind(pango, &l.layoutSetText, "pango_layout_set_text")
-	l.symLayoutSetFontDescription = bind(pango, &l.layoutSetFontDescription, "pango_layout_set_font_description")
-	l.symLayoutSetWidth = bind(pango, &l.layoutSetWidth, "pango_layout_set_width")
-	l.symLayoutSetWrap = bind(pango, &l.layoutSetWrap, "pango_layout_set_wrap")
-	l.symLayoutSetAutoDir = bind(pango, &l.layoutSetAutoDir, "pango_layout_set_auto_dir")
-	l.symLayoutSetTabs = bind(pango, &l.layoutSetTabs, "pango_layout_set_tabs")
+	l.symLayoutSetText = sym(pango, "pango_layout_set_text")
+	l.symLayoutSetFontDescription = sym(pango, "pango_layout_set_font_description")
+	l.symLayoutSetWidth = sym(pango, "pango_layout_set_width")
+	l.symLayoutSetWrap = sym(pango, "pango_layout_set_wrap")
+	l.symLayoutSetAutoDir = sym(pango, "pango_layout_set_auto_dir")
+	l.symLayoutSetTabs = sym(pango, "pango_layout_set_tabs")
 	bind(pango, &l.tabArrayNew, "pango_tab_array_new")
 	bind(pango, &l.tabArraySetTab, "pango_tab_array_set_tab")
 	bind(pango, &l.tabArrayFree, "pango_tab_array_free")
-	l.symLayoutGetLineCount = bind(pango, &l.layoutGetLineCount, "pango_layout_get_line_count")
-	l.symLayoutGetLineReadonly = bind(pango, &l.layoutGetLineReadonly, "pango_layout_get_line_readonly")
-	l.symLayoutSetAttributes = bind(pango, &l.layoutSetAttributes, "pango_layout_set_attributes")
+	l.symLayoutGetLineCount = sym(pango, "pango_layout_get_line_count")
+	l.symLayoutGetLineReadonly = sym(pango, "pango_layout_get_line_readonly")
+	l.symLayoutSetAttributes = sym(pango, "pango_layout_set_attributes")
 	bind(pango, &l.attrListNew, "pango_attr_list_new")
-	l.symAttrListUnref = bind(pango, &l.attrListUnref, "pango_attr_list_unref")
+	l.symAttrListUnref = sym(pango, "pango_attr_list_unref")
 	bind(pango, &l.attrListInsert, "pango_attr_list_insert")
 	bind(pango, &l.attrLetterSpacingNew, "pango_attr_letter_spacing_new")
 	bind(pango, &l.attrFamilyNew, "pango_attr_family_new")
@@ -406,17 +370,17 @@ func loadPango() error {
 	bind(cairo, &l.cairoScaledFontCreate, "cairo_scaled_font_create")
 	bind(cairo, &l.cairoScaledFontStatus, "cairo_scaled_font_status")
 	bind(cairo, &l.cairoScaledFontDestroy, "cairo_scaled_font_destroy")
-	l.symCairoScaledFontExtents = bind(cairo, &l.cairoScaledFontExtents, "cairo_scaled_font_glyph_extents")
+	l.symCairoScaledFontExtents = sym(cairo, "cairo_scaled_font_glyph_extents")
 	bind(cairo, &l.cairoImageSurfaceCreate, "cairo_image_surface_create")
 	bind(cairo, &l.cairoImageSurfaceData, "cairo_image_surface_get_data")
 	bind(cairo, &l.cairoImageSurfaceStride, "cairo_image_surface_get_stride")
-	l.symCairoSurfaceFlush = bind(cairo, &l.cairoSurfaceFlush, "cairo_surface_flush")
+	l.symCairoSurfaceFlush = sym(cairo, "cairo_surface_flush")
 	bind(cairo, &l.cairoSurfaceDestroy, "cairo_surface_destroy")
 	bind(cairo, &l.cairoCreate, "cairo_create")
 	bind(cairo, &l.cairoDestroy, "cairo_destroy")
-	l.symCairoSetScaledFont = bind(cairo, &l.cairoSetScaledFont, "cairo_set_scaled_font")
+	l.symCairoSetScaledFont = sym(cairo, "cairo_set_scaled_font")
 	bind(cairo, &l.cairoSetSourceRGBA, "cairo_set_source_rgba")
-	l.symCairoShowGlyphs = bind(cairo, &l.cairoShowGlyphs, "cairo_show_glyphs")
+	l.symCairoShowGlyphs = sym(cairo, "cairo_show_glyphs")
 	bind(cairo, &l.cairoVersion, "cairo_version")
 	if len(missing) > 0 {
 		return fmt.Errorf("pango or cairo lacks %s", strings.Join(missing, ", "))
@@ -520,7 +484,6 @@ type pangoEngine struct {
 	utf8Buf        []byte
 	utf8Index      []int
 
-	cs           pangoCallScratch
 	inkScratch   pangoRectangle
 	inkCache     [256]pangoInkCacheEntry
 	glyphScratch cairoGlyph
@@ -529,7 +492,7 @@ type pangoEngine struct {
 
 func (e *pangoEngine) resetLayout() {
 	if e.pangoLayout != 0 {
-		e.cs.call1(pangoLib.symGObjectUnref, e.pangoLayout)
+		gObjectUnref(e.pangoLayout)
 		e.pangoLayout = 0
 	}
 	e.layoutDesc = 0

@@ -43,8 +43,6 @@ const nsNotFound = uint(1<<63 - 1)
 
 var (
 	surfaceOnce       sync.Once
-	msgInitTracking   func(obj id, sel objc.SEL, r NSRect, options uint, owner, info id) id
-	msgTimer          func(cls id, sel objc.SEL, interval float64, target id, selector objc.SEL, info id, repeats bool) id
 	cgColorSpaceSRGB  uintptr
 	cgImageCreate     uintptr
 	cgImageRelease    uintptr
@@ -60,8 +58,6 @@ var (
 
 func loadSurface() {
 	surfaceOnce.Do(func() {
-		purego.RegisterFunc(&msgInitTracking, msgSendAddr)
-		purego.RegisterFunc(&msgTimer, msgSendAddr)
 		cgImageCreate = mustDlsym(libCG, "CGImageCreate")
 		cgImageRelease = mustDlsym(libCG, "CGImageRelease")
 		cgProviderCreate = mustDlsym(libCG, "CGDataProviderCreateWithCFData")
@@ -194,7 +190,7 @@ func (w *window) createSurface(content NSRect) {
 	if w.opts.Panel || w.opts.Flyout != nil {
 		options = options&^0x40 | 0x80 // active always: panels and flyouts never make the app active
 	}
-	s.tracking = msgInitTracking(send(class("NSTrackingArea"), "alloc"), sel("initWithRect:options:owner:userInfo:"), NSRect{}, options, s.view, 0)
+	s.tracking = msgInitMenuTrack(send(class("NSTrackingArea"), "alloc"), sel("initWithRect:options:owner:userInfo:"), NSRect{}, options, s.view, 0)
 	send(s.view, "addTrackingArea:", uintptr(s.tracking))
 	if respondsTo(s.view, "displayLinkWithTarget:selector:") {
 		s.link = retain(send(s.view, "displayLinkWithTarget:selector:", uintptr(s.view), uintptr(sel("etchTick:"))))

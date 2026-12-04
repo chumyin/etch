@@ -21,8 +21,8 @@ import (
 // Metal, supporting both live CAMetalLayer presentation and headless offscreen
 // RGBA8 rendering with deterministic Readback.
 type Renderer struct {
-	dev *Device
-	cs  callScratch
+	dev   *Device
+	binds bindScratch
 
 	isOffscreen       bool
 	host              driver.RenderHost
@@ -277,7 +277,7 @@ func (r *Renderer) BufferAge() int {
 // Resize updates render target dimensions and recreates size-dependent attachments.
 func (r *Renderer) Resize(width, height int, scale float32) error {
 	runtime.LockOSThread()
-	pool := r.cs.poolPush()
+	pool := poolPush()
 	defer r.endPool(pool)
 
 	if width <= 0 {
@@ -334,7 +334,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 // SetResidency applies tiered MTLPurgeableState transitions across Metal buffers and textures.
 func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 	runtime.LockOSThread()
-	pool := r.cs.poolPush()
+	pool := poolPush()
 	defer r.endPool(pool)
 
 	r.residency = tier
@@ -371,14 +371,14 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 			r.store.drainAllRetired()
 		}
 	}
-	pBytes, _ := applyResidency(&r.cs, tier, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
+	pBytes, _ := applyResidency(tier, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
 	r.purgeableAmt = pBytes + blurPurgeBytes
 }
 
 // Destroy waits for idle GPU execution and releases all Renderer-owned Metal resources.
 func (r *Renderer) Destroy() {
 	runtime.LockOSThread()
-	pool := r.cs.poolPush()
+	pool := poolPush()
 	defer r.endPool(pool)
 
 	r.abortFrame()
@@ -421,24 +421,24 @@ func (r *Renderer) Destroy() {
 }
 
 func (r *Renderer) endPool(pool uintptr) {
-	r.cs.poolPop(pool)
+	poolPop(pool)
 	runtime.UnlockOSThread()
 }
 
 func (r *Renderer) abortFrame() {
 	if r.curEnc != 0 {
-		r.cs.msg0(r.curEnc, selEndEncoding)
+		msg0(r.curEnc, selEndEncoding)
 		r.curEnc = 0
 	}
 	if r.store != nil {
 		r.store.endBlitIfOpen()
 		r.store.activeCmd = 0
 	}
-	r.cs.releaseObj(r.curDrawable)
+	releaseObj(r.curDrawable)
 	r.curDrawable = 0
 	r.curTarget = 0
 	r.clearPassDescriptorTextures()
-	r.cs.releaseObj(r.curCmd)
+	releaseObj(r.curCmd)
 	r.curCmd = 0
 }
 
@@ -459,7 +459,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 
 	runtime.LockOSThread()
-	pool := r.cs.poolPush()
+	pool := poolPush()
 	defer r.endPool(pool)
 
 	if r.curCmd != 0 {
@@ -481,7 +481,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 
 	if r.residency != driver.ResidencyActive {
-		applyResidency(&r.cs, driver.ResidencyActive, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
+		applyResidency(driver.ResidencyActive, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
 		r.residency = driver.ResidencyActive
 		r.purgeableAmt = 0
 	}
@@ -494,9 +494,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	// Wait on the 3-frames-old command buffer before reusing UMA memory.
 	if prevCmd := r.inflightCmds[slotIdx]; prevCmd != 0 {
 		t0 := time.Now()
-		r.cs.msg0(prevCmd, selWaitUntilCompleted)
+		msg0(prevCmd, selWaitUntilCompleted)
 		stallNS += time.Since(t0).Nanoseconds()
-		r.cs.releaseObj(prevCmd)
+		releaseObj(prevCmd)
 		r.inflightCmds[slotIdx] = 0
 	}
 
@@ -536,10 +536,10 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		r.store.endBlitIfOpen()
 		if blitCmd := r.store.activeCmd; blitCmd != 0 {
 			r.store.activeCmd = 0
-			r.cs.msg0(blitCmd, selCommit)
+			msg0(blitCmd, selCommit)
 			if r.isOffscreen {
-				r.cs.msg0(blitCmd, selWaitUntilCompleted)
-				r.cs.releaseObj(blitCmd)
+				msg0(blitCmd, selWaitUntilCompleted)
+				releaseObj(blitCmd)
 			} else {
 				r.inflightCmds[slotIdx] = blitCmd
 			}
@@ -573,7 +573,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			if wantFBOnly {
 				v = 1
 			}
-			r.cs.msg1(r.metalLayer, selSetFramebufferOnly, v)
+			msg1(r.metalLayer, selSetFramebufferOnly, v)
 			r.fbOnly = wantFBOnly
 			r.fbOnlyInit = true
 			r.seenDrawables = [maxInFlight]id{}
@@ -587,11 +587,11 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 
 	// Acquire unretained command buffer and retain it directly across Render -> Present.
-	cmd := r.cs.msg0(r.dev.queue, selCommandBufferWithUnretainedRefs)
+	cmd := msg0(r.dev.queue, selCommandBufferWithUnretainedRefs)
 	if cmd == 0 {
 		return stats, fmt.Errorf("metal: failed to allocate command buffer")
 	}
-	r.cs.msg0(cmd, selRetain)
+	msg0(cmd, selRetain)
 	r.curCmd = cmd
 
 	// Sync B1 staged private atlas + image textures onto cmd.
@@ -605,7 +605,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		targetTex = r.offscreenTex
 	} else {
 		t0 := time.Now()
-		drawable := r.fetcher.take(&r.cs, r.metalLayer)
+		drawable := r.fetcher.take(r.metalLayer)
 		stallNS += time.Since(t0).Nanoseconds()
 		if drawable == 0 {
 			r.abortFrame()
@@ -613,7 +613,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		}
 		// fetcher.take returns an already-retained CAMetalDrawable; Present releases it after commit.
 		r.curDrawable = drawable
-		targetTex = r.cs.msg0(drawable, selTexture)
+		targetTex = msg0(drawable, selTexture)
 
 		seenIdx := -1
 		for i := range r.seenDrawables {
@@ -768,7 +768,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			return stats, err
 		}
 		if enc != 0 {
-			r.cs.msg0(enc, selEndEncoding)
+			msg0(enc, selEndEncoding)
 			r.curEnc = 0
 		}
 	}
@@ -801,7 +801,7 @@ func (r *Renderer) Present() error {
 	}
 
 	runtime.LockOSThread()
-	pool := r.cs.poolPush()
+	pool := poolPush()
 	defer r.endPool(pool)
 
 	cmd := r.curCmd
@@ -810,18 +810,18 @@ func (r *Renderer) Present() error {
 	r.curDrawable = 0
 
 	if !r.isOffscreen && drawable != 0 {
-		r.cs.msg1(cmd, selPresentDrawable, uintptr(drawable))
+		msg1(cmd, selPresentDrawable, uintptr(drawable))
 	}
-	r.cs.msg0(cmd, selCommit)
+	msg0(cmd, selCommit)
 	if r.isOffscreen {
-		r.cs.msg0(cmd, selWaitUntilCompleted)
-		r.cs.releaseObj(cmd)
+		msg0(cmd, selWaitUntilCompleted)
+		releaseObj(cmd)
 		if drawable != 0 {
-			r.cs.releaseObj(drawable)
+			releaseObj(drawable)
 		}
 	} else {
 		if drawable != 0 {
-			r.cs.releaseObj(drawable)
+			releaseObj(drawable)
 		}
 		r.inflightCmds[r.curSlot] = cmd
 		if r.metalLayer != 0 {
@@ -852,22 +852,22 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 	}
 
 	runtime.LockOSThread()
-	pool := r.cs.poolPush()
+	pool := poolPush()
 	defer r.endPool(pool)
 
 	r.readbackBuf.ensure(r.dev.mtlDev, uint64(need))
-	cmd := r.cs.msg0(r.dev.queue, selCommandBuffer)
-	blit := r.cs.msg0(cmd, selBlitCommandEncoder)
-	r.cs.blitCopyTextureToBuffer(
+	cmd := msg0(r.dev.queue, selCommandBuffer)
+	blit := msg0(cmd, selBlitCommandEncoder)
+	blitCopyTextureToBuffer(
 		blit,
 		r.offscreenTex, 0, 0,
 		mtlOrigin{0, 0, 0},
 		mtlSize{uint64(r.width), uint64(r.height), 1},
 		r.readbackBuf.buf, 0, uint64(stride), uint64(need),
 	)
-	r.cs.msg0(blit, selEndEncoding)
-	r.cs.msg0(cmd, selCommit)
-	r.cs.msg0(cmd, selWaitUntilCompleted)
+	msg0(blit, selEndEncoding)
+	msg0(cmd, selCommit)
+	msg0(cmd, selWaitUntilCompleted)
 
 	src := unsafe.Slice((*byte)(r.readbackBuf.ptr), need)
 	copy(dst[:need], src)
@@ -912,8 +912,8 @@ func (r *Renderer) pixelFormatBPP() uint64 {
 func (r *Renderer) waitAllInFlight() {
 	for i := range maxInFlight {
 		if r.inflightCmds[i] != 0 {
-			r.cs.msg0(r.inflightCmds[i], selWaitUntilCompleted)
-			r.cs.releaseObj(r.inflightCmds[i])
+			msg0(r.inflightCmds[i], selWaitUntilCompleted)
+			releaseObj(r.inflightCmds[i])
 			r.inflightCmds[i] = 0
 		}
 	}

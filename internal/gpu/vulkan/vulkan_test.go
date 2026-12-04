@@ -517,22 +517,21 @@ func TestVulkanPoolGrowthImageSuballocEvictionAndStencilWrap(t *testing.T) {
 
 	// 1. Verify vkImageMemPool suballocates <=4 MiB textures into 16 MiB blocks
 	// and falls back to dedicated vkAllocateMemory for >4 MiB textures.
-	var cs callScratch
-	t1, ok := dev.createTexture2D(&cs, 256, 256, vkFormatR8G8B8A8Unorm, vkImageUsageSampledBit|vkImageUsageTransferDstBit)
+	t1, ok := dev.createTexture2D(256, 256, vkFormatR8G8B8A8Unorm, vkImageUsageSampledBit|vkImageUsageTransferDstBit)
 	if !ok || !t1.poolAlloc.pooled {
 		t.Fatalf("expected 256x256 texture to suballocate from vkImageMemPool, ok=%v pooled=%v", ok, t1.poolAlloc.pooled)
 	}
-	t2, ok := dev.createTexture2D(&cs, 256, 256, vkFormatR8G8B8A8Unorm, vkImageUsageSampledBit|vkImageUsageTransferDstBit)
+	t2, ok := dev.createTexture2D(256, 256, vkFormatR8G8B8A8Unorm, vkImageUsageSampledBit|vkImageUsageTransferDstBit)
 	if !ok || !t2.poolAlloc.pooled || t2.mem != t1.mem || t2.poolAlloc.offset == t1.poolAlloc.offset {
 		t.Fatalf("expected second small texture to share pool block at distinct offset")
 	}
-	tBig, ok := dev.createTexture2D(&cs, 1500, 1500, vkFormatR8G8B8A8Unorm, vkImageUsageSampledBit|vkImageUsageTransferDstBit)
+	tBig, ok := dev.createTexture2D(1500, 1500, vkFormatR8G8B8A8Unorm, vkImageUsageSampledBit|vkImageUsageTransferDstBit)
 	if !ok || tBig.poolAlloc.pooled {
 		t.Fatalf("expected >4 MiB texture to fall back to dedicated allocation, ok=%v pooled=%v", ok, tBig.poolAlloc.pooled)
 	}
-	dev.destroyTexture(&cs, &t1)
-	dev.destroyTexture(&cs, &t2)
-	dev.destroyTexture(&cs, &tBig)
+	dev.destroyTexture(&t1)
+	dev.destroyTexture(&t2)
+	dev.destroyTexture(&tBig)
 
 	// 2. Verify descriptor pool grows past 512 sets without hard-capping.
 	store, err := newVKUploadStore(dev)
@@ -541,11 +540,11 @@ func TestVulkanPoolGrowthImageSuballocEvictionAndStencilWrap(t *testing.T) {
 	}
 	defer store.destroy()
 
-	dummyTex, ok := dev.createTexture2D(&cs, 16, 16, vkFormatR8G8B8A8Unorm, vkImageUsageSampledBit)
+	dummyTex, ok := dev.createTexture2D(16, 16, vkFormatR8G8B8A8Unorm, vkImageUsageSampledBit)
 	if !ok {
 		t.Fatal("dummy texture failed")
 	}
-	defer dev.destroyTexture(&cs, &dummyTex)
+	defer dev.destroyTexture(&dummyTex)
 
 	allocated := make([]vkDescriptorSet, 0, 560)
 	for range 560 {
@@ -1551,7 +1550,7 @@ func TestBackdropBlurEarlyReturnKeepsRenderPassActive(t *testing.T) {
 	if cmd == 0 {
 		t.Fatalf("ensureUploadCmd failed: %v", r.uploadErr)
 	}
-	cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.offscreenTex.img, vkImageAspectColorBit,
+	cmdTransitionImage(r.dev, cmd, &r.barScratch, r.offscreenTex.img, vkImageAspectColorBit,
 		r.offscreenTex.layout, vkImageLayoutColorAttachmentOptimal,
 		vkAccessColorAttachmentWriteBit, vkAccessColorAttachmentReadBit|vkAccessColorAttachmentWriteBit,
 		vkPipelineStageColorAttachmentOutputBit, vkPipelineStageColorAttachmentOutputBit)
@@ -1589,7 +1588,7 @@ func TestBackdropBlurEarlyReturnKeepsRenderPassActive(t *testing.T) {
 	if err != nil || !reopened {
 		t.Fatalf("non-sampleable encodeBackdropBlur = (%v, %v), want (true, nil)", reopened, err)
 	}
-	r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+	vkCall1NoPtr(r.dev.dp.cmdEndRendering, cmd)
 	r.releaseFramePassRTs(2)
 	if err := r.Present(); err != nil {
 		t.Fatalf("Present after backdrop blur: %v", err)
@@ -1655,16 +1654,15 @@ func TestPrepareImageAndBufferCopyGuards(t *testing.T) {
 
 	// ensureAndFullCopy / syncSlabDirty must not panic if vkBufferMem has nil ptr
 	// (e.g. when buffer allocation fails under OOM).
-	var cs callScratch
 	var emptyBuf vkBufferMem
 	emptyBuf.buf = 1 // pretend capBytes >= need with nil mapped ptr
 	emptyBuf.capBytes = 4096
 	src := []scene.ParamEntry{{Color: [4]float32{1, 1, 1, 1}}}
 	dirty := []scene.ParamRange{{Start: 0, Count: 1}}
-	if descDirty, copied := ensureAndFullCopy(&cs, dev, &emptyBuf, src, true); descDirty || copied {
+	if descDirty, copied := ensureAndFullCopy(dev, &emptyBuf, src, true); descDirty || copied {
 		t.Fatalf("ensureAndFullCopy with nil ptr = (%v, %v), want (false, false)", descDirty, copied)
 	}
-	if descDirty := syncSlabDirty(&cs, dev, &emptyBuf, src, false, dirty); descDirty {
+	if descDirty := syncSlabDirty(dev, &emptyBuf, src, false, dirty); descDirty {
 		t.Fatalf("syncSlabDirty with nil ptr = true, want false")
 	}
 	if errs := dev.ValidationErrors(); errs != 0 {

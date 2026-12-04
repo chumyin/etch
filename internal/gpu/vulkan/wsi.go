@@ -29,10 +29,9 @@ func (s *vkSwapchainState) destroySwapchain(d *Device, store *vkUploadStore) {
 	if d == nil {
 		return
 	}
-	var cs callScratch
 	for i := range s.views {
 		if s.views[i] != 0 {
-			cs.call3NoPtr(d.dp.destroyImageView, d.dev, uintptr(s.views[i]), 0)
+			vkCall3NoPtr(d.dp.destroyImageView, d.dev, uintptr(s.views[i]), 0)
 			s.views[i] = 0
 		}
 	}
@@ -51,13 +50,13 @@ func (s *vkSwapchainState) destroySwapchain(d *Device, store *vkUploadStore) {
 	s.lastFrames = s.lastFrames[:0]
 	for i := range s.renderDoneSems {
 		if s.renderDoneSems[i] != 0 {
-			cs.call3NoPtr(d.dp.destroySemaphore, d.dev, uintptr(s.renderDoneSems[i]), 0)
+			vkCall3NoPtr(d.dp.destroySemaphore, d.dev, uintptr(s.renderDoneSems[i]), 0)
 			s.renderDoneSems[i] = 0
 		}
 	}
 	s.renderDoneSems = s.renderDoneSems[:0]
 	if s.swapchain != 0 && d.dp.destroySwapchainKHR != 0 {
-		cs.call3NoPtr(d.dp.destroySwapchainKHR, d.dev, uintptr(s.swapchain), 0)
+		vkCall3NoPtr(d.dp.destroySwapchainKHR, d.dev, uintptr(s.swapchain), 0)
 		s.swapchain = 0
 	}
 }
@@ -65,8 +64,7 @@ func (s *vkSwapchainState) destroySwapchain(d *Device, store *vkUploadStore) {
 func (s *vkSwapchainState) destroyAll(d *Device, store *vkUploadStore) {
 	s.destroySwapchain(d, store)
 	if s.surface != 0 && d != nil && d.ip.destroySurfaceKHR != 0 {
-		var cs callScratch
-		cs.call3(d.ip.destroySurfaceKHR, d.inst, uintptr(s.surface), 0)
+		vkCall3(d.ip.destroySurfaceKHR, d.inst, uintptr(s.surface), 0)
 		s.surface = 0
 	}
 }
@@ -103,24 +101,23 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 		return fmt.Errorf("vulkan: VK_KHR_swapchain unavailable")
 	}
 
-	var cs callScratch
 	var supported vkBool32
-	if res := cs.call4(d.ip.getPhysicalDeviceSurfaceSupport, d.pd, uintptr(d.qFamily), uintptr(s.surface), uintptr(unsafe.Pointer(&supported))); res != vkSuccess || supported == 0 {
+	if res := vkCall4(d.ip.getPhysicalDeviceSurfaceSupport, d.pd, uintptr(d.qFamily), uintptr(s.surface), uintptr(unsafe.Pointer(&supported))); res != vkSuccess || supported == 0 {
 		return fmt.Errorf("vulkan: queue family %d does not support presentation", d.qFamily)
 	}
 
 	var caps vkSurfaceCapabilitiesKHR
-	if res := cs.call3(d.ip.getPhysicalDeviceSurfaceCaps, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&caps))); res != vkSuccess {
+	if res := vkCall3(d.ip.getPhysicalDeviceSurfaceCaps, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&caps))); res != vkSuccess {
 		return d.vkErr("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", res)
 	}
 
 	var fmtCount uint32
-	_ = cs.call4(d.ip.getPhysicalDeviceSurfaceFormats, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&fmtCount)), 0)
+	_ = vkCall4(d.ip.getPhysicalDeviceSurfaceFormats, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&fmtCount)), 0)
 	if fmtCount == 0 {
 		return fmt.Errorf("vulkan: surface reports 0 formats")
 	}
 	formats := make([]vkSurfaceFormatKHR, fmtCount)
-	if res := cs.call4(d.ip.getPhysicalDeviceSurfaceFormats, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&fmtCount)), uintptr(unsafe.Pointer(&formats[0]))); res != vkSuccess {
+	if res := vkCall4(d.ip.getPhysicalDeviceSurfaceFormats, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&fmtCount)), uintptr(unsafe.Pointer(&formats[0]))); res != vkSuccess {
 		return d.vkErr("vkGetPhysicalDeviceSurfaceFormatsKHR", res)
 	}
 
@@ -136,11 +133,11 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	}
 
 	var modeCount uint32
-	_ = cs.call4(d.ip.getPhysicalDeviceSurfaceModes, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&modeCount)), 0)
+	_ = vkCall4(d.ip.getPhysicalDeviceSurfaceModes, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&modeCount)), 0)
 	presentMode := uint32(vkPresentModeFIFOKHR)
 	if modeCount > 0 {
 		modes := make([]uint32, modeCount)
-		if cs.call4(d.ip.getPhysicalDeviceSurfaceModes, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&modeCount)), uintptr(unsafe.Pointer(&modes[0]))) == vkSuccess {
+		if vkCall4(d.ip.getPhysicalDeviceSurfaceModes, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&modeCount)), uintptr(unsafe.Pointer(&modes[0]))) == vkSuccess {
 			hasMode := func(want uint32) bool {
 				for _, m := range modes {
 					if m == want {
@@ -215,7 +212,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	// Clean old views before creating new swapchain.
 	for i := range s.views {
 		if s.views[i] != 0 {
-			cs.call3(d.dp.destroyImageView, d.dev, uintptr(s.views[i]), 0)
+			vkCall3(d.dp.destroyImageView, d.dev, uintptr(s.views[i]), 0)
 			s.views[i] = 0
 		}
 	}
@@ -238,9 +235,9 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 		OldSwapchain:     old,
 	}
 	var newSC vkSwapchainKHR
-	res := cs.call4(d.dp.createSwapchainKHR, d.dev, uintptr(unsafe.Pointer(&sci)), 0, uintptr(unsafe.Pointer(&newSC)))
+	res := vkCall4(d.dp.createSwapchainKHR, d.dev, uintptr(unsafe.Pointer(&sci)), 0, uintptr(unsafe.Pointer(&newSC)))
 	if old != 0 {
-		cs.call3(d.dp.destroySwapchainKHR, d.dev, uintptr(old), 0)
+		vkCall3(d.dp.destroySwapchainKHR, d.dev, uintptr(old), 0)
 	}
 	if res != vkSuccess || newSC == 0 {
 		s.swapchain = 0
@@ -256,11 +253,11 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	s.canTransferSrc = canTransferSrc
 
 	var imgCount uint32
-	if res := cs.call4(d.dp.getSwapchainImagesKHR, d.dev, uintptr(newSC), uintptr(unsafe.Pointer(&imgCount)), 0); res != vkSuccess || imgCount == 0 {
+	if res := vkCall4(d.dp.getSwapchainImagesKHR, d.dev, uintptr(newSC), uintptr(unsafe.Pointer(&imgCount)), 0); res != vkSuccess || imgCount == 0 {
 		return d.vkErr("vkGetSwapchainImagesKHR", res)
 	}
 	s.images = make([]vkImage, imgCount)
-	if res := cs.call4(d.dp.getSwapchainImagesKHR, d.dev, uintptr(newSC), uintptr(unsafe.Pointer(&imgCount)), uintptr(unsafe.Pointer(&s.images[0]))); res != vkSuccess {
+	if res := vkCall4(d.dp.getSwapchainImagesKHR, d.dev, uintptr(newSC), uintptr(unsafe.Pointer(&imgCount)), uintptr(unsafe.Pointer(&s.images[0]))); res != vkSuccess {
 		return d.vkErr("vkGetSwapchainImagesKHR", res)
 	}
 
@@ -285,7 +282,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	oldSemCount := len(s.renderDoneSems)
 	for i := int(imgCount); i < oldSemCount; i++ {
 		if s.renderDoneSems[i] != 0 {
-			cs.call3NoPtr(d.dp.destroySemaphore, d.dev, uintptr(s.renderDoneSems[i]), 0)
+			vkCall3NoPtr(d.dp.destroySemaphore, d.dev, uintptr(s.renderDoneSems[i]), 0)
 			s.renderDoneSems[i] = 0
 		}
 	}
@@ -310,7 +307,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 				LayerCount: 1,
 			},
 		}
-		if res := cs.call4(d.dp.createImageView, d.dev, uintptr(unsafe.Pointer(&ivci)), 0, uintptr(unsafe.Pointer(&s.views[i]))); res != vkSuccess {
+		if res := vkCall4(d.dp.createImageView, d.dev, uintptr(unsafe.Pointer(&ivci)), 0, uintptr(unsafe.Pointer(&s.views[i]))); res != vkSuccess {
 			return d.vkErr("vkCreateImageView(swapchain)", res)
 		}
 		if canSample && store != nil {
@@ -320,7 +317,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 			s.descSets[i] = 0
 		}
 		if s.renderDoneSems[i] == 0 {
-			if res := cs.call4(d.dp.createSemaphore, d.dev, uintptr(unsafe.Pointer(&sCI)), 0, uintptr(unsafe.Pointer(&s.renderDoneSems[i]))); res != vkSuccess {
+			if res := vkCall4(d.dp.createSemaphore, d.dev, uintptr(unsafe.Pointer(&sCI)), 0, uintptr(unsafe.Pointer(&s.renderDoneSems[i]))); res != vkSuccess {
 				return d.vkErr("vkCreateSemaphore(renderDone)", res)
 			}
 		}

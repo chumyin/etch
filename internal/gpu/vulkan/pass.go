@@ -78,7 +78,7 @@ func (st *vkBatchState) resetAfterReopen() {
 
 func (r *Renderer) bindPipelineIfChanged(cmd vkCommandBuffer, st *vkBatchState, pso vkPipeline) {
 	if pso != st.boundPSO {
-		r.cs.call3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointGraphics, uintptr(pso))
+		vkCall3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointGraphics, uintptr(pso))
 		st.boundPSO = pso
 	}
 }
@@ -89,7 +89,7 @@ func (r *Renderer) setScissorIfChanged(cmd vkCommandBuffer, st *vkBatchState, ar
 		Extent: vkExtent2D{Width: uint32(area.Dx()), Height: uint32(area.Dy())},
 	}
 	if !st.hasScissor || r.scRectScratch != st.lastScissor {
-		r.cs.call4(r.dev.dp.cmdSetScissor, cmd, 0, 1, uintptr(unsafe.Pointer(&r.scRectScratch)))
+		vkCall4(r.dev.dp.cmdSetScissor, cmd, 0, 1, uintptr(unsafe.Pointer(&r.scRectScratch)))
 		st.lastScissor = r.scRectScratch
 		st.hasScissor = true
 	}
@@ -123,7 +123,7 @@ func (r *Renderer) drawClippedDirtyRectsCulled(
 			continue
 		}
 		r.setScissorIfChanged(cmd, st, area)
-		r.cs.call5NoPtr(r.dev.dp.cmdDraw, cmd, uintptr(vertCount), uintptr(instCount), 0, uintptr(firstInst))
+		vkCall5NoPtr(r.dev.dp.cmdDraw, cmd, uintptr(vertCount), uintptr(instCount), 0, uintptr(firstInst))
 		draws++
 	}
 	return draws
@@ -205,7 +205,7 @@ func (r *Renderer) renderPassGraph(
 					}
 				}
 			}
-			r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+			vkCall1NoPtr(r.dev.dp.cmdEndRendering, cmd)
 			continue
 		}
 
@@ -225,7 +225,7 @@ func (r *Renderer) renderPassGraph(
 		if rt.tex.layout == vkImageLayoutShaderReadOnlyOptimal {
 			oldStage = vkPipelineStageFragmentShaderBit
 		}
-		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, rt.tex.img, vkImageAspectColorBit,
+		cmdTransitionImage(r.dev, cmd, &r.barScratch, rt.tex.img, vkImageAspectColorBit,
 			vkImageLayoutUndefined, vkImageLayoutColorAttachmentOptimal,
 			0, vkAccessColorAttachmentReadBit|vkAccessColorAttachmentWriteBit,
 			oldStage, vkPipelineStageColorAttachmentOutputBit)
@@ -237,7 +237,7 @@ func (r *Renderer) renderPassGraph(
 		if needPassDepth {
 			dsTex = r.ensurePassRTDepthStencil(rtIdx)
 			if dsTex.img != 0 && dsTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
-				cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, dsTex.img, stencilAspectMask(r.dev.depthStencilFmt),
+				cmdTransitionImage(r.dev, cmd, &r.barScratch, dsTex.img, stencilAspectMask(r.dev.depthStencilFmt),
 					dsTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
 					0, vkAccessDepthStencilReadBit|vkAccessDepthStencilWriteBit,
 					vkPipelineStageTopOfPipeBit, vkPipelineStageEarlyFragmentTestsBit)
@@ -249,7 +249,7 @@ func (r *Renderer) renderPassGraph(
 		} else if needSt {
 			stTex = r.ensurePassRTStencil(rtIdx)
 			if stTex.img != 0 && stTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
-				cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, stTex.img, stencilAspectMask(r.dev.stencilFmt),
+				cmdTransitionImage(r.dev, cmd, &r.barScratch, stTex.img, stencilAspectMask(r.dev.stencilFmt),
 					stTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
 					0, vkAccessDepthStencilReadBit|vkAccessDepthStencilWriteBit,
 					vkPipelineStageTopOfPipeBit, vkPipelineStageEarlyFragmentTestsBit)
@@ -311,10 +311,10 @@ func (r *Renderer) renderPassGraph(
 				}
 			}
 		}
-		r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+		vkCall1NoPtr(r.dev.dp.cmdEndRendering, cmd)
 
 		// Transition pass target -> SHADER_READ_ONLY_OPTIMAL for sampling (or blur downsample).
-		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.passRTs[rtIdx].tex.img, vkImageAspectColorBit,
+		cmdTransitionImage(r.dev, cmd, &r.barScratch, r.passRTs[rtIdx].tex.img, vkImageAspectColorBit,
 			vkImageLayoutColorAttachmentOptimal, vkImageLayoutShaderReadOnlyOptimal,
 			vkAccessColorAttachmentWriteBit, vkAccessShaderReadBit,
 			vkPipelineStageColorAttachmentOutputBit, vkPipelineStageFragmentShaderBit)
@@ -404,7 +404,7 @@ func (r *Renderer) encodeCompositePass(
 			snapTex := &r.passRTs[snapIdx].tex
 			dstSnapDS = snapTex.descSet
 
-			r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+			vkCall1NoPtr(r.dev.dp.cmdEndRendering, cmd)
 			r.cmdCopyImageRegion(cmd,
 				t.img, vkImageLayoutColorAttachmentOptimal,
 				snapTex.img, vkImageLayoutUndefined, vkImageLayoutShaderReadOnlyOptimal,
@@ -443,17 +443,17 @@ func (r *Renderer) encodeCompositePass(
 	}
 
 	r.curTexDS = srcDS
-	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+	vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 		uintptr(pl), 0, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 	r.curTexDS = maskDS
-	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+	vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 		uintptr(pl), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 	if dstSnapDS != 0 && kind == psoPassBlend {
 		r.curTexDS = dstSnapDS
-		r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+		vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 			uintptr(pl), 2, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 	}
-	r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
+	vkCall6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
 		vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.bu), uintptr(unsafe.Pointer(&r.bu)))
 	st.slabsBound = false
 	st.boundTexDS = 0
@@ -777,13 +777,13 @@ func (r *Renderer) encodeBatches(
 			st.boundTexDS = 0
 		} else if flags != st.boundHasClipMask || (t.needDepth && firstIdx < len(t.orders)) {
 			r.fu.flags = flags
-			r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
+			vkCall6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
 				vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.fu), uintptr(unsafe.Pointer(&r.fu)))
 			st.boundHasClipMask = flags
 		}
 		if clipDS != 0 && clipDS != st.boundClipDS {
 			r.curTexDS = clipDS
-			r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+			vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 				uintptr(pl), 2, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 			st.boundClipDS = clipDS
 		}
@@ -820,7 +820,7 @@ func (r *Renderer) encodeBatches(
 				return err
 			}
 			r.bindPipelineIfChanged(cmd, st, stPSO)
-			r.cs.call3NoPtr(r.dev.dp.cmdSetStencilReference, cmd, vkStencilFaceFrontAndBack, uintptr(st.curStencilRef))
+			vkCall3NoPtr(r.dev.dp.cmdSetStencilReference, cmd, vkStencilFaceFrontAndBack, uintptr(st.curStencilRef))
 			st.stencilRefSet = true
 			r.drawClippedDirtyRectsCulled(cmd, st, origin, batchClip, cullClip, 4, count, start)
 			drawStMode = stencilModeTestEqual
@@ -832,12 +832,12 @@ func (r *Renderer) encodeBatches(
 		}
 		r.bindPipelineIfChanged(cmd, st, pso)
 		if drawStMode == stencilModeTestEqual && !st.stencilRefSet {
-			r.cs.call3NoPtr(r.dev.dp.cmdSetStencilReference, cmd, vkStencilFaceFrontAndBack, uintptr(st.curStencilRef))
+			vkCall3NoPtr(r.dev.dp.cmdSetStencilReference, cmd, vkStencilFaceFrontAndBack, uintptr(st.curStencilRef))
 			st.stencilRefSet = true
 		}
 		if texDS != 0 && !hasMixedImageSampler && texDS != st.boundTexDS {
 			r.curTexDS = texDS
-			r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+			vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 				uintptr(pl), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 			st.boundTexDS = texDS
 		}
@@ -856,7 +856,7 @@ func (r *Renderer) encodeBatches(
 				}
 				if subDS != 0 && subDS != st.boundTexDS {
 					r.curTexDS = subDS
-					r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+					vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 						uintptr(pl), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 					st.boundTexDS = subDS
 				}

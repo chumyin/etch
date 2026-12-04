@@ -38,9 +38,6 @@ var cornerFrames = map[id]id{}
 // in the same register.
 type cgFloatRet struct{ V float64 }
 
-// msgSuperFloat is objc_msgSendSuper for a method that returns a CGFloat.
-var msgSuperFloat func(sup uintptr, sel objc.SEL) float64
-
 // frameViewClassFor is the class method frameViewClassForStyleMask: of the
 // window class whose AppKit class is base ("NSWindow", "NSPanel"): AppKit's
 // theme frame for the style, subclassed for corners of a window's own.

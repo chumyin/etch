@@ -106,10 +106,10 @@ func rectToScissor(area image.Rectangle) mtlScissorRect {
 	}
 }
 
-func (st *metalBatchState) setScissorRect(cs *callScratch, enc id, area image.Rectangle) {
+func (st *metalBatchState) setScissorRect(enc id, area image.Rectangle) {
 	scRect := rectToScissor(area)
 	if !st.hasScissor || scRect != st.lastScissor {
-		cs.setScissor(enc, scRect)
+		setScissor(enc, scRect)
 		st.lastScissor = scRect
 		st.hasScissor = true
 	}
@@ -120,10 +120,10 @@ func (r *Renderer) clearDirtyRects(enc id, targetW, targetH int, st *metalBatchS
 	if err != nil {
 		return err
 	}
-	r.cs.msg1(enc, selSetRenderPipelineState, uintptr(clearPSO))
+	msg1(enc, selSetRenderPipelineState, uintptr(clearPSO))
 	st.boundPSO = clearPSO
 	if (st.encHasStencil || st.encHasDepth) && st.boundDSS != r.dev.dssDisabled {
-		r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
+		msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
 		st.boundDSS = r.dev.dssDisabled
 	}
 	if !st.hasScissor {
@@ -131,8 +131,8 @@ func (r *Renderer) clearDirtyRects(enc id, targetW, targetH int, st *metalBatchS
 		st.hasScissor = true
 	}
 	for _, dr := range r.dirtyRects {
-		st.setScissorRect(&r.cs, enc, dr)
-		r.cs.msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
+		st.setScissorRect(enc, dr)
+		msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
 	}
 	return nil
 }
@@ -215,7 +215,7 @@ func (r *Renderer) encodeBatches(
 					continue
 				}
 				if enc != 0 {
-					r.cs.msg0(enc, selEndEncoding)
+					msg0(enc, selEndEncoding)
 					r.curEnc = 0
 				}
 				var err error
@@ -317,7 +317,7 @@ func (r *Renderer) encodeBatches(
 					useBindless = true
 					runCount = prevEnd - runStart
 					for s := range 64 {
-						r.cs.ftexs[s] = uintptr(r.store.whiteTex)
+						r.binds.ftexs[s] = uintptr(r.store.whiteTex)
 					}
 					for k := i; k <= endIdx; k++ {
 						kb := batches[k]
@@ -328,7 +328,7 @@ func (r *Renderer) encodeBatches(
 							kt = r.store.atlasTexture(kb.AtlasKind, uint16(kb.AtlasPage))
 						}
 						if kt != 0 {
-							r.cs.ftexs[kb.AtlasPage] = uintptr(kt)
+							r.binds.ftexs[kb.AtlasPage] = uintptr(kt)
 						}
 						if !runUnbounded {
 							if k < len(t.batchBounds) && kb.LayerID == batch.LayerID && kb.Flags&scene.BatchFlagUnbounded == 0 && t.batchBounds[k].W > 0 && t.batchBounds[k].H > 0 {
@@ -370,7 +370,7 @@ func (r *Renderer) encodeBatches(
 		useStencil := !isOpaque && batch.Clip == scene.ClipStencil && t.stencilTex != 0
 		if useStencil {
 			if !st.encHasStencil || ((!st.hasStencilLayer || batch.LayerID != st.lastStencilLayer) && st.stencilRef == 255) {
-				r.cs.msg0(enc, selEndEncoding)
+				msg0(enc, selEndEncoding)
 				r.curEnc = 0
 				enc = r.beginRenderPass(cmd, t.tex, t.w, t.h, mtlLoadActionLoad, t.stencilTex, t.depthTex)
 				if enc == 0 {
@@ -408,15 +408,15 @@ func (r *Renderer) encodeBatches(
 			st.boundClipTex = r.store.whiteTex
 			st.boundHasClipMask = hasClipMask
 		} else if t.needDepth && firstIdx < len(t.orders) {
-			r.cs.msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 4)
+			msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 4)
 		}
 		if clipTex != 0 && clipTex != st.boundClipTex {
-			r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)
+			msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)
 			st.boundClipTex = clipTex
 		}
 		if hasClipMask != st.boundHasClipMask {
 			r.fu.flags = hasClipMask
-			r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
+			msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
 			st.boundHasClipMask = hasClipMask
 		}
 
@@ -429,7 +429,7 @@ func (r *Renderer) encodeBatches(
 		// Handle Memoryless stencil and Early-Z depth state transitions.
 		if isOpaque {
 			if st.boundDSS != r.dev.dssOpaqueWrite {
-				r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssOpaqueWrite))
+				msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssOpaqueWrite))
 				st.boundDSS = r.dev.dssOpaqueWrite
 			}
 		} else if useStencil {
@@ -438,18 +438,18 @@ func (r *Renderer) encodeBatches(
 				return 0, err
 			}
 			if st.boundPSO != stWritePSO {
-				r.cs.msg1(enc, selSetRenderPipelineState, uintptr(stWritePSO))
+				msg1(enc, selSetRenderPipelineState, uintptr(stWritePSO))
 				st.boundPSO = stWritePSO
 			}
 			if st.boundDSS != r.dev.dssStencilWrite {
-				r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssStencilWrite))
+				msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssStencilWrite))
 				st.boundDSS = r.dev.dssStencilWrite
 			}
 			if !st.hasStencilLayer || batch.LayerID != st.lastStencilLayer {
 				st.stencilRef++
 				st.lastStencilLayer = batch.LayerID
 				st.hasStencilLayer = true
-				r.cs.msg1(enc, selSetStencilReferenceValue, uintptr(st.stencilRef))
+				msg1(enc, selSetStencilReferenceValue, uintptr(st.stencilRef))
 			}
 			for _, dr := range r.dirtyRects {
 				if cullClip.Intersect(dr).Empty() {
@@ -459,8 +459,8 @@ func (r *Renderer) encodeBatches(
 				if area.Empty() {
 					continue
 				}
-				st.setScissorRect(&r.cs, enc, area)
-				r.cs.msg5(enc, selDrawPrimitivesInstanced,
+				st.setScissorRect(enc, area)
+				msg5(enc, selDrawPrimitivesInstanced,
 					uintptr(mtlPrimitiveTypeTriangleStrip),
 					0, 4,
 					uintptr(runCount),
@@ -471,7 +471,7 @@ func (r *Renderer) encodeBatches(
 			if st.encHasDepth {
 				wantDSS = r.dev.dssTranslucentStencilTest
 			}
-			r.cs.msg1(enc, selSetDepthStencilState, uintptr(wantDSS))
+			msg1(enc, selSetDepthStencilState, uintptr(wantDSS))
 			st.boundDSS = wantDSS
 		} else {
 			wantDSS := r.dev.dssDisabled
@@ -479,19 +479,19 @@ func (r *Renderer) encodeBatches(
 				wantDSS = r.dev.dssTranslucentTest
 			}
 			if st.boundDSS != wantDSS {
-				r.cs.msg1(enc, selSetDepthStencilState, uintptr(wantDSS))
+				msg1(enc, selSetDepthStencilState, uintptr(wantDSS))
 				st.boundDSS = wantDSS
 			}
 		}
 
 		if pso != st.boundPSO {
-			r.cs.msg1(enc, selSetRenderPipelineState, uintptr(pso))
+			msg1(enc, selSetRenderPipelineState, uintptr(pso))
 			st.boundPSO = pso
 		}
 		if useBindless {
-			r.cs.setFragmentTextures(enc, 2, 64)
+			r.binds.setFragmentTextures(enc, 2, 64)
 		} else if tex != 0 && tex != st.boundTex {
-			r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), 0)
+			msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), 0)
 			st.boundTex = tex
 		}
 
@@ -503,8 +503,8 @@ func (r *Renderer) encodeBatches(
 			if area.Empty() {
 				continue
 			}
-			st.setScissorRect(&r.cs, enc, area)
-			r.cs.msg5(enc, selDrawPrimitivesInstanced,
+			st.setScissorRect(enc, area)
+			msg5(enc, selDrawPrimitivesInstanced,
 				uintptr(mtlPrimitiveTypeTriangleStrip),
 				0, 4,
 				uintptr(runCount),
@@ -526,53 +526,53 @@ func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
 	sBuf := r.slabs.gradStops[slotIdx].buf
 	xBuf := r.slabs.xforms3D[slotIdx].buf
 
-	r.cs.vbufs[0] = uintptr(pBuf)
-	r.cs.vbufs[1] = uintptr(lBuf)
-	r.cs.vbufs[2] = uintptr(uBuf)
-	r.cs.voffs[0], r.cs.voffs[1], r.cs.voffs[2] = 0, 0, 0
+	r.binds.vbufs[0] = uintptr(pBuf)
+	r.binds.vbufs[1] = uintptr(lBuf)
+	r.binds.vbufs[2] = uintptr(uBuf)
+	r.binds.voffs[0], r.binds.voffs[1], r.binds.voffs[2] = 0, 0, 0
 	nv := uint64(3)
 	if xBuf != 0 {
-		r.cs.vbufs[3] = uintptr(xBuf)
-		r.cs.voffs[3] = 0
+		r.binds.vbufs[3] = uintptr(xBuf)
+		r.binds.voffs[3] = 0
 		nv = 4
 	}
-	r.cs.setVertexBuffers(enc, 0, nv)
-	r.cs.msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 4)
+	r.binds.setVertexBuffers(enc, 0, nv)
+	msg3(enc, selSetVertexBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 4)
 
-	r.cs.fbufs[0] = uintptr(pBuf)
-	r.cs.fbufs[1] = uintptr(lBuf)
-	r.cs.fbufs[2] = uintptr(uBuf)
-	r.cs.foffs[0], r.cs.foffs[1], r.cs.foffs[2] = 0, 0, 0
-	r.cs.setFragmentBuffers(enc, 0, 3)
-	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
+	r.binds.fbufs[0] = uintptr(pBuf)
+	r.binds.fbufs[1] = uintptr(lBuf)
+	r.binds.fbufs[2] = uintptr(uBuf)
+	r.binds.foffs[0], r.binds.foffs[1], r.binds.foffs[2] = 0, 0, 0
+	r.binds.setFragmentBuffers(enc, 0, 3)
+	msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
 
-	r.cs.fbufs[0] = uintptr(cBuf)
-	r.cs.fbufs[1] = uintptr(bBuf)
-	r.cs.foffs[0], r.cs.foffs[1] = 0, 0
+	r.binds.fbufs[0] = uintptr(cBuf)
+	r.binds.fbufs[1] = uintptr(bBuf)
+	r.binds.foffs[0], r.binds.foffs[1] = 0, 0
 	nfb := uint64(2)
 	if sBuf != 0 {
-		r.cs.fbufs[2] = uintptr(sBuf)
-		r.cs.foffs[2] = 0
+		r.binds.fbufs[2] = uintptr(sBuf)
+		r.binds.foffs[2] = 0
 		nfb = 3
 	}
-	r.cs.setFragmentBuffers(enc, 4, nfb)
+	r.binds.setFragmentBuffers(enc, 4, nfb)
 	csBuf := r.slabs.curveShapes[slotIdx].buf
 	cgBuf := r.slabs.curveSegs[slotIdx].buf
 	cbBuf := r.slabs.curveBands[slotIdx].buf
 	ciBuf := r.slabs.curveIndices[slotIdx].buf
 	if csBuf != 0 && cgBuf != 0 && cbBuf != 0 && ciBuf != 0 {
-		r.cs.fbufs[0] = uintptr(csBuf)
-		r.cs.fbufs[1] = uintptr(cgBuf)
-		r.cs.fbufs[2] = uintptr(cbBuf)
-		r.cs.fbufs[3] = uintptr(ciBuf)
-		r.cs.foffs[0], r.cs.foffs[1], r.cs.foffs[2], r.cs.foffs[3] = 0, 0, 0, 0
-		r.cs.setFragmentBuffers(enc, 7, 4)
+		r.binds.fbufs[0] = uintptr(csBuf)
+		r.binds.fbufs[1] = uintptr(cgBuf)
+		r.binds.fbufs[2] = uintptr(cbBuf)
+		r.binds.fbufs[3] = uintptr(ciBuf)
+		r.binds.foffs[0], r.binds.foffs[1], r.binds.foffs[2], r.binds.foffs[3] = 0, 0, 0, 0
+		r.binds.setFragmentBuffers(enc, 7, 4)
 	}
 	if r.store.whiteTex != 0 {
-		r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.store.whiteTex), 1)
+		msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.store.whiteTex), 1)
 	}
-	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
-	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerNearest), 1)
+	msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
+	msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerNearest), 1)
 }
 
 func (r *Renderer) resolveClipMaskTex(hasShapeAtlas bool, layer scene.LayerGPU, clips []scene.ClipNodeGPU) (tex id, hasMask uint32) {

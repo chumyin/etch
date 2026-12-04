@@ -37,7 +37,6 @@ type frameUniforms struct {
 // and headless offscreen RGBA8 rendering with deterministic Readback.
 type Renderer struct {
 	dev *Device
-	cs  callScratch
 
 	isOffscreen bool
 	host        driver.RenderHost
@@ -164,8 +163,7 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 
 	r, err := initBaseRenderer(dev, false, vkFormatB8G8R8A8Unorm, physW, physH, float32(scale))
 	if err != nil {
-		var cs callScratch
-		cs.call3(dev.ip.destroySurfaceKHR, dev.inst, uintptr(surf), 0)
+		vkCall3(dev.ip.destroySurfaceKHR, dev.inst, uintptr(surf), 0)
 		return nil, err
 	}
 	r.host = host
@@ -244,7 +242,7 @@ func initBaseRenderer(dev *Device, offscreen bool, colorFmt uint32, w, h int, sc
 		SType: vkStructureTypeSemaphoreCreateInfo,
 	}
 	for i := range maxInFlight {
-		if res := r.cs.call4(dev.dp.createCommandPool, dev.dev, uintptr(unsafe.Pointer(&cpCI)), 0, uintptr(unsafe.Pointer(&r.cmdPools[i]))); res != vkSuccess {
+		if res := vkCall4(dev.dp.createCommandPool, dev.dev, uintptr(unsafe.Pointer(&cpCI)), 0, uintptr(unsafe.Pointer(&r.cmdPools[i]))); res != vkSuccess {
 			r.Destroy()
 			return nil, dev.vkErr("vkCreateCommandPool", res)
 		}
@@ -254,15 +252,15 @@ func initBaseRenderer(dev *Device, offscreen bool, colorFmt uint32, w, h int, sc
 			Level:              vkCommandBufferLevelPrimary,
 			CommandBufferCount: 1,
 		}
-		if res := r.cs.call3(dev.dp.allocateCommandBuffers, dev.dev, uintptr(unsafe.Pointer(&cbAI)), uintptr(unsafe.Pointer(&r.cmds[i]))); res != vkSuccess {
+		if res := vkCall3(dev.dp.allocateCommandBuffers, dev.dev, uintptr(unsafe.Pointer(&cbAI)), uintptr(unsafe.Pointer(&r.cmds[i]))); res != vkSuccess {
 			r.Destroy()
 			return nil, dev.vkErr("vkAllocateCommandBuffers", res)
 		}
-		if res := r.cs.call4(dev.dp.createFence, dev.dev, uintptr(unsafe.Pointer(&fCI)), 0, uintptr(unsafe.Pointer(&r.inFlightFences[i]))); res != vkSuccess {
+		if res := vkCall4(dev.dp.createFence, dev.dev, uintptr(unsafe.Pointer(&fCI)), 0, uintptr(unsafe.Pointer(&r.inFlightFences[i]))); res != vkSuccess {
 			r.Destroy()
 			return nil, dev.vkErr("vkCreateFence", res)
 		}
-		if res := r.cs.call4(dev.dp.createSemaphore, dev.dev, uintptr(unsafe.Pointer(&sCI)), 0, uintptr(unsafe.Pointer(&r.imgAvailSems[i]))); res != vkSuccess {
+		if res := vkCall4(dev.dp.createSemaphore, dev.dev, uintptr(unsafe.Pointer(&sCI)), 0, uintptr(unsafe.Pointer(&r.imgAvailSems[i]))); res != vkSuccess {
 			r.Destroy()
 			return nil, dev.vkErr("vkCreateSemaphore(avail)", res)
 		}
@@ -294,8 +292,8 @@ func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	r.waitAllInFlightFences()
 	r.releaseBlurPyramid()
 	r.releaseAllPassRTs()
-	r.tileCache.purge(&r.cs, r.dev, r.store)
-	r.dev.destroyTexture(&r.cs, &r.stencilTex)
+	r.tileCache.purge(r.dev, r.store)
+	r.dev.destroyTexture(&r.stencilTex)
 	opaque := (r.host == nil || !r.host.ShowsMaterial()) && !r.composed
 	if err := r.wsi.initOrRebuild(r.dev, r.store, w, h, opaque); err != nil {
 		return err
@@ -367,13 +365,13 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 		r.offscreenLastFrame = 0
 		r.releaseBlurPyramid()
 		r.releaseAllPassRTs()
-		r.dev.destroyTexture(&r.cs, &r.stencilTex)
-		r.dev.destroyTexture(&r.cs, &r.depthStencilTex)
+		r.dev.destroyTexture(&r.stencilTex)
+		r.dev.destroyTexture(&r.depthStencilTex)
 		oldDS := r.offscreenTex.descSet
-		r.dev.destroyTexture(&r.cs, &r.offscreenTex)
+		r.dev.destroyTexture(&r.offscreenTex)
 		r.offscreenTex = vkTex{}
 		nt, ok := r.dev.createTexture2D(
-			&r.cs, uint32(width), uint32(height), r.colorFmt,
+			uint32(width), uint32(height), r.colorFmt,
 			vkImageUsageColorAttachmentBit|vkImageUsageSampledBit|vkImageUsageTransferSrcBit,
 		)
 		if ok {
@@ -408,7 +406,7 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 				waited = true
 			}
 			extraReleased += r.readbackBuf.capBytes
-			r.readbackBuf.destroy(&r.cs, r.dev)
+			r.readbackBuf.destroy(r.dev)
 		}
 		if r.slabs.hasOversized(maxIdleStagingBytes) {
 			if !waited {
@@ -425,7 +423,7 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 				waited = true
 			}
 			extraReleased += r.stencilTex.byteSize
-			r.dev.destroyTexture(&r.cs, &r.stencilTex)
+			r.dev.destroyTexture(&r.stencilTex)
 		}
 		if r.depthStencilTex.img != 0 || r.depthStencilTex.view != 0 || r.depthStencilTex.mem != 0 {
 			if !waited {
@@ -433,7 +431,7 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 				waited = true
 			}
 			extraReleased += r.depthStencilTex.byteSize
-			r.dev.destroyTexture(&r.cs, &r.depthStencilTex)
+			r.dev.destroyTexture(&r.depthStencilTex)
 		}
 	}
 	if tier == driver.ResidencyHidden || tier == driver.ResidencyLowMemory {
@@ -449,7 +447,7 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 				r.waitAllInFlightFences()
 				waited = true
 			}
-			extraReleased += r.tileCache.purge(&r.cs, r.dev, r.store)
+			extraReleased += r.tileCache.purge(r.dev, r.store)
 		}
 	}
 	waitFn := r.waitIdleFn
@@ -476,13 +474,13 @@ func (r *Renderer) Destroy() {
 		r.store.freeTexDescriptor(r.offscreenTex.descSet)
 		r.offscreenTex.descSet = 0
 	}
-	r.dev.destroyTexture(&r.cs, &r.offscreenTex)
-	r.dev.destroyTexture(&r.cs, &r.stencilTex)
-	r.dev.destroyTexture(&r.cs, &r.depthStencilTex)
+	r.dev.destroyTexture(&r.offscreenTex)
+	r.dev.destroyTexture(&r.stencilTex)
+	r.dev.destroyTexture(&r.depthStencilTex)
 	r.releaseBlurPyramid()
 	r.releaseAllPassRTs()
-	r.readbackBuf.destroy(&r.cs, r.dev)
-	r.tileCache.purge(&r.cs, r.dev, r.store)
+	r.readbackBuf.destroy(r.dev)
+	r.tileCache.purge(r.dev, r.store)
 	r.indirect.destroy(r.dev)
 	r.slabs.destroy()
 	if r.store != nil {
@@ -491,15 +489,15 @@ func (r *Renderer) Destroy() {
 	}
 	for i := range maxInFlight {
 		if r.inFlightFences[i] != 0 {
-			r.cs.call3NoPtr(r.dev.dp.destroyFence, r.dev.dev, uintptr(r.inFlightFences[i]), 0)
+			vkCall3NoPtr(r.dev.dp.destroyFence, r.dev.dev, uintptr(r.inFlightFences[i]), 0)
 			r.inFlightFences[i] = 0
 		}
 		if r.imgAvailSems[i] != 0 {
-			r.cs.call3NoPtr(r.dev.dp.destroySemaphore, r.dev.dev, uintptr(r.imgAvailSems[i]), 0)
+			vkCall3NoPtr(r.dev.dp.destroySemaphore, r.dev.dev, uintptr(r.imgAvailSems[i]), 0)
 			r.imgAvailSems[i] = 0
 		}
 		if r.cmdPools[i] != 0 {
-			r.cs.call3NoPtr(r.dev.dp.destroyCommandPool, r.dev.dev, uintptr(r.cmdPools[i]), 0)
+			vkCall3NoPtr(r.dev.dp.destroyCommandPool, r.dev.dev, uintptr(r.cmdPools[i]), 0)
 			r.cmdPools[i] = 0
 		}
 	}
@@ -529,7 +527,7 @@ func (r *Renderer) waitAllInFlightFences() {
 		}
 	}
 	if n > 0 {
-		if res := r.cs.call5(r.dev.dp.waitForFences, r.dev.dev, uintptr(n), uintptr(unsafe.Pointer(&fences[0])), uintptr(vkTrue), ^uintptr(0)); res == vkErrorDeviceLost {
+		if res := vkCall5(r.dev.dp.waitForFences, r.dev.dev, uintptr(n), uintptr(unsafe.Pointer(&fences[0])), uintptr(vkTrue), ^uintptr(0)); res == vkErrorDeviceLost {
 			r.dev.invalidateOnDeviceLost()
 		}
 		for j := 0; j < n; j++ {
@@ -546,7 +544,7 @@ func (r *Renderer) waitAllInFlightFences() {
 func (r *Renderer) ensureStencilAttachment() {
 	if r.stencilTex.img == 0 && r.width > 0 && r.height > 0 {
 		if st, ok := r.dev.createTexture2D(
-			&r.cs, uint32(r.width), uint32(r.height), r.dev.stencilFmt,
+			uint32(r.width), uint32(r.height), r.dev.stencilFmt,
 			vkImageUsageDepthStencilAttachmentBit|vkImageUsageTransientAttachmentBit,
 		); ok {
 			r.stencilTex = st
@@ -557,7 +555,7 @@ func (r *Renderer) ensureStencilAttachment() {
 func (r *Renderer) ensureDepthStencilAttachment() {
 	if r.depthStencilTex.img == 0 && r.width > 0 && r.height > 0 && r.dev.depthStencilFmt != 0 {
 		if ds, ok := r.dev.createTexture2D(
-			&r.cs, uint32(r.width), uint32(r.height), r.dev.depthStencilFmt,
+			uint32(r.width), uint32(r.height), r.dev.depthStencilFmt,
 			vkImageUsageDepthStencilAttachmentBit|vkImageUsageTransientAttachmentBit,
 		); ok {
 			r.depthStencilTex = ds

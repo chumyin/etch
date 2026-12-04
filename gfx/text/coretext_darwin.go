@@ -35,19 +35,21 @@ func newEngine() engine {
 func (e *coreText) concurrentRaster() bool { return true }
 
 // Core Foundation, Core Text and Core Graphics structs passed by value.
-type (
-	cfRange           struct{ location, length int }
-	cgPoint           struct{ x, y float64 }
-	cgSize            struct{ w, h float64 }
-	cgRect            struct{ x, y, w, h float64 }
-	cgAffineTransform struct{ a, b, c, d, tx, ty float64 }
+type cfRange struct{ location, length int }
 
-	ctParagraphStyleSetting struct {
-		spec  uint32
-		size  uintptr
-		value unsafe.Pointer
-	}
-)
+type cgPoint struct{ x, y float64 }
+
+type cgSize struct{ w, h float64 }
+
+type cgRect struct{ x, y, w, h float64 }
+
+type cgAffineTransform struct{ a, b, c, d, tx, ty float64 }
+
+type ctParagraphStyleSetting struct {
+	spec  uint32
+	size  uintptr
+	value unsafe.Pointer
+}
 
 const (
 	cfStringEncodingUTF8 = 0x08000100
@@ -71,80 +73,17 @@ const (
 )
 
 var ct struct {
-	// Core Foundation
-	release               func(obj uintptr)
-	retain                func(obj uintptr) uintptr
-	hash                  func(obj uintptr) uint
-	equal                 func(a, b uintptr) bool
-	stringWithCharacters  func(alloc uintptr, chars *uint16, n int) uintptr
-	stringWithBytes       func(alloc uintptr, bytes *byte, n int, encoding uint32, external bool) uintptr
-	stringGetLength       func(s uintptr) int
-	stringGetCharacters   func(s uintptr, r cfRange, out *uint16)
-	dictionaryCreate      func(alloc uintptr, keys, values *uintptr, n int, keyCallbacks, valueCallbacks uintptr) uintptr
-	dictionaryGetValue    func(d, key uintptr) uintptr
-	arrayGetCount         func(a uintptr) int
-	arrayGetValueAtIndex  func(a uintptr, i int) uintptr
-	setCreate             func(alloc uintptr, values *uintptr, n int, callbacks uintptr) uintptr
-	arrayCreate           func(alloc uintptr, values *uintptr, n int, callbacks uintptr) uintptr
-	numberCreate          func(alloc uintptr, typ int, value unsafe.Pointer) uintptr
-	numberGetValue        func(n uintptr, typ int, value unsafe.Pointer) bool
-	attributedString      func(alloc, str, attrs uintptr) uintptr
-	attributedMutable     func(alloc uintptr, max int, attributed uintptr) uintptr
-	attributedSubstring   func(alloc, attributed uintptr, r cfRange) uintptr
-	attributedSet         func(attributed uintptr, r cfRange, name, value uintptr)
-	dataCreate            func(alloc uintptr, bytes *byte, n int) uintptr
-	keyCallbacks          uintptr
-	valueCallbacks        uintptr
-	setCallbacks          uintptr
-	arrayCallbacks        uintptr
-	fontAttributeName     uintptr
-	paragraphStyleName    uintptr
-	familyNameAttribute   uintptr
-	traitsAttribute       uintptr
-	weightTrait           uintptr
-	symbolicTrait         uintptr
-	srgbName              uintptr
-	fontWithDescriptor    func(desc uintptr, size float64, matrix uintptr) uintptr
-	uiFontForLanguage     func(typ uint32, size float64, language uintptr) uintptr
-	fontWithTraits        func(font uintptr, size float64, matrix uintptr, value, mask uint32) uintptr
-	fontWithAttrs         func(font uintptr, size float64, matrix, desc uintptr) uintptr
-	descriptorWithAttrs   func(attrs uintptr) uintptr
-	descriptorMatching    func(desc, mandatory uintptr) uintptr
-	descriptorAttribute   func(desc, name uintptr) uintptr
-	descriptorsFromData   func(data uintptr) uintptr
-	availableFamilyNames  func() uintptr
-	fontGetAscent         func(font uintptr) float64
-	fontGetDescent        func(font uintptr) float64
-	fontGetLeading        func(font uintptr) float64
-	fontGetSize           func(font uintptr) float64
-	fontGetMatrix         func(font uintptr) cgAffineTransform
-	fontGetSymbolicTraits func(font uintptr) uint32
-	fontGetUnderlinePos   func(font uintptr) float64
-	fontGetUnderlineThick func(font uintptr) float64
-	fontGetXHeight        func(font uintptr) float64
-	fontGetCapHeight      func(font uintptr) float64
-	fontGetUnitsPerEm     func(font uintptr) uint32
-	fontCopyPostScript    func(font uintptr) uintptr
-	fontCopyTable         func(font uintptr, tag uint32, options uint32) uintptr
-	fontCreatePath        func(font uintptr, glyph uint16, matrix uintptr) uintptr
-	dataGetLength         func(data uintptr) int
-	dataGetBytePtr        func(data uintptr) *byte
-	fontGetBoundingRects  func(font uintptr, orientation uint32, glyphs *uint16, rects *cgRect, n int) cgRect
-	fontDrawGlyphs        func(font uintptr, glyphs *uint16, positions *cgPoint, n int, context uintptr)
-	paragraphStyleCreate  func(settings *ctParagraphStyleSetting, n int) uintptr
-	typesetterCreate      func(str uintptr) uintptr
-	suggestLineBreak      func(typesetter uintptr, start int, width float64) int
-	typesetterCreateLine  func(typesetter uintptr, r cfRange) uintptr
-	lineGetGlyphRuns      func(line uintptr) uintptr
-	lineGetStringRange    func(line uintptr) cfRange
-	runGetGlyphCount      func(run uintptr) int
-	runGetStringRange     func(run uintptr) cfRange
-	runGetStatus          func(run uintptr) uint32
-	runGetAttributes      func(run uintptr) uintptr
-	runGetGlyphs          func(run uintptr, r cfRange, out *uint16)
-	runGetPositions       func(run uintptr, r cfRange, out *cgPoint)
-	runGetAdvances        func(run uintptr, r cfRange, out *cgSize)
-	runGetStringIndices   func(run uintptr, r cfRange, out *int)
+	keyCallbacks        uintptr
+	valueCallbacks      uintptr
+	setCallbacks        uintptr
+	arrayCallbacks      uintptr
+	fontAttributeName   uintptr
+	paragraphStyleName  uintptr
+	familyNameAttribute uintptr
+	traitsAttribute     uintptr
+	weightTrait         uintptr
+	symbolicTrait       uintptr
+	srgbName            uintptr
 
 	// Optional: tracking (macOS 10.12) and OpenType features by tag
 	// (macOS 10.13).
@@ -155,29 +94,196 @@ var ct struct {
 	featureSettings uintptr
 	featureTag      uintptr
 	featureValue    uintptr
-
-	// Core Graphics
-	colorSpaceWithName      func(name uintptr) uintptr
-	colorSpaceDeviceRGB     func() uintptr
-	bitmapContextCreate     func(data unsafe.Pointer, w, h, bitsPerComponent, bytesPerRow int, space uintptr, info uint32) uintptr
-	contextRelease          func(ctx uintptr)
-	contextSaveGState       func(ctx uintptr)
-	contextRestoreGState    func(ctx uintptr)
-	contextAntialias        func(ctx uintptr, on bool)
-	contextSmoothFonts      func(ctx uintptr, on bool)
-	contextAllowSubpixelPos func(ctx uintptr, on bool)
-	contextSubpixelPos      func(ctx uintptr, on bool)
-	contextAllowQuantize    func(ctx uintptr, on bool)
-	contextQuantize         func(ctx uintptr, on bool)
-	contextScaleCTM         func(ctx uintptr, sx, sy float64)
-	contextSetFill          func(ctx uintptr, r, g, b, a float64)
-	pathApply               func(path, info, fn uintptr)
-	pathRelease             func(path uintptr)
-
-	// Objective-C
-	poolPush func() uintptr
-	poolPop  func(pool uintptr)
 }
+
+var ctSym struct {
+	release, retain, hash, equal                                                            uintptr
+	stringWithCharacters, stringWithBytes, stringGetLength, stringGetCharacters             uintptr
+	dictionaryCreate, dictionaryGetValue, arrayGetCount, arrayGetValueAtIndex               uintptr
+	setCreate, arrayCreate, numberCreate, numberGetValue                                    uintptr
+	attributedString, attributedMutable, attributedSubstring, attributedSet                 uintptr
+	dataCreate, dataGetLength, dataGetBytePtr                                               uintptr
+	fontWithDescriptor, uiFontForLanguage, fontWithTraits, fontWithAttrs                    uintptr
+	descriptorWithAttrs, descriptorMatching, descriptorAttribute, descriptorsFromData       uintptr
+	availableFamilyNames                                                                    uintptr
+	fontGetAscent, fontGetDescent, fontGetLeading, fontGetSize, fontGetMatrix               uintptr
+	fontGetSymbolicTraits, fontGetUnderlinePos, fontGetUnderlineThick                       uintptr
+	fontGetXHeight, fontGetCapHeight, fontGetUnitsPerEm                                     uintptr
+	fontCopyPostScript, fontCopyTable, fontCreatePath, fontGetBoundingRects, fontDrawGlyphs uintptr
+	paragraphStyleCreate, typesetterCreate, suggestLineBreak, typesetterCreateLine          uintptr
+	lineGetGlyphRuns, lineGetStringRange                                                    uintptr
+	runGetGlyphCount, runGetStringRange, runGetStatus, runGetAttributes                     uintptr
+	runGetGlyphs, runGetPositions, runGetAdvances, runGetStringIndices                      uintptr
+	colorSpaceWithName, colorSpaceDeviceRGB, bitmapContextCreate                            uintptr
+	contextRelease, contextSaveGState, contextRestoreGState                                 uintptr
+	contextAntialias, contextSmoothFonts, contextAllowSubpixelPos, contextSubpixelPos       uintptr
+	contextAllowQuantize, contextQuantize, contextScaleCTM, contextSetFill                  uintptr
+	pathApply, pathRelease, poolPush, poolPop                                               uintptr
+}
+
+//c0:c noreenter
+var (
+	//c0:fn ctSym.release
+	cfRelease func(obj uintptr)
+	//c0:fn ctSym.retain
+	cfRetain func(obj uintptr) uintptr
+	//c0:fn ctSym.hash
+	cfHash func(obj uintptr) uint
+	//c0:fn ctSym.equal
+	cfEqual func(a, b uintptr) bool
+	//c0:fn ctSym.stringWithCharacters
+	cfStringWithChars func(alloc uintptr, chars *uint16, n int) uintptr
+	//c0:fn ctSym.stringWithBytes
+	cfStringWithBytes func(alloc uintptr, bytes *byte, n int, encoding uint32, external bool) uintptr
+	//c0:fn ctSym.stringGetLength
+	cfStringGetLength func(s uintptr) int
+	//c0:fn ctSym.stringGetCharacters
+	cfStringGetChars func(s uintptr, r cfRange, out *uint16)
+	//c0:fn ctSym.dictionaryCreate
+	cfDictionaryCreate func(alloc uintptr, keys, values *uintptr, n int, keyCallbacks, valueCallbacks uintptr) uintptr
+	//c0:fn ctSym.dictionaryGetValue
+	cfDictionaryGetValue func(d, key uintptr) uintptr
+	//c0:fn ctSym.arrayGetCount
+	cfArrayGetCount func(a uintptr) int
+	//c0:fn ctSym.arrayGetValueAtIndex
+	cfArrayGetValueAtIndex func(a uintptr, i int) uintptr
+	//c0:fn ctSym.setCreate
+	cfSetCreate func(alloc uintptr, values *uintptr, n int, callbacks uintptr) uintptr
+	//c0:fn ctSym.arrayCreate
+	cfArrayCreate func(alloc uintptr, values *uintptr, n int, callbacks uintptr) uintptr
+	//c0:fn ctSym.numberCreate
+	cfNumberCreate func(alloc uintptr, typ int, value unsafe.Pointer) uintptr
+	//c0:fn ctSym.numberGetValue
+	cfNumberGetValue func(n uintptr, typ int, value unsafe.Pointer) bool
+	//c0:fn ctSym.attributedString
+	cfAttributedString func(alloc, str, attrs uintptr) uintptr
+	//c0:fn ctSym.attributedMutable
+	cfAttributedMutable func(alloc uintptr, max int, attributed uintptr) uintptr
+	//c0:fn ctSym.attributedSubstring
+	cfAttributedSubstring func(alloc, attributed uintptr, r cfRange) uintptr
+	//c0:fn ctSym.attributedSet
+	cfAttributedSet func(attributed uintptr, r cfRange, name, value uintptr)
+	//c0:fn ctSym.dataCreate
+	cfDataCreate func(alloc uintptr, bytes *byte, n int) uintptr
+	//c0:fn ctSym.dataGetLength
+	cfDataGetLength func(data uintptr) int
+	//c0:fn ctSym.dataGetBytePtr
+	cfDataGetBytePtr func(data uintptr) *byte
+	//c0:fn ctSym.fontWithDescriptor
+	ctFontWithDescriptor func(desc uintptr, size float64, matrix uintptr) uintptr
+	//c0:fn ctSym.uiFontForLanguage
+	ctUIFontForLanguage func(typ uint32, size float64, language uintptr) uintptr
+	//c0:fn ctSym.fontWithTraits
+	ctFontWithTraits func(font uintptr, size float64, matrix uintptr, value, mask uint32) uintptr
+	//c0:fn ctSym.fontWithAttrs
+	ctFontWithAttrs func(font uintptr, size float64, matrix, desc uintptr) uintptr
+	//c0:fn ctSym.descriptorWithAttrs
+	ctDescriptorWithAttrs func(attrs uintptr) uintptr
+	//c0:fn ctSym.descriptorMatching
+	ctDescriptorMatching func(desc, mandatory uintptr) uintptr
+	//c0:fn ctSym.descriptorAttribute
+	ctDescriptorAttribute func(desc, name uintptr) uintptr
+	//c0:fn ctSym.descriptorsFromData
+	ctDescriptorsFromData func(data uintptr) uintptr
+	//c0:fn ctSym.availableFamilyNames
+	ctAvailableFamilyNames func() uintptr
+	//c0:fn ctSym.fontGetAscent
+	ctFontGetAscent func(font uintptr) float64
+	//c0:fn ctSym.fontGetDescent
+	ctFontGetDescent func(font uintptr) float64
+	//c0:fn ctSym.fontGetLeading
+	ctFontGetLeading func(font uintptr) float64
+	//c0:fn ctSym.fontGetSize
+	ctFontGetSize func(font uintptr) float64
+	//c0:fn ctSym.fontGetMatrix
+	ctFontGetMatrix func(font uintptr) cgAffineTransform
+	//c0:fn ctSym.fontGetSymbolicTraits
+	ctFontGetSymbolicTraits func(font uintptr) uint32
+	//c0:fn ctSym.fontGetUnderlinePos
+	ctFontGetUnderlinePos func(font uintptr) float64
+	//c0:fn ctSym.fontGetUnderlineThick
+	ctFontGetUnderlineThick func(font uintptr) float64
+	//c0:fn ctSym.fontGetXHeight
+	ctFontGetXHeight func(font uintptr) float64
+	//c0:fn ctSym.fontGetCapHeight
+	ctFontGetCapHeight func(font uintptr) float64
+	//c0:fn ctSym.fontGetUnitsPerEm
+	ctFontGetUnitsPerEm func(font uintptr) uint32
+	//c0:fn ctSym.fontCopyPostScript
+	ctFontCopyPostScript func(font uintptr) uintptr
+	//c0:fn ctSym.fontCopyTable
+	ctFontCopyTable func(font uintptr, tag uint32, options uint32) uintptr
+	//c0:fn ctSym.fontCreatePath
+	ctFontCreatePath func(font uintptr, glyph uint16, matrix uintptr) uintptr
+	//c0:fn ctSym.fontGetBoundingRects
+	ctFontGetBoundingRects func(font uintptr, orientation uint32, glyphs *uint16, rects *cgRect, n int) cgRect
+	//c0:fn ctSym.fontDrawGlyphs
+	ctFontDrawGlyphs func(font uintptr, glyphs *uint16, positions *cgPoint, n int, context uintptr)
+	//c0:fn ctSym.paragraphStyleCreate
+	ctParagraphStyleCreate func(settings *ctParagraphStyleSetting, n int) uintptr
+	//c0:fn ctSym.typesetterCreate
+	ctTypesetterCreate func(str uintptr) uintptr
+	//c0:fn ctSym.suggestLineBreak
+	ctSuggestLineBreak func(typesetter uintptr, start int, width float64) int
+	//c0:fn ctSym.typesetterCreateLine
+	ctTypesetterCreateLine func(typesetter uintptr, r cfRange) uintptr
+	//c0:fn ctSym.lineGetGlyphRuns
+	ctLineGetGlyphRuns func(line uintptr) uintptr
+	//c0:fn ctSym.lineGetStringRange
+	ctLineGetStringRange func(line uintptr) cfRange
+	//c0:fn ctSym.runGetGlyphCount
+	ctRunGetGlyphCount func(run uintptr) int
+	//c0:fn ctSym.runGetStringRange
+	ctRunGetStringRange func(run uintptr) cfRange
+	//c0:fn ctSym.runGetStatus
+	ctRunGetStatus func(run uintptr) uint32
+	//c0:fn ctSym.runGetAttributes
+	ctRunGetAttributes func(run uintptr) uintptr
+	//c0:fn ctSym.runGetGlyphs
+	ctRunGetGlyphs func(run uintptr, r cfRange, out *uint16)
+	//c0:fn ctSym.runGetPositions
+	ctRunGetPositions func(run uintptr, r cfRange, out *cgPoint)
+	//c0:fn ctSym.runGetAdvances
+	ctRunGetAdvances func(run uintptr, r cfRange, out *cgSize)
+	//c0:fn ctSym.runGetStringIndices
+	ctRunGetStringIndices func(run uintptr, r cfRange, out *int)
+	//c0:fn ctSym.colorSpaceWithName
+	cgColorSpaceWithName func(name uintptr) uintptr
+	//c0:fn ctSym.colorSpaceDeviceRGB
+	cgColorSpaceDeviceRGB func() uintptr
+	//c0:fn ctSym.bitmapContextCreate
+	cgBitmapContextCreate func(data unsafe.Pointer, w, h, bitsPerComponent, bytesPerRow int, space uintptr, info uint32) uintptr
+	//c0:fn ctSym.contextRelease
+	cgContextRelease func(ctx uintptr)
+	//c0:fn ctSym.contextSaveGState
+	cgContextSaveGState func(ctx uintptr)
+	//c0:fn ctSym.contextRestoreGState
+	cgContextRestoreGState func(ctx uintptr)
+	//c0:fn ctSym.contextAntialias
+	cgContextAntialias func(ctx uintptr, on bool)
+	//c0:fn ctSym.contextSmoothFonts
+	cgContextSmoothFonts func(ctx uintptr, on bool)
+	//c0:fn ctSym.contextAllowSubpixelPos
+	cgContextAllowSubpixelPos func(ctx uintptr, on bool)
+	//c0:fn ctSym.contextSubpixelPos
+	cgContextSubpixelPos func(ctx uintptr, on bool)
+	//c0:fn ctSym.contextAllowQuantize
+	cgContextAllowQuantize func(ctx uintptr, on bool)
+	//c0:fn ctSym.contextQuantize
+	cgContextQuantize func(ctx uintptr, on bool)
+	//c0:fn ctSym.contextScaleCTM
+	cgContextScaleCTM func(ctx uintptr, sx, sy float64)
+	//c0:fn ctSym.contextSetFill
+	cgContextSetFill func(ctx uintptr, r, g, b, a float64)
+	//c0:fn ctSym.pathApply reenter
+	cgPathApply func(path, info, fn uintptr)
+	//c0:fn ctSym.pathRelease
+	cgPathRelease func(path uintptr)
+	//c0:fn ctSym.poolPush
+	objcPoolPush func() uintptr
+	//c0:fn ctSym.poolPop reenter
+	objcPoolPop func(pool uintptr)
+)
 
 func loadCoreText() error {
 	var missing []string
@@ -188,15 +294,6 @@ func loadCoreText() error {
 		}
 		return h
 	}
-	bind := func(lib uintptr, fn any, name string) {
-		sym, err := purego.Dlsym(lib, name)
-		if err != nil || sym == 0 {
-			missing = append(missing, name)
-			return
-		}
-		purego.RegisterFunc(fn, sym)
-	}
-	// Constants are pointers to CFStringRefs, or callback structs.
 	addr := func(lib uintptr, name string) uintptr {
 		sym, err := purego.Dlsym(lib, name)
 		if err != nil || sym == 0 {
@@ -221,12 +318,86 @@ func loadCoreText() error {
 	if len(missing) > 0 {
 		return fmt.Errorf("cannot load %s", strings.Join(missing, ", "))
 	}
-	bindDirect(cf, text, cg, objcLib, addr)
-	bind(cf, &ct.dataGetBytePtr, "CFDataGetBytePtr")
-	bind(text, &ct.fontGetUnderlinePos, "CTFontGetUnderlinePosition")
-	bind(text, &ct.fontGetUnderlineThick, "CTFontGetUnderlineThickness")
-	bind(text, &ct.fontGetXHeight, "CTFontGetXHeight")
-	bind(text, &ct.fontGetCapHeight, "CTFontGetCapHeight")
+
+	ctSym.release = addr(cf, "CFRelease")
+	ctSym.retain = addr(cf, "CFRetain")
+	ctSym.hash = addr(cf, "CFHash")
+	ctSym.equal = addr(cf, "CFEqual")
+	ctSym.stringWithCharacters = addr(cf, "CFStringCreateWithCharacters")
+	ctSym.stringWithBytes = addr(cf, "CFStringCreateWithBytes")
+	ctSym.stringGetLength = addr(cf, "CFStringGetLength")
+	ctSym.stringGetCharacters = addr(cf, "CFStringGetCharacters")
+	ctSym.dictionaryCreate = addr(cf, "CFDictionaryCreate")
+	ctSym.dictionaryGetValue = addr(cf, "CFDictionaryGetValue")
+	ctSym.arrayGetCount = addr(cf, "CFArrayGetCount")
+	ctSym.arrayGetValueAtIndex = addr(cf, "CFArrayGetValueAtIndex")
+	ctSym.setCreate = addr(cf, "CFSetCreate")
+	ctSym.arrayCreate = addr(cf, "CFArrayCreate")
+	ctSym.numberCreate = addr(cf, "CFNumberCreate")
+	ctSym.numberGetValue = addr(cf, "CFNumberGetValue")
+	ctSym.attributedString = addr(cf, "CFAttributedStringCreate")
+	ctSym.attributedMutable = addr(cf, "CFAttributedStringCreateMutableCopy")
+	ctSym.attributedSubstring = addr(cf, "CFAttributedStringCreateWithSubstring")
+	ctSym.attributedSet = addr(cf, "CFAttributedStringSetAttribute")
+	ctSym.dataCreate = addr(cf, "CFDataCreate")
+	ctSym.dataGetLength = addr(cf, "CFDataGetLength")
+	ctSym.dataGetBytePtr = addr(cf, "CFDataGetBytePtr")
+	ctSym.fontWithDescriptor = addr(text, "CTFontCreateWithFontDescriptor")
+	ctSym.uiFontForLanguage = addr(text, "CTFontCreateUIFontForLanguage")
+	ctSym.fontWithTraits = addr(text, "CTFontCreateCopyWithSymbolicTraits")
+	ctSym.fontWithAttrs = addr(text, "CTFontCreateCopyWithAttributes")
+	ctSym.descriptorWithAttrs = addr(text, "CTFontDescriptorCreateWithAttributes")
+	ctSym.descriptorMatching = addr(text, "CTFontDescriptorCreateMatchingFontDescriptor")
+	ctSym.descriptorAttribute = addr(text, "CTFontDescriptorCopyAttribute")
+	ctSym.availableFamilyNames = addr(text, "CTFontManagerCopyAvailableFontFamilyNames")
+	ctSym.fontGetAscent = addr(text, "CTFontGetAscent")
+	ctSym.fontGetDescent = addr(text, "CTFontGetDescent")
+	ctSym.fontGetLeading = addr(text, "CTFontGetLeading")
+	ctSym.fontGetSize = addr(text, "CTFontGetSize")
+	ctSym.fontGetMatrix = addr(text, "CTFontGetMatrix")
+	ctSym.fontGetSymbolicTraits = addr(text, "CTFontGetSymbolicTraits")
+	ctSym.fontGetUnderlinePos = addr(text, "CTFontGetUnderlinePosition")
+	ctSym.fontGetUnderlineThick = addr(text, "CTFontGetUnderlineThickness")
+	ctSym.fontGetXHeight = addr(text, "CTFontGetXHeight")
+	ctSym.fontGetCapHeight = addr(text, "CTFontGetCapHeight")
+	ctSym.fontGetUnitsPerEm = addr(text, "CTFontGetUnitsPerEm")
+	ctSym.fontCopyPostScript = addr(text, "CTFontCopyPostScriptName")
+	ctSym.fontCopyTable = addr(text, "CTFontCopyTable")
+	ctSym.fontCreatePath = addr(text, "CTFontCreatePathForGlyph")
+	ctSym.fontGetBoundingRects = addr(text, "CTFontGetBoundingRectsForGlyphs")
+	ctSym.fontDrawGlyphs = addr(text, "CTFontDrawGlyphs")
+	ctSym.paragraphStyleCreate = addr(text, "CTParagraphStyleCreate")
+	ctSym.typesetterCreate = addr(text, "CTTypesetterCreateWithAttributedString")
+	ctSym.suggestLineBreak = addr(text, "CTTypesetterSuggestLineBreak")
+	ctSym.typesetterCreateLine = addr(text, "CTTypesetterCreateLine")
+	ctSym.lineGetGlyphRuns = addr(text, "CTLineGetGlyphRuns")
+	ctSym.lineGetStringRange = addr(text, "CTLineGetStringRange")
+	ctSym.runGetGlyphCount = addr(text, "CTRunGetGlyphCount")
+	ctSym.runGetStringRange = addr(text, "CTRunGetStringRange")
+	ctSym.runGetStatus = addr(text, "CTRunGetStatus")
+	ctSym.runGetAttributes = addr(text, "CTRunGetAttributes")
+	ctSym.runGetGlyphs = addr(text, "CTRunGetGlyphs")
+	ctSym.runGetPositions = addr(text, "CTRunGetPositions")
+	ctSym.runGetAdvances = addr(text, "CTRunGetAdvances")
+	ctSym.runGetStringIndices = addr(text, "CTRunGetStringIndices")
+	ctSym.colorSpaceDeviceRGB = addr(cg, "CGColorSpaceCreateDeviceRGB")
+	ctSym.bitmapContextCreate = addr(cg, "CGBitmapContextCreate")
+	ctSym.contextRelease = addr(cg, "CGContextRelease")
+	ctSym.contextSaveGState = addr(cg, "CGContextSaveGState")
+	ctSym.contextRestoreGState = addr(cg, "CGContextRestoreGState")
+	ctSym.contextAntialias = addr(cg, "CGContextSetShouldAntialias")
+	ctSym.contextSmoothFonts = addr(cg, "CGContextSetShouldSmoothFonts")
+	ctSym.contextAllowSubpixelPos = addr(cg, "CGContextSetAllowsFontSubpixelPositioning")
+	ctSym.contextSubpixelPos = addr(cg, "CGContextSetShouldSubpixelPositionFonts")
+	ctSym.contextAllowQuantize = addr(cg, "CGContextSetAllowsFontSubpixelQuantization")
+	ctSym.contextQuantize = addr(cg, "CGContextSetShouldSubpixelQuantizeFonts")
+	ctSym.contextScaleCTM = addr(cg, "CGContextScaleCTM")
+	ctSym.contextSetFill = addr(cg, "CGContextSetRGBFillColor")
+	ctSym.pathApply = addr(cg, "CGPathApply")
+	ctSym.pathRelease = addr(cg, "CGPathRelease")
+	ctSym.poolPush = addr(objcLib, "objc_autoreleasePoolPush")
+	ctSym.poolPop = addr(objcLib, "objc_autoreleasePoolPop")
+
 	ct.keyCallbacks = addr(cf, "kCFTypeDictionaryKeyCallBacks")
 	ct.valueCallbacks = addr(cf, "kCFTypeDictionaryValueCallBacks")
 	ct.setCallbacks = addr(cf, "kCFTypeSetCallBacks")
@@ -237,22 +408,10 @@ func loadCoreText() error {
 	ct.traitsAttribute = value(text, "kCTFontTraitsAttribute")
 	ct.weightTrait = value(text, "kCTFontWeightTrait")
 	ct.symbolicTrait = value(text, "kCTFontSymbolicTrait")
-	bind(text, &ct.fontWithDescriptor, "CTFontCreateWithFontDescriptor")
-	bind(text, &ct.uiFontForLanguage, "CTFontCreateUIFontForLanguage")
-	bind(text, &ct.fontWithTraits, "CTFontCreateCopyWithSymbolicTraits")
-	bind(text, &ct.fontWithAttrs, "CTFontCreateCopyWithAttributes")
-	bind(text, &ct.fontGetAscent, "CTFontGetAscent")
-	bind(text, &ct.fontGetDescent, "CTFontGetDescent")
-	bind(text, &ct.fontGetLeading, "CTFontGetLeading")
-	bind(text, &ct.fontGetSize, "CTFontGetSize")
-	bind(text, &ct.fontGetMatrix, "CTFontGetMatrix")
-	bind(text, &ct.fontGetBoundingRects, "CTFontGetBoundingRectsForGlyphs")
-	bind(text, &ct.suggestLineBreak, "CTTypesetterSuggestLineBreak")
-	bind(cg, &ct.contextScaleCTM, "CGContextScaleCTM")
-	bind(cg, &ct.contextSetFill, "CGContextSetRGBFillColor")
 	if len(missing) > 0 {
 		return fmt.Errorf("missing %s", strings.Join(missing, ", "))
 	}
+
 	optional := func(lib uintptr, name string) uintptr {
 		if p, err := purego.Dlsym(lib, name); err == nil && p != 0 {
 			return **(**uintptr)(unsafe.Pointer(&p))
@@ -269,216 +428,15 @@ func loadCoreText() error {
 	initDelegates(text, optional)
 	// Optional: adding fonts from memory (macOS 10.13), sRGB by name.
 	if sym, err := purego.Dlsym(text, "CTFontManagerCreateFontDescriptorsFromData"); err == nil && sym != 0 {
-		purego.RegisterFunc(&ct.descriptorsFromData, sym)
+		ctSym.descriptorsFromData = sym
 	}
 	if sym, err := purego.Dlsym(cg, "CGColorSpaceCreateWithName"); err == nil && sym != 0 {
-		purego.RegisterFunc(&ct.colorSpaceWithName, sym)
+		ctSym.colorSpaceWithName = sym
 		if p, err := purego.Dlsym(cg, "kCGColorSpaceSRGB"); err == nil && p != 0 {
 			ct.srgbName = **(**uintptr)(unsafe.Pointer(&p))
 		}
 	}
 	return nil
-}
-
-// bindDirect binds the functions of Core Foundation, Core Text, Core Graphics
-// and libobjc that take only integers, pointers, booleans, and CFRanges so
-// they call through purego.SyscallN (one allocation instead of RegisterFunc's
-// reflection overhead). Functions taking or returning floats/structs stay on
-// RegisterFunc so FP register ABIs are preserved.
-func bindDirect(cf, text, cg, objcLib uintptr, addr func(lib uintptr, name string) uintptr) {
-	void1 := func(lib uintptr, name string) func(uintptr) {
-		fn := addr(lib, name)
-		return func(a uintptr) { purego.SyscallN(fn, a) }
-	}
-	ptr0 := func(lib uintptr, name string) func() uintptr {
-		fn := addr(lib, name)
-		return func() uintptr { r, _, _ := purego.SyscallN(fn); return r }
-	}
-	ptr1 := func(lib uintptr, name string) func(uintptr) uintptr {
-		fn := addr(lib, name)
-		return func(a uintptr) uintptr { r, _, _ := purego.SyscallN(fn, a); return r }
-	}
-	ptr2 := func(lib uintptr, name string) func(uintptr, uintptr) uintptr {
-		fn := addr(lib, name)
-		return func(a, b uintptr) uintptr { r, _, _ := purego.SyscallN(fn, a, b); return r }
-	}
-	boolSetter := func(lib uintptr, name string) func(uintptr, bool) {
-		fn := addr(lib, name)
-		return func(a uintptr, on bool) {
-			var v uintptr
-			if on {
-				v = 1
-			}
-			purego.SyscallN(fn, a, v)
-		}
-	}
-
-	ct.release = void1(cf, "CFRelease")
-	ct.retain = ptr1(cf, "CFRetain")
-	hash, equal := addr(cf, "CFHash"), addr(cf, "CFEqual")
-	ct.hash = func(obj uintptr) uint { r, _, _ := purego.SyscallN(hash, obj); return uint(r) }
-	ct.equal = func(a, b uintptr) bool { r, _, _ := purego.SyscallN(equal, a, b); return uint8(r) != 0 }
-	stringWithCharacters := addr(cf, "CFStringCreateWithCharacters")
-	ct.stringWithCharacters = func(alloc uintptr, chars *uint16, n int) uintptr {
-		r, _, _ := purego.SyscallN(stringWithCharacters, alloc, uintptr(unsafe.Pointer(chars)), uintptr(n))
-		return r
-	}
-	stringWithBytes := addr(cf, "CFStringCreateWithBytes")
-	ct.stringWithBytes = func(alloc uintptr, bytes *byte, n int, encoding uint32, external bool) uintptr {
-		var ext uintptr
-		if external {
-			ext = 1
-		}
-		r, _, _ := purego.SyscallN(stringWithBytes, alloc, uintptr(unsafe.Pointer(bytes)), uintptr(n), uintptr(encoding), ext)
-		return r
-	}
-	stringGetLength := addr(cf, "CFStringGetLength")
-	ct.stringGetLength = func(s uintptr) int { r, _, _ := purego.SyscallN(stringGetLength, s); return int(r) }
-	stringGetCharacters := addr(cf, "CFStringGetCharacters")
-	ct.stringGetCharacters = func(s uintptr, r cfRange, out *uint16) {
-		purego.SyscallN(stringGetCharacters, s, uintptr(r.location), uintptr(r.length), uintptr(unsafe.Pointer(out)))
-	}
-	dictionaryCreate := addr(cf, "CFDictionaryCreate")
-	ct.dictionaryCreate = func(alloc uintptr, keys, values *uintptr, n int, keyCallbacks, valueCallbacks uintptr) uintptr {
-		r, _, _ := purego.SyscallN(dictionaryCreate, alloc, uintptr(unsafe.Pointer(keys)), uintptr(unsafe.Pointer(values)), uintptr(n), keyCallbacks, valueCallbacks)
-		return r
-	}
-	ct.dictionaryGetValue = ptr2(cf, "CFDictionaryGetValue")
-	arrayGetCount, arrayGetValueAtIndex := addr(cf, "CFArrayGetCount"), addr(cf, "CFArrayGetValueAtIndex")
-	ct.arrayGetCount = func(a uintptr) int { r, _, _ := purego.SyscallN(arrayGetCount, a); return int(r) }
-	ct.arrayGetValueAtIndex = func(a uintptr, i int) uintptr {
-		r, _, _ := purego.SyscallN(arrayGetValueAtIndex, a, uintptr(i))
-		return r
-	}
-	setCreate, arrayCreate := addr(cf, "CFSetCreate"), addr(cf, "CFArrayCreate")
-	ct.setCreate = func(alloc uintptr, values *uintptr, n int, callbacks uintptr) uintptr {
-		r, _, _ := purego.SyscallN(setCreate, alloc, uintptr(unsafe.Pointer(values)), uintptr(n), callbacks)
-		return r
-	}
-	ct.arrayCreate = func(alloc uintptr, values *uintptr, n int, callbacks uintptr) uintptr {
-		r, _, _ := purego.SyscallN(arrayCreate, alloc, uintptr(unsafe.Pointer(values)), uintptr(n), callbacks)
-		return r
-	}
-	numberCreate, numberGetValue := addr(cf, "CFNumberCreate"), addr(cf, "CFNumberGetValue")
-	ct.numberCreate = func(alloc uintptr, typ int, value unsafe.Pointer) uintptr {
-		r, _, _ := purego.SyscallN(numberCreate, alloc, uintptr(typ), uintptr(value))
-		return r
-	}
-	ct.numberGetValue = func(n uintptr, typ int, value unsafe.Pointer) bool {
-		r, _, _ := purego.SyscallN(numberGetValue, n, uintptr(typ), uintptr(value))
-		return uint8(r) != 0
-	}
-	dataCreate, dataGetLength := addr(cf, "CFDataCreate"), addr(cf, "CFDataGetLength")
-	ct.dataCreate = func(alloc uintptr, bytes *byte, n int) uintptr {
-		r, _, _ := purego.SyscallN(dataCreate, alloc, uintptr(unsafe.Pointer(bytes)), uintptr(n))
-		return r
-	}
-	ct.dataGetLength = func(data uintptr) int { r, _, _ := purego.SyscallN(dataGetLength, data); return int(r) }
-	attributedString, attributedMutable := addr(cf, "CFAttributedStringCreate"), addr(cf, "CFAttributedStringCreateMutableCopy")
-	attributedSet := addr(cf, "CFAttributedStringSetAttribute")
-	ct.attributedString = func(alloc, str, attrs uintptr) uintptr {
-		r, _, _ := purego.SyscallN(attributedString, alloc, str, attrs)
-		return r
-	}
-	ct.attributedMutable = func(alloc uintptr, max int, attributed uintptr) uintptr {
-		r, _, _ := purego.SyscallN(attributedMutable, alloc, uintptr(max), attributed)
-		return r
-	}
-	attributedSubstring := addr(cf, "CFAttributedStringCreateWithSubstring")
-	ct.attributedSubstring = func(alloc, attributed uintptr, r cfRange) uintptr {
-		s, _, _ := purego.SyscallN(attributedSubstring, alloc, attributed, uintptr(r.location), uintptr(r.length))
-		return s
-	}
-	ct.attributedSet = func(attributed uintptr, r cfRange, name, value uintptr) {
-		purego.SyscallN(attributedSet, attributed, uintptr(r.location), uintptr(r.length), name, value)
-	}
-	ct.availableFamilyNames = ptr0(text, "CTFontManagerCopyAvailableFontFamilyNames")
-	ct.descriptorWithAttrs = ptr1(text, "CTFontDescriptorCreateWithAttributes")
-	ct.descriptorMatching = ptr2(text, "CTFontDescriptorCreateMatchingFontDescriptor")
-	ct.descriptorAttribute = ptr2(text, "CTFontDescriptorCopyAttribute")
-	fontGetSymbolicTraits, fontGetUnitsPerEm := addr(text, "CTFontGetSymbolicTraits"), addr(text, "CTFontGetUnitsPerEm")
-	ct.fontGetSymbolicTraits = func(font uintptr) uint32 {
-		r, _, _ := purego.SyscallN(fontGetSymbolicTraits, font)
-		return uint32(r)
-	}
-	ct.fontGetUnitsPerEm = func(font uintptr) uint32 {
-		r, _, _ := purego.SyscallN(fontGetUnitsPerEm, font)
-		return uint32(r)
-	}
-	fontCopyTable, fontCreatePath := addr(text, "CTFontCopyTable"), addr(text, "CTFontCreatePathForGlyph")
-	ct.fontCopyPostScript = ptr1(text, "CTFontCopyPostScriptName")
-	ct.fontCopyTable = func(font uintptr, tag uint32, options uint32) uintptr {
-		r, _, _ := purego.SyscallN(fontCopyTable, font, uintptr(tag), uintptr(options))
-		return r
-	}
-	ct.fontCreatePath = func(font uintptr, glyph uint16, matrix uintptr) uintptr {
-		r, _, _ := purego.SyscallN(fontCreatePath, font, uintptr(glyph), matrix)
-		return r
-	}
-	fontDrawGlyphs := addr(text, "CTFontDrawGlyphs")
-	ct.fontDrawGlyphs = func(font uintptr, glyphs *uint16, positions *cgPoint, n int, context uintptr) {
-		purego.SyscallN(fontDrawGlyphs, font, uintptr(unsafe.Pointer(glyphs)), uintptr(unsafe.Pointer(positions)), uintptr(n), context)
-	}
-	paragraphStyleCreate := addr(text, "CTParagraphStyleCreate")
-	ct.paragraphStyleCreate = func(settings *ctParagraphStyleSetting, n int) uintptr {
-		r, _, _ := purego.SyscallN(paragraphStyleCreate, uintptr(unsafe.Pointer(settings)), uintptr(n))
-		return r
-	}
-	ct.typesetterCreate = ptr1(text, "CTTypesetterCreateWithAttributedString")
-	typesetterCreateLine := addr(text, "CTTypesetterCreateLine")
-	ct.typesetterCreateLine = func(typesetter uintptr, r cfRange) uintptr {
-		line, _, _ := purego.SyscallN(typesetterCreateLine, typesetter, uintptr(r.location), uintptr(r.length))
-		return line
-	}
-	ct.lineGetGlyphRuns = ptr1(text, "CTLineGetGlyphRuns")
-	lineGetStringRange := addr(text, "CTLineGetStringRange")
-	ct.lineGetStringRange = func(line uintptr) cfRange {
-		loc, n, _ := purego.SyscallN(lineGetStringRange, line)
-		return cfRange{int(loc), int(n)}
-	}
-	runGetGlyphCount, runGetStringRange := addr(text, "CTRunGetGlyphCount"), addr(text, "CTRunGetStringRange")
-	runGetStatus := addr(text, "CTRunGetStatus")
-	ct.runGetGlyphCount = func(run uintptr) int { r, _, _ := purego.SyscallN(runGetGlyphCount, run); return int(r) }
-	ct.runGetStringRange = func(run uintptr) cfRange {
-		loc, n, _ := purego.SyscallN(runGetStringRange, run)
-		return cfRange{int(loc), int(n)}
-	}
-	ct.runGetStatus = func(run uintptr) uint32 { r, _, _ := purego.SyscallN(runGetStatus, run); return uint32(r) }
-	ct.runGetAttributes = ptr1(text, "CTRunGetAttributes")
-	runGetGlyphs, runGetPositions := addr(text, "CTRunGetGlyphs"), addr(text, "CTRunGetPositions")
-	runGetAdvances, runGetStringIndices := addr(text, "CTRunGetAdvances"), addr(text, "CTRunGetStringIndices")
-	ct.runGetGlyphs = func(run uintptr, r cfRange, out *uint16) {
-		purego.SyscallN(runGetGlyphs, run, uintptr(r.location), uintptr(r.length), uintptr(unsafe.Pointer(out)))
-	}
-	ct.runGetPositions = func(run uintptr, r cfRange, out *cgPoint) {
-		purego.SyscallN(runGetPositions, run, uintptr(r.location), uintptr(r.length), uintptr(unsafe.Pointer(out)))
-	}
-	ct.runGetAdvances = func(run uintptr, r cfRange, out *cgSize) {
-		purego.SyscallN(runGetAdvances, run, uintptr(r.location), uintptr(r.length), uintptr(unsafe.Pointer(out)))
-	}
-	ct.runGetStringIndices = func(run uintptr, r cfRange, out *int) {
-		purego.SyscallN(runGetStringIndices, run, uintptr(r.location), uintptr(r.length), uintptr(unsafe.Pointer(out)))
-	}
-	ct.colorSpaceDeviceRGB = ptr0(cg, "CGColorSpaceCreateDeviceRGB")
-	bitmapContextCreate := addr(cg, "CGBitmapContextCreate")
-	ct.bitmapContextCreate = func(data unsafe.Pointer, w, h, bitsPerComponent, bytesPerRow int, space uintptr, info uint32) uintptr {
-		r, _, _ := purego.SyscallN(bitmapContextCreate, uintptr(data), uintptr(w), uintptr(h), uintptr(bitsPerComponent), uintptr(bytesPerRow), space, uintptr(info))
-		return r
-	}
-	ct.contextRelease = void1(cg, "CGContextRelease")
-	ct.contextSaveGState = void1(cg, "CGContextSaveGState")
-	ct.contextRestoreGState = void1(cg, "CGContextRestoreGState")
-	ct.contextAntialias = boolSetter(cg, "CGContextSetShouldAntialias")
-	ct.contextSmoothFonts = boolSetter(cg, "CGContextSetShouldSmoothFonts")
-	ct.contextAllowSubpixelPos = boolSetter(cg, "CGContextSetAllowsFontSubpixelPositioning")
-	ct.contextSubpixelPos = boolSetter(cg, "CGContextSetShouldSubpixelPositionFonts")
-	ct.contextAllowQuantize = boolSetter(cg, "CGContextSetAllowsFontSubpixelQuantization")
-	ct.contextQuantize = boolSetter(cg, "CGContextSetShouldSubpixelQuantizeFonts")
-	pathApply := addr(cg, "CGPathApply")
-	ct.pathApply = func(path, info, fn uintptr) { purego.SyscallN(pathApply, path, info, fn) }
-	ct.pathRelease = void1(cg, "CGPathRelease")
-	ct.poolPush = ptr0(objcLib, "objc_autoreleasePoolPush")
-	ct.poolPop = void1(objcLib, "objc_autoreleasePoolPop")
 }
 
 type coreText struct {
@@ -601,14 +559,14 @@ func newCoreText() (*coreText, error) {
 	for i, dir := range [2]int8{0, 1} { // kCTWritingDirectionLeftToRight, RightToLeft
 		d := dir
 		s := ctParagraphStyleSetting{spec: ctBaseWritingDirectionSpec, size: 1, value: unsafe.Pointer(&d)}
-		e.styles[i] = ct.paragraphStyleCreate(&s, 1)
+		e.styles[i] = ctParagraphStyleCreate(&s, 1)
 		runtime.KeepAlive(&d)
 	}
-	if ct.colorSpaceWithName != nil && ct.srgbName != 0 {
-		e.srgb = ct.colorSpaceWithName(ct.srgbName)
+	if ctSym.colorSpaceWithName != 0 && ct.srgbName != 0 {
+		e.srgb = cgColorSpaceWithName(ct.srgbName)
 	}
 	if e.srgb == 0 {
-		e.srgb = ct.colorSpaceDeviceRGB()
+		e.srgb = cgColorSpaceDeviceRGB()
 	}
 	// iOS smooths no text: it draws glyphs as Core Graphics does.
 	e.smooth = runtime.GOOS != "ios" && fontSmoothing()
@@ -621,15 +579,15 @@ func newCoreText() (*coreText, error) {
 func fontSmoothing() bool {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	pool := ct.poolPush()
-	defer ct.poolPop(pool)
+	pool := objcPoolPush()
+	defer objcPoolPop(pool)
 	cls := objc.ID(objc.GetClass("NSUserDefaults"))
 	if cls == 0 {
 		return true
 	}
 	defaults := cls.Send(objc.RegisterName("standardUserDefaults"))
 	key := cfString("AppleFontSmoothing")
-	defer ct.release(key)
+	defer cfRelease(key)
 	if defaults.Send(objc.RegisterName("objectForKey:"), key) == 0 {
 		return true
 	}
@@ -638,26 +596,26 @@ func fontSmoothing() bool {
 
 func cfString(s string) uintptr {
 	if s == "" {
-		return ct.stringWithBytes(0, nil, 0, cfStringEncodingUTF8, false)
+		return cfStringWithBytes(0, nil, 0, cfStringEncodingUTF8, false)
 	}
 	p := unsafe.StringData(s)
-	cf := ct.stringWithBytes(0, p, len(s), cfStringEncodingUTF8, false)
+	cf := cfStringWithBytes(0, p, len(s), cfStringEncodingUTF8, false)
 	runtime.KeepAlive(s)
 	return cf
 }
 
 func goString(s uintptr) string {
-	n := ct.stringGetLength(s)
+	n := cfStringGetLength(s)
 	if n <= 0 {
 		return ""
 	}
 	buf := make([]uint16, n)
-	ct.stringGetCharacters(s, cfRange{0, n}, &buf[0])
+	cfStringGetChars(s, cfRange{0, n}, &buf[0])
 	return string(utf16.Decode(buf))
 }
 
 func cfDictionary(keys, values []uintptr) uintptr {
-	return ct.dictionaryCreate(0, &keys[0], &values[0], len(keys), ct.keyCallbacks, ct.valueCallbacks)
+	return cfDictionaryCreate(0, &keys[0], &values[0], len(keys), ct.keyCallbacks, ct.valueCallbacks)
 }
 
-func cfFloat(v float64) uintptr { return ct.numberCreate(0, cfNumberFloat64Type, unsafe.Pointer(&v)) }
+func cfFloat(v float64) uintptr { return cfNumberCreate(0, cfNumberFloat64Type, unsafe.Pointer(&v)) }

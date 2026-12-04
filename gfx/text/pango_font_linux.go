@@ -162,7 +162,7 @@ func (e *pangoEngine) font(style Style) *Font {
 		return nil
 	}
 	f := e.fontOf(font)
-	pangoLib.gObjectUnref(font)
+	gObjectUnref(font)
 	return f
 }
 
@@ -656,7 +656,7 @@ func (e *pangoEngine) forgetFonts() {
 }
 
 // releaseFonts releases the Pango fonts of the Fonts nothing refers to.
-func (e *pangoEngine) releaseFonts() { e.releaseDead(pangoLib.gObjectUnref) }
+func (e *pangoEngine) releaseFonts() { e.releaseDead(gObjectUnref) }
 
 // close releases what the engine holds of Pango and cairo once its System
 // is unreachable (engineCloser): its cairo fonts, its Pango fonts, its
@@ -667,7 +667,7 @@ func (e *pangoEngine) releaseFonts() { e.releaseDead(pangoLib.gObjectUnref) }
 func (e *pangoEngine) close() {
 	l := &pangoLib
 	e.forgetFonts()
-	e.closeFonts(l.gObjectUnref)
+	e.closeFonts(gObjectUnref)
 	if e.scratchSurf != 0 {
 		l.cairoSurfaceDestroy(e.scratchSurf)
 		e.scratchSurf = 0
@@ -681,7 +681,7 @@ func (e *pangoEngine) close() {
 		l.descFree(d)
 	}
 	clear(e.descs)
-	l.gObjectUnref(e.context)
-	l.gObjectUnref(e.fontMap)
+	gObjectUnref(e.context)
+	gObjectUnref(e.fontMap)
 	e.context, e.fontMap = 0, 0
 }

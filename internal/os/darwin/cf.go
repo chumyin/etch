@@ -9,39 +9,82 @@ import (
 )
 
 var (
-	cfRunLoopGetMain      func() uintptr
+	symCFRunLoopGetMain                  uintptr
+	symCFRunLoopSourceCreate             uintptr
+	symCFRunLoopAddSource                uintptr
+	symCFRunLoopSourceSignal             uintptr
+	symCFRunLoopWakeUp                   uintptr
+	symCFRelease                         uintptr
+	kCFRunLoopCommonModes                uintptr
+	symLSSetDefaultHandlerForURLScheme   uintptr
+	symLSCopyDefaultHandlerForURLScheme  uintptr
+	symIOPSCopyPowerSourcesInfo          uintptr
+	symIOPSGetProvidingPowerSourceType   uintptr
+	symCGEventSourceSecondsSinceLastType uintptr
+	symCGEventGetLocation                uintptr
+	symCGDisplayIsBuiltin                uintptr
+	symCGDisplayRotation                 uintptr
+	symNSBeep                            uintptr
+	symGetApplicationEventTarget         uintptr
+	symRegisterEventHotKey               uintptr
+	symUnregisterEventHotKey             uintptr
+	symInstallEventHandler               uintptr
+	symGetEventParameter                 uintptr
+)
+
+//c0:c noreenter
+var (
+	//c0:fn symCFRunLoopGetMain
+	cfRunLoopGetMain func() uintptr
+	//c0:fn symCFRunLoopSourceCreate
 	cfRunLoopSourceCreate func(alloc uintptr, order int, ctx unsafe.Pointer) uintptr
-	cfRunLoopAddSource    func(rl, src, mode uintptr)
-	cfRelease             func(obj uintptr)
-	kCFRunLoopCommonModes uintptr
+	//c0:fn symCFRunLoopAddSource
+	cfRunLoopAddSource func(rl, src, mode uintptr)
+	//c0:fn symCFRunLoopSourceSignal
+	cfRunLoopSourceSignal func(src uintptr)
+	//c0:fn symCFRunLoopWakeUp
+	cfRunLoopWakeUp func(rl uintptr)
+	//c0:fn symCFRelease reenter
+	cfRelease func(obj uintptr)
 
 	// LaunchServices.
-	lsSetDefaultHandlerForURLScheme  func(scheme, bundleID id) int32
+	//c0:fn symLSSetDefaultHandlerForURLScheme
+	lsSetDefaultHandlerForURLScheme func(scheme, bundleID id) int32
+	//c0:fn symLSCopyDefaultHandlerForURLScheme
 	lsCopyDefaultHandlerForURLScheme func(scheme id) id
 
 	// Power.
-	iopsCopyPowerSourcesInfo          func() uintptr
-	iopsGetProvidingPowerSourceType   func(snapshot uintptr) id
+	//c0:fn symIOPSCopyPowerSourcesInfo
+	iopsCopyPowerSourcesInfo func() uintptr
+	//c0:fn symIOPSGetProvidingPowerSourceType
+	iopsGetProvidingPowerSourceType func(snapshot uintptr) id
+	//c0:fn symCGEventSourceSecondsSinceLastType
 	cgEventSourceSecondsSinceLastType func(state int32, eventType uint32) float64
 
 	// cgEventGetLocation is CGEventGetLocation: where an event happened,
 	// in the display space of Core Graphics.
+	//c0:fn symCGEventGetLocation
 	cgEventGetLocation func(event uintptr) NSPoint
 
+	//c0:fn symCGDisplayIsBuiltin
 	cgDisplayIsBuiltin func(display uint32) bool
-	cgDisplayRotation  func(display uint32) float64
-	nsBeep             func()
+	//c0:fn symCGDisplayRotation
+	cgDisplayRotation func(display uint32) float64
+	//c0:fn symNSBeep
+	nsBeep func()
 
 	// Carbon hot keys.
+	//c0:fn symGetApplicationEventTarget
 	getApplicationEventTarget func() uintptr
-	registerEventHotKey       func(keyCode, modifiers uint32, hotKeyID eventHotKeyID, target uintptr, options uint32, outRef *uintptr) int32
-	unregisterEventHotKey     func(ref uintptr) int32
-	installEventHandler       func(target, handler uintptr, numTypes uint32, list *eventTypeSpec, userData uintptr, outRef *uintptr) int32
-	getEventParameter         func(event uintptr, name, typ uint32, outType uintptr, size uintptr, outSize uintptr, data unsafe.Pointer) int32
+	//c0:fn symRegisterEventHotKey
+	registerEventHotKey func(keyCode, modifiers uint32, hotKeyID eventHotKeyID, target uintptr, options uint32, outRef *uintptr) int32
+	//c0:fn symUnregisterEventHotKey
+	unregisterEventHotKey func(ref uintptr) int32
+	//c0:fn symInstallEventHandler
+	installEventHandler func(target, handler uintptr, numTypes uint32, list *eventTypeSpec, userData uintptr, outRef *uintptr) int32
+	//c0:fn symGetEventParameter
+	getEventParameter func(event uintptr, name, typ uint32, outType uintptr, size uintptr, outSize uintptr, data unsafe.Pointer) int32
 )
-
-// Called by address on every Signal, like the hot functions of objc.go.
-var cfRunLoopSourceSignalFn, cfRunLoopWakeUpFn uintptr
 
 type eventHotKeyID struct {
 	Signature uint32
@@ -54,37 +97,37 @@ type eventTypeSpec struct {
 }
 
 func loadCF() {
-	purego.RegisterLibFunc(&cfRunLoopGetMain, libCF, "CFRunLoopGetMain")
-	purego.RegisterLibFunc(&cfRunLoopSourceCreate, libCF, "CFRunLoopSourceCreate")
-	purego.RegisterLibFunc(&cfRunLoopAddSource, libCF, "CFRunLoopAddSource")
-	cfRunLoopSourceSignalFn = mustDlsym(libCF, "CFRunLoopSourceSignal")
-	cfRunLoopWakeUpFn = mustDlsym(libCF, "CFRunLoopWakeUp")
-	purego.RegisterLibFunc(&cfRelease, libCF, "CFRelease")
-	p, err := purego.Dlsym(libCF, "kCFRunLoopCommonModes")
-	if err != nil {
-		panic(err)
-	}
+	symCFRunLoopGetMain = mustDlsym(libCF, "CFRunLoopGetMain")
+	symCFRunLoopSourceCreate = mustDlsym(libCF, "CFRunLoopSourceCreate")
+	symCFRunLoopAddSource = mustDlsym(libCF, "CFRunLoopAddSource")
+	symCFRunLoopSourceSignal = mustDlsym(libCF, "CFRunLoopSourceSignal")
+	symCFRunLoopWakeUp = mustDlsym(libCF, "CFRunLoopWakeUp")
+	symCFRelease = mustDlsym(libCF, "CFRelease")
+	p := mustDlsym(libCF, "kCFRunLoopCommonModes")
 	kCFRunLoopCommonModes = **(**uintptr)(unsafe.Pointer(&p))
 
-	purego.RegisterLibFunc(&lsSetDefaultHandlerForURLScheme, libCoreServices, "LSSetDefaultHandlerForURLScheme")
-	purego.RegisterLibFunc(&lsCopyDefaultHandlerForURLScheme, libCoreServices, "LSCopyDefaultHandlerForURLScheme")
+	symLSSetDefaultHandlerForURLScheme = mustDlsym(libCoreServices, "LSSetDefaultHandlerForURLScheme")
+	symLSCopyDefaultHandlerForURLScheme = mustDlsym(libCoreServices, "LSCopyDefaultHandlerForURLScheme")
 
 	if iokit, err := purego.Dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", purego.RTLD_GLOBAL|purego.RTLD_NOW); err == nil {
-		purego.RegisterLibFunc(&iopsCopyPowerSourcesInfo, iokit, "IOPSCopyPowerSourcesInfo")
-		purego.RegisterLibFunc(&iopsGetProvidingPowerSourceType, iokit, "IOPSGetProvidingPowerSourceType")
+		if a, err := purego.Dlsym(iokit, "IOPSCopyPowerSourcesInfo"); err == nil && a != 0 {
+			symIOPSCopyPowerSourcesInfo = a
+		}
+		if a, err := purego.Dlsym(iokit, "IOPSGetProvidingPowerSourceType"); err == nil && a != 0 {
+			symIOPSGetProvidingPowerSourceType = a
+		}
 	}
-	purego.RegisterLibFunc(&cgEventSourceSecondsSinceLastType, libCG, "CGEventSourceSecondsSinceLastEventType")
+	symCGEventSourceSecondsSinceLastType = mustDlsym(libCG, "CGEventSourceSecondsSinceLastEventType")
+	symCGEventGetLocation = mustDlsym(libCG, "CGEventGetLocation")
+	symCGDisplayIsBuiltin = mustDlsym(libCG, "CGDisplayIsBuiltin")
+	symCGDisplayRotation = mustDlsym(libCG, "CGDisplayRotation")
+	symNSBeep = mustDlsym(libAppKit, "NSBeep")
 
-	purego.RegisterLibFunc(&cgEventGetLocation, libCG, "CGEventGetLocation")
-	purego.RegisterLibFunc(&cgDisplayIsBuiltin, libCG, "CGDisplayIsBuiltin")
-	purego.RegisterLibFunc(&cgDisplayRotation, libCG, "CGDisplayRotation")
-	purego.RegisterLibFunc(&nsBeep, libAppKit, "NSBeep")
-
-	purego.RegisterLibFunc(&getApplicationEventTarget, libCarbon, "GetApplicationEventTarget")
-	purego.RegisterLibFunc(&registerEventHotKey, libCarbon, "RegisterEventHotKey")
-	purego.RegisterLibFunc(&unregisterEventHotKey, libCarbon, "UnregisterEventHotKey")
-	purego.RegisterLibFunc(&installEventHandler, libCarbon, "InstallEventHandler")
-	purego.RegisterLibFunc(&getEventParameter, libCarbon, "GetEventParameter")
+	symGetApplicationEventTarget = mustDlsym(libCarbon, "GetApplicationEventTarget")
+	symRegisterEventHotKey = mustDlsym(libCarbon, "RegisterEventHotKey")
+	symUnregisterEventHotKey = mustDlsym(libCarbon, "UnregisterEventHotKey")
+	symInstallEventHandler = mustDlsym(libCarbon, "InstallEventHandler")
+	symGetEventParameter = mustDlsym(libCarbon, "GetEventParameter")
 }
 
 // constString reads an exported NSString constant such as

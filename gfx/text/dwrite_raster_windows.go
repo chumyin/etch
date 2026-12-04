@@ -23,14 +23,14 @@ func (e *dwrite) settings() {
 		e.params = 0
 		return
 	}
-	gamma := method[func(uintptr) float32](e.params, paramsGetGamma)(e.params)
-	contrast := method[func(uintptr) float32](e.params, paramsGetEnhancedContrast)(e.params)
+	gamma := dwParamsGetGamma(e.params)
+	contrast := dwParamsGetEnhancedContrast(e.params)
 	gray := contrast
 	if p1 := queryInterface(e.params, &iidIDWriteRendParams1); p1 != 0 {
-		gray = method[func(uintptr) float32](p1, params1GetGrayscaleEnhancedContrast)(p1)
+		gray = dwParams1GetGrayscaleEnhancedContrast(p1)
 		release(p1)
 	}
-	e.clearLevel = method[func(uintptr) float32](e.params, paramsGetClearTypeLevel)(e.params)
+	e.clearLevel = dwParamsGetClearTypeLevel(e.params)
 	geometry := call(e.params, paramsGetPixelGeometry)
 	e.text = TextParams{GammaRatios: GammaRatios(gamma), Contrast: gray, SubpixelContrast: contrast}
 	e.bgr = geometry == pixelGeometryBGR
@@ -59,20 +59,26 @@ func (e *dwrite) mode(f *Font, scale float32) (mode, gridFit uintptr) {
 		return renderingModeAliased, gridFitModeDefault
 	}
 	mode, gridFit = renderingModeNaturalSymmetric, gridFitModeDefault
-	face, index := uintptr(0), 0
+	face := uintptr(0)
+	isFace3 := false
 	if e.factory3 != 0 {
-		face, index = queryInterface(f.native, &iidIDWriteFontFace3), face3GetRecommendedRenderingMode
+		face = queryInterface(f.native, &iidIDWriteFontFace3)
+		isFace3 = face != 0
 	}
 	if face == 0 {
-		face, index = queryInterface(f.native, &iidIDWriteFontFace2), face2GetRecommendedRenderingMode
+		face = queryInterface(f.native, &iidIDWriteFontFace2)
 	}
 	if face == 0 {
 		return mode, gridFit
 	}
 	defer release(face)
 	var m, g uint32
-	hr := method[func(this uintptr, size, dpiX, dpiY float32, transform uintptr, sideways int32, threshold, measuring, params uintptr, mode, gridFit *uint32) uintptr](face, index)(
-		face, f.Size, 96*scale, 96*scale, 0, 0, outlineThresholdAntialiased, measuringModeNatural, e.params, &m, &g)
+	var hr uintptr
+	if isFace3 {
+		hr = dwFace3GetRecMode(face, f.Size, 96*scale, 96*scale, 0, 0, outlineThresholdAntialiased, measuringModeNatural, e.params, &m, &g)
+	} else {
+		hr = dwFace2GetRecMode(face, f.Size, 96*scale, 96*scale, 0, 0, outlineThresholdAntialiased, measuringModeNatural, e.params, &m, &g)
+	}
 	if failed(hr) || m == 0 {
 		return mode, gridFit
 	}
@@ -337,15 +343,13 @@ func (e *dwrite) analyzeAs(run *dwGlyphRun, x, y float32, mode, gridFit uintptr,
 			antialias = antialiasModeClearType
 		}
 		// IDWriteFactory3 takes the rendering modes of Windows 10 too.
-		f, index := e.factory2, factory2CreateGlyphRunAnalysis
 		if e.factory3 != 0 {
-			f, index = e.factory3, factory3CreateGlyphRunAnalysis
+			hr = dwFactory3CreateGlyphRunAnalysis(e.factory3, run, 0, mode, measuringModeNatural, gridFit, antialias, x, y, &a)
+		} else {
+			hr = dwFactory2CreateGlyphRunAnalysis(e.factory2, run, 0, mode, measuringModeNatural, gridFit, antialias, x, y, &a)
 		}
-		hr = method[func(this uintptr, run *dwGlyphRun, transform, rendering, measuring, gridFit, antialias uintptr, x, y float32, out *uintptr) uintptr](f, index)(
-			f, run, 0, mode, measuringModeNatural, gridFit, antialias, x, y, &a)
 	} else {
-		hr = method[func(this uintptr, run *dwGlyphRun, pixelsPerDip float32, transform, rendering, measuring uintptr, x, y float32, out *uintptr) uintptr](e.factory, factoryCreateGlyphRunAnalysis)(
-			e.factory, run, 1, 0, mode, measuringModeNatural, x, y, &a)
+		hr = dwCreateGlyphRunAnalysis(e.factory, run, 1, 0, mode, measuringModeNatural, x, y, &a)
 	}
 	if failed(hr) || a == 0 {
 		return 0, dwRect{}, false
@@ -400,8 +404,7 @@ func (e *dwrite) colorGlyph(run *dwGlyphRun, dx float32) (bitmap, bool) {
 		return bitmap{}, false
 	}
 	var layers uintptr
-	hr := method[func(this uintptr, x, y float32, run *dwGlyphRun, desc, measuring, transform, palette uintptr, out *uintptr) uintptr](e.factory2, factory2TranslateColorGlyphRun)(
-		e.factory2, dx, 0, run, 0, measuringModeNatural, 0, 0, &layers)
+	hr := dwTranslateColorGlyphRun(e.factory2, dx, 0, run, 0, measuringModeNatural, 0, 0, &layers)
 	if failed(hr) || layers == 0 {
 		return bitmap{}, false
 	}

@@ -53,7 +53,7 @@ func TestDrawableFetcherPrefetchDrainStopAndZero(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 
-	got := f.take(nil, fakeLayer)
+	got := f.take(fakeLayer)
 	if got != id(0xAA01) {
 		t.Fatalf("take() = %v, want 0xAA01", got)
 	}
@@ -82,7 +82,7 @@ func TestDrawableFetcherPrefetchDrainStopAndZero(t *testing.T) {
 
 	// Synchronous fallback when no prefetch is in flight returns nextFn's drawable (including 0 timeout).
 	gate <- 0
-	if got := f.take(nil, fakeLayer); got != 0 {
+	if got := f.take(fakeLayer); got != 0 {
 		t.Fatalf("take fallback 0 = %v, want 0", got)
 	}
 	<-entered
@@ -148,7 +148,7 @@ func TestDrawableFetcherReadyWakeAndDrain(t *testing.T) {
 	if !f.ready(layer, nil) {
 		t.Fatal("ready() should return true once drawable is buffered")
 	}
-	if got := f.take(nil, layer); got != id(0xBB01) {
+	if got := f.take(layer); got != id(0xBB01) {
 		t.Fatalf("take() = %v, want 0xBB01", got)
 	}
 

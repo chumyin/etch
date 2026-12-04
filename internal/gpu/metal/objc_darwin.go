@@ -1,13 +1,17 @@
 //go:build darwin
 
+//go:generate c0
+
 package metal
 
 import (
 	"fmt"
+	"runtime"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	c0rt "github.com/ekesti/c0/rt"
 )
 
 type id = objc.ID
@@ -20,25 +24,107 @@ var (
 	libQuartz uintptr
 	libFound  uintptr
 
-	msgSendAddr uintptr
+	msgSendAddr                  uintptr
+	symMTLCreateSystemDefaultDev uintptr
+	symDispatchDataCreate        uintptr
+	symDispatchRelease           uintptr
+	symPthreadSetQoS             uintptr
+	poolPushAddr                 uintptr
+	poolPopAddr                  uintptr
+)
 
-	fnMTLCreateSystemDefaultDevice func() uintptr
-	fnDispatchDataCreate           func(buffer unsafe.Pointer, size uintptr, queue, destructor uintptr) uintptr
-	fnDispatchRelease              func(obj uintptr)
-	fnPthreadSetQoS                func(class uint32, relativePriority int32) int32
-	poolPushAddr                   uintptr
-	poolPopAddr                    uintptr
+func fnMTLCreateSystemDefaultDevice() uintptr { return c0rt.GP0(symMTLCreateSystemDefaultDev) }
 
-	fnMsgSendPtr func(obj, sel uintptr) unsafe.Pointer
+func fnDispatchDataCreate(buffer unsafe.Pointer, size uintptr, queue, destructor uintptr) uintptr {
+	r := c0rt.GP4(symDispatchDataCreate, uintptr(buffer), size, queue, destructor)
+	runtime.KeepAlive(buffer)
+	return r
+}
+
+func fnDispatchRelease(obj uintptr) { c0rt.GP1(symDispatchRelease, obj) }
+
+func pthreadSetQoS(class uint32, relativePriority int32) {
+	if symPthreadSetQoS != 0 {
+		c0rt.GP2(symPthreadSetQoS, uintptr(class), uintptr(relativePriority))
+	}
+}
+
+func poolPush() uintptr    { return c0rt.GP0(poolPushAddr) }
+func poolPop(pool uintptr) { c0rt.GP1(poolPopAddr, pool) }
+
+func msg0(obj id, s sel) id { return id(c0rt.GP2(msgSendAddr, uintptr(obj), uintptr(s))) }
+
+//go:uintptrescapes
+func msg1(obj id, s sel, a1 uintptr) id {
+	return id(c0rt.GP3(msgSendAddr, uintptr(obj), uintptr(s), a1))
+}
+
+//go:uintptrescapes
+func msg2(obj id, s sel, a1, a2 uintptr) id {
+	return id(c0rt.GP4(msgSendAddr, uintptr(obj), uintptr(s), a1, a2))
+}
+
+//go:uintptrescapes
+func msg3(obj id, s sel, a1, a2, a3 uintptr) id {
+	return id(c0rt.GP5(msgSendAddr, uintptr(obj), uintptr(s), a1, a2, a3))
+}
+
+//go:uintptrescapes
+func msg4(obj id, s sel, a1, a2, a3, a4 uintptr) id {
+	return id(c0rt.GP6(msgSendAddr, uintptr(obj), uintptr(s), a1, a2, a3, a4))
+}
+
+//go:uintptrescapes
+func msg5(obj id, s sel, a1, a2, a3, a4, a5 uintptr) id {
+	return id(c0rt.GP7(msgSendAddr, uintptr(obj), uintptr(s), a1, a2, a3, a4, a5))
+}
+
+func msgPtr0(obj id, s sel) unsafe.Pointer {
+	r := c0rt.GP2(msgSendAddr, uintptr(obj), uintptr(s))
+	return *(*unsafe.Pointer)(unsafe.Pointer(&r))
+}
+
+//c0:objc msgSend=msgSendAddr noreenter
+var (
+	//c0:sel setDrawableSize:
+	objcSetDrawableSize func(layer id, sz cgSize)
+	//c0:sel setClearColor:
+	objcSetClearColor func(att id, cc mtlClearColor)
+	//c0:sel setClearDepth:
+	setClearDepth func(att id, d float64)
+	//c0:sel setViewport:
+	setViewport func(enc id, vp mtlViewport)
+	//c0:sel setScissorRect:
+	setScissor func(enc id, sc mtlScissorRect)
+	//c0:sel dispatchThreadgroups:threadsPerThreadgroup:
+	dispatchThreadgroups func(ce id, grid, tg mtlSize)
+	//c0:sel replaceRegion:mipmapLevel:withBytes:bytesPerRow:
+	texReplaceRegion func(tex id, reg mtlRegion, level uint64, bytes unsafe.Pointer, bpr uint64)
+	//c0:sel getBytes:bytesPerRow:fromRegion:mipmapLevel:
+	texGetBytes func(tex id, dst unsafe.Pointer, bpr uint64, reg mtlRegion, level uint64)
+	//c0:sel copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:
+	blitCopyBufferToTexture func(blit, srcBuf id, srcOff, srcBPR, srcBPI uint64, sz mtlSize, dstTex id, dstSlice, dstLevel uint64, origin mtlOrigin)
+	//c0:sel copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:
+	blitCopyTextureToBuffer func(blit, srcTex id, srcSlice, srcLevel uint64, origin mtlOrigin, sz mtlSize, dstBuf id, dstOff, dstBPR, dstBPI uint64)
+	//c0:sel copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:
+	objcBlitCopyTextureToTexture func(blit, srcTex id, srcSlice, srcLevel uint64, srcOrigin mtlOrigin, sz mtlSize, dstTex id, dstSlice, dstLevel uint64, dstOrigin mtlOrigin)
+	//c0:sel newTextureViewWithPixelFormat:textureType:levels:slices:
+	objcNewTextureView func(tex id, pixelFmt, texType, level, levelCount, slice, sliceCount uint64) id
+	//c0:sel setVertexBuffers:offsets:withRange:
+	objcSetVertexBuffers func(enc id, bufs, offs *uintptr, start, count uint64)
+	//c0:sel setFragmentBuffers:offsets:withRange:
+	objcSetFragmentBuffers func(enc id, bufs, offs *uintptr, start, count uint64)
+	//c0:sel setFragmentTextures:withRange:
+	objcSetFragmentTextures func(enc id, texs *uintptr, start, count uint64)
 )
 
 // Metal enums & constants.
 const (
-	mtlPixelFormatR8Unorm     uint64 = 10
-	mtlPixelFormatRGBA8Unorm  uint64 = 70
-	mtlPixelFormatBGRA8Unorm  uint64 = 80
-	mtlPixelFormatRGBA16Float        uint64 = 115
-	mtlPixelFormatStencil8           uint64 = 253
+	mtlPixelFormatR8Unorm              uint64 = 10
+	mtlPixelFormatRGBA8Unorm           uint64 = 70
+	mtlPixelFormatBGRA8Unorm           uint64 = 80
+	mtlPixelFormatRGBA16Float          uint64 = 115
+	mtlPixelFormatStencil8             uint64 = 253
 	mtlPixelFormatDepth32FloatStencil8 uint64 = 260
 
 	mtlDataTypeBool    uint64 = 53
@@ -155,29 +241,28 @@ var (
 	selUTF8String           sel
 	selStringWithUTF8String sel
 
-	selNewCommandQueue                     sel
-	selHasUnifiedMemory                    sel
-	selSupportsFamily                      sel
-	selNewLibraryWithDataError             sel
-	selNewLibraryWithSourceOptionsError    sel
-	selNewFunctionWithName                 sel
-	selNewFunctionWithNameConstantValues   sel
-	selSetConstantValueTypeAtIndex         sel
+	selNewCommandQueue                        sel
+	selHasUnifiedMemory                       sel
+	selSupportsFamily                         sel
+	selNewLibraryWithDataError                sel
+	selNewLibraryWithSourceOptionsError       sel
+	selNewFunctionWithName                    sel
+	selNewFunctionWithNameConstantValues      sel
+	selSetConstantValueTypeAtIndex            sel
 	selNewRenderPipelineStateWithDescError    sel
 	selNewComputePipelineStateWithFunctionErr sel
-	selNewDepthStencilStateWithDesc        sel
-	selNewSamplerStateWithDesc             sel
-	selNewBufferWithLengthOptions          sel
-	selNewTextureWithDescriptor            sel
-	selContents                            sel
-	selSetPurgeableState                   sel
+	selNewDepthStencilStateWithDesc           sel
+	selNewSamplerStateWithDesc                sel
+	selNewBufferWithLengthOptions             sel
+	selNewTextureWithDescriptor               sel
+	selContents                               sel
+	selSetPurgeableState                      sel
 
 	selTexture2DDescriptorWithPixelFormat sel
 	selSetUsage                           sel
 	selSetStorageMode                     sel
 	selSetMipmapLevelCount                sel
 	selSetSwizzle                         sel
-	selNewTextureViewWithPixelFormat      sel
 
 	selSetVertexFunction               sel
 	selSetFragmentFunction             sel
@@ -214,9 +299,7 @@ var (
 	selSetTexture        sel
 	selSetLoadAction     sel
 	selSetStoreAction    sel
-	selSetClearColor     sel
 	selSetClearStencil   sel
-	selSetClearDepth     sel
 	selStencilAttachment sel
 	selDepthAttachment   sel
 
@@ -233,35 +316,22 @@ var (
 	selSetRenderPipelineState         sel
 	selSetDepthStencilState           sel
 	selSetStencilReferenceValue       sel
-	selSetViewport                    sel
-	selSetScissorRect                 sel
-	selSetVertexBufferOffsetAtIndex    sel
-	selSetVertexBuffersOffsetsWithRange sel
-	selSetVertexBytesLengthAtIndex     sel
-	selSetFragmentBufferOffsetAtIndex  sel
-	selSetFragmentBuffersOffsetsWithRange sel
-	selSetFragmentBytesLengthAtIndex   sel
-	selSetFragmentTextureAtIndex       sel
-	selSetFragmentTexturesWithRange    sel
-	selSetFragmentSamplerStateAtIndex  sel
+	selSetVertexBufferOffsetAtIndex   sel
+	selSetVertexBytesLengthAtIndex    sel
+	selSetFragmentBufferOffsetAtIndex sel
+	selSetFragmentBytesLengthAtIndex  sel
+	selSetFragmentTextureAtIndex      sel
+	selSetFragmentSamplerStateAtIndex sel
 	selDrawPrimitivesVertexStartCount sel
 	selDrawPrimitivesInstanced        sel
 	selDrawPrimitivesIndirect         sel
 
-	selSetComputePipelineState        sel
-	selSetComputeBufferOffsetAtIndex  sel
-	selSetComputeBytesLengthAtIndex   sel
-	selDispatchThreadgroups           sel
-
-	selReplaceRegionMipmapBytesBPR sel
-	selGetBytesFromRegionMipmap    sel
-	selCopyFromBufferToTexture     sel
-	selCopyFromTextureToBuffer     sel
-	selCopyFromTextureToTexture    sel
+	selSetComputePipelineState       sel
+	selSetComputeBufferOffsetAtIndex sel
+	selSetComputeBytesLengthAtIndex  sel
 
 	// CAMetalLayer selectors
 	selSetDevice                    sel
-	selSetDrawableSize              sel
 	selSetMaximumDrawableCount      sel
 	selSetDisplaySyncEnabled        sel
 	selSetFramebufferOnly           sel
@@ -294,16 +364,14 @@ func init() {
 	libMetal = mustDlopen("/System/Library/Frameworks/Metal.framework/Metal")
 
 	msgSendAddr = mustDlsym(libObjc, "objc_msgSend")
-
-	purego.RegisterFunc(&fnMTLCreateSystemDefaultDevice, mustDlsym(libMetal, "MTLCreateSystemDefaultDevice"))
-	purego.RegisterFunc(&fnDispatchDataCreate, mustDlsym(libSystem, "dispatch_data_create"))
-	purego.RegisterFunc(&fnDispatchRelease, mustDlsym(libSystem, "dispatch_release"))
+	symMTLCreateSystemDefaultDev = mustDlsym(libMetal, "MTLCreateSystemDefaultDevice")
+	symDispatchDataCreate = mustDlsym(libSystem, "dispatch_data_create")
+	symDispatchRelease = mustDlsym(libSystem, "dispatch_release")
 	if qosAddr, qerr := purego.Dlsym(libSystem, "pthread_set_qos_class_self_np"); qerr == nil && qosAddr != 0 {
-		purego.RegisterFunc(&fnPthreadSetQoS, qosAddr)
+		symPthreadSetQoS = qosAddr
 	}
 	poolPushAddr = mustDlsym(libObjc, "objc_autoreleasePoolPush")
 	poolPopAddr = mustDlsym(libObjc, "objc_autoreleasePoolPop")
-	purego.RegisterFunc(&fnMsgSendPtr, msgSendAddr)
 
 	clsNSString = objc.GetClass("NSString")
 	clsMTLTextureDescriptor = objc.GetClass("MTLTextureDescriptor")
@@ -344,12 +412,11 @@ func init() {
 	selSetStorageMode = objc.RegisterName("setStorageMode:")
 	selSetMipmapLevelCount = objc.RegisterName("setMipmapLevelCount:")
 	selSetSwizzle = objc.RegisterName("setSwizzle:")
-	selNewTextureViewWithPixelFormat = objc.RegisterName("newTextureViewWithPixelFormat:textureType:levels:slices:")
 
 	selSetVertexFunction = objc.RegisterName("setVertexFunction:")
 	selSetFragmentFunction = objc.RegisterName("setFragmentFunction:")
 	selSetStencilAttachmentPixelFormat = objc.RegisterName("setStencilAttachmentPixelFormat:")
-	selSetDepthAttachmentPixelFormat   = objc.RegisterName("setDepthAttachmentPixelFormat:")
+	selSetDepthAttachmentPixelFormat = objc.RegisterName("setDepthAttachmentPixelFormat:")
 	selColorAttachments = objc.RegisterName("colorAttachments")
 	selObjectAtIndexedSubscript = objc.RegisterName("objectAtIndexedSubscript:")
 	selSetPixelFormat = objc.RegisterName("setPixelFormat:")
@@ -368,9 +435,9 @@ func init() {
 	selSetDepthStencilPassOperation = objc.RegisterName("setDepthStencilPassOperation:")
 	selSetReadMask = objc.RegisterName("setReadMask:")
 	selSetFrontFaceStencil = objc.RegisterName("setFrontFaceStencil:")
-	selSetBackFaceStencil  = objc.RegisterName("setBackFaceStencil:")
+	selSetBackFaceStencil = objc.RegisterName("setBackFaceStencil:")
 	selSetDepthCompareFunction = objc.RegisterName("setDepthCompareFunction:")
-	selSetDepthWriteEnabled    = objc.RegisterName("setDepthWriteEnabled:")
+	selSetDepthWriteEnabled = objc.RegisterName("setDepthWriteEnabled:")
 
 	selSetMinFilter = objc.RegisterName("setMinFilter:")
 	selSetMagFilter = objc.RegisterName("setMagFilter:")
@@ -381,11 +448,9 @@ func init() {
 	selSetTexture = objc.RegisterName("setTexture:")
 	selSetLoadAction = objc.RegisterName("setLoadAction:")
 	selSetStoreAction = objc.RegisterName("setStoreAction:")
-	selSetClearColor   = objc.RegisterName("setClearColor:")
 	selSetClearStencil = objc.RegisterName("setClearStencil:")
-	selSetClearDepth   = objc.RegisterName("setClearDepth:")
 	selStencilAttachment = objc.RegisterName("stencilAttachment")
-	selDepthAttachment   = objc.RegisterName("depthAttachment")
+	selDepthAttachment = objc.RegisterName("depthAttachment")
 
 	selCommandBuffer = objc.RegisterName("commandBuffer")
 	selCommandBufferWithUnretainedRefs = objc.RegisterName("commandBufferWithUnretainedReferences")
@@ -400,16 +465,11 @@ func init() {
 	selSetRenderPipelineState = objc.RegisterName("setRenderPipelineState:")
 	selSetDepthStencilState = objc.RegisterName("setDepthStencilState:")
 	selSetStencilReferenceValue = objc.RegisterName("setStencilReferenceValue:")
-	selSetViewport = objc.RegisterName("setViewport:")
-	selSetScissorRect = objc.RegisterName("setScissorRect:")
 	selSetVertexBufferOffsetAtIndex = objc.RegisterName("setVertexBuffer:offset:atIndex:")
-	selSetVertexBuffersOffsetsWithRange = objc.RegisterName("setVertexBuffers:offsets:withRange:")
 	selSetVertexBytesLengthAtIndex = objc.RegisterName("setVertexBytes:length:atIndex:")
 	selSetFragmentBufferOffsetAtIndex = objc.RegisterName("setFragmentBuffer:offset:atIndex:")
-	selSetFragmentBuffersOffsetsWithRange = objc.RegisterName("setFragmentBuffers:offsets:withRange:")
 	selSetFragmentBytesLengthAtIndex = objc.RegisterName("setFragmentBytes:length:atIndex:")
 	selSetFragmentTextureAtIndex = objc.RegisterName("setFragmentTexture:atIndex:")
-	selSetFragmentTexturesWithRange = objc.RegisterName("setFragmentTextures:withRange:")
 	selSetFragmentSamplerStateAtIndex = objc.RegisterName("setFragmentSamplerState:atIndex:")
 	selDrawPrimitivesVertexStartCount = objc.RegisterName("drawPrimitives:vertexStart:vertexCount:")
 	selDrawPrimitivesInstanced = objc.RegisterName("drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:")
@@ -418,16 +478,8 @@ func init() {
 	selSetComputePipelineState = objc.RegisterName("setComputePipelineState:")
 	selSetComputeBufferOffsetAtIndex = objc.RegisterName("setBuffer:offset:atIndex:")
 	selSetComputeBytesLengthAtIndex = objc.RegisterName("setBytes:length:atIndex:")
-	selDispatchThreadgroups = objc.RegisterName("dispatchThreadgroups:threadsPerThreadgroup:")
-
-	selReplaceRegionMipmapBytesBPR = objc.RegisterName("replaceRegion:mipmapLevel:withBytes:bytesPerRow:")
-	selGetBytesFromRegionMipmap = objc.RegisterName("getBytes:bytesPerRow:fromRegion:mipmapLevel:")
-	selCopyFromBufferToTexture = objc.RegisterName("copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:")
-	selCopyFromTextureToBuffer = objc.RegisterName("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:")
-	selCopyFromTextureToTexture = objc.RegisterName("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:")
 
 	selSetDevice = objc.RegisterName("setDevice:")
-	selSetDrawableSize = objc.RegisterName("setDrawableSize:")
 	selSetMaximumDrawableCount = objc.RegisterName("setMaximumDrawableCount:")
 	selSetDisplaySyncEnabled = objc.RegisterName("setDisplaySyncEnabled:")
 	selSetFramebufferOnly = objc.RegisterName("setFramebufferOnly:")
@@ -436,55 +488,12 @@ func init() {
 	selTexture = objc.RegisterName("texture")
 }
 
-func poolPush() uintptr {
-	r, _, _ := purego.SyscallN(poolPushAddr)
-	return r
-}
-
-func poolPop(pool uintptr) {
-	purego.SyscallN(poolPopAddr, pool)
-}
-
-func msg0(obj id, s sel) id {
-	r, _, _ := purego.SyscallN(msgSendAddr, uintptr(obj), uintptr(s))
-	return id(r)
-}
-
-func msg1(obj id, s sel, a1 uintptr) id {
-	r, _, _ := purego.SyscallN(msgSendAddr, uintptr(obj), uintptr(s), a1)
-	return id(r)
-}
-
-func msg2(obj id, s sel, a1, a2 uintptr) id {
-	r, _, _ := purego.SyscallN(msgSendAddr, uintptr(obj), uintptr(s), a1, a2)
-	return id(r)
-}
-
-func msg3(obj id, s sel, a1, a2, a3 uintptr) id {
-	r, _, _ := purego.SyscallN(msgSendAddr, uintptr(obj), uintptr(s), a1, a2, a3)
-	return id(r)
-}
-
-func msg4(obj id, s sel, a1, a2, a3, a4 uintptr) id {
-	r, _, _ := purego.SyscallN(msgSendAddr, uintptr(obj), uintptr(s), a1, a2, a3, a4)
-	return id(r)
-}
-
-func msg5(obj id, s sel, a1, a2, a3, a4, a5 uintptr) id {
-	r, _, _ := purego.SyscallN(msgSendAddr, uintptr(obj), uintptr(s), a1, a2, a3, a4, a5)
-	return id(r)
-}
-
 func msgNewTextureView(tex id, pixelFmt, level, slice uint64) id {
-	r, _, _ := purego.SyscallN(msgSendAddr,
-		uintptr(tex),
-		uintptr(selNewTextureViewWithPixelFormat),
-		uintptr(pixelFmt),
-		uintptr(mtlTextureType2D),
-		uintptr(level), 1,
-		uintptr(slice), 1,
-	)
-	return id(r)
+	return objcNewTextureView(tex, pixelFmt, mtlTextureType2D, level, 1, slice, 1)
+}
+
+func setLayerDrawableSize(layer id, w, h float64) {
+	objcSetDrawableSize(layer, cgSize{Width: w, Height: h})
 }
 
 func releaseObj(obj id) {
@@ -497,10 +506,6 @@ func nsString(s string) id {
 	b := make([]byte, len(s)+1)
 	copy(b, s)
 	return msg1(id(clsNSString), selStringWithUTF8String, uintptr(unsafe.Pointer(&b[0])))
-}
-
-func msgPtr0(obj id, s sel) unsafe.Pointer {
-	return fnMsgSendPtr(uintptr(obj), uintptr(s))
 }
 
 func nsErrorMessage(errObj id) string {
@@ -530,112 +535,29 @@ func goString(cstr unsafe.Pointer) string {
 	return string(p[:n])
 }
 
-// callScratch holds preallocated argument and geometry storage inside a
-// Renderer / upload store so hot-path ObjC/Metal dispatch performs zero Go heap
-// allocations even under purego.SyscallN's //go:uintptrescapes semantics.
-type callScratch struct {
-	args      [12]uintptr
-	vbufs     [8]uintptr
-	voffs     [8]uintptr
-	fbufs     [8]uintptr
-	foffs     [8]uintptr
-	ftexs     [64]uintptr
-	viewport  mtlViewport
-	scissor   mtlScissorRect
-	origin    mtlOrigin
-	dstOrigin mtlOrigin
-	size      mtlSize
-	size2     mtlSize
-	region    mtlRegion
+func setClearColor(att id, r, g, b, a float64) {
+	objcSetClearColor(att, mtlClearColor{R: r, G: g, B: b, A: a})
 }
 
-func (c *callScratch) poolPush() uintptr {
-	r, _, _ := purego.SyscallN(poolPushAddr)
-	return r
+func blitCopyTextureToTexture(blit, srcTex id, srcOrigin mtlOrigin, sz mtlSize, dstTex id, dstOrigin mtlOrigin) {
+	objcBlitCopyTextureToTexture(blit, srcTex, 0, 0, srcOrigin, sz, dstTex, 0, 0, dstOrigin)
 }
 
-func (c *callScratch) poolPop(pool uintptr) {
-	c.args[0] = pool
-	purego.SyscallN(poolPopAddr, c.args[:1]...)
+// bindScratch holds preallocated batch-binding arrays for Metal encoders.
+type bindScratch struct {
+	vbufs [8]uintptr
+	voffs [8]uintptr
+	fbufs [8]uintptr
+	foffs [8]uintptr
+	ftexs [64]uintptr
 }
 
-func (c *callScratch) msg0(obj id, s sel) id {
-	c.args[0] = uintptr(obj)
-	c.args[1] = uintptr(s)
-	r, _, _ := purego.SyscallN(msgSendAddr, c.args[:2]...)
-	return id(r)
+func (c *bindScratch) setVertexBuffers(enc id, start, count uint64) {
+	objcSetVertexBuffers(enc, &c.vbufs[0], &c.voffs[0], start, count)
 }
-
-func (c *callScratch) msg1(obj id, s sel, a1 uintptr) id {
-	c.args[0] = uintptr(obj)
-	c.args[1] = uintptr(s)
-	c.args[2] = a1
-	r, _, _ := purego.SyscallN(msgSendAddr, c.args[:3]...)
-	return id(r)
+func (c *bindScratch) setFragmentBuffers(enc id, start, count uint64) {
+	objcSetFragmentBuffers(enc, &c.fbufs[0], &c.foffs[0], start, count)
 }
-
-func (c *callScratch) msg2(obj id, s sel, a1, a2 uintptr) id {
-	c.args[0] = uintptr(obj)
-	c.args[1] = uintptr(s)
-	c.args[2] = a1
-	c.args[3] = a2
-	r, _, _ := purego.SyscallN(msgSendAddr, c.args[:4]...)
-	return id(r)
-}
-
-func (c *callScratch) msg3(obj id, s sel, a1, a2, a3 uintptr) id {
-	c.args[0] = uintptr(obj)
-	c.args[1] = uintptr(s)
-	c.args[2] = a1
-	c.args[3] = a2
-	c.args[4] = a3
-	r, _, _ := purego.SyscallN(msgSendAddr, c.args[:5]...)
-	return id(r)
-}
-
-func (c *callScratch) msg5(obj id, s sel, a1, a2, a3, a4, a5 uintptr) id {
-	c.args[0] = uintptr(obj)
-	c.args[1] = uintptr(s)
-	c.args[2] = a1
-	c.args[3] = a2
-	c.args[4] = a3
-	c.args[5] = a4
-	c.args[6] = a5
-	r, _, _ := purego.SyscallN(msgSendAddr, c.args[:7]...)
-	return id(r)
-}
-
-func (c *callScratch) setVertexBuffers(enc id, start, count uint64) {
-	c.args[0] = uintptr(enc)
-	c.args[1] = uintptr(selSetVertexBuffersOffsetsWithRange)
-	c.args[2] = uintptr(unsafe.Pointer(&c.vbufs[0]))
-	c.args[3] = uintptr(unsafe.Pointer(&c.voffs[0]))
-	c.args[4] = uintptr(start)
-	c.args[5] = uintptr(count)
-	purego.SyscallN(msgSendAddr, c.args[:6]...)
-}
-
-func (c *callScratch) setFragmentBuffers(enc id, start, count uint64) {
-	c.args[0] = uintptr(enc)
-	c.args[1] = uintptr(selSetFragmentBuffersOffsetsWithRange)
-	c.args[2] = uintptr(unsafe.Pointer(&c.fbufs[0]))
-	c.args[3] = uintptr(unsafe.Pointer(&c.foffs[0]))
-	c.args[4] = uintptr(start)
-	c.args[5] = uintptr(count)
-	purego.SyscallN(msgSendAddr, c.args[:6]...)
-}
-
-func (c *callScratch) setFragmentTextures(enc id, start, count uint64) {
-	c.args[0] = uintptr(enc)
-	c.args[1] = uintptr(selSetFragmentTexturesWithRange)
-	c.args[2] = uintptr(unsafe.Pointer(&c.ftexs[0]))
-	c.args[3] = uintptr(start)
-	c.args[4] = uintptr(count)
-	purego.SyscallN(msgSendAddr, c.args[:5]...)
-}
-
-func (c *callScratch) releaseObj(obj id) {
-	if obj != 0 {
-		c.msg0(obj, selRelease)
-	}
+func (c *bindScratch) setFragmentTextures(enc id, start, count uint64) {
+	objcSetFragmentTextures(enc, &c.ftexs[0], start, count)
 }

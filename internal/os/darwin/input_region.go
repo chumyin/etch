@@ -5,7 +5,6 @@ package darwin
 import (
 	"sync"
 
-	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 
 	"github.com/ekesti/etch/internal/os/driver"
@@ -94,10 +93,7 @@ func (w *window) SetInputRegion(region []driver.Rect) {
 	w.inputRegion = region
 	switch {
 	case region != nil && !had:
-		if msgInitTracking == nil {
-			purego.RegisterFunc(&msgInitTracking, msgSendAddr)
-		}
-		w.regionTracking = msgInitTracking(send(class("NSTrackingArea"), "alloc"), sel("initWithRect:options:owner:userInfo:"), NSRect{}, regionTracking, w.view, 0)
+		w.regionTracking = msgInitMenuTrack(send(class("NSTrackingArea"), "alloc"), sel("initWithRect:options:owner:userInfo:"), NSRect{}, regionTracking, w.view, 0)
 		send(w.view, "addTrackingArea:", uintptr(w.regionTracking))
 	case region == nil && had:
 		w.forgetInputRegion()

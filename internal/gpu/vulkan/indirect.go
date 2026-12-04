@@ -78,7 +78,6 @@ func (s *vkIndirectState) initPool(d *Device) error {
 	if s.descPool != 0 {
 		return nil
 	}
-	var cs callScratch
 	ps := vkDescriptorPoolSize{
 		Type:            vkDescriptorTypeStorageBuffer,
 		DescriptorCount: maxInFlight * 14,
@@ -89,7 +88,7 @@ func (s *vkIndirectState) initPool(d *Device) error {
 		PoolSizeCount: 1,
 		PPoolSizes:    &ps,
 	}
-	if res := cs.call4(d.dp.createDescriptorPool, d.dev, uintptr(unsafe.Pointer(&dpCI)), 0, uintptr(unsafe.Pointer(&s.descPool))); res != vkSuccess {
+	if res := vkCall4(d.dp.createDescriptorPool, d.dev, uintptr(unsafe.Pointer(&dpCI)), 0, uintptr(unsafe.Pointer(&s.descPool))); res != vkSuccess {
 		return d.vkErr("vkCreateDescriptorPool(indirect)", res)
 	}
 
@@ -105,8 +104,8 @@ func (s *vkIndirectState) initPool(d *Device) error {
 		DescriptorSetCount: maxInFlight * 2,
 		PSetLayouts:        &layouts[0],
 	}
-	if res := cs.call3(d.dp.allocateDescriptorSets, d.dev, uintptr(unsafe.Pointer(&allocInfo)), uintptr(unsafe.Pointer(&sets[0]))); res != vkSuccess {
-		cs.call3NoPtr(d.dp.destroyDescriptorPool, d.dev, uintptr(s.descPool), 0)
+	if res := vkCall3(d.dp.allocateDescriptorSets, d.dev, uintptr(unsafe.Pointer(&allocInfo)), uintptr(unsafe.Pointer(&sets[0]))); res != vkSuccess {
+		vkCall3NoPtr(d.dp.destroyDescriptorPool, d.dev, uintptr(s.descPool), 0)
 		s.descPool = 0
 		return d.vkErr("vkAllocateDescriptorSets(indirect)", res)
 	}
@@ -119,19 +118,18 @@ func (s *vkIndirectState) initPool(d *Device) error {
 }
 
 func (s *vkIndirectState) destroy(d *Device) {
-	var cs callScratch
 	for i := range s.slots {
 		sl := &s.slots[i]
-		sl.inIndices.destroy(&cs, d)
-		sl.inDepths.destroy(&cs, d)
-		sl.groups.destroy(&cs, d)
-		sl.blockMeta.destroy(&cs, d)
-		sl.visFlags.destroy(&cs, d)
-		sl.blockCounts.destroy(&cs, d)
-		sl.blockOffsets.destroy(&cs, d)
-		sl.outIndices.destroy(&cs, d)
-		sl.outDepths.destroy(&cs, d)
-		sl.drawArgs.destroy(&cs, d)
+		sl.inIndices.destroy(d)
+		sl.inDepths.destroy(d)
+		sl.groups.destroy(d)
+		sl.blockMeta.destroy(d)
+		sl.visFlags.destroy(d)
+		sl.blockCounts.destroy(d)
+		sl.blockOffsets.destroy(d)
+		sl.outIndices.destroy(d)
+		sl.outDepths.destroy(d)
+		sl.drawArgs.destroy(d)
 		sl.compDS = 0
 		sl.vertDS = 0
 		sl.boundPrimBuf = 0
@@ -142,13 +140,13 @@ func (s *vkIndirectState) destroy(d *Device) {
 		sl.groupCount = 0
 	}
 	if s.descPool != 0 && d != nil && d.dev != 0 {
-		cs.call3NoPtr(d.dp.destroyDescriptorPool, d.dev, uintptr(s.descPool), 0)
+		vkCall3NoPtr(d.dp.destroyDescriptorPool, d.dev, uintptr(s.descPool), 0)
 		s.descPool = 0
 	}
 	s.epoch = 0
 }
 
-func (sl *vkIndirectSlot) updateDescriptors(cs *callScratch, d *Device, primsBuf, layersBuf *vkBufferMem) {
+func (sl *vkIndirectSlot) updateDescriptors(d *Device, primsBuf, layersBuf *vkBufferMem) {
 	bufInfos := [12]vkDescriptorBufferInfo{
 		{Buffer: primsBuf.buf, Offset: 0, Range: primsBuf.capBytes},
 		{Buffer: layersBuf.buf, Offset: 0, Range: layersBuf.capBytes},
@@ -190,7 +188,7 @@ func (sl *vkIndirectSlot) updateDescriptors(cs *callScratch, d *Device, primsBuf
 		DescriptorType:  vkDescriptorTypeStorageBuffer,
 		PBufferInfo:     &bufInfos[10],
 	}
-	cs.call5(d.dp.updateDescriptorSets, d.dev, 14, uintptr(unsafe.Pointer(&writes[0])), 0, 0)
+	vkCall5(d.dp.updateDescriptorSets, d.dev, 14, uintptr(unsafe.Pointer(&writes[0])), 0, 0)
 	sl.boundPrimBuf = primsBuf.buf
 	sl.boundLayerBuf = layersBuf.buf
 	sl.dsValid = true
@@ -241,7 +239,7 @@ func (r *Renderer) encodeComputeCull(cmd vkCommandBuffer, slotIdx int, plan *sce
 		ind.totalBlocks = totalBlocks
 
 		ensureCopyU32 := func(b *vkBufferMem, src []uint32) {
-			if b.ensure(&r.cs, r.dev, uint64(len(src))*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+			if b.ensure(r.dev, uint64(len(src))*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
 				reallocated = true
 			}
 			if len(src) > 0 && b.ptr != nil {
@@ -249,7 +247,7 @@ func (r *Renderer) encodeComputeCull(cmd vkCommandBuffer, slotIdx int, plan *sce
 			}
 		}
 		ensureCopyF32 := func(b *vkBufferMem, src []float32) {
-			if b.ensure(&r.cs, r.dev, uint64(len(src))*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+			if b.ensure(r.dev, uint64(len(src))*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
 				reallocated = true
 			}
 			if len(src) > 0 && b.ptr != nil {
@@ -259,35 +257,35 @@ func (r *Renderer) encodeComputeCull(cmd vkCommandBuffer, slotIdx int, plan *sce
 		ensureCopyU32(&sl.inIndices, plan.PrimIndices)
 		ensureCopyF32(&sl.inDepths, plan.PrimDepths)
 
-		if sl.groups.ensure(&r.cs, r.dev, uint64(nGroups)*uint64(unsafe.Sizeof(cullGroupGPU{})), vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.groups.ensure(r.dev, uint64(nGroups)*uint64(unsafe.Sizeof(cullGroupGPU{})), vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
 			reallocated = true
 		}
 		if nGroups > 0 && sl.groups.ptr != nil {
 			copy(unsafe.Slice((*cullGroupGPU)(sl.groups.ptr), nGroups), ind.groupScratch)
 		}
-		if sl.blockMeta.ensure(&r.cs, r.dev, uint64(totalBlocks)*uint64(unsafe.Sizeof(cullBlockMetaGPU{})), vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.blockMeta.ensure(r.dev, uint64(totalBlocks)*uint64(unsafe.Sizeof(cullBlockMetaGPU{})), vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
 			reallocated = true
 		}
 		if totalBlocks > 0 && sl.blockMeta.ptr != nil {
 			copy(unsafe.Slice((*cullBlockMetaGPU)(sl.blockMeta.ptr), int(totalBlocks)), ind.metaScratch)
 		}
 
-		if sl.visFlags.ensure(&r.cs, r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.visFlags.ensure(r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
 			reallocated = true
 		}
-		if sl.blockCounts.ensure(&r.cs, r.dev, uint64(totalBlocks)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.blockCounts.ensure(r.dev, uint64(totalBlocks)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
 			reallocated = true
 		}
-		if sl.blockOffsets.ensure(&r.cs, r.dev, uint64(totalBlocks)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.blockOffsets.ensure(r.dev, uint64(totalBlocks)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
 			reallocated = true
 		}
-		if sl.outIndices.ensure(&r.cs, r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.outIndices.ensure(r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
 			reallocated = true
 		}
-		if sl.outDepths.ensure(&r.cs, r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.outDepths.ensure(r.dev, uint64(nPrims)*4, vkBufferUsageStorageBufferBit, vkMemoryPropertyDeviceLocalBit) {
 			reallocated = true
 		}
-		if sl.drawArgs.ensure(&r.cs, r.dev, uint64(nGroups)*uint64(unsafe.Sizeof(vkDrawIndirectCommand{})), vkBufferUsageStorageBufferBit|vkBufferUsageIndirectBufferBit, vkMemoryPropertyDeviceLocalBit) {
+		if sl.drawArgs.ensure(r.dev, uint64(nGroups)*uint64(unsafe.Sizeof(vkDrawIndirectCommand{})), vkBufferUsageStorageBufferBit|vkBufferUsageIndirectBufferBit, vkMemoryPropertyDeviceLocalBit) {
 			reallocated = true
 		}
 
@@ -297,7 +295,7 @@ func (r *Renderer) encodeComputeCull(cmd vkCommandBuffer, slotIdx int, plan *sce
 	}
 
 	if !sl.dsValid || reallocated || sl.boundPrimBuf != r.slabs.prims[slotIdx].buf || sl.boundLayerBuf != r.slabs.layers[slotIdx].buf {
-		sl.updateDescriptors(&r.cs, r.dev, &r.slabs.prims[slotIdx], &r.slabs.layers[slotIdx])
+		sl.updateDescriptors(r.dev, &r.slabs.prims[slotIdx], &r.slabs.layers[slotIdx])
 	}
 
 	cullRect := image.Rectangle{}
@@ -318,14 +316,14 @@ func (r *Renderer) encodeComputeCull(cmd vkCommandBuffer, slotIdx int, plan *sce
 	}
 
 	r.curTexDS = sl.compDS
-	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointCompute,
+	vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointCompute,
 		uintptr(r.dev.plComputeCull), 0, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
-	r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(r.dev.plComputeCull),
+	vkCall6(r.dev.dp.cmdPushConstants, cmd, uintptr(r.dev.plComputeCull),
 		vkShaderStageComputeBit, 0, unsafe.Sizeof(ind.cuScratch), uintptr(unsafe.Pointer(&ind.cuScratch)))
 
 	// 1. Visibility test + per-block count -> visFlags, blockCounts.
-	r.cs.call3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointCompute, uintptr(r.dev.cpsCullCount))
-	r.cs.call4NoPtr(r.dev.dp.cmdDispatch, cmd, uintptr(ind.totalBlocks), 1, 1)
+	vkCall3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointCompute, uintptr(r.dev.cpsCullCount))
+	vkCall4NoPtr(r.dev.dp.cmdDispatch, cmd, uintptr(ind.totalBlocks), 1, 1)
 
 	ind.barScratch[0] = vkBufferMemoryBarrier{
 		SType:               vkStructureTypeBufferMemoryBarrier,
@@ -345,13 +343,13 @@ func (r *Renderer) encodeComputeCull(cmd vkCommandBuffer, slotIdx int, plan *sce
 		Buffer:              sl.visFlags.buf,
 		Size:                sl.visFlags.capBytes,
 	}
-	r.cs.call10(r.dev.dp.cmdPipelineBarrier, cmd,
+	vkCall10(r.dev.dp.cmdPipelineBarrier, cmd,
 		vkPipelineStageComputeShaderBit, vkPipelineStageComputeShaderBit,
 		0, 0, 0, 2, uintptr(unsafe.Pointer(&ind.barScratch[0])), 0, 0)
 
 	// 2. Exclusive scan across each group's blocks -> blockOffsets, drawArgs.
-	r.cs.call3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointCompute, uintptr(r.dev.cpsCullScan))
-	r.cs.call4NoPtr(r.dev.dp.cmdDispatch, cmd, uintptr(nGroups), 1, 1)
+	vkCall3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointCompute, uintptr(r.dev.cpsCullScan))
+	vkCall4NoPtr(r.dev.dp.cmdDispatch, cmd, uintptr(nGroups), 1, 1)
 
 	ind.barScratch[0] = vkBufferMemoryBarrier{
 		SType:               vkStructureTypeBufferMemoryBarrier,
@@ -362,13 +360,13 @@ func (r *Renderer) encodeComputeCull(cmd vkCommandBuffer, slotIdx int, plan *sce
 		Buffer:              sl.blockOffsets.buf,
 		Size:                sl.blockOffsets.capBytes,
 	}
-	r.cs.call10(r.dev.dp.cmdPipelineBarrier, cmd,
+	vkCall10(r.dev.dp.cmdPipelineBarrier, cmd,
 		vkPipelineStageComputeShaderBit, vkPipelineStageComputeShaderBit,
 		0, 0, 0, 1, uintptr(unsafe.Pointer(&ind.barScratch[0])), 0, 0)
 
 	// 3. Order-preserving scatter -> outIndices, outDepths.
-	r.cs.call3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointCompute, uintptr(r.dev.cpsCullScatter))
-	r.cs.call4NoPtr(r.dev.dp.cmdDispatch, cmd, uintptr(ind.totalBlocks), 1, 1)
+	vkCall3NoPtr(r.dev.dp.cmdBindPipeline, cmd, vkPipelineBindPointCompute, uintptr(r.dev.cpsCullScatter))
+	vkCall4NoPtr(r.dev.dp.cmdDispatch, cmd, uintptr(ind.totalBlocks), 1, 1)
 
 	// Synchronize compute writes before indirect draws & vertex reads inside render pass.
 	ind.barScratch[0] = vkBufferMemoryBarrier{
@@ -398,7 +396,7 @@ func (r *Renderer) encodeComputeCull(cmd vkCommandBuffer, slotIdx int, plan *sce
 		Buffer:              sl.outDepths.buf,
 		Size:                sl.outDepths.capBytes,
 	}
-	r.cs.call10(r.dev.dp.cmdPipelineBarrier, cmd,
+	vkCall10(r.dev.dp.cmdPipelineBarrier, cmd,
 		vkPipelineStageComputeShaderBit,
 		vkPipelineStageDrawIndirectBit|vkPipelineStageVertexShaderBit,
 		0, 0, 0, 3, uintptr(unsafe.Pointer(&ind.barScratch[0])), 0, 0)
@@ -546,7 +544,7 @@ func (r *Renderer) encodeIndirectGroups(
 			r.fu.depthStep = 0
 			r.bindSlabs(cmd, slotIdx, pl)
 			r.indirect.curVertDS = sl.vertDS
-			r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+			vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 				uintptr(pl), 3, 1, uintptr(unsafe.Pointer(&r.indirect.curVertDS)), 0, 0)
 			st.slabsBound = true
 			st.boundPL = pl
@@ -555,20 +553,20 @@ func (r *Renderer) encodeIndirectGroups(
 			st.boundTexDS = 0
 		} else if hasClipMask != st.boundHasClipMask {
 			r.fu.flags = hasClipMask
-			r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
+			vkCall6(r.dev.dp.cmdPushConstants, cmd, uintptr(pl),
 				vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.fu), uintptr(unsafe.Pointer(&r.fu)))
 			st.boundHasClipMask = hasClipMask
 		}
 
 		if clipDS != 0 && clipDS != st.boundClipDS {
 			r.curTexDS = clipDS
-			r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+			vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 				uintptr(pl), 2, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 			st.boundClipDS = clipDS
 		}
 		if texDS != 0 && texDS != st.boundTexDS {
 			r.curTexDS = texDS
-			r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+			vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 				uintptr(pl), 1, 1, uintptr(unsafe.Pointer(&r.curTexDS)), 0, 0)
 			st.boundTexDS = texDS
 		}
@@ -594,7 +592,7 @@ func (r *Renderer) encodeIndirectGroups(
 				continue
 			}
 			r.setScissorIfChanged(cmd, st, area)
-			r.cs.call5NoPtr(r.dev.dp.cmdDrawIndirect, cmd, uintptr(sl.drawArgs.buf), argOff, 1, 16)
+			vkCall5NoPtr(r.dev.dp.cmdDrawIndirect, cmd, uintptr(sl.drawArgs.buf), argOff, 1, 16)
 			stats.Draws++
 			stats.Instances += g.Count
 		}

@@ -155,46 +155,46 @@ func (e *pangoEngine) layoutLines(text []rune, style Style, spans []Span, width 
 	}
 	if e.pangoLayout == 0 {
 		e.layoutDir = -1
-		e.cs.call2(l.symContextSetBaseDir, e.context, uintptr(dir))
+		pangoCall2(l.symContextSetBaseDir, e.context, uintptr(dir))
 		e.layoutDir = dir
 		e.pangoLayout = l.layoutNew(e.context)
 		if e.pangoLayout == 0 {
 			return nil
 		}
-		e.cs.call2(l.symLayoutSetAutoDir, e.pangoLayout, uintptr(gFalse))
+		pangoCall2(l.symLayoutSetAutoDir, e.pangoLayout, uintptr(gFalse))
 		e.layoutDesc = 0
 		e.layoutWidth = -1
 		e.layoutWrap = -1
 		e.layoutHasAttrs = false
 		e.layoutHasTabs = false
 	} else if dir != e.layoutDir {
-		e.cs.call2(l.symContextSetBaseDir, e.context, uintptr(dir))
+		pangoCall2(l.symContextSetBaseDir, e.context, uintptr(dir))
 		e.layoutDir = dir
 	}
 	layout := e.pangoLayout
 	desc := e.desc(style)
 	if desc != e.layoutDesc {
-		e.cs.call2(l.symLayoutSetFontDescription, layout, desc)
+		pangoCall2(l.symLayoutSetFontDescription, layout, desc)
 		e.layoutDesc = desc
 	}
-	e.cs.call3(l.symLayoutSetText, layout, uintptr(unsafe.Pointer(&utf8Bytes[0])), uintptr(int32(len(utf8Bytes))))
+	pangoCall3(l.symLayoutSetText, layout, uintptr(unsafe.Pointer(&utf8Bytes[0])), uintptr(int32(len(utf8Bytes))))
 	if attrs := e.attributes(style, spans, text, kept); attrs != 0 {
-		e.cs.call2(l.symLayoutSetAttributes, layout, attrs)
-		e.cs.call1(l.symAttrListUnref, attrs)
+		pangoCall2(l.symLayoutSetAttributes, layout, attrs)
+		pangoCall1(l.symAttrListUnref, attrs)
 		e.layoutHasAttrs = true
 	} else if e.layoutHasAttrs {
-		e.cs.call2(l.symLayoutSetAttributes, layout, 0)
+		pangoCall2(l.symLayoutSetAttributes, layout, 0)
 		e.layoutHasAttrs = false
 	}
 	if style.tabStop > 0 {
 		// One stop, which Pango repeats at multiples of its position.
 		tabs := l.tabArrayNew(1, int32(gFalse))
 		l.tabArraySetTab(tabs, 0, pangoTabLeft, int32(min(math.Round(float64(style.tabStop)*pangoScale), math.MaxInt32)))
-		e.cs.call2(l.symLayoutSetTabs, layout, tabs)
+		pangoCall2(l.symLayoutSetTabs, layout, tabs)
 		l.tabArrayFree(tabs)
 		e.layoutHasTabs = true
 	} else if e.layoutHasTabs {
-		e.cs.call2(l.symLayoutSetTabs, layout, 0)
+		pangoCall2(l.symLayoutSetTabs, layout, 0)
 		e.layoutHasTabs = false
 	}
 	wantW := int32(-1)
@@ -215,20 +215,20 @@ func (e *pangoEngine) layoutLines(text []rune, style Style, spans []Span, width 
 			wantWrap = pangoWrapWord
 		}
 		if wantWrap != e.layoutWrap {
-			e.cs.call2(l.symLayoutSetWrap, layout, uintptr(wantWrap))
+			pangoCall2(l.symLayoutSetWrap, layout, uintptr(wantWrap))
 			e.layoutWrap = wantWrap
 		}
 	}
 	if wantW != e.layoutWidth {
-		e.cs.call2(l.symLayoutSetWidth, layout, uintptr(wantW))
+		pangoCall2(l.symLayoutSetWidth, layout, uintptr(wantW))
 		e.layoutWidth = wantW
 	}
 	at := func(b int32) int { return index[max(0, min(int(b), len(utf8Bytes)))] }
-	n := int32(e.cs.call1(l.symLayoutGetLineCount, layout))
+	n := int32(pangoCall1(l.symLayoutGetLineCount, layout))
 	var lines []shapedLine
 	mark := len(e.lines)
 	for i := range n {
-		linePtr := e.cs.call2(l.symLayoutGetLineReadonly, layout, uintptr(i))
+		linePtr := pangoCall2(l.symLayoutGetLineReadonly, layout, uintptr(i))
 		if linePtr == 0 {
 			continue
 		}

@@ -18,22 +18,22 @@ package text
 // come out as one run with a glyph for each rune.
 func (e *coreText) shapeWhole(typesetter uintptr, text []rune, italic bool) *shapedWhole {
 	n := len(text)
-	line := ct.typesetterCreateLine(typesetter, cfRange{0, n})
+	line := ctTypesetterCreateLine(typesetter, cfRange{0, n})
 	if line == 0 {
 		return nil
 	}
-	defer ct.release(line)
-	runs := ct.lineGetGlyphRuns(line)
-	if ct.arrayGetCount(runs) != 1 {
+	defer cfRelease(line)
+	runs := ctLineGetGlyphRuns(line)
+	if cfArrayGetCount(runs) != 1 {
 		return nil
 	}
-	run := ct.arrayGetValueAtIndex(runs, 0)
-	if ct.runGetGlyphCount(run) != n || ct.runGetStatus(run)&ctRunStatusRightToLeft != 0 {
+	run := cfArrayGetValueAtIndex(runs, 0)
+	if ctRunGetGlyphCount(run) != n || ctRunGetStatus(run)&ctRunStatusRightToLeft != 0 {
 		return nil
 	}
-	attrs := ct.runGetAttributes(run)
+	attrs := ctRunGetAttributes(run)
 	w := &shapedWhole{
-		font:     e.runFont(ct.dictionaryGetValue(attrs, ct.fontAttributeName), italic || ct.dictionaryGetValue(attrs, e.italic) != 0),
+		font:     e.runFont(cfDictionaryGetValue(attrs, ct.fontAttributeName), italic || cfDictionaryGetValue(attrs, e.italic) != 0),
 		ids:      make([]uint32, n),
 		advances: make([]float32, n),
 		pens:     make([]float64, n+1),
@@ -43,10 +43,10 @@ func (e *coreText) shapeWhole(typesetter uintptr, text []rune, italic bool) *sha
 	e.runAdvances = growTo(e.runAdvances, n)
 	e.runIndices = growTo(e.runIndices, n)
 	all := cfRange{}
-	ct.runGetGlyphs(run, all, &e.runIDs[0])
-	ct.runGetPositions(run, all, &e.runPoints[0])
-	ct.runGetAdvances(run, all, &e.runAdvances[0])
-	ct.runGetStringIndices(run, all, &e.runIndices[0])
+	ctRunGetGlyphs(run, all, &e.runIDs[0])
+	ctRunGetPositions(run, all, &e.runPoints[0])
+	ctRunGetAdvances(run, all, &e.runAdvances[0])
+	ctRunGetStringIndices(run, all, &e.runIndices[0])
 	for i := range n {
 		if e.runIndices[i] != i || e.runPoints[i].y != 0 {
 			return nil
@@ -112,14 +112,14 @@ func (e *coreText) wrapKept(kept *keptTypesetter, text []rune, style Style, widt
 		}
 		if end == start || end < n && !plain {
 			// The first word does not fit, or the next may break inside.
-			count := max(ct.suggestLineBreak(kept.typesetter, start, limit), 1)
-			line := ct.typesetterCreateLine(kept.typesetter, cfRange{start, count})
+			count := max(ctSuggestLineBreak(kept.typesetter, start, limit), 1)
+			line := ctTypesetterCreateLine(kept.typesetter, cfRange{start, count})
 			if line == 0 {
 				return nil
 			}
 			e.index = runeIndex(e.index, n)
 			lines = e.addLine(mark, e.line(line, e.index, n, style.Italic))
-			ct.release(line)
+			cfRelease(line)
 			start += count
 			continue
 		}

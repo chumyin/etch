@@ -76,7 +76,6 @@ func (r *Renderer) acquirePoolPassRTWithMips(pool *[]vkPassRT, w, h, mipLevels i
 		}
 	}
 	tex, ok := r.dev.createTexture2DMipsSwizzled(
-		&r.cs,
 		uint32(w), uint32(h), uint32(mipLevels),
 		r.colorFmt,
 		vkImageUsageColorAttachmentBit|vkImageUsageSampledBit|vkImageUsageTransferSrcBit|vkImageUsageTransferDstBit,
@@ -91,28 +90,28 @@ func (r *Renderer) acquirePoolPassRTWithMips(pool *[]vkPassRT, w, h, mipLevels i
 	}
 	tex.descSet = r.store.allocTexDescriptorWithSampler(tex.view, samp)
 	if tex.descSet == 0 {
-		r.dev.destroyTexture(&r.cs, &tex)
+		r.dev.destroyTexture(&tex)
 		return -1, false
 	}
 	var mipViews [gpu.MaxProgressiveLevels + 1]vkImageView
 	var mipDS [gpu.MaxProgressiveLevels + 1]vkDescriptorSet
 	if mipLevels > 1 {
 		for k := 0; k < mipLevels; k++ {
-			vw := r.dev.createTexture2DViewLevel(&r.cs, tex.img, r.colorFmt, uint32(k))
+			vw := r.dev.createTexture2DViewLevel(tex.img, r.colorFmt, uint32(k))
 			ds := r.store.allocTexDescriptorWithSampler(vw, r.dev.samplerLinear)
 			if vw == 0 || ds == 0 {
 				if ds != 0 {
 					r.store.freeTexDescriptor(ds)
 				}
 				if vw != 0 {
-					r.cs.call3NoPtr(r.dev.dp.destroyImageView, r.dev.dev, uintptr(vw), 0)
+					vkCall3NoPtr(r.dev.dp.destroyImageView, r.dev.dev, uintptr(vw), 0)
 				}
 				for j := 0; j < k; j++ {
 					r.store.freeTexDescriptor(mipDS[j])
-					r.cs.call3NoPtr(r.dev.dp.destroyImageView, r.dev.dev, uintptr(mipViews[j]), 0)
+					vkCall3NoPtr(r.dev.dp.destroyImageView, r.dev.dev, uintptr(mipViews[j]), 0)
 				}
 				r.store.freeTexDescriptor(tex.descSet)
-				r.dev.destroyTexture(&r.cs, &tex)
+				r.dev.destroyTexture(&tex)
 				return -1, false
 			}
 			mipViews[k] = vw
@@ -136,7 +135,7 @@ func (r *Renderer) ensurePassRTStencil(idx int) vkTex {
 	rt := &r.passRTs[idx]
 	if rt.stencil.img == 0 && rt.w > 0 && rt.h > 0 && r.dev.stencilFmt != 0 {
 		if st, ok := r.dev.createTexture2D(
-			&r.cs, uint32(rt.w), uint32(rt.h), r.dev.stencilFmt,
+			uint32(rt.w), uint32(rt.h), r.dev.stencilFmt,
 			vkImageUsageDepthStencilAttachmentBit|vkImageUsageTransientAttachmentBit,
 		); ok {
 			rt.stencil = st
@@ -149,7 +148,7 @@ func (r *Renderer) ensurePassRTDepthStencil(idx int) vkTex {
 	rt := &r.passRTs[idx]
 	if rt.depthStencil.img == 0 && rt.w > 0 && rt.h > 0 && r.dev.depthStencilFmt != 0 {
 		if ds, ok := r.dev.createTexture2D(
-			&r.cs, uint32(rt.w), uint32(rt.h), r.dev.depthStencilFmt,
+			uint32(rt.w), uint32(rt.h), r.dev.depthStencilFmt,
 			vkImageUsageDepthStencilAttachmentBit|vkImageUsageTransientAttachmentBit,
 		); ok {
 			rt.depthStencil = ds
@@ -166,7 +165,7 @@ func (r *Renderer) destroyPassRTEntry(rt *vkPassRT) uint64 {
 			rt.mipDS[k] = 0
 		}
 		if rt.mipViews[k] != 0 {
-			r.cs.call3NoPtr(r.dev.dp.destroyImageView, r.dev.dev, uintptr(rt.mipViews[k]), 0)
+			vkCall3NoPtr(r.dev.dp.destroyImageView, r.dev.dev, uintptr(rt.mipViews[k]), 0)
 			rt.mipViews[k] = 0
 		}
 	}
@@ -176,9 +175,9 @@ func (r *Renderer) destroyPassRTEntry(rt *vkPassRT) uint64 {
 		rt.tex.descSet = 0
 	}
 	freed += rt.tex.byteSize + rt.stencil.byteSize + rt.depthStencil.byteSize
-	r.dev.destroyTexture(&r.cs, &rt.tex)
-	r.dev.destroyTexture(&r.cs, &rt.stencil)
-	r.dev.destroyTexture(&r.cs, &rt.depthStencil)
+	r.dev.destroyTexture(&rt.tex)
+	r.dev.destroyTexture(&rt.stencil)
+	r.dev.destroyTexture(&rt.depthStencil)
 	rt.w = 0
 	rt.h = 0
 	rt.inUse = false
@@ -290,7 +289,7 @@ func (r *Renderer) cmdCopyImageRegion(
 		Image:               dstImg,
 		SubresourceRange:    vkImageSubresourceRange{AspectMask: vkImageAspectColorBit, LevelCount: 1, LayerCount: 1},
 	}
-	r.cs.call10(r.dev.dp.cmdPipelineBarrier, cmd,
+	vkCall10(r.dev.dp.cmdPipelineBarrier, cmd,
 		uintptr(srcStage|dstStage), uintptr(vkPipelineStageTransferBit),
 		0, 0, 0, 0, 0, 2, uintptr(unsafe.Pointer(&r.blurBars[0])))
 
@@ -301,7 +300,7 @@ func (r *Renderer) cmdCopyImageRegion(
 		DstOffset:      dstOff,
 		Extent:         vkExtent3D{Width: w, Height: h, Depth: 1},
 	}
-	r.cs.call7(r.dev.dp.cmdCopyImage, cmd,
+	vkCall7(r.dev.dp.cmdCopyImage, cmd,
 		uintptr(srcImg), vkImageLayoutTransferSrcOptimal,
 		uintptr(dstImg), vkImageLayoutTransferDstOptimal,
 		1, uintptr(unsafe.Pointer(&r.imgCopyScratch)))
@@ -340,7 +339,7 @@ func (r *Renderer) cmdCopyImageRegion(
 		Image:               dstImg,
 		SubresourceRange:    vkImageSubresourceRange{AspectMask: vkImageAspectColorBit, LevelCount: 1, LayerCount: 1},
 	}
-	r.cs.call10(r.dev.dp.cmdPipelineBarrier, cmd,
+	vkCall10(r.dev.dp.cmdPipelineBarrier, cmd,
 		uintptr(vkPipelineStageTransferBit), uintptr(endSrcStage|endDstStage),
 		0, 0, 0, 0, 0, 2, uintptr(unsafe.Pointer(&r.blurBars[0])))
 }

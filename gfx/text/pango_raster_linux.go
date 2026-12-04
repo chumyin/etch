@@ -140,7 +140,7 @@ func (e *pangoEngine) ink(f *Font, id uint32) (a, b float32, ok bool) {
 	if ce.font == f.native && ce.id == id {
 		return ce.a, ce.b, ce.ok
 	}
-	e.cs.call4(pangoLib.symFontGetGlyphExtents, f.native, uintptr(id), uintptr(unsafe.Pointer(&e.inkScratch)), 0)
+	pangoCall4(pangoLib.symFontGetGlyphExtents, f.native, uintptr(id), uintptr(unsafe.Pointer(&e.inkScratch)), 0)
 	if e.inkScratch.width <= 0 {
 		*ce = pangoInkCacheEntry{font: f.native, id: id}
 		return 0, 0, false
@@ -207,7 +207,7 @@ func (e *pangoEngine) getScratchSurface(w, h int) (surface, cr uintptr, data *by
 		e.scratchData = l.cairoImageSurfaceData(e.scratchSurf)
 		e.scratchStride = int(l.cairoImageSurfaceStride(e.scratchSurf))
 	} else {
-		e.cs.call1(l.symCairoSurfaceFlush, e.scratchSurf)
+		pangoCall1(l.symCairoSurfaceFlush, e.scratchSurf)
 		if e.scratchData != nil && e.scratchStride > 0 {
 			rowBytes := w * 4
 			if rowBytes*2 < e.scratchStride {
@@ -241,7 +241,7 @@ func (e *pangoEngine) draw(f *Font, id uint32, scale, dx float32, subpixel bool)
 	}
 	l := &pangoLib
 	e.glyphScratch = cairoGlyph{index: uint64(id)}
-	e.cs.call4(l.symCairoScaledFontExtents, sf, uintptr(unsafe.Pointer(&e.glyphScratch)), 1, uintptr(unsafe.Pointer(&e.extScratch)))
+	pangoCall4(l.symCairoScaledFontExtents, sf, uintptr(unsafe.Pointer(&e.glyphScratch)), 1, uintptr(unsafe.Pointer(&e.extScratch)))
 	ext := e.extScratch
 	if ext.width <= 0 || ext.height <= 0 {
 		return bitmap{}
@@ -268,14 +268,14 @@ func (e *pangoEngine) draw(f *Font, id uint32, scale, dx float32, subpixel bool)
 			l.cairoDestroy(cr)
 			l.cairoSurfaceDestroy(surface)
 		}()
-		e.cs.call2(l.symCairoSetScaledFont, cr, sf)
+		pangoCall2(l.symCairoSetScaledFont, cr, sf)
 	} else if sf != e.scratchSF {
-		e.cs.call2(l.symCairoSetScaledFont, cr, sf)
+		pangoCall2(l.symCairoSetScaledFont, cr, sf)
 		e.scratchSF = sf
 	}
 	e.glyphScratch.x, e.glyphScratch.y = float64(dx)-float64(left), -float64(top)
-	e.cs.call3(l.symCairoShowGlyphs, cr, uintptr(unsafe.Pointer(&e.glyphScratch)), 1)
-	e.cs.call1(l.symCairoSurfaceFlush, surface)
+	pangoCall3(l.symCairoShowGlyphs, cr, uintptr(unsafe.Pointer(&e.glyphScratch)), 1)
+	pangoCall1(l.symCairoSurfaceFlush, surface)
 	src := unsafe.Slice(data, stride*h)
 	if subpixel {
 		// White glyphs with subpixel antialiasing: the coverage of each
