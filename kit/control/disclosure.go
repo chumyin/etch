@@ -164,6 +164,12 @@ type AccordionItemParts struct {
 	RenderContent func(c *ui.Ctx, body func(c *ui.Ctx, st ui.PresenceState))
 }
 
+type accordionState struct {
+	roving       *focus.RovingController
+	focusedIdx   *ui.State[int]
+	controlsList [][]ui.NodeKey
+}
+
 // Accordion builds a keyboard-navigable (ArrowUp/ArrowDown/Home/End across headers)
 // collapsible section group inside an isolated ui.Scope.
 func Accordion[T comparable](
@@ -207,114 +213,107 @@ func Accordion[T comparable](
 			States:      groupStates,
 		}).
 		Body(func() {
-			ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-				roving := ui.Use(c, func() *focus.RovingController {
-					return focus.NewRovingController(focus.RovingOpts{
-						Orientation: orient,
-						Loop:        loop,
-					})
-				})
-				roving.SetOpts(focus.RovingOpts{
-					Orientation: orient,
-					Loop:        loop,
-				})
-				focusedIdx := ui.Use(c, func() *ui.State[int] { return ui.NewState(-1) })
+			rovingOpts := focus.RovingOpts{
+				Orientation: orient,
+				Loop:        loop,
+			}
+			st := ui.Use(c.KeyU64(uint64(container.Key())), func() *accordionState {
+				return &accordionState{
+					roving:     focus.NewRovingController(rovingOpts),
+					focusedIdx: ui.NewState(-1),
+				}
+			})
+			st.roving.SetOpts(rovingOpts)
+			if cap(st.controlsList) < len(items) {
+				grown := make([][]ui.NodeKey, len(items))
+				copy(grown, st.controlsList)
+				st.controlsList = grown
+			} else {
+				st.controlsList = st.controlsList[:len(items)]
+			}
+			for i := range items {
+				if len(st.controlsList[i]) == 0 {
+					st.controlsList[i] = make([]ui.NodeKey, 1)
+				}
+			}
 
-				var curOpen []T
-				if openItems != nil {
-					curOpen = openItems.Get(c)
-				}
-				isOpen := func(v T) bool {
-					return slices.Contains(curOpen, v)
-				}
+			st.roving.Begin(len(items))
+			for i, itemVal := range items {
+				itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(itemVal))
+				st.roving.Register(i, 0, itemDis)
+			}
 
-				setItemOpen := func(v T, wantOpen bool) {
-					if o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v)) {
-						return
-					}
-					var cur []T
-					if openItems != nil {
-						cur = openItems.Peek()
-					}
-					currentlyOpen := slices.Contains(cur, v)
-					if currentlyOpen == wantOpen {
-						return
-					}
-					var next []T
-					if o.Multiple {
-						if wantOpen {
-							next = append(slices.Clone(cur), v)
-						} else {
-							next = make([]T, 0, len(cur))
-							for _, x := range cur {
-								if x != v {
-									next = append(next, x)
-								}
-							}
-						}
-					} else {
-						if wantOpen {
-							next = []T{v}
-						} else {
-							if !o.Collapsible {
-								return
-							}
-							next = nil
-						}
-					}
-					if openItems != nil {
-						openItems.Set(next)
-					}
-					if o.OnOpenChange != nil {
-						o.OnOpenChange(slices.Clone(next))
-					}
-				}
-				toggleItem := func(v T) {
-					var cur []T
-					if openItems != nil {
-						cur = openItems.Peek()
-					}
-					setItemOpen(v, !slices.Contains(cur, v))
-				}
-
-				controlsList := ui.Use(c, func() *[][]ui.NodeKey {
-					s := make([][]ui.NodeKey, len(items))
-					return &s
-				})
-				if len(*controlsList) < len(items) {
-					grown := make([][]ui.NodeKey, len(items))
-					copy(grown, *controlsList)
-					*controlsList = grown
-				}
-				for i := range items {
-					if len((*controlsList)[i]) == 0 {
-						(*controlsList)[i] = make([]ui.NodeKey, 1)
-					}
-				}
-
-				roving.Begin(len(items))
-				for i, itemVal := range items {
-					itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(itemVal))
-					roving.Register(i, c.KeyIntID(i*2+1), itemDis)
-				}
-
-				curFocused := focusedIdx.Get(c)
-				if renderItem == nil {
+			setItemOpen := func(v T, wantOpen bool) {
+				if o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v)) {
 					return
 				}
+				var cur []T
+				if openItems != nil {
+					cur = openItems.Peek()
+				}
+				currentlyOpen := slices.Contains(cur, v)
+				if currentlyOpen == wantOpen {
+					return
+				}
+				var next []T
+				if o.Multiple {
+					if wantOpen {
+						next = append(slices.Clone(cur), v)
+					} else {
+						next = make([]T, 0, len(cur))
+						for _, x := range cur {
+							if x != v {
+								next = append(next, x)
+							}
+						}
+					}
+				} else {
+					if wantOpen {
+						next = []T{v}
+					} else {
+						if !o.Collapsible {
+							return
+						}
+						next = nil
+					}
+				}
+				if openItems != nil {
+					openItems.Set(next)
+				}
+				if o.OnOpenChange != nil {
+					o.OnOpenChange(slices.Clone(next))
+				}
+			}
+			toggleItem := func(v T) {
+				var cur []T
+				if openItems != nil {
+					cur = openItems.Peek()
+				}
+				setItemOpen(v, !slices.Contains(cur, v))
+			}
 
-				for i, itemVal := range items {
-					idx := i
-					v := itemVal
+			if renderItem == nil {
+				return
+			}
+
+			for i, itemVal := range items {
+				idx := i
+				v := itemVal
+				ui.ScopeWhen(c.KeyInt(idx), true, func(c *ui.Ctx) {
+					var curOpen []T
+					if openItems != nil {
+						curOpen = openItems.Get(c)
+					}
+					curFocused := st.focusedIdx.Get(c)
 					itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
-					itemOpen := isOpen(v)
+					itemOpen := slices.Contains(curOpen, v)
 					var itemLabel string
 					if o.ItemLabel != nil {
 						itemLabel = o.ItemLabel(v)
 					}
-					ctrl := (*controlsList)[idx]
+					ctrl := st.controlsList[idx]
 
-					ui.Col(c.KeyInt(idx * 2)).Body(func() {
+					ui.Col(c.KeyStr("item")).Body(func() {
 						var hStates input.AccessStates
 						if itemDis {
 							hStates |= input.AccessDisabled
@@ -329,16 +328,16 @@ func Accordion[T comparable](
 							hActions = input.ActionPress | input.ActionExpand | input.ActionCollapse
 						}
 
-						header := ui.Row(c.KeyInt(idx*2 + 1)).
+						header := ui.Row(c.KeyStr("header")).
 							Focusable().
 							Disabled(itemDis).
-							TabIndex(roving.TabIndex(c, idx)).
+							TabIndex(st.roving.TabIndex(c, idx)).
 							OnFocus(func(bool) {
-								focusedIdx.Set(idx)
+								st.focusedIdx.Set(idx)
 							}).
 							OnBlur(func() {
-								if focusedIdx.Peek() == idx {
-									focusedIdx.Set(-1)
+								if st.focusedIdx.Peek() == idx {
+									st.focusedIdx.Set(-1)
 								}
 							}).
 							Access(ui.Access{
@@ -355,15 +354,15 @@ func Accordion[T comparable](
 									}
 									switch kind {
 									case input.AccessPress:
-										roving.SetActive(idx)
+										st.roving.SetActive(idx)
 										toggleItem(v)
 										return true
 									case input.AccessExpand:
-										roving.SetActive(idx)
+										st.roving.SetActive(idx)
 										setItemOpen(v, true)
 										return true
 									case input.AccessCollapse:
-										roving.SetActive(idx)
+										st.roving.SetActive(idx)
 										setItemOpen(v, false)
 										return true
 									}
@@ -374,14 +373,14 @@ func Accordion[T comparable](
 								if itemDis {
 									return
 								}
-								roving.SetActive(idx)
+								st.roving.SetActive(idx)
 								toggleItem(v)
 							}).
 							OnKeyDown(func(ev *ui.InputEvent) {
 								if itemDis {
 									return
 								}
-								if _, moved := roving.HandleKey(c, idx, ev); moved {
+								if _, moved := st.roving.HandleKey(c, idx, ev); moved {
 									return
 								}
 								if ev.Key == input.KeySpace || ev.Key == input.KeyEnter {
@@ -392,7 +391,7 @@ func Accordion[T comparable](
 						if !itemDis {
 							header = header.Cursor(input.CursorPointer)
 						}
-						roving.Register(idx, header.Key(), itemDis)
+						st.roving.Register(idx, header.Key(), itemDis)
 
 						renderContent := func(rc *ui.Ctx, body func(c *ui.Ctx, st ui.PresenceState)) {
 							if body == nil {
@@ -411,8 +410,8 @@ func Accordion[T comparable](
 							RenderContent: renderContent,
 						})
 					})
-				}
-			})
+				})
+			}
 		})
 }
 

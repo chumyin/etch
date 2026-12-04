@@ -35,6 +35,13 @@ type RadioGroupOpts[T any] struct {
 	OnChange     func(T)
 }
 
+type radioGroupState[T any] struct {
+	roving     *focus.RovingController
+	focusedIdx *ui.State[int]
+	lastActive T
+	hasLast    bool
+}
+
 // RadioGroup binds a slice of mutually exclusive options to active inside an
 // isolated ui.Scope using focus.RovingController for Arrow/Home/End navigation
 // and WAI-ARIA RoleRadioGroup / RoleRadio semantics.
@@ -95,76 +102,78 @@ func RadioGroup[T comparable](
 			ErrorMessage: errMsg,
 		}).
 		Body(func() {
-			ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-				roving := ui.Use(c, func() *focus.RovingController {
-					return focus.NewRovingController(focus.RovingOpts{
-						Orientation: o.Orientation,
-						Loop:        loop,
-						RTL:         o.RTL,
-					})
-				})
-				roving.SetOpts(focus.RovingOpts{
-					Orientation: o.Orientation,
-					Loop:        loop,
-					RTL:         o.RTL,
-				})
-				focusedIdx := ui.Use(c, func() *ui.State[int] { return ui.NewState(-1) })
-				lastActive := ui.Use(c, func() *T { var z T; return &z })
-				hasLast := ui.Use(c, func() *bool { return new(bool) })
-
-				var curVal T
-				if active != nil {
-					curVal = active.Get(c)
+			rovingOpts := focus.RovingOpts{
+				Orientation: o.Orientation,
+				Loop:        loop,
+				RTL:         o.RTL,
+			}
+			st := ui.Use(c.KeyU64(uint64(container.Key())), func() *radioGroupState[T] {
+				return &radioGroupState[T]{
+					roving:     focus.NewRovingController(rovingOpts),
+					focusedIdx: ui.NewState(-1),
 				}
+			})
+			st.roving.SetOpts(rovingOpts)
+			st.roving.Begin(len(items))
+			for i, itemVal := range items {
+				itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(itemVal))
+				st.roving.Register(i, 0, itemDis)
+			}
 
-				roving.Begin(len(items))
-				selectedIdx := -1
-				for i, itemVal := range items {
-					itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(itemVal))
-					roving.Register(i, c.KeyIntID(i), itemDis)
-					if selectedIdx < 0 && itemVal == curVal {
-						selectedIdx = i
-					}
-				}
-				if !*hasLast || curVal != *lastActive {
-					*lastActive = curVal
-					*hasLast = true
-					if selectedIdx >= 0 {
-						selDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(items[selectedIdx]))
-						if !selDis {
-							roving.SetActive(selectedIdx)
-						}
-					}
-				}
+			if render == nil {
+				return
+			}
 
-				curFocused := focusedIdx.Get(c)
-				if render == nil {
+			selectIndex := func(idx int) {
+				if o.Disabled || o.ReadOnly || idx < 0 || idx >= len(items) {
 					return
 				}
-
-				selectIndex := func(idx int) {
-					if o.Disabled || o.ReadOnly || idx < 0 || idx >= len(items) {
-						return
-					}
-					v := items[idx]
-					if o.ItemDisabled != nil && o.ItemDisabled(v) {
-						return
-					}
-					changed := active == nil || active.Peek() != v
-					if active != nil {
-						active.Set(v)
-					}
-					*lastActive = v
-					*hasLast = true
-					roving.SetActive(idx)
-					if changed && o.OnChange != nil {
-						o.OnChange(v)
-					}
+				v := items[idx]
+				if o.ItemDisabled != nil && o.ItemDisabled(v) {
+					return
 				}
+				changed := active == nil || active.Peek() != v
+				if active != nil {
+					active.Set(v)
+				}
+				st.lastActive = v
+				st.hasLast = true
+				st.roving.SetActive(idx)
+				if changed && o.OnChange != nil {
+					o.OnChange(v)
+				}
+			}
 
-				for i, itemVal := range items {
-					idx := i
-					v := itemVal
+			// Each item gets a single-child ui.ScopeWhen so flex/Gap layout on
+			// container treats every item as a direct flex child while isolating
+			// state updates from container's parent scope.
+			for i, itemVal := range items {
+				idx := i
+				v := itemVal
+				ui.ScopeWhen(c.KeyInt(idx), true, func(c *ui.Ctx) {
+					var curVal T
+					if active != nil {
+						curVal = active.Get(c)
+					}
+					selectedIdx := -1
+					for j, cand := range items {
+						if cand == curVal {
+							selectedIdx = j
+							break
+						}
+					}
+					if !st.hasLast || curVal != st.lastActive {
+						st.lastActive = curVal
+						st.hasLast = true
+						if selectedIdx >= 0 {
+							selDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(items[selectedIdx]))
+							if !selDis {
+								st.roving.SetActive(selectedIdx)
+							}
+						}
+					}
+
+					curFocused := st.focusedIdx.Get(c)
 					itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
 					isSel := idx == selectedIdx
 
@@ -188,16 +197,16 @@ func RadioGroup[T comparable](
 						itemLabel = o.ItemLabel(v)
 					}
 
-					ih := ui.Row(c.KeyInt(idx)).
+					ih := ui.Row(c.KeyStr("item")).
 						Focusable().
 						Disabled(itemDis).
-						TabIndex(roving.TabIndex(c, idx)).
+						TabIndex(st.roving.TabIndex(c, idx)).
 						OnFocus(func(bool) {
-							focusedIdx.Set(idx)
+							st.focusedIdx.Set(idx)
 						}).
 						OnBlur(func() {
-							if focusedIdx.Peek() == idx {
-								focusedIdx.Set(-1)
+							if st.focusedIdx.Peek() == idx {
+								st.focusedIdx.Set(-1)
 							}
 						}).
 						Access(ui.Access{
@@ -209,7 +218,7 @@ func RadioGroup[T comparable](
 							SetSize:  len(items),
 							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 								if !itemDis && !o.ReadOnly && kind == input.AccessPress {
-									roving.SetActive(idx)
+									st.roving.SetActive(idx)
 									selectIndex(idx)
 									return true
 								}
@@ -220,7 +229,7 @@ func RadioGroup[T comparable](
 							if itemDis {
 								return
 							}
-							roving.SetActive(idx)
+							st.roving.SetActive(idx)
 							if !o.ReadOnly {
 								selectIndex(idx)
 							}
@@ -229,7 +238,7 @@ func RadioGroup[T comparable](
 							if itemDis {
 								return
 							}
-							if nxt, moved := roving.HandleKey(c, idx, ev); moved {
+							if nxt, moved := st.roving.HandleKey(c, idx, ev); moved {
 								if !o.ReadOnly {
 									selectIndex(nxt)
 								}
@@ -245,7 +254,7 @@ func RadioGroup[T comparable](
 					if !itemDis {
 						ih = ih.Cursor(input.CursorPointer)
 					}
-					roving.Register(idx, ih.Key(), itemDis)
+					st.roving.Register(idx, ih.Key(), itemDis)
 					render(c, ih, v, RadioItemState{
 						Selected: isSel,
 						Focused:  curFocused == idx,
@@ -253,8 +262,8 @@ func RadioGroup[T comparable](
 						Index:    idx,
 						Count:    len(items),
 					})
-				}
-			})
+				})
+			}
 		})
 }
 

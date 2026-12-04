@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/sys/input"
@@ -569,5 +570,125 @@ func TestProgressAndMeterAndClassifyMeter(t *testing.T) {
 	mNode, ok := findAccessByLabel(tree, "Disk")
 	if !ok || mNode.Role != input.RoleMeter || mNode.Now != 100 {
 		t.Fatalf("expected clamped RoleMeter Now=100, got ok=%v %+v", ok, mNode)
+	}
+}
+
+func TestFlexGroupControlsLayoutSpacingAndPreservedStyles(t *testing.T) {
+	activeNav := ui.NewState(0)
+	activeSeg := ui.NewState(0)
+	chkSel := focus.NewSelectionModel[string](focus.SelectionMultiple, "A")
+	openAcc := ui.NewState([]string{"S1"})
+
+	var (
+		parentBuilds int
+		navBounds    [3]geom.RectF
+		segBounds    [3]geom.RectF
+		chkBounds    [3]geom.RectF
+		accBounds    [3]geom.RectF
+		navOk        [3]bool
+		segOk        [3]bool
+		chkOk        [3]bool
+		accOk        [3]bool
+	)
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		parentBuilds++
+		ui.Col(c).Size(ui.Px(400), ui.Px(500)).Body(func() {
+			control.RadioGroup(c.KeyStr("nav"), activeNav, []int{0, 1, 2}, func(_ *ui.Ctx, h ui.Handle, idx int, st control.RadioItemState) {
+				i := idx
+				h.Size(ui.Px(120), ui.Px(20)).OnLayout(func(b, _ geom.RectF) {
+					navBounds[i] = b
+					navOk[i] = true
+				})
+			}, control.RadioGroupOpts[int]{Orientation: focus.Vertical}).Gap(6)
+
+			control.Segmented(c.KeyStr("seg"), activeSeg, []int{0, 1, 2}, func(_ *ui.Ctx, h ui.Handle, idx int, _ control.RadioItemState) {
+				i := idx
+				h.Size(ui.Px(40), ui.Px(24)).OnLayout(func(b, _ geom.RectF) {
+					segBounds[i] = b
+					segOk[i] = true
+				})
+			}).Gap(8)
+
+			control.CheckboxGroup(c.KeyStr("chk"), chkSel, []string{"A", "B", "C"}, func(_ *ui.Ctx, h ui.Handle, item string, _ bool) {
+				var idx int
+				switch item {
+				case "A":
+					idx = 0
+				case "B":
+					idx = 1
+				case "C":
+					idx = 2
+				}
+				h.Size(ui.Px(100), ui.Px(18)).OnLayout(func(b, _ geom.RectF) {
+					chkBounds[idx] = b
+					chkOk[idx] = true
+				})
+			}, control.CheckboxGroupOpts[string]{Orientation: focus.Vertical}).Gap(4)
+
+			control.Accordion(c.KeyStr("acc"), openAcc, []string{"S1", "S2", "S3"}, func(c *ui.Ctx, item string, p control.AccordionItemParts) {
+				var idx int
+				switch item {
+				case "S1":
+					idx = 0
+				case "S2":
+					idx = 1
+				case "S3":
+					idx = 2
+				}
+				p.Header.Size(ui.Px(150), ui.Px(22)).OnLayout(func(b, _ geom.RectF) {
+					accBounds[idx] = b
+					accOk[idx] = true
+				})
+			}).Gap(5)
+		})
+	}, uitest.TestViewOptions{Width: 400, Height: 500, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	checkYStride := func(name string, bounds [3]geom.RectF, ok [3]bool, wantDY float64) {
+		if !ok[0] || !ok[1] || !ok[2] {
+			t.Fatalf("%s missing bounds: %v", name, ok)
+		}
+		if bounds[1].Y-bounds[0].Y != wantDY || bounds[2].Y-bounds[1].Y != wantDY {
+			t.Fatalf("%s Y spacing = (%.1f, %.1f), want %.1f", name, bounds[1].Y-bounds[0].Y, bounds[2].Y-bounds[1].Y, wantDY)
+		}
+	}
+	checkYStride("RadioGroup", navBounds, navOk, 26)
+	checkYStride("CheckboxGroup", chkBounds, chkOk, 22)
+	checkYStride("Accordion", accBounds, accOk, 27)
+
+	if !segOk[0] || !segOk[1] || !segOk[2] || segBounds[1].X-segBounds[0].X != 48 || segBounds[2].X-segBounds[1].X != 48 {
+		t.Fatalf("Segmented X spacing mismatch: s0=%v s1=%v s2=%v", segBounds[0], segBounds[1], segBounds[2])
+	}
+
+	// State changes must preserve container Gap without rebuilding parent,
+	// and clicking items at their distinct layout positions must update state.
+	activeNav.Set(2)
+	activeSeg.Set(2)
+	chkSel.Toggle("B")
+	openAcc.Set([]string{"S2"})
+	tv.StepFrame(16 * time.Millisecond)
+
+	if parentBuilds != 1 {
+		t.Fatalf("flex group updates rebuilt parent scope: parentBuilds=%d", parentBuilds)
+	}
+	click := func(b geom.RectF) {
+		cx, cy := b.X+b.W/2, b.Y+b.H/2
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: cx, Y: cy})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: cx, Y: cy, Clicks: 1})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: cx, Y: cy})
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	click(navBounds[1])
+	click(segBounds[0])
+	click(chkBounds[2])
+	click(accBounds[2])
+	if activeNav.Peek() != 1 || activeSeg.Peek() != 0 || !chkSel.IsSelected("C") || !slices.Equal(openAcc.Peek(), []string{"S3"}) {
+		t.Fatalf("unexpected click results at spaced positions: nav=%d seg=%d chkC=%v acc=%v",
+			activeNav.Peek(), activeSeg.Peek(), chkSel.IsSelected("C"), openAcc.Peek())
 	}
 }

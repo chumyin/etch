@@ -399,16 +399,16 @@ func CheckboxGroup[T comparable](
 			ErrorMessage: errMsg,
 		}).
 		Body(func() {
-			ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-				if sel != nil {
-					_ = sel.Version(c)
-				}
-				if render == nil {
-					return
-				}
-				for i, itemVal := range items {
-					idx := i
-					v := itemVal
+			if render == nil {
+				return
+			}
+			for i, itemVal := range items {
+				idx := i
+				v := itemVal
+				ui.ScopeWhen(c.KeyInt(idx), true, func(c *ui.Ctx) {
+					if sel != nil {
+						_ = sel.Version(c)
+					}
 					itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
 					checked := sel != nil && sel.IsSelected(v)
 
@@ -442,7 +442,7 @@ func CheckboxGroup[T comparable](
 						itemLabel = o.ItemLabel(v)
 					}
 
-					ih := ui.Row(c.KeyInt(idx)).
+					ih := ui.Row(c.KeyStr("item")).
 						Focusable().
 						Disabled(itemDis).
 						Access(ui.Access{
@@ -475,7 +475,7 @@ func CheckboxGroup[T comparable](
 						ih = ih.Cursor(input.CursorPointer)
 					}
 					render(c, ih, v, checked)
-				}
-			})
+				})
+			}
 		})
 }
