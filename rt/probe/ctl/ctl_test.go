@@ -203,3 +203,89 @@ func TestControlServerUnixSocketAndConcurrentRace(t *testing.T) {
 	_ = cl.Close()
 	wg.Wait()
 }
+
+func TestControlRegistryPingCommandsAndEnvSingleton(t *testing.T) {
+	t.Setenv("ETCH_DEV_CTL", "")
+	t.Setenv("ETCH_PROBE_ADDR", "")
+	if srv, err := StartEnv(probe.NewRecorder(false)); srv != nil || err != nil {
+		t.Fatalf("StartEnv with unset env = (%v, %v), want (nil, nil)", srv, err)
+	}
+	if Active() != nil {
+		t.Fatal("expected Active() == nil when unstarted")
+	}
+
+	unregCmd := RegisterRawCommand("token", func(args []string, rawArgs string) (any, error) {
+		return map[string]any{"argc": len(args), "raw": rawArgs}, nil
+	})
+	defer unregCmd()
+	unregHook := RegisterHooks(Hooks{
+		Info: func() RuntimeInfo { return RuntimeInfo{Backend: "software", Surfaces: 3} },
+	})
+	defer unregHook()
+
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	rec := probe.NewRecorderMask(probe.MaskDefault)
+	srv, err := StartEnv(rec)
+	if err != nil || srv == nil {
+		t.Fatalf("StartEnv failed: srv=%v err=%v", srv, err)
+	}
+	defer func() { _ = CloseActive() }()
+	if srv2, err := StartEnv(rec); err != nil || srv2 != srv {
+		t.Fatalf("StartEnv idempotency failed: %v %v", srv2, err)
+	}
+	if Active() != srv {
+		t.Fatal("Active() did not return singleton server")
+	}
+
+	cl, err := Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial failed: %v", err)
+	}
+	defer cl.Close()
+
+	resp, err := cl.Command("ping")
+	if err != nil || !resp.OK {
+		t.Fatalf("ping failed: err=%v resp=%+v", err, resp)
+	}
+	resp, err = cl.Command("commands")
+	if err != nil || !resp.OK {
+		t.Fatalf("commands failed: err=%v resp=%+v", err, resp)
+	}
+	var cmds []string
+	if err := json.Unmarshal(resp.Data, &cmds); err != nil {
+		t.Fatalf("unmarshal commands: %v", err)
+	}
+	foundToken := false
+	for _, c := range cmds {
+		if c == "token" {
+			foundToken = true
+		}
+	}
+	if !foundToken {
+		t.Fatalf("commands list missing registered 'token': %v", cmds)
+	}
+
+	resp, err = cl.Command(`token apply {"bg": "#112233"}`)
+	if err != nil || !resp.OK {
+		t.Fatalf("registered raw command failed: err=%v resp=%+v", err, resp)
+	}
+	var tokOut struct {
+		Argc int    `json:"argc"`
+		Raw  string `json:"raw"`
+	}
+	if err := json.Unmarshal(resp.Data, &tokOut); err != nil {
+		t.Fatalf("unmarshal token: %v", err)
+	}
+	if tokOut.Argc != 3 || tokOut.Raw != `apply {"bg": "#112233"}` {
+		t.Fatalf("unexpected raw command dispatch: %+v", tokOut)
+	}
+
+	resp, err = cl.Command("overlay set layout")
+	if err != nil || !resp.OK || rec.Overlay() != probe.OverlayLayout {
+		t.Fatalf("overlay set layout failed: err=%v resp=%+v overlay=%v", err, resp, rec.Overlay())
+	}
+	resp, err = cl.Command("overlay set hits")
+	if err != nil || !resp.OK || rec.Overlay() != probe.OverlayHits {
+		t.Fatalf("overlay set hits failed: err=%v resp=%+v overlay=%v", err, resp, rec.Overlay())
+	}
+}

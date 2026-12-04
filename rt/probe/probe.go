@@ -177,6 +177,8 @@ const (
 	OverlayDamage
 	OverlayClipTiers
 	OverlayRebuildHotspots
+	OverlayLayout
+	OverlayHits
 	OverlayAll
 )
 
@@ -191,6 +193,10 @@ func ParseOverlayMode(v string) OverlayMode {
 		return OverlayClipTiers
 	case "rebuilds", "rebuild", "hotspots":
 		return OverlayRebuildHotspots
+	case "layout", "boxes", "box":
+		return OverlayLayout
+	case "hits", "hit":
+		return OverlayHits
 	case "1", "true", "on", "yes", "all":
 		return OverlayAll
 	default:

@@ -286,14 +286,20 @@ func (s *Server) serveConn(conn net.Conn) {
 			s.handleStream(conn, enc, args)
 			return
 		}
-		if err := s.dispatch(enc, cmd, args); err != nil {
+		if err := s.dispatchLine(enc, line, cmd, args); err != nil {
 			_ = writeErr(enc, err.Error())
 		}
 	}
 }
 
-func (s *Server) dispatch(enc *json.Encoder, cmd string, args []string) error {
+func (s *Server) dispatchLine(enc *json.Encoder, rawLine, cmd string, args []string) error {
 	switch cmd {
+	case "ping":
+		return writeOK(enc, map[string]bool{"pong": true})
+
+	case "commands":
+		return writeOK(enc, listAllCommands())
+
 	case "status":
 		return writeOK(enc, s.buildStatus())
 
@@ -326,7 +332,7 @@ func (s *Server) dispatch(enc *json.Encoder, cmd string, args []string) error {
 		val := args[0]
 		if strings.EqualFold(val, "set") {
 			if len(args) < 2 {
-				return errors.New("usage: overlay set <off|damage|clips|rebuilds|all>")
+				return errors.New("usage: overlay set <off|damage|clips|rebuilds|layout|hits|all>")
 			}
 			val = args[1]
 		}
@@ -418,6 +424,16 @@ func (s *Server) dispatch(enc *json.Encoder, cmd string, args []string) error {
 		return writeOK(enc, s.buildStatus())
 
 	default:
+		rest := ""
+		if idx := strings.IndexAny(rawLine, " \t"); idx >= 0 {
+			rest = strings.TrimSpace(rawLine[idx+1:])
+		}
+		if v, handled, err := dispatchRegisteredCommand(cmd, args, rest); handled {
+			if err != nil {
+				return err
+			}
+			return writeOK(enc, v)
+		}
 		return fmt.Errorf("unknown command %q", cmd)
 	}
 }
@@ -717,6 +733,10 @@ func overlayName(o probe.OverlayMode) string {
 		return "clips"
 	case probe.OverlayRebuildHotspots:
 		return "rebuilds"
+	case probe.OverlayLayout:
+		return "layout"
+	case probe.OverlayHits:
+		return "hits"
 	case probe.OverlayAll:
 		return "all"
 	default:
