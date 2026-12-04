@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/kit"
+	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/rt/motion"
@@ -369,13 +369,13 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 			tb := nav.Toolbar(c.KeyStr("mainToolbar"), nav.ToolbarOpts{
 				Label: "Formatting",
 			}, func(tb *nav.ToolbarScope) {
-				b1 := tb.Item(c, kit.Button(c.KeyStr("bold"), func() { boldClicks++ })).Size(ui.Px(60), ui.Px(30))
+				b1 := tb.Item(c, control.Button(c.KeyStr("bold"), func() { boldClicks++ })).Size(ui.Px(60), ui.Px(30))
 				kBold = b1.Key()
 
 				// Disabled button must be skipped by roving navigation.
-				tb.Item(c, kit.Button(c.KeyStr("disabledBtn"), nil, kit.ButtonOpts{Disabled: true}), true).Size(ui.Px(60), ui.Px(30))
+				tb.Item(c, control.Button(c.KeyStr("disabledBtn"), nil, control.ButtonOpts{Disabled: true}), true).Size(ui.Px(60), ui.Px(30))
 
-				b2 := tb.Item(c, kit.Button(c.KeyStr("italic"), func() {})).Size(ui.Px(60), ui.Px(30))
+				b2 := tb.Item(c, control.Button(c.KeyStr("italic"), func() {})).Size(ui.Px(60), ui.Px(30))
 				kItalic = b2.Key()
 
 				tb.Separator(c).Size(ui.Px(1), ui.Px(20))
