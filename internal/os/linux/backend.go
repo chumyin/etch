@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -219,6 +220,11 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 			b.traysMu.Unlock()
 			for _, tr := range trays {
 				tr.NotifyAppearanceChanged(dark)
+			}
+		}
+		for _, w := range b.windows {
+			if w.controls != nil && !w.closed {
+				w.controls.render()
 			}
 		}
 		if b.h != nil {
@@ -471,7 +477,10 @@ func (b *Backend) cleanup() {
 }
 
 func (b *Backend) IsMainThread() bool {
-	return b.loop != nil && unix.Gettid() == b.loop.mainTID
+	if b.loop != nil {
+		return unix.Gettid() == b.loop.mainTID
+	}
+	return unix.Gettid() == unix.Getpid()
 }
 
 func (b *Backend) Signal() {
@@ -500,7 +509,17 @@ func (*Backend) SetApplicationMenu(*driver.Menu) {}
 func (b *Backend) PopupMenu(m *driver.Menu, w driver.Window, pos *driver.Point) {
 	b.showPopupMenu(m, w, pos)
 }
-func (*Backend) UpdateMenuItem(*driver.MenuItem) {}
+func (b *Backend) UpdateMenuItem(item *driver.MenuItem) {
+	if item == nil {
+		return
+	}
+	b.traysMu.Lock()
+	trays := append([]*xdg.Tray(nil), b.trays...)
+	b.traysMu.Unlock()
+	for _, tr := range trays {
+		tr.UpdateItem(item)
+	}
+}
 
 func (b *Backend) App() driver.AppController                 { return appController{b} }
 func (b *Backend) Dialogs() driver.Dialogs                   { return dialogs{b} }
@@ -767,9 +786,44 @@ func (shell) DefaultApp(url string) (driver.Application, error) { return xdg.Def
 type screen struct{ b *Backend }
 
 func (s screen) Displays() []driver.Display {
-	out := make([]driver.Display, 0, len(s.b.outputs))
-	i := 0
+	list := make([]*wlOutputInfo, 0, len(s.b.outputs))
 	for _, o := range s.b.outputs {
+		list = append(list, o)
+	}
+	// Deterministic order: origin (0,0) first, then left-to-right, top-to-bottom, nameID.
+	slices.SortFunc(list, func(a, b *wlOutputInfo) int {
+		ax, ay := a.x, a.y
+		if a.hasLog {
+			ax, ay = a.logX, a.logY
+		}
+		bx, by := b.x, b.y
+		if b.hasLog {
+			bx, by = b.logX, b.logY
+		}
+		aOrigin := ax == 0 && ay == 0
+		bOrigin := bx == 0 && by == 0
+		if aOrigin != bOrigin {
+			if aOrigin {
+				return -1
+			}
+			return 1
+		}
+		if ax != bx {
+			return ax - bx
+		}
+		if ay != by {
+			return ay - by
+		}
+		if a.nameID < b.nameID {
+			return -1
+		}
+		if a.nameID > b.nameID {
+			return 1
+		}
+		return 0
+	})
+	out := make([]driver.Display, 0, len(list))
+	for i, o := range list {
 		x, y, w, h := o.x, o.y, o.width, o.height
 		if o.hasLog && o.logW > 0 && o.logH > 0 {
 			x, y, w, h = o.logX, o.logY, o.logW, o.logH
@@ -790,7 +844,6 @@ func (s screen) Displays() []driver.Display {
 			ScaleFactor: sc,
 			Primary:     i == 0,
 		})
-		i++
 	}
 	return out
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -290,6 +291,8 @@ func (c *wlClipboard) readOffer(off *dataOffer, mime string) ([]byte, bool) {
 	c.b.wl.displayFlush(c.b.display)
 	_ = w.Close()
 
+	// Guard against misbehaving external clipboard owners that never close the write end.
+	_ = r.SetReadDeadline(time.Now().Add(2 * time.Second))
 	data, err := io.ReadAll(r)
 	_ = r.Close()
 	if err != nil {

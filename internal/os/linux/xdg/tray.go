@@ -430,6 +430,54 @@ func (t *Tray) PopUpMenu(m *driver.Menu) {
 	t.SetMenu(m)
 }
 
+// UpdateItem updates any exported DBusMenu node matching item.ID in place and
+// emits ItemsPropertiesUpdated so panels refresh live without rebuilding the
+// entire menu.
+func (t *Tray) UpdateItem(item *driver.MenuItem) {
+	if item == nil {
+		return
+	}
+	t.mu.Lock()
+	if t.destroyed {
+		t.mu.Unlock()
+		return
+	}
+	var updated []DBusMenuGroupProp
+	for _, node := range t.menuNodes {
+		if node.itemID != item.ID {
+			continue
+		}
+		node.props["visible"] = dbus.MakeVariant(item.Visible)
+		node.props["enabled"] = dbus.MakeVariant(item.Enabled)
+		if item.Type != driver.MenuItemSeparator {
+			node.props["label"] = dbus.MakeVariant(escapeDBusMenuLabel(item.Label))
+			if item.Type == driver.MenuItemCheckbox || item.Type == driver.MenuItemRadio {
+				node.props["toggle-state"] = dbus.MakeVariant(boolToToggleState(item.Checked))
+			}
+			if item.Icon != nil && len(item.Icon.PNG) > 0 {
+				node.props["icon-data"] = dbus.MakeVariant(item.Icon.PNG)
+			}
+		}
+		updated = append(updated, DBusMenuGroupProp{
+			ID:    node.dbusID,
+			Props: filterMenuProps(node.props, nil),
+		})
+	}
+	conn := t.conn
+	if len(updated) > 0 {
+		t.menuRev++
+	}
+	t.mu.Unlock()
+
+	if conn != nil && len(updated) > 0 {
+		type removedProp struct {
+			ID    int32
+			Names []string
+		}
+		_ = conn.Emit(dbusMenuObjectPath, dbusMenuIface+".ItemsPropertiesUpdated", updated, []removedProp{})
+	}
+}
+
 func (t *Tray) SetActivatable(on bool) {
 	t.mu.Lock()
 	t.activatable = on

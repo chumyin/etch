@@ -382,13 +382,13 @@ func (b *Backend) flushAxisFrame() {
 	precise := af.hasSource && (af.source == wlPointerAxisSourceFinger || af.source == wlPointerAxisSourceContinuous)
 	dx, dy := af.dx, af.dy
 	if !precise {
-		// Convert wheel ticks to comfortable pixel deltas (48px per 120-unit detent).
+		// Convert wheel ticks to DIP deltas (50 DIPs per 120-unit detent).
 		if af.value120X != 0 || af.value120Y != 0 {
-			dx = float64(af.value120X) * 48.0 / 120.0
-			dy = float64(af.value120Y) * 48.0 / 120.0
+			dx = float64(af.value120X) * 50.0 / 120.0
+			dy = float64(af.value120Y) * 50.0 / 120.0
 		} else if af.discreteX != 0 || af.discreteY != 0 {
-			dx = float64(af.discreteX) * 48.0
-			dy = float64(af.discreteY) * 48.0
+			dx = float64(af.discreteX) * 50.0
+			dy = float64(af.discreteY) * 50.0
 		}
 	}
 	phase := driver.ScrollPhaseNone
@@ -399,13 +399,14 @@ func (b *Backend) flushAxisFrame() {
 			phase = driver.ScrollPhaseChanged
 		}
 	}
-	// Etch follows standard scroll delta sign (positive = scroll down/right content).
+	// Wayland wl_pointer.axis uses positive values for scroll down/right,
+	// matching Etch's PointerScroll convention directly.
 	w.h.SurfaceEvent(driver.SurfaceEvent{
 		Kind:        driver.PointerScroll,
 		X:           b.pointerX,
 		Y:           b.pointerY,
-		DX:          -dx,
-		DY:          -dy,
+		DX:          dx,
+		DY:          dy,
 		Precise:     precise,
 		ScrollPhase: phase,
 		Mods:        b.mods,

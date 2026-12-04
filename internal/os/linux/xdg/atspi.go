@@ -47,6 +47,11 @@ type atspiActionDesc struct {
 	KeyBinding  string
 }
 
+// atspiRect matches AT-SPI2 Component.GetExtents return struct (iiii).
+type atspiRect struct {
+	X, Y, W, H int32
+}
+
 // atspiWindow holds the current accessibility tree for one top-level window.
 type atspiWindow struct {
 	id         uint64
@@ -721,24 +726,24 @@ func (s *atspiSubtree) PropGetAll(msg dbus.Message, iface string) (map[string]db
 	return props, nil
 }
 
-func (s *atspiSubtree) GetExtents(msg dbus.Message, coordType uint32) ([4]int32, *dbus.Error) {
+func (s *atspiSubtree) GetExtents(msg dbus.Message, coordType uint32) (atspiRect, *dbus.Error) {
 	s.a.mu.RLock()
 	defer s.a.mu.RUnlock()
 	_, n, _, ok := s.lookup(msg)
 	if !ok || n == nil {
-		return [4]int32{}, nil
+		return atspiRect{}, nil
 	}
-	return [4]int32{int32(n.Bounds.X), int32(n.Bounds.Y), int32(n.Bounds.W), int32(n.Bounds.H)}, nil
+	return atspiRect{X: int32(n.Bounds.X), Y: int32(n.Bounds.Y), W: int32(n.Bounds.W), H: int32(n.Bounds.H)}, nil
 }
 
 func (s *atspiSubtree) GetPosition(msg dbus.Message, coordType uint32) (int32, int32, *dbus.Error) {
 	ext, _ := s.GetExtents(msg, coordType)
-	return ext[0], ext[1], nil
+	return ext.X, ext.Y, nil
 }
 
 func (s *atspiSubtree) GetSize(msg dbus.Message) (int32, int32, *dbus.Error) {
 	ext, _ := s.GetExtents(msg, 0)
-	return ext[2], ext[3], nil
+	return ext.W, ext.H, nil
 }
 
 func (s *atspiSubtree) dispatchAction(msg dbus.Message, act driver.AccessActionKind) bool {
