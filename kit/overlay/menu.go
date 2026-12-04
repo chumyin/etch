@@ -226,7 +226,6 @@ func Menu(
 		if !isOpen {
 			slot.controlsBuf[0] = 0
 			slot.justDismissedOutside = false
-			slot.suppressNextClick = false
 			slot.pendingFocus = 0
 		}
 
@@ -261,6 +260,7 @@ func Menu(
 				Actions:  input.ActionPress,
 				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 					if kind == input.AccessPress {
+						slot.suppressNextClick = false
 						if isOpen {
 							setOpen(false, focus.DismissProgrammatic)
 						} else {
@@ -274,10 +274,18 @@ func Menu(
 			}).
 			Input(ui.Input{
 				OnPointerDown: func(ev *ui.InputEvent) {
-					if ev.Button == 0 && slot.justDismissedOutside {
+					if ev.Button != 0 {
+						return
+					}
+					if slot.justDismissedOutside {
 						slot.suppressNextClick = true
 						slot.justDismissedOutside = false
+					} else {
+						slot.suppressNextClick = false
 					}
+				},
+				OnPointerCancel: func(*ui.InputEvent) {
+					slot.suppressNextClick = false
 				},
 			}).
 			OnClick(func(*ui.InputEvent) {
@@ -294,15 +302,18 @@ func Menu(
 			OnKeyDown(func(ev *ui.InputEvent) {
 				switch ev.Key {
 				case input.KeyEnter, input.KeySpace, input.KeyDown:
+					slot.suppressNextClick = false
 					slot.pendingFocus = 1
 					setOpen(true, focus.DismissProgrammatic)
 					ev.StopPropagation()
 				case input.KeyUp:
+					slot.suppressNextClick = false
 					slot.pendingFocus = -1
 					setOpen(true, focus.DismissProgrammatic)
 					ev.StopPropagation()
 				case input.KeyEscape:
 					if isOpen {
+						slot.suppressNextClick = false
 						setOpen(false, focus.DismissEscape)
 						ev.StopPropagation()
 					}
@@ -558,7 +569,6 @@ func MenuBar(
 		if curOpen < 0 {
 			slot.justDismissedOutside = false
 			slot.dismissedIdx = -1
-			slot.suppressNextClick = false
 		}
 
 		setActive := func(idx int) {
@@ -614,6 +624,7 @@ func MenuBar(
 					Actions:  input.ActionPress,
 					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 						if !sec.Disabled && kind == input.AccessPress {
+							slot.suppressNextClick = false
 							if slot.activeIdx.Peek() == idx {
 								setActive(-1)
 							} else {
@@ -627,12 +638,18 @@ func MenuBar(
 				}).
 				Input(ui.Input{
 					OnPointerDown: func(ev *ui.InputEvent) {
-						if ev.Button == 0 && slot.justDismissedOutside {
-							slot.justDismissedOutside = false
-							if slot.dismissedIdx == idx {
-								slot.suppressNextClick = true
-							}
+						if ev.Button != 0 {
+							return
 						}
+						if slot.justDismissedOutside {
+							slot.justDismissedOutside = false
+							slot.suppressNextClick = slot.dismissedIdx == idx
+						} else {
+							slot.suppressNextClick = false
+						}
+					},
+					OnPointerCancel: func(*ui.InputEvent) {
+						slot.suppressNextClick = false
 					},
 					OnPointerHover: func(entered bool, _ *ui.InputEvent) {
 						if entered && !sec.Disabled {
@@ -667,23 +684,28 @@ func MenuBar(
 					}
 					switch ev.Key {
 					case input.KeyLeft:
+						slot.suppressNextClick = false
 						moveSection(idx, -1, slot.activeIdx.Peek() >= 0)
 						ev.StopPropagation()
 					case input.KeyRight:
+						slot.suppressNextClick = false
 						moveSection(idx, 1, slot.activeIdx.Peek() >= 0)
 						ev.StopPropagation()
 					case input.KeyDown, input.KeyEnter, input.KeySpace:
+						slot.suppressNextClick = false
 						slot.roving.SetActive(idx)
 						slot.pendingMenuFocus = 1
 						setActive(idx)
 						ev.StopPropagation()
 					case input.KeyUp:
+						slot.suppressNextClick = false
 						slot.roving.SetActive(idx)
 						slot.pendingMenuFocus = -1
 						setActive(idx)
 						ev.StopPropagation()
 					case input.KeyEscape:
 						if slot.activeIdx.Peek() >= 0 {
+							slot.suppressNextClick = false
 							setActive(-1)
 							ev.StopPropagation()
 						}

@@ -103,7 +103,6 @@ func Popover(
 		if !isOpen {
 			slot.controlsBuf[0] = 0
 			slot.justDismissedOutside = false
-			slot.suppressNextClick = false
 		}
 
 		dismissWith := func(reason focus.DismissReason) {
@@ -147,6 +146,7 @@ func Popover(
 				Actions:  input.ActionPress,
 				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 					if kind == input.AccessPress {
+						slot.suppressNextClick = false
 						toggle()
 						return true
 					}
@@ -155,10 +155,18 @@ func Popover(
 			}).
 			Input(ui.Input{
 				OnPointerDown: func(ev *ui.InputEvent) {
-					if ev.Button == 0 && slot.justDismissedOutside {
+					if ev.Button != 0 {
+						return
+					}
+					if slot.justDismissedOutside {
 						slot.suppressNextClick = true
 						slot.justDismissedOutside = false
+					} else {
+						slot.suppressNextClick = false
 					}
+				},
+				OnPointerCancel: func(*ui.InputEvent) {
+					slot.suppressNextClick = false
 				},
 			}).
 			OnClick(func(*ui.InputEvent) {
@@ -171,10 +179,12 @@ func Popover(
 			OnKeyDown(func(ev *ui.InputEvent) {
 				switch ev.Key {
 				case input.KeyEnter, input.KeySpace:
+					slot.suppressNextClick = false
 					toggle()
 					ev.StopPropagation()
 				case input.KeyEscape:
 					if isOpen && dismissEscape {
+						slot.suppressNextClick = false
 						dismissWith(focus.DismissEscape)
 						ev.StopPropagation()
 					}

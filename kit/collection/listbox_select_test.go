@@ -270,3 +270,79 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 		t.Fatalf("expected OnChange calls, got %v", changes)
 	}
 }
+
+func TestSelectStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
+	items := []string{"Alpha", "Beta", "Gamma"}
+	val := ui.NewState("Alpha")
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Px(300), ui.Px(220)).Body(func() {
+			collection.Select(c.KeyStr("sel"), val, items,
+				func(c *ui.Ctx, h ui.Handle, cur string, _ bool, isOpen bool) {
+					h.Pos(10, 10).Size(ui.Px(140), ui.Px(30)).Bg(ui.Hex(0xe2e8f0))
+				},
+				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState[string]) {
+					h.Size(ui.Px(140), ui.Px(24)).Bg(ui.Hex(0xffffff))
+				},
+				collection.SelectOpts[string]{Label: "Greek"},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 220, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	isSelectOpen := func() bool {
+		tree, _ := tv.Harness.AccessTree()
+		if tree == nil {
+			return false
+		}
+		for i := range tree.Nodes {
+			if tree.Nodes[i].Role == input.RolePopUpButton && tree.Nodes[i].Label == "Greek" {
+				return tree.Nodes[i].States&input.AccessExpanded != 0
+			}
+		}
+		return false
+	}
+
+	clickHold := func(x, y float64, clicks int) {
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
+		tv.StepFrame(16 * time.Millisecond)
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
+		tv.StepFrame(16 * time.Millisecond)
+	}
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 22})
+	tv.StepFrame(16 * time.Millisecond)
+	for i := range 6 {
+		want := (i % 2) == 0
+		clickHold(50, 22, (i%2)+1)
+		if got := isSelectOpen(); got != want {
+			t.Fatalf("Select stationary click %d: open=%v, want %v", i+1, got, want)
+		}
+	}
+
+	// Open -> press down on trigger, drag off, release outside -> next click on trigger opens immediately.
+	clickHold(50, 22, 1)
+	if !isSelectOpen() {
+		t.Fatal("expected Select open before drag-off check")
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 22, Button: 0, Buttons: 1, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 250, Y: 180, Button: 0, Buttons: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 250, Y: 180, Button: 0, Buttons: 0, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	if isSelectOpen() {
+		t.Fatal("expected Select closed after drag-off")
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 22})
+	tv.StepFrame(16 * time.Millisecond)
+	clickHold(50, 22, 1)
+	if !isSelectOpen() {
+		t.Fatal("expected Select to open on next click after drag-off release")
+	}
+}

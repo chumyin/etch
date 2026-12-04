@@ -234,3 +234,63 @@ func TestPopoverAnchorFlipAndModalFocusTrap(t *testing.T) {
 		t.Fatalf("open=%v bgClicks=%d, want open=false bgClicks=0", open.Peek(), bgClicks)
 	}
 }
+
+func TestPopoverStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
+	open := ui.NewState(false)
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Px(300), ui.Px(200)).Body(func() {
+			overlay.Popover(c.KeyStr("pop"), open,
+				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
+					h.Pos(10, 10).Size(ui.Px(90), ui.Px(30)).Bg(ui.Hex(0x16a34a))
+				},
+				func(c *ui.Ctx, p overlay.PopoverContent) {
+					p.Handle.Size(ui.Px(140), ui.Px(70)).Bg(ui.Hex(0xffffff))
+				},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	clickHold := func(x, y float64, clicks int) {
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
+		tv.StepFrame(16 * time.Millisecond)
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
+		tv.StepFrame(16 * time.Millisecond)
+	}
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 22})
+	tv.StepFrame(16 * time.Millisecond)
+	for i := range 6 {
+		want := (i % 2) == 0
+		clickHold(40, 22, (i%2)+1)
+		if open.Peek() != want {
+			t.Fatalf("Popover stationary click %d: open=%v, want %v", i+1, open.Peek(), want)
+		}
+	}
+
+	// Press down on open trigger, drag off, release outside -> next click on trigger opens immediately.
+	clickHold(40, 22, 1)
+	if !open.Peek() {
+		t.Fatal("expected Popover open before drag-off check")
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 22, Button: 0, Buttons: 1, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 250, Y: 180, Button: 0, Buttons: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 250, Y: 180, Button: 0, Buttons: 0, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	if open.Peek() {
+		t.Fatal("expected Popover closed after drag-off")
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 22})
+	tv.StepFrame(16 * time.Millisecond)
+	clickHold(40, 22, 1)
+	if !open.Peek() {
+		t.Fatal("expected Popover to open on next click after drag-off release")
+	}
+}

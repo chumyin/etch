@@ -389,3 +389,147 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 		t.Fatal("expected ArrowRight from Edit to skip disabled Help and loop to File")
 	}
 }
+
+func TestMenuStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
+	open := ui.NewState(false)
+	items := []overlay.MenuItem{
+		{ID: "csv", Kind: overlay.MenuAction, Label: "Export CSV"},
+		{ID: "json", Kind: overlay.MenuAction, Label: "Export JSON"},
+	}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Px(300), ui.Px(200)).Body(func() {
+			overlay.Menu(c.KeyStr("m"), open, items,
+				func(c *ui.Ctx, h ui.Handle, isOpen bool) {
+					h.Pos(10, 10).Size(ui.Px(90), ui.Px(30)).Bg(ui.Hex(0x4f46e5))
+				},
+				func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
+					h.Size(ui.Px(120), ui.Px(26)).Bg(ui.Hex(0xffffff))
+				},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	clickHold := func(x, y float64, clicks int) {
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
+		tv.StepFrame(16 * time.Millisecond)
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
+		tv.StepFrame(16 * time.Millisecond)
+	}
+
+	// Stationary repeated toggle on trigger with frame rendered between PointerDown and PointerUp.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 22})
+	tv.StepFrame(16 * time.Millisecond)
+	for i := range 6 {
+		want := (i % 2) == 0
+		clickHold(40, 22, (i%2)+1)
+		if open.Peek() != want {
+			t.Fatalf("Menu stationary click %d: open=%v, want %v", i+1, open.Peek(), want)
+		}
+	}
+
+	// Open -> press down on trigger -> drag off & release outside (OnClick never fires) -> next click must open immediately.
+	clickHold(40, 22, 1)
+	if !open.Peek() {
+		t.Fatal("expected Menu open before drag-off check")
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 22, Button: 0, Buttons: 1, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 250, Y: 180, Button: 0, Buttons: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 250, Y: 180, Button: 0, Buttons: 0, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	if open.Peek() {
+		t.Fatal("expected Menu closed after press-and-drag-off")
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 22})
+	tv.StepFrame(16 * time.Millisecond)
+	clickHold(40, 22, 1)
+	if !open.Peek() {
+		t.Fatal("expected Menu to open on next trigger click after drag-off release")
+	}
+
+	// Click outside to dismiss, then click trigger -> must open cleanly.
+	clickHold(260, 180, 1)
+	if open.Peek() {
+		t.Fatal("expected outside click to dismiss Menu")
+	}
+	clickHold(40, 22, 1)
+	if !open.Peek() {
+		t.Fatal("expected trigger click after outside dismiss to open Menu")
+	}
+}
+
+func TestMenuBarStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
+	openSec := -1
+	sections := []overlay.MenuBarSection{
+		{
+			ID:    "file",
+			Label: "File",
+			Items: []overlay.MenuItem{{ID: "new", Kind: overlay.MenuAction, Label: "New"}},
+		},
+		{
+			ID:    "edit",
+			Label: "Edit",
+			Items: []overlay.MenuItem{{ID: "undo", Kind: overlay.MenuAction, Label: "Undo"}},
+		},
+	}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Px(320), ui.Px(220)).Body(func() {
+			overlay.MenuBar(c.KeyStr("bar"), sections,
+				func(c *ui.Ctx, h ui.Handle, sec overlay.MenuBarSection, isOpen bool, idx int) {
+					h.Size(ui.Px(60), ui.Px(28)).Bg(ui.Hex(0x1e293b))
+				},
+				func(c *ui.Ctx, h ui.Handle, it overlay.MenuItem, _ overlay.MenuRenderItemState) {
+					h.Size(ui.Px(100), ui.Px(24)).Bg(ui.Hex(0xffffff))
+				},
+				overlay.MenuBarOpts{
+					OnOpenChange: func(idx int) { openSec = idx },
+				},
+			).Size(ui.Px(200), ui.Px(28))
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 220, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	clickHold := func(x, y float64, clicks int) {
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
+		tv.StepFrame(16 * time.Millisecond)
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
+		tv.StepFrame(16 * time.Millisecond)
+	}
+
+	// Stationary repeated clicks on Section 0 (File at x=30, y=14).
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 14})
+	tv.StepFrame(16 * time.Millisecond)
+	for i := range 6 {
+		want := -1
+		if i%2 == 0 {
+			want = 0
+		}
+		clickHold(30, 14, (i%2)+1)
+		if openSec != want {
+			t.Fatalf("MenuBar stationary click %d: openSec=%d, want %d", i+1, openSec, want)
+		}
+	}
+
+	// Open Section 0, then click directly on Section 1 (x=90, y=14) without prior hover:
+	// must dismiss Section 0 on PointerDown and open Section 1 on PointerUp (not swallow it).
+	clickHold(30, 14, 1)
+	if openSec != 0 {
+		t.Fatalf("expected Section 0 open, got %d", openSec)
+	}
+	clickHold(90, 14, 1)
+	if openSec != 1 {
+		t.Fatalf("expected Section 1 open when clicked while Section 0 was open, got %d", openSec)
+	}
+}

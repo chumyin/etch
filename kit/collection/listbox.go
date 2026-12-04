@@ -485,7 +485,6 @@ func Select[T comparable](
 		if !isOpen {
 			ctrl.controlsBuf[0] = 0
 			ctrl.justDismissedOutside = false
-			ctrl.suppressNextClick = false
 		}
 
 		count := len(items)
@@ -610,6 +609,7 @@ func Select[T comparable](
 					}
 					switch kind {
 					case input.AccessPress:
+						ctrl.suppressNextClick = false
 						if ctrl.open.Peek() {
 							closePopup(true)
 						} else {
@@ -617,9 +617,11 @@ func Select[T comparable](
 						}
 						return true
 					case input.AccessExpand:
+						ctrl.suppressNextClick = false
 						openPopup(false)
 						return true
 					case input.AccessCollapse:
+						ctrl.suppressNextClick = false
 						closePopup(true)
 						return true
 					}
@@ -628,10 +630,18 @@ func Select[T comparable](
 			}).
 			Input(ui.Input{
 				OnPointerDown: func(ev *ui.InputEvent) {
-					if ev.Button == 0 && ctrl.justDismissedOutside {
+					if ev.Button != 0 {
+						return
+					}
+					if ctrl.justDismissedOutside {
 						ctrl.suppressNextClick = true
 						ctrl.justDismissedOutside = false
+					} else {
+						ctrl.suppressNextClick = false
 					}
+				},
+				OnPointerCancel: func(*ui.InputEvent) {
+					ctrl.suppressNextClick = false
 				},
 			}).
 			OnClick(func(*ui.InputEvent) {
@@ -655,16 +665,19 @@ func Select[T comparable](
 				switch ev.Key {
 				case input.KeyDown, input.KeyEnter, input.KeySpace:
 					if !ctrl.open.Peek() {
+						ctrl.suppressNextClick = false
 						openPopup(false)
 						ev.StopPropagation()
 					}
 				case input.KeyUp:
 					if !ctrl.open.Peek() {
+						ctrl.suppressNextClick = false
 						openPopup(true)
 						ev.StopPropagation()
 					}
 				case input.KeyEscape:
 					if ctrl.open.Peek() {
+						ctrl.suppressNextClick = false
 						closePopup(true)
 						ev.StopPropagation()
 					}

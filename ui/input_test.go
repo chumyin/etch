@@ -275,6 +275,104 @@ func TestInputPreEditKeyPriorityAndHideCleanup(t *testing.T) {
 	}
 }
 
+func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_CONTROL_ADDR", "")
+
+	var scroll ScrollState
+	topClicks := NewState(0)
+	scrolledClicks := NewState(0)
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c.KeyStr("root")).Size(Px(400), Px(300)).Body(func() {
+			Scope(c, func(c *Ctx) {
+				cnt := topClicks.Get(c)
+				bg := Hex(0x224488)
+				if cnt%2 == 1 {
+					bg = Hex(0x4466aa)
+				}
+				Box(c.KeyStr("topBtn")).
+					Size(Px(160), Px(36)).
+					Focusable().
+					Bg(bg).
+					HoverBg(Hex(0x335599)).
+					PressBg(Hex(0x112244)).
+					OnClick(func(*InputEvent) {
+						topClicks.Set(topClicks.Peek() + 1)
+					})
+			})
+
+			Col(c.KeyStr("scrollArea")).
+				Size(Px(400), Px(264)).
+				Clip(ClipRect).
+				ScrollState(&scroll, ScrollOpts{Axes: ScrollVertical}).
+				Body(func() {
+					// Register >= 150 interactive regions on one layer so rt/hit spatial grid is active.
+					for i := range 160 {
+						idx := i
+						Scope(c.KeyInt(idx), func(c *Ctx) {
+							if idx == 6 {
+								cnt := scrolledClicks.Get(c)
+								bg := Hex(0x16a34a)
+								if cnt%2 == 1 {
+									bg = Hex(0x15803d)
+								}
+								Box(c.KeyStr("scrolledBtn")).
+									Size(Px(200), Px(30)).
+									Focusable().
+									Bg(bg).
+									HoverBg(Hex(0x22c55e)).
+									OnClick(func(*InputEvent) {
+										scrolledClicks.Set(scrolledClicks.Peek() + 1)
+									})
+								return
+							}
+							Box(c).Size(Px(200), Px(30)).HoverBg(Hex(0xdddddd))
+						})
+					}
+				})
+		})
+	}, TestViewOptions{Width: 400, Height: 300, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	if tv.Harness.Surface.Hit().Len() < 150 {
+		t.Fatalf("expected >= 150 hit regions to exercise spatial grid, got %d", tv.Harness.Surface.Hit().Len())
+	}
+
+	clickAt := func(x, y float64, clicks int) {
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Buttons: 1, Clicks: clicks})
+		tv.StepFrame(16 * time.Millisecond)
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Buttons: 0, Clicks: clicks})
+		tv.StepFrame(16 * time.Millisecond)
+	}
+
+	// Stationary repeated clicks on top button (no PointerMove between clicks).
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 18})
+	tv.StepFrame(16 * time.Millisecond)
+	for i := range 5 {
+		clickAt(40, 18, (i%3)+1)
+		if topClicks.Peek() != i+1 {
+			t.Fatalf("topBtn stationary click %d: got %d, want %d (lastHit=%+v)", i+1, topClicks.Peek(), i+1, tv.Harness.Surface.LastHit())
+		}
+	}
+
+	// Stationary repeated clicks inside scrolled container at scroll=0, then scrolled down so idx=6 is near top of viewport.
+	scroll.ScrollTo(0, 180) // item 6 is at y = 6*30 = 180 inside scrollArea -> y=36 in window
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 50})
+	tv.StepFrame(16 * time.Millisecond)
+	for i := range 5 {
+		clickAt(50, 50, (i%3)+1)
+		if scrolledClicks.Peek() != i+1 {
+			t.Fatalf("scrolledBtn stationary click %d: got %d, want %d (lastHit=%+v)", i+1, scrolledClicks.Peek(), i+1, tv.Harness.Surface.LastHit())
+		}
+	}
+}
+
 func equalStringSlices(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
