@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/ekesti/etch/rt/binding"
 	sysinput "github.com/ekesti/etch/sys/input"
 	"time"
 )
@@ -159,6 +160,9 @@ type nodeInteract struct {
 	hasTextInput     bool
 	hasHoverStyle    bool
 	hasPressStyle    bool
+	isGroup          bool
+	groupFlags       binding.LookFlags
+	groupLook        binding.LookID
 }
 
 func (v *View) allocDragSourceSlot(in *nodeInteract, ds DragSource) {
@@ -357,7 +361,13 @@ func (v *View) resetNodeInteractOnReuse(hk *nodeHook) {
 	if in.captureShortcuts {
 		removeNodeIDFromSlice(&v.shortcutCaptureNodes, hk.node)
 	}
-	*in = nodeInteract{node: hk.node}
+	prevGroupLook := in.groupLook
+	prevGroupFlags := in.groupFlags &^ binding.LookDisabled
+	*in = nodeInteract{
+		node:       hk.node,
+		groupLook:  prevGroupLook,
+		groupFlags: prevGroupFlags,
+	}
 }
 
 func (v *View) freeNodeInteract(hk *nodeHook) {
@@ -376,6 +386,11 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 	v.onNodeRemovedDrag(hk.node)
 	v.removeFromHoverChains(hk.node, false)
 	v.removeFromPressedChain(hk.node)
+	if in.groupLook != 0 && v.surf != nil && v.surf.Bindings() != nil {
+		v.surf.Bindings().FreeLook(v.surf.Motion(), in.groupLook)
+		in.groupLook = 0
+		in.groupFlags = 0
+	}
 	v.freeNodeAccess(in)
 	v.releaseInteractRareSlabs(in)
 	if in.hasPortal {
@@ -419,7 +434,7 @@ func (in *nodeInteract) syncDerivedFlags(v *View) {
 }
 
 func (in *nodeInteract) wantsPointerHandler() bool {
-	if in.onHover != nil || in.onClick != nil || (in.focusable && !in.focus.Disabled) || in.hasDragSource || in.hasPortal || in.hasHoverStyle || in.hasPressStyle {
+	if in.onHover != nil || in.onClick != nil || (in.focusable && !in.focus.Disabled) || in.hasDragSource || in.hasPortal || in.hasHoverStyle || in.hasPressStyle || in.isGroup {
 		return true
 	}
 	inp := &in.input

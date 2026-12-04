@@ -106,6 +106,14 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		}
 	}
 
+	if in != nil && !in.isGroup && in.groupLook != 0 {
+		if tbl := v.surf.Bindings(); tbl != nil {
+			tbl.FreeLook(v.surf.Motion(), in.groupLook)
+		}
+		in.groupLook = 0
+		in.groupFlags = 0
+	}
+
 	hasScroll := cl.scrollIdx != 0
 	wantsHit := !v.isNodeInExitingPresence(id) && (hasScroll || (in != nil && in.wantsHitRegion()))
 	if !wantsHit {
@@ -125,10 +133,10 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		if in.wantsPointerHandler() {
 			hasHandler = true
 		}
-		if in.onHover != nil || in.input.OnPointerHover != nil || in.hasCursor || in.input.OnLayoutHover != nil || in.hasHoverStyle {
+		if in.onHover != nil || in.input.OnPointerHover != nil || in.hasCursor || in.input.OnLayoutHover != nil || in.hasHoverStyle || in.isGroup {
 			flags |= hit.FlagHoverable
 		}
-		if in.onClick != nil || in.input.OnClick != nil || in.input.OnPointerDown != nil || in.input.OnPointerUp != nil || in.input.OnPointerCancel != nil || in.hasPressStyle {
+		if in.onClick != nil || in.input.OnClick != nil || in.input.OnPointerDown != nil || in.input.OnPointerUp != nil || in.input.OnPointerCancel != nil || in.hasPressStyle || in.isGroup {
 			flags |= hit.FlagPressable
 		}
 		if in.input.OnCapture != nil || in.input.OnPointerDown != nil || in.input.OnPointerMove != nil {

@@ -18,7 +18,7 @@ func (v *View) floatUsesExpr(f Float) bool {
 		return false
 	}
 	switch fe.kind {
-	case floatExprScrollY, floatExprScrollProgressY, floatExprOp:
+	case floatExprScrollY, floatExprScrollProgressY, floatExprLook, floatExprOp:
 		return true
 	}
 	return false
@@ -65,6 +65,9 @@ func (v *View) hashFloatExprDepth(handle uint32, depth int) uint64 {
 			h = fnvMixU32(h, uint32(fe.scroll.progressYExpr))
 			fe.scroll.mu.Unlock()
 		}
+	case floatExprLook:
+		h = fnvMixU32(h, uint32(fe.look))
+		h = fnvMixU32(h, uint32(fe.lookCh))
 	case floatExprOp:
 		h = fnvMixU32(h, uint32(fe.op))
 		h = fnvMixU32(h, math.Float32bits(fe.c0))
@@ -176,6 +179,12 @@ func (v *View) compileFloatHandle(tbl *binding.Table, handle uint32, fallback fl
 			}
 		}
 		return recordExpr(binding.ExprSpec{Op: binding.ExprConst, Const0: fe.val})
+	case floatExprLook:
+		return recordExpr(binding.ExprSpec{
+			Op:      binding.ExprLook,
+			Look:    fe.look,
+			Channel: fe.lookCh,
+		})
 	case floatExprOp:
 		aID := v.compileFloatHandle(tbl, fe.argA, fe.c0, depth+1, addExpr, addScalar)
 		bID := v.compileFloatHandle(tbl, fe.argB, fe.c1, depth+1, addExpr, addScalar)

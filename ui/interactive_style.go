@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
 )
 
@@ -117,6 +118,64 @@ func (h Handle) LookTransition(spec binding.LookSpec) Handle {
 	return h
 }
 
+// Group marks this node as an interactive group ancestor whose hover, press,
+// and focus channels can be read anywhere in its subtree via GroupHover,
+// GroupPress, and GroupFocus without prop-drilling or Go rebuilds.
+func (h Handle) Group() Handle {
+	if h.id != 0 {
+		h.c.v.setNodeGroup(h.id)
+	}
+	return h
+}
+
+// GroupHover returns a 0..1 reactive Float reflecting whether the nearest
+// ancestor (or current container) marked with Handle.Group() is hovered.
+func GroupHover(c *Ctx) Float { return groupChannel(c, binding.ChannelHover) }
+
+// GroupPress returns a 0..1 reactive Float reflecting whether the nearest
+// ancestor (or current container) marked with Handle.Group() is pressed.
+func GroupPress(c *Ctx) Float { return groupChannel(c, binding.ChannelPress) }
+
+// GroupFocus returns a 0..1 reactive Float reflecting whether the nearest
+// ancestor (or current container) marked with Handle.Group() has visible focus.
+func GroupFocus(c *Ctx) Float { return groupChannel(c, binding.ChannelFocus) }
+
+func groupChannel(c *Ctx, ch binding.LookChannel) Float {
+	if c == nil || c.v == nil || c.v.surf == nil {
+		return Const(0)
+	}
+	tbl := c.v.surf.Bindings()
+	if tbl == nil {
+		return Const(0)
+	}
+	v := c.v
+	for cur := c.curParent; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
+		in := v.nodeInteractIf(cur)
+		if in == nil || !in.isGroup {
+			continue
+		}
+		if in.groupLook == 0 {
+			spec := binding.DefaultLookSpec
+			if csp, cse := v.nodeStatePaint(cur); csp != nil && csp.hasTrans && cse != nil {
+				spec = cse.spec
+			}
+			in.groupLook = tbl.AddLook(spec)
+			if eff := effectiveLookFlags(in.groupFlags); eff != 0 {
+				tbl.SetLookFlag(nil, in.groupLook, eff, true)
+			}
+		}
+		w := tbl.LookWeight(in.groupLook, ch)
+		id := c.allocFloatExpr(floatExpr{
+			kind:   floatExprLook,
+			look:   in.groupLook,
+			lookCh: ch,
+			val:    w,
+		})
+		return Float{val: w, handle: id}
+	}
+	return Const(0)
+}
+
 func (v *View) setNodeStateStyle(id NodeID, ch binding.LookChannel, s Style) {
 	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() || int(ch) >= 4 {
 		return
@@ -187,8 +246,57 @@ func (v *View) setNodeLookTransition(id NodeID, spec binding.LookSpec) {
 	cse := v.allocColdStateExtra(csp)
 	csp.hasTrans = true
 	cse.spec = spec
-	if cse.look != 0 && v.surf != nil && v.surf.Bindings() != nil {
-		v.surf.Bindings().SetLookSpec(cse.look, spec)
+	if v.surf != nil && v.surf.Bindings() != nil {
+		tbl := v.surf.Bindings()
+		if cse.look != 0 {
+			tbl.SetLookSpec(cse.look, spec)
+		}
+		if in := v.nodeInteractIf(id); in != nil && in.groupLook != 0 {
+			tbl.SetLookSpec(in.groupLook, spec)
+		}
+	}
+}
+
+func (v *View) currentInteractiveFlags(id NodeID) binding.LookFlags {
+	var flags binding.LookFlags
+	if containsNodeID(v.hoverChain, id) {
+		flags |= binding.LookHovered
+	}
+	if containsNodeID(v.pressedChain, id) {
+		flags |= binding.LookPressed
+	}
+	if v.nodeShowsFocus(id) {
+		flags |= binding.LookFocused
+	}
+	if in := v.nodeInteractIf(id); in != nil && in.focus.Disabled {
+		flags |= binding.LookDisabled
+	}
+	return flags
+}
+
+func (v *View) setNodeGroup(id NodeID) {
+	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+		return
+	}
+	in := v.allocNodeInteract(id)
+	in.isGroup = true
+	in.groupFlags = v.currentInteractiveFlags(id)
+	if in.groupLook != 0 && v.surf != nil && v.surf.Bindings() != nil {
+		tbl := v.surf.Bindings()
+		eff := effectiveLookFlags(in.groupFlags)
+		curLookFlags := tbl.LookFlagsOf(in.groupLook)
+		if eff != curLookFlags {
+			var mot *motion.Manager
+			if csp, _ := v.nodeStatePaint(id); csp != nil && csp.hasTrans {
+				mot = v.surf.Motion()
+			}
+			diff := eff ^ curLookFlags
+			for _, bit := range [4]binding.LookFlags{binding.LookHovered, binding.LookPressed, binding.LookFocused, binding.LookDisabled} {
+				if diff&bit != 0 {
+					tbl.SetLookFlag(mot, in.groupLook, bit, eff&bit != 0)
+				}
+			}
+		}
 	}
 }
 
@@ -224,6 +332,11 @@ func (v *View) setNodeInteractiveFlag(id NodeID, flag binding.LookFlags, on bool
 	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
 		return
 	}
+	v.syncNodeSelfStateFlag(id, flag, on)
+	v.syncNodeGroupFlag(id, flag, on)
+}
+
+func (v *View) syncNodeSelfStateFlag(id NodeID, flag binding.LookFlags, on bool) {
 	n := &v.nodes[id]
 	if n.coldPaint == 0 {
 		return
@@ -275,7 +388,7 @@ func (v *View) setNodeInteractiveFlag(id NodeID, flag binding.LookFlags, on bool
 	}
 
 	if v.surf == nil || v.surf.Bindings() == nil {
-		v.markNodeDirty(id, nodeDirtyCommit)
+		v.markNodeDirty(id, nodeDirtyCommit|nodeDirtyStatePaint)
 		if v.surf != nil {
 			v.surf.MarkDirty(input.DirtyPaint)
 		}
@@ -303,6 +416,40 @@ func (v *View) setNodeInteractiveFlag(id NodeID, flag binding.LookFlags, on bool
 	for _, bit := range [4]binding.LookFlags{binding.LookHovered, binding.LookPressed, binding.LookFocused, binding.LookDisabled} {
 		if diff&bit != 0 {
 			tbl.SetLookFlag(mot, cse.look, bit, newEff&bit != 0)
+		}
+	}
+	v.surf.MarkDirty(input.DirtyMotion)
+}
+
+func (v *View) syncNodeGroupFlag(id NodeID, flag binding.LookFlags, on bool) {
+	in := v.nodeInteractIf(id)
+	if in == nil || !in.isGroup {
+		return
+	}
+	var nextFlags binding.LookFlags
+	if on {
+		nextFlags = in.groupFlags | flag
+	} else {
+		nextFlags = in.groupFlags &^ flag
+	}
+	if nextFlags == in.groupFlags {
+		return
+	}
+	oldEff := effectiveLookFlags(in.groupFlags)
+	newEff := effectiveLookFlags(nextFlags)
+	in.groupFlags = nextFlags
+	if oldEff == newEff || in.groupLook == 0 || v.surf == nil || v.surf.Bindings() == nil {
+		return
+	}
+	tbl := v.surf.Bindings()
+	var mot *motion.Manager
+	if csp, _ := v.nodeStatePaint(id); csp != nil && csp.hasTrans {
+		mot = v.surf.Motion()
+	}
+	diff := oldEff ^ newEff
+	for _, bit := range [4]binding.LookFlags{binding.LookHovered, binding.LookPressed, binding.LookFocused, binding.LookDisabled} {
+		if diff&bit != 0 {
+			tbl.SetLookFlag(mot, in.groupLook, bit, newEff&bit != 0)
 		}
 	}
 	v.surf.MarkDirty(input.DirtyMotion)

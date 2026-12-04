@@ -35,6 +35,7 @@ const (
 	floatExprLerp
 	floatExprScrollY
 	floatExprScrollProgressY
+	floatExprLook
 	floatExprOp
 )
 
@@ -43,6 +44,8 @@ type floatExpr struct {
 	state          *State[float32]
 	track          motion.TrackID
 	scroll         *ScrollState
+	look           binding.LookID
+	lookCh         binding.LookChannel
 	a, b           float32
 	tKind          floatExprKind
 	tSt            *State[float32]
@@ -214,7 +217,7 @@ func Lerp(c *Ctx, a, b float32, t Float) Float {
 			val:   cur,
 		})
 		return Float{val: cur, handle: id}
-	case floatExprScrollY, floatExprScrollProgressY, floatExprOp:
+	case floatExprScrollY, floatExprScrollProgressY, floatExprLook, floatExprOp:
 		id := c.allocFloatExpr(floatExpr{
 			kind: floatExprOp,
 			op:   binding.ExprLerp,

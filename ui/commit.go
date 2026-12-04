@@ -757,6 +757,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 			v.cleanupUnlayered(ch)
 			if runHead == 0 || cn.scope != runScope || cn.zOrder != runZ {
 				flushRun()
+				v.primBuf = v.primBuf[:0]
 				runHead = ch
 				runScope = cn.scope
 				runZ = cn.zOrder
