@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ekesti/etch/sys/input"
+	"math"
 	"sync"
 	"unsafe"
 )
@@ -64,16 +65,72 @@ func (s *State[T]) Peek() T {
 	return v
 }
 
-// Set replaces s's value and notifies all subscribed scopes and direct GPU leaves.
-// Safe from any goroutine.
+// Set replaces s's value and notifies subscribed scopes and direct GPU leaves
+// when the stored value changed. Safe from any goroutine.
 func (s *State[T]) Set(v T) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
+	if stateValueEqual(&s.val, &v) {
+		s.mu.Unlock()
+		return
+	}
 	s.val = v
 	s.gen++
 	s.notifyLocked(v)
+}
+
+func stateValueEqual[T any](a, b *T) bool {
+	switch ap := any(a).(type) {
+	case *bool:
+		return *ap == *any(b).(*bool)
+	case *int:
+		return *ap == *any(b).(*int)
+	case *int8:
+		return *ap == *any(b).(*int8)
+	case *int16:
+		return *ap == *any(b).(*int16)
+	case *int32:
+		return *ap == *any(b).(*int32)
+	case *int64:
+		return *ap == *any(b).(*int64)
+	case *uint:
+		return *ap == *any(b).(*uint)
+	case *uint8:
+		return *ap == *any(b).(*uint8)
+	case *uint16:
+		return *ap == *any(b).(*uint16)
+	case *uint32:
+		return *ap == *any(b).(*uint32)
+	case *uint64:
+		return *ap == *any(b).(*uint64)
+	case *uintptr:
+		return *ap == *any(b).(*uintptr)
+	case *float32:
+		bp := any(b).(*float32)
+		return math.Float32bits(*ap) == math.Float32bits(*bp)
+	case *float64:
+		bp := any(b).(*float64)
+		return math.Float64bits(*ap) == math.Float64bits(*bp)
+	case *string:
+		return *ap == *any(b).(*string)
+	case *Color:
+		bp := any(b).(*Color)
+		return ap.handle == bp.handle &&
+			math.Float32bits(ap.R) == math.Float32bits(bp.R) &&
+			math.Float32bits(ap.G) == math.Float32bits(bp.G) &&
+			math.Float32bits(ap.B) == math.Float32bits(bp.B) &&
+			math.Float32bits(ap.A) == math.Float32bits(bp.A)
+	case *NodeKey:
+		return *ap == *any(b).(*NodeKey)
+	case *NodeID:
+		return *ap == *any(b).(*NodeID)
+	case *ScopeID:
+		return *ap == *any(b).(*ScopeID)
+	default:
+		return false
+	}
 }
 
 // Update mutates s's value in place under lock and notifies subscribers.

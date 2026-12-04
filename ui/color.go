@@ -76,6 +76,25 @@ func HexA(rgba uint32) Color {
 // Premul returns premultiplied RGBA [4]float32 channels.
 func (c Color) Premul() [4]float32 { return [4]float32{c.R, c.G, c.B, c.A} }
 
+// WithAlpha returns a literal premultiplied Color with the same straight RGB and
+// alpha replaced by a clamped to [0..1].
+func (c Color) WithAlpha(a float32) Color {
+	a = clamp01(a)
+	if a <= 0 || c.A <= 0 {
+		return Color{}
+	}
+	if c.A == 1 {
+		return Color{R: c.R * a, G: c.G * a, B: c.B * a, A: a}
+	}
+	scale := a / c.A
+	return Color{
+		R: clamp01(c.R * scale),
+		G: clamp01(c.G * scale),
+		B: clamp01(c.B * scale),
+		A: a,
+	}
+}
+
 // PackRGBA8 encodes premultiplied RGBA channels into scene.PackRGBA byte order.
 func (c Color) PackRGBA8() uint32 {
 	if c.A <= 0 && c.R <= 0 && c.G <= 0 && c.B <= 0 {
