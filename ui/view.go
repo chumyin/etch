@@ -137,6 +137,7 @@ type View struct {
 	portalSeq             uint32
 	exitingPresenceCount  int
 	pendingFocus          pendingFocusReq
+	dev                   *viewDevState
 	pendingDrag           pendingDragReq
 	activeDrag            activeDragSession
 	dragSeq               uint64
@@ -397,6 +398,7 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func(engine.Callbac
 	}
 	v.surf.MarkDirty(input.DirtyTree)
 	v.ctx.v = v
+	v.attachDev()
 	return v, nil
 }
 
@@ -561,6 +563,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.lastPaintAllocSeq = 0
 	v.lastLayerAllocSeq = 0
 	v.paintOrderSync.Reset()
+	v.detachDev()
 }
 
 // Env returns the latest environment snapshot from the bound surface.
