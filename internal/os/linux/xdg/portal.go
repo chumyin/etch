@@ -308,26 +308,19 @@ func (p *Portal) DoubleClick() driver.DoubleClick {
 // Preferences reads desktop accessibility/appearance preferences from the
 // Settings portal (reduced motion, accent color, high contrast, text scale).
 func (p *Portal) Preferences() driver.Preferences {
-	var prefs driver.Preferences
 	all, ok := p.ReadAllSettings(AppearanceSettingsNS, GnomeInterfaceSettingsNS)
 	if !ok {
-		return prefs
+		return driver.Preferences{}
 	}
+	return portalPreferences(all)
+}
+
+func portalPreferences(all map[string]map[string]dbus.Variant) driver.Preferences {
+	var prefs driver.Preferences
 	app := all[AppearanceSettingsNS]
 	gnome := all[GnomeInterfaceSettingsNS]
 
-	if v, ok := app["reduced-motion"]; ok {
-		if n, ok := toUint32(v); ok && n == 1 {
-			prefs.ReduceMotion = true
-		}
-	}
-	if !prefs.ReduceMotion {
-		if v, ok := gnome["enable-animations"]; ok {
-			if b, ok := toBool(v); ok && !b {
-				prefs.ReduceMotion = true
-			}
-		}
-	}
+	prefs.ReduceMotion = portalReducesMotion(all)
 	if v, ok := app["accent-color"]; ok {
 		if rgb, ok := toRGBFloat64(v); ok {
 			if rgb[0] >= 0 && rgb[0] <= 1 && rgb[1] >= 0 && rgb[1] <= 1 && rgb[2] >= 0 && rgb[2] <= 1 {
@@ -354,6 +347,24 @@ func (p *Portal) Preferences() driver.Preferences {
 		}
 	}
 	return prefs
+}
+
+func portalReducesMotion(all map[string]map[string]dbus.Variant) bool {
+	if app := all[AppearanceSettingsNS]; app != nil {
+		if v, ok := app["reduced-motion"]; ok {
+			if n, ok := toUint32(v); ok {
+				return n == 1
+			}
+		}
+	}
+	if gnome := all[GnomeInterfaceSettingsNS]; gnome != nil {
+		if v, ok := gnome["enable-animations"]; ok {
+			if b, ok := toBool(v); ok {
+				return !b
+			}
+		}
+	}
+	return false
 }
 
 func (p *Portal) ensureRequestListener() error {
@@ -564,21 +575,7 @@ func decodeFileURIs(results map[string]dbus.Variant) []string {
 	return paths
 }
 
-// ShowOpenDialog opens a native desktop file chooser via XDG FileChooser Portal.
-// Returns a cancel function (nil on synchronous error).
-func (p *Portal) ShowOpenDialog(
-	parentHandle string,
-	opts *driver.OpenDialogOptions,
-	cb func(paths []string, err error),
-) (cancel func()) {
-	title := opts.Title
-	if title == "" {
-		if opts.OpenDirectories && !opts.OpenFiles {
-			title = "Select Folder"
-		} else {
-			title = "Open"
-		}
-	}
+func openDialogOptions(parentHandle string, opts *driver.OpenDialogOptions) map[string]dbus.Variant {
 	options := map[string]dbus.Variant{
 		"modal": dbus.MakeVariant(parentHandle != ""),
 	}
@@ -597,6 +594,45 @@ func (p *Portal) ShowOpenDialog(
 	if folder, _ := portalDefaultPath(opts.DefaultPath, false); folder != "" {
 		options["current_folder"] = dbus.MakeVariant(append([]byte(folder), 0))
 	}
+	return options
+}
+
+func saveDialogOptions(parentHandle string, opts *driver.SaveDialogOptions) map[string]dbus.Variant {
+	options := map[string]dbus.Variant{
+		"modal": dbus.MakeVariant(parentHandle != ""),
+	}
+	if opts.ButtonLabel != "" {
+		options["accept_label"] = dbus.MakeVariant(opts.ButtonLabel)
+	}
+	if f := buildPortalFilters(opts.Filters); len(f) > 0 {
+		options["filters"] = dbus.MakeVariant(f)
+	}
+	folder, name := portalDefaultPath(opts.DefaultPath, true)
+	if name != "" {
+		options["current_name"] = dbus.MakeVariant(name)
+	}
+	if folder != "" {
+		options["current_folder"] = dbus.MakeVariant(append([]byte(folder), 0))
+	}
+	return options
+}
+
+// ShowOpenDialog opens a native desktop file chooser via XDG FileChooser Portal.
+// Returns a cancel function (nil on synchronous error).
+func (p *Portal) ShowOpenDialog(
+	parentHandle string,
+	opts *driver.OpenDialogOptions,
+	cb func(paths []string, err error),
+) (cancel func()) {
+	title := opts.Title
+	if title == "" {
+		if opts.OpenDirectories && !opts.OpenFiles {
+			title = "Select Folder"
+		} else {
+			title = "Open"
+		}
+	}
+	options := openDialogOptions(parentHandle, opts)
 
 	handle, err := p.CallRequest(FileChooserPortalIface, "OpenFile", []any{parentHandle, title}, options,
 		func(code uint32, results map[string]dbus.Variant) {
@@ -623,22 +659,7 @@ func (p *Portal) ShowSaveDialog(
 	if title == "" {
 		title = "Save"
 	}
-	options := map[string]dbus.Variant{
-		"modal": dbus.MakeVariant(parentHandle != ""),
-	}
-	if opts.ButtonLabel != "" {
-		options["accept_label"] = dbus.MakeVariant(opts.ButtonLabel)
-	}
-	if f := buildPortalFilters(opts.Filters); len(f) > 0 {
-		options["filters"] = dbus.MakeVariant(f)
-	}
-	folder, name := portalDefaultPath(opts.DefaultPath, true)
-	if name != "" {
-		options["current_name"] = dbus.MakeVariant(name)
-	}
-	if folder != "" {
-		options["current_folder"] = dbus.MakeVariant(append([]byte(folder), 0))
-	}
+	options := saveDialogOptions(parentHandle, opts)
 
 	handle, err := p.CallRequest(FileChooserPortalIface, "SaveFile", []any{parentHandle, title}, options,
 		func(code uint32, results map[string]dbus.Variant) {

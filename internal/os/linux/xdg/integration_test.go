@@ -41,13 +41,12 @@ func TestLiveTrayDBusWireRoundtrip(t *testing.T) {
 		onClick:      func() { clicked.Add(1) },
 		onRightClick: func() { rightClicked.Add(1) },
 	}
-	tr, err := NewTray(bus, portal, th, func(id int) { menuClicked.Store(int32(id)) }, nil)
+	tr, err := NewTray(bus, portal, "etch-wire-test", th, func(id int) { menuClicked.Store(int32(id)) }, nil)
 	if err != nil {
 		t.Fatalf("NewTray: %v", err)
 	}
 	defer tr.Destroy()
 
-	tr.SetID("etch-wire-test")
 	tr.SetTitle("Wire Title")
 	tr.SetToolTip("Wire Tooltip")
 	tr.SetActivatable(true)

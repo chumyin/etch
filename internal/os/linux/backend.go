@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -84,21 +85,24 @@ type Backend struct {
 	keyboardFocus        *window
 	chromeKeyboard       chromeSurface
 	textInputFocus       *window
-	touchTargets         map[int32]*window
+	touchSlots           map[int32]touchSlot
+	touchPts             touchPoints
 	pointerX             float64
 	pointerY             float64
 	pointerButtons       uint8
 	mods                 driver.Modifiers
+	heldKeys             keysDown
 	lastEnterSerial      uint32
 	lastButtonSerial     uint32
 	lastInputSerial      uint32
 	axisFrame            pointerAxisFrame
-	clicks               clickTracker
+	clicks               driver.ClickCounter
 	repeatDelay          time.Duration
 	repeatRate           int
 	repeatKey            uint32
 	repeatActive         bool
 	imePending           imePending
+	imeComposing         bool
 	popupRepositionToken uint32
 	pendingToken         string
 
@@ -119,6 +123,7 @@ type Backend struct {
 	clip      *wlClipboard
 	nextWinID uint64
 	traysMu   sync.Mutex
+	traySeq   int
 	trays     []*xdg.Tray
 }
 
@@ -133,7 +138,7 @@ func New() driver.Backend {
 		windows:        map[uintptr]*window{},
 		chromeSurfaces: map[uintptr]chromeSurface{},
 		outputs:        map[uintptr]*wlOutputInfo{},
-		touchTargets:   map[int32]*window{},
+		touchSlots:     map[int32]touchSlot{},
 		secrets:        xdg.NewSecrets(),
 	}
 }
@@ -413,7 +418,7 @@ func (b *Backend) attachXdgOutput(info *wlOutputInfo) {
 func (b *Backend) onFrameTimerTick() {
 	for _, w := range b.windows {
 		if w.frameRequested {
-			w.deliverFrame()
+			w.deliverFrame(false)
 		}
 	}
 }
@@ -528,8 +533,42 @@ func (b *Backend) Network() driver.Network                   { return b.network 
 func (b *Backend) Secrets() driver.Secrets                   { return b.secrets }
 func (*Backend) Applications() ([]driver.Application, error) { return xdg.Applications() }
 
+// trayName builds a stable, collision-free StatusNotifierItem Id from the
+// caller-supplied id, program name, and tray sequence number.
+func (b *Backend) trayName(id, prog string, seq int) string {
+	if prog == "" {
+		prog = "etch"
+	}
+	base := prog + "-" + id
+	if id == "" {
+		base = prog + "-" + strconv.Itoa(seq)
+	}
+	used := func(name string) bool {
+		for _, tr := range b.trays {
+			if tr != nil && tr.ID() == name {
+				return true
+			}
+		}
+		return false
+	}
+	if !used(base) {
+		return base
+	}
+	for n := 2; ; n++ {
+		cand := base + "-" + strconv.Itoa(n)
+		if !used(cand) {
+			return cand
+		}
+	}
+}
+
 func (b *Backend) NewTray(id string, h driver.TrayHandler) (driver.Tray, error) {
-	tr, err := xdg.NewTray(b.bus, b.portal, h, func(itemID int) {
+	b.traysMu.Lock()
+	b.traySeq++
+	name := b.trayName(id, b.appName, b.traySeq)
+	b.traysMu.Unlock()
+
+	tr, err := xdg.NewTray(b.bus, b.portal, name, h, func(itemID int) {
 		if b.h != nil {
 			b.h.MenuItemClicked(itemID)
 		}
@@ -542,9 +581,6 @@ func (b *Backend) NewTray(id string, h driver.TrayHandler) (driver.Tray, error) 
 	})
 	if err != nil {
 		return nil, err
-	}
-	if id != "" {
-		tr.SetID(id)
 	}
 	b.traysMu.Lock()
 	b.trays = append(b.trays, tr)

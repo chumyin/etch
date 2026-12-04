@@ -84,8 +84,19 @@ type window struct {
 	// Optional hidden-titlebar window buttons overlay.
 	controls *windowButtonsOverlay
 
+	// Touch gesture synthesizer (tap/scroll/pinch).
+	touch driver.TouchGesture
+
 	// Outputs the surface currently overlaps.
 	outputs map[uintptr]bool
+}
+
+// overlayWindow reports whether opts describes an OSD/overlay surface that
+// should use zwlr_layer_shell_v1 (frameless, always-on-top, out of taskbar,
+// with no parent or other dedicated role).
+func overlayWindow(opts *driver.WindowOptions) bool {
+	return opts != nil && opts.AlwaysOnTop && opts.SkipTaskbar && opts.Frameless &&
+		!opts.Panel && opts.Flyout == nil && opts.Parent == nil
 }
 
 var (
@@ -154,7 +165,7 @@ func (b *Backend) newWindow(opts *driver.WindowOptions, h driver.WindowHandler) 
 		)
 	}
 
-	if opts.Panel && b.layerShell != 0 {
+	if (opts.Panel || overlayWindow(opts)) && b.layerShell != 0 {
 		w.createLayerSurface()
 	} else {
 		w.xdgSurface = wl.marshal(b.xdgWmBase, 2 /* get_xdg_surface */, wl.ifaceXdgSurface, wl.proxyGetVersion(b.xdgWmBase), 0,
@@ -290,15 +301,25 @@ func (w *window) createLayerSurface() {
 func (w *window) createPopup(f driver.Flyout) {
 	wl := w.b.wl
 	parent, _ := w.opts.Parent.(*window)
-	var parentXdg uintptr
-	if parent != nil {
+	var parentXdg, parentLayer uintptr
+	if parent != nil && !parent.closed {
 		parentXdg = parent.xdgSurface
+		parentLayer = parent.layerSurface
+	}
+	if parentXdg == 0 && parentLayer == 0 {
+		// xdg_popup requires either an xdg_surface parent or a layer_surface
+		// parent; fall back to a toplevel rather than triggering a protocol error.
+		w.createToplevel()
+		return
 	}
 	pos := w.b.buildPositioner(f, w.width, w.height)
 	w.xdgPopup = wl.marshal(w.xdgSurface, 2 /* get_popup */, wl.ifaceXdgPopup, wl.proxyGetVersion(w.xdgSurface), 0,
 		0, uint64(parentXdg), uint64(pos),
 	)
 	wl.marshalDestroy(pos, 0 /* xdg_positioner.destroy */)
+	if parentXdg == 0 && parentLayer != 0 {
+		wl.marshal(parentLayer, 5 /* get_popup */, 0, wl.proxyGetVersion(parentLayer), 0, uint64(w.xdgPopup))
+	}
 	wl.listen(w.xdgPopup, func(opcode uint32, args []uint64) {
 		switch opcode {
 		case 0: // configure(x, y, width, height)
@@ -549,20 +570,26 @@ func (w *window) armFrameCallback() {
 		if w.frameCallback == cb {
 			w.frameCallback = 0
 		}
-		w.deliverFrame()
+		w.deliverFrame(true)
 	})
 	wl.marshal(w.surface, 6 /* WL_SURFACE_COMMIT */, 0, wl.proxyGetVersion(w.surface), 0)
 	wl.displayFlush(w.b.display)
 }
 
-func (w *window) deliverFrame() {
+func (w *window) deliverFrame(paced bool) {
 	if w.closed || !w.frameRequested || w.h == nil {
 		return
 	}
 	w.frameRequested = false
+	var period time.Duration
+	if rr := w.RefreshRate(); rr > 0 {
+		period = time.Duration(float64(time.Second) / rr)
+	}
 	out := w.h.SurfaceEvent(driver.SurfaceEvent{
-		Kind:      driver.SurfaceFrame,
-		Timestamp: driver.MonotonicNow(),
+		Kind:          driver.SurfaceFrame,
+		Paced:         paced,
+		Timestamp:     driver.MonotonicNow(),
+		RefreshPeriod: period,
 	})
 	if out == driver.OutcomeDeferred {
 		w.frameDeferred = true
@@ -625,10 +652,24 @@ func (w *window) SetTitle(title string) {
 	w.b.wl.displayFlush(w.b.display)
 }
 
-func (w *window) Title() string              { return w.title }
-func (*window) SetRepresentedFile(string)    {}
-func (*window) SetDocumentEdited(bool)       {}
-func (w *window) SetBounds(r driver.Rect)    { w.SetContentBounds(r) }
+func (w *window) Title() string           { return w.title }
+func (*window) SetRepresentedFile(string) {}
+func (*window) SetDocumentEdited(bool)    {}
+func (w *window) SetBounds(r driver.Rect) {
+	if w.layerSurface != 0 && !w.closed {
+		wl := w.b.wl
+		ver := wl.proxyGetVersion(w.layerSurface)
+		// Anchor top|left (1|4 = 5) and apply margin (top, right, bottom, left).
+		wl.marshal(w.layerSurface, 1 /* set_anchor */, 0, ver, 0, 5)
+		wl.marshal(w.layerSurface, 3 /* set_margin */, 0, ver, 0, int32Arg(int32(r.Y)), 0, 0, int32Arg(int32(r.X)))
+		if r.Width > 0 && r.Height > 0 {
+			wl.marshal(w.layerSurface, 0 /* set_size */, 0, ver, 0, uint64(uint32(r.Width)), uint64(uint32(r.Height)))
+		}
+		wl.marshal(w.surface, 6 /* WL_SURFACE_COMMIT */, 0, wl.proxyGetVersion(w.surface), 0)
+		wl.displayFlush(w.b.display)
+	}
+	w.SetContentBounds(r)
+}
 func (w *window) Bounds() driver.Rect        { return driver.Rect{Width: w.width, Height: w.height} }
 func (w *window) ContentBounds() driver.Rect { return driver.Rect{Width: w.width, Height: w.height} }
 
@@ -705,12 +746,17 @@ func (w *window) SetContentProtection(bool)       {}
 func (w *window) SetVibrancy(string)              {}
 func (w *window) SetVibrancyTint(*driver.Color)   {}
 func (w *window) SetActiveAppearance(bool)        {}
-func (w *window) SetWindowButtonsTheme(string)    {}
-func (w *window) SetSkipTaskbar(bool)             {}
-func (w *window) SetVisibleOnAllWorkspaces(bool)  {}
-func (w *window) SetIcon([]byte) error            { return nil }
-func (w *window) SetMenu(*driver.Menu)            {}
-func (w *window) SetAutoHideMenu(bool)            {}
+func (w *window) SetWindowButtonsTheme(source string) {
+	if w.controls != nil {
+		w.controls.themeSource = source
+		w.controls.render()
+	}
+}
+func (w *window) SetSkipTaskbar(bool)            {}
+func (w *window) SetVisibleOnAllWorkspaces(bool) {}
+func (w *window) SetIcon([]byte) error           { return nil }
+func (w *window) SetMenu(*driver.Menu)           {}
+func (w *window) SetAutoHideMenu(bool)           {}
 func (w *window) TitleBar() driver.TitleBar {
 	if w.controls == nil || w.fullscreen {
 		return driver.TitleBar{}
@@ -1035,7 +1081,7 @@ func (w *window) FrameNow() {
 	}
 	w.frameDeferred = false
 	w.frameRequested = true
-	w.deliverFrame()
+	w.deliverFrame(false)
 }
 
 func (w *window) PresentPixels(pix []byte, stride, width, height int) {

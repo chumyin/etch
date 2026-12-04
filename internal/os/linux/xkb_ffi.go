@@ -25,6 +25,7 @@ type xkbLib struct {
 	stateGetOneSym   func(st uintptr, key uint32) uint32
 	stateGetUTF8     func(st uintptr, key uint32, buf *byte, size uintptr) int32
 	stateModActive   func(st uintptr, name *byte, typ uint32) int32
+	keysymToUTF32    func(sym uint32) uint32
 }
 
 var (
@@ -58,6 +59,7 @@ func loadXKB() (*xkbLib, error) {
 		purego.RegisterLibFunc(&x.stateGetOneSym, h, "xkb_state_key_get_one_sym")
 		purego.RegisterLibFunc(&x.stateGetUTF8, h, "xkb_state_key_get_utf8")
 		purego.RegisterLibFunc(&x.stateModActive, h, "xkb_state_mod_name_is_active")
+		purego.RegisterLibFunc(&x.keysymToUTF32, h, "xkb_keysym_to_utf32")
 		xkbGlobal = x
 	})
 	return xkbGlobal, xkbErr
@@ -171,16 +173,13 @@ func (x *xkbState) keyRepeats(evdevKey uint32) bool {
 	return x.lib.keymapKeyRepeats(x.keymap, evdevKey+8) != 0
 }
 
-func (x *xkbState) translate(evdevKey uint32) (key driver.Key, text string) {
+func (x *xkbState) translate(evdevKey uint32) (sym uint32, key driver.Key, text string) {
 	if x == nil || x.state == 0 {
-		return evdevToKey(evdevKey), ""
+		return 0, driver.KeyForScancode(uint16(evdevKey)), ""
 	}
 	xkbCode := evdevKey + 8
-	sym := x.lib.stateGetOneSym(x.state, xkbCode)
-	key = keysymToKey(sym)
-	if key == driver.KeyUnknown {
-		key = evdevToKey(evdevKey)
-	}
+	sym = x.lib.stateGetOneSym(x.state, xkbCode)
+	key = keysymToKey(sym, x.lib.keysymToUTF32)
 	var buf [32]byte
 	n := x.lib.stateGetUTF8(x.state, xkbCode, &buf[0], uintptr(len(buf)))
 	if n > 0 && int(n) < len(buf) {
@@ -190,11 +189,26 @@ func (x *xkbState) translate(evdevKey uint32) (key driver.Key, text string) {
 			text = s
 		}
 	}
-	return key, text
+	return sym, key, text
 }
 
-// keysymToKey maps X11/XKB keysyms to driver.Key.
-func keysymToKey(sym uint32) driver.Key {
+// modifierKeysym returns the modifier bit for an XKB modifier keysym, or 0.
+func modifierKeysym(sym uint32) driver.Modifiers {
+	switch sym {
+	case 0xffe1, 0xffe2: // Shift_L, Shift_R
+		return driver.ModShift
+	case 0xffe3, 0xffe4: // Control_L, Control_R
+		return driver.ModCtrl
+	case 0xffe9, 0xffea, 0xffe7, 0xffe8: // Alt_L, Alt_R, Meta_L, Meta_R
+		return driver.ModAlt
+	case 0xffeb, 0xffec, 0xffed, 0xffee: // Super_L, Super_R, Hyper_L, Hyper_R
+		return driver.ModSuper
+	}
+	return 0
+}
+
+// keysymToKey maps XKB keysyms to driver.Key.
+func keysymToKey(sym uint32, toUTF32 func(uint32) uint32) driver.Key {
 	switch sym {
 	case 0xff0d, 0xff8d: // Return, KP_Enter
 		return driver.KeyEnter
@@ -226,30 +240,6 @@ func keysymToKey(sym uint32) driver.Key {
 		return driver.KeyUp
 	case 0xff54, 0xff99:
 		return driver.KeyDown
-	case 0xffbe:
-		return driver.KeyF1
-	case 0xffbf:
-		return driver.KeyF2
-	case 0xffc0:
-		return driver.KeyF3
-	case 0xffc1:
-		return driver.KeyF4
-	case 0xffc2:
-		return driver.KeyF5
-	case 0xffc3:
-		return driver.KeyF6
-	case 0xffc4:
-		return driver.KeyF7
-	case 0xffc5:
-		return driver.KeyF8
-	case 0xffc6:
-		return driver.KeyF9
-	case 0xffc7:
-		return driver.KeyF10
-	case 0xffc8:
-		return driver.KeyF11
-	case 0xffc9:
-		return driver.KeyF12
 	case 0xff67:
 		return driver.KeyContextMenu
 	case 0x1008ff26:
@@ -257,169 +247,18 @@ func keysymToKey(sym uint32) driver.Key {
 	case 0x1008ff27:
 		return driver.KeyForward
 	}
-	if sym >= 0x20 && sym <= 0x7e {
-		return driver.KeyForRune(rune(sym))
+	if sym >= 0xffbe && sym <= 0xffc9 { // F1..F12
+		return driver.KeyF1 + driver.Key(sym-0xffbe)
 	}
-	return driver.KeyUnknown
-}
-
-// evdevToKey maps Linux evdev keycodes (input-event-codes.h) to physical driver.Key.
-func evdevToKey(code uint32) driver.Key {
-	switch code {
-	case 1:
-		return driver.KeyEscape
-	case 2:
-		return driver.Key1
-	case 3:
-		return driver.Key2
-	case 4:
-		return driver.Key3
-	case 5:
-		return driver.Key4
-	case 6:
-		return driver.Key5
-	case 7:
-		return driver.Key6
-	case 8:
-		return driver.Key7
-	case 9:
-		return driver.Key8
-	case 10:
-		return driver.Key9
-	case 11:
-		return driver.Key0
-	case 12:
-		return driver.KeyMinus
-	case 13:
-		return driver.KeyEqual
-	case 14:
-		return driver.KeyBackspace
-	case 15:
-		return driver.KeyTab
-	case 16:
-		return driver.KeyQ
-	case 17:
-		return driver.KeyW
-	case 18:
-		return driver.KeyE
-	case 19:
-		return driver.KeyR
-	case 20:
-		return driver.KeyT
-	case 21:
-		return driver.KeyY
-	case 22:
-		return driver.KeyU
-	case 23:
-		return driver.KeyI
-	case 24:
-		return driver.KeyO
-	case 25:
-		return driver.KeyP
-	case 26:
-		return driver.KeyBracketLeft
-	case 27:
-		return driver.KeyBracketRight
-	case 28, 96:
-		return driver.KeyEnter
-	case 30:
-		return driver.KeyA
-	case 31:
-		return driver.KeyS
-	case 32:
-		return driver.KeyD
-	case 33:
-		return driver.KeyF
-	case 34:
-		return driver.KeyG
-	case 35:
-		return driver.KeyH
-	case 36:
-		return driver.KeyJ
-	case 37:
-		return driver.KeyK
-	case 38:
-		return driver.KeyL
-	case 39:
-		return driver.KeySemicolon
-	case 40:
-		return driver.KeyQuote
-	case 41:
-		return driver.KeyBackquote
-	case 43:
-		return driver.KeyBackslash
-	case 44:
-		return driver.KeyZ
-	case 45:
-		return driver.KeyX
-	case 46:
-		return driver.KeyC
-	case 47:
-		return driver.KeyV
-	case 48:
-		return driver.KeyB
-	case 49:
-		return driver.KeyN
-	case 50:
-		return driver.KeyM
-	case 51:
-		return driver.KeyComma
-	case 52:
-		return driver.KeyPeriod
-	case 53:
-		return driver.KeySlash
-	case 57:
-		return driver.KeySpace
-	case 59:
-		return driver.KeyF1
-	case 60:
-		return driver.KeyF2
-	case 61:
-		return driver.KeyF3
-	case 62:
-		return driver.KeyF4
-	case 63:
-		return driver.KeyF5
-	case 64:
-		return driver.KeyF6
-	case 65:
-		return driver.KeyF7
-	case 66:
-		return driver.KeyF8
-	case 67:
-		return driver.KeyF9
-	case 68:
-		return driver.KeyF10
-	case 87:
-		return driver.KeyF11
-	case 88:
-		return driver.KeyF12
-	case 102:
-		return driver.KeyHome
-	case 103:
-		return driver.KeyUp
-	case 104:
-		return driver.KeyPageUp
-	case 105:
-		return driver.KeyLeft
-	case 106:
-		return driver.KeyRight
-	case 107:
-		return driver.KeyEnd
-	case 108:
-		return driver.KeyDown
-	case 109:
-		return driver.KeyPageDown
-	case 110:
-		return driver.KeyInsert
-	case 111:
-		return driver.KeyDelete
-	case 127:
-		return driver.KeyContextMenu
-	case 158:
-		return driver.KeyBack
-	case 159:
-		return driver.KeyForward
+	if sym >= 0xffb0 && sym <= 0xffb9 { // KP_0..KP_9
+		return driver.Key0 + driver.Key(sym-0xffb0)
+	}
+	if toUTF32 != nil {
+		if r := toUTF32(sym); r != 0 {
+			return driver.KeyForRune(rune(r))
+		}
+	} else if sym >= 0x20 && sym <= 0x7e {
+		return driver.KeyForRune(rune(sym))
 	}
 	return driver.KeyUnknown
 }

@@ -32,14 +32,30 @@ func TestWaylandStructABISizes(t *testing.T) {
 }
 
 func TestKeyAndCursorMappings(t *testing.T) {
-	if got := evdevToKey(30); got != driver.KeyA {
+	if got := driver.KeyForScancode(30); got != driver.KeyA {
 		t.Fatalf("evdev 30 = %v, want KeyA", got)
 	}
-	if got := keysymToKey(0xff0d); got != driver.KeyEnter {
+	if got := driver.KeyForScancode(98); got != driver.KeyUnknown {
+		t.Fatalf("evdev 98 (KP_Slash) = %v, want KeyUnknown", got)
+	}
+	if got := keysymToKey(0xff0d, nil); got != driver.KeyEnter {
 		t.Fatalf("keysym Return = %v, want KeyEnter", got)
+	}
+	if got := keysymToKey(0xffb5, nil); got != driver.Key5 {
+		t.Fatalf("keysym KP_5 = %v, want Key5", got)
 	}
 	if got := cursorToShape(driver.CursorPointer); got != 4 {
 		t.Fatalf("CursorPointer shape = %d, want 4", got)
+	}
+	// Every cursor except CursorDefault and CursorNone must map to a non-default shape.
+	for c := driver.CursorDefault; c <= driver.CursorNoDrop; c++ {
+		shape := cursorToShape(c)
+		if shape == 0 {
+			t.Errorf("cursor %d mapped to invalid shape 0", c)
+		}
+		if c != driver.CursorDefault && c != driver.CursorNone && shape == 1 {
+			t.Errorf("cursor %d fell back to default shape 1", c)
+		}
 	}
 }
 

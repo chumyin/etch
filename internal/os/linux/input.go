@@ -3,8 +3,9 @@
 package linux
 
 import (
-	"math"
+	"slices"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
@@ -60,31 +61,113 @@ type imePending struct {
 	preeditEnd int32
 	hasCommit  bool
 	commit     string
+	hasDelete  bool
+	delBefore  uint32
+	delAfter   uint32
 }
 
-type clickTracker struct {
-	lastTime   time.Time
-	lastX      float64
-	lastY      float64
-	lastButton int
-	count      int
+// keysDown tracks held evdev keycodes so releasing one side of a modifier
+// (e.g. Left Shift while Right Shift is still held) preserves the modifier bit.
+type keysDown struct {
+	down []uint32
 }
 
-func (c *clickTracker) record(btn int, x, y float64, dc driver.DoubleClick) int {
-	now := time.Now()
-	if btn == c.lastButton &&
-		now.Sub(c.lastTime) <= dc.Time &&
-		math.Abs(x-c.lastX) <= dc.DX &&
-		math.Abs(y-c.lastY) <= dc.DY {
-		c.count++
-	} else {
-		c.count = 1
+func (d *keysDown) press(evdev uint32) bool {
+	if evdev == 0 {
+		return false
 	}
-	c.lastTime = now
-	c.lastX = x
-	c.lastY = y
-	c.lastButton = btn
-	return c.count
+	if slices.Contains(d.down, evdev) {
+		return true
+	}
+	d.down = append(d.down, evdev)
+	return false
+}
+
+func (d *keysDown) release(evdev uint32) {
+	if i := slices.Index(d.down, evdev); i >= 0 {
+		d.down = slices.Delete(d.down, i, i+1)
+	}
+}
+
+func (d *keysDown) clear() { d.down = d.down[:0] }
+
+func (d *keysDown) otherSideHeld(evdev uint32) bool {
+	var other uint32
+	switch evdev {
+	case 42: // KEY_LEFTSHIFT
+		other = 54 // KEY_RIGHTSHIFT
+	case 54:
+		other = 42
+	case 29: // KEY_LEFTCTRL
+		other = 97 // KEY_RIGHTCTRL
+	case 97:
+		other = 29
+	case 56: // KEY_LEFTALT
+		other = 100 // KEY_RIGHTALT
+	case 100:
+		other = 56
+	case 125: // KEY_LEFTMETA
+		other = 126 // KEY_RIGHTMETA
+	case 126:
+		other = 125
+	default:
+		return false
+	}
+	return slices.Contains(d.down, other)
+}
+
+// touchPoints assigns monotonically increasing finger IDs (starting at 1) to
+// compositor touch slots so reused slot IDs never alias distinct touches.
+type touchPoints struct {
+	down []touchPoint
+	last uint64
+}
+
+type touchPoint struct {
+	slot int32
+	id   uint64
+}
+
+type touchSlot struct {
+	win *window
+	x   float64
+	y   float64
+}
+
+func (p *touchPoints) begin(slot int32) (uint64, bool) {
+	if slices.IndexFunc(p.down, func(t touchPoint) bool { return t.slot == slot }) >= 0 {
+		return 0, false
+	}
+	p.last++
+	p.down = append(p.down, touchPoint{slot: slot, id: p.last})
+	return p.last, true
+}
+
+func (p *touchPoints) lookup(slot int32) (uint64, bool) {
+	i := slices.IndexFunc(p.down, func(t touchPoint) bool { return t.slot == slot })
+	if i < 0 {
+		return 0, false
+	}
+	return p.down[i].id, true
+}
+
+func (p *touchPoints) end(slot int32) (uint64, bool) {
+	i := slices.IndexFunc(p.down, func(t touchPoint) bool { return t.slot == slot })
+	if i < 0 {
+		return 0, false
+	}
+	id := p.down[i].id
+	p.down = slices.Delete(p.down, i, i+1)
+	return id, true
+}
+
+func (p *touchPoints) reset() []uint64 {
+	ids := make([]uint64, len(p.down))
+	for i, t := range p.down {
+		ids[i] = t.id
+	}
+	p.down = p.down[:0]
+	return ids
 }
 
 func (b *Backend) bindSeat(seat uintptr) {
@@ -170,20 +253,29 @@ func (b *Backend) applyCursor(c driver.Cursor) {
 	}
 }
 
+// evdevButtonToEtch maps primary/secondary/middle evdev mouse buttons to
+// Etch's button indices and Buttons bitmask (0=left, 1=right, 2=middle).
 func evdevButtonToEtch(btn uint32) (int, uint8) {
 	switch btn {
 	case btnLeft:
 		return 0, 1 << 0
 	case btnRight:
-		return 2, 1 << 2
-	case btnMiddle:
 		return 1, 1 << 1
-	case btnSide, btnBack:
-		return 3, 1 << 3
-	case btnExtra, btnForward:
-		return 4, 1 << 4
+	case btnMiddle:
+		return 2, 1 << 2
 	default:
 		return -1, 0
+	}
+}
+
+func evdevSideButtonKey(btn uint32) (driver.Key, bool) {
+	switch btn {
+	case btnSide, btnBack:
+		return driver.KeyBack, true
+	case btnExtra, btnForward:
+		return driver.KeyForward, true
+	default:
+		return driver.KeyUnknown, false
 	}
 }
 
@@ -194,7 +286,6 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 			return
 		}
 		b.lastEnterSerial = argU32(args[0])
-		b.lastInputSerial = b.lastEnterSerial
 		surf := argPtr(args[1])
 		b.pointerX = argFixed(args[2])
 		b.pointerY = argFixed(args[3])
@@ -266,13 +357,32 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 			return
 		}
 		serial := argU32(args[0])
+		ms := argU32(args[1])
+		evBtn := argU32(args[2])
+		pressed := argU32(args[3]) == wlPointerButtonPressed
 		b.lastButtonSerial = serial
 		b.lastInputSerial = serial
-		btn, mask := evdevButtonToEtch(argU32(args[2]))
+
+		if key, ok := evdevSideButtonKey(evBtn); ok {
+			if w := b.pointerFocus; w != nil && w.h != nil && !w.closed {
+				kind := driver.KeyReleased
+				if pressed {
+					kind = driver.KeyPressed
+				}
+				w.h.SurfaceEvent(driver.SurfaceEvent{
+					Kind:      kind,
+					Key:       key,
+					Mods:      b.mods,
+					Timestamp: driver.MonotonicNow(),
+				})
+			}
+			return
+		}
+
+		btn, mask := evdevButtonToEtch(evBtn)
 		if btn < 0 {
 			return
 		}
-		pressed := argU32(args[3]) == wlPointerButtonPressed
 		if pressed {
 			b.pointerButtons |= mask
 		} else {
@@ -287,7 +397,7 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 			return
 		}
 		if pressed {
-			clicks := b.clicks.record(btn, b.pointerX, b.pointerY, b.doubleClick())
+			clicks := b.clicks.Press(btn, b.pointerX, b.pointerY, ms, b.doubleClick())
 			if btn == 0 && w.h.SurfaceEvent(driver.SurfaceEvent{
 				Kind: driver.DragRegionAt,
 				X:    b.pointerX,
@@ -433,7 +543,6 @@ func (b *Backend) handleKeyboardEvent(opcode uint32, args []uint64) {
 		if len(args) < 2 {
 			return
 		}
-		b.lastInputSerial = argU32(args[0])
 		surf := argPtr(args[1])
 		if cs := b.chromeSurfaces[surf]; cs != nil {
 			b.chromeKeyboard = cs
@@ -444,6 +553,8 @@ func (b *Backend) handleKeyboardEvent(opcode uint32, args []uint64) {
 		b.keyboardFocus = b.windows[surf]
 	case 2: // leave(serial, surface)
 		b.stopKeyRepeat()
+		b.heldKeys.clear()
+		b.mods = 0
 		b.chromeKeyboard = nil
 		b.keyboardFocus = nil
 	case 3: // key(serial, time, key, state)
@@ -454,9 +565,9 @@ func (b *Backend) handleKeyboardEvent(opcode uint32, args []uint64) {
 		code := argU32(args[2])
 		pressed := argU32(args[3]) == wlKeyboardStatePressed
 		if cs := b.chromeKeyboard; cs != nil {
-			key := evdevToKey(code)
+			key := driver.KeyForScancode(uint16(code))
 			if b.xkb != nil {
-				key, _ = b.xkb.translate(code)
+				_, key, _ = b.xkb.translate(code)
 			}
 			cs.onKey(key, pressed)
 			return
@@ -502,51 +613,108 @@ func (b *Backend) dispatchKey(evdevCode uint32, pressed, repeat bool) {
 	if w == nil || w.h == nil || w.closed {
 		return
 	}
-	phys := evdevToKey(evdevCode)
-	key, text := phys, ""
+	var sym uint32
+	key := driver.KeyForScancode(uint16(evdevCode))
+	text := ""
 	if b.xkb != nil {
-		key, text = b.xkb.translate(evdevCode)
+		sym, key, text = b.xkb.translate(evdevCode)
 	}
+	b.dispatchKeyEvent(w, evdevCode, sym, key, text, pressed, repeat)
+}
+
+func (b *Backend) dispatchKeyEvent(w *window, evdevCode, sym uint32, key driver.Key, text string, pressed, repeat bool) {
+	if w == nil || w.h == nil || w.closed {
+		return
+	}
+	phys := driver.KeyForScancode(uint16(evdevCode))
+	code := driver.KeyCodeForEvdev(uint16(evdevCode))
 	ts := driver.MonotonicNow()
-	if pressed {
+	kind := driver.KeyPressed
+	rawKind := driver.RawKeyPressed
+	if !pressed {
+		kind = driver.KeyReleased
+		rawKind = driver.RawKeyReleased
+	}
+
+	// Modifier key on its own: update modifier state (keeping the bit if the
+	// opposite-side modifier is still held) and send ModifiersChanged + RawKey.
+	if bit := modifierKeysym(sym); bit != 0 {
+		if pressed {
+			b.heldKeys.press(evdevCode)
+			b.mods |= bit
+		} else {
+			b.heldKeys.release(evdevCode)
+			if !b.heldKeys.otherSideHeld(evdevCode) {
+				b.mods &^= bit
+			}
+		}
 		w.h.SurfaceEvent(driver.SurfaceEvent{
-			Kind:        driver.RawKeyPressed,
-			Key:         key,
-			PhysicalKey: phys,
-			Mods:        b.mods,
-			Repeat:      repeat,
-			Timestamp:   ts,
+			Kind:      driver.ModifiersChanged,
+			Mods:      b.mods,
+			Timestamp: ts,
 		})
-		out := w.h.SurfaceEvent(driver.SurfaceEvent{
-			Kind:        driver.KeyPressed,
-			Key:         key,
-			PhysicalKey: phys,
-			Mods:        b.mods,
-			Repeat:      repeat,
-			Text:        text,
-			Timestamp:   ts,
-		})
-		if out != driver.OutcomeHandled && text != "" && b.mods&(driver.ModCtrl|driver.ModAlt|driver.ModSuper) == 0 {
+		if code != driver.CodeUnknown {
 			w.h.SurfaceEvent(driver.SurfaceEvent{
-				Kind:      driver.TextInput,
-				Text:      text,
-				Timestamp: ts,
+				Kind:        rawKind,
+				PhysicalKey: phys,
+				Code:        code,
+				Mods:        b.mods,
+				Repeat:      repeat,
+				Timestamp:   ts,
 			})
 		}
-	} else {
+		return
+	}
+
+	if key == driver.KeyUnknown {
+		switch {
+		case !pressed && phys != driver.KeyUnknown:
+			w.h.SurfaceEvent(driver.SurfaceEvent{
+				Kind:        driver.KeyReleased,
+				PhysicalKey: phys,
+				Code:        code,
+				Mods:        b.mods,
+				Timestamp:   ts,
+			})
+			return
+		case !driver.KeyByPosition(key, phys, b.mods):
+			if code == driver.CodeUnknown {
+				return
+			}
+			out := w.h.SurfaceEvent(driver.SurfaceEvent{
+				Kind:        rawKind,
+				PhysicalKey: phys,
+				Code:        code,
+				Mods:        b.mods,
+				Repeat:      repeat,
+				Timestamp:   ts,
+			})
+			if pressed && out != driver.OutcomeHandled && text != "" && b.mods&(driver.ModCtrl|driver.ModAlt|driver.ModSuper) == 0 {
+				w.h.SurfaceEvent(driver.SurfaceEvent{
+					Kind:      driver.TextInput,
+					Text:      text,
+					Timestamp: ts,
+				})
+			}
+			return
+		}
+	}
+
+	out := w.h.SurfaceEvent(driver.SurfaceEvent{
+		Kind:        kind,
+		Key:         key,
+		PhysicalKey: phys,
+		Code:        code,
+		Mods:        b.mods,
+		Repeat:      repeat,
+		Text:        text,
+		Timestamp:   ts,
+	})
+	if pressed && out != driver.OutcomeHandled && text != "" && b.mods&(driver.ModCtrl|driver.ModAlt|driver.ModSuper) == 0 {
 		w.h.SurfaceEvent(driver.SurfaceEvent{
-			Kind:        driver.RawKeyReleased,
-			Key:         key,
-			PhysicalKey: phys,
-			Mods:        b.mods,
-			Timestamp:   ts,
-		})
-		w.h.SurfaceEvent(driver.SurfaceEvent{
-			Kind:        driver.KeyReleased,
-			Key:         key,
-			PhysicalKey: phys,
-			Mods:        b.mods,
-			Timestamp:   ts,
+			Kind:      driver.TextInput,
+			Text:      text,
+			Timestamp: ts,
 		})
 	}
 }
@@ -579,6 +747,28 @@ func (b *Backend) onKeyRepeatTick() {
 	b.dispatchKey(b.repeatKey, true, true)
 }
 
+func (b *Backend) emitTouchGestureEvents(w *window, ms uint32, evs []driver.SurfaceEvent) {
+	if w == nil || w.h == nil || w.closed || len(evs) == 0 {
+		return
+	}
+	ts := driver.MonotonicNow()
+	for _, ev := range evs {
+		ev.Mods = b.mods
+		ev.Pointer = driver.PointerTouch
+		ev.Buttons = b.pointerButtons
+		ev.Timestamp = ts
+		if ev.Kind == driver.PointerScroll && ev.ScrollPhase == driver.ScrollPhaseNone {
+			ev.ScrollPhase = driver.ScrollPhaseChanged
+		}
+		if ev.Kind == driver.PointerDown {
+			dc := b.doubleClick()
+			dc.DX, dc.DY = max(dc.DX, driver.TouchSlop), max(dc.DY, driver.TouchSlop)
+			ev.Clicks = b.clicks.Press(ev.Button, ev.X, ev.Y, ms, dc)
+		}
+		w.h.SurfaceEvent(ev)
+	}
+}
+
 func (b *Backend) handleTouchEvent(opcode uint32, args []uint64) {
 	switch opcode {
 	case 0: // down(serial, time, surface, id, x, y)
@@ -586,61 +776,98 @@ func (b *Backend) handleTouchEvent(opcode uint32, args []uint64) {
 			return
 		}
 		b.lastInputSerial = argU32(args[0])
+		ms := argU32(args[1])
 		w := b.windows[argPtr(args[2])]
-		id := argI32(args[3])
-		b.touchTargets[id] = w
+		slot := argI32(args[3])
+		x, y := argFixed(args[4]), argFixed(args[5])
+		fingerID, ok := b.touchPts.begin(slot)
+		if !ok {
+			return
+		}
+		b.touchSlots[slot] = touchSlot{win: w, x: x, y: y}
 		if w != nil && w.h != nil && !w.closed {
 			w.h.SurfaceEvent(driver.SurfaceEvent{
 				Kind:      driver.TouchDown,
-				ID:        uint64(id),
-				X:         argFixed(args[4]),
-				Y:         argFixed(args[5]),
+				ID:        fingerID,
+				X:         x,
+				Y:         y,
+				Mods:      b.mods,
 				Pointer:   driver.PointerTouch,
 				Timestamp: driver.MonotonicNow(),
 			})
+			b.emitTouchGestureEvents(w, ms, w.touch.Begin(uintptr(fingerID), x, y, ms))
 		}
 	case 1: // up(serial, time, id)
 		if len(args) < 3 {
 			return
 		}
-		id := argI32(args[2])
-		w := b.touchTargets[id]
-		delete(b.touchTargets, id)
-		if w != nil && w.h != nil && !w.closed {
+		b.lastInputSerial = argU32(args[0])
+		ms := argU32(args[1])
+		slot := argI32(args[2])
+		fingerID, ok := b.touchPts.end(slot)
+		ts := b.touchSlots[slot]
+		delete(b.touchSlots, slot)
+		if !ok {
+			return
+		}
+		if w := ts.win; w != nil && w.h != nil && !w.closed {
 			w.h.SurfaceEvent(driver.SurfaceEvent{
 				Kind:      driver.TouchUp,
-				ID:        uint64(id),
+				ID:        fingerID,
+				X:         ts.x,
+				Y:         ts.y,
+				Mods:      b.mods,
 				Pointer:   driver.PointerTouch,
 				Timestamp: driver.MonotonicNow(),
 			})
+			b.emitTouchGestureEvents(w, ms, w.touch.End(uintptr(fingerID), ts.x, ts.y, ms, false))
 		}
 	case 2: // motion(time, id, x, y)
 		if len(args) < 4 {
 			return
 		}
-		id := argI32(args[1])
-		if w := b.touchTargets[id]; w != nil && w.h != nil && !w.closed {
+		ms := argU32(args[0])
+		slot := argI32(args[1])
+		x, y := argFixed(args[2]), argFixed(args[3])
+		fingerID, ok := b.touchPts.lookup(slot)
+		if !ok {
+			return
+		}
+		ts := b.touchSlots[slot]
+		ts.x, ts.y = x, y
+		b.touchSlots[slot] = ts
+		if w := ts.win; w != nil && w.h != nil && !w.closed {
 			w.h.SurfaceEvent(driver.SurfaceEvent{
 				Kind:      driver.TouchMove,
-				ID:        uint64(id),
-				X:         argFixed(args[2]),
-				Y:         argFixed(args[3]),
+				ID:        fingerID,
+				X:         x,
+				Y:         y,
+				Mods:      b.mods,
 				Pointer:   driver.PointerTouch,
 				Timestamp: driver.MonotonicNow(),
 			})
+			b.emitTouchGestureEvents(w, ms, w.touch.Move(uintptr(fingerID), x, y))
 		}
 	case 4: // cancel
-		for id, w := range b.touchTargets {
-			delete(b.touchTargets, id)
-			if w != nil && w.h != nil && !w.closed {
+		now := driver.MonotonicNow()
+		for slot, ts := range b.touchSlots {
+			fingerID, ok := b.touchPts.end(slot)
+			delete(b.touchSlots, slot)
+			if !ok {
+				continue
+			}
+			if w := ts.win; w != nil && w.h != nil && !w.closed {
 				w.h.SurfaceEvent(driver.SurfaceEvent{
 					Kind:      driver.TouchCancel,
-					ID:        uint64(id),
+					ID:        fingerID,
+					Mods:      b.mods,
 					Pointer:   driver.PointerTouch,
-					Timestamp: driver.MonotonicNow(),
+					Timestamp: now,
 				})
+				b.emitTouchGestureEvents(w, 0, w.touch.End(uintptr(fingerID), ts.x, ts.y, 0, true))
 			}
 		}
+		b.touchPts.reset()
 	}
 }
 
@@ -657,6 +884,101 @@ func (b *Backend) initTextInput() {
 	wl.listen(b.textInput, b.handleTextInputEvent)
 }
 
+func byteOffsetToRune(s string, off int32) int {
+	if off < 0 {
+		return utf8.RuneCountInString(s)
+	}
+	n := int(off)
+	if n > len(s) {
+		n = len(s)
+	}
+	return utf8.RuneCountInString(s[:n])
+}
+
+func runeOffsetToByte(s string, runes int) int {
+	if runes <= 0 {
+		return 0
+	}
+	i := 0
+	for off := range s {
+		if i == runes {
+			return off
+		}
+		i++
+	}
+	return len(s)
+}
+
+func surroundingForTextInput(t driver.TextInputState) (text string, cursorByte, anchorByte int) {
+	if t.Client != nil {
+		ctx := driver.ClientTextContext(t.Client)
+		text = ctx.Text
+		cursorByte = driver.UTF16ByteOffset(text, ctx.Caret)
+		anchor := ctx.Start
+		if ctx.Caret == ctx.Start {
+			anchor = ctx.End
+		}
+		anchorByte = driver.UTF16ByteOffset(text, anchor)
+	} else {
+		text = t.Text
+		anchorByte = runeOffsetToByte(text, t.Start)
+		cursorByte = runeOffsetToByte(text, t.End)
+	}
+	// zwp_text_input_v3 limits surrounding text to 4000 UTF-8 bytes.
+	const maxBytes = 4000
+	if len(text) > maxBytes {
+		center := min(max(cursorByte, 0), len(text))
+		start := max(center-maxBytes/2, 0)
+		end := min(start+maxBytes, len(text))
+		for start < len(text) && !utf8.RuneStart(text[start]) {
+			start++
+		}
+		for end > start && end < len(text) && !utf8.RuneStart(text[end]) {
+			end--
+		}
+		text = text[start:end]
+		cursorByte = min(max(cursorByte-start, 0), len(text))
+		anchorByte = min(max(anchorByte-start, 0), len(text))
+	}
+	return text, cursorByte, anchorByte
+}
+
+func applyDeleteSurrounding(w *window, beforeBytes, afterBytes uint32) {
+	if w == nil || w.closed || (beforeBytes == 0 && afterBytes == 0) {
+		return
+	}
+	t := w.textInputState
+	if t.Client != nil {
+		ctx := driver.ClientTextContext(t.Client)
+		cur := driver.UTF16ByteOffset(ctx.Text, ctx.Caret)
+		start := max(cur-int(beforeBytes), 0)
+		end := min(cur+int(afterBytes), len(ctx.Text))
+		delBefore := utf8.RuneCountInString(ctx.Text[start:cur])
+		delAfter := utf8.RuneCountInString(ctx.Text[cur:end])
+		if delBefore > 0 || delAfter > 0 {
+			r := driver.ClientDeleteRange(t.Client, -delBefore, delBefore+delAfter)
+			t.Client.ReplaceText(&r, "")
+		}
+		return
+	}
+	cur := runeOffsetToByte(t.Text, t.End)
+	start := max(cur-int(beforeBytes), 0)
+	end := min(cur+int(afterBytes), len(t.Text))
+	delBefore := utf8.RuneCountInString(t.Text[start:cur])
+	delAfter := utf8.RuneCountInString(t.Text[cur:end])
+	if (delBefore > 0 || delAfter > 0) && w.h != nil {
+		from := max(t.End-delBefore, 0)
+		to := t.End + delAfter
+		w.h.SurfaceEvent(driver.SurfaceEvent{
+			Kind:      driver.TextInput,
+			Replace:   true,
+			From:      from,
+			To:        to,
+			Timestamp: driver.MonotonicNow(),
+		})
+	}
+}
+
 func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 	switch opcode {
 	case 0: // enter(surface)
@@ -666,12 +988,21 @@ func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 		w := b.windows[argPtr(args[0])]
 		b.textInputFocus = w
 		b.imePending = imePending{}
+		b.imeComposing = false
 		if w != nil && w.textInputOn {
 			b.syncTextInput(w)
 		}
 	case 1: // leave(surface)
+		if prev := b.textInputFocus; b.imeComposing && prev != nil && prev.h != nil && !prev.closed {
+			prev.h.SurfaceEvent(driver.SurfaceEvent{
+				Kind:      driver.TextComposition,
+				Canceled:  true,
+				Timestamp: driver.MonotonicNow(),
+			})
+		}
 		b.textInputFocus = nil
 		b.imePending = imePending{}
+		b.imeComposing = false
 		if b.textInput != 0 {
 			b.wl.marshal(b.textInput, 2 /* disable */, 0, 1, 0)
 			b.wl.marshal(b.textInput, 7 /* commit */, 0, 1, 0)
@@ -690,6 +1021,13 @@ func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 		}
 		b.imePending.hasCommit = true
 		b.imePending.commit = goString(argPtr(args[0]))
+	case 4: // delete_surrounding_text(before_length, after_length)
+		if len(args) < 2 {
+			return
+		}
+		b.imePending.hasDelete = true
+		b.imePending.delBefore = argU32(args[0])
+		b.imePending.delAfter = argU32(args[1])
 	case 5: // done(serial)
 		pend := b.imePending
 		b.imePending = imePending{}
@@ -697,26 +1035,46 @@ func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 		if w == nil || w.h == nil || w.closed {
 			return
 		}
+		if pend.hasDelete {
+			applyDeleteSurrounding(w, pend.delBefore, pend.delAfter)
+		}
 		if pend.hasCommit && pend.commit != "" {
-			w.h.SurfaceEvent(driver.SurfaceEvent{
-				Kind:      driver.TextComposition,
-				Text:      "",
-				Timestamp: driver.MonotonicNow(),
-			})
+			if b.imeComposing {
+				b.imeComposing = false
+				w.h.SurfaceEvent(driver.SurfaceEvent{
+					Kind:      driver.TextComposition,
+					Text:      "",
+					Timestamp: driver.MonotonicNow(),
+				})
+			}
 			w.h.SurfaceEvent(driver.SurfaceEvent{
 				Kind:      driver.TextInput,
 				Text:      pend.commit,
 				Timestamp: driver.MonotonicNow(),
 			})
 		}
-		if pend.hasPreedit {
+		if pend.hasPreedit && pend.preedit != "" {
+			b.imeComposing = true
+			beg := byteOffsetToRune(pend.preedit, pend.preeditBeg)
+			end := byteOffsetToRune(pend.preedit, pend.preeditEnd)
+			if end < beg {
+				beg, end = end, beg
+			}
 			w.h.SurfaceEvent(driver.SurfaceEvent{
 				Kind:                driver.TextComposition,
 				Text:                pend.preedit,
-				Caret:               int(pend.preeditBeg),
-				CompositionSelStart: int(pend.preeditBeg),
-				CompositionSelEnd:   int(pend.preeditEnd),
+				Caret:               beg,
+				CompositionSelStart: beg,
+				CompositionSelEnd:   end,
 				Timestamp:           driver.MonotonicNow(),
+			})
+		} else if b.imeComposing {
+			b.imeComposing = false
+			w.h.SurfaceEvent(driver.SurfaceEvent{
+				Kind:      driver.TextComposition,
+				Text:      "",
+				Canceled:  !pend.hasCommit,
+				Timestamp: driver.MonotonicNow(),
 			})
 		}
 	}
@@ -735,10 +1093,10 @@ func (b *Backend) syncTextInput(w *window) {
 		return
 	}
 	wl.marshal(b.textInput, 1 /* enable */, 0, 1, 0)
-	if t.Text != "" {
-		wl.marshalStr(b.textInput, 3 /* set_surrounding_text */, t.Text,
-			int32Arg(int32(t.Start)),
-			int32Arg(int32(t.End)),
+	if text, cur, anc := surroundingForTextInput(t); text != "" {
+		wl.marshalStr(b.textInput, 3 /* set_surrounding_text */, text,
+			int32Arg(int32(cur)),
+			int32Arg(int32(anc)),
 		)
 	}
 	purpose := uint32(0)

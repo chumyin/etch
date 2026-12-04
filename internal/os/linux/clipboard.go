@@ -49,6 +49,8 @@ type wlClipboard struct {
 	dndX      float64
 	dndY      float64
 	dndSerial uint32
+	dndIsFile bool
+	dndMIME   string
 
 	drag *activeDrag
 }
@@ -160,10 +162,13 @@ func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
 		c.acceptDnDOffer()
 	case 2: // leave
 		if c.dndWindow != nil && c.dndWindow.h != nil && !c.dndWindow.closed {
-			c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.FileDragLeave})
+			if c.dndIsFile {
+				c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.FileDragLeave})
+			} else {
+				c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.DataDragLeave})
+			}
 		}
-		c.dndOffer = nil
-		c.dndWindow = nil
+		c.clearDnD()
 	case 3: // motion(time, x, y)
 		if len(args) < 3 {
 			return
@@ -173,22 +178,40 @@ func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
 		c.acceptDnDOffer()
 	case 4: // drop
 		if c.dndOffer != nil && c.dndWindow != nil && c.dndWindow.h != nil && !c.dndWindow.closed {
-			if raw, ok := c.readOffer(c.dndOffer, "text/uri-list"); ok {
-				if files := parseURIList(string(raw)); len(files) > 0 {
-					c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{
-						Kind:  driver.FileDrop,
-						X:     c.dndX,
-						Y:     c.dndY,
-						Files: files,
-					})
+			if c.dndIsFile {
+				if raw, ok := c.readOffer(c.dndOffer, "text/uri-list"); ok {
+					if files := parseURIList(string(raw)); len(files) > 0 {
+						c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{
+							Kind:  driver.FileDrop,
+							X:     c.dndX,
+							Y:     c.dndY,
+							Files: files,
+						})
+					}
+				}
+			} else if c.dndMIME != "" {
+				if raw, ok := c.readOffer(c.dndOffer, c.dndMIME); ok {
+					if f, ok := formatForMIME(c.dndMIME); ok {
+						data := transfer.New(transfer.NewItem(transfer.Bytes(f, raw)))
+						c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{
+							Kind: driver.DataDrop,
+							X:    c.dndX,
+							Y:    c.dndY,
+							Drag: &driver.DataDragEvent{
+								Data:      data,
+								Formats:   []transfer.Format{f},
+								Operation: transfer.Copy,
+								Resolved:  true,
+							},
+						})
+					}
 				}
 			}
 			if wl.proxyGetVersion(c.dndOffer.proxy) >= 3 {
 				wl.marshal(c.dndOffer.proxy, 3 /* finish */, 0, wl.proxyGetVersion(c.dndOffer.proxy), 0)
 			}
 		}
-		c.dndOffer = nil
-		c.dndWindow = nil
+		c.clearDnD()
 	case 5: // selection(offer)
 		if c.b.dataControlDev != 0 {
 			// Prefer zwlr_data_control_device_v1 for selection tracking (works unfocused).
@@ -202,18 +225,66 @@ func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
 	}
 }
 
+func (c *wlClipboard) clearDnD() {
+	if c.dndOffer != nil {
+		if c.selection == nil || c.selection.proxy != c.dndOffer.proxy {
+			delete(c.offers, c.dndOffer.proxy)
+			destroyOffer(c.b.wl, c.dndOffer)
+		}
+		c.dndOffer = nil
+	}
+	c.dndWindow = nil
+	c.dndIsFile = false
+	c.dndMIME = ""
+}
+
 func (c *wlClipboard) acceptDnDOffer() {
 	if c.dndOffer == nil || c.dndWindow == nil || c.dndWindow.h == nil || c.dndWindow.closed {
 		return
 	}
-	var mimePtr uintptr
-	var cs []byte
+	var acceptedMIME string
 	if slices.Contains(c.dndOffer.mimes, "text/uri-list") && c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{
 		Kind: driver.FileDragOver,
 		X:    c.dndX,
 		Y:    c.dndY,
 	}) == driver.OutcomeHandled {
-		cs = cstring("text/uri-list")
+		acceptedMIME = "text/uri-list"
+		c.dndIsFile = true
+	} else {
+		c.dndIsFile = false
+		var formats []transfer.Format
+		var firstMIME string
+		for _, m := range c.dndOffer.mimes {
+			if f, ok := formatForMIME(m); ok {
+				if firstMIME == "" {
+					firstMIME = m
+				}
+				if !slices.Contains(formats, f) {
+					formats = append(formats, f)
+				}
+			}
+		}
+		if len(formats) > 0 {
+			ev := &driver.DataDragEvent{
+				Formats:   formats,
+				HasFiles:  slices.Contains(c.dndOffer.mimes, "text/uri-list"),
+				Operation: transfer.Copy,
+			}
+			if c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{
+				Kind: driver.DataDragOver,
+				X:    c.dndX,
+				Y:    c.dndY,
+				Drag: ev,
+			}) == driver.OutcomeHandled {
+				acceptedMIME = firstMIME
+			}
+		}
+	}
+	c.dndMIME = acceptedMIME
+	var mimePtr uintptr
+	var cs []byte
+	if acceptedMIME != "" {
+		cs = cstring(acceptedMIME)
 		mimePtr = uintptr(unsafe.Pointer(&cs[0]))
 	}
 	c.b.wl.marshal(c.dndOffer.proxy, 0 /* accept */, 0, c.b.wl.proxyGetVersion(c.dndOffer.proxy), 0,
@@ -341,9 +412,24 @@ func collectTransferMIMEs(data transfer.Data) map[string][]byte {
 	return mimes
 }
 
+func writeAllFD(fd int, payload []byte) {
+	for len(payload) > 0 {
+		n, err := unix.Write(fd, payload)
+		if n > 0 {
+			payload = payload[n:]
+		}
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil || n == 0 {
+			break
+		}
+	}
+}
+
 func serveDataSend(payload []byte, fd int) {
 	go func() {
-		_, _ = unix.Write(fd, payload)
+		writeAllFD(fd, payload)
 		_ = unix.Close(fd)
 	}()
 }

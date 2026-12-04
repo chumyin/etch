@@ -8,6 +8,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"strings"
 	"sync"
 
 	"github.com/godbus/dbus/v5"
@@ -109,6 +110,9 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 	n.ensureSubscribed()
 
 	hints := map[string]dbus.Variant{}
+	if entry := strings.TrimSuffix(DesktopEntryID(), ".desktop"); entry != "" {
+		hints["desktop-entry"] = dbus.MakeVariant(entry)
+	}
 	if notif.Silent {
 		hints["suppress-sound"] = dbus.MakeVariant(true)
 	}
@@ -126,9 +130,12 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 		}
 	}
 
-	n.mu.Lock()
-	replaceID := n.byAppID[notif.ID]
-	n.mu.Unlock()
+	var replaceID uint32
+	if notif.ID != "" {
+		n.mu.Lock()
+		replaceID = n.byAppID[notif.ID]
+		n.mu.Unlock()
+	}
 
 	actions := []string{"default", "Open"}
 	var dbusID uint32
@@ -147,10 +154,12 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 		return err
 	}
 
-	n.mu.Lock()
-	n.byDBusID[dbusID] = notif.ID
-	n.byAppID[notif.ID] = dbusID
-	n.mu.Unlock()
+	if notif.ID != "" {
+		n.mu.Lock()
+		n.byDBusID[dbusID] = notif.ID
+		n.byAppID[notif.ID] = dbusID
+		n.mu.Unlock()
+	}
 	return nil
 }
 

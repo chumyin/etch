@@ -830,15 +830,16 @@ func isTilingDesktop() bool {
 }
 
 type windowButtonsOverlay struct {
-	w          *window
-	surface    uintptr
-	subsurface uintptr
-	shm        *shmSwapchain
-	buttons    []string
-	leading    bool
-	width      int
-	height     int
-	hoverIdx   int
+	w           *window
+	surface     uintptr
+	subsurface  uintptr
+	shm         *shmSwapchain
+	buttons     []string
+	leading     bool
+	width       int
+	height      int
+	hoverIdx    int
+	themeSource string
 }
 
 func (w *window) initTitleBarControls() {
@@ -916,7 +917,14 @@ func (ov *windowButtonsOverlay) render() {
 	if ov == nil || ov.surface == 0 {
 		return
 	}
-	pal := paletteFor(theme{ov.w.b}.IsDark())
+	dark := theme{ov.w.b}.IsDark()
+	switch ov.themeSource {
+	case "light":
+		dark = false
+	case "dark":
+		dark = true
+	}
+	pal := paletteFor(dark)
 	c := newBGRACanvas(ov.width, ov.height)
 	cy := float64(ov.height) / 2.0
 	for i, kind := range ov.buttons {

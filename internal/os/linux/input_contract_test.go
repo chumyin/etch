@@ -1,0 +1,408 @@
+//go:build linux && !android && (amd64 || arm64)
+
+package linux
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"reflect"
+	"testing"
+	"unsafe"
+
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/linux/xdg"
+)
+
+type keySink struct {
+	testWindowHandler
+	got   []driver.SurfaceEvent
+	taken func(driver.SurfaceEvent) bool
+}
+
+func (k *keySink) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
+	k.got = append(k.got, ev)
+	if k.taken != nil && k.taken(ev) {
+		return driver.OutcomeHandled
+	}
+	return driver.OutcomeIgnored
+}
+
+func checkKeyEvents(t *testing.T, got, want []driver.SurfaceEvent) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("got %d events, want %d:\n%+v", len(got), len(want), got)
+	}
+	for i, w := range want {
+		g := got[i]
+		if g.Kind != w.Kind || g.Key != w.Key || g.PhysicalKey != w.PhysicalKey ||
+			g.Code != w.Code || g.Mods != w.Mods || g.Repeat != w.Repeat || g.Text != w.Text {
+			t.Errorf("event %d:\n got %+v\nwant %+v", i, g, w)
+		}
+	}
+}
+
+func newKeyTestFixture() (*Backend, *window, *keySink) {
+	b := New().(*Backend)
+	sink := &keySink{}
+	w := &window{b: b, h: sink}
+	b.keyboardFocus = w
+	b.pointerFocus = w
+	return b, w, sink
+}
+
+// Ported from legacy key_event_test.go: lone Super tap reports ModifiersChanged + RawKey with side.
+func TestKeyEventSuperTap(t *testing.T) {
+	b, w, sink := newKeyTestFixture()
+	b.dispatchKeyEvent(w, 126, 0xffec, driver.KeyUnknown, "", true, false)  // Super_R press
+	b.dispatchKeyEvent(w, 126, 0xffec, driver.KeyUnknown, "", false, false) // Super_R release
+	checkKeyEvents(t, sink.got, []driver.SurfaceEvent{
+		{Kind: driver.ModifiersChanged, Mods: driver.ModSuper},
+		{Kind: driver.RawKeyPressed, Code: driver.CodeSuperRight, Mods: driver.ModSuper},
+		{Kind: driver.ModifiersChanged},
+		{Kind: driver.RawKeyReleased, Code: driver.CodeSuperRight},
+	})
+}
+
+// Ported from legacy key_event_test.go: releasing one Shift while the other is held keeps ModShift.
+func TestKeyEventBothShifts(t *testing.T) {
+	b, w, sink := newKeyTestFixture()
+	b.dispatchKeyEvent(w, 42, 0xffe1, driver.KeyUnknown, "", true, false)  // Shift_L press
+	b.dispatchKeyEvent(w, 54, 0xffe2, driver.KeyUnknown, "", true, false)  // Shift_R press
+	b.dispatchKeyEvent(w, 42, 0xffe1, driver.KeyUnknown, "", false, false) // Shift_L release
+	b.dispatchKeyEvent(w, 54, 0xffe2, driver.KeyUnknown, "", false, false) // Shift_R release
+	checkKeyEvents(t, sink.got, []driver.SurfaceEvent{
+		{Kind: driver.ModifiersChanged, Mods: driver.ModShift},
+		{Kind: driver.RawKeyPressed, Code: driver.CodeShiftLeft, Mods: driver.ModShift},
+		{Kind: driver.ModifiersChanged, Mods: driver.ModShift},
+		{Kind: driver.RawKeyPressed, Code: driver.CodeShiftRight, Mods: driver.ModShift},
+		{Kind: driver.ModifiersChanged, Mods: driver.ModShift},
+		{Kind: driver.RawKeyReleased, Code: driver.CodeShiftLeft, Mods: driver.ModShift},
+		{Kind: driver.ModifiersChanged},
+		{Kind: driver.RawKeyReleased, Code: driver.CodeShiftRight},
+	})
+}
+
+// Ported from legacy key_event_test.go: keys with no driver.Key come through as RawKey only.
+func TestKeyEventRawKeys(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		sym      uint32
+		evdev    uint32
+		code     driver.KeyCode
+		physical driver.Key
+	}{
+		{"Caps Lock", 0xffe5, 58, driver.CodeCapsLock, driver.KeyUnknown},
+		{"Num Lock", 0xff7f, 69, driver.CodeNumLock, driver.KeyUnknown},
+		{"Scroll Lock", 0xff14, 70, driver.CodeScrollLock, driver.KeyUnknown},
+		{"Print Screen", 0xff61, 99, driver.CodePrintScreen, driver.KeyUnknown},
+		{"Pause", 0xff13, 119, driver.CodePause, driver.KeyUnknown},
+		{"AltGr", 0xfe03, 100, driver.CodeAltRight, driver.KeyUnknown},
+		{"102nd key", '<', 86, driver.CodeIntlBackslash, driver.KeyUnknown},
+		{"keypad 5 without Num Lock", 0xff9d, 76, driver.CodeNumpad5, driver.KeyUnknown},
+		{"keypad +", '+', 78, driver.CodeNumpadAdd, driver.KeyUnknown},
+	} {
+		b, w, sink := newKeyTestFixture()
+		key := keysymToKey(c.sym, nil)
+		b.dispatchKeyEvent(w, c.evdev, c.sym, key, "", true, false)
+		b.dispatchKeyEvent(w, c.evdev, c.sym, key, "", false, false)
+		checkKeyEvents(t, sink.got, []driver.SurfaceEvent{
+			{Kind: driver.RawKeyPressed, Code: c.code, PhysicalKey: c.physical},
+			{Kind: driver.RawKeyReleased, Code: c.code, PhysicalKey: c.physical},
+		})
+	}
+}
+
+// Ported from legacy key_event_test.go: Shift+1 ('!') sends RawKeyPressed + KeyReleased with PhysicalKey+Code.
+func TestKeyEventTypedNoKey(t *testing.T) {
+	b, w, sink := newKeyTestFixture()
+	b.mods = driver.ModShift
+	key := keysymToKey('!', nil)
+	b.dispatchKeyEvent(w, 2, '!', key, "", true, false)
+	b.dispatchKeyEvent(w, 2, '!', key, "", false, false)
+	checkKeyEvents(t, sink.got, []driver.SurfaceEvent{
+		{Kind: driver.RawKeyPressed, PhysicalKey: driver.Key1, Code: driver.CodeDigit1, Mods: driver.ModShift},
+		{Kind: driver.KeyReleased, PhysicalKey: driver.Key1, Code: driver.CodeDigit1, Mods: driver.ModShift},
+	})
+}
+
+// Ported from legacy key_event_test.go: named keys send KeyPressed/KeyReleased with PhysicalKey and Code.
+func TestKeyEventNamedKeys(t *testing.T) {
+	b, w, sink := newKeyTestFixture()
+	b.dispatchKeyEvent(w, 30, 'a', keysymToKey('a', nil), "", true, false)
+	b.dispatchKeyEvent(w, 30, 'a', keysymToKey('a', nil), "", false, false)
+	b.dispatchKeyEvent(w, 76, 0xffb5, keysymToKey(0xffb5, nil), "", true, false) // KP_5
+	b.dispatchKeyEvent(w, 96, 0xff8d, keysymToKey(0xff8d, nil), "", true, false) // KP_Enter
+	checkKeyEvents(t, sink.got, []driver.SurfaceEvent{
+		{Kind: driver.KeyPressed, Key: driver.KeyA, PhysicalKey: driver.KeyA, Code: driver.CodeKeyA},
+		{Kind: driver.KeyReleased, Key: driver.KeyA, PhysicalKey: driver.KeyA, Code: driver.CodeKeyA},
+		{Kind: driver.KeyPressed, Key: driver.Key5, Code: driver.CodeNumpad5},
+		{Kind: driver.KeyPressed, Key: driver.KeyEnter, Code: driver.CodeNumpadEnter},
+	})
+}
+
+// Ported from legacy key_event_test.go: unknown evdev code produces no events; OutcomeHandled suppresses TextInput.
+func TestKeyEventUnknownAndOutcomeHandled(t *testing.T) {
+	b, w, sink := newKeyTestFixture()
+	b.dispatchKeyEvent(w, 300, 0xffffff, driver.KeyUnknown, "", true, false)
+	if len(sink.got) != 0 {
+		t.Fatalf("unknown key emitted events: %+v", sink.got)
+	}
+
+	sink.taken = func(ev driver.SurfaceEvent) bool { return ev.Kind == driver.KeyPressed }
+	b.dispatchKeyEvent(w, 30, 'a', driver.KeyA, "a", true, false)
+	for _, ev := range sink.got {
+		if ev.Kind == driver.TextInput {
+			t.Fatalf("OutcomeHandled did not suppress TextInput: %+v", sink.got)
+		}
+	}
+
+	sink.got = nil
+	sink.taken = nil
+	b.dispatchKeyEvent(w, 30, 'a', driver.KeyA, "a", true, false)
+	checkKeyEvents(t, sink.got, []driver.SurfaceEvent{
+		{Kind: driver.KeyPressed, Key: driver.KeyA, PhysicalKey: driver.KeyA, Code: driver.CodeKeyA, Text: "a"},
+		{Kind: driver.TextInput, Text: "a"},
+	})
+}
+
+// Regression test: Etch maps Left=0 (1<<0), Right=1 (1<<1), Middle=2 (1<<2),
+// side buttons -> KeyBack/KeyForward, and wl_pointer.enter never overwrites lastInputSerial.
+func TestMouseButtonsSideKeysAndGrabSerial(t *testing.T) {
+	b, w, sink := newKeyTestFixture()
+	w.surface = 0x1234
+	b.windows[w.surface] = w
+
+	// Button press sets lastInputSerial = 100.
+	b.handlePointerEvent(3 /* button */, []uint64{100, 10, btnRight, wlPointerButtonPressed})
+	b.handlePointerEvent(3 /* button */, []uint64{101, 20, btnRight, wlPointerButtonReleased})
+	b.handlePointerEvent(3 /* button */, []uint64{102, 30, btnMiddle, wlPointerButtonPressed})
+	b.handlePointerEvent(3 /* button */, []uint64{103, 40, btnMiddle, wlPointerButtonReleased})
+	b.handlePointerEvent(3 /* button */, []uint64{104, 50, btnSide, wlPointerButtonPressed})
+	b.handlePointerEvent(3 /* button */, []uint64{105, 60, btnExtra, wlPointerButtonReleased})
+
+	// Pointer enter with serial 999 must NOT clobber lastInputSerial (105).
+	b.handlePointerEvent(0 /* enter */, []uint64{999, uint64(w.surface), fixedArg(10), fixedArg(20)})
+	if b.lastInputSerial != 105 {
+		t.Fatalf("lastInputSerial = %d after enter(999), want 105", b.lastInputSerial)
+	}
+	if b.lastEnterSerial != 999 {
+		t.Fatalf("lastEnterSerial = %d, want 999", b.lastEnterSerial)
+	}
+
+	if len(sink.got) < 6 {
+		t.Fatalf("got %d events: %+v", len(sink.got), sink.got)
+	}
+	if sink.got[0].Kind != driver.PointerDown || sink.got[0].Button != 1 || sink.got[0].Buttons != 1<<1 {
+		t.Errorf("right down = %+v, want Button=1 Buttons=0x2", sink.got[0])
+	}
+	if sink.got[1].Kind != driver.PointerUp || sink.got[1].Button != 1 || sink.got[1].Buttons != 0 {
+		t.Errorf("right up = %+v, want Button=1 Buttons=0", sink.got[1])
+	}
+	if sink.got[2].Kind != driver.PointerDown || sink.got[2].Button != 2 || sink.got[2].Buttons != 1<<2 {
+		t.Errorf("middle down = %+v, want Button=2 Buttons=0x4", sink.got[2])
+	}
+	if sink.got[4].Kind != driver.KeyPressed || sink.got[4].Key != driver.KeyBack {
+		t.Errorf("side button = %+v, want KeyPressed KeyBack", sink.got[4])
+	}
+	if sink.got[5].Kind != driver.KeyReleased || sink.got[5].Key != driver.KeyForward {
+		t.Errorf("extra button = %+v, want KeyReleased KeyForward", sink.got[5])
+	}
+}
+
+// Ported from legacy touchpoint_test.go (#1879): monotonic IDs across reused slots,
+// multi-finger tracking, unknown/duplicate guards, and reset.
+func TestTouchPoints(t *testing.T) {
+	type step struct {
+		op   int // 0=begin, 1=move, 2=end, 3=reset
+		slot int32
+	}
+	type out struct {
+		kind driver.SurfaceEventKind
+		id   uint64
+	}
+	for _, tc := range []struct {
+		name  string
+		steps []step
+		want  []out
+	}{
+		{"one finger", []step{{0, 0}, {1, 0}, {2, 0}}, []out{{driver.TouchDown, 1}, {driver.TouchMove, 1}, {driver.TouchUp, 1}}},
+		{"slot reused gets fresh ID", []step{{0, 0}, {2, 0}, {0, 0}, {2, 0}},
+			[]out{{driver.TouchDown, 1}, {driver.TouchUp, 1}, {driver.TouchDown, 2}, {driver.TouchUp, 2}}},
+		{"four fingers", []step{
+			{0, 0}, {0, 1}, {0, 2}, {0, 3},
+			{1, 2}, {1, 0}, {2, 1}, {2, 3},
+		}, []out{
+			{driver.TouchDown, 1}, {driver.TouchDown, 2}, {driver.TouchDown, 3}, {driver.TouchDown, 4},
+			{driver.TouchMove, 3}, {driver.TouchMove, 1}, {driver.TouchUp, 2}, {driver.TouchUp, 4},
+		}},
+		{"reset cancels active", []step{{0, 0}, {0, 1}, {3, 0}, {0, 0}, {1, 1}},
+			[]out{{driver.TouchDown, 1}, {driver.TouchDown, 2}, {driver.TouchCancel, 1}, {driver.TouchCancel, 2}, {driver.TouchDown, 3}}},
+		{"unknown slot ignored", []step{{1, 5}, {2, 5}}, nil},
+		{"duplicate begin ignored", []step{{0, 0}, {0, 0}}, []out{{driver.TouchDown, 1}}},
+	} {
+		var p touchPoints
+		var got []out
+		for _, s := range tc.steps {
+			switch s.op {
+			case 0:
+				if id, ok := p.begin(s.slot); ok {
+					got = append(got, out{driver.TouchDown, id})
+				}
+			case 1:
+				if id, ok := p.lookup(s.slot); ok {
+					got = append(got, out{driver.TouchMove, id})
+				}
+			case 2:
+				if id, ok := p.end(s.slot); ok {
+					got = append(got, out{driver.TouchUp, id})
+				}
+			case 3:
+				for _, id := range p.reset() {
+					got = append(got, out{driver.TouchCancel, id})
+				}
+			}
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s:\n got %v\nwant %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Regression test: CJK preedit byte->rune conversion, Escape cancel clearing preedit,
+// surrounding rune->byte conversion, and delete_surrounding_text.
+func TestIMECJKOffsetsCancelAndDeleteSurrounding(t *testing.T) {
+	b, w, sink := newKeyTestFixture()
+	w.surface = 0x5678
+	b.windows[w.surface] = w
+	w.textInputState = driver.TextInputState{Active: true, Text: "你好世界", Start: 2, End: 2}
+	w.textInputOn = true
+
+	// Surrounding text must convert rune offset 2 in "你好世界" to UTF-8 byte offset 6.
+	text, cur, anc := surroundingForTextInput(w.textInputState)
+	if text != "你好世界" || cur != 6 || anc != 6 {
+		t.Fatalf("surroundingForTextInput = (%q, %d, %d), want (%q, 6, 6)", text, cur, anc, "你好世界")
+	}
+
+	b.handleTextInputEvent(0 /* enter */, []uint64{uint64(w.surface)})
+
+	// Wayland sends preedit "你好" (6 bytes, 2 runes) with cursor at byte 3..6 -> rune 1..2.
+	preeditCS := cstring("你好")
+	b.handleTextInputEvent(2 /* preedit_string */, []uint64{uint64(uintptr(unsafe.Pointer(&preeditCS[0]))), 3, 6})
+	b.handleTextInputEvent(5 /* done */, []uint64{1})
+
+	// User presses Escape: Wayland sends done with NO preedit_string -> must cancel composition.
+	b.handleTextInputEvent(5 /* done */, []uint64{2})
+
+	// IME deletes 3 UTF-8 bytes (1 CJK rune "好") before cursor at rune 2 -> Replace From=1 To=2.
+	b.handleTextInputEvent(4 /* delete_surrounding_text */, []uint64{3, 0})
+	b.handleTextInputEvent(5 /* done */, []uint64{3})
+
+	if len(sink.got) != 3 {
+		t.Fatalf("got %d IME events, want 3: %+v", len(sink.got), sink.got)
+	}
+	if ev := sink.got[0]; ev.Kind != driver.TextComposition || ev.Text != "你好" || ev.Caret != 1 || ev.CompositionSelStart != 1 || ev.CompositionSelEnd != 2 {
+		t.Errorf("preedit event = %+v, want Text=你好 Caret=1 Sel=[1,2]", ev)
+	}
+	if ev := sink.got[1]; ev.Kind != driver.TextComposition || ev.Text != "" || !ev.Canceled {
+		t.Errorf("cancel event = %+v, want empty Canceled TextComposition", ev)
+	}
+	if ev := sink.got[2]; ev.Kind != driver.TextInput || !ev.Replace || ev.From != 1 || ev.To != 2 {
+		t.Errorf("delete_surrounding event = %+v, want Replace From=1 To=2", ev)
+	}
+}
+
+// Regression test: large clipboard payloads (>64KB Linux pipe buffer) must not be truncated.
+func TestWriteAllFDLargePayload(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+
+	want := bytes.Repeat([]byte("ETCH-CLIPBOARD-PAYLOAD-"), 12000) // ~276KB > 64KB pipe buffer
+	go func() {
+		writeAllFD(int(w.Fd()), want)
+		_ = w.Close()
+	}()
+	got, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("pipe read len=%d, want %d", len(got), len(want))
+	}
+}
+
+// Ported from legacy layer_test.go.
+func TestOverlayWindow(t *testing.T) {
+	overlay := func() driver.WindowOptions {
+		return driver.WindowOptions{AlwaysOnTop: true, SkipTaskbar: true, Frameless: true}
+	}
+	if o := overlay(); !overlayWindow(&o) {
+		t.Error("frameless always-on-top skip-taskbar window should be an overlay")
+	}
+	for name, change := range map[string]func(*driver.WindowOptions){
+		"not on top":     func(o *driver.WindowOptions) { o.AlwaysOnTop = false },
+		"in the taskbar": func(o *driver.WindowOptions) { o.SkipTaskbar = false },
+		"with a frame":   func(o *driver.WindowOptions) { o.Frameless = false },
+		"a panel":        func(o *driver.WindowOptions) { o.Panel = true },
+		"a flyout":       func(o *driver.WindowOptions) { o.Flyout = &driver.Flyout{} },
+		"a child":        func(o *driver.WindowOptions) { o.Parent = &window{} },
+	} {
+		o := overlay()
+		change(&o)
+		if overlayWindow(&o) {
+			t.Errorf("%s: unexpectedly treated as overlay", name)
+		}
+	}
+}
+
+// Ported from legacy signal_test.go (#1770): Signal before Init is a safe no-op.
+func TestSignalBeforeInit(t *testing.T) {
+	b := New().(*Backend)
+	b.Signal()
+	b.Wake()
+}
+
+// Ported from legacy menu_test.go (#1835): deterministic, collision-free tray IDs.
+func TestTrayName(t *testing.T) {
+	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+		t.Skip("DBUS_SESSION_BUS_ADDRESS not set")
+	}
+	b := New().(*Backend)
+	b.bus = xdg.NewBus(nil)
+	defer b.bus.Close()
+
+	if got := b.trayName("main", "notes", 1); got != "notes-main" {
+		t.Errorf("trayName(main, notes, 1) = %q, want notes-main", got)
+	}
+	if got := b.trayName("main", "", 3); got != "etch-main" {
+		t.Errorf("trayName(main, '', 3) = %q, want etch-main", got)
+	}
+	if got := b.trayName("", "notes", 4); got != "notes-4" {
+		t.Errorf("trayName('', notes, 4) = %q, want notes-4", got)
+	}
+	if got := b.trayName("", "", 4); got != "etch-4" {
+		t.Errorf("trayName('', '', 4) = %q, want etch-4", got)
+	}
+
+	t1, err := xdg.NewTray(b.bus, nil, "notes-main", noopTrayHandler{}, nil, nil)
+	if err != nil {
+		t.Fatalf("NewTray: %v", err)
+	}
+	defer t1.Destroy()
+	b.trays = append(b.trays, t1)
+	if got := b.trayName("main", "notes", 2); got != "notes-main-2" {
+		t.Errorf("duplicate trayName = %q, want notes-main-2", got)
+	}
+	t2, err := xdg.NewTray(b.bus, nil, "notes-main-2", noopTrayHandler{}, nil, nil)
+	if err != nil {
+		t.Fatalf("NewTray 2: %v", err)
+	}
+	defer t2.Destroy()
+	b.trays = append(b.trays, t2)
+	if got := b.trayName("main", "notes", 3); got != "notes-main-3" {
+		t.Errorf("third trayName = %q, want notes-main-3", got)
+	}
+}

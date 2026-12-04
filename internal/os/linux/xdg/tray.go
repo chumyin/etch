@@ -80,20 +80,14 @@ func encodeSNIPixmap(pngData []byte, template, darkPanel bool) (sniPixmap, error
 	xdraw.Copy(rgba, image.Point{}, img, b, xdraw.Src, nil)
 
 	pix := make([]byte, w*h*4)
-	var tr, tg, tb uint8
-	if darkPanel {
-		tr, tg, tb = 0xf0, 0xf0, 0xf0
-	} else {
-		tr, tg, tb = 0x1e, 0x1e, 0x1e
-	}
 	for y := range h {
 		row := rgba.Pix[y*rgba.Stride:]
 		for x := range w {
 			si := x * 4
 			di := (y*w + x) * 4
 			r, g, bl, a := row[si], row[si+1], row[si+2], row[si+3]
-			if template {
-				r, g, bl = tr, tg, tb
+			if template && darkPanel {
+				r, g, bl = 255, 255, 255
 			}
 			// Network byte order ARGB32: [A, R, G, B].
 			pix[di] = a
@@ -144,10 +138,12 @@ type trayMenuNode struct {
 
 var _ driver.Tray = (*Tray)(nil)
 
-// NewTray creates and registers a StatusNotifierItem tray icon.
+// NewTray creates and registers a StatusNotifierItem tray icon. If id is empty,
+// a stable default identifier is generated from bus.AppName() and a sequence number.
 func NewTray(
 	bus *Bus,
 	portal *Portal,
+	id string,
 	handler driver.TrayHandler,
 	onMenuClick func(id int),
 	dispatch func(func()),
@@ -158,6 +154,9 @@ func NewTray(
 	}
 
 	seq := nextTraySeq.Add(1)
+	if id == "" {
+		id = fmt.Sprintf("%s-%d", bus.AppName(), seq)
+	}
 	svcName := fmt.Sprintf("org.kde.StatusNotifierItem-%d-%d", os.Getpid(), seq)
 	reply, err := conn.RequestName(svcName, dbus.NameFlagDoNotQueue)
 	if err != nil || (reply != dbus.RequestNameReplyPrimaryOwner && reply != dbus.RequestNameReplyAlreadyOwner) {
@@ -182,7 +181,7 @@ func NewTray(
 		dispatch:    dispatch,
 		conn:        conn,
 		serviceName: svcName,
-		id:          fmt.Sprintf("%s-%d", bus.AppName(), seq),
+		id:          id,
 		dark:        dark,
 		menuRev:     1,
 	}
@@ -317,6 +316,13 @@ func (t *Tray) exportObjects() error {
 }
 
 // --- driver.Tray implementation ---
+
+// ID returns the tray's exported StatusNotifierItem Id.
+func (t *Tray) ID() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.id
+}
 
 func (t *Tray) SetID(id string) {
 	if id == "" {

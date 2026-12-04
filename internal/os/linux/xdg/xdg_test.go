@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -50,16 +51,16 @@ func TestEncodeSNIPixmapARGB32(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encodeSNIPixmap template dark: %v", err)
 	}
-	if tplDark.Pixels[0] != 0x80 || tplDark.Pixels[1] != 0xf0 {
-		t.Fatalf("template dark pixel = %x, want alpha 0x80 and light RGB 0xf0", tplDark.Pixels[:4])
+	if wantDark := []byte{0x80, 0xff, 0xff, 0xff}; !bytes.Equal(tplDark.Pixels[:4], wantDark) {
+		t.Fatalf("template dark pixel = %x, want ARGB %x", tplDark.Pixels[:4], wantDark)
 	}
 
 	tplLight, err := encodeSNIPixmap(raw, true, false)
 	if err != nil {
 		t.Fatalf("encodeSNIPixmap template light: %v", err)
 	}
-	if tplLight.Pixels[0] != 0x80 || tplLight.Pixels[1] != 0x1e {
-		t.Fatalf("template light pixel = %x, want alpha 0x80 and dark RGB 0x1e", tplLight.Pixels[:4])
+	if !bytes.Equal(tplLight.Pixels[:4], want) {
+		t.Fatalf("template light pixel = %x, want original ARGB %x", tplLight.Pixels[:4], want)
 	}
 }
 
@@ -330,6 +331,246 @@ func TestAppImageOf(t *testing.T) {
 	} {
 		if got := appImageOf(c.img, c.dir, c.exe); got != c.want {
 			t.Errorf("%s: appImageOf(%q, %q, %q) = %q, want %q", c.name, c.img, c.dir, c.exe, got, c.want)
+		}
+	}
+}
+
+func TestPortalDefaultPath(t *testing.T) {
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "report.pdf")
+	if err := os.WriteFile(filePath, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		in               string
+		save             bool
+		wantDir, wantNam string
+	}{
+		{"", true, "", ""},
+		{dir, false, dir, ""},
+		{filepath.Join(dir, "missing") + string(filepath.Separator), true, filepath.Join(dir, "missing"), ""},
+		{filePath, false, dir, ""},
+		{filePath, true, dir, "report.pdf"},
+		{"export.pdf", true, "", "export.pdf"},
+		{"export.pdf", false, "", ""},
+		{"./export.pdf", true, cwd, "export.pdf"},
+	} {
+		folder, name := portalDefaultPath(tc.in, tc.save)
+		if folder != tc.wantDir || name != tc.wantNam {
+			t.Errorf("portalDefaultPath(%q, %v) = (%q, %q), want (%q, %q)", tc.in, tc.save, folder, name, tc.wantDir, tc.wantNam)
+		}
+	}
+}
+
+func TestPortalFileOptionsAndURIs(t *testing.T) {
+	dir := t.TempDir()
+	openOpts := openDialogOptions("wayland:handle1", &driver.OpenDialogOptions{
+		DefaultPath: dir,
+		ButtonLabel: "Import",
+		Multiple:    true,
+		OpenFiles:   true,
+		Filters:     []driver.FileFilter{{Name: "Markdown", Extensions: []string{"md"}}},
+	})
+	if m, ok := toBool(openOpts["modal"]); !ok || !m {
+		t.Error("open modal want true")
+	}
+	if m, ok := toBool(openOpts["multiple"]); !ok || !m {
+		t.Error("open multiple want true")
+	}
+	if s, ok := toString(openOpts["accept_label"]); !ok || s != "Import" {
+		t.Errorf("open accept_label = %q", s)
+	}
+	if _, ok := openOpts["filters"]; !ok {
+		t.Error("open missing filters")
+	}
+	wantFolder := append([]byte(dir), 0)
+	if b, ok := openOpts["current_folder"].Value().([]byte); !ok || !bytes.Equal(b, wantFolder) {
+		t.Errorf("open current_folder = %q, want NUL-terminated %q", b, wantFolder)
+	}
+
+	dirOpts := openDialogOptions("", &driver.OpenDialogOptions{
+		OpenDirectories: true,
+		Filters:         []driver.FileFilter{{Name: "Ignored", Extensions: []string{"txt"}}},
+	})
+	if d, ok := toBool(dirOpts["directory"]); !ok || !d {
+		t.Error("dir dialog missing directory=true")
+	}
+	if _, ok := dirOpts["filters"]; ok {
+		t.Error("dir dialog should omit filters")
+	}
+
+	saveOpts := saveDialogOptions("", &driver.SaveDialogOptions{DefaultPath: "notes.md"})
+	if s, ok := toString(saveOpts["current_name"]); !ok || s != "notes.md" {
+		t.Errorf("save current_name = %q", s)
+	}
+	if _, ok := saveOpts["current_folder"]; ok {
+		t.Error("bare save filename should omit current_folder")
+	}
+
+	got := decodeFileURIs(map[string]dbus.Variant{
+		"uris": dbus.MakeVariant([]string{
+			"file:///tmp/hello%20world.txt",
+			"https://example.com/ignored",
+			"file:///tmp/plain.md",
+		}),
+	})
+	if want := []string{"/tmp/hello world.txt", "/tmp/plain.md"}; !slices.Equal(got, want) {
+		t.Errorf("decodeFileURIs = %v, want %v", got, want)
+	}
+}
+
+func TestPortalReducesMotion(t *testing.T) {
+	v := dbus.MakeVariant
+	for _, tc := range []struct {
+		name string
+		all  map[string]map[string]dbus.Variant
+		want bool
+	}{
+		{"empty", nil, false},
+		{"appearance reduced-motion 1", map[string]map[string]dbus.Variant{
+			AppearanceSettingsNS: {"reduced-motion": v(uint32(1))},
+		}, true},
+		{"appearance reduced-motion 0", map[string]map[string]dbus.Variant{
+			AppearanceSettingsNS: {"reduced-motion": v(uint32(0))},
+		}, false},
+		{"gnome animations false", map[string]map[string]dbus.Variant{
+			GnomeInterfaceSettingsNS: {"enable-animations": v(false)},
+		}, true},
+		{"gnome animations true", map[string]map[string]dbus.Variant{
+			GnomeInterfaceSettingsNS: {"enable-animations": v(true)},
+		}, false},
+		{"both reduced", map[string]map[string]dbus.Variant{
+			AppearanceSettingsNS:     {"reduced-motion": v(uint32(1))},
+			GnomeInterfaceSettingsNS: {"enable-animations": v(false)},
+		}, true},
+		{"explicit reduced-motion 0 overrides gnome false", map[string]map[string]dbus.Variant{
+			AppearanceSettingsNS:     {"reduced-motion": v(uint32(0))},
+			GnomeInterfaceSettingsNS: {"enable-animations": v(false)},
+		}, false},
+		{"wrong type ignored", map[string]map[string]dbus.Variant{
+			AppearanceSettingsNS: {"reduced-motion": v(true)},
+		}, false},
+	} {
+		if got := portalReducesMotion(tc.all); got != tc.want {
+			t.Errorf("%s: portalReducesMotion = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestNotifyImageFormatsAndByteLength(t *testing.T) {
+	encode := func(w, h int, jpg bool) []byte {
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for y := range h {
+			for x := range w {
+				img.SetNRGBA(x, y, color.NRGBA{200, 40, 40, 128})
+			}
+		}
+		var b bytes.Buffer
+		var err error
+		if jpg {
+			err = jpeg.Encode(&b, img, nil)
+		} else {
+			err = png.Encode(&b, img)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+		w, h int32
+	}{
+		{"PNG", encode(64, 48, false), 64, 48},
+		{"JPEG", encode(64, 48, true), 64, 48},
+		{"large PNG", encode(1024, 512, false), notifyImageBox, notifyImageBox / 2},
+	} {
+		img, ok := encodeNotifyImage(tc.raw)
+		if !ok {
+			t.Fatalf("%s: encodeNotifyImage failed", tc.name)
+		}
+		if img.Width != tc.w || img.Height != tc.h || !img.HasAlpha || img.BitsPerSample != 8 || img.Channels != 4 {
+			t.Errorf("%s: got %+v", tc.name, img)
+		}
+		wantBytes := int((img.Height-1)*img.Rowstride + img.Width*img.Channels*img.BitsPerSample/8)
+		if len(img.Data) != wantBytes {
+			t.Errorf("%s: len(Data) = %d, want %d", tc.name, len(img.Data), wantBytes)
+		}
+	}
+	if _, ok := encodeNotifyImage([]byte("not an image")); ok {
+		t.Error("invalid bytes unexpectedly produced notification image")
+	}
+}
+
+type trayAppearanceSpy struct {
+	changed func()
+}
+
+func (*trayAppearanceSpy) Clicked()             {}
+func (*trayAppearanceSpy) RightClicked()        {}
+func (s *trayAppearanceSpy) AppearanceChanged() { s.changed() }
+
+func TestTrayTemplateAppearance(t *testing.T) {
+	for _, template := range []bool{true, false} {
+		ink := color.NRGBA{R: 40, G: 90, B: 140, A: 102}
+		if template {
+			ink = color.NRGBA{R: 0, G: 0, B: 0, A: 102}
+		}
+		raw := makeTestPNG(t, 1, 1, ink)
+
+		var observed []color.NRGBA
+		var tr *Tray
+		tr = &Tray{
+			handler: &trayAppearanceSpy{changed: func() {
+				tr.mu.Lock()
+				pix := append([]byte(nil), tr.pixmaps[0].Pixels...)
+				tr.mu.Unlock()
+				// ARGB32 -> NRGBA
+				observed = append(observed, color.NRGBA{R: pix[1], G: pix[2], B: pix[3], A: pix[0]})
+			}},
+			dark: false,
+		}
+		if err := tr.SetImage(raw, template); err != nil {
+			t.Fatal(err)
+		}
+		tr.NotifyAppearanceChanged(true)
+		tr.NotifyAppearanceChanged(true) // duplicate should not fire callback
+		tr.NotifyAppearanceChanged(false)
+
+		darkColor := ink
+		if template {
+			darkColor = color.NRGBA{R: 255, G: 255, B: 255, A: ink.A}
+		}
+		if len(observed) != 2 || observed[0] != darkColor || observed[1] != ink {
+			t.Errorf("template=%v: observed %v, want [%v %v]", template, observed, darkColor, ink)
+		}
+		if !bytes.Equal(tr.iconPNG, raw) {
+			t.Errorf("template=%v: original PNG not preserved", template)
+		}
+	}
+}
+
+func TestTrashInfoPathEdgeCases(t *testing.T) {
+	for _, c := range []struct {
+		body string
+		want string
+		ok   bool
+	}{
+		{"[Trash Info]\nPath=/home/u/a b.txt\nDeletionDate=2026-11-21T10:00:00\n", "/home/u/a b.txt", true},
+		{"[Trash Info]\r\nPath=/home/u/caf%C3%A9.txt\r\n", "/home/u/café.txt", true},
+		{"[Trash Info]\nPath=/home/u/a%2Fb.txt\n", "/home/u/a/b.txt", true},
+		{"[Trash Info]\nPath=docs/a%20b.txt\n", "docs/a b.txt", true},
+		{"[Trash Info]\nDeletionDate=2026-11-21T10:00:00\n", "", false},
+		{"[Trash Info]\nPath=%zz\n", "", false},
+	} {
+		got, ok := parseTrashInfoPath([]byte(c.body))
+		if got != c.want || ok != c.ok {
+			t.Errorf("parseTrashInfoPath(%q) = (%q, %v), want (%q, %v)", c.body, got, ok, c.want, c.ok)
 		}
 	}
 }

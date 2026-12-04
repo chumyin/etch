@@ -180,11 +180,16 @@ func (sc *shmSwapchain) present(
 	}
 
 	slot.busy = true
-	wl.marshal(surface, 1 /* WL_SURFACE_ATTACH */, 0, wl.proxyGetVersion(surface), 0,
+	surfVer := wl.proxyGetVersion(surface)
+	wl.marshal(surface, 1 /* WL_SURFACE_ATTACH */, 0, surfVer, 0,
 		uint64(slot.buffer), 0, 0,
 	)
+	damageOp := uint32(9) // WL_SURFACE_DAMAGE_BUFFER (wl_surface v4+)
+	if surfVer < 4 {
+		damageOp = 2 // WL_SURFACE_DAMAGE
+	}
 	if len(damage) == 0 {
-		wl.marshal(surface, 9 /* WL_SURFACE_DAMAGE_BUFFER */, 0, wl.proxyGetVersion(surface), 0,
+		wl.marshal(surface, damageOp, 0, surfVer, 0,
 			0, 0, int32Arg(int32(width)), int32Arg(int32(height)),
 		)
 	} else {
@@ -192,7 +197,7 @@ func (sc *shmSwapchain) present(
 			if r.Empty() {
 				continue
 			}
-			wl.marshal(surface, 9 /* WL_SURFACE_DAMAGE_BUFFER */, 0, wl.proxyGetVersion(surface), 0,
+			wl.marshal(surface, damageOp, 0, surfVer, 0,
 				int32Arg(int32(r.Min.X)),
 				int32Arg(int32(r.Min.Y)),
 				int32Arg(int32(r.Dx())),
@@ -200,5 +205,5 @@ func (sc *shmSwapchain) present(
 			)
 		}
 	}
-	wl.marshal(surface, 6 /* WL_SURFACE_COMMIT */, 0, wl.proxyGetVersion(surface), 0)
+	wl.marshal(surface, 6 /* WL_SURFACE_COMMIT */, 0, surfVer, 0)
 }
