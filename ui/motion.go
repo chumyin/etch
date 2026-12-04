@@ -292,7 +292,7 @@ func (f Float) Mul(c *Ctx, k float32) Float {
 		kind: floatExprOp,
 		op:   binding.ExprMul,
 		argA: f.handle,
-		c1:   k,
+		c0:   k,
 		val:  cur,
 	})
 	return Float{val: cur, handle: id}
@@ -309,7 +309,7 @@ func (f Float) Add(c *Ctx, d float32) Float {
 		kind: floatExprOp,
 		op:   binding.ExprAdd,
 		argA: f.handle,
-		c1:   d,
+		c0:   d,
 		val:  cur,
 	})
 	return Float{val: cur, handle: id}
