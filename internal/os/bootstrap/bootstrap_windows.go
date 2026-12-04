@@ -8,4 +8,9 @@ import (
 )
 
 // NewBackend constructs the native OS backend for this host.
-func NewBackend() driver.Backend { return win.New() }
+func NewBackend() driver.Backend {
+	if b := resolveBackendOverride(); b != nil {
+		return b
+	}
+	return win.New()
+}

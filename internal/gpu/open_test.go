@@ -7,6 +7,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
@@ -129,5 +130,36 @@ func TestOpenOffscreenBackends(t *testing.T) {
 			}
 			r.Destroy()
 		}
+	}
+}
+
+type providerHost struct {
+	stubHost
+	gotPref  string
+	renderer gpu.Renderer
+}
+
+func (h *providerHost) OpenRenderer(pref string) (gpu.Renderer, error) {
+	h.gotPref = pref
+	return h.renderer, nil
+}
+
+func TestOpenRendererProvider(t *testing.T) {
+	custom := software.NewRenderer(16, 16, 1)
+	defer custom.Destroy()
+
+	h := &providerHost{
+		stubHost: stubHost{w: 16, h: 16, scale: 1},
+		renderer: custom,
+	}
+	r, err := OpenWithPreference(h, "mtl")
+	if err != nil {
+		t.Fatalf("OpenWithPreference(provider): %v", err)
+	}
+	if r != custom {
+		t.Fatalf("OpenWithPreference returned %T, want custom provider renderer", r)
+	}
+	if h.gotPref != "metal" {
+		t.Fatalf("provider received pref %q, want %q", h.gotPref, "metal")
 	}
 }

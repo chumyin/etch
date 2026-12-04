@@ -30,6 +30,9 @@ func OpenWithPreference(host driver.RenderHost, pref string) (gpu.Renderer, erro
 	if !ok {
 		return nil, fmt.Errorf("gpu/backend: unknown backend preference %q", pref)
 	}
+	if rp, ok := host.(driver.RendererProvider); ok {
+		return rp.OpenRenderer(mode)
+	}
 	if mode == "software" || (mode == "auto" && host == nil) {
 		return openSoftware(host), nil
 	}

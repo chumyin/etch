@@ -361,3 +361,44 @@ func TestImageCacheUnifiedClockAndAtomicPinned(t *testing.T) {
 		t.Fatalf("expected cold entry evicted under Tier1B: evicted=%d reclaimed=%d has=%v", evicted, reclaimed, cache.Has(hu.ID, hu.Generation))
 	}
 }
+
+func TestImageCacheWriteEpochForEachAndPutSnapshot(t *testing.T) {
+	src := NewImageCache(64 * 1024)
+	if src.WriteEpoch() != 0 {
+		t.Fatalf("initial WriteEpoch = %d, want 0", src.WriteEpoch())
+	}
+	pix := []byte{
+		1, 2, 3, 4,
+		5, 6, 7, 8,
+		9, 10, 11, 12,
+		13, 14, 15, 16,
+	}
+	g1 := src.Put(7, 2, 2, 8, FormatRGBA8Premul, pix)
+	ep1 := src.WriteEpoch()
+	if ep1 == 0 {
+		t.Fatal("WriteEpoch did not advance after Put")
+	}
+
+	dst := NewImageCache(64 * 1024)
+	var count int
+	src.ForEach(func(e ImageEntry) bool {
+		count++
+		if !dst.PutSnapshot(e.ID, e.Generation+5, e.Width, e.Height, e.Stride, e.Format, e.Pix) {
+			t.Fatal("PutSnapshot failed")
+		}
+		return true
+	})
+	if count != 1 || !dst.Has(7, g1+5) {
+		t.Fatalf("ForEach/PutSnapshot mismatch: count=%d has=%v", count, dst.Has(7, g1+5))
+	}
+
+	// Next auto-allocated ID generation on dst must remain strictly above imported gen.
+	nextGen := dst.Put(8, 2, 2, 8, FormatRGBA8Premul, pix)
+	if nextGen <= g1+5 {
+		t.Fatalf("nextGen=%d <= imported gen %d", nextGen, g1+5)
+	}
+
+	if !src.Delete(7) || src.WriteEpoch() <= ep1 {
+		t.Fatalf("Delete did not advance WriteEpoch: prev=%d cur=%d", ep1, src.WriteEpoch())
+	}
+}

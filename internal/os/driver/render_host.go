@@ -80,6 +80,13 @@ type DamageHost interface {
 	PresentDamage(pix []byte, stride, width, height int, damage []image.Rectangle)
 }
 
+// RendererProvider is an optional RenderHost extension implemented by hosts
+// that supply or decorate their own gpu.Renderer (e.g. tracing, recording,
+// or remote compositor hosts).
+type RendererProvider interface {
+	OpenRenderer(pref string) (gpu.Renderer, error)
+}
+
 // SurfaceInput is the user-input, IME, accessibility, and drag-and-drop half of
 // a platform.Surface. Its methods run on the main thread.
 type SurfaceInput interface {

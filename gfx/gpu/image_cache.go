@@ -70,6 +70,7 @@ type ImageCache struct {
 	nextID      uint16
 	evictions   uint64
 	evictEpoch  atomic.Uint64
+	writeEpoch  atomic.Uint64
 	onEvict     func(id uint16, gen uint64)
 	index       map[uint16]int32
 	nodes       []lruNode
@@ -154,6 +155,30 @@ func (c *ImageCache) EvictEpoch() uint64 {
 	return c.evictEpoch.Load()
 }
 
+// WriteEpoch returns a monotonic counter incremented on every insert, replace,
+// removal, or eviction, letting stream observers skip image scans on steady frames.
+func (c *ImageCache) WriteEpoch() uint64 {
+	if c == nil {
+		return 0
+	}
+	return c.writeEpoch.Load()
+}
+
+// ForEach iterates live entries in MRU-to-LRU order under RLock without mutating
+// access timestamps or LRU ordering. Returning false from fn stops iteration early.
+func (c *ImageCache) ForEach(fn func(ImageEntry) bool) {
+	if c == nil || fn == nil {
+		return
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for cur := c.head; cur >= 0; cur = c.nodes[cur].next {
+		if !fn(c.nodes[cur].entry) {
+			return
+		}
+	}
+}
+
 // Has reports whether id is currently resident (and matches gen when gen != 0).
 func (c *ImageCache) Has(id uint16, gen uint64) bool {
 	c.mu.RLock()
@@ -214,6 +239,16 @@ func (c *ImageCache) allocUnusedIDLocked() (uint16, bool) {
 func (c *ImageCache) putLocked(id uint16, width, height, stride, minStride int, byteSize uint64, format ImageFormat, pix []byte, pinned bool, ev *[]evictedItem) uint64 {
 	gen := c.nextGen
 	c.nextGen++
+	return c.putLockedWithGen(id, gen, width, height, stride, minStride, byteSize, format, pix, pinned, ev)
+}
+
+func (c *ImageCache) putLockedWithGen(id uint16, gen uint64, width, height, stride, minStride int, byteSize uint64, format ImageFormat, pix []byte, pinned bool, ev *[]evictedItem) uint64 {
+	if gen == 0 {
+		gen = c.nextGen
+		c.nextGen++
+	} else if gen >= c.nextGen {
+		c.nextGen = gen + 1
+	}
 
 	var idx int32
 	if existing, ok := c.index[id]; ok {
@@ -262,7 +297,32 @@ func (c *ImageCache) putLocked(id uint16, width, height, stride, minStride int, 
 	}
 	c.evictOverflowLocked(id, evOut)
 	c.usedAtomic.Store(c.usedBytes)
+	c.writeEpoch.Add(1)
 	return gen
+}
+
+// PutSnapshot inserts or updates id with an explicit external generation (when
+// nonzero) so a mirror/replay ImageCache stays generation-exact with its source.
+func (c *ImageCache) PutSnapshot(id uint16, gen uint64, width, height, stride int, format ImageFormat, pix []byte) bool {
+	if c == nil || id == 0 {
+		return false
+	}
+	effStride, minStride, byteSize, ok := validateImageInput(width, height, stride, format, pix)
+	if !ok {
+		return false
+	}
+	var evBuf [16]evictedItem
+	ev := evBuf[:0]
+
+	c.mu.Lock()
+	c.putLockedWithGen(id, gen, width, height, effStride, minStride, byteSize, format, pix, false, &ev)
+	fn := c.onEvict
+	c.mu.Unlock()
+
+	if fn != nil && len(ev) > 0 {
+		notifyEvict(fn, ev)
+	}
+	return true
 }
 
 func (c *ImageCache) allocAndPut(width, height, stride int, format ImageFormat, pix []byte, pinned bool) (ImageHandle, bool) {
@@ -649,6 +709,7 @@ func (c *ImageCache) removeNodeLocked(idx int32) evictedItem {
 	}
 	c.evictions++
 	c.evictEpoch.Add(1)
+	c.writeEpoch.Add(1)
 	delete(c.index, item.id)
 	c.unlink(idx)
 	n.entry = ImageEntry{}
