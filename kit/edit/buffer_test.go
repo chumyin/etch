@@ -1,0 +1,273 @@
+package edit_test
+
+import (
+	"testing"
+
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/kit/edit"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+)
+
+func TestTextBufferUTF16AndEmojiEditing(t *testing.T) {
+	b := edit.NewTextBuffer("a😀b")
+	if b.RuneCount() != 3 || b.Len() != 4 {
+		t.Fatalf("RuneCount=%d Len=%d, want 3 / 4", b.RuneCount(), b.Len())
+	}
+	if b.UTF16ToRune(3) != 2 || b.RuneToUTF16(2) != 3 {
+		t.Fatalf("UTF16<->Rune mismatch: %d / %d", b.UTF16ToRune(3), b.RuneToUTF16(2))
+	}
+
+	// Caret starts at 4 (after 'b'). MoveLeft twice lands before '😀' at UTF-16 offset 1.
+	b.MoveLeft(false)
+	b.MoveLeft(false)
+	if sel := b.Selection(); sel.Range != (input.TextRange{Start: 1, End: 1}) {
+		t.Fatalf("after 2 MoveLeft, sel=%+v, want 1..1", sel)
+	}
+
+	// Shift+Right selects whole '😀' (1..3).
+	b.MoveRight(true)
+	if sel := b.Selection(); sel.Range != (input.TextRange{Start: 1, End: 3}) || b.SelectedText() != "😀" {
+		t.Fatalf("after Shift+Right, sel=%+v text=%q, want 1..3 / 😀", sel, b.SelectedText())
+	}
+
+	// Insert '🧪' replaces '😀'.
+	b.Insert("🧪")
+	if b.Text() != "a🧪b" {
+		t.Fatalf("after Insert emoji, text=%q, want a🧪b", b.Text())
+	}
+
+	// Backspace deletes whole '🧪' surrogate pair.
+	b.Backspace()
+	if b.Text() != "ab" || b.Selection().Range != (input.TextRange{Start: 1, End: 1}) {
+		t.Fatalf("after Backspace, text=%q sel=%+v, want ab / 1..1", b.Text(), b.Selection())
+	}
+
+	// TextForRange across surrogate boundary snaps safely without invalid runes.
+	b.SetText("a😀b")
+	sub, actual := b.TextForRange(input.TextRange{Start: 2, End: 4})
+	if sub != "😀b" || actual != (input.TextRange{Start: 1, End: 4}) {
+		t.Fatalf("TextForRange(2..4) = (%q, %+v), want (\"😀b\", 1..4)", sub, actual)
+	}
+}
+
+func TestTextBufferConfigMaskFilterMaxLengthAndSync(t *testing.T) {
+	var changes []string
+	b := edit.NewTextBuffer("")
+	b.MaxLength = 4
+	b.MaskChar = '*'
+	b.Filter = func(s string) string {
+		var out []rune
+		for _, r := range s {
+			if r != '!' {
+				out = append(out, r)
+			}
+		}
+		return string(out)
+	}
+	b.OnChange = func(s string) { changes = append(changes, s) }
+
+	b.Insert("a!b😀cd")
+	if b.Text() != "ab😀c" || b.DisplayText() != "****" {
+		t.Fatalf("Text=%q DisplayText=%q, want ab😀c / ****", b.Text(), b.DisplayText())
+	}
+
+	// ReadOnly blocks mutations.
+	b.ReadOnly = true
+	b.Backspace()
+	b.Insert("z")
+	if b.Text() != "ab😀c" {
+		t.Fatalf("ReadOnly buffer mutated to %q", b.Text())
+	}
+	b.ReadOnly = false
+
+	// State binding preserves cursor on unchanged value and resets on external change.
+	st := ui.NewState("ab😀c")
+	b.BindState(st)
+	b.SyncFromState("pass")
+	b.SetSelection(1, 2)
+	b.SyncFromState("pass")
+	if b.Selection().Range != (input.TextRange{Start: 1, End: 2}) {
+		t.Fatalf("SyncFromState clobbered selection on unchanged state: %+v", b.Selection())
+	}
+	st.Set("")
+	b.SyncFromState("pass")
+	if b.Text() != "" || b.Selection().Range != (input.TextRange{}) {
+		t.Fatalf("external state clear did not reset buffer: text=%q sel=%+v", b.Text(), b.Selection())
+	}
+	if len(changes) == 0 {
+		t.Fatal("expected OnChange callbacks")
+	}
+}
+
+func TestTextBufferUndoRedoCoalescingAndTransactions(t *testing.T) {
+	b := edit.NewTextBuffer("")
+	b.MaxUndo = 50
+
+	// Adjacent single-rune inserts coalesce into a single undo step.
+	b.Insert("a")
+	b.Insert("b")
+	b.Insert("c")
+	b.Insert("d")
+	if b.Text() != "abcd" {
+		t.Fatalf("text = %q, want abcd", b.Text())
+	}
+
+	// Edit-kind change: backspace coalesces separately from insert.
+	b.Backspace()
+	b.Backspace()
+	if b.Text() != "ab" {
+		t.Fatalf("after 2 backspaces, text = %q, want ab", b.Text())
+	}
+
+	// Backspace-then-type creates a new undo entry.
+	b.Insert("x")
+	b.Insert("y")
+	if b.Text() != "abxy" {
+		t.Fatalf("after type, text = %q, want abxy", b.Text())
+	}
+
+	if !b.Undo() || b.Text() != "ab" {
+		t.Fatalf("1st Undo -> %q, want ab", b.Text())
+	}
+	if !b.Undo() || b.Text() != "abcd" {
+		t.Fatalf("2nd Undo -> %q, want abcd", b.Text())
+	}
+	if !b.Undo() || b.Text() != "" {
+		t.Fatalf("3rd Undo -> %q, want \"\"", b.Text())
+	}
+	if b.CanUndo() {
+		t.Fatal("expected CanUndo == false at start")
+	}
+
+	// Redo restores step-by-step.
+	if !b.Redo() || b.Text() != "abcd" {
+		t.Fatalf("1st Redo -> %q, want abcd", b.Text())
+	}
+	if !b.Redo() || b.Text() != "ab" {
+		t.Fatalf("2nd Redo -> %q, want ab", b.Text())
+	}
+
+	// Moving cursor breaks coalescing.
+	b.MoveLeft(false)
+	b.MoveRight(false)
+	b.Insert("!")
+	if b.CanRedo() {
+		t.Fatal("expected new edit to clear Redo stack")
+	}
+	if !b.Undo() || b.Text() != "ab" {
+		t.Fatalf("Undo after cursor move -> %q, want ab", b.Text())
+	}
+
+	// Transaction groups multiple edits + cursor moves into one undo step.
+	b.BeginTransaction()
+	b.Insert("1")
+	b.MoveLeft(false)
+	b.Insert("0")
+	b.CommitHistory()
+	if b.Text() != "ab01" {
+		t.Fatalf("after tx, text = %q, want ab01", b.Text())
+	}
+	if !b.Undo() || b.Text() != "ab" {
+		t.Fatalf("Undo transaction -> %q, want ab", b.Text())
+	}
+}
+
+func TestTextBufferWordNavigationAndSelection(t *testing.T) {
+	b := edit.NewTextBuffer("hello_world  foo-bar")
+	b.MoveDocStart(false)
+	b.MoveWordRight(false)
+	if b.UTF16ToRune(b.Selection().Caret()) != 11 {
+		t.Fatalf("MoveWordRight caret = %d, want 11 (end of hello_world)", b.UTF16ToRune(b.Selection().Caret()))
+	}
+	b.MoveWordRight(true)
+	if b.SelectedText() != "  foo" {
+		t.Fatalf("MoveWordRight(extend) selected %q, want %q", b.SelectedText(), "  foo")
+	}
+	b.MoveWordLeft(false)
+	if b.UTF16ToRune(b.Selection().Caret()) != 13 {
+		t.Fatalf("MoveWordLeft caret = %d, want 13 (start of foo)", b.UTF16ToRune(b.Selection().Caret()))
+	}
+
+	b.SelectWordAt(2)
+	if b.SelectedText() != "hello_world" {
+		t.Fatalf("SelectWordAt(2) = %q, want hello_world", b.SelectedText())
+	}
+
+	b.MoveDocEnd(false)
+	b.DeleteWordBackward()
+	if b.Text() != "hello_world  foo-" {
+		t.Fatalf("DeleteWordBackward -> %q, want %q", b.Text(), "hello_world  foo-")
+	}
+	b.MoveDocStart(false)
+	b.DeleteWordForward()
+	if b.Text() != "  foo-" {
+		t.Fatalf("DeleteWordForward -> %q, want %q", b.Text(), "  foo-")
+	}
+}
+
+func TestTextBufferMultilineShapedLayoutAndLineBoxes(t *testing.T) {
+	ts := text.New()
+	defer ts.CloseEngine()
+
+	txt := "first long line\nhi\nthird long line"
+	b := edit.NewTextBuffer(txt)
+	b.Multiline = true
+
+	lay := ts.Layout(text.Params{
+		Text:       txt,
+		Style:      text.Style{Size: 14},
+		Width:      220,
+		KeepSpaces: true,
+	})
+	b.SetLayout(lay, 0, 0, 18)
+
+	// Start on line 0 at column 8 -> Down lands at end of "hi" -> Down restores column ~8 on line 2.
+	b.SetSelectionRunes(8, 8)
+	b.MoveDown(false)
+	if r := b.UTF16ToRune(b.Selection().Caret()); r != 18 {
+		t.Fatalf("Down to short line caret rune = %d, want 18 (end of \"hi\")", r)
+	}
+	b.MoveDown(false)
+	if r := b.UTF16ToRune(b.Selection().Caret()); r < 24 || r > 29 {
+		t.Fatalf("Down from short line caret rune = %d, expected restored column around 27", r)
+	}
+
+	// LineBoxes on soft-wrapped text collapses wrapped rows per logical paragraph.
+	wrappedText := "alpha beta gamma delta\nomega"
+	bw := edit.NewTextBuffer(wrappedText)
+	bw.Multiline = true
+	wlay := ts.Layout(text.Params{
+		Text:       wrappedText,
+		Style:      text.Style{Size: 14},
+		Width:      70,
+		KeepSpaces: true,
+	})
+	if len(wlay.Lines) < 3 {
+		t.Fatalf("expected wrapped layout to have >= 3 visual lines, got %d", len(wlay.Lines))
+	}
+	bw.SetLayout(wlay, 0, 0, 18)
+	boxes := bw.LineBoxes(10, 20)
+	if len(boxes) != 2 {
+		t.Fatalf("LineBoxes count = %d, want 2 logical paragraphs", len(boxes))
+	}
+	if boxes[0].Line != 0 || boxes[1].Line != 1 {
+		t.Fatalf("unexpected Line indices: %+v", boxes)
+	}
+	if boxes[0].Bounds.Y < 20 || boxes[1].Bounds.Y <= boxes[0].Bounds.Y {
+		t.Fatalf("unexpected LineBoxes Y ordering: %+v", boxes)
+	}
+
+	// Hit testing and CaretRect round-trip cleanly.
+	cr := bw.CaretRect()
+	hitIdx := bw.IndexForLocalPoint(float32(cr.X), float32(cr.Y+cr.H*0.5))
+	if hitIdx != bw.Selection().Caret() {
+		t.Fatalf("hit-test round-trip = %d, want %d", hitIdx, bw.Selection().Caret())
+	}
+
+	bw.SelectAll()
+	rects := bw.SelectionRects()
+	if len(rects) == 0 {
+		t.Fatal("expected non-empty SelectionRects when all text is selected")
+	}
+}
