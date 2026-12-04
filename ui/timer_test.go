@@ -1,0 +1,98 @@
+package ui
+
+import (
+	"testing"
+	"time"
+)
+
+func TestEveryTicksAndCancelsCleanly(t *testing.T) {
+	active := NewState(true)
+	ticks := 0
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Every(c.KeyStr("ticker"), active.Get(c), 50*time.Millisecond, func() {
+			ticks++
+		})
+	}, TestViewOptions{Width: 100, Height: 40, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+	if tv.Harness.Surface.Motion().ActiveCount() == 0 {
+		t.Fatal("expected active motion track while Every is running")
+	}
+
+	// First StepFrame after mount starts the tween (elapsed=0), then 50ms settles it.
+	tv.StepFrame(16 * time.Millisecond)
+	tv.StepFrame(25 * time.Millisecond)
+	if ticks != 0 {
+		t.Fatalf("ticks at 25ms = %d, want 0", ticks)
+	}
+	tv.StepFrame(25 * time.Millisecond)
+	if ticks != 1 {
+		t.Fatalf("ticks at 50ms = %d, want 1", ticks)
+	}
+	tv.StepFrame(16 * time.Millisecond)
+	tv.StepFrame(50 * time.Millisecond)
+	if ticks != 2 {
+		t.Fatalf("ticks at 100ms = %d, want 2", ticks)
+	}
+
+	active.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := tv.Harness.Surface.Motion().ActiveCount(); got != 0 {
+		t.Fatalf("ActiveCount after stopping Every = %d, want 0", got)
+	}
+	tv.StepFrame(200 * time.Millisecond)
+	if ticks != 2 {
+		t.Fatalf("ticks after stopping = %d, want 2", ticks)
+	}
+}
+
+func TestAfterFiresOnceCancelsEarlyAndRearms(t *testing.T) {
+	active := NewState(true)
+	fired := 0
+
+	tv, err := NewTestView(func(c *Ctx) {
+		After(c.KeyStr("once"), active.Get(c), 80*time.Millisecond, func() {
+			fired++
+		})
+	}, TestViewOptions{Width: 100, Height: 40, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Cancel before 80ms elapses.
+	tv.StepFrame(40 * time.Millisecond)
+	if fired != 0 {
+		t.Fatalf("fired at 40ms = %d, want 0", fired)
+	}
+	active.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	if got := tv.Harness.Surface.Motion().ActiveCount(); got != 0 {
+		t.Fatalf("ActiveCount after cancel = %d, want 0", got)
+	}
+	tv.StepFrame(100 * time.Millisecond)
+	if fired != 0 {
+		t.Fatalf("canceled After still fired (%d)", fired)
+	}
+
+	// Re-arm and let it fire once, then ensure extra builds don't double-fire.
+	active.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	for range 6 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if fired != 1 {
+		t.Fatalf("fired after rearm = %d, want 1", fired)
+	}
+	for range 15 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if fired != 1 {
+		t.Fatalf("After fired more than once (%d)", fired)
+	}
+}
