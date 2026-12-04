@@ -80,7 +80,7 @@ func TestMinimizedWindowIsVisible(t *testing.T) {
 // vibrancy material and corner radius of a frameless window (with negative
 // radii normalized to zero), and active appearance toggled by SetActiveAppearance.
 func TestFramelessWindowOptions(t *testing.T) {
-	w, fw := testWindow(t, WindowOptions{Frameless: true, Transparent: true, Vibrancy: VibrancyGlassClear, CornerRadius: 16})
+	w, fw := testWindow(t, WindowOptions{Frameless: true, Transparent: true, Vibrancy: "glass-clear", CornerRadius: 16})
 	if o := fw.Opts; o.Vibrancy != "glass-clear" || o.CornerRadius != 16 {
 		t.Errorf("vibrancy %q, radius %d", o.Vibrancy, o.CornerRadius)
 	}

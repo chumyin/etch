@@ -1,13 +1,13 @@
 package engine
 
 import (
-	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/sys/input"
+	"time"
 )
 
 const residencyTimerSlack = 100 * time.Millisecond
@@ -25,7 +25,7 @@ func (s *Surface) Post(fn func()) bool {
 }
 
 // MarkDirty marks scoped dirty bits on s thread-safely and schedules one frame if needed.
-func (s *Surface) MarkDirty(scope geom.DirtyScope) {
+func (s *Surface) MarkDirty(scope input.DirtyScope) {
 	s.markDirtyWithWake(scope, probe.WakeDirty, false)
 }
 
@@ -196,7 +196,7 @@ func (s *Surface) MarkScopeDirty(scopeID uint32) {
 	s.scopeMu.Lock()
 	s.pendingScopes.Mark(scopeID)
 	s.scopeMu.Unlock()
-	s.MarkDirty(geom.DirtyTree)
+	s.MarkDirty(input.DirtyTree)
 }
 
 // DrainDirtyScopes merges goroutine-pending dirty scopes and L1 Watch*-dirtied
@@ -231,15 +231,15 @@ func (s *Surface) DrainDirtyScopes(dst []uint32) []uint32 {
 }
 
 // ResidencyTier returns s's latest observed ResidencyTier safely from any goroutine.
-func (s *Surface) ResidencyTier() geom.ResidencyTier {
+func (s *Surface) ResidencyTier() gpu.ResidencyTier {
 	if s == nil {
-		return geom.ResidencyLowMemory
+		return gpu.ResidencyLowMemory
 	}
-	return geom.ResidencyTier(s.resTier.Load())
+	return gpu.ResidencyTier(s.resTier.Load())
 }
 
 // SetResidency applies an explicit geom.ResidencyTier to a Surface and its driver/runtime.
-func (s *Surface) SetResidency(tier geom.ResidencyTier) {
+func (s *Surface) SetResidency(tier gpu.ResidencyTier) {
 	if s == nil || s.detached.Load() {
 		return
 	}
@@ -321,7 +321,7 @@ func (s *Surface) scheduleResidencyTimer(nextCheck time.Duration) {
 }
 
 // EvalResidency evaluates scheduled idle/hidden residency transitions using s.nowFn().
-func (s *Surface) EvalResidency() geom.ResidencyTier {
+func (s *Surface) EvalResidency() gpu.ResidencyTier {
 	if s == nil || s.detached.Load() {
 		return s.ResidencyTier()
 	}

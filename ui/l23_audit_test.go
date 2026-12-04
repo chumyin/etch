@@ -2,12 +2,12 @@ package ui
 
 import (
 	"fmt"
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
 	"math"
 	"testing"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/transfer"
 )
 
 func TestPortalChildClickNestedModalAndViewportInset(t *testing.T) {
@@ -75,29 +75,29 @@ func TestPortalChildClickNestedModalAndViewportInset(t *testing.T) {
 	}
 
 	// Click non-layered child inside modal p2 -> MUST hit p2Child (previously swallowed by Portal FlagExplicitZ + MinZOrder).
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 120, Y: 95})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 120, Y: 95})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 120, Y: 95})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 120, Y: 95})
 	if p2ChildClicks != 1 {
 		t.Fatalf("expected click on non-layered child inside modal portal p2, got p2ChildClicks=%d", p2ChildClicks)
 	}
 
 	// Click over p1Btn while modal p2 is on top -> blocked by p2 (p1's FlagExplicitZ must not punch through p2).
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 15})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 20, Y: 15})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 15})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 15})
 	if p1BtnClicks != 0 {
 		t.Fatalf("lower modal p1Btn received click behind top modal p2: p1BtnClicks=%d", p1BtnClicks)
 	}
 
 	// Escape still dismisses p2 even though non-dismissible non-modal tooltip sits at Z=5000!
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyEscape})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
 	tv.StepFrame(16 * time.Millisecond)
 	if len(dismissed) != 1 || dismissed[0] != "p2" {
 		t.Fatalf("expected Escape to dismiss p2 despite higher tooltip, dismissed=%v", dismissed)
 	}
 
 	// Now p1 is top modal -> clicking p1Btn inside p1 succeeds!
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 15})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 20, Y: 15})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 15})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 15})
 	if p1BtnClicks != 1 {
 		t.Fatalf("expected p1Btn inside p1 clickable after p2 closed, got %d", p1BtnClicks)
 	}
@@ -134,13 +134,13 @@ func TestInputOnScrollWithoutScrollFacetAndPortalScrollContainment(t *testing.T)
 	tv.StepFrame(0)
 
 	// Wheel over customWheel fires OnScroll even without .Scroll(...).
-	out := tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 20, Y: 20, DY: -15, Precise: true})
-	if out != geom.OutcomeHandled || wheelEvents != 1 || lastDY != -15 {
+	out := tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 20, Y: 20, DY: -15, Precise: true})
+	if out != input.OutcomeHandled || wheelEvents != 1 || lastDY != -15 {
 		t.Fatalf("custom OnScroll without .Scroll failed: out=%v wheelEvents=%d lastDY=%v", out, wheelEvents, lastDY)
 	}
 
 	// Wheel inside Portal must NOT scroll ancestor scroll container behind it!
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 140, Y: 30, DY: 50, Precise: true})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 140, Y: 30, DY: 50, Precise: true})
 	tv.StepFrame(16 * time.Millisecond)
 	if _, sy := sc.Offset(); sy != 0 {
 		t.Fatalf("wheel scroll inside Portal leaked to ancestor ScrollState: sy=%.1f", sy)
@@ -169,7 +169,7 @@ func TestInputReentrancyHoverReleaseAndHitOrderIntegrity(t *testing.T) {
 					OnPointerDown: func(ie *InputEvent) {
 						downCount++
 						if downCount == 1 {
-							ie.v.surf.DispatchEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyA})
+							ie.v.surf.DispatchEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA})
 						}
 					},
 					OnClick: func(*InputEvent) {},
@@ -195,10 +195,10 @@ func TestInputReentrancyHoverReleaseAndHitOrderIntegrity(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Re-entrant dispatch inside PointerDown must not panic or corrupt path, and releasing outside must clear hover!
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 20, Y: 10})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 10})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 190, Y: 190})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 190, Y: 190})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 10})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 10})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 190, Y: 190})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 190, Y: 190})
 	if len(hovers) != 2 || hovers[0] != "enter" || hovers[1] != "leave" {
 		t.Fatalf("expected [enter leave] after releasing pressed button outside, got %v", hovers)
 	}
@@ -206,8 +206,8 @@ func TestInputReentrancyHoverReleaseAndHitOrderIntegrity(t *testing.T) {
 	// Trigger partial rebuild dirtying "back" while skipping clean "front" sibling -> front must STILL win hits!
 	lateDirty.Set(1)
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 45})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 20, Y: 45})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 45})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 45})
 	if secondClicks != 1 || firstClicks != 0 {
 		t.Fatalf("overlapping hit order inverted: front=%d back=%d", secondClicks, firstClicks)
 	}
@@ -242,8 +242,8 @@ func TestInputCustomHitNodeLocalAndChainingOrder(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Center of top is (30+20=50, 50+20=70) -> node-local must be (20, 20), and opaque from OnClick preserved!
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 50, Y: 70})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 50, Y: 70})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 70})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 50, Y: 70})
 	if customLocalX != 20 || customLocalY != 20 {
 		t.Fatalf("CustomHit received (%.1f, %.1f), want node-local (20, 20)", customLocalX, customLocalY)
 	}
@@ -291,26 +291,26 @@ func TestDnDEscapeBlurCancelOcclusionAndNoneReject(t *testing.T) {
 	tv.StepFrame(0)
 
 	// 1. Escape cancels active drag and fires OnDragLeave.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 80, Y: 20})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyEscape})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 80, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
 	if leaves != 1 || len(endRes) != 1 || !endRes[0].Canceled || !endRes[0].Escaped {
 		t.Fatalf("Escape drag cancel failed: leaves=%d endRes=%+v", leaves, endRes)
 	}
 
 	// 2. Drop when OnDragOver returns transfer.None must NOT call OnDrop (calls OnDragLeave instead).
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 80, Y: 20})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 80, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 80, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 80, Y: 20})
 	if drops != 0 || leaves != 2 {
 		t.Fatalf("transfer.None OnDragOver allowed drop or skipped leave: drops=%d leaves=%d", drops, leaves)
 	}
 
 	// 3. SurfaceBlur cancels non-native active drag cleanly.
 	allowOver = true
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 80, Y: 20})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.SurfaceBlur})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 80, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.SurfaceBlur})
 	if _, active := tv.View.ActiveDrag(); active || len(endRes) != 3 || !endRes[2].Canceled || endRes[2].Escaped {
 		t.Fatalf("SurfaceBlur drag cancel failed: active=%v endRes=%+v", active, endRes)
 	}
@@ -352,12 +352,12 @@ func TestFocusModalContainmentDisabledShortcutsAndBlurReentrancy(t *testing.T) {
 	m1Key := cKeyStr(tv.View, "m1")
 	m2Key := cKeyStr(tv.View, "m2")
 	tv.View.Focus(m1Key)
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyTab})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
 	if !tv.View.IsFocused(m2Key) {
 		got, _ := tv.View.FocusedKey()
 		t.Fatalf("Tab moved to %v, want m2 inside modal", got)
 	}
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyTab})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
 	if !tv.View.IsFocused(m1Key) {
 		got, _ := tv.View.FocusedKey()
 		t.Fatalf("Tab escaped modal to %v, want wrap to m1", got)
@@ -379,9 +379,9 @@ func TestIMEAutoFocusableEmojiCompositionCancelAndSuppressReset(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		// Note: TextInput called WITHOUT .Focusable() -> must auto-enable focusable!
 		fieldKey = Box(c.KeyStr("field")).Size(Px(200), Px(30)).
-			TextInput(client, geom.TextPurposeNormal).
+			TextInput(client, input.TextPurposeNormal).
 			OnKeyDown(func(ie *InputEvent) {
-				if ie.Key == geom.KeyLeft {
+				if ie.Key == input.KeyLeft {
 					ie.StopPropagation() // handled without companion TextInput
 				}
 			}).Key()
@@ -398,21 +398,21 @@ func TestIMEAutoFocusableEmojiCompositionCancelAndSuppressReset(t *testing.T) {
 	}
 
 	// Emoji preedit uses rune->UTF-16 conversion: caret rune 2 on "😀a" -> UTF-16 offset 3!
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.TextComposition, Text: "😀a", Caret: 2})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextComposition, Text: "😀a", Caret: 2})
 	if sel := client.Selection(); sel.Range.Start != 5 || sel.Range.End != 5 {
 		t.Fatalf("emoji composition caret = %+v, want UTF-16 offset 5", sel.Range)
 	}
 
 	// Canceled composition discards marked text cleanly.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.TextComposition, Canceled: true})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextComposition, Canceled: true})
 	if got := client.String(); got != "hi" {
 		t.Fatalf("canceled composition left text %q, want 'hi'", got)
 	}
 
 	// Handled KeyLeft + KeyReleased must not swallow subsequent standalone TextInput!
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyLeft})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyReleased, Key: geom.KeyLeft})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.TextInput, Text: "!"})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyReleased, Key: input.KeyLeft})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: "!"})
 	if got := client.String(); got != "hi!" {
 		t.Fatalf("handled KeyLeft swallowed later TextInput: got %q, want 'hi!'", got)
 	}
@@ -441,12 +441,12 @@ func TestAccessibilityOffOnResetScrollOffsetVirtualFocusAndOOB(t *testing.T) {
 			disKey = Box(c.KeyStr("dis")).Size(Px(80), Px(24)).
 				FocusNode(FocusNode{Disabled: true}).
 				OnClick(func(*InputEvent) { disClicks++ }).
-				AccessLabel(geom.RoleButton, "Disabled Btn").Key()
+				AccessLabel(input.RoleButton, "Disabled Btn").Key()
 
 			listKey = Col(c.KeyStr("vlist")).Size(Px(200), Px(100)).
 				ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).
 				Focusable().
-				Access(Access{Role: geom.RoleList, Label: "VList"}).
+				Access(Access{Role: input.RoleList, Label: "VList"}).
 				AccessVirtual(fv).
 				Body(func() {
 					Box(c.KeyStr("content")).Size(Px(200), Px(400))
@@ -474,8 +474,8 @@ func TestAccessibilityOffOnResetScrollOffsetVirtualFocusAndOOB(t *testing.T) {
 	}
 
 	// Row 0 bounds must subtract scroll offset 30 -> Y = 24 - 30 = -6.
-	var row0 geom.AccessNode
-	var disNode geom.AccessNode
+	var row0 input.AccessNode
+	var disNode input.AccessNode
 	for _, n := range tree.Nodes {
 		if n.ID == virtualAccessID(listID, 0) {
 			row0 = n
@@ -487,13 +487,13 @@ func TestAccessibilityOffOnResetScrollOffsetVirtualFocusAndOOB(t *testing.T) {
 	if row0.Bounds.Y != -6 {
 		t.Fatalf("virtual row 0 Y = %.1f, want -6 (listY=24 - scroll=30)", row0.Bounds.Y)
 	}
-	if disNode.States&geom.AccessDisabled == 0 {
+	if disNode.States&input.AccessDisabled == 0 {
 		t.Fatalf("expected AccessDisabled set on disabled button: %+v", disNode.States)
 	}
 
 	// Disabled AccessPress must NOT fire OnClick, and OOB virtual AccessAction must not panic/fire.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.AccessAction, ID: disNode.ID, Action: geom.AccessPress})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.AccessAction, ID: virtualAccessID(listID, 999), Action: geom.AccessPress})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: disNode.ID, Action: input.AccessPress})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: virtualAccessID(listID, 999), Action: input.AccessPress})
 	if disClicks != 0 || fv.clickedRow != -1 {
 		t.Fatalf("disClicks=%d clickedRow=%d, want 0, -1", disClicks, fv.clickedRow)
 	}

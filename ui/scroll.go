@@ -1,12 +1,11 @@
 package ui
 
 import (
-	"sync"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+	"sync"
 )
 
 type pendingScrollIntoReq struct {
@@ -192,7 +191,7 @@ func (s *ScrollState) ScrollTo(x, y float32) {
 			}
 		}
 		if changed {
-			v.surf.MarkDirty(geom.DirtyMotion)
+			v.surf.MarkDirty(input.DirtyMotion)
 		}
 	}
 }
@@ -230,7 +229,7 @@ func (s *ScrollState) AnimateTo(x, y float32) {
 			}
 		}
 		if changed {
-			v.surf.MarkDirty(geom.DirtyMotion)
+			v.surf.MarkDirty(input.DirtyMotion)
 		}
 	}
 }
@@ -245,7 +244,7 @@ func (s *ScrollState) ScrollBy(dx, dy float32) {
 }
 
 // ApplyScroll feeds a trackpad/wheel delta with rubber-band overscroll & momentum coasting.
-func (s *ScrollState) ApplyScroll(dx, dy float32, phase geom.ScrollPhase, precise bool, dtSec float64) {
+func (s *ScrollState) ApplyScroll(dx, dy float32, phase input.ScrollPhase, precise bool, dtSec float64) {
 	if s == nil {
 		return
 	}
@@ -271,7 +270,7 @@ func (s *ScrollState) ApplyScroll(dx, dy float32, phase geom.ScrollPhase, precis
 			}
 		}
 		if changed {
-			v.surf.MarkDirty(geom.DirtyMotion)
+			v.surf.MarkDirty(input.DirtyMotion)
 		}
 	}
 }
@@ -697,7 +696,7 @@ func (c *Ctx) ScrollIntoView(key NodeKey, opts ScrollIntoOpts) {
 	}
 	c.v.pendingScrolls = append(c.v.pendingScrolls, pendingScrollIntoReq{key: key, opts: opts})
 	if c.v.surf != nil {
-		c.v.surf.MarkDirty(geom.DirtyLayout)
+		c.v.surf.MarkDirty(input.DirtyLayout)
 	}
 }
 
@@ -775,7 +774,7 @@ func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
 					newX = min(max(newX, 0), maxX)
 					if newX != sx {
 						mot.SetScrollOffset(cs.trackX, newX)
-						v.surf.MarkDirty(geom.DirtyMotion)
+						v.surf.MarkDirty(input.DirtyMotion)
 						sx = newX
 					}
 				}
@@ -790,7 +789,7 @@ func (v *View) execScrollIntoViewID(tid NodeID, opts ScrollIntoOpts) {
 					newY = min(max(newY, 0), maxY)
 					if newY != sy {
 						mot.SetScrollOffset(cs.trackY, newY)
-						v.surf.MarkDirty(geom.DirtyMotion)
+						v.surf.MarkDirty(input.DirtyMotion)
 						sy = newY
 					}
 				}

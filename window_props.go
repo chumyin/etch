@@ -306,7 +306,7 @@ func (w *Window) IsAlwaysOnTop() bool { return get(w, driver.Window.IsAlwaysOnTo
 // SetBackgroundColor sets the color shown behind the window content, in the
 // syntax of WindowOptions.BackgroundColor.
 func (w *Window) SetBackgroundColor(color string) error {
-	bg, err := parseBackground(color)
+	bg, err := driver.ParseBackground(color)
 	if err != nil {
 		return err
 	}
@@ -395,15 +395,15 @@ func (w *Window) SetActiveAppearance(v bool) {
 
 // SetWindowButtonsTheme draws the window controls of a window with a
 // hidden title bar (TitleBarStyle) for a light or a dark background,
-// whatever the app's appearance: ThemeDark draws light glyphs, ThemeLight
-// dark ones, and ThemeSystem follows the app's appearance again
-// (Theme.SetSource). Windows only: the traffic lights of macOS and GTK's
+// whatever the app's appearance: "dark" draws light glyphs, "light"
+// dark ones, and "system" follows the app's appearance again
+// (sys/theme.Theme.SetSource). Windows only: the traffic lights of macOS and GTK's
 // title buttons on Linux keep the app's appearance.
-func (w *Window) SetWindowButtonsTheme(s ThemeSource) {
+func (w *Window) SetWindowButtonsTheme(s string) {
 	if s == "" {
-		s = ThemeSystem
+		s = "system"
 	}
-	w.do(func(n driver.Window) { n.SetWindowButtonsTheme(string(s)) })
+	w.do(func(n driver.Window) { n.SetWindowButtonsTheme(s) })
 }
 
 // SetContentProtection keeps the window content out of screenshots and
@@ -412,12 +412,12 @@ func (w *Window) SetContentProtection(v bool) {
 	w.do(func(n driver.Window) { n.SetContentProtection(v) })
 }
 
-// SetVibrancy sets the material behind the window content; VibrancyNone
-// removes it. On Windows, it changes the material of a window created with
-// one, and shows none in other windows. See WindowOptions.Vibrancy.
-func (w *Window) SetVibrancy(v Vibrancy) {
+// SetVibrancy sets the material behind the window content; "" removes it.
+// On Windows, it changes the material of a window created with one, and shows
+// none in other windows. See WindowOptions.Vibrancy.
+func (w *Window) SetVibrancy(v string) {
 	w.do(func(n driver.Window) {
-		n.SetVibrancy(string(v))
+		n.SetVibrancy(v)
 		if c := w.conn.Load(); c != nil {
 			c.Env.ShowsMaterial = c.Host != nil && c.Host.ShowsMaterial()
 			if c.EnvChanged != nil {
@@ -544,17 +544,6 @@ func windowThumbButtons(win any) []driver.ThumbButton {
 		return nil
 	}
 	return onMainValue(func() []driver.ThumbButton { return slices.Clone(w.thumbButtons) })
-}
-
-// SetMenu sets the menu bar of this window (Linux, Windows). On macOS the
-// menu bar belongs to the application; see Application.SetMenu.
-func (w *Window) SetMenu(m *Menu) {
-	onMain(func() {
-		w.menu = m
-		if w.native != nil {
-			w.native.SetMenu(m.snapshot())
-		}
-	})
 }
 
 // SetAutoHideMenuBar keeps the menu bar of this window out of sight until

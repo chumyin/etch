@@ -2,19 +2,19 @@ package ui
 
 import (
 	"fmt"
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/sys/input"
 	"testing"
 	"time"
 	"unicode/utf16"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
 )
 
 type testUTF16TextClient struct {
 	units      []uint16
 	selStart   int
 	selEnd     int
-	marked     geom.TextRange
+	marked     input.TextRange
 	hasMark    bool
 	lastPointX float64
 	lastPointY float64
@@ -37,21 +37,21 @@ func (c *testUTF16TextClient) clamp(i int) int {
 	return max(0, min(i, len(c.units)))
 }
 
-func (c *testUTF16TextClient) TextForRange(r geom.TextRange) (string, geom.TextRange) {
+func (c *testUTF16TextClient) TextForRange(r input.TextRange) (string, input.TextRange) {
 	r.Start, r.End = c.clamp(min(r.Start, r.End)), c.clamp(max(r.Start, r.End))
 	return string(utf16.Decode(c.units[r.Start:r.End])), r
 }
 
-func (c *testUTF16TextClient) Selection() geom.TextSelection {
-	return geom.TextSelection{Range: geom.TextRange{Start: c.selStart, End: c.selEnd}}
+func (c *testUTF16TextClient) Selection() input.TextSelection {
+	return input.TextSelection{Range: input.TextRange{Start: c.selStart, End: c.selEnd}}
 }
 
-func (c *testUTF16TextClient) MarkedRange() (geom.TextRange, bool) {
+func (c *testUTF16TextClient) MarkedRange() (input.TextRange, bool) {
 	return c.marked, c.hasMark
 }
 
-func (c *testUTF16TextClient) ReplaceText(r *geom.TextRange, text string) {
-	rep := geom.TextRange{Start: c.selStart, End: c.selEnd}
+func (c *testUTF16TextClient) ReplaceText(r *input.TextRange, text string) {
+	rep := input.TextRange{Start: c.selStart, End: c.selEnd}
 	if r != nil {
 		rep = *r
 	} else if c.hasMark {
@@ -67,11 +67,11 @@ func (c *testUTF16TextClient) ReplaceText(r *geom.TextRange, text string) {
 	caret := rep.Start + len(ins)
 	c.selStart, c.selEnd = caret, caret
 	c.hasMark = false
-	c.marked = geom.TextRange{}
+	c.marked = input.TextRange{}
 }
 
-func (c *testUTF16TextClient) SetMarkedText(r *geom.TextRange, text string, sel geom.TextRange) {
-	rep := geom.TextRange{Start: c.selStart, End: c.selEnd}
+func (c *testUTF16TextClient) SetMarkedText(r *input.TextRange, text string, sel input.TextRange) {
+	rep := input.TextRange{Start: c.selStart, End: c.selEnd}
 	if r != nil {
 		rep = *r
 	} else if c.hasMark {
@@ -86,10 +86,10 @@ func (c *testUTF16TextClient) SetMarkedText(r *geom.TextRange, text string, sel 
 	c.units = next
 	if len(ins) > 0 {
 		c.hasMark = true
-		c.marked = geom.TextRange{Start: rep.Start, End: rep.Start + len(ins)}
+		c.marked = input.TextRange{Start: rep.Start, End: rep.Start + len(ins)}
 	} else {
 		c.hasMark = false
-		c.marked = geom.TextRange{}
+		c.marked = input.TextRange{}
 	}
 	c.selStart = c.clamp(rep.Start + sel.Start)
 	c.selEnd = c.clamp(rep.Start + sel.End)
@@ -97,12 +97,12 @@ func (c *testUTF16TextClient) SetMarkedText(r *geom.TextRange, text string, sel 
 
 func (c *testUTF16TextClient) UnmarkText() {
 	c.hasMark = false
-	c.marked = geom.TextRange{}
+	c.marked = input.TextRange{}
 }
 
-func (c *testUTF16TextClient) BoundsForRange(r geom.TextRange) (geom.RectF, geom.TextRange, bool) {
+func (c *testUTF16TextClient) BoundsForRange(r input.TextRange) (geom.RectF, input.TextRange, bool) {
 	idx := c.clamp(r.Start)
-	return geom.RectF{X: float64(idx) * 8, Y: 4, W: 2, H: 16}, geom.TextRange{Start: idx, End: idx}, true
+	return geom.RectF{X: float64(idx) * 8, Y: 4, W: 2, H: 16}, input.TextRange{Start: idx, End: idx}, true
 }
 
 func (c *testUTF16TextClient) IndexForPoint(x, y float64) (int, bool) {
@@ -121,7 +121,7 @@ func TestIMETextInputClientCaretSyncScrollCompositionAndBlur(t *testing.T) {
 			Col(c.KeyStr("sv")).Size(Px(220), Px(100)).Clip(ClipRect).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Body(func() {
 				if showField.Get(c) {
 					fieldKey = c.KeyStrID("field")
-					Box(c.KeyStr("field")).Size(Px(200), Px(30)).Focusable().TextInput(client, geom.TextPurposeNormal)
+					Box(c.KeyStr("field")).Size(Px(200), Px(30)).Focusable().TextInput(client, input.TextPurposeNormal)
 					Box(c.KeyStr("spacer")).Size(Px(200), Px(260))
 				}
 			})
@@ -162,11 +162,11 @@ func TestIMETextInputClientCaretSyncScrollCompositionAndBlur(t *testing.T) {
 	}
 
 	// Preedit composition followed by commit updates client UTF-16 units and TextInputState.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.TextComposition, Text: "nihon", Caret: 5})
-	if m, ok := client.MarkedRange(); !ok || m != (geom.TextRange{Start: 3, End: 8}) {
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextComposition, Text: "nihon", Caret: 5})
+	if m, ok := client.MarkedRange(); !ok || m != (input.TextRange{Start: 3, End: 8}) {
 		t.Fatalf("MarkedRange = (%+v, %v), want ({3 8}, true)", m, ok)
 	}
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.TextInput, Text: "日本", Replace: true, From: 3, To: 8})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: "日本", Replace: true, From: 3, To: 8})
 	if got := client.String(); got != "a😀日本b" {
 		t.Fatalf("client text after IME commit = %q, want a😀日本b", got)
 	}
@@ -204,20 +204,20 @@ func (m *mockVirtualListProvider) AccessChildCount() int {
 	return m.totalRows
 }
 
-func (m *mockVirtualListProvider) AccessChild(index int) geom.AccessNode {
-	return geom.AccessNode{
-		Role:    geom.RoleListItem,
-		Label:   fmt.Sprintf("Row %d", index),
-		Bounds:  geom.RectF{X: 0, Y: float64(index * 24), W: 200, H: 24},
-		States:  geom.AccessFocusable,
-		Actions: geom.ActionPress | geom.ActionScrollIntoView,
+func (m *mockVirtualListProvider) AccessChild(index int) input.AccessNode {
+	return input.AccessNode{
+		Role:     input.RoleListItem,
+		Label:    fmt.Sprintf("Row %d", index),
+		Bounds:   geom.RectF{X: 0, Y: float64(index * 24), W: 200, H: 24},
+		States:   input.AccessFocusable,
+		Actions:  input.ActionPress | input.ActionScrollIntoView,
 		PosInSet: index + 1,
 		SetSize:  m.totalRows,
 	}
 }
 
-func (m *mockVirtualListProvider) AccessAction(index int, action geom.AccessActionKind, _ geom.SurfaceEvent) bool {
-	if action == geom.AccessPress {
+func (m *mockVirtualListProvider) AccessAction(index int, action input.AccessActionKind, _ input.SurfaceEvent) bool {
+	if action == input.AccessPress {
 		m.clickedRow = index
 		return true
 	}
@@ -240,12 +240,12 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 		Col(c).Body(func() {
 			panelKey = c.KeyStrID("panel")
 			Box(c.KeyStr("panel")).Size(Px(200), Px(40)).Access(Access{
-				Role:  geom.RoleRegion,
+				Role:  input.RoleRegion,
 				Label: "Details Panel",
 			})
 			btnKey = c.KeyStrID("btn")
 			Box(c.KeyStr("btn")).Size(Px(120), Px(32)).Focusable().Access(Access{
-				Role:     geom.RoleButton,
+				Role:     input.RoleButton,
 				Label:    "Toggle Panel",
 				Controls: []NodeKey{panelKey},
 			}).OnClick(func(*InputEvent) {
@@ -255,7 +255,7 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 			})
 			// Virtualized list with only a tiny header/viewport node inside UI, backed by 10k AT rows.
 			Col(c.KeyStr("list")).Size(Px(200), Px(200)).ScrollState(sc, ScrollOpts{Axes: ScrollVertical}).Access(Access{
-				Role:  geom.RoleList,
+				Role:  input.RoleList,
 				Label: "Huge List",
 			}).AccessVirtual(prov).Body(func() {
 				for i := 0; i < 10; i++ {
@@ -322,7 +322,7 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 	for _, n := range tree.Nodes {
 		if n.ID == uint64(btnID) {
 			foundBtn = true
-			if n.Role != geom.RoleButton || n.Label != "Toggle Panel" {
+			if n.Role != input.RoleButton || n.Label != "Toggle Panel" {
 				t.Fatalf("btn access node mismatch: %+v", n)
 			}
 			if len(n.Controls) != 1 || n.Controls[0] != uint64(panelID) {
@@ -338,21 +338,21 @@ func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
 	}
 
 	listID := v.keyToNode[cKeyStr(v, "list")]
-	tv.SendEvent(geom.SurfaceEvent{
-		Kind:   geom.AccessAction,
+	tv.SendEvent(input.SurfaceEvent{
+		Kind:   input.AccessAction,
 		ID:     virtualAccessID(listID, 5000),
-		Action: geom.AccessPress,
+		Action: input.AccessPress,
 	})
 	if prov.clickedRow != 5000 {
 		t.Fatalf("virtual AccessAction clickedRow = %d, want 5000", prov.clickedRow)
 	}
 
 	// Real node AccessFocus & AccessPress dispatch.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.AccessAction, ID: uint64(btnID), Action: geom.AccessFocus})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: uint64(btnID), Action: input.AccessFocus})
 	if !v.IsFocused(btnKey) {
 		t.Fatal("expected AccessFocus action to focus btnKey")
 	}
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.AccessAction, ID: uint64(btnID), Action: geom.AccessPress})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: uint64(btnID), Action: input.AccessPress})
 	if btnClicks != 1 {
 		t.Fatalf("expected AccessPress action to invoke OnClick, btnClicks=%d", btnClicks)
 	}

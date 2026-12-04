@@ -5,7 +5,7 @@ import (
 	"sync"
 
 	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/geom"
+
 	"github.com/ekesti/etch/gfx/scene"
 )
 
@@ -63,6 +63,6 @@ type Renderer interface {
 	Render(plan *scene.FramePlan, res Resources) (FrameStats, error)
 	Present() error
 	Resize(width, height int, scale float32) error
-	SetResidency(tier geom.ResidencyTier)
+	SetResidency(tier ResidencyTier)
 	Destroy()
 }

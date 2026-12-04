@@ -1,26 +1,26 @@
 package driver
 
-import "github.com/ekesti/etch/gfx/geom"
+import "github.com/ekesti/etch/gfx/scene"
 
 type (
-	CompositorLayerKind  = geom.CompositorLayerKind
-	CompositorLayerFlags = geom.CompositorLayerFlags
-	CompositorLayer      = geom.CompositorLayer
-	CompositorHost       = geom.CompositorHost
-	CompositorState      = geom.CompositorState
+	CompositorLayerKind  = scene.CompositorLayerKind
+	CompositorLayerFlags = scene.CompositorLayerFlags
+	CompositorLayer      = scene.CompositorLayer
+	CompositorHost       = scene.CompositorHost
+	CompositorState      = scene.CompositorState
 )
 
 const (
-	CompositorVibrancy   = geom.CompositorVibrancy
-	CompositorNativeView = geom.CompositorNativeView
-	CompositorVideo      = geom.CompositorVideo
-	CompositorIdleAnim   = geom.CompositorIdleAnim
+	CompositorVibrancy   = scene.CompositorVibrancy
+	CompositorNativeView = scene.CompositorNativeView
+	CompositorVideo      = scene.CompositorVideo
+	CompositorIdleAnim   = scene.CompositorIdleAnim
 
-	CompositorFlagClipped     = geom.CompositorFlagClipped
-	CompositorFlagInteractive = geom.CompositorFlagInteractive
-	CompositorFlagOpaque      = geom.CompositorFlagOpaque
-	CompositorFlagRounded     = geom.CompositorFlagRounded
+	CompositorFlagClipped     = scene.CompositorFlagClipped
+	CompositorFlagInteractive = scene.CompositorFlagInteractive
+	CompositorFlagOpaque      = scene.CompositorFlagOpaque
+	CompositorFlagRounded     = scene.CompositorFlagRounded
 )
 
 // CompositorLayersEqual reports whether a and b describe identical layer lists.
-func CompositorLayersEqual(a, b []CompositorLayer) bool { return geom.CompositorLayersEqual(a, b) }
+func CompositorLayersEqual(a, b []CompositorLayer) bool { return scene.CompositorLayersEqual(a, b) }

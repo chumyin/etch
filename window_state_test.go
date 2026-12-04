@@ -13,13 +13,15 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 	"github.com/ekesti/etch/internal/testutil"
 )
 
 func TestWindowState(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, windowStateFile)
-	App.SetPath(PathUserData, dir)
+	prevAppPath := host.AppPath
+	host.AppPath = func(string) (string, error) { return dir, nil }
 	delay := windowStateDelay
 	windowStateDelay = 20 * time.Millisecond
 	forget := func() {
@@ -32,7 +34,7 @@ func TestWindowState(t *testing.T) {
 	// Runs once the test's windows closed and wrote their states in dir.
 	t.Cleanup(func() {
 		onMain(forget)
-		App.SetPath(PathUserData, "")
+		host.AppPath = prevAppPath
 		windowStateDelay = delay
 	})
 	saved := func() map[string]WindowState {
@@ -159,7 +161,8 @@ func (m *memoryStates) SaveWindowStates(states map[string]WindowState) error {
 
 func TestWindowStateStore(t *testing.T) {
 	dir := t.TempDir()
-	App.SetPath(PathUserData, dir)
+	prevAppPath := host.AppPath
+	host.AppPath = func(string) (string, error) { return dir, nil }
 	forget := func() {
 		windowStates.loaded, windowStates.byKey, windowStates.dirty, windowStates.cleared = false, nil, false, false
 	}
@@ -170,7 +173,7 @@ func TestWindowStateStore(t *testing.T) {
 	t.Cleanup(func() {
 		onMain(forget)
 		App.SetWindowStateStore(nil)
-		App.SetPath(PathUserData, "")
+		host.AppPath = prevAppPath
 		if _, err := os.Stat(filepath.Join(dir, windowStateFile)); !os.IsNotExist(err) {
 			t.Errorf("%s written with a store: %v", windowStateFile, err)
 		}
@@ -298,7 +301,7 @@ func TestClearWindowStatesOnQuit(t *testing.T) {
 // TestClearWindowStatesOnQuit: with a window whose state was saved in
 // dir, it quits, clearing the states in OnBeforeQuit.
 func clearWindowStatesOnQuit(dir string) {
-	App.SetPath(PathUserData, dir)
+	host.AppPath = func(string) (string, error) { return dir, nil }
 	App.WhenReady(func() {
 		w := NewWindow(WindowOptions{StateKey: "main", X: 10, Y: 20, Width: 500, Height: 400})
 		w.closeState()

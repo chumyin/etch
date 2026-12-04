@@ -1,11 +1,10 @@
 package ui
 
 import (
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/sys/input"
 	"testing"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
 )
 
 func TestGridTracksMinMaxSpanDenseRTLAndNested(t *testing.T) {
@@ -106,7 +105,7 @@ func TestGridTracksMinMaxSpanDenseRTLAndNested(t *testing.T) {
 	}
 
 	// Verify steady-state relayout allocates 0 heap objects.
-	tv.SetEnv(geom.Env{Dark: true}, geom.EnvDark)
+	tv.SetEnv(input.Env{Dark: true}, input.EnvDark)
 	tv.StepFrame(16 * time.Millisecond)
 	allocs := testing.AllocsPerRun(50, func() {
 		v.markNodeDirty(g1, nodeDirtyLayout|nodeDirtyCommit)

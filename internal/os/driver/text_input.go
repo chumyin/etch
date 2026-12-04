@@ -1,22 +1,24 @@
 package driver
 
-import "github.com/ekesti/etch/gfx/geom"
-
-type (
-	TextRange        = geom.TextRange
-	TextSelection    = geom.TextSelection
-	TextInputClient  = geom.TextInputClient
-	InputComposition = geom.InputComposition
-	TextContext      = geom.TextContext
+import (
+	"github.com/ekesti/etch/sys/input"
 )
 
-func UTF16Len(s string) int                                { return geom.UTF16Len(s) }
-func UTF16ByteOffset(s string, offset int) int             { return geom.UTF16ByteOffset(s, offset) }
-func NormalizeTextRange(r TextRange) TextRange             { return geom.NormalizeTextRange(r) }
-func ClientTextContext(client TextInputClient) TextContext { return geom.ClientTextContext(client) }
+type (
+	TextRange        = input.TextRange
+	TextSelection    = input.TextSelection
+	TextInputClient  = input.TextInputClient
+	InputComposition = input.InputComposition
+	TextContext      = input.TextContext
+)
+
+func UTF16Len(s string) int                                { return input.UTF16Len(s) }
+func UTF16ByteOffset(s string, offset int) int             { return input.UTF16ByteOffset(s, offset) }
+func NormalizeTextRange(r TextRange) TextRange             { return input.NormalizeTextRange(r) }
+func ClientTextContext(client TextInputClient) TextContext { return input.ClientTextContext(client) }
 func clientTextContext(client TextInputClient, before, after int) TextContext {
-	return geom.ClientTextContextWindow(client, before, after)
+	return input.ClientTextContextWindow(client, before, after)
 }
 func ClientDeleteRange(client TextInputClient, offset, count int) TextRange {
-	return geom.ClientDeleteRange(client, offset, count)
+	return input.ClientDeleteRange(client, offset, count)
 }

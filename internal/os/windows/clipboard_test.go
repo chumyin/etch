@@ -13,7 +13,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/ekesti/etch/transfer"
+	"github.com/ekesti/etch/sys/transfer"
 )
 
 func TestClipboardDIBRejectsInvalidGeometry(t *testing.T) {

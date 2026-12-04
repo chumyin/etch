@@ -7,11 +7,11 @@ package hit
 
 import (
 	"cmp"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
 )
 
 // NodeFlags configures interactive capabilities of a retained hit Region.
@@ -47,7 +47,7 @@ type Region struct {
 	Bounds     geom.RectF // layer-local DIPs
 	HitSlop    [4]float32 // optional outward hit expansion [top, right, bottom, left] in local DIPs
 	Radii      [4]float32 // optional corner radii [tl, tr, br, bl] in local DIPs
-	Cursor     geom.Cursor
+	Cursor     input.Cursor
 	Flags      NodeFlags
 	ZOrder     int32
 	Order      uint32
@@ -70,7 +70,7 @@ type hitRegionCore struct {
 	Bounds      geom.RectF // layer-local DIPs
 	HitSlop     [4]float32 // optional outward hit expansion [top, right, bottom, left] in local DIPs
 	Radii       [4]float32 // optional corner radii [tl, tr, br, bl] in local DIPs
-	Cursor      geom.Cursor
+	Cursor      input.Cursor
 	Flags       NodeFlags
 	ZOrder      int32
 	Order       uint32

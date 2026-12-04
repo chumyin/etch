@@ -1,12 +1,12 @@
 package hit
 
 import (
-	"math"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+	"math"
 )
 
 type hoverEntry struct {
@@ -32,14 +32,14 @@ func (r *Router) applyHoverFromHits(hits []Region, tbl *binding.Table, mot *moti
 		return
 	}
 	r.setHoverChain(nil, tbl, mot, res)
-	r.setCursor(res, geom.CursorDefault)
+	r.setCursor(res, input.CursorDefault)
 }
 
-func (r *Router) handlePointerMove(ev geom.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+func (r *Router) handlePointerMove(ev input.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
 	if r.capturedNode != 0 && idx != nil {
 		slop := r.policy.DragSlop
 		if slop <= 0 {
-			slop = geom.TouchSlop
+			slop = input.TouchSlop
 		}
 		if !r.dragSlop && math.Hypot(ev.X-r.downX, ev.Y-r.downY) >= slop {
 			r.dragSlop = true
@@ -64,7 +64,7 @@ func (r *Router) handlePointerMove(ev geom.SurfaceEvent, idx *Index, plan *scene
 	}
 }
 
-func (r *Router) handlePointerDown(ev geom.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+func (r *Router) handlePointerDown(ev input.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
 	if ev.Button != 0 && r.capturedNode != 0 && idx != nil {
 		if capReg, ok := idx.Find(r.capturedNode); ok && r.regionAllowed(&capReg, plan) {
 			res.Hit = capReg
@@ -81,7 +81,7 @@ func (r *Router) handlePointerDown(ev geom.SurfaceEvent, idx *Index, plan *scene
 		if ev.Button == 0 {
 			if r.modalLen > 0 {
 				r.setHoverChain(nil, tbl, mot, res)
-				r.setCursor(res, geom.CursorDefault)
+				r.setCursor(res, input.CursorDefault)
 				top := r.modals[r.modalLen-1]
 				if top.DismissOnOut && !r.policy.NoAutoModalDismiss {
 					res.DismissedModal = top.ID
@@ -126,7 +126,7 @@ func (r *Router) handlePointerDown(ev geom.SurfaceEvent, idx *Index, plan *scene
 	}
 }
 
-func (r *Router) handlePointerUp(ev geom.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+func (r *Router) handlePointerUp(ev input.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
 	if ev.Button != 0 {
 		if r.capturedNode != 0 && idx != nil {
 			if capReg, ok := idx.Find(r.capturedNode); ok && r.regionAllowed(&capReg, plan) {
@@ -169,7 +169,7 @@ func (r *Router) handlePointerUp(ev geom.SurfaceEvent, idx *Index, plan *scene.F
 	r.dragSlop = false
 }
 
-func (r *Router) handlePointerScroll(ev geom.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, mot *motion.Manager, res *RouterResult) {
+func (r *Router) handlePointerScroll(ev input.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, mot *motion.Manager, res *RouterResult) {
 	dtSec := 1.0 / 60.0
 	rawDtSec := dtSec
 	if ev.Timestamp > 0 {
@@ -184,7 +184,7 @@ func (r *Router) handlePointerScroll(ev geom.SurfaceEvent, idx *Index, plan *sce
 		r.lastScrollTime = ev.Timestamp
 	}
 	applyDt := dtSec
-	if ev.ScrollPhase == geom.ScrollPhaseEnded {
+	if ev.ScrollPhase == input.ScrollPhaseEnded {
 		applyDt = rawDtSec
 	}
 	if idx == nil {
@@ -192,9 +192,9 @@ func (r *Router) handlePointerScroll(ev geom.SurfaceEvent, idx *Index, plan *sce
 	}
 	var target Region
 	found := false
-	if r.scrollNode != 0 && (ev.ScrollPhase == geom.ScrollPhaseChanged ||
-		ev.ScrollPhase == geom.ScrollPhaseEnded ||
-		ev.ScrollPhase == geom.ScrollPhaseCancelled) {
+	if r.scrollNode != 0 && (ev.ScrollPhase == input.ScrollPhaseChanged ||
+		ev.ScrollPhase == input.ScrollPhaseEnded ||
+		ev.ScrollPhase == input.ScrollPhaseCancelled) {
 		if lockReg, ok := idx.Find(r.scrollNode); ok && r.regionAllowed(&lockReg, plan) {
 			target = lockReg
 			found = true
@@ -224,11 +224,11 @@ func (r *Router) handlePointerScroll(ev geom.SurfaceEvent, idx *Index, plan *sce
 			}
 		}
 	}
-	if (ev.ScrollPhase == geom.ScrollPhaseMayBegin || ev.ScrollPhase == geom.ScrollPhaseBegan ||
-		(ev.ScrollPhase == geom.ScrollPhaseChanged && r.scrollNode == 0)) &&
+	if (ev.ScrollPhase == input.ScrollPhaseMayBegin || ev.ScrollPhase == input.ScrollPhaseBegan ||
+		(ev.ScrollPhase == input.ScrollPhaseChanged && r.scrollNode == 0)) &&
 		found && (ev.DX != 0 || ev.DY != 0 || target.HasHandler) {
 		r.scrollNode = target.NodeID
-	} else if ev.ScrollPhase == geom.ScrollPhaseEnded || ev.ScrollPhase == geom.ScrollPhaseCancelled {
+	} else if ev.ScrollPhase == input.ScrollPhaseEnded || ev.ScrollPhase == input.ScrollPhaseCancelled {
 		r.scrollNode = 0
 	}
 	if !found {
@@ -243,12 +243,12 @@ func (r *Router) handlePointerScroll(ev geom.SurfaceEvent, idx *Index, plan *sce
 	}
 	if mot != nil {
 		applied := false
-		if target.ScrollX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
+		if target.ScrollX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
 			if mot.ApplyScrollMomentum(target.ScrollX, float32(ev.DX), ev.ScrollPhase, ev.Precise, ev.Momentum, applyDt, nil) {
 				applied = true
 			}
 		}
-		if target.ScrollY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != geom.ScrollPhaseNone) {
+		if target.ScrollY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
 			if mot.ApplyScrollMomentum(target.ScrollY, float32(ev.DY), ev.ScrollPhase, ev.Precise, ev.Momentum, applyDt, nil) {
 				applied = true
 			}
@@ -432,7 +432,7 @@ func (r *Router) clearPress(tbl *binding.Table, mot *motion.Manager, res *Router
 	res.PressChanged = true
 }
 
-func (r *Router) setCursor(res *RouterResult, c geom.Cursor) {
+func (r *Router) setCursor(res *RouterResult, c input.Cursor) {
 	res.Cursor = c
 	if r.cursor != c {
 		r.cursor = c

@@ -6,7 +6,6 @@ package engine
 import (
 	"sync"
 
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/pacing"
@@ -144,7 +143,7 @@ func (r *Runtime) SnapshotMemory(includeGoMemStats bool) probe.MemSample {
 }
 
 // SetResidency applies tier to shared AtlasPool, ImageCache, and PathCache resources.
-func (r *Runtime) SetResidency(tier geom.ResidencyTier) {
+func (r *Runtime) SetResidency(tier gpu.ResidencyTier) {
 	if r == nil {
 		return
 	}
@@ -153,9 +152,9 @@ func (r *Runtime) SetResidency(tier geom.ResidencyTier) {
 	}
 	if r.Text != nil {
 		switch tier {
-		case geom.ResidencyLowMemory:
+		case gpu.ResidencyLowMemory:
 			r.Text.TrimMemory()
-		case geom.ResidencyHidden:
+		case gpu.ResidencyHidden:
 			r.Text.ReleaseShaping()
 		}
 	}
@@ -164,9 +163,9 @@ func (r *Runtime) SetResidency(tier geom.ResidencyTier) {
 	}
 	if r.Paths != nil {
 		switch tier {
-		case geom.ResidencyLowMemory:
+		case gpu.ResidencyLowMemory:
 			r.Paths.Clear()
-		case geom.ResidencyHidden:
+		case gpu.ResidencyHidden:
 			r.Paths.Trim(r.Paths.Cap() / 4)
 		}
 	}
@@ -186,10 +185,10 @@ func (r *Runtime) SyncResidency() {
 	}
 	if len(r.surfaces) == 0 {
 		r.mu.Unlock()
-		r.SetResidency(geom.ResidencyHidden)
+		r.SetResidency(gpu.ResidencyHidden)
 		return
 	}
-	best := geom.ResidencyLowMemory
+	best := gpu.ResidencyLowMemory
 	for s := range r.surfaces {
 		if t := s.ResidencyTier(); t < best {
 			best = t
@@ -205,7 +204,7 @@ func (r *Runtime) MemoryWarning() {
 	if r == nil {
 		return
 	}
-	r.SetResidency(geom.ResidencyLowMemory)
+	r.SetResidency(gpu.ResidencyLowMemory)
 	r.mu.Lock()
 	snap := make([]*Surface, 0, len(r.surfaces))
 	for s := range r.surfaces {

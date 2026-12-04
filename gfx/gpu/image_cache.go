@@ -3,8 +3,6 @@ package gpu
 import (
 	"sync"
 	"sync/atomic"
-
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 // DefaultImageCacheBudget caps decoded image backing storage at 128 MiB.
@@ -536,7 +534,7 @@ func (c *ImageCache) TrimTo(targetBytes uint64) (evicted int, reclaimed uint64) 
 //   - Tier1B: mark cold (> 60 frames) entries volatile and trim overflow > 50% budget
 //   - Hidden: mark all unpinned entries volatile and trim to 25% budget
 //   - LowMemory: flush all unpinned entries immediately
-func (c *ImageCache) SetResidency(tier geom.ResidencyTier, curFrame uint64) (evicted int, reclaimed uint64) {
+func (c *ImageCache) SetResidency(tier ResidencyTier, curFrame uint64) (evicted int, reclaimed uint64) {
 	if curFrame == 0 {
 		curFrame = c.frame.Load()
 	}
@@ -549,10 +547,10 @@ func (c *ImageCache) SetResidency(tier geom.ResidencyTier, curFrame uint64) (evi
 	}
 
 	switch tier {
-	case geom.ResidencyActive, geom.ResidencyTier1A:
+	case ResidencyActive, ResidencyTier1A:
 		c.mu.Unlock()
 		return 0, 0
-	case geom.ResidencyTier1B:
+	case ResidencyTier1B:
 		for cur := c.tail; cur >= 0; cur = c.nodes[cur].prev {
 			e := &c.nodes[cur].entry
 			if e.Pinned == 0 && !e.Volatile && curFrame >= e.LastFrame && curFrame-e.LastFrame >= 60 {
@@ -561,7 +559,7 @@ func (c *ImageCache) SetResidency(tier geom.ResidencyTier, curFrame uint64) (evi
 			}
 		}
 		evicted, reclaimed = c.trimToLocked(c.budget/2, 0, evOut)
-	case geom.ResidencyHidden:
+	case ResidencyHidden:
 		for cur := c.tail; cur >= 0; cur = c.nodes[cur].prev {
 			e := &c.nodes[cur].entry
 			if e.Pinned == 0 && !e.Volatile {
@@ -570,7 +568,7 @@ func (c *ImageCache) SetResidency(tier geom.ResidencyTier, curFrame uint64) (evi
 			}
 		}
 		evicted, reclaimed = c.trimToLocked(c.budget/4, 0, evOut)
-	case geom.ResidencyLowMemory:
+	case ResidencyLowMemory:
 		evicted, reclaimed = c.trimToLocked(0, 0, evOut)
 	default:
 		c.mu.Unlock()

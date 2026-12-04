@@ -2,13 +2,12 @@ package ui_test
 
 import (
 	"bytes"
-	"testing"
-	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
+	"testing"
+	"time"
 )
 
 func TestTextDocumentLazy1MEdit(t *testing.T) {
@@ -105,9 +104,9 @@ func TestScrollChoreographyExprDAGAndCleanup(t *testing.T) {
 	_, _, f0 := tv.Readback()
 
 	for i := range 12 {
-		tv.SendEvent(geom.SurfaceEvent{
-			Kind: geom.PointerScroll, X: 300, Y: 300, DY: 48,
-			Precise: true, ScrollPhase: geom.ScrollPhaseChanged,
+		tv.SendEvent(input.SurfaceEvent{
+			Kind: input.PointerScroll, X: 300, Y: 300, DY: 48,
+			Precise: true, ScrollPhase: input.ScrollPhaseChanged,
 			Timestamp: time.Duration(i+1) * 8 * time.Millisecond,
 		})
 		tv.StepFrame(8 * time.Millisecond)

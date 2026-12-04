@@ -8,7 +8,7 @@ import (
 	"slices"
 
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/transfer"
+	"github.com/ekesti/etch/sys/transfer"
 )
 
 var errDragBusy = errors.New("etch: a native data drag is already active")

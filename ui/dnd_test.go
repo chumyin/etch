@@ -1,11 +1,10 @@
 package ui
 
 import (
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
 	"testing"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/transfer"
 )
 
 func TestDnDSameFrameMultiTypeNegotiationAndZeroClick(t *testing.T) {
@@ -80,18 +79,18 @@ func TestDnDSameFrameMultiTypeNegotiationAndZeroClick(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Press down on src -> no drag yet.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20})
 	if _, ok := tv.View.ActiveDrag(); ok {
 		t.Fatal("drag started before crossing threshold")
 	}
 
 	// Move across dropA onto dropB -> same-frame drag start + immediate enterB/overB with zero 1-frame lag!
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 100, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 100, Y: 20})
 	if len(log) != 1 || log[0] != "start" {
 		t.Fatalf("after move over incompatible dropA: log=%v, want [start]", log)
 	}
 
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 200, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 200, Y: 20})
 	if !activeDuringEnter {
 		t.Fatal("ActiveDrag() was not visible synchronously inside same-frame OnDragEnter")
 	}
@@ -104,7 +103,7 @@ func TestDnDSameFrameMultiTypeNegotiationAndZeroClick(t *testing.T) {
 	}
 
 	// Release over dropB -> dropB + end, NO click on src.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 200, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 200, Y: 20})
 	wantLog := []string{"start", "enterB", "overB", "dropB", "end"}
 	if !equalStringSlices(log, wantLog) {
 		t.Fatalf("log = %v, want %v", log, wantLog)
@@ -171,30 +170,30 @@ func TestDnDNativeExternalFileAndSourceUnmountCancel(t *testing.T) {
 	tv.StepFrame(0)
 
 	// External OS DataDragOver + DataDrop.
-	dEv := &geom.DataDragEvent{
+	dEv := &input.DataDragEvent{
 		Offer:   transfer.Offer{Formats: []transfer.Format{transfer.Text}, Operations: transfer.Copy},
 		Data:    transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte("from-os")))),
 		Formats: []transfer.Format{transfer.Text},
 	}
-	out := tv.SendEvent(geom.SurfaceEvent{Kind: geom.DataDragOver, X: 120, Y: 20, Drag: dEv})
+	out := tv.SendEvent(input.SurfaceEvent{Kind: input.DataDragOver, X: 120, Y: 20, Drag: dEv})
 	if !out.Consumed() || !dEv.Resolved || dEv.Operation != transfer.Copy {
 		t.Fatalf("OS DataDragOver = (out=%v, resolved=%v, op=%v)", out, dEv.Resolved, dEv.Operation)
 	}
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.DataDrop, X: 120, Y: 20, Drag: dEv})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.DataDrop, X: 120, Y: 20, Drag: dEv})
 	if osDroppedText != "from-os" {
 		t.Fatalf("osDroppedText = %q, want from-os", osDroppedText)
 	}
 
 	// External OS FileDrop.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.FileDragOver, X: 120, Y: 20, Files: []string{"/tmp/a.md"}})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.FileDrop, X: 120, Y: 20, Files: []string{"/tmp/a.md"}})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.FileDragOver, X: 120, Y: 20, Files: []string{"/tmp/a.md"}})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.FileDrop, X: 120, Y: 20, Files: []string{"/tmp/a.md"}})
 	if !equalStringSlices(filesDropped, []string{"/tmp/a.md"}) {
 		t.Fatalf("filesDropped = %v, want [/tmp/a.md]", filesDropped)
 	}
 
 	// Native DragSource starts OS drag and cancels cleanly when source unmounts mid-drag.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 30, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 20})
 	if tv.Harness.DataDrag() == nil {
 		t.Fatal("expected native StartDataDrag invoked on Surface")
 	}

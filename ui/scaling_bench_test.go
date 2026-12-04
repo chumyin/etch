@@ -2,13 +2,13 @@ package ui_test
 
 import (
 	"fmt"
-	"testing"
-	"time"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
+	"testing"
+	"time"
 )
 
 var (
@@ -50,7 +50,7 @@ func BenchmarkHitMount3000Interactive(b *testing.B) {
 	for range b.N {
 		show.Set(true)
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 
 		b.StopTimer()
 		if hitIdx.Len() != n {
@@ -58,7 +58,7 @@ func BenchmarkHitMount3000Interactive(b *testing.B) {
 		}
 		show.Set(false)
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 		if hitIdx.Len() != 0 {
 			b.Fatalf("expected 0 hit regions after reset unmount, got %d", hitIdx.Len())
 		}
@@ -95,7 +95,7 @@ func BenchmarkHitUnmount3000Interactive(b *testing.B) {
 		b.StopTimer()
 		show.Set(true)
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 		if hitIdx.Len() != n {
 			b.Fatalf("expected %d hit regions before unmount, got %d", n, hitIdx.Len())
 		}
@@ -103,7 +103,7 @@ func BenchmarkHitUnmount3000Interactive(b *testing.B) {
 
 		show.Set(false)
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 
 		b.StopTimer()
 		if hitIdx.Len() != 0 {
@@ -155,7 +155,7 @@ func BenchmarkHitMount1ModalIn10kNodes(b *testing.B) {
 	for i := range b.N {
 		showModal.Set(i&1 == 0)
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 	b.StopTimer()
 	if rootBuilds != 1 {
@@ -212,7 +212,7 @@ func BenchmarkPaintedTextRow3000ColorTick120Hz(b *testing.B) {
 			col.Set(c0)
 		}
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 	b.StopTimer()
 	if builds != 1 || layouts != 1 {
@@ -262,15 +262,15 @@ func BenchmarkPaintedRow3000ScrollPointer120Hz(b *testing.B) {
 		b.Fatalf("expected >= %d hit regions, got %d", n, hits)
 	}
 
-	scrollEv := geom.SurfaceEvent{
-		Kind:          geom.PointerScroll,
+	scrollEv := input.SurfaceEvent{
+		Kind:          input.PointerScroll,
 		X:             150,
 		Y:             200,
 		Precise:       true,
-		ScrollPhase:   geom.ScrollPhaseChanged,
+		ScrollPhase:   input.ScrollPhaseChanged,
 		RefreshPeriod: 8333333 * time.Nanosecond,
 	}
-	moveEv := geom.SurfaceEvent{Kind: geom.PointerMove, X: 150}
+	moveEv := input.SurfaceEvent{Kind: input.PointerMove, X: 150}
 
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -340,7 +340,7 @@ func BenchmarkOnLayoutHookWith3000InteractiveNodes(b *testing.B) {
 			msg.Set(s0)
 		}
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 	b.StopTimer()
 	if builds != 1 || onLayoutCalls == 0 {

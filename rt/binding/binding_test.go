@@ -1,13 +1,13 @@
 package binding
 
 import (
-	"math"
-	"testing"
-	"time"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+	"math"
+	"testing"
+	"time"
 )
 
 func TestMixPremulOklabAndLinearPreservesMidpointLightness(t *testing.T) {
@@ -358,7 +358,7 @@ func TestBindingSparse1000ZeroAllocAndExternalWake(t *testing.T) {
 
 	// Wake a single settled track externally via motion.Manager without touching Table directly.
 	mot.SetSpringTarget(sp0, 42, nil, nil)
-	mot.ApplyScroll(sc0, 18, geom.ScrollPhaseChanged, true, 0.008, nil)
+	mot.ApplyScroll(sc0, 18, input.ScrollPhaseChanged, true, 0.008, nil)
 	mot.SetSpringTarget(spOp0, 0.5, nil, nil)
 	tbl.Flush(sc, mot, now)
 

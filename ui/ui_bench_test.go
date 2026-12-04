@@ -1,14 +1,13 @@
 package ui_test
 
 import (
-	"testing"
-	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
+	"testing"
+	"time"
 )
 
 func newOffscreenBenchView(w, h float64, backend string, root func(*ui.Ctx)) (*engine.Runtime, *ui.View) {
@@ -18,10 +17,10 @@ func newOffscreenBenchView(w, h float64, backend string, root func(*ui.Ctx)) (*e
 		InitialWidth:  w,
 		InitialHeight: h,
 		InitialScale:  1,
-		InitialEnv:    geom.Env{Scale: 1, Active: true, Focused: true},
+		InitialEnv:    input.Env{Scale: 1, Active: true, Focused: true},
 	})
-	v.Surface().MarkDirty(geom.DirtyTree)
-	v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: 8 * time.Millisecond})
+	v.Surface().MarkDirty(input.DirtyTree)
+	v.Surface().StepFrame(input.SurfaceEvent{Timestamp: 8 * time.Millisecond})
 	return rt, v
 }
 
@@ -56,7 +55,7 @@ func BenchmarkReactiveColor120Hz(b *testing.B) {
 			col.Set(c0)
 		}
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 	b.StopTimer()
 	if builds != 1 {
@@ -97,7 +96,7 @@ func BenchmarkReactiveSpring100Nodes120Hz(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 	b.StopTimer()
 	if builds != 1 {
@@ -130,7 +129,7 @@ func BenchmarkTextStateLeafPatch(b *testing.B) {
 			msg.Set(s1)
 		}
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 	b.StopTimer()
 	if builds != 1 {
@@ -166,7 +165,7 @@ func BenchmarkSingleScopeRebuild1000Nodes(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		toggle.Set(i&1 == 0)
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 }
 
@@ -212,7 +211,7 @@ func BenchmarkFullTreeRebuild1000Nodes(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		tick.Set(i)
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 }
 
@@ -248,7 +247,7 @@ func BenchmarkRelayoutBoundary3000Rows(b *testing.B) {
 			rowMsg.Set(s1)
 		}
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 	b.StopTimer()
 	if builds != 1 {
@@ -282,7 +281,7 @@ func BenchmarkGridLayout100Cells(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		tick.Set(i)
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 }
 
@@ -307,7 +306,7 @@ func BenchmarkScrollGPUOnly3000Rows(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		st.ScrollTo(0, float32(i%1000))
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 	b.StopTimer()
 	if builds != 1 {

@@ -1,12 +1,11 @@
 package ui
 
 import (
+	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/sys/input"
 	"math/rand/v2"
 	"testing"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt/engine"
 )
 
 type taffyBenchBox struct {
@@ -161,10 +160,10 @@ func newTaffyBenchView(boxes []*taffyBenchBox, w, h float64) (*engine.Runtime, *
 		InitialWidth:  w,
 		InitialHeight: h,
 		InitialScale:  1,
-		InitialEnv:    geom.Env{Scale: 1, Active: true, Focused: true},
+		InitialEnv:    input.Env{Scale: 1, Active: true, Focused: true},
 	})
-	v.Surface().MarkDirty(geom.DirtyTree)
-	v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: 8 * time.Millisecond})
+	v.Surface().MarkDirty(input.DirtyTree)
+	v.Surface().StepFrame(input.SurfaceEvent{Timestamp: 8 * time.Millisecond})
 	return rt, v
 }
 
@@ -239,9 +238,9 @@ func BenchmarkTaffyLayoutFirstFrame(b *testing.B) {
 					InitialWidth:  1000,
 					InitialHeight: 800,
 					InitialScale:  1,
-					InitialEnv:    geom.Env{Scale: 1, Active: true, Focused: true},
+					InitialEnv:    input.Env{Scale: 1, Active: true, Focused: true},
 				})
-				v.onBuild(v.surf, geom.DirtyTree)
+				v.onBuild(v.surf, input.DirtyTree)
 				prev = v
 				b.StartTimer()
 				v.layoutAll()

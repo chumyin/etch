@@ -149,7 +149,7 @@ type FlyoutOptions struct {
 	// content, as WindowOptions.Vibrancy does behind a window's: the
 	// content draws no background where the material shows
 	// (ui.Context.Vibrancy reports it). A Popover has its own.
-	Vibrancy Vibrancy
+	Vibrancy string
 	// CornerRadius rounds the flyout's corners on macOS, in DIPs: its
 	// material and content are cut to them, and its shadow follows them.
 	// Windows 11 rounds flyouts as it rounds its menus; Linux does not.

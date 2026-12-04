@@ -1,13 +1,13 @@
 package ui
 
 import (
-	"math"
-	"testing"
-	"time"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/sys/input"
+	"math"
+	"testing"
+	"time"
 )
 
 func TestScrollGPUOnlyZeroRelayoutSnapAndScrollIntoView(t *testing.T) {
@@ -76,8 +76,8 @@ func TestScrollGPUOnlyZeroRelayoutSnapAndScrollIntoView(t *testing.T) {
 	}
 
 	// Overscroll bounce + snap back cleanly.
-	st.ApplyScroll(0, 120, geom.ScrollPhaseChanged, true, 0.016)
-	st.ApplyScroll(0, 0, geom.ScrollPhaseEnded, true, 0.016)
+	st.ApplyScroll(0, 120, input.ScrollPhaseChanged, true, 0.016)
+	st.ApplyScroll(0, 0, input.ScrollPhaseEnded, true, 0.016)
 	tv.Settle(180)
 	_, yOff := st.Offset()
 	if yOff < 0 || yOff > 80.5 || math.Mod(float64(math.Round(float64(yOff))), 40) > 1 {
@@ -169,20 +169,20 @@ func TestScrollBottomReversalSteadyFramesWithProbe(t *testing.T) {
 	ts := frameDT
 
 	// Drive downward trackpad scroll past bottom maxOffset (640 - 160 = 480).
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: 520, Precise: true, ScrollPhase: geom.ScrollPhaseBegan, Timestamp: ts, RefreshPeriod: frameDT})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 120, Y: 80, DY: 520, Precise: true, ScrollPhase: input.ScrollPhaseBegan, Timestamp: ts, RefreshPeriod: frameDT})
 	tv.StepFrame(frameDT)
 	ts += frameDT
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: 60, Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts, RefreshPeriod: frameDT})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 120, Y: 80, DY: 60, Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts, RefreshPeriod: frameDT})
 	tv.StepFrame(frameDT)
 	ts += frameDT
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: 20, Precise: true, ScrollPhase: geom.ScrollPhaseEnded, Timestamp: ts, RefreshPeriod: frameDT})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 120, Y: 80, DY: 20, Precise: true, ScrollPhase: input.ScrollPhaseEnded, Timestamp: ts, RefreshPeriod: frameDT})
 
 	// Step several bounce frames, plus an OS momentum tail pushing further out of bounds.
 	for i := 0; i < 4; i++ {
 		tv.StepFrame(frameDT)
 		_, beforeSend := st.Offset()
 		ts += frameDT
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: 6, Precise: true, Momentum: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts, RefreshPeriod: frameDT})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 120, Y: 80, DY: 6, Precise: true, Momentum: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts, RefreshPeriod: frameDT})
 		_, afterSend := st.Offset()
 		if afterSend != beforeSend {
 			t.Fatalf("momentum tail mutated offset during active bounce: %.2f -> %.2f", beforeSend, afterSend)
@@ -191,19 +191,19 @@ func TestScrollBottomReversalSteadyFramesWithProbe(t *testing.T) {
 	genBeforeReversal := tv.View.layoutGen
 
 	// Touch down lightly (MayBegin) then immediately reverse upward.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, Precise: true, ScrollPhase: geom.ScrollPhaseMayBegin, Timestamp: ts, RefreshPeriod: frameDT})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 120, Y: 80, Precise: true, ScrollPhase: input.ScrollPhaseMayBegin, Timestamp: ts, RefreshPeriod: frameDT})
 	ts += frameDT
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: -30, Precise: true, ScrollPhase: geom.ScrollPhaseBegan, Timestamp: ts, RefreshPeriod: frameDT})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 120, Y: 80, DY: -30, Precise: true, ScrollPhase: input.ScrollPhaseBegan, Timestamp: ts, RefreshPeriod: frameDT})
 	tv.StepFrame(frameDT)
 	_, yStartRev := st.Offset()
 
 	for i := 0; i < 8; i++ {
 		ts += frameDT
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: -40, Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts, RefreshPeriod: frameDT})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 120, Y: 80, DY: -40, Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts, RefreshPeriod: frameDT})
 		tv.StepFrame(frameDT)
 	}
 	ts += frameDT
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 120, Y: 80, DY: 0, Precise: true, ScrollPhase: geom.ScrollPhaseEnded, Timestamp: ts, RefreshPeriod: frameDT})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 120, Y: 80, DY: 0, Precise: true, ScrollPhase: input.ScrollPhaseEnded, Timestamp: ts, RefreshPeriod: frameDT})
 	tv.StepFrame(frameDT)
 
 	_, yEndRev := st.Offset()

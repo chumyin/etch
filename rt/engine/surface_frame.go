@@ -2,23 +2,22 @@ package engine
 
 import (
 	"errors"
-	"image"
-	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/sys/input"
+	"image"
+	"time"
 )
 
 // StepFrame executes one frame render directly against the Surface's driver.
-func (s *Surface) StepFrame(ev geom.SurfaceEvent) {
+func (s *Surface) StepFrame(ev input.SurfaceEvent) {
 	if s == nil {
 		return
 	}
-	ev.Kind = geom.SurfaceFrame
+	ev.Kind = input.SurfaceFrame
 	s.renderFrame(ev)
 }
 

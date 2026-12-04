@@ -3,18 +3,17 @@ package ui_test
 import (
 	"bytes"
 	"fmt"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt/motion"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
 )
 
 type disposeCounter struct {
@@ -484,7 +483,7 @@ func TestAuditParityCrossBackend(t *testing.T) {
 			if err := tv.AuditParity(2); err != nil {
 				t.Fatalf("%s incremental AuditParity: %v", bk, err)
 			}
-			_ = fmt.Sprint(geom.DirtyTree)
+			_ = fmt.Sprint(input.DirtyTree)
 		})
 	}
 }
@@ -623,8 +622,8 @@ func TestTransformOriginStaticAnimatedAndHitTest(t *testing.T) {
 	}
 
 	clickAt := func(x, y float64) {
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: x, Y: y})
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: x, Y: y})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y})
 	}
 
 	// Hit-test parity: click inside scaled visual bounds (170,55) hits, click at unscaled top-left (125,25) misses.

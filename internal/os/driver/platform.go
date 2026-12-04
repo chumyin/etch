@@ -8,10 +8,9 @@ package driver
 
 import (
 	"errors"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/transfer"
 )
 
 // ErrUnsupported is returned by features the current backend cannot provide.
@@ -48,8 +47,8 @@ type Size struct{ Width, Height int }
 type Rect struct{ X, Y, Width, Height int }
 
 type (
-	TitleBar = geom.TitleBar
-	Color    = geom.Color
+	TitleBar = input.TitleBar
+	Color    = input.Color
 )
 
 // Backend is implemented by every native backend.
@@ -563,7 +562,7 @@ type Window interface {
 // EmbeddedView is an embedded platform or plugin view in a window showing
 // a Surface (ViewSurface.EmbedView), under
 // the surface, which shows it where its frames are transparent.
-type EmbeddedView = geom.EmbeddedView
+type EmbeddedView = input.EmbeddedView
 
 // ViewPlacement is where the content of a surface shows an embedded view
 // (ViewSurface.PlaceViews), in DIPs relative to the surface.
@@ -931,16 +930,16 @@ type Theme interface {
 }
 
 type (
-	Preferences     = geom.Preferences
-	PointerAccuracy = geom.PointerAccuracy
-	FontRendering   = geom.FontRendering
-	NetworkStatus   = geom.NetworkStatus
+	Preferences     = input.Preferences
+	PointerAccuracy = input.PointerAccuracy
+	FontRendering   = input.FontRendering
+	NetworkStatus   = input.NetworkStatus
 )
 
 const (
-	PointerFine   = geom.PointerFine
-	PointerCoarse = geom.PointerCoarse
-	PointerNone   = geom.PointerNone
+	PointerFine   = input.PointerFine
+	PointerCoarse = input.PointerCoarse
+	PointerNone   = input.PointerNone
 )
 
 // Power reports power and session events and keeps the computer awake.

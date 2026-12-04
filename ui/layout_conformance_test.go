@@ -1,13 +1,13 @@
 package ui_test
 
 import (
-	"testing"
-	"time"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
+	"testing"
+	"time"
 )
 
 func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
@@ -102,7 +102,7 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 			tv.Resize(220, 240, 1.5)
 			tv.StepFrame(16 * time.Millisecond)
 
-			tv.SetEnv(geom.Env{RightToLeft: true}, geom.EnvRightToLeft)
+			tv.SetEnv(input.Env{RightToLeft: true}, input.EnvRightToLeft)
 			tv.StepFrame(16 * time.Millisecond)
 			// Restore scroll offset check cleanly against fresh state after RTL + Fold + resize.
 			scrollSt.ScrollTo(0, 0)

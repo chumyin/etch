@@ -1,11 +1,11 @@
 package ui
 
 import (
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
 	"testing"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/transfer"
 )
 
 func TestHitOrderReorderInsertUnhideAndTrailingModal(t *testing.T) {
@@ -63,8 +63,8 @@ func TestHitOrderReorderInsertUnhideAndTrailingModal(t *testing.T) {
 	defer tv.Close()
 
 	clickAt := func(x, y float64, ts time.Duration) {
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: x, Y: y, Button: 0, Timestamp: ts})
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: x, Y: y, Button: 0, Timestamp: ts + time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: y, Button: 0, Timestamp: ts})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: y, Button: 0, Timestamp: ts + time.Millisecond})
 	}
 
 	tv.StepFrame(0)

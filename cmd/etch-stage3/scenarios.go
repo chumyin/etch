@@ -2,11 +2,6 @@ package main
 
 import (
 	"fmt"
-	"math"
-	"strings"
-	"time"
-	"unicode/utf16"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
@@ -15,8 +10,13 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
+	"math"
+	"strings"
+	"time"
+	"unicode/utf16"
 )
 
 type headlessRunner struct {
@@ -82,7 +82,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 									ui.Box(c.KeyInt(idx)).Size(ui.Px(cardW), ui.Px(cardH)).
 										Bg(ui.StateColor(c, st)).Radius(8).
 										Border(ui.Border{Width: 1, Color: borderCol}).
-										Pad(ui.Edge{Left: 10, Top: 8}).Cursor(geom.CursorPointer).
+										Pad(ui.Edge{Left: 10, Top: 8}).Cursor(input.CursorPointer).
 										OnHover(func(entered bool) {
 											if entered {
 												st.Set(hoverCol)
@@ -110,7 +110,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 				r, col := cell/cols, cell%cols
 				px := float64(pad) + float64(col)*(float64(cardW)+gap) + float64(cardW)/2
 				py := float64(toolbarH+pad) + float64(r)*(float64(cardH)+gap) + float64(cardH)/2
-				tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: px, Y: py, Timestamp: time.Duration(i+1) * 8 * time.Millisecond})
+				tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: px, Y: py, Timestamp: time.Duration(i+1) * 8 * time.Millisecond})
 				tv.StepFrame(8 * time.Millisecond)
 			},
 			close: tv.Close,
@@ -134,7 +134,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 					ui.Box(c.KeyInt(i)).Size(ui.Px(min(cellW-12, 110)), ui.Px(min(cellH-12, 72))).
 						Pos(x, y).Translate(tw, ui.Const(0)).
 						Bg(ui.Hex(0x162033)).Radius(10).Border(ui.Border{Width: 1, Color: ui.Hex(0x38BDF8)}).
-						Pad(ui.Edge{Left: 8, Top: 8}).Cursor(geom.CursorPointer).OnClick(noopClick).
+						Pad(ui.Edge{Left: 8, Top: 8}).Cursor(input.CursorPointer).OnClick(noopClick).
 						Body(func() { ui.Text(c, pool.cards[i], text.Style{Size: 12}).Fg(textCol) })
 				}
 			})
@@ -165,7 +165,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 					Body(func() {
 						for i := range 20 {
 							ui.Box(c.KeyInt(i)).Size(ui.Fill, ui.Px(28)).Bg(ui.Hex(0x162033)).Radius(6).
-								Pad(ui.Edge{Left: 10, Top: 6}).Cursor(geom.CursorPointer).OnClick(noopClick).
+								Pad(ui.Edge{Left: 10, Top: 6}).Cursor(input.CursorPointer).OnClick(noopClick).
 								Body(func() { ui.Text(c, fmt.Sprintf("chapter_%02d.md", i+1), text.Style{Size: 12}).Fg(ui.Hex(0xCBD5E1)) })
 						}
 					})
@@ -175,7 +175,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						ui.Box(c.KeyStr("editorInput")).Size(ui.Fill, ui.Px(260)).RelayoutBoundary().
 							Bg(ui.Hex(0x162033)).Radius(8).Border(ui.Border{Width: 1, Color: ui.Hex(0x3B82F6)}).
 							Pad(ui.Edge{Left: 16, Top: 16, Right: 16, Bottom: 16}).
-							Focusable().TextInput(ime, geom.TextPurposeNormal).
+							Focusable().TextInput(ime, input.TextPurposeNormal).
 							Body(func() { ui.TextState(c, docText, text.Style{Size: 16}).Fg(fg) })
 					})
 			})
@@ -192,11 +192,11 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 			step: func(i int) {
 				switch i % 4 {
 				case 0:
-					ime.SetMarkedText(nil, "ni", geom.TextRange{Start: 2, End: 2})
+					ime.SetMarkedText(nil, "ni", input.TextRange{Start: 2, End: 2})
 				case 1:
 					ime.ReplaceText(nil, "日本語 ")
 				case 2:
-					ime.SetMarkedText(nil, "zh", geom.TextRange{Start: 2, End: 2})
+					ime.SetMarkedText(nil, "zh", input.TextRange{Start: 2, End: 2})
 				default:
 					ime.ReplaceText(nil, "abc ")
 				}
@@ -228,7 +228,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 					Body(func() {
 						ui.Row(c.KeyInt(0)).Size(ui.Px(960), ui.Px(28)).RelayoutBoundary().
 							Bg(evenBg).Radius(4).Pad(ui.Edge{Left: 12, Top: 6}).
-							Cursor(geom.CursorPointer).OnHover(hoverFn).OnClick(noopClick).
+							Cursor(input.CursorPointer).OnHover(hoverFn).OnClick(noopClick).
 							Body(func() { ui.TextState(c, row0Text, text.Style{Size: 12}).Fg(ui.Hex(0x38BDF8)) })
 						for i := 1; i < rowCount; i++ {
 							bg := evenBg
@@ -237,7 +237,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 							}
 							ui.Row(c.KeyInt(i)).Size(ui.Px(960), ui.Px(28)).
 								Bg(bg).Radius(4).Pad(ui.Edge{Left: 12, Top: 6}).
-								Cursor(geom.CursorPointer).OnHover(hoverFn).OnClick(noopClick).
+								Cursor(input.CursorPointer).OnHover(hoverFn).OnClick(noopClick).
 								Body(func() { ui.Text(c, pool.list[i], text.Style{Size: 12}).Fg(fg) })
 						}
 					})
@@ -263,11 +263,11 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 				if i&64 != 0 {
 					dy = -24.0
 				}
-				tv.SendEvent(geom.SurfaceEvent{
-					Kind: geom.PointerScroll, X: 480, Y: 360, DY: dy,
-					Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+				tv.SendEvent(input.SurfaceEvent{
+					Kind: input.PointerScroll, X: 480, Y: 360, DY: dy,
+					Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts,
 				})
-				tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 480, Y: float64(100 + (i%16)*28), Timestamp: ts})
+				tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 480, Y: float64(100 + (i%16)*28), Timestamp: ts})
 				tv.StepFrame(8 * time.Millisecond)
 			},
 			close: tv.Close,
@@ -334,7 +334,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						ui.Spacer(c)
 						for b := range 8 {
 							ui.Box(c.KeyInt(b)).Size(ui.Px(68), ui.Px(30)).Bg(ui.Hex(0x162033)).Radius(6).
-								Pad(ui.Edge{Left: 10, Top: 6}).Cursor(geom.CursorPointer).OnClick(noopClick).
+								Pad(ui.Edge{Left: 10, Top: 6}).Cursor(input.CursorPointer).OnClick(noopClick).
 								Body(func() { ui.Text(c, fmt.Sprintf("Tool %d", b+1), text.Style{Size: 12}).Fg(fg) })
 						}
 					})
@@ -344,7 +344,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						Body(func() {
 							for i := range 16 {
 								ui.Box(c.KeyInt(100+i)).Size(ui.Fill, ui.Px(26)).Bg(ui.Hex(0x162033)).Radius(5).
-									Pad(ui.Edge{Left: 8, Top: 5}).Cursor(geom.CursorPointer).OnClick(noopClick).
+									Pad(ui.Edge{Left: 8, Top: 5}).Cursor(input.CursorPointer).OnClick(noopClick).
 									Body(func() { ui.Text(c, pool.outline[i], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1)) })
 							}
 						})
@@ -408,7 +408,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 				for u := range numUnits {
 					params.Set(themeParams[u], scene.ParamEntry{Color: col})
 				}
-				tv.Harness.Surface.MarkDirty(geom.DirtyParam)
+				tv.Harness.Surface.MarkDirty(input.DirtyParam)
 				tv.StepFrame(8 * time.Millisecond)
 			},
 			close: tv.Close,
@@ -446,7 +446,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						ui.Spacer(c)
 						for b := range 6 {
 							ui.Box(c.KeyInt(9000+b)).Size(ui.Px(74), ui.Px(28)).Bg(bgRowEven).Radius(6).
-								Pad(ui.Edge{Left: 10, Top: 5}).Cursor(geom.CursorPointer).OnClick(noopClick).
+								Pad(ui.Edge{Left: 10, Top: 5}).Cursor(input.CursorPointer).OnClick(noopClick).
 								Body(func() { ui.Text(c, fmt.Sprintf("Action %d", b+1), text.Style{Size: 12}).Fg(fg) })
 						}
 					})
@@ -467,7 +467,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 											bg = bgRowOdd
 										}
 										ui.Box(c.KeyInt(idx)).Size(ui.Fill, ui.Px(24)).Bg(bg).Radius(4).
-											Pad(ui.Edge{Left: 10, Top: 4}).Cursor(geom.CursorPointer).
+											Pad(ui.Edge{Left: 10, Top: 4}).Cursor(input.CursorPointer).
 											OnHover(hoverFn).OnClick(noopClick).
 											Body(func() { ui.Text(c, pool.sidebar[idx], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1)) })
 									}
@@ -488,7 +488,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 								ui.Box(c.KeyStr("editorInput")).Size(ui.Fill, ui.Fill).RelayoutBoundary().
 									Bg(ui.Hex(0x131C2E)).Radius(8).Border(ui.Border{Width: 1, Color: ui.Hex(0x3B82F6)}).
 									Pad(ui.Edge{Left: 16, Top: 14, Right: 16, Bottom: 14}).
-									Focusable().TextInput(ime, geom.TextPurposeNormal).
+									Focusable().TextInput(ime, input.TextPurposeNormal).
 									Body(func() { ui.TextState(c, docText, text.Style{Size: 15}).Fg(fg) })
 							})
 						})
@@ -500,7 +500,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 								st := badges[i]
 								ui.Box(c.KeyInt(7000+i)).Size(ui.Fill, ui.Px(46)).Bg(ui.StateColor(c, st)).
 									Radius(6).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
-									Pad(ui.Edge{Left: 10, Top: 8}).Cursor(geom.CursorPointer).
+									Pad(ui.Edge{Left: 10, Top: 8}).Cursor(input.CursorPointer).
 									OnHover(func(entered bool) {
 										if entered {
 											st.Set(hotBadge)
@@ -528,11 +528,11 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 				ts := time.Duration(i+2) * 8 * time.Millisecond
 				switch i % 4 {
 				case 0:
-					ime.SetMarkedText(nil, "ni", geom.TextRange{Start: 2, End: 2})
+					ime.SetMarkedText(nil, "ni", input.TextRange{Start: 2, End: 2})
 				case 1:
 					ime.ReplaceText(nil, "日本語 ")
 				case 2:
-					ime.SetMarkedText(nil, "zh", geom.TextRange{Start: 2, End: 2})
+					ime.SetMarkedText(nil, "zh", input.TextRange{Start: 2, End: 2})
 				default:
 					ime.ReplaceText(nil, "func ")
 				}
@@ -541,9 +541,9 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 				}
 				docText.Set(ime.String())
 				if i&1 == 0 {
-					tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: float64(w - 120), Y: float64(100 + (i%min(cfg.Badges, 12))*54), Timestamp: ts})
+					tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: float64(w - 120), Y: float64(100 + (i%min(cfg.Badges, 12))*54), Timestamp: ts})
 				} else {
-					tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 120, Y: float64(90 + (i%16)*26), Timestamp: ts})
+					tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 120, Y: float64(90 + (i%16)*26), Timestamp: ts})
 				}
 				tv.StepFrame(8 * time.Millisecond)
 			},
@@ -582,7 +582,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 									}
 									ui.Box(c.KeyInt(idx)).Size(ui.Px(cardW), ui.Px(cardH)).
 										Bg(cardBg).Radius(12).Border(ui.Border{Width: 1, Color: borderCol}).
-										Pad(ui.Edge{Left: 12, Top: 12}).Cursor(geom.CursorPointer).OnClick(noopClick).
+										Pad(ui.Edge{Left: 12, Top: 12}).Cursor(input.CursorPointer).OnClick(noopClick).
 										Body(func() { ui.Text(c, pool.morph[idx], text.Style{Size: 13}).Fg(fg) })
 								}
 							})
@@ -603,7 +603,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 							Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 28, OffsetY: 14}).
 							Border(ui.Border{Width: 1, Color: ui.Hex(0x38BDF8)}).
 							Pad(ui.Edge{Left: 28, Top: 28, Right: 28, Bottom: 28}).Gap(14).
-							Cursor(geom.CursorPointer).OnClick(noopClick).
+							Cursor(input.CursorPointer).OnClick(noopClick).
 							Body(func() {
 								ui.Text(c, pool.morph[idx], text.Style{Size: 22}).Fg(fg)
 								ui.Text(c, "Portal + BackdropBlur + Shadow + Master Transition", text.Style{Size: 13}).Fg(ui.Hex(0x94A3B8))
@@ -671,7 +671,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 							ui.Row(c.KeyInt(id)).Size(ui.Px(float32(w-80)), ui.Px(30)).
 								Pos(0, 0).TranslateY(ySpring).Bg(bg).Radius(6).
 								Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
-								Pad(ui.Edge{Left: 12, Top: 6}).Cursor(geom.CursorPointer).OnClick(noopClick).
+								Pad(ui.Edge{Left: 12, Top: 6}).Cursor(input.CursorPointer).OnClick(noopClick).
 								Body(func() { ui.Text(c, pool.tasks[id], text.Style{Size: 12}).Fg(fg) })
 						}
 					})
@@ -737,7 +737,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						}
 						row := ui.Row(c.KeyInt(r)).Size(ui.Fill, ui.Px(28)).Radius(4).
 							Pad(ui.Edge{Left: 12, Right: 12, Top: 5}).Gap(16).
-							Cursor(geom.CursorPointer).OnHover(hoverFn).OnClick(noopClick)
+							Cursor(input.CursorPointer).OnHover(hoverFn).OnClick(noopClick)
 						if r < len(liveColor) {
 							row.RelayoutBoundary().Bg(ui.StateColor(c, liveColor[r]))
 						} else {
@@ -784,11 +784,11 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 				if i&64 != 0 {
 					dy = -18.0
 				}
-				tv.SendEvent(geom.SurfaceEvent{
-					Kind: geom.PointerScroll, X: 480, Y: 360, DY: dy,
-					Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+				tv.SendEvent(input.SurfaceEvent{
+					Kind: input.PointerScroll, X: 480, Y: 360, DY: dy,
+					Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts,
 				})
-				tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 480, Y: float64(80 + (i%16)*28), Timestamp: ts})
+				tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 480, Y: float64(80 + (i%16)*28), Timestamp: ts})
 				tv.StepFrame(8 * time.Millisecond)
 			},
 			close: tv.Close,
@@ -817,7 +817,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 							ui.Spacer(c)
 							for b := range 8 {
 								ui.Box(c.KeyInt(b)).Size(ui.Px(68), ui.Px(28)).Bg(ui.Hex(0x162033)).Radius(6).
-									Pad(ui.Edge{Left: 10, Top: 6}).Cursor(geom.CursorPointer).OnClick(noopClick).
+									Pad(ui.Edge{Left: 10, Top: 6}).Cursor(input.CursorPointer).OnClick(noopClick).
 									Body(func() { ui.Text(c, fmt.Sprintf("Tool %d", b+1), text.Style{Size: 12}).Fg(fg) })
 							}
 						})
@@ -827,7 +827,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 							Body(func() {
 								for i := range 16 {
 									ui.Box(c.KeyInt(100+i)).Size(ui.Fill, ui.Px(26)).Bg(ui.Hex(0x162033)).Radius(5).
-										Pad(ui.Edge{Left: 8, Top: 5}).Cursor(geom.CursorPointer).OnClick(noopClick).
+										Pad(ui.Edge{Left: 8, Top: 5}).Cursor(input.CursorPointer).OnClick(noopClick).
 										Body(func() { ui.Text(c, pool.outline[i], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1)) })
 								}
 							})
@@ -910,7 +910,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 				for u := range units {
 					params.Set(themeParams[u], scene.ParamEntry{Color: col})
 				}
-				tv.Harness.Surface.MarkDirty(geom.DirtyParam)
+				tv.Harness.Surface.MarkDirty(input.DirtyParam)
 				if i%30 == 0 {
 					paletteOpen.Set(!paletteOpen.Peek())
 				} else if paletteOpen.Peek() && i%3 == 0 {
@@ -930,7 +930,7 @@ type stage3IMEClient struct {
 	units    []uint16
 	selStart int
 	selEnd   int
-	marked   geom.TextRange
+	marked   input.TextRange
 	hasMark  bool
 }
 
@@ -945,22 +945,22 @@ func (c *stage3IMEClient) reset(s string) {
 	c.selStart = len(c.units)
 	c.selEnd = len(c.units)
 	c.hasMark = false
-	c.marked = geom.TextRange{}
+	c.marked = input.TextRange{}
 }
 
 func (c *stage3IMEClient) String() string  { return string(utf16.Decode(c.units)) }
 func (c *stage3IMEClient) clamp(i int) int { return max(0, min(i, len(c.units))) }
-func (c *stage3IMEClient) UnmarkText()     { c.hasMark = false; c.marked = geom.TextRange{} }
-func (c *stage3IMEClient) Selection() geom.TextSelection {
-	return geom.TextSelection{Range: geom.TextRange{Start: c.selStart, End: c.selEnd}}
+func (c *stage3IMEClient) UnmarkText()     { c.hasMark = false; c.marked = input.TextRange{} }
+func (c *stage3IMEClient) Selection() input.TextSelection {
+	return input.TextSelection{Range: input.TextRange{Start: c.selStart, End: c.selEnd}}
 }
-func (c *stage3IMEClient) MarkedRange() (geom.TextRange, bool) { return c.marked, c.hasMark }
-func (c *stage3IMEClient) TextForRange(r geom.TextRange) (string, geom.TextRange) {
+func (c *stage3IMEClient) MarkedRange() (input.TextRange, bool) { return c.marked, c.hasMark }
+func (c *stage3IMEClient) TextForRange(r input.TextRange) (string, input.TextRange) {
 	r.Start, r.End = c.clamp(min(r.Start, r.End)), c.clamp(max(r.Start, r.End))
 	return string(utf16.Decode(c.units[r.Start:r.End])), r
 }
-func (c *stage3IMEClient) ReplaceText(r *geom.TextRange, s string) {
-	rep := geom.TextRange{Start: c.selStart, End: c.selEnd}
+func (c *stage3IMEClient) ReplaceText(r *input.TextRange, s string) {
+	rep := input.TextRange{Start: c.selStart, End: c.selEnd}
 	if r != nil {
 		rep = *r
 	} else if c.hasMark {
@@ -976,10 +976,10 @@ func (c *stage3IMEClient) ReplaceText(r *geom.TextRange, s string) {
 	caret := rep.Start + len(ins)
 	c.selStart, c.selEnd = caret, caret
 	c.hasMark = false
-	c.marked = geom.TextRange{}
+	c.marked = input.TextRange{}
 }
-func (c *stage3IMEClient) SetMarkedText(r *geom.TextRange, s string, sel geom.TextRange) {
-	rep := geom.TextRange{Start: c.selStart, End: c.selEnd}
+func (c *stage3IMEClient) SetMarkedText(r *input.TextRange, s string, sel input.TextRange) {
+	rep := input.TextRange{Start: c.selStart, End: c.selEnd}
 	if r != nil {
 		rep = *r
 	} else if c.hasMark {
@@ -994,16 +994,16 @@ func (c *stage3IMEClient) SetMarkedText(r *geom.TextRange, s string, sel geom.Te
 	c.units = next
 	if len(ins) > 0 {
 		c.hasMark = true
-		c.marked = geom.TextRange{Start: rep.Start, End: rep.Start + len(ins)}
+		c.marked = input.TextRange{Start: rep.Start, End: rep.Start + len(ins)}
 	} else {
 		c.hasMark = false
-		c.marked = geom.TextRange{}
+		c.marked = input.TextRange{}
 	}
 	c.selStart = c.clamp(rep.Start + sel.Start)
 	c.selEnd = c.clamp(rep.Start + sel.End)
 }
-func (c *stage3IMEClient) BoundsForRange(r geom.TextRange) (geom.RectF, geom.TextRange, bool) {
+func (c *stage3IMEClient) BoundsForRange(r input.TextRange) (geom.RectF, input.TextRange, bool) {
 	idx := c.clamp(r.Start)
-	return geom.RectF{X: float64(idx%80) * 8, Y: 12, W: 2, H: 18}, geom.TextRange{Start: idx, End: idx}, true
+	return geom.RectF{X: float64(idx%80) * 8, Y: 12, W: 2, H: 18}, input.TextRange{Start: idx, End: idx}, true
 }
 func (c *stage3IMEClient) IndexForPoint(x, _ float64) (int, bool) { return c.clamp(int(x / 8)), true }

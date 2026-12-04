@@ -1,12 +1,12 @@
 package hit
 
 import (
-	"time"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+	"time"
 )
 
 // RouterResult summarizes L1 state changes produced by handling one SurfaceEvent.
@@ -20,7 +20,7 @@ type RouterResult struct {
 	HoverChanged   bool
 	PressChanged   bool
 	FocusChanged   bool
-	Cursor         geom.Cursor
+	Cursor         input.Cursor
 	CursorChanged  bool
 	DragExceeded   bool
 	// NeedsL2 reports whether any affected node declared HasHandler or triggered a click/focus/dismiss/fallback-scroll event.
@@ -68,7 +68,7 @@ type Router struct {
 	focusedLook    binding.LookID
 	downX, downY   float64
 	dragSlop       bool
-	cursor         geom.Cursor
+	cursor         input.Cursor
 	policy         RouterPolicy
 	hitsBuf        []Region
 }
@@ -136,9 +136,9 @@ func (r *Router) Focused() uint64 {
 }
 
 // Cursor returns the active cursor shape resolved by the router.
-func (r *Router) Cursor() geom.Cursor {
+func (r *Router) Cursor() input.Cursor {
 	if r == nil {
-		return geom.CursorDefault
+		return input.CursorDefault
 	}
 	return r.cursor
 }
@@ -185,7 +185,7 @@ func (r *Router) PushModal(scope ModalScope, tbl *binding.Table, mot *motion.Man
 	if !r.policy.NoAutoFocusClear {
 		r.SetFocus(0, 0, tbl, mot)
 	}
-	r.cursor = geom.CursorDefault
+	r.cursor = input.CursorDefault
 	return true
 }
 
@@ -266,42 +266,42 @@ func (r *Router) SetFocus(nodeID uint64, look binding.LookID, tbl *binding.Table
 }
 
 // HandleEvent processes pointer/focus lifecycle events against idx and updates Look flags.
-func (r *Router) HandleEvent(ev geom.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager) RouterResult {
+func (r *Router) HandleEvent(ev input.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager) RouterResult {
 	var res RouterResult
 	if r == nil {
 		return res
 	}
 
 	switch ev.Kind {
-	case geom.PointerMove:
+	case input.PointerMove:
 		r.handlePointerMove(ev, idx, plan, viewport, tbl, mot, &res)
 
-	case geom.PointerDown:
+	case input.PointerDown:
 		r.handlePointerDown(ev, idx, plan, viewport, tbl, mot, &res)
 
-	case geom.PointerUp:
+	case input.PointerUp:
 		r.handlePointerUp(ev, idx, plan, viewport, tbl, mot, &res)
 
-	case geom.PointerLeave:
+	case input.PointerLeave:
 		if r.capturedNode != 0 {
 			res.NeedsL2 = true
 		}
 		r.setHoverChain(nil, tbl, mot, &res)
 		if r.capturedNode == 0 {
-			r.setCursor(&res, geom.CursorDefault)
+			r.setCursor(&res, input.CursorDefault)
 		}
 
-	case geom.PointerCancel:
+	case input.PointerCancel:
 		r.clearPress(tbl, mot, &res)
 		r.capturedNode = 0
 		r.scrollNode = 0
 		r.dragSlop = false
 		res.NeedsL2 = true
 
-	case geom.PointerScroll:
+	case input.PointerScroll:
 		r.handlePointerScroll(ev, idx, plan, viewport, mot, &res)
 
-	case geom.SurfaceBlur:
+	case input.SurfaceBlur:
 		r.clearPress(tbl, mot, &res)
 		r.setHoverChain(nil, tbl, mot, &res)
 		r.capturedNode = 0
@@ -310,7 +310,7 @@ func (r *Router) HandleEvent(ev geom.SurfaceEvent, idx *Index, plan *scene.Frame
 		if !r.policy.NoAutoFocusClear && r.SetFocus(0, 0, tbl, mot) {
 			res.FocusChanged = true
 		}
-		r.setCursor(&res, geom.CursorDefault)
+		r.setCursor(&res, input.CursorDefault)
 		res.NeedsL2 = true
 	}
 	return res

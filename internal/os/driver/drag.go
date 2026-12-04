@@ -1,13 +1,13 @@
 package driver
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/transfer"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
 )
 
-const DragSessionFormat transfer.Format = geom.DragSessionFormat
+const DragSessionFormat transfer.Format = input.DragSessionFormat
 
 type (
-	DragRequest   = geom.DragRequest
-	DataDragEvent = geom.DataDragEvent
+	DragRequest   = input.DragRequest
+	DataDragEvent = input.DataDragEvent
 )

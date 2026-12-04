@@ -1,13 +1,6 @@
 package engine_test
 
 import (
-	"image"
-	"runtime"
-	"sync"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
@@ -21,7 +14,14 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/transfer"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
+	"image"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func TestSurfaceScopedDirtyAndPacingLifecycle(t *testing.T) {
@@ -618,9 +618,9 @@ func TestSurfaceAttachClosedRuntimeCleansConnAndDetachIsIdempotent(t *testing.T)
 	var nilSurf *engine.Surface
 	nilSurf.AttachContent(&content.Conn{})
 	nilSurf.AttachTarget(engine.SurfaceTarget{})
-	nilSurf.DispatchEvent(geom.SurfaceEvent{Kind: geom.PointerMove})
-	nilSurf.StepFrame(geom.SurfaceEvent{})
-	nilSurf.SetEnv(geom.Env{}, 0)
+	nilSurf.DispatchEvent(input.SurfaceEvent{Kind: input.PointerMove})
+	nilSurf.StepFrame(input.SurfaceEvent{})
+	nilSurf.SetEnv(input.Env{}, 0)
 	nilSurf.RequestFrame(probe.WakeExplicit)
 	nilSurf.EvalResidency()
 	nilSurf.MemoryWarning()
@@ -640,7 +640,7 @@ func TestSurfaceAttachClosedRuntimeCleansConnAndDetachIsIdempotent(t *testing.T)
 		Renderer:         software.NewRenderer(32, 32, 1),
 		NoResidencyTimer: true,
 		Callbacks: engine.Callbacks{
-			OnBuild: func(s *engine.Surface, dirty geom.DirtyScope) {
+			OnBuild: func(s *engine.Surface, dirty input.DirtyScope) {
 				lid, _ := s.Scene().Layers().Alloc(scene.LayerDesc{
 					Parent:  0,
 					Flags:   scene.LayerVisible | scene.LayerPromoted,
@@ -657,15 +657,15 @@ func TestSurfaceAttachClosedRuntimeCleansConnAndDetachIsIdempotent(t *testing.T)
 		InitialWidth:  32,
 		InitialHeight: 32,
 		InitialScale:  1,
-		InitialEnv:    geom.Env{Scale: 1, AccessibilityOn: true},
+		InitialEnv:    input.Env{Scale: 1, AccessibilityOn: true},
 		OnReady:       func() { readyCalled = true },
-		SyncCompositor: func([]geom.CompositorLayer) bool {
+		SyncCompositor: func([]scene.CompositorLayer) bool {
 			s2.Detach()
 			return true
 		},
 	})
-	s2.MarkDirty(geom.DirtyTree | geom.DirtyAccess)
-	s2.StepFrame(geom.SurfaceEvent{Timestamp: 16 * time.Millisecond})
+	s2.MarkDirty(input.DirtyTree | input.DirtyAccess)
+	s2.StepFrame(input.SurfaceEvent{Timestamp: 16 * time.Millisecond})
 	if readyCalled || accessCalled {
 		t.Fatalf("expected OnReady/OnAccess skipped after Detach in SyncCompositor (ready=%v access=%v)", readyCalled, accessCalled)
 	}
@@ -1309,7 +1309,7 @@ func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 	if h.Surface.ResidencyTier() != driver.ResidencyHidden {
 		t.Fatalf("expected ResidencyHidden, got %v", h.Surface.ResidencyTier())
 	}
-	h.PushEnv(content.EnvOccluded, func(e *geom.Env) {
+	h.PushEnv(content.EnvOccluded, func(e *input.Env) {
 		e.Occluded = false
 	})
 	h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
@@ -1438,7 +1438,7 @@ func TestSurfaceDrivesTextLifecycleAndEnvSync(t *testing.T) {
 	if prevChunkPrims == 0 {
 		t.Fatal("expected TextBlock primitives on initial frame")
 	}
-	h.PushEnv(content.EnvLocale, func(e *geom.Env) {
+	h.PushEnv(content.EnvLocale, func(e *input.Env) {
 		e.Locale = "ja"
 	})
 	h.StepFrame(16 * time.Millisecond)
@@ -1447,7 +1447,7 @@ func TestSurfaceDrivesTextLifecycleAndEnvSync(t *testing.T) {
 	}
 
 	// Changing font rendering syncs without error and marks DirtyLayout.
-	h.PushEnv(content.EnvFontRendering, func(e *geom.Env) {
+	h.PushEnv(content.EnvFontRendering, func(e *input.Env) {
 		e.FontRendering = driver.FontRendering{Antialias: "gray", Hinting: "slight", Subpixels: "rgb"}
 	})
 	h.StepFrame(24 * time.Millisecond)
@@ -2094,16 +2094,16 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 	}
 	defer h.Close()
 
-	h.Surface.SetCursor(geom.CursorText)
-	if got := h.Cursor(); got != geom.CursorText {
+	h.Surface.SetCursor(input.CursorText)
+	if got := h.Cursor(); got != input.CursorText {
 		t.Fatalf("Cursor = %v, want CursorText", got)
 	}
 
 	client := &testTextInputClient{}
 	wantCaret := geom.RectF{X: 12, Y: 24, W: 2, H: 18}
-	h.Surface.SetTextInput(geom.TextInputState{
+	h.Surface.SetTextInput(input.TextInputState{
 		Active:  true,
-		Purpose: geom.TextPurposeSearch,
+		Purpose: input.TextPurposeSearch,
 		Caret:   wantCaret,
 		Text:    "etch",
 		Start:   1,
@@ -2111,12 +2111,12 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 		Client:  client,
 	})
 	gotIME := h.TextInputState()
-	if !gotIME.Active || gotIME.Caret != wantCaret || gotIME.Client != client || gotIME.Purpose != geom.TextPurposeSearch {
+	if !gotIME.Active || gotIME.Caret != wantCaret || gotIME.Client != client || gotIME.Purpose != input.TextPurposeSearch {
 		t.Fatalf("TextInputState mismatch: %+v", gotIME)
 	}
 
 	var doneRes transfer.Result
-	h.Surface.StartDataDrag(geom.DragRequest{
+	h.Surface.StartDataDrag(input.DragRequest{
 		Data:       transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte("drag")))),
 		Operations: transfer.Copy | transfer.Move,
 		X:          10,
@@ -2130,7 +2130,7 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 	if doneRes.Operation != transfer.Copy || h.DataDrag() != nil {
 		t.Fatalf("FinishDataDrag mismatch: done=%+v drag=%+v", doneRes, h.DataDrag())
 	}
-	h.Surface.StartDataDrag(geom.DragRequest{Operations: transfer.Move})
+	h.Surface.StartDataDrag(input.DragRequest{Operations: transfer.Move})
 	h.Surface.CancelDataDrag()
 	if h.DataDrag() != nil {
 		t.Fatalf("CancelDataDrag did not clear drag")
@@ -2143,7 +2143,7 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 		t.Fatal("expected AccessibilityOn after SetAccessibility(true)")
 	}
 	acc := engine.NewAccessSync()
-	acc.Upsert(geom.AccessNode{ID: 1, Role: geom.RoleButton, Label: "Run"})
+	acc.Upsert(input.AccessNode{ID: 1, Role: input.RoleButton, Label: "Run"})
 	acc.Flush(h.Surface)
 	tree, _ := h.AccessTree()
 	if tree == nil || len(tree.Nodes) != 1 || tree.Nodes[0].Label != "Run" {
@@ -2176,8 +2176,8 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 		Runtime:          h.Runtime,
 		NoResidencyTimer: true,
 		Callbacks: engine.Callbacks{
-			OnEnvChanged: func(_ *engine.Surface, env geom.Env, mask geom.EnvMask) {
-				if mask&geom.EnvAccessibility != 0 {
+			OnEnvChanged: func(_ *engine.Surface, env input.Env, mask input.EnvMask) {
+				if mask&input.EnvAccessibility != 0 {
 					envChanges++
 				}
 			},
@@ -2187,7 +2187,7 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 		InitialWidth:      100,
 		InitialHeight:     100,
 		InitialScale:      1,
-		InitialEnv:        geom.Env{AccessibilityOn: true, Scale: 1},
+		InitialEnv:        input.Env{AccessibilityOn: true, Scale: 1},
 		OnShortcutCapture: func(on bool) { capEvents = append(capEvents, on) },
 	})
 	s2.SetShortcutCapture(true)
@@ -2221,7 +2221,7 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 		t.Fatal("expected LastPointerPos ok=false after PointerLeave")
 	}
 	syncTest := engine.NewAccessSync()
-	an := geom.AccessNode{ID: 7, Role: geom.RoleButton, Label: "Save", Controls: []uint64{8}}
+	an := input.AccessNode{ID: 7, Role: input.RoleButton, Label: "Save", Controls: []uint64{8}}
 	syncTest.Upsert(an)
 	engine.SetAccessSyncDirtyForTest(syncTest, false)
 	if allocs := testing.AllocsPerRun(20, func() {

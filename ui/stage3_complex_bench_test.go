@@ -2,10 +2,6 @@ package ui_test
 
 import (
 	"fmt"
-	"testing"
-	"time"
-	"unicode/utf16"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
@@ -15,8 +11,12 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
+	"testing"
+	"time"
+	"unicode/utf16"
 )
 
 var (
@@ -100,7 +100,7 @@ func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder)
 					ui.Spacer(c)
 					for b := range 6 {
 						ui.Box(c.KeyInt(9000+b)).Size(ui.Px(74), ui.Px(28)).Bg(bgRowEven).Radius(6).
-							Pad(ui.Edge{Left: 10, Top: 5}).Cursor(geom.CursorPointer).OnClick(stage3NoopClick).
+							Pad(ui.Edge{Left: 10, Top: 5}).Cursor(input.CursorPointer).OnClick(stage3NoopClick).
 							Body(func() { ui.Text(c, fmt.Sprintf("Action %d", b+1), text.Style{Size: 12}).Fg(fg) })
 					}
 				})
@@ -124,7 +124,7 @@ func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder)
 										bg = bgRowOdd
 									}
 									ui.Box(c.KeyInt(idx)).Size(ui.Fill, ui.Px(24)).Bg(bg).Radius(4).
-										Pad(ui.Edge{Left: 10, Top: 4}).Cursor(geom.CursorPointer).
+										Pad(ui.Edge{Left: 10, Top: 4}).Cursor(input.CursorPointer).
 										OnHover(hoverFn).OnClick(stage3NoopClick).
 										Body(func() {
 											ui.Text(c, stage3ComplexSidebarLabels[idx], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1))
@@ -148,7 +148,7 @@ func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder)
 							ui.Box(c.KeyStr("editorInput")).Size(ui.Fill, ui.Fill).RelayoutBoundary().
 								Bg(ui.Hex(0x131C2E)).Radius(8).Border(ui.Border{Width: 1, Color: ui.Hex(0x3B82F6)}).
 								Pad(ui.Edge{Left: 16, Top: 14, Right: 16, Bottom: 14}).
-								Focusable().TextInput(s.ime, geom.TextPurposeNormal).
+								Focusable().TextInput(s.ime, input.TextPurposeNormal).
 								Body(func() {
 									ui.TextState(c, s.docText, text.Style{Size: 15}).Fg(fg)
 								})
@@ -163,7 +163,7 @@ func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder)
 							st := s.badges[i]
 							ui.Box(c.KeyInt(7000+i)).Size(ui.Fill, ui.Px(46)).Bg(ui.StateColor(c, st)).
 								Radius(6).Border(ui.Border{Width: 1, Color: ui.Hex(0x334155)}).
-								Pad(ui.Edge{Left: 10, Top: 8}).Cursor(geom.CursorPointer).
+								Pad(ui.Edge{Left: 10, Top: 8}).Cursor(input.CursorPointer).
 								OnHover(func(entered bool) {
 									s.hovers++
 									if entered {
@@ -205,11 +205,11 @@ func (s *stage3StudioScenario) step(i int) {
 	ts := time.Duration(i+2) * 8 * time.Millisecond
 	switch i % 4 {
 	case 0:
-		s.ime.SetMarkedText(nil, "ni", geom.TextRange{Start: 2, End: 2})
+		s.ime.SetMarkedText(nil, "ni", input.TextRange{Start: 2, End: 2})
 	case 1:
 		s.ime.ReplaceText(nil, "日本語 ")
 	case 2:
-		s.ime.SetMarkedText(nil, "zh", geom.TextRange{Start: 2, End: 2})
+		s.ime.SetMarkedText(nil, "zh", input.TextRange{Start: 2, End: 2})
 	default:
 		s.ime.ReplaceText(nil, "func ")
 	}
@@ -221,9 +221,9 @@ func (s *stage3StudioScenario) step(i int) {
 	s.docText.Set(s.ime.String())
 
 	if i&1 == 0 {
-		s.tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 1160, Y: float64(100 + (i%12)*54), Timestamp: ts})
+		s.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 1160, Y: float64(100 + (i%12)*54), Timestamp: ts})
 	} else {
-		s.tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 120, Y: float64(90 + (i%16)*26), Timestamp: ts})
+		s.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 120, Y: float64(90 + (i%16)*26), Timestamp: ts})
 	}
 	s.tv.StepFrame(8 * time.Millisecond)
 }
@@ -272,7 +272,7 @@ func newStage3MorphScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 								ui.Box(c.KeyInt(idx)).Size(ui.Px(142), ui.Px(108)).
 									Bg(cardBg).Radius(12).Border(ui.Border{Width: 1, Color: borderCol}).
 									Pad(ui.Edge{Left: 12, Top: 12}).
-									Cursor(geom.CursorPointer).
+									Cursor(input.CursorPointer).
 									OnClick(stage3NoopClick).
 									Body(func() {
 										ui.Text(c, stage3ComplexMorphTitles[idx], text.Style{Size: 13}).Fg(fg)
@@ -301,7 +301,7 @@ func newStage3MorphScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 						Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.45), Blur: 28, OffsetY: 14}).
 						Border(ui.Border{Width: 1, Color: ui.Hex(0x38BDF8)}).
 						Pad(ui.Edge{Left: 28, Top: 28, Right: 28, Bottom: 28}).Gap(14).
-						Cursor(geom.CursorPointer).OnClick(stage3NoopClick).
+						Cursor(input.CursorPointer).OnClick(stage3NoopClick).
 						Body(func() {
 							ui.Text(c, stage3ComplexMorphTitles[idx], text.Style{Size: 22}).Fg(fg)
 							ui.Text(c, "Hero morph detail: Portal + BackdropBlur + Shadow + Master Transition", text.Style{Size: 13}).Fg(ui.Hex(0x94A3B8))
@@ -387,7 +387,7 @@ func newStage3AnimListScenario(tb testing.TB, backend string, rec *probe.Recorde
 						ui.Row(c.KeyInt(id)).Size(ui.Px(1100), ui.Px(30)).
 							Pos(0, 0).TranslateY(ySpring).
 							Bg(bg).Radius(6).Border(ui.Border{Width: 1, Color: ui.Hex(0x334155)}).
-							Pad(ui.Edge{Left: 12, Top: 6}).Cursor(geom.CursorPointer).OnClick(stage3NoopClick).
+							Pad(ui.Edge{Left: 12, Top: 6}).Cursor(input.CursorPointer).OnClick(stage3NoopClick).
 							Body(func() {
 								ui.Text(c, stage3ComplexTaskLabels[id], text.Style{Size: 12}).Fg(fg)
 							})
@@ -464,7 +464,7 @@ func newStage3DataGridScenario(tb testing.TB, backend string, rec *probe.Recorde
 					}
 					row := ui.Row(c.KeyInt(r)).Size(ui.Fill, ui.Px(28)).Radius(4).
 						Pad(ui.Edge{Left: 12, Right: 12, Top: 5}).Gap(16).
-						Cursor(geom.CursorPointer).OnHover(hoverFn).OnClick(stage3NoopClick)
+						Cursor(input.CursorPointer).OnHover(hoverFn).OnClick(stage3NoopClick)
 					if r < len(s.liveColor) {
 						row.RelayoutBoundary().Bg(ui.StateColor(c, s.liveColor[r]))
 					} else {
@@ -515,11 +515,11 @@ func (s *stage3DataGridScenario) step(i int) {
 	if i&64 != 0 {
 		dy = -18.0
 	}
-	s.tv.SendEvent(geom.SurfaceEvent{
-		Kind: geom.PointerScroll, X: 480, Y: 360, DY: dy,
-		Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+	s.tv.SendEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 480, Y: 360, DY: dy,
+		Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts,
 	})
-	s.tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 480, Y: float64(80 + (i%16)*28), Timestamp: ts})
+	s.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 480, Y: float64(80 + (i%16)*28), Timestamp: ts})
 	s.tv.StepFrame(8 * time.Millisecond)
 }
 
@@ -562,7 +562,7 @@ func newStage3IncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Re
 						ui.Spacer(c)
 						for b := range 8 {
 							ui.Box(c.KeyInt(b)).Size(ui.Px(68), ui.Px(28)).Bg(ui.Hex(0x1E293B)).Radius(6).
-								Pad(ui.Edge{Left: 10, Top: 6}).Cursor(geom.CursorPointer).OnClick(stage3NoopClick).
+								Pad(ui.Edge{Left: 10, Top: 6}).Cursor(input.CursorPointer).OnClick(stage3NoopClick).
 								Body(func() { ui.Text(c, fmt.Sprintf("Tool %d", b+1), text.Style{Size: 12}).Fg(fg) })
 						}
 					})
@@ -572,7 +572,7 @@ func newStage3IncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Re
 						Body(func() {
 							for i := range 16 {
 								ui.Box(c.KeyInt(100+i)).Size(ui.Fill, ui.Px(26)).Bg(ui.Hex(0x1E293B)).Radius(5).
-									Pad(ui.Edge{Left: 8, Top: 5}).Cursor(geom.CursorPointer).OnClick(stage3NoopClick).
+									Pad(ui.Edge{Left: 8, Top: 5}).Cursor(input.CursorPointer).OnClick(stage3NoopClick).
 									Body(func() { ui.Text(c, stage3OutlineLabels[i], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1)) })
 							}
 						})
@@ -661,7 +661,7 @@ func (s *stage3IncipitCanvasScenario) step(i int) {
 	for u := range stage3ComplexIncipitUnits {
 		params.Set(s.themeParams[u], scene.ParamEntry{Color: col})
 	}
-	s.tv.Harness.Surface.MarkDirty(geom.DirtyParam)
+	s.tv.Harness.Surface.MarkDirty(input.DirtyParam)
 	if i%30 == 0 {
 		s.paletteOpen.Set(!s.paletteOpen.Peek())
 	} else if s.paletteOpen.Peek() && i%3 == 0 {

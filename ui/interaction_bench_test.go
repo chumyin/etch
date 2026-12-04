@@ -1,14 +1,14 @@
 package ui_test
 
 import (
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 	"testing"
 	"time"
 	"unicode/utf16"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/transfer"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
 )
 
 type confTextClient struct {
@@ -16,19 +16,19 @@ type confTextClient struct {
 	caret int
 }
 
-func (c *confTextClient) TextForRange(r geom.TextRange) (string, geom.TextRange) {
+func (c *confTextClient) TextForRange(r input.TextRange) (string, input.TextRange) {
 	s := max(0, min(r.Start, len(c.units)))
 	e := max(s, min(r.End, len(c.units)))
-	return string(utf16.Decode(c.units[s:e])), geom.TextRange{Start: s, End: e}
+	return string(utf16.Decode(c.units[s:e])), input.TextRange{Start: s, End: e}
 }
 
-func (c *confTextClient) Selection() geom.TextSelection {
-	return geom.TextSelection{Range: geom.TextRange{Start: c.caret, End: c.caret}}
+func (c *confTextClient) Selection() input.TextSelection {
+	return input.TextSelection{Range: input.TextRange{Start: c.caret, End: c.caret}}
 }
 
-func (c *confTextClient) MarkedRange() (geom.TextRange, bool) { return geom.TextRange{}, false }
+func (c *confTextClient) MarkedRange() (input.TextRange, bool) { return input.TextRange{}, false }
 
-func (c *confTextClient) ReplaceText(r *geom.TextRange, text string) {
+func (c *confTextClient) ReplaceText(r *input.TextRange, text string) {
 	s, e := c.caret, c.caret
 	if r != nil {
 		s = max(0, min(r.Start, len(c.units)))
@@ -43,11 +43,11 @@ func (c *confTextClient) ReplaceText(r *geom.TextRange, text string) {
 	c.caret = s + len(ins)
 }
 
-func (c *confTextClient) SetMarkedText(*geom.TextRange, string, geom.TextRange) {}
-func (c *confTextClient) UnmarkText()                                           {}
-func (c *confTextClient) BoundsForRange(r geom.TextRange) (geom.RectF, geom.TextRange, bool) {
+func (c *confTextClient) SetMarkedText(*input.TextRange, string, input.TextRange) {}
+func (c *confTextClient) UnmarkText()                                             {}
+func (c *confTextClient) BoundsForRange(r input.TextRange) (geom.RectF, input.TextRange, bool) {
 	idx := max(0, min(r.Start, len(c.units)))
-	return geom.RectF{X: float64(idx * 8), Y: 2, W: 2, H: 16}, geom.TextRange{Start: idx, End: idx}, true
+	return geom.RectF{X: float64(idx * 8), Y: 2, W: 2, H: 16}, input.TextRange{Start: idx, End: idx}, true
 }
 func (c *confTextClient) IndexForPoint(x, _ float64) (int, bool) {
 	return max(0, min(int(x/8), len(c.units))), true
@@ -67,7 +67,7 @@ func TestL23VirtualClockZeroLagConformance(t *testing.T) {
 			fieldKey = c.KeyStrID("imeField")
 			ui.Box(c.KeyStr("imeField")).Size(ui.Px(180), ui.Px(28)).
 				Focusable().
-				TextInput(client, geom.TextPurposeNormal)
+				TextInput(client, input.TextPurposeNormal)
 
 			ui.Row(c).Size(ui.Fill, ui.Px(80)).Gap(12).Body(func() {
 				ui.Box(c.KeyStr("src")).Size(ui.Px(60), ui.Px(60)).
@@ -115,19 +115,19 @@ func TestL23VirtualClockZeroLagConformance(t *testing.T) {
 	if st := tv.Harness.TextInputState(); !st.Active || st.Caret.X != 24 || st.Caret.Y != 10 {
 		t.Fatalf("unexpected IME state on focus: %+v", st)
 	}
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.TextInput, Text: "!"})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: "!"})
 	if st := tv.Harness.TextInputState(); st.Text != "hi!" || st.Start != 3 {
 		t.Fatalf("expected committed TextInput 'hi!' sel=3, got %q sel=%d..%d", st.Text, st.Start, st.End)
 	}
 
 	// 2. Same-frame DnD threshold start + immediate OnDragEnter + OnDragOver in dst bounds.
 	// src center: (8+30, 8+28+8+30) = (38, 74); dst range X=[8+60+12=80 .. 160], Y=[44..104].
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 38, Y: 74})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 100, Y: 74})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 38, Y: 74})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 100, Y: 74})
 	if dragEnters != 1 || dragOvers < 1 {
 		t.Fatalf("expected zero-lag drag start+enter+over on same move, enters=%d overs=%d", dragEnters, dragOvers)
 	}
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 100, Y: 74})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 100, Y: 74})
 	if drops != 1 {
 		t.Fatalf("drops = %d, want 1", drops)
 	}
@@ -138,7 +138,7 @@ func TestL23VirtualClockZeroLagConformance(t *testing.T) {
 	if mDepth := tv.Harness.Surface.Router().ModalDepth(); mDepth != 1 {
 		t.Fatalf("ModalDepth = %d, want 1", mDepth)
 	}
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyEscape})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
 	tv.StepFrame(32 * time.Millisecond)
 	if dismissed != 1 {
 		t.Fatalf("dismissed = %d, want 1", dismissed)
@@ -158,10 +158,10 @@ func TestL23InteractiveChurn10K(t *testing.T) {
 				for i := range N {
 					h := ui.Box(c.KeyInt(i)).Size(ui.Px(20), ui.Px(4)).
 						Bg(ui.Hex(0x334455)).
-						Cursor(geom.CursorPointer)
+						Cursor(input.CursorPointer)
 					switch i % 4 {
 					case 0:
-						h.Focusable().Access(ui.Access{Role: geom.RoleButton, Label: "Btn"})
+						h.Focusable().Access(ui.Access{Role: input.RoleButton, Label: "Btn"})
 					case 1:
 						h.OnClick(func(*ui.InputEvent) {})
 					case 2:
@@ -244,7 +244,7 @@ func BenchmarkHoverSweep100Nodes(b *testing.B) {
 		}).Body(func() {
 			for i := range 100 {
 				ui.Box(c.KeyInt(i)).Size(ui.Px(10), ui.Px(100)).
-					Cursor(geom.CursorPointer).
+					Cursor(input.CursorPointer).
 					OnHover(func(bool) { hovers++ })
 			}
 		})
@@ -259,7 +259,7 @@ func BenchmarkHoverSweep100Nodes(b *testing.B) {
 		b.Fatalf("initial builds=%d layouts=%d, want 1,1", builds, layouts)
 	}
 
-	ev := geom.SurfaceEvent{Kind: geom.PointerMove, Y: 50}
+	ev := input.SurfaceEvent{Kind: input.PointerMove, Y: 50}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -300,12 +300,12 @@ func BenchmarkWheelScroll3000Rows(b *testing.B) {
 		b.Fatalf("initial builds=%d layouts=%d, want 1,1", builds, layouts)
 	}
 
-	ev := geom.SurfaceEvent{
-		Kind:          geom.PointerScroll,
+	ev := input.SurfaceEvent{
+		Kind:          input.PointerScroll,
 		X:             150,
 		Y:             300,
 		Precise:       true,
-		ScrollPhase:   geom.ScrollPhaseChanged,
+		ScrollPhase:   input.ScrollPhaseChanged,
 		RefreshPeriod: 16666667 * time.Nanosecond,
 	}
 	b.ReportAllocs()
@@ -360,7 +360,7 @@ func BenchmarkInputBubbleDepth10(b *testing.B) {
 		b.Fatalf("initial builds=%d layouts=%d, want 1,1", builds, layouts)
 	}
 
-	down := geom.SurfaceEvent{Kind: geom.PointerDown, X: 50, Y: 50}
+	down := input.SurfaceEvent{Kind: input.PointerDown, X: 50, Y: 50}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -386,7 +386,7 @@ func BenchmarkReactiveColor1000Interactive120Hz(b *testing.B) {
 			for i := range 1000 {
 				h := ui.Box(c.KeyInt(i)).Size(ui.Px(40), ui.Px(10)).
 					Focusable().
-					Cursor(geom.CursorPointer).
+					Cursor(input.CursorPointer).
 					OnClick(func(*ui.InputEvent) {})
 				if i == 0 {
 					h.Bg(ui.StateColor(c, col))
@@ -413,7 +413,7 @@ func BenchmarkReactiveColor1000Interactive120Hz(b *testing.B) {
 			col.Set(c0)
 		}
 		ts += 8 * time.Millisecond
-		v.Surface().StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		v.Surface().StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 	b.StopTimer()
 	if builds != 1 || layouts != 1 {
@@ -447,13 +447,13 @@ func BenchmarkDragMove120Hz(b *testing.B) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 140, Y: 40})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 140, Y: 40})
 	if overs == 0 {
 		b.Fatal("expected drag to be active before benchmark loop")
 	}
 
-	mv := geom.SurfaceEvent{Kind: geom.PointerMove, Y: 40}
+	mv := input.SurfaceEvent{Kind: input.PointerMove, Y: 40}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

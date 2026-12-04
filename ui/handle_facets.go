@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/sys/input"
 )
 
 // Apply applies all explicitly set properties in s onto the node.
@@ -104,7 +104,7 @@ func (h Handle) Input(inp Input) Handle {
 }
 
 // Cursor sets the pointer cursor shape shown while hovering over this node.
-func (h Handle) Cursor(cur geom.Cursor) Handle {
+func (h Handle) Cursor(cur input.Cursor) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeCursor(h.id, cur)
 	}
@@ -499,9 +499,9 @@ func (h Handle) ZOrder(z int32) Handle {
 
 // TextInput binds a native UTF-16 geom.TextInputClient (and optional purpose)
 // to this node when focused.
-func (h Handle) TextInput(client geom.TextInputClient, purpose ...geom.TextInputPurpose) Handle {
+func (h Handle) TextInput(client input.TextInputClient, purpose ...input.TextInputPurpose) Handle {
 	if h.id != 0 {
-		var p geom.TextInputPurpose
+		var p input.TextInputPurpose
 		if len(purpose) > 0 {
 			p = purpose[0]
 		}
@@ -538,7 +538,7 @@ func (h Handle) AccessVirtual(p AccessProvider) Handle {
 }
 
 // AccessLabel attaches an accessibility Role and Label without building an Access struct.
-func (h Handle) AccessLabel(role geom.AccessRole, label string) Handle {
+func (h Handle) AccessLabel(role input.AccessRole, label string) Handle {
 	if h.id != 0 {
 		h.c.v.setNodeAccess(h.id, Access{Role: role, Label: label})
 	}

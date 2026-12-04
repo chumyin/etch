@@ -150,14 +150,14 @@ func (s *Scene) emitCompositorLayers() {
 		flags := desc.CompositorFlags
 		var clipRect geom.RectF
 		if gpu.ClipTier() != ClipNone && gpu.ClipBounds[2] > 0 && gpu.ClipBounds[3] > 0 {
-			flags |= geom.CompositorFlagClipped
+			flags |= CompositorFlagClipped
 			clipRect = arrToRect(gpu.ClipBounds)
 		}
 		clipRadius := max(gpu.ClipRadii[0], gpu.ClipRadii[1], gpu.ClipRadii[2], gpu.ClipRadii[3])
 		if clipRadius > 0 {
-			flags |= geom.CompositorFlagRounded
+			flags |= CompositorFlagRounded
 		}
-		s.compLayers = append(s.compLayers, geom.CompositorLayer{
+		s.compLayers = append(s.compLayers, CompositorLayer{
 			ID:         uint32(id),
 			Kind:       desc.CompositorKind,
 			Flags:      flags,

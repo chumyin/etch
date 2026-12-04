@@ -2,17 +2,17 @@ package main
 
 import (
 	"fmt"
-	"strings"
-	"time"
-	"unicode/utf16"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
+	"strings"
+	"time"
+	"unicode/utf16"
 )
 
 type headlessRunner struct {
@@ -158,7 +158,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 							ui.Box(c.KeyStr("longEditor")).Size(ui.Px(760), ui.Hug).RelayoutBoundary().
 								Bg(bgPaper).Radius(12).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 								Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).
-								Focusable().TextInput(ime, geom.TextPurposeNormal).
+								Focusable().TextInput(ime, input.TextPurposeNormal).
 								DrawOver(func(p *paint.Painter, _ geom.RectF) {
 									p.RoundedRect(geom.RectF{X: 28, Y: 64, W: 280, H: 20}, [4]float32{3, 3, 3, 3}, paint.RGBA(0.22, 0.56, 0.96, 0.22))
 									p.FillRect(geom.RectF{X: 28, Y: 64, W: 2, H: 20}, paint.Hex(0x38BDF8))
@@ -183,11 +183,11 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 			step: func(i int) {
 				switch i % 4 {
 				case 0:
-					ime.SetMarkedText(nil, "han", geom.TextRange{Start: 3, End: 3})
+					ime.SetMarkedText(nil, "han", input.TextRange{Start: 3, End: 3})
 				case 1:
 					ime.ReplaceText(nil, "汉字")
 				case 2:
-					ime.SetMarkedText(nil, "xy", geom.TextRange{Start: 2, End: 2})
+					ime.SetMarkedText(nil, "xy", input.TextRange{Start: 2, End: 2})
 				default:
 					ime.ReplaceText(nil, "ok ")
 				}
@@ -419,9 +419,9 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 				if i&64 != 0 {
 					dy = -22.0
 				}
-				tv.SendEvent(geom.SurfaceEvent{
-					Kind: geom.PointerScroll, X: 640, Y: 400, DY: dy,
-					Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+				tv.SendEvent(input.SurfaceEvent{
+					Kind: input.PointerScroll, X: 640, Y: 400, DY: dy,
+					Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts,
 				})
 				tv.StepFrame(8 * time.Millisecond)
 			},
@@ -490,9 +490,9 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 				if i&64 != 0 {
 					dy = -24.0
 				}
-				tv.SendEvent(geom.SurfaceEvent{
-					Kind: geom.PointerScroll, X: 640, Y: 400, DY: dy,
-					Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+				tv.SendEvent(input.SurfaceEvent{
+					Kind: input.PointerScroll, X: 640, Y: 400, DY: dy,
+					Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts,
 				})
 				tv.StepFrame(8 * time.Millisecond)
 			},
@@ -545,9 +545,9 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 				if i&64 != 0 {
 					dy = -28.0
 				}
-				tv.SendEvent(geom.SurfaceEvent{
-					Kind: geom.PointerScroll, X: 640, Y: 400, DY: dy,
-					Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+				tv.SendEvent(input.SurfaceEvent{
+					Kind: input.PointerScroll, X: 640, Y: 400, DY: dy,
+					Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts,
 				})
 				tv.StepFrame(8 * time.Millisecond)
 			},
@@ -588,7 +588,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 									ui.Col(c.KeyInt(idx)).Size(ui.Px(cardW), ui.Px(cardH)).
 										Bg(bgCard).Radius(10).Border(ui.Border{Width: 1, Color: bdCard}).
 										Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(4).
-										Cursor(geom.CursorPointer).OnClick(noop).
+										Cursor(input.CursorPointer).OnClick(noop).
 										Body(func() {
 											ui.Text(c, titles[idx], text.Style{Size: 12, Weight: 600}).Fg(fg)
 											ui.Text(c, "Spatial grid + GPU pan node", text.Style{Size: 10}).Fg(muted)
@@ -624,8 +624,8 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 				}
 				panX.Set(-60 - phase*6)
 				panY.Set(-40 - phase*4)
-				tv.SendEvent(geom.SurfaceEvent{
-					Kind: geom.PointerMove, X: float64(220 + (i*37)%820), Y: float64(130 + (i*29)%540),
+				tv.SendEvent(input.SurfaceEvent{
+					Kind: input.PointerMove, X: float64(220 + (i*37)%820), Y: float64(130 + (i*29)%540),
 					Timestamp: time.Duration(i+1) * 8 * time.Millisecond,
 				})
 				tv.StepFrame(8 * time.Millisecond)
@@ -708,9 +708,9 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 				if i&64 != 0 {
 					dy = -32.0
 				}
-				tv.SendEvent(geom.SurfaceEvent{
-					Kind: geom.PointerScroll, X: 640, Y: 420, DY: dy,
-					Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+				tv.SendEvent(input.SurfaceEvent{
+					Kind: input.PointerScroll, X: 640, Y: 420, DY: dy,
+					Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts,
 				})
 				tv.StepFrame(8 * time.Millisecond)
 			},
@@ -726,7 +726,7 @@ type stage35IMEClient struct {
 	units    []uint16
 	selStart int
 	selEnd   int
-	marked   geom.TextRange
+	marked   input.TextRange
 	hasMark  bool
 }
 
@@ -741,22 +741,22 @@ func (c *stage35IMEClient) resetMid(s string) {
 	c.selStart = len(c.units) / 2
 	c.selEnd = c.selStart
 	c.hasMark = false
-	c.marked = geom.TextRange{}
+	c.marked = input.TextRange{}
 }
 
 func (c *stage35IMEClient) String() string  { return string(utf16.Decode(c.units)) }
 func (c *stage35IMEClient) clamp(i int) int { return max(0, min(i, len(c.units))) }
-func (c *stage35IMEClient) UnmarkText()     { c.hasMark = false; c.marked = geom.TextRange{} }
-func (c *stage35IMEClient) Selection() geom.TextSelection {
-	return geom.TextSelection{Range: geom.TextRange{Start: c.selStart, End: c.selEnd}}
+func (c *stage35IMEClient) UnmarkText()     { c.hasMark = false; c.marked = input.TextRange{} }
+func (c *stage35IMEClient) Selection() input.TextSelection {
+	return input.TextSelection{Range: input.TextRange{Start: c.selStart, End: c.selEnd}}
 }
-func (c *stage35IMEClient) MarkedRange() (geom.TextRange, bool) { return c.marked, c.hasMark }
-func (c *stage35IMEClient) TextForRange(r geom.TextRange) (string, geom.TextRange) {
+func (c *stage35IMEClient) MarkedRange() (input.TextRange, bool) { return c.marked, c.hasMark }
+func (c *stage35IMEClient) TextForRange(r input.TextRange) (string, input.TextRange) {
 	r.Start, r.End = c.clamp(min(r.Start, r.End)), c.clamp(max(r.Start, r.End))
 	return string(utf16.Decode(c.units[r.Start:r.End])), r
 }
-func (c *stage35IMEClient) ReplaceText(r *geom.TextRange, s string) {
-	rep := geom.TextRange{Start: c.selStart, End: c.selEnd}
+func (c *stage35IMEClient) ReplaceText(r *input.TextRange, s string) {
+	rep := input.TextRange{Start: c.selStart, End: c.selEnd}
 	if r != nil {
 		rep = *r
 	} else if c.hasMark {
@@ -772,10 +772,10 @@ func (c *stage35IMEClient) ReplaceText(r *geom.TextRange, s string) {
 	caret := rep.Start + len(ins)
 	c.selStart, c.selEnd = caret, caret
 	c.hasMark = false
-	c.marked = geom.TextRange{}
+	c.marked = input.TextRange{}
 }
-func (c *stage35IMEClient) SetMarkedText(r *geom.TextRange, s string, sel geom.TextRange) {
-	rep := geom.TextRange{Start: c.selStart, End: c.selEnd}
+func (c *stage35IMEClient) SetMarkedText(r *input.TextRange, s string, sel input.TextRange) {
+	rep := input.TextRange{Start: c.selStart, End: c.selEnd}
 	if r != nil {
 		rep = *r
 	} else if c.hasMark {
@@ -790,16 +790,16 @@ func (c *stage35IMEClient) SetMarkedText(r *geom.TextRange, s string, sel geom.T
 	c.units = next
 	if len(ins) > 0 {
 		c.hasMark = true
-		c.marked = geom.TextRange{Start: rep.Start, End: rep.Start + len(ins)}
+		c.marked = input.TextRange{Start: rep.Start, End: rep.Start + len(ins)}
 	} else {
 		c.hasMark = false
-		c.marked = geom.TextRange{}
+		c.marked = input.TextRange{}
 	}
 	c.selStart = c.clamp(rep.Start + sel.Start)
 	c.selEnd = c.clamp(rep.Start + sel.End)
 }
-func (c *stage35IMEClient) BoundsForRange(r geom.TextRange) (geom.RectF, geom.TextRange, bool) {
+func (c *stage35IMEClient) BoundsForRange(r input.TextRange) (geom.RectF, input.TextRange, bool) {
 	idx := c.clamp(r.Start)
-	return geom.RectF{X: float64(idx%80) * 8, Y: 12, W: 2, H: 18}, geom.TextRange{Start: idx, End: idx}, true
+	return geom.RectF{X: float64(idx%80) * 8, Y: 12, W: 2, H: 18}, input.TextRange{Start: idx, End: idx}, true
 }
 func (c *stage35IMEClient) IndexForPoint(x, _ float64) (int, bool) { return c.clamp(int(x / 8)), true }

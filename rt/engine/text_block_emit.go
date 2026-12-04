@@ -1,13 +1,12 @@
 package engine
 
 import (
-	"sort"
-	"unicode/utf8"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/os/driver"
+	sysinput "github.com/ekesti/etch/sys/input"
+	"sort"
+	"unicode/utf8"
 )
 
 // Sync re-shapes only if needed and patches b's retained chunks in Scene
@@ -651,14 +650,14 @@ func (b *TextBlock) appendJoinedLine(dst []scene.Primitive, line *text.Line, run
 
 // SyncIME pushes the caret geometry and selection snapshot to Surface.input().SetTextInput.
 // layerOriginX and layerOriginY specify the block's parent layer origin in surface DIPs.
-func (b *TextBlock) SyncIME(layerOriginX, layerOriginY float64, purpose geom.TextInputPurpose, active bool) {
+func (b *TextBlock) SyncIME(layerOriginX, layerOriginY float64, purpose sysinput.TextInputPurpose, active bool) {
 	b.SyncIMEWithOptions(layerOriginX, layerOriginY, purpose, active, nil, false)
 }
 
 // SyncIMEWithOptions pushes the caret geometry, selection snapshot, and optional custom
 // TextInputClient / NoInputMethod flag to Surface.input().SetTextInput.
 // layerOriginX and layerOriginY specify the block's parent layer origin in surface DIPs.
-func (b *TextBlock) SyncIMEWithOptions(layerOriginX, layerOriginY float64, purpose geom.TextInputPurpose, active bool, client geom.TextInputClient, noInputMethod bool) {
+func (b *TextBlock) SyncIMEWithOptions(layerOriginX, layerOriginY float64, purpose sysinput.TextInputPurpose, active bool, client sysinput.TextInputClient, noInputMethod bool) {
 	if b == nil || b.surf == nil {
 		return
 	}

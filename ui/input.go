@@ -1,9 +1,8 @@
 package ui
 
 import (
+	sysinput "github.com/ekesti/etch/sys/input"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 // EventPhase identifies the propagation phase of an InputEvent.
@@ -30,7 +29,7 @@ type InputEvent struct {
 	Phase       EventPhase
 	Target      NodeKey
 	Current     NodeKey
-	Kind        geom.SurfaceEventKind
+	Kind        sysinput.SurfaceEventKind
 	LocalX      float32
 	LocalY      float32
 	WindowX     float32
@@ -40,14 +39,14 @@ type InputEvent struct {
 	Button      int
 	Buttons     uint8
 	Clicks      int
-	Pointer     geom.PointerKind
-	Key         geom.Key
-	PhysicalKey geom.Key
-	Code        geom.KeyCode
-	Mods        geom.Modifiers
+	Pointer     sysinput.PointerKind
+	Key         sysinput.Key
+	PhysicalKey sysinput.Key
+	Code        sysinput.KeyCode
+	Mods        sysinput.Modifiers
 	Repeat      bool
 	Text        string
-	ScrollPhase geom.ScrollPhase
+	ScrollPhase sysinput.ScrollPhase
 	Precise     bool
 	Momentum    bool
 	Timestamp   time.Duration
@@ -140,7 +139,7 @@ type nodeInteract struct {
 	onHover          func(bool)
 	onClick          func(*InputEvent)
 	onKeyDown        func(*InputEvent)
-	cursor           geom.Cursor
+	cursor           sysinput.Cursor
 	hasCursor        bool
 	hasInput         bool
 	hasHoverFn       bool
@@ -448,7 +447,7 @@ func (v *View) setNodeInput(id NodeID, inp Input) {
 	in.syncDerivedFlags(v)
 }
 
-func (v *View) setNodeCursor(id NodeID, cur geom.Cursor) {
+func (v *View) setNodeCursor(id NodeID, cur sysinput.Cursor) {
 	in := v.allocNodeInteract(id)
 	in.cursor = cur
 	in.hasCursor = true

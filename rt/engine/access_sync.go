@@ -1,10 +1,9 @@
 package engine
 
 import (
-	"slices"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/os/driver"
+	sysinput "github.com/ekesti/etch/sys/input"
+	"slices"
 )
 
 // AccessSync incrementally synchronizes retained accessibility nodes with OS assistive
@@ -73,7 +72,7 @@ func cloneAccessNode(n driver.AccessNode) driver.AccessNode {
 }
 
 // Upsert inserts or updates node n cleanly in place.
-func (a *AccessSync) Upsert(n geom.AccessNode) {
+func (a *AccessSync) Upsert(n sysinput.AccessNode) {
 	if a == nil || n.ID == 0 {
 		return
 	}

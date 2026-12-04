@@ -1,10 +1,9 @@
 package pacing
 
 import (
-	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/sys/input"
+	"time"
 )
 
 const (
@@ -95,14 +94,14 @@ func (p *Pacer) MotionActive() bool {
 // SampleTime returns a monotonic animation/input evaluation timestamp for ev,
 // preferring TargetPresent on paced SurfaceFrame events, then Timestamp,
 // falling back to MonotonicNow, and clamping to preserve monotonicity.
-func (p *Pacer) SampleTime(ev geom.SurfaceEvent) time.Duration {
+func (p *Pacer) SampleTime(ev input.SurfaceEvent) time.Duration {
 	return p.SampleTimeAt(ev, driver.MonotonicNow())
 }
 
 // EventTime returns the raw monotonic timestamp of ev (never clamped to a future
 // frame presentation deadline), falling back lazily to nowFn or MonotonicNow
 // only when ev.Timestamp <= 0.
-func EventTime(ev geom.SurfaceEvent, nowFn func() time.Duration) time.Duration {
+func EventTime(ev input.SurfaceEvent, nowFn func() time.Duration) time.Duration {
 	if ev.Timestamp > 0 {
 		return ev.Timestamp
 	}
@@ -115,7 +114,7 @@ func EventTime(ev geom.SurfaceEvent, nowFn func() time.Duration) time.Duration {
 // FrameSampleTime resolves a monotonic animation evaluation timestamp for a
 // SurfaceFrame event, preferring TargetPresent, then Timestamp, then fallbackNow,
 // clamping monotonically against prior animation samples.
-func (p *Pacer) FrameSampleTime(ev geom.SurfaceEvent, fallbackNow time.Duration) time.Duration {
+func (p *Pacer) FrameSampleTime(ev input.SurfaceEvent, fallbackNow time.Duration) time.Duration {
 	t := ev.TargetPresent
 	if t <= 0 {
 		t = ev.Timestamp
@@ -135,7 +134,7 @@ func (p *Pacer) FrameSampleTime(ev geom.SurfaceEvent, fallbackNow time.Duration)
 
 // SampleTimeAt resolves the event timestamp using fallbackNow if both TargetPresent
 // and Timestamp are unset, clamping monotonically against prior samples.
-func (p *Pacer) SampleTimeAt(ev geom.SurfaceEvent, fallbackNow time.Duration) time.Duration {
+func (p *Pacer) SampleTimeAt(ev input.SurfaceEvent, fallbackNow time.Duration) time.Duration {
 	return p.FrameSampleTime(ev, fallbackNow)
 }
 
@@ -143,21 +142,21 @@ func (p *Pacer) SampleTimeAt(ev geom.SurfaceEvent, fallbackNow time.Duration) ti
 // The first frame out of idle (or when uncapped) returns FrameImmediate; frames
 // following closely after a previous frame or while MotionActive is set return
 // FramePaced.
-func (p *Pacer) Request(now time.Duration) geom.FrameUrgency {
+func (p *Pacer) Request(now time.Duration) input.FrameUrgency {
 	if p.cfg.Uncapped {
-		return geom.FrameImmediate
+		return input.FrameImmediate
 	}
 	if !p.hasFrame {
-		return geom.FrameImmediate
+		return input.FrameImmediate
 	}
 	if p.motionActive {
-		return geom.FramePaced
+		return input.FramePaced
 	}
 	coldGap := p.RefreshPeriod() * time.Duration(max(p.cfg.ColdIdleFactor, 1))
 	if now-p.lastFrameAt >= coldGap {
-		return geom.FrameImmediate
+		return input.FrameImmediate
 	}
-	return geom.FramePaced
+	return input.FramePaced
 }
 
 // BeginFrame records the start of a frame at monotonic time now.

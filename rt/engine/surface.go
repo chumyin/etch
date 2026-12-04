@@ -1,12 +1,6 @@
 package engine
 
 import (
-	"image"
-	"math"
-	"sync"
-	"sync/atomic"
-	"time"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
@@ -20,17 +14,23 @@ import (
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/pacing"
 	"github.com/ekesti/etch/rt/probe"
+	sysinput "github.com/ekesti/etch/sys/input"
+	"image"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // Callbacks connects upper layers (or direct L1 callers) to Surface events,
 // animation ticks, scoped build/layout/commit hooks, and accessibility sync.
 type Callbacks struct {
-	OnEvent      func(s *Surface, ev geom.SurfaceEvent) geom.EventOutcome
-	OnEnvChanged func(s *Surface, env geom.Env, mask geom.EnvMask)
+	OnEvent      func(s *Surface, ev sysinput.SurfaceEvent) sysinput.EventOutcome
+	OnEnvChanged func(s *Surface, env sysinput.Env, mask sysinput.EnvMask)
 	OnAnimate    func(s *Surface, now time.Duration) (motionActive bool)
-	OnBuild      func(s *Surface, dirty geom.DirtyScope)
-	OnLayout     func(s *Surface, dirty geom.DirtyScope)
-	OnCommit     func(s *Surface, dirty geom.DirtyScope)
+	OnBuild      func(s *Surface, dirty sysinput.DirtyScope)
+	OnLayout     func(s *Surface, dirty sysinput.DirtyScope)
+	OnCommit     func(s *Surface, dirty sysinput.DirtyScope)
 	OnAccess     func(s *Surface)
 	OnFit        func(s *Surface) bool
 	OnDetach     func(s *Surface)
@@ -54,9 +54,9 @@ type SurfaceTarget struct {
 	input             platform.SurfaceInput
 	Post              func(func())
 	OnReady           func()
-	SyncCompositor    func([]geom.CompositorLayer) bool
+	SyncCompositor    func([]scene.CompositorLayer) bool
 	OnShortcutCapture func(bool)
-	InitialEnv        geom.Env
+	InitialEnv        sysinput.Env
 	InitialWidth      float64 // DIPs; used when host == nil
 	InitialHeight     float64 // DIPs; used when host == nil
 	InitialScale      float32 // DPI scale; used when host == nil
@@ -357,9 +357,9 @@ func (s *Surface) Viewport() image.Rectangle { return s.viewport }
 func (s *Surface) Scale() float32 { return s.scale }
 
 // Env returns the current Surface environment snapshot.
-func (s *Surface) Env() geom.Env {
+func (s *Surface) Env() sysinput.Env {
 	if s == nil {
-		return geom.Env{}
+		return sysinput.Env{}
 	}
 	return s.env
 }
@@ -624,7 +624,7 @@ func (s *Surface) Resize(widthDIP, heightDIP float64, scale float32) {
 }
 
 // SetEnv applies an updated geom.Env snapshot directly to a standalone Surface.
-func (s *Surface) SetEnv(env geom.Env, mask geom.EnvMask) {
+func (s *Surface) SetEnv(env sysinput.Env, mask sysinput.EnvMask) {
 	if s == nil {
 		return
 	}

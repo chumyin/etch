@@ -2,11 +2,6 @@ package main
 
 import (
 	"fmt"
-	"log"
-	"strings"
-	"sync"
-	"time"
-
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
@@ -15,7 +10,12 @@ import (
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
+	"log"
+	"strings"
+	"sync"
+	"time"
 )
 
 type stage35Meta struct {
@@ -280,7 +280,7 @@ func runLiveWindow(cfg stage35Config) {
 								}
 								ui.Row(c.KeyStr("nav_"+it.id)).Size(ui.Fill, ui.Px(29)).Bg(rowBg).Radius(7).
 									Border(rowBd).Pad(ui.Edge{Left: 10, Right: 8, Top: 6}).Gap(8).
-									Cursor(geom.CursorPointer).
+									Cursor(input.CursorPointer).
 									OnClick(func(*ui.InputEvent) {
 										activeTab.Set(it.id)
 										if it.id == "idle" && autoDrive.Peek() {
@@ -308,7 +308,7 @@ func runLiveWindow(cfg stage35Config) {
 							}
 							ui.Box(c.KeyStr("btnAutoDrive")).Size(ui.Fill, ui.Px(30)).Bg(drvBg).Radius(7).
 								Border(ui.Border{Width: 1, Color: bdHairline}).
-								Pad(ui.Edge{Left: 10, Top: 7}).Cursor(geom.CursorPointer).
+								Pad(ui.Edge{Left: 10, Top: 7}).Cursor(input.CursorPointer).
 								OnClick(func(*ui.InputEvent) {
 									next := !autoDrive.Peek()
 									if next && activeTab.Peek() == "idle" {
@@ -321,7 +321,7 @@ func runLiveWindow(cfg stage35Config) {
 
 							ui.Box(c.KeyStr("btnOverlay")).Size(ui.Fill, ui.Px(30)).Bg(bgCard).Radius(7).
 								Border(ui.Border{Width: 1, Color: bdHairline}).
-								Pad(ui.Edge{Left: 10, Top: 7}).Cursor(geom.CursorPointer).
+								Pad(ui.Edge{Left: 10, Top: 7}).Cursor(input.CursorPointer).
 								OnClick(func(*ui.InputEvent) {
 									next := nextOverlay(overlayState.Peek())
 									overlayState.Set(next)
@@ -345,7 +345,7 @@ func runLiveWindow(cfg stage35Config) {
 							ui.Spacer(c)
 							if cur == "theme-morph" {
 								ui.Box(c.KeyStr("btnToggleTheme")).Size(ui.Hug, ui.Px(30)).Bg(accentIndigo).Radius(7).
-									Pad(ui.Edge{Left: 12, Right: 12, Top: 7}).Cursor(geom.CursorPointer).
+									Pad(ui.Edge{Left: 12, Right: 12, Top: 7}).Cursor(input.CursorPointer).
 									OnClick(func(*ui.InputEvent) {
 										if themeTarget.Peek() == 0 {
 											themeTarget.Set(1)
@@ -356,7 +356,7 @@ func runLiveWindow(cfg stage35Config) {
 									Body(func() { ui.Text(c, "Morph Theme", text.Style{Size: 12}).Fg(fg) })
 							} else if cur == "desk-page-zoom" {
 								ui.Box(c.KeyStr("btnToggleZoom")).Size(ui.Hug, ui.Px(30)).Bg(accentIndigo).Radius(7).
-									Pad(ui.Edge{Left: 12, Right: 12, Top: 7}).Cursor(geom.CursorPointer).
+									Pad(ui.Edge{Left: 12, Right: 12, Top: 7}).Cursor(input.CursorPointer).
 									OnClick(func(*ui.InputEvent) { zoomTarget.Set(!zoomTarget.Peek()) }).
 									Body(func() { ui.Text(c, "Toggle Desk / Page", text.Style{Size: 12}).Fg(fg) })
 							}
@@ -372,7 +372,7 @@ func runLiveWindow(cfg stage35Config) {
 									ui.Box(c.KeyStr("longEditor")).Size(ui.Px(780), ui.Hug).RelayoutBoundary().
 										Bg(bgCard).Radius(12).Border(ui.Border{Width: 1, Color: bdHairline}).
 										Pad(ui.Edge{Left: 28, Right: 28, Top: 24, Bottom: 24}).
-										Focusable().TextInput(longDocIME, geom.TextPurposeNormal).
+										Focusable().TextInput(longDocIME, input.TextPurposeNormal).
 										Body(func() { ui.TextState(c, longDocState, text.Style{Size: 15, LineHeight: 1.46}).Fg(fg) })
 								})
 
@@ -458,7 +458,9 @@ func runLiveWindow(cfg stage35Config) {
 									Blur(ui.Blur{Radius: 14, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.1}).
 									Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
 									Pad(ui.Edge{Left: 20, Right: 20, Top: 15}).
-									Body(func() { ui.Text(c, "Scroll below to stress progressive BackdropBlur pill + bottom dock", text.Style{Size: 13}).Fg(fg) })
+									Body(func() {
+										ui.Text(c, "Scroll below to stress progressive BackdropBlur pill + bottom dock", text.Style{Size: 13}).Fg(fg)
+									})
 								ui.Row(c.KeyStr("botDock")).Size(ui.Px(420), ui.Px(48)).Pos(300, 670).
 									Bg(ui.RGBA(0.07, 0.11, 0.2, 0.65)).Radius(22).Squircle(true).
 									Blur(ui.Blur{Radius: 12, Backdrop: true, Progressive: true, DirY: -1, StartFrac: 0.15}).
@@ -516,7 +518,7 @@ func runLiveWindow(cfg stage35Config) {
 									ui.Box(c.KeyStr("longEditor1M")).Size(ui.Px(780), ui.Hug).RelayoutBoundary().
 										Bg(bgCard).Radius(12).Border(ui.Border{Width: 1, Color: bdHairline}).
 										Pad(ui.Edge{Left: 28, Right: 28, Top: 24, Bottom: 24}).
-										Focusable().TextInput(oneMDocIME, geom.TextPurposeNormal).
+										Focusable().TextInput(oneMDocIME, input.TextPurposeNormal).
 										Body(func() { ui.TextState(c, oneMDocState, text.Style{Size: 15, LineHeight: 1.46}).Fg(fg) })
 								})
 
@@ -535,7 +537,7 @@ func runLiveWindow(cfg stage35Config) {
 													ui.Col(c.KeyInt(idx)).Size(ui.Px(180), ui.Px(96)).
 														Bg(bgCard).Radius(10).Border(ui.Border{Width: 1, Color: bdHairline}).
 														Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(4).
-														Cursor(geom.CursorPointer).OnClick(noop).
+														Cursor(input.CursorPointer).OnClick(noop).
 														Body(func() {
 															ui.Text(c, fmt.Sprintf("Node #%04d", idx+1), text.Style{Size: 12, Weight: 600}).Fg(fg)
 															ui.Text(c, "Spatial grid + GPU pan node", text.Style{Size: 10}).Fg(muted)
@@ -549,7 +551,9 @@ func runLiveWindow(cfg stage35Config) {
 									Blur(ui.Blur{Radius: 14, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.1}).
 									Border(ui.Border{Width: 1, Color: ui.RGBA(1, 1, 1, 0.18)}).
 									Pad(ui.Edge{Left: 18, Right: 18, Top: 14}).
-									Body(func() { ui.Text(c, "Stage 3.5 — 2,400 Card Infinite Canvas + Glass HUD", text.Style{Size: 13}).Fg(fg) })
+									Body(func() {
+										ui.Text(c, "Stage 3.5 — 2,400 Card Infinite Canvas + Glass HUD", text.Style{Size: 13}).Fg(fg)
+									})
 							})
 
 						case "scroll-choreography":

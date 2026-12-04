@@ -1,11 +1,10 @@
 package ui
 
 import (
-	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/sys/input"
+	"time"
 )
 
 type commitScrollCtx struct {
@@ -31,7 +30,7 @@ func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
 	return false
 }
 
-func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
+func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 	if v == nil || v.detached.Load() || s == nil || s.Scene() == nil {
 		return
 	}
@@ -48,7 +47,7 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 		v.lastCommitScale = curScale
 		v.fullLayoutNeeded = true
 	}
-	if v.liveDraws > 0 && (scaleChanged || (dirty&geom.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastDrawRepackEpoch)) {
+	if v.liveDraws > 0 && (scaleChanged || (dirty&input.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastDrawRepackEpoch)) {
 		v.invalidateDrawNodes()
 	}
 	if v.liveRtAnchors > 0 && scaleChanged {
@@ -56,22 +55,22 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 	}
 
 	// If only GPU param/motion/paint updated cleanly without structural/layout changes, skip arena walk.
-	if dirty&(geom.DirtyTree|geom.DirtyLayout) == 0 && !scaleChanged &&
+	if dirty&(input.DirtyTree|input.DirtyLayout) == 0 && !scaleChanged &&
 		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
-		if v.liveRtAnchors > 0 && (dirty&geom.DirtyMotion != 0 || (dirty&geom.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch)) {
+		if v.liveRtAnchors > 0 && (dirty&input.DirtyMotion != 0 || (dirty&input.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch)) {
 			v.refreshAnchorsOnMotion()
 		}
-		if v.layoutHoverCount > 0 && dirty&geom.DirtyMotion != 0 {
+		if v.layoutHoverCount > 0 && dirty&input.DirtyMotion != 0 {
 			if px, py, ok := s.LastPointerPos(); ok {
 				v.refreshLayoutHover(px, py)
 			} else if v.hasPointerPos {
 				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
 			}
 		}
-		if v.imeActive && dirty&geom.DirtyMotion != 0 {
+		if v.imeActive && dirty&input.DirtyMotion != 0 {
 			v.syncTextInput()
 		}
-		if dirty&geom.DirtyMotion != 0 && dirty&geom.DirtyAccess == 0 && s.AccessibilityOn() {
+		if dirty&input.DirtyMotion != 0 && dirty&input.DirtyAccess == 0 && s.AccessibilityOn() {
 			v.onAccess(s)
 		}
 		return
@@ -86,7 +85,7 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 				v.syncHitRegionOrders()
 			}
 			v.syncWindowedTexts(true)
-			if v.liveRtAnchors > 0 && dirty&geom.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch {
+			if v.liveRtAnchors > 0 && dirty&input.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch {
 				v.refreshAnchorsOnMotion()
 			}
 			if v.layoutHoverCount > 0 && v.hasPointerPos {
@@ -114,7 +113,7 @@ func (v *View) onCommit(s *engine.Surface, dirty geom.DirtyScope) {
 		v.syncHitRegionOrders()
 	}
 	v.syncWindowedTexts(true)
-	if v.liveRtAnchors > 0 && dirty&geom.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch {
+	if v.liveRtAnchors > 0 && dirty&input.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch {
 		v.refreshAnchorsOnMotion()
 	}
 	if v.layoutHoverCount > 0 && v.hasPointerPos {

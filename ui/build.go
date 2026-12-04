@@ -1,14 +1,14 @@
 package ui
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/sys/input"
 )
 
-func (v *View) onBuild(s *engine.Surface, dirty geom.DirtyScope) {
+func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 	if v == nil || v.detached.Load() || v.rootFn == nil {
 		return
 	}
@@ -235,7 +235,7 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	v.surf.NoteScopeRebuilt(uint32(scID), probe.ReasonDirtyScope)
 }
 
-func (v *View) onLayout(s *engine.Surface, dirty geom.DirtyScope) {
+func (v *View) onLayout(s *engine.Surface, dirty input.DirtyScope) {
 	if v == nil || v.detached.Load() {
 		return
 	}
@@ -450,7 +450,7 @@ func (v *View) enqueueColorToken(target uint64) {
 		v.pendingTokIDs = append(v.pendingTokIDs, target)
 	}
 	v.pendingMu.Unlock()
-	v.surf.MarkDirty(geom.DirtyParam)
+	v.surf.MarkDirty(input.DirtyParam)
 }
 
 func (v *View) enqueueScalar(target uint64) {
@@ -464,7 +464,7 @@ func (v *View) enqueueScalar(target uint64) {
 		v.pendingScIDs = append(v.pendingScIDs, target)
 	}
 	v.pendingMu.Unlock()
-	v.surf.MarkDirty(geom.DirtyParam | geom.DirtyMotion)
+	v.surf.MarkDirty(input.DirtyParam | input.DirtyMotion)
 }
 
 func (v *View) enqueueText(target uint64) {
@@ -478,5 +478,5 @@ func (v *View) enqueueText(target uint64) {
 		v.pendingTxtSlots = append(v.pendingTxtSlots, target)
 	}
 	v.pendingMu.Unlock()
-	v.surf.MarkDirty(geom.DirtyLayout | geom.DirtyPaint)
+	v.surf.MarkDirty(input.DirtyLayout | input.DirtyPaint)
 }

@@ -7,11 +7,13 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/ekesti/etch/internal/os/appfile"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // Window state is what WindowOptions.StateKey remembers of a window, kept
@@ -87,8 +89,15 @@ func (a *Application) windowStateStore() WindowStateStore {
 type stateFile struct{}
 
 func (stateFile) path() (string, error) {
-	dir, err := App.Path(PathUserData)
-	return filepath.Join(dir, windowStateFile), err
+	if host.AppPath != nil {
+		dir, err := host.AppPath(host.PathUserData)
+		return filepath.Join(dir, windowStateFile), err
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, App.Name(), windowStateFile), nil
 }
 
 func (f stateFile) LoadWindowStates() (map[string]WindowState, error) {

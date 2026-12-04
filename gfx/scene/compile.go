@@ -1,11 +1,9 @@
 package scene
 
 import (
+	"github.com/ekesti/etch/gfx/atlas"
 	"image"
 	"slices"
-
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 // DrawBatch flags packed in DrawBatch.Flags.
@@ -105,7 +103,7 @@ type FramePlan struct {
 	Passes            []PassNode
 	PassOps           []PassOp
 	CachedLayers      []CachedLayer
-	CompositorLayers  []geom.CompositorLayer
+	CompositorLayers  []CompositorLayer
 	DamageRects       []image.Rectangle
 	DamageUnion       image.Rectangle
 	FullDamage        bool

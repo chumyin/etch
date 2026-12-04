@@ -2,13 +2,12 @@ package text
 
 import (
 	"fmt"
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"sync"
 	"testing"
 	"unsafe"
-
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 func TestGlyphImageSize(t *testing.T) {
@@ -368,8 +367,8 @@ func TestCloseEngineAndPoolResidencyConcurrent(t *testing.T) {
 	}()
 	wg.Wait()
 
-	pool.SetResidency(geom.ResidencyHidden)
-	pool.SetResidency(geom.ResidencyLowMemory)
+	pool.SetResidency(gpu.ResidencyHidden)
+	pool.SetResidency(gpu.ResidencyLowMemory)
 	_ = pool.RepackEpoch()
 }
 

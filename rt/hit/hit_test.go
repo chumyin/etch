@@ -1,6 +1,11 @@
 package hit
 
 import (
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
 	"image"
 	"math"
 	"math/rand/v2"
@@ -8,11 +13,6 @@ import (
 	"testing"
 	"time"
 	"unsafe"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt/binding"
-	"github.com/ekesti/etch/rt/motion"
 )
 
 func TestHitIndexTransformClipAndZeroAllocSweep(t *testing.T) {
@@ -40,21 +40,21 @@ func TestHitIndexTransformClipAndZeroAllocSweep(t *testing.T) {
 		Layer:  0,
 		Flags:  FlagHoverable | FlagOpaque,
 		Bounds: geom.RectF{X: 0, Y: 0, W: 400, H: 400},
-		Cursor: geom.CursorDefault,
+		Cursor: input.CursorDefault,
 	})
 	idx.Add(Region{
 		NodeID: 2,
 		Layer:  childLayer,
 		Flags:  FlagHoverable | FlagPressable,
 		Bounds: geom.RectF{X: 0, Y: 0, W: 60, H: 60}, // maps to world [110..230, 60..180], clipped by clipLayer [100..180, 50..130] with R=20
-		Cursor: geom.CursorPointer,
+		Cursor: input.CursorPointer,
 	})
 	vp := geom.RectF{X: 0, Y: 0, W: 400, H: 400}
 	idx.Prepare(plan, vp)
 
 	// Inside child & inside clip: world (140, 90) -> hit NodeID 2.
 	reg, ok := idx.HitTest(plan, vp, 140, 90)
-	if !ok || reg.NodeID != 2 || reg.Cursor != geom.CursorPointer {
+	if !ok || reg.NodeID != 2 || reg.Cursor != input.CursorPointer {
 		t.Fatalf("expected hit NodeID 2 at (140, 90), got %+v ok=%v", reg, ok)
 	}
 	// Inside child local coords [190, 90] is OUTSIDE clipLayer [100..180] -> falls through to NodeID 1.
@@ -96,49 +96,49 @@ func TestRouterHoverPressCaptureFocusAndZeroL2Wakeup(t *testing.T) {
 		Layer:  0,
 		Look:   look,
 		Bounds: geom.RectF{X: 10, Y: 10, W: 80, H: 40},
-		Cursor: geom.CursorPointer,
+		Cursor: input.CursorPointer,
 		Flags:  FlagHoverable | FlagPressable | FlagFocusable | FlagCapturable,
 		// HasHandler == false: entire hover/press transition stays in L1!
 	})
 	idx.Prepare(plan, vp)
 
 	router := NewRouter()
-	res := router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
+	res := router.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
 	if !res.HoverChanged || res.NeedsL2 || tbl.LookFlagsOf(look)&binding.LookHovered == 0 {
 		t.Fatalf("expected LookHovered without L2 wakeup, got res=%+v flags=%v", res, tbl.LookFlagsOf(look))
 	}
 
 	// Press + drag past TouchSlop stays captured even outside node bounds.
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerDown, Button: 0, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
 	if !res.PressChanged || !res.FocusChanged || tbl.LookFlagsOf(look)&(binding.LookPressed|binding.LookFocused) != binding.LookPressed|binding.LookFocused {
 		t.Fatalf("expected LookPressed+LookFocused on down, got res=%+v flags=%v", res, tbl.LookFlagsOf(look))
 	}
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 180, Y: 180}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 180, Y: 180}, idx, plan, vp, tbl, mot)
 	if !res.HasHit || res.Hit.NodeID != 42 || !res.DragExceeded {
 		t.Fatalf("expected capture + DragExceeded outside bounds, got %+v", res)
 	}
 	// Release outside after drag slop -> no click, LookPressed cleared.
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerUp, Button: 0, X: 180, Y: 180}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: 0, X: 180, Y: 180}, idx, plan, vp, tbl, mot)
 	if res.ClickedNode != 0 || tbl.LookFlagsOf(look)&binding.LookPressed != 0 || router.Captured() != 0 {
 		t.Fatalf("expected clean release without click, got res=%+v flags=%v", res, tbl.LookFlagsOf(look))
 	}
 
 	// Blur clears Hover/Press/Focus cleanly.
-	router.HandleEvent(geom.SurfaceEvent{Kind: geom.SurfaceBlur}, idx, plan, vp, tbl, mot)
+	router.HandleEvent(input.SurfaceEvent{Kind: input.SurfaceBlur}, idx, plan, vp, tbl, mot)
 	if tbl.LookFlagsOf(look) != 0 || router.Focused() != 0 {
 		t.Fatalf("expected SurfaceBlur to clear all Look flags, got %v", tbl.LookFlagsOf(look))
 	}
 
 	// PointerUp with Canceled==true suppresses ClickedNode and clears press/capture.
-	router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerDown, Button: 0, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerUp, Button: 0, Canceled: true, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
+	router.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: 0, Canceled: true, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
 	if res.ClickedNode != 0 || router.Captured() != 0 || router.Pressed() != 0 {
 		t.Fatalf("expected Canceled PointerUp to suppress click and release capture, got %+v", res)
 	}
 
 	// Secondary button release while primary button is held preserves primary capture/press.
-	router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerDown, Button: 0, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerUp, Button: 1, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
+	router.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: 1, X: 30, Y: 25}, idx, plan, vp, tbl, mot)
 	if router.Captured() != 42 || router.Pressed() != 42 || res.ClickedNode != 0 {
 		t.Fatalf("expected secondary PointerUp not to release primary capture, got %+v captured=%d", res, router.Captured())
 	}
@@ -249,7 +249,7 @@ func TestRouterHoverChainAndOpaqueBarrier(t *testing.T) {
 		NodeID: 2,
 		Look:   btnLook,
 		Bounds: geom.RectF{X: 30, Y: 30, W: 80, H: 40},
-		Cursor: geom.CursorPointer,
+		Cursor: input.CursorPointer,
 		Flags:  FlagHoverable | FlagPressable, // non-opaque: hover propagates to parent card
 	})
 	idx.Add(Region{
@@ -264,7 +264,7 @@ func TestRouterHoverChainAndOpaqueBarrier(t *testing.T) {
 	var chain [8]uint64
 
 	// Hover child button -> both btnLook and cardLook receive LookHovered with NeedsL2=false.
-	res := router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 50, Y: 50}, idx, plan, vp, tbl, mot)
+	res := router.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 50}, idx, plan, vp, tbl, mot)
 	if !res.HoverChanged || res.NeedsL2 || router.Hovered() != 2 {
 		t.Fatalf("expected hover node 2 without L2 wakeup, got res=%+v hovered=%d", res, router.Hovered())
 	}
@@ -277,13 +277,13 @@ func TestRouterHoverChainAndOpaqueBarrier(t *testing.T) {
 	}
 
 	// Move from child button onto card area -> cardLook remains hovered without flicker.
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 20, Y: 20}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20}, idx, plan, vp, tbl, mot)
 	if !res.HoverChanged || router.Hovered() != 1 || tbl.LookFlagsOf(btnLook)&binding.LookHovered != 0 || tbl.LookFlagsOf(cardLook)&binding.LookHovered == 0 {
 		t.Fatalf("expected cardLook to remain hovered cleanly, got res=%+v card=%v btn=%v", res, tbl.LookFlagsOf(cardLook), tbl.LookFlagsOf(btnLook))
 	}
 
 	// Move onto opaque badge -> badge hovered, cardLook cleared by FlagOpaque barrier.
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 160, Y: 50}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 160, Y: 50}, idx, plan, vp, tbl, mot)
 	got = router.HoveredChain(chain[:0])
 	if len(got) != 1 || got[0] != 3 || tbl.LookFlagsOf(cardLook)&binding.LookHovered != 0 || tbl.LookFlagsOf(badgeLook)&binding.LookHovered == 0 {
 		t.Fatalf("expected FlagOpaque barrier to isolate badge [3], got chain=%v card=%v badge=%v", got, tbl.LookFlagsOf(cardLook), tbl.LookFlagsOf(badgeLook))
@@ -294,9 +294,9 @@ func TestRouterHoverChainAndOpaqueBarrier(t *testing.T) {
 	allocs := testing.AllocsPerRun(50, func() {
 		i++
 		if i&1 == 0 {
-			router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 50, Y: 50}, idx, plan, vp, tbl, mot)
+			router.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 50}, idx, plan, vp, tbl, mot)
 		} else {
-			router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 160, Y: 50}, idx, plan, vp, tbl, mot)
+			router.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 160, Y: 50}, idx, plan, vp, tbl, mot)
 		}
 	})
 	if allocs != 0 {
@@ -336,7 +336,7 @@ func TestHitPassThroughAndModalStack(t *testing.T) {
 
 	router := NewRouter()
 	// Hover background button first, then push modal -> background LookHovered clears immediately.
-	router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
+	router.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
 	if tbl.LookFlagsOf(bgLook)&binding.LookHovered == 0 {
 		t.Fatal("expected bgLook hovered before modal push")
 	}
@@ -348,18 +348,18 @@ func TestHitPassThroughAndModalStack(t *testing.T) {
 	}
 
 	// Hover & click over background button -> blocked, triggers DismissedModal == 99 without pressing NodeID 1.
-	res := router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
+	res := router.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
 	if res.HasHit || tbl.LookFlagsOf(bgLook)&binding.LookHovered != 0 {
 		t.Fatalf("expected modal to block underlying hover, got %+v", res)
 	}
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerDown, Button: 0, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
 	if res.HasHit || res.DismissedModal != 99 || !res.NeedsL2 || router.Pressed() != 0 {
 		t.Fatalf("expected outside click to report DismissedModal=99 and block press, got %+v pressed=%d", res, router.Pressed())
 	}
 
 	// Clicking modal button succeeds cleanly.
-	router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerDown, Button: 0, X: 140, Y: 60}, idx, plan, vp, tbl, mot)
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerUp, Button: 0, X: 140, Y: 60}, idx, plan, vp, tbl, mot)
+	router.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, X: 140, Y: 60}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: 0, X: 140, Y: 60}, idx, plan, vp, tbl, mot)
 	if !res.HasHit || res.ClickedNode != 10 || res.DismissedModal != 0 {
 		t.Fatalf("expected click on modal button 10, got %+v", res)
 	}
@@ -368,18 +368,18 @@ func TestHitPassThroughAndModalStack(t *testing.T) {
 	if !router.PushModal(ModalScope{ID: 100, Layer: nestedLayer, DismissOnOut: true}, tbl, mot) {
 		t.Fatal("expected nested PushModal(100) to succeed")
 	}
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerDown, Button: 0, X: 140, Y: 60}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, X: 140, Y: 60}, idx, plan, vp, tbl, mot)
 	if res.HasHit || res.DismissedModal != 100 {
 		t.Fatalf("expected nested modal 100 to block modal 99 button, got %+v", res)
 	}
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 240, Y: 60}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 240, Y: 60}, idx, plan, vp, tbl, mot)
 	if !res.HasHit || res.Hit.NodeID != 20 {
 		t.Fatalf("expected nested modal button 20 hit, got %+v", res)
 	}
 
 	// Verify 0 allocs/op on modal-blocked move.
 	allocs := testing.AllocsPerRun(50, func() {
-		router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
+		router.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
 	})
 	if allocs != 0 {
 		t.Fatalf("expected 0 allocs/op on modal-filtered Router sweep, got %v", allocs)
@@ -389,7 +389,7 @@ func TestHitPassThroughAndModalStack(t *testing.T) {
 		t.Fatalf("expected clean modal stack pops, depth=%d", router.ModalDepth())
 	}
 	// After popping both modals, underlying NodeID 1 hits again.
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 30}, idx, plan, vp, tbl, mot)
 	if !res.HasHit || res.Hit.NodeID != 1 {
 		t.Fatalf("expected NodeID 1 hit restored after PopModal, got %+v", res)
 	}
@@ -431,25 +431,25 @@ func TestRouterScrollRoutingAxisChainingAndModalBlock(t *testing.T) {
 
 	router := NewRouter()
 	// Vertical trackpad scroll over horizontal carousel chains cleanly to outer vertical feed with 0 L2 wakeups.
-	res := router.HandleEvent(geom.SurfaceEvent{
-		Kind:        geom.PointerScroll,
+	res := router.HandleEvent(input.SurfaceEvent{
+		Kind:        input.PointerScroll,
 		X:           80,
 		Y:           60,
 		DY:          -30,
 		Precise:     true,
-		ScrollPhase: geom.ScrollPhaseBegan,
+		ScrollPhase: input.ScrollPhaseBegan,
 		Timestamp:   16 * time.Millisecond,
 	}, idx, plan, vp, tbl, mot)
 	if !res.ScrollHandled || res.NeedsL2 || res.ScrollTarget != 1 {
 		t.Fatalf("expected vertical scroll to chain to feedY (1) with NeedsL2=false, got %+v", res)
 	}
-	res = router.HandleEvent(geom.SurfaceEvent{
-		Kind:        geom.PointerScroll,
+	res = router.HandleEvent(input.SurfaceEvent{
+		Kind:        input.PointerScroll,
 		X:           80,
 		Y:           60,
 		DY:          -20,
 		Precise:     true,
-		ScrollPhase: geom.ScrollPhaseEnded,
+		ScrollPhase: input.ScrollPhaseEnded,
 		Timestamp:   32 * time.Millisecond,
 	}, idx, plan, vp, tbl, mot)
 	val, ok := mot.Value(feedY)
@@ -458,8 +458,8 @@ func TestRouterScrollRoutingAxisChainingAndModalBlock(t *testing.T) {
 	}
 
 	// Horizontal wheel scroll over carousel hits NodeID 2 directly.
-	res = router.HandleEvent(geom.SurfaceEvent{
-		Kind:    geom.PointerScroll,
+	res = router.HandleEvent(input.SurfaceEvent{
+		Kind:    input.PointerScroll,
 		X:       80,
 		Y:       60,
 		DX:      15,
@@ -470,8 +470,8 @@ func TestRouterScrollRoutingAxisChainingAndModalBlock(t *testing.T) {
 	}
 
 	// HasHandler scroll area wakes L2.
-	res = router.HandleEvent(geom.SurfaceEvent{
-		Kind: geom.PointerScroll,
+	res = router.HandleEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll,
 		X:    240,
 		Y:    60,
 		DY:   10,
@@ -482,7 +482,7 @@ func TestRouterScrollRoutingAxisChainingAndModalBlock(t *testing.T) {
 
 	// Active modal blocks background scroll.
 	router.PushModal(ModalScope{ID: 77, Layer: modalLayer}, tbl, mot)
-	res = router.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 80, Y: 60, DY: -10, Precise: true, ScrollPhase: geom.ScrollPhaseChanged}, idx, plan, vp, tbl, mot)
+	res = router.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 80, Y: 60, DY: -10, Precise: true, ScrollPhase: input.ScrollPhaseChanged}, idx, plan, vp, tbl, mot)
 	if res.HasHit || res.ScrollHandled {
 		t.Fatalf("expected modal barrier to block background scroll, got %+v", res)
 	}
@@ -490,13 +490,13 @@ func TestRouterScrollRoutingAxisChainingAndModalBlock(t *testing.T) {
 
 	// Verify 0 allocs/op on pure L1 scroll routing.
 	allocs := testing.AllocsPerRun(50, func() {
-		r := router.HandleEvent(geom.SurfaceEvent{
-			Kind:        geom.PointerScroll,
+		r := router.HandleEvent(input.SurfaceEvent{
+			Kind:        input.PointerScroll,
 			X:           80,
 			Y:           60,
 			DY:          -2,
 			Precise:     true,
-			ScrollPhase: geom.ScrollPhaseChanged,
+			ScrollPhase: input.ScrollPhaseChanged,
 			Timestamp:   48 * time.Millisecond,
 		}, idx, plan, vp, tbl, mot)
 		if !r.ScrollHandled || r.NeedsL2 {
@@ -541,7 +541,7 @@ func TestHitIndexSlopAndCustomGeometry(t *testing.T) {
 		Layer:   clipLayer,
 		Bounds:  geom.RectF{X: 20, Y: 10, W: 2, H: 100},
 		HitSlop: [4]float32{0, 8, 0, 8},
-		Cursor:  geom.CursorResizeEW,
+		Cursor:  input.CursorResizeEW,
 		Flags:   FlagHoverable | FlagDraggable | FlagOpaque,
 	})
 	// Custom diamond centered at (150, 50) inside [100..200, 0..100].
@@ -557,7 +557,7 @@ func TestHitIndexSlopAndCustomGeometry(t *testing.T) {
 	// Within HitSlop inside clip -> hits divider 2.
 	for _, px := range []float32{15, 21, 29} {
 		r, ok := idx.HitTest(plan, vp, px, 50)
-		if !ok || r.NodeID != 2 || r.Cursor != geom.CursorResizeEW {
+		if !ok || r.NodeID != 2 || r.Cursor != input.CursorResizeEW {
 			t.Fatalf("expected HitSlop divider hit at x=%v, got %+v ok=%v", px, r, ok)
 		}
 	}
@@ -638,13 +638,13 @@ func TestHitIndexO1FindUpdateBoundsAndRegion(t *testing.T) {
 		NodeID: 120,
 		ZOrder: 99,
 		Bounds: geom.RectF{X: 500, Y: 300, W: 60, H: 40},
-		Cursor: geom.CursorPointer,
+		Cursor: input.CursorPointer,
 		Flags:  FlagHoverable | FlagOpaque,
 	}) {
 		t.Fatal("expected UpdateRegion(120) to succeed")
 	}
 	updated120, _ := idx.Find(120)
-	if updated120.Order != old120.Order || updated120.Cursor != geom.CursorPointer {
+	if updated120.Order != old120.Order || updated120.Cursor != input.CursorPointer {
 		t.Fatalf("unexpected UpdateRegion result: %+v (oldOrder=%d)", updated120, old120.Order)
 	}
 	if r, ok := idx.HitTest(plan, vp, 520, 320); !ok || r.NodeID != 120 {
@@ -890,16 +890,16 @@ func TestRouterHoverLeaveNestedScrollAxisLockPauseLiftAndOpacityParam(t *testing
 	r := NewRouter()
 
 	// 1. Enter handler node 3, then leave to empty space / PointerLeave -> NeedsL2 must be true on departure.
-	res := r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 50, Y: 50}, idx, plan, vp, nil, mot)
+	res := r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 50}, idx, plan, vp, nil, mot)
 	if !res.NeedsL2 || r.Hovered() != 3 {
 		t.Fatalf("expected hover enter on 3 with NeedsL2=true, got %+v", res)
 	}
-	res = r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 10, Y: 10}, idx, plan, vp, nil, mot)
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 10, Y: 10}, idx, plan, vp, nil, mot)
 	if !res.HoverChanged || !res.NeedsL2 {
 		t.Fatalf("expected departing HasHandler hover to report NeedsL2=true, got %+v", res)
 	}
-	r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 50, Y: 50}, idx, plan, vp, nil, mot)
-	res = r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerLeave}, idx, plan, vp, nil, mot)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 50}, idx, plan, vp, nil, mot)
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerLeave}, idx, plan, vp, nil, mot)
 	if !res.HoverChanged || !res.NeedsL2 {
 		t.Fatalf("expected PointerLeave from handler to report NeedsL2=true, got %+v", res)
 	}
@@ -907,23 +907,23 @@ func TestRouterHoverLeaveNestedScrollAxisLockPauseLiftAndOpacityParam(t *testing
 	// 2. FlagOpaque child (3) over horizontal carousel (2) inside vertical scroller (1):
 	// MayBegin(0,0) followed by vertical Changed must scroll vertical scroller (1), NOT lock carousel (2).
 	ts := 10 * time.Millisecond
-	r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 50, Y: 50, ScrollPhase: geom.ScrollPhaseMayBegin, Precise: true, Timestamp: ts}, idx, plan, vp, nil, mot)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, ScrollPhase: input.ScrollPhaseMayBegin, Precise: true, Timestamp: ts}, idx, plan, vp, nil, mot)
 	ts += 16 * time.Millisecond
-	res = r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 50, Y: 50, DY: 40, ScrollPhase: geom.ScrollPhaseChanged, Precise: true, Timestamp: ts}, idx, plan, vp, nil, mot)
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DY: 40, ScrollPhase: input.ScrollPhaseChanged, Precise: true, Timestamp: ts}, idx, plan, vp, nil, mot)
 	if !res.ScrollHandled || res.ScrollTarget != 1 {
 		t.Fatalf("expected vertical scroll through FlagOpaque child to hit ScrollY node 1, got target=%d handled=%v", res.ScrollTarget, res.ScrollHandled)
 	}
 
 	// 3. Pausing >50ms with zero delta before ScrollPhaseEnded zeros momentum velocity.
 	ts += 80 * time.Millisecond
-	r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 50, Y: 50, ScrollPhase: geom.ScrollPhaseEnded, Precise: true, Timestamp: ts}, idx, plan, vp, nil, mot)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, ScrollPhase: input.ScrollPhaseEnded, Precise: true, Timestamp: ts}, idx, plan, vp, nil, mot)
 	if act, _ := mot.Step(ts+16*time.Millisecond, false); act != 0 {
 		t.Fatalf("expected pause-before-lift to zero velocity (active=0), got active=%d", act)
 	}
 
 	// 4. Vanished capture notifies L2 even if fallback hits background.
 	r.SetCapture(999)
-	res = r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 10, Y: 10}, idx, plan, vp, nil, mot)
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 10, Y: 10}, idx, plan, vp, nil, mot)
 	if !res.NeedsL2 || r.Captured() != 0 {
 		t.Fatalf("expected vanished capture to clear and notify L2, got captured=%d res=%+v", r.Captured(), res)
 	}
@@ -951,18 +951,18 @@ func TestRouterPolicyDelegationFlagPreserveFocusAndDragSlop(t *testing.T) {
 
 	r := NewRouter()
 	// Focus node 1.
-	r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
-	r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 20, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
 	if r.Focused() != 1 {
 		t.Fatalf("expected node 1 focused, got %d", r.Focused())
 	}
 
 	// Clicking FlagPreserveFocus node 2 must preserve focus on 1 even under default policy.
-	res := r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 110, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+	res := r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 110, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
 	if res.FocusChanged || r.Focused() != 1 {
 		t.Fatalf("expected FlagPreserveFocus to preserve focus on node 1, focused=%d res=%+v", r.Focused(), res)
 	}
-	r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 110, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 110, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
 
 	// Under NoAutoFocusClear + NoAutoModalDismiss + NoPressCapture + tight DragSlop(2.0):
 	r.SetPolicy(RouterPolicy{
@@ -973,26 +973,26 @@ func TestRouterPolicyDelegationFlagPreserveFocusAndDragSlop(t *testing.T) {
 	})
 	r.PushModal(ModalScope{ID: 77, Layer: 0, MinZOrder: 0, DismissOnOut: true}, nil, nil)
 	// Empty click neither auto-dismisses modal nor clears focus.
-	res = r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 380, Y: 380, Button: 0}, idx, plan, vp, nil, nil)
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 380, Y: 380, Button: 0}, idx, plan, vp, nil, nil)
 	if res.DismissedModal != 0 || res.FocusChanged || r.Focused() != 1 {
 		t.Fatalf("expected NoAutoFocusClear/NoAutoModalDismiss to keep focus=1 & modal=0, got res=%+v", res)
 	}
 	r.PopModal(77)
 
 	// NoPressCapture allows hover tracking while pressing FlagPressable (non-capturable) node 2.
-	r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 110, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 110, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
 	if r.Captured() != 0 {
 		t.Fatalf("expected NoPressCapture not to capture plain FlagPressable, got %d", r.Captured())
 	}
-	r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 350, Y: 350}, idx, plan, vp, nil, nil)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 350, Y: 350}, idx, plan, vp, nil, nil)
 	if r.Hovered() != 0 {
 		t.Fatalf("expected hover to clear when moving outside non-captured pressed button, hovered=%d", r.Hovered())
 	}
-	r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 350, Y: 350, Button: 0}, idx, plan, vp, nil, nil)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 350, Y: 350, Button: 0}, idx, plan, vp, nil, nil)
 
 	// Custom DragSlop=2 triggers DragExceeded cleanly at delta=3.
-	r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 220, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
-	res = r.HandleEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 223, Y: 20}, idx, plan, vp, nil, nil)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 220, Y: 20, Button: 0}, idx, plan, vp, nil, nil)
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 223, Y: 20}, idx, plan, vp, nil, nil)
 	if !res.DragExceeded {
 		t.Fatal("expected DragExceeded at dx=3 with DragSlop=2")
 	}
@@ -1181,7 +1181,7 @@ func TestHitIndexPlanTransitionToNilAndRouterNilAndFocusClear(t *testing.T) {
 
 	// Nil *Router getters are safe.
 	var nilRouter *Router
-	if nilRouter.Pressed() != 0 || nilRouter.Captured() != 0 || nilRouter.Focused() != 0 || nilRouter.Cursor() != geom.CursorDefault {
+	if nilRouter.Pressed() != 0 || nilRouter.Captured() != 0 || nilRouter.Focused() != 0 || nilRouter.Cursor() != input.CursorDefault {
 		t.Fatal("expected zero values from nil Router getters")
 	}
 

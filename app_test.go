@@ -12,11 +12,9 @@ import (
 )
 
 // TestAppSetters checks what the app says of itself: the name and version
-// it is given, the ones the packaged app would give otherwise, and the
-// activation policy it was left with.
+// it is given and the ones the packaged app would give otherwise.
 func TestAppSetters(t *testing.T) {
 	defer func(name, version string) { App.SetName(name); App.SetVersion(version) }(App.Name(), App.Version())
-	defer func(p ActivationPolicy) { App.SetActivationPolicy(p) }(App.ActivationPolicy())
 
 	if App.IsPackaged() {
 		t.Fatal("the test binary is not packaged")
@@ -38,36 +36,6 @@ func TestAppSetters(t *testing.T) {
 	App.SetVersion("4.2.0")
 	if got := App.Version(); got != "4.2.0" {
 		t.Errorf("Version = %q, want %q", got, "4.2.0")
-	}
-
-	if got := App.ActivationPolicy(); got != ActivationPolicyRegular {
-		t.Errorf("the policy left alone is %q, want %q", got, ActivationPolicyRegular)
-	}
-	App.SetActivationPolicy(ActivationPolicyAccessory)
-	if got := App.ActivationPolicy(); got != ActivationPolicyAccessory {
-		t.Errorf("ActivationPolicy = %q, want %q", got, ActivationPolicyAccessory)
-	}
-}
-
-// TestAppMenuSetWhileRunning checks that a menu set while the app runs is
-// the app's and reaches the backend, as one set before Run does.
-func TestAppMenuSetWhileRunning(t *testing.T) {
-	defer App.SetMenu(App.Menu())
-	m := NewMenu([]*MenuItem{{Label: "Probe", ID: "probe"}})
-	App.SetMenu(m)
-	if App.Menu() != m {
-		t.Error("App.Menu is not the menu SetMenu was given")
-	}
-	got := onMainValue(fb.AppMenu)
-	if got == nil || len(got.Items) != 1 || got.Items[0].Label != "Probe" {
-		t.Errorf("the backend's menu = %+v, want the one item Probe", got)
-	}
-	App.SetMenu(nil)
-	if App.Menu() != nil {
-		t.Error("SetMenu(nil) kept the menu")
-	}
-	if got := onMainValue(fb.AppMenu); got != nil {
-		t.Errorf("the backend kept the menu: %+v", got)
 	}
 }
 
@@ -142,20 +110,6 @@ func TestAppLifecycleEvents(t *testing.T) {
 	onMain(func() { fb.SetActive(true) })
 	if became != 1 {
 		t.Errorf("the turned off listener was told of the app becoming active again: %d times", became)
-	}
-}
-
-// TestDockHideShow checks that hiding and showing the Dock icon are the
-// app's activation policy changes they say they are.
-func TestDockHideShow(t *testing.T) {
-	defer func(p ActivationPolicy) { App.SetActivationPolicy(p) }(App.ActivationPolicy())
-	App.Dock.Hide()
-	if got := App.ActivationPolicy(); got != ActivationPolicyAccessory {
-		t.Errorf("hiding the Dock icon left the policy %q", got)
-	}
-	App.Dock.Show()
-	if got := App.ActivationPolicy(); got != ActivationPolicyRegular {
-		t.Errorf("showing the Dock icon left the policy %q", got)
 	}
 }
 
@@ -311,21 +265,7 @@ func stuckQuit() {
 	os.Exit(1)
 }
 
-func TestDockMenuAndRelaunch(t *testing.T) {
-	m := NewMenu([]*MenuItem{{Label: "New Window", ID: "new"}})
-	App.Dock.SetMenu(m)
-	if App.Dock.Menu() != m {
-		t.Error("Dock.Menu")
-	}
-	dm := onMainValue(func() any { return fb.DockMenu })
-	if dm == nil || len(fb.DockMenu.Items) != 1 || fb.DockMenu.Items[0].Label != "New Window" {
-		t.Errorf("dock menu = %+v", dm)
-	}
-	App.Dock.SetMenu(nil)
-	if onMainValue(func() bool { return fb.DockMenu != nil }) {
-		t.Error("SetMenu(nil) kept the menu")
-	}
-
+func TestRelaunchCanceledClearsPending(t *testing.T) {
 	// A relaunch whose quit is canceled clears pending state while passing
 	// foreground activation through before windows close.
 	canceled := make(chan struct{}, 1)

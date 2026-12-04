@@ -1,11 +1,10 @@
 package motion
 
 import (
+	"github.com/ekesti/etch/sys/input"
 	"math"
 	"testing"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 func TestSpringPhysicsRetargetAndSettle(t *testing.T) {
@@ -109,14 +108,14 @@ func TestScrollPhysicsRubberBandMomentumAndSnapPoints(t *testing.T) {
 	}, 0)
 
 	// Pull past MinOffset=0 -> rubber band dampens overscroll.
-	m.ApplyScroll(sc, -100, geom.ScrollPhaseBegan, true, 0.016, nil)
+	m.ApplyScroll(sc, -100, input.ScrollPhaseBegan, true, 0.016, nil)
 	vPull, _ := m.Value(sc)
 	if vPull >= 0 || vPull <= -100 {
 		t.Fatalf("rubber band should dampen -100 pull within (-100, 0), got %v", vPull)
 	}
 
 	// End drag -> spring returns smoothly to 0.
-	m.ApplyScroll(sc, 0, geom.ScrollPhaseEnded, true, 0.016, nil)
+	m.ApplyScroll(sc, 0, input.ScrollPhaseEnded, true, 0.016, nil)
 	now := time.Duration(0)
 	for range 120 {
 		now += 16 * time.Millisecond
@@ -127,9 +126,9 @@ func TestScrollPhysicsRubberBandMomentumAndSnapPoints(t *testing.T) {
 	}
 
 	// Flick forward inside bounds -> lands on a multiple of SnapInterval=100.
-	m.ApplyScroll(sc, 24, geom.ScrollPhaseBegan, true, 0.016, nil)
-	m.ApplyScroll(sc, 24, geom.ScrollPhaseChanged, true, 0.016, nil)
-	m.ApplyScroll(sc, 20, geom.ScrollPhaseEnded, true, 0.016, nil)
+	m.ApplyScroll(sc, 24, input.ScrollPhaseBegan, true, 0.016, nil)
+	m.ApplyScroll(sc, 24, input.ScrollPhaseChanged, true, 0.016, nil)
+	m.ApplyScroll(sc, 20, input.ScrollPhaseEnded, true, 0.016, nil)
 	for range 240 {
 		now += 16 * time.Millisecond
 		act, _ := m.Step(now, false)
@@ -192,7 +191,7 @@ func TestMotionAuditHardening(t *testing.T) {
 	sc := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 300, ViewportSize: 200}, 0)
 	prev := float32(0)
 	for range 15 {
-		m.ApplyScroll(sc, -30, geom.ScrollPhaseChanged, true, 0.016, nil)
+		m.ApplyScroll(sc, -30, input.ScrollPhaseChanged, true, 0.016, nil)
 		cur, _ := m.Value(sc)
 		if cur >= prev {
 			t.Fatalf("rubber band moved backward: prev=%v cur=%v", prev, cur)
@@ -202,8 +201,8 @@ func TestMotionAuditHardening(t *testing.T) {
 
 	// 3. Shrinking scroll bounds mid-snap settles without oscillating forever.
 	m.SetScrollOffset(sc, 250)
-	m.ApplyScroll(sc, 40, geom.ScrollPhaseChanged, true, 0.016, nil)
-	m.ApplyScroll(sc, 40, geom.ScrollPhaseEnded, true, 0.016, nil)
+	m.ApplyScroll(sc, 40, input.ScrollPhaseChanged, true, 0.016, nil)
+	m.ApplyScroll(sc, 40, input.ScrollPhaseEnded, true, 0.016, nil)
 	m.SetScrollBounds(sc, 0, 260, 200)
 	for range 200 {
 		now += 16 * time.Millisecond
@@ -288,17 +287,17 @@ func TestMotionActiveCountInvariant(t *testing.T) {
 	check("AddScroll")
 	m.SetScrollBounds(sc, 0, 400, 100)
 	check("SetScrollBounds idle")
-	m.ApplyScroll(sc, -10, geom.ScrollPhaseBegan, true, 0.008, nil)
+	m.ApplyScroll(sc, -10, input.ScrollPhaseBegan, true, 0.008, nil)
 	check("ApplyScroll began")
-	m.ApplyScroll(sc, -5, geom.ScrollPhaseChanged, true, 0.008, nil)
+	m.ApplyScroll(sc, -5, input.ScrollPhaseChanged, true, 0.008, nil)
 	check("ApplyScroll changed")
 	m.SetScrollBounds(sc, 0, 300, 100)
 	check("SetScrollBounds active")
-	m.ApplyScroll(sc, 0, geom.ScrollPhaseEnded, true, 0.008, nil)
+	m.ApplyScroll(sc, 0, input.ScrollPhaseEnded, true, 0.008, nil)
 	check("ApplyScroll ended overscroll bounce")
 	m.SetScrollOffset(sc, 0)
 	check("SetScrollOffset snap")
-	m.ApplyScroll(sc, 50, geom.ScrollPhaseNone, false, 0.016, nil)
+	m.ApplyScroll(sc, 50, input.ScrollPhaseNone, false, 0.016, nil)
 	check("ApplyScroll discrete")
 
 	// Steppers: self-remove + return false.
@@ -422,7 +421,7 @@ func BenchmarkMotion100Springs(b *testing.B) {
 func BenchmarkMotionScrollCoast(b *testing.B) {
 	m := NewManager()
 	sc := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 100000, ViewportSize: 800}, 0)
-	m.ApplyScroll(sc, 100, geom.ScrollPhaseNone, false, 0.016, nil)
+	m.ApplyScroll(sc, 100, input.ScrollPhaseNone, false, 0.016, nil)
 	now := time.Duration(0)
 	b.ReportAllocs()
 	for b.Loop() {
@@ -430,7 +429,7 @@ func BenchmarkMotionScrollCoast(b *testing.B) {
 		act, _ := m.Step(now, false)
 		if act == 0 {
 			m.SetScrollOffset(sc, 0)
-			m.ApplyScroll(sc, 100, geom.ScrollPhaseNone, false, 0.016, nil)
+			m.ApplyScroll(sc, 100, input.ScrollPhaseNone, false, 0.016, nil)
 		}
 	}
 }

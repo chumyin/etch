@@ -3,12 +3,13 @@ package ui
 import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/sys/input"
 )
 
 // Access configures accessibility semantics for a UI node.
 // Only materialized into rt/engine.AccessSync when Surface.AccessibilityOn() is true.
 type Access struct {
-	Role            geom.AccessRole
+	Role            input.AccessRole
 	Label           string
 	Value           string
 	Placeholder     string
@@ -16,8 +17,8 @@ type Access struct {
 	TestID          string
 	KeyShortcuts    string
 	RoleDescription string
-	States          geom.AccessStates
-	Actions         geom.AccessActions
+	States          input.AccessStates
+	Actions         input.AccessActions
 	Min             float64
 	Max             float64
 	Now             float64
@@ -33,21 +34,21 @@ type Access struct {
 	ColIndex        int
 	RowSpan         int
 	ColSpan         int
-	Current         geom.AccessCurrent
-	AutoComplete    geom.AccessAutoComplete
-	HasPopup        geom.AccessPopup
+	Current         input.AccessCurrent
+	AutoComplete    input.AccessAutoComplete
+	HasPopup        input.AccessPopup
 	Controls        []NodeKey
 	DescribedBy     []NodeKey
 	ErrorMessage    []NodeKey
-	OnAction        func(kind geom.AccessActionKind, ev geom.SurfaceEvent) bool
+	OnAction        func(kind input.AccessActionKind, ev input.SurfaceEvent) bool
 }
 
 // AccessProvider lazily supplies virtual accessibility children for virtualized
 // containers (e.g. a 10,000-row list backed by < 40 live UI nodes) only when AT is active.
 type AccessProvider interface {
 	AccessChildCount() int
-	AccessChild(index int) geom.AccessNode
-	AccessAction(index int, action geom.AccessActionKind, ev geom.SurfaceEvent) bool
+	AccessChild(index int) input.AccessNode
+	AccessAction(index int, action input.AccessActionKind, ev input.SurfaceEvent) bool
 }
 
 // AccessFocusedProvider may optionally be implemented alongside AccessProvider
@@ -142,7 +143,7 @@ func (v *View) Announce(msg string) {
 		return
 	}
 	v.ensureAccessSync().Announce(msg)
-	v.surf.MarkDirty(geom.DirtyAccess)
+	v.surf.MarkDirty(input.DirtyAccess)
 }
 
 // Alert queues an assertive assistive-technology alert when AccessibilityOn() is true.
@@ -158,7 +159,7 @@ func (v *View) Alert(msg string) {
 		return
 	}
 	v.ensureAccessSync().Alert(msg)
-	v.surf.MarkDirty(geom.DirtyAccess)
+	v.surf.MarkDirty(input.DirtyAccess)
 }
 
 func (v *View) ensureAccessSync() *engine.AccessSync {
@@ -282,10 +283,10 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 	childOX, childOY := wx-sx, wy-sy
 
 	if emit {
-		var an geom.AccessNode
+		var an input.AccessNode
 		if hasExplicit {
 			a := &na.access
-			an = geom.AccessNode{
+			an = input.AccessNode{
 				Role:            a.Role,
 				Label:           a.Label,
 				Value:           a.Value,
@@ -323,7 +324,7 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 			an.ErrorMessage = v.accessErrMsgBuf
 		}
 		if hasText && !hasExplicit {
-			an.Role = geom.RoleText
+			an.Role = input.RoleText
 			an.Label = textLabel
 		} else if hasText && an.Label == "" {
 			an.Label = textLabel
@@ -331,19 +332,19 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 		if in != nil {
 			if hasFocusConfig {
 				if in.focus.Disabled {
-					an.States |= geom.AccessDisabled
+					an.States |= input.AccessDisabled
 				} else if in.focusable {
-					an.States |= geom.AccessFocusable
-					an.Actions |= geom.ActionFocus
+					an.States |= input.AccessFocusable
+					an.Actions |= input.ActionFocus
 				}
 			}
-			if hasTextInput && !hasExplicit && an.Role == geom.RoleGroup {
-				an.Role = geom.RoleTextField
+			if hasTextInput && !hasExplicit && an.Role == input.RoleGroup {
+				an.Role = input.RoleTextField
 			}
 			if in.onClick != nil || in.input.OnClick != nil {
-				an.Actions |= geom.ActionPress
-				if !hasExplicit && an.Role == geom.RoleGroup {
-					an.Role = geom.RoleButton
+				an.Actions |= input.ActionPress
+				if !hasExplicit && an.Role == input.RoleGroup {
+					an.Role = input.RoleButton
 				}
 			}
 		}
@@ -391,7 +392,7 @@ func (v *View) appendAccessSubtree(id NodeID, parentAXID uint64, depth int, gen 
 	}
 }
 
-func (v *View) handleAccessAction(ev geom.SurfaceEvent) bool {
+func (v *View) handleAccessAction(ev input.SurfaceEvent) bool {
 	topModal := v.topModalPortal()
 	if hostID, idx, isVirt := decodeVirtualAccessID(ev.ID); isVirt {
 		if int(hostID) >= len(v.nodes) || !v.nodes[hostID].isAlive() || !v.isNodeVisibleInTree(hostID) {
@@ -425,12 +426,12 @@ func (v *View) handleAccessAction(ev geom.SurfaceEvent) bool {
 	in := v.nodeInteractIf(id)
 	disabled := (in != nil && in.hasFocus && in.focus.Disabled)
 	switch ev.Action {
-	case geom.AccessFocus:
+	case input.AccessFocus:
 		return v.setFocusedNode(id, FocusOpts{Quiet: false, PreventScroll: false}, true)
-	case geom.AccessScrollIntoView:
+	case input.AccessScrollIntoView:
 		v.execScrollIntoViewID(id, ScrollIntoOpts{Margin: PadAll(8)})
 		return true
-	case geom.AccessPress:
+	case input.AccessPress:
 		if disabled {
 			return false
 		}

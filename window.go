@@ -10,6 +10,7 @@ import (
 
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // TitleBarStyle selects how the title bar of a framed window looks.
@@ -119,10 +120,10 @@ type WindowOptions struct {
 	// light or dark appearance.
 	BackgroundColor string
 	// Vibrancy puts a translucent, blurred material behind transparent
-	// content (macOS and Windows 11 22H2), e.g. VibrancySidebar. On
-	// Windows, only a window created with a material can show one, and it
+	// content (macOS and Windows 11 22H2), e.g. "sidebar" or native/macos.VibrancySidebar.
+	// On Windows, only a window created with a material can show one, and it
 	// has no menu bar: Alt and F10 open its menus in a popup.
-	Vibrancy Vibrancy
+	Vibrancy string
 	// VibrancyTint tints the material, in the syntax of BackgroundColor:
 	// "#80ff0000", "rgba(255, 0, 0, 0.5)", or "light-dark(...)" to follow
 	// the appearance. Only macOS 26's Liquid Glass takes a tint; other
@@ -302,14 +303,13 @@ type Window struct {
 	// content draws a frame. Main thread only.
 	showLater, framing bool
 	// background is the BackgroundColor, if any. Main thread only.
-	background *background
+	background *driver.Background
 	// vibrancyTint is VibrancyTint, if any. Main thread only.
-	vibrancyTint *background
+	vibrancyTint *driver.Background
 	// hiddenTitleBar is a TitleBarStyle that hides the title bar; hideWindowButtons mirrors WindowOptions. Main thread only.
 	hiddenTitleBar    bool
 	hideWindowButtons bool
-	menu              *Menu
-	// thumbButtons and thumbClick track Windows taskbar thumbnail buttons when set via desktop.SetThumbBar.
+	// thumbButtons and thumbClick track Windows taskbar thumbnail buttons when set via native/windows.SetThumbBar.
 	thumbButtons []driver.ThumbButton
 	thumbClick   func(int)
 	// title is the title the app set; representedFile and documentEdited are
@@ -388,7 +388,7 @@ func NewWindow(opts WindowOptions) *Window {
 
 // createWindow creates a window, or a flyout, once the application is
 // ready.
-func createWindow(caller string, opts WindowOptions, bg, tint *background, flyout *flyoutOptions) *Window {
+func createWindow(caller string, opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOptions) *Window {
 	main := isMainThread()
 	if !main {
 		App.waitReady()
@@ -413,15 +413,22 @@ func createWindow(caller string, opts WindowOptions, bg, tint *background, flyou
 	return w
 }
 
-func backgroundOption(s string) (*background, error) {
+func backgroundOption(s string) (*driver.Background, error) {
 	if s == "" {
 		return nil, nil
 	}
-	bg, err := parseBackground(s)
+	bg, err := driver.ParseBackground(s)
 	if err != nil {
 		return nil, err
 	}
 	return &bg, nil
+}
+
+func themeIsDark() bool {
+	if host.ThemeReadDark != nil {
+		return host.ThemeReadDark()
+	}
+	return backend().Theme().IsDark()
 }
 
 // backgroundColor returns the window's background for the current
@@ -430,9 +437,9 @@ func (w *Window) backgroundColor() *driver.Color {
 	if w.background == nil {
 		return nil
 	}
-	c := w.background.light
-	if w.background.dark != c && Theme.readDark() {
-		c = w.background.dark
+	c := w.background.Light
+	if w.background.Dark != c && themeIsDark() {
+		c = w.background.Dark
 	}
 	return &c
 }
@@ -443,9 +450,9 @@ func (w *Window) vibrancyTintColor() *driver.Color {
 	if w.vibrancyTint == nil {
 		return nil
 	}
-	c := w.vibrancyTint.light
-	if w.vibrancyTint.dark != c && Theme.readDark() {
-		c = w.vibrancyTint.dark
+	c := w.vibrancyTint.Light
+	if w.vibrancyTint.Dark != c && themeIsDark() {
+		c = w.vibrancyTint.Dark
 	}
 	return &c
 }
@@ -455,17 +462,17 @@ func (w *Window) vibrancyTintColor() *driver.Color {
 func updateBackgrounds() {
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
-			if bg := w.background; w.native != nil && bg != nil && bg.light != bg.dark {
+			if bg := w.background; w.native != nil && bg != nil && bg.Light != bg.Dark {
 				w.native.SetBackgroundColor(*w.backgroundColor())
 			}
-			if tint := w.vibrancyTint; w.native != nil && tint != nil && tint.light != tint.dark {
+			if tint := w.vibrancyTint; w.native != nil && tint != nil && tint.Light != tint.Dark {
 				w.native.SetVibrancyTint(w.vibrancyTintColor())
 			}
 		}
 	})
 }
 
-func newWindow(opts WindowOptions, bg, tint *background, flyout *flyoutOptions) *Window {
+func newWindow(opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOptions) *Window {
 	windows.Lock()
 	windows.nextID++
 	id := windows.nextID
@@ -579,7 +586,7 @@ func (w *Window) platformOptions(o *WindowOptions) *driver.WindowOptions {
 		TitleBarStyle:          string(o.TitleBarStyle),
 		TitleBarHeight:         max(o.TitleBarHeight, 0),
 		HideWindowButtons:      o.HideWindowButtons,
-		Vibrancy:               string(o.Vibrancy),
+		Vibrancy:               o.Vibrancy,
 		VibrancyTint:           w.vibrancyTintColor(),
 		CornerRadius:           max(o.CornerRadius, 0),
 		Opacity:                o.Opacity,

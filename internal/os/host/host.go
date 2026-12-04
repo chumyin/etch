@@ -8,7 +8,14 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/sys/input"
 )
+
+// WindowHandle pairs an *etch.Window (as any) with its native driver.Window.
+type WindowHandle struct {
+	Win    any
+	Native driver.Window
+}
 
 // ErrLoopStopped reports that the main event loop has stopped.
 var ErrLoopStopped = errors.New("etch: the event loop has stopped")
@@ -60,15 +67,52 @@ var (
 	SetTestBackend func(driver.Backend)
 	SetStopGrace   func(time.Duration)
 	FireQuitHook   func()
+	DrainMainLoop  func()
 
-	// Extension hooks registered by outer package (desktop).
-	PowerEvent          func(event string)
-	NetworkChanged      func(driver.NetworkStatus)
-	HotkeyPressed       func(id int)
-	HotkeyBound         func(id int, keys string)
-	NotificationClicked func(id string)
-	HandlesScheme       func(scheme string) bool
-	RecentMenuEntries   func() []MenuEntry
+	// Window & app helpers registered by package etch at init time.
+	WindowNative         func(win any) driver.Window
+	CloseWindow          func(win any)
+	ContentCommand       func(win any, cmd string)
+	FocusedWindow        func() any
+	Windows              func() []WindowHandle
+	WindowSetVibrancy    func(win any, material string)
+	WindowSetVibrancyTint func(win any, color string) error
+	UpdateBackgrounds    func()
+	ContentThemeChanged  func()
+	ContentLocaleChanged func()
+	SetPendingGTKCSS     func(func())
+	RunPendingGTKCSS     func()
+	ActivationPolicy     func() string
+	SetActivationPolicy  func(policy string)
+	NativeOrNilWindow    func(win any) driver.Window
+
+	// Extension hooks registered by sys/* and native/*.
+	PowerEvent            func(event string)
+	NetworkChanged        func(driver.NetworkStatus)
+	HotkeyPressed         func(id int)
+	HotkeyBound           func(id int, keys string)
+	NotificationClicked   func(id string)
+	HandlesScheme         func(scheme string) bool
+	RecentMenuEntries     func() []MenuEntry
+	ThemeInvalidate       func()
+	ThemeApply            func()
+	ThemeChanged          func()
+	ThemeReadDark         func() bool
+	ThemeCachePreferences func(driver.Preferences)
+	ClipboardFlush        func() error
+	ClipboardStop         func()
+	LocaleStart           func()
+	LocaleChanged         func()
+	LocaleCurrent         func() string
+	LocaleRegion          func() input.Region
+	LocaleRTL             func() bool
+	AppMenuInit           func()
+	AppMenuSnapshot       func() *driver.Menu
+	WindowMenuSnapshot    func(win any) *driver.Menu
+	MenuItemClicked       func(id int, win any)
+	SnapshotPopupMenu     func(m *driver.Menu, chosen func(int)) *driver.Menu
+	ClickPopupItem        func(id int) bool
+	DockMenuSnapshot      func() *driver.Menu
 )
 
 // IsURLScheme reports whether s satisfies RFC 3986 URL scheme syntax.

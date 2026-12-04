@@ -2,11 +2,6 @@ package main
 
 import (
 	"fmt"
-	"log"
-	"strings"
-	"sync"
-	"time"
-
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
@@ -17,7 +12,12 @@ import (
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
+	"log"
+	"strings"
+	"sync"
+	"time"
 )
 
 type scenarioMeta struct {
@@ -325,7 +325,7 @@ func runLiveWindow(cfg stage3Config) {
 									}
 									ui.Row(c.KeyStr("nav_"+it.id)).Size(ui.Fill, ui.Px(28)).Bg(rowBg).Radius(7).
 										Border(rowBorder).Pad(ui.Edge{Left: 10, Right: 8, Top: 6}).Gap(8).
-										Cursor(geom.CursorPointer).
+										Cursor(input.CursorPointer).
 										OnClick(func(*ui.InputEvent) {
 											activeTab.Set(it.id)
 											if it.id == "idle" && autoDrive.Peek() {
@@ -359,7 +359,7 @@ func runLiveWindow(cfg stage3Config) {
 							}
 							ui.Box(c.KeyStr("btnAutoDrive")).Size(ui.Fill, ui.Px(30)).Bg(drvBg).Radius(7).
 								Border(ui.Border{Width: 1, Color: bdHairline}).
-								Pad(ui.Edge{Left: 10, Top: 7}).Cursor(geom.CursorPointer).
+								Pad(ui.Edge{Left: 10, Top: 7}).Cursor(input.CursorPointer).
 								OnClick(func(*ui.InputEvent) {
 									next := !autoDrive.Peek()
 									if next && activeTab.Peek() == "idle" {
@@ -372,7 +372,7 @@ func runLiveWindow(cfg stage3Config) {
 
 							ui.Box(c.KeyStr("btnOverlay")).Size(ui.Fill, ui.Px(30)).Bg(bgCard).Radius(7).
 								Border(ui.Border{Width: 1, Color: bdHairline}).
-								Pad(ui.Edge{Left: 10, Top: 7}).Cursor(geom.CursorPointer).
+								Pad(ui.Edge{Left: 10, Top: 7}).Cursor(input.CursorPointer).
 								OnClick(func(*ui.InputEvent) {
 									next := nextOverlay(overlayState.Peek())
 									overlayState.Set(next)
@@ -405,7 +405,7 @@ func runLiveWindow(cfg stage3Config) {
 								}
 								ui.Box(c.KeyStr(key)).Size(ui.Hug, ui.Px(30)).Bg(btnBg).Radius(7).
 									Border(ui.Border{Width: 1, Color: bdHairline}).
-									Pad(ui.Edge{Left: 12, Right: 12, Top: 7}).Cursor(geom.CursorPointer).
+									Pad(ui.Edge{Left: 12, Right: 12, Top: 7}).Cursor(input.CursorPointer).
 									OnClick(onClick).
 									Body(func() { ui.Text(c, label, text.Style{Size: 12}).Fg(fg) })
 							}
@@ -451,7 +451,7 @@ func runLiveWindow(cfg stage3Config) {
 											ui.Box(c.KeyInt(i)).Size(ui.Px(116), ui.Px(70)).
 												Bg(ui.StateColor(c, st)).Radius(10).Squircle(true).
 												Border(ui.Border{Width: 1, Color: bdHairline}).
-												Pad(ui.Edge{Left: 12, Top: 10}).Cursor(geom.CursorPointer).
+												Pad(ui.Edge{Left: 12, Top: 10}).Cursor(input.CursorPointer).
 												OnHover(func(entered bool) {
 													if entered {
 														st.Set(accentIndigo)
@@ -495,7 +495,7 @@ func runLiveWindow(cfg stage3Config) {
 								ui.Box(c.KeyStr("imeEditor")).Size(ui.Fill, ui.Px(300)).RelayoutBoundary().
 									Bg(bgCard).Radius(10).Border(ui.Border{Width: 1, Color: ui.Hex(0x3B82F6)}).
 									Pad(ui.Edge{Left: 18, Top: 18, Right: 18, Bottom: 18}).
-									Focusable().TextInput(imeClient, geom.TextPurposeNormal).
+									Focusable().TextInput(imeClient, input.TextPurposeNormal).
 									Body(func() { ui.TextState(c, typingText, text.Style{Size: 16}).Fg(fg) })
 							})
 
@@ -506,7 +506,7 @@ func runLiveWindow(cfg stage3Config) {
 								Body(func() {
 									ui.Row(c.KeyInt(0)).Size(ui.Fill, ui.Px(30)).RelayoutBoundary().Bg(bgElevated).Radius(6).
 										Border(ui.Border{Width: 1, Color: accentBlue}).
-										Pad(ui.Edge{Left: 12, Top: 7}).Cursor(geom.CursorPointer).OnClick(noopClick).
+										Pad(ui.Edge{Left: 12, Top: 7}).Cursor(input.CursorPointer).OnClick(noopClick).
 										Body(func() { ui.TextState(c, listRow0Text, text.Style{Size: 12}).Fg(accentBlue) })
 									for i := 1; i < cfg.Rows; i++ {
 										bg := bgCard
@@ -514,7 +514,7 @@ func runLiveWindow(cfg stage3Config) {
 											bg = bgElevated
 										}
 										ui.Row(c.KeyInt(i)).Size(ui.Fill, ui.Px(28)).Bg(bg).Radius(5).
-											Pad(ui.Edge{Left: 12, Top: 6}).Cursor(geom.CursorPointer).OnClick(noopClick).
+											Pad(ui.Edge{Left: 12, Top: 6}).Cursor(input.CursorPointer).OnClick(noopClick).
 											Body(func() { ui.Text(c, pool.list[i], text.Style{Size: 12}).Fg(fg) })
 									}
 								})
@@ -588,7 +588,7 @@ func runLiveWindow(cfg stage3Config) {
 									Pad(ui.Edge{Left: 8, Right: 8, Top: 10, Bottom: 10}).Gap(2).
 									Body(func() {
 										for sec := range sections {
-											ui.Col(c.KeyInt(5000 + sec)).Size(ui.Fill, ui.Hug).Gap(2).Body(func() {
+											ui.Col(c.KeyInt(5000+sec)).Size(ui.Fill, ui.Hug).Gap(2).Body(func() {
 												ui.Box(c.KeyInt(6000+sec)).Size(ui.Fill, ui.Px(22)).Bg(bgApp).Radius(4).
 													Sticky(ui.StickyTop(0)).Pad(ui.Edge{Left: 8, Top: 4}).
 													Body(func() { ui.Text(c, fmt.Sprintf("PACKAGE %02d", sec), text.Style{Size: 10}).Fg(accentBlue) })
@@ -599,7 +599,7 @@ func runLiveWindow(cfg stage3Config) {
 														rowBg = bgElevated
 													}
 													ui.Row(c.KeyInt(i)).Size(ui.Fill, ui.Px(24)).Bg(rowBg).Radius(4).
-														Pad(ui.Edge{Left: 8, Top: 5}).Gap(6).Cursor(geom.CursorPointer).OnClick(noopClick).
+														Pad(ui.Edge{Left: 8, Top: 5}).Gap(6).Cursor(input.CursorPointer).OnClick(noopClick).
 														Body(func() {
 															dotCol := accentGreen
 															if i%3 == 0 {
@@ -622,7 +622,7 @@ func runLiveWindow(cfg stage3Config) {
 										ui.Box(c.KeyStr("edBox")).Size(ui.Fill, ui.Fill).RelayoutBoundary().
 											Bg(bgCard).Radius(10).Border(ui.Border{Width: 1, Color: ui.Hex(0x3B82F6)}).
 											Pad(ui.Edge{Left: 18, Top: 16, Right: 18, Bottom: 16}).
-											Focusable().TextInput(studioIME, geom.TextPurposeNormal).
+											Focusable().TextInput(studioIME, input.TextPurposeNormal).
 											Body(func() { ui.TextState(c, studioText, text.Style{Size: 15}).Fg(fg) })
 									})
 								ui.Col(c.KeyStr("ins")).Size(ui.Px(230), ui.Fill).Bg(bgRail).Clip(ui.ClipRect).
@@ -635,7 +635,7 @@ func runLiveWindow(cfg stage3Config) {
 											st := studioBadges[i]
 											ui.Box(c.KeyInt(7000+i)).Size(ui.Fill, ui.Px(44)).Bg(ui.StateColor(c, st)).Radius(7).
 												Border(ui.Border{Width: 1, Color: bdHairline}).Pad(ui.Edge{Left: 10, Top: 8}).
-												Cursor(geom.CursorPointer).
+												Cursor(input.CursorPointer).
 												OnHover(func(entered bool) {
 													if entered {
 														st.Set(accentIndigo)
@@ -667,7 +667,7 @@ func runLiveWindow(cfg stage3Config) {
 												cIdx := idx
 												ui.Box(c.KeyInt(idx)).Size(ui.Px(min(cardW, 152)), ui.Px(104)).
 													Bg(bgCard).Radius(12).Squircle(true).Border(ui.Border{Width: 1, Color: bdHairline}).
-													Pad(ui.Edge{Left: 12, Top: 12}).Cursor(geom.CursorPointer).
+													Pad(ui.Edge{Left: 12, Top: 12}).Cursor(input.CursorPointer).
 													OnClick(func(*ui.InputEvent) { morphSel.Set(cIdx) }).
 													Body(func() { ui.Text(c, pool.morph[idx], text.Style{Size: 13}).Fg(fg) })
 											}
@@ -755,7 +755,7 @@ func runLiveWindow(cfg stage3Config) {
 											bg = bgElevated
 										}
 										row := ui.Row(c.KeyInt(r)).Size(ui.Fill, ui.Px(28)).Radius(5).
-											Pad(ui.Edge{Left: 14, Top: 6}).Gap(16).Cursor(geom.CursorPointer).OnClick(noopClick)
+											Pad(ui.Edge{Left: 14, Top: 6}).Gap(16).Cursor(input.CursorPointer).OnClick(noopClick)
 										if r < len(gridLiveColor) {
 											row.RelayoutBoundary().Bg(ui.StateColor(c, gridLiveColor[r]))
 										} else {

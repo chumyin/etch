@@ -1,10 +1,9 @@
 package ui
 
 import (
+	"github.com/ekesti/etch/sys/input"
 	"testing"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 func TestInputCaptureTargetBubbleAndStopPropagation(t *testing.T) {
@@ -56,14 +55,14 @@ func TestInputCaptureTargetBubbleAndStopPropagation(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Full Capture -> Target -> Bubble on PointerDown, then Click on PointerUp.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20})
 	wantDown := []string{"parent-capture", "child-capture", "child-target", "parent-bubble"}
 	if !equalStringSlices(events, wantDown) {
 		t.Fatalf("PointerDown events = %v, want %v", events, wantDown)
 	}
 
 	events = nil
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20})
 	wantUp := []string{"parent-capture", "child-capture", "parent-capture", "child-capture", "child-click", "parent-click"}
 	if !equalStringSlices(events, wantUp) {
 		t.Fatalf("PointerUp events = %v, want %v", events, wantUp)
@@ -72,8 +71,8 @@ func TestInputCaptureTargetBubbleAndStopPropagation(t *testing.T) {
 	// StopPropagation at Target halts parent Bubble.
 	events = nil
 	stopOnTarget = true
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20})
 	wantStopTarget := []string{"parent-capture", "child-capture", "child-target", "parent-capture", "child-capture", "parent-capture", "child-capture", "child-click", "parent-click"}
 	if !equalStringSlices(events, wantStopTarget) {
 		t.Fatalf("StopPropagation at Target = %v, want %v", events, wantStopTarget)
@@ -83,7 +82,7 @@ func TestInputCaptureTargetBubbleAndStopPropagation(t *testing.T) {
 	events = nil
 	stopOnTarget = false
 	stopOnCapture = true
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20})
 	if !equalStringSlices(events, []string{"parent-capture"}) {
 		t.Fatalf("StopPropagation at Capture = %v, want [parent-capture]", events)
 	}
@@ -95,7 +94,7 @@ func TestInputPointerCaptureAndCursor(t *testing.T) {
 	clicks := 0
 
 	tv, err := NewTestView(func(c *Ctx) {
-		Box(c).Size(Px(80), Px(80)).Cursor(geom.CursorPointer).Input(Input{
+		Box(c).Size(Px(80), Px(80)).Cursor(input.CursorPointer).Input(Input{
 			OnPointerDown: func(ev *InputEvent) {
 				ev.SetCapture()
 			},
@@ -117,14 +116,14 @@ func TestInputPointerCaptureAndCursor(t *testing.T) {
 	defer tv.Close()
 	tv.StepFrame(0)
 
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 40, Y: 40})
-	if got := tv.Harness.Cursor(); got != geom.CursorPointer {
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 40})
+	if got := tv.Harness.Cursor(); got != input.CursorPointer {
 		t.Fatalf("Cursor = %v, want CursorPointer", got)
 	}
 
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 40, Y: 40})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 250, Y: 150})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 250, Y: 150})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 40})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 250, Y: 150})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 250, Y: 150})
 
 	if len(moves) != 2 || moves[1][0] != 250 || moves[1][1] != 150 {
 		t.Fatalf("captured moves = %v, want second move at (250,150)", moves)
@@ -133,8 +132,8 @@ func TestInputPointerCaptureAndCursor(t *testing.T) {
 		t.Fatalf("ups=%d clicks=%d, want ups=1 clicks=0 on outside release", ups, clicks)
 	}
 
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 260, Y: 160})
-	if got := tv.Harness.Cursor(); got != geom.CursorDefault {
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 260, Y: 160})
+	if got := tv.Harness.Cursor(); got != input.CursorDefault {
 		t.Fatalf("after release Cursor = %v, want CursorDefault", got)
 	}
 }
@@ -184,7 +183,7 @@ func TestInputHoverSeparationAndGPUScrollDispatch(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Pointer move onto row A triggers OnPointerHover ONLY, NOT OnLayoutHover.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 20, Y: 15})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 15})
 	if !equalStringSlices(ptrEvents, []string{"+A"}) {
 		t.Fatalf("ptrEvents = %v, want [+A]", ptrEvents)
 	}
@@ -194,7 +193,7 @@ func TestInputHoverSeparationAndGPUScrollDispatch(t *testing.T) {
 
 	// Wheel scroll shifts content up by 40 DIPs under stationary cursor (20, 15) -> row B (y=[30,60) -> [-10,20)).
 	ptrEvents = nil
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 20, Y: 15, DY: 40, Precise: true})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 20, Y: 15, DY: 40, Precise: true})
 	tv.StepFrame(16 * time.Millisecond)
 
 	_, sy := sc.Offset()
@@ -244,33 +243,33 @@ func TestInputPreEditKeyPriorityAndHideCleanup(t *testing.T) {
 	tv.StepFrame(0)
 
 	// Pre-edit KeyDown consumes Space -> companion TextInput must be suppressed.
-	out := tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeySpace, Text: " "})
+	out := tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace, Text: " "})
 	if !out.Consumed() {
 		t.Fatalf("expected KeyPressed consumed")
 	}
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.TextInput, Text: " "})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: " "})
 	if len(textLog) != 0 {
 		t.Fatalf("expected suppressed TextInput, got %v", textLog)
 	}
 
 	// Unconsumed key allows TextInput.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Text: "x"})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.TextInput, Text: "x"})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Text: "x"})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: "x"})
 	if !equalStringSlices(textLog, []string{"x"}) {
 		t.Fatalf("textLog = %v, want [x]", textLog)
 	}
 
 	// Click while visible succeeds, then Hidden clears hit region cleanly.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20})
 	if clicks != 1 {
 		t.Fatalf("clicks = %d, want 1", clicks)
 	}
 
 	hideBtn.Set(true)
 	tv.StepFrame(16 * time.Millisecond)
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20})
 	if clicks != 1 {
 		t.Fatalf("hidden node still received click: clicks=%d", clicks)
 	}

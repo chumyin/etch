@@ -3,14 +3,13 @@ package ui_test
 import (
 	"bytes"
 	"fmt"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
 )
 
 func TestScrollVisibleWindowCullsLongTextAndUpdatesOnScrollAndEdit(t *testing.T) {
@@ -102,9 +101,9 @@ func TestScrollVisibleWindowCullsLongTextAndUpdatesOnScrollAndEdit(t *testing.T)
 	// Scroll to bottom via wheel event and confirm content still renders cleanly.
 	scrollSt.ScrollTo(0, max(ch-vh-40, 0))
 	tv.StepFrame(8 * time.Millisecond)
-	tv.SendEvent(geom.SurfaceEvent{
-		Kind: geom.PointerScroll, X: 320, Y: 150, DY: 40,
-		Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: 24 * time.Millisecond,
+	tv.SendEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 320, Y: 150, DY: 40,
+		Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: 24 * time.Millisecond,
 	})
 	tv.StepFrame(8 * time.Millisecond)
 	if bp := countBrightPixels(); bp < 100 {
@@ -182,14 +181,14 @@ func TestScrollDeferredTextSyncParity(t *testing.T) {
 	}
 
 	// Scroll further via PointerScroll and confirm pixel parity holds at bottom-ish scroll offsets too.
-	tv.SendEvent(geom.SurfaceEvent{
-		Kind: geom.PointerScroll, X: 480, Y: 240, DY: 600,
-		Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: 24 * time.Millisecond,
+	tv.SendEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 480, Y: 240, DY: 600,
+		Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: 24 * time.Millisecond,
 	})
 	tv.StepFrame(8 * time.Millisecond)
-	ref.SendEvent(geom.SurfaceEvent{
-		Kind: geom.PointerScroll, X: 480, Y: 240, DY: 600,
-		Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: 24 * time.Millisecond,
+	ref.SendEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 480, Y: 240, DY: 600,
+		Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: 24 * time.Millisecond,
 	})
 	ref.StepFrame(8 * time.Millisecond)
 	_, _, gotBot := tv.Readback()

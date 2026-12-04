@@ -1,9 +1,8 @@
 package pacing
 
 import (
+	"github.com/ekesti/etch/gfx/gpu"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 const (
@@ -52,7 +51,7 @@ func resolveResidencyConfig(cfg ResidencyConfig) ResidencyConfig {
 // when nextCheck > 0, keeping settled idle surfaces at 0 wakeups/sec.
 type Residency struct {
 	cfg         ResidencyConfig
-	tier        geom.ResidencyTier
+	tier        gpu.ResidencyTier
 	started     bool
 	lastActive  time.Duration
 	hidden      bool
@@ -65,24 +64,24 @@ type Residency struct {
 func NewResidency(cfg ResidencyConfig) Residency {
 	return Residency{
 		cfg:     resolveResidencyConfig(cfg),
-		tier:    geom.ResidencyActive,
+		tier:    gpu.ResidencyActive,
 		focused: true,
 	}
 }
 
 // Tier returns the current residency tier.
-func (r *Residency) Tier() geom.ResidencyTier { return r.tier }
+func (r *Residency) Tier() gpu.ResidencyTier { return r.tier }
 
 // MarkActive records frame or input activity at monotonic time now.
 // Low-memory pressure remains active until SetLowMemory(false, now) is called.
-func (r *Residency) MarkActive(now time.Duration) (tier geom.ResidencyTier, nextCheck time.Duration, changed bool) {
+func (r *Residency) MarkActive(now time.Duration) (tier gpu.ResidencyTier, nextCheck time.Duration, changed bool) {
 	r.started = true
 	r.lastActive = now
 	return r.Eval(now)
 }
 
 // SetHidden records visibility/occlusion changes at monotonic time now.
-func (r *Residency) SetHidden(hidden bool, now time.Duration) (tier geom.ResidencyTier, nextCheck time.Duration, changed bool) {
+func (r *Residency) SetHidden(hidden bool, now time.Duration) (tier gpu.ResidencyTier, nextCheck time.Duration, changed bool) {
 	if !r.started {
 		r.started = true
 		r.lastActive = now
@@ -97,7 +96,7 @@ func (r *Residency) SetHidden(hidden bool, now time.Duration) (tier geom.Residen
 }
 
 // SetFocused records window focus state at monotonic time now.
-func (r *Residency) SetFocused(focused bool, now time.Duration) (tier geom.ResidencyTier, nextCheck time.Duration, changed bool) {
+func (r *Residency) SetFocused(focused bool, now time.Duration) (tier gpu.ResidencyTier, nextCheck time.Duration, changed bool) {
 	if !r.started {
 		r.started = true
 		r.lastActive = now
@@ -110,7 +109,7 @@ func (r *Residency) SetFocused(focused bool, now time.Duration) (tier geom.Resid
 }
 
 // SetLowMemory signals OS memory pressure at monotonic time now.
-func (r *Residency) SetLowMemory(low bool, now time.Duration) (tier geom.ResidencyTier, nextCheck time.Duration, changed bool) {
+func (r *Residency) SetLowMemory(low bool, now time.Duration) (tier gpu.ResidencyTier, nextCheck time.Duration, changed bool) {
 	if !r.started {
 		r.started = true
 		r.lastActive = now
@@ -122,21 +121,21 @@ func (r *Residency) SetLowMemory(low bool, now time.Duration) (tier geom.Residen
 // Eval computes the current residency tier at monotonic time now and returns
 // nextCheck > 0 when a future idle/hidden transition is scheduled, or 0 once
 // settled (no timer needed).
-func (r *Residency) Eval(now time.Duration) (tier geom.ResidencyTier, nextCheck time.Duration, changed bool) {
+func (r *Residency) Eval(now time.Duration) (tier gpu.ResidencyTier, nextCheck time.Duration, changed bool) {
 	if !r.started {
 		r.started = true
 		r.lastActive = now
 	}
 	cfg := resolveResidencyConfig(r.cfg)
-	var next geom.ResidencyTier
+	var next gpu.ResidencyTier
 	switch {
 	case r.lowMemory:
-		next = geom.ResidencyLowMemory
+		next = gpu.ResidencyLowMemory
 		nextCheck = 0
 	case r.hidden:
 		elapsed := max(now-r.hiddenSince, 0)
 		if elapsed >= cfg.HiddenDelay {
-			next = geom.ResidencyHidden
+			next = gpu.ResidencyHidden
 			nextCheck = 0
 		} else {
 			next = r.visibleTier(now, cfg)
@@ -147,13 +146,13 @@ func (r *Residency) Eval(now time.Duration) (tier geom.ResidencyTier, nextCheck 
 		elapsed := max(now-r.lastActive, 0)
 		switch {
 		case elapsed >= cfg.Tier1BDelay:
-			next = geom.ResidencyTier1B
+			next = gpu.ResidencyTier1B
 			nextCheck = 0
 		case elapsed >= tier1ADelay:
-			next = geom.ResidencyTier1A
+			next = gpu.ResidencyTier1A
 			nextCheck = cfg.Tier1BDelay - elapsed
 		default:
-			next = geom.ResidencyActive
+			next = gpu.ResidencyActive
 			nextCheck = tier1ADelay - elapsed
 		}
 	}
@@ -164,7 +163,7 @@ func (r *Residency) Eval(now time.Duration) (tier geom.ResidencyTier, nextCheck 
 
 // NextDeadline evaluates residency at now and returns the absolute monotonic
 // deadline for the next transition (0 when settled).
-func (r *Residency) NextDeadline(now time.Duration) (tier geom.ResidencyTier, deadline time.Duration, changed bool) {
+func (r *Residency) NextDeadline(now time.Duration) (tier gpu.ResidencyTier, deadline time.Duration, changed bool) {
 	tier, nextCheck, changed := r.Eval(now)
 	if nextCheck > 0 {
 		deadline = now + nextCheck
@@ -179,14 +178,14 @@ func (r *Residency) tier1ADelay(cfg ResidencyConfig) time.Duration {
 	return cfg.Tier1ADelay
 }
 
-func (r *Residency) visibleTier(now time.Duration, cfg ResidencyConfig) geom.ResidencyTier {
+func (r *Residency) visibleTier(now time.Duration, cfg ResidencyConfig) gpu.ResidencyTier {
 	elapsed := max(now-r.lastActive, 0)
 	switch {
 	case elapsed >= cfg.Tier1BDelay:
-		return geom.ResidencyTier1B
+		return gpu.ResidencyTier1B
 	case elapsed >= r.tier1ADelay(cfg):
-		return geom.ResidencyTier1A
+		return gpu.ResidencyTier1A
 	default:
-		return geom.ResidencyActive
+		return gpu.ResidencyActive
 	}
 }

@@ -11,7 +11,9 @@ import (
 
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/transfer"
+	"github.com/ekesti/etch/internal/os/host"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
 )
 
 // Content is what a window shows: a user interface rendered by Etch.
@@ -30,7 +32,21 @@ func (w *Window) attachContent(ct Content) {
 	}
 	th := backend().Theme()
 	prefs := th.Preferences()
-	Theme.cachePreferences(prefs)
+	if host.ThemeCachePreferences != nil {
+		host.ThemeCachePreferences(prefs)
+	}
+	var loc string
+	var reg input.Region
+	var rtl bool
+	if host.LocaleCurrent != nil {
+		loc = host.LocaleCurrent()
+	}
+	if host.LocaleRegion != nil {
+		reg = host.LocaleRegion()
+	}
+	if host.LocaleRTL != nil {
+		rtl = host.LocaleRTL()
+	}
 	_, _, scale := s.Size()
 	refreshPeriod := surfaceRefreshPeriod(s)
 	focused := w.native != nil && w.native.IsFocused()
@@ -39,11 +55,11 @@ func (w *Window) attachContent(ct Content) {
 		Host:    s,
 		Window:  w,
 		Env: content.Env{
-			Dark:              Theme.readDark(),
+			Dark:              themeIsDark(),
 			Preferences:       prefs,
-			Locale:            App.Locale(),
-			Region:            App.Region(),
-			RightToLeft:       appRightToLeft(),
+			Locale:            loc,
+			Region:            reg,
+			RightToLeft:       rtl,
 			UIFont:            th.UIFont(),
 			FontRendering:     th.FontRendering(),
 			TitleBar:          w.envTitleBar(),
@@ -98,7 +114,10 @@ func (w *Window) attachContent(ct Content) {
 		SyncCompositor: w.syncCompositor,
 		PopupMenu: func(m *driver.Menu, x, y float64, chosen func(int)) {
 			pos := &driver.Point{X: int(math.Round(x)), Y: int(math.Round(y))}
-			snap := snapshotPopupMenu(m, chosen)
+			snap := m
+			if host.SnapshotPopupMenu != nil {
+				snap = host.SnapshotPopupMenu(m, chosen)
+			}
 			// The menu waits for the user in a loop of its own: not in the
 			// event that asked for it, which the surface is handling.
 			postMain(func() {
@@ -127,9 +146,9 @@ func (w *Window) contentFlyout(spec content.FlyoutSpec, ct content.Content) cont
 		parent = p.w
 	}
 	a := spec.Anchor
-	var material Vibrancy
+	var material string
 	if spec.Material {
-		material = VibrancyMenu
+		material = "menu"
 	}
 	f := NewFlyout(FlyoutOptions{
 		Parent: parent,
@@ -449,7 +468,18 @@ func (w *Window) detachContent() {
 // the app shows or the regional formats changed, which they draw anew.
 // Main thread only.
 func contentLocaleChanged() {
-	locale, region, rtl := App.Locale(), App.Region(), appRightToLeft()
+	var locale string
+	var region input.Region
+	var rtl bool
+	if host.LocaleCurrent != nil {
+		locale = host.LocaleCurrent()
+	}
+	if host.LocaleRegion != nil {
+		region = host.LocaleRegion()
+	}
+	if host.LocaleRTL != nil {
+		rtl = host.LocaleRTL()
+	}
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
 			if c := w.conn.Load(); c != nil {
@@ -478,9 +508,11 @@ func contentLocaleChanged() {
 // appearance changed. Main thread only.
 func contentThemeChanged() {
 	th := backend().Theme()
-	dark := Theme.readDark()
+	dark := themeIsDark()
 	prefs := th.Preferences()
-	Theme.cachePreferences(prefs)
+	if host.ThemeCachePreferences != nil {
+		host.ThemeCachePreferences(prefs)
+	}
 	uiFont, fontRendering := th.UIFont(), th.FontRendering()
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {

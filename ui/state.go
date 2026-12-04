@@ -1,10 +1,9 @@
 package ui
 
 import (
+	"github.com/ekesti/etch/sys/input"
 	"sync"
 	"unsafe"
-
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 type stateScopeSub struct {
@@ -216,4 +215,4 @@ func notifyTextLeaf(v *View, target uint64, _ string) {
 	v.enqueueText(target)
 }
 
-var _ = geom.DirtyParam
+var _ = input.DirtyParam

@@ -1,15 +1,14 @@
 package driver
 
 import (
+	"github.com/ekesti/etch/sys/input"
 	"math"
 	"slices"
-
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 const (
-	TouchSlop = geom.TouchSlop
-	LongPress = geom.LongPress
+	TouchSlop = input.TouchSlop
+	LongPress = input.LongPress
 )
 
 // TouchGesture follows the fingers on a surface, by ids the backend

@@ -1,5 +1,4 @@
-// Package geom defines pure-Go geometry, input, text-input, accessibility,
-// environment, compositor, and residency value types shared across Etch tiers.
+// Package geom defines pure-Go 2D geometry primitives shared across Etch tiers.
 package geom
 
 // RectF is a rectangle in DIPs with fractional coordinates.

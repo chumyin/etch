@@ -114,72 +114,6 @@ func BenchmarkWindowQueries(b *testing.B) {
 	})
 }
 
-// BenchmarkThemeQueries measures repeated Theme.IsDark and Theme.Preferences
-// reads from both worker goroutines and the main UI thread.
-func BenchmarkThemeQueries(b *testing.B) {
-	onMain(func() {
-		fb.SetPreferences(driver.Preferences{
-			Accent:    driver.Color{R: 10, G: 132, B: 255, A: 255},
-			TextScale: 1.25,
-		})
-	})
-	b.Cleanup(func() { onMain(func() { fb.SetPreferences(driver.Preferences{}) }) })
-	// Prime lazy preference read before steady-state measurement.
-	_ = Theme.Preferences()
-
-	b.Run("is_dark/worker", func(b *testing.B) {
-		var count int
-		b.ReportAllocs()
-		for b.Loop() {
-			if !Theme.IsDark() {
-				count++
-			}
-		}
-		if count == 0 {
-			b.Fatal("expected light theme")
-		}
-	})
-
-	b.Run("is_dark/main_thread", func(b *testing.B) {
-		onMain(func() {
-			var count int
-			b.ReportAllocs()
-			for b.Loop() {
-				if !Theme.IsDark() {
-					count++
-				}
-			}
-			if count == 0 {
-				b.Fatal("expected light theme")
-			}
-		})
-	})
-
-	b.Run("preferences/worker", func(b *testing.B) {
-		var sum float64
-		b.ReportAllocs()
-		for b.Loop() {
-			sum += Theme.Preferences().TextScale
-		}
-		if sum == 0 {
-			b.Fatal("expected non-zero text scale")
-		}
-	})
-
-	b.Run("preferences/main_thread", func(b *testing.B) {
-		onMain(func() {
-			var sum float64
-			b.ReportAllocs()
-			for b.Loop() {
-				sum += Theme.Preferences().TextScale
-			}
-			if sum == 0 {
-				b.Fatal("expected non-zero text scale")
-			}
-		})
-	})
-}
-
 // BenchmarkScreenQueries measures repeated display topology queries from both
 // worker goroutines and the main UI thread.
 func BenchmarkScreenQueries(b *testing.B) {
@@ -314,41 +248,4 @@ func BenchmarkSurfaceFrameEvent(b *testing.B) {
 	if ct.frames == 0 {
 		b.Fatal("expected frames")
 	}
-}
-
-// BenchmarkPopupMenu measures context-menu snapshot and click-ID registration cost
-// for Conn.PopupMenu on an 8-item menu with colors and a submenu.
-func BenchmarkPopupMenu(b *testing.B) {
-	badge := driver.Color{R: 59, G: 130, B: 246, A: 255}
-	swatch := driver.Color{R: 16, G: 185, B: 129, A: 255}
-	pm := &driver.Menu{
-		Items: []*driver.MenuItem{
-			{ID: 1, Label: "Cut", Accelerator: "Cmd+X", Enabled: true, Visible: true},
-			{ID: 2, Label: "Copy", Accelerator: "Cmd+C", Enabled: true, Visible: true},
-			{ID: 3, Label: "Paste", Accelerator: "Cmd+V", Enabled: true, Visible: true},
-			{Type: driver.MenuItemSeparator, Visible: true},
-			{ID: 4, Label: "Badge Item", Badge: "3", BadgeColor: &badge, Swatch: &swatch, Enabled: true, Visible: true},
-			{
-				ID: 5, Label: "More", Type: driver.MenuItemSubmenu, Enabled: true, Visible: true,
-				Submenu: &driver.Menu{
-					Items: []*driver.MenuItem{
-						{ID: 6, Label: "Inspect", Enabled: true, Visible: true},
-						{ID: 7, Label: "Reload", Enabled: true, Visible: true},
-					},
-				},
-			},
-		},
-	}
-	var picked int
-	chosen := func(id int) { picked += id }
-	var count int
-	b.ReportAllocs()
-	for b.Loop() {
-		snap := snapshotPopupMenu(pm, chosen)
-		count += len(snap.Items)
-	}
-	if count == 0 {
-		b.Fatal("expected popup menu items")
-	}
-	_ = picked
 }

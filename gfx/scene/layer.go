@@ -1,9 +1,8 @@
 package scene
 
 import (
-	"structs"
-
 	"github.com/ekesti/etch/gfx/geom"
+	"structs"
 )
 
 // LayerFlags configures transform, visibility, clipping, blur, and OS promotion behavior.
@@ -132,8 +131,8 @@ type LayerDesc struct {
 	BlurParam    ParamID // optional ParamID: if BlurRadius > 0 multiplies Scalars[0], else uses Scalars[0] directly
 
 	// Promotion hints used when Flags&LayerPromoted != 0.
-	CompositorKind     geom.CompositorLayerKind
-	CompositorFlags    geom.CompositorLayerFlags
+	CompositorKind     CompositorLayerKind
+	CompositorFlags    CompositorLayerFlags
 	CompositorMaterial uint16
 	CompositorHandle   uintptr
 	CompositorBounds   geom.RectF

@@ -2,11 +2,6 @@ package ui_test
 
 import (
 	"fmt"
-	"sync/atomic"
-	"testing"
-	"time"
-	"unicode/utf16"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
@@ -16,8 +11,13 @@ import (
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf16"
 )
 
 const (
@@ -93,7 +93,7 @@ type stage3IMEClient struct {
 	units    []uint16
 	selStart int
 	selEnd   int
-	marked   geom.TextRange
+	marked   input.TextRange
 	hasMark  bool
 }
 
@@ -110,19 +110,19 @@ func (c *stage3IMEClient) String() string { return string(utf16.Decode(c.units))
 
 func (c *stage3IMEClient) clamp(i int) int { return max(0, min(i, len(c.units))) }
 
-func (c *stage3IMEClient) TextForRange(r geom.TextRange) (string, geom.TextRange) {
+func (c *stage3IMEClient) TextForRange(r input.TextRange) (string, input.TextRange) {
 	r.Start, r.End = c.clamp(min(r.Start, r.End)), c.clamp(max(r.Start, r.End))
 	return string(utf16.Decode(c.units[r.Start:r.End])), r
 }
 
-func (c *stage3IMEClient) Selection() geom.TextSelection {
-	return geom.TextSelection{Range: geom.TextRange{Start: c.selStart, End: c.selEnd}}
+func (c *stage3IMEClient) Selection() input.TextSelection {
+	return input.TextSelection{Range: input.TextRange{Start: c.selStart, End: c.selEnd}}
 }
 
-func (c *stage3IMEClient) MarkedRange() (geom.TextRange, bool) { return c.marked, c.hasMark }
+func (c *stage3IMEClient) MarkedRange() (input.TextRange, bool) { return c.marked, c.hasMark }
 
-func (c *stage3IMEClient) ReplaceText(r *geom.TextRange, s string) {
-	rep := geom.TextRange{Start: c.selStart, End: c.selEnd}
+func (c *stage3IMEClient) ReplaceText(r *input.TextRange, s string) {
+	rep := input.TextRange{Start: c.selStart, End: c.selEnd}
 	if r != nil {
 		rep = *r
 	} else if c.hasMark {
@@ -138,11 +138,11 @@ func (c *stage3IMEClient) ReplaceText(r *geom.TextRange, s string) {
 	caret := rep.Start + len(ins)
 	c.selStart, c.selEnd = caret, caret
 	c.hasMark = false
-	c.marked = geom.TextRange{}
+	c.marked = input.TextRange{}
 }
 
-func (c *stage3IMEClient) SetMarkedText(r *geom.TextRange, s string, sel geom.TextRange) {
-	rep := geom.TextRange{Start: c.selStart, End: c.selEnd}
+func (c *stage3IMEClient) SetMarkedText(r *input.TextRange, s string, sel input.TextRange) {
+	rep := input.TextRange{Start: c.selStart, End: c.selEnd}
 	if r != nil {
 		rep = *r
 	} else if c.hasMark {
@@ -157,10 +157,10 @@ func (c *stage3IMEClient) SetMarkedText(r *geom.TextRange, s string, sel geom.Te
 	c.units = next
 	if len(ins) > 0 {
 		c.hasMark = true
-		c.marked = geom.TextRange{Start: rep.Start, End: rep.Start + len(ins)}
+		c.marked = input.TextRange{Start: rep.Start, End: rep.Start + len(ins)}
 	} else {
 		c.hasMark = false
-		c.marked = geom.TextRange{}
+		c.marked = input.TextRange{}
 	}
 	c.selStart = c.clamp(rep.Start + sel.Start)
 	c.selEnd = c.clamp(rep.Start + sel.End)
@@ -168,12 +168,12 @@ func (c *stage3IMEClient) SetMarkedText(r *geom.TextRange, s string, sel geom.Te
 
 func (c *stage3IMEClient) UnmarkText() {
 	c.hasMark = false
-	c.marked = geom.TextRange{}
+	c.marked = input.TextRange{}
 }
 
-func (c *stage3IMEClient) BoundsForRange(r geom.TextRange) (geom.RectF, geom.TextRange, bool) {
+func (c *stage3IMEClient) BoundsForRange(r input.TextRange) (geom.RectF, input.TextRange, bool) {
 	idx := c.clamp(r.Start)
-	return geom.RectF{X: float64(idx%80) * 8, Y: 12, W: 2, H: 18}, geom.TextRange{Start: idx, End: idx}, true
+	return geom.RectF{X: float64(idx%80) * 8, Y: 12, W: 2, H: 18}, input.TextRange{Start: idx, End: idx}, true
 }
 
 func (c *stage3IMEClient) IndexForPoint(x, _ float64) (int, bool) {
@@ -190,17 +190,17 @@ func (p *stage3Virtual10kProvider) AccessChildCount() int {
 	return 10000
 }
 
-func (p *stage3Virtual10kProvider) AccessChild(index int) geom.AccessNode {
+func (p *stage3Virtual10kProvider) AccessChild(index int) input.AccessNode {
 	p.queries.Add(1)
-	return geom.AccessNode{
-		Role:    geom.RoleListItem,
+	return input.AccessNode{
+		Role:    input.RoleListItem,
 		Label:   fmt.Sprintf("Virtual Row %05d", index),
 		Bounds:  geom.RectF{X: 24, Y: float64(index * 28), W: 960, H: 24},
-		Actions: geom.ActionPress,
+		Actions: input.ActionPress,
 	}
 }
 
-func (p *stage3Virtual10kProvider) AccessAction(_ int, _ geom.AccessActionKind, _ geom.SurfaceEvent) bool {
+func (p *stage3Virtual10kProvider) AccessAction(_ int, _ input.AccessActionKind, _ input.SurfaceEvent) bool {
 	p.actions.Add(1)
 	return true
 }
@@ -258,7 +258,7 @@ func newStage3HoverScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 								Bg(ui.Hex(0x1E293B)).
 								Radius(6).
 								Pad(ui.Edge{Left: 10, Top: 6}).
-								Cursor(geom.CursorPointer).
+								Cursor(input.CursorPointer).
 								OnClick(stage3NoopClick).
 								Body(func() {
 									ui.Text(c, fmt.Sprintf("Filter %d", b+1), text.Style{Size: 12}).Fg(textCol)
@@ -282,7 +282,7 @@ func newStage3HoverScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 										Radius(8).
 										Border(ui.Border{Width: 1, Color: borderCol}).
 										Pad(ui.Edge{Left: 10, Top: 10, Right: 10, Bottom: 10}).
-										Cursor(geom.CursorPointer).
+										Cursor(input.CursorPointer).
 										OnHover(func(entered bool) {
 											s.hovers++
 											if entered {
@@ -381,7 +381,7 @@ func newStage3FieldScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 						Radius(10).
 						Border(ui.Border{Width: 1, Color: cardBorder}).
 						Pad(ui.Edge{Left: 8, Top: 8, Right: 8, Bottom: 8}).
-						Cursor(geom.CursorPointer).
+						Cursor(input.CursorPointer).
 						OnClick(stage3NoopClick).
 						Body(func() {
 							ui.Text(c, stage3CardLabels[i], text.Style{Size: 12}).Fg(textCol)
@@ -463,7 +463,7 @@ func newStage3TypingScenario(tb testing.TB, backend string, rec *probe.Recorder)
 							Bg(navBg).
 							Radius(6).
 							Pad(ui.Edge{Left: 10, Top: 6}).
-							Cursor(geom.CursorPointer).
+							Cursor(input.CursorPointer).
 							OnClick(stage3NoopClick).
 							Body(func() {
 								ui.Text(c, fmt.Sprintf("chapter_%02d.md", i+1), text.Style{Size: 12}).Fg(ui.Hex(0xCBD5E1))
@@ -483,7 +483,7 @@ func newStage3TypingScenario(tb testing.TB, backend string, rec *probe.Recorder)
 					Border(ui.Border{Width: 1, Color: ui.Hex(0x3B82F6)}).
 					Pad(ui.Edge{Left: 16, Top: 16, Right: 16, Bottom: 16}).
 					Focusable().
-					TextInput(s.ime, geom.TextPurposeNormal).
+					TextInput(s.ime, input.TextPurposeNormal).
 					Body(func() {
 						ui.TextState(c, s.docText, text.Style{Size: 16}).Fg(fg)
 					})
@@ -513,11 +513,11 @@ func newStage3TypingScenario(tb testing.TB, backend string, rec *probe.Recorder)
 func (s *stage3TypingScenario) applyStep(i int) {
 	switch i % 4 {
 	case 0:
-		s.ime.SetMarkedText(nil, "ni", geom.TextRange{Start: 2, End: 2})
+		s.ime.SetMarkedText(nil, "ni", input.TextRange{Start: 2, End: 2})
 	case 1:
 		s.ime.ReplaceText(nil, "日本語 ")
 	case 2:
-		s.ime.SetMarkedText(nil, "zh", geom.TextRange{Start: 2, End: 2})
+		s.ime.SetMarkedText(nil, "zh", input.TextRange{Start: 2, End: 2})
 	default:
 		s.ime.ReplaceText(nil, "abc ")
 	}
@@ -583,7 +583,7 @@ func newStage3List3000Scenario(tb testing.TB, backend string, rec *probe.Recorde
 							Bg(evenBg).
 							Radius(4).
 							Pad(ui.Edge{Left: 12, Top: 6}).
-							Cursor(geom.CursorPointer).
+							Cursor(input.CursorPointer).
 							OnHover(hoverFn).
 							OnClick(stage3NoopClick).
 							Body(func() {
@@ -600,7 +600,7 @@ func newStage3List3000Scenario(tb testing.TB, backend string, rec *probe.Recorde
 								Bg(bg).
 								Radius(4).
 								Pad(ui.Edge{Left: 12, Top: 6}).
-								Cursor(geom.CursorPointer).
+								Cursor(input.CursorPointer).
 								OnHover(hoverFn).
 								OnClick(stage3NoopClick).
 								Body(func() {
@@ -620,7 +620,7 @@ func newStage3List3000Scenario(tb testing.TB, backend string, rec *probe.Recorde
 						Border(ui.Border{Width: 1, Color: ui.Hex(0x60A5FA)}).
 						Pad(ui.Edge{Left: 24, Top: 24, Right: 24, Bottom: 24}).
 						Gap(12).
-						Cursor(geom.CursorPointer).
+						Cursor(input.CursorPointer).
 						OnClick(stage3NoopClick).
 						Body(func() {
 							ui.Text(c, "Portal Modal Over 3,000 Rows", text.Style{Size: 16}).Fg(fg)
@@ -784,7 +784,7 @@ func newStage3PageScenario(tb testing.TB, backend string, rec *probe.Recorder) *
 							Bg(ui.Hex(0x1E293B)).
 							Radius(6).
 							Pad(ui.Edge{Left: 10, Top: 6}).
-							Cursor(geom.CursorPointer).
+							Cursor(input.CursorPointer).
 							OnClick(stage3NoopClick).
 							Body(func() {
 								ui.Text(c, fmt.Sprintf("Tool %d", b+1), text.Style{Size: 12}).Fg(fg)
@@ -805,7 +805,7 @@ func newStage3PageScenario(tb testing.TB, backend string, rec *probe.Recorder) *
 								Bg(ui.Hex(0x1E293B)).
 								Radius(5).
 								Pad(ui.Edge{Left: 8, Top: 5}).
-								Cursor(geom.CursorPointer).
+								Cursor(input.CursorPointer).
 								OnClick(stage3NoopClick).
 								Body(func() {
 									ui.Text(c, stage3OutlineLabels[i], text.Style{Size: 11}).Fg(ui.Hex(0xCBD5E1))
@@ -900,7 +900,7 @@ func (s *stage3PageScenario) tickScrollAndTheme(step int) {
 	for u := range stage3PageUnits {
 		params.Set(s.themeParams[u], scene.ParamEntry{Color: col})
 	}
-	s.tv.Harness.Surface.MarkDirty(geom.DirtyParam)
+	s.tv.Harness.Surface.MarkDirty(input.DirtyParam)
 }
 
 // ---------------------------------------------------------------------------
@@ -924,7 +924,7 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 				stage3AssertNonBlank(t, "hover-before", w, h, before)
 
 				px, py := stage3HoverPoint(0)
-				s.tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: px, Y: py})
+				s.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: px, Y: py})
 				s.tv.StepFrame(8 * time.Millisecond)
 
 				if s.hovers == 0 {
@@ -1008,15 +1008,15 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 
 				// 2. 120 Hz scroll + pointer hover
 				for range 4 {
-					s.tv.SendEvent(geom.SurfaceEvent{
-						Kind:        geom.PointerScroll,
+					s.tv.SendEvent(input.SurfaceEvent{
+						Kind:        input.PointerScroll,
 						X:           400,
 						Y:           300,
 						DY:          36,
 						Precise:     true,
-						ScrollPhase: geom.ScrollPhaseChanged,
+						ScrollPhase: input.ScrollPhaseChanged,
 					})
-					s.tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 400, Y: 300})
+					s.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 400, Y: 300})
 					s.tv.StepFrame(8 * time.Millisecond)
 				}
 				if _, sy := s.scrollSt.Offset(); sy <= 0 {
@@ -1138,7 +1138,7 @@ func BenchmarkStage3Hover(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				px, py := stage3HoverPoint(i)
 				ts += 8 * time.Millisecond
-				s.tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: px, Y: py, Timestamp: ts})
+				s.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: px, Y: py, Timestamp: ts})
 				s.tv.StepFrame(8 * time.Millisecond)
 			}
 			b.StopTimer()
@@ -1234,16 +1234,16 @@ func BenchmarkStage3List3000Scroll(b *testing.B) {
 				if i&64 != 0 {
 					dy = -24.0
 				}
-				s.tv.SendEvent(geom.SurfaceEvent{
-					Kind:        geom.PointerScroll,
+				s.tv.SendEvent(input.SurfaceEvent{
+					Kind:        input.PointerScroll,
 					X:           480,
 					Y:           360,
 					DY:          dy,
 					Precise:     true,
-					ScrollPhase: geom.ScrollPhaseChanged,
+					ScrollPhase: input.ScrollPhaseChanged,
 					Timestamp:   ts,
 				})
-				s.tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 480, Y: float64(120 + (i%16)*28), Timestamp: ts})
+				s.tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 480, Y: float64(120 + (i%16)*28), Timestamp: ts})
 				s.tv.StepFrame(8 * time.Millisecond)
 			}
 			b.StopTimer()

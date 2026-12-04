@@ -1,9 +1,8 @@
 package ui
 
 import (
+	"github.com/ekesti/etch/sys/input"
 	"slices"
-
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 // FocusNode configures keyboard/pointer focus participation, trap boundaries, and callbacks.
@@ -179,7 +178,7 @@ func (v *View) popTrapEntry(id NodeID, tryRestore bool) {
 						pending: true,
 					}
 					if v.surf != nil {
-						v.surf.MarkDirty(geom.DirtyLayout)
+						v.surf.MarkDirty(input.DirtyLayout)
 					}
 				} else {
 					v.setFocusedNode(target, FocusOpts{Quiet: !ent.restoreVis, PreventScroll: true}, ent.restoreVis)
@@ -220,7 +219,7 @@ func (c *Ctx) Focus(key NodeKey, opts ...FocusOpts) {
 	if len(c.buildFrames) > 0 {
 		c.v.pendingFocus = pendingFocusReq{key: key, opts: o, pending: true}
 		if c.v.surf != nil {
-			c.v.surf.MarkDirty(geom.DirtyLayout)
+			c.v.surf.MarkDirty(input.DirtyLayout)
 		}
 		return
 	}
@@ -349,7 +348,7 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 	v.syncShortcutCapture()
 	v.syncTextInput()
 	if v.surf != nil && v.surf.AccessibilityOn() {
-		v.surf.MarkDirty(geom.DirtyAccess)
+		v.surf.MarkDirty(input.DirtyAccess)
 	}
 	return true
 }

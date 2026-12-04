@@ -1,13 +1,12 @@
 package ui_test
 
 import (
-	"testing"
-	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
+	"testing"
+	"time"
 )
 
 func hasNonBlackPixelInRect(tv *uitest.TestView, x0, y0, w, h int) bool {
@@ -138,7 +137,7 @@ func TestLayoutBorderedTextAndTextOptsAndLiveRTL(t *testing.T) {
 	if got := pxAt(tv, 10, 75); got[1] < 200 {
 		t.Fatalf("expected green LTR box near x=10, got %v", got)
 	}
-	tv.SetEnv(geom.Env{RightToLeft: true}, geom.EnvRightToLeft)
+	tv.SetEnv(input.Env{RightToLeft: true}, input.EnvRightToLeft)
 	tv.StepFrame(16 * time.Millisecond)
 	if got := pxAt(tv, 225, 75); got[1] < 200 {
 		t.Fatalf("expected green RTL box near x=225, got %v", got)

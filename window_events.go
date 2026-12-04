@@ -3,6 +3,7 @@ package etch
 import (
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // OnClose is called when the window is about to close. Call
@@ -168,8 +169,8 @@ func (h *windowHandler) Blurred() {
 }
 
 func (h *windowHandler) MenuItemClicked(id int) {
-	if h.w.native != nil {
-		menuItemClicked(id, h.w)
+	if h.w.native != nil && host.MenuItemClicked != nil {
+		host.MenuItemClicked(id, h.w)
 	}
 }
 

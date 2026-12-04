@@ -1,39 +1,39 @@
 package driver
 
 import (
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
 	"image"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/transfer"
 )
 
 type (
-	FrameUrgency  = geom.FrameUrgency
-	ResidencyTier = geom.ResidencyTier
-	HostCaps      = geom.HostCaps
+	FrameUrgency  = input.FrameUrgency
+	ResidencyTier = gpu.ResidencyTier
+	HostCaps      = input.HostCaps
 )
 
 const (
-	FramePaced     = geom.FramePaced
-	FrameImmediate = geom.FrameImmediate
+	FramePaced     = input.FramePaced
+	FrameImmediate = input.FrameImmediate
 
-	ResidencyActive    = geom.ResidencyActive
-	ResidencyTier1A    = geom.ResidencyTier1A
-	ResidencyTier1B    = geom.ResidencyTier1B
-	ResidencyHidden    = geom.ResidencyHidden
-	ResidencyLowMemory = geom.ResidencyLowMemory
+	ResidencyActive    = gpu.ResidencyActive
+	ResidencyTier1A    = gpu.ResidencyTier1A
+	ResidencyTier1B    = gpu.ResidencyTier1B
+	ResidencyHidden    = gpu.ResidencyHidden
+	ResidencyLowMemory = gpu.ResidencyLowMemory
 
-	CapDisplayLink       = geom.CapDisplayLink
-	CapRefreshWait       = geom.CapRefreshWait
-	CapFrameRateControl  = geom.CapFrameRateControl
-	CapNativeDamage      = geom.CapNativeDamage
-	CapWideGamut         = geom.CapWideGamut
-	CapVibrancy          = geom.CapVibrancy
-	CapCompositorTree    = geom.CapCompositorTree
-	CapEmbeddedViews     = geom.CapEmbeddedViews
-	CapMetalLayer        = geom.CapMetalLayer
-	CapDirectComposition = geom.CapDirectComposition
-	CapImmediateFrames   = geom.CapImmediateFrames
+	CapDisplayLink       = input.CapDisplayLink
+	CapRefreshWait       = input.CapRefreshWait
+	CapFrameRateControl  = input.CapFrameRateControl
+	CapNativeDamage      = input.CapNativeDamage
+	CapWideGamut         = input.CapWideGamut
+	CapVibrancy          = input.CapVibrancy
+	CapCompositorTree    = input.CapCompositorTree
+	CapEmbeddedViews     = input.CapEmbeddedViews
+	CapMetalLayer        = input.CapMetalLayer
+	CapDirectComposition = input.CapDirectComposition
+	CapImmediateFrames   = input.CapImmediateFrames
 )
 
 // RenderHost is the consolidated presentation, pacing, and residency half of a

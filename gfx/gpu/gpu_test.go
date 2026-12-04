@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/geom"
+
 	"github.com/ekesti/etch/gfx/scene"
 )
 
@@ -85,7 +85,7 @@ func TestImageCacheBudgetPinAndResidency(t *testing.T) {
 	if marked != 1 || bytes != 400 {
 		t.Fatalf("expected 1 cold volatile entry (400B), got marked=%d bytes=%d", marked, bytes)
 	}
-	evicted, reclaimed := cache.SetResidency(geom.ResidencyLowMemory, 100)
+	evicted, reclaimed := cache.SetResidency(ResidencyLowMemory, 100)
 	if evicted != 1 || reclaimed != 400 {
 		t.Fatalf("LowMemory trim mismatch: evicted=%d reclaimed=%d", evicted, reclaimed)
 	}
@@ -223,7 +223,7 @@ type stubDriverRenderer struct {
 	presents    int
 	resizes     int
 	destroyed   bool
-	residency   geom.ResidencyTier
+	residency   ResidencyTier
 	renderErr   error
 	presentErr  error
 	resizeErr   error
@@ -231,10 +231,10 @@ type stubDriverRenderer struct {
 	lastBufAge  int
 }
 
-func (s *stubDriverRenderer) Caps() Caps                        { return Caps{Backend: BackendSoftware} }
-func (s *stubDriverRenderer) BufferAge() int                    { return s.age }
-func (s *stubDriverRenderer) SetResidency(t geom.ResidencyTier) { s.residency = t }
-func (s *stubDriverRenderer) Destroy()                          { s.destroyed = true }
+func (s *stubDriverRenderer) Caps() Caps                   { return Caps{Backend: BackendSoftware} }
+func (s *stubDriverRenderer) BufferAge() int               { return s.age }
+func (s *stubDriverRenderer) SetResidency(t ResidencyTier) { s.residency = t }
+func (s *stubDriverRenderer) Destroy()                     { s.destroyed = true }
 func (s *stubDriverRenderer) Resize(w, h int, sc float32) error {
 	s.resizes++
 	return s.resizeErr
@@ -284,8 +284,8 @@ func TestSurfaceDriverFrameSkipAndDeviceLostRecovery(t *testing.T) {
 	if err := drv.Resize(120, 80, 2); err != nil {
 		t.Fatalf("Resize failed: %v", err)
 	}
-	drv.SetResidency(geom.ResidencyHidden)
-	if second.resizes != 1 || second.residency != geom.ResidencyHidden {
+	drv.SetResidency(ResidencyHidden)
+	if second.resizes != 1 || second.residency != ResidencyHidden {
 		t.Fatalf("Resize/SetResidency not forwarded: %+v", second)
 	}
 }
@@ -356,7 +356,7 @@ func TestImageCacheUnifiedClockAndAtomicPinned(t *testing.T) {
 	for range 60 {
 		cache.AdvanceFrame()
 	}
-	evicted, reclaimed := cache.SetResidency(geom.ResidencyTier1B, 0)
+	evicted, reclaimed := cache.SetResidency(ResidencyTier1B, 0)
 	if evicted != 1 || reclaimed != 600 || cache.Has(hu.ID, hu.Generation) {
 		t.Fatalf("expected cold entry evicted under Tier1B: evicted=%d reclaimed=%d has=%v", evicted, reclaimed, cache.Has(hu.ID, hu.Generation))
 	}

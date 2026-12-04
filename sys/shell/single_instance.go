@@ -1,0 +1,207 @@
+package shell
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"io"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ekesti/etch/internal/os/host"
+)
+
+var singleInstance struct {
+	sync.Mutex
+	lock     *os.File
+	listener net.Listener
+	path     string
+	socket   os.FileInfo
+	handlers host.Listeners[func([]string, string)]
+}
+
+var singleInstanceWait = 10 * time.Second
+
+var singleInstanceWaiting func()
+
+type secondInstanceMessage struct {
+	Args            []string `json:"args"`
+	WorkingDir      string   `json:"workingDir"`
+	ActivationToken string   `json:"activationToken,omitempty"`
+}
+
+// RequestSingleInstanceLock ensures only a single instance of the app runs.
+func RequestSingleInstanceLock() bool {
+	singleInstance.Lock()
+	defer singleInstance.Unlock()
+	if singleInstance.lock != nil {
+		if singleInstance.listener == nil {
+			listenSecondInstances()
+		}
+		return true
+	}
+	path := singleInstanceSocket(singleInstanceKey(host.AppName()))
+	wd, _ := os.Getwd()
+	token := os.Getenv("XDG_ACTIVATION_TOKEN")
+	if token == "" {
+		token = os.Getenv("DESKTOP_STARTUP_ID")
+	}
+	msg, _ := json.Marshal(secondInstanceMessage{Args: os.Args[1:], WorkingDir: wd, ActivationToken: token})
+	start, said := time.Now(), false
+	for delay := 5 * time.Millisecond; ; delay = min(2*delay, 100*time.Millisecond) {
+		if forwardToFirstInstance(path, msg) {
+			return false
+		}
+		lock, err := openSingleInstanceLock(singleInstanceLockPath(path))
+		if err != nil {
+			return true
+		}
+		if lock != nil {
+			singleInstance.lock, singleInstance.path = lock, path
+			listenSecondInstances()
+			host.OnQuit(stopSecondInstances)
+			return true
+		}
+		if fn := singleInstanceWaiting; fn != nil {
+			singleInstanceWaiting = nil
+			fn()
+		}
+		if !said && time.Since(start) > singleInstanceWait {
+			log.Printf("etch: waiting for the other instance of %s to exit (RequestSingleInstanceLock)", host.AppName())
+			said = true
+		}
+		time.Sleep(delay)
+	}
+}
+
+func openSingleInstanceLock(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		f.Close()
+		if lockBusy(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return f, nil
+}
+
+func forwardToFirstInstance(path string, msg []byte) bool {
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err != nil {
+		return false
+	}
+	if !host.Initialized() || host.IsMainThread() {
+		host.Backend().App().AllowForeground()
+	} else {
+		host.OnMain(func() { host.Backend().App().AllowForeground() })
+	}
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	_, _ = conn.Write(msg)
+	if uc, ok := conn.(*net.UnixConn); ok {
+		_ = uc.CloseWrite()
+	}
+	var ack [1]byte
+	_, _ = conn.Read(ack[:])
+	conn.Close()
+	return true
+}
+
+func readSecondInstance(conn net.Conn) (secondInstanceMessage, error) {
+	var msg secondInstanceMessage
+	if err := json.UnmarshalDecode(jsontext.NewDecoder(io.LimitReader(conn, 1<<20)), &msg); err != nil {
+		return msg, err
+	}
+	_, _ = conn.Write([]byte{1})
+	return msg, nil
+}
+
+func listenSecondInstances() {
+	path := singleInstance.path
+	_ = os.Remove(path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		log.Printf("etch: later instances cannot hand their command line over: %v (RequestSingleInstanceLock)", err)
+		return
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	singleInstance.socket, _ = os.Stat(path)
+	singleInstance.listener = ln
+	go acceptSecondInstances(ln)
+}
+
+// OnSecondInstance is called in the first instance when a subsequent instance launches.
+func OnSecondInstance(fn func(args []string, workingDir string)) (off func()) {
+	return singleInstance.handlers.Add(fn, false)
+}
+
+func acceptSecondInstances(ln net.Listener) {
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+			msg, err := readSecondInstance(conn)
+			if err != nil {
+				return
+			}
+			host.PostMain(func() {
+				host.Backend().App().WithActivationToken(msg.ActivationToken, func() {
+					for _, fn := range singleInstance.handlers.Snapshot() {
+						fn(msg.Args, msg.WorkingDir)
+					}
+					if host.DeliverArgs != nil {
+						host.DeliverArgs(msg.Args, msg.WorkingDir)
+					}
+				})
+			})
+		}()
+	}
+}
+
+func stopSecondInstances() {
+	singleInstance.Lock()
+	defer singleInstance.Unlock()
+	if singleInstance.listener != nil {
+		singleInstance.listener.Close()
+		if fi, err := os.Stat(singleInstance.path); err == nil && singleInstance.socket != nil && os.SameFile(fi, singleInstance.socket) {
+			_ = os.Remove(singleInstance.path)
+		}
+		singleInstance.listener, singleInstance.socket = nil, nil
+	}
+}
+
+func singleInstanceKey(name string) string {
+	if info, ok := host.PackageInfo(); ok && info.Identifier != "" {
+		return info.Identifier + "\n" + name
+	}
+	return name
+}
+
+func singleInstanceSocket(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	file := "etch-" + strconv.Itoa(os.Getuid()) + "-" + hex.EncodeToString(sum[:6]) + ".sock"
+	for _, dir := range []string{os.Getenv("XDG_RUNTIME_DIR"), os.TempDir(), "/tmp"} {
+		if dir != "" && len(filepath.Join(dir, file)) < 100 {
+			return filepath.Join(dir, file)
+		}
+	}
+	return filepath.Join("/tmp", file)
+}
+
+func singleInstanceLockPath(socket string) string {
+	return strings.TrimSuffix(socket, ".sock") + ".lock"
+}

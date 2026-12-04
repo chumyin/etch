@@ -1,11 +1,6 @@
 package ui
 
 import (
-	"sync"
-	"sync/atomic"
-	"time"
-	"unsafe"
-
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
@@ -13,7 +8,12 @@ import (
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
-	"github.com/ekesti/etch/transfer"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unsafe"
 )
 
 // ViewOptions configures an L2 retained ui.View.
@@ -111,7 +111,7 @@ type View struct {
 	suppressNextTextInput bool
 	imeActive             bool
 	imeNode               NodeID
-	imeLastPurpose        geom.TextInputPurpose
+	imeLastPurpose        input.TextInputPurpose
 	imeLastCaret          geom.RectF
 	imeLastText           string
 	imeLastStart          int
@@ -120,7 +120,7 @@ type View struct {
 	imeLastClientGen      uint32
 	imeLastCaretInWin     bool
 	imeClientGen          uint32
-	imeComp               geom.InputComposition
+	imeComp               input.InputComposition
 	imeAdapter            viewTextInputClient
 	focusedNode           NodeID
 	focusVisible          bool
@@ -281,7 +281,7 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func(engine.Callbac
 	if opts.ReducedMotion != nil && v.surf.Motion() != nil {
 		v.surf.Motion().SetReducedMotion(*opts.ReducedMotion)
 	}
-	v.surf.MarkDirty(geom.DirtyTree)
+	v.surf.MarkDirty(input.DirtyTree)
 	v.ctx.v = v
 	return v, nil
 }
@@ -346,21 +346,21 @@ func (v *View) surfaceCallbacks() engine.Callbacks {
 	}
 }
 
-func (v *View) onEnvChanged(s *engine.Surface, env geom.Env, mask geom.EnvMask) {
+func (v *View) onEnvChanged(s *engine.Surface, env input.Env, mask input.EnvMask) {
 	if v == nil || v.detached.Load() {
 		return
 	}
 	if v.opts.ReducedMotion != nil && s != nil && s.Motion() != nil {
 		s.Motion().SetReducedMotion(*v.opts.ReducedMotion)
 	}
-	if mask&geom.EnvAccessibility != 0 && !env.AccessibilityOn && v.accessSync != nil && s != nil {
+	if mask&input.EnvAccessibility != 0 && !env.AccessibilityOn && v.accessSync != nil && s != nil {
 		v.accessSync.Flush(s)
 	}
-	if mask&geom.EnvRightToLeft != 0 {
+	if mask&input.EnvRightToLeft != 0 {
 		v.fullLayoutNeeded = true
 	}
-	if v.builtOnce && mask&(geom.EnvDark|geom.EnvPreferences|geom.EnvUIFont|geom.EnvFontRendering|
-		geom.EnvLocale|geom.EnvRegion|geom.EnvRightToLeft|geom.EnvActive|geom.EnvVibrancy|geom.EnvWideGamut) != 0 {
+	if v.builtOnce && mask&(input.EnvDark|input.EnvPreferences|input.EnvUIFont|input.EnvFontRendering|
+		input.EnvLocale|input.EnvRegion|input.EnvRightToLeft|input.EnvActive|input.EnvVibrancy|input.EnvWideGamut) != 0 {
 		v.surf.MarkScopeDirty(1)
 	}
 }
@@ -421,9 +421,9 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 }
 
 // Env returns the latest environment snapshot from the bound surface.
-func (c *Ctx) Env() geom.Env {
+func (c *Ctx) Env() input.Env {
 	if c == nil || c.v == nil || c.v.surf == nil {
-		return geom.Env{}
+		return input.Env{}
 	}
 	return c.v.surf.Env()
 }
@@ -741,8 +741,8 @@ func (v *View) AuditParity(maxDelta int) error {
 		InitialScale:  float32(sc),
 		InitialEnv:    v.surf.Env(),
 	})
-	freshView.surf.MarkDirty(geom.DirtyTree)
-	freshView.surf.StepFrame(geom.SurfaceEvent{Timestamp: 16 * time.Millisecond})
+	freshView.surf.MarkDirty(input.DirtyTree)
+	freshView.surf.StepFrame(input.SurfaceEvent{Timestamp: 16 * time.Millisecond})
 	_, _, want := freshView.surf.Capture()
 	return engine.ComparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)
 }

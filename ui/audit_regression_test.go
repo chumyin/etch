@@ -1,16 +1,15 @@
 package ui_test
 
 import (
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/ui"
-	"github.com/ekesti/etch/ui/uitest"
 )
 
 func mustTestView(t *testing.T, w, h int, opts uitest.TestViewOptions, root func(*ui.Ctx)) *uitest.TestView {
@@ -470,7 +469,7 @@ func TestAuditLayoutBasicStyleFluentAndTestViewHelpers(t *testing.T) {
 	if err := tv.AuditParity(2); err != nil {
 		t.Fatalf("AuditParity: %v", err)
 	}
-	tv.SetEnv(geom.Env{Dark: true, Preferences: geom.Preferences{ReduceMotion: true}}, geom.EnvDark|geom.EnvPreferences)
+	tv.SetEnv(input.Env{Dark: true, Preferences: input.Preferences{ReduceMotion: true}}, input.EnvDark|input.EnvPreferences)
 	tv.StepFrame(16 * time.Millisecond)
 	if active := tv.Harness.Surface.Motion().ActiveCount(); active != 0 {
 		t.Fatalf("expected ReducedMotion spring to settle immediately, ActiveCount=%d", active)

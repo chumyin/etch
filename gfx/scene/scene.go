@@ -1,9 +1,8 @@
 package scene
 
 import (
-	"image"
-
 	"github.com/ekesti/etch/gfx/geom"
+	"image"
 )
 
 // Scene coordinates the retained LayerTable, ParamTable, primitive Slab, and
@@ -46,29 +45,29 @@ type Scene struct {
 	nextSibling []int32
 	dfsStack    []LayerID
 
-	blurRegions     []BlurRegion
-	chunkOrder      []uint32
-	layerGrids      []layerSpatialGrid
-	layerVis        [][]uint32
-	visListIdx      []int32
-	visitStamp      []uint32
-	visitEpoch      uint32
-	pendingRemovals    []geom.RectF
-	batches            []DrawBatch
-	earlyZBatches      []DrawBatch
-	earlyZOrders       []uint32
-	earlyZOpaque       []DrawBatch
-	earlyZOpaqueOrders []uint32
-	earlyZTrans        []DrawBatch
-	earlyZTransOrders  []uint32
-	earlyZTotalPrims   uint32
-	prevParamOpaque    []bool
-	indirectGroups     []IndirectGroup
-	primIndices        []uint32
-	primDepths         []float32
-	prevIndirectHash   uint64
-	prevIndirectPrims  int
-	indirectDirty      bool
+	blurRegions          []BlurRegion
+	chunkOrder           []uint32
+	layerGrids           []layerSpatialGrid
+	layerVis             [][]uint32
+	visListIdx           []int32
+	visitStamp           []uint32
+	visitEpoch           uint32
+	pendingRemovals      []geom.RectF
+	batches              []DrawBatch
+	earlyZBatches        []DrawBatch
+	earlyZOrders         []uint32
+	earlyZOpaque         []DrawBatch
+	earlyZOpaqueOrders   []uint32
+	earlyZTrans          []DrawBatch
+	earlyZTransOrders    []uint32
+	earlyZTotalPrims     uint32
+	prevParamOpaque      []bool
+	indirectGroups       []IndirectGroup
+	primIndices          []uint32
+	primDepths           []float32
+	prevIndirectHash     uint64
+	prevIndirectPrims    int
+	indirectDirty        bool
 	layerPrimCount       []uint32
 	layerTileEligible    []bool
 	layerLocalBounds     []geom.RectF
@@ -88,12 +87,12 @@ type Scene struct {
 	tileLayerDisqual     []bool
 	hasTileCandidates    bool
 	stopsEpoch           uint32
-	compLayers         []geom.CompositorLayer
-	fullDamageBuf   [1]image.Rectangle
-	damageOut       []image.Rectangle
-	planFlags       PlanFlags
-	clipTiers       [4]uint16
-	plan            FramePlan
+	compLayers           []CompositorLayer
+	fullDamageBuf        [1]image.Rectangle
+	damageOut            []image.Rectangle
+	planFlags            PlanFlags
+	clipTiers            [4]uint16
+	plan                 FramePlan
 
 	// Reusable scratch buffers for PassGraph compilation (touched only when passes are active).
 	hasPasses           bool
@@ -177,7 +176,7 @@ func NewScene(pinner AtlasPinner) *Scene {
 		chunkOrder:        make([]uint32, 0, 64),
 		pendingRemovals:   make([]geom.RectF, 0, 16),
 		batches:           make([]DrawBatch, 0, 64),
-		compLayers:        make([]geom.CompositorLayer, 0, 8),
+		compLayers:        make([]CompositorLayer, 0, 8),
 		damageOut:         make([]image.Rectangle, 0, maxDamageRects),
 	}
 }

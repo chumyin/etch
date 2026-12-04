@@ -2,9 +2,6 @@ package enginetest
 
 import (
 	"fmt"
-	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	backend "github.com/ekesti/etch/internal/gpu"
@@ -14,7 +11,9 @@ import (
 	"github.com/ekesti/etch/internal/os/mock"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/transfer"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
+	"time"
 )
 
 // HarnessOptions configures a deterministic virtual-clock L1 test/benchmark harness.
@@ -251,7 +250,7 @@ func (h *Harness) StepFrame(dt time.Duration) bool {
 }
 
 // SendEvent delivers ev through the fake surface into engine.Surface.
-func (h *Harness) SendEvent(ev geom.SurfaceEvent) geom.EventOutcome {
+func (h *Harness) SendEvent(ev input.SurfaceEvent) input.EventOutcome {
 	if ev.Timestamp == 0 {
 		ev.Timestamp = h.fake.Clock()
 	}
@@ -259,7 +258,7 @@ func (h *Harness) SendEvent(ev geom.SurfaceEvent) geom.EventOutcome {
 }
 
 // PushEnv mutates conn.Env via fn and notifies Surface.EnvChanged(env, mask).
-func (h *Harness) PushEnv(mask geom.EnvMask, fn func(*geom.Env)) {
+func (h *Harness) PushEnv(mask input.EnvMask, fn func(*input.Env)) {
 	if fn != nil {
 		fn(&h.conn.Env)
 	}
@@ -284,9 +283,9 @@ func (h *Harness) Resize(width, height int, scale float64) {
 }
 
 // LastUrgency returns the urgency passed to the most recent RequestFrame call.
-func (h *Harness) LastUrgency() geom.FrameUrgency {
+func (h *Harness) LastUrgency() input.FrameUrgency {
 	if h == nil || h.fake == nil {
-		return geom.FramePaced
+		return input.FramePaced
 	}
 	return h.fake.LastUrgency()
 }
@@ -299,14 +298,14 @@ func (h *Harness) SetReady(fn func()) {
 }
 
 // SetSyncCompositor registers the SyncCompositor callback on the harness content connection.
-func (h *Harness) SetSyncCompositor(fn func([]geom.CompositorLayer) bool) {
+func (h *Harness) SetSyncCompositor(fn func([]scene.CompositorLayer) bool) {
 	if h != nil && h.conn != nil {
 		h.conn.SyncCompositor = fn
 	}
 }
 
 // MarkConnDirty marks dirty scope directly on the harness content connection.
-func (h *Harness) MarkConnDirty(scope geom.DirtyScope) bool {
+func (h *Harness) MarkConnDirty(scope input.DirtyScope) bool {
 	if h == nil || h.conn == nil {
 		return false
 	}
@@ -321,9 +320,9 @@ func (h *Harness) NotifyConnChanged() {
 }
 
 // ConnDirty returns the pending DirtyScope flags on the harness content connection.
-func (h *Harness) ConnDirty() geom.DirtyScope {
+func (h *Harness) ConnDirty() input.DirtyScope {
 	if h == nil || h.conn == nil {
-		return geom.DirtyNone
+		return input.DirtyNone
 	}
 	return h.conn.Dirty()
 }
@@ -347,23 +346,23 @@ func (h *Harness) Readback() (w, hPx int, rgba []byte) {
 }
 
 // Cursor returns the latest cursor shape pushed to the fake surface.
-func (h *Harness) Cursor() geom.Cursor {
+func (h *Harness) Cursor() input.Cursor {
 	if h == nil || h.fake == nil {
-		return geom.CursorDefault
+		return input.CursorDefault
 	}
 	return h.fake.Cursor()
 }
 
 // TextInputState returns the latest IME TextInputState pushed to the fake surface.
-func (h *Harness) TextInputState() geom.TextInputState {
+func (h *Harness) TextInputState() input.TextInputState {
 	if h == nil || h.fake == nil {
-		return geom.TextInputState{}
+		return input.TextInputState{}
 	}
 	return h.fake.TextInputState()
 }
 
 // AccessTree returns the latest synchronized accessibility tree and update count.
-func (h *Harness) AccessTree() (*geom.AccessTree, int) {
+func (h *Harness) AccessTree() (*input.AccessTree, int) {
 	if h == nil || h.fake == nil {
 		return nil, 0
 	}
@@ -374,7 +373,7 @@ func (h *Harness) AccessTree() (*geom.AccessTree, int) {
 }
 
 // DataDrag returns the active OS DragRequest started by the surface, if any.
-func (h *Harness) DataDrag() *geom.DragRequest {
+func (h *Harness) DataDrag() *input.DragRequest {
 	if h == nil || h.fake == nil {
 		return nil
 	}
@@ -410,11 +409,11 @@ func (h *Harness) SetAccessibility(on bool) {
 	if h == nil || h.fake == nil {
 		return
 	}
-	kind := geom.AccessibilityOff
+	kind := input.AccessibilityOff
 	if on {
-		kind = geom.AccessibilityOn
+		kind = input.AccessibilityOn
 	}
-	h.SendEvent(geom.SurfaceEvent{Kind: kind})
+	h.SendEvent(input.SurfaceEvent{Kind: kind})
 }
 
 // CompareAuditParity renders rebuildFull cleanly and returns any mismatch error.

@@ -12,7 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/transfer"
+	"github.com/ekesti/etch/sys/transfer"
 )
 
 const clipboardLengthPrefix = "Etch.Transfer.Length:"

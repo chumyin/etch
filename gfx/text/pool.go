@@ -1,13 +1,12 @@
 package text
 
 import (
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
 	"image"
 	"sync"
 	"sync/atomic"
-
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/scene"
 )
 
 const (
@@ -252,15 +251,15 @@ func (p *AtlasPool) RepackEpoch() uint64 {
 }
 
 // SetResidency applies OS residency transitions across all atlases in p.
-func (p *AtlasPool) SetResidency(tier geom.ResidencyTier) bool {
+func (p *AtlasPool) SetResidency(tier gpu.ResidencyTier) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch tier {
-	case geom.ResidencyTier1B:
+	case gpu.ResidencyTier1B:
 		return p.shrinkShapeAtlasLocked()
-	case geom.ResidencyHidden:
+	case gpu.ResidencyHidden:
 		return p.shrinkAtlasesLocked()
-	case geom.ResidencyLowMemory:
+	case gpu.ResidencyLowMemory:
 		clear(p.transient)
 		clear(p.recent)
 		p.forgetLeftOut()

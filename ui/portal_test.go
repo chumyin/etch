@@ -1,11 +1,10 @@
 package ui
 
 import (
+	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/sys/input"
 	"testing"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt/engine"
 )
 
 func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
@@ -89,22 +88,22 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 	}
 
 	// Modal blocks background button click AND background scroll!
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: 50, Y: 50, DY: 40, Precise: true})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 50, Y: 50, DY: 40, Precise: true})
 	tv.StepFrame(16 * time.Millisecond)
 	if _, sy := sc.Offset(); sy != 0 {
 		t.Fatalf("expected modal to block background scroll, got sy=%.1f", sy)
 	}
 
 	// Click inside p2 succeeds and does NOT dismiss p2.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 160, Y: 130})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 160, Y: 130})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 160, Y: 130})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 160, Y: 130})
 	if p2Clicks != 1 || len(dismissed) != 0 {
 		t.Fatalf("p2 clicks=%d dismissed=%v", p2Clicks, dismissed)
 	}
 
 	// Click outside p2 (over outer background at (10,10)) dismisses ONLY topmost p2, and modal blocks outerBtn!
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 10, Y: 10})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 10, Y: 10})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 10, Y: 10})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 10, Y: 10})
 	tv.StepFrame(32 * time.Millisecond)
 	if !equalStringSlices(dismissed, []string{"p2"}) {
 		t.Fatalf("dismissed = %v, want [p2]", dismissed)
@@ -114,15 +113,15 @@ func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
 	}
 
 	// Escape dismisses remaining portal p1, allowing outerBtn click afterwards!
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyEscape})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
 	tv.StepFrame(48 * time.Millisecond)
 	if !equalStringSlices(dismissed, []string{"p2", "p1"}) {
 		t.Fatalf("dismissed after Escape = %v, want [p2 p1]", dismissed)
 	}
 	_ = outerKey
 
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 10, Y: 10})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 10, Y: 10})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 10, Y: 10})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 10, Y: 10})
 	if bgClicks != 1 {
 		t.Fatalf("after modals closed: bgClicks=%d p1Clicks=%d modalDepth=%d lastHit=%+v portalStack=%d",
 			bgClicks, p1Clicks, tv.Harness.Surface.Router().ModalDepth(), tv.Harness.Surface.LastHit(), len(v.portalStack))
@@ -149,7 +148,7 @@ func TestPortalFlyoutMeasureFitContentAndOnFit(t *testing.T) {
 		InitialWidth:  10,
 		InitialHeight: 10,
 		InitialScale:  1,
-		InitialEnv:    geom.Env{Scale: 1, Active: true, Focused: true},
+		InitialEnv:    input.Env{Scale: 1, Active: true, Focused: true},
 	})
 
 	// MeasureFitContent measures intrinsically even on a tiny initial viewport without truncation.

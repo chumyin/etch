@@ -2,12 +2,11 @@ package ui
 
 import (
 	"fmt"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/sys/input"
 	"math"
 	"testing"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/text"
 )
 
 func testAbsRect(v *View, id NodeID) [4]float32 {
@@ -221,7 +220,7 @@ func TestSolverRelayoutBoundaryIsolationAndRTLFlip(t *testing.T) {
 	assertNear(t, "LTR child A x", vr.nodes[a].rect[0], 0)
 	assertNear(t, "LTR child B x", vr.nodes[b].rect[0], 40)
 
-	tvRTL.SetEnv(geom.Env{RightToLeft: true}, geom.EnvRightToLeft)
+	tvRTL.SetEnv(input.Env{RightToLeft: true}, input.EnvRightToLeft)
 	tvRTL.StepFrame(16 * time.Millisecond)
 	r = vr.nodes[vr.rootNode].firstChild
 	a = vr.nodes[r].firstChild
@@ -234,7 +233,7 @@ func TestSolverRelayoutBoundaryIsolationAndRTLFlip(t *testing.T) {
 	assertNear(t, fmt.Sprintf("forced DirLTR inside RTL child 0"), vr.nodes[la].rect[0], 0)
 	assertNear(t, fmt.Sprintf("forced DirLTR inside RTL child 1"), vr.nodes[lb].rect[0], 20)
 
-	tvRTL.SetEnv(geom.Env{RightToLeft: false}, geom.EnvRightToLeft)
+	tvRTL.SetEnv(input.Env{RightToLeft: false}, input.EnvRightToLeft)
 	tvRTL.StepFrame(16 * time.Millisecond)
 	assertNear(t, "restored LTR child A x", vr.nodes[a].rect[0], 0)
 }

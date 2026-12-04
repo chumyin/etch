@@ -1,16 +1,16 @@
 package ui
 
 import (
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func TestDrawUnlayeredBgBorderAndSiblingZOrder(t *testing.T) {
@@ -208,12 +208,12 @@ func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
 
 	// Pointer events over custom hit.Regions (y=45 sits inside anchor viewport) must not panic or hijack uiBtn.
 	for _, x := range []float64{10, 50} {
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: x, Y: 45, Timestamp: 20 * time.Millisecond})
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: x, Y: 45, Button: 0, Timestamp: 24 * time.Millisecond})
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: x, Y: 45, Button: 0, Timestamp: 28 * time.Millisecond})
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerScroll, X: x, Y: 45, DY: 5, Timestamp: 32 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x, Y: 45, Timestamp: 20 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x, Y: 45, Button: 0, Timestamp: 24 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x, Y: 45, Button: 0, Timestamp: 28 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: x, Y: 45, DY: 5, Timestamp: 32 * time.Millisecond})
 	}
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerCancel, Timestamp: 36 * time.Millisecond})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerCancel, Timestamp: 36 * time.Millisecond})
 	if uiClicks != 0 || uiHovers != 0 {
 		t.Fatalf("custom HitOwner hijacked UI node events: clicks=%d hovers=%d", uiClicks, uiHovers)
 	}
@@ -312,8 +312,8 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 		tv.Settle(30)
 
 		// Move onto nestedTarget and press pointer down (hover active + drag armed).
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 20, Y: 20, Timestamp: 16 * time.Millisecond})
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20, Button: 0, Timestamp: 20 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20, Timestamp: 16 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0, Timestamp: 20 * time.Millisecond})
 		if !hoverState {
 			t.Fatal("expected hover active on nestedTarget before exit")
 		}
@@ -326,8 +326,8 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 			t.Fatalf("expected hover exit fired immediately on PresenceExiting, exitCount=%d state=%v", hoverExitCount, hoverState)
 		}
 		// Router modal must already be popped: outside click hits bgBtn instead of triggering exiting Portal OnDismiss.
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 150, Y: 150, Button: 0, Timestamp: 40 * time.Millisecond})
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 150, Y: 150, Button: 0, Timestamp: 44 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 150, Y: 150, Button: 0, Timestamp: 40 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 150, Y: 150, Button: 0, Timestamp: 44 * time.Millisecond})
 		if modalDismiss != 0 {
 			t.Fatalf("exiting Portal still intercepted outside click: dismiss=%d", modalDismiss)
 		}
@@ -336,9 +336,9 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 		}
 
 		// Nested clean Scope hit region must be stripped during PresenceExiting, and pending drag cancelled.
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerMove, X: 40, Y: 40, Timestamp: 48 * time.Millisecond})
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20, Button: 0, Timestamp: 52 * time.Millisecond})
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 20, Y: 20, Button: 0, Timestamp: 56 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 40, Timestamp: 48 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0, Timestamp: 52 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20, Button: 0, Timestamp: 56 * time.Millisecond})
 		if dragStarts != 0 {
 			t.Fatalf("expected pending drag cancelled on PresenceExiting, got dragStarts=%d", dragStarts)
 		}
@@ -350,7 +350,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 		}
 
 		// Escape must NOT trigger exiting Portal OnDismiss.
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyEscape, Timestamp: 60 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape, Timestamp: 60 * time.Millisecond})
 		if modalDismiss != 0 {
 			t.Fatalf("exiting Portal responded to Escape: dismiss=%d", modalDismiss)
 		}
@@ -359,8 +359,8 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 		showModal.Set(true)
 		tv.StepFrame(16 * time.Millisecond)
 		tv.Settle(30)
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 20, Y: 20, Button: 0, Timestamp: 80 * time.Millisecond})
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 20, Y: 20, Button: 0, Timestamp: 84 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 20, Button: 0, Timestamp: 80 * time.Millisecond})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 20, Y: 20, Button: 0, Timestamp: 84 * time.Millisecond})
 		if nestedClicks != 1 {
 			t.Fatalf("expected restored nested Scope click after mid-exit reversal, got %d", nestedClicks)
 		}
@@ -515,15 +515,15 @@ func BenchmarkPresenceSteadyZeroAlloc(b *testing.B) {
 		InitialWidth:  128,
 		InitialHeight: 64,
 		InitialScale:  1,
-		InitialEnv:    geom.Env{Scale: 1, Active: true, Focused: true},
+		InitialEnv:    input.Env{Scale: 1, Active: true, Focused: true},
 	})
-	surf.MarkDirty(geom.DirtyTree)
-	surf.StepFrame(geom.SurfaceEvent{Timestamp: 8 * time.Millisecond})
+	surf.MarkDirty(input.DirtyTree)
+	surf.StepFrame(input.SurfaceEvent{Timestamp: 8 * time.Millisecond})
 	// Advance past initial enter animation so Presence rests in PresencePresent.
 	ts := 16 * time.Millisecond
 	for i := 0; i < 30; i++ {
 		ts += 16 * time.Millisecond
-		surf.StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		surf.StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 
 	b.ReportAllocs()
@@ -531,7 +531,7 @@ func BenchmarkPresenceSteadyZeroAlloc(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		tick.Set(i + 1)
 		ts += 8 * time.Millisecond
-		surf.StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		surf.StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 }
 
@@ -558,10 +558,10 @@ func BenchmarkDrawHoisted120Hz(b *testing.B) {
 		InitialWidth:  200,
 		InitialHeight: 120,
 		InitialScale:  1,
-		InitialEnv:    geom.Env{Scale: 1, Active: true, Focused: true},
+		InitialEnv:    input.Env{Scale: 1, Active: true, Focused: true},
 	})
-	surf.MarkDirty(geom.DirtyTree)
-	surf.StepFrame(geom.SurfaceEvent{Timestamp: 8 * time.Millisecond})
+	surf.MarkDirty(input.DirtyTree)
+	surf.StepFrame(input.SurfaceEvent{Timestamp: 8 * time.Millisecond})
 	ts := 16 * time.Millisecond
 
 	b.ReportAllocs()
@@ -569,7 +569,7 @@ func BenchmarkDrawHoisted120Hz(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		phase.Set(i + 1)
 		ts += 8 * time.Millisecond
-		surf.StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		surf.StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 }
 
@@ -614,7 +614,7 @@ func TestAnchorScaleAndAtlasEpochInvalidation(t *testing.T) {
 	// Forced AtlasPool repack fires anchor with updated AtlasEpoch.
 	prevEpoch := lastEpoch
 	tv.Harness.Runtime.AtlasPool.Mask.ForceReset()
-	tv.Harness.Surface.MarkDirty(geom.DirtyPaint)
+	tv.Harness.Surface.MarkDirty(input.DirtyPaint)
 	tv.StepFrame(8 * time.Millisecond)
 	if calls != 3 || lastEpoch <= prevEpoch {
 		t.Fatalf("expected ForceReset repack to fire anchor with bumped epoch: calls=%d epoch=%d prev=%d", calls, lastEpoch, prevEpoch)

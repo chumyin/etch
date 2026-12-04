@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/transfer"
+	"github.com/ekesti/etch/sys/transfer"
 )
 
 // Format translation needs Foundation/AppKit, but no application or window.

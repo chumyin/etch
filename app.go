@@ -14,35 +14,16 @@ import (
 	"github.com/ekesti/etch/internal/os/host"
 )
 
-// ActivationPolicy controls how a macOS application appears in the Dock and
-// app switcher.
-type ActivationPolicy string
-
-// Activation policies.
-const (
-	// ActivationPolicyRegular is an ordinary app with a Dock icon and menu bar.
-	ActivationPolicyRegular ActivationPolicy = "regular"
-	// ActivationPolicyAccessory hides the Dock icon; windows can still be
-	// shown. Typical for menu bar (tray) apps.
-	ActivationPolicyAccessory ActivationPolicy = "accessory"
-	// ActivationPolicyProhibited hides the app entirely.
-	ActivationPolicyProhibited ActivationPolicy = "prohibited"
-)
-
 // Application controls the event loop and the lifecycle of the process.
 // Use the App singleton.
 type Application struct {
 	mu        sync.Mutex
 	name      string
 	version   string
-	policy    ActivationPolicy
 	running   bool
 	ready     bool
 	readyCh   chan struct{}
 	whenReady []func()
-	menu      *Menu
-	menuSet   bool
-	paths     map[PathName]string
 	// stateStore is the WindowStateStore, or nil for the file.
 	stateStore WindowStateStore
 	finished   sync.Once
@@ -57,9 +38,6 @@ type Application struct {
 	// relaunchArgs are Relaunch's arguments, nil for the ones the app
 	// started with (main thread).
 	relaunchArgs []string
-
-	// Dock controls the Dock icon on macOS.
-	Dock *Dock
 
 	onReady           listeners[func()]
 	onWindowAllClosed listeners[func()]
@@ -79,7 +57,7 @@ type Application struct {
 }
 
 // App is the application singleton.
-var App = &Application{readyCh: make(chan struct{}), Dock: &Dock{}}
+var App = &Application{readyCh: make(chan struct{})}
 
 // Run starts the native event loop and blocks until the application quits.
 // It must be called from the main goroutine, usually as the last statement
@@ -102,21 +80,28 @@ func (a *Application) Run() error {
 	b := backend()
 	if err := b.Init(appHandler{}, driver.AppOptions{
 		Name:             a.Name(),
-		ActivationPolicy: string(a.ActivationPolicy()),
+		ActivationPolicy: activationPolicyString(),
 	}); err != nil {
 		return err
 	}
 	a.initialized.Store(true)
 	// Settings made before Run, which the backend could not take yet.
-	Theme.invalidate()
-	Theme.apply()
-	if load := pendingGTKCSS; load != nil {
-		pendingGTKCSS = nil
-		load()
+	if host.ThemeInvalidate != nil {
+		host.ThemeInvalidate()
 	}
-	a.startLocale()
-	if m := a.Dock.Menu(); m != nil {
-		b.App().SetDockMenu(m.snapshot())
+	if host.ThemeApply != nil {
+		host.ThemeApply()
+	}
+	if host.RunPendingGTKCSS != nil {
+		host.RunPendingGTKCSS()
+	}
+	if host.LocaleStart != nil {
+		host.LocaleStart()
+	}
+	if host.DockMenuSnapshot != nil {
+		if m := host.DockMenuSnapshot(); m != nil {
+			b.App().SetDockMenu(m)
+		}
 	}
 	bootstrap.WatchSignals(func() { App.Quit() })
 	// Run whatever was scheduled before the event loop existed.
@@ -262,7 +247,9 @@ func (a *Application) prepareQuit() bool {
 	// Providers are application-owned, independent of the windows just
 	// closed. Persist them before the native loop ends; callers needing
 	// error handling may Flush explicitly from a quit listener.
-	_ = Clipboard.Flush()
+	if host.ClipboardFlush != nil {
+		_ = host.ClipboardFlush()
+	}
 	return true
 }
 
@@ -292,14 +279,18 @@ func (a *Application) endSession() {
 	windowStates.deferSave--
 	saveWindowStates()
 	fire1(&a.onWillQuit, &QuitEvent{SessionEnding: true})
-	_ = Clipboard.Flush()
+	if host.ClipboardFlush != nil {
+		_ = host.ClipboardFlush()
+	}
 }
 
 // finish runs once after the event loop has stopped.
 func (a *Application) finish() {
 	a.finished.Do(func() {
 		a.ended = true
-		clipboardStopped = true
+		if host.ClipboardStop != nil {
+			host.ClipboardStop()
+		}
 		backend().Clipboard().Close()
 		saveWindowStates()
 		fire(&a.onQuit)
@@ -337,27 +328,20 @@ func (a *Application) lastWindowClosed() {
 }
 
 func (a *Application) handleReady() {
-	a.mu.Lock()
-	menuSet := a.menuSet
-	a.mu.Unlock()
-	var def *Menu
-	if !menuSet {
-		// Built outside the lock: role labels need App.Name.
-		def = defaultMenu()
+	if host.AppMenuInit != nil {
+		host.AppMenuInit()
 	}
 
 	a.mu.Lock()
 	a.ready = true
 	fns := a.whenReady
 	a.whenReady = nil
-	if !a.menuSet {
-		a.menu = def
-	}
-	menu := a.menu
 	a.mu.Unlock()
 	close(a.readyCh)
 
-	backend().SetApplicationMenu(menu.snapshot())
+	if host.AppMenuSnapshot != nil {
+		backend().SetApplicationMenu(host.AppMenuSnapshot())
+	}
 	fire(&a.onReady)
 	for _, fn := range fns {
 		fn()
@@ -444,50 +428,6 @@ func (a *Application) IsPackaged() bool {
 	return ok
 }
 
-// SetMenu sets the application menu: the menu bar on macOS and the menu bar
-// of windows without their own menu on Linux and Windows. nil removes it.
-// Without a call to SetMenu a default menu with the usual App, Edit, View
-// and Window items is installed.
-func (a *Application) SetMenu(m *Menu) {
-	a.mu.Lock()
-	a.menu = m
-	a.menuSet = true
-	ready := a.ready
-	a.mu.Unlock()
-	if ready {
-		onMain(func() { backend().SetApplicationMenu(a.Menu().snapshot()) })
-	}
-}
-
-// Menu returns the application menu.
-func (a *Application) Menu() *Menu {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.menu
-}
-
-// ActivationPolicy returns how the app appears in the Dock (macOS):
-// ActivationPolicyRegular unless SetActivationPolicy changed it.
-func (a *Application) ActivationPolicy() ActivationPolicy {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.policy == "" {
-		return ActivationPolicyRegular
-	}
-	return a.policy
-}
-
-// SetActivationPolicy changes how the app appears in the Dock (macOS).
-func (a *Application) SetActivationPolicy(p ActivationPolicy) {
-	a.mu.Lock()
-	a.policy = p
-	running := a.running
-	a.mu.Unlock()
-	if running {
-		onMain(func() { backend().App().SetActivationPolicy(string(p)) })
-	}
-}
-
 // Focus brings the application to the foreground.
 func (a *Application) Focus() {
 	needsApp("App.Focus")
@@ -527,7 +467,7 @@ func (a *Application) SetBadgeCount(n int) {
 	if n > 0 {
 		label = strconv.Itoa(n)
 	}
-	a.Dock.SetBadge(label)
+	onMain(func() { backend().App().SetBadge(label) })
 }
 
 // AboutPanelOptions customizes the standard about panel.
@@ -657,75 +597,6 @@ func (a *Application) OnWindowCreated(fn func(w *Window)) (off func()) {
 	return a.onWindowCreated.add(fn, false)
 }
 
-// Dock controls the application's Dock icon (macOS). Its methods do
-// nothing on other platforms, but SetBadge.
-type Dock struct {
-	mu   sync.Mutex
-	menu *Menu
-}
-
-// SetMenu sets the menu the Dock icon shows above the standard items, e.g.
-// to open a new window; nil removes it. It may be called before App.Run.
-func (d *Dock) SetMenu(m *Menu) {
-	d.mu.Lock()
-	d.menu = m // its items must stay reachable for clicks
-	d.mu.Unlock()
-	onMain(func() {
-		if App.initialized.Load() { // else Run installs it
-			// The menu set last: calls may reach the main thread in
-			// another order.
-			backend().App().SetDockMenu(d.Menu().snapshot())
-		}
-	})
-}
-
-// Menu returns the menu set with SetMenu.
-func (d *Dock) Menu() *Menu {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.menu
-}
-
-// SetBadge shows text on the Dock icon; "" clears it. Windows shows it on
-// the taskbar buttons of the app's windows, a number past 99 as 99+, and
-// Linux on the launcher entry where the dock supports it.
-func (d *Dock) SetBadge(text string) {
-	needsApp("App.Dock.SetBadge")
-	onMain(func() { backend().App().SetBadge(text) })
-}
-
-// Badge returns the text shown on the Dock icon.
-func (d *Dock) Badge() string {
-	needsApp("App.Dock.Badge")
-	return onMainValue(func() string { return backend().App().Badge() })
-}
-
-// Bounce bounces the Dock icon to request attention and returns an id for
-// CancelBounce. Critical bounces continue until the app is activated.
-func (d *Dock) Bounce(critical bool) int {
-	needsApp("App.Dock.Bounce")
-	return onMainValue(func() int { return backend().App().Bounce(critical) })
-}
-
-// CancelBounce stops a bounce started with Bounce.
-func (d *Dock) CancelBounce(id int) {
-	needsApp("App.Dock.CancelBounce")
-	onMain(func() { backend().App().CancelBounce(id) })
-}
-
-// SetIcon replaces the Dock icon with a PNG image, which it keeps while
-// the activation policy changes; nil restores the app's own icon.
-func (d *Dock) SetIcon(png []byte) error {
-	needsApp("App.Dock.SetIcon")
-	return onMainValue(func() error { return backend().App().SetDockIcon(png) })
-}
-
-// Hide removes the Dock icon (accessory activation policy).
-func (d *Dock) Hide() { App.SetActivationPolicy(ActivationPolicyAccessory) }
-
-// Show restores the Dock icon (regular activation policy).
-func (d *Dock) Show() { App.SetActivationPolicy(ActivationPolicyRegular) }
-
 // appHandler receives application events from the backend.
 type appHandler struct{}
 
@@ -765,12 +636,22 @@ func (appHandler) OpenFiles(paths []string) {
 		fire1(&App.onOpenFile, p)
 	}
 }
-func (appHandler) MenuItemClicked(id int) { menuItemClicked(id, FocusedWindow()) }
+func (appHandler) MenuItemClicked(id int) {
+	if host.MenuItemClicked != nil {
+		host.MenuItemClicked(id, FocusedWindow())
+	} else if host.ClickPopupItem != nil {
+		host.ClickPopupItem(id)
+	}
+}
 func (appHandler) ThemeChanged() {
-	Theme.invalidate()
+	if host.ThemeInvalidate != nil {
+		host.ThemeInvalidate()
+	}
 	updateBackgrounds()
 	contentThemeChanged()
-	Theme.changed()
+	if host.ThemeChanged != nil {
+		host.ThemeChanged()
+	}
 }
 func (appHandler) MemoryWarning() {
 	fire(&App.onMemoryWarning)
@@ -797,7 +678,11 @@ func (appHandler) DisplaysChanged() {
 		}
 	})
 }
-func (appHandler) LocaleChanged() { App.localeChangedFromSystem() }
+func (appHandler) LocaleChanged() {
+	if host.LocaleChanged != nil {
+		host.LocaleChanged()
+	}
+}
 func (appHandler) PowerEvent(event string) {
 	if host.PowerEvent != nil {
 		host.PowerEvent(event)

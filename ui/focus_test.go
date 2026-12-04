@@ -1,10 +1,9 @@
 package ui
 
 import (
+	"github.com/ekesti/etch/sys/input"
 	"testing"
 	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 func TestFocusTabOrderQuietPreventScrollAndPreserve(t *testing.T) {
@@ -59,7 +58,7 @@ func TestFocusTabOrderQuietPreventScrollAndPreserve(t *testing.T) {
 
 	// Tab advances: a (TabIndex 1) -> b (TabIndex 2) -> c (TabIndex 0) -> off (TabIndex 0) -> wraps to a.
 	for _, want := range []NodeKey{kA, kB, kC, kOff, kA} {
-		tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyTab})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
 		got, ok := v.FocusedKey()
 		if !ok || got != want {
 			t.Fatalf("Tab focus = (%v,%v), want %v", got, ok, want)
@@ -70,7 +69,7 @@ func TestFocusTabOrderQuietPreventScrollAndPreserve(t *testing.T) {
 	}
 
 	// Shift+Tab wraps backward: a -> off.
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyTab, Mods: geom.ModShift})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab, Mods: input.ModShift})
 	if got, _ := v.FocusedKey(); got != kOff {
 		t.Fatalf("Shift+Tab wrap = %v, want kOff (%v)", got, kOff)
 	}
@@ -85,8 +84,8 @@ func TestFocusTabOrderQuietPreventScrollAndPreserve(t *testing.T) {
 	// Clicking PreserveFocus toolbar keeps kA focused.
 	tbID := v.keyToNode[kToolbar]
 	b := v.nodeWindowBounds(tbID)
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: b.X + 5, Y: b.Y + 5})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: b.X + 5, Y: b.Y + 5})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: b.X + 5, Y: b.Y + 5})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: b.X + 5, Y: b.Y + 5})
 	if !v.IsFocused(kA) {
 		t.Fatalf("PreserveFocus toolbar blurred kA")
 	}
@@ -155,11 +154,11 @@ func TestFocusTrapContainmentRestoreAndCaptureShortcuts(t *testing.T) {
 	}
 
 	// Tab stays contained inside trap: t2 -> t1 -> t2 (never leaves to outerKey/recKey).
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyTab})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
 	if got, _ := v.FocusedKey(); got != t1Key {
 		t.Fatalf("Tab inside trap = %v, want t1 (%v)", got, t1Key)
 	}
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.KeyPressed, Key: geom.KeyTab})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
 	if got, _ := v.FocusedKey(); got != t2Key {
 		t.Fatalf("Tab wrap inside trap = %v, want t2 (%v)", got, t2Key)
 	}

@@ -1,13 +1,12 @@
 package uitest
 
 import (
-	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
+	"time"
 )
 
 // TestViewOptions configures an isolated virtual-clock L2 test/benchmark harness.
@@ -70,7 +69,7 @@ func (tv *TestView) Advance(dt time.Duration) time.Duration {
 	return tv.Harness.Advance(dt)
 }
 func (tv *TestView) Resize(w, h int, scale float64) { tv.Harness.Resize(w, h, scale) }
-func (tv *TestView) SetEnv(env geom.Env, mask geom.EnvMask) {
+func (tv *TestView) SetEnv(env input.Env, mask input.EnvMask) {
 	tv.Harness.Surface.SetEnv(env, mask)
 }
 func (tv *TestView) Settle(maxFrames int) int {
@@ -90,7 +89,7 @@ func (tv *TestView) Settle(maxFrames int) int {
 	}
 	return frames
 }
-func (tv *TestView) SendEvent(ev geom.SurfaceEvent) geom.EventOutcome {
+func (tv *TestView) SendEvent(ev input.SurfaceEvent) input.EventOutcome {
 	return tv.Harness.SendEvent(ev)
 }
 func (tv *TestView) Readback() (w, h int, rgba []byte) { return tv.Harness.Readback() }
@@ -132,7 +131,7 @@ func (tv *TestView) AuditParity(maxDelta int) error {
 		return err
 	}
 	defer fresh.Close()
-	fresh.View.Surface().SetEnv(tv.View.Surface().Env(), geom.EnvAll)
+	fresh.View.Surface().SetEnv(tv.View.Surface().Env(), input.EnvAll)
 	fresh.StepFrame(0)
 	_, _, want := fresh.Readback()
 	return engine.ComparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)

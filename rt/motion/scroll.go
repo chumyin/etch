@@ -1,9 +1,8 @@
 package motion
 
 import (
+	"github.com/ekesti/etch/sys/input"
 	"math"
-
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 // ScrollSpec configures 1:1 tracking, rubber-band bounce, momentum coasting,
@@ -147,7 +146,7 @@ func (m *Manager) SetScrollBounds(id TrackID, minOff, maxOff, viewportSize float
 
 // ApplyScroll feeds a trackpad ScrollPhase delta or discrete wheel impulse (in DIPs)
 // into scroll track id. dtSec is used to estimate release velocity during 1:1 tracking.
-func (m *Manager) ApplyScroll(id TrackID, delta float32, phase geom.ScrollPhase, precise bool, dtSec float64, onSettle func()) bool {
+func (m *Manager) ApplyScroll(id TrackID, delta float32, phase input.ScrollPhase, precise bool, dtSec float64, onSettle func()) bool {
 	return m.ApplyScrollMomentum(id, delta, phase, precise, false, dtSec, onSettle)
 }
 
@@ -155,7 +154,7 @@ func (m *Manager) ApplyScroll(id TrackID, delta float32, phase geom.ScrollPhase,
 // distinguishing OS-generated momentum tail events (momentum == true) from direct
 // finger tracking so active bounds springs are not cancelled or stalled during
 // overscroll reversals.
-func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase geom.ScrollPhase, precise, momentum bool, dtSec float64, onSettle func()) bool {
+func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase input.ScrollPhase, precise, momentum bool, dtSec float64, onSettle func()) bool {
 	if m == nil || id.Kind != TrackScroll || int(id.Slot) >= len(m.scrolls) {
 		return false
 	}
@@ -170,7 +169,7 @@ func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase geom.Scro
 	}
 	d := sanitizeFloat64(float64(delta))
 
-	if !precise && phase == geom.ScrollPhaseNone {
+	if !precise && phase == input.ScrollPhaseNone {
 		// Discrete wheel notch: launch momentum coast immediately (respecting snap points).
 		sc.dragging = false
 		sc.bouncing = false
@@ -183,14 +182,14 @@ func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase geom.Scro
 		minO, maxO := float64(sc.spec.MinOffset), float64(sc.spec.MaxOffset)
 		pushesOutward := (sc.offset < minO && d < 0) || (sc.offset > maxO && d > 0)
 		switch phase {
-		case geom.ScrollPhaseMayBegin:
+		case input.ScrollPhaseMayBegin:
 			sc.dragging = true
 			if sc.inBounds(sc.offset) {
 				sc.bouncing = false
 			}
 			sc.velocity = 0
 			sc.hasSnap = false
-		case geom.ScrollPhaseBegan:
+		case input.ScrollPhaseBegan:
 			if momentum {
 				if !(sc.bouncing && !sc.inBounds(sc.offset) && (d == 0 || pushesOutward)) {
 					sc.dragging = false
@@ -206,7 +205,7 @@ func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase geom.Scro
 				sc.hasSnap = false
 				sc.applyDirectDelta(d, dtSec)
 			}
-		case geom.ScrollPhaseChanged:
+		case input.ScrollPhaseChanged:
 			if momentum && sc.bouncing && !sc.inBounds(sc.offset) && (d == 0 || pushesOutward) {
 				// Preserve active bounds bounce instead of fighting it with OS momentum tails.
 				break
@@ -215,7 +214,7 @@ func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase geom.Scro
 			sc.bouncing = false
 			sc.hasSnap = false
 			sc.applyDirectDelta(d, dtSec)
-		case geom.ScrollPhaseEnded:
+		case input.ScrollPhaseEnded:
 			sc.dragging = false
 			sc.bouncing = false
 			if d == 0 && (dtSec <= 0 || dtSec > 0.05) {
@@ -224,7 +223,7 @@ func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase geom.Scro
 				sc.applyDirectDelta(d, dtSec)
 			}
 			sc.armCoastOrBounce()
-		case geom.ScrollPhaseCancelled:
+		case input.ScrollPhaseCancelled:
 			sc.dragging = false
 			sc.bouncing = false
 			sc.velocity = 0

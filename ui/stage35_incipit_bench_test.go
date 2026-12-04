@@ -2,13 +2,6 @@ package ui_test
 
 import (
 	"fmt"
-	"math"
-	"strings"
-	"testing"
-	"time"
-	"unicode/utf16"
-	"unicode/utf8"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
@@ -17,8 +10,15 @@ import (
 	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
+	"math"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 func stage35LongDocSeed(targetBytes int) string {
@@ -173,7 +173,7 @@ func newStage35LongDocScenario(tb testing.TB, backend string, rec *probe.Recorde
 						ui.Box(c.KeyStr("longEditor")).Size(ui.Px(760), ui.Hug).RelayoutBoundary().
 							Bg(bgPaper).Radius(12).Border(ui.Border{Width: 1, Color: ui.Hex(0x243249)}).
 							Pad(ui.Edge{Left: 28, Top: 24, Right: 28, Bottom: 24}).
-							Focusable().TextInput(s.ime, geom.TextPurposeNormal).
+							Focusable().TextInput(s.ime, input.TextPurposeNormal).
 							DrawOver(func(p *paint.Painter, _ geom.RectF) {
 								p.RoundedRect(geom.RectF{X: 28, Y: 64, W: 280, H: 20}, [4]float32{3, 3, 3, 3}, paint.RGBA(0.22, 0.56, 0.96, 0.22))
 								p.FillRect(geom.RectF{X: 28, Y: 64, W: 2, H: 20}, paint.Hex(0x38BDF8))
@@ -201,11 +201,11 @@ func newStage35LongDocScenario(tb testing.TB, backend string, rec *probe.Recorde
 func (s *stage35LongDocScenario) step(i int) {
 	switch i % 4 {
 	case 0:
-		s.ime.SetMarkedText(nil, "han", geom.TextRange{Start: 3, End: 3})
+		s.ime.SetMarkedText(nil, "han", input.TextRange{Start: 3, End: 3})
 	case 1:
 		s.ime.ReplaceText(nil, "汉字")
 	case 2:
-		s.ime.SetMarkedText(nil, "xy", geom.TextRange{Start: 2, End: 2})
+		s.ime.SetMarkedText(nil, "xy", input.TextRange{Start: 2, End: 2})
 	default:
 		s.ime.ReplaceText(nil, "ok ")
 	}
@@ -491,9 +491,9 @@ func (s *stage35ProgressiveGlassScenario) step(i int) {
 	if i&64 != 0 {
 		dy = -22.0
 	}
-	s.tv.SendEvent(geom.SurfaceEvent{
-		Kind: geom.PointerScroll, X: 640, Y: 400, DY: dy,
-		Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+	s.tv.SendEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 640, Y: 400, DY: dy,
+		Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts,
 	})
 	s.tv.StepFrame(8 * time.Millisecond)
 }
@@ -573,9 +573,9 @@ func (s *stage35MathFormulaScenario) step(i int) {
 	if i&64 != 0 {
 		dy = -24.0
 	}
-	s.tv.SendEvent(geom.SurfaceEvent{
-		Kind: geom.PointerScroll, X: 640, Y: 400, DY: dy,
-		Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+	s.tv.SendEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 640, Y: 400, DY: dy,
+		Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts,
 	})
 	s.tv.StepFrame(8 * time.Millisecond)
 }
@@ -639,9 +639,9 @@ func (s *stage35CJKAtlasScenario) step(i int) {
 	if i&64 != 0 {
 		dy = -28.0
 	}
-	s.tv.SendEvent(geom.SurfaceEvent{
-		Kind: geom.PointerScroll, X: 640, Y: 400, DY: dy,
-		Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+	s.tv.SendEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 640, Y: 400, DY: dy,
+		Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts,
 	})
 	s.tv.StepFrame(8 * time.Millisecond)
 }
@@ -696,7 +696,7 @@ func newStage35CanvasPanScenario(tb testing.TB, backend string, rec *probe.Recor
 								ui.Col(c.KeyInt(idx)).Size(ui.Px(cardW), ui.Px(cardH)).
 									Bg(bgCard).Radius(10).Border(ui.Border{Width: 1, Color: bdCard}).
 									Pad(ui.Edge{Left: 12, Right: 12, Top: 10, Bottom: 10}).Gap(4).
-									Cursor(geom.CursorPointer).OnClick(stage3NoopClick).
+									Cursor(input.CursorPointer).OnClick(stage3NoopClick).
 									Body(func() {
 										ui.Text(c, titles[idx], text.Style{Size: 12, Weight: 600}).Fg(fg)
 										ui.Text(c, "Spatial grid + GPU pan node", text.Style{Size: 10}).Fg(muted)
@@ -736,8 +736,8 @@ func (s *stage35CanvasPanScenario) step(i int) {
 	s.panY.Set(-40 - phase*4)
 	px := float64(220 + (i*37)%820)
 	py := float64(130 + (i*29)%540)
-	s.tv.SendEvent(geom.SurfaceEvent{
-		Kind:      geom.PointerMove,
+	s.tv.SendEvent(input.SurfaceEvent{
+		Kind:      input.PointerMove,
 		X:         px,
 		Y:         py,
 		Timestamp: time.Duration(i+1) * 8 * time.Millisecond,
@@ -839,9 +839,9 @@ func (s *stage35ScrollChoreoScenario) step(i int) {
 	if i&64 != 0 {
 		dy = -32.0
 	}
-	s.tv.SendEvent(geom.SurfaceEvent{
-		Kind: geom.PointerScroll, X: 640, Y: 420, DY: dy,
-		Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+	s.tv.SendEvent(input.SurfaceEvent{
+		Kind: input.PointerScroll, X: 640, Y: 420, DY: dy,
+		Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts,
 	})
 	s.tv.StepFrame(8 * time.Millisecond)
 }
@@ -1297,9 +1297,9 @@ func (s *stage35StallIsolationScenario) step(i int) {
 			dy = -22.0
 		}
 		ts := time.Duration(i*12+f+1) * 8 * time.Millisecond
-		s.tv.SendEvent(geom.SurfaceEvent{
-			Kind: geom.PointerScroll, X: 640, Y: 400, DY: dy,
-			Precise: true, ScrollPhase: geom.ScrollPhaseChanged, Timestamp: ts,
+		s.tv.SendEvent(input.SurfaceEvent{
+			Kind: input.PointerScroll, X: 640, Y: 400, DY: dy,
+			Precise: true, ScrollPhase: input.ScrollPhaseChanged, Timestamp: ts,
 		})
 		s.tv.StepFrame(8 * time.Millisecond)
 		dt := time.Since(t0)

@@ -5,6 +5,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
 )
 
 func (v *View) hasHitSubtree(id NodeID) bool {
@@ -115,7 +116,7 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 
 	var flags hit.NodeFlags
 	var slop [4]float32
-	var cursor geom.Cursor
+	var cursor input.Cursor
 	var customHit func(float32, float32) bool
 	hasHandler := false
 
@@ -303,7 +304,7 @@ func (v *View) removeFromHoverChains(id NodeID, fireExit bool) {
 					*ie = InputEvent{
 						Target:      nodeKeySafe(v, id),
 						Current:     nodeKeySafe(v, id),
-						Kind:        geom.PointerLeave,
+						Kind:        input.PointerLeave,
 						Phase:       PhaseTarget,
 						WindowX:     v.lastPointerX,
 						WindowY:     v.lastPointerY,
@@ -323,7 +324,7 @@ func (v *View) removeFromHoverChains(id NodeID, fireExit bool) {
 				*ie = InputEvent{
 					Target:      nodeKeySafe(v, id),
 					Current:     nodeKeySafe(v, id),
-					Kind:        geom.PointerLeave,
+					Kind:        input.PointerLeave,
 					Phase:       PhaseTarget,
 					WindowX:     v.lastPointerX,
 					WindowY:     v.lastPointerY,
@@ -341,7 +342,7 @@ func (v *View) removeFromHoverChains(id NodeID, fireExit bool) {
 	filterOutNodeID(&v.layoutHoverChain, id)
 }
 
-func (v *View) updatePointerHover(hitID NodeID, ev geom.SurfaceEvent) (consumed bool) {
+func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) (consumed bool) {
 	nextBase := len(v.nextHoverBuf)
 	for cur := hitID; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
 		v.nextHoverBuf = append(v.nextHoverBuf, cur)
@@ -453,7 +454,7 @@ func (v *View) refreshLayoutHover(wx, wy float32) {
 	ie, slot := v.borrowInputEvent()
 	*ie = InputEvent{
 		Target:      nodeKeySafe(v, topID),
-		Kind:        geom.PointerMove,
+		Kind:        input.PointerMove,
 		Phase:       PhaseTarget,
 		WindowX:     wx,
 		WindowY:     wy,

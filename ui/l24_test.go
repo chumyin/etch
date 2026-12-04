@@ -1,11 +1,6 @@
 package ui
 
 import (
-	"math"
-	"sync/atomic"
-	"testing"
-	"time"
-
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
@@ -13,6 +8,11 @@ import (
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+	"math"
+	"sync/atomic"
+	"testing"
+	"time"
 )
 
 func TestDrawAndDrawOverOrderingIdleHideAndUnmount(t *testing.T) {
@@ -400,8 +400,8 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 	if tv.View.focusedNode != 0 && tv.View.nodes[tv.View.focusedNode].key == drawerKey {
 		t.Fatal("expected focus blurred out of PresenceExiting subtree immediately")
 	}
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 60, Y: 70})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 60, Y: 70})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 60, Y: 70})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 60, Y: 70})
 	if modalClicks != 0 {
 		t.Fatalf("exiting Presence subtree accepted click: modalClicks=%d", modalClicks)
 	}
@@ -417,8 +417,8 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 	if mounts != 1 || unmounts != 0 || seenCounter != 7 || phases[len(phases)-1] != PresenceEntering {
 		t.Fatalf("mid-exit re-entry failed: mounts=%d unmounts=%d counter=%d phase=%v", mounts, unmounts, seenCounter, phases[len(phases)-1])
 	}
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerDown, X: 60, Y: 70})
-	tv.SendEvent(geom.SurfaceEvent{Kind: geom.PointerUp, X: 60, Y: 70})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 60, Y: 70})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 60, Y: 70})
 	if modalClicks != 1 {
 		t.Fatalf("expected click after mid-exit re-entry, modalClicks=%d", modalClicks)
 	}
@@ -652,10 +652,10 @@ func BenchmarkAnchor120HzScrollAndThemeCrossFade(b *testing.B) {
 		InitialWidth:  800,
 		InitialHeight: 600,
 		InitialScale:  1,
-		InitialEnv:    geom.Env{Scale: 1, Active: true, Focused: true},
+		InitialEnv:    input.Env{Scale: 1, Active: true, Focused: true},
 	})
-	surf.MarkDirty(geom.DirtyTree)
-	surf.StepFrame(geom.SurfaceEvent{Timestamp: 8 * time.Millisecond})
+	surf.MarkDirty(input.DirtyTree)
+	surf.StepFrame(input.SurfaceEvent{Timestamp: 8 * time.Millisecond})
 
 	if builds != 1 || subChunkSyncs != numUnits || anchorLayer == 0 {
 		b.Fatalf("unexpected initial Anchor setup: builds=%d syncs=%d layer=%d", builds, subChunkSyncs, anchorLayer)
@@ -685,7 +685,7 @@ func BenchmarkAnchor120HzScrollAndThemeCrossFade(b *testing.B) {
 		}
 		surf.MarkDirty(content.DirtyParam)
 		ts += 8 * time.Millisecond
-		surf.StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		surf.StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 	b.StopTimer()
 	if builds != 1 || subChunkSyncs != numUnits {
@@ -713,10 +713,10 @@ func BenchmarkDraw120Hz(b *testing.B) {
 		InitialWidth:  200,
 		InitialHeight: 120,
 		InitialScale:  1,
-		InitialEnv:    geom.Env{Scale: 1, Active: true, Focused: true},
+		InitialEnv:    input.Env{Scale: 1, Active: true, Focused: true},
 	})
-	surf.MarkDirty(geom.DirtyTree)
-	surf.StepFrame(geom.SurfaceEvent{Timestamp: 8 * time.Millisecond})
+	surf.MarkDirty(input.DirtyTree)
+	surf.StepFrame(input.SurfaceEvent{Timestamp: 8 * time.Millisecond})
 	ts := 16 * time.Millisecond
 
 	b.ReportAllocs()
@@ -724,6 +724,6 @@ func BenchmarkDraw120Hz(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		phase.Set(i + 1)
 		ts += 8 * time.Millisecond
-		surf.StepFrame(geom.SurfaceEvent{Timestamp: ts})
+		surf.StepFrame(input.SurfaceEvent{Timestamp: ts})
 	}
 }

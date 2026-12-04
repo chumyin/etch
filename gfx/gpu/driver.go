@@ -5,7 +5,6 @@ import (
 	"image"
 	"time"
 
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 )
 
@@ -84,7 +83,7 @@ func (d *SurfaceDriver) Resize(width, height int, scale float32) error {
 }
 
 // SetResidency forwards OS residency tier changes to the active Renderer.
-func (d *SurfaceDriver) SetResidency(tier geom.ResidencyTier) {
+func (d *SurfaceDriver) SetResidency(tier ResidencyTier) {
 	if d.renderer != nil {
 		d.renderer.SetResidency(tier)
 	}

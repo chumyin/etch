@@ -1,13 +1,12 @@
 package scene
 
 import (
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/geom"
 	"image"
 	"slices"
 	"testing"
 	"unsafe"
-
-	"github.com/ekesti/etch/gfx/atlas"
-	"github.com/ekesti/etch/gfx/geom"
 )
 
 func damageCovers(rects []image.Rectangle, target image.Rectangle) bool {
@@ -37,7 +36,7 @@ func TestCompileIdleZeroAllocs(t *testing.T) {
 		Opacity:            1,
 		Transform:          TranslateTransform(10, 20),
 		ClipBounds:         geom.RectF{X: 0, Y: 0, W: 300, H: 200},
-		CompositorKind:     geom.CompositorVibrancy,
+		CompositorKind:     CompositorVibrancy,
 		CompositorMaterial: 2,
 		CompositorBounds:   geom.RectF{X: 0, Y: 0, W: 300, H: 200},
 	})
@@ -413,8 +412,8 @@ func TestCompileCompositorAndBackdropBlur(t *testing.T) {
 		Transform:          TranslateTransform(10, 20),
 		ClipBounds:         geom.RectF{X: 0, Y: 0, W: 200, H: 300},
 		ClipRadii:          [4]float32{12, 12, 12, 12},
-		CompositorKind:     geom.CompositorVibrancy,
-		CompositorFlags:    geom.CompositorFlagInteractive,
+		CompositorKind:     CompositorVibrancy,
+		CompositorFlags:    CompositorFlagInteractive,
 		CompositorMaterial: 3,
 		CompositorHandle:   0xABCD,
 		CompositorBounds:   geom.RectF{X: 0, Y: 0, W: 200, H: 300},
@@ -425,7 +424,7 @@ func TestCompileCompositorAndBackdropBlur(t *testing.T) {
 		ZOrder:           5,
 		Opacity:          1,
 		Transform:        TranslateTransform(220, 20),
-		CompositorKind:   geom.CompositorNativeView,
+		CompositorKind:   CompositorNativeView,
 		CompositorHandle: 0x1234,
 		CompositorBounds: geom.RectF{X: 0, Y: 0, W: 400, H: 300},
 	})
@@ -456,17 +455,17 @@ func TestCompileCompositorAndBackdropBlur(t *testing.T) {
 		t.Fatalf("PromotedLayers = %d, len=%d, want 2", plan.Stats.PromotedLayers, len(plan.CompositorLayers))
 	}
 	c0, c1 := plan.CompositorLayers[0], plan.CompositorLayers[1]
-	if c0.Kind != geom.CompositorVibrancy || c0.Material != 3 || c0.Handle != 0xABCD || c0.ClipRadius != 12 {
+	if c0.Kind != CompositorVibrancy || c0.Material != 3 || c0.Handle != 0xABCD || c0.ClipRadius != 12 {
 		t.Fatalf("unexpected first CompositorLayer: %+v", c0)
 	}
 	if c0.Rect != (geom.RectF{X: 10, Y: 20, W: 200, H: 300}) || c0.Clip != c0.Rect {
 		t.Fatalf("unexpected vibrancy Rect/Clip: %+v", c0)
 	}
-	if c0.Flags&(geom.CompositorFlagClipped|geom.CompositorFlagRounded|geom.CompositorFlagInteractive) !=
-		(geom.CompositorFlagClipped | geom.CompositorFlagRounded | geom.CompositorFlagInteractive) {
+	if c0.Flags&(CompositorFlagClipped|CompositorFlagRounded|CompositorFlagInteractive) !=
+		(CompositorFlagClipped | CompositorFlagRounded | CompositorFlagInteractive) {
 		t.Fatalf("unexpected vibrancy flags: %v", c0.Flags)
 	}
-	if c1.Kind != geom.CompositorNativeView || c1.Handle != 0x1234 || c1.ZOrder <= c0.ZOrder {
+	if c1.Kind != CompositorNativeView || c1.Handle != 0x1234 || c1.ZOrder <= c0.ZOrder {
 		t.Fatalf("unexpected second CompositorLayer: %+v (c0.ZOrder=%d)", c1, c0.ZOrder)
 	}
 
@@ -758,7 +757,7 @@ func TestSceneClipChainsBrushesExactParamsSubtreeAndCompact(t *testing.T) {
 		Flags:          LayerVisible | LayerPromoted,
 		Opacity:        1,
 		Transform:      IdentityTransform(),
-		CompositorKind: geom.CompositorVibrancy,
+		CompositorKind: CompositorVibrancy,
 	})
 	cPromo := sc.AllocChunk(promo, 0, []Primitive{
 		InlineRectPrimitive(promo, 200, 10, 40, 20, [4]float32{}, 0, PackRGBA8(10, 20, 30, 255)),

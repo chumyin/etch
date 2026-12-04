@@ -1,19 +1,18 @@
 package engine
 
 import (
-	"time"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/pacing"
 	"github.com/ekesti/etch/rt/probe"
-	"github.com/ekesti/etch/transfer"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
+	"time"
 )
 
 // SetCursor updates the host pointer cursor shape.
-func (s *Surface) SetCursor(c geom.Cursor) {
+func (s *Surface) SetCursor(c input.Cursor) {
 	if s == nil || s.detached.Load() {
 		return
 	}
@@ -23,7 +22,7 @@ func (s *Surface) SetCursor(c geom.Cursor) {
 }
 
 // SetTextInput pushes active IME state and caret geometry to the host.
-func (s *Surface) SetTextInput(st geom.TextInputState) {
+func (s *Surface) SetTextInput(st input.TextInputState) {
 	if s == nil || s.detached.Load() {
 		return
 	}
@@ -33,7 +32,7 @@ func (s *Surface) SetTextInput(st geom.TextInputState) {
 }
 
 // StartDataDrag begins an OS data drag operation on the main thread.
-func (s *Surface) StartDataDrag(req geom.DragRequest) {
+func (s *Surface) StartDataDrag(req input.DragRequest) {
 	if s == nil || s.detached.Load() {
 		return
 	}
@@ -91,7 +90,7 @@ func (s *Surface) LastPointerPos() (x, y float32, ok bool) {
 }
 
 // DispatchEvent feeds one SurfaceEvent directly into a Surface without a content.Conn.
-func (s *Surface) DispatchEvent(ev geom.SurfaceEvent) geom.EventOutcome {
+func (s *Surface) DispatchEvent(ev input.SurfaceEvent) input.EventOutcome {
 	if s == nil {
 		return driver.OutcomeIgnored
 	}

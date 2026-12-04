@@ -1,14 +1,13 @@
 package ui
 
 import (
-	"math"
-	"sort"
-
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/sys/input"
+	"math"
+	"sort"
 )
 
 // PortalOpts configures an out-of-clip top-level overlay portal subtree.
@@ -241,7 +240,7 @@ func (v *View) syncPortalModals() {
 	}
 }
 
-func (v *View) maybeDismissTopPortalOutside(ev geom.SurfaceEvent, lh hit.RouterResult, target NodeID) bool {
+func (v *View) maybeDismissTopPortalOutside(ev input.SurfaceEvent, lh hit.RouterResult, target NodeID) bool {
 	if ev.Button != 0 || len(v.portalStack) == 0 {
 		return false
 	}
@@ -301,7 +300,7 @@ func (v *View) MeasureFitContent(maxW, maxH float32) (w, h float32) {
 		return 0, 0
 	}
 	if !v.builtOnce && v.surf != nil {
-		v.onBuild(v.surf, geom.DirtyTree)
+		v.onBuild(v.surf, input.DirtyTree)
 	}
 	if v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
 		return 0, 0

@@ -3,52 +3,51 @@
 package content
 
 import (
-	"sync/atomic"
-
-	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/transfer"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/sys/transfer"
+	"sync/atomic"
 )
 
 type (
-	Region     = geom.Region
-	EnvMask    = geom.EnvMask
-	DirtyScope = geom.DirtyScope
-	Env        = geom.Env
+	Region     = input.Region
+	EnvMask    = input.EnvMask
+	DirtyScope = input.DirtyScope
+	Env        = input.Env
 )
 
 const (
-	EnvDark           = geom.EnvDark
-	EnvPreferences    = geom.EnvPreferences
-	EnvLocale         = geom.EnvLocale
-	EnvRegion         = geom.EnvRegion
-	EnvRightToLeft    = geom.EnvRightToLeft
-	EnvUIFont         = geom.EnvUIFont
-	EnvFontRendering  = geom.EnvFontRendering
-	EnvTitleBar       = geom.EnvTitleBar
-	EnvActive         = geom.EnvActive
-	EnvContentCorners = geom.EnvContentCorners
-	EnvVibrancy       = geom.EnvVibrancy
-	EnvScale          = geom.EnvScale
-	EnvWideGamut      = geom.EnvWideGamut
-	EnvRefreshPeriod  = geom.EnvRefreshPeriod
-	EnvOccluded       = geom.EnvOccluded
-	EnvFocused        = geom.EnvFocused
-	EnvAccessibility  = geom.EnvAccessibility
-	EnvWindowButtons  = geom.EnvWindowButtons
+	EnvDark           = input.EnvDark
+	EnvPreferences    = input.EnvPreferences
+	EnvLocale         = input.EnvLocale
+	EnvRegion         = input.EnvRegion
+	EnvRightToLeft    = input.EnvRightToLeft
+	EnvUIFont         = input.EnvUIFont
+	EnvFontRendering  = input.EnvFontRendering
+	EnvTitleBar       = input.EnvTitleBar
+	EnvActive         = input.EnvActive
+	EnvContentCorners = input.EnvContentCorners
+	EnvVibrancy       = input.EnvVibrancy
+	EnvScale          = input.EnvScale
+	EnvWideGamut      = input.EnvWideGamut
+	EnvRefreshPeriod  = input.EnvRefreshPeriod
+	EnvOccluded       = input.EnvOccluded
+	EnvFocused        = input.EnvFocused
+	EnvAccessibility  = input.EnvAccessibility
+	EnvWindowButtons  = input.EnvWindowButtons
 
-	EnvTheme = geom.EnvTheme
-	EnvIntl  = geom.EnvIntl
-	EnvAll   = geom.EnvAll
+	EnvTheme = input.EnvTheme
+	EnvIntl  = input.EnvIntl
+	EnvAll   = input.EnvAll
 
-	DirtyNone   = geom.DirtyNone
-	DirtyParam  = geom.DirtyParam
-	DirtyLayout = geom.DirtyLayout
-	DirtyTree   = geom.DirtyTree
-	DirtyAccess = geom.DirtyAccess
-	DirtyPaint  = geom.DirtyPaint
-	DirtyMotion = geom.DirtyMotion
-	DirtyAll    = geom.DirtyAll
+	DirtyNone   = input.DirtyNone
+	DirtyParam  = input.DirtyParam
+	DirtyLayout = input.DirtyLayout
+	DirtyTree   = input.DirtyTree
+	DirtyAccess = input.DirtyAccess
+	DirtyPaint  = input.DirtyPaint
+	DirtyMotion = input.DirtyMotion
+	DirtyAll    = input.DirtyAll
 )
 
 // WindowHost is the typed host window interface exposed on Conn.Window.
