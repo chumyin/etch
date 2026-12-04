@@ -24,9 +24,9 @@ const (
 	notifyImageBox = 256
 )
 
-// NotifyImageData matches the FreeDesktop Notifications "image-data" hint
+// notifyImageData matches the FreeDesktop Notifications "image-data" hint
 // wire signature (iiibiiay).
-type NotifyImageData struct {
+type notifyImageData struct {
 	Width         int32
 	Height        int32
 	Rowstride     int32
@@ -36,27 +36,24 @@ type NotifyImageData struct {
 	Data          []byte
 }
 
-// EncodeNotifyImage decodes a PNG or JPEG image in pure Go, fits it within
-// notifyImageBox x notifyImageBox using CatmullRom resampling, and returns the
-// RGBA buffer formatted as FreeDesktop Notifications image-data (iiibiiay).
-func EncodeNotifyImage(raw []byte) (NotifyImageData, bool) {
+func encodeNotifyImage(raw []byte) (notifyImageData, bool) {
 	if len(raw) == 0 {
-		return NotifyImageData{}, false
+		return notifyImageData{}, false
 	}
 	src, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
-		return NotifyImageData{}, false
+		return notifyImageData{}, false
 	}
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w <= 0 || h <= 0 {
-		return NotifyImageData{}, false
+		return notifyImageData{}, false
 	}
 	dstW, dstH := w, h
 	if w > notifyImageBox || h > notifyImageBox {
 		dstW, dstH = driver.FitIcon(w, h, notifyImageBox)
 		if dstW <= 0 || dstH <= 0 {
-			return NotifyImageData{}, false
+			return notifyImageData{}, false
 		}
 	}
 	rgba := image.NewNRGBA(image.Rect(0, 0, dstW, dstH))
@@ -65,7 +62,7 @@ func EncodeNotifyImage(raw []byte) (NotifyImageData, bool) {
 	} else {
 		xdraw.CatmullRom.Scale(rgba, rgba.Bounds(), src, b, xdraw.Src, nil)
 	}
-	return NotifyImageData{
+	return notifyImageData{
 		Width:         int32(dstW),
 		Height:        int32(dstH),
 		Rowstride:     int32(rgba.Stride),
@@ -116,7 +113,7 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 		hints["suppress-sound"] = dbus.MakeVariant(true)
 	}
 	if len(notif.Image) > 0 {
-		if img, ok := EncodeNotifyImage(notif.Image); ok {
+		if img, ok := encodeNotifyImage(notif.Image); ok {
 			hints["image-data"] = dbus.MakeVariant(img)
 		}
 	}
@@ -196,7 +193,7 @@ func (n *Notifications) ensureSubscribed() {
 	n.subscribed = true
 	n.mu.Unlock()
 
-	_, _ = n.bus.SubscribeSession(SignalFilter{
+	_, _ = n.bus.subscribeSession(signalFilter{
 		Path:   notifyPath,
 		Iface:  notifyIface,
 		Member: "ActionInvoked",
@@ -204,7 +201,7 @@ func (n *Notifications) ensureSubscribed() {
 		if len(sig.Body) < 1 {
 			return
 		}
-		dbusID, ok := ToUint32(sig.Body[0])
+		dbusID, ok := toUint32(sig.Body[0])
 		if !ok {
 			return
 		}
@@ -216,7 +213,7 @@ func (n *Notifications) ensureSubscribed() {
 		}
 	})
 
-	_, _ = n.bus.SubscribeSession(SignalFilter{
+	_, _ = n.bus.subscribeSession(signalFilter{
 		Path:   notifyPath,
 		Iface:  notifyIface,
 		Member: "NotificationClosed",
@@ -224,7 +221,7 @@ func (n *Notifications) ensureSubscribed() {
 		if len(sig.Body) < 1 {
 			return
 		}
-		dbusID, ok := ToUint32(sig.Body[0])
+		dbusID, ok := toUint32(sig.Body[0])
 		if !ok {
 			return
 		}

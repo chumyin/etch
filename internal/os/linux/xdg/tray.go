@@ -32,58 +32,49 @@ const (
 
 var nextTraySeq atomic.Int64
 
-// SNIPixmap matches StatusNotifierItem IconPixmap wire format (iiay):
-// width, height, and big-endian ARGB32 pixel bytes.
-type SNIPixmap struct {
+type sniPixmap struct {
 	Width  int32
 	Height int32
 	Pixels []byte
 }
 
-// SNIToolTip matches StatusNotifierItem ToolTip wire format (sa(iiay)ss).
-type SNIToolTip struct {
+type sniToolTip struct {
 	IconName    string
-	IconPixmap  []SNIPixmap
+	IconPixmap  []sniPixmap
 	Title       string
 	Description string
 }
 
-// DBusMenuLayout matches com.canonical.dbusmenu layout node (ia{sv}av).
-type DBusMenuLayout struct {
+type dbusMenuLayout struct {
 	ID       int32
 	Props    map[string]dbus.Variant
 	Children []dbus.Variant
 }
 
-// DBusMenuGroupProp matches com.canonical.dbusmenu GetGroupProperties item (ia{sv}).
-type DBusMenuGroupProp struct {
+type dbusMenuGroupProp struct {
 	ID    int32
 	Props map[string]dbus.Variant
 }
 
-// DBusMenuEvent matches com.canonical.dbusmenu EventGroup item (isvu).
-type DBusMenuEvent struct {
+type dbusMenuEvent struct {
 	ID        int32
 	EventID   string
 	Data      dbus.Variant
 	Timestamp uint32
 }
 
-// EncodeSNIPixmap decodes PNG bytes into a big-endian ARGB32 SNIPixmap.
-// When template is true, non-transparent pixels are recolored to white (for
-// dark panels) or near-black (for light panels) while preserving alpha.
-func EncodeSNIPixmap(pngData []byte, template, darkPanel bool) (SNIPixmap, error) {
+func encodeSNIPixmap(pngData []byte, template, darkPanel bool) (sniPixmap, error) {
 	if len(pngData) == 0 {
-		return SNIPixmap{}, fmt.Errorf("etch: empty tray icon")
+		return sniPixmap{}, fmt.Errorf("etch: empty tray icon")
 	}
 	img, err := png.Decode(bytes.NewReader(pngData))
 	if err != nil {
-		return SNIPixmap{}, err
+		return sniPixmap{}, err
 	}
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w <= 0 || h <= 0 {
-		return SNIPixmap{}, fmt.Errorf("etch: invalid tray icon dimensions")
+		return sniPixmap{}, fmt.Errorf("etch: invalid tray icon dimensions")
 	}
 	rgba := image.NewNRGBA(image.Rect(0, 0, w, h))
 	xdraw.Copy(rgba, image.Point{}, img, b, xdraw.Src, nil)
@@ -111,11 +102,11 @@ func EncodeSNIPixmap(pngData []byte, template, darkPanel bool) (SNIPixmap, error
 			pix[di+3] = bl
 		}
 	}
-	return SNIPixmap{Width: int32(w), Height: int32(h), Pixels: pix}, nil
+	return sniPixmap{Width: int32(w), Height: int32(h), Pixels: pix}, nil
 }
 
-// Tray implements driver.Tray directly over org.kde.StatusNotifierItem and
-// com.canonical.dbusmenu with zero GTK, AppIndicator3, or libdbusmenu.
+// Tray implements driver.Tray over org.kde.StatusNotifierItem and
+// com.canonical.dbusmenu.
 type Tray struct {
 	bus         *Bus
 	portal      *Portal
@@ -134,7 +125,7 @@ type Tray struct {
 	tooltip     string
 	iconPNG     []byte
 	template    bool
-	pixmaps     []SNIPixmap
+	pixmaps     []sniPixmap
 	activatable bool
 	dark        bool
 
@@ -205,7 +196,7 @@ func NewTray(
 	t.registerWithWatcher()
 
 	// Re-register automatically whenever the panel / StatusNotifierWatcher restarts.
-	t.unsubWatch, _ = bus.SubscribeSession(SignalFilter{
+	t.unsubWatch, _ = bus.subscribeSession(signalFilter{
 		Path:   "/org/freedesktop/DBus",
 		Iface:  "org.freedesktop.DBus",
 		Member: "NameOwnerChanged",
@@ -273,12 +264,6 @@ func (t *Tray) registerWithWatcher() {
 }
 
 func (t *Tray) exportObjects() error {
-	sniMethods := map[string]string{
-		"Activate":          "Activate",
-		"SecondaryActivate": "SecondaryActivate",
-		"ContextMenu":       "ContextMenu",
-		"Scroll":            "Scroll",
-	}
 	if err := t.conn.ExportMethodTable(map[string]any{
 		"Activate":          t.sniActivate,
 		"SecondaryActivate": t.sniSecondaryActivate,
@@ -287,7 +272,6 @@ func (t *Tray) exportObjects() error {
 	}, sniObjectPath, sniIface); err != nil {
 		return err
 	}
-	_ = sniMethods
 
 	if err := t.conn.ExportMethodTable(map[string]any{
 		"Get":    t.sniPropGet,
@@ -354,7 +338,7 @@ func (t *Tray) SetImage(pngData []byte, template bool) error {
 	dark := t.dark
 	t.mu.Unlock()
 
-	pm, err := EncodeSNIPixmap(pngData, template, dark)
+	pm, err := encodeSNIPixmap(pngData, template, dark)
 	if err != nil {
 		return err
 	}
@@ -365,7 +349,7 @@ func (t *Tray) SetImage(pngData []byte, template bool) error {
 	}
 	t.iconPNG = append([]byte(nil), pngData...)
 	t.template = template
-	t.pixmaps = []SNIPixmap{pm}
+	t.pixmaps = []sniPixmap{pm}
 	conn := t.conn
 	t.mu.Unlock()
 
@@ -442,7 +426,7 @@ func (t *Tray) UpdateItem(item *driver.MenuItem) {
 		t.mu.Unlock()
 		return
 	}
-	var updated []DBusMenuGroupProp
+	var updated []dbusMenuGroupProp
 	for _, node := range t.menuNodes {
 		if node.itemID != item.ID {
 			continue
@@ -458,7 +442,7 @@ func (t *Tray) UpdateItem(item *driver.MenuItem) {
 				node.props["icon-data"] = dbus.MakeVariant(item.Icon.PNG)
 			}
 		}
-		updated = append(updated, DBusMenuGroupProp{
+		updated = append(updated, dbusMenuGroupProp{
 			ID:    node.dbusID,
 			Props: filterMenuProps(node.props, nil),
 		})
@@ -537,9 +521,9 @@ func (t *Tray) sniScroll(delta int32, orientation string) *dbus.Error {
 func (t *Tray) sniPropsLocked() map[string]dbus.Variant {
 	pix := t.pixmaps
 	if pix == nil {
-		pix = []SNIPixmap{}
+		pix = []sniPixmap{}
 	}
-	emptyPix := []SNIPixmap{}
+	emptyPix := []sniPixmap{}
 	tipTitle := t.tooltip
 	if tipTitle == "" {
 		tipTitle = t.title
@@ -557,7 +541,7 @@ func (t *Tray) sniPropsLocked() map[string]dbus.Variant {
 		"AttentionIconName":   dbus.MakeVariant(""),
 		"AttentionIconPixmap": dbus.MakeVariant(emptyPix),
 		"AttentionMovieName":  dbus.MakeVariant(""),
-		"ToolTip":             dbus.MakeVariant(SNIToolTip{IconPixmap: emptyPix, Title: tipTitle}),
+		"ToolTip":             dbus.MakeVariant(sniToolTip{IconPixmap: emptyPix, Title: tipTitle}),
 		"ItemIsMenu":          dbus.MakeVariant(!t.activatable),
 		"Menu":                dbus.MakeVariant(dbusMenuObjectPath),
 	}
@@ -629,10 +613,11 @@ func (t *Tray) buildMenuChildrenLocked(items []*driver.MenuItem) []int32 {
 		default:
 			props["type"] = dbus.MakeVariant("standard")
 			props["label"] = dbus.MakeVariant(escapeDBusMenuLabel(it.Label))
-			if it.Type == driver.MenuItemCheckbox {
+			switch it.Type {
+			case driver.MenuItemCheckbox:
 				props["toggle-type"] = dbus.MakeVariant("checkmark")
 				props["toggle-state"] = dbus.MakeVariant(boolToToggleState(it.Checked))
-			} else if it.Type == driver.MenuItemRadio {
+			case driver.MenuItemRadio:
 				props["toggle-type"] = dbus.MakeVariant("radio")
 				props["toggle-state"] = dbus.MakeVariant(boolToToggleState(it.Checked))
 			}
@@ -712,12 +697,12 @@ func filterMenuProps(props map[string]dbus.Variant, names []string) map[string]d
 	return out
 }
 
-func (t *Tray) buildLayoutLocked(id, depth int32, propertyNames []string) (DBusMenuLayout, bool) {
+func (t *Tray) buildLayoutLocked(id, depth int32, propertyNames []string) (dbusMenuLayout, bool) {
 	node, ok := t.menuNodes[id]
 	if !ok {
-		return DBusMenuLayout{}, false
+		return dbusMenuLayout{}, false
 	}
-	layout := DBusMenuLayout{
+	layout := dbusMenuLayout{
 		ID:       node.dbusID,
 		Props:    filterMenuProps(node.props, propertyNames),
 		Children: []dbus.Variant{},
@@ -736,24 +721,24 @@ func (t *Tray) buildLayoutLocked(id, depth int32, propertyNames []string) (DBusM
 	return layout, true
 }
 
-func (t *Tray) menuGetLayout(parentID, recursionDepth int32, propertyNames []string) (uint32, DBusMenuLayout, *dbus.Error) {
+func (t *Tray) menuGetLayout(parentID, recursionDepth int32, propertyNames []string) (uint32, dbusMenuLayout, *dbus.Error) {
 	t.mu.Lock()
 	rev := t.menuRev
 	layout, ok := t.buildLayoutLocked(parentID, recursionDepth, propertyNames)
 	t.mu.Unlock()
 	if !ok {
-		return rev, DBusMenuLayout{ID: parentID, Props: map[string]dbus.Variant{}, Children: []dbus.Variant{}}, nil
+		return rev, dbusMenuLayout{ID: parentID, Props: map[string]dbus.Variant{}, Children: []dbus.Variant{}}, nil
 	}
 	return rev, layout, nil
 }
 
-func (t *Tray) menuGetGroupProperties(ids []int32, propertyNames []string) ([]DBusMenuGroupProp, *dbus.Error) {
+func (t *Tray) menuGetGroupProperties(ids []int32, propertyNames []string) ([]dbusMenuGroupProp, *dbus.Error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := make([]DBusMenuGroupProp, 0, len(ids))
+	out := make([]dbusMenuGroupProp, 0, len(ids))
 	for _, id := range ids {
 		if node, ok := t.menuNodes[id]; ok {
-			out = append(out, DBusMenuGroupProp{
+			out = append(out, dbusMenuGroupProp{
 				ID:    id,
 				Props: filterMenuProps(node.props, propertyNames),
 			})
@@ -793,7 +778,7 @@ func (t *Tray) menuEvent(id int32, eventID string, data dbus.Variant, timestamp 
 	return nil
 }
 
-func (t *Tray) menuEventGroup(events []DBusMenuEvent) ([]int32, *dbus.Error) {
+func (t *Tray) menuEventGroup(events []dbusMenuEvent) ([]int32, *dbus.Error) {
 	var missing []int32
 	for _, ev := range events {
 		t.mu.Lock()

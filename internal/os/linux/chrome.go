@@ -8,11 +8,9 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
-	"unsafe"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
@@ -23,7 +21,7 @@ import (
 )
 
 // chromeSurface handles pointer/keyboard input on lightweight wl_shm surfaces
-// used by zero-GTK PopupMenu, ShowMessageBox, and hidden-titlebar controls.
+// used by PopupMenu, ShowMessageBox, and hidden-titlebar controls.
 type chromeSurface interface {
 	onPointerMove(x, y float64)
 	onPointerLeave()
@@ -245,12 +243,12 @@ func (t bgraDrawTarget) Set(x, y int, col color.Color) {
 }
 
 var (
-	chromeFontOnce sync.Once
-	chromeTTF      *opentype.Font
+	chromeFaceOnce sync.Once
+	chromeDefault  font.Face = basicfont.Face7x13
 )
 
-func loadChromeTTF() *opentype.Font {
-	chromeFontOnce.Do(func() {
+func chromeFace() font.Face {
+	chromeFaceOnce.Do(func() {
 		var candidates []string
 		if out, err := exec.Command("fc-match", "-f", "%{file}", "sans-serif").Output(); err == nil {
 			if p := strings.TrimSpace(string(out)); p != "" {
@@ -268,26 +266,49 @@ func loadChromeTTF() *opentype.Font {
 			if err != nil {
 				continue
 			}
-			if f, err := opentype.Parse(raw); err == nil {
-				chromeTTF = f
+			f, err := opentype.Parse(raw)
+			if err != nil {
+				continue
+			}
+			if face, err := opentype.NewFace(f, &opentype.FaceOptions{
+				Size:    10.5,
+				DPI:     96,
+				Hinting: font.HintingFull,
+			}); err == nil {
+				chromeDefault = face
 				return
 			}
 		}
 	})
-	return chromeTTF
+	return chromeDefault
 }
 
-func chromeFace(sizePt float64) font.Face {
-	if f := loadChromeTTF(); f != nil {
-		if face, err := opentype.NewFace(f, &opentype.FaceOptions{
-			Size:    sizePt,
-			DPI:     96,
-			Hinting: font.HintingFull,
-		}); err == nil {
-			return face
+func (b *Backend) runChromeLoop(done *bool) {
+	for !*done && !b.loop.quit.Load() {
+		if err := b.loop.step(b.wl, b.display); err != nil {
+			break
 		}
 	}
-	return basicfont.Face7x13
+}
+
+func (b *Backend) destroyChrome(surface uintptr, cs chromeSurface, shm *shmSwapchain, proxies ...uintptr) {
+	delete(b.chromeSurfaces, surface)
+	if b.chromePointer == cs {
+		b.chromePointer = nil
+	}
+	if b.chromeKeyboard == cs {
+		b.chromeKeyboard = nil
+	}
+	shm.destroy(b.wl)
+	for _, p := range proxies {
+		if p != 0 {
+			b.wl.marshalDestroy(p, 0)
+		}
+	}
+	if surface != 0 {
+		b.wl.marshalDestroy(surface, 0)
+	}
+	b.wl.displayFlush(b.display)
 }
 
 func measureText(face font.Face, s string) int {
@@ -304,7 +325,7 @@ func (c *bgraCanvas) drawText(face font.Face, x, baselineY int, s string, col co
 	d.DrawString(s)
 }
 
-// --- Zero-GTK Context PopupMenu (xdg_popup + wl_shm) ---
+// --- Context PopupMenu (xdg_popup + wl_shm) ---
 
 type popupMenuRow struct {
 	item *driver.MenuItem
@@ -350,11 +371,7 @@ func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Po
 		return
 	}
 
-	face := chromeFace(10.5)
-	if closer, ok := face.(interface{ Close() error }); ok {
-		defer closer.Close()
-	}
-
+	face := chromeFace()
 	pm := &popupMenu{
 		b:        b,
 		parent:   parent,
@@ -408,17 +425,11 @@ func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Po
 		if op == 0 && len(a) > 0 {
 			wl.marshal(pm.xdgSurf, 4 /* ack_configure */, 0, wl.proxyGetVersion(pm.xdgSurf), 0, a[0])
 			pm.configured = true
-			pm.render(face)
+			pm.render()
 		}
 	})
 
-	posObj := wl.marshal(b.xdgWmBase, 1 /* create_positioner */, wl.ifaceXdgPositioner, wl.proxyGetVersion(b.xdgWmBase), 0, 0)
-	wl.marshal(posObj, 1 /* set_size */, 0, wl.proxyGetVersion(posObj), 0, int32Arg(int32(pm.width)), int32Arg(int32(pm.height)))
-	wl.marshal(posObj, 2 /* set_anchor_rect */, 0, wl.proxyGetVersion(posObj), 0, int32Arg(int32(ax)), int32Arg(int32(ay)), 1, 1)
-	wl.marshal(posObj, 3 /* set_anchor */, 0, wl.proxyGetVersion(posObj), 0, 6 /* bottom_left */)
-	wl.marshal(posObj, 4 /* set_gravity */, 0, wl.proxyGetVersion(posObj), 0, 8 /* bottom_right */)
-	wl.marshal(posObj, 5 /* set_constraint_adjustment */, 0, wl.proxyGetVersion(posObj), 0, 0x3f)
-
+	posObj := b.buildPositioner(driver.Flyout{Anchor: driver.Rect{X: ax, Y: ay, Width: 1, Height: 1}}, pm.width, pm.height)
 	pm.xdgPop = wl.marshal(pm.xdgSurf, 2 /* get_popup */, wl.ifaceXdgPopup, wl.proxyGetVersion(pm.xdgSurf), 0,
 		0, uint64(parent.xdgSurface), uint64(posObj),
 	)
@@ -435,24 +446,8 @@ func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Po
 	wl.marshal(pm.surface, 6 /* commit */, 0, wl.proxyGetVersion(pm.surface), 0)
 	wl.displayFlush(b.display)
 
-	for !pm.done && !b.loop.quit.Load() {
-		if err := b.loop.step(wl, b.display); err != nil {
-			break
-		}
-	}
-
-	delete(b.chromeSurfaces, pm.surface)
-	pm.shm.destroy(wl)
-	if pm.xdgPop != 0 {
-		wl.marshalDestroy(pm.xdgPop, 0)
-	}
-	if pm.xdgSurf != 0 {
-		wl.marshalDestroy(pm.xdgSurf, 0)
-	}
-	if pm.surface != 0 {
-		wl.marshalDestroy(pm.surface, 0)
-	}
-	wl.displayFlush(b.display)
+	b.runChromeLoop(&pm.done)
+	b.destroyChrome(pm.surface, pm, pm.shm, pm.xdgPop, pm.xdgSurf)
 
 	if pm.chosenID != 0 {
 		if parent.h != nil {
@@ -463,16 +458,11 @@ func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Po
 	}
 }
 
-func (pm *popupMenu) render(face font.Face) {
+func (pm *popupMenu) render() {
 	if !pm.configured || pm.surface == 0 {
 		return
 	}
-	if face == nil {
-		face = chromeFace(10.5)
-		if closer, ok := face.(interface{ Close() error }); ok {
-			defer closer.Close()
-		}
-	}
+	face := chromeFace()
 	pal := paletteFor(pm.dark)
 	c := newBGRACanvas(pm.width, pm.height)
 	c.fillRoundRect(0, 0, pm.width, pm.height, 8, pal.bg)
@@ -515,14 +505,14 @@ func (pm *popupMenu) onPointerMove(_, y float64) {
 	}
 	if idx != pm.hoverIdx {
 		pm.hoverIdx = idx
-		pm.render(nil)
+		pm.render()
 	}
 }
 
 func (pm *popupMenu) onPointerLeave() {
 	if pm.hoverIdx != -1 {
 		pm.hoverIdx = -1
-		pm.render(nil)
+		pm.render()
 	}
 }
 
@@ -552,7 +542,7 @@ func (pm *popupMenu) onKey(key driver.Key, pressed bool) {
 			next := (pm.hoverIdx + step) % len(pm.rows)
 			if !pm.rows[next].sep && pm.rows[next].item.Enabled {
 				pm.hoverIdx = next
-				pm.render(nil)
+				pm.render()
 				return
 			}
 		}
@@ -561,7 +551,7 @@ func (pm *popupMenu) onKey(key driver.Key, pressed bool) {
 			next := (pm.hoverIdx - step + len(pm.rows)) % len(pm.rows)
 			if !pm.rows[next].sep && pm.rows[next].item.Enabled {
 				pm.hoverIdx = next
-				pm.render(nil)
+				pm.render()
 				return
 			}
 		}
@@ -573,7 +563,7 @@ func (pm *popupMenu) onKey(key driver.Key, pressed bool) {
 	}
 }
 
-// --- Zero-GTK Modal MessageBox (xdg_toplevel + wl_shm) ---
+// --- Modal MessageBox (xdg_toplevel + wl_shm) ---
 
 type msgBoxButton struct {
 	idx         int
@@ -636,10 +626,7 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		mb.height += 32
 	}
 
-	face := chromeFace(10.5)
-	if closer, ok := face.(interface{ Close() error }); ok {
-		defer closer.Close()
-	}
+	face := chromeFace()
 
 	// Layout buttons right-aligned along bottom bar.
 	bx := mb.width - 20
@@ -676,7 +663,7 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		if op == 0 && len(a) > 0 {
 			wl.marshal(mb.xdgSurf, 4, 0, wl.proxyGetVersion(mb.xdgSurf), 0, a[0])
 			mb.configured = true
-			mb.render(face)
+			mb.render()
 		}
 	})
 
@@ -685,9 +672,7 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 	if title == "" {
 		title = b.appName
 	}
-	csTitle := cstring(title)
-	wl.marshal(mb.xdgTop, 2 /* set_title */, 0, wl.proxyGetVersion(mb.xdgTop), 0, uint64(uintptr(unsafe.Pointer(&csTitle[0]))))
-	runtime.KeepAlive(csTitle)
+	wl.marshalStr(mb.xdgTop, 2 /* set_title */, title)
 	wl.marshal(mb.xdgTop, 8 /* set_min_size */, 0, wl.proxyGetVersion(mb.xdgTop), 0, int32Arg(int32(mb.width)), int32Arg(int32(mb.height)))
 	wl.marshal(mb.xdgTop, 7 /* set_max_size */, 0, wl.proxyGetVersion(mb.xdgTop), 0, int32Arg(int32(mb.width)), int32Arg(int32(mb.height)))
 	if pw, ok := parent.(*window); ok && pw != nil && pw.xdgToplevel != 0 {
@@ -707,27 +692,8 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 	wl.marshal(mb.surface, 6 /* commit */, 0, wl.proxyGetVersion(mb.surface), 0)
 	wl.displayFlush(b.display)
 
-	for !mb.done && !b.loop.quit.Load() {
-		if err := b.loop.step(wl, b.display); err != nil {
-			break
-		}
-	}
-
-	delete(b.chromeSurfaces, mb.surface)
-	mb.shm.destroy(wl)
-	if mb.decoration != 0 {
-		wl.marshalDestroy(mb.decoration, 0)
-	}
-	if mb.xdgTop != 0 {
-		wl.marshalDestroy(mb.xdgTop, 0)
-	}
-	if mb.xdgSurf != 0 {
-		wl.marshalDestroy(mb.xdgSurf, 0)
-	}
-	if mb.surface != 0 {
-		wl.marshalDestroy(mb.surface, 0)
-	}
-	wl.displayFlush(b.display)
+	b.runChromeLoop(&mb.done)
+	b.destroyChrome(mb.surface, mb, mb.shm, mb.decoration, mb.xdgTop, mb.xdgSurf)
 
 	cb(driver.MessageBoxResult{
 		Response:        mb.response,
@@ -735,16 +701,11 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 	}, nil)
 }
 
-func (mb *messageBox) render(face font.Face) {
+func (mb *messageBox) render() {
 	if !mb.configured || mb.surface == 0 {
 		return
 	}
-	if face == nil {
-		face = chromeFace(10.5)
-		if closer, ok := face.(interface{ Close() error }); ok {
-			defer closer.Close()
-		}
-	}
+	face := chromeFace()
 	pal := paletteFor(mb.dark)
 	c := newBGRACanvas(mb.width, mb.height)
 	c.fillRect(0, 0, mb.width, mb.height, pal.bg)
@@ -770,13 +731,14 @@ func (mb *messageBox) render(face font.Face) {
 	for i, btn := range mb.buttons {
 		bg := pal.surface
 		fg := pal.text
-		if btn.destructive {
+		switch {
+		case btn.destructive:
 			bg = pal.destructive
 			fg = pal.accentText
-		} else if btn.isDefault {
+		case btn.isDefault:
 			bg = pal.accent
 			fg = pal.accentText
-		} else if i == mb.hoverBtn {
+		case i == mb.hoverBtn:
 			bg = pal.hover
 		}
 		c.fillRoundRect(btn.x, btn.y, btn.w, btn.h, 6, bg)
@@ -802,14 +764,14 @@ func (mb *messageBox) onPointerMove(x, y float64) {
 	}
 	if hover != mb.hoverBtn {
 		mb.hoverBtn = hover
-		mb.render(nil)
+		mb.render()
 	}
 }
 
 func (mb *messageBox) onPointerLeave() {
 	if mb.hoverBtn != -1 {
 		mb.hoverBtn = -1
-		mb.render(nil)
+		mb.render()
 	}
 }
 
@@ -820,7 +782,7 @@ func (mb *messageBox) onPointerButton(btn int, pressed bool, x, y float64) {
 	xi, yi := int(x), int(y)
 	if mb.opts.CheckboxLabel != "" && image.Pt(xi, yi).In(mb.checkRect) {
 		mb.checked = !mb.checked
-		mb.render(nil)
+		mb.render()
 		return
 	}
 	for _, b := range mb.buttons {
@@ -850,12 +812,12 @@ func (mb *messageBox) onKey(key driver.Key, pressed bool) {
 	case driver.KeySpace:
 		if mb.opts.CheckboxLabel != "" {
 			mb.checked = !mb.checked
-			mb.render(nil)
+			mb.render()
 		}
 	}
 }
 
-// --- Zero-GTK Hidden TitleBar Window Controls Overlay (wl_subsurface) ---
+// --- Hidden TitleBar Window Controls Overlay (wl_subsurface) ---
 
 func isTilingDesktop() bool {
 	d := strings.ToLower(os.Getenv("XDG_CURRENT_DESKTOP") + ":" + os.Getenv("XDG_SESSION_DESKTOP"))
@@ -892,11 +854,12 @@ func (w *window) initTitleBarControls() {
 	lead, trail := w.b.WindowButtons()
 	var btns []string
 	var isLeading bool
-	if len(trail) > 0 {
+	switch {
+	case len(trail) > 0:
 		btns, isLeading = trail, false
-	} else if len(lead) > 0 {
+	case len(lead) > 0:
 		btns, isLeading = lead, true
-	} else {
+	default:
 		return
 	}
 
@@ -988,17 +951,9 @@ func (ov *windowButtonsOverlay) destroy() {
 	if ov == nil {
 		return
 	}
-	wl := ov.w.b.wl
-	delete(ov.w.b.chromeSurfaces, ov.surface)
-	ov.shm.destroy(wl)
-	if ov.subsurface != 0 {
-		wl.marshalDestroy(ov.subsurface, 0)
-		ov.subsurface = 0
-	}
-	if ov.surface != 0 {
-		wl.marshalDestroy(ov.surface, 0)
-		ov.surface = 0
-	}
+	ov.w.b.destroyChrome(ov.surface, ov, ov.shm, ov.subsurface)
+	ov.subsurface = 0
+	ov.surface = 0
 }
 
 func (ov *windowButtonsOverlay) onPointerMove(x, _ float64) {

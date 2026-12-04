@@ -46,7 +46,6 @@ type window struct {
 	width       int
 	height      int
 	scale       float64 // exact scale factor (e.g. 1.0, 1.25, 1.5, 2.0)
-	intScale    int32   // integer fallback scale
 	configured  bool
 	visible     bool
 	focused     bool
@@ -75,16 +74,14 @@ type window struct {
 	// Frame pacing state.
 	frameRequested bool
 	frameDeferred  bool
-	firstFrameDone bool
 	cursor         driver.Cursor
 	textInputOn    bool
 	textInputState driver.TextInputState
-	dropFormats    []transfer.Format
 
 	// Software presentation fallback.
 	shm *shmSwapchain
 
-	// Optional zero-GTK hidden-titlebar window buttons overlay.
+	// Optional hidden-titlebar window buttons overlay.
 	controls *windowButtonsOverlay
 
 	// Outputs the surface currently overlaps.
@@ -110,7 +107,6 @@ func (b *Backend) newWindow(opts *driver.WindowOptions, h driver.WindowHandler) 
 		width:       max(opts.Width, 1),
 		height:      max(opts.Height, 1),
 		scale:       1.0,
-		intScale:    1,
 		resizable:   opts.Resizable,
 		movable:     opts.Movable,
 		minimizable: opts.Minimizable,
@@ -205,11 +201,7 @@ func (w *window) createToplevel() {
 	}
 	appID := strings.TrimSuffix(w.b.appID, ".desktop")
 	if appID != "" {
-		cs := cstring(appID)
-		wl.marshal(w.xdgToplevel, 3 /* set_app_id */, 0, wl.proxyGetVersion(w.xdgToplevel), 0,
-			uint64(uintptr(unsafe.Pointer(&cs[0]))),
-		)
-		runtime.KeepAlive(cs)
+		wl.marshalStr(w.xdgToplevel, 3 /* set_app_id */, appID)
 	}
 	if parent, ok := w.opts.Parent.(*window); ok && parent != nil && parent.xdgToplevel != 0 {
 		wl.marshal(w.xdgToplevel, 1 /* set_parent */, 0, wl.proxyGetVersion(w.xdgToplevel), 0,
@@ -288,25 +280,7 @@ func (w *window) createLayerSurface() {
 				w.width, w.height = cw, ch
 				resized = true
 			}
-			w.applyViewport()
-			w.applyOpaqueRegion()
-			if w.h != nil && (first || resized) {
-				if resized {
-					w.h.Resized()
-				}
-				w.h.SurfaceEvent(driver.SurfaceEvent{
-					Kind:   driver.SurfaceResize,
-					Width:  float64(w.width),
-					Height: float64(w.height),
-					Scale:  w.scale,
-				})
-			}
-			if first && w.visible && w.h != nil {
-				w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
-			}
-			if w.frameRequested {
-				w.armFrameCallback()
-			}
+			w.finishConfigure(first, resized)
 		case 1: // closed
 			w.Close()
 		}
@@ -375,7 +349,6 @@ func (w *window) handleSurfaceEvent(opcode uint32, args []uint64) {
 	case 2: // preferred_buffer_scale(factor)
 		if w.fractionalScale == 0 && len(args) > 0 {
 			if f := argI32(args[0]); f > 0 {
-				w.intScale = f
 				w.updateScale(float64(f))
 			}
 		}
@@ -389,7 +362,6 @@ func (w *window) syncOutputScale() {
 			best = o.scale
 		}
 	}
-	w.intScale = best
 	w.updateScale(float64(best))
 }
 
@@ -509,13 +481,16 @@ func (w *window) handleXdgSurfaceEvent(opcode uint32, args []uint64) {
 		}
 	}
 
+	w.finishConfigure(firstConfigure, resized)
+}
+
+func (w *window) finishConfigure(first, resized bool) {
 	w.applyViewport()
 	w.applyOpaqueRegion()
 	if w.controls != nil {
 		w.controls.reposition()
 	}
-
-	if w.h != nil && (firstConfigure || resized) {
+	if w.h != nil && (first || resized) {
 		if resized {
 			w.h.Resized()
 		}
@@ -526,7 +501,7 @@ func (w *window) handleXdgSurfaceEvent(opcode uint32, args []uint64) {
 			Scale:  w.scale,
 		})
 	}
-	if firstConfigure && w.visible && w.h != nil {
+	if first && w.visible && w.h != nil {
 		w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
 	}
 	if w.frameRequested {
@@ -646,11 +621,7 @@ func (w *window) SetTitle(title string) {
 	if w.closed || w.xdgToplevel == 0 {
 		return
 	}
-	cs := cstring(title)
-	w.b.wl.marshal(w.xdgToplevel, 2 /* set_title */, 0, w.b.wl.proxyGetVersion(w.xdgToplevel), 0,
-		uint64(uintptr(unsafe.Pointer(&cs[0]))),
-	)
-	runtime.KeepAlive(cs)
+	w.b.wl.marshalStr(w.xdgToplevel, 2 /* set_title */, title)
 	w.b.wl.displayFlush(w.b.display)
 }
 
@@ -1044,9 +1015,7 @@ func (w *window) SetOpaque(opaque bool) {
 	w.applyOpaqueRegion()
 }
 
-func (w *window) FirstFrame() {
-	w.firstFrameDone = true
-}
+func (*window) FirstFrame() {}
 
 func (w *window) RequestFrame(urgency driver.FrameUrgency) {
 	if w.closed {
@@ -1116,6 +1085,4 @@ func (w *window) ApplyAccessibilityDelta(delta *driver.AccessDelta) {
 
 func (w *window) StartDataDrag(req driver.DragRequest) { w.b.clip.startDrag(w, req) }
 func (w *window) CancelDataDrag()                      { w.b.clip.cancelDrag(w) }
-func (w *window) SetDropFormats(f []transfer.Format) {
-	w.dropFormats = append([]transfer.Format(nil), f...)
-}
+func (*window) SetDropFormats([]transfer.Format)       {}

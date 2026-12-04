@@ -5,6 +5,7 @@ package xdg
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -79,7 +80,7 @@ func (s *Secrets) withSession(fn func(conn *dbus.Conn, session dbus.ObjectPath) 
 	if err != nil {
 		return noStoreError{err: fmt.Errorf("no session bus: %w", err)}
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	var (
 		out     dbus.Variant
@@ -141,7 +142,7 @@ func waitSecretPrompt(conn *dbus.Conn, prompt dbus.ObjectPath) error {
 			continue
 		}
 		if len(sig.Body) > 0 {
-			if dismissed, ok := ToBool(sig.Body[0]); ok && dismissed {
+			if dismissed, ok := toBool(sig.Body[0]); ok && dismissed {
 				return fmt.Errorf("secret service: prompt dismissed by user")
 			}
 		}
@@ -219,14 +220,15 @@ func (s *Secrets) Secret(service, account string) ([]byte, error) {
 			return err
 		}
 		var target dbus.ObjectPath
-		if len(unlocked) > 0 {
+		switch {
+		case len(unlocked) > 0:
 			target = unlocked[0]
-		} else if len(locked) > 0 {
+		case len(locked) > 0:
 			if err := unlockObjects(conn, locked[:1]); err != nil {
 				return err
 			}
 			target = locked[0]
-		} else {
+		default:
 			return driver.ErrSecretNotFound
 		}
 		var payload secretPayload
@@ -257,8 +259,7 @@ func (s *Secrets) DeleteSecret(service, account string) error {
 				return err
 			}
 		}
-		all := append(unlocked, locked...)
-		for _, item := range all {
+		for _, item := range slices.Concat(unlocked, locked) {
 			var prompt dbus.ObjectPath
 			err := conn.Object(secretDest, item).Call(secretItemIface+".Delete", 0).Store(&prompt)
 			if err != nil {

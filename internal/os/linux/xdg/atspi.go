@@ -99,11 +99,11 @@ func (a *ATSPI) Watch() {
 		return
 	}
 	if v, err := conn.Object(atspiBusDest, atspiBusPath).GetProperty(atspiStatusIface + ".IsEnabled"); err == nil {
-		if on, ok := ToBool(v); ok && on {
+		if on, ok := toBool(v); ok && on {
 			a.setEnabled(true)
 		}
 	}
-	a.unsubStatus, _ = a.bus.SubscribeSession(SignalFilter{
+	a.unsubStatus, _ = a.bus.subscribeSession(signalFilter{
 		Path:   atspiBusPath,
 		Iface:  "org.freedesktop.DBus.Properties",
 		Member: "PropertiesChanged",
@@ -117,7 +117,7 @@ func (a *ATSPI) Watch() {
 			return
 		}
 		if v, ok := changed["IsEnabled"]; ok {
-			if on, ok := ToBool(v); ok {
+			if on, ok := toBool(v); ok {
 				a.setEnabled(on)
 			}
 		}
@@ -245,7 +245,7 @@ func (a *ATSPI) RegisterWindow(winID uint64, title string, onAction func(driver.
 	a.mu.Unlock()
 
 	if conn != nil {
-		a.emitObjectEvent(conn, atspiAppRootPath, "ChildrenChanged", "add", int32(idx), 0,
+		a.emitObjectEvent(conn, atspiAppRootPath, "ChildrenChanged", "add", int32(idx),
 			dbus.MakeVariant(atspiRef{BusName: busName, Path: a.windowPath(winID)}))
 	}
 }
@@ -267,7 +267,7 @@ func (a *ATSPI) UnregisterWindow(winID uint64) {
 	a.mu.Unlock()
 
 	if conn != nil && idx >= 0 {
-		a.emitObjectEvent(conn, atspiAppRootPath, "ChildrenChanged", "remove", int32(idx), 0,
+		a.emitObjectEvent(conn, atspiAppRootPath, "ChildrenChanged", "remove", int32(idx),
 			dbus.MakeVariant(atspiRef{BusName: busName, Path: a.windowPath(winID)}))
 	}
 }
@@ -296,17 +296,17 @@ func (a *ATSPI) UpdateTree(winID uint64, title string, tree *driver.AccessTree) 
 	}
 	if tree.Focus != prevFocus {
 		if prevFocus != 0 {
-			a.emitObjectEvent(conn, a.nodePath(winID, prevFocus), "StateChanged", "focused", 0, 0, dbus.MakeVariant(int32(0)))
+			a.emitObjectEvent(conn, a.nodePath(winID, prevFocus), "StateChanged", "focused", 0, dbus.MakeVariant(int32(0)))
 		}
 		if tree.Focus != 0 {
-			a.emitObjectEvent(conn, a.nodePath(winID, tree.Focus), "StateChanged", "focused", 1, 0, dbus.MakeVariant(int32(0)))
+			a.emitObjectEvent(conn, a.nodePath(winID, tree.Focus), "StateChanged", "focused", 1, dbus.MakeVariant(int32(0)))
 		}
 	}
 	for _, msg := range tree.Announcements {
-		a.emitObjectEvent(conn, a.windowPath(winID), "Announcement", msg, 0 /* polite */, 0, dbus.MakeVariant(""))
+		a.emitObjectEvent(conn, a.windowPath(winID), "Announcement", msg, 0 /* polite */, dbus.MakeVariant(""))
 	}
 	for _, msg := range tree.Alerts {
-		a.emitObjectEvent(conn, a.windowPath(winID), "Announcement", msg, 1 /* assertive */, 0, dbus.MakeVariant(""))
+		a.emitObjectEvent(conn, a.windowPath(winID), "Announcement", msg, 1 /* assertive */, dbus.MakeVariant(""))
 	}
 }
 
@@ -329,6 +329,16 @@ func (a *ATSPI) ApplyDelta(winID uint64, title string, delta *driver.AccessDelta
 	a.UpdateTree(winID, title, next)
 }
 
+func parentIDOf(tree *driver.AccessTree, n *driver.AccessNode) uint64 {
+	if n.ParentID != 0 {
+		return n.ParentID
+	}
+	if tree != nil && n.Parent >= 0 && n.Parent < len(tree.Nodes) {
+		return tree.Nodes[n.Parent].ID
+	}
+	return 0
+}
+
 func (w *atspiWindow) rebuildIndex() {
 	w.byID = map[uint64]int{}
 	w.childrenOf = map[uint64][]uint64{}
@@ -341,10 +351,7 @@ func (w *atspiWindow) rebuildIndex() {
 	}
 	for i := range w.tree.Nodes {
 		n := &w.tree.Nodes[i]
-		pid := n.ParentID
-		if pid == 0 && n.Parent >= 0 && n.Parent < len(w.tree.Nodes) {
-			pid = w.tree.Nodes[n.Parent].ID
-		}
+		pid := parentIDOf(w.tree, n)
 		w.childrenOf[pid] = append(w.childrenOf[pid], n.ID)
 	}
 }
@@ -380,8 +387,8 @@ func parseATSPIPath(p dbus.ObjectPath) (winID, nodeID uint64, isRoot, ok bool) {
 	return wid, nid, false, true
 }
 
-func (a *ATSPI) emitObjectEvent(conn *dbus.Conn, path dbus.ObjectPath, member, detail string, d1, d2 int32, anyData dbus.Variant) {
-	_ = conn.Emit(path, atspiEventObjIface+"."+member, detail, d1, d2, anyData, map[string]dbus.Variant{})
+func (a *ATSPI) emitObjectEvent(conn *dbus.Conn, path dbus.ObjectPath, member, detail string, d1 int32, anyData dbus.Variant) {
+	_ = conn.Emit(path, atspiEventObjIface+"."+member, detail, d1, int32(0), anyData, map[string]dbus.Variant{})
 }
 
 func (a *ATSPI) exportRoot(conn *dbus.Conn) error {
@@ -542,7 +549,7 @@ func (s *atspiSubtree) GetRole(msg dbus.Message) (uint32, *dbus.Error) {
 	if n == nil {
 		return atspiRoleFrame, nil
 	}
-	return ATSPIRole(n.Role, n.States), nil
+	return atspiRole(n.Role, n.States), nil
 }
 
 func (s *atspiSubtree) GetRoleName(msg dbus.Message) (string, *dbus.Error) {
@@ -562,10 +569,10 @@ func (s *atspiSubtree) GetState(msg dbus.Message) ([]uint32, *dbus.Error) {
 		return []uint32{0, 0}, nil
 	}
 	if n == nil {
-		return ATSPIStatesBitset(0, false, true), nil
+		return atspiStatesBitset(0, false, true), nil
 	}
 	focused := w.tree != nil && w.tree.Focus == n.ID
-	return ATSPIStatesBitset(n.States, focused, false), nil
+	return atspiStatesBitset(n.States, focused, false), nil
 }
 
 func (s *atspiSubtree) GetAttributes(msg dbus.Message) (map[string]string, *dbus.Error) {
@@ -606,11 +613,7 @@ func (s *atspiSubtree) GetIndexInParent(msg dbus.Message) (int32, *dbus.Error) {
 		}
 		return -1, nil
 	}
-	pid := n.ParentID
-	if pid == 0 && w.tree != nil && n.Parent >= 0 && n.Parent < len(w.tree.Nodes) {
-		pid = w.tree.Nodes[n.Parent].ID
-	}
-	for i, cid := range w.childrenOf[pid] {
+	for i, cid := range w.childrenOf[parentIDOf(w.tree, n)] {
 		if cid == n.ID {
 			return int32(i), nil
 		}
@@ -702,11 +705,7 @@ func (s *atspiSubtree) PropGetAll(msg dbus.Message, iface string) (map[string]db
 		}, nil
 	}
 	parentPath := s.a.windowPath(wid)
-	pid := n.ParentID
-	if pid == 0 && w.tree != nil && n.Parent >= 0 && n.Parent < len(w.tree.Nodes) {
-		pid = w.tree.Nodes[n.Parent].ID
-	}
-	if pid != 0 {
+	if pid := parentIDOf(w.tree, n); pid != 0 {
 		parentPath = s.a.nodePath(wid, pid)
 	}
 	props := map[string]dbus.Variant{
@@ -887,8 +886,7 @@ const (
 	atspiRoleSwitch       = 129
 )
 
-// ATSPIRole maps driver.AccessRole and AccessStates to an AT-SPI2 role constant.
-func ATSPIRole(r driver.AccessRole, st driver.AccessStates) uint32 {
+func atspiRole(r driver.AccessRole, st driver.AccessStates) uint32 {
 	switch r {
 	case driver.RoleText:
 		return atspiRoleLabel
@@ -1007,9 +1005,7 @@ func atspiRoleName(role uint32) string {
 	}
 }
 
-// ATSPIStatesBitset encodes driver.AccessStates into the AT-SPI2 2x32-bit
-// state bitset ([]uint32{low, high}).
-func ATSPIStatesBitset(st driver.AccessStates, focused, isFrame bool) []uint32 {
+func atspiStatesBitset(st driver.AccessStates, focused, isFrame bool) []uint32 {
 	var bits [2]uint32
 	set := func(state uint) {
 		if state < 64 {

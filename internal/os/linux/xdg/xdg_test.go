@@ -34,9 +34,9 @@ func makeTestPNG(t *testing.T, w, h int, c color.NRGBA) []byte {
 
 func TestEncodeSNIPixmapARGB32(t *testing.T) {
 	raw := makeTestPNG(t, 2, 2, color.NRGBA{R: 0x11, G: 0x22, B: 0x33, A: 0x80})
-	pm, err := EncodeSNIPixmap(raw, false, true)
+	pm, err := encodeSNIPixmap(raw, false, true)
 	if err != nil {
-		t.Fatalf("EncodeSNIPixmap: %v", err)
+		t.Fatalf("encodeSNIPixmap: %v", err)
 	}
 	if pm.Width != 2 || pm.Height != 2 || len(pm.Pixels) != 16 {
 		t.Fatalf("unexpected pixmap shape: %dx%d len=%d", pm.Width, pm.Height, len(pm.Pixels))
@@ -46,17 +46,17 @@ func TestEncodeSNIPixmapARGB32(t *testing.T) {
 		t.Fatalf("first pixel = %x, want ARGB %x", pm.Pixels[:4], want)
 	}
 
-	tplDark, err := EncodeSNIPixmap(raw, true, true)
+	tplDark, err := encodeSNIPixmap(raw, true, true)
 	if err != nil {
-		t.Fatalf("EncodeSNIPixmap template dark: %v", err)
+		t.Fatalf("encodeSNIPixmap template dark: %v", err)
 	}
 	if tplDark.Pixels[0] != 0x80 || tplDark.Pixels[1] != 0xf0 {
 		t.Fatalf("template dark pixel = %x, want alpha 0x80 and light RGB 0xf0", tplDark.Pixels[:4])
 	}
 
-	tplLight, err := EncodeSNIPixmap(raw, true, false)
+	tplLight, err := encodeSNIPixmap(raw, true, false)
 	if err != nil {
-		t.Fatalf("EncodeSNIPixmap template light: %v", err)
+		t.Fatalf("encodeSNIPixmap template light: %v", err)
 	}
 	if tplLight.Pixels[0] != 0x80 || tplLight.Pixels[1] != 0x1e {
 		t.Fatalf("template light pixel = %x, want alpha 0x80 and dark RGB 0x1e", tplLight.Pixels[:4])
@@ -65,9 +65,9 @@ func TestEncodeSNIPixmapARGB32(t *testing.T) {
 
 func TestEncodeNotifyImageScalesLargeImage(t *testing.T) {
 	raw := makeTestPNG(t, 512, 256, color.NRGBA{R: 200, G: 100, B: 50, A: 255})
-	img, ok := EncodeNotifyImage(raw)
+	img, ok := encodeNotifyImage(raw)
 	if !ok {
-		t.Fatal("EncodeNotifyImage returned false")
+		t.Fatal("encodeNotifyImage returned false")
 	}
 	if img.Width != 256 || img.Height != 128 {
 		t.Fatalf("scaled size = %dx%d, want 256x128", img.Width, img.Height)
@@ -109,15 +109,15 @@ func TestDBusMenuLayoutAndClickDispatch(t *testing.T) {
 		t.Fatalf("unexpected root layout: rev=%d id=%d children=%d", rev, layout.ID, len(layout.Children))
 	}
 
-	first := layout.Children[0].Value().(DBusMenuLayout)
+	first := layout.Children[0].Value().(dbusMenuLayout)
 	if got := first.Props["label"].Value().(string); got != "Open__File" {
 		t.Fatalf("label = %q, want escaped %q", got, "Open__File")
 	}
-	sub := layout.Children[2].Value().(DBusMenuLayout)
+	sub := layout.Children[2].Value().(dbusMenuLayout)
 	if len(sub.Children) != 1 {
 		t.Fatalf("submenu children = %d, want 1", len(sub.Children))
 	}
-	chk := sub.Children[0].Value().(DBusMenuLayout)
+	chk := sub.Children[0].Value().(dbusMenuLayout)
 	if chk.Props["toggle-type"].Value().(string) != "checkmark" || chk.Props["toggle-state"].Value().(int32) != 1 {
 		t.Fatalf("unexpected checkbox props: %+v", chk.Props)
 	}
@@ -139,18 +139,18 @@ func TestParseFontFamilyAndButtonLayout(t *testing.T) {
 		"IBM Plex Sans Medium 11": "IBM Plex Sans",
 	}
 	for in, want := range cases {
-		if got := ParseFontFamily(in); got != want {
-			t.Errorf("ParseFontFamily(%q) = %q, want %q", in, got, want)
+		if got := parseFontFamily(in); got != want {
+			t.Errorf("parseFontFamily(%q) = %q, want %q", in, got, want)
 		}
 	}
 
-	s, e := ParseButtonLayout("appmenu:minimize,maximize,close")
+	s, e := parseButtonLayout("appmenu:minimize,maximize,close")
 	if s != "" || e != "minimize,maximize,close" {
-		t.Fatalf("ParseButtonLayout = (%q, %q)", s, e)
+		t.Fatalf("parseButtonLayout = (%q, %q)", s, e)
 	}
-	s, e = ParseButtonLayout("close,minimize:menu")
+	s, e = parseButtonLayout("close,minimize:menu")
 	if s != "close,minimize" || e != "" {
-		t.Fatalf("ParseButtonLayout = (%q, %q)", s, e)
+		t.Fatalf("parseButtonLayout = (%q, %q)", s, e)
 	}
 }
 
@@ -178,9 +178,9 @@ func TestTrashItemResultPureGo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read .trashinfo: %v", err)
 	}
-	gotPath, ok := ParseTrashInfoPath(infoRaw)
+	gotPath, ok := parseTrashInfoPath(infoRaw)
 	if !ok || gotPath != src {
-		t.Fatalf("ParseTrashInfoPath = (%q, %v), want (%q, true)", gotPath, ok, src)
+		t.Fatalf("parseTrashInfoPath = (%q, %v), want (%q, true)", gotPath, ok, src)
 	}
 
 	// Trashing a second file with the same name must produce a unique slot.
@@ -204,19 +204,19 @@ Exec=/usr/bin/my-app --flag "arg with spaces" %U
 Icon=my-app
 MimeType=text/plain;x-scheme-handler/myapp;
 `)
-	e := ParseDesktopEntry("my-app.desktop", "/usr/share/applications/my-app.desktop", raw)
+	e := parseDesktopEntry("my-app.desktop", "/usr/share/applications/my-app.desktop", raw)
 	if e.Name != "My App" || e.Icon != "my-app" || len(e.MimeTypes) != 2 {
 		t.Fatalf("unexpected desktop entry: %+v", e)
 	}
-	args := ParseDesktopExec(e.Exec)
+	args := parseDesktopExec(e.Exec)
 	want := []string{"/usr/bin/my-app", "--flag", "arg with spaces"}
 	if !slices.Equal(args, want) {
-		t.Fatalf("ParseDesktopExec = %q, want %q", args, want)
+		t.Fatalf("parseDesktopExec = %q, want %q", args, want)
 	}
 }
 
 func TestBuildPortalFilters(t *testing.T) {
-	filters := BuildPortalFilters([]driver.FileFilter{
+	filters := buildPortalFilters([]driver.FileFilter{
 		{Name: "Images", Extensions: []string{".png", "*"}, MIMETypes: []string{"image/*"}},
 	})
 	if len(filters) != 1 || filters[0].Name != "Images" {
@@ -237,13 +237,13 @@ func TestATSPIPathsRolesStatesAndDelta(t *testing.T) {
 		t.Fatalf("parse node = (%d,%d,%v,%v)", wid, nid, isRoot, ok)
 	}
 
-	if got := ATSPIRole(driver.RoleTextField, driver.AccessPassword); got != atspiRolePasswordText {
+	if got := atspiRole(driver.RoleTextField, driver.AccessPassword); got != atspiRolePasswordText {
 		t.Fatalf("password role = %d, want %d", got, atspiRolePasswordText)
 	}
-	if got := ATSPIRole(driver.RoleButton, 0); got != atspiRolePushButton {
+	if got := atspiRole(driver.RoleButton, 0); got != atspiRolePushButton {
 		t.Fatalf("button role = %d, want %d", got, atspiRolePushButton)
 	}
-	bits := ATSPIStatesBitset(driver.AccessFocusable|driver.AccessChecked, true, false)
+	bits := atspiStatesBitset(driver.AccessFocusable|driver.AccessChecked, true, false)
 	if len(bits) != 2 || bits[0]&(1<<11) == 0 || bits[0]&(1<<4) == 0 {
 		t.Fatalf("unexpected state bitset: %x", bits)
 	}
@@ -286,6 +286,27 @@ func TestURLSchemeRegistrationPureGo(t *testing.T) {
 	}
 }
 
+func TestOpenAtLogin(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(tmp, "config"))
+
+	if OpenAtLogin("dev.etch.autostart") {
+		t.Fatal("OpenAtLogin = true before SetOpenAtLogin")
+	}
+	if err := SetOpenAtLogin(true, "dev.etch.autostart", "Etch Autostart", "--background"); err != nil {
+		t.Fatalf("SetOpenAtLogin(true): %v", err)
+	}
+	if !OpenAtLogin("dev.etch.autostart") {
+		t.Fatal("OpenAtLogin = false after SetOpenAtLogin(true)")
+	}
+	if err := SetOpenAtLogin(false, "dev.etch.autostart", "", ""); err != nil {
+		t.Fatalf("SetOpenAtLogin(false): %v", err)
+	}
+	if OpenAtLogin("dev.etch.autostart") {
+		t.Fatal("OpenAtLogin = true after SetOpenAtLogin(false)")
+	}
+}
+
 func TestAppImageOf(t *testing.T) {
 	tmp := t.TempDir()
 	img := filepath.Join(tmp, "App.AppImage")
@@ -307,8 +328,8 @@ func TestAppImageOf(t *testing.T) {
 		{"not a file", tmp, mount, inside, ""},
 		{"a mount that is gone", img, filepath.Join(tmp, "gone"), inside, ""},
 	} {
-		if got := AppImageOf(c.img, c.dir, c.exe); got != c.want {
-			t.Errorf("%s: AppImageOf(%q, %q, %q) = %q, want %q", c.name, c.img, c.dir, c.exe, got, c.want)
+		if got := appImageOf(c.img, c.dir, c.exe); got != c.want {
+			t.Errorf("%s: appImageOf(%q, %q, %q) = %q, want %q", c.name, c.img, c.dir, c.exe, got, c.want)
 		}
 	}
 }

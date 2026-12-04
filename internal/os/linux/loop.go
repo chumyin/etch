@@ -25,7 +25,6 @@ type eventLoop struct {
 	repeatfd int
 	framefd  int
 	wlfd     int
-	waking   atomic.Bool
 	signaled atomic.Bool
 	quit     atomic.Bool
 	mu       sync.Mutex
@@ -37,75 +36,59 @@ type eventLoop struct {
 }
 
 func newEventLoop(wlfd int, onSignal, onRepeat, onFrame func()) (*eventLoop, error) {
-	epfd, err := unix.EpollCreate1(unix.EPOLL_CLOEXEC)
-	if err != nil {
-		return nil, fmt.Errorf("wayland: epoll_create1: %w", err)
-	}
-	wakefd, err := unix.Eventfd(0, unix.EFD_NONBLOCK|unix.EFD_CLOEXEC)
-	if err != nil {
-		_ = unix.Close(epfd)
-		return nil, fmt.Errorf("wayland: eventfd: %w", err)
-	}
-	repeatfd, err := unix.TimerfdCreate(unix.CLOCK_MONOTONIC, unix.TFD_NONBLOCK|unix.TFD_CLOEXEC)
-	if err != nil {
-		_ = unix.Close(wakefd)
-		_ = unix.Close(epfd)
-		return nil, fmt.Errorf("wayland: timerfd repeat: %w", err)
-	}
-	framefd, err := unix.TimerfdCreate(unix.CLOCK_MONOTONIC, unix.TFD_NONBLOCK|unix.TFD_CLOEXEC)
-	if err != nil {
-		_ = unix.Close(repeatfd)
-		_ = unix.Close(wakefd)
-		_ = unix.Close(epfd)
-		return nil, fmt.Errorf("wayland: timerfd frame: %w", err)
-	}
-
-	add := func(fd int, tag uint64) error {
-		return unix.EpollCtl(epfd, unix.EPOLL_CTL_ADD, fd, &unix.EpollEvent{
-			Events: unix.EPOLLIN,
-			Fd:     int32(tag),
-		})
-	}
-	if err := add(wlfd, epollTagWayland); err != nil {
-		_ = unix.Close(framefd)
-		_ = unix.Close(repeatfd)
-		_ = unix.Close(wakefd)
-		_ = unix.Close(epfd)
-		return nil, fmt.Errorf("wayland: epoll_ctl wlfd: %w", err)
-	}
-	if err := add(wakefd, epollTagWake); err != nil {
-		_ = unix.Close(framefd)
-		_ = unix.Close(repeatfd)
-		_ = unix.Close(wakefd)
-		_ = unix.Close(epfd)
-		return nil, fmt.Errorf("wayland: epoll_ctl wakefd: %w", err)
-	}
-	if err := add(repeatfd, epollTagRepeat); err != nil {
-		_ = unix.Close(framefd)
-		_ = unix.Close(repeatfd)
-		_ = unix.Close(wakefd)
-		_ = unix.Close(epfd)
-		return nil, fmt.Errorf("wayland: epoll_ctl repeatfd: %w", err)
-	}
-	if err := add(framefd, epollTagFrame); err != nil {
-		_ = unix.Close(framefd)
-		_ = unix.Close(repeatfd)
-		_ = unix.Close(wakefd)
-		_ = unix.Close(epfd)
-		return nil, fmt.Errorf("wayland: epoll_ctl framefd: %w", err)
-	}
-
-	return &eventLoop{
-		epfd:     epfd,
-		wakefd:   wakefd,
-		repeatfd: repeatfd,
-		framefd:  framefd,
+	l := &eventLoop{
+		epfd:     -1,
+		wakefd:   -1,
+		repeatfd: -1,
+		framefd:  -1,
 		wlfd:     wlfd,
 		onSignal: onSignal,
 		onRepeat: onRepeat,
 		onFrame:  onFrame,
 		mainTID:  unix.Gettid(),
-	}, nil
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			l.close()
+		}
+	}()
+
+	var err error
+	if l.epfd, err = unix.EpollCreate1(unix.EPOLL_CLOEXEC); err != nil {
+		return nil, fmt.Errorf("wayland: epoll_create1: %w", err)
+	}
+	if l.wakefd, err = unix.Eventfd(0, unix.EFD_NONBLOCK|unix.EFD_CLOEXEC); err != nil {
+		return nil, fmt.Errorf("wayland: eventfd: %w", err)
+	}
+	if l.repeatfd, err = unix.TimerfdCreate(unix.CLOCK_MONOTONIC, unix.TFD_NONBLOCK|unix.TFD_CLOEXEC); err != nil {
+		return nil, fmt.Errorf("wayland: timerfd repeat: %w", err)
+	}
+	if l.framefd, err = unix.TimerfdCreate(unix.CLOCK_MONOTONIC, unix.TFD_NONBLOCK|unix.TFD_CLOEXEC); err != nil {
+		return nil, fmt.Errorf("wayland: timerfd frame: %w", err)
+	}
+
+	for _, reg := range []struct {
+		fd   int
+		tag  int32
+		name string
+	}{
+		{wlfd, epollTagWayland, "wlfd"},
+		{l.wakefd, epollTagWake, "wakefd"},
+		{l.repeatfd, epollTagRepeat, "repeatfd"},
+		{l.framefd, epollTagFrame, "framefd"},
+	} {
+		err := unix.EpollCtl(l.epfd, unix.EPOLL_CTL_ADD, reg.fd, &unix.EpollEvent{
+			Events: unix.EPOLLIN,
+			Fd:     reg.tag,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("wayland: epoll_ctl %s: %w", reg.name, err)
+		}
+	}
+
+	ok = true
+	return l, nil
 }
 
 func (l *eventLoop) close() {
@@ -134,15 +117,11 @@ func (l *eventLoop) wake() {
 	if l == nil || l.wakefd < 0 {
 		return
 	}
-	if l.waking.Swap(true) {
-		return
-	}
 	var one uint64 = 1
 	_, _ = unix.Write(l.wakefd, unsafe.Slice((*byte)(unsafe.Pointer(&one)), 8))
 }
 
 func (l *eventLoop) drainWake() {
-	l.waking.Store(false)
 	var buf [8]byte
 	_, _ = unix.Read(l.wakefd, buf[:])
 }
@@ -225,7 +204,7 @@ func (l *eventLoop) step(wl *wlLib, display uintptr) error {
 		wl.displayFlush(display)
 		return nil
 	}
-	for wl.displayPrepareRead(display) != 0 {
+	if wl.displayPrepareRead(display) != 0 {
 		if wl.displayDispatchPending(display) < 0 {
 			return fmt.Errorf("wayland: display error %d", wl.displayGetError(display))
 		}

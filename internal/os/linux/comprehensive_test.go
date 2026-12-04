@@ -689,10 +689,7 @@ func TestLiveClipboardAndCrossClientTransfer(t *testing.T) {
 // manual user clicks on screen.
 func TestChromeCanvasPopupMessageBoxAndButtons(t *testing.T) {
 	// 1. bgraCanvas + TTF/fallback text rendering produces non-empty pixels.
-	face := chromeFace(11)
-	if closer, ok := face.(interface{ Close() error }); ok {
-		defer closer.Close()
-	}
+	face := chromeFace()
 	for _, dark := range []bool{false, true} {
 		pal := paletteFor(dark)
 		c := newBGRACanvas(160, 48)

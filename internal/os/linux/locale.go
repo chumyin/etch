@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"unsafe"
 
 	"github.com/ebitengine/purego"
 
@@ -53,8 +52,7 @@ func envLocale(category string) string {
 func (a appController) SavedLocale() (string, bool) { return "", false }
 func (a appController) SaveLocale(string) bool      { return false }
 
-// SetLanguages is a no-op on the zero-GTK native Wayland backend; Etch lays
-// out its own surfaces directly according to the app's direction.
+// SetLanguages is a no-op on Linux; Etch lays out its own surfaces directly.
 func (a appController) SetLanguages(tags []string, rtl bool) {}
 
 // Region returns the formats of LC_TIME, as glibc has them for the
@@ -83,7 +81,7 @@ func (a appController) Region() driver.Region {
 	// is the day of that date, Sunday for 19971130 and Monday for
 	// 19971201, as GTK's calendar reads them.
 	if first := langinfo.get(nlTimeFirstWeekday, loc); first != 0 {
-		day := int(*(*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&first))))
+		day := int(*(*byte)(cptr(first)))
 		origin := uint32(langinfo.get(nlTimeWeek1stDay, loc))
 		start := -1
 		switch origin {
@@ -137,7 +135,7 @@ func loadLanginfo() {
 // number, in a pointer.
 func (l *langinfoLib) get(item int, loc uintptr) uintptr {
 	r, _, _ := purego.SyscallN(l.langinfoL, uintptr(item), loc)
-	if r != 0 && item != nlTimeWeek1stDay && *(*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&r))) == 0 {
+	if r != 0 && item != nlTimeWeek1stDay && *(*byte)(cptr(r)) == 0 {
 		return 0 // an empty string: an item the libc has not
 	}
 	return r

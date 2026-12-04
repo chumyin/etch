@@ -80,7 +80,7 @@ func TrashItemResult(path string) (string, error) {
 }
 
 func selectTrashDir(srcDev uint64, realParent string) (trashDir, relTop string, err error) {
-	homeTrash := filepath.Join(XDGDir("XDG_DATA_HOME", ".local/share"), "Trash")
+	homeTrash := filepath.Join(xdgDir("XDG_DATA_HOME", ".local/share"), "Trash")
 	if homeTrash != "Trash" {
 		if err := os.MkdirAll(homeTrash, 0o700); err == nil {
 			var htSt syscall.Stat_t
@@ -186,8 +186,7 @@ func encodeTrashPath(p string) string {
 	return strings.Join(parts, "/")
 }
 
-// ParseTrashInfoPath extracts and unescapes the Path= entry from a .trashinfo file.
-func ParseTrashInfoPath(b []byte) (string, bool) {
+func parseTrashInfoPath(b []byte) (string, bool) {
 	for _, line := range strings.Split(string(b), "\n") {
 		if v, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "Path="); ok {
 			p, err := url.PathUnescape(v)

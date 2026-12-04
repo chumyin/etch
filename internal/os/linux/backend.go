@@ -3,15 +3,12 @@
 package linux
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
+	"cmp"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
-	"unsafe"
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
@@ -41,7 +38,7 @@ type wlOutputInfo struct {
 	refreshHz float64
 }
 
-// Backend is a 100% GTK-free native Wayland + D-Bus/XDG driver.Backend.
+// Backend is the native Wayland + D-Bus/XDG driver.Backend for Linux.
 type Backend struct {
 	wl      *wlLib
 	display uintptr
@@ -102,7 +99,6 @@ type Backend struct {
 	repeatKey            uint32
 	repeatActive         bool
 	imePending           imePending
-	textInputSerial      uint32
 	popupRepositionToken uint32
 	pendingToken         string
 
@@ -112,7 +108,7 @@ type Backend struct {
 	progress    float64
 	showingProg bool
 
-	// D-Bus / XDG periphery (zero GTK/GLib/AppIndicator/libsecret).
+	// D-Bus / XDG periphery.
 	bus       *xdg.Bus
 	portal    *xdg.Portal
 	notify    *xdg.Notifications
@@ -131,7 +127,7 @@ var (
 	_ driver.WindowButtonsBackend = (*Backend)(nil)
 )
 
-// New returns a new GTK-free native Wayland backend.
+// New returns a new native Wayland backend.
 func New() driver.Backend {
 	return &Backend{
 		windows:        map[uintptr]*window{},
@@ -596,12 +592,7 @@ func (b *Backend) activateWithPendingToken(w *window) {
 	}
 	tok := b.pendingToken
 	b.pendingToken = ""
-	cs := cstring(tok)
-	b.wl.marshal(b.activation, 2 /* activate */, 0, 1, 0,
-		uint64(uintptr(unsafe.Pointer(&cs[0]))),
-		uint64(w.surface),
-	)
-	runtime.KeepAlive(cs)
+	b.wl.marshalStr(b.activation, 2 /* activate */, tok, uint64(w.surface))
 	b.wl.displayFlush(b.display)
 }
 
@@ -686,52 +677,14 @@ func (appController) IsURLSchemeRegistered(scheme, id, name string) bool {
 	return xdg.IsURLSchemeRegistered(scheme, id)
 }
 func (appController) SetOpenAtLogin(open bool, id, name, arg string) error {
-	return setAutostart(open, id, name, arg)
+	return xdg.SetOpenAtLogin(open, id, name, arg)
 }
-func (appController) OpenAtLogin(id, name, arg string) bool { return hasAutostart(id) }
+func (appController) OpenAtLogin(id, name, arg string) bool { return xdg.OpenAtLogin(id) }
 func (appController) OpenedAtLogin() bool                   { return false }
 func (appController) Package() (driver.PackageInfo, bool)   { return driver.PackageInfo{}, false }
 func (appController) AddRecentDocument(string) error        { return nil }
 func (appController) ClearRecentDocuments() error           { return nil }
 func (appController) SetJumpList(driver.JumpList) error     { return nil }
-
-func autostartPath(id string) string {
-	if id == "" {
-		id = strings.TrimSuffix(xdg.DesktopEntryID(), ".desktop")
-	}
-	return filepath.Join(xdg.XDGDir("XDG_CONFIG_HOME", ".config"), "autostart", id+".desktop")
-}
-
-func setAutostart(open bool, id, name, arg string) error {
-	p := autostartPath(id)
-	if !open {
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	execLine := fmt.Sprintf("%q", exe)
-	if arg != "" {
-		execLine += " " + arg
-	}
-	if name == "" {
-		name = filepath.Base(exe)
-	}
-	body := fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nX-GNOME-Autostart-enabled=true\n", name, execLine)
-	return os.WriteFile(p, []byte(body), 0o644)
-}
-
-func hasAutostart(id string) bool {
-	_, err := os.Stat(autostartPath(id))
-	return err == nil
-}
 
 // --- Dialogs (Portal FileChooser) ---
 
@@ -808,19 +761,11 @@ func (s screen) Displays() []driver.Display {
 			}
 			return 1
 		}
-		if ax != bx {
-			return ax - bx
-		}
-		if ay != by {
-			return ay - by
-		}
-		if a.nameID < b.nameID {
-			return -1
-		}
-		if a.nameID > b.nameID {
-			return 1
-		}
-		return 0
+		return cmp.Or(
+			cmp.Compare(ax, bx),
+			cmp.Compare(ay, by),
+			cmp.Compare(a.nameID, b.nameID),
+		)
 	})
 	out := make([]driver.Display, 0, len(list))
 	for i, o := range list {

@@ -7,7 +7,6 @@ import (
 	"runtime"
 	"sync"
 	"unicode/utf8"
-	"unsafe"
 
 	"github.com/ebitengine/purego"
 
@@ -492,5 +491,3 @@ func cursorToShape(c driver.Cursor) uint32 {
 		return 1
 	}
 }
-
-var _ = unsafe.Pointer(nil)

@@ -43,7 +43,7 @@ func (p *Power) Watch() {
 	p.watching = true
 	p.mu.Unlock()
 
-	_, _ = p.bus.SubscribeSystem(SignalFilter{
+	_, _ = p.bus.subscribeSystem(signalFilter{
 		Path:   "/org/freedesktop/login1",
 		Iface:  "org.freedesktop.login1.Manager",
 		Member: "PrepareForSleep",
@@ -51,7 +51,7 @@ func (p *Power) Watch() {
 		if len(sig.Body) == 0 || p.onEvent == nil {
 			return
 		}
-		if sleeping, ok := ToBool(sig.Body[0]); ok {
+		if sleeping, ok := toBool(sig.Body[0]); ok {
 			if sleeping {
 				p.onEvent("suspend")
 			} else {
@@ -61,14 +61,14 @@ func (p *Power) Watch() {
 	})
 
 	for _, iface := range []string{"org.gnome.ScreenSaver", "org.freedesktop.ScreenSaver"} {
-		_, _ = p.bus.SubscribeSession(SignalFilter{
+		_, _ = p.bus.subscribeSession(signalFilter{
 			Iface:  iface,
 			Member: "ActiveChanged",
 		}, func(sig *dbus.Signal) {
 			if len(sig.Body) == 0 || p.onEvent == nil {
 				return
 			}
-			if locked, ok := ToBool(sig.Body[0]); ok {
+			if locked, ok := toBool(sig.Body[0]); ok {
 				if locked {
 					p.onEvent("lock-screen")
 				} else {

@@ -4,9 +4,7 @@ package linux
 
 import (
 	"math"
-	"runtime"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -62,9 +60,6 @@ type imePending struct {
 	preeditEnd int32
 	hasCommit  bool
 	commit     string
-	hasDelete  bool
-	delBefore  uint32
-	delAfter   uint32
 }
 
 type clickTracker struct {
@@ -424,7 +419,7 @@ func (b *Backend) handleKeyboardEvent(opcode uint32, args []uint64) {
 		format := argU32(args[0])
 		fd := int(argI32(args[1]))
 		size := int(argU32(args[2]))
-		defer unix.Close(fd)
+		defer func() { _ = unix.Close(fd) }()
 		if format != wlKeyboardKeymapFormatXKBV1 || size <= 0 || b.xkb == nil {
 			return
 		}
@@ -680,7 +675,6 @@ func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 		if b.textInput != 0 {
 			b.wl.marshal(b.textInput, 2 /* disable */, 0, 1, 0)
 			b.wl.marshal(b.textInput, 7 /* commit */, 0, 1, 0)
-			b.textInputSerial++
 		}
 	case 2: // preedit_string(text, cursor_begin, cursor_end)
 		if len(args) < 3 {
@@ -696,13 +690,6 @@ func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 		}
 		b.imePending.hasCommit = true
 		b.imePending.commit = goString(argPtr(args[0]))
-	case 4: // delete_surrounding_text(before_length, after_length)
-		if len(args) < 2 {
-			return
-		}
-		b.imePending.hasDelete = true
-		b.imePending.delBefore = argU32(args[0])
-		b.imePending.delAfter = argU32(args[1])
 	case 5: // done(serial)
 		pend := b.imePending
 		b.imePending = imePending{}
@@ -744,19 +731,15 @@ func (b *Backend) syncTextInput(w *window) {
 	if !t.Active || t.NoInputMethod {
 		wl.marshal(b.textInput, 2 /* disable */, 0, 1, 0)
 		wl.marshal(b.textInput, 7 /* commit */, 0, 1, 0)
-		b.textInputSerial++
 		wl.displayFlush(b.display)
 		return
 	}
 	wl.marshal(b.textInput, 1 /* enable */, 0, 1, 0)
 	if t.Text != "" {
-		cs := cstring(t.Text)
-		wl.marshal(b.textInput, 3 /* set_surrounding_text */, 0, 1, 0,
-			uint64(uintptr(unsafe.Pointer(&cs[0]))),
+		wl.marshalStr(b.textInput, 3 /* set_surrounding_text */, t.Text,
 			int32Arg(int32(t.Start)),
 			int32Arg(int32(t.End)),
 		)
-		runtime.KeepAlive(cs)
 	}
 	purpose := uint32(0)
 	switch t.Purpose {
@@ -777,6 +760,5 @@ func (b *Backend) syncTextInput(w *window) {
 		int32Arg(int32(max(int(t.Caret.H), 1))),
 	)
 	wl.marshal(b.textInput, 7 /* commit */, 0, 1, 0)
-	b.textInputSerial++
 	wl.displayFlush(b.display)
 }

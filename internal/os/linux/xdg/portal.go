@@ -92,7 +92,7 @@ func (p *Portal) Version(iface string) uint32 {
 	if err != nil {
 		return 0
 	}
-	ver, _ := ToUint32(v)
+	ver, _ := toUint32(v)
 	return ver
 }
 
@@ -128,7 +128,7 @@ func (p *Portal) ReadSetting(namespace, key string) (any, bool) {
 	if err != nil {
 		return nil, false
 	}
-	return UnwrapVariant(v), true
+	return unwrapVariant(v), true
 }
 
 // WatchSettings subscribes to SettingChanged signals from the Settings portal.
@@ -142,7 +142,7 @@ func (p *Portal) WatchSettings(fn func(ns, key string, val dbus.Variant)) {
 	p.settingsListening = true
 	p.mu.Unlock()
 
-	_, _ = p.bus.SubscribeSession(SignalFilter{
+	_, _ = p.bus.subscribeSession(signalFilter{
 		Path:   PortalPath,
 		Iface:  SettingsPortalIface,
 		Member: "SettingChanged",
@@ -172,7 +172,7 @@ func (p *Portal) ColorScheme() (uint32, bool) {
 	if !ok {
 		return 0, false
 	}
-	return ToUint32(v)
+	return toUint32(v)
 }
 
 // ButtonLayout reads window decoration button layout (e.g. "appmenu:minimize,maximize,close")
@@ -182,15 +182,14 @@ func (p *Portal) ButtonLayout() (start, end string) {
 	if !ok {
 		return "", ""
 	}
-	raw, ok := ToString(v)
+	raw, ok := toString(v)
 	if !ok || raw == "" {
 		return "", ""
 	}
-	return ParseButtonLayout(raw)
+	return parseButtonLayout(raw)
 }
 
-// ParseButtonLayout splits a freedesktop/GNOME button-layout string around ':'.
-func ParseButtonLayout(raw string) (start, end string) {
+func parseButtonLayout(raw string) (start, end string) {
 	filter := func(side string) string {
 		var kept []string
 		for _, part := range strings.Split(side, ",") {
@@ -214,16 +213,14 @@ func (p *Portal) UIFont() string {
 	if !ok {
 		return ""
 	}
-	spec, ok := ToString(v)
+	spec, ok := toString(v)
 	if !ok {
 		return ""
 	}
-	return ParseFontFamily(spec)
+	return parseFontFamily(spec)
 }
 
-// ParseFontFamily extracts the font family from a Pango/GNOME font description
-// string such as "Cantarell 11" or "Noto Sans Regular 10.5".
-func ParseFontFamily(spec string) string {
+func parseFontFamily(spec string) string {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
 		return ""
@@ -267,19 +264,19 @@ func (p *Portal) FontRendering() driver.FontRendering {
 		return driver.FontRendering{}
 	}
 	var r driver.FontRendering
-	if s, ok := ToString(ns["font-hinting"]); ok {
+	if s, ok := toString(ns["font-hinting"]); ok {
 		switch s {
 		case "none", "slight", "medium", "full":
 			r.Hinting = s
 		}
 	}
-	if s, ok := ToString(ns["font-rgba-order"]); ok {
+	if s, ok := toString(ns["font-rgba-order"]); ok {
 		switch s {
 		case "rgb", "bgr", "vrgb", "vbgr":
 			r.Subpixels = s
 		}
 	}
-	if s, ok := ToString(ns["font-antialiasing"]); ok {
+	if s, ok := toString(ns["font-antialiasing"]); ok {
 		switch s {
 		case "none":
 			r.Antialias = "none"
@@ -297,7 +294,7 @@ func (p *Portal) FontRendering() driver.FontRendering {
 func (p *Portal) DoubleClick() driver.DoubleClick {
 	ms := 400
 	if v, ok := p.ReadSetting(GnomePeripheralsMouseNS, "double-click"); ok {
-		if n, ok := ToUint32(v); ok && n > 0 {
+		if n, ok := toUint32(v); ok && n > 0 {
 			ms = int(n)
 		}
 	}
@@ -320,19 +317,19 @@ func (p *Portal) Preferences() driver.Preferences {
 	gnome := all[GnomeInterfaceSettingsNS]
 
 	if v, ok := app["reduced-motion"]; ok {
-		if n, ok := ToUint32(v); ok && n == 1 {
+		if n, ok := toUint32(v); ok && n == 1 {
 			prefs.ReduceMotion = true
 		}
 	}
 	if !prefs.ReduceMotion {
 		if v, ok := gnome["enable-animations"]; ok {
-			if b, ok := ToBool(v); ok && !b {
+			if b, ok := toBool(v); ok && !b {
 				prefs.ReduceMotion = true
 			}
 		}
 	}
 	if v, ok := app["accent-color"]; ok {
-		if rgb, ok := ToTupleFloat64(v, 3); ok {
+		if rgb, ok := toRGBFloat64(v); ok {
 			if rgb[0] >= 0 && rgb[0] <= 1 && rgb[1] >= 0 && rgb[1] <= 1 && rgb[2] >= 0 && rgb[2] <= 1 {
 				clamp := func(f float64) uint8 { return uint8(f*255 + 0.5) }
 				prefs.Accent = driver.Color{R: clamp(rgb[0]), G: clamp(rgb[1]), B: clamp(rgb[2]), A: 255}
@@ -340,19 +337,19 @@ func (p *Portal) Preferences() driver.Preferences {
 		}
 	}
 	if v, ok := app["contrast"]; ok {
-		if n, ok := ToUint32(v); ok && n == 1 {
+		if n, ok := toUint32(v); ok && n == 1 {
 			prefs.HighContrast = true
 		}
 	}
 	if !prefs.HighContrast {
 		if v, ok := gnome["gtk-theme"]; ok {
-			if s, ok := ToString(v); ok && strings.Contains(strings.ToLower(s), "highcontrast") {
+			if s, ok := toString(v); ok && strings.Contains(strings.ToLower(s), "highcontrast") {
 				prefs.HighContrast = true
 			}
 		}
 	}
 	if v, ok := gnome["text-scaling-factor"]; ok {
-		if f, ok := ToFloat64(v); ok && f >= 0.5 && f <= 5 {
+		if f, ok := toFloat64(v); ok && f >= 0.5 && f <= 5 {
 			prefs.TextScale = f
 		}
 	}
@@ -368,7 +365,7 @@ func (p *Portal) ensureRequestListener() error {
 	p.requestListening = true
 	p.mu.Unlock()
 
-	_, err := p.bus.SubscribeSession(SignalFilter{
+	_, err := p.bus.subscribeSession(signalFilter{
 		Iface:  PortalRequestIface,
 		Member: "Response",
 	}, func(sig *dbus.Signal) {
@@ -381,7 +378,7 @@ func (p *Portal) ensureRequestListener() error {
 		if done == nil || len(sig.Body) < 2 {
 			return
 		}
-		code, _ := ToUint32(sig.Body[0])
+		code, _ := toUint32(sig.Body[0])
 		results, _ := sig.Body[1].(map[string]dbus.Variant)
 		done(code, results)
 	})
@@ -480,9 +477,7 @@ type portalFilter struct {
 	Rules []portalFilterRule
 }
 
-// BuildPortalFilters converts driver.FileFilter slices into the Portal
-// FileChooser filter wire format a(sa(us)).
-func BuildPortalFilters(filters []driver.FileFilter) []portalFilter {
+func buildPortalFilters(filters []driver.FileFilter) []portalFilter {
 	var items []portalFilter
 	for _, f := range filters {
 		var rules []portalFilterRule
@@ -517,9 +512,7 @@ func BuildPortalFilters(filters []driver.FileFilter) []portalFilter {
 	return items
 }
 
-// PortalDefaultPath splits a default path into directory and filename for the
-// FileChooser portal.
-func PortalDefaultPath(defaultPath string, save bool) (folder, name string) {
+func portalDefaultPath(defaultPath string, save bool) (folder, name string) {
 	if defaultPath == "" {
 		return "", ""
 	}
@@ -545,13 +538,12 @@ func PortalDefaultPath(defaultPath string, save bool) (folder, name string) {
 	return dir, name
 }
 
-// DecodeFileURIs extracts local filesystem paths from FileChooser portal "uris".
-func DecodeFileURIs(results map[string]dbus.Variant) []string {
+func decodeFileURIs(results map[string]dbus.Variant) []string {
 	v, ok := results["uris"]
 	if !ok {
 		return nil
 	}
-	uris, ok := UnwrapVariant(v).([]string)
+	uris, ok := unwrapVariant(v).([]string)
 	if !ok {
 		return nil
 	}
@@ -599,10 +591,10 @@ func (p *Portal) ShowOpenDialog(
 	isDir := opts.OpenDirectories && !opts.OpenFiles
 	if isDir {
 		options["directory"] = dbus.MakeVariant(true)
-	} else if f := BuildPortalFilters(opts.Filters); len(f) > 0 {
+	} else if f := buildPortalFilters(opts.Filters); len(f) > 0 {
 		options["filters"] = dbus.MakeVariant(f)
 	}
-	if folder, _ := PortalDefaultPath(opts.DefaultPath, false); folder != "" {
+	if folder, _ := portalDefaultPath(opts.DefaultPath, false); folder != "" {
 		options["current_folder"] = dbus.MakeVariant(append([]byte(folder), 0))
 	}
 
@@ -612,7 +604,7 @@ func (p *Portal) ShowOpenDialog(
 				cb(nil, nil)
 				return
 			}
-			cb(DecodeFileURIs(results), nil)
+			cb(decodeFileURIs(results), nil)
 		})
 	if err != nil {
 		cb(nil, fmt.Errorf("etch: file chooser portal: %w", err))
@@ -637,10 +629,10 @@ func (p *Portal) ShowSaveDialog(
 	if opts.ButtonLabel != "" {
 		options["accept_label"] = dbus.MakeVariant(opts.ButtonLabel)
 	}
-	if f := BuildPortalFilters(opts.Filters); len(f) > 0 {
+	if f := buildPortalFilters(opts.Filters); len(f) > 0 {
 		options["filters"] = dbus.MakeVariant(f)
 	}
-	folder, name := PortalDefaultPath(opts.DefaultPath, true)
+	folder, name := portalDefaultPath(opts.DefaultPath, true)
 	if name != "" {
 		options["current_name"] = dbus.MakeVariant(name)
 	}
@@ -654,7 +646,7 @@ func (p *Portal) ShowSaveDialog(
 				cb("", nil)
 				return
 			}
-			if paths := DecodeFileURIs(results); len(paths) > 0 {
+			if paths := decodeFileURIs(results); len(paths) > 0 {
 				cb(paths[0], nil)
 				return
 			}
@@ -710,12 +702,12 @@ func (p *Portal) RegisterHotkey(id int, acc, description string) error {
 			return fmt.Errorf("etch: global shortcuts require a desktop with the GlobalShortcuts portal: %w", driver.ErrUnsupported)
 		}
 		s.available = true
-		s.unsubAct, _ = p.bus.SubscribeSession(SignalFilter{
+		s.unsubAct, _ = p.bus.subscribeSession(signalFilter{
 			Path:   PortalPath,
 			Iface:  GlobalShortcutsPortalIface,
 			Member: "Activated",
 		}, p.handleShortcutActivated)
-		s.unsubChange, _ = p.bus.SubscribeSession(SignalFilter{
+		s.unsubChange, _ = p.bus.subscribeSession(signalFilter{
 			Path:   PortalPath,
 			Iface:  GlobalShortcutsPortalIface,
 			Member: "ShortcutsChanged",
@@ -801,7 +793,7 @@ func (p *Portal) syncShortcuts() error {
 	}
 	_, err := p.CallRequest(GlobalShortcutsPortalIface, "CreateSession", nil, options,
 		func(code uint32, results map[string]dbus.Variant) {
-			sessStr, _ := ToString(results["session_handle"])
+			sessStr, _ := toString(results["session_handle"])
 			session := dbus.ObjectPath(sessStr)
 			if code != 0 || session == "" {
 				s.busy = false
@@ -857,7 +849,7 @@ func (p *Portal) bindShortcuts() error {
 
 func extractShortcutTriggers(v any) map[string]string {
 	keys := map[string]string{}
-	raw := UnwrapVariant(v)
+	raw := unwrapVariant(v)
 	items, ok := raw.([][]any)
 	if !ok {
 		return keys
@@ -871,7 +863,7 @@ func extractShortcutTriggers(v any) map[string]string {
 			continue
 		}
 		props, _ := item[1].(map[string]dbus.Variant)
-		trig, _ := ToString(props["trigger_description"])
+		trig, _ := toString(props["trigger_description"])
 		keys[id] = trig
 	}
 	return keys
@@ -900,7 +892,7 @@ func (p *Portal) handleShortcutsChanged(sig *dbus.Signal) {
 	if len(sig.Body) < 2 {
 		return
 	}
-	sess, _ := ToString(sig.Body[0])
+	sess, _ := toString(sig.Body[0])
 	if dbus.ObjectPath(sess) != p.shortcuts.session {
 		return
 	}
@@ -911,13 +903,13 @@ func (p *Portal) handleShortcutActivated(sig *dbus.Signal) {
 	if len(sig.Body) < 4 {
 		return
 	}
-	sess, _ := ToString(sig.Body[0])
+	sess, _ := toString(sig.Body[0])
 	if dbus.ObjectPath(sess) != p.shortcuts.session {
 		return
 	}
-	name, _ := ToString(sig.Body[1])
+	name, _ := toString(sig.Body[1])
 	opts, _ := sig.Body[3].(map[string]dbus.Variant)
-	token, _ := ToString(opts["activation_token"])
+	token, _ := toString(opts["activation_token"])
 	for id, s := range p.shortcuts.shortcuts {
 		if s.String() == name {
 			if p.shortcuts.onPressed != nil {

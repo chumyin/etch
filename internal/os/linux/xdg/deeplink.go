@@ -4,12 +4,53 @@ package xdg
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 )
+
+// SetOpenAtLogin creates or removes an XDG autostart .desktop entry for the app.
+func SetOpenAtLogin(open bool, id, name, arg string) error {
+	p := autostartPath(id)
+	if !open {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	exe, err := executable()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	execLine := execArg(exe)
+	if arg != "" {
+		execLine += " " + execArg(arg)
+	}
+	if name == "" {
+		name = filepath.Base(exe)
+	}
+	body := fmt.Sprintf("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nX-GNOME-Autostart-enabled=true\n", entryString(name), execLine)
+	return writeFileAtomic(p, []byte(body))
+}
+
+// OpenAtLogin reports whether an XDG autostart .desktop entry exists for id.
+func OpenAtLogin(id string) bool {
+	_, err := os.Stat(autostartPath(id))
+	return err == nil
+}
+
+func autostartPath(id string) string {
+	if id == "" {
+		id = strings.TrimSuffix(DesktopEntryID(), ".desktop")
+	}
+	return filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "autostart", desktopName(id)+".desktop")
+}
 
 // RegisterURLScheme registers the current application as the user's default
 // handler for URL scheme in ~/.local/share/applications and ~/.config/mimeapps.list.
@@ -20,7 +61,7 @@ func RegisterURLScheme(scheme, id, name string) error {
 	if !slices.Contains(schemes, scheme) {
 		schemes = append(schemes, scheme)
 	}
-	exe, err := Executable()
+	exe, err := executable()
 	if err != nil {
 		return err
 	}
@@ -43,7 +84,7 @@ func UnregisterURLScheme(scheme, id, name string) error {
 		var err error
 		if len(schemes) == 0 {
 			err = os.Remove(path)
-		} else if exe, e := Executable(); e != nil {
+		} else if exe, e := executable(); e != nil {
 			err = e
 		} else {
 			err = writeFileAtomic(path, []byte(handlerDesktopEntry(name, exe, schemes)))
@@ -64,7 +105,7 @@ func IsURLSchemeRegistered(scheme, id string) bool {
 }
 
 func handlerEntry(id string) (dir, file string) {
-	return filepath.Join(XDGDir("XDG_DATA_HOME", ".local/share"), "applications"), desktopName(id) + ".url-handler.desktop"
+	return filepath.Join(xdgDir("XDG_DATA_HOME", ".local/share"), "applications"), desktopName(id) + ".url-handler.desktop"
 }
 
 func desktopName(id string) string {
@@ -76,9 +117,9 @@ func desktopName(id string) string {
 	}, id)
 }
 
-// Executable returns the executable path to register in .desktop entries,
+// executable returns the executable path to register in .desktop entries,
 // returning the outer AppImage file when running from inside an AppImage.
-func Executable() (string, error) {
+func executable() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -86,14 +127,13 @@ func Executable() (string, error) {
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
 	}
-	if img := AppImageOf(os.Getenv("APPIMAGE"), os.Getenv("APPDIR"), exe); img != "" {
+	if img := appImageOf(os.Getenv("APPIMAGE"), os.Getenv("APPDIR"), exe); img != "" {
 		return img, nil
 	}
 	return exe, nil
 }
 
-// AppImageOf returns img if exe resides inside appDir and img is a regular file.
-func AppImageOf(img, appDir, exe string) string {
+func appImageOf(img, appDir, exe string) string {
 	if !filepath.IsAbs(img) || !filepath.IsAbs(appDir) {
 		return ""
 	}
@@ -170,7 +210,7 @@ func handlerSchemes(path string) []string {
 const defaultAppsSection = "[Default Applications]"
 
 func mimeappsListPath() string {
-	return filepath.Join(XDGDir("XDG_CONFIG_HOME", ".config"), "mimeapps.list")
+	return filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "mimeapps.list")
 }
 
 func mimeDefault(mime string) string {

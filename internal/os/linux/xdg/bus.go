@@ -1,34 +1,84 @@
 //go:build linux && !android && (amd64 || arm64)
 
-// Package xdg implements GTK-free Linux desktop integration over D-Bus
-// (github.com/godbus/dbus/v5) and FreeDesktop specifications: XDG Desktop
-// Portals, StatusNotifierItem + DBusMenu tray icons, notifications, power,
-// network, Secret Service credentials, trash, and desktop entries/icons.
+// Package xdg implements Linux desktop integration over D-Bus and FreeDesktop
+// specifications: XDG Desktop Portals, StatusNotifierItem + DBusMenu tray
+// icons, AT-SPI2 accessibility, notifications, power, network, Secret Service
+// credentials, trash, desktop entries/icons, and URL scheme / autostart setup.
 package xdg
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"sync"
 
 	"github.com/godbus/dbus/v5"
 )
 
-// SignalHandler handles an incoming D-Bus signal.
-type SignalHandler func(*dbus.Signal)
+type signalHandler func(*dbus.Signal)
+
+type signalFilter struct {
+	Path   dbus.ObjectPath
+	Iface  string
+	Member string
+	Arg0   string
+}
+
+func (f signalFilter) matchOptions() []dbus.MatchOption {
+	var opts []dbus.MatchOption
+	if f.Path != "" {
+		opts = append(opts, dbus.WithMatchObjectPath(f.Path))
+	}
+	if f.Iface != "" {
+		opts = append(opts, dbus.WithMatchInterface(f.Iface))
+	}
+	if f.Member != "" {
+		opts = append(opts, dbus.WithMatchMember(f.Member))
+	}
+	if f.Arg0 != "" {
+		opts = append(opts, dbus.WithMatchArg(0, f.Arg0))
+	}
+	return opts
+}
 
 type signalSub struct {
-	id      uint64
-	match   dbus.MatchOption
-	opts    []dbus.MatchOption
-	sender  string
-	path    dbus.ObjectPath
-	iface   string
-	member  string
-	arg0    string
-	handler SignalHandler
+	filter  signalFilter
+	handler signalHandler
+}
+
+func (s signalSub) matches(sig *dbus.Signal) bool {
+	f := s.filter
+	if f.Path != "" && sig.Path != f.Path {
+		return false
+	}
+	if f.Iface != "" && f.Member != "" {
+		if sig.Name != f.Iface+"."+f.Member {
+			return false
+		}
+	} else if f.Member != "" {
+		n, m := len(sig.Name), len(f.Member)
+		if sig.Name != f.Member && (n <= m || sig.Name[n-m-1] != '.' || sig.Name[n-m:] != f.Member) {
+			return false
+		}
+	}
+	if f.Arg0 != "" {
+		if len(sig.Body) == 0 {
+			return false
+		}
+		if v, ok := sig.Body[0].(string); !ok || v != f.Arg0 {
+			return false
+		}
+	}
+	return true
+}
+
+// busEndpoint holds one lazily opened D-Bus connection (session or system) and
+// its active signal subscriptions.
+type busEndpoint struct {
+	conn *dbus.Conn
+	done chan struct{}
+	ch   chan *dbus.Signal
+	subs map[uint64]signalSub
 }
 
 // Bus manages shared lazy Session and System D-Bus connections and routes
@@ -37,33 +87,24 @@ type Bus struct {
 	mu       sync.Mutex
 	dispatch func(func())
 	appName  string
-
-	session     *dbus.Conn
-	sessionDone chan struct{}
-	sessionCh   chan *dbus.Signal
-	sessionSubs map[uint64]signalSub
-
-	system     *dbus.Conn
-	systemDone chan struct{}
-	systemCh   chan *dbus.Signal
-	systemSubs map[uint64]signalSub
-
-	nextSub uint64
-	closed  bool
+	session  busEndpoint
+	system   busEndpoint
+	nextSub  uint64
+	closed   bool
 }
 
 // NewBus creates a Bus manager. dispatch marshals signal callbacks onto the
 // backend's main thread; if nil, callbacks run directly on the signal goroutine.
 func NewBus(dispatch func(func())) *Bus {
 	return &Bus{
-		dispatch:    dispatch,
-		sessionSubs: map[uint64]signalSub{},
-		systemSubs:  map[uint64]signalSub{},
+		dispatch: dispatch,
+		session:  busEndpoint{subs: map[uint64]signalSub{}},
+		system:   busEndpoint{subs: map[uint64]signalSub{}},
 	}
 }
 
-// SetAppName sets the human-readable application name used by notifications and
-// inhibitors.
+// SetAppName sets the human-readable application name used by notifications,
+// tray items, and inhibitors.
 func (b *Bus) SetAppName(name string) {
 	b.mu.Lock()
 	b.appName = name
@@ -82,46 +123,37 @@ func (b *Bus) AppName() string {
 }
 
 // Session returns a shared connection to the session D-Bus, connecting lazily.
-func (b *Bus) Session() (*dbus.Conn, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return nil, fmt.Errorf("xdg: bus closed")
-	}
-	if b.session != nil {
-		return b.session, nil
-	}
-	conn, err := dbus.ConnectSessionBus()
-	if err != nil {
-		return nil, err
-	}
-	b.session = conn
-	b.sessionCh = make(chan *dbus.Signal, 64)
-	b.sessionDone = make(chan struct{})
-	conn.Signal(b.sessionCh)
-	go b.pump(b.sessionCh, b.sessionDone, false)
-	return conn, nil
-}
+func (b *Bus) Session() (*dbus.Conn, error) { return b.connect(&b.session, false) }
 
 // System returns a shared connection to the system D-Bus, connecting lazily.
-func (b *Bus) System() (*dbus.Conn, error) {
+func (b *Bus) System() (*dbus.Conn, error) { return b.connect(&b.system, true) }
+
+func (b *Bus) connect(ep *busEndpoint, system bool) (*dbus.Conn, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
 		return nil, fmt.Errorf("xdg: bus closed")
 	}
-	if b.system != nil {
-		return b.system, nil
+	if ep.conn != nil {
+		return ep.conn, nil
 	}
-	conn, err := dbus.ConnectSystemBus()
+	var (
+		conn *dbus.Conn
+		err  error
+	)
+	if system {
+		conn, err = dbus.ConnectSystemBus()
+	} else {
+		conn, err = dbus.ConnectSessionBus()
+	}
 	if err != nil {
 		return nil, err
 	}
-	b.system = conn
-	b.systemCh = make(chan *dbus.Signal, 32)
-	b.systemDone = make(chan struct{})
-	conn.Signal(b.systemCh)
-	go b.pump(b.systemCh, b.systemDone, true)
+	ep.conn = conn
+	ep.ch = make(chan *dbus.Signal, 64)
+	ep.done = make(chan struct{})
+	conn.Signal(ep.ch)
+	go b.pump(ep, ep.ch, ep.done)
 	return conn, nil
 }
 
@@ -134,104 +166,30 @@ func (b *Bus) Close() {
 		return
 	}
 	b.closed = true
-	sess, sessDone, sessCh := b.session, b.sessionDone, b.sessionCh
-	sys, sysDone, sysCh := b.system, b.systemDone, b.systemCh
-	b.session, b.system = nil, nil
-	b.sessionSubs = map[uint64]signalSub{}
-	b.systemSubs = map[uint64]signalSub{}
+	eps := [2]busEndpoint{b.session, b.system}
+	b.session = busEndpoint{subs: map[uint64]signalSub{}}
+	b.system = busEndpoint{subs: map[uint64]signalSub{}}
 	b.mu.Unlock()
 
-	if sess != nil {
-		sess.RemoveSignal(sessCh)
-		close(sessDone)
-		_ = sess.Close()
-	}
-	if sys != nil {
-		sys.RemoveSignal(sysCh)
-		close(sysDone)
-		_ = sys.Close()
-	}
-}
-
-// SignalFilter matches incoming D-Bus signals. Empty fields act as wildcards.
-type SignalFilter struct {
-	Sender string
-	Path   dbus.ObjectPath
-	Iface  string
-	Member string
-	Arg0   string
-}
-
-func (f SignalFilter) matchOptions() []dbus.MatchOption {
-	var opts []dbus.MatchOption
-	if f.Sender != "" {
-		opts = append(opts, dbus.WithMatchSender(f.Sender))
-	}
-	if f.Path != "" {
-		opts = append(opts, dbus.WithMatchObjectPath(f.Path))
-	}
-	if f.Iface != "" {
-		opts = append(opts, dbus.WithMatchInterface(f.Iface))
-	}
-	if f.Member != "" {
-		opts = append(opts, dbus.WithMatchMember(f.Member))
-	}
-	if f.Arg0 != "" {
-		opts = append(opts, dbus.WithMatchArg(0, f.Arg0))
-	}
-	return opts
-}
-
-func (s signalSub) matches(sig *dbus.Signal) bool {
-	if s.path != "" && sig.Path != s.path {
-		return false
-	}
-	if s.iface != "" && s.member != "" {
-		if sig.Name != s.iface+"."+s.member {
-			return false
-		}
-	} else if s.member != "" {
-		if sig.Name != s.member && !hasDotSuffix(sig.Name, s.member) {
-			return false
+	for _, ep := range eps {
+		if ep.conn != nil {
+			ep.conn.RemoveSignal(ep.ch)
+			close(ep.done)
+			_ = ep.conn.Close()
 		}
 	}
-	if s.arg0 != "" {
-		if len(sig.Body) == 0 {
-			return false
-		}
-		if v, ok := sig.Body[0].(string); !ok || v != s.arg0 {
-			return false
-		}
-	}
-	return true
 }
 
-func hasDotSuffix(full, member string) bool {
-	n, m := len(full), len(member)
-	return n > m && full[n-m-1] == '.' && full[n-m:] == member
+func (b *Bus) subscribeSession(filter signalFilter, handler signalHandler) (func(), error) {
+	return b.subscribe(&b.session, false, filter, handler)
 }
 
-// SubscribeSession subscribes to signals matching filter on the session bus.
-// The returned function removes the subscription.
-func (b *Bus) SubscribeSession(filter SignalFilter, handler SignalHandler) (func(), error) {
-	return b.subscribe(false, filter, handler)
+func (b *Bus) subscribeSystem(filter signalFilter, handler signalHandler) (func(), error) {
+	return b.subscribe(&b.system, true, filter, handler)
 }
 
-// SubscribeSystem subscribes to signals matching filter on the system bus.
-func (b *Bus) SubscribeSystem(filter SignalFilter, handler SignalHandler) (func(), error) {
-	return b.subscribe(true, filter, handler)
-}
-
-func (b *Bus) subscribe(system bool, filter SignalFilter, handler SignalHandler) (func(), error) {
-	var (
-		conn *dbus.Conn
-		err  error
-	)
-	if system {
-		conn, err = b.System()
-	} else {
-		conn, err = b.Session()
-	}
+func (b *Bus) subscribe(ep *busEndpoint, system bool, filter signalFilter, handler signalHandler) (func(), error) {
+	conn, err := b.connect(ep, system)
 	if err != nil {
 		return func() {}, err
 	}
@@ -242,39 +200,21 @@ func (b *Bus) subscribe(system bool, filter SignalFilter, handler SignalHandler)
 	b.mu.Lock()
 	b.nextSub++
 	id := b.nextSub
-	sub := signalSub{
-		id:      id,
-		opts:    opts,
-		sender:  filter.Sender,
-		path:    filter.Path,
-		iface:   filter.Iface,
-		member:  filter.Member,
-		arg0:    filter.Arg0,
-		handler: handler,
-	}
-	if system {
-		b.systemSubs[id] = sub
-	} else {
-		b.sessionSubs[id] = sub
-	}
+	ep.subs[id] = signalSub{filter: filter, handler: handler}
 	b.mu.Unlock()
 
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			b.mu.Lock()
-			if system {
-				delete(b.systemSubs, id)
-			} else {
-				delete(b.sessionSubs, id)
-			}
+			delete(ep.subs, id)
 			b.mu.Unlock()
 			_ = conn.RemoveMatchSignal(opts...)
 		})
 	}, nil
 }
 
-func (b *Bus) pump(ch <-chan *dbus.Signal, done <-chan struct{}, system bool) {
+func (b *Bus) pump(ep *busEndpoint, ch <-chan *dbus.Signal, done <-chan struct{}) {
 	for {
 		select {
 		case <-done:
@@ -284,12 +224,8 @@ func (b *Bus) pump(ch <-chan *dbus.Signal, done <-chan struct{}, system bool) {
 				return
 			}
 			b.mu.Lock()
-			subsMap := b.sessionSubs
-			if system {
-				subsMap = b.systemSubs
-			}
-			var matched []SignalHandler
-			for _, sub := range subsMap {
+			var matched []signalHandler
+			for _, sub := range ep.subs {
 				if sub.matches(sig) {
 					matched = append(matched, sub.handler)
 				}
@@ -328,8 +264,7 @@ func DesktopEntryID() string {
 	return filepath.Base(exe) + ".desktop"
 }
 
-// UnwrapVariant strips any nested dbus.Variant wrappers.
-func UnwrapVariant(v any) any {
+func unwrapVariant(v any) any {
 	for {
 		dv, ok := v.(dbus.Variant)
 		if !ok {
@@ -339,10 +274,8 @@ func UnwrapVariant(v any) any {
 	}
 }
 
-// ToFloat64 converts numeric D-Bus values to float64.
-func ToFloat64(v any) (float64, bool) {
-	v = UnwrapVariant(v)
-	switch x := v.(type) {
+func toFloat64(v any) (float64, bool) {
+	switch x := unwrapVariant(v).(type) {
 	case float64:
 		return x, true
 	case float32:
@@ -359,10 +292,8 @@ func ToFloat64(v any) (float64, bool) {
 	return 0, false
 }
 
-// ToUint32 converts unsigned/signed D-Bus integers to uint32.
-func ToUint32(v any) (uint32, bool) {
-	v = UnwrapVariant(v)
-	switch x := v.(type) {
+func toUint32(v any) (uint32, bool) {
+	switch x := unwrapVariant(v).(type) {
 	case uint32:
 		return x, true
 	case int32:
@@ -379,10 +310,8 @@ func ToUint32(v any) (uint32, bool) {
 	return 0, false
 }
 
-// ToString converts a D-Bus string or ObjectPath variant to string.
-func ToString(v any) (string, bool) {
-	v = UnwrapVariant(v)
-	switch x := v.(type) {
+func toString(v any) (string, bool) {
+	switch x := unwrapVariant(v).(type) {
 	case string:
 		return x, true
 	case dbus.ObjectPath:
@@ -391,44 +320,28 @@ func ToString(v any) (string, bool) {
 	return "", false
 }
 
-// ToBool converts a D-Bus bool variant to bool.
-func ToBool(v any) (bool, bool) {
-	v = UnwrapVariant(v)
-	b, ok := v.(bool)
+func toBool(v any) (bool, bool) {
+	b, ok := unwrapVariant(v).(bool)
 	return b, ok
 }
 
-// ToTupleFloat64 extracts a D-Bus struct/tuple of N float64 values (e.g. "(ddd)").
-func ToTupleFloat64(v any, n int) ([]float64, bool) {
-	v = UnwrapVariant(v)
-	if sl, ok := v.([]any); ok && len(sl) == n {
-		out := make([]float64, n)
-		for i, item := range sl {
-			f, ok := ToFloat64(item)
-			if !ok {
-				return nil, false
-			}
-			out[i] = f
-		}
-		return out, true
+func toRGBFloat64(v any) ([3]float64, bool) {
+	sl, ok := unwrapVariant(v).([]any)
+	if !ok || len(sl) != 3 {
+		return [3]float64{}, false
 	}
-	rv := reflect.ValueOf(v)
-	if rv.IsValid() && rv.Kind() == reflect.Slice && rv.Len() == n {
-		out := make([]float64, n)
-		for i := range n {
-			f, ok := ToFloat64(rv.Index(i).Interface())
-			if !ok {
-				return nil, false
-			}
-			out[i] = f
+	var out [3]float64
+	for i := range 3 {
+		f, ok := toFloat64(sl[i])
+		if !ok {
+			return [3]float64{}, false
 		}
-		return out, true
+		out[i] = f
 	}
-	return nil, false
+	return out, true
 }
 
-// XDGDir returns the XDG base directory from env or ~/<fallback>.
-func XDGDir(env, fallback string) string {
+func xdgDir(env, fallback string) string {
 	if v := os.Getenv(env); v != "" && filepath.IsAbs(v) {
 		return v
 	}

@@ -65,12 +65,12 @@ func (n *Network) Watch() {
 			n.onChanged(n.Status())
 		}
 	}
-	_, _ = n.bus.SubscribeSystem(SignalFilter{
+	_, _ = n.bus.subscribeSystem(signalFilter{
 		Path:   nmPath,
 		Iface:  nmIface,
 		Member: "StateChanged",
 	}, notify)
-	_, _ = n.bus.SubscribeSystem(SignalFilter{
+	_, _ = n.bus.subscribeSystem(signalFilter{
 		Path:   nmPath,
 		Iface:  "org.freedesktop.DBus.Properties",
 		Member: "PropertiesChanged",
@@ -88,13 +88,13 @@ func (n *Network) nmStatus() (driver.NetworkStatus, bool) {
 	if err != nil {
 		return driver.NetworkStatus{}, false
 	}
-	state, ok := ToUint32(stateVar)
+	state, ok := toUint32(stateVar)
 	if !ok {
 		return driver.NetworkStatus{}, false
 	}
 	var metered bool
 	if mVar, err := obj.GetProperty(nmIface + ".Metered"); err == nil {
-		if m, ok := ToUint32(mVar); ok {
+		if m, ok := toUint32(mVar); ok {
 			metered = m == nmMeteredYes || m == nmMeteredGuessYes
 		}
 	}
@@ -106,7 +106,7 @@ func (n *Network) nmStatus() (driver.NetworkStatus, bool) {
 
 func hasDefaultRoute() bool {
 	if f, err := os.Open("/proc/net/route"); err == nil {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		sc := bufio.NewScanner(f)
 		sc.Scan() // header
 		for sc.Scan() {
@@ -117,7 +117,7 @@ func hasDefaultRoute() bool {
 		}
 	}
 	if f, err := os.Open("/proc/net/ipv6_route"); err == nil {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		sc := bufio.NewScanner(f)
 		for sc.Scan() {
 			fields := strings.Fields(sc.Text())

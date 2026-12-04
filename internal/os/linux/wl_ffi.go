@@ -1,6 +1,6 @@
 //go:build linux && !android && (amd64 || arm64)
 
-// Package linux implements a zero-GTK native Wayland backend for Etch using
+// Package linux implements the native Wayland backend for Etch using
 // libwayland-client, libxkbcommon, epoll, and internal/os/linux/xdg (godbus).
 package linux
 
@@ -711,12 +711,21 @@ func (w *wlLib) marshal(proxy uintptr, opcode uint32, iface uintptr, version, fl
 	return w.proxyMarshalArrayFlags(proxy, opcode, iface, version, flags, ap)
 }
 
-func (w *wlLib) marshalDestroy(proxy uintptr, opcode uint32, args ...uint64) {
+func (w *wlLib) marshalDestroy(proxy uintptr, opcode uint32) {
 	if proxy == 0 {
 		return
 	}
 	w.unlisten(proxy)
-	w.marshal(proxy, opcode, 0, w.proxyGetVersion(proxy), wlMarshalFlagDestroy, args...)
+	w.marshal(proxy, opcode, 0, w.proxyGetVersion(proxy), wlMarshalFlagDestroy)
+}
+
+func (w *wlLib) marshalStr(proxy uintptr, opcode uint32, s string, extra ...uint64) {
+	cs := cstring(s)
+	var buf [12]uint64
+	buf[0] = uint64(uintptr(unsafe.Pointer(&cs[0])))
+	copy(buf[1:], extra)
+	w.proxyMarshalArrayFlags(proxy, opcode, 0, w.proxyGetVersion(proxy), 0, unsafe.Pointer(&buf[0]))
+	runtime.KeepAlive(cs)
 }
 
 func (w *wlLib) bindGlobal(registry uintptr, name uint32, ifaceName string, iface uintptr, version uint32) uintptr {

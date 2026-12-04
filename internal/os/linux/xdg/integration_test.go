@@ -11,10 +11,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/godbus/dbus/v5"
 
@@ -76,7 +74,7 @@ func TestLiveTrayDBusWireRoundtrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConnectSessionBus client: %v", err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	sniObj := client.Object(tr.serviceName, sniObjectPath)
 
@@ -94,16 +92,16 @@ func TestLiveTrayDBusWireRoundtrip(t *testing.T) {
 	if err := sniObj.Call("org.freedesktop.DBus.Properties.GetAll", 0, sniIface).Store(&allProps); err != nil {
 		t.Fatalf("SNI Properties.GetAll: %v", err)
 	}
-	if got, _ := ToString(allProps["Id"]); got != "etch-wire-test" {
+	if got, _ := toString(allProps["Id"]); got != "etch-wire-test" {
 		t.Fatalf("SNI Id = %q, want etch-wire-test", got)
 	}
-	if got, _ := ToString(allProps["Title"]); got != "Wire Title" {
+	if got, _ := toString(allProps["Title"]); got != "Wire Title" {
 		t.Fatalf("SNI Title = %q, want Wire Title", got)
 	}
-	if isMenu, ok := ToBool(allProps["ItemIsMenu"]); !ok || isMenu {
+	if isMenu, ok := toBool(allProps["ItemIsMenu"]); !ok || isMenu {
 		t.Fatalf("SNI ItemIsMenu = %v (%v), want false when SetActivatable(true)", isMenu, ok)
 	}
-	if menuPath, _ := ToString(allProps["Menu"]); menuPath != string(dbusMenuObjectPath) {
+	if menuPath, _ := toString(allProps["Menu"]); menuPath != string(dbusMenuObjectPath) {
 		t.Fatalf("SNI Menu = %q, want %q", menuPath, dbusMenuObjectPath)
 	}
 
@@ -124,7 +122,7 @@ func TestLiveTrayDBusWireRoundtrip(t *testing.T) {
 	// 4. com.canonical.dbusmenu GetLayout + GetGroupProperties + GetProperty + Event
 	menuObj := client.Object(tr.serviceName, dbusMenuObjectPath)
 	var rev uint32
-	var layout DBusMenuLayout
+	var layout dbusMenuLayout
 	if err := menuObj.Call(dbusMenuIface+".GetLayout", 0, int32(0), int32(-1), []string{}).Store(&rev, &layout); err != nil {
 		t.Fatalf("DBusMenu GetLayout: %v", err)
 	}
@@ -132,7 +130,7 @@ func TestLiveTrayDBusWireRoundtrip(t *testing.T) {
 		t.Fatalf("DBusMenu GetLayout rev=%d children=%d", rev, len(layout.Children))
 	}
 
-	var groupProps []DBusMenuGroupProp
+	var groupProps []dbusMenuGroupProp
 	if err := menuObj.Call(dbusMenuIface+".GetGroupProperties", 0, []int32{1, 3}, []string{"label", "enabled"}).Store(&groupProps); err != nil {
 		t.Fatalf("DBusMenu GetGroupProperties: %v", err)
 	}
@@ -144,7 +142,7 @@ func TestLiveTrayDBusWireRoundtrip(t *testing.T) {
 	if err := menuObj.Call(dbusMenuIface+".GetProperty", 0, int32(1), "label").Store(&lblVar); err != nil {
 		t.Fatalf("DBusMenu GetProperty: %v", err)
 	}
-	if got, _ := ToString(lblVar); got != "Say__Hi" {
+	if got, _ := toString(lblVar); got != "Say__Hi" {
 		t.Fatalf("GetProperty(1, label) = %q, want Say__Hi", got)
 	}
 
@@ -161,14 +159,14 @@ func TestLiveTrayDBusWireRoundtrip(t *testing.T) {
 	if err := menuObj.Call(dbusMenuIface+".GetProperty", 0, int32(1), "label").Store(&lblVar); err != nil {
 		t.Fatalf("DBusMenu GetProperty after UpdateItem: %v", err)
 	}
-	if got, _ := ToString(lblVar); got != "Updated" {
+	if got, _ := toString(lblVar); got != "Updated" {
 		t.Fatalf("updated label = %q, want Updated", got)
 	}
 	var enVar dbus.Variant
 	if err := menuObj.Call(dbusMenuIface+".GetProperty", 0, int32(1), "enabled").Store(&enVar); err != nil {
 		t.Fatalf("DBusMenu GetProperty enabled: %v", err)
 	}
-	if en, ok := ToBool(enVar); !ok || en {
+	if en, ok := toBool(enVar); !ok || en {
 		t.Fatalf("updated enabled = %v (%v), want false", en, ok)
 	}
 
@@ -181,7 +179,7 @@ func TestLiveTrayDBusWireRoundtrip(t *testing.T) {
 	if err := menuObj.Call("org.freedesktop.DBus.Properties.Get", 0, dbusMenuIface, "Version").Store(&verVar); err != nil {
 		t.Fatalf("DBusMenu Properties.Get Version: %v", err)
 	}
-	if v, ok := ToUint32(verVar); !ok || v != 3 {
+	if v, ok := toUint32(verVar); !ok || v != 3 {
 		t.Fatalf("DBusMenu Version = %v (%v), want 3", v, ok)
 	}
 }
@@ -223,7 +221,7 @@ func TestLiveATSPIDBusWireRoundtrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConnectSessionBus srv: %v", err)
 	}
-	defer srvConn.Close()
+	defer func() { _ = srvConn.Close() }()
 
 	bus := NewBus(nil)
 	defer bus.Close()
@@ -254,7 +252,7 @@ func TestLiveATSPIDBusWireRoundtrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ConnectSessionBus cli: %v", err)
 	}
-	defer cliConn.Close()
+	defer func() { _ = cliConn.Close() }()
 
 	// 1. Root application children
 	rootObj := cliConn.Object(a.busName, atspiAppRootPath)
@@ -386,8 +384,8 @@ func TestLivePortalPowerNetworkAppsSecrets(t *testing.T) {
 	if err := jpeg.Encode(&jpgBuf, img, nil); err != nil {
 		t.Fatalf("jpeg.Encode: %v", err)
 	}
-	if enc, ok := EncodeNotifyImage(jpgBuf.Bytes()); !ok || enc.Width != 256 || enc.Height != 192 {
-		t.Fatalf("EncodeNotifyImage(JPEG) = (%dx%d, %v), want (256x192, true)", enc.Width, enc.Height, ok)
+	if enc, ok := encodeNotifyImage(jpgBuf.Bytes()); !ok || enc.Width != 256 || enc.Height != 192 {
+		t.Fatalf("encodeNotifyImage(JPEG) = (%dx%d, %v), want (256x192, true)", enc.Width, enc.Height, ok)
 	}
 
 	// Applications & MIME & Icons
@@ -396,11 +394,11 @@ func TestLivePortalPowerNetworkAppsSecrets(t *testing.T) {
 		t.Fatalf("Applications: %v", err)
 	}
 	t.Logf("Discovered %d installed desktop applications", len(apps))
-	if mt := GuessMIMEType(t.TempDir()); mt != "inode/directory" {
-		t.Fatalf("GuessMIMEType(dir) = %q, want inode/directory", mt)
+	if mt := guessMIMEType(t.TempDir()); mt != "inode/directory" {
+		t.Fatalf("guessMIMEType(dir) = %q, want inode/directory", mt)
 	}
-	if mt := GuessMIMEType("/tmp/demo.png"); mt != "image/png" {
-		t.Fatalf("GuessMIMEType(.png) = %q, want image/png", mt)
+	if mt := guessMIMEType("/tmp/demo.png"); mt != "image/png" {
+		t.Fatalf("guessMIMEType(.png) = %q, want image/png", mt)
 	}
 
 	// Secrets: check missing secret or ErrUnsupported cleanly (don't trigger interactive unlock prompts).
@@ -413,16 +411,16 @@ func TestLivePortalPowerNetworkAppsSecrets(t *testing.T) {
 
 func TestDesktopEntryFiltersAndIconLookup(t *testing.T) {
 	t.Setenv("XDG_CURRENT_DESKTOP", "niri")
-	shown := ParseDesktopEntry("a.desktop", "/a.desktop", []byte("[Desktop Entry]\nType=Application\nName=A\nExec=/bin/true\nOnlyShowIn=niri;sway;\n"))
-	if !shown.ShouldShow() {
+	shown := parseDesktopEntry("a.desktop", "/a.desktop", []byte("[Desktop Entry]\nType=Application\nName=A\nExec=/bin/true\nOnlyShowIn=niri;sway;\n"))
+	if !shown.shouldShow() {
 		t.Fatal("expected OnlyShowIn=niri to be shown")
 	}
-	hidden := ParseDesktopEntry("b.desktop", "/b.desktop", []byte("[Desktop Entry]\nType=Application\nName=B\nExec=/bin/true\nNotShowIn=niri;\n"))
-	if hidden.ShouldShow() {
+	hidden := parseDesktopEntry("b.desktop", "/b.desktop", []byte("[Desktop Entry]\nType=Application\nName=B\nExec=/bin/true\nNotShowIn=niri;\n"))
+	if hidden.shouldShow() {
 		t.Fatal("expected NotShowIn=niri to be hidden")
 	}
-	noDisp := ParseDesktopEntry("c.desktop", "/c.desktop", []byte("[Desktop Entry]\nType=Application\nName=C\nExec=/bin/true\nNoDisplay=true\n"))
-	if noDisp.ShouldShow() {
+	noDisp := parseDesktopEntry("c.desktop", "/c.desktop", []byte("[Desktop Entry]\nType=Application\nName=C\nExec=/bin/true\nNoDisplay=true\n"))
+	if noDisp.shouldShow() {
 		t.Fatal("expected NoDisplay=true to be hidden")
 	}
 
@@ -436,9 +434,9 @@ func TestDesktopEntryFiltersAndIconLookup(t *testing.T) {
 	if err := os.WriteFile(iconPath, makeTestPNG(t, 48, 48, color.NRGBA{R: 1, G: 2, B: 3, A: 255}), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gotPNG, ok := LookupIconPNG([]string{"etch-custom-icon"}, 32)
+	gotPNG, ok := lookupIconPNG([]string{"etch-custom-icon"}, 32)
 	if !ok {
-		t.Fatal("LookupIconPNG failed to find custom icon")
+		t.Fatal("lookupIconPNG failed to find custom icon")
 	}
 	dec, err := png.Decode(bytes.NewReader(gotPNG))
 	if err != nil || dec.Bounds().Dx() != 32 || dec.Bounds().Dy() != 32 {
@@ -457,6 +455,4 @@ func TestDesktopEntryFiltersAndIconLookup(t *testing.T) {
 	if _, err := os.Stat(trashed); err != nil {
 		t.Fatalf("trashed CJK file missing: %v", err)
 	}
-	_ = slices.Contains([]string{}, "")
-	_ = time.Second
 }

@@ -5,6 +5,7 @@ package xdg
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"fmt"
 	"hash/fnv"
 	"image"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,9 +26,7 @@ import (
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
-// DesktopEntry holds parsed fields from a FreeDesktop .desktop file's
-// [Desktop Entry] section.
-type DesktopEntry struct {
+type desktopEntry struct {
 	ID         string
 	Path       string
 	Type       string
@@ -41,9 +41,8 @@ type DesktopEntry struct {
 	MimeTypes  []string
 }
 
-// ParseDesktopEntry parses a FreeDesktop .desktop file.
-func ParseDesktopEntry(id, path string, data []byte) DesktopEntry {
-	e := DesktopEntry{ID: id, Path: path}
+func parseDesktopEntry(id, path string, data []byte) desktopEntry {
+	e := desktopEntry{ID: id, Path: path}
 	langs := preferredLangPrefixes()
 	bestNameRank := len(langs) + 1
 
@@ -158,9 +157,7 @@ func currentDesktops() []string {
 	return out
 }
 
-// ShouldShow reports whether e should appear in application menus on the
-// current desktop.
-func (e DesktopEntry) ShouldShow() bool {
+func (e desktopEntry) shouldShow() bool {
 	if e.Type != "Application" || e.NoDisplay || e.Hidden || e.Exec == "" || e.Name == "" {
 		return false
 	}
@@ -200,7 +197,7 @@ func (e DesktopEntry) ShouldShow() bool {
 
 func xdgDataDirs() []string {
 	var dirs []string
-	if home := XDGDir("XDG_DATA_HOME", ".local/share"); home != "" {
+	if home := xdgDir("XDG_DATA_HOME", ".local/share"); home != "" {
 		dirs = append(dirs, home)
 	}
 	env := os.Getenv("XDG_DATA_DIRS")
@@ -215,9 +212,9 @@ func xdgDataDirs() []string {
 	return dirs
 }
 
-func allDesktopEntries() []DesktopEntry {
+func allDesktopEntries() []desktopEntry {
 	seen := map[string]bool{}
-	var entries []DesktopEntry
+	var entries []desktopEntry
 	for _, base := range xdgDataDirs() {
 		appDir := filepath.Join(base, "applications")
 		_ = filepath.WalkDir(appDir, func(path string, d os.DirEntry, err error) error {
@@ -237,7 +234,7 @@ func allDesktopEntries() []DesktopEntry {
 			if err != nil {
 				return nil
 			}
-			entries = append(entries, ParseDesktopEntry(id, path, data))
+			entries = append(entries, parseDesktopEntry(id, path, data))
 			return nil
 		})
 	}
@@ -249,7 +246,7 @@ func Applications() ([]driver.Application, error) {
 	entries := allDesktopEntries()
 	out := make([]driver.Application, 0, len(entries))
 	for _, e := range entries {
-		if e.ShouldShow() {
+		if e.shouldShow() {
 			out = append(out, driver.Application{
 				Name: e.Name,
 				ID:   e.ID,
@@ -260,9 +257,7 @@ func Applications() ([]driver.Application, error) {
 	return out, nil
 }
 
-// ParseDesktopExec parses a Desktop Entry Exec= command line, stripping field
-// codes (%f, %F, %u, %U, etc.) and handling quotes/escapes.
-func ParseDesktopExec(execLine string) []string {
+func parseDesktopExec(execLine string) []string {
 	var args []string
 	var cur strings.Builder
 	inQuote := false
@@ -313,11 +308,11 @@ func OpenApplication(path, activationToken string) error {
 	if err != nil {
 		return fmt.Errorf("etch: %q is not a desktop entry of an application: %w", path, err)
 	}
-	e := ParseDesktopEntry(filepath.Base(path), path, data)
+	e := parseDesktopEntry(filepath.Base(path), path, data)
 	if e.Type != "Application" || e.Exec == "" {
 		return fmt.Errorf("etch: %q is not a desktop entry of an application", path)
 	}
-	args := ParseDesktopExec(e.Exec)
+	args := parseDesktopExec(e.Exec)
 	if len(args) == 0 {
 		return fmt.Errorf("etch: empty Exec in %q", path)
 	}
@@ -349,7 +344,7 @@ func OpenExternal(bus *Bus, rawURL string) error {
 // falling back to xdg-open.
 func OpenPath(bus *Bus, path string) error {
 	if f, err := os.Open(path); err == nil {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		if conn, err := bus.Session(); err == nil {
 			var handle dbus.ObjectPath
 			err = conn.Object(PortalDest, PortalPath).Call(
@@ -365,8 +360,7 @@ func OpenPath(bus *Bus, path string) error {
 	return cmd.Start()
 }
 
-// FileURI converts a local path into a file:// URI.
-func FileURI(path string) string {
+func fileURI(path string) string {
 	abs, err := filepath.Abs(path)
 	if err == nil {
 		path = abs
@@ -378,7 +372,7 @@ func FileURI(path string) string {
 // ShowItemInFolder reveals path in the user's file manager via
 // org.freedesktop.FileManager1, falling back to opening its parent directory.
 func ShowItemInFolder(bus *Bus, path, activationToken string) {
-	uri := FileURI(path)
+	uri := fileURI(path)
 	if conn, err := bus.Session(); err == nil {
 		err = conn.Object("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1").Call(
 			"org.freedesktop.FileManager1.ShowItems", 0, []string{uri}, activationToken,
@@ -408,14 +402,14 @@ func DefaultApp(rawURL string) (driver.Application, error) {
 		if path == "" {
 			return driver.Application{}, fmt.Errorf("etch: invalid URL %q", rawURL)
 		}
-		mimeType = GuessMIMEType(path)
+		mimeType = guessMIMEType(path)
 	}
 	if mimeType == "" {
 		return driver.Application{}, fmt.Errorf("etch: no application found for %q", rawURL)
 	}
 
 	entries := allDesktopEntries()
-	byID := make(map[string]DesktopEntry, len(entries))
+	byID := make(map[string]desktopEntry, len(entries))
 	for _, e := range entries {
 		byID[e.ID] = e
 	}
@@ -441,7 +435,7 @@ func DefaultApp(rawURL string) (driver.Application, error) {
 func mimeAppsPaths() []string {
 	var paths []string
 	desktops := currentDesktops()
-	if cfg := XDGDir("XDG_CONFIG_HOME", ".config"); cfg != "" {
+	if cfg := xdgDir("XDG_CONFIG_HOME", ".config"); cfg != "" {
 		for _, d := range desktops {
 			paths = append(paths, filepath.Join(cfg, strings.ToLower(d)+"-mimeapps.list"))
 		}
@@ -494,9 +488,7 @@ func lookupMimeAppsDefault(mimeType string) []string {
 	return ids
 }
 
-// GuessMIMEType guesses the MIME type of path using filesystem metadata,
-// stdlib mime, and XDG globs2.
-func GuessMIMEType(path string) string {
+func guessMIMEType(path string) string {
 	if st, err := os.Stat(path); err == nil && st.IsDir() {
 		return "inode/directory"
 	}
@@ -540,15 +532,15 @@ func FileIcon(path string, size int) ([]byte, error) {
 	var names []string
 	if strings.HasSuffix(path, ".desktop") {
 		if data, err := os.ReadFile(path); err == nil {
-			e := ParseDesktopEntry(filepath.Base(path), path, data)
+			e := parseDesktopEntry(filepath.Base(path), path, data)
 			if e.Icon != "" {
 				names = append(names, e.Icon)
 			}
 		}
 	}
-	mt := GuessMIMEType(path)
+	mt := guessMIMEType(path)
 	names = append(names, mimeIconNames(mt)...)
-	if pngBytes, ok := LookupIconPNG(names, size); ok {
+	if pngBytes, ok := lookupIconPNG(names, size); ok {
 		return pngBytes, nil
 	}
 	return nil, fmt.Errorf("etch: the icon theme has no icon for %q", path)
@@ -557,8 +549,8 @@ func FileIcon(path string, size int) ([]byte, error) {
 // TypeIcon returns a PNG icon of size x size pixels for files with extension ext.
 func TypeIcon(ext string, size int) ([]byte, error) {
 	ext = strings.TrimPrefix(ext, ".")
-	mt := GuessMIMEType("file." + ext)
-	if pngBytes, ok := LookupIconPNG(mimeIconNames(mt), size); ok {
+	mt := guessMIMEType("file." + ext)
+	if pngBytes, ok := lookupIconPNG(mimeIconNames(mt), size); ok {
 		return pngBytes, nil
 	}
 	return nil, fmt.Errorf("etch: the icon theme has no icon for files of type %q", ext)
@@ -578,9 +570,7 @@ func mimeIconNames(mt string) []string {
 	return out
 }
 
-// LookupIconPNG searches XDG icon themes for the first matching icon name
-// among names, returning a PNG scaled to size x size pixels.
-func LookupIconPNG(names []string, size int) ([]byte, bool) {
+func lookupIconPNG(names []string, size int) ([]byte, bool) {
 	if size <= 0 {
 		size = 32
 	}
@@ -627,22 +617,15 @@ func LookupIconPNG(names []string, size int) ([]byte, bool) {
 
 func preferredIconSizeDirs(want int) []string {
 	sizes := []int{16, 22, 24, 32, 48, 64, 96, 128, 256, 512}
-	// Sort by distance from want, preferring larger over smaller on tie.
-	for i := 1; i < len(sizes); i++ {
-		for j := i; j > 0; j-- {
-			da := sizes[j] - want
-			if da < 0 {
-				da = -da
-			}
-			db := sizes[j-1] - want
-			if db < 0 {
-				db = -db
-			}
-			if da < db || (da == db && sizes[j] > sizes[j-1]) {
-				sizes[j], sizes[j-1] = sizes[j-1], sizes[j]
-			}
+	abs := func(n int) int {
+		if n < 0 {
+			return -n
 		}
+		return n
 	}
+	slices.SortFunc(sizes, func(a, b int) int {
+		return cmp.Or(cmp.Compare(abs(a-want), abs(b-want)), cmp.Compare(b, a))
+	})
 	out := make([]string, len(sizes))
 	for i, s := range sizes {
 		out[i] = fmt.Sprintf("%dx%d", s, s)
