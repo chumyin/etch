@@ -484,17 +484,17 @@ type layerOrderState struct {
 }
 
 // ChunkOrderSync tracks per-layer tie-break paint sequences during a tree-order
-// walk, marking a chunk dirty for incremental damage only when a clean chunk
-// crosses an earlier clean chunk on the same layer.
+// walk, marking a chunk or layer dirty for incremental damage only when a clean
+// entry crosses an earlier clean entry.
 type ChunkOrderSync struct {
 	layers     []layerOrderState
-	layerOrder uint64
+	layerState layerOrderState
 }
 
 // Reset clears per-layer counters while retaining backing storage for reuse.
 func (s *ChunkOrderSync) Reset() {
 	clear(s.layers)
-	s.layerOrder = 0
+	s.layerState = layerOrderState{}
 }
 
 // Visit assigns the next tree-order paint sequence to id on its owning layer.
@@ -510,8 +510,8 @@ func (s *ChunkOrderSync) VisitLayer(sc *Scene, id LayerID) {
 	if sc == nil || id == 0 {
 		return
 	}
-	s.layerOrder++
-	sc.layers.setOrder(id, s.layerOrder)
+	s.layerState.order++
+	sc.layers.syncOrder(id, s.layerState.order, &s.layerState.maxClean)
 }
 
 func (s *Slab) syncChunkOrder(id ChunkID, layers *[]layerOrderState) {
@@ -521,16 +521,7 @@ func (s *Slab) syncChunkOrder(id ChunkID, layers *[]layerOrderState) {
 	}
 	lid := int(sl.layer)
 	if lid >= len(*layers) {
-		need := lid + 1
-		if need <= cap(*layers) {
-			oldLen := len(*layers)
-			*layers = (*layers)[:need]
-			clear((*layers)[oldLen:])
-		} else {
-			grown := make([]layerOrderState, need, max(cap(*layers)*2, need))
-			copy(grown, *layers)
-			*layers = grown
-		}
+		*layers = growCopySlice(*layers, max(len(*layers)*2, lid+1))
 	}
 	st := &(*layers)[lid]
 	st.order++

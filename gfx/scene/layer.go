@@ -255,19 +255,31 @@ func (t *LayerTable) Alloc(desc LayerDesc) (LayerID, bool) {
 	return id, true
 }
 
-func (t *LayerTable) setOrder(id LayerID, seq uint64) {
+func (t *LayerTable) syncOrder(id LayerID, seq uint64, maxClean *uint64) {
 	if id == 0 || int(id) >= len(t.slots) || !t.slots[id].alive {
 		return
 	}
-	if t.slots[id].allocSeq == seq {
+	sl := &t.slots[id]
+	oldSeq := sl.allocSeq
+	crossed := false
+	if !sl.dirty {
+		if oldSeq < *maxClean {
+			crossed = true
+		} else {
+			*maxClean = oldSeq
+		}
+	}
+	if oldSeq == seq && !crossed {
 		return
 	}
-	t.slots[id].allocSeq = seq
+	sl.allocSeq = seq
 	if seq > t.allocSeq {
 		t.allocSeq = seq
 	}
-	t.slots[id].dirty = true
-	t.dirty = true
+	if crossed {
+		sl.dirty = true
+		t.dirty = true
+	}
 	t.structure = true
 	t.version++
 }
