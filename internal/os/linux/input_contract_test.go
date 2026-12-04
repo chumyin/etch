@@ -741,19 +741,17 @@ func TestAxisStopWithoutSourceTouchRemoveAndFrameTimerIsolation(t *testing.T) {
 	}
 
 	// Multiline message box wrapping splits newlines and wraps long text.
-	lines := wrapTextLines(chromeFace(), "First line\nSecond line with several words that should wrap cleanly", 160)
+	face := chromeFace()
+	lines := wrapLines("First line\nSecond line with several words that should wrap cleanly", 160, func(s string) int { return measureText(face, s) })
 	if len(lines) < 3 || lines[0] != "First line" {
-		t.Fatalf("wrapTextLines = %q", lines)
+		t.Fatalf("wrapLines = %q", lines)
 	}
 
 	// Window buttons respect Closable/Maximizable/Resizable/Minimizable flags.
-	ov := &windowButtonsOverlay{
-		w:       &window{minimizable: true, maximizable: true, resizable: false, closable: false},
-		buttons: []string{"minimize", "maximize", "close"},
-	}
-	if !ov.buttonEnabled("minimize") || ov.buttonEnabled("maximize") || ov.buttonEnabled("close") {
-		t.Fatalf("buttonEnabled mismatch: min=%v max=%v close=%v",
-			ov.buttonEnabled("minimize"), ov.buttonEnabled("maximize"), ov.buttonEnabled("close"))
+	ctrlWin := &window{minimizable: true, maximizable: true, resizable: false, closable: false}
+	if !ctrlWin.controlButtonEnabled(winBtnMinimize) || ctrlWin.controlButtonEnabled(winBtnMaximize) || ctrlWin.controlButtonEnabled(winBtnClose) {
+		t.Fatalf("controlButtonEnabled mismatch: min=%v max=%v close=%v",
+			ctrlWin.controlButtonEnabled(winBtnMinimize), ctrlWin.controlButtonEnabled(winBtnMaximize), ctrlWin.controlButtonEnabled(winBtnClose))
 	}
 }
 

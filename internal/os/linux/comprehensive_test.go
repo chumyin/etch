@@ -819,9 +819,9 @@ func TestChromeCJKHiDPIAndAccelerators(t *testing.T) {
 	}
 
 	// Verify CJK fallback wrapping breaks long strings without spaces.
-	lines := wrapTextLines(basicfont.Face7x13, "这是一个没有空格的中文长句子用于测试自动换行是否正常工作", 90)
+	lines := wrapLines("这是一个没有空格的中文长句子用于测试自动换行是否正常工作", 90, func(s string) int { return measureText(basicfont.Face7x13, s) })
 	if len(lines) < 2 {
-		t.Fatalf("wrapTextLines CJK = %d lines (%v), want >= 2", len(lines), lines)
+		t.Fatalf("wrapLines CJK = %d lines (%v), want >= 2", len(lines), lines)
 	}
 
 	// Verify parent+child submenu state machine (non-blocking single root loop).
@@ -906,6 +906,12 @@ func TestChromeCJKHiDPIAndAccelerators(t *testing.T) {
 	}
 	if got := bar.buttonAt(200, 16); got != "" {
 		t.Fatalf("csdTitleBar.buttonAt(title area) = %q, want empty", got)
+	}
+	if got := truncateChromeText("这是一个非常长的中文窗口标题用于验证二分截断逻辑", 80, false); !strings.HasSuffix(got, "…") {
+		t.Fatalf("truncateChromeText = %q, want trailing ellipsis", got)
+	}
+	if got := parseButtonTokens(" menu , minimize , close , unknown ", true); len(got) != 2 || got[0] != winBtnMinimize || got[1] != winBtnClose {
+		t.Fatalf("parseButtonTokens = %v, want [minimize close]", got)
 	}
 }
 

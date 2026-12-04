@@ -721,13 +721,7 @@ func (b *Backend) WindowButtons() (leading, trailing []string) {
 		return nil, nil
 	}
 	start, end := b.portal.ButtonLayout()
-	split := func(s string) []string {
-		if s == "" {
-			return nil
-		}
-		return strings.Split(s, ",")
-	}
-	return split(start), split(end)
+	return parseButtonTokens(start, false), parseButtonTokens(end, false)
 }
 
 func (b *Backend) doubleClick() driver.DoubleClick {
@@ -997,8 +991,7 @@ func (t theme) SetSource(source string) {
 	t.b.themeSource = source
 	for _, w := range t.b.windows {
 		if !w.closed {
-			w.controls.render()
-			w.csdBar.render()
+			w.renderChrome()
 		}
 	}
 	if t.b.h != nil {

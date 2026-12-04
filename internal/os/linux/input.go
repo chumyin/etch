@@ -29,6 +29,11 @@ const (
 	wlPointerButtonReleased = 0
 	wlPointerButtonPressed  = 1
 
+	// Etch mouse button indices (matching driver.PointerEvent.Button).
+	etchMouseLeft   = 0
+	etchMouseRight  = 1
+	etchMouseMiddle = 2
+
 	wlPointerAxisVertical   = 0
 	wlPointerAxisHorizontal = 1
 
@@ -233,11 +238,11 @@ func (b *Backend) applyCursor(c driver.Cursor) {
 func evdevButtonToEtch(btn uint32) (int, uint8) {
 	switch btn {
 	case btnLeft:
-		return 0, 1 << 0
+		return etchMouseLeft, 1 << etchMouseLeft
 	case btnRight:
-		return 1, 1 << 1
+		return etchMouseRight, 1 << etchMouseRight
 	case btnMiddle:
-		return 2, 1 << 2
+		return etchMouseMiddle, 1 << etchMouseMiddle
 	default:
 		return -1, 0
 	}
