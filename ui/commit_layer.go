@@ -261,7 +261,7 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 		if cl.stickyIdx != 0 && v.coldStickies[cl.stickyIdx].flags&stickyActive != 0 {
 			return true
 		}
-		if cl.transIdx != 0 && v.coldTransitions[cl.transIdx].flags&transFlagActive != 0 {
+		if cl.transIdx != 0 && v.coldTransitions[cl.transIdx].flags&(transFlagActive|transFlagHiddenSource) != 0 {
 			return true
 		}
 		if cl.hookIdx != 0 {
@@ -406,6 +406,9 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		} else {
 			baseOp = resolveInstantStateOpacity(baseOp, csp)
 		}
+	}
+	if v.isTransitionHiddenSource(n) {
+		baseOp = 0
 	}
 
 	baseX := sx + txVal

@@ -26,10 +26,22 @@ const (
 	SharedPosition
 )
 
+// SharedOpts configures a cross-tree shared-element transition attached via
+// Handle.Shared or Handle.SharedInt. Zero values use ergonomic defaults.
+type SharedOpts struct {
+	Spring    motion.SpringSpec
+	Mode      SharedMode
+	Crossfade bool
+	NoPromote bool
+	VelocityX float32
+	VelocityY float32
+}
+
 type sharedElementSlot struct {
 	key          uint64
-	nodes        [2]NodeID
+	nodes        [4]NodeID
 	nodeCount    uint8
+	hiddenSource NodeID
 	departRect   [4]float32
 	departRadius float32
 	departVelX   float32
@@ -48,8 +60,55 @@ func (h Handle) LayoutTransition(spec ...motion.SpringSpec) Handle {
 	return h
 }
 
+// Shared registers a cross-tree shared-element transition under a string
+// identifier. Switching tabs or opening a detail hero carrying the same id
+// morphs smoothly from the outgoing/source geometry using a lazy GPU layer.
+func (h Handle) Shared(id string, opts ...SharedOpts) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeShared(h.id, hashSharedStringKey(id), opts...)
+	}
+	return h
+}
+
+// SharedInt registers a cross-tree shared-element transition under an integer
+// identifier without string key formatting allocations.
+func (h Handle) SharedInt(id int, opts ...SharedOpts) Handle {
+	if h.id != 0 {
+		h.c.v.setNodeShared(h.id, hashSharedIntKey(id), opts...)
+	}
+	return h
+}
+
+func hashSharedStringKey(id string) uint64 {
+	const (
+		offset64 = uint64(14695981039346656037)
+		prime64  = uint64(1099511628211)
+		tag      = uint64(0x53485253) // "SHRS"
+	)
+	h := offset64 ^ tag
+	for i := 0; i < len(id); i++ {
+		h ^= uint64(id[i])
+		h *= prime64
+	}
+	if h == 0 {
+		return 1
+	}
+	return h
+}
+
+func hashSharedIntKey(id int) uint64 {
+	x := uint64(id) ^ 0x534852499e3779b9 // "SHRI" + golden ratio
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+	x ^= x >> 31
+	if x == 0 {
+		return 1
+	}
+	return x
+}
+
 func resolveTransitionSpringSpec(spec ...motion.SpringSpec) motion.SpringSpec {
-	if len(spec) > 0 {
+	if len(spec) > 0 && spec[0] != (motion.SpringSpec{}) {
 		return spec[0]
 	}
 	s := motion.SpringSnappy.ForDIP()
@@ -89,6 +148,153 @@ func (v *View) setNodeLayoutTransition(id NodeID, spec motion.SpringSpec) {
 	}
 }
 
+func (v *View) setNodeShared(id NodeID, key uint64, opts ...SharedOpts) {
+	ct := v.allocColdTransition(id)
+	if ct.sharedKey != 0 && ct.sharedKey != key {
+		v.detachNodeFromSharedSlot(id, ct.sharedKey)
+		ct.flags &^= transFlagHasPrev
+	}
+	ct.sharedKey = key
+	ct.flags |= transFlagShared
+	ct.flags &^= transFlagNoPromote | transFlagCrossfade
+	ct.mode = SharedAuto
+	ct.velX = 0
+	ct.velY = 0
+	ct.spec = resolveTransitionSpringSpec()
+	if len(opts) > 0 {
+		o := opts[0]
+		ct.mode = o.Mode
+		ct.velX = o.VelocityX
+		ct.velY = o.VelocityY
+		if o.NoPromote {
+			ct.flags |= transFlagNoPromote
+		}
+		if o.Crossfade {
+			ct.flags |= transFlagCrossfade
+		}
+		if o.Spring != (motion.SpringSpec{}) {
+			ct.spec = o.Spring
+		}
+	}
+	v.attachNodeToSharedSlot(id, key)
+}
+
+func (v *View) sharedSlotFor(key uint64) (uint32, *sharedElementSlot) {
+	if key == 0 || v.sharedMap == nil {
+		return 0, nil
+	}
+	idx := v.sharedMap[key]
+	if idx == 0 || int(idx) >= len(v.sharedSlots) {
+		return 0, nil
+	}
+	return idx, &v.sharedSlots[idx]
+}
+
+func (v *View) acquireSharedSlot(key uint64) (uint32, *sharedElementSlot) {
+	if idx, sl := v.sharedSlotFor(key); sl != nil {
+		return idx, sl
+	}
+	if v.sharedMap == nil {
+		v.sharedMap = make(map[uint64]uint32, 8)
+	}
+	var idx uint32
+	if c := len(v.freeSharedSlots); c > 0 {
+		idx = v.freeSharedSlots[c-1]
+		v.freeSharedSlots = v.freeSharedSlots[:c-1]
+	} else {
+		idx = uint32(len(v.sharedSlots))
+		v.sharedSlots = append(v.sharedSlots, sharedElementSlot{})
+	}
+	v.sharedSlots[idx] = sharedElementSlot{key: key}
+	v.sharedMap[key] = idx
+	return idx, &v.sharedSlots[idx]
+}
+
+func (v *View) queueSharedPending(key uint64) {
+	if key == 0 {
+		return
+	}
+	for _, k := range v.sharedPending {
+		if k == key {
+			return
+		}
+	}
+	v.sharedPending = append(v.sharedPending, key)
+}
+
+func (v *View) attachNodeToSharedSlot(id NodeID, key uint64) {
+	_, sl := v.acquireSharedSlot(key)
+	for i := 0; i < int(sl.nodeCount); i++ {
+		if sl.nodes[i] == id {
+			v.queueSharedPending(key)
+			return
+		}
+	}
+	if int(sl.nodeCount) < len(sl.nodes) {
+		sl.nodes[sl.nodeCount] = id
+		sl.nodeCount++
+	} else {
+		sl.nodes[len(sl.nodes)-1] = id
+	}
+	v.queueSharedPending(key)
+}
+
+func (v *View) releaseSharedSlotIfEmpty(idx uint32) {
+	if idx == 0 || int(idx) >= len(v.sharedSlots) {
+		return
+	}
+	sl := &v.sharedSlots[idx]
+	if sl.nodeCount == 0 && !sl.hasDepart {
+		if v.sharedMap != nil && sl.key != 0 {
+			delete(v.sharedMap, sl.key)
+		}
+		*sl = sharedElementSlot{}
+		v.freeSharedSlots = append(v.freeSharedSlots, idx)
+	}
+}
+
+func (v *View) unhideSharedSource(srcID NodeID) {
+	if srcID == 0 || int(srcID) >= len(v.nodes) || !v.nodes[srcID].isAlive() {
+		return
+	}
+	n := &v.nodes[srcID]
+	if n.coldLayout == 0 || v.coldLayouts[n.coldLayout].transIdx == 0 {
+		return
+	}
+	ct := &v.coldTransitions[v.coldLayouts[n.coldLayout].transIdx]
+	if ct.flags&transFlagHiddenSource != 0 {
+		ct.flags &^= transFlagHiddenSource
+		v.markTransitionNodeAndParentDirty(srcID)
+	}
+}
+
+func (v *View) detachNodeFromSharedSlot(id NodeID, key uint64) {
+	idx, sl := v.sharedSlotFor(key)
+	if sl == nil {
+		return
+	}
+	if sl.hiddenSource == id {
+		sl.hiddenSource = 0
+	}
+	w := 0
+	for i := 0; i < int(sl.nodeCount); i++ {
+		if sl.nodes[i] != id {
+			sl.nodes[w] = sl.nodes[i]
+			w++
+		}
+	}
+	for i := w; i < len(sl.nodes); i++ {
+		sl.nodes[i] = 0
+	}
+	sl.nodeCount = uint8(w)
+	if sl.hiddenSource != 0 && sl.nodeCount <= 1 {
+		srcID := sl.hiddenSource
+		sl.hiddenSource = 0
+		v.unhideSharedSource(srcID)
+	}
+	v.releaseSharedSlotIfEmpty(idx)
+}
+
 func (v *View) activeColdTransition(n *hotNode) *coldTransition {
 	if n == nil || n.coldLayout == 0 {
 		return nil
@@ -102,6 +308,17 @@ func (v *View) activeColdTransition(n *hotNode) *coldTransition {
 		return nil
 	}
 	return ct
+}
+
+func (v *View) isTransitionHiddenSource(n *hotNode) bool {
+	if n == nil || n.coldLayout == 0 {
+		return false
+	}
+	idx := v.coldLayouts[n.coldLayout].transIdx
+	if idx == 0 || int(idx) >= len(v.coldTransitions) {
+		return false
+	}
+	return v.coldTransitions[idx].flags&transFlagHiddenSource != 0
 }
 
 func (v *View) isTransitionPromoted(id NodeID) bool {
@@ -149,6 +366,27 @@ func (v *View) releaseTransitionTracks(ct *coldTransition, mot *motion.Manager) 
 	rel(&ct.trAlpha)
 }
 
+func (v *View) snapshotSharedDepart(id NodeID, ct *coldTransition, mot *motion.Manager) {
+	if ct == nil || ct.sharedKey == 0 || ct.flags&transFlagHasPrev == 0 {
+		return
+	}
+	_, sl := v.acquireSharedSlot(ct.sharedKey)
+	baseRect := v.worldRectForNode(id, ct)
+	baseR := v.nodeUniformRadius(&v.nodes[id])
+	rect, r, vx, vy := v.currentTransitionVisualRect(ct, baseRect, baseR, mot)
+	if rect[2] <= 0 && ct.lastRect[2] > 0 {
+		rect = ct.lastRect
+		r = ct.lastRadius
+	}
+	sl.departRect = rect
+	sl.departRadius = r
+	sl.departVelX = vx
+	sl.departVelY = vy
+	sl.departFrame = v.frameSeq
+	sl.hasDepart = true
+	v.queueSharedPending(ct.sharedKey)
+}
+
 func (v *View) freeColdTransition(id NodeID, cl *coldLayout) {
 	if cl == nil || cl.transIdx == 0 {
 		return
@@ -162,6 +400,12 @@ func (v *View) freeColdTransition(id NodeID, cl *coldLayout) {
 	var mot *motion.Manager
 	if v.surf != nil {
 		mot = v.surf.Motion()
+	}
+	if ct.sharedKey != 0 {
+		if ct.flags&transFlagShared != 0 && ct.flags&transFlagHasPrev != 0 {
+			v.snapshotSharedDepart(id, ct, mot)
+		}
+		v.detachNodeFromSharedSlot(id, ct.sharedKey)
 	}
 	v.releaseTransitionTracks(ct, mot)
 	removeNodeIDFromSlice(&v.transitionNodes, id)
@@ -177,6 +421,15 @@ func (v *View) nodeUniformRadius(n *hotNode) float32 {
 		return r[0]
 	}
 	return (r[0] + r[1] + r[2] + r[3]) * 0.25
+}
+
+func (v *View) worldRectForNode(id NodeID, ct *coldTransition) [4]float32 {
+	n := &v.nodes[id]
+	if ct != nil && ct.flags&transFlagPromoted != 0 && ct.flags&transFlagHasPrev != 0 {
+		return ct.lastRect
+	}
+	wx, wy := v.nodeWorldOrigin(id)
+	return [4]float32{wx, wy, n.rect[2], n.rect[3]}
 }
 
 // nodeTransitionOrigin returns the node's layout origin relative to its layer
@@ -228,21 +481,21 @@ func (v *View) currentTransitionVisualRect(ct *coldTransition, targetRect [4]flo
 		}
 		cw, ch := targetRect[2], targetRect[3]
 		if ct.trClipW.IsValid() {
-			if v, ok := mot.Value(ct.trClipW); ok {
-				cw = max(v, 0)
+			if cv, ok := mot.Value(ct.trClipW); ok {
+				cw = max(cv, 0)
 			}
 		}
 		if ct.trClipH.IsValid() {
-			if v, ok := mot.Value(ct.trClipH); ok {
-				ch = max(v, 0)
+			if cv, ok := mot.Value(ct.trClipH); ok {
+				ch = max(cv, 0)
 			}
 		}
 		rect[2] = cw * s
 		rect[3] = ch * s
 		cr := targetR
 		if ct.trClipR.IsValid() {
-			if v, ok := mot.Value(ct.trClipR); ok {
-				cr = max(v, 0)
+			if cv, ok := mot.Value(ct.trClipR); ok {
+				cr = max(cv, 0)
 			}
 		}
 		rad = cr * s
@@ -316,7 +569,7 @@ func (v *View) startOrRetargetFlight(ct *coldTransition, fromRect [4]float32, fr
 	}
 	wasActive := ct.flags&transFlagActive != 0
 	if mot == nil || mot.ReducedMotion() || ct.spec.Instant ||
-		!transitionRectDiffer(fromRect, toRect, fromR, toR) {
+		(!transitionRectDiffer(fromRect, toRect, fromR, toR) && math.Abs(float64(seedVelX)) <= 1 && math.Abs(float64(seedVelY)) <= 1) {
 		v.releaseTransitionTracks(ct, mot)
 		ct.lastRect = toRect
 		ct.lastRadius = toR
@@ -437,7 +690,7 @@ func (v *View) syncLayoutTransitions() {
 		mot = v.surf.Motion()
 	}
 
-	// Pass 1: prune dropped transitions and detect rect/radius changes on living nodes.
+	// Pass 1: prune dropped transitions and detect layout changes on existing nodes.
 	write := 0
 	for _, id := range v.transitionNodes {
 		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
@@ -450,7 +703,13 @@ func (v *View) syncLayoutTransitions() {
 		cl := &v.coldLayouts[n.coldLayout]
 		ct := &v.coldTransitions[cl.transIdx]
 		if ct.flags&(transFlagLayout|transFlagShared) == 0 {
-			// Node dropped transition modifiers during last rebuild: clean up without leaving stale entry.
+			// Node dropped transition modifiers during last rebuild: snapshot if it had .Shared before cleanup.
+			if ct.sharedKey != 0 {
+				if ct.flags&transFlagHasPrev != 0 {
+					v.snapshotSharedDepart(id, ct, mot)
+				}
+				v.detachNodeFromSharedSlot(id, ct.sharedKey)
+			}
 			v.releaseTransitionTracks(ct, mot)
 			wasActive := ct.flags&transFlagActive != 0
 			removeNodeIDFromSlice(&v.activeTransitionNodes, id)
@@ -477,17 +736,23 @@ func (v *View) syncLayoutTransitions() {
 			continue
 		}
 
-		worldSpace := ct.flags&transFlagShared != 0
+		if ct.flags&transFlagHasPrev == 0 {
+			// Newly mounted transition node: Shared slots are matched in Pass 2 below;
+			// plain LayoutTransition initializes its baseline rect cleanly here.
+			if ct.flags&transFlagShared == 0 {
+				ox, oy := v.nodeTransitionOrigin(id, false)
+				ct.lastRect = [4]float32{ox, oy, n.rect[2], n.rect[3]}
+				ct.lastRadius = v.nodeUniformRadius(n)
+				ct.flags |= transFlagHasPrev
+			}
+			continue
+		}
+
+		// Established node: compare in world space only while promoted to root Layer 0.
+		worldSpace := ct.flags&transFlagPromoted != 0
 		ox, oy := v.nodeTransitionOrigin(id, worldSpace)
 		toRect := [4]float32{ox, oy, n.rect[2], n.rect[3]}
 		toR := v.nodeUniformRadius(n)
-
-		if ct.flags&transFlagHasPrev == 0 {
-			ct.lastRect = toRect
-			ct.lastRadius = toR
-			ct.flags |= transFlagHasPrev
-			continue
-		}
 		if transitionRectDiffer(ct.lastRect, toRect, ct.lastRadius, toR) {
 			fromRect := ct.lastRect
 			fromR := ct.lastRadius
@@ -499,6 +764,121 @@ func (v *View) syncLayoutTransitions() {
 		}
 	}
 	v.transitionNodes = v.transitionNodes[:write]
+
+	// Pass 2: match cross-tree .Shared single-mount handoffs and dual-mount hero pairs.
+	if len(v.sharedPending) > 0 {
+		for _, key := range v.sharedPending {
+			v.matchSharedSlot(key, mot)
+		}
+		v.sharedPending = v.sharedPending[:0]
+	}
+
+	// Prune stale single-mount depart snapshots older than 1 build frame.
+	if len(v.sharedSlots) > 1 {
+		for i := 1; i < len(v.sharedSlots); i++ {
+			sl := &v.sharedSlots[i]
+			if sl.key != 0 && sl.hasDepart && v.frameSeq > sl.departFrame+1 {
+				sl.hasDepart = false
+				v.releaseSharedSlotIfEmpty(uint32(i))
+			}
+		}
+	}
+}
+
+func (v *View) matchSharedSlot(key uint64, mot *motion.Manager) {
+	_, sl := v.sharedSlotFor(key)
+	if sl == nil || sl.nodeCount == 0 {
+		return
+	}
+
+	// Find any newly mounted shared node (transFlagHasPrev == 0) in this slot,
+	// plus an established source node (transFlagHasPrev != 0) for dual-mount hero pairs.
+	var newID, srcID NodeID
+	for i := 0; i < int(sl.nodeCount); i++ {
+		id := sl.nodes[i]
+		if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() || v.nodes[id].isCollapsed() {
+			continue
+		}
+		n := &v.nodes[id]
+		if n.coldLayout == 0 || v.coldLayouts[n.coldLayout].transIdx == 0 {
+			continue
+		}
+		ct := &v.coldTransitions[v.coldLayouts[n.coldLayout].transIdx]
+		if ct.flags&transFlagHasPrev == 0 {
+			newID = id
+		} else if srcID == 0 {
+			srcID = id
+		}
+	}
+	if newID == 0 {
+		return
+	}
+
+	dstNode := &v.nodes[newID]
+	dstCT := &v.coldTransitions[v.coldLayouts[dstNode.coldLayout].transIdx]
+	wx, wy := v.nodeWorldOrigin(newID)
+	toRect := [4]float32{wx, wy, dstNode.rect[2], dstNode.rect[3]}
+	toR := v.nodeUniformRadius(dstNode)
+
+	if srcID != 0 {
+		// Dual-mount hero morph: fly dstID from live srcID geometry while hiding srcID.
+		srcNode := &v.nodes[srcID]
+		srcCT := &v.coldTransitions[v.coldLayouts[srcNode.coldLayout].transIdx]
+		srcWX, srcWY := v.nodeWorldOrigin(srcID)
+		srcBase := [4]float32{srcWX, srcWY, srcNode.rect[2], srcNode.rect[3]}
+		srcR := v.nodeUniformRadius(srcNode)
+		fromRect, fromR, vx, vy := v.currentTransitionVisualRect(srcCT, srcBase, srcR, mot)
+		if dstCT.velX != 0 || dstCT.velY != 0 {
+			vx, vy = dstCT.velX, dstCT.velY
+		}
+		promote := dstCT.flags&transFlagNoPromote == 0
+		v.startOrRetargetFlight(dstCT, fromRect, fromR, toRect, toR, vx, vy, promote)
+		if dstCT.flags&transFlagCrossfade != 0 && dstCT.flags&transFlagActive != 0 && mot != nil && !mot.ReducedMotion() && !dstCT.spec.Instant {
+			dstCT.trAlpha = mot.AddSpring(toUnitTransitionSpec(dstCT.spec, 0), 0, 1, nil)
+		}
+		dstCT.flags |= transFlagHasPrev
+		if !promote {
+			lx, ly := v.nodeTransitionOrigin(newID, false)
+			dstCT.lastRect = [4]float32{lx, ly, dstNode.rect[2], dstNode.rect[3]}
+		}
+
+		// Hide paired source card so there is zero double-card ghosting until hero closes.
+		if sl.hiddenSource != 0 && sl.hiddenSource != srcID {
+			prevSrc := sl.hiddenSource
+			sl.hiddenSource = 0
+			v.unhideSharedSource(prevSrc)
+		}
+		sl.hiddenSource = srcID
+		if srcCT.flags&transFlagHiddenSource == 0 {
+			srcCT.flags |= transFlagHiddenSource
+			v.markTransitionNodeAndParentDirty(srcID)
+		}
+		sl.hasDepart = false
+		return
+	}
+
+	if sl.hasDepart && v.frameSeq <= sl.departFrame+1 {
+		// Single-mount cross-tree handoff (e.g., active tab indicator).
+		vx, vy := sl.departVelX, sl.departVelY
+		if dstCT.velX != 0 || dstCT.velY != 0 {
+			vx, vy = dstCT.velX, dstCT.velY
+		}
+		promote := dstCT.flags&transFlagNoPromote == 0
+		v.startOrRetargetFlight(dstCT, sl.departRect, sl.departRadius, toRect, toR, vx, vy, promote)
+		dstCT.flags |= transFlagHasPrev
+		if !promote || dstCT.flags&transFlagActive == 0 {
+			lx, ly := v.nodeTransitionOrigin(newID, false)
+			dstCT.lastRect = [4]float32{lx, ly, dstNode.rect[2], dstNode.rect[3]}
+		}
+		sl.hasDepart = false
+		return
+	}
+
+	// First mount with no outgoing source: record baseline without animation.
+	lx, ly := v.nodeTransitionOrigin(newID, false)
+	dstCT.lastRect = [4]float32{lx, ly, dstNode.rect[2], dstNode.rect[3]}
+	dstCT.lastRadius = toR
+	dstCT.flags |= transFlagHasPrev
 }
 
 func (v *View) reclaimSettledTransitions() bool {
@@ -541,6 +921,10 @@ func (v *View) reclaimSettledTransitions() bool {
 		}
 		v.releaseTransitionTracks(ct, mot)
 		ct.flags &^= transFlagActive | transFlagPromoted | transFlagUseClip | transFlagUniformScale | transFlagScaleChanged
+		if ct.flags&transFlagShared != 0 {
+			lx, ly := v.nodeTransitionOrigin(id, false)
+			ct.lastRect = [4]float32{lx, ly, n.rect[2], n.rect[3]}
+		}
 		ct.epoch++
 		v.markTransitionNodeAndParentDirty(id)
 		anyReclaimed = true
