@@ -555,12 +555,6 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		return stats, nil
 	}
 
-	if needDepth {
-		r.ensureDepthStencilAttachment()
-	} else if needStencil {
-		r.ensureStencilAttachment()
-	}
-
 	// B2: toggle CAMetalLayer framebufferOnly with 60-frame blur hysteresis before nextDrawable.
 	if !r.isOffscreen && r.metalLayer != 0 {
 		var wantFBOnly bool
@@ -653,6 +647,22 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	if !fullDamage {
 		loadAction = mtlLoadActionLoad
 	}
+	fullArea := r.width * r.height
+	dirtyArea := fullArea
+	if !fullDamage {
+		dirtyArea = 0
+		for _, dr := range r.dirtyRects {
+			dirtyArea += dr.Dx() * dr.Dy()
+		}
+	}
+	if plan.Flags&scene.PlanHasPasses == 0 && !fullDamage && !needStencil && fullArea > 0 && dirtyArea*4 < fullArea {
+		needDepth = false
+	}
+	if needDepth {
+		r.ensureDepthStencilAttachment()
+	} else if needStencil {
+		r.ensureStencilAttachment()
+	}
 	r.needFullFrame = false
 	if r.isOffscreen {
 		r.offscreenRendered = true
@@ -692,7 +702,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				needDepth = false
 			}
 		}
-		useIndirect := !useTileCache && plan.Flags&scene.PlanHasIndirect != 0 && len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) > 0
+		useIndirect := !useTileCache && plan.Flags&scene.PlanHasIndirect != 0 &&
+			len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 2048 &&
+			(fullDamage || fullArea == 0 || dirtyArea*3 >= fullArea)
 		if useIndirect {
 			if err := r.encodeComputeCull(cmd, slotIdx, plan, scale); err != nil {
 				r.abortFrame()

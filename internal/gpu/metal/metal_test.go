@@ -1996,3 +1996,144 @@ func TestMetalPartialDamageBatchCullingParityAndDrawCount(t *testing.T) {
 		t.Fatal("partial batch culling pixel mismatch vs full frame")
 	}
 }
+
+func TestMetalSmallPartialDamageSkipsIndirectAndEarlyZParity(t *testing.T) {
+	const w, h = 256, 256
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	// Part 1: <2048 prims with PlanHasIndirect + PlanHasOpaqueEarlyZ skips compute cull even across full+partial frames.
+	scSmall := scene.NewScene(nil)
+	scSmall.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	at := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 4})
+	slot, _ := at.Alloc(8, 8, 1)
+	px := make([]byte, 64)
+	for i := range px {
+		px[i] = 200
+	}
+	at.Put(slot, px, 8)
+	pInk, _ := scSmall.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.9, 0.9, 1, 1}})
+	pBg, _ := scSmall.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.1, 0.2, 0.4, 1}})
+
+	scSmall.AllocChunk(0, 0, []scene.Primitive{
+		scene.RectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, pBg, 0),
+	})
+	var patchTarget scene.ChunkID
+	for i := range 24 {
+		y := float32(8 + i*10)
+		ch := scSmall.AllocChunk(0, int32(i+1), []scene.Primitive{
+			scene.InlineRectPrimitive(0, 10, y, 80, 8, [4]float32{}, 0, scene.PackRGBA8(60, 120, 200, 255)),
+			scene.GlyphPrimitive(0, scene.AtlasMask, uint16(slot.Page), 14, y, 8, 8, float32(slot.X), float32(slot.Y), 8, 8, 0, pInk),
+		})
+		if i == 2 {
+			patchTarget = ch
+		}
+	}
+
+	res := gpu.Resources{MaskAtlas: at}
+	rSmall, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rSmall.Destroy()
+
+	planFullSmall := scSmall.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if planFullSmall.Flags&scene.PlanHasIndirect == 0 || planFullSmall.Flags&scene.PlanHasOpaqueEarlyZ == 0 {
+		t.Fatalf("expected PlanHasIndirect and PlanHasOpaqueEarlyZ set on test scene, flags=%v", planFullSmall.Flags)
+	}
+	if _, err := rSmall.Render(planFullSmall, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := rSmall.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if rSmall.indirect.epoch != 0 {
+		t.Fatalf("expected indirect compute cull skipped when PrimIndices=%d < 2048, got epoch=%d", len(planFullSmall.PrimIndices), rSmall.indirect.epoch)
+	}
+
+	scSmall.PatchPrimitive(patchTarget, 0,
+		scene.InlineRectPrimitive(0, 10, 28, 80, 8, [4]float32{}, 0, scene.PackRGBA8(220, 50, 50, 255)))
+	planPartSmall := scSmall.Compile(image.Rect(0, 0, w, h), 1, 1)
+	if planPartSmall.FullDamage || len(planPartSmall.DamageRects) == 0 {
+		t.Fatalf("expected partial damage after tiny patch")
+	}
+	if _, err := rSmall.Render(planPartSmall, res); err != nil {
+		t.Fatal(err)
+	}
+	if rSmall.indirect.epoch != 0 {
+		t.Fatalf("expected indirect compute cull still skipped on small partial frame, got epoch=%d", rSmall.indirect.epoch)
+	}
+
+	rRef, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rRef.Destroy()
+	planRef := *planPartSmall
+	planRef.FullDamage = true
+	if _, err := rRef.Render(&planRef, res); err != nil {
+		t.Fatal(err)
+	}
+	pixGot := make([]byte, w*h*4)
+	pixWant := make([]byte, w*h*4)
+	rSmall.Readback(pixGot)
+	rRef.Readback(pixWant)
+	if !bytes.Equal(pixGot, pixWant) {
+		t.Fatal("small partial frame (skipped early-Z/indirect) pixel mismatch vs full frame")
+	}
+
+	// Part 2: >=2048 prims uses indirect compute cull on full damage, but skips it on tiny partial damage.
+	scLarge := scene.NewScene(nil)
+	scLarge.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	var largePatchTarget scene.ChunkID
+	for ch := range 50 {
+		prims := make([]scene.Primitive, 0, 50)
+		y := float32((ch % 25) * 10)
+		for j := range 50 {
+			x := float32((j / 2) * 10)
+			if j%2 == 0 {
+				prims = append(prims, scene.InlineRectPrimitive(0, x, y, 8, 8, [4]float32{}, 0, scene.PackRGBA8(80, 140, 220, 255)))
+			} else {
+				prims = append(prims, scene.GlyphPrimitive(0, scene.AtlasMask, uint16(slot.Page), x, y, 8, 8, float32(slot.X), float32(slot.Y), 8, 8, 0, pInk))
+			}
+		}
+		id := scLarge.AllocChunk(0, int32(ch), prims)
+		if ch == 1 {
+			largePatchTarget = id
+		}
+	}
+	rLarge, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rLarge.Destroy()
+	planLargeFull := scLarge.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if len(planLargeFull.PrimIndices) < 2048 || planLargeFull.Flags&scene.PlanHasIndirect == 0 {
+		t.Fatalf("expected >=2048 indirect prims on large scene, got %d flags=%v", len(planLargeFull.PrimIndices), planLargeFull.Flags)
+	}
+	if _, err := rLarge.Render(planLargeFull, res); err != nil {
+		t.Fatal(err)
+	}
+	if err := rLarge.Present(); err != nil {
+		t.Fatal(err)
+	}
+	if rLarge.indirect.epoch != 1 {
+		t.Fatalf("expected full-damage large scene to run indirect compute cull (epoch=1), got %d", rLarge.indirect.epoch)
+	}
+
+	scLarge.PatchPrimitive(largePatchTarget, 0,
+		scene.InlineRectPrimitive(0, 0, 10, 8, 8, [4]float32{}, 0, scene.PackRGBA8(240, 60, 60, 255)))
+	planLargePart := scLarge.Compile(image.Rect(0, 0, w, h), 1, 1)
+	if planLargePart.FullDamage || len(planLargePart.DamageRects) == 0 {
+		t.Fatalf("expected tiny partial damage on large scene")
+	}
+	if _, err := rLarge.Render(planLargePart, res); err != nil {
+		t.Fatal(err)
+	}
+	if rLarge.indirect.epoch != 1 {
+		t.Fatalf("expected tiny partial damage on large scene to skip extra indirect compute epoch, got %d", rLarge.indirect.epoch)
+	}
+}

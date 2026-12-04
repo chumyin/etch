@@ -277,6 +277,14 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 	r.curFullDamage = fullDamage
 	stats.DamageRects = uint32(len(r.dirtyRects))
+	fullArea := r.width * r.height
+	dirtyArea := fullArea
+	if !fullDamage {
+		dirtyArea = 0
+		for _, dr := range r.dirtyRects {
+			dirtyArea += dr.Dx() * dr.Dy()
+		}
+	}
 
 	var damageUnion image.Rectangle
 	if fullDamage {
@@ -456,7 +464,16 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 					}
 				}
 			}
-			useIndirect := !useTileCache && plan.Flags&scene.PlanHasIndirect != 0 && len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) > 0
+			if !fullDamage && !needStencil && rootT.needDepth && fullArea > 0 && dirtyArea*4 < fullArea {
+				depthVW = 0
+				depthImg = 0
+				rootT.depthVW = 0
+				rootT.depthImg = 0
+				rootT.needDepth = false
+			}
+			useIndirect := !useTileCache && plan.Flags&scene.PlanHasIndirect != 0 &&
+				len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 2048 &&
+				(fullDamage || fullArea == 0 || dirtyArea*3 >= fullArea)
 			if useIndirect && (!r.dev.hasBindless || r.store.bindlessPool == 0) {
 				for gi := range plan.IndirectGroups {
 					if plan.IndirectGroups[gi].Bindless {
