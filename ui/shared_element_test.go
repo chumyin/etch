@@ -220,3 +220,103 @@ func TestSharedGestureVelocityHandoff(t *testing.T) {
 	}
 	tv.Settle(240)
 }
+
+func TestSharedPresenceHeroOpenCloseAndMidExitReopen(t *testing.T) {
+	openHero := NewState(false)
+	srcY := NewState(float32(20))
+	var srcID, heroID NodeID
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Box(c).Size(Fill, Fill).Bg(RGBA(0, 0, 0, 1)).Body(func() {
+			hSrc := Box(c.KeyStr("src-card")).
+				Pos(20, srcY.Get(c)).
+				Size(Px(80), Px(50)).
+				Radius(8).
+				Bg(RGBA(0, 0, 1, 1)).
+				SharedInt(99)
+			srcID = hSrc.id
+
+			Presence(c, openHero.Get(c), motion.TransitionSpec{Duration: 280 * time.Millisecond}, func(c *Ctx, st PresenceState) {
+				Portal(c, PortalOpts{}).Size(Fill, Fill).Body(func() {
+					hDst := Box(c.KeyStr("hero-detail")).
+						Pos(80, 40).
+						Size(Px(200), Px(140)).
+						Radius(24).
+						Bg(RGBA(0, 0, 1, 1)).
+						SharedInt(99, SharedOpts{Spring: motion.SpringGentle}).
+						Body(func() {
+							Box(c).Size(Px(24), Px(24)).Bg(RGBA(1, 1, 1, 1))
+						})
+					heroID = hDst.id
+				})
+			})
+		})
+	}, TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	sc := tv.Harness.Surface.Scene()
+	mot := tv.Harness.Surface.Motion()
+
+	// 1. Open hero inside Presence -> source hides, hero flies to open rect (80, 40, 200, 140).
+	openHero.Set(true)
+	tv.Settle(240)
+	if mot.ActiveCount() != 0 {
+		t.Fatalf("expected settled open hero, active=%d", mot.ActiveCount())
+	}
+
+	// Move source card downward while hero is open (simulating scroll or list shift).
+	srcY.Set(150)
+	tv.StepFrame(16 * time.Millisecond)
+
+	// 2. Close hero -> must reverse-fly cleanly toward the NEW live source rect (20, 150, 80, 50)!
+	openHero.Set(false)
+	for range 4 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	heroCT := tv.View.activeColdTransition(&tv.View.nodes[heroID])
+	if heroCT == nil || heroCT.flags&transFlagExiting == 0 {
+		t.Fatal("expected hero node to be actively reverse-flying during PresenceExiting")
+	}
+	visExitMid, _, velXBeforeReopen, velYBeforeReopen := tv.View.currentTransitionVisualRect(heroCT, heroCT.lastRect, heroCT.lastRadius, mot)
+	if visExitMid[1] <= 40 || visExitMid[1] >= 150 {
+		t.Fatalf("expected hero exiting Y heading toward new source y=150 (from 40), got %v", visExitMid[1])
+	}
+	if velYBeforeReopen <= 0 {
+		t.Fatalf("expected positive downward velocity toward y=150, got %v (vx=%v)", velYBeforeReopen, velXBeforeReopen)
+	}
+
+	// 3. Mid-exit re-open: flip openHero back to true while still flying down toward source!
+	// Velocity & visual position must stay continuous and smoothly return to (80, 40, 200, 140).
+	openHero.Set(true)
+	tv.StepFrame(0)
+	heroCTAfter := tv.View.activeColdTransition(&tv.View.nodes[heroID])
+	if heroCTAfter == nil || heroCTAfter.flags&transFlagExiting != 0 {
+		t.Fatal("expected hero node to exit exiting state cleanly on mid-exit reopen")
+	}
+	visReopen, _, _, velYAfterReopen := tv.View.currentTransitionVisualRect(heroCTAfter, heroCTAfter.lastRect, heroCTAfter.lastRadius, mot)
+	if math.Abs(float64(visReopen[1]-visExitMid[1])) > 1 {
+		t.Fatalf("mid-exit reopen popped visual Y: before=%v after=%v", visExitMid[1], visReopen[1])
+	}
+	if math.Abs(float64(velYAfterReopen-velYBeforeReopen)) > 1 {
+		t.Fatalf("mid-exit reopen dropped Y velocity: before=%v after=%v", velYBeforeReopen, velYAfterReopen)
+	}
+
+	// 4. Full close & settle -> source card visible at y=150 and zero extra layers/tracks remain!
+	openHero.Set(false)
+	tv.Settle(240)
+	if sc.Layers().LiveCount() != 1 || mot.ActiveCount() != 0 || tv.Harness.Surface.Bindings().LiveBindings() != 0 {
+		t.Fatalf("after Presence hero close expected 1 root layer / 0 tracks / 0 bindings, got layers=%d mot=%d bind=%d",
+			sc.Layers().LiveCount(), mot.ActiveCount(), tv.Harness.Surface.Bindings().LiveBindings())
+	}
+	if tv.View.isTransitionHiddenSource(&tv.View.nodes[srcID]) {
+		t.Fatal("source card remained hidden after hero close")
+	}
+	_, _, b, _ := readbackPixelAt(tv, 50, 175)
+	if b != 255 {
+		t.Fatalf("expected visible blue source card at new pos (50,175), got b=%d", b)
+	}
+}

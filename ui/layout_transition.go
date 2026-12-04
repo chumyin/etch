@@ -344,6 +344,97 @@ func (v *View) resetColdTransitionOnReuse(idx uint32) {
 	ct.velY = 0
 }
 
+func (v *View) nodeIsUnderScope(id NodeID, targetScope ScopeID) bool {
+	if id == 0 || targetScope == 0 || int(id) >= len(v.nodes) {
+		return false
+	}
+	for sc := v.nodes[id].scope; sc != 0 && int(sc) < len(v.scopes); sc = v.scopes[sc].parent {
+		if sc == targetScope {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *View) onScopeExitingPresenceChanged(scID ScopeID, exiting bool) {
+	if len(v.transitionNodes) == 0 || scID == 0 {
+		return
+	}
+	for _, id := range v.transitionNodes {
+		if !v.nodeIsUnderScope(id, scID) {
+			continue
+		}
+		n := &v.nodes[id]
+		if !n.isAlive() || n.coldLayout == 0 {
+			continue
+		}
+		idx := v.coldLayouts[n.coldLayout].transIdx
+		if idx == 0 {
+			continue
+		}
+		ct := &v.coldTransitions[idx]
+		if ct.flags&transFlagShared == 0 {
+			continue
+		}
+		if exiting {
+			ct.flags &^= transFlagNeedReenterFlight
+			ct.flags |= transFlagExiting | transFlagNeedExitFlight
+		} else {
+			wasExiting := ct.flags&transFlagExiting != 0
+			ct.flags &^= transFlagExiting | transFlagNeedExitFlight | transFlagHiddenSource
+			if wasExiting {
+				ct.flags |= transFlagNeedReenterFlight
+			}
+		}
+	}
+}
+
+func (v *View) findLiveSharedSource(id NodeID, key uint64) NodeID {
+	_, sl := v.sharedSlotFor(key)
+	if sl == nil {
+		return 0
+	}
+	if src := sl.hiddenSource; src != 0 && src != id && int(src) < len(v.nodes) && v.nodes[src].isAlive() && !v.nodes[src].isCollapsed() && !v.isNodeInExitingPresence(src) {
+		return src
+	}
+	for i := 0; i < int(sl.nodeCount); i++ {
+		nid := sl.nodes[i]
+		if nid != 0 && nid != id && int(nid) < len(v.nodes) && v.nodes[nid].isAlive() && !v.nodes[nid].isCollapsed() && !v.isNodeInExitingPresence(nid) {
+			return nid
+		}
+	}
+	return 0
+}
+
+func (v *View) startExitingSharedFlight(id NodeID, ct *coldTransition, mot *motion.Manager) {
+	n := &v.nodes[id]
+	wx, wy := v.nodeWorldOrigin(id)
+	anchorRect := [4]float32{wx, wy, n.rect[2], n.rect[3]}
+	anchorR := v.nodeUniformRadius(n)
+
+	fromRect := anchorRect
+	fromR := anchorR
+	var vx, vy float32
+	if ct.flags&transFlagActive != 0 && ct.flags&transFlagHasPrev != 0 {
+		fromRect, fromR, vx, vy = v.currentTransitionVisualRect(ct, ct.lastRect, ct.lastRadius, mot)
+	}
+
+	srcID := v.findLiveSharedSource(id, ct.sharedKey)
+	if srcID == 0 {
+		return
+	}
+	srcNode := &v.nodes[srcID]
+	swx, swy := v.nodeWorldOrigin(srcID)
+	destRect := [4]float32{swx, swy, srcNode.rect[2], srcNode.rect[3]}
+	destR := v.nodeUniformRadius(srcNode)
+
+	promote := ct.flags&transFlagNoPromote == 0
+	v.startFlightWithTarget(ct, fromRect, fromR, anchorRect, anchorR, destRect, destR, vx, vy, promote)
+	if ct.flags&transFlagCrossfade != 0 && ct.flags&transFlagActive != 0 && mot != nil && !mot.ReducedMotion() && !ct.spec.Instant {
+		ct.trAlpha = mot.AddSpring(toUnitTransitionSpec(ct.spec, 0), 1, 0, nil)
+	}
+}
+
 func (v *View) releaseTransitionTracks(ct *coldTransition, mot *motion.Manager) {
 	if ct == nil {
 		return
@@ -402,7 +493,7 @@ func (v *View) freeColdTransition(id NodeID, cl *coldLayout) {
 		mot = v.surf.Motion()
 	}
 	if ct.sharedKey != 0 {
-		if ct.flags&transFlagShared != 0 && ct.flags&transFlagHasPrev != 0 {
+		if ct.flags&transFlagShared != 0 && ct.flags&transFlagHasPrev != 0 && ct.flags&transFlagExiting == 0 {
 			v.snapshotSharedDepart(id, ct, mot)
 		}
 		v.detachNodeFromSharedSlot(id, ct.sharedKey)
@@ -563,16 +654,22 @@ func appendUniqueNodeID(dst []NodeID, id NodeID) []NodeID {
 }
 
 func (v *View) startOrRetargetFlight(ct *coldTransition, fromRect [4]float32, fromR float32, toRect [4]float32, toR float32, seedVelX, seedVelY float32, promote bool) {
+	v.startFlightWithTarget(ct, fromRect, fromR, toRect, toR, toRect, toR, seedVelX, seedVelY, promote)
+}
+
+func (v *View) startFlightWithTarget(ct *coldTransition, fromRect [4]float32, fromR float32, anchorRect [4]float32, anchorR float32, destRect [4]float32, destR float32, seedVelX, seedVelY float32, promote bool) {
 	var mot *motion.Manager
 	if v.surf != nil {
 		mot = v.surf.Motion()
 	}
 	wasActive := ct.flags&transFlagActive != 0
-	if mot == nil || mot.ReducedMotion() || ct.spec.Instant ||
-		(!transitionRectDiffer(fromRect, toRect, fromR, toR) && math.Abs(float64(seedVelX)) <= 1 && math.Abs(float64(seedVelY)) <= 1) {
+	sameFromTo := !transitionRectDiffer(fromRect, destRect, fromR, destR) &&
+		!transitionRectDiffer(destRect, anchorRect, destR, anchorR) &&
+		math.Abs(float64(seedVelX)) <= 1 && math.Abs(float64(seedVelY)) <= 1
+	if mot == nil || mot.ReducedMotion() || ct.spec.Instant || sameFromTo {
 		v.releaseTransitionTracks(ct, mot)
-		ct.lastRect = toRect
-		ct.lastRadius = toR
+		ct.lastRect = anchorRect
+		ct.lastRadius = anchorR
 		ct.flags &^= transFlagActive | transFlagPromoted | transFlagUseClip | transFlagUniformScale | transFlagScaleChanged
 		if wasActive {
 			removeNodeIDFromSlice(&v.activeTransitionNodes, ct.node)
@@ -597,65 +694,76 @@ func (v *View) startOrRetargetFlight(ct *coldTransition, fromRect [4]float32, fr
 		ct.flags |= transFlagPromoted
 	}
 
-	dx0 := fromRect[0] - toRect[0]
-	dy0 := fromRect[1] - toRect[1]
-	if math.Abs(float64(dx0)) > 0.5 || math.Abs(float64(seedVelX)) > 1 {
-		ct.trDX = mot.AddSpring(toDIPTransitionSpec(ct.spec, seedVelX), dx0, 0, nil)
+	dx0 := fromRect[0] - anchorRect[0]
+	dx1 := destRect[0] - anchorRect[0]
+	if math.Abs(float64(dx0-dx1)) > 0.5 || math.Abs(float64(dx1)) > 0.5 || math.Abs(float64(seedVelX)) > 1 {
+		ct.trDX = mot.AddSpring(toDIPTransitionSpec(ct.spec, seedVelX), dx0, dx1, nil)
 	}
-	if math.Abs(float64(dy0)) > 0.5 || math.Abs(float64(seedVelY)) > 1 {
-		ct.trDY = mot.AddSpring(toDIPTransitionSpec(ct.spec, seedVelY), dy0, 0, nil)
+	dy0 := fromRect[1] - anchorRect[1]
+	dy1 := destRect[1] - anchorRect[1]
+	if math.Abs(float64(dy0-dy1)) > 0.5 || math.Abs(float64(dy1)) > 0.5 || math.Abs(float64(seedVelY)) > 1 {
+		ct.trDY = mot.AddSpring(toDIPTransitionSpec(ct.spec, seedVelY), dy0, dy1, nil)
 	}
 
 	mode := v.effectiveTransitionMode(ct.node, ct)
-	sizeChanged := toRect[2] > 0.5 && toRect[3] > 0.5 &&
+	sizeChanged := anchorRect[2] > 0.5 && anchorRect[3] > 0.5 &&
 		fromRect[2] > 0.5 && fromRect[3] > 0.5 &&
-		(math.Abs(float64(fromRect[2]-toRect[2])) > 0.5 || math.Abs(float64(fromRect[3]-toRect[3])) > 0.5)
-	radiusChanged := math.Abs(float64(fromR-toR)) > 0.5
+		destRect[2] > 0.5 && destRect[3] > 0.5 &&
+		(math.Abs(float64(fromRect[2]-destRect[2])) > 0.5 ||
+			math.Abs(float64(fromRect[3]-destRect[3])) > 0.5 ||
+			math.Abs(float64(destRect[2]-anchorRect[2])) > 0.5 ||
+			math.Abs(float64(destRect[3]-anchorRect[3])) > 0.5)
+	radiusChanged := math.Abs(float64(fromR-destR)) > 0.5 || math.Abs(float64(destR-anchorR)) > 0.5
 
 	if mode != SharedPosition {
 		switch mode {
 		case SharedEnvelope:
 			if sizeChanged {
-				rw := fromRect[2] / toRect[2]
-				rh := fromRect[3] / toRect[3]
-				s0 := max(rw, rh)
-				if s0 < 0.01 {
-					s0 = 0.01
-				}
+				rw0, rh0 := fromRect[2]/anchorRect[2], fromRect[3]/anchorRect[3]
+				s0 := max(max(rw0, rh0), 0.01)
+				rw1, rh1 := destRect[2]/anchorRect[2], destRect[3]/anchorRect[3]
+				s1 := max(max(rw1, rh1), 0.01)
+
 				ct.flags |= transFlagUniformScale | transFlagScaleChanged
-				ct.trSX = mot.AddSpring(toUnitTransitionSpec(ct.spec, curSXVel), s0, 1, nil)
-				cw0 := min(fromRect[2]/s0, toRect[2])
-				ch0 := min(fromRect[3]/s0, toRect[3])
-				needClip := math.Abs(float64(cw0-toRect[2])) > 0.5 ||
-					math.Abs(float64(ch0-toRect[3])) > 0.5 ||
+				ct.trSX = mot.AddSpring(toUnitTransitionSpec(ct.spec, curSXVel), s0, s1, nil)
+				cw0 := min(fromRect[2]/s0, anchorRect[2])
+				ch0 := min(fromRect[3]/s0, anchorRect[3])
+				cw1 := min(destRect[2]/s1, anchorRect[2])
+				ch1 := min(destRect[3]/s1, anchorRect[3])
+				needClip := math.Abs(float64(cw0-anchorRect[2])) > 0.5 ||
+					math.Abs(float64(ch0-anchorRect[3])) > 0.5 ||
+					math.Abs(float64(cw1-anchorRect[2])) > 0.5 ||
+					math.Abs(float64(ch1-anchorRect[3])) > 0.5 ||
 					radiusChanged
 				if needClip {
 					ct.flags |= transFlagUseClip
-					ct.trClipW = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), cw0, toRect[2], nil)
-					ct.trClipH = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), ch0, toRect[3], nil)
-					if radiusChanged || fromR > 0 || toR > 0 {
-						ct.trClipR = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), fromR/s0, toR, nil)
+					ct.trClipW = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), cw0, cw1, nil)
+					ct.trClipH = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), ch0, ch1, nil)
+					if radiusChanged || fromR > 0 || destR > 0 || anchorR > 0 {
+						ct.trClipR = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), fromR/s0, destR/s1, nil)
 					}
 				}
 			} else if radiusChanged {
 				ct.flags |= transFlagUseClip
-				ct.trClipW = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), toRect[2], toRect[2], nil)
-				ct.trClipH = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), toRect[3], toRect[3], nil)
-				ct.trClipR = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), fromR, toR, nil)
+				ct.trClipW = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), anchorRect[2], anchorRect[2], nil)
+				ct.trClipH = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), anchorRect[3], anchorRect[3], nil)
+				ct.trClipR = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), fromR, destR, nil)
 			}
 		case SharedStretch:
 			if sizeChanged {
-				sx0 := fromRect[2] / toRect[2]
-				sy0 := fromRect[3] / toRect[3]
+				sx0 := fromRect[2] / anchorRect[2]
+				sy0 := fromRect[3] / anchorRect[3]
+				sx1 := destRect[2] / anchorRect[2]
+				sy1 := destRect[3] / anchorRect[3]
 				ct.flags |= transFlagScaleChanged
-				ct.trSX = mot.AddSpring(toUnitTransitionSpec(ct.spec, curSXVel), sx0, 1, nil)
-				ct.trSY = mot.AddSpring(toUnitTransitionSpec(ct.spec, curSYVel), sy0, 1, nil)
+				ct.trSX = mot.AddSpring(toUnitTransitionSpec(ct.spec, curSXVel), sx0, sx1, nil)
+				ct.trSY = mot.AddSpring(toUnitTransitionSpec(ct.spec, curSYVel), sy0, sy1, nil)
 			}
 			if radiusChanged {
 				ct.flags |= transFlagUseClip
-				ct.trClipW = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), toRect[2], toRect[2], nil)
-				ct.trClipH = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), toRect[3], toRect[3], nil)
-				ct.trClipR = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), fromR, toR, nil)
+				ct.trClipW = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), anchorRect[2], anchorRect[2], nil)
+				ct.trClipH = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), anchorRect[3], anchorRect[3], nil)
+				ct.trClipR = mot.AddSpring(toDIPTransitionSpec(ct.spec, 0), fromR, destR, nil)
 			}
 		}
 	}
@@ -665,8 +773,8 @@ func (v *View) startOrRetargetFlight(ct *coldTransition, fromRect [4]float32, fr
 		ct.trClipW.IsValid() || ct.trClipH.IsValid() ||
 		ct.trClipR.IsValid() || ct.trAlpha.IsValid()
 	if !hasAny {
-		ct.lastRect = toRect
-		ct.lastRadius = toR
+		ct.lastRect = anchorRect
+		ct.lastRadius = anchorR
 		ct.flags &^= transFlagActive | transFlagPromoted | transFlagUseClip | transFlagUniformScale | transFlagScaleChanged
 		if wasActive {
 			removeNodeIDFromSlice(&v.activeTransitionNodes, ct.node)
@@ -676,8 +784,8 @@ func (v *View) startOrRetargetFlight(ct *coldTransition, fromRect [4]float32, fr
 		return
 	}
 
-	ct.lastRect = toRect
-	ct.lastRadius = toR
+	ct.lastRect = anchorRect
+	ct.lastRadius = anchorR
 	ct.flags |= transFlagActive
 	ct.epoch++
 	v.activeTransitionNodes = appendUniqueNodeID(v.activeTransitionNodes, ct.node)
@@ -745,6 +853,44 @@ func (v *View) syncLayoutTransitions() {
 				ct.lastRadius = v.nodeUniformRadius(n)
 				ct.flags |= transFlagHasPrev
 			}
+			continue
+		}
+
+		if ct.flags&transFlagNeedExitFlight != 0 {
+			ct.flags &^= transFlagNeedExitFlight
+			v.startExitingSharedFlight(id, ct, mot)
+			continue
+		}
+		if ct.flags&transFlagNeedReenterFlight != 0 {
+			ct.flags &^= transFlagNeedReenterFlight
+			wx, wy := v.nodeWorldOrigin(id)
+			toRect := [4]float32{wx, wy, n.rect[2], n.rect[3]}
+			toR := v.nodeUniformRadius(n)
+			fromRect, fromR := toRect, toR
+			var vx, vy float32
+			srcID := v.findLiveSharedSource(id, ct.sharedKey)
+			if ct.flags&transFlagActive != 0 {
+				fromRect, fromR, vx, vy = v.currentTransitionVisualRect(ct, ct.lastRect, ct.lastRadius, mot)
+			} else if srcID != 0 {
+				srcNode := &v.nodes[srcID]
+				swx, swy := v.nodeWorldOrigin(srcID)
+				fromRect = [4]float32{swx, swy, srcNode.rect[2], srcNode.rect[3]}
+				fromR = v.nodeUniformRadius(srcNode)
+			}
+			if srcID != 0 {
+				if _, sl := v.sharedSlotFor(ct.sharedKey); sl != nil {
+					sl.hiddenSource = srcID
+				}
+				if srcCL := v.nodes[srcID].coldLayout; srcCL != 0 && v.coldLayouts[srcCL].transIdx != 0 {
+					srcCT := &v.coldTransitions[v.coldLayouts[srcCL].transIdx]
+					if srcCT.flags&transFlagHiddenSource == 0 {
+						srcCT.flags |= transFlagHiddenSource
+						v.markTransitionNodeAndParentDirty(srcID)
+					}
+				}
+			}
+			promote := ct.flags&transFlagNoPromote == 0
+			v.startOrRetargetFlight(ct, fromRect, fromR, toRect, toR, vx, vy, promote)
 			continue
 		}
 
@@ -920,10 +1066,23 @@ func (v *View) reclaimSettledTransitions() bool {
 			continue
 		}
 		v.releaseTransitionTracks(ct, mot)
-		ct.flags &^= transFlagActive | transFlagPromoted | transFlagUseClip | transFlagUniformScale | transFlagScaleChanged
-		if ct.flags&transFlagShared != 0 {
-			lx, ly := v.nodeTransitionOrigin(id, false)
-			ct.lastRect = [4]float32{lx, ly, n.rect[2], n.rect[3]}
+		if ct.flags&transFlagExiting != 0 {
+			// Exiting hero reached source card: unhide source and hide exiting hero
+			// smoothly without snapping hero back to its open full-screen frame.
+			if srcID := v.findLiveSharedSource(id, ct.sharedKey); srcID != 0 {
+				if _, sl := v.sharedSlotFor(ct.sharedKey); sl != nil && sl.hiddenSource == srcID {
+					sl.hiddenSource = 0
+				}
+				v.unhideSharedSource(srcID)
+			}
+			ct.flags |= transFlagHiddenSource
+			ct.flags &^= transFlagActive | transFlagPromoted | transFlagUseClip | transFlagUniformScale | transFlagScaleChanged
+		} else {
+			ct.flags &^= transFlagActive | transFlagPromoted | transFlagUseClip | transFlagUniformScale | transFlagScaleChanged
+			if ct.flags&transFlagShared != 0 {
+				lx, ly := v.nodeTransitionOrigin(id, false)
+				ct.lastRect = [4]float32{lx, ly, n.rect[2], n.rect[3]}
+			}
 		}
 		ct.epoch++
 		v.markTransitionNodeAndParentDirty(id)

@@ -147,6 +147,7 @@ func (v *View) setScopeExitingPresence(scID ScopeID, exiting bool) {
 			v.restoreExitingSubtreeCommit(ss.node)
 		}
 	}
+	v.onScopeExitingPresenceChanged(scID, exiting)
 }
 
 func (v *View) isNodeInExitingPresence(id NodeID) bool {

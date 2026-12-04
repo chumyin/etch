@@ -493,6 +493,8 @@ const (
 	transFlagUseClip
 	transFlagUniformScale
 	transFlagScaleChanged
+	transFlagNeedExitFlight
+	transFlagNeedReenterFlight
 )
 
 type coldTransition struct {
