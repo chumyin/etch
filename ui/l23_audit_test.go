@@ -416,6 +416,13 @@ func TestIMEAutoFocusableEmojiCompositionCancelAndSuppressReset(t *testing.T) {
 	if got := client.String(); got != "hi!" {
 		t.Fatalf("handled KeyLeft swallowed later TextInput: got %q, want 'hi!'", got)
 	}
+
+	// Handled KeyLeft WITHOUT KeyReleased must also not swallow subsequent standalone TextInput!
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: "?"})
+	if got := client.String(); got != "hi!?" {
+		t.Fatalf("handled KeyLeft without KeyReleased swallowed later TextInput: got %q, want 'hi!?'", got)
+	}
 }
 
 type focusedVirtList struct {

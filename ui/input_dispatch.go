@@ -392,7 +392,9 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 				}
 			})
 			if handled {
-				v.suppressNextTextInput = true
+				if keyMayProduceTextInput(ev) {
+					v.suppressNextTextInput = true
+				}
 				return input.OutcomeHandled
 			}
 		}
@@ -536,4 +538,29 @@ func (v *View) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
 		}
 	}
 	return false
+}
+
+// keyMayProduceTextInput reports whether a KeyPressed event might be followed by
+// a companion TextInput event for the same keystroke. Non-printable keys
+// (Backspace, Delete, arrows, Enter, Escape, shortcuts) never emit TextInput,
+// so marking them as suppressing would swallow a subsequent unrelated TextInput.
+func keyMayProduceTextInput(ev input.SurfaceEvent) bool {
+	if ev.Text != "" {
+		return true
+	}
+	if ev.Mods&(input.ModCtrl|input.ModSuper) != 0 {
+		return false
+	}
+	switch ev.Key {
+	case input.KeyUnknown,
+		input.KeySpace,
+		input.KeyMinus, input.KeyEqual,
+		input.KeyComma, input.KeyPeriod, input.KeySlash,
+		input.KeySemicolon, input.KeyQuote,
+		input.KeyBracketLeft, input.KeyBracketRight,
+		input.KeyBackslash, input.KeyBackquote:
+		return true
+	}
+	return (ev.Key >= input.Key0 && ev.Key <= input.Key9) ||
+		(ev.Key >= input.KeyA && ev.Key <= input.KeyZ)
 }

@@ -133,3 +133,36 @@ func TestTextEditStateReadOnly(t *testing.T) {
 		t.Fatalf("ReadOnly TextInput mutated to %q / %q", edit.Text(), val.Peek())
 	}
 }
+
+func TestTextInputBackspaceDoesNotSwallowNextTextInput(t *testing.T) {
+	val := ui.NewState("")
+	var fieldKey ui.NodeKey
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		fieldKey = kit.TextInput(c.KeyStr("field"), val, kit.TextInputOpts{}).
+			Size(ui.Px(200), ui.Px(30)).
+			Key()
+	}, uitest.TestViewOptions{Width: 240, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+	tv.View.Focus(fieldKey)
+
+	steps := []struct {
+		ev   input.SurfaceEvent
+		want string
+	}{
+		{input.SurfaceEvent{Kind: input.TextInput, Text: "a"}, "a"},
+		{input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyBackspace}, ""},
+		{input.SurfaceEvent{Kind: input.TextInput, Text: "b"}, "b"},
+		{input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyBackspace}, ""},
+		{input.SurfaceEvent{Kind: input.TextInput, Text: "c"}, "c"},
+	}
+	for i, s := range steps {
+		tv.SendEvent(s.ev)
+		if got := val.Peek(); got != s.want {
+			t.Fatalf("step %d (%+v): val = %q, want %q", i, s.ev, got, s.want)
+		}
+	}
+}
