@@ -10,8 +10,10 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/linux/xdg"
+	"github.com/ekesti/etch/sys/transfer"
 )
 
 type keySink struct {
@@ -415,5 +417,239 @@ func TestParseURIListNoDoubleUnescape(t *testing.T) {
 	want := []string{"/tmp/hello world.txt", "/tmp/100%20.txt"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseURIList = %q, want %q", got, want)
+	}
+}
+
+func TestTextInputContentTypeEnums(t *testing.T) {
+	for _, tc := range []struct {
+		p       driver.TextInputPurpose
+		hint    uint32
+		purpose uint32
+	}{
+		{driver.TextPurposeNormal, 0, 0},
+		{driver.TextPurposeNumber, 0, 3},
+		{driver.TextPurposeURL, 0, 5},
+		{driver.TextPurposeEmail, 0, 6},
+		{driver.TextPurposePassword, 0x40 | 0x80, 8},
+		{driver.TextPurposeMultiline, 0x200, 0},
+	} {
+		h, p := textInputContentType(tc.p)
+		if h != tc.hint || p != tc.purpose {
+			t.Errorf("purpose=%v: got (%#x, %d), want (%#x, %d)", tc.p, h, p, tc.hint, tc.purpose)
+		}
+	}
+}
+
+func TestKeyReleasedClearsText(t *testing.T) {
+	b, w, sink := newKeyTestFixture()
+	b.dispatchKeyEvent(w, 30, 'a', driver.KeyA, "a", true, false)
+	b.dispatchKeyEvent(w, 30, 'a', driver.KeyA, "a", false, false)
+	if len(sink.got) != 3 {
+		t.Fatalf("got %d events: %+v", len(sink.got), sink.got)
+	}
+	if sink.got[2].Kind != driver.KeyReleased || sink.got[2].Text != "" {
+		t.Fatalf("KeyReleased event = %+v, want empty Text", sink.got[2])
+	}
+}
+
+func TestPreciseScrollPhases(t *testing.T) {
+	b, w, sink := newKeyTestFixture()
+	send := func(dy float64, stopped bool) {
+		b.axisFrame = pointerAxisFrame{
+			hasAxis:   dy != 0,
+			dy:        dy,
+			hasSource: true,
+			source:    wlPointerAxisSourceFinger,
+			stopped:   stopped,
+		}
+		b.flushAxisFrame()
+	}
+	send(10, false)
+	send(12, false)
+	send(0, true)
+	send(5, false)
+
+	want := []driver.ScrollPhase{
+		driver.ScrollPhaseBegan,
+		driver.ScrollPhaseChanged,
+		driver.ScrollPhaseEnded,
+		driver.ScrollPhaseBegan,
+	}
+	if len(sink.got) != len(want) {
+		t.Fatalf("got %d scroll events, want %d: %+v", len(sink.got), len(want), sink.got)
+	}
+	for i, wp := range want {
+		if sink.got[i].ScrollPhase != wp {
+			t.Errorf("scroll[%d].ScrollPhase = %v, want %v", i, sink.got[i].ScrollPhase, wp)
+		}
+	}
+	_ = w
+}
+
+func TestXDGPositionerAnchorsAndResizeEdge(t *testing.T) {
+	f := driver.Flyout{Side: driver.SideTop, Align: driver.AlignEnd, Gap: 8}
+	ra, wa, dx, dy := f.Gravities()
+	if got := xdgPositionerAnchor(ra); got != 7 /* top_right */ {
+		t.Errorf("SideTop+AlignEnd anchor = %d, want 7 (top_right)", got)
+	}
+	if got := xdgPositionerAnchor(driver.Gravity{X: -wa.X, Y: -wa.Y}); got != 5 /* top_left */ {
+		t.Errorf("SideTop+AlignEnd gravity = %d, want 5 (top_left)", got)
+	}
+	if dx != 0 || dy != -8 {
+		t.Errorf("SideTop+AlignEnd offset = (%d,%d), want (0,-8)", dx, dy)
+	}
+
+	w := &window{
+		opts:        &driver.WindowOptions{Frameless: true},
+		xdgToplevel: 1,
+		resizable:   true,
+		width:       400,
+		height:      300,
+	}
+	if got := w.resizeEdgeAt(2, 2); got != xdgResizeEdgeTopLeft {
+		t.Errorf("top-left edge = %d, want %d", got, xdgResizeEdgeTopLeft)
+	}
+	if got := w.resizeEdgeAt(200, 150); got != xdgResizeEdgeNone {
+		t.Errorf("interior edge = %d, want 0", got)
+	}
+	if got := w.resizeEdgeAt(398, 298); got != xdgResizeEdgeBottomRight {
+		t.Errorf("bottom-right edge = %d, want %d", got, xdgResizeEdgeBottomRight)
+	}
+	w.tiled = true
+	if got := w.resizeEdgeAt(2, 2); got != xdgResizeEdgeNone {
+		t.Errorf("tiled window edge = %d, want 0", got)
+	}
+
+	ov := &windowButtonsOverlay{buttons: []string{"minimize", "maximize", "close"}}
+	if got := ov.buttonAt(0); got != -1 {
+		t.Errorf("buttonAt(0) = %d, want -1", got)
+	}
+	if got := ov.buttonAt(5.5); got != -1 {
+		t.Errorf("buttonAt(5.5) = %d, want -1", got)
+	}
+	if got := ov.buttonAt(10); got != 0 {
+		t.Errorf("buttonAt(10) = %d, want 0", got)
+	}
+	if got := ov.buttonAt(70); got != 2 {
+		t.Errorf("buttonAt(70) = %d, want 2", got)
+	}
+}
+
+func TestClipboardWatchGenEmptyWriteAndFileListFormat(t *testing.T) {
+	b := New().(*Backend)
+	c := newClipboard(b)
+
+	called := 0
+	stop1, _ := c.WatchChanges(func() { called += 1 })
+	stop2, _ := c.WatchChanges(func() { called += 10 })
+	stop1() // stale stop must not remove the second watcher
+	if c.watchFn == nil {
+		t.Fatal("stale stop1 cleared newer watchFn")
+	}
+	c.watchFn()
+	if called != 10 {
+		t.Fatalf("called = %d, want 10", called)
+	}
+	stop2()
+	if c.watchFn != nil {
+		t.Fatal("stop2 did not clear watchFn")
+	}
+
+	released := false
+	if err := c.WriteData(transfer.Data{}, false, func() { released = true }); err != nil {
+		t.Fatalf("empty WriteData: %v", err)
+	}
+	if !released {
+		t.Fatal("empty WriteData did not invoke released callback")
+	}
+
+	c.selection = &dataOffer{mimes: []string{"text/uri-list", string(driver.DragSessionFormat)}}
+	fmts := c.Formats()
+	hasURI, hasFile, hasSession := false, false, false
+	for _, f := range fmts {
+		if f == transfer.URIList {
+			hasURI = true
+		}
+		if f == transfer.FileList {
+			hasFile = true
+		}
+		if f == driver.DragSessionFormat {
+			hasSession = true
+		}
+	}
+	if !hasURI || !hasFile || hasSession {
+		t.Fatalf("Formats() = %v, want URIList+FileList without DragSessionFormat", fmts)
+	}
+}
+
+type fakeTextClient struct {
+	marked     string
+	markedSel  driver.TextRange
+	hasMark    bool
+	unmarked   int
+	replaced   []string
+	replaceRng []*driver.TextRange
+}
+
+func (f *fakeTextClient) TextForRange(r driver.TextRange) (string, driver.TextRange) { return "", r }
+func (f *fakeTextClient) Selection() driver.TextSelection                            { return driver.TextSelection{} }
+func (f *fakeTextClient) MarkedRange() (driver.TextRange, bool) {
+	if !f.hasMark {
+		return driver.TextRange{}, false
+	}
+	return driver.TextRange{Start: 0, End: driver.UTF16Len(f.marked)}, true
+}
+func (f *fakeTextClient) ReplaceText(r *driver.TextRange, s string) {
+	f.replaceRng = append(f.replaceRng, r)
+	f.replaced = append(f.replaced, s)
+	f.hasMark = false
+	f.marked = ""
+}
+func (f *fakeTextClient) SetMarkedText(_ *driver.TextRange, s string, sel driver.TextRange) {
+	f.marked = s
+	f.markedSel = sel
+	f.hasMark = s != ""
+}
+func (f *fakeTextClient) UnmarkText() {
+	f.unmarked++
+	f.hasMark = false
+}
+func (f *fakeTextClient) BoundsForRange(driver.TextRange) (geom.RectF, driver.TextRange, bool) {
+	return geom.RectF{}, driver.TextRange{}, false
+}
+func (f *fakeTextClient) IndexForPoint(float64, float64) (int, bool) { return 0, false }
+
+func TestTextInputClientTypingAndIME(t *testing.T) {
+	b, w, sink := newKeyTestFixture()
+	w.surface = 0x9999
+	b.windows[w.surface] = w
+	client := &fakeTextClient{}
+	w.textInputState = driver.TextInputState{Active: true, Client: client}
+
+	// Regular key press routes text through TextInputClient.ReplaceText instead of TextInput event.
+	b.dispatchKeyEvent(w, 30, 'a', driver.KeyA, "a", true, false)
+	if len(client.replaced) != 1 || client.replaced[0] != "a" {
+		t.Fatalf("typed client.replaced = %v, want [a]", client.replaced)
+	}
+	for _, ev := range sink.got {
+		if ev.Kind == driver.TextInput {
+			t.Fatalf("unexpected TextInput event when TextInputClient is active: %+v", ev)
+		}
+	}
+
+	// IME preedit + commit routes through SetMarkedText, End, and ReplaceText.
+	b.handleTextInputEvent(0 /* enter */, []uint64{uint64(w.surface)})
+	preeditCS := cstring("你好")
+	b.handleTextInputEvent(2 /* preedit_string */, []uint64{uint64(uintptr(unsafe.Pointer(&preeditCS[0]))), 3, 6})
+	b.handleTextInputEvent(5 /* done */, []uint64{1})
+	if !client.hasMark || client.marked != "你好" || client.markedSel != (driver.TextRange{Start: 1, End: 2}) {
+		t.Fatalf("marked = (%q, %+v, has=%v), want (你好, {1 2}, true)", client.marked, client.markedSel, client.hasMark)
+	}
+
+	commitCS := cstring("世界")
+	b.handleTextInputEvent(3 /* commit_string */, []uint64{uint64(uintptr(unsafe.Pointer(&commitCS[0])))})
+	b.handleTextInputEvent(5 /* done */, []uint64{2})
+	if client.unmarked != 1 || len(client.replaced) != 2 || client.replaced[1] != "世界" || client.replaceRng[1] == nil {
+		t.Fatalf("after commit: unmarked=%d replaced=%v rng=%+v", client.unmarked, client.replaced, client.replaceRng)
 	}
 }

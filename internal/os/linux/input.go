@@ -186,7 +186,11 @@ func (b *Backend) updateSeatDevices(caps uint32) {
 			wl.marshalDestroy(b.cursorShapeDev, 0)
 			b.cursorShapeDev = 0
 		}
-		wl.marshalDestroy(b.pointer, 1 /* release */)
+		if wl.proxyGetVersion(b.pointer) >= 3 {
+			wl.marshalDestroy(b.pointer, 1 /* release */)
+		} else {
+			wl.destroyProxy(b.pointer)
+		}
 		b.pointer = 0
 		b.pointerFocus = nil
 	}
@@ -196,7 +200,11 @@ func (b *Backend) updateSeatDevices(caps uint32) {
 		wl.listen(b.keyboard, b.handleKeyboardEvent)
 	} else if caps&wlSeatCapKeyboard == 0 && b.keyboard != 0 {
 		b.stopKeyRepeat()
-		wl.marshalDestroy(b.keyboard, 0 /* release */)
+		if wl.proxyGetVersion(b.keyboard) >= 3 {
+			wl.marshalDestroy(b.keyboard, 0 /* release */)
+		} else {
+			wl.destroyProxy(b.keyboard)
+		}
 		b.keyboard = 0
 		b.keyboardFocus = nil
 	}
@@ -205,7 +213,11 @@ func (b *Backend) updateSeatDevices(caps uint32) {
 		b.touch = wl.marshal(b.seat, 2 /* get_touch */, wl.ifaceTouch, wl.proxyGetVersion(b.seat), 0, 0)
 		wl.listen(b.touch, b.handleTouchEvent)
 	} else if caps&wlSeatCapTouch == 0 && b.touch != 0 {
-		wl.marshalDestroy(b.touch, 0 /* release */)
+		if wl.proxyGetVersion(b.touch) >= 3 {
+			wl.marshalDestroy(b.touch, 0 /* release */)
+		} else {
+			wl.destroyProxy(b.touch)
+		}
 		b.touch = 0
 	}
 }
@@ -276,7 +288,12 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 		w := b.windows[surf]
 		b.pointerFocus = w
 		if w != nil {
-			b.applyCursor(w.cursor)
+			w.resizeEdge = w.resizeEdgeAt(b.pointerX, b.pointerY)
+			if w.resizeEdge != xdgResizeEdgeNone {
+				b.applyCursor(resizeEdgeCursor(w.resizeEdge))
+			} else {
+				b.applyCursor(w.cursor)
+			}
 			w.send(driver.SurfaceEvent{
 				Kind:      driver.PointerMove,
 				X:         b.pointerX,
@@ -288,6 +305,7 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 			})
 		}
 	case 1: // leave(serial, surface)
+		b.axisFrame = pointerAxisFrame{}
 		if cs := b.chromePointer; cs != nil {
 			b.chromePointer = nil
 			b.pointerButtons = 0
@@ -297,6 +315,10 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 		w := b.pointerFocus
 		b.pointerFocus = nil
 		b.pointerButtons = 0
+		if w != nil {
+			w.scrolling = false
+			w.resizeEdge = xdgResizeEdgeNone
+		}
 		w.send(driver.SurfaceEvent{
 			Kind:      driver.PointerLeave,
 			Mods:      b.mods,
@@ -313,15 +335,25 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 			cs.onPointerMove(b.pointerX, b.pointerY)
 			return
 		}
-		b.pointerFocus.send(driver.SurfaceEvent{
-			Kind:      driver.PointerMove,
-			X:         b.pointerX,
-			Y:         b.pointerY,
-			Buttons:   b.pointerButtons,
-			Mods:      b.mods,
-			Pointer:   driver.PointerMouse,
-			Timestamp: driver.MonotonicNow(),
-		})
+		if w := b.pointerFocus; w != nil {
+			if edge := w.resizeEdgeAt(b.pointerX, b.pointerY); edge != w.resizeEdge {
+				w.resizeEdge = edge
+				if edge != xdgResizeEdgeNone {
+					b.applyCursor(resizeEdgeCursor(edge))
+				} else {
+					b.applyCursor(w.cursor)
+				}
+			}
+			w.send(driver.SurfaceEvent{
+				Kind:      driver.PointerMove,
+				X:         b.pointerX,
+				Y:         b.pointerY,
+				Buttons:   b.pointerButtons,
+				Mods:      b.mods,
+				Pointer:   driver.PointerMouse,
+				Timestamp: driver.MonotonicNow(),
+			})
+		}
 	case 3: // button(serial, time, button, state)
 		if len(args) < 4 {
 			return
@@ -375,6 +407,10 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 			Timestamp: driver.MonotonicNow(),
 		}
 		if pressed {
+			if btn == 0 && w.resizeEdge != xdgResizeEdgeNone {
+				w.startResize(w.resizeEdge)
+				return
+			}
 			clicks := b.clicks.Press(btn, b.pointerX, b.pointerY, ms, b.doubleClick())
 			if btn == 0 && w.send(driver.SurfaceEvent{
 				Kind: driver.DragRegionAt,
@@ -402,6 +438,9 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 			b.axisFrame.dy += val
 		} else {
 			b.axisFrame.dx += val
+		}
+		if b.pointer != 0 && b.wl.proxyGetVersion(b.pointer) < 5 {
+			b.flushAxisFrame()
 		}
 	case 5: // frame
 		b.flushAxisFrame()
@@ -457,15 +496,22 @@ func (b *Backend) flushAxisFrame() {
 	}
 	phase := driver.ScrollPhaseNone
 	if precise {
-		if af.stopped {
+		switch {
+		case af.stopped:
+			w.scrolling = false
 			phase = driver.ScrollPhaseEnded
-		} else {
+		case !w.scrolling:
+			w.scrolling = true
+			phase = driver.ScrollPhaseBegan
+		default:
 			phase = driver.ScrollPhaseChanged
 		}
+	} else {
+		w.scrolling = false
 	}
 	// Wayland wl_pointer.axis uses positive values for scroll down/right,
 	// matching Etch's PointerScroll convention directly.
-	w.h.SurfaceEvent(driver.SurfaceEvent{
+	w.send(driver.SurfaceEvent{
 		Kind:        driver.PointerScroll,
 		X:           b.pointerX,
 		Y:           b.pointerY,
@@ -509,13 +555,26 @@ func (b *Backend) handleKeyboardEvent(opcode uint32, args []uint64) {
 			return
 		}
 		b.chromeKeyboard = nil
-		b.keyboardFocus = b.windows[surf]
+		w := b.windows[surf]
+		b.keyboardFocus = w
+		if w != nil && w.xdgToplevel == 0 {
+			// Layer surfaces and popups have no xdg_toplevel.configure activated state.
+			w.setFocused(true)
+		}
 	case 2: // leave(serial, surface)
 		b.stopKeyRepeat()
+		prev := b.keyboardFocus
+		mods := b.mods
 		b.heldModSides = 0
 		b.mods = 0
 		b.chromeKeyboard = nil
 		b.keyboardFocus = nil
+		if prev != nil {
+			prev.held.LiftAll(mods, prev.send)
+			if prev.xdgToplevel == 0 {
+				prev.setFocused(false)
+			}
+		}
 	case 3: // key(serial, time, key, state)
 		if len(args) < 4 {
 			return
@@ -620,6 +679,13 @@ func (b *Backend) dispatchKeyEvent(w *window, evdevCode, sym uint32, key driver.
 		return
 	}
 
+	if pressed {
+		w.clientComposition.Reset()
+	}
+	evText := ""
+	if pressed {
+		evText = text
+	}
 	ev := driver.SurfaceEvent{
 		Kind:        kind,
 		Key:         key,
@@ -627,7 +693,7 @@ func (b *Backend) dispatchKeyEvent(w *window, evdevCode, sym uint32, key driver.
 		Code:        code,
 		Mods:        b.mods,
 		Repeat:      repeat,
-		Text:        text,
+		Text:        evText,
 		Timestamp:   ts,
 	}
 	if key == driver.KeyUnknown {
@@ -646,7 +712,7 @@ func (b *Backend) dispatchKeyEvent(w *window, evdevCode, sym uint32, key driver.
 	}
 
 	if out := w.send(ev); pressed && out != driver.OutcomeHandled && text != "" && b.mods&(driver.ModCtrl|driver.ModAlt|driver.ModSuper) == 0 {
-		w.send(driver.SurfaceEvent{Kind: driver.TextInput, Text: text, Timestamp: ts})
+		w.commitText(text)
 	}
 }
 
@@ -900,12 +966,16 @@ func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 			b.syncTextInput(w)
 		}
 	case 1: // leave(surface)
-		if b.imeComposing {
-			b.textInputFocus.send(driver.SurfaceEvent{
-				Kind:      driver.TextComposition,
-				Canceled:  true,
-				Timestamp: driver.MonotonicNow(),
-			})
+		if b.imeComposing && b.textInputFocus != nil {
+			if c := b.textInputFocus.textInputState.Client; c != nil {
+				b.textInputFocus.clientComposition.Cancel(c)
+			} else {
+				b.textInputFocus.send(driver.SurfaceEvent{
+					Kind:      driver.TextComposition,
+					Canceled:  true,
+					Timestamp: driver.MonotonicNow(),
+				})
+			}
 		}
 		b.textInputFocus = nil
 		b.imePending = imePending{}
@@ -948,17 +1018,17 @@ func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 		if pend.hasCommit && pend.commit != "" {
 			if b.imeComposing {
 				b.imeComposing = false
-				w.h.SurfaceEvent(driver.SurfaceEvent{
-					Kind:      driver.TextComposition,
-					Text:      "",
-					Timestamp: driver.MonotonicNow(),
-				})
+				if c := w.textInputState.Client; c != nil {
+					w.clientComposition.End(c)
+				} else {
+					w.send(driver.SurfaceEvent{
+						Kind:      driver.TextComposition,
+						Text:      "",
+						Timestamp: driver.MonotonicNow(),
+					})
+				}
 			}
-			w.h.SurfaceEvent(driver.SurfaceEvent{
-				Kind:      driver.TextInput,
-				Text:      pend.commit,
-				Timestamp: driver.MonotonicNow(),
-			})
+			w.commitText(pend.commit)
 		}
 		if pend.hasPreedit && pend.preedit != "" {
 			b.imeComposing = true
@@ -967,23 +1037,57 @@ func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 			if end < beg {
 				beg, end = end, beg
 			}
-			w.h.SurfaceEvent(driver.SurfaceEvent{
-				Kind:                driver.TextComposition,
-				Text:                pend.preedit,
-				Caret:               beg,
-				CompositionSelStart: beg,
-				CompositionSelEnd:   end,
-				Timestamp:           driver.MonotonicNow(),
-			})
+			if c := w.textInputState.Client; c != nil {
+				w.clientComposition.Reset()
+				runes := []rune(pend.preedit)
+				selStart := driver.UTF16Len(string(runes[:beg]))
+				selEnd := driver.UTF16Len(string(runes[:end]))
+				c.SetMarkedText(nil, pend.preedit, driver.TextRange{Start: selStart, End: selEnd})
+			} else {
+				w.send(driver.SurfaceEvent{
+					Kind:                driver.TextComposition,
+					Text:                pend.preedit,
+					Caret:               beg,
+					CompositionSelStart: beg,
+					CompositionSelEnd:   end,
+					Timestamp:           driver.MonotonicNow(),
+				})
+			}
 		} else if b.imeComposing {
 			b.imeComposing = false
-			w.h.SurfaceEvent(driver.SurfaceEvent{
-				Kind:      driver.TextComposition,
-				Text:      "",
-				Canceled:  !pend.hasCommit,
-				Timestamp: driver.MonotonicNow(),
-			})
+			if c := w.textInputState.Client; c != nil {
+				if pend.hasCommit {
+					w.clientComposition.End(c)
+				} else {
+					w.clientComposition.Cancel(c)
+				}
+			} else {
+				w.send(driver.SurfaceEvent{
+					Kind:      driver.TextComposition,
+					Text:      "",
+					Canceled:  !pend.hasCommit,
+					Timestamp: driver.MonotonicNow(),
+				})
+			}
 		}
+	}
+}
+
+func textInputContentType(p driver.TextInputPurpose) (hint, purpose uint32) {
+	// Standard zwp_text_input_v3 content_hint / content_purpose enums.
+	switch p {
+	case driver.TextPurposePassword:
+		return 0x40 | 0x80 /* hidden_text | sensitive_data */, 8 /* password */
+	case driver.TextPurposeEmail:
+		return 0, 6 // email
+	case driver.TextPurposeURL:
+		return 0, 5 // url
+	case driver.TextPurposeNumber:
+		return 0, 3 // number
+	case driver.TextPurposeMultiline:
+		return 0x200 /* multiline */, 0 // normal
+	default:
+		return 0, 0 // normal
 	}
 }
 
@@ -994,6 +1098,7 @@ func (b *Backend) syncTextInput(w *window) {
 	wl := b.wl
 	t := w.textInputState
 	if !t.Active || t.NoInputMethod {
+		b.imeComposing = false
 		wl.marshal(b.textInput, 2 /* disable */, 0, 1, 0)
 		wl.marshal(b.textInput, 7 /* commit */, 0, 1, 0)
 		wl.displayFlush(b.display)
@@ -1006,18 +1111,8 @@ func (b *Backend) syncTextInput(w *window) {
 			int32Arg(int32(anc)),
 		)
 	}
-	purpose := uint32(0)
-	switch t.Purpose {
-	case driver.TextPurposePassword:
-		purpose = 6 // password
-	case driver.TextPurposeEmail:
-		purpose = 10 // email
-	case driver.TextPurposeURL:
-		purpose = 9 // url
-	case driver.TextPurposeNumber:
-		purpose = 3 // number
-	}
-	wl.marshal(b.textInput, 5 /* set_content_type */, 0, 1, 0, 0, uint64(purpose))
+	hint, purpose := textInputContentType(t.Purpose)
+	wl.marshal(b.textInput, 5 /* set_content_type */, 0, 1, 0, uint64(hint), uint64(purpose))
 	wl.marshal(b.textInput, 6 /* set_cursor_rectangle */, 0, 1, 0,
 		int32Arg(int32(t.Caret.X)),
 		int32Arg(int32(t.Caret.Y)),

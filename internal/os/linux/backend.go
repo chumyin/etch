@@ -221,6 +221,9 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 		for _, w := range b.windows {
 			if w.controls != nil && !w.closed {
 				w.controls.render()
+				if ns == xdg.GnomeWMSettingsNS && key == "button-layout" && w.h != nil {
+					w.h.TitleBarChanged()
+				}
 			}
 		}
 		if b.h != nil {
@@ -473,7 +476,21 @@ func (b *Backend) Quit() {
 }
 
 func (b *Backend) cleanup() {
+	// Close child popups before their parent toplevel/layer surfaces so
+	// compositors never raise xdg_wm_base::not_the_topmost_popup or
+	// defunct_surfaces errors.
+	var popups, others []*window
 	for _, w := range b.windows {
+		if w.xdgPopup != 0 {
+			popups = append(popups, w)
+		} else {
+			others = append(others, w)
+		}
+	}
+	for _, w := range popups {
+		w.Close()
+	}
+	for _, w := range others {
 		w.Close()
 	}
 	b.traysMu.Lock()
@@ -485,6 +502,9 @@ func (b *Backend) cleanup() {
 	}
 	if b.clip != nil {
 		b.clip.Close()
+	}
+	if b.portal != nil {
+		b.portal.Close()
 	}
 	if b.atspi != nil {
 		b.atspi.Close()
@@ -500,6 +520,19 @@ func (b *Backend) cleanup() {
 		b.loop.close()
 	}
 	if b.display != 0 && b.wl != nil {
+		// Unregister all remaining global/seat/output listeners from wlHandlers
+		// before libwayland frees their proxies on disconnect.
+		for proxy, info := range b.outputs {
+			b.wl.unlisten(info.xdgOutput)
+			b.wl.unlisten(proxy)
+		}
+		clear(b.outputs)
+		for _, p := range []uintptr{
+			b.reg, b.xdgWmBase, b.seat, b.pointer, b.keyboard, b.touch,
+			b.textInput, b.dataDevice, b.dataControlDev,
+		} {
+			b.wl.unlisten(p)
+		}
 		b.wl.displayDisconnect(b.display)
 		b.display = 0
 	}
@@ -643,6 +676,9 @@ func (b *Backend) RemoveAllNotifications()      { b.notify.RemoveAll() }
 
 // WindowButtons implements driver.WindowButtonsBackend.
 func (b *Backend) WindowButtons() (leading, trailing []string) {
+	if isTilingDesktop() {
+		return nil, nil
+	}
 	start, end := b.portal.ButtonLayout()
 	split := func(s string) []string {
 		if s == "" {
@@ -679,9 +715,12 @@ func (b *Backend) WithActivationToken(token string, fn func()) {
 
 func (b *Backend) setProgress(state string, value float64) {
 	b.showingProg = state != "" && state != "none"
-	if value < 0 {
+	switch {
+	case state == "indeterminate":
+		value = 1
+	case value < 0:
 		value = 0
-	} else if value > 1 {
+	case value > 1:
 		value = 1
 	}
 	b.progress = value
@@ -796,8 +835,10 @@ func (d dialogs) ShowMessageBox(parent driver.Window, opts *driver.MessageBoxOpt
 
 type shell struct{ b *Backend }
 
-func (s shell) OpenExternal(url string) error                   { return xdg.OpenExternal(s.b.bus, url) }
-func (s shell) OpenPath(path string) error                      { return xdg.OpenPath(s.b.bus, path) }
+func (s shell) OpenExternal(url string) error {
+	return xdg.OpenExternal(s.b.bus, url, s.b.pendingToken)
+}
+func (s shell) OpenPath(path string) error                      { return xdg.OpenPath(s.b.bus, path, s.b.pendingToken) }
 func (s shell) ShowItemInFolder(path string)                    { xdg.ShowItemInFolder(s.b.bus, path, s.b.pendingToken) }
 func (shell) TrashItem(path string) error                       { return xdg.TrashItem(path) }
 func (shell) TrashItemResult(path string) (string, error)       { return xdg.TrashItemResult(path) }

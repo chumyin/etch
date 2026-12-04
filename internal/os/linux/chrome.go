@@ -217,29 +217,28 @@ func (c *bgraCanvas) drawLine(x0, y0, x1, y1 int, col color.NRGBA) {
 }
 
 // Adapter implementing image.Image / draw.Image so golang.org/x/image/font.Drawer
-// draws directly onto bgraCanvas.
+// draws directly onto premultiplied BGRA bgraCanvas without double-blending.
 type bgraDrawTarget struct{ c *bgraCanvas }
 
-func (t bgraDrawTarget) ColorModel() color.Model { return color.NRGBAModel }
+func (t bgraDrawTarget) ColorModel() color.Model { return color.RGBAModel }
 func (t bgraDrawTarget) Bounds() image.Rectangle { return image.Rect(0, 0, t.c.w, t.c.h) }
 func (t bgraDrawTarget) At(x, y int) color.Color {
 	if x < 0 || y < 0 || x >= t.c.w || y >= t.c.h {
-		return color.NRGBA{}
+		return color.RGBA{}
 	}
 	off := (y*t.c.w + x) * 4
-	return color.NRGBA{R: t.c.pix[off+2], G: t.c.pix[off+1], B: t.c.pix[off], A: t.c.pix[off+3]}
+	return color.RGBA{R: t.c.pix[off+2], G: t.c.pix[off+1], B: t.c.pix[off], A: t.c.pix[off+3]}
 }
 func (t bgraDrawTarget) Set(x, y int, col color.Color) {
-	r, g, b, a := col.RGBA()
-	if a == 0 {
+	if x < 0 || y < 0 || x >= t.c.w || y >= t.c.h {
 		return
 	}
-	// Convert premultiplied 16-bit RGBA back to NRGBA for blendPixel.
-	na := uint8(a >> 8)
-	nr := uint8((r * 255) / a)
-	ng := uint8((g * 255) / a)
-	nb := uint8((b * 255) / a)
-	t.c.blendPixel(x, y, color.NRGBA{R: nr, G: ng, B: nb, A: na})
+	r, g, b, a := col.RGBA()
+	off := (y*t.c.w + x) * 4
+	t.c.pix[off] = byte(b >> 8)
+	t.c.pix[off+1] = byte(g >> 8)
+	t.c.pix[off+2] = byte(r >> 8)
+	t.c.pix[off+3] = byte(a >> 8)
 }
 
 var (
@@ -429,7 +428,14 @@ func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Po
 		}
 	})
 
-	posObj := b.buildPositioner(driver.Flyout{Anchor: driver.Rect{X: ax, Y: ay, Width: 1, Height: 1}}, pm.width, pm.height)
+	align := driver.AlignStart
+	if m.RightToLeft {
+		align = driver.AlignEnd
+	}
+	posObj := b.buildPositioner(driver.Flyout{
+		Anchor: driver.Rect{X: ax, Y: ay, Width: 1, Height: 1},
+		Align:  align,
+	}, pm.width, pm.height)
 	pm.xdgPop = wl.marshal(pm.xdgSurf, 2 /* get_popup */, wl.ifaceXdgPopup, wl.proxyGetVersion(pm.xdgSurf), 0,
 		0, uint64(parent.xdgSurface), uint64(posObj),
 	)
@@ -443,6 +449,7 @@ func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Po
 		}
 	})
 
+	parent.held.LiftAll(b.mods, parent.send)
 	wl.marshal(pm.surface, 6 /* commit */, 0, wl.proxyGetVersion(pm.surface), 0)
 	wl.displayFlush(b.display)
 
@@ -450,7 +457,7 @@ func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Po
 	b.destroyChrome(pm.surface, pm, pm.shm, pm.xdgPop, pm.xdgSurf)
 
 	if pm.chosenID != 0 {
-		if parent.h != nil {
+		if !parent.closed && parent.h != nil {
 			parent.h.MenuItemClicked(pm.chosenID)
 		} else if b.h != nil {
 			b.h.MenuItemClicked(pm.chosenID)
@@ -628,11 +635,23 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 
 	face := chromeFace()
 
+	// Ensure dialog is wide enough to hold all buttons without overflowing left.
+	btnWidths := make([]int, len(buttons))
+	totalBtnW := 40
+	for i, lbl := range buttons {
+		btnWidths[i] = max(measureText(face, lbl)+28, 76)
+		totalBtnW += btnWidths[i]
+		if i > 0 {
+			totalBtnW += 10
+		}
+	}
+	mb.width = max(mb.width, totalBtnW)
+
 	// Layout buttons right-aligned along bottom bar.
 	bx := mb.width - 20
 	by := mb.height - 48
 	for i := len(buttons) - 1; i >= 0; i-- {
-		bw := max(measureText(face, buttons[i])+28, 76)
+		bw := btnWidths[i]
 		bx -= bw
 		mb.buttons = append(mb.buttons, msgBoxButton{
 			idx:         i,
@@ -803,7 +822,7 @@ func (mb *messageBox) onKey(key driver.Key, pressed bool) {
 		mb.response = mb.opts.CancelID
 		mb.done = true
 	case driver.KeyEnter:
-		if mb.opts.DefaultID >= 0 {
+		if mb.opts.DefaultID >= 0 && mb.opts.DefaultID < len(mb.buttons) {
 			mb.response = mb.opts.DefaultID
 		} else {
 			mb.response = 0
@@ -913,8 +932,23 @@ func (ov *windowButtonsOverlay) reposition() {
 	ov.w.b.wl.marshal(ov.subsurface, 1 /* set_position */, 0, 1, 0, int32Arg(int32(x)), 0)
 }
 
-func (ov *windowButtonsOverlay) render() {
+func (ov *windowButtonsOverlay) setVisible(visible bool) {
 	if ov == nil || ov.surface == 0 {
+		return
+	}
+	if visible {
+		ov.render()
+		return
+	}
+	wl := ov.w.b.wl
+	ver := wl.proxyGetVersion(ov.surface)
+	wl.marshal(ov.surface, 1 /* WL_SURFACE_ATTACH */, 0, ver, 0, 0, 0, 0)
+	wl.marshal(ov.surface, 6 /* WL_SURFACE_COMMIT */, 0, ver, 0)
+	wl.displayFlush(ov.w.b.display)
+}
+
+func (ov *windowButtonsOverlay) render() {
+	if ov == nil || ov.surface == 0 || ov.w.fullscreen {
 		return
 	}
 	dark := theme{ov.w.b}.IsDark()
@@ -964,11 +998,19 @@ func (ov *windowButtonsOverlay) destroy() {
 	ov.surface = 0
 }
 
-func (ov *windowButtonsOverlay) onPointerMove(x, _ float64) {
+func (ov *windowButtonsOverlay) buttonAt(x float64) int {
+	if x < 6 {
+		return -1
+	}
 	idx := int(x-6) / 30
 	if idx < 0 || idx >= len(ov.buttons) {
-		idx = -1
+		return -1
 	}
+	return idx
+}
+
+func (ov *windowButtonsOverlay) onPointerMove(x, _ float64) {
+	idx := ov.buttonAt(x)
 	if idx != ov.hoverIdx {
 		ov.hoverIdx = idx
 		ov.render()
@@ -986,8 +1028,8 @@ func (ov *windowButtonsOverlay) onPointerButton(btn int, pressed bool, x, _ floa
 	if btn != 0 || pressed {
 		return
 	}
-	idx := int(x-6) / 30
-	if idx < 0 || idx >= len(ov.buttons) {
+	idx := ov.buttonAt(x)
+	if idx < 0 {
 		return
 	}
 	switch ov.buttons[idx] {

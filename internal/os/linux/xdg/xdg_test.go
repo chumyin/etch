@@ -201,16 +201,17 @@ func TestDesktopEntryAndExecParsing(t *testing.T) {
 	raw := []byte(`[Desktop Entry]
 Type=Application
 Name=My App
-Exec=/usr/bin/my-app --flag "arg with spaces" %U
+Path=/var/tmp
+Exec=/usr/bin/my-app --flag --url=%u "arg with spaces" %%literal %U
 Icon=my-app
 MimeType=text/plain;x-scheme-handler/myapp;
 `)
 	e := parseDesktopEntry("my-app.desktop", "/usr/share/applications/my-app.desktop", raw)
-	if e.Name != "My App" || e.Icon != "my-app" || len(e.MimeTypes) != 2 {
+	if e.Name != "My App" || e.Icon != "my-app" || e.WorkingDir != "/var/tmp" || len(e.MimeTypes) != 2 {
 		t.Fatalf("unexpected desktop entry: %+v", e)
 	}
 	args := parseDesktopExec(e.Exec)
-	want := []string{"/usr/bin/my-app", "--flag", "arg with spaces"}
+	want := []string{"/usr/bin/my-app", "--flag", "--url=", "arg with spaces", "%literal"}
 	if !slices.Equal(args, want) {
 		t.Fatalf("parseDesktopExec = %q, want %q", args, want)
 	}
@@ -595,4 +596,16 @@ func TestPowerKeepAwakeNeverNil(t *testing.T) {
 		t.Fatal("KeepAwake returned nil release function")
 	}
 	rel() // must not panic
+}
+
+func TestDesktopEntryIDIgnoresForeignPIDAndOpenPathMissingFails(t *testing.T) {
+	t.Setenv("GIO_LAUNCHED_DESKTOP_FILE", "/usr/share/applications/kitty.desktop")
+	t.Setenv("GIO_LAUNCHED_DESKTOP_FILE_PID", "1") // not our PID
+	t.Setenv("BAMF_DESKTOP_FILE_HINT", "")
+	if got := DesktopEntryID(); got == "kitty.desktop" {
+		t.Fatalf("DesktopEntryID inherited foreign process desktop file: %q", got)
+	}
+	if err := OpenPath(nil, "/nonexistent/etch-test-file-12345", ""); err == nil {
+		t.Fatal("OpenPath on nonexistent path returned nil error")
+	}
 }

@@ -230,7 +230,8 @@ func (s *Secrets) Secret(service, account string) ([]byte, error) {
 		).Store(&payload); err != nil {
 			return classifySecretErr(err)
 		}
-		out = append([]byte(nil), payload.Value...)
+		out = make([]byte, len(payload.Value))
+		copy(out, payload.Value)
 		return nil
 	})
 	if err != nil {

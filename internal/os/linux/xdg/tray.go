@@ -205,7 +205,7 @@ func NewTray(
 			return
 		}
 		if newOwner, ok := sig.Body[2].(string); ok && newOwner != "" {
-			t.registerWithWatcher()
+			go t.registerWithWatcher()
 		}
 	})
 
@@ -379,11 +379,15 @@ func (t *Tray) SetTitle(title string) {
 		return
 	}
 	t.title = title
+	noTip := t.tooltip == ""
 	conn := t.conn
 	t.mu.Unlock()
 
 	if conn != nil {
 		_ = conn.Emit(sniObjectPath, sniIface+".NewTitle")
+		if noTip {
+			_ = conn.Emit(sniObjectPath, sniIface+".NewToolTip")
+		}
 	}
 }
 
@@ -439,11 +443,17 @@ func (t *Tray) UpdateItem(item *driver.MenuItem) {
 		t.mu.Unlock()
 		return
 	}
+	type removedProp struct {
+		ID    int32
+		Names []string
+	}
 	var updated []dbusMenuGroupProp
+	var removed []removedProp
 	for _, node := range t.menuNodes {
 		if node.itemID != item.ID {
 			continue
 		}
+		var rem []string
 		node.props["visible"] = dbus.MakeVariant(item.Visible)
 		node.props["enabled"] = dbus.MakeVariant(item.Enabled)
 		if item.Type != driver.MenuItemSeparator {
@@ -453,12 +463,24 @@ func (t *Tray) UpdateItem(item *driver.MenuItem) {
 			}
 			if item.Icon != nil && len(item.Icon.PNG) > 0 {
 				node.props["icon-data"] = dbus.MakeVariant(item.Icon.PNG)
+			} else if _, had := node.props["icon-data"]; had {
+				delete(node.props, "icon-data")
+				rem = append(rem, "icon-data")
+			}
+			if parts := formatDBusMenuShortcut(item.Accelerator); len(parts) > 0 {
+				node.props["shortcut"] = dbus.MakeVariant([][]string{parts})
+			} else if _, had := node.props["shortcut"]; had {
+				delete(node.props, "shortcut")
+				rem = append(rem, "shortcut")
 			}
 		}
 		updated = append(updated, dbusMenuGroupProp{
 			ID:    node.dbusID,
 			Props: filterMenuProps(node.props, nil),
 		})
+		if len(rem) > 0 {
+			removed = append(removed, removedProp{ID: node.dbusID, Names: rem})
+		}
 	}
 	conn := t.conn
 	if len(updated) > 0 {
@@ -467,11 +489,10 @@ func (t *Tray) UpdateItem(item *driver.MenuItem) {
 	t.mu.Unlock()
 
 	if conn != nil && len(updated) > 0 {
-		type removedProp struct {
-			ID    int32
-			Names []string
+		if removed == nil {
+			removed = []removedProp{}
 		}
-		_ = conn.Emit(dbusMenuObjectPath, dbusMenuIface+".ItemsPropertiesUpdated", updated, []removedProp{})
+		_ = conn.Emit(dbusMenuObjectPath, dbusMenuIface+".ItemsPropertiesUpdated", updated, removed)
 	}
 }
 
@@ -781,11 +802,17 @@ func (t *Tray) menuEvent(id int32, eventID string, data dbus.Variant, timestamp 
 	t.mu.Lock()
 	node, ok := t.menuNodes[id]
 	var itemID int
+	enabled := true
 	if ok {
 		itemID = node.itemID
+		if v, exists := node.props["enabled"]; exists {
+			if en, isBool := toBool(v); isBool {
+				enabled = en
+			}
+		}
 	}
 	t.mu.Unlock()
-	if ok && itemID != 0 && t.onMenuClick != nil {
+	if ok && enabled && itemID != 0 && t.onMenuClick != nil {
 		t.runMain(func() { t.onMenuClick(itemID) })
 	}
 	return nil

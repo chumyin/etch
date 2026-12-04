@@ -187,6 +187,11 @@ func (a *ATSPI) connect() error {
 	}
 
 	a.mu.Lock()
+	if a.conn != nil {
+		a.mu.Unlock()
+		_ = conn.Close()
+		return nil
+	}
 	a.conn = conn
 	a.busName = busName
 	a.mu.Unlock()
@@ -433,6 +438,7 @@ func (a *ATSPI) exportRoot(conn *dbus.Conn) error {
 	if err := conn.ExportSubtreeWithMap(node, map[string]string{
 		"Get":    "PropGet",
 		"GetAll": "PropGetAll",
+		"Set":    "PropSet",
 	}, dbus.ObjectPath(atspiPrefix), "org.freedesktop.DBus.Properties"); err != nil {
 		return err
 	}
@@ -684,6 +690,30 @@ func (s *atspiSubtree) PropGet(msg dbus.Message, iface, prop string) (dbus.Varia
 	return v, nil
 }
 
+func (s *atspiSubtree) PropSet(msg dbus.Message, iface, prop string, val dbus.Variant) *dbus.Error {
+	if iface == atspiValueIface && prop == "CurrentValue" {
+		if f, ok := toFloat64(val); ok {
+			s.a.mu.RLock()
+			_, n, _, found := s.lookup(msg)
+			var now float64
+			if found && n != nil {
+				now = n.Now
+			}
+			s.a.mu.RUnlock()
+			if found && n != nil {
+				switch {
+				case f > now:
+					s.dispatchAction(msg, driver.AccessIncrement)
+				case f < now:
+					s.dispatchAction(msg, driver.AccessDecrement)
+				}
+			}
+			return nil
+		}
+	}
+	return dbus.MakeFailedError(fmt.Errorf("property %s.%s is read-only", iface, prop))
+}
+
 func (s *atspiSubtree) PropGetAll(msg dbus.Message, iface string) (map[string]dbus.Variant, *dbus.Error) {
 	s.a.mu.RLock()
 	defer s.a.mu.RUnlock()
@@ -720,7 +750,7 @@ func (s *atspiSubtree) PropGetAll(msg dbus.Message, iface string) (map[string]db
 	}
 	if iface == "" || iface == atspiTextIface {
 		props["CharacterCount"] = dbus.MakeVariant(int32(utf8.RuneCountInString(n.Value)))
-		props["CaretOffset"] = dbus.MakeVariant(int32(0))
+		props["CaretOffset"] = dbus.MakeVariant(int32(n.SelEnd))
 	}
 	if iface == "" || iface == atspiValueIface {
 		props["CurrentValue"] = dbus.MakeVariant(n.Now)
@@ -844,7 +874,15 @@ func (s *atspiSubtree) GetCharacterCount(msg dbus.Message) (int32, *dbus.Error) 
 	return int32(utf8.RuneCountInString(n.Value)), nil
 }
 
-func (*atspiSubtree) GetCaretOffset(msg dbus.Message) (int32, *dbus.Error) { return 0, nil }
+func (s *atspiSubtree) GetCaretOffset(msg dbus.Message) (int32, *dbus.Error) {
+	s.a.mu.RLock()
+	defer s.a.mu.RUnlock()
+	_, n, _, ok := s.lookup(msg)
+	if !ok || n == nil {
+		return 0, nil
+	}
+	return int32(n.SelEnd), nil
+}
 func (*atspiSubtree) SetCaretOffset(msg dbus.Message, off int32) (bool, *dbus.Error) {
 	return false, nil
 }
@@ -994,14 +1032,54 @@ func atspiRoleName(role uint32) string {
 		return "label"
 	case atspiRoleLink:
 		return "link"
+	case atspiRoleImage:
+		return "image"
 	case atspiRoleSlider:
 		return "slider"
+	case atspiRoleSpinButton:
+		return "spin button"
 	case atspiRoleProgressBar:
 		return "progress bar"
+	case atspiRoleComboBox:
+		return "combo box"
 	case atspiRoleList:
 		return "list"
 	case atspiRoleListItem:
 		return "list item"
+	case atspiRoleScrollPane:
+		return "scroll pane"
+	case atspiRoleSplitPane:
+		return "split pane"
+	case atspiRoleStatusBar:
+		return "status bar"
+	case atspiRoleTabList:
+		return "page tab list"
+	case atspiRoleTab:
+		return "page tab"
+	case atspiRoleTable:
+		return "table"
+	case atspiRoleTableRow:
+		return "table row"
+	case atspiRoleTableCell:
+		return "table cell"
+	case atspiRoleColumnHeader:
+		return "column header"
+	case atspiRoleTree:
+		return "tree"
+	case atspiRoleTreeItem:
+		return "tree item"
+	case atspiRoleMenuBar:
+		return "menu bar"
+	case atspiRoleMenu:
+		return "menu"
+	case atspiRolePopupMenu:
+		return "popup menu"
+	case atspiRoleMenuItem:
+		return "menu item"
+	case atspiRoleToolBar:
+		return "tool bar"
+	case atspiRoleToolTip:
+		return "tool tip"
 	case atspiRoleDialog:
 		return "dialog"
 	case atspiRoleAlert:

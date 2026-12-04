@@ -32,6 +32,7 @@ type desktopEntry struct {
 	Type       string
 	Name       string
 	Exec       string
+	WorkingDir string
 	Icon       string
 	TryExec    string
 	NoDisplay  bool
@@ -84,6 +85,8 @@ func parseDesktopEntry(id, path string, data []byte) desktopEntry {
 			}
 		case k == "Exec":
 			e.Exec = v
+		case k == "Path":
+			e.WorkingDir = v
 		case k == "Icon":
 			e.Icon = v
 		case k == "TryExec":
@@ -217,6 +220,10 @@ func allDesktopEntries() []desktopEntry {
 	var entries []desktopEntry
 	for _, base := range xdgDataDirs() {
 		appDir := filepath.Join(base, "applications")
+		// Resolve top-level symlinks (common on NixOS/Flatpak) so WalkDir descends.
+		if resolved, err := filepath.EvalSymlinks(appDir); err == nil {
+			appDir = resolved
+		}
 		_ = filepath.WalkDir(appDir, func(path string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".desktop") {
 				return nil
@@ -257,23 +264,43 @@ func Applications() ([]driver.Application, error) {
 	return out, nil
 }
 
+func stripDesktopFieldCodes(s string) string {
+	if !strings.ContainsRune(s, '%') {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+1 < len(s) {
+			next := s[i+1]
+			if next == '%' {
+				out.WriteByte('%')
+				i++
+				continue
+			}
+			// Drop standard/deprecated Desktop Entry Exec field codes.
+			if strings.IndexByte("fFuUdDnNickvm", next) >= 0 {
+				i++
+				continue
+			}
+		}
+		out.WriteByte(s[i])
+	}
+	return out.String()
+}
+
 func parseDesktopExec(execLine string) []string {
 	var args []string
 	var cur strings.Builder
 	inQuote := false
 	escaped := false
 	flush := func() {
-		if cur.Len() > 0 {
-			s := cur.String()
-			cur.Reset()
-			// Strip standalone field codes.
-			if len(s) == 2 && s[0] == '%' {
-				if s == "%%" {
-					args = append(args, "%")
-				}
-				return
-			}
-			s = strings.ReplaceAll(s, "%%", "%")
+		if cur.Len() == 0 {
+			return
+		}
+		s := stripDesktopFieldCodes(cur.String())
+		cur.Reset()
+		if s != "" {
 			args = append(args, s)
 		}
 	}
@@ -302,9 +329,12 @@ func parseDesktopExec(execLine string) []string {
 	return args
 }
 
-func startDetached(name string, args []string, extraEnv ...string) error {
+func startDetached(name string, args []string, dir string, extraEnv ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if dir != "" {
+		cmd.Dir = dir
+	}
 	if len(extraEnv) > 0 {
 		cmd.Env = append(os.Environ(), extraEnv...)
 	}
@@ -326,45 +356,71 @@ func OpenApplication(path, activationToken string) error {
 		return fmt.Errorf("etch: empty Exec in %q", path)
 	}
 	if activationToken != "" {
-		return startDetached(args[0], args[1:], "XDG_ACTIVATION_TOKEN="+activationToken)
+		return startDetached(args[0], args[1:], e.WorkingDir, "XDG_ACTIVATION_TOKEN="+activationToken)
 	}
-	return startDetached(args[0], args[1:])
+	return startDetached(args[0], args[1:], e.WorkingDir)
+}
+
+func openURIOptions(activationToken string) map[string]dbus.Variant {
+	opts := map[string]dbus.Variant{}
+	if activationToken != "" {
+		opts["activation_token"] = dbus.MakeVariant(activationToken)
+	}
+	return opts
 }
 
 // OpenExternal opens a URL via the OpenURI portal, falling back to xdg-open.
-func OpenExternal(bus *Bus, rawURL string) error {
-	if conn, err := bus.Session(); err == nil {
-		var handle dbus.ObjectPath
-		err = conn.Object(PortalDest, PortalPath).Call(
-			OpenURIPortalIface+".OpenURI", 0, "", rawURL, map[string]dbus.Variant{},
-		).Store(&handle)
-		if err == nil {
-			return nil
-		}
-	}
-	return startDetached("xdg-open", []string{rawURL})
-}
-
-// OpenPath opens a local file or directory via the OpenURI portal (FD passing),
-// falling back to xdg-open.
-func OpenPath(bus *Bus, path string) error {
-	if f, err := os.Open(path); err == nil {
-		defer func() { _ = f.Close() }()
+func OpenExternal(bus *Bus, rawURL, activationToken string) error {
+	if bus != nil {
 		if conn, err := bus.Session(); err == nil {
-			method := OpenURIPortalIface + ".OpenFile"
-			if st, serr := f.Stat(); serr == nil && st.IsDir() {
-				method = OpenURIPortalIface + ".OpenDirectory"
-			}
 			var handle dbus.ObjectPath
 			err = conn.Object(PortalDest, PortalPath).Call(
-				method, 0, "", dbus.UnixFD(f.Fd()), map[string]dbus.Variant{},
+				OpenURIPortalIface+".OpenURI", 0, "", rawURL, openURIOptions(activationToken),
 			).Store(&handle)
 			if err == nil {
 				return nil
 			}
 		}
 	}
-	return startDetached("xdg-open", []string{path})
+	if activationToken != "" {
+		return startDetached("xdg-open", []string{rawURL}, "", "XDG_ACTIVATION_TOKEN="+activationToken)
+	}
+	return startDetached("xdg-open", []string{rawURL}, "")
+}
+
+// OpenPath opens a local file or directory via the OpenURI portal (FD passing),
+// falling back to xdg-open.
+func OpenPath(bus *Bus, path, activationToken string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	st, serr := f.Stat()
+	if bus != nil {
+		if conn, cerr := bus.Session(); cerr == nil {
+			method := OpenURIPortalIface + ".OpenFile"
+			if serr == nil && st.IsDir() {
+				method = OpenURIPortalIface + ".OpenDirectory"
+			}
+			var handle dbus.ObjectPath
+			perr := conn.Object(PortalDest, PortalPath).Call(
+				method, 0, "", dbus.UnixFD(f.Fd()), openURIOptions(activationToken),
+			).Store(&handle)
+			_ = f.Close()
+			if perr == nil {
+				return nil
+			}
+			if activationToken != "" {
+				return startDetached("xdg-open", []string{path}, "", "XDG_ACTIVATION_TOKEN="+activationToken)
+			}
+			return startDetached("xdg-open", []string{path}, "")
+		}
+	}
+	_ = f.Close()
+	if activationToken != "" {
+		return startDetached("xdg-open", []string{path}, "", "XDG_ACTIVATION_TOKEN="+activationToken)
+	}
+	return startDetached("xdg-open", []string{path}, "")
 }
 
 func fileURI(path string) string {
@@ -388,7 +444,7 @@ func ShowItemInFolder(bus *Bus, path, activationToken string) {
 			return
 		}
 	}
-	_ = OpenPath(bus, filepath.Dir(path))
+	_ = OpenPath(bus, filepath.Dir(path), activationToken)
 }
 
 // DefaultApp resolves the default desktop application for a URL or local path

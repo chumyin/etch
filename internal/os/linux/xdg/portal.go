@@ -422,10 +422,12 @@ func (p *Portal) CallRequest(
 	p.mu.Lock()
 	p.nextToken++
 	token := "etch" + strconv.Itoa(p.nextToken)
-	names := conn.Names()
 	sender := ""
-	if len(names) > 0 {
-		sender = strings.ReplaceAll(strings.TrimPrefix(names[0], ":"), ".", "_")
+	for _, n := range conn.Names() {
+		if strings.HasPrefix(n, ":") {
+			sender = strings.ReplaceAll(strings.TrimPrefix(n, ":"), ".", "_")
+			break
+		}
 	}
 	expectedPath := dbus.ObjectPath(string(PortalPath) + "/request/" + sender + "/" + token)
 	p.requests[expectedPath] = done
@@ -473,6 +475,31 @@ func (p *Portal) CloseRequest(handle dbus.ObjectPath) {
 	p.mu.Unlock()
 	if conn, err := p.bus.Session(); err == nil {
 		_ = conn.Object(PortalDest, handle).Call(PortalRequestIface+".Close", 0).Err
+	}
+}
+
+// Close cancels any open portal requests (invoking their response handlers as
+// canceled so awaiting callers unblock) and closes any active GlobalShortcuts
+// session.
+func (p *Portal) Close() {
+	p.mu.Lock()
+	pending := p.requests
+	p.requests = map[dbus.ObjectPath]func(uint32, map[string]dbus.Variant){}
+	sess := p.shortcuts.session
+	p.shortcuts.session = ""
+	p.mu.Unlock()
+
+	conn, connErr := p.bus.Session()
+	for handle, done := range pending {
+		if connErr == nil {
+			_ = conn.Object(PortalDest, handle).Call(PortalRequestIface+".Close", 0).Err
+		}
+		if done != nil {
+			done(1 /* canceled */, nil)
+		}
+	}
+	if sess != "" && connErr == nil {
+		_ = conn.Object(PortalDest, sess).Call(PortalSessionIface+".Close", 0).Err
 	}
 }
 
@@ -579,8 +606,7 @@ func openDialogOptions(parentHandle string, opts *driver.OpenDialogOptions) map[
 	if opts.Multiple {
 		options["multiple"] = dbus.MakeVariant(true)
 	}
-	isDir := opts.OpenDirectories && !opts.OpenFiles
-	if isDir {
+	if opts.OpenDirectories {
 		options["directory"] = dbus.MakeVariant(true)
 	} else if f := buildPortalFilters(opts.Filters); len(f) > 0 {
 		options["filters"] = dbus.MakeVariant(f)
@@ -618,29 +644,40 @@ func (p *Portal) ShowOpenDialog(
 	opts *driver.OpenDialogOptions,
 	cb func(paths []string, err error),
 ) (cancel func()) {
+	if opts == nil {
+		opts = &driver.OpenDialogOptions{}
+	}
+	tx := driver.CurrentTexts()
 	title := opts.Title
 	if title == "" {
-		if opts.OpenDirectories && !opts.OpenFiles {
-			title = "Select Folder"
+		if opts.OpenDirectories {
+			title = tx.SelectFolder
 		} else {
-			title = "Open"
+			title = tx.Open
 		}
 	}
 	options := openDialogOptions(parentHandle, opts)
 
+	var once sync.Once
+	finish := func(paths []string, err error) {
+		once.Do(func() { cb(paths, err) })
+	}
 	handle, err := p.CallRequest(FileChooserPortalIface, "OpenFile", []any{parentHandle, title}, options,
 		func(code uint32, results map[string]dbus.Variant) {
 			if code != 0 {
-				cb(nil, nil)
+				finish(nil, nil)
 				return
 			}
-			cb(decodeFileURIs(results), nil)
+			finish(decodeFileURIs(results), nil)
 		})
 	if err != nil {
-		cb(nil, fmt.Errorf("etch: file chooser portal: %w", err))
+		finish(nil, fmt.Errorf("etch: file chooser portal: %w", err))
 		return nil
 	}
-	return func() { p.CloseRequest(handle) }
+	return func() {
+		p.CloseRequest(handle)
+		finish(nil, nil)
+	}
 }
 
 // ShowSaveDialog opens a native desktop save dialog via XDG FileChooser Portal.
@@ -649,29 +686,39 @@ func (p *Portal) ShowSaveDialog(
 	opts *driver.SaveDialogOptions,
 	cb func(path string, err error),
 ) (cancel func()) {
+	if opts == nil {
+		opts = &driver.SaveDialogOptions{}
+	}
 	title := opts.Title
 	if title == "" {
-		title = "Save"
+		title = driver.CurrentTexts().Save
 	}
 	options := saveDialogOptions(parentHandle, opts)
 
+	var once sync.Once
+	finish := func(path string, err error) {
+		once.Do(func() { cb(path, err) })
+	}
 	handle, err := p.CallRequest(FileChooserPortalIface, "SaveFile", []any{parentHandle, title}, options,
 		func(code uint32, results map[string]dbus.Variant) {
 			if code != 0 {
-				cb("", nil)
+				finish("", nil)
 				return
 			}
 			if paths := decodeFileURIs(results); len(paths) > 0 {
-				cb(paths[0], nil)
+				finish(paths[0], nil)
 				return
 			}
-			cb("", nil)
+			finish("", nil)
 		})
 	if err != nil {
-		cb("", fmt.Errorf("etch: save dialog portal: %w", err))
+		finish("", fmt.Errorf("etch: save dialog portal: %w", err))
 		return nil
 	}
-	return func() { p.CloseRequest(handle) }
+	return func() {
+		p.CloseRequest(handle)
+		finish("", nil)
+	}
 }
 
 // --- GlobalShortcuts Portal ---

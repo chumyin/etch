@@ -21,6 +21,7 @@ const (
 
 type eventLoop struct {
 	epfd     int
+	wakeMu   sync.Mutex
 	wakefd   int
 	repeatfd int
 	framefd  int
@@ -103,10 +104,12 @@ func (l *eventLoop) close() {
 		_ = unix.Close(l.repeatfd)
 		l.repeatfd = -1
 	}
+	l.wakeMu.Lock()
 	if l.wakefd >= 0 {
 		_ = unix.Close(l.wakefd)
 		l.wakefd = -1
 	}
+	l.wakeMu.Unlock()
 	if l.epfd >= 0 {
 		_ = unix.Close(l.epfd)
 		l.epfd = -1
@@ -114,16 +117,24 @@ func (l *eventLoop) close() {
 }
 
 func (l *eventLoop) wake() {
-	if l == nil || l.wakefd < 0 {
+	if l == nil {
 		return
 	}
-	var one uint64 = 1
-	_, _ = unix.Write(l.wakefd, unsafe.Slice((*byte)(unsafe.Pointer(&one)), 8))
+	l.wakeMu.Lock()
+	if l.wakefd >= 0 {
+		var one uint64 = 1
+		_, _ = unix.Write(l.wakefd, unsafe.Slice((*byte)(unsafe.Pointer(&one)), 8))
+	}
+	l.wakeMu.Unlock()
 }
 
 func (l *eventLoop) drainWake() {
-	var buf [8]byte
-	_, _ = unix.Read(l.wakefd, buf[:])
+	l.wakeMu.Lock()
+	if l.wakefd >= 0 {
+		var buf [8]byte
+		_, _ = unix.Read(l.wakefd, buf[:])
+	}
+	l.wakeMu.Unlock()
 }
 
 func (l *eventLoop) post(fn func()) {
@@ -213,16 +224,28 @@ func (l *eventLoop) step(wl *wlLib, display uintptr) error {
 		return nil
 	}
 
+	wantWrite := false
 	if wl.displayFlush(display) < 0 {
-		wl.displayCancelRead(display)
 		if errCode := wl.displayGetError(display); errCode != 0 {
+			wl.displayCancelRead(display)
 			return fmt.Errorf("wayland: display flush error %d", errCode)
 		}
-		return nil
+		// EAGAIN: socket send buffer is full; wait for EPOLLOUT alongside EPOLLIN.
+		wantWrite = true
+		_ = unix.EpollCtl(l.epfd, unix.EPOLL_CTL_MOD, l.wlfd, &unix.EpollEvent{
+			Events: unix.EPOLLIN | unix.EPOLLOUT,
+			Fd:     epollTagWayland,
+		})
 	}
 
 	var events [16]unix.EpollEvent
 	n, err := unix.EpollWait(l.epfd, events[:], -1)
+	if wantWrite {
+		_ = unix.EpollCtl(l.epfd, unix.EPOLL_CTL_MOD, l.wlfd, &unix.EpollEvent{
+			Events: unix.EPOLLIN,
+			Fd:     epollTagWayland,
+		})
+	}
 	if err != nil {
 		wl.displayCancelRead(display)
 		if err == unix.EINTR {
@@ -237,7 +260,9 @@ func (l *eventLoop) step(wl *wlLib, display uintptr) error {
 	for i := range n {
 		switch events[i].Fd {
 		case epollTagWayland:
-			wlReadable = true
+			if events[i].Events&^unix.EPOLLOUT != 0 {
+				wlReadable = true
+			}
 		case epollTagWake:
 			l.drainWake()
 		case epollTagRepeat:

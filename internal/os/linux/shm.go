@@ -163,6 +163,17 @@ func (sc *shmSwapchain) present(
 	opaque bool,
 	damage []image.Rectangle,
 ) {
+	sc.presentOffset(wl, shm, surface, pix, stride, width, height, 0, 0, opaque, damage)
+}
+
+func (sc *shmSwapchain) presentOffset(
+	wl *wlLib,
+	shm, surface uintptr,
+	pix []byte,
+	stride, width, height, offX, offY int,
+	opaque bool,
+	damage []image.Rectangle,
+) {
 	slot, err := sc.acquire(wl, shm, width, height, opaque)
 	if err != nil || slot == nil {
 		return
@@ -183,9 +194,14 @@ func (sc *shmSwapchain) present(
 
 	slot.busy = true
 	surfVer := wl.proxyGetVersion(surface)
-	wl.marshal(surface, 1 /* WL_SURFACE_ATTACH */, 0, surfVer, 0,
-		uint64(slot.buffer), 0, 0,
-	)
+	if (offX != 0 || offY != 0) && surfVer >= 5 {
+		wl.marshal(surface, 1 /* WL_SURFACE_ATTACH */, 0, surfVer, 0, uint64(slot.buffer), 0, 0)
+		wl.marshal(surface, 10 /* WL_SURFACE_OFFSET */, 0, surfVer, 0, int32Arg(int32(offX)), int32Arg(int32(offY)))
+	} else {
+		wl.marshal(surface, 1 /* WL_SURFACE_ATTACH */, 0, surfVer, 0,
+			uint64(slot.buffer), int32Arg(int32(offX)), int32Arg(int32(offY)),
+		)
+	}
 	damageOp := uint32(9) // WL_SURFACE_DAMAGE_BUFFER (wl_surface v4+)
 	if surfVer < 4 {
 		damageOp = 2 // WL_SURFACE_DAMAGE

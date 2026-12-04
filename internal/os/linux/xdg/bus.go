@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 
 	"github.com/godbus/dbus/v5"
@@ -250,10 +251,13 @@ func (b *Bus) pump(ep *busEndpoint, ch <-chan *dbus.Signal, done <-chan struct{}
 
 // DesktopEntryID returns the filename of the app's desktop entry (e.g. "app.desktop").
 func DesktopEntryID() string {
-	for _, env := range []string{"GIO_LAUNCHED_DESKTOP_FILE", "BAMF_DESKTOP_FILE_HINT"} {
-		if p := os.Getenv(env); p != "" {
+	if p := os.Getenv("GIO_LAUNCHED_DESKTOP_FILE"); p != "" {
+		if pidStr := os.Getenv("GIO_LAUNCHED_DESKTOP_FILE_PID"); pidStr == "" || pidStr == strconv.Itoa(os.Getpid()) {
 			return filepath.Base(p)
 		}
+	}
+	if p := os.Getenv("BAMF_DESKTOP_FILE_HINT"); p != "" {
+		return filepath.Base(p)
 	}
 	exe, _ := os.Executable()
 	if exe == "" {
