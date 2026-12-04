@@ -20,9 +20,8 @@ func createPlatformSurface(d *Device, nat driver.SurfaceNative) (vkSurfaceKHR, e
 		SType:  vkStructureTypeMetalSurfaceCreateInfoEXT,
 		PLayer: nat.MetalLayer,
 	}
-	var cs callScratch
 	var surf vkSurfaceKHR
-	if res := cs.call4(d.ip.createMetalSurfaceEXT, d.inst, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&surf))); res != vkSuccess || surf == 0 {
+	if res := vkCall4(d.ip.createMetalSurfaceEXT, d.inst, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&surf))); res != vkSuccess || surf == 0 {
 		return 0, vkErr("vkCreateMetalSurfaceEXT", res)
 	}
 	return surf, nil

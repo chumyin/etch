@@ -36,9 +36,9 @@ func (r *Renderer) pipelineDepth(kind psoKind, stencilMode, depthMode uint8) (vk
 }
 
 func (r *Renderer) bindSlabs(cmd vkCommandBuffer, slotIdx int, layout vkPipelineLayout) {
-	r.cs.call8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
+	vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 		uintptr(layout), 0, 1, uintptr(unsafe.Pointer(&r.slabs.descSets[slotIdx])), 0, 0)
-	r.cs.call6(r.dev.dp.cmdPushConstants, cmd, uintptr(layout),
+	vkCall6(r.dev.dp.cmdPushConstants, cmd, uintptr(layout),
 		vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.fu), uintptr(unsafe.Pointer(&r.fu)))
 }
 
@@ -48,7 +48,7 @@ func (r *Renderer) ensureUploadCmd() vkCommandBuffer {
 	}
 	slotIdx := r.uploadSlot
 	cmd := r.cmds[slotIdx]
-	if res := r.cs.call3NoPtr(r.dev.dp.resetCommandPool, r.dev.dev, uintptr(r.cmdPools[slotIdx]), 0); res != vkSuccess {
+	if res := vkCall3NoPtr(r.dev.dp.resetCommandPool, r.dev.dev, uintptr(r.cmdPools[slotIdx]), 0); res != vkSuccess {
 		r.uploadErr = r.dev.vkErr("vkResetCommandPool", res)
 		return 0
 	}
@@ -56,7 +56,7 @@ func (r *Renderer) ensureUploadCmd() vkCommandBuffer {
 		SType: vkStructureTypeCommandBufferBeginInfo,
 		Flags: vkCommandBufferUsageOneTimeSubmitBit,
 	}
-	if res := r.cs.call2(r.dev.dp.beginCommandBuffer, cmd, uintptr(unsafe.Pointer(&r.cbBeginScratch))); res != vkSuccess {
+	if res := vkCall2(r.dev.dp.beginCommandBuffer, cmd, uintptr(unsafe.Pointer(&r.cbBeginScratch))); res != vkSuccess {
 		r.uploadErr = r.dev.vkErr("vkBeginCommandBuffer", res)
 		return 0
 	}
@@ -89,11 +89,11 @@ func (r *Renderer) submitUploadOnly(slotIdx int) error {
 	if cmd == 0 {
 		return nil
 	}
-	if res := r.cs.call1NoPtr(r.dev.dp.endCommandBuffer, cmd); res != vkSuccess {
+	if res := vkCall1NoPtr(r.dev.dp.endCommandBuffer, cmd); res != vkSuccess {
 		return r.dev.vkErr("vkEndCommandBuffer(upload)", res)
 	}
 	fence := r.inFlightFences[slotIdx]
-	if res := r.cs.call3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slotIdx]))); res != vkSuccess {
+	if res := vkCall3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slotIdx]))); res != vkSuccess {
 		return r.dev.vkErr("vkResetFences(upload)", res)
 	}
 	r.siScratch = vkSubmitInfo{
@@ -102,7 +102,7 @@ func (r *Renderer) submitUploadOnly(slotIdx int) error {
 		PCommandBuffers:    &r.cmds[slotIdx],
 	}
 	r.dev.queueMu.Lock()
-	subRes := r.cs.call4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
+	subRes := vkCall4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
 	if subRes == vkSuccess {
 		r.slotPending[slotIdx] = true
 	}
@@ -112,7 +112,7 @@ func (r *Renderer) submitUploadOnly(slotIdx int) error {
 	}
 	r.frameIdx++
 	if r.isOffscreen {
-		if res := r.cs.call5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slotIdx])), uintptr(vkTrue), ^uintptr(0)); res != vkSuccess {
+		if res := vkCall5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slotIdx])), uintptr(vkTrue), ^uintptr(0)); res != vkSuccess {
 			return r.dev.vkErr("vkWaitForFences(upload)", res)
 		}
 		r.slotPending[slotIdx] = false
@@ -171,7 +171,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 
 	slotIdx := int(r.frameIdx % maxInFlight)
 	if r.slotPending[slotIdx] {
-		if waitRes := r.cs.call5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slotIdx])), uintptr(vkTrue), ^uintptr(0)); waitRes != vkSuccess {
+		if waitRes := vkCall5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slotIdx])), uintptr(vkTrue), ^uintptr(0)); waitRes != vkSuccess {
 			return stats, r.dev.vkErr("vkWaitForFences", waitRes)
 		}
 		r.slotPending[slotIdx] = false
@@ -244,7 +244,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				return stats, err
 			}
 		}
-		acqRes := r.cs.call6(r.dev.dp.acquireNextImageKHR, r.dev.dev, uintptr(r.wsi.swapchain),
+		acqRes := vkCall6(r.dev.dp.acquireNextImageKHR, r.dev.dev, uintptr(r.wsi.swapchain),
 			^uintptr(0), uintptr(r.imgAvailSems[slotIdx]), 0, uintptr(unsafe.Pointer(&r.curImgIdx)))
 		if acqRes == vkErrorOutOfDateKHR {
 			if err := r.rebuildSwapchain(uint32(r.width), uint32(r.height)); err != nil {
@@ -338,20 +338,20 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		srcAcc = vkAccessShaderReadBit
 	}
 	if oldTargetLayout != vkImageLayoutColorAttachmentOptimal {
-		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, targetImg, vkImageAspectColorBit,
+		cmdTransitionImage(r.dev, cmd, &r.barScratch, targetImg, vkImageAspectColorBit,
 			oldTargetLayout, vkImageLayoutColorAttachmentOptimal,
 			srcAcc, vkAccessColorAttachmentReadBit|vkAccessColorAttachmentWriteBit,
 			srcStage, vkPipelineStageColorAttachmentOutputBit)
 	}
 	if needStencil && !needRootDepth && r.stencilTex.img != 0 && r.stencilTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
-		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.stencilTex.img, stencilAspectMask(r.dev.stencilFmt),
+		cmdTransitionImage(r.dev, cmd, &r.barScratch, r.stencilTex.img, stencilAspectMask(r.dev.stencilFmt),
 			r.stencilTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
 			0, vkAccessDepthStencilReadBit|vkAccessDepthStencilWriteBit,
 			vkPipelineStageTopOfPipeBit, vkPipelineStageEarlyFragmentTestsBit)
 		r.stencilTex.layout = vkImageLayoutDepthStencilAttachmentOptimal
 	}
 	if needRootDepth && r.depthStencilTex.img != 0 && r.depthStencilTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
-		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.depthStencilTex.img, stencilAspectMask(r.dev.depthStencilFmt),
+		cmdTransitionImage(r.dev, cmd, &r.barScratch, r.depthStencilTex.img, stencilAspectMask(r.dev.depthStencilFmt),
 			r.depthStencilTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
 			0, vkAccessDepthStencilReadBit|vkAccessDepthStencilWriteBit,
 			vkPipelineStageTopOfPipeBit, vkPipelineStageEarlyFragmentTestsBit)
@@ -394,7 +394,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			renderArea = damageUnion
 		}
 		abortRender := func(err error) (gpu.FrameStats, error) {
-			_ = r.cs.call1NoPtr(r.dev.dp.endCommandBuffer, cmd)
+			_ = vkCall1NoPtr(r.dev.dp.endCommandBuffer, cmd)
 			r.curCmd = 0
 			r.hasAcquired = false
 			return stats, err
@@ -450,7 +450,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 					} else {
 						r.ensureStencilAttachment()
 						if r.stencilTex.img != 0 && r.stencilTex.layout != vkImageLayoutDepthStencilAttachmentOptimal {
-							cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.stencilTex.img, stencilAspectMask(r.dev.stencilFmt),
+							cmdTransitionImage(r.dev, cmd, &r.barScratch, r.stencilTex.img, stencilAspectMask(r.dev.stencilFmt),
 								r.stencilTex.layout, vkImageLayoutDepthStencilAttachmentOptimal,
 								0, vkAccessDepthStencilReadBit|vkAccessDepthStencilWriteBit,
 								vkPipelineStageTopOfPipeBit, vkPipelineStageEarlyFragmentTestsBit)
@@ -537,10 +537,10 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				encErr = r.encodeBatches(cmd, rootT, &st, batches, plan, res, scale, frame, damageUnion, &stats)
 			}
 			if encErr != nil {
-				r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+				vkCall1NoPtr(r.dev.dp.cmdEndRendering, cmd)
 				return abortRender(encErr)
 			}
-			r.cs.call1NoPtr(r.dev.dp.cmdEndRendering, cmd)
+			vkCall1NoPtr(r.dev.dp.cmdEndRendering, cmd)
 		}
 	}
 	if r.isOffscreen {
@@ -577,14 +577,14 @@ func (r *Renderer) Present() error {
 	slot := r.curSlot
 
 	if !r.isOffscreen && r.hasAcquired {
-		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.curTargetImg, vkImageAspectColorBit,
+		cmdTransitionImage(r.dev, cmd, &r.barScratch, r.curTargetImg, vkImageAspectColorBit,
 			vkImageLayoutColorAttachmentOptimal, vkImageLayoutPresentSrcKHR,
 			vkAccessColorAttachmentWriteBit, 0,
 			vkPipelineStageColorAttachmentOutputBit, vkPipelineStageBottomOfPipeBit)
 		r.wsi.layouts[r.curImgIdx] = vkImageLayoutPresentSrcKHR
 	}
 
-	if res := r.cs.call1NoPtr(r.dev.dp.endCommandBuffer, cmd); res != vkSuccess {
+	if res := vkCall1NoPtr(r.dev.dp.endCommandBuffer, cmd); res != vkSuccess {
 		return r.dev.vkErr("vkEndCommandBuffer", res)
 	}
 
@@ -603,11 +603,11 @@ func (r *Renderer) Present() error {
 	}
 
 	fence := r.inFlightFences[slot]
-	if res := r.cs.call3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot]))); res != vkSuccess {
+	if res := vkCall3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot]))); res != vkSuccess {
 		return r.dev.vkErr("vkResetFences", res)
 	}
 	r.dev.queueMu.Lock()
-	subRes := r.cs.call4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
+	subRes := vkCall4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
 	if subRes == vkSuccess {
 		r.slotPending[slot] = true
 	}
@@ -642,7 +642,7 @@ func (r *Renderer) Present() error {
 			}
 			r.piScratch.PNext = uintptr(unsafe.Pointer(&r.presentRegionsScratch))
 		}
-		presRes = r.cs.call2(r.dev.dp.queuePresentKHR, r.dev.queue, uintptr(unsafe.Pointer(&r.piScratch)))
+		presRes = vkCall2(r.dev.dp.queuePresentKHR, r.dev.queue, uintptr(unsafe.Pointer(&r.piScratch)))
 		runtime.KeepAlive(r)
 	}
 	r.dev.queueMu.Unlock()
@@ -661,7 +661,7 @@ func (r *Renderer) Present() error {
 	}
 
 	if r.isOffscreen {
-		if res := r.cs.call5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot])), uintptr(vkTrue), ^uintptr(0)); res != vkSuccess {
+		if res := vkCall5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot])), uintptr(vkTrue), ^uintptr(0)); res != vkSuccess {
 			return r.dev.vkErr("vkWaitForFences(offscreen)", res)
 		}
 		r.slotPending[slot] = false
@@ -694,7 +694,7 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 		}
 	}
 
-	r.readbackBuf.ensure(&r.cs, r.dev, uint64(need), vkBufferUsageTransferDstBit, vkMemoryPropertyHostCachedBit)
+	r.readbackBuf.ensure(r.dev, uint64(need), vkBufferUsageTransferDstBit, vkMemoryPropertyHostCachedBit)
 	if r.readbackBuf.buf == 0 || r.readbackBuf.ptr == nil {
 		return 0, 0, 0, false
 	}
@@ -702,7 +702,7 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 	slot := r.curSlot
 	fence := r.inFlightFences[slot]
 	if r.slotPending[slot] {
-		if r.cs.call5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot])), uintptr(vkTrue), ^uintptr(0)) != vkSuccess {
+		if vkCall5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot])), uintptr(vkTrue), ^uintptr(0)) != vkSuccess {
 			return 0, 0, 0, false
 		}
 		r.slotPending[slot] = false
@@ -710,12 +710,12 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 	}
 
 	cmd := r.cmds[slot]
-	_ = r.cs.call3NoPtr(r.dev.dp.resetCommandPool, r.dev.dev, uintptr(r.cmdPools[slot]), 0)
+	_ = vkCall3NoPtr(r.dev.dp.resetCommandPool, r.dev.dev, uintptr(r.cmdPools[slot]), 0)
 	r.cbBeginScratch = vkCommandBufferBeginInfo{
 		SType: vkStructureTypeCommandBufferBeginInfo,
 		Flags: vkCommandBufferUsageOneTimeSubmitBit,
 	}
-	r.cs.call2(r.dev.dp.beginCommandBuffer, cmd, uintptr(unsafe.Pointer(&r.cbBeginScratch)))
+	vkCall2(r.dev.dp.beginCommandBuffer, cmd, uintptr(unsafe.Pointer(&r.cbBeginScratch)))
 
 	oldLayout := r.offscreenTex.layout
 	if oldLayout != vkImageLayoutTransferSrcOptimal {
@@ -733,7 +733,7 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 			srcStage = vkPipelineStageAllCommandsBit
 			srcAcc = vkAccessColorAttachmentWriteBit
 		}
-		cmdTransitionImage(&r.cs, r.dev, cmd, &r.barScratch, r.offscreenTex.img, vkImageAspectColorBit,
+		cmdTransitionImage(r.dev, cmd, &r.barScratch, r.offscreenTex.img, vkImageAspectColorBit,
 			oldLayout, vkImageLayoutTransferSrcOptimal,
 			srcAcc, vkAccessTransferReadBit,
 			srcStage, vkPipelineStageTransferBit)
@@ -749,13 +749,13 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 		},
 		ImageExtent: vkExtent3D{Width: uint32(r.width), Height: uint32(r.height), Depth: 1},
 	}
-	r.cs.call6(r.dev.dp.cmdCopyImageToBuffer, cmd,
+	vkCall6(r.dev.dp.cmdCopyImageToBuffer, cmd,
 		uintptr(r.offscreenTex.img), uintptr(vkImageLayoutTransferSrcOptimal),
 		uintptr(r.readbackBuf.buf), 1, uintptr(unsafe.Pointer(&r.regScratch)))
 
-	r.cs.call1NoPtr(r.dev.dp.endCommandBuffer, cmd)
+	vkCall1NoPtr(r.dev.dp.endCommandBuffer, cmd)
 
-	if r.cs.call3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot]))) != vkSuccess {
+	if vkCall3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot]))) != vkSuccess {
 		return 0, 0, 0, false
 	}
 	r.siScratch = vkSubmitInfo{
@@ -764,7 +764,7 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 		PCommandBuffers:    &r.cmds[slot],
 	}
 	r.dev.queueMu.Lock()
-	subRes := r.cs.call4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
+	subRes := vkCall4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
 	if subRes == vkSuccess {
 		r.slotPending[slot] = true
 	}
@@ -773,7 +773,7 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 		_ = r.dev.vkErr("vkQueueSubmit(readback)", subRes)
 		return 0, 0, 0, false
 	}
-	if waitRes := r.cs.call5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot])), uintptr(vkTrue), ^uintptr(0)); waitRes != vkSuccess {
+	if waitRes := vkCall5(r.dev.dp.waitForFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot])), uintptr(vkTrue), ^uintptr(0)); waitRes != vkSuccess {
 		_ = r.dev.vkErr("vkWaitForFences(readback)", waitRes)
 		return 0, 0, 0, false
 	}
@@ -802,7 +802,7 @@ func (r *Renderer) clearDirtyColorRects(cmd vkCommandBuffer) {
 				LayerCount: 1,
 			}
 		}
-		r.cs.call5(r.dev.dp.cmdClearAttachments, cmd,
+		vkCall5(r.dev.dp.cmdClearAttachments, cmd,
 			1, uintptr(unsafe.Pointer(&r.clearAttScratch)),
 			uintptr(n), uintptr(unsafe.Pointer(&r.clearRectsScratch[0])))
 	}
@@ -822,7 +822,7 @@ func (r *Renderer) clearStencilAttachment(cmd vkCommandBuffer, area image.Rectan
 		},
 		LayerCount: 1,
 	}
-	r.cs.call5(r.dev.dp.cmdClearAttachments, cmd,
+	vkCall5(r.dev.dp.cmdClearAttachments, cmd,
 		1, uintptr(unsafe.Pointer(&r.clearAttScratch)),
 		1, uintptr(unsafe.Pointer(&r.clearRectsScratch[0])))
 }
@@ -875,7 +875,7 @@ func (r *Renderer) beginDynamicRenderingRect(cmd vkCommandBuffer, colorVW, depth
 		PDepthAttachment:     pDepth,
 		PStencilAttachment:   pStencil,
 	}
-	r.cs.call2(r.dev.dp.cmdBeginRendering, cmd, uintptr(unsafe.Pointer(&r.riScratch)))
+	vkCall2(r.dev.dp.cmdBeginRendering, cmd, uintptr(unsafe.Pointer(&r.riScratch)))
 	r.vpScratch = vkViewport{
 		X:        0,
 		Y:        0,
@@ -884,7 +884,7 @@ func (r *Renderer) beginDynamicRenderingRect(cmd vkCommandBuffer, colorVW, depth
 		MinDepth: 0,
 		MaxDepth: 1,
 	}
-	r.cs.call4(r.dev.dp.cmdSetViewport, cmd, 0, 1, uintptr(unsafe.Pointer(&r.vpScratch)))
+	vkCall4(r.dev.dp.cmdSetViewport, cmd, 0, 1, uintptr(unsafe.Pointer(&r.vpScratch)))
 }
 
 func (r *Renderer) resolveClipMaskDS(hasShapeAtlas bool, layer *scene.LayerGPU, clips []scene.ClipNodeGPU) (vkDescriptorSet, uint32) {

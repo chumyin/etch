@@ -65,7 +65,7 @@ type psoKey struct {
 	depthMode   uint8
 }
 
-func (d *Device) loadShaderModule(cs *callScratch, name string) (vkShaderModule, error) {
+func (d *Device) loadShaderModule(name string) (vkShaderModule, error) {
 	spv, err := embeddedShaders.ReadFile("shaders/" + name + ".spv")
 	if err != nil {
 		return 0, fmt.Errorf("vulkan: missing embedded shader %q: %w", name, err)
@@ -76,14 +76,13 @@ func (d *Device) loadShaderModule(cs *callScratch, name string) (vkShaderModule,
 		PCode:    (*uint32)(unsafe.Pointer(&spv[0])),
 	}
 	var mod vkShaderModule
-	if res := cs.call4(d.dp.createShaderModule, d.dev, uintptr(unsafe.Pointer(&smCI)), 0, uintptr(unsafe.Pointer(&mod))); res != vkSuccess {
+	if res := vkCall4(d.dp.createShaderModule, d.dev, uintptr(unsafe.Pointer(&smCI)), 0, uintptr(unsafe.Pointer(&mod))); res != vkSuccess {
 		return 0, vkErr("vkCreateShaderModule("+name+")", res)
 	}
 	return mod, nil
 }
 
 func (d *Device) initPipelineResources() error {
-	var cs callScratch
 	// Linear sampler.
 	sciLinear := vkSamplerCreateInfo{
 		SType:        vkStructureTypeSamplerCreateInfo,
@@ -95,14 +94,14 @@ func (d *Device) initPipelineResources() error {
 		AddressModeW: vkSamplerAddressClampEdge,
 		MaxLod:       1,
 	}
-	if res := cs.call4(d.dp.createSampler, d.dev, uintptr(unsafe.Pointer(&sciLinear)), 0, uintptr(unsafe.Pointer(&d.samplerLinear))); res != vkSuccess {
+	if res := vkCall4(d.dp.createSampler, d.dev, uintptr(unsafe.Pointer(&sciLinear)), 0, uintptr(unsafe.Pointer(&d.samplerLinear))); res != vkSuccess {
 		return d.vkErr("vkCreateSampler(linear)", res)
 	}
 
 	// Trilinear mipmap sampler for progressive BackdropBlur LOD chains.
 	sciTrilinear := sciLinear
 	sciTrilinear.MaxLod = 1000
-	if res := cs.call4(d.dp.createSampler, d.dev, uintptr(unsafe.Pointer(&sciTrilinear)), 0, uintptr(unsafe.Pointer(&d.samplerTrilinear))); res != vkSuccess {
+	if res := vkCall4(d.dp.createSampler, d.dev, uintptr(unsafe.Pointer(&sciTrilinear)), 0, uintptr(unsafe.Pointer(&d.samplerTrilinear))); res != vkSuccess {
 		return d.vkErr("vkCreateSampler(trilinear)", res)
 	}
 
@@ -117,7 +116,7 @@ func (d *Device) initPipelineResources() error {
 		AddressModeW: vkSamplerAddressClampEdge,
 		MaxLod:       1,
 	}
-	if res := cs.call4(d.dp.createSampler, d.dev, uintptr(unsafe.Pointer(&sciNearest)), 0, uintptr(unsafe.Pointer(&d.samplerNearest))); res != vkSuccess {
+	if res := vkCall4(d.dp.createSampler, d.dev, uintptr(unsafe.Pointer(&sciNearest)), 0, uintptr(unsafe.Pointer(&d.samplerNearest))); res != vkSuccess {
 		return d.vkErr("vkCreateSampler(nearest)", res)
 	}
 
@@ -140,7 +139,7 @@ func (d *Device) initPipelineResources() error {
 		BindingCount: uint32(len(ssboBindings)),
 		PBindings:    &ssboBindings[0],
 	}
-	if res := cs.call4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dsl0CI)), 0, uintptr(unsafe.Pointer(&d.setLayoutSSBO))); res != vkSuccess {
+	if res := vkCall4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dsl0CI)), 0, uintptr(unsafe.Pointer(&d.setLayoutSSBO))); res != vkSuccess {
 		return d.vkErr("vkCreateDescriptorSetLayout(ssbo)", res)
 	}
 
@@ -156,7 +155,7 @@ func (d *Device) initPipelineResources() error {
 		BindingCount: 1,
 		PBindings:    &sampBinding,
 	}
-	if res := cs.call4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dsl1CI)), 0, uintptr(unsafe.Pointer(&d.setLayoutSampler))); res != vkSuccess {
+	if res := vkCall4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dsl1CI)), 0, uintptr(unsafe.Pointer(&d.setLayoutSampler))); res != vkSuccess {
 		return d.vkErr("vkCreateDescriptorSetLayout(sampler)", res)
 	}
 
@@ -180,7 +179,7 @@ func (d *Device) initPipelineResources() error {
 			BindingCount: 1,
 			PBindings:    &bBinding,
 		}
-		if res := cs.call4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dslB)), 0, uintptr(unsafe.Pointer(&d.setLayoutBindless))); res != vkSuccess {
+		if res := vkCall4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dslB)), 0, uintptr(unsafe.Pointer(&d.setLayoutBindless))); res != vkSuccess {
 			d.hasBindless = false
 		}
 	}
@@ -195,7 +194,7 @@ func (d *Device) initPipelineResources() error {
 		BindingCount: uint32(len(indBindings)),
 		PBindings:    &indBindings[0],
 	}
-	if res := cs.call4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dslIndCI)), 0, uintptr(unsafe.Pointer(&d.setLayoutIndirect))); res != vkSuccess {
+	if res := vkCall4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dslIndCI)), 0, uintptr(unsafe.Pointer(&d.setLayoutIndirect))); res != vkSuccess {
 		return d.vkErr("vkCreateDescriptorSetLayout(indirect)", res)
 	}
 
@@ -214,7 +213,7 @@ func (d *Device) initPipelineResources() error {
 		BindingCount: uint32(len(compBindings)),
 		PBindings:    &compBindings[0],
 	}
-	if res := cs.call4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dslCompCI)), 0, uintptr(unsafe.Pointer(&d.setLayoutComputeCull))); res != vkSuccess {
+	if res := vkCall4(d.dp.createDescriptorSetLayout, d.dev, uintptr(unsafe.Pointer(&dslCompCI)), 0, uintptr(unsafe.Pointer(&d.setLayoutComputeCull))); res != vkSuccess {
 		return d.vkErr("vkCreateDescriptorSetLayout(compute_cull)", res)
 	}
 
@@ -246,7 +245,7 @@ func (d *Device) initPipelineResources() error {
 			plCI.PushConstantRangeCount = 1
 			plCI.PPushConstantRanges = pc
 		}
-		return d.vkErr("vkCreatePipelineLayout", cs.call4(d.dp.createPipelineLayout, d.dev, uintptr(unsafe.Pointer(&plCI)), 0, uintptr(unsafe.Pointer(out))))
+		return d.vkErr("vkCreatePipelineLayout", vkCall4(d.dp.createPipelineLayout, d.dev, uintptr(unsafe.Pointer(&plCI)), 0, uintptr(unsafe.Pointer(out))))
 	}
 	if err := createPL([]vkDescriptorSetLayout{d.setLayoutSSBO, d.setLayoutSampler, d.setLayoutSampler}, &framePCR, &d.plQuad); err != nil {
 		return err
@@ -279,7 +278,7 @@ func (d *Device) initPipelineResources() error {
 
 	if d.dp.createPipelineCache != 0 {
 		pcCI := vkPipelineCacheCreateInfo{SType: vkStructureTypePipelineCacheCreateInfo}
-		_ = cs.call4(d.dp.createPipelineCache, d.dev, uintptr(unsafe.Pointer(&pcCI)), 0, uintptr(unsafe.Pointer(&d.pipelineCache)))
+		_ = vkCall4(d.dp.createPipelineCache, d.dev, uintptr(unsafe.Pointer(&pcCI)), 0, uintptr(unsafe.Pointer(&d.pipelineCache)))
 	}
 
 	shaderNames := []string{
@@ -295,7 +294,7 @@ func (d *Device) initPipelineResources() error {
 		shaderNames = append(shaderNames, "glyph_mask_bindless.frag", "glyph_color_bindless.frag", "image_bindless.frag")
 	}
 	for _, name := range shaderNames {
-		mod, err := d.loadShaderModule(&cs, name)
+		mod, err := d.loadShaderModule(name)
 		if err != nil {
 			return err
 		}
@@ -320,7 +319,7 @@ func (d *Device) initPipelineResources() error {
 	// Release shader modules once initial PSOs are compiled and cached.
 	for _, mod := range d.shaders {
 		if mod != 0 {
-			cs.call3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(mod), 0)
+			vkCall3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(mod), 0)
 		}
 	}
 	clear(d.shaders)
@@ -396,11 +395,11 @@ func (d *Device) ensureComputeCulling() error {
 	d.psoMu.Lock()
 	defer d.psoMu.Unlock()
 	makeCPS := func(name string) (vkPipeline, error) {
-		mod, err := d.loadShaderModule(&d.cs, name)
+		mod, err := d.loadShaderModule(name)
 		if err != nil {
 			return 0, err
 		}
-		defer d.cs.call3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(mod), 0)
+		defer vkCall3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(mod), 0)
 		entry := cstr("main")
 		cpCI := vkComputePipelineCreateInfo{
 			SType: vkStructureTypeComputePipelineCreateInfo,
@@ -413,7 +412,7 @@ func (d *Device) ensureComputeCulling() error {
 			Layout: d.plComputeCull,
 		}
 		var out vkPipeline
-		if res := d.cs.call6(d.dp.createComputePipelines, d.dev, uintptr(d.pipelineCache), 1, uintptr(unsafe.Pointer(&cpCI)), 0, uintptr(unsafe.Pointer(&out))); res != vkSuccess || out == 0 {
+		if res := vkCall6(d.dp.createComputePipelines, d.dev, uintptr(d.pipelineCache), 1, uintptr(unsafe.Pointer(&cpCI)), 0, uintptr(unsafe.Pointer(&out))); res != vkSuccess || out == 0 {
 			return 0, vkErr("vkCreateComputePipelines("+name+")", res)
 		}
 		runtime.KeepAlive(entry)
@@ -559,7 +558,7 @@ func (d *Device) pipelineDepth(kind psoKind, colorFmt uint32, stencilMode, depth
 	var transientVS, transientFS bool
 	if vsMod == 0 {
 		var err error
-		vsMod, err = d.loadShaderModule(&d.cs, vsName)
+		vsMod, err = d.loadShaderModule(vsName)
 		if err != nil {
 			return 0, err
 		}
@@ -568,10 +567,10 @@ func (d *Device) pipelineDepth(kind psoKind, colorFmt uint32, stencilMode, depth
 	fsMod := d.shaders[fsName]
 	if fsMod == 0 {
 		var err error
-		fsMod, err = d.loadShaderModule(&d.cs, fsName)
+		fsMod, err = d.loadShaderModule(fsName)
 		if err != nil {
 			if transientVS {
-				d.cs.call3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(vsMod), 0)
+				vkCall3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(vsMod), 0)
 			}
 			return 0, err
 		}
@@ -579,10 +578,10 @@ func (d *Device) pipelineDepth(kind psoKind, colorFmt uint32, stencilMode, depth
 	}
 	defer func() {
 		if transientVS && vsMod != 0 {
-			d.cs.call3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(vsMod), 0)
+			vkCall3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(vsMod), 0)
 		}
 		if transientFS && fsMod != 0 {
-			d.cs.call3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(fsMod), 0)
+			vkCall3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(fsMod), 0)
 		}
 	}()
 
@@ -754,7 +753,7 @@ func (d *Device) pipelineDepth(kind psoKind, colorFmt uint32, stencilMode, depth
 	}
 
 	var outPSO vkPipeline
-	if res := d.cs.call6(d.dp.createGraphicsPipelines, d.dev, uintptr(d.pipelineCache), 1, uintptr(unsafe.Pointer(&gpCI)), 0, uintptr(unsafe.Pointer(&outPSO))); res != vkSuccess || outPSO == 0 {
+	if res := vkCall6(d.dp.createGraphicsPipelines, d.dev, uintptr(d.pipelineCache), 1, uintptr(unsafe.Pointer(&gpCI)), 0, uintptr(unsafe.Pointer(&outPSO))); res != vkSuccess || outPSO == 0 {
 		return 0, vkErr(fmt.Sprintf("vkCreateGraphicsPipelines(%s/%s fmt=%d st=%d)", vsName, fsName, colorFmt, stencilMode), res)
 	}
 	runtime.KeepAlive(entryName)

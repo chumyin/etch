@@ -44,15 +44,15 @@ func vkFormatForImage(format gpu.ImageFormat) uint32 {
 	}
 }
 
-func (d *Device) createTexture2D(cs *callScratch, w, h uint32, vkFmt uint32, usage uint32) (vkTex, bool) {
-	return d.createTexture2DSwizzled(cs, w, h, vkFmt, usage, vkComponentMapping{})
+func (d *Device) createTexture2D(w, h uint32, vkFmt uint32, usage uint32) (vkTex, bool) {
+	return d.createTexture2DSwizzled(w, h, vkFmt, usage, vkComponentMapping{})
 }
 
-func (d *Device) createTexture2DSwizzled(cs *callScratch, w, h uint32, vkFmt uint32, usage uint32, swizzle vkComponentMapping) (vkTex, bool) {
-	return d.createTexture2DMipsSwizzled(cs, w, h, 1, vkFmt, usage, swizzle)
+func (d *Device) createTexture2DSwizzled(w, h uint32, vkFmt uint32, usage uint32, swizzle vkComponentMapping) (vkTex, bool) {
+	return d.createTexture2DMipsSwizzled(w, h, 1, vkFmt, usage, swizzle)
 }
 
-func (d *Device) createTexture2DMipsSwizzled(cs *callScratch, w, h, mipLevels uint32, vkFmt uint32, usage uint32, swizzle vkComponentMapping) (vkTex, bool) {
+func (d *Device) createTexture2DMipsSwizzled(w, h, mipLevels uint32, vkFmt uint32, usage uint32, swizzle vkComponentMapping) (vkTex, bool) {
 	if maxDim := d.pdProps.Limits.MaxImageDimension2D; maxDim > 0 && (w > maxDim || h > maxDim) {
 		return vkTex{}, false
 	}
@@ -78,12 +78,12 @@ func (d *Device) createTexture2DMipsSwizzled(cs *callScratch, w, h, mipLevels ui
 		SharingMode:   vkSharingModeExclusive,
 		InitialLayout: vkImageLayoutUndefined,
 	}
-	if res := cs.call4(d.dp.createImage, d.dev, uintptr(unsafe.Pointer(&ici)), 0, uintptr(unsafe.Pointer(&t.img))); res != vkSuccess || t.img == 0 {
+	if res := vkCall4(d.dp.createImage, d.dev, uintptr(unsafe.Pointer(&ici)), 0, uintptr(unsafe.Pointer(&t.img))); res != vkSuccess || t.img == 0 {
 		return vkTex{}, false
 	}
 
 	var req vkMemoryRequirements
-	cs.call3(d.dp.getImageMemoryReqs, d.dev, uintptr(t.img), uintptr(unsafe.Pointer(&req)))
+	vkCall3(d.dp.getImageMemoryReqs, d.dev, uintptr(t.img), uintptr(unsafe.Pointer(&req)))
 	pref := uint32(0)
 	isTransient := usage&vkImageUsageTransientAttachmentBit != 0
 	if isTransient {
@@ -94,7 +94,7 @@ func (d *Device) createTexture2DMipsSwizzled(cs *callScratch, w, h, mipLevels ui
 		memIdx, _, ok = d.findMemoryType(req.MemoryTypeBits, 0, pref)
 	}
 	if !ok {
-		cs.call3NoPtr(d.dp.destroyImage, d.dev, uintptr(t.img), 0)
+		vkCall3NoPtr(d.dp.destroyImage, d.dev, uintptr(t.img), 0)
 		return vkTex{}, false
 	}
 
@@ -112,13 +112,13 @@ func (d *Device) createTexture2DMipsSwizzled(cs *callScratch, w, h, mipLevels ui
 			AllocationSize:  req.Size,
 			MemoryTypeIndex: memIdx,
 		}
-		if res := cs.call4(d.dp.allocateMemory, d.dev, uintptr(unsafe.Pointer(&mai)), 0, uintptr(unsafe.Pointer(&t.mem))); res != vkSuccess || t.mem == 0 {
-			cs.call3NoPtr(d.dp.destroyImage, d.dev, uintptr(t.img), 0)
+		if res := vkCall4(d.dp.allocateMemory, d.dev, uintptr(unsafe.Pointer(&mai)), 0, uintptr(unsafe.Pointer(&t.mem))); res != vkSuccess || t.mem == 0 {
+			vkCall3NoPtr(d.dp.destroyImage, d.dev, uintptr(t.img), 0)
 			return vkTex{}, false
 		}
 	}
-	if res := cs.call4(d.dp.bindImageMemory, d.dev, uintptr(t.img), uintptr(t.mem), uintptr(bindOffset)); res != vkSuccess {
-		d.destroyTexture(cs, &t)
+	if res := vkCall4(d.dp.bindImageMemory, d.dev, uintptr(t.img), uintptr(t.mem), uintptr(bindOffset)); res != vkSuccess {
+		d.destroyTexture(&t)
 		return vkTex{}, false
 	}
 
@@ -140,15 +140,15 @@ func (d *Device) createTexture2DMipsSwizzled(cs *callScratch, w, h, mipLevels ui
 			LayerCount: 1,
 		},
 	}
-	if res := cs.call4(d.dp.createImageView, d.dev, uintptr(unsafe.Pointer(&ivci)), 0, uintptr(unsafe.Pointer(&t.view))); res != vkSuccess || t.view == 0 {
-		d.destroyTexture(cs, &t)
+	if res := vkCall4(d.dp.createImageView, d.dev, uintptr(unsafe.Pointer(&ivci)), 0, uintptr(unsafe.Pointer(&t.view))); res != vkSuccess || t.view == 0 {
+		d.destroyTexture(&t)
 		return vkTex{}, false
 	}
 	t.byteSize = req.Size
 	return t, true
 }
 
-func (d *Device) createTexture2DViewLevel(cs *callScratch, img vkImage, vkFmt uint32, level uint32) vkImageView {
+func (d *Device) createTexture2DViewLevel(img vkImage, vkFmt uint32, level uint32) vkImageView {
 	ivci := vkImageViewCreateInfo{
 		SType:    vkStructureTypeImageViewCreateInfo,
 		Image:    img,
@@ -162,22 +162,22 @@ func (d *Device) createTexture2DViewLevel(cs *callScratch, img vkImage, vkFmt ui
 		},
 	}
 	var vw vkImageView
-	if res := cs.call4(d.dp.createImageView, d.dev, uintptr(unsafe.Pointer(&ivci)), 0, uintptr(unsafe.Pointer(&vw))); res != vkSuccess {
+	if res := vkCall4(d.dp.createImageView, d.dev, uintptr(unsafe.Pointer(&ivci)), 0, uintptr(unsafe.Pointer(&vw))); res != vkSuccess {
 		return 0
 	}
 	return vw
 }
 
-func (d *Device) destroyTexture(cs *callScratch, t *vkTex) {
+func (d *Device) destroyTexture(t *vkTex) {
 	if t == nil || (t.view == 0 && t.img == 0 && t.mem == 0 && !t.poolAlloc.pooled) {
 		return
 	}
 	if t.view != 0 {
-		cs.call3NoPtr(d.dp.destroyImageView, d.dev, uintptr(t.view), 0)
+		vkCall3NoPtr(d.dp.destroyImageView, d.dev, uintptr(t.view), 0)
 		t.view = 0
 	}
 	if t.img != 0 {
-		cs.call3NoPtr(d.dp.destroyImage, d.dev, uintptr(t.img), 0)
+		vkCall3NoPtr(d.dp.destroyImage, d.dev, uintptr(t.img), 0)
 		t.img = 0
 	}
 	if t.poolAlloc.pooled {
@@ -185,7 +185,7 @@ func (d *Device) destroyTexture(cs *callScratch, t *vkTex) {
 		t.poolAlloc = vkImagePoolAlloc{}
 		t.mem = 0
 	} else if t.mem != 0 {
-		cs.call3NoPtr(d.dp.freeMemory, d.dev, uintptr(t.mem), 0)
+		vkCall3NoPtr(d.dp.freeMemory, d.dev, uintptr(t.mem), 0)
 		t.mem = 0
 	}
 	t.byteSize = 0
@@ -194,7 +194,6 @@ func (d *Device) destroyTexture(cs *callScratch, t *vkTex) {
 }
 
 func cmdTransitionImage(
-	cs *callScratch,
 	d *Device,
 	cmd vkCommandBuffer,
 	bar *vkImageMemoryBarrier,
@@ -204,11 +203,10 @@ func cmdTransitionImage(
 	srcAccess, dstAccess vkFlags,
 	srcStage, dstStage vkFlags,
 ) {
-	cmdTransitionImageLevels(cs, d, cmd, bar, img, aspect, 0, 1, oldLayout, newLayout, srcAccess, dstAccess, srcStage, dstStage)
+	cmdTransitionImageLevels(d, cmd, bar, img, aspect, 0, 1, oldLayout, newLayout, srcAccess, dstAccess, srcStage, dstStage)
 }
 
 func cmdTransitionImageLevels(
-	cs *callScratch,
 	d *Device,
 	cmd vkCommandBuffer,
 	bar *vkImageMemoryBarrier,
@@ -235,7 +233,7 @@ func cmdTransitionImageLevels(
 			LayerCount:   1,
 		},
 	}
-	cs.call10(d.dp.cmdPipelineBarrier, cmd,
+	vkCall10(d.dp.cmdPipelineBarrier, cmd,
 		uintptr(srcStage), uintptr(dstStage),
 		0, 0, 0, 0, 0,
 		1, uintptr(unsafe.Pointer(bar)))

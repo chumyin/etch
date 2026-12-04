@@ -14,12 +14,12 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	c0rt "github.com/ekesti/c0/rt"
 )
 
 type id = objc.ID
 
 // NSPoint, NSSize and NSRect mirror the CoreGraphics structs (64-bit).
-//
 type NSPoint struct{ X, Y float64 }
 
 type NSSize struct{ Width, Height float64 }
@@ -30,7 +30,6 @@ type NSRect struct {
 }
 
 // caFrameRateRange mirrors Core Animation's CAFrameRateRange.
-//
 type caFrameRateRange struct{ Minimum, Maximum, Preferred float32 }
 
 var (
@@ -39,16 +38,13 @@ var (
 	msgSendSuperAddr uintptr
 
 	symCACurrentMediaTime uintptr
-	poolPushFn            uintptr
-	poolPopFn             uintptr
-	mainNPFn              uintptr
+	symPoolPush           uintptr
+	symPoolPop            uintptr
+	symPthreadMainNP      uintptr
 )
 
 //c0:objc msgSend=msgSendAddr msgSendStret=msgSendStretAddr msgSendSuper=msgSendSuperAddr
 var (
-	sendSel0           func(obj id, s objc.SEL) id
-	sendSel1           func(obj id, s objc.SEL, a0 uintptr) id
-	sendSel2           func(obj id, s objc.SEL, a0, a1 uintptr) id
 	msgRect            func(obj id, sel objc.SEL) NSRect
 	msgSetRect         func(obj id, sel objc.SEL, r NSRect)
 	msgSetRectBool     func(obj id, sel objc.SEL, r NSRect, b bool)
@@ -99,13 +95,25 @@ var (
 var (
 	//c0:fn symCACurrentMediaTime
 	caCurrentMediaTime func() float64
-	//c0:fn poolPushFn
-	objcPoolPush func() uintptr
-	//c0:fn poolPopFn reenter
-	objcPoolPop func(pool uintptr)
-	//c0:fn mainNPFn
-	pthreadMainNP func() int32
 )
+
+func objcPoolPush() uintptr    { return c0rt.GP0(symPoolPush) }
+func objcPoolPop(pool uintptr) { c0rt.ReenterGP1(symPoolPop, pool) }
+func pthreadMainNP() int32     { return int32(c0rt.GP0(symPthreadMainNP)) }
+
+func sendSel0(obj id, s objc.SEL) id {
+	return id(c0rt.ReenterGP2(msgSendAddr, uintptr(obj), uintptr(s)))
+}
+
+//go:uintptrescapes
+func sendSel1(obj id, s objc.SEL, a0 uintptr) id {
+	return id(c0rt.ReenterGP3(msgSendAddr, uintptr(obj), uintptr(s), a0))
+}
+
+//go:uintptrescapes
+func sendSel2(obj id, s objc.SEL, a0, a1 uintptr) id {
+	return id(c0rt.ReenterGP4(msgSendAddr, uintptr(obj), uintptr(s), a0, a1))
+}
 
 func mustDlsym(lib uintptr, name string) uintptr {
 	p, err := purego.Dlsym(lib, name)
@@ -152,9 +160,9 @@ func load() {
 		}
 		msgSendSuperAddr = mustDlsym(libObjC, "objc_msgSendSuper")
 		symCACurrentMediaTime = mustDlsym(libQuartzCore, "CACurrentMediaTime")
-		poolPushFn = mustDlsym(libObjC, "objc_autoreleasePoolPush")
-		poolPopFn = mustDlsym(libObjC, "objc_autoreleasePoolPop")
-		mainNPFn = mustDlsym(purego.RTLD_DEFAULT, "pthread_main_np")
+		symPoolPush = mustDlsym(libObjC, "objc_autoreleasePoolPush")
+		symPoolPop = mustDlsym(libObjC, "objc_autoreleasePoolPop")
+		symPthreadMainNP = mustDlsym(purego.RTLD_DEFAULT, "pthread_main_np")
 		loadCF()
 	})
 }
@@ -214,13 +222,34 @@ func send(obj id, selector string, args ...uintptr) id {
 	return sendSel(obj, sel(selector), args...)
 }
 
+func reenterMsg(fn, a0, a1 uintptr, args []uintptr) id {
+	switch len(args) {
+	case 0:
+		return id(c0rt.ReenterGP2(fn, a0, a1))
+	case 1:
+		return id(c0rt.ReenterGP3(fn, a0, a1, args[0]))
+	case 2:
+		return id(c0rt.ReenterGP4(fn, a0, a1, args[0], args[1]))
+	case 3:
+		return id(c0rt.ReenterGP5(fn, a0, a1, args[0], args[1], args[2]))
+	case 4:
+		return id(c0rt.ReenterGP6(fn, a0, a1, args[0], args[1], args[2], args[3]))
+	case 5:
+		return id(c0rt.ReenterGP7(fn, a0, a1, args[0], args[1], args[2], args[3], args[4]))
+	case 6:
+		return id(c0rt.ReenterGP8(fn, a0, a1, args[0], args[1], args[2], args[3], args[4], args[5]))
+	case 7:
+		return id(c0rt.ReenterGP9(fn, a0, a1, args[0], args[1], args[2], args[3], args[4], args[5], args[6]))
+	case 8:
+		return id(c0rt.ReenterGP10(fn, a0, a1, args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]))
+	default:
+		panic(fmt.Sprintf("etch: objc send supports at most 8 arguments, got %d", len(args)))
+	}
+}
+
 //go:uintptrescapes
 func sendSel(obj id, s objc.SEL, args ...uintptr) id {
-	var a [12]uintptr
-	a[0], a[1] = uintptr(obj), uintptr(s)
-	n := copy(a[2:], args)
-	r, _, _ := purego.SyscallN(msgSendAddr, a[:n+2]...)
-	return id(r)
+	return reenterMsg(msgSendAddr, uintptr(obj), uintptr(s), args)
 }
 
 // sendBool sends a message returning BOOL.
@@ -238,7 +267,6 @@ func sendInt(obj id, selector string, args ...uintptr) int {
 }
 
 // objcSuper mirrors struct objc_super.
-//
 type objcSuper struct {
 	receiver   id
 	superClass id
@@ -279,11 +307,7 @@ func superclass(name string) id {
 func sendSuper(self id, className string, s objc.SEL, args ...uintptr) id {
 	var pin runtime.Pinner
 	defer pin.Unpin()
-	var a [10]uintptr
-	a[0], a[1] = superOf(self, className, &pin), uintptr(s)
-	n := copy(a[2:], args)
-	r, _, _ := purego.SyscallN(msgSendSuperAddr, a[:n+2]...)
-	return id(r)
+	return reenterMsg(msgSendSuperAddr, superOf(self, className, &pin), uintptr(s), args)
 }
 
 // sendSuperSize is sendSuper for a method taking an NSSize, which travels in
@@ -474,12 +498,30 @@ func nsBool(v bool) id { return send(class("NSNumber"), "numberWithBool:", boolA
 
 // callBlock invokes an Objective-C block received from the system, such as
 // a WebKit completion handler.
+//
+//go:uintptrescapes
 func callBlock(block uintptr, args ...uintptr) {
-	lit := *(**[3]uintptr)(unsafe.Pointer(&block))
-	var a [8]uintptr
-	a[0] = block
-	n := copy(a[1:], args)
-	purego.SyscallN(lit[2], a[:n+1]...)
+	fn := (*(**[3]uintptr)(unsafe.Pointer(&block)))[2]
+	switch len(args) {
+	case 0:
+		c0rt.ReenterGP1(fn, block)
+	case 1:
+		c0rt.ReenterGP2(fn, block, args[0])
+	case 2:
+		c0rt.ReenterGP3(fn, block, args[0], args[1])
+	case 3:
+		c0rt.ReenterGP4(fn, block, args[0], args[1], args[2])
+	case 4:
+		c0rt.ReenterGP5(fn, block, args[0], args[1], args[2], args[3])
+	case 5:
+		c0rt.ReenterGP6(fn, block, args[0], args[1], args[2], args[3], args[4])
+	case 6:
+		c0rt.ReenterGP7(fn, block, args[0], args[1], args[2], args[3], args[4], args[5])
+	case 7:
+		c0rt.ReenterGP8(fn, block, args[0], args[1], args[2], args[3], args[4], args[5], args[6])
+	default:
+		panic(fmt.Sprintf("etch: callBlock supports at most 7 arguments, got %d", len(args)))
+	}
 }
 
 // newBlock creates a block backed by a Go function. The function must take

@@ -1,7 +1,5 @@
 //go:build (linux || darwin) && !android && (amd64 || arm64)
 
-//go:generate c0
-
 package vulkan
 
 import (
@@ -14,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	c0rt "github.com/ekesti/c0/rt"
 
 	"github.com/ekesti/etch/gfx/gpu"
 )
@@ -32,29 +31,17 @@ var (
 	fnCreateInstance                  uintptr
 )
 
-//c0:c noreenter
-var (
-	//c0:fn symVkGetInstanceProcAddr
-	vkGetInstanceProcAddr func(instance vkInstance, name *byte) uintptr
-	//c0:fn symVkGetDeviceProcAddr
-	vkGetDeviceProcAddr func(device vkDevice, name *byte) uintptr
-)
+func vkGetInstanceProcAddr(instance vkInstance, name *byte) uintptr {
+	r := c0rt.GP2(symVkGetInstanceProcAddr, uintptr(instance), uintptr(unsafe.Pointer(name)))
+	runtime.KeepAlive(name)
+	return r
+}
 
-// Vulkan API calls use default reenter mode because validation layers may
-// synchronously invoke vkDebugMessengerCallback on the calling goroutine.
-//
-//c0:c
-var (
-	vkCall1  func(fn, a0 uintptr) uintptr
-	vkCall2  func(fn, a0, a1 uintptr) uintptr
-	vkCall3  func(fn, a0, a1, a2 uintptr) uintptr
-	vkCall4  func(fn, a0, a1, a2, a3 uintptr) uintptr
-	vkCall5  func(fn, a0, a1, a2, a3, a4 uintptr) uintptr
-	vkCall6  func(fn, a0, a1, a2, a3, a4, a5 uintptr) uintptr
-	vkCall7  func(fn, a0, a1, a2, a3, a4, a5, a6 uintptr) uintptr
-	vkCall8  func(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) uintptr
-	vkCall10 func(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) uintptr
-)
+func vkGetDeviceProcAddr(device vkDevice, name *byte) uintptr {
+	r := c0rt.GP2(symVkGetDeviceProcAddr, uintptr(device), uintptr(unsafe.Pointer(name)))
+	runtime.KeepAlive(name)
+	return r
+}
 
 func loadVulkanLoader() error {
 	loaderOnce.Do(func() {
@@ -168,67 +155,68 @@ func goStringPtr(p *byte) string {
 	return goString(s)
 }
 
-type callScratch struct{}
+// Vulkan API calls use reenter mode because validation layers may
+// synchronously invoke vkDebugMessengerCallback on the calling goroutine.
 
-func (*callScratch) call1NoPtr(fn, a0 uintptr) vkResult {
-	return vkResult(int32(vkCall1(fn, a0)))
+func vkCall1NoPtr(fn, a0 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP1(fn, a0)))
 }
-func (*callScratch) call2NoPtr(fn, a0, a1 uintptr) vkResult {
-	return vkResult(int32(vkCall2(fn, a0, a1)))
+func vkCall2NoPtr(fn, a0, a1 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP2(fn, a0, a1)))
 }
-func (*callScratch) call3NoPtr(fn, a0, a1, a2 uintptr) vkResult {
-	return vkResult(int32(vkCall3(fn, a0, a1, a2)))
+func vkCall3NoPtr(fn, a0, a1, a2 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP3(fn, a0, a1, a2)))
 }
-func (*callScratch) call4NoPtr(fn, a0, a1, a2, a3 uintptr) vkResult {
-	return vkResult(int32(vkCall4(fn, a0, a1, a2, a3)))
+func vkCall4NoPtr(fn, a0, a1, a2, a3 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP4(fn, a0, a1, a2, a3)))
 }
-func (*callScratch) call5NoPtr(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
-	return vkResult(int32(vkCall5(fn, a0, a1, a2, a3, a4)))
-}
-
-//go:uintptrescapes
-func (*callScratch) call1(fn, a0 uintptr) vkResult {
-	return vkResult(int32(vkCall1(fn, a0)))
+func vkCall5NoPtr(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP5(fn, a0, a1, a2, a3, a4)))
 }
 
 //go:uintptrescapes
-func (*callScratch) call2(fn, a0, a1 uintptr) vkResult {
-	return vkResult(int32(vkCall2(fn, a0, a1)))
+func vkCall1(fn, a0 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP1(fn, a0)))
 }
 
 //go:uintptrescapes
-func (*callScratch) call3(fn, a0, a1, a2 uintptr) vkResult {
-	return vkResult(int32(vkCall3(fn, a0, a1, a2)))
+func vkCall2(fn, a0, a1 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP2(fn, a0, a1)))
 }
 
 //go:uintptrescapes
-func (*callScratch) call4(fn, a0, a1, a2, a3 uintptr) vkResult {
-	return vkResult(int32(vkCall4(fn, a0, a1, a2, a3)))
+func vkCall3(fn, a0, a1, a2 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP3(fn, a0, a1, a2)))
 }
 
 //go:uintptrescapes
-func (*callScratch) call5(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
-	return vkResult(int32(vkCall5(fn, a0, a1, a2, a3, a4)))
+func vkCall4(fn, a0, a1, a2, a3 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP4(fn, a0, a1, a2, a3)))
 }
 
 //go:uintptrescapes
-func (*callScratch) call6(fn, a0, a1, a2, a3, a4, a5 uintptr) vkResult {
-	return vkResult(int32(vkCall6(fn, a0, a1, a2, a3, a4, a5)))
+func vkCall5(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP5(fn, a0, a1, a2, a3, a4)))
 }
 
 //go:uintptrescapes
-func (*callScratch) call7(fn, a0, a1, a2, a3, a4, a5, a6 uintptr) vkResult {
-	return vkResult(int32(vkCall7(fn, a0, a1, a2, a3, a4, a5, a6)))
+func vkCall6(fn, a0, a1, a2, a3, a4, a5 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP6(fn, a0, a1, a2, a3, a4, a5)))
 }
 
 //go:uintptrescapes
-func (*callScratch) call8(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) vkResult {
-	return vkResult(int32(vkCall8(fn, a0, a1, a2, a3, a4, a5, a6, a7)))
+func vkCall7(fn, a0, a1, a2, a3, a4, a5, a6 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP7(fn, a0, a1, a2, a3, a4, a5, a6)))
 }
 
 //go:uintptrescapes
-func (*callScratch) call10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) vkResult {
-	return vkResult(int32(vkCall10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)))
+func vkCall8(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP8(fn, a0, a1, a2, a3, a4, a5, a6, a7)))
+}
+
+//go:uintptrescapes
+func vkCall10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) vkResult {
+	return vkResult(int32(c0rt.ReenterGP10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)))
 }
 
 func vkErr(op string, res vkResult) error {

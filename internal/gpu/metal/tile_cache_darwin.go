@@ -313,7 +313,7 @@ func (r *Renderer) populateTile(
 		return err
 	}
 	if enc != 0 {
-		r.cs.msg0(enc, selEndEncoding)
+		msg0(enc, selEndEncoding)
 		r.curEnc = 0
 	}
 	return nil
@@ -334,11 +334,11 @@ func (r *Renderer) compositeActiveTileLayer(
 		return err
 	}
 	if (st.encHasStencil || st.encHasDepth) && st.boundDSS != r.dev.dssDisabled {
-		r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
+		msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
 		st.boundDSS = r.dev.dssDisabled
 	}
 	if pso != st.boundPSO {
-		r.cs.msg1(enc, selSetRenderPipelineState, uintptr(pso))
+		msg1(enc, selSetRenderPipelineState, uintptr(pso))
 		st.boundPSO = pso
 	}
 
@@ -350,8 +350,8 @@ func (r *Renderer) compositeActiveTileLayer(
 		st.hasScissor = true
 	}
 
-	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.store.whiteTex), 1)
-	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
+	msg2(enc, selSetFragmentTextureAtIndex, uintptr(r.store.whiteTex), 1)
+	msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
 	st.buffersBound = false
 	st.boundTex = 0
 	st.boundClipTex = 0
@@ -401,12 +401,12 @@ func (r *Renderer) compositeActiveTileLayer(
 						},
 						opacity: 1,
 					}
-					r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), 0)
-					r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)
+					msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), 0)
+					msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)
 					drawn = true
 				}
-				st.setScissorRect(&r.cs, enc, area)
-				r.cs.msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
+				st.setScissorRect(enc, area)
+				msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
 				stats.Draws++
 				stats.Instances++
 			}

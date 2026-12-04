@@ -166,14 +166,13 @@ func TestVulkanLoaderAndInstanceEnumeration(t *testing.T) {
 		t.Skipf("Vulkan loader unavailable: %v", err)
 	}
 
-	var cs callScratch
 	var extCount uint32
-	if res := cs.call3(fnEnumerateInstanceExtensionProps, 0, uintptr(unsafe.Pointer(&extCount)), 0); res != vkSuccess {
+	if res := vkCall3(fnEnumerateInstanceExtensionProps, 0, uintptr(unsafe.Pointer(&extCount)), 0); res != vkSuccess {
 		t.Fatalf("vkEnumerateInstanceExtensionProperties count failed: %d", res)
 	}
 	exts := make([]vkExtensionProperties, extCount)
 	if extCount > 0 {
-		if res := cs.call3(fnEnumerateInstanceExtensionProps, 0, uintptr(unsafe.Pointer(&extCount)), uintptr(unsafe.Pointer(&exts[0]))); res != vkSuccess {
+		if res := vkCall3(fnEnumerateInstanceExtensionProps, 0, uintptr(unsafe.Pointer(&extCount)), uintptr(unsafe.Pointer(&exts[0]))); res != vkSuccess {
 			t.Fatalf("vkEnumerateInstanceExtensionProperties failed: %d", res)
 		}
 	}
@@ -191,10 +190,10 @@ func TestVulkanLoaderAndInstanceEnumeration(t *testing.T) {
 	}
 
 	var layerCount uint32
-	_ = cs.call2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), 0)
+	_ = vkCall2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), 0)
 	layers := make([]vkLayerProperties, layerCount)
 	if layerCount > 0 {
-		_ = cs.call2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), uintptr(unsafe.Pointer(&layers[0])))
+		_ = vkCall2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), uintptr(unsafe.Pointer(&layers[0])))
 	}
 	hasValidation := false
 	for i := range layers {
@@ -248,7 +247,7 @@ func TestVulkanLoaderAndInstanceEnumeration(t *testing.T) {
 	}
 
 	var inst vkInstance
-	res := cs.call3(fnCreateInstance, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&inst)))
+	res := vkCall3(fnCreateInstance, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&inst)))
 	runtime.KeepAlive(ci)
 	runtime.KeepAlive(appInfo)
 	runtime.KeepAlive(appName)
@@ -260,18 +259,18 @@ func TestVulkanLoaderAndInstanceEnumeration(t *testing.T) {
 		t.Fatalf("vkCreateInstance failed: res=%d inst=%#x extCount=%d hasPortability=%v flags=%#x exts=%d", res, inst, extCount, hasPortability, ci.Flags, len(extPtrs))
 	}
 	ip := resolveInstanceProcs(inst)
-	defer cs.call2(ip.destroyInstance, inst, 0)
+	defer vkCall2(ip.destroyInstance, inst, 0)
 
 	var pdCount uint32
-	if res := cs.call3(ip.enumeratePhysicalDevices, inst, uintptr(unsafe.Pointer(&pdCount)), 0); res != vkSuccess || pdCount == 0 {
+	if res := vkCall3(ip.enumeratePhysicalDevices, inst, uintptr(unsafe.Pointer(&pdCount)), 0); res != vkSuccess || pdCount == 0 {
 		t.Fatalf("vkEnumeratePhysicalDevices count failed: res=%d count=%d", res, pdCount)
 	}
 	pds := make([]vkPhysicalDevice, pdCount)
-	if res := cs.call3(ip.enumeratePhysicalDevices, inst, uintptr(unsafe.Pointer(&pdCount)), uintptr(unsafe.Pointer(&pds[0]))); res != vkSuccess {
+	if res := vkCall3(ip.enumeratePhysicalDevices, inst, uintptr(unsafe.Pointer(&pdCount)), uintptr(unsafe.Pointer(&pds[0]))); res != vkSuccess {
 		t.Fatalf("vkEnumeratePhysicalDevices failed: %d", res)
 	}
 	var props vkPhysicalDeviceProperties
-	cs.call2(ip.getPhysicalDeviceProperties, pds[0], uintptr(unsafe.Pointer(&props)))
+	vkCall2(ip.getPhysicalDeviceProperties, pds[0], uintptr(unsafe.Pointer(&props)))
 	devName := goString(props.DeviceName[:])
 	if devName == "" {
 		t.Fatalf("empty physical device name")

@@ -91,7 +91,7 @@ func BenchmarkMetalEncodeSteadyFrame1000Prims(b *testing.B) {
 		// Submit asynchronously onto the triple-buffer ring just like live CAMetalLayer.
 		cmd := r.curCmd
 		r.curCmd = 0
-		r.cs.msg0(cmd, selCommit)
+		msg0(cmd, selCommit)
 		r.inflightCmds[r.curSlot] = cmd
 	}
 }
@@ -140,7 +140,7 @@ func BenchmarkMetalAtlasUploadB1(b *testing.B) {
 		}
 		cmd := r.curCmd
 		r.curCmd = 0
-		r.cs.msg0(cmd, selCommit)
+		msg0(cmd, selCommit)
 		r.inflightCmds[r.curSlot] = cmd
 	}
 }
@@ -350,7 +350,7 @@ func BenchmarkMetalFragmented10kPrims(b *testing.B) {
 		}
 		cmd := r.curCmd
 		r.curCmd = 0
-		r.cs.msg0(cmd, selCommit)
+		msg0(cmd, selCommit)
 		r.inflightCmds[r.curSlot] = cmd
 	}
 }

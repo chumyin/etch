@@ -6,33 +6,8 @@ package vulkan
 
 import (
 	_ "github.com/ebitengine/purego"
-	c0rt "github.com/ekesti/c0/rt"
-	"runtime"
 	"structs"
-	"unsafe"
 )
-
-func init() {
-	vkGetInstanceProcAddr = func(instance vkInstance, name *byte) uintptr {
-		r := c0rt.GP2(uintptr(symVkGetInstanceProcAddr), uintptr(instance), uintptr(unsafe.Pointer(name)))
-		runtime.KeepAlive(name)
-		return r
-	}
-	vkGetDeviceProcAddr = func(device vkDevice, name *byte) uintptr {
-		r := c0rt.GP2(uintptr(symVkGetDeviceProcAddr), uintptr(device), uintptr(unsafe.Pointer(name)))
-		runtime.KeepAlive(name)
-		return r
-	}
-	vkCall1 = c0rt.ReenterGP1
-	vkCall2 = c0rt.ReenterGP2
-	vkCall3 = c0rt.ReenterGP3
-	vkCall4 = c0rt.ReenterGP4
-	vkCall5 = c0rt.ReenterGP5
-	vkCall6 = c0rt.ReenterGP6
-	vkCall7 = c0rt.ReenterGP7
-	vkCall8 = c0rt.ReenterGP8
-	vkCall10 = c0rt.ReenterGP10
-}
 
 type _c0_cbframe_vkDebugMessengerCB struct {
 	_   structs.HostLayout

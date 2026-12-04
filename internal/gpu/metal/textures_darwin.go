@@ -42,7 +42,6 @@ type gpuImageTex struct {
 type stagedUploadStore struct {
 	mtlDev id
 	queue  id
-	cs     callScratch
 
 	useSharedTextures     bool
 	beforeSharedOverwrite func()
@@ -106,7 +105,7 @@ func (s *stagedUploadStore) drainAllRetired() {
 
 	for i := range s.retiredObjs {
 		for _, obj := range s.retiredObjs[i] {
-			s.cs.releaseObj(obj)
+			releaseObj(obj)
 		}
 		s.retiredObjs[i] = s.retiredObjs[i][:0]
 	}
@@ -145,12 +144,12 @@ func (s *stagedUploadStore) destroy() {
 func (s *stagedUploadStore) beginFrame(cmd id, slotIdx int) {
 	if len(s.retiredObjs[slotIdx]) > 0 {
 		runtime.LockOSThread()
-		pool := s.cs.poolPush()
+		pool := poolPush()
 		for _, obj := range s.retiredObjs[slotIdx] {
-			s.cs.releaseObj(obj)
+			releaseObj(obj)
 		}
 		s.retiredObjs[slotIdx] = s.retiredObjs[slotIdx][:0]
-		s.cs.poolPop(pool)
+		poolPop(pool)
 		runtime.UnlockOSThread()
 	}
 	s.activeCmd = cmd
@@ -167,9 +166,9 @@ func (s *stagedUploadStore) ensureWhiteTex() id {
 		return s.whiteTex
 	}
 	runtime.LockOSThread()
-	pool := s.cs.poolPush()
+	pool := poolPush()
 	defer runtime.UnlockOSThread()
-	defer s.cs.poolPop(pool)
+	defer poolPop(pool)
 
 	if s.useSharedTextures {
 		tex := createSharedTexture2D(s.mtlDev, mtlPixelFormatR8Unorm, 1, 1, mtlTextureUsageShaderRead)
@@ -177,7 +176,7 @@ func (s *stagedUploadStore) ensureWhiteTex() id {
 			return 0
 		}
 		px := byte(0xFF)
-		s.cs.texReplaceRegion(tex, mtlRegion{Size: mtlSize{W: 1, H: 1, D: 1}}, 0, unsafe.Pointer(&px), 1)
+		texReplaceRegion(tex, mtlRegion{Size: mtlSize{W: 1, H: 1, D: 1}}, 0, unsafe.Pointer(&px), 1)
 		runtime.KeepAlive(&px)
 		s.whiteTex = tex
 		return tex
@@ -189,16 +188,16 @@ func (s *stagedUploadStore) ensureWhiteTex() id {
 	}
 	buf, ptr, off := s.allocStage(1)
 	if ptr == nil {
-		s.cs.releaseObj(tex)
+		releaseObj(tex)
 		return 0
 	}
 	*(*byte)(ptr) = 0xFF
 	blit := s.ensureBlit()
 	if blit == 0 {
-		s.cs.releaseObj(tex)
+		releaseObj(tex)
 		return 0
 	}
-	s.cs.blitCopyBufferToTexture(
+	blitCopyBufferToTexture(
 		blit,
 		buf, off, 1, 1,
 		mtlSize{W: 1, H: 1, D: 1},
@@ -212,11 +211,11 @@ func (s *stagedUploadStore) ensureWhiteTex() id {
 func (s *stagedUploadStore) endBlitIfOpen() {
 	if s.activeBlit != 0 {
 		runtime.LockOSThread()
-		pool := s.cs.poolPush()
-		s.cs.msg0(s.activeBlit, selEndEncoding)
-		s.cs.releaseObj(s.activeBlit)
+		pool := poolPush()
+		msg0(s.activeBlit, selEndEncoding)
+		releaseObj(s.activeBlit)
 		s.activeBlit = 0
-		s.cs.poolPop(pool)
+		poolPop(pool)
 		runtime.UnlockOSThread()
 	}
 }
@@ -226,16 +225,16 @@ func (s *stagedUploadStore) ensureBlit() id {
 		return s.activeBlit
 	}
 	if s.activeCmd == 0 && s.queue != 0 {
-		cmd := s.cs.msg0(s.queue, selCommandBufferWithUnretainedRefs)
+		cmd := msg0(s.queue, selCommandBufferWithUnretainedRefs)
 		if cmd != 0 {
-			s.cs.msg0(cmd, selRetain)
+			msg0(cmd, selRetain)
 			s.activeCmd = cmd
 		}
 	}
 	if s.activeCmd != 0 {
-		blit := s.cs.msg0(s.activeCmd, selBlitCommandEncoder)
+		blit := msg0(s.activeCmd, selBlitCommandEncoder)
 		if blit != 0 {
-			s.cs.msg0(blit, selRetain)
+			msg0(blit, selRetain)
 			s.activeBlit = blit
 		}
 	}
@@ -290,7 +289,7 @@ func (s *stagedUploadStore) checkPurgedAtlases(atlasSync *gpu.AtlasSync, frame u
 				slot.volatile = false
 				state = mtlPurgeableStateNonVolatile
 			}
-			prev := s.cs.msg1(slot.tex, selSetPurgeableState, uintptr(state))
+			prev := msg1(slot.tex, selSetPurgeableState, uintptr(state))
 			if uint64(prev) == mtlPurgeableStateEmpty {
 				s.retireObj(slot.tex)
 				*slot = gpuAtlasPage{}
@@ -336,10 +335,10 @@ func (s *stagedUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, 
 	if slot.tex != 0 && slot.w == width && slot.h == height && slot.pixelFmt == pf && (!s.useSharedTextures || slot.gen == gen) {
 		if slot.volatile {
 			runtime.LockOSThread()
-			pool := s.cs.poolPush()
+			pool := poolPush()
 			slot.volatile = false
 			prev := msg1(slot.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
-			s.cs.poolPop(pool)
+			poolPop(pool)
 			runtime.UnlockOSThread()
 			if uint64(prev) == mtlPurgeableStateEmpty {
 				s.retireObj(slot.tex)
@@ -391,9 +390,9 @@ func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, 
 		return
 	}
 	runtime.LockOSThread()
-	pool := s.cs.poolPush()
+	pool := poolPush()
 	defer runtime.UnlockOSThread()
-	defer s.cs.poolPop(pool)
+	defer poolPop(pool)
 
 	if slot.volatile {
 		slot.volatile = false
@@ -409,7 +408,7 @@ func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, 
 		if kind == scene.AtlasShape && slot.uploadedOnce && s.beforeSharedOverwrite != nil {
 			s.beforeSharedOverwrite()
 		}
-		s.cs.texReplaceRegion(
+		texReplaceRegion(
 			slot.tex,
 			mtlRegion{
 				Origin: mtlOrigin{X: uint64(rect.Min.X), Y: uint64(rect.Min.Y), Z: 0},
@@ -434,7 +433,7 @@ func (s *stagedUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, 
 	if blit == 0 {
 		return
 	}
-	s.cs.blitCopyBufferToTexture(
+	blitCopyBufferToTexture(
 		blit,
 		buf, off, uint64(rowBytes), totalBytes,
 		mtlSize{W: uint64(rw), H: uint64(rh), D: 1},
@@ -464,10 +463,10 @@ func (s *stagedUploadStore) atlasTexture(kind scene.AtlasKind, page uint16) id {
 	p := &s.atlasPages[kind][page]
 	if p.tex != 0 && p.volatile {
 		runtime.LockOSThread()
-		pool := s.cs.poolPush()
+		pool := poolPush()
 		p.volatile = false
 		prev := msg1(p.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
-		s.cs.poolPop(pool)
+		poolPop(pool)
 		runtime.UnlockOSThread()
 		if uint64(prev) == mtlPurgeableStateEmpty {
 			s.retireObj(p.tex)
@@ -519,9 +518,9 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 	}
 
 	runtime.LockOSThread()
-	pool := s.cs.poolPush()
+	pool := poolPush()
 	defer runtime.UnlockOSThread()
-	defer s.cs.poolPop(pool)
+	defer poolPop(pool)
 
 	if exists && gt.tex != 0 && gt.volatile {
 		gt.volatile = false
@@ -557,7 +556,7 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 		gt.fmt = entry.Format
 		gt.pixelFmt = pf
 		gt.byteSize = totalBytes
-		s.cs.texReplaceRegion(
+		texReplaceRegion(
 			gt.tex,
 			mtlRegion{Size: mtlSize{W: uint64(entry.Width), H: uint64(entry.Height), D: 1}},
 			0,
@@ -597,7 +596,7 @@ func (s *stagedUploadStore) ensureImage(cache *gpu.ImageCache, imageID uint16, c
 	}
 
 	copyStridedBytes(unsafe.Slice((*byte)(ptr), totalBytes), entry.Pix, entry.Height, rowBytes, entry.Stride)
-	s.cs.blitCopyBufferToTexture(
+	blitCopyBufferToTexture(
 		blit,
 		buf, off, uint64(rowBytes), totalBytes,
 		mtlSize{W: uint64(entry.Width), H: uint64(entry.Height), D: 1},

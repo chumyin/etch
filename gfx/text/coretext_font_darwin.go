@@ -32,8 +32,8 @@ func (e *coreText) systemFont(size float32, weight int, italic, mono bool) uintp
 	// not leave before popping it, or Objective-C crashes.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	pool := ct.poolPush()
-	defer ct.poolPop(pool)
+	pool := objcPoolPush()
+	defer objcPoolPop(pool)
 	sel := "systemFontOfSize:weight:"
 	if mono {
 		sel = "monospacedSystemFontOfSize:weight:"
@@ -41,27 +41,27 @@ func (e *coreText) systemFont(size float32, weight int, italic, mono bool) uintp
 	var font uintptr
 	if cls := objc.ID(objc.GetClass("NSFont")); cls != 0 && objc.Send[bool](cls, objc.RegisterName("respondsToSelector:"), objc.RegisterName(sel)) {
 		if font = uintptr(cls.Send(objc.RegisterName(sel), float64(size), nsWeight(weight))); font != 0 {
-			ct.retain(font)
+			cfRetain(font)
 		}
 	}
 	if font == 0 {
 		if mono {
 			font = e.named("Menlo", size, weight, false)
 		} else {
-			font = ct.uiFontForLanguage(ctFontUIFontSystem, float64(size), 0)
+			font = ctUIFontForLanguage(ctFontUIFontSystem, float64(size), 0)
 			// iOS has no NSFont: the weight goes in the system font's
 			// descriptor, as UIFont's systemFontOfSize:weight: does.
 			if runtime.GOOS == "ios" && font != 0 && weight != 400 {
 				if f := e.weighted(font, size, weight); f != 0 {
-					ct.release(font)
+					cfRelease(font)
 					font = f
 				}
 			}
 		}
 	}
 	if font != 0 && italic {
-		if f := ct.fontWithTraits(font, 0, 0, ctFontItalicTrait, ctFontItalicTrait); f != 0 {
-			ct.release(font)
+		if f := ctFontWithTraits(font, 0, 0, ctFontItalicTrait, ctFontItalicTrait); f != 0 {
+			cfRelease(font)
 			font = f
 		}
 	}
@@ -73,17 +73,17 @@ func (e *coreText) systemFont(size float32, weight int, italic, mono bool) uintp
 // that weight.
 func (e *coreText) weighted(font uintptr, size float32, weight int) uintptr {
 	w := cfFloat(nsWeight(weight))
-	defer ct.release(w)
+	defer cfRelease(w)
 	traits := cfDictionary([]uintptr{ct.weightTrait}, []uintptr{w})
-	defer ct.release(traits)
+	defer cfRelease(traits)
 	attrs := cfDictionary([]uintptr{ct.traitsAttribute}, []uintptr{traits})
-	defer ct.release(attrs)
-	desc := ct.descriptorWithAttrs(attrs)
+	defer cfRelease(attrs)
+	desc := ctDescriptorWithAttrs(attrs)
 	if desc == 0 {
 		return 0
 	}
-	defer ct.release(desc)
-	return ct.fontWithAttrs(font, float64(size), 0, desc)
+	defer cfRelease(desc)
+	return ctFontWithAttrs(font, float64(size), 0, desc)
 }
 
 // named returns a font of a family the system has, owned, or 0.
@@ -92,36 +92,36 @@ func (e *coreText) named(family string, size float32, weight int, italic bool) u
 	if desc == 0 {
 		return 0
 	}
-	defer ct.release(desc)
-	return ct.fontWithDescriptor(desc, float64(size), 0)
+	defer cfRelease(desc)
+	return ctFontWithDescriptor(desc, float64(size), 0)
 }
 
 // namedDesc returns the descriptor of the face of a family the system has
 // that best matches a weight and italics, owned, or 0.
 func namedDesc(family string, weight int, italic bool) uintptr {
 	name := cfString(family)
-	defer ct.release(name)
+	defer cfRelease(name)
 	symbolic := int32(0)
 	if italic {
 		symbolic = ctFontItalicTrait
 	}
 	w := cfFloat(nsWeight(weight))
-	defer ct.release(w)
-	s := ct.numberCreate(0, cfNumberSInt32Type, unsafe.Pointer(&symbolic))
-	defer ct.release(s)
+	defer cfRelease(w)
+	s := cfNumberCreate(0, cfNumberSInt32Type, unsafe.Pointer(&symbolic))
+	defer cfRelease(s)
 	traits := cfDictionary([]uintptr{ct.weightTrait, ct.symbolicTrait}, []uintptr{w, s})
-	defer ct.release(traits)
+	defer cfRelease(traits)
 	attrs := cfDictionary([]uintptr{ct.familyNameAttribute, ct.traitsAttribute}, []uintptr{name, traits})
-	defer ct.release(attrs)
-	desc := ct.descriptorWithAttrs(attrs)
+	defer cfRelease(attrs)
+	desc := ctDescriptorWithAttrs(attrs)
 	if desc == 0 {
 		return 0
 	}
-	defer ct.release(desc)
+	defer cfRelease(desc)
 	mandatory := []uintptr{ct.familyNameAttribute}
-	set := ct.setCreate(0, &mandatory[0], 1, ct.setCallbacks)
-	defer ct.release(set)
-	return ct.descriptorMatching(desc, set)
+	set := cfSetCreate(0, &mandatory[0], 1, ct.setCallbacks)
+	defer cfRelease(set)
+	return ctDescriptorMatching(desc, set)
 }
 
 // ctFont returns the CTFont of a style.
@@ -141,7 +141,7 @@ func (e *coreText) ctFont(style Style) uintptr {
 		if with := withFeatures(font, features(key.Features)); with != 0 {
 			font = with
 		} else {
-			ct.retain(font)
+			cfRetain(font)
 		}
 		e.primary[key] = font
 		return font
@@ -184,22 +184,22 @@ func (e *coreText) ctFont(style Style) uintptr {
 			}
 			if faces, ok := e.registered[strings.ToLower(family)]; ok {
 				d := registeredDesc(faces, key)
-				ct.retain(d)
+				cfRetain(d)
 				descs = append(descs, d)
 			} else if d := namedDesc(family, key.Weight, key.Italic); d != 0 {
 				descs = append(descs, d)
 			}
 		}
 		if len(descs) > 0 {
-			array := ct.arrayCreate(0, &descs[0], len(descs), ct.arrayCallbacks)
+			array := cfArrayCreate(0, &descs[0], len(descs), ct.arrayCallbacks)
 			attrs := cfDictionary([]uintptr{ct.cascadeList}, []uintptr{array})
-			desc := ct.descriptorWithAttrs(attrs)
-			if with := ct.fontWithAttrs(font, 0, 0, desc); with != 0 {
-				ct.release(font)
+			desc := ctDescriptorWithAttrs(attrs)
+			if with := ctFontWithAttrs(font, 0, 0, desc); with != 0 {
+				cfRelease(font)
 				font = with
 			}
 			for _, obj := range append(descs, array, attrs, desc) {
-				ct.release(obj)
+				cfRelease(obj)
 			}
 		}
 	}
@@ -215,15 +215,15 @@ var obliqueSkew = math.Tan(14 * math.Pi / 180)
 // c moves the glyph's top right. A font already transformed is left as it
 // is, and color glyphs stay upright, as Core Text draws their bitmaps.
 func syntheticItalic(font uintptr) uintptr {
-	if font == 0 || ct.fontGetSymbolicTraits(font)&(ctFontItalicTrait|ctFontColorGlyphsTrait) != 0 {
+	if font == 0 || ctFontGetSymbolicTraits(font)&(ctFontItalicTrait|ctFontColorGlyphsTrait) != 0 {
 		return 0
 	}
-	matrix := ct.fontGetMatrix(font)
+	matrix := ctFontGetMatrix(font)
 	if matrix.c != 0 {
 		return 0
 	}
 	matrix.c = obliqueSkew
-	with := ct.fontWithAttrs(font, 0, uintptr(unsafe.Pointer(&matrix)), 0)
+	with := ctFontWithAttrs(font, 0, uintptr(unsafe.Pointer(&matrix)), 0)
 	runtime.KeepAlive(&matrix)
 	return with
 }
@@ -242,7 +242,7 @@ func (e *coreText) runFont(font uintptr, italic bool) *Font {
 	f := base
 	if with := syntheticItalic(font); with != 0 {
 		f = e.fontOf(with)
-		ct.release(with)
+		cfRelease(with)
 	}
 	e.oblique[base] = f
 	return f
@@ -269,27 +269,27 @@ func withFeatures(font uintptr, fs []feature) uintptr {
 	for i, f := range fs {
 		tag := cfString(string(f.tag[:]))
 		v := int64(f.value)
-		value := ct.numberCreate(0, cfNumberSInt64Type, unsafe.Pointer(&v))
+		value := cfNumberCreate(0, cfNumberSInt64Type, unsafe.Pointer(&v))
 		settings[i] = cfDictionary([]uintptr{ct.featureTag, ct.featureValue}, []uintptr{tag, value})
-		ct.release(tag)
-		ct.release(value)
+		cfRelease(tag)
+		cfRelease(value)
 	}
-	array := ct.arrayCreate(0, &settings[0], len(settings), ct.arrayCallbacks)
+	array := cfArrayCreate(0, &settings[0], len(settings), ct.arrayCallbacks)
 	for _, s := range settings {
-		ct.release(s)
+		cfRelease(s)
 	}
 	attrs := cfDictionary([]uintptr{ct.featureSettings}, []uintptr{array})
-	ct.release(array)
-	desc := ct.descriptorWithAttrs(attrs)
-	ct.release(attrs)
-	defer ct.release(desc)
-	return ct.fontWithAttrs(font, 0, 0, desc) // size 0 keeps the font's
+	cfRelease(array)
+	desc := ctDescriptorWithAttrs(attrs)
+	cfRelease(attrs)
+	defer cfRelease(desc)
+	return ctFontWithAttrs(font, 0, 0, desc) // size 0 keeps the font's
 }
 
 // registeredFont returns the font of the face of a registered family that
 // best matches a style, owned.
 func registeredFont(faces []registeredFace, style Style) uintptr {
-	return ct.fontWithDescriptor(registeredDesc(faces, style), float64(style.FontSize()), 0)
+	return ctFontWithDescriptor(registeredDesc(faces, style), float64(style.FontSize()), 0)
 }
 
 // registeredDesc returns the descriptor of the face of a registered family
@@ -325,33 +325,33 @@ func (e *coreText) fontOf(font uintptr) *Font {
 	if f, ok := e.native[font]; ok {
 		return f
 	}
-	h := ct.hash(font)
+	h := cfHash(font)
 	for _, f := range e.fonts[h] {
-		if f.native == font || ct.equal(f.native, font) {
+		if f.native == font || cfEqual(f.native, font) {
 			return f
 		}
 	}
-	ct.retain(font)
-	color := ct.fontGetSymbolicTraits(font)&ctFontColorGlyphsTrait != 0
+	cfRetain(font)
+	color := ctFontGetSymbolicTraits(font)&ctFontColorGlyphsTrait != 0
 	var psName string
-	if ct.fontCopyPostScript != nil {
-		if ps := ct.fontCopyPostScript(font); ps != 0 {
+	if ctFontCopyPostScript != nil {
+		if ps := ctFontCopyPostScript(font); ps != 0 {
 			psName = goString(ps)
-			ct.release(ps)
+			cfRelease(ps)
 		}
 	}
 	if psName != "" {
-		if m := ct.fontGetMatrix(font); m.c != 0 {
+		if m := ctFontGetMatrix(font); m.c != 0 {
 			psName = fmt.Sprintf("%s|m%g", psName, m.c)
 		}
 	}
-	size := float32(ct.fontGetSize(font))
+	size := float32(ctFontGetSize(font))
 	f := &Font{
 		Size:      size,
-		Ascent:    float32(ct.fontGetAscent(font)),
-		Descent:   float32(ct.fontGetDescent(font)),
-		LineGap:   float32(ct.fontGetLeading(font)),
-		CapHeight: float32(ct.fontGetCapHeight(font)),
+		Ascent:    float32(ctFontGetAscent(font)),
+		Descent:   float32(ctFontGetDescent(font)),
+		LineGap:   float32(ctFontGetLeading(font)),
+		CapHeight: float32(ctFontGetCapHeight(font)),
 		native:    font,
 		shaded:    e.smooth && !color,
 		// Smoothing thickens glyphs, whatever the user's setting.
@@ -386,14 +386,14 @@ func (e *coreText) appFamilies() []FontFamily {
 // Text alone, which is thread-safe, without the engine's state.
 func (e *coreText) systemFamilies() func() []FontFamily {
 	return func() []FontFamily {
-		arr := ct.availableFamilyNames()
+		arr := ctAvailableFamilyNames()
 		if arr == 0 {
 			return nil
 		}
-		defer ct.release(arr)
+		defer cfRelease(arr)
 		var out []FontFamily
-		for i := range ct.arrayGetCount(arr) {
-			name := goString(ct.arrayGetValueAtIndex(arr, i))
+		for i := range cfArrayGetCount(arr) {
+			name := goString(cfArrayGetValueAtIndex(arr, i))
 			if name == "" || strings.HasPrefix(name, ".") {
 				continue // the system's hidden families
 			}
@@ -409,61 +409,61 @@ func monospacedFamily(family string) bool {
 	if desc == 0 {
 		return false
 	}
-	defer ct.release(desc)
-	traits := ct.descriptorAttribute(desc, ct.traitsAttribute)
+	defer cfRelease(desc)
+	traits := ctDescriptorAttribute(desc, ct.traitsAttribute)
 	if traits == 0 {
 		return false
 	}
-	defer ct.release(traits)
-	s := ct.dictionaryGetValue(traits, ct.symbolicTrait)
+	defer cfRelease(traits)
+	s := cfDictionaryGetValue(traits, ct.symbolicTrait)
 	if s == 0 {
 		return false
 	}
 	var v int64
-	ct.numberGetValue(s, cfNumberSInt64Type, unsafe.Pointer(&v))
+	cfNumberGetValue(s, cfNumberSInt64Type, unsafe.Pointer(&v))
 	return v&ctFontMonoSpaceTrait != 0
 }
 
 func (e *coreText) register(data []byte, family string) error {
-	if ct.descriptorsFromData == nil {
+	if ctSym.descriptorsFromData == 0 {
 		return errors.New("etch: adding fonts needs macOS 10.13 or later")
 	}
 	if len(data) == 0 {
 		return errors.New("etch: no font data")
 	}
-	d := ct.dataCreate(0, &data[0], len(data))
-	defer ct.release(d)
-	descs := ct.descriptorsFromData(d)
+	d := cfDataCreate(0, &data[0], len(data))
+	defer cfRelease(d)
+	descs := ctDescriptorsFromData(d)
 	if descs == 0 {
 		return errors.New("etch: cannot add font: not a font Core Text reads")
 	}
-	defer ct.release(descs)
-	n := ct.arrayGetCount(descs)
+	defer cfRelease(descs)
+	n := cfArrayGetCount(descs)
 	if n == 0 {
 		return errors.New("etch: cannot add font: not a font Core Text reads")
 	}
 	for i := range n {
-		desc := ct.arrayGetValueAtIndex(descs, i)
-		face := registeredFace{desc: ct.retain(desc)}
+		desc := cfArrayGetValueAtIndex(descs, i)
+		face := registeredFace{desc: cfRetain(desc)}
 		var name string
-		if s := ct.descriptorAttribute(desc, ct.familyNameAttribute); s != 0 {
+		if s := ctDescriptorAttribute(desc, ct.familyNameAttribute); s != 0 {
 			name = goString(s)
-			ct.release(s)
+			cfRelease(s)
 		}
-		if traits := ct.descriptorAttribute(desc, ct.traitsAttribute); traits != 0 {
-			if w := ct.dictionaryGetValue(traits, ct.weightTrait); w != 0 {
-				ct.numberGetValue(w, cfNumberFloat64Type, unsafe.Pointer(&face.weight))
+		if traits := ctDescriptorAttribute(desc, ct.traitsAttribute); traits != 0 {
+			if w := cfDictionaryGetValue(traits, ct.weightTrait); w != 0 {
+				cfNumberGetValue(w, cfNumberFloat64Type, unsafe.Pointer(&face.weight))
 			}
-			if s := ct.dictionaryGetValue(traits, ct.symbolicTrait); s != 0 {
+			if s := cfDictionaryGetValue(traits, ct.symbolicTrait); s != 0 {
 				var v int64
-				ct.numberGetValue(s, cfNumberSInt64Type, unsafe.Pointer(&v))
+				cfNumberGetValue(s, cfNumberSInt64Type, unsafe.Pointer(&v))
 				face.italic = v&ctFontItalicTrait != 0
 			}
-			ct.release(traits)
+			cfRelease(traits)
 		}
-		if font := ct.fontWithDescriptor(desc, 12, 0); font != 0 {
-			face.mono = ct.fontGetSymbolicTraits(font)&ctFontMonoSpaceTrait != 0
-			ct.release(font)
+		if font := ctFontWithDescriptor(desc, 12, 0); font != 0 {
+			face.mono = ctFontGetSymbolicTraits(font)&ctFontMonoSpaceTrait != 0
+			cfRelease(font)
 		}
 		// A family the app gives holds only the faces it gave it, apart
 		// from their own family's, so the faces of a family that declare
@@ -489,11 +489,11 @@ func (e *coreText) register(data []byte, family string) error {
 // forgetPrimary lets go of the fonts of styles, and of their attributes.
 func (e *coreText) forgetPrimary() {
 	for _, f := range e.primary {
-		ct.release(f)
+		cfRelease(f)
 	}
 	clear(e.primary)
 	for _, a := range e.attrs {
-		ct.release(a)
+		cfRelease(a)
 	}
 	clear(e.attrs)
 	e.releaseShaping()
@@ -577,7 +577,7 @@ func (e *coreText) forgetFonts() {
 }
 
 // releaseFonts releases the CTFonts of the Fonts nothing refers to.
-func (e *coreText) releaseFonts() { e.releaseDead(ct.release) }
+func (e *coreText) releaseFonts() { e.releaseDead(cfRelease) }
 
 // close releases what the engine holds of Core Text and Core Graphics
 // once its System is unreachable (engineCloser): the fonts of its styles,
@@ -587,10 +587,10 @@ func (e *coreText) releaseFonts() { e.releaseDead(ct.release) }
 func (e *coreText) close() {
 	e.forgetPrimary()
 	e.forgetFonts()
-	e.closeFonts(ct.release)
+	e.closeFonts(cfRelease)
 	release := func(obj uintptr) {
 		if obj != 0 {
-			ct.release(obj)
+			cfRelease(obj)
 		}
 	}
 	for _, p := range e.tabStyles {
@@ -602,11 +602,11 @@ func (e *coreText) close() {
 		e.styles[i] = 0
 	}
 	if e.maskCtx != 0 {
-		ct.contextRelease(e.maskCtx)
+		cgContextRelease(e.maskCtx)
 		e.maskCtx = 0
 	}
 	if e.colorCtx != 0 {
-		ct.contextRelease(e.colorCtx)
+		cgContextRelease(e.colorCtx)
 		e.colorCtx = 0
 	}
 	e.maskBuf, e.colorBuf, e.glyphOut = nil, nil, nil

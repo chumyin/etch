@@ -31,8 +31,8 @@ import (
 // headers GridItem and TableItem, which say where the cells are among all
 // the rows and columns, built or not.
 //
-// Two methods take doubles, which Go callbacks cannot read: thunks in
-// assembly move their bits to integer registers first (uia_*.s).
+// Two methods take doubles, which Go callbacks cannot read: c0-generated
+// thunks move their bits to integer registers first (c0_gen_windows_*.s).
 
 var (
 	uiaCore  = systemDLL("uiautomationcore.dll")

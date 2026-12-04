@@ -34,7 +34,7 @@ func applyResidency(
 					waited = true
 				}
 				releasedBytes += store.stageBuf[i].capBytes
-				store.stageBuf[i].destroy(&store.cs, d)
+				store.stageBuf[i].destroy(d)
 			}
 		}
 		return releasedBytes
@@ -49,7 +49,7 @@ func applyResidency(
 					waited = true
 				}
 				releasedBytes += store.stageBuf[i].capBytes
-				store.stageBuf[i].destroy(&store.cs, d)
+				store.stageBuf[i].destroy(d)
 			}
 		}
 		for idKey, img := range store.images {
@@ -61,7 +61,7 @@ func applyResidency(
 				releasedBytes += img.byteSize
 				store.freeTexDescriptor(img.descSet)
 				store.freeTexDescriptor(img.descSetNearest)
-				d.destroyTexture(&store.cs, img)
+				d.destroyTexture(img)
 				delete(store.images, idKey)
 			}
 		}
@@ -79,7 +79,7 @@ func applyResidency(
 					waited = true
 				}
 				releasedBytes += store.stageBuf[i].capBytes
-				store.stageBuf[i].destroy(&store.cs, d)
+				store.stageBuf[i].destroy(d)
 			}
 		}
 		for slot := range maxInFlight {
@@ -103,7 +103,7 @@ func applyResidency(
 				releasedBytes += img.byteSize
 				store.freeTexDescriptor(img.descSet)
 				store.freeTexDescriptor(img.descSetNearest)
-				d.destroyTexture(&store.cs, img)
+				d.destroyTexture(img)
 				delete(store.images, idKey)
 			}
 		}
@@ -118,7 +118,7 @@ func applyResidency(
 						}
 						releasedBytes += ap.byteSize
 						ds := ap.descSet
-						d.destroyTexture(&store.cs, ap)
+						d.destroyTexture(ap)
 						*ap = vkTex{descSet: ds}
 					}
 				}

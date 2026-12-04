@@ -6,10 +6,12 @@ package metal
 
 import (
 	"fmt"
+	"runtime"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	c0rt "github.com/ekesti/c0/rt"
 )
 
 type id = objc.ID
@@ -29,54 +31,79 @@ var (
 	symPthreadSetQoS             uintptr
 	poolPushAddr                 uintptr
 	poolPopAddr                  uintptr
-
-	fnPthreadSetQoS func(class uint32, relativePriority int32) int32
 )
 
-//c0:c noreenter
-var (
-	//c0:fn symMTLCreateSystemDefaultDev
-	fnMTLCreateSystemDefaultDevice func() uintptr
-	//c0:fn symDispatchDataCreate
-	fnDispatchDataCreate func(buffer unsafe.Pointer, size uintptr, queue, destructor uintptr) uintptr
-	//c0:fn symDispatchRelease
-	fnDispatchRelease func(obj uintptr)
-	//c0:fn symPthreadSetQoS
-	cPthreadSetQoS func(class uint32, relativePriority int32) int32
-	//c0:fn poolPushAddr
-	poolPush func() uintptr
-	//c0:fn poolPopAddr
-	poolPop func(pool uintptr)
-)
+func fnMTLCreateSystemDefaultDevice() uintptr { return c0rt.GP0(symMTLCreateSystemDefaultDev) }
+
+func fnDispatchDataCreate(buffer unsafe.Pointer, size uintptr, queue, destructor uintptr) uintptr {
+	r := c0rt.GP4(symDispatchDataCreate, uintptr(buffer), size, queue, destructor)
+	runtime.KeepAlive(buffer)
+	return r
+}
+
+func fnDispatchRelease(obj uintptr) { c0rt.GP1(symDispatchRelease, obj) }
+
+func pthreadSetQoS(class uint32, relativePriority int32) {
+	if symPthreadSetQoS != 0 {
+		c0rt.GP2(symPthreadSetQoS, uintptr(class), uintptr(relativePriority))
+	}
+}
+
+func poolPush() uintptr    { return c0rt.GP0(poolPushAddr) }
+func poolPop(pool uintptr) { c0rt.GP1(poolPopAddr, pool) }
+
+func msg0(obj id, s sel) id { return id(c0rt.GP2(msgSendAddr, uintptr(obj), uintptr(s))) }
+
+//go:uintptrescapes
+func msg1(obj id, s sel, a1 uintptr) id {
+	return id(c0rt.GP3(msgSendAddr, uintptr(obj), uintptr(s), a1))
+}
+
+//go:uintptrescapes
+func msg2(obj id, s sel, a1, a2 uintptr) id {
+	return id(c0rt.GP4(msgSendAddr, uintptr(obj), uintptr(s), a1, a2))
+}
+
+//go:uintptrescapes
+func msg3(obj id, s sel, a1, a2, a3 uintptr) id {
+	return id(c0rt.GP5(msgSendAddr, uintptr(obj), uintptr(s), a1, a2, a3))
+}
+
+//go:uintptrescapes
+func msg4(obj id, s sel, a1, a2, a3, a4 uintptr) id {
+	return id(c0rt.GP6(msgSendAddr, uintptr(obj), uintptr(s), a1, a2, a3, a4))
+}
+
+//go:uintptrescapes
+func msg5(obj id, s sel, a1, a2, a3, a4, a5 uintptr) id {
+	return id(c0rt.GP7(msgSendAddr, uintptr(obj), uintptr(s), a1, a2, a3, a4, a5))
+}
+
+func msgPtr0(obj id, s sel) unsafe.Pointer {
+	r := c0rt.GP2(msgSendAddr, uintptr(obj), uintptr(s))
+	return *(*unsafe.Pointer)(unsafe.Pointer(&r))
+}
 
 //c0:objc msgSend=msgSendAddr noreenter
 var (
-	msg0    func(obj id, s sel) id
-	msg1    func(obj id, s sel, a1 uintptr) id
-	msg2    func(obj id, s sel, a1, a2 uintptr) id
-	msg3    func(obj id, s sel, a1, a2, a3 uintptr) id
-	msg4    func(obj id, s sel, a1, a2, a3, a4 uintptr) id
-	msg5    func(obj id, s sel, a1, a2, a3, a4, a5 uintptr) id
-	msgPtr0 func(obj id, s sel) unsafe.Pointer
-
 	//c0:sel setDrawableSize:
 	objcSetDrawableSize func(layer id, sz cgSize)
 	//c0:sel setClearColor:
 	objcSetClearColor func(att id, cc mtlClearColor)
 	//c0:sel setClearDepth:
-	objcSetClearDepth func(att id, d float64)
+	setClearDepth func(att id, d float64)
 	//c0:sel setViewport:
-	objcSetViewport func(enc id, vp mtlViewport)
+	setViewport func(enc id, vp mtlViewport)
 	//c0:sel setScissorRect:
-	objcSetScissorRect func(enc id, sc mtlScissorRect)
+	setScissor func(enc id, sc mtlScissorRect)
 	//c0:sel dispatchThreadgroups:threadsPerThreadgroup:
-	objcDispatchThreadgroups func(ce id, grid, tg mtlSize)
+	dispatchThreadgroups func(ce id, grid, tg mtlSize)
 	//c0:sel replaceRegion:mipmapLevel:withBytes:bytesPerRow:
 	texReplaceRegion func(tex id, reg mtlRegion, level uint64, bytes unsafe.Pointer, bpr uint64)
 	//c0:sel getBytes:bytesPerRow:fromRegion:mipmapLevel:
 	texGetBytes func(tex id, dst unsafe.Pointer, bpr uint64, reg mtlRegion, level uint64)
 	//c0:sel copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:
-	objcBlitCopyBufferToTexture func(blit, srcBuf id, srcOff, srcBPR, srcBPI uint64, sz mtlSize, dstTex id, dstSlice, dstLevel uint64, origin mtlOrigin)
+	blitCopyBufferToTexture func(blit, srcBuf id, srcOff, srcBPR, srcBPI uint64, sz mtlSize, dstTex id, dstSlice, dstLevel uint64, origin mtlOrigin)
 	//c0:sel copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:
 	blitCopyTextureToBuffer func(blit, srcTex id, srcSlice, srcLevel uint64, origin mtlOrigin, sz mtlSize, dstBuf id, dstOff, dstBPR, dstBPI uint64)
 	//c0:sel copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:
@@ -167,7 +194,6 @@ const (
 )
 
 // Geometry structs matching C / Objective-C Metal ABI.
-//
 type mtlOrigin struct {
 	X, Y, Z uint64
 }
@@ -343,9 +369,6 @@ func init() {
 	symDispatchRelease = mustDlsym(libSystem, "dispatch_release")
 	if qosAddr, qerr := purego.Dlsym(libSystem, "pthread_set_qos_class_self_np"); qerr == nil && qosAddr != 0 {
 		symPthreadSetQoS = qosAddr
-		fnPthreadSetQoS = func(class uint32, relativePriority int32) int32 {
-			return cPthreadSetQoS(class, relativePriority)
-		}
 	}
 	poolPushAddr = mustDlsym(libObjc, "objc_autoreleasePoolPush")
 	poolPopAddr = mustDlsym(libObjc, "objc_autoreleasePoolPop")
@@ -512,8 +535,16 @@ func goString(cstr unsafe.Pointer) string {
 	return string(p[:n])
 }
 
-// callScratch holds preallocated batch-binding arrays for Metal encoders.
-type callScratch struct {
+func setClearColor(att id, r, g, b, a float64) {
+	objcSetClearColor(att, mtlClearColor{R: r, G: g, B: b, A: a})
+}
+
+func blitCopyTextureToTexture(blit, srcTex id, srcOrigin mtlOrigin, sz mtlSize, dstTex id, dstOrigin mtlOrigin) {
+	objcBlitCopyTextureToTexture(blit, srcTex, 0, 0, srcOrigin, sz, dstTex, 0, 0, dstOrigin)
+}
+
+// bindScratch holds preallocated batch-binding arrays for Metal encoders.
+type bindScratch struct {
 	vbufs [8]uintptr
 	voffs [8]uintptr
 	fbufs [8]uintptr
@@ -521,43 +552,12 @@ type callScratch struct {
 	ftexs [64]uintptr
 }
 
-func (*callScratch) poolPush() uintptr                         { return poolPush() }
-func (*callScratch) poolPop(pool uintptr)                      { poolPop(pool) }
-func (*callScratch) msg0(obj id, s sel) id                     { return msg0(obj, s) }
-func (*callScratch) msg1(obj id, s sel, a1 uintptr) id         { return msg1(obj, s, a1) }
-func (*callScratch) msg2(obj id, s sel, a1, a2 uintptr) id     { return msg2(obj, s, a1, a2) }
-func (*callScratch) msg3(obj id, s sel, a1, a2, a3 uintptr) id { return msg3(obj, s, a1, a2, a3) }
-func (*callScratch) msg5(obj id, s sel, a1, a2, a3, a4, a5 uintptr) id {
-	return msg5(obj, s, a1, a2, a3, a4, a5)
-}
-func (*callScratch) setClearColor(att id, r, g, b, a float64) {
-	objcSetClearColor(att, mtlClearColor{R: r, G: g, B: b, A: a})
-}
-func (*callScratch) setClearDepth(att id, d float64)      { objcSetClearDepth(att, d) }
-func (*callScratch) setViewport(enc id, vp mtlViewport)   { objcSetViewport(enc, vp) }
-func (*callScratch) setScissor(enc id, sc mtlScissorRect) { objcSetScissorRect(enc, sc) }
-func (*callScratch) dispatchThreadgroups(ce id, grid, tg mtlSize) {
-	objcDispatchThreadgroups(ce, grid, tg)
-}
-func (*callScratch) texReplaceRegion(tex id, reg mtlRegion, level uint64, bytes unsafe.Pointer, bpr uint64) {
-	texReplaceRegion(tex, reg, level, bytes, bpr)
-}
-func (*callScratch) blitCopyBufferToTexture(blit, srcBuf id, srcOff, srcBPR, srcBPI uint64, sz mtlSize, dstTex id, dstSlice, dstLevel uint64, origin mtlOrigin) {
-	objcBlitCopyBufferToTexture(blit, srcBuf, srcOff, srcBPR, srcBPI, sz, dstTex, dstSlice, dstLevel, origin)
-}
-func (*callScratch) blitCopyTextureToBuffer(blit, srcTex id, srcSlice, srcLevel uint64, origin mtlOrigin, sz mtlSize, dstBuf id, dstOff, dstBPR, dstBPI uint64) {
-	blitCopyTextureToBuffer(blit, srcTex, srcSlice, srcLevel, origin, sz, dstBuf, dstOff, dstBPR, dstBPI)
-}
-func (*callScratch) blitCopyTextureToTexture(blit, srcTex id, srcOrigin mtlOrigin, sz mtlSize, dstTex id, dstOrigin mtlOrigin) {
-	objcBlitCopyTextureToTexture(blit, srcTex, 0, 0, srcOrigin, sz, dstTex, 0, 0, dstOrigin)
-}
-func (c *callScratch) setVertexBuffers(enc id, start, count uint64) {
+func (c *bindScratch) setVertexBuffers(enc id, start, count uint64) {
 	objcSetVertexBuffers(enc, &c.vbufs[0], &c.voffs[0], start, count)
 }
-func (c *callScratch) setFragmentBuffers(enc id, start, count uint64) {
+func (c *bindScratch) setFragmentBuffers(enc id, start, count uint64) {
 	objcSetFragmentBuffers(enc, &c.fbufs[0], &c.foffs[0], start, count)
 }
-func (c *callScratch) setFragmentTextures(enc id, start, count uint64) {
+func (c *bindScratch) setFragmentTextures(enc id, start, count uint64) {
 	objcSetFragmentTextures(enc, &c.ftexs[0], start, count)
 }
-func (*callScratch) releaseObj(obj id) { releaseObj(obj) }

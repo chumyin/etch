@@ -15,7 +15,6 @@ import (
 // Returns the total byte footprint currently marked volatile/reclaimable and
 // whether any backed resource returned MTLPurgeableStateEmpty requiring resync.
 func applyResidency(
-	cs *callScratch,
 	tier driver.ResidencyTier,
 	curFrame uint64,
 	activeSlot int,
@@ -24,30 +23,30 @@ func applyResidency(
 	atlasSync *gpu.AtlasSync,
 ) (purgeableBytes uint64, needResync bool) {
 	runtime.LockOSThread()
-	pool := cs.poolPush()
+	pool := poolPush()
 	defer runtime.UnlockOSThread()
-	defer cs.poolPop(pool)
+	defer poolPop(pool)
 
 	switch tier {
 	case driver.ResidencyActive:
 		// Restore NonVolatile on all active resources and check for Empty eviction.
 		for i := range maxInFlight {
-			restoreSlabBuf(cs, &slabs.prims[i], slabs, i)
-			restoreSlabBuf(cs, &slabs.layers[i], slabs, i)
-			restoreSlabBuf(cs, &slabs.clips[i], slabs, i)
-			restoreSlabBuf(cs, &slabs.params[i], slabs, i)
-			restoreSlabBuf(cs, &slabs.brushes[i], slabs, i)
-			restoreSlabBuf(cs, &slabs.gradStops[i], slabs, i)
-			restoreSlabBuf(cs, &slabs.xforms3D[i], slabs, i)
-			restoreSlabBuf(cs, &slabs.curveShapes[i], slabs, i)
-			restoreSlabBuf(cs, &slabs.curveSegs[i], slabs, i)
-			restoreSlabBuf(cs, &slabs.curveBands[i], slabs, i)
-			restoreSlabBuf(cs, &slabs.curveIndices[i], slabs, i)
+			restoreSlabBuf(&slabs.prims[i], slabs, i)
+			restoreSlabBuf(&slabs.layers[i], slabs, i)
+			restoreSlabBuf(&slabs.clips[i], slabs, i)
+			restoreSlabBuf(&slabs.params[i], slabs, i)
+			restoreSlabBuf(&slabs.brushes[i], slabs, i)
+			restoreSlabBuf(&slabs.gradStops[i], slabs, i)
+			restoreSlabBuf(&slabs.xforms3D[i], slabs, i)
+			restoreSlabBuf(&slabs.curveShapes[i], slabs, i)
+			restoreSlabBuf(&slabs.curveSegs[i], slabs, i)
+			restoreSlabBuf(&slabs.curveBands[i], slabs, i)
+			restoreSlabBuf(&slabs.curveIndices[i], slabs, i)
 			if store != nil {
 				sb := &store.stageBuf[i]
 				if sb.buf != 0 && sb.volatile {
 					sb.volatile = false
-					prev := cs.msg1(sb.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+					prev := msg1(sb.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 					if uint64(prev) == mtlPurgeableStateEmpty {
 						sb.destroy()
 					}
@@ -63,7 +62,7 @@ func applyResidency(
 						continue
 					}
 					ap.volatile = false
-					prev := cs.msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+					prev := msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 					if uint64(prev) == mtlPurgeableStateEmpty {
 						store.retireObj(ap.tex)
 						*ap = gpuAtlasPage{}
@@ -81,7 +80,7 @@ func applyResidency(
 					continue
 				}
 				img.volatile = false
-				prev := cs.msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+				prev := msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 				if uint64(prev) == mtlPurgeableStateEmpty {
 					store.retireObj(img.tex)
 					delete(store.images, idKey)
@@ -109,23 +108,23 @@ func applyResidency(
 			if i == activeSlot {
 				continue
 			}
-			purgeableBytes += markBufVolatile(cs, &slabs.prims[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.layers[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.clips[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.params[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.brushes[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.gradStops[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.xforms3D[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.curveShapes[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.curveSegs[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.curveBands[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.curveIndices[i])
+			purgeableBytes += markBufVolatile(&slabs.prims[i])
+			purgeableBytes += markBufVolatile(&slabs.layers[i])
+			purgeableBytes += markBufVolatile(&slabs.clips[i])
+			purgeableBytes += markBufVolatile(&slabs.params[i])
+			purgeableBytes += markBufVolatile(&slabs.brushes[i])
+			purgeableBytes += markBufVolatile(&slabs.gradStops[i])
+			purgeableBytes += markBufVolatile(&slabs.xforms3D[i])
+			purgeableBytes += markBufVolatile(&slabs.curveShapes[i])
+			purgeableBytes += markBufVolatile(&slabs.curveSegs[i])
+			purgeableBytes += markBufVolatile(&slabs.curveBands[i])
+			purgeableBytes += markBufVolatile(&slabs.curveIndices[i])
 		}
 		if store != nil {
 			for idKey, img := range store.images {
 				if img.tex != 0 && curFrame >= img.lastUsed && curFrame-img.lastUsed >= 60 {
 					if !img.volatile {
-						cs.msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+						msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 						img.volatile = true
 						store.images[idKey] = img
 					}
@@ -141,17 +140,17 @@ func applyResidency(
 			if store != nil {
 				store.stageBuf[i].destroy()
 			}
-			purgeableBytes += markBufVolatile(cs, &slabs.prims[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.layers[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.clips[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.params[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.brushes[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.gradStops[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.xforms3D[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.curveShapes[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.curveSegs[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.curveBands[i])
-			purgeableBytes += markBufVolatile(cs, &slabs.curveIndices[i])
+			purgeableBytes += markBufVolatile(&slabs.prims[i])
+			purgeableBytes += markBufVolatile(&slabs.layers[i])
+			purgeableBytes += markBufVolatile(&slabs.clips[i])
+			purgeableBytes += markBufVolatile(&slabs.params[i])
+			purgeableBytes += markBufVolatile(&slabs.brushes[i])
+			purgeableBytes += markBufVolatile(&slabs.gradStops[i])
+			purgeableBytes += markBufVolatile(&slabs.xforms3D[i])
+			purgeableBytes += markBufVolatile(&slabs.curveShapes[i])
+			purgeableBytes += markBufVolatile(&slabs.curveSegs[i])
+			purgeableBytes += markBufVolatile(&slabs.curveBands[i])
+			purgeableBytes += markBufVolatile(&slabs.curveIndices[i])
 		}
 		if store != nil {
 			for k := range store.atlasPages {
@@ -161,7 +160,7 @@ func applyResidency(
 						continue
 					}
 					if !ap.volatile {
-						cs.msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+						msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 						ap.volatile = true
 						store.hasVolatileAtlas = true
 					}
@@ -173,7 +172,7 @@ func applyResidency(
 					continue
 				}
 				if !img.volatile {
-					cs.msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+					msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 					img.volatile = true
 					store.images[idKey] = img
 				}
@@ -188,17 +187,17 @@ func applyResidency(
 			if store != nil {
 				store.stageBuf[i].destroy()
 			}
-			purgeableBytes += trimOrMarkVolatile(cs, &slabs.prims[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(cs, &slabs.layers[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(cs, &slabs.clips[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(cs, &slabs.params[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(cs, &slabs.brushes[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(cs, &slabs.gradStops[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(cs, &slabs.xforms3D[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(cs, &slabs.curveShapes[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(cs, &slabs.curveSegs[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(cs, &slabs.curveBands[i], slabs, i)
-			purgeableBytes += trimOrMarkVolatile(cs, &slabs.curveIndices[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(&slabs.prims[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(&slabs.layers[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(&slabs.clips[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(&slabs.params[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(&slabs.brushes[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(&slabs.gradStops[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(&slabs.xforms3D[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(&slabs.curveShapes[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(&slabs.curveSegs[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(&slabs.curveBands[i], slabs, i)
+			purgeableBytes += trimOrMarkVolatile(&slabs.curveIndices[i], slabs, i)
 		}
 		if store != nil {
 			for k := range store.atlasPages {
@@ -208,7 +207,7 @@ func applyResidency(
 						continue
 					}
 					if !ap.volatile {
-						cs.msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+						msg1(ap.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 						ap.volatile = true
 						store.hasVolatileAtlas = true
 					}
@@ -219,8 +218,8 @@ func applyResidency(
 				if img.tex == 0 {
 					continue
 				}
-				cs.msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
-				cs.releaseObj(img.tex)
+				msg1(img.tex, selSetPurgeableState, uintptr(mtlPurgeableStateEmpty))
+				releaseObj(img.tex)
 				delete(store.images, idKey)
 				purgeableBytes += img.byteSize
 			}
@@ -230,7 +229,7 @@ func applyResidency(
 	return 0, false
 }
 
-func trimOrMarkVolatile(cs *callScratch, b *umaBuffer, slabs *umaSlabRing, slot int) uint64 {
+func trimOrMarkVolatile(b *umaBuffer, slabs *umaSlabRing, slot int) uint64 {
 	if b.buf == 0 {
 		return 0
 	}
@@ -239,26 +238,26 @@ func trimOrMarkVolatile(cs *callScratch, b *umaBuffer, slabs *umaSlabRing, slot 
 		slabs.invalidateSlot(slot)
 		return 0
 	}
-	return markBufVolatile(cs, b)
+	return markBufVolatile(b)
 }
 
-func markBufVolatile(cs *callScratch, b *umaBuffer) uint64 {
+func markBufVolatile(b *umaBuffer) uint64 {
 	if b.buf == 0 {
 		return 0
 	}
 	if !b.volatile {
-		cs.msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+		msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 		b.volatile = true
 	}
 	return b.capBytes
 }
 
-func restoreSlabBuf(cs *callScratch, b *umaBuffer, slabs *umaSlabRing, slot int) {
+func restoreSlabBuf(b *umaBuffer, slabs *umaSlabRing, slot int) {
 	if b.buf == 0 || !b.volatile {
 		return
 	}
 	b.volatile = false
-	prev := cs.msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+	prev := msg1(b.buf, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 	if uint64(prev) == mtlPurgeableStateEmpty {
 		b.destroy()
 		slabs.invalidateSlot(slot)

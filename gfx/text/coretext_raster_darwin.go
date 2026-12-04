@@ -39,7 +39,7 @@ func (e *coreText) glyph(f *Font, id uint32, scale, dx float32, shade Shade, _ b
 	font := f.native
 	e.glyphID = uint16(id)
 	e.glyphRect = cgRect{}
-	ct.fontGetBoundingRects(font, ctFontOrientationDefault, &e.glyphID, &e.glyphRect, 1)
+	ctFontGetBoundingRects(font, ctFontOrientationDefault, &e.glyphID, &e.glyphRect, 1)
 	r := e.glyphRect
 	if r.w <= 0 || r.h <= 0 {
 		return bitmap{}
@@ -79,7 +79,7 @@ func (e *coreText) glyph(f *Font, id uint32, scale, dx float32, shade Shade, _ b
 		if color {
 			if e.colorCtx == 0 {
 				e.colorBuf = make([]byte, scratchGlyphSize*stride)
-				e.colorCtx = ct.bitmapContextCreate(unsafe.Pointer(&e.colorBuf[0]), scratchGlyphSize, scratchGlyphSize, 8, stride, e.srgb, cgImageAlphaPremultipliedLst|cgBitmapByteOrder32Big)
+				e.colorCtx = cgBitmapContextCreate(unsafe.Pointer(&e.colorBuf[0]), scratchGlyphSize, scratchGlyphSize, 8, stride, e.srgb, cgImageAlphaPremultipliedLst|cgBitmapByteOrder32Big)
 				if e.colorCtx != 0 {
 					initGlyphContext(e.colorCtx)
 				}
@@ -88,7 +88,7 @@ func (e *coreText) glyph(f *Font, id uint32, scale, dx float32, shade Shade, _ b
 		} else {
 			if e.maskCtx == 0 {
 				e.maskBuf = make([]byte, scratchGlyphSize*stride)
-				e.maskCtx = ct.bitmapContextCreate(unsafe.Pointer(&e.maskBuf[0]), scratchGlyphSize, scratchGlyphSize, 8, stride, 0, cgImageAlphaOnly)
+				e.maskCtx = cgBitmapContextCreate(unsafe.Pointer(&e.maskBuf[0]), scratchGlyphSize, scratchGlyphSize, 8, stride, 0, cgImageAlphaOnly)
 				if e.maskCtx != 0 {
 					initGlyphContext(e.maskCtx)
 				}
@@ -100,13 +100,13 @@ func (e *coreText) glyph(f *Font, id uint32, scale, dx float32, shade Shade, _ b
 		}
 		clearRows := min(h+1, scratchGlyphSize)
 		clear(buf[:clearRows*stride])
-		ct.contextSaveGState(ctx)
-		ct.contextSmoothFonts(ctx, smooth)
-		ct.contextSetFill(ctx, fill, fill, fill, 1)
-		ct.contextScaleCTM(ctx, s, s)
+		cgContextSaveGState(ctx)
+		cgContextSmoothFonts(ctx, smooth)
+		cgContextSetFill(ctx, fill, fill, fill, 1)
+		cgContextScaleCTM(ctx, s, s)
 		e.glyphPos = cgPoint{(x - float64(left)) / s, float64(scratchGlyphSize-h+bottom) / s}
-		ct.fontDrawGlyphs(font, &e.glyphID, &e.glyphPos, 1, ctx)
-		ct.contextRestoreGState(ctx)
+		ctFontDrawGlyphs(font, &e.glyphID, &e.glyphPos, 1, ctx)
+		cgContextRestoreGState(ctx)
 		runtime.KeepAlive(buf)
 		rowBytes := w * bpp
 		need := rowBytes * h
@@ -124,31 +124,31 @@ func (e *coreText) glyph(f *Font, id uint32, scale, dx float32, shade Shade, _ b
 	var ctx uintptr
 	if color {
 		pix = make([]byte, 4*w*h)
-		ctx = ct.bitmapContextCreate(unsafe.Pointer(&pix[0]), w, h, 8, 4*w, e.srgb, cgImageAlphaPremultipliedLst|cgBitmapByteOrder32Big)
+		ctx = cgBitmapContextCreate(unsafe.Pointer(&pix[0]), w, h, 8, 4*w, e.srgb, cgImageAlphaPremultipliedLst|cgBitmapByteOrder32Big)
 	} else {
 		pix = make([]byte, w*h)
-		ctx = ct.bitmapContextCreate(unsafe.Pointer(&pix[0]), w, h, 8, w, 0, cgImageAlphaOnly)
+		ctx = cgBitmapContextCreate(unsafe.Pointer(&pix[0]), w, h, 8, w, 0, cgImageAlphaOnly)
 	}
 	if ctx == 0 {
 		return bitmap{}
 	}
 	initGlyphContext(ctx)
-	ct.contextSmoothFonts(ctx, smooth)
-	ct.contextSetFill(ctx, fill, fill, fill, 1)
-	ct.contextScaleCTM(ctx, s, s)
+	cgContextSmoothFonts(ctx, smooth)
+	cgContextSetFill(ctx, fill, fill, fill, 1)
+	cgContextScaleCTM(ctx, s, s)
 	e.glyphPos = cgPoint{(x - float64(left)) / s, float64(bottom) / s}
-	ct.fontDrawGlyphs(font, &e.glyphID, &e.glyphPos, 1, ctx)
-	ct.contextRelease(ctx)
+	ctFontDrawGlyphs(font, &e.glyphID, &e.glyphPos, 1, ctx)
+	cgContextRelease(ctx)
 	runtime.KeepAlive(pix)
 	return bitmap{left: left, top: top, w: w, h: h, pix: pix, color: color}
 }
 
 func initGlyphContext(ctx uintptr) {
-	ct.contextAntialias(ctx, true)
-	ct.contextAllowSubpixelPos(ctx, true)
-	ct.contextSubpixelPos(ctx, true)
-	ct.contextAllowQuantize(ctx, false)
-	ct.contextQuantize(ctx, false)
+	cgContextAntialias(ctx, true)
+	cgContextAllowSubpixelPos(ctx, true)
+	cgContextSubpixelPos(ctx, true)
+	cgContextAllowQuantize(ctx, false)
+	cgContextQuantize(ctx, false)
 }
 
 // decorate places underlines and strikethroughs as Core Text draws them
@@ -231,8 +231,8 @@ func ctUnderline(f *Font) (center, thick float32) {
 		return -f.underlineTop, f.underlineThick
 	}
 	font := f.native
-	pos, th := ct.fontGetUnderlinePos(font), ct.fontGetUnderlineThick(font)
-	asc, desc := ct.fontGetAscent(font), ct.fontGetDescent(font)
+	pos, th := ctFontGetUnderlinePos(font), ctFontGetUnderlineThick(font)
+	asc, desc := ctFontGetAscent(font), ctFontGetDescent(font)
 	d := desc
 	if desc < 2 {
 		d = (asc + desc) / 4
@@ -274,17 +274,17 @@ func ctStrikethrough(f *Font) (center, thick float32) {
 		return f.strikeTop, f.strikeThick
 	}
 	font := f.native
-	p, th := ct.fontGetXHeight(font)/2, ct.fontGetUnderlineThick(font)
+	p, th := ctFontGetXHeight(font)/2, ctFontGetUnderlineThick(font)
 	if p <= 0 {
 		// No x-height: the strikeout of the OS/2 table.
-		if t := ct.fontCopyTable(font, 0x4F532F32, 0); t != 0 {
-			if ct.dataGetLength(t) >= 30 {
-				b := unsafe.Slice(ct.dataGetBytePtr(t), 30)
+		if t := ctFontCopyTable(font, 0x4F532F32, 0); t != 0 {
+			if cfDataGetLength(t) >= 30 {
+				b := unsafe.Slice(cfDataGetBytePtr(t), 30)
 				size, pos := int16(uint16(b[26])<<8|uint16(b[27])), int16(uint16(b[28])<<8|uint16(b[29]))
-				em := ct.fontGetSize(font) / float64(max(ct.fontGetUnitsPerEm(font), 1))
+				em := ctFontGetSize(font) / float64(max(ctFontGetUnitsPerEm(font), 1))
 				p, th = (float64(pos)-float64(size)/2)*em, float64(size)*em
 			}
-			ct.release(t)
+			cfRelease(t)
 		}
 	}
 	t := th
@@ -392,12 +392,12 @@ func glyphBand(font uintptr, glyph uint16, lo, hi float64) (a, b float64, ok boo
 		})
 	})
 	outlineSegs = outlineSegs[:0]
-	path := ct.fontCreatePath(font, glyph, 0)
+	path := ctFontCreatePath(font, glyph, 0)
 	if path == 0 {
 		return 0, 0, false
 	}
-	ct.pathApply(path, 0, outlineFn)
-	ct.pathRelease(path)
+	cgPathApply(path, 0, outlineFn)
+	cgPathRelease(path)
 	return bandX(outlineSegs, lo, hi)
 }
 

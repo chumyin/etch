@@ -65,9 +65,9 @@ type metalIndirectSlot struct {
 }
 
 type metalIndirectState struct {
-	slots       [maxInFlight]metalIndirectSlot
-	epoch       uint64
-	totalBlocks uint32
+	slots        [maxInFlight]metalIndirectSlot
+	epoch        uint64
+	totalBlocks  uint32
 	groupScratch []cullGroupGPU
 	metaScratch  []cullBlockMetaGPU
 }
@@ -205,13 +205,13 @@ func (r *Renderer) encodeComputeCull(cmd id, slotIdx int, plan *scene.FramePlan,
 		totalBlocks: ind.totalBlocks,
 	}
 
-	ce := r.cs.msg0(cmd, selComputeCommandEncoder)
+	ce := msg0(cmd, selComputeCommandEncoder)
 	if ce == 0 {
 		return fmt.Errorf("metal: failed to create compute encoder")
 	}
 
 	bindBuf := func(buf id, idx uintptr) {
-		r.cs.msg3(ce, selSetComputeBufferOffsetAtIndex, uintptr(buf), 0, idx)
+		msg3(ce, selSetComputeBufferOffsetAtIndex, uintptr(buf), 0, idx)
 	}
 	bindBuf(r.slabs.prims[slotIdx].buf, 0)
 	bindBuf(r.slabs.layers[slotIdx].buf, 1)
@@ -225,19 +225,19 @@ func (r *Renderer) encodeComputeCull(cmd id, slotIdx int, plan *scene.FramePlan,
 	bindBuf(sl.outIndices.buf, 9)
 	bindBuf(sl.outDepths.buf, 10)
 	bindBuf(sl.drawArgs.buf, 11)
-	r.cs.msg3(ce, selSetComputeBytesLengthAtIndex, uintptr(unsafe.Pointer(&cu)), unsafe.Sizeof(cu), 12)
+	msg3(ce, selSetComputeBytesLengthAtIndex, uintptr(unsafe.Pointer(&cu)), unsafe.Sizeof(cu), 12)
 
 	tg256 := mtlSize{W: 256, H: 1, D: 1}
-	r.cs.msg1(ce, selSetComputePipelineState, uintptr(r.dev.cpsCullCount))
-	r.cs.dispatchThreadgroups(ce, mtlSize{W: uint64(ind.totalBlocks), H: 1, D: 1}, tg256)
+	msg1(ce, selSetComputePipelineState, uintptr(r.dev.cpsCullCount))
+	dispatchThreadgroups(ce, mtlSize{W: uint64(ind.totalBlocks), H: 1, D: 1}, tg256)
 
-	r.cs.msg1(ce, selSetComputePipelineState, uintptr(r.dev.cpsCullScan))
-	r.cs.dispatchThreadgroups(ce, mtlSize{W: uint64(nGroups), H: 1, D: 1}, tg256)
+	msg1(ce, selSetComputePipelineState, uintptr(r.dev.cpsCullScan))
+	dispatchThreadgroups(ce, mtlSize{W: uint64(nGroups), H: 1, D: 1}, tg256)
 
-	r.cs.msg1(ce, selSetComputePipelineState, uintptr(r.dev.cpsCullScatter))
-	r.cs.dispatchThreadgroups(ce, mtlSize{W: uint64(ind.totalBlocks), H: 1, D: 1}, tg256)
+	msg1(ce, selSetComputePipelineState, uintptr(r.dev.cpsCullScatter))
+	dispatchThreadgroups(ce, mtlSize{W: uint64(ind.totalBlocks), H: 1, D: 1}, tg256)
 
-	r.cs.msg0(ce, selEndEncoding)
+	msg0(ce, selEndEncoding)
 	return nil
 }
 
@@ -332,19 +332,19 @@ func (r *Renderer) encodeIndirectGroups(
 		if !isOpaque {
 			if g.Bindless {
 				for s := range 64 {
-					r.cs.ftexs[s] = uintptr(r.store.whiteTex)
+					r.binds.ftexs[s] = uintptr(r.store.whiteTex)
 				}
 				switch g.Shader {
 				case scene.ShaderGlyphMask, scene.ShaderGlyphColor:
 					for p := range 64 {
 						if pt := r.store.atlasTexture(g.AtlasKind, uint16(p)); pt != 0 {
-							r.cs.ftexs[p] = uintptr(pt)
+							r.binds.ftexs[p] = uintptr(pt)
 						}
 					}
 				case scene.ShaderImage:
 					for p := range 64 {
 						if pt := r.store.imageTexture(uint16(p)); pt != 0 {
-							r.cs.ftexs[p] = uintptr(pt)
+							r.binds.ftexs[p] = uintptr(pt)
 						}
 					}
 				}
@@ -369,21 +369,21 @@ func (r *Renderer) encodeIndirectGroups(
 			r.fu.flags = hasClipMask
 			r.fu.depthStep = t.depthStep
 			r.bindFrameBuffers(enc, slotIdx)
-			r.cs.vbufs[0] = uintptr(sl.outIndices.buf)
-			r.cs.vbufs[1] = uintptr(sl.outDepths.buf)
-			r.cs.voffs[0], r.cs.voffs[1] = 0, 0
-			r.cs.setVertexBuffers(enc, 5, 2)
+			r.binds.vbufs[0] = uintptr(sl.outIndices.buf)
+			r.binds.vbufs[1] = uintptr(sl.outDepths.buf)
+			r.binds.voffs[0], r.binds.voffs[1] = 0, 0
+			r.binds.setVertexBuffers(enc, 5, 2)
 			st.buffersBound = true
 			st.boundClipTex = r.store.whiteTex
 			st.boundHasClipMask = hasClipMask
 		}
 		if clipTex != 0 && clipTex != st.boundClipTex {
-			r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)
+			msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)
 			st.boundClipTex = clipTex
 		}
 		if hasClipMask != st.boundHasClipMask {
 			r.fu.flags = hasClipMask
-			r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
+			msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.fu)), unsafe.Sizeof(r.fu), 3)
 			st.boundHasClipMask = hasClipMask
 		}
 
@@ -395,7 +395,7 @@ func (r *Renderer) encodeIndirectGroups(
 
 		if isOpaque {
 			if st.boundDSS != r.dev.dssOpaqueWrite {
-				r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssOpaqueWrite))
+				msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssOpaqueWrite))
 				st.boundDSS = r.dev.dssOpaqueWrite
 			}
 		} else {
@@ -404,19 +404,19 @@ func (r *Renderer) encodeIndirectGroups(
 				wantDSS = r.dev.dssTranslucentTest
 			}
 			if st.boundDSS != wantDSS {
-				r.cs.msg1(enc, selSetDepthStencilState, uintptr(wantDSS))
+				msg1(enc, selSetDepthStencilState, uintptr(wantDSS))
 				st.boundDSS = wantDSS
 			}
 		}
 
 		if pso != st.boundPSO {
-			r.cs.msg1(enc, selSetRenderPipelineState, uintptr(pso))
+			msg1(enc, selSetRenderPipelineState, uintptr(pso))
 			st.boundPSO = pso
 		}
 		if g.Bindless {
-			r.cs.setFragmentTextures(enc, 2, 64)
+			r.binds.setFragmentTextures(enc, 2, 64)
 		} else if tex != 0 && tex != st.boundTex {
-			r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), 0)
+			msg2(enc, selSetFragmentTextureAtIndex, uintptr(tex), 0)
 			st.boundTex = tex
 		}
 
@@ -426,8 +426,8 @@ func (r *Renderer) encodeIndirectGroups(
 			if area.Empty() {
 				continue
 			}
-			st.setScissorRect(&r.cs, enc, area)
-			r.cs.msg3(enc, selDrawPrimitivesIndirect, uintptr(mtlPrimitiveTypeTriangleStrip), uintptr(sl.drawArgs.buf), argOff)
+			st.setScissorRect(enc, area)
+			msg3(enc, selDrawPrimitivesIndirect, uintptr(mtlPrimitiveTypeTriangleStrip), uintptr(sl.drawArgs.buf), argOff)
 			stats.Draws++
 			stats.Instances += g.Count
 		}

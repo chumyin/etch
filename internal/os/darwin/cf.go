@@ -12,8 +12,8 @@ var (
 	symCFRunLoopGetMain                  uintptr
 	symCFRunLoopSourceCreate             uintptr
 	symCFRunLoopAddSource                uintptr
-	cfRunLoopSourceSignalFn              uintptr
-	cfRunLoopWakeUpFn                    uintptr
+	symCFRunLoopSourceSignal             uintptr
+	symCFRunLoopWakeUp                   uintptr
 	symCFRelease                         uintptr
 	kCFRunLoopCommonModes                uintptr
 	symLSSetDefaultHandlerForURLScheme   uintptr
@@ -30,9 +30,6 @@ var (
 	symUnregisterEventHotKey             uintptr
 	symInstallEventHandler               uintptr
 	symGetEventParameter                 uintptr
-
-	iopsCopyPowerSourcesInfo        func() uintptr
-	iopsGetProvidingPowerSourceType func(snapshot uintptr) id
 )
 
 //c0:c noreenter
@@ -43,9 +40,9 @@ var (
 	cfRunLoopSourceCreate func(alloc uintptr, order int, ctx unsafe.Pointer) uintptr
 	//c0:fn symCFRunLoopAddSource
 	cfRunLoopAddSource func(rl, src, mode uintptr)
-	//c0:fn cfRunLoopSourceSignalFn
+	//c0:fn symCFRunLoopSourceSignal
 	cfRunLoopSourceSignal func(src uintptr)
-	//c0:fn cfRunLoopWakeUpFn
+	//c0:fn symCFRunLoopWakeUp
 	cfRunLoopWakeUp func(rl uintptr)
 	//c0:fn symCFRelease reenter
 	cfRelease func(obj uintptr)
@@ -58,9 +55,9 @@ var (
 
 	// Power.
 	//c0:fn symIOPSCopyPowerSourcesInfo
-	cIOPSCopyPowerSourcesInfo func() uintptr
+	iopsCopyPowerSourcesInfo func() uintptr
 	//c0:fn symIOPSGetProvidingPowerSourceType
-	cIOPSGetProvidingPowerSourceType func(snapshot uintptr) id
+	iopsGetProvidingPowerSourceType func(snapshot uintptr) id
 	//c0:fn symCGEventSourceSecondsSinceLastType
 	cgEventSourceSecondsSinceLastType func(state int32, eventType uint32) float64
 
@@ -103,8 +100,8 @@ func loadCF() {
 	symCFRunLoopGetMain = mustDlsym(libCF, "CFRunLoopGetMain")
 	symCFRunLoopSourceCreate = mustDlsym(libCF, "CFRunLoopSourceCreate")
 	symCFRunLoopAddSource = mustDlsym(libCF, "CFRunLoopAddSource")
-	cfRunLoopSourceSignalFn = mustDlsym(libCF, "CFRunLoopSourceSignal")
-	cfRunLoopWakeUpFn = mustDlsym(libCF, "CFRunLoopWakeUp")
+	symCFRunLoopSourceSignal = mustDlsym(libCF, "CFRunLoopSourceSignal")
+	symCFRunLoopWakeUp = mustDlsym(libCF, "CFRunLoopWakeUp")
 	symCFRelease = mustDlsym(libCF, "CFRelease")
 	p := mustDlsym(libCF, "kCFRunLoopCommonModes")
 	kCFRunLoopCommonModes = **(**uintptr)(unsafe.Pointer(&p))
@@ -115,11 +112,9 @@ func loadCF() {
 	if iokit, err := purego.Dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", purego.RTLD_GLOBAL|purego.RTLD_NOW); err == nil {
 		if a, err := purego.Dlsym(iokit, "IOPSCopyPowerSourcesInfo"); err == nil && a != 0 {
 			symIOPSCopyPowerSourcesInfo = a
-			iopsCopyPowerSourcesInfo = func() uintptr { return cIOPSCopyPowerSourcesInfo() }
 		}
 		if a, err := purego.Dlsym(iokit, "IOPSGetProvidingPowerSourceType"); err == nil && a != 0 {
 			symIOPSGetProvidingPowerSourceType = a
-			iopsGetProvidingPowerSourceType = func(snapshot uintptr) id { return cIOPSGetProvidingPowerSourceType(snapshot) }
 		}
 	}
 	symCGEventSourceSecondsSinceLastType = mustDlsym(libCG, "CGEventSourceSecondsSinceLastEventType")

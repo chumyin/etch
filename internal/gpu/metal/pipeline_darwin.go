@@ -403,20 +403,20 @@ func (r *Renderer) ensureMainRPD() {
 	if r.mainRPD != 0 {
 		return
 	}
-	rpd := r.cs.msg0(r.cs.msg0(id(clsMTLRenderPassDescriptor), selAlloc), selInit)
-	ca := r.cs.msg1(r.cs.msg0(rpd, selColorAttachments), selObjectAtIndexedSubscript, 0)
-	r.cs.msg1(ca, selSetStoreAction, uintptr(mtlStoreActionStore))
-	r.cs.setClearColor(ca, 0, 0, 0, 0)
+	rpd := msg0(msg0(id(clsMTLRenderPassDescriptor), selAlloc), selInit)
+	ca := msg1(msg0(rpd, selColorAttachments), selObjectAtIndexedSubscript, 0)
+	msg1(ca, selSetStoreAction, uintptr(mtlStoreActionStore))
+	setClearColor(ca, 0, 0, 0, 0)
 
-	da := r.cs.msg0(rpd, selDepthAttachment)
-	r.cs.msg1(da, selSetLoadAction, uintptr(mtlLoadActionClear))
-	r.cs.msg1(da, selSetStoreAction, uintptr(mtlStoreActionDontCare))
-	r.cs.setClearDepth(da, 1.0)
+	da := msg0(rpd, selDepthAttachment)
+	msg1(da, selSetLoadAction, uintptr(mtlLoadActionClear))
+	msg1(da, selSetStoreAction, uintptr(mtlStoreActionDontCare))
+	setClearDepth(da, 1.0)
 
-	sa := r.cs.msg0(rpd, selStencilAttachment)
-	r.cs.msg1(sa, selSetLoadAction, uintptr(mtlLoadActionClear))
-	r.cs.msg1(sa, selSetStoreAction, uintptr(mtlStoreActionDontCare))
-	r.cs.msg1(sa, selSetClearStencil, 0)
+	sa := msg0(rpd, selStencilAttachment)
+	msg1(sa, selSetLoadAction, uintptr(mtlLoadActionClear))
+	msg1(sa, selSetStoreAction, uintptr(mtlStoreActionDontCare))
+	msg1(sa, selSetClearStencil, 0)
 
 	r.mainRPD = rpd
 	r.mainColorAtt = ca
@@ -429,10 +429,10 @@ func (r *Renderer) ensureBlurRPD() {
 	if r.blurRPD != 0 {
 		return
 	}
-	rpd := r.cs.msg0(r.cs.msg0(id(clsMTLRenderPassDescriptor), selAlloc), selInit)
-	ca := r.cs.msg1(r.cs.msg0(rpd, selColorAttachments), selObjectAtIndexedSubscript, 0)
-	r.cs.msg1(ca, selSetLoadAction, uintptr(mtlLoadActionDontCare))
-	r.cs.msg1(ca, selSetStoreAction, uintptr(mtlStoreActionStore))
+	rpd := msg0(msg0(id(clsMTLRenderPassDescriptor), selAlloc), selInit)
+	ca := msg1(msg0(rpd, selColorAttachments), selObjectAtIndexedSubscript, 0)
+	msg1(ca, selSetLoadAction, uintptr(mtlLoadActionDontCare))
+	msg1(ca, selSetStoreAction, uintptr(mtlStoreActionStore))
 
 	r.blurRPD = rpd
 	r.blurColorAtt = ca
@@ -441,25 +441,25 @@ func (r *Renderer) ensureBlurRPD() {
 func (r *Renderer) beginRenderPass(cmd, colorTex id, w, h int, colorLoad uint64, stencilTex, depthTex id) id {
 	r.ensureMainRPD()
 	if colorTex != r.mainColorTex {
-		r.cs.msg1(r.mainColorAtt, selSetTexture, uintptr(colorTex))
+		msg1(r.mainColorAtt, selSetTexture, uintptr(colorTex))
 		r.mainColorTex = colorTex
 	}
 	if colorLoad != r.mainColorLoad {
-		r.cs.msg1(r.mainColorAtt, selSetLoadAction, uintptr(colorLoad))
+		msg1(r.mainColorAtt, selSetLoadAction, uintptr(colorLoad))
 		r.mainColorLoad = colorLoad
 	}
 	if depthTex != r.mainDepthTex {
-		r.cs.msg1(r.mainDepthAtt, selSetTexture, uintptr(depthTex))
+		msg1(r.mainDepthAtt, selSetTexture, uintptr(depthTex))
 		r.mainDepthTex = depthTex
 	}
 	if stencilTex != r.mainStencilTex {
-		r.cs.msg1(r.mainStencilAtt, selSetTexture, uintptr(stencilTex))
+		msg1(r.mainStencilAtt, selSetTexture, uintptr(stencilTex))
 		r.mainStencilTex = stencilTex
 	}
 
-	enc := r.cs.msg1(cmd, selRenderCommandEncoderWithDesc, uintptr(r.mainRPD))
+	enc := msg1(cmd, selRenderCommandEncoderWithDesc, uintptr(r.mainRPD))
 	if enc != 0 {
-		r.cs.setViewport(enc, mtlViewport{
+		setViewport(enc, mtlViewport{
 			OriginX: 0, OriginY: 0,
 			Width: float64(w), Height: float64(h),
 			ZNear: 0, ZFar: 1,
@@ -482,19 +482,19 @@ func (r *Renderer) ensureDepthStencilAttachment() {
 
 func (r *Renderer) clearPassDescriptorTextures() {
 	if r.mainColorAtt != 0 && r.mainColorTex != 0 {
-		r.cs.msg1(r.mainColorAtt, selSetTexture, 0)
+		msg1(r.mainColorAtt, selSetTexture, 0)
 		r.mainColorTex = 0
 	}
 	if r.mainDepthAtt != 0 && r.mainDepthTex != 0 {
-		r.cs.msg1(r.mainDepthAtt, selSetTexture, 0)
+		msg1(r.mainDepthAtt, selSetTexture, 0)
 		r.mainDepthTex = 0
 	}
 	if r.mainStencilAtt != 0 && r.mainStencilTex != 0 {
-		r.cs.msg1(r.mainStencilAtt, selSetTexture, 0)
+		msg1(r.mainStencilAtt, selSetTexture, 0)
 		r.mainStencilTex = 0
 	}
 	if r.blurColorAtt != 0 && r.blurColorTex != 0 {
-		r.cs.msg1(r.blurColorAtt, selSetTexture, 0)
+		msg1(r.blurColorAtt, selSetTexture, 0)
 		r.blurColorTex = 0
 	}
 }

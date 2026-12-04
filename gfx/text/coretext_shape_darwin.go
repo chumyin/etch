@@ -11,7 +11,7 @@ import (
 // styleSpans returns a copy of the attributed string of text, of style,
 // with the font and tracking of each span over its runes, owned.
 func (e *coreText) styleSpans(attributed uintptr, style Style, spans []Span, text []rune) uintptr {
-	styled := ct.attributedMutable(0, 0, attributed)
+	styled := cfAttributedMutable(0, 0, attributed)
 	// The UTF-16 code unit of each rune.
 	e.at = slices.Grow(e.at[:0], len(text)+1)[:len(text)+1]
 	at := e.at
@@ -48,33 +48,33 @@ func (e *coreText) styleSpans(attributed uintptr, style Style, spans []Span, tex
 			// its delegate.
 			for k := start; k < to; k++ {
 				if d := e.delegates.delegate(objects, sp.ObjectWidth, sp.ObjectHeight, sp.ObjectDescent); d != 0 {
-					ct.attributedSet(styled, cfRange{at[k], at[k+1] - at[k]}, runDelegate.attribute, d)
-					ct.release(d)
+					cfAttributedSet(styled, cfRange{at[k], at[k+1] - at[k]}, runDelegate.attribute, d)
+					cfRelease(d)
 				}
 				objects++
 			}
 		}
 		s := sp.style(style)
 		if font := e.ctFont(s); font != 0 {
-			ct.attributedSet(styled, r, ct.fontAttributeName, font)
+			cfAttributedSet(styled, r, ct.fontAttributeName, font)
 		}
 		if s.Italic && !style.Italic {
-			ct.attributedSet(styled, r, e.italic, e.italic)
+			cfAttributedSet(styled, r, e.italic, e.italic)
 		}
 		if s.LetterSpacing != style.LetterSpacing && ct.trackingName != 0 {
 			tracking := cfFloat(float64(s.LetterSpacing))
-			ct.attributedSet(styled, r, ct.trackingName, tracking)
-			ct.release(tracking)
+			cfAttributedSet(styled, r, ct.trackingName, tracking)
+			cfRelease(tracking)
 		}
 		if noKerning(sp.Features) && ct.kernName != 0 {
 			zero := cfFloat(0)
-			ct.attributedSet(styled, r, ct.kernName, zero)
-			ct.release(zero)
+			cfAttributedSet(styled, r, ct.kernName, zero)
+			cfRelease(zero)
 		}
 		if s.Lang != style.Lang && s.Lang != "" && ct.languageName != 0 {
 			tag := cfString(s.Lang)
-			ct.attributedSet(styled, r, ct.languageName, tag)
-			ct.release(tag)
+			cfAttributedSet(styled, r, ct.languageName, tag)
+			cfRelease(tag)
 		}
 	}
 	return styled
@@ -132,7 +132,7 @@ func (e *coreText) shapeText(text []rune, style Style, spans []Span, width float
 		if attributed = e.newAttributed(font, e.u16, text, style, spans, rtl, lang); attributed == 0 {
 			return nil
 		}
-		defer ct.release(attributed)
+		defer cfRelease(attributed)
 	} else if kept == nil {
 		e.u16, e.index = appendUTF16(e.u16[:0], e.index[:0], text)
 		typesetter = e.newTypesetter(font, e.u16, text, style, spans, rtl, lang)
@@ -149,10 +149,10 @@ func (e *coreText) shapeText(text []rune, style Style, spans []Span, width float
 				}
 			}
 			// The font's address is in the key: held, no other font takes it.
-			kept = &keptTypesetter{typesetter: typesetter, font: ct.retain(font), used: e.frame, text: slices.Clone(text), latin: plainLatin(text)}
+			kept = &keptTypesetter{typesetter: typesetter, font: cfRetain(font), used: e.frame, text: slices.Clone(text), latin: plainLatin(text)}
 			e.typesetters[key] = kept
 		} else {
-			defer ct.release(typesetter)
+			defer cfRelease(typesetter)
 		}
 	}
 	if kept != nil {
@@ -232,9 +232,9 @@ func (e *coreText) typesetWindows(key longKey, text []rune, spans []Span, attrib
 windows:
 	for base < n {
 		end := min(n, base+size)
-		sub := ct.attributedSubstring(0, attributed, cfRange{base, end - base})
-		typesetter := ct.typesetterCreate(sub)
-		ct.release(sub)
+		sub := cfAttributedSubstring(0, attributed, cfRange{base, end - base})
+		typesetter := ctTypesetterCreate(sub)
+		cfRelease(sub)
 		if typesetter == 0 {
 			return lines
 		}
@@ -245,25 +245,25 @@ windows:
 				// The window may cut the line: the next one lays it.
 				break
 			}
-			line := ct.typesetterCreateLine(typesetter, cfRange{start - base, count})
+			line := ctTypesetterCreateLine(typesetter, cfRange{start - base, count})
 			if line == 0 {
-				ct.release(typesetter)
+				cfRelease(typesetter)
 				return lines
 			}
 			sl := e.line(line, index[base:], n-base, italic)
-			ct.release(line)
+			cfRelease(line)
 			lines = e.addLine(mark, sl)
 			laid = append(laid, sl)
 			start += count
 			if rest != nil {
 				if was = rest(sl.end); was != nil {
 					lines = e.scratchLines(mark, was, delta)
-					ct.release(typesetter)
+					cfRelease(typesetter)
 					break windows
 				}
 			}
 		}
-		ct.release(typesetter)
+		cfRelease(typesetter)
 		if start == base {
 			size *= 2
 			continue
@@ -287,7 +287,7 @@ func lineCount(typesetter uintptr, base, start, n int, width float32, breaks []b
 		// A width measured by Layout sums advances in float32, which
 		// may round below Core Text's own line width and wrap the
 		// last word; allow a 1/1024 point, as Pango's units do.
-		count = max(ct.suggestLineBreak(typesetter, start-base, float64(width)+1.0/1024), 1)
+		count = max(ctSuggestLineBreak(typesetter, start-base, float64(width)+1.0/1024), 1)
 		// Core Text breaks a Korean word, and a word that does not
 		// fit a line: the line ends at the last break before it, or
 		// a whole word carries on to the next break instead.
@@ -320,12 +320,12 @@ func (e *coreText) typesetLines(typesetter uintptr, n int, width float32, breaks
 	mark := len(e.lines)
 	for start := 0; start < n; {
 		count := lineCount(typesetter, 0, start, n, width, breaks, wholeWords, keepWords, index)
-		line := ct.typesetterCreateLine(typesetter, cfRange{start, count})
+		line := ctTypesetterCreateLine(typesetter, cfRange{start, count})
 		if line == 0 {
 			break
 		}
 		lines = e.addLine(mark, e.line(line, index, n, italic))
-		ct.release(line)
+		cfRelease(line)
 		start += count
 	}
 	return lines
@@ -335,15 +335,15 @@ func (e *coreText) typesetLines(typesetter uintptr, n int, width float32, breaks
 // caller owns, or 0.
 func (e *coreText) newTypesetter(font uintptr, u16 []uint16, text []rune, style Style, spans []Span, rtl bool, lang string) uintptr {
 	attributed := e.newAttributed(font, u16, text, style, spans, rtl, lang)
-	defer ct.release(attributed)
-	return ct.typesetterCreate(attributed)
+	defer cfRelease(attributed)
+	return ctTypesetterCreate(attributed)
 }
 
 // newAttributed is a text with its font, paragraph style and spans, as a
 // typesetter is made of, which the caller owns.
 func (e *coreText) newAttributed(font uintptr, u16 []uint16, text []rune, style Style, spans []Span, rtl bool, lang string) uintptr {
-	str := ct.stringWithCharacters(0, &u16[0], len(u16))
-	defer ct.release(str)
+	str := cfStringWithChars(0, &u16[0], len(u16))
+	defer cfRelease(str)
 	paragraph := e.styles[0]
 	if rtl {
 		paragraph = e.styles[1]
@@ -361,30 +361,30 @@ func (e *coreText) newAttributed(font uintptr, u16 []uint16, text []rune, style 
 		// Han characters in Chinese and Japanese, and the fonts Core Text
 		// falls back to.
 		tag := cfString(lang)
-		defer ct.release(tag)
+		defer cfRelease(tag)
 		keys, values = append(keys, ct.languageName), append(values, tag)
 		base++
 	}
 	if style.LetterSpacing != 0 && ct.trackingName != 0 {
 		// Tracking, in points as DIPs, keeps the font's kerning.
 		tracking := cfFloat(float64(style.LetterSpacing))
-		defer ct.release(tracking)
+		defer cfRelease(tracking)
 		keys, values = append(keys, ct.trackingName), append(values, tracking)
 	}
 	if noKerning(style.Features) && ct.kernName != 0 {
 		zero := cfFloat(0)
-		defer ct.release(zero)
+		defer cfRelease(zero)
 		keys, values = append(keys, ct.kernName), append(values, zero)
 	}
 	e.keys, e.values = keys, values
 	switch {
 	case len(keys) > base || tabbed:
 		attrs = cfDictionary(keys, values)
-		defer ct.release(attrs)
+		defer cfRelease(attrs)
 	case !cached:
 		if len(e.attrs) >= 512 {
 			for _, a := range e.attrs {
-				ct.release(a)
+				cfRelease(a)
 			}
 			clear(e.attrs)
 		}
@@ -392,10 +392,10 @@ func (e *coreText) newAttributed(font uintptr, u16 []uint16, text []rune, style 
 		attrs = cfDictionary(keys, values)
 		e.attrs[key] = attrs
 	}
-	attributed := ct.attributedString(0, str, attrs)
+	attributed := cfAttributedString(0, str, attrs)
 	if len(spans) > 0 {
 		styled := e.styleSpans(attributed, style, spans, text)
-		ct.release(attributed)
+		cfRelease(attributed)
 		attributed = styled
 	}
 	return attributed
@@ -452,8 +452,8 @@ func (e *coreText) releaseShaping() {
 }
 
 func (e *coreText) dropTypesetter(k typesetterKey, t *keptTypesetter) {
-	ct.release(t.typesetter)
-	ct.release(t.font)
+	cfRelease(t.typesetter)
+	cfRelease(t.font)
 	delete(e.typesetters, k)
 }
 
@@ -471,7 +471,7 @@ func (e *coreText) tabStyle(rtl bool, interval float32) uintptr {
 	}
 	if len(e.tabStyles) >= 64 {
 		for _, p := range e.tabStyles {
-			ct.release(p)
+			cfRelease(p)
 		}
 		clear(e.tabStyles)
 	}
@@ -479,15 +479,15 @@ func (e *coreText) tabStyle(rtl bool, interval float32) uintptr {
 	if rtl {
 		dir = 1
 	}
-	stops := ct.arrayCreate(0, nil, 0, ct.arrayCallbacks)
-	defer ct.release(stops)
+	stops := cfArrayCreate(0, nil, 0, ct.arrayCallbacks)
+	defer cfRelease(stops)
 	every := float64(interval) // a CGFloat
 	settings := [3]ctParagraphStyleSetting{
 		{spec: ctBaseWritingDirectionSpec, size: 1, value: unsafe.Pointer(&dir)},
 		{spec: ctTabStopsSpec, size: unsafe.Sizeof(stops), value: unsafe.Pointer(&stops)},
 		{spec: ctDefaultTabIntervalSpec, size: unsafe.Sizeof(every), value: unsafe.Pointer(&every)},
 	}
-	p := ct.paragraphStyleCreate(&settings[0], len(settings))
+	p := ctParagraphStyleCreate(&settings[0], len(settings))
 	runtime.KeepAlive(&dir)
 	runtime.KeepAlive(&stops)
 	runtime.KeepAlive(&every)
@@ -499,28 +499,28 @@ func (e *coreText) tabStyle(rtl bool, interval float32) uintptr {
 // whose runs styleSpans marked as such.
 func (e *coreText) line(line uintptr, index []int, n int, italic bool) shapedLine {
 	at := func(i int) int { return index[max(0, min(i, n))] }
-	r := ct.lineGetStringRange(line)
+	r := ctLineGetStringRange(line)
 	sl := shapedLine{start: at(r.location), end: at(r.location + r.length)}
-	runs := ct.lineGetGlyphRuns(line)
+	runs := ctLineGetGlyphRuns(line)
 	mark := len(e.runs)
-	for i := range ct.arrayGetCount(runs) {
-		run := ct.arrayGetValueAtIndex(runs, i)
-		rr := ct.runGetStringRange(run)
-		attrs := ct.runGetAttributes(run)
-		f := e.runFont(ct.dictionaryGetValue(attrs, ct.fontAttributeName), italic || ct.dictionaryGetValue(attrs, e.italic) != 0)
+	for i := range cfArrayGetCount(runs) {
+		run := cfArrayGetValueAtIndex(runs, i)
+		rr := ctRunGetStringRange(run)
+		attrs := ctRunGetAttributes(run)
+		f := e.runFont(cfDictionaryGetValue(attrs, ct.fontAttributeName), italic || cfDictionaryGetValue(attrs, e.italic) != 0)
 		sr := shapedRun{font: f, start: at(rr.location), end: at(rr.location + rr.length)}
-		if count := ct.runGetGlyphCount(run); count > 0 {
+		if count := ctRunGetGlyphCount(run); count > 0 {
 			e.runIDs = slices.Grow(e.runIDs[:0], count)[:count]
 			e.runPoints = slices.Grow(e.runPoints[:0], count)[:count]
 			e.runAdvances = slices.Grow(e.runAdvances[:0], count)[:count]
 			e.runIndices = slices.Grow(e.runIndices[:0], count)[:count]
 			glyphs, positions, advances, indices := e.runIDs, e.runPoints, e.runAdvances, e.runIndices
 			all := cfRange{}
-			ct.runGetGlyphs(run, all, &glyphs[0])
-			ct.runGetPositions(run, all, &positions[0])
-			ct.runGetAdvances(run, all, &advances[0])
-			ct.runGetStringIndices(run, all, &indices[0])
-			rtl := ct.runGetStatus(run)&ctRunStatusRightToLeft != 0
+			ctRunGetGlyphs(run, all, &glyphs[0])
+			ctRunGetPositions(run, all, &positions[0])
+			ctRunGetAdvances(run, all, &advances[0])
+			ctRunGetStringIndices(run, all, &indices[0])
+			rtl := ctRunGetStatus(run)&ctRunStatusRightToLeft != 0
 			sr.glyphs = e.glyphRoom(count)
 			for j := range count {
 				sr.glyphs[j] = Glyph{

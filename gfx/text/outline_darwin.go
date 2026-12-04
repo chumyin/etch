@@ -50,11 +50,11 @@ func glyphPath(f *Font, id uint32) []PathSeg {
 		})
 	})
 	pathSegs = pathSegs[:0]
-	path := ct.fontCreatePath(f.native, uint16(id), 0)
+	path := ctFontCreatePath(f.native, uint16(id), 0)
 	if path == 0 {
 		return nil
 	}
-	ct.pathApply(path, 0, pathFn)
-	ct.pathRelease(path)
+	cgPathApply(path, 0, pathFn)
+	cgPathRelease(path)
 	return slices.Clone(pathSegs)
 }

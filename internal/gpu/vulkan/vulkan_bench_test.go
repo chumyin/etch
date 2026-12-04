@@ -51,11 +51,11 @@ func submitAsyncOffscreen(r *Renderer) error {
 	cmd := r.curCmd
 	r.curCmd = 0
 	slot := r.curSlot
-	if res := r.cs.call1(r.dev.dp.endCommandBuffer, cmd); res != vkSuccess {
+	if res := vkCall1(r.dev.dp.endCommandBuffer, cmd); res != vkSuccess {
 		return vkErr("vkEndCommandBuffer", res)
 	}
 	fence := r.inFlightFences[slot]
-	if res := r.cs.call3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot]))); res != vkSuccess {
+	if res := vkCall3(r.dev.dp.resetFences, r.dev.dev, 1, uintptr(unsafe.Pointer(&r.inFlightFences[slot]))); res != vkSuccess {
 		return vkErr("vkResetFences", res)
 	}
 	r.siScratch = vkSubmitInfo{
@@ -64,7 +64,7 @@ func submitAsyncOffscreen(r *Renderer) error {
 		PCommandBuffers:    &r.cmds[slot],
 	}
 	r.dev.queueMu.Lock()
-	res := r.cs.call4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
+	res := vkCall4(r.dev.dp.queueSubmit, r.dev.queue, 1, uintptr(unsafe.Pointer(&r.siScratch)), uintptr(fence))
 	if res == vkSuccess {
 		r.slotPending[slot] = true
 	}

@@ -59,12 +59,14 @@ func (e *dwrite) mode(f *Font, scale float32) (mode, gridFit uintptr) {
 		return renderingModeAliased, gridFitModeDefault
 	}
 	mode, gridFit = renderingModeNaturalSymmetric, gridFitModeDefault
-	face, index := uintptr(0), 0
+	face := uintptr(0)
+	isFace3 := false
 	if e.factory3 != 0 {
-		face, index = queryInterface(f.native, &iidIDWriteFontFace3), face3GetRecommendedRenderingMode
+		face = queryInterface(f.native, &iidIDWriteFontFace3)
+		isFace3 = face != 0
 	}
 	if face == 0 {
-		face, index = queryInterface(f.native, &iidIDWriteFontFace2), face2GetRecommendedRenderingMode
+		face = queryInterface(f.native, &iidIDWriteFontFace2)
 	}
 	if face == 0 {
 		return mode, gridFit
@@ -72,7 +74,7 @@ func (e *dwrite) mode(f *Font, scale float32) (mode, gridFit uintptr) {
 	defer release(face)
 	var m, g uint32
 	var hr uintptr
-	if index == face3GetRecommendedRenderingMode {
+	if isFace3 {
 		hr = dwFace3GetRecMode(face, f.Size, 96*scale, 96*scale, 0, 0, outlineThresholdAntialiased, measuringModeNatural, e.params, &m, &g)
 	} else {
 		hr = dwFace2GetRecMode(face, f.Size, 96*scale, 96*scale, 0, 0, outlineThresholdAntialiased, measuringModeNatural, e.params, &m, &g)

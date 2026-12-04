@@ -88,24 +88,17 @@ const (
 
 	// IDWriteFactory
 	factoryGetSystemFontCollection  = 3
+	factoryCreateRenderingParams    = 10
 	factoryRegisterFontFileLoader   = 13
 	factoryUnregisterFontFileLoader = 14
-	factoryCreateRenderingParams    = 10
-	factoryCreateTextFormat         = 15
 	factoryCreateTypography         = 16
-	factoryCreateTextLayout         = 18
-	factoryCreateGlyphRunAnalysis   = 23
 	// IDWriteFactory2
-	factory2GetSystemFontFallback  = 26
-	factory2CreateFallbackBuilder  = 27
-	factory2TranslateColorGlyphRun = 28
-	factory2CreateGlyphRunAnalysis = 30
-	fallbackAddMapping             = 3
-	fallbackAddMappings            = 4
-	fallbackCreate                 = 5
-	format1SetFontFallback         = 34
+	factory2GetSystemFontFallback = 26
+	factory2CreateFallbackBuilder = 27
+	fallbackAddMappings           = 4
+	fallbackCreate                = 5
+	format1SetFontFallback        = 34
 	// IDWriteFactory3
-	factory3CreateGlyphRunAnalysis          = 31
 	factory3CreateFontCollectionFromFontSet = 37
 	// IDWriteFactory5
 	factory5CreateFontSetBuilder         = 43
@@ -130,10 +123,7 @@ const (
 	faceGetDesignGlyphMetrics = 10
 	faceGetGlyphIndices       = 11
 	// IDWriteFontFace2
-	face2IsColorFont                 = 30
-	face2GetRecommendedRenderingMode = 34
-	// IDWriteFontFace3
-	face3GetRecommendedRenderingMode = 44
+	face2IsColorFont = 30
 	// IDWriteFontFace5
 	face5GetFontAxisValueCount = 53
 	face5GetFontAxisValues     = 54
@@ -142,13 +132,9 @@ const (
 	resourceGetFontAxisCount  = 5
 	resourceGetFontAxisRanges = 7
 	resourceCreateFontFace    = 13
-	// IDWriteRenderingParams, and IDWriteRenderingParams1
-	paramsGetGamma                      = 3
-	paramsGetEnhancedContrast           = 4
-	paramsGetClearTypeLevel             = 5
-	paramsGetPixelGeometry              = 6
-	paramsGetRenderingMode              = 7
-	params1GetGrayscaleEnhancedContrast = 8
+	// IDWriteRenderingParams
+	paramsGetPixelGeometry = 6
+	paramsGetRenderingMode = 7
 	// IDWriteLocalizedStrings
 	stringsGetCount            = 3
 	stringsFindLocaleName      = 4
@@ -161,20 +147,16 @@ const (
 	formatSetTextAlignment     = 3
 	formatSetWordWrapping      = 5
 	formatSetReadingDirection  = 6
-	formatSetIncrementalTab    = 8
 	layoutSetFontCollection    = 30
 	layoutSetFontFamilyName    = 31
 	layoutSetFontWeight        = 32
 	layoutSetFontStyle         = 33
-	layoutSetFontSize          = 35
 	layoutSetInlineObject      = 39
 	layoutSetTypography        = 40
 	layoutSetLocaleName        = 41
-	layoutDraw                 = 58
 	layoutGetLineMetrics       = 59
 	layoutGetClusterMetrics    = 62
 	layoutHitTestTextPosition  = 65
-	layout1SetCharacterSpacing = 69
 	layout4SetFontAxisValues   = 84
 	typographyAddFontFeature   = 3
 	glyphsGetAlphaTextureBound = 3

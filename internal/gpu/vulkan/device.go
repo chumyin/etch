@@ -1,5 +1,7 @@
 //go:build (linux || darwin) && !android && (amd64 || arm64)
 
+//go:generate c0
+
 package vulkan
 
 import (
@@ -34,8 +36,6 @@ var _ vkDebugMessengerCB = vkDebugMessengerCallback
 // Device owns the shared VkInstance, VkPhysicalDevice, VkDevice, graphics VkQueue,
 // compiled SPIR-V VkShaderModules, descriptor layouts, samplers, and lock-free PSO cache.
 type Device struct {
-	cs callScratch
-
 	inst vkInstance
 	ip   instanceProcs
 
@@ -200,15 +200,14 @@ func appendAvailableCString(avail map[string]bool, keep *[][]byte, ptrs *[]*byte
 }
 
 func (d *Device) initInstance(opts DeviceOptions) error {
-	var cs callScratch
 	var extCount uint32
-	if res := cs.call3(fnEnumerateInstanceExtensionProps, 0, uintptr(unsafe.Pointer(&extCount)), 0); res != vkSuccess {
+	if res := vkCall3(fnEnumerateInstanceExtensionProps, 0, uintptr(unsafe.Pointer(&extCount)), 0); res != vkSuccess {
 		return vkErr("vkEnumerateInstanceExtensionProperties", res)
 	}
 	availExts := make(map[string]bool, extCount)
 	if extCount > 0 {
 		exts := make([]vkExtensionProperties, extCount)
-		if res := cs.call3(fnEnumerateInstanceExtensionProps, 0, uintptr(unsafe.Pointer(&extCount)), uintptr(unsafe.Pointer(&exts[0]))); res != vkSuccess {
+		if res := vkCall3(fnEnumerateInstanceExtensionProps, 0, uintptr(unsafe.Pointer(&extCount)), uintptr(unsafe.Pointer(&exts[0]))); res != vkSuccess {
 			return vkErr("vkEnumerateInstanceExtensionProperties", res)
 		}
 		for i := range exts {
@@ -217,11 +216,11 @@ func (d *Device) initInstance(opts DeviceOptions) error {
 	}
 
 	var layerCount uint32
-	_ = cs.call2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), 0)
+	_ = vkCall2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), 0)
 	availLayers := make(map[string]bool, layerCount)
 	if layerCount > 0 {
 		layers := make([]vkLayerProperties, layerCount)
-		if cs.call2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), uintptr(unsafe.Pointer(&layers[0]))) == vkSuccess {
+		if vkCall2(fnEnumerateInstanceLayerProps, uintptr(unsafe.Pointer(&layerCount)), uintptr(unsafe.Pointer(&layers[0]))) == vkSuccess {
 			for i := range layers {
 				availLayers[goString(layers[i].LayerName[:])] = true
 			}
@@ -259,7 +258,7 @@ func (d *Device) initInstance(opts DeviceOptions) error {
 	apiVersion := vkAPIVersion1_2
 	if fnEnumerateInstanceVersion != 0 {
 		var instVer uint32
-		if cs.call1(fnEnumerateInstanceVersion, uintptr(unsafe.Pointer(&instVer))) == vkSuccess && instVer >= vkAPIVersion1_3 {
+		if vkCall1(fnEnumerateInstanceVersion, uintptr(unsafe.Pointer(&instVer))) == vkSuccess && instVer >= vkAPIVersion1_3 {
 			apiVersion = vkAPIVersion1_3
 		}
 	}
@@ -289,7 +288,7 @@ func (d *Device) initInstance(opts DeviceOptions) error {
 	}
 
 	var inst vkInstance
-	res := cs.call3(fnCreateInstance, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&inst)))
+	res := vkCall3(fnCreateInstance, uintptr(unsafe.Pointer(&ci)), 0, uintptr(unsafe.Pointer(&inst)))
 	runtime.KeepAlive(ci)
 	runtime.KeepAlive(appInfo)
 	runtime.KeepAlive(appName)
@@ -316,7 +315,7 @@ func (d *Device) initInstance(opts DeviceOptions) error {
 			PUserData:       uintptr(unsafe.Pointer(d)),
 		}
 		var messenger vkDebugUtilsMessengerEXT
-		_ = cs.call4(d.ip.createDebugUtilsMessengerEXT, inst, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&messenger)))
+		_ = vkCall4(d.ip.createDebugUtilsMessengerEXT, inst, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&messenger)))
 		d.debugMessenger = messenger
 	}
 	return nil
@@ -336,13 +335,12 @@ func vkDebugMessengerCallback(severity vkFlags, _ vkFlags, cbData *vkDebugUtilsM
 }
 
 func (d *Device) pickPhysicalDevice() error {
-	var cs callScratch
 	var count uint32
-	if res := cs.call3(d.ip.enumeratePhysicalDevices, d.inst, uintptr(unsafe.Pointer(&count)), 0); res != vkSuccess || count == 0 {
+	if res := vkCall3(d.ip.enumeratePhysicalDevices, d.inst, uintptr(unsafe.Pointer(&count)), 0); res != vkSuccess || count == 0 {
 		return fmt.Errorf("vulkan: no physical devices found (res=%d)", res)
 	}
 	pds := make([]vkPhysicalDevice, count)
-	if res := cs.call3(d.ip.enumeratePhysicalDevices, d.inst, uintptr(unsafe.Pointer(&count)), uintptr(unsafe.Pointer(&pds[0]))); res != vkSuccess {
+	if res := vkCall3(d.ip.enumeratePhysicalDevices, d.inst, uintptr(unsafe.Pointer(&count)), uintptr(unsafe.Pointer(&pds[0]))); res != vkSuccess {
 		return vkErr("vkEnumeratePhysicalDevices", res)
 	}
 
@@ -353,15 +351,15 @@ func (d *Device) pickPhysicalDevice() error {
 
 	for _, pd := range pds {
 		var props vkPhysicalDeviceProperties
-		cs.call2(d.ip.getPhysicalDeviceProperties, pd, uintptr(unsafe.Pointer(&props)))
+		vkCall2(d.ip.getPhysicalDeviceProperties, pd, uintptr(unsafe.Pointer(&props)))
 
 		var qCount uint32
-		cs.call3(d.ip.getPhysicalDeviceQueueFamilies, pd, uintptr(unsafe.Pointer(&qCount)), 0)
+		vkCall3(d.ip.getPhysicalDeviceQueueFamilies, pd, uintptr(unsafe.Pointer(&qCount)), 0)
 		if qCount == 0 {
 			continue
 		}
 		qfs := make([]vkQueueFamilyProperties, qCount)
-		cs.call3(d.ip.getPhysicalDeviceQueueFamilies, pd, uintptr(unsafe.Pointer(&qCount)), uintptr(unsafe.Pointer(&qfs[0])))
+		vkCall3(d.ip.getPhysicalDeviceQueueFamilies, pd, uintptr(unsafe.Pointer(&qCount)), uintptr(unsafe.Pointer(&qfs[0])))
 
 		qfIdx := -1
 		for i, qf := range qfs {
@@ -399,7 +397,7 @@ func (d *Device) pickPhysicalDevice() error {
 	d.qFamily = bestQF
 	if d.ip.getPhysicalDeviceFeatures != 0 {
 		var feats vkPhysicalDeviceFeatures
-		cs.call2(d.ip.getPhysicalDeviceFeatures, d.pd, uintptr(unsafe.Pointer(&feats)))
+		vkCall2(d.ip.getPhysicalDeviceFeatures, d.pd, uintptr(unsafe.Pointer(&feats)))
 		d.hasDualSrcBlend = feats.DualSrcBlend != 0
 		d.hasDynSampledIdx = feats.ShaderSampledImageArrayDynamicIndexing != 0
 	}
@@ -411,7 +409,7 @@ func (d *Device) pickPhysicalDevice() error {
 			SType: vkStructureTypePhysicalDeviceFeatures2,
 			PNext: uintptr(unsafe.Pointer(&descIdx)),
 		}
-		cs.call2(d.ip.getPhysicalDeviceFeatures2, d.pd, uintptr(unsafe.Pointer(&feats2)))
+		vkCall2(d.ip.getPhysicalDeviceFeatures2, d.pd, uintptr(unsafe.Pointer(&feats2)))
 		runtime.KeepAlive(descIdx)
 		if descIdx.ShaderSampledImageArrayNonUniformIndexing != 0 &&
 			descIdx.DescriptorBindingPartiallyBound != 0 &&
@@ -419,7 +417,7 @@ func (d *Device) pickPhysicalDevice() error {
 			d.hasBindless = true
 		}
 	}
-	cs.call2(d.ip.getPhysicalDeviceMemProperties, d.pd, uintptr(unsafe.Pointer(&d.memProps)))
+	vkCall2(d.ip.getPhysicalDeviceMemProperties, d.pd, uintptr(unsafe.Pointer(&d.memProps)))
 	hasDevHost := false
 	for i := uint32(0); i < d.memProps.MemoryTypeCount; i++ {
 		f := d.memProps.MemoryTypes[i].PropertyFlags
@@ -435,15 +433,14 @@ func (d *Device) pickPhysicalDevice() error {
 }
 
 func (d *Device) createLogicalDevice() error {
-	var cs callScratch
 	var extCount uint32
-	if res := cs.call4(d.ip.enumerateDeviceExtensionProps, d.pd, 0, uintptr(unsafe.Pointer(&extCount)), 0); res != vkSuccess {
+	if res := vkCall4(d.ip.enumerateDeviceExtensionProps, d.pd, 0, uintptr(unsafe.Pointer(&extCount)), 0); res != vkSuccess {
 		return vkErr("vkEnumerateDeviceExtensionProperties", res)
 	}
 	avail := make(map[string]bool, extCount)
 	if extCount > 0 {
 		exts := make([]vkExtensionProperties, extCount)
-		if res := cs.call4(d.ip.enumerateDeviceExtensionProps, d.pd, 0, uintptr(unsafe.Pointer(&extCount)), uintptr(unsafe.Pointer(&exts[0]))); res != vkSuccess {
+		if res := vkCall4(d.ip.enumerateDeviceExtensionProps, d.pd, 0, uintptr(unsafe.Pointer(&extCount)), uintptr(unsafe.Pointer(&exts[0]))); res != vkSuccess {
 			return vkErr("vkEnumerateDeviceExtensionProperties", res)
 		}
 		for i := range exts {
@@ -521,7 +518,7 @@ func (d *Device) createLogicalDevice() error {
 	}
 
 	var dev vkDevice
-	res := cs.call4(d.ip.createDevice, d.pd, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&dev)))
+	res := vkCall4(d.ip.createDevice, d.pd, uintptr(unsafe.Pointer(&dci)), 0, uintptr(unsafe.Pointer(&dev)))
 	runtime.KeepAlive(dci)
 	runtime.KeepAlive(enabledFeats)
 	runtime.KeepAlive(descIdxEnable)
@@ -538,17 +535,17 @@ func (d *Device) createLogicalDevice() error {
 	if d.dp.cmdBeginRendering == 0 || d.dp.cmdEndRendering == 0 {
 		return fmt.Errorf("vulkan: vkCmdBeginRendering unavailable")
 	}
-	cs.call4(d.dp.getDeviceQueue, dev, uintptr(d.qFamily), 0, uintptr(unsafe.Pointer(&d.queue)))
-	d.stencilFmt = d.pickStencilFormat(&cs)
-	d.depthStencilFmt = d.pickDepthStencilFormat(&cs)
+	vkCall4(d.dp.getDeviceQueue, dev, uintptr(d.qFamily), 0, uintptr(unsafe.Pointer(&d.queue)))
+	d.stencilFmt = d.pickStencilFormat()
+	d.depthStencilFmt = d.pickDepthStencilFormat()
 	return nil
 }
 
-func (d *Device) pickStencilFormat(cs *callScratch) uint32 {
+func (d *Device) pickStencilFormat() uint32 {
 	if d.ip.getPhysicalDeviceFormatProps != 0 {
 		for _, fmt := range []uint32{vkFormatS8Uint, vkFormatD24UnormS8Uint, vkFormatD32SfloatS8Uint} {
 			var fp vkFormatProperties
-			cs.call3(d.ip.getPhysicalDeviceFormatProps, d.pd, uintptr(fmt), uintptr(unsafe.Pointer(&fp)))
+			vkCall3(d.ip.getPhysicalDeviceFormatProps, d.pd, uintptr(fmt), uintptr(unsafe.Pointer(&fp)))
 			if fp.OptimalTilingFeatures&vkFormatFeatureDepthStencilAttachmentBit != 0 {
 				return fmt
 			}
@@ -557,11 +554,11 @@ func (d *Device) pickStencilFormat(cs *callScratch) uint32 {
 	return vkFormatS8Uint
 }
 
-func (d *Device) pickDepthStencilFormat(cs *callScratch) uint32 {
+func (d *Device) pickDepthStencilFormat() uint32 {
 	if d.ip.getPhysicalDeviceFormatProps != 0 {
 		for _, fmt := range []uint32{vkFormatD32SfloatS8Uint, vkFormatD24UnormS8Uint} {
 			var fp vkFormatProperties
-			cs.call3(d.ip.getPhysicalDeviceFormatProps, d.pd, uintptr(fmt), uintptr(unsafe.Pointer(&fp)))
+			vkCall3(d.ip.getPhysicalDeviceFormatProps, d.pd, uintptr(fmt), uintptr(unsafe.Pointer(&fp)))
 			if fp.OptimalTilingFeatures&vkFormatFeatureDepthStencilAttachmentBit != 0 {
 				return fmt
 			}
@@ -588,20 +585,20 @@ func (d *Device) closeInternal(detachShared bool) {
 	}
 	if d.dev != 0 && d.dp.deviceWaitIdle != 0 {
 		d.queueMu.Lock()
-		d.cs.call1(d.dp.deviceWaitIdle, d.dev)
+		vkCall1(d.dp.deviceWaitIdle, d.dev)
 		d.queueMu.Unlock()
 	}
 
 	d.psoMu.Lock()
 	for _, cp := range []*vkPipeline{&d.cpsCullCount, &d.cpsCullScan, &d.cpsCullScatter} {
 		if *cp != 0 {
-			d.cs.call3(d.dp.destroyPipeline, d.dev, uintptr(*cp), 0)
+			vkCall3(d.dp.destroyPipeline, d.dev, uintptr(*cp), 0)
 			*cp = 0
 		}
 	}
 	for _, pso := range d.psos {
 		if pso != 0 {
-			d.cs.call3(d.dp.destroyPipeline, d.dev, uintptr(pso), 0)
+			vkCall3(d.dp.destroyPipeline, d.dev, uintptr(pso), 0)
 		}
 	}
 	clear(d.psos)
@@ -618,18 +615,18 @@ func (d *Device) closeInternal(detachShared bool) {
 
 	for _, mod := range d.shaders {
 		if mod != 0 {
-			d.cs.call3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(mod), 0)
+			vkCall3NoPtr(d.dp.destroyShaderModule, d.dev, uintptr(mod), 0)
 		}
 	}
 	clear(d.shaders)
 	if d.pipelineCache != 0 && d.dp.destroyPipelineCache != 0 {
-		d.cs.call3NoPtr(d.dp.destroyPipelineCache, d.dev, uintptr(d.pipelineCache), 0)
+		vkCall3NoPtr(d.dp.destroyPipelineCache, d.dev, uintptr(d.pipelineCache), 0)
 		d.pipelineCache = 0
 	}
 
 	destroyPL := func(pl *vkPipelineLayout) {
 		if *pl != 0 {
-			d.cs.call3(d.dp.destroyPipelineLayout, d.dev, uintptr(*pl), 0)
+			vkCall3(d.dp.destroyPipelineLayout, d.dev, uintptr(*pl), 0)
 			*pl = 0
 		}
 	}
@@ -645,7 +642,7 @@ func (d *Device) closeInternal(detachShared bool) {
 
 	destroyDSL := func(dsl *vkDescriptorSetLayout) {
 		if *dsl != 0 {
-			d.cs.call3(d.dp.destroyDescriptorSetLayout, d.dev, uintptr(*dsl), 0)
+			vkCall3(d.dp.destroyDescriptorSetLayout, d.dev, uintptr(*dsl), 0)
 			*dsl = 0
 		}
 	}
@@ -656,31 +653,31 @@ func (d *Device) closeInternal(detachShared bool) {
 	destroyDSL(&d.setLayoutComputeCull)
 
 	if d.samplerLinear != 0 {
-		d.cs.call3(d.dp.destroySampler, d.dev, uintptr(d.samplerLinear), 0)
+		vkCall3(d.dp.destroySampler, d.dev, uintptr(d.samplerLinear), 0)
 		d.samplerLinear = 0
 	}
 	if d.samplerTrilinear != 0 {
-		d.cs.call3(d.dp.destroySampler, d.dev, uintptr(d.samplerTrilinear), 0)
+		vkCall3(d.dp.destroySampler, d.dev, uintptr(d.samplerTrilinear), 0)
 		d.samplerTrilinear = 0
 	}
 	if d.samplerNearest != 0 {
-		d.cs.call3(d.dp.destroySampler, d.dev, uintptr(d.samplerNearest), 0)
+		vkCall3(d.dp.destroySampler, d.dev, uintptr(d.samplerNearest), 0)
 		d.samplerNearest = 0
 	}
 
 	d.imgPool.close(d)
 
 	if d.dev != 0 && d.dp.destroyDevice != 0 {
-		d.cs.call2(d.dp.destroyDevice, d.dev, 0)
+		vkCall2(d.dp.destroyDevice, d.dev, 0)
 		d.dev = 0
 	}
 	if d.debugMessenger != 0 && d.ip.destroyDebugUtilsMessengerEXT != 0 {
-		d.cs.call3(d.ip.destroyDebugUtilsMessengerEXT, d.inst, uintptr(d.debugMessenger), 0)
+		vkCall3(d.ip.destroyDebugUtilsMessengerEXT, d.inst, uintptr(d.debugMessenger), 0)
 		d.debugMessenger = 0
 	}
 	debugDeviceRegistry.Delete(uintptr(unsafe.Pointer(d)))
 	if d.inst != 0 && d.ip.destroyInstance != 0 {
-		d.cs.call2(d.ip.destroyInstance, d.inst, 0)
+		vkCall2(d.ip.destroyInstance, d.inst, 0)
 		d.inst = 0
 	}
 }

@@ -16,8 +16,7 @@ const descPoolBatchSize = 512
 // vkUploadStore manages the B1 persistent staging ring buffer, GPU atlas pages,
 // cached decoded images, and pre-allocated set-1 texture descriptors.
 type vkUploadStore struct {
-	d  *Device
-	cs callScratch
+	d *Device
 
 	descPools           []vkDescriptorPool
 	freeDescSets        []vkDescriptorSet
@@ -48,13 +47,13 @@ type vkUploadStore struct {
 	copyRegions     [64]vkBufferImageCopy
 	copyCount       int
 
-	bindlessPool          vkDescriptorPool
-	bindlessSets          [maxInFlight][3]vkDescriptorSet
-	bindlessCachedViews   [maxInFlight][3][64]vkImageView
-	bindlessCachedSamps   [maxInFlight][3][64]vkSampler
-	bindlessInfoScratch   [64]vkDescriptorImageInfo
-	bindlessWantViews     [64]vkImageView
-	bindlessWantSamplers  [64]vkSampler
+	bindlessPool         vkDescriptorPool
+	bindlessSets         [maxInFlight][3]vkDescriptorSet
+	bindlessCachedViews  [maxInFlight][3][64]vkImageView
+	bindlessCachedSamps  [maxInFlight][3][64]vkSampler
+	bindlessInfoScratch  [64]vkDescriptorImageInfo
+	bindlessWantViews    [64]vkImageView
+	bindlessWantSamplers [64]vkSampler
 }
 
 func newVKUploadStore(d *Device) (*vkUploadStore, error) {
@@ -87,7 +86,7 @@ func (s *vkUploadStore) initBindlessPool() {
 		PPoolSizes:    &ps,
 	}
 	var pool vkDescriptorPool
-	if res := s.cs.call4(s.d.dp.createDescriptorPool, s.d.dev, uintptr(unsafe.Pointer(&dpCI)), 0, uintptr(unsafe.Pointer(&pool))); res != vkSuccess || pool == 0 {
+	if res := vkCall4(s.d.dp.createDescriptorPool, s.d.dev, uintptr(unsafe.Pointer(&dpCI)), 0, uintptr(unsafe.Pointer(&pool))); res != vkSuccess || pool == 0 {
 		return
 	}
 	var layouts [numSets]vkDescriptorSetLayout
@@ -101,8 +100,8 @@ func (s *vkUploadStore) initBindlessPool() {
 		DescriptorSetCount: numSets,
 		PSetLayouts:        &layouts[0],
 	}
-	if res := s.cs.call3(s.d.dp.allocateDescriptorSets, s.d.dev, uintptr(unsafe.Pointer(&allocInfo)), uintptr(unsafe.Pointer(&sets[0]))); res != vkSuccess {
-		s.cs.call3NoPtr(s.d.dp.destroyDescriptorPool, s.d.dev, uintptr(pool), 0)
+	if res := vkCall3(s.d.dp.allocateDescriptorSets, s.d.dev, uintptr(unsafe.Pointer(&allocInfo)), uintptr(unsafe.Pointer(&sets[0]))); res != vkSuccess {
+		vkCall3NoPtr(s.d.dp.destroyDescriptorPool, s.d.dev, uintptr(pool), 0)
 		return
 	}
 	s.bindlessPool = pool
@@ -154,7 +153,7 @@ func (s *vkUploadStore) syncBindlessSet(slot, bucket int) vkDescriptorSet {
 		DescriptorType:  vkDescriptorTypeCombinedImageSampler,
 		PImageInfo:      &s.bindlessInfoScratch[0],
 	}
-	s.cs.call5(s.d.dp.updateDescriptorSets, s.d.dev, 1, uintptr(unsafe.Pointer(&w)), 0, 0)
+	vkCall5(s.d.dp.updateDescriptorSets, s.d.dev, 1, uintptr(unsafe.Pointer(&w)), 0, 0)
 	return ds
 }
 
@@ -170,7 +169,7 @@ func (s *vkUploadStore) addDescPool() error {
 		PPoolSizes:    &ps,
 	}
 	var pool vkDescriptorPool
-	if res := s.cs.call4(s.d.dp.createDescriptorPool, s.d.dev, uintptr(unsafe.Pointer(&dpCI)), 0, uintptr(unsafe.Pointer(&pool))); res != vkSuccess || pool == 0 {
+	if res := vkCall4(s.d.dp.createDescriptorPool, s.d.dev, uintptr(unsafe.Pointer(&dpCI)), 0, uintptr(unsafe.Pointer(&pool))); res != vkSuccess || pool == 0 {
 		return s.d.vkErr("vkCreateDescriptorPool(tex)", res)
 	}
 	s.descPools = append(s.descPools, pool)
@@ -206,7 +205,7 @@ func (s *vkUploadStore) allocTexDescriptorWithSampler(view vkImageView, samp vkS
 			DescriptorSetCount: 1,
 			PSetLayouts:        &layout,
 		}
-		res := s.cs.call3(s.d.dp.allocateDescriptorSets, s.d.dev, uintptr(unsafe.Pointer(&allocInfo)), uintptr(unsafe.Pointer(&ds)))
+		res := vkCall3(s.d.dp.allocateDescriptorSets, s.d.dev, uintptr(unsafe.Pointer(&allocInfo)), uintptr(unsafe.Pointer(&ds)))
 		if res == vkSuccess && ds != 0 {
 			s.writeTexDescriptorWithSampler(ds, view, samp)
 			return ds
@@ -254,7 +253,7 @@ func (s *vkUploadStore) writeTexDescriptorWithSampler(ds vkDescriptorSet, view v
 		DescriptorType:  vkDescriptorTypeCombinedImageSampler,
 		PImageInfo:      &imgInfo,
 	}
-	s.cs.call5(s.d.dp.updateDescriptorSets, s.d.dev, 1, uintptr(unsafe.Pointer(&w)), 0, 0)
+	vkCall5(s.d.dp.updateDescriptorSets, s.d.dev, 1, uintptr(unsafe.Pointer(&w)), 0, 0)
 }
 
 func (s *vkUploadStore) ensureActiveCmd() vkCommandBuffer {
@@ -283,7 +282,7 @@ func (s *vkUploadStore) flushCopyRegions() {
 		s.copyImg = 0
 		return
 	}
-	s.cs.call6(s.d.dp.cmdCopyBufferToImage, s.activeCmd,
+	vkCall6(s.d.dp.cmdCopyBufferToImage, s.activeCmd,
 		uintptr(s.copyBuf), uintptr(s.copyImg), uintptr(vkImageLayoutTransferDstOptimal),
 		uintptr(s.copyCount), uintptr(unsafe.Pointer(&s.copyRegions[0])))
 	s.copyCount = 0
@@ -324,7 +323,7 @@ func (s *vkUploadStore) flushDirtyBarriers() {
 	}
 	s.dirtyCount = 0
 	if n > 0 {
-		s.cs.call10(s.d.dp.cmdPipelineBarrier, s.activeCmd,
+		vkCall10(s.d.dp.cmdPipelineBarrier, s.activeCmd,
 			uintptr(vkPipelineStageTransferBit), uintptr(vkPipelineStageFragmentShaderBit),
 			0, 0, 0, 0, 0,
 			uintptr(n), uintptr(unsafe.Pointer(&s.dirtyBars[0])))
@@ -368,13 +367,13 @@ func (s *vkUploadStore) gcSlot(slot int) {
 	slot = slot % maxInFlight
 	if len(s.deferred[slot]) > 0 {
 		for i := range s.deferred[slot] {
-			s.d.destroyTexture(&s.cs, &s.deferred[slot][i])
+			s.d.destroyTexture(&s.deferred[slot][i])
 		}
 		s.deferred[slot] = s.deferred[slot][:0]
 	}
 	if len(s.deferredBufs[slot]) > 0 {
 		for i := range s.deferredBufs[slot] {
-			s.deferredBufs[slot][i].destroy(&s.cs, s.d)
+			s.deferredBufs[slot][i].destroy(s.d)
 		}
 		s.deferredBufs[slot] = s.deferredBufs[slot][:0]
 	}
@@ -418,7 +417,7 @@ func (s *vkUploadStore) allocStaging(nbytes uint64) (buf vkBuffer, off uint64, p
 		if s.d.unifiedMemory {
 			pref = vkMemoryPropertyDeviceLocalBit
 		}
-		if !ring.ensure(&s.cs, s.d, targetCap, vkBufferUsageTransferSrcBit, pref) {
+		if !ring.ensure(s.d, targetCap, vkBufferUsageTransferSrcBit, pref) {
 			return 0, 0, nil, false
 		}
 	}
@@ -446,21 +445,21 @@ func (s *vkUploadStore) ensureWhiteTex() vkDescriptorSet {
 	if cmd == 0 {
 		return 0
 	}
-	nt, ok := s.d.createTexture2D(&s.cs, 1, 1, vkFormatR8Unorm,
+	nt, ok := s.d.createTexture2D(1, 1, vkFormatR8Unorm,
 		vkImageUsageSampledBit|vkImageUsageTransferDstBit)
 	if !ok {
 		return 0
 	}
 	stBuf, stOff, stPtr, ok := s.allocStaging(1)
 	if !ok {
-		s.d.destroyTexture(&s.cs, &nt)
+		s.d.destroyTexture(&nt)
 		return 0
 	}
 	*(*byte)(stPtr) = 0xFF
 	if s.copyCount > 0 {
 		s.flushCopyRegions()
 	}
-	cmdTransitionImage(&s.cs, s.d, cmd, &s.barScratch, nt.img, vkImageAspectColorBit,
+	cmdTransitionImage(s.d, cmd, &s.barScratch, nt.img, vkImageAspectColorBit,
 		vkImageLayoutUndefined, vkImageLayoutTransferDstOptimal,
 		0, vkAccessTransferWriteBit,
 		vkPipelineStageTopOfPipeBit, vkPipelineStageTransferBit)
@@ -501,7 +500,7 @@ func (s *vkUploadStore) EnsurePage(kind scene.AtlasKind, page atlas.PageID, w, h
 		s.deferDestroy(*ap)
 		*ap = vkTex{}
 	}
-	nt, ok := s.d.createTexture2D(&s.cs, uint32(w), uint32(h), vkFormatForBPP(bpp),
+	nt, ok := s.d.createTexture2D(uint32(w), uint32(h), vkFormatForBPP(bpp),
 		vkImageUsageSampledBit|vkImageUsageTransferDstBit)
 	if !ok {
 		s.freeTexDescriptor(oldDS)
@@ -549,7 +548,7 @@ func (s *vkUploadStore) UploadRect(kind scene.AtlasKind, page atlas.PageID, rect
 			srcStage = vkPipelineStageFragmentShaderBit
 			srcAcc = vkAccessShaderReadBit
 		}
-		cmdTransitionImage(&s.cs, s.d, cmd, &s.barScratch, ap.img, vkImageAspectColorBit,
+		cmdTransitionImage(s.d, cmd, &s.barScratch, ap.img, vkImageAspectColorBit,
 			ap.layout, vkImageLayoutTransferDstOptimal,
 			srcAcc, vkAccessTransferWriteBit,
 			srcStage, vkPipelineStageTransferBit)
@@ -642,7 +641,7 @@ func (s *vkUploadStore) prepareImage(idKey uint16, cache *gpu.ImageCache, curFra
 			s.deferDestroy(*cur)
 		}
 	}
-	nt, created := s.d.createTexture2D(&s.cs, uint32(ent.Width), uint32(ent.Height), vkFmt,
+	nt, created := s.d.createTexture2D(uint32(ent.Width), uint32(ent.Height), vkFmt,
 		vkImageUsageSampledBit|vkImageUsageTransferDstBit)
 	if !created {
 		s.freeTexDescriptor(oldDS)
@@ -659,7 +658,7 @@ func (s *vkUploadStore) prepareImage(idKey uint16, cache *gpu.ImageCache, curFra
 	nt.descSet = s.reuseTexDescriptor(oldDS, nt.view)
 	if nt.descSet == 0 {
 		s.freeTexDescriptor(oldNearestDS)
-		s.d.destroyTexture(&s.cs, &nt)
+		s.d.destroyTexture(&nt)
 		if cur != nil {
 			*cur = vkTex{}
 			delete(s.images, idKey)
@@ -681,7 +680,7 @@ func (s *vkUploadStore) prepareImage(idKey uint16, cache *gpu.ImageCache, curFra
 	if s.copyCount > 0 {
 		s.flushCopyRegions()
 	}
-	cmdTransitionImage(&s.cs, s.d, cmd, &s.barScratch, cur.img, vkImageAspectColorBit,
+	cmdTransitionImage(s.d, cmd, &s.barScratch, cur.img, vkImageAspectColorBit,
 		vkImageLayoutUndefined, vkImageLayoutTransferDstOptimal,
 		0, vkAccessTransferWriteBit,
 		vkPipelineStageTopOfPipeBit, vkPipelineStageTransferBit)
@@ -765,19 +764,19 @@ func (s *vkUploadStore) imageDescriptorNearest(idKey uint16) vkDescriptorSet {
 func (s *vkUploadStore) destroy() {
 	for slot := range maxInFlight {
 		s.gcSlot(slot)
-		s.stageBuf[slot].destroy(&s.cs, s.d)
+		s.stageBuf[slot].destroy(s.d)
 	}
 	for k := range s.atlasPages {
 		for p := range s.atlasPages[k] {
-			s.d.destroyTexture(&s.cs, &s.atlasPages[k][p])
+			s.d.destroyTexture(&s.atlasPages[k][p])
 			s.atlasPages[k][p] = vkTex{}
 		}
 	}
 	for idKey, img := range s.images {
-		s.d.destroyTexture(&s.cs, img)
+		s.d.destroyTexture(img)
 		delete(s.images, idKey)
 	}
-	s.d.destroyTexture(&s.cs, &s.whiteTex)
+	s.d.destroyTexture(&s.whiteTex)
 	s.whiteTex = vkTex{}
 	s.freeDescSets = nil
 	for i := range maxInFlight {
@@ -785,12 +784,12 @@ func (s *vkUploadStore) destroy() {
 	}
 	for _, pool := range s.descPools {
 		if pool != 0 {
-			s.cs.call3NoPtr(s.d.dp.destroyDescriptorPool, s.d.dev, uintptr(pool), 0)
+			vkCall3NoPtr(s.d.dp.destroyDescriptorPool, s.d.dev, uintptr(pool), 0)
 		}
 	}
 	s.descPools = nil
 	if s.bindlessPool != 0 {
-		s.cs.call3NoPtr(s.d.dp.destroyDescriptorPool, s.d.dev, uintptr(s.bindlessPool), 0)
+		vkCall3NoPtr(s.d.dp.destroyDescriptorPool, s.d.dev, uintptr(s.bindlessPool), 0)
 		s.bindlessPool = 0
 		s.bindlessSets = [maxInFlight][3]vkDescriptorSet{}
 	}

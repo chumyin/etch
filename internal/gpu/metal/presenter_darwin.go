@@ -34,16 +34,16 @@ func (f *drawableFetcher) ensureInitLocked() {
 	}
 }
 
-func (f *drawableFetcher) fetchRetained(cs *callScratch, layer id) id {
+func (f *drawableFetcher) fetchRetained(layer id) id {
 	if f.nextFn != nil {
 		return f.nextFn(layer)
 	}
-	pool := cs.poolPush()
-	d := cs.msg0(layer, selNextDrawable)
+	pool := poolPush()
+	d := msg0(layer, selNextDrawable)
 	if d != 0 {
-		cs.msg0(d, selRetain)
+		msg0(d, selRetain)
 	}
-	cs.poolPop(pool)
+	poolPop(pool)
 	return d
 }
 
@@ -109,12 +109,9 @@ func (f *drawableFetcher) run(ch <-chan id, done chan<- struct{}) {
 		close(done)
 		runtime.UnlockOSThread()
 	}()
-	if fnPthreadSetQoS != nil {
-		fnPthreadSetQoS(qosUserInteractive, 0)
-	}
-	var cs callScratch
+	pthreadSetQoS(qosUserInteractive, 0)
 	for layer := range ch {
-		d := f.fetchRetained(&cs, layer)
+		d := f.fetchRetained(layer)
 		f.mu.Lock()
 		f.drawable = d
 		f.fetching = false
@@ -131,7 +128,7 @@ func (f *drawableFetcher) run(ch <-chan id, done chan<- struct{}) {
 // take returns a retained CAMetalDrawable if one was prefetched (waiting only
 // for an in-flight fetch), or fetches synchronously from layer if none was
 // started and layer != 0.
-func (f *drawableFetcher) take(cs *callScratch, layer id) id {
+func (f *drawableFetcher) take(layer id) id {
 	f.mu.Lock()
 	f.ensureInitLocked()
 	f.wake = nil
@@ -145,13 +142,13 @@ func (f *drawableFetcher) take(cs *callScratch, layer id) id {
 	if d != 0 || layer == 0 || stopped {
 		return d
 	}
-	return f.fetchRetained(cs, layer)
+	return f.fetchRetained(layer)
 }
 
 // drain waits for any in-flight fetch to complete and releases any held drawable.
 // Call before mutating CAMetalLayer properties such as drawableSize or framebufferOnly.
 func (f *drawableFetcher) drain() {
-	d := f.take(nil, 0)
+	d := f.take(0)
 	f.releaseDrawable(d)
 }
 

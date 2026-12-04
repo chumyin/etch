@@ -73,7 +73,7 @@ func beginActivity(opts uint64, reason string) func() {
 }
 
 func (p power) OnBattery() bool {
-	if iopsCopyPowerSourcesInfo == nil {
+	if symIOPSCopyPowerSourcesInfo == 0 || symIOPSGetProvidingPowerSourceType == 0 {
 		return false
 	}
 	info := iopsCopyPowerSourcesInfo()

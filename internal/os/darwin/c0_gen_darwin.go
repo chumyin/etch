@@ -21,15 +21,15 @@ func init() {
 		return r
 	}
 	cfRunLoopAddSource = func(rl uintptr, src uintptr, mode uintptr) { c0rt.GP3(uintptr(symCFRunLoopAddSource), rl, src, mode) }
-	cfRunLoopSourceSignal = func(src uintptr) { c0rt.GP1(uintptr(cfRunLoopSourceSignalFn), src) }
-	cfRunLoopWakeUp = func(rl uintptr) { c0rt.GP1(uintptr(cfRunLoopWakeUpFn), rl) }
+	cfRunLoopSourceSignal = func(src uintptr) { c0rt.GP1(uintptr(symCFRunLoopSourceSignal), src) }
+	cfRunLoopWakeUp = func(rl uintptr) { c0rt.GP1(uintptr(symCFRunLoopWakeUp), rl) }
 	cfRelease = func(obj uintptr) { c0rt.ReenterGP1(uintptr(symCFRelease), obj) }
 	lsSetDefaultHandlerForURLScheme = func(scheme id, bundleID id) int32 {
 		return int32(c0rt.GP2(uintptr(symLSSetDefaultHandlerForURLScheme), uintptr(scheme), uintptr(bundleID)))
 	}
 	lsCopyDefaultHandlerForURLScheme = func(scheme id) id { return id(c0rt.GP1(uintptr(symLSCopyDefaultHandlerForURLScheme), uintptr(scheme))) }
-	cIOPSCopyPowerSourcesInfo = func() uintptr { return c0rt.GP0(uintptr(symIOPSCopyPowerSourcesInfo)) }
-	cIOPSGetProvidingPowerSourceType = func(snapshot uintptr) id { return id(c0rt.GP1(uintptr(symIOPSGetProvidingPowerSourceType), snapshot)) }
+	iopsCopyPowerSourcesInfo = func() uintptr { return c0rt.GP0(uintptr(symIOPSCopyPowerSourcesInfo)) }
+	iopsGetProvidingPowerSourceType = func(snapshot uintptr) id { return id(c0rt.GP1(uintptr(symIOPSGetProvidingPowerSourceType), snapshot)) }
 	cgEventSourceSecondsSinceLastType = func(state int32, eventType uint32) float64 {
 		_, fr := c0rt.GPFP(uintptr(symCGEventSourceSecondsSinceLastType), [6]uintptr{uintptr(state), uintptr(eventType)}, [8]uint64{})
 		return math.Float64frombits(fr)
@@ -73,15 +73,6 @@ func init() {
 	}
 	cgPathClose = func(path uintptr) { c0rt.GP1(uintptr(symCGPathClose), path) }
 	cgPathRelease = func(path uintptr) { c0rt.GP1(uintptr(symCGPathRelease), path) }
-	sendSel0 = func(obj id, s objc.SEL) id {
-		return id(c0rt.ReenterGP2(uintptr(msgSendAddr), uintptr(obj), uintptr(s)))
-	}
-	sendSel1 = func(obj id, s objc.SEL, a0 uintptr) id {
-		return id(c0rt.ReenterGP3(uintptr(msgSendAddr), uintptr(obj), uintptr(s), a0))
-	}
-	sendSel2 = func(obj id, s objc.SEL, a0 uintptr, a1 uintptr) id {
-		return id(c0rt.ReenterGP4(uintptr(msgSendAddr), uintptr(obj), uintptr(s), a0, a1))
-	}
 	msgRect = func(obj id, sel objc.SEL) NSRect {
 		if runtime.GOARCH == "arm64" {
 			hf := c0rt.Acquire()
@@ -598,7 +589,4 @@ func init() {
 		_, fr := c0rt.GPFP(uintptr(symCACurrentMediaTime), [6]uintptr{}, [8]uint64{})
 		return math.Float64frombits(fr)
 	}
-	objcPoolPush = func() uintptr { return c0rt.GP0(uintptr(poolPushFn)) }
-	objcPoolPop = func(pool uintptr) { c0rt.ReenterGP1(uintptr(poolPopFn), pool) }
-	pthreadMainNP = func() int32 { return int32(c0rt.GP0(uintptr(mainNPFn))) }
 }

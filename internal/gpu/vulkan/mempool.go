@@ -101,14 +101,13 @@ func (p *vkImageMemPool) alloc(d *Device, req vkMemoryRequirements, memTypeIdx u
 	}
 
 	// Allocate a new 16 MiB block for this memory type and tiling.
-	var cs callScratch
 	var mem vkDeviceMemory
 	mai := vkMemoryAllocateInfo{
 		SType:           vkStructureTypeMemoryAllocateInfo,
 		AllocationSize:  vkImagePoolBlockBytes,
 		MemoryTypeIndex: memTypeIdx,
 	}
-	if res := cs.call4(d.dp.allocateMemory, d.dev, uintptr(unsafe.Pointer(&mai)), 0, uintptr(unsafe.Pointer(&mem))); res != vkSuccess || mem == 0 {
+	if res := vkCall4(d.dp.allocateMemory, d.dev, uintptr(unsafe.Pointer(&mai)), 0, uintptr(unsafe.Pointer(&mem))); res != vkSuccess || mem == 0 {
 		return vkImagePoolAlloc{}, false
 	}
 	blk := &vkPoolBlock{
@@ -133,7 +132,7 @@ func (p *vkImageMemPool) alloc(d *Device, req vkMemoryRequirements, memTypeIdx u
 	a, ok := tryBlock(slot, blk)
 	if !ok {
 		p.blocks[slot] = nil
-		cs.call3NoPtr(d.dp.freeMemory, d.dev, uintptr(mem), 0)
+		vkCall3NoPtr(d.dp.freeMemory, d.dev, uintptr(mem), 0)
 		return vkImagePoolAlloc{}, false
 	}
 	return a, true
@@ -188,8 +187,7 @@ func (p *vkImageMemPool) free(d *Device, a vkImagePoolAlloc) {
 	}
 	p.mu.Unlock()
 	if toFree != 0 {
-		var cs callScratch
-		cs.call3NoPtr(d.dp.freeMemory, d.dev, uintptr(toFree), 0)
+		vkCall3NoPtr(d.dp.freeMemory, d.dev, uintptr(toFree), 0)
 	}
 }
 
@@ -201,10 +199,9 @@ func (p *vkImageMemPool) close(d *Device) {
 	blocks := p.blocks
 	p.blocks = nil
 	p.mu.Unlock()
-	var cs callScratch
 	for _, b := range blocks {
 		if b != nil && b.mem != 0 && d.dev != 0 {
-			cs.call3NoPtr(d.dp.freeMemory, d.dev, uintptr(b.mem), 0)
+			vkCall3NoPtr(d.dp.freeMemory, d.dev, uintptr(b.mem), 0)
 		}
 	}
 }

@@ -71,7 +71,7 @@ func (r *Renderer) acquirePoolPassRTWithMips(pool *[]mtlPassRT, w, h, mipLevels 
 		}
 		if rt.volatile {
 			rt.volatile = false
-			prev := r.cs.msg1(rt.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+			prev := msg1(rt.tex, selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 			if uint64(prev) == mtlPurgeableStateEmpty {
 				r.destroyPassRTEntry(&rts[i])
 				continue
@@ -91,7 +91,7 @@ func (r *Renderer) acquirePoolPassRTWithMips(pool *[]mtlPassRT, w, h, mipLevels 
 			mtlTextureUsageRenderTarget|mtlTextureUsageShaderRead,
 		)
 	} else {
-		p := r.cs.poolPush()
+		p := poolPush()
 		desc := msg4(id(clsMTLTextureDescriptor), selTexture2DDescriptorWithPixelFormat,
 			uintptr(r.pixelFmt), uintptr(w), uintptr(h), 0)
 		msg1(desc, selSetStorageMode, uintptr(mtlStorageModePrivate))
@@ -101,7 +101,7 @@ func (r *Renderer) acquirePoolPassRTWithMips(pool *[]mtlPassRT, w, h, mipLevels 
 		for k := 0; k < mipLevels; k++ {
 			mipViews[k] = msgNewTextureView(tex, r.pixelFmt, uint64(k), 0)
 		}
-		r.cs.poolPop(p)
+		poolPop(p)
 	}
 	rt := mtlPassRT{
 		tex:           tex,
@@ -137,7 +137,7 @@ func (r *Renderer) destroyPassRTEntry(rt *mtlPassRT) {
 		if rt.mipViews[k] != 0 {
 			if r.blurColorTex == rt.mipViews[k] {
 				if r.blurColorAtt != 0 {
-					r.cs.msg1(r.blurColorAtt, selSetTexture, 0)
+					msg1(r.blurColorAtt, selSetTexture, 0)
 				}
 				r.blurColorTex = 0
 			}
@@ -149,13 +149,13 @@ func (r *Renderer) destroyPassRTEntry(rt *mtlPassRT) {
 	if rt.tex != 0 {
 		if r.mainColorTex == rt.tex {
 			if r.mainColorAtt != 0 {
-				r.cs.msg1(r.mainColorAtt, selSetTexture, 0)
+				msg1(r.mainColorAtt, selSetTexture, 0)
 			}
 			r.mainColorTex = 0
 		}
 		if r.blurColorTex == rt.tex {
 			if r.blurColorAtt != 0 {
-				r.cs.msg1(r.blurColorAtt, selSetTexture, 0)
+				msg1(r.blurColorAtt, selSetTexture, 0)
 			}
 			r.blurColorTex = 0
 		}
@@ -165,7 +165,7 @@ func (r *Renderer) destroyPassRTEntry(rt *mtlPassRT) {
 	if rt.stencilTex != 0 {
 		if r.mainStencilTex == rt.stencilTex {
 			if r.mainStencilAtt != 0 {
-				r.cs.msg1(r.mainStencilAtt, selSetTexture, 0)
+				msg1(r.mainStencilAtt, selSetTexture, 0)
 			}
 			r.mainStencilTex = 0
 		}
@@ -175,13 +175,13 @@ func (r *Renderer) destroyPassRTEntry(rt *mtlPassRT) {
 	if rt.depthStencilTex != 0 {
 		if r.mainDepthTex == rt.depthStencilTex {
 			if r.mainDepthAtt != 0 {
-				r.cs.msg1(r.mainDepthAtt, selSetTexture, 0)
+				msg1(r.mainDepthAtt, selSetTexture, 0)
 			}
 			r.mainDepthTex = 0
 		}
 		if r.mainStencilTex == rt.depthStencilTex {
 			if r.mainStencilAtt != 0 {
-				r.cs.msg1(r.mainStencilAtt, selSetTexture, 0)
+				msg1(r.mainStencilAtt, selSetTexture, 0)
 			}
 			r.mainStencilTex = 0
 		}
@@ -242,7 +242,7 @@ func (r *Renderer) markPoolVolatile(rts []mtlPassRT, bpp uint64) uint64 {
 			continue
 		}
 		if !rt.volatile {
-			r.cs.msg1(rt.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+			msg1(rt.tex, selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 			rt.volatile = true
 		}
 		for k := 0; k < max(rt.mipLevels, 1); k++ {
@@ -397,7 +397,7 @@ func (r *Renderer) encodePassGraph(
 				return err
 			}
 			if enc != 0 {
-				r.cs.msg0(enc, selEndEncoding)
+				msg0(enc, selEndEncoding)
 				r.curEnc = 0
 			}
 			continue
@@ -453,7 +453,7 @@ func (r *Renderer) encodePassGraph(
 			return err
 		}
 		if enc != 0 {
-			r.cs.msg0(enc, selEndEncoding)
+			msg0(enc, selEndEncoding)
 			r.curEnc = 0
 		}
 
@@ -534,7 +534,7 @@ func (r *Renderer) encodeCompositePass(
 		} else {
 			psoKindUse = psoPassBlend
 			if enc != 0 {
-				r.cs.msg0(enc, selEndEncoding)
+				msg0(enc, selEndEncoding)
 				enc = 0
 				r.curEnc = 0
 			}
@@ -564,11 +564,11 @@ func (r *Renderer) encodeCompositePass(
 		return enc, err
 	}
 	if (st.encHasStencil || st.encHasDepth) && st.boundDSS != r.dev.dssDisabled {
-		r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
+		msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
 		st.boundDSS = r.dev.dssDisabled
 	}
 	if pso != st.boundPSO {
-		r.cs.msg1(enc, selSetRenderPipelineState, uintptr(pso))
+		msg1(enc, selSetRenderPipelineState, uintptr(pso))
 		st.boundPSO = pso
 	}
 
@@ -585,13 +585,13 @@ func (r *Renderer) encodeCompositePass(
 		layerID: uint32(op.MaskMode),
 		flags:   maskFlags,
 	}
-	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(srcTex), 0)
-	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(maskTex), 1)
+	msg2(enc, selSetFragmentTextureAtIndex, uintptr(srcTex), 0)
+	msg2(enc, selSetFragmentTextureAtIndex, uintptr(maskTex), 1)
 	if dstSnapTex != 0 {
-		r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(dstSnapTex), 2)
+		msg2(enc, selSetFragmentTextureAtIndex, uintptr(dstSnapTex), 2)
 	}
-	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
-	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)
+	msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
+	msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)
 	// Fragment buffer(0) and textures(0)/(1) were clobbered by pass composite; force full re-bind for subsequent batches.
 	st.buffersBound = false
 	st.boundTex = 0
@@ -602,8 +602,8 @@ func (r *Renderer) encodeCompositePass(
 		if area.Empty() {
 			continue
 		}
-		st.setScissorRect(&r.cs, enc, area)
-		r.cs.msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
+		st.setScissorRect(enc, area)
+		msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
 		stats.Draws++
 		stats.Instances++
 	}

@@ -29,13 +29,13 @@ func TestCoreTextSyntheticItalic(t *testing.T) {
 			}
 			for i, g := range italic.Lines[0].Glyphs {
 				p := plain.Lines[0].Glyphs[i]
-				if p.Font == g.Font || ct.fontGetMatrix(g.Font.native).c != obliqueSkew {
+				if p.Font == g.Font || ctFontGetMatrix(g.Font.native).c != obliqueSkew {
 					t.Fatalf("glyph %d did not get a separate synthetic font", i)
 				}
 				if tc.text == "gy" {
 					id := uint16(g.ID)
 					var bounds cgRect
-					ct.fontGetBoundingRects(g.Font.native, ctFontOrientationDefault, &id, &bounds, 1)
+					ctFontGetBoundingRects(g.Font.native, ctFontOrientationDefault, &id, &bounds, 1)
 					if bounds.y >= 0 {
 						t.Fatal("descender case has no negative-y ink")
 					}
@@ -102,10 +102,10 @@ func TestCoreTextTrueItalic(t *testing.T) {
 	l := s.Layout(Params{Text: "italic", Style: Style{Family: "system-ui", Size: 48, Italic: true}})
 	identity := cgAffineTransform{a: 1, d: 1}
 	for _, g := range l.Lines[0].Glyphs {
-		if ct.fontGetSymbolicTraits(g.Font.native)&ctFontItalicTrait == 0 {
+		if ctFontGetSymbolicTraits(g.Font.native)&ctFontItalicTrait == 0 {
 			t.Fatal("system Latin italic did not select a true italic face")
 		}
-		if m := ct.fontGetMatrix(g.Font.native); m != identity {
+		if m := ctFontGetMatrix(g.Font.native); m != identity {
 			t.Fatalf("true italic was transformed: %+v", m)
 		}
 	}
@@ -124,7 +124,7 @@ func TestCoreTextItalicFallbackSpans(t *testing.T) {
 				if g.Cluster >= 2 {
 					want = obliqueSkew
 				}
-				if got := ct.fontGetMatrix(g.Font.native).c; got != want {
+				if got := ctFontGetMatrix(g.Font.native).c; got != want {
 					t.Fatalf("%s %q cluster %d: skew %v, want %v", family, text, g.Cluster, got, want)
 				}
 			}
@@ -143,7 +143,7 @@ func TestCoreTextItalicColorGlyphs(t *testing.T) {
 			if g.Cluster == 1 {
 				want = 0
 			}
-			if got := ct.fontGetMatrix(g.Font.native).c; got != want {
+			if got := ctFontGetMatrix(g.Font.native).c; got != want {
 				t.Fatalf("%s cluster %d: skew %v, want %v", family, g.Cluster, got, want)
 			}
 		}
@@ -343,17 +343,17 @@ func shapedWithLanguage(t *testing.T, text []rune, lang string, width float32) [
 	if typesetter == 0 {
 		t.Fatal("no typesetter")
 	}
-	defer ct.release(typesetter)
+	defer cfRelease(typesetter)
 	var out []shapedLine
 	n := len(u16)
 	for start := 0; start < n; {
 		count := n - start
 		if width > 0 {
-			count = max(ct.suggestLineBreak(typesetter, start, float64(width)+1.0/1024), 1)
+			count = max(ctSuggestLineBreak(typesetter, start, float64(width)+1.0/1024), 1)
 		}
-		line := ct.typesetterCreateLine(typesetter, cfRange{start, count})
+		line := ctTypesetterCreateLine(typesetter, cfRange{start, count})
 		out = append(out, cloneLine(e.line(line, index, n, false)))
-		ct.release(line)
+		cfRelease(line)
 		start += count
 	}
 	return out
@@ -529,7 +529,7 @@ func TestCoreTextWrapFuzz(t *testing.T) {
 				return
 			}
 		}
-		ct.release(typesetter)
+		cfRelease(typesetter)
 	}
 }
 
@@ -593,7 +593,7 @@ func TestCoreTextLongTextTypesetsByWindow(t *testing.T) {
 			breaks = e.breaks
 		}
 		want := e.typesetLines(typesetter, len(e.u16), c.width, breaks, c.wholeWords, keepWords, e.index, false)
-		ct.release(typesetter)
+		cfRelease(typesetter)
 		if len(c.spans) > 0 {
 			e.delegates.done()
 		}

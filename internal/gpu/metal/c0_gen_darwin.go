@@ -16,13 +16,13 @@ import (
 var (
 	_c0_sel_objcSetDrawableSize          uintptr
 	_c0_sel_objcSetClearColor            uintptr
-	_c0_sel_objcSetClearDepth            uintptr
-	_c0_sel_objcSetViewport              uintptr
-	_c0_sel_objcSetScissorRect           uintptr
-	_c0_sel_objcDispatchThreadgroups     uintptr
+	_c0_sel_setClearDepth                uintptr
+	_c0_sel_setViewport                  uintptr
+	_c0_sel_setScissor                   uintptr
+	_c0_sel_dispatchThreadgroups         uintptr
 	_c0_sel_texReplaceRegion             uintptr
 	_c0_sel_texGetBytes                  uintptr
-	_c0_sel_objcBlitCopyBufferToTexture  uintptr
+	_c0_sel_blitCopyBufferToTexture      uintptr
 	_c0_sel_blitCopyTextureToBuffer      uintptr
 	_c0_sel_objcBlitCopyTextureToTexture uintptr
 	_c0_sel_objcNewTextureView           uintptr
@@ -34,52 +34,19 @@ var (
 func init() {
 	_c0_sel_objcSetDrawableSize = uintptr(objc.RegisterName("setDrawableSize:"))
 	_c0_sel_objcSetClearColor = uintptr(objc.RegisterName("setClearColor:"))
-	_c0_sel_objcSetClearDepth = uintptr(objc.RegisterName("setClearDepth:"))
-	_c0_sel_objcSetViewport = uintptr(objc.RegisterName("setViewport:"))
-	_c0_sel_objcSetScissorRect = uintptr(objc.RegisterName("setScissorRect:"))
-	_c0_sel_objcDispatchThreadgroups = uintptr(objc.RegisterName("dispatchThreadgroups:threadsPerThreadgroup:"))
+	_c0_sel_setClearDepth = uintptr(objc.RegisterName("setClearDepth:"))
+	_c0_sel_setViewport = uintptr(objc.RegisterName("setViewport:"))
+	_c0_sel_setScissor = uintptr(objc.RegisterName("setScissorRect:"))
+	_c0_sel_dispatchThreadgroups = uintptr(objc.RegisterName("dispatchThreadgroups:threadsPerThreadgroup:"))
 	_c0_sel_texReplaceRegion = uintptr(objc.RegisterName("replaceRegion:mipmapLevel:withBytes:bytesPerRow:"))
 	_c0_sel_texGetBytes = uintptr(objc.RegisterName("getBytes:bytesPerRow:fromRegion:mipmapLevel:"))
-	_c0_sel_objcBlitCopyBufferToTexture = uintptr(objc.RegisterName("copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:"))
+	_c0_sel_blitCopyBufferToTexture = uintptr(objc.RegisterName("copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:"))
 	_c0_sel_blitCopyTextureToBuffer = uintptr(objc.RegisterName("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:"))
 	_c0_sel_objcBlitCopyTextureToTexture = uintptr(objc.RegisterName("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:"))
 	_c0_sel_objcNewTextureView = uintptr(objc.RegisterName("newTextureViewWithPixelFormat:textureType:levels:slices:"))
 	_c0_sel_objcSetVertexBuffers = uintptr(objc.RegisterName("setVertexBuffers:offsets:withRange:"))
 	_c0_sel_objcSetFragmentBuffers = uintptr(objc.RegisterName("setFragmentBuffers:offsets:withRange:"))
 	_c0_sel_objcSetFragmentTextures = uintptr(objc.RegisterName("setFragmentTextures:withRange:"))
-	fnMTLCreateSystemDefaultDevice = func() uintptr { return c0rt.GP0(uintptr(symMTLCreateSystemDefaultDev)) }
-	fnDispatchDataCreate = func(buffer unsafe.Pointer, size uintptr, queue uintptr, destructor uintptr) uintptr {
-		r := c0rt.GP4(uintptr(symDispatchDataCreate), uintptr(buffer), size, queue, destructor)
-		runtime.KeepAlive(buffer)
-		return r
-	}
-	fnDispatchRelease = func(obj uintptr) { c0rt.GP1(uintptr(symDispatchRelease), obj) }
-	cPthreadSetQoS = func(class uint32, relativePriority int32) int32 {
-		return int32(c0rt.GP2(uintptr(symPthreadSetQoS), uintptr(class), uintptr(relativePriority)))
-	}
-	poolPush = func() uintptr { return c0rt.GP0(uintptr(poolPushAddr)) }
-	poolPop = func(pool uintptr) { c0rt.GP1(uintptr(poolPopAddr), pool) }
-	msg0 = func(obj id, s sel) id { return id(c0rt.GP2(uintptr(msgSendAddr), uintptr(obj), uintptr(s))) }
-	msg1 = func(obj id, s sel, a1 uintptr) id {
-		return id(c0rt.GP3(uintptr(msgSendAddr), uintptr(obj), uintptr(s), a1))
-	}
-	msg2 = func(obj id, s sel, a1 uintptr, a2 uintptr) id {
-		return id(c0rt.GP4(uintptr(msgSendAddr), uintptr(obj), uintptr(s), a1, a2))
-	}
-	msg3 = func(obj id, s sel, a1 uintptr, a2 uintptr, a3 uintptr) id {
-		return id(c0rt.GP5(uintptr(msgSendAddr), uintptr(obj), uintptr(s), a1, a2, a3))
-	}
-	msg4 = func(obj id, s sel, a1 uintptr, a2 uintptr, a3 uintptr, a4 uintptr) id {
-		return id(c0rt.GP6(uintptr(msgSendAddr), uintptr(obj), uintptr(s), a1, a2, a3, a4))
-	}
-	msg5 = func(obj id, s sel, a1 uintptr, a2 uintptr, a3 uintptr, a4 uintptr, a5 uintptr) id {
-		return id(c0rt.GP7(uintptr(msgSendAddr), uintptr(obj), uintptr(s), a1, a2, a3, a4, a5))
-	}
-	msgPtr0 = func(obj id, s sel) unsafe.Pointer {
-		f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(obj), uintptr(s)}}
-		f.Exec()
-		return f.RetPtr()
-	}
 	objcSetDrawableSize = func(layer id, sz cgSize) {
 		if runtime.GOARCH == "arm64" {
 			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(layer), _c0_sel_objcSetDrawableSize}, FP: [8]uint64{c0rt.ReadU64(unsafe.Pointer(&sz), 0, 8), c0rt.ReadU64(unsafe.Pointer(&sz), 8, 8)}}
@@ -101,48 +68,48 @@ func init() {
 			f.Exec()
 		}
 	}
-	objcSetClearDepth = func(att id, d float64) {
-		c0rt.GPFP(uintptr(msgSendAddr), [6]uintptr{uintptr(att), _c0_sel_objcSetClearDepth}, [8]uint64{math.Float64bits(d)})
+	setClearDepth = func(att id, d float64) {
+		c0rt.GPFP(uintptr(msgSendAddr), [6]uintptr{uintptr(att), _c0_sel_setClearDepth}, [8]uint64{math.Float64bits(d)})
 	}
-	objcSetViewport = func(enc id, vp mtlViewport) {
+	setViewport = func(enc id, vp mtlViewport) {
 		if runtime.GOARCH == "arm64" {
 			var buf [48]byte
 			bp := unsafe.Pointer(&buf[0])
 			c0rt.Copy(bp, 0, unsafe.Pointer(&vp), 0, 48)
-			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(enc), _c0_sel_objcSetViewport, uintptr(bp)}}
+			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(enc), _c0_sel_setViewport, uintptr(bp)}}
 			f.Exec()
 			runtime.KeepAlive(&buf)
 		} else {
 			var buf [48]byte
 			bp := unsafe.Pointer(&buf[0])
 			c0rt.Copy(bp, 0, unsafe.Pointer(&vp), 0, 48)
-			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(enc), _c0_sel_objcSetViewport}, Stack: bp, StackSz: 48}
+			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(enc), _c0_sel_setViewport}, Stack: bp, StackSz: 48}
 			f.Exec()
 		}
 	}
-	objcSetScissorRect = func(enc id, sc mtlScissorRect) {
+	setScissor = func(enc id, sc mtlScissorRect) {
 		if runtime.GOARCH == "arm64" {
 			var buf [32]byte
 			bp := unsafe.Pointer(&buf[0])
 			c0rt.Copy(bp, 0, unsafe.Pointer(&sc), 0, 32)
-			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(enc), _c0_sel_objcSetScissorRect, uintptr(bp)}}
+			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(enc), _c0_sel_setScissor, uintptr(bp)}}
 			f.Exec()
 			runtime.KeepAlive(&buf)
 		} else {
 			var buf [32]byte
 			bp := unsafe.Pointer(&buf[0])
 			c0rt.Copy(bp, 0, unsafe.Pointer(&sc), 0, 32)
-			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(enc), _c0_sel_objcSetScissorRect}, Stack: bp, StackSz: 32}
+			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(enc), _c0_sel_setScissor}, Stack: bp, StackSz: 32}
 			f.Exec()
 		}
 	}
-	objcDispatchThreadgroups = func(ce id, grid mtlSize, tg mtlSize) {
+	dispatchThreadgroups = func(ce id, grid mtlSize, tg mtlSize) {
 		if runtime.GOARCH == "arm64" {
 			var buf [48]byte
 			bp := unsafe.Pointer(&buf[0])
 			c0rt.Copy(bp, 0, unsafe.Pointer(&grid), 0, 24)
 			c0rt.Copy(bp, 24, unsafe.Pointer(&tg), 0, 24)
-			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(ce), _c0_sel_objcDispatchThreadgroups, uintptr(bp), uintptr(unsafe.Add(bp, 24))}}
+			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(ce), _c0_sel_dispatchThreadgroups, uintptr(bp), uintptr(unsafe.Add(bp, 24))}}
 			f.Exec()
 			runtime.KeepAlive(&buf)
 		} else {
@@ -150,7 +117,7 @@ func init() {
 			bp := unsafe.Pointer(&buf[0])
 			c0rt.Copy(bp, 0, unsafe.Pointer(&grid), 0, 24)
 			c0rt.Copy(bp, 24, unsafe.Pointer(&tg), 0, 24)
-			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(ce), _c0_sel_objcDispatchThreadgroups}, Stack: bp, StackSz: 48}
+			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(ce), _c0_sel_dispatchThreadgroups}, Stack: bp, StackSz: 48}
 			f.Exec()
 		}
 	}
@@ -190,7 +157,7 @@ func init() {
 			runtime.KeepAlive(dst)
 		}
 	}
-	objcBlitCopyBufferToTexture = func(blit id, srcBuf id, srcOff uint64, srcBPR uint64, srcBPI uint64, sz mtlSize, dstTex id, dstSlice uint64, dstLevel uint64, origin mtlOrigin) {
+	blitCopyBufferToTexture = func(blit id, srcBuf id, srcOff uint64, srcBPR uint64, srcBPI uint64, sz mtlSize, dstTex id, dstSlice uint64, dstLevel uint64, origin mtlOrigin) {
 		if runtime.GOARCH == "arm64" {
 			var buf [72]byte
 			bp := unsafe.Pointer(&buf[0])
@@ -199,7 +166,7 @@ func init() {
 			c0rt.WriteU64(bp, 8, 8, uint64(uintptr(dstLevel)))
 			c0rt.Copy(bp, 48, unsafe.Pointer(&origin), 0, 24)
 			c0rt.WriteU64(bp, 16, 8, uint64(uintptr(unsafe.Add(bp, 48))))
-			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(blit), _c0_sel_objcBlitCopyBufferToTexture, uintptr(srcBuf), uintptr(srcOff), uintptr(srcBPR), uintptr(srcBPI), uintptr(unsafe.Add(bp, 24)), uintptr(dstTex)}, Stack: bp, StackSz: 24}
+			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(blit), _c0_sel_blitCopyBufferToTexture, uintptr(srcBuf), uintptr(srcOff), uintptr(srcBPR), uintptr(srcBPI), uintptr(unsafe.Add(bp, 24)), uintptr(dstTex)}, Stack: bp, StackSz: 24}
 			f.Exec()
 		} else {
 			var buf [72]byte
@@ -209,7 +176,7 @@ func init() {
 			c0rt.WriteU64(bp, 32, 8, uint64(uintptr(dstSlice)))
 			c0rt.WriteU64(bp, 40, 8, uint64(uintptr(dstLevel)))
 			c0rt.Copy(bp, 48, unsafe.Pointer(&origin), 0, 24)
-			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(blit), _c0_sel_objcBlitCopyBufferToTexture, uintptr(srcBuf), uintptr(srcOff), uintptr(srcBPR), uintptr(srcBPI)}, Stack: bp, StackSz: 72}
+			f := c0rt.Frame{Fn: uintptr(msgSendAddr), GP: [8]uintptr{uintptr(blit), _c0_sel_blitCopyBufferToTexture, uintptr(srcBuf), uintptr(srcOff), uintptr(srcBPR), uintptr(srcBPI)}, Stack: bp, StackSz: 72}
 			f.Exec()
 		}
 	}

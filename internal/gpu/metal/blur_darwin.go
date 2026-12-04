@@ -364,21 +364,21 @@ func (r *Renderer) encodeBackdropBlur(
 	if enc == 0 {
 		return 0, fmt.Errorf("metal: failed to begin backdrop composite encoder")
 	}
-	r.cs.msg1(enc, selSetRenderPipelineState, uintptr(compPSO))
+	msg1(enc, selSetRenderPipelineState, uintptr(compPSO))
 	if t.needStencil || t.needDepth {
-		r.cs.msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
+		msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
 	}
-	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.layers[r.curSlot].buf), 0, 1)
-	r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.clips[r.curSlot].buf), 0, 2)
+	msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.layers[r.curSlot].buf), 0, 1)
+	msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.clips[r.curSlot].buf), 0, 2)
 	if xBuf := r.slabs.xforms3D[r.curSlot].buf; xBuf != 0 {
-		r.cs.msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(xBuf), 0, 3)
+		msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(xBuf), 0, 3)
 	}
-	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(compositeTex), 0)
+	msg2(enc, selSetFragmentTextureAtIndex, uintptr(compositeTex), 0)
 	if clipTex != 0 {
-		r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)
+		msg2(enc, selSetFragmentTextureAtIndex, uintptr(clipTex), 1)
 	}
-	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(compositeSampler), 0)
-	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)
+	msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(compositeSampler), 0)
+	msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)
 
 	lastScissor := mtlScissorRect{X: 0, Y: 0, Width: uint64(t.w), Height: uint64(t.h)}
 	for _, dr := range r.dirtyRects {
@@ -388,10 +388,10 @@ func (r *Renderer) encodeBackdropBlur(
 		}
 		scRect := rectToScissor(area)
 		if scRect != lastScissor {
-			r.cs.setScissor(enc, scRect)
+			setScissor(enc, scRect)
 			lastScissor = scRect
 		}
-		r.cs.msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
+		msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
 	}
 	for lvl := 0; lvl < transientMipCount; lvl++ {
 		r.passRTs[transientMipIdxs[lvl]].inUse = false
@@ -463,23 +463,23 @@ func (r *Renderer) encodeElementBlur(cmd id, srcRTIdx int, radiusPx float32, fra
 func (r *Renderer) runFullscreenFilter(cmd, dstTex id, dstW, dstH int, scRect image.Rectangle, pso, srcTex id) {
 	r.ensureBlurRPD()
 	if dstTex != r.blurColorTex {
-		r.cs.msg1(r.blurColorAtt, selSetTexture, uintptr(dstTex))
+		msg1(r.blurColorAtt, selSetTexture, uintptr(dstTex))
 		r.blurColorTex = dstTex
 	}
 
-	enc := r.cs.msg1(cmd, selRenderCommandEncoderWithDesc, uintptr(r.blurRPD))
+	enc := msg1(cmd, selRenderCommandEncoderWithDesc, uintptr(r.blurRPD))
 	if enc == 0 {
 		return
 	}
 	if scRect.Min.X != 0 || scRect.Min.Y != 0 || scRect.Dx() != dstW || scRect.Dy() != dstH {
-		r.cs.setScissor(enc, rectToScissor(scRect))
+		setScissor(enc, rectToScissor(scRect))
 	}
-	r.cs.msg1(enc, selSetRenderPipelineState, uintptr(pso))
-	r.cs.msg2(enc, selSetFragmentTextureAtIndex, uintptr(srcTex), 0)
-	r.cs.msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
-	r.cs.msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)
-	r.cs.msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
-	r.cs.msg0(enc, selEndEncoding)
+	msg1(enc, selSetRenderPipelineState, uintptr(pso))
+	msg2(enc, selSetFragmentTextureAtIndex, uintptr(srcTex), 0)
+	msg2(enc, selSetFragmentSamplerStateAtIndex, uintptr(r.dev.samplerLinear), 0)
+	msg3(enc, selSetFragmentBytesLengthAtIndex, uintptr(unsafe.Pointer(&r.bu)), unsafe.Sizeof(r.bu), 0)
+	msg3(enc, selDrawPrimitivesVertexStartCount, uintptr(mtlPrimitiveTypeTriangle), 0, 3)
+	msg0(enc, selEndEncoding)
 }
 
 func (r *Renderer) markBlurMipsVolatile() uint64 {
@@ -490,7 +490,7 @@ func (r *Renderer) markBlurMipsVolatile() uint64 {
 			continue
 		}
 		if !r.blurMipsVolatile[i] {
-			r.cs.msg1(r.blurMips[i], selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
+			msg1(r.blurMips[i], selSetPurgeableState, uintptr(mtlPurgeableStateVolatile))
 			r.blurMipsVolatile[i] = true
 		}
 		mw := max(r.width>>(i+1), 1)
@@ -508,11 +508,11 @@ func (r *Renderer) ensureBlurPyramid(levels int) {
 		if r.blurMips[i] != 0 {
 			if r.blurMipsVolatile[i] {
 				r.blurMipsVolatile[i] = false
-				prev := r.cs.msg1(r.blurMips[i], selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
+				prev := msg1(r.blurMips[i], selSetPurgeableState, uintptr(mtlPurgeableStateNonVolatile))
 				if uint64(prev) == mtlPurgeableStateEmpty {
 					if r.blurColorTex == r.blurMips[i] {
 						if r.blurColorAtt != 0 {
-							r.cs.msg1(r.blurColorAtt, selSetTexture, 0)
+							msg1(r.blurColorAtt, selSetTexture, 0)
 						}
 						r.blurColorTex = 0
 					}
@@ -542,7 +542,7 @@ func (r *Renderer) releaseBlurPyramid() {
 		if r.blurMips[i] != 0 {
 			if r.blurColorTex == r.blurMips[i] {
 				if r.blurColorAtt != 0 {
-					r.cs.msg1(r.blurColorAtt, selSetTexture, 0)
+					msg1(r.blurColorAtt, selSetTexture, 0)
 				}
 				r.blurColorTex = 0
 			}
