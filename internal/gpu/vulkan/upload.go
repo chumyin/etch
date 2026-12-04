@@ -48,13 +48,15 @@ type vkUploadStore struct {
 	copyRegions     [64]vkBufferImageCopy
 	copyCount       int
 
-	bindlessPool          vkDescriptorPool
-	bindlessSets          [maxInFlight][3]vkDescriptorSet
-	bindlessCachedViews   [maxInFlight][3][64]vkImageView
-	bindlessCachedSamps   [maxInFlight][3][64]vkSampler
-	bindlessInfoScratch   [64]vkDescriptorImageInfo
-	bindlessWantViews     [64]vkImageView
-	bindlessWantSamplers  [64]vkSampler
+	bindlessPool         vkDescriptorPool
+	bindlessSets         [maxInFlight][3]vkDescriptorSet
+	bindlessCachedViews  [maxInFlight][3][64]vkImageView
+	bindlessCachedSamps  [maxInFlight][3][64]vkSampler
+	bindlessInfoScratch  [64]vkDescriptorImageInfo
+	bindlessWantViews    [64]vkImageView
+	bindlessWantSamplers [64]vkSampler
+	bindlessImgLocked    [64]vkSampler
+	bindlessImgScratch   [64]vkSampler
 }
 
 func newVKUploadStore(d *Device) (*vkUploadStore, error) {
@@ -156,6 +158,66 @@ func (s *vkUploadStore) syncBindlessSet(slot, bucket int) vkDescriptorSet {
 	}
 	s.cs.call5(s.d.dp.updateDescriptorSets, s.d.dev, 1, uintptr(unsafe.Pointer(&w)), 0, 0)
 	return ds
+}
+
+// syncBindlessAtlas populates all 64 slots of the atlas bindless descriptor set
+// for kind so multiple bindless runs in the same frame share one stable table
+// without overwriting pages needed by earlier draws in the command buffer.
+func (s *vkUploadStore) syncBindlessAtlas(slot int, kind scene.AtlasKind) vkDescriptorSet {
+	bucket := 0
+	if kind == scene.AtlasColor {
+		bucket = 1
+	}
+	if s.bindlessSets[slot][bucket] == 0 {
+		return 0
+	}
+	for p := range 64 {
+		vw := s.atlasViewReady(kind, atlas.PageID(p))
+		if vw == 0 {
+			vw = s.whiteTex.view
+		}
+		s.bindlessWantViews[p] = vw
+		s.bindlessWantSamplers[p] = s.d.samplerLinear
+	}
+	return s.syncBindlessSet(slot, bucket)
+}
+
+// syncBindlessImages populates all live image slots (< 64) in the bindless image
+// descriptor set while preserving samplers already locked by earlier draws in
+// this frame. Returns 0 if wantSamplers conflicts with an earlier draw's sampler
+// on the same image ID so the caller can fall back to per-image descriptors.
+func (s *vkUploadStore) syncBindlessImages(slot int, wantSamplers *[64]vkSampler) vkDescriptorSet {
+	const bucket = 2
+	if s.bindlessSets[slot][bucket] == 0 {
+		return 0
+	}
+	for id := range 64 {
+		want := wantSamplers[id]
+		if want != 0 && s.bindlessImgLocked[id] != 0 && s.bindlessImgLocked[id] != want {
+			return 0
+		}
+	}
+	for id := range 64 {
+		vw := s.imageViewReady(uint16(id))
+		if vw == 0 {
+			vw = s.whiteTex.view
+		}
+		sp := s.bindlessImgLocked[id]
+		if wantSamplers[id] != 0 {
+			sp = wantSamplers[id]
+		}
+		if sp == 0 {
+			sp = s.d.samplerLinear
+		}
+		s.bindlessWantViews[id] = vw
+		s.bindlessWantSamplers[id] = sp
+	}
+	for id := range 64 {
+		if wantSamplers[id] != 0 {
+			s.bindlessImgLocked[id] = wantSamplers[id]
+		}
+	}
+	return s.syncBindlessSet(slot, bucket)
 }
 
 func (s *vkUploadStore) addDescPool() error {
@@ -274,6 +336,7 @@ func (s *vkUploadStore) beginUploads(cmd vkCommandBuffer, slot int) {
 	s.copyCount = 0
 	s.copyBuf = 0
 	s.copyImg = 0
+	clear(s.bindlessImgLocked[:])
 }
 
 func (s *vkUploadStore) flushCopyRegions() {
@@ -732,9 +795,26 @@ func (s *vkUploadStore) imageView(idKey uint16) vkImageView {
 	return 0
 }
 
+func (s *vkUploadStore) imageViewReady(idKey uint16) vkImageView {
+	if cur := s.images[idKey]; cur != nil && cur.img != 0 && cur.layout == vkImageLayoutShaderReadOnlyOptimal {
+		return cur.view
+	}
+	return 0
+}
+
 func (s *vkUploadStore) atlasView(kind scene.AtlasKind, page atlas.PageID) vkImageView {
 	if int(kind) < len(s.atlasPages) && int(page) < maxTrackedAtlasPages {
 		return s.atlasPages[kind][page].view
+	}
+	return 0
+}
+
+func (s *vkUploadStore) atlasViewReady(kind scene.AtlasKind, page atlas.PageID) vkImageView {
+	if int(kind) < len(s.atlasPages) && int(page) < maxTrackedAtlasPages {
+		ap := &s.atlasPages[kind][page]
+		if ap.img != 0 && ap.layout == vkImageLayoutShaderReadOnlyOptimal {
+			return ap.view
+		}
 	}
 	return 0
 }
