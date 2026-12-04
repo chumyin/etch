@@ -146,8 +146,7 @@ func (e *dwrite) shapeText(text []rune, style Style, spans []Span, width float32
 	var objects layoutObjects
 	defer objects.unpin()
 	var layout uintptr
-	hr := method[func(this uintptr, text *uint16, n uint32, format uintptr, width, height float32, out *uintptr) uintptr](e.factory, factoryCreateTextLayout)(
-		e.factory, &u16[0], uint32(len(u16)), format, wrapAt, maxLayoutHeight, &layout)
+	hr := dwCreateTextLayout(e.factory, &u16[0], uint32(len(u16)), format, wrapAt, maxLayoutHeight, &layout)
 	if failed(hr) {
 		return nil
 	}
@@ -162,7 +161,7 @@ func (e *dwrite) shapeText(text []rune, style Style, spans []Span, width float32
 	call(layout, formatSetWordWrapping, wrapping)
 	if style.tabStop > 0 {
 		// Every stop at multiples of it, from the start of each line.
-		method[func(this uintptr, stop float32) uintptr](layout, formatSetIncrementalTab)(layout, style.tabStop)
+		dwFormatSetIncrementalTab(layout, style.tabStop)
 	}
 	e.typeset(&objects, layout, style, spans, text)
 	if rtl {
@@ -189,7 +188,7 @@ func (e *dwrite) shapeText(text []rune, style Style, spans []Span, width float32
 	var runs []dwRun
 	var pinner runtime.Pinner
 	pinner.Pin(&runs)
-	method[func(this, context, renderer uintptr, x, y float32) uintptr](layout, layoutDraw)(layout, uintptr(unsafe.Pointer(&runs)), textRenderer(), 0, 0)
+	dwLayoutDraw(layout, uintptr(unsafe.Pointer(&runs)), textRenderer(), 0, 0)
 	pinner.Unpin()
 	runs = tabRuns(layout, u16, runs)
 
@@ -455,7 +454,7 @@ func (e *dwrite) typeset(objects *layoutObjects, layout uintptr, style Style, sp
 			call(layout, layoutSetFontStyle, fontStyleItalic, r)
 		}
 		if sp.Size > 0 {
-			method[func(this uintptr, size float32, r uintptr) uintptr](layout, layoutSetFontSize)(layout, sp.Size, r)
+			dwLayoutSetFontSize(layout, sp.Size, r)
 		}
 		e.spacing(layout, sp.LetterSpacing, sp.SpacingSet, r)
 		e.typography(layout, sp.Features, r)
@@ -565,7 +564,7 @@ func (e *dwrite) spacing(layout uintptr, spacing float32, set bool, r uintptr) {
 	}
 	// IDWriteTextLayout1 came with Windows 8.
 	if l1 := queryInterface(layout, &iidIDWriteTextLayout1); l1 != 0 {
-		method[func(this uintptr, leading, trailing, minAdvance float32, r uintptr) uintptr](l1, layout1SetCharacterSpacing)(l1, 0, spacing, 0, r)
+		dwLayout1SetCharacterSpacing(l1, 0, spacing, 0, r)
 		release(l1)
 	}
 }

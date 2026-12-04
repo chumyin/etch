@@ -1,7 +1,8 @@
 //go:build darwin && !ios
 
+//go:generate c0
+
 // Package darwin implements the macOS backend (AppKit) in pure Go.
-// Go: Objective-C is driven through the runtime with purego, no cgo.
 package darwin
 
 import (
@@ -18,21 +19,40 @@ import (
 type id = objc.ID
 
 // NSPoint, NSSize and NSRect mirror the CoreGraphics structs (64-bit).
+//
+//c0:layout
 type NSPoint struct{ X, Y float64 }
+
+//c0:layout
 type NSSize struct{ Width, Height float64 }
+
+//c0:layout
 type NSRect struct {
 	Origin NSPoint
 	Size   NSSize
 }
 
 // caFrameRateRange mirrors Core Animation's CAFrameRateRange.
+//
+//c0:layout
 type caFrameRateRange struct{ Minimum, Maximum, Preferred float32 }
 
 var (
 	msgSendAddr      uintptr
+	msgSendStretAddr uintptr
 	msgSendSuperAddr uintptr
 
-	// Typed variants of objc_msgSend for float and struct arguments.
+	symCACurrentMediaTime uintptr
+	poolPushFn            uintptr
+	poolPopFn             uintptr
+	mainNPFn              uintptr
+)
+
+//c0:objc msgSend=msgSendAddr msgSendStret=msgSendStretAddr msgSendSuper=msgSendSuperAddr
+var (
+	sendSel0           func(obj id, s objc.SEL) id
+	sendSel1           func(obj id, s objc.SEL, a0 uintptr) id
+	sendSel2           func(obj id, s objc.SEL, a0, a1 uintptr) id
 	msgRect            func(obj id, sel objc.SEL) NSRect
 	msgSetRect         func(obj id, sel objc.SEL, r NSRect)
 	msgSetRectBool     func(obj id, sel objc.SEL, r NSRect, b bool)
@@ -44,37 +64,51 @@ var (
 	msgSetFloat        func(obj id, sel objc.SEL, v float64)
 	msgSetFloat32      func(obj id, sel objc.SEL, v float32)
 	msgTimingCurve     func(cls id, sel objc.SEL, c1x, c1y, c2x, c2y float32) id
-	caCurrentMediaTime func() float64
 	msgSize            func(obj id, sel objc.SEL) NSSize
 	msgSetSize         func(obj id, sel objc.SEL, s NSSize)
-	msgSuperSetSize    func(sup uintptr, sel objc.SEL, s NSSize)
-	msgSuperPoint      func(sup uintptr, sel objc.SEL, p NSPoint) id
-	msgPoint           func(obj id, sel objc.SEL) NSPoint
-	msgSetPoint        func(obj id, sel objc.SEL, p NSPoint)
-	msgInitRect        func(obj id, sel objc.SEL, r NSRect) id
-	msgInitRectID      func(obj id, sel objc.SEL, r NSRect, a id) id
-	msgRectIDUint      func(obj id, sel objc.SEL, r NSRect, a id, n uint)
-	msgInitIDPoint     func(obj id, sel objc.SEL, a id, p NSPoint) id
-	msgInitWindow      func(obj id, sel objc.SEL, r NSRect, style uint, backing uint, deferFlag bool) id
-	msgColor           func(cls id, sel objc.SEL, r, g, b, a float64) id
-	msgOtherEvent      func(cls id, sel objc.SEL, typ uint, loc NSPoint, flags uint, ts float64, wn int, ctx id, subtype int16, d1, d2 int) id
-	msgPopUpMenu       func(menu id, sel objc.SEL, item id, loc NSPoint, view id) bool
-	msgNextEvent       func(app id, sel objc.SEL, mask uint64, until id, mode id, dequeue bool) id
-	msgPointFromView   func(obj id, sel objc.SEL, p NSPoint, view id) NSPoint
-	msgDateSince       func(cls id, sel objc.SEL, seconds float64) id
-	msgFloatID         func(obj id, sel objc.SEL, v float64) id
-	msgFloat2ID        func(obj id, sel objc.SEL, a, b float64) id
-	msgFontFamily      func(obj id, sel objc.SEL, family id, traits uint, weight int, size float64) id
-	msgKeyEvent        func(cls id, sel objc.SEL, typ uint, loc NSPoint, flags uint, ts float64, wn int, ctx id, chars, charsIgnoring id, repeat bool, keyCode uint16) id
-	msgDrawImage       func(obj id, sel objc.SEL, dst, src NSRect, op uint, fraction float64)
-	msgInitBitmap      func(obj id, sel objc.SEL, planes uintptr, width, height, bitsPerSample, samplesPerPixel int, alpha, planar bool, colorSpace id, bytesPerRow, bitsPerPixel int) id
-	msgInitTextTab     func(obj id, sel objc.SEL, alignment uint, location float64, options id) id
-	msgInitMenuTrack   func(obj id, sel objc.SEL, r NSRect, options uint, owner, info id) id
-	msgSetRateRange    func(obj id, sel objc.SEL, r caFrameRateRange)
+	//c0:opt super
+	msgSuperSetSize func(sup uintptr, sel objc.SEL, s NSSize)
+	//c0:opt super
+	msgSuperPoint func(sup uintptr, sel objc.SEL, p NSPoint) id
+	//c0:opt super
+	msgSuperFloat    func(sup uintptr, sel objc.SEL) float64
+	msgPoint         func(obj id, sel objc.SEL) NSPoint
+	msgSetPoint      func(obj id, sel objc.SEL, p NSPoint)
+	msgPointToPoint  func(obj id, sel objc.SEL, p NSPoint) NSPoint
+	msgInitRect      func(obj id, sel objc.SEL, r NSRect) id
+	msgInitRectID    func(obj id, sel objc.SEL, r NSRect, a id) id
+	msgRectIDUint    func(obj id, sel objc.SEL, r NSRect, a id, n uint)
+	msgInitIDPoint   func(obj id, sel objc.SEL, a id, p NSPoint) id
+	msgInitWindow    func(obj id, sel objc.SEL, r NSRect, style uint, backing uint, deferFlag bool) id
+	msgColor         func(cls id, sel objc.SEL, r, g, b, a float64) id
+	msgOtherEvent    func(cls id, sel objc.SEL, typ uint, loc NSPoint, flags uint, ts float64, wn int, ctx id, subtype int16, d1, d2 int) id
+	msgPopUpMenu     func(menu id, sel objc.SEL, item id, loc NSPoint, view id) bool
+	msgNextEvent     func(app id, sel objc.SEL, mask uint64, until id, mode id, dequeue bool) id
+	msgPointFromView func(obj id, sel objc.SEL, p NSPoint, view id) NSPoint
+	msgDateSince     func(cls id, sel objc.SEL, seconds float64) id
+	msgFloatID       func(obj id, sel objc.SEL, v float64) id
+	msgFloat2ID      func(obj id, sel objc.SEL, a, b float64) id
+	msgFontFamily    func(obj id, sel objc.SEL, family id, traits uint, weight int, size float64) id
+	msgKeyEvent      func(cls id, sel objc.SEL, typ uint, loc NSPoint, flags uint, ts float64, wn int, ctx id, chars, charsIgnoring id, repeat bool, keyCode uint16) id
+	msgDrawImage     func(obj id, sel objc.SEL, dst, src NSRect, op uint, fraction float64)
+	msgInitBitmap    func(obj id, sel objc.SEL, planes uintptr, width, height, bitsPerSample, samplesPerPixel int, alpha, planar bool, colorSpace id, bytesPerRow, bitsPerPixel int) id
+	msgInitTextTab   func(obj id, sel objc.SEL, alignment uint, location float64, options id) id
+	msgInitMenuTrack func(obj id, sel objc.SEL, r NSRect, options uint, owner, info id) id
+	msgSetRateRange  func(obj id, sel objc.SEL, r caFrameRateRange)
+	msgTimer         func(cls id, sel objc.SEL, interval float64, target id, selector objc.SEL, info id, repeats bool) id
+	msgDraggingFrame func(obj id, sel objc.SEL, r NSRect, contents id)
+)
 
-	// Functions on hot paths, called by address: RegisterFunc's wrappers
-	// use reflection and allocate on every call.
-	poolPushFn, poolPopFn, mainNPFn uintptr
+//c0:c noreenter
+var (
+	//c0:fn symCACurrentMediaTime
+	caCurrentMediaTime func() float64
+	//c0:fn poolPushFn
+	objcPoolPush func() uintptr
+	//c0:fn poolPopFn reenter
+	objcPoolPop func(pool uintptr)
+	//c0:fn mainNPFn
+	pthreadMainNP func() int32
 )
 
 func mustDlsym(lib uintptr, name string) uintptr {
@@ -115,64 +149,13 @@ func load() {
 		_, _ = purego.Dlopen("/System/Library/Frameworks/UserNotifications.framework/UserNotifications", purego.RTLD_GLOBAL|purego.RTLD_NOW)
 		_, _ = purego.Dlopen("/System/Library/Frameworks/ServiceManagement.framework/ServiceManagement", purego.RTLD_GLOBAL|purego.RTLD_NOW)
 
-		var err error
-		msgSendAddr, err = purego.Dlsym(libObjC, "objc_msgSend")
-		if err != nil {
-			panic(err)
-		}
-		// Methods returning structs larger than 16 bytes use a different
-		// entry point on amd64.
-		stret := msgSendAddr
+		msgSendAddr = mustDlsym(libObjC, "objc_msgSend")
+		msgSendStretAddr = msgSendAddr
 		if runtime.GOARCH == "amd64" {
-			stret, err = purego.Dlsym(libObjC, "objc_msgSend_stret")
-			if err != nil {
-				panic(err)
-			}
+			msgSendStretAddr = mustDlsym(libObjC, "objc_msgSend_stret")
 		}
-		msgSendSuperAddr, err = purego.Dlsym(libObjC, "objc_msgSendSuper")
-		if err != nil {
-			panic(err)
-		}
-		purego.RegisterFunc(&msgRect, stret)
-		purego.RegisterFunc(&msgRectForRect, stret)
-		purego.RegisterFunc(&msgRectToRect, stret)
-		purego.RegisterFunc(&msgConvertRectView, stret)
-		purego.RegisterFunc(&msgSetRect, msgSendAddr)
-		purego.RegisterFunc(&msgDrawImage, msgSendAddr)
-		purego.RegisterFunc(&msgInitBitmap, msgSendAddr)
-		purego.RegisterFunc(&msgInitTextTab, msgSendAddr)
-		purego.RegisterFunc(&msgInitMenuTrack, msgSendAddr)
-		purego.RegisterFunc(&msgSetRateRange, msgSendAddr)
-		purego.RegisterFunc(&msgSetRectBool, msgSendAddr)
-		purego.RegisterFunc(&msgFloat, msgSendAddr)
-		purego.RegisterFunc(&msgFloat32, msgSendAddr)
-		purego.RegisterFunc(&msgSetFloat, msgSendAddr)
-		purego.RegisterFunc(&msgSetFloat32, msgSendAddr)
-		purego.RegisterFunc(&msgTimingCurve, msgSendAddr)
-		purego.RegisterLibFunc(&caCurrentMediaTime, libQuartzCore, "CACurrentMediaTime")
-		purego.RegisterFunc(&msgSize, msgSendAddr)
-		purego.RegisterFunc(&msgSetSize, msgSendAddr)
-		purego.RegisterFunc(&msgSuperSetSize, msgSendSuperAddr)
-		purego.RegisterFunc(&msgSuperFloat, msgSendSuperAddr)
-		purego.RegisterFunc(&msgSuperPoint, msgSendSuperAddr)
-		purego.RegisterFunc(&msgPoint, msgSendAddr)
-		purego.RegisterFunc(&msgSetPoint, msgSendAddr)
-		purego.RegisterFunc(&msgInitRect, msgSendAddr)
-		purego.RegisterFunc(&msgInitRectID, msgSendAddr)
-		purego.RegisterFunc(&msgRectIDUint, msgSendAddr)
-		purego.RegisterFunc(&msgInitIDPoint, msgSendAddr)
-		purego.RegisterFunc(&msgInitWindow, msgSendAddr)
-		purego.RegisterFunc(&msgColor, msgSendAddr)
-		purego.RegisterFunc(&msgOtherEvent, msgSendAddr)
-		purego.RegisterFunc(&msgPopUpMenu, msgSendAddr)
-		purego.RegisterFunc(&msgNextEvent, msgSendAddr)
-		purego.RegisterFunc(&msgPointFromView, msgSendAddr)
-		purego.RegisterFunc(&msgDateSince, msgSendAddr)
-		purego.RegisterFunc(&msgFloatID, msgSendAddr)
-		purego.RegisterFunc(&msgFloat2ID, msgSendAddr)
-		purego.RegisterFunc(&msgFontFamily, msgSendAddr)
-		purego.RegisterFunc(&msgKeyEvent, msgSendAddr)
-
+		msgSendSuperAddr = mustDlsym(libObjC, "objc_msgSendSuper")
+		symCACurrentMediaTime = mustDlsym(libQuartzCore, "CACurrentMediaTime")
 		poolPushFn = mustDlsym(libObjC, "objc_autoreleasePoolPush")
 		poolPopFn = mustDlsym(libObjC, "objc_autoreleasePoolPop")
 		mainNPFn = mustDlsym(purego.RTLD_DEFAULT, "pthread_main_np")
@@ -244,23 +227,6 @@ func sendSel(obj id, s objc.SEL, args ...uintptr) id {
 	return id(r)
 }
 
-func sendSel0(obj id, s objc.SEL) id {
-	r, _, _ := purego.SyscallN(msgSendAddr, uintptr(obj), uintptr(s))
-	return id(r)
-}
-
-//go:uintptrescapes
-func sendSel1(obj id, s objc.SEL, a0 uintptr) id {
-	r, _, _ := purego.SyscallN(msgSendAddr, uintptr(obj), uintptr(s), a0)
-	return id(r)
-}
-
-//go:uintptrescapes
-func sendSel2(obj id, s objc.SEL, a0, a1 uintptr) id {
-	r, _, _ := purego.SyscallN(msgSendAddr, uintptr(obj), uintptr(s), a0, a1)
-	return id(r)
-}
-
 // sendBool sends a message returning BOOL.
 //
 //go:uintptrescapes
@@ -276,6 +242,8 @@ func sendInt(obj id, selector string, args ...uintptr) int {
 }
 
 // objcSuper mirrors struct objc_super.
+//
+//c0:layout
 type objcSuper struct {
 	receiver   id
 	superClass id
@@ -382,8 +350,8 @@ func alloc(className string) id {
 func withPool(fn func()) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	pool, _, _ := purego.SyscallN(poolPushFn)
-	defer purego.SyscallN(poolPopFn, pool)
+	pool := objcPoolPush()
+	defer objcPoolPop(pool)
 	fn()
 }
 

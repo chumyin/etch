@@ -99,8 +99,7 @@ func (e *dwrite) format(style Style) uintptr {
 	}
 	name := utf16z(family)
 	var format uintptr
-	hr := method[func(this uintptr, family *uint16, coll uintptr, weight, style, stretch uintptr, size float32, locale *uint16, out *uintptr) uintptr](e.factory, factoryCreateTextFormat)(
-		e.factory, &name[0], e.collection(custom), uintptr(key.weight), dwStyle(key.italic), fontStretchNormal, key.size, &e.localeName(key.lang)[0], &format)
+	hr := dwCreateTextFormat(e.factory, &name[0], e.collection(custom), uintptr(key.weight), dwStyle(key.italic), fontStretchNormal, key.size, &e.localeName(key.lang)[0], &format)
 	if failed(hr) {
 		return 0
 	}
@@ -175,8 +174,7 @@ func (e *dwrite) fallback(list string) uintptr {
 	for _, f := range families {
 		name := utf16z(f.name)
 		names := []*uint16{&name[0]}
-		method[func(this uintptr, ranges *[2]uint32, nRanges uint32, names **uint16, nNames uint32, coll uintptr, locale, base *uint16, scale float32) uintptr](builder, fallbackAddMapping)(
-			builder, &all, 1, &names[0], 1, e.collection(f.custom), nil, nil, 1)
+		dwFallbackAddMapping(builder, &all, 1, &names[0], 1, e.collection(f.custom), nil, nil, 1)
 		runtime.KeepAlive(name)
 	}
 	var system uintptr

@@ -12,8 +12,6 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
-
 	"github.com/ekesti/etch/gfx/gpu"
 )
 
@@ -23,13 +21,15 @@ type DeviceOptions struct {
 }
 
 var (
-	sharedMu     sync.Mutex
-	sharedDevice *Device
-
-	cbDebugMessengerOnce sync.Once
-	cbDebugMessengerPtr  uintptr
-	debugDeviceRegistry  sync.Map // uintptr(devicePtr) -> *Device
+	sharedMu            sync.Mutex
+	sharedDevice        *Device
+	debugDeviceRegistry sync.Map // uintptr(devicePtr) -> *Device
 )
+
+//c0:callback target=vkDebugMessengerCallback
+type vkDebugMessengerCB func(severity vkFlags, msgType vkFlags, cbData *vkDebugUtilsMessengerCallbackDataEXT, userData uintptr) uint32
+
+var _ vkDebugMessengerCB = vkDebugMessengerCallback
 
 // Device owns the shared VkInstance, VkPhysicalDevice, VkDevice, graphics VkQueue,
 // compiled SPIR-V VkShaderModules, descriptor layouts, samplers, and lock-free PSO cache.
@@ -304,9 +304,6 @@ func (d *Device) initInstance(opts DeviceOptions) error {
 	d.ip = resolveInstanceProcs(inst)
 
 	if wantDebug && d.ip.createDebugUtilsMessengerEXT != 0 {
-		cbDebugMessengerOnce.Do(func() {
-			cbDebugMessengerPtr = purego.NewCallback(vkDebugMessengerCallback)
-		})
 		debugDeviceRegistry.Store(uintptr(unsafe.Pointer(d)), d)
 		dci := vkDebugUtilsMessengerCreateInfoEXT{
 			SType: vkStructureTypeDebugUtilsMessengerCreateInfoEXT,
@@ -315,7 +312,7 @@ func (d *Device) initInstance(opts DeviceOptions) error {
 			MessageType: vkDebugUtilsMessageTypeGeneralBitEXT |
 				vkDebugUtilsMessageTypeValidationBitEXT |
 				vkDebugUtilsMessageTypePerformanceBitEXT,
-			PfnUserCallback: cbDebugMessengerPtr,
+			PfnUserCallback: vkDebugMessengerCBAddr(),
 			PUserData:       uintptr(unsafe.Pointer(d)),
 		}
 		var messenger vkDebugUtilsMessengerEXT
@@ -493,7 +490,7 @@ func (d *Device) createLogicalDevice() error {
 	if d.hasBindless {
 		descIdxEnable = vkPhysicalDeviceDescriptorIndexingFeatures{
 			SType: vkStructureTypePhysicalDeviceDescriptorIndexingFeatures,
-			ShaderSampledImageArrayNonUniformIndexing: vkTrue,
+			ShaderSampledImageArrayNonUniformIndexing:    vkTrue,
 			DescriptorBindingSampledImageUpdateAfterBind: vkTrue,
 			DescriptorBindingPartiallyBound:              vkTrue,
 		}

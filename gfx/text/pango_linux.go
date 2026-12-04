@@ -249,42 +249,28 @@ var pangoLib struct {
 	symCairoSurfaceFlush        uintptr
 }
 
-type pangoCallScratch struct {
-	args [4]uintptr
-}
+//c0:c noreenter
+var (
+	pangoCall1 func(fn, a0 uintptr) uintptr
+	pangoCall2 func(fn, a0, a1 uintptr) uintptr
+	pangoCall3 func(fn, a0, a1, a2 uintptr) uintptr
+	pangoCall4 func(fn, a0, a1, a2, a3 uintptr) uintptr
+)
+
+type pangoCallScratch struct{}
 
 //go:uintptrescapes
-func (c *pangoCallScratch) call1(fn, a0 uintptr) uintptr {
-	c.args[0] = a0
-	r1, _, _ := purego.SyscallN(fn, c.args[:1]...)
-	return r1
-}
+func (*pangoCallScratch) call1(fn, a0 uintptr) uintptr { return pangoCall1(fn, a0) }
 
 //go:uintptrescapes
-func (c *pangoCallScratch) call2(fn, a0, a1 uintptr) uintptr {
-	c.args[0] = a0
-	c.args[1] = a1
-	r1, _, _ := purego.SyscallN(fn, c.args[:2]...)
-	return r1
-}
+func (*pangoCallScratch) call2(fn, a0, a1 uintptr) uintptr { return pangoCall2(fn, a0, a1) }
 
 //go:uintptrescapes
-func (c *pangoCallScratch) call3(fn, a0, a1, a2 uintptr) uintptr {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	r1, _, _ := purego.SyscallN(fn, c.args[:3]...)
-	return r1
-}
+func (*pangoCallScratch) call3(fn, a0, a1, a2 uintptr) uintptr { return pangoCall3(fn, a0, a1, a2) }
 
 //go:uintptrescapes
-func (c *pangoCallScratch) call4(fn, a0, a1, a2, a3 uintptr) uintptr {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	c.args[3] = a3
-	r1, _, _ := purego.SyscallN(fn, c.args[:4]...)
-	return r1
+func (*pangoCallScratch) call4(fn, a0, a1, a2, a3 uintptr) uintptr {
+	return pangoCall4(fn, a0, a1, a2, a3)
 }
 
 type pangoInkCacheEntry struct {

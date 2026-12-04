@@ -100,8 +100,7 @@ var theBackend *Backend
 func (b *Backend) Name() string { return "darwin" }
 
 func (b *Backend) IsMainThread() bool {
-	r, _, _ := purego.SyscallN(mainNPFn)
-	return int32(r) != 0
+	return pthreadMainNP() != 0
 }
 
 const (
@@ -327,8 +326,8 @@ func (b *Backend) Quit() {
 
 func (b *Backend) Signal() {
 	if b.source != 0 && b.signaled.CompareAndSwap(false, true) {
-		purego.SyscallN(cfRunLoopSourceSignalFn, b.source)
-		purego.SyscallN(cfRunLoopWakeUpFn, b.mainLoop)
+		cfRunLoopSourceSignal(b.source)
+		cfRunLoopWakeUp(b.mainLoop)
 	}
 }
 

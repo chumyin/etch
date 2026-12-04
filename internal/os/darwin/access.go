@@ -115,7 +115,6 @@ var (
 	postAccessInfo uintptr
 	// actionDescription is NSAccessibilityActionDescription.
 	actionDescription uintptr
-	msgPointToPoint   func(obj id, sel objc.SEL, p NSPoint) NSPoint
 )
 
 func loadAccess() {
@@ -123,7 +122,6 @@ func loadAccess() {
 		postAccessNote = mustDlsym(libAppKit, "NSAccessibilityPostNotification")
 		postAccessInfo = mustDlsym(libAppKit, "NSAccessibilityPostNotificationWithUserInfo")
 		actionDescription = mustDlsym(libAppKit, "NSAccessibilityActionDescription")
-		purego.RegisterFunc(&msgPointToPoint, msgSendAddr)
 	})
 }
 

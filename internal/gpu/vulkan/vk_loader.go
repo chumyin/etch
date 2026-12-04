@@ -1,5 +1,7 @@
 //go:build (linux || darwin) && !android && (amd64 || arm64)
 
+//go:generate c0
+
 package vulkan
 
 import (
@@ -21,13 +23,37 @@ var (
 	loaderErr  error
 	vulkanLib  uintptr
 
-	vkGetInstanceProcAddr func(instance vkInstance, name *byte) uintptr
-	vkGetDeviceProcAddr   func(device vkDevice, name *byte) uintptr
+	symVkGetInstanceProcAddr uintptr
+	symVkGetDeviceProcAddr   uintptr
 
 	fnEnumerateInstanceVersion        uintptr
 	fnEnumerateInstanceExtensionProps uintptr
 	fnEnumerateInstanceLayerProps     uintptr
 	fnCreateInstance                  uintptr
+)
+
+//c0:c noreenter
+var (
+	//c0:fn symVkGetInstanceProcAddr
+	vkGetInstanceProcAddr func(instance vkInstance, name *byte) uintptr
+	//c0:fn symVkGetDeviceProcAddr
+	vkGetDeviceProcAddr func(device vkDevice, name *byte) uintptr
+)
+
+// Vulkan API calls use default reenter mode because validation layers may
+// synchronously invoke vkDebugMessengerCallback on the calling goroutine.
+//
+//c0:c
+var (
+	vkCall1  func(fn, a0 uintptr) uintptr
+	vkCall2  func(fn, a0, a1 uintptr) uintptr
+	vkCall3  func(fn, a0, a1, a2 uintptr) uintptr
+	vkCall4  func(fn, a0, a1, a2, a3 uintptr) uintptr
+	vkCall5  func(fn, a0, a1, a2, a3, a4 uintptr) uintptr
+	vkCall6  func(fn, a0, a1, a2, a3, a4, a5 uintptr) uintptr
+	vkCall7  func(fn, a0, a1, a2, a3, a4, a5, a6 uintptr) uintptr
+	vkCall8  func(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) uintptr
+	vkCall10 func(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) uintptr
 )
 
 func loadVulkanLoader() error {
@@ -74,13 +100,13 @@ func loadVulkanLoader() error {
 		}
 
 		if sym, err := purego.Dlsym(vulkanLib, "vkGetInstanceProcAddr"); err == nil && sym != 0 {
-			purego.RegisterLibFunc(&vkGetInstanceProcAddr, vulkanLib, "vkGetInstanceProcAddr")
+			symVkGetInstanceProcAddr = sym
 		} else {
 			loaderErr = fmt.Errorf("vulkan: missing vkGetInstanceProcAddr: %v", err)
 			return
 		}
 		if sym, err := purego.Dlsym(vulkanLib, "vkGetDeviceProcAddr"); err == nil && sym != 0 {
-			purego.RegisterLibFunc(&vkGetDeviceProcAddr, vulkanLib, "vkGetDeviceProcAddr")
+			symVkGetDeviceProcAddr = sym
 		}
 
 		fnEnumerateInstanceVersion = instanceProc(0, "vkEnumerateInstanceVersion\x00")
@@ -96,7 +122,7 @@ func loadVulkanLoader() error {
 }
 
 func instanceProc(inst vkInstance, name string) uintptr {
-	if vkGetInstanceProcAddr == nil {
+	if symVkGetInstanceProcAddr == 0 {
 		return 0
 	}
 	b := cstr(name)
@@ -104,7 +130,7 @@ func instanceProc(inst vkInstance, name string) uintptr {
 }
 
 func deviceProc(dev vkDevice, inst vkInstance, name string) uintptr {
-	if vkGetDeviceProcAddr != nil && dev != 0 {
+	if symVkGetDeviceProcAddr != 0 && dev != 0 {
 		b := cstr(name)
 		if p := vkGetDeviceProcAddr(dev, &b[0]); p != 0 {
 			return p
@@ -142,151 +168,67 @@ func goStringPtr(p *byte) string {
 	return goString(s)
 }
 
-// callScratch holds preallocated argument storage inside a Device, Renderer,
-// or upload store so hot-path Vulkan dispatch performs zero Go heap
-// allocations even under purego.SyscallN's //go:uintptrescapes semantics.
-type callScratch struct {
-	args [12]uintptr
-}
+type callScratch struct{}
 
-func (c *callScratch) call1NoPtr(fn, a0 uintptr) vkResult {
-	c.args[0] = a0
-	r, _, _ := purego.SyscallN(fn, c.args[:1]...)
-	return vkResult(int32(r))
+func (*callScratch) call1NoPtr(fn, a0 uintptr) vkResult {
+	return vkResult(int32(vkCall1(fn, a0)))
 }
-
-func (c *callScratch) call2NoPtr(fn, a0, a1 uintptr) vkResult {
-	c.args[0] = a0
-	c.args[1] = a1
-	r, _, _ := purego.SyscallN(fn, c.args[:2]...)
-	return vkResult(int32(r))
+func (*callScratch) call2NoPtr(fn, a0, a1 uintptr) vkResult {
+	return vkResult(int32(vkCall2(fn, a0, a1)))
 }
-
-func (c *callScratch) call3NoPtr(fn, a0, a1, a2 uintptr) vkResult {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	r, _, _ := purego.SyscallN(fn, c.args[:3]...)
-	return vkResult(int32(r))
+func (*callScratch) call3NoPtr(fn, a0, a1, a2 uintptr) vkResult {
+	return vkResult(int32(vkCall3(fn, a0, a1, a2)))
 }
-
-func (c *callScratch) call4NoPtr(fn, a0, a1, a2, a3 uintptr) vkResult {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	c.args[3] = a3
-	r, _, _ := purego.SyscallN(fn, c.args[:4]...)
-	return vkResult(int32(r))
+func (*callScratch) call4NoPtr(fn, a0, a1, a2, a3 uintptr) vkResult {
+	return vkResult(int32(vkCall4(fn, a0, a1, a2, a3)))
 }
-
-func (c *callScratch) call5NoPtr(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	c.args[3] = a3
-	c.args[4] = a4
-	r, _, _ := purego.SyscallN(fn, c.args[:5]...)
-	return vkResult(int32(r))
+func (*callScratch) call5NoPtr(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
+	return vkResult(int32(vkCall5(fn, a0, a1, a2, a3, a4)))
 }
 
 //go:uintptrescapes
-func (c *callScratch) call1(fn, a0 uintptr) vkResult {
-	c.args[0] = a0
-	r, _, _ := purego.SyscallN(fn, c.args[:1]...)
-	return vkResult(int32(r))
+func (*callScratch) call1(fn, a0 uintptr) vkResult {
+	return vkResult(int32(vkCall1(fn, a0)))
 }
 
 //go:uintptrescapes
-func (c *callScratch) call2(fn, a0, a1 uintptr) vkResult {
-	c.args[0] = a0
-	c.args[1] = a1
-	r, _, _ := purego.SyscallN(fn, c.args[:2]...)
-	return vkResult(int32(r))
+func (*callScratch) call2(fn, a0, a1 uintptr) vkResult {
+	return vkResult(int32(vkCall2(fn, a0, a1)))
 }
 
 //go:uintptrescapes
-func (c *callScratch) call3(fn, a0, a1, a2 uintptr) vkResult {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	r, _, _ := purego.SyscallN(fn, c.args[:3]...)
-	return vkResult(int32(r))
+func (*callScratch) call3(fn, a0, a1, a2 uintptr) vkResult {
+	return vkResult(int32(vkCall3(fn, a0, a1, a2)))
 }
 
 //go:uintptrescapes
-func (c *callScratch) call4(fn, a0, a1, a2, a3 uintptr) vkResult {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	c.args[3] = a3
-	r, _, _ := purego.SyscallN(fn, c.args[:4]...)
-	return vkResult(int32(r))
+func (*callScratch) call4(fn, a0, a1, a2, a3 uintptr) vkResult {
+	return vkResult(int32(vkCall4(fn, a0, a1, a2, a3)))
 }
 
 //go:uintptrescapes
-func (c *callScratch) call5(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	c.args[3] = a3
-	c.args[4] = a4
-	r, _, _ := purego.SyscallN(fn, c.args[:5]...)
-	return vkResult(int32(r))
+func (*callScratch) call5(fn, a0, a1, a2, a3, a4 uintptr) vkResult {
+	return vkResult(int32(vkCall5(fn, a0, a1, a2, a3, a4)))
 }
 
 //go:uintptrescapes
-func (c *callScratch) call6(fn, a0, a1, a2, a3, a4, a5 uintptr) vkResult {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	c.args[3] = a3
-	c.args[4] = a4
-	c.args[5] = a5
-	r, _, _ := purego.SyscallN(fn, c.args[:6]...)
-	return vkResult(int32(r))
+func (*callScratch) call6(fn, a0, a1, a2, a3, a4, a5 uintptr) vkResult {
+	return vkResult(int32(vkCall6(fn, a0, a1, a2, a3, a4, a5)))
 }
 
 //go:uintptrescapes
-func (c *callScratch) call7(fn, a0, a1, a2, a3, a4, a5, a6 uintptr) vkResult {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	c.args[3] = a3
-	c.args[4] = a4
-	c.args[5] = a5
-	c.args[6] = a6
-	r, _, _ := purego.SyscallN(fn, c.args[:7]...)
-	return vkResult(int32(r))
+func (*callScratch) call7(fn, a0, a1, a2, a3, a4, a5, a6 uintptr) vkResult {
+	return vkResult(int32(vkCall7(fn, a0, a1, a2, a3, a4, a5, a6)))
 }
 
 //go:uintptrescapes
-func (c *callScratch) call8(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) vkResult {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	c.args[3] = a3
-	c.args[4] = a4
-	c.args[5] = a5
-	c.args[6] = a6
-	c.args[7] = a7
-	r, _, _ := purego.SyscallN(fn, c.args[:8]...)
-	return vkResult(int32(r))
+func (*callScratch) call8(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) vkResult {
+	return vkResult(int32(vkCall8(fn, a0, a1, a2, a3, a4, a5, a6, a7)))
 }
 
 //go:uintptrescapes
-func (c *callScratch) call10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) vkResult {
-	c.args[0] = a0
-	c.args[1] = a1
-	c.args[2] = a2
-	c.args[3] = a3
-	c.args[4] = a4
-	c.args[5] = a5
-	c.args[6] = a6
-	c.args[7] = a7
-	c.args[8] = a8
-	c.args[9] = a9
-	r, _, _ := purego.SyscallN(fn, c.args[:10]...)
-	return vkResult(int32(r))
+func (*callScratch) call10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) vkResult {
+	return vkResult(int32(vkCall10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)))
 }
 
 func vkErr(op string, res vkResult) error {

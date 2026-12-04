@@ -12,15 +12,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
 var (
-	msgDraggingFrame func(id, objc.SEL, NSRect, id)
-	msgDragKeyEvent  func(id, objc.SEL, uint, NSPoint, uint, float64, int, id, id, id, bool, uint16) id
 	macDragSources   = map[id]*macDataSource{}
 	macDragProviders = map[id]*macDataProvider{}
 	macDragTypes     = map[transfer.Format]string{}
@@ -44,8 +41,6 @@ type macDataProvider struct {
 }
 
 func registerDataDragClasses() {
-	purego.RegisterFunc(&msgDraggingFrame, msgSendAddr)
-	purego.RegisterFunc(&msgDragKeyEvent, msgSendAddr)
 	classDef("EtchDragSource", "NSObject", []string{"NSDraggingSource"}, []objc.MethodDef{
 		method("draggingSession:sourceOperationMaskForDraggingContext:", func(self id, _ objc.SEL, session id, context int) uint {
 			if src := macDragSources[self]; src != nil {
@@ -284,7 +279,7 @@ func (s *surface) CancelDataDrag() {
 	// NSDraggingSession has no public cancel method. Posting Escape to
 	// AppKit's tracking loop cancels through its normal keyboard path.
 	withPool(func() {
-		ev := msgDragKeyEvent(id(class("NSEvent")), sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+		ev := msgKeyEvent(id(class("NSEvent")), sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
 			10, NSPoint{}, 0, 0, sendInt(s.w.win, "windowNumber"), 0, nsString("\x1b"), nsString("\x1b"), false, 53)
 		send(s.w.b.app, "postEvent:atStart:", uintptr(ev), 1)
 	})
