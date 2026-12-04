@@ -103,6 +103,8 @@ type View struct {
 	hoverChain            []NodeID
 	nextHoverBuf          []NodeID
 	prevHoverScratch      []NodeID
+	pressedChain          []NodeID
+	activeStateLookNodes  []NodeID
 	layoutHoverChain      []NodeID
 	layoutHitScratch      []hit.Region
 	lastPointerX          float32
@@ -142,6 +144,10 @@ type View struct {
 	keyToNode             map[NodeKey]NodeID
 	coldPaints            []coldPaint
 	freePaints            []uint32
+	coldStatePaints       []coldStatePaint
+	freeStatePaints       []uint32
+	coldStateExtras       []coldStateExtra
+	freeStateExtras       []uint32
 	coldBorders           []coldBorder
 	freeBorders           []uint32
 	coldShadows           []coldShadow
@@ -404,6 +410,8 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		portalConfigs:      make([]PortalOpts, 1, 2),
 		textInputs:         make([]TextInputOpts, 1, 2),
 		coldPaints:         make([]coldPaint, 1, 16),
+		coldStatePaints:    make([]coldStatePaint, 1, 8),
+		coldStateExtras:    make([]coldStateExtra, 1, 4),
 		coldBorders:        make([]coldBorder, 1, 8),
 		coldShadows:        make([]coldShadow, 1, 8),
 		coldBlurs:          make([]coldBlur, 1, 4),
@@ -497,6 +505,8 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 		}
 	}
 	v.hoverChain = v.hoverChain[:0]
+	v.pressedChain = v.pressedChain[:0]
+	v.activeStateLookNodes = v.activeStateLookNodes[:0]
 	v.layoutHoverChain = v.layoutHoverChain[:0]
 	v.focusedNode = 0
 	v.focusVisible = false

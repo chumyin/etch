@@ -157,6 +157,8 @@ type nodeInteract struct {
 	hasDropTarget    bool
 	hasPortal        bool
 	hasTextInput     bool
+	hasHoverStyle    bool
+	hasPressStyle    bool
 }
 
 func (v *View) allocDragSourceSlot(in *nodeInteract, ds DragSource) {
@@ -373,6 +375,7 @@ func (v *View) freeNodeInteract(hk *nodeHook) {
 	v.onNodeFreedFocus(hk.node, in.focusTrap)
 	v.onNodeRemovedDrag(hk.node)
 	v.removeFromHoverChains(hk.node, false)
+	v.removeFromPressedChain(hk.node)
 	v.freeNodeAccess(in)
 	v.releaseInteractRareSlabs(in)
 	if in.hasPortal {
@@ -416,7 +419,7 @@ func (in *nodeInteract) syncDerivedFlags(v *View) {
 }
 
 func (in *nodeInteract) wantsPointerHandler() bool {
-	if in.onHover != nil || in.onClick != nil || (in.focusable && !in.focus.Disabled) || in.hasDragSource || in.hasPortal {
+	if in.onHover != nil || in.onClick != nil || (in.focusable && !in.focus.Disabled) || in.hasDragSource || in.hasPortal || in.hasHoverStyle || in.hasPressStyle {
 		return true
 	}
 	inp := &in.input

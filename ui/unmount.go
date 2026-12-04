@@ -1,6 +1,10 @@
 package ui
 
-import "github.com/ekesti/etch/gfx/scene"
+import (
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/motion"
+)
 
 func (v *View) freeColdBorder(cp *coldPaint) {
 	if cp.borderIdx == 0 {
@@ -146,7 +150,7 @@ func (v *View) freeSubtreeRec(id NodeID) {
 		v.freeColdText(n)
 	}
 	if n.coldPaint != 0 {
-		v.freeColdPaint(n)
+		v.freeColdPaint(id, n)
 	}
 	if n.coldLayer != 0 {
 		v.freeColdLayer(n)
@@ -290,13 +294,93 @@ func (v *View) freeColorRes(res *colorBindingRes) {
 	*res = colorBindingRes{}
 }
 
-func (v *View) freeColdPaint(n *hotNode) {
+func (v *View) freeColdStateLookBindings(cse *coldStateExtra) {
+	if cse == nil {
+		return
+	}
+	if v.surf != nil {
+		tbl := v.surf.Bindings()
+		sc := v.surf.Scene()
+		var mot *motion.Manager
+		mot = v.surf.Motion()
+		if tbl != nil {
+			if cse.bgBind != 0 {
+				tbl.FreeColorBinding(cse.bgBind)
+			}
+			if cse.borderBind != 0 {
+				tbl.FreeColorBinding(cse.borderBind)
+			}
+			if cse.fgBind != 0 {
+				tbl.FreeColorBinding(cse.fgBind)
+			}
+			if cse.look != 0 {
+				tbl.FreeLook(mot, cse.look)
+			}
+		}
+		if sc != nil {
+			if cse.bgParam != 0 {
+				sc.Params().Free(cse.bgParam)
+			}
+			if cse.borderParam != 0 {
+				sc.Params().Free(cse.borderParam)
+			}
+			if cse.fgParam != 0 {
+				sc.Params().Free(cse.fgParam)
+			}
+		}
+	}
+	cse.bgBind = 0
+	cse.borderBind = 0
+	cse.fgBind = 0
+	cse.bgParam = 0
+	cse.borderParam = 0
+	cse.fgParam = 0
+	cse.look = 0
+}
+
+func (v *View) releaseInstantStateBorderParam(cse *coldStateExtra) {
+	if cse == nil || cse.stateBorderParam == 0 {
+		return
+	}
+	if v.surf != nil && v.surf.Scene() != nil {
+		v.surf.Scene().Params().ReleaseColor(cse.stateBorderParam)
+	}
+	cse.stateBorderParam = 0
+	cse.stateBorderRGBA = 0
+}
+
+func (v *View) freeColdStatePaint(id NodeID, cp *coldPaint) {
+	if cp.stateIdx == 0 {
+		return
+	}
+	idx := cp.stateIdx
+	csp := &v.coldStatePaints[idx]
+	if csp.extraIdx != 0 {
+		eIdx := csp.extraIdx
+		cse := &v.coldStateExtras[eIdx]
+		if cse.inActiveList {
+			removeNodeIDFromSlice(&v.activeStateLookNodes, id)
+			cse.inActiveList = false
+		}
+		v.freeColdStateLookBindings(cse)
+		v.releaseInstantStateBorderParam(cse)
+		*cse = coldStateExtra{}
+		v.freeStateExtras = append(v.freeStateExtras, eIdx)
+		csp.extraIdx = 0
+	}
+	*csp = coldStatePaint{}
+	v.freeStatePaints = append(v.freeStatePaints, idx)
+	cp.stateIdx = 0
+}
+
+func (v *View) freeColdPaint(id NodeID, n *hotNode) {
 	idx := n.coldPaint
 	cp := &v.coldPaints[idx]
 	v.freeColorBind(&cp.bgRes)
 	v.freeColdBorder(cp)
 	v.freeColdShadow(cp)
 	v.freeColdBlur(cp)
+	v.freeColdStatePaint(id, cp)
 	*cp = coldPaint{}
 	v.freePaints = append(v.freePaints, idx)
 	n.coldPaint = 0
@@ -371,6 +455,20 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		}
 		if cp.blurIdx != 0 {
 			v.coldBlurs[cp.blurIdx] = coldBlur{}
+		}
+		if cp.stateIdx != 0 {
+			csp := &v.coldStatePaints[cp.stateIdx]
+			csp.bgRGBA = [4]uint32{}
+			csp.fgRGBA = [4]uint32{}
+			csp.opacity = [4]float32{}
+			csp.masks = [4]uint8{}
+			csp.hasTrans = false
+			csp.activeFlags &^= binding.LookDisabled
+			if csp.extraIdx != 0 {
+				cse := &v.coldStateExtras[csp.extraIdx]
+				cse.borders = [4]Border{}
+				cse.spec = binding.LookSpec{}
+			}
 		}
 	}
 	if n.coldLayer != 0 {

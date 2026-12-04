@@ -289,9 +289,15 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 			return true
 		}
 	}
-	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].blurIdx != 0 {
-		bl := v.coldBlurs[v.coldPaints[n.coldPaint].blurIdx].blur
-		if bl.Radius > 0 {
+	if n.coldPaint != 0 {
+		cp := &v.coldPaints[n.coldPaint]
+		if cp.blurIdx != 0 {
+			bl := v.coldBlurs[cp.blurIdx].blur
+			if bl.Radius > 0 {
+				return true
+			}
+		}
+		if cp.stateIdx != 0 && cspHasMask(&v.coldStatePaints[cp.stateIdx], stateMaskOpacity) {
 			return true
 		}
 	}
@@ -372,6 +378,25 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		}
 	}
 
+	csp, cse := v.nodeStatePaint(id)
+	hasStateOp := csp != nil && cspHasMask(csp, stateMaskOpacity)
+	var stateLook binding.LookID
+	var stateOpMask uint8
+	var stateOps [4]float32
+	if hasStateOp {
+		if csp.hasTrans && cse != nil && cse.look != 0 {
+			stateLook = cse.look
+			for _, ch := range statePrecedenceAsc {
+				if csp.masks[ch]&stateMaskOpacity != 0 {
+					stateOpMask |= 1 << ch
+					stateOps[ch] = csp.opacity[ch]
+				}
+			}
+		} else {
+			baseOp = resolveInstantStateOpacity(baseOp, csp)
+		}
+	}
+
 	baseX := sx + txVal
 	baseY := sy + tyVal
 	var origX, origY float32
@@ -418,7 +443,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		}
 	}
 
-	hasBindings := tbl != nil && cl != nil && v.coldLayerHasBindings(cl)
+	hasBindings := tbl != nil && cl != nil && (v.coldLayerHasBindings(cl) || stateLook != 0)
 	hasStickyBind := hasSticky && v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].layerBind != 0
 	if n.layer == 0 {
 		n.layer, _ = sc.Layers().Alloc(desc)
@@ -454,7 +479,8 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		return sx, sy, sw, sh, clipFlags
 	}
 
-	if n.dirty&nodeDirtyBuild == 0 && cl.layerBind != 0 {
+	if n.dirty&nodeDirtyBuild == 0 && cl.layerBind != 0 &&
+		cl.lastSig.look == stateLook && cl.lastSig.stateOpacityMask == stateOpMask {
 		tbl.SetLayerBaseExact(cl.layerBind, baseX, baseY, sxVal, syVal, rotVal, baseOp)
 		tbl.SetLayerOrigin(cl.layerBind, origX, origY)
 		tbl.SetLayerClip(cl.layerBind, hasClip, flags, desc.ClipBounds, radii, 0)
@@ -472,6 +498,9 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		BaseOpacity:       baseOp,
 		OriginX:           origX,
 		OriginY:           origY,
+		Look:              stateLook,
+		StateOpacity:      stateOps,
+		StateOpacityMask:  stateOpMask,
 		HasClip:           hasClip,
 		ClipFlags:         flags,
 		BaseClip:          desc.ClipBounds,
@@ -499,8 +528,10 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		tx: spec.TranslateX, ty: spec.TranslateY,
 		sx: spec.ScaleX, sy: spec.ScaleY,
 		rot: spec.Rotation, op: spec.Opacity,
-		hasLinks: hasLinks,
-		exprHash: exprHash,
+		look:             stateLook,
+		stateOpacityMask: stateOpMask,
+		hasLinks:         hasLinks,
+		exprHash:         exprHash,
 	}
 	if cl.layerBind != 0 && cl.lastSig == sig && !hasLinks {
 		tbl.SetLayerBinding(cl.layerBind, spec)

@@ -129,6 +129,40 @@ func (v *View) allocColdPaint(n *hotNode) *coldPaint {
 	return &v.coldPaints[idx]
 }
 
+func (v *View) allocColdStatePaint(cp *coldPaint) *coldStatePaint {
+	if cp.stateIdx != 0 {
+		return &v.coldStatePaints[cp.stateIdx]
+	}
+	var idx uint32
+	if c := len(v.freeStatePaints); c > 0 {
+		idx = v.freeStatePaints[c-1]
+		v.freeStatePaints = v.freeStatePaints[:c-1]
+	} else {
+		idx = uint32(len(v.coldStatePaints))
+		v.coldStatePaints = append(v.coldStatePaints, coldStatePaint{})
+	}
+	v.coldStatePaints[idx] = coldStatePaint{}
+	cp.stateIdx = idx
+	return &v.coldStatePaints[idx]
+}
+
+func (v *View) allocColdStateExtra(csp *coldStatePaint) *coldStateExtra {
+	if csp.extraIdx != 0 {
+		return &v.coldStateExtras[csp.extraIdx]
+	}
+	var idx uint32
+	if c := len(v.freeStateExtras); c > 0 {
+		idx = v.freeStateExtras[c-1]
+		v.freeStateExtras = v.freeStateExtras[:c-1]
+	} else {
+		idx = uint32(len(v.coldStateExtras))
+		v.coldStateExtras = append(v.coldStateExtras, coldStateExtra{})
+	}
+	v.coldStateExtras[idx] = coldStateExtra{}
+	csp.extraIdx = idx
+	return &v.coldStateExtras[idx]
+}
+
 func (v *View) allocColdBorder(cp *coldPaint) *coldBorder {
 	if cp.borderIdx != 0 {
 		return &v.coldBorders[cp.borderIdx]
@@ -400,6 +434,8 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.coldScrolls)*int(unsafe.Sizeof(coldScroll{})) +
 		len(v.coldStickies)*int(unsafe.Sizeof(coldSticky{})) +
 		len(v.coldPaints)*int(unsafe.Sizeof(coldPaint{})) +
+		len(v.coldStatePaints)*int(unsafe.Sizeof(coldStatePaint{})) +
+		len(v.coldStateExtras)*int(unsafe.Sizeof(coldStateExtra{})) +
 		len(v.coldBorders)*int(unsafe.Sizeof(coldBorder{})) +
 		len(v.coldShadows)*int(unsafe.Sizeof(coldShadow{})) +
 		len(v.coldBlurs)*int(unsafe.Sizeof(coldBlur{})) +

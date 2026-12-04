@@ -252,7 +252,7 @@ func (v *View) setNodeRect(id NodeID, x, y, w, h float32) {
 
 func (v *View) markLayoutCommitDirty(id NodeID) {
 	n := &v.nodes[id]
-	n.dirty |= nodeDirtyCommit
+	n.dirty = (n.dirty | nodeDirtyCommit) &^ nodeDirtyStatePaint
 	v.noteCommitDirty(id)
 	for p := n.parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
 		pn := &v.nodes[p]

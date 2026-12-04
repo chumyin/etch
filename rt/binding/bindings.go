@@ -15,6 +15,8 @@ type ColorBindingSpec struct {
 	Press          TokenID
 	Focus          TokenID
 	Disabled       TokenID
+	StateColors    [4][4]float32 // literal premul RGBA per LookChannel when TokenID == 0 and bit (1<<ch) is set in StateColorMask
+	StateColorMask uint8         // bitmask of (1 << LookChannel)
 	Look           LookID
 	Mix            MixSpace
 	OpacityMotion  motion.TrackID
@@ -78,11 +80,6 @@ func (t *Table) detachColorDeps(id ColorBindingID, spec ColorBindingSpec) {
 	for _, scID := range [6]ScalarID{spec.MixScalar, spec.OpacityScalar, spec.ScalarChannels[0], spec.ScalarChannels[1], spec.ScalarChannels[2], spec.ScalarChannels[3]} {
 		if _, scSlot := t.scalarSlotFor(scID); scSlot != nil {
 			scSlot.colorDeps = swapRemoveID(scSlot.colorDeps, id)
-		}
-	}
-	if spec.MixExpr != 0 {
-		if _, ex := t.exprSlotFor(spec.MixExpr); ex != nil {
-			t.addExprEdgeUnique(&ex.outColorHead, uint32(id))
 		}
 	}
 	if spec.MixExpr != 0 {
@@ -278,11 +275,13 @@ type LayerBindingSpec struct {
 	Rotation   motion.TrackID
 	Opacity    motion.TrackID
 
-	Look          LookID
-	HoverLiftY    float32
-	HoverOpacity  float32 // optional hover opacity multiplier when non-zero
-	PressScale    float32 // e.g. 0.97 on press when non-zero
-	HasClip       bool
+	Look             LookID
+	HoverLiftY       float32
+	HoverOpacity     float32    // optional hover opacity multiplier when non-zero
+	PressScale       float32    // e.g. 0.97 on press when non-zero
+	StateOpacity     [4]float32 // target opacity per LookChannel when bit (1<<ch) is set in StateOpacityMask
+	StateOpacityMask uint8      // bitmask of (1 << LookChannel)
+	HasClip          bool
 	ClipFlags     scene.LayerFlags
 	BaseClip      geom.RectF
 	BaseClipRadii [4]float32
@@ -464,25 +463,39 @@ func (t *Table) FreeLayerBinding(id LayerBindingID) {
 }
 
 func (t *Table) resolveColor(baseTok, hoverTok, pressTok, focusTok, disTok TokenID, lookID LookID, space MixSpace) [4]float32 {
-	return t.resolveColorFromBase(t.tokenColor(baseTok), hoverTok, pressTok, focusTok, disTok, lookID, space)
+	return t.resolveColorFromBase(t.tokenColor(baseTok), hoverTok, pressTok, focusTok, disTok, [4][4]float32{}, 0, lookID, space)
 }
 
-func (t *Table) resolveColorFromBase(col [4]float32, hoverTok, pressTok, focusTok, disTok TokenID, lookID LookID, space MixSpace) [4]float32 {
+var lookPrecedenceOrder = [4]LookChannel{ChannelHover, ChannelFocus, ChannelPress, ChannelDisabled}
+
+func (t *Table) resolveColorFromBase(col [4]float32, hoverTok, pressTok, focusTok, disTok TokenID, stateColors [4][4]float32, stateMask uint8, lookID LookID, space MixSpace) [4]float32 {
 	_, l := t.lookSlotFor(lookID)
 	if l == nil {
 		return col
 	}
-	if hoverTok != 0 && l.weights[ChannelHover] > 0 {
-		col = MixPremul(space, col, t.tokenColor(hoverTok), l.weights[ChannelHover])
+	toks := [4]TokenID{
+		ChannelHover:    hoverTok,
+		ChannelPress:    pressTok,
+		ChannelFocus:    focusTok,
+		ChannelDisabled: disTok,
 	}
-	if pressTok != 0 && l.weights[ChannelPress] > 0 {
-		col = MixPremul(space, col, t.tokenColor(pressTok), l.weights[ChannelPress])
-	}
-	if focusTok != 0 && l.weights[ChannelFocus] > 0 {
-		col = MixPremul(space, col, t.tokenColor(focusTok), l.weights[ChannelFocus])
-	}
-	if disTok != 0 && l.weights[ChannelDisabled] > 0 {
-		col = MixPremul(space, col, t.tokenColor(disTok), l.weights[ChannelDisabled])
+	for _, ch := range lookPrecedenceOrder {
+		w := l.weights[ch]
+		if w <= 0 {
+			continue
+		}
+		var tgt [4]float32
+		hasTgt := false
+		if toks[ch] != 0 {
+			tgt = t.tokenColor(toks[ch])
+			hasTgt = true
+		} else if stateMask&(1<<ch) != 0 {
+			tgt = stateColors[ch]
+			hasTgt = true
+		}
+		if hasTgt {
+			col = MixPremul(space, col, tgt, w)
+		}
 	}
 	return col
 }

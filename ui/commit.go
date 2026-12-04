@@ -21,6 +21,9 @@ func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
 	if v == nil || v.detached.Load() {
 		return false
 	}
+	if len(v.activeStateLookNodes) > 0 {
+		v.reclaimSettledStateLooks()
+	}
 	if len(v.deferredSubtrees) > 0 {
 		v.syncDeferredSubtrees()
 	}
@@ -39,6 +42,9 @@ func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
 func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 	if v == nil || v.detached.Load() || s == nil || s.Scene() == nil {
 		return
+	}
+	if len(v.activeStateLookNodes) > 0 {
+		v.reclaimSettledStateLooks()
 	}
 	// Flush direct State[Color] token and State[float32] scalar queues right before
 	// binding.Table.Flush runs in engine.Surface.
@@ -533,7 +539,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			drawZ = -1
 			overZ = 1
 		}
-		if needsLayer || id == v.rootNode || (n.kind == nodeText && n.hasVisualPaint()) || (hasDraw && n.hasVisualPaint()) {
+		if needsLayer || id == v.rootNode || (n.kind == nodeText && n.hasVisualPaint()) || (hasDraw && n.hasVisualPaint()) || (v.nodeHasStatePaint(n) && n.hasVisualPaint()) {
 			v.primBuf = v.primBuf[:0]
 			if needsLayer {
 				v.appendNodePrimitivesBox(id, effLayer, 0, 0, layerW, layerH, clippedOuterShadow)
@@ -663,7 +669,7 @@ func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chun
 			return 0, false
 		}
 		cn := &v.nodes[cur]
-		if !cn.isVisible() || v.nodeNeedsLayer(cn) || cn.kind == nodeText || v.nodeHasDraw(cn) || cn.firstChild != 0 ||
+		if !cn.isVisible() || v.nodeNeedsLayer(cn) || cn.kind == nodeText || v.nodeHasDraw(cn) || v.nodeHasStatePaint(cn) || cn.firstChild != 0 ||
 			cn.scope != runScope || cn.zOrder != memo.zOrder ||
 			cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 {
 			return 0, false
@@ -682,7 +688,7 @@ func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chun
 	}
 	if cur != 0 {
 		nx := &v.nodes[cur]
-		if nx.isVisible() && !v.nodeNeedsLayer(nx) && nx.kind != nodeText && !v.nodeHasDraw(nx) && nx.firstChild == 0 &&
+		if nx.isVisible() && !v.nodeNeedsLayer(nx) && nx.kind != nodeText && !v.nodeHasDraw(nx) && !v.nodeHasStatePaint(nx) && nx.firstChild == 0 &&
 			nx.scope == runScope && nx.zOrder == memo.zOrder {
 			return 0, false
 		}
@@ -738,7 +744,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 		}
 		chNeedsLayer := v.nodeNeedsLayer(cn)
 		chHasDraw := v.nodeHasDraw(cn)
-		if !chNeedsLayer && cn.kind != nodeText && !chHasDraw && cn.firstChild == 0 {
+		if !chNeedsLayer && cn.kind != nodeText && !chHasDraw && !v.nodeHasStatePaint(cn) && cn.firstChild == 0 {
 			if runHead == 0 && cn.chunk != 0 && cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 {
 				if memo, ok := v.getChunkMemo(ch); ok && memo.count > 0 &&
 					memo.layer == effLayer && memo.ox == ox && memo.oy == oy && memo.zOrder == cn.zOrder {
@@ -794,6 +800,20 @@ func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, o
 	}
 	if hasMemo && prevMemo.zOrder == hiddenMemoZ {
 		v.restoreUnhiddenResources(ch)
+	}
+	if cn.dirty == nodeDirtyCommit|nodeDirtyStatePaint && hasMemo && prevMemo.count == 0 && prevMemo.zOrder != hiddenMemoZ &&
+		prevMemo.layer == effLayer && prevMemo.ox == ox && prevMemo.oy == oy && prevMemo.zOrder == cn.zOrder &&
+		(cn.coldLayout == 0 || v.coldLayouts[cn.coldLayout].layoutState&coldLayoutDeferred == 0) {
+		if cn.hasVisualPaint() {
+			v.primBuf = v.primBuf[:0]
+			v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false)
+			v.syncSingleChunk(ch, effLayer, cn.zOrder)
+		} else if cn.chunk != 0 {
+			v.surf.Scene().FreeChunk(cn.chunk)
+			cn.chunk = 0
+		}
+		cn.dirty = 0
+		return
 	}
 	v.cleanupUnlayered(ch)
 	if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].layoutState&coldLayoutDeferred != 0 {

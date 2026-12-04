@@ -53,6 +53,7 @@ const (
 	nodeDirtySubtreeLayout
 	nodeDirtySubtreeCommit
 	nodeDirtyBoundary
+	nodeDirtyStatePaint
 )
 
 const (
@@ -377,8 +378,47 @@ type coldPaint struct {
 	borderIdx uint32
 	shadowIdx uint32
 	blurIdx   uint32
+	stateIdx  uint32
 	flags     uint8
 	_         [3]byte
+}
+
+const (
+	stateMaskBg uint8 = 1 << iota
+	stateMaskFg
+	stateMaskBorder
+	stateMaskOpacity
+)
+
+// coldStatePaint stores compact, pointer-free per-channel visual overrides
+// for interactive node states (indexed by binding.LookChannel: Hover, Press, Focus, Disabled).
+type coldStatePaint struct {
+	bgRGBA      [4]uint32
+	fgRGBA      [4]uint32
+	opacity     [4]float32
+	masks       [4]uint8
+	activeFlags binding.LookFlags
+	hasTrans    bool
+	_           [2]byte
+	extraIdx    uint32
+}
+
+// coldStateExtra holds rare state border overrides, LookSpec spring configs,
+// and lazy L1 Look/ColorBinding handles (only allocated for Border overrides or LookTransition).
+type coldStateExtra struct {
+	borders          [4]Border
+	spec             binding.LookSpec
+	look             binding.LookID
+	bgParam          scene.ParamID
+	bgBind           binding.ColorBindingID
+	borderParam      scene.ParamID
+	borderBind       binding.ColorBindingID
+	fgParam          scene.ParamID
+	fgBind           binding.ColorBindingID
+	stateBorderParam scene.ParamID
+	stateBorderRGBA  uint32
+	inActiveList     bool
+	_                [3]byte
 }
 
 type coldBorder struct {
@@ -432,6 +472,8 @@ type coldLayer struct {
 
 type layerBindSig struct {
 	tx, ty, sx, sy, rot, op motion.TrackID
+	look                    binding.LookID
+	stateOpacityMask        uint8
 	hasLinks                bool
 	exprHash                uint64
 }

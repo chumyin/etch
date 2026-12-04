@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/sys/input"
 	"slices"
 )
@@ -54,6 +55,7 @@ func (v *View) setNodeFocusNode(id NodeID, fn FocusNode) {
 	if fn.Trap {
 		v.ensureTrapEntry(id, fn.RestoreFocus)
 	}
+	v.syncNodeDisabledFlag(id, fn.Disabled)
 }
 
 func (v *View) setNodeFocusable(id NodeID) {
@@ -90,6 +92,7 @@ func (v *View) setNodeDisabled(id NodeID, disabled bool) {
 	if disabled {
 		in.focusable = false
 	}
+	v.syncNodeDisabledFlag(id, disabled)
 }
 
 func (v *View) setNodeOnFocus(id NodeID, fn func(visible bool)) {
@@ -204,6 +207,17 @@ func (v *View) isNodeFocusable(id NodeID) bool {
 	}
 	in := v.nodeInteractIf(id)
 	return in != nil && in.focusable && !in.focus.Disabled
+}
+
+func (v *View) nodeShowsFocus(id NodeID) bool {
+	if id == 0 || v.focusedNode != id {
+		return false
+	}
+	if v.focusVisible {
+		return true
+	}
+	in := v.nodeInteractIf(id)
+	return in != nil && in.hasTextInput
 }
 
 // Focus moves keyboard focus to the node registered with key.
@@ -323,6 +337,13 @@ func (v *View) setFocusedNode(next NodeID, opts FocusOpts, visible bool) bool {
 
 	v.focusedNode = next
 	v.focusVisible = next != 0 && visible
+
+	if prev != 0 && prev != next {
+		v.setNodeInteractiveFlag(prev, binding.LookFocused, false)
+	}
+	if next != 0 {
+		v.setNodeInteractiveFlag(next, binding.LookFocused, v.nodeShowsFocus(next))
+	}
 
 	if v.surf != nil && v.surf.Router() != nil {
 		v.surf.Router().SetFocus(uint64(next), 0, v.surf.Bindings(), v.surf.Motion())

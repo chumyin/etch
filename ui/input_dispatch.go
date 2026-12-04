@@ -251,6 +251,9 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 		}
 		var handled, prevented bool
 		if target != 0 {
+			if ev.Button == 0 {
+				v.beginPointerPress(target)
+			}
 			handled, prevented = v.dispatchInputPath(target, ev, func(in *nodeInteract, ie *InputEvent) {
 				if in.input.OnPointerDown != nil {
 					in.input.OnPointerDown(ie)
@@ -267,6 +270,9 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 		}
 
 	case input.PointerUp:
+		if ev.Button == 0 {
+			v.clearPointerPress()
+		}
 		if ev.Button == 0 && v.activeDrag.state.Active {
 			v.dropInternalDrag(ev)
 			return input.OutcomeHandled
@@ -313,6 +319,7 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 		}
 
 	case input.PointerCancel, input.SurfaceBlur:
+		v.clearPointerPress()
 		capTarget := v.capturedNode
 		v.capturedNode = 0
 		v.suppressNextTextInput = false

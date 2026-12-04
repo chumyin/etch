@@ -28,6 +28,25 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 	ct.scrollH = n.rect[3]
 	ct.scrollInvalid = sctx.invalid
 	fgParam, fgLit, _ := v.materializeColorSlot(&ct.colorRes, ct.color, n.dirty&nodeDirtyBuild != 0)
+	if csp, cse := v.nodeStatePaint(id); csp != nil {
+		if !csp.hasTrans && cse != nil && cse.look != 0 {
+			v.freeColdStateLookBindings(cse)
+		}
+		if csp.hasTrans && cse != nil && cse.look != 0 && cspHasMask(csp, stateMaskFg) {
+			if p := v.syncAnimatedStateColor(&cse.fgParam, &cse.fgBind, ct.color.Premul(), csp.fgRGBA, csp.masks, stateMaskFg, cse.look); p != 0 {
+				fgParam = p
+				fgLit = 0
+			}
+		} else {
+			if cse != nil && cse.fgBind != 0 {
+				v.syncAnimatedStateColor(&cse.fgParam, &cse.fgBind, [4]float32{}, [4]uint32{}, [4]uint8{}, 0, 0)
+			}
+			if stFg, okFg := resolveInstantStateFg(csp); okFg {
+				fgLit = stFg
+				fgParam = 0
+			}
+		}
+	}
 	maxW := ct.lastMaxW
 	if maxW <= 0 {
 		maxW = max(n.rect[2]-insets.Left-insets.Right, 0)

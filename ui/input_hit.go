@@ -3,6 +3,7 @@ package ui
 import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
@@ -124,10 +125,10 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 		if in.wantsPointerHandler() {
 			hasHandler = true
 		}
-		if in.onHover != nil || in.input.OnPointerHover != nil || in.hasCursor || in.input.OnLayoutHover != nil {
+		if in.onHover != nil || in.input.OnPointerHover != nil || in.hasCursor || in.input.OnLayoutHover != nil || in.hasHoverStyle {
 			flags |= hit.FlagHoverable
 		}
-		if in.onClick != nil || in.input.OnClick != nil || in.input.OnPointerDown != nil || in.input.OnPointerUp != nil || in.input.OnPointerCancel != nil {
+		if in.onClick != nil || in.input.OnClick != nil || in.input.OnPointerDown != nil || in.input.OnPointerUp != nil || in.input.OnPointerCancel != nil || in.hasPressStyle {
 			flags |= hit.FlagPressable
 		}
 		if in.input.OnCapture != nil || in.input.OnPointerDown != nil || in.input.OnPointerMove != nil {
@@ -293,6 +294,9 @@ func filterOutNodeID(dst *[]NodeID, id NodeID) {
 }
 
 func (v *View) removeFromHoverChains(id NodeID, fireExit bool) {
+	if containsNodeID(v.hoverChain, id) {
+		v.setNodeInteractiveFlag(id, binding.LookHovered, false)
+	}
 	if fireExit {
 		if containsNodeID(v.hoverChain, id) {
 			if in := v.nodeInteractIf(id); in != nil && (in.onHover != nil || in.input.OnPointerHover != nil) {
@@ -371,6 +375,7 @@ func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) (consumed
 		if containsNodeID(next, oldID) {
 			continue
 		}
+		v.setNodeInteractiveFlag(oldID, binding.LookHovered, false)
 		if in := v.nodeInteractIf(oldID); in != nil && (in.input.OnPointerHover != nil || in.onHover != nil) {
 			if in.onHover != nil {
 				in.onHover(false)
@@ -391,6 +396,7 @@ func (v *View) updatePointerHover(hitID NodeID, ev input.SurfaceEvent) (consumed
 		if containsNodeID(prev, newID) {
 			continue
 		}
+		v.setNodeInteractiveFlag(newID, binding.LookHovered, true)
 		if in := v.nodeInteractIf(newID); in != nil && (in.input.OnPointerHover != nil || in.onHover != nil) {
 			if in.onHover != nil {
 				in.onHover(true)

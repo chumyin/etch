@@ -77,6 +77,14 @@ func (t *Table) lookSlotFor(id LookID) (uint32, *lookSlot) {
 	return idx, l
 }
 
+// LiveLooks returns the number of currently allocated live LookIDs.
+func (t *Table) LiveLooks() int {
+	if t == nil || len(t.looks) <= 1 {
+		return 0
+	}
+	return len(t.looks) - 1 - len(t.freeLooks)
+}
+
 // AddLook creates an interactive Look state handle.
 func (t *Table) AddLook(spec LookSpec) LookID {
 	if spec.HoverIn.Stiffness == 0 {
@@ -201,6 +209,52 @@ func (t *Table) LookFlagsOf(id LookID) LookFlags {
 		return l.flags
 	}
 	return 0
+}
+
+// SetLookSpec updates the spring/tween dynamics used for future transitions on id.
+func (t *Table) SetLookSpec(id LookID, spec LookSpec) {
+	if _, l := t.lookSlotFor(id); l != nil {
+		if spec.HoverIn.Stiffness == 0 {
+			spec = DefaultLookSpec
+		}
+		l.spec = spec
+	}
+}
+
+// LookWeight returns the current [0..1] weight of channel ch on id.
+func (t *Table) LookWeight(id LookID, ch LookChannel) float32 {
+	if int(ch) >= 4 {
+		return 0
+	}
+	if _, l := t.lookSlotFor(id); l != nil {
+		return l.weights[ch]
+	}
+	return 0
+}
+
+// LookIsAtRest reports whether id has no active flags and all channels have settled to 0.
+func (t *Table) LookIsAtRest(mot *motion.Manager, id LookID) bool {
+	_, l := t.lookSlotFor(id)
+	if l == nil {
+		return true
+	}
+	if l.flags != 0 {
+		return false
+	}
+	for ch := range 4 {
+		tr := l.tracks[ch]
+		if mot != nil && tr.IsValid() {
+			if mot.IsActive(tr) {
+				return false
+			}
+			if v, ok := mot.Value(tr); ok && clamp01f(v) != 0 {
+				return false
+			}
+		} else if l.weights[ch] != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (t *Table) markLookDepsDirty(idx uint32) {

@@ -199,7 +199,7 @@ func (t *Table) flushColorBinding(sc *scene.Scene, mot *motion.Manager, id Color
 	if cb.spec.Base != 0 {
 		baseCol = t.tokenColor(cb.spec.Base)
 	}
-	col := t.resolveColorFromBase(baseCol, cb.spec.Hover, cb.spec.Press, cb.spec.Focus, cb.spec.Disabled, cb.spec.Look, cb.spec.Mix)
+	col := t.resolveColorFromBase(baseCol, cb.spec.Hover, cb.spec.Press, cb.spec.Focus, cb.spec.Disabled, cb.spec.StateColors, cb.spec.StateColorMask, cb.spec.Look, cb.spec.Mix)
 	if cb.spec.MixTarget != 0 || cb.spec.HasMixColor {
 		w := float32(0)
 		if cb.spec.MixExpr != 0 {
@@ -305,7 +305,7 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 	hasActiveTrack := lb.hasMotionTracks && layerHasActiveTrack(lb, mot)
 	_, lookPtr := t.lookSlotFor(lb.spec.Look)
 	if !hasActiveTrack && lookPtr != nil && lookPtr.active &&
-		(lb.spec.PressScale != 0 || lb.spec.HoverLiftY != 0 || lb.spec.HoverOpacity != 0) {
+		(lb.spec.PressScale != 0 || lb.spec.HoverLiftY != 0 || lb.spec.HoverOpacity != 0 || lb.spec.StateOpacityMask != 0) {
 		hasActiveTrack = true
 	}
 	if !hasActiveTrack && int(id) < len(t.linkHasLayer) && t.linkHasLayer[id]&linkLayerBitActive != 0 {
@@ -365,6 +365,16 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 		}
 		if lb.spec.HoverOpacity != 0 {
 			op *= clamp01f(1 + (lb.spec.HoverOpacity-1)*l.weights[ChannelHover])
+		}
+		if lb.spec.StateOpacityMask != 0 {
+			for _, ch := range lookPrecedenceOrder {
+				if lb.spec.StateOpacityMask&(1<<ch) == 0 {
+					continue
+				}
+				if w := l.weights[ch]; w > 0 {
+					op = clamp01f(op*(1-w) + lb.spec.StateOpacity[ch]*w)
+				}
+			}
 		}
 	}
 	var lmask uint16

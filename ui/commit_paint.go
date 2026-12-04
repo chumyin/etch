@@ -191,13 +191,13 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 	}
 
 	// 3. Background + Border.
-	hasBg := n.flags&nodeFlagHasBg != 0 && (n.bgRGBA != 0 || (cp != nil && cp.bgHandle != 0))
-	hasBorder := cb != nil && cb.border.active()
+	baseHasBg := n.flags&nodeFlagHasBg != 0 && (n.bgRGBA != 0 || (cp != nil && cp.bgHandle != 0))
+	baseHasBorder := cb != nil && cb.border.active()
 
-	if !hasBg && cp != nil && cp.bgRes != 0 {
+	if !baseHasBg && cp != nil && cp.bgRes != 0 {
 		v.freeColorBind(&cp.bgRes)
 	}
-	if !hasBorder && cb != nil {
+	if !baseHasBorder && cb != nil {
 		if cb.colorRes != 0 {
 			v.freeColorBind(&cb.colorRes)
 		}
@@ -207,10 +207,40 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		}
 	}
 
-	if hasBg || hasBorder {
-		var fillParam scene.ParamID
-		var fillLitRGBA uint32
-		if hasBg {
+	csp, cse := v.nodeStatePaint(id)
+	if csp != nil && !csp.hasTrans && cse != nil && cse.look != 0 {
+		v.freeColdStateLookBindings(cse)
+	}
+	var animLook binding.LookID
+	if csp != nil && csp.hasTrans && cse != nil && cse.look != 0 {
+		animLook = cse.look
+	}
+
+	hasBg := baseHasBg
+	hasBorder := baseHasBorder
+	var effBorder Border
+	if baseHasBorder {
+		effBorder = cb.border
+	}
+
+	var fillParam scene.ParamID
+	var fillLitRGBA uint32
+	if animLook != 0 && cspHasMask(csp, stateMaskBg) {
+		var basePremul [4]float32
+		if baseHasBg {
+			basePremul = unpackRGBA8Premul(n.bgRGBA)
+		}
+		fillParam = v.syncAnimatedStateColor(&cse.bgParam, &cse.bgBind, basePremul, csp.bgRGBA, csp.masks, stateMaskBg, animLook)
+		hasBg = fillParam != 0
+	} else {
+		if cse != nil && cse.bgBind != 0 {
+			v.syncAnimatedStateColor(&cse.bgParam, &cse.bgBind, [4]float32{}, [4]uint32{}, [4]uint8{}, 0, 0)
+		}
+		effRGBA, effHasBg, bgOverridden := resolveInstantStateBg(n.bgRGBA, baseHasBg, csp)
+		if bgOverridden {
+			hasBg = effHasBg
+			fillLitRGBA = effRGBA
+		} else if baseHasBg {
 			if cp != nil && cp.bgHandle != 0 {
 				fillParam, fillLitRGBA, _ = v.materializeColorSlot(&cp.bgRes, Color{handle: cp.bgHandle}, wasBuilt)
 				if fillParam == 0 && fillLitRGBA == 0 {
@@ -227,59 +257,99 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 				}
 			}
 		}
+	}
 
-		var borderParam scene.ParamID
-		if hasBorder {
-			if cb.border.Color.handle == 0 {
-				if wasBuilt && cb.colorRes != 0 {
-					v.freeColorBind(&cb.colorRes)
-				}
-				if wasBuilt || cb.internedParam == 0 {
-					nextP, _ := v.surf.Scene().Params().InternColor(cb.border.Color.Premul())
-					if prevP := cb.internedParam; prevP != 0 {
-						v.surf.Scene().Params().ReleaseColor(prevP)
+	var borderParam scene.ParamID
+	if animLook != 0 && cspHasMask(csp, stateMaskBorder) {
+		v.releaseInstantStateBorderParam(cse)
+		geomB, hasGeom := v.resolveAnimatedBorderGeom(effBorder, baseHasBorder, csp, cse)
+		if hasGeom {
+			borderParam = v.syncAnimatedStateBorder(csp, cse, effBorder, baseHasBorder)
+			effBorder = geomB
+			hasBorder = borderParam != 0 || geomB.active()
+		} else {
+			v.syncAnimatedStateColor(&cse.borderParam, &cse.borderBind, [4]float32{}, [4]uint32{}, [4]uint8{}, 0, 0)
+			hasBorder = false
+		}
+	} else {
+		if cse != nil && cse.borderBind != 0 {
+			v.syncAnimatedStateColor(&cse.borderParam, &cse.borderBind, [4]float32{}, [4]uint32{}, [4]uint8{}, 0, 0)
+		}
+		stBorder, stHasBorder, borderOverridden := resolveInstantStateBorder(effBorder, baseHasBorder, csp, cse)
+		if borderOverridden {
+			effBorder = stBorder
+			hasBorder = stHasBorder
+			if hasBorder {
+				rgba := effBorder.Color.PackRGBA8()
+				cseMut := v.allocColdStateExtra(csp)
+				if cseMut.stateBorderParam == 0 || cseMut.stateBorderRGBA != rgba {
+					nextP, _ := v.surf.Scene().Params().InternColor(effBorder.Color.Premul())
+					if cseMut.stateBorderParam != 0 {
+						v.surf.Scene().Params().ReleaseColor(cseMut.stateBorderParam)
 					}
-					cb.internedParam = nextP
+					cseMut.stateBorderParam = nextP
+					cseMut.stateBorderRGBA = rgba
 				}
-				borderParam = cb.internedParam
+				borderParam = cseMut.stateBorderParam
 			} else {
-				if cb.internedParam != 0 {
-					v.surf.Scene().Params().ReleaseColor(cb.internedParam)
-					cb.internedParam = 0
-				}
-				bp, _, okLit := v.materializeColorSlot(&cb.colorRes, cb.border.Color, wasBuilt)
-				if bp == 0 && okLit {
-					bp, _ = v.surf.Scene().Params().InternColor(cb.border.Color.Premul())
-					if bp != 0 {
-						res := v.allocColorBind(&cb.colorRes)
-						res.param = bp
-						res.isInterned = true
+				v.releaseInstantStateBorderParam(cse)
+			}
+		} else {
+			v.releaseInstantStateBorderParam(cse)
+			if baseHasBorder {
+				if cb.border.Color.handle == 0 {
+					if wasBuilt && cb.colorRes != 0 {
+						v.freeColorBind(&cb.colorRes)
 					}
+					if wasBuilt || cb.internedParam == 0 {
+						nextP, _ := v.surf.Scene().Params().InternColor(cb.border.Color.Premul())
+						if prevP := cb.internedParam; prevP != 0 {
+							v.surf.Scene().Params().ReleaseColor(prevP)
+						}
+						cb.internedParam = nextP
+					}
+					borderParam = cb.internedParam
+				} else {
+					if cb.internedParam != 0 {
+						v.surf.Scene().Params().ReleaseColor(cb.internedParam)
+						cb.internedParam = 0
+					}
+					bp, _, okLit := v.materializeColorSlot(&cb.colorRes, cb.border.Color, wasBuilt)
+					if bp == 0 && okLit {
+						bp, _ = v.surf.Scene().Params().InternColor(cb.border.Color.Premul())
+						if bp != 0 {
+							res := v.allocColorBind(&cb.colorRes)
+							res.param = bp
+							res.isInterned = true
+						}
+					}
+					borderParam = bp
 				}
-				borderParam = bp
 			}
 		}
+	}
 
-		if hasBorder && cb.border.Sides != [4]float32{} {
+	if hasBg || hasBorder {
+		if hasBorder && effBorder.Sides != [4]float32{} {
 			var flags scene.PrimitiveFlags
 			if squircle {
 				flags |= scene.PrimFlagSquircle
 			}
 			pr := scene.PerSideBorderRectPrimitive(
-				layer, x, y, w, h, radii, cb.border.Sides, fillParam, borderParam, flags,
+				layer, x, y, w, h, radii, effBorder.Sides, fillParam, borderParam, flags,
 			)
 			if fillParam == 0 {
 				pr = pr.WithInlineColor(fillLitRGBA)
 			}
 			v.primBuf = append(v.primBuf, pr)
-		} else if hasBorder && cb.border.Style != 0 {
+		} else if hasBorder && effBorder.Style != 0 {
 			var flags scene.PrimitiveFlags
 			if squircle {
 				flags |= scene.PrimFlagSquircle
 			}
 			pr := scene.StyledBorderRectPrimitive(
-				layer, x, y, w, h, radii, cb.border.Style,
-				cb.border.Width, cb.border.DashPeriod, cb.border.DashLen, cb.border.DashPhase,
+				layer, x, y, w, h, radii, effBorder.Style,
+				effBorder.Width, effBorder.DashPeriod, effBorder.DashLen, effBorder.DashPhase,
 				fillParam, borderParam, flags,
 			)
 			if fillParam == 0 {
@@ -289,7 +359,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		} else if squircle {
 			var bw float32
 			if hasBorder {
-				bw = cb.border.Width
+				bw = effBorder.Width
 			}
 			if fillParam != 0 || borderParam != 0 || fillLitRGBA != 0 {
 				pr := scene.SquircleRectPrimitive(
@@ -303,7 +373,7 @@ func (v *View) appendNodePrimitivesBox(id NodeID, layer scene.LayerID, x, y, w, 
 		} else if fillParam != 0 || borderParam != 0 {
 			var bw float32
 			if hasBorder {
-				bw = cb.border.Width
+				bw = effBorder.Width
 			}
 			if fillParam == 0 && fillLitRGBA != 0 {
 				v.primBuf = append(v.primBuf, scene.InlineRectPrimitiveBorder(

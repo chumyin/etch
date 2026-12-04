@@ -824,3 +824,123 @@ func TestLinkInvalidLookChannelNoPanic(t *testing.T) {
 		t.Fatalf("expected invalid LookChannel to evaluate source as 0 (OutMin=5), got %v", e.Scalars[0])
 	}
 }
+
+func TestLookStateColorsPrecedenceOpacityAndRest(t *testing.T) {
+	sc := scene.NewScene(nil)
+	mot := motion.NewManager()
+	tbl := NewTable()
+
+	spec := LookSpec{
+		HoverIn:  motion.SpringSnappy,
+		HoverOut: motion.SpringSnappy,
+		PressIn:  motion.SpringSnappy,
+		PressOut: motion.SpringSnappy,
+		FocusIn:  motion.SpringSnappy,
+		FocusOut: motion.SpringSnappy,
+		Disable:  motion.SpringGentle,
+	}
+	look := tbl.AddLook(spec)
+	if !tbl.LookIsAtRest(mot, look) {
+		t.Fatal("fresh Look should be at rest")
+	}
+
+	// Custom spring spec update.
+	tbl.SetLookSpec(look, LookSpec{
+		HoverIn:  motion.SpringBouncy,
+		HoverOut: motion.SpringGentle,
+		PressIn:  motion.SpringSnappy,
+		PressOut: motion.SpringSnappy,
+		FocusIn:  motion.SpringSnappy,
+		FocusOut: motion.SpringSnappy,
+		Disable:  motion.SpringGentle,
+	})
+
+	baseCol := PremulRGBA(0.1, 0.1, 0.1, 1)
+	hoverCol := PremulRGBA(0.2, 0.8, 0.2, 1)
+	focusCol := PremulRGBA(0.2, 0.4, 0.9, 1)
+	pressCol := PremulRGBA(0.9, 0.2, 0.2, 1)
+	disCol := PremulRGBA(0.5, 0.5, 0.5, 1)
+
+	pid, _ := sc.Params().Alloc(scene.ParamEntry{Color: baseCol})
+	tbl.AddColorBinding(ColorBindingSpec{
+		Target:    pid,
+		BaseColor: baseCol,
+		StateColors: [4][4]float32{
+			ChannelHover:    hoverCol,
+			ChannelPress:    pressCol,
+			ChannelFocus:    focusCol,
+			ChannelDisabled: disCol,
+		},
+		StateColorMask: (1 << ChannelHover) | (1 << ChannelPress) | (1 << ChannelFocus) | (1 << ChannelDisabled),
+		Look:           look,
+		Mix:            MixLinear,
+	})
+
+	lid, _ := sc.Layers().Alloc(scene.LayerDesc{Flags: scene.LayerVisible, Opacity: 1})
+	tbl.AddLayerBinding(LayerBindingSpec{
+		Target:      lid,
+		BaseOpacity: 1,
+		Look:        look,
+		StateOpacity: [4]float32{
+			ChannelHover:    0.8,
+			ChannelFocus:    0.6,
+			ChannelPress:    0.4,
+			ChannelDisabled: 0.2,
+		},
+		StateOpacityMask: (1 << ChannelHover) | (1 << ChannelPress) | (1 << ChannelFocus) | (1 << ChannelDisabled),
+	})
+
+	// Activate all 4 flags sequentially: Hover -> Focus -> Press -> Disabled.
+	// Final precedence order must make Disabled win, then Press > Focus > Hover.
+	tbl.SetLookFlag(nil, look, LookHovered|LookFocused|LookPressed, true)
+	if tbl.LookIsAtRest(mot, look) {
+		t.Fatal("Look with active flags must not report at rest")
+	}
+	tbl.Flush(sc, nil, 0)
+	if p, _ := sc.Params().Get(pid); p.Color != pressCol {
+		t.Fatalf("Hover+Focus+Press color = %v, want Press %v", p.Color, pressCol)
+	}
+	if d, _ := sc.Layers().Get(lid); math.Abs(float64(d.Opacity-0.4)) > 1e-4 {
+		t.Fatalf("Hover+Focus+Press opacity = %v, want 0.4", d.Opacity)
+	}
+
+	// Dropping Press leaves Focus winning over Hover.
+	tbl.SetLookFlag(nil, look, LookPressed, false)
+	tbl.Flush(sc, nil, 0)
+	if p, _ := sc.Params().Get(pid); p.Color != focusCol {
+		t.Fatalf("Hover+Focus color = %v, want Focus %v", p.Color, focusCol)
+	}
+	if d, _ := sc.Layers().Get(lid); math.Abs(float64(d.Opacity-0.6)) > 1e-4 {
+		t.Fatalf("Hover+Focus opacity = %v, want 0.6", d.Opacity)
+	}
+
+	// Disabled overrides everything.
+	tbl.SetLookFlag(nil, look, LookDisabled, true)
+	tbl.Flush(sc, nil, 0)
+	if p, _ := sc.Params().Get(pid); p.Color != disCol {
+		t.Fatalf("Disabled color = %v, want Disabled %v", p.Color, disCol)
+	}
+	if d, _ := sc.Layers().Get(lid); math.Abs(float64(d.Opacity-0.2)) > 1e-4 {
+		t.Fatalf("Disabled opacity = %v, want 0.2", d.Opacity)
+	}
+
+	// Clear all flags and verify animated settle returns to rest cleanly.
+	tbl.SetLookFlag(nil, look, LookHovered|LookFocused|LookDisabled, false)
+	tbl.SetLookFlag(mot, look, LookHovered, true)
+	if tbl.LookWeight(look, ChannelHover) != 0 {
+		t.Fatalf("initial spring weight = %v, want 0", tbl.LookWeight(look, ChannelHover))
+	}
+	tbl.SetLookFlag(mot, look, LookHovered, false)
+	now := time.Duration(0)
+	for range 120 {
+		now += 8 * time.Millisecond
+		act, _ := mot.Step(now, false)
+		tbl.Flush(sc, mot, now)
+		if act == 0 && tbl.LookIsAtRest(mot, look) {
+			break
+		}
+	}
+	if !tbl.LookIsAtRest(mot, look) {
+		t.Fatal("expected Look to return to rest after clearing Hover")
+	}
+}
