@@ -501,6 +501,7 @@ type scopeSlot struct {
 	parent          ScopeID
 	key             NodeKey
 	fn              func(*Ctx)
+	forBox          any
 	inheritedCtx    []contextEntry
 	unsubs          []scopeSubSlot
 	uses            []useSlot

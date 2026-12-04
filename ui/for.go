@@ -1,5 +1,9 @@
 package ui
 
+type forItemBox[T any] struct {
+	item T
+}
+
 // For renders each item in items inside its own keyed retained Scope, preserving
 // clean item subtrees across reorders, insertions, and filtering without re-executing
 // render. Per-item reactive updates should flow through State[T] or Context[T].
@@ -23,13 +27,21 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		scID := n.ownedScope
 		if scID != 0 && int(scID) < len(v.scopes) && v.scopes[scID].alive {
 			ss := &v.scopes[scID]
+			box, ok := ss.forBox.(*forItemBox[T])
+			if !ok {
+				box = &forItemBox[T]{item: item}
+				ss.forBox = box
+				ss.fn = nil
+			} else {
+				box.item = item
+			}
 			if !ss.dirty && !force && contextsEqual(ss.inheritedCtx, ctxStack) {
 				continue
 			}
 			if ss.fn == nil {
-				itemCopy := item
+				b := box
 				ss.fn = func(c *Ctx) {
-					render(c, itemCopy)
+					render(c, b.item)
 				}
 			}
 			if !contextsEqual(ss.inheritedCtx, ctxStack) {
@@ -54,9 +66,10 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 		if len(ctxStack) > 0 {
 			ss.inheritedCtx = append(ss.inheritedCtx[:0], ctxStack...)
 		}
-		itemCopy := item
+		box := &forItemBox[T]{item: item}
+		ss.forBox = box
 		ss.fn = func(c *Ctx) {
-			render(c, itemCopy)
+			render(c, box.item)
 		}
 		v.runScopeBuild(c, scID, false)
 	}

@@ -252,3 +252,63 @@ func TestForReactiveSingleItemAndPreLayoutSkip(t *testing.T) {
 		}
 	}
 }
+
+func TestForRefreshesBoundItemOnRebuild(t *testing.T) {
+	type rowItem struct {
+		id    int
+		label string
+	}
+	items := ui.NewState([]rowItem{
+		{id: 1, label: "first-v1"},
+		{id: 2, label: "second-v1"},
+	})
+	row1Ping := ui.NewState(0)
+	seen := make(map[int]string)
+	renders := make(map[int]int)
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		cur := items.Get(c)
+		ui.Col(c.KeyStr("list")).Size(ui.Fill, ui.Hug).Body(func() {
+			ui.For(c, cur, func(it rowItem) int { return it.id }, func(c *ui.Ctx, it rowItem) {
+				renders[it.id]++
+				seen[it.id] = it.label
+				if it.id == 1 {
+					_ = row1Ping.Get(c)
+				}
+				ui.Row(c).Size(ui.Fill, ui.Px(24)).Body(func() {
+					ui.Text(c, it.label, text.Style{Size: 13}).Fg(ui.Hex(0x111827))
+				})
+			})
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	if seen[1] != "first-v1" || seen[2] != "second-v1" {
+		t.Fatalf("initial seen = %v", seen)
+	}
+
+	// Update item labels with the same keys; clean item scopes remain skipped.
+	items.Set([]rowItem{
+		{id: 1, label: "first-v2"},
+		{id: 2, label: "second-v2"},
+	})
+	tv.StepFrame(8 * time.Millisecond)
+	if renders[1] != 1 || renders[2] != 1 {
+		t.Fatalf("expected clean rows skipped on same-key slice update, renders=%v", renders)
+	}
+
+	// Subsequent rebuild of row 1 must see the updated item ("first-v2"), not stale frame-0 "first-v1",
+	// while clean sibling row 2 remains skipped.
+	row1Ping.Set(1)
+	tv.StepFrame(8 * time.Millisecond)
+	if renders[1] != 2 || seen[1] != "first-v2" {
+		t.Fatalf("row 1 rebuild got renders=%d label=%q, want 2 / first-v2", renders[1], seen[1])
+	}
+	if renders[2] != 1 {
+		t.Fatalf("clean sibling row 2 rebuilt unexpectedly: renders=%d", renders[2])
+	}
+}
