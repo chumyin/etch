@@ -225,6 +225,7 @@ type coldLayout struct {
 	stickyIdx   uint32
 	anchorIdx   uint32
 	hookIdx     uint32
+	transIdx    uint32
 	cache       [2]measureCacheSlot
 	memoFlags   uint8
 	cacheLen    uint8
@@ -443,7 +444,7 @@ type coldTransform3D struct {
 }
 
 type coldLayerLinks struct {
-	links       [6]binding.LinkID
+	links       [16]binding.LinkID
 	scalarSlots [6]uint32
 	exprs       [16]binding.ExprID
 	linkCount   uint8
@@ -475,7 +476,45 @@ type layerBindSig struct {
 	look                    binding.LookID
 	stateOpacityMask        uint8
 	hasLinks                bool
+	transEpoch              uint32
 	exprHash                uint64
+}
+
+const (
+	transFlagLayout uint16 = 1 << iota
+	transFlagShared
+	transFlagHasPrev
+	transFlagActive
+	transFlagPromoted
+	transFlagNoPromote
+	transFlagCrossfade
+	transFlagExiting
+	transFlagHiddenSource
+	transFlagUseClip
+	transFlagUniformScale
+	transFlagScaleChanged
+)
+
+type coldTransition struct {
+	node       NodeID
+	epoch      uint32
+	spec       motion.SpringSpec
+	lastRect   [4]float32
+	lastRadius float32
+	velX       float32
+	velY       float32
+	sharedKey  uint64
+	trDX       motion.TrackID
+	trDY       motion.TrackID
+	trSX       motion.TrackID
+	trSY       motion.TrackID
+	trClipW    motion.TrackID
+	trClipH    motion.TrackID
+	trClipR    motion.TrackID
+	trAlpha    motion.TrackID
+	flags      uint16
+	mode       SharedMode
+	_          byte
 }
 
 type textStyleEntry struct {

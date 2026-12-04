@@ -265,6 +265,25 @@ func (v *View) allocColdLayer(n *hotNode) *coldLayer {
 	return &v.coldLayers[idx]
 }
 
+func (v *View) allocColdTransition(id NodeID) *coldTransition {
+	cl := v.allocColdLayout(&v.nodes[id])
+	if cl.transIdx != 0 {
+		return &v.coldTransitions[cl.transIdx]
+	}
+	var idx uint32
+	if c := len(v.freeTransitions); c > 0 {
+		idx = v.freeTransitions[c-1]
+		v.freeTransitions = v.freeTransitions[:c-1]
+	} else {
+		idx = uint32(len(v.coldTransitions))
+		v.coldTransitions = append(v.coldTransitions, coldTransition{})
+	}
+	v.coldTransitions[idx] = coldTransition{node: id}
+	cl.transIdx = idx
+	v.transitionNodes = append(v.transitionNodes, id)
+	return &v.coldTransitions[idx]
+}
+
 func (v *View) allocColdText(n *hotNode) *coldText {
 	if n.coldText != 0 {
 		return &v.coldTexts[n.coldText]
@@ -442,6 +461,7 @@ func (v *View) ArenaStats() ArenaStats {
 		len(v.coldLayers)*int(unsafe.Sizeof(coldLayer{})) +
 		len(v.coldLayerLinks)*int(unsafe.Sizeof(coldLayerLinks{})) +
 		len(v.coldTransforms3D)*int(unsafe.Sizeof(coldTransform3D{})) +
+		len(v.coldTransitions)*int(unsafe.Sizeof(coldTransition{})) +
 		len(v.coldTexts)*int(unsafe.Sizeof(coldText{})) +
 		len(v.colorBinds)*int(unsafe.Sizeof(colorBindingRes{})) +
 		len(v.nodeHooks)*int(unsafe.Sizeof(nodeHook{})) +

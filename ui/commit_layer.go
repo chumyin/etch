@@ -261,6 +261,9 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 		if cl.stickyIdx != 0 && v.coldStickies[cl.stickyIdx].flags&stickyActive != 0 {
 			return true
 		}
+		if cl.transIdx != 0 && v.coldTransitions[cl.transIdx].flags&transFlagActive != 0 {
+			return true
+		}
 		if cl.hookIdx != 0 {
 			hk := &v.nodeHooks[cl.hookIdx]
 			if hk.interactIdx != 0 && v.interacts[hk.interactIdx].hasPortal {
@@ -318,6 +321,13 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		parentLayer = 0
 		layerZ = v.portalEffectiveZ(id)
 	}
+	ct := v.activeColdTransition(n)
+	if ct != nil && ct.flags&transFlagPromoted != 0 && !v.isPortalNode(id) {
+		parentLayer = 0
+		if layerZ < 1_000_000 {
+			layerZ = 1_000_000
+		}
+	}
 
 	flags := scene.LayerVisible | scene.LayerSnapOnSettle
 	radii := v.nodeRadii(n)
@@ -347,8 +357,9 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		}
 	}
 	const layerClipMask = scene.LayerClipRect | scene.LayerClipRounded | scene.LayerClipSquircle
+	flags, clipFromTrans := appendLayerBindingFlagsForTransition(flags, false, ct, radii)
 	clipFlags = flags & layerClipMask
-	hasClip := !splitOuterShadowClip && clipFlags != 0
+	hasClip := !splitOuterShadowClip && (clipFlags != 0 || clipFromTrans)
 	if splitOuterShadowClip {
 		flags &^= layerClipMask
 	}
@@ -400,7 +411,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 	baseX := sx + txVal
 	baseY := sy + tyVal
 	var origX, origY float32
-	if cl != nil {
+	if cl != nil && ct == nil {
 		origX = cl.originX * sw
 		origY = cl.originY * sh
 	}
@@ -443,7 +454,10 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		}
 	}
 
-	hasBindings := tbl != nil && cl != nil && (v.coldLayerHasBindings(cl) || stateLook != 0)
+	hasBindings := tbl != nil && ((cl != nil && (v.coldLayerHasBindings(cl) || stateLook != 0)) || ct != nil)
+	if hasBindings && cl == nil {
+		cl = v.allocColdLayer(n)
+	}
 	hasStickyBind := hasSticky && v.coldStickies[v.coldLayouts[n.coldLayout].stickyIdx].layerBind != 0
 	if n.layer == 0 {
 		n.layer, _ = sc.Layers().Alloc(desc)
@@ -479,8 +493,13 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		return sx, sy, sw, sh, clipFlags
 	}
 
+	var transEpoch uint32
+	if ct != nil {
+		transEpoch = ct.epoch
+	}
 	if n.dirty&nodeDirtyBuild == 0 && cl.layerBind != 0 &&
-		cl.lastSig.look == stateLook && cl.lastSig.stateOpacityMask == stateOpMask {
+		cl.lastSig.look == stateLook && cl.lastSig.stateOpacityMask == stateOpMask &&
+		cl.lastSig.transEpoch == transEpoch {
 		tbl.SetLayerBaseExact(cl.layerBind, baseX, baseY, sxVal, syVal, rotVal, baseOp)
 		tbl.SetLayerOrigin(cl.layerBind, origX, origY)
 		tbl.SetLayerClip(cl.layerBind, hasClip, flags, desc.ClipBounds, radii, 0)
@@ -531,6 +550,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 		look:             stateLook,
 		stateOpacityMask: stateOpMask,
 		hasLinks:         hasLinks,
+		transEpoch:       transEpoch,
 		exprHash:         exprHash,
 	}
 	if cl.layerBind != 0 && cl.lastSig == sig && !hasLinks {
@@ -548,6 +568,7 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerScaleY, cl.sy)
 	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerRot, cl.rot)
 	v.attachFloatLink(cl, cl.layerBind, binding.LinkLayerOpacity, cl.op)
+	v.applyColdTransitionLinks(n, cl, cl.layerBind)
 	return sx, sy, sw, sh, clipFlags
 }
 

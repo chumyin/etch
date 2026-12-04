@@ -162,6 +162,7 @@ func (v *View) freeSubtreeRec(id NodeID) {
 			v.removeNodeHitRegion(id)
 			v.coldScrolls[cl.scrollIdx].hitSynced = false
 		}
+		v.freeColdTransition(id, cl)
 		v.freeColdLayoutExtra(cl)
 		v.freeColdGrid(cl)
 		v.freeColdAnchor(cl)
@@ -517,6 +518,9 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		}
 		if cl.stickyIdx != 0 {
 			v.coldStickies[cl.stickyIdx].flags &^= stickyActive
+		}
+		if cl.transIdx != 0 {
+			v.resetColdTransitionOnReuse(cl.transIdx)
 		}
 		if cl.hookIdx != 0 {
 			hk := &v.nodeHooks[cl.hookIdx]

@@ -24,6 +24,10 @@ func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
 	if len(v.activeStateLookNodes) > 0 {
 		v.reclaimSettledStateLooks()
 	}
+	reclaimedTrans := false
+	if len(v.activeTransitionNodes) > 0 {
+		reclaimedTrans = v.reclaimSettledTransitions()
+	}
 	if len(v.deferredSubtrees) > 0 {
 		v.syncDeferredSubtrees()
 	}
@@ -36,7 +40,7 @@ func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
 	if len(v.scrollOffsetNodes) > 0 {
 		v.dispatchScrollOffsetHooks()
 	}
-	return false
+	return reclaimedTrans
 }
 
 func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
@@ -45,6 +49,9 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 	}
 	if len(v.activeStateLookNodes) > 0 {
 		v.reclaimSettledStateLooks()
+	}
+	if len(v.activeTransitionNodes) > 0 {
+		v.reclaimSettledTransitions()
 	}
 	// Flush direct State[Color] token and State[float32] scalar queues right before
 	// binding.Table.Flush runs in engine.Surface.
@@ -223,7 +230,7 @@ func (v *View) collectLocalCommitTargets(targets *[16]NodeID, skipRebuilt bool) 
 		if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
 			continue
 		}
-		if !cn.isVisible() || v.isPortalNode(nid) {
+		if !cn.isVisible() || v.isPortalNode(nid) || v.isTransitionPromoted(nid) {
 			return 0, false
 		}
 		memo, hasMemo := v.getChunkMemo(nid)
@@ -457,8 +464,9 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		return
 	}
 	isPortal := v.isPortalNode(id)
+	isPromoted := v.isTransitionPromoted(id)
 	prevMemo, hasMemo := v.getChunkMemo(id)
-	if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 && !isPortal {
+	if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 && !isPortal && !isPromoted {
 		if hasMemo && prevMemo.count == 0 && prevMemo.zOrder != hiddenMemoZ && prevMemo.layer == parentLayer && prevMemo.ox == ox && prevMemo.oy == oy {
 			return
 		}
@@ -474,7 +482,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	cx := ox + n.rect[0]
 	cy := oy + n.rect[1]
 	layerParent := parentLayer
-	if isPortal {
+	if isPortal || isPromoted {
 		layerParent = 0
 		cx, cy = v.nodeWorldOrigin(id)
 	}
@@ -488,7 +496,8 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	if needsLayer {
 		hasClip := (n.coldLayer != 0 && v.coldLayers[n.coldLayer].clip != ClipNone) ||
 			n.layoutFlags&layoutFlagScroll != 0 ||
-			v.nodeHasAnchor(n)
+			v.nodeHasAnchor(n) ||
+			v.transitionUsesClip(n)
 		hasOuterShadow := n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 &&
 			v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx].shadow.Blur > 0 &&
 			!v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx].shadow.Inset

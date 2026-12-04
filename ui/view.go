@@ -160,6 +160,15 @@ type View struct {
 	freeLayerLinks        []uint32
 	coldTransforms3D      []coldTransform3D
 	freeTransforms3D      []uint32
+	coldTransitions       []coldTransition
+	freeTransitions       []uint32
+	transitionNodes       []NodeID
+	activeTransitionNodes []NodeID
+	sharedSlots           []sharedElementSlot
+	freeSharedSlots       []uint32
+	sharedMap             map[uint64]uint32
+	sharedPending         []uint64
+	frameSeq              uint64
 	coldTexts             []coldText
 	freeTexts             []uint32
 	textStyles            []textStyleEntry
@@ -418,6 +427,8 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldLayers:         make([]coldLayer, 1, 16),
 		coldLayerLinks:     make([]coldLayerLinks, 1, 8),
 		coldTransforms3D:   make([]coldTransform3D, 1, 4),
+		coldTransitions:    make([]coldTransition, 1, 8),
+		sharedSlots:        make([]sharedElementSlot, 1, 8),
 		coldTexts:          make([]coldText, 1, 16),
 		textStyles:         make([]textStyleEntry, 1, 16),
 		textStyleIndex:     make(map[textStyleEntry]uint32, 16),
@@ -507,6 +518,13 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.hoverChain = v.hoverChain[:0]
 	v.pressedChain = v.pressedChain[:0]
 	v.activeStateLookNodes = v.activeStateLookNodes[:0]
+	v.transitionNodes = v.transitionNodes[:0]
+	v.activeTransitionNodes = v.activeTransitionNodes[:0]
+	v.sharedPending = v.sharedPending[:0]
+	clear(v.sharedMap)
+	clear(v.sharedSlots)
+	v.sharedSlots = v.sharedSlots[:1]
+	v.freeSharedSlots = v.freeSharedSlots[:0]
 	v.layoutHoverChain = v.layoutHoverChain[:0]
 	v.focusedNode = 0
 	v.focusVisible = false

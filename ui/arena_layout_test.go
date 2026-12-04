@@ -51,6 +51,7 @@ func TestArenaSlabsZeroGCPointers(t *testing.T) {
 		{"colorBindingRes", reflect.TypeOf(colorBindingRes{})},
 		{"coldLayer", reflect.TypeOf(coldLayer{})},
 		{"coldTransform3D", reflect.TypeOf(coldTransform3D{})},
+		{"coldTransition", reflect.TypeOf(coldTransition{})},
 		{"coldLayerLinks", reflect.TypeOf(coldLayerLinks{})},
 		{"chunkCommitMemo", reflect.TypeOf(chunkCommitMemo{})},
 	}

@@ -12,6 +12,7 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 	if v == nil || v.detached.Load() || v.rootFn == nil {
 		return
 	}
+	v.frameSeq++
 	clear(v.ctx.colorScratch)
 	clear(v.ctx.floatScratch)
 	v.ctx.colorScratch = v.ctx.colorScratch[:0]
@@ -255,6 +256,9 @@ func (v *View) onLayout(s *engine.Surface, dirty input.DirtyScope) {
 			v.flushTextLeaves()
 			v.layoutAll()
 		}
+	}
+	if len(v.transitionNodes) > 0 || len(v.sharedPending) > 0 {
+		v.syncLayoutTransitions()
 	}
 }
 
