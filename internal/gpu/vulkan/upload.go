@@ -172,50 +172,33 @@ func (s *vkUploadStore) syncBindlessAtlas(slot int, kind scene.AtlasKind) vkDesc
 		return 0
 	}
 	for p := range 64 {
-		vw := s.atlasViewReady(kind, atlas.PageID(p))
-		if vw == 0 {
-			vw = s.whiteTex.view
-		}
-		s.bindlessWantViews[p] = vw
+		s.bindlessWantViews[p] = s.atlasView(kind, atlas.PageID(p))
 		s.bindlessWantSamplers[p] = s.d.samplerLinear
 	}
 	return s.syncBindlessSet(slot, bucket)
 }
 
 // syncBindlessImages populates all live image slots (< 64) in the bindless image
-// descriptor set while preserving samplers already locked by earlier draws in
-// this frame. Returns 0 if wantSamplers conflicts with an earlier draw's sampler
-// on the same image ID so the caller can fall back to per-image descriptors.
-func (s *vkUploadStore) syncBindlessImages(slot int, wantSamplers *[64]vkSampler) vkDescriptorSet {
+// descriptor set from s.bindlessImgScratch while preserving samplers already
+// locked by earlier draws in this frame. Returns 0 on sampler conflict so the
+// caller can fall back to per-image descriptors.
+func (s *vkUploadStore) syncBindlessImages(slot int) vkDescriptorSet {
 	const bucket = 2
 	if s.bindlessSets[slot][bucket] == 0 {
 		return 0
 	}
 	for id := range 64 {
-		want := wantSamplers[id]
+		want := s.bindlessImgScratch[id]
 		if want != 0 && s.bindlessImgLocked[id] != 0 && s.bindlessImgLocked[id] != want {
 			return 0
 		}
 	}
 	for id := range 64 {
-		vw := s.imageViewReady(uint16(id))
-		if vw == 0 {
-			vw = s.whiteTex.view
+		s.bindlessWantViews[id] = s.imageView(uint16(id))
+		if want := s.bindlessImgScratch[id]; want != 0 {
+			s.bindlessImgLocked[id] = want
 		}
-		sp := s.bindlessImgLocked[id]
-		if wantSamplers[id] != 0 {
-			sp = wantSamplers[id]
-		}
-		if sp == 0 {
-			sp = s.d.samplerLinear
-		}
-		s.bindlessWantViews[id] = vw
-		s.bindlessWantSamplers[id] = sp
-	}
-	for id := range 64 {
-		if wantSamplers[id] != 0 {
-			s.bindlessImgLocked[id] = wantSamplers[id]
-		}
+		s.bindlessWantSamplers[id] = s.bindlessImgLocked[id]
 	}
 	return s.syncBindlessSet(slot, bucket)
 }
@@ -789,13 +772,6 @@ func (s *vkUploadStore) sweepEvictedImages(cache *gpu.ImageCache) {
 }
 
 func (s *vkUploadStore) imageView(idKey uint16) vkImageView {
-	if cur := s.images[idKey]; cur != nil && cur.img != 0 {
-		return cur.view
-	}
-	return 0
-}
-
-func (s *vkUploadStore) imageViewReady(idKey uint16) vkImageView {
 	if cur := s.images[idKey]; cur != nil && cur.img != 0 && cur.layout == vkImageLayoutShaderReadOnlyOptimal {
 		return cur.view
 	}
@@ -803,13 +779,6 @@ func (s *vkUploadStore) imageViewReady(idKey uint16) vkImageView {
 }
 
 func (s *vkUploadStore) atlasView(kind scene.AtlasKind, page atlas.PageID) vkImageView {
-	if int(kind) < len(s.atlasPages) && int(page) < maxTrackedAtlasPages {
-		return s.atlasPages[kind][page].view
-	}
-	return 0
-}
-
-func (s *vkUploadStore) atlasViewReady(kind scene.AtlasKind, page atlas.PageID) vkImageView {
 	if int(kind) < len(s.atlasPages) && int(page) < maxTrackedAtlasPages {
 		ap := &s.atlasPages[kind][page]
 		if ap.img != 0 && ap.layout == vkImageLayoutShaderReadOnlyOptimal {

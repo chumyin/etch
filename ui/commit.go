@@ -40,6 +40,7 @@ func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
 	if len(v.scrollOffsetNodes) > 0 {
 		v.dispatchScrollOffsetHooks()
 	}
+	v.syncPaintOrdersIfNeeded()
 	return reclaimedTrans
 }
 
@@ -123,18 +124,21 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 	v.fullLayoutNeeded = false
 	v.dirtyCommitNodes = v.dirtyCommitNodes[:0]
 	v.dirtyCommitOverflow = false
+	fullPaintDFS := false
 	if v.surf != nil {
 		if idx := v.surf.Hit(); idx != nil && idx.Len() == 0 {
 			v.hitRegionOrder = 0
 			v.hitOrderFullDFS = true
 		}
 		if sc := v.surf.Scene(); sc != nil && sc.Slab().Stats().LiveChunks == 0 {
-			v.paintOrderFullDFS = true
+			fullPaintDFS = true
 		}
 	}
 	v.commitSubtree(v.rootNode, 0, 0, 0, commitScrollCtx{})
 	v.hitOrderFullDFS = false
-	v.paintOrderFullDFS = false
+	if fullPaintDFS && v.surf != nil && v.surf.Scene() != nil {
+		v.lastPaintAllocSeq = v.surf.Scene().Slab().AllocSeq()
+	}
 	v.finishCommitFrame(dirty)
 }
 
@@ -146,9 +150,7 @@ func (v *View) finishCommitFrame(dirty input.DirtyScope) {
 		v.syncHitRegionOrders()
 	}
 	v.syncWindowedTexts(true)
-	if v.paintOrderDirty {
-		v.syncPaintOrders()
-	}
+	v.syncPaintOrdersIfNeeded()
 	if v.liveRtAnchors > 0 && dirty&input.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch {
 		v.refreshAnchorsOnMotion()
 	}
@@ -898,9 +900,6 @@ func (v *View) syncSingleChunk(owner NodeID, layer scene.LayerID, zOrder int32) 
 	}
 	if n.chunk == 0 {
 		n.chunk = sc.AllocChunk(layer, zOrder, v.primBuf)
-		if !v.paintOrderFullDFS {
-			v.paintOrderDirty = true
-		}
 		return
 	}
 	sc.SetChunkLayer(n.chunk, layer, zOrder)

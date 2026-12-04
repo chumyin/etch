@@ -475,18 +475,24 @@ func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 	return true
 }
 
+// AllocSeq returns the monotonically increasing chunk allocation sequence.
+func (s *Slab) AllocSeq() uint64 { return s.allocSeq }
+
+type layerOrderState struct {
+	order    uint64
+	maxClean uint64
+}
+
 // ChunkOrderSync tracks per-layer tie-break paint sequences during a tree-order
 // walk, marking a chunk dirty for incremental damage only when a clean chunk
 // crosses an earlier clean chunk on the same layer.
 type ChunkOrderSync struct {
-	order    []uint64
-	maxClean []uint64
+	layers []layerOrderState
 }
 
 // Reset clears per-layer counters while retaining backing storage for reuse.
 func (s *ChunkOrderSync) Reset() {
-	clear(s.order)
-	clear(s.maxClean)
+	clear(s.layers)
 }
 
 // Visit assigns the next tree-order paint sequence to id on its owning layer.
@@ -494,48 +500,37 @@ func (s *ChunkOrderSync) Visit(sc *Scene, id ChunkID) {
 	if sc == nil || !id.Valid() {
 		return
 	}
-	sc.slab.syncChunkOrder(id, &s.order, &s.maxClean)
+	sc.slab.syncChunkOrder(id, &s.layers)
 }
 
-func (s *Slab) syncChunkOrder(id ChunkID, orderByLayer, maxCleanByLayer *[]uint64) {
+func (s *Slab) syncChunkOrder(id ChunkID, layers *[]layerOrderState) {
 	sl := s.slotFor(id)
 	if sl == nil {
 		return
 	}
 	lid := int(sl.layer)
-	if lid >= len(*orderByLayer) {
+	if lid >= len(*layers) {
 		need := lid + 1
-		if need <= cap(*orderByLayer) {
-			oldLen := len(*orderByLayer)
-			*orderByLayer = (*orderByLayer)[:need]
-			clear((*orderByLayer)[oldLen:])
+		if need <= cap(*layers) {
+			oldLen := len(*layers)
+			*layers = (*layers)[:need]
+			clear((*layers)[oldLen:])
 		} else {
-			grown := make([]uint64, need, max(cap(*orderByLayer)*2, need))
-			copy(grown, *orderByLayer)
-			*orderByLayer = grown
+			grown := make([]layerOrderState, need, max(cap(*layers)*2, need))
+			copy(grown, *layers)
+			*layers = grown
 		}
 	}
-	if lid >= len(*maxCleanByLayer) {
-		need := lid + 1
-		if need <= cap(*maxCleanByLayer) {
-			oldLen := len(*maxCleanByLayer)
-			*maxCleanByLayer = (*maxCleanByLayer)[:need]
-			clear((*maxCleanByLayer)[oldLen:])
-		} else {
-			grown := make([]uint64, need, max(cap(*maxCleanByLayer)*2, need))
-			copy(grown, *maxCleanByLayer)
-			*maxCleanByLayer = grown
-		}
-	}
-	(*orderByLayer)[lid]++
-	nextSeq := (*orderByLayer)[lid]
+	st := &(*layers)[lid]
+	st.order++
+	nextSeq := st.order
 	oldSeq := sl.allocSeq
 	crossed := false
 	if !sl.isDirty() {
-		if oldSeq < (*maxCleanByLayer)[lid] {
+		if oldSeq < st.maxClean {
 			crossed = true
 		} else {
-			(*maxCleanByLayer)[lid] = oldSeq
+			st.maxClean = oldSeq
 		}
 	}
 	if oldSeq == nextSeq && !crossed {

@@ -211,30 +211,31 @@ func (v *View) restoreUnhiddenResources(id NodeID) {
 	}
 }
 
-func (v *View) syncPaintOrders() {
-	v.paintOrderDirty = false
+func (v *View) syncPaintOrdersIfNeeded() {
 	if v.surf == nil || v.rootNode == 0 {
+		v.paintOrderDirty = false
 		return
 	}
 	sc := v.surf.Scene()
-	if sc == nil || sc.Slab().Stats().LiveChunks <= 1 {
+	if sc == nil {
+		v.paintOrderDirty = false
 		return
 	}
-	v.paintOrderSync.Reset()
-	v.syncPaintOrderSubtree(v.rootNode, sc)
+	if !v.paintOrderDirty && sc.Slab().AllocSeq() == v.lastPaintAllocSeq {
+		return
+	}
+	v.paintOrderDirty = false
+	if sc.Slab().Stats().LiveChunks > 1 {
+		v.paintOrderSync.Reset()
+		v.syncPaintOrderSubtree(v.rootNode, sc)
+	}
+	v.lastPaintAllocSeq = sc.Slab().AllocSeq()
 }
 
 func (v *View) syncPaintOrderSubtree(id NodeID, sc *scene.Scene) {
 	n := &v.nodes[id]
 	if !n.isAlive() || !n.isVisible() {
 		return
-	}
-	if n.coldPaint != 0 {
-		if shIdx := v.coldPaints[n.coldPaint].shadowIdx; shIdx != 0 {
-			if shChunk := v.coldShadows[shIdx].shadowChunk; shChunk.Valid() {
-				v.paintOrderSync.Visit(sc, shChunk)
-			}
-		}
 	}
 	if n.chunk.Valid() {
 		v.paintOrderSync.Visit(sc, n.chunk)

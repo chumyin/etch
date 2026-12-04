@@ -694,7 +694,7 @@ func (r *Renderer) encodeBatches(
 							r.store.bindlessImgScratch[kb.AtlasPage] = sp
 						}
 						if !conflict {
-							ds = r.store.syncBindlessImages(r.curSlot, &r.store.bindlessImgScratch)
+							ds = r.store.syncBindlessImages(r.curSlot)
 						}
 					}
 					if ds != 0 {

@@ -509,7 +509,7 @@ func (r *Renderer) encodeIndirectGroups(
 						}
 						r.store.bindlessImgScratch[page] = sp
 					}
-					texDS = r.store.syncBindlessImages(slotIdx, &r.store.bindlessImgScratch)
+					texDS = r.store.syncBindlessImages(slotIdx)
 				} else {
 					texDS = r.store.syncBindlessAtlas(slotIdx, g.AtlasKind)
 				}
