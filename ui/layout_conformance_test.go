@@ -7,6 +7,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
@@ -16,7 +17,7 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 			scrollSt := ui.NewScrollState()
 			badgeText := ui.NewState("Live")
 
-			tv, err := ui.NewTestView(func(c *ui.Ctx) {
+			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				tgt := c.KeyStrID("anchorTgt")
 				isFold := folded.Get(c)
 
@@ -79,7 +80,7 @@ func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
 					ui.AnchorBox(c).Size(ui.Px(60), ui.Px(22)).Bg(ui.Hex(0x2a3344)).
 						AnchorTo(tgt, ui.AnchorOpts{Side: ui.AnchorBottom, Align: ui.AnchorEnd, Offset: 4, Margin: 4})
 				})
-			}, ui.TestViewOptions{Width: 320, Height: 240, Scale: 1.5, Backend: bk})
+			}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1.5, Backend: bk})
 			if err != nil {
 				if bk == "software" {
 					t.Fatalf("NewTestView(software): %v", err)

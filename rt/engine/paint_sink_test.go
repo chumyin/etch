@@ -1,4 +1,4 @@
-package engine
+package engine_test
 
 import (
 	"math"
@@ -9,19 +9,21 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/content"
+	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/enginetest"
 )
 
 func TestCanvasSinkDrawsAndOverlays(t *testing.T) {
-	var canvas *Canvas
-	var sink CanvasSink
+	var canvas *engine.Canvas
+	var sink engine.CanvasSink
 	var painter paint.Painter
 
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:  96,
 		Height: 96,
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, _ content.DirtyScope) {
-				canvas = NewCanvas(s, 0, 0)
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, _ content.DirtyScope) {
+				canvas = engine.NewCanvas(s, 0, 0)
 				lay := s.Runtime().Text.Layout(text.Params{
 					Text:  "Hi",
 					Style: text.Style{Size: 14},
@@ -66,8 +68,8 @@ func TestCanvasSinkDrawsAndOverlays(t *testing.T) {
 	if !h.StepFrame(0) {
 		t.Fatal("frame did not execute")
 	}
-	if canvas == nil || !canvas.chunk.Valid() || !canvas.overID.Valid() {
-		t.Fatalf("expected valid base and overlay chunks on Canvas, chunk=%v over=%v", canvas.chunk, canvas.overID)
+	if canvas == nil || !engine.CanvasBaseChunkForTest(canvas).Valid() || !engine.CanvasOverChunkForTest(canvas).Valid() {
+		t.Fatalf("expected valid base and overlay chunks on Canvas, chunk=%v over=%v", engine.CanvasBaseChunkForTest(canvas), engine.CanvasOverChunkForTest(canvas))
 	}
 	_, _, pix := h.Readback()
 	if len(pix) == 0 {
@@ -89,20 +91,20 @@ func TestCanvasSinkDrawsAndOverlays(t *testing.T) {
 		t.Fatalf("expected Canvas.SetLayer to migrate sub-chunks to layer %d, got %v", newLayer, sp)
 	}
 	canvas.Clear()
-	if canvas.chunk.Valid() || canvas.overID.Valid() || !sub.Valid() {
+	if engine.CanvasBaseChunkForTest(canvas).Valid() || engine.CanvasOverChunkForTest(canvas).Valid() || !sub.Valid() {
 		t.Fatal("expected Clear() to release base and overlay chunks while preserving sub-chunks")
 	}
 	canvas.Free()
 }
 
 func TestCanvasSinkImageAndClipCull(t *testing.T) {
-	h, err := NewHarness(HarnessOptions{Width: 48, Height: 48})
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 48, Height: 48})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}
 	defer h.Close()
 
-	canvas := NewCanvas(h.Surface, 0, 0)
+	canvas := engine.NewCanvas(h.Surface, 0, 0)
 	defer canvas.Free()
 
 	imgPix := make([]byte, 4*4*4)
@@ -114,7 +116,7 @@ func TestCanvasSinkImageAndClipCull(t *testing.T) {
 		t.Fatal("PinImage failed")
 	}
 
-	var sink CanvasSink
+	var sink engine.CanvasSink
 	var p paint.Painter
 	sink.Reset(canvas, false)
 	p.Reset(&sink)
@@ -124,30 +126,30 @@ func TestCanvasSinkImageAndClipCull(t *testing.T) {
 	p.FillRect(geom.RectF{X: 30, Y: 30, W: 10, H: 10}, paint.Hex(0xFF0000))
 	p.PopClip()
 
-	if len(canvas.prims) != 1 {
-		t.Fatalf("expected 1 primitive (second culled by clip), got %d", len(canvas.prims))
+	if engine.CanvasPrimCountForTest(canvas) != 1 {
+		t.Fatalf("expected 1 primitive (second culled by clip), got %d", engine.CanvasPrimCountForTest(canvas))
 	}
 	canvas.CommitBase()
-	if !canvas.chunk.Valid() {
+	if !engine.CanvasBaseChunkForTest(canvas).Valid() {
 		t.Fatal("expected valid chunk after Image CommitBase")
 	}
 }
 
 func BenchmarkCanvasSinkZeroAlloc(b *testing.B) {
-	h, err := NewHarness(HarnessOptions{Width: 256, Height: 256})
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 256, Height: 256})
 	if err != nil {
 		b.Fatalf("NewHarness: %v", err)
 	}
 	defer h.Close()
 
-	canvas := NewCanvas(h.Surface, 0, 0)
+	canvas := engine.NewCanvas(h.Surface, 0, 0)
 	defer canvas.Free()
 
 	var pb paint.PathBuilder
 	pb.RoundedRect(0, 0, 80, 40, [4]float32{6, 6, 6, 6})
 	cmds := pb.Commands()
 
-	var sink CanvasSink
+	var sink engine.CanvasSink
 	var p paint.Painter
 	rect := geom.RectF{X: 0, Y: 0, W: 120, H: 60}
 	col := paint.Hex(0x3B82F6)

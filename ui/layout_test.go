@@ -7,9 +7,10 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
-func hasNonBlackPixelInRect(tv *ui.TestView, x0, y0, w, h int) bool {
+func hasNonBlackPixelInRect(tv *uitest.TestView, x0, y0, w, h int) bool {
 	imgW, imgH, rgba := tv.Readback()
 	x1 := min(x0+w, imgW)
 	y1 := min(y0+h, imgH)
@@ -29,7 +30,7 @@ func TestLayoutJustifyWrapAlignSelfAndVisibilityRender(t *testing.T) {
 	green := ui.RGBA(0, 1, 0, 1)
 	blue := ui.RGBA(0, 0, 1, 1)
 
-	tv := mustTestView(t, 200, 160, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tv := mustTestView(t, 200, 160, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(200), ui.Px(160)).Bg(ui.RGBA(0, 0, 0, 1)).Body(func() {
 			// Justify SpaceBetween: 20px box at x=0, 20px box at x=180.
 			ui.Row(c).Size(ui.Px(200), ui.Px(20)).Justify(ui.AlignSpaceBetween).Body(func() {
@@ -104,7 +105,7 @@ func TestLayoutJustifyWrapAlignSelfAndVisibilityRender(t *testing.T) {
 
 func TestLayoutBorderedTextAndTextOptsAndLiveRTL(t *testing.T) {
 	txt := ui.NewState("Hello brave new wrapping world for truncation test")
-	tv := mustTestView(t, 240, 120, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tv := mustTestView(t, 240, 120, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(240), ui.Px(120)).Bg(ui.RGBA(0, 0, 0, 1)).Body(func() {
 			// Padded + bordered text: white glyphs must sit strictly inside border+pad [x>=16, y>=16]
 			ui.Text(c, "Hi", text.Style{Size: 16}).

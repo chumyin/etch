@@ -8,6 +8,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/transfer"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 type confTextClient struct {
@@ -61,7 +62,7 @@ func TestL23VirtualClockZeroLagConformance(t *testing.T) {
 	dismissed := 0
 	var fieldKey ui.NodeKey
 
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Gap(8).Pad(ui.PadAll(8)).Body(func() {
 			fieldKey = c.KeyStrID("imeField")
 			ui.Box(c.KeyStr("imeField")).Size(ui.Px(180), ui.Px(28)).
@@ -102,7 +103,7 @@ func TestL23VirtualClockZeroLagConformance(t *testing.T) {
 				})
 			}
 		})
-	}, ui.TestViewOptions{Width: 320, Height: 220, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 320, Height: 220, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -151,7 +152,7 @@ func TestL23InteractiveChurn10K(t *testing.T) {
 	const N = 10000
 	mounted := ui.NewState(true)
 
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			if mounted.Get(c) {
 				for i := range N {
@@ -171,7 +172,7 @@ func TestL23InteractiveChurn10K(t *testing.T) {
 				}
 			}
 		})
-	}, ui.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -236,7 +237,7 @@ func TestL23InteractiveChurn10K(t *testing.T) {
 func BenchmarkHoverSweep100Nodes(b *testing.B) {
 	builds, layouts := 0, 0
 	var hovers int
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		ui.Row(c).Size(ui.Fill, ui.Fill).OnLayout(func(_, _ geom.RectF) {
 			layouts++
@@ -247,7 +248,7 @@ func BenchmarkHoverSweep100Nodes(b *testing.B) {
 					OnHover(func(bool) { hovers++ })
 			}
 		})
-	}, ui.TestViewOptions{Width: 1000, Height: 100, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 1000, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}
@@ -278,7 +279,7 @@ func BenchmarkHoverSweep100Nodes(b *testing.B) {
 func BenchmarkWheelScroll3000Rows(b *testing.B) {
 	builds, layouts := 0, 0
 	sc := ui.NewScrollState()
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).
 			ScrollState(sc, ui.ScrollOpts{Axes: ui.ScrollVertical}).
@@ -288,7 +289,7 @@ func BenchmarkWheelScroll3000Rows(b *testing.B) {
 					ui.Box(c.KeyInt(i)).Size(ui.Px(300), ui.Px(20))
 				}
 			})
-	}, ui.TestViewOptions{Width: 300, Height: 600, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 300, Height: 600, Scale: 1, Backend: "software"})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}
@@ -341,14 +342,14 @@ func buildNestedBubbleChain(c *ui.Ctx, depth int, hits *int) {
 func BenchmarkInputBubbleDepth10(b *testing.B) {
 	builds, layouts := 0, 0
 	hits := 0
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		ui.Box(c.KeyStr("root")).Size(ui.Fill, ui.Fill).
 			OnLayout(func(_, _ geom.RectF) { layouts++ }).
 			Body(func() {
 				buildNestedBubbleChain(c, 9, &hits)
 			})
-	}, ui.TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}
@@ -424,7 +425,7 @@ func BenchmarkDragMove120Hz(b *testing.B) {
 	builds, layouts := 0, 0
 	overs := 0
 	payloadData := transfer.New(transfer.NewItem(transfer.Bytes(transfer.Text, []byte("drag"))))
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		ui.Row(c).Size(ui.Fill, ui.Fill).OnLayout(func(_, _ geom.RectF) { layouts++ }).Body(func() {
 			ui.Box(c.KeyStr("src")).Size(ui.Px(80), ui.Px(80)).DragSource(ui.DragSource{
@@ -439,7 +440,7 @@ func BenchmarkDragMove120Hz(b *testing.B) {
 				OnDrop:        func(*ui.DragEvent) bool { return true },
 			})
 		})
-	}, ui.TestViewOptions{Width: 320, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 320, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 func TestStickyTopBottomLeftGPUAndDPISnapping(t *testing.T) {
@@ -13,7 +14,7 @@ func TestStickyTopBottomLeftGPUAndDPISnapping(t *testing.T) {
 	blue := ui.RGBA(0, 0, 1, 1)
 
 	st := ui.NewScrollState()
-	tv := mustTestView(t, 120, 100, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tv := mustTestView(t, 120, 100, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(120), ui.Px(100)).Bg(ui.RGBA(0, 0, 0, 1)).ScrollState(st, ui.ScrollOpts{
 			Axes: ui.ScrollVertical,
 		}).Body(func() {
@@ -59,7 +60,7 @@ func TestStickyTopBottomLeftGPUAndDPISnapping(t *testing.T) {
 
 	// Horizontal StickyLeft(0) test inside horizontal Scroll.
 	stH := ui.NewScrollState()
-	tvH := mustTestView(t, 100, 40, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tvH := mustTestView(t, 100, 40, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Row(c).Size(ui.Px(100), ui.Px(40)).ScrollState(stH, ui.ScrollOpts{
 			Axes: ui.ScrollHorizontal,
 		}).Body(func() {
@@ -78,7 +79,7 @@ func TestStickyTopBottomLeftGPUAndDPISnapping(t *testing.T) {
 
 	// Fractional DPI accumulated-edge snapping: 3 touching Flex(1) red cards across 100dp on green bg -> ZERO seams.
 	for _, sc := range []float64{1.25, 1.5, 2.0} {
-		tvDPI := mustTestView(t, 100, 40, ui.TestViewOptions{Scale: sc}, func(c *ui.Ctx) {
+		tvDPI := mustTestView(t, 100, 40, uitest.TestViewOptions{Scale: sc}, func(c *ui.Ctx) {
 			ui.Row(c).Size(ui.Px(100), ui.Px(40)).Bg(green).Body(func() {
 				ui.Box(c).W(ui.Flex(1)).H(ui.Px(40)).Bg(red)
 				ui.Box(c).W(ui.Flex(1)).H(ui.Px(40)).Bg(red)

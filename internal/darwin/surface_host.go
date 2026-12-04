@@ -9,7 +9,6 @@ import (
 	"github.com/ebitengine/purego"
 
 	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/rt/pacing"
 )
 
 var (
@@ -186,7 +185,7 @@ func (s *surface) RequestFrame(urgency platform.FrameUrgency) {
 	if s.w == nil || s.w.closed {
 		return
 	}
-	if pacing.Uncapped {
+	if platform.PacingUncapped {
 		s.frameSoon()
 		return
 	}
@@ -531,7 +530,7 @@ func (s *surface) handleTimerTick() {
 	s.timing = false
 	// Uncapped, the content may leave the frame to draw
 	// once the renderer can (frameSoon).
-	s.frameNow(pacing.Uncapped)
+	s.frameNow(platform.PacingUncapped)
 }
 
 func (s *surface) handleResize() {

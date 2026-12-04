@@ -15,7 +15,7 @@ const modulePrefix = "github.com/ekesti/etch/"
 
 func TestSemanticTierImportDAG(t *testing.T) {
 	fset := token.NewFileSet()
-	for _, tier := range []string{"gfx", "rt", "ui"} {
+	for _, tier := range []string{"gfx", "rt", "ui", "internal"} {
 		err := filepath.WalkDir(tier, func(p string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				if d == nil && tier == "ui" {
@@ -56,8 +56,7 @@ func TestSemanticTierImportDAG(t *testing.T) {
 				if tier == "gfx" {
 					if relImp == "rt" || strings.HasPrefix(relImp, "rt/") ||
 						relImp == "ui" || strings.HasPrefix(relImp, "ui/") ||
-						isOSBackendImport(relImp) ||
-						strings.HasPrefix(relImp, "internal/gpu/") {
+						relImp == "internal" || strings.HasPrefix(relImp, "internal/") {
 						t.Errorf("%s (%s): gfx tier must not import %s", p, relPkg, impPath)
 					}
 				}
@@ -67,11 +66,22 @@ func TestSemanticTierImportDAG(t *testing.T) {
 						isOSBackendImport(relImp) {
 						t.Errorf("%s (%s): rt tier must not import %s", p, relPkg, impPath)
 					}
+					if relPkg != "rt/enginetest" && (relImp == "internal/fake" || strings.HasPrefix(relImp, "internal/fake/")) {
+						t.Errorf("%s (%s): production rt package must not import %s", p, relPkg, impPath)
+					}
 				}
 
-				if tier == "ui" {
-					if relImp == "internal" || strings.HasPrefix(relImp, "internal/") {
+				if relPkg == "ui" {
+					if relImp == "internal" || strings.HasPrefix(relImp, "internal/") ||
+						relImp == "rt/enginetest" || strings.HasPrefix(relImp, "rt/enginetest/") {
 						t.Errorf("%s (%s): ui tier must not import %s", p, relPkg, impPath)
+					}
+				}
+
+				if tier == "internal" && isOSBackendImport(relPkg) {
+					if relImp == "rt" || strings.HasPrefix(relImp, "rt/") ||
+						relImp == "ui" || strings.HasPrefix(relImp, "ui/") {
+						t.Errorf("%s (%s): OS backend must not import %s", p, relPkg, impPath)
 					}
 				}
 			}

@@ -3,11 +3,15 @@ package gpu
 import (
 	"errors"
 	"image"
+	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
 )
+
+var driverMonoOrigin = time.Now()
+
+func driverMonoNowNS() int64 { return time.Since(driverMonoOrigin).Nanoseconds() }
 
 // RendererFactory recreates a Renderer for device-loss recovery after ErrDeviceLost.
 type RendererFactory func(width, height int, scale float32) (Renderer, error)
@@ -113,12 +117,12 @@ func (d *SurfaceDriver) FrameWithTiming(viewport image.Rectangle, scale float32,
 
 	var tCompile int64
 	if timing {
-		tCompile = platform.MonotonicNow().Nanoseconds()
+		tCompile = driverMonoNowNS()
 	}
 	plan := d.scene.Compile(viewport, scale, age)
 	var compileNS int64
 	if timing {
-		compileNS = max(platform.MonotonicNow().Nanoseconds()-tCompile, 0)
+		compileNS = max(driverMonoNowNS()-tCompile, 0)
 	}
 
 	stats, err := d.renderer.Render(plan, d.res)
@@ -135,11 +139,11 @@ func (d *SurfaceDriver) FrameWithTiming(viewport image.Rectangle, scale float32,
 				return stats, rerr
 			}
 			if timing {
-				tCompile = platform.MonotonicNow().Nanoseconds()
+				tCompile = driverMonoNowNS()
 			}
 			plan = d.scene.Compile(viewport, scale, 0)
 			if timing {
-				compileNS += max(platform.MonotonicNow().Nanoseconds()-tCompile, 0)
+				compileNS += max(driverMonoNowNS()-tCompile, 0)
 			}
 			stats, err = d.renderer.Render(plan, d.res)
 			stats.CompileNS += compileNS
@@ -163,11 +167,11 @@ func (d *SurfaceDriver) FrameWithTiming(viewport image.Rectangle, scale float32,
 				return stats, rerr
 			}
 			if timing {
-				tCompile = platform.MonotonicNow().Nanoseconds()
+				tCompile = driverMonoNowNS()
 			}
 			plan = d.scene.Compile(viewport, scale, 0)
 			if timing {
-				compileNS += max(platform.MonotonicNow().Nanoseconds()-tCompile, 0)
+				compileNS += max(driverMonoNowNS()-tCompile, 0)
 			}
 			stats, err = d.renderer.Render(plan, d.res)
 			stats.CompileNS += compileNS
@@ -185,9 +189,9 @@ func (d *SurfaceDriver) presentWithTiming(stats FrameStats, timing bool) (FrameS
 	if !timing {
 		return stats, d.renderer.Present()
 	}
-	t0 := platform.MonotonicNow().Nanoseconds()
+	t0 := driverMonoNowNS()
 	err := d.renderer.Present()
-	stats.PresentNS = max(platform.MonotonicNow().Nanoseconds()-t0, 0)
+	stats.PresentNS = max(driverMonoNowNS()-t0, 0)
 	return stats, err
 }
 

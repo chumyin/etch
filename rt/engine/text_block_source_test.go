@@ -1,4 +1,4 @@
-package engine
+package engine_test
 
 import (
 	"fmt"
@@ -11,6 +11,8 @@ import (
 	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/enginetest"
 )
 
 func buildLargeMultiParaText(targetBytes int) string {
@@ -27,21 +29,21 @@ func TestTextBlock1MColdOpenAndSourceEdit(t *testing.T) {
 	doc := buildLargeMultiParaText(1 << 20)
 	src := text.NewSource(doc)
 
-	var tb *TextBlock
+	var tb *engine.TextBlock
 	var fgParam, selParam scene.ParamID
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:   800,
 		Height:  600,
 		Backend: "software",
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				if dirty&content.DirtyTree == 0 {
 					return
 				}
 				sc := s.Scene()
 				fgParam, _ = sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.95, 0.95, 0.98, 1)})
 				selParam, _ = sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.25, 0.45, 0.9, 0.4)})
-				tb = NewTextBlock(s, TextBlockSpec{
+				tb = engine.NewTextBlock(s, engine.TextBlockSpec{
 					Layer:    0,
 					ZOrder:   1,
 					FgParam:  fgParam,
@@ -56,7 +58,7 @@ func TestTextBlock1MColdOpenAndSourceEdit(t *testing.T) {
 				})
 				tb.Sync()
 			},
-			OnCommit: func(s *Surface, dirty content.DirtyScope) {
+			OnCommit: func(s *engine.Surface, dirty content.DirtyScope) {
 				if dirty&(content.DirtyLayout|content.DirtyPaint) != 0 && tb != nil {
 					tb.Sync()
 				}
@@ -137,8 +139,8 @@ func TestTextBlock1MColdOpenAndSourceEdit(t *testing.T) {
 	// Foreground / selection / IME window mapping on DocLayout-backed TextBlock.
 	rStart, rEnd := src.ParagraphRuneRange(editPara)
 	tb.SetFgSpans([]text.ColorSpan{{Start: rStart, End: rEnd, InlineRGBA: scene.PackRGBA8(255, 180, 90, 255)}})
-	tb.SetBgSpans([]TextBgSpan{{Start: rStart, End: rStart + 10, InlineRGBA: scene.PackRGBA8(40, 80, 120, 180)}})
-	tb.SetDecorations([]TextDecorationSpan{{Start: rStart, End: rStart + 10, Kind: text.Underline}})
+	tb.SetBgSpans([]engine.TextBgSpan{{Start: rStart, End: rStart + 10, InlineRGBA: scene.PackRGBA8(40, 80, 120, 180)}})
+	tb.SetDecorations([]engine.TextDecorationSpan{{Start: rStart, End: rStart + 10, Kind: text.Underline}})
 	// Even a full-document Select All must only emit visible selection rects without shaping offscreen paragraphs.
 	shapedBeforeSel := dl.ShapedCount()
 	tb.SetSelection(0, src.RuneLen(), rStart+5, true)
@@ -147,7 +149,7 @@ func TestTextBlock1MColdOpenAndSourceEdit(t *testing.T) {
 	if dl.ShapedCount() != shapedBeforeSel {
 		t.Fatalf("selection/IME shaped offscreen paragraphs: %d -> %d", shapedBeforeSel, dl.ShapedCount())
 	}
-	tis := h.fake.TextInputState()
+	tis := h.TextInputState()
 	if !tis.Active || tis.Caret.H <= 0 {
 		t.Fatalf("expected active IME state, got %+v", tis)
 	}
@@ -179,15 +181,15 @@ func TestTextBlock1MColdOpenAndSourceEdit(t *testing.T) {
 
 func TestTextBlockAutoDocLayoutThresholdAndFallbackMaterialize(t *testing.T) {
 	largeDoc := buildLargeMultiParaText(24 * 1024)
-	h, err := NewHarness(HarnessOptions{Width: 400, Height: 300, Backend: "software"})
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 400, Height: 300, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}
 	defer h.Close()
 
-	tb := NewTextBlock(h.Surface, TextBlockSpec{
+	tb := engine.NewTextBlock(h.Surface, engine.TextBlockSpec{
 		Layer:      0,
-		ZOrder:   1,
+		ZOrder:     1,
 		InlineRGBA: scene.PackRGBA8(240, 240, 240, 255),
 		Params: text.Params{
 			Text:  largeDoc,
@@ -218,13 +220,13 @@ func TestTextBlockAutoDocLayoutThresholdAndFallbackMaterialize(t *testing.T) {
 
 func TestTextBlockSetTextPreservesDocLayout(t *testing.T) {
 	largeDoc := buildLargeMultiParaText(24 * 1024)
-	h, err := NewHarness(HarnessOptions{Width: 400, Height: 300, Backend: "software"})
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 400, Height: 300, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}
 	defer h.Close()
 
-	tb := NewTextBlock(h.Surface, TextBlockSpec{
+	tb := engine.NewTextBlock(h.Surface, engine.TextBlockSpec{
 		Layer:      0,
 		ZOrder:     1,
 		InlineRGBA: scene.PackRGBA8(240, 240, 240, 255),
@@ -271,13 +273,13 @@ func TestTextBlockSetText240LinesMidEdit(t *testing.T) {
 		}
 	}
 	orig := sb.String()
-	h, err := NewHarness(HarnessOptions{Width: 640, Height: 300, Backend: "software"})
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 640, Height: 300, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}
 	defer h.Close()
 
-	tb := NewTextBlock(h.Surface, TextBlockSpec{
+	tb := engine.NewTextBlock(h.Surface, engine.TextBlockSpec{
 		Layer:      0,
 		ZOrder:     1,
 		InlineRGBA: scene.PackRGBA8(248, 250, 252, 255),

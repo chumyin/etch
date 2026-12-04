@@ -10,9 +10,10 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
-func mustTestView(t *testing.T, w, h int, opts ui.TestViewOptions, root func(*ui.Ctx)) *ui.TestView {
+func mustTestView(t *testing.T, w, h int, opts uitest.TestViewOptions, root func(*ui.Ctx)) *uitest.TestView {
 	t.Helper()
 	if opts.Width == 0 {
 		opts.Width = w
@@ -26,7 +27,7 @@ func mustTestView(t *testing.T, w, h int, opts ui.TestViewOptions, root func(*ui
 	if opts.Backend == "" {
 		opts.Backend = "software"
 	}
-	tv, err := ui.NewTestView(root, opts)
+	tv, err := uitest.NewTestView(root, opts)
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -34,7 +35,7 @@ func mustTestView(t *testing.T, w, h int, opts ui.TestViewOptions, root func(*ui
 	return tv
 }
 
-func pxAt(tv *ui.TestView, x, y int) [4]byte {
+func pxAt(tv *uitest.TestView, x, y int) [4]byte {
 	w, h, rgba := tv.Readback()
 	if x < 0 || y < 0 || x >= w || y >= h || len(rgba) < (y*w+x)*4+4 {
 		return [4]byte{}
@@ -43,7 +44,7 @@ func pxAt(tv *ui.TestView, x, y int) [4]byte {
 	return [4]byte{rgba[i], rgba[i+1], rgba[i+2], rgba[i+3]}
 }
 
-func anyPixelChanged(tv *ui.TestView, x0, y0, x1, y1 int, bg [4]byte) bool {
+func anyPixelChanged(tv *uitest.TestView, x0, y0, x1, y1 int, bg [4]byte) bool {
 	w, h, rgba := tv.Readback()
 	x0 = max(x0, 0)
 	y0 = max(y0, 0)
@@ -68,7 +69,7 @@ func TestAuditStaticAndReactiveLayerTransforms(t *testing.T) {
 	zeroScale := ui.NewState(false)
 	use3D := ui.NewState(true)
 
-	tv := mustTestView(t, 120, 100, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tv := mustTestView(t, 120, 100, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
 			// 1. Static ScaleXY (distinguishes Y scale from X) + TranslateY.
 			ui.Box(c.KeyStr("static")).Pos(10, 10).Size(ui.Fixed(10), ui.Fixed(10)).
@@ -144,7 +145,7 @@ func TestAuditSettledSpringPersistsAcrossSiblingRebuild(t *testing.T) {
 	trigger := ui.NewState(false)
 	label := ui.NewState("before")
 
-	tv := mustTestView(t, 120, 60, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tv := mustTestView(t, 120, 60, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
 			target := float32(0)
 			if trigger.Get(c) {
@@ -186,7 +187,7 @@ func TestAuditConcurrentStateChurnAndABASafety(t *testing.T) {
 	sc := ui.NewState(float32(1))
 	txt := ui.NewState("init")
 
-	tv := mustTestView(t, 160, 80, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tv := mustTestView(t, 160, 80, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
 			if show.Get(c) {
 				ui.Box(c.KeyStr("a")).Pos(10, 10).Size(ui.Fixed(30), ui.Fixed(20)).
@@ -230,7 +231,7 @@ func TestAuditConcurrentStateChurnAndABASafety(t *testing.T) {
 
 func TestAuditReconcileKeysMixedKindsAndTextColorReset(t *testing.T) {
 	flip := ui.NewState(false)
-	tv := mustTestView(t, 160, 80, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tv := mustTestView(t, 160, 80, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Row(c).Size(ui.Fill, ui.Fill).PadAll(4).Gap(4).Bg(ui.Hex(0x101010)).Body(func() {
 			// Mixed kind under the same explicit key ("morph"): Box <-> Text.
 			if !flip.Get(c) {
@@ -278,7 +279,7 @@ func TestAuditNonComparableContextRootAndChildScopes(t *testing.T) {
 	condRead := ui.NewState(true)
 	condVal := ui.NewState(10)
 
-	tv := mustTestView(t, 120, 80, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tv := mustTestView(t, 120, 80, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		_ = rootTick.Get(c)
 		order = append(order, "root")
 		m := mult.Get(c)
@@ -344,7 +345,7 @@ func TestAuditColorCompositionFluentOrderAndBindings(t *testing.T) {
 	tSt := ui.NewState(float32(0.5))
 	aSt := ui.NewState(float32(1.0))
 
-	tv := mustTestView(t, 160, 80, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tv := mustTestView(t, 160, 80, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Box(c).Fill().Bg(ui.Hex(0x000000)).Body(func() {
 			// .Bg before .Squircle + .Border
 			ui.Box(c.KeyStr("sq")).Pos(4, 4).Size(ui.Fixed(30), ui.Fixed(30)).
@@ -384,7 +385,7 @@ func TestAuditShadowsLayersZOrderAndTextPaint(t *testing.T) {
 	layered := ui.NewState(true)
 	msg := ui.NewState("hi")
 
-	tv := mustTestView(t, 200, 120, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tv := mustTestView(t, 200, 120, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Box(c).Fill().Bg(ui.Hex(0x181820)).Body(func() {
 			// ZStack + explicit ZOrder sibling break.
 			ui.ZStack(c).Pos(8, 8).Size(ui.Fixed(40), ui.Fixed(40)).Body(func() {
@@ -453,7 +454,7 @@ func TestAuditLayoutBasicStyleFluentAndTestViewHelpers(t *testing.T) {
 	rm := true
 	card := ui.Style{}.Radius(6).Bg(ui.Hex(0x223344)).Merge(ui.Style{}.Bg(ui.Hex(0x336699)))
 
-	tv := mustTestView(t, 160, 80, ui.TestViewOptions{ReducedMotion: &rm}, func(c *ui.Ctx) {
+	tv := mustTestView(t, 160, 80, uitest.TestViewOptions{ReducedMotion: &rm}, func(c *ui.Ctx) {
 		// Scope wrapping Fill child inside Col, plus empty Hug container and MainAlign center.
 		ui.Col(c).Fill().Align(ui.AlignCenter, ui.AlignCenter).Bg(ui.Hex(0x111111)).Body(func() {
 			ui.Box(c).Size(ui.Hug, ui.Hug).PadAll(4).Bg(ui.Hex(0x444444))
@@ -484,7 +485,7 @@ func TestClippedOuterShadowTracksTransformAndOpacity(t *testing.T) {
 	clipped := ui.NewState(true)
 
 	builds := 0
-	tv := mustTestView(t, 240, 160, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tv := mustTestView(t, 240, 160, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		builds++
 		ui.Box(c).Fill().Bg(ui.Hex(0x10141c)).Body(func() {
 			box := ui.Box(c.KeyStr("card")).Pos(20, 20).Size(ui.Fixed(40), ui.Fixed(40)).

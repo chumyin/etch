@@ -10,6 +10,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 func TestScrollVisibleWindowCullsLongTextAndUpdatesOnScrollAndEdit(t *testing.T) {
@@ -26,7 +27,7 @@ func TestScrollVisibleWindowCullsLongTextAndUpdatesOnScrollAndEdit(t *testing.T)
 	doc := ui.NewState(b.String())
 	scrollSt := ui.NewScrollState()
 
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c.KeyStr("scroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 			ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 			Bg(ui.Hex(0x0A0F1C)).
@@ -34,7 +35,7 @@ func TestScrollVisibleWindowCullsLongTextAndUpdatesOnScrollAndEdit(t *testing.T)
 			Body(func() {
 				ui.TextState(c, doc, text.Style{Size: 16, LineHeight: 1.5}).Fg(ui.Hex(0xF8FAFC))
 			})
-	}, ui.TestViewOptions{Width: 640, Height: 300, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 640, Height: 300, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -112,14 +113,14 @@ func TestScrollVisibleWindowCullsLongTextAndUpdatesOnScrollAndEdit(t *testing.T)
 }
 
 func TestScrollDeferredTextSyncParity(t *testing.T) {
-	buildGridView := func(wideInit bool) (*ui.TestView, *ui.State[bool], *ui.ScrollState) {
+	buildGridView := func(wideInit bool) (*uitest.TestView, *ui.State[bool], *ui.ScrollState) {
 		wide := ui.NewState(wideInit)
 		scrollSt := ui.NewScrollState()
 		bodies := make([]string, 120)
 		for i := range bodies {
 			bodies[i] = fmt.Sprintf("Card %03d summary: mixed 中文排版 and English metrics force wrapping across reflow.", i+1)
 		}
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			gridW := float32(660)
 			cardW := float32(204)
 			if wide.Get(c) {
@@ -142,7 +143,7 @@ func TestScrollDeferredTextSyncParity(t *testing.T) {
 						}
 					})
 				})
-		}, ui.TestViewOptions{Width: 960, Height: 480, Scale: 1, Backend: "software"})
+		}, uitest.TestViewOptions{Width: 960, Height: 480, Scale: 1, Backend: "software"})
 		if err != nil {
 			t.Fatalf("NewTestView: %v", err)
 		}

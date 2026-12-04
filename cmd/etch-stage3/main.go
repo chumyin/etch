@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/probe"
 )
 
@@ -174,7 +174,7 @@ func resolveScenarios(arg string) ([]string, error) {
 }
 
 func runHeadless(cfg stage3Config) error {
-	backends := engine.AvailableBackends()
+	backends := enginetest.AvailableBackends()
 	if cfg.Backend != "" {
 		backends = []string{cfg.Backend}
 	}

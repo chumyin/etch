@@ -16,6 +16,7 @@ import (
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
@@ -65,7 +66,7 @@ func runHeadlessSmoke(pref string, frames int, ov probe.OverlayMode) error {
 		var tracks [100]motion.TrackID
 		var tb *engine.TextBlock
 
-		h, err := engine.NewHarness(engine.HarnessOptions{
+		h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 			Width:   800,
 			Height:  600,
 			Backend: bk,

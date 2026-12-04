@@ -5,11 +5,11 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/rt/engine"
-	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/probe"
 )
 
-// TestViewOptions configures an isolated virtual-clock L2 test/benchmark harness.
+// TestViewOptions configures an isolated virtual-clock L2 test/benchmark harness for white-box tests.
 type TestViewOptions struct {
 	Width         int
 	Height        int
@@ -21,42 +21,39 @@ type TestViewOptions struct {
 	ReducedMotion *bool
 }
 
-// TestView pairs a ui.View with a deterministic virtual-clock rt/engine.Harness.
+// TestView pairs a ui.View with a deterministic virtual-clock enginetest.Harness.
 type TestView struct {
 	View    *View
-	Harness *engine.Harness
+	Harness *enginetest.Harness
 	backend string
 	opts    TestViewOptions
 }
 
-// NewTestView constructs an isolated virtual-clock L2 TestView.
+// NewTestView constructs an isolated virtual-clock L2 TestView for package ui white-box tests.
 func NewTestView(root func(*Ctx), opts TestViewOptions) (*TestView, error) {
-	v := newViewCore(opts.Runtime, root, ViewOptions{
+	var h *enginetest.Harness
+	v, err := BindSurface(root, ViewOptions{
 		ReducedMotion: opts.ReducedMotion,
-	})
-	h, err := engine.NewHarness(engine.HarnessOptions{
-		Width:     opts.Width,
-		Height:    opts.Height,
-		Scale:     opts.Scale,
-		RefreshHz: opts.RefreshHz,
-		Backend:   opts.Backend,
-		Runtime:   opts.Runtime,
-		Probe:     opts.Probe,
-		Callbacks: v.surfaceCallbacks(),
+	}, func(cb engine.Callbacks) (*engine.Runtime, *engine.Surface, error) {
+		var herr error
+		h, herr = enginetest.NewHarness(enginetest.HarnessOptions{
+			Width:     opts.Width,
+			Height:    opts.Height,
+			Scale:     opts.Scale,
+			RefreshHz: opts.RefreshHz,
+			Backend:   opts.Backend,
+			Runtime:   opts.Runtime,
+			Probe:     opts.Probe,
+			Callbacks: cb,
+		})
+		if herr != nil {
+			return nil, nil, herr
+		}
+		return h.Runtime, h.Surface, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	v.rt = h.Runtime
-	v.surf = h.Surface
-	v.hitOwner = v.surf.AllocHitOwner()
-	if r := v.surf.Router(); r != nil {
-		r.SetPolicy(hit.RouterPolicy{NoAutoFocusClear: true})
-	}
-	if opts.ReducedMotion != nil && v.surf.Motion() != nil {
-		v.surf.Motion().SetReducedMotion(*opts.ReducedMotion)
-	}
-	v.surf.MarkDirty(geom.DirtyTree)
 	return &TestView{
 		View:    v,
 		Harness: h,
@@ -135,38 +132,5 @@ func (tv *TestView) AuditParity(maxDelta int) error {
 	fresh.View.surf.SetEnv(tv.View.surf.Env(), geom.EnvAll)
 	fresh.StepFrame(0)
 	_, _, want := fresh.Readback()
-	return engine.ComparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)
-}
-
-// AuditParity builds a fresh offscreen View from scratch with the same root, viewport,
-// scale, and backend, and verifies pixel parity against v's incremental frame.
-func (v *View) AuditParity(maxDelta int) error {
-	if v == nil || v.surf == nil {
-		return nil
-	}
-	w, hPx, got := v.surf.Capture()
-	sc := float64(v.surf.Scale())
-	if sc <= 0 {
-		sc = 1
-	}
-	dipW := float64(max(w, 1)) / sc
-	dipH := float64(max(hPx, 1)) / sc
-	bk := ""
-	if v.rt != nil {
-		bk = v.rt.Backend
-	}
-	freshRT := engine.NewRuntime(engine.RuntimeOptions{Backend: bk})
-	defer freshRT.Close()
-	freshView := NewView(freshRT, v.rootFn, v.opts)
-	defer freshView.Detach()
-	freshView.surf.AttachTarget(engine.SurfaceTarget{
-		InitialWidth:  dipW,
-		InitialHeight: dipH,
-		InitialScale:  float32(sc),
-		InitialEnv:    v.surf.Env(),
-	})
-	freshView.surf.MarkDirty(geom.DirtyTree)
-	freshView.surf.StepFrame(geom.SurfaceEvent{Timestamp: 16 * time.Millisecond})
-	_, _, want := freshView.surf.Capture()
 	return engine.ComparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)
 }

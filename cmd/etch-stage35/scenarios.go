@@ -12,6 +12,7 @@ import (
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 type headlessRunner struct {
@@ -129,7 +130,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 		bgRoot, bgPaper, bgRail := ui.Hex(0x0A0F1C), ui.Hex(0x111827), ui.Hex(0x0F172A)
 		fg, muted := ui.Hex(0xF1F5F9), ui.Hex(0x94A3B8)
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 				ui.Row(c.KeyStr("top")).Size(ui.Fill, ui.Px(46)).Bg(bgRail).
@@ -166,7 +167,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 						})
 				})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -215,7 +216,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 		lightAccent, darkAccent := ui.Hex(0x2563EB), ui.Hex(0x38BDF8)
 		rebuilds := 0
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			t := ui.Transition(c, "incipitTheme", themeMode.Get(c), morphSpec)
 			bgRoot := ui.Mix(c, lightBg, darkBg, t)
@@ -262,7 +263,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 							})
 					})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -296,7 +297,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 		bgDesk, bgThumb, bgPaper, fg, muted := ui.Hex(0x0B1120), ui.Hex(0x162033), ui.Hex(0x131C2E), ui.Hex(0xF8FAFC), ui.Hex(0x94A3B8)
 		rebuilds := 0
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			target := float32(0)
 			if zoomedIn.Get(c) {
@@ -340,7 +341,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 						}
 					})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -369,7 +370,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 		bgRoot, bgCard, fg, muted := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0xF1F5F9), ui.Hex(0x94A3B8)
 		rebuilds := 0
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 				ui.Col(c.KeyStr("docScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
@@ -404,7 +405,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 					Pad(ui.Edge{Left: 20, Right: 20, Top: 16}).Gap(10).
 					Body(func() { ui.Text(c, "Action Dock · Highlight · Copy · Format · Share", text.Style{Size: 12}).Fg(fg) })
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -443,7 +444,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 		strokeColor := paint.Hex(0xE2E8F0)
 		rebuilds := 0
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 				ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(46)).Bg(ui.Hex(0x0F172A)).
@@ -475,7 +476,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 						}
 					})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -509,7 +510,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 		bgRoot, bgCard, fg := ui.Hex(0x0A0F1C), ui.Hex(0x162033), ui.Hex(0xF8FAFC)
 		rebuilds := 0
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 				ui.Row(c.KeyStr("bar")).Size(ui.Fill, ui.Px(46)).Bg(ui.Hex(0x0F172A)).
@@ -530,7 +531,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 						}
 					})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -572,7 +573,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 		rebuilds := 0
 		noop := func(*ui.InputEvent) {}
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			px := ui.StateFloat(c, panX)
 			py := ui.StateFloat(c, panY)
@@ -608,7 +609,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 						ui.Text(c, "O(dirty) Gate", text.Style{Size: 11}).Fg(ui.Hex(0x38BDF8))
 					})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -644,7 +645,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 		accentA, accentB := ui.Hex(0x38BDF8), ui.Hex(0xA855F7)
 		rebuilds := 0
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 				ui.Col(c.KeyStr("choreoScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
@@ -693,7 +694,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 						})
 					})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}

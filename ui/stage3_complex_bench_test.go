@@ -11,10 +11,12 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 var (
@@ -58,7 +60,7 @@ var (
 // ---------------------------------------------------------------------------
 
 type stage3StudioScenario struct {
-	tv         *ui.TestView
+	tv         *uitest.TestView
 	rootBuilds int
 	docText    *ui.State[string]
 	ime        *stage3IMEClient
@@ -109,7 +111,7 @@ func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder)
 					Pad(ui.Edge{Left: 8, Right: 8, Top: 8, Bottom: 8}).Gap(2).
 					Body(func() {
 						for sec := range 20 {
-							ui.Col(c.KeyInt(5000 + sec)).Size(ui.Fill, ui.Hug).Gap(2).Body(func() {
+							ui.Col(c.KeyInt(5000+sec)).Size(ui.Fill, ui.Hug).Gap(2).Body(func() {
 								ui.Box(c.KeyInt(6000+sec)).Size(ui.Fill, ui.Px(24)).Bg(ui.Hex(0x0F172A)).Radius(4).
 									Sticky(ui.StickyTop(0)).Pad(ui.Edge{Left: 8, Top: 4}).
 									Body(func() {
@@ -231,7 +233,7 @@ func (s *stage3StudioScenario) step(i int) {
 // ---------------------------------------------------------------------------
 
 type stage3MorphScenario struct {
-	tv       *ui.TestView
+	tv       *uitest.TestView
 	builds   int
 	selected *ui.State[int]
 }
@@ -333,7 +335,7 @@ func (s *stage3MorphScenario) step(i int) {
 // ---------------------------------------------------------------------------
 
 type stage3AnimListScenario struct {
-	tv        *ui.TestView
+	tv        *uitest.TestView
 	builds    int
 	orderGen  *ui.State[int]
 	filterCut *ui.State[bool]
@@ -418,7 +420,7 @@ func (s *stage3AnimListScenario) step(i int) {
 // ---------------------------------------------------------------------------
 
 type stage3DataGridScenario struct {
-	tv         *ui.TestView
+	tv         *uitest.TestView
 	rootBuilds int
 	scrollSt   *ui.ScrollState
 	liveMetric [8]*ui.State[string]
@@ -528,7 +530,7 @@ func (s *stage3DataGridScenario) step(i int) {
 const stage3ComplexIncipitUnits = 64
 
 type stage3IncipitCanvasScenario struct {
-	tv            *ui.TestView
+	tv            *uitest.TestView
 	builds        int
 	subChunkSyncs int
 	unmounts      int
@@ -673,7 +675,7 @@ func (s *stage3IncipitCanvasScenario) step(i int) {
 // ---------------------------------------------------------------------------
 
 func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
-	backends := engine.AvailableBackends()
+	backends := enginetest.AvailableBackends()
 	if len(backends) == 0 {
 		t.Fatal("expected at least software backend")
 	}
@@ -767,7 +769,7 @@ func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func BenchmarkStage3StudioWorkspace(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			s := newStage3StudioScenario(b, bk, probe.NewRecorder(true))
 			defer s.tv.Close()
@@ -785,7 +787,7 @@ func BenchmarkStage3StudioWorkspace(b *testing.B) {
 }
 
 func BenchmarkStage3MorphGallery(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			s := newStage3MorphScenario(b, bk, probe.NewRecorder(true))
 			defer s.tv.Close()
@@ -799,7 +801,7 @@ func BenchmarkStage3MorphGallery(b *testing.B) {
 }
 
 func BenchmarkStage3AnimatedList(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			s := newStage3AnimListScenario(b, bk, probe.NewRecorder(true))
 			defer s.tv.Close()
@@ -813,7 +815,7 @@ func BenchmarkStage3AnimatedList(b *testing.B) {
 }
 
 func BenchmarkStage3LiveDataGrid(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			s := newStage3DataGridScenario(b, bk, probe.NewRecorder(true))
 			defer s.tv.Close()
@@ -831,7 +833,7 @@ func BenchmarkStage3LiveDataGrid(b *testing.B) {
 }
 
 func BenchmarkStage3IncipitCanvas(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			s := newStage3IncipitCanvasScenario(b, bk, probe.NewRecorder(true))
 			defer s.tv.Close()

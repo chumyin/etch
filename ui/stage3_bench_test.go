@@ -12,10 +12,12 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 const (
@@ -52,8 +54,8 @@ var (
 	}()
 )
 
-func stage3NewView(backend string, rec *probe.Recorder, root func(*ui.Ctx)) (*ui.TestView, error) {
-	return ui.NewTestView(root, ui.TestViewOptions{
+func stage3NewView(backend string, rec *probe.Recorder, root func(*ui.Ctx)) (*uitest.TestView, error) {
+	return uitest.NewTestView(root, uitest.TestViewOptions{
 		Width:   stage3Width,
 		Height:  stage3Height,
 		Scale:   stage3Scale,
@@ -208,7 +210,7 @@ func (p *stage3Virtual10kProvider) AccessAction(_ int, _ geom.AccessActionKind, 
 // ---------------------------------------------------------------------------
 
 type stage3HoverScenario struct {
-	tv        *ui.TestView
+	tv        *uitest.TestView
 	builds    int
 	layouts   int
 	hovers    int
@@ -338,7 +340,7 @@ func stage3HoverPoint(cell int) (float64, float64) {
 // ---------------------------------------------------------------------------
 
 type stage3FieldScenario struct {
-	tv         *ui.TestView
+	tv         *uitest.TestView
 	builds     int
 	drawerOpen *ui.State[bool]
 }
@@ -427,7 +429,7 @@ func newStage3FieldScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 // ---------------------------------------------------------------------------
 
 type stage3TypingScenario struct {
-	tv         *ui.TestView
+	tv         *uitest.TestView
 	rootBuilds int
 	docText    *ui.State[string]
 	ime        *stage3IMEClient
@@ -533,7 +535,7 @@ func (s *stage3TypingScenario) applyStep(i int) {
 // ---------------------------------------------------------------------------
 
 type stage3List3000Scenario struct {
-	tv         *ui.TestView
+	tv         *uitest.TestView
 	rootBuilds int
 	row0Text   *ui.State[string]
 	showModal  *ui.State[bool]
@@ -651,7 +653,7 @@ func newStage3List3000Scenario(tb testing.TB, backend string, rec *probe.Recorde
 // ---------------------------------------------------------------------------
 
 type stage3GlassScenario struct {
-	tv     *ui.TestView
+	tv     *uitest.TestView
 	builds int
 }
 
@@ -750,7 +752,7 @@ func newStage3GlassScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 const stage3PageUnits = 32
 
 type stage3PageScenario struct {
-	tv            *ui.TestView
+	tv            *uitest.TestView
 	builds        int
 	subChunkSyncs int
 	unmounts      int
@@ -906,7 +908,7 @@ func (s *stage3PageScenario) tickScrollAndTheme(step int) {
 // ---------------------------------------------------------------------------
 
 func TestStage3ScenariosFairnessAndParity(t *testing.T) {
-	backends := engine.AvailableBackends()
+	backends := enginetest.AvailableBackends()
 	if len(backends) == 0 {
 		t.Fatal("expected at least software backend")
 	}
@@ -1124,7 +1126,7 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func BenchmarkStage3Hover(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			rec := probe.NewRecorder(true)
 			s := newStage3HoverScenario(b, bk, rec)
@@ -1151,7 +1153,7 @@ func BenchmarkStage3Hover(b *testing.B) {
 }
 
 func BenchmarkStage3Field(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			rec := probe.NewRecorder(true)
 			s := newStage3FieldScenario(b, bk, rec)
@@ -1174,7 +1176,7 @@ func BenchmarkStage3Field(b *testing.B) {
 }
 
 func BenchmarkStage3Typing(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			rec := probe.NewRecorder(true)
 			s := newStage3TypingScenario(b, bk, rec)
@@ -1195,7 +1197,7 @@ func BenchmarkStage3Typing(b *testing.B) {
 }
 
 func BenchmarkStage3List3000Edit(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			rec := probe.NewRecorder(true)
 			s := newStage3List3000Scenario(b, bk, rec)
@@ -1217,7 +1219,7 @@ func BenchmarkStage3List3000Edit(b *testing.B) {
 }
 
 func BenchmarkStage3List3000Scroll(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			rec := probe.NewRecorder(true)
 			s := newStage3List3000Scenario(b, bk, rec)
@@ -1253,7 +1255,7 @@ func BenchmarkStage3List3000Scroll(b *testing.B) {
 }
 
 func BenchmarkStage3List3000ModalOverlay(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			rec := probe.NewRecorder(true)
 			s := newStage3List3000Scenario(b, bk, rec)
@@ -1274,7 +1276,7 @@ func BenchmarkStage3List3000ModalOverlay(b *testing.B) {
 }
 
 func BenchmarkStage3Glass(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			rec := probe.NewRecorder(true)
 			s := newStage3GlassScenario(b, bk, rec)
@@ -1294,7 +1296,7 @@ func BenchmarkStage3Glass(b *testing.B) {
 }
 
 func BenchmarkStage3Page(b *testing.B) {
-	for _, bk := range engine.AvailableBackends() {
+	for _, bk := range enginetest.AvailableBackends() {
 		b.Run(bk, func(b *testing.B) {
 			rec := probe.NewRecorder(true)
 			s := newStage3PageScenario(b, bk, rec)

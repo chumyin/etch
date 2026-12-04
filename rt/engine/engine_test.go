@@ -1,4 +1,4 @@
-package engine
+package engine_test
 
 import (
 	"image"
@@ -16,6 +16,8 @@ import (
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
@@ -34,13 +36,13 @@ func TestSurfaceScopedDirtyAndPacingLifecycle(t *testing.T) {
 	var colParam scene.ParamID
 	useSecond := false
 
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:     64,
 		Height:    64,
 		RefreshHz: 120,
 		Probe:     rec,
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				builds++
 				sc := s.Scene()
 				colParam, _ = sc.Params().Alloc(scene.ParamEntry{Color: p.a})
@@ -48,7 +50,7 @@ func TestSurfaceScopedDirtyAndPacingLifecycle(t *testing.T) {
 					scene.RectPrimitive(0, 8, 8, 48, 48, [4]float32{6, 6, 6, 6}, 0, colParam, 0),
 				})
 			},
-			OnCommit: func(s *Surface, dirty content.DirtyScope) {
+			OnCommit: func(s *engine.Surface, dirty content.DirtyScope) {
 				commits++
 				if dirty&content.DirtyParam != 0 && colParam != 0 {
 					c := p.a
@@ -64,12 +66,12 @@ func TestSurfaceScopedDirtyAndPacingLifecycle(t *testing.T) {
 		t.Fatalf("NewHarness: %v", err)
 	}
 	defer h.Close()
-	h.conn.Ready = func() { readyCount++ }
+	h.SetReady(func() { readyCount++ })
 
 	// Cold start build + frame 1 -> FrameImmediate.
-	h.fake.Advance(50 * time.Millisecond)
+	h.Advance(50 * time.Millisecond)
 	h.Surface.MarkDirty(content.DirtyTree)
-	if got := h.fake.LastUrgency(); got != platform.FrameImmediate {
+	if got := h.LastUrgency(); got != platform.FrameImmediate {
 		t.Fatalf("cold wake urgency = %v, want FrameImmediate", got)
 	}
 	if !h.StepFrame(0) {
@@ -82,7 +84,7 @@ func TestSurfaceScopedDirtyAndPacingLifecycle(t *testing.T) {
 	// Parameter-only change on continuous frame 2 -> FramePaced, skips OnBuild.
 	useSecond = true
 	h.Surface.MarkDirty(content.DirtyParam)
-	if got := h.fake.LastUrgency(); got != platform.FramePaced {
+	if got := h.LastUrgency(); got != platform.FramePaced {
 		t.Fatalf("continuous frame #2 urgency = %v, want FramePaced", got)
 	}
 	if !h.StepFrame(time.Second / 120) {
@@ -111,18 +113,18 @@ type colorPair struct {
 }
 
 func TestSurfaceResidencyAndRuntimeMemoryWarningFanout(t *testing.T) {
-	rt := NewRuntime(RuntimeOptions{
+	rt := engine.NewRuntime(engine.RuntimeOptions{
 		Backend: "software",
 	})
 	defer rt.Close()
 
-	h1, err := NewHarness(HarnessOptions{Width: 48, Height: 48, Runtime: rt})
+	h1, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 48, Height: 48, Runtime: rt})
 	if err != nil {
 		t.Fatalf("h1: %v", err)
 	}
 	defer h1.Close()
 
-	h2, err := NewHarness(HarnessOptions{Width: 48, Height: 48, Runtime: rt})
+	h2, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 48, Height: 48, Runtime: rt})
 	if err != nil {
 		t.Fatalf("h2: %v", err)
 	}
@@ -182,12 +184,12 @@ func TestSurfaceDeviceLostAutoRecovery(t *testing.T) {
 	wrapped.failRender.Store(true)
 
 	var recoveries atomic.Int32
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:    48,
 		Height:   48,
 		Renderer: wrapped,
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				s.Scene().AllocChunk(0, 0, []scene.Primitive{
 					scene.InlineRectPrimitive(0, 4, 4, 24, 24, [4]float32{}, 0, scene.PackRGBA8(120, 200, 90, 255)),
 				})
@@ -225,12 +227,12 @@ func TestSurfaceMetalAndVulkanAuditParity(t *testing.T) {
 		t.Run(bk, func(t *testing.T) {
 			var param scene.ParamID
 			step := 0
-			h, err := NewHarness(HarnessOptions{
+			h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 				Width:   64,
 				Height:  64,
 				Backend: bk,
-				Callbacks: Callbacks{
-					OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				Callbacks: engine.Callbacks{
+					OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 						sc := s.Scene()
 						param, _ = sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.9, 0.1, 0.1, 1}})
 						sc.AllocChunk(0, 0, []scene.Primitive{
@@ -238,7 +240,7 @@ func TestSurfaceMetalAndVulkanAuditParity(t *testing.T) {
 							scene.RectPrimitive(0, 10, 10, 44, 44, [4]float32{8, 8, 8, 8}, 0, param, 0),
 						})
 					},
-					OnCommit: func(s *Surface, dirty content.DirtyScope) {
+					OnCommit: func(s *engine.Surface, dirty content.DirtyScope) {
 						if dirty&content.DirtyParam != 0 && step > 0 {
 							s.Scene().Params().Set(param, scene.ParamEntry{Color: [4]float32{0.1, 0.8, 0.35, 1}})
 						}
@@ -272,14 +274,14 @@ func benchmarkSurfaceParamFrame(b *testing.B, rec *probe.Recorder) {
 	b.Helper()
 	var param scene.ParamID
 	toggle := false
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:    128,
 		Height:   128,
 		Probe:    rec,
 		Backend:  "software",
 		Renderer: software.NewRenderer(128, 128, 1),
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				if dirty&content.DirtyTree == 0 {
 					return
 				}
@@ -289,7 +291,7 @@ func benchmarkSurfaceParamFrame(b *testing.B, rec *probe.Recorder) {
 					scene.RectPrimitive(0, 16, 16, 48, 48, [4]float32{6, 6, 6, 6}, 0, param, 0),
 				})
 			},
-			OnCommit: func(s *Surface, dirty content.DirtyScope) {
+			OnCommit: func(s *engine.Surface, dirty content.DirtyScope) {
 				if dirty&content.DirtyParam != 0 {
 					toggle = !toggle
 					if toggle {
@@ -329,7 +331,7 @@ func BenchmarkSurfaceParamFrameProbeEnabled(b *testing.B) {
 }
 
 func BenchmarkSurfaceIdleNoop(b *testing.B) {
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:   128,
 		Height:  128,
 		Backend: "software",
@@ -387,7 +389,7 @@ func TestSurfaceSkippedFramePreservesDirtyAndSurfaceRenew(t *testing.T) {
 	sk.skip.Store(true)
 
 	var builds, commits, renews atomic.Int32
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:    48,
 		Height:   48,
 		Renderer: sk,
@@ -395,14 +397,14 @@ func TestSurfaceSkippedFramePreservesDirtyAndSurfaceRenew(t *testing.T) {
 			renews.Add(1)
 			return software.NewRenderer(w, hPx, sc), nil
 		},
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				builds.Add(1)
 				s.Scene().AllocChunk(0, 0, []scene.Primitive{
 					scene.InlineRectPrimitive(0, 0, 0, 48, 48, [4]float32{}, 0, scene.PackRGBA8(40, 80, 120, 255)),
 				})
 			},
-			OnCommit: func(s *Surface, dirty content.DirtyScope) {
+			OnCommit: func(s *engine.Surface, dirty content.DirtyScope) {
 				commits.Add(1)
 			},
 		},
@@ -440,12 +442,12 @@ func TestSurfaceConcurrentMarkDirtyAndPaddedCapture(t *testing.T) {
 		h:        32,
 		stride:   256, // > 32*4
 	}
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:    32,
 		Height:   32,
 		Renderer: padded,
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				s.Scene().AllocChunk(0, 0, []scene.Primitive{
 					scene.InlineRectPrimitive(0, 0, 0, 32, 32, [4]float32{}, 0, scene.PackRGBA8(10, 20, 30, 255)),
 				})
@@ -479,16 +481,16 @@ func TestSurfaceConcurrentMarkDirtyAndPaddedCapture(t *testing.T) {
 }
 
 func TestSurfaceResidencyTimerZeroAllocAndDetach(t *testing.T) {
-	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	defer rt.Close()
 
 	var param scene.ParamID
-	surf := NewSurface(SurfaceOptions{
+	surf := engine.NewSurface(engine.SurfaceOptions{
 		Runtime:          rt,
 		Renderer:         software.NewRenderer(64, 64, 1),
 		NoResidencyTimer: false, // real reusable time.Timer active
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				param, _ = s.Scene().Params().Alloc(scene.ParamEntry{Color: [4]float32{0.5, 0.5, 0.5, 1}})
 				s.Scene().AllocChunk(0, 0, []scene.Primitive{
 					scene.RectPrimitive(0, 4, 4, 32, 32, [4]float32{}, 0, param, 0),
@@ -520,21 +522,21 @@ func TestSurfaceResidencyTimerZeroAllocAndDetach(t *testing.T) {
 }
 
 func TestSurfaceResidencyTimerStaleFireRace(t *testing.T) {
-	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	defer rt.Close()
 
 	var postCalls atomic.Int32
 	var nowNS atomic.Int64
 	nowNS.Store(int64(time.Second))
 
-	surf := NewSurface(SurfaceOptions{
+	surf := engine.NewSurface(engine.SurfaceOptions{
 		Runtime:  rt,
 		Renderer: software.NewRenderer(32, 32, 1),
 		Now:      func() time.Duration { return time.Duration(nowNS.Load()) },
 	})
 	defer surf.Detach()
 
-	surf.AttachTarget(SurfaceTarget{
+	surf.AttachTarget(engine.SurfaceTarget{
 		InitialWidth:  32,
 		InitialHeight: 32,
 		InitialScale:  1,
@@ -546,32 +548,25 @@ func TestSurfaceResidencyTimerStaleFireRace(t *testing.T) {
 
 	// Schedule a timer at gen0, then simulate an already-fired callback from gen0
 	// arriving after scheduleResidencyTimer cancelled or superseded it.
-	surf.scheduleResidencyTimer(5 * time.Second)
-	surf.timerMu.Lock()
-	staleGen := surf.timerGen
-	surf.timerMu.Unlock()
+	engine.SurfaceScheduleResidencyTimerForTest(surf, 5*time.Second)
+	staleGen, _ := engine.SurfaceResidencyTimerStateForTest(surf)
 
 	// Supersede by cancelling (nextCheck <= 0) when timer is already stopped/cancelled,
 	// or bumping generation as happens when Stop() returns false.
-	surf.timerMu.Lock()
-	surf.timerGen++
-	curGen := surf.timerGen
-	surf.timerMu.Unlock()
+	curGen := engine.SurfaceBumpResidencyTimerGenForTest(surf)
 
 	// Stale callback must not clear timerActive or post EvalResidency.
-	surf.onResidencyTimer(staleGen)
+	engine.SurfaceOnResidencyTimerForTest(surf, staleGen)
 	if postCalls.Load() != 0 {
 		t.Fatalf("stale timer generation posted %d times, want 0", postCalls.Load())
 	}
-	surf.timerMu.Lock()
-	active := surf.timerActive
-	surf.timerMu.Unlock()
+	_, active := engine.SurfaceResidencyTimerStateForTest(surf)
 	if !active {
 		t.Fatal("stale timer callback cleared timerActive for newer generation")
 	}
 
 	// Current generation callback fires cleanly and posts EvalResidency.
-	surf.onResidencyTimer(curGen)
+	engine.SurfaceOnResidencyTimerForTest(surf, curGen)
 	if postCalls.Load() != 1 {
 		t.Fatalf("current timer generation posted %d times, want 1", postCalls.Load())
 	}
@@ -579,27 +574,27 @@ func TestSurfaceResidencyTimerStaleFireRace(t *testing.T) {
 	// Exercise real concurrent timer expiry + rescheduling + cancellation under -race.
 	for i := range 20 {
 		nowNS.Add(int64(200 * time.Millisecond))
-		surf.scheduleResidencyTimer(time.Millisecond)
+		engine.SurfaceScheduleResidencyTimerForTest(surf, time.Millisecond)
 		if i%2 == 0 {
 			nowNS.Add(int64(200 * time.Millisecond))
-			surf.scheduleResidencyTimer(500 * time.Millisecond)
+			engine.SurfaceScheduleResidencyTimerForTest(surf, 500*time.Millisecond)
 		} else {
-			surf.scheduleResidencyTimer(0)
+			engine.SurfaceScheduleResidencyTimerForTest(surf, 0)
 		}
 	}
 }
 
 func TestSurfaceAttachClosedRuntimeCleansConnAndDetachIsIdempotent(t *testing.T) {
-	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	rt.Close()
 
 	var detachCalls int
-	surf := NewSurface(SurfaceOptions{
+	surf := engine.NewSurface(engine.SurfaceOptions{
 		Runtime:          rt,
 		NoResidencyTimer: true,
-		Callbacks: Callbacks{
-			OnFit:    func(*Surface) bool { return true },
-			OnDetach: func(*Surface) { detachCalls++ },
+		Callbacks: engine.Callbacks{
+			OnFit:    func(*engine.Surface) bool { return true },
+			OnDetach: func(*engine.Surface) { detachCalls++ },
 		},
 	})
 	conn := &content.Conn{Env: content.Env{Scale: 1}}
@@ -608,7 +603,7 @@ func TestSurfaceAttachClosedRuntimeCleansConnAndDetachIsIdempotent(t *testing.T)
 	if conn.Changed != nil || conn.Event != nil || conn.EnvChanged != nil || conn.Capture != nil || conn.Detach != nil || conn.Fit != nil {
 		t.Fatal("AttachContent against closed Runtime left dangling conn callbacks")
 	}
-	if surf.attachedConn() != nil {
+	if engine.SurfaceHasConnForTest(surf) {
 		t.Fatal("AttachContent against closed Runtime left conn attached")
 	}
 	if detachCalls != 1 {
@@ -620,9 +615,9 @@ func TestSurfaceAttachClosedRuntimeCleansConnAndDetachIsIdempotent(t *testing.T)
 	}
 
 	// Nil Surface guards must be safe across lifecycle/frame/residency entrypoints.
-	var nilSurf *Surface
+	var nilSurf *engine.Surface
 	nilSurf.AttachContent(&content.Conn{})
-	nilSurf.AttachTarget(SurfaceTarget{})
+	nilSurf.AttachTarget(engine.SurfaceTarget{})
 	nilSurf.DispatchEvent(geom.SurfaceEvent{Kind: geom.PointerMove})
 	nilSurf.StepFrame(geom.SurfaceEvent{})
 	nilSurf.SetEnv(geom.Env{}, 0)
@@ -636,16 +631,16 @@ func TestSurfaceAttachClosedRuntimeCleansConnAndDetachIsIdempotent(t *testing.T)
 	nilSurf.Detach()
 
 	// Detaching inside SyncCompositor must abort renderFrame before OnReady / OnAccess.
-	rt2 := NewRuntime(RuntimeOptions{Backend: "software"})
+	rt2 := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	defer rt2.Close()
 	var readyCalled, accessCalled bool
-	var s2 *Surface
-	s2 = NewSurface(SurfaceOptions{
+	var s2 *engine.Surface
+	s2 = engine.NewSurface(engine.SurfaceOptions{
 		Runtime:          rt2,
 		Renderer:         software.NewRenderer(32, 32, 1),
 		NoResidencyTimer: true,
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty geom.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty geom.DirtyScope) {
 				lid, _ := s.Scene().Layers().Alloc(scene.LayerDesc{
 					Parent:  0,
 					Flags:   scene.LayerVisible | scene.LayerPromoted,
@@ -655,10 +650,10 @@ func TestSurfaceAttachClosedRuntimeCleansConnAndDetachIsIdempotent(t *testing.T)
 					scene.InlineRectPrimitive(lid, 0, 0, 16, 16, [4]float32{}, 0, scene.PackRGBA8(255, 0, 0, 255)),
 				})
 			},
-			OnAccess: func(*Surface) { accessCalled = true },
+			OnAccess: func(*engine.Surface) { accessCalled = true },
 		},
 	})
-	s2.AttachTarget(SurfaceTarget{
+	s2.AttachTarget(engine.SurfaceTarget{
 		InitialWidth:  32,
 		InitialHeight: 32,
 		InitialScale:  1,
@@ -686,12 +681,12 @@ func TestSurfaceMotionAndBindingOklabAuditParity(t *testing.T) {
 	var look binding.LookID
 	var spr motion.TrackID
 
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:   96,
 		Height:  96,
 		Backend: "metal",
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				if dirty&content.DirtyTree == 0 {
 					return
 				}
@@ -773,13 +768,13 @@ func TestSurfaceMotionAndBindingOklabAuditParity(t *testing.T) {
 	// Marking dirty inside OnAnimate / OnSettle drains into the same frame without
 	// scheduling a spurious extra frame once nothing remains active.
 	markCount := 0
-	h2, err := NewHarness(HarnessOptions{
+	h2, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:    64,
 		Height:   64,
 		Backend:  "software",
 		Renderer: software.NewRenderer(64, 64, 1),
-		Callbacks: Callbacks{
-			OnAnimate: func(s *Surface, _ time.Duration) bool {
+		Callbacks: engine.Callbacks{
+			OnAnimate: func(s *engine.Surface, _ time.Duration) bool {
 				markCount++
 				if markCount == 1 {
 					s.MarkDirty(content.DirtyPaint)
@@ -804,13 +799,13 @@ func TestSurfaceMotionAndBindingOklabAuditParity(t *testing.T) {
 func BenchmarkSurface100SpringsFrame(b *testing.B) {
 	var tracks [100]motion.TrackID
 	var looks [100]binding.LookID
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:    256,
 		Height:   256,
 		Backend:  "software",
 		Renderer: software.NewRenderer(256, 256, 1),
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				if dirty&content.DirtyTree == 0 {
 					return
 				}
@@ -867,13 +862,13 @@ func BenchmarkSurface100SpringsFrame(b *testing.B) {
 
 func TestProbeMemoryAndPhaseSplitTelemetry(t *testing.T) {
 	recOff := probe.NewRecorder(false)
-	hOff, err := NewHarness(HarnessOptions{
+	hOff, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:   64,
 		Height:  64,
 		Probe:   recOff,
 		Backend: "software",
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				s.NoteScopeRebuilt(1, probe.ReasonRootFallback)
 			},
 		},
@@ -892,20 +887,20 @@ func TestProbeMemoryAndPhaseSplitTelemetry(t *testing.T) {
 	rec := probe.NewRecorder(true)
 	var builds, layouts, commits int
 	var tok binding.TokenID
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:    128,
 		Height:   128,
 		Probe:    rec,
 		Backend:  "software",
 		Renderer: software.NewRenderer(128, 128, 1),
-		Callbacks: Callbacks{
-			OnEvent: func(s *Surface, ev platform.SurfaceEvent) platform.EventOutcome {
+		Callbacks: engine.Callbacks{
+			OnEvent: func(s *engine.Surface, ev platform.SurfaceEvent) platform.EventOutcome {
 				if ev.Kind == platform.PointerMove {
 					return platform.OutcomeHandled
 				}
 				return platform.OutcomeIgnored
 			},
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				builds++
 				sc := s.Scene()
 				tbl := s.Bindings()
@@ -919,10 +914,10 @@ func TestProbeMemoryAndPhaseSplitTelemetry(t *testing.T) {
 				}
 				s.NoteScopeRebuilt(7, probe.ReasonDirtyScope)
 			},
-			OnLayout: func(s *Surface, dirty content.DirtyScope) {
+			OnLayout: func(s *engine.Surface, dirty content.DirtyScope) {
 				layouts++
 			},
-			OnCommit: func(s *Surface, dirty content.DirtyScope) {
+			OnCommit: func(s *engine.Surface, dirty content.DirtyScope) {
 				commits++
 			},
 		},
@@ -974,14 +969,14 @@ func TestProbeMemoryAndPhaseSplitTelemetry(t *testing.T) {
 	var drainBuf []uint32
 	rec2 := probe.NewRecorder(true)
 	var builds2, layouts2 int
-	h2, err := NewHarness(HarnessOptions{
+	h2, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:    96,
 		Height:   96,
 		Probe:    rec2,
 		Backend:  "software",
 		Renderer: software.NewRenderer(96, 96, 1),
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				builds2++
 				sc := s.Scene()
 				pid, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.3, 0.7, 0.4, 1}})
@@ -989,7 +984,7 @@ func TestProbeMemoryAndPhaseSplitTelemetry(t *testing.T) {
 					scene.RectPrimitive(0, 4, 4, 40, 40, [4]float32{}, 0, pid, 0),
 				})
 			},
-			OnLayout: func(s *Surface, dirty content.DirtyScope) {
+			OnLayout: func(s *engine.Surface, dirty content.DirtyScope) {
 				layouts2++
 				drainBuf = s.Bindings().Scopes.Drain(drainBuf[:0])
 			},
@@ -1034,14 +1029,14 @@ func TestProbeIncrementAJankInputMemorySpansAndIsolation(t *testing.T) {
 	var look binding.LookID
 	var spanTag = probe.RegisterSpanTag("engine.test.custom")
 
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:    160,
 		Height:   120,
 		Probe:    rec,
 		Backend:  "software",
 		Renderer: software.NewRenderer(160, 120, 1),
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				if dirty&content.DirtyTree == 0 {
 					return
 				}
@@ -1193,14 +1188,14 @@ func TestProbeIncrementAJankInputMemorySpansAndIsolation(t *testing.T) {
 
 func TestProbeA2TimelineMemCadenceAndRuntimeSnapshot(t *testing.T) {
 	rec := probe.NewRecorderMask(probe.MaskAll)
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:    96,
 		Height:   96,
 		Probe:    rec,
 		Backend:  "software",
 		Renderer: software.NewRenderer(96, 96, 1),
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				if dirty&content.DirtyTree == 0 {
 					return
 				}
@@ -1258,11 +1253,11 @@ func TestProbeA2TimelineMemCadenceAndRuntimeSnapshot(t *testing.T) {
 
 func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 	var syncCalls int
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:  200,
 		Height: 160,
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, _ content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, _ content.DirtyScope) {
 				sc := s.Scene()
 				promo, _ := sc.Layers().Alloc(scene.LayerDesc{
 					Parent:             0,
@@ -1284,10 +1279,10 @@ func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 	}
 	defer h.Close()
 
-	h.conn.SyncCompositor = func(layers []platform.CompositorLayer) bool {
+	h.SetSyncCompositor(func(layers []platform.CompositorLayer) bool {
 		syncCalls += len(layers)
 		return false
-	}
+	})
 	h.Runtime.Probe.SetMask(probe.MaskFrame)
 
 	// Narrow DirtyParam via Conn.Changed must NOT escalate to DirtyTree.
@@ -1297,9 +1292,9 @@ func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 		t.Fatal("expected SyncCompositor to receive promoted layer")
 	}
 
-	h.conn.MarkDirty(content.DirtyParam)
-	h.conn.Changed()
-	if got := h.conn.Dirty(); got != content.DirtyParam {
+	h.MarkConnDirty(content.DirtyParam)
+	h.NotifyConnChanged()
+	if got := h.ConnDirty(); got != content.DirtyParam {
 		t.Fatalf("expected single dirty mask DirtyParam, got %v", got)
 	}
 	h.StepFrame(8 * time.Millisecond)
@@ -1314,8 +1309,9 @@ func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 	if h.Surface.ResidencyTier() != platform.ResidencyHidden {
 		t.Fatalf("expected ResidencyHidden, got %v", h.Surface.ResidencyTier())
 	}
-	h.conn.Env.Occluded = false
-	h.conn.EnvChanged(h.conn.Env, content.EnvOccluded)
+	h.PushEnv(content.EnvOccluded, func(e *geom.Env) {
+		e.Occluded = false
+	})
 	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceShown})
 	h.StepFrame(8 * time.Millisecond)
 	recs = h.Runtime.Probe.Recent(nil)
@@ -1329,7 +1325,7 @@ func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 }
 
 func TestSurfaceEventClockIsolatedFromFutureTargetPresent(t *testing.T) {
-	h, err := NewHarness(HarnessOptions{Width: 160, Height: 120})
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 160, Height: 120})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}
@@ -1361,12 +1357,12 @@ func TestSurfaceEventClockIsolatedFromFutureTargetPresent(t *testing.T) {
 func TestSurfaceHoverLeaveReachesL2AndPendingSettleDrains(t *testing.T) {
 	var events []platform.SurfaceEvent
 	var immediateSettled bool
-	var h *Harness
+	var h *enginetest.Harness
 	var err error
-	h, err = NewHarness(HarnessOptions{
+	h, err = enginetest.NewHarness(enginetest.HarnessOptions{
 		Width: 200, Height: 200,
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, _ content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, _ content.DirtyScope) {
 				s.Hit().Reset()
 				s.Hit().Add(hit.Region{
 					NodeID:     1,
@@ -1377,7 +1373,7 @@ func TestSurfaceHoverLeaveReachesL2AndPendingSettleDrains(t *testing.T) {
 				// Immediate-settle spring queues OnSettle into motion pending list.
 				s.Motion().AddSpring(motion.SpringSnappy, 50, 50, func() { immediateSettled = true })
 			},
-			OnEvent: func(s *Surface, ev platform.SurfaceEvent) platform.EventOutcome {
+			OnEvent: func(s *engine.Surface, ev platform.SurfaceEvent) platform.EventOutcome {
 				if ev.Kind == platform.PointerMove || ev.Kind == platform.PointerLeave {
 					events = append(events, ev)
 				}
@@ -1392,7 +1388,7 @@ func TestSurfaceHoverLeaveReachesL2AndPendingSettleDrains(t *testing.T) {
 
 	h.Surface.MarkDirty(content.DirtyTree)
 	h.StepFrame(8 * time.Millisecond)
-	if !h.fake.StepFrame(16 * time.Millisecond) {
+	if !h.StepFrame(16 * time.Millisecond) {
 		t.Fatal("expected Surface to keep a follow-up frame queued while PendingSettleCount > 0")
 	}
 	if !immediateSettled {
@@ -1409,20 +1405,20 @@ func TestSurfaceHoverLeaveReachesL2AndPendingSettleDrains(t *testing.T) {
 }
 
 func TestSurfaceDrivesTextLifecycleAndEnvSync(t *testing.T) {
-	var tb *TextBlock
-	h, err := NewHarness(HarnessOptions{
+	var tb *engine.TextBlock
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width: 240, Height: 120,
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, _ content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, _ content.DirtyScope) {
 				if tb == nil {
-					tb = NewTextBlock(s, TextBlockSpec{
+					tb = engine.NewTextBlock(s, engine.TextBlockSpec{
 						Layer:      0,
 						InlineRGBA: 0xFFFFFFFF,
 						Params:     text.Params{Text: "Hello", Style: text.Style{Size: 16}},
 					})
 				}
 			},
-			OnCommit: func(s *Surface, _ content.DirtyScope) {
+			OnCommit: func(s *engine.Surface, _ content.DirtyScope) {
 				if tb != nil {
 					tb.Sync()
 				}
@@ -1442,17 +1438,18 @@ func TestSurfaceDrivesTextLifecycleAndEnvSync(t *testing.T) {
 	if prevChunkPrims == 0 {
 		t.Fatal("expected TextBlock primitives on initial frame")
 	}
-	env := h.conn.Env
-	env.Locale = "ja"
-	h.conn.EnvChanged(env, content.EnvLocale)
+	h.PushEnv(content.EnvLocale, func(e *geom.Env) {
+		e.Locale = "ja"
+	})
 	h.StepFrame(16 * time.Millisecond)
 	if h.Runtime.Text.Language() != "ja" {
 		t.Fatalf("expected Runtime.Text.Language() == \"ja\" after EnvLocale, got %q", h.Runtime.Text.Language())
 	}
 
 	// Changing font rendering syncs without error and marks DirtyLayout.
-	env.FontRendering = platform.FontRendering{Antialias: "gray", Hinting: "slight", Subpixels: "rgb"}
-	h.conn.EnvChanged(env, content.EnvFontRendering)
+	h.PushEnv(content.EnvFontRendering, func(e *geom.Env) {
+		e.FontRendering = platform.FontRendering{Antialias: "gray", Hinting: "slight", Subpixels: "rgb"}
+	})
 	h.StepFrame(24 * time.Millisecond)
 
 	// Runtime residency trims text shaping/memory cleanly.
@@ -1464,29 +1461,29 @@ func TestSurfaceInFrameMarkDirtyNoDoubleFrameReadyBlankConnRaceAndHooks(t *testi
 	// 1. In-frame MarkDirty during OnBuild/OnLayout/OnCommit must NOT queue a redundant second frame,
 	//    and OnLayout!=nil with dirty==0 must NOT fire Ready() prematurely on a blank frame.
 	var builds, layouts, commits, readyCount, fitCalls, detachCalls int
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width: 160, Height: 120,
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, _ content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, _ content.DirtyScope) {
 				builds++
 				s.MarkDirty(content.DirtyLayout | content.DirtyParam)
 			},
-			OnLayout: func(s *Surface, _ content.DirtyScope) {
+			OnLayout: func(s *engine.Surface, _ content.DirtyScope) {
 				layouts++
 				s.MarkDirty(content.DirtyPaint)
 			},
-			OnCommit: func(s *Surface, _ content.DirtyScope) {
+			OnCommit: func(s *engine.Surface, _ content.DirtyScope) {
 				commits++
 				s.MarkDirty(content.DirtyPaint | content.DirtyParam)
 			},
-			OnFit: func(s *Surface) bool {
+			OnFit: func(s *engine.Surface) bool {
 				fitCalls++
 				return true
 			},
-			OnDetach: func(s *Surface) {
+			OnDetach: func(s *engine.Surface) {
 				detachCalls++
 				// Runtime and Conn must still be intact inside OnDetach.
-				if s.Runtime() == nil || s.attachedConn() == nil {
+				if s.Runtime() == nil || !engine.SurfaceHasConnForTest(s) {
 					t.Error("expected Runtime and Conn intact inside OnDetach")
 				}
 			},
@@ -1495,7 +1492,7 @@ func TestSurfaceInFrameMarkDirtyNoDoubleFrameReadyBlankConnRaceAndHooks(t *testi
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}
-	h.conn.Ready = func() { readyCount++ }
+	h.SetReady(func() { readyCount++ })
 
 	// Idle frame with dirty==0 and OnLayout!=nil must NOT fire Ready().
 	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Timestamp: 4 * time.Millisecond})
@@ -1509,12 +1506,12 @@ func TestSurfaceInFrameMarkDirtyNoDoubleFrameReadyBlankConnRaceAndHooks(t *testi
 	if builds != 1 || layouts != 1 || commits != 1 || readyCount != 1 {
 		t.Fatalf("unexpected counts after 1 frame: builds=%d layouts=%d commits=%d ready=%d", builds, layouts, commits, readyCount)
 	}
-	if h.conn.Dirty() != content.DirtyNone || h.fake.StepFrame(16*time.Millisecond) {
-		t.Fatalf("expected 0 pending dirty/follow-up frame after in-frame folding, dirty=%v", h.conn.Dirty())
+	if h.ConnDirty() != content.DirtyNone || h.StepFrame(16*time.Millisecond) {
+		t.Fatalf("expected 0 pending dirty/follow-up frame after in-frame folding, dirty=%v", h.ConnDirty())
 	}
 
 	// OnFit callback wired to Conn.Fit.
-	if h.conn.Fit == nil || !h.conn.Fit() || fitCalls != 1 {
+	if !h.HasConnFit() || !h.CallConnFit() || fitCalls != 1 {
 		t.Fatalf("expected Conn.Fit wired to OnFit, fitCalls=%d", fitCalls)
 	}
 
@@ -1547,12 +1544,12 @@ func TestSurfaceInFrameMarkDirtyNoDoubleFrameReadyBlankConnRaceAndHooks(t *testi
 }
 
 func TestAccessSyncOffDropsNotificationsRemoveCompactsAndUpsertClones(t *testing.T) {
-	acc := NewAccessSync()
-	h, err := NewHarness(HarnessOptions{
+	acc := engine.NewAccessSync()
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:  200,
 		Height: 120,
-		Callbacks: Callbacks{
-			OnAccess: func(s *Surface) {
+		Callbacks: engine.Callbacks{
+			OnAccess: func(s *engine.Surface) {
 				acc.Flush(s)
 			},
 		},
@@ -1568,14 +1565,14 @@ func TestAccessSyncOffDropsNotificationsRemoveCompactsAndUpsertClones(t *testing
 	if acc.Flush(h.Surface) {
 		t.Fatal("expected Flush to return false while AccessibilityOff")
 	}
-	if len(acc.announces) != 0 || len(acc.alerts) != 0 {
-		t.Fatalf("expected announces/alerts cleared when AccessibilityOff, got %v %v", acc.announces, acc.alerts)
+	if announces, alerts := engine.AccessSyncPendingNotificationsForTest(acc); announces != 0 || alerts != 0 {
+		t.Fatalf("expected announces/alerts cleared when AccessibilityOff, got %d %d", announces, alerts)
 	}
 	acc.Announce("drop-on-reset")
 	acc.Alert("alert-on-reset")
 	acc.Reset()
-	if len(acc.announces) != 0 || len(acc.alerts) != 0 {
-		t.Fatalf("expected announces/alerts cleared on Reset, got %v %v", acc.announces, acc.alerts)
+	if announces, alerts := engine.AccessSyncPendingNotificationsForTest(acc); announces != 0 || alerts != 0 {
+		t.Fatalf("expected announces/alerts cleared on Reset, got %d %d", announces, alerts)
 	}
 
 	// 2. Remove churn compacts desiredOrder proactively.
@@ -1585,8 +1582,8 @@ func TestAccessSyncOffDropsNotificationsRemoveCompactsAndUpsertClones(t *testing
 	for i := uint64(1); i <= 38; i++ {
 		acc.Remove(i)
 	}
-	if len(acc.desiredOrder) > len(acc.desired)*2+16 {
-		t.Fatalf("expected desiredOrder compacted on churn, len=%d desired=%d", len(acc.desiredOrder), len(acc.desired))
+	if orderLen, desiredLen := engine.AccessSyncDesiredCountsForTest(acc); orderLen > desiredLen*2+16 {
+		t.Fatalf("expected desiredOrder compacted on churn, len=%d desired=%d", orderLen, desiredLen)
 	}
 
 	// 3. Upsert clones slice fields so caller mutation cannot alias desired or corrupt diffs.
@@ -1627,11 +1624,11 @@ func TestAccessSyncOffDropsNotificationsRemoveCompactsAndUpsertClones(t *testing
 		TextRuns:     runs,
 		LineBoxes:    boxes,
 	})
-	_, genBefore := h.fake.Accessibility()
+	_, genBefore := h.AccessTree()
 	if !acc.Flush(h.Surface) {
 		t.Fatal("expected Flush to detect update when caller mutated slices after prior Upsert")
 	}
-	treeAfter, genAfter := h.fake.Accessibility()
+	treeAfter, genAfter := h.AccessTree()
 	if genAfter <= genBefore || treeAfter == nil {
 		t.Fatalf("expected updated access tree gen > %d, got %d", genBefore, genAfter)
 	}
@@ -1665,7 +1662,7 @@ func (*testTextInputClient) BoundsForRange(platform.TextRange) (platform.RectF, 
 func (*testTextInputClient) IndexForPoint(float64, float64) (int, bool) { return 0, false }
 
 func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
-	h, err := NewHarness(HarnessOptions{Width: 320, Height: 200})
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 320, Height: 200})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}
@@ -1674,7 +1671,7 @@ func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
 	fg, _ := h.Surface.Scene().Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(1, 1, 1, 1)})
 	sel, _ := h.Surface.Scene().Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.2, 0.5, 0.9, 0.4)})
 
-	tb := NewTextBlock(h.Surface, TextBlockSpec{
+	tb := engine.NewTextBlock(h.Surface, engine.TextBlockSpec{
 		Layer:    0,
 		ZOrder:   3,
 		OriginX:  24,
@@ -1693,10 +1690,10 @@ func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
 	if !tb.Sync() {
 		t.Fatal("expected initial Sync to emit glyph chunk")
 	}
-	if !tb.chunk.Valid() || tb.selChunk != 0 || tb.caretChunk != 0 {
-		t.Fatalf("expected lazy overlays unallocated on static block, got chunk=%v sel=%v caret=%v", tb.chunk, tb.selChunk, tb.caretChunk)
+	if !tb.ChunkID().Valid() || engine.TextBlockSelChunkForTest(tb) != 0 || engine.TextBlockCaretChunkForTest(tb) != 0 {
+		t.Fatalf("expected lazy overlays unallocated on static block, got chunk=%v sel=%v caret=%v", tb.ChunkID(), engine.TextBlockSelChunkForTest(tb), engine.TextBlockCaretChunkForTest(tb))
 	}
-	prims := append([]scene.Primitive(nil), h.Surface.Scene().Slab().ChunkPrimitives(tb.chunk)...)
+	prims := append([]scene.Primitive(nil), h.Surface.Scene().Slab().ChunkPrimitives(tb.ChunkID())...)
 	if len(prims) == 0 || prims[0].Bounds[0] < 20 || prims[0].Bounds[1] < 30 {
 		t.Fatalf("expected OriginX=24 OriginY=40 reflected in primitives, got %+v", prims)
 	}
@@ -1706,7 +1703,7 @@ func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
 	if !tb.Sync() {
 		t.Fatal("expected SetOrigin Sync to update primitives")
 	}
-	primsShifted := h.Surface.Scene().Slab().ChunkPrimitives(tb.chunk)
+	primsShifted := h.Surface.Scene().Slab().ChunkPrimitives(tb.ChunkID())
 	if len(primsShifted) == 0 || primsShifted[0].Bounds[0] <= prims[0].Bounds[0]+10 || primsShifted[0].Bounds[1] <= prims[0].Bounds[1]+10 {
 		t.Fatalf("expected SetOrigin(50,70) to shift primitives, before=%+v after=%+v", prims[0], primsShifted[0])
 	}
@@ -1729,10 +1726,10 @@ func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
 	if !tb.Sync() {
 		t.Fatal("expected overlay Sync to return true")
 	}
-	if !tb.selChunk.Valid() || !tb.chunk.Valid() || !tb.caretChunk.Valid() {
-		t.Fatalf("expected sel, glyph, and caret chunks valid, got %v %v %v", tb.selChunk, tb.chunk, tb.caretChunk)
+	if !engine.TextBlockSelChunkForTest(tb).Valid() || !tb.ChunkID().Valid() || !engine.TextBlockCaretChunkForTest(tb).Valid() {
+		t.Fatalf("expected sel, glyph, and caret chunks valid, got %v %v %v", engine.TextBlockSelChunkForTest(tb), tb.ChunkID(), engine.TextBlockCaretChunkForTest(tb))
 	}
-	caretUpPrims := h.Surface.Scene().Slab().ChunkPrimitives(tb.caretChunk)
+	caretUpPrims := h.Surface.Scene().Slab().ChunkPrimitives(engine.TextBlockCaretChunkForTest(tb))
 	if len(caretUpPrims) != 1 || caretUpPrims[0].Bounds[1] != upY+70 {
 		t.Fatalf("expected Upstream caret at Y=%v, got %+v", upY+70, caretUpPrims)
 	}
@@ -1740,7 +1737,7 @@ func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
 	// Downstream affinity changes caret coordinates cleanly.
 	tb.SetCaretPosition(text.CaretPosition{Index: wrapBoundary, Affinity: text.Downstream}, true)
 	tb.Sync()
-	caretDnPrims := h.Surface.Scene().Slab().ChunkPrimitives(tb.caretChunk)
+	caretDnPrims := h.Surface.Scene().Slab().ChunkPrimitives(engine.TextBlockCaretChunkForTest(tb))
 	if len(caretDnPrims) != 1 || caretDnPrims[0].Bounds[1] != dnY+70 {
 		t.Fatalf("expected Downstream caret at Y=%v, got %+v", dnY+70, caretDnPrims)
 	}
@@ -1770,15 +1767,15 @@ func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
 	// Hiding caret must free caretChunk!
 	tb.SetCaretPosition(text.CaretPosition{Index: wrapBoundary, Affinity: text.Downstream}, false)
 	tb.Sync()
-	if tb.caretChunk != 0 {
-		t.Fatalf("expected hiding caret to free caretChunk, got %v", tb.caretChunk)
+	if engine.TextBlockCaretChunkForTest(tb) != 0 {
+		t.Fatalf("expected hiding caret to free caretChunk, got %v", engine.TextBlockCaretChunkForTest(tb))
 	}
 
 	// Verify SyncIMEWithOptions forwards Client, NoInputMethod, OriginX/Y, and Caret affinity.
 	client := &testTextInputClient{}
 	tb.SetCaretPosition(text.CaretPosition{Index: wrapBoundary, Affinity: text.Upstream}, true)
 	tb.SyncIMEWithOptions(10, 12, platform.TextPurposeMultiline, true, client, true)
-	tis := h.fake.TextInputState()
+	tis := h.TextInputState()
 	if !tis.Active || tis.Purpose != platform.TextPurposeMultiline || tis.Client != client || !tis.NoInputMethod {
 		t.Fatalf("expected Client/NoInputMethod/Purpose propagated in TextInputState, got %+v", tis)
 	}
@@ -1797,7 +1794,7 @@ func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
 	if !tb.Sync() {
 		t.Fatal("expected SetLayer Sync to re-encode primitives with new layer")
 	}
-	if primsLayer := h.Surface.Scene().Slab().ChunkPrimitives(tb.chunk); len(primsLayer) == 0 || primsLayer[0].LayerID != layer2 {
+	if primsLayer := h.Surface.Scene().Slab().ChunkPrimitives(tb.ChunkID()); len(primsLayer) == 0 || primsLayer[0].LayerID != layer2 {
 		t.Fatalf("expected chunk primitives updated to layer %v, got %+v", layer2, primsLayer)
 	}
 }
@@ -1825,23 +1822,23 @@ func (s *standaloneInputStub) Send(ev platform.SurfaceEvent) platform.EventOutco
 func (s *standaloneInputStub) Clock() time.Duration { return 0 }
 
 func TestSurfaceTargetStandaloneWithoutConnOrWindow(t *testing.T) {
-	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	defer rt.Close()
 
-	acc := NewAccessSync()
+	acc := engine.NewAccessSync()
 	inp := &standaloneInputStub{}
-	var tb *TextBlock
+	var tb *engine.TextBlock
 	readyCount := 0
 	var lastEnv content.Env
 
-	s := NewSurface(SurfaceOptions{
+	s := engine.NewSurface(engine.SurfaceOptions{
 		Runtime:          rt,
 		NoResidencyTimer: true,
-		Callbacks: Callbacks{
-			OnBuild: func(surf *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(surf *engine.Surface, dirty content.DirtyScope) {
 				if dirty&content.DirtyTree != 0 && tb == nil {
 					fg, _ := surf.Scene().Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
-					tb = NewTextBlock(surf, TextBlockSpec{
+					tb = engine.NewTextBlock(surf, engine.TextBlockSpec{
 						FgParam: fg,
 						Params:  text.Params{Text: "Standalone", Style: text.Style{Size: 16}},
 					})
@@ -1849,31 +1846,32 @@ func TestSurfaceTargetStandaloneWithoutConnOrWindow(t *testing.T) {
 					acc.Upsert(platform.AccessNode{ID: 1, Role: platform.RoleTextField, Label: "Standalone", Value: "Standalone"})
 				}
 			},
-			OnCommit: func(surf *Surface, dirty content.DirtyScope) {
+			OnCommit: func(surf *engine.Surface, dirty content.DirtyScope) {
 				if tb != nil {
 					tb.Sync()
 					tb.SyncIME(0, 0, platform.TextPurposeNormal, true)
 				}
 			},
-			OnEnvChanged: func(_ *Surface, env content.Env, _ content.EnvMask) {
+			OnEnvChanged: func(_ *engine.Surface, env content.Env, _ content.EnvMask) {
 				lastEnv = env
 			},
-			OnAccess: func(surf *Surface) {
+			OnAccess: func(surf *engine.Surface) {
 				acc.Flush(surf)
 			},
 		},
 	})
 	defer s.Detach()
 
-	s.AttachTarget(SurfaceTarget{
-		input:         inp,
+	tgt := engine.SurfaceTarget{
 		InitialWidth:  160,
 		InitialHeight: 90,
 		InitialScale:  1,
 		InitialEnv:    content.Env{AccessibilityOn: true, Scale: 1},
 		OnReady:       func() { readyCount++ },
-	})
-	if s.attachedConn() != nil {
+	}
+	engine.SetSurfaceTargetInputForTest(&tgt, inp)
+	s.AttachTarget(tgt)
+	if engine.SurfaceHasConnForTest(s) {
 		t.Fatal("expected standalone SurfaceTarget not to synthesize content.Conn")
 	}
 
@@ -1906,12 +1904,12 @@ func TestSurfaceTargetStandaloneWithoutConnOrWindow(t *testing.T) {
 }
 
 func TestTextBlockSpansDecorationsOrderAndZeroAlloc(t *testing.T) {
-	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	defer rt.Close()
 
-	s := NewSurface(SurfaceOptions{Runtime: rt, NoResidencyTimer: true})
+	s := engine.NewSurface(engine.SurfaceOptions{Runtime: rt, NoResidencyTimer: true})
 	defer s.Detach()
-	s.AttachTarget(SurfaceTarget{InitialWidth: 320, InitialHeight: 160, InitialScale: 1})
+	s.AttachTarget(engine.SurfaceTarget{InitialWidth: 320, InitialHeight: 160, InitialScale: 1})
 
 	sc := s.Scene()
 	fgParam, _ := sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.95, 0.95, 0.95, 1)})
@@ -1923,7 +1921,7 @@ func TestTextBlockSpansDecorationsOrderAndZeroAlloc(t *testing.T) {
 
 	// JoinedRuns: true exercises color-span run breaking; second block with JoinedRuns: false exercises AppendLinePrimitivesSpanned.
 	for _, joined := range []bool{true, false} {
-		tb := NewTextBlock(s, TextBlockSpec{
+		tb := engine.NewTextBlock(s, engine.TextBlockSpec{
 			FgParam:    fgParam,
 			SelParam:   selParam,
 			CaretParam: caretParam,
@@ -1932,15 +1930,15 @@ func TestTextBlockSpansDecorationsOrderAndZeroAlloc(t *testing.T) {
 			JoinedRuns: joined,
 		})
 		// Unsorted spans should be sorted cleanly without corrupting output.
-		tb.SetFgSpans([]TextColorSpan{
+		tb.SetFgSpans([]engine.TextColorSpan{
 			{Start: 12, End: 18, InlineRGBA: scene.PackRGBA8(80, 220, 120, 255)},
 			{Start: 6, End: 11, Param: spanParam},
 		})
-		tb.SetBgSpans([]TextBgSpan{
+		tb.SetBgSpans([]engine.TextBgSpan{
 			{Start: 12, End: 18, Param: bgParam, Radii: [4]float32{3, 3, 3, 3}, PadY: 1},
 			{Start: 0, End: 5, InlineRGBA: scene.PackRGBA8(60, 60, 140, 200)},
 		})
-		tb.SetDecorations([]TextDecorationSpan{
+		tb.SetDecorations([]engine.TextDecorationSpan{
 			{Start: 12, End: 18, Kind: text.Underline, Style: text.LineStyle{Pattern: text.PatternWavy, Thick: 1.5, Period: 8}, Param: decoParam},
 			{Start: 0, End: 5, Kind: text.Underline, Style: text.LineStyle{Pattern: text.PatternDotted, Thick: 1.5}, Param: decoParam},
 			{Start: 6, End: 11, Kind: text.Strikethrough, Style: text.LineStyle{Pattern: text.PatternDashed, Thick: 1.5}, Param: decoParam},
@@ -1949,10 +1947,10 @@ func TestTextBlockSpansDecorationsOrderAndZeroAlloc(t *testing.T) {
 		tb.SetSelection(2, 9, 9, true)
 		tb.Sync()
 
-		if !tb.selChunk.Valid() || !tb.chunk.Valid() || !tb.caretChunk.Valid() {
-			t.Fatalf("joined=%v expected sel/glyph/caret chunks valid, got %d/%d/%d", joined, tb.selChunk, tb.chunk, tb.caretChunk)
+		if !engine.TextBlockSelChunkForTest(tb).Valid() || !tb.ChunkID().Valid() || !engine.TextBlockCaretChunkForTest(tb).Valid() {
+			t.Fatalf("joined=%v expected sel/glyph/caret chunks valid, got %d/%d/%d", joined, engine.TextBlockSelChunkForTest(tb), tb.ChunkID(), engine.TextBlockCaretChunkForTest(tb))
 		}
-		selPrims := sc.Slab().ChunkPrimitives(tb.selChunk)
+		selPrims := sc.Slab().ChunkPrimitives(engine.TextBlockSelChunkForTest(tb))
 		if len(selPrims) < 3 {
 			t.Fatalf("joined=%v expected >= 3 overlay prims (2 bg + sel), got %d", joined, len(selPrims))
 		}
@@ -1960,7 +1958,7 @@ func TestTextBlockSpansDecorationsOrderAndZeroAlloc(t *testing.T) {
 			t.Fatalf("joined=%v expected bg spans ordered before selection rect, got %+v", joined, selPrims)
 		}
 
-		glyphPrims := sc.Slab().ChunkPrimitives(tb.chunk)
+		glyphPrims := sc.Slab().ChunkPrimitives(tb.ChunkID())
 		var sawDefaultFg, sawSpanParam, sawInlineSpan, sawDeco bool
 		for _, p := range glyphPrims {
 			if p.Kind == scene.PrimGlyph {
@@ -1993,14 +1991,14 @@ func TestTextBlockSpansDecorationsOrderAndZeroAlloc(t *testing.T) {
 		tb.SetBgSpans(nil)
 		tb.SetSelection(0, 0, 0, false)
 		tb.Sync()
-		if !tb.selChunk.Valid() {
+		if !engine.TextBlockSelChunkForTest(tb).Valid() {
 			t.Fatalf("joined=%v expected empty selChunk kept alive cleanly", joined)
 		}
 		tb.Free()
 	}
 
 	// Render a frame with spans and verify pixels were produced.
-	tb2 := NewTextBlock(s, TextBlockSpec{
+	tb2 := engine.NewTextBlock(s, engine.TextBlockSpec{
 		OriginX:    12,
 		OriginY:    12,
 		FgParam:    fgParam,
@@ -2008,7 +2006,7 @@ func TestTextBlockSpansDecorationsOrderAndZeroAlloc(t *testing.T) {
 		CaretParam: caretParam,
 		Params:     text.Params{Text: "Etch Spans", Style: text.Style{Size: 18}},
 	})
-	tb2.SetDecorations([]TextDecorationSpan{{Start: 0, End: 10, Kind: text.Underline, Style: text.LineStyle{Pattern: text.PatternWavy, Thick: 1.5}, Param: decoParam}})
+	tb2.SetDecorations([]engine.TextDecorationSpan{{Start: 0, End: 10, Kind: text.Underline, Style: text.LineStyle{Pattern: text.PatternWavy, Thick: 1.5}, Param: decoParam}})
 	tb2.Sync()
 	defer tb2.Free()
 	s.StepFrame(platform.SurfaceEvent{Timestamp: 8 * time.Millisecond})
@@ -2026,14 +2024,14 @@ func TestTextBlockSpansDecorationsOrderAndZeroAlloc(t *testing.T) {
 }
 
 func TestTextBlockSetColorNoRelayoutAndSurfaceMarkScopeDirty(t *testing.T) {
-	rt := NewRuntime(RuntimeOptions{Backend: "software"})
+	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	defer rt.Close()
 
-	s := NewSurface(SurfaceOptions{Runtime: rt, NoResidencyTimer: true})
+	s := engine.NewSurface(engine.SurfaceOptions{Runtime: rt, NoResidencyTimer: true})
 	defer s.Detach()
-	s.AttachTarget(SurfaceTarget{InitialWidth: 200, InitialHeight: 80, InitialScale: 1})
+	s.AttachTarget(engine.SurfaceTarget{InitialWidth: 200, InitialHeight: 80, InitialScale: 1})
 
-	tb := NewTextBlock(s, TextBlockSpec{
+	tb := engine.NewTextBlock(s, engine.TextBlockSpec{
 		InlineRGBA: scene.PackRGBA8(255, 0, 0, 255),
 		Params:     text.Params{Text: "Hello Color", Style: text.Style{Size: 16}},
 	})
@@ -2046,7 +2044,7 @@ func TestTextBlockSetColorNoRelayoutAndSurfaceMarkScopeDirty(t *testing.T) {
 	if !tb.SetColor(pBlue, 0) {
 		t.Fatal("SetColor(pBlue) returned false")
 	}
-	if tb.layoutDirty {
+	if engine.TextBlockLayoutDirtyForTest(tb) {
 		t.Fatal("SetColor should not dirty layout")
 	}
 	if !tb.Sync() {
@@ -2090,7 +2088,7 @@ func TestTextBlockSetColorNoRelayoutAndSurfaceMarkScopeDirty(t *testing.T) {
 }
 
 func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
-	h, err := NewHarness(HarnessOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}
@@ -2144,7 +2142,7 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 	if !h.Surface.AccessibilityOn() {
 		t.Fatal("expected AccessibilityOn after SetAccessibility(true)")
 	}
-	acc := NewAccessSync()
+	acc := engine.NewAccessSync()
 	acc.Upsert(geom.AccessNode{ID: 1, Role: geom.RoleButton, Label: "Run"})
 	acc.Flush(h.Surface)
 	tree, _ := h.AccessTree()
@@ -2157,9 +2155,9 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 	}
 
 	var capEvents []bool
-	s := NewSurface(SurfaceOptions{Runtime: h.Runtime, NoResidencyTimer: true})
+	s := engine.NewSurface(engine.SurfaceOptions{Runtime: h.Runtime, NoResidencyTimer: true})
 	defer s.Detach()
-	s.AttachTarget(SurfaceTarget{
+	s.AttachTarget(engine.SurfaceTarget{
 		InitialWidth:      100,
 		InitialHeight:     100,
 		InitialScale:      1,
@@ -2174,18 +2172,18 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 
 	// AccessibilityOn() strictly reflects toggled AccessibilityOff even if InitialEnv started true.
 	var envChanges int
-	s2 := NewSurface(SurfaceOptions{
+	s2 := engine.NewSurface(engine.SurfaceOptions{
 		Runtime:          h.Runtime,
 		NoResidencyTimer: true,
-		Callbacks: Callbacks{
-			OnEnvChanged: func(_ *Surface, env geom.Env, mask geom.EnvMask) {
+		Callbacks: engine.Callbacks{
+			OnEnvChanged: func(_ *engine.Surface, env geom.Env, mask geom.EnvMask) {
 				if mask&geom.EnvAccessibility != 0 {
 					envChanges++
 				}
 			},
 		},
 	})
-	s2.AttachTarget(SurfaceTarget{
+	s2.AttachTarget(engine.SurfaceTarget{
 		InitialWidth:      100,
 		InitialHeight:     100,
 		InitialScale:      1,
@@ -2193,7 +2191,7 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 		OnShortcutCapture: func(on bool) { capEvents = append(capEvents, on) },
 	})
 	s2.SetShortcutCapture(true)
-	s2.applyAccessibility(false, 0, true)
+	engine.SurfaceApplyAccessibilityForTest(s2, false, 0, true)
 	if s2.AccessibilityOn() || envChanges == 0 {
 		t.Fatalf("expected AccessibilityOn=false after AccessibilityOff and OnEnvChanged notified (on=%v envChanges=%d)", s2.AccessibilityOn(), envChanges)
 	}
@@ -2222,13 +2220,13 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 	if _, _, okP := h.Surface.LastPointerPos(); okP {
 		t.Fatal("expected LastPointerPos ok=false after PointerLeave")
 	}
-	syncTest := NewAccessSync()
+	syncTest := engine.NewAccessSync()
 	an := geom.AccessNode{ID: 7, Role: geom.RoleButton, Label: "Save", Controls: []uint64{8}}
 	syncTest.Upsert(an)
-	syncTest.dirty = false
+	engine.SetAccessSyncDirtyForTest(syncTest, false)
 	if allocs := testing.AllocsPerRun(20, func() {
 		syncTest.Upsert(an)
-	}); allocs != 0 || syncTest.dirty {
-		t.Fatalf("expected 0 allocs and dirty=false on identical AccessSync.Upsert, got allocs=%v dirty=%v", allocs, syncTest.dirty)
+	}); allocs != 0 || engine.AccessSyncDirtyForTest(syncTest) {
+		t.Fatalf("expected 0 allocs and dirty=false on identical AccessSync.Upsert, got allocs=%v dirty=%v", allocs, engine.AccessSyncDirtyForTest(syncTest))
 	}
 }

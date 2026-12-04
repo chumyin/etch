@@ -1,8 +1,7 @@
-package engine
+package enginetest
 
 import (
 	"fmt"
-	"image"
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -13,6 +12,7 @@ import (
 	"github.com/ekesti/etch/internal/gpu/backend"
 	"github.com/ekesti/etch/internal/gpu/software"
 	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/transfer"
 )
@@ -24,8 +24,8 @@ type HarnessOptions struct {
 	Scale         float64
 	RefreshHz     float64
 	Backend       string // "software" (default), "metal", "vulkan"
-	Runtime       *Runtime
-	Callbacks     Callbacks
+	Runtime       *engine.Runtime
+	Callbacks     engine.Callbacks
 	Probe         *probe.Recorder
 	Renderer      gpu.Renderer
 	Factory       gpu.RendererFactory
@@ -38,8 +38,8 @@ type Harness struct {
 	backend *fake.Backend
 	window  *fake.Window
 	fake    *fake.Surface
-	Runtime *Runtime
-	Surface *Surface
+	Runtime *engine.Runtime
+	Surface *engine.Surface
 	conn    *content.Conn
 
 	ownsRT     bool
@@ -73,7 +73,7 @@ func (harnessAppHandler) NotificationClicked(string)            {}
 func (harnessAppHandler) MemoryWarning()                        {}
 
 type harnessWindowHandler struct {
-	surface *Surface
+	surface *engine.Surface
 	conn    *content.Conn
 	onClose func()
 }
@@ -139,7 +139,7 @@ func NewHarness(opts HarnessOptions) (*Harness, error) {
 	rt := opts.Runtime
 	ownsRT := false
 	if rt == nil {
-		rt = NewRuntime(RuntimeOptions{
+		rt = engine.NewRuntime(engine.RuntimeOptions{
 			Backend: pref,
 			Probe:   opts.Probe,
 		})
@@ -195,7 +195,7 @@ func NewHarness(opts HarnessOptions) (*Harness, error) {
 		}
 	}
 
-	surf := NewSurface(SurfaceOptions{
+	surf := engine.NewSurface(engine.SurfaceOptions{
 		Runtime:          rt,
 		Callbacks:        opts.Callbacks,
 		Renderer:         r,
@@ -283,6 +283,64 @@ func (h *Harness) Resize(width, height int, scale float64) {
 	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceResize})
 }
 
+// LastUrgency returns the urgency passed to the most recent RequestFrame call.
+func (h *Harness) LastUrgency() geom.FrameUrgency {
+	if h == nil || h.fake == nil {
+		return geom.FramePaced
+	}
+	return h.fake.LastUrgency()
+}
+
+// SetReady registers the Ready callback on the harness content connection.
+func (h *Harness) SetReady(fn func()) {
+	if h != nil && h.conn != nil {
+		h.conn.Ready = fn
+	}
+}
+
+// SetSyncCompositor registers the SyncCompositor callback on the harness content connection.
+func (h *Harness) SetSyncCompositor(fn func([]geom.CompositorLayer) bool) {
+	if h != nil && h.conn != nil {
+		h.conn.SyncCompositor = fn
+	}
+}
+
+// MarkConnDirty marks dirty scope directly on the harness content connection.
+func (h *Harness) MarkConnDirty(scope geom.DirtyScope) bool {
+	if h == nil || h.conn == nil {
+		return false
+	}
+	return h.conn.MarkDirty(scope)
+}
+
+// NotifyConnChanged invokes conn.Changed() if wired.
+func (h *Harness) NotifyConnChanged() {
+	if h != nil && h.conn != nil && h.conn.Changed != nil {
+		h.conn.Changed()
+	}
+}
+
+// ConnDirty returns the pending DirtyScope flags on the harness content connection.
+func (h *Harness) ConnDirty() geom.DirtyScope {
+	if h == nil || h.conn == nil {
+		return geom.DirtyNone
+	}
+	return h.conn.Dirty()
+}
+
+// HasConnFit reports whether conn.Fit is wired.
+func (h *Harness) HasConnFit() bool {
+	return h != nil && h.conn != nil && h.conn.Fit != nil
+}
+
+// CallConnFit invokes conn.Fit if wired.
+func (h *Harness) CallConnFit() bool {
+	if h == nil || h.conn == nil || h.conn.Fit == nil {
+		return false
+	}
+	return h.conn.Fit()
+}
+
 // Readback returns the current frame pixels in premultiplied RGBA8.
 func (h *Harness) Readback() (w, hPx int, rgba []byte) {
 	return h.Surface.Capture()
@@ -367,11 +425,23 @@ func (h *Harness) CompareAuditParity(rebuildFull func(*scene.Scene), maxDelta in
 	}
 	fullSc := scene.NewScene(nil)
 	rebuildFull(fullSc)
-	want, err := RenderSceneOffscreen(h.backendStr, fullSc, h.Runtime.Resources(), w, hPx, h.scale)
+	want, err := engine.RenderSceneOffscreen(h.backendStr, fullSc, h.Runtime.Resources(), w, hPx, h.scale)
 	if err != nil {
 		return err
 	}
-	return ComparePixels("incremental-vs-full", got, want, w, hPx, maxDelta)
+	return engine.ComparePixels("incremental-vs-full", got, want, w, hPx, maxDelta)
+}
+
+// AssertAuditParity compares the Harness's live incremental frame against a fresh
+// clean full scene built via rebuildFull and rendered with the same backend.
+func (h *Harness) AssertAuditParity(t interface {
+	Helper()
+	Fatal(...any)
+}, rebuildFull func(*scene.Scene), maxDelta int) {
+	t.Helper()
+	if err := h.CompareAuditParity(rebuildFull, maxDelta); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Close detaches the Surface and releases Runtime resources if owned by h.
@@ -387,5 +457,4 @@ func (h *Harness) Close() {
 		h.Runtime.Close()
 		h.Runtime = nil
 	}
-	_ = image.Rect(0, 0, 0, 0)
 }

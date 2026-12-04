@@ -16,6 +16,7 @@ import (
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 type headlessRunner struct {
@@ -59,7 +60,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 			states[i] = ui.NewState(baseCol)
 		}
 		rebuilds := 0
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
 				ui.Row(c.KeyStr("toolbar")).Size(ui.Fill, ui.Px(toolbarH)).
@@ -96,7 +97,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						}
 					})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -123,7 +124,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 		loopSpec := motion.TweenSpec{Duration: 600 * time.Millisecond, Repeat: -1, Reverse: true, Bezier: motion.EaseStandard}
 		rebuilds := 0
 		textCol := ui.Hex(0xF1F5F9)
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.Box(c.KeyStr("field")).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
 				for i := range count {
@@ -137,7 +138,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						Body(func() { ui.Text(c, pool.cards[i], text.Style{Size: 12}).Fg(textCol) })
 				}
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -156,7 +157,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 		var editorKey ui.NodeKey
 		rebuilds := 0
 		fg := ui.Hex(0xF8FAFC)
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.Row(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
 				ui.Col(c.KeyStr("sidebar")).Size(ui.Px(240), ui.Fill).Bg(ui.Hex(0x0F172A)).
@@ -178,7 +179,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 							Body(func() { ui.TextState(c, docText, text.Style{Size: 16}).Fg(fg) })
 					})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -218,7 +219,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 		rebuilds := 0
 		evenBg, oddBg, fg := ui.Hex(0x162033), ui.Hex(0x1B263B), ui.Hex(0xE2E8F0)
 		hoverFn := func(bool) {}
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
 				ui.Col(c.KeyStr("list")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
@@ -241,7 +242,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						}
 					})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -277,7 +278,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 		loopSpec := motion.TweenSpec{Duration: 900 * time.Millisecond, Repeat: -1, Reverse: true, Bezier: motion.EaseInOut}
 		palette := [4]ui.Color{ui.Hex(0xEC4899), ui.Hex(0x3B82F6), ui.Hex(0x10B981), ui.Hex(0xF59E0B)}
 		fg := ui.Hex(0xF8FAFC)
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
 				ui.Box(c.KeyStr("backdrop")).Size(ui.Fill, ui.Fill).Body(func() {
@@ -304,7 +305,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 					Pad(ui.Edge{Left: 20, Top: 20}).
 					Body(func() { ui.Text(c, "Glass Popover Surface", text.Style{Size: 15}).Fg(fg) })
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -323,7 +324,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 		var canvas *engine.Canvas
 		themeParams := make([]scene.ParamID, numUnits)
 		fg := ui.Hex(0xF8FAFC)
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.Col(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
 				ui.Row(c.KeyStr("tb")).Size(ui.Fill, ui.Px(48)).Bg(ui.Hex(0x0F172A)).
@@ -390,7 +391,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						})
 				})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -433,7 +434,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 		const sectionSize = 100
 		sections := (cfg.Rows + sectionSize - 1) / sectionSize
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Body(func() {
 				ui.Row(c.KeyStr("toolbar")).Size(ui.Fill, ui.Px(48)).Bg(bgPanel).
@@ -455,7 +456,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						Pad(ui.Edge{Left: 8, Right: 8, Top: 8, Bottom: 8}).Gap(2).
 						Body(func() {
 							for sec := range sections {
-								ui.Col(c.KeyInt(5000 + sec)).Size(ui.Fill, ui.Hug).Gap(2).Body(func() {
+								ui.Col(c.KeyInt(5000+sec)).Size(ui.Fill, ui.Hug).Gap(2).Body(func() {
 									ui.Box(c.KeyInt(6000+sec)).Size(ui.Fill, ui.Px(24)).Bg(ui.Hex(0x0B1222)).Radius(4).
 										Sticky(ui.StickyTop(0)).Pad(ui.Edge{Left: 8, Top: 4}).
 										Body(func() { ui.Text(c, fmt.Sprintf("PACKAGE %02d", sec), text.Style{Size: 11}).Fg(ui.Hex(0x38BDF8)) })
@@ -513,7 +514,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						})
 				})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -558,7 +559,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 		presSpec := motion.TransitionSpec{Duration: 240 * time.Millisecond, Bezier: motion.EaseOutCubic}
 		cardBg, borderCol, fg := ui.Hex(0x162033), ui.Hex(0x243249), ui.Hex(0xF8FAFC)
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			sel := selected.Get(c)
 			heroT := float32(0)
@@ -610,7 +611,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 					})
 				})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -637,7 +638,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 		rebuilds := 0
 		cardA, cardB, fg := ui.Hex(0x162033), ui.Hex(0x1B263B), ui.Hex(0xE2E8F0)
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			gen := orderGen.Get(c)
 			cut := filterCut.Get(c)
@@ -675,7 +676,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						}
 					})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -707,7 +708,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 		rebuilds := 0
 		hoverFn := func(bool) {}
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			ui.Col(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).
 				ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
@@ -763,7 +764,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						})
 					}
 				})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -804,7 +805,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 		fg := ui.Hex(0xF8FAFC)
 		rebuilds := 0
 
-		tv, err := ui.NewTestView(func(c *ui.Ctx) {
+		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
 			open := paletteOpen.Get(c)
 			ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
@@ -892,7 +893,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						})
 				})
 			})
-		}, ui.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
+		}, uitest.TestViewOptions{Width: w, Height: h, Scale: scale, Backend: backend, Probe: rec})
 		if err != nil {
 			return nil, err
 		}
@@ -947,9 +948,9 @@ func (c *stage3IMEClient) reset(s string) {
 	c.marked = geom.TextRange{}
 }
 
-func (c *stage3IMEClient) String() string   { return string(utf16.Decode(c.units)) }
-func (c *stage3IMEClient) clamp(i int) int  { return max(0, min(i, len(c.units))) }
-func (c *stage3IMEClient) UnmarkText()      { c.hasMark = false; c.marked = geom.TextRange{} }
+func (c *stage3IMEClient) String() string  { return string(utf16.Decode(c.units)) }
+func (c *stage3IMEClient) clamp(i int) int { return max(0, min(i, len(c.units))) }
+func (c *stage3IMEClient) UnmarkText()     { c.hasMark = false; c.marked = geom.TextRange{} }
 func (c *stage3IMEClient) Selection() geom.TextSelection {
 	return geom.TextSelection{Range: geom.TextRange{Start: c.selStart, End: c.selEnd}}
 }

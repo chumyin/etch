@@ -6,6 +6,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 type diagonalSplitLayout struct {
@@ -51,7 +52,7 @@ func TestCustomLayoutFoldOneFrameAndOscillationGuard(t *testing.T) {
 	var diagVisibleAfterFrame geom.RectF
 
 	// 1. CustomLayout + OnLayout VisibleRect test.
-	tvCustom := mustTestView(t, 120, 80, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tvCustom := mustTestView(t, 120, 80, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Px(120), ui.Px(80)).Bg(ui.RGBA(0, 0, 0, 1)).Body(func() {
 			ui.Custom(c, diag).Pad(ui.PadTRBL(10, 0, 0, 10)).
 				OnLayout(func(bounds, vis geom.RectF) {
@@ -82,7 +83,7 @@ func TestCustomLayoutFoldOneFrameAndOscillationGuard(t *testing.T) {
 
 	// 2. 1-Frame Fold responsive collapse test: wide=240 shows red at (180,20);
 	// resizing to 120x80 flips compact=true inside OnLayout -> same-frame commit hides red cleanly!
-	tvFold := mustTestView(t, 240, 80, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tvFold := mustTestView(t, 240, 80, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		isCompact := compact.Get(c)
 		ui.Row(c).Fill().Bg(ui.RGBA(0, 0, 0, 1)).
 			OnLayout(func(bounds, _ geom.RectF) {
@@ -116,7 +117,7 @@ func TestCustomLayoutFoldOneFrameAndOscillationGuard(t *testing.T) {
 	// 3. Oscillation guard: an OnLayout hook that bumps state on bounds change terminates within 1 follow-up pass.
 	oscCount := ui.NewState(0)
 	hookCalls := 0
-	tvOsc := mustTestView(t, 100, 60, ui.TestViewOptions{}, func(c *ui.Ctx) {
+	tvOsc := mustTestView(t, 100, 60, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		n := oscCount.Get(c)
 		ui.Box(c).Size(ui.Px(float32(40+n)), ui.Px(20)).
 			OnLayout(func(_, _ geom.RectF) {

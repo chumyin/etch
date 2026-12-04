@@ -1,6 +1,9 @@
 package platform
 
 import (
+	"log"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -11,6 +14,24 @@ var frameEpoch = time.Now()
 // MonotonicNow returns a monotonic duration since process startup for frame
 // pacing and SurfaceFrame timestamps.
 func MonotonicNow() time.Duration { return time.Since(frameEpoch) }
+
+// PacingUncapped reports whether ETCH_UNCAPPED enabled uncapped frame presentation
+// at process startup.
+var PacingUncapped = ParsePacingSetting(os.Getenv("ETCH_UNCAPPED"))
+
+// ParsePacingSetting reports whether v asks for uncapped frames:
+// 1 (or true, on, yes) enables it; "", 0 (false, off, no) disables it.
+// Unknown values log a warning and keep frames paced.
+func ParsePacingSetting(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "0", "false", "off", "no":
+		return false
+	case "1", "true", "on", "yes":
+		return true
+	}
+	log.Printf("etch: ETCH_UNCAPPED=%q is neither 1 nor 0: frames stay paced by the display", v)
+	return false
+}
 
 // Surface is the drawing area of a window created with WindowOptions.Surface.
 type Surface interface {

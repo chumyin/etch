@@ -255,11 +255,25 @@ type Ctx struct {
 // NewView constructs a View bound to rt and root builder function. Callers can pass
 // v.Surface() or v.Content() directly into etch.WindowOptions.Content.
 func NewView(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
-	v := newViewCore(rt, root, opts)
-	v.surf = engine.NewSurface(engine.SurfaceOptions{
-		Runtime:   rt,
-		Callbacks: v.surfaceCallbacks(),
+	v, _ := BindSurface(root, opts, func(cb engine.Callbacks) (*engine.Runtime, *engine.Surface, error) {
+		return rt, engine.NewSurface(engine.SurfaceOptions{
+			Runtime:   rt,
+			Callbacks: cb,
+		}), nil
 	})
+	return v
+}
+
+// BindSurface constructs a View and delegates Surface creation (given v's L1 Callbacks)
+// to makeSurf. Intended for test harnesses such as ui/uitest.
+func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func(engine.Callbacks) (*engine.Runtime, *engine.Surface, error)) (*View, error) {
+	v := newViewCore(nil, root, opts)
+	rt, surf, err := makeSurf(v.surfaceCallbacks())
+	if err != nil {
+		return nil, err
+	}
+	v.rt = rt
+	v.surf = surf
 	v.hitOwner = v.surf.AllocHitOwner()
 	if r := v.surf.Router(); r != nil {
 		r.SetPolicy(hit.RouterPolicy{NoAutoFocusClear: true})
@@ -269,7 +283,7 @@ func NewView(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 	}
 	v.surf.MarkDirty(geom.DirtyTree)
 	v.ctx.v = v
-	return v
+	return v, nil
 }
 
 func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
@@ -698,6 +712,39 @@ func (c *Ctx) acquireTransition(key any, initial, target float32, spec motion.Tr
 		cur = val
 	}
 	return appendMotionSlot(ss, nk, motion.TrackTransition, trk, target, cur)
+}
+
+// AuditParity builds a fresh offscreen View from scratch with the same root, viewport,
+// scale, and backend, and verifies pixel parity against v's incremental frame.
+func (v *View) AuditParity(maxDelta int) error {
+	if v == nil || v.surf == nil {
+		return nil
+	}
+	w, hPx, got := v.surf.Capture()
+	sc := float64(v.surf.Scale())
+	if sc <= 0 {
+		sc = 1
+	}
+	dipW := float64(max(w, 1)) / sc
+	dipH := float64(max(hPx, 1)) / sc
+	bk := ""
+	if v.rt != nil {
+		bk = v.rt.Backend
+	}
+	freshRT := engine.NewRuntime(engine.RuntimeOptions{Backend: bk})
+	defer freshRT.Close()
+	freshView := NewView(freshRT, v.rootFn, v.opts)
+	defer freshView.Detach()
+	freshView.surf.AttachTarget(engine.SurfaceTarget{
+		InitialWidth:  dipW,
+		InitialHeight: dipH,
+		InitialScale:  float32(sc),
+		InitialEnv:    v.surf.Env(),
+	})
+	freshView.surf.MarkDirty(geom.DirtyTree)
+	freshView.surf.StepFrame(geom.SurfaceEvent{Timestamp: 16 * time.Millisecond})
+	_, _, want := freshView.surf.Capture()
+	return engine.ComparePixels("ui-incremental-vs-full", got, want, w, hPx, maxDelta)
 }
 
 var _ = unsafe.Sizeof(Color{})

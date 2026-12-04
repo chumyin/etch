@@ -14,6 +14,7 @@ import (
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 type disposeCounter struct {
@@ -47,7 +48,7 @@ func TestScopeIsolationAndChunkPacking(t *testing.T) {
 	var rootBuilds, scopeABuilds, scopeBBuilds int
 	countB := ui.NewState(1)
 
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			ui.Scope(c, "scopeA", func(c *ui.Ctx) {
@@ -68,7 +69,7 @@ func TestScopeIsolationAndChunkPacking(t *testing.T) {
 				})
 			})
 		})
-	}, ui.TestViewOptions{Width: 320, Height: 300, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 320, Height: 300, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -111,7 +112,7 @@ func TestUseDeterministicDispose(t *testing.T) {
 	show := ui.NewState(true)
 	slotKey := ui.NewState("k1")
 
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Body(func() {
 			if show.Get(c) {
 				ui.Scope(c, "inner", func(c *ui.Ctx) {
@@ -125,7 +126,7 @@ func TestUseDeterministicDispose(t *testing.T) {
 				})
 			}
 		})
-	}, ui.TestViewOptions{Width: 120, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 120, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -164,7 +165,7 @@ func TestContextAcrossPartialScopeRebuild(t *testing.T) {
 	var parentBuilds, childBuilds int
 	var seenColors []ui.Color
 
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		parentBuilds++
 		acc := parentAccent.Get(c)
 		ui.Provide(c, accentKey, acc, func() {
@@ -178,7 +179,7 @@ func TestContextAcrossPartialScopeRebuild(t *testing.T) {
 				})
 			})
 		})
-	}, ui.TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -209,7 +210,7 @@ func TestStateConcurrentGoroutines(t *testing.T) {
 	tint := ui.NewState(ui.Hex(0x204060))
 	scalar := ui.NewState(float32(0.5))
 
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Body(func() {
 			v := counter.Get(c)
 			_ = v
@@ -217,7 +218,7 @@ func TestStateConcurrentGoroutines(t *testing.T) {
 				Bg(ui.StateColor(c, tint)).
 				Opacity(ui.StateFloat(c, scalar))
 		})
-	}, ui.TestViewOptions{Width: 120, Height: 120, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 120, Height: 120, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -260,7 +261,7 @@ func TestGPUBoundColorAndFloatZeroRebuild(t *testing.T) {
 	colB := ui.NewState(ui.Hex(0xdd4411))
 	targetX := float32(0)
 
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		spr := ui.SpringFrom(c, "slide", 0, targetX, motion.SpringSnappy)
 		mix := ui.Mix(c, ui.StateColor(c, colA), ui.StateColor(c, colB), ui.Const(0.5))
@@ -271,7 +272,7 @@ func TestGPUBoundColorAndFloatZeroRebuild(t *testing.T) {
 				Opacity(ui.Lerp(c, 0.4, 1.0, ui.StateFloat(c, ui.NewState(float32(0.5))))).
 				Bg(mix)
 		})
-	}, ui.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 200, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -306,12 +307,12 @@ func TestTextStateLeafPatchZeroParentRebuild(t *testing.T) {
 	var builds int
 	msg := ui.NewState("Hello")
 
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.PadAll(12)).Body(func() {
 			ui.TextState(c, msg, text.Style{Size: 18}).Fg(ui.Hex(0xffffff))
 		})
-	}, ui.TestViewOptions{Width: 240, Height: 80, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 240, Height: 80, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -341,7 +342,7 @@ func TestChurnZeroLeaks10K(t *testing.T) {
 	col := ui.NewState(ui.Hex(0x4488cc))
 	var disposes atomic.Int32
 
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
 			if mounted.Get(c) {
 				for i := range N {
@@ -364,7 +365,7 @@ func TestChurnZeroLeaks10K(t *testing.T) {
 				}
 			}
 		})
-	}, ui.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -431,7 +432,7 @@ func TestAuditParityCrossBackend(t *testing.T) {
 			accent := ui.NewState(ui.Hex(0x2299dd))
 			showExtra := ui.NewState(true)
 
-			tv, err := ui.NewTestView(func(c *ui.Ctx) {
+			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				ui.Col(c).Size(ui.Fill, ui.Fill).Pad(ui.PadAll(8)).Gap(6).
 					Bg(ui.Hex(0x181a20)).Body(func() {
 					ui.Row(c).Size(ui.Fill, ui.Fixed(44)).Gap(8).Body(func() {
@@ -460,7 +461,7 @@ func TestAuditParityCrossBackend(t *testing.T) {
 						})
 					})
 				})
-			}, ui.TestViewOptions{Width: 240, Height: 140, Scale: 2, Backend: bk})
+			}, uitest.TestViewOptions{Width: 240, Height: 140, Scale: 2, Backend: bk})
 			if err != nil {
 				if bk == "software" {
 					t.Fatalf("NewTestView(software): %v", err)
@@ -492,7 +493,7 @@ func TestProgressiveBackdropBlurOverScrollDrawsBlurAndBorder(t *testing.T) {
 	for _, bk := range []string{"software", "metal", "vulkan"} {
 		t.Run(bk, func(t *testing.T) {
 			scrollSt := ui.NewScrollState()
-			tv, err := ui.NewTestView(func(c *ui.Ctx) {
+			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0a0f1c)).Body(func() {
 					ui.Col(c.KeyStr("scroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
 						ScrollState(scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
@@ -513,7 +514,7 @@ func TestProgressiveBackdropBlurOverScrollDrawsBlurAndBorder(t *testing.T) {
 						Blur(ui.Blur{Radius: 12, Backdrop: true, Progressive: true, DirY: 1, StartFrac: 0.0}).
 						Border(ui.Border{Width: 2, Color: ui.Hex(0xfbbf24)})
 				})
-			}, ui.TestViewOptions{Width: 200, Height: 160, Scale: 1, Backend: bk})
+			}, uitest.TestViewOptions{Width: 200, Height: 160, Scale: 1, Backend: bk})
 			if err != nil {
 				if bk == "software" {
 					t.Fatalf("NewTestView(software): %v", err)
@@ -579,7 +580,7 @@ func TestTransformOriginStaticAnimatedAndHitTest(t *testing.T) {
 	scSt := ui.NewState(float32(0.5))
 	hits := 0
 
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x000000)).Body(func() {
 			// 1. Static center-pivoted scale 0.5 on 80x40 at (20,20): occupies (40..80, 30..50).
 			ui.Box(c.KeyStr("static")).Pos(20, 20).Size(ui.Px(80), ui.Px(40)).
@@ -592,7 +593,7 @@ func TestTransformOriginStaticAnimatedAndHitTest(t *testing.T) {
 				OnClick(func(*ui.InputEvent) { hits++ }).
 				Bg(ui.Hex(0xff0000))
 		})
-	}, ui.TestViewOptions{Width: 220, Height: 100, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 220, Height: 100, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -657,7 +658,7 @@ func TestIsolatedBackdropSiblingDrawsForegroundParity(t *testing.T) {
 		t.Run(bk, func(t *testing.T) {
 			opSt := ui.NewState(float32(0.5))
 			scSt := ui.NewState(float32(0.85))
-			tv, err := ui.NewTestView(func(c *ui.Ctx) {
+			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0A0F1C)).Body(func() {
 					ui.Col(c.KeyStr("desk")).Size(ui.Fill, ui.Fill).Opacity(ui.StateFloat(c, opSt)).Isolate(ui.BlendNormal).
 						Pad(ui.Edge{Left: 12, Top: 12, Right: 12, Bottom: 12}).
@@ -672,7 +673,7 @@ func TestIsolatedBackdropSiblingDrawsForegroundParity(t *testing.T) {
 							ui.Text(c, "Foreground", text.Style{Size: 13, Weight: 700}).Fg(ui.Hex(0x0F172A))
 						})
 				})
-			}, ui.TestViewOptions{Width: 200, Height: 160, Scale: 1, Backend: bk})
+			}, uitest.TestViewOptions{Width: 200, Height: 160, Scale: 1, Backend: bk})
 			if err != nil {
 				if bk == "software" {
 					t.Fatalf("NewTestView(software): %v", err)

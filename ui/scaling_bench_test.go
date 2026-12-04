@@ -8,6 +8,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
 )
 
 var (
@@ -227,7 +228,7 @@ func BenchmarkPaintedRow3000ScrollPointer120Hz(b *testing.B) {
 	fg := ui.Hex(0xe2e8f0)
 	hoverFn := func(bool) { hovers++ }
 
-	tv, err := ui.NewTestView(func(c *ui.Ctx) {
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).
 			ScrollState(sc, ui.ScrollOpts{Axes: ui.ScrollVertical}).
@@ -244,7 +245,7 @@ func BenchmarkPaintedRow3000ScrollPointer120Hz(b *testing.B) {
 						})
 				}
 			})
-	}, ui.TestViewOptions{Width: 1440, Height: 900, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 1440, Height: 900, Scale: 1, Backend: "software"})
 	if err != nil {
 		b.Fatalf("NewTestView: %v", err)
 	}

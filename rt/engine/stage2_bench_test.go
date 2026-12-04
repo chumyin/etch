@@ -1,4 +1,4 @@
-package engine
+package engine_test
 
 import (
 	"fmt"
@@ -12,6 +12,8 @@ import (
 	"github.com/ekesti/etch/internal/gpu/backend"
 	"github.com/ekesti/etch/internal/platform"
 	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
@@ -23,13 +25,13 @@ func TestProbeOverlayVisualizationAndOffParity(t *testing.T) {
 			rec := probe.NewRecorder(true)
 			var cardLayer scene.LayerID
 			var cardParam scene.ParamID
-			h, err := NewHarness(HarnessOptions{
+			h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 				Width:   160,
 				Height:  120,
 				Backend: bk,
 				Probe:   rec,
-				Callbacks: Callbacks{
-					OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				Callbacks: engine.Callbacks{
+					OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 						if dirty&content.DirtyTree == 0 {
 							return
 						}
@@ -66,7 +68,7 @@ func TestProbeOverlayVisualizationAndOffParity(t *testing.T) {
 			h.Surface.MarkDirty(content.DirtyPaint)
 			h.StepFrame(8 * time.Millisecond)
 			w, hPx, overlayPix := h.Readback()
-			if err := ComparePixels("overlay-vs-clean", overlayPix, cleanPix, w, hPx, 10); err == nil {
+			if err := engine.ComparePixels("overlay-vs-clean", overlayPix, cleanPix, w, hPx, 10); err == nil {
 				t.Fatal("expected OverlayAll to render visible debug primitives over clean frame")
 			}
 
@@ -100,13 +102,13 @@ func TestStage2WorkloadsAuditParityAndZeroRootRebuild(t *testing.T) {
 	rec := probe.NewRecorder(true)
 	var scrollTrack motion.TrackID
 	var scrollLayer scene.LayerID
-	h, err := NewHarness(HarnessOptions{
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:   320,
 		Height:  240,
 		Backend: stage2Backends()[len(stage2Backends())-1],
 		Probe:   rec,
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				if dirty&content.DirtyTree == 0 {
 					return
 				}
@@ -200,12 +202,12 @@ func stage2Backends() []string {
 func BenchmarkStage2Hover(b *testing.B) {
 	for _, bk := range stage2Backends() {
 		b.Run(bk, func(b *testing.B) {
-			h, err := NewHarness(HarnessOptions{
+			h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 				Width:   800,
 				Height:  600,
 				Backend: bk,
-				Callbacks: Callbacks{
-					OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				Callbacks: engine.Callbacks{
+					OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 						if dirty&content.DirtyTree == 0 {
 							return
 						}
@@ -262,12 +264,12 @@ func BenchmarkStage2Field100Springs(b *testing.B) {
 		b.Run(bk, func(b *testing.B) {
 			var tracks [100]motion.TrackID
 			var looks [100]binding.LookID
-			h, err := NewHarness(HarnessOptions{
+			h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 				Width:   800,
 				Height:  600,
 				Backend: bk,
-				Callbacks: Callbacks{
-					OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				Callbacks: engine.Callbacks{
+					OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 						if dirty&content.DirtyTree == 0 {
 							return
 						}
@@ -328,13 +330,13 @@ func BenchmarkStage2Field100Springs(b *testing.B) {
 }
 
 func benchmarkStage2Typing(b *testing.B, bk, sample string) {
-	var tb *TextBlock
-	h, err := NewHarness(HarnessOptions{
+	var tb *engine.TextBlock
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:   640,
 		Height:  360,
 		Backend: bk,
-		Callbacks: Callbacks{
-			OnBuild: func(s *Surface, dirty content.DirtyScope) {
+		Callbacks: engine.Callbacks{
+			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				if dirty&content.DirtyTree == 0 {
 					return
 				}
@@ -343,7 +345,7 @@ func benchmarkStage2Typing(b *testing.B, bk, sample string) {
 				sc.AllocChunk(0, 0, []scene.Primitive{
 					scene.InlineRectPrimitive(0, 0, 0, 640, 360, [4]float32{}, 0, scene.PackRGBA8(18, 22, 28, 255)),
 				})
-				tb = NewTextBlock(s, TextBlockSpec{
+				tb = engine.NewTextBlock(s, engine.TextBlockSpec{
 					Layer:   0,
 					ZOrder:  1,
 					FgParam: fg,
@@ -351,7 +353,7 @@ func benchmarkStage2Typing(b *testing.B, bk, sample string) {
 				})
 				tb.Sync()
 			},
-			OnCommit: func(s *Surface, dirty content.DirtyScope) {
+			OnCommit: func(s *engine.Surface, dirty content.DirtyScope) {
 				if dirty&content.DirtyPaint != 0 && tb != nil {
 					tb.Sync()
 				}
@@ -402,12 +404,12 @@ func BenchmarkStage2List3000(b *testing.B) {
 			var pEven, pOdd scene.ParamID
 			var rowStart int = -1
 			var scrollY float32
-			h, err := NewHarness(HarnessOptions{
+			h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 				Width:   480,
 				Height:  640,
 				Backend: bk,
-				Callbacks: Callbacks{
-					OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				Callbacks: engine.Callbacks{
+					OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 						if dirty&content.DirtyTree == 0 {
 							return
 						}
@@ -428,7 +430,7 @@ func BenchmarkStage2List3000(b *testing.B) {
 						}
 						rowStart = 0
 					},
-					OnCommit: func(s *Surface, _ content.DirtyScope) {
+					OnCommit: func(s *engine.Surface, _ content.DirtyScope) {
 						sc := s.Scene()
 						start := max(int(math.Floor(float64(scrollY)/rowH)), 0)
 						if start > totalRows-visRows {
@@ -473,12 +475,12 @@ func BenchmarkStage2Glass(b *testing.B) {
 	for _, bk := range stage2Backends() {
 		b.Run(bk, func(b *testing.B) {
 			var fgTrack motion.TrackID
-			h, err := NewHarness(HarnessOptions{
+			h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 				Width:   512,
 				Height:  384,
 				Backend: bk,
-				Callbacks: Callbacks{
-					OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				Callbacks: engine.Callbacks{
+					OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 						if dirty&content.DirtyTree == 0 {
 							return
 						}
@@ -530,12 +532,12 @@ func BenchmarkStage2Glass(b *testing.B) {
 func BenchmarkStage2IdleWakeup(b *testing.B) {
 	for _, bk := range stage2Backends() {
 		b.Run(bk, func(b *testing.B) {
-			h, err := NewHarness(HarnessOptions{
+			h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 				Width:   256,
 				Height:  256,
 				Backend: bk,
-				Callbacks: Callbacks{
-					OnBuild: func(s *Surface, dirty content.DirtyScope) {
+				Callbacks: engine.Callbacks{
+					OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 						if dirty&content.DirtyTree == 0 {
 							return
 						}

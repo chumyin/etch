@@ -6,26 +6,15 @@
 // the previous one presents.
 package pacing
 
-import (
-	"log"
-	"os"
-	"strings"
-)
+import "github.com/ekesti/etch/internal/platform"
 
 // Uncapped reports whether ETCH_UNCAPPED enabled uncapped frame presentation
 // at process startup.
-var Uncapped = Setting(os.Getenv("ETCH_UNCAPPED"))
+var Uncapped = platform.PacingUncapped
 
 // Setting reports whether v, ETCH_UNCAPPED's value, asks for uncapped frames:
 // 1 (or true, on, yes) enables it; "", 0 (false, off, no) disables it.
 // Unknown values log a warning and keep frames paced.
 func Setting(v string) bool {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "", "0", "false", "off", "no":
-		return false
-	case "1", "true", "on", "yes":
-		return true
-	}
-	log.Printf("etch: ETCH_UNCAPPED=%q is neither 1 nor 0: frames stay paced by the display", v)
-	return false
+	return platform.ParsePacingSetting(v)
 }
