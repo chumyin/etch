@@ -56,7 +56,7 @@ const (
 	cairoHintStyleSlight       = 2
 	cairoHintStyleMedium       = 3
 	cairoHintStyleFull         = 4
-	cairoHintMetricsOn         = 2
+	cairoHintMetricsOff        = 1
 	cairoStatusSuccess         = 0
 	fcResultMatch              = 0
 	fcMatchPattern             = 0
@@ -565,9 +565,11 @@ func (e *pangoEngine) setFontRendering(antialias, hinting, subpixels string) {
 	clear(e.scaled)
 }
 
-// applyOptions gives the context GTK's font options for labels: the
-// desktop's antialiasing, hint style and subpixel order, metrics hinted
-// to whole pixels, and glyphs on whole pixels.
+// applyOptions gives the context the desktop's antialiasing, hint style
+// and subpixel order, with unhinted metrics and unrounded glyph positions:
+// Pango shapes in 1x DIP units while rasterization scales for HiDPI and
+// fractional display scales, so snapping advances/positions to whole DIPs
+// distorts glyph spacing.
 func (e *pangoEngine) applyOptions() {
 	e.resetLayout()
 	l := &pangoLib
@@ -575,11 +577,11 @@ func (e *pangoEngine) applyOptions() {
 	l.cairoFontOptionsAntialias(opts, e.antialias)
 	l.cairoFontOptionsHintStyle(opts, e.hintStyle)
 	l.cairoFontOptionsSubpixel(opts, e.subpixels)
-	l.cairoFontOptionsHintMets(opts, cairoHintMetricsOn)
+	l.cairoFontOptionsHintMets(opts, cairoHintMetricsOff)
 	l.contextSetFontOptions(e.context, opts)
 	l.cairoFontOptionsDestroy(opts)
 	if l.contextSetRoundPositions != nil {
-		l.contextSetRoundPositions(e.context, int32(gTrue))
+		l.contextSetRoundPositions(e.context, int32(gFalse))
 	}
 }
 
