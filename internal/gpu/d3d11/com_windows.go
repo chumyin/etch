@@ -1,7 +1,5 @@
 //go:build windows
 
-//go:generate c0
-
 package d3d11
 
 import (
@@ -10,6 +8,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	c0rt "github.com/ekesti/c0/rt"
 	"github.com/ekesti/etch/internal/gpu/d3d11/device"
 )
 
@@ -30,60 +29,43 @@ func nativePtr(addr uintptr) unsafe.Pointer {
 	return *(*unsafe.Pointer)(unsafe.Pointer(&addr))
 }
 
-func comVtblFn(obj uintptr, slot int) uintptr {
-	vtbl := *(*uintptr)(nativePtr(obj))
-	return *(*uintptr)(unsafe.Add(nativePtr(vtbl), slot*int(unsafe.Sizeof(uintptr(0)))))
-}
-
-//c0:c noreenter
-var (
-	d3dCall1 func(fn, obj uintptr) uintptr
-	d3dCall2 func(fn, obj, a0 uintptr) uintptr
-	d3dCall3 func(fn, obj, a0, a1 uintptr) uintptr
-	d3dCall4 func(fn, obj, a0, a1, a2 uintptr) uintptr
-	d3dCall5 func(fn, obj, a0, a1, a2, a3 uintptr) uintptr
-	d3dCall6 func(fn, obj, a0, a1, a2, a3, a4 uintptr) uintptr
-	d3dCall7 func(fn, obj, a0, a1, a2, a3, a4, a5 uintptr) uintptr
-	d3dCall9 func(fn, obj, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) uintptr
-)
-
 func comCall0(obj uintptr, slot int) uintptr {
-	return d3dCall1(comVtblFn(obj, slot), obj)
+	return c0rt.COMGP1(uintptr(slot)*8, obj)
 }
 
 //go:uintptrescapes
 func comCall1(obj uintptr, slot int, a0 uintptr) uintptr {
-	return d3dCall2(comVtblFn(obj, slot), obj, a0)
+	return c0rt.COMGP2(uintptr(slot)*8, obj, a0)
 }
 
 //go:uintptrescapes
 func comCall2(obj uintptr, slot int, a0, a1 uintptr) uintptr {
-	return d3dCall3(comVtblFn(obj, slot), obj, a0, a1)
+	return c0rt.COMGP3(uintptr(slot)*8, obj, a0, a1)
 }
 
 //go:uintptrescapes
 func comCall3(obj uintptr, slot int, a0, a1, a2 uintptr) uintptr {
-	return d3dCall4(comVtblFn(obj, slot), obj, a0, a1, a2)
+	return c0rt.COMGP4(uintptr(slot)*8, obj, a0, a1, a2)
 }
 
 //go:uintptrescapes
 func comCall4(obj uintptr, slot int, a0, a1, a2, a3 uintptr) uintptr {
-	return d3dCall5(comVtblFn(obj, slot), obj, a0, a1, a2, a3)
+	return c0rt.COMGP5(uintptr(slot)*8, obj, a0, a1, a2, a3)
 }
 
 //go:uintptrescapes
 func comCall5(obj uintptr, slot int, a0, a1, a2, a3, a4 uintptr) uintptr {
-	return d3dCall6(comVtblFn(obj, slot), obj, a0, a1, a2, a3, a4)
+	return c0rt.COMGP6(uintptr(slot)*8, obj, a0, a1, a2, a3, a4)
 }
 
 //go:uintptrescapes
 func comCall6(obj uintptr, slot int, a0, a1, a2, a3, a4, a5 uintptr) uintptr {
-	return d3dCall7(comVtblFn(obj, slot), obj, a0, a1, a2, a3, a4, a5)
+	return c0rt.COMGP7(uintptr(slot)*8, obj, a0, a1, a2, a3, a4, a5)
 }
 
 //go:uintptrescapes
 func comCall8(obj uintptr, slot int, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) uintptr {
-	return d3dCall9(comVtblFn(obj, slot), obj, a0, a1, a2, a3, a4, a5, a6, a7)
+	return c0rt.COMGP9(uintptr(slot)*8, obj, a0, a1, a2, a3, a4, a5, a6, a7)
 }
 
 func comFailed(hr uintptr) bool {

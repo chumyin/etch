@@ -9,78 +9,8 @@ import (
 	c0rt "github.com/ekesti/c0/rt"
 	"math"
 	"runtime"
-	"structs"
 	"unsafe"
 )
-
-var _c0_s [8]uintptr
-
-type _c0_f0 struct {
-	_      structs.HostLayout
-	fn, a0 uintptr
-	a1     cfRange
-	a2     *uint16
-}
-type _c0_f1 struct {
-	_          structs.HostLayout
-	fn, a0, a1 uintptr
-	a2         cfRange
-	ret        uintptr
-}
-type _c0_f2 struct {
-	_      structs.HostLayout
-	fn, a0 uintptr
-	a1     cfRange
-	a2, a3 uintptr
-}
-type _c0_f3 struct {
-	_      structs.HostLayout
-	fn, a0 uintptr
-	ret    *byte
-}
-type _c0_f4 struct {
-	_      structs.HostLayout
-	fn, a0 uintptr
-	ret    cgAffineTransform
-}
-type _c0_f5 struct {
-	_      structs.HostLayout
-	fn, a0 uintptr
-	a1     uint32
-	a2     *uint16
-	a3     *cgRect
-	a4     int
-	ret    cgRect
-}
-type _c0_f6 struct {
-	_      structs.HostLayout
-	fn, a0 uintptr
-	a1     cfRange
-	ret    uintptr
-}
-type _c0_f7 struct {
-	_      structs.HostLayout
-	fn, a0 uintptr
-	ret    cfRange
-}
-type _c0_f8 struct {
-	_      structs.HostLayout
-	fn, a0 uintptr
-	a1     cfRange
-	a2     *cgPoint
-}
-type _c0_f9 struct {
-	_      structs.HostLayout
-	fn, a0 uintptr
-	a1     cfRange
-	a2     *cgSize
-}
-type _c0_f10 struct {
-	_      structs.HostLayout
-	fn, a0 uintptr
-	a1     cfRange
-	a2     *int
-}
 
 func init() {
 	cCFRelease = func(obj uintptr) { c0rt.GP1(uintptr(ctSym.release), obj) }
@@ -99,7 +29,9 @@ func init() {
 	}
 	cCFStringGetLength = func(s uintptr) int { return int(c0rt.GP1(uintptr(ctSym.stringGetLength), s)) }
 	cCFStringGetChars = func(s uintptr, r cfRange, out *uint16) {
-		c0rt.Call(_c0_s[0], _c0_f0{fn: uintptr(ctSym.stringGetCharacters), a0: s, a1: r, a2: out})
+		f := c0rt.Frame{Fn: uintptr(ctSym.stringGetCharacters), GP: [8]uintptr{s, uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 0, 8)), uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 8, 8)), uintptr(unsafe.Pointer(out))}}
+		f.Exec()
+		runtime.KeepAlive(out)
 	}
 	cCFDictionaryCreate = func(alloc uintptr, keys *uintptr, values *uintptr, n int, keyCallbacks uintptr, valueCallbacks uintptr) uintptr {
 		r := c0rt.GP6(uintptr(ctSym.dictionaryCreate), alloc, uintptr(unsafe.Pointer(keys)), uintptr(unsafe.Pointer(values)), uintptr(n), keyCallbacks, valueCallbacks)
@@ -137,10 +69,13 @@ func init() {
 		return c0rt.GP3(uintptr(ctSym.attributedMutable), alloc, uintptr(max), attributed)
 	}
 	cCFAttributedSubstring = func(alloc uintptr, attributed uintptr, r cfRange) uintptr {
-		return c0rt.Call(_c0_s[1], _c0_f1{fn: uintptr(ctSym.attributedSubstring), a0: alloc, a1: attributed, a2: r}).ret
+		f := c0rt.Frame{Fn: uintptr(ctSym.attributedSubstring), GP: [8]uintptr{alloc, attributed, uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 0, 8)), uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 8, 8))}}
+		f.Exec()
+		return f.GR[0]
 	}
 	cCFAttributedSet = func(attributed uintptr, r cfRange, name uintptr, value uintptr) {
-		c0rt.Call(_c0_s[2], _c0_f2{fn: uintptr(ctSym.attributedSet), a0: attributed, a1: r, a2: name, a3: value})
+		f := c0rt.Frame{Fn: uintptr(ctSym.attributedSet), GP: [8]uintptr{attributed, uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 0, 8)), uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 8, 8)), name, value}}
+		f.Exec()
 	}
 	cCFDataCreate = func(alloc uintptr, bytes *byte, n int) uintptr {
 		r := c0rt.GP3(uintptr(ctSym.dataCreate), alloc, uintptr(unsafe.Pointer(bytes)), uintptr(n))
@@ -149,7 +84,9 @@ func init() {
 	}
 	cCFDataGetLength = func(data uintptr) int { return int(c0rt.GP1(uintptr(ctSym.dataGetLength), data)) }
 	cCFDataGetBytePtr = func(data uintptr) *byte {
-		return c0rt.Call(_c0_s[3], _c0_f3{fn: uintptr(ctSym.dataGetBytePtr), a0: data}).ret
+		f := c0rt.Frame{Fn: uintptr(ctSym.dataGetBytePtr), GP: [8]uintptr{data}}
+		f.Exec()
+		return (*byte)(f.RetPtr())
 	}
 	cCTFontWithDescriptor = func(desc uintptr, size float64, matrix uintptr) uintptr {
 		gr, _ := c0rt.GPFP(uintptr(ctSym.fontWithDescriptor), [6]uintptr{desc, matrix}, [8]uint64{math.Float64bits(size)})
@@ -193,7 +130,17 @@ func init() {
 		return math.Float64frombits(fr)
 	}
 	cCTFontGetMatrix = func(font uintptr) cgAffineTransform {
-		return c0rt.Call(_c0_s[4], _c0_f4{fn: uintptr(ctSym.fontGetMatrix), a0: font}).ret
+		if runtime.GOARCH == "arm64" {
+			var ret cgAffineTransform
+			f := c0rt.Frame{Fn: uintptr(ctSym.fontGetMatrix), GP: [8]uintptr{font}, SRet: unsafe.Pointer(&ret)}
+			f.Exec()
+			return ret
+		} else {
+			var ret cgAffineTransform
+			f := c0rt.Frame{Fn: uintptr(ctSym.fontGetMatrix), GP: [8]uintptr{uintptr(unsafe.Pointer(&ret)), font}}
+			f.Exec()
+			return ret
+		}
 	}
 	cCTFontGetSymbolicTraits = func(font uintptr) uint32 { return uint32(c0rt.GP1(uintptr(ctSym.fontGetSymbolicTraits), font)) }
 	cCTFontGetUnderlinePos = func(font uintptr) float64 {
@@ -221,7 +168,20 @@ func init() {
 		return c0rt.GP3(uintptr(ctSym.fontCreatePath), font, uintptr(glyph), matrix)
 	}
 	cCTFontGetBoundingRects = func(font uintptr, orientation uint32, glyphs *uint16, rects *cgRect, n int) cgRect {
-		return c0rt.Call(_c0_s[5], _c0_f5{fn: uintptr(ctSym.fontGetBoundingRects), a0: font, a1: orientation, a2: glyphs, a3: rects, a4: n}).ret
+		if runtime.GOARCH == "arm64" {
+			f := c0rt.Frame{Fn: uintptr(ctSym.fontGetBoundingRects), GP: [8]uintptr{font, uintptr(orientation), uintptr(unsafe.Pointer(glyphs)), uintptr(unsafe.Pointer(rects)), uintptr(n)}}
+			f.Exec()
+			runtime.KeepAlive(glyphs)
+			runtime.KeepAlive(rects)
+			return *(*cgRect)(unsafe.Pointer(&f.FR[0]))
+		} else {
+			var ret cgRect
+			f := c0rt.Frame{Fn: uintptr(ctSym.fontGetBoundingRects), GP: [8]uintptr{uintptr(unsafe.Pointer(&ret)), font, uintptr(orientation), uintptr(unsafe.Pointer(glyphs)), uintptr(unsafe.Pointer(rects)), uintptr(n)}}
+			f.Exec()
+			runtime.KeepAlive(glyphs)
+			runtime.KeepAlive(rects)
+			return ret
+		}
 	}
 	cCTFontDrawGlyphs = func(font uintptr, glyphs *uint16, positions *cgPoint, n int, context uintptr) {
 		c0rt.GP5(uintptr(ctSym.fontDrawGlyphs), font, uintptr(unsafe.Pointer(glyphs)), uintptr(unsafe.Pointer(positions)), uintptr(n), context)
@@ -239,29 +199,43 @@ func init() {
 		return int(gr)
 	}
 	cCTTypesetterCreateLine = func(typesetter uintptr, r cfRange) uintptr {
-		return c0rt.Call(_c0_s[6], _c0_f6{fn: uintptr(ctSym.typesetterCreateLine), a0: typesetter, a1: r}).ret
+		f := c0rt.Frame{Fn: uintptr(ctSym.typesetterCreateLine), GP: [8]uintptr{typesetter, uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 0, 8)), uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 8, 8))}}
+		f.Exec()
+		return f.GR[0]
 	}
 	cCTLineGetGlyphRuns = func(line uintptr) uintptr { return c0rt.GP1(uintptr(ctSym.lineGetGlyphRuns), line) }
 	cCTLineGetStringRange = func(line uintptr) cfRange {
-		return c0rt.Call(_c0_s[7], _c0_f7{fn: uintptr(ctSym.lineGetStringRange), a0: line}).ret
+		f := c0rt.Frame{Fn: uintptr(ctSym.lineGetStringRange), GP: [8]uintptr{line}}
+		f.Exec()
+		return *(*cfRange)(unsafe.Pointer(&f.GR[0]))
 	}
 	cCTRunGetGlyphCount = func(run uintptr) int { return int(c0rt.GP1(uintptr(ctSym.runGetGlyphCount), run)) }
 	cCTRunGetStringRange = func(run uintptr) cfRange {
-		return c0rt.Call(_c0_s[7], _c0_f7{fn: uintptr(ctSym.runGetStringRange), a0: run}).ret
+		f := c0rt.Frame{Fn: uintptr(ctSym.runGetStringRange), GP: [8]uintptr{run}}
+		f.Exec()
+		return *(*cfRange)(unsafe.Pointer(&f.GR[0]))
 	}
 	cCTRunGetStatus = func(run uintptr) uint32 { return uint32(c0rt.GP1(uintptr(ctSym.runGetStatus), run)) }
 	cCTRunGetAttributes = func(run uintptr) uintptr { return c0rt.GP1(uintptr(ctSym.runGetAttributes), run) }
 	cCTRunGetGlyphs = func(run uintptr, r cfRange, out *uint16) {
-		c0rt.Call(_c0_s[0], _c0_f0{fn: uintptr(ctSym.runGetGlyphs), a0: run, a1: r, a2: out})
+		f := c0rt.Frame{Fn: uintptr(ctSym.runGetGlyphs), GP: [8]uintptr{run, uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 0, 8)), uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 8, 8)), uintptr(unsafe.Pointer(out))}}
+		f.Exec()
+		runtime.KeepAlive(out)
 	}
 	cCTRunGetPositions = func(run uintptr, r cfRange, out *cgPoint) {
-		c0rt.Call(_c0_s[0], _c0_f8{fn: uintptr(ctSym.runGetPositions), a0: run, a1: r, a2: out})
+		f := c0rt.Frame{Fn: uintptr(ctSym.runGetPositions), GP: [8]uintptr{run, uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 0, 8)), uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 8, 8)), uintptr(unsafe.Pointer(out))}}
+		f.Exec()
+		runtime.KeepAlive(out)
 	}
 	cCTRunGetAdvances = func(run uintptr, r cfRange, out *cgSize) {
-		c0rt.Call(_c0_s[0], _c0_f9{fn: uintptr(ctSym.runGetAdvances), a0: run, a1: r, a2: out})
+		f := c0rt.Frame{Fn: uintptr(ctSym.runGetAdvances), GP: [8]uintptr{run, uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 0, 8)), uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 8, 8)), uintptr(unsafe.Pointer(out))}}
+		f.Exec()
+		runtime.KeepAlive(out)
 	}
 	cCTRunGetStringIndices = func(run uintptr, r cfRange, out *int) {
-		c0rt.Call(_c0_s[0], _c0_f10{fn: uintptr(ctSym.runGetStringIndices), a0: run, a1: r, a2: out})
+		f := c0rt.Frame{Fn: uintptr(ctSym.runGetStringIndices), GP: [8]uintptr{run, uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 0, 8)), uintptr(c0rt.ReadU64(unsafe.Pointer(&r), 8, 8)), uintptr(unsafe.Pointer(out))}}
+		f.Exec()
+		runtime.KeepAlive(out)
 	}
 	cCGColorSpaceWithName = func(name uintptr) uintptr { return c0rt.GP1(uintptr(ctSym.colorSpaceWithName), name) }
 	cCGColorSpaceDeviceRGB = func() uintptr { return c0rt.GP0(uintptr(ctSym.colorSpaceDeviceRGB)) }

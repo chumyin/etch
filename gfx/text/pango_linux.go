@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	c0rt "github.com/ekesti/c0/rt"
 	"github.com/go-text/typesetting/segmenter"
 )
 
@@ -249,28 +250,20 @@ var pangoLib struct {
 	symCairoSurfaceFlush        uintptr
 }
 
-//c0:c noreenter
-var (
-	pangoCall1 func(fn, a0 uintptr) uintptr
-	pangoCall2 func(fn, a0, a1 uintptr) uintptr
-	pangoCall3 func(fn, a0, a1, a2 uintptr) uintptr
-	pangoCall4 func(fn, a0, a1, a2, a3 uintptr) uintptr
-)
-
 type pangoCallScratch struct{}
 
 //go:uintptrescapes
-func (*pangoCallScratch) call1(fn, a0 uintptr) uintptr { return pangoCall1(fn, a0) }
+func (*pangoCallScratch) call1(fn, a0 uintptr) uintptr { return c0rt.GP1(fn, a0) }
 
 //go:uintptrescapes
-func (*pangoCallScratch) call2(fn, a0, a1 uintptr) uintptr { return pangoCall2(fn, a0, a1) }
+func (*pangoCallScratch) call2(fn, a0, a1 uintptr) uintptr { return c0rt.GP2(fn, a0, a1) }
 
 //go:uintptrescapes
-func (*pangoCallScratch) call3(fn, a0, a1, a2 uintptr) uintptr { return pangoCall3(fn, a0, a1, a2) }
+func (*pangoCallScratch) call3(fn, a0, a1, a2 uintptr) uintptr { return c0rt.GP3(fn, a0, a1, a2) }
 
 //go:uintptrescapes
 func (*pangoCallScratch) call4(fn, a0, a1, a2, a3 uintptr) uintptr {
-	return pangoCall4(fn, a0, a1, a2, a3)
+	return c0rt.GP4(fn, a0, a1, a2, a3)
 }
 
 type pangoInkCacheEntry struct {
