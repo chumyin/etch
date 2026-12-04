@@ -294,6 +294,7 @@ func (a *Application) finish() {
 		backend().Clipboard().Close()
 		saveWindowStates()
 		fire(&a.onQuit)
+		stopDevControl()
 		backendExiting()
 		if a.relaunch {
 			// After OnQuit, which stops taking the command lines of later
@@ -328,6 +329,7 @@ func (a *Application) lastWindowClosed() {
 }
 
 func (a *Application) handleReady() {
+	startDevControl()
 	if host.AppMenuInit != nil {
 		host.AppMenuInit()
 	}
