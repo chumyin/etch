@@ -157,6 +157,7 @@ type Slab struct {
 	version        uint64
 	orderDirty     bool
 	batchMetaDirty bool
+	boundsDirty    bool
 }
 
 // NewSlab creates a retained primitive Slab with optional page pinner.

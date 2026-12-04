@@ -722,10 +722,12 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			}
 		}
 		batches := plan.Batches
+		batchBounds := plan.BatchBounds
 		var orders []uint32
 		var depthStep float32
 		if needDepth && len(plan.EarlyZBatches) > 0 && plan.EarlyZTotalPrims > 0 {
 			batches = plan.EarlyZBatches
+			batchBounds = plan.EarlyZBatchBounds
 			orders = plan.EarlyZOrders
 			depthStep = 0.5 / float32(plan.EarlyZTotalPrims+2)
 		}
@@ -739,6 +741,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			needDepth:   needDepth,
 			depthStep:   depthStep,
 			orders:      orders,
+			batchBounds: batchBounds,
 		}
 		var err error
 		if useTileCache {

@@ -451,7 +451,13 @@ func (r *Renderer) encodeMainWithTileCache(
 			continue
 		}
 		if int(al.batchStart) > cur {
-			if err := r.encodeBatches(cmd, t, st, batches[cur:int(al.batchStart)], plan, res, scale, frame, damageUnion, stats); err != nil {
+			tSub := t
+			if int(al.batchStart) <= len(t.batchBounds) {
+				tSub.batchBounds = t.batchBounds[cur:int(al.batchStart)]
+			} else {
+				tSub.batchBounds = nil
+			}
+			if err := r.encodeBatches(cmd, tSub, st, batches[cur:int(al.batchStart)], plan, res, scale, frame, damageUnion, stats); err != nil {
 				return err
 			}
 		}
@@ -461,7 +467,13 @@ func (r *Renderer) encodeMainWithTileCache(
 		cur = int(al.batchStart + al.batchCount)
 	}
 	if cur < len(batches) {
-		if err := r.encodeBatches(cmd, t, st, batches[cur:], plan, res, scale, frame, damageUnion, stats); err != nil {
+		tSub := t
+		if cur <= len(t.batchBounds) {
+			tSub.batchBounds = t.batchBounds[cur:]
+		} else {
+			tSub.batchBounds = nil
+		}
+		if err := r.encodeBatches(cmd, tSub, st, batches[cur:], plan, res, scale, frame, damageUnion, stats); err != nil {
 			return err
 		}
 	}

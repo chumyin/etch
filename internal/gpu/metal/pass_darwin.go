@@ -7,6 +7,7 @@ import (
 	"image"
 	"unsafe"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 )
@@ -38,6 +39,7 @@ type mtlTargetInfo struct {
 	needDepth    bool
 	depthStep    float32
 	orders       []uint32
+	batchBounds  []geom.RectF
 }
 
 func (r *Renderer) acquirePassRT(w, h int, frame uint64) int {
@@ -300,9 +302,17 @@ func (r *Renderer) encodePassOps(
 		if op.Kind == scene.OpDrawBatches {
 			batches := plan.Batches[op.BatchStart : op.BatchStart+op.BatchCount]
 			t.orders = nil
+			t.batchBounds = nil
+			if int(op.BatchStart+op.BatchCount) <= len(plan.BatchBounds) {
+				t.batchBounds = plan.BatchBounds[op.BatchStart : op.BatchStart+op.BatchCount]
+			}
 			if useEarlyZ && op.EarlyZCount > 0 {
 				batches = plan.EarlyZBatches[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
 				t.orders = plan.EarlyZOrders[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
+				t.batchBounds = nil
+				if int(op.EarlyZStart+op.EarlyZCount) <= len(plan.EarlyZBatchBounds) {
+					t.batchBounds = plan.EarlyZBatchBounds[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
+				}
 			}
 			enc, err = r.encodeBatches(cmd, enc, t, st, batches, plan, res, scale, frame, stats)
 		} else {

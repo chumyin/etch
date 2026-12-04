@@ -23,7 +23,7 @@ func normalizeBatchKey(p Primitive, is3D bool) (sh ShaderClass, ak AtlasKind, ap
 	}
 }
 
-func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier, flags uint8, start, count uint32, sh ShaderClass, ak AtlasKind, ap atlas.PageID) {
+func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier, flags uint8, bounds geom.RectF, start, count uint32, sh ShaderClass, ak AtlasKind, ap atlas.PageID) {
 	switch clip {
 	case ClipStencil:
 		s.planFlags |= PlanHasStencil
@@ -43,18 +43,25 @@ func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier
 		s.planFlags |= PlanHasCurves
 	}
 
+	baseFlags := flags &^ BatchFlagUnbounded
 	if n := len(s.batches); n > minBatchIdx && sh != ShaderBackdropBlur {
 		prev := &s.batches[n-1]
 		canMergeLayers := prev.LayerID == layer ||
-			(clip == ClipNone && flags == 0 && !s.isLayerTileEligible(prev.LayerID) && !s.isLayerTileEligible(layer))
+			(clip == ClipNone && baseFlags == 0 && !s.isLayerTileEligible(prev.LayerID) && !s.isLayerTileEligible(layer))
 		if prev.Range.Start+prev.Range.Count == start &&
 			prev.Shader == sh &&
 			prev.Clip == clip &&
 			prev.AtlasKind == ak &&
 			prev.AtlasPage == ap &&
-			prev.Flags == flags &&
+			(prev.Flags&^BatchFlagUnbounded) == baseFlags &&
 			canMergeLayers {
 			prev.Range.Count += count
+			if prev.LayerID == layer && prev.Flags&BatchFlagUnbounded == 0 && flags&BatchFlagUnbounded == 0 {
+				s.batchBounds[n-1] = unionRectF(s.batchBounds[n-1], bounds)
+			} else {
+				prev.Flags |= BatchFlagUnbounded
+				s.batchBounds[n-1] = geom.RectF{}
+			}
 			return
 		}
 	}
@@ -67,6 +74,7 @@ func (s *Scene) appendBatchBounded(minBatchIdx int, layer LayerID, clip ClipTier
 		AtlasKind: ak,
 		Flags:     flags,
 	})
+	s.batchBounds = append(s.batchBounds, bounds)
 }
 
 func (s *Scene) emitChunkBatches(sl *chunkSlot, minBatchIdx int) {
@@ -107,18 +115,19 @@ func (s *Scene) emitChunkBatches(sl *chunkSlot, minBatchIdx int) {
 	for i := runStart + 1; i < end; i++ {
 		sh, ak, ap := normalizeBatchKey(prims[i], is3D)
 		if sh == ShaderBackdropBlur || runShader == ShaderBackdropBlur || sh != runShader || ak != runKind || ap != runPage {
-			s.appendBatchBounded(minBatchIdx, sl.layer, clip, bflags, runStart, i-runStart, runShader, runKind, runPage)
+			s.appendBatchBounded(minBatchIdx, sl.layer, clip, bflags, sl.localBounds, runStart, i-runStart, runShader, runKind, runPage)
 			runStart = i
 			runShader = sh
 			runKind = ak
 			runPage = ap
 		}
 	}
-	s.appendBatchBounded(minBatchIdx, sl.layer, clip, bflags, runStart, end-runStart, runShader, runKind, runPage)
+	s.appendBatchBounded(minBatchIdx, sl.layer, clip, bflags, sl.localBounds, runStart, end-runStart, runShader, runKind, runPage)
 }
 
 func (s *Scene) emitBatches() {
 	s.batches = s.batches[:0]
+	s.batchBounds = s.batchBounds[:0]
 	s.planFlags = 0
 	slots := s.slab.slots
 	for _, idx := range s.chunkOrder {

@@ -496,8 +496,10 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				}
 			}
 			batches := plan.Batches
+			rootT.batchBounds = plan.BatchBounds
 			if rootT.needDepth && len(plan.EarlyZBatches) > 0 && plan.EarlyZTotalPrims > 0 {
 				batches = plan.EarlyZBatches
+				rootT.batchBounds = plan.EarlyZBatchBounds
 				rootT.orders = plan.EarlyZOrders
 				rootT.depthStep = 0.5 / float32(plan.EarlyZTotalPrims+2)
 			}

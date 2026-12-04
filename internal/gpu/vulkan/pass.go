@@ -8,9 +8,44 @@ import (
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 )
+
+func rectUnionF(a, b geom.RectF) geom.RectF {
+	if a.W <= 0 || a.H <= 0 {
+		return b
+	}
+	if b.W <= 0 || b.H <= 0 {
+		return a
+	}
+	minX := min(a.X, b.X)
+	minY := min(a.Y, b.Y)
+	maxX := max(a.X+a.W, b.X+b.W)
+	maxY := max(a.Y+a.H, b.Y+b.H)
+	return geom.RectF{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}
+}
+
+func batchScreenRect(batchBounds geom.RectF, unbounded bool, layer *scene.LayerGPU, scale float32, batchClip image.Rectangle) (image.Rectangle, bool) {
+	if unbounded || batchBounds.W <= 0 || batchBounds.H <= 0 || layer.IsTransform3D() {
+		return batchClip, true
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	wb := scene.TransformRect(layer.Transform, batchBounds)
+	if wb.W <= 0 || wb.H <= 0 {
+		return image.Rectangle{}, false
+	}
+	r := image.Rect(
+		int(math.Floor(wb.X*float64(scale)))-1,
+		int(math.Floor(wb.Y*float64(scale)))-1,
+		int(math.Ceil((wb.X+wb.W)*float64(scale)))+1,
+		int(math.Ceil((wb.Y+wb.H)*float64(scale)))+1,
+	).Intersect(batchClip)
+	return r, !r.Empty()
+}
 
 type vkBatchState struct {
 	slabsBound         bool
@@ -67,8 +102,22 @@ func (r *Renderer) drawClippedDirtyRects(
 	clip image.Rectangle,
 	vertCount, instCount, firstInst uint32,
 ) uint32 {
+	return r.drawClippedDirtyRectsCulled(cmd, st, origin, clip, clip, vertCount, instCount, firstInst)
+}
+
+func (r *Renderer) drawClippedDirtyRectsCulled(
+	cmd vkCommandBuffer,
+	st *vkBatchState,
+	origin image.Point,
+	clip image.Rectangle,
+	cullClip image.Rectangle,
+	vertCount, instCount, firstInst uint32,
+) uint32 {
 	var draws uint32
 	for _, dr := range r.dirtyRects {
+		if cullClip.Intersect(dr).Empty() {
+			continue
+		}
 		area := clip.Intersect(dr).Sub(origin)
 		if area.Empty() {
 			continue
@@ -135,9 +184,17 @@ func (r *Renderer) renderPassGraph(
 				if op.Kind == scene.OpDrawBatches {
 					batches := plan.Batches[op.BatchStart : op.BatchStart+op.BatchCount]
 					rtInfo.orders = nil
+					rtInfo.batchBounds = nil
+					if int(op.BatchStart+op.BatchCount) <= len(plan.BatchBounds) {
+						rtInfo.batchBounds = plan.BatchBounds[op.BatchStart : op.BatchStart+op.BatchCount]
+					}
 					if useEarlyZ && op.EarlyZCount > 0 {
 						batches = plan.EarlyZBatches[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
 						rtInfo.orders = plan.EarlyZOrders[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
+						rtInfo.batchBounds = nil
+						if int(op.EarlyZStart+op.EarlyZCount) <= len(plan.EarlyZBatchBounds) {
+							rtInfo.batchBounds = plan.EarlyZBatchBounds[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
+						}
 					}
 					if err := r.encodeBatches(cmd, rtInfo, &st, batches, plan, res, scale, frame, damageUnion, stats); err != nil {
 						return err
@@ -233,9 +290,17 @@ func (r *Renderer) renderPassGraph(
 			if op.Kind == scene.OpDrawBatches {
 				batches := plan.Batches[op.BatchStart : op.BatchStart+op.BatchCount]
 				t.orders = nil
+				t.batchBounds = nil
+				if int(op.BatchStart+op.BatchCount) <= len(plan.BatchBounds) {
+					t.batchBounds = plan.BatchBounds[op.BatchStart : op.BatchStart+op.BatchCount]
+				}
 				if t.needDepth && op.EarlyZCount > 0 {
 					batches = plan.EarlyZBatches[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
 					t.orders = plan.EarlyZOrders[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
+					t.batchBounds = nil
+					if int(op.EarlyZStart+op.EarlyZCount) <= len(plan.EarlyZBatchBounds) {
+						t.batchBounds = plan.EarlyZBatchBounds[op.EarlyZStart : op.EarlyZStart+op.EarlyZCount]
+					}
 				}
 				if err := r.encodeBatches(cmd, t, &st, batches, plan, res, scale, frame, pn.BoundsPx, stats); err != nil {
 					return err
@@ -490,6 +555,11 @@ func (r *Renderer) encodeBatches(
 		count := batch.Range.Count
 		shader := batch.Shader
 		isOpaque := t.needDepth && batch.Flags&scene.BatchFlagOpaque != 0
+		var runBounds geom.RectF
+		runUnbounded := batch.Flags&scene.BatchFlagUnbounded != 0 || i >= len(t.batchBounds)
+		if !runUnbounded {
+			runBounds = t.batchBounds[i]
+		}
 
 		var texDS vkDescriptorSet
 		var texDSNearest vkDescriptorSet
@@ -634,6 +704,16 @@ func (r *Renderer) encodeBatches(
 					}
 					if ds := r.store.syncBindlessSet(r.curSlot, bucket); ds != 0 {
 						texDS = ds
+						for k := firstIdx; k <= endIdx; k++ {
+							kb := batches[k]
+							if !runUnbounded {
+								if k < len(t.batchBounds) && kb.LayerID == batch.LayerID && kb.Flags&scene.BatchFlagUnbounded == 0 && t.batchBounds[k].W > 0 && t.batchBounds[k].H > 0 {
+									runBounds = rectUnionF(runBounds, t.batchBounds[k])
+								} else {
+									runUnbounded = true
+								}
+							}
+						}
 						i = endIdx
 					} else {
 						useBindless = false
@@ -642,9 +722,13 @@ func (r *Renderer) encodeBatches(
 			}
 		}
 
+		cullClip, ok := batchScreenRect(runBounds, runUnbounded, layer, scale, batchClip)
+		if !ok {
+			continue
+		}
 		hasBatchArea := false
 		for _, dr := range r.dirtyRects {
-			if !batchClip.Intersect(dr).Empty() {
+			if !cullClip.Intersect(dr).Empty() {
 				hasBatchArea = true
 				break
 			}
@@ -743,7 +827,7 @@ func (r *Renderer) encodeBatches(
 			r.bindPipelineIfChanged(cmd, st, stPSO)
 			r.cs.call3NoPtr(r.dev.dp.cmdSetStencilReference, cmd, vkStencilFaceFrontAndBack, uintptr(st.curStencilRef))
 			st.stencilRefSet = true
-			r.drawClippedDirtyRects(cmd, st, origin, batchClip, 4, count, start)
+			r.drawClippedDirtyRectsCulled(cmd, st, origin, batchClip, cullClip, 4, count, start)
 			drawStMode = stencilModeTestEqual
 		}
 
@@ -782,13 +866,13 @@ func (r *Renderer) encodeBatches(
 					st.boundTexDS = subDS
 				}
 				subCount := uint32(subEnd - subStart)
-				draws := r.drawClippedDirtyRects(cmd, st, origin, batchClip, 4, subCount, uint32(subStart))
+				draws := r.drawClippedDirtyRectsCulled(cmd, st, origin, batchClip, cullClip, 4, subCount, uint32(subStart))
 				stats.Draws += draws
 				stats.Instances += draws * subCount
 				subStart = subEnd
 			}
 		} else {
-			draws := r.drawClippedDirtyRects(cmd, st, origin, batchClip, 4, count, start)
+			draws := r.drawClippedDirtyRectsCulled(cmd, st, origin, batchClip, cullClip, 4, count, start)
 			stats.Draws += draws
 			stats.Instances += draws * count
 		}

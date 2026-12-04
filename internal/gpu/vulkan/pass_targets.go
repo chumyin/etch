@@ -5,6 +5,7 @@ package vulkan
 import (
 	"unsafe"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 )
@@ -41,6 +42,7 @@ type vkTargetInfo struct {
 	needDepth      bool
 	depthStep      float32
 	orders         []uint32
+	batchBounds    []geom.RectF
 }
 
 func (r *Renderer) acquirePassRT(w, h int, frame uint64) (int, bool) {

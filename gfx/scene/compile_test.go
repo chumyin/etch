@@ -1871,3 +1871,55 @@ func TestSceneOrderDirtyIncrementalLayerVisParity(t *testing.T) {
 	specs[len(specs)-1].alive = false
 	compileBoth("free_moved_and_new")
 }
+
+func TestDrawBatchLocalBoundsAndMergeFlags(t *testing.T) {
+	vp := image.Rect(0, 0, 800, 600)
+	sc := NewScene(nil)
+	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	l2, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+
+	c1 := sc.AllocChunk(0, 0, []Primitive{
+		InlineRectPrimitive(0, 10, 20, 40, 20, [4]float32{}, 0, PackRGBA8(255, 0, 0, 255)),
+	})
+	p1 := sc.Compile(vp, 1, 1)
+	if len(p1.Batches) != 1 || len(p1.BatchBounds) != 1 {
+		t.Fatalf("expected 1 single-layer batch + bounds, got %d / %d", len(p1.Batches), len(p1.BatchBounds))
+	}
+	if p1.Batches[0].Flags&BatchFlagUnbounded != 0 || p1.BatchBounds[0] != (geom.RectF{X: 10, Y: 20, W: 40, H: 20}) {
+		t.Fatalf("unexpected initial batch flags=%v bounds=%+v", p1.Batches[0].Flags, p1.BatchBounds[0])
+	}
+
+	// Moving chunk geometry with matching batch signature keeps batchMetaDirty=false and updates BatchBounds.
+	sc.UpdateChunk(c1, []Primitive{
+		InlineRectPrimitive(0, 100, 200, 60, 30, [4]float32{}, 0, PackRGBA8(0, 255, 0, 255)),
+	})
+	if sc.Slab().batchMetaDirty {
+		t.Fatal("expected matching signature bounds move to keep batchMetaDirty=false")
+	}
+	if !sc.Slab().boundsDirty {
+		t.Fatal("expected bounds move to set boundsDirty=true")
+	}
+	p2 := sc.Compile(vp, 1, 1)
+	if p2.BatchBounds[0] != (geom.RectF{X: 100, Y: 200, W: 60, H: 30}) {
+		t.Fatalf("expected updated BatchBounds[0]={100 200 60 30}, got %+v", p2.BatchBounds[0])
+	}
+
+	// Contiguous cross-layer ClipNone merge marks BatchFlagUnbounded cleanly.
+	scMerge := NewScene(nil)
+	scMerge.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	ml2, _ := scMerge.Layers().Alloc(LayerDesc{Parent: 0, Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	scMerge.AllocChunk(0, 0, []Primitive{
+		InlineRectPrimitive(0, 10, 10, 20, 20, [4]float32{}, 0, PackRGBA8(255, 0, 0, 255)),
+		InlineRectPrimitive(0, 30, 10, 20, 20, [4]float32{}, 0, PackRGBA8(255, 0, 0, 255)),
+		InlineRectPrimitive(0, 50, 10, 20, 20, [4]float32{}, 0, PackRGBA8(255, 0, 0, 255)),
+		InlineRectPrimitive(0, 70, 10, 20, 20, [4]float32{}, 0, PackRGBA8(255, 0, 0, 255)),
+	})
+	scMerge.AllocChunk(ml2, 1, []Primitive{
+		InlineRectPrimitive(ml2, 300, 300, 20, 20, [4]float32{}, 0, PackRGBA8(0, 0, 255, 255)),
+	})
+	_ = l2
+	p3 := scMerge.Compile(vp, 1, 1)
+	if len(p3.Batches) != 1 || p3.Batches[0].Flags&BatchFlagUnbounded == 0 {
+		t.Fatalf("expected cross-layer merged batch with BatchFlagUnbounded, got %+v", p3.Batches)
+	}
+}

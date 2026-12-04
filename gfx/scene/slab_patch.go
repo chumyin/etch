@@ -390,6 +390,9 @@ func (s *Slab) UpdateChunk(id ChunkID, prims []Primitive) bool {
 	if (sl.localBounds != oldBounds || (sl.count > 0) != oldNonEmpty) && int(sl.layer) < len(s.layerGridVer) {
 		s.layerGridVer[sl.layer]++
 	}
+	if sl.localBounds != oldBounds {
+		s.boundsDirty = true
+	}
 	s.markSlotDirty(id.Index(), sl)
 	s.livePrims += newCount - oldCount
 	s.version++
@@ -429,6 +432,9 @@ func (s *Slab) PatchPrimitive(id ChunkID, primIdx int, p Primitive) bool {
 		s.refreshChunkMeta(id.Index(), sl, sl.hasBlur(), sl.isDirty())
 		if sl.localBounds != oldBounds && int(sl.layer) < len(s.layerGridVer) {
 			s.layerGridVer[sl.layer]++
+		}
+		if sl.localBounds != oldBounds {
+			s.boundsDirty = true
 		}
 	} else if (p.Kind == PrimGlyph || p.Kind == PrimClipMask) &&
 		(p.AtlasKind != oldP.AtlasKind || p.AuxID != oldP.AuxID) {
@@ -583,4 +589,5 @@ func (s *Slab) ClearDirty() {
 	s.dirtyCount = 0
 	s.orderDirty = false
 	s.batchMetaDirty = false
+	s.boundsDirty = false
 }

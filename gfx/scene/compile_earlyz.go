@@ -158,6 +158,13 @@ func (s *Scene) earlyZOutBatches() []DrawBatch {
 	return nil
 }
 
+func (s *Scene) earlyZOutBounds() []geom.RectF {
+	if s.planFlags&PlanHasOpaqueEarlyZ != 0 {
+		return s.earlyZBatchBounds
+	}
+	return nil
+}
+
 func (s *Scene) earlyZOutOrders() []uint32 {
 	if s.planFlags&PlanHasOpaqueEarlyZ != 0 {
 		return s.earlyZOrders
@@ -165,23 +172,30 @@ func (s *Scene) earlyZOutOrders() []uint32 {
 	return nil
 }
 
-func appendEarlyZOpaqueMerged(dst []DrawBatch, dstOrd []uint32, b DrawBatch, ord uint32) ([]DrawBatch, []uint32) {
+func appendEarlyZOpaqueMerged(dst []DrawBatch, dstBounds []geom.RectF, dstOrd []uint32, b DrawBatch, bBounds geom.RectF, ord uint32) ([]DrawBatch, []geom.RectF, []uint32) {
 	if n := len(dst); n > 0 {
 		prev := &dst[n-1]
 		// In front-to-back reverse order, earlier-in-painter batch ends where prev begins.
 		if b.Range.Start+b.Range.Count == prev.Range.Start &&
-			prev.Flags == b.Flags &&
+			(prev.Flags&^BatchFlagUnbounded) == (b.Flags&^BatchFlagUnbounded) &&
 			prev.Clip == ClipNone && b.Clip == ClipNone {
 			prev.Range.Start = b.Range.Start
 			prev.Range.Count += b.Range.Count
+			if prev.LayerID == b.LayerID && prev.Flags&BatchFlagUnbounded == 0 && b.Flags&BatchFlagUnbounded == 0 {
+				dstBounds[n-1] = unionRectF(dstBounds[n-1], bBounds)
+			} else {
+				prev.Flags |= BatchFlagUnbounded
+				dstBounds[n-1] = geom.RectF{}
+			}
 			dstOrd[n-1] = ord
-			return dst, dstOrd
+			return dst, dstBounds, dstOrd
 		}
 	}
-	return append(dst, b), append(dstOrd, ord)
+	return append(dst, b), append(dstBounds, bBounds), append(dstOrd, ord)
 }
 
-func appendEarlyZTransMerged(dst []DrawBatch, dstOrd []uint32, b DrawBatch, ord uint32) ([]DrawBatch, []uint32) {
+func appendEarlyZTransMerged(dst []DrawBatch, dstBounds []geom.RectF, dstOrd []uint32, b DrawBatch, bBounds geom.RectF, ord uint32) ([]DrawBatch, []geom.RectF, []uint32) {
+	bBase := b.Flags &^ BatchFlagUnbounded
 	if n := len(dst); n > 0 && b.Shader != ShaderBackdropBlur {
 		prev := &dst[n-1]
 		if prev.Range.Start+prev.Range.Count == b.Range.Start &&
@@ -189,19 +203,27 @@ func appendEarlyZTransMerged(dst []DrawBatch, dstOrd []uint32, b DrawBatch, ord 
 			prev.Clip == b.Clip &&
 			prev.AtlasKind == b.AtlasKind &&
 			prev.AtlasPage == b.AtlasPage &&
-			prev.Flags == b.Flags &&
-			((b.Clip == ClipNone && b.Flags == 0) || prev.LayerID == b.LayerID) {
+			(prev.Flags&^BatchFlagUnbounded) == bBase &&
+			((b.Clip == ClipNone && bBase == 0) || prev.LayerID == b.LayerID) {
 			prev.Range.Count += b.Range.Count
-			return dst, dstOrd
+			if prev.LayerID == b.LayerID && prev.Flags&BatchFlagUnbounded == 0 && b.Flags&BatchFlagUnbounded == 0 {
+				dstBounds[n-1] = unionRectF(dstBounds[n-1], bBounds)
+			} else {
+				prev.Flags |= BatchFlagUnbounded
+				dstBounds[n-1] = geom.RectF{}
+			}
+			return dst, dstBounds, dstOrd
 		}
 	}
-	return append(dst, b), append(dstOrd, ord)
+	return append(dst, b), append(dstBounds, bBounds), append(dstOrd, ord)
 }
 
-func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32, viewportArea float64, paintCursor *uint32, alwaysEmit bool) (count uint32, hasOpaque bool) {
+func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, srcBounds []geom.RectF, effScale float32, viewportArea float64, paintCursor *uint32, alwaysEmit bool) (count uint32, hasOpaque bool) {
 	s.earlyZOpaque = s.earlyZOpaque[:0]
+	s.earlyZOpaqueBounds = s.earlyZOpaqueBounds[:0]
 	s.earlyZOpaqueOrders = s.earlyZOpaqueOrders[:0]
 	s.earlyZTrans = s.earlyZTrans[:0]
+	s.earlyZTransBounds = s.earlyZTransBounds[:0]
 	s.earlyZTransOrders = s.earlyZTransOrders[:0]
 	prims := s.slab.prims
 	layers := s.resolvedLayers
@@ -251,15 +273,20 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 	flushSubSegment := func() {
 		if len(s.earlyZOpaque) > 0 {
 			for i := len(s.earlyZOpaque) - 1; i >= 0; i-- {
-				s.earlyZBatches, s.earlyZOrders = appendEarlyZOpaqueMerged(s.earlyZBatches, s.earlyZOrders, s.earlyZOpaque[i], s.earlyZOpaqueOrders[i])
+				s.earlyZBatches, s.earlyZBatchBounds, s.earlyZOrders = appendEarlyZOpaqueMerged(
+					s.earlyZBatches, s.earlyZBatchBounds, s.earlyZOrders,
+					s.earlyZOpaque[i], s.earlyZOpaqueBounds[i], s.earlyZOpaqueOrders[i])
 			}
 			s.earlyZOpaque = s.earlyZOpaque[:0]
+			s.earlyZOpaqueBounds = s.earlyZOpaqueBounds[:0]
 			s.earlyZOpaqueOrders = s.earlyZOpaqueOrders[:0]
 		}
 		if len(s.earlyZTrans) > 0 {
 			s.earlyZBatches = append(s.earlyZBatches, s.earlyZTrans...)
+			s.earlyZBatchBounds = append(s.earlyZBatchBounds, s.earlyZTransBounds...)
 			s.earlyZOrders = append(s.earlyZOrders, s.earlyZTransOrders...)
 			s.earlyZTrans = s.earlyZTrans[:0]
+			s.earlyZTransBounds = s.earlyZTransBounds[:0]
 			s.earlyZTransOrders = s.earlyZTransOrders[:0]
 		}
 		resetSubSegTrackers()
@@ -267,6 +294,12 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 
 	for bi := range srcBatches {
 		b := srcBatches[bi]
+		var bBounds geom.RectF
+		if bi < len(srcBounds) {
+			bBounds = srcBounds[bi]
+		} else {
+			b.Flags |= BatchFlagUnbounded
+		}
 		if b.Range.Count == 0 || int(b.LayerID) >= len(layers) {
 			continue
 		}
@@ -277,12 +310,14 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 			flushSubSegment()
 			b.Flags &^= BatchFlagOpaque
 			s.earlyZBatches = append(s.earlyZBatches, b)
+			s.earlyZBatchBounds = append(s.earlyZBatchBounds, bBounds)
 			s.earlyZOrders = append(s.earlyZOrders, order)
 			continue
 		}
 		if b.Shader != ShaderSDF || b.Flags&BatchFlag3D != 0 || (b.Clip != ClipNone && b.Clip != ClipScissor) {
 			b.Flags &^= BatchFlagOpaque
-			s.earlyZTrans, s.earlyZTransOrders = appendEarlyZTransMerged(s.earlyZTrans, s.earlyZTransOrders, b, order)
+			s.earlyZTrans, s.earlyZTransBounds, s.earlyZTransOrders = appendEarlyZTransMerged(
+				s.earlyZTrans, s.earlyZTransBounds, s.earlyZTransOrders, b, bBounds, order)
 			end := min(int(b.Range.Start+b.Range.Count), len(prims))
 			for pi := int(b.Range.Start); pi < end; pi++ {
 				p := prims[pi]
@@ -327,12 +362,14 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 				if runOpaque {
 					sub.Flags |= BatchFlagOpaque
 					s.earlyZOpaque = append(s.earlyZOpaque, sub)
+					s.earlyZOpaqueBounds = append(s.earlyZOpaqueBounds, bBounds)
 					s.earlyZOpaqueOrders = append(s.earlyZOpaqueOrders, subOrd)
 					opaquePrimCount += sub.Range.Count
 					hasOpaque = true
 				} else {
 					sub.Flags &^= BatchFlagOpaque
-					s.earlyZTrans, s.earlyZTransOrders = appendEarlyZTransMerged(s.earlyZTrans, s.earlyZTransOrders, sub, subOrd)
+					s.earlyZTrans, s.earlyZTransBounds, s.earlyZTransOrders = appendEarlyZTransMerged(
+						s.earlyZTrans, s.earlyZTransBounds, s.earlyZTransOrders, sub, bBounds, subOrd)
 				}
 				runStart = pi
 				runOpaque = op
@@ -344,12 +381,14 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 		if runOpaque {
 			sub.Flags |= BatchFlagOpaque
 			s.earlyZOpaque = append(s.earlyZOpaque, sub)
+			s.earlyZOpaqueBounds = append(s.earlyZOpaqueBounds, bBounds)
 			s.earlyZOpaqueOrders = append(s.earlyZOpaqueOrders, subOrd)
 			opaquePrimCount += sub.Range.Count
 			hasOpaque = true
 		} else {
 			sub.Flags &^= BatchFlagOpaque
-			s.earlyZTrans, s.earlyZTransOrders = appendEarlyZTransMerged(s.earlyZTrans, s.earlyZTransOrders, sub, subOrd)
+			s.earlyZTrans, s.earlyZTransBounds, s.earlyZTransOrders = appendEarlyZTransMerged(
+				s.earlyZTrans, s.earlyZTransBounds, s.earlyZTransOrders, sub, bBounds, subOrd)
 		}
 	}
 
@@ -357,6 +396,7 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 		(viewportArea <= 0 || occludingOpaqueAreaPx >= 0.04*viewportArea)
 	if !usefulOpaque && !alwaysEmit {
 		s.earlyZBatches = s.earlyZBatches[:outStart]
+		s.earlyZBatchBounds = s.earlyZBatchBounds[:outStart]
 		s.earlyZOrders = s.earlyZOrders[:outStart]
 		return 0, false
 	}
@@ -375,6 +415,7 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, effScale float32,
 
 func (s *Scene) rebuildEarlyZRoot(scale float32) {
 	s.earlyZBatches = s.earlyZBatches[:0]
+	s.earlyZBatchBounds = s.earlyZBatchBounds[:0]
 	s.earlyZOrders = s.earlyZOrders[:0]
 	s.earlyZTotalPrims = 0
 	s.planFlags &^= PlanHasOpaqueEarlyZ
@@ -388,9 +429,10 @@ func (s *Scene) rebuildEarlyZRoot(scale float32) {
 	}
 	vpArea := float64(max(s.prevViewport.Dx(), 0)) * float64(max(s.prevViewport.Dy(), 0))
 	var cursor uint32
-	cnt, hasOpq := s.partitionEarlyZSegment(s.batches, effScale, vpArea, &cursor, false)
+	cnt, hasOpq := s.partitionEarlyZSegment(s.batches, s.batchBounds, effScale, vpArea, &cursor, false)
 	if !hasOpq || cursor < 2 || cnt == 0 {
 		s.earlyZBatches = s.earlyZBatches[:0]
+		s.earlyZBatchBounds = s.earlyZBatchBounds[:0]
 		s.earlyZOrders = s.earlyZOrders[:0]
 		return
 	}
@@ -400,6 +442,7 @@ func (s *Scene) rebuildEarlyZRoot(scale float32) {
 
 func (s *Scene) rebuildEarlyZPassGraph(scale float32) {
 	s.earlyZBatches = s.earlyZBatches[:0]
+	s.earlyZBatchBounds = s.earlyZBatchBounds[:0]
 	s.earlyZOrders = s.earlyZOrders[:0]
 	s.earlyZTotalPrims = 0
 	s.planFlags &^= PlanHasOpaqueEarlyZ
@@ -431,8 +474,9 @@ func (s *Scene) rebuildEarlyZPassGraph(scale float32) {
 				continue
 			}
 			src := s.batches[op.BatchStart : op.BatchStart+op.BatchCount]
+			srcBounds := s.batchBounds[op.BatchStart : op.BatchStart+op.BatchCount]
 			ezStart := uint32(len(s.earlyZBatches))
-			cnt, hasOpq := s.partitionEarlyZSegment(src, effScale, vpArea, &cursor, true)
+			cnt, hasOpq := s.partitionEarlyZSegment(src, srcBounds, effScale, vpArea, &cursor, true)
 			op.EarlyZStart = ezStart
 			op.EarlyZCount = cnt
 			if hasOpq {
@@ -445,6 +489,7 @@ func (s *Scene) rebuildEarlyZPassGraph(scale float32) {
 				ops[oi].EarlyZCount = 0
 			}
 			s.earlyZBatches = s.earlyZBatches[:passStartBatch]
+			s.earlyZBatchBounds = s.earlyZBatchBounds[:passStartBatch]
 			s.earlyZOrders = s.earlyZOrders[:passStartBatch]
 		} else {
 			pn.EarlyZTotalPrims = cursor
@@ -455,6 +500,7 @@ func (s *Scene) rebuildEarlyZPassGraph(scale float32) {
 		s.planFlags |= PlanHasOpaqueEarlyZ
 	} else {
 		s.earlyZBatches = s.earlyZBatches[:0]
+		s.earlyZBatchBounds = s.earlyZBatchBounds[:0]
 		s.earlyZOrders = s.earlyZOrders[:0]
 	}
 }

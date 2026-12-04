@@ -1,15 +1,18 @@
 package scene
 
 import (
-	"github.com/ekesti/etch/gfx/atlas"
 	"image"
 	"slices"
+
+	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/geom"
 )
 
 // DrawBatch flags packed in DrawBatch.Flags.
 const (
-	BatchFlag3D     uint8 = 1 << 0
-	BatchFlagOpaque uint8 = 1 << 1
+	BatchFlag3D        uint8 = 1 << 0
+	BatchFlagOpaque    uint8 = 1 << 1
+	BatchFlagUnbounded uint8 = 1 << 2
 )
 
 // DrawBatch represents one contiguous GPU draw span emitted from visible
@@ -91,7 +94,9 @@ type FramePlan struct {
 	StopsDirty        bool
 	SlabReallocated   bool
 	Batches           []DrawBatch
+	BatchBounds       []geom.RectF
 	EarlyZBatches     []DrawBatch
+	EarlyZBatchBounds []geom.RectF
 	EarlyZOrders      []uint32
 	EarlyZTotalPrims  uint32
 	IndirectGroups    []IndirectGroup
@@ -253,7 +258,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 			s.passOps = s.passOps[:0]
 		}
 		earlyZDirty := scaleChanged || s.paramOpacityChanged() || s.layerOpaqueDirty(nLayers)
-		if needSort || s.slab.batchMetaDirty || clipTiersChanged || s.prevHasPasses || passGraphDirty {
+		if needSort || s.slab.batchMetaDirty || s.slab.boundsDirty || clipTiersChanged || s.prevHasPasses || passGraphDirty {
 			s.emitBatches()
 			s.rebuildEarlyZRoot(scale)
 			s.rebuildIndirectRoot()
@@ -371,7 +376,9 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		StopsDirty:        stopsDirty,
 		SlabReallocated:   slabReallocated,
 		Batches:           s.batches,
+		BatchBounds:       s.batchBounds,
 		EarlyZBatches:     s.earlyZOutBatches(),
+		EarlyZBatchBounds: s.earlyZOutBounds(),
 		EarlyZOrders:      s.earlyZOutOrders(),
 		EarlyZTotalPrims:  s.earlyZTotalPrims,
 		IndirectGroups:    s.indirectOutGroups(),

@@ -55,11 +55,15 @@ type Scene struct {
 	visitEpoch           uint32
 	pendingRemovals      []geom.RectF
 	batches              []DrawBatch
+	batchBounds          []geom.RectF
 	earlyZBatches        []DrawBatch
+	earlyZBatchBounds    []geom.RectF
 	earlyZOrders         []uint32
 	earlyZOpaque         []DrawBatch
+	earlyZOpaqueBounds   []geom.RectF
 	earlyZOpaqueOrders   []uint32
 	earlyZTrans          []DrawBatch
+	earlyZTransBounds    []geom.RectF
 	earlyZTransOrders    []uint32
 	earlyZTotalPrims     uint32
 	prevParamOpaque      []bool

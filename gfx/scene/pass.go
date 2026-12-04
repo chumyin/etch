@@ -176,6 +176,7 @@ func (s *Scene) emitPassGraph(viewport image.Rectangle, scale float32, dirtyPara
 	}
 
 	s.batches = s.batches[:0]
+	s.batchBounds = s.batchBounds[:0]
 	s.passes = s.passes[:0]
 	s.passOps = s.passOps[:0]
 	s.planFlags = PlanHasPasses

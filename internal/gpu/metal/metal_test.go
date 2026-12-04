@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/software"
@@ -1899,5 +1900,99 @@ func TestMetalBlendPassReusesDstSnapAndResidencyClearsRPD(t *testing.T) {
 	if mtl.mainColorTex != 0 || mtl.blurColorTex != 0 {
 		t.Fatalf("expected RPD textures cleared on ResidencyHidden, got mainColorTex=%v blurColorTex=%v",
 			mtl.mainColorTex, mtl.blurColorTex)
+	}
+}
+
+func TestMetalPartialDamageBatchCullingParityAndDrawCount(t *testing.T) {
+	const w, h = 256, 256
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	// Use distinct alternating layer clips on the same root layer so chunks emit separate DrawBatches.
+	sc := scene.NewScene(nil)
+	at := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 4})
+	slot, _ := at.Alloc(12, 12, 1)
+	px := make([]byte, 12*12)
+	for i := range px {
+		px[i] = 220
+	}
+	at.Put(slot, px, 12)
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.95, 0.95, 1, 1}})
+
+	// 12 non-overlapping batches spaced vertically (alternating Rect/Glyph forces distinct batches).
+	var targetRectChunk scene.ChunkID
+	for i := range 12 {
+		l, _ := sc.Layers().Alloc(scene.LayerDesc{
+			Parent:    0,
+			Transform: scene.IdentityTransform(),
+			Opacity:   1,
+			Flags:     scene.LayerVisible | scene.LayerClipRect,
+			ClipBounds: geom.RectF{
+				X: 0,
+				Y: float64(i * 20),
+				W: w,
+				H: 20,
+			},
+		})
+		ch := sc.AllocChunk(l, int32(i), []scene.Primitive{
+			scene.InlineRectPrimitive(l, 8, float32(i*20+2), 100, 14, [4]float32{2, 2, 2, 2}, 0, scene.PackRGBA8(40, 90, 200, 255)),
+			scene.GlyphPrimitive(l, scene.AtlasMask, uint16(slot.Page), 14, float32(i*20+3), 12, 12, float32(slot.X), float32(slot.Y), 12, 12, 0, pInk),
+		})
+		if i == 2 {
+			targetRectChunk = ch
+		}
+	}
+
+	res := gpu.Resources{MaskAtlas: at}
+	rPartial, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rPartial.Destroy()
+	plan1 := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if stFull, err := rPartial.Render(plan1, res); err != nil {
+		t.Fatal(err)
+	} else if stFull.Draws < 24 {
+		t.Fatalf("expected >=24 draws on initial full frame, got %d", stFull.Draws)
+	}
+	if err := rPartial.Present(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mutate only chunk 2; only its 2 batches overlap the resulting damage rect.
+	sc.PatchPrimitive(targetRectChunk, 0,
+		scene.InlineRectPrimitive(0, 8, 42, 100, 14, [4]float32{2, 2, 2, 2}, 0, scene.PackRGBA8(220, 60, 40, 255)))
+	plan2 := sc.Compile(image.Rect(0, 0, w, h), 1, 1)
+	if plan2.FullDamage || len(plan2.DamageRects) != 1 {
+		t.Fatalf("expected single partial damage rect, got full=%v rects=%v", plan2.FullDamage, plan2.DamageRects)
+	}
+	stPartial, err := rPartial.Render(plan2, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ClearDirtyRects adds 1 clear draw + at most 2 overlapping batch draws.
+	if stPartial.Draws > 4 {
+		t.Fatalf("expected partial damage culling to limit Draws<=4 (clear + 2 batches), got %d", stPartial.Draws)
+	}
+
+	rRef, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rRef.Destroy()
+	planFull := *plan2
+	planFull.FullDamage = true
+	if _, err := rRef.Render(&planFull, res); err != nil {
+		t.Fatal(err)
+	}
+	pixPartial := make([]byte, w*h*4)
+	pixRef := make([]byte, w*h*4)
+	rPartial.Readback(pixPartial)
+	rRef.Readback(pixRef)
+	if !bytes.Equal(pixPartial, pixRef) {
+		t.Fatal("partial batch culling pixel mismatch vs full frame")
 	}
 }

@@ -8,9 +8,44 @@ import (
 	"math"
 	"unsafe"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 )
+
+func rectUnionF(a, b geom.RectF) geom.RectF {
+	if a.W <= 0 || a.H <= 0 {
+		return b
+	}
+	if b.W <= 0 || b.H <= 0 {
+		return a
+	}
+	minX := min(a.X, b.X)
+	minY := min(a.Y, b.Y)
+	maxX := max(a.X+a.W, b.X+b.W)
+	maxY := max(a.Y+a.H, b.Y+b.H)
+	return geom.RectF{X: minX, Y: minY, W: maxX - minX, H: maxY - minY}
+}
+
+func batchScreenRect(batchBounds geom.RectF, unbounded bool, layer scene.LayerGPU, scale float32, batchClip image.Rectangle) (image.Rectangle, bool) {
+	if unbounded || batchBounds.W <= 0 || batchBounds.H <= 0 || layer.IsTransform3D() {
+		return batchClip, true
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	wb := scene.TransformRect(layer.Transform, batchBounds)
+	if wb.W <= 0 || wb.H <= 0 {
+		return image.Rectangle{}, false
+	}
+	r := image.Rect(
+		int(math.Floor(wb.X*float64(scale)))-1,
+		int(math.Floor(wb.Y*float64(scale)))-1,
+		int(math.Ceil((wb.X+wb.W)*float64(scale)))+1,
+		int(math.Ceil((wb.Y+wb.H)*float64(scale)))+1,
+	).Intersect(batchClip)
+	return r, !r.Empty()
+}
 
 type frameUniforms struct {
 	viewportW    float32
@@ -204,6 +239,11 @@ func (r *Renderer) encodeBatches(
 		useBindless := false
 		runStart := batch.Range.Start
 		runCount := batch.Range.Count
+		var runBounds geom.RectF
+		runUnbounded := batch.Flags&scene.BatchFlagUnbounded != 0 || i >= len(t.batchBounds)
+		if !runUnbounded {
+			runBounds = t.batchBounds[i]
+		}
 
 		if isOpaque {
 			kind = psoSolidOpaque
@@ -290,6 +330,13 @@ func (r *Renderer) encodeBatches(
 						if kt != 0 {
 							r.cs.ftexs[kb.AtlasPage] = uintptr(kt)
 						}
+						if !runUnbounded {
+							if k < len(t.batchBounds) && kb.LayerID == batch.LayerID && kb.Flags&scene.BatchFlagUnbounded == 0 && t.batchBounds[k].W > 0 && t.batchBounds[k].H > 0 {
+								runBounds = rectUnionF(runBounds, t.batchBounds[k])
+							} else {
+								runUnbounded = true
+							}
+						}
 					}
 					switch batch.Shader {
 					case scene.ShaderGlyphMask:
@@ -303,6 +350,21 @@ func (r *Renderer) encodeBatches(
 					i = endIdx
 				}
 			}
+		}
+
+		cullClip, ok := batchScreenRect(runBounds, runUnbounded, layer, scale, batchClip)
+		if !ok {
+			continue
+		}
+		hasBatchArea := false
+		for _, dr := range r.dirtyRects {
+			if !cullClip.Intersect(dr).Empty() {
+				hasBatchArea = true
+				break
+			}
+		}
+		if !hasBatchArea {
+			continue
 		}
 
 		useStencil := !isOpaque && batch.Clip == scene.ClipStencil && t.stencilTex != 0
@@ -390,6 +452,9 @@ func (r *Renderer) encodeBatches(
 				r.cs.msg1(enc, selSetStencilReferenceValue, uintptr(st.stencilRef))
 			}
 			for _, dr := range r.dirtyRects {
+				if cullClip.Intersect(dr).Empty() {
+					continue
+				}
 				area := batchClip.Intersect(dr).Sub(image.Pt(t.origX, t.origY))
 				if area.Empty() {
 					continue
@@ -431,6 +496,9 @@ func (r *Renderer) encodeBatches(
 		}
 
 		for _, dr := range r.dirtyRects {
+			if cullClip.Intersect(dr).Empty() {
+				continue
+			}
 			area := batchClip.Intersect(dr).Sub(image.Pt(t.origX, t.origY))
 			if area.Empty() {
 				continue
