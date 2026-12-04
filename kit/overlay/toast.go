@@ -1,0 +1,465 @@
+package overlay
+
+import (
+	"sync"
+	"time"
+
+	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+)
+
+// ToastSeverity classifies a notification's semantic urgency and ARIA live role.
+type ToastSeverity uint8
+
+const (
+	ToastInfo ToastSeverity = iota
+	ToastSuccess
+	ToastWarning
+	ToastError
+)
+
+// ToastPosition selects which viewport corner or edge Toaster docks to.
+type ToastPosition uint8
+
+const (
+	ToastBottomRight ToastPosition = iota
+	ToastBottomLeft
+	ToastTopRight
+	ToastTopLeft
+	ToastTopCenter
+	ToastBottomCenter
+)
+
+// ToastSpec configures a single toast notification pushed into ToastStore.
+type ToastSpec struct {
+	Title       string
+	Description string
+	Severity    ToastSeverity
+	Duration    time.Duration // Default 4s; <0 for persistent toast.
+	Data        any
+	Dismissible *bool
+	OnDismiss   func()
+}
+
+// ToastItem represents an active toast entry tracked by ToastStore.
+type ToastItem struct {
+	ID      uint64
+	Spec    ToastSpec
+	Elapsed time.Duration
+	Paused  bool
+}
+
+// ToastStore is a reactive, thread-safe queue of toast notifications.
+type ToastStore struct {
+	mu     sync.Mutex
+	items  []ToastItem
+	nextID uint64
+	ver    *ui.State[uint64]
+}
+
+// NewToastStore allocates an empty reactive ToastStore.
+func NewToastStore() *ToastStore {
+	return &ToastStore{
+		ver: ui.NewState(uint64(0)),
+	}
+}
+
+func (s *ToastStore) bumpLocked() {
+	v := s.ver.Peek() + 1
+	s.ver.Set(v)
+}
+
+// Push appends a toast to the store (defaulting Duration == 0 to 4s) and returns its ID.
+func (s *ToastStore) Push(spec ToastSpec) uint64 {
+	if s == nil {
+		return 0
+	}
+	if spec.Duration == 0 {
+		spec.Duration = 4 * time.Second
+	}
+	s.mu.Lock()
+	s.nextID++
+	id := s.nextID
+	s.items = append(s.items, ToastItem{
+		ID:   id,
+		Spec: spec,
+	})
+	s.bumpLocked()
+	s.mu.Unlock()
+	return id
+}
+
+// Dismiss removes toast id if present and invokes its OnDismiss callback.
+func (s *ToastStore) Dismiss(id uint64) {
+	if s == nil || id == 0 {
+		return
+	}
+	var cb func()
+	s.mu.Lock()
+	for i := range s.items {
+		if s.items[i].ID == id {
+			cb = s.items[i].Spec.OnDismiss
+			s.items = append(s.items[:i], s.items[i+1:]...)
+			s.bumpLocked()
+			break
+		}
+	}
+	s.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+// DismissAll removes all active toasts and invokes their OnDismiss callbacks.
+func (s *ToastStore) DismissAll() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if len(s.items) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	removed := make([]ToastItem, len(s.items))
+	copy(removed, s.items)
+	s.items = s.items[:0]
+	s.bumpLocked()
+	s.mu.Unlock()
+	for i := range removed {
+		if removed[i].Spec.OnDismiss != nil {
+			removed[i].Spec.OnDismiss()
+		}
+	}
+}
+
+// Pause updates the paused state of toast id.
+func (s *ToastStore) Pause(id uint64, paused bool) {
+	if s == nil || id == 0 {
+		return
+	}
+	s.mu.Lock()
+	changed := false
+	for i := range s.items {
+		if s.items[i].ID == id {
+			if s.items[i].Paused != paused {
+				s.items[i].Paused = paused
+				changed = true
+			}
+			break
+		}
+	}
+	if changed {
+		s.bumpLocked()
+	}
+	s.mu.Unlock()
+}
+
+// Step advances elapsed timers on all non-paused timed toasts by dt and
+// dismisses any whose Elapsed reaches Spec.Duration.
+func (s *ToastStore) Step(dt time.Duration) {
+	if s == nil || dt <= 0 {
+		return
+	}
+	var expired []func()
+	s.mu.Lock()
+	if len(s.items) > 0 {
+		kept := s.items[:0]
+		for i := range s.items {
+			it := s.items[i]
+			if !it.Paused && it.Spec.Duration > 0 {
+				it.Elapsed += dt
+				if it.Elapsed >= it.Spec.Duration {
+					if it.Spec.OnDismiss != nil {
+						expired = append(expired, it.Spec.OnDismiss)
+					}
+					continue
+				}
+			}
+			kept = append(kept, it)
+		}
+		if len(kept) != len(s.items) {
+			clear(s.items[len(kept):])
+			s.items = kept
+			s.bumpLocked()
+		} else {
+			s.items = kept
+		}
+	}
+	s.mu.Unlock()
+	for _, cb := range expired {
+		cb()
+	}
+}
+
+// Len returns the number of currently active toasts.
+func (s *ToastStore) Len() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	n := len(s.items)
+	s.mu.Unlock()
+	return n
+}
+
+// Items returns a snapshot copy of currently active toasts (subscribing c when non-nil).
+func (s *ToastStore) Items(c *ui.Ctx) []ToastItem {
+	if s == nil {
+		return nil
+	}
+	if c != nil {
+		_ = s.ver.Get(c)
+	}
+	s.mu.Lock()
+	out := make([]ToastItem, len(s.items))
+	copy(out, s.items)
+	s.mu.Unlock()
+	return out
+}
+
+// ToasterOpts configures the headless Toaster portal viewport and behavior.
+type ToasterOpts struct {
+	MaxVisible   int
+	ZOrder       int32
+	Transition   motion.TransitionSpec
+	PauseOnHover *bool
+	PauseOnFocus *bool
+	Position     ToastPosition
+	Margin       ui.Edge
+	Gap          float32
+}
+
+type toastRenderEntry struct {
+	item        ToastItem
+	shown       bool
+	seenInBuild bool
+	hoverPaused bool
+	focusPaused bool
+}
+
+type toasterSlot struct {
+	entries   []toastRenderEntry
+	announced map[uint64]struct{}
+	pruneTick *ui.State[int]
+}
+
+const toasterTickInterval = 16 * time.Millisecond
+
+// Toaster renders active toasts from store inside a pass-through portal corner,
+// driving countdown timers on ui.Every, pausing on hover/focus, wrapping each
+// toast in ui.Presence, and announcing new toasts via c.Announce / c.Alert.
+func Toaster(
+	c *ui.Ctx,
+	store *ToastStore,
+	renderToast func(c *ui.Ctx, item ToastItem, st ui.PresenceState, dismiss func()),
+	opts ...ToasterOpts,
+) {
+	if store == nil {
+		return
+	}
+	var o ToasterOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	maxVis := o.MaxVisible
+	if maxVis <= 0 {
+		maxVis = 5
+	}
+	pauseHover := boolDefault(o.PauseOnHover, true)
+	pauseFocus := boolDefault(o.PauseOnFocus, true)
+	margin := o.Margin
+	if margin == (ui.Edge{}) {
+		margin = ui.PadAll(16)
+	}
+	gap := o.Gap
+	if gap == 0 {
+		gap = 8
+	}
+
+	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+		slot := ui.Use(c, func() *toasterSlot {
+			return &toasterSlot{
+				announced: make(map[uint64]struct{}, 8),
+				pruneTick: ui.NewState(0),
+			}
+		})
+		_ = slot.pruneTick.Get(c)
+
+		active := store.Items(c)
+		if len(active) > maxVis {
+			active = active[:maxVis]
+		}
+
+		// Reconcile active items with exiting presence entries.
+		activeMap := make(map[uint64]ToastItem, len(active))
+		for _, it := range active {
+			activeMap[it.ID] = it
+		}
+		for i := range slot.entries {
+			id := slot.entries[i].item.ID
+			if cur, ok := activeMap[id]; ok {
+				slot.entries[i].item = cur
+				slot.entries[i].shown = true
+				delete(activeMap, id)
+			} else {
+				slot.entries[i].shown = false
+			}
+			slot.entries[i].seenInBuild = false
+		}
+		for _, it := range active {
+			if _, remaining := activeMap[it.ID]; remaining {
+				slot.entries = append(slot.entries, toastRenderEntry{
+					item:  it,
+					shown: true,
+				})
+			}
+		}
+
+		hasRunningTimer := false
+		for _, it := range active {
+			if !it.Paused && it.Spec.Duration > 0 {
+				hasRunningTimer = true
+				break
+			}
+		}
+
+		ui.Every(c.KeyStr("ticker"), hasRunningTimer, toasterTickInterval, func() {
+			store.Step(toasterTickInterval)
+		})
+
+		if len(slot.entries) == 0 {
+			clear(slot.announced)
+			return
+		}
+
+		p := ui.Portal(c.KeyStr("toaster"), ui.PortalOpts{
+			ZOrder: o.ZOrder,
+		}).PassThrough()
+
+		switch o.Position {
+		case ToastBottomLeft:
+			p = p.InsetBottom(margin.Bottom).InsetLeft(margin.Left)
+		case ToastTopRight:
+			p = p.InsetTop(margin.Top).InsetRight(margin.Right)
+		case ToastTopLeft:
+			p = p.InsetTop(margin.Top).InsetLeft(margin.Left)
+		case ToastTopCenter:
+			p = p.InsetTop(margin.Top).InsetLeft(margin.Left).InsetRight(margin.Right).Align(ui.AlignCenter, ui.AlignStart)
+		case ToastBottomCenter:
+			p = p.InsetBottom(margin.Bottom).InsetLeft(margin.Left).InsetRight(margin.Right).Align(ui.AlignCenter, ui.AlignEnd)
+		default: // ToastBottomRight
+			p = p.InsetBottom(margin.Bottom).InsetRight(margin.Right)
+		}
+
+		p.Body(func() {
+			ui.Col(c).Size(ui.Hug, ui.Hug).Gap(gap).Body(func() {
+				for i := range slot.entries {
+					ent := &slot.entries[i]
+					id := ent.item.ID
+					it := ent.item
+					shown := ent.shown
+					dismissible := boolDefault(it.Spec.Dismissible, true)
+
+					ui.Presence(c.KeyU64(id), shown, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+						ent.seenInBuild = true
+
+						if _, done := slot.announced[id]; !done && shown {
+							slot.announced[id] = struct{}{}
+							msg := toastAnnouncementText(it.Spec)
+							if msg != "" {
+								if it.Spec.Severity == ToastError {
+									c.Alert(msg)
+								} else {
+									c.Announce(msg)
+								}
+							}
+						}
+
+						role := input.RoleStatus
+						if it.Spec.Severity == ToastError {
+							role = input.RoleAlert
+						}
+
+						updatePause := func() {
+							store.Pause(id, ent.hoverPaused || ent.focusPaused)
+						}
+
+						dismiss := func() {
+							store.Dismiss(id)
+						}
+
+						box := ui.Box(c.KeyStr("toast")).
+							Opaque().
+							Focusable().
+							Access(ui.Access{
+								Role:        role,
+								Label:       it.Spec.Title,
+								Description: it.Spec.Description,
+							}).
+							Input(ui.Input{
+								OnPointerHover: func(entered bool, _ *ui.InputEvent) {
+									if pauseHover {
+										ent.hoverPaused = entered
+										updatePause()
+									}
+								},
+							}).
+							OnFocus(func(bool) {
+								if pauseFocus {
+									ent.focusPaused = true
+									updatePause()
+								}
+							}).
+							OnBlur(func() {
+								if pauseFocus && ent.focusPaused {
+									ent.focusPaused = false
+									updatePause()
+								}
+							}).
+							OnKeyDown(func(ev *ui.InputEvent) {
+								if dismissible && ev.Key == input.KeyEscape {
+									dismiss()
+									ev.StopPropagation()
+								}
+							})
+
+						if renderToast != nil {
+							box.Body(func() {
+								renderToast(c, it, st, dismiss)
+							})
+						}
+					})
+				}
+			})
+		})
+
+		// Prune entries whose Presence exit finished unmounting.
+		kept := slot.entries[:0]
+		for i := range slot.entries {
+			ent := slot.entries[i]
+			if ent.shown || ent.seenInBuild {
+				kept = append(kept, ent)
+			} else {
+				delete(slot.announced, ent.item.ID)
+			}
+		}
+		if len(kept) < len(slot.entries) {
+			clear(slot.entries[len(kept):])
+			slot.entries = kept
+			if len(slot.entries) == 0 {
+				slot.pruneTick.Set(slot.pruneTick.Peek() + 1)
+			}
+		}
+	})
+}
+
+func toastAnnouncementText(spec ToastSpec) string {
+	if spec.Title != "" && spec.Description != "" {
+		return spec.Title + ": " + spec.Description
+	}
+	if spec.Title != "" {
+		return spec.Title
+	}
+	return spec.Description
+}

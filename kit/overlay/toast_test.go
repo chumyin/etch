@@ -1,0 +1,202 @@
+package overlay_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/kit/overlay"
+	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
+)
+
+func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
+	store := overlay.NewToastStore()
+	dismissedCount := 0
+	spec := motion.TransitionSpec{Duration: 60 * time.Millisecond}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			overlay.Toaster(c.KeyStr("toaster"), store,
+				func(c *ui.Ctx, item overlay.ToastItem, st ui.PresenceState, dismiss func()) {
+					ui.Box(c).Size(ui.Px(180), ui.Px(40)).Opacity(st.Progress).Body(func() {
+						ui.Text(c, item.Spec.Title, text.Style{Size: 13})
+					})
+					_ = dismiss
+				},
+				overlay.ToasterOpts{
+					Transition: spec,
+					Position:   overlay.ToastBottomRight,
+					Margin:     ui.PadAll(10),
+				},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	// Idle Toaster holds zero active motion tracks.
+	if got := tv.Harness.Surface.Motion().ActiveCount(); got != 0 {
+		t.Fatalf("idle Toaster ActiveCount = %d, want 0", got)
+	}
+
+	// Push an info toast with 100ms duration.
+	store.Push(overlay.ToastSpec{
+		Title:     "Saved",
+		Severity:  overlay.ToastInfo,
+		Duration:  100 * time.Millisecond,
+		OnDismiss: func() { dismissedCount++ },
+	})
+	tv.StepFrame(16 * time.Millisecond)
+	if store.Len() != 1 {
+		t.Fatalf("Len = %d, want 1", store.Len())
+	}
+
+	// Verify RoleStatus + polite Announcement emitted once.
+	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+		hasStatus := false
+		for i := range tree.Nodes {
+			if tree.Nodes[i].Role == input.RoleStatus && tree.Nodes[i].Label == "Saved" {
+				hasStatus = true
+			}
+		}
+		if !hasStatus {
+			t.Fatal("expected RoleStatus node for ToastInfo")
+		}
+		if len(tree.Announcements) != 1 || tree.Announcements[0] != "Saved" {
+			t.Fatalf("Announcements = %v, want [Saved]", tree.Announcements)
+		}
+	}
+
+	// Hover the toast at bottom-right (320-10-180=130..310, 240-10-40=190..230) -> pauses countdown!
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 200, Y: 210})
+	for range 12 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if store.Len() != 1 || dismissedCount != 0 {
+		t.Fatalf("toast expired while hovered: len=%d dismissed=%d", store.Len(), dismissedCount)
+	}
+
+	// Unhover -> timer resumes and dismisses toast, then exit Presence settles cleanly.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 20})
+	for range 16 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	tv.Settle(30)
+	tv.StepFrame(16 * time.Millisecond) // flush post-exit portal prune frame
+	if store.Len() != 0 || dismissedCount != 1 {
+		t.Fatalf("expected toast dismissed after unhover: len=%d dismissed=%d", store.Len(), dismissedCount)
+	}
+	if layers := tv.Harness.Surface.Scene().Layers().LiveCount(); layers != 1 || tv.Harness.Surface.Motion().ActiveCount() != 0 {
+		t.Fatalf("after Toaster empty expected 1 layer / 0 tracks, got layers=%d mot=%d",
+			layers, tv.Harness.Surface.Motion().ActiveCount())
+	}
+}
+
+func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
+	store := overlay.NewToastStore()
+	var dismissFn func()
+	var firstToastID uint64
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			overlay.Toaster(c.KeyStr("toaster"), store,
+				func(c *ui.Ctx, item overlay.ToastItem, _ ui.PresenceState, dismiss func()) {
+					if item.ID == firstToastID {
+						dismissFn = dismiss
+					}
+					ui.Box(c).Size(ui.Px(160), ui.Px(36)).Body(func() {
+						ui.Text(c, item.Spec.Title, text.Style{Size: 12})
+					})
+				},
+				overlay.ToasterOpts{
+					MaxVisible: 2,
+					Position:   overlay.ToastTopLeft,
+				},
+			)
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	// Push 1 persistent Error toast + 2 timed toasts (MaxVisible=2).
+	firstToastID = store.Push(overlay.ToastSpec{
+		Title:    "Disk full",
+		Severity: overlay.ToastError,
+		Duration: -1,
+	})
+	store.Push(overlay.ToastSpec{
+		Title:    "Uploading",
+		Severity: overlay.ToastInfo,
+		Duration: 80 * time.Millisecond,
+	})
+	store.Push(overlay.ToastSpec{
+		Title:    "Queued third",
+		Severity: overlay.ToastSuccess,
+		Duration: -1,
+	})
+	tv.StepFrame(16 * time.Millisecond)
+
+	// Check RoleAlert + assertive Alert emitted, and only 2 toasts rendered (MaxVisible=2).
+	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+		alerts, statuses := 0, 0
+		for i := range tree.Nodes {
+			if tree.Nodes[i].Role == input.RoleAlert {
+				alerts++
+			}
+			if tree.Nodes[i].Role == input.RoleStatus {
+				statuses++
+			}
+		}
+		if alerts != 1 || statuses != 1 {
+			t.Fatalf("expected 1 RoleAlert + 1 RoleStatus with MaxVisible=2, got alerts=%d statuses=%d", alerts, statuses)
+		}
+		if len(tree.Alerts) != 1 || tree.Alerts[0] != "Disk full" {
+			t.Fatalf("Alerts = %v, want [Disk full]", tree.Alerts)
+		}
+	}
+
+	// Focus the second toast ("Uploading") via Tab twice -> PauseOnFocus prevents expiration!
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	for range 10 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if store.Len() != 3 {
+		t.Fatalf("focused toast expired despite PauseOnFocus: len=%d", store.Len())
+	}
+
+	// Blur -> "Uploading" expires, "Queued third" becomes visible, persistent "Disk full" remains!
+	tv.View.Blur()
+	for range 16 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	if store.Len() != 2 {
+		t.Fatalf("expected timed toast to expire leaving 2 persistent toasts, len=%d", store.Len())
+	}
+
+	// Explicit dismiss removes persistent toast; DismissAll clears remainder.
+	if dismissFn != nil {
+		dismissFn()
+	}
+	tv.StepFrame(16 * time.Millisecond)
+	if store.Len() != 1 {
+		t.Fatalf("expected Len=1 after dismissFn, got %d", store.Len())
+	}
+	store.DismissAll()
+	tv.Settle(10)
+	if store.Len() != 0 || tv.Harness.Surface.Motion().ActiveCount() != 0 {
+		t.Fatalf("expected empty store & 0 active tracks, len=%d mot=%d",
+			store.Len(), tv.Harness.Surface.Motion().ActiveCount())
+	}
+}

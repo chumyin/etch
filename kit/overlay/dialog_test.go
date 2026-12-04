@@ -1,0 +1,247 @@
+package overlay_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/kit/focus"
+	"github.com/ekesti/etch/kit/overlay"
+	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
+)
+
+func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
+	open := ui.NewState(false)
+	bgClicks := 0
+	var reasons []focus.DismissReason
+	var trigKey, btn1Key, btn2Key ui.NodeKey
+	spec := motion.TransitionSpec{Duration: 80 * time.Millisecond}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			trigKey = c.KeyStrID("openBtn")
+			ui.Box(c.KeyStr("openBtn")).Pos(10, 10).Size(ui.Px(80), ui.Px(28)).Focusable().OnClick(func(*ui.InputEvent) {
+				bgClicks++
+				open.Set(true)
+			})
+			overlay.Dialog(c.KeyStr("dlg"), open, func(c *ui.Ctx, d overlay.DialogParts) {
+				d.Backdrop.Opacity(d.Presence.Progress)
+				d.Panel.Size(ui.Px(180), ui.Px(100)).Opacity(d.Presence.Progress).Body(func() {
+					btn1Key = c.KeyStrID("ok")
+					btn2Key = c.KeyStrID("cancel")
+					ui.Box(c.KeyStr("ok")).Size(ui.Px(60), ui.Px(24)).Focusable()
+					ui.Box(c.KeyStr("cancel")).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
+						d.Close()
+					})
+				})
+			}, overlay.DialogOpts{
+				Label:       "Confirm",
+				Description: "Proceed with action?",
+				Transition:  spec,
+				OnDismiss: func(r focus.DismissReason) {
+					reasons = append(reasons, r)
+				},
+			})
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	// Focus trigger and open dialog.
+	tv.View.Focus(trigKey)
+	open.Set(true)
+	tv.Settle(30)
+
+	// Tab inside dialog wraps btn1 -> btn2 -> btn1 (skipping panel TabIndex=-1).
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	if !tv.View.IsFocused(btn1Key) {
+		t.Fatal("expected first Tab inside Dialog to focus ok button")
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	if !tv.View.IsFocused(btn2Key) {
+		t.Fatal("expected second Tab to focus cancel button")
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	if !tv.View.IsFocused(btn1Key) {
+		t.Fatal("expected Tab to wrap back to ok button inside FocusTrap")
+	}
+
+	// Verify centered RoleDialog bounds and Label/Description.
+	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+		var dlgNode *input.AccessNode
+		for i := range tree.Nodes {
+			if tree.Nodes[i].Role == input.RoleDialog {
+				dlgNode = &tree.Nodes[i]
+				break
+			}
+		}
+		if dlgNode == nil {
+			t.Fatal("expected RoleDialog node")
+		}
+		// Centered in 320x240: panel 180x100 -> (70, 70)
+		if dlgNode.Bounds.X < 69 || dlgNode.Bounds.X > 71 || dlgNode.Bounds.Y < 69 || dlgNode.Bounds.Y > 71 {
+			t.Fatalf("expected centered Dialog at (70, 70), got %+v", dlgNode.Bounds)
+		}
+		if dlgNode.Label != "Confirm" || dlgNode.Description != "Proceed with action?" {
+			t.Fatalf("unexpected Label/Desc: %q / %q", dlgNode.Label, dlgNode.Description)
+		}
+	}
+
+	// Click backdrop outside panel (15, 15) -> dismisses Dialog without clicking openBtn underneath!
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 15, Y: 15})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 15, Y: 15, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 15, Y: 15})
+	tv.Settle(30)
+	if open.Peek() || bgClicks != 0 {
+		t.Fatalf("open=%v bgClicks=%d, want false, 0", open.Peek(), bgClicks)
+	}
+	if len(reasons) == 0 || reasons[len(reasons)-1] != focus.DismissOutside {
+		t.Fatalf("reasons=%v, want DismissOutside", reasons)
+	}
+	// Focus restored to trigKey and Presence settled to 1 layer / 0 tracks.
+	if !tv.View.IsFocused(trigKey) {
+		t.Fatal("expected FocusTrap to restore focus to trigger on Dialog close")
+	}
+	if tv.Harness.Surface.Scene().Layers().LiveCount() != 1 || tv.Harness.Surface.Motion().ActiveCount() != 0 {
+		t.Fatalf("expected 1 layer / 0 tracks, got layers=%d mot=%d",
+			tv.Harness.Surface.Scene().Layers().LiveCount(), tv.Harness.Surface.Motion().ActiveCount())
+	}
+
+	// Re-open and dismiss with Escape.
+	open.Set(true)
+	tv.Settle(30)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.Settle(30)
+	if open.Peek() || reasons[len(reasons)-1] != focus.DismissEscape {
+		t.Fatalf("expected Escape dismissal, open=%v reasons=%v", open.Peek(), reasons)
+	}
+}
+
+func TestAlertDialogIgnoresOutsideClick(t *testing.T) {
+	open := ui.NewState(true)
+	var closedByProgram bool
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			overlay.AlertDialog(c.KeyStr("alert"), open, func(c *ui.Ctx, d overlay.DialogParts) {
+				d.Panel.Size(ui.Px(160), ui.Px(80)).Body(func() {
+					ui.Text(c, "Delete?", text.Style{Size: 14})
+					ui.Box(c.KeyStr("confirm")).Pos(20, 40).Size(ui.Px(60), ui.Px(24)).Focusable().OnClick(func(*ui.InputEvent) {
+						closedByProgram = true
+						d.Close()
+					})
+				})
+			}, overlay.DialogOpts{Label: "Delete confirmation"})
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+		foundAlert := false
+		for i := range tree.Nodes {
+			if tree.Nodes[i].Role == input.RoleAlertDialog {
+				foundAlert = true
+			}
+		}
+		if !foundAlert {
+			t.Fatal("expected RoleAlertDialog node")
+		}
+	}
+
+	// Clicking outside backdrop must NOT dismiss AlertDialog.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 10, Y: 10})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 10, Y: 10, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 10, Y: 10})
+	tv.StepFrame(16 * time.Millisecond)
+	if !open.Peek() {
+		t.Fatal("AlertDialog must not dismiss on outside click by default")
+	}
+
+	// Escape still dismisses AlertDialog.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.StepFrame(16 * time.Millisecond)
+	if open.Peek() {
+		t.Fatal("expected Escape to dismiss AlertDialog")
+	}
+
+	// Re-open and click explicit confirm button calling d.Close().
+	open.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	// Centered 160x80 in 300x200 -> (70, 60); confirm button is at (70+20, 60+40) = (90, 100), size 60x24.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 110, Y: 110})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 110, Y: 110, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 110, Y: 110})
+	tv.StepFrame(16 * time.Millisecond)
+	if !closedByProgram || open.Peek() {
+		t.Fatalf("closedByProgram=%v open=%v, want true, false", closedByProgram, open.Peek())
+	}
+}
+
+func TestSheetDockingEdges(t *testing.T) {
+	sides := []struct {
+		name string
+		side overlay.SheetSide
+		w, h float32
+		want [4]float64 // x, y, w, h
+	}{
+		{"Right", overlay.SheetRight, 100, 0, [4]float64{220, 0, 100, 240}},
+		{"Left", overlay.SheetLeft, 90, 0, [4]float64{0, 0, 90, 240}},
+		{"Top", overlay.SheetTop, 0, 70, [4]float64{0, 0, 320, 70}},
+		{"Bottom", overlay.SheetBottom, 0, 80, [4]float64{0, 160, 320, 80}},
+	}
+
+	for _, tc := range sides {
+		t.Run(tc.name, func(t *testing.T) {
+			open := ui.NewState(true)
+			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+				ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+					overlay.Sheet(c.KeyStr("sheet"), open, tc.side, func(c *ui.Ctx, d overlay.DialogParts) {
+						if tc.w > 0 {
+							d.Panel.W(ui.Px(tc.w))
+						}
+						if tc.h > 0 {
+							d.Panel.H(ui.Px(tc.h))
+						}
+					}, overlay.DialogOpts{Label: tc.name})
+				})
+			}, uitest.TestViewOptions{Width: 320, Height: 240, Scale: 1, Backend: "software"})
+			if err != nil {
+				t.Fatalf("NewTestView: %v", err)
+			}
+			defer tv.Close()
+			tv.Harness.SetAccessibility(true)
+			tv.StepFrame(0)
+
+			tree, _ := tv.Harness.AccessTree()
+			if tree == nil {
+				t.Fatal("nil AccessTree")
+			}
+			var panel *input.AccessNode
+			for i := range tree.Nodes {
+				if tree.Nodes[i].Role == input.RoleDialog {
+					panel = &tree.Nodes[i]
+					break
+				}
+			}
+			if panel == nil {
+				t.Fatal("expected Sheet RoleDialog node")
+			}
+			b := panel.Bounds
+			if b.X != tc.want[0] || b.Y != tc.want[1] || b.W != tc.want[2] || b.H != tc.want[3] {
+				t.Fatalf("%s Sheet bounds = %+v, want %v", tc.name, b, tc.want)
+			}
+		})
+	}
+}
