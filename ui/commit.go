@@ -77,27 +77,14 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 	}
 	if !v.fullLayoutNeeded && v.scopeLocalDirty && len(v.rebuiltScopes) > 0 &&
 		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 &&
-		!v.dirtyCommitOverflow && len(v.dirtyCommitNodes) == 0 {
+		!v.dirtyCommitOverflow {
 		if v.tryScopeLocalCommit() {
 			v.rebuiltScopes = v.rebuiltScopes[:0]
 			v.scopeLocalDirty = false
 			v.fullLayoutNeeded = false
 			v.dirtyCommitNodes = v.dirtyCommitNodes[:0]
 			v.dirtyCommitOverflow = false
-			if v.hitOrderDirty {
-				v.syncHitRegionOrders()
-			}
-			v.syncWindowedTexts(true)
-			if v.liveRtAnchors > 0 && dirty&input.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch {
-				v.refreshAnchorsOnMotion()
-			}
-			if v.layoutHoverCount > 0 && v.hasPointerPos {
-				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
-			}
-			v.reconcileFocusState()
-			v.syncTextInput()
-			v.syncPortalModals()
-			v.syncDropFormats()
+			v.finishCommitFrame(dirty)
 			return
 		}
 	}
@@ -108,20 +95,7 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 			v.dirtyCommitNodes = v.dirtyCommitNodes[:0]
 			v.dirtyCommitOverflow = false
 			v.fullLayoutNeeded = false
-			if v.hitOrderDirty {
-				v.syncHitRegionOrders()
-			}
-			v.syncWindowedTexts(true)
-			if v.liveRtAnchors > 0 && dirty&input.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch {
-				v.refreshAnchorsOnMotion()
-			}
-			if v.layoutHoverCount > 0 && v.hasPointerPos {
-				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
-			}
-			v.reconcileFocusState()
-			v.syncTextInput()
-			v.syncPortalModals()
-			v.syncDropFormats()
+			v.finishCommitFrame(dirty)
 			return
 		}
 	}
@@ -138,6 +112,10 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 	}
 	v.commitSubtree(v.rootNode, 0, 0, 0, commitScrollCtx{})
 	v.hitOrderFullDFS = false
+	v.finishCommitFrame(dirty)
+}
+
+func (v *View) finishCommitFrame(dirty input.DirtyScope) {
 	if v.hitOrderDirty {
 		v.syncHitRegionOrders()
 	}
@@ -172,6 +150,11 @@ func (v *View) tryScopeLocalCommit() bool {
 			return false
 		}
 	}
+	var targets [16]NodeID
+	nTargets, ok := v.collectLocalCommitTargets(&targets, true)
+	if !ok {
+		return false
+	}
 	for _, scID := range v.rebuiltScopes {
 		node := v.scopes[scID].node
 		cn := &v.nodes[node]
@@ -186,37 +169,63 @@ func (v *View) tryScopeLocalCommit() bool {
 			v.nodes[p].dirty &^= nodeDirtySubtreeCommit
 		}
 	}
+	if nTargets > 0 {
+		v.commitLocalTargets(targets[:nTargets])
+	}
 	return true
 }
 
-func (v *View) tryLocalNodeCommit() bool {
-	if len(v.dirtyCommitNodes) == 0 || v.dirtyCommitOverflow {
+func (v *View) isUnderRebuiltScope(id NodeID) bool {
+	if len(v.rebuiltScopes) == 0 {
 		return false
 	}
-	var targets [16]NodeID
+	for p := id; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
+		pn := &v.nodes[p]
+		if pn.kind == nodeScope && pn.ownedScope != 0 {
+			for _, scID := range v.rebuiltScopes {
+				if pn.ownedScope == scID {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (v *View) collectLocalCommitTargets(targets *[16]NodeID, skipRebuilt bool) (int, bool) {
+	if v.dirtyCommitOverflow {
+		return 0, false
+	}
 	nTargets := 0
 	for _, nid := range v.dirtyCommitNodes {
 		if nid == 0 || int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() || nid == v.rootNode {
-			return false
+			return 0, false
+		}
+		if skipRebuilt && v.isUnderRebuiltScope(nid) {
+			continue
 		}
 		cn := &v.nodes[nid]
 		if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
 			continue
 		}
 		if !cn.isVisible() || v.isPortalNode(nid) {
-			return false
+			return 0, false
 		}
 		memo, hasMemo := v.getChunkMemo(nid)
 		if !hasMemo || memo.count != 0 || memo.zOrder == hiddenMemoZ {
-			return false
+			return 0, false
 		}
 		ancestorDirty := false
 		for p := cn.parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
 			pn := &v.nodes[p]
 			if !pn.isAlive() || !pn.isVisible() {
-				return false
+				return 0, false
 			}
 			if pn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 {
+				if skipRebuilt && v.isUnderRebuiltScope(p) {
+					ancestorDirty = true
+					break
+				}
 				inList := false
 				for _, other := range v.dirtyCommitNodes {
 					if other == p {
@@ -225,14 +234,14 @@ func (v *View) tryLocalNodeCommit() bool {
 					}
 				}
 				if !inList {
-					return false
+					return 0, false
 				}
 				ancestorDirty = true
 				break
 			}
 			pm, pok := v.getChunkMemo(p)
 			if !pok || pm.zOrder == hiddenMemoZ || pm.count != 0 {
-				return false
+				return 0, false
 			}
 		}
 		if ancestorDirty {
@@ -241,11 +250,11 @@ func (v *View) tryLocalNodeCommit() bool {
 		targets[nTargets] = nid
 		nTargets++
 	}
-	if nTargets == 0 {
-		return false
-	}
-	for i := range nTargets {
-		nid := targets[i]
+	return nTargets, true
+}
+
+func (v *View) commitLocalTargets(targets []NodeID) {
+	for _, nid := range targets {
 		cn := &v.nodes[nid]
 		if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
 			continue
@@ -261,6 +270,18 @@ func (v *View) tryLocalNodeCommit() bool {
 			v.nodes[p].dirty &^= nodeDirtySubtreeCommit
 		}
 	}
+}
+
+func (v *View) tryLocalNodeCommit() bool {
+	if len(v.dirtyCommitNodes) == 0 || v.dirtyCommitOverflow {
+		return false
+	}
+	var targets [16]NodeID
+	nTargets, ok := v.collectLocalCommitTargets(&targets, false)
+	if !ok || nTargets == 0 {
+		return false
+	}
+	v.commitLocalTargets(targets[:nTargets])
 	return true
 }
 
