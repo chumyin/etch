@@ -11,7 +11,7 @@ import (
 	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 func (r *Renderer) pipeline(kind psoKind, stencilMode uint8) (vkPipeline, error) {
@@ -153,9 +153,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		scale = 1
 	}
 
-	if r.residency != platform.ResidencyActive {
-		r.purgedBytes = applyResidency(r.dev, platform.ResidencyActive, r.frameSeq.Load(), r.store, &r.atlasSync, nil)
-		r.residency = platform.ResidencyActive
+	if r.residency != driver.ResidencyActive {
+		r.purgedBytes = applyResidency(r.dev, driver.ResidencyActive, r.frameSeq.Load(), r.store, &r.atlasSync, nil)
+		r.residency = driver.ResidencyActive
 	}
 
 	needStencil := plan.Flags&scene.PlanHasStencil != 0

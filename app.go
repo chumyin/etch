@@ -9,8 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/bootstrap"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // ActivationPolicy controls how a macOS application appears in the Dock and
@@ -48,8 +49,8 @@ type Application struct {
 
 	// quitting is only touched on the main thread.
 	quitting    bool
-	stopping    bool // the quit sequence ran: the event loop is to stop (main thread)
-	ended       bool // the event loop stopped: finish runs (main thread)
+	stopping    bool        // the quit sequence ran: the event loop is to stop (main thread)
+	ended       bool        // the event loop stopped: finish runs (main thread)
 	relaunch    bool        // Relaunch: start again once quit (main thread)
 	initialized atomic.Bool // Run initialized the backend (written main thread, read any goroutine)
 
@@ -99,7 +100,7 @@ func (a *Application) Run() error {
 	a.mu.Unlock()
 
 	b := backend()
-	if err := b.Init(appHandler{}, platform.AppOptions{
+	if err := b.Init(appHandler{}, driver.AppOptions{
 		Name:             a.Name(),
 		ActivationPolicy: string(a.ActivationPolicy()),
 	}); err != nil {
@@ -117,7 +118,7 @@ func (a *Application) Run() error {
 	if m := a.Dock.Menu(); m != nil {
 		b.App().SetDockMenu(m.snapshot())
 	}
-	quitOnSignals()
+	bootstrap.WatchSignals(func() { App.Quit() })
 	// Run whatever was scheduled before the event loop existed.
 	b.Signal()
 	err := b.Run()
@@ -317,7 +318,7 @@ func (a *Application) finish() {
 // once the app has finished (or Exit was called): see
 // platform.ExitBackend. Main thread only.
 func backendExiting() {
-	if b, ok := backend().(platform.ExitBackend); ok {
+	if b, ok := backend().(driver.ExitBackend); ok {
 		b.Exiting()
 	}
 }
@@ -542,7 +543,7 @@ type AboutPanelOptions struct {
 // ShowAboutPanel shows the standard about panel (macOS).
 func (a *Application) ShowAboutPanel(opts AboutPanelOptions) {
 	needsApp("App.ShowAboutPanel")
-	onMain(func() { backend().App().ShowAboutPanel(platform.AboutPanelOptions(opts)) })
+	onMain(func() { backend().App().ShowAboutPanel(driver.AboutPanelOptions(opts)) })
 }
 
 // OnReady is called once the application has finished launching.
@@ -728,8 +729,8 @@ func (d *Dock) Show() { App.SetActivationPolicy(ActivationPolicyRegular) }
 // appHandler receives application events from the backend.
 type appHandler struct{}
 
-func (appHandler) Ready()            { App.handleReady() }
-func (appHandler) Dispatch()         { loop.drain() }
+func (appHandler) Ready()              { App.handleReady() }
+func (appHandler) Dispatch()           { loop.drain() }
 func (appHandler) Post(fn func()) bool { return loop.post(fn) }
 func (appHandler) QuitRequested() bool {
 	if App.stopping {
@@ -773,14 +774,14 @@ func (appHandler) ThemeChanged() {
 }
 func (appHandler) MemoryWarning() {
 	fire(&App.onMemoryWarning)
-	ev := platform.SurfaceEvent{Kind: platform.SurfaceLowMemory, Timestamp: platform.MonotonicNow()}
+	ev := driver.SurfaceEvent{Kind: driver.SurfaceLowMemory, Timestamp: driver.MonotonicNow()}
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
 			if w.native == nil {
 				continue
 			}
 			if s := w.native.Surface(); s != nil {
-				s.SetResidency(platform.ResidencyLowMemory)
+				s.SetResidency(driver.ResidencyLowMemory)
 			}
 			if w.content {
 				(&windowHandler{w}).dispatchSurfaceEvent(ev)
@@ -796,7 +797,7 @@ func (appHandler) DisplaysChanged() {
 		}
 	})
 }
-func (appHandler) LocaleChanged()   { App.localeChangedFromSystem() }
+func (appHandler) LocaleChanged() { App.localeChangedFromSystem() }
 func (appHandler) PowerEvent(event string) {
 	if host.PowerEvent != nil {
 		host.PowerEvent(event)
@@ -815,7 +816,7 @@ func (appHandler) NotificationClicked(id string) {
 	fire1(&App.onNotificationClick, id)
 }
 
-func (appHandler) NetworkChanged(s platform.NetworkStatus) {
+func (appHandler) NetworkChanged(s driver.NetworkStatus) {
 	if host.NetworkChanged != nil {
 		host.NetworkChanged(s)
 	}

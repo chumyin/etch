@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/fake"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/mock"
 )
 
 // BenchmarkMainLoopQueue measures the Go-layer FIFO ring buffer (mainLoop) used
@@ -118,12 +118,12 @@ func BenchmarkWindowQueries(b *testing.B) {
 // reads from both worker goroutines and the main UI thread.
 func BenchmarkThemeQueries(b *testing.B) {
 	onMain(func() {
-		fb.SetPreferences(platform.Preferences{
-			Accent:    platform.Color{R: 10, G: 132, B: 255, A: 255},
+		fb.SetPreferences(driver.Preferences{
+			Accent:    driver.Color{R: 10, G: 132, B: 255, A: 255},
 			TextScale: 1.25,
 		})
 	})
-	b.Cleanup(func() { onMain(func() { fb.SetPreferences(platform.Preferences{}) }) })
+	b.Cleanup(func() { onMain(func() { fb.SetPreferences(driver.Preferences{}) }) })
 	// Prime lazy preference read before steady-state measurement.
 	_ = Theme.Preferences()
 
@@ -184,23 +184,23 @@ func BenchmarkThemeQueries(b *testing.B) {
 // worker goroutines and the main UI thread.
 func BenchmarkScreenQueries(b *testing.B) {
 	onMain(func() {
-		fake.Displays = []platform.Display{
+		mock.Displays = []driver.Display{
 			{
 				ID: 1, Label: "Built-in", Primary: true, ScaleFactor: 2,
-				Bounds:   platform.Rect{Width: 1440, Height: 900},
-				WorkArea: platform.Rect{Y: 25, Width: 1440, Height: 875},
+				Bounds:   driver.Rect{Width: 1440, Height: 900},
+				WorkArea: driver.Rect{Y: 25, Width: 1440, Height: 875},
 			},
 			{
 				ID: 2, Label: "External", ScaleFactor: 2,
-				Bounds:   platform.Rect{X: 1440, Width: 2560, Height: 1440},
-				WorkArea: platform.Rect{X: 1440, Y: 25, Width: 2560, Height: 1415},
+				Bounds:   driver.Rect{X: 1440, Width: 2560, Height: 1440},
+				WorkArea: driver.Rect{X: 1440, Y: 25, Width: 2560, Height: 1415},
 			},
 		}
 		fb.DisplaysChanged()
 	})
 	b.Cleanup(func() {
 		onMain(func() {
-			fake.Displays = nil
+			mock.Displays = nil
 			fb.DisplaysChanged()
 		})
 	})
@@ -272,12 +272,12 @@ type benchFrameContent struct {
 
 func (c *benchFrameContent) AttachContent(conn *content.Conn) {
 	c.conn = conn
-	conn.Event = func(ev platform.SurfaceEvent) platform.EventOutcome {
-		if ev.Kind == platform.SurfaceFrame {
+	conn.Event = func(ev driver.SurfaceEvent) driver.EventOutcome {
+		if ev.Kind == driver.SurfaceFrame {
 			c.frames++
-			return platform.OutcomeHandled
+			return driver.OutcomeHandled
 		}
-		return platform.OutcomeIgnored
+		return driver.OutcomeIgnored
 	}
 }
 
@@ -302,7 +302,7 @@ func BenchmarkSurfaceFrameEvent(b *testing.B) {
 	w := NewWindow(WindowOptions{Hidden: true, Content: ct})
 	b.Cleanup(w.Destroy)
 	h := &windowHandler{w: w}
-	ev := platform.SurfaceEvent{Kind: platform.SurfaceFrame}
+	ev := driver.SurfaceEvent{Kind: driver.SurfaceFrame}
 	onMain(func() {
 		b.ReportAllocs()
 		for b.Loop() {
@@ -319,19 +319,19 @@ func BenchmarkSurfaceFrameEvent(b *testing.B) {
 // BenchmarkPopupMenu measures context-menu snapshot and click-ID registration cost
 // for Conn.PopupMenu on an 8-item menu with colors and a submenu.
 func BenchmarkPopupMenu(b *testing.B) {
-	badge := platform.Color{R: 59, G: 130, B: 246, A: 255}
-	swatch := platform.Color{R: 16, G: 185, B: 129, A: 255}
-	pm := &platform.Menu{
-		Items: []*platform.MenuItem{
+	badge := driver.Color{R: 59, G: 130, B: 246, A: 255}
+	swatch := driver.Color{R: 16, G: 185, B: 129, A: 255}
+	pm := &driver.Menu{
+		Items: []*driver.MenuItem{
 			{ID: 1, Label: "Cut", Accelerator: "Cmd+X", Enabled: true, Visible: true},
 			{ID: 2, Label: "Copy", Accelerator: "Cmd+C", Enabled: true, Visible: true},
 			{ID: 3, Label: "Paste", Accelerator: "Cmd+V", Enabled: true, Visible: true},
-			{Type: platform.MenuItemSeparator, Visible: true},
+			{Type: driver.MenuItemSeparator, Visible: true},
 			{ID: 4, Label: "Badge Item", Badge: "3", BadgeColor: &badge, Swatch: &swatch, Enabled: true, Visible: true},
 			{
-				ID: 5, Label: "More", Type: platform.MenuItemSubmenu, Enabled: true, Visible: true,
-				Submenu: &platform.Menu{
-					Items: []*platform.MenuItem{
+				ID: 5, Label: "More", Type: driver.MenuItemSubmenu, Enabled: true, Visible: true,
+				Submenu: &driver.Menu{
+					Items: []*driver.MenuItem{
 						{ID: 6, Label: "Inspect", Enabled: true, Visible: true},
 						{ID: 7, Label: "Reload", Enabled: true, Visible: true},
 					},

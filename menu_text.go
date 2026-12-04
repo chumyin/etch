@@ -1,8 +1,8 @@
 package etch
 
 import (
-	"github.com/ekesti/etch/internal/l10n"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/l10n"
 )
 
 // The labels menu items take from their role (MenuItem.Role) are Etch's
@@ -25,9 +25,9 @@ func appLanguage() string {
 
 // platformTexts returns the words the backends say of their own in a
 // language (platform.Texts).
-func platformTexts(locale string) platform.Texts {
+func platformTexts(locale string) driver.Texts {
 	tx := l10n.In(locale)
-	return platform.Texts{OK: tx.Ok(), Cancel: tx.Cancel(), Open: tx.Open(), Save: tx.Save(),
+	return driver.Texts{OK: tx.Ok(), Cancel: tx.Cancel(), Open: tx.Open(), Save: tx.Save(),
 		SelectFolder: tx.SelectFolder(), About: tx.MenuAbout("\x00"), NotAFolder: tx.NotAFolder()}
 }
 
@@ -37,7 +37,7 @@ func platformTexts(locale string) platform.Texts {
 // others, as those of trays and the Dock, item by item. Main thread only.
 func relabelMenus() {
 	menuMu.Lock()
-	var changed []*platform.MenuItem
+	var changed []*driver.MenuItem
 	for _, wp := range menuItems.byID {
 		it := wp.Value()
 		if it == nil || it.Role == "" || it.roleLabel == "" || it.Label != it.roleLabel {

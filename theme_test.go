@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/testwait"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/testutil"
 )
 
 func TestThemeSourceAndUpdated(t *testing.T) {
@@ -32,7 +32,7 @@ func TestInvalidBackgroundColor(t *testing.T) {
 }
 
 func TestBackgroundFollowsTheme(t *testing.T) {
-	light, dark := platform.Color{R: 0xf6, G: 0xf7, B: 0xf9, A: 255}, platform.Color{R: 0x0f, G: 0x11, B: 0x15, A: 255}
+	light, dark := driver.Color{R: 0xf6, G: 0xf7, B: 0xf9, A: 255}, driver.Color{R: 0x0f, G: 0x11, B: 0x15, A: 255}
 	w, fw := testWindow(t, WindowOptions{BackgroundColor: "light-dark(#f6f7f9, rgb(15, 17, 21))"})
 	if c := fw.Opts.BackgroundColor; c == nil || *c != light {
 		t.Errorf("initial background: %v", c)
@@ -47,14 +47,14 @@ func TestBackgroundFollowsTheme(t *testing.T) {
 		t.Errorf("background of a window created in dark mode: %v", c)
 	}
 	_, tfw := testWindow(t, WindowOptions{Transparent: true, BackgroundColor: "light-dark(#f6f7f9, #0f1115)"})
-	if err := w.SetBackgroundColor("light-dark(#fff, #000)"); err != nil || fw.Background != (platform.Color{A: 255}) {
+	if err := w.SetBackgroundColor("light-dark(#fff, #000)"); err != nil || fw.Background != (driver.Color{A: 255}) {
 		t.Errorf("SetBackgroundColor: %v, %v", fw.Background, err)
 	}
 	Theme.SetSource(ThemeLight)
-	if fw.Background != (platform.Color{R: 255, G: 255, B: 255, A: 255}) {
+	if fw.Background != (driver.Color{R: 255, G: 255, B: 255, A: 255}) {
 		t.Errorf("light background: %v", fw.Background)
 	}
-	if tfw.Background != (platform.Color{}) {
+	if tfw.Background != (driver.Color{}) {
 		t.Errorf("a theme change gave a transparent window a background: %v", tfw.Background)
 	}
 	if err := w.SetBackgroundColor("light-dark(#fff)"); err == nil {
@@ -64,15 +64,15 @@ func TestBackgroundFollowsTheme(t *testing.T) {
 
 func TestThemePreferences(t *testing.T) {
 	// A desktop that reports no custom accent or accessibility overrides uses default TextScale 1.
-	onMain(func() { fb.SetPreferences(platform.Preferences{}) })
-	defer onMain(func() { fb.SetPreferences(platform.Preferences{}) })
+	onMain(func() { fb.SetPreferences(driver.Preferences{}) })
+	defer onMain(func() { fb.SetPreferences(driver.Preferences{}) })
 	if p := Theme.Preferences(); p != (ThemePreferences{TextScale: 1}) {
 		t.Errorf("Preferences without a desktop = %+v, want TextScale 1", p)
 	}
 
 	onMain(func() {
-		fb.SetPreferences(platform.Preferences{
-			Accent:             platform.Color{R: 255, G: 128, B: 0, A: 255},
+		fb.SetPreferences(driver.Preferences{
+			Accent:             driver.Color{R: 255, G: 128, B: 0, A: 255},
 			ReduceMotion:       true,
 			ReduceTransparency: true,
 			HighContrast:       true,
@@ -93,7 +93,7 @@ func TestThemePreferences(t *testing.T) {
 	// Safe from any goroutine.
 	done := make(chan ThemePreferences, 1)
 	go func() { done <- Theme.Preferences() }()
-	if p := testwait.For(t, "Theme.Preferences from another goroutine", done); p != want {
+	if p := testutil.For(t, "Theme.Preferences from another goroutine", done); p != want {
 		t.Errorf("Preferences from another goroutine = %+v, want %+v", p, want)
 	}
 }
@@ -153,8 +153,8 @@ func TestThemeWindowButtons(t *testing.T) {
 // TestThemePreferencesAreReadOnce checks that the desktop is queried once per
 // preference change and cached until the backend invalidates it.
 func TestThemePreferencesAreReadOnce(t *testing.T) {
-	onMain(func() { fb.SetPreferences(platform.Preferences{Accent: platform.Color{R: 1, G: 2, B: 3, A: 255}}) })
-	defer onMain(func() { fb.SetPreferences(platform.Preferences{}) })
+	onMain(func() { fb.SetPreferences(driver.Preferences{Accent: driver.Color{R: 1, G: 2, B: 3, A: 255}}) })
+	defer onMain(func() { fb.SetPreferences(driver.Preferences{}) })
 	var changed atomic.Int32
 	off := Theme.OnUpdated(func() { changed.Add(1) })
 	defer off()
@@ -172,7 +172,7 @@ func TestThemePreferencesAreReadOnce(t *testing.T) {
 		t.Errorf("Preferences read the desktop %d more times, want 0", n)
 	}
 
-	onMain(func() { fb.SetPreferences(platform.Preferences{Accent: platform.Color{G: 9, A: 255}, TextScale: 2}) })
+	onMain(func() { fb.SetPreferences(driver.Preferences{Accent: driver.Color{G: 9, A: 255}, TextScale: 2}) })
 	if p := Theme.Preferences(); p.Accent.G != 9 || p.TextScale != 2 {
 		t.Errorf("Preferences after a change = %+v", p)
 	}
@@ -187,8 +187,8 @@ func TestThemePreferencesAreReadOnce(t *testing.T) {
 }
 
 func TestParseColor(t *testing.T) {
-	rgba := func(r, g, b, a uint8) platform.Color { return platform.Color{R: r, G: g, B: b, A: a} }
-	tests := map[string]platform.Color{
+	rgba := func(r, g, b, a uint8) driver.Color { return driver.Color{R: r, G: g, B: b, A: a} }
+	tests := map[string]driver.Color{
 		"#fff":                  rgba(255, 255, 255, 255),
 		"#11223344":             rgba(0x11, 0x22, 0x33, 0x44),
 		"#1e1e1e":               rgba(0x1e, 0x1e, 0x1e, 255),
@@ -211,7 +211,7 @@ func TestParseColor(t *testing.T) {
 }
 
 func TestParseBackground(t *testing.T) {
-	white, black := platform.Color{R: 255, G: 255, B: 255, A: 255}, platform.Color{A: 255}
+	white, black := driver.Color{R: 255, G: 255, B: 255, A: 255}, driver.Color{A: 255}
 	tests := map[string]background{
 		"#fff":                                 {white, white},
 		"light-dark(#fff, #000)":               {white, black},

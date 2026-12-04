@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // testRecent gives the test empty recent documents in its own user data,
@@ -137,8 +137,8 @@ func TestOpenRecentWithoutDocuments(t *testing.T) {
 }
 
 func TestJumpListSetTasks(t *testing.T) {
-	list := func() (platform.JumpList, int) {
-		return host.OnMainValue(func() platform.JumpList { return fb.JumpList }), host.OnMainValue(func() int { return fb.JumpListCommits })
+	list := func() (driver.JumpList, int) {
+		return host.OnMainValue(func() driver.JumpList { return fb.JumpList }), host.OnMainValue(func() int { return fb.JumpListCommits })
 	}
 	_, commits := list()
 	tasks := []JumpListTask{
@@ -150,7 +150,7 @@ func TestJumpListSetTasks(t *testing.T) {
 	}
 	tasks[0].Args[0] = "changed" // the jump list keeps its own
 	got, n := list()
-	want := []platform.JumpListTask{
+	want := []driver.JumpListTask{
 		{Title: "New note", Description: "Write a note", Args: []string{"myapp://new", "two words"}},
 		{Title: "Open", Path: `C:\Windows\notepad.exe`, WorkingDir: `C:\`, IconPath: "/icon.ico", IconIndex: 3},
 	}

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/ekesti/etch/internal/os/bootstrap"
 )
 
 // PathName names a well known directory for Application.Path.
@@ -151,7 +153,7 @@ func goBuildTemp(dir string) bool {
 // among them), and on Linux the XDG user dirs, from the environment or
 // their configuration.
 func userDir(home string, name PathName) string {
-	if dir := knownFolder(name); dir != "" {
+	if dir := bootstrap.KnownFolder(string(name)); dir != "" {
 		return dir
 	}
 	folder := userFolderName(name)

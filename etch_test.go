@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/fake"
+	"github.com/ekesti/etch/internal/os/mock"
 	"github.com/ekesti/etch/transfer"
 )
 
-var fb *fake.Backend
+var fb *mock.Backend
 
 // TestMain runs the application on the main goroutine with the fake backend,
 // like a real program, and runs the test suite on a worker goroutine.
@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	}
-	fb = fake.New()
+	fb = mock.New()
 	backendOnce.Do(func() { theBackend = fb })
 	if os.Getenv("ETCH_TEST_STUCK_QUIT") == "1" {
 		stuckQuit()
@@ -58,7 +58,7 @@ func TestMain(m *testing.M) {
 }
 
 // testWindow creates a window and returns it with its fake native window.
-func testWindow(t *testing.T, opts WindowOptions) (*Window, *fake.Window) {
+func testWindow(t *testing.T, opts WindowOptions) (*Window, *mock.Window) {
 	t.Helper()
 	w := NewWindow(opts)
 	t.Cleanup(w.Destroy)

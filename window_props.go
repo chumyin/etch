@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // IsPanel reports whether the window was created with
@@ -19,16 +19,16 @@ func (w *Window) IsPanel() bool { return w.panel }
 // minimized window is still shown, on every platform, as is one on
 // another desktop or covered by other windows. To ask whether it is
 // minimized, use IsMinimized.
-func (w *Window) IsVisible() bool { return get(w, platform.Window.IsVisible) }
+func (w *Window) IsVisible() bool { return get(w, driver.Window.IsVisible) }
 
 // Focus focuses the window.
-func (w *Window) Focus() { w.do(platform.Window.Focus) }
+func (w *Window) Focus() { w.do(driver.Window.Focus) }
 
 // Blur removes focus from the window.
-func (w *Window) Blur() { w.do(platform.Window.Blur) }
+func (w *Window) Blur() { w.do(driver.Window.Blur) }
 
 // IsFocused reports whether the window has keyboard focus.
-func (w *Window) IsFocused() bool { return get(w, platform.Window.IsFocused) }
+func (w *Window) IsFocused() bool { return get(w, driver.Window.IsFocused) }
 
 // CornerRadius returns the radius, in DIPs, that the window's corners are
 // rounded to on screen, for content inset from its edges to round its own
@@ -41,23 +41,23 @@ func (w *Window) IsFocused() bool { return get(w, platform.Window.IsFocused) }
 // Linux) or the system does not tell it: a transparent frameless window on
 // Windows 10 rounds its content's corners itself, at its
 // WindowOptions.CornerRadius, as the system keeps them square.
-func (w *Window) CornerRadius() float64 { return get(w, platform.Window.CornerRadius) }
+func (w *Window) CornerRadius() float64 { return get(w, driver.Window.CornerRadius) }
 
 // Minimize minimizes the window.
-func (w *Window) Minimize() { w.do(platform.Window.Minimize) }
+func (w *Window) Minimize() { w.do(driver.Window.Minimize) }
 
 // IsMinimized reports whether the window is minimized.
-func (w *Window) IsMinimized() bool { return get(w, platform.Window.IsMinimized) }
+func (w *Window) IsMinimized() bool { return get(w, driver.Window.IsMinimized) }
 
 // Maximize maximizes the window.
-func (w *Window) Maximize() { w.do(platform.Window.Maximize) }
+func (w *Window) Maximize() { w.do(driver.Window.Maximize) }
 
 // Unmaximize restores a maximized window.
-func (w *Window) Unmaximize() { w.do(platform.Window.Unmaximize) }
+func (w *Window) Unmaximize() { w.do(driver.Window.Unmaximize) }
 
 // ToggleMaximize maximizes the window or restores it if it is maximized.
 func (w *Window) ToggleMaximize() {
-	w.do(func(n platform.Window) {
+	w.do(func(n driver.Window) {
 		if n.IsMaximized() {
 			n.Unmaximize()
 		} else {
@@ -67,30 +67,30 @@ func (w *Window) ToggleMaximize() {
 }
 
 // IsMaximized reports whether the window is maximized.
-func (w *Window) IsMaximized() bool { return get(w, platform.Window.IsMaximized) }
+func (w *Window) IsMaximized() bool { return get(w, driver.Window.IsMaximized) }
 
 // Restore restores a minimized window.
-func (w *Window) Restore() { w.do(platform.Window.Restore) }
+func (w *Window) Restore() { w.do(driver.Window.Restore) }
 
 // SetFullScreen enters or leaves full screen.
 func (w *Window) SetFullScreen(v bool) {
-	w.do(func(n platform.Window) { n.SetFullScreen(v) })
+	w.do(func(n driver.Window) { n.SetFullScreen(v) })
 }
 
 // ToggleFullScreen enters full screen or leaves it.
 func (w *Window) ToggleFullScreen() {
-	w.do(func(n platform.Window) { n.SetFullScreen(!n.IsFullScreen()) })
+	w.do(func(n driver.Window) { n.SetFullScreen(!n.IsFullScreen()) })
 }
 
 // IsFullScreen reports whether the window is in full screen.
-func (w *Window) IsFullScreen() bool { return get(w, platform.Window.IsFullScreen) }
+func (w *Window) IsFullScreen() bool { return get(w, driver.Window.IsFullScreen) }
 
 // Center moves the window to the center of its screen.
-func (w *Window) Center() { w.do(platform.Window.Center) }
+func (w *Window) Center() { w.do(driver.Window.Center) }
 
 // SetTitle sets the native window title.
 func (w *Window) SetTitle(title string) {
-	w.do(func(n platform.Window) {
+	w.do(func(n driver.Window) {
 		w.stateMu.Lock()
 		w.title = title
 		w.stateMu.Unlock()
@@ -119,7 +119,7 @@ func (w *Window) SetRepresentedFile(path string) {
 			path = abs
 		}
 	}
-	w.do(func(n platform.Window) {
+	w.do(func(n driver.Window) {
 		w.stateMu.Lock()
 		w.representedFile = path
 		w.stateMu.Unlock()
@@ -141,7 +141,7 @@ func (w *Window) RepresentedFile() string {
 // changes: a dot in the close button on macOS, and a "*" before the title
 // on Linux and Windows, as Notepad and gedit show it.
 func (w *Window) SetDocumentEdited(edited bool) {
-	w.do(func(n platform.Window) {
+	w.do(func(n driver.Window) {
 		w.stateMu.Lock()
 		changed := w.documentEdited != edited
 		w.documentEdited = edited
@@ -166,7 +166,7 @@ func (w *Window) IsDocumentEdited() bool {
 
 // applyTitle gives the native window its title, marked when the document
 // is edited where the title bar has no other mark. Main thread only.
-func (w *Window) applyTitle(n platform.Window) {
+func (w *Window) applyTitle(n driver.Window) {
 	title := w.title
 	if w.documentEdited && runtime.GOOS != "darwin" {
 		title = "*" + title
@@ -176,28 +176,28 @@ func (w *Window) applyTitle(n platform.Window) {
 
 // SetBounds moves and resizes the window.
 func (w *Window) SetBounds(r Rectangle) {
-	w.do(func(n platform.Window) { n.SetBounds(platform.Rect(r)) })
+	w.do(func(n driver.Window) { n.SetBounds(driver.Rect(r)) })
 }
 
 // Bounds returns the position and size of the window.
 func (w *Window) Bounds() Rectangle {
-	return get(w, func(n platform.Window) Rectangle { return Rectangle(n.Bounds()) })
+	return get(w, func(n driver.Window) Rectangle { return Rectangle(n.Bounds()) })
 }
 
 // SetContentBounds moves and resizes the window so the content area has the
 // given bounds.
 func (w *Window) SetContentBounds(r Rectangle) {
-	w.do(func(n platform.Window) { n.SetContentBounds(platform.Rect(r)) })
+	w.do(func(n driver.Window) { n.SetContentBounds(driver.Rect(r)) })
 }
 
 // ContentBounds returns the bounds of the content area.
 func (w *Window) ContentBounds() Rectangle {
-	return get(w, func(n platform.Window) Rectangle { return Rectangle(n.ContentBounds()) })
+	return get(w, func(n driver.Window) Rectangle { return Rectangle(n.ContentBounds()) })
 }
 
 // SetSize resizes the window.
 func (w *Window) SetSize(width, height int) {
-	w.do(func(n platform.Window) {
+	w.do(func(n driver.Window) {
 		if w.setFlyoutSize(width, height) {
 			return
 		}
@@ -216,7 +216,7 @@ func (w *Window) Size() (width, height int) {
 // SetContentSize resizes the window so the content area has the given size,
 // in the window's DIPs.
 func (w *Window) SetContentSize(width, height int) {
-	w.do(func(n platform.Window) {
+	w.do(func(n driver.Window) {
 		if w.setFlyoutSize(width, height) {
 			return
 		}
@@ -234,7 +234,7 @@ func (w *Window) ContentSize() (width, height int) {
 
 // SetPosition moves the window's top-left corner.
 func (w *Window) SetPosition(x, y int) {
-	w.do(func(n platform.Window) {
+	w.do(func(n driver.Window) {
 		b := n.Bounds()
 		b.X, b.Y = x, y
 		n.SetBounds(b)
@@ -250,7 +250,7 @@ func (w *Window) Position() (x, y int) {
 // SetMinimumSize limits how small the window can be resized; 0 means no
 // limit.
 func (w *Window) SetMinimumSize(width, height int) {
-	w.do(func(n platform.Window) { n.SetMinimumSize(platform.Size{Width: width, Height: height}) })
+	w.do(func(n driver.Window) { n.SetMinimumSize(driver.Size{Width: width, Height: height}) })
 }
 
 // MinSize implements content.WindowHost.
@@ -259,7 +259,7 @@ func (w *Window) MinSize(width, height int) { w.SetMinimumSize(width, height) }
 // SetMaximumSize limits how large the window can be resized; 0 means no
 // limit.
 func (w *Window) SetMaximumSize(width, height int) {
-	w.do(func(n platform.Window) { n.SetMaximumSize(platform.Size{Width: width, Height: height}) })
+	w.do(func(n driver.Window) { n.SetMaximumSize(driver.Size{Width: width, Height: height}) })
 }
 
 // MaxSize implements content.WindowHost.
@@ -268,40 +268,40 @@ func (w *Window) MaxSize(width, height int) { w.SetMaximumSize(width, height) }
 var _ content.WindowHost = (*Window)(nil)
 
 // SetResizable sets whether the user can resize the window.
-func (w *Window) SetResizable(v bool) { w.do(func(n platform.Window) { n.SetResizable(v) }) }
+func (w *Window) SetResizable(v bool) { w.do(func(n driver.Window) { n.SetResizable(v) }) }
 
 // IsResizable reports whether the user can resize the window.
-func (w *Window) IsResizable() bool { return get(w, platform.Window.IsResizable) }
+func (w *Window) IsResizable() bool { return get(w, driver.Window.IsResizable) }
 
 // SetMovable sets whether the user can move the window.
-func (w *Window) SetMovable(v bool) { w.do(func(n platform.Window) { n.SetMovable(v) }) }
+func (w *Window) SetMovable(v bool) { w.do(func(n driver.Window) { n.SetMovable(v) }) }
 
 // IsMovable reports whether the user can move the window.
-func (w *Window) IsMovable() bool { return get(w, platform.Window.IsMovable) }
+func (w *Window) IsMovable() bool { return get(w, driver.Window.IsMovable) }
 
 // SetMinimizable sets whether the window can be minimized.
-func (w *Window) SetMinimizable(v bool) { w.do(func(n platform.Window) { n.SetMinimizable(v) }) }
+func (w *Window) SetMinimizable(v bool) { w.do(func(n driver.Window) { n.SetMinimizable(v) }) }
 
 // IsMinimizable reports whether the window can be minimized.
-func (w *Window) IsMinimizable() bool { return get(w, platform.Window.IsMinimizable) }
+func (w *Window) IsMinimizable() bool { return get(w, driver.Window.IsMinimizable) }
 
 // SetMaximizable sets whether the window can be maximized.
-func (w *Window) SetMaximizable(v bool) { w.do(func(n platform.Window) { n.SetMaximizable(v) }) }
+func (w *Window) SetMaximizable(v bool) { w.do(func(n driver.Window) { n.SetMaximizable(v) }) }
 
 // IsMaximizable reports whether the window can be maximized.
-func (w *Window) IsMaximizable() bool { return get(w, platform.Window.IsMaximizable) }
+func (w *Window) IsMaximizable() bool { return get(w, driver.Window.IsMaximizable) }
 
 // SetClosable sets whether the user can close the window.
-func (w *Window) SetClosable(v bool) { w.do(func(n platform.Window) { n.SetClosable(v) }) }
+func (w *Window) SetClosable(v bool) { w.do(func(n driver.Window) { n.SetClosable(v) }) }
 
 // IsClosable reports whether the user can close the window.
-func (w *Window) IsClosable() bool { return get(w, platform.Window.IsClosable) }
+func (w *Window) IsClosable() bool { return get(w, driver.Window.IsClosable) }
 
 // SetAlwaysOnTop keeps the window above other windows.
-func (w *Window) SetAlwaysOnTop(v bool) { w.do(func(n platform.Window) { n.SetAlwaysOnTop(v) }) }
+func (w *Window) SetAlwaysOnTop(v bool) { w.do(func(n driver.Window) { n.SetAlwaysOnTop(v) }) }
 
 // IsAlwaysOnTop reports whether the window stays above other windows.
-func (w *Window) IsAlwaysOnTop() bool { return get(w, platform.Window.IsAlwaysOnTop) }
+func (w *Window) IsAlwaysOnTop() bool { return get(w, driver.Window.IsAlwaysOnTop) }
 
 // SetBackgroundColor sets the color shown behind the window content, in the
 // syntax of WindowOptions.BackgroundColor.
@@ -310,7 +310,7 @@ func (w *Window) SetBackgroundColor(color string) error {
 	if err != nil {
 		return err
 	}
-	w.do(func(n platform.Window) {
+	w.do(func(n driver.Window) {
 		w.background = &bg
 		n.SetBackgroundColor(*w.backgroundColor())
 	})
@@ -319,30 +319,30 @@ func (w *Window) SetBackgroundColor(color string) error {
 
 // SetOpacity sets the window opacity between 0 and 1.
 func (w *Window) SetOpacity(v float64) {
-	w.do(func(n platform.Window) { n.SetOpacity(min(max(v, 0), 1)) })
+	w.do(func(n driver.Window) { n.SetOpacity(min(max(v, 0), 1)) })
 }
 
 // Opacity returns the window opacity.
-func (w *Window) Opacity() float64 { return get(w, platform.Window.Opacity) }
+func (w *Window) Opacity() float64 { return get(w, driver.Window.Opacity) }
 
 // SetHasShadow sets whether the window has a shadow. On Linux a window
 // keeps the shadow it was created with (DisableShadow).
-func (w *Window) SetHasShadow(v bool) { w.do(func(n platform.Window) { n.SetHasShadow(v) }) }
+func (w *Window) SetHasShadow(v bool) { w.do(func(n driver.Window) { n.SetHasShadow(v) }) }
 
 // HasShadow reports whether the window has a shadow.
-func (w *Window) HasShadow() bool { return get(w, platform.Window.HasShadow) }
+func (w *Window) HasShadow() bool { return get(w, driver.Window.HasShadow) }
 
 // SetIgnoreMouseEvents makes the window transparent to mouse events. It
 // wins over SetInputRegion.
 func (w *Window) SetIgnoreMouseEvents(v bool) {
-	w.do(func(n platform.Window) { n.SetIgnoreMouseEvents(v) })
+	w.do(func(n driver.Window) { n.SetIgnoreMouseEvents(v) })
 }
 
 // IgnoresMouseEvents reports whether the window lets the mouse through, as
 // SetIgnoreMouseEvents or WindowOptions.IgnoreMouseEvents made it. A
 // window with an input region (SetInputRegion) takes the mouse on a part
 // of it, and does not ignore it.
-func (w *Window) IgnoresMouseEvents() bool { return get(w, platform.Window.IgnoresMouseEvents) }
+func (w *Window) IgnoresMouseEvents() bool { return get(w, driver.Window.IgnoresMouseEvents) }
 
 // SetInputRegion limits the part of the window that takes the mouse to
 // rects, in DIPs from the top-left corner of its content: presses, moves
@@ -361,17 +361,17 @@ func (w *Window) IgnoresMouseEvents() bool { return get(w, platform.Window.Ignor
 // the window shows. A button held keeps it as it is, so that a drag that
 // started on an element ends there; the release settles it.
 func (w *Window) SetInputRegion(rects []Rectangle) {
-	var region []platform.Rect
+	var region []driver.Rect
 	if rects != nil {
-		region = make([]platform.Rect, 0, len(rects))
+		region = make([]driver.Rect, 0, len(rects))
 		for _, r := range rects {
 			if r.Width > 0 && r.Height > 0 {
-				region = append(region, platform.Rect(r))
+				region = append(region, driver.Rect(r))
 			}
 		}
 	}
-	w.do(func(n platform.Window) {
-		if n, ok := n.(platform.InputRegionWindow); ok {
+	w.do(func(n driver.Window) {
+		if n, ok := n.(driver.InputRegionWindow); ok {
 			n.SetInputRegion(region)
 		}
 	})
@@ -386,7 +386,7 @@ func (w *Window) SetInputRegion(rects []Rectangle) {
 // looks as any other, but for its NSVisualEffectView material. Apps for
 // the Mac App Store should not call it.
 func (w *Window) SetActiveAppearance(v bool) {
-	w.do(func(n platform.Window) {
+	w.do(func(n driver.Window) {
 		n.SetActiveAppearance(v)
 		w.keepActive = v
 		scheduleActive()
@@ -403,20 +403,20 @@ func (w *Window) SetWindowButtonsTheme(s ThemeSource) {
 	if s == "" {
 		s = ThemeSystem
 	}
-	w.do(func(n platform.Window) { n.SetWindowButtonsTheme(string(s)) })
+	w.do(func(n driver.Window) { n.SetWindowButtonsTheme(string(s)) })
 }
 
 // SetContentProtection keeps the window content out of screenshots and
 // screen recordings.
 func (w *Window) SetContentProtection(v bool) {
-	w.do(func(n platform.Window) { n.SetContentProtection(v) })
+	w.do(func(n driver.Window) { n.SetContentProtection(v) })
 }
 
 // SetVibrancy sets the material behind the window content; VibrancyNone
 // removes it. On Windows, it changes the material of a window created with
 // one, and shows none in other windows. See WindowOptions.Vibrancy.
 func (w *Window) SetVibrancy(v Vibrancy) {
-	w.do(func(n platform.Window) {
+	w.do(func(n driver.Window) {
 		n.SetVibrancy(string(v))
 		if c := w.conn.Load(); c != nil {
 			c.Env.ShowsMaterial = c.Host != nil && c.Host.ShowsMaterial()
@@ -438,7 +438,7 @@ func (w *Window) SetVibrancyTint(color string) error {
 	if err != nil {
 		return err
 	}
-	w.do(func(n platform.Window) {
+	w.do(func(n driver.Window) {
 		w.vibrancyTint = tint
 		n.SetVibrancyTint(w.vibrancyTintColor())
 	})
@@ -483,7 +483,7 @@ func (w *Window) SetProgressBar(p ProgressBar) {
 	if state == ProgressNone && p.Value > 0 {
 		state = ProgressNormal
 	}
-	w.do(func(n platform.Window) { n.SetProgressBar(string(state), value) })
+	w.do(func(n driver.Window) { n.SetProgressBar(string(state), value) })
 }
 
 // FlashFrame draws the user's attention to the window, or stops doing so:
@@ -491,13 +491,13 @@ func (w *Window) SetProgressBar(p ProgressBar) {
 // urgent (Linux), or the Dock icon bounces (macOS, while the app is not
 // active).
 func (w *Window) FlashFrame(flash bool) {
-	w.do(func(n platform.Window) { n.FlashFrame(flash) })
+	w.do(func(n driver.Window) { n.FlashFrame(flash) })
 }
 
 // SetSkipTaskbar hides the window from the taskbar, or shows it there again
 // (Linux, Windows). See WindowOptions.SkipTaskbar.
 func (w *Window) SetSkipTaskbar(v bool) {
-	w.do(func(n platform.Window) { n.SetSkipTaskbar(v) })
+	w.do(func(n driver.Window) { n.SetSkipTaskbar(v) })
 }
 
 // SetVisibleOnAllWorkspaces shows the window on every workspace (macOS
@@ -506,7 +506,7 @@ func (w *Window) SetSkipTaskbar(v bool) {
 // if the app is an accessory (ActivationPolicyAccessory, Dock.Hide): macOS
 // shows no windows of regular apps there.
 func (w *Window) SetVisibleOnAllWorkspaces(v bool) {
-	w.do(func(n platform.Window) { n.SetVisibleOnAllWorkspaces(v) })
+	w.do(func(n driver.Window) { n.SetVisibleOnAllWorkspaces(v) })
 }
 
 // SetIcon sets the icon of the window, shown in its title bar and taskbar
@@ -514,20 +514,20 @@ func (w *Window) SetVisibleOnAllWorkspaces(v bool) {
 // icon. macOS windows show no icon of their own.
 func (w *Window) SetIcon(png []byte) error {
 	var err error
-	w.do(func(n platform.Window) { err = n.SetIcon(png) })
+	w.do(func(n driver.Window) { err = n.SetIcon(png) })
 	return err
 }
 
-func setWindowThumbBar(win any, buttons []platform.ThumbButton, onClick func(int)) error {
+func setWindowThumbBar(win any, buttons []driver.ThumbButton, onClick func(int)) error {
 	w, ok := win.(*Window)
 	if !ok || w == nil {
 		return errDestroyed
 	}
 	var err error
-	w.do(func(n platform.Window) {
-		tb, ok := n.(platform.ThumbBarWindow)
+	w.do(func(n driver.Window) {
+		tb, ok := n.(driver.ThumbBarWindow)
 		if !ok {
-			err = platform.ErrUnsupported
+			err = driver.ErrUnsupported
 			return
 		}
 		if err = tb.SetThumbBar(buttons); err == nil {
@@ -538,12 +538,12 @@ func setWindowThumbBar(win any, buttons []platform.ThumbButton, onClick func(int
 	return err
 }
 
-func windowThumbButtons(win any) []platform.ThumbButton {
+func windowThumbButtons(win any) []driver.ThumbButton {
 	w, ok := win.(*Window)
 	if !ok || w == nil {
 		return nil
 	}
-	return onMainValue(func() []platform.ThumbButton { return slices.Clone(w.thumbButtons) })
+	return onMainValue(func() []driver.ThumbButton { return slices.Clone(w.thumbButtons) })
 }
 
 // SetMenu sets the menu bar of this window (Linux, Windows). On macOS the
@@ -561,12 +561,12 @@ func (w *Window) SetMenu(m *Menu) {
 // the user presses Alt or F10, or shows it for good again (Linux,
 // Windows). See WindowOptions.AutoHideMenuBar.
 func (w *Window) SetAutoHideMenuBar(v bool) {
-	w.do(func(n platform.Window) { n.SetAutoHideMenu(v) })
+	w.do(func(n driver.Window) { n.SetAutoHideMenu(v) })
 }
 
 // NativeHandle returns the native window: NSWindow* on macOS, GtkWindow* on
 // Linux and HWND on Windows.
-func (w *Window) NativeHandle() uintptr { return get(w, platform.Window.Handle) }
+func (w *Window) NativeHandle() uintptr { return get(w, driver.Window.Handle) }
 
 // CapturePage returns a PNG screenshot of the window's rendered native UI.
 func (w *Window) CapturePage() ([]byte, error) {

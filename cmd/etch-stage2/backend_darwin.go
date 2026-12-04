@@ -3,8 +3,8 @@
 package main
 
 import (
-	"github.com/ekesti/etch/internal/darwin"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/darwin"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
-func newNativeBackend() platform.Backend { return darwin.New() }
+func newNativeBackend() driver.Backend { return darwin.New() }

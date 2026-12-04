@@ -3,7 +3,7 @@ package engine
 import (
 	"sync"
 
-	"github.com/ekesti/etch/internal/content"
+	"github.com/ekesti/etch/internal/os/content"
 )
 
 // AsyncPipeline reports whether s decouples UI build/layout onto an

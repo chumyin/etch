@@ -1,8 +1,8 @@
 package etch
 
 import (
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // OnClose is called when the window is about to close. Call
@@ -234,7 +234,7 @@ func (h *windowHandler) LeftFullScreen() {
 }
 func (h *windowHandler) TitleBarChanged() {
 	if c := h.w.conn.Load(); c != nil {
-		var tb platform.TitleBar
+		var tb driver.TitleBar
 		if h.w.hiddenTitleBar && h.w.native != nil {
 			tb = h.w.native.TitleBar()
 		}

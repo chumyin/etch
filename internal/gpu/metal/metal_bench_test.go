@@ -9,7 +9,7 @@ import (
 	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 func buildMetalBenchScene1000() (*scene.Scene, gpu.Resources) {
@@ -200,10 +200,10 @@ func BenchmarkMetalResidencyCycle(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		r.SetResidency(platform.ResidencyTier1A)
-		r.SetResidency(platform.ResidencyTier1B)
-		r.SetResidency(platform.ResidencyHidden)
-		r.SetResidency(platform.ResidencyActive)
+		r.SetResidency(driver.ResidencyTier1A)
+		r.SetResidency(driver.ResidencyTier1B)
+		r.SetResidency(driver.ResidencyHidden)
+		r.SetResidency(driver.ResidencyActive)
 	}
 }
 

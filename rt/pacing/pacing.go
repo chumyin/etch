@@ -6,15 +6,15 @@
 // the previous one presents.
 package pacing
 
-import "github.com/ekesti/etch/internal/platform"
+import "github.com/ekesti/etch/internal/os/driver"
 
 // Uncapped reports whether ETCH_UNCAPPED enabled uncapped frame presentation
 // at process startup.
-var Uncapped = platform.PacingUncapped
+var Uncapped = driver.PacingUncapped
 
 // Setting reports whether v, ETCH_UNCAPPED's value, asks for uncapped frames:
 // 1 (or true, on, yes) enables it; "", 0 (false, off, no) disables it.
 // Unknown values log a warning and keep frames paced.
 func Setting(v string) bool {
-	return platform.ParsePacingSetting(v)
+	return driver.ParsePacingSetting(v)
 }

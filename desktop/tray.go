@@ -4,8 +4,8 @@ import (
 	"sync"
 
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // TrayOptions configures NewTray.
@@ -22,7 +22,7 @@ type TrayOptions struct {
 // Tray is an icon in the menu bar or notification area.
 type Tray struct {
 	mu           sync.Mutex
-	native       platform.Tray
+	native       driver.Tray
 	menu         *etch.Menu
 	onClick      host.Listeners[func()]
 	onRight      host.Listeners[func()]
@@ -83,12 +83,12 @@ func NewTray(opts TrayOptions) (*Tray, error) {
 
 // Anchor returns a flyout anchor referencing t for etch.FlyoutOptions.Tray.
 func (t *Tray) Anchor() *etch.TrayAnchor {
-	return host.MakeTrayAnchor(func() (platform.Tray, bool) {
+	return host.MakeTrayAnchor(func() (driver.Tray, bool) {
 		return t.native, t.native != nil
 	}).(*etch.TrayAnchor)
 }
 
-func (t *Tray) do(fn func(n platform.Tray)) {
+func (t *Tray) do(fn func(n driver.Tray)) {
 	host.OnMain(func() {
 		if t.native != nil {
 			fn(t.native)
@@ -99,22 +99,22 @@ func (t *Tray) do(fn func(n platform.Tray)) {
 // SetIcon replaces the tray icon with a PNG image.
 func (t *Tray) SetIcon(png []byte, template bool) error {
 	var err error
-	t.do(func(n platform.Tray) { err = n.SetImage(png, template) })
+	t.do(func(n driver.Tray) { err = n.SetImage(png, template) })
 	return err
 }
 
 // SetTitle sets the text next to the icon (macOS).
-func (t *Tray) SetTitle(title string) { t.do(func(n platform.Tray) { n.SetTitle(title) }) }
+func (t *Tray) SetTitle(title string) { t.do(func(n driver.Tray) { n.SetTitle(title) }) }
 
 // SetToolTip sets the hover text.
-func (t *Tray) SetToolTip(tip string) { t.do(func(n platform.Tray) { n.SetToolTip(tip) }) }
+func (t *Tray) SetToolTip(tip string) { t.do(func(n driver.Tray) { n.SetToolTip(tip) }) }
 
 // SetMenu sets the menu shown when the icon is clicked; nil removes it.
 func (t *Tray) SetMenu(m *etch.Menu) {
 	t.mu.Lock()
 	t.menu = m
 	t.mu.Unlock()
-	t.do(func(n platform.Tray) { n.SetMenu(host.MenuSnapshot(t.Menu())) })
+	t.do(func(n driver.Tray) { n.SetMenu(host.MenuSnapshot(t.Menu())) })
 }
 
 // Menu returns the menu last assigned via TrayOptions or SetMenu.
@@ -126,7 +126,7 @@ func (t *Tray) Menu() *etch.Menu {
 
 // PopUpMenu shows the tray menu programmatically.
 func (t *Tray) PopUpMenu() {
-	t.do(func(n platform.Tray) { n.PopUpMenu(host.MenuSnapshot(t.Menu())) })
+	t.do(func(n driver.Tray) { n.PopUpMenu(host.MenuSnapshot(t.Menu())) })
 }
 
 // Bounds returns the tray icon's screen rectangle.
@@ -160,7 +160,7 @@ func (t *Tray) OnClick(fn func()) func() {
 }
 
 func (t *Tray) activatable() {
-	t.do(func(n platform.Tray) { n.SetActivatable(t.onClick.Len() > 0) })
+	t.do(func(n driver.Tray) { n.SetActivatable(t.onClick.Len() > 0) })
 }
 
 // OnRightClick is called when the icon is right-clicked.

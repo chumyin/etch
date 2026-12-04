@@ -7,7 +7,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/content"
+	"github.com/ekesti/etch/internal/os/content"
 )
 
 // TextColorSpan overrides the glyph foreground ParamID (or InlineRGBA when Param == 0) over rune range [Start, End).

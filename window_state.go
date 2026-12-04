@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ekesti/etch/internal/appfile"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/appfile"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // Window state is what WindowOptions.StateKey remembers of a window, kept
@@ -123,7 +123,7 @@ func (f stateFile) SaveWindowStates(states map[string]WindowState) error {
 // window would show on a connected display, fitted to that display's
 // work area. Otherwise the window keeps its saved size, as far as the
 // display allows, and is centered.
-func restoreWindowState(key string, p *platform.WindowOptions) {
+func restoreWindowState(key string, p *driver.WindowOptions) {
 	loadWindowStates()
 	st, ok := windowStates.byKey[key]
 	if !ok || st.Width <= 0 || st.Height <= 0 {
@@ -137,13 +137,13 @@ func restoreWindowState(key string, p *platform.WindowOptions) {
 // takes X and Y only for a state without pixels while every display has
 // the same scale: where scales differ, DIPs change with them, and
 // earlier versions' were in the scale of the window's display.
-func restoreWindowStateFrom(st WindowState, p *platform.WindowOptions, b platform.Backend) {
+func restoreWindowStateFrom(st WindowState, p *driver.WindowOptions, b driver.Backend) {
 	r := Rectangle{st.X, st.Y, st.Width, st.Height}
 	p.UseContentSize = false
 	p.Maximized, p.FullScreen = st.Maximized, st.FullScreen
 	p.Width, p.Height = r.Width, r.Height
-	pixels := platform.Rect{X: st.PixelX, Y: st.PixelY, Width: st.PixelWidth, Height: st.PixelHeight}
-	native, inPixels := b.(platform.WindowStateBackend)
+	pixels := driver.Rect{X: st.PixelX, Y: st.PixelY, Width: st.PixelWidth, Height: st.PixelHeight}
+	native, inPixels := b.(driver.WindowStateBackend)
 	if inPixels && native.RestoreWindowState(p, pixels) {
 		return
 	}
@@ -155,7 +155,7 @@ func restoreWindowStateFrom(st WindowState, p *platform.WindowOptions, b platfor
 		// The display may not be the one the state was saved on, or be
 		// smaller now: a window taller than it would have its title bar
 		// under the menu bar, out of reach.
-		f := platform.FitWindow(platform.Rect(r), work, 100, 50)
+		f := driver.FitWindow(driver.Rect(r), work, 100, 50)
 		p.X, p.Y, p.Width, p.Height = f.X, f.Y, f.Width, f.Height
 		p.Center = false
 		return
@@ -169,7 +169,7 @@ func restoreWindowStateFrom(st WindowState, p *platform.WindowOptions, b platfor
 }
 
 // sameScale reports whether all the displays have the same scale.
-func sameScale(displays []platform.Display) bool {
+func sameScale(displays []driver.Display) bool {
 	for _, d := range displays {
 		if d.ScaleFactor != displays[0].ScaleFactor {
 			return false
@@ -181,8 +181,8 @@ func sameScale(displays []platform.Display) bool {
 // displayOf returns the work area of the display with the most of r,
 // among those where enough of r shows to reach it, and whether there is
 // one.
-func displayOf(r Rectangle, displays []platform.Display) (platform.Rect, bool) {
-	var work platform.Rect
+func displayOf(r Rectangle, displays []driver.Display) (driver.Rect, bool) {
+	var work driver.Rect
 	largest := -1
 	for _, d := range displays {
 		a := d.WorkArea
@@ -198,7 +198,7 @@ func displayOf(r Rectangle, displays []platform.Display) (platform.Rect, bool) {
 // initState records the state of a window just created with the options
 // p. A window that starts maximized or full screen has not shown its normal
 // bounds yet, so they are the requested ones.
-func (w *Window) initState(p *platform.WindowOptions) {
+func (w *Window) initState(p *driver.WindowOptions) {
 	if w.stateKey == "" || windowStates.cleared {
 		return
 	}
@@ -212,7 +212,7 @@ func (w *Window) initState(p *platform.WindowOptions) {
 
 // requestedState is the state of a window that the options p ask for,
 // centered on the primary display for Center.
-func requestedState(p *platform.WindowOptions) WindowState {
+func requestedState(p *driver.WindowOptions) WindowState {
 	st := WindowState{X: p.X, Y: p.Y, Width: p.Width, Height: p.Height, Maximized: p.Maximized, FullScreen: p.FullScreen}
 	if p.Center {
 		for _, d := range backend().Screen().Displays() {
@@ -257,14 +257,14 @@ func (w *Window) captureState() {
 // captureWindowState takes the current state from n into st. A maximized,
 // full screen or minimized window keeps st's normal bounds, and so does
 // one whose bounds or pixels the system does not give.
-func captureWindowState(st WindowState, n platform.Window) WindowState {
+func captureWindowState(st WindowState, n driver.Window) WindowState {
 	st.Maximized, st.FullScreen = n.IsMaximized(), n.IsFullScreen()
 	if st.Maximized || st.FullScreen || n.IsMinimized() {
 		return st
 	}
 	b := n.Bounds()
-	var px platform.Rect
-	if w, ok := n.(platform.WindowStateWindow); ok {
+	var px driver.Rect
+	if w, ok := n.(driver.WindowStateWindow); ok {
 		px = w.WindowStateBounds()
 		if px.Width <= 0 || px.Height <= 0 {
 			return st

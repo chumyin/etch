@@ -11,8 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // Build metadata injected via -ldflags -X for packaged executables (Linux) and
@@ -36,7 +36,7 @@ var (
 	}()
 )
 
-var bundleInfo = sync.OnceValues(func() (platform.PackageInfo, bool) { return backend().App().Package() })
+var bundleInfo = sync.OnceValues(func() (driver.PackageInfo, bool) { return backend().App().Package() })
 
 type packageMeta struct {
 	name, version, identifier  string
@@ -58,15 +58,15 @@ func currentPackageMeta() packageMeta {
 	}
 }
 
-func packageInfo() (platform.PackageInfo, bool) {
+func packageInfo() (driver.PackageInfo, bool) {
 	if info, ok := bundleInfo(); ok {
 		return info, true
 	}
 	meta := currentPackageMeta()
 	if meta.identifier != "" {
-		return platform.PackageInfo{Name: meta.name, Version: meta.version, Identifier: meta.identifier}, true
+		return driver.PackageInfo{Name: meta.name, Version: meta.version, Identifier: meta.identifier}, true
 	}
-	return platform.PackageInfo{}, false
+	return driver.PackageInfo{}, false
 }
 
 func handlesScheme(scheme string) bool {

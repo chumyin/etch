@@ -3,8 +3,8 @@ package desktop
 import (
 	"sync"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // NetworkModule reports whether the computer is online.
@@ -61,8 +61,8 @@ func (n *NetworkModule) changed(status NetworkStatus) {
 	}
 }
 
-func networkStatus(s platform.NetworkStatus) NetworkStatus {
+func networkStatus(s driver.NetworkStatus) NetworkStatus {
 	return NetworkStatus{Online: s.Online, Metered: s.Metered}
 }
 
-var _ platform.Network
+var _ driver.Network

@@ -9,8 +9,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/transfer"
 )
 
@@ -96,8 +96,8 @@ func (w *Window) attachContent(ct Content) {
 		},
 		PlaceViews:     w.placeViews,
 		SyncCompositor: w.syncCompositor,
-		PopupMenu: func(m *platform.Menu, x, y float64, chosen func(int)) {
-			pos := &platform.Point{X: int(math.Round(x)), Y: int(math.Round(y))}
+		PopupMenu: func(m *driver.Menu, x, y float64, chosen func(int)) {
+			pos := &driver.Point{X: int(math.Round(x)), Y: int(math.Round(y))}
 			snap := snapshotPopupMenu(m, chosen)
 			// The menu waits for the user in a loop of its own: not in the
 			// event that asked for it, which the surface is handling.
@@ -224,14 +224,14 @@ func (w *Window) Update(fn func()) {
 	})
 }
 
-func (w *Window) envTitleBar() platform.TitleBar {
+func (w *Window) envTitleBar() driver.TitleBar {
 	if !w.hiddenTitleBar || w.native == nil {
-		return platform.TitleBar{}
+		return driver.TitleBar{}
 	}
 	return w.native.TitleBar()
 }
 
-func surfaceRefreshPeriod(s platform.Surface) time.Duration {
+func surfaceRefreshPeriod(s driver.Surface) time.Duration {
 	if s == nil {
 		return 0
 	}
@@ -291,7 +291,7 @@ func (w *Window) contentChanged() {
 	case c.Changed != nil:
 		c.Changed()
 	default:
-		c.Surface.RequestFrame(platform.FrameImmediate)
+		c.Surface.RequestFrame(driver.FrameImmediate)
 	}
 }
 
@@ -325,8 +325,8 @@ func (w *Window) captureContent() ([]byte, error) {
 // SurfaceEvent passes the surface's events to the Content, noting while it
 // draws a frame (framing). Files the Content does not take go to
 // OnFileDrop, when it has listeners.
-func (h *windowHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
-	if ev.Kind == platform.SurfaceFrame {
+func (h *windowHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
+	if ev.Kind == driver.SurfaceFrame {
 		framing := h.w.framing
 		h.w.framing = true
 		outcome := h.dispatchSurfaceEvent(ev)
@@ -342,42 +342,42 @@ func (h *windowHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOut
 	return h.dispatchSurfaceEvent(ev)
 }
 
-func (h *windowHandler) dispatchSurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
+func (h *windowHandler) dispatchSurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 	resolveDataDrag(ev.Drag)
 	c := h.w.conn.Load()
 	if c == nil || c.Event == nil {
-		return platform.OutcomeIgnored
+		return driver.OutcomeIgnored
 	}
 	switch ev.Kind {
-	case platform.SurfaceShown:
+	case driver.SurfaceShown:
 		if c.Env.Occluded {
 			c.Env.Occluded = false
 			if c.EnvChanged != nil {
 				c.EnvChanged(c.Env, content.EnvOccluded)
 			}
 		}
-	case platform.SurfaceHidden:
+	case driver.SurfaceHidden:
 		if !c.Env.Occluded {
 			c.Env.Occluded = true
 			if c.EnvChanged != nil {
 				c.EnvChanged(c.Env, content.EnvOccluded)
 			}
 		}
-	case platform.AccessibilityOn:
+	case driver.AccessibilityOn:
 		if !c.Env.AccessibilityOn {
 			c.Env.AccessibilityOn = true
 			if c.EnvChanged != nil {
 				c.EnvChanged(c.Env, content.EnvAccessibility)
 			}
 		}
-	case platform.AccessibilityOff:
+	case driver.AccessibilityOff:
 		if c.Env.AccessibilityOn {
 			c.Env.AccessibilityOn = false
 			if c.EnvChanged != nil {
 				c.EnvChanged(c.Env, content.EnvAccessibility)
 			}
 		}
-	case platform.SurfaceResize:
+	case driver.SurfaceResize:
 		h.w.syncSurfaceEnv()
 	}
 	if out := c.Event(ev); out.Consumed() {
@@ -385,24 +385,24 @@ func (h *windowHandler) dispatchSurfaceEvent(ev platform.SurfaceEvent) platform.
 	}
 	if d := ev.Drag; d != nil {
 		switch ev.Kind {
-		case platform.DataDragLeave:
-			c.Event(platform.SurfaceEvent{Kind: platform.FileDragLeave})
-		case platform.DataDragOver, platform.DataDrop:
+		case driver.DataDragLeave:
+			c.Event(driver.SurfaceEvent{Kind: driver.FileDragLeave})
+		case driver.DataDragOver, driver.DataDrop:
 			if d.HasFiles || slices.Contains(d.Offer.Formats, transfer.FileList) {
 				d.Operation = transfer.Negotiate(d.Offer.Operations, transfer.Copy, d.Offer.Suggested)
 				if d.Operation == transfer.None {
-					return platform.OutcomeIgnored
+					return driver.OutcomeIgnored
 				}
-				fileEvent := platform.SurfaceEvent{Kind: platform.FileDragOver, X: ev.X, Y: ev.Y}
-				if ev.Kind == platform.DataDrop {
-					fileEvent.Kind = platform.FileDrop
+				fileEvent := driver.SurfaceEvent{Kind: driver.FileDragOver, X: ev.X, Y: ev.Y}
+				if ev.Kind == driver.DataDrop {
+					fileEvent.Kind = driver.FileDrop
 					paths := ev.Files
 					if len(paths) == 0 {
 						paths, _ = d.Data.Files()
 					}
 					if len(paths) == 0 {
 						d.Operation = transfer.None
-						return platform.OutcomeIgnored
+						return driver.OutcomeIgnored
 					}
 					fileEvent.Files = paths
 				}
@@ -415,25 +415,25 @@ func (h *windowHandler) dispatchSurfaceEvent(ev platform.SurfaceEvent) platform.
 		d.Operation = transfer.None
 	}
 	switch ev.Kind {
-	case platform.FileDragOver:
+	case driver.FileDragOver:
 		if h.w.onFileDrop.len() > 0 {
-			return platform.OutcomeHandled
+			return driver.OutcomeHandled
 		}
-		return platform.OutcomeIgnored
-	case platform.FileDrop:
+		return driver.OutcomeIgnored
+	case driver.FileDrop:
 		if h.w.onFileDrop.len() == 0 {
-			return platform.OutcomeIgnored
+			return driver.OutcomeIgnored
 		}
 		fire1(&h.w.onFileDrop, &FileDropEvent{Paths: ev.Files, X: int(ev.X), Y: int(ev.Y)})
-		return platform.OutcomeHandled
+		return driver.OutcomeHandled
 	}
-	return platform.OutcomeIgnored
+	return driver.OutcomeIgnored
 }
 
 // contentCommand performs an edit command (an Edit menu role: "copy",
 // "paste", …) in the window's native UI. Main thread only.
 func (w *Window) contentCommand(cmd string) {
-	(&windowHandler{w}).SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceCommand, Text: cmd})
+	(&windowHandler{w}).SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceCommand, Text: cmd})
 }
 
 // detachContent tells the Content its window closed. Main thread only.
@@ -512,22 +512,22 @@ func contentThemeChanged() {
 
 // placeViews positions and clips embedded native/plugin views inside the
 // window's surface. Main thread only.
-func (w *Window) placeViews(views []platform.ViewPlacement) {
+func (w *Window) placeViews(views []driver.ViewPlacement) {
 	if w.native == nil {
 		return
 	}
-	if s, ok := w.native.Surface().(platform.ViewSurface); ok {
+	if s, ok := w.native.Surface().(driver.ViewSurface); ok {
 		s.PlaceViews(views)
 	}
 }
 
 // syncCompositor submits promoted OS compositor layers to the window's surface
 // when it implements platform.CompositorHost. Main thread only.
-func (w *Window) syncCompositor(layers []platform.CompositorLayer) bool {
+func (w *Window) syncCompositor(layers []driver.CompositorLayer) bool {
 	if w.native == nil {
 		return false
 	}
-	if s, ok := w.native.Surface().(platform.CompositorHost); ok {
+	if s, ok := w.native.Surface().(driver.CompositorHost); ok {
 		return s.SyncCompositor(layers)
 	}
 	return false

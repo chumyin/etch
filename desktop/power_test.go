@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/testwait"
+	"github.com/ekesti/etch/internal/os/host"
+	"github.com/ekesti/etch/internal/testutil"
 )
 
 func TestPower(t *testing.T) {
@@ -22,7 +22,7 @@ func TestPower(t *testing.T) {
 			off()
 		}
 	}()
-	testwait.Until(t, "the backend asked to watch power events", func() bool { return host.OnMainValue(func() bool { return fb.Watching }) })
+	testutil.Until(t, "the backend asked to watch power events", func() bool { return host.OnMainValue(func() bool { return fb.Watching }) })
 	host.OnMain(func() {
 		for _, e := range []string{"suspend", "resume", "lock-screen", "unlock-screen", "unknown"} {
 			fb.EmitPower(e)

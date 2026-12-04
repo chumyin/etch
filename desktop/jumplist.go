@@ -5,8 +5,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // JumpListController controls the app's jump list on Windows.
@@ -68,10 +68,10 @@ func (j *JumpListController) Tasks() []JumpListTask {
 	return tasks
 }
 
-func (j *JumpListController) snapshot() platform.JumpList {
-	var list platform.JumpList
+func (j *JumpListController) snapshot() driver.JumpList {
+	var list driver.JumpList
 	for _, t := range j.tasks {
-		list.Tasks = append(list.Tasks, platform.JumpListTask{
+		list.Tasks = append(list.Tasks, driver.JumpListTask{
 			Title:       t.Title,
 			Description: t.Description,
 			Path:        t.Path,

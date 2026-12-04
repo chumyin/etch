@@ -4,7 +4,7 @@ package vulkan
 
 import (
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // applyResidency performs explicit 3-tier Vulkan device-memory management across
@@ -13,7 +13,7 @@ import (
 // memory that may still be referenced by submitted command buffers.
 func applyResidency(
 	d *Device,
-	tier platform.ResidencyTier,
+	tier driver.ResidencyTier,
 	curFrame uint64,
 	store *vkUploadStore,
 	atlasSync *gpu.AtlasSync,
@@ -21,10 +21,10 @@ func applyResidency(
 ) uint64 {
 	var releasedBytes uint64
 	switch tier {
-	case platform.ResidencyActive:
+	case driver.ResidencyActive:
 		return 0
 
-	case platform.ResidencyTier1A:
+	case driver.ResidencyTier1A:
 		// Trim oversized staging ring buffers above 256 KiB via explicit vkFreeMemory.
 		waited := false
 		for i := range store.stageBuf {
@@ -39,7 +39,7 @@ func applyResidency(
 		}
 		return releasedBytes
 
-	case platform.ResidencyTier1B:
+	case driver.ResidencyTier1B:
 		// Free cold (> 60 frames) cached image textures & oversized staging buffers.
 		waited := false
 		for i := range store.stageBuf {
@@ -67,7 +67,7 @@ func applyResidency(
 		}
 		return releasedBytes
 
-	case platform.ResidencyHidden, platform.ResidencyLowMemory:
+	case driver.ResidencyHidden, driver.ResidencyLowMemory:
 		// Surface hidden or low memory: wait for GPU idle lazily only if freeing resources,
 		// then free staging rings, deferred resources, cold images, and on LowMemory all
 		// cached image textures & reset atlases.
@@ -95,7 +95,7 @@ func applyResidency(
 			if img == nil || img.img == 0 {
 				continue
 			}
-			if tier == platform.ResidencyLowMemory || (curFrame >= img.lastUsed && curFrame-img.lastUsed >= 15) {
+			if tier == driver.ResidencyLowMemory || (curFrame >= img.lastUsed && curFrame-img.lastUsed >= 15) {
 				if !waited && waitIdle != nil {
 					waitIdle()
 					waited = true
@@ -107,7 +107,7 @@ func applyResidency(
 				delete(store.images, idKey)
 			}
 		}
-		if tier == platform.ResidencyLowMemory {
+		if tier == driver.ResidencyLowMemory {
 			for k := range store.atlasPages {
 				for p := range store.atlasPages[k] {
 					ap := &store.atlasPages[k][p]

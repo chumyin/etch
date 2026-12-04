@@ -8,7 +8,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // Renderer is the deterministic CPU golden reference backend implementing
@@ -40,7 +40,7 @@ type transientRT struct {
 }
 
 type Renderer struct {
-	host   platform.RenderHost
+	host   driver.RenderHost
 	width  int
 	height int
 	scale  float32
@@ -48,10 +48,10 @@ type Renderer struct {
 	buf              []byte // premultiplied RGBA8 (width * height * 4)
 	presentBuf       []byte // premultiplied BGRA8 for RenderHost presentation
 	target           renderTarget
-	blurSrc          []byte                         // packed RGBA8 snapshot for backdrop blur
+	blurSrc          []byte                           // packed RGBA8 snapshot for backdrop blur
 	blurMips         [gpu.MaxProgressiveLevels][]byte // pooled Dual-Kawase blur pyramid buffers
-	blurProgTmp      []byte                         // pooled scratch for progressive mip tent filter
-	blurFullTmp      []byte    // pooled scratch for full-res element blur upsample
+	blurProgTmp      []byte                           // pooled scratch for progressive mip tent filter
+	blurFullTmp      []byte                           // pooled scratch for full-res element blur upsample
 	rtPool           []transientRT
 	passRTIdx        []int
 	passDirtyScratch [1]image.Rectangle
@@ -61,7 +61,7 @@ type Renderer struct {
 	dirtyRects    []image.Rectangle
 	damageUnion   image.Rectangle
 
-	residency      platform.ResidencyTier
+	residency      driver.ResidencyTier
 	firstPresented bool
 	hasRendered    bool
 	presentValid   bool
@@ -76,7 +76,7 @@ func NewRenderer(width, height int, scale float32) *Renderer {
 }
 
 // NewHostRenderer creates a CPU software Renderer bound to host for Present().
-func NewHostRenderer(host platform.RenderHost) *Renderer {
+func NewHostRenderer(host driver.RenderHost) *Renderer {
 	r := &Renderer{host: host}
 	if host != nil {
 		dw, dh, ds := host.Size()
@@ -166,12 +166,12 @@ func (r *Renderer) releaseBlurAndPassScratch() {
 }
 
 // SetResidency trims transient blur/present scratch according to residency tier.
-func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
+func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 	r.residency = tier
 	switch tier {
-	case platform.ResidencyTier1A, platform.ResidencyTier1B:
+	case driver.ResidencyTier1A, driver.ResidencyTier1B:
 		r.releaseBlurAndPassScratch()
-	case platform.ResidencyHidden, platform.ResidencyLowMemory:
+	case driver.ResidencyHidden, driver.ResidencyLowMemory:
 		r.releaseBlurAndPassScratch()
 		r.presentBuf = nil
 		r.presentValid = false

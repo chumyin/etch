@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/host"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // NewTray tells the icon what it was made with: its image, title, tool

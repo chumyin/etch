@@ -2,6 +2,6 @@
 
 package desktop
 
-import "github.com/ekesti/etch/internal/darwin"
+import "github.com/ekesti/etch/internal/os/darwin"
 
 func enableNotificationSenders() { darwin.EnableNotificationSenders() }

@@ -11,7 +11,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // Render encodes atlas sync, structured buffer uploads, B5 backdrop blur,
@@ -116,9 +116,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		r.waitedFrame = true
 	}
 
-	if r.residency != platform.ResidencyActive {
+	if r.residency != driver.ResidencyActive {
 		r.reclaimOfferedResourcesLocked()
-		r.residency = platform.ResidencyActive
+		r.residency = driver.ResidencyActive
 		r.purgeableAmt = r.offeredAtlasBytes()
 	}
 	if r.targetRTV == 0 {

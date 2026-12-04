@@ -14,7 +14,7 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 func buildParityScene(w, h int) (*scene.Scene, gpu.Resources) {
@@ -77,7 +77,7 @@ func buildParityScene(w, h int) (*scene.Scene, gpu.Resources) {
 	subLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     0,
 		Transform:  scene.IdentityTransform(),
-		ClipBounds: platform.RectF{X: 8, Y: 8, W: float64(w - 16), H: float64(h - 16)},
+		ClipBounds: driver.RectF{X: 8, Y: 8, W: float64(w - 16), H: float64(h - 16)},
 		ClipRadii:  [4]float32{8, 8, 8, 8},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRounded,
@@ -202,7 +202,7 @@ func TestVulkanBackdropBlurB5AndStencilClip(t *testing.T) {
 	rotLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     0,
 		Transform:  scene.Transform2D{0.96, 0.28, -0.28, 0.96, 20, 4},
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 36, H: 36},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 36, H: 36},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRect, // triggers ClipStencil
 	})
@@ -321,11 +321,11 @@ func TestVulkanResidencyAndResizeRecovery(t *testing.T) {
 	golden := make([]byte, w*h*4)
 	vk.Readback(golden)
 
-	vk.SetResidency(platform.ResidencyTier1A)
-	vk.SetResidency(platform.ResidencyTier1B)
-	vk.SetResidency(platform.ResidencyHidden)
-	vk.SetResidency(platform.ResidencyLowMemory)
-	vk.SetResidency(platform.ResidencyActive)
+	vk.SetResidency(driver.ResidencyTier1A)
+	vk.SetResidency(driver.ResidencyTier1B)
+	vk.SetResidency(driver.ResidencyHidden)
+	vk.SetResidency(driver.ResidencyLowMemory)
+	vk.SetResidency(driver.ResidencyActive)
 
 	planRecover := *plan
 	planRecover.FullDamage = true
@@ -470,7 +470,7 @@ func TestVulkanStagingGrowthDescReuseAndLazyStencil(t *testing.T) {
 	rotLayer, _ := scStencil.Layers().Alloc(scene.LayerDesc{
 		Parent:     0,
 		Transform:  scene.Transform2D{0.98, 0.20, -0.20, 0.98, 12, 6},
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 40, H: 40},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 40, H: 40},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRect,
 	})
@@ -607,7 +607,7 @@ func TestVulkanPoolGrowthImageSuballocEvictionAndStencilWrap(t *testing.T) {
 		l, _ := sc2.Layers().Alloc(scene.LayerDesc{
 			Parent:     0,
 			Transform:  scene.Transform2D{0.99, 0.1, -0.1, 0.99, float32(i % 16), float32(i % 16)},
-			ClipBounds: platform.RectF{X: 0, Y: 0, W: 16, H: 16},
+			ClipBounds: driver.RectF{X: 0, Y: 0, W: 16, H: 16},
 			Opacity:    1,
 			Flags:      scene.LayerVisible | scene.LayerClipRect,
 		})
@@ -722,7 +722,7 @@ func TestVulkanClipChainAndBackdropCompositeClip(t *testing.T) {
 		Flags:      scene.LayerVisible | scene.LayerClipRounded,
 		Opacity:    1,
 		Transform:  scene.TranslateTransform(10, 10),
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 76, H: 76},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 76, H: 76},
 		ClipRadii:  [4]float32{20, 20, 20, 20},
 	})
 	// Inner 45-degree rotated rectangular clip centered near (48, 48) -> creates ClipNodeGPU chain.
@@ -733,7 +733,7 @@ func TestVulkanClipChainAndBackdropCompositeClip(t *testing.T) {
 		Flags:      scene.LayerVisible | scene.LayerClipRect,
 		Opacity:    1,
 		Transform:  scene.Transform2D{c, s, -s, c, 38, 0},
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 44, H: 44},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 44, H: 44},
 	})
 
 	pTint, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.1, 0.9, 0.4, 0.6}})
@@ -1156,7 +1156,7 @@ func TestVulkanBufferAgeAndZeroDamageDirtyFlush(t *testing.T) {
 		Flags:      scene.LayerVisible | scene.LayerClipRect,
 		Opacity:    1,
 		Transform:  scene.IdentityTransform(),
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 64, H: 64},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 64, H: 64},
 	})
 
 	cRect := sc.AllocChunk(0, 0, []scene.Primitive{
@@ -1309,7 +1309,7 @@ func buildClipA8ParityScene(w, h int) (*scene.Scene, gpu.Resources, scene.LayerI
 	})
 	singleA8, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Transform:    scene.IdentityTransform(),
-		ClipBounds:   platform.RectF{X: 8, Y: 8, W: 24, H: 24},
+		ClipBounds:   driver.RectF{X: 8, Y: 8, W: 24, H: 24},
 		ClipMaskSlot: uint16(slot.Page),
 		Opacity:      1,
 		Flags:        scene.LayerVisible | scene.LayerClipA8Mask,
@@ -1319,7 +1319,7 @@ func buildClipA8ParityScene(w, h int) (*scene.Scene, gpu.Resources, scene.LayerI
 	cx, cy := float32(48), float32(20)
 	rotParent, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Transform:  scene.Transform2D{c, s, -s, c, cx - c*cx + s*cy, cy - s*cx - c*cy},
-		ClipBounds: platform.RectF{X: 36, Y: 8, W: 24, H: 24},
+		ClipBounds: driver.RectF{X: 36, Y: 8, W: 24, H: 24},
 		ClipRadii:  [4]float32{4, 4, 4, 4},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRounded,
@@ -1327,14 +1327,14 @@ func buildClipA8ParityScene(w, h int) (*scene.Scene, gpu.Resources, scene.LayerI
 	chainA8, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:       rotParent,
 		Transform:    scene.IdentityTransform(),
-		ClipBounds:   platform.RectF{X: 40, Y: 12, W: 16, H: 16},
+		ClipBounds:   driver.RectF{X: 40, Y: 12, W: 16, H: 16},
 		ClipMaskSlot: uint16(slot.Page),
 		Opacity:      1,
 		Flags:        scene.LayerVisible | scene.LayerClipA8Mask,
 	})
 	blurA8, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Transform:    scene.IdentityTransform(),
-		ClipBounds:   platform.RectF{X: 8, Y: 36, W: 24, H: 20},
+		ClipBounds:   driver.RectF{X: 8, Y: 36, W: 24, H: 20},
 		ClipMaskSlot: uint16(slot.Page),
 		Opacity:      1,
 		Flags:        scene.LayerVisible | scene.LayerClipA8Mask,

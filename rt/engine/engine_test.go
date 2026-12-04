@@ -12,9 +12,9 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
@@ -71,7 +71,7 @@ func TestSurfaceScopedDirtyAndPacingLifecycle(t *testing.T) {
 	// Cold start build + frame 1 -> FrameImmediate.
 	h.Advance(50 * time.Millisecond)
 	h.Surface.MarkDirty(content.DirtyTree)
-	if got := h.LastUrgency(); got != platform.FrameImmediate {
+	if got := h.LastUrgency(); got != driver.FrameImmediate {
 		t.Fatalf("cold wake urgency = %v, want FrameImmediate", got)
 	}
 	if !h.StepFrame(0) {
@@ -84,7 +84,7 @@ func TestSurfaceScopedDirtyAndPacingLifecycle(t *testing.T) {
 	// Parameter-only change on continuous frame 2 -> FramePaced, skips OnBuild.
 	useSecond = true
 	h.Surface.MarkDirty(content.DirtyParam)
-	if got := h.LastUrgency(); got != platform.FramePaced {
+	if got := h.LastUrgency(); got != driver.FramePaced {
 		t.Fatalf("continuous frame #2 urgency = %v, want FramePaced", got)
 	}
 	if !h.StepFrame(time.Second / 120) {
@@ -141,27 +141,27 @@ func TestSurfaceResidencyAndRuntimeMemoryWarningFanout(t *testing.T) {
 
 	// Advance past Tier1A (2.5s) and Tier1B (20s).
 	h1.Advance(3 * time.Second)
-	if got := h1.Surface.Residency().Tier(); got != platform.ResidencyTier1A {
+	if got := h1.Surface.Residency().Tier(); got != driver.ResidencyTier1A {
 		t.Fatalf("at 3s tier = %v, want Tier1A", got)
 	}
 	h1.Advance(20 * time.Second)
-	if got := h1.Surface.Residency().Tier(); got != platform.ResidencyTier1B {
+	if got := h1.Surface.Residency().Tier(); got != driver.ResidencyTier1B {
 		t.Fatalf("at 23s tier = %v, want Tier1B", got)
 	}
 
 	// Hidden event + grace period -> ResidencyHidden.
-	h1.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
+	h1.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
 	h1.Advance(600 * time.Millisecond)
-	if got := h1.Surface.Residency().Tier(); got != platform.ResidencyHidden {
+	if got := h1.Surface.Residency().Tier(); got != driver.ResidencyHidden {
 		t.Fatalf("hidden tier = %v, want ResidencyHidden", got)
 	}
 
 	// Runtime.MemoryWarning fans out to every live Surface.
 	rt.MemoryWarning()
-	if got := h1.Surface.Residency().Tier(); got != platform.ResidencyLowMemory {
+	if got := h1.Surface.Residency().Tier(); got != driver.ResidencyLowMemory {
 		t.Fatalf("h1 tier after MemoryWarning = %v, want LowMemory", got)
 	}
-	if got := h2.Surface.Residency().Tier(); got != platform.ResidencyLowMemory {
+	if got := h2.Surface.Residency().Tier(); got != driver.ResidencyLowMemory {
 		t.Fatalf("h2 tier after MemoryWarning = %v, want LowMemory", got)
 	}
 }
@@ -428,7 +428,7 @@ func TestSurfaceSkippedFramePreservesDirtyAndSurfaceRenew(t *testing.T) {
 	}
 
 	// SurfaceRenew recreates renderer via factory.
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceRenew})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceRenew})
 	if renews.Load() != 1 {
 		t.Fatalf("renews = %d, want 1", renews.Load())
 	}
@@ -505,12 +505,12 @@ func TestSurfaceResidencyTimerZeroAllocAndDetach(t *testing.T) {
 	}
 	surf.AttachContent(conn)
 	surf.MarkDirty(content.DirtyTree)
-	conn.Event(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Timestamp: 10 * time.Millisecond})
+	conn.Event(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Timestamp: 10 * time.Millisecond})
 
 	// Driving steady frames with real residency timer active must remain 0 allocs/op.
 	allocs := testing.AllocsPerRun(50, func() {
 		surf.MarkDirty(content.DirtyParam)
-		conn.Event(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Timestamp: 26 * time.Millisecond})
+		conn.Event(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Timestamp: 26 * time.Millisecond})
 	})
 	if allocs > 0 {
 		t.Fatalf("steady frame with active residency timer allocated %v allocs/op, want 0", allocs)
@@ -876,7 +876,7 @@ func TestProbeMemoryAndPhaseSplitTelemetry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewHarness(off): %v", err)
 	}
-	hOff.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 12, Y: 12})
+	hOff.SendEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: 12, Y: 12})
 	hOff.Surface.MarkDirty(content.DirtyTree)
 	hOff.StepFrame(0)
 	hOff.Close()
@@ -894,11 +894,11 @@ func TestProbeMemoryAndPhaseSplitTelemetry(t *testing.T) {
 		Backend:  "software",
 		Renderer: software.NewRenderer(128, 128, 1),
 		Callbacks: engine.Callbacks{
-			OnEvent: func(s *engine.Surface, ev platform.SurfaceEvent) platform.EventOutcome {
-				if ev.Kind == platform.PointerMove {
-					return platform.OutcomeHandled
+			OnEvent: func(s *engine.Surface, ev driver.SurfaceEvent) driver.EventOutcome {
+				if ev.Kind == driver.PointerMove {
+					return driver.OutcomeHandled
 				}
-				return platform.OutcomeIgnored
+				return driver.OutcomeIgnored
 			},
 			OnBuild: func(s *engine.Surface, dirty content.DirtyScope) {
 				builds++
@@ -933,7 +933,7 @@ func TestProbeMemoryAndPhaseSplitTelemetry(t *testing.T) {
 		t.Fatal("AllocHandle failed")
 	}
 
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 24, Y: 24})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: 24, Y: 24})
 	h.Surface.MarkDirty(content.DirtyTree)
 	h.StepFrame(8 * time.Millisecond)
 
@@ -1051,13 +1051,13 @@ func TestProbeIncrementAJankInputMemorySpansAndIsolation(t *testing.T) {
 					Parent:     0,
 					Flags:      scene.LayerVisible | scene.LayerClipRect,
 					Opacity:    1,
-					ClipBounds: platform.RectF{X: 0, Y: 0, W: 140, H: 100},
+					ClipBounds: driver.RectF{X: 0, Y: 0, W: 140, H: 100},
 				})
 				lRounded, _ := sc.Layers().Alloc(scene.LayerDesc{
 					Parent:     lScissor,
 					Flags:      scene.LayerVisible | scene.LayerClipRounded,
 					Opacity:    1,
-					ClipBounds: platform.RectF{X: 10, Y: 10, W: 80, H: 60},
+					ClipBounds: driver.RectF{X: 10, Y: 10, W: 80, H: 60},
 					ClipRadii:  [4]float32{8, 8, 8, 8},
 				})
 				sc.AllocChunk(lScissor, 0, []scene.Primitive{
@@ -1073,7 +1073,7 @@ func TestProbeIncrementAJankInputMemorySpansAndIsolation(t *testing.T) {
 					NodeID: 101,
 					Layer:  lRounded,
 					Look:   look,
-					Bounds: platform.RectF{X: 10, Y: 10, W: 80, H: 60},
+					Bounds: driver.RectF{X: 10, Y: 10, W: 80, H: 60},
 					Flags:  hit.FlagHoverable | hit.FlagPressable,
 					ZOrder: 5,
 				})
@@ -1095,7 +1095,7 @@ func TestProbeIncrementAJankInputMemorySpansAndIsolation(t *testing.T) {
 	// Enable full mask live + cold-resume after SurfaceResize must NOT pollute jankRing.
 	rec.SetMask(probe.MaskAll)
 	rec.SetJankBudget(1 * time.Nanosecond)
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceResize})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceResize})
 	h.StepFrame(8 * time.Millisecond)
 	recs := rec.Recent(nil)
 	if len(recs) == 0 || recs[len(recs)-1].Flags&probe.FrameFlagColdResume == 0 {
@@ -1147,7 +1147,7 @@ func TestProbeIncrementAJankInputMemorySpansAndIsolation(t *testing.T) {
 
 	// Verify MaskInput zero-alloc pointer/hit-test capture + Reset.
 	allocs := testing.AllocsPerRun(50, func() {
-		h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 30, Y: 30})
+		h.SendEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: 30, Y: 30})
 	})
 	if allocs > 0 {
 		t.Fatalf("MaskInput pointer dispatch allocated %v allocs/op, want 0", allocs)
@@ -1264,9 +1264,9 @@ func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 					Flags:              scene.LayerVisible | scene.LayerPromoted,
 					Opacity:            1,
 					Transform:          scene.IdentityTransform(),
-					CompositorKind:     platform.CompositorVibrancy,
+					CompositorKind:     driver.CompositorVibrancy,
 					CompositorMaterial: 1,
-					CompositorBounds:   platform.RectF{X: 10, Y: 10, W: 80, H: 60},
+					CompositorBounds:   driver.RectF{X: 10, Y: 10, W: 80, H: 60},
 				})
 				sc.AllocChunk(promo, 0, []scene.Primitive{
 					scene.InlineRectPrimitive(promo, 10, 10, 80, 60, [4]float32{}, 0, scene.PackRGBA8(40, 80, 120, 255)),
@@ -1279,7 +1279,7 @@ func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 	}
 	defer h.Close()
 
-	h.SetSyncCompositor(func(layers []platform.CompositorLayer) bool {
+	h.SetSyncCompositor(func(layers []driver.CompositorLayer) bool {
 		syncCalls += len(layers)
 		return false
 	})
@@ -1304,19 +1304,19 @@ func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 	}
 
 	// Simulate content.go dispatchSurfaceEvent: EnvChanged(EnvOccluded:false) followed by SurfaceShown.
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
 	h.Advance(6 * time.Second)
-	if h.Surface.ResidencyTier() != platform.ResidencyHidden {
+	if h.Surface.ResidencyTier() != driver.ResidencyHidden {
 		t.Fatalf("expected ResidencyHidden, got %v", h.Surface.ResidencyTier())
 	}
 	h.PushEnv(content.EnvOccluded, func(e *geom.Env) {
 		e.Occluded = false
 	})
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceShown})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
 	h.StepFrame(8 * time.Millisecond)
 	recs = h.Runtime.Probe.Recent(nil)
 	last := recs[len(recs)-1]
-	if h.Surface.ResidencyTier() != platform.ResidencyActive {
+	if h.Surface.ResidencyTier() != driver.ResidencyActive {
 		t.Fatalf("expected ResidencyActive after SurfaceShown, got %v", h.Surface.ResidencyTier())
 	}
 	if last.Flags&probe.FrameFlagColdResume == 0 || !last.FullDamage {
@@ -1335,15 +1335,15 @@ func TestSurfaceEventClockIsolatedFromFutureTargetPresent(t *testing.T) {
 	h.Surface.MarkDirty(content.DirtyTree)
 
 	// Dispatch a SurfaceFrame with TargetPresent 16ms ahead of wall clock.
-	h.SendEvent(platform.SurfaceEvent{
-		Kind:          platform.SurfaceFrame,
+	h.SendEvent(driver.SurfaceEvent{
+		Kind:          driver.SurfaceFrame,
 		Timestamp:     100 * time.Millisecond,
 		TargetPresent: 116 * time.Millisecond,
 		RefreshPeriod: 16 * time.Millisecond,
 	})
 	// Subsequent input at 103ms must record 103ms, NOT clamped forward to 116ms.
-	h.SendEvent(platform.SurfaceEvent{
-		Kind:      platform.PointerMove,
+	h.SendEvent(driver.SurfaceEvent{
+		Kind:      driver.PointerMove,
 		Timestamp: 103 * time.Millisecond,
 		X:         10,
 		Y:         10,
@@ -1355,7 +1355,7 @@ func TestSurfaceEventClockIsolatedFromFutureTargetPresent(t *testing.T) {
 }
 
 func TestSurfaceHoverLeaveReachesL2AndPendingSettleDrains(t *testing.T) {
-	var events []platform.SurfaceEvent
+	var events []driver.SurfaceEvent
 	var immediateSettled bool
 	var h *enginetest.Harness
 	var err error
@@ -1366,18 +1366,18 @@ func TestSurfaceHoverLeaveReachesL2AndPendingSettleDrains(t *testing.T) {
 				s.Hit().Reset()
 				s.Hit().Add(hit.Region{
 					NodeID:     1,
-					Bounds:     platform.RectF{X: 10, Y: 10, W: 80, H: 40},
+					Bounds:     driver.RectF{X: 10, Y: 10, W: 80, H: 40},
 					Flags:      hit.FlagHoverable | hit.FlagOpaque,
 					HasHandler: true,
 				})
 				// Immediate-settle spring queues OnSettle into motion pending list.
 				s.Motion().AddSpring(motion.SpringSnappy, 50, 50, func() { immediateSettled = true })
 			},
-			OnEvent: func(s *engine.Surface, ev platform.SurfaceEvent) platform.EventOutcome {
-				if ev.Kind == platform.PointerMove || ev.Kind == platform.PointerLeave {
+			OnEvent: func(s *engine.Surface, ev driver.SurfaceEvent) driver.EventOutcome {
+				if ev.Kind == driver.PointerMove || ev.Kind == driver.PointerLeave {
 					events = append(events, ev)
 				}
-				return platform.OutcomeIgnored
+				return driver.OutcomeIgnored
 			},
 		},
 	})
@@ -1395,10 +1395,10 @@ func TestSurfaceHoverLeaveReachesL2AndPendingSettleDrains(t *testing.T) {
 		t.Fatal("expected immediate-settle callback to drain on next frame")
 	}
 
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 30, Y: 30})
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 150, Y: 150})
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 30, Y: 30})
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerLeave})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: 30, Y: 30})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: 150, Y: 150})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: 30, Y: 30})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.PointerLeave})
 	if len(events) != 4 {
 		t.Fatalf("expected all 4 enter/leave/leave-window events at L2 OnEvent, got %d (%+v)", len(events), events)
 	}
@@ -1448,13 +1448,13 @@ func TestSurfaceDrivesTextLifecycleAndEnvSync(t *testing.T) {
 
 	// Changing font rendering syncs without error and marks DirtyLayout.
 	h.PushEnv(content.EnvFontRendering, func(e *geom.Env) {
-		e.FontRendering = platform.FontRendering{Antialias: "gray", Hinting: "slight", Subpixels: "rgb"}
+		e.FontRendering = driver.FontRendering{Antialias: "gray", Hinting: "slight", Subpixels: "rgb"}
 	})
 	h.StepFrame(24 * time.Millisecond)
 
 	// Runtime residency trims text shaping/memory cleanly.
-	h.Runtime.SetResidency(platform.ResidencyHidden)
-	h.Runtime.SetResidency(platform.ResidencyLowMemory)
+	h.Runtime.SetResidency(driver.ResidencyHidden)
+	h.Runtime.SetResidency(driver.ResidencyLowMemory)
 }
 
 func TestSurfaceInFrameMarkDirtyNoDoubleFrameReadyBlankConnRaceAndHooks(t *testing.T) {
@@ -1495,7 +1495,7 @@ func TestSurfaceInFrameMarkDirtyNoDoubleFrameReadyBlankConnRaceAndHooks(t *testi
 	h.SetReady(func() { readyCount++ })
 
 	// Idle frame with dirty==0 and OnLayout!=nil must NOT fire Ready().
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Timestamp: 4 * time.Millisecond})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Timestamp: 4 * time.Millisecond})
 	if readyCount != 0 || layouts != 0 {
 		t.Fatalf("expected no Ready/Layout on blank dirty==0 frame, got ready=%d layouts=%d", readyCount, layouts)
 	}
@@ -1517,12 +1517,12 @@ func TestSurfaceInFrameMarkDirtyNoDoubleFrameReadyBlankConnRaceAndHooks(t *testi
 
 	// 2. Visible active rendering clears one-shot ResidencyLowMemory latch.
 	h.Surface.MemoryWarning()
-	if h.Surface.ResidencyTier() != platform.ResidencyLowMemory {
+	if h.Surface.ResidencyTier() != driver.ResidencyLowMemory {
 		t.Fatalf("expected ResidencyLowMemory, got %v", h.Surface.ResidencyTier())
 	}
 	h.Surface.MarkDirty(content.DirtyParam)
 	h.StepFrame(24 * time.Millisecond)
-	if h.Surface.ResidencyTier() != platform.ResidencyActive {
+	if h.Surface.ResidencyTier() != driver.ResidencyActive {
 		t.Fatalf("expected visible active render to clear ResidencyLowMemory latch, got %v", h.Surface.ResidencyTier())
 	}
 
@@ -1577,7 +1577,7 @@ func TestAccessSyncOffDropsNotificationsRemoveCompactsAndUpsertClones(t *testing
 
 	// 2. Remove churn compacts desiredOrder proactively.
 	for i := uint64(1); i <= 40; i++ {
-		acc.Upsert(platform.AccessNode{ID: i, Role: platform.RoleButton, Label: "btn"})
+		acc.Upsert(driver.AccessNode{ID: i, Role: driver.RoleButton, Label: "btn"})
 	}
 	for i := uint64(1); i <= 38; i++ {
 		acc.Remove(i)
@@ -1590,11 +1590,11 @@ func TestAccessSyncOffDropsNotificationsRemoveCompactsAndUpsertClones(t *testing
 	controls := []uint64{10}
 	described := []uint64{11}
 	errMsgs := []uint64{12}
-	runs := []platform.AccessTextRun{{Family: "Mono", Start: 0, End: 2}}
-	boxes := []platform.AccessLineBox{{Line: 0, Count: 1, Bounds: platform.RectF{W: 20, H: 14}}}
-	acc.Upsert(platform.AccessNode{
+	runs := []driver.AccessTextRun{{Family: "Mono", Start: 0, End: 2}}
+	boxes := []driver.AccessLineBox{{Line: 0, Count: 1, Bounds: driver.RectF{W: 20, H: 14}}}
+	acc.Upsert(driver.AccessNode{
 		ID:           99,
-		Role:         platform.RoleTextField,
+		Role:         driver.RoleTextField,
 		Label:        "Field",
 		Controls:     controls,
 		DescribedBy:  described,
@@ -1603,7 +1603,7 @@ func TestAccessSyncOffDropsNotificationsRemoveCompactsAndUpsertClones(t *testing
 		LineBoxes:    boxes,
 	})
 	// Turn accessibility on and commit node 99.
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.AccessibilityOn})
 	h.Surface.MarkDirty(content.DirtyAccess)
 	h.StepFrame(8 * time.Millisecond)
 
@@ -1614,9 +1614,9 @@ func TestAccessSyncOffDropsNotificationsRemoveCompactsAndUpsertClones(t *testing
 	runs[0].Family = "Mutated"
 	boxes[0].Line = 42
 
-	acc.Upsert(platform.AccessNode{
+	acc.Upsert(driver.AccessNode{
 		ID:           99,
-		Role:         platform.RoleTextField,
+		Role:         driver.RoleTextField,
 		Label:        "Field",
 		Controls:     controls,
 		DescribedBy:  described,
@@ -1632,7 +1632,7 @@ func TestAccessSyncOffDropsNotificationsRemoveCompactsAndUpsertClones(t *testing
 	if genAfter <= genBefore || treeAfter == nil {
 		t.Fatalf("expected updated access tree gen > %d, got %d", genBefore, genAfter)
 	}
-	var found *platform.AccessNode
+	var found *driver.AccessNode
 	for i := range treeAfter.Nodes {
 		if treeAfter.Nodes[i].ID == 99 {
 			found = &treeAfter.Nodes[i]
@@ -1646,18 +1646,18 @@ func TestAccessSyncOffDropsNotificationsRemoveCompactsAndUpsertClones(t *testing
 
 type testTextInputClient struct{}
 
-func (*testTextInputClient) TextForRange(r platform.TextRange) (string, platform.TextRange) {
+func (*testTextInputClient) TextForRange(r driver.TextRange) (string, driver.TextRange) {
 	return "", r
 }
-func (*testTextInputClient) Selection() platform.TextSelection { return platform.TextSelection{} }
-func (*testTextInputClient) MarkedRange() (platform.TextRange, bool) {
-	return platform.TextRange{}, false
+func (*testTextInputClient) Selection() driver.TextSelection { return driver.TextSelection{} }
+func (*testTextInputClient) MarkedRange() (driver.TextRange, bool) {
+	return driver.TextRange{}, false
 }
-func (*testTextInputClient) ReplaceText(*platform.TextRange, string)                       {}
-func (*testTextInputClient) SetMarkedText(*platform.TextRange, string, platform.TextRange) {}
-func (*testTextInputClient) UnmarkText()                                                   {}
-func (*testTextInputClient) BoundsForRange(platform.TextRange) (platform.RectF, platform.TextRange, bool) {
-	return platform.RectF{}, platform.TextRange{}, false
+func (*testTextInputClient) ReplaceText(*driver.TextRange, string)                     {}
+func (*testTextInputClient) SetMarkedText(*driver.TextRange, string, driver.TextRange) {}
+func (*testTextInputClient) UnmarkText()                                               {}
+func (*testTextInputClient) BoundsForRange(driver.TextRange) (driver.RectF, driver.TextRange, bool) {
+	return driver.RectF{}, driver.TextRange{}, false
 }
 func (*testTextInputClient) IndexForPoint(float64, float64) (int, bool) { return 0, false }
 
@@ -1774,9 +1774,9 @@ func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
 	// Verify SyncIMEWithOptions forwards Client, NoInputMethod, OriginX/Y, and Caret affinity.
 	client := &testTextInputClient{}
 	tb.SetCaretPosition(text.CaretPosition{Index: wrapBoundary, Affinity: text.Upstream}, true)
-	tb.SyncIMEWithOptions(10, 12, platform.TextPurposeMultiline, true, client, true)
+	tb.SyncIMEWithOptions(10, 12, driver.TextPurposeMultiline, true, client, true)
 	tis := h.TextInputState()
-	if !tis.Active || tis.Purpose != platform.TextPurposeMultiline || tis.Client != client || !tis.NoInputMethod {
+	if !tis.Active || tis.Purpose != driver.TextPurposeMultiline || tis.Client != client || !tis.NoInputMethod {
 		t.Fatalf("expected Client/NoInputMethod/Purpose propagated in TextInputState, got %+v", tis)
 	}
 	if tis.Caret.X != 10+50+float64(upX) || tis.Caret.Y != 12+70+float64(upY) {
@@ -1800,24 +1800,24 @@ func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
 }
 
 type standaloneInputStub struct {
-	cursor   platform.Cursor
-	textIn   platform.TextInputState
-	tree     *platform.AccessTree
+	cursor   driver.Cursor
+	textIn   driver.TextInputState
+	tree     *driver.AccessTree
 	deltaCnt int
 }
 
-func (s *standaloneInputStub) SetCursor(c platform.Cursor)                { s.cursor = c }
-func (s *standaloneInputStub) SetTextInput(t platform.TextInputState)     { s.textIn = t }
-func (s *standaloneInputStub) UpdateAccessibility(t *platform.AccessTree) { s.tree = t }
-func (s *standaloneInputStub) ApplyAccessibilityDelta(d *platform.AccessDelta) {
+func (s *standaloneInputStub) SetCursor(c driver.Cursor)                { s.cursor = c }
+func (s *standaloneInputStub) SetTextInput(t driver.TextInputState)     { s.textIn = t }
+func (s *standaloneInputStub) UpdateAccessibility(t *driver.AccessTree) { s.tree = t }
+func (s *standaloneInputStub) ApplyAccessibilityDelta(d *driver.AccessDelta) {
 	s.tree = d.Apply(s.tree)
 	s.deltaCnt++
 }
-func (s *standaloneInputStub) StartDataDrag(platform.DragRequest) {}
-func (s *standaloneInputStub) CancelDataDrag()                    {}
-func (s *standaloneInputStub) SetDropFormats([]transfer.Format)   {}
-func (s *standaloneInputStub) Send(ev platform.SurfaceEvent) platform.EventOutcome {
-	return platform.OutcomeIgnored
+func (s *standaloneInputStub) StartDataDrag(driver.DragRequest) {}
+func (s *standaloneInputStub) CancelDataDrag()                  {}
+func (s *standaloneInputStub) SetDropFormats([]transfer.Format) {}
+func (s *standaloneInputStub) Send(ev driver.SurfaceEvent) driver.EventOutcome {
+	return driver.OutcomeIgnored
 }
 func (s *standaloneInputStub) Clock() time.Duration { return 0 }
 
@@ -1843,13 +1843,13 @@ func TestSurfaceTargetStandaloneWithoutConnOrWindow(t *testing.T) {
 						Params:  text.Params{Text: "Standalone", Style: text.Style{Size: 16}},
 					})
 					tb.SetSelection(0, 4, 4, true)
-					acc.Upsert(platform.AccessNode{ID: 1, Role: platform.RoleTextField, Label: "Standalone", Value: "Standalone"})
+					acc.Upsert(driver.AccessNode{ID: 1, Role: driver.RoleTextField, Label: "Standalone", Value: "Standalone"})
 				}
 			},
 			OnCommit: func(surf *engine.Surface, dirty content.DirtyScope) {
 				if tb != nil {
 					tb.Sync()
-					tb.SyncIME(0, 0, platform.TextPurposeNormal, true)
+					tb.SyncIME(0, 0, driver.TextPurposeNormal, true)
 				}
 			},
 			OnEnvChanged: func(_ *engine.Surface, env content.Env, _ content.EnvMask) {
@@ -1876,7 +1876,7 @@ func TestSurfaceTargetStandaloneWithoutConnOrWindow(t *testing.T) {
 	}
 
 	s.MarkDirty(content.DirtyTree | content.DirtyAccess)
-	s.StepFrame(platform.SurfaceEvent{Timestamp: 8 * time.Millisecond})
+	s.StepFrame(driver.SurfaceEvent{Timestamp: 8 * time.Millisecond})
 	if readyCount != 1 {
 		t.Fatalf("expected OnReady called once on standalone SurfaceTarget, got %d", readyCount)
 	}
@@ -1896,7 +1896,7 @@ func TestSurfaceTargetStandaloneWithoutConnOrWindow(t *testing.T) {
 	if !s.Env().Dark || !lastEnv.Dark {
 		t.Fatalf("expected standalone Env.Dark=true, got env=%+v last=%+v", s.Env(), lastEnv)
 	}
-	s.StepFrame(platform.SurfaceEvent{Timestamp: 16 * time.Millisecond})
+	s.StepFrame(driver.SurfaceEvent{Timestamp: 16 * time.Millisecond})
 	w, h, pix := s.Capture()
 	if w != 400 || h != 200 || len(pix) != w*h*4 {
 		t.Fatalf("expected standalone Capture 400x200, got %dx%d len=%d", w, h, len(pix))
@@ -2009,7 +2009,7 @@ func TestTextBlockSpansDecorationsOrderAndZeroAlloc(t *testing.T) {
 	tb2.SetDecorations([]engine.TextDecorationSpan{{Start: 0, End: 10, Kind: text.Underline, Style: text.LineStyle{Pattern: text.PatternWavy, Thick: 1.5}, Param: decoParam}})
 	tb2.Sync()
 	defer tb2.Free()
-	s.StepFrame(platform.SurfaceEvent{Timestamp: 8 * time.Millisecond})
+	s.StepFrame(driver.SurfaceEvent{Timestamp: 8 * time.Millisecond})
 	_, _, px := s.Capture()
 	nonZero := false
 	for _, b := range px {
@@ -2212,11 +2212,11 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 		t.Fatal("expected Harness.ShortcutCapture = true")
 	}
 	h.Surface.SetShortcutCapture(false)
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 42, Y: 77})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: 42, Y: 77})
 	if px, py, okP := h.Surface.LastPointerPos(); !okP || px != 42 || py != 77 {
 		t.Fatalf("LastPointerPos = (%v,%v,%v), want (42,77,true)", px, py, okP)
 	}
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerLeave})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.PointerLeave})
 	if _, _, okP := h.Surface.LastPointerPos(); okP {
 		t.Fatal("expected LastPointerPos ok=false after PointerLeave")
 	}

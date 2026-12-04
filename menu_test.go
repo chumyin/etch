@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 func menuLabels(items []*MenuItem) string {
@@ -110,7 +110,7 @@ func TestMenuItemRadio(t *testing.T) {
 	}
 
 	onMain(func() {}) // the updates reach the backend on the main thread
-	var checked, sibling *platform.MenuItem
+	var checked, sibling *driver.MenuItem
 	for _, u := range fb.MenuUpdates() {
 		if u.ID == small.uid {
 			checked = u
@@ -149,7 +149,7 @@ func TestMenuRolesAndState(t *testing.T) {
 		{Role: RoleEditMenu},
 	})
 	snap := menu.snapshot()
-	if snap.Items[0].Type != platform.MenuItemSubmenu || snap.Items[0].Submenu.Items[1].Type != platform.MenuItemSeparator {
+	if snap.Items[0].Type != driver.MenuItemSubmenu || snap.Items[0].Submenu.Items[1].Type != driver.MenuItemSeparator {
 		t.Errorf("types not inferred: %+v", snap.Items[0])
 	}
 	quit := snap.Items[0].Submenu.Items[2]
@@ -196,12 +196,12 @@ func TestMenuBadge(t *testing.T) {
 	if got := snap.Items[0].Badge; got != "120 ms" {
 		t.Fatalf("badge = %q", got)
 	}
-	if got := snap.Items[0].BadgeAlign; got != platform.BadgeAlignLeft {
+	if got := snap.Items[0].BadgeAlign; got != driver.BadgeAlignLeft {
 		t.Fatalf("badge align = %q", got)
 	}
-	if pill := snap.Items[0]; pill.BadgeShape != platform.BadgeShapePill || pill.BadgeColor == nil ||
-		*pill.BadgeColor != (platform.Color{R: 0x34, G: 0xc7, B: 0x59, A: 255}) ||
-		pill.BadgeTextColor == nil || *pill.BadgeTextColor != (platform.Color{R: 255, G: 255, B: 255, A: 255}) {
+	if pill := snap.Items[0]; pill.BadgeShape != driver.BadgeShapePill || pill.BadgeColor == nil ||
+		*pill.BadgeColor != (driver.Color{R: 0x34, G: 0xc7, B: 0x59, A: 255}) ||
+		pill.BadgeTextColor == nil || *pill.BadgeTextColor != (driver.Color{R: 255, G: 255, B: 255, A: 255}) {
 		t.Fatalf("badge pill = %+v", pill)
 	}
 	item := menu.ItemByID("node")
@@ -213,9 +213,9 @@ func TestMenuBadge(t *testing.T) {
 	onMain(func() {}) // the updates reach the backend on the main thread
 	updates := fb.MenuUpdates()
 	last := updates[len(updates)-1]
-	if last.ID != item.uid || last.Badge != "1.2s" || last.BadgeAlign != platform.BadgeAlignCenter ||
+	if last.ID != item.uid || last.Badge != "1.2s" || last.BadgeAlign != driver.BadgeAlignCenter ||
 		last.BadgeShape != "" || last.BadgeColor != nil ||
-		last.BadgeTextColor == nil || *last.BadgeTextColor != (platform.Color{R: 0, G: 0, B: 0, A: 255}) {
+		last.BadgeTextColor == nil || *last.BadgeTextColor != (driver.Color{R: 0, G: 0, B: 0, A: 255}) {
 		t.Errorf("badge updates not propagated: %+v", last)
 	}
 }
@@ -300,16 +300,16 @@ func TestWindowMenuActivation(t *testing.T) {
 }
 
 func TestContentPopupMenu(t *testing.T) {
-	badge := platform.Color{R: 12, G: 34, B: 56, A: 255}
-	swatch := platform.Color{R: 90, G: 80, B: 70, A: 255}
-	m := &platform.Menu{
-		Items: []*platform.MenuItem{
+	badge := driver.Color{R: 12, G: 34, B: 56, A: 255}
+	swatch := driver.Color{R: 90, G: 80, B: 70, A: 255}
+	m := &driver.Menu{
+		Items: []*driver.MenuItem{
 			{ID: 41, Label: "Copy", Enabled: true, Visible: true, BadgeColor: &badge, Swatch: &swatch},
-			{Type: platform.MenuItemSeparator, Visible: true},
+			{Type: driver.MenuItemSeparator, Visible: true},
 			{
-				ID: 99, Label: "More", Type: platform.MenuItemSubmenu, Enabled: true, Visible: true,
-				Submenu: &platform.Menu{
-					Items: []*platform.MenuItem{
+				ID: 99, Label: "More", Type: driver.MenuItemSubmenu, Enabled: true, Visible: true,
+				Submenu: &driver.Menu{
+					Items: []*driver.MenuItem{
 						{ID: 42, Label: "Inspect", Enabled: true, Visible: true},
 					},
 				},

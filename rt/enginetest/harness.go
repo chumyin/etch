@@ -7,11 +7,11 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/fake"
-	"github.com/ekesti/etch/internal/gpu/backend"
+	backend "github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/mock"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/transfer"
@@ -35,9 +35,9 @@ type HarnessOptions struct {
 // Harness binds a fake.Backend/Window/Surface to an L1 engine.Surface using
 // a deterministic virtual clock and headless GPU or software renderer.
 type Harness struct {
-	backend *fake.Backend
-	window  *fake.Window
-	fake    *fake.Surface
+	backend *mock.Backend
+	window  *mock.Window
+	fake    *mock.Surface
 	Runtime *engine.Runtime
 	Surface *engine.Surface
 	conn    *content.Conn
@@ -51,26 +51,26 @@ type Harness struct {
 
 type harnessAppHandler struct{}
 
-func (harnessAppHandler) Ready()                                {}
-func (harnessAppHandler) Dispatch()                             {}
-func (harnessAppHandler) Post(fn func()) bool                   { fn(); return true }
-func (harnessAppHandler) QuitRequested() bool                   { return true }
-func (harnessAppHandler) Terminating()                          {}
-func (harnessAppHandler) Activated(bool)                        {}
-func (harnessAppHandler) DidBecomeActive()                      {}
-func (harnessAppHandler) DidResignActive()                      {}
-func (harnessAppHandler) OpenURLs([]string)                     {}
-func (harnessAppHandler) OpenFiles([]string)                    {}
-func (harnessAppHandler) MenuItemClicked(int)                   {}
-func (harnessAppHandler) ThemeChanged()                         {}
-func (harnessAppHandler) DisplaysChanged()                      {}
-func (harnessAppHandler) LocaleChanged()                        {}
-func (harnessAppHandler) PowerEvent(string)                     {}
-func (harnessAppHandler) NetworkChanged(platform.NetworkStatus) {}
-func (harnessAppHandler) HotkeyPressed(int)                     {}
-func (harnessAppHandler) HotkeyBound(int, string)               {}
-func (harnessAppHandler) NotificationClicked(string)            {}
-func (harnessAppHandler) MemoryWarning()                        {}
+func (harnessAppHandler) Ready()                              {}
+func (harnessAppHandler) Dispatch()                           {}
+func (harnessAppHandler) Post(fn func()) bool                 { fn(); return true }
+func (harnessAppHandler) QuitRequested() bool                 { return true }
+func (harnessAppHandler) Terminating()                        {}
+func (harnessAppHandler) Activated(bool)                      {}
+func (harnessAppHandler) DidBecomeActive()                    {}
+func (harnessAppHandler) DidResignActive()                    {}
+func (harnessAppHandler) OpenURLs([]string)                   {}
+func (harnessAppHandler) OpenFiles([]string)                  {}
+func (harnessAppHandler) MenuItemClicked(int)                 {}
+func (harnessAppHandler) ThemeChanged()                       {}
+func (harnessAppHandler) DisplaysChanged()                    {}
+func (harnessAppHandler) LocaleChanged()                      {}
+func (harnessAppHandler) PowerEvent(string)                   {}
+func (harnessAppHandler) NetworkChanged(driver.NetworkStatus) {}
+func (harnessAppHandler) HotkeyPressed(int)                   {}
+func (harnessAppHandler) HotkeyBound(int, string)             {}
+func (harnessAppHandler) NotificationClicked(string)          {}
+func (harnessAppHandler) MemoryWarning()                      {}
 
 type harnessWindowHandler struct {
 	surface *engine.Surface
@@ -96,11 +96,11 @@ func (h *harnessWindowHandler) Unmaximized()        {}
 func (h *harnessWindowHandler) EnteredFullScreen()  {}
 func (h *harnessWindowHandler) LeftFullScreen()     {}
 func (h *harnessWindowHandler) TitleBarChanged()    {}
-func (h *harnessWindowHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
+func (h *harnessWindowHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 	if h.conn != nil && h.conn.Event != nil {
 		return h.conn.Event(ev)
 	}
-	return platform.OutcomeIgnored
+	return driver.OutcomeIgnored
 }
 
 // AvailableBackends returns the offscreen/rendering backends available on this host
@@ -146,10 +146,10 @@ func NewHarness(opts HarnessOptions) (*Harness, error) {
 		ownsRT = true
 	}
 
-	fb := fake.New()
-	_ = fb.Init(harnessAppHandler{}, platform.AppOptions{})
+	fb := mock.New()
+	_ = fb.Init(harnessAppHandler{}, driver.AppOptions{})
 	wh := &harnessWindowHandler{}
-	pw, err := fb.NewWindow(&platform.WindowOptions{
+	pw, err := fb.NewWindow(&driver.WindowOptions{
 		Width:   opts.Width,
 		Height:  opts.Height,
 		Surface: true,
@@ -160,7 +160,7 @@ func NewHarness(opts HarnessOptions) (*Harness, error) {
 		}
 		return nil, err
 	}
-	fw := pw.(*fake.Window)
+	fw := pw.(*mock.Window)
 	fs := fw.FakeSurface()
 	fs.Scale = opts.Scale
 	fs.SetRefreshRate(opts.RefreshHz)
@@ -277,10 +277,10 @@ func (h *Harness) Resize(width, height int, scale float64) {
 	}
 	h.window.Opts.Width = width
 	h.window.Opts.Height = height
-	h.window.SetBounds(platform.Rect{Width: width, Height: height})
+	h.window.SetBounds(driver.Rect{Width: width, Height: height})
 	h.width = max(int(float64(width)*h.fake.Scale+0.5), 1)
 	h.height = max(int(float64(height)*h.fake.Scale+0.5), 1)
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceResize})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceResize})
 }
 
 // LastUrgency returns the urgency passed to the most recent RequestFrame call.

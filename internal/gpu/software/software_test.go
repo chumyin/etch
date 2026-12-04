@@ -9,8 +9,8 @@ import (
 	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/fake"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/mock"
 )
 
 func buildTestScene(w, h int) (*scene.Scene, gpu.Resources, scene.ChunkID) {
@@ -67,7 +67,7 @@ func buildTestScene(w, h int) (*scene.Scene, gpu.Resources, scene.ChunkID) {
 	subLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     0,
 		Transform:  scene.IdentityTransform(),
-		ClipBounds: platform.RectF{X: 8, Y: 8, W: float64(w - 16), H: float64(h - 16)},
+		ClipBounds: driver.RectF{X: 8, Y: 8, W: float64(w - 16), H: float64(h - 16)},
 		ClipRadii:  [4]float32{8, 8, 8, 8},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRounded,
@@ -120,18 +120,18 @@ func (noopWindowHandler) Unmaximized()        {}
 func (noopWindowHandler) EnteredFullScreen()  {}
 func (noopWindowHandler) LeftFullScreen()     {}
 func (noopWindowHandler) TitleBarChanged()    {}
-func (noopWindowHandler) SurfaceEvent(platform.SurfaceEvent) platform.EventOutcome {
-	return platform.OutcomeIgnored
+func (noopWindowHandler) SurfaceEvent(driver.SurfaceEvent) driver.EventOutcome {
+	return driver.OutcomeIgnored
 }
 
-func newFakeHost(w, h int) *fake.Surface {
-	b := fake.New()
-	win, _ := b.NewWindow(&platform.WindowOptions{Width: w, Height: h, Surface: true}, noopWindowHandler{})
-	return win.(*fake.Window).FakeSurface()
+func newFakeHost(w, h int) *mock.Surface {
+	b := mock.New()
+	win, _ := b.NewWindow(&driver.WindowOptions{Width: w, Height: h, Surface: true}, noopWindowHandler{})
+	return win.(*mock.Window).FakeSurface()
 }
 
 type zeroAllocHost struct {
-	fake.Surface
+	mock.Surface
 	w, h        float64
 	damageCalls int
 	frames      int
@@ -145,8 +145,8 @@ func (h *zeroAllocHost) Size() (float64, float64, float64) {
 	return 64, 64, 1
 }
 
-func (h *zeroAllocHost) Caps() platform.HostCaps {
-	return platform.CapNativeDamage
+func (h *zeroAllocHost) Caps() driver.HostCaps {
+	return driver.CapNativeDamage
 }
 func (h *zeroAllocHost) PresentPixels(_ []byte, _, _, _ int) { h.frames++ }
 func (h *zeroAllocHost) PresentDamage(_ []byte, _, _, _ int, _ []image.Rectangle) {
@@ -497,7 +497,7 @@ func TestSoftwareBorderedAxisAlignedRectAndResizePresent(t *testing.T) {
 		pZero := scene.ParamID(0)
 		sc.Layers().Set(0, scene.LayerDesc{
 			Transform:  scene.Transform2D{1, eps, 0, 1, 0, 0},
-			ClipBounds: platform.RectF{X: 4, Y: 4, W: 56, H: 56},
+			ClipBounds: driver.RectF{X: 4, Y: 4, W: 56, H: 56},
 			Opacity:    1,
 			Flags:      scene.LayerVisible | scene.LayerClipRect,
 		})
@@ -555,7 +555,7 @@ func TestSoftwareBorderedAxisAlignedRectAndResizePresent(t *testing.T) {
 	if !r.presentValid || r.presentBuf == nil {
 		t.Fatalf("expected presentValid=true after Present")
 	}
-	r.SetResidency(platform.ResidencyLowMemory)
+	r.SetResidency(driver.ResidencyLowMemory)
 	if r.presentValid || r.presentBuf != nil {
 		t.Fatalf("expected ResidencyLowMemory to clear presentBuf and presentValid")
 	}
@@ -986,7 +986,7 @@ func TestSoftwareClipNodeGPUChainsAndBackdropBlurClip(t *testing.T) {
 	outer, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     0,
 		Transform:  scene.TranslateTransform(16, 16),
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 64, H: 64},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 64, H: 64},
 		ClipRadii:  [4]float32{14, 14, 14, 14},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRounded,
@@ -997,7 +997,7 @@ func TestSoftwareClipNodeGPUChainsAndBackdropBlurClip(t *testing.T) {
 	inner, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     outer,
 		Transform:  scene.Transform2D{c45, c45, -c45, c45, 32, 6},
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 36, H: 36},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 36, H: 36},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRect,
 	})
@@ -1006,7 +1006,7 @@ func TestSoftwareClipNodeGPUChainsAndBackdropBlurClip(t *testing.T) {
 	a8Child, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:       outer,
 		Transform:    scene.IdentityTransform(),
-		ClipBounds:   platform.RectF{X: 8, Y: 8, W: 48, H: 48},
+		ClipBounds:   driver.RectF{X: 8, Y: 8, W: 48, H: 48},
 		ClipMaskSlot: uint16(mSlot.Page),
 		Opacity:      1,
 		Flags:        scene.LayerVisible | scene.LayerClipA8Mask,
@@ -1016,7 +1016,7 @@ func TestSoftwareClipNodeGPUChainsAndBackdropBlurClip(t *testing.T) {
 	blurClip, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     0,
 		Transform:  scene.IdentityTransform(),
-		ClipBounds: platform.RectF{X: 68, Y: 68, W: 20, H: 20},
+		ClipBounds: driver.RectF{X: 68, Y: 68, W: 20, H: 20},
 		ClipRadii:  [4]float32{6, 6, 6, 6},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRounded,

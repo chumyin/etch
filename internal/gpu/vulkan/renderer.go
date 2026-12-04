@@ -10,7 +10,7 @@ import (
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 type frameUniforms struct {
@@ -40,7 +40,7 @@ type Renderer struct {
 	cs  callScratch
 
 	isOffscreen bool
-	host        platform.RenderHost
+	host        driver.RenderHost
 	wsi         vkSwapchainState
 	colorFmt    uint32
 	wideGamut   bool
@@ -82,7 +82,7 @@ type Renderer struct {
 
 	frameIdx  uint64
 	frameSeq  atomic.Uint64
-	residency platform.ResidencyTier
+	residency driver.ResidencyTier
 
 	// Per-frame transient encoding state (heap-owned inside Renderer -> 0 allocs).
 	dirtyScratch [32]image.Rectangle
@@ -137,7 +137,7 @@ type Renderer struct {
 }
 
 // NewRenderer creates a Vulkan Renderer bound to host's Wayland or Metal surface.
-func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
+func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 	if dev == nil {
 		var err error
 		dev, err = SharedDevice()
@@ -389,19 +389,19 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 }
 
 // SetResidency manages explicit 3-tier Vulkan memory allocation & deallocation.
-func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
+func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 	r.residency = tier
 	waited := false
 	var extraReleased uint64
-	if tier == platform.ResidencyTier1A || tier == platform.ResidencyTier1B ||
-		tier == platform.ResidencyHidden || tier == platform.ResidencyLowMemory {
+	if tier == driver.ResidencyTier1A || tier == driver.ResidencyTier1B ||
+		tier == driver.ResidencyHidden || tier == driver.ResidencyLowMemory {
 		if r.hasBlurMips() || len(r.passRTs) > 0 {
 			r.waitAllInFlightFences()
 			waited = true
 			extraReleased += r.releaseBlurPyramid() + r.releaseAllPassRTs()
 		}
 	}
-	if tier == platform.ResidencyTier1B || tier == platform.ResidencyHidden || tier == platform.ResidencyLowMemory {
+	if tier == driver.ResidencyTier1B || tier == driver.ResidencyHidden || tier == driver.ResidencyLowMemory {
 		if r.readbackBuf.capBytes > 0 {
 			if !waited {
 				r.waitAllInFlightFences()
@@ -418,7 +418,7 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 			extraReleased += r.slabs.trim(maxIdleStagingBytes)
 		}
 	}
-	if tier == platform.ResidencyLowMemory {
+	if tier == driver.ResidencyLowMemory {
 		if r.stencilTex.img != 0 || r.stencilTex.view != 0 || r.stencilTex.mem != 0 {
 			if !waited {
 				r.waitAllInFlightFences()
@@ -436,7 +436,7 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 			r.dev.destroyTexture(&r.cs, &r.depthStencilTex)
 		}
 	}
-	if tier == platform.ResidencyHidden || tier == platform.ResidencyLowMemory {
+	if tier == driver.ResidencyHidden || tier == driver.ResidencyLowMemory {
 		if r.indirect.descPool != 0 {
 			if !waited {
 				r.waitAllInFlightFences()

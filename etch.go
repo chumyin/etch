@@ -20,8 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/bootstrap"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // Version is the Etch framework version.
@@ -55,7 +56,7 @@ func init() {
 			fileExtensions: exts,
 		})
 	}
-	host.MenuSnapshot = func(mAny any) *platform.Menu {
+	host.MenuSnapshot = func(mAny any) *driver.Menu {
 		if m, ok := mAny.(*Menu); ok {
 			return m.snapshot()
 		}
@@ -68,12 +69,12 @@ func init() {
 	host.URLArgs = urlArgs
 	host.HandleScheme = handlesScheme
 	host.RefreshMenus = updateRecentMenus
-	host.MakeTrayAnchor = func(native func() (platform.Tray, bool)) any {
+	host.MakeTrayAnchor = func(native func() (driver.Tray, bool)) any {
 		return &TrayAnchor{get: native}
 	}
 	host.SetWindowThumbBar = setWindowThumbBar
 	host.WindowThumbButtons = windowThumbButtons
-	host.SetTestBackend = func(b platform.Backend) {
+	host.SetTestBackend = func(b driver.Backend) {
 		backendOnce.Do(func() { theBackend = b })
 	}
 	host.SetStopGrace = func(d time.Duration) { stopGrace = d }
@@ -82,11 +83,11 @@ func init() {
 
 var (
 	backendOnce sync.Once
-	theBackend  platform.Backend
+	theBackend  driver.Backend
 )
 
 // backend returns the platform backend, creating it on first use.
-func backend() platform.Backend {
-	backendOnce.Do(func() { theBackend = newBackend() })
+func backend() driver.Backend {
+	backendOnce.Do(func() { theBackend = bootstrap.NewBackend() })
 	return theBackend
 }

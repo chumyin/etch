@@ -4,7 +4,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/transfer"
 )
 
@@ -190,7 +190,7 @@ func TestClipboardChangesCancelFromCallback(t *testing.T) {
 // uncalled, and the next listener asks it again.
 func TestClipboardChangesUnobservable(t *testing.T) {
 	var calls atomic.Int32
-	onMain(func() { fb.ClipboardWatchError = platform.ErrUnsupported })
+	onMain(func() { fb.ClipboardWatchError = driver.ErrUnsupported })
 	starts := onMainValue(func() int { return fb.ClipboardWatchStarts })
 	off := Clipboard.Watch(func() { calls.Add(1) })
 	t.Cleanup(off)

@@ -6,17 +6,17 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // parseColor parses a CSS color: #rgb, #rgba, #rrggbb, #rrggbbaa,
 // rgb(r g b), rgba(r, g, b, a) or "transparent".
-func parseColor(s string) (platform.Color, error) {
+func parseColor(s string) (driver.Color, error) {
 	s = strings.TrimSpace(strings.ToLower(s))
 	bad := fmt.Errorf("etch: invalid color %q", s)
 	switch {
 	case s == "transparent":
-		return platform.Color{}, nil
+		return driver.Color{}, nil
 	case strings.HasPrefix(s, "#"):
 		hex := s[1:]
 		if len(hex) == 3 || len(hex) == 4 {
@@ -31,27 +31,27 @@ func parseColor(s string) (platform.Color, error) {
 			hex += "ff"
 		}
 		if len(hex) != 8 {
-			return platform.Color{}, bad
+			return driver.Color{}, bad
 		}
 		v, err := strconv.ParseUint(hex, 16, 32)
 		if err != nil {
-			return platform.Color{}, bad
+			return driver.Color{}, bad
 		}
-		return platform.Color{R: uint8(v >> 24), G: uint8(v >> 16), B: uint8(v >> 8), A: uint8(v)}, nil
+		return driver.Color{R: uint8(v >> 24), G: uint8(v >> 16), B: uint8(v >> 8), A: uint8(v)}, nil
 	case strings.HasPrefix(s, "rgb"):
 		open, end := strings.IndexByte(s, '('), strings.LastIndexByte(s, ')')
 		if open < 0 || end < open {
-			return platform.Color{}, bad
+			return driver.Color{}, bad
 		}
 		parts := strings.FieldsFunc(s[open+1:end], func(r rune) bool { return r == ',' || r == ' ' || r == '/' })
 		if len(parts) != 3 && len(parts) != 4 {
-			return platform.Color{}, bad
+			return driver.Color{}, bad
 		}
-		c := platform.Color{A: 255}
+		c := driver.Color{A: 255}
 		for i, p := range parts {
 			v, err := colorComponent(p, i == 3)
 			if err != nil {
-				return platform.Color{}, bad
+				return driver.Color{}, bad
 			}
 			switch i {
 			case 0:
@@ -66,12 +66,12 @@ func parseColor(s string) (platform.Color, error) {
 		}
 		return c, nil
 	}
-	return platform.Color{}, bad
+	return driver.Color{}, bad
 }
 
 // background is a window background: one color, or a light and a dark one
 // that follow the app's appearance.
-type background struct{ light, dark platform.Color }
+type background struct{ light, dark driver.Color }
 
 // parseBackground parses a CSS color or light-dark(<light>, <dark>).
 func parseBackground(s string) (background, error) {

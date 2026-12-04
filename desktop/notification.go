@@ -7,8 +7,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // NotificationOptions configures a desktop notification.
@@ -69,7 +69,7 @@ func NewNotification(opts NotificationOptions) *Notification {
 func (n *Notification) ID() string { return n.id }
 
 // ErrNotificationsDenied is returned by Notification.Show when notifications are disallowed.
-var ErrNotificationsDenied = platform.ErrNotificationsDenied
+var ErrNotificationsDenied = driver.ErrNotificationsDenied
 
 // Show displays the notification.
 func (n *Notification) Show() error {
@@ -105,7 +105,7 @@ func (n *Notification) ShowContext(ctx context.Context) error {
 			complete(ctx.Err(), true)
 			return
 		}
-		note := &platform.Notification{
+		note := &driver.Notification{
 			ID:       n.id,
 			Title:    n.opts.Title,
 			Subtitle: n.opts.Subtitle,
@@ -115,7 +115,7 @@ func (n *Notification) ShowContext(ctx context.Context) error {
 			Image:    n.opts.Image,
 		}
 		if s := n.opts.Sender; s != nil {
-			note.Sender = &platform.NotificationSender{ID: s.ID, Name: s.Name, Avatar: s.Avatar}
+			note.Sender = &driver.NotificationSender{ID: s.ID, Name: s.Name, Avatar: s.Avatar}
 		}
 		host.Backend().ShowNotification(note, func(err error) {
 			complete(err, false)

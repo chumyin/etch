@@ -1,6 +1,6 @@
 package etch
 
-import "github.com/ekesti/etch/internal/content"
+import "github.com/ekesti/etch/internal/os/content"
 
 // A window is drawn as active while the user's input goes to it, as native
 // apps tell which of their windows has it: macOS fades a sidebar's

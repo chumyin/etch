@@ -3,15 +3,15 @@ package etch
 import (
 	"math"
 
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // fitContent tracks sizing state for FlyoutOptions.FitContent windows whose
 // native UI content measures its own desired DIP dimensions. Main thread only.
 type fitContent struct {
-	min, max      platform.Size // DIPs, 0 for none
-	size          platform.Size
+	min, max      driver.Size // DIPs, 0 for none
+	size          driver.Size
 	width, height float64
 	// native connects a flyout's native UI to it (connectFit), and show
 	// sizes it to that UI before it shows (fitBeforeShow).
@@ -24,9 +24,9 @@ type fitContent struct {
 const maxFitDIPs = 1 << 16
 
 // fit returns the DIP size clamped to configured limits and maxHeight (0 for none).
-func (f *fitContent) fit(w, h float64, maxHeight int) (platform.Size, bool) {
+func (f *fitContent) fit(w, h float64, maxHeight int) (driver.Size, bool) {
 	if !(w >= 0 && h >= 0) {
-		return platform.Size{}, false
+		return driver.Size{}, false
 	}
 	dips := func(v float64) int {
 		return max(int(math.Ceil(min(v, maxFitDIPs)-1.0/128)), 1)
@@ -42,7 +42,7 @@ func (f *fitContent) fit(w, h float64, maxHeight int) (platform.Size, bool) {
 	if maxHeight > 0 && (maxH == 0 || maxHeight < maxH) {
 		maxH = maxHeight
 	}
-	return platform.Size{
+	return driver.Size{
 		Width:  within(dips(w), f.min.Width, f.max.Width),
 		Height: within(dips(h), f.min.Height, maxH),
 	}, true
@@ -131,6 +131,6 @@ func (w *Window) fitWidths() (lo, hi float64) {
 // the platforms keep it within: that of the display it was placed on
 // next to its anchor. Zero where none is known. Main thread only.
 func (w *Window) fitWorkArea() (width, height int) {
-	wa := platform.WorkAreaFor(w.native.Bounds(), Screen.rawSnapshot())
+	wa := driver.WorkAreaFor(w.native.Bounds(), Screen.rawSnapshot())
 	return max(wa.Width, 0), max(wa.Height, 0)
 }

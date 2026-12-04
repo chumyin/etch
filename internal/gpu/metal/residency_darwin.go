@@ -7,7 +7,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // applyResidencyTransitions manages 3-tier MTLPurgeableState transitions across
@@ -16,7 +16,7 @@ import (
 // whether any backed resource returned MTLPurgeableStateEmpty requiring resync.
 func applyResidency(
 	cs *callScratch,
-	tier platform.ResidencyTier,
+	tier driver.ResidencyTier,
 	curFrame uint64,
 	activeSlot int,
 	slabs *umaSlabRing,
@@ -29,7 +29,7 @@ func applyResidency(
 	defer cs.poolPop(pool)
 
 	switch tier {
-	case platform.ResidencyActive:
+	case driver.ResidencyActive:
 		// Restore NonVolatile on all active resources and check for Empty eviction.
 		for i := range maxInFlight {
 			restoreSlabBuf(cs, &slabs.prims[i], slabs, i)
@@ -92,7 +92,7 @@ func applyResidency(
 		}
 		return 0, needResync
 
-	case platform.ResidencyTier1A:
+	case driver.ResidencyTier1A:
 		// Trim oversized staging ring buffers above 4 MiB back to 0 so next frame allocates baseline 1 MiB.
 		if store != nil {
 			for i := range store.stageBuf {
@@ -103,7 +103,7 @@ func applyResidency(
 		}
 		return 0, false
 
-	case platform.ResidencyTier1B:
+	case driver.ResidencyTier1B:
 		// Mark spare ring slots and cold (> 60 frames) image textures volatile.
 		for i := range maxInFlight {
 			if i == activeSlot {
@@ -135,7 +135,7 @@ func applyResidency(
 		}
 		return purgeableBytes, false
 
-	case platform.ResidencyHidden:
+	case driver.ResidencyHidden:
 		// Surface occluded/hidden: destroy staging buffers (after GPU idle) and mark atlases, images, and slabs volatile.
 		for i := range maxInFlight {
 			if store != nil {
@@ -182,7 +182,7 @@ func applyResidency(
 		}
 		return purgeableBytes, false
 
-	case platform.ResidencyLowMemory:
+	case driver.ResidencyLowMemory:
 		// Aggressive trim: release staging buffers and oversized slabs (>256 KiB), mark smaller slabs/atlases volatile, drop images.
 		for i := range maxInFlight {
 			if store != nil {

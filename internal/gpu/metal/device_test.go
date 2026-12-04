@@ -10,7 +10,7 @@ import (
 	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 func TestDevicePSOCacheMultiFormat(t *testing.T) {
@@ -145,11 +145,11 @@ func TestB1StagedPrivateAtlasAndResidencyPurge(t *testing.T) {
 	slabs.prims[0].ensure(dev.mtlDev, 1024)
 
 	var cs callScratch
-	purgeBytes, _ := applyResidency(&cs, platform.ResidencyHidden, 10, 0, &slabs, store, &atlasSync)
+	purgeBytes, _ := applyResidency(&cs, driver.ResidencyHidden, 10, 0, &slabs, store, &atlasSync)
 	if purgeBytes == 0 {
 		t.Fatal("expected non-zero purgeable byte count under ResidencyHidden")
 	}
-	applyResidency(&cs, platform.ResidencyActive, 11, 0, &slabs, store, &atlasSync)
+	applyResidency(&cs, driver.ResidencyActive, 11, 0, &slabs, store, &atlasSync)
 	_ = image.Rect(0, 0, 4, 4)
 }
 
@@ -272,11 +272,11 @@ func TestUMASharedAtlasAndImageZeroBlitAndResidency(t *testing.T) {
 	defer slabs.destroy()
 	slabs.prims[0].ensure(dev.mtlDev, 1024)
 	var cs callScratch
-	purgeBytes, _ := applyResidency(&cs, platform.ResidencyHidden, 10, 0, &slabs, store, &atlasSync)
+	purgeBytes, _ := applyResidency(&cs, driver.ResidencyHidden, 10, 0, &slabs, store, &atlasSync)
 	if purgeBytes == 0 {
 		t.Fatal("expected non-zero purgeable byte count for UMA shared textures under ResidencyHidden")
 	}
-	applyResidency(&cs, platform.ResidencyActive, 11, 0, &slabs, store, &atlasSync)
+	applyResidency(&cs, driver.ResidencyActive, 11, 0, &slabs, store, &atlasSync)
 }
 
 func TestMetalRendererZeroBlitOnUMA(t *testing.T) {
@@ -359,7 +359,7 @@ func TestResidencyPurgedUMASlabBufferReallocates(t *testing.T) {
 	}
 
 	// Transition to Hidden (marks slabs Volatile), then simulate kernel reclamation (Empty).
-	r.SetResidency(platform.ResidencyHidden)
+	r.SetResidency(driver.ResidencyHidden)
 	oldBuf := r.slabs.prims[0].buf
 	if oldBuf == 0 || !r.slabs.prims[0].volatile {
 		t.Fatalf("expected prims[0] volatile after Hidden, buf=%v volatile=%v", oldBuf, r.slabs.prims[0].volatile)
@@ -370,7 +370,7 @@ func TestResidencyPurgedUMASlabBufferReallocates(t *testing.T) {
 	}
 
 	// Transitioning back to Active must destroy the purged MTLBuffer rather than retaining an Empty buffer.
-	r.SetResidency(platform.ResidencyActive)
+	r.SetResidency(driver.ResidencyActive)
 	if r.slabs.prims[0].buf != 0 {
 		t.Fatalf("expected purged prims[0] buffer to be destroyed on ResidencyActive, still have buf=%v", r.slabs.prims[0].buf)
 	}

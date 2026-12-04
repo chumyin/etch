@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 func TestSecrets(t *testing.T) {
@@ -176,7 +176,7 @@ func TestSecretsService(t *testing.T) {
 // errors.ErrUnsupported, which an app checks to keep the secret
 // elsewhere.
 func TestSecretsUnsupported(t *testing.T) {
-	fb.SetSecretError(platform.ErrUnsupported)
+	fb.SetSecretError(driver.ErrUnsupported)
 	t.Cleanup(func() { fb.SetSecretError(nil) })
 	if _, err := Secrets.Get("k"); !errors.Is(err, errors.ErrUnsupported) || errors.Is(err, ErrSecretNotFound) {
 		t.Errorf("Get without a store = %v, want errors.ErrUnsupported", err)

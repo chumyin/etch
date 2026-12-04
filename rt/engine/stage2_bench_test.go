@@ -8,9 +8,9 @@ import (
 
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/gpu/backend"
-	"github.com/ekesti/etch/internal/platform"
+	backend "github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
@@ -42,7 +42,7 @@ func TestProbeOverlayVisualizationAndOffParity(t *testing.T) {
 							Flags:      scene.LayerVisible | scene.LayerClipRounded,
 							Opacity:    1,
 							Transform:  scene.TranslateTransform(20, 20),
-							ClipBounds: platform.RectF{X: 0, Y: 0, W: 80, H: 60},
+							ClipBounds: driver.RectF{X: 0, Y: 0, W: 80, H: 60},
 							ClipRadii:  [4]float32{8, 8, 8, 8},
 						})
 						sc.AllocChunk(0, 0, []scene.Primitive{
@@ -83,7 +83,7 @@ func TestProbeOverlayVisualizationAndOffParity(t *testing.T) {
 					Flags:      scene.LayerVisible | scene.LayerClipRounded,
 					Opacity:    1,
 					Transform:  scene.TranslateTransform(20, 20),
-					ClipBounds: platform.RectF{X: 0, Y: 0, W: 80, H: 60},
+					ClipBounds: driver.RectF{X: 0, Y: 0, W: 80, H: 60},
 					ClipRadii:  [4]float32{8, 8, 8, 8},
 				})
 				sc.AllocChunk(0, 0, []scene.Primitive{
@@ -140,7 +140,7 @@ func TestStage2WorkloadsAuditParityAndZeroRootRebuild(t *testing.T) {
 						NodeID: uint64(i + 1),
 						Layer:  scrollLayer,
 						Look:   lk,
-						Bounds: platform.RectF{X: 8, Y: float64(y), W: 304, H: 28},
+						Bounds: driver.RectF{X: 8, Y: float64(y), W: 304, H: 28},
 						Flags:  hit.FlagHoverable | hit.FlagPressable,
 					})
 				}
@@ -158,8 +158,8 @@ func TestStage2WorkloadsAuditParityAndZeroRootRebuild(t *testing.T) {
 
 	// Sweep hover + apply smooth scroll.
 	for i := range 10 {
-		h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 40, Y: float64(12 + i*32)})
-		h.Surface.Motion().ApplyScroll(scrollTrack, 25, platform.ScrollPhaseChanged, true, 0.016, nil)
+		h.SendEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: 40, Y: float64(12 + i*32)})
+		h.Surface.Motion().ApplyScroll(scrollTrack, 25, driver.ScrollPhaseChanged, true, 0.016, nil)
 		h.StepFrame(8 * time.Millisecond)
 	}
 	if rec.Summary().RootRebuilds != rebuildsAfterMount {
@@ -167,23 +167,23 @@ func TestStage2WorkloadsAuditParityAndZeroRootRebuild(t *testing.T) {
 	}
 
 	// Idle residency round-trip: Hidden -> Shown -> LowMemory -> ClearMemoryWarning.
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
 	h.Advance(6 * time.Second)
-	if h.Surface.ResidencyTier() != platform.ResidencyHidden {
+	if h.Surface.ResidencyTier() != driver.ResidencyHidden {
 		t.Fatalf("expected ResidencyHidden after 6s hidden, got %v", h.Surface.ResidencyTier())
 	}
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceShown})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
 	h.StepFrame(8 * time.Millisecond)
-	if h.Surface.ResidencyTier() != platform.ResidencyActive {
+	if h.Surface.ResidencyTier() != driver.ResidencyActive {
 		t.Fatalf("expected ResidencyActive after SurfaceShown, got %v", h.Surface.ResidencyTier())
 	}
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceLowMemory})
-	if h.Surface.ResidencyTier() != platform.ResidencyLowMemory {
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceLowMemory})
+	if h.Surface.ResidencyTier() != driver.ResidencyLowMemory {
 		t.Fatalf("expected ResidencyLowMemory, got %v", h.Surface.ResidencyTier())
 	}
 	h.Surface.ClearMemoryWarning()
 	h.StepFrame(8 * time.Millisecond)
-	if h.Surface.ResidencyTier() != platform.ResidencyActive {
+	if h.Surface.ResidencyTier() != driver.ResidencyActive {
 		t.Fatalf("expected ResidencyActive after ClearMemoryWarning, got %v", h.Surface.ResidencyTier())
 	}
 }
@@ -231,8 +231,8 @@ func BenchmarkStage2Hover(b *testing.B) {
 							s.Hit().Add(hit.Region{
 								NodeID: uint64(i + 1),
 								Look:   lk,
-								Bounds: platform.RectF{X: float64(x), Y: float64(y), W: 64, H: 42},
-								Cursor: platform.CursorPointer,
+								Bounds: driver.RectF{X: float64(x), Y: float64(y), W: 64, H: 42},
+								Cursor: driver.CursorPointer,
 								Flags:  hit.FlagHoverable,
 							})
 						}
@@ -252,7 +252,7 @@ func BenchmarkStage2Hover(b *testing.B) {
 				cell := i % 100
 				px := float64((cell%10)*76 + 32)
 				py := float64((cell/10)*54 + 32)
-				h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: px, Y: py})
+				h.SendEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: px, Y: py})
 				h.StepFrame(8 * time.Millisecond)
 			}
 		})
@@ -558,10 +558,10 @@ func BenchmarkStage2IdleWakeup(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				b.StopTimer()
-				h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
+				h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
 				h.Advance(6 * time.Second)
 				b.StartTimer()
-				h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceShown})
+				h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
 				h.StepFrame(8 * time.Millisecond)
 			}
 			_ = fmt.Sprintf("")

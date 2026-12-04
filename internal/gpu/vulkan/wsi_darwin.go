@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
-func createPlatformSurface(d *Device, nat platform.SurfaceNative) (vkSurfaceKHR, error) {
+func createPlatformSurface(d *Device, nat driver.SurfaceNative) (vkSurfaceKHR, error) {
 	if !d.hasMetalWSI || d.ip.createMetalSurfaceEXT == 0 {
 		return 0, fmt.Errorf("vulkan: VK_EXT_metal_surface extension unavailable")
 	}

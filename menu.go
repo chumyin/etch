@@ -9,8 +9,8 @@ import (
 	"sync"
 	"weak"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // MenuItemType is the kind of a menu item.
@@ -46,7 +46,7 @@ const (
 )
 
 // menuColor parses a badge color, nil for empty or invalid.
-func menuColor(s string) *platform.Color {
+func menuColor(s string) *driver.Color {
 	if s == "" || strings.TrimSpace(s) == "" {
 		return nil
 	}
@@ -317,16 +317,16 @@ func (m *Menu) Popup(win *Window) {
 // top-left corner of win's page area.
 func (m *Menu) PopupAt(win *Window, x, y int) {
 	needsApp("Menu.PopupAt")
-	m.popup(win, &platform.Point{X: x, Y: y}, false)
+	m.popup(win, &driver.Point{X: x, Y: y}, false)
 }
 
 // popup shows the menu at pos, laid out right to left with rtl, as those of
 // native UI laid out so.
-func (m *Menu) popup(win *Window, pos *platform.Point, rtl bool) {
+func (m *Menu) popup(win *Window, pos *driver.Point, rtl bool) {
 	snap := m.snapshot()
 	snap.RightToLeft = rtl
 	onMain(func() {
-		var n platform.Window
+		var n driver.Window
 		if win != nil {
 			n = win.native
 		}
@@ -418,7 +418,7 @@ func (it *MenuItem) update(fn func()) {
 		postMain(func() { backend().UpdateMenuItem(snap) })
 		return
 	}
-	snaps := []*platform.MenuItem{it.snapshotLocked()}
+	snaps := []*driver.MenuItem{it.snapshotLocked()}
 	for _, s := range it.radioGroup() {
 		if s != it {
 			snaps = append(snaps, s.snapshotLocked())
@@ -515,11 +515,11 @@ func prepareItem(it *MenuItem, parent *Menu) *MenuItem {
 
 // MenuIcon is an image a menu item shows beside its label, made once and
 // given to any number of items (MenuItem.Icon, SetIcon).
-type MenuIcon struct{ p *platform.MenuIcon }
+type MenuIcon struct{ p *driver.MenuIcon }
 
 // PlatformMenuIcon returns what the icon shows, for the items of package
 // ui's menus (ui.MenuItem.Icon), nil for a nil icon.
-func (m *MenuIcon) PlatformMenuIcon() *platform.MenuIcon {
+func (m *MenuIcon) PlatformMenuIcon() *driver.MenuIcon {
 	if m == nil {
 		return nil
 	}
@@ -556,11 +556,11 @@ func NewMenuIcon(data []byte, template bool) (*MenuIcon, error) {
 // menuIcons are the images of menu items by their hash, so that icons of
 // the same image share what the backend makes of it, which it makes once,
 // even as an app makes its icons again. menuMu guards it.
-var menuIcons map[uint64]weak.Pointer[platform.MenuIcon]
+var menuIcons map[uint64]weak.Pointer[driver.MenuIcon]
 
 // menuIcon returns the icon of an image, shared with the items that show
 // the same. menuMu must be held.
-func menuIcon(data []byte, template bool) *platform.MenuIcon {
+func menuIcon(data []byte, template bool) *driver.MenuIcon {
 	h := uint64(14695981039346656037) // FNV-1a
 	for _, c := range data {
 		h = (h ^ uint64(c)) * 1099511628211
@@ -572,9 +572,9 @@ func menuIcon(data []byte, template bool) *platform.MenuIcon {
 		return ic
 	}
 	if menuIcons == nil {
-		menuIcons = map[uint64]weak.Pointer[platform.MenuIcon]{}
+		menuIcons = map[uint64]weak.Pointer[driver.MenuIcon]{}
 	}
-	ic := &platform.MenuIcon{PNG: bytes.Clone(data), Template: template}
+	ic := &driver.MenuIcon{PNG: bytes.Clone(data), Template: template}
 	menuIcons[h] = weak.Make(ic)
 	if len(menuIcons) > 64 && len(menuIcons)&63 == 0 {
 		for k, wp := range menuIcons {
@@ -668,7 +668,7 @@ func updateRecentMenus() {
 	}
 }
 
-func (m *Menu) snapshot() *platform.Menu {
+func (m *Menu) snapshot() *driver.Menu {
 	if m == nil {
 		return nil
 	}
@@ -677,22 +677,22 @@ func (m *Menu) snapshot() *platform.Menu {
 	return m.snapshotLocked()
 }
 
-func (m *Menu) snapshotLocked() *platform.Menu {
-	pm := &platform.Menu{Items: make([]*platform.MenuItem, 0, len(m.items))}
+func (m *Menu) snapshotLocked() *driver.Menu {
+	pm := &driver.Menu{Items: make([]*driver.MenuItem, 0, len(m.items))}
 	for _, it := range m.items {
 		pm.Items = append(pm.Items, it.snapshotLocked())
 	}
 	return pm
 }
 
-func (it *MenuItem) snapshotLocked() *platform.MenuItem {
-	p := &platform.MenuItem{
+func (it *MenuItem) snapshotLocked() *driver.MenuItem {
+	p := &driver.MenuItem{
 		ID:             it.uid,
 		Label:          it.Label,
 		Subtitle:       it.Subtitle,
 		Badge:          it.Badge,
-		BadgeAlign:     platform.BadgeAlignment(it.BadgeAlign),
-		BadgeShape:     platform.BadgeShape(it.BadgeShape),
+		BadgeAlign:     driver.BadgeAlignment(it.BadgeAlign),
+		BadgeShape:     driver.BadgeShape(it.BadgeShape),
 		BadgeColor:     menuColor(it.BadgeColor),
 		BadgeTextColor: menuColor(it.BadgeTextColor),
 		KeepOpen:       it.KeepOpen,
@@ -708,13 +708,13 @@ func (it *MenuItem) snapshotLocked() *platform.MenuItem {
 	}
 	switch it.Type {
 	case MenuItemSeparator:
-		p.Type = platform.MenuItemSeparator
+		p.Type = driver.MenuItemSeparator
 	case MenuItemSubmenu:
-		p.Type = platform.MenuItemSubmenu
+		p.Type = driver.MenuItemSubmenu
 	case MenuItemCheckbox:
-		p.Type = platform.MenuItemCheckbox
+		p.Type = driver.MenuItemCheckbox
 	case MenuItemRadio:
-		p.Type = platform.MenuItemRadio
+		p.Type = driver.MenuItemRadio
 	}
 	p.Swatch = menuColor(it.Swatch)
 	if it.sub != nil {
@@ -737,7 +737,7 @@ var popupClicks struct {
 
 // snapshotPopupMenu shallow-clones m with fresh unique item IDs mapped back to
 // m's original item IDs for chosen when clicked.
-func snapshotPopupMenu(m *platform.Menu, chosen func(int)) *platform.Menu {
+func snapshotPopupMenu(m *driver.Menu, chosen func(int)) *driver.Menu {
 	if m == nil {
 		return nil
 	}
@@ -754,17 +754,17 @@ func snapshotPopupMenu(m *platform.Menu, chosen func(int)) *platform.Menu {
 	return snap
 }
 
-func clonePopupMenuLocked(m *platform.Menu, origIDs *[]int) *platform.Menu {
+func clonePopupMenuLocked(m *driver.Menu, origIDs *[]int) *driver.Menu {
 	if m == nil {
 		return nil
 	}
 	out := *m
-	out.Items = make([]*platform.MenuItem, len(m.Items))
+	out.Items = make([]*driver.MenuItem, len(m.Items))
 	for i, it := range m.Items {
 		cp := *it
 		switch it.Type {
-		case platform.MenuItemSeparator:
-		case platform.MenuItemSubmenu:
+		case driver.MenuItemSeparator:
+		case driver.MenuItemSubmenu:
 			cp.Submenu = clonePopupMenuLocked(it.Submenu, origIDs)
 		default:
 			menuItems.next++

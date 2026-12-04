@@ -6,8 +6,8 @@ import (
 	"image/png"
 	"slices"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 	"github.com/ekesti/etch/transfer"
 )
 
@@ -41,11 +41,11 @@ type ClipboardOptions struct {
 var ErrClipboardReentrant = errors.New("etch: clipboard access from a clipboard provider")
 
 // ErrClipboardChanged means ownership changed while a read was in progress.
-var ErrClipboardChanged = platform.ErrClipboardChanged
+var ErrClipboardChanged = driver.ErrClipboardChanged
 
 // ErrClipboardPersistence means the desktop cannot store clipboard data
 // after the owning application exits. Providers have still been materialized.
-var ErrClipboardPersistence = platform.ErrClipboardPersistence
+var ErrClipboardPersistence = driver.ErrClipboardPersistence
 
 // Clipboard state is main-thread only. User release hooks are deferred until
 // native callbacks unwind, including callbacks made during Write itself.
@@ -141,7 +141,7 @@ func (ClipboardModule) Write(data transfer.Data, options ...ClipboardOptions) er
 	if len(options) > 1 {
 		panic("etch: Clipboard.Write accepts at most one options value")
 	}
-	if slices.Contains(data.Formats(), platform.DragSessionFormat) {
+	if slices.Contains(data.Formats(), driver.DragSessionFormat) {
 		return errors.New("etch: clipboard cannot contain a process-local drag session")
 	}
 	var opts ClipboardOptions

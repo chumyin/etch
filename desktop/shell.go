@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ekesti/etch/internal/host"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // ShellModule integrates with the desktop environment.

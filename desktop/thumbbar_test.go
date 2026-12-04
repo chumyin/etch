@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 func TestThumbBar(t *testing.T) {
@@ -34,18 +34,18 @@ func TestThumbBar(t *testing.T) {
 	if err := SetThumbBar(w, []ThumbButton{button(0, icon), {Icon: other, ToolTip: "Stop", Disabled: true, Click: button(1, other).Click}}); err != nil {
 		t.Fatalf("SetThumbBar: %v", err)
 	}
-	if got := host.OnMainValue(func() []platform.ThumbButton { return fw.ThumbBar }); len(got) != 2 ||
+	if got := host.OnMainValue(func() []driver.ThumbButton { return fw.ThumbBar }); len(got) != 2 ||
 		!bytes.Equal(got[0].Icon, icon) || !bytes.Equal(got[1].Icon, other) || got[1].ToolTip != "Stop" || !got[1].Disabled {
 		t.Errorf("fake toolbar = %+v", got)
 	}
 
 	// A click runs the Click of the button at the position the shell
 	// reports.
-	host.OnMain(func() { fw.H.(platform.ThumbBarHandler).ThumbButtonClicked(1) })
+	host.OnMain(func() { fw.H.(driver.ThumbBarHandler).ThumbButtonClicked(1) })
 	if i := <-clicks; i != 1 {
 		t.Errorf("Click reported button %d", i)
 	}
-	host.OnMain(func() { fw.H.(platform.ThumbBarHandler).ThumbButtonClicked(0) })
+	host.OnMain(func() { fw.H.(driver.ThumbBarHandler).ThumbButtonClicked(0) })
 	if i := <-clicks; i != 0 {
 		t.Errorf("Click reported button %d", i)
 	}
@@ -59,27 +59,27 @@ func TestThumbBar(t *testing.T) {
 		t.Fatalf("SetThumbBar again: %v", err)
 	}
 	changed[0] = 'X'
-	if got := host.OnMainValue(func() []platform.ThumbButton { return fw.ThumbBar }); !bytes.Equal(got[0].Icon, icon) ||
+	if got := host.OnMainValue(func() []driver.ThumbButton { return fw.ThumbBar }); !bytes.Equal(got[0].Icon, icon) ||
 		!bytes.Equal(got[1].Icon, third) || got[1].ToolTip != "Go" || got[1].Disabled {
 		t.Errorf("updated toolbar = %+v", got)
 	}
-	if saved := host.OnMainValue(func() []platform.ThumbButton { return host.WindowThumbButtons(w) }); !bytes.Equal(saved[0].Icon, icon) || !bytes.Equal(saved[1].Icon, third) {
+	if saved := host.OnMainValue(func() []driver.ThumbButton { return host.WindowThumbButtons(w) }); !bytes.Equal(saved[0].Icon, icon) || !bytes.Equal(saved[1].Icon, third) {
 		t.Errorf("core saved icons = %q, %q", saved[0].Icon, saved[1].Icon)
 	}
 
 	// With no Click set or an out-of-range id, no click should run.
-	host.OnMain(func() { fw.H.(platform.ThumbBarHandler).ThumbButtonClicked(0) })
+	host.OnMain(func() { fw.H.(driver.ThumbBarHandler).ThumbButtonClicked(0) })
 	select {
 	case i := <-clicks:
 		t.Errorf("Click ran for button %d", i)
 	default:
 	}
-	host.OnMain(func() { fw.H.(platform.ThumbBarHandler).ThumbButtonClicked(1) })
+	host.OnMain(func() { fw.H.(driver.ThumbBarHandler).ThumbButtonClicked(1) })
 	if i := <-clicks; i != 1 {
 		t.Errorf("Click reported button %d", i)
 	}
 	for _, bad := range []int{-1, 2} {
-		host.OnMain(func() { fw.H.(platform.ThumbBarHandler).ThumbButtonClicked(bad) })
+		host.OnMain(func() { fw.H.(driver.ThumbBarHandler).ThumbButtonClicked(bad) })
 		select {
 		case i := <-clicks:
 			t.Errorf("Click ran for out-of-range id %d -> %d", bad, i)

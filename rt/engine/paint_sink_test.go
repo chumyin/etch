@@ -8,7 +8,7 @@ import (
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/content"
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
 )

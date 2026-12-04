@@ -3,8 +3,8 @@
 package main
 
 import (
-	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/unsupported"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/stub"
 )
 
-func newNativeBackend() platform.Backend { return unsupported.New() }
+func newNativeBackend() driver.Backend { return stub.New() }

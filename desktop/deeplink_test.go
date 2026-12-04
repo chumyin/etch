@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/host"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 func TestURLSchemes(t *testing.T) {

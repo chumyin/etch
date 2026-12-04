@@ -16,7 +16,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/testwait"
+	"github.com/ekesti/etch/internal/testutil"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goitalic"
 	"golang.org/x/image/font/gofont/gomedium"
@@ -2128,7 +2128,7 @@ func TestFontOfKeptLayoutOutlivesFlush(t *testing.T) {
 	if e.fontCount() != 0 || len(e.released) != 0 {
 		t.Fatalf("%d fonts kept, %d released as the System let go of them", e.fontCount(), len(e.released))
 	}
-	testwait.Until(t, "the fonts nothing refers to released", func() bool {
+	testutil.Until(t, "the fonts nothing refers to released", func() bool {
 		runtime.GC()
 		s.EndFrame()
 		return len(e.released) == int(e.made)-1
@@ -2140,7 +2140,7 @@ func TestFontOfKeptLayoutOutlivesFlush(t *testing.T) {
 		t.Fatalf("the kept layout's font is %d, was %d", got, native)
 	}
 	runtime.KeepAlive(kept)
-	testwait.Until(t, "the kept layout's font released", func() bool {
+	testutil.Until(t, "the kept layout's font released", func() bool {
 		runtime.GC()
 		s.EndFrame()
 		return e.released[native]
@@ -2226,12 +2226,12 @@ func TestNewSystemClosesEngine(t *testing.T) {
 		s.Layout(Params{Text: "Held", Style: Style{Size: 14}})
 	}()
 	native := kept.Lines[0].Glyphs[0].Font.native
-	testwait.Until(t, "the engine of the unreachable System closed", func() bool {
+	testutil.Until(t, "the engine of the unreachable System closed", func() bool {
 		runtime.GC()
 		closed, _ := rec.read()
 		return closed
 	})
-	testwait.Until(t, "the fonts nothing refers to released", func() bool {
+	testutil.Until(t, "the fonts nothing refers to released", func() bool {
 		runtime.GC()
 		_, released := rec.read()
 		return len(released) == made-1
@@ -2240,7 +2240,7 @@ func TestNewSystemClosesEngine(t *testing.T) {
 		t.Fatal("the font of the layout kept past its System was released")
 	}
 	runtime.KeepAlive(kept)
-	testwait.Until(t, "the kept layout's font released", func() bool {
+	testutil.Until(t, "the kept layout's font released", func() bool {
 		runtime.GC()
 		_, released := rec.read()
 		return released[native]
@@ -2262,7 +2262,7 @@ func TestNewSystemsUnreachable(t *testing.T) {
 		systems = append(systems, weak.Make(s))
 		kept = append(kept, l)
 	}
-	testwait.Until(t, "the Systems New made unreachable", func() bool {
+	testutil.Until(t, "the Systems New made unreachable", func() bool {
 		runtime.GC()
 		return !slices.ContainsFunc(systems, func(w weak.Pointer[System]) bool { return w.Value() != nil })
 	})

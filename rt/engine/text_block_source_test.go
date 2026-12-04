@@ -8,8 +8,8 @@ import (
 
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
@@ -145,7 +145,7 @@ func TestTextBlock1MColdOpenAndSourceEdit(t *testing.T) {
 	shapedBeforeSel := dl.ShapedCount()
 	tb.SetSelection(0, src.RuneLen(), rStart+5, true)
 	tb.Sync()
-	tb.SyncIME(12, 24, platform.TextPurposeNormal, true)
+	tb.SyncIME(12, 24, driver.TextPurposeNormal, true)
 	if dl.ShapedCount() != shapedBeforeSel {
 		t.Fatalf("selection/IME shaped offscreen paragraphs: %d -> %d", shapedBeforeSel, dl.ShapedCount())
 	}

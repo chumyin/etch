@@ -6,15 +6,15 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // TestDialogFiltersByType passes a filter's MIME types, wildcards too, to
 // the system's picker with its extensions.
 func TestDialogFiltersByType(t *testing.T) {
-	var got []platform.FileFilter
+	var got []driver.FileFilter
 	onMain(func() {
-		fb.OnOpenDialog = func(o *platform.OpenDialogOptions) []string {
+		fb.OnOpenDialog = func(o *driver.OpenDialogOptions) []string {
 			got = o.Filters
 			return nil
 		}
@@ -43,7 +43,7 @@ func TestDialogSaveCopy(t *testing.T) {
 	var defaultPath string
 	var chosen string
 	onMain(func() {
-		fb.OnSaveDialog = func(o *platform.SaveDialogOptions) string {
+		fb.OnSaveDialog = func(o *driver.SaveDialogOptions) string {
 			defaultPath = o.DefaultPath
 			return chosen
 		}
@@ -99,12 +99,12 @@ func TestDialogSaveCopy(t *testing.T) {
 // when unset, keeps explicit choices including -1, and maps out-of-range
 // dismissals back to it.
 func TestDialogMessageCancel(t *testing.T) {
-	var seen platform.MessageBoxOptions
+	var seen driver.MessageBoxOptions
 	var reply int
 	onMain(func() {
-		fb.OnMessageBox = func(o *platform.MessageBoxOptions) platform.MessageBoxResult {
+		fb.OnMessageBox = func(o *driver.MessageBoxOptions) driver.MessageBoxResult {
 			seen = *o
-			return platform.MessageBoxResult{Response: reply}
+			return driver.MessageBoxResult{Response: reply}
 		}
 	})
 	t.Cleanup(func() { onMain(func() { fb.OnMessageBox = nil }) })
@@ -171,12 +171,12 @@ func TestDialogMessageCancel(t *testing.T) {
 func TestDialogOpenAndMessage(t *testing.T) {
 	onMain(func() {
 		fb.OpenResult = []string{"/a.txt"}
-		fb.MessageResult = platform.MessageBoxResult{Response: 1, CheckboxChecked: true}
+		fb.MessageResult = driver.MessageBoxResult{Response: 1, CheckboxChecked: true}
 	})
 	t.Cleanup(func() {
 		onMain(func() {
 			fb.OpenResult = nil
-			fb.MessageResult = platform.MessageBoxResult{}
+			fb.MessageResult = driver.MessageBoxResult{}
 		})
 	})
 

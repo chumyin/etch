@@ -3,11 +3,11 @@ package etch
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/fake"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/mock"
 )
 
-func testFlyout(t *testing.T, opts FlyoutOptions) (*Window, *fake.Window) {
+func testFlyout(t *testing.T, opts FlyoutOptions) (*Window, *mock.Window) {
 	t.Helper()
 	fl := NewFlyout(opts)
 	t.Cleanup(fl.Destroy)

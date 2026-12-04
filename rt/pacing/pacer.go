@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 const (
@@ -96,7 +96,7 @@ func (p *Pacer) MotionActive() bool {
 // preferring TargetPresent on paced SurfaceFrame events, then Timestamp,
 // falling back to MonotonicNow, and clamping to preserve monotonicity.
 func (p *Pacer) SampleTime(ev geom.SurfaceEvent) time.Duration {
-	return p.SampleTimeAt(ev, platform.MonotonicNow())
+	return p.SampleTimeAt(ev, driver.MonotonicNow())
 }
 
 // EventTime returns the raw monotonic timestamp of ev (never clamped to a future
@@ -109,7 +109,7 @@ func EventTime(ev geom.SurfaceEvent, nowFn func() time.Duration) time.Duration {
 	if nowFn != nil {
 		return nowFn()
 	}
-	return platform.MonotonicNow()
+	return driver.MonotonicNow()
 }
 
 // FrameSampleTime resolves a monotonic animation evaluation timestamp for a

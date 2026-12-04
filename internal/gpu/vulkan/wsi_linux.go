@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
-func createPlatformSurface(d *Device, nat platform.SurfaceNative) (vkSurfaceKHR, error) {
+func createPlatformSurface(d *Device, nat driver.SurfaceNative) (vkSurfaceKHR, error) {
 	var cs callScratch
 	var surf vkSurfaceKHR
 	if nat.WaylandDisplay != 0 && nat.WaylandSurface != 0 {

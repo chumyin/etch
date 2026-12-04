@@ -11,9 +11,9 @@ import (
 
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/gpu/backend"
-	"github.com/ekesti/etch/internal/platform"
+	backend "github.com/ekesti/etch/internal/gpu"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
@@ -107,7 +107,7 @@ func runHeadlessSmoke(pref string, frames int, ov probe.OverlayMode) error {
 							NodeID: uint64(i + 1),
 							Layer:  lid,
 							Look:   lk,
-							Bounds: platform.RectF{X: 0, Y: 0, W: 56, H: 34},
+							Bounds: driver.RectF{X: 0, Y: 0, W: 56, H: 34},
 							Flags:  hit.FlagHoverable | hit.FlagPressable,
 						})
 					}
@@ -138,7 +138,7 @@ func runHeadlessSmoke(pref string, frames int, ov probe.OverlayMode) error {
 			cell := i % 100
 			px := float64((cell%10)*72 + 32)
 			py := float64((cell/10)*48 + 60)
-			h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: px, Y: py})
+			h.SendEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: px, Y: py})
 			if i%30 == 0 {
 				for k := range 100 {
 					h.Surface.Motion().SetSpringTarget(tracks[k], float32((i+k)%40), nil, nil)
@@ -156,17 +156,17 @@ func runHeadlessSmoke(pref string, frames int, ov probe.OverlayMode) error {
 }
 
 type liveWindowHandler struct {
-	b    platform.Backend
+	b    driver.Backend
 	conn *content.Conn
 	surf *engine.Surface
-	win  platform.Window
+	win  driver.Window
 }
 
-func (h *liveWindowHandler) SurfaceEvent(ev platform.SurfaceEvent) platform.EventOutcome {
+func (h *liveWindowHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 	if h.conn != nil && h.conn.Event != nil {
 		return h.conn.Event(ev)
 	}
-	return platform.OutcomeIgnored
+	return driver.OutcomeIgnored
 }
 
 func (h *liveWindowHandler) ShouldClose() bool { return true }
@@ -190,7 +190,7 @@ func (h *liveWindowHandler) LeftFullScreen()     {}
 func (h *liveWindowHandler) TitleBarChanged()    {}
 
 type liveAppHandler struct {
-	b         platform.Backend
+	b         driver.Backend
 	bkPref    string
 	overlay   probe.OverlayMode
 	probeAddr string
@@ -198,7 +198,7 @@ type liveAppHandler struct {
 	ctlSrv *ctl.Server
 	rt     *engine.Runtime
 	surf   *engine.Surface
-	win    platform.Window
+	win    driver.Window
 
 	mu   sync.Mutex
 	q    []func()
@@ -322,8 +322,8 @@ func (a *liveAppHandler) Ready() {
 					NodeID:     1,
 					Layer:      lid,
 					Look:       lk,
-					Bounds:     platform.RectF{X: 0, Y: 0, W: 220, H: 64},
-					Cursor:     platform.CursorPointer,
+					Bounds:     driver.RectF{X: 0, Y: 0, W: 220, H: 64},
+					Cursor:     driver.CursorPointer,
 					Flags:      hit.FlagHoverable | hit.FlagPressable | hit.FlagFocusable,
 					HasHandler: true,
 				})
@@ -345,8 +345,8 @@ func (a *liveAppHandler) Ready() {
 					tb.Sync()
 				}
 			},
-			OnEvent: func(s *engine.Surface, ev platform.SurfaceEvent) platform.EventOutcome {
-				if ev.Kind == platform.PointerUp && s.LastHit().ClickedNode == 1 {
+			OnEvent: func(s *engine.Surface, ev driver.SurfaceEvent) driver.EventOutcome {
+				if ev.Kind == driver.PointerUp && s.LastHit().ClickedNode == 1 {
 					next := float32(24)
 					if v, ok := s.Motion().Value(cardTrack); ok && v > 120 {
 						next = 24
@@ -355,15 +355,15 @@ func (a *liveAppHandler) Ready() {
 					}
 					s.Motion().SetSpringTarget(cardTrack, next, nil, nil)
 					s.MarkDirty(content.DirtyMotion)
-					return platform.OutcomeHandled
+					return driver.OutcomeHandled
 				}
-				return platform.OutcomeIgnored
+				return driver.OutcomeIgnored
 			},
 		},
 	})
 
 	wh := &liveWindowHandler{b: a.b, surf: surf}
-	win, err := a.b.NewWindow(&platform.WindowOptions{
+	win, err := a.b.NewWindow(&driver.WindowOptions{
 		Title:   "Etch L1 Stage-2",
 		Width:   640,
 		Height:  400,
@@ -401,26 +401,26 @@ func (a *liveAppHandler) Terminating() {
 	a.mu.Unlock()
 	a.cleanup()
 }
-func (a *liveAppHandler) Activated(bool)                        {}
-func (a *liveAppHandler) DidBecomeActive()                      {}
-func (a *liveAppHandler) DidResignActive()                      {}
-func (a *liveAppHandler) OpenURLs([]string)                     {}
-func (a *liveAppHandler) OpenFiles([]string)                    {}
-func (a *liveAppHandler) MenuItemClicked(int)                   {}
-func (a *liveAppHandler) ThemeChanged()                         {}
-func (a *liveAppHandler) DisplaysChanged()                      {}
-func (a *liveAppHandler) LocaleChanged()                        {}
-func (a *liveAppHandler) PowerEvent(string)                     {}
-func (a *liveAppHandler) NetworkChanged(platform.NetworkStatus) {}
-func (a *liveAppHandler) HotkeyPressed(int)                     {}
-func (a *liveAppHandler) HotkeyBound(int, string)               {}
-func (a *liveAppHandler) NotificationClicked(string)            {}
-func (a *liveAppHandler) MemoryWarning()                        {}
+func (a *liveAppHandler) Activated(bool)                      {}
+func (a *liveAppHandler) DidBecomeActive()                    {}
+func (a *liveAppHandler) DidResignActive()                    {}
+func (a *liveAppHandler) OpenURLs([]string)                   {}
+func (a *liveAppHandler) OpenFiles([]string)                  {}
+func (a *liveAppHandler) MenuItemClicked(int)                 {}
+func (a *liveAppHandler) ThemeChanged()                       {}
+func (a *liveAppHandler) DisplaysChanged()                    {}
+func (a *liveAppHandler) LocaleChanged()                      {}
+func (a *liveAppHandler) PowerEvent(string)                   {}
+func (a *liveAppHandler) NetworkChanged(driver.NetworkStatus) {}
+func (a *liveAppHandler) HotkeyPressed(int)                   {}
+func (a *liveAppHandler) HotkeyBound(int, string)             {}
+func (a *liveAppHandler) NotificationClicked(string)          {}
+func (a *liveAppHandler) MemoryWarning()                      {}
 
 func runLiveWindow(bkPref string, ov probe.OverlayMode, probeAddr string) {
 	b := newNativeBackend()
 	app := &liveAppHandler{b: b, bkPref: bkPref, overlay: ov, probeAddr: probeAddr}
-	if err := b.Init(app, platform.AppOptions{Name: "EtchStage2"}); err != nil {
+	if err := b.Init(app, driver.AppOptions{Name: "EtchStage2"}); err != nil {
 		log.Fatalf("backend init: %v", err)
 	}
 	_ = b.Run()

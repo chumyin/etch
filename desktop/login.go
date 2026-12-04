@@ -4,7 +4,7 @@ import (
 	"os"
 	"slices"
 
-	"github.com/ekesti/etch/internal/host"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 const loginArg = "--etch-opened-at-login"

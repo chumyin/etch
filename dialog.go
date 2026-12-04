@@ -4,8 +4,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 var errLoopStopped = host.ErrLoopStopped
@@ -126,17 +126,17 @@ type MessageResult struct {
 	CheckboxChecked bool
 }
 
-func (w *Window) nativeOrNil() platform.Window {
+func (w *Window) nativeOrNil() driver.Window {
 	if w == nil {
 		return nil
 	}
 	return w.native
 }
 
-func toFilters(fs []FileFilter) []platform.FileFilter {
-	out := make([]platform.FileFilter, len(fs))
+func toFilters(fs []FileFilter) []driver.FileFilter {
+	out := make([]driver.FileFilter, len(fs))
 	for i, f := range fs {
-		out[i] = platform.FileFilter(f)
+		out[i] = driver.FileFilter(f)
 	}
 	return out
 }
@@ -150,7 +150,7 @@ func (DialogModule) Open(opts OpenDialogOptions) ([]string, error) {
 		err   error
 	}
 	ch := make(chan result, 1)
-	popts := &platform.OpenDialogOptions{
+	popts := &driver.OpenDialogOptions{
 		Title:                      opts.Title,
 		DefaultPath:                opts.DefaultPath,
 		ButtonLabel:                opts.ButtonLabel,
@@ -204,7 +204,7 @@ func (DialogModule) Save(opts SaveDialogOptions) (string, error) {
 		err  error
 	}
 	ch := make(chan result, 1)
-	popts := &platform.SaveDialogOptions{
+	popts := &driver.SaveDialogOptions{
 		Title:                      opts.Title,
 		DefaultPath:                opts.DefaultPath,
 		ButtonLabel:                opts.ButtonLabel,
@@ -246,7 +246,7 @@ func (DialogModule) Message(opts MessageOptions) (MessageResult, error) {
 			}
 		}
 	}
-	popts := &platform.MessageBoxOptions{
+	popts := &driver.MessageBoxOptions{
 		Type:            string(opts.Type),
 		Title:           opts.Title,
 		Message:         opts.Message,
@@ -260,7 +260,7 @@ func (DialogModule) Message(opts MessageOptions) (MessageResult, error) {
 	}
 	ch := make(chan result, 1)
 	if !postMain(func() {
-		backend().Dialogs().ShowMessageBox(opts.Parent.nativeOrNil(), popts, func(r platform.MessageBoxResult, err error) {
+		backend().Dialogs().ShowMessageBox(opts.Parent.nativeOrNil(), popts, func(r driver.MessageBoxResult, err error) {
 			button := r.Response
 			if button < 0 || button >= len(buttons) {
 				button = cancel // dismissed without a button, e.g. when quitting

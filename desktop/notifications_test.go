@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/testwait"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
+	"github.com/ekesti/etch/internal/testutil"
 )
 
 func TestNotificationShowContextCanceled(t *testing.T) {
@@ -30,9 +30,9 @@ func TestNotificationShowContextCancelsPendingAuthorization(t *testing.T) {
 	defer cancel()
 	started := make(chan struct{})
 	var pending func(error)
-	var delivered *platform.Notification
+	var delivered *driver.Notification
 	host.OnMain(func() {
-		fb.OnNotification = func(note *platform.Notification, done func(error)) {
+		fb.OnNotification = func(note *driver.Notification, done func(error)) {
 			delivered, pending = note, done
 			close(started)
 		}
@@ -41,9 +41,9 @@ func TestNotificationShowContextCancelsPendingAuthorization(t *testing.T) {
 	n := NewNotification(NotificationOptions{ID: "pending-authorization"})
 	result := make(chan error, 1)
 	go func() { result <- n.ShowContext(ctx) }()
-	testwait.For(t, "notification authorization request", started)
+	testutil.For(t, "notification authorization request", started)
 	cancel()
-	if err := testwait.For(t, "canceled notification worker", result); !errors.Is(err, context.Canceled) {
+	if err := testutil.For(t, "canceled notification worker", result); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ShowContext = %v", err)
 	}
 	// A late positive authorization answer must not display a canceled note.
@@ -120,7 +120,7 @@ func TestClearNotifications(t *testing.T) {
 	two := showNotification(t, NotificationOptions{Title: "two"})
 	closed := showNotification(t, NotificationOptions{Title: "closed"})
 	closed.Close()
-	earlier := &platform.Notification{ID: "earlier-run", Title: "earlier"}
+	earlier := &driver.Notification{ID: "earlier-run", Title: "earlier"}
 	host.OnMain(func() { fb.Delivered(earlier) })
 
 	clicked := 0

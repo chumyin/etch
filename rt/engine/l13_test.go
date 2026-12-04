@@ -9,9 +9,9 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
@@ -51,15 +51,15 @@ func TestSurfaceHitRouterZeroL2HoverAndCursor(t *testing.T) {
 					NodeID: 1,
 					Layer:  0,
 					Look:   btnLook,
-					Bounds: platform.RectF{X: 20, Y: 20, W: 100, H: 40},
-					Cursor: platform.CursorPointer,
+					Bounds: driver.RectF{X: 20, Y: 20, W: 100, H: 40},
+					Cursor: driver.CursorPointer,
 					Flags:  hit.FlagHoverable | hit.FlagPressable,
 					// HasHandler == false: hover must settle without calling OnEvent.
 				})
 			},
-			OnEvent: func(s *engine.Surface, ev platform.SurfaceEvent) platform.EventOutcome {
+			OnEvent: func(s *engine.Surface, ev driver.SurfaceEvent) driver.EventOutcome {
 				onEventCalls++
-				return platform.OutcomeHandled
+				return driver.OutcomeHandled
 			},
 		},
 	})
@@ -72,11 +72,11 @@ func TestSurfaceHitRouterZeroL2HoverAndCursor(t *testing.T) {
 	h.StepFrame(0)
 
 	// Sweep pointer over Look-backed button -> updates cursor + LookHovered with 0 OnEvent calls.
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.PointerMove, X: 50, Y: 35})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: 50, Y: 35})
 	if onEventCalls != 0 {
 		t.Fatalf("expected 0 L2 OnEvent callbacks on passive hover, got %d", onEventCalls)
 	}
-	if h.Cursor() != platform.CursorPointer {
+	if h.Cursor() != driver.CursorPointer {
 		t.Fatalf("expected CursorPointer, got %v", h.Cursor())
 	}
 	if tbl.LookFlagsOf(btnLook)&binding.LookHovered == 0 {
@@ -142,7 +142,7 @@ func TestTextBlockEditAuditParityRecolorAndIME(t *testing.T) {
 	beforeRebuilds := h.Runtime.Probe.Summary().RootRebuilds
 	tb.SetText("Hello Etch!")
 	tb.SetSelection(0, 5, 11, true)
-	tb.SyncIME(10, 12, platform.TextPurposeNormal, true)
+	tb.SyncIME(10, 12, driver.TextPurposeNormal, true)
 	h.StepFrame(8 * time.Millisecond)
 
 	if h.Runtime.Probe.Summary().RootRebuilds != beforeRebuilds {
@@ -178,7 +178,7 @@ func TestTextBlockEditAuditParityRecolorAndIME(t *testing.T) {
 	// Warm once so selPrims/selBuf hit steady-state capacity, then assert 0 allocs/op.
 	tb.SetSelection(1, 6, 6, true)
 	tb.Sync()
-	tb.SyncIME(10, 12, platform.TextPurposeNormal, true)
+	tb.SyncIME(10, 12, driver.TextPurposeNormal, true)
 	caretFlip := 0
 	allocs := testing.AllocsPerRun(50, func() {
 		caretFlip++
@@ -188,7 +188,7 @@ func TestTextBlockEditAuditParityRecolorAndIME(t *testing.T) {
 			tb.SetSelection(1, 6, 6, true)
 		}
 		tb.Sync()
-		tb.SyncIME(10, 12, platform.TextPurposeNormal, true)
+		tb.SyncIME(10, 12, driver.TextPurposeNormal, true)
 	})
 	if allocs != 0 {
 		t.Fatalf("expected 0 allocs/op on TextBlock SetSelection+Sync+SyncIME, got %v", allocs)
@@ -248,8 +248,8 @@ func TestPathCacheCanvasAndAccessSync(t *testing.T) {
 	defer h.Close()
 
 	acc = engine.NewAccessSync()
-	acc.Upsert(platform.AccessNode{ID: 1, Label: "Canvas", Role: platform.RoleGroup, Bounds: platform.RectF{W: 128, H: 96}})
-	acc.Upsert(platform.AccessNode{ID: 2, ParentID: 1, Label: "Vector", Role: platform.RoleButton, Bounds: platform.RectF{X: 10, Y: 10, W: 70, H: 50}})
+	acc.Upsert(driver.AccessNode{ID: 1, Label: "Canvas", Role: driver.RoleGroup, Bounds: driver.RectF{W: 128, H: 96}})
+	acc.Upsert(driver.AccessNode{ID: 2, ParentID: 1, Label: "Vector", Role: driver.RoleButton, Bounds: driver.RectF{X: 10, Y: 10, W: 70, H: 50}})
 	acc.SetFocus(2)
 
 	h.Surface.MarkDirty(content.DirtyTree)
@@ -266,20 +266,20 @@ func TestPathCacheCanvasAndAccessSync(t *testing.T) {
 	if bp1 == nil || !bp1.Img.OK {
 		t.Fatal("expected valid BakedPath")
 	}
-	h.Runtime.AtlasPool.SetResidency(platform.ResidencyLowMemory)
+	h.Runtime.AtlasPool.SetResidency(driver.ResidencyLowMemory)
 	bp2 := canvas.Paths().BakeFill(pb.Commands(), engine.FillNonZero, 1)
 	if bp2 == nil || !bp2.Img.OK {
 		t.Fatal("expected PathCache to recover after ShapeAtlas reclaim")
 	}
 
 	// AccessibilityOn pushes initial tree via AccessDelta, then updates only changed node.
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.AccessibilityOn})
 	h.StepFrame(8 * time.Millisecond)
 	tree, gen1 := h.AccessTree()
 	if tree == nil || len(tree.Nodes) != 2 || tree.Focus != 2 {
 		t.Fatalf("expected 2 AT nodes + focus 2, got tree=%+v", tree)
 	}
-	acc.Upsert(platform.AccessNode{ID: 2, ParentID: 1, Label: "Vector Updated", Role: platform.RoleButton, Bounds: platform.RectF{X: 10, Y: 10, W: 70, H: 50}})
+	acc.Upsert(driver.AccessNode{ID: 2, ParentID: 1, Label: "Vector Updated", Role: driver.RoleButton, Bounds: driver.RectF{X: 10, Y: 10, W: 70, H: 50}})
 	h.Surface.MarkDirty(content.DirtyAccess)
 	h.StepFrame(8 * time.Millisecond)
 	tree2, gen2 := h.AccessTree()
@@ -288,9 +288,9 @@ func TestPathCacheCanvasAndAccessSync(t *testing.T) {
 	}
 
 	// AccessibilityOff -> AccessibilityOn re-emits clean reset tree.
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.AccessibilityOff})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.AccessibilityOff})
 	acc.Flush(h.Surface)
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.AccessibilityOn})
 	h.StepFrame(8 * time.Millisecond)
 	_, gen3 := h.AccessTree()
 	if gen3 <= gen2 {
@@ -332,7 +332,7 @@ func TestPathCacheSharedLRUAndZeroAllocHit(t *testing.T) {
 	}
 
 	// LowMemory clears shared Runtime.Paths and recovers cleanly on next bake.
-	h.Runtime.SetResidency(platform.ResidencyLowMemory)
+	h.Runtime.SetResidency(driver.ResidencyLowMemory)
 	if h.Runtime.Paths.Len() != 0 {
 		t.Fatalf("expected LowMemory to clear Runtime.Paths, got %d", h.Runtime.Paths.Len())
 	}
@@ -558,13 +558,13 @@ func TestCanvasPersistentAndTransientHitRegions(t *testing.T) {
 	c1 := engine.NewCanvas(h.Surface, 0, 1)
 	c2 := engine.NewCanvas(h.Surface, 0, 2)
 
-	c1.AddPersistentHitRegion(hit.Region{NodeID: 101, Bounds: platform.RectF{X: 0, Y: 0, W: 40, H: 40}, Flags: hit.FlagHoverable})
-	c1.AddPersistentHitRegion(hit.Region{NodeID: 102, Bounds: platform.RectF{X: 40, Y: 0, W: 40, H: 40}, Flags: hit.FlagHoverable})
+	c1.AddPersistentHitRegion(hit.Region{NodeID: 101, Bounds: driver.RectF{X: 0, Y: 0, W: 40, H: 40}, Flags: hit.FlagHoverable})
+	c1.AddPersistentHitRegion(hit.Region{NodeID: 102, Bounds: driver.RectF{X: 40, Y: 0, W: 40, H: 40}, Flags: hit.FlagHoverable})
 	c1.SetDraw(func(c *engine.Canvas) {
-		c.AddHitRegion(hit.Region{NodeID: 201, Bounds: platform.RectF{X: 0, Y: 40, W: 40, H: 40}, Flags: hit.FlagHoverable})
+		c.AddHitRegion(hit.Region{NodeID: 201, Bounds: driver.RectF{X: 0, Y: 40, W: 40, H: 40}, Flags: hit.FlagHoverable})
 	})
 	c1.Flush()
-	c2.AddPersistentHitRegion(hit.Region{NodeID: 301, Bounds: platform.RectF{X: 80, Y: 0, W: 40, H: 40}, Flags: hit.FlagHoverable})
+	c2.AddPersistentHitRegion(hit.Region{NodeID: 301, Bounds: driver.RectF{X: 80, Y: 0, W: 40, H: 40}, Flags: hit.FlagHoverable})
 
 	if h.Surface.Hit().Len() != 4 {
 		t.Fatalf("expected 4 hit regions, got %d", h.Surface.Hit().Len())
@@ -625,7 +625,7 @@ func TestSurfaceZeroL2ScrollRouting(t *testing.T) {
 					Flags:     scene.LayerVisible | scene.LayerInMotion | scene.LayerClipRect,
 					Opacity:   1,
 					Transform: scene.IdentityTransform(),
-					ClipBounds: platform.RectF{
+					ClipBounds: driver.RectF{
 						W: 200, H: 160,
 					},
 				})
@@ -636,15 +636,15 @@ func TestSurfaceZeroL2ScrollRouting(t *testing.T) {
 				s.Hit().Add(hit.Region{
 					NodeID:  1,
 					Layer:   0,
-					Bounds:  platform.RectF{W: 200, H: 160},
+					Bounds:  driver.RectF{W: 200, H: 160},
 					Flags:   hit.FlagScrollable | hit.FlagOpaque,
 					ScrollY: scrollTrack,
 					// HasHandler == false: scroll must route completely inside L1!
 				})
 			},
-			OnEvent: func(s *engine.Surface, ev platform.SurfaceEvent) platform.EventOutcome {
+			OnEvent: func(s *engine.Surface, ev driver.SurfaceEvent) driver.EventOutcome {
 				onEventCalls++
-				return platform.OutcomeHandled
+				return driver.OutcomeHandled
 			},
 		},
 	})
@@ -657,31 +657,31 @@ func TestSurfaceZeroL2ScrollRouting(t *testing.T) {
 	h.StepFrame(0)
 
 	// Send trackpad scroll gesture over Surface -> drives scrollTrack smoothly with 0 L2 OnEvent calls.
-	h.SendEvent(platform.SurfaceEvent{
-		Kind:        platform.PointerScroll,
+	h.SendEvent(driver.SurfaceEvent{
+		Kind:        driver.PointerScroll,
 		X:           80,
 		Y:           80,
 		DY:          40,
 		Precise:     true,
-		ScrollPhase: platform.ScrollPhaseBegan,
+		ScrollPhase: driver.ScrollPhaseBegan,
 		Timestamp:   16 * time.Millisecond,
 	})
-	h.SendEvent(platform.SurfaceEvent{
-		Kind:        platform.PointerScroll,
+	h.SendEvent(driver.SurfaceEvent{
+		Kind:        driver.PointerScroll,
 		X:           80,
 		Y:           80,
 		DY:          50,
 		Precise:     true,
-		ScrollPhase: platform.ScrollPhaseChanged,
+		ScrollPhase: driver.ScrollPhaseChanged,
 		Timestamp:   32 * time.Millisecond,
 	})
-	h.SendEvent(platform.SurfaceEvent{
-		Kind:        platform.PointerScroll,
+	h.SendEvent(driver.SurfaceEvent{
+		Kind:        driver.PointerScroll,
 		X:           80,
 		Y:           80,
 		DY:          0,
 		Precise:     true,
-		ScrollPhase: platform.ScrollPhaseEnded,
+		ScrollPhase: driver.ScrollPhaseEnded,
 		Timestamp:   48 * time.Millisecond,
 	})
 
@@ -753,7 +753,7 @@ func TestSlabAutoPinProtectsTextBlockFromHiddenShrink(t *testing.T) {
 
 	// Hidden residency shrink must NOT reclaim the pinned glyph page.
 	genBefore := maskPage.Generation()
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
 	h.Advance(6 * time.Second)
 	if maskPage.Generation() != genBefore || maskPage.Pins() == 0 {
 		t.Fatalf("expected pinned glyph page to survive ResidencyHidden shrink, gen=%d->%d pins=%d", genBefore, maskPage.Generation(), maskPage.Pins())
@@ -761,7 +761,7 @@ func TestSlabAutoPinProtectsTextBlockFromHiddenShrink(t *testing.T) {
 
 	// Forced repack bumps RepackEpoch -> next frame auto-rebuilds TextBlock cleanly.
 	h.Runtime.AtlasPool.Mask.ForceReset()
-	h.SendEvent(platform.SurfaceEvent{Kind: platform.SurfaceShown})
+	h.SendEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
 	h.StepFrame(8 * time.Millisecond)
 	h.StepFrame(8 * time.Millisecond)
 
@@ -967,7 +967,7 @@ func TestP6AsyncPipelineStallIsolation(t *testing.T) {
 						Flags:      scene.LayerVisible | scene.LayerInMotion | scene.LayerClipRect,
 						Opacity:    1,
 						Transform:  scene.IdentityTransform(),
-						ClipBounds: platform.RectF{W: 320, H: 240},
+						ClipBounds: driver.RectF{W: 320, H: 240},
 					})
 					rectChunk = sc.AllocChunk(layerID, 0, []scene.Primitive{
 						scene.InlineRectPrimitive(layerID, 10, 10, 180, 300, [4]float32{4, 4, 4, 4}, 0, scene.PackRGBA8(60, 130, 220, 255)),
@@ -976,7 +976,7 @@ func TestP6AsyncPipelineStallIsolation(t *testing.T) {
 					s.Hit().Add(hit.Region{
 						NodeID:  1,
 						Layer:   0,
-						Bounds:  platform.RectF{W: 320, H: 240},
+						Bounds:  driver.RectF{W: 320, H: 240},
 						Flags:   hit.FlagScrollable | hit.FlagOpaque,
 						ScrollY: scrollTrack,
 					})
@@ -1014,12 +1014,12 @@ func TestP6AsyncPipelineStallIsolation(t *testing.T) {
 	var maxFrame time.Duration
 	for f := range frames {
 		t0 := time.Now()
-		phase := platform.ScrollPhaseChanged
+		phase := driver.ScrollPhaseChanged
 		if f == 0 {
-			phase = platform.ScrollPhaseBegan
+			phase = driver.ScrollPhaseBegan
 		}
-		h.SendEvent(platform.SurfaceEvent{
-			Kind:        platform.PointerScroll,
+		h.SendEvent(driver.SurfaceEvent{
+			Kind:        driver.PointerScroll,
 			X:           160,
 			Y:           120,
 			DY:          15,

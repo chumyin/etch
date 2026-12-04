@@ -10,7 +10,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 type blurUniforms struct {
@@ -55,7 +55,7 @@ func (r *Renderer) blurDamageBounds(p scene.Primitive, layer scene.LayerGPU, xfo
 		if idx < 0 || idx >= len(xforms3D) {
 			return image.Rectangle{}, image.Rectangle{}
 		}
-		wb, ok := scene.ProjectRect(xforms3D[idx].M, platform.RectF{
+		wb, ok := scene.ProjectRect(xforms3D[idx].M, driver.RectF{
 			X: float64(p.Bounds[0]),
 			Y: float64(p.Bounds[1]),
 			W: float64(p.Bounds[2]),

@@ -1,6 +1,6 @@
 package etch
 
-import "github.com/ekesti/etch/internal/host"
+import "github.com/ekesti/etch/internal/os/host"
 
 // Preventable is embedded in events whose default action listeners can
 // cancel.
@@ -38,7 +38,7 @@ type FileDropEvent struct {
 type listeners[F any] struct{ host.Listeners[F] }
 
 func (l *listeners[F]) add(fn F, once bool) func() { return l.Add(fn, once) }
-func (l *listeners[F]) len() int                    { return l.Len() }
+func (l *listeners[F]) len() int                   { return l.Len() }
 
-func fire(l *listeners[func()])          { host.Fire(&l.Listeners) }
+func fire(l *listeners[func()])               { host.Fire(&l.Listeners) }
 func fire1[A any](l *listeners[func(A)], a A) { host.Fire1(&l.Listeners, a) }

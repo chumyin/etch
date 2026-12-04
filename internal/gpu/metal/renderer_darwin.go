@@ -14,7 +14,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // Renderer executes scene.FramePlan command streams on Apple Silicon GPUs via
@@ -25,7 +25,7 @@ type Renderer struct {
 	cs  callScratch
 
 	isOffscreen       bool
-	host              platform.RenderHost
+	host              driver.RenderHost
 	metalLayer        id // CAMetalLayer when presenting to a host view
 	pixelFmt          uint64
 	wideGamut         bool
@@ -89,7 +89,7 @@ type Renderer struct {
 	fetcher      drawableFetcher
 	frameIdx     uint64
 	frameSeq     atomic.Uint64
-	residency    platform.ResidencyTier
+	residency    driver.ResidencyTier
 
 	// Per-frame transient encoding state (heap-owned inside Renderer -> 0 allocs).
 	dirtyScratch [32]image.Rectangle
@@ -107,7 +107,7 @@ type Renderer struct {
 }
 
 // NewRenderer creates a Metal Renderer bound to host's CAMetalLayer.
-func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
+func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 	runtime.LockOSThread()
 	pool := poolPush()
 	defer func() {
@@ -332,13 +332,13 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 }
 
 // SetResidency applies tiered MTLPurgeableState transitions across Metal buffers and textures.
-func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
+func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 	runtime.LockOSThread()
 	pool := r.cs.poolPush()
 	defer r.endPool(pool)
 
 	r.residency = tier
-	if tier != platform.ResidencyActive {
+	if tier != driver.ResidencyActive {
 		if !r.isOffscreen {
 			r.fetcher.drain()
 		}
@@ -346,9 +346,9 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 	}
 	var blurPurgeBytes uint64
 	switch tier {
-	case platform.ResidencyTier1A, platform.ResidencyTier1B:
+	case driver.ResidencyTier1A, driver.ResidencyTier1B:
 		blurPurgeBytes = r.markBlurMipsVolatile() + r.markPassRTsVolatile()
-	case platform.ResidencyHidden, platform.ResidencyLowMemory:
+	case driver.ResidencyHidden, driver.ResidencyLowMemory:
 		r.releaseBlurPyramid()
 		r.releaseAllPassRTs()
 		blurPurgeBytes += r.tileCache.purge()
@@ -360,7 +360,7 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 			r.needFullFrame = true
 		}
 	}
-	if tier == platform.ResidencyLowMemory {
+	if tier == driver.ResidencyLowMemory {
 		releaseObj(r.stencilTex)
 		r.stencilTex = 0
 		releaseObj(r.depthStencilTex)
@@ -480,9 +480,9 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		scale = 1
 	}
 
-	if r.residency != platform.ResidencyActive {
-		applyResidency(&r.cs, platform.ResidencyActive, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
-		r.residency = platform.ResidencyActive
+	if r.residency != driver.ResidencyActive {
+		applyResidency(&r.cs, driver.ResidencyActive, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
+		r.residency = driver.ResidencyActive
 		r.purgeableAmt = 0
 	}
 
@@ -772,7 +772,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 // Ready implements gpu.FrameWaiter so paced Engine frames defer without
 // stalling the main thread when WindowServer has not released a drawable yet.
 func (r *Renderer) Ready(wake func()) bool {
-	if r == nil || r.isOffscreen || r.metalLayer == 0 || r.residency != platform.ResidencyActive {
+	if r == nil || r.isOffscreen || r.metalLayer == 0 || r.residency != driver.ResidencyActive {
 		return true
 	}
 	return r.fetcher.ready(r.metalLayer, wake)

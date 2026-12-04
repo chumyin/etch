@@ -5,8 +5,8 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/ekesti/etch/internal/accelerator"
-	"github.com/ekesti/etch/internal/host"
+	"github.com/ekesti/etch/internal/os/accel"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // GlobalShortcutModule registers system-wide keyboard shortcuts.
@@ -37,7 +37,7 @@ func (g *GlobalShortcutModule) Register(acc string, fn func()) error {
 // RegisterWith registers a global shortcut with portal description and binding feedback.
 func (g *GlobalShortcutModule) RegisterWith(acc string, opts GlobalShortcutOptions, fn func()) error {
 	host.NeedsApp("GlobalShortcut.Register")
-	a, err := accelerator.Parse(acc, runtime.GOOS)
+	a, err := accel.Parse(acc, runtime.GOOS)
 	if err != nil {
 		return err
 	}
@@ -81,7 +81,7 @@ func (g *GlobalShortcutModule) RegisterWith(acc string, opts GlobalShortcutOptio
 
 // IsRegistered reports whether acc is currently registered by this app.
 func (g *GlobalShortcutModule) IsRegistered(acc string) bool {
-	a, err := accelerator.Parse(acc, runtime.GOOS)
+	a, err := accel.Parse(acc, runtime.GOOS)
 	if err != nil {
 		return false
 	}
@@ -93,7 +93,7 @@ func (g *GlobalShortcutModule) IsRegistered(acc string) bool {
 
 // Unregister removes a registered shortcut.
 func (g *GlobalShortcutModule) Unregister(acc string) {
-	a, err := accelerator.Parse(acc, runtime.GOOS)
+	a, err := accel.Parse(acc, runtime.GOOS)
 	if err != nil {
 		return
 	}

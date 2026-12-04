@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // TestWindowIgnoreMouseEvents checks that a window made with IgnoreMouseEvents
@@ -136,8 +136,8 @@ func TestPanelOptions(t *testing.T) {
 // window) distinct from an empty slice (click-through everywhere).
 func TestInputRegion(t *testing.T) {
 	w, fw := testWindow(t, WindowOptions{Frameless: true, Transparent: true, AlwaysOnTop: true})
-	region := func() []platform.Rect {
-		return onMainValue(func() []platform.Rect { return fw.InputRegion })
+	region := func() []driver.Rect {
+		return onMainValue(func() []driver.Rect { return fw.InputRegion })
 	}
 	if region() != nil {
 		t.Fatalf("a new window has region %v", region())
@@ -145,7 +145,7 @@ func TestInputRegion(t *testing.T) {
 	rects := []Rectangle{{X: 10, Y: 80, Width: 120, Height: 140}, {X: 0, Y: 0, Width: 0, Height: 40}, {X: 5, Y: 5, Width: 160, Height: -1}, {X: 0, Y: 0, Width: 200, Height: 60}}
 	w.SetInputRegion(rects)
 	rects[0].X = 99 // the caller's slice is its own
-	if got, want := region(), []platform.Rect{{X: 10, Y: 80, Width: 120, Height: 140}, {X: 0, Y: 0, Width: 200, Height: 60}}; !reflect.DeepEqual(got, want) {
+	if got, want := region(), []driver.Rect{{X: 10, Y: 80, Width: 120, Height: 140}, {X: 0, Y: 0, Width: 200, Height: 60}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("region %v, want %v", got, want)
 	}
 	w.SetInputRegion([]Rectangle{{Width: 0, Height: 10}})
@@ -184,7 +184,7 @@ func TestWindowOptions(t *testing.T) {
 	if o.Title != "Custom" || o.Width != 300 || o.Center || o.Resizable {
 		t.Errorf("options not applied: %+v", o)
 	}
-	if c := o.BackgroundColor; c == nil || *c != (platform.Color{R: 0x11, G: 0x22, B: 0x33, A: 0x80}) {
+	if c := o.BackgroundColor; c == nil || *c != (driver.Color{R: 0x11, G: 0x22, B: 0x33, A: 0x80}) {
 		t.Errorf("background color: %v", c)
 	}
 	if o.Parent == nil {

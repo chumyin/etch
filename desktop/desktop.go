@@ -6,13 +6,13 @@
 package desktop
 
 import (
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 func init() {
 	host.PowerEvent = Power.event
-	host.NetworkChanged = func(s platform.NetworkStatus) { Network.changed(networkStatus(s)) }
+	host.NetworkChanged = func(s driver.NetworkStatus) { Network.changed(networkStatus(s)) }
 	host.HotkeyPressed = GlobalShortcut.pressed
 	host.HotkeyBound = GlobalShortcut.bound
 	host.NotificationClicked = notificationClicked

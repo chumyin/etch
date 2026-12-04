@@ -7,9 +7,9 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/internal/content"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/probe"
 )
 
@@ -22,9 +22,9 @@ func (s *Surface) StepFrame(ev geom.SurfaceEvent) {
 	s.renderFrame(ev)
 }
 
-func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
+func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	if s.detached.Load() || s.driver == nil {
-		return platform.OutcomeHandled
+		return driver.OutcomeHandled
 	}
 	s.inRenderFrame.Store(true)
 	s.drawableWaitPosted.Store(false)
@@ -32,7 +32,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 	if ev.Paced && s.visible && (s.hasDirty() || s.activeMotionCountL1() > 0 || s.cb.OnAnimate != nil) {
 		if !s.driver.Ready(s.wakeDrawableFn) {
 			s.inRenderFrame.Store(false)
-			return platform.OutcomeDeferred
+			return driver.OutcomeDeferred
 		}
 	}
 	wallNow := s.nowFn()
@@ -51,7 +51,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 	var rec probe.FrameRecord
 	if wantFrame {
 		s.frameSeq++
-		t0 = platform.MonotonicNow()
+		t0 = driver.MonotonicNow()
 		rec.Frame = s.frameSeq
 		rec.Timestamp = animNow
 		rec.Wake = wake
@@ -110,7 +110,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 			s.uiMu.Unlock()
 		}
 		s.inRenderFrame.Store(false)
-		return platform.OutcomeHandled
+		return driver.OutcomeHandled
 	}
 	var cbMotionActive bool
 	if !async || uiLocked {
@@ -120,7 +120,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 				s.uiMu.Unlock()
 			}
 			s.inRenderFrame.Store(false)
-			return platform.OutcomeHandled
+			return driver.OutcomeHandled
 		}
 	}
 
@@ -160,7 +160,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 		}
 		s.finishAtlasPoolOnDetach(beganPool)
 		s.inRenderFrame.Store(false)
-		return platform.OutcomeHandled
+		return driver.OutcomeHandled
 	}
 
 	if wantFrame {
@@ -181,7 +181,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 			}
 			s.finishAtlasPoolOnDetach(beganPool)
 			s.inRenderFrame.Store(false)
-			return platform.OutcomeHandled
+			return driver.OutcomeHandled
 		}
 		if uiLocked {
 			s.uiMu.Unlock()
@@ -202,7 +202,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 
 	if s.visible {
 		clearedLow := false
-		if s.residency.Tier() == platform.ResidencyLowMemory {
+		if s.residency.Tier() == driver.ResidencyLowMemory {
 			_, _, clearedLow = s.residency.SetLowMemory(false, wallNow)
 		}
 		if tier, _, changed := s.residency.MarkActive(wallNow); changed || clearedLow {
@@ -231,7 +231,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 	}
 	if compDetached {
 		s.inRenderFrame.Store(false)
-		return platform.OutcomeHandled
+		return driver.OutcomeHandled
 	}
 
 	if err != nil {
@@ -241,24 +241,24 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 		}
 	} else if s.notifyReadyIfFirst() {
 		s.inRenderFrame.Store(false)
-		return platform.OutcomeHandled
+		return driver.OutcomeHandled
 	}
 
 	if hadUIWork && s.AccessibilityOn() && s.cb.OnAccess != nil &&
 		dirty&(content.DirtyTree|content.DirtyLayout|content.DirtyAccess) != 0 {
 		var tAccess time.Duration
 		if wantPhases {
-			tAccess = platform.MonotonicNow()
+			tAccess = driver.MonotonicNow()
 		}
 		accLocked := s.lockUI()
 		s.cb.OnAccess(s)
 		s.unlockUI(accLocked)
 		if s.detached.Load() {
 			s.inRenderFrame.Store(false)
-			return platform.OutcomeHandled
+			return driver.OutcomeHandled
 		}
 		if wantPhases {
-			rec.Phases[probe.PhaseAccess] = max(platform.MonotonicNow()-tAccess, 0)
+			rec.Phases[probe.PhaseAccess] = max(driver.MonotonicNow()-tAccess, 0)
 		}
 	}
 
@@ -278,7 +278,7 @@ func (s *Surface) renderFrame(ev platform.SurfaceEvent) platform.EventOutcome {
 	if wantFrame {
 		s.recordFrameTelemetry(&rec, dirty, stats, isColdResume, wantGPU, wantMem, wallNow, t0)
 	}
-	return platform.OutcomeHandled
+	return driver.OutcomeHandled
 }
 
 func (s *Surface) activeMotionCountL1() int {
@@ -294,7 +294,7 @@ func (s *Surface) activeMotionCountL1() int {
 func (s *Surface) stepMotionL1(animNow time.Duration, dirty *content.DirtyScope, wantPhases bool, rec *probe.FrameRecord) (motActiveCnt int, motChanged, detached bool) {
 	var tAnimate time.Duration
 	if wantPhases && s.motion != nil {
-		tAnimate = platform.MonotonicNow()
+		tAnimate = driver.MonotonicNow()
 	}
 	if s.motion != nil {
 		motActiveCnt, motChanged = s.motion.Step(animNow, s.env.Preferences.ReduceMotion)
@@ -306,7 +306,7 @@ func (s *Surface) stepMotionL1(animNow time.Duration, dirty *content.DirtyScope,
 		}
 	}
 	if wantPhases && s.motion != nil {
-		rec.Phases[probe.PhaseAnimate] += max(platform.MonotonicNow()-tAnimate, 0)
+		rec.Phases[probe.PhaseAnimate] += max(driver.MonotonicNow()-tAnimate, 0)
 	}
 	return motActiveCnt, motChanged, false
 }
@@ -317,14 +317,14 @@ func (s *Surface) runAnimateCallback(animNow time.Duration, wantPhases bool, rec
 	}
 	var tAnimate time.Duration
 	if wantPhases {
-		tAnimate = platform.MonotonicNow()
+		tAnimate = driver.MonotonicNow()
 	}
 	cbMotionActive = s.cb.OnAnimate(s, animNow)
 	if s.detached.Load() {
 		return cbMotionActive, true
 	}
 	if wantPhases {
-		rec.Phases[probe.PhaseAnimate] += max(platform.MonotonicNow()-tAnimate, 0)
+		rec.Phases[probe.PhaseAnimate] += max(driver.MonotonicNow()-tAnimate, 0)
 	}
 	return cbMotionActive, false
 }
@@ -334,21 +334,21 @@ func (s *Surface) runBuildLayoutPhase(dirty *content.DirtyScope, wantPhases bool
 		if *dirty&content.DirtyTree != 0 && s.cb.OnBuild != nil {
 			var tPhase time.Duration
 			if wantPhases {
-				tPhase = platform.MonotonicNow()
+				tPhase = driver.MonotonicNow()
 			}
 			s.cb.OnBuild(s, *dirty)
 			if s.detached.Load() {
 				return true
 			}
 			if wantPhases {
-				rec.Phases[probe.PhaseBuild] = max(platform.MonotonicNow()-tPhase, 0)
+				rec.Phases[probe.PhaseBuild] = max(driver.MonotonicNow()-tPhase, 0)
 			}
 			*dirty |= s.drainDirtyMask(content.DirtyLayout | content.DirtyPaint | content.DirtyParam | content.DirtyAccess | content.DirtyMotion)
 		}
 		if *dirty&(content.DirtyTree|content.DirtyLayout) != 0 {
 			var tPhase time.Duration
 			if wantPhases {
-				tPhase = platform.MonotonicNow()
+				tPhase = driver.MonotonicNow()
 			}
 			s.cb.OnLayout(s, *dirty)
 			s.builtOnce.Store(true)
@@ -356,14 +356,14 @@ func (s *Surface) runBuildLayoutPhase(dirty *content.DirtyScope, wantPhases bool
 				return true
 			}
 			if wantPhases {
-				rec.Phases[probe.PhaseLayout] = max(platform.MonotonicNow()-tPhase, 0)
+				rec.Phases[probe.PhaseLayout] = max(driver.MonotonicNow()-tPhase, 0)
 			}
 			*dirty |= s.drainDirtyMask(content.DirtyPaint | content.DirtyParam | content.DirtyAccess | content.DirtyMotion)
 		}
 	} else if *dirty&(content.DirtyTree|content.DirtyLayout) != 0 && s.cb.OnBuild != nil {
 		var tPhase time.Duration
 		if wantPhases {
-			tPhase = platform.MonotonicNow()
+			tPhase = driver.MonotonicNow()
 		}
 		s.cb.OnBuild(s, *dirty)
 		s.builtOnce.Store(true)
@@ -371,7 +371,7 @@ func (s *Surface) runBuildLayoutPhase(dirty *content.DirtyScope, wantPhases bool
 			return true
 		}
 		if wantPhases {
-			dur := max(platform.MonotonicNow()-tPhase, 0)
+			dur := max(driver.MonotonicNow()-tPhase, 0)
 			if *dirty&content.DirtyTree != 0 {
 				rec.Phases[probe.PhaseBuild] = dur
 			} else {
@@ -389,14 +389,14 @@ func (s *Surface) runCommitCallback(dirty *content.DirtyScope, cbMotionActive, m
 	if (*dirty != 0 || cbMotionActive || motChanged) && s.cb.OnCommit != nil {
 		var tPhase time.Duration
 		if wantPhases {
-			tPhase = platform.MonotonicNow()
+			tPhase = driver.MonotonicNow()
 		}
 		s.cb.OnCommit(s, *dirty)
 		if s.detached.Load() {
 			return true
 		}
 		if wantPhases {
-			rec.Phases[probe.PhaseCommit] = max(platform.MonotonicNow()-tPhase, 0)
+			rec.Phases[probe.PhaseCommit] = max(driver.MonotonicNow()-tPhase, 0)
 		}
 		*dirty |= s.drainDirtyMask(content.DirtyPaint | content.DirtyParam | content.DirtyAccess)
 	}
@@ -407,7 +407,7 @@ func (s *Surface) flushBindingsL1(dirty *content.DirtyScope, animNow time.Durati
 	if s.bindings != nil {
 		var tFlush time.Duration
 		if wantPhases {
-			tFlush = platform.MonotonicNow()
+			tFlush = driver.MonotonicNow()
 		}
 		pChg, bChg, lChg := s.bindings.Flush(s.sc, s.motion, animNow)
 		if pChg || bChg {
@@ -417,7 +417,7 @@ func (s *Surface) flushBindingsL1(dirty *content.DirtyScope, animNow time.Durati
 			*dirty |= content.DirtyMotion
 		}
 		if wantPhases {
-			rec.Phases[probe.PhaseAnimate] += max(platform.MonotonicNow()-tFlush, 0)
+			rec.Phases[probe.PhaseAnimate] += max(driver.MonotonicNow()-tFlush, 0)
 		}
 	}
 }
@@ -520,7 +520,7 @@ func (s *Surface) recordFrameTelemetry(rec *probe.FrameRecord, dirty content.Dir
 			rec.ImageCacheBytes = s.rt.Images.UsedBytes()
 		}
 	}
-	rec.Total = max(platform.MonotonicNow()-t0, 0)
+	rec.Total = max(driver.MonotonicNow()-t0, 0)
 	s.rt.Probe.Record(*rec)
 
 	// Post-stopwatch memory snapshot so optional strided ReadMemStats never pollutes frame timing.

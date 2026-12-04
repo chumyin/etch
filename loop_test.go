@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/testwait"
+	"github.com/ekesti/etch/internal/testutil"
 )
 
 // TestLoopInsideQueuedFunction checks that a function on the main thread
@@ -17,7 +17,7 @@ func TestLoopInsideQueuedFunction(t *testing.T) {
 	// Both at once, as when a test asks for the menu just as it opens.
 	loop.mu.Lock()
 	first := loop.pushLocked(func() {
-		for deadline := time.Now().Add(testwait.Guard); time.Now().Before(deadline); {
+		for deadline := time.Now().Add(testutil.Guard); time.Now().Before(deadline); {
 			select {
 			case <-done:
 				waited <- true

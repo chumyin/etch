@@ -7,7 +7,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // Sync re-shapes only if needed and patches b's retained chunks in Scene
@@ -667,7 +667,7 @@ func (b *TextBlock) SyncIMEWithOptions(layerOriginX, layerOriginY float64, purpo
 		return
 	}
 	if !active {
-		input.SetTextInput(platform.TextInputState{Active: false})
+		input.SetTextInput(driver.TextInputState{Active: false})
 		return
 	}
 	var cx, cy, ch float32
@@ -713,10 +713,10 @@ func (b *TextBlock) SyncIMEWithOptions(layerOriginX, layerOriginY float64, purpo
 	if w <= 0 {
 		w = 1
 	}
-	input.SetTextInput(platform.TextInputState{
+	input.SetTextInput(driver.TextInputState{
 		Active:  true,
 		Purpose: purpose,
-		Caret: platform.RectF{
+		Caret: driver.RectF{
 			X: layerOriginX + float64(b.spec.OriginX) + float64(cx),
 			Y: layerOriginY + float64(b.spec.OriginY) + float64(cy),
 			W: float64(w),

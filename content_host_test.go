@@ -6,24 +6,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/pacing"
 )
 
 type hostTestContent struct {
 	conn      *content.Conn
-	onEvent   func(platform.SurfaceEvent) platform.EventOutcome
+	onEvent   func(driver.SurfaceEvent) driver.EventOutcome
 	onChanged func()
 }
 
 func (c *hostTestContent) AttachContent(conn *content.Conn) {
 	c.conn = conn
-	conn.Event = func(ev platform.SurfaceEvent) platform.EventOutcome {
+	conn.Event = func(ev driver.SurfaceEvent) driver.EventOutcome {
 		if c.onEvent != nil {
 			return c.onEvent(ev)
 		}
-		return platform.OutcomeIgnored
+		return driver.OutcomeIgnored
 	}
 	conn.Changed = func() {
 		if c.onChanged != nil {
@@ -38,17 +38,17 @@ func (c *hostTestContent) AttachContent(conn *content.Conn) {
 func TestRenderHostLatencyFirstPacing(t *testing.T) {
 	const period = time.Second / 120
 	pacer := pacing.NewPacer(pacing.Config{RefreshPeriod: period})
-	var frames []platform.SurfaceEvent
+	var frames []driver.SurfaceEvent
 
 	ct := &hostTestContent{
-		onEvent: func(ev platform.SurfaceEvent) platform.EventOutcome {
-			if ev.Kind == platform.SurfaceFrame {
+		onEvent: func(ev driver.SurfaceEvent) driver.EventOutcome {
+			if ev.Kind == driver.SurfaceFrame {
 				pacer.BeginFrame(ev.Timestamp, ev.RefreshPeriod)
 				frames = append(frames, ev)
 				pacer.EndFrame(ev.Timestamp + time.Millisecond)
-				return platform.OutcomeHandled
+				return driver.OutcomeHandled
 			}
-			return platform.OutcomeIgnored
+			return driver.OutcomeIgnored
 		},
 	}
 
@@ -64,7 +64,7 @@ func TestRenderHostLatencyFirstPacing(t *testing.T) {
 		// 1. Cold wake at t=100ms -> FrameImmediate (zero-wait delivery).
 		t1 := fs.Advance(100 * time.Millisecond)
 		u1 := pacer.Request(t1)
-		if u1 != platform.FrameImmediate {
+		if u1 != driver.FrameImmediate {
 			t.Fatalf("cold wake urgency = %v, want FrameImmediate", u1)
 		}
 		ct.conn.Host.RequestFrame(u1)
@@ -74,7 +74,7 @@ func TestRenderHostLatencyFirstPacing(t *testing.T) {
 
 		// 2. Continuous frame #2 at +8.33ms (120Hz) -> FramePaced.
 		u2 := pacer.Request(fs.Clock())
-		if u2 != platform.FramePaced {
+		if u2 != driver.FramePaced {
 			t.Fatalf("continuous frame #2 urgency = %v, want FramePaced", u2)
 		}
 		ct.conn.Host.RequestFrame(u2)
@@ -85,7 +85,7 @@ func TestRenderHostLatencyFirstPacing(t *testing.T) {
 		// 3. After 30ms idle gap -> FrameImmediate again.
 		t3 := fs.Advance(30 * time.Millisecond)
 		u3 := pacer.Request(t3)
-		if u3 != platform.FrameImmediate {
+		if u3 != driver.FrameImmediate {
 			t.Fatalf("post-idle urgency = %v, want FrameImmediate", u3)
 		}
 		ct.conn.Host.RequestFrame(u3)
@@ -95,27 +95,27 @@ func TestRenderHostLatencyFirstPacing(t *testing.T) {
 
 		// Exercise host metadata helpers as well.
 		ct.conn.Host.SetOpaque(true)
-		ct.conn.Host.SetBackground(platform.Color{R: 12, G: 34, B: 56, A: 255})
+		ct.conn.Host.SetBackground(driver.Color{R: 12, G: 34, B: 56, A: 255})
 		ct.conn.Host.FirstFrame()
 		fs.SetWideGamut(true)
 		fs.SetShowsMaterial(true)
-		if !ct.conn.Host.Caps().Has(platform.CapWideGamut | platform.CapVibrancy | platform.CapCompositorTree | platform.CapNativeDamage | platform.CapFrameRateControl) {
+		if !ct.conn.Host.Caps().Has(driver.CapWideGamut | driver.CapVibrancy | driver.CapCompositorTree | driver.CapNativeDamage | driver.CapFrameRateControl) {
 			t.Errorf("unexpected Caps bitmask: %#x", ct.conn.Host.Caps())
 		}
 	})
 
-	wantUrgencies := []platform.FrameUrgency{
-		platform.FrameImmediate,
-		platform.FramePaced,
-		platform.FrameImmediate,
+	wantUrgencies := []driver.FrameUrgency{
+		driver.FrameImmediate,
+		driver.FramePaced,
+		driver.FrameImmediate,
 	}
 	if got := fs.UrgencyHistory(); !slices.Equal(got, wantUrgencies) {
 		t.Fatalf("UrgencyHistory() = %v, want %v", got, wantUrgencies)
 	}
-	if fs.LastUrgency() != platform.FrameImmediate {
+	if fs.LastUrgency() != driver.FrameImmediate {
 		t.Errorf("LastUrgency() = %v, want FrameImmediate", fs.LastUrgency())
 	}
-	if !fs.Opaque() || fs.FirstFrames() != 1 || fs.Background() != (platform.Color{R: 12, G: 34, B: 56, A: 255}) {
+	if !fs.Opaque() || fs.FirstFrames() != 1 || fs.Background() != (driver.Color{R: 12, G: 34, B: 56, A: 255}) {
 		t.Errorf("unexpected host metadata: opaque=%v firstFrames=%d bg=%+v", fs.Opaque(), fs.FirstFrames(), fs.Background())
 	}
 
@@ -171,27 +171,27 @@ func TestRenderHostResidencyLifecycle(t *testing.T) {
 	var fs *fakeSurfaceHandle
 
 	ct = &hostTestContent{
-		onEvent: func(ev platform.SurfaceEvent) platform.EventOutcome {
+		onEvent: func(ev driver.SurfaceEvent) driver.EventOutcome {
 			now := fs.clock()
 			switch ev.Kind {
-			case platform.PointerDown, platform.KeyPressed:
+			case driver.PointerDown, driver.KeyPressed:
 				tier, _, _ := res.MarkActive(now)
 				ct.conn.Host.SetResidency(tier)
-				return platform.OutcomeHandled
-			case platform.SurfaceHidden:
+				return driver.OutcomeHandled
+			case driver.SurfaceHidden:
 				tier, _, _ := res.SetHidden(true, now)
 				ct.conn.Host.SetResidency(tier)
-				return platform.OutcomeHandled
-			case platform.SurfaceShown:
+				return driver.OutcomeHandled
+			case driver.SurfaceShown:
 				tier, _, _ := res.SetHidden(false, now)
 				ct.conn.Host.SetResidency(tier)
-				return platform.OutcomeHandled
-			case platform.SurfaceLowMemory:
+				return driver.OutcomeHandled
+			case driver.SurfaceLowMemory:
 				tier, _, _ := res.SetLowMemory(true, now)
 				ct.conn.Host.SetResidency(tier)
-				return platform.OutcomeHandled
+				return driver.OutcomeHandled
 			}
-			return platform.OutcomeIgnored
+			return driver.OutcomeIgnored
 		},
 	}
 
@@ -202,7 +202,7 @@ func TestRenderHostResidencyLifecycle(t *testing.T) {
 	onMain(func() {
 		// Initial Active at t=0.
 		tier, next, _ := res.MarkActive(surf.Clock())
-		if tier != platform.ResidencyActive || next != 2500*time.Millisecond {
+		if tier != driver.ResidencyActive || next != 2500*time.Millisecond {
 			t.Fatalf("initial MarkActive = (%v, %v), want (ResidencyActive, 2.5s)", tier, next)
 		}
 		ct.conn.Host.SetResidency(tier)
@@ -210,7 +210,7 @@ func TestRenderHostResidencyLifecycle(t *testing.T) {
 		// +2.5s -> Tier1A.
 		surf.Advance(2500 * time.Millisecond)
 		tier, next, changed := res.Eval(surf.Clock())
-		if tier != platform.ResidencyTier1A || !changed || next != 17500*time.Millisecond {
+		if tier != driver.ResidencyTier1A || !changed || next != 17500*time.Millisecond {
 			t.Fatalf("at +2.5s: Eval = (%v, %v, %v), want (ResidencyTier1A, 17.5s, true)", tier, next, changed)
 		}
 		ct.conn.Host.SetResidency(tier)
@@ -218,17 +218,17 @@ func TestRenderHostResidencyLifecycle(t *testing.T) {
 		// +20s total idle (advance remaining 17.5s) -> Tier1B with nextCheck == 0.
 		surf.Advance(next)
 		tier, next, changed = res.Eval(surf.Clock())
-		if tier != platform.ResidencyTier1B || !changed || next != 0 {
+		if tier != driver.ResidencyTier1B || !changed || next != 0 {
 			t.Fatalf("at +20s: Eval = (%v, %v, %v), want (ResidencyTier1B, 0, true)", tier, next, changed)
 		}
 		ct.conn.Host.SetResidency(tier)
 
 		// Input wake returns to Active immediately.
 		surf.Advance(time.Second)
-		if !surf.Send(platform.SurfaceEvent{Kind: platform.PointerDown, X: 24, Y: 24}).Consumed() {
+		if !surf.Send(driver.SurfaceEvent{Kind: driver.PointerDown, X: 24, Y: 24}).Consumed() {
 			t.Fatal("PointerDown not handled")
 		}
-		if res.Tier() != platform.ResidencyActive {
+		if res.Tier() != driver.ResidencyActive {
 			t.Fatalf("after input wake: tier = %v, want ResidencyActive", res.Tier())
 		}
 
@@ -237,36 +237,36 @@ func TestRenderHostResidencyLifecycle(t *testing.T) {
 		if !ct.conn.Host.Occluded() {
 			t.Fatal("Host.Occluded() = false after SetOccluded(true)")
 		}
-		surf.Send(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
-		if tier, next, changed := res.Eval(surf.Clock()); tier != platform.ResidencyActive || changed || next != 500*time.Millisecond {
+		surf.Send(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
+		if tier, next, changed := res.Eval(surf.Clock()); tier != driver.ResidencyActive || changed || next != 500*time.Millisecond {
 			t.Fatalf("immediately after hidden: Eval = (%v, %v, %v), want (ResidencyActive, 500ms, false)", tier, next, changed)
 		}
 		surf.Advance(500 * time.Millisecond)
 		tier, next, changed = res.Eval(surf.Clock())
-		if tier != platform.ResidencyHidden || !changed || next != 0 {
+		if tier != driver.ResidencyHidden || !changed || next != 0 {
 			t.Fatalf("at occluded +500ms: Eval = (%v, %v, %v), want (ResidencyHidden, 0, true)", tier, next, changed)
 		}
 		ct.conn.Host.SetResidency(tier)
 
 		// LowMemory transitions immediately regardless of grace timers.
-		surf.Send(platform.SurfaceEvent{Kind: platform.SurfaceLowMemory})
-		if res.Tier() != platform.ResidencyLowMemory {
+		surf.Send(driver.SurfaceEvent{Kind: driver.SurfaceLowMemory})
+		if res.Tier() != driver.ResidencyLowMemory {
 			t.Fatalf("after SurfaceLowMemory: tier = %v, want ResidencyLowMemory", res.Tier())
 		}
 	})
 
-	wantHistory := []platform.ResidencyTier{
-		platform.ResidencyActive,
-		platform.ResidencyTier1A,
-		platform.ResidencyTier1B,
-		platform.ResidencyActive,
-		platform.ResidencyHidden,
-		platform.ResidencyLowMemory,
+	wantHistory := []driver.ResidencyTier{
+		driver.ResidencyActive,
+		driver.ResidencyTier1A,
+		driver.ResidencyTier1B,
+		driver.ResidencyActive,
+		driver.ResidencyHidden,
+		driver.ResidencyLowMemory,
 	}
 	if got := surf.ResidencyHistory(); !slices.Equal(got, wantHistory) {
 		t.Fatalf("ResidencyHistory() = %v, want %v", got, wantHistory)
 	}
-	if surf.Residency() != platform.ResidencyLowMemory {
+	if surf.Residency() != driver.ResidencyLowMemory {
 		t.Errorf("Residency() = %v, want ResidencyLowMemory", surf.Residency())
 	}
 }
@@ -283,23 +283,23 @@ func TestRenderHostCompositorTreeSync(t *testing.T) {
 	_, fw := testWindow(t, WindowOptions{Hidden: true, Content: ct})
 	fs := fw.FakeSurface()
 
-	initial := []platform.CompositorLayer{
+	initial := []driver.CompositorLayer{
 		{
 			ID:         1,
-			Kind:       platform.CompositorVibrancy,
-			Flags:      platform.CompositorFlagRounded,
+			Kind:       driver.CompositorVibrancy,
+			Flags:      driver.CompositorFlagRounded,
 			ZOrder:     0,
 			Opacity:    1,
 			ClipRadius: 12,
 			Material:   1,
-			Rect:       platform.RectF{X: 0, Y: 0, W: 240, H: 600},
+			Rect:       driver.RectF{X: 0, Y: 0, W: 240, H: 600},
 		},
 		{
 			ID:      2,
-			Kind:    platform.CompositorIdleAnim,
+			Kind:    driver.CompositorIdleAnim,
 			ZOrder:  1,
 			Opacity: 0.9,
-			Rect:    platform.RectF{X: 300, Y: 80, W: 2, H: 18},
+			Rect:    driver.RectF{X: 300, Y: 80, W: 2, H: 18},
 		},
 	}
 
@@ -318,7 +318,7 @@ func TestRenderHostCompositorTreeSync(t *testing.T) {
 		if got := fs.CompositorSyncs(); got != 1 {
 			t.Fatalf("after initial sync: CompositorSyncs() = %d, want 1", got)
 		}
-		if got := fs.CompositorLayers(); !platform.CompositorLayersEqual(got, initial) {
+		if got := fs.CompositorLayers(); !driver.CompositorLayersEqual(got, initial) {
 			t.Fatalf("stored layers = %+v, want %+v", got, initial)
 		}
 
@@ -342,7 +342,7 @@ func TestRenderHostCompositorTreeSync(t *testing.T) {
 		if got := fs.CompositorSyncs(); got != 2 {
 			t.Fatalf("after mutated sync: CompositorSyncs() = %d, want 2", got)
 		}
-		if got := fs.CompositorLayers(); !platform.CompositorLayersEqual(got, mutated) {
+		if got := fs.CompositorLayers(); !driver.CompositorLayersEqual(got, mutated) {
 			t.Fatalf("updated layers = %+v, want %+v", got, mutated)
 		}
 
@@ -356,7 +356,7 @@ func TestRenderHostCompositorTreeSync(t *testing.T) {
 		}
 
 		// Exercise DamageHost through Host assertion.
-		dh, ok := ct.conn.Host.(platform.DamageHost)
+		dh, ok := ct.conn.Host.(driver.DamageHost)
 		if !ok {
 			t.Fatal("fake.Surface does not implement platform.DamageHost")
 		}
@@ -374,12 +374,12 @@ func TestMemoryWarningFanOutAndWindowHostEnv(t *testing.T) {
 	var envMasks []content.EnvMask
 	var gotEnv content.Env
 	ct := &hostTestContent{
-		onEvent: func(ev platform.SurfaceEvent) platform.EventOutcome {
-			if ev.Kind == platform.SurfaceLowMemory {
+		onEvent: func(ev driver.SurfaceEvent) driver.EventOutcome {
+			if ev.Kind == driver.SurfaceLowMemory {
 				lowMemCount++
-				return platform.OutcomeHandled
+				return driver.OutcomeHandled
 			}
-			return platform.OutcomeIgnored
+			return driver.OutcomeIgnored
 		},
 	}
 	w, fw := testWindow(t, WindowOptions{Hidden: true, HideWindowButtons: true, Content: ct})
@@ -399,7 +399,7 @@ func TestMemoryWarningFanOutAndWindowHostEnv(t *testing.T) {
 		}
 		ct.conn.Window.MinSize(100, 80)
 		ct.conn.Window.MaxSize(800, 600)
-		fs.Send(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+		fs.Send(driver.SurfaceEvent{Kind: driver.AccessibilityOn})
 		if !gotEnv.AccessibilityOn || !slices.Contains(envMasks, content.EnvAccessibility) {
 			t.Fatalf("AccessibilityOn did not push EnvAccessibility: env=%+v masks=%v", gotEnv, envMasks)
 		}
@@ -409,7 +409,7 @@ func TestMemoryWarningFanOutAndWindowHostEnv(t *testing.T) {
 	if lowMemCount != 1 {
 		t.Fatalf("SurfaceLowMemory fan-out count = %d, want 1", lowMemCount)
 	}
-	if fs.Residency() != platform.ResidencyLowMemory {
+	if fs.Residency() != driver.ResidencyLowMemory {
 		t.Fatalf("FakeSurface Residency after MemoryWarning = %v, want ResidencyLowMemory", fs.Residency())
 	}
 

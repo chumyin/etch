@@ -5,7 +5,7 @@ import (
 	"slices"
 	"sync/atomic"
 
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // Display describes a monitor.
@@ -24,7 +24,7 @@ type Display struct {
 
 type screenSnapshot struct {
 	public []Display
-	raw    []platform.Display
+	raw    []driver.Display
 }
 
 // ScreenModule queries displays.
@@ -47,7 +47,7 @@ func (s *ScreenModule) loadSnapshot() *screenSnapshot {
 
 func (s *ScreenModule) snapshot() []Display { return s.loadSnapshot().public }
 
-func (s *ScreenModule) rawSnapshot() []platform.Display { return s.loadSnapshot().raw }
+func (s *ScreenModule) rawSnapshot() []driver.Display { return s.loadSnapshot().raw }
 
 func (s *ScreenModule) readDisplays() *screenSnapshot {
 	if ds := s.displays.Load(); ds != nil {

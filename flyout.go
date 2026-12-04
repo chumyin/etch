@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"fmt"
 
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // Placement is where a flyout goes from its anchor: the side, and how it
@@ -30,27 +30,27 @@ const (
 
 // placements are the sides and alignments of the placements.
 var placements = map[Placement]struct {
-	side  platform.Side
-	align platform.Align
+	side  driver.Side
+	align driver.Align
 }{
-	"":                   {platform.SideBottom, platform.AlignStart},
-	PlacementBottomStart: {platform.SideBottom, platform.AlignStart},
-	PlacementBottom:      {platform.SideBottom, platform.AlignCenter},
-	PlacementBottomEnd:   {platform.SideBottom, platform.AlignEnd},
-	PlacementTopStart:    {platform.SideTop, platform.AlignStart},
-	PlacementTop:         {platform.SideTop, platform.AlignCenter},
-	PlacementTopEnd:      {platform.SideTop, platform.AlignEnd},
-	PlacementRightStart:  {platform.SideRight, platform.AlignStart},
-	PlacementRight:       {platform.SideRight, platform.AlignCenter},
-	PlacementRightEnd:    {platform.SideRight, platform.AlignEnd},
-	PlacementLeftStart:   {platform.SideLeft, platform.AlignStart},
-	PlacementLeft:        {platform.SideLeft, platform.AlignCenter},
-	PlacementLeftEnd:     {platform.SideLeft, platform.AlignEnd},
+	"":                   {driver.SideBottom, driver.AlignStart},
+	PlacementBottomStart: {driver.SideBottom, driver.AlignStart},
+	PlacementBottom:      {driver.SideBottom, driver.AlignCenter},
+	PlacementBottomEnd:   {driver.SideBottom, driver.AlignEnd},
+	PlacementTopStart:    {driver.SideTop, driver.AlignStart},
+	PlacementTop:         {driver.SideTop, driver.AlignCenter},
+	PlacementTopEnd:      {driver.SideTop, driver.AlignEnd},
+	PlacementRightStart:  {driver.SideRight, driver.AlignStart},
+	PlacementRight:       {driver.SideRight, driver.AlignCenter},
+	PlacementRightEnd:    {driver.SideRight, driver.AlignEnd},
+	PlacementLeftStart:   {driver.SideLeft, driver.AlignStart},
+	PlacementLeft:        {driver.SideLeft, driver.AlignCenter},
+	PlacementLeftEnd:     {driver.SideLeft, driver.AlignEnd},
 }
 
 // TrayAnchor anchors a flyout to a tray icon (returned by desktop.Tray.Anchor).
 type TrayAnchor struct {
-	get func() (platform.Tray, bool)
+	get func() (driver.Tray, bool)
 }
 
 // FlyoutOptions configures NewFlyout.
@@ -179,8 +179,8 @@ func NewFlyout(opts FlyoutOptions) *Window {
 	var fit *fitContent
 	if opts.FitContent {
 		fit = &fitContent{
-			min: platform.Size{Width: opts.MinWidth, Height: opts.MinHeight},
-			max: platform.Size{Width: opts.MaxWidth, Height: opts.MaxHeight},
+			min: driver.Size{Width: opts.MinWidth, Height: opts.MinHeight},
+			max: driver.Size{Width: opts.MaxWidth, Height: opts.MaxHeight},
 		}
 		if opts.Content != nil {
 			fit.native, fit.show = (*Window).connectFit, (*Window).fitBeforeShow
@@ -208,18 +208,18 @@ func NewFlyout(opts FlyoutOptions) *Window {
 // flyoutOptions carries what newWindow needs of a flyout: its tray's
 // native icon is read on the main thread, and FitContent's limits.
 type flyoutOptions struct {
-	flyout *platform.Flyout
+	flyout *driver.Flyout
 	tray   *TrayAnchor
 	fit    *fitContent
 }
 
-func (o *FlyoutOptions) platform() (*platform.Flyout, error) {
+func (o *FlyoutOptions) platform() (*driver.Flyout, error) {
 	p, ok := placements[o.Placement]
 	if !ok {
 		return nil, fmt.Errorf("etch: unknown flyout placement %q", o.Placement)
 	}
-	return &platform.Flyout{
-		Anchor:    platform.Rect(o.Anchor),
+	return &driver.Flyout{
+		Anchor:    driver.Rect(o.Anchor),
 		Side:      p.side,
 		Align:     p.align,
 		Gap:       o.Gap,
@@ -241,7 +241,7 @@ func (w *Window) SetAnchor(anchor Rectangle) {
 		if w.flyout == nil || w.native == nil {
 			return
 		}
-		w.flyout.Anchor = platform.Rect(anchor)
+		w.flyout.Anchor = driver.Rect(anchor)
 		w.placeFlyout()
 	})
 }
@@ -282,7 +282,7 @@ func (w *Window) setFlyoutSize(width, height int) bool {
 	if w.flyout == nil {
 		return false
 	}
-	w.flyoutSize = platform.Size{Width: max(width, 1), Height: max(height, 1)}
+	w.flyoutSize = driver.Size{Width: max(width, 1), Height: max(height, 1)}
 	w.placeFlyout()
 	return true
 }

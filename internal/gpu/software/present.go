@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"image"
 
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // Present converts damaged regions (or full buffer) to premultiplied BGRA8 and
@@ -35,7 +35,7 @@ func (r *Renderer) Present() error {
 		}
 	}
 
-	if dh, ok := host.(platform.DamageHost); ok && host.Caps().Has(platform.CapNativeDamage) {
+	if dh, ok := host.(driver.DamageHost); ok && host.Caps().Has(driver.CapNativeDamage) {
 		dh.PresentDamage(r.presentBuf, stride, r.width, r.height, r.dirtyRects)
 	} else {
 		host.PresentPixels(r.presentBuf, stride, r.width, r.height)

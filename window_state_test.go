@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/testwait"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/testutil"
 )
 
 func TestWindowState(t *testing.T) {
@@ -50,7 +50,7 @@ func TestWindowState(t *testing.T) {
 	captured := func(key string, want WindowState) {
 		t.Helper()
 		var got WindowState
-		if !testwait.Poll(func() bool {
+		if !testutil.Poll(func() bool {
 			got = onMainValue(func() WindowState { return windowStates.byKey[key] })
 			return got == want
 		}) {
@@ -64,7 +64,7 @@ func TestWindowState(t *testing.T) {
 	if o := fw.Opts; o.X != 100 || o.Y != 120 || o.Width != 700 || o.Maximized {
 		t.Errorf("first window options = %+v", o)
 	}
-	onMain(func() { fw.SetBounds(platform.Rect{X: 200, Y: 150, Width: 800, Height: 600}) })
+	onMain(func() { fw.SetBounds(driver.Rect{X: 200, Y: 150, Width: 800, Height: 600}) })
 	captured("main", WindowState{X: 200, Y: 150, Width: 800, Height: 600})
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
 		t.Errorf("states written before a window closed: %v", err)
@@ -72,7 +72,7 @@ func TestWindowState(t *testing.T) {
 	// Maximized, it keeps its normal bounds.
 	onMain(func() {
 		fw.Maximize()
-		fw.SetBounds(platform.Rect{Y: 25, Width: 1440, Height: 875})
+		fw.SetBounds(driver.Rect{Y: 25, Width: 1440, Height: 875})
 	})
 	w.Destroy()
 	if got, want := saved()["main"], (WindowState{X: 200, Y: 150, Width: 800, Height: 600, Maximized: true}); got != want {
@@ -251,7 +251,7 @@ func TestClearWindowStates(t *testing.T) {
 	onMain(func() { store.err = nil })
 
 	onMain(func() {
-		fw.SetBounds(platform.Rect{X: 200, Y: 150, Width: 800, Height: 600})
+		fw.SetBounds(driver.Rect{X: 200, Y: 150, Width: 800, Height: 600})
 		w.captureState() // as once the move settled
 	})
 	w.Destroy()
@@ -324,22 +324,22 @@ func clearWindowStatesOnQuit(dir string) {
 // pixelScreen, pixelBackend and pixelWindow stand for a backend that
 // places windows in pixels, as Windows does.
 type pixelScreen struct {
-	platform.Screen
-	displays []platform.Display
+	driver.Screen
+	displays []driver.Display
 }
 
-func (s pixelScreen) Displays() []platform.Display { return s.displays }
+func (s pixelScreen) Displays() []driver.Display { return s.displays }
 
 type pixelBackend struct {
-	platform.Backend
-	displays []platform.Display
+	driver.Backend
+	displays []driver.Display
 	accept   bool
-	pixels   platform.Rect // what RestoreWindowState was given
+	pixels   driver.Rect // what RestoreWindowState was given
 }
 
-func (b *pixelBackend) Screen() platform.Screen { return pixelScreen{displays: b.displays} }
+func (b *pixelBackend) Screen() driver.Screen { return pixelScreen{displays: b.displays} }
 
-func (b *pixelBackend) RestoreWindowState(o *platform.WindowOptions, pixels platform.Rect) bool {
+func (b *pixelBackend) RestoreWindowState(o *driver.WindowOptions, pixels driver.Rect) bool {
 	b.pixels = pixels
 	if !b.accept || pixels.Width <= 0 {
 		return false
@@ -349,16 +349,16 @@ func (b *pixelBackend) RestoreWindowState(o *platform.WindowOptions, pixels plat
 }
 
 type pixelWindow struct {
-	platform.Window
-	bounds, pixels                   platform.Rect
+	driver.Window
+	bounds, pixels                   driver.Rect
 	maximized, fullScreen, minimized bool
 }
 
-func (w *pixelWindow) Bounds() platform.Rect            { return w.bounds }
-func (w *pixelWindow) WindowStateBounds() platform.Rect { return w.pixels }
-func (w *pixelWindow) IsMaximized() bool                { return w.maximized }
-func (w *pixelWindow) IsFullScreen() bool               { return w.fullScreen }
-func (w *pixelWindow) IsMinimized() bool                { return w.minimized }
+func (w *pixelWindow) Bounds() driver.Rect            { return w.bounds }
+func (w *pixelWindow) WindowStateBounds() driver.Rect { return w.pixels }
+func (w *pixelWindow) IsMaximized() bool              { return w.maximized }
+func (w *pixelWindow) IsFullScreen() bool             { return w.fullScreen }
+func (w *pixelWindow) IsMinimized() bool              { return w.minimized }
 
 // TestWindowStatePixels restores a state's pixels, read back from JSON,
 // through a backend that places windows in pixels, whatever its DIPs.
@@ -374,10 +374,10 @@ func TestWindowStatePixels(t *testing.T) {
 	if err := json.Unmarshal(data, &st); err != nil {
 		t.Fatal(err)
 	}
-	b := &pixelBackend{accept: true, displays: []platform.Display{{Primary: true, WorkArea: platform.Rect{Width: 1920, Height: 1040}, ScaleFactor: 2}}}
-	p := &platform.WindowOptions{Width: 1180, Height: 780, Center: true, UseContentSize: true}
+	b := &pixelBackend{accept: true, displays: []driver.Display{{Primary: true, WorkArea: driver.Rect{Width: 1920, Height: 1040}, ScaleFactor: 2}}}
+	p := &driver.WindowOptions{Width: 1180, Height: 780, Center: true, UseContentSize: true}
 	restoreWindowStateFrom(st, p, b)
-	want := platform.Rect{X: 4000, Y: 100, Width: 1575, Height: 1050}
+	want := driver.Rect{X: 4000, Y: 100, Width: 1575, Height: 1050}
 	if b.pixels != want || p.StateBounds == nil || *p.StateBounds != want {
 		t.Fatalf("pixels = %+v, StateBounds = %+v, want %+v", b.pixels, p.StateBounds, want)
 	}
@@ -390,35 +390,35 @@ func TestWindowStatePixels(t *testing.T) {
 // only where every display has the same scale, and centers the window
 // whose pixels show on no display.
 func TestWindowStateWithoutPixels(t *testing.T) {
-	primary := platform.Display{Primary: true, WorkArea: platform.Rect{Width: 1920, Height: 1040}, ScaleFactor: 2}
+	primary := driver.Display{Primary: true, WorkArea: driver.Rect{Width: 1920, Height: 1040}, ScaleFactor: 2}
 	tests := []struct {
 		name     string
-		pixels   platform.Rect
-		displays []platform.Display
-		want     platform.WindowOptions
+		pixels   driver.Rect
+		displays []driver.Display
+		want     driver.WindowOptions
 	}{
 		{
 			name:     "same scale",
-			displays: []platform.Display{{Primary: true, WorkArea: platform.Rect{Width: 3840, Height: 2080}, ScaleFactor: 2}},
-			want:     platform.WindowOptions{X: 100, Y: 100, Width: 2200, Height: 1200, FullScreen: true},
+			displays: []driver.Display{{Primary: true, WorkArea: driver.Rect{Width: 3840, Height: 2080}, ScaleFactor: 2}},
+			want:     driver.WindowOptions{X: 100, Y: 100, Width: 2200, Height: 1200, FullScreen: true},
 		},
 		{
 			name:     "different scales",
-			displays: []platform.Display{primary, {WorkArea: platform.Rect{X: 1920, Width: 1280, Height: 720}, ScaleFactor: 1.25}},
-			want:     platform.WindowOptions{Center: true, Width: 1920, Height: 1040, FullScreen: true},
+			displays: []driver.Display{primary, {WorkArea: driver.Rect{X: 1920, Width: 1280, Height: 720}, ScaleFactor: 1.25}},
+			want:     driver.WindowOptions{Center: true, Width: 1920, Height: 1040, FullScreen: true},
 		},
 		{
 			name:     "disconnected display",
-			pixels:   platform.Rect{X: 8000, Y: 100, Width: 2200, Height: 1200},
-			displays: []platform.Display{primary},
-			want:     platform.WindowOptions{Center: true, Width: 1920, Height: 1040, FullScreen: true},
+			pixels:   driver.Rect{X: 8000, Y: 100, Width: 2200, Height: 1200},
+			displays: []driver.Display{primary},
+			want:     driver.WindowOptions{Center: true, Width: 1920, Height: 1040, FullScreen: true},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			st := WindowState{X: 100, Y: 100, Width: 2200, Height: 1200, FullScreen: true,
 				PixelX: tt.pixels.X, PixelY: tt.pixels.Y, PixelWidth: tt.pixels.Width, PixelHeight: tt.pixels.Height}
-			p := &platform.WindowOptions{}
+			p := &driver.WindowOptions{}
 			restoreWindowStateFrom(st, p, &pixelBackend{displays: tt.displays})
 			if !reflect.DeepEqual(*p, tt.want) {
 				t.Errorf("restored options = %+v, want %+v", *p, tt.want)
@@ -432,11 +432,11 @@ func TestWindowStateWithoutPixels(t *testing.T) {
 
 // dipBackend places windows in DIPs, as macOS and Linux do.
 type dipBackend struct {
-	platform.Backend
-	displays []platform.Display
+	driver.Backend
+	displays []driver.Display
 }
 
-func (b *dipBackend) Screen() platform.Screen { return pixelScreen{displays: b.displays} }
+func (b *dipBackend) Screen() driver.Screen { return pixelScreen{displays: b.displays} }
 
 // TestWindowStateFitsDisplay fits a restored window to the work area of
 // the display with the most of it (#2439): saved on a display that is no
@@ -444,56 +444,56 @@ func (b *dipBackend) Screen() platform.Screen { return pixelScreen{displays: b.d
 // that one, with its title bar under the menu bar.
 func TestWindowStateFitsDisplay(t *testing.T) {
 	// A 1800 × 1125 built-in display with a notch, its menu bar 38 tall.
-	builtIn := platform.Display{Primary: true, Bounds: platform.Rect{Width: 1800, Height: 1125}, WorkArea: platform.Rect{Y: 38, Width: 1800, Height: 1087}, ScaleFactor: 2}
-	right := platform.Display{Bounds: platform.Rect{X: 1800, Width: 2560, Height: 1440}, WorkArea: platform.Rect{X: 1800, Y: 25, Width: 2560, Height: 1415}, ScaleFactor: 2}
+	builtIn := driver.Display{Primary: true, Bounds: driver.Rect{Width: 1800, Height: 1125}, WorkArea: driver.Rect{Y: 38, Width: 1800, Height: 1087}, ScaleFactor: 2}
+	right := driver.Display{Bounds: driver.Rect{X: 1800, Width: 2560, Height: 1440}, WorkArea: driver.Rect{X: 1800, Y: 25, Width: 2560, Height: 1415}, ScaleFactor: 2}
 	tests := []struct {
 		name     string
 		saved    Rectangle
-		displays []platform.Display
-		want     platform.Rect
+		displays []driver.Display
+		want     driver.Rect
 	}{
 		{
 			name:  "external display gone",
-			saved: Rectangle{-790, 266, 1296, 1410}, displays: []platform.Display{builtIn},
-			want: platform.Rect{X: -790, Y: 38, Width: 1296, Height: 1087},
+			saved: Rectangle{-790, 266, 1296, 1410}, displays: []driver.Display{builtIn},
+			want: driver.Rect{X: -790, Y: 38, Width: 1296, Height: 1087},
 		},
 		{
 			name:  "title bar under the menu bar",
-			saved: Rectangle{108, 30, 1543, 1095}, displays: []platform.Display{builtIn},
-			want: platform.Rect{X: 108, Y: 38, Width: 1543, Height: 1087},
+			saved: Rectangle{108, 30, 1543, 1095}, displays: []driver.Display{builtIn},
+			want: driver.Rect{X: 108, Y: 38, Width: 1543, Height: 1087},
 		},
 		{
 			name:  "wider and taller than the display",
-			saved: Rectangle{-300, 0, 2400, 1300}, displays: []platform.Display{builtIn},
-			want: platform.Rect{X: 0, Y: 38, Width: 1800, Height: 1087},
+			saved: Rectangle{-300, 0, 2400, 1300}, displays: []driver.Display{builtIn},
+			want: driver.Rect{X: 0, Y: 38, Width: 1800, Height: 1087},
 		},
 		{
 			name:  "fits: stays where it was",
-			saved: Rectangle{200, 150, 800, 600}, displays: []platform.Display{builtIn, right},
-			want: platform.Rect{X: 200, Y: 150, Width: 800, Height: 600},
+			saved: Rectangle{200, 150, 800, 600}, displays: []driver.Display{builtIn, right},
+			want: driver.Rect{X: 200, Y: 150, Width: 800, Height: 600},
 		},
 		{
 			name:  "left partly off a side",
-			saved: Rectangle{1500, 900, 800, 600}, displays: []platform.Display{builtIn},
-			want: platform.Rect{X: 1500, Y: 900, Width: 800, Height: 600},
+			saved: Rectangle{1500, 900, 800, 600}, displays: []driver.Display{builtIn},
+			want: driver.Rect{X: 1500, Y: 900, Width: 800, Height: 600},
 		},
 		{
 			name:  "on the larger display",
-			saved: Rectangle{1900, 100, 2000, 1300}, displays: []platform.Display{builtIn, right},
-			want: platform.Rect{X: 1900, Y: 100, Width: 2000, Height: 1300},
+			saved: Rectangle{1900, 100, 2000, 1300}, displays: []driver.Display{builtIn, right},
+			want: driver.Rect{X: 1900, Y: 100, Width: 2000, Height: 1300},
 		},
 		{
 			name:  "fitted to the display with the most of it",
-			saved: Rectangle{1700, 10, 2000, 1500}, displays: []platform.Display{builtIn, right},
-			want: platform.Rect{X: 1700, Y: 25, Width: 2000, Height: 1415},
+			saved: Rectangle{1700, 10, 2000, 1500}, displays: []driver.Display{builtIn, right},
+			want: driver.Rect{X: 1700, Y: 25, Width: 2000, Height: 1415},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := tt.saved
-			p := &platform.WindowOptions{Center: true}
+			p := &driver.WindowOptions{Center: true}
 			restoreWindowStateFrom(WindowState{X: r.X, Y: r.Y, Width: r.Width, Height: r.Height, FullScreen: true}, p, &dipBackend{displays: tt.displays})
-			want := platform.WindowOptions{X: tt.want.X, Y: tt.want.Y, Width: tt.want.Width, Height: tt.want.Height, FullScreen: true}
+			want := driver.WindowOptions{X: tt.want.X, Y: tt.want.Y, Width: tt.want.Width, Height: tt.want.Height, FullScreen: true}
 			if !reflect.DeepEqual(*p, want) {
 				t.Errorf("restored options = %+v, want %+v", *p, want)
 			}
@@ -506,15 +506,15 @@ func TestWindowStateFitsDisplay(t *testing.T) {
 // minimized, or the system gives no pixels.
 func TestWindowStatePixelCapture(t *testing.T) {
 	n := &pixelWindow{
-		bounds: platform.Rect{X: 2286, Y: 57, Width: 900, Height: 600},
-		pixels: platform.Rect{X: 4001, Y: 101, Width: 1575, Height: 1050},
+		bounds: driver.Rect{X: 2286, Y: 57, Width: 900, Height: 600},
+		pixels: driver.Rect{X: 4001, Y: 101, Width: 1575, Height: 1050},
 	}
 	saved := captureWindowState(WindowState{}, n)
 	want := WindowState{X: 2286, Y: 57, Width: 900, Height: 600, PixelX: 4001, PixelY: 101, PixelWidth: 1575, PixelHeight: 1050}
 	if saved != want {
 		t.Fatalf("captured %+v, want %+v", saved, want)
 	}
-	n.bounds, n.pixels = platform.Rect{Width: 1920, Height: 1040}, platform.Rect{Width: 3840, Height: 2080}
+	n.bounds, n.pixels = driver.Rect{Width: 1920, Height: 1040}, driver.Rect{Width: 3840, Height: 2080}
 	for _, state := range []string{"maximized", "full screen", "minimized"} {
 		n.maximized, n.fullScreen, n.minimized = state == "maximized", state == "full screen", state == "minimized"
 		st := captureWindowState(saved, n)
@@ -524,7 +524,7 @@ func TestWindowStatePixelCapture(t *testing.T) {
 		}
 	}
 	n.maximized, n.fullScreen, n.minimized = false, false, false
-	n.pixels = platform.Rect{}
+	n.pixels = driver.Rect{}
 	if st := captureWindowState(saved, n); st != saved {
 		t.Errorf("without pixels: captured %+v, want %+v", st, saved)
 	}

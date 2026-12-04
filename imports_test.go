@@ -66,7 +66,7 @@ func TestSemanticTierImportDAG(t *testing.T) {
 						isOSBackendImport(relImp) {
 						t.Errorf("%s (%s): rt tier must not import %s", p, relPkg, impPath)
 					}
-					if relPkg != "rt/enginetest" && (relImp == "internal/fake" || strings.HasPrefix(relImp, "internal/fake/")) {
+					if relPkg != "rt/enginetest" && (relImp == "internal/os/mock" || strings.HasPrefix(relImp, "internal/os/mock/")) {
 						t.Errorf("%s (%s): production rt package must not import %s", p, relPkg, impPath)
 					}
 				}
@@ -189,7 +189,7 @@ func TestNoExportedInternalTypeLeaks(t *testing.T) {
 }
 
 func isOSBackendImport(relImp string) bool {
-	for _, prefix := range []string{"internal/darwin", "internal/windows", "internal/linux"} {
+	for _, prefix := range []string{"internal/os/darwin", "internal/os/windows", "internal/os/linux"} {
 		if relImp == prefix || strings.HasPrefix(relImp, prefix+"/") {
 			return true
 		}

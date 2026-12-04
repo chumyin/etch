@@ -1,0 +1,223 @@
+// Package host bridges the core package etch with outer package desktop
+// without exposing internal primitives on root.
+package host
+
+import (
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/ekesti/etch/internal/os/driver"
+)
+
+// ErrLoopStopped reports that the main event loop has stopped.
+var ErrLoopStopped = errors.New("etch: the event loop has stopped")
+
+// MenuEntry describes a dynamic submenu entry (such as Open Recent items)
+// built for core menus by an extension package.
+type MenuEntry struct {
+	Label    string
+	ToolTip  string
+	Disabled bool
+	Click    func()
+}
+
+// Path constants matching etch.Path* values.
+const (
+	PathUserData = "userData"
+)
+
+var (
+	// Core callbacks registered by package etch at init time.
+	Backend               func() driver.Backend
+	IsMainThread          func() bool
+	OnMain                func(func())
+	PostMain              func(func()) bool
+	NeedsApp              func(call string)
+	WaitReady             func()
+	WhenReady             func(func())
+	IsReady               func() bool
+	Stopped               func() bool
+	Initialized           func() bool
+	OnQuit                func(func()) func()
+	AppName               func() string
+	AppPath               func(name string) (string, error)
+	PackageInfo           func() (driver.PackageInfo, bool)
+	SetPackageMeta        func(name, version, id, schemes, exts string)
+	MenuSnapshot          func(menu any) *driver.Menu
+	ClearRecentLabel      func() string
+	FireOpenFile          func(string)
+	FireNotificationClick func(string)
+	DeliverArgs           func(args []string, wd string)
+	URLArgs               func(args []string) []string
+	HandleScheme          func(scheme string) bool
+	RefreshMenus          func()
+	MakeTrayAnchor        func(native func() (driver.Tray, bool)) any
+	SetWindowThumbBar     func(win any, buttons []driver.ThumbButton, onClick func(int)) error
+	WindowThumbButtons    func(win any) []driver.ThumbButton
+
+	// Testing hooks registered by package etch.
+	SetTestBackend func(driver.Backend)
+	SetStopGrace   func(time.Duration)
+	FireQuitHook   func()
+
+	// Extension hooks registered by outer package (desktop).
+	PowerEvent          func(event string)
+	NetworkChanged      func(driver.NetworkStatus)
+	HotkeyPressed       func(id int)
+	HotkeyBound         func(id int, keys string)
+	NotificationClicked func(id string)
+	HandlesScheme       func(scheme string) bool
+	RecentMenuEntries   func() []MenuEntry
+)
+
+// IsURLScheme reports whether s satisfies RFC 3986 URL scheme syntax.
+func IsURLScheme(s string) bool {
+	for i, c := range []byte(s) {
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if !letter && (i == 0 || (c < '0' || c > '9') && c != '+' && c != '-' && c != '.') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// OnMainValue runs fn on the main thread and returns its result.
+func OnMainValue[T any](fn func() T) T {
+	if IsMainThread() {
+		return fn()
+	}
+	var v T
+	OnMain(func() { v = fn() })
+	return v
+}
+
+// Await blocks until a value arrives on ch while pumping native events on the main thread.
+func Await[T any](ch <-chan T) T {
+	if !IsMainThread() {
+		return <-ch
+	}
+	b := Backend()
+	for {
+		select {
+		case v := <-ch:
+			return v
+		default:
+		}
+		b.Step()
+	}
+}
+
+// Deliver sends v on ch and wakes the main thread in case Await is waiting.
+func Deliver[T any](ch chan<- T, v T) {
+	ch <- v
+	Backend().Wake()
+}
+
+// Listeners is a goroutine-safe event listener list with cached non-once snapshots.
+type Listeners[F any] struct {
+	mu   sync.Mutex
+	next uint64
+	list []listener[F]
+	fns  []F
+	once int
+}
+
+type listener[F any] struct {
+	id   uint64
+	fn   F
+	once bool
+}
+
+// Add registers fn and returns a function that removes it.
+func (l *Listeners[F]) Add(fn F, once bool) func() {
+	l.mu.Lock()
+	l.next++
+	id := l.next
+	l.list = append(l.list, listener[F]{id: id, fn: fn, once: once})
+	if once {
+		l.once++
+	}
+	l.fns = nil
+	l.mu.Unlock()
+	return func() { l.Remove(id) }
+}
+
+// Remove deletes the listener with id.
+func (l *Listeners[F]) Remove(id uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i, e := range l.list {
+		if e.id == id {
+			if e.once {
+				l.once--
+			}
+			l.list = append(l.list[:i:i], l.list[i+1:]...)
+			l.fns = nil
+			return
+		}
+	}
+}
+
+// Snapshot returns the active listeners, removing any once-listeners.
+func (l *Listeners[F]) Snapshot() []F {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.list) == 0 {
+		return nil
+	}
+	if l.once == 0 {
+		if l.fns == nil {
+			fns := make([]F, len(l.list))
+			for i, e := range l.list {
+				fns[i] = e.fn
+			}
+			l.fns = fns
+		}
+		return l.fns
+	}
+	fns := make([]F, len(l.list))
+	n := 0
+	for i, e := range l.list {
+		fns[i] = e.fn
+		if !e.once {
+			l.list[n] = e
+			n++
+		}
+	}
+	clear(l.list[n:])
+	l.list = l.list[:n]
+	l.once = 0
+	l.fns = nil
+	return fns
+}
+
+// Len reports how many listeners are currently registered.
+func (l *Listeners[F]) Len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.list)
+}
+
+// Clear removes all listeners.
+func (l *Listeners[F]) Clear() {
+	l.mu.Lock()
+	l.list = nil
+	l.fns = nil
+	l.once = 0
+	l.mu.Unlock()
+}
+
+// Fire invokes zero-argument listeners.
+func Fire(l *Listeners[func()]) {
+	for _, fn := range l.Snapshot() {
+		fn()
+	}
+}
+
+// Fire1 invokes single-argument listeners.
+func Fire1[A any](l *Listeners[func(A)], a A) {
+	for _, fn := range l.Snapshot() {
+		fn(a)
+	}
+}

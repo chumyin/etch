@@ -8,15 +8,15 @@ import (
 	"testing"
 
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/fake"
-	"github.com/ekesti/etch/internal/host"
+	"github.com/ekesti/etch/internal/os/host"
+	"github.com/ekesti/etch/internal/os/mock"
 )
 
-var fb *fake.Backend
+var fb *mock.Backend
 
 func TestMain(m *testing.M) {
 	if os.Getenv("ETCH_TEST_SECOND_INSTANCE") == "1" {
-		helper := fake.New()
+		helper := mock.New()
 		host.SetTestBackend(helper)
 		host.SetPackageMeta("", "", os.Getenv("ETCH_TEST_IDENTIFIER"), "", "")
 		etch.App.SetName(cmp.Or(os.Getenv("ETCH_TEST_INSTANCE_NAME"), "EtchTest"))
@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	}
-	fb = fake.New()
+	fb = mock.New()
 	host.SetTestBackend(fb)
 	host.SetStopGrace(0)
 	etch.App.SetName("EtchTest")
@@ -42,7 +42,7 @@ func TestMain(m *testing.M) {
 	}
 }
 
-func testWindow(t *testing.T, opts etch.WindowOptions) (*etch.Window, *fake.Window) {
+func testWindow(t *testing.T, opts etch.WindowOptions) (*etch.Window, *mock.Window) {
 	t.Helper()
 	w := etch.NewWindow(opts)
 	t.Cleanup(w.Destroy)

@@ -2,11 +2,10 @@ package engine
 
 import (
 	"fmt"
-	"image"
-
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/gpu/backend"
+	backend "github.com/ekesti/etch/internal/gpu"
+	"image"
 )
 
 // RenderSceneOffscreen compiles and renders sc cleanly from scratch on pref

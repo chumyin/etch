@@ -9,7 +9,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/content"
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
@@ -150,31 +150,31 @@ func TestAnchorLifecycleClipScrollHideAndDetach(t *testing.T) {
 						ah.Hidden()
 					}
 					ah.Anchor(func(a *NodeAnchor) {
-							lastAnchor = *a
-							if !a.Visible {
-								return
-							}
-							if canvas == nil {
-								mountCalls++
-								canvas = engine.NewCanvas(a.Surface, a.Layer, 0)
-								canvas.AllocSubChunk(0, []scene.Primitive{
-									scene.InlineRectPrimitive(a.Layer, 0, 0, 300, 300, [4]float32{}, 0, scene.PackRGBA8(220, 40, 40, 255)),
-								})
-								canvas.AddPersistentHitRegion(hit.Region{
-									NodeID: 999111,
-									Bounds: geom.RectF{X: 0, Y: 0, W: 40, H: 40},
-								})
-								a.OnUnmount = func() {
-									unmountCalls++
-									if canvas != nil {
-										canvas.Free()
-										canvas = nil
-									}
+						lastAnchor = *a
+						if !a.Visible {
+							return
+						}
+						if canvas == nil {
+							mountCalls++
+							canvas = engine.NewCanvas(a.Surface, a.Layer, 0)
+							canvas.AllocSubChunk(0, []scene.Primitive{
+								scene.InlineRectPrimitive(a.Layer, 0, 0, 300, 300, [4]float32{}, 0, scene.PackRGBA8(220, 40, 40, 255)),
+							})
+							canvas.AddPersistentHitRegion(hit.Region{
+								NodeID: 999111,
+								Bounds: geom.RectF{X: 0, Y: 0, W: 40, H: 40},
+							})
+							a.OnUnmount = func() {
+								unmountCalls++
+								if canvas != nil {
+									canvas.Free()
+									canvas = nil
 								}
-							} else {
-								canvas.SetLayer(a.Layer, 0, 1)
 							}
-						})
+						} else {
+							canvas.SetLayer(a.Layer, 0, 1)
+						}
+					})
 				}
 			})
 	}

@@ -10,7 +10,7 @@ import (
 	"unsafe"
 
 	"github.com/ekesti/etch/gfx/gpu"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 const (
@@ -27,7 +27,7 @@ type Renderer struct {
 	dev *Device
 
 	isOffscreen bool
-	host        platform.RenderHost
+	host        driver.RenderHost
 	composed    bool
 	hwnd        uintptr
 	pixelFmt    uint32
@@ -79,7 +79,7 @@ type Renderer struct {
 	atlasSync gpu.AtlasSync
 
 	frameSeq  atomic.Uint64
-	residency platform.ResidencyTier
+	residency driver.ResidencyTier
 
 	// Per-frame transient encoding state (heap-owned inside Renderer -> 0 allocs).
 	dirtyScratch   [32]image.Rectangle
@@ -123,7 +123,7 @@ var (
 // NewRenderer creates a D3D11 Renderer bound to host's HWND, using
 // DirectComposition with premultiplied alpha when host.Native().Composed is true
 // or a flip-sequential HWND swap chain otherwise.
-func NewRenderer(dev *Device, host platform.RenderHost) (*Renderer, error) {
+func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 	if dev == nil {
 		var err error
 		dev, err = SharedDevice()
@@ -497,42 +497,42 @@ func (r *Renderer) resizeLocked(width, height int, scale float32) (err error, ne
 // SetResidency trims transient GPU resources according to tier, offers/reclaims
 // DXGI 1.5 atlas surfaces on Hidden<->Active transitions, and invokes
 // IDXGIDevice3::Trim under background/memory pressure.
-func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
+func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 	if r == nil || r.dev == nil {
 		return
 	}
 	r.dev.lockCtx()
 	r.residency = tier
-	if tier == platform.ResidencyActive {
+	if tier == driver.ResidencyActive {
 		r.reclaimOfferedResourcesLocked()
 		r.purgeableAmt = r.offeredAtlasBytes()
 		r.dev.unlockCtx()
 		return
 	}
 	var freed uint64
-	if tier >= platform.ResidencyTier1A {
+	if tier >= driver.ResidencyTier1A {
 		freed += r.releaseBlurPyramidBytes()
 		freed += r.releaseBlurSourceBytes()
 		freed += r.releaseElemBlurPyramidBytes()
 		freed += r.releaseDstSnapBytes()
 		freed += r.releasePassPoolBytes()
 	}
-	if tier >= platform.ResidencyTier1B {
+	if tier >= driver.ResidencyTier1B {
 		freed += r.releaseStencilBytes()
 	}
 	switch tier {
-	case platform.ResidencyTier1B:
+	case driver.ResidencyTier1B:
 		if r.store != nil {
 			freed += r.store.releaseColdImages(r.frameSeq.Load(), 60)
 		}
-	case platform.ResidencyHidden:
+	case driver.ResidencyHidden:
 		freed += r.releaseReadbackBytes()
 		if r.store != nil {
 			freed += r.store.releaseAllImages()
 			r.store.offerPages(r.dev.dxgiDev4)
 		}
 		freed += r.slabs.trimBytes()
-	case platform.ResidencyLowMemory:
+	case driver.ResidencyLowMemory:
 		freed += r.releaseReadbackBytes()
 		if r.store != nil {
 			freed += r.store.releaseAllImages()
@@ -544,7 +544,7 @@ func (r *Renderer) SetResidency(tier platform.ResidencyTier) {
 	r.purgeableAmt = freed + r.offeredAtlasBytes()
 	r.dev.unlockCtx()
 
-	if tier >= platform.ResidencyTier1B {
+	if tier >= driver.ResidencyTier1B {
 		r.dev.Trim()
 	}
 }

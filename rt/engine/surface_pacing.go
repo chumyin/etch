@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/probe"
 )
@@ -246,7 +246,7 @@ func (s *Surface) SetResidency(tier geom.ResidencyTier) {
 	s.applyResidency(tier, true)
 }
 
-func (s *Surface) applyResidency(tier platform.ResidencyTier, syncRuntime bool) {
+func (s *Surface) applyResidency(tier driver.ResidencyTier, syncRuntime bool) {
 	s.resTier.Store(uint32(tier))
 	if host := s.host(); host != nil {
 		host.SetResidency(tier)

@@ -3,12 +3,13 @@ package etch
 import (
 	"cmp"
 	"fmt"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // TitleBarStyle selects how the title bar of a framed window looks.
@@ -263,8 +264,8 @@ type Window struct {
 	parent *Window
 	// flyout places a window NewFlyout created, at flyoutSize, the size
 	// it asked for. Main thread only.
-	flyout     *platform.Flyout
-	flyoutSize platform.Size
+	flyout     *driver.Flyout
+	flyoutSize driver.Size
 	// panel is WindowOptions.Panel.
 	panel bool
 	// cornerRadius is WindowOptions.CornerRadius: the content rounds its
@@ -292,7 +293,7 @@ type Window struct {
 	invalidating atomic.Bool
 
 	// native is only accessed on the main thread; nil once destroyed.
-	native    platform.Window
+	native    driver.Window
 	destroyed atomic.Bool
 	shown     bool
 	readyShow bool
@@ -307,9 +308,9 @@ type Window struct {
 	// hiddenTitleBar is a TitleBarStyle that hides the title bar; hideWindowButtons mirrors WindowOptions. Main thread only.
 	hiddenTitleBar    bool
 	hideWindowButtons bool
-	menu           *Menu
+	menu              *Menu
 	// thumbButtons and thumbClick track Windows taskbar thumbnail buttons when set via desktop.SetThumbBar.
-	thumbButtons []platform.ThumbButton
+	thumbButtons []driver.ThumbButton
 	thumbClick   func(int)
 	// title is the title the app set; representedFile and documentEdited are
 	// the document the window shows (stateMu guards read-only getters).
@@ -425,7 +426,7 @@ func backgroundOption(s string) (*background, error) {
 
 // backgroundColor returns the window's background for the current
 // appearance, or nil. Main thread only.
-func (w *Window) backgroundColor() *platform.Color {
+func (w *Window) backgroundColor() *driver.Color {
 	if w.background == nil {
 		return nil
 	}
@@ -438,7 +439,7 @@ func (w *Window) backgroundColor() *platform.Color {
 
 // vibrancyTintColor returns the window's material tint for the current
 // appearance, or nil. Main thread only.
-func (w *Window) vibrancyTintColor() *platform.Color {
+func (w *Window) vibrancyTintColor() *driver.Color {
 	if w.vibrancyTint == nil {
 		return nil
 	}
@@ -492,7 +493,7 @@ func newWindow(opts WindowOptions, bg, tint *background, flyout *flyoutOptions) 
 			}
 			w.flyout.Tray = nt
 		}
-		w.flyoutSize = platform.Size{Width: popts.Width, Height: popts.Height}
+		w.flyoutSize = driver.Size{Width: popts.Width, Height: popts.Height}
 		popts.Flyout = w.flyout
 		popts.Focusable = w.flyout.Focusable
 		popts.Center = false
@@ -545,12 +546,12 @@ func newWindow(opts WindowOptions, bg, tint *background, flyout *flyoutOptions) 
 	return w
 }
 
-func (w *Window) platformOptions(o *WindowOptions) *platform.WindowOptions {
+func (w *Window) platformOptions(o *WindowOptions) *driver.WindowOptions {
 	x, y, center := o.X, o.Y, o.X == 0 && o.Y == 0
 	if o.Position != nil {
 		x, y, center = o.Position.X, o.Position.Y, false
 	}
-	p := &platform.WindowOptions{
+	p := &driver.WindowOptions{
 		Title:                  o.Title,
 		X:                      x,
 		Y:                      y,
@@ -558,8 +559,8 @@ func (w *Window) platformOptions(o *WindowOptions) *platform.WindowOptions {
 		Height:                 cmp.Or(o.Height, 600),
 		Center:                 center,
 		UseContentSize:         o.UseContentSize,
-		MinSize:                platform.Size{Width: o.MinWidth, Height: o.MinHeight},
-		MaxSize:                platform.Size{Width: o.MaxWidth, Height: o.MaxHeight},
+		MinSize:                driver.Size{Width: o.MinWidth, Height: o.MinHeight},
+		MaxSize:                driver.Size{Width: o.MaxWidth, Height: o.MaxHeight},
 		Resizable:              !o.DisableResize,
 		Movable:                !o.DisableMove,
 		Minimizable:            !o.DisableMinimize,
@@ -597,13 +598,13 @@ func (w *Window) platformOptions(o *WindowOptions) *platform.WindowOptions {
 		p.Opacity = 1
 	}
 	if o.TrafficLightPosition != nil {
-		p.TrafficLightPosition = &platform.Point{X: o.TrafficLightPosition.X, Y: o.TrafficLightPosition.Y}
+		p.TrafficLightPosition = &driver.Point{X: o.TrafficLightPosition.X, Y: o.TrafficLightPosition.Y}
 	}
 	if o.Parent != nil && o.Parent.native != nil {
 		p.Parent = o.Parent.native
 		if o.Parent.flyout != nil && p.Center {
 			p.Center = false
-			p.X, p.Y = overFlyout(o.Parent.native.Bounds(), platform.Size{Width: p.Width, Height: p.Height})
+			p.X, p.Y = overFlyout(o.Parent.native.Bounds(), driver.Size{Width: p.Width, Height: p.Height})
 		}
 	}
 	return p
@@ -613,9 +614,9 @@ func (w *Window) platformOptions(o *WindowOptions) *platform.WindowOptions {
 // bounds: centered on it, and moved into the work area of its display,
 // which a dialog wider than a flyout at the edge of the screen, as a
 // tray's, would cross.
-func overFlyout(bounds platform.Rect, size platform.Size) (x, y int) {
-	r := platform.Rect{X: bounds.X + (bounds.Width-size.Width)/2, Y: bounds.Y + (bounds.Height-size.Height)/2, Width: size.Width, Height: size.Height}
-	if wa := platform.WorkAreaFor(bounds, Screen.rawSnapshot()); wa.Width > 0 && wa.Height > 0 {
+func overFlyout(bounds driver.Rect, size driver.Size) (x, y int) {
+	r := driver.Rect{X: bounds.X + (bounds.Width-size.Width)/2, Y: bounds.Y + (bounds.Height-size.Height)/2, Width: size.Width, Height: size.Height}
+	if wa := driver.WorkAreaFor(bounds, Screen.rawSnapshot()); wa.Width > 0 && wa.Height > 0 {
 		r.X = max(min(r.X, wa.X+wa.Width-r.Width), wa.X)
 		r.Y = max(min(r.Y, wa.Y+wa.Height-r.Height), wa.Y)
 	}
@@ -667,7 +668,7 @@ func (w *Window) Parent() *Window { return w.parent }
 
 // do runs fn with the native window on the main thread, unless the window
 // has been destroyed.
-func (w *Window) do(fn func(n platform.Window)) {
+func (w *Window) do(fn func(n driver.Window)) {
 	if isMainThread() {
 		w.doNow(fn)
 		return
@@ -675,7 +676,7 @@ func (w *Window) do(fn func(n platform.Window)) {
 	onMain(func() { w.doNow(fn) })
 }
 
-func (w *Window) doNow(fn func(n platform.Window)) {
+func (w *Window) doNow(fn func(n driver.Window)) {
 	w.settleShow()
 	if w.native != nil {
 		fn(w.native)
@@ -683,14 +684,14 @@ func (w *Window) doNow(fn func(n platform.Window)) {
 }
 
 // get is do for functions returning a value.
-func get[T any](w *Window, fn func(n platform.Window) T) T {
+func get[T any](w *Window, fn func(n driver.Window) T) T {
 	if isMainThread() {
 		return getNow(w, fn)
 	}
 	return onMainValue(func() T { return getNow(w, fn) })
 }
 
-func getNow[T any](w *Window, fn func(n platform.Window) T) T {
+func getNow[T any](w *Window, fn func(n driver.Window) T) T {
 	w.settleShow()
 	if w.native == nil {
 		var zero T
@@ -804,4 +805,17 @@ func (w *Window) Hide() {
 		w.native.Hide()
 		fire(&w.onHide)
 	})
+}
+
+// contentCorners returns the radius, in DIPs, that a transparent frameless
+// window rounds its own corners to on Windows 10 (Windows 11 rounds natively).
+func (w *Window) contentCorners() float64 {
+	if runtime.GOOS != "windows" || !w.transparent || !w.frameless || w.cornerRadius <= 0 {
+		return 0
+	}
+	nw := w.native
+	if nw == nil || nw.CornerRadius() != 0 || nw.IsMaximized() || nw.IsFullScreen() {
+		return 0
+	}
+	return float64(w.cornerRadius)
 }

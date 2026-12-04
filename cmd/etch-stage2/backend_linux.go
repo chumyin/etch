@@ -3,8 +3,8 @@
 package main
 
 import (
-	"github.com/ekesti/etch/internal/linux"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/linux"
 )
 
-func newNativeBackend() platform.Backend { return linux.New() }
+func newNativeBackend() driver.Backend { return linux.New() }

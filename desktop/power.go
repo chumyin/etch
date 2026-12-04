@@ -4,8 +4,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // PowerModule reports power and session changes and keeps the computer awake.
@@ -91,4 +91,4 @@ func (p *PowerModule) IdleTime() time.Duration {
 	return host.OnMainValue(func() time.Duration { return host.Backend().Power().IdleTime() })
 }
 
-var _ platform.Power
+var _ driver.Power

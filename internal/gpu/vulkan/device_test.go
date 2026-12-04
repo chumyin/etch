@@ -10,7 +10,7 @@ import (
 	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 func TestVulkanDeviceCreationAndValidation(t *testing.T) {
@@ -142,7 +142,7 @@ func TestVulkanSlabRingAndResidency(t *testing.T) {
 		t.Fatal("expected non-zero atlas descriptor set")
 	}
 
-	released := applyResidency(dev, platform.ResidencyLowMemory, 100, store, &sync, waitIdle)
+	released := applyResidency(dev, driver.ResidencyLowMemory, 100, store, &sync, waitIdle)
 	if released == 0 {
 		t.Fatal("expected non-zero released memory on ResidencyLowMemory")
 	}

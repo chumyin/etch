@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ekesti/etch/internal/fake"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/mock"
 )
 
 func TestFileIcon(t *testing.T) {
@@ -44,27 +44,27 @@ func TestTypeIcon(t *testing.T) {
 
 func TestTrashItemRelativePath(t *testing.T) {
 	t.Chdir(t.TempDir())
-	defer func() { fake.Trashed = nil }()
+	defer func() { mock.Trashed = nil }()
 	if err := Shell.TrashItem(filepath.Join("notes", "old.txt")); err != nil {
 		t.Fatal(err)
 	}
 	wd, _ := os.Getwd()
-	if want := []string{filepath.Join(wd, "notes", "old.txt")}; !slices.Equal(fake.Trashed, want) {
-		t.Errorf("TrashItem passed %q, want %q", fake.Trashed, want)
+	if want := []string{filepath.Join(wd, "notes", "old.txt")}; !slices.Equal(mock.Trashed, want) {
+		t.Errorf("TrashItem passed %q, want %q", mock.Trashed, want)
 	}
 }
 
 func TestTrashItemResultRelativePath(t *testing.T) {
 	t.Chdir(t.TempDir())
-	defer func() { fake.Trashed = nil }()
+	defer func() { mock.Trashed = nil }()
 	trashPath, err := Shell.TrashItemResult(filepath.Join("docs", "report.pdf"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	wd, _ := os.Getwd()
 	wantSrc := filepath.Join(wd, "docs", "report.pdf")
-	if !slices.Equal(fake.Trashed, []string{wantSrc}) {
-		t.Errorf("TrashItemResult recorded %q, want %q", fake.Trashed, wantSrc)
+	if !slices.Equal(mock.Trashed, []string{wantSrc}) {
+		t.Errorf("TrashItemResult recorded %q, want %q", mock.Trashed, wantSrc)
 	}
 	if trashPath == "" {
 		t.Error("TrashItemResult returned an empty trash path")
@@ -75,23 +75,23 @@ func TestTrashItemResultRelativePath(t *testing.T) {
 // backend absolute, as the preview needs a file URL.
 func TestPreviewItemRelativePath(t *testing.T) {
 	t.Chdir(t.TempDir())
-	defer func() { fake.Previewed = nil }()
+	defer func() { mock.Previewed = nil }()
 	if err := Shell.PreviewItem(filepath.Join("notes", "old.txt")); err != nil {
 		t.Fatal(err)
 	}
 	wd, _ := os.Getwd()
-	if want := []string{filepath.Join(wd, "notes", "old.txt")}; !slices.Equal(fake.Previewed, want) {
-		t.Errorf("PreviewItem passed %q, want %q", fake.Previewed, want)
+	if want := []string{filepath.Join(wd, "notes", "old.txt")}; !slices.Equal(mock.Previewed, want) {
+		t.Errorf("PreviewItem passed %q, want %q", mock.Previewed, want)
 	}
 }
 
 func TestInstalledApps(t *testing.T) {
-	fake.Apps = []platform.Application{
+	mock.Apps = []driver.Application{
 		{Name: "zed", ID: "dev.zed.Zed", Path: "/Applications/Zed.app"},
 		{Name: "Calculator", ID: "com.apple.calculator", Path: "/System/Applications/Calculator.app"},
 		{Name: "Arc", ID: "company.thebrowser.Browser", Path: "/Applications/Arc.app"},
 	}
-	defer func() { fake.Apps, fake.Opened = nil, nil }()
+	defer func() { mock.Apps, mock.Opened = nil, nil }()
 	apps, err := Shell.InstalledApps()
 	if err != nil {
 		t.Fatal(err)
@@ -103,8 +103,8 @@ func TestInstalledApps(t *testing.T) {
 	if want := []string{"Arc", "Calculator", "zed"}; !slices.Equal(names, want) {
 		t.Errorf("InstalledApps: %v, want %v", names, want)
 	}
-	if err := Shell.LaunchApp(apps[1]); err != nil || !slices.Equal(fake.Opened, []string{"/System/Applications/Calculator.app"}) {
-		t.Errorf("LaunchApp: %v, opened %v", err, fake.Opened)
+	if err := Shell.LaunchApp(apps[1]); err != nil || !slices.Equal(mock.Opened, []string{"/System/Applications/Calculator.app"}) {
+		t.Errorf("LaunchApp: %v, opened %v", err, mock.Opened)
 	}
 	if err := Shell.LaunchApp(InstalledApp{Name: "nothing"}); err == nil {
 		t.Error("LaunchApp of an app without a path did not fail")
@@ -112,7 +112,7 @@ func TestInstalledApps(t *testing.T) {
 }
 
 func TestDefaultApp(t *testing.T) {
-	defer func() { fake.DefaultAppURLs = nil }()
+	defer func() { mock.DefaultAppURLs = nil }()
 	app, err := Shell.DefaultApp("https://example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func TestDefaultApp(t *testing.T) {
 	if app.Path == "" {
 		t.Error("DefaultApp returned an app without a path")
 	}
-	if want := []string{"https://example.com"}; !slices.Equal(fake.DefaultAppURLs, want) {
-		t.Errorf("DefaultApp passed %q, want %q", fake.DefaultAppURLs, want)
+	if want := []string{"https://example.com"}; !slices.Equal(mock.DefaultAppURLs, want) {
+		t.Errorf("DefaultApp passed %q, want %q", mock.DefaultAppURLs, want)
 	}
 }

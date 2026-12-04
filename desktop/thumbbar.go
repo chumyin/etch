@@ -5,8 +5,8 @@ import (
 	"slices"
 
 	"github.com/ekesti/etch"
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // ThumbButton is a button of a window's taskbar thumbnail toolbar (Windows).
@@ -32,7 +32,7 @@ func SetThumbBar(win *etch.Window, buttons []ThumbButton) error {
 		return errors.New("etch: the buttons of a thumbnail toolbar cannot change once they are set")
 	}
 	updated := make([]ThumbButton, len(buttons))
-	native := make([]platform.ThumbButton, len(buttons))
+	native := make([]driver.ThumbButton, len(buttons))
 	for i, b := range buttons {
 		switch {
 		case len(b.Icon) > 0:
@@ -43,7 +43,7 @@ func SetThumbBar(win *etch.Window, buttons []ThumbButton) error {
 			return errors.New("etch: a thumbnail toolbar button needs an icon")
 		}
 		updated[i] = b
-		native[i] = platform.ThumbButton{
+		native[i] = driver.ThumbButton{
 			Icon:     b.Icon,
 			ToolTip:  b.ToolTip,
 			Disabled: b.Disabled,

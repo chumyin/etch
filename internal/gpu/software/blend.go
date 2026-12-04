@@ -8,7 +8,7 @@ import (
 	"github.com/ekesti/etch/gfx/atlas"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 const inv255 = float32(1.0 / 255.0)
@@ -297,7 +297,7 @@ func primitivePixelBounds(p *scene.Primitive, pl *preparedLayer, scale, expandPx
 
 	var minX, minY, maxX, maxY float32
 	if pl.is3D {
-		wb, ok := scene.ProjectRect(pl.xform3D.M, platform.RectF{
+		wb, ok := scene.ProjectRect(pl.xform3D.M, driver.RectF{
 			X: float64(lx0),
 			Y: float64(ly0),
 			W: float64(lx1 - lx0),

@@ -5,8 +5,8 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/pacing"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/transfer"
@@ -93,15 +93,15 @@ func (s *Surface) LastPointerPos() (x, y float32, ok bool) {
 // DispatchEvent feeds one SurfaceEvent directly into a Surface without a content.Conn.
 func (s *Surface) DispatchEvent(ev geom.SurfaceEvent) geom.EventOutcome {
 	if s == nil {
-		return platform.OutcomeIgnored
+		return driver.OutcomeIgnored
 	}
 	return s.handleEvent(ev)
 }
 
-func isPointerOrBlurEvent(k platform.SurfaceEventKind) bool {
+func isPointerOrBlurEvent(k driver.SurfaceEventKind) bool {
 	switch k {
-	case platform.PointerMove, platform.PointerDown, platform.PointerUp,
-		platform.PointerScroll, platform.PointerLeave, platform.PointerCancel, platform.SurfaceBlur:
+	case driver.PointerMove, driver.PointerDown, driver.PointerUp,
+		driver.PointerScroll, driver.PointerLeave, driver.PointerCancel, driver.SurfaceBlur:
 		return true
 	default:
 		return false
@@ -111,7 +111,7 @@ func isPointerOrBlurEvent(k platform.SurfaceEventKind) bool {
 func (s *Surface) applyVisibility(visible bool, now time.Duration) {
 	prevTier := s.residency.Tier()
 	wasVisible := s.visible
-	if wasVisible == visible && !(visible && prevTier == platform.ResidencyLowMemory) {
+	if wasVisible == visible && !(visible && prevTier == driver.ResidencyLowMemory) {
 		return
 	}
 	s.visible = visible
@@ -122,7 +122,7 @@ func (s *Surface) applyVisibility(visible bool, now time.Duration) {
 	}
 	s.scheduleResidencyTimer(nextCheck)
 	if visible {
-		if prevTier == platform.ResidencyHidden || prevTier == platform.ResidencyLowMemory {
+		if prevTier == driver.ResidencyHidden || prevTier == driver.ResidencyLowMemory {
 			s.sc.ResetSwapchainHistory()
 			s.coldResumeNext = true
 			s.markDirtyOnMain(content.DirtyPaint, probe.WakeExplicit)
@@ -159,19 +159,19 @@ func (s *Surface) applyAccessibility(on bool, wake probe.WakeReason, notify bool
 	}
 }
 
-func (s *Surface) handleEvent(ev platform.SurfaceEvent) platform.EventOutcome {
+func (s *Surface) handleEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 	if s.detached.Load() {
-		return platform.OutcomeIgnored
+		return driver.OutcomeIgnored
 	}
-	if ev.Kind == platform.SurfaceFrame {
+	if ev.Kind == driver.SurfaceFrame {
 		return s.renderFrame(ev)
 	}
 	now := pacing.EventTime(ev, s.nowFn)
 	pm := s.probeMask()
 	if pm&(probe.MaskPhases|probe.MaskInput) != 0 {
-		t0 := platform.MonotonicNow()
+		t0 := driver.MonotonicNow()
 		out := s.handleNonFrameEvent(ev, now)
-		dur := max(platform.MonotonicNow()-t0, 0)
+		dur := max(driver.MonotonicNow()-t0, 0)
 		if pm&probe.MaskPhases != 0 {
 			s.pendingInputNS += dur
 		}
@@ -183,7 +183,7 @@ func (s *Surface) handleEvent(ev platform.SurfaceEvent) platform.EventOutcome {
 	return s.handleNonFrameEvent(ev, now)
 }
 
-func (s *Surface) recordInputProbe(ev platform.SurfaceEvent, now, dur time.Duration, out platform.EventOutcome) {
+func (s *Surface) recordInputProbe(ev driver.SurfaceEvent, now, dur time.Duration, out driver.EventOutcome) {
 	ir := probe.InputRecord{
 		Timestamp: now,
 		Duration:  dur,
@@ -219,15 +219,15 @@ func (s *Surface) recordInputProbe(ev platform.SurfaceEvent, now, dur time.Durat
 	s.rt.Probe.RecordInput(ir)
 }
 
-func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duration) platform.EventOutcome {
+func (s *Surface) handleNonFrameEvent(ev driver.SurfaceEvent, now time.Duration) driver.EventOutcome {
 	host := s.host()
 	switch ev.Kind {
-	case platform.SurfaceResize:
+	case driver.SurfaceResize:
 		s.syncGeometryFromHost(host)
 		s.resizeDriverIfNeeded(max(s.viewport.Dx(), 1), max(s.viewport.Dy(), 1), maxFloat32(s.scale, 1))
 		s.coldResumeNext = true
 		s.markDirtyOnMain(content.DirtyLayout, probe.WakeResize)
-	case platform.SurfaceRenew:
+	case driver.SurfaceRenew:
 		if s.driver != nil {
 			_ = s.driver.Renew()
 			s.driverW, s.driverH, s.driverScale = 0, 0, 0
@@ -235,17 +235,17 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 		}
 		s.coldResumeNext = true
 		s.markDirtyOnMain(content.DirtyLayout, probe.WakeResize)
-	case platform.SurfaceShown:
+	case driver.SurfaceShown:
 		s.applyVisibility(true, now)
-	case platform.SurfaceHidden:
+	case driver.SurfaceHidden:
 		s.applyVisibility(false, now)
-	case platform.SurfaceFocus, platform.SurfaceBlur:
-		s.applyFocus(ev.Kind == platform.SurfaceFocus, now)
-	case platform.AccessibilityOn:
+	case driver.SurfaceFocus, driver.SurfaceBlur:
+		s.applyFocus(ev.Kind == driver.SurfaceFocus, now)
+	case driver.AccessibilityOn:
 		s.applyAccessibility(true, probe.WakeExplicit, true)
-	case platform.AccessibilityOff:
+	case driver.AccessibilityOff:
 		s.applyAccessibility(false, probe.WakeExplicit, true)
-	case platform.SurfaceLowMemory:
+	case driver.SurfaceLowMemory:
 		s.MemoryWarning()
 	default:
 		if tier, nextCheck, changed := s.residency.MarkActive(now); changed {
@@ -257,15 +257,15 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 	}
 
 	switch ev.Kind {
-	case platform.PointerMove, platform.PointerDown, platform.PointerUp:
+	case driver.PointerMove, driver.PointerDown, driver.PointerUp:
 		s.lastPointerX = float32(ev.X)
 		s.lastPointerY = float32(ev.Y)
 		s.hasPointerPos = true
-	case platform.PointerLeave, platform.SurfaceBlur:
+	case driver.PointerLeave, driver.SurfaceBlur:
 		s.hasPointerPos = false
 	}
 
-	out := platform.OutcomeIgnored
+	out := driver.OutcomeIgnored
 	if s.router != nil && s.hitIndex != nil && isPointerOrBlurEvent(ev.Kind) {
 		l1Locked := s.LockL1()
 		hadRegions := s.hitIndex.Len() > 0
@@ -288,14 +288,14 @@ func (s *Surface) handleNonFrameEvent(ev platform.SurfaceEvent, now time.Duratio
 			}
 			s.markDirtyOnMain(dirtyMark, probe.WakeInput)
 		}
-		if ev.Kind == platform.PointerMove && hadRegions && !res.NeedsL2 {
-			return platform.OutcomeHandled
+		if ev.Kind == driver.PointerMove && hadRegions && !res.NeedsL2 {
+			return driver.OutcomeHandled
 		}
-		if ev.Kind == platform.PointerDown && s.router.ModalDepth() > 0 && !res.HasHit && !res.NeedsL2 {
-			return platform.OutcomeHandled
+		if ev.Kind == driver.PointerDown && s.router.ModalDepth() > 0 && !res.HasHit && !res.NeedsL2 {
+			return driver.OutcomeHandled
 		}
-		if ev.Kind == platform.PointerScroll && !res.NeedsL2 && (res.ScrollHandled || (s.router.ModalDepth() > 0 && !res.HasHit)) {
-			return platform.OutcomeHandled
+		if ev.Kind == driver.PointerScroll && !res.NeedsL2 && (res.ScrollHandled || (s.router.ModalDepth() > 0 && !res.HasHit)) {
+			return driver.OutcomeHandled
 		}
 	}
 

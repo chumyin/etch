@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/ekesti/etch/internal/testwait"
+	"github.com/ekesti/etch/internal/testutil"
 )
 
 // Systems made with New (as per-surface Systems are) release their Pango font
@@ -42,7 +42,7 @@ func TestNewSystemsReleaseFontMaps(t *testing.T) {
 	}
 	t.Logf("%d threads before, %d with %d Systems", before, threads(t), systems)
 	clear(alive)
-	testwait.Until(t, "the threads of unreachable Systems' font maps ending", func() bool {
+	testutil.Until(t, "the threads of unreachable Systems' font maps ending", func() bool {
 		return settled() <= before+systems/10
 	})
 	t.Logf("%d threads once they are unreachable", threads(t))

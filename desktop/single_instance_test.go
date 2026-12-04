@@ -12,9 +12,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ekesti/etch/internal/fake"
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/testwait"
+	"github.com/ekesti/etch/internal/os/host"
+	"github.com/ekesti/etch/internal/os/mock"
+	"github.com/ekesti/etch/internal/testutil"
 )
 
 // singleInstanceTestHelper is the instance that the helper process of the
@@ -23,10 +23,10 @@ import (
 // until its standard input ends: "hold" as it is, "quit" after its quit
 // (OnQuit), "child" with a process it started (ETCH_TEST_INSTANCE_CHILD),
 // which reads the same input.
-func singleInstanceTestHelper(helper *fake.Backend) {
+func singleInstanceTestHelper(helper *mock.Backend) {
 	mode := os.Getenv("ETCH_TEST_INSTANCE_MODE")
 	if os.Getenv("ETCH_TEST_INSTANCE_WAIT") == "1" {
-		singleInstanceWait = testwait.Guard
+		singleInstanceWait = testutil.Guard
 		singleInstanceWaiting = func() { fmt.Println("waiting") }
 	}
 	if !RequestSingleInstanceLock() {
@@ -111,7 +111,7 @@ func startInstance(t *testing.T, name, mode string, env ...string) *testInstance
 // expect waits for the next line the instance prints, which must be want.
 func (p *testInstance) expect(t *testing.T, want string) {
 	t.Helper()
-	if got := testwait.For(t, fmt.Sprintf("the instance to print %q", want), p.lines); got != want {
+	if got := testutil.For(t, fmt.Sprintf("the instance to print %q", want), p.lines); got != want {
 		t.Fatalf("the instance printed %q, want %q", got, want)
 	}
 }
@@ -200,7 +200,7 @@ func TestSingleInstanceRace(t *testing.T) {
 	}
 	var got []string
 	for _, p := range instances {
-		got = append(got, testwait.For(t, "an instance to print what it did", p.lines))
+		got = append(got, testutil.For(t, "an instance to print what it did", p.lines))
 	}
 	slices.Sort(got)
 	if want := []string{"forwarded", "forwarded", "forwarded", "locked"}; !slices.Equal(got, want) {
@@ -273,7 +273,7 @@ func TestSingleInstanceReleasedOnExit(t *testing.T) {
 	first := startInstance(t, name, "child")
 	var got []string
 	for range 2 {
-		got = append(got, testwait.For(t, "the instance and its child to start", first.lines))
+		got = append(got, testutil.For(t, "the instance and its child to start", first.lines))
 	}
 	slices.Sort(got)
 	if want := []string{"child started", "locked"}; !slices.Equal(got, want) {
@@ -288,7 +288,7 @@ func TestSingleInstanceReleasedOnExit(t *testing.T) {
 	_ = first.cmd.Wait()
 	// The child reads the input, which is still open: it runs.
 	// Windows releases the locks of a process that ended soon after.
-	testwait.Until(t, "the lock to be released", func() bool { return !lockHeld(t, lock) })
+	testutil.Until(t, "the lock to be released", func() bool { return !lockHeld(t, lock) })
 	first.in.Close()
 }
 
@@ -315,7 +315,7 @@ func TestReadSecondInstanceWithoutEOF(t *testing.T) {
 	if _, err := next.Read(ack[:]); err != nil {
 		t.Fatalf("no answer: %v", err)
 	}
-	msg := testwait.For(t, "the message to be read", read)
+	msg := testutil.For(t, "the message to be read", read)
 	if !slices.Equal(msg.Args, []string{"--open", "a.txt"}) || msg.WorkingDir != "/work" {
 		t.Errorf("read %+v", msg)
 	}

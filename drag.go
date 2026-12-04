@@ -7,7 +7,7 @@ import (
 	"image/draw"
 	"slices"
 
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/transfer"
 )
 
@@ -61,7 +61,7 @@ func (w *Window) startDataDragPrepared(data transfer.Data, local any, options tr
 		return errDragBusy
 	}
 	formats := data.Formats()
-	if len(formats) == 0 || slices.Contains(formats, platform.DragSessionFormat) {
+	if len(formats) == 0 || slices.Contains(formats, driver.DragSessionFormat) {
 		return errors.New("etch: a data drag needs non-reserved representations")
 	}
 	operations := options.Operations.Allowed()
@@ -70,7 +70,7 @@ func (w *Window) startDataDragPrepared(data transfer.Data, local any, options tr
 	}
 	src := &dataSource{w: w, token: rand.Text(), data: data.Snapshot(), local: local, done: options.Done, operations: operations}
 	activeDataDrag = src
-	req := platform.DragRequest{Data: src.data, Session: src.token, Operations: operations,
+	req := driver.DragRequest{Data: src.data, Session: src.token, Operations: operations,
 		X: x, Y: y, Preview: pix, Width: width, Height: height,
 		HotX: options.Hotspot.X, HotY: options.Hotspot.Y, Done: src.finish}
 	// OLE tracks in a nested event loop. Enter it after the input callback
@@ -151,7 +151,7 @@ func cursorPoint() image.Point {
 	return image.Point{X: p.X, Y: p.Y}
 }
 
-func resolveDataDrag(d *platform.DataDragEvent) {
+func resolveDataDrag(d *driver.DataDragEvent) {
 	if d == nil {
 		return
 	}

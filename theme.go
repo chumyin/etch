@@ -9,7 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // ThemeSource selects the appearance of the app.
@@ -84,7 +84,7 @@ func (t *ThemeModule) readPreferences() ThemePreferences {
 	return t.cachePreferences(backend().Theme().Preferences())
 }
 
-func (t *ThemeModule) cachePreferences(raw platform.Preferences) ThemePreferences {
+func (t *ThemeModule) cachePreferences(raw driver.Preferences) ThemePreferences {
 	p := themePreferences(raw)
 	t.prefs.Store(&p)
 	return p
@@ -95,7 +95,7 @@ func (t *ThemeModule) invalidate() {
 	t.prefs.Store(nil)
 }
 
-func themePreferences(p platform.Preferences) ThemePreferences {
+func themePreferences(p driver.Preferences) ThemePreferences {
 	prefs := ThemePreferences{
 		Accent:             color.NRGBA{R: p.Accent.R, G: p.Accent.G, B: p.Accent.B, A: p.Accent.A},
 		ReduceMotion:       p.ReduceMotion,
@@ -149,7 +149,7 @@ func (t *ThemeModule) apply() {
 
 // SetGTKCSS styles the chrome widgets GTK draws for the app on Linux.
 func (t *ThemeModule) SetGTKCSS(css string) error {
-	if _, ok := backend().(platform.StyleBackend); !ok {
+	if _, ok := backend().(driver.StyleBackend); !ok {
 		return nil
 	}
 	if !App.initialized.Load() && isMainThread() {
@@ -166,7 +166,7 @@ func (t *ThemeModule) SetGTKCSS(css string) error {
 var pendingGTKCSS func()
 
 func setGTKCSS(css string) error {
-	if err := backend().(platform.StyleBackend).SetStyleSheet(css); err != nil {
+	if err := backend().(driver.StyleBackend).SetStyleSheet(css); err != nil {
 		return fmt.Errorf("etch: Theme.SetGTKCSS: %w", err)
 	}
 	return nil
@@ -189,7 +189,7 @@ func (b WindowButtons) Empty() bool { return len(b.Start) == 0 && len(b.End) == 
 // WindowButtons returns the window controls the desktop's title bars have.
 func (t *ThemeModule) WindowButtons() WindowButtons {
 	needsApp("Theme.WindowButtons")
-	if wb, ok := backend().(platform.WindowButtonsBackend); ok {
+	if wb, ok := backend().(driver.WindowButtonsBackend); ok {
 		return onMainValue(func() WindowButtons {
 			start, end := wb.WindowButtons()
 			return WindowButtons{Start: start, End: end}

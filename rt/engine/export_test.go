@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/probe"
 )
 
@@ -54,7 +54,7 @@ func SurfaceApplyAccessibilityForTest(s *Surface, on bool, wake probe.WakeReason
 	s.applyAccessibility(on, wake, notify)
 }
 
-func SetSurfaceTargetInputForTest(t *SurfaceTarget, inp platform.SurfaceInput) {
+func SetSurfaceTargetInputForTest(t *SurfaceTarget, inp driver.SurfaceInput) {
 	t.input = inp
 }
 
@@ -74,6 +74,6 @@ func SetAccessSyncDirtyForTest(a *AccessSync, dirty bool) {
 	a.dirty = dirty
 }
 
-func TextBlockSelChunkForTest(tb *TextBlock) scene.ChunkID { return tb.selChunk }
+func TextBlockSelChunkForTest(tb *TextBlock) scene.ChunkID   { return tb.selChunk }
 func TextBlockCaretChunkForTest(tb *TextBlock) scene.ChunkID { return tb.caretChunk }
-func TextBlockLayoutDirtyForTest(tb *TextBlock) bool        { return tb.layoutDirty }
+func TextBlockLayoutDirtyForTest(tb *TextBlock) bool         { return tb.layoutDirty }

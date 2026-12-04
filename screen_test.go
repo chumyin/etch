@@ -3,30 +3,30 @@ package etch
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/fake"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/mock"
 )
 
 // setDisplays gives the app the displays d until the test is over.
-func setDisplays(t *testing.T, d ...platform.Display) {
+func setDisplays(t *testing.T, d ...driver.Display) {
 	t.Helper()
 	onMain(func() {
-		fake.Displays = d
+		mock.Displays = d
 		fb.DisplaysChanged()
 	})
 	t.Cleanup(func() {
 		onMain(func() {
-			fake.Displays = nil
+			mock.Displays = nil
 			fb.DisplaysChanged()
 		})
 	})
 }
 
-func testDisplay(id int64, label string, x, y, w, h int, primary bool) platform.Display {
-	return platform.Display{
+func testDisplay(id int64, label string, x, y, w, h int, primary bool) driver.Display {
+	return driver.Display{
 		ID: id, Label: label, Primary: primary, ScaleFactor: 2,
-		Bounds:   platform.Rect{X: x, Y: y, Width: w, Height: h},
-		WorkArea: platform.Rect{X: x, Y: y + 25, Width: w, Height: h - 25},
+		Bounds:   driver.Rect{X: x, Y: y, Width: w, Height: h},
+		WorkArea: driver.Rect{X: x, Y: y + 25, Width: w, Height: h - 25},
 	}
 }
 

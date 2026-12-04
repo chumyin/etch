@@ -5,7 +5,7 @@ package d3d11
 import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // Device is a placeholder Direct3D 11 device type on non-Windows targets.
@@ -20,19 +20,19 @@ var (
 )
 
 // SharedDevice returns platform.ErrUnsupported on non-Windows platforms.
-func SharedDevice() (*Device, error) { return nil, platform.ErrUnsupported }
+func SharedDevice() (*Device, error) { return nil, driver.ErrUnsupported }
 
 // NewDevice returns platform.ErrUnsupported on non-Windows platforms.
-func NewDevice() (*Device, error) { return nil, platform.ErrUnsupported }
+func NewDevice() (*Device, error) { return nil, driver.ErrUnsupported }
 
 // NewRenderer returns platform.ErrUnsupported on non-Windows platforms.
-func NewRenderer(_ *Device, _ platform.RenderHost) (*Renderer, error) {
-	return nil, platform.ErrUnsupported
+func NewRenderer(_ *Device, _ driver.RenderHost) (*Renderer, error) {
+	return nil, driver.ErrUnsupported
 }
 
 // NewOffscreenRenderer returns platform.ErrUnsupported on non-Windows platforms.
 func NewOffscreenRenderer(_ *Device, _, _ int, _ float32) (*Renderer, error) {
-	return nil, platform.ErrUnsupported
+	return nil, driver.ErrUnsupported
 }
 
 // Close releases any resources held by Device (no-op on non-Windows platforms).
@@ -55,17 +55,17 @@ func (*Renderer) BufferAge() int { return 0 }
 
 // Render returns platform.ErrUnsupported on non-Windows platforms.
 func (*Renderer) Render(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
-	return gpu.FrameStats{}, platform.ErrUnsupported
+	return gpu.FrameStats{}, driver.ErrUnsupported
 }
 
 // Present returns platform.ErrUnsupported on non-Windows platforms.
-func (*Renderer) Present() error { return platform.ErrUnsupported }
+func (*Renderer) Present() error { return driver.ErrUnsupported }
 
 // Resize updates render target dimensions (no-op on non-Windows platforms).
-func (*Renderer) Resize(_, _ int, _ float32) error { return platform.ErrUnsupported }
+func (*Renderer) Resize(_, _ int, _ float32) error { return driver.ErrUnsupported }
 
 // SetResidency updates GPU memory residency tier (no-op on non-Windows platforms).
-func (*Renderer) SetResidency(_ platform.ResidencyTier) {}
+func (*Renderer) SetResidency(_ driver.ResidencyTier) {}
 
 // Readback returns false on non-Windows platforms.
 func (*Renderer) Readback(_ []byte) (stride, width, height int, ok bool) { return 0, 0, 0, false }

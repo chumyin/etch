@@ -12,9 +12,9 @@ import (
 
 	"golang.org/x/text/language"
 
-	"github.com/ekesti/etch/internal/appfile"
-	"github.com/ekesti/etch/internal/content"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/appfile"
+	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // The locale model tracks the active application language, RTL direction,
@@ -277,7 +277,7 @@ func (a *Application) updateLocale(tell bool) {
 	next.region = regionOf(ctl.Region(), next.preferred)
 	before := locales.shown.Swap(next)
 	if before == nil || before.locale != next.locale {
-		platform.SetTexts(platformTexts(next.locale))
+		driver.SetTexts(platformTexts(next.locale))
 	}
 	if before == nil {
 		return // nothing heard of a language before
@@ -437,7 +437,7 @@ func writeLocaleFile(tag string) {
 }
 
 // regionOf returns the formats of the system, with sensible defaults when omitted.
-func regionOf(r platform.Region, preferred []string) Region {
+func regionOf(r driver.Region, preferred []string) Region {
 	out := Region{Locale: regionLocale(r.Locale), FirstWeekday: time.Monday, HourCycle: r.HourCycle}
 	if out.Locale == "" && len(preferred) > 0 {
 		out.Locale = preferred[0]

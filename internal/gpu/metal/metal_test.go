@@ -13,7 +13,7 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/gpu/software"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 func buildParityScene(w, h int) (*scene.Scene, gpu.Resources) {
@@ -76,7 +76,7 @@ func buildParityScene(w, h int) (*scene.Scene, gpu.Resources) {
 	subLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     0,
 		Transform:  scene.IdentityTransform(),
-		ClipBounds: platform.RectF{X: 8, Y: 8, W: float64(w - 16), H: float64(h - 16)},
+		ClipBounds: driver.RectF{X: 8, Y: 8, W: float64(w - 16), H: float64(h - 16)},
 		ClipRadii:  [4]float32{8, 8, 8, 8},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRounded,
@@ -192,7 +192,7 @@ func TestMetalBackdropBlurB5AndStencilClip(t *testing.T) {
 	rotLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     0,
 		Transform:  scene.Transform2D{0.96, 0.28, -0.28, 0.96, 20, 4},
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 36, H: 36},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 36, H: 36},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRect, // triggers ClipStencil due to rotation
 	})
@@ -312,11 +312,11 @@ func TestMetalResidencyTier1AAndTier2Recovery(t *testing.T) {
 	golden := make([]byte, w*h*4)
 	mtl.Readback(golden)
 
-	mtl.SetResidency(platform.ResidencyTier1A)
-	mtl.SetResidency(platform.ResidencyTier1B)
-	mtl.SetResidency(platform.ResidencyHidden)
-	mtl.SetResidency(platform.ResidencyLowMemory)
-	mtl.SetResidency(platform.ResidencyActive)
+	mtl.SetResidency(driver.ResidencyTier1A)
+	mtl.SetResidency(driver.ResidencyTier1B)
+	mtl.SetResidency(driver.ResidencyHidden)
+	mtl.SetResidency(driver.ResidencyLowMemory)
+	mtl.SetResidency(driver.ResidencyActive)
 
 	planRecover := *plan
 	planRecover.FullDamage = true
@@ -499,7 +499,7 @@ func TestMetalBlurThenStencilShadowAndStageBufVolatileWake(t *testing.T) {
 	rotLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     0,
 		Transform:  scene.Transform2D{0.96, 0.28, -0.28, 0.96, 20, 4},
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 36, H: 36},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 36, H: 36},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRect,
 	})
@@ -528,8 +528,8 @@ func TestMetalBlurThenStencilShadowAndStageBufVolatileWake(t *testing.T) {
 		t.Fatal("allocStage failed")
 	}
 	mtl.store.stageBuf[mtl.store.stageSlot].volatile = true
-	mtl.SetResidency(platform.ResidencyHidden)
-	mtl.SetResidency(platform.ResidencyActive)
+	mtl.SetResidency(driver.ResidencyHidden)
+	mtl.SetResidency(driver.ResidencyActive)
 	buf2, ptr2, _ := mtl.store.allocStage(128)
 	if buf2 == 0 || ptr2 == nil {
 		t.Fatal("allocStage after Hidden->Active failed")
@@ -667,7 +667,7 @@ func TestMetalMultiStencilLayersAndWrap(t *testing.T) {
 		l, ok := sc.Layers().Alloc(scene.LayerDesc{
 			Parent:     0,
 			Transform:  scene.Transform2D{0.98, 0.2, -0.2, 0.98, float32(4 + (i%4)*12), float32(4 + ((i/4)%4)*12)},
-			ClipBounds: platform.RectF{X: 0, Y: 0, W: 14, H: 14},
+			ClipBounds: driver.RectF{X: 0, Y: 0, W: 14, H: 14},
 			Opacity:    1,
 			Flags:      scene.LayerVisible | scene.LayerClipRect,
 		})
@@ -845,7 +845,7 @@ func TestMetalBackdropBlurScaleClipAndNoDoubleBlend(t *testing.T) {
 	scaledClipLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     0,
 		Transform:  scene.Transform2D{2, 0, 0, 2, 4, 4},
-		ClipBounds: platform.RectF{X: 2, Y: 2, W: 24, H: 24},
+		ClipBounds: driver.RectF{X: 2, Y: 2, W: 24, H: 24},
 		ClipRadii:  [4]float32{6, 6, 6, 6},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRounded,
@@ -930,13 +930,13 @@ func TestMetalResidencyBlurMipsVolatileAndActive(t *testing.T) {
 		t.Fatal("expected blurMips[0] allocated")
 	}
 
-	mtl.SetResidency(platform.ResidencyTier1A)
+	mtl.SetResidency(driver.ResidencyTier1A)
 	if mtl.blurMips[0] == 0 || !mtl.blurMipsVolatile[0] || mtl.purgeableAmt == 0 {
 		t.Fatalf("expected blurMips marked volatile on Tier1A, got tex=%d volatile=%v purgeable=%d",
 			mtl.blurMips[0], mtl.blurMipsVolatile[0], mtl.purgeableAmt)
 	}
 
-	mtl.SetResidency(platform.ResidencyTier1B)
+	mtl.SetResidency(driver.ResidencyTier1B)
 	if mtl.blurMips[0] == 0 || !mtl.blurMipsVolatile[0] {
 		t.Fatal("expected blurMips retained volatile on Tier1B")
 	}
@@ -987,7 +987,7 @@ func TestMetalZeroDamageUploadPersistenceAndBufferAge(t *testing.T) {
 	clippedLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     0,
 		Transform:  scene.IdentityTransform(),
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 64, H: 64},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 64, H: 64},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRect,
 	})
@@ -1034,7 +1034,7 @@ func TestMetalZeroDamageUploadPersistenceAndBufferAge(t *testing.T) {
 		Color1: [4]float32{0, 1, 1, 1},
 		Stops:  [2]float32{0, 1},
 	})
-	sc.Layers().SetClip(clippedLayer, scene.LayerClipRect, platform.RectF{X: 2, Y: 2, W: 56, H: 56}, [4]float32{}, 0)
+	sc.Layers().SetClip(clippedLayer, scene.LayerClipRect, driver.RectF{X: 2, Y: 2, W: 56, H: 56}, [4]float32{}, 0)
 	sc.UpdateChunk(cid, []scene.Primitive{
 		scene.RectPrimitive(clippedLayer, 4, 4, 8, 8, [4]float32{}, 0, pFill, 0),
 		scene.GradientRectPrimitive(clippedLayer, 24, 4, 12, 8, [4]float32{}, 0, bGrad, 0),
@@ -1139,7 +1139,7 @@ func TestMetalZeroDamageUploadPersistenceAndBufferAge(t *testing.T) {
 	if age := swap.BufferAge(); age != 1 {
 		t.Fatalf("1-drawable swapchain BufferAge() = %d, want 1", age)
 	}
-	swap.SetResidency(platform.ResidencyHidden)
+	swap.SetResidency(driver.ResidencyHidden)
 	if age := swap.BufferAge(); age != 0 {
 		t.Fatalf("hidden swapchain BufferAge() = %d, want 0", age)
 	}
@@ -1166,7 +1166,7 @@ func TestMetalClipNodeChainAndBackdropCompositeClip(t *testing.T) {
 	outer, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     0,
 		Transform:  scene.TranslateTransform(8, 8),
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 48, H: 48},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 48, H: 48},
 		ClipRadii:  [4]float32{12, 12, 12, 12},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRounded,
@@ -1176,7 +1176,7 @@ func TestMetalClipNodeChainAndBackdropCompositeClip(t *testing.T) {
 	inner, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     outer,
 		Transform:  scene.Transform2D{cos30, sin30, -sin30, cos30, 24, 6},
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 28, H: 24},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 28, H: 24},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRect,
 	})
@@ -1224,7 +1224,7 @@ func TestMetalClipNodeChainAndBackdropCompositeClip(t *testing.T) {
 	blurLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:     outer,
 		Transform:  scene.TranslateTransform(0, 0),
-		ClipBounds: platform.RectF{X: 0, Y: 0, W: 48, H: 48},
+		ClipBounds: driver.RectF{X: 0, Y: 0, W: 48, H: 48},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRect,
 	})
@@ -1604,7 +1604,7 @@ func buildClipA8ParityScene(w, h int) (*scene.Scene, gpu.Resources, scene.LayerI
 	})
 	singleA8, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Transform:    scene.IdentityTransform(),
-		ClipBounds:   platform.RectF{X: 8, Y: 8, W: 24, H: 24},
+		ClipBounds:   driver.RectF{X: 8, Y: 8, W: 24, H: 24},
 		ClipMaskSlot: uint16(slot.Page),
 		Opacity:      1,
 		Flags:        scene.LayerVisible | scene.LayerClipA8Mask,
@@ -1614,7 +1614,7 @@ func buildClipA8ParityScene(w, h int) (*scene.Scene, gpu.Resources, scene.LayerI
 	cx, cy := float32(48), float32(20)
 	rotParent, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Transform:  scene.Transform2D{c, s, -s, c, cx - c*cx + s*cy, cy - s*cx - c*cy},
-		ClipBounds: platform.RectF{X: 36, Y: 8, W: 24, H: 24},
+		ClipBounds: driver.RectF{X: 36, Y: 8, W: 24, H: 24},
 		ClipRadii:  [4]float32{4, 4, 4, 4},
 		Opacity:    1,
 		Flags:      scene.LayerVisible | scene.LayerClipRounded,
@@ -1622,14 +1622,14 @@ func buildClipA8ParityScene(w, h int) (*scene.Scene, gpu.Resources, scene.LayerI
 	chainA8, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:       rotParent,
 		Transform:    scene.IdentityTransform(),
-		ClipBounds:   platform.RectF{X: 40, Y: 12, W: 16, H: 16},
+		ClipBounds:   driver.RectF{X: 40, Y: 12, W: 16, H: 16},
 		ClipMaskSlot: uint16(slot.Page),
 		Opacity:      1,
 		Flags:        scene.LayerVisible | scene.LayerClipA8Mask,
 	})
 	blurA8, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Transform:    scene.IdentityTransform(),
-		ClipBounds:   platform.RectF{X: 8, Y: 36, W: 24, H: 20},
+		ClipBounds:   driver.RectF{X: 8, Y: 36, W: 24, H: 20},
 		ClipMaskSlot: uint16(slot.Page),
 		Opacity:      1,
 		Flags:        scene.LayerVisible | scene.LayerClipA8Mask,
@@ -1895,7 +1895,7 @@ func TestMetalBlendPassReusesDstSnapAndResidencyClearsRPD(t *testing.T) {
 	}
 
 	// Hidden residency and Resize must clear cached RPD texture attachments.
-	mtl.SetResidency(platform.ResidencyHidden)
+	mtl.SetResidency(driver.ResidencyHidden)
 	if mtl.mainColorTex != 0 || mtl.blurColorTex != 0 {
 		t.Fatalf("expected RPD textures cleared on ResidencyHidden, got mainColorTex=%v blurColorTex=%v",
 			mtl.mainColorTex, mtl.blurColorTex)

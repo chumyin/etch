@@ -3,9 +3,9 @@ package desktop
 import (
 	"testing"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
-	"github.com/ekesti/etch/internal/testwait"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
+	"github.com/ekesti/etch/internal/testutil"
 )
 
 func TestNetwork(t *testing.T) {
@@ -29,15 +29,15 @@ func TestNetwork(t *testing.T) {
 		mainOK = mainOK && host.IsMainThread()
 	})
 	defer off()
-	testwait.Until(t, "the backend asked to watch the network", func() bool { return host.OnMainValue(func() bool { return fb.WatchingNetwork }) })
+	testutil.Until(t, "the backend asked to watch the network", func() bool { return host.OnMainValue(func() bool { return fb.WatchingNetwork }) })
 
 	// The status when watching started is the one changes are told from,
 	// and a report that changes nothing calls no listener.
 	host.OnMain(func() {
-		fb.EmitNetwork(platform.NetworkStatus{Online: true, Metered: true})
-		fb.EmitNetwork(platform.NetworkStatus{Online: false})
-		fb.EmitNetwork(platform.NetworkStatus{Online: false})
-		fb.EmitNetwork(platform.NetworkStatus{Online: true})
+		fb.EmitNetwork(driver.NetworkStatus{Online: true, Metered: true})
+		fb.EmitNetwork(driver.NetworkStatus{Online: false})
+		fb.EmitNetwork(driver.NetworkStatus{Online: false})
+		fb.EmitNetwork(driver.NetworkStatus{Online: true})
 	})
 	want := []NetworkStatus{{}, {Online: true}}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
@@ -48,7 +48,7 @@ func TestNetwork(t *testing.T) {
 	}
 
 	off()
-	host.OnMain(func() { fb.EmitNetwork(platform.NetworkStatus{Metered: true}) })
+	host.OnMain(func() { fb.EmitNetwork(driver.NetworkStatus{Metered: true}) })
 	if len(got) != len(want) {
 		t.Errorf("changes after off = %+v, want %+v", got, want)
 	}

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ekesti/etch/internal/host"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 // SecretsModule stores small secrets in the OS credential store.
@@ -18,7 +18,7 @@ type SecretsModule struct {
 var Secrets SecretsModule
 
 // ErrSecretNotFound is returned by Secrets.Get when no secret exists for the key.
-var ErrSecretNotFound = platform.ErrSecretNotFound
+var ErrSecretNotFound = driver.ErrSecretNotFound
 
 // MaxSecretSize is the largest secret Secrets.Set stores, in bytes.
 const MaxSecretSize = 2560

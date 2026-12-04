@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ekesti/etch/internal/testwait"
+	"github.com/ekesti/etch/internal/testutil"
 )
 
 // TestAppSetters checks what the app says of itself: the name and version
@@ -339,7 +339,7 @@ func TestDockMenuAndRelaunch(t *testing.T) {
 	})
 	defer off()
 	App.Relaunch("--after-restart")
-	testwait.For(t, "Relaunch quit sequence", canceled)
+	testutil.For(t, "Relaunch quit sequence", canceled)
 	if onMainValue(func() bool { return App.relaunch || App.relaunchArgs != nil }) {
 		t.Error("a canceled relaunch is still pending, or its arguments")
 	}

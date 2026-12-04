@@ -4,14 +4,14 @@ import (
 	"slices"
 
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 // AccessSync incrementally synchronizes retained accessibility nodes with OS assistive
 // technology via platform.DeltaAccessSurface (or UpdateAccessibility fallback).
 // When Surface.AccessibilityOn() is false, Flush is a zero-cost no-op.
 type AccessSync struct {
-	desired      map[uint64]platform.AccessNode
+	desired      map[uint64]driver.AccessNode
 	childCounts  map[uint64]int
 	desiredOrder []uint64 // stable desired emission order
 	orders       map[uint64][]uint64
@@ -21,14 +21,14 @@ type AccessSync struct {
 	announces    []string
 	alerts       []string
 
-	upsertsBuf   []platform.AccessNode
+	upsertsBuf   []driver.AccessNode
 	removesBuf   []uint64
-	ordersBuf    []platform.AccessChildOrder
+	ordersBuf    []driver.AccessChildOrder
 	announcesBuf []string
 	alertsBuf    []string
 
-	committed     map[uint64]platform.AccessNode
-	committedTree *platform.AccessTree
+	committed     map[uint64]driver.AccessNode
+	committedTree *driver.AccessTree
 	dirty         bool
 	needReset     bool
 	wasActive     bool
@@ -37,11 +37,11 @@ type AccessSync struct {
 // NewAccessSync constructs an empty incremental accessibility synchronizer.
 func NewAccessSync() *AccessSync {
 	return &AccessSync{
-		desired:     make(map[uint64]platform.AccessNode, 32),
+		desired:     make(map[uint64]driver.AccessNode, 32),
 		childCounts: make(map[uint64]int, 16),
 		orders:      make(map[uint64][]uint64, 8),
 		dirtyOrders: make(map[uint64]bool, 8),
-		committed:   make(map[uint64]platform.AccessNode, 32),
+		committed:   make(map[uint64]driver.AccessNode, 32),
 		needReset:   true,
 	}
 }
@@ -63,7 +63,7 @@ func (a *AccessSync) Reset() {
 	a.alerts = a.alerts[:0]
 }
 
-func cloneAccessNode(n platform.AccessNode) platform.AccessNode {
+func cloneAccessNode(n driver.AccessNode) driver.AccessNode {
 	n.Controls = slices.Clone(n.Controls)
 	n.DescribedBy = slices.Clone(n.DescribedBy)
 	n.ErrorMessage = slices.Clone(n.ErrorMessage)
@@ -250,7 +250,7 @@ func (a *AccessSync) Flush(s *Surface) bool {
 	a.announcesBuf = a.announcesBuf[:0]
 	a.alertsBuf = a.alertsBuf[:0]
 
-	delta := platform.AccessDelta{
+	delta := driver.AccessDelta{
 		Reset:   a.needReset,
 		Upserts: a.upsertsBuf,
 		Removes: a.removesBuf,
@@ -289,7 +289,7 @@ func (a *AccessSync) Flush(s *Surface) bool {
 	if delta.Reset {
 		for parentID, children := range a.orders {
 			if len(children) > 0 {
-				delta.Orders = append(delta.Orders, platform.AccessChildOrder{
+				delta.Orders = append(delta.Orders, driver.AccessChildOrder{
 					ParentID: parentID,
 					Children: slices.Clone(children),
 				})
@@ -298,7 +298,7 @@ func (a *AccessSync) Flush(s *Surface) bool {
 	} else {
 		for parentID := range a.dirtyOrders {
 			children := a.orders[parentID]
-			delta.Orders = append(delta.Orders, platform.AccessChildOrder{
+			delta.Orders = append(delta.Orders, driver.AccessChildOrder{
 				ParentID: parentID,
 				Children: slices.Clone(children),
 			})
@@ -337,7 +337,7 @@ func (a *AccessSync) Flush(s *Surface) bool {
 		return false
 	}
 
-	if ds, ok := input.(platform.DeltaAccessSurface); ok {
+	if ds, ok := input.(driver.DeltaAccessSurface); ok {
 		ds.ApplyAccessibilityDelta(&delta)
 	} else {
 		a.committedTree = delta.Apply(a.committedTree)

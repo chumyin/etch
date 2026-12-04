@@ -12,7 +12,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/platform"
+	"github.com/ekesti/etch/internal/os/driver"
 )
 
 func TestD3D11StructSizesAndOffsets(t *testing.T) {
@@ -758,16 +758,16 @@ func TestNonWindowsStubBehavior(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("stub behavior only applies on non-Windows targets")
 	}
-	if _, err := SharedDevice(); !errors.Is(err, platform.ErrUnsupported) {
+	if _, err := SharedDevice(); !errors.Is(err, driver.ErrUnsupported) {
 		t.Errorf("SharedDevice() err = %v, want ErrUnsupported", err)
 	}
-	if _, err := NewDevice(); !errors.Is(err, platform.ErrUnsupported) {
+	if _, err := NewDevice(); !errors.Is(err, driver.ErrUnsupported) {
 		t.Errorf("NewDevice() err = %v, want ErrUnsupported", err)
 	}
-	if _, err := NewRenderer(nil, nil); !errors.Is(err, platform.ErrUnsupported) {
+	if _, err := NewRenderer(nil, nil); !errors.Is(err, driver.ErrUnsupported) {
 		t.Errorf("NewRenderer() err = %v, want ErrUnsupported", err)
 	}
-	if _, err := NewOffscreenRenderer(nil, 64, 64, 1); !errors.Is(err, platform.ErrUnsupported) {
+	if _, err := NewOffscreenRenderer(nil, 64, 64, 1); !errors.Is(err, driver.ErrUnsupported) {
 		t.Errorf("NewOffscreenRenderer() err = %v, want ErrUnsupported", err)
 	}
 	var dev Device
@@ -781,13 +781,13 @@ func TestNonWindowsStubBehavior(t *testing.T) {
 	if got := r.BufferAge(); got != 0 {
 		t.Errorf("BufferAge() = %d, want 0", got)
 	}
-	if err := r.Resize(10, 10, 1); !errors.Is(err, platform.ErrUnsupported) {
+	if err := r.Resize(10, 10, 1); !errors.Is(err, driver.ErrUnsupported) {
 		t.Errorf("Resize() err = %v, want ErrUnsupported", err)
 	}
-	if _, err := r.Render(nil, gpu.Resources{}); !errors.Is(err, platform.ErrUnsupported) {
+	if _, err := r.Render(nil, gpu.Resources{}); !errors.Is(err, driver.ErrUnsupported) {
 		t.Errorf("Render() err = %v, want ErrUnsupported", err)
 	}
-	if err := r.Present(); !errors.Is(err, platform.ErrUnsupported) {
+	if err := r.Present(); !errors.Is(err, driver.ErrUnsupported) {
 		t.Errorf("Present() err = %v, want ErrUnsupported", err)
 	}
 	if _, _, _, ok := r.Readback(nil); ok {

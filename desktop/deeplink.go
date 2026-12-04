@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ekesti/etch/internal/host"
+	"github.com/ekesti/etch/internal/os/host"
 )
 
 var registeredSchemes struct {

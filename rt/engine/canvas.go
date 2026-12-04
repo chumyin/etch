@@ -3,7 +3,7 @@ package engine
 import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/internal/content"
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/rt/hit"
 )
 
