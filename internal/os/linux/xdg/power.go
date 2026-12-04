@@ -95,15 +95,17 @@ func (p *Power) KeepAwake(display bool, reason string) func() {
 	}
 	conn, err := p.bus.Session()
 	if err != nil {
-		return nil
+		return func() {}
 	}
-	p.portal.registerOnce(conn)
+	if p.portal != nil {
+		p.portal.registerOnce(conn)
+	}
 	var handle dbus.ObjectPath
 	err = conn.Object(PortalDest, PortalPath).Call(
 		InhibitPortalIface+".Inhibit", 0,
 		"", flags, map[string]dbus.Variant{"reason": dbus.MakeVariant(reason)},
 	).Store(&handle)
-	if err == nil && handle != "" {
+	if err == nil && handle != "" && p.portal != nil {
 		var once sync.Once
 		return func() {
 			once.Do(func() {
@@ -117,7 +119,7 @@ func (p *Power) KeepAwake(display bool, reason string) func() {
 		"org.freedesktop.ScreenSaver.Inhibit", 0, p.bus.AppName(), reason,
 	).Store(&cookie)
 	if err != nil {
-		return nil
+		return func() {}
 	}
 	var once sync.Once
 	return func() {

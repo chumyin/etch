@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/godbus/dbus/v5"
@@ -52,11 +51,6 @@ func classifySecretErr(err error) error {
 			return noStoreError{err: err}
 		}
 	}
-	msg := err.Error()
-	if strings.Contains(msg, "org.freedesktop.DBus.Error.ServiceUnknown") ||
-		strings.Contains(msg, "org.freedesktop.DBus.Error.NameHasNoOwner") {
-		return noStoreError{err: err}
-	}
 	return fmt.Errorf("secret service: %w", err)
 }
 
@@ -99,6 +93,13 @@ func (s *Secrets) withSession(fn func(conn *dbus.Conn, session dbus.ObjectPath) 
 	return fn(conn, session)
 }
 
+func maybeWaitPrompt(conn *dbus.Conn, prompt dbus.ObjectPath) error {
+	if prompt == "" || prompt == "/" {
+		return nil
+	}
+	return waitSecretPrompt(conn, prompt)
+}
+
 func unlockObjects(conn *dbus.Conn, objs []dbus.ObjectPath) error {
 	if len(objs) == 0 {
 		return nil
@@ -113,10 +114,7 @@ func unlockObjects(conn *dbus.Conn, objs []dbus.ObjectPath) error {
 	if err != nil {
 		return classifySecretErr(err)
 	}
-	if prompt == "" || prompt == "/" {
-		return nil
-	}
-	return waitSecretPrompt(conn, prompt)
+	return maybeWaitPrompt(conn, prompt)
 }
 
 func waitSecretPrompt(conn *dbus.Conn, prompt dbus.ObjectPath) error {
@@ -201,12 +199,7 @@ func (s *Secrets) SetSecret(service, account string, secret []byte) error {
 		if err != nil {
 			return classifySecretErr(err)
 		}
-		if prompt != "" && prompt != "/" {
-			if err := waitSecretPrompt(conn, prompt); err != nil {
-				return err
-			}
-		}
-		return nil
+		return maybeWaitPrompt(conn, prompt)
 	})
 }
 
@@ -265,10 +258,8 @@ func (s *Secrets) DeleteSecret(service, account string) error {
 			if err != nil {
 				return classifySecretErr(err)
 			}
-			if prompt != "" && prompt != "/" {
-				if err := waitSecretPrompt(conn, prompt); err != nil {
-					return err
-				}
+			if err := maybeWaitPrompt(conn, prompt); err != nil {
+				return err
 			}
 		}
 		return nil

@@ -114,6 +114,18 @@ func (c *wlClipboard) setSelection(p uintptr) {
 	}
 }
 
+func (c *wlClipboard) dropOffer(p uintptr) {
+	if p == 0 {
+		return
+	}
+	off := c.offers[p]
+	if off == nil || off == c.selection || off == c.dndOffer {
+		return
+	}
+	delete(c.offers, p)
+	destroyOffer(c.b.wl, off)
+}
+
 func (c *wlClipboard) handleDataControlEvent(opcode uint32, args []uint64) {
 	switch opcode {
 	case 0: // data_offer(id)
@@ -129,6 +141,11 @@ func (c *wlClipboard) handleDataControlEvent(opcode uint32, args []uint64) {
 	case 2: // finished
 		c.b.wl.marshalDestroy(c.b.dataControlDev, 1 /* destroy */)
 		c.b.dataControlDev = 0
+	case 3: // primary_selection(offer)
+		// Etch does not use primary selection; destroy the offer so it does not leak.
+		if len(args) > 0 {
+			c.dropOffer(argPtr(args[0]))
+		}
 	}
 }
 
@@ -154,6 +171,7 @@ func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
 		if len(args) < 5 {
 			return
 		}
+		c.clearDnD()
 		c.dndSerial = argU32(args[0])
 		c.dndWindow = c.b.windows[argPtr(args[1])]
 		c.dndX = argFixed(args[2])
@@ -161,12 +179,10 @@ func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
 		c.dndOffer = c.offers[argPtr(args[4])]
 		c.acceptDnDOffer()
 	case 2: // leave
-		if c.dndWindow != nil && c.dndWindow.h != nil && !c.dndWindow.closed {
-			if c.dndIsFile {
-				c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.FileDragLeave})
-			} else {
-				c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.DataDragLeave})
-			}
+		if c.dndIsFile {
+			c.dndWindow.send(driver.SurfaceEvent{Kind: driver.FileDragLeave})
+		} else {
+			c.dndWindow.send(driver.SurfaceEvent{Kind: driver.DataDragLeave})
 		}
 		c.clearDnD()
 	case 3: // motion(time, x, y)
@@ -181,7 +197,7 @@ func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
 			if c.dndIsFile {
 				if raw, ok := c.readOffer(c.dndOffer, "text/uri-list"); ok {
 					if files := parseURIList(string(raw)); len(files) > 0 {
-						c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{
+						c.dndWindow.send(driver.SurfaceEvent{
 							Kind:  driver.FileDrop,
 							X:     c.dndX,
 							Y:     c.dndY,
@@ -193,7 +209,7 @@ func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
 				if raw, ok := c.readOffer(c.dndOffer, c.dndMIME); ok {
 					if f, ok := formatForMIME(c.dndMIME); ok {
 						data := transfer.New(transfer.NewItem(transfer.Bytes(f, raw)))
-						c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{
+						c.dndWindow.send(driver.SurfaceEvent{
 							Kind: driver.DataDrop,
 							X:    c.dndX,
 							Y:    c.dndY,
@@ -213,13 +229,15 @@ func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
 		}
 		c.clearDnD()
 	case 5: // selection(offer)
-		if c.b.dataControlDev != 0 {
-			// Prefer zwlr_data_control_device_v1 for selection tracking (works unfocused).
-			return
-		}
 		var p uintptr
 		if len(args) > 0 {
 			p = argPtr(args[0])
+		}
+		if c.b.dataControlDev != 0 {
+			// Prefer zwlr_data_control_device_v1 for selection tracking (works unfocused),
+			// but still destroy the unused wl_data_offer so it does not leak proxies.
+			c.dropOffer(p)
+			return
 		}
 		c.setSelection(p)
 	}
@@ -302,16 +320,10 @@ func parseURIList(s string) []string {
 			continue
 		}
 		u, err := url.Parse(line)
-		if err != nil || u.Scheme != "file" {
+		if err != nil || u.Scheme != "file" || u.Path == "" {
 			continue
 		}
-		p, err := url.PathUnescape(u.Path)
-		if err != nil {
-			p = u.Path
-		}
-		if p != "" {
-			out = append(out, p)
-		}
+		out = append(out, u.Path)
 	}
 	return out
 }
@@ -653,6 +665,12 @@ func (c *wlClipboard) Formats() []transfer.Format {
 func (*wlClipboard) Flush() error { return nil }
 func (c *wlClipboard) Close() {
 	c.cancelDrag(nil)
+	c.clearDnD()
+	if c.selection != nil {
+		delete(c.offers, c.selection.proxy)
+		destroyOffer(c.b.wl, c.selection)
+		c.selection = nil
+	}
 	c.releaseOwned()
 }
 

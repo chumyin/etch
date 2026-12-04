@@ -51,15 +51,8 @@ func (s signalSub) matches(sig *dbus.Signal) bool {
 	if f.Path != "" && sig.Path != f.Path {
 		return false
 	}
-	if f.Iface != "" && f.Member != "" {
-		if sig.Name != f.Iface+"."+f.Member {
-			return false
-		}
-	} else if f.Member != "" {
-		n, m := len(sig.Name), len(f.Member)
-		if sig.Name != f.Member && (n <= m || sig.Name[n-m-1] != '.' || sig.Name[n-m:] != f.Member) {
-			return false
-		}
+	if f.Iface != "" && f.Member != "" && sig.Name != f.Iface+"."+f.Member {
+		return false
 	}
 	if f.Arg0 != "" {
 		if len(sig.Body) == 0 {
@@ -198,6 +191,11 @@ func (b *Bus) subscribe(ep *busEndpoint, system bool, filter signalFilter, handl
 		return func() {}, err
 	}
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		_ = conn.RemoveMatchSignal(opts...)
+		return func() {}, fmt.Errorf("xdg: bus closed")
+	}
 	b.nextSub++
 	id := b.nextSub
 	ep.subs[id] = signalSub{filter: filter, handler: handler}

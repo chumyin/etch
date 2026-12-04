@@ -196,12 +196,10 @@ func (b *Backend) newWindow(opts *driver.WindowOptions, h driver.WindowHandler) 
 
 	if b.atspi != nil {
 		b.atspi.RegisterWindow(w.id, w.title, func(ev driver.SurfaceEvent) {
-			if !w.closed && w.h != nil {
-				w.h.SurfaceEvent(ev)
-			}
+			w.send(ev)
 		})
-		if b.atspi.Enabled() && w.h != nil {
-			w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.AccessibilityOn})
+		if b.atspi.Enabled() {
+			w.send(driver.SurfaceEvent{Kind: driver.AccessibilityOn})
 		}
 	}
 
@@ -398,8 +396,8 @@ func (w *window) updateScale(s float64) {
 	}
 	w.scale = s
 	w.applyViewport()
-	if w.configured && w.h != nil && !w.closed {
-		w.h.SurfaceEvent(driver.SurfaceEvent{
+	if w.configured {
+		w.send(driver.SurfaceEvent{
 			Kind:   driver.SurfaceResize,
 			Width:  float64(w.width),
 			Height: float64(w.height),
@@ -499,10 +497,10 @@ func (w *window) handleXdgSurfaceEvent(opcode uint32, args []uint64) {
 			if w.focused != wasAct {
 				if w.focused {
 					w.h.Focused()
-					w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFocus})
+					w.send(driver.SurfaceEvent{Kind: driver.SurfaceFocus})
 				} else {
 					w.h.Blurred()
-					w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceBlur})
+					w.send(driver.SurfaceEvent{Kind: driver.SurfaceBlur})
 				}
 			}
 		}
@@ -517,19 +515,19 @@ func (w *window) finishConfigure(first, resized bool) {
 	if w.controls != nil {
 		w.controls.reposition()
 	}
-	if w.h != nil && (first || resized) {
-		if resized {
+	if first || resized {
+		if resized && w.h != nil && !w.closed {
 			w.h.Resized()
 		}
-		w.h.SurfaceEvent(driver.SurfaceEvent{
+		w.send(driver.SurfaceEvent{
 			Kind:   driver.SurfaceResize,
 			Width:  float64(w.width),
 			Height: float64(w.height),
 			Scale:  w.scale,
 		})
 	}
-	if first && w.visible && w.h != nil {
-		w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
+	if first && w.visible {
+		w.send(driver.SurfaceEvent{Kind: driver.SurfaceShown})
 	}
 	if w.frameRequested {
 		w.armFrameCallback()
@@ -686,9 +684,11 @@ func (w *window) SetContentBounds(r driver.Rect) {
 	w.width = r.Width
 	w.height = r.Height
 	w.applyViewport()
-	if w.configured && w.h != nil && !w.closed {
-		w.h.Resized()
-		w.h.SurfaceEvent(driver.SurfaceEvent{
+	if w.configured && !w.closed {
+		if w.h != nil {
+			w.h.Resized()
+		}
+		w.send(driver.SurfaceEvent{
 			Kind:   driver.SurfaceResize,
 			Width:  float64(w.width),
 			Height: float64(w.height),
@@ -783,8 +783,8 @@ func (w *window) Show() {
 	}
 	wasVisible := w.visible
 	w.visible = true
-	if w.configured && !wasVisible && w.h != nil {
-		w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
+	if w.configured && !wasVisible {
+		w.send(driver.SurfaceEvent{Kind: driver.SurfaceShown})
 	}
 	w.b.activateWithPendingToken(w)
 	if w.frameRequested {
@@ -802,9 +802,7 @@ func (w *window) Hide() {
 	wl.marshal(w.surface, 1 /* WL_SURFACE_ATTACH */, 0, wl.proxyGetVersion(w.surface), 0, 0, 0, 0)
 	wl.marshal(w.surface, 6 /* WL_SURFACE_COMMIT */, 0, wl.proxyGetVersion(w.surface), 0)
 	wl.displayFlush(w.b.display)
-	if w.h != nil {
-		w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
-	}
+	w.send(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
 }
 
 func (w *window) Focus() {
@@ -879,6 +877,7 @@ func (w *window) SetInputRegion(region []driver.Rect) {
 	if region == nil {
 		wl.marshal(w.surface, 5 /* WL_SURFACE_SET_INPUT_REGION */, 0, wl.proxyGetVersion(w.surface), 0, 0)
 		wl.marshal(w.surface, 6 /* WL_SURFACE_COMMIT */, 0, wl.proxyGetVersion(w.surface), 0)
+		wl.displayFlush(w.b.display)
 		return
 	}
 	reg := wl.marshal(w.b.compositor, 1 /* WL_COMPOSITOR_CREATE_REGION */, wl.ifaceRegion, 1, 0, 0)
@@ -957,6 +956,12 @@ func (w *window) Close() {
 	}
 	if w.b.textInputFocus == w {
 		w.b.textInputFocus = nil
+	}
+	if w.b.clip != nil {
+		w.b.clip.cancelDrag(w)
+		if w.b.clip.dndWindow == w {
+			w.b.clip.dndWindow = nil
+		}
 	}
 	if w.b.atspi != nil {
 		w.b.atspi.UnregisterWindow(w.id)

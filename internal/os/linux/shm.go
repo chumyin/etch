@@ -22,6 +22,7 @@ type shmSlot struct {
 	width  int
 	height int
 	stride int
+	format uint32
 	busy   bool
 }
 
@@ -85,7 +86,11 @@ func (sc *shmSwapchain) acquire(wl *wlLib, shm uintptr, width, height int, opaqu
 
 	stride := width * 4
 	size := stride * height
-	if slot.buffer != 0 && slot.width == width && slot.height == height && len(slot.mem) >= size {
+	format := uint32(wlShmFormatARGB8888)
+	if opaque {
+		format = wlShmFormatXRGB8888
+	}
+	if slot.buffer != 0 && slot.width == width && slot.height == height && slot.format == format && len(slot.mem) >= size {
 		return slot, nil
 	}
 
@@ -116,10 +121,6 @@ func (sc *shmSwapchain) acquire(wl *wlLib, shm uintptr, width, height int, opaqu
 		return nil, fmt.Errorf("wayland: wl_shm_create_pool failed")
 	}
 
-	format := uint32(wlShmFormatARGB8888)
-	if opaque {
-		format = wlShmFormatXRGB8888
-	}
 	buf := wl.marshal(pool, 0 /* WL_SHM_POOL_CREATE_BUFFER */, wl.ifaceBuffer, 1, 0,
 		0, // new_id
 		0, // offset
@@ -142,6 +143,7 @@ func (sc *shmSwapchain) acquire(wl *wlLib, shm uintptr, width, height int, opaqu
 	slot.width = width
 	slot.height = height
 	slot.stride = stride
+	slot.format = format
 	slot.busy = false
 
 	captured := slot

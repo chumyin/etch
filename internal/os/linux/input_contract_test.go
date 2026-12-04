@@ -404,4 +404,16 @@ func TestTrayName(t *testing.T) {
 	if got := b.trayName("main", "notes", 3); got != "notes-main-3" {
 		t.Errorf("third trayName = %q, want notes-main-3", got)
 	}
+	t1.Destroy()
+	if got := b.trayName("main", "notes", 4); got != "notes-main" {
+		t.Errorf("trayName after Destroy = %q, want notes-main", got)
+	}
+}
+
+func TestParseURIListNoDoubleUnescape(t *testing.T) {
+	got := parseURIList("# comment\r\nfile:///tmp/hello%20world.txt\r\nfile:///tmp/100%2520.txt\nhttps://example.com/x\n")
+	want := []string{"/tmp/hello world.txt", "/tmp/100%20.txt"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("parseURIList = %q, want %q", got, want)
+	}
 }

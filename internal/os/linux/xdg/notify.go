@@ -156,6 +156,9 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 
 	if notif.ID != "" {
 		n.mu.Lock()
+		if prev, ok := n.byAppID[notif.ID]; ok && prev != dbusID {
+			delete(n.byDBusID, prev)
+		}
 		n.byDBusID[dbusID] = notif.ID
 		n.byAppID[notif.ID] = dbusID
 		n.mu.Unlock()

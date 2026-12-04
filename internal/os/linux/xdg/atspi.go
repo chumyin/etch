@@ -4,6 +4,7 @@ package xdg
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -161,8 +162,11 @@ func (a *ATSPI) connect() error {
 		return err
 	}
 	var addr string
-	if err := sess.Object(atspiBusDest, atspiBusPath).Call(atspiBusIface+".GetAddress", 0).Store(&addr); err != nil || addr == "" {
+	if err := sess.Object(atspiBusDest, atspiBusPath).Call(atspiBusIface+".GetAddress", 0).Store(&addr); err != nil {
 		return fmt.Errorf("atspi: GetAddress failed: %w", err)
+	}
+	if addr == "" {
+		return fmt.Errorf("atspi: empty accessibility bus address")
 	}
 	conn, err := dbus.Dial(addr)
 	if err != nil {
@@ -229,6 +233,7 @@ func (a *ATSPI) Close() {
 // RegisterWindow registers a window with the AT-SPI2 bridge.
 func (a *ATSPI) RegisterWindow(winID uint64, title string, onAction func(driver.SurfaceEvent)) {
 	a.mu.Lock()
+	added := false
 	if _, exists := a.windows[winID]; !exists {
 		a.windows[winID] = &atspiWindow{
 			id:         winID,
@@ -238,13 +243,14 @@ func (a *ATSPI) RegisterWindow(winID uint64, title string, onAction func(driver.
 			onAction:   onAction,
 		}
 		a.winOrder = append(a.winOrder, winID)
+		added = true
 	}
 	conn := a.conn
 	busName := a.busName
 	idx := len(a.winOrder) - 1
 	a.mu.Unlock()
 
-	if conn != nil {
+	if added && conn != nil {
 		a.emitObjectEvent(conn, atspiAppRootPath, "ChildrenChanged", "add", int32(idx),
 			dbus.MakeVariant(atspiRef{BusName: busName, Path: a.windowPath(winID)}))
 	}
@@ -254,13 +260,9 @@ func (a *ATSPI) RegisterWindow(winID uint64, title string, onAction func(driver.
 func (a *ATSPI) UnregisterWindow(winID uint64) {
 	a.mu.Lock()
 	delete(a.windows, winID)
-	idx := -1
-	for i, id := range a.winOrder {
-		if id == winID {
-			idx = i
-			a.winOrder = append(a.winOrder[:i], a.winOrder[i+1:]...)
-			break
-		}
+	idx := slices.Index(a.winOrder, winID)
+	if idx >= 0 {
+		a.winOrder = slices.Delete(a.winOrder, idx, idx+1)
 	}
 	conn := a.conn
 	busName := a.busName
@@ -482,27 +484,31 @@ func (a *ATSPI) rootGetChildren() ([]atspiRef, *dbus.Error) {
 	return out, nil
 }
 
-func (a *ATSPI) rootProps() map[string]dbus.Variant {
+func (a *ATSPI) rootProps(iface string) map[string]dbus.Variant {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	parent := a.registryRef
 	if parent.Path == "" {
 		parent = atspiRef{BusName: atspiRegistryDest, Path: atspiRegistryRoot}
 	}
-	return map[string]dbus.Variant{
-		"Name":         dbus.MakeVariant(a.bus.AppName()),
-		"Description":  dbus.MakeVariant(""),
-		"Parent":       dbus.MakeVariant(parent),
-		"ChildCount":   dbus.MakeVariant(int32(len(a.winOrder))),
-		"ToolkitName":  dbus.MakeVariant("Etch"),
-		"Version":      dbus.MakeVariant("1.0"),
-		"AtspiVersion": dbus.MakeVariant("2.1"),
-		"Id":           dbus.MakeVariant(int32(0)),
+	props := map[string]dbus.Variant{}
+	if iface == "" || iface == atspiAccessIface {
+		props["Name"] = dbus.MakeVariant(a.bus.AppName())
+		props["Description"] = dbus.MakeVariant("")
+		props["Parent"] = dbus.MakeVariant(parent)
+		props["ChildCount"] = dbus.MakeVariant(int32(len(a.winOrder)))
 	}
+	if iface == "" || iface == atspiAppIface {
+		props["ToolkitName"] = dbus.MakeVariant("Etch")
+		props["Version"] = dbus.MakeVariant("1.0")
+		props["AtspiVersion"] = dbus.MakeVariant("2.1")
+		props["Id"] = dbus.MakeVariant(int32(0))
+	}
+	return props
 }
 
 func (a *ATSPI) rootPropGet(iface, prop string) (dbus.Variant, *dbus.Error) {
-	v, ok := a.rootProps()[prop]
+	v, ok := a.rootProps(iface)[prop]
 	if !ok {
 		return dbus.Variant{}, dbus.MakeFailedError(fmt.Errorf("unknown property %s.%s", iface, prop))
 	}
@@ -510,7 +516,7 @@ func (a *ATSPI) rootPropGet(iface, prop string) (dbus.Variant, *dbus.Error) {
 }
 
 func (a *ATSPI) rootPropGetAll(iface string) (map[string]dbus.Variant, *dbus.Error) {
-	return a.rootProps(), nil
+	return a.rootProps(iface), nil
 }
 
 // atspiSubtree serves dynamic window/node D-Bus calls under atspiPrefix.
@@ -569,10 +575,10 @@ func (s *atspiSubtree) GetState(msg dbus.Message) ([]uint32, *dbus.Error) {
 		return []uint32{0, 0}, nil
 	}
 	if n == nil {
-		return atspiStatesBitset(0, false, true), nil
+		return atspiStatesBitset(driver.RoleGroup, 0, false, true), nil
 	}
 	focused := w.tree != nil && w.tree.Focus == n.ID
-	return atspiStatesBitset(n.States, focused, false), nil
+	return atspiStatesBitset(n.Role, n.States, focused, false), nil
 }
 
 func (s *atspiSubtree) GetAttributes(msg dbus.Message) (map[string]string, *dbus.Error) {
@@ -606,19 +612,9 @@ func (s *atspiSubtree) GetIndexInParent(msg dbus.Message) (int32, *dbus.Error) {
 		return -1, nil
 	}
 	if n == nil {
-		for i, id := range s.a.winOrder {
-			if id == wid {
-				return int32(i), nil
-			}
-		}
-		return -1, nil
+		return int32(slices.Index(s.a.winOrder, wid)), nil
 	}
-	for i, cid := range w.childrenOf[parentIDOf(w.tree, n)] {
-		if cid == n.ID {
-			return int32(i), nil
-		}
-	}
-	return -1, nil
+	return int32(slices.Index(w.childrenOf[parentIDOf(w.tree, n)], n.ID)), nil
 }
 
 func (s *atspiSubtree) GetChildAtIndex(msg dbus.Message, idx int32) (atspiRef, *dbus.Error) {
@@ -696,6 +692,9 @@ func (s *atspiSubtree) PropGetAll(msg dbus.Message, iface string) (map[string]db
 		return map[string]dbus.Variant{}, nil
 	}
 	if n == nil {
+		if iface != "" && iface != atspiAccessIface {
+			return map[string]dbus.Variant{}, nil
+		}
 		return map[string]dbus.Variant{
 			"Name":         dbus.MakeVariant(w.title),
 			"Description":  dbus.MakeVariant(""),
@@ -708,19 +707,26 @@ func (s *atspiSubtree) PropGetAll(msg dbus.Message, iface string) (map[string]db
 	if pid := parentIDOf(w.tree, n); pid != 0 {
 		parentPath = s.a.nodePath(wid, pid)
 	}
-	props := map[string]dbus.Variant{
-		"Name":             dbus.MakeVariant(n.Label),
-		"Description":      dbus.MakeVariant(n.Description),
-		"Parent":           dbus.MakeVariant(atspiRef{BusName: s.a.busName, Path: parentPath}),
-		"ChildCount":       dbus.MakeVariant(int32(len(w.childrenOf[n.ID]))),
-		"AccessibleId":     dbus.MakeVariant(n.TestID),
-		"NActions":         dbus.MakeVariant(int32(1)),
-		"CharacterCount":   dbus.MakeVariant(int32(utf8.RuneCountInString(n.Value))),
-		"CaretOffset":      dbus.MakeVariant(int32(0)),
-		"CurrentValue":     dbus.MakeVariant(n.Now),
-		"MinimumValue":     dbus.MakeVariant(n.Min),
-		"MaximumValue":     dbus.MakeVariant(n.Max),
-		"MinimumIncrement": dbus.MakeVariant(n.Step),
+	props := map[string]dbus.Variant{}
+	if iface == "" || iface == atspiAccessIface {
+		props["Name"] = dbus.MakeVariant(n.Label)
+		props["Description"] = dbus.MakeVariant(n.Description)
+		props["Parent"] = dbus.MakeVariant(atspiRef{BusName: s.a.busName, Path: parentPath})
+		props["ChildCount"] = dbus.MakeVariant(int32(len(w.childrenOf[n.ID])))
+		props["AccessibleId"] = dbus.MakeVariant(n.TestID)
+	}
+	if iface == "" || iface == atspiActionIface {
+		props["NActions"] = dbus.MakeVariant(int32(1))
+	}
+	if iface == "" || iface == atspiTextIface {
+		props["CharacterCount"] = dbus.MakeVariant(int32(utf8.RuneCountInString(n.Value)))
+		props["CaretOffset"] = dbus.MakeVariant(int32(0))
+	}
+	if iface == "" || iface == atspiValueIface {
+		props["CurrentValue"] = dbus.MakeVariant(n.Now)
+		props["MinimumValue"] = dbus.MakeVariant(n.Min)
+		props["MaximumValue"] = dbus.MakeVariant(n.Max)
+		props["MinimumIncrement"] = dbus.MakeVariant(n.Step)
 	}
 	return props, nil
 }
@@ -1005,7 +1011,7 @@ func atspiRoleName(role uint32) string {
 	}
 }
 
-func atspiStatesBitset(st driver.AccessStates, focused, isFrame bool) []uint32 {
+func atspiStatesBitset(role driver.AccessRole, st driver.AccessStates, focused, isFrame bool) []uint32 {
 	var bits [2]uint32
 	set := func(state uint) {
 		if state < 64 {
@@ -1080,7 +1086,7 @@ func atspiStatesBitset(st driver.AccessStates, focused, isFrame bool) []uint32 {
 	}
 	if st&driver.AccessReadOnly != 0 {
 		set(stateReadOnly)
-	} else if st&driver.AccessDisabled == 0 {
+	} else if role == driver.RoleTextField && st&driver.AccessDisabled == 0 {
 		set(stateEditable)
 	}
 	if st&driver.AccessVertical != 0 {

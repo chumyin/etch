@@ -302,6 +302,15 @@ func parseDesktopExec(execLine string) []string {
 	return args
 }
 
+func startDetached(name string, args []string, extraEnv ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
+	return cmd.Start()
+}
+
 // OpenApplication launches the application described by the .desktop file at path.
 func OpenApplication(path, activationToken string) error {
 	data, err := os.ReadFile(path)
@@ -316,12 +325,10 @@ func OpenApplication(path, activationToken string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("etch: empty Exec in %q", path)
 	}
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if activationToken != "" {
-		cmd.Env = append(os.Environ(), "XDG_ACTIVATION_TOKEN="+activationToken)
+		return startDetached(args[0], args[1:], "XDG_ACTIVATION_TOKEN="+activationToken)
 	}
-	return cmd.Start()
+	return startDetached(args[0], args[1:])
 }
 
 // OpenExternal opens a URL via the OpenURI portal, falling back to xdg-open.
@@ -335,9 +342,7 @@ func OpenExternal(bus *Bus, rawURL string) error {
 			return nil
 		}
 	}
-	cmd := exec.Command("xdg-open", rawURL)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return cmd.Start()
+	return startDetached("xdg-open", []string{rawURL})
 }
 
 // OpenPath opens a local file or directory via the OpenURI portal (FD passing),
@@ -346,18 +351,20 @@ func OpenPath(bus *Bus, path string) error {
 	if f, err := os.Open(path); err == nil {
 		defer func() { _ = f.Close() }()
 		if conn, err := bus.Session(); err == nil {
+			method := OpenURIPortalIface + ".OpenFile"
+			if st, serr := f.Stat(); serr == nil && st.IsDir() {
+				method = OpenURIPortalIface + ".OpenDirectory"
+			}
 			var handle dbus.ObjectPath
 			err = conn.Object(PortalDest, PortalPath).Call(
-				OpenURIPortalIface+".OpenFile", 0, "", dbus.UnixFD(f.Fd()), map[string]dbus.Variant{},
+				method, 0, "", dbus.UnixFD(f.Fd()), map[string]dbus.Variant{},
 			).Store(&handle)
 			if err == nil {
 				return nil
 			}
 		}
 	}
-	cmd := exec.Command("xdg-open", path)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return cmd.Start()
+	return startDetached("xdg-open", []string{path})
 }
 
 func fileURI(path string) string {
@@ -393,11 +400,7 @@ func DefaultApp(rawURL string) (driver.Application, error) {
 	} else {
 		path := rawURL
 		if u != nil && u.Scheme == "file" {
-			if p, err := url.PathUnescape(u.Path); err == nil {
-				path = p
-			} else {
-				path = u.Path
-			}
+			path = u.Path
 		}
 		if path == "" {
 			return driver.Application{}, fmt.Errorf("etch: invalid URL %q", rawURL)

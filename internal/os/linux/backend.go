@@ -214,10 +214,7 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 			if scheme, ok := b.portal.ColorScheme(); ok && scheme == 2 {
 				dark = false
 			}
-			b.traysMu.Lock()
-			trays := append([]*xdg.Tray(nil), b.trays...)
-			b.traysMu.Unlock()
-			for _, tr := range trays {
+			for _, tr := range b.liveTrays() {
 				tr.NotifyAppearanceChanged(dark)
 			}
 		}
@@ -274,6 +271,10 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 }
 
 func (b *Backend) handleRegistryEvent(opcode uint32, args []uint64) {
+	if opcode == 1 && len(args) >= 1 { // wl_registry.global_remove
+		b.removeOutput(argU32(args[0]))
+		return
+	}
 	if opcode != 0 || len(args) < 3 { // wl_registry.global
 		return
 	}
@@ -377,6 +378,35 @@ func (b *Backend) handleRegistryEvent(opcode uint32, args []uint64) {
 			}
 		})
 		b.attachXdgOutput(info)
+	}
+}
+
+func (b *Backend) removeOutput(name uint32) {
+	for proxy, info := range b.outputs {
+		if info.nameID != name {
+			continue
+		}
+		delete(b.outputs, proxy)
+		for _, w := range b.windows {
+			if w.outputs[proxy] {
+				delete(w.outputs, proxy)
+				if w.fractionalScale == 0 {
+					w.syncOutputScale()
+				}
+			}
+		}
+		if info.xdgOutput != 0 {
+			b.wl.marshalDestroy(info.xdgOutput, 0 /* destroy */)
+		}
+		if b.wl.proxyGetVersion(proxy) >= 3 {
+			b.wl.marshalDestroy(proxy, 0 /* release */)
+		} else {
+			b.wl.destroyProxy(proxy)
+		}
+		if b.h != nil {
+			b.h.DisplaysChanged()
+		}
+		return
 	}
 }
 
@@ -508,14 +538,21 @@ func (*Backend) SetApplicationMenu(*driver.Menu) {}
 func (b *Backend) PopupMenu(m *driver.Menu, w driver.Window, pos *driver.Point) {
 	b.showPopupMenu(m, w, pos)
 }
+func (b *Backend) liveTrays() []*xdg.Tray {
+	b.traysMu.Lock()
+	b.trays = slices.DeleteFunc(b.trays, func(tr *xdg.Tray) bool {
+		return tr == nil || tr.Destroyed()
+	})
+	trays := append([]*xdg.Tray(nil), b.trays...)
+	b.traysMu.Unlock()
+	return trays
+}
+
 func (b *Backend) UpdateMenuItem(item *driver.MenuItem) {
 	if item == nil {
 		return
 	}
-	b.traysMu.Lock()
-	trays := append([]*xdg.Tray(nil), b.trays...)
-	b.traysMu.Unlock()
-	for _, tr := range trays {
+	for _, tr := range b.liveTrays() {
 		tr.UpdateItem(item)
 	}
 }
@@ -543,7 +580,7 @@ func (b *Backend) trayName(id, prog string, seq int) string {
 	}
 	used := func(name string) bool {
 		for _, tr := range b.trays {
-			if tr != nil && tr.ID() == name {
+			if tr != nil && !tr.Destroyed() && tr.ID() == name {
 				return true
 			}
 		}
@@ -562,6 +599,9 @@ func (b *Backend) trayName(id, prog string, seq int) string {
 
 func (b *Backend) NewTray(id string, h driver.TrayHandler) (driver.Tray, error) {
 	b.traysMu.Lock()
+	b.trays = slices.DeleteFunc(b.trays, func(tr *xdg.Tray) bool {
+		return tr == nil || tr.Destroyed()
+	})
 	b.traySeq++
 	name := b.trayName(id, b.appName, b.traySeq)
 	b.traysMu.Unlock()

@@ -244,9 +244,20 @@ func TestATSPIPathsRolesStatesAndDelta(t *testing.T) {
 	if got := atspiRole(driver.RoleButton, 0); got != atspiRolePushButton {
 		t.Fatalf("button role = %d, want %d", got, atspiRolePushButton)
 	}
-	bits := atspiStatesBitset(driver.AccessFocusable|driver.AccessChecked, true, false)
-	if len(bits) != 2 || bits[0]&(1<<11) == 0 || bits[0]&(1<<4) == 0 {
-		t.Fatalf("unexpected state bitset: %x", bits)
+	btnBits := atspiStatesBitset(driver.RoleButton, driver.AccessFocusable|driver.AccessChecked, true, false)
+	if len(btnBits) != 2 || btnBits[0]&(1<<11) == 0 || btnBits[0]&(1<<4) == 0 {
+		t.Fatalf("unexpected button state bitset: %x", btnBits)
+	}
+	if btnBits[0]&(1<<6) != 0 {
+		t.Fatalf("button unexpectedly marked editable: %x", btnBits)
+	}
+	tfBits := atspiStatesBitset(driver.RoleTextField, driver.AccessFocusable, false, false)
+	if tfBits[0]&(1<<6) == 0 {
+		t.Fatalf("editable text field missing stateEditable: %x", tfBits)
+	}
+	roBits := atspiStatesBitset(driver.RoleTextField, driver.AccessReadOnly, false, false)
+	if roBits[0]&(1<<6) != 0 || roBits[1]&(1<<(41-32)) == 0 {
+		t.Fatalf("read-only text field state mismatch: %x", roBits)
 	}
 
 	a := NewATSPI(NewBus(nil), nil, nil)
@@ -414,11 +425,12 @@ func TestPortalFileOptionsAndURIs(t *testing.T) {
 	got := decodeFileURIs(map[string]dbus.Variant{
 		"uris": dbus.MakeVariant([]string{
 			"file:///tmp/hello%20world.txt",
+			"file:///tmp/100%2520.txt",
 			"https://example.com/ignored",
 			"file:///tmp/plain.md",
 		}),
 	})
-	if want := []string{"/tmp/hello world.txt", "/tmp/plain.md"}; !slices.Equal(got, want) {
+	if want := []string{"/tmp/hello world.txt", "/tmp/100%20.txt", "/tmp/plain.md"}; !slices.Equal(got, want) {
 		t.Errorf("decodeFileURIs = %v, want %v", got, want)
 	}
 }
@@ -573,4 +585,14 @@ func TestTrashInfoPathEdgeCases(t *testing.T) {
 			t.Errorf("parseTrashInfoPath(%q) = (%q, %v), want (%q, %v)", c.body, got, ok, c.want, c.ok)
 		}
 	}
+}
+
+func TestPowerKeepAwakeNeverNil(t *testing.T) {
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/etch-test-bus")
+	p := NewPower(NewBus(nil), nil, nil)
+	rel := p.KeepAwake(true, "test")
+	if rel == nil {
+		t.Fatal("KeepAwake returned nil release function")
+	}
+	rel() // must not panic
 }

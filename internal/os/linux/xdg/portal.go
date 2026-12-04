@@ -561,16 +561,10 @@ func decodeFileURIs(results map[string]dbus.Variant) []string {
 	paths := make([]string, 0, len(uris))
 	for _, raw := range uris {
 		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "file" {
+		if err != nil || u.Scheme != "file" || u.Path == "" {
 			continue
 		}
-		p, err := url.PathUnescape(u.Path)
-		if err != nil {
-			p = u.Path
-		}
-		if p != "" {
-			paths = append(paths, p)
-		}
+		paths = append(paths, u.Path)
 	}
 	return paths
 }

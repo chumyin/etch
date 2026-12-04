@@ -339,6 +339,13 @@ func (t *Tray) Dark() bool {
 	return t.dark
 }
 
+// Destroyed reports whether Destroy has been called on the tray.
+func (t *Tray) Destroyed() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.destroyed
+}
+
 func (t *Tray) SetImage(pngData []byte, template bool) error {
 	t.mu.Lock()
 	dark := t.dark
