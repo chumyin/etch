@@ -117,12 +117,20 @@ func splitSemicolon(v string) []string {
 }
 
 func preferredLangPrefixes() []string {
-	var raw string
-	for _, env := range []string{"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"} {
+	// Per GNU gettext, LANGUAGE is ignored when the effective locale is C/POSIX.
+	locale := ""
+	for _, env := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		if v := os.Getenv(env); v != "" {
-			raw = v
+			if v == "C" || v == "POSIX" || strings.HasPrefix(v, "C.") {
+				return nil
+			}
+			locale = v
 			break
 		}
+	}
+	raw := os.Getenv("LANGUAGE")
+	if raw == "" {
+		raw = locale
 	}
 	if raw == "" {
 		return nil
@@ -329,14 +337,14 @@ func parseDesktopExec(execLine string) []string {
 	return args
 }
 
-func startDetached(name string, args []string, dir string, extraEnv ...string) error {
+func startDetached(name string, args []string, dir, activationToken string) error {
 	cmd := exec.Command(name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	if len(extraEnv) > 0 {
-		cmd.Env = append(os.Environ(), extraEnv...)
+	if activationToken != "" {
+		cmd.Env = append(os.Environ(), "XDG_ACTIVATION_TOKEN="+activationToken)
 	}
 	return cmd.Start()
 }
@@ -355,10 +363,7 @@ func OpenApplication(path, activationToken string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("etch: empty Exec in %q", path)
 	}
-	if activationToken != "" {
-		return startDetached(args[0], args[1:], e.WorkingDir, "XDG_ACTIVATION_TOKEN="+activationToken)
-	}
-	return startDetached(args[0], args[1:], e.WorkingDir)
+	return startDetached(args[0], args[1:], e.WorkingDir, activationToken)
 }
 
 func openURIOptions(activationToken string) map[string]dbus.Variant {
@@ -382,10 +387,7 @@ func OpenExternal(bus *Bus, rawURL, activationToken string) error {
 			}
 		}
 	}
-	if activationToken != "" {
-		return startDetached("xdg-open", []string{rawURL}, "", "XDG_ACTIVATION_TOKEN="+activationToken)
-	}
-	return startDetached("xdg-open", []string{rawURL}, "")
+	return startDetached("xdg-open", []string{rawURL}, "", activationToken)
 }
 
 // OpenPath opens a local file or directory via the OpenURI portal (FD passing),
@@ -410,17 +412,11 @@ func OpenPath(bus *Bus, path, activationToken string) error {
 			if perr == nil {
 				return nil
 			}
-			if activationToken != "" {
-				return startDetached("xdg-open", []string{path}, "", "XDG_ACTIVATION_TOKEN="+activationToken)
-			}
-			return startDetached("xdg-open", []string{path}, "")
+			return startDetached("xdg-open", []string{path}, "", activationToken)
 		}
 	}
 	_ = f.Close()
-	if activationToken != "" {
-		return startDetached("xdg-open", []string{path}, "", "XDG_ACTIVATION_TOKEN="+activationToken)
-	}
-	return startDetached("xdg-open", []string{path}, "")
+	return startDetached("xdg-open", []string{path}, "", activationToken)
 }
 
 func fileURI(path string) string {
@@ -436,12 +432,14 @@ func fileURI(path string) string {
 // org.freedesktop.FileManager1, falling back to opening its parent directory.
 func ShowItemInFolder(bus *Bus, path, activationToken string) {
 	uri := fileURI(path)
-	if conn, err := bus.Session(); err == nil {
-		err = conn.Object("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1").Call(
-			"org.freedesktop.FileManager1.ShowItems", 0, []string{uri}, activationToken,
-		).Err
-		if err == nil {
-			return
+	if bus != nil {
+		if conn, err := bus.Session(); err == nil {
+			err = conn.Object("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1").Call(
+				"org.freedesktop.FileManager1.ShowItems", 0, []string{uri}, activationToken,
+			).Err
+			if err == nil {
+				return
+			}
 		}
 	}
 	_ = OpenPath(bus, filepath.Dir(path), activationToken)
@@ -717,6 +715,9 @@ func loadAndScalePNG(path string, size int) ([]byte, bool) {
 // UpdateLauncherEntry emits the com.canonical.Unity.LauncherEntry.Update
 // signal for progress bars and badge counts on Plasma/Ubuntu docks.
 func UpdateLauncherEntry(bus *Bus, progress float64, showing bool, badge string) {
+	if bus == nil {
+		return
+	}
 	conn, err := bus.Session()
 	if err != nil {
 		return

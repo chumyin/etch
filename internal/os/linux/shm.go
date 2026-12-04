@@ -46,16 +46,17 @@ func (s *shmSlot) destroy(wl *wlLib) {
 	s.width, s.height, s.stride, s.busy = 0, 0, 0, false
 }
 
-// shmSwapchain manages double-buffered wl_shm buffers for software rendering
+// shmSwapchain manages triple-buffered wl_shm buffers for software rendering
 // (PresentPixels / PresentDamage).
 type shmSwapchain struct {
-	slots [2]shmSlot
+	slots [3]shmSlot
 }
 
 func newShmSwapchain() *shmSwapchain {
 	s := &shmSwapchain{}
-	s.slots[0].fd = -1
-	s.slots[1].fd = -1
+	for i := range s.slots {
+		s.slots[i].fd = -1
+	}
 	return s
 }
 
@@ -100,7 +101,13 @@ func (sc *shmSwapchain) acquire(wl *wlLib, shm uintptr, width, height int, opaqu
 	if err != nil {
 		return nil, fmt.Errorf("wayland: memfd_create: %w", err)
 	}
-	if err := unix.Ftruncate(fd, int64(size)); err != nil {
+	for {
+		err = unix.Ftruncate(fd, int64(size))
+		if err != unix.EINTR {
+			break
+		}
+	}
+	if err != nil {
 		_ = unix.Close(fd)
 		return nil, fmt.Errorf("wayland: ftruncate: %w", err)
 	}
@@ -110,8 +117,7 @@ func (sc *shmSwapchain) acquire(wl *wlLib, shm uintptr, width, height int, opaqu
 		return nil, fmt.Errorf("wayland: mmap shm: %w", err)
 	}
 
-	pool := wl.marshal(shm, 0 /* WL_SHM_CREATE_POOL */, wl.ifaceShmPool, 1, 0,
-		0, // new_id
+	pool := wl.create(shm, 0 /* WL_SHM_CREATE_POOL */, wl.ifaceShmPool,
 		uint64(fd),
 		int32Arg(int32(size)),
 	)
@@ -121,8 +127,7 @@ func (sc *shmSwapchain) acquire(wl *wlLib, shm uintptr, width, height int, opaqu
 		return nil, fmt.Errorf("wayland: wl_shm_create_pool failed")
 	}
 
-	buf := wl.marshal(pool, 0 /* WL_SHM_POOL_CREATE_BUFFER */, wl.ifaceBuffer, 1, 0,
-		0, // new_id
+	buf := wl.create(pool, 0 /* WL_SHM_POOL_CREATE_BUFFER */, wl.ifaceBuffer,
 		0, // offset
 		int32Arg(int32(width)),
 		int32Arg(int32(height)),
@@ -174,11 +179,14 @@ func (sc *shmSwapchain) presentOffset(
 	opaque bool,
 	damage []image.Rectangle,
 ) {
+	rowBytes := width * 4
+	if stride < rowBytes {
+		return
+	}
 	slot, err := sc.acquire(wl, shm, width, height, opaque)
 	if err != nil || slot == nil {
 		return
 	}
-	rowBytes := width * 4
 	if stride == rowBytes && len(pix) >= rowBytes*height {
 		copy(slot.mem[:rowBytes*height], pix[:rowBytes*height])
 	} else {
@@ -195,27 +203,23 @@ func (sc *shmSwapchain) presentOffset(
 	slot.busy = true
 	surfVer := wl.proxyGetVersion(surface)
 	if (offX != 0 || offY != 0) && surfVer >= 5 {
-		wl.marshal(surface, 1 /* WL_SURFACE_ATTACH */, 0, surfVer, 0, uint64(slot.buffer), 0, 0)
-		wl.marshal(surface, 10 /* WL_SURFACE_OFFSET */, 0, surfVer, 0, int32Arg(int32(offX)), int32Arg(int32(offY)))
+		wl.call(surface, 1 /* WL_SURFACE_ATTACH */, uint64(slot.buffer), 0, 0)
+		wl.call(surface, 10 /* WL_SURFACE_OFFSET */, int32Arg(int32(offX)), int32Arg(int32(offY)))
 	} else {
-		wl.marshal(surface, 1 /* WL_SURFACE_ATTACH */, 0, surfVer, 0,
-			uint64(slot.buffer), int32Arg(int32(offX)), int32Arg(int32(offY)),
-		)
+		wl.call(surface, 1 /* WL_SURFACE_ATTACH */, uint64(slot.buffer), int32Arg(int32(offX)), int32Arg(int32(offY)))
 	}
 	damageOp := uint32(9) // WL_SURFACE_DAMAGE_BUFFER (wl_surface v4+)
 	if surfVer < 4 {
 		damageOp = 2 // WL_SURFACE_DAMAGE
 	}
 	if len(damage) == 0 {
-		wl.marshal(surface, damageOp, 0, surfVer, 0,
-			0, 0, int32Arg(int32(width)), int32Arg(int32(height)),
-		)
+		wl.call(surface, damageOp, 0, 0, int32Arg(int32(width)), int32Arg(int32(height)))
 	} else {
 		for _, r := range damage {
 			if r.Empty() {
 				continue
 			}
-			wl.marshal(surface, damageOp, 0, surfVer, 0,
+			wl.call(surface, damageOp,
 				int32Arg(int32(r.Min.X)),
 				int32Arg(int32(r.Min.Y)),
 				int32Arg(int32(r.Dx())),
@@ -223,5 +227,5 @@ func (sc *shmSwapchain) presentOffset(
 			)
 		}
 	}
-	wl.marshal(surface, 6 /* WL_SURFACE_COMMIT */, 0, surfVer, 0)
+	wl.commit(surface)
 }

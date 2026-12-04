@@ -26,10 +26,12 @@ type wlOutputInfo struct {
 	nameID    uint32
 	proxy     uintptr
 	xdgOutput uintptr
+	connector string
 	label     string
 	x, y      int
 	width     int
 	height    int
+	transform int32
 	logX      int
 	logY      int
 	logW      int
@@ -89,13 +91,13 @@ type Backend struct {
 	pointerX             float64
 	pointerY             float64
 	pointerButtons       uint8
+	swallowedButtons     uint8
 	mods                 driver.Modifiers
 	heldModSides         uint8
 	lastEnterSerial      uint32
 	lastButtonSerial     uint32
 	lastInputSerial      uint32
 	axisFrame            pointerAxisFrame
-	clicks               driver.ClickCounter
 	repeatDelay          time.Duration
 	repeatRate           int
 	repeatKey            uint32
@@ -104,6 +106,8 @@ type Backend struct {
 	imeComposing         bool
 	popupRepositionToken uint32
 	pendingToken         string
+	appHidden            bool
+	activePopup          *popupMenu
 
 	// Theme & launcher state.
 	themeSource string
@@ -209,7 +213,7 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 		if ns != xdg.AppearanceSettingsNS && ns != xdg.GnomeInterfaceSettingsNS && ns != xdg.GnomeWMSettingsNS {
 			return
 		}
-		if ns == xdg.AppearanceSettingsNS && key == "color-scheme" {
+		if (ns == xdg.AppearanceSettingsNS || ns == xdg.GnomeInterfaceSettingsNS) && key == "color-scheme" {
 			dark := true
 			if scheme, ok := b.portal.ColorScheme(); ok && scheme == 2 {
 				dark = false
@@ -220,9 +224,13 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 		}
 		for _, w := range b.windows {
 			if w.controls != nil && !w.closed {
-				w.controls.render()
-				if ns == xdg.GnomeWMSettingsNS && key == "button-layout" && w.h != nil {
-					w.h.TitleBarChanged()
+				if ns == xdg.GnomeWMSettingsNS && key == "button-layout" {
+					w.controls.reloadLayout()
+					if w.h != nil {
+						w.h.TitleBarChanged()
+					}
+				} else {
+					w.controls.render()
 				}
 			}
 		}
@@ -258,12 +266,16 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 	})
 	b.atspi.Watch()
 
-	// Bind Wayland registry globals via two roundtrips (first binds globals,
-	// second collects initial seat capabilities and output geometry).
-	b.reg = wl.marshal(disp, 1 /* WL_DISPLAY_GET_REGISTRY */, wl.ifaceRegistry, 1, 0, 0)
+	// Bind Wayland registry globals via roundtrips: first binds globals,
+	// second collects seat capabilities / output geometry and requests keyboard,
+	// third (when a keyboard exists) receives the initial XKB keymap and repeat_info.
+	b.reg = wl.create(disp, 1 /* WL_DISPLAY_GET_REGISTRY */, wl.ifaceRegistry)
 	wl.listen(b.reg, b.handleRegistryEvent)
 	wl.displayRoundtrip(disp)
 	wl.displayRoundtrip(disp)
+	if b.keyboard != 0 {
+		wl.displayRoundtrip(disp)
+	}
 
 	if b.compositor == 0 || b.xdgWmBase == 0 {
 		b.cleanup()
@@ -297,7 +309,7 @@ func (b *Backend) handleRegistryEvent(opcode uint32, args []uint64) {
 		b.xdgWmBase = wl.bindGlobal(b.reg, name, iface, wl.ifaceXdgWmBase, min(ver, 6))
 		wl.listen(b.xdgWmBase, func(op uint32, a []uint64) {
 			if op == 0 && len(a) > 0 { // ping(serial)
-				wl.marshal(b.xdgWmBase, 3 /* pong */, 0, wl.proxyGetVersion(b.xdgWmBase), 0, a[0])
+				wl.call(b.xdgWmBase, 3 /* pong */, a[0])
 				wl.displayFlush(b.display)
 			}
 		})
@@ -346,13 +358,14 @@ func (b *Backend) handleRegistryEvent(opcode uint32, args []uint64) {
 		b.outputs[out] = info
 		wl.listen(out, func(op uint32, a []uint64) {
 			switch op {
-			case 0: // geometry
+			case 0: // geometry(x, y, phys_w, phys_h, subpixel, make, model, transform)
 				if len(a) >= 8 {
 					info.x = int(argI32(a[0]))
 					info.y = int(argI32(a[1]))
-					if model := goString(argPtr(a[7])); model != "" && info.label == "" {
+					if model := goString(argPtr(a[6])); model != "" && info.label == "" {
 						info.label = model
 					}
+					info.transform = argI32(a[7])
 				}
 			case 1: // mode(flags, width, height, refresh)
 				if len(a) >= 4 && argU32(a[0])&1 != 0 { // WL_OUTPUT_MODE_CURRENT
@@ -369,8 +382,13 @@ func (b *Backend) handleRegistryEvent(opcode uint32, args []uint64) {
 					info.scale = argI32(a[0])
 				}
 			case 4: // name
-				if len(a) > 0 && info.label == "" {
-					info.label = goString(argPtr(a[0]))
+				if len(a) > 0 {
+					if name := goString(argPtr(a[0])); name != "" {
+						info.connector = name
+						if info.label == "" {
+							info.label = name
+						}
+					}
 				}
 			case 5: // description
 				if len(a) > 0 {
@@ -398,14 +416,8 @@ func (b *Backend) removeOutput(name uint32) {
 				}
 			}
 		}
-		if info.xdgOutput != 0 {
-			b.wl.marshalDestroy(info.xdgOutput, 0 /* destroy */)
-		}
-		if b.wl.proxyGetVersion(proxy) >= 3 {
-			b.wl.marshalDestroy(proxy, 0 /* release */)
-		} else {
-			b.wl.destroyProxy(proxy)
-		}
+		b.wl.marshalDestroy(info.xdgOutput, 0 /* destroy */)
+		b.wl.releaseV3(proxy, 0 /* release */)
 		if b.h != nil {
 			b.h.DisplaysChanged()
 		}
@@ -417,12 +429,9 @@ func (b *Backend) attachXdgOutput(info *wlOutputInfo) {
 	if b.xdgOutputMgr == 0 || info == nil || info.xdgOutput != 0 {
 		return
 	}
-	wl := b.wl
-	xo := wl.marshal(b.xdgOutputMgr, 1 /* get_xdg_output */, wl.ifaceXdgOutput, wl.proxyGetVersion(b.xdgOutputMgr), 0,
-		0, uint64(info.proxy),
-	)
+	xo := b.wl.create(b.xdgOutputMgr, 1 /* get_xdg_output */, b.wl.ifaceXdgOutput, uint64(info.proxy))
 	info.xdgOutput = xo
-	wl.listen(xo, func(op uint32, a []uint64) {
+	b.wl.listen(xo, func(op uint32, a []uint64) {
 		switch op {
 		case 0: // logical_position
 			if len(a) >= 2 {
@@ -436,6 +445,17 @@ func (b *Backend) attachXdgOutput(info *wlOutputInfo) {
 				info.logH = int(argI32(a[1]))
 				info.hasLog = true
 			}
+		case 3: // name
+			if len(a) > 0 {
+				if name := goString(argPtr(a[0])); name != "" {
+					if info.connector == "" {
+						info.connector = name
+					}
+					if info.label == "" {
+						info.label = name
+					}
+				}
+			}
 		case 4: // description
 			if len(a) > 0 {
 				if d := goString(argPtr(a[0])); d != "" {
@@ -447,8 +467,14 @@ func (b *Backend) attachXdgOutput(info *wlOutputInfo) {
 }
 
 func (b *Backend) onFrameTimerTick() {
+	var due []*window
 	for _, w := range b.windows {
-		if w.frameRequested {
+		if !w.closed && w.frameRequested && w.frameImmediate {
+			due = append(due, w)
+		}
+	}
+	for _, w := range due {
+		if !w.closed && w.frameRequested && w.frameImmediate {
 			w.deliverFrame(false)
 		}
 	}
@@ -571,11 +597,15 @@ func (*Backend) SetApplicationMenu(*driver.Menu) {}
 func (b *Backend) PopupMenu(m *driver.Menu, w driver.Window, pos *driver.Point) {
 	b.showPopupMenu(m, w, pos)
 }
-func (b *Backend) liveTrays() []*xdg.Tray {
-	b.traysMu.Lock()
+func (b *Backend) pruneTraysLocked() {
 	b.trays = slices.DeleteFunc(b.trays, func(tr *xdg.Tray) bool {
 		return tr == nil || tr.Destroyed()
 	})
+}
+
+func (b *Backend) liveTrays() []*xdg.Tray {
+	b.traysMu.Lock()
+	b.pruneTraysLocked()
 	trays := append([]*xdg.Tray(nil), b.trays...)
 	b.traysMu.Unlock()
 	return trays
@@ -632,9 +662,7 @@ func (b *Backend) trayName(id, prog string, seq int) string {
 
 func (b *Backend) NewTray(id string, h driver.TrayHandler) (driver.Tray, error) {
 	b.traysMu.Lock()
-	b.trays = slices.DeleteFunc(b.trays, func(tr *xdg.Tray) bool {
-		return tr == nil || tr.Destroyed()
-	})
+	b.pruneTraysLocked()
 	b.traySeq++
 	name := b.trayName(id, b.appName, b.traySeq)
 	b.traysMu.Unlock()
@@ -669,7 +697,10 @@ func (b *Backend) UnregisterHotkey(id int) {
 
 func (b *Backend) NotificationsSupported() bool { return b.notify.Supported() }
 func (b *Backend) ShowNotification(n *driver.Notification, done func(error)) {
-	done(b.notify.Show(n))
+	err := b.notify.Show(n)
+	if done != nil {
+		done(err)
+	}
 }
 func (b *Backend) RemoveNotification(id string) { b.notify.Remove(id) }
 func (b *Backend) RemoveAllNotifications()      { b.notify.RemoveAll() }
@@ -715,13 +746,10 @@ func (b *Backend) WithActivationToken(token string, fn func()) {
 
 func (b *Backend) setProgress(state string, value float64) {
 	b.showingProg = state != "" && state != "none"
-	switch {
-	case state == "indeterminate":
+	if state == "indeterminate" {
 		value = 1
-	case value < 0:
-		value = 0
-	case value > 1:
-		value = 1
+	} else {
+		value = min(max(value, 0), 1)
 	}
 	b.progress = value
 	xdg.UpdateLauncherEntry(b.bus, b.progress, b.showingProg, b.badge)
@@ -745,23 +773,24 @@ func (a appController) WithActivationToken(token string, fn func()) {
 	a.b.WithActivationToken(token, fn)
 }
 func (a appController) Hide() {
+	a.b.appHidden = true
 	for _, w := range a.b.windows {
-		w.Hide()
+		if !w.closed && w.visible {
+			w.appHid = true
+			w.Hide()
+		}
 	}
 }
 func (a appController) Unhide() {
+	a.b.appHidden = false
 	for _, w := range a.b.windows {
-		w.Show()
-	}
-}
-func (a appController) IsHidden() bool {
-	for _, w := range a.b.windows {
-		if w.visible && !w.closed {
-			return false
+		if !w.closed && w.appHid {
+			w.appHid = false
+			w.Show()
 		}
 	}
-	return true
 }
+func (a appController) IsHidden() bool { return a.b.appHidden }
 func (a appController) IsActive() bool {
 	for _, w := range a.b.windows {
 		if w.focused && !w.closed {
@@ -884,7 +913,12 @@ func (s screen) Displays() []driver.Display {
 	})
 	out := make([]driver.Display, 0, len(list))
 	for i, o := range list {
-		x, y, w, h := o.x, o.y, o.width, o.height
+		rot := outputRotationDegrees(o.transform)
+		physW, physH := o.width, o.height
+		if rot == 90 || rot == 270 {
+			physW, physH = physH, physW
+		}
+		x, y, w, h := o.x, o.y, physW, physH
 		if o.hasLog && o.logW > 0 && o.logH > 0 {
 			x, y, w, h = o.logX, o.logY, o.logW, o.logH
 		} else if o.scale > 1 {
@@ -892,8 +926,8 @@ func (s screen) Displays() []driver.Display {
 			h /= int(o.scale)
 		}
 		sc := float64(max(o.scale, 1))
-		if o.hasLog && o.logW > 0 && o.width > 0 {
-			sc = float64(o.width) / float64(o.logW)
+		if o.hasLog && o.logW > 0 && physW > 0 {
+			sc = float64(physW) / float64(o.logW)
 		}
 		rect := driver.Rect{X: x, Y: y, Width: w, Height: h}
 		out = append(out, driver.Display{
@@ -902,10 +936,30 @@ func (s screen) Displays() []driver.Display {
 			Bounds:      rect,
 			WorkArea:    rect,
 			ScaleFactor: sc,
+			Rotation:    rot,
+			Internal:    isInternalConnector(o.connector),
 			Primary:     i == 0,
 		})
 	}
 	return out
+}
+
+func outputRotationDegrees(transform int32) int {
+	switch transform {
+	case 1, 5: // 90, flipped_90
+		return 90
+	case 2, 6: // 180, flipped_180
+		return 180
+	case 3, 7: // 270, flipped_270
+		return 270
+	default:
+		return 0
+	}
+}
+
+func isInternalConnector(name string) bool {
+	upper := strings.ToUpper(name)
+	return strings.HasPrefix(upper, "EDP") || strings.HasPrefix(upper, "LVDS") || strings.HasPrefix(upper, "DSI")
 }
 
 func (s screen) CursorPoint() driver.Point {
@@ -931,6 +985,11 @@ func (t theme) IsDark() bool {
 
 func (t theme) SetSource(source string) {
 	t.b.themeSource = source
+	for _, w := range t.b.windows {
+		if !w.closed {
+			w.controls.render()
+		}
+	}
 	if t.b.h != nil {
 		t.b.h.ThemeChanged()
 	}

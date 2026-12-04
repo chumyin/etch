@@ -236,7 +236,8 @@ func setMimeDefault(mime, file, owner string) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	norm := strings.ReplaceAll(string(data), "\r\n", "\n")
+	lines := strings.Split(strings.TrimRight(norm, "\n"), "\n")
 	if len(data) == 0 {
 		lines = nil
 	}
@@ -265,10 +266,17 @@ func setMimeDefault(mime, file, owner string) error {
 		if found < 0 {
 			return nil
 		}
-		if _, v, _ := strings.Cut(lines[found], "="); strings.TrimSuffix(strings.TrimSpace(v), ";") != owner {
+		_, v, _ := strings.Cut(lines[found], "=")
+		handlers := splitSemicolon(v)
+		if !slices.Contains(handlers, owner) {
 			return nil
 		}
-		lines = slices.Delete(lines, found, found+1)
+		handlers = slices.DeleteFunc(handlers, func(h string) bool { return h == owner })
+		if len(handlers) == 0 {
+			lines = slices.Delete(lines, found, found+1)
+		} else {
+			lines[found] = mime + "=" + strings.Join(handlers, ";") + ";"
+		}
 	case found >= 0:
 		lines[found] = entry
 	case start >= 0:

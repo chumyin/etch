@@ -80,8 +80,10 @@ func TrashItemResult(path string) (string, error) {
 }
 
 func selectTrashDir(srcDev uint64, realParent string) (trashDir, relTop string, err error) {
-	homeTrash := filepath.Join(xdgDir("XDG_DATA_HOME", ".local/share"), "Trash")
-	if homeTrash != "Trash" {
+	dataHome := xdgDir("XDG_DATA_HOME", ".local/share")
+	homeTrash := ""
+	if dataHome != "" {
+		homeTrash = filepath.Join(dataHome, "Trash")
 		if err := os.MkdirAll(homeTrash, 0o700); err == nil {
 			var htSt syscall.Stat_t
 			if syscall.Stat(homeTrash, &htSt) == nil && htSt.Dev == srcDev {
@@ -92,6 +94,9 @@ func selectTrashDir(srcDev uint64, realParent string) (trashDir, relTop string, 
 
 	top, ok := volumeTopDir(realParent)
 	if !ok {
+		if homeTrash == "" {
+			return "", "", fmt.Errorf("etch: cannot determine trash directory")
+		}
 		return homeTrash, "", nil
 	}
 	uid := strconv.Itoa(os.Getuid())

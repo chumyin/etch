@@ -4,7 +4,9 @@ package xdg
 
 import (
 	"bufio"
+	"io"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -106,25 +108,51 @@ func (n *Network) nmStatus() (driver.NetworkStatus, bool) {
 
 func hasDefaultRoute() bool {
 	if f, err := os.Open("/proc/net/route"); err == nil {
-		defer func() { _ = f.Close() }()
-		sc := bufio.NewScanner(f)
-		sc.Scan() // header
-		for sc.Scan() {
-			fields := strings.Fields(sc.Text())
-			if len(fields) >= 4 && fields[1] == "00000000" {
-				return true
-			}
+		ok := hasDefaultIPv4Route(f)
+		_ = f.Close()
+		if ok {
+			return true
 		}
 	}
 	if f, err := os.Open("/proc/net/ipv6_route"); err == nil {
-		defer func() { _ = f.Close() }()
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			fields := strings.Fields(sc.Text())
-			// Dest prefix 0000...0000 with prefix length 00 and non-loopback iface.
-			if len(fields) >= 10 && fields[0] == "00000000000000000000000000000000" && fields[1] == "00" && fields[9] != "lo" {
-				return true
-			}
+		ok := hasDefaultIPv6Route(f)
+		_ = f.Close()
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDefaultIPv4Route(r io.Reader) bool {
+	const rtfUp = 0x1
+	sc := bufio.NewScanner(r)
+	sc.Scan() // header
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 8 || fields[0] == "lo" || fields[1] != "00000000" || fields[7] != "00000000" {
+			continue
+		}
+		flags, err := strconv.ParseUint(fields[3], 16, 32)
+		if err == nil && flags&rtfUp != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDefaultIPv6Route(r io.Reader) bool {
+	const rtfUp = 0x1
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		// Dest prefix 0000...0000 with prefix length 00, RTF_UP set, and non-loopback iface.
+		if len(fields) < 10 || fields[0] != "00000000000000000000000000000000" || fields[1] != "00" || fields[9] == "lo" {
+			continue
+		}
+		flags, err := strconv.ParseUint(fields[8], 16, 32)
+		if err == nil && flags&rtfUp != 0 {
+			return true
 		}
 	}
 	return false

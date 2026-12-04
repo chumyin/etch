@@ -186,6 +186,11 @@ func (a *ATSPI) connect() error {
 		busName = names[0]
 	}
 
+	if err := a.exportRoot(conn); err != nil {
+		_ = conn.Close()
+		return err
+	}
+
 	a.mu.Lock()
 	if a.conn != nil {
 		a.mu.Unlock()
@@ -195,14 +200,6 @@ func (a *ATSPI) connect() error {
 	a.conn = conn
 	a.busName = busName
 	a.mu.Unlock()
-
-	if err := a.exportRoot(conn); err != nil {
-		_ = conn.Close()
-		a.mu.Lock()
-		a.conn = nil
-		a.mu.Unlock()
-		return err
-	}
 
 	// Embed our application root in the desktop AT-SPI2 registry.
 	var regRef atspiRef
@@ -359,6 +356,11 @@ func (w *atspiWindow) rebuildIndex() {
 	for i := range w.tree.Nodes {
 		n := &w.tree.Nodes[i]
 		pid := parentIDOf(w.tree, n)
+		if pid != 0 {
+			if _, ok := w.byID[pid]; !ok {
+				pid = 0
+			}
+		}
 		w.childrenOf[pid] = append(w.childrenOf[pid], n.ID)
 	}
 }
@@ -398,6 +400,10 @@ func (a *ATSPI) emitObjectEvent(conn *dbus.Conn, path dbus.ObjectPath, member, d
 	_ = conn.Emit(path, atspiEventObjIface+"."+member, detail, d1, int32(0), anyData, map[string]dbus.Variant{})
 }
 
+func (a *ATSPI) nullRef() atspiRef {
+	return atspiRef{BusName: a.busName, Path: "/org/a11y/atspi/null"}
+}
+
 func (a *ATSPI) exportRoot(conn *dbus.Conn) error {
 	// Export Application root at /org/a11y/atspi/accessible/root.
 	if err := conn.ExportMethodTable(map[string]any{
@@ -422,51 +428,34 @@ func (a *ATSPI) exportRoot(conn *dbus.Conn) error {
 
 	// Export dynamic subtree handler for all windows and nodes under /org/a11y/atspi/accessible/etch.
 	node := &atspiSubtree{a: a}
-	if err := conn.ExportSubtreeWithMap(node, map[string]string{
-		"GetRole":              "GetRole",
-		"GetRoleName":          "GetRoleName",
-		"GetLocalizedRoleName": "GetLocalizedRoleName",
-		"GetState":             "GetState",
-		"GetAttributes":        "GetAttributes",
-		"GetIndexInParent":     "GetIndexInParent",
-		"GetChildAtIndex":      "GetChildAtIndex",
-		"GetChildren":          "GetChildren",
-		"GetInterfaces":        "GetInterfaces",
-	}, dbus.ObjectPath(atspiPrefix), atspiAccessIface); err != nil {
-		return err
-	}
-	if err := conn.ExportSubtreeWithMap(node, map[string]string{
-		"Get":    "PropGet",
-		"GetAll": "PropGetAll",
-		"Set":    "PropSet",
-	}, dbus.ObjectPath(atspiPrefix), "org.freedesktop.DBus.Properties"); err != nil {
-		return err
-	}
-	if err := conn.ExportSubtreeWithMap(node, map[string]string{
-		"GetExtents":  "GetExtents",
-		"GetPosition": "GetPosition",
-		"GetSize":     "GetSize",
-		"GrabFocus":   "GrabFocus",
-		"ScrollTo":    "ScrollTo",
-	}, dbus.ObjectPath(atspiPrefix), atspiCompIface); err != nil {
-		return err
-	}
-	if err := conn.ExportSubtreeWithMap(node, map[string]string{
-		"DoAction":       "DoAction",
-		"GetName":        "GetActionName",
-		"GetDescription": "GetActionDescription",
-		"GetKeyBinding":  "GetKeyBinding",
-		"GetActions":     "GetActions",
-	}, dbus.ObjectPath(atspiPrefix), atspiActionIface); err != nil {
-		return err
-	}
-	if err := conn.ExportSubtreeWithMap(node, map[string]string{
-		"GetText":           "GetText",
-		"GetCharacterCount": "GetCharacterCount",
-		"GetCaretOffset":    "GetCaretOffset",
-		"SetCaretOffset":    "SetCaretOffset",
-	}, dbus.ObjectPath(atspiPrefix), atspiTextIface); err != nil {
-		return err
+	for _, exp := range []struct {
+		iface   string
+		methods map[string]string
+	}{
+		{atspiAccessIface, map[string]string{
+			"GetRole": "GetRole", "GetRoleName": "GetRoleName", "GetLocalizedRoleName": "GetLocalizedRoleName",
+			"GetState": "GetState", "GetAttributes": "GetAttributes", "GetIndexInParent": "GetIndexInParent",
+			"GetChildAtIndex": "GetChildAtIndex", "GetChildren": "GetChildren", "GetInterfaces": "GetInterfaces",
+		}},
+		{"org.freedesktop.DBus.Properties", map[string]string{
+			"Get": "PropGet", "GetAll": "PropGetAll", "Set": "PropSet",
+		}},
+		{atspiCompIface, map[string]string{
+			"GetExtents": "GetExtents", "GetPosition": "GetPosition", "GetSize": "GetSize",
+			"GrabFocus": "GrabFocus", "ScrollTo": "ScrollTo",
+		}},
+		{atspiActionIface, map[string]string{
+			"DoAction": "DoAction", "GetName": "GetActionName", "GetDescription": "GetActionDescription",
+			"GetKeyBinding": "GetKeyBinding", "GetActions": "GetActions",
+		}},
+		{atspiTextIface, map[string]string{
+			"GetText": "GetText", "GetCharacterCount": "GetCharacterCount",
+			"GetCaretOffset": "GetCaretOffset", "SetCaretOffset": "SetCaretOffset",
+		}},
+	} {
+		if err := conn.ExportSubtreeWithMap(node, exp.methods, dbus.ObjectPath(atspiPrefix), exp.iface); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -475,7 +464,7 @@ func (a *ATSPI) rootGetChildAtIndex(idx int32) (atspiRef, *dbus.Error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	if idx < 0 || int(idx) >= len(a.winOrder) {
-		return atspiRef{BusName: a.busName, Path: "/org/a11y/atspi/null"}, nil
+		return a.nullRef(), nil
 	}
 	return atspiRef{BusName: a.busName, Path: a.windowPath(a.winOrder[idx])}, nil
 }
@@ -581,10 +570,10 @@ func (s *atspiSubtree) GetState(msg dbus.Message) ([]uint32, *dbus.Error) {
 		return []uint32{0, 0}, nil
 	}
 	if n == nil {
-		return atspiStatesBitset(driver.RoleGroup, 0, false, true), nil
+		return atspiStatesBitset(driver.RoleGroup, 0, false, true, driver.PopupNone, driver.AutoCompleteNone), nil
 	}
 	focused := w.tree != nil && w.tree.Focus == n.ID
-	return atspiStatesBitset(n.Role, n.States, focused, false), nil
+	return atspiStatesBitset(n.Role, n.States, focused, false, n.HasPopup, n.AutoComplete), nil
 }
 
 func (s *atspiSubtree) GetAttributes(msg dbus.Message) (map[string]string, *dbus.Error) {
@@ -601,6 +590,38 @@ func (s *atspiSubtree) GetAttributes(msg dbus.Message) (map[string]string, *dbus
 	if n.Placeholder != "" {
 		attrs["placeholder-text"] = n.Placeholder
 	}
+	if n.Level > 0 {
+		attrs["level"] = strconv.Itoa(n.Level)
+	}
+	if n.PosInSet > 0 {
+		attrs["posinset"] = strconv.Itoa(n.PosInSet)
+	}
+	if n.SetSize > 0 {
+		attrs["setsize"] = strconv.Itoa(n.SetSize)
+	}
+	if hp := atspiPopupNames[n.HasPopup]; hp != "" {
+		attrs["haspopup"] = hp
+	}
+	if cur := atspiCurrentNames[n.Current]; cur != "" {
+		attrs["current"] = cur
+	}
+	if ac := atspiAutoCompleteNames[n.AutoComplete]; ac != "" {
+		attrs["autocomplete"] = ac
+	}
+	if n.States&driver.AccessInvalid != 0 {
+		attrs["invalid"] = "true"
+	}
+	switch {
+	case n.States&driver.AccessSortAscending != 0:
+		attrs["sort"] = "ascending"
+	case n.States&driver.AccessSortDescending != 0:
+		attrs["sort"] = "descending"
+	case n.States&driver.AccessSortOther != 0:
+		attrs["sort"] = "other"
+	}
+	if xr := atspiXMLRoles[n.Role]; xr != "" {
+		attrs["xml-roles"] = xr
+	}
 	if live, atomic := n.Role.Live(); live != "" {
 		attrs["live"] = live
 		if atomic {
@@ -609,6 +630,27 @@ func (s *atspiSubtree) GetAttributes(msg dbus.Message) (map[string]string, *dbus
 	}
 	return attrs, nil
 }
+
+var (
+	atspiPopupNames = map[driver.AccessPopup]string{
+		driver.PopupMenu: "menu", driver.PopupListBox: "listbox",
+		driver.PopupTree: "tree", driver.PopupGrid: "grid", driver.PopupDialog: "dialog",
+	}
+	atspiCurrentNames = map[driver.AccessCurrent]string{
+		driver.CurrentItem: "true", driver.CurrentPage: "page", driver.CurrentStep: "step",
+		driver.CurrentLocation: "location", driver.CurrentDate: "date", driver.CurrentTime: "time",
+	}
+	atspiAutoCompleteNames = map[driver.AccessAutoComplete]string{
+		driver.AutoCompleteInline: "inline", driver.AutoCompleteList: "list", driver.AutoCompleteBoth: "both",
+	}
+	atspiXMLRoles = map[driver.AccessRole]string{
+		driver.RoleNavigation: "navigation", driver.RoleRegion: "region", driver.RoleSearch: "search",
+		driver.RoleMain: "main", driver.RoleBanner: "banner", driver.RoleContentInfo: "contentinfo",
+		driver.RoleComplementary: "complementary", driver.RoleForm: "form", driver.RoleGrid: "grid",
+		driver.RoleTreeGrid: "treegrid", driver.RoleTabPanel: "tabpanel", driver.RoleLog: "log",
+		driver.RoleTimer: "timer", driver.RoleAlert: "alert", driver.RoleStatus: "status",
+	}
+)
 
 func (s *atspiSubtree) GetIndexInParent(msg dbus.Message) (int32, *dbus.Error) {
 	s.a.mu.RLock()
@@ -628,7 +670,7 @@ func (s *atspiSubtree) GetChildAtIndex(msg dbus.Message, idx int32) (atspiRef, *
 	defer s.a.mu.RUnlock()
 	w, n, wid, ok := s.lookup(msg)
 	if !ok || idx < 0 {
-		return atspiRef{BusName: s.a.busName, Path: "/org/a11y/atspi/null"}, nil
+		return s.a.nullRef(), nil
 	}
 	pid := uint64(0)
 	if n != nil {
@@ -636,7 +678,7 @@ func (s *atspiSubtree) GetChildAtIndex(msg dbus.Message, idx int32) (atspiRef, *
 	}
 	kids := w.childrenOf[pid]
 	if int(idx) >= len(kids) {
-		return atspiRef{BusName: s.a.busName, Path: "/org/a11y/atspi/null"}, nil
+		return s.a.nullRef(), nil
 	}
 	return atspiRef{BusName: s.a.busName, Path: s.a.nodePath(wid, kids[idx])}, nil
 }
@@ -735,7 +777,9 @@ func (s *atspiSubtree) PropGetAll(msg dbus.Message, iface string) (map[string]db
 	}
 	parentPath := s.a.windowPath(wid)
 	if pid := parentIDOf(w.tree, n); pid != 0 {
-		parentPath = s.a.nodePath(wid, pid)
+		if _, ok := w.byID[pid]; ok {
+			parentPath = s.a.nodePath(wid, pid)
+		}
 	}
 	props := map[string]dbus.Variant{}
 	if iface == "" || iface == atspiAccessIface {
@@ -887,47 +931,61 @@ func (*atspiSubtree) SetCaretOffset(msg dbus.Message, off int32) (bool, *dbus.Er
 	return false, nil
 }
 
-// Standard AT-SPI2 role numbers (from atspi-constants.h).
+// Standard AT-SPI2 role numbers (verified directly against atspi-constants.h).
 const (
-	atspiRoleInvalid      = 0
-	atspiRoleAlert        = 2
-	atspiRoleCheckBox     = 7
-	atspiRoleComboBox     = 11
-	atspiRoleDialog       = 16
-	atspiRoleFrame        = 23
-	atspiRoleImage        = 26
-	atspiRoleLabel        = 28
-	atspiRoleList         = 30
-	atspiRoleListItem     = 31
-	atspiRoleMenu         = 32
-	atspiRoleMenuBar      = 33
-	atspiRoleMenuItem     = 34
-	atspiRoleTab          = 36
-	atspiRoleTabList      = 37
-	atspiRolePanel        = 38
-	atspiRolePasswordText = 39
-	atspiRolePopupMenu    = 40
-	atspiRoleProgressBar  = 41
-	atspiRolePushButton   = 42
-	atspiRoleRadioButton  = 43
-	atspiRoleScrollPane   = 48
-	atspiRoleSlider       = 51
-	atspiRoleSpinButton   = 52
-	atspiRoleSplitPane    = 53
-	atspiRoleStatusBar    = 54
-	atspiRoleTable        = 55
-	atspiRoleTableCell    = 56
-	atspiRoleColumnHeader = 57
-	atspiRoleText         = 60
-	atspiRoleToggleButton = 61
-	atspiRoleToolBar      = 62
-	atspiRoleToolTip      = 63
-	atspiRoleTree         = 64
-	atspiRoleApplication  = 75
-	atspiRoleLink         = 88
-	atspiRoleTreeItem     = 91
-	atspiRoleTableRow     = 90
-	atspiRoleSwitch       = 129
+	atspiRoleInvalid          = 0
+	atspiRoleAlert            = 2
+	atspiRoleCheckBox         = 7
+	atspiRoleCheckMenuItem    = 8
+	atspiRoleComboBox         = 11
+	atspiRoleDialog           = 16
+	atspiRoleFrame            = 23
+	atspiRoleImage            = 27
+	atspiRoleLabel            = 29
+	atspiRoleList             = 31
+	atspiRoleListItem         = 32
+	atspiRoleMenu             = 33
+	atspiRoleMenuBar          = 34
+	atspiRoleMenuItem         = 35
+	atspiRoleTab              = 37
+	atspiRoleTabList          = 38
+	atspiRolePanel            = 39
+	atspiRolePasswordText     = 40
+	atspiRolePopupMenu        = 41
+	atspiRoleProgressBar      = 42
+	atspiRolePushButton       = 43
+	atspiRoleRadioButton      = 44
+	atspiRoleRadioMenuItem    = 45
+	atspiRoleScrollPane       = 49
+	atspiRoleSeparator        = 50
+	atspiRoleSlider           = 51
+	atspiRoleSpinButton       = 52
+	atspiRoleSplitPane        = 53
+	atspiRoleStatusBar        = 54
+	atspiRoleTable            = 55
+	atspiRoleTableCell        = 56
+	atspiRoleColumnHeader     = 57
+	atspiRoleRowHeader        = 58
+	atspiRoleText             = 61
+	atspiRoleToggleButton     = 62
+	atspiRoleToolBar          = 63
+	atspiRoleToolTip          = 64
+	atspiRoleTree             = 65
+	atspiRoleTreeTable        = 66
+	atspiRoleApplication      = 75
+	atspiRoleHeading          = 83
+	atspiRoleForm             = 87
+	atspiRoleLink             = 88
+	atspiRoleTableRow         = 90
+	atspiRoleTreeItem         = 91
+	atspiRoleLevelBar         = 103
+	atspiRoleArticle          = 109
+	atspiRoleLandmark         = 110
+	atspiRoleLog              = 111
+	atspiRoleTimer            = 115
+	atspiRoleContentDeletion  = 125
+	atspiRoleContentInsertion = 126
+	atspiRoleSwitch           = 130
 )
 
 func atspiRole(r driver.AccessRole, st driver.AccessStates) uint32 {
@@ -948,8 +1006,10 @@ func atspiRole(r driver.AccessRole, st driver.AccessStates) uint32 {
 		return atspiRoleSwitch
 	case driver.RoleSlider:
 		return atspiRoleSlider
-	case driver.RoleProgress, driver.RoleMeter:
+	case driver.RoleProgress:
 		return atspiRoleProgressBar
+	case driver.RoleMeter:
+		return atspiRoleLevelBar
 	case driver.RoleStepper:
 		return atspiRoleSpinButton
 	case driver.RoleTextField:
@@ -963,7 +1023,7 @@ func atspiRole(r driver.AccessRole, st driver.AccessStates) uint32 {
 		return atspiRoleList
 	case driver.RoleListItem:
 		return atspiRoleListItem
-	case driver.RoleScroll:
+	case driver.RoleScroll, driver.RoleTabPanel:
 		return atspiRoleScrollPane
 	case driver.RoleDialog, driver.RoleAlertDialog:
 		return atspiRoleDialog
@@ -977,16 +1037,22 @@ func atspiRole(r driver.AccessRole, st driver.AccessStates) uint32 {
 		return atspiRoleTab
 	case driver.RoleSplitter:
 		return atspiRoleSplitPane
+	case driver.RoleSeparator:
+		return atspiRoleSeparator
 	case driver.RoleStatus:
 		return atspiRoleStatusBar
-	case driver.RoleTable:
+	case driver.RoleTable, driver.RoleGrid:
 		return atspiRoleTable
+	case driver.RoleTreeGrid:
+		return atspiRoleTreeTable
 	case driver.RoleRow:
 		return atspiRoleTableRow
 	case driver.RoleCell:
 		return atspiRoleTableCell
 	case driver.RoleColumnHeader:
 		return atspiRoleColumnHeader
+	case driver.RoleRowHeader:
+		return atspiRoleRowHeader
 	case driver.RoleTree:
 		return atspiRoleTree
 	case driver.RoleTreeItem:
@@ -999,8 +1065,29 @@ func atspiRole(r driver.AccessRole, st driver.AccessStates) uint32 {
 		return atspiRoleMenu
 	case driver.RoleMenuBar:
 		return atspiRoleMenuBar
-	case driver.RoleMenuItem, driver.RoleMenuItemCheckBox, driver.RoleMenuItemRadio:
+	case driver.RoleMenuItem:
 		return atspiRoleMenuItem
+	case driver.RoleMenuItemCheckBox:
+		return atspiRoleCheckMenuItem
+	case driver.RoleMenuItemRadio:
+		return atspiRoleRadioMenuItem
+	case driver.RoleHeading:
+		return atspiRoleHeading
+	case driver.RoleForm:
+		return atspiRoleForm
+	case driver.RoleArticle:
+		return atspiRoleArticle
+	case driver.RoleNavigation, driver.RoleRegion, driver.RoleSearch, driver.RoleMain,
+		driver.RoleBanner, driver.RoleContentInfo, driver.RoleComplementary:
+		return atspiRoleLandmark
+	case driver.RoleLog:
+		return atspiRoleLog
+	case driver.RoleTimer:
+		return atspiRoleTimer
+	case driver.RoleDeletion:
+		return atspiRoleContentDeletion
+	case driver.RoleInsertion:
+		return atspiRoleContentInsertion
 	case driver.RoleAlert:
 		return atspiRoleAlert
 	default:
@@ -1008,116 +1095,79 @@ func atspiRole(r driver.AccessRole, st driver.AccessStates) uint32 {
 	}
 }
 
-func atspiRoleName(role uint32) string {
-	switch role {
-	case atspiRoleApplication:
-		return "application"
-	case atspiRoleFrame:
-		return "frame"
-	case atspiRolePushButton:
-		return "push button"
-	case atspiRoleToggleButton:
-		return "toggle button"
-	case atspiRoleCheckBox:
-		return "check box"
-	case atspiRoleRadioButton:
-		return "radio button"
-	case atspiRoleSwitch:
-		return "switch"
-	case atspiRoleText:
-		return "text"
-	case atspiRolePasswordText:
-		return "password text"
-	case atspiRoleLabel:
-		return "label"
-	case atspiRoleLink:
-		return "link"
-	case atspiRoleImage:
-		return "image"
-	case atspiRoleSlider:
-		return "slider"
-	case atspiRoleSpinButton:
-		return "spin button"
-	case atspiRoleProgressBar:
-		return "progress bar"
-	case atspiRoleComboBox:
-		return "combo box"
-	case atspiRoleList:
-		return "list"
-	case atspiRoleListItem:
-		return "list item"
-	case atspiRoleScrollPane:
-		return "scroll pane"
-	case atspiRoleSplitPane:
-		return "split pane"
-	case atspiRoleStatusBar:
-		return "status bar"
-	case atspiRoleTabList:
-		return "page tab list"
-	case atspiRoleTab:
-		return "page tab"
-	case atspiRoleTable:
-		return "table"
-	case atspiRoleTableRow:
-		return "table row"
-	case atspiRoleTableCell:
-		return "table cell"
-	case atspiRoleColumnHeader:
-		return "column header"
-	case atspiRoleTree:
-		return "tree"
-	case atspiRoleTreeItem:
-		return "tree item"
-	case atspiRoleMenuBar:
-		return "menu bar"
-	case atspiRoleMenu:
-		return "menu"
-	case atspiRolePopupMenu:
-		return "popup menu"
-	case atspiRoleMenuItem:
-		return "menu item"
-	case atspiRoleToolBar:
-		return "tool bar"
-	case atspiRoleToolTip:
-		return "tool tip"
-	case atspiRoleDialog:
-		return "dialog"
-	case atspiRoleAlert:
-		return "alert"
-	default:
-		return "panel"
-	}
+var atspiRoleNames = map[uint32]string{
+	atspiRoleApplication: "application", atspiRoleFrame: "frame",
+	atspiRolePushButton: "push button", atspiRoleToggleButton: "toggle button",
+	atspiRoleCheckBox: "check box", atspiRoleCheckMenuItem: "check menu item",
+	atspiRoleRadioButton: "radio button", atspiRoleRadioMenuItem: "radio menu item",
+	atspiRoleSwitch: "switch", atspiRoleText: "text", atspiRolePasswordText: "password text",
+	atspiRoleLabel: "label", atspiRoleLink: "link", atspiRoleImage: "image",
+	atspiRoleSlider: "slider", atspiRoleSpinButton: "spin button",
+	atspiRoleProgressBar: "progress bar", atspiRoleLevelBar: "level bar",
+	atspiRoleComboBox: "combo box", atspiRoleList: "list", atspiRoleListItem: "list item",
+	atspiRoleScrollPane: "scroll pane", atspiRoleSeparator: "separator",
+	atspiRoleSplitPane: "split pane", atspiRoleStatusBar: "status bar",
+	atspiRoleTabList: "page tab list", atspiRoleTab: "page tab",
+	atspiRoleTable: "table", atspiRoleTreeTable: "tree table",
+	atspiRoleTableRow: "table row", atspiRoleTableCell: "table cell",
+	atspiRoleColumnHeader: "column header", atspiRoleRowHeader: "row header",
+	atspiRoleTree: "tree", atspiRoleTreeItem: "tree item",
+	atspiRoleMenuBar: "menu bar", atspiRoleMenu: "menu",
+	atspiRolePopupMenu: "popup menu", atspiRoleMenuItem: "menu item",
+	atspiRoleToolBar: "tool bar", atspiRoleToolTip: "tool tip",
+	atspiRoleHeading: "heading", atspiRoleForm: "form", atspiRoleArticle: "article",
+	atspiRoleLandmark: "landmark", atspiRoleLog: "log", atspiRoleTimer: "timer",
+	atspiRoleContentDeletion: "content deletion", atspiRoleContentInsertion: "content insertion",
+	atspiRoleDialog: "dialog", atspiRoleAlert: "alert",
 }
 
-func atspiStatesBitset(role driver.AccessRole, st driver.AccessStates, focused, isFrame bool) []uint32 {
+func atspiRoleName(role uint32) string {
+	if name, ok := atspiRoleNames[role]; ok {
+		return name
+	}
+	return "panel"
+}
+
+func atspiStatesBitset(
+	role driver.AccessRole,
+	st driver.AccessStates,
+	focused, isFrame bool,
+	hasPopup driver.AccessPopup,
+	autoComplete driver.AccessAutoComplete,
+) []uint32 {
 	var bits [2]uint32
 	set := func(state uint) {
 		if state < 64 {
 			bits[state/32] |= 1 << (state % 32)
 		}
 	}
-	// Standard AT-SPI2 state enum values (atspi-constants.h).
+	// Standard AT-SPI2 state enum values (verified directly against atspi-constants.h).
 	const (
-		stateActive          = 1
-		stateChecked         = 4
-		stateEditable        = 6
-		stateEnabled         = 7
-		stateExpandable      = 8
-		stateExpanded        = 9
-		stateFocusable       = 10
-		stateFocused         = 11
-		stateHorizontal      = 12
-		stateMultiLine       = 16
-		stateMultiselectable = 17
-		stateSelectable      = 21
-		stateSelected        = 22
-		stateSensitive       = 23
-		stateShowing         = 24
-		stateVertical        = 28
-		stateVisible         = 29
-		stateIndeterminate   = 32
-		stateBusy            = 38
-		stateReadOnly        = 41
+		stateActive                 = 1
+		stateBusy                   = 3
+		stateChecked                = 4
+		stateEditable               = 7
+		stateEnabled                = 8
+		stateExpandable             = 9
+		stateExpanded               = 10
+		stateFocusable              = 11
+		stateFocused                = 12
+		stateHorizontal             = 14
+		stateMultiLine              = 17
+		stateMultiselectable        = 18
+		stateSelectable             = 22
+		stateSelected               = 23
+		stateSensitive              = 24
+		stateShowing                = 25
+		stateSingleLine             = 26
+		stateVertical               = 29
+		stateVisible                = 30
+		stateIndeterminate          = 32
+		stateInvalidEntry           = 36
+		stateSupportsAutocompletion = 37
+		stateCheckable              = 41
+		stateHasPopup               = 42
+		stateReadOnly               = 43
 	)
 
 	if st&driver.AccessDisabled == 0 {
@@ -1131,6 +1181,11 @@ func atspiStatesBitset(role driver.AccessRole, st driver.AccessStates, focused, 
 	if isFrame {
 		set(stateActive)
 		return bits[:]
+	}
+	switch role {
+	case driver.RoleCheckBox, driver.RoleRadio, driver.RoleSwitch,
+		driver.RoleMenuItemCheckBox, driver.RoleMenuItemRadio, driver.RoleToggleButton:
+		set(stateCheckable)
 	}
 	if st&driver.AccessFocusable != 0 {
 		set(stateFocusable)
@@ -1161,11 +1216,22 @@ func atspiStatesBitset(role driver.AccessRole, st driver.AccessStates, focused, 
 	}
 	if st&driver.AccessMultiline != 0 {
 		set(stateMultiLine)
+	} else if role == driver.RoleTextField {
+		set(stateSingleLine)
 	}
 	if st&driver.AccessReadOnly != 0 {
 		set(stateReadOnly)
 	} else if role == driver.RoleTextField && st&driver.AccessDisabled == 0 {
 		set(stateEditable)
+	}
+	if st&driver.AccessInvalid != 0 {
+		set(stateInvalidEntry)
+	}
+	if hasPopup != driver.PopupNone {
+		set(stateHasPopup)
+	}
+	if autoComplete != driver.AutoCompleteNone {
+		set(stateSupportsAutocompletion)
 	}
 	if st&driver.AccessVertical != 0 {
 		set(stateVertical)

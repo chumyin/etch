@@ -74,22 +74,16 @@ func (b *Backend) initDataDevice() {
 	if b.dataDeviceMgr == 0 || b.seat == 0 || b.dataDevice != 0 {
 		return
 	}
-	wl := b.wl
-	b.dataDevice = wl.marshal(b.dataDeviceMgr, 1 /* get_data_device */, wl.ifaceDataDevice, wl.proxyGetVersion(b.dataDeviceMgr), 0,
-		0, uint64(b.seat),
-	)
-	wl.listen(b.dataDevice, b.clip.handleDataDeviceEvent)
+	b.dataDevice = b.wl.create(b.dataDeviceMgr, 1 /* get_data_device */, b.wl.ifaceDataDevice, uint64(b.seat))
+	b.wl.listen(b.dataDevice, b.clip.handleDataDeviceEvent)
 }
 
 func (b *Backend) initDataControl() {
 	if b.dataControlMgr == 0 || b.seat == 0 || b.dataControlDev != 0 {
 		return
 	}
-	wl := b.wl
-	b.dataControlDev = wl.marshal(b.dataControlMgr, 1 /* get_data_device */, wl.ifaceDataControlDevice, wl.proxyGetVersion(b.dataControlMgr), 0,
-		0, uint64(b.seat),
-	)
-	wl.listen(b.dataControlDev, b.clip.handleDataControlEvent)
+	b.dataControlDev = b.wl.create(b.dataControlMgr, 1 /* get_data_device */, b.wl.ifaceDataControlDevice, uint64(b.seat))
+	b.wl.listen(b.dataControlDev, b.clip.handleDataControlEvent)
 }
 
 func (c *wlClipboard) registerOffer(p uintptr, isControl bool) {
@@ -250,14 +244,20 @@ func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
 			case c.dndMIME != "":
 				if raw, ok := c.readOffer(c.dndOffer, c.dndMIME); ok {
 					if f, ok := formatForMIME(c.dndMIME); ok {
-						data := transfer.New(transfer.NewItem(transfer.Bytes(f, raw)))
+						reps := []transfer.Representation{transfer.Bytes(f, raw)}
+						fmts := []transfer.Format{f}
+						if f == transfer.URIList {
+							reps = append(reps, transfer.Bytes(transfer.FileList, raw))
+							fmts = append(fmts, transfer.FileList)
+						}
+						data := transfer.New(transfer.NewItem(reps...))
 						c.dndWindow.send(driver.SurfaceEvent{
 							Kind: driver.DataDrop,
 							X:    c.dndX,
 							Y:    c.dndY,
 							Drag: &driver.DataDragEvent{
 								Data:      data,
-								Formats:   []transfer.Format{f},
+								Formats:   fmts,
 								Operation: op,
 								Resolved:  true,
 							},
@@ -269,7 +269,7 @@ func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
 			// Wayland v3 forbids wl_data_offer.finish unless an action was negotiated
 			// and a MIME type was accepted (otherwise invalid_finish protocol error).
 			if accepted && wl.proxyGetVersion(c.dndOffer.proxy) >= 3 && c.dndOffer.action != 0 {
-				wl.marshal(c.dndOffer.proxy, 3 /* finish */, 0, wl.proxyGetVersion(c.dndOffer.proxy), 0)
+				wl.call(c.dndOffer.proxy, 3 /* finish */)
 			}
 		}
 		c.clearDnD()
@@ -375,9 +375,7 @@ func (c *wlClipboard) acceptDnDOffer() {
 		mimePtr = uintptr(unsafe.Pointer(&cs[0]))
 	}
 	ver := c.b.wl.proxyGetVersion(c.dndOffer.proxy)
-	c.b.wl.marshal(c.dndOffer.proxy, 0 /* accept */, 0, ver, 0,
-		uint64(c.dndSerial), uint64(mimePtr),
-	)
+	c.b.wl.call(c.dndOffer.proxy, 0 /* accept */, uint64(c.dndSerial), uint64(mimePtr))
 	runtime.KeepAlive(cs)
 	if ver >= 3 {
 		var actions, pref uint32
@@ -388,9 +386,7 @@ func (c *wlClipboard) acceptDnDOffer() {
 				pref = 2 // MOVE
 			}
 		}
-		c.b.wl.marshal(c.dndOffer.proxy, 4 /* set_actions */, 0, ver, 0,
-			uint64(actions), uint64(pref),
-		)
+		c.b.wl.call(c.dndOffer.proxy, 4 /* set_actions */, uint64(actions), uint64(pref))
 	}
 	c.b.wl.displayFlush(c.b.display)
 }
@@ -403,7 +399,7 @@ func parseURIList(s string) []string {
 			continue
 		}
 		u, err := url.Parse(line)
-		if err != nil || u.Scheme != "file" || u.Path == "" {
+		if err != nil || u.Scheme != "file" || u.Path == "" || (u.Host != "" && u.Host != "localhost") || strings.ContainsRune(u.Path, 0) {
 			continue
 		}
 		out = append(out, u.Path)
@@ -483,10 +479,16 @@ func (c *wlClipboard) ReadData(formats []transfer.Format) (transfer.Data, error)
 		want = c.Formats()
 	}
 	var reps []transfer.Representation
+	cache := map[string][]byte{}
 	for _, f := range want {
 		for _, m := range mimesForFormat(f) {
+			if raw, ok := cache[m]; ok {
+				reps = append(reps, transfer.Bytes(f, append([]byte(nil), raw...)))
+				break
+			}
 			if c.hasMIME(m) {
 				if raw, ok := c.readMIME(m); ok {
+					cache[m] = raw
 					reps = append(reps, transfer.Bytes(f, raw))
 					break
 				}
@@ -504,16 +506,14 @@ func (c *wlClipboard) ReadData(formats []transfer.Format) (transfer.Data, error)
 
 func collectTransferMIMEs(data transfer.Data) map[string][]byte {
 	mimes := map[string][]byte{}
-	for _, item := range data.Items() {
-		for _, f := range item.Formats() {
-			raw, err := item.Read(f)
-			if err != nil {
-				continue
-			}
-			for _, m := range mimesForFormat(f) {
-				if _, exists := mimes[m]; !exists {
-					mimes[m] = append([]byte(nil), raw...)
-				}
+	for _, f := range data.Formats() {
+		raw, err := data.Read(f)
+		if err != nil {
+			continue
+		}
+		for _, m := range mimesForFormat(f) {
+			if _, exists := mimes[m]; !exists {
+				mimes[m] = append([]byte(nil), raw...)
 			}
 		}
 	}
@@ -527,6 +527,17 @@ func writeAllFD(fd int, payload []byte) {
 			payload = payload[n:]
 		}
 		if err == unix.EINTR {
+			continue
+		}
+		if err == unix.EAGAIN {
+			pfd := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}
+			ready, perr := unix.Poll(pfd, 2000)
+			if perr == unix.EINTR {
+				continue
+			}
+			if perr != nil || ready <= 0 || pfd[0].Revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
+				break
+			}
 			continue
 		}
 		if err != nil || n == 0 {
@@ -564,9 +575,9 @@ func (c *wlClipboard) WriteData(data transfer.Data, concealed bool, released fun
 	wl := c.b.wl
 	var src uintptr
 	if useCtrl {
-		src = wl.marshal(c.b.dataControlMgr, 0 /* create_data_source */, wl.ifaceDataControlSource, wl.proxyGetVersion(c.b.dataControlMgr), 0, 0)
+		src = wl.marshal(c.b.dataControlMgr, 0 /* create_data_source */, wl.ifaceDataControlSource, 1, 0, 0)
 	} else {
-		src = wl.marshal(c.b.dataDeviceMgr, 0 /* create_data_source */, wl.ifaceDataSource, wl.proxyGetVersion(c.b.dataDeviceMgr), 0, 0)
+		src = wl.create(c.b.dataDeviceMgr, 0 /* create_data_source */, wl.ifaceDataSource)
 	}
 	if src == 0 {
 		return errWayland("create_data_source failed")
@@ -601,11 +612,9 @@ func (c *wlClipboard) WriteData(data transfer.Data, concealed bool, released fun
 	})
 
 	if useCtrl {
-		wl.marshal(c.b.dataControlDev, 0 /* set_selection */, 0, wl.proxyGetVersion(c.b.dataControlDev), 0, uint64(src))
+		wl.call(c.b.dataControlDev, 0 /* set_selection */, uint64(src))
 	} else {
-		wl.marshal(c.b.dataDevice, 1 /* set_selection */, 0, wl.proxyGetVersion(c.b.dataDevice), 0,
-			uint64(src), uint64(c.b.lastInputSerial),
-		)
+		wl.call(c.b.dataDevice, 1 /* set_selection */, uint64(src), uint64(c.b.lastInputSerial))
 	}
 	wl.displayFlush(c.b.display)
 	return nil
@@ -642,7 +651,7 @@ func (c *wlClipboard) startDrag(w *window, req driver.DragRequest) {
 	}
 
 	wl := c.b.wl
-	src := wl.marshal(c.b.dataDeviceMgr, 0 /* create_data_source */, wl.ifaceDataSource, wl.proxyGetVersion(c.b.dataDeviceMgr), 0, 0)
+	src := wl.create(c.b.dataDeviceMgr, 0 /* create_data_source */, wl.ifaceDataSource)
 	if src == 0 {
 		finishErr(errWayland("create_data_source failed"))
 		return
@@ -662,13 +671,13 @@ func (c *wlClipboard) startDrag(w *window, req driver.DragRequest) {
 		if actions == 0 {
 			actions = 1
 		}
-		wl.marshal(src, 2 /* set_actions */, 0, wl.proxyGetVersion(src), 0, uint64(actions))
+		wl.call(src, 2 /* set_actions */, uint64(actions))
 	}
 
 	var iconSurf uintptr
 	var iconShm *shmSwapchain
 	if len(req.Preview) > 0 && req.Width > 0 && req.Height > 0 && c.b.compositor != 0 && c.b.shm != 0 {
-		iconSurf = wl.marshal(c.b.compositor, 0 /* create_surface */, wl.ifaceSurface, wl.proxyGetVersion(c.b.compositor), 0, 0)
+		iconSurf = wl.create(c.b.compositor, 0 /* create_surface */, wl.ifaceSurface)
 		if iconSurf != 0 {
 			iconShm = newShmSwapchain()
 			iconShm.presentOffset(wl, c.b.shm, iconSurf, req.Preview, req.Width*4, req.Width, req.Height, -req.HotX, -req.HotY, false, nil)
@@ -714,7 +723,7 @@ func (c *wlClipboard) startDrag(w *window, req driver.DragRequest) {
 		}
 	})
 
-	wl.marshal(c.b.dataDevice, 0 /* start_drag */, 0, wl.proxyGetVersion(c.b.dataDevice), 0,
+	wl.call(c.b.dataDevice, 0, /* start_drag */
 		uint64(src),
 		uint64(w.surface),
 		uint64(iconSurf),
@@ -838,15 +847,18 @@ func (c *wlClipboard) WriteImage(png []byte) error {
 
 func (c *wlClipboard) Clear() {
 	c.releaseOwned()
+	if c.selection != nil {
+		delete(c.offers, c.selection.proxy)
+		destroyOffer(c.b.wl, c.selection)
+		c.selection = nil
+	}
 	if c.b.dataControlDev != 0 {
-		c.b.wl.marshal(c.b.dataControlDev, 0 /* set_selection */, 0, c.b.wl.proxyGetVersion(c.b.dataControlDev), 0, 0)
+		c.b.wl.call(c.b.dataControlDev, 0 /* set_selection */, 0)
 		c.b.wl.displayFlush(c.b.display)
 		return
 	}
 	if c.b.dataDevice != 0 {
-		c.b.wl.marshal(c.b.dataDevice, 1 /* set_selection */, 0, c.b.wl.proxyGetVersion(c.b.dataDevice), 0,
-			0, uint64(c.b.lastInputSerial),
-		)
+		c.b.wl.call(c.b.dataDevice, 1 /* set_selection */, 0, uint64(c.b.lastInputSerial))
 		c.b.wl.displayFlush(c.b.display)
 	}
 }

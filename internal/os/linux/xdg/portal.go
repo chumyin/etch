@@ -44,6 +44,7 @@ type Portal struct {
 	bus *Bus
 
 	mu                sync.Mutex
+	closed            bool
 	registered        bool
 	requestListening  bool
 	settingsListening bool
@@ -165,14 +166,25 @@ func (p *Portal) WatchSettings(fn func(ns, key string, val dbus.Variant)) {
 	})
 }
 
-// ColorScheme reads org.freedesktop.appearance color-scheme:
-// 1 = dark, 2 = light, 0 = no preference.
+// ColorScheme reads org.freedesktop.appearance color-scheme (falling back to
+// org.gnome.desktop.interface color-scheme): 1 = dark, 2 = light, 0 = no preference.
 func (p *Portal) ColorScheme() (uint32, bool) {
-	v, ok := p.ReadSetting(AppearanceSettingsNS, "color-scheme")
-	if !ok {
-		return 0, false
+	if v, ok := p.ReadSetting(AppearanceSettingsNS, "color-scheme"); ok {
+		if n, ok := toUint32(v); ok && n != 0 {
+			return n, true
+		}
 	}
-	return toUint32(v)
+	if v, ok := p.ReadSetting(GnomeInterfaceSettingsNS, "color-scheme"); ok {
+		if s, ok := toString(v); ok {
+			switch s {
+			case "prefer-dark":
+				return 1, true
+			case "prefer-light":
+				return 2, true
+			}
+		}
+	}
+	return 0, false
 }
 
 // ButtonLayout reads window decoration button layout (e.g. "appmenu:minimize,maximize,close")
@@ -478,17 +490,37 @@ func (p *Portal) CloseRequest(handle dbus.ObjectPath) {
 	}
 }
 
+func (p *Portal) closeSession(sess dbus.ObjectPath) {
+	if sess == "" {
+		return
+	}
+	if conn, err := p.bus.Session(); err == nil {
+		_ = conn.Object(PortalDest, sess).Call(PortalSessionIface+".Close", 0).Err
+	}
+}
+
 // Close cancels any open portal requests (invoking their response handlers as
 // canceled so awaiting callers unblock) and closes any active GlobalShortcuts
 // session.
 func (p *Portal) Close() {
 	p.mu.Lock()
+	p.closed = true
 	pending := p.requests
 	p.requests = map[dbus.ObjectPath]func(uint32, map[string]dbus.Variant){}
 	sess := p.shortcuts.session
 	p.shortcuts.session = ""
+	unsubAct := p.shortcuts.unsubAct
+	unsubChange := p.shortcuts.unsubChange
+	p.shortcuts.unsubAct = nil
+	p.shortcuts.unsubChange = nil
 	p.mu.Unlock()
 
+	if unsubAct != nil {
+		unsubAct()
+	}
+	if unsubChange != nil {
+		unsubChange()
+	}
 	conn, connErr := p.bus.Session()
 	for handle, done := range pending {
 		if connErr == nil {
@@ -498,9 +530,7 @@ func (p *Portal) Close() {
 			done(1 /* canceled */, nil)
 		}
 	}
-	if sess != "" && connErr == nil {
-		_ = conn.Object(PortalDest, sess).Call(PortalSessionIface+".Close", 0).Err
-	}
+	p.closeSession(sess)
 }
 
 // --- FileChooser Portal ---
@@ -588,7 +618,7 @@ func decodeFileURIs(results map[string]dbus.Variant) []string {
 	paths := make([]string, 0, len(uris))
 	for _, raw := range uris {
 		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "file" || u.Path == "" {
+		if err != nil || u.Scheme != "file" || u.Path == "" || (u.Host != "" && u.Host != "localhost") || strings.ContainsRune(u.Path, 0) {
 			continue
 		}
 		paths = append(paths, u.Path)
@@ -764,16 +794,20 @@ func (p *Portal) RegisterHotkey(id int, acc, description string) error {
 			return fmt.Errorf("etch: global shortcuts require a desktop with the GlobalShortcuts portal: %w", driver.ErrUnsupported)
 		}
 		s.available = true
-		s.unsubAct, _ = p.bus.subscribeSession(signalFilter{
+		unsubAct, _ := p.bus.subscribeSession(signalFilter{
 			Path:   PortalPath,
 			Iface:  GlobalShortcutsPortalIface,
 			Member: "Activated",
 		}, p.handleShortcutActivated)
-		s.unsubChange, _ = p.bus.subscribeSession(signalFilter{
+		unsubChange, _ := p.bus.subscribeSession(signalFilter{
 			Path:   PortalPath,
 			Iface:  GlobalShortcutsPortalIface,
 			Member: "ShortcutsChanged",
 		}, p.handleShortcutsChanged)
+		p.mu.Lock()
+		s.unsubAct = unsubAct
+		s.unsubChange = unsubChange
+		p.mu.Unlock()
 	}
 	if s.shortcuts == nil {
 		s.shortcuts = map[int]portalShortcut{}
@@ -840,12 +874,15 @@ func (p *Portal) syncShortcuts() error {
 		s.stale = true
 		return nil
 	}
-	if s.session != "" {
-		if conn, err := p.bus.Session(); err == nil {
-			_ = conn.Object(PortalDest, s.session).Call(PortalSessionIface+".Close", 0).Err
-		}
-		s.session = ""
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil
 	}
+	oldSess := s.session
+	s.session = ""
+	p.mu.Unlock()
+	p.closeSession(oldSess)
 	if len(s.shortcuts) == 0 {
 		return nil
 	}
@@ -855,23 +892,35 @@ func (p *Portal) syncShortcuts() error {
 	}
 	_, err := p.CallRequest(GlobalShortcutsPortalIface, "CreateSession", nil, options,
 		func(code uint32, results map[string]dbus.Variant) {
+			p.mu.Lock()
+			closed := p.closed
+			p.mu.Unlock()
+			if closed {
+				s.busy = false
+				return
+			}
 			sessStr, _ := toString(results["session_handle"])
 			session := dbus.ObjectPath(sessStr)
 			if code != 0 || session == "" {
 				s.busy = false
 				log.Printf("etch: global shortcuts: the desktop portal did not create a session (response %d)", code)
 				p.reportShortcuts(nil, false)
+				if s.stale {
+					if err := p.syncShortcuts(); err != nil {
+						log.Printf("etch: global shortcuts: %v", err)
+					}
+				}
 				return
 			}
 			s.stale = false
 			if len(s.shortcuts) == 0 {
 				s.busy = false
-				if conn, err := p.bus.Session(); err == nil {
-					_ = conn.Object(PortalDest, session).Call(PortalSessionIface+".Close", 0).Err
-				}
+				p.closeSession(session)
 				return
 			}
+			p.mu.Lock()
 			s.session = session
+			p.mu.Unlock()
 			if err := p.bindShortcuts(); err != nil {
 				s.busy = false
 				log.Printf("etch: global shortcuts: %v", err)
@@ -890,10 +939,19 @@ func (p *Portal) syncShortcuts() error {
 
 func (p *Portal) bindShortcuts() error {
 	s := &p.shortcuts
+	p.mu.Lock()
+	sess := s.session
+	p.mu.Unlock()
 	_, err := p.CallRequest(GlobalShortcutsPortalIface, "BindShortcuts",
-		[]any{s.session, p.shortcutSpecs(), ""}, nil,
+		[]any{sess, p.shortcutSpecs(), ""}, nil,
 		func(code uint32, results map[string]dbus.Variant) {
 			s.busy = false
+			p.mu.Lock()
+			closed := p.closed
+			p.mu.Unlock()
+			if closed {
+				return
+			}
 			if code != 0 {
 				log.Printf("etch: global shortcuts: the desktop did not bind them (response %d)", code)
 				p.reportShortcuts(nil, false)
@@ -955,7 +1013,10 @@ func (p *Portal) handleShortcutsChanged(sig *dbus.Signal) {
 		return
 	}
 	sess, _ := toString(sig.Body[0])
-	if dbus.ObjectPath(sess) != p.shortcuts.session {
+	p.mu.Lock()
+	cur := p.shortcuts.session
+	p.mu.Unlock()
+	if cur == "" || dbus.ObjectPath(sess) != cur {
 		return
 	}
 	p.reportShortcuts(extractShortcutTriggers(sig.Body[1]), true)
@@ -966,7 +1027,10 @@ func (p *Portal) handleShortcutActivated(sig *dbus.Signal) {
 		return
 	}
 	sess, _ := toString(sig.Body[0])
-	if dbus.ObjectPath(sess) != p.shortcuts.session {
+	p.mu.Lock()
+	cur := p.shortcuts.session
+	p.mu.Unlock()
+	if cur == "" || dbus.ObjectPath(sess) != cur {
 		return
 	}
 	name, _ := toString(sig.Body[1])

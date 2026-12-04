@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -239,25 +240,31 @@ func TestATSPIPathsRolesStatesAndDelta(t *testing.T) {
 		t.Fatalf("parse node = (%d,%d,%v,%v)", wid, nid, isRoot, ok)
 	}
 
-	if got := atspiRole(driver.RoleTextField, driver.AccessPassword); got != atspiRolePasswordText {
-		t.Fatalf("password role = %d, want %d", got, atspiRolePasswordText)
+	if got := atspiRole(driver.RoleTextField, driver.AccessPassword); got != 40 {
+		t.Fatalf("password role = %d, want 40 (ATSPI_ROLE_PASSWORD_TEXT)", got)
 	}
-	if got := atspiRole(driver.RoleButton, 0); got != atspiRolePushButton {
-		t.Fatalf("button role = %d, want %d", got, atspiRolePushButton)
+	if got := atspiRole(driver.RoleButton, 0); got != 43 {
+		t.Fatalf("button role = %d, want 43 (ATSPI_ROLE_BUTTON)", got)
 	}
-	btnBits := atspiStatesBitset(driver.RoleButton, driver.AccessFocusable|driver.AccessChecked, true, false)
-	if len(btnBits) != 2 || btnBits[0]&(1<<11) == 0 || btnBits[0]&(1<<4) == 0 {
-		t.Fatalf("unexpected button state bitset: %x", btnBits)
+	if got := atspiRole(driver.RoleHeading, 0); got != 83 {
+		t.Fatalf("heading role = %d, want 83 (ATSPI_ROLE_HEADING)", got)
 	}
-	if btnBits[0]&(1<<6) != 0 {
-		t.Fatalf("button unexpectedly marked editable: %x", btnBits)
+	// Verify AT-SPI2 state bit numbers match atspi-constants.h:
+	// focused=12, checked=4, editable=7, read_only=43, busy=3, checkable=41, has_popup=42.
+	btnBits := atspiStatesBitset(driver.RoleCheckBox, driver.AccessFocusable|driver.AccessChecked|driver.AccessBusy, true, false, driver.PopupMenu, driver.AutoCompleteNone)
+	if len(btnBits) != 2 || btnBits[0]&(1<<12) == 0 || btnBits[0]&(1<<4) == 0 || btnBits[0]&(1<<3) == 0 ||
+		btnBits[1]&(1<<(41-32)) == 0 || btnBits[1]&(1<<(42-32)) == 0 {
+		t.Fatalf("unexpected checkbox state bitset: %x", btnBits)
 	}
-	tfBits := atspiStatesBitset(driver.RoleTextField, driver.AccessFocusable, false, false)
-	if tfBits[0]&(1<<6) == 0 {
-		t.Fatalf("editable text field missing stateEditable: %x", tfBits)
+	if btnBits[0]&(1<<7) != 0 {
+		t.Fatalf("checkbox unexpectedly marked editable: %x", btnBits)
 	}
-	roBits := atspiStatesBitset(driver.RoleTextField, driver.AccessReadOnly, false, false)
-	if roBits[0]&(1<<6) != 0 || roBits[1]&(1<<(41-32)) == 0 {
+	tfBits := atspiStatesBitset(driver.RoleTextField, driver.AccessFocusable, false, false, driver.PopupNone, driver.AutoCompleteList)
+	if tfBits[0]&(1<<7) == 0 || tfBits[1]&(1<<(37-32)) == 0 {
+		t.Fatalf("editable text field missing editable/autocompletion: %x", tfBits)
+	}
+	roBits := atspiStatesBitset(driver.RoleTextField, driver.AccessReadOnly, false, false, driver.PopupNone, driver.AutoCompleteNone)
+	if roBits[0]&(1<<7) != 0 || roBits[1]&(1<<(43-32)) == 0 {
 		t.Fatalf("read-only text field state mismatch: %x", roBits)
 	}
 
@@ -267,6 +274,7 @@ func TestATSPIPathsRolesStatesAndDelta(t *testing.T) {
 		Focus: 10,
 		Nodes: []driver.AccessNode{
 			{ID: 10, Parent: -1, Role: driver.RoleButton, Label: "Submit"},
+			{ID: 30, ParentID: 9999, Role: driver.RoleHeading, Label: "Orphan", Level: 2},
 		},
 	})
 	a.ApplyDelta(1, "Demo", &driver.AccessDelta{
@@ -275,7 +283,7 @@ func TestATSPIPathsRolesStatesAndDelta(t *testing.T) {
 		},
 	})
 	w := a.windows[1]
-	if w == nil || len(w.childrenOf[0]) != 1 || len(w.childrenOf[10]) != 1 || w.childrenOf[10][0] != 20 {
+	if w == nil || len(w.childrenOf[0]) != 2 || len(w.childrenOf[10]) != 1 || w.childrenOf[10][0] != 20 {
 		t.Fatalf("unexpected AT-SPI tree children: %+v", w.childrenOf)
 	}
 }
@@ -427,6 +435,7 @@ func TestPortalFileOptionsAndURIs(t *testing.T) {
 		"uris": dbus.MakeVariant([]string{
 			"file:///tmp/hello%20world.txt",
 			"file:///tmp/100%2520.txt",
+			"file://evil.example/etc/passwd",
 			"https://example.com/ignored",
 			"file:///tmp/plain.md",
 		}),
@@ -607,5 +616,69 @@ func TestDesktopEntryIDIgnoresForeignPIDAndOpenPathMissingFails(t *testing.T) {
 	}
 	if err := OpenPath(nil, "/nonexistent/etch-test-file-12345", ""); err == nil {
 		t.Fatal("OpenPath on nonexistent path returned nil error")
+	}
+}
+
+func TestTrayUpdateItemIgnoresZeroIDRoot(t *testing.T) {
+	tr := &Tray{menuRev: 1}
+	tr.rebuildMenuLocked(&driver.Menu{
+		Items: []*driver.MenuItem{{ID: 1, Label: "Item", Enabled: true, Visible: true}},
+	})
+	tr.UpdateItem(&driver.MenuItem{ID: 0, Label: "ShouldNotTouchRoot", Enabled: false, Visible: false})
+	if _, hasLabel := tr.menuNodes[0].props["label"]; hasLabel {
+		t.Fatalf("UpdateItem(ID=0) corrupted root node props: %+v", tr.menuNodes[0].props)
+	}
+}
+
+func TestRouteParsingChecksFlagsAndLoopback(t *testing.T) {
+	downOrLocal := strings.Join([]string{
+		"Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT",
+		"eth0\t00000000\t0100A8C0\t0002\t0\t0\t100\t00000000\t0\t0\t0",
+		"lo\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0",
+		"eth0\t00000000\t0100A8C0\t0003\t0\t0\t100\t00FFFFFF\t0\t0\t0",
+	}, "\n")
+	if hasDefaultIPv4Route(strings.NewReader(downOrLocal)) {
+		t.Fatal("DOWN/loopback/non-default IPv4 route reported online")
+	}
+	upRoute := "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n" +
+		"wlan0\t00000000\t0100A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n"
+	if !hasDefaultIPv4Route(strings.NewReader(upRoute)) {
+		t.Fatal("valid UP default IPv4 route reported offline")
+	}
+
+	v6Down := "00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000064 00000000 00000000 00000002 eth0\n"
+	if hasDefaultIPv6Route(strings.NewReader(v6Down)) {
+		t.Fatal("DOWN IPv6 default route reported online")
+	}
+	v6Up := "00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000064 00000000 00000000 00000003 eth0\n"
+	if !hasDefaultIPv6Route(strings.NewReader(v6Up)) {
+		t.Fatal("valid UP IPv6 default route reported offline")
+	}
+}
+
+func TestMimeAppsMultiHandlerUnregisterAndCLocale(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := filepath.Join(tmp, "config")
+	t.Setenv("XDG_DATA_HOME", filepath.Join(tmp, "data"))
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	if err := os.MkdirAll(cfg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-seed CRLF mimeapps.list with multiple handlers on one line.
+	listPath := filepath.Join(cfg, "mimeapps.list")
+	if err := os.WriteFile(listPath, []byte("[Default Applications]\r\nx-scheme-handler/foo=dev.etch.multi.url-handler.desktop;other.desktop;\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := UnregisterURLScheme("foo", "dev.etch.multi", "Etch"); err != nil {
+		t.Fatalf("UnregisterURLScheme: %v", err)
+	}
+	if got := mimeDefault("x-scheme-handler/foo"); got != "other.desktop" {
+		t.Fatalf("mimeDefault after unregister = %q, want other.desktop", got)
+	}
+
+	t.Setenv("LC_ALL", "C")
+	t.Setenv("LANGUAGE", "zh_CN:en")
+	if got := preferredLangPrefixes(); len(got) != 0 {
+		t.Fatalf("preferredLangPrefixes under LC_ALL=C = %v, want empty", got)
 	}
 }

@@ -14,18 +14,20 @@ import (
 )
 
 type xkbLib struct {
-	contextNew       func(flags uint32) uintptr
-	contextUnref     func(ctx uintptr)
-	keymapNewFromStr func(ctx uintptr, str *byte, format, flags uint32) uintptr
-	keymapUnref      func(km uintptr)
-	keymapKeyRepeats func(km uintptr, key uint32) int32
-	stateNew         func(km uintptr) uintptr
-	stateUnref       func(st uintptr)
-	stateUpdateMask  func(st uintptr, dep, lat, lock, depL, latL, lockL uint32) uint32
-	stateGetOneSym   func(st uintptr, key uint32) uint32
-	stateGetUTF8     func(st uintptr, key uint32, buf *byte, size uintptr) int32
-	stateModActive   func(st uintptr, name *byte, typ uint32) int32
-	keysymToUTF32    func(sym uint32) uint32
+	contextNew        func(flags uint32) uintptr
+	contextUnref      func(ctx uintptr)
+	keymapNewFromStr  func(ctx uintptr, str *byte, format, flags uint32) uintptr
+	keymapUnref       func(km uintptr)
+	keymapKeyRepeats  func(km uintptr, key uint32) int32
+	keymapSymsByLevel func(km uintptr, key, layout, level uint32, symsOut *uintptr) int32
+	stateNew          func(km uintptr) uintptr
+	stateUnref        func(st uintptr)
+	stateUpdateMask   func(st uintptr, dep, lat, lock, depL, latL, lockL uint32) uint32
+	stateGetOneSym    func(st uintptr, key uint32) uint32
+	stateGetLayout    func(st uintptr, key uint32) uint32
+	stateGetUTF8      func(st uintptr, key uint32, buf *byte, size uintptr) int32
+	stateModActive    func(st uintptr, name *byte, typ uint32) int32
+	keysymToUTF32     func(sym uint32) uint32
 }
 
 var (
@@ -53,10 +55,12 @@ func loadXKB() (*xkbLib, error) {
 		purego.RegisterLibFunc(&x.keymapNewFromStr, h, "xkb_keymap_new_from_string")
 		purego.RegisterLibFunc(&x.keymapUnref, h, "xkb_keymap_unref")
 		purego.RegisterLibFunc(&x.keymapKeyRepeats, h, "xkb_keymap_key_repeats")
+		purego.RegisterLibFunc(&x.keymapSymsByLevel, h, "xkb_keymap_key_get_syms_by_level")
 		purego.RegisterLibFunc(&x.stateNew, h, "xkb_state_new")
 		purego.RegisterLibFunc(&x.stateUnref, h, "xkb_state_unref")
 		purego.RegisterLibFunc(&x.stateUpdateMask, h, "xkb_state_update_mask")
 		purego.RegisterLibFunc(&x.stateGetOneSym, h, "xkb_state_key_get_one_sym")
+		purego.RegisterLibFunc(&x.stateGetLayout, h, "xkb_state_key_get_layout")
 		purego.RegisterLibFunc(&x.stateGetUTF8, h, "xkb_state_key_get_utf8")
 		purego.RegisterLibFunc(&x.stateModActive, h, "xkb_state_mod_name_is_active")
 		purego.RegisterLibFunc(&x.keysymToUTF32, h, "xkb_keysym_to_utf32")
@@ -180,6 +184,19 @@ func (x *xkbState) translate(evdevKey uint32) (sym uint32, key driver.Key, text 
 	xkbCode := evdevKey + 8
 	sym = x.lib.stateGetOneSym(x.state, xkbCode)
 	key = keysymToKey(sym, x.lib.keysymToUTF32)
+	// Shifted symbol keys (e.g. Shift+1 -> '!', Shift+= -> '+', Shift+/ -> '?')
+	// produce a shifted keysym that KeyForRune does not recognize; fall back to
+	// the active layout's unshifted (level 0) keysym so shortcuts like Shift+/
+	// and Ctrl+Shift+= keep their layout Key while Text still carries the shifted char.
+	if key == driver.KeyUnknown && x.keymap != 0 && modifierKeysym(sym) == 0 {
+		if layout := x.lib.stateGetLayout(x.state, xkbCode); layout != ^uint32(0) {
+			var symsPtr uintptr
+			if n := x.lib.keymapSymsByLevel(x.keymap, xkbCode, layout, 0, &symsPtr); n > 0 && symsPtr != 0 {
+				baseSym := *(*uint32)(cptr(symsPtr))
+				key = keysymToKey(baseSym, x.lib.keysymToUTF32)
+			}
+		}
+	}
 	var buf [32]byte
 	n := x.lib.stateGetUTF8(x.state, xkbCode, &buf[0], uintptr(len(buf)))
 	if n > 0 && int(n) < len(buf) {

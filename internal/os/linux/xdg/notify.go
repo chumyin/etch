@@ -103,6 +103,9 @@ func (n *Notifications) Supported() bool {
 
 // Show displays or replaces a desktop notification.
 func (n *Notifications) Show(notif *driver.Notification) error {
+	if notif == nil {
+		return nil
+	}
 	conn, err := n.bus.Session()
 	if err != nil {
 		return fmt.Errorf("etch: notifications need a D-Bus session: %w", err)
@@ -116,10 +119,18 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 	if notif.Silent {
 		hints["suppress-sound"] = dbus.MakeVariant(true)
 	}
-	if len(notif.Image) > 0 {
-		if img, ok := encodeNotifyImage(notif.Image); ok {
+	rawImg := notif.Image
+	if len(rawImg) == 0 && notif.Sender != nil && len(notif.Sender.Avatar) > 0 {
+		rawImg = notif.Sender.Avatar
+	}
+	if len(rawImg) > 0 {
+		if img, ok := encodeNotifyImage(rawImg); ok {
 			hints["image-data"] = dbus.MakeVariant(img)
 		}
+	}
+	title := notif.Title
+	if title == "" && notif.Sender != nil {
+		title = notif.Sender.Name
 	}
 	body := notif.Body
 	if notif.Subtitle != "" {
@@ -144,7 +155,7 @@ func (n *Notifications) Show(notif *driver.Notification) error {
 		n.bus.AppName(),
 		replaceID,
 		"",
-		notif.Title,
+		title,
 		body,
 		actions,
 		hints,

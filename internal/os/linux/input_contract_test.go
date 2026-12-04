@@ -10,6 +10,8 @@ import (
 	"testing"
 	"unsafe"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/linux/xdg"
@@ -313,25 +315,35 @@ func TestIMECJKOffsetsCancelAndDeleteSurrounding(t *testing.T) {
 	}
 }
 
-// Regression test: large clipboard payloads (>64KB Linux pipe buffer) must not be truncated.
+// Regression test: large clipboard payloads (>64KB Linux pipe buffer) must not be
+// truncated on either blocking or O_NONBLOCK pipes.
 func TestWriteAllFDLargePayload(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = r.Close() }()
+	for _, nonblock := range []bool{false, true} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if nonblock {
+			if err := unix.SetNonblock(int(w.Fd()), true); err != nil {
+				_ = r.Close()
+				_ = w.Close()
+				t.Fatal(err)
+			}
+		}
 
-	want := bytes.Repeat([]byte("ETCH-CLIPBOARD-PAYLOAD-"), 12000) // ~276KB > 64KB pipe buffer
-	go func() {
-		writeAllFD(int(w.Fd()), want)
-		_ = w.Close()
-	}()
-	got, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("ReadAll: %v", err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("pipe read len=%d, want %d", len(got), len(want))
+		want := bytes.Repeat([]byte("ETCH-CLIPBOARD-PAYLOAD-"), 12000) // ~276KB > 64KB pipe buffer
+		go func() {
+			writeAllFD(int(w.Fd()), want)
+			_ = w.Close()
+		}()
+		got, err := io.ReadAll(r)
+		_ = r.Close()
+		if err != nil {
+			t.Fatalf("nonblock=%v ReadAll: %v", nonblock, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("nonblock=%v pipe read len=%d, want %d", nonblock, len(got), len(want))
+		}
 	}
 }
 
@@ -413,7 +425,7 @@ func TestTrayName(t *testing.T) {
 }
 
 func TestParseURIListNoDoubleUnescape(t *testing.T) {
-	got := parseURIList("# comment\r\nfile:///tmp/hello%20world.txt\r\nfile:///tmp/100%2520.txt\nhttps://example.com/x\n")
+	got := parseURIList("# comment\r\nfile:///tmp/hello%20world.txt\r\nfile:///tmp/100%2520.txt\nfile://remote.host/etc/passwd\nhttps://example.com/x\n")
 	want := []string{"/tmp/hello world.txt", "/tmp/100%20.txt"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseURIList = %q, want %q", got, want)
@@ -651,5 +663,118 @@ func TestTextInputClientTypingAndIME(t *testing.T) {
 	b.handleTextInputEvent(5 /* done */, []uint64{2})
 	if client.unmarked != 1 || len(client.replaced) != 2 || client.replaced[1] != "世界" || client.replaceRng[1] == nil {
 		t.Fatalf("after commit: unmarked=%d replaced=%v rng=%+v", client.unmarked, client.replaced, client.replaceRng)
+	}
+}
+
+func TestRotatedDisplayAndCollectMultiItemMIMEs(t *testing.T) {
+	b := New().(*Backend)
+	b.outputs[1] = &wlOutputInfo{
+		nameID:    1,
+		connector: "eDP-1",
+		label:     "Built-in",
+		width:     1920,
+		height:    1080,
+		transform: 1, // 90 deg rotation
+		logX:      0,
+		logY:      0,
+		logW:      720,
+		logH:      1280,
+		hasLog:    true,
+		scale:     2,
+	}
+	disps := b.Screen().Displays()
+	if len(disps) != 1 {
+		t.Fatalf("Displays len = %d", len(disps))
+	}
+	d := disps[0]
+	if d.Rotation != 90 || !d.Internal || d.ScaleFactor != 1.5 {
+		t.Fatalf("rotated display = %+v, want Rotation=90 Internal=true ScaleFactor=1.5", d)
+	}
+
+	// Multi-item FileData must keep all paths joined with CRLF, not just the first item.
+	fd, err := transfer.FileData("/tmp/first.txt", "/tmp/second.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mimes := collectTransferMIMEs(fd)
+	gotURIs := parseURIList(string(mimes["text/uri-list"]))
+	wantURIs := []string{"/tmp/first.txt", "/tmp/second.txt"}
+	if !reflect.DeepEqual(gotURIs, wantURIs) {
+		t.Fatalf("collectTransferMIMEs(FilesData) URIs = %q, want %q", gotURIs, wantURIs)
+	}
+}
+
+func TestAxisStopWithoutSourceTouchRemoveAndFrameTimerIsolation(t *testing.T) {
+	b, w, sink := newKeyTestFixture()
+	// Start precise scroll, then deliver standalone axis_stop with hasSource=false.
+	b.axisFrame = pointerAxisFrame{hasAxis: true, dy: 8, hasSource: true, source: wlPointerAxisSourceFinger}
+	b.flushAxisFrame()
+	b.axisFrame = pointerAxisFrame{stopped: true}
+	b.flushAxisFrame()
+	if len(sink.got) != 2 || !sink.got[1].Precise || sink.got[1].ScrollPhase != driver.ScrollPhaseEnded {
+		t.Fatalf("standalone axis_stop events = %+v", sink.got)
+	}
+
+	// Touch points belonging to a closed window must be purged.
+	var tp touchPoints
+	tp.begin(0, w, 10, 10)
+	other := &window{}
+	tp.begin(1, other, 20, 20)
+	tp.removeWindow(w)
+	if len(tp.down) != 1 || tp.down[0].win != other {
+		t.Fatalf("touchPoints after removeWindow = %+v", tp.down)
+	}
+
+	// onFrameTimerTick must not clobber a window waiting on paced wl_surface.frame.
+	pacedSink := &keySink{}
+	pacedWin := &window{b: b, h: pacedSink, surface: 0x2222, frameRequested: true, frameImmediate: false}
+	immSink := &keySink{}
+	immWin := &window{b: b, h: immSink, surface: 0x3333, frameRequested: true, frameImmediate: true}
+	b.windows[pacedWin.surface] = pacedWin
+	b.windows[immWin.surface] = immWin
+	b.onFrameTimerTick()
+	if len(pacedSink.got) != 0 {
+		t.Fatalf("paced window received timer frame: %+v", pacedSink.got)
+	}
+	if len(immSink.got) != 1 || immSink.got[0].Kind != driver.SurfaceFrame {
+		t.Fatalf("immediate window events = %+v, want 1 SurfaceFrame", immSink.got)
+	}
+
+	// Multiline message box wrapping splits newlines and wraps long text.
+	lines := wrapTextLines(chromeFace(), "First line\nSecond line with several words that should wrap cleanly", 160)
+	if len(lines) < 3 || lines[0] != "First line" {
+		t.Fatalf("wrapTextLines = %q", lines)
+	}
+
+	// Window buttons respect Closable/Maximizable/Resizable/Minimizable flags.
+	ov := &windowButtonsOverlay{
+		w:       &window{minimizable: true, maximizable: true, resizable: false, closable: false},
+		buttons: []string{"minimize", "maximize", "close"},
+	}
+	if !ov.buttonEnabled("minimize") || ov.buttonEnabled("maximize") || ov.buttonEnabled("close") {
+		t.Fatalf("buttonEnabled mismatch: min=%v max=%v close=%v",
+			ov.buttonEnabled("minimize"), ov.buttonEnabled("maximize"), ov.buttonEnabled("close"))
+	}
+}
+
+func TestXKBShiftedSymbolKeyFallback(t *testing.T) {
+	if os.Getenv("WAYLAND_DISPLAY") == "" {
+		t.Skip("WAYLAND_DISPLAY not set")
+	}
+	b := New().(*Backend)
+	if err := b.Init(noopAppHandler{}, driver.AppOptions{Name: "EtchXKBShift"}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer b.cleanup()
+	if b.xkb == nil || b.xkb.state == 0 {
+		t.Skip("no XKB keymap received from compositor")
+	}
+	// Simulate Shift held (depressed bit 0 = Shift in standard XKB keymaps).
+	b.xkb.updateModifiers(1, 0, 0, 0)
+	defer b.xkb.updateModifiers(0, 0, 0, 0)
+	// Evdev keycode 2 = '1' / '!' on US layout.
+	_, key, text := b.xkb.translate(2)
+	if key == driver.KeyUnknown {
+		t.Fatalf("Shift+1 translated to KeyUnknown (text=%q)", text)
 	}
 }

@@ -181,6 +181,14 @@ func (l *eventLoop) armRepeat(delay, interval time.Duration) {
 	if l == nil || l.repeatfd < 0 {
 		return
 	}
+	// timerfd_settime treats a zero Value as disarming the timer; clamp both
+	// delay and interval so rate > 0 with delay <= 0 still fires.
+	if delay < time.Millisecond {
+		delay = time.Millisecond
+	}
+	if interval < time.Millisecond {
+		interval = time.Millisecond
+	}
 	spec := unix.ItimerSpec{
 		Value:    unix.NsecToTimespec(delay.Nanoseconds()),
 		Interval: unix.NsecToTimespec(interval.Nanoseconds()),

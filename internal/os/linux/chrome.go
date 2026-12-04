@@ -324,6 +324,32 @@ func (c *bgraCanvas) drawText(face font.Face, x, baselineY int, s string, col co
 	d.DrawString(s)
 }
 
+func wrapTextLines(face font.Face, text string, maxWidth int) []string {
+	if text == "" {
+		return nil
+	}
+	var lines []string
+	for _, para := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		words := strings.Fields(para)
+		if len(words) == 0 {
+			lines = append(lines, "")
+			continue
+		}
+		cur := words[0]
+		for _, w := range words[1:] {
+			cand := cur + " " + w
+			if maxWidth > 0 && measureText(face, cand) > maxWidth {
+				lines = append(lines, cur)
+				cur = w
+			} else {
+				cur = cand
+			}
+		}
+		lines = append(lines, cur)
+	}
+	return lines
+}
+
 // --- Context PopupMenu (xdg_popup + wl_shm) ---
 
 type popupMenuRow struct {
@@ -411,18 +437,16 @@ func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Po
 	}
 
 	wl := b.wl
-	pm.surface = wl.marshal(b.compositor, 0 /* create_surface */, wl.ifaceSurface, wl.proxyGetVersion(b.compositor), 0, 0)
+	pm.surface = wl.create(b.compositor, 0 /* create_surface */, wl.ifaceSurface)
 	if pm.surface == 0 {
 		return
 	}
 	b.chromeSurfaces[pm.surface] = pm
 
-	pm.xdgSurf = wl.marshal(b.xdgWmBase, 2 /* get_xdg_surface */, wl.ifaceXdgSurface, wl.proxyGetVersion(b.xdgWmBase), 0,
-		0, uint64(pm.surface),
-	)
+	pm.xdgSurf = wl.create(b.xdgWmBase, 2 /* get_xdg_surface */, wl.ifaceXdgSurface, uint64(pm.surface))
 	wl.listen(pm.xdgSurf, func(op uint32, a []uint64) {
 		if op == 0 && len(a) > 0 {
-			wl.marshal(pm.xdgSurf, 4 /* ack_configure */, 0, wl.proxyGetVersion(pm.xdgSurf), 0, a[0])
+			wl.call(pm.xdgSurf, 4 /* ack_configure */, a[0])
 			pm.configured = true
 			pm.render()
 		}
@@ -436,12 +460,10 @@ func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Po
 		Anchor: driver.Rect{X: ax, Y: ay, Width: 1, Height: 1},
 		Align:  align,
 	}, pm.width, pm.height)
-	pm.xdgPop = wl.marshal(pm.xdgSurf, 2 /* get_popup */, wl.ifaceXdgPopup, wl.proxyGetVersion(pm.xdgSurf), 0,
-		0, uint64(parent.xdgSurface), uint64(posObj),
-	)
+	pm.xdgPop = wl.create(pm.xdgSurf, 2 /* get_popup */, wl.ifaceXdgPopup, uint64(parent.xdgSurface), uint64(posObj))
 	wl.marshalDestroy(posObj, 0)
 	if b.seat != 0 && b.lastInputSerial != 0 {
-		wl.marshal(pm.xdgPop, 1 /* grab */, 0, wl.proxyGetVersion(pm.xdgPop), 0, uint64(b.seat), uint64(b.lastInputSerial))
+		wl.call(pm.xdgPop, 1 /* grab */, uint64(b.seat), uint64(b.lastInputSerial))
 	}
 	wl.listen(pm.xdgPop, func(op uint32, _ []uint64) {
 		if op == 1 { // popup_done
@@ -450,11 +472,16 @@ func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Po
 	})
 
 	parent.held.LiftAll(b.mods, parent.send)
-	wl.marshal(pm.surface, 6 /* commit */, 0, wl.proxyGetVersion(pm.surface), 0)
+	wl.commit(pm.surface)
 	wl.displayFlush(b.display)
 
+	prevPopup := b.activePopup
+	b.activePopup = pm
 	b.runChromeLoop(&pm.done)
-	b.destroyChrome(pm.surface, pm, pm.shm, pm.xdgPop, pm.xdgSurf)
+	if b.activePopup == pm {
+		b.activePopup = prevPopup
+	}
+	pm.destroy()
 
 	if pm.chosenID != 0 {
 		if !parent.closed && parent.h != nil {
@@ -463,6 +490,22 @@ func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Po
 			b.h.MenuItemClicked(pm.chosenID)
 		}
 	}
+}
+
+func (pm *popupMenu) destroy() {
+	if pm.surface == 0 {
+		return
+	}
+	pm.b.destroyChrome(pm.surface, pm, pm.shm, pm.xdgPop, pm.xdgSurf)
+	pm.xdgPop = 0
+	pm.xdgSurf = 0
+	pm.surface = 0
+}
+
+func (pm *popupMenu) abort() {
+	pm.done = true
+	pm.chosenID = 0
+	pm.destroy()
 }
 
 func (pm *popupMenu) render() {
@@ -589,16 +632,18 @@ type messageBox struct {
 	decoration uintptr
 	shm        *shmSwapchain
 
-	width      int
-	height     int
-	buttons    []msgBoxButton
-	hoverBtn   int
-	checkRect  image.Rectangle
-	checked    bool
-	configured bool
-	done       bool
-	response   int
-	dark       bool
+	width       int
+	height      int
+	msgLines    []string
+	detailLines []string
+	buttons     []msgBoxButton
+	hoverBtn    int
+	checkRect   image.Rectangle
+	checked     bool
+	configured  bool
+	done        bool
+	response    int
+	dark        bool
 }
 
 func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOptions, cb func(driver.MessageBoxResult, error)) {
@@ -626,13 +671,6 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		response: opts.CancelID,
 		dark:     theme{b}.IsDark(),
 	}
-	if opts.Detail != "" {
-		mb.height += 32
-	}
-	if opts.CheckboxLabel != "" {
-		mb.height += 32
-	}
-
 	face := chromeFace()
 
 	// Ensure dialog is wide enough to hold all buttons without overflowing left.
@@ -646,6 +684,23 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		}
 	}
 	mb.width = max(mb.width, totalBtnW)
+
+	msg := opts.Message
+	if msg == "" {
+		msg = opts.Title
+	}
+	textMaxW := mb.width - 48
+	mb.msgLines = wrapTextLines(face, msg, textMaxW)
+	mb.detailLines = wrapTextLines(face, opts.Detail, textMaxW)
+	const lineH = 20
+	contentH := 28 + max(len(mb.msgLines), 1)*lineH
+	if len(mb.detailLines) > 0 {
+		contentH += 10 + len(mb.detailLines)*lineH
+	}
+	if opts.CheckboxLabel != "" {
+		contentH += 36
+	}
+	mb.height = max(140, contentH+68)
 
 	// Layout buttons right-aligned along bottom bar.
 	bx := mb.width - 20
@@ -670,36 +725,36 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 	}
 
 	wl := b.wl
-	mb.surface = wl.marshal(b.compositor, 0, wl.ifaceSurface, wl.proxyGetVersion(b.compositor), 0, 0)
+	mb.surface = wl.create(b.compositor, 0 /* create_surface */, wl.ifaceSurface)
 	if mb.surface == 0 {
 		cb(driver.MessageBoxResult{Response: opts.CancelID, CheckboxChecked: opts.CheckboxChecked}, errWayland("message box surface failed"))
 		return
 	}
 	b.chromeSurfaces[mb.surface] = mb
 
-	mb.xdgSurf = wl.marshal(b.xdgWmBase, 2, wl.ifaceXdgSurface, wl.proxyGetVersion(b.xdgWmBase), 0, 0, uint64(mb.surface))
+	mb.xdgSurf = wl.create(b.xdgWmBase, 2 /* get_xdg_surface */, wl.ifaceXdgSurface, uint64(mb.surface))
 	wl.listen(mb.xdgSurf, func(op uint32, a []uint64) {
 		if op == 0 && len(a) > 0 {
-			wl.marshal(mb.xdgSurf, 4, 0, wl.proxyGetVersion(mb.xdgSurf), 0, a[0])
+			wl.call(mb.xdgSurf, 4 /* ack_configure */, a[0])
 			mb.configured = true
 			mb.render()
 		}
 	})
 
-	mb.xdgTop = wl.marshal(mb.xdgSurf, 1, wl.ifaceXdgToplevel, wl.proxyGetVersion(mb.xdgSurf), 0, 0)
+	mb.xdgTop = wl.create(mb.xdgSurf, 1 /* get_toplevel */, wl.ifaceXdgToplevel)
 	title := opts.Title
 	if title == "" {
 		title = b.appName
 	}
 	wl.marshalStr(mb.xdgTop, 2 /* set_title */, title)
-	wl.marshal(mb.xdgTop, 8 /* set_min_size */, 0, wl.proxyGetVersion(mb.xdgTop), 0, int32Arg(int32(mb.width)), int32Arg(int32(mb.height)))
-	wl.marshal(mb.xdgTop, 7 /* set_max_size */, 0, wl.proxyGetVersion(mb.xdgTop), 0, int32Arg(int32(mb.width)), int32Arg(int32(mb.height)))
+	wl.call(mb.xdgTop, 8 /* set_min_size */, int32Arg(int32(mb.width)), int32Arg(int32(mb.height)))
+	wl.call(mb.xdgTop, 7 /* set_max_size */, int32Arg(int32(mb.width)), int32Arg(int32(mb.height)))
 	if pw, ok := parent.(*window); ok && pw != nil && pw.xdgToplevel != 0 {
-		wl.marshal(mb.xdgTop, 1 /* set_parent */, 0, wl.proxyGetVersion(mb.xdgTop), 0, uint64(pw.xdgToplevel))
+		wl.call(mb.xdgTop, 1 /* set_parent */, uint64(pw.xdgToplevel))
 	}
 	if b.decorationMgr != 0 {
-		mb.decoration = wl.marshal(b.decorationMgr, 1, wl.ifaceXdgToplevelDecoration, 1, 0, 0, uint64(mb.xdgTop))
-		wl.marshal(mb.decoration, 1, 0, 1, 0, xdgDecorationServerSide)
+		mb.decoration = wl.create(b.decorationMgr, 1 /* get_toplevel_decoration */, wl.ifaceXdgToplevelDecoration, uint64(mb.xdgTop))
+		wl.call(mb.decoration, 1 /* set_mode */, xdgDecorationServerSide)
 	}
 	wl.listen(mb.xdgTop, func(op uint32, _ []uint64) {
 		if op == 1 { // close
@@ -708,7 +763,7 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		}
 	})
 
-	wl.marshal(mb.surface, 6 /* commit */, 0, wl.proxyGetVersion(mb.surface), 0)
+	wl.commit(mb.surface)
 	wl.displayFlush(b.display)
 
 	b.runChromeLoop(&mb.done)
@@ -729,13 +784,18 @@ func (mb *messageBox) render() {
 	c := newBGRACanvas(mb.width, mb.height)
 	c.fillRect(0, 0, mb.width, mb.height, pal.bg)
 
-	msg := mb.opts.Message
-	if msg == "" {
-		msg = mb.opts.Title
+	const lineH = 20
+	y := 40
+	for _, line := range mb.msgLines {
+		c.drawText(face, 24, y, line, pal.text)
+		y += lineH
 	}
-	c.drawText(face, 24, 42, msg, pal.text)
-	if mb.opts.Detail != "" {
-		c.drawText(face, 24, 72, mb.opts.Detail, pal.muted)
+	if len(mb.detailLines) > 0 {
+		y += 8
+		for _, line := range mb.detailLines {
+			c.drawText(face, 24, y, line, pal.muted)
+			y += lineH
+		}
 	}
 	if mb.opts.CheckboxLabel != "" {
 		bx, by := mb.checkRect.Min.X, mb.checkRect.Min.Y+3
@@ -861,6 +921,18 @@ type windowButtonsOverlay struct {
 	themeSource string
 }
 
+func resolveWindowButtons(b *Backend) (buttons []string, leading bool) {
+	lead, trail := b.WindowButtons()
+	switch {
+	case len(trail) > 0:
+		return trail, false
+	case len(lead) > 0:
+		return lead, true
+	default:
+		return nil, false
+	}
+}
+
 func (w *window) initTitleBarControls() {
 	if w.opts == nil || w.opts.HideWindowButtons || w.opts.Frameless || w.opts.Flyout != nil || w.opts.Panel {
 		return
@@ -871,15 +943,8 @@ func (w *window) initTitleBarControls() {
 	if isTilingDesktop() || w.b.subcompositor == 0 || w.b.shm == 0 {
 		return
 	}
-	lead, trail := w.b.WindowButtons()
-	var btns []string
-	var isLeading bool
-	switch {
-	case len(trail) > 0:
-		btns, isLeading = trail, false
-	case len(lead) > 0:
-		btns, isLeading = lead, true
-	default:
+	btns, isLeading := resolveWindowButtons(w.b)
+	if len(btns) == 0 {
 		return
 	}
 
@@ -891,18 +956,16 @@ func (w *window) initTitleBarControls() {
 	bw := len(btns)*btnStep + 12
 
 	wl := w.b.wl
-	surf := wl.marshal(w.b.compositor, 0, wl.ifaceSurface, wl.proxyGetVersion(w.b.compositor), 0, 0)
+	surf := wl.create(w.b.compositor, 0 /* create_surface */, wl.ifaceSurface)
 	if surf == 0 {
 		return
 	}
-	sub := wl.marshal(w.b.subcompositor, 1 /* get_subsurface */, wl.ifaceSubsurface, 1, 0,
-		0, uint64(surf), uint64(w.surface),
-	)
+	sub := wl.create(w.b.subcompositor, 1 /* get_subsurface */, wl.ifaceSubsurface, uint64(surf), uint64(w.surface))
 	if sub == 0 {
 		wl.marshalDestroy(surf, 0)
 		return
 	}
-	wl.marshal(sub, 5 /* set_desync */, 0, 1, 0)
+	wl.call(sub, 5 /* set_desync */)
 
 	ov := &windowButtonsOverlay{
 		w:          w,
@@ -929,7 +992,7 @@ func (ov *windowButtonsOverlay) reposition() {
 	if !ov.leading {
 		x = max(ov.w.width-ov.width, 0)
 	}
-	ov.w.b.wl.marshal(ov.subsurface, 1 /* set_position */, 0, 1, 0, int32Arg(int32(x)), 0)
+	ov.w.b.wl.call(ov.subsurface, 1 /* set_position */, int32Arg(int32(x)), 0)
 }
 
 func (ov *windowButtonsOverlay) setVisible(visible bool) {
@@ -940,15 +1003,44 @@ func (ov *windowButtonsOverlay) setVisible(visible bool) {
 		ov.render()
 		return
 	}
-	wl := ov.w.b.wl
-	ver := wl.proxyGetVersion(ov.surface)
-	wl.marshal(ov.surface, 1 /* WL_SURFACE_ATTACH */, 0, ver, 0, 0, 0, 0)
-	wl.marshal(ov.surface, 6 /* WL_SURFACE_COMMIT */, 0, ver, 0)
-	wl.displayFlush(ov.w.b.display)
+	ov.w.b.wl.unmap(ov.w.b.display, ov.surface)
+}
+
+func (ov *windowButtonsOverlay) reloadLayout() {
+	if ov == nil || ov.w == nil {
+		return
+	}
+	ov.buttons, ov.leading = resolveWindowButtons(ov.w.b)
+	if len(ov.buttons) == 0 {
+		ov.width = 0
+		ov.hoverIdx = -1
+		ov.setVisible(false)
+		return
+	}
+	ov.width = len(ov.buttons)*30 + 12
+	ov.hoverIdx = -1
+	ov.reposition()
+	ov.render()
+}
+
+func (ov *windowButtonsOverlay) buttonEnabled(kind string) bool {
+	if ov == nil || ov.w == nil {
+		return false
+	}
+	switch kind {
+	case "minimize":
+		return ov.w.minimizable
+	case "maximize":
+		return ov.w.maximizable && ov.w.resizable
+	case "close":
+		return ov.w.closable
+	default:
+		return false
+	}
 }
 
 func (ov *windowButtonsOverlay) render() {
-	if ov == nil || ov.surface == 0 || ov.w.fullscreen {
+	if ov == nil || ov.surface == 0 || ov.w.fullscreen || len(ov.buttons) == 0 {
 		return
 	}
 	dark := theme{ov.w.b}.IsDark()
@@ -963,7 +1055,8 @@ func (ov *windowButtonsOverlay) render() {
 	cy := float64(ov.height) / 2.0
 	for i, kind := range ov.buttons {
 		cx := float64(6 + i*30 + 15)
-		if i == ov.hoverIdx {
+		enabled := ov.buttonEnabled(kind)
+		if enabled && i == ov.hoverIdx {
 			bg := pal.hover
 			if kind == "close" {
 				bg = pal.destructive
@@ -971,7 +1064,9 @@ func (ov *windowButtonsOverlay) render() {
 			c.drawCircle(cx, cy, 11, bg)
 		}
 		ic := pal.text
-		if i == ov.hoverIdx && kind == "close" {
+		if !enabled {
+			ic = pal.muted
+		} else if i == ov.hoverIdx && kind == "close" {
 			ic = pal.accentText
 		}
 		ix, iy := int(cx), int(cy)
@@ -1011,6 +1106,9 @@ func (ov *windowButtonsOverlay) buttonAt(x float64) int {
 
 func (ov *windowButtonsOverlay) onPointerMove(x, _ float64) {
 	idx := ov.buttonAt(x)
+	if idx >= 0 && !ov.buttonEnabled(ov.buttons[idx]) {
+		idx = -1
+	}
 	if idx != ov.hoverIdx {
 		ov.hoverIdx = idx
 		ov.render()
@@ -1029,7 +1127,7 @@ func (ov *windowButtonsOverlay) onPointerButton(btn int, pressed bool, x, _ floa
 		return
 	}
 	idx := ov.buttonAt(x)
-	if idx < 0 {
+	if idx < 0 || !ov.buttonEnabled(ov.buttons[idx]) {
 		return
 	}
 	switch ov.buttons[idx] {

@@ -711,6 +711,42 @@ func (w *wlLib) marshal(proxy uintptr, opcode uint32, iface uintptr, version, fl
 	return w.proxyMarshalArrayFlags(proxy, opcode, iface, version, flags, ap)
 }
 
+// call sends a void Wayland request using proxy's negotiated version.
+func (w *wlLib) call(proxy uintptr, opcode uint32, args ...uint64) {
+	w.marshal(proxy, opcode, 0, w.proxyGetVersion(proxy), 0, args...)
+}
+
+// create sends a constructor Wayland request whose first argument is new_id,
+// inheriting proxy's negotiated version.
+func (w *wlLib) create(proxy uintptr, opcode uint32, iface uintptr, args ...uint64) uintptr {
+	var buf [12]uint64
+	copy(buf[1:], args)
+	return w.proxyMarshalArrayFlags(proxy, opcode, iface, w.proxyGetVersion(proxy), 0, unsafe.Pointer(&buf[0]))
+}
+
+func (w *wlLib) commit(surface uintptr) {
+	w.call(surface, 6 /* WL_SURFACE_COMMIT */)
+}
+
+func (w *wlLib) unmap(display, surface uintptr) {
+	w.call(surface, 1 /* WL_SURFACE_ATTACH */, 0, 0, 0)
+	w.commit(surface)
+	w.displayFlush(display)
+}
+
+// releaseV3 destroys a Wayland proxy that gained a `release` request in v3
+// (wl_pointer, wl_keyboard, wl_touch, wl_output).
+func (w *wlLib) releaseV3(proxy uintptr, releaseOp uint32) {
+	if proxy == 0 {
+		return
+	}
+	if w.proxyGetVersion(proxy) >= 3 {
+		w.marshalDestroy(proxy, releaseOp)
+	} else {
+		w.destroyProxy(proxy)
+	}
+}
+
 func (w *wlLib) marshalDestroy(proxy uintptr, opcode uint32) {
 	if proxy == 0 {
 		return

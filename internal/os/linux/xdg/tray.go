@@ -435,7 +435,7 @@ func (t *Tray) PopUpMenu(m *driver.Menu) {
 // emits ItemsPropertiesUpdated so panels refresh live without rebuilding the
 // entire menu.
 func (t *Tray) UpdateItem(item *driver.MenuItem) {
-	if item == nil {
+	if item == nil || item.ID == 0 {
 		return
 	}
 	t.mu.Lock()
@@ -450,7 +450,7 @@ func (t *Tray) UpdateItem(item *driver.MenuItem) {
 	var updated []dbusMenuGroupProp
 	var removed []removedProp
 	for _, node := range t.menuNodes {
-		if node.itemID != item.ID {
+		if node.dbusID == 0 || node.itemID != item.ID {
 			continue
 		}
 		var rem []string
@@ -498,8 +498,21 @@ func (t *Tray) UpdateItem(item *driver.MenuItem) {
 
 func (t *Tray) SetActivatable(on bool) {
 	t.mu.Lock()
+	if t.destroyed || t.activatable == on {
+		t.mu.Unlock()
+		return
+	}
 	t.activatable = on
+	conn := t.conn
 	t.mu.Unlock()
+
+	if conn != nil {
+		_ = conn.Emit(sniObjectPath, "org.freedesktop.DBus.Properties.PropertiesChanged",
+			sniIface,
+			map[string]dbus.Variant{"ItemIsMenu": dbus.MakeVariant(!on)},
+			[]string{},
+		)
+	}
 }
 
 func (*Tray) Bounds() driver.Rect { return driver.Rect{} }
