@@ -223,7 +223,10 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 			}
 		}
 		for _, w := range b.windows {
-			if w.controls != nil && !w.closed {
+			if w.closed {
+				continue
+			}
+			if w.controls != nil {
 				if ns == xdg.GnomeWMSettingsNS && key == "button-layout" {
 					w.controls.reloadLayout()
 					if w.h != nil {
@@ -231,6 +234,13 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 					}
 				} else {
 					w.controls.render()
+				}
+			}
+			if w.csdBar != nil {
+				if ns == xdg.GnomeWMSettingsNS && key == "button-layout" {
+					w.csdBar.reloadLayout()
+				} else {
+					w.csdBar.render()
 				}
 			}
 		}
@@ -988,6 +998,7 @@ func (t theme) SetSource(source string) {
 	for _, w := range t.b.windows {
 		if !w.closed {
 			w.controls.render()
+			w.csdBar.render()
 		}
 	}
 	if t.b.h != nil {

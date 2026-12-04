@@ -381,6 +381,13 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 			cs.onPointerButton(btn, pressed, b.pointerX, b.pointerY)
 			return
 		}
+		if b.activePopup != nil {
+			if pressed {
+				b.activePopup.rootMenu().done = true
+				b.swallowedButtons |= mask
+			}
+			return
+		}
 		w := b.pointerFocus
 		if w == nil || w.h == nil || w.closed {
 			return

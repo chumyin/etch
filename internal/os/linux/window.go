@@ -92,14 +92,17 @@ type window struct {
 	hasLayerPos    bool
 	isOverlay      bool
 
-	pendingW     int
-	pendingH     int
-	pendingMax   bool
-	pendingFS    bool
-	pendingAct   bool
-	pendingTiled bool
-	pendingSusp  bool
-	pendingConf  bool
+	pendingW      int
+	pendingH      int
+	pendingMax    bool
+	pendingFS     bool
+	pendingAct    bool
+	pendingTiled  bool
+	pendingSusp   bool
+	pendingConf   bool
+	csdMode       bool
+	pendingCSD    bool
+	hasPendingCSD bool
 
 	// Frame pacing state.
 	frameRequested bool
@@ -114,8 +117,9 @@ type window struct {
 	// Software presentation fallback.
 	shm *shmSwapchain
 
-	// Optional hidden-titlebar window buttons overlay.
+	// Optional hidden-titlebar window buttons overlay and fallback CSD titlebar.
 	controls *windowButtonsOverlay
+	csdBar   *csdTitleBar
 
 	// Input tracking state.
 	clicks            driver.ClickCounter
@@ -160,12 +164,24 @@ func (w *window) commitText(text string) {
 	}
 }
 
+func (w *window) wantsCSD() bool {
+	return w.xdgToplevel != 0 && !w.undecorated() && !w.fullscreen && w.csdMode
+}
+
+func (w *window) csdHeight() int {
+	if w.wantsCSD() {
+		return csdTitleBarHeight
+	}
+	return 0
+}
+
 func (w *window) setFocused(focused bool) {
 	if w == nil || w.closed || w.focused == focused {
 		return
 	}
 	wasActive := appController{w.b}.IsActive()
 	w.focused = focused
+	w.csdBar.render()
 	if w.h != nil {
 		if focused {
 			w.h.Focused()
@@ -315,11 +331,21 @@ func (w *window) createToplevel() {
 
 	if w.b.decorationMgr != 0 {
 		w.decoration = wl.create(w.b.decorationMgr, 1 /* get_toplevel_decoration */, wl.ifaceXdgToplevelDecoration, uint64(w.xdgToplevel))
+		wl.listen(w.decoration, func(opcode uint32, args []uint64) {
+			if opcode == 0 && len(args) > 0 && !w.closed { // configure(mode)
+				w.pendingCSD = argU32(args[0]) == xdgDecorationClientSide
+				w.hasPendingCSD = true
+			}
+		})
 		mode := uint32(xdgDecorationServerSide)
 		if w.undecorated() {
 			mode = xdgDecorationClientSide
 		}
 		wl.call(w.decoration, 1 /* set_mode */, uint64(mode))
+	} else if !w.undecorated() {
+		// Compositor lacks zxdg_decoration_manager_v1 (e.g. GNOME/Mutter):
+		// draw fallback client-side titlebar so windows have title & controls.
+		w.csdMode = true
 	}
 
 	if w.opts.Maximized {
@@ -413,6 +439,13 @@ func (w *window) createPopup(f driver.Flyout) {
 		// parent; fall back to a toplevel rather than triggering a protocol error.
 		w.createToplevel()
 		return
+	}
+	if w.b.activePopup != nil {
+		w.b.activePopup.abort()
+		w.b.activePopup = nil
+	}
+	if parent != nil && !parent.closed {
+		f.Anchor.Y += parent.csdHeight()
 	}
 	pos := w.b.buildPositioner(f, w.width, w.height)
 	w.xdgPopup = wl.create(w.xdgSurface, 2 /* get_popup */, wl.ifaceXdgPopup, uint64(parentXdg), uint64(pos))
@@ -530,6 +563,8 @@ func (w *window) updateScale(s float64) {
 	}
 	w.scale = s
 	w.applyViewport()
+	w.controls.render()
+	w.csdBar.render()
 	if w.configured {
 		w.send(driver.SurfaceEvent{
 			Kind:   driver.SurfaceResize,
@@ -603,18 +638,32 @@ func (w *window) handleXdgSurfaceEvent(opcode uint32, args []uint64) {
 	w.configured = true
 
 	resized := false
+	csdChanged := false
+	if w.hasPendingCSD {
+		w.hasPendingCSD = false
+		if w.pendingCSD != w.csdMode {
+			w.csdMode = w.pendingCSD
+			csdChanged = true
+		}
+	}
 	if w.pendingConf {
 		w.pendingConf = false
-		if w.pendingW > 0 && w.pendingH > 0 && (w.pendingW != w.width || w.pendingH != w.height) {
-			w.width = w.pendingW
-			w.height = w.pendingH
-			resized = true
-		}
 		wasMax, wasFS := w.maximized, w.fullscreen
 		w.maximized = w.pendingMax
 		w.fullscreen = w.pendingFS
 		w.tiled = w.pendingTiled
 		w.suspended = w.pendingSusp
+
+		csdH := w.csdHeight()
+		if w.pendingW > 0 && w.pendingH > 0 {
+			contentW := w.pendingW
+			contentH := max(w.pendingH-csdH, 1)
+			if contentW != w.width || contentH != w.height {
+				w.width = contentW
+				w.height = contentH
+				resized = true
+			}
+		}
 		if w.pendingAct && w.minimized {
 			w.minimized = false
 			if w.h != nil && !w.closed {
@@ -647,6 +696,9 @@ func (w *window) handleXdgSurfaceEvent(opcode uint32, args []uint64) {
 		w.setFocused(w.pendingAct)
 	}
 
+	if csdChanged {
+		w.applySizeLimits(false)
+	}
 	w.finishConfigure(firstConfigure, resized)
 }
 
@@ -654,6 +706,7 @@ func (w *window) finishConfigure(first, resized bool) {
 	w.applyViewport()
 	w.applyOpaqueRegion()
 	w.controls.reposition()
+	w.syncCSD()
 	if first || resized {
 		if resized && w.h != nil && !w.closed {
 			w.h.Resized()
@@ -825,6 +878,7 @@ func (w *window) SetTitle(title string) {
 		return
 	}
 	w.b.wl.marshalStr(w.xdgToplevel, 2 /* set_title */, title)
+	w.csdBar.render()
 	w.b.wl.displayFlush(w.b.display)
 }
 
@@ -866,6 +920,7 @@ func (w *window) SetContentBounds(r driver.Rect) {
 		w.applySizeLimits(true)
 	}
 	w.controls.reposition()
+	w.syncCSD()
 	if w.configured && !w.closed {
 		if w.h != nil {
 			w.h.Resized()
@@ -887,6 +942,13 @@ func (w *window) applySizeLimits(commit bool) {
 	if !w.resizable {
 		minS = driver.Size{Width: w.width, Height: w.height}
 		maxS = minS
+	}
+	csdH := w.csdHeight()
+	if minS.Height > 0 {
+		minS.Height += csdH
+	}
+	if maxS.Height > 0 {
+		maxS.Height += csdH
 	}
 	wl := w.b.wl
 	wl.call(w.xdgToplevel, 8, /* set_min_size */
@@ -915,15 +977,16 @@ func (w *window) SetResizable(v bool) {
 	w.resizable = v
 	w.applySizeLimits(true)
 	w.controls.render()
+	w.csdBar.render()
 }
 func (w *window) IsResizable() bool     { return w.resizable }
 func (w *window) SetMovable(v bool)     { w.movable = v }
 func (w *window) IsMovable() bool       { return w.movable }
-func (w *window) SetMinimizable(v bool) { w.minimizable = v; w.controls.render() }
+func (w *window) SetMinimizable(v bool) { w.minimizable = v; w.controls.render(); w.csdBar.render() }
 func (w *window) IsMinimizable() bool   { return w.minimizable }
-func (w *window) SetMaximizable(v bool) { w.maximizable = v; w.controls.render() }
+func (w *window) SetMaximizable(v bool) { w.maximizable = v; w.controls.render(); w.csdBar.render() }
 func (w *window) IsMaximizable() bool   { return w.maximizable }
-func (w *window) SetClosable(v bool)    { w.closable = v; w.controls.render() }
+func (w *window) SetClosable(v bool)    { w.closable = v; w.controls.render(); w.csdBar.render() }
 func (w *window) IsClosable() bool      { return w.closable }
 func (w *window) SetAlwaysOnTop(v bool) { w.alwaysOnTop = v }
 func (w *window) IsAlwaysOnTop() bool   { return w.alwaysOnTop }
@@ -1009,6 +1072,7 @@ func (w *window) show(activate bool) {
 		// if configure arrives asynchronously, finishConfigure delivers SurfaceShown
 		// and arms the pending frame safely after ack_configure.
 	} else if w.configured && !wasVisible {
+		w.syncCSD()
 		w.send(driver.SurfaceEvent{Kind: driver.SurfaceShown})
 	}
 	if activate {
@@ -1038,6 +1102,7 @@ func (w *window) Hide() {
 		w.configured = false
 		w.unmapped = true
 	}
+	w.csdBar.setVisible(false)
 	wl.unmap(w.b.display, w.surface)
 	w.send(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
 }
@@ -1247,6 +1312,9 @@ func (w *window) PlaceFlyout(f driver.Flyout, size driver.Size) {
 	}
 	wl := w.b.wl
 	if wl.proxyGetVersion(w.xdgPopup) >= 3 {
+		if parent, ok := w.opts.Parent.(*window); ok && parent != nil && !parent.closed {
+			f.Anchor.Y += parent.csdHeight()
+		}
 		pos := w.b.buildPositioner(f, w.width, w.height)
 		w.b.popupRepositionToken++
 		wl.call(w.xdgPopup, 2 /* reposition */, uint64(pos), uint64(w.b.popupRepositionToken))
@@ -1308,6 +1376,10 @@ func (w *window) Close() {
 	if w.controls != nil {
 		w.controls.destroy()
 		w.controls = nil
+	}
+	if w.csdBar != nil {
+		w.csdBar.destroy()
+		w.csdBar = nil
 	}
 	if w.shm != nil {
 		w.shm.destroy(wl)

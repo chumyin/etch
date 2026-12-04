@@ -19,6 +19,7 @@ import (
 	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/sys/transfer"
+	"golang.org/x/image/font/basicfont"
 )
 
 type spyAppHandler struct {
@@ -775,6 +776,136 @@ func TestChromeCanvasPopupMessageBoxAndButtons(t *testing.T) {
 	w.fullscreen = true
 	if tb := w.TitleBar(); tb != (driver.TitleBar{}) {
 		t.Fatalf("TitleBar in fullscreen = %+v, want zero", tb)
+	}
+}
+
+func TestChromeCJKHiDPIAndAccelerators(t *testing.T) {
+	if got := formatAccelerator("CmdOrCtrl+Shift+R"); got != "Ctrl+Shift+R" {
+		t.Fatalf("formatAccelerator = %q, want Ctrl+Shift+R", got)
+	}
+	if got := formatAccelerator("Command+Option+N"); got != "Super+Alt+N" {
+		t.Fatalf("formatAccelerator = %q, want Super+Alt+N", got)
+	}
+
+	// Verify CJK measurement and HiDPI scaled rendering produce real pixels.
+	w, h := measureChromeText("刷新环境审计 — Wayland", 0, false)
+	if w <= 0 || h <= 0 {
+		t.Fatalf("measureChromeText CJK = (%d, %d), want > 0", w, h)
+	}
+	pal := paletteFor(true)
+	c := newBGRACanvasScaled(260, 40, 1.5)
+	if c.pw != 390 || c.ph != 60 {
+		t.Fatalf("fractional canvas dims = %dx%d, want 390x60", c.pw, c.ph)
+	}
+	c.fillRoundRect(0, 0, 260, 40, 8, pal.bg)
+	c.strokeRoundRect(0, 0, 260, 40, 8, pal.border)
+	c.fillHairlineH(10, 20, 240, pal.separator)
+	c.drawCheckmark(14, 20, pal.accent)
+	c.drawSubmenuChevron(245, 20, pal.muted)
+	c.drawChromeText(26, 10, 0, "刷新环境审计", false, pal.text)
+
+	// Verify top-left rounded corner has anti-aliased border coverage (not skipped).
+	cornerAlpha := 0
+	for y := 1; y < 8; y++ {
+		for x := 1; x < 8; x++ {
+			off := (y*c.pw + x) * 4
+			if c.pix[off+3] > 0 {
+				cornerAlpha++
+			}
+		}
+	}
+	if cornerAlpha == 0 {
+		t.Fatal("strokeRoundRect/fillRoundRect left rounded corner completely empty")
+	}
+
+	// Verify CJK fallback wrapping breaks long strings without spaces.
+	lines := wrapTextLines(basicfont.Face7x13, "这是一个没有空格的中文长句子用于测试自动换行是否正常工作", 90)
+	if len(lines) < 2 {
+		t.Fatalf("wrapTextLines CJK = %d lines (%v), want >= 2", len(lines), lines)
+	}
+
+	// Verify parent+child submenu state machine (non-blocking single root loop).
+	root := &popupMenu{
+		rows: []popupMenuRow{
+			{item: &driver.MenuItem{ID: 10, Label: "低速", Enabled: true, Visible: true}, y: 6, h: 30},
+			{item: &driver.MenuItem{ID: 20, Label: "嵌套子菜单", Enabled: true, Visible: true}, hasSub: true, y: 36, h: 30},
+		},
+		hoverIdx:   1,
+		openSubIdx: 1,
+	}
+	child := &popupMenu{
+		parentMenu: root,
+		rows: []popupMenuRow{
+			{item: &driver.MenuItem{ID: 21, Label: "子项 A", Enabled: true, Visible: true}, y: 6, h: 30},
+		},
+		hoverIdx:   0,
+		openSubIdx: -1,
+	}
+	root.child = child
+
+	// KeyLeft closes child submenu only, leaving root open.
+	root.onKey(driver.KeyLeft, true)
+	if root.child != nil || root.done {
+		t.Fatalf("KeyLeft with open child: child=%v done=%v, want (nil, false)", root.child, root.done)
+	}
+
+	// Re-attach child: clicking a child item chooses it on root and finishes root.
+	root.child = child
+	root.openSubIdx = 1
+	child.onPointerButton(0, false, 10, 15)
+	if !root.done || root.chosenID != 21 {
+		t.Fatalf("child click: done=%v chosenID=%d, want (true, 21)", root.done, root.chosenID)
+	}
+
+	// Moving pointer onto a non-submenu parent row ("低速") closes child and allows clicking it.
+	root.done = false
+	root.chosenID = 0
+	root.child = child
+	root.openSubIdx = 1
+	root.onPointerMove(10, 15)
+	if root.child != nil || root.hoverIdx != 0 {
+		t.Fatalf("hover parent non-submenu row: child=%v hoverIdx=%d, want (nil, 0)", root.child, root.hoverIdx)
+	}
+	root.onPointerButton(0, false, 10, 15)
+	if !root.done || root.chosenID != 10 {
+		t.Fatalf("click parent item: done=%v chosenID=%d, want (true, 10)", root.done, root.chosenID)
+	}
+
+	// Verify CSD fallback titlebar height/button hit-testing and fullscreen suppression.
+	csdWin := &window{
+		xdgToplevel: 1,
+		width:       600,
+		height:      400,
+		csdMode:     true,
+		closable:    true,
+		maximizable: true,
+		minimizable: true,
+		resizable:   true,
+	}
+	if !csdWin.wantsCSD() || csdWin.csdHeight() != csdTitleBarHeight {
+		t.Fatalf("wantsCSD=%v csdHeight=%d, want (true, %d)", csdWin.wantsCSD(), csdWin.csdHeight(), csdTitleBarHeight)
+	}
+	csdWin.fullscreen = true
+	if csdWin.wantsCSD() || csdWin.csdHeight() != 0 {
+		t.Fatalf("fullscreen wantsCSD=%v csdHeight=%d, want (false, 0)", csdWin.wantsCSD(), csdWin.csdHeight())
+	}
+	bar := &csdTitleBar{
+		w:        csdWin,
+		width:    600,
+		height:   csdTitleBarHeight,
+		trailing: []string{"minimize", "maximize", "close"},
+	}
+	if got := bar.buttonAt(575, 16); got != "close" {
+		t.Fatalf("csdTitleBar.buttonAt(close) = %q, want close", got)
+	}
+	if got := bar.buttonAt(545, 16); got != "maximize" {
+		t.Fatalf("csdTitleBar.buttonAt(maximize) = %q, want maximize", got)
+	}
+	if got := bar.buttonAt(515, 16); got != "minimize" {
+		t.Fatalf("csdTitleBar.buttonAt(minimize) = %q, want minimize", got)
+	}
+	if got := bar.buttonAt(200, 16); got != "" {
+		t.Fatalf("csdTitleBar.buttonAt(title area) = %q, want empty", got)
 	}
 }
 
