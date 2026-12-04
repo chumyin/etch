@@ -146,6 +146,8 @@ func (v *View) hideSubtreeResources(id NodeID) {
 		v.cleanupUnlayered(id)
 	}
 	if n.coldLayout != 0 {
+		v.removeDeferredSubtree(id)
+		v.coldLayouts[n.coldLayout].layoutState &^= coldLayoutDeferred
 		v.removeNodeHitRegion(id)
 		v.cleanupScrollLayer(n.coldLayout)
 		v.cleanupStickyLinks(n.coldLayout)

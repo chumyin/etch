@@ -149,6 +149,7 @@ func (v *View) freeSubtreeRec(id NodeID) {
 		v.freeColdLayer(n)
 	}
 	if n.coldLayout != 0 {
+		v.removeDeferredSubtree(id)
 		cl := &v.coldLayouts[n.coldLayout]
 		if cl.scrollIdx != 0 && v.coldScrolls[cl.scrollIdx].hitSynced {
 			v.removeNodeHitRegion(id)
@@ -387,6 +388,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		}
 	}
 	if n.coldLayout != 0 {
+		v.removeDeferredSubtree(id)
 		cl := &v.coldLayouts[n.coldLayout]
 		cl.pad = Edge{}
 		cl.gap = [2]float32{}

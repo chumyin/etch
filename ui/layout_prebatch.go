@@ -30,10 +30,36 @@ func (v *View) preLayoutWrapOrColChildren(parent NodeID, childAvailW float32, rt
 		return
 	}
 	v.preLayoutScratch = slices.Grow(v.preLayoutScratch[:0], 128)
+	var gap, estY float32
+	trackY := false
+	var scrollTop layoutScrollCtx
+	if n.kind == nodeCol && len(v.layoutScrollStack) > 0 {
+		scrollTop = v.layoutScrollStack[len(v.layoutScrollStack)-1]
+		if !scrollTop.invalid && scrollTop.axes&ScrollVertical != 0 && scrollTop.vpH > 0 {
+			trackY = true
+			if n.coldLayout != 0 {
+				gap = v.coldLayouts[n.coldLayout].gap[1]
+				estY = scrollTop.relY + v.coldLayouts[n.coldLayout].pad.Top
+			} else {
+				estY = scrollTop.relY
+			}
+		}
+	}
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
 		if cn.isCollapsed() || cn.isFloat() {
 			continue
+		}
+		if trackY {
+			if fixH, ok := v.fixedBoundaryHeight(ch); ok {
+				off := estY > scrollTop.sy+scrollTop.vpH+scrollDeferOverscan || estY+fixH < scrollTop.sy-scrollDeferOverscan
+				estY += fixH + gap
+				if off {
+					continue
+				}
+			} else {
+				trackY = false
+			}
 		}
 		v.collectNodeTexts(ch, childAvailW, rtl, 0)
 	}

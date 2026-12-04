@@ -21,6 +21,9 @@ func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
 	if v == nil || v.detached.Load() {
 		return false
 	}
+	if len(v.deferredSubtrees) > 0 {
+		v.syncDeferredSubtrees()
+	}
 	if len(v.windowedTexts) > 0 {
 		v.syncWindowedTexts(true)
 	}
@@ -116,6 +119,9 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 }
 
 func (v *View) finishCommitFrame(dirty input.DirtyScope) {
+	if len(v.deferredSubtrees) > 0 {
+		v.syncDeferredSubtrees()
+	}
 	if v.hitOrderDirty {
 		v.syncHitRegionOrders()
 	}
@@ -787,6 +793,27 @@ func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, o
 		v.restoreUnhiddenResources(ch)
 	}
 	v.cleanupUnlayered(ch)
+	if cn.coldLayout != 0 && v.coldLayouts[cn.coldLayout].layoutState&coldLayoutDeferred != 0 {
+		if cn.chunk != 0 {
+			v.surf.Scene().FreeChunk(cn.chunk)
+			cn.chunk = 0
+		}
+		v.upsertDeferredSubtree(deferredSubtreeEntry{
+			node:      ch,
+			scrollAnc: sctx.scrollNode,
+			relX:      sctx.relX + cn.rect[0],
+			relY:      sctx.relY + cn.rect[1],
+			w:         cn.rect[2],
+			h:         cn.rect[3],
+			ox:        ox,
+			oy:        oy,
+			layer:     effLayer,
+			invalid:   sctx.invalid,
+		})
+		cn.dirty = 0
+		v.setChunkMemo(ch, chunkCommitMemo{layer: effLayer, zOrder: cn.zOrder, ox: ox, oy: oy})
+		return
+	}
 	if cn.hasVisualPaint() {
 		memo, ok := v.getChunkMemo(ch)
 		if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
@@ -810,6 +837,7 @@ func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, o
 		if v.nodeInvalidatesScrollWindow(&v.nodes[ch]) {
 			childSctx.invalid = true
 		} else {
+			childSctx.relX += v.nodes[ch].rect[0]
 			childSctx.relY += v.nodes[ch].rect[1]
 		}
 	}

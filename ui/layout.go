@@ -295,6 +295,70 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		contentW, contentH = w, h
 		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 	} else {
+		if !v.layoutDeferBypass && len(v.layoutScrollStack) > 0 &&
+			n.flags&nodeFlagRelayoutBound != 0 && wFixed && hFixed && scrollAxes == 0 && n.firstChild != 0 &&
+			!v.nodeNeedsLayer(n) && !v.isPortalNode(id) && n.layoutFlags&(layoutFlagOnLayout|layoutFlagCustom) == 0 &&
+			(n.coldLayout == 0 || v.coldLayouts[n.coldLayout].layoutState&coldLayoutMaterialized == 0) {
+			top := v.layoutScrollStack[len(v.layoutScrollStack)-1]
+			if !top.invalid && !v.subtreeHasPortalOrAnchor(id) &&
+				v.isScrollRectOffscreenFrom(top, top.relX+x, top.relY+y, w, h) {
+				v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
+				n = &v.nodes[id]
+				n.dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
+				cl := v.allocColdLayout(n)
+				mf := memoValid
+				if forceW {
+					mf |= memoForceW
+				}
+				if forceH {
+					mf |= memoForceH
+				}
+				if rtl {
+					mf |= memoRTL
+				}
+				cl.memoAvailW = availW
+				cl.memoAvailH = availH
+				cl.memoFlags = mf
+				cl.baseline = 0
+				cl.layoutState = (cl.layoutState &^ coldLayoutMaterialized) | coldLayoutDeferred
+				v.storeMeasureCacheSlot(cl, availW, availH, n.rect[2], n.rect[3], 0, mf)
+				return
+			}
+		}
+
+		pushedScroll := false
+		if scrollAxes != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
+			sx, sy := v.nodeScrollOffset(id)
+			vpW, vpH := w, h
+			if !wFixed && scrollH {
+				vpW = 0
+			}
+			if !hFixed && scrollV {
+				vpH = 0
+			}
+			v.layoutScrollStack = append(v.layoutScrollStack, layoutScrollCtx{
+				scrollNode: id,
+				axes:       scrollAxes,
+				sx:         sx,
+				sy:         sy,
+				vpW:        vpW,
+				vpH:        vpH,
+			})
+			pushedScroll = true
+		} else if len(v.layoutScrollStack) > 0 && n.firstChild != 0 {
+			top := v.layoutScrollStack[len(v.layoutScrollStack)-1]
+			if !top.invalid {
+				if v.isPortalNode(id) || v.nodeInvalidatesScrollWindow(n) {
+					top.invalid = true
+				} else {
+					top.relX += x
+					top.relY += y
+				}
+			}
+			v.layoutScrollStack = append(v.layoutScrollStack, top)
+			pushedScroll = true
+		}
+
 		hugW := !wFixed
 		hugH := !hFixed
 		availInnerW := max(min(availW, maxW)-insets.Left-insets.Right, 0)
@@ -473,6 +537,9 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			}
 			v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 		}
+		if pushedScroll {
+			v.layoutScrollStack = v.layoutScrollStack[:len(v.layoutScrollStack)-1]
+		}
 	}
 
 	if hasFloat {
@@ -503,6 +570,9 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		cl.memoAvailH = availH
 		cl.memoFlags = mf
 		cl.baseline = baseline
+		if n.flags&nodeFlagRelayoutBound != 0 && wFixed && hFixed && scrollAxes == 0 && n.kind != nodeText {
+			cl.layoutState = (cl.layoutState &^ coldLayoutDeferred) | coldLayoutMaterialized
+		}
 		v.storeMeasureCacheSlot(cl, availW, availH, n.rect[2], n.rect[3], baseline, mf)
 	}
 }

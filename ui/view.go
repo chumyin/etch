@@ -159,6 +159,8 @@ type View struct {
 	textStyleIndex        map[textStyleEntry]uint32
 	windowedTexts         []uint32
 	deferredTexts         []uint32
+	deferredSubtrees      []deferredSubtreeEntry
+	deferredSubtreeIdx    []uint32
 	preLayoutScratch      []text.Params
 	colorBinds            []colorBindingRes
 	freeColorBinds        []uint32
@@ -183,6 +185,8 @@ type View struct {
 	layoutChildScratch  []layoutChildItem
 	layoutScratchHint   int
 	layoutLineScratch   []wrapLineItem
+	layoutScrollStack   []layoutScrollCtx
+	layoutDeferBypass   bool
 	gridTrackScratch    []gridTrackState
 	gridItemScratch     []gridItemState
 	gridOccScratch      []uint64
@@ -507,6 +511,10 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.dropTargetNodes = v.dropTargetNodes[:0]
 	v.windowedTexts = v.windowedTexts[:0]
 	v.deferredTexts = v.deferredTexts[:0]
+	v.deferredSubtrees = v.deferredSubtrees[:0]
+	clear(v.deferredSubtreeIdx)
+	v.layoutScrollStack = v.layoutScrollStack[:0]
+	v.layoutDeferBypass = false
 	clear(v.textStyles[1:])
 	v.textStyles = v.textStyles[:1]
 	clear(v.textStyleIndex)

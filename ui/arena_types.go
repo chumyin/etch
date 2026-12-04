@@ -201,29 +201,34 @@ type measureCacheSlot struct {
 	_        [3]byte
 }
 
+const (
+	coldLayoutDeferred uint8 = 1 << iota
+	coldLayoutMaterialized
+)
+
 type coldLayout struct {
-	pad        Edge
-	gap        [2]float32
-	posX       float32
-	posY       float32
-	memoAvailW float32
-	memoAvailH float32
-	baseline   float32
-	intrMinW   float32
-	intrMaxW   float32
-	intrGen    uint32
-	cacheGen   uint32
-	extraIdx   uint32
-	gridIdx    uint32
-	scrollIdx  uint32
-	stickyIdx  uint32
-	anchorIdx  uint32
-	hookIdx    uint32
-	cache      [2]measureCacheSlot
-	memoFlags  uint8
-	cacheLen   uint8
-	cacheNext  uint8
-	_          byte
+	pad         Edge
+	gap         [2]float32
+	posX        float32
+	posY        float32
+	memoAvailW  float32
+	memoAvailH  float32
+	baseline    float32
+	intrMinW    float32
+	intrMaxW    float32
+	intrGen     uint32
+	cacheGen    uint32
+	extraIdx    uint32
+	gridIdx     uint32
+	scrollIdx   uint32
+	stickyIdx   uint32
+	anchorIdx   uint32
+	hookIdx     uint32
+	cache       [2]measureCacheSlot
+	memoFlags   uint8
+	cacheLen    uint8
+	cacheNext   uint8
+	layoutState uint8
 }
 
 const (
@@ -291,27 +296,30 @@ type coldAnchor struct {
 // coldScroll stores pointer-free (noscan) layout bounds and L1 GPU motion/layer handles
 // for scrollable containers; managed *ScrollState and snap slices live in nodeHook.
 type coldScroll struct {
-	contentW             float32
-	contentH             float32
-	viewportW            float32
-	viewportH            float32
-	snapIntX             float32
-	snapIntY             float32
-	friction             float64
-	bounceStiff          float64
-	bounceDamp           float64
-	trackX               motion.TrackID
-	trackY               motion.TrackID
-	contentLayer         scene.LayerID
-	layerBind            binding.LayerBindingID
-	offsetYExpr          binding.ExprID
-	progressYRawExpr     binding.ExprID
-	progressYExpr        binding.ExprID
-	axes                 ScrollAxes
-	hitSynced            bool
-	deferredSyncPosValid bool
-	deferredSyncSX       float32
-	deferredSyncSY       float32
+	contentW                float32
+	contentH                float32
+	viewportW               float32
+	viewportH               float32
+	snapIntX                float32
+	snapIntY                float32
+	friction                float64
+	bounceStiff             float64
+	bounceDamp              float64
+	trackX                  motion.TrackID
+	trackY                  motion.TrackID
+	contentLayer            scene.LayerID
+	layerBind               binding.LayerBindingID
+	offsetYExpr             binding.ExprID
+	progressYRawExpr        binding.ExprID
+	progressYExpr           binding.ExprID
+	axes                    ScrollAxes
+	hitSynced               bool
+	deferredSyncPosValid    bool
+	deferredSubtreePosValid bool
+	deferredSyncSX          float32
+	deferredSyncSY          float32
+	deferredSubtreeSX       float32
+	deferredSubtreeSY       float32
 }
 
 const (
