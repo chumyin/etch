@@ -1,0 +1,481 @@
+package control
+
+import (
+	"slices"
+
+	"github.com/ekesti/etch/kit/focus"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+)
+
+// CheckState represents the three states of a checkbox (unchecked, checked, mixed).
+type CheckState uint8
+
+const (
+	CheckUnchecked CheckState = iota
+	CheckChecked
+	CheckMixed
+)
+
+// CheckboxOpts configures a headless tri-state Checkbox.
+type CheckboxOpts struct {
+	Label           string
+	Description     string
+	TestID          string
+	KeyShortcuts    string
+	Disabled        bool
+	ReadOnly        bool
+	Invalid         bool
+	DescribedBy     []ui.NodeKey
+	ErrorMessage    []ui.NodeKey
+	AllowMixedCycle bool
+	OnChange        func(CheckState)
+}
+
+// Checkbox binds a tri-state checkbox to state inside an isolated ui.Scope.
+// Activates on Space, pointer click, and AccessPress while respecting Disabled and ReadOnly.
+func Checkbox(
+	c *ui.Ctx,
+	state *ui.State[CheckState],
+	render func(c *ui.Ctx, h ui.Handle, st CheckState),
+	opts ...CheckboxOpts,
+) {
+	if render == nil {
+		return
+	}
+	var o CheckboxOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+		cur := CheckUnchecked
+		if state != nil {
+			cur = state.Get(c)
+		}
+		toggle := func() {
+			if o.Disabled || o.ReadOnly {
+				return
+			}
+			prev := cur
+			if state != nil {
+				prev = state.Peek()
+			}
+			var next CheckState
+			if o.AllowMixedCycle {
+				switch prev {
+				case CheckUnchecked:
+					next = CheckChecked
+				case CheckChecked:
+					next = CheckMixed
+				default:
+					next = CheckUnchecked
+				}
+			} else {
+				if prev == CheckChecked {
+					next = CheckUnchecked
+				} else {
+					next = CheckChecked
+				}
+			}
+			if state != nil {
+				state.Set(next)
+			}
+			if o.OnChange != nil {
+				o.OnChange(next)
+			}
+		}
+
+		var states input.AccessStates
+		if o.Disabled {
+			states |= input.AccessDisabled
+		} else {
+			states |= input.AccessFocusable
+		}
+		switch cur {
+		case CheckChecked:
+			states |= input.AccessChecked
+		case CheckMixed:
+			states |= input.AccessMixed
+		}
+		if o.ReadOnly {
+			states |= input.AccessReadOnly
+		}
+		if o.Invalid {
+			states |= input.AccessInvalid
+		}
+		var errMsg []ui.NodeKey
+		if o.Invalid {
+			errMsg = o.ErrorMessage
+		}
+
+		h := ui.Row(c.KeyStr("root")).
+			Focusable().
+			Disabled(o.Disabled).
+			Access(ui.Access{
+				Role:         input.RoleCheckBox,
+				Label:        o.Label,
+				Description:  o.Description,
+				TestID:       o.TestID,
+				KeyShortcuts: o.KeyShortcuts,
+				States:       states,
+				Actions:      input.ActionPress,
+				DescribedBy:  o.DescribedBy,
+				ErrorMessage: errMsg,
+				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+					if !o.Disabled && !o.ReadOnly && kind == input.AccessPress {
+						toggle()
+						return true
+					}
+					return false
+				},
+			}).
+			OnClick(func(*ui.InputEvent) {
+				toggle()
+			}).
+			OnKeyDown(func(ev *ui.InputEvent) {
+				if !o.Disabled && ev.Key == input.KeySpace {
+					if !o.ReadOnly {
+						toggle()
+					}
+					ev.StopPropagation()
+				}
+			})
+		if !o.Disabled {
+			h = h.Cursor(input.CursorPointer)
+		}
+		render(c, h, cur)
+	})
+}
+
+// ToggleOpts configures a headless two-state boolean Toggle.
+type ToggleOpts struct {
+	Role         input.AccessRole
+	Label        string
+	Description  string
+	TestID       string
+	KeyShortcuts string
+	Disabled     bool
+	ReadOnly     bool
+	Invalid      bool
+	DescribedBy  []ui.NodeKey
+	ErrorMessage []ui.NodeKey
+	OnChange     func(bool)
+}
+
+// Toggle binds a two-state boolean control (RoleCheckBox by default) inside an
+// isolated ui.Scope so toggling causes zero parent rebuilds.
+func Toggle(
+	c *ui.Ctx,
+	checked *ui.State[bool],
+	render func(c *ui.Ctx, h ui.Handle, on bool),
+	opts ...ToggleOpts,
+) {
+	if render == nil {
+		return
+	}
+	var o ToggleOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	role := o.Role
+	if role == 0 {
+		role = input.RoleCheckBox
+	}
+	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+		on := false
+		if checked != nil {
+			on = checked.Get(c)
+		}
+		flip := func() {
+			if o.Disabled || o.ReadOnly {
+				return
+			}
+			next := !on
+			if checked != nil {
+				next = !checked.Peek()
+				checked.Set(next)
+			}
+			if o.OnChange != nil {
+				o.OnChange(next)
+			}
+		}
+
+		var states input.AccessStates
+		if o.Disabled {
+			states |= input.AccessDisabled
+		} else {
+			states |= input.AccessFocusable
+		}
+		if on {
+			states |= input.AccessChecked
+		}
+		if o.ReadOnly {
+			states |= input.AccessReadOnly
+		}
+		if o.Invalid {
+			states |= input.AccessInvalid
+		}
+		var errMsg []ui.NodeKey
+		if o.Invalid {
+			errMsg = o.ErrorMessage
+		}
+
+		h := ui.Row(c.KeyStr("root")).
+			Focusable().
+			Disabled(o.Disabled).
+			Access(ui.Access{
+				Role:         role,
+				Label:        o.Label,
+				Description:  o.Description,
+				TestID:       o.TestID,
+				KeyShortcuts: o.KeyShortcuts,
+				States:       states,
+				Actions:      input.ActionPress,
+				DescribedBy:  o.DescribedBy,
+				ErrorMessage: errMsg,
+				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+					if !o.Disabled && !o.ReadOnly && kind == input.AccessPress {
+						flip()
+						return true
+					}
+					return false
+				},
+			}).
+			OnClick(func(*ui.InputEvent) {
+				flip()
+			}).
+			OnKeyDown(func(ev *ui.InputEvent) {
+				if !o.Disabled && (ev.Key == input.KeySpace || ev.Key == input.KeyEnter) {
+					if !o.ReadOnly {
+						flip()
+					}
+					ev.StopPropagation()
+				}
+			})
+		if !o.Disabled {
+			h = h.Cursor(input.CursorPointer)
+		}
+		render(c, h, on)
+	})
+}
+
+// SwitchOpts configures a headless two-state Switch control.
+type SwitchOpts struct {
+	Label        string
+	Description  string
+	TestID       string
+	KeyShortcuts string
+	Disabled     bool
+	ReadOnly     bool
+	Invalid      bool
+	DescribedBy  []ui.NodeKey
+	ErrorMessage []ui.NodeKey
+	OnChange     func(bool)
+}
+
+// Switch binds a RoleSwitch control to checked inside an isolated ui.Scope,
+// activating on Enter, Space, pointer click, and AccessPress.
+func Switch(
+	c *ui.Ctx,
+	checked *ui.State[bool],
+	render func(c *ui.Ctx, h ui.Handle, on bool),
+	opts ...SwitchOpts,
+) {
+	var o SwitchOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	Toggle(c, checked, render, ToggleOpts{
+		Role:         input.RoleSwitch,
+		Label:        o.Label,
+		Description:  o.Description,
+		TestID:       o.TestID,
+		KeyShortcuts: o.KeyShortcuts,
+		Disabled:     o.Disabled,
+		ReadOnly:     o.ReadOnly,
+		Invalid:      o.Invalid,
+		DescribedBy:  o.DescribedBy,
+		ErrorMessage: o.ErrorMessage,
+		OnChange:     o.OnChange,
+	})
+}
+
+// CheckboxGroupOpts configures a headless CheckboxGroup bound to a SelectionModel.
+type CheckboxGroupOpts[T any] struct {
+	Orientation  focus.Orientation
+	Disabled     bool
+	ReadOnly     bool
+	Invalid      bool
+	Label        string
+	Description  string
+	TestID       string
+	DescribedBy  []ui.NodeKey
+	ErrorMessage []ui.NodeKey
+	ItemLabel    func(T) string
+	ItemDisabled func(T) bool
+	Container    func(c *ui.Ctx) ui.Handle
+	OnChange     func([]T)
+}
+
+// GroupCheckState computes the aggregate CheckState of items against sel,
+// skipping items for which disabled returns true.
+func GroupCheckState[T comparable](sel *focus.SelectionModel[T], items []T, disabled func(T) bool) CheckState {
+	if sel == nil || len(items) == 0 {
+		return CheckUnchecked
+	}
+	enabledCount := 0
+	checkedCount := 0
+	for _, it := range items {
+		if disabled != nil && disabled(it) {
+			continue
+		}
+		enabledCount++
+		if sel.IsSelected(it) {
+			checkedCount++
+		}
+	}
+	if enabledCount == 0 || checkedCount == 0 {
+		return CheckUnchecked
+	}
+	if checkedCount == enabledCount {
+		return CheckChecked
+	}
+	return CheckMixed
+}
+
+// CheckboxGroup binds a list of items to sel inside an isolated ui.Scope within
+// a RoleGroup container, allowing independent multi-item toggling via click, Space,
+// or AccessPress without rebuilding parent scopes.
+func CheckboxGroup[T comparable](
+	c *ui.Ctx,
+	sel *focus.SelectionModel[T],
+	items []T,
+	render func(c *ui.Ctx, h ui.Handle, item T, checked bool),
+	opts ...CheckboxGroupOpts[T],
+) ui.Handle {
+	var o CheckboxGroupOpts[T]
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+
+	var container ui.Handle
+	if o.Container != nil {
+		container = o.Container(c)
+	} else if o.Orientation == focus.Horizontal {
+		container = ui.Row(c)
+	} else {
+		container = ui.Col(c)
+	}
+
+	var groupStates input.AccessStates
+	if o.Orientation == focus.Horizontal {
+		groupStates |= input.AccessHorizontal
+	} else if o.Orientation == focus.Vertical {
+		groupStates |= input.AccessVertical
+	}
+	if o.Disabled {
+		groupStates |= input.AccessDisabled
+	}
+	if o.ReadOnly {
+		groupStates |= input.AccessReadOnly
+	}
+	if o.Invalid {
+		groupStates |= input.AccessInvalid
+	}
+	var errMsg []ui.NodeKey
+	if o.Invalid {
+		errMsg = o.ErrorMessage
+	}
+
+	return container.
+		Disabled(o.Disabled).
+		Access(ui.Access{
+			Role:         input.RoleGroup,
+			Label:        o.Label,
+			Description:  o.Description,
+			TestID:       o.TestID,
+			States:       groupStates,
+			DescribedBy:  o.DescribedBy,
+			ErrorMessage: errMsg,
+		}).
+		Body(func() {
+			ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+				if sel != nil {
+					_ = sel.Version(c)
+				}
+				if render == nil {
+					return
+				}
+				for i, itemVal := range items {
+					idx := i
+					v := itemVal
+					itemDis := o.Disabled || (o.ItemDisabled != nil && o.ItemDisabled(v))
+					checked := sel != nil && sel.IsSelected(v)
+
+					toggle := func() {
+						if itemDis || o.ReadOnly || sel == nil {
+							return
+						}
+						sel.Toggle(v)
+						if o.OnChange != nil {
+							o.OnChange(slices.Clone(sel.Items()))
+						}
+					}
+
+					var itemStates input.AccessStates
+					if itemDis {
+						itemStates |= input.AccessDisabled
+					} else {
+						itemStates |= input.AccessFocusable
+					}
+					if checked {
+						itemStates |= input.AccessChecked
+					}
+					if o.ReadOnly {
+						itemStates |= input.AccessReadOnly
+					}
+					if o.Invalid {
+						itemStates |= input.AccessInvalid
+					}
+					var itemLabel string
+					if o.ItemLabel != nil {
+						itemLabel = o.ItemLabel(v)
+					}
+
+					ih := ui.Row(c.KeyInt(idx)).
+						Focusable().
+						Disabled(itemDis).
+						Access(ui.Access{
+							Role:     input.RoleCheckBox,
+							Label:    itemLabel,
+							States:   itemStates,
+							Actions:  input.ActionPress,
+							PosInSet: idx + 1,
+							SetSize:  len(items),
+							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								if !itemDis && !o.ReadOnly && kind == input.AccessPress {
+									toggle()
+									return true
+								}
+								return false
+							},
+						}).
+						OnClick(func(*ui.InputEvent) {
+							toggle()
+						}).
+						OnKeyDown(func(ev *ui.InputEvent) {
+							if !itemDis && ev.Key == input.KeySpace {
+								if !o.ReadOnly {
+									toggle()
+								}
+								ev.StopPropagation()
+							}
+						})
+					if !itemDis {
+						ih = ih.Cursor(input.CursorPointer)
+					}
+					render(c, ih, v, checked)
+				}
+			})
+		})
+}
