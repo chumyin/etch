@@ -53,16 +53,9 @@ func envLocale(category string) string {
 func (a appController) SavedLocale() (string, bool) { return "", false }
 func (a appController) SaveLocale(string) bool      { return false }
 
-// SetLanguages lays GTK widgets (such as menus) out in rtl when set.
-func (a appController) SetLanguages(tags []string, rtl bool) {
-	dir := int32(1) // GTK_TEXT_DIR_LTR
-	if rtl {
-		dir = 2
-	}
-	if gtkWidgetSetDefaultDirection != nil {
-		gtkWidgetSetDefaultDirection(dir)
-	}
-}
+// SetLanguages is a no-op on the zero-GTK native Wayland backend; Etch lays
+// out its own surfaces directly according to the app's direction.
+func (a appController) SetLanguages(tags []string, rtl bool) {}
 
 // Region returns the formats of LC_TIME, as glibc has them for the
 // environment's locale: the first day of the week and the hour cycle of
@@ -84,7 +77,7 @@ func (a appController) Region() driver.Region {
 	}
 	defer langinfo.freelocale(loc)
 	if f := langinfo.get(tFmt, loc); f != 0 {
-		r.HourCycle = hourCycleOf(goStr(f))
+		r.HourCycle = hourCycleOf(goString(f))
 	}
 	// _NL_TIME_FIRST_WEEKDAY counts from _NL_TIME_WEEK_1STDAY, a date: 1
 	// is the day of that date, Sunday for 19971130 and Monday for

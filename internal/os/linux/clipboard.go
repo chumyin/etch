@@ -3,286 +3,732 @@
 package linux
 
 import (
-	"bytes"
-	"errors"
-	"slices"
+	"io"
+	"net/url"
+	"os"
+	"runtime"
 	"strings"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
+	"golang.org/x/sys/unix"
+
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
-var (
-	gtkClipboardSetWithData                            func(ptr, unsafe.Pointer, uint32, ptr, ptr, ptr) bool
-	gtkClipboardSetCanStore                            func(ptr, unsafe.Pointer, int32)
-	gtkClipboardStore                                  func(ptr)
-	gdkClipboardPersistence                            func(ptr) bool
-	cbClipboardGet, cbClipboardClear, cbClipboardOwner ptr
-	gtkClipboardSources                                = map[ptr]*gtkClipboardSource{}
-	gtkClipboardCurrent                                *gtkClipboardSource
-	clipboardID                                        ptr
-	clipboardGeneration                                uint64
-	clipboardWatchGen                                  uint64
-	clipboardConnected                                 bool
-	clipboardChanged                                   func()
-)
-
-type gtkClipboardSource struct {
-	id        ptr
-	data      transfer.Data
-	concealed bool
-	released  func()
+type dataOffer struct {
+	proxy     uintptr
+	isControl bool // true for zwlr_data_control_offer_v1
+	mimes     []string
 }
 
-// gtkPasswordManagerHint is KDE's target of confidential content, offered
-// next to the content with the value "secret", which Klipper and other
-// clipboard managers leave out of their histories.
-const gtkPasswordManagerHint = "x-kde-passwordManagerHint"
+type activeDrag struct {
+	win     *window
+	source  uintptr
+	icon    uintptr
+	iconShm *shmSwapchain
+	data    map[string][]byte
+	action  transfer.Operation
+	done    func(transfer.Result)
+	dropped bool
+}
 
-func initClipboardCallbacks() {
-	// Clipboard-only apps may never create a surface or initialize its drag
-	// adapter. Bind the shared selection primitives independently of it.
-	mustBind(libGTK, &gtkSelectionDataSet, "gtk_selection_data_set")
-	mustBind(libGTK, &gtkSelectionDataTarget, "gtk_selection_data_get_target")
-	mustBind(libGTK, &gtkClipboardSetWithData, "gtk_clipboard_set_with_data")
-	mustBind(libGTK, &gtkClipboardSetCanStore, "gtk_clipboard_set_can_store")
-	mustBind(libGTK, &gtkClipboardStore, "gtk_clipboard_store")
-	mustBind(libGDK, &gdkClipboardPersistence, "gdk_display_supports_clipboard_persistence")
-	cbClipboardGet = purego.NewCallback(func(board, sel ptr, info uint32, data ptr) {
-		s := gtkClipboardSources[data]
-		if s == nil {
+type wlClipboard struct {
+	b *Backend
+
+	offers      map[uintptr]*dataOffer
+	selection   *dataOffer
+	ownedSource uintptr
+	ownedCtrl   bool // true if ownedSource is zwlr_data_control_source_v1
+	ownedData   map[string][]byte
+	ownedRel    func()
+	watchFn     func()
+
+	dndOffer  *dataOffer
+	dndWindow *window
+	dndX      float64
+	dndY      float64
+	dndSerial uint32
+
+	drag *activeDrag
+}
+
+var _ driver.Clipboard = (*wlClipboard)(nil)
+
+func newClipboard(b *Backend) *wlClipboard {
+	return &wlClipboard{
+		b:      b,
+		offers: map[uintptr]*dataOffer{},
+	}
+}
+
+func (b *Backend) initDataDevice() {
+	if b.dataDeviceMgr == 0 || b.seat == 0 || b.dataDevice != 0 {
+		return
+	}
+	wl := b.wl
+	b.dataDevice = wl.marshal(b.dataDeviceMgr, 1 /* get_data_device */, wl.ifaceDataDevice, wl.proxyGetVersion(b.dataDeviceMgr), 0,
+		0, uint64(b.seat),
+	)
+	wl.listen(b.dataDevice, b.clip.handleDataDeviceEvent)
+}
+
+func (b *Backend) initDataControl() {
+	if b.dataControlMgr == 0 || b.seat == 0 || b.dataControlDev != 0 {
+		return
+	}
+	wl := b.wl
+	b.dataControlDev = wl.marshal(b.dataControlMgr, 1 /* get_data_device */, wl.ifaceDataControlDevice, wl.proxyGetVersion(b.dataControlMgr), 0,
+		0, uint64(b.seat),
+	)
+	wl.listen(b.dataControlDev, b.clip.handleDataControlEvent)
+}
+
+func (c *wlClipboard) handleDataControlEvent(opcode uint32, args []uint64) {
+	wl := c.b.wl
+	switch opcode {
+	case 0: // data_offer(id)
+		if len(args) == 0 {
 			return
 		}
-		atom := gtkSelectionDataTarget(sel)
-		name := takeStr(gdkAtomName(atom))
-		if name == gtkPasswordManagerHint && s.concealed {
-			secret := []byte("secret")
-			gtkSelectionDataSet(sel, atom, 8, &secret[0], int32(len(secret)))
+		p := argPtr(args[0])
+		if p == 0 {
 			return
 		}
-		f := gtkFormat(name)
-		b, err := s.data.Read(f)
-		if errors.Is(err, transfer.ErrFormat) && f == transfer.URIList {
-			b, err = s.data.Read(transfer.FileList)
+		off := &dataOffer{proxy: p, isControl: true}
+		c.offers[p] = off
+		wl.listen(p, func(op uint32, a []uint64) {
+			if op == 0 && len(a) > 0 { // offer(mime_type)
+				off.mimes = append(off.mimes, goString(argPtr(a[0])))
+			}
+		})
+	case 1: // selection(offer)
+		var p uintptr
+		if len(args) > 0 {
+			p = argPtr(args[0])
 		}
-		if err != nil {
-			return
+		if c.selection != nil && c.selection.proxy != p {
+			delete(c.offers, c.selection.proxy)
+			destroyOffer(wl, c.selection)
 		}
-		if len(b) == 0 {
-			b = []byte{0}
-			gtkSelectionDataSet(sel, atom, 8, &b[0], 0)
+		if p == 0 {
+			c.selection = nil
 		} else {
-			gtkSelectionDataSet(sel, atom, 8, &b[0], int32(len(b)))
+			c.selection = c.offers[p]
 		}
-	})
-	cbClipboardClear = purego.NewCallback(func(board, data ptr) {
-		if s := gtkClipboardSources[data]; s != nil {
-			delete(gtkClipboardSources, data)
-			if gtkClipboardCurrent == s {
-				gtkClipboardCurrent = nil
+		if c.watchFn != nil {
+			c.watchFn()
+		}
+	case 2: // finished
+		wl.marshalDestroy(c.b.dataControlDev, 1 /* destroy */)
+		c.b.dataControlDev = 0
+	}
+}
+
+func destroyOffer(wl *wlLib, off *dataOffer) {
+	if off == nil || off.proxy == 0 {
+		return
+	}
+	if off.isControl {
+		wl.marshalDestroy(off.proxy, 1 /* zwlr_data_control_offer_v1.destroy */)
+	} else {
+		wl.marshalDestroy(off.proxy, 2 /* wl_data_offer.destroy */)
+	}
+}
+
+func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
+	wl := c.b.wl
+	switch opcode {
+	case 0: // data_offer(id)
+		if len(args) == 0 {
+			return
+		}
+		p := argPtr(args[0])
+		if p == 0 {
+			return
+		}
+		off := &dataOffer{proxy: p}
+		c.offers[p] = off
+		wl.listen(p, func(op uint32, a []uint64) {
+			if op == 0 && len(a) > 0 { // offer(mime_type)
+				off.mimes = append(off.mimes, goString(argPtr(a[0])))
 			}
-			s.data = transfer.Data{}
-			s.release()
+		})
+	case 1: // enter(serial, surface, x, y, offer)
+		if len(args) < 5 {
+			return
 		}
-	})
-	cbClipboardOwner = purego.NewCallback(func(board, event, data ptr) {
-		clipboardGeneration++
-		if clipboardChanged != nil {
-			clipboardChanged()
+		c.dndSerial = argU32(args[0])
+		c.dndWindow = c.b.windows[argPtr(args[1])]
+		c.dndX = argFixed(args[2])
+		c.dndY = argFixed(args[3])
+		c.dndOffer = c.offers[argPtr(args[4])]
+		c.acceptDnDOffer()
+	case 2: // leave
+		if c.dndWindow != nil && c.dndWindow.h != nil && !c.dndWindow.closed {
+			c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.FileDragLeave})
 		}
-	})
-}
-
-func (clipboard) WatchChanges(changed func()) (func(), error) {
-	// This signal is already needed to detect ownership changes during
-	// reads. Removing the watch leaves that lightweight guard connected.
-	clip()
-	clipboardWatchGen++
-	gen := clipboardWatchGen
-	clipboardChanged = changed
-	return func() {
-		if clipboardWatchGen == gen {
-			clipboardChanged = nil
+		c.dndOffer = nil
+		c.dndWindow = nil
+	case 3: // motion(time, x, y)
+		if len(args) < 3 {
+			return
 		}
-	}, nil
-}
-
-func (s *gtkClipboardSource) release() {
-	if fn := s.released; fn != nil {
-		s.released = nil
-		fn()
-	}
-}
-
-func (c clipboard) WriteData(data transfer.Data, concealed bool, released func()) error {
-	if len(data.Formats()) == 0 {
-		c.Clear()
-		if released != nil {
-			released()
-		}
-		return nil
-	}
-	clipboardID++
-	s := &gtkClipboardSource{id: clipboardID, data: data, concealed: concealed, released: released}
-	gtkClipboardSources[s.id] = s
-	targets := gtkTargets(data.Formats())
-	if concealed {
-		targets = append(targets, gtkTargetEntry{target: cs(gtkPasswordManagerHint), info: uint32(len(targets))})
-	}
-	if !gtkClipboardSetWithData(clip(), unsafe.Pointer(&targets[0]), uint32(len(targets)), cbClipboardGet, cbClipboardClear, s.id) {
-		delete(gtkClipboardSources, s.id)
-		return errors.New("etch: cannot own the clipboard selection")
-	}
-	gtkClipboardCurrent = s
-	gtkClipboardSetCanStore(clip(), nil, 0)
-	return nil
-}
-
-func clipboardTargets() ([]transfer.Format, map[transfer.Format]ptr) {
-	var atoms ptr
-	var n int32
-	out := []transfer.Format{}
-	targets := map[transfer.Format]ptr{}
-	if !gtkClipboardWaitForTargets(clip(), &atoms, &n) || atoms == 0 {
-		return out, targets
-	}
-	defer gFree(atoms)
-	if n < 0 || n > 4096 {
-		return out, targets
-	}
-	for i := range int(n) {
-		atom := field[ptr](atoms, uintptr(i)*unsafe.Sizeof(ptr(0)))
-		name := takeStr(gdkAtomName(atom))
-		if name == "" || strings.ContainsAny(name, "\x00\r\n") {
-			continue
-		}
-		switch name {
-		case "TARGETS", "MULTIPLE", "TIMESTAMP", "SAVE_TARGETS":
-			continue
-		}
-		f := gtkFormat(name)
-		if f == driver.DragSessionFormat {
-			continue
-		}
-		if !slices.Contains(out, f) {
-			out = append(out, f)
-		}
-		// Prefer canonical MIME targets over aliases where both are offered,
-		// except for text: a bare text/plain is compound text, whose encoding
-		// escapes characters outside Latin-1 as \uXXXX literals, so the UTF-8
-		// targets always win.
-		switch {
-		case f == transfer.Text && (name == "UTF8_STRING" || name == "text/plain;charset=utf-8"):
-			targets[f] = atom
-		case targets[f] == 0 || (f != transfer.Text && name == string(f)):
-			targets[f] = atom
-		}
-		if f == transfer.URIList && targets[transfer.FileList] == 0 {
-			targets[transfer.FileList] = atom
-			if !slices.Contains(out, transfer.FileList) {
-				out = append(out, transfer.FileList)
+		c.dndX = argFixed(args[1])
+		c.dndY = argFixed(args[2])
+		c.acceptDnDOffer()
+	case 4: // drop
+		if c.dndOffer != nil && c.dndWindow != nil && c.dndWindow.h != nil && !c.dndWindow.closed {
+			if raw, ok := c.readOffer(c.dndOffer, "text/uri-list"); ok {
+				if files := parseURIList(string(raw)); len(files) > 0 {
+					c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{
+						Kind:  driver.FileDrop,
+						X:     c.dndX,
+						Y:     c.dndY,
+						Files: files,
+					})
+				}
+			}
+			if wl.proxyGetVersion(c.dndOffer.proxy) >= 3 {
+				wl.marshal(c.dndOffer.proxy, 3 /* finish */, 0, wl.proxyGetVersion(c.dndOffer.proxy), 0)
 			}
 		}
-		if strings.HasPrefix(name, "image/") && !slices.Contains(out, transfer.PNG) {
-			out = append(out, transfer.PNG)
+		c.dndOffer = nil
+		c.dndWindow = nil
+	case 5: // selection(offer)
+		if c.b.dataControlDev != 0 {
+			// Prefer zwlr_data_control_device_v1 for selection tracking (works unfocused).
+			return
+		}
+		var p uintptr
+		if len(args) > 0 {
+			p = argPtr(args[0])
+		}
+		if c.selection != nil && c.selection.proxy != p {
+			delete(c.offers, c.selection.proxy)
+			destroyOffer(wl, c.selection)
+		}
+		if p == 0 {
+			c.selection = nil
+		} else {
+			c.selection = c.offers[p]
+		}
+		if c.watchFn != nil {
+			c.watchFn()
 		}
 	}
-	return out, targets
 }
 
-func (clipboard) Formats() []transfer.Format {
-	formats, _ := clipboardTargets()
-	if s := gtkClipboardCurrent; s != nil {
-		return s.data.Formats()
+func (c *wlClipboard) acceptDnDOffer() {
+	if c.dndOffer == nil || c.dndWindow == nil || c.dndWindow.h == nil || c.dndWindow.closed {
+		return
 	}
-	return formats
+	hasURI := false
+	for _, m := range c.dndOffer.mimes {
+		if m == "text/uri-list" {
+			hasURI = true
+			break
+		}
+	}
+	var mimePtr uintptr
+	var cs []byte
+	if hasURI && c.dndWindow.h.SurfaceEvent(driver.SurfaceEvent{
+		Kind: driver.FileDragOver,
+		X:    c.dndX,
+		Y:    c.dndY,
+	}) == driver.OutcomeHandled {
+		cs = cstring("text/uri-list")
+		mimePtr = uintptr(unsafe.Pointer(&cs[0]))
+	}
+	c.b.wl.marshal(c.dndOffer.proxy, 0 /* accept */, 0, c.b.wl.proxyGetVersion(c.dndOffer.proxy), 0,
+		uint64(c.dndSerial), uint64(mimePtr),
+	)
+	runtime.KeepAlive(cs)
+	c.b.wl.displayFlush(c.b.display)
 }
 
-func (c clipboard) ReadData(formats []transfer.Format) (transfer.Data, error) {
-	generation := clipboardGeneration
-	offered, targets := clipboardTargets()
-	if generation != clipboardGeneration {
-		return transfer.Data{}, driver.ErrClipboardChanged
+func parseURIList(s string) []string {
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		u, err := url.Parse(line)
+		if err != nil || u.Scheme != "file" {
+			continue
+		}
+		p, err := url.PathUnescape(u.Path)
+		if err != nil {
+			p = u.Path
+		}
+		if p != "" {
+			out = append(out, p)
+		}
 	}
-	if s := gtkClipboardCurrent; s != nil {
-		if len(formats) == 0 {
-			formats = s.data.Formats()
-		}
-		d, err := s.data.Materialize(formats)
-		if generation != clipboardGeneration || gtkClipboardCurrent != s {
-			return transfer.Data{}, driver.ErrClipboardChanged
-		}
-		return d, err
+	return out
+}
+
+func (c *wlClipboard) readOffer(off *dataOffer, mime string) ([]byte, bool) {
+	if off == nil || off.proxy == 0 {
+		return nil, false
 	}
-	if len(formats) == 0 {
-		formats = offered
-		if len(formats) == 0 {
-			return transfer.Data{}, nil
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, false
+	}
+	cs := cstring(mime)
+	recvOp := uint32(1) // wl_data_offer.receive
+	if off.isControl {
+		recvOp = 0 // zwlr_data_control_offer_v1.receive
+	}
+	c.b.wl.marshal(off.proxy, recvOp, 0, c.b.wl.proxyGetVersion(off.proxy), 0,
+		uint64(uintptr(unsafe.Pointer(&cs[0]))),
+		uint64(w.Fd()),
+	)
+	runtime.KeepAlive(cs)
+	c.b.wl.displayFlush(c.b.display)
+	_ = w.Close()
+
+	data, err := io.ReadAll(r)
+	_ = r.Close()
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
+func (c *wlClipboard) hasMIME(mime string) bool {
+	if c.ownedData != nil {
+		_, ok := c.ownedData[mime]
+		return ok
+	}
+	if c.selection == nil {
+		return false
+	}
+	for _, m := range c.selection.mimes {
+		if m == mime {
+			return true
 		}
+	}
+	return false
+}
+
+func (c *wlClipboard) readMIME(mime string) ([]byte, bool) {
+	if c.ownedData != nil {
+		b, ok := c.ownedData[mime]
+		if !ok {
+			return nil, false
+		}
+		return append([]byte(nil), b...), true
+	}
+	if c.selection == nil {
+		return nil, false
+	}
+	return c.readOffer(c.selection, mime)
+}
+
+func (c *wlClipboard) WatchChanges(changed func()) (func(), error) {
+	c.watchFn = changed
+	return func() { c.watchFn = nil }, nil
+}
+
+func (c *wlClipboard) ReadData(formats []transfer.Format) (transfer.Data, error) {
+	want := formats
+	if len(want) == 0 {
+		want = c.Formats()
 	}
 	var reps []transfer.Representation
-	for n, f := range formats {
-		if slices.Contains(formats[:n], f) || !slices.Contains(offered, f) {
-			continue
-		}
-		var b []byte
-		if f == transfer.PNG && targets[f] == 0 {
-			b = c.ReadImage()
-			if b == nil {
-				return transfer.Data{}, errors.New("etch: cannot convert clipboard image")
+	for _, f := range want {
+		for _, m := range mimesForFormat(f) {
+			if c.hasMIME(m) {
+				if raw, ok := c.readMIME(m); ok {
+					reps = append(reps, transfer.Bytes(f, raw))
+					break
+				}
 			}
-		} else {
-			sd := gtkClipboardWaitForContents(clip(), targets[f])
-			if sd == 0 {
-				return transfer.Data{}, transfer.ErrFormat
-			}
-			length, p := gtkSelectionDataGetLength(sd), gtkSelectionDataGetData(sd)
-			if length < 0 || length > 64<<20 || (length != 0 && p == 0) {
-				gtkSelectionDataFree(sd)
-				return transfer.Data{}, errors.New("etch: invalid or oversized clipboard representation")
-			}
-			b = bytes.Clone(unsafe.Slice(*(**byte)(unsafe.Pointer(&p)), int(length)))
-			gtkSelectionDataFree(sd)
 		}
-		if generation != clipboardGeneration {
-			return transfer.Data{}, driver.ErrClipboardChanged
-		}
-		reps = append(reps, transfer.Bytes(f, b))
 	}
 	if len(reps) == 0 {
-		return transfer.Data{}, transfer.ErrFormat
+		if len(formats) > 0 {
+			return transfer.Data{}, transfer.ErrFormat
+		}
+		return transfer.Data{}, nil
 	}
 	return transfer.New(transfer.NewItem(reps...)), nil
 }
 
-func (clipboard) Flush() error {
-	s := gtkClipboardCurrent
-	if s == nil {
-		return nil
+func (c *wlClipboard) WriteData(data transfer.Data, concealed bool, released func()) error {
+	useCtrl := c.b.dataControlMgr != 0 && c.b.dataControlDev != 0
+	if !useCtrl && (c.b.dataDeviceMgr == 0 || c.b.dataDevice == 0) {
+		return driver.ErrUnsupported
 	}
-	generation := clipboardGeneration
-	d, err := s.data.Materialize(s.data.Formats())
-	if err != nil {
-		return err
+	mimes := map[string][]byte{}
+	for _, item := range data.Items() {
+		for _, f := range item.Formats() {
+			raw, err := item.Read(f)
+			if err != nil {
+				continue
+			}
+			for _, m := range mimesForFormat(f) {
+				if _, exists := mimes[m]; !exists {
+					mimes[m] = append([]byte(nil), raw...)
+				}
+			}
+		}
 	}
-	if gtkClipboardCurrent != s || generation != clipboardGeneration {
-		return driver.ErrClipboardChanged
+	if concealed {
+		mimes["x-kde-passwordManagerHint"] = []byte("secret")
 	}
-	// GTK still serves eager bytes if no clipboard manager is available;
-	// provider closures and their resources can be released in either case.
-	s.data = d
-	s.release()
-	if !gdkClipboardPersistence(gdkDisplayGetDefault()) {
-		return driver.ErrClipboardPersistence
+
+	c.releaseOwned()
+
+	wl := c.b.wl
+	var src uintptr
+	if useCtrl {
+		src = wl.marshal(c.b.dataControlMgr, 0 /* create_data_source */, wl.ifaceDataControlSource, wl.proxyGetVersion(c.b.dataControlMgr), 0, 0)
+	} else {
+		src = wl.marshal(c.b.dataDeviceMgr, 0 /* create_data_source */, wl.ifaceDataSource, wl.proxyGetVersion(c.b.dataDeviceMgr), 0, 0)
 	}
-	gtkClipboardStore(clip())
+	if src == 0 {
+		return errWayland("create_data_source failed")
+	}
+	c.ownedSource = src
+	c.ownedCtrl = useCtrl
+	c.ownedData = mimes
+	c.ownedRel = released
+
+	for m := range mimes {
+		cs := cstring(m)
+		wl.marshal(src, 0 /* offer */, 0, wl.proxyGetVersion(src), 0, uint64(uintptr(unsafe.Pointer(&cs[0]))))
+		runtime.KeepAlive(cs)
+	}
+
+	sendOp := uint32(1)   // wl_data_source.send
+	cancelOp := uint32(2) // wl_data_source.cancelled
+	if useCtrl {
+		sendOp = 0   // zwlr_data_control_source_v1.send
+		cancelOp = 1 // zwlr_data_control_source_v1.cancelled
+	}
+
+	wl.listen(src, func(opcode uint32, args []uint64) {
+		switch opcode {
+		case sendOp: // send(mime_type, fd)
+			if len(args) < 2 {
+				return
+			}
+			mime := goString(argPtr(args[0]))
+			fd := int(argI32(args[1]))
+			payload := c.ownedData[mime]
+			go func() {
+				_, _ = unix.Write(fd, payload)
+				_ = unix.Close(fd)
+			}()
+		case cancelOp: // cancelled
+			if c.ownedSource == src {
+				c.releaseOwned()
+			}
+		}
+	})
+
+	if useCtrl {
+		wl.marshal(c.b.dataControlDev, 0 /* set_selection */, 0, wl.proxyGetVersion(c.b.dataControlDev), 0, uint64(src))
+	} else {
+		wl.marshal(c.b.dataDevice, 1 /* set_selection */, 0, wl.proxyGetVersion(c.b.dataDevice), 0,
+			uint64(src), uint64(c.b.lastInputSerial),
+		)
+	}
+	wl.displayFlush(c.b.display)
 	return nil
 }
 
-func (c clipboard) Close() {
-	if gtkClipboardCurrent != nil {
-		c.Clear()
+func (c *wlClipboard) releaseOwned() {
+	if c.ownedSource != 0 {
+		c.b.wl.marshalDestroy(c.ownedSource, 1 /* destroy */)
+		c.ownedSource = 0
+		c.ownedCtrl = false
+	}
+	c.ownedData = nil
+	if rel := c.ownedRel; rel != nil {
+		c.ownedRel = nil
+		rel()
+	}
+}
+
+func (c *wlClipboard) startDrag(w *window, req driver.DragRequest) {
+	finishErr := func(err error) {
+		if req.Done != nil {
+			req.Done(transfer.Result{Canceled: true, Err: err})
+		}
+	}
+	if w == nil || w.closed || w.surface == 0 || c.b.dataDeviceMgr == 0 || c.b.dataDevice == 0 {
+		finishErr(driver.ErrUnsupported)
+		return
+	}
+	c.cancelDrag(nil)
+
+	mimes := map[string][]byte{}
+	for _, item := range req.Data.Items() {
+		for _, f := range item.Formats() {
+			raw, err := item.Read(f)
+			if err != nil {
+				continue
+			}
+			for _, m := range mimesForFormat(f) {
+				if _, exists := mimes[m]; !exists {
+					mimes[m] = append([]byte(nil), raw...)
+				}
+			}
+		}
+	}
+
+	wl := c.b.wl
+	src := wl.marshal(c.b.dataDeviceMgr, 0 /* create_data_source */, wl.ifaceDataSource, wl.proxyGetVersion(c.b.dataDeviceMgr), 0, 0)
+	if src == 0 {
+		finishErr(errWayland("create_data_source failed"))
+		return
+	}
+	for m := range mimes {
+		cs := cstring(m)
+		wl.marshal(src, 0 /* offer */, 0, wl.proxyGetVersion(src), 0, uint64(uintptr(unsafe.Pointer(&cs[0]))))
+		runtime.KeepAlive(cs)
+	}
+	if wl.proxyGetVersion(src) >= 3 {
+		var actions uint32
+		allowed := req.Operations.Allowed()
+		if allowed&transfer.Copy != 0 {
+			actions |= 1 // WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY
+		}
+		if allowed&transfer.Move != 0 {
+			actions |= 2 // WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE
+		}
+		if actions == 0 {
+			actions = 1
+		}
+		wl.marshal(src, 2 /* set_actions */, 0, wl.proxyGetVersion(src), 0, uint64(actions))
+	}
+
+	var iconSurf uintptr
+	var iconShm *shmSwapchain
+	if len(req.Preview) > 0 && req.Width > 0 && req.Height > 0 && c.b.compositor != 0 && c.b.shm != 0 {
+		iconSurf = wl.marshal(c.b.compositor, 0 /* create_surface */, wl.ifaceSurface, wl.proxyGetVersion(c.b.compositor), 0, 0)
+		if iconSurf != 0 {
+			iconShm = newShmSwapchain()
+			iconShm.present(wl, c.b.shm, iconSurf, req.Preview, req.Width*4, req.Width, req.Height, false, nil)
+		}
+	}
+
+	drag := &activeDrag{
+		win:     w,
+		source:  src,
+		icon:    iconSurf,
+		iconShm: iconShm,
+		data:    mimes,
+		done:    req.Done,
+	}
+	c.drag = drag
+
+	wl.listen(src, func(opcode uint32, args []uint64) {
+		switch opcode {
+		case 1: // send(mime_type, fd)
+			if len(args) < 2 {
+				return
+			}
+			mime := goString(argPtr(args[0]))
+			fd := int(argI32(args[1]))
+			payload := drag.data[mime]
+			go func() {
+				_, _ = unix.Write(fd, payload)
+				_ = unix.Close(fd)
+			}()
+		case 2: // cancelled
+			c.finishDrag(drag, transfer.Result{Canceled: true})
+		case 3: // dnd_drop_performed
+			drag.dropped = true
+		case 4: // dnd_finished
+			op := drag.action
+			if op == transfer.None {
+				op = transfer.Copy
+			}
+			c.finishDrag(drag, transfer.Result{Operation: op})
+		case 5: // action(dnd_action)
+			if len(args) > 0 {
+				switch argU32(args[0]) {
+				case 1:
+					drag.action = transfer.Copy
+				case 2:
+					drag.action = transfer.Move
+				default:
+					drag.action = transfer.None
+				}
+			}
+		}
+	})
+
+	wl.marshal(c.b.dataDevice, 0 /* start_drag */, 0, wl.proxyGetVersion(c.b.dataDevice), 0,
+		uint64(src),
+		uint64(w.surface),
+		uint64(iconSurf),
+		uint64(c.b.lastButtonSerial),
+	)
+	wl.displayFlush(c.b.display)
+}
+
+func (c *wlClipboard) cancelDrag(w *window) {
+	if c.drag == nil {
+		return
+	}
+	if w != nil && c.drag.win != w {
+		return
+	}
+	c.finishDrag(c.drag, transfer.Result{Canceled: true, Escaped: true})
+}
+
+func (c *wlClipboard) finishDrag(d *activeDrag, res transfer.Result) {
+	if c.drag != d {
+		return
+	}
+	c.drag = nil
+	wl := c.b.wl
+	if d.source != 0 {
+		wl.marshalDestroy(d.source, 1 /* destroy */)
+		d.source = 0
+	}
+	if d.iconShm != nil {
+		d.iconShm.destroy(wl)
+		d.iconShm = nil
+	}
+	if d.icon != 0 {
+		wl.marshalDestroy(d.icon, 0 /* destroy */)
+		d.icon = 0
+	}
+	if d.done != nil {
+		done := d.done
+		d.done = nil
+		done(res)
+	}
+}
+
+func (c *wlClipboard) Formats() []transfer.Format {
+	avail := c.AvailableFormats()
+	seen := map[transfer.Format]bool{}
+	var out []transfer.Format
+	for _, m := range avail {
+		if f, ok := formatForMIME(m); ok && !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (*wlClipboard) Flush() error { return nil }
+func (c *wlClipboard) Close() {
+	c.cancelDrag(nil)
+	c.releaseOwned()
+}
+
+func (c *wlClipboard) ReadText() string {
+	for _, m := range []string{"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"} {
+		if c.hasMIME(m) {
+			if b, ok := c.readMIME(m); ok {
+				return string(b)
+			}
+		}
+	}
+	return ""
+}
+
+func (c *wlClipboard) WriteText(text string) {
+	_ = c.WriteData(transfer.TextData(text), false, nil)
+}
+
+func (c *wlClipboard) ReadHTML() string {
+	if b, ok := c.readMIME("text/html"); ok {
+		return string(b)
+	}
+	return ""
+}
+
+func (c *wlClipboard) WriteHTML(markup string) {
+	_ = c.WriteData(transfer.New(transfer.NewItem(
+		transfer.Bytes(transfer.HTML, []byte(markup)),
+		transfer.Bytes(transfer.Text, []byte(markup)),
+	)), false, nil)
+}
+
+func (c *wlClipboard) ReadImage() []byte {
+	if b, ok := c.readMIME("image/png"); ok {
+		return b
+	}
+	return nil
+}
+
+func (c *wlClipboard) WriteImage(png []byte) error {
+	return c.WriteData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, png))), false, nil)
+}
+
+func (c *wlClipboard) Clear() {
+	c.releaseOwned()
+	if c.b.dataControlDev != 0 {
+		c.b.wl.marshal(c.b.dataControlDev, 0 /* set_selection */, 0, c.b.wl.proxyGetVersion(c.b.dataControlDev), 0, 0)
+		c.b.wl.displayFlush(c.b.display)
+		return
+	}
+	if c.b.dataDevice != 0 {
+		c.b.wl.marshal(c.b.dataDevice, 1 /* set_selection */, 0, c.b.wl.proxyGetVersion(c.b.dataDevice), 0,
+			0, uint64(c.b.lastInputSerial),
+		)
+		c.b.wl.displayFlush(c.b.display)
+	}
+}
+
+func (c *wlClipboard) AvailableFormats() []string {
+	if c.ownedData != nil {
+		out := make([]string, 0, len(c.ownedData))
+		for m := range c.ownedData {
+			out = append(out, m)
+		}
+		return out
+	}
+	if c.selection == nil {
+		return nil
+	}
+	return append([]string(nil), c.selection.mimes...)
+}
+
+func mimesForFormat(f transfer.Format) []string {
+	switch f {
+	case transfer.Text:
+		return []string{"text/plain;charset=utf-8", "text/plain", "UTF8_STRING"}
+	case transfer.HTML:
+		return []string{"text/html"}
+	case transfer.PNG:
+		return []string{"image/png"}
+	case transfer.URIList, transfer.FileList:
+		return []string{"text/uri-list"}
+	default:
+		if s := string(f); s != "" {
+			return []string{s}
+		}
+		return nil
+	}
+}
+
+func formatForMIME(mime string) (transfer.Format, bool) {
+	switch mime {
+	case "text/plain;charset=utf-8", "text/plain", "UTF8_STRING":
+		return transfer.Text, true
+	case "text/html":
+		return transfer.HTML, true
+	case "image/png":
+		return transfer.PNG, true
+	case "text/uri-list":
+		return transfer.URIList, true
+	default:
+		if strings.Contains(mime, "/") {
+			return transfer.Format(mime), true
+		}
+		return "", false
 	}
 }

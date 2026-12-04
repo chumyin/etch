@@ -3,1152 +3,1119 @@
 package linux
 
 import (
-	"slices"
+	"image"
+	"math"
+	"runtime"
+	"strings"
+	"time"
 	"unsafe"
 
-	"github.com/ebitengine/purego"
-
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/sys/transfer"
 )
 
-// GDK window state flags.
 const (
-	stateIconified  = 1 << 1
-	stateMaximized  = 1 << 2
-	stateFullscreen = 1 << 4
-	stateAbove      = 1 << 5
-	stateFocused    = 1 << 7
-	stateTiled      = 1 << 8
-	// The edges the window manager lets resize (GDK 3.22.23 and later).
-	stateTopResizable    = 1 << 10
-	stateRightResizable  = 1 << 12
-	stateBottomResizable = 1 << 14
-	stateLeftResizable   = 1 << 16
+	// xdg_toplevel::state values.
+	xdgStateMaximized  = 1
+	xdgStateFullscreen = 2
+	xdgStateResizing   = 3
+	xdgStateActivated  = 4
+
+	// zxdg_toplevel_decoration_v1::mode values.
+	xdgDecorationClientSide = 1
+	xdgDecorationServerSide = 2
 )
 
 type window struct {
 	b    *Backend
-	id   int
-	h    driver.WindowHandler
+	id   uint64
 	opts *driver.WindowOptions
+	h    driver.WindowHandler
 
-	win     ptr // GtkWindow
-	box     ptr // GtkBox holding the menu bar and the content surface
-	menubar ptr
-	accel   ptr
-	owner   int
-	ownMenu bool
-	// autoHideMenu shows the menu bar only while its menus are open;
-	// altAlone is an Alt press no other key or click has joined.
-	autoHideMenu, altAlone bool
-	// surface shows the content Etch draws.
-	surface *surface
-	// controls are the title buttons over the surface of a window with a
-	// hidden title bar (titlebar.go), in an overlay with the surface.
-	controls *windowControls
-	// csd tells that GTK decorates a frameless window or one with a hidden
-	// title bar itself, with an empty title bar: it draws the shadow and
-	// the border, and resizes the window at its edges (see useCSD).
-	csd bool
+	surface         uintptr
+	xdgSurface      uintptr
+	xdgToplevel     uintptr
+	xdgPopup        uintptr
+	layerSurface    uintptr
+	decoration      uintptr
+	fractionalScale uintptr
+	viewport        uintptr
+	frameCallback   uintptr
 
-	// flyout is how a flyout (WindowOptions.Flyout) was placed last, at
-	// flyoutSize, once placed is set. grabbed tells that a focusable one
-	// grabs the input, dismissing that it asks whether to close; unmaps
-	// counts the unmap events its hiding has yet to bring.
-	flyout                      driver.Flyout
-	flyoutSize                  driver.Size
-	placed, grabbed, dismissing bool
-	unmaps                      int
-	// layer tells that a panel is a layer surface (layer.go), put at
-	// layerAt, or centered by the compositor without it.
-	layer   bool
-	layerAt *driver.Point
-	// overlay tells that the layer surface is an always-on-top window
-	// (initOverlay), which never takes the keyboard by itself.
-	overlay bool
+	title       string
+	width       int
+	height      int
+	scale       float64 // exact scale factor (e.g. 1.0, 1.25, 1.5, 2.0)
+	intScale    int32   // integer fallback scale
+	configured  bool
+	visible     bool
+	focused     bool
+	minimized   bool
+	maximized   bool
+	fullscreen  bool
+	resizable   bool
+	movable     bool
+	minimizable bool
+	maximizable bool
+	closable    bool
+	alwaysOnTop bool
+	hasShadow   bool
+	opacity     float64
+	ignoreMouse bool
+	opaque      bool
+	closed      bool
 
-	closed    bool
-	appHid    bool
-	keepAbove bool
-	// ignoreMouse passes pointer events through the window to whatever is
-	// beneath it (SetIgnoreMouseEvents), and inputRegion through all of
-	// it but its rectangles, in DIPs from the top-left corner of the
-	// content (SetInputRegion), nil for none; ignoreMouse wins. allocWatched
-	// tells that the window's size-allocate shapes it again.
-	ignoreMouse  bool
-	inputRegion  []driver.Rect
-	allocWatched bool
-	// hiding tells that the window hides once the frame that asked for
-	// that returns (Hide), unless it shows again first.
-	hiding bool
-	// requested holds bounds set with SetBounds until GTK answers: GTK
-	// resizes asynchronously. previous is the size GTK gave the window then,
-	// which reports sent before still carry.
-	requested    *driver.Rect
-	previous     [2]int32
-	state        uint32
-	x, y, w, hgt int32
-	minW, minH   int32
-	maxW, maxH   int32
+	pendingW    int
+	pendingH    int
+	pendingMax  bool
+	pendingFS   bool
+	pendingAct  bool
+	pendingConf bool
 
-	// The last button press, used for window dragging and context menu
-	// positioning.
-	press struct {
-		button     int32
-		rootX      float64
-		rootY      float64
-		time       uint32
-		event      ptr
-		hasPressed bool
-	}
+	// Frame pacing state.
+	frameRequested bool
+	frameDeferred  bool
+	firstFrameDone bool
+	cursor         driver.Cursor
+	textInputOn    bool
+	textInputState driver.TextInputState
+	dropFormats    []transfer.Format
 
-	// dragPending holds whether a window drag was requested with the last
-	// press and waits for the pointer to move; see StartDrag.
-	dragPending bool
-	// layerMove is the move or resize of a layer surface by the pointer,
-	// while its button stays down (moveLayer).
-	layerMove *layerMove
+	// Software presentation fallback.
+	shm *shmSwapchain
 
-	// cursor is the resize cursor shown over an edge of a frameless
-	// window, and the page's cursor it replaced.
-	cursor struct {
-		on    bool
-		edge  int32
-		shown ptr
-		saved ptr // a reference
-	}
+	// Optional zero-GTK hidden-titlebar window buttons overlay.
+	controls *windowButtonsOverlay
+
+	// Outputs the surface currently overlaps.
+	outputs map[uintptr]bool
 }
 
-func (b *Backend) window(data ptr) *window {
-	w := b.windows[int(data)]
-	if w == nil || w.closed {
-		return nil
-	}
-	return w
-}
+var (
+	_ driver.Window             = (*window)(nil)
+	_ driver.InputRegionWindow  = (*window)(nil)
+	_ driver.Surface            = (*window)(nil)
+	_ driver.DamageHost         = (*window)(nil)
+	_ driver.DeltaAccessSurface = (*window)(nil)
+)
 
-func (b *Backend) NewWindow(o *driver.WindowOptions, h driver.WindowHandler) (driver.Window, error) {
-	b.nextID++
-	w := &window{b: b, id: b.nextID, h: h, opts: o, autoHideMenu: o.AutoHideMenu}
-	data := ptr(w.id)
+func (b *Backend) newWindow(opts *driver.WindowOptions, h driver.WindowHandler) (*window, error) {
+	b.nextWinID++
+	w := &window{
+		b:           b,
+		id:          b.nextWinID,
+		opts:        opts,
+		h:           h,
+		title:       opts.Title,
+		width:       max(opts.Width, 1),
+		height:      max(opts.Height, 1),
+		scale:       1.0,
+		intScale:    1,
+		resizable:   opts.Resizable,
+		movable:     opts.Movable,
+		minimizable: opts.Minimizable,
+		maximizable: opts.Maximizable,
+		closable:    opts.Closable,
+		alwaysOnTop: opts.AlwaysOnTop,
+		hasShadow:   opts.HasShadow,
+		opacity:     opts.Opacity,
+		opaque:      !opts.Transparent && opts.Flyout == nil,
+		cursor:      driver.CursorDefault,
+		outputs:     map[uintptr]bool{},
+	}
+	if opts.StateBounds != nil && opts.StateBounds.Width > 0 && opts.StateBounds.Height > 0 {
+		w.width = opts.StateBounds.Width
+		w.height = opts.StateBounds.Height
+	}
+	if w.opacity <= 0 {
+		w.opacity = 1
+	}
 
-	typ := int32(0) // GTK_WINDOW_TOPLEVEL
-	if o.Flyout != nil && o.Flyout.Tray == nil {
-		typ = 1 // GTK_WINDOW_POPUP
+	wl := b.wl
+	w.surface = wl.marshal(b.compositor, 0 /* WL_COMPOSITOR_CREATE_SURFACE */, wl.ifaceSurface, wl.proxyGetVersion(b.compositor), 0, 0)
+	if w.surface == 0 {
+		return nil, errWayland("wl_compositor_create_surface failed")
 	}
-	w.win = gtkWindowNew(typ)
-	gtkWindowSetTitle(w.win, cs(o.Title))
-	if o.Panel {
-		w.initLayer() // before anything realizes the window
-	} else if overlayWindow(o) {
-		w.initOverlay()
+	b.windows[w.surface] = w
+
+	wl.listen(w.surface, w.handleSurfaceEvent)
+
+	if b.fractionalScaleMgr != 0 {
+		w.fractionalScale = wl.marshal(b.fractionalScaleMgr, 1 /* get_fractional_scale */, wl.ifaceFractionalScale, 1, 0,
+			0, uint64(w.surface),
+		)
+		wl.listen(w.fractionalScale, func(opcode uint32, args []uint64) {
+			if opcode == 0 && len(args) > 0 { // preferred_scale (scale * 120)
+				if s := float64(argU32(args[0])) / 120.0; s > 0 {
+					w.updateScale(s)
+				}
+			}
+		})
 	}
-	if o.Center {
-		gtkWindowSetPosition(w.win, 1) // GTK_WIN_POS_CENTER
+	if b.viewporter != 0 {
+		w.viewport = wl.marshal(b.viewporter, 1 /* get_viewport */, wl.ifaceViewport, 1, 0,
+			0, uint64(w.surface),
+		)
+	}
+
+	if opts.Panel && b.layerShell != 0 {
+		w.createLayerSurface()
 	} else {
-		gtkWindowMove(w.win, int32(o.X), int32(o.Y))
-	}
-	gtkWindowSetResizable(w.win, o.Resizable)
-	gtkWindowSetDeletable(w.win, o.Closable)
-	if w.undecorated() {
-		if w.useCSD() {
-			w.decorate()
+		w.xdgSurface = wl.marshal(b.xdgWmBase, 2 /* get_xdg_surface */, wl.ifaceXdgSurface, wl.proxyGetVersion(b.xdgWmBase), 0,
+			0, uint64(w.surface),
+		)
+		wl.listen(w.xdgSurface, w.handleXdgSurfaceEvent)
+
+		if opts.Flyout != nil {
+			w.createPopup(*opts.Flyout)
 		} else {
-			gtkWindowSetDecorated(w.win, false)
-		}
-	}
-	if o.AlwaysOnTop {
-		w.SetAlwaysOnTop(true)
-	}
-	if o.SkipTaskbar {
-		gtkWindowSetSkipTaskbarHint(w.win, true)
-	}
-	if o.Opacity > 0 && o.Opacity < 1 {
-		gtkWidgetSetOpacity(w.win, o.Opacity)
-	}
-	w.minW, w.minH = int32(o.MinSize.Width), int32(o.MinSize.Height)
-	w.maxW, w.maxH = int32(o.MaxSize.Width), int32(o.MaxSize.Height)
-	w.applyGeometry()
-	if o.Transparent {
-		if visual := gdkScreenGetRGBAVisual(gtkWidgetGetScreen(w.win)); visual != 0 {
-			gtkWidgetSetVisual(w.win, visual)
-		}
-		gtkWidgetSetAppPaintable(w.win, true)
-	}
-	if p, ok := o.Parent.(*window); ok && p != nil {
-		gtkWindowSetTransientFor(w.win, p.win)
-		if o.Modal {
-			gtkWindowSetModal(w.win, true)
+			w.createToplevel()
 		}
 	}
 
-	w.box = gtkBoxNew(1, 0) // vertical
-	// GTK makes a window whose child has no natural size, as the web view,
-	// 200x200 by nature, and one the user cannot resize never smaller than
-	// its natural size.
-	gtkWidgetSetSizeRequest(w.box, 1, 1)
-	gtkContainerAdd(w.win, w.box)
-	if w.hiddenTitleBar() && !o.HideWindowButtons {
-		w.newControls()
-	}
-	w.createSurface()
-	if w.controls != nil {
-		gtkContainerAdd(w.controls.overlay, w.contentWidget())
-	} else {
-		gtkBoxPackStart(w.box, w.contentWidget(), true, true, 0)
-	}
-	w.accel = gtkAccelGroupNew()
-	gtkWindowAddAccelGroup(w.win, w.accel)
-	if b.appMenu != nil && w.hasAppMenu() {
-		w.installMenu(b.appMenu)
-	}
-	// GTK sizes the window with the menu bar.
-	width, height := int32(o.Width), int32(o.Height)
-	if o.UseContentSize {
-		in := w.contentInsets()
-		width, height = width+in.left+in.right, height+in.top+in.bottom
-	}
-	gtkWindowSetDefaultSize(w.win, max(width, 1), max(height, 1))
-	if w.layer {
-		w.sizeLayer(max(width, 1), max(height, 1))
+	w.applyOpaqueRegion()
+	w.initTitleBarControls()
+	wl.marshal(w.surface, 6 /* WL_SURFACE_COMMIT */, 0, wl.proxyGetVersion(w.surface), 0)
+	// Roundtrip so the compositor sends the initial xdg_surface.configure
+	// (and fractional scale) before callers attach a Vulkan swapchain or
+	// software wl_shm buffer (xdg-shell requires ack_configure before attach).
+	wl.displayRoundtrip(b.display)
+
+	if b.atspi != nil {
+		b.atspi.RegisterWindow(w.id, w.title, func(ev driver.SurfaceEvent) {
+			if !w.closed && w.h != nil {
+				w.h.SurfaceEvent(ev)
+			}
+		})
+		if b.atspi.Enabled() && w.h != nil {
+			w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.AccessibilityOn})
+		}
 	}
 
-	connect(w.win, "delete-event", cbDeleteEvent, data)
-	connect(w.win, "destroy", cbDestroy, data)
-	connect(w.win, "focus-in-event", cbFocusIn, data)
-	connect(w.win, "focus-out-event", cbFocusOut, data)
-	connect(w.win, "configure-event", cbConfigure, data)
-	connect(w.win, "window-state-event", cbWindowState, data)
-	connect(w.win, "key-press-event", cbMenuKey, data)
-	connect(w.win, "key-release-event", cbMenuKey, data)
-	connect(w.win, "realize", cbWindowRealize, data)
-	connectAfter(w.win, "map", cbWindowMap, data)
-
-	b.windows[w.id] = w
-	if (o.Frameless || w.hiddenTitleBar() && !b.compositorDecorates) && !w.csd && o.Flyout == nil && !w.layer && b.announceCSD != nil {
-		// GTK asks a Wayland compositor that speaks
-		// org_kde_kwin_server_decoration (KWin, COSMIC, Sway…) to decorate
-		// every window it does not decorate itself, an undecorated one
-		// too: say the window decorates itself, before it is mapped, so
-		// that the compositor draws no title bar. A hidden title bar keeps
-		// a tiling compositor's decorations (titlebar.go).
-		gtkWidgetRealize(w.win)
-		b.announceCSD(gtkWidgetGetWindow(w.win))
-	}
-	gtkWidgetShowAll(w.box)
-	if o.Flyout != nil {
-		w.initFlyout()
-	}
-	if o.Panel {
-		w.initPanel()
-	}
-	if o.FullScreen {
-		gtkWindowFullscreen(w.win)
-	} else if o.Maximized {
-		gtkWindowMaximize(w.win)
-	}
 	return w, nil
 }
 
-func (w *window) applyGeometry() {
-	g := gdkGeometry{MinWidth: w.minW, MinHeight: w.minH, MaxWidth: w.maxW, MaxHeight: w.maxH}
-	mask := int32(0)
-	if w.minW > 0 || w.minH > 0 {
-		mask |= 1 << 1 // GDK_HINT_MIN_SIZE
+func (w *window) createToplevel() {
+	wl := w.b.wl
+	w.xdgToplevel = wl.marshal(w.xdgSurface, 1 /* get_toplevel */, wl.ifaceXdgToplevel, wl.proxyGetVersion(w.xdgSurface), 0, 0)
+	wl.listen(w.xdgToplevel, w.handleToplevelEvent)
+
+	if w.title != "" {
+		w.SetTitle(w.title)
 	}
-	if w.maxW > 0 || w.maxH > 0 {
-		if g.MaxWidth == 0 {
-			g.MaxWidth = 1 << 20
-		}
-		if g.MaxHeight == 0 {
-			g.MaxHeight = 1 << 20
-		}
-		mask |= 1 << 2 // GDK_HINT_MAX_SIZE
+	appID := strings.TrimSuffix(w.b.appID, ".desktop")
+	if appID != "" {
+		cs := cstring(appID)
+		wl.marshal(w.xdgToplevel, 3 /* set_app_id */, 0, wl.proxyGetVersion(w.xdgToplevel), 0,
+			uint64(uintptr(unsafe.Pointer(&cs[0]))),
+		)
+		runtime.KeepAlive(cs)
 	}
-	gtkWindowSetGeometryHints(w.win, 0, &g, mask)
+	if parent, ok := w.opts.Parent.(*window); ok && parent != nil && parent.xdgToplevel != 0 {
+		wl.marshal(w.xdgToplevel, 1 /* set_parent */, 0, wl.proxyGetVersion(w.xdgToplevel), 0,
+			uint64(parent.xdgToplevel),
+		)
+	}
+	if w.opts.MinSize.Width > 0 || w.opts.MinSize.Height > 0 {
+		w.SetMinimumSize(w.opts.MinSize)
+	}
+	if w.opts.MaxSize.Width > 0 || w.opts.MaxSize.Height > 0 {
+		w.SetMaximumSize(w.opts.MaxSize)
+	}
+
+	if w.b.decorationMgr != 0 {
+		w.decoration = wl.marshal(w.b.decorationMgr, 1 /* get_toplevel_decoration */, wl.ifaceXdgToplevelDecoration, 1, 0,
+			0, uint64(w.xdgToplevel),
+		)
+		mode := uint32(xdgDecorationServerSide)
+		if w.opts.Frameless || w.opts.TitleBarStyle == "hidden" || w.opts.TitleBarStyle == "hiddenInset" {
+			mode = xdgDecorationClientSide
+		}
+		wl.marshal(w.decoration, 1 /* set_mode */, 0, 1, 0, uint64(mode))
+	}
+
+	if w.opts.Maximized {
+		w.Maximize()
+	}
+	if w.opts.FullScreen {
+		w.SetFullScreen(true)
+	}
 }
 
-func (w *window) cleanup() {
-	if w.closed {
+func (w *window) createLayerSurface() {
+	wl := w.b.wl
+	ns := cstring("etch-panel")
+	// Layer 3 = overlay (above fullscreen windows, out of taskbar).
+	w.layerSurface = wl.marshal(w.b.layerShell, 0 /* get_layer_surface */, wl.ifaceLayerSurface, wl.proxyGetVersion(w.b.layerShell), 0,
+		0,
+		uint64(w.surface),
+		0, // nil output = compositor chooses focused output
+		3, // ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY
+		uint64(uintptr(unsafe.Pointer(&ns[0]))),
+	)
+	runtime.KeepAlive(ns)
+	if w.layerSurface == 0 {
 		return
 	}
-	w.closed = true
-	delete(w.b.windows, w.id)
-	w.b.flyouts = slices.DeleteFunc(w.b.flyouts, func(x *window) bool { return x == w })
-	dropOwner(w.owner)
-	if w.accel != 0 {
-		// The window gives up its own reference as GTK destroys it; this
-		// is the one gtk_accel_group_new returned, as installMenu frees
-		// the group it replaces.
-		delete(roleKeys, w.accel)
-		gObjectUnref(w.accel)
-		w.accel = 0
+	wl.marshal(w.layerSurface, 0 /* set_size */, 0, wl.proxyGetVersion(w.layerSurface), 0,
+		uint64(uint32(max(w.width, 1))),
+		uint64(uint32(max(w.height, 1))),
+	)
+	// Keyboard interactivity: 2 = on_demand when focusable (v4+), 1 = exclusive on older, 0 = none.
+	var kbd uint32
+	if w.opts != nil && w.opts.Focusable {
+		if wl.proxyGetVersion(w.layerSurface) >= 4 {
+			kbd = 2 // on_demand
+		} else {
+			kbd = 1 // exclusive
+		}
 	}
-	if w.surface != nil {
-		w.surface.destroy()
-	}
-	if w.press.event != 0 {
-		gdkEventFree(w.press.event)
-		w.press.event = 0
-	}
-	w.releaseCursor()
+	wl.marshal(w.layerSurface, 4 /* set_keyboard_interactivity */, 0, wl.proxyGetVersion(w.layerSurface), 0, uint64(kbd))
+
+	wl.listen(w.layerSurface, func(opcode uint32, args []uint64) {
+		switch opcode {
+		case 0: // configure(serial, width, height)
+			if len(args) < 3 || w.closed {
+				return
+			}
+			serial := argU32(args[0])
+			cw, ch := int(argU32(args[1])), int(argU32(args[2]))
+			wl.marshal(w.layerSurface, 6 /* ack_configure */, 0, wl.proxyGetVersion(w.layerSurface), 0, uint64(serial))
+			first := !w.configured
+			w.configured = true
+			resized := false
+			if cw > 0 && ch > 0 && (cw != w.width || ch != w.height) {
+				w.width, w.height = cw, ch
+				resized = true
+			}
+			w.applyViewport()
+			w.applyOpaqueRegion()
+			if w.h != nil && (first || resized) {
+				if resized {
+					w.h.Resized()
+				}
+				w.h.SurfaceEvent(driver.SurfaceEvent{
+					Kind:   driver.SurfaceResize,
+					Width:  float64(w.width),
+					Height: float64(w.height),
+					Scale:  w.scale,
+				})
+			}
+			if first && w.visible && w.h != nil {
+				w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
+			}
+			if w.frameRequested {
+				w.armFrameCallback()
+			}
+		case 1: // closed
+			w.Close()
+		}
+	})
 }
 
-func (w *window) Handle() uintptr { return w.win }
+func (w *window) createPopup(f driver.Flyout) {
+	wl := w.b.wl
+	parent, _ := w.opts.Parent.(*window)
+	var parentXdg uintptr
+	if parent != nil {
+		parentXdg = parent.xdgSurface
+	}
+	pos := w.b.buildPositioner(f, w.width, w.height)
+	w.xdgPopup = wl.marshal(w.xdgSurface, 2 /* get_popup */, wl.ifaceXdgPopup, wl.proxyGetVersion(w.xdgSurface), 0,
+		0, uint64(parentXdg), uint64(pos),
+	)
+	wl.marshalDestroy(pos, 0 /* xdg_positioner.destroy */)
+	wl.listen(w.xdgPopup, func(opcode uint32, args []uint64) {
+		switch opcode {
+		case 0: // configure(x, y, width, height)
+			if len(args) >= 4 {
+				pw, ph := int(argI32(args[2])), int(argI32(args[3]))
+				if pw > 0 && ph > 0 {
+					w.pendingW, w.pendingH = pw, ph
+					w.pendingConf = true
+				}
+			}
+		case 1: // popup_done
+			w.Close()
+		}
+	})
+}
 
-func (w *window) SetTitle(title string) { gtkWindowSetTitle(w.win, cs(title)) }
-func (w *window) Title() string         { return goStr(gtkWindowGetTitle(w.win)) }
+func (b *Backend) buildPositioner(f driver.Flyout, width, height int) uintptr {
+	wl := b.wl
+	pos := wl.marshal(b.xdgWmBase, 1 /* create_positioner */, wl.ifaceXdgPositioner, wl.proxyGetVersion(b.xdgWmBase), 0, 0)
+	wl.marshal(pos, 1 /* set_size */, 0, wl.proxyGetVersion(pos), 0, int32Arg(int32(max(width, 1))), int32Arg(int32(max(height, 1))))
+	ax, ay := int32(f.Anchor.X), int32(f.Anchor.Y)
+	aw, ah := int32(max(f.Anchor.Width, 1)), int32(max(f.Anchor.Height, 1))
+	wl.marshal(pos, 2 /* set_anchor_rect */, 0, wl.proxyGetVersion(pos), 0, int32Arg(ax), int32Arg(ay), int32Arg(aw), int32Arg(ah))
+	// Anchor bottom-left, gravity bottom-right, allow slide/flip adjustments.
+	wl.marshal(pos, 3 /* set_anchor */, 0, wl.proxyGetVersion(pos), 0, 6 /* bottom_left */)
+	wl.marshal(pos, 4 /* set_gravity */, 0, wl.proxyGetVersion(pos), 0, 8 /* bottom_right */)
+	wl.marshal(pos, 5 /* set_constraint_adjustment */, 0, wl.proxyGetVersion(pos), 0, 0x3f /* slide|flip|resize */)
+	return pos
+}
 
-// The core marks the title of an edited document; GTK shows no file.
-func (w *window) SetRepresentedFile(string) {}
-func (w *window) SetDocumentEdited(bool)    {}
-
-// extents are the widths of the edges around a rectangle.
-type extents struct{ left, top, right, bottom int32 }
-
-// grow returns r with the extents around it.
-func (e extents) grow(r driver.Rect) driver.Rect {
-	return driver.Rect{
-		X: r.X - int(e.left), Y: r.Y - int(e.top),
-		Width: r.Width + int(e.left+e.right), Height: r.Height + int(e.top+e.bottom),
+func (w *window) handleSurfaceEvent(opcode uint32, args []uint64) {
+	switch opcode {
+	case 0: // enter(output)
+		if len(args) > 0 {
+			out := argPtr(args[0])
+			w.outputs[out] = true
+			if w.fractionalScale == 0 {
+				w.syncOutputScale()
+			}
+		}
+	case 1: // leave(output)
+		if len(args) > 0 {
+			delete(w.outputs, argPtr(args[0]))
+			if w.fractionalScale == 0 {
+				w.syncOutputScale()
+			}
+		}
+	case 2: // preferred_buffer_scale(factor)
+		if w.fractionalScale == 0 && len(args) > 0 {
+			if f := argI32(args[0]); f > 0 {
+				w.intScale = f
+				w.updateScale(float64(f))
+			}
+		}
 	}
 }
 
-// shrink returns r without the extents around its inside.
-func (e extents) shrink(r driver.Rect) driver.Rect {
-	return driver.Rect{
-		X: r.X + int(e.left), Y: r.Y + int(e.top),
-		Width: r.Width - int(e.left+e.right), Height: r.Height - int(e.top+e.bottom),
+func (w *window) syncOutputScale() {
+	best := int32(1)
+	for outPtr := range w.outputs {
+		if o := w.b.outputs[outPtr]; o != nil && o.scale > best {
+			best = o.scale
+		}
 	}
+	w.intScale = best
+	w.updateScale(float64(best))
 }
 
-// contentInsets returns where the content is inside the window GTK sizes:
-// below the menu bar, which GTK gives its natural height. That holds
-// before GTK lays out a menu bar that just showed or went, unlike where
-// it has the content.
-func (w *window) contentInsets() extents {
-	if w.menubar == 0 || !gtkWidgetGetVisible(w.menubar) {
-		return extents{}
-	}
-	var minimum, natural int32
-	gtkWidgetGetPreferredHeight(w.menubar, &minimum, &natural)
-	return extents{top: natural}
-}
-
-// SetBounds asks for the bounds of the window.
-func (w *window) SetBounds(r driver.Rect) {
-	if w.layer {
-		w.setLayerBounds(r)
+func (w *window) updateScale(s float64) {
+	if s <= 0 || math.Abs(s-w.scale) < 1e-4 {
 		return
 	}
-	w.setBounds(r)
+	w.scale = s
+	w.applyViewport()
+	if w.configured && w.h != nil && !w.closed {
+		w.h.SurfaceEvent(driver.SurfaceEvent{
+			Kind:   driver.SurfaceResize,
+			Width:  float64(w.width),
+			Height: float64(w.height),
+			Scale:  w.scale,
+		})
+	}
 }
+
+func (w *window) applyViewport() {
+	if w.closed || w.surface == 0 {
+		return
+	}
+	wl := w.b.wl
+	if w.viewport != 0 {
+		wl.marshal(w.viewport, 2 /* set_destination */, 0, 1, 0, int32Arg(int32(w.width)), int32Arg(int32(w.height)))
+	} else {
+		sc := int32(math.Round(w.scale))
+		if sc < 1 {
+			sc = 1
+		}
+		wl.marshal(w.surface, 8 /* WL_SURFACE_SET_BUFFER_SCALE */, 0, wl.proxyGetVersion(w.surface), 0, int32Arg(sc))
+	}
+}
+
+func (w *window) handleToplevelEvent(opcode uint32, args []uint64) {
+	switch opcode {
+	case 0: // configure(width, height, states)
+		if len(args) < 3 {
+			return
+		}
+		w.pendingW = int(argI32(args[0]))
+		w.pendingH = int(argI32(args[1]))
+		states := readWLArrayU32(argPtr(args[2]))
+		w.pendingMax = false
+		w.pendingFS = false
+		w.pendingAct = false
+		for _, st := range states {
+			switch st {
+			case xdgStateMaximized:
+				w.pendingMax = true
+			case xdgStateFullscreen:
+				w.pendingFS = true
+			case xdgStateActivated:
+				w.pendingAct = true
+			}
+		}
+		w.pendingConf = true
+	case 1: // close
+		if w.closed {
+			return
+		}
+		if w.h == nil || w.h.ShouldClose() {
+			w.Close()
+		}
+	}
+}
+
+func (w *window) handleXdgSurfaceEvent(opcode uint32, args []uint64) {
+	if opcode != 0 || len(args) < 1 || w.closed {
+		return
+	}
+	serial := argU32(args[0])
+	wl := w.b.wl
+	wl.marshal(w.xdgSurface, 4 /* ack_configure */, 0, wl.proxyGetVersion(w.xdgSurface), 0, uint64(serial))
+
+	firstConfigure := !w.configured
+	w.configured = true
+
+	resized := false
+	if w.pendingConf {
+		w.pendingConf = false
+		if w.pendingW > 0 && w.pendingH > 0 && (w.pendingW != w.width || w.pendingH != w.height) {
+			w.width = w.pendingW
+			w.height = w.pendingH
+			resized = true
+		}
+		wasMax, wasFS, wasAct := w.maximized, w.fullscreen, w.focused
+		w.maximized = w.pendingMax
+		w.fullscreen = w.pendingFS
+		w.focused = w.pendingAct
+
+		if w.h != nil {
+			if w.maximized != wasMax {
+				if w.maximized {
+					w.h.Maximized()
+				} else {
+					w.h.Unmaximized()
+				}
+			}
+			if w.fullscreen != wasFS {
+				if w.fullscreen {
+					w.h.EnteredFullScreen()
+				} else {
+					w.h.LeftFullScreen()
+				}
+			}
+			if w.focused != wasAct {
+				if w.focused {
+					w.h.Focused()
+					w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFocus})
+				} else {
+					w.h.Blurred()
+					w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceBlur})
+				}
+			}
+		}
+	}
+
+	w.applyViewport()
+	w.applyOpaqueRegion()
+	if w.controls != nil {
+		w.controls.reposition()
+	}
+
+	if w.h != nil && (firstConfigure || resized) {
+		if resized {
+			w.h.Resized()
+		}
+		w.h.SurfaceEvent(driver.SurfaceEvent{
+			Kind:   driver.SurfaceResize,
+			Width:  float64(w.width),
+			Height: float64(w.height),
+			Scale:  w.scale,
+		})
+	}
+	if firstConfigure && w.visible && w.h != nil {
+		w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
+	}
+	if w.frameRequested {
+		w.armFrameCallback()
+	}
+}
+
+func (w *window) applyOpaqueRegion() {
+	if w.closed || w.surface == 0 || w.b.compositor == 0 {
+		return
+	}
+	wl := w.b.wl
+	if !w.opaque {
+		wl.marshal(w.surface, 4 /* WL_SURFACE_SET_OPAQUE_REGION */, 0, wl.proxyGetVersion(w.surface), 0, 0)
+		return
+	}
+	reg := wl.marshal(w.b.compositor, 1 /* WL_COMPOSITOR_CREATE_REGION */, wl.ifaceRegion, 1, 0, 0)
+	if reg == 0 {
+		return
+	}
+	wl.marshal(reg, 1 /* WL_REGION_ADD */, 0, 1, 0, 0, 0, int32Arg(int32(w.width)), int32Arg(int32(w.height)))
+	wl.marshal(w.surface, 4 /* WL_SURFACE_SET_OPAQUE_REGION */, 0, wl.proxyGetVersion(w.surface), 0, uint64(reg))
+	wl.marshalDestroy(reg, 0 /* WL_REGION_DESTROY */)
+}
+
+func (w *window) armFrameCallback() {
+	if w.closed || w.surface == 0 || !w.configured {
+		return
+	}
+	if driver.PacingUncapped {
+		w.b.loop.armFrameTimer(time.Microsecond)
+		return
+	}
+	if w.frameCallback != 0 {
+		return
+	}
+	wl := w.b.wl
+	cb := wl.marshal(w.surface, 3 /* WL_SURFACE_FRAME */, wl.ifaceCallback, 1, 0, 0)
+	w.frameCallback = cb
+	wl.listen(cb, func(opcode uint32, _ []uint64) {
+		if opcode != 0 {
+			return
+		}
+		wl.destroyProxy(cb)
+		if w.frameCallback == cb {
+			w.frameCallback = 0
+		}
+		w.deliverFrame()
+	})
+	wl.marshal(w.surface, 6 /* WL_SURFACE_COMMIT */, 0, wl.proxyGetVersion(w.surface), 0)
+	wl.displayFlush(w.b.display)
+}
+
+func (w *window) deliverFrame() {
+	if w.closed || !w.frameRequested || w.h == nil {
+		return
+	}
+	w.frameRequested = false
+	out := w.h.SurfaceEvent(driver.SurfaceEvent{
+		Kind:      driver.SurfaceFrame,
+		Timestamp: driver.MonotonicNow(),
+	})
+	if out == driver.OutcomeDeferred {
+		w.frameDeferred = true
+	} else {
+		w.frameDeferred = false
+	}
+}
+
+// exportForeignHandle requests a zxdg_exported_v2 handle for Portal dialogs.
+func (w *window) exportForeignHandle(ready func(parentID string, unexport func())) {
+	if w == nil || w.closed || w.surface == 0 || w.b.exporterV2 == 0 {
+		ready("", nil)
+		return
+	}
+	wl := w.b.wl
+	exp := wl.marshal(w.b.exporterV2, 1 /* export_toplevel */, wl.ifaceXdgExportedV2, 1, 0,
+		0, uint64(w.surface),
+	)
+	if exp == 0 {
+		ready("", nil)
+		return
+	}
+	var done bool
+	wl.listen(exp, func(opcode uint32, args []uint64) {
+		if opcode != 0 || done || len(args) == 0 {
+			return
+		}
+		done = true
+		handle := goString(argPtr(args[0]))
+		unexport := func() {
+			wl.marshalDestroy(exp, 0 /* destroy */)
+		}
+		if handle == "" {
+			unexport()
+			ready("", nil)
+			return
+		}
+		ready("wayland:"+handle, unexport)
+	})
+	wl.displayFlush(w.b.display)
+}
+
+// --- driver.Window implementation ---
+
+func (w *window) Handle() uintptr { return w.surface }
+
+func (w *window) Surface() driver.Surface {
+	if w.opts != nil && w.opts.Surface {
+		return w
+	}
+	return nil
+}
+
+func (w *window) SetTitle(title string) {
+	w.title = title
+	if w.closed || w.xdgToplevel == 0 {
+		return
+	}
+	cs := cstring(title)
+	w.b.wl.marshal(w.xdgToplevel, 2 /* set_title */, 0, w.b.wl.proxyGetVersion(w.xdgToplevel), 0,
+		uint64(uintptr(unsafe.Pointer(&cs[0]))),
+	)
+	runtime.KeepAlive(cs)
+	w.b.wl.displayFlush(w.b.display)
+}
+
+func (w *window) Title() string              { return w.title }
+func (*window) SetRepresentedFile(string)    {}
+func (*window) SetDocumentEdited(bool)       {}
+func (w *window) SetBounds(r driver.Rect)    { w.SetContentBounds(r) }
+func (w *window) Bounds() driver.Rect        { return driver.Rect{Width: w.width, Height: w.height} }
+func (w *window) ContentBounds() driver.Rect { return driver.Rect{Width: w.width, Height: w.height} }
 
 func (w *window) SetContentBounds(r driver.Rect) {
-	r = w.contentInsets().grow(r)
-	if w.layer {
-		w.setLayerBounds(r) // no frame around it
+	if r.Width <= 0 || r.Height <= 0 {
 		return
 	}
-	w.setBounds(r)
-}
-
-// setBounds asks for the bounds of the window.
-func (w *window) setBounds(r driver.Rect) {
-	width, height := w.constrain(int32(r.Width), int32(r.Height))
-	r.Width, r.Height = int(width), int(height)
-	if w.requested == nil {
-		gtkWindowGetSize(w.win, &w.previous[0], &w.previous[1])
+	w.width = r.Width
+	w.height = r.Height
+	w.applyViewport()
+	if w.configured && w.h != nil && !w.closed {
+		w.h.Resized()
+		w.h.SurfaceEvent(driver.SurfaceEvent{
+			Kind:   driver.SurfaceResize,
+			Width:  float64(w.width),
+			Height: float64(w.height),
+			Scale:  w.scale,
+		})
 	}
-	w.requested = &r
-	// GTK keeps a window the user cannot resize at least as large as its
-	// default size.
-	gtkWindowSetDefaultSize(w.win, width, height)
-	gtkWindowMove(w.win, int32(r.X), int32(r.Y))
-	gtkWindowResize(w.win, width, height)
-}
-
-// constrain returns the size GTK gives the window when asked for one:
-// within its minimum and maximum sizes, and no smaller than its content, or
-// than the content's natural size when the user cannot resize the window.
-func (w *window) constrain(width, height int32) (int32, int32) {
-	var minW, natW, minH, natH int32
-	gtkWidgetGetPreferredWidth(w.box, &minW, &natW)
-	gtkWidgetGetPreferredHeight(w.box, &minH, &natH)
-	if !gtkWindowGetResizable(w.win) {
-		minW, minH = natW, natH
-	}
-	if w.maxW > 0 {
-		width = min(width, w.maxW)
-	}
-	if w.maxH > 0 {
-		height = min(height, w.maxH)
-	}
-	return max(width, w.minW, minW), max(height, w.minH, minH)
-}
-
-// Bounds returns the bounds of the window.
-func (w *window) Bounds() driver.Rect {
-	if w.layer {
-		return w.layerBounds()
-	}
-	if w.requested != nil {
-		return *w.requested
-	}
-	var x, y, width, height int32
-	gtkWindowGetPosition(w.win, &x, &y)
-	gtkWindowGetSize(w.win, &width, &height)
-	return driver.Rect{X: int(x), Y: int(y), Width: int(width), Height: int(height)}
-}
-
-// size returns the size GTK gives the window, or was asked to give it.
-func (w *window) size() (width, height int32) {
-	if r := w.requested; r != nil {
-		return int32(r.Width), int32(r.Height)
-	}
-	gtkWindowGetSize(w.win, &width, &height)
-	return width, height
-}
-
-// ContentBounds returns where the content is inside the window, below the menu bar.
-func (w *window) ContentBounds() driver.Rect {
-	return w.contentInsets().shrink(w.Bounds())
 }
 
 func (w *window) SetMinimumSize(s driver.Size) {
-	w.minW, w.minH = int32(s.Width), int32(s.Height)
-	w.applyGeometry()
+	if w.closed || w.xdgToplevel == 0 {
+		return
+	}
+	w.b.wl.marshal(w.xdgToplevel, 8 /* set_min_size */, 0, w.b.wl.proxyGetVersion(w.xdgToplevel), 0,
+		int32Arg(int32(max(s.Width, 0))), int32Arg(int32(max(s.Height, 0))),
+	)
 }
 
 func (w *window) SetMaximumSize(s driver.Size) {
-	w.maxW, w.maxH = int32(s.Width), int32(s.Height)
-	w.applyGeometry()
+	if w.closed || w.xdgToplevel == 0 {
+		return
+	}
+	w.b.wl.marshal(w.xdgToplevel, 7 /* set_max_size */, 0, w.b.wl.proxyGetVersion(w.xdgToplevel), 0,
+		int32Arg(int32(max(s.Width, 0))), int32Arg(int32(max(s.Height, 0))),
+	)
 }
 
 func (w *window) SetResizable(v bool) {
+	w.resizable = v
 	if !v {
-		// Keep the size it has or was given (see SetBounds).
-		width, height := w.size()
-		gtkWindowSetDefaultSize(w.win, width, height)
-	}
-	gtkWindowSetResizable(w.win, v)
-	if w.controls != nil {
-		w.layoutControls() // with a maximize button or without
+		w.SetMinimumSize(driver.Size{Width: w.width, Height: w.height})
+		w.SetMaximumSize(driver.Size{Width: w.width, Height: w.height})
 	}
 }
-
-func (w *window) IsResizable() bool   { return gtkWindowGetResizable(w.win) }
-func (w *window) SetMovable(bool)     {}
-func (w *window) IsMovable() bool     { return true }
-func (w *window) SetMinimizable(bool) {}
-func (w *window) IsMinimizable() bool { return !w.opts.Panel }
-func (w *window) SetMaximizable(bool) {}
-func (w *window) IsMaximizable() bool { return gtkWindowGetResizable(w.win) && !w.opts.Panel }
-func (w *window) SetClosable(v bool) {
-	gtkWindowSetDeletable(w.win, v)
-	if w.controls != nil {
-		w.layoutControls() // with a close button or without
+func (w *window) IsResizable() bool               { return w.resizable }
+func (w *window) SetMovable(v bool)               { w.movable = v }
+func (w *window) IsMovable() bool                 { return w.movable }
+func (w *window) SetMinimizable(v bool)           { w.minimizable = v }
+func (w *window) IsMinimizable() bool             { return w.minimizable }
+func (w *window) SetMaximizable(v bool)           { w.maximizable = v }
+func (w *window) IsMaximizable() bool             { return w.maximizable }
+func (w *window) SetClosable(v bool)              { w.closable = v }
+func (w *window) IsClosable() bool                { return w.closable }
+func (w *window) SetAlwaysOnTop(v bool)           { w.alwaysOnTop = v }
+func (w *window) IsAlwaysOnTop() bool             { return w.alwaysOnTop }
+func (w *window) ShowInactive()                   { w.Show() }
+func (w *window) IsVisible() bool                 { return w.visible && !w.closed }
+func (w *window) Blur()                           {}
+func (w *window) IsFocused() bool                 { return w.focused }
+func (w *window) CornerRadius() float64           { return 0 }
+func (w *window) IsMinimized() bool               { return w.minimized }
+func (w *window) IsMaximized() bool               { return w.maximized }
+func (w *window) IsFullScreen() bool              { return w.fullscreen }
+func (w *window) Center()                         {}
+func (w *window) SetBackgroundColor(driver.Color) {}
+func (w *window) SetOpacity(v float64)            { w.opacity = v }
+func (w *window) Opacity() float64                { return w.opacity }
+func (w *window) SetHasShadow(v bool)             { w.hasShadow = v }
+func (w *window) HasShadow() bool                 { return w.hasShadow }
+func (w *window) IgnoresMouseEvents() bool        { return w.ignoreMouse }
+func (w *window) SetContentProtection(bool)       {}
+func (w *window) SetVibrancy(string)              {}
+func (w *window) SetVibrancyTint(*driver.Color)   {}
+func (w *window) SetActiveAppearance(bool)        {}
+func (w *window) SetWindowButtonsTheme(string)    {}
+func (w *window) SetSkipTaskbar(bool)             {}
+func (w *window) SetVisibleOnAllWorkspaces(bool)  {}
+func (w *window) SetIcon([]byte) error            { return nil }
+func (w *window) SetMenu(*driver.Menu)            {}
+func (w *window) SetAutoHideMenu(bool)            {}
+func (w *window) TitleBar() driver.TitleBar {
+	if w.controls == nil || w.fullscreen {
+		return driver.TitleBar{}
 	}
-}
-
-func (w *window) IsClosable() bool { return gtkWindowGetDeletable(w.win) }
-func (w *window) SetAlwaysOnTop(v bool) {
-	if w.overlay {
-		// gtk-layer-shell turns no layer surface back into a window: it
-		// stays above.
-		return
+	tb := driver.TitleBar{Height: w.controls.height}
+	if w.controls.leading {
+		tb.Left = w.controls.width
+	} else {
+		tb.Right = w.controls.width
 	}
-	w.keepAbove = v
-	gtkWindowSetKeepAbove(w.win, v)
+	return tb
 }
-
-// IsAlwaysOnTop reports the requested state: only some window managers
-// reflect it in the window state. An overlay on a layer surface is above
-// for good.
-func (w *window) IsAlwaysOnTop() bool { return w.overlay || w.keepAbove || w.state&stateAbove != 0 }
+func (w *window) FlashFrame(bool) {}
 
 func (w *window) Show() {
-	if w.opts.Flyout != nil {
-		w.showFlyout(w.flyout.Focusable)
+	if w.closed {
 		return
 	}
-	if w.layer {
-		w.layerKeyboard(true)
+	wasVisible := w.visible
+	w.visible = true
+	if w.configured && !wasVisible && w.h != nil {
+		w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
 	}
-	wasVisible := gtkWidgetGetVisible(w.win)
-	w.willShow()
-	gtkWidgetShow(w.win)
-	gtkWindowPresent(w.win)
-	if !wasVisible && w.surface != nil && w.state&stateIconified == 0 {
-		w.surface.send(driver.SurfaceEvent{Kind: driver.SurfaceShown})
-	}
-}
-
-func (w *window) ShowInactive() {
-	if w.opts.Flyout != nil {
-		w.showFlyout(false)
-		return
-	}
-	if w.layer {
-		w.layerKeyboard(false)
-	}
-	wasVisible := gtkWidgetGetVisible(w.win)
-	w.willShow()
-	gtkWidgetShow(w.win)
-	if !wasVisible && w.surface != nil && w.state&stateIconified == 0 {
-		w.surface.send(driver.SurfaceEvent{Kind: driver.SurfaceShown})
-	}
-}
-
-// willShow makes Bounds report where GTK asks for a window about to show
-// until it shows. A window that shows again before a Hide stays shown.
-func (w *window) willShow() {
-	w.hiding = false
-	w.appHid = false
-	if gtkWidgetGetVisible(w.win) {
-		return
-	}
-	if w.requested == nil {
-		b := w.Bounds() // what GTK asks for, while the window does not show
-		w.requested = &b
-		w.previous[0], w.previous[1] = w.size()
+	w.b.activateWithPendingToken(w)
+	if w.frameRequested {
+		w.armFrameCallback()
 	}
 }
 
 func (w *window) Hide() {
-	if w.opts.Flyout != nil {
-		w.hideFlyout()
+	if w.closed || !w.visible {
 		return
 	}
-	if s := w.surface; s != nil && s.drawing() {
-		// Hiding while drawing defers until the frame returns: hide the window
-		// before subsequent events (G_PRIORITY_HIGH).
-		if !w.hiding {
-			w.hiding = true
-			gIdleAddFull(-100, cbHideLater, ptr(w.id), 0)
-		}
-		return
-	}
-	wasVisible := gtkWidgetGetVisible(w.win)
-	w.hiding = false
-	gtkWidgetHide(w.win)
-	if wasVisible && w.surface != nil && w.state&stateIconified == 0 {
-		w.surface.send(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
+	w.visible = false
+	// Detach buffer to unmap surface on Wayland.
+	wl := w.b.wl
+	wl.marshal(w.surface, 1 /* WL_SURFACE_ATTACH */, 0, wl.proxyGetVersion(w.surface), 0, 0, 0, 0)
+	wl.marshal(w.surface, 6 /* WL_SURFACE_COMMIT */, 0, wl.proxyGetVersion(w.surface), 0)
+	wl.displayFlush(w.b.display)
+	if w.h != nil {
+		w.h.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
 	}
 }
-
-func (w *window) IsVisible() bool { return gtkWidgetGetVisible(w.win) && !w.hiding }
 
 func (w *window) Focus() {
-	if w.opts.Flyout != nil {
-		// A popup takes the keyboard only by its grab, as it shows.
-		w.showFlyout(w.flyout.Focusable)
+	if w.closed || w.surface == 0 {
 		return
 	}
-	w.b.dismissFlyouts(w)
-	if w.layer {
-		w.layerKeyboard(true)
-	}
-	wasVisible := gtkWidgetGetVisible(w.win)
-	w.willShow() // presenting shows a hidden window
-	gtkWindowPresent(w.win)
-	if !wasVisible && w.surface != nil && w.state&stateIconified == 0 {
-		w.surface.send(driver.SurfaceEvent{Kind: driver.SurfaceShown})
-	}
+	w.b.activateWithPendingToken(w)
 }
 
-func (w *window) Blur()           {}
-func (w *window) IsFocused() bool { return gtkWindowIsActive(w.win) }
+func (w *window) Minimize() {
+	if w.closed || w.xdgToplevel == 0 {
+		return
+	}
+	w.minimized = true
+	w.b.wl.marshal(w.xdgToplevel, 13 /* set_minimized */, 0, w.b.wl.proxyGetVersion(w.xdgToplevel), 0)
+	w.b.wl.displayFlush(w.b.display)
+}
 
-// CornerRadius is 0: the window manager draws the corners, and GTK does
-// not tell their radius.
-func (w *window) CornerRadius() float64 { return 0 }
+func (w *window) Maximize() {
+	if w.closed || w.xdgToplevel == 0 {
+		return
+	}
+	w.b.wl.marshal(w.xdgToplevel, 9 /* set_maximized */, 0, w.b.wl.proxyGetVersion(w.xdgToplevel), 0)
+	w.b.wl.displayFlush(w.b.display)
+}
 
-func (w *window) Minimize()         { gtkWindowIconify(w.win) }
-func (w *window) IsMinimized() bool { return w.state&stateIconified != 0 }
-func (w *window) Maximize()         { gtkWindowMaximize(w.win) }
-func (w *window) Unmaximize()       { gtkWindowUnmaximize(w.win) }
-func (w *window) IsMaximized() bool { return gtkWindowIsMaximized(w.win) }
-func (w *window) Restore()          { gtkWindowDeiconify(w.win) }
+func (w *window) Unmaximize() {
+	if w.closed || w.xdgToplevel == 0 {
+		return
+	}
+	w.b.wl.marshal(w.xdgToplevel, 10 /* unset_maximized */, 0, w.b.wl.proxyGetVersion(w.xdgToplevel), 0)
+	w.b.wl.displayFlush(w.b.display)
+}
+
+func (w *window) Restore() {
+	if w.fullscreen {
+		w.SetFullScreen(false)
+	}
+	if w.maximized {
+		w.Unmaximize()
+	}
+	w.minimized = false
+}
 
 func (w *window) SetFullScreen(v bool) {
-	if v {
-		gtkWindowFullscreen(w.win)
-	} else {
-		gtkWindowUnfullscreen(w.win)
-	}
-}
-
-func (w *window) IsFullScreen() bool { return w.state&stateFullscreen != 0 }
-
-func (w *window) SetProgressBar(state string, value float64) {
-	l := &w.b.launcher
-	l.showing = state != ""
-	l.progress = value
-	if state == "indeterminate" {
-		l.progress = 1
-	}
-	w.b.updateLauncherEntry()
-}
-
-func (w *window) FlashFrame(flash bool) { gtkWindowSetUrgencyHint(w.win, flash) }
-func (w *window) SetSkipTaskbar(v bool) { gtkWindowSetSkipTaskbarHint(w.win, v) }
-
-func (w *window) SetVisibleOnAllWorkspaces(v bool) {
-	if v {
-		gtkWindowStick(w.win)
-	} else {
-		gtkWindowUnstick(w.win)
-	}
-}
-
-func (w *window) SetIcon(png []byte) error {
-	if png == nil {
-		gtkWindowSetIcon(w.win, 0) // back to the default icon
-		return nil
-	}
-	pix, err := pixbufFromPNG(png)
-	if err != nil {
-		return err
-	}
-	defer gObjectUnref(pix)
-	gtkWindowSetIcon(w.win, pix)
-	return nil
-}
-
-func (w *window) Center() {
-	if w.layer {
-		w.centerLayer()
+	if w.closed || w.xdgToplevel == 0 {
 		return
 	}
-	b := w.Bounds()
-	for _, d := range (screen{}).Displays() {
-		if d.Primary {
-			area := d.WorkArea
-			x, y := area.X+(area.Width-b.Width)/2, area.Y+(area.Height-b.Height)/2
-			if w.requested != nil {
-				// Bounds that GTK has not confirmed yet move with it.
-				w.requested.X, w.requested.Y = x, y
-			}
-			gtkWindowMove(w.win, int32(x), int32(y))
-			return
-		}
+	if v {
+		w.b.wl.marshal(w.xdgToplevel, 11 /* set_fullscreen */, 0, w.b.wl.proxyGetVersion(w.xdgToplevel), 0, 0)
+	} else {
+		w.b.wl.marshal(w.xdgToplevel, 12 /* unset_fullscreen */, 0, w.b.wl.proxyGetVersion(w.xdgToplevel), 0)
 	}
+	w.b.wl.displayFlush(w.b.display)
 }
-
-func (w *window) SetBackgroundColor(driver.Color) {}
-
-func (w *window) SetOpacity(v float64)          { gtkWidgetSetOpacity(w.win, v) }
-func (w *window) Opacity() float64              { return gtkWidgetGetOpacity(w.win) }
-func (w *window) SetContentProtection(bool)     {}
-func (w *window) SetVibrancy(string)            {}
-func (w *window) SetVibrancyTint(*driver.Color) {}
-func (w *window) SetActiveAppearance(bool)      {}
-
-func (w *window) IgnoresMouseEvents() bool { return w.ignoreMouse }
 
 func (w *window) SetIgnoreMouseEvents(v bool) {
 	w.ignoreMouse = v
-	w.applyInputShape(true)
-}
-
-// shapesInput tells that the window has an input shape of Etch's.
-func (w *window) shapesInput() bool { return w.ignoreMouse || w.inputRegion != nil }
-
-// applyInputShape gives the window an input shape, which passes the
-// pointer through to what is beneath outside it: an empty one to ignore
-// the mouse, the input region's rectangles, or none, which removes it. A
-// window not realized yet gets it as it realizes, and again as it maps.
-// GTK gives a window it decorates itself an input shape of its own, to
-// let the pointer through its shadow, as it allocates its size: the
-// window's size-allocate, after GTK's, shapes it again, as it does the
-// region where the content moved in the window, as under a menu bar
-// that shows. Under Wayland the shape takes effect with the surface's
-// next commit: a frame is drawn for it, when draw is set.
-func (w *window) applyInputShape(draw bool) {
-	if w.closed {
-		return
-	}
-	if w.shapesInput() && !w.allocWatched {
-		w.allocWatched = true
-		connectAfter(w.win, "size-allocate", cbWindowAllocated, ptr(w.id))
-	}
-	win := gtkWidgetGetWindow(w.win)
-	if win == 0 {
-		return
-	}
-	loadInputRegion() // binds the GDK and cairo region functions
-	loadSurface()     // and gtk_widget_queue_draw, for a window without native UI
-	switch {
-	case w.ignoreMouse:
-		region := cairoRegionCreateRectangle(&gdkRectangle{})
-		gdkWindowInputShapeCombineRegion(win, region, 0, 0)
-		cairoRegionDestroy(region)
-	case w.inputRegion != nil:
-		shapeInputRegion(w, win)
-	default:
-		gdkWindowInputShapeCombineRegion(win, 0, 0, 0)
-	}
-	if draw {
-		gtkWidgetQueueDraw(w.win)
+	if v {
+		w.SetInputRegion([]driver.Rect{})
+	} else {
+		w.SetInputRegion(nil)
 	}
 }
 
-// SetWindowButtonsTheme does nothing: GTK's title buttons follow the
-// theme, which is the application's.
-func (w *window) SetWindowButtonsTheme(string) {}
+// SetInputRegion implements driver.InputRegionWindow via wl_surface.set_input_region.
+func (w *window) SetInputRegion(region []driver.Rect) {
+	if w.closed || w.surface == 0 || w.b.compositor == 0 {
+		return
+	}
+	wl := w.b.wl
+	if region == nil {
+		wl.marshal(w.surface, 5 /* WL_SURFACE_SET_INPUT_REGION */, 0, wl.proxyGetVersion(w.surface), 0, 0)
+		wl.marshal(w.surface, 6 /* WL_SURFACE_COMMIT */, 0, wl.proxyGetVersion(w.surface), 0)
+		return
+	}
+	reg := wl.marshal(w.b.compositor, 1 /* WL_COMPOSITOR_CREATE_REGION */, wl.ifaceRegion, 1, 0, 0)
+	if reg == 0 {
+		return
+	}
+	for _, r := range region {
+		if r.Width > 0 && r.Height > 0 {
+			wl.marshal(reg, 1 /* WL_REGION_ADD */, 0, 1, 0,
+				int32Arg(int32(r.X)), int32Arg(int32(r.Y)),
+				int32Arg(int32(r.Width)), int32Arg(int32(r.Height)),
+			)
+		}
+	}
+	wl.marshal(w.surface, 5 /* WL_SURFACE_SET_INPUT_REGION */, 0, wl.proxyGetVersion(w.surface), 0, uint64(reg))
+	wl.marshalDestroy(reg, 0 /* WL_REGION_DESTROY */)
+	wl.marshal(w.surface, 6 /* WL_SURFACE_COMMIT */, 0, wl.proxyGetVersion(w.surface), 0)
+	wl.displayFlush(w.b.display)
+}
 
-// StartDrag begins moving the window with the last button press. On an
-// undecorated window the compositor takes the pointer once the move
-// starts, so the move waits until the pointer moves, keeping a second
-// press free to reach the page as a double click. Decorated windows
-// observe no motion on the page, so they move at once.
+func (w *window) SetProgressBar(state string, value float64) {
+	w.b.setProgress(state, value)
+}
+
 func (w *window) StartDrag() {
-	if !w.press.hasPressed {
+	if w.closed || w.xdgToplevel == 0 || w.b.seat == 0 || w.b.lastButtonSerial == 0 {
 		return
 	}
-	if !w.undecorated() {
-		gtkWindowBeginMoveDrag(w.win, w.press.button, int32(w.press.rootX), int32(w.press.rootY), w.press.time)
-		return
-	}
-	w.dragPending = true
+	w.b.wl.marshal(w.xdgToplevel, 5 /* move */, 0, w.b.wl.proxyGetVersion(w.xdgToplevel), 0,
+		uint64(w.b.seat), uint64(w.b.lastButtonSerial),
+	)
+	w.b.wl.displayFlush(w.b.display)
 }
-
-// checkDragStart starts a pending window drag once the pointer moves past
-// the drag threshold with the button still down, and reports whether the
-// pointer moves a layer surface, whose motion is not the page's.
-func (w *window) checkDragStart(event ptr) bool {
-	if !w.dragPending {
-		return false
-	}
-	// GdkEventMotion: state 48, x_root 64, y_root 72.
-	if field[uint32](event, 48)&(1<<8) == 0 {
-		// The button went up without the pointer moving.
-		w.dragPending = false
-		return false
-	}
-	const dragThreshold = 8 // pixels, as GTK's
-	dx, dy := field[float64](event, 64)-w.press.rootX, field[float64](event, 72)-w.press.rootY
-	if dx*dx+dy*dy < dragThreshold*dragThreshold {
-		return false
-	}
-	w.dragPending = false
-	if w.layer {
-		// The compositor moves toplevels only: a layer surface follows the
-		// pointer itself.
-		w.layerMove = &layerMove{edge: -1, start: w.layerBounds()}
-		return w.moveLayer(event)
-	}
-	gtkWindowBeginMoveDrag(w.win, w.press.button, int32(w.press.rootX), int32(w.press.rootY), w.press.time)
-	return false
-}
-
-// GTK gives windows without decorations no resize edges, so the outer
-// pixels of the page resize frameless windows, as in Electron. Those GTK
-// decorates itself (useCSD) resize at its edges, around the page.
-const (
-	resizeInset  = 5  // pixels of the page along the edges
-	resizeCorner = 16 // pixels along the edges from a corner that resize it
-)
-
-// resizeEdges are the GdkWindowEdge values, with their cursors and the
-// states in which the window manager lets them resize the window.
-var resizeEdges = [8]struct {
-	cursor string
-	states uint32
-}{
-	{"nw-resize", stateTopResizable | stateLeftResizable},
-	{"n-resize", stateTopResizable},
-	{"ne-resize", stateTopResizable | stateRightResizable},
-	{"w-resize", stateLeftResizable},
-	{"e-resize", stateRightResizable},
-	{"sw-resize", stateBottomResizable | stateLeftResizable},
-	{"s-resize", stateBottomResizable},
-	{"se-resize", stateBottomResizable | stateRightResizable},
-}
-
-// resizeEdge returns the GdkWindowEdge a pointer event on the page (a
-// GdkEventMotion or GdkEventButton) would resize, or -1.
-func (w *window) resizeEdge(event ptr) int32 {
-	// GdkEventMotion and GdkEventButton: window 8, x 24, y 32.
-	if !w.undecorated() || w.csd || w.state&(stateMaximized|stateFullscreen) != 0 ||
-		field[ptr](event, 8) != w.contentWindow() || !gtkWindowGetResizable(w.win) {
-		return -1
-	}
-	x, y := field[float64](event, 24), field[float64](event, 32)
-	var page gdkRectangle
-	gtkWidgetGetAllocation(w.contentWidget(), &page)
-	width, height := float64(page.Width), float64(page.Height)
-	atTop := page.Y == 0 // no menu bar above the page
-	top, bottom := atTop && y < resizeInset, y >= height-resizeInset
-	left, right := x < resizeInset, x >= width-resizeInset
-	if !top && !bottom && !left && !right {
-		return -1
-	}
-	// Near a corner, the edges resize the corner.
-	top = top || (left || right) && atTop && y < resizeCorner
-	bottom = bottom || (left || right) && y >= height-resizeCorner
-	left = left || (top || bottom) && x < resizeCorner
-	right = right || (top || bottom) && x >= width-resizeCorner
-	var edge int32
-	switch {
-	case top && left:
-		edge = 0
-	case top && right:
-		edge = 2
-	case bottom && left:
-		edge = 5
-	case bottom && right:
-		edge = 7
-	case top:
-		edge = 1
-	case bottom:
-		edge = 6
-	case left:
-		edge = 3
-	default:
-		edge = 4
-	}
-	// Tiled windows resize at the edges the window manager allows, as
-	// with GTK's own decorations.
-	const resizable = stateTopResizable | stateRightResizable | stateBottomResizable | stateLeftResizable
-	if need := resizeEdges[edge].states; w.state&resizable != 0 && w.state&need != need ||
-		w.state&resizable == 0 && w.state&stateTiled != 0 {
-		return -1
-	}
-	return edge
-}
-
-var resizeEdgeCursors [len(resizeEdges)]ptr
-
-// showResizeCursor shows the cursor of a resize edge over the page, or
-// the page's own cursor again for -1.
-func (w *window) showResizeCursor(edge int32) {
-	c := &w.cursor
-	if edge < 0 && !c.on {
-		return
-	}
-	page := w.contentWindow()
-	current := gdkWindowGetCursor(page)
-	if edge < 0 {
-		if c.on && current == c.shown {
-			gdkWindowSetCursor(page, c.saved)
-		}
-		w.releaseCursor()
-		return
-	}
-	if !c.on || current != c.shown {
-		// The pointer comes onto an edge, or WebKit changed the cursor.
-		w.releaseCursor()
-		if current != 0 {
-			gObjectRef(current)
-		}
-		c.on, c.edge, c.saved = true, -1, current
-	}
-	if c.edge != edge {
-		cursor := resizeEdgeCursors[edge]
-		if cursor == 0 {
-			cursor = gdkCursorNewFromName(gdkWindowGetDisplay(page), cs(resizeEdges[edge].cursor))
-			resizeEdgeCursors[edge] = cursor
-		}
-		gdkWindowSetCursor(page, cursor)
-		c.edge, c.shown = edge, cursor
-	}
-}
-
-// releaseCursor forgets the page's cursor kept to restore.
-func (w *window) releaseCursor() {
-	if w.cursor.saved != 0 {
-		gObjectUnref(w.cursor.saved)
-	}
-	w.cursor.on, w.cursor.edge, w.cursor.shown, w.cursor.saved = false, -1, 0, 0
-}
-
-// hiddenTitleBar reports a TitleBarStyle that hides the title bar (not a
-// frameless window's, which has no buttons either).
-func (w *window) hiddenTitleBar() bool {
-	o := w.opts
-	return !o.Frameless && (o.TitleBarStyle == "hidden" || o.TitleBarStyle == "hiddenInset")
-}
-
-// undecorated reports a window without the window manager's decorations,
-// whose page's outer pixels resize it unless GTK decorates it (useCSD).
-func (w *window) undecorated() bool { return w.opts.Frameless || w.hiddenTitleBar() }
-
-// useCSD reports whether GTK decorates an undecorated window itself, as it
-// does the windows of GNOME's apps: its client-side decorations, with an
-// empty title bar, draw the shadow and the border around the page, and
-// resize the window at its edges, where they are. That is on Wayland,
-// whose compositors leave windows that decorate themselves without either.
-// GTK sizes the window without them, so that the page keeps the size asked
-// for, and drops them while the window is maximized or in full screen.
-//
-// Not decorated:
-//   - Windows without a shadow (DisableShadow), as before.
-//   - Transparent windows: the decorations would outline the window's
-//     rectangle around a page that shows its own shape.
-//   - Flyouts and panels: popups take no decorations, a panel on Wayland
-//     is a layer surface, which the compositor sizes and puts without
-//     them, and both have a look of their own (Flyout.Shadow).
-//   - Overlays on a layer surface (initOverlay), which the compositor puts
-//     without them too, and resizes through no edges of GTK's: the page's
-//     edges resize them (moveLayer).
-//   - A hidden title bar where a tiling compositor decorates windows
-//     itself (Hyprland, Sway): it keeps what the compositor draws.
-func (w *window) useCSD() bool {
-	o := w.opts
-	return o.HasShadow && !o.Transparent && o.Flyout == nil && !o.Panel && !w.layer &&
-		!(w.hiddenTitleBar() && w.b.compositorDecorates)
-}
-
-// decorate has GTK decorate the window itself, before it is realized, with
-// a title bar that never shows: GtkWindow lays out and draws no title bar
-// that is not visible, and keeps its decorations.
-func (w *window) decorate() {
-	gtkWindowSetTitlebar(w.win, gtkBoxNew(0, 0))
-	w.csd = true
-}
-
-// The shadow comes with the window (useCSD): GTK styles the decorations
-// of a window that shows once, so that a style taking them away later
-// changes nothing until the window is hidden and shown again, and then
-// leaves the page smaller.
-func (w *window) SetHasShadow(bool) {}
-
-// HasShadow reports whether the window manager decorates the window, or GTK
-// draws a shadow around it.
-func (w *window) HasShadow() bool { return !w.undecorated() || w.csd }
 
 func (w *window) TitleBarDoubleClicked() {
-	if w.IsMaximized() {
+	if w.maximized {
 		w.Unmaximize()
-	} else {
+	} else if w.maximizable {
 		w.Maximize()
 	}
 }
 
-func (w *window) Close() {
-	if !w.closed {
-		if s := w.surface; s != nil && s.drawing() {
-			// GTK uses the window once the frame returns: destroy it after,
-			// before the next events (G_PRIORITY_HIGH).
-			gIdleAddFull(-100, cbCloseLater, ptr(w.id), 0)
-			return
-		}
-		if w.opts.Flyout != nil {
-			w.ungrab()
-		}
-		gtkWidgetDestroy(w.win)
+func (w *window) PlaceFlyout(f driver.Flyout, size driver.Size) {
+	if w.closed || w.xdgPopup == 0 {
+		return
+	}
+	if size.Width > 0 && size.Height > 0 {
+		w.width = size.Width
+		w.height = size.Height
+	}
+	wl := w.b.wl
+	if wl.proxyGetVersion(w.xdgPopup) >= 3 {
+		pos := w.b.buildPositioner(f, w.width, w.height)
+		w.b.popupRepositionToken++
+		wl.marshal(w.xdgPopup, 2 /* reposition */, 0, wl.proxyGetVersion(w.xdgPopup), 0,
+			uint64(pos), uint64(w.b.popupRepositionToken),
+		)
+		wl.marshalDestroy(pos, 0)
+		wl.displayFlush(w.b.display)
 	}
 }
 
-// Signal handlers. data carries the window id.
-var (
-	cbDeleteEvent, cbDestroy, cbFocusIn, cbFocusOut, cbConfigure, cbWindowState ptr
-	cbButtonPress, cbMotion, cbControlsAllocated, cbDecorationLayout            ptr
-	cbCloseLater, cbHideLater                                                   ptr
-	cbWindowRealize, cbWindowMap, cbWindowAllocated                             ptr
-)
+func (w *window) Close() {
+	if w.closed {
+		return
+	}
+	w.closed = true
+	wl := w.b.wl
 
-func field[T any](p ptr, offset uintptr) T {
-	return *(*T)(unsafe.Add(*(*unsafe.Pointer)(unsafe.Pointer(&p)), offset))
+	if w.b.pointerFocus == w {
+		w.b.pointerFocus = nil
+	}
+	if w.b.keyboardFocus == w {
+		w.b.stopKeyRepeat()
+		w.b.keyboardFocus = nil
+	}
+	if w.b.textInputFocus == w {
+		w.b.textInputFocus = nil
+	}
+	if w.b.atspi != nil {
+		w.b.atspi.UnregisterWindow(w.id)
+	}
+	delete(w.b.windows, w.surface)
+
+	if w.frameCallback != 0 {
+		wl.destroyProxy(w.frameCallback)
+		w.frameCallback = 0
+	}
+	if w.controls != nil {
+		w.controls.destroy()
+		w.controls = nil
+	}
+	if w.shm != nil {
+		w.shm.destroy(wl)
+		w.shm = nil
+	}
+	if w.decoration != 0 {
+		wl.marshalDestroy(w.decoration, 0)
+		w.decoration = 0
+	}
+	if w.fractionalScale != 0 {
+		wl.marshalDestroy(w.fractionalScale, 0)
+		w.fractionalScale = 0
+	}
+	if w.viewport != 0 {
+		wl.marshalDestroy(w.viewport, 0)
+		w.viewport = 0
+	}
+	if w.xdgToplevel != 0 {
+		wl.marshalDestroy(w.xdgToplevel, 0)
+		w.xdgToplevel = 0
+	}
+	if w.xdgPopup != 0 {
+		wl.marshalDestroy(w.xdgPopup, 0)
+		w.xdgPopup = 0
+	}
+	if w.layerSurface != 0 {
+		wl.marshalDestroy(w.layerSurface, 7 /* destroy */)
+		w.layerSurface = 0
+	}
+	if w.xdgSurface != 0 {
+		wl.marshalDestroy(w.xdgSurface, 0)
+		w.xdgSurface = 0
+	}
+	if w.surface != 0 {
+		wl.marshalDestroy(w.surface, 0)
+		w.surface = 0
+	}
+	wl.displayFlush(w.b.display)
+
+	if w.h != nil {
+		w.h.Closed()
+	}
 }
 
-func initWindowCallbacks() {
-	b := func() *Backend { return theBackend }
-	cbDeleteEvent = purego.NewCallback(func(widget, event, data ptr) bool {
-		if w := b().window(data); w != nil {
-			return !w.h.ShouldClose()
+// --- driver.RenderHost & driver.DamageHost implementation ---
+
+func (w *window) Caps() driver.HostCaps {
+	return driver.CapDisplayLink | driver.CapNativeDamage | driver.CapImmediateFrames
+}
+
+func (w *window) Native() driver.SurfaceNative {
+	if w.closed {
+		return driver.SurfaceNative{}
+	}
+	return driver.SurfaceNative{
+		Composed:       w.opts != nil && (w.opts.Transparent || w.opts.Flyout != nil),
+		WaylandDisplay: w.b.display,
+		WaylandSurface: w.surface,
+	}
+}
+
+func (w *window) Size() (width, height, scale float64) {
+	return float64(w.width), float64(w.height), w.scale
+}
+
+func (w *window) RefreshRate() float64 {
+	best := 0.0
+	for outPtr := range w.outputs {
+		if o := w.b.outputs[outPtr]; o != nil && o.refreshHz > best {
+			best = o.refreshHz
 		}
-		return false
-	})
-	cbDestroy = purego.NewCallback(func(widget, data ptr) {
-		if w := b().window(data); w != nil {
-			w.cleanup()
-			w.h.Closed()
-		}
-	})
-	cbWindowRealize = purego.NewCallback(func(widget, data ptr) {
-		if w := b().window(data); w != nil && w.shapesInput() {
-			w.applyInputShape(true)
-		}
-	})
-	cbWindowMap = cbWindowRealize
-	cbWindowAllocated = purego.NewCallback(func(widget, allocation, data ptr) {
-		if w := b().window(data); w != nil && w.shapesInput() {
-			w.applyInputShape(false)
-		}
-	})
-	cbCloseLater = purego.NewCallback(func(data ptr) int32 {
-		if w := b().window(data); w != nil {
-			w.Close()
-		}
-		return 0 // G_SOURCE_REMOVE
-	})
-	cbHideLater = purego.NewCallback(func(data ptr) int32 {
-		if w := b().window(data); w != nil && w.hiding {
-			w.hiding = false
-			w.Hide()
-		}
-		return 0 // G_SOURCE_REMOVE
-	})
-	cbFocusIn = purego.NewCallback(func(widget, event, data ptr) bool {
-		if w := b().window(data); w != nil {
-			w.h.Focused()
-		}
-		return false
-	})
-	cbFocusOut = purego.NewCallback(func(widget, event, data ptr) bool {
-		if w := b().window(data); w != nil {
-			w.altAlone = false
-			w.h.Blurred()
-			if w.trayFlyout() && w.flyout.Focusable && !w.grabbingChild() && w.modalChild() == nil {
-				w.dismissFlyout(false)
+	}
+	if best == 0 {
+		for _, o := range w.b.outputs {
+			if o.refreshHz > best {
+				best = o.refreshHz
 			}
 		}
-		return false
-	})
-	cbConfigure = purego.NewCallback(func(widget, event, data ptr) bool {
-		w := b().window(data)
-		if w == nil {
-			return false
-		}
-		// GdkEventConfigure: x, y, width, height at offsets 20..32.
-		x, y := field[int32](event, 20), field[int32](event, 24)
-		width, height := field[int32](event, 28), field[int32](event, 32)
-		moved := x != w.x || y != w.y
-		resized := width != w.w || height != w.hgt
-		w.x, w.y, w.w, w.hgt = x, y, width, height
-		if r := w.requested; r != nil {
-			var cw, ch int32
-			gtkWindowGetSize(w.win, &cw, &ch)
-			rw, rh := w.size()
-			done := false
-			switch {
-			case cw != rw || ch != rh:
-				if cw == w.previous[0] && ch == w.previous[1] {
-					gtkWindowResize(w.win, rw, rh)
-				} else {
-					done = true
-				}
-			default:
-				done = true
-			}
-			if done {
-				w.requested = nil
-			}
-		}
-		if resized {
-			w.h.Resized()
-		}
-		if moved {
-			w.h.Moved()
-		}
-		return false
-	})
-	cbWindowState = purego.NewCallback(func(widget, event, data ptr) bool {
-		w := b().window(data)
-		if w == nil {
-			return false
-		}
-		// GdkEventWindowState: changed_mask at 20, new_window_state at 24.
-		changed, state := field[uint32](event, 20), field[uint32](event, 24)
-		w.state = state
-		if changed&stateIconified != 0 {
-			if state&stateIconified != 0 {
-				w.h.Minimized()
-			} else {
-				w.h.Restored()
-			}
-			// Nothing of a minimized window shows (Surface.Occluded).
-			if s := w.surface; s != nil {
-				kind := driver.SurfaceShown
-				if state&stateIconified != 0 {
-					kind = driver.SurfaceHidden
-				}
-				s.send(driver.SurfaceEvent{Kind: kind})
-			}
-		}
-		if changed&stateMaximized != 0 {
-			if state&stateMaximized != 0 {
-				w.h.Maximized()
-			} else {
-				w.h.Unmaximized()
-			}
-		}
-		if changed&stateFullscreen != 0 {
-			if state&stateFullscreen != 0 {
-				w.h.EnteredFullScreen()
-			} else {
-				w.h.LeftFullScreen()
-			}
-			if w.menubar != 0 {
-				gtkWidgetSetVisible(w.menubar, !w.menuHides())
-			}
-			if w.controls != nil {
-				w.fullScreenChanged()
-			}
-		}
-		return false
-	})
-	cbControlsAllocated = purego.NewCallback(func(widget, allocation, data ptr) {
-		if w := b().window(data); w != nil && w.controls != nil {
-			w.measureControls()
-		}
-	})
-	// The desktop's button layout changed: every window's title buttons
-	// follow it.
-	cbDecorationLayout = purego.NewCallback(func(settings, pspec, data ptr) {
-		for _, w := range b().windows {
-			if w.controls != nil && !w.closed {
-				w.layoutControls()
-			}
-		}
-		// Theme.WindowButtons too.
-		theBackend.h.ThemeChanged()
-	})
-	cbButtonPress = purego.NewCallback(func(widget, event, data ptr) bool {
-		w := b().window(data)
-		if w == nil {
-			return false
-		}
-		w.altAlone = false
-		// GdkEventButton: time 20, button 52, x_root 64, y_root 72.
-		w.press.time = field[uint32](event, 20)
-		w.press.button = int32(field[uint32](event, 52))
-		w.press.rootX = field[float64](event, 64)
-		w.press.rootY = field[float64](event, 72)
-		w.press.hasPressed = true
-		w.layerMove = nil
-		if w.press.event != 0 {
-			gdkEventFree(w.press.event)
-		}
-		w.press.event = gdkEventCopy(event)
-		if edge := w.resizeEdge(event); edge >= 0 {
-			// GdkEventButton: type 0; GDK_BUTTON_PRESS, not a double click.
-			switch {
-			case field[int32](event, 0) != 4 || w.press.button != 1:
-			case w.layer:
-				// As a move: the compositor resizes toplevels only.
-				w.layerMove = &layerMove{edge: edge, start: w.layerBounds()}
-			default:
-				gtkWindowBeginResizeDrag(w.win, edge, w.press.button, int32(w.press.rootX), int32(w.press.rootY), w.press.time)
-			}
-			return true // the edges are not the page's
-		}
-		return false
-	})
-	cbMotion = purego.NewCallback(func(widget, event, data ptr) bool {
-		w := b().window(data)
-		if w == nil {
-			return false
-		}
-		if w.layerMove != nil && w.moveLayer(event) {
-			return true
-		}
-		edge := w.resizeEdge(event)
-		w.showResizeCursor(edge)
-		dragging := w.checkDragStart(event)
-		return dragging || edge >= 0
-	})
+	}
+	return best
+}
+
+func (w *window) Occluded() bool                  { return !w.visible || w.minimized }
+func (*window) WideGamut() bool                   { return false }
+func (*window) ShowsMaterial() bool               { return false }
+func (*window) SetFrameRate(float64)              {}
+func (*window) SetResidency(driver.ResidencyTier) {}
+func (*window) SetBackground(driver.Color)        {}
+
+func (w *window) SetOpaque(opaque bool) {
+	if w.opaque == opaque {
+		return
+	}
+	w.opaque = opaque
+	w.applyOpaqueRegion()
+}
+
+func (w *window) FirstFrame() {
+	w.firstFrameDone = true
+}
+
+func (w *window) RequestFrame(urgency driver.FrameUrgency) {
+	if w.closed {
+		return
+	}
+	w.frameRequested = true
+	if urgency == driver.FrameImmediate {
+		w.b.loop.armFrameTimer(time.Microsecond)
+		return
+	}
+	w.armFrameCallback()
+}
+
+func (w *window) FrameNow() {
+	if w.closed || !w.frameDeferred {
+		return
+	}
+	w.frameDeferred = false
+	w.frameRequested = true
+	w.deliverFrame()
+}
+
+func (w *window) PresentPixels(pix []byte, stride, width, height int) {
+	w.PresentDamage(pix, stride, width, height, nil)
+}
+
+func (w *window) PresentDamage(pix []byte, stride, width, height int, damage []image.Rectangle) {
+	if w.closed || !w.configured || w.surface == 0 || w.b.shm == 0 || width <= 0 || height <= 0 {
+		return
+	}
+	if w.shm == nil {
+		w.shm = newShmSwapchain()
+	}
+	w.applyViewport()
+	w.shm.present(w.b.wl, w.b.shm, w.surface, pix, stride, width, height, w.opaque, damage)
+	w.b.wl.displayFlush(w.b.display)
+}
+
+// --- driver.SurfaceInput implementation ---
+
+func (w *window) SetCursor(c driver.Cursor) {
+	w.cursor = c
+	if w.b.pointerFocus == w {
+		w.b.applyCursor(c)
+	}
+}
+
+func (w *window) SetTextInput(t driver.TextInputState) {
+	w.textInputState = t
+	w.textInputOn = t.Active
+	if w.b.textInputFocus == w {
+		w.b.syncTextInput(w)
+	}
+}
+
+func (w *window) UpdateAccessibility(tree *driver.AccessTree) {
+	if w.b.atspi != nil && !w.closed {
+		w.b.atspi.UpdateTree(w.id, w.title, tree)
+	}
+}
+
+func (w *window) ApplyAccessibilityDelta(delta *driver.AccessDelta) {
+	if w.b.atspi != nil && !w.closed {
+		w.b.atspi.ApplyDelta(w.id, w.title, delta)
+	}
+}
+
+func (w *window) StartDataDrag(req driver.DragRequest) { w.b.clip.startDrag(w, req) }
+func (w *window) CancelDataDrag()                      { w.b.clip.cancelDrag(w) }
+func (w *window) SetDropFormats(f []transfer.Format) {
+	w.dropFormats = append([]transfer.Format(nil), f...)
 }
