@@ -24,6 +24,9 @@ func TestSpringPhysicsRetargetAndSettle(t *testing.T) {
 	if !ok || vMid <= 10 || vMid >= 100 {
 		t.Fatalf("unexpected midpoint value %v (ok=%v)", vMid, ok)
 	}
+	if vel, ok := m.SpringVelocity(id); !ok || vel <= 0 {
+		t.Fatalf("expected positive spring velocity mid-flight, got vel=%v ok=%v", vel, ok)
+	}
 
 	// Late-turn reversal back toward 0 preserves stability and triggers OnSettle only once complete.
 	if !m.SetSpringTarget(id, 0, nil, nil) {
@@ -35,6 +38,12 @@ func TestSpringPhysicsRetargetAndSettle(t *testing.T) {
 		if act == 0 {
 			break
 		}
+	}
+	if vel, ok := m.SpringVelocity(id); !ok || vel != 0 {
+		t.Fatalf("expected settled spring velocity == 0, got vel=%v ok=%v", vel, ok)
+	}
+	if _, ok := m.SpringVelocity(TrackID{Kind: TrackSpring, Slot: 9999}); ok {
+		t.Fatal("expected SpringVelocity on invalid TrackID to return false")
 	}
 	vEnd, _ := m.Value(id)
 	if math.Abs(float64(vEnd)) > 0.01 {

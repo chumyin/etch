@@ -435,22 +435,31 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 	}
 	if lb.spec.HasClip {
 		clip := lb.spec.BaseClip
+		flags := lb.spec.ClipFlags
+		radii := lb.spec.BaseClipRadii
 		if lmask&linkLayerBitClipW != 0 {
 			clip.W = float64(maxFloat32f(t.linkClipW[id], 0))
 		}
 		if lmask&linkLayerBitClipH != 0 {
 			clip.H = float64(maxFloat32f(t.linkClipH[id], 0))
 		}
+		if lmask&linkLayerBitClipRadius != 0 {
+			r := maxFloat32f(t.linkClipRadius[id], 0)
+			radii = [4]float32{r, r, r, r}
+			if r > 0 {
+				flags |= scene.LayerClipRounded
+			}
+		}
 		if firstInit || !lb.lastHasClip || clip != lb.lastClip ||
-			lb.spec.ClipFlags != lb.lastClipFlags ||
-			lb.spec.BaseClipRadii != lb.lastClipRadii ||
+			flags != lb.lastClipFlags ||
+			radii != lb.lastClipRadii ||
 			lb.spec.ClipMaskSlot != lb.lastClipMask {
 			lb.lastHasClip = true
 			lb.lastClip = clip
-			lb.lastClipFlags = lb.spec.ClipFlags
-			lb.lastClipRadii = lb.spec.BaseClipRadii
+			lb.lastClipFlags = flags
+			lb.lastClipRadii = radii
 			lb.lastClipMask = lb.spec.ClipMaskSlot
-			if sc.Layers().SetClip(lb.spec.Target, lb.spec.ClipFlags, clip, lb.spec.BaseClipRadii, lb.spec.ClipMaskSlot) {
+			if sc.Layers().SetClip(lb.spec.Target, flags, clip, radii, lb.spec.ClipMaskSlot) {
 				changed = true
 			}
 		}

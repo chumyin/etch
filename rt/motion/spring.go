@@ -231,6 +231,18 @@ func (m *Manager) SetSpringValue(id TrackID, value float32) bool {
 	return true
 }
 
+// SpringVelocity returns the current instantaneous velocity (units/sec) of spring track id.
+func (m *Manager) SpringVelocity(id TrackID) (float32, bool) {
+	if m == nil || id.Kind != TrackSpring || int(id.Slot) >= len(m.springs) {
+		return 0, false
+	}
+	s := &m.springs[id.Slot]
+	if !s.alive || s.gen != id.Gen {
+		return 0, false
+	}
+	return float32(s.velocity), true
+}
+
 // ReleaseSpring returns slot id to Manager's pool.
 func (m *Manager) ReleaseSpring(id TrackID) bool {
 	if m == nil || id.Kind != TrackSpring || id.Slot == 0 || int(id.Slot) >= len(m.springs) {

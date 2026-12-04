@@ -944,3 +944,51 @@ func TestLookStateColorsPrecedenceOpacityAndRest(t *testing.T) {
 		t.Fatal("expected Look to return to rest after clearing Hover")
 	}
 }
+
+func TestLinkLayerClipRadius(t *testing.T) {
+	tbl := NewTable()
+	mot := motion.NewManager()
+	sc := scene.NewScene(nil)
+
+	lid, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Flags:   scene.LayerVisible | scene.LayerClipRect,
+		Opacity: 1,
+	})
+	radSp := mot.AddSpring(motion.SpringSnappy, 4, 24, nil)
+	lb := tbl.AddLayerBinding(LayerBindingSpec{
+		Target:    lid,
+		HasClip:   true,
+		ClipFlags: scene.LayerClipRect,
+		BaseClip:  geom.RectF{X: 0, Y: 0, W: 100, H: 40},
+	})
+	tbl.AddLink(LinkSpec{
+		Motion:     radSp,
+		TargetKind: LinkLayerClipRadius,
+		LayerBind:  lb,
+		InMax:      1,
+		OutMax:     1,
+	})
+
+	tbl.Flush(sc, mot, 0)
+	d0, ok := sc.Layers().Get(lid)
+	if !ok {
+		t.Fatal("layer missing")
+	}
+	if d0.ClipRadii != ([4]float32{4, 4, 4, 4}) || d0.Flags&scene.LayerClipRounded == 0 {
+		t.Fatalf("initial ClipRadii=%v Flags=%v, want [4 4 4 4] with LayerClipRounded", d0.ClipRadii, d0.Flags)
+	}
+
+	now := time.Duration(0)
+	for range 120 {
+		now += 8 * time.Millisecond
+		act, _ := mot.Step(now, false)
+		tbl.Flush(sc, mot, now)
+		if act == 0 {
+			break
+		}
+	}
+	d1, _ := sc.Layers().Get(lid)
+	if math.Abs(float64(d1.ClipRadii[0]-24)) > 0.1 || d1.ClipRadii[0] != d1.ClipRadii[3] {
+		t.Fatalf("settled ClipRadii=%v, want ~[24 24 24 24]", d1.ClipRadii)
+	}
+}

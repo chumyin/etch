@@ -185,6 +185,7 @@ type Table struct {
 	linkAlpha       []float32
 	linkClipW       []float32
 	linkClipH       []float32
+	linkClipRadius  []float32
 	linkHasLayer    []uint16
 	linkParamScalar [][4]float32
 	linkParamAlpha  []float32
@@ -278,6 +279,7 @@ func (t *Table) Reset() {
 	t.linkAlpha = t.linkAlpha[:0]
 	t.linkClipW = t.linkClipW[:0]
 	t.linkClipH = t.linkClipH[:0]
+	t.linkClipRadius = t.linkClipRadius[:0]
 	t.linkHasLayer = t.linkHasLayer[:0]
 	t.linkParamScalar = t.linkParamScalar[:0]
 	t.linkParamAlpha = t.linkParamAlpha[:0]

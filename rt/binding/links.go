@@ -23,6 +23,7 @@ const (
 	LinkParamScalar3
 	LinkLayerScaleX
 	LinkLayerScaleY
+	LinkLayerClipRadius
 )
 
 const (
@@ -36,6 +37,7 @@ const (
 	linkLayerBitActive
 	linkLayerBitScaleX
 	linkLayerBitScaleY
+	linkLayerBitClipRadius
 )
 
 const (
@@ -197,6 +199,7 @@ func (t *Table) resetLinkLayer(lb LayerBindingID) {
 		t.linkAlpha[lb] = 1
 		t.linkClipW[lb] = 0
 		t.linkClipH[lb] = 0
+		t.linkClipRadius[lb] = 0
 	}
 }
 
@@ -229,6 +232,7 @@ func (t *Table) prepareLinkScratch() {
 		t.linkAlpha = growF(t.linkAlpha, 1)
 		t.linkClipW = growF(t.linkClipW, 0)
 		t.linkClipH = growF(t.linkClipH, 0)
+		t.linkClipRadius = growF(t.linkClipRadius, 0)
 		has := make([]uint16, nL)
 		copy(has, t.linkHasLayer)
 		t.linkHasLayer = has
@@ -245,6 +249,7 @@ func (t *Table) prepareLinkScratch() {
 		t.linkAlpha = t.linkAlpha[:nL]
 		t.linkClipW = t.linkClipW[:nL]
 		t.linkClipH = t.linkClipH[:nL]
+		t.linkClipRadius = t.linkClipRadius[:nL]
 		t.linkHasLayer = t.linkHasLayer[:nL]
 		t.linkLayerEvalEpoch = t.linkLayerEvalEpoch[:nL]
 		clear(t.linkDX[oldL:])
@@ -252,6 +257,7 @@ func (t *Table) prepareLinkScratch() {
 		clear(t.linkRot[oldL:])
 		clear(t.linkClipW[oldL:])
 		clear(t.linkClipH[oldL:])
+		clear(t.linkClipRadius[oldL:])
 		clear(t.linkHasLayer[oldL:])
 		clear(t.linkLayerEvalEpoch[oldL:])
 		for i := oldL; i < nL; i++ {
@@ -454,6 +460,9 @@ func (t *Table) flushLinks(sc *scene.Scene, mot *motion.Manager) (paramChanged b
 			case LinkLayerClipH:
 				t.linkHasLayer[lb] |= linkLayerBitClipH
 				t.linkClipH[lb] = out
+			case LinkLayerClipRadius:
+				t.linkHasLayer[lb] |= linkLayerBitClipRadius
+				t.linkClipRadius[lb] = out
 			}
 		}
 		if targetDirty {
