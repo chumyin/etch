@@ -114,7 +114,6 @@ func (d *surfaceDevState) applyEnvOverride(base content.Env) content.Env {
 	out := base
 	if d.override.Dark != nil {
 		out.Dark = *d.override.Dark
-		out.Preferences.HighContrast = out.Preferences.HighContrast // preserve unless overridden
 	}
 	if d.override.ReduceMotion != nil {
 		out.Preferences.ReduceMotion = *d.override.ReduceMotion
