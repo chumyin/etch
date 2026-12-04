@@ -85,13 +85,12 @@ type Backend struct {
 	keyboardFocus        *window
 	chromeKeyboard       chromeSurface
 	textInputFocus       *window
-	touchSlots           map[int32]touchSlot
 	touchPts             touchPoints
 	pointerX             float64
 	pointerY             float64
 	pointerButtons       uint8
 	mods                 driver.Modifiers
-	heldKeys             keysDown
+	heldModSides         uint8
 	lastEnterSerial      uint32
 	lastButtonSerial     uint32
 	lastInputSerial      uint32
@@ -138,7 +137,6 @@ func New() driver.Backend {
 		windows:        map[uintptr]*window{},
 		chromeSurfaces: map[uintptr]chromeSurface{},
 		outputs:        map[uintptr]*wlOutputInfo{},
-		touchSlots:     map[int32]touchSlot{},
 		secrets:        xdg.NewSecrets(),
 	}
 }

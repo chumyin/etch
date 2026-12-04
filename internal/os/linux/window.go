@@ -75,7 +75,6 @@ type window struct {
 	frameRequested bool
 	frameDeferred  bool
 	cursor         driver.Cursor
-	textInputOn    bool
 	textInputState driver.TextInputState
 
 	// Software presentation fallback.
@@ -89,6 +88,13 @@ type window struct {
 
 	// Outputs the surface currently overlaps.
 	outputs map[uintptr]bool
+}
+
+func (w *window) send(ev driver.SurfaceEvent) driver.EventOutcome {
+	if w == nil || w.h == nil || w.closed {
+		return driver.OutcomeIgnored
+	}
+	return w.h.SurfaceEvent(ev)
 }
 
 // overlayWindow reports whether opts describes an OSD/overlay surface that
@@ -969,38 +975,19 @@ func (w *window) Close() {
 		w.shm.destroy(wl)
 		w.shm = nil
 	}
-	if w.decoration != 0 {
-		wl.marshalDestroy(w.decoration, 0)
-		w.decoration = 0
+	for _, p := range []*uintptr{
+		&w.decoration, &w.fractionalScale, &w.viewport,
+		&w.xdgToplevel, &w.xdgPopup,
+	} {
+		wl.marshalDestroy(*p, 0)
+		*p = 0
 	}
-	if w.fractionalScale != 0 {
-		wl.marshalDestroy(w.fractionalScale, 0)
-		w.fractionalScale = 0
-	}
-	if w.viewport != 0 {
-		wl.marshalDestroy(w.viewport, 0)
-		w.viewport = 0
-	}
-	if w.xdgToplevel != 0 {
-		wl.marshalDestroy(w.xdgToplevel, 0)
-		w.xdgToplevel = 0
-	}
-	if w.xdgPopup != 0 {
-		wl.marshalDestroy(w.xdgPopup, 0)
-		w.xdgPopup = 0
-	}
-	if w.layerSurface != 0 {
-		wl.marshalDestroy(w.layerSurface, 7 /* destroy */)
-		w.layerSurface = 0
-	}
-	if w.xdgSurface != 0 {
-		wl.marshalDestroy(w.xdgSurface, 0)
-		w.xdgSurface = 0
-	}
-	if w.surface != 0 {
-		wl.marshalDestroy(w.surface, 0)
-		w.surface = 0
-	}
+	wl.marshalDestroy(w.layerSurface, 7 /* destroy */)
+	w.layerSurface = 0
+	wl.marshalDestroy(w.xdgSurface, 0)
+	w.xdgSurface = 0
+	wl.marshalDestroy(w.surface, 0)
+	w.surface = 0
 	wl.displayFlush(w.b.display)
 
 	if w.h != nil {
@@ -1111,7 +1098,6 @@ func (w *window) SetCursor(c driver.Cursor) {
 
 func (w *window) SetTextInput(t driver.TextInputState) {
 	w.textInputState = t
-	w.textInputOn = t.Active
 	if w.b.textInputFocus == w {
 		w.b.syncTextInput(w)
 	}

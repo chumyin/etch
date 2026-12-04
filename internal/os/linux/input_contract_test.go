@@ -246,20 +246,20 @@ func TestTouchPoints(t *testing.T) {
 		for _, s := range tc.steps {
 			switch s.op {
 			case 0:
-				if id, ok := p.begin(s.slot); ok {
+				if id, ok := p.begin(s.slot, nil, 0, 0); ok {
 					got = append(got, out{driver.TouchDown, id})
 				}
 			case 1:
-				if id, ok := p.lookup(s.slot); ok {
-					got = append(got, out{driver.TouchMove, id})
+				if pt, ok := p.move(s.slot, 0, 0); ok {
+					got = append(got, out{driver.TouchMove, pt.id})
 				}
 			case 2:
-				if id, ok := p.end(s.slot); ok {
-					got = append(got, out{driver.TouchUp, id})
+				if pt, ok := p.end(s.slot); ok {
+					got = append(got, out{driver.TouchUp, pt.id})
 				}
 			case 3:
-				for _, id := range p.reset() {
-					got = append(got, out{driver.TouchCancel, id})
+				for _, pt := range p.reset() {
+					got = append(got, out{driver.TouchCancel, pt.id})
 				}
 			}
 		}
@@ -276,7 +276,6 @@ func TestIMECJKOffsetsCancelAndDeleteSurrounding(t *testing.T) {
 	w.surface = 0x5678
 	b.windows[w.surface] = w
 	w.textInputState = driver.TextInputState{Active: true, Text: "你好世界", Start: 2, End: 2}
-	w.textInputOn = true
 
 	// Surrounding text must convert rune offset 2 in "你好世界" to UTF-8 byte offset 6.
 	text, cur, anc := surroundingForTextInput(w.textInputState)
