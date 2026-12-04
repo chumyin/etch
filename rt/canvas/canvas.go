@@ -107,6 +107,40 @@ func (c *Canvas) SetLayer(layer scene.LayerID, zOrder, overZ int32) {
 	c.surf.MarkDirty(content.DirtyPaint)
 }
 
+// SyncBasePaintOrder visits the canvas's base chunk and retained sub-chunks in
+// tree paint order.
+func (c *Canvas) SyncBasePaintOrder(sync *scene.ChunkOrderSync) {
+	if c == nil || sync == nil {
+		return
+	}
+	sc := c.Scene()
+	if sc == nil {
+		return
+	}
+	if c.chunk.Valid() {
+		sync.Visit(sc, c.chunk)
+	}
+	for i := range c.subChunks {
+		if c.subChunks[i].id.Valid() {
+			sync.Visit(sc, c.subChunks[i].id)
+		}
+	}
+}
+
+// SyncOverPaintOrder visits the canvas's overlay chunk in tree paint order.
+func (c *Canvas) SyncOverPaintOrder(sync *scene.ChunkOrderSync) {
+	if c == nil || sync == nil {
+		return
+	}
+	sc := c.Scene()
+	if sc == nil {
+		return
+	}
+	if c.overID.Valid() {
+		sync.Visit(sc, c.overID)
+	}
+}
+
 // Clear frees base and overlay immediate chunks and clears transient hit regions
 // while keeping the Canvas reusable (preserving retained sub-chunks and pinned images).
 func (c *Canvas) Clear() {

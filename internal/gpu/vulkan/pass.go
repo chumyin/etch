@@ -605,7 +605,9 @@ func (r *Renderer) encodeBatches(
 
 			// P2.1: Coalesce contiguous multi-page glyph / multi-image runs (< 64) via bindless descriptor array.
 			if r.dev.hasBindless && r.store.bindlessPool != 0 &&
-				(shader == scene.ShaderGlyphMask || shader == scene.ShaderGlyphColor || (shader == scene.ShaderImage && !hasMixedImageSampler && !r.store.imageIsA8(uint16(batch.AtlasPage)))) &&
+				((shader == scene.ShaderGlyphMask && batch.AtlasKind == scene.AtlasMask) ||
+					(shader == scene.ShaderGlyphColor && batch.AtlasKind == scene.AtlasColor) ||
+					(shader == scene.ShaderImage && !hasMixedImageSampler && !r.store.imageIsA8(uint16(batch.AtlasPage)))) &&
 				batch.AtlasPage < 64 && batch.Clip != scene.ClipStencil &&
 				(batch.Clip == scene.ClipNone || (!layer.HasClipChain() && layer.ClipTier() == batch.Clip)) {
 				endIdx := i
@@ -667,42 +669,37 @@ func (r *Renderer) encodeBatches(
 					endIdx = j
 				}
 				if multiPage {
-					useBindless = true
-					count = prevEnd - start
-					for k := range 64 {
-						r.store.bindlessWantViews[k] = r.store.whiteTex.view
-						r.store.bindlessWantSamplers[k] = r.dev.samplerLinear
-					}
-					bucket := 0
+					var ds vkDescriptorSet
 					switch shader {
 					case scene.ShaderGlyphMask:
-						bucket = 0
 						bindlessKind = psoGlyphMaskBindless
+						ds = r.store.syncBindlessAtlas(r.curSlot, batch.AtlasKind)
 					case scene.ShaderGlyphColor:
-						bucket = 1
 						bindlessKind = psoGlyphColorBindless
+						ds = r.store.syncBindlessAtlas(r.curSlot, batch.AtlasKind)
 					case scene.ShaderImage:
-						bucket = 2
 						bindlessKind = psoImageBindless
-					}
-					for k := i; k <= endIdx; k++ {
-						kb := batches[k]
-						var vw vkImageView
-						sp := r.dev.samplerLinear
-						if shader == scene.ShaderImage {
-							vw = r.store.imageView(uint16(kb.AtlasPage))
+						clear(r.store.bindlessImgScratch[:])
+						conflict := false
+						for k := i; k <= endIdx; k++ {
+							kb := batches[k]
+							sp := r.dev.samplerLinear
 							if int(kb.Range.Start) < len(plan.Primitives) && plan.Primitives[kb.Range.Start].Flags&scene.PrimFlagFilterNearest != 0 {
 								sp = r.dev.samplerNearest
 							}
-						} else {
-							vw = r.store.atlasView(kb.AtlasKind, atlas.PageID(kb.AtlasPage))
+							if prev := r.store.bindlessImgScratch[kb.AtlasPage]; prev != 0 && prev != sp {
+								conflict = true
+								break
+							}
+							r.store.bindlessImgScratch[kb.AtlasPage] = sp
 						}
-						if vw != 0 {
-							r.store.bindlessWantViews[kb.AtlasPage] = vw
-							r.store.bindlessWantSamplers[kb.AtlasPage] = sp
+						if !conflict {
+							ds = r.store.syncBindlessImages(r.curSlot)
 						}
 					}
-					if ds := r.store.syncBindlessSet(r.curSlot, bucket); ds != 0 {
+					if ds != 0 {
+						useBindless = true
+						count = prevEnd - start
 						texDS = ds
 						for k := firstIdx; k <= endIdx; k++ {
 							kb := batches[k]
@@ -715,8 +712,6 @@ func (r *Renderer) encodeBatches(
 							}
 						}
 						i = endIdx
-					} else {
-						useBindless = false
 					}
 				}
 			}

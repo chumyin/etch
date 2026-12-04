@@ -121,6 +121,7 @@ const (
 	vkInstanceCreateEnumeratePortabilityBitKHR         = 0x00000001
 	vkDescriptorSetLayoutCreateUpdateAfterBindPoolBit vkFlags = 0x00000002
 	vkDescriptorPoolCreateUpdateAfterBindBit          vkFlags = 0x00000002
+	vkDescriptorBindingUpdateAfterBindBit             vkFlags = 0x00000001
 	vkDescriptorBindingPartiallyBoundBit              vkFlags = 0x00000004
 	vkEXTDescriptorIndexingExt                                = "VK_EXT_descriptor_indexing"
 

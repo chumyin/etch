@@ -139,9 +139,10 @@ type LayerDesc struct {
 }
 
 type layerSlot struct {
-	desc  LayerDesc
-	alive bool
-	dirty bool
+	desc     LayerDesc
+	allocSeq uint64
+	alive    bool
+	dirty    bool
 }
 
 // LayerTable owns the dense retained hierarchy of scene layers. Root layer 0
@@ -156,9 +157,13 @@ type LayerTable struct {
 	paramLayerCount int
 	promotedCount   int
 	dirty           bool
+	allocSeq        uint64
 	version         uint64
 	structure       bool
 }
+
+// AllocSeq returns the monotonically increasing layer allocation sequence.
+func (t *LayerTable) AllocSeq() uint64 { return t.allocSeq }
 
 // HasLayerParams reports whether any alive layer references a dynamic OpacityParam or BlurParam.
 func (t *LayerTable) HasLayerParams() bool { return t.paramLayerCount > 0 }
@@ -241,12 +246,42 @@ func (t *LayerTable) Alloc(desc LayerDesc) (LayerID, bool) {
 	if desc.Parent == id || int(desc.Parent) >= len(t.slots) || !t.slots[desc.Parent].alive {
 		desc.Parent = 0
 	}
-	t.slots[id] = layerSlot{desc: desc, alive: true, dirty: true}
+	t.allocSeq++
+	t.slots[id] = layerSlot{desc: desc, allocSeq: t.allocSeq, alive: true, dirty: true}
 	t.syncDescCounts(LayerDesc{}, desc, false, true)
 	t.dirty = true
 	t.structure = true
 	t.version++
 	return id, true
+}
+
+func (t *LayerTable) syncOrder(id LayerID, seq uint64, maxClean *uint64) {
+	if id == 0 || int(id) >= len(t.slots) || !t.slots[id].alive {
+		return
+	}
+	sl := &t.slots[id]
+	oldSeq := sl.allocSeq
+	crossed := false
+	if !sl.dirty {
+		if oldSeq < *maxClean {
+			crossed = true
+		} else {
+			*maxClean = oldSeq
+		}
+	}
+	if oldSeq == seq && !crossed {
+		return
+	}
+	sl.allocSeq = seq
+	if seq > t.allocSeq {
+		t.allocSeq = seq
+	}
+	if crossed {
+		sl.dirty = true
+		t.dirty = true
+	}
+	t.structure = true
+	t.version++
 }
 
 // Free releases a non-root layer slot.

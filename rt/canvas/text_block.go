@@ -338,6 +338,23 @@ func (b *TextBlock) updateChunkLayers(layer scene.LayerID, z int32) {
 	}
 }
 
+// SyncPaintOrder visits the block's selection, glyph, and caret chunks in
+// deterministic back-to-front order without re-emitting primitives.
+func (b *TextBlock) SyncPaintOrder(sync *scene.ChunkOrderSync) {
+	if b == nil || b.sc == nil || sync == nil {
+		return
+	}
+	if b.selChunk.Valid() {
+		sync.Visit(b.sc, b.selChunk)
+	}
+	if b.chunk.Valid() {
+		sync.Visit(b.sc, b.chunk)
+	}
+	if b.caretChunk.Valid() {
+		sync.Visit(b.sc, b.caretChunk)
+	}
+}
+
 // SetText updates the block text (preserving layout params), dirtying only this block.
 func (b *TextBlock) SetText(s string) bool {
 	if b.spec.Source == nil && b.spec.Params.Text == s && !b.layoutDirty && (b.layout != nil || b.doc != nil) {
