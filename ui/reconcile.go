@@ -8,6 +8,12 @@ import (
 // Scope isolates reactive rebuilds at the current position in parent's child list.
 // When clean and ancestor Context[T] entries are unchanged, fn is skipped completely.
 func Scope(c *Ctx, key any, fn func(*Ctx)) {
+	ScopeWhen(c, key, false, fn)
+}
+
+// ScopeWhen behaves like Scope, but forces fn to rebuild synchronously in the
+// current frame when dirty is true even if no reactive subscription fired beforehand.
+func ScopeWhen(c *Ctx, key any, dirty bool, fn func(*Ctx)) {
 	if fn == nil {
 		return
 	}
@@ -21,10 +27,10 @@ func Scope(c *Ctx, key any, fn func(*Ctx)) {
 	} else if c.hasNextKey {
 		nk = c.consumeNextKey()
 	}
-	scopeWithNodeKey(c, nk, fn)
+	scopeWithNodeKey(c, nk, dirty, fn)
 }
 
-func scopeWithNodeKey(c *Ctx, nk NodeKey, fn func(*Ctx)) {
+func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 	if fn == nil {
 		return
 	}
@@ -67,7 +73,7 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, fn func(*Ctx)) {
 		ss.dirty = true
 	}
 
-	if !isNew && !ss.dirty && !c.forceRebuild {
+	if !isNew && !ss.dirty && !dirty && !c.forceRebuild {
 		// Clean child scope: preserve its entire retained subtree without executing fn.
 		return
 	}

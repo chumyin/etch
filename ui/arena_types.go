@@ -346,19 +346,23 @@ type coldSticky struct {
 // nodeHook lives in a separate sparse slice on View so all hot/cold geometry
 // slabs remain 100% pointer-free (noscan).
 type nodeHook struct {
-	node         NodeID
-	interactIdx  uint32
-	drawIdx      uint32
-	rtAnchorIdx  uint32
-	hasHitRegion bool
-	custom       CustomLayout
-	onLayout     func(bounds, visible geom.RectF)
-	scrollState  *ScrollState
-	snapPointsX  []float32
-	snapPointsY  []float32
-	lastBounds   geom.RectF
-	lastVisible  geom.RectF
-	firedOnce    bool
+	node             NodeID
+	interactIdx      uint32
+	drawIdx          uint32
+	rtAnchorIdx      uint32
+	hasHitRegion     bool
+	custom           CustomLayout
+	onLayout         func(bounds, visible geom.RectF)
+	scrollState      *ScrollState
+	onScrollOffset   func(x, y float32)
+	snapPointsX      []float32
+	snapPointsY      []float32
+	lastBounds       geom.RectF
+	lastVisible      geom.RectF
+	lastScrollX      float32
+	lastScrollY      float32
+	firedOnce        bool
+	scrollOffsetInit bool
 }
 
 const (

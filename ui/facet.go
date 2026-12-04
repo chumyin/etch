@@ -210,6 +210,9 @@ type ScrollOpts struct {
 	SnapIntervalY   float32
 	SnapPointsX     []float32
 	SnapPointsY     []float32
+	// OnOffset fires in OnAnimate after scroll physics steps and before OnBuild
+	// whenever the resolved scroll offset (x, y) changes.
+	OnOffset func(x, y float32)
 }
 
 // StickyOpts configures GPU-linked sticky positioning inside an enclosing Scroll container.
@@ -360,25 +363,33 @@ type Style struct {
 	originY      float32
 }
 
-func (s Style) W(w Size) Style                 { s.mask |= styleW; s.w = w; return s }
-func (s Style) H(h Size) Style                 { s.mask |= styleH; s.h = h; return s }
-func (s Style) Size(w, h Size) Style           { s.mask |= styleW | styleH; s.w, s.h = w, h; return s }
-func (s Style) MinW(w Size) Style              { s.mask |= styleMinW; s.minW = w; return s }
-func (s Style) MinH(h Size) Style              { s.mask |= styleMinH; s.minH = h; return s }
-func (s Style) MinSize(w, h Size) Style        { s.mask |= styleMinW | styleMinH; s.minW, s.minH = w, h; return s }
-func (s Style) MaxW(w Size) Style              { s.mask |= styleMaxW; s.maxW = w; return s }
-func (s Style) MaxH(h Size) Style              { s.mask |= styleMaxH; s.maxH = h; return s }
-func (s Style) MaxSize(w, h Size) Style        { s.mask |= styleMaxW | styleMaxH; s.maxW, s.maxH = w, h; return s }
-func (s Style) Aspect(ratio float32) Style     { s.mask |= styleAspect; s.aspect = ratio; return s }
-func (s Style) Shrink(weight float32) Style    { s.mask |= styleShrink; s.shrink = weight; return s }
-func (s Style) Pad(e Edge) Style               { s.mask |= stylePad; s.pad = e; return s }
-func (s Style) PadAll(dp float32) Style        { return s.Pad(PadAll(dp)) }
-func (s Style) PadXY(x, y float32) Style       { return s.Pad(PadXY(x, y)) }
-func (s Style) Justify(a Align) Style          { s.mask |= styleJustify; s.justify = a; return s }
-func (s Style) AlignSelf(a Align) Style        { s.mask |= styleAlignSelf; s.alignSelf = a; return s }
-func (s Style) AlignContent(a Align) Style     { s.mask |= styleAlignContent; s.alignContent = a; return s }
-func (s Style) Visibility(v Visibility) Style  { s.mask |= styleVisibility; s.vis = v; return s }
-func (s Style) Dir(d Dir) Style                { s.mask |= styleDir; s.dir = d; return s }
+func (s Style) W(w Size) Style       { s.mask |= styleW; s.w = w; return s }
+func (s Style) H(h Size) Style       { s.mask |= styleH; s.h = h; return s }
+func (s Style) Size(w, h Size) Style { s.mask |= styleW | styleH; s.w, s.h = w, h; return s }
+func (s Style) MinW(w Size) Style    { s.mask |= styleMinW; s.minW = w; return s }
+func (s Style) MinH(h Size) Style    { s.mask |= styleMinH; s.minH = h; return s }
+func (s Style) MinSize(w, h Size) Style {
+	s.mask |= styleMinW | styleMinH
+	s.minW, s.minH = w, h
+	return s
+}
+func (s Style) MaxW(w Size) Style { s.mask |= styleMaxW; s.maxW = w; return s }
+func (s Style) MaxH(h Size) Style { s.mask |= styleMaxH; s.maxH = h; return s }
+func (s Style) MaxSize(w, h Size) Style {
+	s.mask |= styleMaxW | styleMaxH
+	s.maxW, s.maxH = w, h
+	return s
+}
+func (s Style) Aspect(ratio float32) Style    { s.mask |= styleAspect; s.aspect = ratio; return s }
+func (s Style) Shrink(weight float32) Style   { s.mask |= styleShrink; s.shrink = weight; return s }
+func (s Style) Pad(e Edge) Style              { s.mask |= stylePad; s.pad = e; return s }
+func (s Style) PadAll(dp float32) Style       { return s.Pad(PadAll(dp)) }
+func (s Style) PadXY(x, y float32) Style      { return s.Pad(PadXY(x, y)) }
+func (s Style) Justify(a Align) Style         { s.mask |= styleJustify; s.justify = a; return s }
+func (s Style) AlignSelf(a Align) Style       { s.mask |= styleAlignSelf; s.alignSelf = a; return s }
+func (s Style) AlignContent(a Align) Style    { s.mask |= styleAlignContent; s.alignContent = a; return s }
+func (s Style) Visibility(v Visibility) Style { s.mask |= styleVisibility; s.vis = v; return s }
+func (s Style) Dir(d Dir) Style               { s.mask |= styleDir; s.dir = d; return s }
 func (s Style) Gap(dp float32) Style {
 	s.mask |= styleGap
 	s.gapX, s.gapY = dp, dp
@@ -405,11 +416,11 @@ func (s Style) Corners(tl, tr, br, bl float32) Style {
 	s.radii = [4]float32{tl, tr, br, bl}
 	return s
 }
-func (s Style) Squircle(on bool) Style  { s.mask |= styleSquircle; s.squircle = on; return s }
-func (s Style) Border(b Border) Style   { s.mask |= styleBorder; s.border = b; return s }
-func (s Style) Shadow(sh Shadow) Style  { s.mask |= styleShadow; s.shadow = sh; return s }
-func (s Style) Blur(b Blur) Style       { s.mask |= styleBlur; s.blur = b; return s }
-func (s Style) Clip(c ClipMode) Style   { s.mask |= styleClip; s.clip = c; return s }
+func (s Style) Squircle(on bool) Style { s.mask |= styleSquircle; s.squircle = on; return s }
+func (s Style) Border(b Border) Style  { s.mask |= styleBorder; s.border = b; return s }
+func (s Style) Shadow(sh Shadow) Style { s.mask |= styleShadow; s.shadow = sh; return s }
+func (s Style) Blur(b Blur) Style      { s.mask |= styleBlur; s.blur = b; return s }
+func (s Style) Clip(c ClipMode) Style  { s.mask |= styleClip; s.clip = c; return s }
 func (s Style) Isolate(b BlendMode) Style {
 	s.mask |= styleIsolate
 	s.blend = b

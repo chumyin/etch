@@ -428,7 +428,7 @@ func Presence(c *Ctx, key any, shown bool, spec motion.TransitionSpec, body func
 		v.markScopeDirtyFlag(ps.childScope)
 	}
 
-	scopeWithNodeKey(c, ps.childKey, ps.scopeFn)
+	scopeWithNodeKey(c, ps.childKey, false, ps.scopeFn)
 }
 
 func completePresenceCustomExit(v *View, parentScope ScopeID, nk NodeKey, expectedGen uint64) {
@@ -600,5 +600,5 @@ func PresenceCustom(c *Ctx, key any, shown bool, body func(c *Ctx, st PresenceSt
 		v.markScopeDirtyFlag(ps.childScope)
 	}
 
-	scopeWithNodeKey(c, ps.childKey, ps.scopeFn)
+	scopeWithNodeKey(c, ps.childKey, false, ps.scopeFn)
 }

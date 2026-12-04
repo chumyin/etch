@@ -30,6 +30,9 @@ func (v *View) onAnimate(s *engine.Surface, _ time.Duration) bool {
 	if len(v.deferredTexts) > 0 {
 		v.syncDeferredTexts()
 	}
+	if len(v.scrollOffsetNodes) > 0 {
+		v.dispatchScrollOffsetHooks()
+	}
 	return false
 }
 

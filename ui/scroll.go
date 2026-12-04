@@ -363,6 +363,11 @@ func (v *View) freeColdScroll(cl *coldLayout) {
 			hk.scrollState.detach(v)
 			hk.scrollState = nil
 		}
+		if hk.onScrollOffset != nil {
+			hk.onScrollOffset = nil
+			hk.scrollOffsetInit = false
+			removeNodeIDFromSlice(&v.scrollOffsetNodes, hk.node)
+		}
 		hk.snapPointsX = nil
 		hk.snapPointsY = nil
 	}
@@ -419,7 +424,7 @@ func (v *View) attachScrollFacet(id NodeID, st *ScrollState, opts ScrollOpts) {
 	cs.bounceStiff = opts.BounceStiffness
 	cs.bounceDamp = opts.BounceDamping
 
-	if st != nil || len(opts.SnapPointsX) > 0 || len(opts.SnapPointsY) > 0 || cl.hookIdx != 0 {
+	if st != nil || opts.OnOffset != nil || len(opts.SnapPointsX) > 0 || len(opts.SnapPointsY) > 0 || cl.hookIdx != 0 {
 		hk := v.allocNodeHook(id, cl)
 		if !floatSlicesEqual(hk.snapPointsX, opts.SnapPointsX) || !floatSlicesEqual(hk.snapPointsY, opts.SnapPointsY) {
 			needTrackReset = true
@@ -438,6 +443,22 @@ func (v *View) attachScrollFacet(id NodeID, st *ScrollState, opts ScrollOpts) {
 			hk.scrollState.detach(v)
 		}
 		hk.scrollState = st
+		if opts.OnOffset == nil {
+			if hk.onScrollOffset != nil {
+				removeNodeIDFromSlice(&v.scrollOffsetNodes, id)
+				hk.onScrollOffset = nil
+				hk.scrollOffsetInit = false
+			}
+		} else {
+			if hk.onScrollOffset == nil {
+				v.scrollOffsetNodes = append(v.scrollOffsetNodes, id)
+				if !hk.scrollOffsetInit {
+					hk.scrollOffsetInit = true
+					hk.lastScrollX, hk.lastScrollY = v.nodeScrollOffset(id)
+				}
+			}
+			hk.onScrollOffset = opts.OnOffset
+		}
 	}
 
 	if needTrackReset && v.surf != nil {
@@ -650,6 +671,49 @@ func (v *View) syncScrollContentLayer(id NodeID, parentLayer scene.LayerID, clId
 		}
 	}
 	return cs.contentLayer
+}
+
+func (v *View) dispatchScrollOffsetHooks() {
+	if len(v.scrollOffsetNodes) == 0 || v.surf == nil {
+		return
+	}
+	v.scrollOffsetScratch = v.scrollOffsetScratch[:0]
+	for _, id := range v.scrollOffsetNodes {
+		if id != 0 && int(id) < len(v.nodes) {
+			n := &v.nodes[id]
+			if n.isAlive() && n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 {
+				if hkIdx := v.coldLayouts[n.coldLayout].hookIdx; hkIdx != 0 && v.nodeHooks[hkIdx].onScrollOffset != nil {
+					v.scrollOffsetScratch = append(v.scrollOffsetScratch, id)
+				}
+			}
+		}
+	}
+	for _, id := range v.scrollOffsetScratch {
+		if int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
+			continue
+		}
+		clIdx := v.nodes[id].coldLayout
+		if clIdx == 0 || int(clIdx) >= len(v.coldLayouts) {
+			continue
+		}
+		hkIdx := v.coldLayouts[clIdx].hookIdx
+		if hkIdx == 0 || int(hkIdx) >= len(v.nodeHooks) {
+			continue
+		}
+		hk := &v.nodeHooks[hkIdx]
+		fn := hk.onScrollOffset
+		if fn == nil {
+			continue
+		}
+		sx, sy := v.nodeScrollOffset(id)
+		if !hk.scrollOffsetInit || sx != hk.lastScrollX || sy != hk.lastScrollY {
+			hk.scrollOffsetInit = true
+			hk.lastScrollX = sx
+			hk.lastScrollY = sy
+			fn(sx, sy)
+		}
+	}
+	v.scrollOffsetScratch = v.scrollOffsetScratch[:0]
 }
 
 func (v *View) nodeScrollOffset(id NodeID) (sx, sy float32) {

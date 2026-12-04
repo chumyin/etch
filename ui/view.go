@@ -86,6 +86,7 @@ type View struct {
 	accessErrMsgBuf       []uint64
 	accessOrderBuf        [][]uint64
 	onLayoutNodes         []NodeID
+	scrollOffsetNodes     []NodeID
 	layoutHoverCount      int
 	layoutHoverNodes      []NodeID
 	shortcutCaptureNodes  []NodeID
@@ -192,6 +193,7 @@ type View struct {
 	gridOccScratch      []uint64
 	customChildScratch  []NodeID
 	onLayoutScratch     []NodeID
+	scrollOffsetScratch []NodeID
 	layoutGen           uint32
 	lastLayoutW         float32
 	lastLayoutH         float32
@@ -505,6 +507,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.surf.SetShortcutCapture(false)
 	v.hitSubtreeBits = v.hitSubtreeBits[:0]
 	v.onLayoutNodes = v.onLayoutNodes[:0]
+	v.scrollOffsetNodes = v.scrollOffsetNodes[:0]
 	v.layoutHoverNodes = v.layoutHoverNodes[:0]
 	v.layoutHoverCount = 0
 	v.shortcutCaptureNodes = v.shortcutCaptureNodes[:0]
