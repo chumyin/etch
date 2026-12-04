@@ -227,6 +227,45 @@ func (x *Index) Reset() {
 // Len returns the number of registered regions.
 func (x *Index) Len() int { return len(x.regions) }
 
+// AppendRegionBounds appends visible screen-space DIP bounds of registered
+// hit regions (excluding FlagPassThrough) to dst using plan's resolved layer
+// transforms when available.
+func (x *Index) AppendRegionBounds(dst []geom.RectF, plan *scene.FramePlan) []geom.RectF {
+	if x == nil || len(x.regions) == 0 {
+		return dst
+	}
+	for i := range x.regions {
+		r := &x.regions[i]
+		if r.Flags&FlagPassThrough != 0 {
+			continue
+		}
+		b := r.Bounds
+		if b.W <= 0 || b.H <= 0 {
+			continue
+		}
+		if plan != nil && int(r.Layer) < len(plan.Layers) {
+			lg := &plan.Layers[r.Layer]
+			if !lg.Visible() || lg.Opacity <= 0 {
+				continue
+			}
+			if !lg.IsTransform3D() {
+				b = scene.TransformRect(lg.Transform, b)
+			}
+			if !lg.HasClipChain() && lg.ClipTier() != scene.ClipNone && lg.ClipBounds[2] > 0 && lg.ClipBounds[3] > 0 {
+				x0 := max(b.X, float64(lg.ClipBounds[0]))
+				y0 := max(b.Y, float64(lg.ClipBounds[1]))
+				x1 := min(b.X+b.W, float64(lg.ClipBounds[0])+float64(lg.ClipBounds[2]))
+				y1 := min(b.Y+b.H, float64(lg.ClipBounds[1])+float64(lg.ClipBounds[3]))
+				b = geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+			}
+		}
+		if b.W > 0 && b.H > 0 {
+			dst = append(dst, b)
+		}
+	}
+	return dst
+}
+
 func (x *Index) swapRemoveAt(i int) {
 	last := len(x.regions) - 1
 	remID := x.regions[i].NodeID

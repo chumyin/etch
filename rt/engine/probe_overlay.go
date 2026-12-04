@@ -4,20 +4,24 @@ import (
 	"image"
 	"math"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/rt/probe"
 )
 
 type probeOverlay struct {
-	layer       scene.LayerID
-	chunk       scene.ChunkID
-	activePrims uint32
-	lastMode    probe.OverlayMode
-	prims       []scene.Primitive
-	lastDmg     []image.Rectangle
-	lastFull    bool
-	attrs       []probe.ScopeAttribution
+	layer        scene.LayerID
+	chunk        scene.ChunkID
+	activePrims  uint32
+	lastMode     probe.OverlayMode
+	lastDebugVer uint64
+	prims        []scene.Primitive
+	lastDmg      []image.Rectangle
+	lastFull     bool
+	attrs        []probe.ScopeAttribution
+	hitBoundsBuf []geom.RectF
+	debugBuf     []DebugRect
 }
 
 func (o *probeOverlay) active() bool { return o != nil && o.chunk != 0 }
@@ -45,8 +49,11 @@ func (o *probeOverlay) free(sc *scene.Scene) bool {
 	}
 	o.activePrims = 0
 	o.lastMode = probe.OverlayOff
+	o.lastDebugVer = 0
 	o.lastDmg = o.lastDmg[:0]
 	o.lastFull = false
+	o.hitBoundsBuf = o.hitBoundsBuf[:0]
+	o.debugBuf = o.debugBuf[:0]
 	return changed
 }
 
@@ -55,15 +62,21 @@ func (o *probeOverlay) syncBeforeFrame(s *Surface, dirty content.DirtyScope, mot
 		return false
 	}
 	mode := s.rt.Probe.Overlay()
-	if mode == probe.OverlayOff {
+	var debugVer uint64
+	o.debugBuf = o.debugBuf[:0]
+	if s.dev != nil {
+		o.debugBuf, debugVer = s.dev.copyDebugRects(o.debugBuf)
+	}
+	if mode == probe.OverlayOff && len(o.debugBuf) == 0 {
 		return o.free(s.sc)
 	}
 
-	// Only rebuild overlay geometry when overlay state or scene content changed.
-	if o.chunk != 0 && o.lastMode == mode && dirty == 0 && !motionActive {
+	// Only rebuild overlay geometry when overlay state, debug rects, or scene content changed.
+	if o.chunk != 0 && o.lastMode == mode && o.lastDebugVer == debugVer && dirty == 0 && !motionActive {
 		return false
 	}
 	o.lastMode = mode
+	o.lastDebugVer = debugVer
 
 	if o.layer == 0 {
 		lid, ok := s.sc.Layers().Alloc(scene.LayerDesc{
@@ -86,6 +99,7 @@ func (o *probeOverlay) syncBeforeFrame(s *Surface, dirty content.DirtyScope, mot
 	showDamage := mode == probe.OverlayDamage || mode == probe.OverlayAll
 	showClips := mode == probe.OverlayClipTiers || mode == probe.OverlayAll
 	showRebuilds := mode == probe.OverlayRebuildHotspots || mode == probe.OverlayAll
+	showHits := mode == probe.OverlayHits || mode == probe.OverlayAll
 
 	if showDamage {
 		if o.lastFull && vp.W > 0 && vp.H > 0 {
@@ -139,6 +153,33 @@ func (o *probeOverlay) syncBeforeFrame(s *Surface, dirty content.DirtyScope, mot
 				}
 				o.prims = append(o.prims, scene.InlineRectPrimitive(o.layer, bx, 13, 8, 4, [4]float32{}, 0, dotCol))
 			}
+		}
+	}
+
+	if showHits && s.hitIndex != nil {
+		o.hitBoundsBuf = s.hitIndex.AppendRegionBounds(o.hitBoundsBuf[:0], s.sc.LastPlan())
+		fillCol := packPremulRGBA8(34, 211, 238, 28)
+		edgeCol := packPremulRGBA8(34, 211, 238, 220)
+		for _, r := range o.hitBoundsBuf {
+			o.appendOutline(float32(r.X), float32(r.Y), float32(r.W), float32(r.H), 1, fillCol, edgeCol)
+		}
+	}
+
+	if len(o.debugBuf) > 0 {
+		for _, dr := range o.debugBuf {
+			edge := dr.Color
+			if edge == 0 {
+				edge = packPremulRGBA8(99, 102, 241, 240)
+			}
+			fill := dr.FillColor
+			if fill == 0 {
+				fill = packPremulRGBA8(99, 102, 241, 36)
+			}
+			stroke := dr.Stroke
+			if stroke <= 0 {
+				stroke = 1.5
+			}
+			o.appendOutline(float32(dr.Rect.X), float32(dr.Rect.Y), float32(dr.Rect.W), float32(dr.Rect.H), stroke, fill, edge)
 		}
 	}
 

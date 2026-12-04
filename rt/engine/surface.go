@@ -81,6 +81,7 @@ type Surface struct {
 	router             *hit.Router
 	lastHit            hit.RouterResult
 	overlay            probeOverlay
+	dev                *surfaceDevState
 	nowFn              func() time.Duration
 	noResTimer         bool
 	pendingInputNS     time.Duration
@@ -433,6 +434,11 @@ func (s *Surface) AttachTarget(target SurfaceTarget) {
 	}
 	tCopy := target
 	s.target.Store(&tCopy)
+	if s.dev != nil {
+		s.dev.setRawEnv(tCopy.InitialEnv)
+		eff := s.dev.applyEnvOverride(tCopy.InitialEnv)
+		tCopy.InitialEnv = eff
+	}
 	s.env = tCopy.InitialEnv
 	s.accessOn = tCopy.InitialEnv.AccessibilityOn
 	s.syncTextEnv(tCopy.InitialEnv, content.EnvAll)
@@ -533,6 +539,7 @@ func (s *Surface) AttachTarget(target SurfaceTarget) {
 	s.driver.SetResidency(tier)
 	s.rt.SyncResidency()
 	s.scheduleResidencyTimer(nextCheck)
+	s.attachDevControl()
 }
 
 // Resize updates a standalone Surface's logical size and DPI scale cleanly.
@@ -617,6 +624,15 @@ func (s *Surface) syncGeometryFromHost(host platform.RenderHost) {
 func (s *Surface) handleEnvChanged(env content.Env, mask content.EnvMask) {
 	if s.detached.Load() {
 		return
+	}
+	if s.dev != nil {
+		if !s.dev.applyingEnv {
+			s.dev.setRawEnv(env)
+		}
+		if s.dev.hasEnvOverride {
+			env = s.dev.applyEnvOverride(env)
+			mask |= s.dev.overrideMask()
+		}
 	}
 	s.env = env
 	now := s.nowFn()
@@ -726,6 +742,7 @@ func (s *Surface) Detach() {
 	}
 	s.driverW, s.driverH, s.driverScale = 0, 0, 0
 	s.overlay.free(s.sc)
+	s.detachDev()
 	if s.hitIndex != nil {
 		s.hitIndex.Reset()
 	}

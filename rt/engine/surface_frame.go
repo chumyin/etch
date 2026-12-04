@@ -36,6 +36,9 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	}
 	wallNow := s.nowFn()
 	animNow := s.pacer.FrameSampleTime(ev, wallNow)
+	if s.dev != nil {
+		animNow = s.dev.mapAnimTime(animNow)
+	}
 	s.pacer.BeginFrame(wallNow, ev.RefreshPeriod)
 
 	wake := probe.WakeReason(s.wakeReason.Swap(uint32(probe.WakeNone)))
@@ -195,6 +198,9 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	s.flushBindingsL1(&dirty, animNow, wantPhases, &rec)
 
 	motionActive := cbMotionActive || (s.motion != nil && (motActiveCnt > 0 || s.motion.ActiveCount() > 0 || s.motion.PendingSettleCount() > 0))
+	if s.dev != nil && s.dev.isMotionPaused() {
+		motionActive = false
+	}
 	s.pacer.SetMotionActive(motionActive)
 
 	s.overlay.syncBeforeFrame(s, dirty, motionActive)
