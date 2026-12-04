@@ -424,12 +424,16 @@ type layerBindSig struct {
 	exprHash                uint64
 }
 
+type textStyleEntry struct {
+	style text.Style
+	opts  TextOpts
+}
+
 type coldText struct {
 	str                string
 	st                 *State[string]
 	src                *TextSource
-	style              text.Style
-	opts               TextOpts
+	styleIdx           uint32
 	color              Color
 	colorRes           uint32
 	block              *canvas.TextBlock

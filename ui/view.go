@@ -155,6 +155,8 @@ type View struct {
 	freeTransforms3D      []uint32
 	coldTexts             []coldText
 	freeTexts             []uint32
+	textStyles            []textStyleEntry
+	textStyleIndex        map[textStyleEntry]uint32
 	windowedTexts         []uint32
 	deferredTexts         []uint32
 	preLayoutScratch      []text.Params
@@ -239,6 +241,56 @@ type chunkCommitMemo struct {
 	last   NodeID
 	count  uint32
 	valid  bool
+}
+
+func (v *View) internTextStyle(s text.Style, o TextOpts) uint32 {
+	e := textStyleEntry{style: s, opts: o}
+	if e == (textStyleEntry{}) {
+		return 0
+	}
+	if idx, ok := v.textStyleIndex[e]; ok {
+		return idx
+	}
+	idx := uint32(len(v.textStyles))
+	v.textStyles = append(v.textStyles, e)
+	if v.textStyleIndex == nil {
+		v.textStyleIndex = make(map[textStyleEntry]uint32, 16)
+	}
+	v.textStyleIndex[e] = idx
+	return idx
+}
+
+func (v *View) textStyleEntry(ct *coldText) textStyleEntry {
+	if int(ct.styleIdx) < len(v.textStyles) {
+		return v.textStyles[ct.styleIdx]
+	}
+	return textStyleEntry{}
+}
+
+func (v *View) setColdTextStyle(ct *coldText, s text.Style) bool {
+	cur := v.textStyleEntry(ct)
+	if cur.style == s {
+		return false
+	}
+	nextIdx := v.internTextStyle(s, cur.opts)
+	if ct.styleIdx == nextIdx {
+		return false
+	}
+	ct.styleIdx = nextIdx
+	return true
+}
+
+func (v *View) setColdTextOpts(ct *coldText, o TextOpts) bool {
+	cur := v.textStyleEntry(ct)
+	if cur.opts == o {
+		return false
+	}
+	nextIdx := v.internTextStyle(cur.style, o)
+	if ct.styleIdx == nextIdx {
+		return false
+	}
+	ct.styleIdx = nextIdx
+	return true
 }
 
 func (v *View) getChunkMemo(id NodeID) (chunkCommitMemo, bool) {
@@ -353,6 +405,8 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldLayerLinks:     make([]coldLayerLinks, 1, 8),
 		coldTransforms3D:   make([]coldTransform3D, 1, 4),
 		coldTexts:          make([]coldText, 1, 16),
+		textStyles:         make([]textStyleEntry, 1, 16),
+		textStyleIndex:     make(map[textStyleEntry]uint32, 16),
 		colorBinds:         make([]colorBindingRes, 1, 16),
 		chunkMemos:         make([]chunkCommitMemo, 1, 64),
 		tokenMap:           make(map[*State[Color]]uint32, 8),
@@ -453,6 +507,9 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.dropTargetNodes = v.dropTargetNodes[:0]
 	v.windowedTexts = v.windowedTexts[:0]
 	v.deferredTexts = v.deferredTexts[:0]
+	clear(v.textStyles[1:])
+	v.textStyles = v.textStyles[:1]
+	clear(v.textStyleIndex)
 	clear(v.chunkMemos)
 	v.chunkMemos = v.chunkMemos[:1]
 	v.hitRegionOrder = 0

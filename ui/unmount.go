@@ -440,9 +440,9 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 	}
 	if n.coldText != 0 {
 		ct := &v.coldTexts[n.coldText]
-		if ct.color != (Color{}) || ct.opts != (TextOpts{}) {
+		changedOpts := v.setColdTextOpts(ct, TextOpts{})
+		if ct.color != (Color{}) || changedOpts {
 			ct.color = Color{}
-			ct.opts = TextOpts{}
 			ct.invalidate()
 			n.dirty |= nodeDirtyLayout | nodeDirtyCommit
 		}

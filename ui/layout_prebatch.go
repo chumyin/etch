@@ -89,8 +89,9 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 		if ct.src != nil && ct.src.Source != nil {
 			return
 		}
+		noWrap := v.textStyleEntry(ct).opts.NoWrap
 		var w float32
-		if !ct.opts.NoWrap {
+		if !noWrap {
 			textAvailW := max(availW, 0)
 			if szW.Kind == SizeFixed || szW.Kind == SizePercent {
 				textAvailW = min(max(resolveAxis(szW, availW, false), minW), maxW)
@@ -100,11 +101,11 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 			w = max(textAvailW-insets.Left-insets.Right, 0)
 		}
 		if ct.hasMeas && ct.lastMeasRTL == rtl &&
-			(ct.opts.NoWrap || ct.lastMeasAvailW == w || (ct.lastMeasAvailW > 0 && ct.lastMeasSingleLine && w >= ct.lastMeasW)) {
+			(noWrap || ct.lastMeasAvailW == w || (ct.lastMeasAvailW > 0 && ct.lastMeasSingleLine && w >= ct.lastMeasW)) {
 			return
 		}
 		if !ct.dirty && ct.block != nil && ct.block.HasContent() {
-			if ct.opts.NoWrap || ct.lastMaxW == w {
+			if noWrap || ct.lastMaxW == w {
 				return
 			}
 			if ct.lastMaxW > 0 && ct.block.DocLayout() == nil {

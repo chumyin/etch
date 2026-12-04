@@ -117,7 +117,7 @@ func (v *View) measureNodeIndep(id NodeID, availW, availH float32, forceW, force
 		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 		baseline = insets.Top + tBase
 
-		noWrap := n.coldText != 0 && v.coldTexts[n.coldText].opts.NoWrap
+		noWrap := n.coldText != 0 && v.textStyleEntry(&v.coldTexts[n.coldText]).opts.NoWrap
 		if !wFixed && !noWrap && aspect == 0 {
 			if w < availW-0.5 && w < maxW-0.5 {
 				fitW = true
@@ -442,23 +442,24 @@ func (v *View) textParamsForRTL(ct *coldText, maxW float32, rtl bool) text.Param
 	if ct.src != nil {
 		str = ""
 	}
+	se := v.textStyleEntry(ct)
 	return text.Params{
 		Text:           str,
-		Style:          ct.style,
+		Style:          se.style,
 		Width:          maxW,
-		MaxLines:       ct.opts.MaxLines,
-		Ellipsis:       ct.opts.Ellipsis,
-		TruncateMiddle: ct.opts.Truncate == TruncateMiddle,
-		TruncateStart:  ct.opts.Truncate == TruncateStart,
-		NoWrap:         ct.opts.NoWrap,
-		NoBreakWords:   ct.opts.NoBreakWords,
-		Align:          ct.opts.Align,
-		Justify:        ct.opts.Justify,
-		Balance:        ct.opts.Balance,
-		Pretty:         ct.opts.Pretty,
-		Indent:         ct.opts.Indent,
+		MaxLines:       se.opts.MaxLines,
+		Ellipsis:       se.opts.Ellipsis,
+		TruncateMiddle: se.opts.Truncate == TruncateMiddle,
+		TruncateStart:  se.opts.Truncate == TruncateStart,
+		NoWrap:         se.opts.NoWrap,
+		NoBreakWords:   se.opts.NoBreakWords,
+		Align:          se.opts.Align,
+		Justify:        se.opts.Justify,
+		Balance:        se.opts.Balance,
+		Pretty:         se.opts.Pretty,
+		Indent:         se.opts.Indent,
 		RTL:            rtl,
-		Spans:          ct.opts.Spans,
+		Spans:          se.opts.Spans,
 	}
 }
 
@@ -491,8 +492,9 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 		return 0, 0, 0
 	}
 	ct := &v.coldTexts[n.coldText]
+	noWrap := v.textStyleEntry(ct).opts.NoWrap
 	if ct.src == nil && ct.hasMeas && ct.lastMeasRTL == rtl &&
-		(ct.opts.NoWrap || ct.lastMeasAvailW == maxW || (ct.lastMeasAvailW > 0 && ct.lastMeasSingleLine && maxW >= ct.lastMeasW)) {
+		(noWrap || ct.lastMeasAvailW == maxW || (ct.lastMeasAvailW > 0 && ct.lastMeasSingleLine && maxW >= ct.lastMeasW)) {
 		ct.lastMaxW = maxW
 		return ct.lastMeasW, ct.lastMeasH, ct.lastMeasBase
 	}

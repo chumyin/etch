@@ -84,9 +84,11 @@ func Text(c *Ctx, s string, style text.Style) Handle {
 		ct.lastSrcVer = 0
 		ct.invalidate()
 	}
-	if ct.str != s || ct.style != style {
+	if ct.str != s {
 		ct.str = s
-		ct.style = style
+		ct.invalidate()
+	}
+	if v.setColdTextStyle(ct, style) {
 		ct.invalidate()
 	}
 	if ct.dirty {
@@ -130,8 +132,7 @@ func TextState(c *Ctx, st *State[string], style text.Style) Handle {
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
-	if ct.style != style {
-		ct.style = style
+	if v.setColdTextStyle(ct, style) {
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
@@ -172,8 +173,7 @@ func TextDocument(c *Ctx, src *TextSource, style text.Style) Handle {
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
-	if ct.style != style {
-		ct.style = style
+	if v.setColdTextStyle(ct, style) {
 		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
@@ -514,8 +514,7 @@ func (h Handle) TextOpts(o TextOpts) Handle {
 		n := &v.nodes[h.id]
 		if n.kind == nodeText {
 			ct := v.allocColdText(n)
-			if ct.opts != o {
-				ct.opts = o
+			if v.setColdTextOpts(ct, o) {
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
@@ -530,8 +529,10 @@ func (h Handle) MaxLines(n int) Handle {
 		nd := &v.nodes[h.id]
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
-			if ct.opts.MaxLines != n {
-				ct.opts.MaxLines = n
+			opts := v.textStyleEntry(ct).opts
+			if opts.MaxLines != n {
+				opts.MaxLines = n
+				v.setColdTextOpts(ct, opts)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
@@ -546,8 +547,10 @@ func (h Handle) Truncate(mode TruncateMode) Handle {
 		nd := &v.nodes[h.id]
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
-			if ct.opts.Truncate != mode {
-				ct.opts.Truncate = mode
+			opts := v.textStyleEntry(ct).opts
+			if opts.Truncate != mode {
+				opts.Truncate = mode
+				v.setColdTextOpts(ct, opts)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
@@ -562,8 +565,10 @@ func (h Handle) NoWrap(on bool) Handle {
 		nd := &v.nodes[h.id]
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
-			if ct.opts.NoWrap != on {
-				ct.opts.NoWrap = on
+			opts := v.textStyleEntry(ct).opts
+			if opts.NoWrap != on {
+				opts.NoWrap = on
+				v.setColdTextOpts(ct, opts)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
@@ -578,8 +583,10 @@ func (h Handle) TextAlign(a text.Align) Handle {
 		nd := &v.nodes[h.id]
 		if nd.kind == nodeText {
 			ct := v.allocColdText(nd)
-			if ct.opts.Align != a {
-				ct.opts.Align = a
+			opts := v.textStyleEntry(ct).opts
+			if opts.Align != a {
+				opts.Align = a
+				v.setColdTextOpts(ct, opts)
 				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyCommit)
 			}
