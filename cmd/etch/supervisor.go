@@ -47,6 +47,7 @@ type supervisorConfig struct {
 	AppArgs     []string
 	ReloadState bool
 	Interactive bool
+	NoColor     bool
 
 	Stdout io.Writer
 	Stderr io.Writer
@@ -63,11 +64,19 @@ type childProc struct {
 
 type devSupervisor struct {
 	cfg       supervisorConfig
+	ui        *devTerminalUI
 	tmpDir    string
 	activeBin string
 	nextBin   string
 	stateSeq  int
 	overlayIx int
+
+	darkOverride bool
+	rtlOverride  bool
+	motionMode   int // 0=1.0x, 1=0.25x, 2=paused
+	reloads      int
+	readyDur     time.Duration
+	buildErr     bool
 
 	mu    sync.Mutex
 	child *childProc
@@ -91,6 +100,7 @@ func runDevCmd(args []string) int {
 	tags := fs.String("tags", "", "additional go build -tags")
 	appArgsStr := fs.String("args", "", "space-separated arguments forwarded to child app")
 	noReloadState := fs.Bool("no-reload-state", false, "disable automatic state handover across restarts")
+	noColor := fs.Bool("no-color", false, "disable ANSI colors in terminal UI")
 	liveMode := fs.Bool("live", false, "use Always-Live Inverted Control Window host (Phase 2)")
 
 	if err := fs.Parse(args); err != nil {
@@ -133,6 +143,7 @@ func runDevCmd(args []string) int {
 		AppArgs:     appArgs,
 		ReloadState: !*noReloadState,
 		Interactive: isTerminal(os.Stdin),
+		NoColor:     *noColor,
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,
 	}
@@ -202,6 +213,7 @@ func newDevSupervisor(cfg supervisorConfig) (*devSupervisor, error) {
 	}
 	s := &devSupervisor{
 		cfg:       cfg,
+		ui:        newDevTerminalUI(cfg.Stdout, cfg.Stderr, cfg.NoColor),
 		tmpDir:    tmpDir,
 		activeBin: filepath.Join(tmpDir, "app"+ext),
 		nextBin:   filepath.Join(tmpDir, "app.next"+ext),
@@ -224,6 +236,32 @@ func (s *devSupervisor) ChildPID() int {
 	return s.child.pid
 }
 
+func (s *devSupervisor) statusSnapshot(building bool) devUIStatus {
+	scale := 1.0
+	paused := false
+	switch s.motionMode {
+	case 1:
+		scale = 0.25
+	case 2:
+		paused = true
+	}
+	return devUIStatus{
+		Pkg:          s.cfg.Pkg,
+		CtlAddr:      s.cfg.CtlAddr,
+		PID:          s.ChildPID(),
+		Building:     building,
+		BuildErr:     s.buildErr,
+		Overlay:      s.cfg.Overlay,
+		ProbeMask:    s.cfg.ProbeMask,
+		Dark:         s.darkOverride,
+		RTL:          s.rtlOverride,
+		MotionScale:  scale,
+		MotionPaused: paused,
+		Reloads:      s.reloads,
+		ReadyDur:     s.readyDur,
+	}
+}
+
 func (s *devSupervisor) writeDiscoveryFiles() func() {
 	localAddrFile := filepath.Join(s.cfg.WorkDir, ".etch-dev.addr")
 	globalAddrFile := filepath.Join(os.TempDir(), "etch-dev.addr")
@@ -242,29 +280,28 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 	cleanAddr := s.writeDiscoveryFiles()
 	defer cleanAddr()
 	defer s.stopChild()
+	defer s.ui.stopSpinner()
 
+	s.ui.startSpinner(s.cfg.Pkg)
 	buildStart := time.Now()
 	if errOut, err := s.compile(ctx, s.activeBin); err != nil {
-		if errOut != "" {
-			fmt.Fprint(s.cfg.Stderr, errOut)
-		}
+		s.ui.logError("initial build failed", errOut)
 		return fmt.Errorf("initial build failed: %w", err)
 	}
 	buildDur := time.Since(buildStart)
+	s.readyDur = buildDur
 
 	swapStart := time.Now()
 	pid, err := s.startChild("")
 	if err != nil {
+		s.ui.stopSpinner()
 		return err
 	}
 	swapDur := time.Since(swapStart)
-	fmt.Fprintf(s.cfg.Stdout, "[etch dev] ready in %s (pid=%d, ctl=%s)\n", buildDur.Round(time.Millisecond), pid, s.cfg.CtlAddr)
+	s.ui.stopSpinner()
+	s.ui.printBanner(s.statusSnapshot(false))
 	if s.cfg.OnSwap != nil {
 		s.cfg.OnSwap(pid, buildDur, swapDur)
-	}
-
-	if s.cfg.Interactive {
-		fmt.Fprintln(s.cfg.Stdout, "[etch dev] shortcuts: r+Enter=reload, o+Enter=cycle overlay, p+Enter=probe summary, q+Enter=quit")
 	}
 
 	watchCh := make(chan watchEvent, 16)
@@ -279,7 +316,32 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 
 	keyCh := make(chan string, 8)
 	if s.cfg.Interactive {
+		restoreTerm, rawOK := enterRawMode(int(os.Stdin.Fd()))
+		defer restoreTerm()
 		go func() {
+			if rawOK {
+				for {
+					ev, rerr := readKey(os.Stdin)
+					if rerr != nil {
+						return
+					}
+					cmd := ""
+					switch ev.kind {
+					case keyCtrlC:
+						cmd = "q"
+					case keyRune:
+						cmd = strings.ToLower(string(ev.r))
+					}
+					if cmd == "" {
+						continue
+					}
+					select {
+					case keyCh <- cmd:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
 			sc := bufio.NewScanner(os.Stdin)
 			for sc.Scan() {
 				cmd := strings.ToLower(strings.TrimSpace(sc.Text()))
@@ -299,13 +361,26 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 		case cmd := <-keyCh:
 			switch cmd {
 			case "q", "quit":
+				s.ui.logAction("quit", "shutting down cleanly...")
 				return nil
 			case "r", "reload":
 				s.rebuildAndSwap(ctx, "manual reload")
 			case "o", "overlay":
 				s.cycleOverlay()
+			case "d", "dark":
+				s.toggleDark()
+			case "l", "rtl":
+				s.toggleRTL()
+			case "m", "motion":
+				s.cycleMotion()
+			case "s", "step":
+				s.stepMotion()
 			case "p", "probe":
 				s.printProbeSummary()
+			case "c", "clear":
+				s.ui.clearAndBanner(s.statusSnapshot(false))
+			case "h", "?", "help":
+				s.ui.printHelp()
 			}
 		case ev := <-watchCh:
 			if ev.Kind&changeToken != 0 && ev.Kind&changeGo == 0 {
@@ -368,20 +443,23 @@ func (s *devSupervisor) compile(parent context.Context, outPath string) (string,
 }
 
 func (s *devSupervisor) rebuildAndSwap(ctx context.Context, reason string) {
-	fmt.Fprintf(s.cfg.Stdout, "[etch dev] compiling (%s)...\n", reason)
+	s.ui.startSpinner(reason)
 	buildStart := time.Now()
 	errOut, err := s.compile(ctx, s.nextBin)
 	buildDur := time.Since(buildStart)
 	if err != nil {
 		if ctx.Err() != nil {
+			s.ui.stopSpinner()
 			return
 		}
-		fmt.Fprintf(s.cfg.Stderr, "[etch dev] compile failed in %s (keeping running app alive):\n%s\n", buildDur.Round(time.Millisecond), errOut)
+		s.buildErr = true
+		s.ui.logError(fmt.Sprintf("compile failed in %s (keeping pid %d alive)", formatDuration(buildDur), s.ChildPID()), errOut)
 		if s.cfg.OnBuildFailed != nil {
 			s.cfg.OnBuildFailed(errOut)
 		}
 		return
 	}
+	s.buildErr = false
 
 	swapStart := time.Now()
 	var stateFile string
@@ -391,21 +469,56 @@ func (s *devSupervisor) rebuildAndSwap(ctx context.Context, reason string) {
 
 	s.stopChild()
 	if err := os.Rename(s.nextBin, s.activeBin); err != nil {
-		fmt.Fprintf(s.cfg.Stderr, "[etch dev] binary swap failed: %v\n", err)
+		s.ui.logError("binary swap failed", err.Error())
 		return
 	}
 
 	pid, err := s.startChild(stateFile)
 	if err != nil {
-		fmt.Fprintf(s.cfg.Stderr, "[etch dev] launch failed: %v\n", err)
+		s.ui.logError("launch failed", err.Error())
 		return
 	}
+	s.reloads++
+	s.reapplyDevOverrides()
 	swapDur := time.Since(swapStart)
-	fmt.Fprintf(s.cfg.Stdout, "[etch dev] rebuilt in %s, swapped in %s (pid=%d)\n",
-		buildDur.Round(time.Millisecond), swapDur.Round(time.Millisecond), pid)
+	s.ui.logSuccess(fmt.Sprintf("rebuilt in %s · swapped in %s %s",
+		s.ui.st.boldGreen(formatDuration(buildDur)),
+		s.ui.st.cyan(formatDuration(swapDur)),
+		s.ui.st.dim(fmt.Sprintf("(pid %d · #%d)", pid, s.reloads))))
 	if s.cfg.OnSwap != nil {
 		s.cfg.OnSwap(pid, buildDur, swapDur)
 	}
+}
+
+func (s *devSupervisor) reapplyDevOverrides() {
+	if !s.darkOverride && !s.rtlOverride && s.motionMode == 0 {
+		return
+	}
+	// Child listens on ctl slightly asynchronously after App.WhenReady; retry briefly.
+	go func(dark, rtl bool, mode int, addr string) {
+		var cl *ctl.Client
+		for range 20 {
+			c, err := ctl.Dial(addr)
+			if err == nil {
+				cl = c
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if cl == nil {
+			return
+		}
+		defer cl.Close()
+		if dark || rtl {
+			_, _ = cl.Command(fmt.Sprintf("env set dark=%t rtl=%t", dark, rtl))
+		}
+		switch mode {
+		case 1:
+			_, _ = cl.Command("motion scale 0.25")
+		case 2:
+			_, _ = cl.Command("motion pause")
+		}
+	}(s.darkOverride, s.rtlOverride, s.motionMode, s.cfg.CtlAddr)
 }
 
 func (s *devSupervisor) requestReloadState() string {
@@ -432,12 +545,12 @@ func (s *devSupervisor) applyTokenFiles(paths []string) {
 	for _, p := range paths {
 		data, err := os.ReadFile(p)
 		if err != nil {
-			fmt.Fprintf(s.cfg.Stderr, "[etch dev] read token file %s: %v\n", p, err)
+			s.ui.logWarn(fmt.Sprintf("read token file %s: %v", p, err))
 			continue
 		}
 		var m map[string]any
 		if err := json.Unmarshal(data, &m); err != nil {
-			fmt.Fprintf(s.cfg.Stderr, "[etch dev] invalid token JSON %s: %v\n", p, err)
+			s.ui.logWarn(fmt.Sprintf("invalid token JSON %s: %v", p, err))
 			continue
 		}
 		for k, v := range m {
@@ -454,7 +567,7 @@ func (s *devSupervisor) applyTokenFiles(paths []string) {
 	start := time.Now()
 	cl, err := ctl.Dial(s.cfg.CtlAddr)
 	if err != nil {
-		fmt.Fprintf(s.cfg.Stderr, "[etch dev] token push skipped (ctl unreachable): %v\n", err)
+		s.ui.logWarn(fmt.Sprintf("token push skipped (ctl unreachable): %v", err))
 		return
 	}
 	defer cl.Close()
@@ -465,49 +578,121 @@ func (s *devSupervisor) applyTokenFiles(paths []string) {
 		if !resp.OK {
 			msg = resp.Error
 		}
-		fmt.Fprintf(s.cfg.Stderr, "[etch dev] token apply failed: %v %s\n", err, msg)
+		s.ui.logError("token apply failed", fmt.Sprintf("%v %s", err, msg))
 		return
 	}
-	fmt.Fprintf(s.cfg.Stdout, "[etch dev] tokens hot-patched in %s (0 rebuilds)\n", time.Since(start).Round(100*time.Microsecond))
+	s.ui.logAction("tokens", fmt.Sprintf("hot-patched %d key(s) in %s %s",
+		len(merged), s.ui.st.boldCyan(formatDuration(time.Since(start))), s.ui.st.dim("(0 rebuilds)")))
+}
+
+func (s *devSupervisor) ctlSimple(cmdLine string) (ctl.Response, error) {
+	cl, err := ctl.Dial(s.cfg.CtlAddr)
+	if err != nil {
+		return ctl.Response{}, err
+	}
+	defer cl.Close()
+	return cl.Command(cmdLine)
 }
 
 func (s *devSupervisor) cycleOverlay() {
 	s.overlayIx = (s.overlayIx + 1) % len(overlayCycleOrder)
 	next := overlayCycleOrder[s.overlayIx]
-	cl, err := ctl.Dial(s.cfg.CtlAddr)
-	if err != nil {
-		fmt.Fprintf(s.cfg.Stderr, "[etch dev] overlay switch failed: %v\n", err)
-		return
-	}
-	defer cl.Close()
-	if resp, err := cl.Command("overlay set " + next); err != nil || !resp.OK {
-		fmt.Fprintf(s.cfg.Stderr, "[etch dev] overlay set %s failed: %v %s\n", next, err, resp.Error)
+	resp, err := s.ctlSimple("overlay set " + next)
+	if err != nil || !resp.OK {
+		s.ui.logWarn(fmt.Sprintf("overlay %s failed: %v %s", next, err, resp.Error))
 		return
 	}
 	s.cfg.Overlay = next
-	fmt.Fprintf(s.cfg.Stdout, "[etch dev] overlay = %s\n", next)
+	s.ui.logAction("overlay", s.ui.st.boldYellow(next))
+}
+
+func (s *devSupervisor) toggleDark() {
+	s.darkOverride = !s.darkOverride
+	resp, err := s.ctlSimple(fmt.Sprintf("env set dark=%t", s.darkOverride))
+	if err != nil || !resp.OK {
+		s.ui.logWarn(fmt.Sprintf("env dark toggle failed: %v %s", err, resp.Error))
+		return
+	}
+	label := "light"
+	if s.darkOverride {
+		label = "dark"
+	}
+	s.ui.logAction("theme", s.ui.st.magenta(label))
+}
+
+func (s *devSupervisor) toggleRTL() {
+	s.rtlOverride = !s.rtlOverride
+	resp, err := s.ctlSimple(fmt.Sprintf("env set rtl=%t", s.rtlOverride))
+	if err != nil || !resp.OK {
+		s.ui.logWarn(fmt.Sprintf("env rtl toggle failed: %v %s", err, resp.Error))
+		return
+	}
+	label := "ltr"
+	if s.rtlOverride {
+		label = "rtl"
+	}
+	s.ui.logAction("direction", s.ui.st.cyan(label))
+}
+
+func (s *devSupervisor) cycleMotion() {
+	s.motionMode = (s.motionMode + 1) % 3
+	var cmd, label string
+	switch s.motionMode {
+	case 0:
+		cmd, label = "motion resume", "1.0x (resumed)"
+		if resp, err := s.ctlSimple("motion scale 1.0"); err != nil || !resp.OK {
+			s.ui.logWarn(fmt.Sprintf("motion scale failed: %v %s", err, resp.Error))
+			return
+		}
+	case 1:
+		cmd, label = "motion scale 0.25", "0.25x slow-mo"
+		_, _ = s.ctlSimple("motion resume")
+	case 2:
+		cmd, label = "motion pause", "paused (press s to step)"
+	}
+	resp, err := s.ctlSimple(cmd)
+	if err != nil || !resp.OK {
+		s.ui.logWarn(fmt.Sprintf("motion update failed: %v %s", err, resp.Error))
+		return
+	}
+	s.ui.logAction("motion", s.ui.st.yellow(label))
+}
+
+func (s *devSupervisor) stepMotion() {
+	if s.motionMode != 2 {
+		s.motionMode = 2
+		_, _ = s.ctlSimple("motion pause")
+	}
+	resp, err := s.ctlSimple("motion step 16.67")
+	if err != nil || !resp.OK {
+		s.ui.logWarn(fmt.Sprintf("motion step failed: %v %s", err, resp.Error))
+		return
+	}
+	s.ui.logAction("motion", s.ui.st.cyan("step +16.67ms"))
 }
 
 func (s *devSupervisor) printProbeSummary() {
-	cl, err := ctl.Dial(s.cfg.CtlAddr)
-	if err != nil {
-		fmt.Fprintf(s.cfg.Stderr, "[etch dev] probe summary failed: %v\n", err)
-		return
-	}
-	defer cl.Close()
-	resp, err := cl.Command("summary")
+	resp, err := s.ctlSimple("summary")
 	if err != nil || !resp.OK {
-		fmt.Fprintf(s.cfg.Stderr, "[etch dev] probe summary failed: %v %s\n", err, resp.Error)
+		s.ui.logWarn(fmt.Sprintf("probe summary failed: %v %s", err, resp.Error))
 		return
 	}
-	fmt.Fprintf(s.cfg.Stdout, "[etch dev] summary: %s\n", string(resp.Data))
+	memResp, memErr := s.ctlSimple("memory gc")
+	s.ui.stopSpinner()
+	out := formatSummaryHuman(resp.Data, s.ui.st)
+	if memErr == nil && memResp.OK {
+		out += formatMemoryHuman(memResp.Data, s.ui.st)
+	}
+	s.ui.mu.Lock()
+	_, _ = io.WriteString(s.ui.out, "\n"+out+"\n")
+	s.ui.mu.Unlock()
 }
 
 func (s *devSupervisor) startChild(statePath string) (int, error) {
 	cmd := exec.Command(s.activeBin, s.cfg.AppArgs...)
 	cmd.Dir = s.cfg.WorkDir
-	cmd.Stdout = s.cfg.Stdout
-	cmd.Stderr = s.cfg.Stderr
+	cmd.Stdout = s.ui.wrappedStdout()
+	cmd.Stderr = s.ui.wrappedStderr()
 	configureChildCmd(cmd)
 
 	env := os.Environ()
