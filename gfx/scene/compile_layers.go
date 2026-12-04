@@ -84,13 +84,16 @@ func (s *Scene) rebuildLayerOrder() {
 		}
 	}
 
-	// Sort non-root alive IDs by (ZOrder, LayerID) ascending, then prepend in
-	// forward order so firstChild lists are descending and DFS pops ascending.
+	// Sort non-root alive IDs by (ZOrder, allocSeq, LayerID) ascending, then
+	// prepend in forward order so firstChild lists are descending and DFS pops ascending.
 	slices.SortFunc(s.topoIDs, func(a, b LayerID) int {
 		za := slots[a].desc.ZOrder
 		zb := slots[b].desc.ZOrder
 		if za != zb {
 			return cmp.Compare(za, zb)
+		}
+		if sa, sb := slots[a].allocSeq, slots[b].allocSeq; sa != sb {
+			return cmp.Compare(sa, sb)
 		}
 		return cmp.Compare(a, b)
 	})

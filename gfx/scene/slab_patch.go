@@ -487,12 +487,14 @@ type layerOrderState struct {
 // walk, marking a chunk dirty for incremental damage only when a clean chunk
 // crosses an earlier clean chunk on the same layer.
 type ChunkOrderSync struct {
-	layers []layerOrderState
+	layers     []layerOrderState
+	layerOrder uint64
 }
 
 // Reset clears per-layer counters while retaining backing storage for reuse.
 func (s *ChunkOrderSync) Reset() {
 	clear(s.layers)
+	s.layerOrder = 0
 }
 
 // Visit assigns the next tree-order paint sequence to id on its owning layer.
@@ -501,6 +503,15 @@ func (s *ChunkOrderSync) Visit(sc *Scene, id ChunkID) {
 		return
 	}
 	sc.slab.syncChunkOrder(id, &s.layers)
+}
+
+// VisitLayer assigns the next tree-order tie-break sequence to a non-root layer.
+func (s *ChunkOrderSync) VisitLayer(sc *Scene, id LayerID) {
+	if sc == nil || id == 0 {
+		return
+	}
+	s.layerOrder++
+	sc.layers.setOrder(id, s.layerOrder)
 }
 
 func (s *Slab) syncChunkOrder(id ChunkID, layers *[]layerOrderState) {

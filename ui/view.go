@@ -97,6 +97,7 @@ type View struct {
 	hitOrderFullDFS       bool
 	paintOrderDirty       bool
 	lastPaintAllocSeq     uint64
+	lastLayerAllocSeq     uint64
 	paintOrderSync        scene.ChunkOrderSync
 	hitSubtreeBits        []uint64
 	capturedNode          NodeID
@@ -558,6 +559,7 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.hitOrderDirty = false
 	v.paintOrderDirty = false
 	v.lastPaintAllocSeq = 0
+	v.lastLayerAllocSeq = 0
 	v.paintOrderSync.Reset()
 }
 

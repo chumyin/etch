@@ -696,3 +696,63 @@ func TestUnlayeredContainerDynamicBgAndSiblingReorderPaintOrder(t *testing.T) {
 		t.Fatalf("reordered overlap pixel = %v, want red on top", c)
 	}
 }
+
+func TestRecycledLayerIDAndReorderedLayeredSiblingsPaintOrder(t *testing.T) {
+	tab := NewState(0)
+	flipped := NewState(false)
+	var scrollSt ScrollState
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Box(c).Size(Px(160), Px(120)).Bg(Hex(0x0A0F1C)).Body(func() {
+			if tab.Get(c) == 0 {
+				// Scroll container allocates parent layer (1) + content layer (2);
+				// unmounting frees child (2) before parent (1) so recycled IDs come out [2, 1].
+				Col(c.KeyStr("scroll")).Size(Px(160), Px(120)).Clip(ClipRect).
+					ScrollState(&scrollSt, ScrollOpts{Axes: ScrollVertical}).
+					Body(func() {
+						Box(c.KeyStr("doc")).Size(Px(100), Px(200)).Bg(Hex(0x111827))
+					})
+			} else {
+				ZStack(c).Size(Px(160), Px(120)).Body(func() {
+					if !flipped.Get(c) {
+						Box(c.KeyStr("desk")).Size(Px(160), Px(120)).Opacity(F(0.5)).Isolate(BlendNormal).
+							Bg(Hex(0xFF0000))
+						Box(c.KeyStr("activePage")).Size(Px(80), Px(80)).Pos(40, 20).
+							Clip(ClipRounded).Radius(8).Bg(Hex(0x1B263B))
+					} else {
+						Box(c.KeyStr("activePage")).Size(Px(80), Px(80)).Pos(40, 20).
+							Clip(ClipRounded).Radius(8).Bg(Hex(0x1B263B))
+						Box(c.KeyStr("desk")).Size(Px(160), Px(120)).Opacity(F(0.5)).Isolate(BlendNormal).
+							Bg(Hex(0xFF0000))
+					}
+				})
+			}
+		})
+	}, TestViewOptions{Width: 160, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	pxAt := func(x, y int) [4]uint8 {
+		w, _, pix := tv.Readback()
+		off := (y*w + x) * 4
+		return [4]uint8{pix[off], pix[off+1], pix[off+2], pix[off+3]}
+	}
+
+	tv.StepFrame(0)
+	// Switch from scroll tab to ZStack: desk gets recycled LayerID 2, activePage gets LayerID 1.
+	// activePage (declared second) must stay solidly on top of desk (no red bleed-through).
+	tab.Set(1)
+	tv.StepFrame(16 * time.Millisecond)
+	if c := pxAt(80, 60); c != [4]uint8{0x1B, 0x26, 0x3B, 0xFF} {
+		t.Fatalf("activePage center pixel = %v, want opaque [27 38 59 255] (recycled LayerID inverted paint order!)", c)
+	}
+
+	// Reordering desk after activePage must composite translucent red desk on top of activePage.
+	flipped.Set(true)
+	tv.StepFrame(16 * time.Millisecond)
+	if c := pxAt(80, 60); c[0] < 120 {
+		t.Fatalf("after moving red desk above activePage, pixel = %v, want red blend > 120", c)
+	}
+}

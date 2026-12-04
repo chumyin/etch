@@ -137,7 +137,9 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 	v.commitSubtree(v.rootNode, 0, 0, 0, commitScrollCtx{})
 	v.hitOrderFullDFS = false
 	if fullPaintDFS && v.surf != nil && v.surf.Scene() != nil {
-		v.lastPaintAllocSeq = v.surf.Scene().Slab().AllocSeq()
+		sc := v.surf.Scene()
+		v.lastPaintAllocSeq = sc.Slab().AllocSeq()
+		v.lastLayerAllocSeq = sc.Layers().AllocSeq()
 	}
 	v.finishCommitFrame(dirty)
 }

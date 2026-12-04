@@ -221,21 +221,25 @@ func (v *View) syncPaintOrdersIfNeeded() {
 		v.paintOrderDirty = false
 		return
 	}
-	if !v.paintOrderDirty && sc.Slab().AllocSeq() == v.lastPaintAllocSeq {
+	if !v.paintOrderDirty && sc.Slab().AllocSeq() == v.lastPaintAllocSeq && sc.Layers().AllocSeq() == v.lastLayerAllocSeq {
 		return
 	}
 	v.paintOrderDirty = false
-	if sc.Slab().Stats().LiveChunks > 1 {
+	if sc.Slab().Stats().LiveChunks > 1 || sc.Layers().Len() > 2 {
 		v.paintOrderSync.Reset()
 		v.syncPaintOrderSubtree(v.rootNode, sc)
 	}
 	v.lastPaintAllocSeq = sc.Slab().AllocSeq()
+	v.lastLayerAllocSeq = sc.Layers().AllocSeq()
 }
 
 func (v *View) syncPaintOrderSubtree(id NodeID, sc *scene.Scene) {
 	n := &v.nodes[id]
 	if !n.isAlive() || !n.isVisible() {
 		return
+	}
+	if n.layer != 0 {
+		v.paintOrderSync.VisitLayer(sc, n.layer)
 	}
 	if n.chunk.Valid() {
 		v.paintOrderSync.Visit(sc, n.chunk)
