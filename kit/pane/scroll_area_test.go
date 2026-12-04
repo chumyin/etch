@@ -1,0 +1,244 @@
+package pane_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/kit/pane"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
+)
+
+func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
+	scroll := ui.NewScrollState()
+	var lastVBar pane.ScrollbarParts
+	var rootKey ui.NodeKey
+	rootBuilds := 0
+	contentBuilds := 0
+
+	// Viewport 200x200, Content 200x1000 -> MaxOffset = 800, ThumbSize = 200*(200/1000) = 40, Travel = 160.
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		rootBuilds++
+		h := pane.ScrollArea(c.KeyStr("sa"), scroll, func(c *ui.Ctx) {
+			contentBuilds++
+			ui.Box(c).Size(ui.Px(200), ui.Px(1000)).Bg(ui.Hex(0x1E293B))
+		}, pane.ScrollAreaOpts{
+			Axes:          ui.ScrollVertical,
+			MinThumbSize:  24,
+			ScrollbarSize: 10,
+			Label:         "Main feed",
+			TestID:        "main-scroll",
+			RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+				lastVBar = bar
+				bar.Track.Bg(ui.Hex(0x334155))
+				bar.Thumb.Bg(ui.Hex(0x94A3B8)).Radius(4)
+			},
+		}).Size(ui.Px(200), ui.Px(200))
+		rootKey = h.Key()
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	if rootKey == 0 {
+		t.Fatal("expected non-zero NodeKey bound via c.KeyStr on ScrollArea root")
+	}
+	vw, vh := scroll.ViewportSize()
+	cw, ch := scroll.ContentSize()
+	assertNear32(t, "viewport W", vw, 200, 0.5)
+	assertNear32(t, "viewport H", vh, 200, 0.5)
+	assertNear32(t, "content W", cw, 200, 0.5)
+	assertNear32(t, "content H", ch, 1000, 0.5)
+
+	if !lastVBar.Visible {
+		t.Fatal("expected vertical scrollbar Visible=true when contentH > viewportH")
+	}
+	assertNear32(t, "ThumbSize", lastVBar.ThumbSize, 40, 0.5)
+	assertNear32(t, "ThumbOffset initial", lastVBar.ThumbOffset, 0, 0.5)
+	assertNear32(t, "MaxOffset", lastVBar.MaxOffset, 800, 0.5)
+
+	// Verify RoleScroll ARIA node.
+	tree, _ := tv.Harness.AccessTree()
+	if tree == nil {
+		t.Fatal("expected non-nil AccessTree")
+	}
+	foundScroll := false
+	for _, n := range tree.Nodes {
+		if n.Role == input.RoleScroll && n.Label == "Main feed" && n.TestID == "main-scroll" {
+			foundScroll = true
+			break
+		}
+	}
+	if !foundScroll {
+		t.Fatalf("expected RoleScroll node in %+v", tree.Nodes)
+	}
+
+	// Hover & drag vertical thumb at x=195, y=20 down by 80 DIPs (half of travel=160 -> offset=400).
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 195, Y: 20})
+	tv.StepFrame(16 * time.Millisecond)
+	if !lastVBar.Hovered {
+		t.Fatal("expected ScrollbarParts.Hovered=true when pointer over thumb")
+	}
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 195, Y: 20, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	if !lastVBar.Dragging {
+		t.Fatal("expected ScrollbarParts.Dragging=true during thumb drag")
+	}
+
+	// Move pointer outside track horizontally (x=50) while captured to verify pointer capture.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 100})
+	tv.StepFrame(16 * time.Millisecond)
+	_, sy := scroll.Offset()
+	assertNear32(t, "scroll Y after +80px thumb drag", sy, 400, 1.0)
+
+	// Drag past bottom -> clamped to 800.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 50, Y: 250})
+	tv.StepFrame(16 * time.Millisecond)
+	_, sy = scroll.Offset()
+	assertNear32(t, "scroll Y clamped at max", sy, 800, 1.0)
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 50, Y: 250})
+	tv.StepFrame(16 * time.Millisecond)
+	if lastVBar.Dragging {
+		t.Fatal("expected ScrollbarParts.Dragging=false after PointerUp")
+	}
+
+	// Track click near top (y=20, above thumb which is now at y=160..200) jumps back to 0.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 195, Y: 20})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 195, Y: 20, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 195, Y: 20})
+	tv.StepFrame(16 * time.Millisecond)
+	_, sy = scroll.Offset()
+	assertNear32(t, "scroll Y after top track click jump", sy, 0, 1.0)
+
+	// Track click at middle (y=100) jumps near 400.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 195, Y: 100})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 195, Y: 100, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 195, Y: 100})
+	tv.StepFrame(16 * time.Millisecond)
+	_, sy = scroll.Offset()
+	assertNear32(t, "scroll Y after center track click jump", sy, 400, 1.0)
+
+	// Wheel scroll inside viewport updates scroll offset without rebuilding root or content.
+	prevRoot := rootBuilds
+	prevContent := contentBuilds
+	tv.SendEvent(input.SurfaceEvent{
+		Kind:        input.PointerMove,
+		X:           100,
+		Y:           100,
+	})
+	tv.SendEvent(input.SurfaceEvent{
+		Kind:        input.PointerScroll,
+		X:           100,
+		Y:           100,
+		DY:          80,
+		Precise:     true,
+		ScrollPhase: input.ScrollPhaseChanged,
+		Timestamp:   100 * time.Millisecond,
+	})
+	tv.StepFrame(16 * time.Millisecond)
+	_, syAfterWheel := scroll.Offset()
+	if syAfterWheel <= 400 {
+		t.Fatalf("expected wheel scroll to advance offset past 400, got %.2f", syAfterWheel)
+	}
+	if rootBuilds != prevRoot || contentBuilds != prevContent {
+		t.Fatalf("wheel scroll rebuilt parent/content unexpectedly: root %d->%d content %d->%d",
+			prevRoot, rootBuilds, prevContent, contentBuilds)
+	}
+}
+
+func TestScrollAreaMinThumbSizeAndHiddenWhenContentFits(t *testing.T) {
+	scroll := ui.NewScrollState()
+	contentH := ui.NewState[float32](4000)
+	var lastVBar pane.ScrollbarParts
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		h := contentH.Get(c)
+		pane.ScrollArea(c.KeyStr("sa-fit"), scroll, func(c *ui.Ctx) {
+			ui.Box(c).Size(ui.Px(200), ui.Px(h)).Bg(ui.Hex(0x0F172A))
+		}, pane.ScrollAreaOpts{
+			MinThumbSize:  28,
+			ScrollbarSize: 8,
+			RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+				lastVBar = bar
+				bar.Track.Bg(ui.Hex(0x1E293B))
+				bar.Thumb.Bg(ui.Hex(0x64748B))
+			},
+		}).Size(ui.Px(200), ui.Px(200))
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// 200*(200/4000) = 10 < MinThumbSize(28), so ThumbSize clamps to 28.
+	if !lastVBar.Visible {
+		t.Fatal("expected Visible=true for 4000px content")
+	}
+	assertNear32(t, "MinThumbSize clamp", lastVBar.ThumbSize, 28, 0.5)
+
+	// Shrink content to 150px (< viewport 200px) -> bar hides cleanly.
+	contentH.Set(150)
+	tv.StepFrame(16 * time.Millisecond)
+	if lastVBar.Visible {
+		t.Fatalf("expected Visible=false when contentH(150) <= viewportH(200), got %+v", lastVBar)
+	}
+	assertNear32(t, "MaxOffset when fits", lastVBar.MaxOffset, 0, 0.1)
+}
+
+func TestScrollAreaBothAxesHorizontalThumbDrag(t *testing.T) {
+	scroll := ui.NewScrollState()
+	var lastVBar, lastHBar pane.ScrollbarParts
+
+	// Viewport 200x200, Content 600x600, ScrollbarSize=10.
+	// Because both bars are visible, track lengths = 200 - 10 = 190.
+	// ThumbSize = 190 * (200/600) = 63.333, Travel = 190 - 63.333 = 126.667, MaxOffset = 400.
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		pane.ScrollArea(c.KeyStr("sa-both"), scroll, func(c *ui.Ctx) {
+			ui.Box(c).Size(ui.Px(600), ui.Px(600)).Bg(ui.Hex(0x1E293B))
+		}, pane.ScrollAreaOpts{
+			Axes:          ui.ScrollBoth,
+			MinThumbSize:  24,
+			ScrollbarSize: 10,
+			RenderVBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+				lastVBar = bar
+				bar.Track.Bg(ui.Hex(0x334155))
+				bar.Thumb.Bg(ui.Hex(0x94A3B8))
+			},
+			RenderHBar: func(c *ui.Ctx, bar pane.ScrollbarParts) {
+				lastHBar = bar
+				bar.Track.Bg(ui.Hex(0x334155))
+				bar.Thumb.Bg(ui.Hex(0x94A3B8))
+			},
+		}).Size(ui.Px(200), ui.Px(200))
+	}, uitest.TestViewOptions{Width: 200, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	if !lastVBar.Visible || !lastHBar.Visible {
+		t.Fatalf("expected both bars visible, got v=%v h=%v", lastVBar.Visible, lastHBar.Visible)
+	}
+	assertNear32(t, "H ThumbSize", lastHBar.ThumbSize, 190*(200.0/600.0), 0.5)
+	assertNear32(t, "H MaxOffset", lastHBar.MaxOffset, 400, 0.5)
+
+	// Drag horizontal thumb at (20, 195) right by half travel (~63.33px) -> scroll X ~ 200.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 20, Y: 195})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 195, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 83.33, Y: 195})
+	tv.StepFrame(16 * time.Millisecond)
+	sx, sy := scroll.Offset()
+	assertNear32(t, "horizontal drag scroll X", sx, 200, 2.0)
+	assertNear32(t, "vertical scroll Y unchanged", sy, 0, 0.5)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 83.33, Y: 195})
+	tv.StepFrame(16 * time.Millisecond)
+}
