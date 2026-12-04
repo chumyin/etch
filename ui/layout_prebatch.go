@@ -1,6 +1,9 @@
 package ui
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 const uiPreLayoutMinChildren = 24
 
@@ -26,7 +29,7 @@ func (v *View) preLayoutWrapOrColChildren(parent NodeID, childAvailW float32, rt
 	if count < uiPreLayoutMinChildren {
 		return
 	}
-	v.preLayoutScratch = v.preLayoutScratch[:0]
+	v.preLayoutScratch = slices.Grow(v.preLayoutScratch[:0], 128)
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
 		if cn.isCollapsed() || cn.isFloat() {

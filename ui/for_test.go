@@ -156,8 +156,8 @@ func TestForReorderSteadyZeroAllocs(t *testing.T) {
 	a := make([]int, count)
 	b := make([]int, count)
 	for i := range count {
-		a[i] = i + 1
-		b[i] = count - i
+		a[i] = 10200 + i
+		b[i] = 10200 + count - 1 - i
 	}
 	items := ui.NewState(a)
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {

@@ -63,26 +63,26 @@ func For[T any, K comparable](c *Ctx, items []T, keyFn func(T) K, render func(*C
 }
 
 func deriveComparableKey[K comparable](scope ScopeID, key K) NodeKey {
-	switch k := any(key).(type) {
-	case int:
-		return deriveIntKey(scope, k)
-	case string:
-		return deriveStrKey(scope, k)
-	case uint64:
-		return deriveU64Key(scope, k)
-	case int64:
-		return deriveNodeKey(scope, k, 0)
-	case uint32:
-		return deriveNodeKey(scope, k, 0)
-	case int32:
-		return deriveNodeKey(scope, k, 0)
-	case uint:
-		return deriveNodeKey(scope, k, 0)
-	case uintptr:
-		return deriveNodeKey(scope, k, 0)
-	case NodeKey:
-		return deriveNodeKey(scope, k, 0)
+	switch p := any(&key).(type) {
+	case *int:
+		return deriveIntKey(scope, *p)
+	case *string:
+		return deriveStrKey(scope, *p)
+	case *uint64:
+		return deriveU64Key(scope, *p)
+	case *int64:
+		return deriveNodeKey(scope, *p, 0)
+	case *uint32:
+		return deriveNodeKey(scope, *p, 0)
+	case *int32:
+		return deriveNodeKey(scope, *p, 0)
+	case *uint:
+		return deriveNodeKey(scope, *p, 0)
+	case *uintptr:
+		return deriveNodeKey(scope, *p, 0)
+	case *NodeKey:
+		return deriveNodeKey(scope, *p, 0)
 	default:
-		return deriveNodeKey(scope, k, 0)
+		return deriveNodeKey(scope, key, 0)
 	}
 }
