@@ -5,8 +5,8 @@
 #include "textflag.h"
 
 GLOBL ·_c0_cb_uiaFromPointCB_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cb_uiaFromPointCB_abi0(SB)/8, $c0_cb_uiaFromPointCB(SB)
-TEXT  c0_cb_uiaFromPointCB(SB), NOSPLIT|NOFRAME, $0
+DATA  ·_c0_cb_uiaFromPointCB_abi0(SB)/8, $_c0_cb_uiaFromPointCB<>(SB)
+TEXT  _c0_cb_uiaFromPointCB<>(SB), NOSPLIT|NOFRAME, $0
 	MOVD R1, R3
 	FMOVD F0, R1
 	FMOVD F1, R2
@@ -19,8 +19,8 @@ TEXT  c0_cb_uiaFromPointCB(SB), NOSPLIT|NOFRAME, $0
 	RET
 
 GLOBL ·_c0_cb_uiaSetValueCB_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cb_uiaSetValueCB_abi0(SB)/8, $c0_cb_uiaSetValueCB(SB)
-TEXT  c0_cb_uiaSetValueCB(SB), NOSPLIT|NOFRAME, $0
+DATA  ·_c0_cb_uiaSetValueCB_abi0(SB)/8, $_c0_cb_uiaSetValueCB<>(SB)
+TEXT  _c0_cb_uiaSetValueCB<>(SB), NOSPLIT|NOFRAME, $0
 	FMOVD F0, R1
 	SUB $16, RSP
 	STP (R27, R30), 0(RSP)

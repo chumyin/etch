@@ -4,9 +4,21 @@
 
 #include "textflag.h"
 
-GLOBL ·_c0_dwCreateTextFormat_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwCreateTextFormat_abi0(SB)/8, $c0_dwCreateTextFormat(SB)
-TEXT  c0_dwCreateTextFormat(SB), NOSPLIT, $96
+GLOBL ·_c0_s(SB), NOPTR|RODATA, $96
+DATA  ·_c0_s+0(SB)/8, $_c0_s0<>(SB)
+DATA  ·_c0_s+8(SB)/8, $_c0_s1<>(SB)
+DATA  ·_c0_s+16(SB)/8, $_c0_s2<>(SB)
+DATA  ·_c0_s+24(SB)/8, $_c0_s3<>(SB)
+DATA  ·_c0_s+32(SB)/8, $_c0_s4<>(SB)
+DATA  ·_c0_s+40(SB)/8, $_c0_s5<>(SB)
+DATA  ·_c0_s+48(SB)/8, $_c0_s6<>(SB)
+DATA  ·_c0_s+56(SB)/8, $_c0_s7<>(SB)
+DATA  ·_c0_s+64(SB)/8, $_c0_s8<>(SB)
+DATA  ·_c0_s+72(SB)/8, $_c0_s9<>(SB)
+DATA  ·_c0_s+80(SB)/8, $_c0_s10<>(SB)
+DATA  ·_c0_s+88(SB)/8, $_c0_s11<>(SB)
+
+TEXT  _c0_s0<>(SB), NOSPLIT, $96
 	MOVQ CX, 80(SP)
 	MOVQ CX, R11
 	MOVQ 40(R11), R10
@@ -25,16 +37,15 @@ TEXT  c0_dwCreateTextFormat(SB), NOSPLIT, $96
 	MOVQ 32(R11), R9
 	MOVQ 8(R11), R10
 	MOVQ (R10), R10
-	MOVQ 120(R10), R10
+	ADDQ 0(R11), R10
+	MOVQ (R10), R10
 	CALL R10
 	MOVQ 80(SP), R11
 	MOVQ AX, 80(R11)
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_dwCreateTextLayout_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwCreateTextLayout_abi0(SB)/8, $c0_dwCreateTextLayout(SB)
-TEXT  c0_dwCreateTextLayout(SB), NOSPLIT, $80
+TEXT  _c0_s1<>(SB), NOSPLIT, $80
 	MOVQ CX, 64(SP)
 	MOVQ CX, R11
 	MOVL 40(R11), R10
@@ -49,16 +60,15 @@ TEXT  c0_dwCreateTextLayout(SB), NOSPLIT, $80
 	MOVQ 32(R11), R9
 	MOVQ 8(R11), R10
 	MOVQ (R10), R10
-	MOVQ 144(R10), R10
+	ADDQ 0(R11), R10
+	MOVQ (R10), R10
 	CALL R10
 	MOVQ 64(SP), R11
 	MOVQ AX, 56(R11)
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_dwCreateGlyphRunAnalysis_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwCreateGlyphRunAnalysis_abi0(SB)/8, $c0_dwCreateGlyphRunAnalysis(SB)
-TEXT  c0_dwCreateGlyphRunAnalysis(SB), NOSPLIT, $96
+TEXT  _c0_s2<>(SB), NOSPLIT, $96
 	MOVQ CX, 80(SP)
 	MOVQ CX, R11
 	MOVQ 40(R11), R10
@@ -77,16 +87,15 @@ TEXT  c0_dwCreateGlyphRunAnalysis(SB), NOSPLIT, $96
 	MOVQ 32(R11), R9
 	MOVQ 8(R11), R10
 	MOVQ (R10), R10
-	MOVQ 184(R10), R10
+	ADDQ 0(R11), R10
+	MOVQ (R10), R10
 	CALL R10
 	MOVQ 80(SP), R11
 	MOVQ AX, 72(R11)
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_dwTranslateColorGlyphRun_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwTranslateColorGlyphRun_abi0(SB)/8, $c0_dwTranslateColorGlyphRun(SB)
-TEXT  c0_dwTranslateColorGlyphRun(SB), NOSPLIT, $96
+TEXT  _c0_s3<>(SB), NOSPLIT, $96
 	MOVQ CX, 80(SP)
 	MOVQ CX, R11
 	MOVQ 32(R11), R10
@@ -105,16 +114,15 @@ TEXT  c0_dwTranslateColorGlyphRun(SB), NOSPLIT, $96
 	MOVQ 24(R11), R9
 	MOVQ 8(R11), R10
 	MOVQ (R10), R10
-	MOVQ 224(R10), R10
+	ADDQ 0(R11), R10
+	MOVQ (R10), R10
 	CALL R10
 	MOVQ 80(SP), R11
 	MOVQ AX, 72(R11)
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_dwFactory2CreateGlyphRunAnalysis_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwFactory2CreateGlyphRunAnalysis_abi0(SB)/8, $c0_dwFactory2CreateGlyphRunAnalysis(SB)
-TEXT  c0_dwFactory2CreateGlyphRunAnalysis(SB), NOSPLIT, $96
+TEXT  _c0_s4<>(SB), NOSPLIT, $96
 	MOVQ CX, 80(SP)
 	MOVQ CX, R11
 	MOVQ 40(R11), R10
@@ -135,46 +143,15 @@ TEXT  c0_dwFactory2CreateGlyphRunAnalysis(SB), NOSPLIT, $96
 	MOVQ 32(R11), R9
 	MOVQ 8(R11), R10
 	MOVQ (R10), R10
-	MOVQ 240(R10), R10
-	CALL R10
-	MOVQ 80(SP), R11
-	MOVQ AX, 80(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_dwFactory3CreateGlyphRunAnalysis_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwFactory3CreateGlyphRunAnalysis_abi0(SB)/8, $c0_dwFactory3CreateGlyphRunAnalysis(SB)
-TEXT  c0_dwFactory3CreateGlyphRunAnalysis(SB), NOSPLIT, $96
-	MOVQ CX, 80(SP)
-	MOVQ CX, R11
-	MOVQ 40(R11), R10
-	MOVQ R10, 32(SP)
-	MOVQ 48(R11), R10
-	MOVQ R10, 40(SP)
-	MOVQ 56(R11), R10
-	MOVQ R10, 48(SP)
-	MOVL 64(R11), R10
-	MOVL R10, 56(SP)
-	MOVL 68(R11), R10
-	MOVL R10, 64(SP)
-	MOVQ 72(R11), R10
-	MOVQ R10, 72(SP)
-	MOVQ 8(R11), CX
-	MOVQ 16(R11), DX
-	MOVQ 24(R11), R8
-	MOVQ 32(R11), R9
-	MOVQ 8(R11), R10
+	ADDQ 0(R11), R10
 	MOVQ (R10), R10
-	MOVQ 248(R10), R10
 	CALL R10
 	MOVQ 80(SP), R11
 	MOVQ AX, 80(R11)
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_dwFallbackAddMapping_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwFallbackAddMapping_abi0(SB)/8, $c0_dwFallbackAddMapping(SB)
-TEXT  c0_dwFallbackAddMapping(SB), NOSPLIT, $96
+TEXT  _c0_s5<>(SB), NOSPLIT, $96
 	MOVQ CX, 80(SP)
 	MOVQ CX, R11
 	MOVL 40(R11), R10
@@ -193,76 +170,29 @@ TEXT  c0_dwFallbackAddMapping(SB), NOSPLIT, $96
 	MOVQ 32(R11), R9
 	MOVQ 8(R11), R10
 	MOVQ (R10), R10
-	MOVQ 24(R10), R10
+	ADDQ 0(R11), R10
+	MOVQ (R10), R10
 	CALL R10
 	MOVQ 80(SP), R11
 	MOVQ AX, 80(R11)
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_dwParamsGetGamma_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwParamsGetGamma_abi0(SB)/8, $c0_dwParamsGetGamma(SB)
-TEXT  c0_dwParamsGetGamma(SB), NOSPLIT, $48
+TEXT  _c0_s6<>(SB), NOSPLIT, $48
 	MOVQ CX, 32(SP)
 	MOVQ CX, R11
 	MOVQ 8(R11), CX
 	MOVQ 8(R11), R10
 	MOVQ (R10), R10
-	MOVQ 24(R10), R10
+	ADDQ 0(R11), R10
+	MOVQ (R10), R10
 	CALL R10
 	MOVQ 32(SP), R11
 	MOVSS X0, 16(R11)
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_dwParamsGetEnhancedContrast_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwParamsGetEnhancedContrast_abi0(SB)/8, $c0_dwParamsGetEnhancedContrast(SB)
-TEXT  c0_dwParamsGetEnhancedContrast(SB), NOSPLIT, $48
-	MOVQ CX, 32(SP)
-	MOVQ CX, R11
-	MOVQ 8(R11), CX
-	MOVQ 8(R11), R10
-	MOVQ (R10), R10
-	MOVQ 32(R10), R10
-	CALL R10
-	MOVQ 32(SP), R11
-	MOVSS X0, 16(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_dwParamsGetClearTypeLevel_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwParamsGetClearTypeLevel_abi0(SB)/8, $c0_dwParamsGetClearTypeLevel(SB)
-TEXT  c0_dwParamsGetClearTypeLevel(SB), NOSPLIT, $48
-	MOVQ CX, 32(SP)
-	MOVQ CX, R11
-	MOVQ 8(R11), CX
-	MOVQ 8(R11), R10
-	MOVQ (R10), R10
-	MOVQ 40(R10), R10
-	CALL R10
-	MOVQ 32(SP), R11
-	MOVSS X0, 16(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_dwParams1GetGrayscaleEnhancedContrast_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwParams1GetGrayscaleEnhancedContrast_abi0(SB)/8, $c0_dwParams1GetGrayscaleEnhancedContrast(SB)
-TEXT  c0_dwParams1GetGrayscaleEnhancedContrast(SB), NOSPLIT, $48
-	MOVQ CX, 32(SP)
-	MOVQ CX, R11
-	MOVQ 8(R11), CX
-	MOVQ 8(R11), R10
-	MOVQ (R10), R10
-	MOVQ 64(R10), R10
-	CALL R10
-	MOVQ 32(SP), R11
-	MOVSS X0, 16(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_dwFace2GetRecMode_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwFace2GetRecMode_abi0(SB)/8, $c0_dwFace2GetRecMode(SB)
-TEXT  c0_dwFace2GetRecMode(SB), NOSPLIT, $112
+TEXT  _c0_s7<>(SB), NOSPLIT, $112
 	MOVQ CX, 96(SP)
 	MOVQ CX, R11
 	MOVQ 32(R11), R10
@@ -285,64 +215,30 @@ TEXT  c0_dwFace2GetRecMode(SB), NOSPLIT, $112
 	MOVSS 24(R11), X3
 	MOVQ 8(R11), R10
 	MOVQ (R10), R10
-	MOVQ 272(R10), R10
-	CALL R10
-	MOVQ 96(SP), R11
-	MOVQ AX, 88(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_dwFace3GetRecMode_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwFace3GetRecMode_abi0(SB)/8, $c0_dwFace3GetRecMode(SB)
-TEXT  c0_dwFace3GetRecMode(SB), NOSPLIT, $112
-	MOVQ CX, 96(SP)
-	MOVQ CX, R11
-	MOVQ 32(R11), R10
-	MOVQ R10, 32(SP)
-	MOVL 40(R11), R10
-	MOVL R10, 40(SP)
-	MOVQ 48(R11), R10
-	MOVQ R10, 48(SP)
-	MOVQ 56(R11), R10
-	MOVQ R10, 56(SP)
-	MOVQ 64(R11), R10
-	MOVQ R10, 64(SP)
-	MOVQ 72(R11), R10
-	MOVQ R10, 72(SP)
-	MOVQ 80(R11), R10
-	MOVQ R10, 80(SP)
-	MOVQ 8(R11), CX
-	MOVSS 16(R11), X1
-	MOVSS 20(R11), X2
-	MOVSS 24(R11), X3
-	MOVQ 8(R11), R10
+	ADDQ 0(R11), R10
 	MOVQ (R10), R10
-	MOVQ 352(R10), R10
 	CALL R10
 	MOVQ 96(SP), R11
 	MOVQ AX, 88(R11)
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_dwFormatSetIncrementalTab_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwFormatSetIncrementalTab_abi0(SB)/8, $c0_dwFormatSetIncrementalTab(SB)
-TEXT  c0_dwFormatSetIncrementalTab(SB), NOSPLIT, $48
+TEXT  _c0_s8<>(SB), NOSPLIT, $48
 	MOVQ CX, 32(SP)
 	MOVQ CX, R11
 	MOVQ 8(R11), CX
 	MOVSS 16(R11), X1
 	MOVQ 8(R11), R10
 	MOVQ (R10), R10
-	MOVQ 64(R10), R10
+	ADDQ 0(R11), R10
+	MOVQ (R10), R10
 	CALL R10
 	MOVQ 32(SP), R11
 	MOVQ AX, 24(R11)
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_dwLayoutSetFontSize_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwLayoutSetFontSize_abi0(SB)/8, $c0_dwLayoutSetFontSize(SB)
-TEXT  c0_dwLayoutSetFontSize(SB), NOSPLIT, $48
+TEXT  _c0_s9<>(SB), NOSPLIT, $48
 	MOVQ CX, 32(SP)
 	MOVQ CX, R11
 	MOVQ 8(R11), CX
@@ -350,16 +246,15 @@ TEXT  c0_dwLayoutSetFontSize(SB), NOSPLIT, $48
 	MOVQ 24(R11), R8
 	MOVQ 8(R11), R10
 	MOVQ (R10), R10
-	MOVQ 280(R10), R10
+	ADDQ 0(R11), R10
+	MOVQ (R10), R10
 	CALL R10
 	MOVQ 32(SP), R11
 	MOVQ AX, 32(R11)
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_dwLayoutDraw_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwLayoutDraw_abi0(SB)/8, $c0_dwLayoutDraw(SB)
-TEXT  c0_dwLayoutDraw(SB), NOSPLIT, $64
+TEXT  _c0_s10<>(SB), NOSPLIT, $64
 	MOVQ CX, 48(SP)
 	MOVQ CX, R11
 	MOVL 36(R11), R10
@@ -370,16 +265,15 @@ TEXT  c0_dwLayoutDraw(SB), NOSPLIT, $64
 	MOVSS 32(R11), X3
 	MOVQ 8(R11), R10
 	MOVQ (R10), R10
-	MOVQ 464(R10), R10
+	ADDQ 0(R11), R10
+	MOVQ (R10), R10
 	CALL R10
 	MOVQ 48(SP), R11
 	MOVQ AX, 40(R11)
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_dwLayout1SetCharacterSpacing_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwLayout1SetCharacterSpacing_abi0(SB)/8, $c0_dwLayout1SetCharacterSpacing(SB)
-TEXT  c0_dwLayout1SetCharacterSpacing(SB), NOSPLIT, $64
+TEXT  _c0_s11<>(SB), NOSPLIT, $64
 	MOVQ CX, 48(SP)
 	MOVQ CX, R11
 	MOVQ 32(R11), R10
@@ -390,7 +284,8 @@ TEXT  c0_dwLayout1SetCharacterSpacing(SB), NOSPLIT, $64
 	MOVSS 24(R11), X3
 	MOVQ 8(R11), R10
 	MOVQ (R10), R10
-	MOVQ 552(R10), R10
+	ADDQ 0(R11), R10
+	MOVQ (R10), R10
 	CALL R10
 	MOVQ 48(SP), R11
 	MOVQ AX, 40(R11)

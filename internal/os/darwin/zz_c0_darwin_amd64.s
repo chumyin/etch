@@ -4,159 +4,34 @@
 
 #include "textflag.h"
 
-GLOBL ·_c0_cfRunLoopGetMain_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cfRunLoopGetMain_abi0(SB)/8, $c0_cfRunLoopGetMain(SB)
-TEXT  c0_cfRunLoopGetMain(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 8(R11)
-	XORL AX, AX
-	RET
+GLOBL ·_c0_s(SB), NOPTR|RODATA, $200
+DATA  ·_c0_s+0(SB)/8, $_c0_s0<>(SB)
+DATA  ·_c0_s+8(SB)/8, $_c0_s1<>(SB)
+DATA  ·_c0_s+16(SB)/8, $_c0_s2<>(SB)
+DATA  ·_c0_s+24(SB)/8, $_c0_s3<>(SB)
+DATA  ·_c0_s+32(SB)/8, $_c0_s4<>(SB)
+DATA  ·_c0_s+40(SB)/8, $_c0_s5<>(SB)
+DATA  ·_c0_s+48(SB)/8, $_c0_s6<>(SB)
+DATA  ·_c0_s+56(SB)/8, $_c0_s7<>(SB)
+DATA  ·_c0_s+64(SB)/8, $_c0_s8<>(SB)
+DATA  ·_c0_s+72(SB)/8, $_c0_s9<>(SB)
+DATA  ·_c0_s+80(SB)/8, $_c0_s10<>(SB)
+DATA  ·_c0_s+88(SB)/8, $_c0_s11<>(SB)
+DATA  ·_c0_s+96(SB)/8, $_c0_s12<>(SB)
+DATA  ·_c0_s+104(SB)/8, $_c0_s13<>(SB)
+DATA  ·_c0_s+112(SB)/8, $_c0_s14<>(SB)
+DATA  ·_c0_s+120(SB)/8, $_c0_s15<>(SB)
+DATA  ·_c0_s+128(SB)/8, $_c0_s16<>(SB)
+DATA  ·_c0_s+136(SB)/8, $_c0_s17<>(SB)
+DATA  ·_c0_s+144(SB)/8, $_c0_s18<>(SB)
+DATA  ·_c0_s+152(SB)/8, $_c0_s19<>(SB)
+DATA  ·_c0_s+160(SB)/8, $_c0_s20<>(SB)
+DATA  ·_c0_s+168(SB)/8, $_c0_s21<>(SB)
+DATA  ·_c0_s+176(SB)/8, $_c0_s22<>(SB)
+DATA  ·_c0_s+184(SB)/8, $_c0_s23<>(SB)
+DATA  ·_c0_s+192(SB)/8, $_c0_s24<>(SB)
 
-GLOBL ·_c0_cfRunLoopSourceCreate_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cfRunLoopSourceCreate_abi0(SB)/8, $c0_cfRunLoopSourceCreate(SB)
-TEXT  c0_cfRunLoopSourceCreate(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), DX
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 32(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cfRunLoopAddSource_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cfRunLoopAddSource_abi0(SB)/8, $c0_cfRunLoopAddSource(SB)
-TEXT  c0_cfRunLoopAddSource(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), DX
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cfRunLoopSourceSignal_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cfRunLoopSourceSignal_abi0(SB)/8, $c0_cfRunLoopSourceSignal(SB)
-TEXT  c0_cfRunLoopSourceSignal(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cfRunLoopWakeUp_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cfRunLoopWakeUp_abi0(SB)/8, $c0_cfRunLoopWakeUp(SB)
-TEXT  c0_cfRunLoopWakeUp(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cfRelease_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cfRelease_abi0(SB)/8, $c0_cfRelease(SB)
-TEXT  c0_cfRelease(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_lsSetDefaultHandlerForURLScheme_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_lsSetDefaultHandlerForURLScheme_abi0(SB)/8, $c0_lsSetDefaultHandlerForURLScheme(SB)
-TEXT  c0_lsSetDefaultHandlerForURLScheme(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVL AX, 24(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_lsCopyDefaultHandlerForURLScheme_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_lsCopyDefaultHandlerForURLScheme_abi0(SB)/8, $c0_lsCopyDefaultHandlerForURLScheme(SB)
-TEXT  c0_lsCopyDefaultHandlerForURLScheme(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 16(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cIOPSCopyPowerSourcesInfo_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cIOPSCopyPowerSourcesInfo_abi0(SB)/8, $c0_cIOPSCopyPowerSourcesInfo(SB)
-TEXT  c0_cIOPSCopyPowerSourcesInfo(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 8(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cIOPSGetProvidingPowerSourceType_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cIOPSGetProvidingPowerSourceType_abi0(SB)/8, $c0_cIOPSGetProvidingPowerSourceType(SB)
-TEXT  c0_cIOPSGetProvidingPowerSourceType(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 16(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cgEventSourceSecondsSinceLastType_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgEventSourceSecondsSinceLastType_abi0(SB)/8, $c0_cgEventSourceSecondsSinceLastType(SB)
-TEXT  c0_cgEventSourceSecondsSinceLastType(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVL 8(R11), DI
-	MOVL 12(R11), SI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ X0, 16(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cgEventGetLocation_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgEventGetLocation_abi0(SB)/8, $c0_cgEventGetLocation(SB)
-TEXT  c0_cgEventGetLocation(SB), NOSPLIT, $16
+TEXT  _c0_s0<>(SB), NOSPLIT, $16
 	MOVQ DI, 0(SP)
 	MOVQ DI, R11
 	MOVQ 8(R11), DI
@@ -169,61 +44,7 @@ TEXT  c0_cgEventGetLocation(SB), NOSPLIT, $16
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_cgDisplayIsBuiltin_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgDisplayIsBuiltin_abi0(SB)/8, $c0_cgDisplayIsBuiltin(SB)
-TEXT  c0_cgDisplayIsBuiltin(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVL 8(R11), DI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVB AX, 12(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cgDisplayRotation_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgDisplayRotation_abi0(SB)/8, $c0_cgDisplayRotation(SB)
-TEXT  c0_cgDisplayRotation(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVL 8(R11), DI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ X0, 16(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_nsBeep_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_nsBeep_abi0(SB)/8, $c0_nsBeep(SB)
-TEXT  c0_nsBeep(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_getApplicationEventTarget_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_getApplicationEventTarget_abi0(SB)/8, $c0_getApplicationEventTarget(SB)
-TEXT  c0_getApplicationEventTarget(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 8(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_registerEventHotKey_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_registerEventHotKey_abi0(SB)/8, $c0_registerEventHotKey(SB)
-TEXT  c0_registerEventHotKey(SB), NOSPLIT, $16
+TEXT  _c0_s1<>(SB), NOSPLIT, $16
 	MOVQ DI, 0(SP)
 	MOVQ DI, R11
 	MOVL 8(R11), DI
@@ -240,181 +61,7 @@ TEXT  c0_registerEventHotKey(SB), NOSPLIT, $16
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_unregisterEventHotKey_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_unregisterEventHotKey_abi0(SB)/8, $c0_unregisterEventHotKey(SB)
-TEXT  c0_unregisterEventHotKey(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVL AX, 16(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_installEventHandler_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_installEventHandler_abi0(SB)/8, $c0_installEventHandler(SB)
-TEXT  c0_installEventHandler(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVL 24(R11), DX
-	MOVQ 32(R11), CX
-	MOVQ 40(R11), R8
-	MOVQ 48(R11), R9
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVL AX, 56(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_getEventParameter_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_getEventParameter_abi0(SB)/8, $c0_getEventParameter(SB)
-TEXT  c0_getEventParameter(SB), NOSPLIT, $32
-	MOVQ DI, 16(SP)
-	MOVQ DI, R11
-	MOVQ 48(R11), R10
-	MOVQ R10, 0(SP)
-	MOVQ 8(R11), DI
-	MOVL 16(R11), SI
-	MOVL 20(R11), DX
-	MOVQ 24(R11), CX
-	MOVQ 32(R11), R8
-	MOVQ 40(R11), R9
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 16(SP), R11
-	MOVL AX, 56(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cgPathCreate_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgPathCreate_abi0(SB)/8, $c0_cgPathCreate(SB)
-TEXT  c0_cgPathCreate(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 8(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cgPathMoveTo_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgPathMoveTo_abi0(SB)/8, $c0_cgPathMoveTo(SB)
-TEXT  c0_cgPathMoveTo(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), X0
-	MOVQ 32(R11), X1
-	MOVQ 0(R11), R10
-	MOVL $2, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cgPathArcTo_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgPathArcTo_abi0(SB)/8, $c0_cgPathArcTo(SB)
-TEXT  c0_cgPathArcTo(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), X0
-	MOVQ 32(R11), X1
-	MOVQ 40(R11), X2
-	MOVQ 48(R11), X3
-	MOVQ 56(R11), X4
-	MOVQ 0(R11), R10
-	MOVL $5, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cgPathClose_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgPathClose_abi0(SB)/8, $c0_cgPathClose(SB)
-TEXT  c0_cgPathClose(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_cgPathRelease_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgPathRelease_abi0(SB)/8, $c0_cgPathRelease(SB)
-TEXT  c0_cgPathRelease(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_sendSel0_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_sendSel0_abi0(SB)/8, $c0_sendSel0(SB)
-TEXT  c0_sendSel0(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 24(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_sendSel1_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_sendSel1_abi0(SB)/8, $c0_sendSel1(SB)
-TEXT  c0_sendSel1(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), DX
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 32(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_sendSel2_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_sendSel2_abi0(SB)/8, $c0_sendSel2(SB)
-TEXT  c0_sendSel2(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), DX
-	MOVQ 32(R11), CX
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 40(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgRect_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgRect_abi0(SB)/8, $c0_msgRect(SB)
-TEXT  c0_msgRect(SB), NOSPLIT, $16
+TEXT  _c0_s2<>(SB), NOSPLIT, $16
 	MOVQ DI, 0(SP)
 	MOVQ DI, R11
 	MOVQ 8(R11), SI
@@ -426,9 +73,7 @@ TEXT  c0_msgRect(SB), NOSPLIT, $16
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgSetRect_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetRect_abi0(SB)/8, $c0_msgSetRect(SB)
-TEXT  c0_msgSetRect(SB), NOSPLIT, $48
+TEXT  _c0_s3<>(SB), NOSPLIT, $48
 	MOVQ DI, 32(SP)
 	MOVQ DI, R11
 	MOVQ 24(R11), R10
@@ -447,9 +92,7 @@ TEXT  c0_msgSetRect(SB), NOSPLIT, $48
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgSetRectBool_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetRectBool_abi0(SB)/8, $c0_msgSetRectBool(SB)
-TEXT  c0_msgSetRectBool(SB), NOSPLIT, $48
+TEXT  _c0_s4<>(SB), NOSPLIT, $48
 	MOVQ DI, 32(SP)
 	MOVQ DI, R11
 	MOVQ 24(R11), R10
@@ -469,9 +112,7 @@ TEXT  c0_msgSetRectBool(SB), NOSPLIT, $48
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgRectForRect_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgRectForRect_abi0(SB)/8, $c0_msgRectForRect(SB)
-TEXT  c0_msgRectForRect(SB), NOSPLIT, $48
+TEXT  _c0_s5<>(SB), NOSPLIT, $48
 	MOVQ DI, 32(SP)
 	MOVQ DI, R11
 	MOVQ 24(R11), R10
@@ -492,9 +133,7 @@ TEXT  c0_msgRectForRect(SB), NOSPLIT, $48
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgRectToRect_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgRectToRect_abi0(SB)/8, $c0_msgRectToRect(SB)
-TEXT  c0_msgRectToRect(SB), NOSPLIT, $48
+TEXT  _c0_s6<>(SB), NOSPLIT, $48
 	MOVQ DI, 32(SP)
 	MOVQ DI, R11
 	MOVQ 24(R11), R10
@@ -514,109 +153,7 @@ TEXT  c0_msgRectToRect(SB), NOSPLIT, $48
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgConvertRectView_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgConvertRectView_abi0(SB)/8, $c0_msgConvertRectView(SB)
-TEXT  c0_msgConvertRectView(SB), NOSPLIT, $48
-	MOVQ DI, 32(SP)
-	MOVQ DI, R11
-	MOVQ 24(R11), R10
-	MOVQ R10, 0(SP)
-	MOVQ 32(R11), R10
-	MOVQ R10, 8(SP)
-	MOVQ 40(R11), R10
-	MOVQ R10, 16(SP)
-	MOVQ 48(R11), R10
-	MOVQ R10, 24(SP)
-	MOVQ 8(R11), SI
-	MOVQ 16(R11), DX
-	MOVQ 56(R11), CX
-	LEAQ 64(R11), DI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgFloat_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgFloat_abi0(SB)/8, $c0_msgFloat(SB)
-TEXT  c0_msgFloat(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ X0, 24(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgFloat32_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgFloat32_abi0(SB)/8, $c0_msgFloat32(SB)
-TEXT  c0_msgFloat32(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVSS X0, 24(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgSetFloat_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetFloat_abi0(SB)/8, $c0_msgSetFloat(SB)
-TEXT  c0_msgSetFloat(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), X0
-	MOVQ 0(R11), R10
-	MOVL $1, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgSetFloat32_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetFloat32_abi0(SB)/8, $c0_msgSetFloat32(SB)
-TEXT  c0_msgSetFloat32(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVSS 24(R11), X0
-	MOVQ 0(R11), R10
-	MOVL $1, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgTimingCurve_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgTimingCurve_abi0(SB)/8, $c0_msgTimingCurve(SB)
-TEXT  c0_msgTimingCurve(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVSS 24(R11), X0
-	MOVSS 28(R11), X1
-	MOVSS 32(R11), X2
-	MOVSS 36(R11), X3
-	MOVQ 0(R11), R10
-	MOVL $4, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 40(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgSize_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSize_abi0(SB)/8, $c0_msgSize(SB)
-TEXT  c0_msgSize(SB), NOSPLIT, $16
+TEXT  _c0_s7<>(SB), NOSPLIT, $16
 	MOVQ DI, 0(SP)
 	MOVQ DI, R11
 	MOVQ 8(R11), DI
@@ -630,9 +167,7 @@ TEXT  c0_msgSize(SB), NOSPLIT, $16
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgSetSize_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetSize_abi0(SB)/8, $c0_msgSetSize(SB)
-TEXT  c0_msgSetSize(SB), NOSPLIT, $16
+TEXT  _c0_s8<>(SB), NOSPLIT, $16
 	MOVQ DI, 0(SP)
 	MOVQ DI, R11
 	MOVQ 8(R11), DI
@@ -645,24 +180,7 @@ TEXT  c0_msgSetSize(SB), NOSPLIT, $16
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgSuperSetSize_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSuperSetSize_abi0(SB)/8, $c0_msgSuperSetSize(SB)
-TEXT  c0_msgSuperSetSize(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), X0
-	MOVQ 32(R11), X1
-	MOVQ 0(R11), R10
-	MOVL $2, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgSuperPoint_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSuperPoint_abi0(SB)/8, $c0_msgSuperPoint(SB)
-TEXT  c0_msgSuperPoint(SB), NOSPLIT, $16
+TEXT  _c0_s9<>(SB), NOSPLIT, $16
 	MOVQ DI, 0(SP)
 	MOVQ DI, R11
 	MOVQ 8(R11), DI
@@ -677,55 +195,7 @@ TEXT  c0_msgSuperPoint(SB), NOSPLIT, $16
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgSuperFloat_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSuperFloat_abi0(SB)/8, $c0_msgSuperFloat(SB)
-TEXT  c0_msgSuperFloat(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ X0, 24(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgPoint_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgPoint_abi0(SB)/8, $c0_msgPoint(SB)
-TEXT  c0_msgPoint(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ X0, 24(R11)
-	MOVQ X1, 32(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgSetPoint_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetPoint_abi0(SB)/8, $c0_msgSetPoint(SB)
-TEXT  c0_msgSetPoint(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), X0
-	MOVQ 32(R11), X1
-	MOVQ 0(R11), R10
-	MOVL $2, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgPointToPoint_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgPointToPoint_abi0(SB)/8, $c0_msgPointToPoint(SB)
-TEXT  c0_msgPointToPoint(SB), NOSPLIT, $16
+TEXT  _c0_s10<>(SB), NOSPLIT, $16
 	MOVQ DI, 0(SP)
 	MOVQ DI, R11
 	MOVQ 8(R11), DI
@@ -741,9 +211,7 @@ TEXT  c0_msgPointToPoint(SB), NOSPLIT, $16
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgInitRect_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitRect_abi0(SB)/8, $c0_msgInitRect(SB)
-TEXT  c0_msgInitRect(SB), NOSPLIT, $48
+TEXT  _c0_s11<>(SB), NOSPLIT, $48
 	MOVQ DI, 32(SP)
 	MOVQ DI, R11
 	MOVQ 24(R11), R10
@@ -764,9 +232,7 @@ TEXT  c0_msgInitRect(SB), NOSPLIT, $48
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgInitRectID_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitRectID_abi0(SB)/8, $c0_msgInitRectID(SB)
-TEXT  c0_msgInitRectID(SB), NOSPLIT, $48
+TEXT  _c0_s12<>(SB), NOSPLIT, $48
 	MOVQ DI, 32(SP)
 	MOVQ DI, R11
 	MOVQ 24(R11), R10
@@ -788,9 +254,7 @@ TEXT  c0_msgInitRectID(SB), NOSPLIT, $48
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgRectIDUint_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgRectIDUint_abi0(SB)/8, $c0_msgRectIDUint(SB)
-TEXT  c0_msgRectIDUint(SB), NOSPLIT, $48
+TEXT  _c0_s13<>(SB), NOSPLIT, $48
 	MOVQ DI, 32(SP)
 	MOVQ DI, R11
 	MOVQ 24(R11), R10
@@ -811,9 +275,7 @@ TEXT  c0_msgRectIDUint(SB), NOSPLIT, $48
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgInitIDPoint_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitIDPoint_abi0(SB)/8, $c0_msgInitIDPoint(SB)
-TEXT  c0_msgInitIDPoint(SB), NOSPLIT, $16
+TEXT  _c0_s14<>(SB), NOSPLIT, $16
 	MOVQ DI, 0(SP)
 	MOVQ DI, R11
 	MOVQ 8(R11), DI
@@ -829,9 +291,7 @@ TEXT  c0_msgInitIDPoint(SB), NOSPLIT, $16
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgInitWindow_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitWindow_abi0(SB)/8, $c0_msgInitWindow(SB)
-TEXT  c0_msgInitWindow(SB), NOSPLIT, $48
+TEXT  _c0_s15<>(SB), NOSPLIT, $48
 	MOVQ DI, 32(SP)
 	MOVQ DI, R11
 	MOVQ 24(R11), R10
@@ -855,28 +315,7 @@ TEXT  c0_msgInitWindow(SB), NOSPLIT, $48
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgColor_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgColor_abi0(SB)/8, $c0_msgColor(SB)
-TEXT  c0_msgColor(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), X0
-	MOVQ 32(R11), X1
-	MOVQ 40(R11), X2
-	MOVQ 48(R11), X3
-	MOVQ 0(R11), R10
-	MOVL $4, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 56(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgOtherEvent_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgOtherEvent_abi0(SB)/8, $c0_msgOtherEvent(SB)
-TEXT  c0_msgOtherEvent(SB), NOSPLIT, $48
+TEXT  _c0_s16<>(SB), NOSPLIT, $48
 	MOVQ DI, 32(SP)
 	MOVQ DI, R11
 	MOVWLSX 80(R11), R10
@@ -902,9 +341,7 @@ TEXT  c0_msgOtherEvent(SB), NOSPLIT, $48
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgPopUpMenu_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgPopUpMenu_abi0(SB)/8, $c0_msgPopUpMenu(SB)
-TEXT  c0_msgPopUpMenu(SB), NOSPLIT, $16
+TEXT  _c0_s17<>(SB), NOSPLIT, $16
 	MOVQ DI, 0(SP)
 	MOVQ DI, R11
 	MOVQ 8(R11), DI
@@ -921,28 +358,7 @@ TEXT  c0_msgPopUpMenu(SB), NOSPLIT, $16
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgNextEvent_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgNextEvent_abi0(SB)/8, $c0_msgNextEvent(SB)
-TEXT  c0_msgNextEvent(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), DX
-	MOVQ 32(R11), CX
-	MOVQ 40(R11), R8
-	MOVBLZX 48(R11), R9
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 56(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgPointFromView_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgPointFromView_abi0(SB)/8, $c0_msgPointFromView(SB)
-TEXT  c0_msgPointFromView(SB), NOSPLIT, $16
+TEXT  _c0_s18<>(SB), NOSPLIT, $16
 	MOVQ DI, 0(SP)
 	MOVQ DI, R11
 	MOVQ 8(R11), DI
@@ -959,77 +375,7 @@ TEXT  c0_msgPointFromView(SB), NOSPLIT, $16
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgDateSince_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgDateSince_abi0(SB)/8, $c0_msgDateSince(SB)
-TEXT  c0_msgDateSince(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), X0
-	MOVQ 0(R11), R10
-	MOVL $1, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 32(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgFloatID_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgFloatID_abi0(SB)/8, $c0_msgFloatID(SB)
-TEXT  c0_msgFloatID(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), X0
-	MOVQ 0(R11), R10
-	MOVL $1, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 32(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgFloat2ID_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgFloat2ID_abi0(SB)/8, $c0_msgFloat2ID(SB)
-TEXT  c0_msgFloat2ID(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), X0
-	MOVQ 32(R11), X1
-	MOVQ 0(R11), R10
-	MOVL $2, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 40(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgFontFamily_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgFontFamily_abi0(SB)/8, $c0_msgFontFamily(SB)
-TEXT  c0_msgFontFamily(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), DX
-	MOVQ 32(R11), CX
-	MOVQ 40(R11), R8
-	MOVQ 48(R11), X0
-	MOVQ 0(R11), R10
-	MOVL $1, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 56(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgKeyEvent_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgKeyEvent_abi0(SB)/8, $c0_msgKeyEvent(SB)
-TEXT  c0_msgKeyEvent(SB), NOSPLIT, $48
+TEXT  _c0_s19<>(SB), NOSPLIT, $48
 	MOVQ DI, 32(SP)
 	MOVQ DI, R11
 	MOVQ 80(R11), R10
@@ -1057,9 +403,7 @@ TEXT  c0_msgKeyEvent(SB), NOSPLIT, $48
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgDrawImage_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgDrawImage_abi0(SB)/8, $c0_msgDrawImage(SB)
-TEXT  c0_msgDrawImage(SB), NOSPLIT, $80
+TEXT  _c0_s20<>(SB), NOSPLIT, $80
 	MOVQ DI, 64(SP)
 	MOVQ DI, R11
 	MOVQ 24(R11), R10
@@ -1088,9 +432,7 @@ TEXT  c0_msgDrawImage(SB), NOSPLIT, $80
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgInitBitmap_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitBitmap_abi0(SB)/8, $c0_msgInitBitmap(SB)
-TEXT  c0_msgInitBitmap(SB), NOSPLIT, $64
+TEXT  _c0_s21<>(SB), NOSPLIT, $64
 	MOVQ DI, 48(SP)
 	MOVQ DI, R11
 	MOVQ 56(R11), R10
@@ -1119,27 +461,7 @@ TEXT  c0_msgInitBitmap(SB), NOSPLIT, $64
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgInitTextTab_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitTextTab_abi0(SB)/8, $c0_msgInitTextTab(SB)
-TEXT  c0_msgInitTextTab(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), DX
-	MOVQ 32(R11), X0
-	MOVQ 40(R11), CX
-	MOVQ 0(R11), R10
-	MOVL $1, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 48(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgInitMenuTrack_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitMenuTrack_abi0(SB)/8, $c0_msgInitMenuTrack(SB)
-TEXT  c0_msgInitMenuTrack(SB), NOSPLIT, $48
+TEXT  _c0_s22<>(SB), NOSPLIT, $48
 	MOVQ DI, 32(SP)
 	MOVQ DI, R11
 	MOVQ 24(R11), R10
@@ -1163,9 +485,7 @@ TEXT  c0_msgInitMenuTrack(SB), NOSPLIT, $48
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgSetRateRange_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetRateRange_abi0(SB)/8, $c0_msgSetRateRange(SB)
-TEXT  c0_msgSetRateRange(SB), NOSPLIT, $16
+TEXT  _c0_s23<>(SB), NOSPLIT, $16
 	MOVQ DI, 0(SP)
 	MOVQ DI, R11
 	MOVQ 8(R11), DI
@@ -1178,29 +498,7 @@ TEXT  c0_msgSetRateRange(SB), NOSPLIT, $16
 	XORL AX, AX
 	RET
 
-GLOBL ·_c0_msgTimer_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgTimer_abi0(SB)/8, $c0_msgTimer(SB)
-TEXT  c0_msgTimer(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 16(R11), SI
-	MOVQ 24(R11), X0
-	MOVQ 32(R11), DX
-	MOVQ 40(R11), CX
-	MOVQ 48(R11), R8
-	MOVBLZX 56(R11), R9
-	MOVQ 0(R11), R10
-	MOVL $1, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 64(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_msgDraggingFrame_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgDraggingFrame_abi0(SB)/8, $c0_msgDraggingFrame(SB)
-TEXT  c0_msgDraggingFrame(SB), NOSPLIT, $48
+TEXT  _c0_s24<>(SB), NOSPLIT, $48
 	MOVQ DI, 32(SP)
 	MOVQ DI, R11
 	MOVQ 24(R11), R10
@@ -1217,57 +515,6 @@ TEXT  c0_msgDraggingFrame(SB), NOSPLIT, $48
 	MOVQ 0(R11), R10
 	XORL AX, AX
 	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_caCurrentMediaTime_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_caCurrentMediaTime_abi0(SB)/8, $c0_caCurrentMediaTime(SB)
-TEXT  c0_caCurrentMediaTime(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ X0, 8(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_objcPoolPush_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_objcPoolPush_abi0(SB)/8, $c0_objcPoolPush(SB)
-TEXT  c0_objcPoolPush(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVQ AX, 8(R11)
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_objcPoolPop_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_objcPoolPop_abi0(SB)/8, $c0_objcPoolPop(SB)
-TEXT  c0_objcPoolPop(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 8(R11), DI
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	XORL AX, AX
-	RET
-
-GLOBL ·_c0_pthreadMainNP_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_pthreadMainNP_abi0(SB)/8, $c0_pthreadMainNP(SB)
-TEXT  c0_pthreadMainNP(SB), NOSPLIT, $16
-	MOVQ DI, 0(SP)
-	MOVQ DI, R11
-	MOVQ 0(R11), R10
-	XORL AX, AX
-	CALL R10
-	MOVQ 0(SP), R11
-	MOVL AX, 8(R11)
 	XORL AX, AX
 	RET
 

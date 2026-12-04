@@ -1,5 +1,7 @@
 github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
+github.com/ekesti/c0 v0.0.0-20261204145044-8bb5e5842c76 h1:yIo0Nvykq93/znE+ETs54hB3S58+oDvlLN888bdASCY=
+github.com/ekesti/c0 v0.0.0-20261204145044-8bb5e5842c76/go.mod h1:lzLO1Mt1igLJbDUwp9ZVXMvVZip/+e4DA9uyxnWry1Q=
 github.com/go-text/typesetting v0.3.5 h1:XZPUooClHY0Vf/rFyUyuPRNEkawARaFzLMQcXLSEyPk=
 github.com/go-text/typesetting v0.3.5/go.mod h1:XZO1hD+nQVyvVa5IicQk7FsCa4PFQaJ2soWAP1f//68=
 github.com/go-text/typesetting-utils v0.0.0-20260419141703-4ffe8874dabc h1:8FGo2It5K75XkavhTiCKExUfVaVDS1feBnLCru5qeoY=

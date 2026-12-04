@@ -4,9 +4,21 @@
 
 #include "textflag.h"
 
-GLOBL ·_c0_dwCreateTextFormat_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwCreateTextFormat_abi0(SB)/8, $c0_dwCreateTextFormat(SB)
-TEXT  c0_dwCreateTextFormat(SB), NOSPLIT|NOFRAME, $0
+GLOBL ·_c0_s(SB), NOPTR|RODATA, $96
+DATA  ·_c0_s+0(SB)/8, $_c0_s0<>(SB)
+DATA  ·_c0_s+8(SB)/8, $_c0_s1<>(SB)
+DATA  ·_c0_s+16(SB)/8, $_c0_s2<>(SB)
+DATA  ·_c0_s+24(SB)/8, $_c0_s3<>(SB)
+DATA  ·_c0_s+32(SB)/8, $_c0_s4<>(SB)
+DATA  ·_c0_s+40(SB)/8, $_c0_s5<>(SB)
+DATA  ·_c0_s+48(SB)/8, $_c0_s6<>(SB)
+DATA  ·_c0_s+56(SB)/8, $_c0_s7<>(SB)
+DATA  ·_c0_s+64(SB)/8, $_c0_s8<>(SB)
+DATA  ·_c0_s+72(SB)/8, $_c0_s9<>(SB)
+DATA  ·_c0_s+80(SB)/8, $_c0_s10<>(SB)
+DATA  ·_c0_s+88(SB)/8, $_c0_s11<>(SB)
+
+TEXT  _c0_s0<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -23,7 +35,9 @@ TEXT  c0_dwCreateTextFormat(SB), NOSPLIT|NOFRAME, $0
 	MOVD 72(R9), R7
 	MOVD 8(R9), R10
 	MOVD (R10), R10
-	MOVD 120(R10), R10
+	MOVD 0(R9), R11
+	ADD R11, R10, R10
+	MOVD (R10), R10
 	BL (R10)
 	MOVD 0(RSP), R9
 	MOVD R0, 80(R9)
@@ -32,9 +46,7 @@ TEXT  c0_dwCreateTextFormat(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_dwCreateTextLayout_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwCreateTextLayout_abi0(SB)/8, $c0_dwCreateTextLayout(SB)
-TEXT  c0_dwCreateTextLayout(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s1<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -49,7 +61,9 @@ TEXT  c0_dwCreateTextLayout(SB), NOSPLIT|NOFRAME, $0
 	MOVD 48(R9), R4
 	MOVD 8(R9), R10
 	MOVD (R10), R10
-	MOVD 144(R10), R10
+	MOVD 0(R9), R11
+	ADD R11, R10, R10
+	MOVD (R10), R10
 	BL (R10)
 	MOVD 0(RSP), R9
 	MOVD R0, 56(R9)
@@ -58,9 +72,7 @@ TEXT  c0_dwCreateTextLayout(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_dwCreateGlyphRunAnalysis_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwCreateGlyphRunAnalysis_abi0(SB)/8, $c0_dwCreateGlyphRunAnalysis(SB)
-TEXT  c0_dwCreateGlyphRunAnalysis(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s2<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -77,7 +89,9 @@ TEXT  c0_dwCreateGlyphRunAnalysis(SB), NOSPLIT|NOFRAME, $0
 	MOVD 64(R9), R5
 	MOVD 8(R9), R10
 	MOVD (R10), R10
-	MOVD 184(R10), R10
+	MOVD 0(R9), R11
+	ADD R11, R10, R10
+	MOVD (R10), R10
 	BL (R10)
 	MOVD 0(RSP), R9
 	MOVD R0, 72(R9)
@@ -86,9 +100,7 @@ TEXT  c0_dwCreateGlyphRunAnalysis(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_dwTranslateColorGlyphRun_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwTranslateColorGlyphRun_abi0(SB)/8, $c0_dwTranslateColorGlyphRun(SB)
-TEXT  c0_dwTranslateColorGlyphRun(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s3<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -105,7 +117,9 @@ TEXT  c0_dwTranslateColorGlyphRun(SB), NOSPLIT|NOFRAME, $0
 	MOVD 64(R9), R6
 	MOVD 8(R9), R10
 	MOVD (R10), R10
-	MOVD 224(R10), R10
+	MOVD 0(R9), R11
+	ADD R11, R10, R10
+	MOVD (R10), R10
 	BL (R10)
 	MOVD 0(RSP), R9
 	MOVD R0, 72(R9)
@@ -114,9 +128,7 @@ TEXT  c0_dwTranslateColorGlyphRun(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_dwFactory2CreateGlyphRunAnalysis_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwFactory2CreateGlyphRunAnalysis_abi0(SB)/8, $c0_dwFactory2CreateGlyphRunAnalysis(SB)
-TEXT  c0_dwFactory2CreateGlyphRunAnalysis(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s4<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -134,36 +146,9 @@ TEXT  c0_dwFactory2CreateGlyphRunAnalysis(SB), NOSPLIT|NOFRAME, $0
 	MOVD 72(R9), R7
 	MOVD 8(R9), R10
 	MOVD (R10), R10
-	MOVD 240(R10), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 80(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_dwFactory3CreateGlyphRunAnalysis_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwFactory3CreateGlyphRunAnalysis_abi0(SB)/8, $c0_dwFactory3CreateGlyphRunAnalysis(SB)
-TEXT  c0_dwFactory3CreateGlyphRunAnalysis(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 24(R9), R2
-	MOVD 32(R9), R3
-	MOVD 40(R9), R4
-	MOVD 48(R9), R5
-	MOVD 56(R9), R6
-	FMOVS 64(R9), F0
-	FMOVS 68(R9), F1
-	MOVD 72(R9), R7
-	MOVD 8(R9), R10
+	MOVD 0(R9), R11
+	ADD R11, R10, R10
 	MOVD (R10), R10
-	MOVD 248(R10), R10
 	BL (R10)
 	MOVD 0(RSP), R9
 	MOVD R0, 80(R9)
@@ -172,9 +157,7 @@ TEXT  c0_dwFactory3CreateGlyphRunAnalysis(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_dwFallbackAddMapping_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwFallbackAddMapping_abi0(SB)/8, $c0_dwFallbackAddMapping(SB)
-TEXT  c0_dwFallbackAddMapping(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s5<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -191,7 +174,9 @@ TEXT  c0_dwFallbackAddMapping(SB), NOSPLIT|NOFRAME, $0
 	FMOVS 72(R9), F0
 	MOVD 8(R9), R10
 	MOVD (R10), R10
-	MOVD 24(R10), R10
+	MOVD 0(R9), R11
+	ADD R11, R10, R10
+	MOVD (R10), R10
 	BL (R10)
 	MOVD 0(RSP), R9
 	MOVD R0, 80(R9)
@@ -200,9 +185,7 @@ TEXT  c0_dwFallbackAddMapping(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_dwParamsGetGamma_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwParamsGetGamma_abi0(SB)/8, $c0_dwParamsGetGamma(SB)
-TEXT  c0_dwParamsGetGamma(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s6<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -211,27 +194,9 @@ TEXT  c0_dwParamsGetGamma(SB), NOSPLIT|NOFRAME, $0
 	MOVD 8(R9), R0
 	MOVD 8(R9), R10
 	MOVD (R10), R10
-	MOVD 24(R10), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	FMOVS F0, 16(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_dwParamsGetEnhancedContrast_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwParamsGetEnhancedContrast_abi0(SB)/8, $c0_dwParamsGetEnhancedContrast(SB)
-TEXT  c0_dwParamsGetEnhancedContrast(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 8(R9), R10
+	MOVD 0(R9), R11
+	ADD R11, R10, R10
 	MOVD (R10), R10
-	MOVD 32(R10), R10
 	BL (R10)
 	MOVD 0(RSP), R9
 	FMOVS F0, 16(R9)
@@ -240,49 +205,7 @@ TEXT  c0_dwParamsGetEnhancedContrast(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_dwParamsGetClearTypeLevel_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwParamsGetClearTypeLevel_abi0(SB)/8, $c0_dwParamsGetClearTypeLevel(SB)
-TEXT  c0_dwParamsGetClearTypeLevel(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 8(R9), R10
-	MOVD (R10), R10
-	MOVD 40(R10), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	FMOVS F0, 16(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_dwParams1GetGrayscaleEnhancedContrast_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwParams1GetGrayscaleEnhancedContrast_abi0(SB)/8, $c0_dwParams1GetGrayscaleEnhancedContrast(SB)
-TEXT  c0_dwParams1GetGrayscaleEnhancedContrast(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 8(R9), R10
-	MOVD (R10), R10
-	MOVD 64(R10), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	FMOVS F0, 16(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_dwFace2GetRecMode_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwFace2GetRecMode_abi0(SB)/8, $c0_dwFace2GetRecMode(SB)
-TEXT  c0_dwFace2GetRecMode(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s7<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -301,37 +224,9 @@ TEXT  c0_dwFace2GetRecMode(SB), NOSPLIT|NOFRAME, $0
 	MOVD 80(R9), R7
 	MOVD 8(R9), R10
 	MOVD (R10), R10
-	MOVD 272(R10), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 88(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_dwFace3GetRecMode_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwFace3GetRecMode_abi0(SB)/8, $c0_dwFace3GetRecMode(SB)
-TEXT  c0_dwFace3GetRecMode(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	FMOVS 16(R9), F0
-	FMOVS 20(R9), F1
-	FMOVS 24(R9), F2
-	MOVD 32(R9), R1
-	MOVWU 40(R9), R2
-	MOVD 48(R9), R3
-	MOVD 56(R9), R4
-	MOVD 64(R9), R5
-	MOVD 72(R9), R6
-	MOVD 80(R9), R7
-	MOVD 8(R9), R10
+	MOVD 0(R9), R11
+	ADD R11, R10, R10
 	MOVD (R10), R10
-	MOVD 352(R10), R10
 	BL (R10)
 	MOVD 0(RSP), R9
 	MOVD R0, 88(R9)
@@ -340,9 +235,7 @@ TEXT  c0_dwFace3GetRecMode(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_dwFormatSetIncrementalTab_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwFormatSetIncrementalTab_abi0(SB)/8, $c0_dwFormatSetIncrementalTab(SB)
-TEXT  c0_dwFormatSetIncrementalTab(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s8<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -352,7 +245,9 @@ TEXT  c0_dwFormatSetIncrementalTab(SB), NOSPLIT|NOFRAME, $0
 	FMOVS 16(R9), F0
 	MOVD 8(R9), R10
 	MOVD (R10), R10
-	MOVD 64(R10), R10
+	MOVD 0(R9), R11
+	ADD R11, R10, R10
+	MOVD (R10), R10
 	BL (R10)
 	MOVD 0(RSP), R9
 	MOVD R0, 24(R9)
@@ -361,9 +256,7 @@ TEXT  c0_dwFormatSetIncrementalTab(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_dwLayoutSetFontSize_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwLayoutSetFontSize_abi0(SB)/8, $c0_dwLayoutSetFontSize(SB)
-TEXT  c0_dwLayoutSetFontSize(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s9<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -374,7 +267,9 @@ TEXT  c0_dwLayoutSetFontSize(SB), NOSPLIT|NOFRAME, $0
 	MOVD 24(R9), R1
 	MOVD 8(R9), R10
 	MOVD (R10), R10
-	MOVD 280(R10), R10
+	MOVD 0(R9), R11
+	ADD R11, R10, R10
+	MOVD (R10), R10
 	BL (R10)
 	MOVD 0(RSP), R9
 	MOVD R0, 32(R9)
@@ -383,9 +278,7 @@ TEXT  c0_dwLayoutSetFontSize(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_dwLayoutDraw_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwLayoutDraw_abi0(SB)/8, $c0_dwLayoutDraw(SB)
-TEXT  c0_dwLayoutDraw(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s10<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -398,7 +291,9 @@ TEXT  c0_dwLayoutDraw(SB), NOSPLIT|NOFRAME, $0
 	FMOVS 36(R9), F1
 	MOVD 8(R9), R10
 	MOVD (R10), R10
-	MOVD 464(R10), R10
+	MOVD 0(R9), R11
+	ADD R11, R10, R10
+	MOVD (R10), R10
 	BL (R10)
 	MOVD 0(RSP), R9
 	MOVD R0, 40(R9)
@@ -407,9 +302,7 @@ TEXT  c0_dwLayoutDraw(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_dwLayout1SetCharacterSpacing_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_dwLayout1SetCharacterSpacing_abi0(SB)/8, $c0_dwLayout1SetCharacterSpacing(SB)
-TEXT  c0_dwLayout1SetCharacterSpacing(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s11<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -422,7 +315,9 @@ TEXT  c0_dwLayout1SetCharacterSpacing(SB), NOSPLIT|NOFRAME, $0
 	MOVD 32(R9), R1
 	MOVD 8(R9), R10
 	MOVD (R10), R10
-	MOVD 552(R10), R10
+	MOVD 0(R9), R11
+	ADD R11, R10, R10
+	MOVD (R10), R10
 	BL (R10)
 	MOVD 0(RSP), R9
 	MOVD R0, 40(R9)

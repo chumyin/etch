@@ -36,22 +36,16 @@ func (e *coreText) concurrentRaster() bool { return true }
 
 // Core Foundation, Core Text and Core Graphics structs passed by value.
 //
-//c0:layout
 type cfRange struct{ location, length int }
 
-//c0:layout
 type cgPoint struct{ x, y float64 }
 
-//c0:layout
 type cgSize struct{ w, h float64 }
 
-//c0:layout
 type cgRect struct{ x, y, w, h float64 }
 
-//c0:layout
 type cgAffineTransform struct{ a, b, c, d, tx, ty float64 }
 
-//c0:layout
 type ctParagraphStyleSetting struct {
 	spec  uint32
 	size  uintptr

@@ -4,203 +4,34 @@
 
 #include "textflag.h"
 
-GLOBL ·_c0_cfRunLoopGetMain_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cfRunLoopGetMain_abi0(SB)/8, $c0_cfRunLoopGetMain(SB)
-TEXT  c0_cfRunLoopGetMain(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 8(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
+GLOBL ·_c0_s(SB), NOPTR|RODATA, $200
+DATA  ·_c0_s+0(SB)/8, $_c0_s0<>(SB)
+DATA  ·_c0_s+8(SB)/8, $_c0_s1<>(SB)
+DATA  ·_c0_s+16(SB)/8, $_c0_s2<>(SB)
+DATA  ·_c0_s+24(SB)/8, $_c0_s3<>(SB)
+DATA  ·_c0_s+32(SB)/8, $_c0_s4<>(SB)
+DATA  ·_c0_s+40(SB)/8, $_c0_s5<>(SB)
+DATA  ·_c0_s+48(SB)/8, $_c0_s6<>(SB)
+DATA  ·_c0_s+56(SB)/8, $_c0_s7<>(SB)
+DATA  ·_c0_s+64(SB)/8, $_c0_s8<>(SB)
+DATA  ·_c0_s+72(SB)/8, $_c0_s9<>(SB)
+DATA  ·_c0_s+80(SB)/8, $_c0_s10<>(SB)
+DATA  ·_c0_s+88(SB)/8, $_c0_s11<>(SB)
+DATA  ·_c0_s+96(SB)/8, $_c0_s12<>(SB)
+DATA  ·_c0_s+104(SB)/8, $_c0_s13<>(SB)
+DATA  ·_c0_s+112(SB)/8, $_c0_s14<>(SB)
+DATA  ·_c0_s+120(SB)/8, $_c0_s15<>(SB)
+DATA  ·_c0_s+128(SB)/8, $_c0_s16<>(SB)
+DATA  ·_c0_s+136(SB)/8, $_c0_s17<>(SB)
+DATA  ·_c0_s+144(SB)/8, $_c0_s18<>(SB)
+DATA  ·_c0_s+152(SB)/8, $_c0_s19<>(SB)
+DATA  ·_c0_s+160(SB)/8, $_c0_s20<>(SB)
+DATA  ·_c0_s+168(SB)/8, $_c0_s21<>(SB)
+DATA  ·_c0_s+176(SB)/8, $_c0_s22<>(SB)
+DATA  ·_c0_s+184(SB)/8, $_c0_s23<>(SB)
+DATA  ·_c0_s+192(SB)/8, $_c0_s24<>(SB)
 
-GLOBL ·_c0_cfRunLoopSourceCreate_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cfRunLoopSourceCreate_abi0(SB)/8, $c0_cfRunLoopSourceCreate(SB)
-TEXT  c0_cfRunLoopSourceCreate(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 24(R9), R2
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 32(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cfRunLoopAddSource_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cfRunLoopAddSource_abi0(SB)/8, $c0_cfRunLoopAddSource(SB)
-TEXT  c0_cfRunLoopAddSource(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 24(R9), R2
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cfRunLoopSourceSignal_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cfRunLoopSourceSignal_abi0(SB)/8, $c0_cfRunLoopSourceSignal(SB)
-TEXT  c0_cfRunLoopSourceSignal(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cfRunLoopWakeUp_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cfRunLoopWakeUp_abi0(SB)/8, $c0_cfRunLoopWakeUp(SB)
-TEXT  c0_cfRunLoopWakeUp(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cfRelease_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cfRelease_abi0(SB)/8, $c0_cfRelease(SB)
-TEXT  c0_cfRelease(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_lsSetDefaultHandlerForURLScheme_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_lsSetDefaultHandlerForURLScheme_abi0(SB)/8, $c0_lsSetDefaultHandlerForURLScheme(SB)
-TEXT  c0_lsSetDefaultHandlerForURLScheme(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVW R0, 24(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_lsCopyDefaultHandlerForURLScheme_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_lsCopyDefaultHandlerForURLScheme_abi0(SB)/8, $c0_lsCopyDefaultHandlerForURLScheme(SB)
-TEXT  c0_lsCopyDefaultHandlerForURLScheme(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 16(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cIOPSCopyPowerSourcesInfo_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cIOPSCopyPowerSourcesInfo_abi0(SB)/8, $c0_cIOPSCopyPowerSourcesInfo(SB)
-TEXT  c0_cIOPSCopyPowerSourcesInfo(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 8(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cIOPSGetProvidingPowerSourceType_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cIOPSGetProvidingPowerSourceType_abi0(SB)/8, $c0_cIOPSGetProvidingPowerSourceType(SB)
-TEXT  c0_cIOPSGetProvidingPowerSourceType(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 16(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cgEventSourceSecondsSinceLastType_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgEventSourceSecondsSinceLastType_abi0(SB)/8, $c0_cgEventSourceSecondsSinceLastType(SB)
-TEXT  c0_cgEventSourceSecondsSinceLastType(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVWU 8(R9), R0
-	MOVWU 12(R9), R1
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	FMOVD F0, 16(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cgEventGetLocation_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgEventGetLocation_abi0(SB)/8, $c0_cgEventGetLocation(SB)
-TEXT  c0_cgEventGetLocation(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s0<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -217,77 +48,7 @@ TEXT  c0_cgEventGetLocation(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_cgDisplayIsBuiltin_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgDisplayIsBuiltin_abi0(SB)/8, $c0_cgDisplayIsBuiltin(SB)
-TEXT  c0_cgDisplayIsBuiltin(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVWU 8(R9), R0
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVB R0, 12(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cgDisplayRotation_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgDisplayRotation_abi0(SB)/8, $c0_cgDisplayRotation(SB)
-TEXT  c0_cgDisplayRotation(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVWU 8(R9), R0
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	FMOVD F0, 16(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_nsBeep_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_nsBeep_abi0(SB)/8, $c0_nsBeep(SB)
-TEXT  c0_nsBeep(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_getApplicationEventTarget_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_getApplicationEventTarget_abi0(SB)/8, $c0_getApplicationEventTarget(SB)
-TEXT  c0_getApplicationEventTarget(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 8(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_registerEventHotKey_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_registerEventHotKey_abi0(SB)/8, $c0_registerEventHotKey(SB)
-TEXT  c0_registerEventHotKey(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s1<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -308,224 +69,7 @@ TEXT  c0_registerEventHotKey(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_unregisterEventHotKey_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_unregisterEventHotKey_abi0(SB)/8, $c0_unregisterEventHotKey(SB)
-TEXT  c0_unregisterEventHotKey(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVW R0, 16(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_installEventHandler_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_installEventHandler_abi0(SB)/8, $c0_installEventHandler(SB)
-TEXT  c0_installEventHandler(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVWU 24(R9), R2
-	MOVD 32(R9), R3
-	MOVD 40(R9), R4
-	MOVD 48(R9), R5
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVW R0, 56(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_getEventParameter_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_getEventParameter_abi0(SB)/8, $c0_getEventParameter(SB)
-TEXT  c0_getEventParameter(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVWU 16(R9), R1
-	MOVWU 20(R9), R2
-	MOVD 24(R9), R3
-	MOVD 32(R9), R4
-	MOVD 40(R9), R5
-	MOVD 48(R9), R6
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVW R0, 56(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cgPathCreate_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgPathCreate_abi0(SB)/8, $c0_cgPathCreate(SB)
-TEXT  c0_cgPathCreate(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 8(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cgPathMoveTo_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgPathMoveTo_abi0(SB)/8, $c0_cgPathMoveTo(SB)
-TEXT  c0_cgPathMoveTo(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVD 24(R9), F0
-	FMOVD 32(R9), F1
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cgPathArcTo_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgPathArcTo_abi0(SB)/8, $c0_cgPathArcTo(SB)
-TEXT  c0_cgPathArcTo(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVD 24(R9), F0
-	FMOVD 32(R9), F1
-	FMOVD 40(R9), F2
-	FMOVD 48(R9), F3
-	FMOVD 56(R9), F4
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cgPathClose_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgPathClose_abi0(SB)/8, $c0_cgPathClose(SB)
-TEXT  c0_cgPathClose(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_cgPathRelease_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_cgPathRelease_abi0(SB)/8, $c0_cgPathRelease(SB)
-TEXT  c0_cgPathRelease(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_sendSel0_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_sendSel0_abi0(SB)/8, $c0_sendSel0(SB)
-TEXT  c0_sendSel0(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 24(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_sendSel1_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_sendSel1_abi0(SB)/8, $c0_sendSel1(SB)
-TEXT  c0_sendSel1(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 24(R9), R2
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 32(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_sendSel2_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_sendSel2_abi0(SB)/8, $c0_sendSel2(SB)
-TEXT  c0_sendSel2(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 24(R9), R2
-	MOVD 32(R9), R3
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 40(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgRect_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgRect_abi0(SB)/8, $c0_msgRect(SB)
-TEXT  c0_msgRect(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s2<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -545,9 +89,7 @@ TEXT  c0_msgRect(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgSetRect_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetRect_abi0(SB)/8, $c0_msgSetRect(SB)
-TEXT  c0_msgSetRect(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s3<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -566,9 +108,7 @@ TEXT  c0_msgSetRect(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgSetRectBool_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetRectBool_abi0(SB)/8, $c0_msgSetRectBool(SB)
-TEXT  c0_msgSetRectBool(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s4<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -588,9 +128,7 @@ TEXT  c0_msgSetRectBool(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgRectForRect_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgRectForRect_abi0(SB)/8, $c0_msgRectForRect(SB)
-TEXT  c0_msgRectForRect(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s5<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -615,9 +153,7 @@ TEXT  c0_msgRectForRect(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgRectToRect_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgRectToRect_abi0(SB)/8, $c0_msgRectToRect(SB)
-TEXT  c0_msgRectToRect(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s6<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -641,133 +177,7 @@ TEXT  c0_msgRectToRect(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgConvertRectView_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgConvertRectView_abi0(SB)/8, $c0_msgConvertRectView(SB)
-TEXT  c0_msgConvertRectView(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVD 24(R9), F0
-	FMOVD 32(R9), F1
-	FMOVD 40(R9), F2
-	FMOVD 48(R9), F3
-	MOVD 56(R9), R2
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	FMOVD F0, 64(R9)
-	FMOVD F1, 72(R9)
-	FMOVD F2, 80(R9)
-	FMOVD F3, 88(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgFloat_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgFloat_abi0(SB)/8, $c0_msgFloat(SB)
-TEXT  c0_msgFloat(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	FMOVD F0, 24(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgFloat32_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgFloat32_abi0(SB)/8, $c0_msgFloat32(SB)
-TEXT  c0_msgFloat32(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	FMOVS F0, 24(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgSetFloat_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetFloat_abi0(SB)/8, $c0_msgSetFloat(SB)
-TEXT  c0_msgSetFloat(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVD 24(R9), F0
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgSetFloat32_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetFloat32_abi0(SB)/8, $c0_msgSetFloat32(SB)
-TEXT  c0_msgSetFloat32(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVS 24(R9), F0
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgTimingCurve_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgTimingCurve_abi0(SB)/8, $c0_msgTimingCurve(SB)
-TEXT  c0_msgTimingCurve(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVS 24(R9), F0
-	FMOVS 28(R9), F1
-	FMOVS 32(R9), F2
-	FMOVS 36(R9), F3
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 40(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgSize_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSize_abi0(SB)/8, $c0_msgSize(SB)
-TEXT  c0_msgSize(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s7<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -785,9 +195,7 @@ TEXT  c0_msgSize(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgSetSize_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetSize_abi0(SB)/8, $c0_msgSetSize(SB)
-TEXT  c0_msgSetSize(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s8<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -804,28 +212,7 @@ TEXT  c0_msgSetSize(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgSuperSetSize_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSuperSetSize_abi0(SB)/8, $c0_msgSuperSetSize(SB)
-TEXT  c0_msgSuperSetSize(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVD 24(R9), F0
-	FMOVD 32(R9), F1
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgSuperPoint_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSuperPoint_abi0(SB)/8, $c0_msgSuperPoint(SB)
-TEXT  c0_msgSuperPoint(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s9<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -844,67 +231,7 @@ TEXT  c0_msgSuperPoint(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgSuperFloat_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSuperFloat_abi0(SB)/8, $c0_msgSuperFloat(SB)
-TEXT  c0_msgSuperFloat(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	FMOVD F0, 24(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgPoint_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgPoint_abi0(SB)/8, $c0_msgPoint(SB)
-TEXT  c0_msgPoint(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	FMOVD F0, 24(R9)
-	FMOVD F1, 32(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgSetPoint_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetPoint_abi0(SB)/8, $c0_msgSetPoint(SB)
-TEXT  c0_msgSetPoint(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVD 24(R9), F0
-	FMOVD 32(R9), F1
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgPointToPoint_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgPointToPoint_abi0(SB)/8, $c0_msgPointToPoint(SB)
-TEXT  c0_msgPointToPoint(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s10<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -924,9 +251,7 @@ TEXT  c0_msgPointToPoint(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgInitRect_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitRect_abi0(SB)/8, $c0_msgInitRect(SB)
-TEXT  c0_msgInitRect(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s11<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -947,9 +272,7 @@ TEXT  c0_msgInitRect(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgInitRectID_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitRectID_abi0(SB)/8, $c0_msgInitRectID(SB)
-TEXT  c0_msgInitRectID(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s12<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -971,9 +294,7 @@ TEXT  c0_msgInitRectID(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgRectIDUint_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgRectIDUint_abi0(SB)/8, $c0_msgRectIDUint(SB)
-TEXT  c0_msgRectIDUint(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s13<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -994,9 +315,7 @@ TEXT  c0_msgRectIDUint(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgInitIDPoint_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitIDPoint_abi0(SB)/8, $c0_msgInitIDPoint(SB)
-TEXT  c0_msgInitIDPoint(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s14<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -1016,9 +335,7 @@ TEXT  c0_msgInitIDPoint(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgInitWindow_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitWindow_abi0(SB)/8, $c0_msgInitWindow(SB)
-TEXT  c0_msgInitWindow(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s15<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -1042,32 +359,7 @@ TEXT  c0_msgInitWindow(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgColor_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgColor_abi0(SB)/8, $c0_msgColor(SB)
-TEXT  c0_msgColor(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVD 24(R9), F0
-	FMOVD 32(R9), F1
-	FMOVD 40(R9), F2
-	FMOVD 48(R9), F3
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 56(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgOtherEvent_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgOtherEvent_abi0(SB)/8, $c0_msgOtherEvent(SB)
-TEXT  c0_msgOtherEvent(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s16<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $48, RSP
 	STP (R29, R30), 32(RSP)
 	ADD $32, RSP, R29
@@ -1095,9 +387,7 @@ TEXT  c0_msgOtherEvent(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgPopUpMenu_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgPopUpMenu_abi0(SB)/8, $c0_msgPopUpMenu(SB)
-TEXT  c0_msgPopUpMenu(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s17<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -1118,32 +408,7 @@ TEXT  c0_msgPopUpMenu(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgNextEvent_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgNextEvent_abi0(SB)/8, $c0_msgNextEvent(SB)
-TEXT  c0_msgNextEvent(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 24(R9), R2
-	MOVD 32(R9), R3
-	MOVD 40(R9), R4
-	MOVBU 48(R9), R5
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 56(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgPointFromView_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgPointFromView_abi0(SB)/8, $c0_msgPointFromView(SB)
-TEXT  c0_msgPointFromView(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s18<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -1164,93 +429,7 @@ TEXT  c0_msgPointFromView(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgDateSince_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgDateSince_abi0(SB)/8, $c0_msgDateSince(SB)
-TEXT  c0_msgDateSince(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVD 24(R9), F0
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 32(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgFloatID_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgFloatID_abi0(SB)/8, $c0_msgFloatID(SB)
-TEXT  c0_msgFloatID(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVD 24(R9), F0
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 32(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgFloat2ID_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgFloat2ID_abi0(SB)/8, $c0_msgFloat2ID(SB)
-TEXT  c0_msgFloat2ID(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVD 24(R9), F0
-	FMOVD 32(R9), F1
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 40(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgFontFamily_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgFontFamily_abi0(SB)/8, $c0_msgFontFamily(SB)
-TEXT  c0_msgFontFamily(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 24(R9), R2
-	MOVD 32(R9), R3
-	MOVD 40(R9), R4
-	FMOVD 48(R9), F0
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 56(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgKeyEvent_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgKeyEvent_abi0(SB)/8, $c0_msgKeyEvent(SB)
-TEXT  c0_msgKeyEvent(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s19<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $48, RSP
 	STP (R29, R30), 32(RSP)
 	ADD $32, RSP, R29
@@ -1280,9 +459,7 @@ TEXT  c0_msgKeyEvent(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgDrawImage_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgDrawImage_abi0(SB)/8, $c0_msgDrawImage(SB)
-TEXT  c0_msgDrawImage(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s20<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $48, RSP
 	STP (R29, R30), 32(RSP)
 	ADD $32, RSP, R29
@@ -1308,9 +485,7 @@ TEXT  c0_msgDrawImage(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgInitBitmap_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitBitmap_abi0(SB)/8, $c0_msgInitBitmap(SB)
-TEXT  c0_msgInitBitmap(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s21<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $64, RSP
 	STP (R29, R30), 48(RSP)
 	ADD $48, RSP, R29
@@ -1341,31 +516,7 @@ TEXT  c0_msgInitBitmap(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgInitTextTab_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitTextTab_abi0(SB)/8, $c0_msgInitTextTab(SB)
-TEXT  c0_msgInitTextTab(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	MOVD 24(R9), R2
-	FMOVD 32(R9), F0
-	MOVD 40(R9), R3
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 48(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgInitMenuTrack_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgInitMenuTrack_abi0(SB)/8, $c0_msgInitMenuTrack(SB)
-TEXT  c0_msgInitMenuTrack(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s22<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -1389,9 +540,7 @@ TEXT  c0_msgInitMenuTrack(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgSetRateRange_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgSetRateRange_abi0(SB)/8, $c0_msgSetRateRange(SB)
-TEXT  c0_msgSetRateRange(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s23<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -1409,33 +558,7 @@ TEXT  c0_msgSetRateRange(SB), NOSPLIT|NOFRAME, $0
 	MOVD $0, R0
 	RET
 
-GLOBL ·_c0_msgTimer_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgTimer_abi0(SB)/8, $c0_msgTimer(SB)
-TEXT  c0_msgTimer(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 16(R9), R1
-	FMOVD 24(R9), F0
-	MOVD 32(R9), R2
-	MOVD 40(R9), R3
-	MOVD 48(R9), R4
-	MOVBU 56(R9), R5
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 64(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_msgDraggingFrame_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_msgDraggingFrame_abi0(SB)/8, $c0_msgDraggingFrame(SB)
-TEXT  c0_msgDraggingFrame(SB), NOSPLIT|NOFRAME, $0
+TEXT  _c0_s24<>(SB), NOSPLIT|NOFRAME, $0
 	SUB $32, RSP
 	STP (R29, R30), 16(RSP)
 	ADD $16, RSP, R29
@@ -1450,73 +573,6 @@ TEXT  c0_msgDraggingFrame(SB), NOSPLIT|NOFRAME, $0
 	MOVD 56(R9), R2
 	MOVD 0(R9), R10
 	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_caCurrentMediaTime_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_caCurrentMediaTime_abi0(SB)/8, $c0_caCurrentMediaTime(SB)
-TEXT  c0_caCurrentMediaTime(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	FMOVD F0, 8(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_objcPoolPush_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_objcPoolPush_abi0(SB)/8, $c0_objcPoolPush(SB)
-TEXT  c0_objcPoolPush(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVD R0, 8(R9)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_objcPoolPop_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_objcPoolPop_abi0(SB)/8, $c0_objcPoolPop(SB)
-TEXT  c0_objcPoolPop(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 8(R9), R0
-	MOVD 0(R9), R10
-	BL (R10)
-	LDP 16(RSP), (R29, R30)
-	ADD $32, RSP
-	MOVD $0, R0
-	RET
-
-GLOBL ·_c0_pthreadMainNP_abi0(SB), NOPTR|RODATA, $8
-DATA  ·_c0_pthreadMainNP_abi0(SB)/8, $c0_pthreadMainNP(SB)
-TEXT  c0_pthreadMainNP(SB), NOSPLIT|NOFRAME, $0
-	SUB $32, RSP
-	STP (R29, R30), 16(RSP)
-	ADD $16, RSP, R29
-	MOVD R0, 0(RSP)
-	MOVD R0, R9
-	MOVD 0(R9), R10
-	BL (R10)
-	MOVD 0(RSP), R9
-	MOVW R0, 8(R9)
 	LDP 16(RSP), (R29, R30)
 	ADD $32, RSP
 	MOVD $0, R0

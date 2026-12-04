@@ -20,13 +20,10 @@ type id = objc.ID
 
 // NSPoint, NSSize and NSRect mirror the CoreGraphics structs (64-bit).
 //
-//c0:layout
 type NSPoint struct{ X, Y float64 }
 
-//c0:layout
 type NSSize struct{ Width, Height float64 }
 
-//c0:layout
 type NSRect struct {
 	Origin NSPoint
 	Size   NSSize
@@ -34,7 +31,6 @@ type NSRect struct {
 
 // caFrameRateRange mirrors Core Animation's CAFrameRateRange.
 //
-//c0:layout
 type caFrameRateRange struct{ Minimum, Maximum, Preferred float32 }
 
 var (
@@ -243,7 +239,6 @@ func sendInt(obj id, selector string, args ...uintptr) int {
 
 // objcSuper mirrors struct objc_super.
 //
-//c0:layout
 type objcSuper struct {
 	receiver   id
 	superClass id

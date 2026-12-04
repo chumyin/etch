@@ -89,13 +89,11 @@ var (
 	getEventParameter func(event uintptr, name, typ uint32, outType uintptr, size uintptr, outSize uintptr, data unsafe.Pointer) int32
 )
 
-//c0:layout
 type eventHotKeyID struct {
 	Signature uint32
 	ID        uint32
 }
 
-//c0:layout
 type eventTypeSpec struct {
 	Class uint32
 	Kind  uint32

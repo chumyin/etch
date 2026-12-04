@@ -30,7 +30,6 @@ var ctRunDelegateCreate func(callbacks *runDelegateCallbacks, refCon *[3]float64
 
 // runDelegateCallbacks is a CTRunDelegateCallbacks, version 1.
 //
-//c0:layout
 type runDelegateCallbacks struct {
 	_                               structs.HostLayout
 	version                         int

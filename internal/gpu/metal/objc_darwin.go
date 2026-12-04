@@ -168,38 +168,31 @@ const (
 
 // Geometry structs matching C / Objective-C Metal ABI.
 //
-//c0:layout
 type mtlOrigin struct {
 	X, Y, Z uint64
 }
 
-//c0:layout
 type mtlSize struct {
 	W, H, D uint64
 }
 
-//c0:layout
 type mtlRegion struct {
 	Origin mtlOrigin
 	Size   mtlSize
 }
 
-//c0:layout
 type mtlViewport struct {
 	OriginX, OriginY, Width, Height, ZNear, ZFar float64
 }
 
-//c0:layout
 type mtlScissorRect struct {
 	X, Y, Width, Height uint64
 }
 
-//c0:layout
 type cgSize struct {
 	Width, Height float64
 }
 
-//c0:layout
 type mtlClearColor struct {
 	R, G, B, A float64
 }
