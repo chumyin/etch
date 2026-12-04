@@ -138,9 +138,7 @@ func (v *View) freeSubtreeRec(id NodeID) {
 		v.surf.Scene().FreeChunk(n.chunk)
 		n.chunk = 0
 	}
-	if v.chunkMemos != nil {
-		delete(v.chunkMemos, id)
-	}
+	v.delChunkMemo(id)
 	if n.coldText != 0 {
 		v.freeColdText(n)
 	}
@@ -325,7 +323,7 @@ func (v *View) freeColdText(n *hotNode) {
 	if ct.inWindowList {
 		v.removeWindowedText(idx)
 	}
-	if ct.inDeferredList {
+	if ct.deferredIdx != 0 {
 		v.removeDeferredText(idx)
 	}
 	if ct.st != nil {
@@ -445,7 +443,7 @@ func (v *View) resetNodePaintOnReuse(id NodeID) {
 		if ct.color != (Color{}) || ct.opts != (TextOpts{}) {
 			ct.color = Color{}
 			ct.opts = TextOpts{}
-			ct.dirty = true
+			ct.invalidate()
 			n.dirty |= nodeDirtyLayout | nodeDirtyCommit
 		}
 	}

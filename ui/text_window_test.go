@@ -153,13 +153,17 @@ func TestScrollDeferredTextSyncParity(t *testing.T) {
 	tv, wide, scrollSt := buildGridView(true)
 	defer tv.Close()
 	chunksInit := tv.Harness.Surface.Scene().Slab().LiveChunks()
+	// Frame 0 already defers offscreen card TextBlocks (120 bg chunks + ~50% visible card texts << 360).
+	if chunksInit >= 260 {
+		t.Fatalf("expected Frame-0 offscreen text deferral to cap initial live chunks (<260), got %d", chunksInit)
+	}
 
-	// Reflow wide -> narrow: offscreen card TextBlocks defer chunk emission until scrolled near viewport.
+	// Reflow wide -> narrow: offscreen card TextBlocks remain deferred until scrolled near viewport.
 	wide.Set(false)
 	tv.StepFrame(8 * time.Millisecond)
 	chunksReflow := tv.Harness.Surface.Scene().Slab().LiveChunks()
-	if chunksReflow >= chunksInit {
-		t.Fatalf("expected offscreen deferred sync to reduce live chunks on reflow: before=%d after=%d", chunksInit, chunksReflow)
+	if chunksReflow >= 260 {
+		t.Fatalf("expected offscreen deferred sync to bound live chunks on reflow: before=%d after=%d", chunksInit, chunksReflow)
 	}
 
 	// Scroll to middle and compare pixel-for-pixel against a fresh non-deferred view built directly at narrow width.
@@ -197,10 +201,10 @@ func TestScrollDeferredTextSyncParity(t *testing.T) {
 		t.Fatal("wheel-scrolled deferred framebuffer mismatch vs fresh reference")
 	}
 
-	// Toggle width back while scrolled and confirm live chunks stay below full eager count.
+	// Toggle width back while scrolled and confirm live chunks stay bounded.
 	wide.Set(true)
 	tv.StepFrame(8 * time.Millisecond)
-	if got := tv.Harness.Surface.Scene().Slab().LiveChunks(); got >= chunksInit {
+	if got := tv.Harness.Surface.Scene().Slab().LiveChunks(); got >= 260 {
 		t.Fatalf("expected deferred sync to keep live chunks bounded on reverse reflow: got=%d init=%d", got, chunksInit)
 	}
 }

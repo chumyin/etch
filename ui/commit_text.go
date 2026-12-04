@@ -33,37 +33,45 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		maxW = max(n.rect[2]-insets.Left-insets.Right, 0)
 	}
 	outlineCurves := sctx.hasZoomOrRotate && ct.src == nil && len(ct.str) <= 2048
-	canDeferOffscreen := ct.deferredSync || (ct.block != nil && ct.block.HasChunks())
+	if sctx.scrollNode != 0 && !sctx.invalid && ct.src == nil && !ct.winActive &&
+		(ct.block == nil || !ct.block.HasActiveOverlay()) &&
+		v.isScrollRectOffscreen(sctx.scrollNode, ct.scrollRelX, ct.scrollRelY, ct.scrollW, ct.scrollH, sctx.vpW, sctx.vpH) {
+		if ct.block != nil {
+			ct.block.SetLayer(layer)
+			ct.block.SetZOrder(n.zOrder)
+			ct.block.SetOrigin(ox, oy)
+			ct.block.SetOutlineCurves(outlineCurves)
+			if fgParam != 0 {
+				ct.block.SetColor(fgParam, 0)
+			} else {
+				ct.block.SetColor(0, fgLit)
+			}
+			ct.lastFgParam = fgParam
+			ct.lastInlineRGBA = fgLit
+			v.syncColdTextBlockSource(ct)
+			params := v.textParamsFor(id, ct, maxW)
+			if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (ct.src == nil && !ct.block.HasContent() && ct.str != "") {
+				ct.lastMaxW = maxW
+				ct.block.SetParams(params)
+			}
+			ct.dirty = false
+			ct.block.ClearChunks()
+		} else {
+			ct.deferredLayer = layer
+			ct.deferredOX = ox
+			ct.deferredOY = oy
+			ct.deferredOutline = outlineCurves
+			ct.lastFgParam = fgParam
+			ct.lastInlineRGBA = fgLit
+			ct.lastMaxW = maxW
+			ct.dirty = false
+		}
+		ct.deferredSync = true
+		v.addDeferredText(n.coldText)
+		return
+	}
 	if ct.block == nil {
-		params := v.textParamsFor(id, ct, maxW)
-		var srcPtr *text.Source
-		var srcVer uint64
-		if ct.src != nil && ct.src.Source != nil {
-			srcPtr = ct.src.Source
-			srcVer = ct.src.Version()
-		}
-		spec := canvas.TextBlockSpec{
-			Layer:         layer,
-			ZOrder:        n.zOrder,
-			OriginX:       ox,
-			OriginY:       oy,
-			FgParam:       fgParam,
-			InlineRGBA:    fgLit,
-			Params:        params,
-			Source:        srcPtr,
-			JoinedRuns:    true,
-			OutlineCurves: outlineCurves,
-		}
-		if fgParam != 0 {
-			spec.InlineRGBA = 0
-		}
-		ct.block = canvas.NewTextBlock(v.surf, spec)
-		ct.lastFgParam = fgParam
-		ct.lastInlineRGBA = fgLit
-		ct.lastMaxW = maxW
-		ct.lastParams = params
-		ct.lastSrcVer = srcVer
-		ct.dirty = false
+		v.materializeTextBlock(id, ct, layer, n.zOrder, ox, oy, maxW, fgParam, fgLit, outlineCurves)
 	} else {
 		ct.block.SetLayer(layer)
 		ct.block.SetZOrder(n.zOrder)
@@ -80,26 +88,47 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		params := v.textParamsFor(id, ct, maxW)
 		if ct.dirty || ct.lastMaxW != maxW || ct.block.Params() != params || (ct.src == nil && !ct.block.HasContent() && ct.str != "") {
 			ct.lastMaxW = maxW
-			ct.lastParams = params
 			ct.block.SetParams(params)
-			ct.dirty = false
-		} else if ct.dirty {
-			ct.dirty = false
 		}
+		ct.dirty = false
 	}
-	if canDeferOffscreen && sctx.scrollNode != 0 && !sctx.invalid && ct.src == nil && !ct.winActive && !ct.block.HasActiveOverlay() &&
-		v.isScrollRectOffscreen(sctx.scrollNode, ct.scrollRelX, ct.scrollRelY, ct.scrollW, ct.scrollH, sctx.vpW, sctx.vpH) {
-		ct.block.ClearChunks()
-		ct.deferredSync = true
-		v.addDeferredText(n.coldText)
-		return
-	}
-	if ct.inDeferredList || ct.deferredSync {
+	if ct.deferredIdx != 0 || ct.deferredSync {
 		ct.deferredSync = false
 		v.removeDeferredText(n.coldText)
 	}
 	v.updateTextVisibleWindow(n.coldText, ct, false)
 	ct.block.Sync()
+}
+
+func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID, zOrder int32, ox, oy, maxW float32, fgParam scene.ParamID, fgLit uint32, outlineCurves bool) {
+	params := v.textParamsFor(id, ct, maxW)
+	var srcPtr *text.Source
+	var srcVer uint64
+	if ct.src != nil && ct.src.Source != nil {
+		srcPtr = ct.src.Source
+		srcVer = ct.src.Version()
+	}
+	spec := canvas.TextBlockSpec{
+		Layer:         layer,
+		ZOrder:        zOrder,
+		OriginX:       ox,
+		OriginY:       oy,
+		FgParam:       fgParam,
+		InlineRGBA:    fgLit,
+		Params:        params,
+		Source:        srcPtr,
+		JoinedRuns:    true,
+		OutlineCurves: outlineCurves,
+	}
+	if fgParam != 0 {
+		spec.InlineRGBA = 0
+	}
+	ct.block = canvas.NewTextBlock(v.surf, spec)
+	ct.lastFgParam = fgParam
+	ct.lastInlineRGBA = fgLit
+	ct.lastMaxW = maxW
+	ct.lastSrcVer = srcVer
+	ct.dirty = false
 }
 
 func (v *View) nodeInvalidatesScrollWindow(n *hotNode) bool {
@@ -272,26 +301,38 @@ func (v *View) addDeferredText(idx uint32) {
 			v.coldScrolls[scIdx].deferredSyncPosValid = false
 		}
 	}
-	if ct.inDeferredList {
+	if ct.deferredIdx != 0 {
 		return
 	}
-	ct.inDeferredList = true
 	v.deferredTexts = append(v.deferredTexts, idx)
+	ct.deferredIdx = uint32(len(v.deferredTexts))
+}
+
+func (v *View) removeDeferredTextAt(i int) {
+	idx := v.deferredTexts[i]
+	last := len(v.deferredTexts) - 1
+	if i != last {
+		moved := v.deferredTexts[last]
+		v.deferredTexts[i] = moved
+		if int(moved) < len(v.coldTexts) {
+			v.coldTexts[moved].deferredIdx = uint32(i + 1)
+		}
+	}
+	v.deferredTexts = v.deferredTexts[:last]
+	if int(idx) < len(v.coldTexts) {
+		v.coldTexts[idx].deferredIdx = 0
+	}
 }
 
 func (v *View) removeDeferredText(idx uint32) {
-	if idx == 0 || int(idx) >= len(v.coldTexts) || !v.coldTexts[idx].inDeferredList {
+	if idx == 0 || int(idx) >= len(v.coldTexts) {
 		return
 	}
-	v.coldTexts[idx].inDeferredList = false
-	for i, w := range v.deferredTexts {
-		if w == idx {
-			last := len(v.deferredTexts) - 1
-			v.deferredTexts[i] = v.deferredTexts[last]
-			v.deferredTexts = v.deferredTexts[:last]
-			return
-		}
+	pos := int(v.coldTexts[idx].deferredIdx) - 1
+	if pos < 0 || pos >= len(v.deferredTexts) || v.deferredTexts[pos] != idx {
+		return
 	}
+	v.removeDeferredTextAt(pos)
 }
 
 func (v *View) syncDeferredTexts() {
@@ -306,18 +347,13 @@ func (v *View) syncDeferredTexts() {
 	for i := 0; i < len(v.deferredTexts); {
 		idx := v.deferredTexts[i]
 		if int(idx) >= len(v.coldTexts) {
-			last := len(v.deferredTexts) - 1
-			v.deferredTexts[i] = v.deferredTexts[last]
-			v.deferredTexts = v.deferredTexts[:last]
+			v.removeDeferredTextAt(i)
 			continue
 		}
 		ct := &v.coldTexts[idx]
-		if ct.node == 0 || int(ct.node) >= len(v.nodes) || !v.nodes[ct.node].isAlive() || v.nodes[ct.node].coldText != idx || ct.block == nil || !ct.deferredSync {
+		if ct.node == 0 || int(ct.node) >= len(v.nodes) || !v.nodes[ct.node].isAlive() || v.nodes[ct.node].coldText != idx || !ct.deferredSync {
 			ct.deferredSync = false
-			ct.inDeferredList = false
-			last := len(v.deferredTexts) - 1
-			v.deferredTexts[i] = v.deferredTexts[last]
-			v.deferredTexts = v.deferredTexts[:last]
+			v.removeDeferredTextAt(i)
 			continue
 		}
 		anc := ct.scrollAnc
@@ -328,12 +364,8 @@ func (v *View) syncDeferredTexts() {
 		aliveAnc := anc != 0 && int(anc) < len(v.nodes) && v.nodes[anc].isAlive() && v.nodes[anc].coldLayout != 0 && v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx != 0
 		if !aliveAnc || ct.scrollInvalid {
 			ct.deferredSync = false
-			ct.inDeferredList = false
-			last := len(v.deferredTexts) - 1
-			v.deferredTexts[i] = v.deferredTexts[last]
-			v.deferredTexts = v.deferredTexts[:last]
-			v.updateTextVisibleWindow(idx, ct, false)
-			ct.block.Sync()
+			v.removeDeferredTextAt(i)
+			v.ensureDeferredTextSynced(idx, ct)
 			continue
 		}
 		scIdx := v.coldLayouts[v.nodes[anc].coldLayout].scrollIdx
@@ -372,12 +404,8 @@ func (v *View) syncDeferredTexts() {
 			continue
 		}
 		ct.deferredSync = false
-		ct.inDeferredList = false
-		last := len(v.deferredTexts) - 1
-		v.deferredTexts[i] = v.deferredTexts[last]
-		v.deferredTexts = v.deferredTexts[:last]
-		v.updateTextVisibleWindow(idx, ct, false)
-		ct.block.Sync()
+		v.removeDeferredTextAt(i)
+		v.ensureDeferredTextSynced(idx, ct)
 	}
 	for m := range movedCount {
 		anc := moved[m]
@@ -389,6 +417,17 @@ func (v *View) syncDeferredTexts() {
 			}
 		}
 	}
+}
+
+func (v *View) ensureDeferredTextSynced(idx uint32, ct *coldText) {
+	if ct.block == nil {
+		v.materializeTextBlock(ct.node, ct, ct.deferredLayer, v.nodes[ct.node].zOrder, ct.deferredOX, ct.deferredOY, ct.lastMaxW, ct.lastFgParam, ct.lastInlineRGBA, ct.deferredOutline)
+	} else if ct.dirty {
+		ct.block.SetParams(v.textParamsFor(ct.node, ct, ct.lastMaxW))
+		ct.dirty = false
+	}
+	v.updateTextVisibleWindow(idx, ct, false)
+	ct.block.Sync()
 }
 
 func (v *View) removeWindowedText(idx uint32) {

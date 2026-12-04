@@ -99,6 +99,10 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 			}
 			w = max(textAvailW-insets.Left-insets.Right, 0)
 		}
+		if ct.hasMeas && ct.lastMeasRTL == rtl &&
+			(ct.opts.NoWrap || ct.lastMeasAvailW == w || (ct.lastMeasAvailW > 0 && ct.lastMeasSingleLine && w >= ct.lastMeasW)) {
+			return
+		}
 		if !ct.dirty && ct.block != nil && ct.block.HasContent() {
 			if ct.opts.NoWrap || ct.lastMaxW == w {
 				return

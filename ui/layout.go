@@ -274,16 +274,25 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 			textAvailW = maxW
 		}
 		innerTW := max(textAvailW-insets.Left-insets.Right, 0)
-		mw, mh, tBase := v.measureTextNodeBase(id, innerTW, rtl)
-		if !wFixed {
-			w = mw + insets.Left + insets.Right
+		wFixedOnly := wFixed && hFixed && (n.parent == 0 || v.nodes[n.parent].crossAlign() != AlignBaseline)
+		if !wFixedOnly {
+			mw, mh, tBase := v.measureTextNodeBase(id, innerTW, rtl)
+			if !wFixed {
+				w = mw + insets.Left + insets.Right
+			}
+			if !hFixed {
+				h = mh + insets.Top + insets.Bottom
+			}
+			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
+			baseline = insets.Top + tBase
+		} else {
+			w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
+			innerTW = max(w-insets.Left-insets.Right, 0)
+			if n.coldText != 0 {
+				v.coldTexts[n.coldText].lastMaxW = innerTW
+			}
 		}
-		if !hFixed {
-			h = mh + insets.Top + insets.Bottom
-		}
-		w, h = clampConstraintSize(w, h, minW, maxW, minH, maxH, aspect, wFixed, hFixed)
 		contentW, contentH = w, h
-		baseline = insets.Top + tBase
 		v.setNodeRectLayout(id, x, y, w, h, markPosDirty)
 	} else {
 		hugW := !wFixed
@@ -475,8 +484,8 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 
 	n = &v.nodes[id]
 	n.dirty &^= nodeDirtyLayout | nodeDirtySubtreeLayout
-	needMemo := n.coldLayout != 0 || n.kind == nodeText || n.kind == nodeScope ||
-		n.flags&nodeFlagRelayoutBound != 0 || baseline > 0 ||
+	needMemo := n.coldLayout != 0 || n.kind == nodeScope ||
+		n.flags&nodeFlagRelayoutBound != 0 || (n.kind != nodeText && baseline > 0) ||
 		(wasClean && v.layoutGen > 1 && n.firstChild != 0)
 	if needMemo {
 		cl := v.allocColdLayout(n)
@@ -500,6 +509,16 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 
 func (v *View) nodeBaseline(id NodeID) float32 {
 	n := &v.nodes[id]
+	if n.kind == nodeText && n.coldText != 0 {
+		b := v.coldTexts[n.coldText].lastMeasBase
+		if b > 0 {
+			if n.coldLayout != 0 || n.coldPaint != 0 {
+				b += v.nodeContentInsets(id, v.effectiveDir(id) == DirRTL).Top
+			}
+			return b
+		}
+		return 0
+	}
 	if n.coldLayout != 0 {
 		if b := v.coldLayouts[n.coldLayout].baseline; b > 0 {
 			return b

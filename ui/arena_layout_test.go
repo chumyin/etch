@@ -50,6 +50,7 @@ func TestArenaSlabsZeroGCPointers(t *testing.T) {
 		{"coldLayer", reflect.TypeOf(coldLayer{})},
 		{"coldTransform3D", reflect.TypeOf(coldTransform3D{})},
 		{"coldLayerLinks", reflect.TypeOf(coldLayerLinks{})},
+		{"chunkCommitMemo", reflect.TypeOf(chunkCommitMemo{})},
 	}
 
 	for _, c := range checks {

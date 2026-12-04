@@ -131,7 +131,7 @@ func (v *View) maxOverZForContainer(n *hotNode) int32 {
 func (v *View) hideSubtreeResources(id NodeID) {
 	n := &v.nodes[id]
 	if n.dirty == 0 && n.chunk == 0 && n.layer == 0 && n.coldLayer == 0 && n.coldText == 0 && n.coldLayout == 0 {
-		if memo, ok := v.chunkMemos[id]; ok && memo.zOrder == hiddenMemoZ {
+		if memo, ok := v.getChunkMemo(id); ok && memo.zOrder == hiddenMemoZ {
 			return
 		}
 	}
@@ -157,7 +157,11 @@ func (v *View) hideSubtreeResources(id NodeID) {
 		if ct.inWindowList {
 			v.removeWindowedText(n.coldText)
 		}
+		if ct.deferredIdx != 0 {
+			v.removeDeferredText(n.coldText)
+		}
 		ct.winActive = false
+		ct.deferredSync = false
 		if ct.block != nil {
 			ct.block.Free()
 			ct.block = nil
@@ -180,7 +184,7 @@ func (v *View) hideSubtreeResources(id NodeID) {
 		}
 	}
 	n.dirty = 0
-	v.chunkMemos[id] = chunkCommitMemo{zOrder: hiddenMemoZ}
+	v.setChunkMemo(id, chunkCommitMemo{zOrder: hiddenMemoZ})
 }
 
 func (v *View) restoreUnhiddenResources(id NodeID) {

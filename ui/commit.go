@@ -167,7 +167,7 @@ func (v *View) tryScopeLocalCommit() bool {
 		if v.nodeNeedsLayer(cn) || cn.hasVisualPaint() || v.nodeHasDraw(cn) || cn.firstChild == 0 || cn.chunk != 0 {
 			return false
 		}
-		memo, ok := v.chunkMemos[node]
+		memo, ok := v.getChunkMemo(node)
 		if !ok || memo.count != 0 {
 			return false
 		}
@@ -178,7 +178,7 @@ func (v *View) tryScopeLocalCommit() bool {
 		if cn.dirty == 0 {
 			continue
 		}
-		memo := v.chunkMemos[node]
+		memo, _ := v.getChunkMemo(node)
 		sctx := v.resolveScrollCtxForContainer(node)
 		v.commitChildList(node, memo.layer, memo.ox+cn.rect[0], memo.oy+cn.rect[1], sctx)
 		v.nodes[node].dirty = 0
@@ -206,7 +206,7 @@ func (v *View) tryLocalNodeCommit() bool {
 		if !cn.isVisible() || v.isPortalNode(nid) {
 			return false
 		}
-		memo, hasMemo := v.chunkMemos[nid]
+		memo, hasMemo := v.getChunkMemo(nid)
 		if !hasMemo || memo.count != 0 || memo.zOrder == hiddenMemoZ {
 			return false
 		}
@@ -230,7 +230,7 @@ func (v *View) tryLocalNodeCommit() bool {
 				ancestorDirty = true
 				break
 			}
-			pm, pok := v.chunkMemos[p]
+			pm, pok := v.getChunkMemo(p)
 			if !pok || pm.zOrder == hiddenMemoZ || pm.count != 0 {
 				return false
 			}
@@ -250,7 +250,7 @@ func (v *View) tryLocalNodeCommit() bool {
 		if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
 			continue
 		}
-		memo := v.chunkMemos[nid]
+		memo, _ := v.getChunkMemo(nid)
 		sctx := v.resolveScrollCtxForContainer(cn.parent)
 		if !v.nodeNeedsLayer(cn) && cn.kind != nodeText && !v.nodeHasDraw(cn) && cn.firstChild != 0 {
 			v.commitUnlayeredContainer(nid, memo.layer, memo.ox, memo.oy, sctx)
@@ -292,10 +292,13 @@ func (v *View) flushTextLeaves() {
 			continue
 		}
 		n := &v.nodes[ct.node]
-		if !n.isAlive() || n.coldText != idx || ct.block == nil {
+		if !n.isAlive() || n.coldText != idx || (ct.block == nil && !ct.deferredSync) {
 			continue
 		}
 		if ct.src != nil && ct.src.Source != nil {
+			if ct.block == nil {
+				continue
+			}
 			ver := ct.src.Version()
 			if ver == ct.lastSrcVer {
 				continue
@@ -325,8 +328,21 @@ func (v *View) flushTextLeaves() {
 		if next == ct.str {
 			continue
 		}
+		if ct.block == nil || ct.deferredSync {
+			ct.str = next
+			ct.invalidate()
+			if ct.block != nil {
+				ct.block.SetText(next)
+			}
+			v.scopeLocalDirty = false
+			if n.sizeKind(0) == SizeAuto || n.sizeKind(0) == SizeHug || n.sizeKind(1) == SizeAuto || n.sizeKind(1) == SizeHug {
+				v.markNodeDirty(ct.node, nodeDirtyLayout|nodeDirtyCommit)
+			}
+			continue
+		}
 		oldW, oldH := ct.block.Size()
 		ct.str = next
+		ct.hasMeas = false
 		ct.block.SetText(next)
 		v.updateTextVisibleWindow(idx, ct, false)
 		ct.block.Sync()
@@ -405,7 +421,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		return
 	}
 	isPortal := v.isPortalNode(id)
-	prevMemo, hasMemo := v.chunkMemos[id]
+	prevMemo, hasMemo := v.getChunkMemo(id)
 	if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 && !isPortal {
 		if hasMemo && prevMemo.count == 0 && prevMemo.zOrder != hiddenMemoZ && prevMemo.layer == parentLayer && prevMemo.ox == ox && prevMemo.oy == oy {
 			return
@@ -530,7 +546,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			}
 		}
 		n.dirty = 0
-		v.chunkMemos[id] = chunkCommitMemo{layer: parentLayer, ox: ox, oy: oy}
+		v.setChunkMemo(id, chunkCommitMemo{layer: parentLayer, ox: ox, oy: oy})
 		return
 	}
 
@@ -546,7 +562,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		bgZ = drawZ - 1
 	}
 	if needsLayer {
-		memo, ok := v.chunkMemos[id]
+		memo, ok := v.getChunkMemo(id)
 		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
 			memo.layer != parentLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != bgZ {
 			v.primBuf = v.primBuf[:0]
@@ -554,7 +570,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			v.syncSingleChunk(id, effLayer, bgZ)
 		}
 	} else if id == v.rootNode && n.hasVisualPaint() {
-		memo, ok := v.chunkMemos[id]
+		memo, ok := v.getChunkMemo(id)
 		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
 			memo.layer != parentLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != bgZ {
 			v.primBuf = v.primBuf[:0]
@@ -605,7 +621,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	}
 	v.commitChildList(id, effLayer, childOX, childOY, childSctx)
 	v.nodes[id].dirty = 0
-	v.chunkMemos[id] = chunkCommitMemo{layer: parentLayer, zOrder: bgZ, ox: ox, oy: oy}
+	v.setChunkMemo(id, chunkCommitMemo{layer: parentLayer, zOrder: bgZ, ox: ox, oy: oy})
 }
 
 func (v *View) trySkipCleanRun(runHead NodeID, effLayer scene.LayerID, memo chunkCommitMemo) (NodeID, bool) {
@@ -658,7 +674,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 		}
 		if len(v.primBuf) > 0 {
 			v.syncSingleChunk(runHead, effLayer, runZ)
-			v.chunkMemos[runHead] = chunkCommitMemo{
+			v.setChunkMemo(runHead, chunkCommitMemo{
 				layer:  effLayer,
 				zOrder: runZ,
 				ox:     ox,
@@ -666,11 +682,11 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 				first:  runHead,
 				last:   runLast,
 				count:  runCount,
-			}
+			})
 		} else if v.nodes[runHead].chunk != 0 {
 			sc.FreeChunk(v.nodes[runHead].chunk)
 			v.nodes[runHead].chunk = 0
-			delete(v.chunkMemos, runHead)
+			v.delChunkMemo(runHead)
 		}
 		v.primBuf = v.primBuf[:0]
 		runHead, runLast, runCount = 0, 0, 0
@@ -694,7 +710,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 		chHasDraw := v.nodeHasDraw(cn)
 		if !chNeedsLayer && cn.kind != nodeText && !chHasDraw && cn.firstChild == 0 {
 			if runHead == 0 && cn.chunk != 0 && cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 {
-				if memo, ok := v.chunkMemos[ch]; ok && memo.count > 0 &&
+				if memo, ok := v.getChunkMemo(ch); ok && memo.count > 0 &&
 					memo.layer == effLayer && memo.ox == ox && memo.oy == oy && memo.zOrder == cn.zOrder {
 					if nextCh, skipped := v.trySkipCleanRun(ch, effLayer, memo); skipped {
 						ch = nextCh
@@ -712,7 +728,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 			} else if cn.chunk != 0 {
 				sc.FreeChunk(cn.chunk)
 				cn.chunk = 0
-				delete(v.chunkMemos, ch)
+				v.delChunkMemo(ch)
 			}
 			v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false)
 			if clIdx := cn.coldLayout; clIdx != 0 {
@@ -740,7 +756,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 
 func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx) {
 	cn := &v.nodes[ch]
-	prevMemo, hasMemo := v.chunkMemos[ch]
+	prevMemo, hasMemo := v.getChunkMemo(ch)
 	if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
 		if hasMemo && prevMemo.count == 0 && prevMemo.zOrder != hiddenMemoZ && prevMemo.layer == effLayer && prevMemo.ox == ox && prevMemo.oy == oy {
 			return
@@ -751,7 +767,7 @@ func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, o
 	}
 	v.cleanupUnlayered(ch)
 	if cn.hasVisualPaint() {
-		memo, ok := v.chunkMemos[ch]
+		memo, ok := v.getChunkMemo(ch)
 		if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
 			memo.layer != effLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != cn.zOrder {
 			v.primBuf = v.primBuf[:0]
@@ -778,7 +794,7 @@ func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, o
 	}
 	v.commitChildList(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], childSctx)
 	v.nodes[ch].dirty = 0
-	v.chunkMemos[ch] = chunkCommitMemo{layer: effLayer, zOrder: cn.zOrder, ox: ox, oy: oy}
+	v.setChunkMemo(ch, chunkCommitMemo{layer: effLayer, zOrder: cn.zOrder, ox: ox, oy: oy})
 }
 
 func (v *View) syncSingleChunk(owner NodeID, layer scene.LayerID, zOrder int32) {

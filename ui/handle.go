@@ -76,18 +76,18 @@ func Text(c *Ctx, s string, style text.Style) Handle {
 	if ct.st != nil {
 		ct.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 		ct.st = nil
-		ct.dirty = true
+		ct.invalidate()
 	}
 	if ct.src != nil {
 		ct.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 		ct.src = nil
 		ct.lastSrcVer = 0
-		ct.dirty = true
+		ct.invalidate()
 	}
 	if ct.str != s || ct.style != style {
 		ct.str = s
 		ct.style = style
-		ct.dirty = true
+		ct.invalidate()
 	}
 	if ct.dirty {
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
@@ -116,23 +116,23 @@ func TextState(c *Ctx, st *State[string], style text.Style) Handle {
 			st.attachLeaf(v, packSlotGen(n.coldText, ct.gen), notifyTextLeaf)
 		}
 		ct.str = txt
-		ct.dirty = true
+		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	} else if ct.str != txt {
 		ct.str = txt
-		ct.dirty = true
+		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if ct.src != nil {
 		ct.src.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 		ct.src = nil
 		ct.lastSrcVer = 0
-		ct.dirty = true
+		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if ct.style != style {
 		ct.style = style
-		ct.dirty = true
+		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	return h
@@ -154,7 +154,7 @@ func TextDocument(c *Ctx, src *TextSource, style text.Style) Handle {
 		ct.st.detachLeaf(v, packSlotGen(n.coldText, ct.gen))
 		ct.st = nil
 		ct.str = ""
-		ct.dirty = true
+		ct.invalidate()
 	}
 	if ct.src != src {
 		if ct.src != nil {
@@ -166,15 +166,15 @@ func TextDocument(c *Ctx, src *TextSource, style text.Style) Handle {
 		}
 		ct.str = ""
 		ct.lastSrcVer = 0
-		ct.dirty = true
+		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	} else if src != nil && src.Source != nil && ct.lastSrcVer != src.Version() {
-		ct.dirty = true
+		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	if ct.style != style {
 		ct.style = style
-		ct.dirty = true
+		ct.invalidate()
 		v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 	}
 	return h
@@ -516,7 +516,7 @@ func (h Handle) TextOpts(o TextOpts) Handle {
 			ct := v.allocColdText(n)
 			if ct.opts != o {
 				ct.opts = o
-				ct.dirty = true
+				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
 		}
@@ -532,7 +532,7 @@ func (h Handle) MaxLines(n int) Handle {
 			ct := v.allocColdText(nd)
 			if ct.opts.MaxLines != n {
 				ct.opts.MaxLines = n
-				ct.dirty = true
+				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
 		}
@@ -548,7 +548,7 @@ func (h Handle) Truncate(mode TruncateMode) Handle {
 			ct := v.allocColdText(nd)
 			if ct.opts.Truncate != mode {
 				ct.opts.Truncate = mode
-				ct.dirty = true
+				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
 		}
@@ -564,7 +564,7 @@ func (h Handle) NoWrap(on bool) Handle {
 			ct := v.allocColdText(nd)
 			if ct.opts.NoWrap != on {
 				ct.opts.NoWrap = on
-				ct.dirty = true
+				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyLayout|nodeDirtyCommit)
 			}
 		}
@@ -580,7 +580,7 @@ func (h Handle) TextAlign(a text.Align) Handle {
 			ct := v.allocColdText(nd)
 			if ct.opts.Align != a {
 				ct.opts.Align = a
-				ct.dirty = true
+				ct.invalidate()
 				v.markNodeDirty(h.id, nodeDirtyCommit)
 			}
 		}

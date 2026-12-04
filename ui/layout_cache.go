@@ -200,7 +200,7 @@ func (v *View) tryDirtyBoundariesRelayout() bool {
 
 func (v *View) storeMeasureCache(id NodeID, availW, availH, outW, outH, baseline float32, flags uint8) {
 	n := &v.nodes[id]
-	if n.coldLayout == 0 && n.firstChild == 0 && n.kind != nodeText && n.kind != nodeScope {
+	if n.coldLayout == 0 && n.firstChild == 0 && n.kind != nodeScope {
 		return
 	}
 	cl := v.allocColdLayout(n)
@@ -234,7 +234,7 @@ func (v *View) storeMeasureCacheSlot(cl *coldLayout, availW, availH, outW, outH,
 		cl.cacheLen++
 	} else {
 		slot = int(cl.cacheNext)
-		cl.cacheNext = (cl.cacheNext + 1) & 3
+		cl.cacheNext = (cl.cacheNext + 1) % uint8(len(cl.cache))
 	}
 	cl.cache[slot] = measureCacheSlot{
 		availW:   availW,

@@ -219,7 +219,7 @@ type coldLayout struct {
 	stickyIdx  uint32
 	anchorIdx  uint32
 	hookIdx    uint32
-	cache      [4]measureCacheSlot
+	cache      [2]measureCacheSlot
 	memoFlags  uint8
 	cacheLen   uint8
 	cacheNext  uint8
@@ -425,34 +425,49 @@ type layerBindSig struct {
 }
 
 type coldText struct {
-	str            string
-	st             *State[string]
-	src            *TextSource
-	style          text.Style
-	opts           TextOpts
-	lastParams     text.Params
-	color          Color
-	colorRes       uint32
-	block          *canvas.TextBlock
-	node           NodeID
-	scrollAnc      NodeID
-	gen            uint32
-	lastSrcVer     uint64
-	lastMaxW       float32
-	scrollRelX     float32
-	scrollRelY     float32
-	scrollW        float32
-	scrollH        float32
-	winY0          float32
-	winY1          float32
-	lastFgParam    scene.ParamID
-	lastInlineRGBA uint32
-	dirty          bool
-	winActive      bool
-	scrollInvalid  bool
-	inWindowList   bool
-	deferredSync   bool
-	inDeferredList bool
+	str                string
+	st                 *State[string]
+	src                *TextSource
+	style              text.Style
+	opts               TextOpts
+	color              Color
+	colorRes           uint32
+	block              *canvas.TextBlock
+	node               NodeID
+	scrollAnc          NodeID
+	gen                uint32
+	lastSrcVer         uint64
+	lastMaxW           float32
+	lastMeasAvailW     float32
+	lastMeasW          float32
+	lastMeasH          float32
+	lastMeasBase       float32
+	deferredOX         float32
+	deferredOY         float32
+	scrollRelX         float32
+	scrollRelY         float32
+	scrollW            float32
+	scrollH            float32
+	winY0              float32
+	winY1              float32
+	lastFgParam        scene.ParamID
+	lastInlineRGBA     uint32
+	deferredIdx        uint32
+	deferredLayer      scene.LayerID
+	dirty              bool
+	hasMeas            bool
+	lastMeasRTL        bool
+	lastMeasSingleLine bool
+	winActive          bool
+	scrollInvalid      bool
+	inWindowList       bool
+	deferredSync       bool
+	deferredOutline    bool
+}
+
+func (ct *coldText) invalidate() {
+	ct.dirty = true
+	ct.hasMeas = false
 }
 
 type scopeSubSlot struct {

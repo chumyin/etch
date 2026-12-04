@@ -161,7 +161,7 @@ type View struct {
 	colorBinds            []colorBindingRes
 	freeColorBinds        []uint32
 
-	chunkMemos map[NodeID]chunkCommitMemo
+	chunkMemos []chunkCommitMemo
 
 	tokenMap      map[*State[Color]]uint32
 	sharedTokens  []sharedTokenSlot
@@ -238,6 +238,39 @@ type chunkCommitMemo struct {
 	first  NodeID
 	last   NodeID
 	count  uint32
+	valid  bool
+}
+
+func (v *View) getChunkMemo(id NodeID) (chunkCommitMemo, bool) {
+	if int(id) < len(v.chunkMemos) {
+		m := v.chunkMemos[id]
+		return m, m.valid
+	}
+	return chunkCommitMemo{}, false
+}
+
+func (v *View) setChunkMemo(id NodeID, m chunkCommitMemo) {
+	m.valid = true
+	if int(id) >= len(v.chunkMemos) {
+		need := int(id) + 1
+		if need <= cap(v.chunkMemos) {
+			oldLen := len(v.chunkMemos)
+			v.chunkMemos = v.chunkMemos[:need]
+			clear(v.chunkMemos[oldLen:])
+		} else {
+			newCap := max(cap(v.chunkMemos)*2, need)
+			grown := make([]chunkCommitMemo, need, newCap)
+			copy(grown, v.chunkMemos)
+			v.chunkMemos = grown
+		}
+	}
+	v.chunkMemos[id] = m
+}
+
+func (v *View) delChunkMemo(id NodeID) {
+	if int(id) < len(v.chunkMemos) {
+		v.chunkMemos[id] = chunkCommitMemo{}
+	}
 }
 
 // Ctx is passed synchronously during UI scope execution. Main thread only.
@@ -321,7 +354,7 @@ func newViewCore(rt *engine.Runtime, root func(*Ctx), opts ViewOptions) *View {
 		coldTransforms3D:   make([]coldTransform3D, 1, 4),
 		coldTexts:          make([]coldText, 1, 16),
 		colorBinds:         make([]colorBindingRes, 1, 16),
-		chunkMemos:         make(map[NodeID]chunkCommitMemo, 16),
+		chunkMemos:         make([]chunkCommitMemo, 1, 64),
 		tokenMap:           make(map[*State[Color]]uint32, 8),
 		sharedTokens:       make([]sharedTokenSlot, 1, 8),
 		scalarMap:          make(map[*State[float32]]uint32, 8),
@@ -420,6 +453,8 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.dropTargetNodes = v.dropTargetNodes[:0]
 	v.windowedTexts = v.windowedTexts[:0]
 	v.deferredTexts = v.deferredTexts[:0]
+	clear(v.chunkMemos)
+	v.chunkMemos = v.chunkMemos[:1]
 	v.hitRegionOrder = 0
 	v.hitOrderDirty = false
 }

@@ -547,8 +547,8 @@ func TestSolverFirstFrameLazyColdMemoAndImplicitBoundary(t *testing.T) {
 	if v.nodes[explicitBound].coldLayout == 0 {
 		t.Fatalf("explicit RelayoutBoundary should allocate coldLayout on Frame 1")
 	}
-	if v.nodes[txtChild].coldLayout == 0 {
-		t.Fatalf("nodeText should allocate coldLayout on Frame 1")
+	if v.nodes[txtChild].coldLayout != 0 {
+		t.Fatalf("nodeText should cache metrics on coldText without allocating coldLayout on Frame 1 (got %d)", v.nodes[txtChild].coldLayout)
 	}
 	if v.nodes[baselineRow].coldLayout == 0 {
 		t.Fatalf("baseline-bearing Row should allocate coldLayout on Frame 1")
