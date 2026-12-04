@@ -1811,3 +1811,112 @@ func TestVulkanMultipleBindlessRunsPreserveEarlierDescriptors(t *testing.T) {
 		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
 	}
 }
+
+func TestVulkanIndirectBindlessDisjointAndSamplerConflict(t *testing.T) {
+	if err := loadVulkanLoader(); err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDeviceWithOptions(DeviceOptions{Validation: true})
+	if err != nil {
+		t.Fatalf("NewDeviceWithOptions: %v", err)
+	}
+	defer dev.Close()
+	if !dev.hasBindless {
+		t.Skip("device lacks descriptor indexing / bindless support")
+	}
+
+	const w, h = 160, 96
+	vp := image.Rect(0, 0, w, h)
+	r, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	imgs := gpu.NewImageCache(1 << 20)
+	checker := []byte{
+		240, 40, 40, 255, 40, 40, 240, 255,
+		40, 240, 40, 255, 240, 240, 40, 255,
+	}
+	imgs.Put(1, 2, 2, 8, gpu.FormatRGBA8Premul, checker)
+	putSolid := func(id uint16, cr, cg, cb uint8) {
+		pix := make([]byte, 4*4*4)
+		for i := 0; i < len(pix); i += 4 {
+			pix[i+0], pix[i+1], pix[i+2], pix[i+3] = cr, cg, cb, 255
+		}
+		imgs.Put(id, 4, 4, 16, gpu.FormatRGBA8Premul, pix)
+	}
+	putSolid(2, 40, 220, 80)
+	putSolid(3, 60, 120, 240)
+	putSolid(4, 240, 200, 40)
+
+	runCase := func(name string, conflictSampler bool) {
+		t.Helper()
+		sc := scene.NewScene(nil)
+		sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+		prims := make([]scene.Primitive, 0, 2200)
+		prims = append(prims, scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(10, 14, 24, 255)))
+		// Populate >= 2048 primitives split into disjoint bindless image runs to trigger indirect compute culling.
+		for k := range 1050 {
+			id := uint16(1 + (k % 2))
+			x := float32(8 + (k%2)*28)
+			prims = append(prims, scene.ImagePrimitive(0, id, x, 12, 20, 20, 0, 0, 1, 1, 0, 0))
+		}
+		prims = append(prims, scene.InlineRectPrimitive(0, 68, 12, 4, 4, [4]float32{}, 0, scene.PackRGBA8(30, 40, 60, 255)))
+		for k := range 1050 {
+			id := uint16(3 + (k % 2))
+			x := float32(80 + (k%2)*28)
+			prims = append(prims, scene.ImagePrimitive(0, id, x, 12, 20, 20, 0, 0, 1, 1, 0, 0))
+		}
+		if conflictSampler {
+			prims = append(prims, scene.InlineRectPrimitive(0, 68, 52, 4, 4, [4]float32{}, 0, scene.PackRGBA8(30, 40, 60, 255)))
+			nearest1 := scene.ImagePrimitive(0, 1, 8, 52, 20, 20, 0, 0, 1, 1, 0, 0)
+			nearest1.Flags |= scene.PrimFlagFilterNearest
+			prims = append(prims, nearest1, scene.ImagePrimitive(0, 3, 36, 52, 20, 20, 0, 0, 1, 1, 0, 0))
+		}
+		sc.AllocChunk(0, 0, prims)
+
+		plan := sc.Compile(vp, 1, 0)
+		if plan.Flags&scene.PlanHasIndirect == 0 {
+			t.Fatalf("%s: expected PlanHasIndirect to be set (prims=%d)", name, len(plan.PrimIndices))
+		}
+		res := gpu.Resources{Images: imgs}
+		if _, err := r.Render(plan, res); err != nil {
+			t.Fatalf("%s: Render: %v", name, err)
+		}
+		if err := r.Present(); err != nil {
+			t.Fatalf("%s: Present: %v", name, err)
+		}
+		vkPix := make([]byte, w*h*4)
+		if _, _, _, ok := r.Readback(vkPix); !ok {
+			t.Fatalf("%s: Vulkan Readback failed", name)
+		}
+
+		sw := software.NewRenderer(w, h, 1)
+		defer sw.Destroy()
+		if _, err := sw.Render(plan, res); err != nil {
+			t.Fatalf("%s: software Render: %v", name, err)
+		}
+		swPix := make([]byte, w*h*4)
+		if _, _, _, ok := sw.Readback(swPix); !ok {
+			t.Fatalf("%s: software Readback failed", name)
+		}
+		for i := range vkPix {
+			diff := int(vkPix[i]) - int(swPix[i])
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > 3 {
+				px := (i / 4) % w
+				py := (i / 4) / w
+				t.Fatalf("%s: pixel mismatch at (%d,%d) ch=%d: vk=%d sw=%d", name, px, py, i%4, vkPix[i], swPix[i])
+			}
+		}
+	}
+
+	runCase("disjoint-indirect-bindless", false)
+	runCase("sampler-conflict-fallback", true)
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}
