@@ -31,10 +31,10 @@ func TestForPreservesCleanSubtreesZeroAllocsAndDisposesOnFilter(t *testing.T) {
 		ui.Col(c.KeyStr("list")).Size(ui.Px(320), ui.Hug).Gap(4).Body(func() {
 			ui.For(c, list, func(id int) int { return id }, func(c *ui.Ctx, id int) {
 				renders[id]++
-				tracker := ui.Use(c, "tracker", func() *forDisposeTracker {
+				tracker := ui.Use(c, func() *forDisposeTracker {
 					return &forDisposeTracker{disposed: &disposed, tag: id}
 				})
-				bgSt := ui.Use(c, "bg", func() *ui.State[ui.Color] {
+				bgSt := ui.Use(c, func() *ui.State[ui.Color] {
 					return ui.NewState(ui.Hex(0x1E293B))
 				})
 				_ = tracker

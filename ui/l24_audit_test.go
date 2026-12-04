@@ -269,7 +269,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 					Size(Px(180), Px(180)).
 					OnClick(func(e *InputEvent) { bgClicks++ })
 
-				Presence(c, "modal", showModal.Get(c), spec, func(c *Ctx, st PresenceState) {
+				Presence(c, showModal.Get(c), spec, func(c *Ctx, st PresenceState) {
 					Box(c.KeyStr("overlay")).
 						Size(Px(100), Px(100)).
 						Opacity(st.Progress).
@@ -281,7 +281,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 						}).
 						Body(func() {
 							// Nested clean Scope that will NOT rebuild on every frame.
-							Scope(c, "nestedClean", func(c *Ctx) {
+							Scope(c, func(c *Ctx) {
 								Box(c.KeyStr("nestedTarget")).
 									Size(Px(80), Px(80)).
 									Bg(Hex(0x2563EB)).
@@ -375,14 +375,14 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 
 		tv, err := NewTestView(func(c *Ctx) {
 			Col(c).Size(Px(100), Px(100)).Body(func() {
-				Presence(c, "inst", showInst.Get(c), motion.TransitionSpec{Instant: true}, func(c *Ctx, st PresenceState) {
+				Presence(c, showInst.Get(c), motion.TransitionSpec{Instant: true}, func(c *Ctx, st PresenceState) {
 					if st.Exiting {
 						sawExiting++
 					}
 					Box(c.KeyStr("instBox")).Size(Px(40), Px(40)).Bg(Hex(0xEF4444))
 				})
 				if showOther.Get(c) {
-					Scope(c, "recycler", func(c *Ctx) {
+					Scope(c, func(c *Ctx) {
 						Box(c.KeyStr("other")).Size(Px(40), Px(40)).Bg(Hex(0x22C55E))
 					})
 				}
@@ -425,13 +425,13 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 		tv, err := NewTestView(func(c *Ctx) {
 			_ = parentBump.Get(c)
 			Col(c).Size(Px(80), Px(80)).Body(func() {
-				PresenceCustom(c, "custom", showCustom.Get(c), func(c *Ctx, st PresenceState) {
+				PresenceCustom(c, showCustom.Get(c), func(c *Ctx, st PresenceState) {
 					target := float32(1)
 					if st.Exiting {
 						exitDraws++
 						target = 0
 					}
-					opVal := SpringFrom(c, "op", 1, target, motion.SpringSnappy)
+					opVal := SpringFrom(c, 1, target, motion.SpringSnappy)
 					if st.Exiting {
 						// Register the same track twice.
 						st.WaitFor(opVal)
@@ -508,7 +508,7 @@ func BenchmarkPresenceSteadyZeroAlloc(b *testing.B) {
 	defer rt.Close()
 	v := NewView(rt, func(c *Ctx) {
 		_ = tick.Get(c)
-		Presence(c, "steady", true, steadySpec, bodyFn)
+		Presence(c, true, steadySpec, bodyFn)
 	}, ViewOptions{})
 	defer v.Detach()
 	surf := v.Surface()

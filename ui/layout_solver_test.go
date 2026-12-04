@@ -563,7 +563,7 @@ func TestSolverFirstFrameLazyColdMemoAndImplicitBoundary(t *testing.T) {
 		Row(c).Size(Px(500), Px(100)).Body(func() {
 			// Implicit SizeFixed x SizeFixed boundary without .RelayoutBoundary(), baseline, or Pad/Gap.
 			Box(c).Size(Px(160), Px(40)).Body(func() {
-				Scope(c, "impl-scope", func(c *Ctx) {
+				Scope(c, func(c *Ctx) {
 					Box(c).Size(Px(boxW.Get(c)), Px(20))
 				})
 			})

@@ -23,13 +23,13 @@ func TestCommitLocalScopeAndLeafTextParity(t *testing.T) {
 						ui.TextState(c, qSt, text.Style{Size: 14}).Fg(ui.Hex(0x0F172A)).NoWrap(true)
 					})
 				})
-				ui.Scope(c, "sibStatic", func(c *ui.Ctx) {
+				ui.Scope(c, func(c *ui.Ctx) {
 					if trackSibs != nil {
 						*trackSibs++
 					}
 					ui.Text(c, "Static Header", text.Style{Size: 13}).Fg(ui.Hex(0x64748B)).NoWrap(true)
 				})
-				ui.Scope(c, "results", func(c *ui.Ctx) {
+				ui.Scope(c, func(c *ui.Ctx) {
 					q := fSt.Get(c)
 					ui.Col(c).Size(ui.Fill, ui.Hug).Gap(4).Body(func() {
 						for i := range 5 {

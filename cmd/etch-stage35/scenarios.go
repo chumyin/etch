@@ -218,7 +218,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 
 		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 			rebuilds++
-			t := ui.Transition(c, "incipitTheme", themeMode.Get(c), morphSpec)
+			t := ui.Transition(c, themeMode.Get(c), morphSpec)
 			bgRoot := ui.Mix(c, lightBg, darkBg, t)
 			bgPaper := ui.Mix(c, lightPaper, darkPaper, t)
 			bd := ui.Mix(c, lightBorder, darkBorder, t)
@@ -303,7 +303,7 @@ func buildHeadlessStage35(name, backend string, cfg stage35Config) (*headlessRun
 			if zoomedIn.Get(c) {
 				target = 1
 			}
-			t := ui.Transition(c, "deskZoom", target, zoomSpec)
+			t := ui.Transition(c, target, zoomSpec)
 			sc := ui.Lerp(c, 0.38, 1.0, t)
 			dx := ui.Lerp(c, -260, 0, t)
 			dy := ui.Lerp(c, -120, 0, t)

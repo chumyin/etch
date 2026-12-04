@@ -150,7 +150,7 @@ func TestAuditSettledSpringPersistsAcrossSiblingRebuild(t *testing.T) {
 			if trigger.Get(c) {
 				target = 60
 			}
-			sp := ui.Spring(c, "slide", target, ui.SpringSnappy)
+			sp := ui.Spring(c, target, ui.SpringSnappy)
 			ui.Box(c.KeyStr("mover")).Pos(10, 10).Size(ui.Fixed(20), ui.Fixed(20)).
 				TranslateX(sp).Bg(ui.Hex(0x00ff00))
 			ui.Box(c.KeyStr("sib")).Pos(10, 40).Size(ui.Fixed(40), ui.Fixed(12)).Body(func() {
@@ -285,7 +285,7 @@ func TestAuditNonComparableContextRootAndChildScopes(t *testing.T) {
 		ui.Provide(c, ctxSliceKey, items.Get(c), func() {
 			ui.Provide(c, ctxFuncKey, func() int { return m }, func() {
 				ui.Col(c).Fill().Body(func() {
-					ui.Scope(c, "child", func(c *ui.Ctx) {
+					ui.Scope(c, func(c *ui.Ctx) {
 						_ = childTick.Get(c)
 						fn := ui.Read(c, ctxFuncKey)
 						sl := ui.Read(c, ctxSliceKey)
@@ -295,7 +295,7 @@ func TestAuditNonComparableContextRootAndChildScopes(t *testing.T) {
 				})
 			})
 		})
-		ui.Scope(c, "cond", func(c *ui.Ctx) {
+		ui.Scope(c, func(c *ui.Ctx) {
 			condCalls.Add(1)
 			v := 0
 			if condRead.Get(c) {
@@ -457,11 +457,11 @@ func TestAuditLayoutBasicStyleFluentAndTestViewHelpers(t *testing.T) {
 		// Scope wrapping Fill child inside Col, plus empty Hug container and MainAlign center.
 		ui.Col(c).Fill().Align(ui.AlignCenter, ui.AlignCenter).Bg(ui.Hex(0x111111)).Body(func() {
 			ui.Box(c).Size(ui.Hug, ui.Hug).PadAll(4).Bg(ui.Hex(0x444444))
-			ui.Scope(c, "s", func(c *ui.Ctx) {
+			ui.Scope(c, func(c *ui.Ctx) {
 				ui.Box(c).W(ui.Px(40)).H(ui.Pct(0.5)).Apply(card)
 			})
 			// Ensure Spring respects SetReducedMotion via SetEnv/ViewOptions.
-			sp := ui.SpringFrom(c, "rm", 0, 20, ui.SpringSnappy)
+			sp := ui.SpringFrom(c, 0, 20, ui.SpringSnappy)
 			ui.Box(c).Size(ui.Fixed(10), ui.Fixed(10)).TranslateX(sp).Bg(ui.Hex(0x00ff00))
 		})
 	})

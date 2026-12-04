@@ -251,7 +251,7 @@ func newStage35ThemeMorphScenario(tb testing.TB, backend string, rec *probe.Reco
 	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		target := s.themeMode.Get(c)
-		t := ui.Transition(c, "incipitTheme", target, morphSpec)
+		t := ui.Transition(c, target, morphSpec)
 		bgRoot := ui.Mix(c, lightBg, darkBg, t)
 		bgPaper := ui.Mix(c, lightPaper, darkPaper, t)
 		bd := ui.Mix(c, lightBorder, darkBorder, t)
@@ -348,7 +348,7 @@ func newStage35DeskPageScenario(tb testing.TB, backend string, rec *probe.Record
 		if in {
 			target = 1
 		}
-		t := ui.Transition(c, "deskZoom", target, zoomSpec)
+		t := ui.Transition(c, target, zoomSpec)
 		sc := ui.Lerp(c, 0.38, 1.0, t)
 		dx := ui.Lerp(c, -260, 0, t)
 		dy := ui.Lerp(c, -120, 0, t)
@@ -1028,7 +1028,7 @@ func newStage35VectorZoomScenario(tb testing.TB, backend string, rec *probe.Reco
 					ui.Spacer(c)
 					ui.Text(c, "Live 0.55x–2.8x Scale + Rotate", text.Style{Size: 12}).Fg(muted)
 				})
-			ui.Scope(c, "vectorScope", func(c *ui.Ctx) {
+			ui.Scope(c, func(c *ui.Ctx) {
 				step := s.zoomStep.Get(c)
 				phase := step % 24
 				if phase >= 12 {
@@ -1099,12 +1099,12 @@ func newStage35ZoomGlyphScenario(tb testing.TB, backend string, rec *probe.Recor
 	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
 		s.rootBuilds++
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(bgRoot).Clip(ui.ClipRect).Body(func() {
-			ui.Scope(c, "glyphZoomScope", func(c *ui.Ctx) {
+			ui.Scope(c, func(c *ui.Ctx) {
 				target := float32(0)
 				if s.zoomedIn.Get(c) {
 					target = 1
 				}
-				t := ui.Transition(c, "glyphZoom", target, zoomSpec)
+				t := ui.Transition(c, target, zoomSpec)
 				sc := ui.Lerp(c, 0.45, 3.2, t)
 				rotRad := ui.Lerp(c, float32(-14.0*math.Pi/180.0), float32(14.0*math.Pi/180.0), t)
 
@@ -1177,7 +1177,7 @@ func newStage35GridReflowScenario(tb testing.TB, backend string, rec *probe.Reco
 				ScrollState(s.scrollSt, ui.ScrollOpts{Axes: ui.ScrollVertical}).
 				Pad(ui.Edge{Left: 20, Right: 20, Top: 16, Bottom: 16}).
 				Body(func() {
-					ui.Scope(c, "gridHost", func(c *ui.Ctx) {
+					ui.Scope(c, func(c *ui.Ctx) {
 						gridW := float32(960)
 						cardW := float32(226)
 						if s.wide.Get(c) {
@@ -1259,7 +1259,7 @@ func newStage35StallIsolationScenario(tb testing.TB, backend string, rec *probe.
 					}
 				})
 
-			ui.Scope(c, "l2Stall", func(c *ui.Ctx) {
+			ui.Scope(c, func(c *ui.Ctx) {
 				tick := s.stallTick.Get(c)
 				if s.stallArmed && tick > 0 {
 					time.Sleep(15 * time.Millisecond)

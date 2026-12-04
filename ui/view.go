@@ -629,6 +629,14 @@ func (c *Ctx) consumeNextKey() NodeKey {
 	return k
 }
 
+func (c *Ctx) consumeSlotKey(ord *uint32, domain byte) NodeKey {
+	if c.hasNextKey {
+		return c.consumeNextKey()
+	}
+	*ord++
+	return NodeKey((uint64(1) << 63) | (uint64(domain) << 56) | (uint64(c.curParent) << 24) | uint64(*ord&0xFFFFFF))
+}
+
 // KeyID derives a stable NodeKey scoped under the active ScopeID (for Focus / ScrollIntoView).
 func (c *Ctx) KeyID(k any) NodeKey {
 	sc := ScopeID(1)
@@ -743,9 +751,9 @@ func appendMotionSlot(ss *scopeSlot, nk NodeKey, kind motion.TrackKind, trk moti
 	return &ss.motions[newIdx]
 }
 
-func (c *Ctx) acquireSpring(key any, initial, target float32, spec motion.SpringSpec) *motionSlot {
-	nk := c.KeyID(key)
+func (c *Ctx) acquireSpring(initial, target float32, spec motion.SpringSpec) *motionSlot {
 	ss := &c.v.scopes[c.curScope]
+	nk := c.consumeSlotKey(&ss.motionPosOrd, 2)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()
 	defer c.v.surf.UnlockL1(l1)
@@ -769,9 +777,9 @@ func (c *Ctx) acquireSpring(key any, initial, target float32, spec motion.Spring
 	return appendMotionSlot(ss, nk, motion.TrackSpring, trk, target, cur)
 }
 
-func (c *Ctx) acquireTween(key any, from, to float32, spec motion.TweenSpec) *motionSlot {
-	nk := c.KeyID(key)
+func (c *Ctx) acquireTween(from, to float32, spec motion.TweenSpec) *motionSlot {
 	ss := &c.v.scopes[c.curScope]
+	nk := c.consumeSlotKey(&ss.motionPosOrd, 2)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()
 	defer c.v.surf.UnlockL1(l1)
@@ -795,9 +803,9 @@ func (c *Ctx) acquireTween(key any, from, to float32, spec motion.TweenSpec) *mo
 	return appendMotionSlot(ss, nk, motion.TrackTween, trk, to, cur)
 }
 
-func (c *Ctx) acquireTransition(key any, initial, target float32, spec motion.TransitionSpec) *motionSlot {
-	nk := c.KeyID(key)
+func (c *Ctx) acquireTransition(initial, target float32, spec motion.TransitionSpec) *motionSlot {
 	ss := &c.v.scopes[c.curScope]
+	nk := c.consumeSlotKey(&ss.motionPosOrd, 2)
 	mot := c.v.surf.Motion()
 	l1 := c.v.surf.LockL1()
 	defer c.v.surf.UnlockL1(l1)

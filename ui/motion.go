@@ -73,17 +73,20 @@ func StateFloat(c *Ctx, st *State[float32]) Float {
 	return Float{val: v, handle: id}
 }
 
-// Spring creates or retargets a key-pinned motion.Spring track seeded at initial target.
-func Spring(c *Ctx, key any, target float32, spec motion.SpringSpec) Float {
-	return SpringFrom(c, key, target, target, spec)
+// Spring creates or retargets a motion.Spring track seeded at initial target.
+func Spring(c *Ctx, target float32, spec motion.SpringSpec) Float {
+	return SpringFrom(c, target, target, spec)
 }
 
-// SpringFrom creates a key-pinned motion.Spring track starting at initial and animating to target.
-func SpringFrom(c *Ctx, key any, initial, target float32, spec motion.SpringSpec) Float {
+// SpringFrom creates a motion.Spring track starting at initial and animating to target.
+func SpringFrom(c *Ctx, initial, target float32, spec motion.SpringSpec) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {
+		if c != nil {
+			c.hasNextKey = false
+		}
 		return Float{val: target}
 	}
-	slot := c.acquireSpring(key, initial, target, spec)
+	slot := c.acquireSpring(initial, target, spec)
 	id := c.allocFloatExpr(floatExpr{
 		kind:  floatExprTrack,
 		track: slot.track,
@@ -92,12 +95,15 @@ func SpringFrom(c *Ctx, key any, initial, target float32, spec motion.SpringSpec
 	return Float{val: slot.curVal, handle: id}
 }
 
-// Tween creates or retargets a key-pinned motion.Tween track animating from -> to.
-func Tween(c *Ctx, key any, from, to float32, spec motion.TweenSpec) Float {
+// Tween creates or retargets a motion.Tween track animating from -> to.
+func Tween(c *Ctx, from, to float32, spec motion.TweenSpec) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {
+		if c != nil {
+			c.hasNextKey = false
+		}
 		return Float{val: to}
 	}
-	slot := c.acquireTween(key, from, to, spec)
+	slot := c.acquireTween(from, to, spec)
 	id := c.allocFloatExpr(floatExpr{
 		kind:  floatExprTrack,
 		track: slot.track,
@@ -106,19 +112,20 @@ func Tween(c *Ctx, key any, from, to float32, spec motion.TweenSpec) Float {
 	return Float{val: slot.curVal, handle: id}
 }
 
-// Transition creates or smoothly retargets a key-pinned master-clock
-// motion.Transition track seeded at initial target.
-func Transition(c *Ctx, key any, target float32, spec motion.TransitionSpec) Float {
-	return TransitionFrom(c, key, target, target, spec)
+// Transition creates or smoothly retargets a master-clock motion.Transition track seeded at initial target.
+func Transition(c *Ctx, target float32, spec motion.TransitionSpec) Float {
+	return TransitionFrom(c, target, target, spec)
 }
 
-// TransitionFrom creates or smoothly retargets a key-pinned master-clock
-// motion.Transition track starting at initial and animating toward target.
-func TransitionFrom(c *Ctx, key any, initial, target float32, spec motion.TransitionSpec) Float {
+// TransitionFrom creates or smoothly retargets a master-clock motion.Transition track starting at initial and animating toward target.
+func TransitionFrom(c *Ctx, initial, target float32, spec motion.TransitionSpec) Float {
 	if c == nil || c.v == nil || c.v.surf == nil {
+		if c != nil {
+			c.hasNextKey = false
+		}
 		return Float{val: target}
 	}
-	slot := c.acquireTransition(key, initial, target, spec)
+	slot := c.acquireTransition(initial, target, spec)
 	id := c.allocFloatExpr(floatExpr{
 		kind:  floatExprTrack,
 		track: slot.track,

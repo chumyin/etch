@@ -50,7 +50,7 @@ func TestHitOrderReorderInsertUnhideAndTrailingModal(t *testing.T) {
 					}
 				}
 			})
-			Scope(c, "trailingModal", func(c *Ctx) {
+			Scope(c, func(c *Ctx) {
 				if showModal.Get(c) {
 					Box(c.KeyStr("modal")).Size(Px(80), Px(80)).Pos(100, 0).OnClick(func(*InputEvent) { modalClicks++ })
 				}

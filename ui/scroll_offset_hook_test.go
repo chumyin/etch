@@ -17,7 +17,7 @@ func TestScopeWhenSyncRebuildAndSkip(t *testing.T) {
 	tv, err := NewTestView(func(c *Ctx) {
 		tick := parentTick.Get(c)
 		Col(c.KeyStr("root")).Size(Fill, Fill).Body(func() {
-			ScopeWhen(c, "child", dirtyChild, func(c *Ctx) {
+			ScopeWhen(c, dirtyChild, func(c *Ctx) {
 				childBuilds++
 				lastSeenTick = tick
 				Text(c, "ok", text.Style{Size: 14})

@@ -94,7 +94,7 @@ func newStage3StudioScenario(tb testing.TB, backend string, rec *probe.Recorder)
 			ui.Row(c.KeyStr("toolbar")).Size(ui.Fill, ui.Px(48)).Bg(bgPanel).
 				Pad(ui.Edge{Left: 16, Right: 16, Top: 9, Bottom: 9}).Gap(8).
 				Body(func() {
-					pulse := ui.Tween(c, "syncDot", 0.35, 1.0, pulseSpec)
+					pulse := ui.Tween(c, 0.35, 1.0, pulseSpec)
 					ui.Box(c.KeyStr("dot")).Size(ui.Px(10), ui.Px(10)).Radius(5).Opacity(pulse).Bg(ui.Hex(0x22C55E))
 					ui.Text(c, "Etch Studio — Complex Workspace", text.Style{Size: 15}).Fg(fg)
 					ui.Spacer(c)
@@ -255,7 +255,7 @@ func newStage3MorphScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 		if sel >= 0 {
 			heroT = 1
 		}
-		master := ui.Transition(c, "heroMaster", heroT, heroSpec)
+		master := ui.Transition(c, heroT, heroSpec)
 		gridScale := ui.Lerp(c, 1.0, 0.94, master)
 		gridOp := ui.Lerp(c, 1.0, 0.55, master)
 
@@ -282,7 +282,7 @@ func newStage3MorphScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 					}
 				})
 
-			ui.Presence(c, "heroPortal", sel >= 0, presSpec, func(c *ui.Ctx, st ui.PresenceState) {
+			ui.Presence(c, sel >= 0, presSpec, func(c *ui.Ctx, st ui.PresenceState) {
 				idx := max(sel, 0)
 				srcX := float32((idx%cols)*154 + 24)
 				srcY := float32((idx/cols)*120 + 60)
@@ -379,7 +379,7 @@ func newStage3AnimListScenario(tb testing.TB, backend string, rec *probe.Recorde
 						}
 						targetY := float32(slot * 36)
 						slot++
-						ySpring := ui.Spring(c, id, targetY, ui.SpringSnappy)
+						ySpring := ui.Spring(c.KeyInt(id), targetY, ui.SpringSnappy)
 						bg := cardA
 						if id&1 == 1 {
 							bg = cardB
@@ -622,7 +622,7 @@ func newStage3IncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Re
 				})
 			})
 
-			ui.Presence(c, "cmdPalette", open, palSpec, func(c *ui.Ctx, st ui.PresenceState) {
+			ui.Presence(c, open, palSpec, func(c *ui.Ctx, st ui.PresenceState) {
 				ui.Portal(c, ui.PortalOpts{ZOrder: 100}).Size(ui.Px(520), ui.Px(260)).
 					Pos(380, 110).TranslateY(ui.Lerp(c, -16, 0, st.Progress)).Opacity(st.Progress).
 					Bg(ui.RGBA(0.1, 0.14, 0.24, 0.65)).Radius(14).

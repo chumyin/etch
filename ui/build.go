@@ -99,8 +99,11 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	ss := &v.scopes[scID]
 	ss.dirty = false
 	ss.useCursor = 0
+	ss.usePosOrd = 0
 	ss.motionCursor = 0
+	ss.motionPosOrd = 0
 	ss.presenceCursor = 0
+	ss.presencePosOrd = 0
 	prevUnsubs := len(ss.unsubs)
 	prevUses := len(ss.uses)
 	prevMots := len(ss.motions)

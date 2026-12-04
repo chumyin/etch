@@ -471,14 +471,14 @@ func runLiveWindow(cfg stage3Config) {
 							showCards := min(cfg.Cards, 60)
 							ui.ZStack(c).Size(ui.Fill, ui.Fill).Pad(ui.Edge{Left: 20, Top: 20, Right: 20, Bottom: 20}).Body(func() {
 								for i := range showCards {
-									tw := ui.Tween(c, i, 0, 26, spec)
+									tw := ui.Tween(c.KeyInt(i), 0, 26, spec)
 									ui.Box(c.KeyInt(i)).Size(ui.Px(92), ui.Px(64)).
 										Pos(float32((i%9)*106), float32((i/9)*86)).Translate(tw, ui.Const(0)).
 										Bg(bgCard).Radius(10).Border(ui.Border{Width: 1, Color: accentBlue}).
 										Pad(ui.Edge{Left: 10, Top: 10}).
 										Body(func() { ui.Text(c, pool.cards[i], text.Style{Size: 12}).Fg(fg) })
 								}
-								ui.Presence(c, "drawer", drawerOpen.Get(c), motion.TransitionSpec{Duration: 220 * time.Millisecond}, func(c *ui.Ctx, st ui.PresenceState) {
+								ui.Presence(c, drawerOpen.Get(c), motion.TransitionSpec{Duration: 220 * time.Millisecond}, func(c *ui.Ctx, st ui.PresenceState) {
 									ui.Col(c.KeyStr("drawerBody")).Size(ui.Px(260), ui.Fill).Pos(720, 0).Opacity(st.Progress).
 										Bg(bgRail).Radius(12).Border(ui.Border{Width: 1, Color: bdHairline}).
 										Shadow(ui.Shadow{Color: ui.RGBA(0, 0, 0, 0.35), Blur: 20, OffsetY: 8}).
@@ -616,7 +616,7 @@ func runLiveWindow(cfg stage3Config) {
 								ui.Col(c.KeyStr("edWrap")).Size(ui.Fill, ui.Fill).Pad(ui.Edge{Left: 18, Top: 16, Right: 18, Bottom: 16}).Gap(10).
 									Body(func() {
 										ui.Row(c.KeyStr("edHead")).Size(ui.Fill, ui.Hug).Gap(8).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-											pulse := ui.Tween(c, "syncDot", 0.35, 1.0, pulseSpec)
+											pulse := ui.Tween(c, 0.35, 1.0, pulseSpec)
 											ui.Box(c.KeyStr("dot")).Size(ui.Px(9), ui.Px(9)).Radius(5).Opacity(pulse).Bg(accentGreen)
 											ui.Text(c, "main.go — RelayoutBoundary Live Editor", text.Style{Size: 13}).Fg(muted)
 										})
@@ -655,7 +655,7 @@ func runLiveWindow(cfg stage3Config) {
 							if sel >= 0 {
 								heroT = 1
 							}
-							master := ui.Transition(c, "heroMaster", heroT, motion.TransitionSpec{Duration: 260 * time.Millisecond, Bezier: motion.EaseInOut})
+							master := ui.Transition(c, heroT, motion.TransitionSpec{Duration: 260 * time.Millisecond, Bezier: motion.EaseInOut})
 							cols, _, cardW := balancedGridDims(cfg.Cards, max(cfg.Width-260, 640))
 							ui.ZStack(c).Size(ui.Fill, ui.Fill).Body(func() {
 								ui.Col(c.KeyStr("galScroll")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).
@@ -674,7 +674,7 @@ func runLiveWindow(cfg stage3Config) {
 											}
 										})
 									})
-								ui.Presence(c, "heroPortal", sel >= 0, motion.TransitionSpec{Duration: 240 * time.Millisecond, Bezier: motion.EaseOutCubic}, func(c *ui.Ctx, st ui.PresenceState) {
+								ui.Presence(c, sel >= 0, motion.TransitionSpec{Duration: 240 * time.Millisecond, Bezier: motion.EaseOutCubic}, func(c *ui.Ctx, st ui.PresenceState) {
 									idx := max(sel, 0) % cfg.Cards
 									srcX := float32(idx%cols)*156 + 260
 									srcY := float32(idx/cols)*116 + 80
@@ -714,7 +714,7 @@ func runLiveWindow(cfg stage3Config) {
 										if cut && id%3 != 0 {
 											continue
 										}
-										ySpring := ui.Spring(c, id, float32(slot*38), ui.SpringSnappy)
+										ySpring := ui.Spring(c.KeyInt(id), float32(slot*38), ui.SpringSnappy)
 										slot++
 										bg := bgCard
 										if id&1 == 1 {
@@ -827,7 +827,7 @@ func runLiveWindow(cfg stage3Config) {
 										p.RoundedRect(geom.RectF{X: 48, Y: 36, W: 360, H: 22}, [4]float32{3, 3, 3, 3}, paint.RGBA(0.22, 0.56, 0.96, 0.25))
 										p.FillRect(geom.RectF{X: 48, Y: 36, W: 2, H: 22}, paint.Hex(0x38BDF8))
 									})
-								ui.Presence(c, "cmdPalette", open, motion.TransitionSpec{Duration: 180 * time.Millisecond}, func(c *ui.Ctx, st ui.PresenceState) {
+								ui.Presence(c, open, motion.TransitionSpec{Duration: 180 * time.Millisecond}, func(c *ui.Ctx, st ui.PresenceState) {
 									ui.Portal(c, ui.PortalOpts{ZOrder: 100}).Size(ui.Px(500), ui.Px(240)).
 										Pos(360, 110).TranslateY(ui.Lerp(c, -16, 0, st.Progress)).Opacity(st.Progress).
 										Bg(ui.RGBA(0.08, 0.12, 0.22, 0.68)).Radius(14).Squircle(true).

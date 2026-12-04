@@ -51,7 +51,7 @@ func TestDrawAndDrawOverOrderingIdleHideAndUnmount(t *testing.T) {
 				}
 			}
 
-			Scope(c, "unrelatedSibling", func(c *Ctx) {
+			Scope(c, func(c *Ctx) {
 				_ = siblingBump.Get(c)
 				Box(c.KeyStr("sib")).Size(Px(20), Px(20)).Bg(Hex(0x333333))
 			})
@@ -257,7 +257,7 @@ func TestTransitionMasterClockLockstep50Cards(t *testing.T) {
 		if open.Get(c) {
 			targ = 1
 		}
-		master := Transition(c, "masterClock", targ, spec)
+		master := Transition(c, targ, spec)
 		Col(c).Size(Px(300), Px(300)).Body(func() {
 			for i := range 50 {
 				kid := c.KeyIntID(i)
@@ -339,9 +339,9 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 		Col(c).Size(Px(240), Px(160)).Body(func() {
 			Box(c.KeyStr("bgBtn")).Size(Px(80), Px(30)).Focusable()
 
-			Presence(c, "drawer", show.Get(c), spec, func(c *Ctx, st PresenceState) {
+			Presence(c, show.Get(c), spec, func(c *Ctx, st PresenceState) {
 				phases = append(phases, st.Phase)
-				counter := Use(c, "state", func() *int {
+				counter := Use(c, func() *int {
 					mounts++
 					v := 7
 					return &v
@@ -444,7 +444,7 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 	showRM := NewState(true)
 	rmUnmounts := 0
 	tvRM, err := NewTestView(func(c *Ctx) {
-		Presence(c, "rm", showRM.Get(c), spec, func(c *Ctx, st PresenceState) {
+		Presence(c, showRM.Get(c), spec, func(c *Ctx, st PresenceState) {
 			Box(c.KeyStr("rmBox")).Size(Px(40), Px(40)).Anchor(func(a *NodeAnchor) {
 				if a.Visible && a.OnUnmount == nil {
 					a.OnUnmount = func() { rmUnmounts++ }
@@ -469,14 +469,14 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 	customUnmounts := 0
 	var doneTrigger func()
 	tvCustom, err := NewTestView(func(c *Ctx) {
-		PresenceCustom(c, "cust", showCustom.Get(c), func(c *Ctx, st PresenceState) {
+		PresenceCustom(c, showCustom.Get(c), func(c *Ctx, st PresenceState) {
 			doneTrigger = st.Done
 			targ := float32(1)
 			if st.Exiting {
 				targ = 0
 			}
-			fast := SpringFrom(c, "fast", 1, targ, motion.SpringSnappy)
-			slow := SpringFrom(c, "slow", 1, targ, motion.SpringGentle)
+			fast := SpringFrom(c, 1, targ, motion.SpringSnappy)
+			slow := SpringFrom(c, 1, targ, motion.SpringGentle)
 			st.WaitFor(fast)
 			st.WaitFor(slow)
 			Box(c.KeyStr("custBox")).Size(Px(40), Px(40)).Opacity(slow).Anchor(func(a *NodeAnchor) {
@@ -541,7 +541,7 @@ func TestL24ChurnZeroLeaks10K(t *testing.T) {
 								}
 							})
 					default:
-						Presence(c, i, true, motion.TransitionSpec{Instant: true}, func(c *Ctx, st PresenceState) {
+						Presence(c.KeyInt(i), true, motion.TransitionSpec{Instant: true}, func(c *Ctx, st PresenceState) {
 							Box(c.KeyStr("p")).Size(Px(16), Px(4)).Opacity(st.Progress).Bg(Hex(0x10B981))
 						})
 					}

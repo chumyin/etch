@@ -50,11 +50,11 @@ func TestScopeIsolationAndChunkPacking(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		rootBuilds++
 		ui.Col(c).Size(ui.Fill, ui.Fill).Body(func() {
-			ui.Scope(c, "scopeA", func(c *ui.Ctx) {
+			ui.Scope(c, func(c *ui.Ctx) {
 				scopeABuilds++
 				ui.Box(c).Size(ui.Fixed(80), ui.Fixed(24)).Bg(ui.Hex(0x224466))
 			})
-			ui.Scope(c, "scopeB", func(c *ui.Ctx) {
+			ui.Scope(c, func(c *ui.Ctx) {
 				scopeBBuilds++
 				v := countB.Get(c)
 				ui.Col(c).Size(ui.Fill, ui.Fixed(240)).Body(func() {
@@ -114,11 +114,11 @@ func TestUseDeterministicDispose(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c).Body(func() {
 			if show.Get(c) {
-				ui.Scope(c, "inner", func(c *ui.Ctx) {
-					_ = ui.Use(c, slotKey.Get(c), func() disposeCounter {
+				ui.Scope(c, func(c *ui.Ctx) {
+					_ = ui.Use(c.KeyStr(slotKey.Get(c)), func() disposeCounter {
 						return disposeCounter{n: &disposes}
 					})
-					_ = ui.Use(c, "closer", func() closeCounter {
+					_ = ui.Use(c, func() closeCounter {
 						return closeCounter{n: &closes}
 					})
 					ui.Box(c).Size(ui.Fixed(20), ui.Fixed(20)).Bg(ui.Hex(0x112233))
@@ -169,7 +169,7 @@ func TestContextAcrossPartialScopeRebuild(t *testing.T) {
 		acc := parentAccent.Get(c)
 		ui.Provide(c, accentKey, acc, func() {
 			ui.Box(c).Body(func() {
-				ui.Scope(c, "leaf", func(c *ui.Ctx) {
+				ui.Scope(c, func(c *ui.Ctx) {
 					childBuilds++
 					_ = childTicks.Get(c)
 					got := ui.Read(c, accentKey)
@@ -262,7 +262,7 @@ func TestGPUBoundColorAndFloatZeroRebuild(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		builds++
-		spr := ui.SpringFrom(c, "slide", 0, targetX, motion.SpringSnappy)
+		spr := ui.SpringFrom(c, 0, targetX, motion.SpringSnappy)
 		mix := ui.Mix(c, ui.StateColor(c, colA), ui.StateColor(c, colB), ui.Const(0.5))
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			ui.Box(c).Size(ui.Fixed(40), ui.Fixed(40)).
@@ -353,10 +353,10 @@ func TestChurnZeroLeaks10K(t *testing.T) {
 					case 1:
 						h.Bg(ui.Hex(0x223344)).Border(ui.Border{Width: 1, Color: ui.Hex(0x88aacc)})
 					case 2:
-						_ = ui.Use(c, i, func() disposeCounter { return disposeCounter{n: &disposes} })
+						_ = ui.Use(c.KeyInt(i), func() disposeCounter { return disposeCounter{n: &disposes} })
 						h.Bg(ui.Hex(0x556677)).Shadow(ui.Shadow{Blur: 2, Color: ui.HexA(0x00000044)})
 					case 3:
-						sp := ui.SpringFrom(c, i, 0, 1, motion.SpringSnappy)
+						sp := ui.SpringFrom(c.KeyInt(i), 0, 1, motion.SpringSnappy)
 						h.Bg(ui.Hex(0x667788)).Opacity(sp)
 					default:
 						h.Bg(ui.Hex(0x334455))
@@ -445,7 +445,7 @@ func TestAuditParityCrossBackend(t *testing.T) {
 							Bg(ui.Hex(0x3366aa)).
 							Shadow(ui.Shadow{Blur: 3, Inset: true, OffsetY: 1, Color: ui.HexA(0x00000055)})
 					})
-					ui.Scope(c, "list", func(c *ui.Ctx) {
+					ui.Scope(c, func(c *ui.Ctx) {
 						ui.Row(c).Size(ui.Fill, ui.Fixed(30)).Gap(6).Body(func() {
 							for _, k := range order.Get(c) {
 								ui.Box(c.KeyStr(k)).Size(ui.Fixed(36), ui.Fixed(26)).Radius(4).

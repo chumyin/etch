@@ -371,7 +371,7 @@ func newStage3FieldScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 		ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0B1220)).Body(func() {
 			ui.Box(c.KeyStr("field")).Size(ui.Fill, ui.Fill).Body(func() {
 				for i := range 80 {
-					tw := ui.Tween(c, i, 0, 28, loopSpec)
+					tw := ui.Tween(c.KeyInt(i), 0, 28, loopSpec)
 					x := float32((i%10)*120 + 24)
 					y := float32((i/10)*92 + 28)
 					ui.Box(c.KeyInt(i)).
@@ -390,7 +390,7 @@ func newStage3FieldScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 				}
 			})
 
-			ui.Presence(c, "inspectorDrawer", open, presSpec, func(c *ui.Ctx, st ui.PresenceState) {
+			ui.Presence(c, open, presSpec, func(c *ui.Ctx, st ui.PresenceState) {
 				ui.Col(c.KeyStr("drawer")).
 					Size(ui.Px(320), ui.Fill).
 					Pos(float32(stage3Width-320), 0).
@@ -611,7 +611,7 @@ func newStage3List3000Scenario(tb testing.TB, backend string, rec *probe.Recorde
 					})
 			})
 
-			ui.Scope(c, "modalPortalSlot", func(c *ui.Ctx) {
+			ui.Scope(c, func(c *ui.Ctx) {
 				if s.showModal.Get(c) {
 					ui.Portal(c, ui.PortalOpts{ZOrder: 100, Modal: true}).
 						Size(ui.Px(420), ui.Px(220)).
@@ -710,7 +710,7 @@ func newStage3GlassScenario(tb testing.TB, backend string, rec *probe.Recorder) 
 				})
 
 			// Animated floating glass Portal popover
-			popMove := ui.Tween(c, "glassPopover", 0, 220, loopSpec)
+			popMove := ui.Tween(c, 0, 220, loopSpec)
 			ui.Portal(c, ui.PortalOpts{ZOrder: 50}).
 				Size(ui.Px(360), ui.Px(220)).
 				Pos(360, 220).

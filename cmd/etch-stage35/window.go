@@ -377,7 +377,7 @@ func runLiveWindow(cfg stage35Config) {
 								})
 
 						case "theme-morph":
-							t := ui.Transition(c, "incipitTheme", themeTarget.Get(c), motion.TransitionSpec{Duration: 360 * time.Millisecond, Bezier: motion.EaseInOut})
+							t := ui.Transition(c, themeTarget.Get(c), motion.TransitionSpec{Duration: 360 * time.Millisecond, Bezier: motion.EaseInOut})
 							mBg := ui.Mix(c, ui.Hex(0xF8FAFC), ui.Hex(0x0B1120), t)
 							mPaper := ui.Mix(c, ui.Hex(0xFFFFFF), bgCard, t)
 							mBd := ui.Mix(c, ui.Hex(0xE2E8F0), bdHairline, t)
@@ -404,7 +404,7 @@ func runLiveWindow(cfg stage35Config) {
 							if in {
 								target = 1
 							}
-							t := ui.Transition(c, "deskZoom", target, motion.TransitionSpec{Duration: 320 * time.Millisecond, Bezier: motion.EaseInOut})
+							t := ui.Transition(c, target, motion.TransitionSpec{Duration: 320 * time.Millisecond, Bezier: motion.EaseInOut})
 							sc := ui.Lerp(c, 0.38, 1.0, t)
 							dx := ui.Lerp(c, -220, 0, t)
 							dy := ui.Lerp(c, -100, 0, t)

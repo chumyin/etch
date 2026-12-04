@@ -24,7 +24,7 @@ func TestVirtualList1MRecyclingAndVersionRefresh(t *testing.T) {
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		v := ver.Get(c)
 		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0xFFFFFF)).Body(func() {
-			kit.VirtualList(c, "vlist", kit.VirtualListOpts{
+			kit.VirtualList(c, kit.VirtualListOpts{
 				Count:          count,
 				ItemHeight:     itemH,
 				ViewportHeight: 240,
@@ -99,7 +99,7 @@ func TestVirtualListSmallCountAndPixelParity(t *testing.T) {
 	var vScroll ui.ScrollState
 	tvVirt, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0xFFFFFF)).Body(func() {
-			kit.VirtualList(c, "small", kit.VirtualListOpts{
+			kit.VirtualList(c, kit.VirtualListOpts{
 				Count:          count,
 				ItemHeight:     itemH,
 				ViewportHeight: 200,
@@ -149,5 +149,44 @@ func TestVirtualListSmallCountAndPixelParity(t *testing.T) {
 	_, _, want := tvRef.Readback()
 	if !bytes.Equal(got, want) {
 		t.Fatalf("VirtualList pixel mismatch vs plain non-virtualized list")
+	}
+}
+
+func TestTwoPositionalVirtualListsInSameScope(t *testing.T) {
+	var leftScroll, rightScroll ui.ScrollState
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Row(c).Size(ui.Fill, ui.Fill).Body(func() {
+			kit.VirtualList(c, kit.VirtualListOpts{
+				Count:          100,
+				ItemHeight:     30,
+				ViewportHeight: 180,
+				Scroll:         &leftScroll,
+				Render: func(c *ui.Ctx, index int) {
+					ui.Text(c, fmt.Sprintf("Left %d", index), text.Style{Size: 12}).Fg(ui.Hex(0x0F172A))
+				},
+			})
+			kit.VirtualList(c, kit.VirtualListOpts{
+				Count:          200,
+				ItemHeight:     30,
+				ViewportHeight: 180,
+				Scroll:         &rightScroll,
+				Render: func(c *ui.Ctx, index int) {
+					ui.Text(c, fmt.Sprintf("Right %d", index), text.Style{Size: 12}).Fg(ui.Hex(0x0F172A))
+				},
+			})
+		})
+	}, uitest.TestViewOptions{Width: 400, Height: 180, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	leftScroll.ScrollTo(0, 600)
+	tv.StepFrame(16 * time.Millisecond)
+	_, ly := leftScroll.Offset()
+	_, ry := rightScroll.Offset()
+	if ly < 500 || ry != 0 {
+		t.Fatalf("expected independent positional VirtualList scroll states: leftY=%v rightY=%v", ly, ry)
 	}
 }

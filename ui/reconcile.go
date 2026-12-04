@@ -7,13 +7,13 @@ import (
 
 // Scope isolates reactive rebuilds at the current position in parent's child list.
 // When clean and ancestor Context[T] entries are unchanged, fn is skipped completely.
-func Scope(c *Ctx, key any, fn func(*Ctx)) {
-	ScopeWhen(c, key, false, fn)
+func Scope(c *Ctx, fn func(*Ctx)) {
+	ScopeWhen(c, false, fn)
 }
 
 // ScopeWhen behaves like Scope, but forces fn to rebuild synchronously in the
 // current frame when dirty is true even if no reactive subscription fired beforehand.
-func ScopeWhen(c *Ctx, key any, dirty bool, fn func(*Ctx)) {
+func ScopeWhen(c *Ctx, dirty bool, fn func(*Ctx)) {
 	if fn == nil {
 		return
 	}
@@ -21,12 +21,7 @@ func ScopeWhen(c *Ctx, key any, dirty bool, fn func(*Ctx)) {
 		fn(c)
 		return
 	}
-	var nk NodeKey
-	if key != nil {
-		nk = c.KeyID(key)
-	} else if c.hasNextKey {
-		nk = c.consumeNextKey()
-	}
+	nk := c.consumeNextKey()
 	scopeWithNodeKey(c, nk, dirty, fn)
 }
 
@@ -82,18 +77,21 @@ func scopeWithNodeKey(c *Ctx, nk NodeKey, dirty bool, fn func(*Ctx)) {
 }
 
 // Use pins a stateful value created by init across rebuilds of the active scope
-// (keyed by (ScopeID, key)), and deterministically invokes Dispose() or Close()
-// if T implements either when the slot or scope unmounts.
-func Use[T any](c *Ctx, key any, init func() T) T {
+// (keyed positionally or by an explicit c.Key* prefix), and deterministically
+// invokes Dispose() or Close() if T implements either when the slot or scope unmounts.
+func Use[T any](c *Ctx, init func() T) T {
 	if c == nil || c.v == nil || c.curScope == 0 {
+		if c != nil {
+			c.hasNextKey = false
+		}
 		if init != nil {
 			return init()
 		}
 		var zero T
 		return zero
 	}
-	nk := c.KeyID(key)
 	ss := &c.v.scopes[c.curScope]
+	nk := c.consumeSlotKey(&ss.usePosOrd, 1)
 	matchIdx := -1
 	if cur := ss.useCursor; cur < len(ss.uses) && ss.uses[cur].key == nk {
 		matchIdx = cur

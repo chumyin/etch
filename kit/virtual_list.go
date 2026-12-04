@@ -117,7 +117,7 @@ func (p *virtualListPool) sync(sy float32, inBuild bool) {
 
 // VirtualList renders a scrollable container backed by a fixed pool of recycled
 // row scopes sized from ViewportHeight, ItemHeight, and Overscan.
-func VirtualList(c *ui.Ctx, key any, opts VirtualListOpts) {
+func VirtualList(c *ui.Ctx, opts VirtualListOpts) {
 	if c == nil || opts.Render == nil || opts.ItemHeight <= 0 {
 		return
 	}
@@ -133,63 +133,65 @@ func VirtualList(c *ui.Ctx, key any, opts VirtualListOpts) {
 	}
 	poolSize := max(int(math.Ceil(float64(vpH/opts.ItemHeight)))+2*overscan+2, 4)
 
-	pool := ui.Use(c, key, func() *virtualListPool {
-		s := opts.Scroll
-		if s == nil {
-			s = ui.NewScrollState()
-		}
-		return newVirtualListPool(poolSize, s)
-	})
-	pool.ensureSize(poolSize)
-	scroll := opts.Scroll
-	if scroll == nil {
-		scroll = pool.scroll
-	} else {
-		pool.scroll = scroll
-	}
-	pool.count = max(opts.Count, 0)
-	pool.itemH = opts.ItemHeight
-	pool.vpH = vpH
-	pool.overscan = overscan
-	pool.ver = opts.Version
-
-	_, curSY := scroll.Offset()
-	pool.sync(curSY, true)
-
-	totalH := float32(pool.count) * opts.ItemHeight
-
-	ui.Col(c.Key(key)).
-		Size(ui.Fill, ui.Fill).
-		Clip(ui.ClipRect).
-		ScrollState(scroll, ui.ScrollOpts{
-			Axes: ui.ScrollVertical,
-			OnOffset: func(_, sy float32) {
-				pool.sync(sy, false)
-			},
-		}).
-		Body(func() {
-			ui.Box(c.KeyStr("canvas")).Size(ui.Fill, ui.Px(totalH)).Body(func() {
-				for s := range pool.poolSize {
-					slot := s
-					ui.Box(c.KeyInt(slot)).
-						Float().
-						Pos(0, 0).
-						Size(ui.Fill, ui.Px(opts.ItemHeight)).
-						TranslateY(ui.StateFloat(c, pool.ys[slot])).
-						RelayoutBoundary().
-						Body(func() {
-							dirty := pool.buildDirty[slot]
-							pool.buildDirty[slot] = false
-							ui.ScopeWhen(c, slot, dirty, func(c *ui.Ctx) {
-								_ = pool.slots[slot].Get(c)
-								idx := pool.curIdx[slot]
-								if idx < 0 || idx >= pool.count {
-									return
-								}
-								opts.Render(c, idx)
-							})
-						})
-				}
-			})
+	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+		pool := ui.Use(c, func() *virtualListPool {
+			s := opts.Scroll
+			if s == nil {
+				s = ui.NewScrollState()
+			}
+			return newVirtualListPool(poolSize, s)
 		})
+		pool.ensureSize(poolSize)
+		scroll := opts.Scroll
+		if scroll == nil {
+			scroll = pool.scroll
+		} else {
+			pool.scroll = scroll
+		}
+		pool.count = max(opts.Count, 0)
+		pool.itemH = opts.ItemHeight
+		pool.vpH = vpH
+		pool.overscan = overscan
+		pool.ver = opts.Version
+
+		_, curSY := scroll.Offset()
+		pool.sync(curSY, true)
+
+		totalH := float32(pool.count) * opts.ItemHeight
+
+		ui.Col(c).
+			Size(ui.Fill, ui.Fill).
+			Clip(ui.ClipRect).
+			ScrollState(scroll, ui.ScrollOpts{
+				Axes: ui.ScrollVertical,
+				OnOffset: func(_, sy float32) {
+					pool.sync(sy, false)
+				},
+			}).
+			Body(func() {
+				ui.Box(c).Size(ui.Fill, ui.Px(totalH)).Body(func() {
+					for s := range pool.poolSize {
+						slot := s
+						ui.Box(c.KeyInt(slot)).
+							Float().
+							Pos(0, 0).
+							Size(ui.Fill, ui.Px(opts.ItemHeight)).
+							TranslateY(ui.StateFloat(c, pool.ys[slot])).
+							RelayoutBoundary().
+							Body(func() {
+								dirty := pool.buildDirty[slot]
+								pool.buildDirty[slot] = false
+								ui.ScopeWhen(c, dirty, func(c *ui.Ctx) {
+									_ = pool.slots[slot].Get(c)
+									idx := pool.curIdx[slot]
+									if idx < 0 || idx >= pool.count {
+										return
+									}
+									opts.Render(c, idx)
+								})
+							})
+					}
+				})
+			})
+	})
 }

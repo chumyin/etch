@@ -76,7 +76,7 @@ func BenchmarkReactiveSpring100Nodes120Hz(b *testing.B) {
 		builds++
 		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
 			for i := range 100 {
-				tw := ui.Tween(c, i, 0, 80, loopSpec)
+				tw := ui.Tween(c.KeyInt(i), 0, 80, loopSpec)
 				ui.Box(c.KeyInt(i)).Size(ui.Fixed(20), ui.Fixed(12)).
 					Pos(float32(i%10)*24, float32(i/10)*16).
 					Translate(tw, ui.Const(0)).
@@ -145,7 +145,7 @@ func BenchmarkSingleScopeRebuild1000Nodes(b *testing.B) {
 			for i := range 998 {
 				ui.Box(c.KeyInt(i)).Size(ui.Fixed(10), ui.Fixed(1)).Bg(ui.Hex(0x223344))
 			}
-			ui.Scope(c, "hot", func(c *ui.Ctx) {
+			ui.Scope(c, func(c *ui.Ctx) {
 				on := toggle.Get(c)
 				col := ui.Hex(0x4488cc)
 				if on {

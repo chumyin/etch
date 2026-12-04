@@ -198,10 +198,10 @@ func (v *View) lookupPresenceSlotLive(scID ScopeID, nk NodeKey) *presenceSlot {
 	return nil
 }
 
-func acquirePresenceSlot(c *Ctx, key any) (ScopeID, NodeKey, *presenceSlot) {
+func acquirePresenceSlot(c *Ctx) (ScopeID, NodeKey, *presenceSlot) {
 	parentScope := c.curScope
-	nk := c.KeyID(key)
 	ss := &c.v.scopes[parentScope]
+	nk := c.consumeSlotKey(&ss.presencePosOrd, 3)
 	if idx := findPresenceSlot(ss, nk); idx >= 0 {
 		ps := &ss.presences[idx]
 		ps.used = true
@@ -332,11 +332,14 @@ func makePresenceScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*Ctx) {
 // (with hit-testing and focus suppressed automatically) until spec finishes,
 // then deterministically unmounts and frees GPU/layer/anchor/binding resources.
 // Flipping shown back to true mid-exit reverses smoothly in place without flicker.
-func Presence(c *Ctx, key any, shown bool, spec motion.TransitionSpec, body func(c *Ctx, st PresenceState)) {
+func Presence(c *Ctx, shown bool, spec motion.TransitionSpec, body func(c *Ctx, st PresenceState)) {
 	if body == nil {
 		return
 	}
 	if c == nil || c.v == nil || c.v.surf == nil || c.curScope == 0 {
+		if c != nil {
+			c.hasNextKey = false
+		}
 		if shown {
 			body(c, PresenceState{
 				Phase:    PresencePresent,
@@ -350,7 +353,7 @@ func Presence(c *Ctx, key any, shown bool, spec motion.TransitionSpec, body func
 	}
 	v := c.v
 	mot := v.surf.Motion()
-	parentScope, nk, ps := acquirePresenceSlot(c, key)
+	parentScope, nk, ps := acquirePresenceSlot(c)
 
 	if !shown && ps.status == presenceUnmounted {
 		ps.childScope = 0
@@ -540,11 +543,14 @@ func makePresenceCustomScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*C
 // When shown flips to false, the subtree stays mounted in PresenceExiting
 // (hit-testing and focus suppressed) until all tracks registered with WaitFor
 // during the exit build settle, or Done() is invoked.
-func PresenceCustom(c *Ctx, key any, shown bool, body func(c *Ctx, st PresenceState)) {
+func PresenceCustom(c *Ctx, shown bool, body func(c *Ctx, st PresenceState)) {
 	if body == nil {
 		return
 	}
 	if c == nil || c.v == nil || c.v.surf == nil || c.curScope == 0 {
+		if c != nil {
+			c.hasNextKey = false
+		}
 		if shown {
 			body(c, PresenceState{
 				Phase:    PresencePresent,
@@ -557,7 +563,7 @@ func PresenceCustom(c *Ctx, key any, shown bool, body func(c *Ctx, st PresenceSt
 		return
 	}
 	v := c.v
-	parentScope, nk, ps := acquirePresenceSlot(c, key)
+	parentScope, nk, ps := acquirePresenceSlot(c)
 
 	if !shown && ps.status == presenceUnmounted {
 		ps.childScope = 0

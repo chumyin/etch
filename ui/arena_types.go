@@ -507,12 +507,15 @@ type scopeSlot struct {
 	uses            []useSlot
 	useIndex        map[NodeKey]int
 	useCursor       int
+	usePosOrd       uint32
 	motions         []motionSlot
 	motionIndex     map[NodeKey]int
 	motionCursor    int
+	motionPosOrd    uint32
 	presences       []presenceSlot
 	presenceIndex   map[NodeKey]int
 	presenceCursor  int
+	presencePosOrd  uint32
 }
 
 type useSlot struct {

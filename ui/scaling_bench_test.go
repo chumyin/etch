@@ -131,7 +131,7 @@ func BenchmarkHitMount1ModalIn10kNodes(b *testing.B) {
 					}
 				}
 			})
-			ui.Scope(c, "modalSlot", func(c *ui.Ctx) {
+			ui.Scope(c, func(c *ui.Ctx) {
 				if showModal.Get(c) {
 					ui.Box(c.KeyStr("modalBtn")).
 						Size(ui.Px(200), ui.Px(120)).
