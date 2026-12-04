@@ -1,0 +1,141 @@
+package focus
+
+import (
+	"time"
+
+	"github.com/ekesti/etch/ui"
+)
+
+// DismissReason identifies why an overlay or transient surface was closed.
+type DismissReason uint8
+
+const (
+	DismissProgrammatic DismissReason = iota
+	DismissEscape
+	DismissOutside
+	DismissSelection
+	DismissBlur
+)
+
+// HoverDelayOpts configures shared warmup/cooldown hover delays (e.g. TooltipGroup).
+type HoverDelayOpts struct {
+	OpenDelay  time.Duration // Default 400ms before first tooltip opens.
+	CloseDelay time.Duration // Default 0ms on pointer leave.
+	SkipDelay  time.Duration // Default 300ms cooldown window for instant handoff.
+}
+
+// HoverDelayGroup coordinates hover warmup/cooldown across related triggers
+// using virtual-clock timestamps (zero goroutines or wall-clock timers).
+type HoverDelayGroup struct {
+	opts       HoverDelayOpts
+	activeID   *ui.State[uint64]
+	lastClose  time.Duration
+	hasClosed  bool
+	warmUntil  time.Duration
+	hasOpenNow bool
+	nextID     uint64
+}
+
+// NewHoverDelayGroup returns a HoverDelayGroup ready to coordinate tooltip triggers.
+func NewHoverDelayGroup(opts ...HoverDelayOpts) *HoverDelayGroup {
+	var o HoverDelayOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	if o.OpenDelay == 0 {
+		o.OpenDelay = 400 * time.Millisecond
+	}
+	if o.SkipDelay == 0 {
+		o.SkipDelay = 300 * time.Millisecond
+	}
+	return &HoverDelayGroup{
+		opts:     o,
+		activeID: ui.NewState(uint64(0)),
+	}
+}
+
+// AllocID allocates a unique non-zero member ID within this group.
+func (g *HoverDelayGroup) AllocID() uint64 {
+	if g == nil {
+		return 1
+	}
+	g.nextID++
+	return g.nextID
+}
+
+// OpenDelay returns the configured initial open delay.
+func (g *HoverDelayGroup) OpenDelay() time.Duration {
+	if g == nil {
+		return 400 * time.Millisecond
+	}
+	return g.opts.OpenDelay
+}
+
+// CloseDelay returns the configured close delay.
+func (g *HoverDelayGroup) CloseDelay() time.Duration {
+	if g == nil {
+		return 0
+	}
+	return g.opts.CloseDelay
+}
+
+// EffectiveOpenDelay returns 0 when another group member was recently open within
+// SkipDelay, or OpenDelay otherwise.
+func (g *HoverDelayGroup) EffectiveOpenDelay(now time.Duration) time.Duration {
+	if g == nil {
+		return 400 * time.Millisecond
+	}
+	if g.IsWarm(now) {
+		return 0
+	}
+	return g.opts.OpenDelay
+}
+
+// IsWarm reports whether another tooltip in the group is open or closed within SkipDelay.
+func (g *HoverDelayGroup) IsWarm(now time.Duration) bool {
+	if g == nil {
+		return false
+	}
+	if g.hasOpenNow && g.activeID.Peek() != 0 {
+		return true
+	}
+	return g.hasClosed && (now == 0 || (now >= g.lastClose && now <= g.warmUntil))
+}
+
+// ActiveID subscribes the caller's scope (when c != nil) to the currently open
+// group member ID, returning 0 when none is active.
+func (g *HoverDelayGroup) ActiveID(c *ui.Ctx) uint64 {
+	if g == nil {
+		return 0
+	}
+	if c == nil {
+		return g.activeID.Peek()
+	}
+	return g.activeID.Get(c)
+}
+
+// Activate marks id as the sole active open member in the group.
+func (g *HoverDelayGroup) Activate(id uint64) {
+	if g == nil || id == 0 {
+		return
+	}
+	g.hasOpenNow = true
+	if g.activeID.Peek() != id {
+		g.activeID.Set(id)
+	}
+}
+
+// Deactivate clears active state if id is currently active and starts the
+// SkipDelay warmup window.
+func (g *HoverDelayGroup) Deactivate(id uint64, now time.Duration) {
+	if g == nil {
+		return
+	}
+	if g.activeID.Peek() == id {
+		g.activeID.Set(0)
+	}
+	g.hasOpenNow = g.activeID.Peek() != 0
+	g.hasClosed = true
+	g.lastClose = now
+	g.warmUntil = now + g.opts.SkipDelay
+}
