@@ -1,0 +1,156 @@
+package edit_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/kit/edit"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
+)
+
+func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
+	val := ui.NewState("alpha beta\nhi\nalpha gamma")
+	var submitted string
+	var editorKey, expectedKey ui.NodeKey
+	var lastRender edit.TextAreaRenderState
+	builds := 0
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		builds++
+		expectedKey = c.KeyStrID("editor")
+		h := edit.TextArea(c.KeyStr("editor"), val, edit.TextAreaOpts{
+			Style:     text.Style{Size: 14},
+			AcceptTab: true,
+			Label:     "Notes",
+			OnSubmit:  func(s string) { submitted = s },
+			Render: func(c *ui.Ctx, st edit.TextAreaRenderState) {
+				lastRender = st
+				ui.Text(c, st.DisplayText, text.Style{Size: 14})
+			},
+		}).Size(ui.Px(260), ui.Px(140)).PadAll(8)
+		editorKey = h.Key()
+	}, uitest.TestViewOptions{Width: 300, Height: 180, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	if editorKey == 0 || editorKey != expectedKey {
+		t.Fatalf("returned Handle key = %d, want KeyStrID(\"editor\") = %d", editorKey, expectedKey)
+	}
+
+	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+		found := false
+		for _, n := range tree.Nodes {
+			if n.Role == input.RoleTextField && n.Label == "Notes" && n.States&input.AccessMultiline != 0 {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected RoleTextField with AccessMultiline, got %+v", tree.Nodes)
+		}
+	}
+	if len(lastRender.LineBoxes) != 3 {
+		t.Fatalf("LineBoxes count = %d, want 3", len(lastRender.LineBoxes))
+	}
+
+	tv.View.Focus(editorKey)
+	st := tv.Harness.TextInputState()
+	if !st.Active {
+		t.Fatal("expected TextArea TextInput active on Focus")
+	}
+
+	// Caret starts at end (line 2, col 11). Up -> end of "hi" (offset 13). Up -> col ~10 on line 0.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyUp})
+	if c := st.Client.Selection().Caret(); c != 13 {
+		t.Fatalf("after Up to short line, caret = %d, want 13", c)
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyUp})
+	if c := st.Client.Selection().Caret(); c < 8 || c > 10 {
+		t.Fatalf("after Up to line 0, caret = %d, expected column preserved near 10", c)
+	}
+
+	// Home / End move within current line, not whole document.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
+	if c := st.Client.Selection().Caret(); c != 0 {
+		t.Fatalf("Home on line 0 caret = %d, want 0", c)
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd})
+	if c := st.Client.Selection().Caret(); c != 10 {
+		t.Fatalf("End on line 0 caret = %d, want 10", c)
+	}
+
+	// Enter inserts newline; Tab inserts '\t'; Cmd+Enter calls OnSubmit.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyTab})
+	buildsBeforeSteady := builds
+	tv.SendEvent(input.SurfaceEvent{Kind: input.TextInput, Text: "mid"})
+	tv.StepFrame(16 * time.Millisecond)
+	if builds != buildsBeforeSteady {
+		t.Fatalf("steady TextArea typing rebuilt parent scope (%d -> %d)", buildsBeforeSteady, builds)
+	}
+	want := "alpha beta\n\tmid\nhi\nalpha gamma"
+	if val.Peek() != want {
+		t.Fatalf("after Enter+Tab+text, val = %q, want %q", val.Peek(), want)
+	}
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter, Mods: input.ModSuper})
+	if submitted != want {
+		t.Fatalf("Cmd+Enter OnSubmit = %q, want %q", submitted, want)
+	}
+}
+
+func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
+	val := ui.NewState("line zero\nline one\nline two\nline three\nline four\nline five\nline six")
+	sc := ui.NewScrollState()
+	var editorKey ui.NodeKey
+	var lastRender edit.TextAreaRenderState
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		editorKey = edit.TextArea(c.KeyStr("editor"), val, edit.TextAreaOpts{
+			Style:  text.Style{Size: 14},
+			Scroll: sc,
+			Render: func(c *ui.Ctx, st edit.TextAreaRenderState) {
+				lastRender = st
+				ui.Text(c, st.DisplayText, text.Style{Size: 14})
+			},
+		}).Size(ui.Px(220), ui.Px(60)).PadAll(4).Key()
+	}, uitest.TestViewOptions{Width: 260, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.View.Focus(editorKey)
+	st := tv.Harness.TextInputState()
+
+	// Triple-click on line 1 ("line one", starting at rune/UTF-16 offset 10) selects only line 1.
+	r, _, ok := st.Client.BoundsForRange(input.TextRange{Start: 12, End: 12})
+	if !ok {
+		t.Fatal("BoundsForRange failed")
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: r.X, Y: r.Y + r.H*0.5})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: r.X, Y: r.Y + r.H*0.5, Button: 0, Clicks: 3})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: r.X, Y: r.Y + r.H*0.5, Button: 0})
+	if got := lastRender.Buffer.SelectedText(); got != "line one" {
+		t.Fatalf("triple-click SelectedText = %q, want %q", got, "line one")
+	}
+
+	// PageDown from start scrolls viewport to keep bottom lines visible.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome, Mods: input.ModSuper})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyPageDown})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyPageDown})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnd, Mods: input.ModSuper})
+	tv.StepFrame(16 * time.Millisecond)
+	_, sy := sc.Offset()
+	if sy <= 0 {
+		t.Fatalf("expected vertical scroll offset > 0 after moving to bottom, got %.2f", sy)
+	}
+}
