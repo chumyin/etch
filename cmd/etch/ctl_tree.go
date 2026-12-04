@@ -237,7 +237,11 @@ func formatTreeNodeLine(n ctlTreeNode, st styler, matched bool, width int) strin
 		kind = "node"
 	}
 	if matched {
-		kind = st.badgeYellow(kind)
+		if st.enabled {
+			kind = st.badgeYellow(kind)
+		} else {
+			kind = "*" + kind
+		}
 	} else if !n.Visible {
 		kind = st.dim(kind)
 	} else {
