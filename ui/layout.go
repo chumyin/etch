@@ -204,7 +204,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		}
 		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 &&
 			cl.memoFlags&memoValid != 0 &&
-			cl.memoX == x && cl.memoY == y &&
 			cl.memoAvailW == availW && cl.memoAvailH == availH &&
 			(cl.memoFlags&memoForceW != 0) == forceW &&
 			(cl.memoFlags&memoForceH != 0) == forceH &&
@@ -491,8 +490,6 @@ func (v *View) layoutNodeAt(id NodeID, x, y, availW, availH float32, forceW, for
 		if rtl {
 			mf |= memoRTL
 		}
-		cl.memoX = x
-		cl.memoY = y
 		cl.memoAvailW = availW
 		cl.memoAvailH = availH
 		cl.memoFlags = mf

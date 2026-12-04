@@ -192,10 +192,13 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.ensureLayerScratch(nLayers)
 		layersDirty = len(s.prevLayers) != nLayers || structDirty
 		clipTiersChanged, promotedDirty, passGraphDirty, s.clipTiers = s.resolveLayers(scale, dirtyParamMask, &layersDirty)
-	} else if s.layers.HasPromoted() {
-		s.prevLayerChunks = growClearSlice(s.prevLayerChunks, nLayers)
-		copy(s.prevLayerChunks, s.layerChunks)
-		s.layerChunks = growClearSlice(s.layerChunks, nLayers)
+	} else {
+		clear(s.layerDirty)
+		if s.layers.HasPromoted() {
+			s.prevLayerChunks = growClearSlice(s.prevLayerChunks, nLayers)
+			copy(s.prevLayerChunks, s.layerChunks)
+			s.layerChunks = growClearSlice(s.layerChunks, nLayers)
+		}
 	}
 
 	// Drain chunk removals before scanning live chunks and blur expansion.
@@ -212,8 +215,9 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 		s.clearTileCache(nLayers)
 	}
 
-	needRebuildOrder := !s.hasCompiled || structDirty || s.slab.orderDirty
-	visibilityChanged := s.gatherChunkDamageAndOrder(scale, dirtyParamMask, needRebuildOrder, needResolveLayers)
+	fullVisRebuild := !s.hasCompiled || structDirty
+	orderDirty := s.slab.orderDirty
+	visibilityChanged := s.gatherChunkDamageAndOrder(scale, dirtyParamMask, fullVisRebuild, orderDirty, needResolveLayers)
 	if !promotedDirty && s.layers.HasPromoted() {
 		for _, id := range s.layerOrder {
 			if s.layers.slots[id].desc.Flags&LayerPromoted != 0 && s.layerChunks[id] != s.prevLayerChunks[id] {
@@ -222,7 +226,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 			}
 		}
 	}
-	needSort := needRebuildOrder || visibilityChanged
+	needSort := fullVisRebuild || orderDirty || visibilityChanged
 	if needSort {
 		s.sortChunkOrder()
 	}

@@ -409,6 +409,7 @@ func (s *Slab) FreeChunk(id ChunkID) (prevWorldBounds geom.RectF, hadPrev bool, 
 		}
 	}
 	prevWorldBounds, hadPrev = sl.prevWorldBounds, sl.hasPrevBounds()
+	wasDirty := sl.isDirty()
 	s.clearChunkTracking(sl)
 	s.freeRange(sl.start, sl.cap)
 	s.livePrims -= int(sl.count)
@@ -418,6 +419,11 @@ func (s *Slab) FreeChunk(id ChunkID) (prevWorldBounds geom.RectF, hadPrev bool, 
 		nextGen = 1
 	}
 	*sl = chunkSlot{gen: nextGen}
+	if wasDirty {
+		sl.flags |= chunkFlagDirty
+	} else {
+		s.markSlotDirty(slotIdx, sl)
+	}
 	s.freeSlots = append(s.freeSlots, slotIdx)
 	s.version++
 	s.orderDirty = true

@@ -76,10 +76,37 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 		return
 	}
 	if !v.fullLayoutNeeded && v.scopeLocalDirty && len(v.rebuiltScopes) > 0 &&
-		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 {
+		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 &&
+		!v.dirtyCommitOverflow && len(v.dirtyCommitNodes) == 0 {
 		if v.tryScopeLocalCommit() {
 			v.rebuiltScopes = v.rebuiltScopes[:0]
 			v.scopeLocalDirty = false
+			v.fullLayoutNeeded = false
+			v.dirtyCommitNodes = v.dirtyCommitNodes[:0]
+			v.dirtyCommitOverflow = false
+			if v.hitOrderDirty {
+				v.syncHitRegionOrders()
+			}
+			v.syncWindowedTexts(true)
+			if v.liveRtAnchors > 0 && dirty&input.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch {
+				v.refreshAnchorsOnMotion()
+			}
+			if v.layoutHoverCount > 0 && v.hasPointerPos {
+				v.refreshLayoutHover(v.lastPointerX, v.lastPointerY)
+			}
+			v.reconcileFocusState()
+			v.syncTextInput()
+			v.syncPortalModals()
+			v.syncDropFormats()
+			return
+		}
+	}
+	if !v.fullLayoutNeeded && len(v.rebuiltScopes) == 0 &&
+		!v.dirtyCommitOverflow && len(v.dirtyCommitNodes) > 0 &&
+		v.nodes[v.rootNode].dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 {
+		if v.tryLocalNodeCommit() {
+			v.dirtyCommitNodes = v.dirtyCommitNodes[:0]
+			v.dirtyCommitOverflow = false
 			v.fullLayoutNeeded = false
 			if v.hitOrderDirty {
 				v.syncHitRegionOrders()
@@ -101,6 +128,8 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 	v.rebuiltScopes = v.rebuiltScopes[:0]
 	v.scopeLocalDirty = false
 	v.fullLayoutNeeded = false
+	v.dirtyCommitNodes = v.dirtyCommitNodes[:0]
+	v.dirtyCommitOverflow = false
 	if v.surf != nil {
 		if idx := v.surf.Hit(); idx != nil && idx.Len() == 0 {
 			v.hitRegionOrder = 0
@@ -154,6 +183,81 @@ func (v *View) tryScopeLocalCommit() bool {
 		v.commitChildList(node, memo.layer, memo.ox+cn.rect[0], memo.oy+cn.rect[1], sctx)
 		v.nodes[node].dirty = 0
 		for p := v.nodes[node].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
+			v.nodes[p].dirty &^= nodeDirtySubtreeCommit
+		}
+	}
+	return true
+}
+
+func (v *View) tryLocalNodeCommit() bool {
+	if len(v.dirtyCommitNodes) == 0 || v.dirtyCommitOverflow {
+		return false
+	}
+	var targets [16]NodeID
+	nTargets := 0
+	for _, nid := range v.dirtyCommitNodes {
+		if nid == 0 || int(nid) >= len(v.nodes) || !v.nodes[nid].isAlive() || nid == v.rootNode {
+			return false
+		}
+		cn := &v.nodes[nid]
+		if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
+			continue
+		}
+		if !cn.isVisible() || v.isPortalNode(nid) {
+			return false
+		}
+		memo, hasMemo := v.chunkMemos[nid]
+		if !hasMemo || memo.count != 0 || memo.zOrder == hiddenMemoZ {
+			return false
+		}
+		ancestorDirty := false
+		for p := cn.parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
+			pn := &v.nodes[p]
+			if !pn.isAlive() || !pn.isVisible() {
+				return false
+			}
+			if pn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 {
+				inList := false
+				for _, other := range v.dirtyCommitNodes {
+					if other == p {
+						inList = true
+						break
+					}
+				}
+				if !inList {
+					return false
+				}
+				ancestorDirty = true
+				break
+			}
+			pm, pok := v.chunkMemos[p]
+			if !pok || pm.zOrder == hiddenMemoZ || pm.count != 0 {
+				return false
+			}
+		}
+		if ancestorDirty {
+			continue
+		}
+		targets[nTargets] = nid
+		nTargets++
+	}
+	if nTargets == 0 {
+		return false
+	}
+	for i := range nTargets {
+		nid := targets[i]
+		cn := &v.nodes[nid]
+		if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
+			continue
+		}
+		memo := v.chunkMemos[nid]
+		sctx := v.resolveScrollCtxForContainer(cn.parent)
+		if !v.nodeNeedsLayer(cn) && cn.kind != nodeText && !v.nodeHasDraw(cn) && cn.firstChild != 0 {
+			v.commitUnlayeredContainer(nid, memo.layer, memo.ox, memo.oy, sctx)
+		} else {
+			v.commitSubtree(nid, memo.layer, memo.ox, memo.oy, sctx)
+		}
+		for p := v.nodes[nid].parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
 			v.nodes[p].dirty &^= nodeDirtySubtreeCommit
 		}
 	}
@@ -624,46 +728,7 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 		} else {
 			flushRun()
 			if !chNeedsLayer && cn.kind != nodeText && !chHasDraw && cn.firstChild != 0 {
-				prevMemo, hasMemo := v.chunkMemos[ch]
-				if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
-					if hasMemo && prevMemo.count == 0 && prevMemo.zOrder != hiddenMemoZ && prevMemo.layer == effLayer && prevMemo.ox == ox && prevMemo.oy == oy {
-						ch = cn.nextSibling
-						continue
-					}
-				}
-				if hasMemo && prevMemo.zOrder == hiddenMemoZ {
-					v.restoreUnhiddenResources(ch)
-				}
-				v.cleanupUnlayered(ch)
-				if cn.hasVisualPaint() {
-					memo, ok := v.chunkMemos[ch]
-					if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
-						memo.layer != effLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != cn.zOrder {
-						v.primBuf = v.primBuf[:0]
-						v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false)
-						v.syncSingleChunk(ch, effLayer, cn.zOrder)
-					}
-				} else if cn.chunk != 0 {
-					sc.FreeChunk(cn.chunk)
-					cn.chunk = 0
-				}
-				if clIdx := v.nodes[ch].coldLayout; clIdx != 0 {
-					cl := &v.coldLayouts[clIdx]
-					if cl.hookIdx != 0 || cl.scrollIdx != 0 {
-						v.syncNodeHitRegion(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], v.nodes[ch].rect[2], v.nodes[ch].rect[3], cn.zOrder)
-					}
-				}
-				childSctx := sctx
-				if childSctx.scrollNode != 0 && !childSctx.invalid {
-					if v.nodeInvalidatesScrollWindow(&v.nodes[ch]) {
-						childSctx.invalid = true
-					} else {
-						childSctx.relY += v.nodes[ch].rect[1]
-					}
-				}
-				v.commitChildList(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], childSctx)
-				v.nodes[ch].dirty = 0
-				v.chunkMemos[ch] = chunkCommitMemo{layer: effLayer, zOrder: cn.zOrder, ox: ox, oy: oy}
+				v.commitUnlayeredContainer(ch, effLayer, ox, oy, sctx)
 			} else {
 				v.commitSubtree(ch, effLayer, ox, oy, sctx)
 			}
@@ -671,6 +736,49 @@ func (v *View) commitChildList(parent NodeID, effLayer scene.LayerID, ox, oy flo
 		}
 	}
 	flushRun()
+}
+
+func (v *View) commitUnlayeredContainer(ch NodeID, effLayer scene.LayerID, ox, oy float32, sctx commitScrollCtx) {
+	cn := &v.nodes[ch]
+	prevMemo, hasMemo := v.chunkMemos[ch]
+	if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit|nodeDirtySubtreeCommit) == 0 {
+		if hasMemo && prevMemo.count == 0 && prevMemo.zOrder != hiddenMemoZ && prevMemo.layer == effLayer && prevMemo.ox == ox && prevMemo.oy == oy {
+			return
+		}
+	}
+	if hasMemo && prevMemo.zOrder == hiddenMemoZ {
+		v.restoreUnhiddenResources(ch)
+	}
+	v.cleanupUnlayered(ch)
+	if cn.hasVisualPaint() {
+		memo, ok := v.chunkMemos[ch]
+		if cn.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
+			memo.layer != effLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != cn.zOrder {
+			v.primBuf = v.primBuf[:0]
+			v.appendNodePrimitives(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], false)
+			v.syncSingleChunk(ch, effLayer, cn.zOrder)
+		}
+	} else if cn.chunk != 0 {
+		v.surf.Scene().FreeChunk(cn.chunk)
+		cn.chunk = 0
+	}
+	if clIdx := v.nodes[ch].coldLayout; clIdx != 0 {
+		cl := &v.coldLayouts[clIdx]
+		if cl.hookIdx != 0 || cl.scrollIdx != 0 {
+			v.syncNodeHitRegion(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], v.nodes[ch].rect[2], v.nodes[ch].rect[3], cn.zOrder)
+		}
+	}
+	childSctx := sctx
+	if childSctx.scrollNode != 0 && !childSctx.invalid {
+		if v.nodeInvalidatesScrollWindow(&v.nodes[ch]) {
+			childSctx.invalid = true
+		} else {
+			childSctx.relY += v.nodes[ch].rect[1]
+		}
+	}
+	v.commitChildList(ch, effLayer, ox+cn.rect[0], oy+cn.rect[1], childSctx)
+	v.nodes[ch].dirty = 0
+	v.chunkMemos[ch] = chunkCommitMemo{layer: effLayer, zOrder: cn.zOrder, ox: ox, oy: oy}
 }
 
 func (v *View) syncSingleChunk(owner NodeID, layer scene.LayerID, zOrder int32) {

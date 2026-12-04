@@ -117,7 +117,7 @@ func (v *View) tryScopeLocalRelayout() bool {
 		}
 		cl := v.coldLayouts[n.coldLayout]
 		oldRect := n.rect
-		v.layoutNodeAt(node, cl.memoX, cl.memoY, cl.memoAvailW, cl.memoAvailH, cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false, v.parentRTL(node))
+		v.layoutNodeAt(node, oldRect[0], oldRect[1], cl.memoAvailW, cl.memoAvailH, cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false, v.parentRTL(node))
 		n = &v.nodes[node]
 		newRect := n.rect
 		n.rect[0] = oldRect[0]
@@ -178,7 +178,7 @@ func (v *View) tryDirtyBoundariesRelayout() bool {
 				v.clearDirtyBoundaries()
 				return false
 			}
-			v.layoutNodeAt(bid, cl.memoX, cl.memoY, cl.memoAvailW, cl.memoAvailH, cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false, v.parentRTL(bid))
+			v.layoutNodeAt(bid, oldRect[0], oldRect[1], cl.memoAvailW, cl.memoAvailH, cl.memoFlags&memoForceW != 0, cl.memoFlags&memoForceH != 0, false, v.parentRTL(bid))
 		}
 		b = &v.nodes[bid]
 		newRect := b.rect
@@ -253,6 +253,7 @@ func (v *View) setNodeRect(id NodeID, x, y, w, h float32) {
 func (v *View) markLayoutCommitDirty(id NodeID) {
 	n := &v.nodes[id]
 	n.dirty |= nodeDirtyCommit
+	v.noteCommitDirty(id)
 	for p := n.parent; p != 0 && int(p) < len(v.nodes); p = v.nodes[p].parent {
 		pn := &v.nodes[p]
 		if !pn.isAlive() || pn.dirty&nodeDirtySubtreeCommit != 0 {

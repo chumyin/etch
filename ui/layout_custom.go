@@ -294,7 +294,7 @@ func (v *View) rebuildDirtyScopesInPlace() bool {
 	for _, rawID := range v.scopeDrainBuf {
 		scID := ScopeID(rawID)
 		if int(scID) < len(v.scopes) && v.scopes[scID].alive {
-			v.scopes[scID].dirty = true
+			v.markScopeDirtyFlag(scID)
 			anyMarked = true
 		}
 	}
@@ -306,33 +306,42 @@ func (v *View) rebuildDirtyScopesInPlace() bool {
 	if v.scopes[1].dirty {
 		v.runScopeBuild(&v.ctx, 1, false)
 	}
-	v.scopeRunBuf = v.scopeRunBuf[:0]
-	for scID := ScopeID(2); int(scID) < len(v.scopes); scID++ {
-		ss := &v.scopes[scID]
-		if ss.alive && ss.dirty && ss.fn != nil && ss.node != 0 {
-			v.scopeRunBuf = append(v.scopeRunBuf, scID)
+	for len(v.dirtyScopes) > 0 {
+		v.scopeRunBuf = v.scopeRunBuf[:0]
+		for _, scID := range v.dirtyScopes {
+			if scID < 2 || int(scID) >= len(v.scopes) {
+				continue
+			}
+			ss := &v.scopes[scID]
+			if ss.alive && ss.dirty && ss.fn != nil && ss.node != 0 {
+				v.scopeRunBuf = append(v.scopeRunBuf, scID)
+			}
 		}
-	}
-	for i := 1; i < len(v.scopeRunBuf); i++ {
-		cur := v.scopeRunBuf[i]
-		curD := v.scopes[cur].depth
-		j := i - 1
-		for j >= 0 && v.scopes[v.scopeRunBuf[j]].depth > curD {
-			v.scopeRunBuf[j+1] = v.scopeRunBuf[j]
-			j--
+		v.dirtyScopes = v.dirtyScopes[:0]
+		if len(v.scopeRunBuf) == 0 {
+			break
 		}
-		v.scopeRunBuf[j+1] = cur
-	}
-	for _, scID := range v.scopeRunBuf {
-		ss := &v.scopes[scID]
-		if !ss.alive || !ss.dirty || ss.fn == nil || ss.node == 0 {
-			continue
+		for i := 1; i < len(v.scopeRunBuf); i++ {
+			cur := v.scopeRunBuf[i]
+			curD := v.scopes[cur].depth
+			j := i - 1
+			for j >= 0 && v.scopes[v.scopeRunBuf[j]].depth > curD {
+				v.scopeRunBuf[j+1] = v.scopeRunBuf[j]
+				j--
+			}
+			v.scopeRunBuf[j+1] = cur
 		}
-		baseDepth := len(v.ctx.ctxStack)
-		v.ctx.ctxStack = append(v.ctx.ctxStack, ss.inheritedCtx...)
-		v.runScopeBuild(&v.ctx, scID, false)
-		clear(v.ctx.ctxStack[baseDepth:])
-		v.ctx.ctxStack = v.ctx.ctxStack[:baseDepth]
+		for _, scID := range v.scopeRunBuf {
+			ss := &v.scopes[scID]
+			if !ss.alive || !ss.dirty || ss.fn == nil || ss.node == 0 {
+				continue
+			}
+			baseDepth := len(v.ctx.ctxStack)
+			v.ctx.ctxStack = append(v.ctx.ctxStack, ss.inheritedCtx...)
+			v.runScopeBuild(&v.ctx, scID, false)
+			clear(v.ctx.ctxStack[baseDepth:])
+			v.ctx.ctxStack = v.ctx.ctxStack[:baseDepth]
+		}
 	}
 	v.fullLayoutNeeded = v.fullLayoutNeeded || prevFull
 	return true

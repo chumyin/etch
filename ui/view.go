@@ -172,24 +172,27 @@ type View struct {
 
 	primBuf []scene.Primitive
 
-	scopeDrainBuf      []uint32
-	scopeRunBuf        []ScopeID
-	rebuiltScopes      []ScopeID
-	dirtyBoundaries    []NodeID
-	layoutChildScratch []layoutChildItem
-	layoutScratchHint  int
-	layoutLineScratch  []wrapLineItem
-	gridTrackScratch   []gridTrackState
-	gridItemScratch    []gridItemState
-	gridOccScratch     []uint64
-	customChildScratch []NodeID
-	onLayoutScratch    []NodeID
-	layoutGen          uint32
-	lastLayoutW        float32
-	lastLayoutH        float32
-	lastCommitScale    float32
-	scopeLocalDirty    bool
-	fullLayoutNeeded   bool
+	scopeDrainBuf       []uint32
+	scopeRunBuf         []ScopeID
+	dirtyScopes         []ScopeID
+	rebuiltScopes       []ScopeID
+	dirtyBoundaries     []NodeID
+	dirtyCommitNodes    []NodeID
+	layoutChildScratch  []layoutChildItem
+	layoutScratchHint   int
+	layoutLineScratch   []wrapLineItem
+	gridTrackScratch    []gridTrackState
+	gridItemScratch     []gridItemState
+	gridOccScratch      []uint64
+	customChildScratch  []NodeID
+	onLayoutScratch     []NodeID
+	layoutGen           uint32
+	lastLayoutW         float32
+	lastLayoutH         float32
+	lastCommitScale     float32
+	scopeLocalDirty     bool
+	fullLayoutNeeded    bool
+	dirtyCommitOverflow bool
 
 	// Goroutine-safe coalesced leaf queues drained on the main thread in OnLayout / OnCommit.
 	pendingMu        sync.Mutex
@@ -247,6 +250,7 @@ type Ctx struct {
 	forceRebuild  bool
 	buildFrames   []buildFrame
 	oldSibScratch []NodeID
+	keyCachePool  []map[NodeKey]int
 	ctxStack      []contextEntry
 	colorScratch  []colorExpr
 	floatScratch  []floatExpr

@@ -425,7 +425,7 @@ func Presence(c *Ctx, key any, shown bool, spec motion.TransitionSpec, body func
 		ps.scopeFn = makePresenceScopeFn(v, parentScope, nk)
 	}
 	if needChildRebuild && ps.childScope != 0 && int(ps.childScope) < len(v.scopes) && v.scopes[ps.childScope].alive {
-		v.scopes[ps.childScope].dirty = true
+		v.markScopeDirtyFlag(ps.childScope)
 	}
 
 	scopeWithNodeKey(c, ps.childKey, ps.scopeFn)
@@ -597,7 +597,7 @@ func PresenceCustom(c *Ctx, key any, shown bool, body func(c *Ctx, st PresenceSt
 		ps.scopeFn = makePresenceCustomScopeFn(v, parentScope, nk)
 	}
 	if needChildRebuild && ps.childScope != 0 && int(ps.childScope) < len(v.scopes) && v.scopes[ps.childScope].alive {
-		v.scopes[ps.childScope].dirty = true
+		v.markScopeDirtyFlag(ps.childScope)
 	}
 
 	scopeWithNodeKey(c, ps.childKey, ps.scopeFn)

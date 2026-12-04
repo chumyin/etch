@@ -5,11 +5,42 @@ import (
 	"unsafe"
 )
 
+func (v *View) markScopeDirtyFlag(scID ScopeID) {
+	if int(scID) >= len(v.scopes) || !v.scopes[scID].alive {
+		return
+	}
+	ss := &v.scopes[scID]
+	if !ss.dirty {
+		ss.dirty = true
+		v.dirtyScopes = append(v.dirtyScopes, scID)
+	}
+}
+
+func (v *View) noteCommitDirty(id NodeID) {
+	if v.ctx.curScope != 0 || v.dirtyCommitOverflow {
+		return
+	}
+	for _, existing := range v.dirtyCommitNodes {
+		if existing == id {
+			return
+		}
+	}
+	if len(v.dirtyCommitNodes) >= 16 {
+		v.dirtyCommitOverflow = true
+		v.dirtyCommitNodes = v.dirtyCommitNodes[:0]
+		return
+	}
+	v.dirtyCommitNodes = append(v.dirtyCommitNodes, id)
+}
+
 func (v *View) markNodeDirty(id NodeID, bits uint8) {
 	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
 		return
 	}
 	v.nodes[id].dirty |= bits
+	if bits&nodeDirtyCommit != 0 {
+		v.noteCommitDirty(id)
+	}
 	stopLayout := v.nodes[id].isRelayoutBoundary() && bits&nodeDirtyBuild == 0
 	var prop uint8
 	if bits&nodeDirtyLayout != 0 {

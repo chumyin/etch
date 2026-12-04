@@ -67,7 +67,7 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 		return
 	}
 	n := &v.nodes[id]
-	if n.isCollapsed() {
+	if n.isCollapsed() || n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
 		return
 	}
 	rtl := v.resolveRTL(id, parentRTL)
@@ -89,15 +89,25 @@ func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth
 		if ct.src != nil && ct.src.Source != nil {
 			return
 		}
-		textAvailW := max(availW, 0)
-		if szW.Kind == SizeFixed || szW.Kind == SizePercent {
-			textAvailW = min(max(resolveAxis(szW, availW, false), minW), maxW)
-		} else if maxW < textAvailW {
-			textAvailW = maxW
+		var w float32
+		if !ct.opts.NoWrap {
+			textAvailW := max(availW, 0)
+			if szW.Kind == SizeFixed || szW.Kind == SizePercent {
+				textAvailW = min(max(resolveAxis(szW, availW, false), minW), maxW)
+			} else if maxW < textAvailW {
+				textAvailW = maxW
+			}
+			w = max(textAvailW-insets.Left-insets.Right, 0)
 		}
-		w := max(textAvailW-insets.Left-insets.Right, 0)
-		if ct.block != nil && ct.block.HasContent() && !ct.dirty && ct.lastMaxW == w {
-			return
+		if !ct.dirty && ct.block != nil && ct.block.HasContent() {
+			if ct.opts.NoWrap || ct.lastMaxW == w {
+				return
+			}
+			if ct.lastMaxW > 0 && ct.block.DocLayout() == nil {
+				if l := ct.block.Layout(); l != nil && len(l.Lines) <= 1 && w >= l.Width {
+					return
+				}
+			}
 		}
 		p := v.textParamsForRTL(ct, w, rtl)
 		if p.Text != "" {

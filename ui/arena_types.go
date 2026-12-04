@@ -206,8 +206,6 @@ type coldLayout struct {
 	gap        [2]float32
 	posX       float32
 	posY       float32
-	memoX      float32
-	memoY      float32
 	memoAvailW float32
 	memoAvailH float32
 	baseline   float32
@@ -293,22 +291,22 @@ type coldAnchor struct {
 // coldScroll stores pointer-free (noscan) layout bounds and L1 GPU motion/layer handles
 // for scrollable containers; managed *ScrollState and snap slices live in nodeHook.
 type coldScroll struct {
-	contentW      float32
-	contentH      float32
-	viewportW     float32
-	viewportH     float32
-	snapIntX      float32
-	snapIntY      float32
-	friction      float64
-	bounceStiff   float64
-	bounceDamp    float64
-	trackX        motion.TrackID
-	trackY        motion.TrackID
-	contentLayer  scene.LayerID
-	layerBind     binding.LayerBindingID
-	offsetYExpr      binding.ExprID
-	progressYRawExpr binding.ExprID
-	progressYExpr    binding.ExprID
+	contentW             float32
+	contentH             float32
+	viewportW            float32
+	viewportH            float32
+	snapIntX             float32
+	snapIntY             float32
+	friction             float64
+	bounceStiff          float64
+	bounceDamp           float64
+	trackX               motion.TrackID
+	trackY               motion.TrackID
+	contentLayer         scene.LayerID
+	layerBind            binding.LayerBindingID
+	offsetYExpr          binding.ExprID
+	progressYRawExpr     binding.ExprID
+	progressYExpr        binding.ExprID
 	axes                 ScrollAxes
 	hitSynced            bool
 	deferredSyncPosValid bool

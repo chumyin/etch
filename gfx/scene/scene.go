@@ -50,6 +50,7 @@ type Scene struct {
 	layerGrids           []layerSpatialGrid
 	layerVis             [][]uint32
 	visListIdx           []int32
+	visLayer             []LayerID
 	visitStamp           []uint32
 	visitEpoch           uint32
 	pendingRemovals      []geom.RectF

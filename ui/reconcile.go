@@ -376,6 +376,12 @@ func (v *View) popParent(c *Ctx) {
 	if removed || fr.listChanged {
 		v.markNodeDirty(fr.parent, nodeDirtyLayout|nodeDirtyCommit)
 	}
+	if fr.oldKeyCache != nil {
+		clear(fr.oldKeyCache)
+		if len(c.keyCachePool) < 8 {
+			c.keyCachePool = append(c.keyCachePool, fr.oldKeyCache)
+		}
+	}
 	if fr.oldEnd > fr.oldStart {
 		clear(c.oldSibScratch[fr.oldStart:fr.oldEnd])
 	}
@@ -476,7 +482,14 @@ func (v *View) findAndRemoveOldChild(c *Ctx, fr *buildFrame, key NodeKey, kind n
 		}
 	}
 	if matchIdx < 0 && fr.oldKeyCache == nil && fr.oldEnd-fr.oldCursor > 4 {
-		m := make(map[NodeKey]int, fr.oldEnd-fr.oldCursor)
+		var m map[NodeKey]int
+		if np := len(c.keyCachePool); np > 0 {
+			m = c.keyCachePool[np-1]
+			c.keyCachePool[np-1] = nil
+			c.keyCachePool = c.keyCachePool[:np-1]
+		} else {
+			m = make(map[NodeKey]int, fr.oldEnd-fr.oldCursor)
+		}
 		for i := fr.oldCursor; i < fr.oldEnd; i++ {
 			if id := c.oldSibScratch[i]; id != 0 {
 				if _, exists := m[v.nodes[id].key]; !exists {

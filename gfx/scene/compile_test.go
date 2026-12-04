@@ -1657,3 +1657,217 @@ func TestSceneVisibilityChurnPreservesOrder(t *testing.T) {
 	scRef.Layers().SetBlurRadius(fgRef, 0, 0)
 	compileBoth("free_move_drop_blur")
 }
+
+func TestSceneOrderDirtyIncrementalLayerVisParity(t *testing.T) {
+	type chunkSpec struct {
+		alive  bool
+		layer  LayerID
+		zOrder int32
+		prims  []Primitive
+	}
+	type drawnPrim struct {
+		shader    ShaderClass
+		clip      ClipTier
+		atlasKind AtlasKind
+		atlasPage atlas.PageID
+		flags     uint8
+		prim      Primitive
+	}
+	flattenBatches := func(p *FramePlan) []drawnPrim {
+		var out []drawnPrim
+		for _, b := range p.Batches {
+			for i := b.Range.Start; i < b.Range.Start+b.Range.Count; i++ {
+				out = append(out, drawnPrim{
+					shader:    b.Shader,
+					clip:      b.Clip,
+					atlasKind: b.AtlasKind,
+					atlasPage: b.AtlasPage,
+					flags:     b.Flags,
+					prim:      p.Primitives[i],
+				})
+			}
+		}
+		return out
+	}
+
+	const totalChunks = 3100
+	vp := image.Rect(0, 0, 800, 600)
+
+	build := func() (*Scene, [3]LayerID, []ChunkID, []chunkSpec) {
+		sc := NewScene(nil)
+		var layers [3]LayerID
+		layers[0], _ = sc.Layers().Alloc(LayerDesc{
+			Parent:    0,
+			Flags:     LayerVisible,
+			ZOrder:    1,
+			Opacity:   1,
+			Transform: IdentityTransform(),
+		})
+		layers[1], _ = sc.Layers().Alloc(LayerDesc{
+			Parent:     0,
+			Flags:      LayerVisible | LayerClipRect,
+			ZOrder:     2,
+			Opacity:    1,
+			Transform:  IdentityTransform(),
+			ClipBounds: geom.RectF{X: 0, Y: 0, W: 800, H: 600},
+		})
+		layers[2], _ = sc.Layers().Alloc(LayerDesc{
+			Parent:    0,
+			Flags:     LayerVisible,
+			ZOrder:    3,
+			Opacity:   1,
+			Transform: IdentityTransform(),
+		})
+
+		ids := make([]ChunkID, totalChunks)
+		specs := make([]chunkSpec, totalChunks)
+		for i := range totalChunks {
+			lid := layers[i%3]
+			z := int32((i * 13) % 97)
+			x := float32((i % 20) * 36)
+			y := float32(((i / 20) % 25) * 22)
+			prims := []Primitive{
+				InlineRectPrimitive(lid, x, y, 24, 16, [4]float32{2, 2, 2, 2}, 0, PackRGBA8(uint8(i), uint8(i>>4), 200, 255)),
+			}
+			ids[i] = sc.AllocChunk(lid, z, prims)
+			specs[i] = chunkSpec{
+				alive:  true,
+				layer:  lid,
+				zOrder: z,
+				prims:  prims,
+			}
+		}
+		return sc, layers, ids, specs
+	}
+
+	scFast, layersFast, chunksFast, specs := build()
+	scRef, layersRef, chunksRef, _ := build()
+
+	verifyFresh := func(step string, pFast *FramePlan) {
+		t.Helper()
+		fresh := NewScene(nil)
+		freshLayers := [3]LayerID{}
+		freshLayers[0], _ = fresh.Layers().Alloc(LayerDesc{
+			Parent:    0,
+			Flags:     LayerVisible,
+			ZOrder:    1,
+			Opacity:   1,
+			Transform: IdentityTransform(),
+		})
+		freshLayers[1], _ = fresh.Layers().Alloc(LayerDesc{
+			Parent:     0,
+			Flags:      LayerVisible | LayerClipRect,
+			ZOrder:     2,
+			Opacity:    1,
+			Transform:  IdentityTransform(),
+			ClipBounds: geom.RectF{X: 0, Y: 0, W: 800, H: 600},
+		})
+		freshLayers[2], _ = fresh.Layers().Alloc(LayerDesc{
+			Parent:    0,
+			Flags:     LayerVisible,
+			ZOrder:    3,
+			Opacity:   1,
+			Transform: IdentityTransform(),
+		})
+		for _, sp := range specs {
+			if !sp.alive {
+				continue
+			}
+			var fl LayerID
+			switch sp.layer {
+			case layersFast[0]:
+				fl = freshLayers[0]
+			case layersFast[1]:
+				fl = freshLayers[1]
+			case layersFast[2]:
+				fl = freshLayers[2]
+			}
+			prims := make([]Primitive, len(sp.prims))
+			copy(prims, sp.prims)
+			for i := range prims {
+				prims[i].LayerID = fl
+			}
+			fresh.AllocChunk(fl, sp.zOrder, prims)
+		}
+		pFresh := fresh.Compile(vp, 1, 1)
+		if pFast.Stats.VisibleChunks != pFresh.Stats.VisibleChunks ||
+			pFast.Stats.LiveChunks != pFresh.Stats.LiveChunks ||
+			pFast.Stats.LivePrimitives != pFresh.Stats.LivePrimitives {
+			t.Fatalf("%s: fresh stats mismatch: fast=%+v fresh=%+v", step, pFast.Stats, pFresh.Stats)
+		}
+		got := flattenBatches(pFast)
+		want := flattenBatches(pFresh)
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: drawn primitive sequence mismatch vs fresh scene: got=%d want=%d", step, len(got), len(want))
+		}
+	}
+
+	compileBoth := func(step string) {
+		t.Helper()
+		if scFast.slab.dirtyAll {
+			t.Fatalf("%s: expected incremental path (dirtyAll=false) on scFast", step)
+		}
+		scRef.slab.dirtyAll = true
+		pF := scFast.Compile(vp, 1, 2)
+		pR := scRef.Compile(vp, 1, 2)
+		assertPlansBitEqual(t, step, scFast, pF, scRef, pR)
+		if !slices.Equal(pF.DamageRects, pR.DamageRects) {
+			t.Fatalf("%s: DamageRects mismatch: fast=%+v ref=%+v", step, pF.DamageRects, pR.DamageRects)
+		}
+		verifyFresh(step, pF)
+	}
+
+	// Initial compile.
+	pF := scFast.Compile(vp, 1, 1)
+	pR := scRef.Compile(vp, 1, 1)
+	assertPlansBitEqual(t, "init", scFast, pF, scRef, pR)
+	if pF.Stats.VisibleChunks != totalChunks {
+		t.Fatalf("VisibleChunks = %d, want %d", pF.Stats.VisibleChunks, totalChunks)
+	}
+
+	// Sub-step 1: Free 1 chunk + Allocate 1 chunk (reusing freed slot on incremental path).
+	if !scFast.FreeChunk(chunksFast[1234]) || !scRef.FreeChunk(chunksRef[1234]) {
+		t.Fatal("FreeChunk(1234) failed")
+	}
+	specs[1234].alive = false
+	newFastPrims := []Primitive{
+		InlineRectPrimitive(layersFast[1], 40, 40, 60, 30, [4]float32{3, 3, 3, 3}, 0, PackRGBA8(255, 64, 32, 255)),
+	}
+	newRefPrims := []Primitive{
+		InlineRectPrimitive(layersRef[1], 40, 40, 60, 30, [4]float32{3, 3, 3, 3}, 0, PackRGBA8(255, 64, 32, 255)),
+	}
+	newFastID := scFast.AllocChunk(layersFast[1], 42, newFastPrims)
+	newRefID := scRef.AllocChunk(layersRef[1], 42, newRefPrims)
+	specs = append(specs, chunkSpec{
+		alive:  true,
+		layer:  layersFast[1],
+		zOrder: 42,
+		prims:  newFastPrims,
+	})
+	compileBoth("free_and_alloc")
+
+	// Sub-step 2: Update 1 zOrder and 1 layer incrementally.
+	l500Fast := specs[500].layer
+	l500Ref := layersRef[500%3]
+	if !scFast.SetChunkLayer(chunksFast[500], l500Fast, 999) || !scRef.SetChunkLayer(chunksRef[500], l500Ref, 999) {
+		t.Fatal("SetChunkLayer(500) zOrder update failed")
+	}
+	specs[500].zOrder = 999
+	if !scFast.SetChunkLayer(chunksFast[777], layersFast[2], -5) || !scRef.SetChunkLayer(chunksRef[777], layersRef[2], -5) {
+		t.Fatal("SetChunkLayer(777) layer move failed")
+	}
+	specs[777].layer = layersFast[2]
+	specs[777].zOrder = -5
+	compileBoth("update_zorder_and_layer")
+
+	// Sub-step 3: Free the moved chunk and newly allocated chunk to verify visLayer & free-only incremental removal.
+	if !scFast.FreeChunk(chunksFast[777]) || !scRef.FreeChunk(chunksRef[777]) {
+		t.Fatal("FreeChunk(777) failed")
+	}
+	specs[777].alive = false
+	if !scFast.FreeChunk(newFastID) || !scRef.FreeChunk(newRefID) {
+		t.Fatal("FreeChunk(newID) failed")
+	}
+	specs[len(specs)-1].alive = false
+	compileBoth("free_moved_and_new")
+}
