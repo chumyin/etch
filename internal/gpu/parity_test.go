@@ -1498,3 +1498,161 @@ func TestCurveFillStrokeZoomRotateParity(t *testing.T) {
 	assertParityMaxDiff(t, "CurveFillStrokeZoomRotate", "metal", "software", mtlPix, swPix, pixVp, 4)
 	assertParityMaxDiff(t, "CurveFillStrokeZoomRotate", "vulkan", "software", vkPix, swPix, pixVp, 4)
 }
+
+func TestBindlessMultiRunAndMultiPassParity(t *testing.T) {
+	vp := image.Rect(0, 0, 192, 128)
+	maskAt := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 16, MaxPageSize: 16, MaxPages: 4})
+	allocHalfMask := func(leftFilled bool) atlas.Slot {
+		sl, ok := maskAt.Alloc(12, 12, 1)
+		if !ok {
+			t.Fatal("maskAt.Alloc failed")
+		}
+		pix := make([]byte, 12*12)
+		for y := range 12 {
+			for x := range 12 {
+				if (leftFilled && x < 6) || (!leftFilled && x >= 6) {
+					pix[y*12+x] = 255
+				}
+			}
+		}
+		maskAt.Put(sl, pix, 12)
+		return sl
+	}
+	m0 := allocHalfMask(true)  // page 0
+	m1 := allocHalfMask(false) // page 1
+	m2 := allocHalfMask(true)  // page 2
+
+	colorAt := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 16, MaxPageSize: 16, MaxPages: 4})
+	allocHalfColor := func(r, g, b uint8, leftFilled bool) atlas.Slot {
+		sl, ok := colorAt.Alloc(12, 12, 1)
+		if !ok {
+			t.Fatal("colorAt.Alloc failed")
+		}
+		pix := make([]byte, 12*12*4)
+		for y := range 12 {
+			for x := range 12 {
+				if (leftFilled && x < 6) || (!leftFilled && x >= 6) {
+					off := (y*12 + x) * 4
+					pix[off+0], pix[off+1], pix[off+2], pix[off+3] = r, g, b, 255
+				}
+			}
+		}
+		colorAt.Put(sl, pix, 12*4)
+		return sl
+	}
+	c0 := allocHalfColor(240, 80, 80, true)  // page 0
+	c1 := allocHalfColor(80, 220, 80, false) // page 1
+	c2 := allocHalfColor(80, 140, 240, true) // page 2
+
+	imgs := gpu.NewImageCache(1 << 20)
+	// Image 1: 2x2 sharp checkerboard so linear vs nearest sampling differs clearly.
+	checker := []byte{
+		240, 40, 40, 255, 40, 40, 240, 255,
+		40, 240, 40, 255, 240, 240, 40, 255,
+	}
+	imgs.Put(1, 2, 2, 8, gpu.FormatRGBA8Premul, checker)
+	putSolid := func(id uint16, r, g, b uint8) {
+		pix := make([]byte, 4*4*4)
+		for i := 0; i < len(pix); i += 4 {
+			pix[i+0], pix[i+1], pix[i+2], pix[i+3] = r, g, b, 255
+		}
+		imgs.Put(id, 4, 4, 16, gpu.FormatRGBA8Premul, pix)
+	}
+	putSolid(2, 40, 220, 120)
+	putSolid(3, 60, 120, 240)
+	putSolid(4, 240, 180, 40)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	isoLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    0,
+		Transform: scene.IdentityTransform(),
+		Opacity:   0.75,
+		Flags:     scene.LayerVisible | scene.LayerIsolate,
+	})
+	whiteInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+	maskGlyph := func(lid scene.LayerID, x, y float32, s atlas.Slot) scene.Primitive {
+		return scene.GlyphPrimitive(lid, scene.AtlasMask, uint16(s.Page), x, y, 12, 12, float32(s.X), float32(s.Y), float32(s.W), float32(s.H), 0, whiteInk)
+	}
+	colorGlyph := func(lid scene.LayerID, x, y float32, s atlas.Slot) scene.Primitive {
+		return scene.GlyphPrimitive(lid, scene.AtlasColor, uint16(s.Page), x, y, 12, 12, float32(s.X), float32(s.Y), float32(s.W), float32(s.H), scene.PrimFlagColored, 0)
+	}
+
+	// Pass 0 (offscreen isolated pass): mask glyph run on pages {0, 1}.
+	sc.AllocChunk(isoLayer, 0, []scene.Primitive{
+		maskGlyph(isoLayer, 8, 8, m0),
+		maskGlyph(isoLayer, 24, 8, m1),
+	})
+
+	// Pass 1 (root pass):
+	// - Mask glyph run 1 on pages {0, 1} -> SDF -> Mask glyph run 2 on pages {1, 2} (omits page 0)
+	// - Color glyph run 1 on pages {0, 1} -> SDF -> Color glyph run 2 on pages {1, 2} (omits page 0)
+	// - Image run 1 {1 linear, 2 linear} -> SDF -> Image run 2 {3 linear, 4 linear} -> SDF -> Image run 3 {1 nearest, 3 linear}
+	imgNearest1 := scene.ImagePrimitive(0, 1, 124, 72, 20, 20, 0, 0, 1, 1, 0, 0)
+	imgNearest1.Flags |= scene.PrimFlagFilterNearest
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 192, 128, [4]float32{}, 0, scene.PackRGBA8(10, 14, 24, 255)),
+		maskGlyph(0, 56, 8, m0),
+		maskGlyph(0, 72, 8, m1),
+		scene.InlineRectPrimitive(0, 92, 8, 4, 4, [4]float32{}, 0, scene.PackRGBA8(40, 50, 70, 255)),
+		maskGlyph(0, 104, 8, m1),
+		maskGlyph(0, 120, 8, m2),
+
+		colorGlyph(0, 8, 36, c0),
+		colorGlyph(0, 24, 36, c1),
+		scene.InlineRectPrimitive(0, 44, 36, 4, 4, [4]float32{}, 0, scene.PackRGBA8(40, 50, 70, 255)),
+		colorGlyph(0, 56, 36, c1),
+		colorGlyph(0, 72, 36, c2),
+
+		scene.ImagePrimitive(0, 1, 8, 72, 20, 20, 0, 0, 1, 1, 0, 0),
+		scene.ImagePrimitive(0, 2, 34, 72, 20, 20, 0, 0, 1, 1, 0, 0),
+		scene.InlineRectPrimitive(0, 60, 72, 4, 4, [4]float32{}, 0, scene.PackRGBA8(40, 50, 70, 255)),
+		scene.ImagePrimitive(0, 3, 70, 72, 20, 20, 0, 0, 1, 1, 0, 0),
+		scene.ImagePrimitive(0, 4, 96, 72, 20, 20, 0, 0, 1, 1, 0, 0),
+		scene.InlineRectPrimitive(0, 118, 72, 4, 4, [4]float32{}, 0, scene.PackRGBA8(40, 50, 70, 255)),
+		imgNearest1,
+		scene.ImagePrimitive(0, 3, 150, 72, 20, 20, 0, 0, 1, 1, 0, 0),
+	})
+
+	plan := sc.Compile(vp, 1, 0)
+	res := gpu.Resources{MaskAtlas: maskAt, ColorAtlas: colorAt, Images: imgs}
+	swPix := renderParityOffscreen(t, "software", plan, res, vp)
+
+	var candidates []string
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = []string{"metal", "vulkan"}
+	case "linux":
+		candidates = []string{"vulkan"}
+	case "windows":
+		candidates = []string{"d3d11"}
+	}
+	tested := make(map[string][]byte, len(candidates))
+	for _, pref := range candidates {
+		r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
+		if err != nil {
+			t.Logf("skipping %s backend: %v", pref, err)
+			continue
+		}
+		_, rerr := r.Render(plan, res)
+		pix := make([]byte, vp.Dx()*vp.Dy()*4)
+		_, _, _, ok := r.(gpu.ReadbackRenderer).Readback(pix)
+		r.Destroy()
+		if rerr != nil {
+			t.Fatalf("Render(%s): %v", pref, rerr)
+		}
+		if !ok {
+			t.Fatalf("Readback(%s) failed", pref)
+		}
+		assertParityMaxDiff(t, "BindlessMultiRunMultiPass", pref, "software", pix, swPix, vp, 3)
+		tested[pref] = pix
+	}
+	if len(tested) == 0 {
+		t.Skip("no hardware GPU backend available")
+	}
+	if mtl, okM := tested["metal"]; okM {
+		if vk, okV := tested["vulkan"]; okV {
+			assertParityMaxDiff(t, "BindlessMultiRunMultiPass", "metal", "vulkan", mtl, vk, vp, 3)
+		}
+	}
+}

@@ -488,20 +488,8 @@ func (r *Renderer) encodeIndirectGroups(
 		var texDS vkDescriptorSet
 		if !isOpaque {
 			if g.Bindless {
-				for k := range 64 {
-					r.store.bindlessWantViews[k] = r.store.whiteTex.view
-					r.store.bindlessWantSamplers[k] = r.dev.samplerLinear
-				}
-				bucket := 0
-				switch g.Shader {
-				case scene.ShaderGlyphMask:
-					bucket = 0
-				case scene.ShaderGlyphColor:
-					bucket = 1
-				case scene.ShaderImage:
-					bucket = 2
-				}
 				if g.Shader == scene.ShaderImage {
+					clear(r.store.bindlessImgScratch[:])
 					end := min(int(g.Start+g.Count), len(plan.PrimIndices))
 					for k := int(g.Start); k < end; k++ {
 						pid := plan.PrimIndices[k]
@@ -513,21 +501,16 @@ func (r *Renderer) encodeIndirectGroups(
 						if page >= 64 {
 							continue
 						}
-						if vw := r.store.imageView(page); vw != 0 {
-							r.store.bindlessWantViews[page] = vw
-							if p.Flags&scene.PrimFlagFilterNearest != 0 {
-								r.store.bindlessWantSamplers[page] = r.dev.samplerNearest
-							}
+						sp := r.dev.samplerLinear
+						if p.Flags&scene.PrimFlagFilterNearest != 0 {
+							sp = r.dev.samplerNearest
 						}
+						r.store.bindlessImgScratch[page] = sp
 					}
+					texDS = r.store.syncBindlessImages(slotIdx)
 				} else {
-					for p := range 64 {
-						if vw := r.store.atlasView(g.AtlasKind, atlas.PageID(p)); vw != 0 {
-							r.store.bindlessWantViews[p] = vw
-						}
-					}
+					texDS = r.store.syncBindlessAtlas(slotIdx, g.AtlasKind)
 				}
-				texDS = r.store.syncBindlessSet(slotIdx, bucket)
 				if texDS == 0 {
 					continue
 				}

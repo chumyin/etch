@@ -1,0 +1,272 @@
+package collection_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/kit/collection"
+	"github.com/ekesti/etch/kit/focus"
+	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
+)
+
+func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
+	items := []string{"Apple", "Banana", "Cherry", "Date", "Elderberry"}
+	active := ui.NewState("Apple")
+	multiSel := focus.NewSelectionModel[string](focus.SelectionMultiple)
+	var singleChanges [][]string
+	var multiChanges [][]string
+	var activated []string
+	var itemKeys [5]ui.NodeKey
+	rootBuilds := 0
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		rootBuilds++
+		ui.Row(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Gap(12).Body(func() {
+			collection.Listbox(c.KeyStr("single"), active, items,
+				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState[string]) {
+					itemKeys[st.Index] = h.Key()
+					h.Size(ui.Px(140), ui.Px(28)).Body(func() {
+						ui.Text(c, item, text.Style{Size: 13})
+					})
+				},
+				collection.ListboxOpts[string]{
+					Label:        "Single Fruit",
+					ItemDisabled: func(s string) bool { return s == "Banana" },
+					OnChange:     func(sel []string) { singleChanges = append(singleChanges, sel) },
+					OnActivate:   func(s string) { activated = append(activated, s) },
+				},
+			).Size(ui.Px(150), ui.Hug)
+
+			collection.Listbox(c.KeyStr("multi"), nil, items,
+				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState[string]) {
+					h.Size(ui.Px(140), ui.Px(28)).Body(func() {
+						ui.Text(c, item, text.Style{Size: 13})
+					})
+				},
+				collection.ListboxOpts[string]{
+					SelectionMode: focus.SelectionMultiple,
+					Selection:     multiSel,
+					Label:         "Multi Fruit",
+					ItemDisabled:  func(s string) bool { return s == "Banana" },
+					OnChange:      func(sel []string) { multiChanges = append(multiChanges, sel) },
+				},
+			).Size(ui.Px(150), ui.Hug)
+		})
+	}, uitest.TestViewOptions{Width: 360, Height: 220, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	if rootBuilds != 1 {
+		t.Fatalf("initial rootBuilds = %d, want 1", rootBuilds)
+	}
+
+	// Verify ARIA: RoleList, AccessMultiselectable, RoleListItem, AccessSelectable/Selected/Checked, PosInSet/SetSize.
+	tree, _ := tv.Harness.AccessTree()
+	if tree == nil {
+		t.Fatal("expected AccessTree")
+	}
+	var singleList, multiList *input.AccessNode
+	var appleNode, bananaNode *input.AccessNode
+	for i := range tree.Nodes {
+		n := &tree.Nodes[i]
+		if n.Role == input.RoleList && n.Label == "Single Fruit" {
+			singleList = n
+		}
+		if n.Role == input.RoleList && n.Label == "Multi Fruit" {
+			multiList = n
+		}
+		if n.Role == input.RoleListItem && n.Label == "Apple" && appleNode == nil {
+			appleNode = n
+		}
+		if n.Role == input.RoleListItem && n.Label == "Banana" && bananaNode == nil {
+			bananaNode = n
+		}
+	}
+	if singleList == nil || multiList == nil || appleNode == nil || bananaNode == nil {
+		t.Fatalf("missing expected list/item access nodes: single=%v multi=%v apple=%v banana=%v",
+			singleList, multiList, appleNode, bananaNode)
+	}
+	if multiList.States&input.AccessMultiselectable == 0 {
+		t.Fatal("expected AccessMultiselectable on multi Listbox")
+	}
+	if appleNode.PosInSet != 1 || appleNode.SetSize != 5 ||
+		appleNode.States&(input.AccessSelectable|input.AccessSelected|input.AccessChecked) != (input.AccessSelectable|input.AccessSelected|input.AccessChecked) {
+		t.Fatalf("unexpected Apple AccessNode: %+v", appleNode)
+	}
+	if bananaNode.States&input.AccessDisabled == 0 {
+		t.Fatal("expected Banana AccessDisabled")
+	}
+
+	// Single Listbox keyboard: ArrowDown skips disabled "Banana" -> lands on "Cherry", Enter selects & activates.
+	tv.View.Focus(itemKeys[0])
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.StepFrame(16 * time.Millisecond)
+	if active.Peek() != "Cherry" {
+		t.Fatalf("active = %q, want Cherry (after skipping disabled Banana)", active.Peek())
+	}
+	if len(activated) != 1 || activated[0] != "Cherry" {
+		t.Fatalf("activated = %v, want [Cherry]", activated)
+	}
+	if rootBuilds != 1 {
+		t.Fatalf("Listbox mutation rebuilt parent scope: rootBuilds=%d", rootBuilds)
+	}
+
+	// Typeahead jump from "Cherry" to "Elderberry" via "e".
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyE, Text: "e", Timestamp: 100 * time.Millisecond})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.StepFrame(16 * time.Millisecond)
+	if active.Peek() != "Elderberry" {
+		t.Fatalf("after typeahead 'e' + Space active = %q, want Elderberry", active.Peek())
+	}
+
+	// Multi Listbox pointer Shift-range & Ctrl-toggle.
+	// Multi listbox starts at x = 162, items at y = 0..28, 28..56, 56..84, 84..112.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 200, Y: 14})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 200, Y: 14, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 200, Y: 14}) // selects Apple
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 200, Y: 98})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 200, Y: 98, Mods: input.ModShift, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 200, Y: 98}) // Shift-range Apple..Date skipping Banana -> [Apple, Cherry, Date]
+	tv.StepFrame(16 * time.Millisecond)
+
+	gotMulti := multiSel.Items()
+	if len(gotMulti) != 3 || gotMulti[0] != "Apple" || gotMulti[1] != "Cherry" || gotMulti[2] != "Date" {
+		t.Fatalf("after Shift-range multiSel = %v, want [Apple Cherry Date]", gotMulti)
+	}
+
+	// Ctrl+Click toggles Cherry off -> [Apple, Date].
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 200, Y: 70})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 200, Y: 70, Mods: input.ModCtrl, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 200, Y: 70})
+	tv.StepFrame(16 * time.Millisecond)
+	gotMulti = multiSel.Items()
+	if len(gotMulti) != 2 || gotMulti[0] != "Apple" || gotMulti[1] != "Date" {
+		t.Fatalf("after Ctrl+Click toggle multiSel = %v, want [Apple Date]", gotMulti)
+	}
+	if len(singleChanges) == 0 || len(multiChanges) == 0 {
+		t.Fatalf("expected OnChange callbacks on both listboxes")
+	}
+}
+
+func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
+	items := []string{"Alpha", "Beta", "Gamma", "Delta"}
+	val := ui.NewState("")
+	var changes []string
+	var trigKey ui.NodeKey
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			h := collection.Select(c.KeyStr("sel"), val, items,
+				func(c *ui.Ctx, h ui.Handle, cur string, hasVal bool, open bool) {
+					h.Pos(20, 20).Size(ui.Px(140), ui.Px(32)).Body(func() {
+						lbl := "Pick..."
+						if hasVal {
+							lbl = cur
+						}
+						ui.Text(c, lbl, text.Style{Size: 13})
+					})
+				},
+				func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState[string]) {
+					h.Size(ui.Px(140), ui.Px(26)).Body(func() {
+						ui.Text(c, item, text.Style{Size: 13})
+					})
+				},
+				collection.SelectOpts[string]{
+					Label:       "Greek",
+					Placeholder: "Pick...",
+					Transition:  motion.TransitionSpec{Duration: 60 * time.Millisecond},
+					OnChange:    func(v string) { changes = append(changes, v) },
+				},
+			)
+			trigKey = h.Key()
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 260, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	// Verify RolePopUpButton & PopupListBox.
+	tree, _ := tv.Harness.AccessTree()
+	if tree == nil {
+		t.Fatal("expected AccessTree")
+	}
+	var trigNode *input.AccessNode
+	for i := range tree.Nodes {
+		if tree.Nodes[i].Role == input.RolePopUpButton && tree.Nodes[i].Label == "Greek" {
+			trigNode = &tree.Nodes[i]
+			break
+		}
+	}
+	if trigNode == nil || trigNode.HasPopup != input.PopupListBox || trigNode.States&input.AccessExpanded != 0 {
+		t.Fatalf("unexpected closed Select trigger AccessNode: %+v", trigNode)
+	}
+
+	// Closed-trigger typeahead 'g' -> jumps straight to "Gamma".
+	tv.View.Focus(trigKey)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyG, Text: "g", Timestamp: 50 * time.Millisecond})
+	tv.StepFrame(16 * time.Millisecond)
+	if val.Peek() != "Gamma" {
+		t.Fatalf("after closed-trigger typeahead 'g' val = %q, want Gamma", val.Peek())
+	}
+
+	// ArrowDown opens popup and focuses active option ("Gamma"), then ArrowDown -> "Delta", Enter commits & restores focus to trigger.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.Settle(30)
+
+	tree, _ = tv.Harness.AccessTree()
+	trigNode = nil
+	var listNode *input.AccessNode
+	for i := range tree.Nodes {
+		if tree.Nodes[i].Role == input.RolePopUpButton {
+			trigNode = &tree.Nodes[i]
+		}
+		if tree.Nodes[i].Role == input.RoleList {
+			listNode = &tree.Nodes[i]
+		}
+	}
+	if trigNode == nil || listNode == nil || trigNode.States&input.AccessExpanded == 0 {
+		t.Fatalf("expected expanded Select trigger and RoleList popup: trig=%+v list=%+v", trigNode, listNode)
+	}
+	if len(trigNode.Controls) != 1 || trigNode.Controls[0] != listNode.ID {
+		t.Fatalf("Controls = %v, want [%d]", trigNode.Controls, listNode.ID)
+	}
+
+	// Move to Delta and press Enter.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDown})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv.Settle(30)
+
+	if val.Peek() != "Delta" {
+		t.Fatalf("after ArrowDown+Enter val = %q, want Delta", val.Peek())
+	}
+	if fk, ok := tv.View.FocusedKey(); !ok || fk != trigKey {
+		t.Fatalf("expected focus restored to trigger %d, got %d (ok=%v)", trigKey, fk, ok)
+	}
+
+	// Open with Space and dismiss with Escape without changing value.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeySpace})
+	tv.Settle(30)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.Settle(30)
+	if val.Peek() != "Delta" {
+		t.Fatalf("Escape changed value unexpectedly to %q", val.Peek())
+	}
+	if fk, ok := tv.View.FocusedKey(); !ok || fk != trigKey {
+		t.Fatalf("expected focus restored to trigger after Escape, got %d (ok=%v)", fk, ok)
+	}
+	if len(changes) < 2 {
+		t.Fatalf("expected OnChange calls, got %v", changes)
+	}
+}

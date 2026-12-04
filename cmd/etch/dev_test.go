@@ -1,0 +1,440 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/rt/probe/ctl"
+)
+
+type safeBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *safeBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func repoRootDir(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	// file is .../etch/cmd/etch/dev_test.go -> two levels up is repo root.
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+}
+
+func TestWatcherGoAndTokenChanges(t *testing.T) {
+	dir := t.TempDir()
+	goFile := filepath.Join(dir, "main.go")
+	tokFile := filepath.Join(dir, "tokens.json")
+	refDir := filepath.Join(dir, "references")
+	gitDir := filepath.Join(dir, ".git")
+	if err := os.MkdirAll(refDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(goFile, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tokFile, []byte(`{"accent":"#112233"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Files under references/ and .git/ must be ignored.
+	_ = os.WriteFile(filepath.Join(refDir, "note.go"), []byte("package ignore\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
+
+	w := newWatcher(watcherConfig{
+		Roots:      []string{dir},
+		TokenFiles: []string{tokFile},
+		Poll:       25 * time.Millisecond,
+		Debounce:   40 * time.Millisecond,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	evCh := make(chan watchEvent, 8)
+	go w.run(ctx, evCh)
+
+	// Excluded directory edits should not fire.
+	_ = os.WriteFile(filepath.Join(refDir, "note.go"), []byte("package ignore2\n"), 0o644)
+	select {
+	case ev := <-evCh:
+		t.Fatalf("unexpected event for excluded references dir: %+v", ev)
+	case <-time.After(90 * time.Millisecond):
+	}
+
+	// Token file edit triggers changeToken only.
+	if err := os.WriteFile(tokFile, []byte(`{"accent":"#445566"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-evCh:
+		if ev.Kind != changeToken || len(ev.TokenFiles) != 1 || ev.TokenFiles[0] != filepath.Clean(tokFile) {
+			t.Fatalf("unexpected token watch event: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for token watch event")
+	}
+
+	// Go file edit triggers changeGo.
+	if err := os.WriteFile(goFile, []byte("package main\nfunc helper() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-evCh:
+		if ev.Kind != changeGo || len(ev.GoFiles) != 1 || ev.GoFiles[0] != filepath.Clean(goFile) {
+			t.Fatalf("unexpected Go watch event: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Go watch event")
+	}
+}
+
+func TestBuildBundleCreatesAppStructure(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/bundleapp\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	bundleOut, err := executeBuild(buildOptions{
+		WorkDir:  dir,
+		Pkg:      ".",
+		Bundle:   true,
+		AppName:  "Demo",
+		BundleID: "com.test.demo",
+		Version:  "1.2.3",
+		Strip:    true,
+	})
+	if err != nil {
+		t.Fatalf("executeBuild --bundle failed: %v", err)
+	}
+	binPath := filepath.Join(bundleOut, "Contents", "MacOS", "Demo")
+	if st, serr := os.Stat(binPath); serr != nil || st.IsDir() || st.Size() == 0 {
+		t.Fatalf("missing bundled binary %s: st=%v err=%v", binPath, st, serr)
+	}
+	plistBytes, err := os.ReadFile(filepath.Join(bundleOut, "Contents", "Info.plist"))
+	if err != nil {
+		t.Fatalf("read Info.plist failed: %v", err)
+	}
+	plist := string(plistBytes)
+	for _, want := range []string{"<string>Demo</string>", "<string>com.test.demo</string>", "<string>1.2.3</string>"} {
+		if !strings.Contains(plist, want) {
+			t.Fatalf("Info.plist missing %s:\n%s", want, plist)
+		}
+	}
+}
+
+func TestSupervisorBuildBeforeSwapAndCtl(t *testing.T) {
+	root := repoRootDir(t)
+	dir := t.TempDir()
+
+	goSum, err := os.ReadFile(filepath.Join(root, "go.sum"))
+	if err != nil {
+		t.Fatalf("read repo go.sum: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.sum"), goSum, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	goModBytes, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		t.Fatalf("read repo go.mod: %v", err)
+	}
+	var reqLines strings.Builder
+	reqLines.WriteString("module example.com/devharness\n\ngo 1.27.3\n\nrequire github.com/ekesti/etch v0.0.0\n")
+	for _, line := range strings.Split(string(goModBytes), "\n") {
+		trim := strings.TrimSpace(line)
+		if strings.HasPrefix(trim, "github.com/") || strings.HasPrefix(trim, "golang.org/") {
+			reqLines.WriteString("require " + trim + "\n")
+		}
+	}
+	reqLines.WriteString("replace github.com/ekesti/etch => " + root + "\n")
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(reqLines.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tokFile := filepath.Join(dir, "tokens.json")
+	if err := os.WriteFile(tokFile, []byte(`{"accent":"#112233"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	childCode := func(buildTag string) string {
+		return `package main
+
+import (
+	"encoding/json"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
+)
+
+type savedState struct {
+	Build   string ` + "`json:\"build\"`" + `
+	Counter int    ` + "`json:\"counter\"`" + `
+	Accent  string ` + "`json:\"accent\"`" + `
+}
+
+func main() {
+	var mu sync.Mutex
+	cur := savedState{Build: ` + "`" + buildTag + "`" + `, Counter: 1, Accent: "#000000"}
+	if path := os.Getenv("ETCH_DEV_STATE"); path != "" {
+		if data, err := os.ReadFile(path); err == nil {
+			_ = os.Remove(path)
+			var prev savedState
+			if json.Unmarshal(data, &prev) == nil {
+				cur.Counter = prev.Counter + 1
+				if prev.Accent != "" {
+					cur.Accent = prev.Accent
+				}
+			}
+		}
+	}
+
+	srv, err := ctl.StartEnv(probe.Default())
+	if err != nil {
+		os.Exit(3)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+	_ = srv
+
+	done := make(chan struct{})
+	var once sync.Once
+	quit := func() { once.Do(func() { close(done) }) }
+
+	ctl.RegisterCommand("state", func(_ []string) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return cur, nil
+	})
+	ctl.RegisterRawCommand("token", func(_ []string, rawArgs string) (any, error) {
+		var payload map[string]any
+		if len(rawArgs) > 6 {
+			_ = json.Unmarshal([]byte(rawArgs[6:]), &payload)
+		}
+		mu.Lock()
+		if v, ok := payload["accent"].(string); ok {
+			cur.Accent = v
+		}
+		mu.Unlock()
+		return map[string]int{"applied": len(payload)}, nil
+	})
+	ctl.RegisterCommand("reload_prepare", func(_ []string) (any, error) {
+		mu.Lock()
+		snap := cur
+		mu.Unlock()
+		time.AfterFunc(10*time.Millisecond, quit)
+		return snap, nil
+	})
+	ctl.RegisterCommand("app_quit", func(_ []string) (any, error) {
+		time.AfterFunc(10*time.Millisecond, quit)
+		return map[string]bool{"quitting": true}, nil
+	})
+
+	sig := make(chan os.Signal, 2)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	select {
+	case <-done:
+	case <-sig:
+	}
+}
+`
+	}
+
+	mainGo := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(mainGo, []byte(childCode("v1")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	swapCh := make(chan int, 8)
+	failCh := make(chan string, 8)
+	ctlAddr := defaultControlAddr(dir)
+	if runtime.GOOS != "windows" {
+		t.Cleanup(func() { _ = os.Remove(ctlAddr) })
+	}
+
+	var outBuf, errBuf safeBuffer
+	sup, err := newDevSupervisor(supervisorConfig{
+		WorkDir:     dir,
+		Pkg:         ".",
+		WatchDirs:   []string{dir},
+		TokenFiles:  []string{tokFile},
+		CtlAddr:     ctlAddr,
+		ProbeMask:   "default",
+		Interval:    30 * time.Millisecond,
+		ReloadState: true,
+		Stdout:      &outBuf,
+		Stderr:      &errBuf,
+		OnSwap: func(pid int, _, _ time.Duration) {
+			swapCh <- pid
+		},
+		OnBuildFailed: func(errText string) {
+			failCh <- errText
+		},
+	})
+	if err != nil {
+		t.Fatalf("newDevSupervisor failed: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- sup.Run(ctx)
+	}()
+
+	var pid1 int
+	select {
+	case pid1 = <-swapCh:
+	case rerr := <-runDone:
+		t.Fatalf("supervisor exited early: %v\nstdout:\n%s\nstderr:\n%s", rerr, outBuf.String(), errBuf.String())
+	case <-time.After(30 * time.Second):
+		t.Fatalf("timed out waiting for initial child start\nstdout:\n%s\nstderr:\n%s", outBuf.String(), errBuf.String())
+	}
+	if pid1 <= 0 {
+		t.Fatalf("expected valid pid1, got %d", pid1)
+	}
+
+	// Wait briefly until child control server is reachable.
+	var cl *ctl.Client
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cl, err = ctl.Dial(ctlAddr)
+		if err == nil {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("ctl.Dial(%s) failed: %v", ctlAddr, err)
+	}
+	if resp, err := cl.Command("ping"); err != nil || !resp.OK {
+		cl.Close()
+		t.Fatalf("ping failed: %v %+v", err, resp)
+	}
+	cl.Close()
+
+	// Edit token file -> should push accent without changing PID!
+	if err := os.WriteFile(tokFile, []byte(`{"accent":"#abcdef"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var accentSeen string
+	for i := 0; i < 40; i++ {
+		if c, derr := ctl.Dial(ctlAddr); derr == nil {
+			resp, cerr := c.Command("state")
+			c.Close()
+			if cerr == nil && resp.OK {
+				var st struct {
+					Accent string `json:"accent"`
+				}
+				if json.Unmarshal(resp.Data, &st) == nil && st.Accent == "#abcdef" {
+					accentSeen = st.Accent
+					break
+				}
+			}
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if accentSeen != "#abcdef" {
+		t.Fatalf("token hot-patch did not update running child accent (got %q)", accentSeen)
+	}
+	if sup.ChildPID() != pid1 {
+		t.Fatalf("token hot-patch unexpectedly restarted child (%d -> %d)", pid1, sup.ChildPID())
+	}
+
+	// Introduce compile error -> Build-Before-Swap must keep pid1 alive!
+	if err := os.WriteFile(mainGo, []byte("package main\nfunc main() { broken_syntax( }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-failCh:
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for compile failure notification")
+	}
+	if sup.ChildPID() != pid1 {
+		t.Fatalf("expected child PID to stay %d on compile error, got %d", pid1, sup.ChildPID())
+	}
+	cStillAlive, err := ctl.Dial(ctlAddr)
+	if err != nil {
+		t.Fatalf("child ctl unreachable during compile error: %v", err)
+	}
+	if resp, err := cStillAlive.Command("ping"); err != nil || !resp.OK {
+		cStillAlive.Close()
+		t.Fatalf("child ping failed during compile error: %v %+v", err, resp)
+	}
+	cStillAlive.Close()
+
+	// Fix Go file -> should rebuild cleanly, capture state, swap PID, and hand over counter & accent!
+	if err := os.WriteFile(mainGo, []byte(childCode("v2")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var pid2 int
+	select {
+	case pid2 = <-swapCh:
+	case <-time.After(30 * time.Second):
+		t.Fatal("timed out waiting for Build-Before-Swap reload")
+	}
+	if pid2 <= 0 || pid2 == pid1 {
+		t.Fatalf("expected new PID after swap, got pid2=%d (pid1=%d)", pid2, pid1)
+	}
+
+	var restored struct {
+		Build   string `json:"build"`
+		Counter int    `json:"counter"`
+		Accent  string `json:"accent"`
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if c2, derr := ctl.Dial(ctlAddr); derr == nil {
+			resp, cerr := c2.Command("state")
+			c2.Close()
+			if cerr == nil && resp.OK && json.Unmarshal(resp.Data, &restored) == nil && restored.Build == "v2" {
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if restored.Build != "v2" || restored.Counter != 2 || restored.Accent != "#abcdef" {
+		t.Fatalf("unexpected state after Build-Before-Swap handover: %+v", restored)
+	}
+
+	cancel()
+	select {
+	case err := <-runDone:
+		if err != nil && err != context.Canceled {
+			t.Fatalf("supervisor exited with unexpected error: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for supervisor shutdown")
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, ".etch-dev.addr")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected .etch-dev.addr cleanup on exit, stat err=%v", statErr)
+	}
+}

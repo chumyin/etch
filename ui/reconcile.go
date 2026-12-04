@@ -374,8 +374,11 @@ func (v *View) popParent(c *Ctx) {
 			v.freeSubtree(id)
 		}
 	}
-	if fr.reordered && v.hasHitSubtree(fr.parent) {
-		v.hitOrderDirty = true
+	if fr.reordered {
+		v.paintOrderDirty = true
+		if v.hasHitSubtree(fr.parent) {
+			v.hitOrderDirty = true
+		}
 	}
 	if removed || fr.listChanged {
 		v.markNodeDirty(fr.parent, nodeDirtyLayout|nodeDirtyCommit)

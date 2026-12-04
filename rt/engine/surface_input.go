@@ -166,6 +166,9 @@ func (s *Surface) handleEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 		return s.renderFrame(ev)
 	}
 	now := pacing.EventTime(ev, s.nowFn)
+	if s.dev != nil && s.dev.tracing.Load() {
+		s.dev.recordTraceEvent(ev, now)
+	}
 	pm := s.probeMask()
 	if pm&(probe.MaskPhases|probe.MaskInput) != 0 {
 		t0 := driver.MonotonicNow()

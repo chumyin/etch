@@ -508,6 +508,9 @@ func newWindow(opts WindowOptions, bg, tint *driver.Background, flyout *flyoutOp
 	if w.stateKey != "" {
 		restoreWindowState(w.stateKey, popts)
 	}
+	if IsDev() && flyout == nil {
+		restoreDevWindowState(devWindowKey(w), popts)
+	}
 	w.title = popts.Title
 	nw, err := backend().NewWindow(popts, &windowHandler{w})
 	if err != nil {

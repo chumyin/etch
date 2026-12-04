@@ -483,7 +483,10 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 				}
 			}
 			if useIndirect && r.store != nil {
-				// Fallback if any indirect ShaderImage group contains an A8 image (needs psoImageA8 specialization).
+				// Fallback if any indirect ShaderImage group contains an A8 image
+				// (needs psoImageA8 specialization) or conflicting bindless samplers
+				// on the same image ID.
+				var seenImgSamp [64]uint8
 				for gi := range plan.IndirectGroups {
 					g := plan.IndirectGroups[gi]
 					if g.Shader == scene.ShaderImage {
@@ -495,9 +498,24 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 							end := min(int(g.Start+g.Count), len(plan.PrimIndices))
 							for k := int(g.Start); k < end; k++ {
 								pid := plan.PrimIndices[k]
-								if int(pid) < len(plan.Primitives) && r.store.imageIsA8(plan.Primitives[pid].AuxID) {
+								if int(pid) >= len(plan.Primitives) {
+									continue
+								}
+								p := plan.Primitives[pid]
+								if r.store.imageIsA8(p.AuxID) {
 									useIndirect = false
 									break
+								}
+								if p.AuxID < 64 {
+									want := uint8(1)
+									if p.Flags&scene.PrimFlagFilterNearest != 0 {
+										want = 2
+									}
+									if prev := seenImgSamp[p.AuxID]; prev != 0 && prev != want {
+										useIndirect = false
+										break
+									}
+									seenImgSamp[p.AuxID] = want
 								}
 							}
 							if !useIndirect {

@@ -1,0 +1,54 @@
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/ekesti/etch"
+)
+
+func main() {
+	os.Exit(runCLI(os.Args[1:]))
+}
+
+func runCLI(args []string) int {
+	if len(args) == 0 {
+		printUsage()
+		return 0
+	}
+	switch args[0] {
+	case "dev":
+		return runDevCmd(args[1:])
+	case "ctl":
+		return runCtlCmd(args[1:])
+	case "build":
+		return runBuildCmd(args[1:])
+	case "version", "-v", "--version":
+		fmt.Printf("etch v%s\n", etch.Version)
+		return 0
+	case "help", "-h", "--help":
+		printUsage()
+		return 0
+	default:
+		fmt.Fprintf(os.Stderr, "etch: unknown subcommand %q\n\n", args[0])
+		printUsage()
+		return 2
+	}
+}
+
+func printUsage() {
+	fmt.Print(`etch - Pure-Go desktop UI & GPU framework toolchain
+
+Usage:
+  etch <command> [flags] [arguments]
+
+Commands:
+  dev       Run app in Standard Dev Mode with Build-Before-Swap & state handover
+  ctl       Control and inspect a running Etch dev/probe session
+  build     Build a release binary or macOS .app bundle
+  version   Print Etch version
+  help      Show this help
+
+Run 'etch <command> -h' for command-specific flags.
+`)
+}

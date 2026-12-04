@@ -160,7 +160,7 @@ func (d *Device) initPipelineResources() error {
 	}
 
 	if d.hasBindless {
-		bindlessFlag := vkDescriptorBindingPartiallyBoundBit
+		bindlessFlag := vkDescriptorBindingUpdateAfterBindBit | vkDescriptorBindingPartiallyBoundBit
 		bfCI := vkDescriptorSetLayoutBindingFlagsCreateInfo{
 			SType:         vkStructureTypeDescriptorSetLayoutBindingFlagsCreateInfo,
 			BindingCount:  1,

@@ -260,6 +260,9 @@ func (v *View) onLayout(s *engine.Surface, dirty input.DirtyScope) {
 	if len(v.transitionNodes) > 0 || len(v.sharedPending) > 0 {
 		v.syncLayoutTransitions()
 	}
+	if v.dev != nil {
+		v.applyDevPostLayout()
+	}
 }
 
 func (v *View) enqueueDirtyScope(scope ScopeID) {

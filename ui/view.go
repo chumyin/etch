@@ -95,6 +95,10 @@ type View struct {
 	hitRegionOrder        uint32
 	hitOrderDirty         bool
 	hitOrderFullDFS       bool
+	paintOrderDirty       bool
+	lastPaintAllocSeq     uint64
+	lastLayerAllocSeq     uint64
+	paintOrderSync        scene.ChunkOrderSync
 	hitSubtreeBits        []uint64
 	capturedNode          NodeID
 	eventPathBuf          []NodeID
@@ -133,6 +137,7 @@ type View struct {
 	portalSeq             uint32
 	exitingPresenceCount  int
 	pendingFocus          pendingFocusReq
+	dev                   *viewDevState
 	pendingDrag           pendingDragReq
 	activeDrag            activeDragSession
 	dragSeq               uint64
@@ -393,6 +398,7 @@ func BindSurface(root func(*Ctx), opts ViewOptions, makeSurf func(engine.Callbac
 	}
 	v.surf.MarkDirty(input.DirtyTree)
 	v.ctx.v = v
+	v.attachDev()
 	return v, nil
 }
 
@@ -553,6 +559,11 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.chunkMemos = v.chunkMemos[:1]
 	v.hitRegionOrder = 0
 	v.hitOrderDirty = false
+	v.paintOrderDirty = false
+	v.lastPaintAllocSeq = 0
+	v.lastLayerAllocSeq = 0
+	v.paintOrderSync.Reset()
+	v.detachDev()
 }
 
 // Env returns the latest environment snapshot from the bound surface.

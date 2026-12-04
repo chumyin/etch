@@ -475,6 +475,84 @@ func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 	return true
 }
 
+// AllocSeq returns the monotonically increasing chunk allocation sequence.
+func (s *Slab) AllocSeq() uint64 { return s.allocSeq }
+
+type layerOrderState struct {
+	order    uint64
+	maxClean uint64
+}
+
+// ChunkOrderSync tracks per-layer tie-break paint sequences during a tree-order
+// walk, marking a chunk or layer dirty for incremental damage only when a clean
+// entry crosses an earlier clean entry.
+type ChunkOrderSync struct {
+	layers     []layerOrderState
+	layerState layerOrderState
+}
+
+// Reset clears per-layer counters while retaining backing storage for reuse.
+func (s *ChunkOrderSync) Reset() {
+	clear(s.layers)
+	s.layerState = layerOrderState{}
+}
+
+// Visit assigns the next tree-order paint sequence to id on its owning layer.
+func (s *ChunkOrderSync) Visit(sc *Scene, id ChunkID) {
+	if sc == nil || !id.Valid() {
+		return
+	}
+	sc.slab.syncChunkOrder(id, &s.layers)
+}
+
+// VisitLayer assigns the next tree-order tie-break sequence to a non-root layer.
+func (s *ChunkOrderSync) VisitLayer(sc *Scene, id LayerID) {
+	if sc == nil || id == 0 {
+		return
+	}
+	s.layerState.order++
+	sc.layers.syncOrder(id, s.layerState.order, &s.layerState.maxClean)
+}
+
+func (s *Slab) syncChunkOrder(id ChunkID, layers *[]layerOrderState) {
+	sl := s.slotFor(id)
+	if sl == nil {
+		return
+	}
+	lid := int(sl.layer)
+	if lid >= len(*layers) {
+		*layers = growCopySlice(*layers, max(len(*layers)*2, lid+1))
+	}
+	st := &(*layers)[lid]
+	st.order++
+	nextSeq := st.order
+	oldSeq := sl.allocSeq
+	crossed := false
+	if !sl.isDirty() {
+		if oldSeq < st.maxClean {
+			crossed = true
+		} else {
+			st.maxClean = oldSeq
+		}
+	}
+	if oldSeq == nextSeq && !crossed {
+		return
+	}
+	sl.allocSeq = nextSeq
+	if nextSeq > s.allocSeq {
+		s.allocSeq = nextSeq
+	}
+	if crossed {
+		s.markSlotDirty(id.Index(), sl)
+	}
+	if lid < len(s.layerGridVer) {
+		s.layerGridVer[lid]++
+	}
+	s.version++
+	s.orderDirty = true
+	s.batchMetaDirty = true
+}
+
 // SetChunkAtlasRefs updates explicit retained atlas page pins held by chunk id,
 // pinning new references before unpinning replaced ones. If any new reference
 // fails to pin, newly acquired pins are rolled back and false is returned.

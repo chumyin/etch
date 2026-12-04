@@ -449,3 +449,27 @@ func TestPangoShapePreservesPriorScratch(t *testing.T) {
 		t.Fatalf("second shape clobbered first scratch glyphs: got %+v, want %+v", first[0].runs[0].glyphs, snapshot)
 	}
 }
+
+func TestPangoPreservesFractionalGlyphPositions(t *testing.T) {
+	e, err := newPango()
+	if err != nil {
+		t.Skip(err)
+	}
+	defer e.close()
+	lines := e.shape([]rune("Scroll Choreography Header"), Style{Family: "sans-serif", Size: 15}, nil, 0, false, false)
+	if len(lines) == 0 || len(lines[0].runs) == 0 {
+		t.Fatal("missing shaped runs")
+	}
+	fractional := false
+	for _, run := range lines[0].runs {
+		for _, g := range run.glyphs {
+			if g.X != float32(int(g.X)) || g.Advance != float32(int(g.Advance)) {
+				fractional = true
+				break
+			}
+		}
+	}
+	if !fractional {
+		t.Fatalf("all glyph positions and advances were snapped to whole DIPs")
+	}
+}

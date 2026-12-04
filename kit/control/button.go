@@ -1,0 +1,274 @@
+// Package control provides pure headless, accessible, composable interactive
+// primitives (buttons, toggles, radios, sliders, progress/meter, disclosures,
+// and accordions) built on L2 ui and kit/focus with zero hardcoded visual styling.
+package control
+
+import (
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+)
+
+// ButtonOpts configures a headless interactive Button.
+type ButtonOpts struct {
+	Label         string
+	Description   string
+	TestID        string
+	KeyShortcuts  string
+	Role          input.AccessRole
+	Disabled      bool
+	Busy          bool
+	PreserveFocus bool
+	DescribedBy   []ui.NodeKey
+	OnAction      func(input.AccessActionKind)
+}
+
+// Button creates a focusable, keyboard-activated (Enter/Space), ARIA-labeled
+// button handle. Visual styling can be chained directly on the returned Handle.
+func Button(c *ui.Ctx, onClick func(), opts ...ButtonOpts) ui.Handle {
+	h := ui.Row(c)
+	var o ButtonOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	role := o.Role
+	if role == 0 {
+		role = input.RoleButton
+	}
+	var states input.AccessStates
+	if o.Disabled {
+		states |= input.AccessDisabled
+	} else if !o.PreserveFocus {
+		states |= input.AccessFocusable
+	}
+	if o.Busy {
+		states |= input.AccessBusy
+	}
+
+	if o.PreserveFocus {
+		h = h.PreserveFocus()
+		if o.Disabled {
+			h = h.Disabled(true)
+		}
+	} else {
+		h = h.Focusable().Disabled(o.Disabled)
+	}
+	h = h.
+		Access(ui.Access{
+			Role:         role,
+			Label:        o.Label,
+			Description:  o.Description,
+			TestID:       o.TestID,
+			KeyShortcuts: o.KeyShortcuts,
+			States:       states,
+			Actions:      input.ActionPress,
+			DescribedBy:  o.DescribedBy,
+			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				if o.Disabled {
+					return false
+				}
+				switch kind {
+				case input.AccessFocus, input.AccessScrollIntoView:
+					return false
+				case input.AccessPress:
+					if o.OnAction != nil {
+						o.OnAction(kind)
+					}
+					if onClick != nil {
+						onClick()
+					}
+					return onClick != nil || o.OnAction != nil
+				default:
+					if o.OnAction != nil {
+						o.OnAction(kind)
+						return true
+					}
+					return false
+				}
+			},
+		})
+
+	if !o.Disabled {
+		h = h.Cursor(input.CursorPointer)
+	}
+	if onClick != nil {
+		h = h.
+			OnClick(func(*ui.InputEvent) {
+				if !o.Disabled {
+					onClick()
+				}
+			}).
+			OnKeyDown(func(ev *ui.InputEvent) {
+				if !o.Disabled && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+					onClick()
+					ev.StopPropagation()
+				}
+			})
+	}
+	return h
+}
+
+// ToggleButtonOpts configures a headless ToggleButton.
+type ToggleButtonOpts struct {
+	Label         string
+	Description   string
+	TestID        string
+	KeyShortcuts  string
+	Disabled      bool
+	PreserveFocus bool
+	DescribedBy   []ui.NodeKey
+	OnChange      func(bool)
+}
+
+// ToggleButton binds a pressable toggle button to pressed inside an isolated
+// ui.Scope so toggling never rebuilds parent scopes.
+func ToggleButton(
+	c *ui.Ctx,
+	pressed *ui.State[bool],
+	render func(c *ui.Ctx, h ui.Handle, pressed bool),
+	opts ...ToggleButtonOpts,
+) {
+	if render == nil {
+		return
+	}
+	var o ToggleButtonOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
+		on := false
+		if pressed != nil {
+			on = pressed.Get(c)
+		}
+		flip := func() {
+			if o.Disabled {
+				return
+			}
+			next := !on
+			if pressed != nil {
+				next = !pressed.Peek()
+				pressed.Set(next)
+			}
+			if o.OnChange != nil {
+				o.OnChange(next)
+			}
+		}
+
+		var states input.AccessStates
+		if o.Disabled {
+			states |= input.AccessDisabled
+		} else if !o.PreserveFocus {
+			states |= input.AccessFocusable
+		}
+		if on {
+			states |= input.AccessChecked
+		}
+
+		h := ui.Row(c.KeyStr("root"))
+		if o.PreserveFocus {
+			h = h.PreserveFocus()
+			if o.Disabled {
+				h = h.Disabled(true)
+			}
+		} else {
+			h = h.Focusable().Disabled(o.Disabled)
+		}
+		h = h.
+			Access(ui.Access{
+				Role:         input.RoleToggleButton,
+				Label:        o.Label,
+				Description:  o.Description,
+				TestID:       o.TestID,
+				KeyShortcuts: o.KeyShortcuts,
+				States:       states,
+				Actions:      input.ActionPress,
+				DescribedBy:  o.DescribedBy,
+				OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+					if !o.Disabled && kind == input.AccessPress {
+						flip()
+						return true
+					}
+					return false
+				},
+			}).
+			OnClick(func(*ui.InputEvent) {
+				flip()
+			}).
+			OnKeyDown(func(ev *ui.InputEvent) {
+				if !o.Disabled && (ev.Key == input.KeySpace || ev.Key == input.KeyEnter) {
+					flip()
+					ev.StopPropagation()
+				}
+			})
+		if !o.Disabled {
+			h = h.Cursor(input.CursorPointer)
+		}
+		render(c, h, on)
+	})
+}
+
+// LinkOpts configures a headless navigation Link.
+type LinkOpts struct {
+	Label        string
+	Description  string
+	TestID       string
+	KeyShortcuts string
+	Disabled     bool
+	Current      input.AccessCurrent
+	DescribedBy  []ui.NodeKey
+}
+
+// Link creates a focusable, WAI-ARIA compliant hyperlink handle (RoleLink)
+// activated on pointer click and KeyEnter (not KeySpace).
+func Link(c *ui.Ctx, onNavigate func(), opts ...LinkOpts) ui.Handle {
+	h := ui.Row(c)
+	var o LinkOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	var states input.AccessStates
+	if o.Disabled {
+		states |= input.AccessDisabled
+	} else {
+		states |= input.AccessFocusable
+	}
+
+	h = h.
+		Focusable().
+		Disabled(o.Disabled).
+		Access(ui.Access{
+			Role:         input.RoleLink,
+			Label:        o.Label,
+			Description:  o.Description,
+			TestID:       o.TestID,
+			KeyShortcuts: o.KeyShortcuts,
+			States:       states,
+			Actions:      input.ActionPress,
+			Current:      o.Current,
+			DescribedBy:  o.DescribedBy,
+			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				if !o.Disabled && kind == input.AccessPress && onNavigate != nil {
+					onNavigate()
+					return true
+				}
+				return false
+			},
+		})
+	if !o.Disabled {
+		h = h.Cursor(input.CursorPointer)
+	}
+	if onNavigate != nil {
+		h = h.
+			OnClick(func(*ui.InputEvent) {
+				if !o.Disabled {
+					onNavigate()
+				}
+			}).
+			OnKeyDown(func(ev *ui.InputEvent) {
+				if !o.Disabled && ev.Key == input.KeyEnter {
+					onNavigate()
+					ev.StopPropagation()
+				}
+			})
+	}
+	return h
+}

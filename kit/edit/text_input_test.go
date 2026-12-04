@@ -1,0 +1,313 @@
+package edit_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/kit/edit"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
+)
+
+func TestTextInputUTF16IMEClipboardUndoWordNavAndZeroParentRebuild(t *testing.T) {
+	val := ui.NewState("")
+	var submitted, clipBuf string
+	var canceled int
+	var changes []string
+	var fieldKey, expectedKey ui.NodeKey
+	builds := 0
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		builds++
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			expectedKey = c.KeyStrID("search")
+			h := edit.TextInput(c.KeyStr("search"), val, edit.TextInputOpts{
+				Purpose:        input.TextPurposeSearch,
+				Placeholder:    "Search...",
+				Style:          text.Style{Size: 14},
+				Label:          "Search",
+				Description:    "Filter items",
+				TestID:         "search-input",
+				OnChange:       func(s string) { changes = append(changes, s) },
+				OnSubmit:       func(s string) { submitted = s },
+				OnCancel:       func() { canceled++ },
+				ReadClipboard:  func() string { return clipBuf },
+				WriteClipboard: func(s string) { clipBuf = s },
+			}).Size(ui.Px(260), ui.Px(36)).PadXY(10, 8)
+			fieldKey = h.Key()
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	if fieldKey == 0 || fieldKey != expectedKey {
+		t.Fatalf("returned Handle key = %d, want KeyStrID(\"search\") = %d", fieldKey, expectedKey)
+	}
+
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+	if tree, _ := tv.Harness.AccessTree(); tree != nil {
+		found := false
+		for _, n := range tree.Nodes {
+			if n.Role == input.RoleTextField && n.Label == "Search" && n.TestID == "search-input" && n.States&input.AccessSearch != 0 {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected RoleTextField AccessSearch node, got %+v", tree.Nodes)
+		}
+	}
+
+	tv.View.Focus(fieldKey)
+	st := tv.Harness.TextInputState()
+	if !st.Active {
+		t.Fatal("expected TextInput to become active on Focus")
+	}
+
+	// IME composition -> commit "😀hi"
+	st.Client.SetMarkedText(nil, "ni", input.TextRange{Start: 2, End: 2})
+	if mr, ok := st.Client.MarkedRange(); !ok || mr != (input.TextRange{Start: 0, End: 2}) {
+		t.Fatalf("MarkedRange = %+v (ok=%v), want 0..2", mr, ok)
+	}
+	st.Client.ReplaceText(nil, "😀hi")
+	if val.Peek() != "😀hi" {
+		t.Fatalf("val after IME commit = %q, want 😀hi", val.Peek())
+	}
+
+	// Shift+Left selection & copy
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft, Mods: input.ModShift})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyC, Mods: input.ModSuper})
+	if clipBuf != "h" {
+		t.Fatalf("clipboard copy = %q, want %q", clipBuf, "h")
+	}
+
+	// Home + Delete surrogate deletes whole '😀'.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyHome})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyDelete})
+	if val.Peek() != "hi" {
+		t.Fatalf("after Home+Delete surrogate rune val = %q, want %q", val.Peek(), "hi")
+	}
+
+	// Paste + Submit + Cancel
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyV, Mods: input.ModSuper})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	if submitted != "hhi" {
+		t.Fatalf("OnSubmit = %q, want %q", submitted, "hhi")
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	if canceled != 1 {
+		t.Fatalf("OnCancel count = %d, want 1", canceled)
+	}
+
+	// Steady typing must not rebuild parent scope.
+	buildsBeforeSteady := builds
+	st.Client.ReplaceText(nil, "abc")
+	tv.StepFrame(16 * time.Millisecond)
+	if builds != buildsBeforeSteady {
+		t.Fatalf("steady TextInput typing rebuilt root (%d -> %d)", buildsBeforeSteady, builds)
+	}
+
+	// Undo / Redo via Cmd+Z / Cmd+Shift+Z.
+	// Caret after Paste("h") at Home was at index 1 ("h|hi"), so "abc" made "habchi".
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyZ, Mods: input.ModSuper})
+	if val.Peek() != "hhi" {
+		t.Fatalf("after Cmd+Z, val = %q, want %q", val.Peek(), "hhi")
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyZ, Mods: input.ModSuper | input.ModShift})
+	if val.Peek() != "habchi" {
+		t.Fatalf("after Cmd+Shift+Z, val = %q, want %q", val.Peek(), "habchi")
+	}
+
+	// Word navigation & Alt+Backspace word delete.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA, Mods: input.ModSuper})
+	st.Client.ReplaceText(nil, "one two three")
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft, Mods: input.ModAlt})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyBackspace, Mods: input.ModAlt})
+	if val.Peek() != "one three" {
+		t.Fatalf("after Alt+Left + Alt+Backspace, val = %q, want %q", val.Peek(), "one three")
+	}
+
+	// External clear via val.Set("") syncs cleanly back to empty buffer.
+	val.Set("")
+	tv.StepFrame(16 * time.Millisecond)
+	if st.Client.Selection().Range != (input.TextRange{}) {
+		t.Fatalf("expected reset selection after external clear, got %+v", st.Client.Selection())
+	}
+	_ = changes
+}
+
+func TestTextInputBackspaceDoesNotSwallowNextTextInput(t *testing.T) {
+	val := ui.NewState("")
+	var fieldKey ui.NodeKey
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		fieldKey = edit.TextInput(c.KeyStr("field"), val, edit.TextInputOpts{}).
+			Size(ui.Px(200), ui.Px(30)).
+			Key()
+	}, uitest.TestViewOptions{Width: 240, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+	tv.View.Focus(fieldKey)
+
+	steps := []struct {
+		ev   input.SurfaceEvent
+		want string
+	}{
+		{input.SurfaceEvent{Kind: input.TextInput, Text: "a"}, "a"},
+		{input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyBackspace}, ""},
+		{input.SurfaceEvent{Kind: input.TextInput, Text: "b"}, "b"},
+		{input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyBackspace}, ""},
+		{input.SurfaceEvent{Kind: input.TextInput, Text: "c"}, "c"},
+	}
+	for i, s := range steps {
+		tv.SendEvent(s.ev)
+		if got := val.Peek(); got != s.want {
+			t.Fatalf("step %d (%+v): val = %q, want %q", i, s.ev, got, s.want)
+		}
+	}
+}
+
+func TestTextInputPointerClickDoubleTripleAndDragSelect(t *testing.T) {
+	val := ui.NewState("hello world")
+	var fieldKey ui.NodeKey
+	var lastRender edit.TextInputRenderState
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		fieldKey = edit.TextInput(c.KeyStr("field"), val, edit.TextInputOpts{
+			Style: text.Style{Size: 14},
+			Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
+				lastRender = st
+				ui.Text(c, st.DisplayText, text.Style{Size: 14})
+			},
+		}).Size(ui.Px(260), ui.Px(36)).PadXY(10, 8).Key()
+	}, uitest.TestViewOptions{Width: 300, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Focus first to inspect shaped BoundsForRange in window coords.
+	tv.View.Focus(fieldKey)
+	st := tv.Harness.TextInputState()
+	r1, _, ok1 := st.Client.BoundsForRange(input.TextRange{Start: 1, End: 1})
+	r2, _, ok2 := st.Client.BoundsForRange(input.TextRange{Start: 9, End: 9})
+	if !ok1 || !ok2 {
+		t.Fatal("BoundsForRange failed")
+	}
+
+	// Single click inside already-focused field moves caret near offset 1.
+	tv.View.Blur()
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: r1.X, Y: r1.Y + r1.H*0.5})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: r1.X, Y: r1.Y + r1.H*0.5, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: r1.X, Y: r1.Y + r1.H*0.5, Button: 0})
+	if !tv.View.IsFocused(fieldKey) {
+		t.Fatal("expected PointerDown to focus TextInput")
+	}
+	if sel := st.Client.Selection().Range; sel.Start != 1 || sel.End != 1 {
+		t.Fatalf("single click sel = %+v, want 1..1", sel)
+	}
+
+	// Click inside already-focused field at offset 9 moves caret to 9.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: r2.X, Y: r2.Y + r2.H*0.5})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: r2.X, Y: r2.Y + r2.H*0.5, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: r2.X, Y: r2.Y + r2.H*0.5, Button: 0})
+	if sel := st.Client.Selection().Range; sel.Start != 9 || sel.End != 9 {
+		t.Fatalf("click inside already-focused sel = %+v, want 9..9", sel)
+	}
+
+	// Drag with SetCapture from offset 1 to offset 9 extends selection.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: r1.X, Y: r1.Y + r1.H*0.5})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: r1.X, Y: r1.Y + r1.H*0.5, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: r2.X, Y: r2.Y + r2.H*0.5})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: r2.X, Y: r2.Y + r2.H*0.5, Button: 0})
+	if got := lastRender.Buffer.SelectedText(); got != "ello wor" {
+		t.Fatalf("drag SelectedText = %q, want %q", got, "ello wor")
+	}
+
+	// Double-click selects word "hello".
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: r1.X, Y: r1.Y + r1.H*0.5, Button: 0, Clicks: 2})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: r1.X, Y: r1.Y + r1.H*0.5, Button: 0})
+	if got := lastRender.Buffer.SelectedText(); got != "hello" {
+		t.Fatalf("double-click SelectedText = %q, want %q", got, "hello")
+	}
+
+	// Triple-click selects all.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: r1.X, Y: r1.Y + r1.H*0.5, Button: 0, Clicks: 3})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: r1.X, Y: r1.Y + r1.H*0.5, Button: 0})
+	if got := lastRender.Buffer.SelectedText(); got != "hello world" {
+		t.Fatalf("triple-click SelectedText = %q, want %q", got, "hello world")
+	}
+}
+
+func TestTextInputPasswordAndAccessActions(t *testing.T) {
+	val := ui.NewState("secret")
+	var clipBuf string
+	var fieldKey ui.NodeKey
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		fieldKey = edit.TextInput(c.KeyStr("pw"), val, edit.TextInputOpts{
+			Password:       true,
+			Label:          "Password",
+			Invalid:        true,
+			WriteClipboard: func(s string) { clipBuf = s },
+		}).Size(ui.Px(200), ui.Px(32)).Key()
+	}, uitest.TestViewOptions{Width: 240, Height: 60, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.StepFrame(0)
+
+	tree, _ := tv.Harness.AccessTree()
+	if tree == nil {
+		t.Fatal("expected AccessTree")
+	}
+	var pwNode input.AccessNode
+	found := false
+	for _, n := range tree.Nodes {
+		if n.Role == input.RoleTextField && n.Label == "Password" {
+			pwNode = n
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected Password RoleTextField, got %+v", tree.Nodes)
+	}
+	if pwNode.States&(input.AccessPassword|input.AccessInvalid) != (input.AccessPassword | input.AccessInvalid) {
+		t.Fatalf("unexpected States = %v", pwNode.States)
+	}
+	if pwNode.Value != "••••••" {
+		t.Fatalf("password AccessNode.Value = %q, want masked bullets", pwNode.Value)
+	}
+
+	// Copy on password field must not leak plaintext to clipboard.
+	tv.View.Focus(fieldKey)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyA, Mods: input.ModSuper})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyC, Mods: input.ModSuper})
+	if clipBuf != "" {
+		t.Fatalf("password copy leaked %q", clipBuf)
+	}
+
+	// AccessSetValue, AccessSelectText, AccessInsertText actions.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: pwNode.ID, Action: input.AccessSetValue, Text: "hunter2"})
+	if val.Peek() != "hunter2" {
+		t.Fatalf("AccessSetValue -> %q, want hunter2", val.Peek())
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: pwNode.ID, Action: input.AccessSelectText, From: 0, To: 6})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.AccessAction, ID: pwNode.ID, Action: input.AccessInsertText, Text: "pw"})
+	if val.Peek() != "pw2" {
+		t.Fatalf("AccessSelectText+AccessInsertText -> %q, want pw2", val.Peek())
+	}
+}

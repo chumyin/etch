@@ -1669,3 +1669,252 @@ func TestPrepareImageAndBufferCopyGuards(t *testing.T) {
 		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
 	}
 }
+
+func TestVulkanMultipleBindlessRunsPreserveEarlierDescriptors(t *testing.T) {
+	if err := loadVulkanLoader(); err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDeviceWithOptions(DeviceOptions{Validation: true})
+	if err != nil {
+		t.Fatalf("NewDeviceWithOptions: %v", err)
+	}
+	defer dev.Close()
+	if !dev.hasBindless {
+		t.Skip("device lacks descriptor indexing / bindless support")
+	}
+
+	const w, h = 128, 64
+	r, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	// Force 3 distinct mask atlas pages (pages 0, 1, 2) with half-empty patterns so
+	// accidentally sampling whiteTex (0xFF) turns the empty half solid white.
+	maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 16, MaxPageSize: 16, MaxPages: 4})
+	allocHalfMask := func(leftFilled bool) atlas.Slot {
+		s, ok := maskAtlas.Alloc(12, 12, 1)
+		if !ok {
+			t.Fatal("maskAtlas.Alloc failed")
+		}
+		pix := make([]byte, 12*12)
+		for y := range 12 {
+			for x := range 12 {
+				if (leftFilled && x < 6) || (!leftFilled && x >= 6) {
+					pix[y*12+x] = 255
+				}
+			}
+		}
+		maskAtlas.Put(s, pix, 12)
+		return s
+	}
+	s0 := allocHalfMask(true)  // page 0: left half lit, right half empty
+	s1 := allocHalfMask(false) // page 1: right half lit, left half empty
+	s2 := allocHalfMask(true)  // page 2: left half lit, right half empty
+	if s0.Page == s1.Page || s1.Page == s2.Page || s0.Page == s2.Page {
+		t.Fatalf("expected 3 distinct atlas pages, got %d, %d, %d", s0.Page, s1.Page, s2.Page)
+	}
+
+	imgs := gpu.NewImageCache(1 << 20)
+	putSolidImg := func(id uint16, cr, cg, cb uint8) {
+		pix := make([]byte, 4*4*4)
+		for i := 0; i < len(pix); i += 4 {
+			pix[i+0], pix[i+1], pix[i+2], pix[i+3] = cr, cg, cb, 255
+		}
+		imgs.Put(id, 4, 4, 16, gpu.FormatRGBA8Premul, pix)
+	}
+	putSolidImg(1, 220, 40, 40)  // red
+	putSolidImg(2, 40, 220, 40)  // green
+	putSolidImg(3, 40, 40, 220)  // blue
+	putSolidImg(4, 220, 220, 40) // yellow
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{
+		Transform: scene.IdentityTransform(),
+		Opacity:   1,
+		Flags:     scene.LayerVisible,
+	})
+	whiteInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+	glyphAt := func(x, y float32, s atlas.Slot) scene.Primitive {
+		return scene.GlyphPrimitive(0, scene.AtlasMask, uint16(s.Page), x, y, 12, 12, float32(s.X), float32(s.Y), float32(s.W), float32(s.H), 0, whiteInk)
+	}
+	imgAt := func(x, y float32, id uint16) scene.Primitive {
+		return scene.ImagePrimitive(0, id, x, y, 12, 12, 0, 0, 1, 1, 0, 0)
+	}
+	// Run 1 (pages 0+1) -> SDF separator -> Run 2 (pages 1+2, omitting page 0).
+	// Also test two disjoint bindless image runs: images (1+2) -> SDF -> images (3+4).
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(0, 0, 0, 255)),
+		glyphAt(4, 4, s0),
+		glyphAt(20, 4, s1),
+		scene.InlineRectPrimitive(0, 40, 4, 4, 4, [4]float32{}, 0, scene.PackRGBA8(10, 10, 10, 255)),
+		glyphAt(52, 4, s1),
+		glyphAt(68, 4, s2),
+
+		imgAt(4, 28, 1),
+		imgAt(20, 28, 2),
+		scene.InlineRectPrimitive(0, 40, 28, 4, 4, [4]float32{}, 0, scene.PackRGBA8(10, 10, 10, 255)),
+		imgAt(52, 28, 3),
+		imgAt(68, 28, 4),
+	})
+
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	res := gpu.Resources{MaskAtlas: maskAtlas, Images: imgs}
+	if _, err := r.Render(plan, res); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if err := r.Present(); err != nil {
+		t.Fatalf("Present: %v", err)
+	}
+
+	got := make([]byte, w*h*4)
+	stride, rw, rh, ok := r.Readback(got)
+	if !ok || rw != w || rh != h {
+		t.Fatalf("Readback failed: ok=%v %dx%d", ok, rw, rh)
+	}
+	px := func(x, y int) [4]uint8 {
+		off := y*stride + x*4
+		return [4]uint8{got[off], got[off+1], got[off+2], got[off+3]}
+	}
+
+	// Run 1 page 0 glyph at (4..16, 4..16): left half white, right half must stay black (not whiteTex).
+	if c := px(6, 10); c[0] < 240 || c[1] < 240 || c[2] < 240 {
+		t.Fatalf("run1 page0 lit half = %v, want white", c)
+	}
+	if c := px(13, 10); c[0] > 10 || c[1] > 10 || c[2] > 10 {
+		t.Fatalf("run1 page0 empty half = %v, want black (bindless slot 0 was overwritten)", c)
+	}
+	// Run 2 page 2 glyph at (68..80, 4..16): left half white, right half black.
+	if c := px(70, 10); c[0] < 240 {
+		t.Fatalf("run2 page2 lit half = %v, want white", c)
+	}
+	if c := px(77, 10); c[0] > 10 {
+		t.Fatalf("run2 page2 empty half = %v, want black", c)
+	}
+	// Run 1 image 1 (red) at (10, 34) and image 2 (green) at (26, 34) must not be overwritten by Run 2 (images 3+4).
+	if c := px(10, 34); c[0] < 200 || c[1] > 60 || c[2] > 60 {
+		t.Fatalf("run1 image1 pixel = %v, want red", c)
+	}
+	if c := px(26, 34); c[1] < 200 || c[0] > 60 || c[2] > 60 {
+		t.Fatalf("run1 image2 pixel = %v, want green", c)
+	}
+	if c := px(58, 34); c[2] < 200 || c[0] > 60 || c[1] > 60 {
+		t.Fatalf("run2 image3 pixel = %v, want blue", c)
+	}
+	if c := px(74, 34); c[0] < 200 || c[1] < 200 || c[2] > 60 {
+		t.Fatalf("run2 image4 pixel = %v, want yellow", c)
+	}
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}
+
+func TestVulkanIndirectBindlessDisjointAndSamplerConflict(t *testing.T) {
+	if err := loadVulkanLoader(); err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	dev, err := NewDeviceWithOptions(DeviceOptions{Validation: true})
+	if err != nil {
+		t.Fatalf("NewDeviceWithOptions: %v", err)
+	}
+	defer dev.Close()
+	if !dev.hasBindless {
+		t.Skip("device lacks descriptor indexing / bindless support")
+	}
+
+	const w, h = 160, 96
+	vp := image.Rect(0, 0, w, h)
+	r, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatalf("NewOffscreenRenderer: %v", err)
+	}
+	defer r.Destroy()
+
+	imgs := gpu.NewImageCache(1 << 20)
+	checker := []byte{
+		240, 40, 40, 255, 40, 40, 240, 255,
+		40, 240, 40, 255, 240, 240, 40, 255,
+	}
+	imgs.Put(1, 2, 2, 8, gpu.FormatRGBA8Premul, checker)
+	putSolid := func(id uint16, cr, cg, cb uint8) {
+		pix := make([]byte, 4*4*4)
+		for i := 0; i < len(pix); i += 4 {
+			pix[i+0], pix[i+1], pix[i+2], pix[i+3] = cr, cg, cb, 255
+		}
+		imgs.Put(id, 4, 4, 16, gpu.FormatRGBA8Premul, pix)
+	}
+	putSolid(2, 40, 220, 80)
+	putSolid(3, 60, 120, 240)
+	putSolid(4, 240, 200, 40)
+
+	runCase := func(name string, conflictSampler bool) {
+		t.Helper()
+		sc := scene.NewScene(nil)
+		sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+		prims := make([]scene.Primitive, 0, 2200)
+		prims = append(prims, scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(10, 14, 24, 255)))
+		// Populate >= 2048 primitives split into disjoint bindless image runs to trigger indirect compute culling.
+		for k := range 1050 {
+			id := uint16(1 + (k % 2))
+			x := float32(8 + (k%2)*28)
+			prims = append(prims, scene.ImagePrimitive(0, id, x, 12, 20, 20, 0, 0, 1, 1, 0, 0))
+		}
+		prims = append(prims, scene.InlineRectPrimitive(0, 68, 12, 4, 4, [4]float32{}, 0, scene.PackRGBA8(30, 40, 60, 255)))
+		for k := range 1050 {
+			id := uint16(3 + (k % 2))
+			x := float32(80 + (k%2)*28)
+			prims = append(prims, scene.ImagePrimitive(0, id, x, 12, 20, 20, 0, 0, 1, 1, 0, 0))
+		}
+		if conflictSampler {
+			prims = append(prims, scene.InlineRectPrimitive(0, 68, 52, 4, 4, [4]float32{}, 0, scene.PackRGBA8(30, 40, 60, 255)))
+			nearest1 := scene.ImagePrimitive(0, 1, 8, 52, 20, 20, 0, 0, 1, 1, 0, 0)
+			nearest1.Flags |= scene.PrimFlagFilterNearest
+			prims = append(prims, nearest1, scene.ImagePrimitive(0, 3, 36, 52, 20, 20, 0, 0, 1, 1, 0, 0))
+		}
+		sc.AllocChunk(0, 0, prims)
+
+		plan := sc.Compile(vp, 1, 0)
+		if plan.Flags&scene.PlanHasIndirect == 0 {
+			t.Fatalf("%s: expected PlanHasIndirect to be set (prims=%d)", name, len(plan.PrimIndices))
+		}
+		res := gpu.Resources{Images: imgs}
+		if _, err := r.Render(plan, res); err != nil {
+			t.Fatalf("%s: Render: %v", name, err)
+		}
+		if err := r.Present(); err != nil {
+			t.Fatalf("%s: Present: %v", name, err)
+		}
+		vkPix := make([]byte, w*h*4)
+		if _, _, _, ok := r.Readback(vkPix); !ok {
+			t.Fatalf("%s: Vulkan Readback failed", name)
+		}
+
+		sw := software.NewRenderer(w, h, 1)
+		defer sw.Destroy()
+		if _, err := sw.Render(plan, res); err != nil {
+			t.Fatalf("%s: software Render: %v", name, err)
+		}
+		swPix := make([]byte, w*h*4)
+		if _, _, _, ok := sw.Readback(swPix); !ok {
+			t.Fatalf("%s: software Readback failed", name)
+		}
+		for i := range vkPix {
+			diff := int(vkPix[i]) - int(swPix[i])
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > 3 {
+				px := (i / 4) % w
+				py := (i / 4) / w
+				t.Fatalf("%s: pixel mismatch at (%d,%d) ch=%d: vk=%d sw=%d", name, px, py, i%4, vkPix[i], swPix[i])
+			}
+		}
+	}
+
+	runCase("disjoint-indirect-bindless", false)
+	runCase("sampler-conflict-fallback", true)
+	if errs := dev.ValidationErrors(); errs != 0 {
+		t.Fatalf("Vulkan validation errors = %d, want 0", errs)
+	}
+}
