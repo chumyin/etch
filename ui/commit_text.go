@@ -89,6 +89,7 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		v.addDeferredText(n.coldText)
 		return
 	}
+	hadChunk := ct.block != nil && ct.block.ChunkID().Valid()
 	if ct.block == nil {
 		v.materializeTextBlock(id, ct, layer, n.zOrder, ox, oy, maxW, fgParam, fgLit, outlineCurves)
 	} else {
@@ -117,6 +118,9 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 	}
 	v.updateTextVisibleWindow(n.coldText, ct, false)
 	ct.block.Sync()
+	if !v.paintOrderFullDFS && !hadChunk && ct.block.ChunkID().Valid() {
+		v.paintOrderDirty = true
+	}
 }
 
 func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID, zOrder int32, ox, oy, maxW float32, fgParam scene.ParamID, fgLit uint32, outlineCurves bool) {
@@ -436,9 +440,13 @@ func (v *View) syncDeferredTexts() {
 			}
 		}
 	}
+	if v.paintOrderDirty {
+		v.syncPaintOrders()
+	}
 }
 
 func (v *View) ensureDeferredTextSynced(idx uint32, ct *coldText) {
+	hadChunk := ct.block != nil && ct.block.ChunkID().Valid()
 	if ct.block == nil {
 		v.materializeTextBlock(ct.node, ct, ct.deferredLayer, v.nodes[ct.node].zOrder, ct.deferredOX, ct.deferredOY, ct.lastMaxW, ct.lastFgParam, ct.lastInlineRGBA, ct.deferredOutline)
 	} else if ct.dirty {
@@ -447,6 +455,9 @@ func (v *View) ensureDeferredTextSynced(idx uint32, ct *coldText) {
 	}
 	v.updateTextVisibleWindow(idx, ct, false)
 	ct.block.Sync()
+	if !v.paintOrderFullDFS && !hadChunk && ct.block.ChunkID().Valid() {
+		v.paintOrderDirty = true
+	}
 }
 
 func (v *View) removeWindowedText(idx uint32) {

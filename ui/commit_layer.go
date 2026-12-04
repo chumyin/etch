@@ -6,6 +6,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 )
@@ -207,6 +208,58 @@ func (v *View) restoreUnhiddenResources(id NodeID) {
 	}
 	if in.hasDropTarget {
 		v.dropFormatsDirty = true
+	}
+}
+
+func (v *View) syncPaintOrders() {
+	v.paintOrderDirty = false
+	if v.surf == nil || v.rootNode == 0 {
+		return
+	}
+	sc := v.surf.Scene()
+	if sc == nil || sc.Slab().Stats().LiveChunks <= 1 {
+		return
+	}
+	v.paintOrderSync.Reset()
+	v.syncPaintOrderSubtree(v.rootNode, sc)
+}
+
+func (v *View) syncPaintOrderSubtree(id NodeID, sc *scene.Scene) {
+	n := &v.nodes[id]
+	if !n.isAlive() || !n.isVisible() {
+		return
+	}
+	if n.coldPaint != 0 {
+		if shIdx := v.coldPaints[n.coldPaint].shadowIdx; shIdx != 0 {
+			if shChunk := v.coldShadows[shIdx].shadowChunk; shChunk.Valid() {
+				v.paintOrderSync.Visit(sc, shChunk)
+			}
+		}
+	}
+	if n.chunk.Valid() {
+		v.paintOrderSync.Visit(sc, n.chunk)
+	}
+	var drawCanvas *canvas.Canvas
+	if v.liveDraws > 0 && n.coldLayout != 0 {
+		if hkIdx := v.coldLayouts[n.coldLayout].hookIdx; hkIdx != 0 {
+			if drawIdx := v.nodeHooks[hkIdx].drawIdx; drawIdx != 0 {
+				drawCanvas = v.drawNodes[drawIdx].canvas
+			}
+		}
+	}
+	if drawCanvas != nil {
+		drawCanvas.SyncBasePaintOrder(&v.paintOrderSync)
+	}
+	if n.coldText != 0 {
+		if tb := v.coldTexts[n.coldText].block; tb != nil {
+			tb.SyncPaintOrder(&v.paintOrderSync)
+		}
+	}
+	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+		v.syncPaintOrderSubtree(ch, sc)
+	}
+	if drawCanvas != nil {
+		drawCanvas.SyncOverPaintOrder(&v.paintOrderSync)
 	}
 }
 

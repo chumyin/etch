@@ -256,6 +256,9 @@ func (v *View) syncDeferredSubtrees() {
 	if v.hitOrderDirty {
 		v.syncHitRegionOrders()
 	}
+	if v.paintOrderDirty {
+		v.syncPaintOrders()
+	}
 }
 
 func (v *View) materializeDeferredSubtree(e deferredSubtreeEntry) {

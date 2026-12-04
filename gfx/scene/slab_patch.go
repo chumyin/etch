@@ -475,6 +475,87 @@ func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 	return true
 }
 
+// ChunkOrderSync tracks per-layer tie-break paint sequences during a tree-order
+// walk, marking a chunk dirty for incremental damage only when a clean chunk
+// crosses an earlier clean chunk on the same layer.
+type ChunkOrderSync struct {
+	order    []uint64
+	maxClean []uint64
+}
+
+// Reset clears per-layer counters while retaining backing storage for reuse.
+func (s *ChunkOrderSync) Reset() {
+	clear(s.order)
+	clear(s.maxClean)
+}
+
+// Visit assigns the next tree-order paint sequence to id on its owning layer.
+func (s *ChunkOrderSync) Visit(sc *Scene, id ChunkID) {
+	if sc == nil || !id.Valid() {
+		return
+	}
+	sc.slab.syncChunkOrder(id, &s.order, &s.maxClean)
+}
+
+func (s *Slab) syncChunkOrder(id ChunkID, orderByLayer, maxCleanByLayer *[]uint64) {
+	sl := s.slotFor(id)
+	if sl == nil {
+		return
+	}
+	lid := int(sl.layer)
+	if lid >= len(*orderByLayer) {
+		need := lid + 1
+		if need <= cap(*orderByLayer) {
+			oldLen := len(*orderByLayer)
+			*orderByLayer = (*orderByLayer)[:need]
+			clear((*orderByLayer)[oldLen:])
+		} else {
+			grown := make([]uint64, need, max(cap(*orderByLayer)*2, need))
+			copy(grown, *orderByLayer)
+			*orderByLayer = grown
+		}
+	}
+	if lid >= len(*maxCleanByLayer) {
+		need := lid + 1
+		if need <= cap(*maxCleanByLayer) {
+			oldLen := len(*maxCleanByLayer)
+			*maxCleanByLayer = (*maxCleanByLayer)[:need]
+			clear((*maxCleanByLayer)[oldLen:])
+		} else {
+			grown := make([]uint64, need, max(cap(*maxCleanByLayer)*2, need))
+			copy(grown, *maxCleanByLayer)
+			*maxCleanByLayer = grown
+		}
+	}
+	(*orderByLayer)[lid]++
+	nextSeq := (*orderByLayer)[lid]
+	oldSeq := sl.allocSeq
+	crossed := false
+	if !sl.isDirty() {
+		if oldSeq < (*maxCleanByLayer)[lid] {
+			crossed = true
+		} else {
+			(*maxCleanByLayer)[lid] = oldSeq
+		}
+	}
+	if oldSeq == nextSeq && !crossed {
+		return
+	}
+	sl.allocSeq = nextSeq
+	if nextSeq > s.allocSeq {
+		s.allocSeq = nextSeq
+	}
+	if crossed {
+		s.markSlotDirty(id.Index(), sl)
+	}
+	if lid < len(s.layerGridVer) {
+		s.layerGridVer[lid]++
+	}
+	s.version++
+	s.orderDirty = true
+	s.batchMetaDirty = true
+}
+
 // SetChunkAtlasRefs updates explicit retained atlas page pins held by chunk id,
 // pinning new references before unpinning replaced ones. If any new reference
 // fails to pin, newly acquired pins are rolled back and false is returned.

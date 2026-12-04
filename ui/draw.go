@@ -182,7 +182,8 @@ func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h floa
 	curScale := v.commitScale()
 	repackEpoch := v.atlasRepackEpoch()
 	v.lastDrawRepackEpoch = repackEpoch
-	if nd.canvas == nil {
+	wasNew := nd.canvas == nil
+	if wasNew {
 		nd.canvas = canvas.NewCanvas(v.surf, effLayer, drawZ)
 		nd.dirty = true
 	}
@@ -237,6 +238,9 @@ func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h floa
 	} else {
 		nd.canvas.ResetPrimitives()
 		nd.canvas.CommitOver()
+	}
+	if wasNew && !v.paintOrderFullDFS {
+		v.paintOrderDirty = true
 	}
 }
 

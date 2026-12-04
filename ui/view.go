@@ -95,6 +95,9 @@ type View struct {
 	hitRegionOrder        uint32
 	hitOrderDirty         bool
 	hitOrderFullDFS       bool
+	paintOrderDirty       bool
+	paintOrderFullDFS     bool
+	paintOrderSync        scene.ChunkOrderSync
 	hitSubtreeBits        []uint64
 	capturedNode          NodeID
 	eventPathBuf          []NodeID
@@ -553,6 +556,8 @@ func (v *View) onSurfaceDetach(_ *engine.Surface) {
 	v.chunkMemos = v.chunkMemos[:1]
 	v.hitRegionOrder = 0
 	v.hitOrderDirty = false
+	v.paintOrderDirty = false
+	v.paintOrderSync.Reset()
 }
 
 // Env returns the latest environment snapshot from the bound surface.

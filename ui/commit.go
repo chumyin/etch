@@ -128,9 +128,13 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 			v.hitRegionOrder = 0
 			v.hitOrderFullDFS = true
 		}
+		if sc := v.surf.Scene(); sc != nil && sc.Slab().Stats().LiveChunks == 0 {
+			v.paintOrderFullDFS = true
+		}
 	}
 	v.commitSubtree(v.rootNode, 0, 0, 0, commitScrollCtx{})
 	v.hitOrderFullDFS = false
+	v.paintOrderFullDFS = false
 	v.finishCommitFrame(dirty)
 }
 
@@ -142,6 +146,9 @@ func (v *View) finishCommitFrame(dirty input.DirtyScope) {
 		v.syncHitRegionOrders()
 	}
 	v.syncWindowedTexts(true)
+	if v.paintOrderDirty {
+		v.syncPaintOrders()
+	}
 	if v.liveRtAnchors > 0 && dirty&input.DirtyPaint != 0 && v.atlasRepackEpoch() != v.lastAnchorRepackEpoch {
 		v.refreshAnchorsOnMotion()
 	}
@@ -891,6 +898,9 @@ func (v *View) syncSingleChunk(owner NodeID, layer scene.LayerID, zOrder int32) 
 	}
 	if n.chunk == 0 {
 		n.chunk = sc.AllocChunk(layer, zOrder, v.primBuf)
+		if !v.paintOrderFullDFS {
+			v.paintOrderDirty = true
+		}
 		return
 	}
 	sc.SetChunkLayer(n.chunk, layer, zOrder)
