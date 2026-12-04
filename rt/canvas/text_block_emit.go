@@ -1,12 +1,13 @@
-package engine
+package canvas
 
 import (
-	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/internal/os/driver"
-	sysinput "github.com/ekesti/etch/sys/input"
 	"sort"
 	"unicode/utf8"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/gfx/text"
+	sysinput "github.com/ekesti/etch/sys/input"
 )
 
 // Sync re-shapes only if needed and patches b's retained chunks in Scene
@@ -24,12 +25,14 @@ func (b *TextBlock) Sync() bool {
 		b.lastTextGen = textGen
 	}
 	scale := float32(1)
-	if b.surf != nil && b.surf.scale > 0 {
-		scale = b.surf.scale
-	}
 	var repackEpoch uint64
-	if b.surf != nil && b.surf.rt != nil && b.surf.rt.AtlasPool != nil {
-		repackEpoch = b.surf.rt.AtlasPool.RepackEpoch()
+	if b.surf != nil {
+		if sc := b.surf.Scale(); sc > 0 {
+			scale = sc
+		}
+		if rt := b.surf.Runtime(); rt != nil && rt.AtlasPool != nil {
+			repackEpoch = rt.AtlasPool.RepackEpoch()
+		}
 	}
 	if b.lastScale != scale || b.lastRepackEpoch != repackEpoch {
 		b.chunkDirty = true
@@ -172,20 +175,14 @@ func (b *TextBlock) commitSelectionPrims(selPrims []scene.Primitive, selBuf []te
 		}
 		changed = true
 	}
-	if b.surf != nil {
-		b.surf.textSelScratch = selPrims[:0]
-		b.surf.textRectScratch = selBuf[:0]
-	}
+	b.selScratch = selPrims[:0]
+	b.rectScratch = selBuf[:0]
 	return needGlyphs, changed
 }
 
 func (b *TextBlock) syncSelectionOverlay(l *text.Layout, firstLine, lastLine int, hasBg, hasSel bool) (needGlyphs, changed bool) {
-	var selPrims []scene.Primitive
-	var selBuf []text.Rect
-	if b.surf != nil {
-		selPrims = b.surf.textSelScratch[:0]
-		selBuf = b.surf.textRectScratch[:0]
-	}
+	selPrims := b.selScratch[:0]
+	selBuf := b.rectScratch[:0]
 	ox, oy := b.spec.OriginX, b.spec.OriginY
 	if hasBg && firstLine < lastLine {
 		bgIdx := 0
@@ -232,12 +229,8 @@ func (b *TextBlock) syncSelectionOverlay(l *text.Layout, firstLine, lastLine int
 }
 
 func (b *TextBlock) syncDocSelectionOverlay(doc *text.DocLayout, y0, y1 float32, hasBg, hasSel bool) (needGlyphs, changed bool) {
-	var selPrims []scene.Primitive
-	var selBuf []text.Rect
-	if b.surf != nil {
-		selPrims = b.surf.textSelScratch[:0]
-		selBuf = b.surf.textRectScratch[:0]
-	}
+	selPrims := b.selScratch[:0]
+	selBuf := b.rectScratch[:0]
 	ox, oy := b.spec.OriginX, b.spec.OriginY
 	if hasBg {
 		bgIdx := 0
@@ -306,9 +299,9 @@ func (b *TextBlock) commitGlyphPrims(prims []scene.Primitive) (needOverlay bool)
 			needOverlay = true
 		}
 	}
+	b.primScratch = prims[:0]
 	if b.surf != nil {
-		b.surf.textPrimScratch = prims[:0]
-		if b.surf.rt != nil && b.surf.rt.AtlasPool != nil && b.surf.rt.AtlasPool.Full() {
+		if rt := b.surf.Runtime(); rt != nil && rt.AtlasPool != nil && rt.AtlasPool.Full() {
 			b.chunkDirty = true
 		}
 	}
@@ -316,10 +309,7 @@ func (b *TextBlock) commitGlyphPrims(prims []scene.Primitive) (needOverlay bool)
 }
 
 func (b *TextBlock) syncGlyphChunk(l *text.Layout, firstLine, lastLine int, scale float32) (needOverlay bool) {
-	var prims []scene.Primitive
-	if b.surf != nil {
-		prims = b.surf.textPrimScratch[:0]
-	}
+	prims := b.primScratch[:0]
 	if l != nil && len(l.Lines) > 0 {
 		decIdx := 0
 		for li := firstLine; li < lastLine; li++ {
@@ -364,10 +354,7 @@ func (b *TextBlock) syncGlyphChunk(l *text.Layout, firstLine, lastLine int, scal
 }
 
 func (b *TextBlock) syncDocGlyphChunk(doc *text.DocLayout, y0, y1, scale float32) (needOverlay bool) {
-	var prims []scene.Primitive
-	if b.surf != nil {
-		prims = b.surf.textPrimScratch[:0]
-	}
+	prims := b.primScratch[:0]
 	decIdx := 0
 	src := doc.Source()
 	doc.ForEachVisibleLine(y0, y1, func(lineIdx int, paraIdx int, paraY float32, line *text.Line) bool {
@@ -468,8 +455,61 @@ func (b *TextBlock) syncDocCaretOverlay(doc *text.DocLayout, y0, y1 float32, has
 	return b.commitCaretSlice(caretSlice)
 }
 
+type glyphCurveKey struct {
+	font *text.Font
+	id   uint32
+}
+
+type glyphCurveEntry struct {
+	shapeID uint16
+	bbox    [4]float32
+	valid   bool
+}
+
+func (b *TextBlock) internGlyphCurve(f *text.Font, id uint32) (uint16, [4]float32, bool) {
+	if b == nil || b.sc == nil || f == nil || f.Color() {
+		return 0, [4]float32{}, false
+	}
+	if b.glyphCurves == nil {
+		b.glyphCurves = make(map[glyphCurveKey]glyphCurveEntry, 256)
+	}
+	key := glyphCurveKey{font: f, id: id}
+	if e, ok := b.glyphCurves[key]; ok {
+		return e.shapeID, e.bbox, e.valid
+	}
+	segs := text.GlyphPath(f, id)
+	if len(segs) == 0 {
+		b.glyphCurves[key] = glyphCurveEntry{valid: false}
+		return 0, [4]float32{}, false
+	}
+	curves := b.sc.Curves()
+	if curves == nil {
+		return 0, [4]float32{}, false
+	}
+	shapeID, bbox, ok := curves.Intern(0, true, func(cb *scene.CurveBuilder) {
+		for i := range segs {
+			seg := segs[i]
+			switch seg.Op {
+			case text.PathMove:
+				cb.MoveTo(seg.Pts[0][0], -seg.Pts[0][1])
+			case text.PathLine:
+				cb.LineTo(seg.Pts[0][0], -seg.Pts[0][1])
+			case text.PathQuad:
+				cb.QuadTo(seg.Pts[0][0], -seg.Pts[0][1], seg.Pts[1][0], -seg.Pts[1][1])
+			case text.PathCubic:
+				cb.CubicTo(seg.Pts[0][0], -seg.Pts[0][1], seg.Pts[1][0], -seg.Pts[1][1], seg.Pts[2][0], -seg.Pts[2][1])
+			case text.PathClose:
+				cb.Close()
+			}
+		}
+	})
+	e := glyphCurveEntry{shapeID: shapeID, bbox: bbox, valid: ok}
+	b.glyphCurves[key] = e
+	return e.shapeID, e.bbox, e.valid
+}
+
 func (b *TextBlock) appendLine(dst []scene.Primitive, l *text.Layout, li int, scale float32) []scene.Primitive {
-	if b.spec.OutlineCurves && b.surf != nil {
+	if b.spec.OutlineCurves && b.sc != nil {
 		return b.appendOutlineLine(dst, &l.Lines[li], 0, 0, scale)
 	}
 	if !b.spec.JoinedRuns || !b.spec.Opaque || len(l.Lines[li].Glyphs) <= 1 {
@@ -502,7 +542,7 @@ func (b *TextBlock) appendOutlineLine(dst []scene.Primitive, line *text.Line, ru
 		gx := gl.X
 		gy := line.GlyphY(*gl) + yOff
 		if !gl.Font.Color() {
-			if shapeID, bbox, ok := b.surf.internGlyphCurve(gl.Font, gl.ID); ok {
+			if shapeID, bbox, ok := b.internGlyphCurve(gl.Font, gl.ID); ok {
 				bw := bbox[2] - bbox[0]
 				bh := bbox[3] - bbox[1]
 				if bw <= 0 || bh <= 0 {
@@ -648,25 +688,21 @@ func (b *TextBlock) appendJoinedLine(dst []scene.Primitive, line *text.Line, run
 	return dst
 }
 
-// SyncIME pushes the caret geometry and selection snapshot to Surface.input().SetTextInput.
+// SyncIME pushes the caret geometry and selection snapshot to Surface.SetTextInput.
 // layerOriginX and layerOriginY specify the block's parent layer origin in surface DIPs.
 func (b *TextBlock) SyncIME(layerOriginX, layerOriginY float64, purpose sysinput.TextInputPurpose, active bool) {
 	b.SyncIMEWithOptions(layerOriginX, layerOriginY, purpose, active, nil, false)
 }
 
 // SyncIMEWithOptions pushes the caret geometry, selection snapshot, and optional custom
-// TextInputClient / NoInputMethod flag to Surface.input().SetTextInput.
+// TextInputClient / NoInputMethod flag to Surface.SetTextInput.
 // layerOriginX and layerOriginY specify the block's parent layer origin in surface DIPs.
 func (b *TextBlock) SyncIMEWithOptions(layerOriginX, layerOriginY float64, purpose sysinput.TextInputPurpose, active bool, client sysinput.TextInputClient, noInputMethod bool) {
 	if b == nil || b.surf == nil {
 		return
 	}
-	input := b.surf.input()
-	if input == nil {
-		return
-	}
 	if !active {
-		input.SetTextInput(driver.TextInputState{Active: false})
+		b.surf.SetTextInput(sysinput.TextInputState{Active: false})
 		return
 	}
 	var cx, cy, ch float32
@@ -712,10 +748,10 @@ func (b *TextBlock) SyncIMEWithOptions(layerOriginX, layerOriginY float64, purpo
 	if w <= 0 {
 		w = 1
 	}
-	input.SetTextInput(driver.TextInputState{
+	b.surf.SetTextInput(sysinput.TextInputState{
 		Active:  true,
 		Purpose: purpose,
-		Caret: driver.RectF{
+		Caret: geom.RectF{
 			X: layerOriginX + float64(b.spec.OriginX) + float64(cx),
 			Y: layerOriginY + float64(b.spec.OriginY) + float64(cy),
 			W: float64(w),

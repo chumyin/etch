@@ -7,7 +7,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/binding"
-	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/motion"
 )
 
@@ -435,7 +435,7 @@ type coldText struct {
 	lastParams     text.Params
 	color          Color
 	colorRes       uint32
-	block          *engine.TextBlock
+	block          *canvas.TextBlock
 	node           NodeID
 	scrollAnc      NodeID
 	gen            uint32

@@ -4,6 +4,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
+	rtcanvas "github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
@@ -105,7 +106,7 @@ func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
 	uiHovers := 0
 	unmountCalls := 0
 	var lastAnchor NodeAnchor
-	var canvas *engine.Canvas
+	var canvas *rtcanvas.Canvas
 	var scrollSt ScrollState
 	var tv *TestView
 	var err error
@@ -144,7 +145,7 @@ func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
 							return
 						}
 						if canvas == nil {
-							canvas = engine.NewCanvas(a.Surface, a.Layer, 0)
+							canvas = rtcanvas.NewCanvas(a.Surface, a.Layer, 0)
 							canvas.AllocSubChunk(0, []scene.Primitive{
 								scene.InlineRectPrimitive(a.Layer, 0, 0, 260, 200, [4]float32{}, 0, scene.PackRGBA8(220, 38, 38, 255)),
 							})

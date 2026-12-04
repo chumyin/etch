@@ -1,13 +1,15 @@
-package engine
+package canvas
 
 import (
 	"math"
 	"math/bits"
 
 	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/rt/engine"
 )
 
 // PathOp identifies one geometric segment command inside a vector PathSpec.
@@ -91,7 +93,7 @@ type bakedSlot struct {
 // into L0 AtlasShape using a pointer-free noscan slot table and intrusive O(1)
 // LRU eviction so repeated frames execute with zero Bezier flattening and zero allocs.
 type PathCache struct {
-	rt         *Runtime
+	rt         *engine.Runtime
 	byKey      map[uint64]int32
 	slots      []bakedSlot
 	freeList   []int32
@@ -107,14 +109,42 @@ type PathCache struct {
 	pixScratch     []byte
 }
 
+// PathsFor returns the shared retained PathCache attached to rt, lazily
+// initializing it and registering residency and close hooks on first use.
+func PathsFor(rt *engine.Runtime) *PathCache {
+	if rt == nil {
+		return nil
+	}
+	if pc, ok := rt.PathCache().(*PathCache); ok && pc != nil {
+		return pc
+	}
+	v := rt.EnsurePathCache(func() (any, func(gpu.ResidencyTier), func()) {
+		pc := NewPathCache(rt)
+		onRes := func(tier gpu.ResidencyTier) {
+			switch tier {
+			case gpu.ResidencyLowMemory:
+				pc.Clear()
+			case gpu.ResidencyHidden:
+				pc.Trim(pc.Cap() / 4)
+			}
+		}
+		onClose := func() {
+			pc.Clear()
+		}
+		return pc, onRes, onClose
+	})
+	pc, _ := v.(*PathCache)
+	return pc
+}
+
 // NewPathCache creates a retained ShapeAtlas path cache backed by rt with default capacity.
-func NewPathCache(rt *Runtime) *PathCache {
+func NewPathCache(rt *engine.Runtime) *PathCache {
 	return NewPathCacheWithCap(rt, defaultPathCacheCap)
 }
 
 // NewPathCacheWithCap creates a retained ShapeAtlas path cache backed by rt
 // bounded to maxEntries slots with O(1) LRU eviction.
-func NewPathCacheWithCap(rt *Runtime, maxEntries int) *PathCache {
+func NewPathCacheWithCap(rt *engine.Runtime, maxEntries int) *PathCache {
 	if maxEntries < 1 {
 		maxEntries = defaultPathCacheCap
 	}

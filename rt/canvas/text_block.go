@@ -1,4 +1,4 @@
-package engine
+package canvas
 
 import (
 	"cmp"
@@ -8,6 +8,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/rt/engine"
 )
 
 // TextColorSpan overrides the glyph foreground ParamID (or InlineRGBA when Param == 0) over rune range [Start, End).
@@ -75,7 +76,7 @@ func shouldUseDocLayout(spec TextBlockSpec) bool {
 // Editing text updates ONLY this TextBlock's ChunkID (zero root-tree rebuild), and
 // recoloring updates only ParamTable in zero relayout / zero allocations.
 type TextBlock struct {
-	surf       *Surface
+	surf       *engine.Surface
 	sc         *scene.Scene
 	sys        *text.System
 	spec       TextBlockSpec
@@ -86,6 +87,10 @@ type TextBlock struct {
 	caretChunk scene.ChunkID
 
 	caretPrims      [1]scene.Primitive
+	primScratch     []scene.Primitive
+	selScratch      []scene.Primitive
+	rectScratch     []text.Rect
+	glyphCurves     map[glyphCurveKey]glyphCurveEntry
 	fgSpans         []text.ColorSpan
 	bgSpans         []TextBgSpan
 	decs            []TextDecorationSpan
@@ -106,13 +111,13 @@ type TextBlock struct {
 }
 
 // NewTextBlock constructs a retained TextBlock bound to s (laying out initial Params lazily or on Sync).
-func NewTextBlock(s *Surface, spec TextBlockSpec) *TextBlock {
+func NewTextBlock(s *engine.Surface, spec TextBlockSpec) *TextBlock {
 	var sc *scene.Scene
 	var sys *text.System
 	if s != nil {
-		sc = s.sc
-		if s.rt != nil {
-			sys = s.rt.Text
+		sc = s.Scene()
+		if rt := s.Runtime(); rt != nil {
+			sys = rt.Text
 		}
 	}
 	if spec.CaretParam == 0 && spec.FgParam != 0 {

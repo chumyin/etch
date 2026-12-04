@@ -6,7 +6,7 @@ import (
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt/engine"
+	rtcanvas "github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
@@ -546,7 +546,7 @@ func newStage3IncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Re
 		paletteOpen:  ui.NewState(false),
 		paletteQuery: ui.NewState("jump to section"),
 	}
-	var canvas *engine.Canvas
+	var canvas *rtcanvas.Canvas
 	palSpec := motion.TransitionSpec{Duration: 180 * time.Millisecond, Bezier: motion.EaseStandard}
 	fg := ui.Hex(0xF8FAFC)
 
@@ -580,7 +580,7 @@ func newStage3IncipitCanvasScenario(tb testing.TB, backend string, rec *probe.Re
 						Anchor(func(a *ui.NodeAnchor) {
 							s.anchorLayer = a.Layer
 							if canvas == nil && a.Visible {
-								canvas = engine.NewCanvas(a.Surface, a.Layer, 0)
+								canvas = rtcanvas.NewCanvas(a.Surface, a.Layer, 0)
 								sc := a.Surface.Scene()
 								for u := range stage3ComplexIncipitUnits {
 									pID, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.92, 0.94, 0.98, 1}})

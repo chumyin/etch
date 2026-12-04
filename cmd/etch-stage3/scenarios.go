@@ -6,7 +6,7 @@ import (
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt/engine"
+	rtcanvas "github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
@@ -321,7 +321,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 		numUnits := cfg.Blocks
 		rebuilds := 0
 		var anchorLayer scene.LayerID
-		var canvas *engine.Canvas
+		var canvas *rtcanvas.Canvas
 		themeParams := make([]scene.ParamID, numUnits)
 		fg := ui.Hex(0xF8FAFC)
 		tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -352,7 +352,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 						Anchor(func(a *ui.NodeAnchor) {
 							anchorLayer = a.Layer
 							if canvas == nil && a.Visible {
-								canvas = engine.NewCanvas(a.Surface, a.Layer, 0)
+								canvas = rtcanvas.NewCanvas(a.Surface, a.Layer, 0)
 								sc := a.Surface.Scene()
 								for u := range numUnits {
 									pID, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.92, 0.94, 0.98, 1}})
@@ -800,7 +800,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 		paletteOpen := ui.NewState(false)
 		paletteQuery := ui.NewState("jump to section")
 		palSpec := motion.TransitionSpec{Duration: 180 * time.Millisecond, Bezier: motion.EaseStandard}
-		var canvas *engine.Canvas
+		var canvas *rtcanvas.Canvas
 		var anchorLayer scene.LayerID
 		fg := ui.Hex(0xF8FAFC)
 		rebuilds := 0
@@ -835,7 +835,7 @@ func buildHeadlessScenario(name, backend string, cfg stage3Config, pool *labelPo
 							Anchor(func(a *ui.NodeAnchor) {
 								anchorLayer = a.Layer
 								if canvas == nil && a.Visible {
-									canvas = engine.NewCanvas(a.Surface, a.Layer, 0)
+									canvas = rtcanvas.NewCanvas(a.Surface, a.Layer, 0)
 									sc := a.Surface.Scene()
 									for u := range units {
 										pID, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.92, 0.94, 0.98, 1}})

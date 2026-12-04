@@ -1,4 +1,4 @@
-package engine_test
+package canvas_test
 
 import (
 	"fmt"
@@ -11,6 +11,7 @@ import (
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
 )
@@ -29,7 +30,7 @@ func TestTextBlock1MColdOpenAndSourceEdit(t *testing.T) {
 	doc := buildLargeMultiParaText(1 << 20)
 	src := text.NewSource(doc)
 
-	var tb *engine.TextBlock
+	var tb *canvas.TextBlock
 	var fgParam, selParam scene.ParamID
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:   800,
@@ -43,7 +44,7 @@ func TestTextBlock1MColdOpenAndSourceEdit(t *testing.T) {
 				sc := s.Scene()
 				fgParam, _ = sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.95, 0.95, 0.98, 1)})
 				selParam, _ = sc.Params().Alloc(scene.ParamEntry{Color: binding.PremulRGBA(0.25, 0.45, 0.9, 0.4)})
-				tb = engine.NewTextBlock(s, engine.TextBlockSpec{
+				tb = canvas.NewTextBlock(s, canvas.TextBlockSpec{
 					Layer:    0,
 					ZOrder:   1,
 					FgParam:  fgParam,
@@ -139,8 +140,8 @@ func TestTextBlock1MColdOpenAndSourceEdit(t *testing.T) {
 	// Foreground / selection / IME window mapping on DocLayout-backed TextBlock.
 	rStart, rEnd := src.ParagraphRuneRange(editPara)
 	tb.SetFgSpans([]text.ColorSpan{{Start: rStart, End: rEnd, InlineRGBA: scene.PackRGBA8(255, 180, 90, 255)}})
-	tb.SetBgSpans([]engine.TextBgSpan{{Start: rStart, End: rStart + 10, InlineRGBA: scene.PackRGBA8(40, 80, 120, 180)}})
-	tb.SetDecorations([]engine.TextDecorationSpan{{Start: rStart, End: rStart + 10, Kind: text.Underline}})
+	tb.SetBgSpans([]canvas.TextBgSpan{{Start: rStart, End: rStart + 10, InlineRGBA: scene.PackRGBA8(40, 80, 120, 180)}})
+	tb.SetDecorations([]canvas.TextDecorationSpan{{Start: rStart, End: rStart + 10, Kind: text.Underline}})
 	// Even a full-document Select All must only emit visible selection rects without shaping offscreen paragraphs.
 	shapedBeforeSel := dl.ShapedCount()
 	tb.SetSelection(0, src.RuneLen(), rStart+5, true)
@@ -187,7 +188,7 @@ func TestTextBlockAutoDocLayoutThresholdAndFallbackMaterialize(t *testing.T) {
 	}
 	defer h.Close()
 
-	tb := engine.NewTextBlock(h.Surface, engine.TextBlockSpec{
+	tb := canvas.NewTextBlock(h.Surface, canvas.TextBlockSpec{
 		Layer:      0,
 		ZOrder:     1,
 		InlineRGBA: scene.PackRGBA8(240, 240, 240, 255),
@@ -226,7 +227,7 @@ func TestTextBlockSetTextPreservesDocLayout(t *testing.T) {
 	}
 	defer h.Close()
 
-	tb := engine.NewTextBlock(h.Surface, engine.TextBlockSpec{
+	tb := canvas.NewTextBlock(h.Surface, canvas.TextBlockSpec{
 		Layer:      0,
 		ZOrder:     1,
 		InlineRGBA: scene.PackRGBA8(240, 240, 240, 255),
@@ -279,7 +280,7 @@ func TestTextBlockSetText240LinesMidEdit(t *testing.T) {
 	}
 	defer h.Close()
 
-	tb := engine.NewTextBlock(h.Surface, engine.TextBlockSpec{
+	tb := canvas.NewTextBlock(h.Surface, canvas.TextBlockSpec{
 		Layer:      0,
 		ZOrder:     1,
 		InlineRGBA: scene.PackRGBA8(248, 250, 252, 255),

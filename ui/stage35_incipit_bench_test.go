@@ -6,7 +6,7 @@ import (
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe"
@@ -1615,7 +1615,7 @@ type stage35CustomEditorScenario struct {
 	scrollSt       *ui.ScrollState
 	src            *text.Source
 	doc            *text.DocLayout
-	canvas         *engine.Canvas
+	canvas         *canvas.Canvas
 	chunks         map[int]customEditorChunk
 	overlayChunk   scene.ChunkID
 	primsBuf       []scene.Primitive
@@ -1740,7 +1740,7 @@ func newStage35CustomEditorScenario(tb testing.TB, backend string, rec *probe.Re
 									return
 								}
 								if s.canvas == nil {
-									s.canvas = engine.NewCanvas(a.Surface, a.Layer, 0)
+									s.canvas = canvas.NewCanvas(a.Surface, a.Layer, 0)
 									a.OnUnmount = func() {
 										s.unmountCount++
 										if s.canvas != nil {

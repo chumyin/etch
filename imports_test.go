@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -15,10 +16,10 @@ const modulePrefix = "github.com/ekesti/etch/"
 
 func TestSemanticTierImportDAG(t *testing.T) {
 	fset := token.NewFileSet()
-	for _, tier := range []string{"gfx", "rt", "ui", "internal"} {
+	for _, tier := range []string{"gfx", "rt", "ui", "kit", "sys", "native", "internal"} {
 		err := filepath.WalkDir(tier, func(p string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
-				if d == nil && tier == "ui" {
+				if d == nil && os.IsNotExist(walkErr) {
 					return nil
 				}
 				return walkErr
@@ -44,44 +45,40 @@ func TestSemanticTierImportDAG(t *testing.T) {
 				}
 				relImp := strings.TrimPrefix(impPath, modulePrefix)
 
-				if relPkg == "gfx/geom" {
-					if strings.HasPrefix(relImp, "internal/") || relImp == "internal" ||
-						relImp == "rt" || strings.HasPrefix(relImp, "rt/") ||
-						relImp == "ui" || strings.HasPrefix(relImp, "ui/") {
-						t.Errorf("%s (%s): gfx/geom must not import %s", p, relPkg, impPath)
+				switch {
+				case relPkg == "gfx/geom":
+					t.Errorf("%s (%s): gfx/geom must not import any module package (%s)", p, relPkg, impPath)
+				case tier == "gfx":
+					if !hasPkgPrefix(relImp, "gfx") {
+						t.Errorf("%s (%s): gfx tier must only import gfx/* (not %s)", p, relPkg, impPath)
 					}
-					continue
-				}
-
-				if tier == "gfx" {
-					if relImp == "rt" || strings.HasPrefix(relImp, "rt/") ||
-						relImp == "ui" || strings.HasPrefix(relImp, "ui/") ||
-						relImp == "internal" || strings.HasPrefix(relImp, "internal/") {
-						t.Errorf("%s (%s): gfx tier must not import %s", p, relPkg, impPath)
+				case relPkg == "sys/transfer":
+					t.Errorf("%s (%s): sys/transfer must not import any module package (%s)", p, relPkg, impPath)
+				case relPkg == "sys/input":
+					if relImp != "gfx/geom" && relImp != "sys/transfer" {
+						t.Errorf("%s (%s): sys/input must only import gfx/geom or sys/transfer (not %s)", p, relPkg, impPath)
 					}
-				}
-
-				if tier == "rt" {
-					if relImp == "ui" || strings.HasPrefix(relImp, "ui/") ||
-						isOSBackendImport(relImp) {
+				case tier == "rt":
+					if hasPkgPrefix(relImp, "ui") || hasPkgPrefix(relImp, "kit") ||
+						hasPkgPrefix(relImp, "native") || isOSBackendImport(relImp) {
 						t.Errorf("%s (%s): rt tier must not import %s", p, relPkg, impPath)
 					}
-					if relPkg != "rt/enginetest" && (relImp == "internal/os/mock" || strings.HasPrefix(relImp, "internal/os/mock/")) {
+					if relPkg != "rt/enginetest" && hasPkgPrefix(relImp, "internal/os/mock") {
 						t.Errorf("%s (%s): production rt package must not import %s", p, relPkg, impPath)
 					}
-				}
-
-				if relPkg == "ui" {
-					if relImp == "internal" || strings.HasPrefix(relImp, "internal/") ||
-						relImp == "rt/enginetest" || strings.HasPrefix(relImp, "rt/enginetest/") {
+				case relPkg == "ui":
+					if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "kit") ||
+						hasPkgPrefix(relImp, "native") || hasPkgPrefix(relImp, "rt/enginetest") {
 						t.Errorf("%s (%s): ui tier must not import %s", p, relPkg, impPath)
 					}
-				}
-
-				if tier == "internal" && isOSBackendImport(relPkg) {
-					if relImp == "rt" || strings.HasPrefix(relImp, "rt/") ||
-						relImp == "ui" || strings.HasPrefix(relImp, "ui/") {
-						t.Errorf("%s (%s): OS backend must not import %s", p, relPkg, impPath)
+				case tier == "kit":
+					if hasPkgPrefix(relImp, "internal") || hasPkgPrefix(relImp, "rt/enginetest") || hasPkgPrefix(relImp, "ui/uitest") {
+						t.Errorf("%s (%s): kit tier must not import %s", p, relPkg, impPath)
+					}
+				case tier == "internal" && hasPkgPrefix(relPkg, "internal/os"):
+					if hasPkgPrefix(relImp, "rt") || hasPkgPrefix(relImp, "ui") ||
+						hasPkgPrefix(relImp, "kit") || hasPkgPrefix(relImp, "native") {
+						t.Errorf("%s (%s): internal/os package must not import %s", p, relPkg, impPath)
 					}
 				}
 			}
@@ -95,16 +92,21 @@ func TestSemanticTierImportDAG(t *testing.T) {
 
 func TestNoExportedInternalTypeLeaks(t *testing.T) {
 	fset := token.NewFileSet()
-	for _, tier := range []string{"gfx", "rt", "ui"} {
+	for _, tier := range []string{".", "gfx", "rt", "ui", "kit", "sys", "native"} {
 		err := filepath.WalkDir(tier, func(p string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
-				if d == nil && tier == "ui" {
+				if d == nil && os.IsNotExist(walkErr) {
 					return nil
 				}
 				return walkErr
 			}
 			if d.IsDir() {
-				if d.Name() == "testdata" {
+				base := d.Name()
+				if p != "." && (strings.HasPrefix(base, ".") || base == "testdata" || base == "references" || base == "internal" || base == "cmd") {
+					return filepath.SkipDir
+				}
+				// Root walk inspects only root *.go files; sub-tiers have their own walks.
+				if tier == "." && p != "." {
 					return filepath.SkipDir
 				}
 				return nil
@@ -148,6 +150,9 @@ func TestNoExportedInternalTypeLeaks(t *testing.T) {
 							if !ast.IsExported(s.Name.Name) {
 								continue
 							}
+							if isAllowlistedInternalType(relPkg, s.Name.Name) {
+								continue
+							}
 							if s.TypeParams != nil {
 								checkExportedTypeExpr(t, p, "type "+s.Name.Name, s.TypeParams, internalAliases)
 							}
@@ -173,8 +178,7 @@ func TestNoExportedInternalTypeLeaks(t *testing.T) {
 					if d.Recv != nil && !ast.IsExported(recvName) {
 						continue
 					}
-					// Allowlist only the sealed content.Content attachment entrypoint on rt/engine.Surface.
-					if relPkg == "rt/engine" && recvName == "Surface" && d.Name.Name == "AttachContent" {
+					if isAllowlistedInternalFunc(relPkg, recvName, d.Name.Name) {
 						continue
 					}
 					checkExportedTypeExpr(t, p, "func "+d.Name.Name, d.Type, internalAliases)
@@ -188,9 +192,27 @@ func TestNoExportedInternalTypeLeaks(t *testing.T) {
 	}
 }
 
+func isAllowlistedInternalType(relPkg, typeName string) bool {
+	return relPkg == "." && typeName == "Content"
+}
+
+func isAllowlistedInternalFunc(relPkg, recvName, funcName string) bool {
+	if relPkg == "rt/engine" && recvName == "Surface" && funcName == "AttachContent" {
+		return true
+	}
+	if relPkg == "sys/menu" && recvName == "MenuIcon" && funcName == "PlatformMenuIcon" {
+		return true
+	}
+	return false
+}
+
+func hasPkgPrefix(rel, prefix string) bool {
+	return rel == prefix || strings.HasPrefix(rel, prefix+"/")
+}
+
 func isOSBackendImport(relImp string) bool {
 	for _, prefix := range []string{"internal/os/darwin", "internal/os/windows", "internal/os/linux"} {
-		if relImp == prefix || strings.HasPrefix(relImp, prefix+"/") {
+		if hasPkgPrefix(relImp, prefix) {
 			return true
 		}
 	}

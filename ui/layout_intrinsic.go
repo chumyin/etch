@@ -4,7 +4,7 @@ import (
 	"math"
 
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/canvas"
 )
 
 // measureNode resolves intrinsic/constrained dimensions of id using the 4-slot LRU
@@ -502,7 +502,7 @@ func (v *View) measureTextNodeBase(id NodeID, maxW float32, rtl bool) (w, h, bas
 			srcPtr = ct.src.Source
 			srcVer = ct.src.Version()
 		}
-		ct.block = engine.NewTextBlock(v.surf, engine.TextBlockSpec{
+		ct.block = canvas.NewTextBlock(v.surf, canvas.TextBlockSpec{
 			Params:     params,
 			Source:     srcPtr,
 			InlineRGBA: ct.color.PackRGBA8(),

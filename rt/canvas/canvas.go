@@ -1,9 +1,10 @@
-package engine
+package canvas
 
 import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
 )
 
@@ -16,7 +17,7 @@ type subChunkEntry struct {
 // exposing direct access to retained ChunkIDs, LayerIDs, TextBlocks, PathCache,
 // pinned GPU ImageHandles, and spatial hit Regions without widget-tree overhead.
 type Canvas struct {
-	surf             *Surface
+	surf             *engine.Surface
 	layer            scene.LayerID
 	zOrder           int32
 	chunk            scene.ChunkID
@@ -36,18 +37,13 @@ type Canvas struct {
 }
 
 // NewCanvas allocates a retained Canvas on s mapped to layer.
-func NewCanvas(s *Surface, layer scene.LayerID, zOrder int32) *Canvas {
+func NewCanvas(s *engine.Surface, layer scene.LayerID, zOrder int32) *Canvas {
 	var paths *PathCache
 	var hitOwner, persistHitOwner uint32
 	if s != nil {
-		hitOwner = s.allocHitOwner()
-		persistHitOwner = s.allocHitOwner()
-		if s.rt != nil {
-			if s.rt.Paths == nil {
-				s.rt.Paths = NewPathCache(s.rt)
-			}
-			paths = s.rt.Paths
-		}
+		hitOwner = s.AllocHitOwner()
+		persistHitOwner = s.AllocHitOwner()
+		paths = PathsFor(s.Runtime())
 	}
 	return &Canvas{
 		surf:            s,
@@ -62,7 +58,7 @@ func NewCanvas(s *Surface, layer scene.LayerID, zOrder int32) *Canvas {
 }
 
 // Surface returns the parent engine.Surface.
-func (c *Canvas) Surface() *Surface {
+func (c *Canvas) Surface() *engine.Surface {
 	if c == nil {
 		return nil
 	}
@@ -74,7 +70,7 @@ func (c *Canvas) Scene() *scene.Scene {
 	if c == nil || c.surf == nil {
 		return nil
 	}
-	return c.surf.sc
+	return c.surf.Scene()
 }
 
 // Layer returns the owning scene.LayerID.
@@ -90,20 +86,21 @@ func (c *Canvas) SetLayer(layer scene.LayerID, zOrder, overZ int32) {
 	c.layer = layer
 	c.zOrder = zOrder
 	c.overZ = overZ
-	if !changed || c.surf == nil || c.surf.sc == nil {
+	sc := c.Scene()
+	if !changed || sc == nil {
 		return
 	}
 	if c.chunk != 0 {
-		c.surf.sc.SetChunkLayer(c.chunk, layer, zOrder)
+		sc.SetChunkLayer(c.chunk, layer, zOrder)
 	}
 	if c.overID != 0 {
-		c.surf.sc.SetChunkLayer(c.overID, layer, overZ)
+		sc.SetChunkLayer(c.overID, layer, overZ)
 	}
 	if layerChanged {
 		for i := range c.subChunks {
-			sc := c.subChunks[i]
-			if sc.id != 0 {
-				c.surf.sc.SetChunkLayer(sc.id, layer, sc.zOrder)
+			entry := c.subChunks[i]
+			if entry.id != 0 {
+				sc.SetChunkLayer(entry.id, layer, entry.zOrder)
 			}
 		}
 	}
@@ -118,15 +115,15 @@ func (c *Canvas) Clear() {
 	}
 	c.clearTransientHitRegions()
 	c.prims = c.prims[:0]
-	if c.surf != nil && c.surf.sc != nil {
+	if sc := c.Scene(); sc != nil {
 		freed := false
 		if c.chunk != 0 {
-			c.surf.sc.FreeChunk(c.chunk)
+			sc.FreeChunk(c.chunk)
 			c.chunk = 0
 			freed = true
 		}
 		if c.overID != 0 {
-			c.surf.sc.FreeChunk(c.overID)
+			sc.FreeChunk(c.overID)
 			c.overID = 0
 			freed = true
 		}
@@ -146,12 +143,13 @@ func (c *Canvas) ResetPrimitives() {
 
 // CommitBase commits staged primitives into c's base chunk (or frees the base chunk if empty).
 func (c *Canvas) CommitBase() {
-	if c == nil || c.surf == nil || c.surf.sc == nil {
+	sc := c.Scene()
+	if sc == nil {
 		return
 	}
 	if len(c.prims) == 0 {
 		if c.chunk != 0 {
-			c.surf.sc.FreeChunk(c.chunk)
+			sc.FreeChunk(c.chunk)
 			c.chunk = 0
 			c.surf.MarkDirty(content.DirtyPaint)
 		}
@@ -164,12 +162,13 @@ func (c *Canvas) CommitBase() {
 
 // CommitOver commits staged primitives into c's overlay chunk (or frees it if empty).
 func (c *Canvas) CommitOver() {
-	if c == nil || c.surf == nil || c.surf.sc == nil {
+	sc := c.Scene()
+	if sc == nil {
 		return
 	}
 	if len(c.prims) == 0 {
 		if c.overID != 0 {
-			c.surf.sc.FreeChunk(c.overID)
+			sc.FreeChunk(c.overID)
 			c.overID = 0
 			c.surf.MarkDirty(content.DirtyPaint)
 		}
@@ -190,9 +189,11 @@ func (c *Canvas) SetDraw(fn func(c *Canvas)) {
 		return
 	}
 	c.drawFn = fn
-	if fn == nil && c.surf != nil && c.surf.sc != nil && c.chunk != 0 {
-		c.surf.sc.FreeChunk(c.chunk)
-		c.chunk = 0
+	if fn == nil && c.chunk != 0 {
+		if sc := c.Scene(); sc != nil {
+			sc.FreeChunk(c.chunk)
+			c.chunk = 0
+		}
 	}
 	if c.surf != nil {
 		c.surf.MarkDirty(content.DirtyPaint)
@@ -206,9 +207,11 @@ func (c *Canvas) SetDrawOver(fn func(c *Canvas)) {
 		return
 	}
 	c.overFn = fn
-	if fn == nil && c.surf != nil && c.surf.sc != nil && c.overID != 0 {
-		c.surf.sc.FreeChunk(c.overID)
-		c.overID = 0
+	if fn == nil && c.overID != 0 {
+		if sc := c.Scene(); sc != nil {
+			sc.FreeChunk(c.overID)
+			c.overID = 0
+		}
 	}
 	if c.surf != nil {
 		c.surf.MarkDirty(content.DirtyPaint)
@@ -229,8 +232,8 @@ func (c *Canvas) AddPathFill(cmds []PathCmd, rule FillRule, ox, oy float32, colo
 		return
 	}
 	scale := float32(1)
-	if c.surf != nil && c.surf.scale > 0 {
-		scale = c.surf.scale
+	if c.surf != nil && c.surf.Scale() > 0 {
+		scale = c.surf.Scale()
 	}
 	c.prims = c.paths.EmitFill(c.prims, c.layer, cmds, rule, scale, ox, oy, colorParam, inlineRGBA)
 }
@@ -241,18 +244,22 @@ func (c *Canvas) AddPathStroke(cmds []PathCmd, strokeWidth, ox, oy float32, colo
 		return
 	}
 	scale := float32(1)
-	if c.surf != nil && c.surf.scale > 0 {
-		scale = c.surf.scale
+	if c.surf != nil && c.surf.Scale() > 0 {
+		scale = c.surf.Scale()
 	}
 	c.prims = c.paths.EmitStroke(c.prims, c.layer, cmds, strokeWidth, scale, ox, oy, colorParam, inlineRGBA)
 }
 
 // PinImage atomically allocates and pins a texture/PDF tile in Runtime.Images until UnpinAll/Free.
 func (c *Canvas) PinImage(w, h, stride int, format gpu.ImageFormat, pix []byte) (gpu.ImageHandle, bool) {
-	if c == nil || c.surf == nil || c.surf.rt == nil || c.surf.rt.Images == nil {
+	if c == nil || c.surf == nil {
 		return gpu.ImageHandle{}, false
 	}
-	handle, ok := c.surf.rt.Images.AllocPinned(w, h, stride, format, pix)
+	rt := c.surf.Runtime()
+	if rt == nil || rt.Images == nil {
+		return gpu.ImageHandle{}, false
+	}
+	handle, ok := rt.Images.AllocPinned(w, h, stride, format, pix)
 	if !ok {
 		return gpu.ImageHandle{}, false
 	}
@@ -279,8 +286,10 @@ func (c *Canvas) UnpinImage(handle gpu.ImageHandle) bool {
 	last := len(c.pinned) - 1
 	c.pinned[idx] = c.pinned[last]
 	c.pinned = c.pinned[:last]
-	if c.surf != nil && c.surf.rt != nil && c.surf.rt.Images != nil {
-		c.surf.rt.Images.UnpinAndRemove(h)
+	if c.surf != nil {
+		if rt := c.surf.Runtime(); rt != nil && rt.Images != nil {
+			rt.Images.UnpinAndRemove(h)
+		}
 	}
 	return true
 }
@@ -298,9 +307,11 @@ func (c *Canvas) UnpinAll() {
 	if c == nil {
 		return
 	}
-	if c.surf != nil && c.surf.rt != nil && c.surf.rt.Images != nil {
-		for _, h := range c.pinned {
-			c.surf.rt.Images.UnpinAndRemove(h)
+	if c.surf != nil {
+		if rt := c.surf.Runtime(); rt != nil && rt.Images != nil {
+			for _, h := range c.pinned {
+				rt.Images.UnpinAndRemove(h)
+			}
 		}
 	}
 	c.pinned = c.pinned[:0]
@@ -317,7 +328,11 @@ func (c *Canvas) AddImage(handle gpu.ImageHandle, x, y, w, h, radius float32, ti
 // AddHitRegion registers a transient retained hit region owned by c on the
 // Surface's HitIndex; transient regions are cleared in O(N) on Flush and Free.
 func (c *Canvas) AddHitRegion(r hit.Region) {
-	if c == nil || c.surf == nil || c.surf.hitIndex == nil {
+	if c == nil || c.surf == nil {
+		return
+	}
+	hitIdx := c.surf.Hit()
+	if hitIdx == nil {
 		return
 	}
 	if r.Layer == 0 && c.layer != 0 {
@@ -325,13 +340,17 @@ func (c *Canvas) AddHitRegion(r hit.Region) {
 	}
 	r.Owner = c.hitOwner
 	c.hasTransientHits = true
-	c.surf.hitIndex.Add(r)
+	hitIdx.Add(r)
 }
 
 // AddPersistentHitRegion registers a retained hit region owned by c that
 // survives Flush() calls until explicitly removed or Canvas.Free().
 func (c *Canvas) AddPersistentHitRegion(r hit.Region) {
-	if c == nil || c.surf == nil || c.surf.hitIndex == nil {
+	if c == nil || c.surf == nil {
+		return
+	}
+	hitIdx := c.surf.Hit()
+	if hitIdx == nil {
 		return
 	}
 	if r.Layer == 0 && c.layer != 0 {
@@ -339,20 +358,26 @@ func (c *Canvas) AddPersistentHitRegion(r hit.Region) {
 	}
 	r.Owner = c.persistHitOwner
 	c.hasPersistHits = true
-	c.surf.hitIndex.Add(r)
+	hitIdx.Add(r)
 }
 
 // RemovePersistentHitRegion removes a persistent hit region belonging to c by nodeID.
 func (c *Canvas) RemovePersistentHitRegion(nodeID uint64) bool {
-	if c == nil || c.surf == nil || c.surf.hitIndex == nil || !c.hasPersistHits {
+	if c == nil || c.surf == nil || !c.hasPersistHits {
 		return false
 	}
-	return c.surf.hitIndex.RemoveOwnedNode(c.persistHitOwner, nodeID)
+	hitIdx := c.surf.Hit()
+	if hitIdx == nil {
+		return false
+	}
+	return hitIdx.RemoveOwnedNode(c.persistHitOwner, nodeID)
 }
 
 func (c *Canvas) clearTransientHitRegions() {
-	if c.hasTransientHits && c.surf != nil && c.surf.hitIndex != nil {
-		c.surf.hitIndex.RemoveOwner(c.hitOwner)
+	if c.hasTransientHits && c.surf != nil {
+		if hitIdx := c.surf.Hit(); hitIdx != nil {
+			hitIdx.RemoveOwner(c.hitOwner)
+		}
 	}
 	c.hasTransientHits = false
 }
@@ -360,7 +385,7 @@ func (c *Canvas) clearTransientHitRegions() {
 // Flush runs SetDraw and SetDrawOver hooks (or commits direct AddPrimitive draws)
 // and patches the Canvas's retained chunks cleanly.
 func (c *Canvas) Flush() {
-	if c == nil || c.surf == nil || c.surf.sc == nil {
+	if c.Scene() == nil {
 		return
 	}
 	c.clearTransientHitRegions()
@@ -385,12 +410,13 @@ func (c *Canvas) Flush() {
 }
 
 func (c *Canvas) commitChunk(id *scene.ChunkID, zOrder int32, prims []scene.Primitive) {
+	sc := c.surf.Scene()
 	if *id == 0 {
-		*id = c.surf.sc.AllocChunk(c.layer, zOrder, prims)
+		*id = sc.AllocChunk(c.layer, zOrder, prims)
 		return
 	}
-	if !c.surf.sc.UpdateChunk(*id, prims) {
-		*id = c.surf.sc.AllocChunk(c.layer, zOrder, prims)
+	if !sc.UpdateChunk(*id, prims) {
+		*id = sc.AllocChunk(c.layer, zOrder, prims)
 	}
 }
 
@@ -400,22 +426,24 @@ func (c *Canvas) Free() {
 		return
 	}
 	c.clearTransientHitRegions()
-	if c.hasPersistHits && c.surf != nil && c.surf.hitIndex != nil {
-		c.surf.hitIndex.RemoveOwner(c.persistHitOwner)
+	if c.hasPersistHits && c.surf != nil {
+		if hitIdx := c.surf.Hit(); hitIdx != nil {
+			hitIdx.RemoveOwner(c.persistHitOwner)
+		}
 	}
 	c.hasPersistHits = false
-	if c.surf != nil && c.surf.sc != nil {
+	if sc := c.Scene(); sc != nil {
 		if c.chunk != 0 {
-			c.surf.sc.FreeChunk(c.chunk)
+			sc.FreeChunk(c.chunk)
 			c.chunk = 0
 		}
 		if c.overID != 0 {
-			c.surf.sc.FreeChunk(c.overID)
+			sc.FreeChunk(c.overID)
 			c.overID = 0
 		}
-		for _, sc := range c.subChunks {
-			if sc.id != 0 {
-				c.surf.sc.FreeChunk(sc.id)
+		for _, entry := range c.subChunks {
+			if entry.id != 0 {
+				sc.FreeChunk(entry.id)
 			}
 		}
 	}
@@ -426,10 +454,11 @@ func (c *Canvas) Free() {
 // AllocSubChunk allocates an independent retained primitive chunk owned by c
 // that survives Canvas.Flush() and is automatically freed on Canvas.Free().
 func (c *Canvas) AllocSubChunk(zOrder int32, prims []scene.Primitive) scene.ChunkID {
-	if c == nil || c.surf == nil || c.surf.sc == nil {
+	sc := c.Scene()
+	if sc == nil {
 		return 0
 	}
-	id := c.surf.sc.AllocChunk(c.layer, zOrder, prims)
+	id := sc.AllocChunk(c.layer, zOrder, prims)
 	if id != 0 {
 		c.subChunks = append(c.subChunks, subChunkEntry{id: id, zOrder: zOrder})
 		c.surf.MarkDirty(content.DirtyPaint)
@@ -439,10 +468,11 @@ func (c *Canvas) AllocSubChunk(zOrder int32, prims []scene.Primitive) scene.Chun
 
 // UpdateSubChunk replaces primitives in an owned sub-chunk (in place when capacity permits).
 func (c *Canvas) UpdateSubChunk(id scene.ChunkID, prims []scene.Primitive) bool {
-	if c == nil || c.surf == nil || c.surf.sc == nil || c.ownsSubChunk(id) < 0 {
+	sc := c.Scene()
+	if sc == nil || c.ownsSubChunk(id) < 0 {
 		return false
 	}
-	if !c.surf.sc.UpdateChunk(id, prims) {
+	if !sc.UpdateChunk(id, prims) {
 		return false
 	}
 	c.surf.MarkDirty(content.DirtyPaint)
@@ -452,13 +482,14 @@ func (c *Canvas) UpdateSubChunk(id scene.ChunkID, prims []scene.Primitive) bool 
 // PatchSubChunk updates a single 64-byte primitive inside an owned sub-chunk in place
 // with zero heap allocations.
 func (c *Canvas) PatchSubChunk(id scene.ChunkID, primIdx int, p scene.Primitive) bool {
-	if c == nil || c.surf == nil || c.surf.sc == nil || c.ownsSubChunk(id) < 0 {
+	sc := c.Scene()
+	if sc == nil || c.ownsSubChunk(id) < 0 {
 		return false
 	}
 	if p.LayerID == 0 && c.layer != 0 {
 		p.LayerID = c.layer
 	}
-	if !c.surf.sc.PatchPrimitive(id, primIdx, p) {
+	if !sc.PatchPrimitive(id, primIdx, p) {
 		return false
 	}
 	c.surf.MarkDirty(content.DirtyPaint)
@@ -467,7 +498,8 @@ func (c *Canvas) PatchSubChunk(id scene.ChunkID, primIdx int, p scene.Primitive)
 
 // FreeSubChunk frees an owned sub-chunk and removes it from c.
 func (c *Canvas) FreeSubChunk(id scene.ChunkID) bool {
-	if c == nil || c.surf == nil || c.surf.sc == nil {
+	sc := c.Scene()
+	if sc == nil {
 		return false
 	}
 	idx := c.ownsSubChunk(id)
@@ -477,7 +509,7 @@ func (c *Canvas) FreeSubChunk(id scene.ChunkID) bool {
 	last := len(c.subChunks) - 1
 	c.subChunks[idx] = c.subChunks[last]
 	c.subChunks = c.subChunks[:last]
-	ok := c.surf.sc.FreeChunk(id)
+	ok := sc.FreeChunk(id)
 	c.surf.MarkDirty(content.DirtyPaint)
 	return ok
 }

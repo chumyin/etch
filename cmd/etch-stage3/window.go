@@ -7,6 +7,7 @@ import (
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
@@ -170,9 +171,9 @@ func runLiveWindow(cfg stage3Config) {
 	paletteOpen := ui.NewState(false)
 	paletteQuery := ui.NewState("jump to symbol or section...")
 
-	var coreCanvas *engine.Canvas
+	var coreCanvas *canvas.Canvas
 	coreParams := make([]scene.ParamID, cfg.Blocks)
-	var incipitCanvas *engine.Canvas
+	var incipitCanvas *canvas.Canvas
 	incipitParams := make([]scene.ParamID, cfg.Blocks)
 
 	// Managed Auto-Drive ticker: zero goroutines/timers created when disabled.
@@ -546,7 +547,7 @@ func runLiveWindow(cfg stage3Config) {
 								Anchor(func(a *ui.NodeAnchor) {
 									if coreCanvas == nil && a.Visible && a.Layer != 0 {
 										sc := a.Surface.Scene()
-										cv := engine.NewCanvas(a.Surface, a.Layer, 0)
+										cv := canvas.NewCanvas(a.Surface, a.Layer, 0)
 										for u := range cfg.Blocks {
 											pID, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.09, 0.13, 0.22, 1}})
 											coreParams[u] = pID
@@ -788,7 +789,7 @@ func runLiveWindow(cfg stage3Config) {
 								ui.Box(c.KeyStr("docVp")).Size(ui.Fill, ui.Fill).
 									Anchor(func(a *ui.NodeAnchor) {
 										if incipitCanvas == nil && a.Visible && a.Layer != 0 {
-											cv := engine.NewCanvas(a.Surface, a.Layer, 0)
+											cv := canvas.NewCanvas(a.Surface, a.Layer, 0)
 											sc := a.Surface.Scene()
 											for u := range cfg.Blocks {
 												pID, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.09, 0.13, 0.22, 1}})

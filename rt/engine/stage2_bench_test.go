@@ -12,6 +12,7 @@ import (
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/hit"
@@ -330,7 +331,7 @@ func BenchmarkStage2Field100Springs(b *testing.B) {
 }
 
 func benchmarkStage2Typing(b *testing.B, bk, sample string) {
-	var tb *engine.TextBlock
+	var tb *canvas.TextBlock
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:   640,
 		Height:  360,
@@ -345,7 +346,7 @@ func benchmarkStage2Typing(b *testing.B, bk, sample string) {
 				sc.AllocChunk(0, 0, []scene.Primitive{
 					scene.InlineRectPrimitive(0, 0, 0, 640, 360, [4]float32{}, 0, scene.PackRGBA8(18, 22, 28, 255)),
 				})
-				tb = engine.NewTextBlock(s, engine.TextBlockSpec{
+				tb = canvas.NewTextBlock(s, canvas.TextBlockSpec{
 					Layer:   0,
 					ZOrder:  1,
 					FgParam: fg,

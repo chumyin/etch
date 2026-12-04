@@ -6,6 +6,7 @@ import (
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
+	rtcanvas "github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/hit"
@@ -764,7 +765,7 @@ type stage3PageScenario struct {
 func newStage3PageScenario(tb testing.TB, backend string, rec *probe.Recorder) *stage3PageScenario {
 	tb.Helper()
 	s := &stage3PageScenario{caretX: 48}
-	var canvas *engine.Canvas
+	var canvas *rtcanvas.Canvas
 	fg := ui.Hex(0xF8FAFC)
 
 	tv, err := stage3NewView(backend, rec, func(c *ui.Ctx) {
@@ -818,7 +819,7 @@ func newStage3PageScenario(tb testing.TB, backend string, rec *probe.Recorder) *
 					Anchor(func(a *ui.NodeAnchor) {
 						s.anchorLayer = a.Layer
 						if canvas == nil && a.Visible {
-							canvas = engine.NewCanvas(a.Surface, a.Layer, 0)
+							canvas = rtcanvas.NewCanvas(a.Surface, a.Layer, 0)
 							sc := a.Surface.Scene()
 							for u := range stage3PageUnits {
 								pID, _ := sc.Params().Alloc(scene.ParamEntry{

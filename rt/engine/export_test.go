@@ -3,27 +3,9 @@ package engine
 import (
 	"time"
 
-	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/probe"
 )
-
-func CanvasBaseChunkForTest(c *Canvas) scene.ChunkID { return c.chunk }
-func CanvasOverChunkForTest(c *Canvas) scene.ChunkID { return c.overID }
-func CanvasPrimCountForTest(c *Canvas) int           { return len(c.prims) }
-
-func HashPathForTest(cmds []PathCmd, isStroke bool, strokeWidth float32, rule FillRule, scale float32) uint64 {
-	return hashPath(cmds, isStroke, strokeWidth, rule, scale)
-}
-
-func PathCacheHasKeyForTest(c *PathCache, key uint64) bool {
-	_, ok := c.byKey[key]
-	return ok
-}
-
-func PathCacheRasterizeForTest(c *PathCache, cmds []PathCmd, isStroke bool, strokeWidth float32, rule FillRule, scale float32) ([2]float32, int, int, []byte) {
-	return c.rasterize(cmds, isStroke, strokeWidth, rule, scale)
-}
 
 func SurfaceHasConnForTest(s *Surface) bool {
 	return s.attachedConn() != nil
@@ -73,7 +55,3 @@ func AccessSyncDirtyForTest(a *AccessSync) bool {
 func SetAccessSyncDirtyForTest(a *AccessSync, dirty bool) {
 	a.dirty = dirty
 }
-
-func TextBlockSelChunkForTest(tb *TextBlock) scene.ChunkID   { return tb.selChunk }
-func TextBlockCaretChunkForTest(tb *TextBlock) scene.ChunkID { return tb.caretChunk }
-func TextBlockLayoutDirtyForTest(tb *TextBlock) bool         { return tb.layoutDirty }

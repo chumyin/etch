@@ -1,4 +1,4 @@
-package engine
+package canvas
 
 import (
 	"math"
@@ -11,7 +11,7 @@ import (
 )
 
 // CanvasSink adapts Tier-0 gfx/paint.Sink calls directly onto a retained
-// rt/engine.Canvas with zero steady-frame heap allocations.
+// rt/canvas.Canvas with zero steady-frame heap allocations.
 type CanvasSink struct {
 	canvas      *Canvas
 	pathBuilder paint.PathBuilder
@@ -53,7 +53,7 @@ func (s *CanvasSink) Commit() {
 }
 
 func (s *CanvasSink) ready() bool {
-	return s != nil && s.canvas != nil && s.canvas.surf != nil && s.canvas.surf.sc != nil
+	return s != nil && s.canvas != nil && s.canvas.Scene() != nil
 }
 
 func (s *CanvasSink) FillRect(st *paint.DrawState, r geom.RectF, radii [4]float32, color paint.Color) {
@@ -272,7 +272,7 @@ func (s *CanvasSink) emitPath(st *paint.DrawState, cmds []paint.PathCmd, isStrok
 }
 
 func (s *CanvasSink) emitCurvePath(st *paint.DrawState, cmds []paint.PathCmd, isStroke bool, rule paint.FillRule, width float32, rgba uint32) bool {
-	curves := s.canvas.surf.sc.Curves()
+	curves := s.canvas.Scene().Curves()
 	if curves == nil {
 		return false
 	}
@@ -456,7 +456,11 @@ func (s *CanvasSink) Image(st *paint.DrawState, r geom.RectF, radii [4]float32, 
 }
 
 func (s *CanvasSink) Text(st *paint.DrawState, pos paint.PtF, layout *text.Layout, color paint.Color) {
-	if !s.ready() || layout == nil || len(layout.Lines) == 0 || s.canvas.surf.rt == nil || s.canvas.surf.rt.Text == nil {
+	if !s.ready() || layout == nil || len(layout.Lines) == 0 {
+		return
+	}
+	rt := s.canvas.surf.Runtime()
+	if rt == nil || rt.Text == nil {
 		return
 	}
 	eff := color.MulAlpha(st.Opacity)
@@ -475,12 +479,12 @@ func (s *CanvasSink) Text(st *paint.DrawState, pos paint.PtF, layout *text.Layou
 			return
 		}
 	}
-	scale := s.canvas.surf.scale
+	scale := s.canvas.surf.Scale()
 	if scale <= 0 {
 		scale = 1
 	}
 	rgba := eff.PremulRGBA8()
-	sys := s.canvas.surf.rt.Text
+	sys := rt.Text
 	opaque := eff.A >= 1
 	start := len(s.canvas.prims)
 	for li := range layout.Lines {

@@ -4,18 +4,18 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
-	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/canvas"
 )
 
 type viewDrawScratch struct {
 	painter paint.Painter
-	sink    engine.CanvasSink
+	sink    canvas.CanvasSink
 }
 
 type nodeDraw struct {
 	drawFn          func(p *paint.Painter, bounds geom.RectF)
 	overFn          func(p *paint.Painter, bounds geom.RectF)
-	canvas          *engine.Canvas
+	canvas          *canvas.Canvas
 	lastRepackEpoch uint64
 	node            NodeID
 	lastDrawZ       int32
@@ -183,7 +183,7 @@ func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h floa
 	repackEpoch := v.atlasRepackEpoch()
 	v.lastDrawRepackEpoch = repackEpoch
 	if nd.canvas == nil {
-		nd.canvas = engine.NewCanvas(v.surf, effLayer, drawZ)
+		nd.canvas = canvas.NewCanvas(v.surf, effLayer, drawZ)
 		nd.dirty = true
 	}
 	if !nd.dirty && n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) == 0 &&

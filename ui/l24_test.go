@@ -5,6 +5,7 @@ import (
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/os/content"
+	rtcanvas "github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/motion"
@@ -135,7 +136,7 @@ func TestAnchorLifecycleClipScrollHideAndDetach(t *testing.T) {
 	mountCalls := 0
 	unmountCalls := 0
 	var lastAnchor NodeAnchor
-	var canvas *engine.Canvas
+	var canvas *rtcanvas.Canvas
 	var scrollSt ScrollState
 
 	buildFn := func(c *Ctx) {
@@ -156,7 +157,7 @@ func TestAnchorLifecycleClipScrollHideAndDetach(t *testing.T) {
 						}
 						if canvas == nil {
 							mountCalls++
-							canvas = engine.NewCanvas(a.Surface, a.Layer, 0)
+							canvas = rtcanvas.NewCanvas(a.Surface, a.Layer, 0)
 							canvas.AllocSubChunk(0, []scene.Primitive{
 								scene.InlineRectPrimitive(a.Layer, 0, 0, 300, 300, [4]float32{}, 0, scene.PackRGBA8(220, 40, 40, 255)),
 							})
@@ -601,7 +602,7 @@ func TestL24ChurnZeroLeaks10K(t *testing.T) {
 func BenchmarkAnchor120HzScrollAndThemeCrossFade(b *testing.B) {
 	const numUnits = 24
 	var anchorLayer scene.LayerID
-	var canvas *engine.Canvas
+	var canvas *rtcanvas.Canvas
 	var themeParams [numUnits]scene.ParamID
 	builds := 0
 	subChunkSyncs := 0
@@ -615,7 +616,7 @@ func BenchmarkAnchor120HzScrollAndThemeCrossFade(b *testing.B) {
 				Anchor(func(a *NodeAnchor) {
 					anchorLayer = a.Layer
 					if canvas == nil && a.Visible {
-						canvas = engine.NewCanvas(a.Surface, a.Layer, 0)
+						canvas = rtcanvas.NewCanvas(a.Surface, a.Layer, 0)
 						sc := a.Surface.Scene()
 						for u := range numUnits {
 							pID, _ := sc.Params().Alloc(scene.ParamEntry{

@@ -5,6 +5,7 @@ package engine
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/text"
@@ -22,15 +23,19 @@ type RuntimeOptions struct {
 }
 
 // Runtime owns device-shared L0/L1 resources across all attached windows,
-// flyouts, and popovers (AtlasPool, text.System, ImageCache, Paths, and Probe).
+// flyouts, and popovers (AtlasPool, text.System, ImageCache, PathCache attachment, and Probe).
 type Runtime struct {
 	AtlasPool    *text.AtlasPool
 	Text         *text.System
 	Images       *gpu.ImageCache
-	Paths        *PathCache
 	Backend      string
 	Probe        *probe.Recorder
 	ResidencyCfg pacing.ResidencyConfig
+
+	pathMu         sync.Mutex
+	pathCache      atomic.Pointer[any]
+	residencyHooks []func(gpu.ResidencyTier)
+	closeHooks     []func()
 
 	mu       sync.Mutex
 	surfaces map[*Surface]struct{}
@@ -38,14 +43,14 @@ type Runtime struct {
 }
 
 // NewRuntime constructs a Runtime sharing one multi-page AtlasPool, text.System,
-// ImageCache, and PathCache across surfaces.
+// and ImageCache across surfaces.
 func NewRuntime(opts RuntimeOptions) *Runtime {
 	pool := text.NewAtlasPool(opts.AtlasPool)
 	rec := opts.Probe
 	if rec == nil {
 		rec = probe.Default()
 	}
-	rt := &Runtime{
+	return &Runtime{
 		AtlasPool:    pool,
 		Text:         text.NewWithPool(pool),
 		Images:       gpu.NewImageCache(opts.ImageBudgetBytes),
@@ -54,8 +59,53 @@ func NewRuntime(opts RuntimeOptions) *Runtime {
 		ResidencyCfg: opts.Residency,
 		surfaces:     make(map[*Surface]struct{}, 4),
 	}
-	rt.Paths = NewPathCache(rt)
-	return rt
+}
+
+// PathCache returns the attached retained PathCache (as any) lock-free, or nil
+// before the first canvas attaches one.
+func (r *Runtime) PathCache() any {
+	if r == nil {
+		return nil
+	}
+	p := r.pathCache.Load()
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+// EnsurePathCache lazily initializes and attaches a single retained PathCache per Runtime.
+func (r *Runtime) EnsurePathCache(build func() (cache any, onResidency func(gpu.ResidencyTier), onClose func())) any {
+	if r == nil || build == nil {
+		return nil
+	}
+	if p := r.pathCache.Load(); p != nil {
+		return *p
+	}
+	r.pathMu.Lock()
+	defer r.pathMu.Unlock()
+	if p := r.pathCache.Load(); p != nil {
+		return *p
+	}
+	cache, onRes, onClose := build()
+	r.pathCache.Store(&cache)
+	if onRes != nil {
+		r.residencyHooks = append(r.residencyHooks, onRes)
+	}
+	if onClose != nil {
+		r.closeHooks = append(r.closeHooks, onClose)
+	}
+	return cache
+}
+
+// RegisterResidencyHook registers a callback invoked on SetResidency(tier).
+func (r *Runtime) RegisterResidencyHook(fn func(gpu.ResidencyTier)) {
+	if r == nil || fn == nil {
+		return
+	}
+	r.pathMu.Lock()
+	r.residencyHooks = append(r.residencyHooks, fn)
+	r.pathMu.Unlock()
 }
 
 // Resources snapshots the GPU-visible AtlasPool pages and ImageCache for FramePlan execution.
@@ -161,13 +211,11 @@ func (r *Runtime) SetResidency(tier gpu.ResidencyTier) {
 	if r.Images != nil {
 		r.Images.SetResidency(tier, r.Images.Frame())
 	}
-	if r.Paths != nil {
-		switch tier {
-		case gpu.ResidencyLowMemory:
-			r.Paths.Clear()
-		case gpu.ResidencyHidden:
-			r.Paths.Trim(r.Paths.Cap() / 4)
-		}
+	r.pathMu.Lock()
+	hooks := r.residencyHooks
+	r.pathMu.Unlock()
+	for _, fn := range hooks {
+		fn(tier)
 	}
 }
 
@@ -237,8 +285,11 @@ func (r *Runtime) Close() {
 	for _, s := range snap {
 		s.Detach()
 	}
-	if r.Paths != nil {
-		r.Paths.Clear()
+	r.pathMu.Lock()
+	chooks := r.closeHooks
+	r.pathMu.Unlock()
+	for _, fn := range chooks {
+		fn()
 	}
 	if r.Text != nil {
 		r.Text.CloseEngine()

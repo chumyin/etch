@@ -3,7 +3,7 @@ package ui
 import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
-	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/canvas"
 )
 
 func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx commitScrollCtx) {
@@ -42,7 +42,7 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 			srcPtr = ct.src.Source
 			srcVer = ct.src.Version()
 		}
-		spec := engine.TextBlockSpec{
+		spec := canvas.TextBlockSpec{
 			Layer:         layer,
 			ZOrder:        n.zOrder,
 			OriginX:       ox,
@@ -57,7 +57,7 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 		if fgParam != 0 {
 			spec.InlineRGBA = 0
 		}
-		ct.block = engine.NewTextBlock(v.surf, spec)
+		ct.block = canvas.NewTextBlock(v.surf, spec)
 		ct.lastFgParam = fgParam
 		ct.lastInlineRGBA = fgLit
 		ct.lastMaxW = maxW

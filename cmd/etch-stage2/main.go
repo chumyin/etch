@@ -15,6 +15,7 @@ import (
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
 	"github.com/ekesti/etch/rt/hit"
@@ -64,7 +65,7 @@ func runHeadlessSmoke(pref string, frames int, ov probe.OverlayMode) error {
 		rec := probe.NewRecorder(true)
 		rec.SetOverlay(ov)
 		var tracks [100]motion.TrackID
-		var tb *engine.TextBlock
+		var tb *canvas.TextBlock
 
 		h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 			Width:   800,
@@ -111,7 +112,7 @@ func runHeadlessSmoke(pref string, frames int, ov probe.OverlayMode) error {
 							Flags:  hit.FlagHoverable | hit.FlagPressable,
 						})
 					}
-					tb = engine.NewTextBlock(s, engine.TextBlockSpec{
+					tb = canvas.NewTextBlock(s, canvas.TextBlockSpec{
 						Layer:   0,
 						ZOrder:  200,
 						FgParam: fg,
@@ -271,7 +272,7 @@ func (a *liveAppHandler) Ready() {
 			a.ctlSrv = srv
 		}
 	}
-	var tb *engine.TextBlock
+	var tb *canvas.TextBlock
 	var bgChunk scene.ChunkID
 	var cardTrack motion.TrackID
 
@@ -327,7 +328,7 @@ func (a *liveAppHandler) Ready() {
 					Flags:      hit.FlagHoverable | hit.FlagPressable | hit.FlagFocusable,
 					HasHandler: true,
 				})
-				tb = engine.NewTextBlock(s, engine.TextBlockSpec{
+				tb = canvas.NewTextBlock(s, canvas.TextBlockSpec{
 					Layer:   0,
 					ZOrder:  2,
 					FgParam: fg,

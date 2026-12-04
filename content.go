@@ -199,7 +199,7 @@ func (f *flyoutOfContent) OnClose(fn func()) { f.w.OnClosed(fn) }
 // MarkDirty marks scope on the window's Content and coalesces a redraw
 // without escalating narrow scopes (like DirtyParam or DirtyPaint) to DirtyTree.
 // Safe from any goroutine.
-func (w *Window) MarkDirty(scope content.DirtyScope) {
+func (w *Window) MarkDirty(scope input.DirtyScope) {
 	if !w.content {
 		return
 	}

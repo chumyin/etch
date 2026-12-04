@@ -1,4 +1,4 @@
-package engine_test
+package canvas_test
 
 import (
 	"math"
@@ -9,13 +9,14 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/rt/canvas"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/enginetest"
 )
 
 func TestCanvasSinkDrawsAndOverlays(t *testing.T) {
-	var canvas *engine.Canvas
-	var sink engine.CanvasSink
+	var cv *canvas.Canvas
+	var sink canvas.CanvasSink
 	var painter paint.Painter
 
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
@@ -23,12 +24,12 @@ func TestCanvasSinkDrawsAndOverlays(t *testing.T) {
 		Height: 96,
 		Callbacks: engine.Callbacks{
 			OnBuild: func(s *engine.Surface, _ content.DirtyScope) {
-				canvas = engine.NewCanvas(s, 0, 0)
+				cv = canvas.NewCanvas(s, 0, 0)
 				lay := s.Runtime().Text.Layout(text.Params{
 					Text:  "Hi",
 					Style: text.Style{Size: 14},
 				})
-				sink.Reset(canvas, false)
+				sink.Reset(cv, false)
 				painter.Reset(&sink)
 				painter.PushClip(geom.RectF{X: 0, Y: 0, W: 96, H: 96})
 				painter.PushTranslate(8, 8)
@@ -49,13 +50,13 @@ func TestCanvasSinkDrawsAndOverlays(t *testing.T) {
 				painter.PopTransform()
 				painter.PopTransform()
 				painter.PopClip()
-				canvas.CommitBase()
+				cv.CommitBase()
 
 				// Overlay stream
-				sink.Reset(canvas, true)
+				sink.Reset(cv, true)
 				painter.Reset(&sink)
 				painter.OverlayFill(geom.RectF{X: 12, Y: 12, W: 20, H: 10}, [4]float32{}, paint.HexA(0xFF000080))
-				canvas.CommitOver()
+				cv.CommitOver()
 			},
 		},
 	})
@@ -68,8 +69,8 @@ func TestCanvasSinkDrawsAndOverlays(t *testing.T) {
 	if !h.StepFrame(0) {
 		t.Fatal("frame did not execute")
 	}
-	if canvas == nil || !engine.CanvasBaseChunkForTest(canvas).Valid() || !engine.CanvasOverChunkForTest(canvas).Valid() {
-		t.Fatalf("expected valid base and overlay chunks on Canvas, chunk=%v over=%v", engine.CanvasBaseChunkForTest(canvas), engine.CanvasOverChunkForTest(canvas))
+	if cv == nil || !canvas.BaseChunkForTest(cv).Valid() || !canvas.OverChunkForTest(cv).Valid() {
+		t.Fatalf("expected valid base and overlay chunks on Canvas, chunk=%v over=%v", canvas.BaseChunkForTest(cv), canvas.OverChunkForTest(cv))
 	}
 	_, _, pix := h.Readback()
 	if len(pix) == 0 {
@@ -82,19 +83,19 @@ func TestCanvasSinkDrawsAndOverlays(t *testing.T) {
 	}
 
 	// Clear() releases immediate chunks, SetLayer migrates retained sub-chunks cleanly.
-	sub := canvas.AllocSubChunk(2, []scene.Primitive{
+	sub := cv.AllocSubChunk(2, []scene.Primitive{
 		scene.InlineRectPrimitive(0, 0, 0, 10, 10, [4]float32{}, 0, scene.PackRGBA8(255, 255, 255, 255)),
 	})
 	newLayer, _ := h.Surface.Scene().Layers().Alloc(scene.LayerDesc{Parent: 0, Flags: scene.LayerVisible, Opacity: 1})
-	canvas.SetLayer(newLayer, 0, 1)
+	cv.SetLayer(newLayer, 0, 1)
 	if sp := h.Surface.Scene().Slab().ChunkPrimitives(sub); len(sp) != 1 || sp[0].LayerID != newLayer {
 		t.Fatalf("expected Canvas.SetLayer to migrate sub-chunks to layer %d, got %v", newLayer, sp)
 	}
-	canvas.Clear()
-	if engine.CanvasBaseChunkForTest(canvas).Valid() || engine.CanvasOverChunkForTest(canvas).Valid() || !sub.Valid() {
+	cv.Clear()
+	if canvas.BaseChunkForTest(cv).Valid() || canvas.OverChunkForTest(cv).Valid() || !sub.Valid() {
 		t.Fatal("expected Clear() to release base and overlay chunks while preserving sub-chunks")
 	}
-	canvas.Free()
+	cv.Free()
 }
 
 func TestCanvasSinkImageAndClipCull(t *testing.T) {
@@ -104,21 +105,21 @@ func TestCanvasSinkImageAndClipCull(t *testing.T) {
 	}
 	defer h.Close()
 
-	canvas := engine.NewCanvas(h.Surface, 0, 0)
-	defer canvas.Free()
+	cv := canvas.NewCanvas(h.Surface, 0, 0)
+	defer cv.Free()
 
 	imgPix := make([]byte, 4*4*4)
 	for i := 0; i < len(imgPix); i += 4 {
 		imgPix[i], imgPix[i+1], imgPix[i+2], imgPix[i+3] = 0, 255, 0, 255
 	}
-	imgH, ok := canvas.PinImage(4, 4, 16, 0, imgPix)
+	imgH, ok := cv.PinImage(4, 4, 16, 0, imgPix)
 	if !ok {
 		t.Fatal("PinImage failed")
 	}
 
-	var sink engine.CanvasSink
+	var sink canvas.CanvasSink
 	var p paint.Painter
-	sink.Reset(canvas, false)
+	sink.Reset(cv, false)
 	p.Reset(&sink)
 	p.PushClip(geom.RectF{X: 0, Y: 0, W: 24, H: 24})
 	p.Image(geom.RectF{X: 4, Y: 4, W: 8, H: 8}, [4]float32{}, imgH, geom.RectF{W: 1, H: 1}, paint.White)
@@ -126,11 +127,11 @@ func TestCanvasSinkImageAndClipCull(t *testing.T) {
 	p.FillRect(geom.RectF{X: 30, Y: 30, W: 10, H: 10}, paint.Hex(0xFF0000))
 	p.PopClip()
 
-	if engine.CanvasPrimCountForTest(canvas) != 1 {
-		t.Fatalf("expected 1 primitive (second culled by clip), got %d", engine.CanvasPrimCountForTest(canvas))
+	if canvas.PrimCountForTest(cv) != 1 {
+		t.Fatalf("expected 1 primitive (second culled by clip), got %d", canvas.PrimCountForTest(cv))
 	}
-	canvas.CommitBase()
-	if !engine.CanvasBaseChunkForTest(canvas).Valid() {
+	cv.CommitBase()
+	if !canvas.BaseChunkForTest(cv).Valid() {
 		t.Fatal("expected valid chunk after Image CommitBase")
 	}
 }
@@ -142,39 +143,39 @@ func BenchmarkCanvasSinkZeroAlloc(b *testing.B) {
 	}
 	defer h.Close()
 
-	canvas := engine.NewCanvas(h.Surface, 0, 0)
-	defer canvas.Free()
+	cv := canvas.NewCanvas(h.Surface, 0, 0)
+	defer cv.Free()
 
 	var pb paint.PathBuilder
 	pb.RoundedRect(0, 0, 80, 40, [4]float32{6, 6, 6, 6})
 	cmds := pb.Commands()
 
-	var sink engine.CanvasSink
+	var sink canvas.CanvasSink
 	var p paint.Painter
 	rect := geom.RectF{X: 0, Y: 0, W: 120, H: 60}
 	col := paint.Hex(0x3B82F6)
 	border := paint.BorderStyle{Width: 1, Color: paint.White, SubStyle: scene.BorderSolid}
 
 	// Warm up slice capacities & PathCache.
-	sink.Reset(canvas, false)
+	sink.Reset(cv, false)
 	p.Reset(&sink)
 	p.PushTranslate(12, 16)
 	p.RoundedRect(rect, [4]float32{6, 6, 6, 6}, col)
 	p.Border(rect, border)
 	p.FillPath(cmds, paint.FillNonZero, col)
 	p.PopTransform()
-	canvas.CommitBase()
+	cv.CommitBase()
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		sink.Reset(canvas, false)
+		sink.Reset(cv, false)
 		p.Reset(&sink)
 		p.PushTranslate(12, 16)
 		p.RoundedRect(rect, [4]float32{6, 6, 6, 6}, col)
 		p.Border(rect, border)
 		p.FillPath(cmds, paint.FillNonZero, col)
 		p.PopTransform()
-		canvas.CommitBase()
+		cv.CommitBase()
 	}
 }
