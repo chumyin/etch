@@ -191,7 +191,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 					Bg(ColWell).
 					Border(ui.Border{Width: 1, Color: ColHairline}).
 					Align(ui.AlignStart, ui.AlignCenter).
-					Clip(ui.ClipRect)
+					Clip(ui.ClipRounded)
 
 				countLbl := fmt.Sprintf("%d", len(nodes))
 				if lens == LensL0 {

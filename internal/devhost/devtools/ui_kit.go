@@ -341,7 +341,7 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 		Radius(CardRadius).
 		Bg(ColPlate).
 		Border(ui.Border{Width: borderW, Color: borderCol}).
-		Clip(ui.ClipRect).
+		Clip(ui.ClipRounded).
 		Body(func() {
 			ui.Row(c.KeyStr("hdr")).
 				W(ui.Fill).

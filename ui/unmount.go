@@ -16,6 +16,9 @@ func (v *View) freeColdBorder(cp *coldPaint) {
 	if cb.internedParam != 0 && v.surf != nil && v.surf.Scene() != nil {
 		v.surf.Scene().Params().ReleaseColor(cb.internedParam)
 	}
+	if cb.clipLayer != 0 && v.surf != nil && v.surf.Scene() != nil {
+		v.surf.Scene().Layers().Free(cb.clipLayer)
+	}
 	*cb = coldBorder{}
 	v.freeBorders = append(v.freeBorders, idx)
 	cp.borderIdx = 0

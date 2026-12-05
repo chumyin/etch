@@ -114,7 +114,7 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 					Radius(3).
 					Bg(ColWell).
 					Border(ui.Border{Width: 1, Color: ColHairline}).
-					Clip(ui.ClipRect).
+					Clip(ui.ClipRounded).
 					Access(ui.Access{
 						Role:   input.RoleGroup,
 						Label:  "Atlas Memory Distribution",
@@ -221,7 +221,7 @@ func renderAtlasTierRow(c *ui.Ctx, k AtlasKindStats) {
 			ui.Row(c.KeyStr("track")).W(ui.Fill).H(ui.Px(6)).
 				Radius(3).
 				Bg(ColTrackBg).
-				Clip(ui.ClipRect).
+				Clip(ui.ClipRounded).
 				Body(func() {
 					if fillRatio > 0 {
 						ui.Box(c.KeyStr("fill")).W(ui.Pct(max(fillRatio, 0.005))).H(ui.Fill).Bg(tierCol)

@@ -21,15 +21,25 @@ func (v *View) cleanupLayerSidecars(n *hotNode) {
 	if n.coldLayer != 0 {
 		v.freeColdLayerBindingsOnly(&v.coldLayers[n.coldLayer])
 	}
-	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].shadowIdx != 0 {
-		cs := &v.coldShadows[v.coldPaints[n.coldPaint].shadowIdx]
-		if cs.shadowChunk != 0 {
-			v.surf.Scene().FreeChunk(cs.shadowChunk)
-			cs.shadowChunk = 0
+	if n.coldPaint != 0 {
+		cp := &v.coldPaints[n.coldPaint]
+		if cp.shadowIdx != 0 {
+			cs := &v.coldShadows[cp.shadowIdx]
+			if cs.shadowChunk != 0 {
+				v.surf.Scene().FreeChunk(cs.shadowChunk)
+				cs.shadowChunk = 0
+			}
+			if cs.clipLayer != 0 {
+				v.surf.Scene().Layers().Free(cs.clipLayer)
+				cs.clipLayer = 0
+			}
 		}
-		if cs.clipLayer != 0 {
-			v.surf.Scene().Layers().Free(cs.clipLayer)
-			cs.clipLayer = 0
+		if cp.borderIdx != 0 {
+			cb := &v.coldBorders[cp.borderIdx]
+			if cb.clipLayer != 0 {
+				v.surf.Scene().Layers().Free(cb.clipLayer)
+				cb.clipLayer = 0
+			}
 		}
 	}
 }
@@ -107,6 +117,62 @@ func (v *View) syncClippedOuterShadow(id NodeID, outerLayer scene.LayerID, sw, s
 		sc.Layers().Set(cs.clipLayer, clipDesc)
 	}
 	return cs.clipLayer
+}
+
+func (v *View) nodeHasActiveBorder(n *hotNode) bool {
+	if n.coldPaint == 0 {
+		return false
+	}
+	bIdx := v.coldPaints[n.coldPaint].borderIdx
+	return bIdx != 0 && v.coldBorders[bIdx].border.active()
+}
+
+func (v *View) syncClippedBorderChildren(id NodeID, parentLayer scene.LayerID, sw, sh float32, clipFlags scene.LayerFlags, radii [4]float32, active bool) scene.LayerID {
+	n := &v.nodes[id]
+	if n.coldPaint == 0 || v.coldPaints[n.coldPaint].borderIdx == 0 {
+		return parentLayer
+	}
+	cb := &v.coldBorders[v.coldPaints[n.coldPaint].borderIdx]
+	sc := v.surf.Scene()
+	if !active || sw <= 0 || sh <= 0 || !cb.border.active() {
+		if cb.clipLayer != 0 {
+			sc.Layers().Free(cb.clipLayer)
+			cb.clipLayer = 0
+		}
+		return parentLayer
+	}
+
+	bt, br, bb, bl := cb.border.Width, cb.border.Width, cb.border.Width, cb.border.Width
+	if cb.border.Sides != ([4]float32{}) {
+		bt, br, bb, bl = cb.border.Sides[0], cb.border.Sides[1], cb.border.Sides[2], cb.border.Sides[3]
+	}
+	bt = max(bt, 0)
+	br = max(br, 0)
+	bb = max(bb, 0)
+	bl = max(bl, 0)
+	inW := max(sw-bl-br, 0)
+	inH := max(sh-bt-bb, 0)
+	inRadii := [4]float32{
+		max(radii[0]-max(bt, bl), 0),
+		max(radii[1]-max(bt, br), 0),
+		max(radii[2]-max(bb, br), 0),
+		max(radii[3]-max(bb, bl), 0),
+	}
+	clipDesc := scene.LayerDesc{
+		Parent:     parentLayer,
+		Flags:      scene.LayerVisible | scene.LayerSnapOnSettle | clipFlags,
+		ZOrder:     0,
+		Opacity:    1,
+		Transform:  scene.Transform2D{1, 0, 0, 1, 0, 0},
+		ClipBounds: geom.RectF{X: float64(bl), Y: float64(bt), W: float64(inW), H: float64(inH)},
+		ClipRadii:  inRadii,
+	}
+	if cb.clipLayer == 0 {
+		cb.clipLayer, _ = sc.Layers().Alloc(clipDesc)
+	} else {
+		sc.Layers().Set(cb.clipLayer, clipDesc)
+	}
+	return cb.clipLayer
 }
 
 func (v *View) minBgZForContainer(n *hotNode) int32 {

@@ -560,6 +560,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 
 	clippedOuterShadow := false
 	var layerW, layerH float32
+	var clipFlags scene.LayerFlags
 	if needsLayer {
 		hasClip := (n.coldLayer != 0 && v.coldLayers[n.coldLayer].clip != ClipNone) ||
 			n.layoutFlags&layoutFlagScroll != 0 ||
@@ -571,7 +572,6 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		clippedOuterShadow = hasClip && hasOuterShadow
 		var sx float32
 		var sy float32
-		var clipFlags scene.LayerFlags
 		sx, sy, layerW, layerH, clipFlags = v.syncNodeLayer(id, layerParent, cx, cy, clippedOuterShadow)
 		if isPortal {
 			v.setPortalLayer(id, v.nodes[id].layer, v.portalEffectiveZ(id))
@@ -602,6 +602,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	}
 
 	if n.firstChild == 0 {
+		v.syncClippedBorderChildren(id, effLayer, 0, 0, 0, [4]float32{}, false)
 		hasDraw := v.nodeHasDraw(n)
 		hasAnchor := v.nodeHasAnchor(n)
 		bgZ := n.zOrder
@@ -719,16 +720,24 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 	if isPortal {
 		childSctx = commitScrollCtx{hasZoomOrRotate: childZoomRot}
 	}
+	childLayer := effLayer
+	if needsLayer {
+		hasBorderClip := clipFlags != 0 && v.activeColdTransition(n) == nil && v.nodeHasActiveBorder(n)
+		childLayer = v.syncClippedBorderChildren(id, effLayer, layerW, layerH, clipFlags, v.nodeRadii(n), hasBorderClip)
+	}
 	if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
-		effLayer = v.syncScrollContentLayer(id, effLayer, n.coldLayout)
+		effLayer = v.syncScrollContentLayer(id, childLayer, n.coldLayout)
 		childOX, childOY = 0, 0
 		childSctx = commitScrollCtx{scrollNode: id, vpW: n.rect[2], vpH: n.rect[3], hasZoomOrRotate: childZoomRot}
-	} else if !isPortal && childSctx.scrollNode != 0 && !childSctx.invalid {
-		if v.nodeInvalidatesScrollWindow(n) {
-			childSctx.invalid = true
-		} else {
-			childSctx.relX += n.rect[0]
-			childSctx.relY += n.rect[1]
+	} else {
+		effLayer = childLayer
+		if !isPortal && childSctx.scrollNode != 0 && !childSctx.invalid {
+			if v.nodeInvalidatesScrollWindow(n) {
+				childSctx.invalid = true
+			} else {
+				childSctx.relX += n.rect[0]
+				childSctx.relY += n.rect[1]
+			}
 		}
 	}
 	v.commitChildList(id, effLayer, childOX, childOY, childSctx)

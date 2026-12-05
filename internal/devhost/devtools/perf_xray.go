@@ -1312,7 +1312,7 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 			ui.Row(c.KeyStr("phase-bar")).W(ui.Fill).H(ui.Px(4)).
 				Radius(2).
 				Bg(ColWell).
-				Clip(ui.ClipRect).
+				Clip(ui.ClipRounded).
 				Body(func() {
 					hasPos := false
 					for pi, ph := range phases {
@@ -1461,7 +1461,7 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 					Body(func() {
 						ui.Text(c.KeyStr("n"), ph.name, StyleMonoSmall()).W(ui.Px(74)).Fg(ColTextMuted).NoWrap(true).Shrink(0)
 						ui.Row(c.KeyStr("trk")).W(ui.Flex(1)).MinW(ui.Px(40)).H(ui.Px(7)).
-							Radius(3).Bg(ColWell).Border(ui.Border{Width: 1, Color: ColHairline}).Clip(ui.ClipRect).
+							Radius(3).Bg(ColWell).Border(ui.Border{Width: 1, Color: ColHairline}).Clip(ui.ClipRounded).
 							Body(func() {
 								if pct > 0 {
 									ui.Box(c.KeyStr("fill")).W(ui.Pct(pct)).H(ui.Fill).Bg(ph.col)
@@ -1712,7 +1712,7 @@ func renderScrubberSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selCapIdx, s
 		ui.Row(c.KeyStr("earlyz-bar")).W(ui.Fill).H(ui.Px(5)).
 			Radius(3).
 			Bg(ColTrackBg).
-			Clip(ui.ClipRect).
+			Clip(ui.ClipRounded).
 			Access(ui.Access{
 				Role:   input.RoleGroup,
 				Label:  "EarlyZ Efficiency Bar",
@@ -1874,7 +1874,7 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 					ui.Row(c.KeyStr("rail")).W(ui.Fill).H(ui.Px(6)).Radius(3).
 						Bg(ColTrackBg).
 						Border(ui.Border{Width: 1, Color: ColHairline}).
-						Clip(ui.ClipRect).
+						Clip(ui.ClipRounded).
 						Body(func() {
 							if parts.Fraction > 0 {
 								ui.Box(c.KeyStr("fill")).W(ui.Pct(max(parts.Fraction, 0.005))).H(ui.Fill).Bg(cfg.accent)

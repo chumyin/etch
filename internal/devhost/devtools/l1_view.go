@@ -283,7 +283,7 @@ func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, storedJank i
 			Radius(4).
 			Bg(ColWell).
 			Border(ui.Border{Width: 1, Color: ColHairline}).
-			Clip(ui.ClipRect).
+			Clip(ui.ClipRounded).
 			Body(func() {
 				if totalWakes == 0 {
 					ui.Box(c.KeyStr("empty")).W(ui.Fill).H(ui.Fill).Bg(ColTrackBg)

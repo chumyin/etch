@@ -592,3 +592,41 @@ func TestZOrderContainerPaintsChildrenAboveOwnBackground(t *testing.T) {
 		t.Fatalf("expected ZOrder(12) container Bg to paint above ZOrder(5) sibling, got RGBA=%v", parentPx)
 	}
 }
+
+func TestBorderedClipRoundedClipsChildrenToInnerPaddingBox(t *testing.T) {
+	tv := mustTestView(t, 140, 100, uitest.TestViewOptions{Backend: "software"}, func(c *ui.Ctx) {
+		ui.Box(c.KeyStr("bg")).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x101014)).Body(func() {
+			ui.Col(c.KeyStr("card")).
+				Pos(20, 20).
+				Size(ui.Px(100), ui.Px(60)).
+				Radius(10).
+				Bg(ui.Hex(0x181818)).
+				Border(ui.Border{Width: 2, Color: ui.Hex(0x3B82F6)}).
+				Clip(ui.ClipRounded).
+				Body(func() {
+					// Full-bleed header child must clip cleanly inside the 2px border stroke and 8px inner radius.
+					ui.Row(c.KeyStr("hdr")).Size(ui.Fill, ui.Px(24)).Bg(ui.Hex(0xEF4444))
+				})
+		})
+	})
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Top border midpoint (x=70, y=20..21) must remain bright blue border, not overwritten by red child.
+	for _, y := range []int{20, 21} {
+		px := pxAt(tv, 70, y)
+		if px[0] > 80 || px[2] < 200 {
+			t.Fatalf("top border at (70,%d) was overwritten by child: RGBA=%v", y, px)
+		}
+	}
+	// Outer top-right corner box vertex (x=119, y=20) is outside radius 10 and must be dark background, not red leak.
+	cornerPx := pxAt(tv, 119, 20)
+	if cornerPx[0] > 40 || cornerPx[1] > 40 || cornerPx[2] > 40 {
+		t.Fatalf("unexpected corner leak at (119,20): RGBA=%v", cornerPx)
+	}
+	// Interior of header below top border (x=70, y=30) must be bright red.
+	hdrPx := pxAt(tv, 70, 30)
+	if hdrPx[0] < 210 || hdrPx[1] > 90 || hdrPx[2] > 90 {
+		t.Fatalf("expected red header interior at (70,30), got RGBA=%v", hdrPx)
+	}
+}

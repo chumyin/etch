@@ -427,6 +427,7 @@ type coldBorder struct {
 	border        Border
 	colorRes      uint32
 	internedParam scene.ParamID
+	clipLayer     scene.LayerID
 }
 
 type coldShadow struct {
