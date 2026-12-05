@@ -15,6 +15,7 @@ const (
 	defaultMaxShapePages = 4
 	defaultMaxColorPages = 8
 	initAtlasPageSize    = 256
+	initMaskPageSize     = 512
 )
 
 // AtlasPoolOptions configures a device-shared AtlasPool. Zero fields select
@@ -105,7 +106,7 @@ func (p *AtlasPool) Frame() uint64 {
 func (p *AtlasPool) initAtlases() {
 	p.Mask = atlas.NewPaged(atlas.Options{
 		BPP:         1,
-		InitialSize: initAtlasPageSize,
+		InitialSize: min(initMaskPageSize, p.opts.MaxPageSize),
 		MaxPageSize: p.opts.MaxPageSize,
 		MaxPages:    p.opts.MaxMaskPages,
 	})

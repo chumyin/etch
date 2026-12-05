@@ -443,3 +443,19 @@ func TestPinnedFullAtlasRecoversInSingleMakeRoomAndSkipsObjects(t *testing.T) {
 		t.Fatal("expected alloc to succeed after pinned-full eviction")
 	}
 }
+
+func TestAtlasPoolInitialMaskPageSize(t *testing.T) {
+	t.Parallel()
+	def := NewAtlasPool(AtlasPoolOptions{})
+	if p := def.Mask.Page(0); p == nil || p.W != 512 || p.H != 512 {
+		t.Fatalf("default Mask Page(0) = %+v, want 512x512", p)
+	}
+	if def.Mask.Stats().ActivePages != 1 {
+		t.Fatalf("default Mask ActivePages = %d, want 1", def.Mask.Stats().ActivePages)
+	}
+
+	clamped := NewAtlasPool(AtlasPoolOptions{MaxPageSize: 256})
+	if p := clamped.Mask.Page(0); p == nil || p.W != 256 || p.H != 256 {
+		t.Fatalf("clamped Mask Page(0) = %+v, want 256x256", p)
+	}
+}
