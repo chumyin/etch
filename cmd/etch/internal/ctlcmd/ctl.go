@@ -161,8 +161,10 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch sub {
 	case "l1":
 		sub = ctl.CmdL1State
+		rest[0] = sub
 	case "cap":
 		sub = ctl.CmdFrameCapture
+		rest[0] = sub
 	}
 	if sub == "raw" && len(rest) < 2 {
 		fmt.Fprintln(stderr, "usage: etch ctl raw <command...>")

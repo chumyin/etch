@@ -233,6 +233,7 @@ type Host struct {
 
 	clientRequestedFrame atomic.Bool
 	hasPendingReload     atomic.Bool
+	drawableWaitPosted   atomic.Bool
 	pendingSyncDur       atomic.Int64
 	pendingDiffUntilNS   atomic.Int64
 
@@ -534,6 +535,18 @@ func (h *Host) runOnMainSafe(fn func()) bool {
 	case <-h.doneCh:
 		return false
 	}
+}
+
+func (h *Host) wakeDrawableOnMain() {
+	if h == nil || !h.drawableWaitPosted.CompareAndSwap(false, true) {
+		return
+	}
+	h.postMain(func() {
+		h.drawableWaitPosted.Store(false)
+		if h.surf != nil && !h.surf.Occluded() && h.needPresentOnShow {
+			h.surf.RequestFrame(driver.FramePaced)
+		}
+	})
 }
 
 func (h *Host) drainDispatch() {

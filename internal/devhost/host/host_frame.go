@@ -88,6 +88,11 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 			_, err = h.reader.DecodeFrame(inline, &h.appPlan, h.appRes)
 		}
 		if err != nil {
+			_ = sess.writeFrameAck(proto.FrameAck{
+				WinID:     ready.WinID,
+				FrameSeq:  ready.FrameSeq,
+				PresentNS: h.lastPresentNS,
+			})
 			return
 		}
 
@@ -151,6 +156,12 @@ func (h *Host) renderCompositeOnMain() {
 	if h.surf.Occluded() && h.firstSent {
 		h.needPresentOnShow = true
 		return
+	}
+	if fw, ok := h.renderer.(gpu.FrameWaiter); ok && h.firstSent {
+		if !fw.Ready(h.wakeDrawableOnMain) {
+			h.needPresentOnShow = true
+			return
+		}
 	}
 	p0 := driver.MonotonicNow()
 	dw, dh, ds := h.currentSurfaceSize()

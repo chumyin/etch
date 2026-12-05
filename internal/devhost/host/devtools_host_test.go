@@ -930,3 +930,128 @@ func TestFocusAndSurfaceShownRecoverStrandedClientFrameAndPickerWake(t *testing.
 		}
 	}
 }
+
+type waiterSpyRenderer struct {
+	mu        sync.Mutex
+	ready     bool
+	wakeFn    func()
+	renders   atomic.Int32
+	presents  atomic.Int32
+	residency []driver.ResidencyTier
+}
+
+func (r *waiterSpyRenderer) Caps() gpu.Caps {
+	return gpu.Caps{Backend: gpu.BackendSoftware, MaxInFlight: 1}
+}
+func (r *waiterSpyRenderer) BufferAge() int                   { return 1 }
+func (r *waiterSpyRenderer) Resize(_, _ int, _ float32) error { return nil }
+func (r *waiterSpyRenderer) Destroy()                         {}
+func (r *waiterSpyRenderer) SetResidency(tier driver.ResidencyTier) {
+	r.mu.Lock()
+	r.residency = append(r.residency, tier)
+	r.mu.Unlock()
+}
+func (r *waiterSpyRenderer) Ready(wake func()) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ready {
+		r.wakeFn = nil
+		return true
+	}
+	r.wakeFn = wake
+	return false
+}
+func (r *waiterSpyRenderer) Render(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
+	r.renders.Add(1)
+	return gpu.FrameStats{}, nil
+}
+func (r *waiterSpyRenderer) Present() error {
+	r.presents.Add(1)
+	return nil
+}
+
+func TestHostDrawableReadinessResidencyAndBadFrameAck(t *testing.T) {
+	t.Parallel()
+	h, _, mw := newTestHostWithWindow(t, Config{
+		AppName:        "DrawableReadiness",
+		AlwaysShowPill: true,
+	}, proto.CreateWindow{Title: "Wait", Width: 640, Height: 480})
+
+	spy := &waiterSpyRenderer{ready: false}
+	h.onMainSync(func() {
+		if h.renderer != nil {
+			h.renderer.Destroy()
+		}
+		h.renderer = spy
+		h.firstSent = true
+		h.hasAppFrame.Store(true)
+		h.renderCompositeOnMain()
+	})
+
+	if !h.needPresentOnShow || spy.renders.Load() != 0 || spy.presents.Load() != 0 {
+		t.Fatalf("expected non-ready FrameWaiter to defer without blocking Render/Present: needPresent=%v renders=%d presents=%d",
+			h.needPresentOnShow, spy.renders.Load(), spy.presents.Load())
+	}
+	spy.mu.Lock()
+	spy.ready = true
+	wake := spy.wakeFn
+	spy.mu.Unlock()
+	if wake == nil {
+		t.Fatal("expected wake callback registered with FrameWaiter.Ready")
+	}
+	wake()
+	h.onMainSync(func() {
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
+	})
+	if h.needPresentOnShow || spy.renders.Load() != 1 || spy.presents.Load() != 1 {
+		t.Fatalf("expected wake + SurfaceFrame to present deferred frame once: needPresent=%v renders=%d presents=%d",
+			h.needPresentOnShow, spy.renders.Load(), spy.presents.Load())
+	}
+
+	sess, cConn := attachMockClientPipe(t, h)
+	ackCh := make(chan proto.FrameAck, 1)
+	go func() {
+		fr := proto.NewFrameReader(cConn)
+		for {
+			kind, raw, err := fr.ReadFrame()
+			if err != nil {
+				return
+			}
+			if kind == proto.MsgFrameAck {
+				if ack, err := proto.DecodeFrameAck(raw); err == nil {
+					ackCh <- ack
+					return
+				}
+			}
+		}
+	}()
+
+	// ResidencyHidden forwarded to renderer when occluded.
+	h.onMainSync(func() {
+		mw.Surface().(*mock.Surface).SetOccluded(true)
+		h.applySurfaceOpOnMain(sess, proto.SurfaceOp{Kind: proto.SurfOpSetResidency, Residency: driver.ResidencyHidden})
+	})
+	spy.mu.Lock()
+	gotRes := append([]driver.ResidencyTier(nil), spy.residency...)
+	spy.mu.Unlock()
+	if len(gotRes) == 0 || gotRes[len(gotRes)-1] != driver.ResidencyHidden {
+		t.Fatalf("expected ResidencyHidden forwarded to renderer, got %v", gotRes)
+	}
+
+	// Bad DecodeFrame payload must still send FrameAck so Process B never stalls for 150ms.
+	h.handleFrameReady(sess, proto.EncodeFrameReady(proto.FrameReady{
+		WinID:    1,
+		FrameSeq: 777,
+		Slot:     -1,
+		ByteLen:  3,
+		Payload:  []byte{0xFF, 0x00, 0xAA},
+	}))
+	select {
+	case ack := <-ackCh:
+		if ack.FrameSeq != 777 {
+			t.Fatalf("FrameAck FrameSeq = %d, want 777", ack.FrameSeq)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for FrameAck after DecodeFrame failure")
+	}
+}

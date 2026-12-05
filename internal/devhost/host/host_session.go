@@ -530,6 +530,9 @@ func (h *Host) applySurfaceOpOnMain(sess *clientSession, op proto.SurfaceOp) {
 			}
 		}
 		h.surf.SetResidency(tier)
+		if h.renderer != nil {
+			h.renderer.SetResidency(tier)
+		}
 	case proto.SurfOpSetBackground:
 		h.surf.SetBackground(op.Color)
 	case proto.SurfOpSetOpaque:

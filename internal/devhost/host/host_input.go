@@ -74,7 +74,7 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 			return driver.OutcomeHandled
 		}
 		now := h.nowFn()
-		if h.overlay.NeedsRender(now) || (h.overlay.hasPrevRect() && !h.overlay.IsActive(now)) || !h.hasAppFrame.Load() {
+		if (h.needPresentOnShow && h.hasAppFrame.Load() && !h.surf.Occluded()) || h.overlay.NeedsRender(now) || (h.overlay.hasPrevRect() && !h.overlay.IsActive(now)) || !h.hasAppFrame.Load() {
 			h.renderCompositeOnMain()
 		}
 		return driver.OutcomeHandled

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/cmd/etch/internal/term"
+	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
 func TestParseCtlArgsPostSubcommand(t *testing.T) {
@@ -258,5 +260,36 @@ func TestCtlSummaryCadenceAndAliasNormalization(t *testing.T) {
 	out := FormatSummaryHuman(raw, term.NewStyler(io.Discard, true))
 	if !strings.Contains(out, "cadence:") || !strings.Contains(out, "fps=110.2") || !strings.Contains(out, "missed_vsync=10/100") {
 		t.Fatalf("expected cadence summary line in formatted output, got:\n%s", out)
+	}
+}
+
+func TestCtlL1AliasEndToEnd(t *testing.T) {
+	t.Parallel()
+	rec := probe.NewRecorderMask(probe.MaskFrame)
+	srv, err := ctl.ListenWithOptions("127.0.0.1:0", rec, ctl.ServerOptions{
+		Commands: map[string]ctl.RawCommandHandler{
+			ctl.CmdL1State: func(_ []string, _ string) (any, error) {
+				return ctl.L1StateResult{
+					TimestampNS: 42,
+					Surface: ctl.L1SurfaceInfo{
+						FrameSeq: 99,
+						AccessOn: true,
+					},
+				}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ListenWithOptions: %v", err)
+	}
+	defer func() { _ = srv.Close() }()
+
+	var out, errBuf bytes.Buffer
+	code := runWithIO([]string{"--addr", srv.Addr(), "--json", "l1"}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("runWithIO l1 exited %d, stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), `"frame_seq":99`) || !strings.Contains(out.String(), `"access_on":true`) {
+		t.Fatalf("unexpected l1 output: %s", out.String())
 	}
 }
