@@ -95,8 +95,14 @@ func (c *wlClipboard) onDnDMotion(_ uint32, x, y float64) {
 	c.acceptDnDOffer()
 }
 
-func (c *wlClipboard) onDnDDrop() {
-	if c.dndOffer != nil && c.dndWindow != nil && c.dndWindow.h != nil && !c.dndWindow.closed {
+func (c *wlClipboard) onDnDDrop(offer *wldata.Offer) {
+	if offer == nil {
+		offer = c.dndOffer
+	}
+	if offer != nil {
+		defer offer.Destroy()
+	}
+	if offer != nil && c.dndWindow != nil && c.dndWindow.h != nil && !c.dndWindow.closed {
 		accepted := false
 		op := c.dndOp
 		if op == transfer.None {
@@ -121,7 +127,7 @@ func (c *wlClipboard) onDnDDrop() {
 				accepted = true
 			}
 		case c.dndIsFile:
-			if raw, err := c.dndOffer.Read("text/uri-list", 0); err == nil {
+			if raw, err := offer.Read("text/uri-list", 0); err == nil {
 				if files := parseURIList(string(raw)); len(files) > 0 {
 					if c.dndWindow.send(driver.SurfaceEvent{
 						Kind:  driver.FileDrop,
@@ -139,7 +145,7 @@ func (c *wlClipboard) onDnDDrop() {
 			var reps []transfer.Representation
 			var fmts []transfer.Format
 			seen := map[transfer.Format]bool{}
-			for _, m := range c.dndOffer.MIMEs() {
+			for _, m := range offer.MIMEs() {
 				if m == string(driver.DragSessionFormat) {
 					continue
 				}
@@ -147,7 +153,7 @@ func (c *wlClipboard) onDnDDrop() {
 				if !ok || seen[f] {
 					continue
 				}
-				raw, err := c.dndOffer.Read(m, 0)
+				raw, err := offer.Read(m, 0)
 				if err != nil {
 					continue
 				}
@@ -178,7 +184,8 @@ func (c *wlClipboard) onDnDDrop() {
 			}
 		}
 		if accepted && c.dndMIME != "" {
-			c.dndOffer.Finish()
+			offer.Finish()
+			c.b.flush()
 		}
 	}
 	c.clearDnDState()
@@ -404,7 +411,7 @@ func (c *wlClipboard) WriteData(data transfer.Data, concealed bool, released fun
 		}
 		return nil
 	}
-	if c.b == nil || c.b.dataDev == nil {
+	if c.b == nil || c.b.dataDev == nil || (!c.b.dataDev.HasDataControl() && !c.b.dataDev.HasDataDevice()) {
 		return driver.ErrUnsupported
 	}
 	mimes, err := collectTransferMIMEs(data)

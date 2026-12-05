@@ -3,6 +3,8 @@
 package linux
 
 import (
+	"errors"
+	"image"
 	"math"
 	"strings"
 
@@ -13,6 +15,54 @@ import (
 
 	"github.com/ekesti/etch/internal/os/driver"
 )
+
+// pendingShmFrame holds the latest software-rendered frame when every slot in
+// a wlx/shm.Ring is awaiting wl_buffer.release so bursts never lose their final update.
+type pendingShmFrame struct {
+	pix       []byte
+	width     int
+	height    int
+	opaque    bool
+	fullDirty bool
+	damage    []image.Rectangle
+	logW      int32
+	logH      int32
+	scale     float64
+}
+
+func (p *pendingShmFrame) store(pix []byte, stride, width, height int, opaque bool, damage []image.Rectangle, logW, logH int32, scale float64) *pendingShmFrame {
+	rowBytes := width * 4
+	need := rowBytes * height
+	if p == nil {
+		p = &pendingShmFrame{}
+	}
+	sameSize := p.width == width && p.height == height && len(p.pix) == need
+	if cap(p.pix) < need {
+		p.pix = make([]byte, need)
+	} else {
+		p.pix = p.pix[:need]
+	}
+	if stride == rowBytes {
+		copy(p.pix, pix[:need])
+	} else {
+		for y := range height {
+			copy(p.pix[y*rowBytes:(y+1)*rowBytes], pix[y*stride:y*stride+rowBytes])
+		}
+	}
+	if !sameSize || len(damage) == 0 || p.fullDirty {
+		p.fullDirty = true
+		p.damage = nil
+	} else {
+		p.damage = append(p.damage, damage...)
+	}
+	p.width = width
+	p.height = height
+	p.opaque = opaque
+	p.logW = logW
+	p.logH = logH
+	p.scale = scale
+	return p
+}
 
 const chromeMaxScale = 3.0
 
@@ -33,6 +83,7 @@ type chromeLayer struct {
 	viewport   wp.Viewport
 	subsurface core.Subsurface
 	shm        *wlshm.Ring
+	pending    *pendingShmFrame
 }
 
 func (l *chromeLayer) initSurface(b *Backend, cs chromeSurface) bool {
@@ -51,6 +102,7 @@ func (l *chromeLayer) initSurface(b *Backend, cs chromeSurface) bool {
 	l.surface = surf
 	l.viewport = vp
 	l.shm = wlshm.NewRing(b.wl.Shm, 4)
+	l.shm.SetOnRelease(l.flushPending)
 	b.chromeSurfaces[surf.ID()] = cs
 	return true
 }
@@ -83,11 +135,29 @@ func (l *chromeLayer) present(c *bgraCanvas, opaque bool) {
 	// Map exact fractional physical pixels (c.pw x c.ph) to logical DIP size
 	// (c.w x c.h) so the compositor displays 1:1 pixels without resampling blur.
 	wlsurf.ApplyViewport(l.surface, l.viewport, int32(c.w), int32(c.h), c.scale)
-	_ = l.shm.Present(l.surface, c.pix, c.pw*4, c.pw, c.ph, opaque, nil)
+	err := l.shm.Present(l.surface, c.pix, c.pw*4, c.pw, c.ph, opaque, nil)
+	if errors.Is(err, wlshm.ErrBusy) {
+		l.pending = l.pending.store(c.pix, c.pw*4, c.pw, c.ph, opaque, nil, int32(c.w), int32(c.h), c.scale)
+		return
+	}
+	l.pending = nil
 	l.b.flush()
 }
 
+func (l *chromeLayer) flushPending() {
+	if l.pending == nil || l.surface.IsZero() || l.b == nil || l.shm == nil {
+		return
+	}
+	p := l.pending
+	wlsurf.ApplyViewport(l.surface, l.viewport, p.logW, p.logH, p.scale)
+	if err := l.shm.Present(l.surface, p.pix, p.width*4, p.width, p.height, p.opaque, nil); err == nil {
+		l.pending = nil
+		l.b.flush()
+	}
+}
+
 func (l *chromeLayer) unmap() {
+	l.pending = nil
 	if l.surface.IsZero() || l.b == nil {
 		return
 	}
@@ -95,6 +165,7 @@ func (l *chromeLayer) unmap() {
 }
 
 func (l *chromeLayer) destroy(cs chromeSurface) {
+	l.pending = nil
 	if l.b == nil {
 		return
 	}

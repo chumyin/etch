@@ -834,7 +834,7 @@ func runeOffsetToByte(s string, runes int) int {
 	return len(s)
 }
 
-func surroundingForTextInput(t driver.TextInputState) (text string, cursorByte, anchorByte int) {
+func surroundingForTextInput(t driver.TextInputState) (text string, cursorByte, anchorByte int, ok bool) {
 	if t.Client != nil {
 		ctx := driver.ClientTextContext(t.Client)
 		text = ctx.Text
@@ -915,8 +915,11 @@ func (b *Backend) onTextInputEnter(surf core.Surface) {
 	w := b.windows[surf.ID()]
 	b.textInputFocus = w
 	b.imeComposing = false
-	if w != nil && w.textInputState.Active {
-		b.syncTextInput(w)
+	if w != nil {
+		w.hasLastIMESurr = false
+		if w.textInputState.Active {
+			b.syncTextInput(w, true)
+		}
 	}
 }
 
@@ -930,6 +933,8 @@ func (b *Backend) onTextInputDone(ev wlime.Event) {
 	if w == nil || w.h == nil || w.closed {
 		return
 	}
+	b.imeInDone = true
+	defer func() { b.imeInDone = false }()
 	// zwp_text_input_v3 order: clear existing preedit before deleting
 	// surrounding text or committing text, then install the new preedit.
 	hasNewPreedit := ev.HasPreedit && ev.Preedit != ""
@@ -987,16 +992,18 @@ func textInputContentType(p driver.TextInputPurpose) (hint, purpose uint32) {
 	}
 }
 
-func (b *Backend) syncTextInput(w *window) {
+func (b *Backend) syncTextInput(w *window, reset bool) {
 	t := w.textInputState
 	if !t.Active || t.NoInputMethod {
 		b.imeComposing = false
+		w.hasLastIMESurr = false
 		b.ime.Sync(wlime.State{Enabled: false})
 		return
 	}
 	hint, purpose := textInputContentType(t.Purpose)
 	st := wlime.State{
 		Enabled:        true,
+		Reset:          reset,
 		ContentHint:    hint,
 		ContentPurpose: purpose,
 		CursorX:        int32(t.Caret.X),
@@ -1005,8 +1012,21 @@ func (b *Backend) syncTextInput(w *window) {
 		CursorH:        int32(t.Caret.H),
 	}
 	if t.Purpose != driver.TextPurposePassword {
-		st.HasSurrounding = true
-		st.Surrounding, st.CursorByte, st.AnchorByte = surroundingForTextInput(t)
+		if text, cur, anc, ok := surroundingForTextInput(t); ok {
+			st.HasSurrounding = true
+			st.Surrounding = text
+			st.CursorByte = cur
+			st.AnchorByte = anc
+			changed := !w.hasLastIMESurr || text != w.lastIMESurr || cur != w.lastIMECur || anc != w.lastIMEAnc
+			if changed && !b.imeInDone {
+				st.ChangeCause = zwp.TextInputV3ChangeCauseOther
+			}
+			w.lastIMESurr, w.lastIMECur, w.lastIMEAnc, w.hasLastIMESurr = text, cur, anc, true
+		} else {
+			w.hasLastIMESurr = false
+		}
+	} else {
+		w.hasLastIMESurr = false
 	}
 	b.ime.Sync(st)
 }

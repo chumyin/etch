@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"math"
@@ -111,9 +112,14 @@ type window struct {
 	cursor         driver.Cursor
 	resizeEdge     uint32
 	textInputState driver.TextInputState
+	lastIMESurr    string
+	lastIMECur     int
+	lastIMEAnc     int
+	hasLastIMESurr bool
 
 	// Software presentation fallback.
-	shm *wlshm.Ring
+	shm        *wlshm.Ring
+	pendingShm *pendingShmFrame
 
 	// Optional hidden-titlebar window buttons overlay and fallback CSD titlebar.
 	controls *windowButtonsOverlay
@@ -607,6 +613,10 @@ func (b *Backend) buildPositioner(f driver.Flyout, width, height int) (wlxdg.Pos
 }
 
 func (w *window) syncOutputScale() {
+	if len(w.outputs) == 0 {
+		w.updateScale(1)
+		return
+	}
 	if w.b.outputs != nil {
 		w.updateScale(float64(w.b.outputs.MaxScale(w.outputs)))
 	}
@@ -617,6 +627,7 @@ func (w *window) updateScale(s float64) {
 		return
 	}
 	w.scale = s
+	w.pendingShm = nil
 	w.applyViewport()
 	w.renderChrome()
 	if w.configured {
@@ -1148,6 +1159,7 @@ func (w *window) Hide() {
 	}
 	w.visible = false
 	w.pendingShow = false
+	w.pendingShm = nil
 	w.frameImmediate = false
 	w.frameDeferred = false
 	if !w.frameCallback.IsZero() {
@@ -1460,6 +1472,7 @@ func (w *window) Close() {
 		delete(w.b.windows, w.surface.ID())
 	}
 	w.pendingShow = false
+	w.pendingShm = nil
 
 	if !w.frameCallback.IsZero() {
 		w.frameCallback.DestroyProxy()
@@ -1613,10 +1626,46 @@ func (w *window) PresentDamage(pix []byte, stride, width, height int, damage []i
 	}
 	if w.shm == nil {
 		w.shm = wlshm.NewRing(w.b.wl.Shm, 4)
+		w.shm.SetOnRelease(w.flushPendingShm)
+	}
+	effDamage := damage
+	if w.pendingShm != nil {
+		if w.pendingShm.fullDirty || len(damage) == 0 || w.pendingShm.width != width || w.pendingShm.height != height {
+			effDamage = nil
+		} else {
+			effDamage = append(append([]image.Rectangle(nil), w.pendingShm.damage...), damage...)
+		}
 	}
 	w.applyViewport()
-	_ = w.shm.Present(w.surface, pix, stride, width, height, w.opaque, damage)
+	err := w.shm.Present(w.surface, pix, stride, width, height, w.opaque, effDamage)
+	if errors.Is(err, wlshm.ErrBusy) {
+		w.pendingShm = w.pendingShm.store(pix, stride, width, height, w.opaque, effDamage, int32(w.width), int32(w.height), w.scale)
+		return
+	}
+	w.pendingShm = nil
 	w.b.flush()
+}
+
+func (w *window) flushPendingShm() {
+	if w.pendingShm == nil || w.closed || !w.configured || w.surface.IsZero() || w.shm == nil {
+		return
+	}
+	p := w.pendingShm
+	// Discard stale frames queued before a window resize or scale change so we
+	// never attach an old buffer size under a new viewport/buffer_scale.
+	if p.logW != int32(w.width) || p.logH != int32(w.height) || p.scale != w.scale {
+		w.pendingShm = nil
+		return
+	}
+	var dmg []image.Rectangle
+	if !p.fullDirty {
+		dmg = p.damage
+	}
+	w.applyViewport()
+	if err := w.shm.Present(w.surface, p.pix, p.width*4, p.width, p.height, p.opaque, dmg); err == nil {
+		w.pendingShm = nil
+		w.b.flush()
+	}
 }
 
 // --- driver.SurfaceInput implementation ---
@@ -1629,12 +1678,15 @@ func (w *window) SetCursor(c driver.Cursor) {
 }
 
 func (w *window) SetTextInput(t driver.TextInputState) {
-	if w.textInputState.Active && (!t.Active || w.textInputState.Client != t.Client || t.NoInputMethod) {
+	prev := w.textInputState
+	switched := prev.Active && (!t.Active || prev.Client != t.Client || prev.Purpose != t.Purpose || t.NoInputMethod)
+	if switched {
 		w.clientComposition.Reset()
+		w.hasLastIMESurr = false
 	}
 	w.textInputState = t
 	if w.b.textInputFocus == w {
-		w.b.syncTextInput(w)
+		w.b.syncTextInput(w, switched && t.Active && !t.NoInputMethod)
 	}
 }
 

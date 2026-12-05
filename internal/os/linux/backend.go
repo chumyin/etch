@@ -71,6 +71,7 @@ type Backend struct {
 	repeatKey            uint32
 	repeatActive         bool
 	imeComposing         bool
+	imeInDone            bool
 	hasChromeTouch       bool
 	chromeTouchSlot      int32
 	chromeTouchSurf      chromeSurface
@@ -132,7 +133,7 @@ func (b *Backend) seat() core.Seat {
 
 func (b *Backend) flush() {
 	if b.conn != nil {
-		_ = b.conn.Flush()
+		_ = b.conn.TryFlush()
 	}
 }
 

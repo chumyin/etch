@@ -291,9 +291,9 @@ func TestIMECJKOffsetsCancelAndDeleteSurrounding(t *testing.T) {
 	w.textInputState = driver.TextInputState{Active: true, Text: "你好世界", Start: 2, End: 2}
 
 	// Surrounding text must convert rune offset 2 in "你好世界" to UTF-8 byte offset 6.
-	text, cur, anc := surroundingForTextInput(w.textInputState)
-	if text != "你好世界" || cur != 6 || anc != 6 {
-		t.Fatalf("surroundingForTextInput = (%q, %d, %d), want (%q, 6, 6)", text, cur, anc, "你好世界")
+	text, cur, anc, ok := surroundingForTextInput(w.textInputState)
+	if !ok || text != "你好世界" || cur != 6 || anc != 6 {
+		t.Fatalf("surroundingForTextInput = (%q, %d, %d, %v), want (%q, 6, 6, true)", text, cur, anc, ok, "你好世界")
 	}
 
 	b.onTextInputEnter(w.surface)

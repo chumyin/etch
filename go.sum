@@ -2,8 +2,8 @@ github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6Xe
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/ekesti/c0 v0.0.0-20261204153020-a69716da5f2c h1:85vCVumglhK3Y+LctfcHg7jwtWZ9U9ZcZJtxo8pTxNM=
 github.com/ekesti/c0 v0.0.0-20261204153020-a69716da5f2c/go.mod h1:lzLO1Mt1igLJbDUwp9ZVXMvVZip/+e4DA9uyxnWry1Q=
-github.com/ekesti/wlx v0.0.0-20261205091625-88f253d542f9 h1:Srb1VzHOHoF2zOYFPw1FfAc/LhEw+EV6Yi/BlColPlw=
-github.com/ekesti/wlx v0.0.0-20261205091625-88f253d542f9/go.mod h1:gqc4fwvtrzQvpwoLf1yvw+LwWoL0+YKc0dSTVPL5EAg=
+github.com/ekesti/wlx v0.0.0-20261205095336-a0fe4113b9f2 h1:5Av3A8Ok48ioWI299A+dazXyv8RtDIDj6A+XCGzToMU=
+github.com/ekesti/wlx v0.0.0-20261205095336-a0fe4113b9f2/go.mod h1:gqc4fwvtrzQvpwoLf1yvw+LwWoL0+YKc0dSTVPL5EAg=
 github.com/go-text/typesetting v0.3.5 h1:XZPUooClHY0Vf/rFyUyuPRNEkawARaFzLMQcXLSEyPk=
 github.com/go-text/typesetting v0.3.5/go.mod h1:XZO1hD+nQVyvVa5IicQk7FsCa4PFQaJ2soWAP1f//68=
 github.com/go-text/typesetting-utils v0.0.0-20260419141703-4ffe8874dabc h1:8FGo2It5K75XkavhTiCKExUfVaVDS1feBnLCru5qeoY=
