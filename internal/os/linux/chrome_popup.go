@@ -6,6 +6,8 @@ import (
 	"math"
 	"strings"
 
+	wlxdg "github.com/ekesti/wlx/proto/xdg"
+
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
@@ -74,8 +76,8 @@ type popupMenu struct {
 	parent     *window
 	parentMenu *popupMenu
 	child      *popupMenu
-	xdgSurf    uintptr
-	xdgPop     uintptr
+	xdgSurf    wlxdg.Surface
+	xdgPop     wlxdg.Popup
 
 	rows          []popupMenuRow
 	width         int
@@ -131,7 +133,7 @@ func (pm *popupMenu) textX() int {
 }
 
 func (b *Backend) showPopupMenu(m *driver.Menu, pw driver.Window, pos *driver.Point) {
-	if m == nil || len(m.Items) == 0 || b.compositor == 0 || b.xdgWmBase == 0 || b.shm == 0 {
+	if m == nil || len(m.Items) == 0 || b.wl.Compositor.IsZero() || b.wl.XdgWmBase.IsZero() || b.wl.Shm.IsZero() {
 		return
 	}
 	parent := b.resolvePopupParent(pw)
@@ -179,13 +181,13 @@ func (b *Backend) resolvePopupParent(pw driver.Window) *window {
 	}
 	if parent == nil {
 		for _, w := range b.windows {
-			if w.visible && !w.closed && w.xdgSurface != 0 {
+			if w.visible && !w.closed && !w.xdgSurface.IsZero() {
 				parent = w
 				break
 			}
 		}
 	}
-	if parent == nil || parent.xdgSurface == 0 {
+	if parent == nil || parent.xdgSurface.IsZero() {
 		return nil
 	}
 	return parent
@@ -198,7 +200,7 @@ func (b *Backend) abortActivePopup() {
 	}
 }
 
-func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *window, parentXdgSurf uintptr, parentMenu *popupMenu, anchor driver.Rect, grab bool) *popupMenu {
+func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *window, parentXdgSurf wlxdg.Surface, parentMenu *popupMenu, anchor driver.Rect, grab bool) *popupMenu {
 	var grabSerial uint32
 	if parentMenu != nil {
 		grabSerial = parentMenu.rootMenu().grabSerial
@@ -268,14 +270,18 @@ func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *wi
 	if !pm.layer.initSurface(b, pm) {
 		return nil
 	}
-	wl := b.wl
-	pm.xdgSurf = wl.create(b.xdgWmBase, xdgWmBaseGetXdgSurface, wl.ifaceXdgSurface, uint64(pm.layer.surface))
-	wl.listen(pm.xdgSurf, func(op uint32, a []uint64) {
-		if op == xdgSurfaceEvConfigure && len(a) > 0 {
-			wl.call(pm.xdgSurf, xdgSurfaceAckConfigure, a[0])
+	xdgSurf, err := b.wl.XdgWmBase.GetXdgSurface(pm.layer.surface)
+	if err != nil {
+		pm.layer.destroy(pm)
+		return nil
+	}
+	pm.xdgSurf = xdgSurf
+	pm.xdgSurf.SetListener(wlxdg.SurfaceListener{
+		Configure: func(serial uint32) {
+			_ = pm.xdgSurf.AckConfigure(serial)
 			pm.configured = true
 			pm.render()
-		}
+		},
 	})
 
 	align := driver.AlignStart
@@ -289,49 +295,60 @@ func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *wi
 		align = driver.AlignStart
 		gap = popupSubmenuGap
 	}
-	posObj := b.buildPositioner(driver.Flyout{
+	posObj, err := b.buildPositioner(driver.Flyout{
 		Anchor: anchor,
 		Side:   side,
 		Align:  align,
 		Gap:    gap,
 	}, pm.width, pm.height)
+	if err != nil {
+		_ = pm.xdgSurf.Destroy()
+		pm.xdgSurf = wlxdg.Surface{}
+		pm.layer.destroy(pm)
+		return nil
+	}
 	if !grab {
 		// Submenus must flip cleanly to the opposite side of the parent menu
 		// rather than sliding horizontally on top of parent items.
-		wl.call(posObj, xdgPositionerSetConstraintAdjustment, xdgConstraintSubmenu)
+		_ = posObj.SetConstraintAdjustment(xdgConstraintSubmenu)
 	}
-	pm.xdgPop = wl.create(pm.xdgSurf, xdgSurfaceGetPopup, wl.ifaceXdgPopup, uint64(parentXdgSurf), uint64(posObj))
-	wl.marshalDestroy(posObj, wlOpDestroy)
+	xdgPop, err := pm.xdgSurf.GetPopup(parentXdgSurf, posObj)
+	_ = posObj.Destroy()
+	if err != nil {
+		_ = pm.xdgSurf.Destroy()
+		pm.xdgSurf = wlxdg.Surface{}
+		pm.layer.destroy(pm)
+		return nil
+	}
+	pm.xdgPop = xdgPop
 	// Grab both root and child submenus with the same serial so Mutter keeps
 	// the entire cascade in one valid grab tree.
-	if b.seat != 0 && pm.grabSerial != 0 {
-		wl.call(pm.xdgPop, xdgPopupGrab, uint64(b.seat), uint64(pm.grabSerial))
+	if !b.seat().IsZero() && pm.grabSerial != 0 {
+		_ = pm.xdgPop.Grab(b.seat(), pm.grabSerial)
 	}
-	wl.listen(pm.xdgPop, func(op uint32, a []uint64) {
-		switch op {
-		case xdgPopupEvConfigure:
-			if len(a) >= 4 {
-				ch := int(argI32(a[3]))
-				if ch > 0 {
-					if ch < pm.contentHeight {
-						pm.height = max(ch, popupRowHeight+2*popupPadY)
-					} else {
-						pm.height = pm.contentHeight
-					}
-					pm.clampScroll()
+	pm.xdgPop.SetListener(wlxdg.PopupListener{
+		Configure: func(_, _, _, h int32) {
+			ch := int(h)
+			if ch > 0 {
+				if ch < pm.contentHeight {
+					pm.height = max(ch, popupRowHeight+2*popupPadY)
+				} else {
+					pm.height = pm.contentHeight
 				}
+				pm.clampScroll()
 			}
-		case xdgPopupEvDone:
+		},
+		PopupDone: func() {
 			if pm.parentMenu != nil {
 				pm.parentMenu.closeChild()
 			} else {
 				pm.done = true
 			}
-		}
+		},
 	})
 
-	wl.commit(pm.layer.surface)
-	wl.displayFlush(b.display)
+	_ = pm.layer.surface.Commit()
+	b.flush()
 	return pm
 }
 
@@ -351,7 +368,7 @@ func (pm *popupMenu) openSubmenu(rowIdx int, selectFirst bool) {
 		return
 	}
 	row := pm.rows[rowIdx]
-	if !row.hasSubmenuItems() || pm.xdgSurf == 0 {
+	if !row.hasSubmenuItems() || pm.xdgSurf.IsZero() {
 		return
 	}
 	if pm.openSubIdx == rowIdx && pm.child != nil {
@@ -448,12 +465,18 @@ func (pm *popupMenu) activateRow(idx int, selectFirst bool) {
 func (pm *popupMenu) destroy() {
 	// Wayland xdg_popup requires destroying child popups before their parent.
 	pm.closeChild()
-	if pm.layer.surface == 0 {
+	if pm.layer.surface.IsZero() {
 		return
 	}
-	pm.layer.destroy(pm, pm.xdgPop, pm.xdgSurf)
-	pm.xdgPop = 0
-	pm.xdgSurf = 0
+	if !pm.xdgPop.IsZero() {
+		_ = pm.xdgPop.Destroy()
+		pm.xdgPop = wlxdg.Popup{}
+	}
+	if !pm.xdgSurf.IsZero() {
+		_ = pm.xdgSurf.Destroy()
+		pm.xdgSurf = wlxdg.Surface{}
+	}
+	pm.layer.destroy(pm)
 }
 
 func (pm *popupMenu) abort() {
@@ -464,7 +487,7 @@ func (pm *popupMenu) abort() {
 }
 
 func (pm *popupMenu) render() {
-	if !pm.configured || pm.layer.surface == 0 {
+	if !pm.configured || pm.layer.surface.IsZero() {
 		return
 	}
 	pal := paletteFor(pm.dark)

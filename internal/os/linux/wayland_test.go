@@ -10,26 +10,10 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"unsafe"
 
 	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/os/driver"
 )
-
-func TestWaylandStructABISizes(t *testing.T) {
-	if got := unsafe.Sizeof(wlMessage{}); got != 24 {
-		t.Fatalf("sizeof(wlMessage) = %d, want 24", got)
-	}
-	if got := unsafe.Sizeof(wlInterface{}); got != 40 {
-		t.Fatalf("sizeof(wlInterface) = %d, want 40", got)
-	}
-	if got := unsafe.Offsetof(wlInterface{}.events); got != 32 {
-		t.Fatalf("offsetof(wlInterface.events) = %d, want 32", got)
-	}
-	if got := unsafe.Sizeof(wlArray{}); got != 24 {
-		t.Fatalf("sizeof(wlArray) = %d, want 24", got)
-	}
-}
 
 func TestKeyAndCursorMappings(t *testing.T) {
 	if got := driver.KeyForScancode(30); got != driver.KeyA {
@@ -123,14 +107,14 @@ func TestLiveWaylandInitAndWindow(t *testing.T) {
 	if !b.IsMainThread() {
 		t.Fatal("IsMainThread() = false on Init thread")
 	}
-	if b.compositor == 0 || b.xdgWmBase == 0 || b.shm == 0 {
-		t.Fatalf("missing required globals: compositor=%#x xdgWmBase=%#x shm=%#x",
-			b.compositor, b.xdgWmBase, b.shm)
+	if b.wl.Compositor.IsZero() || b.wl.XdgWmBase.IsZero() || b.wl.Shm.IsZero() {
+		t.Fatalf("missing required globals: compositor=%v xdgWmBase=%v shm=%v",
+			b.wl.Compositor.ID(), b.wl.XdgWmBase.ID(), b.wl.Shm.ID())
 	}
 
 	displays := b.Screen().Displays()
-	t.Logf("Wayland globals bound: seat=%#x fracScale=%#x viewporter=%#x cursorShape=%#x textInput=%#x decoration=%#x exporter=%#x layerShell=%#x dataControl=%#x displays=%d",
-		b.seat, b.fractionalScaleMgr, b.viewporter, b.cursorShapeMgr, b.textInputMgr, b.decorationMgr, b.exporterV2, b.layerShell, b.dataControlMgr, len(displays))
+	t.Logf("Wayland globals bound (%s): seat=%d fracScale=%d viewporter=%d cursorShape=%v textInput=%v decoration=%d exporter=%d layerShell=%d dataControl=%v displays=%d",
+		b.conn.BackendName(), b.seat().ID(), b.wl.FractionalScaleMgr.ID(), b.wl.Viewporter.ID(), b.seatMgr.HasCursorShape(), b.ime.Available(), b.wl.DecorationMgr.ID(), b.wl.ExporterV2.ID(), b.wl.LayerShell.ID(), b.dataDev.HasDataControl(), len(displays))
 	for i, d := range displays {
 		t.Logf("  display[%d]: label=%q bounds=%+v scale=%.2f", i, d.Label, d.Bounds, d.ScaleFactor)
 	}
@@ -157,9 +141,8 @@ func TestLiveWaylandInitAndWindow(t *testing.T) {
 	// Present a tiny software frame via wl_shm to verify memfd + wl_buffer path.
 	pix := make([]byte, 320*200*4)
 	w.Surface().PresentPixels(pix, 320*4, 320, 200)
-	b.wl.displayRoundtrip(b.display)
-	if errCode := b.wl.displayGetError(b.display); errCode != 0 {
-		t.Fatalf("Wayland display protocol error after PresentPixels: %d", errCode)
+	if err := b.conn.Roundtrip(); err != nil {
+		t.Fatalf("Wayland display protocol error after PresentPixels: %v", err)
 	}
 
 	// Verify zero GTK/GDK/GLib/GIO/AppIndicator/ATK/libsecret libraries are mapped.
@@ -179,7 +162,7 @@ func TestLiveWaylandInitAndWindow(t *testing.T) {
 	}
 
 	// Verify zwlr_layer_shell_v1 Panel window creation and teardown when supported.
-	if b.layerShell != 0 {
+	if !b.wl.LayerShell.IsZero() {
 		pwh := &testWindowHandler{}
 		pw, err := b.NewWindow(&driver.WindowOptions{
 			Width:     240,
@@ -191,8 +174,8 @@ func TestLiveWaylandInitAndWindow(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewWindow(Panel): %v", err)
 		}
-		if errCode := b.wl.displayGetError(b.display); errCode != 0 {
-			t.Fatalf("Wayland error after layer-shell panel: %d", errCode)
+		if err := b.conn.Roundtrip(); err != nil {
+			t.Fatalf("Wayland error after layer-shell panel: %v", err)
 		}
 		pw.Close()
 		if !pwh.closed {

@@ -6,6 +6,9 @@ import (
 	"os"
 	"strings"
 
+	wlxdg "github.com/ekesti/wlx/proto/xdg"
+	wlsurf "github.com/ekesti/wlx/surface"
+
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
@@ -148,7 +151,7 @@ func (ov *windowButtonsOverlay) reposition() {
 }
 
 func (ov *windowButtonsOverlay) setVisible(visible bool) {
-	if ov == nil || ov.layer.surface == 0 {
+	if ov == nil || ov.layer.surface.IsZero() {
 		return
 	}
 	if visible {
@@ -161,22 +164,16 @@ func (ov *windowButtonsOverlay) setVisible(visible bool) {
 }
 
 func (ov *windowButtonsOverlay) setIgnoreMouse(ignore bool) {
-	if ov == nil || ov.layer.surface == 0 || ov.w == nil || ov.w.b.compositor == 0 {
+	if ov == nil || ov.layer.surface.IsZero() || ov.w == nil || ov.w.b.wl.Compositor.IsZero() {
 		return
 	}
-	wl := ov.w.b.wl
 	if !ignore {
-		wl.call(ov.layer.surface, wlSurfaceSetInputRegion, 0)
+		wlsurf.ClearInputRegion(ov.layer.surface)
 	} else {
-		reg := wl.create(ov.w.b.compositor, wlCompositorCreateRegion, wl.ifaceRegion)
-		if reg == 0 {
-			return
-		}
-		wl.call(ov.layer.surface, wlSurfaceSetInputRegion, uint64(reg))
-		wl.marshalDestroy(reg, wlOpDestroy)
+		wlsurf.SetInputRegion(ov.w.b.wl.Compositor, ov.layer.surface, nil)
 	}
-	wl.commit(ov.layer.surface)
-	wl.displayFlush(ov.w.b.display)
+	_ = ov.layer.surface.Commit()
+	ov.w.b.flush()
 }
 
 func (ov *windowButtonsOverlay) reloadLayout() {
@@ -194,15 +191,15 @@ func (ov *windowButtonsOverlay) reloadLayout() {
 	ov.width = len(ov.buttons)*winBtnStep + 2*winBtnStripPad
 	ov.reposition()
 	ov.render()
-	if ov.w.surface != 0 {
+	if !ov.w.surface.IsZero() {
 		// wl_subsurface.set_position takes effect on the next parent commit.
-		ov.w.b.wl.commit(ov.w.surface)
-		ov.w.b.wl.displayFlush(ov.w.b.display)
+		_ = ov.w.surface.Commit()
+		ov.w.b.flush()
 	}
 }
 
 func (ov *windowButtonsOverlay) render() {
-	if ov == nil || ov.layer.surface == 0 || ov.w.fullscreen || len(ov.buttons) == 0 {
+	if ov == nil || ov.layer.surface.IsZero() || ov.w.fullscreen || len(ov.buttons) == 0 {
 		return
 	}
 	dark := theme{ov.w.b}.IsDark()
@@ -309,17 +306,14 @@ func resolveCSDButtons(b *Backend) (leading, trailing []string) {
 }
 
 func (w *window) syncCSD() {
-	if w.closed || w.surface == 0 || w.xdgSurface == 0 || w.xdgToplevel == 0 {
+	if w.closed || w.surface.IsZero() || w.xdgSurface.IsZero() || w.xdgToplevel.IsZero() {
 		return
 	}
-	wl := w.b.wl
 	if !w.wantsCSD() || !w.visible {
 		if w.csdBar != nil {
 			w.csdBar.setVisible(false)
 		}
-		wl.call(w.xdgSurface, xdgSurfaceSetWindowGeometry,
-			0, 0, int32Arg(int32(max(w.width, 1))), int32Arg(int32(max(w.height, 1))),
-		)
+		_ = w.xdgSurface.SetWindowGeometry(0, 0, int32(max(w.width, 1)), int32(max(w.height, 1)))
 		return
 	}
 	if w.csdBar == nil {
@@ -339,17 +333,12 @@ func (w *window) syncCSD() {
 	bar.width = max(w.width, 1)
 	bar.visible = true
 	bar.layer.setPosition(0, -bar.height)
-	wl.call(w.xdgSurface, xdgSurfaceSetWindowGeometry,
-		0,
-		int32Arg(-int32(bar.height)),
-		int32Arg(int32(bar.width)),
-		int32Arg(int32(max(w.height, 1)+bar.height)),
-	)
+	_ = w.xdgSurface.SetWindowGeometry(0, -int32(bar.height), int32(bar.width), int32(max(w.height, 1)+bar.height))
 	bar.render()
 }
 
 func (bar *csdTitleBar) setVisible(visible bool) {
-	if bar == nil || bar.layer.surface == 0 || visible == bar.visible {
+	if bar == nil || bar.layer.surface.IsZero() || visible == bar.visible {
 		return
 	}
 	bar.visible = visible
@@ -406,7 +395,7 @@ func (bar *csdTitleBar) buttonAt(x, y float64) string {
 }
 
 func (bar *csdTitleBar) render() {
-	if bar == nil || !bar.visible || bar.layer.surface == 0 || bar.width <= 0 || bar.height <= 0 {
+	if bar == nil || !bar.visible || bar.layer.surface.IsZero() || bar.width <= 0 || bar.height <= 0 {
 		return
 	}
 	pal := paletteFor(theme{bar.w.b}.IsDark())
@@ -461,8 +450,8 @@ func (bar *csdTitleBar) destroy() {
 
 func (bar *csdTitleBar) resizeEdgeAt(x, y float64) uint32 {
 	w := bar.w
-	if w == nil || w.closed || w.xdgToplevel == 0 || !w.resizable || w.maximized || w.fullscreen || w.tiled {
-		return xdgResizeEdgeNone
+	if w == nil || w.closed || w.xdgToplevel.IsZero() || !w.resizable || w.maximized || w.fullscreen || w.tiled {
+		return wlxdg.ToplevelResizeEdgeNone
 	}
 	const inset, corner = 5.0, 14.0
 	fw := float64(bar.width)
@@ -470,19 +459,19 @@ func (bar *csdTitleBar) resizeEdgeAt(x, y float64) uint32 {
 	left := x < inset
 	right := x >= fw-inset
 	if !top && !left && !right {
-		return xdgResizeEdgeNone
+		return wlxdg.ToplevelResizeEdgeNone
 	}
 	top = top || ((left || right) && y < corner)
 	left = left || (top && x < corner)
 	right = right || (top && x >= fw-corner)
 	var edge uint32
 	if top {
-		edge |= xdgResizeEdgeTop
+		edge |= wlxdg.ToplevelResizeEdgeTop
 	}
 	if left {
-		edge |= xdgResizeEdgeLeft
+		edge |= wlxdg.ToplevelResizeEdgeLeft
 	} else if right {
-		edge |= xdgResizeEdgeRight
+		edge |= wlxdg.ToplevelResizeEdgeRight
 	}
 	return edge
 }
@@ -496,7 +485,7 @@ func (bar *csdTitleBar) onPointerMove(x, y float64) {
 		}
 	}
 	kind := ""
-	if edge == xdgResizeEdgeNone {
+	if edge == wlxdg.ToplevelResizeEdgeNone {
 		kind = bar.buttonAt(x, y)
 		if kind != "" && !bar.w.controlButtonEnabled(kind) {
 			kind = ""
@@ -510,7 +499,7 @@ func (bar *csdTitleBar) onPointerMove(x, y float64) {
 
 func (bar *csdTitleBar) onPointerLeave() {
 	bar.pressedKind = ""
-	bar.resizeEdge = xdgResizeEdgeNone
+	bar.resizeEdge = wlxdg.ToplevelResizeEdgeNone
 	if bar.hoverKind != "" {
 		bar.hoverKind = ""
 		bar.render()
@@ -518,25 +507,20 @@ func (bar *csdTitleBar) onPointerLeave() {
 }
 
 func (bar *csdTitleBar) onPointerButton(btn int, pressed bool, x, y float64) {
-	if bar.w == nil || bar.w.closed || bar.w.xdgToplevel == 0 {
+	if bar.w == nil || bar.w.closed || bar.w.xdgToplevel.IsZero() {
 		return
 	}
 	b := bar.w.b
-	if btn == etchMouseRight && pressed && b.seat != 0 && b.lastButtonSerial != 0 {
-		b.wl.call(bar.w.xdgToplevel, xdgToplevelShowWindowMenu,
-			uint64(b.seat),
-			uint64(b.lastButtonSerial),
-			int32Arg(int32(x)),
-			int32Arg(int32(y)-int32(bar.height)),
-		)
-		b.wl.displayFlush(b.display)
+	if btn == etchMouseRight && pressed && !b.seat().IsZero() && b.lastButtonSerial != 0 {
+		_ = bar.w.xdgToplevel.ShowWindowMenu(b.seat(), b.lastButtonSerial, int32(x), int32(y)-int32(bar.height))
+		b.flush()
 		return
 	}
 	if btn != etchMouseLeft {
 		return
 	}
 	if pressed {
-		if edge := bar.resizeEdgeAt(x, y); edge != xdgResizeEdgeNone {
+		if edge := bar.resizeEdgeAt(x, y); edge != wlxdg.ToplevelResizeEdgeNone {
 			bar.pressedKind = ""
 			bar.w.startResize(edge)
 			return
@@ -550,9 +534,9 @@ func (bar *csdTitleBar) onPointerButton(btn int, pressed bool, x, y float64) {
 				bar.w.invokeControlButton(winBtnMaximize)
 				return
 			}
-			if bar.w.movable && b.seat != 0 && b.lastButtonSerial != 0 {
-				b.wl.call(bar.w.xdgToplevel, xdgToplevelMove, uint64(b.seat), uint64(b.lastButtonSerial))
-				b.wl.displayFlush(b.display)
+			if bar.w.movable && !b.seat().IsZero() && b.lastButtonSerial != 0 {
+				_ = bar.w.xdgToplevel.Move(b.seat(), b.lastButtonSerial)
+				b.flush()
 			}
 			return
 		}

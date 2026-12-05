@@ -6,6 +6,8 @@ import (
 	"image"
 	"slices"
 
+	wlxdg "github.com/ekesti/wlx/proto/xdg"
+
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
@@ -49,9 +51,9 @@ type messageBox struct {
 	parent     *window
 	layer      chromeLayer
 	opts       *driver.MessageBoxOptions
-	xdgSurf    uintptr
-	xdgTop     uintptr
-	decoration uintptr
+	xdgSurf    wlxdg.Surface
+	xdgTop     wlxdg.Toplevel
+	decoration wlxdg.ToplevelDecorationV1
 
 	width        int
 	height       int
@@ -80,7 +82,7 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		cb(driver.MessageBoxResult{}, nil)
 		return
 	}
-	if b.compositor == 0 || b.xdgWmBase == 0 || b.shm == 0 {
+	if b.wl.Compositor.IsZero() || b.wl.XdgWmBase.IsZero() || b.wl.Shm.IsZero() {
 		cb(driver.MessageBoxResult{Response: opts.CancelID, CheckboxChecked: opts.CheckboxChecked}, driver.ErrUnsupported)
 		return
 	}
@@ -141,13 +143,12 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		contentH += msgBoxCheckRowH
 	}
 	maxH := 640
-	for _, out := range b.outputs {
-		h := out.logH
-		if h <= 0 && out.height > 0 {
-			h = out.height / max(int(out.scale), 1)
-		}
-		if h > 0 {
-			maxH = min(maxH, max(h-120, 320))
+	if b.outputs != nil {
+		for _, out := range b.outputs.List() {
+			_, _, _, h := out.LogicalBounds()
+			if h > 0 {
+				maxH = min(maxH, max(h-120, 320))
+			}
 		}
 	}
 	mb.height = min(max(msgBoxMinHeight, contentH+msgBoxFooterReserve), maxH)
@@ -163,55 +164,80 @@ func (b *Backend) showMessageBox(parent driver.Window, opts *driver.MessageBoxOp
 		cb(driver.MessageBoxResult{Response: opts.CancelID, CheckboxChecked: opts.CheckboxChecked}, errWayland("message box surface failed"))
 		return
 	}
-	wl := b.wl
-	mb.xdgSurf = wl.create(b.xdgWmBase, xdgWmBaseGetXdgSurface, wl.ifaceXdgSurface, uint64(mb.layer.surface))
-	wl.listen(mb.xdgSurf, func(op uint32, a []uint64) {
-		if op == xdgSurfaceEvConfigure && len(a) > 0 {
-			wl.call(mb.xdgSurf, xdgSurfaceAckConfigure, a[0])
+	xdgSurf, err := b.wl.XdgWmBase.GetXdgSurface(mb.layer.surface)
+	if err != nil {
+		mb.layer.destroy(mb)
+		cb(driver.MessageBoxResult{Response: opts.CancelID, CheckboxChecked: opts.CheckboxChecked}, err)
+		return
+	}
+	mb.xdgSurf = xdgSurf
+	mb.xdgSurf.SetListener(wlxdg.SurfaceListener{
+		Configure: func(serial uint32) {
+			_ = mb.xdgSurf.AckConfigure(serial)
 			mb.configured = true
 			mb.render()
-		}
+		},
 	})
 
-	mb.xdgTop = wl.create(mb.xdgSurf, xdgSurfaceGetToplevel, wl.ifaceXdgToplevel)
+	xdgTop, err := mb.xdgSurf.GetToplevel()
+	if err != nil {
+		_ = mb.xdgSurf.Destroy()
+		mb.xdgSurf = wlxdg.Surface{}
+		mb.layer.destroy(mb)
+		cb(driver.MessageBoxResult{Response: opts.CancelID, CheckboxChecked: opts.CheckboxChecked}, err)
+		return
+	}
+	mb.xdgTop = xdgTop
 	title := opts.Title
 	if title == "" {
 		title = b.appName
 	}
-	wl.marshalStr(mb.xdgTop, xdgToplevelSetTitle, title)
-	wl.call(mb.xdgTop, xdgToplevelSetMinSize, int32Arg(int32(mb.width)), int32Arg(int32(mb.height)))
-	wl.call(mb.xdgTop, xdgToplevelSetMaxSize, int32Arg(int32(mb.width)), int32Arg(int32(mb.height)))
-	if pw != nil && pw.xdgToplevel != 0 {
-		wl.call(mb.xdgTop, xdgToplevelSetParent, uint64(pw.xdgToplevel))
+	_ = mb.xdgTop.SetTitle(title)
+	_ = mb.xdgTop.SetMinSize(int32(mb.width), int32(mb.height))
+	_ = mb.xdgTop.SetMaxSize(int32(mb.width), int32(mb.height))
+	if pw != nil && !pw.xdgToplevel.IsZero() {
+		_ = mb.xdgTop.SetParent(pw.xdgToplevel)
 	}
-	if b.decorationMgr != 0 {
-		mb.decoration = wl.create(b.decorationMgr, xdgDecorationMgrGet, wl.ifaceXdgToplevelDecoration, uint64(mb.xdgTop))
-		wl.call(mb.decoration, xdgDecorationSetMode, xdgDecorationServerSide)
+	if !b.wl.DecorationMgr.IsZero() {
+		if dec, err := b.wl.DecorationMgr.GetToplevelDecoration(mb.xdgTop); err == nil {
+			mb.decoration = dec
+			_ = mb.decoration.SetMode(wlxdg.ToplevelDecorationV1ModeServerSide)
+		}
 	}
-	wl.listen(mb.xdgTop, func(op uint32, a []uint64) {
-		switch op {
-		case xdgToplevelEvConfigure:
-			if len(a) >= 2 {
-				cw, ch := int(argI32(a[0])), int(argI32(a[1]))
-				if cw > 0 && ch > 0 && (cw != mb.width || ch != mb.height) {
-					mb.width, mb.height = cw, ch
-					mb.layoutFooter()
-				}
+	mb.xdgTop.SetListener(wlxdg.ToplevelListener{
+		Configure: func(w, h int32, _ []byte) {
+			cw, ch := int(w), int(h)
+			if cw > 0 && ch > 0 && (cw != mb.width || ch != mb.height) {
+				mb.width, mb.height = cw, ch
+				mb.layoutFooter()
 			}
-		case xdgToplevelEvClose:
+		},
+		Close: func() {
 			mb.response = opts.CancelID
 			mb.done = true
-		}
+		},
 	})
 
-	wl.commit(mb.layer.surface)
-	wl.displayFlush(b.display)
+	_ = mb.layer.surface.Commit()
+	b.flush()
 
 	prevModal := b.activeModal
 	b.activeModal = mb
 	b.runChromeLoop(&mb.done)
 	b.activeModal = prevModal
-	mb.layer.destroy(mb, mb.decoration, mb.xdgTop, mb.xdgSurf)
+	if !mb.decoration.IsZero() {
+		_ = mb.decoration.Destroy()
+		mb.decoration = wlxdg.ToplevelDecorationV1{}
+	}
+	if !mb.xdgTop.IsZero() {
+		_ = mb.xdgTop.Destroy()
+		mb.xdgTop = wlxdg.Toplevel{}
+	}
+	if !mb.xdgSurf.IsZero() {
+		_ = mb.xdgSurf.Destroy()
+		mb.xdgSurf = wlxdg.Surface{}
+	}
+	mb.layer.destroy(mb)
 
 	cb(driver.MessageBoxResult{
 		Response:        mb.response,
@@ -276,7 +302,7 @@ func (mb *messageBox) layoutFooter() {
 }
 
 func (mb *messageBox) render() {
-	if !mb.configured || mb.layer.surface == 0 {
+	if !mb.configured || mb.layer.surface.IsZero() {
 		return
 	}
 	pal := paletteFor(mb.dark)

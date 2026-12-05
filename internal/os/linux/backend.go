@@ -3,16 +3,25 @@
 package linux
 
 import (
-	"cmp"
+	"fmt"
 	"runtime"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/ekesti/wlx"
+	wldata "github.com/ekesti/wlx/data"
+	wlglobals "github.com/ekesti/wlx/globals"
+	wlime "github.com/ekesti/wlx/ime"
+	wlloop "github.com/ekesti/wlx/loop"
+	wloutput "github.com/ekesti/wlx/output"
+	"github.com/ekesti/wlx/proto/core"
+	wlseat "github.com/ekesti/wlx/seat"
+	wlsurf "github.com/ekesti/wlx/surface"
+	wlsys "github.com/ekesti/wlx/sys"
+	wlxkb "github.com/ekesti/wlx/xkb"
 	"github.com/godbus/dbus/v5"
-	"golang.org/x/sys/unix"
 
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/linux/xdg"
@@ -22,67 +31,25 @@ type errWayland string
 
 func (e errWayland) Error() string { return "wayland: " + string(e) }
 
-type wlOutputInfo struct {
-	nameID    uint32
-	proxy     uintptr
-	xdgOutput uintptr
-	connector string
-	label     string
-	x, y      int
-	width     int
-	height    int
-	transform int32
-	logX      int
-	logY      int
-	logW      int
-	logH      int
-	hasLog    bool
-	scale     int32
-	refreshHz float64
-}
-
 // Backend is the native Wayland + D-Bus/XDG driver.Backend for Linux.
 type Backend struct {
-	wl      *wlLib
-	display uintptr
-	reg     uintptr
-	loop    *eventLoop
-	xkb     *xkbState
-
-	// Bound Wayland globals.
-	compositor         uintptr
-	subcompositor      uintptr
-	shm                uintptr
-	xdgWmBase          uintptr
-	decorationMgr      uintptr
-	fractionalScaleMgr uintptr
-	viewporter         uintptr
-	cursorShapeMgr     uintptr
-	activation         uintptr
-	exporterV2         uintptr
-	textInputMgr       uintptr
-	xdgOutputMgr       uintptr
-	dataDeviceMgr      uintptr
-	layerShell         uintptr
-	dataControlMgr     uintptr
-	dataControlDev     uintptr
-	dataControlExt     bool
-	seat               uintptr
-	seatCaps           uint32
-	pointer            uintptr
-	cursorShapeDev     uintptr
-	keyboard           uintptr
-	touch              uintptr
-	textInput          uintptr
-	dataDevice         uintptr
+	conn        wlx.Transport
+	wl          *wlglobals.Globals
+	loop        *wlloop.Loop
+	repeatTimer *wlloop.Timer
+	frameTimer  *wlloop.Timer
+	outputs     *wloutput.Manager
+	seatMgr     *wlseat.Manager
+	dataDev     *wldata.Device
+	ime         *wlime.Client
+	xkb         *wlxkb.State
 
 	// Tracking state.
 	h                    driver.AppHandler
 	appName              string
 	appID                string
-	windows              map[uintptr]*window
-	chromeSurfaces       map[uintptr]chromeSurface
-	outputs              map[uintptr]*wlOutputInfo
+	windows              map[uint32]*window
+	chromeSurfaces       map[uint32]chromeSurface
 	pointerFocus         *window
 	chromePointer        chromeSurface
 	keyboardFocus        *window
@@ -99,16 +66,11 @@ type Backend struct {
 	lastButtonSerial     uint32
 	lastPressSerial      uint32
 	lastInputSerial      uint32
-	axisFrame            pointerAxisFrame
 	repeatDelay          time.Duration
 	repeatRate           int
 	repeatKey            uint32
 	repeatActive         bool
-	imePending           imePending
 	imeComposing         bool
-	textInputEnabled     bool
-	imeInDone            bool
-	imeSyncDeferred      bool
 	hasChromeTouch       bool
 	chromeTouchSlot      int32
 	chromeTouchSurf      chromeSurface
@@ -150,23 +112,38 @@ var (
 // New returns a new native Wayland backend.
 func New() driver.Backend {
 	return &Backend{
-		windows:        map[uintptr]*window{},
-		chromeSurfaces: map[uintptr]chromeSurface{},
-		outputs:        map[uintptr]*wlOutputInfo{},
+		wl:             &wlglobals.Globals{},
+		windows:        map[uint32]*window{},
+		chromeSurfaces: map[uint32]chromeSurface{},
+		repeatDelay:    500 * time.Millisecond,
+		repeatRate:     25,
 		secrets:        xdg.NewSecrets(),
 	}
 }
 
 func (*Backend) Name() string { return "linux/wayland" }
 
+func (b *Backend) seat() core.Seat {
+	if b.seatMgr == nil {
+		return core.Seat{}
+	}
+	return b.seatMgr.Seat()
+}
+
+func (b *Backend) flush() {
+	if b.conn != nil {
+		_ = b.conn.Flush()
+	}
+}
+
+func (b *Backend) unmapSurface(s core.Surface) {
+	wlsurf.Unmap(s)
+	b.flush()
+}
+
 func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 	runtime.LockOSThread()
 
-	wl, err := loadWayland()
-	if err != nil {
-		return err
-	}
-	b.wl = wl
 	b.h = h
 	b.appName = opts.Name
 	if b.appName == "" {
@@ -174,37 +151,109 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 	}
 	b.appID = xdg.DesktopEntryID()
 
-	disp := wl.displayConnect(nil)
-	if disp == 0 {
-		return errWayland("wl_display_connect failed (is WAYLAND_DISPLAY set?)")
+	conn, err := wlsys.Connect(wlx.Options{})
+	if err != nil {
+		return fmt.Errorf("wayland: connect failed (is WAYLAND_DISPLAY set?): %w", err)
 	}
-	b.display = disp
+	b.conn = conn
 
-	if xkb, err := newXKBState(); err == nil {
+	if xkb, err := wlxkb.New(); err == nil {
 		b.xkb = xkb
 	}
 
 	b.clip = newClipboard(b)
-
-	wlfd := int(wl.displayGetFd(disp))
-	loop, err := newEventLoop(wlfd,
-		func() {
+	b.outputs = wloutput.New(conn, wloutput.Handler{
+		OnDone: func(info *wloutput.Info) {
+			outID := info.Output.ID()
+			for _, w := range b.windows {
+				if !w.closed && w.fractionalScale.IsZero() && w.outputs[outID] {
+					w.syncOutputScale()
+				}
+			}
 			if b.h != nil {
-				b.h.Dispatch()
+				b.h.DisplaysChanged()
 			}
 		},
-		b.onKeyRepeatTick,
-		b.onFrameTimerTick,
-	)
+		OnRemove: func(outID uint32) {
+			for _, w := range b.windows {
+				if w.outputs[outID] {
+					delete(w.outputs, outID)
+					if w.fractionalScale.IsZero() {
+						w.syncOutputScale()
+					}
+				}
+			}
+			if b.h != nil {
+				b.h.DisplaysChanged()
+			}
+		},
+	})
+	b.dataDev = wldata.New(conn, wldata.Handler{
+		OnSelection: b.clip.onSelectionChanged,
+		DnDEnter:    b.clip.onDnDEnter,
+		DnDMotion:   b.clip.onDnDMotion,
+		DnDLeave:    b.clip.onDnDLeave,
+		DnDDrop:     b.clip.onDnDDrop,
+	})
+	b.ime = wlime.New(conn, wlime.Handler{
+		Enter: b.onTextInputEnter,
+		Leave: b.onTextInputLeave,
+		Done:  b.onTextInputDone,
+	})
+	b.seatMgr = wlseat.New(conn, wlseat.Handler{
+		OnSeat: func(s core.Seat) {
+			b.dataDev.BindSeat(s)
+			b.ime.BindSeat(s)
+		},
+		OnCapabilities: func(caps uint32) {
+			if caps&core.SeatCapabilityPointer == 0 {
+				b.pointerFocus = nil
+			}
+			if caps&core.SeatCapabilityKeyboard == 0 {
+				b.stopKeyRepeat()
+				b.keyboardFocus = nil
+			}
+		},
+		PointerEnter:       b.onPointerEnter,
+		PointerLeave:       b.onPointerLeave,
+		PointerMotion:      b.onPointerMotion,
+		PointerButton:      b.onPointerButton,
+		PointerAxis:        b.onPointerAxis,
+		KeyboardKeymap:     b.xkb.SetKeymap,
+		KeyboardEnter:      b.onKeyboardEnter,
+		KeyboardLeave:      b.onKeyboardLeave,
+		KeyboardKey:        b.onKeyboardKey,
+		KeyboardModifiers:  b.onKeyboardModifiers,
+		KeyboardRepeatInfo: b.onKeyboardRepeatInfo,
+		TouchDown:          b.onTouchDown,
+		TouchUp:            b.onTouchUp,
+		TouchMotion:        b.onTouchMotion,
+		TouchCancel:        b.onTouchCancel,
+	})
+
+	lp, err := wlloop.New(conn, func() {
+		if b.h != nil {
+			b.h.Dispatch()
+		}
+	})
 	if err != nil {
-		wl.displayDisconnect(disp)
+		_ = conn.Close()
+		b.conn = nil
 		return err
 	}
-	b.loop = loop
+	b.loop = lp
+	if b.repeatTimer, err = lp.AddTimer(b.onKeyRepeatTick); err != nil {
+		b.cleanup()
+		return err
+	}
+	if b.frameTimer, err = lp.AddTimer(b.onFrameTimerTick); err != nil {
+		b.cleanup()
+		return err
+	}
 
 	// Initialize pure-Go D-Bus/XDG periphery, marshaling callbacks onto the
 	// Wayland epoll main thread.
-	b.bus = xdg.NewBus(func(fn func()) { b.loop.post(fn) })
+	b.bus = xdg.NewBus(func(fn func()) { b.loop.Post(fn) })
 	b.bus.SetAppName(b.appName)
 	b.portal = xdg.NewPortal(b.bus)
 	b.portal.SetHotkeyCallbacks(
@@ -275,7 +324,7 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 			b.h.NetworkChanged(st)
 		}
 	})
-	b.atspi = xdg.NewATSPI(b.bus, func(fn func()) { b.loop.post(fn) }, func(on bool) {
+	b.atspi = xdg.NewATSPI(b.bus, func(fn func()) { b.loop.Post(fn) }, func(on bool) {
 		kind := driver.AccessibilityOff
 		if on {
 			kind = driver.AccessibilityOn
@@ -288,230 +337,25 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 	})
 	b.atspi.Watch()
 
-	// Bind Wayland registry globals via roundtrips: first binds globals,
-	// second collects seat capabilities / output geometry and requests keyboard,
-	// third (when a keyboard exists) receives the initial XKB keymap and repeat_info.
-	b.reg = wl.create(disp, 1 /* WL_DISPLAY_GET_REGISTRY */, wl.ifaceRegistry)
-	wl.listen(b.reg, b.handleRegistryEvent)
-	for range 2 {
-		if wl.displayRoundtrip(disp) < 0 {
-			errCode := wl.displayGetError(disp)
+	wl, err := wlglobals.Bind(conn, b.outputs, b.seatMgr, b.dataDev, b.ime)
+	if err != nil {
+		b.cleanup()
+		return err
+	}
+	b.wl = wl
+	if b.seatMgr.HasKeyboard() {
+		if err := conn.Roundtrip(); err != nil {
 			b.cleanup()
-			return errWayland("initial wl_display_roundtrip failed (error " + strconv.Itoa(int(errCode)) + ")")
+			return fmt.Errorf("wayland: keyboard roundtrip: %w", err)
 		}
 	}
-	if b.keyboard != 0 && wl.displayRoundtrip(disp) < 0 {
-		errCode := wl.displayGetError(disp)
-		b.cleanup()
-		return errWayland("keyboard wl_display_roundtrip failed (error " + strconv.Itoa(int(errCode)) + ")")
-	}
 
-	if b.compositor == 0 || b.xdgWmBase == 0 {
+	if b.wl.Compositor.IsZero() || b.wl.XdgWmBase.IsZero() {
 		b.cleanup()
 		return errWayland("compositor missing required wl_compositor or xdg_wm_base")
 	}
 
 	return nil
-}
-
-func (b *Backend) handleRegistryEvent(opcode uint32, args []uint64) {
-	if opcode == 1 && len(args) >= 1 { // wl_registry.global_remove
-		b.removeOutput(argU32(args[0]))
-		return
-	}
-	if opcode != 0 || len(args) < 3 { // wl_registry.global
-		return
-	}
-	name := argU32(args[0])
-	iface := goString(argPtr(args[1]))
-	ver := argU32(args[2])
-	wl := b.wl
-
-	switch iface {
-	case "wl_compositor":
-		b.compositor = wl.bindGlobal(b.reg, name, iface, wl.ifaceCompositor, min(ver, 6))
-	case "wl_subcompositor":
-		b.subcompositor = wl.bindGlobal(b.reg, name, iface, wl.ifaceSubcompositor, 1)
-	case "wl_shm":
-		b.shm = wl.bindGlobal(b.reg, name, iface, wl.ifaceShm, 1)
-	case "xdg_wm_base":
-		b.xdgWmBase = wl.bindGlobal(b.reg, name, iface, wl.ifaceXdgWmBase, min(ver, 6))
-		wl.listen(b.xdgWmBase, func(op uint32, a []uint64) {
-			if op == 0 && len(a) > 0 { // ping(serial)
-				wl.call(b.xdgWmBase, 3 /* pong */, a[0])
-				wl.displayFlush(b.display)
-			}
-		})
-	case "zxdg_decoration_manager_v1":
-		b.decorationMgr = wl.bindGlobal(b.reg, name, iface, wl.ifaceXdgDecorationManager, 1)
-	case "wp_fractional_scale_manager_v1":
-		b.fractionalScaleMgr = wl.bindGlobal(b.reg, name, iface, wl.ifaceFractionalScaleMgr, 1)
-	case "wp_viewporter":
-		b.viewporter = wl.bindGlobal(b.reg, name, iface, wl.ifaceViewporter, 1)
-	case "wp_cursor_shape_manager_v1":
-		b.cursorShapeMgr = wl.bindGlobal(b.reg, name, iface, wl.ifaceCursorShapeManager, 1)
-		if b.pointer != 0 && b.cursorShapeDev == 0 {
-			b.cursorShapeDev = wl.create(b.cursorShapeMgr, 1 /* get_pointer */, wl.ifaceCursorShapeDevice, uint64(b.pointer))
-		}
-	case "xdg_activation_v1":
-		b.activation = wl.bindGlobal(b.reg, name, iface, wl.ifaceXdgActivation, 1)
-	case "zxdg_exporter_v2":
-		b.exporterV2 = wl.bindGlobal(b.reg, name, iface, wl.ifaceXdgExporterV2, 1)
-	case "zwp_text_input_manager_v3":
-		b.textInputMgr = wl.bindGlobal(b.reg, name, iface, wl.ifaceTextInputManagerV3, 1)
-		if b.seat != 0 && b.textInput == 0 {
-			b.initTextInput()
-		}
-	case "zxdg_output_manager_v1":
-		b.xdgOutputMgr = wl.bindGlobal(b.reg, name, iface, wl.ifaceXdgOutputManager, min(ver, 3))
-		for _, out := range b.outputs {
-			b.attachXdgOutput(out)
-		}
-	case "wl_data_device_manager":
-		b.dataDeviceMgr = wl.bindGlobal(b.reg, name, iface, wl.ifaceDataDeviceManager, min(ver, 3))
-		if b.seat != 0 && b.dataDevice == 0 {
-			b.initDataDevice()
-		}
-	case "zwlr_layer_shell_v1":
-		b.layerShell = wl.bindGlobal(b.reg, name, iface, wl.ifaceLayerShell, min(ver, 4))
-	case "ext_data_control_manager_v1":
-		if b.dataControlMgr == 0 {
-			b.dataControlMgr = wl.bindGlobal(b.reg, name, iface, wl.ifaceExtDataControlManager, 1)
-			b.dataControlExt = true
-			if b.seat != 0 && b.dataControlDev == 0 {
-				b.initDataControl()
-			}
-		}
-	case "zwlr_data_control_manager_v1":
-		if b.dataControlMgr == 0 {
-			b.dataControlMgr = wl.bindGlobal(b.reg, name, iface, wl.ifaceDataControlManager, min(ver, 2))
-			b.dataControlExt = false
-			if b.seat != 0 && b.dataControlDev == 0 {
-				b.initDataControl()
-			}
-		}
-	case "wl_seat":
-		if b.seat == 0 {
-			seat := wl.bindGlobal(b.reg, name, iface, wl.ifaceSeat, min(ver, 8))
-			b.bindSeat(seat)
-		}
-	case "wl_output":
-		out := wl.bindGlobal(b.reg, name, iface, wl.ifaceOutput, min(ver, 4))
-		info := &wlOutputInfo{nameID: name, proxy: out, scale: 1}
-		b.outputs[out] = info
-		wl.listen(out, func(op uint32, a []uint64) {
-			switch op {
-			case 0: // geometry(x, y, phys_w, phys_h, subpixel, make, model, transform)
-				if len(a) >= 8 {
-					info.x = int(argI32(a[0]))
-					info.y = int(argI32(a[1]))
-					if model := goString(argPtr(a[6])); model != "" && info.label == "" {
-						info.label = model
-					}
-					info.transform = argI32(a[7])
-				}
-			case 1: // mode(flags, width, height, refresh)
-				if len(a) >= 4 && argU32(a[0])&1 != 0 { // WL_OUTPUT_MODE_CURRENT
-					info.width = int(argI32(a[1]))
-					info.height = int(argI32(a[2]))
-					info.refreshHz = float64(argI32(a[3])) / 1000.0
-				}
-			case 2: // done
-				for _, w := range b.windows {
-					if !w.closed && w.fractionalScale == 0 && w.outputs[out] {
-						w.syncOutputScale()
-					}
-				}
-				if b.h != nil {
-					b.h.DisplaysChanged()
-				}
-			case 3: // scale(factor)
-				if len(a) > 0 && argI32(a[0]) > 0 {
-					info.scale = argI32(a[0])
-				}
-			case 4: // name
-				if len(a) > 0 {
-					if name := goString(argPtr(a[0])); name != "" {
-						info.connector = name
-						if info.label == "" {
-							info.label = name
-						}
-					}
-				}
-			case 5: // description
-				if len(a) > 0 {
-					if d := goString(argPtr(a[0])); d != "" {
-						info.label = d
-					}
-				}
-			}
-		})
-		b.attachXdgOutput(info)
-	}
-}
-
-func (b *Backend) removeOutput(name uint32) {
-	for proxy, info := range b.outputs {
-		if info.nameID != name {
-			continue
-		}
-		delete(b.outputs, proxy)
-		for _, w := range b.windows {
-			if w.outputs[proxy] {
-				delete(w.outputs, proxy)
-				if w.fractionalScale == 0 {
-					w.syncOutputScale()
-				}
-			}
-		}
-		b.wl.marshalDestroy(info.xdgOutput, 0 /* destroy */)
-		b.wl.releaseV3(proxy, 0 /* release */)
-		if b.h != nil {
-			b.h.DisplaysChanged()
-		}
-		return
-	}
-}
-
-func (b *Backend) attachXdgOutput(info *wlOutputInfo) {
-	if b.xdgOutputMgr == 0 || info == nil || info.xdgOutput != 0 {
-		return
-	}
-	xo := b.wl.create(b.xdgOutputMgr, 1 /* get_xdg_output */, b.wl.ifaceXdgOutput, uint64(info.proxy))
-	info.xdgOutput = xo
-	b.wl.listen(xo, func(op uint32, a []uint64) {
-		switch op {
-		case 0: // logical_position
-			if len(a) >= 2 {
-				info.logX = int(argI32(a[0]))
-				info.logY = int(argI32(a[1]))
-				info.hasLog = true
-			}
-		case 1: // logical_size
-			if len(a) >= 2 {
-				info.logW = int(argI32(a[0]))
-				info.logH = int(argI32(a[1]))
-				info.hasLog = true
-			}
-		case 3: // name
-			if len(a) > 0 {
-				if name := goString(argPtr(a[0])); name != "" {
-					if info.connector == "" {
-						info.connector = name
-					}
-					if info.label == "" {
-						info.label = name
-					}
-				}
-			}
-		case 4: // description
-			if len(a) > 0 {
-				if d := goString(argPtr(a[0])); d != "" {
-					info.label = d
-				}
-			}
-		}
-	})
 }
 
 func (b *Backend) onFrameTimerTick() {
@@ -532,10 +376,10 @@ func (b *Backend) stepLoop() error {
 	if b.loopErr != nil {
 		return b.loopErr
 	}
-	if b.loop == nil || b.display == 0 {
+	if b.loop == nil {
 		return nil
 	}
-	if err := b.loop.step(b.wl, b.display); err != nil {
+	if err := b.loop.Step(); err != nil {
 		b.loopErr = err
 		return err
 	}
@@ -553,7 +397,7 @@ func (b *Backend) Run() error {
 	if b.h != nil {
 		b.h.Ready()
 	}
-	for !b.loop.quit.Load() && b.loopErr == nil {
+	for !b.loop.Quitting() && b.loopErr == nil {
 		if err := b.stepLoop(); err != nil {
 			b.cleanup()
 			return err
@@ -565,10 +409,7 @@ func (b *Backend) Run() error {
 }
 
 func (b *Backend) Quit() {
-	if b.loop != nil {
-		b.loop.quit.Store(true)
-		b.loop.wake()
-	}
+	b.loop.Quit()
 }
 
 func (b *Backend) cleanup() {
@@ -578,7 +419,7 @@ func (b *Backend) cleanup() {
 	// defunct_surfaces errors.
 	var popups, others []*window
 	for _, w := range b.windows {
-		if w.xdgPopup != 0 {
+		if !w.xdgPopup.IsZero() {
 			popups = append(popups, w)
 		} else {
 			others = append(others, w)
@@ -610,42 +451,32 @@ func (b *Backend) cleanup() {
 		b.bus.Close()
 	}
 	if b.xkb != nil {
-		b.xkb.destroy()
+		b.xkb.Close()
 		b.xkb = nil
 	}
-	if b.loop != nil {
-		b.loop.close()
+	if b.ime != nil {
+		b.ime.Close()
 	}
-	if b.display != 0 && b.wl != nil {
-		// Unregister all remaining global/seat/output listeners from wlHandlers
-		// before libwayland frees their proxies on disconnect.
-		for proxy, info := range b.outputs {
-			b.wl.unlisten(info.xdgOutput)
-			b.wl.unlisten(proxy)
-		}
-		clear(b.outputs)
-		for _, p := range []uintptr{
-			b.reg, b.xdgWmBase, b.seat, b.pointer, b.keyboard, b.touch,
-			b.textInput, b.dataDevice, b.dataControlDev,
-		} {
-			b.wl.unlisten(p)
-		}
-		b.wl.displayDisconnect(b.display)
-		b.display = 0
+	if b.loop != nil {
+		b.loop.Close()
+		b.repeatTimer = nil
+		b.frameTimer = nil
+	}
+	if b.outputs != nil {
+		b.outputs.Close()
+	}
+	if b.conn != nil {
+		_ = b.conn.Close()
+		b.conn = nil
 	}
 }
 
 func (b *Backend) IsMainThread() bool {
-	if b.loop != nil {
-		return unix.Gettid() == b.loop.mainTID
-	}
-	return unix.Gettid() == unix.Getpid()
+	return b.loop.IsMainThread()
 }
 
 func (b *Backend) Signal() {
-	if b.loop != nil {
-		b.loop.signal()
-	}
+	b.loop.Signal()
 }
 
 func (b *Backend) Step() {
@@ -653,9 +484,7 @@ func (b *Backend) Step() {
 }
 
 func (b *Backend) Wake() {
-	if b.loop != nil {
-		b.loop.wake()
-	}
+	b.loop.Wake()
 }
 
 func (b *Backend) NewWindow(opts *driver.WindowOptions, h driver.WindowHandler) (driver.Window, error) {
@@ -742,7 +571,7 @@ func (b *Backend) NewTray(id string, h driver.TrayHandler) (driver.Tray, error) 
 		}
 	}, func(fn func()) {
 		if b.loop != nil {
-			b.loop.post(fn)
+			b.loop.Post(fn)
 		} else {
 			fn()
 		}
@@ -791,13 +620,13 @@ func (b *Backend) doubleClick() driver.DoubleClick {
 }
 
 func (b *Backend) activateWithPendingToken(w *window) {
-	if b.pendingToken == "" || b.activation == 0 || w == nil || w.surface == 0 {
+	if b.pendingToken == "" || b.wl.Activation.IsZero() || w == nil || w.surface.IsZero() {
 		return
 	}
 	tok := b.pendingToken
 	b.pendingToken = ""
-	b.wl.marshalStr(b.activation, 2 /* activate */, tok, uint64(w.surface))
-	b.wl.displayFlush(b.display)
+	_ = b.wl.Activation.Activate(tok, w.surface)
+	b.flush()
 }
 
 func (b *Backend) WithActivationToken(token string, fn func()) {
@@ -946,83 +775,26 @@ func (shell) DefaultApp(url string) (driver.Application, error) { return xdg.Def
 type screen struct{ b *Backend }
 
 func (s screen) Displays() []driver.Display {
-	list := make([]*wlOutputInfo, 0, len(s.b.outputs))
-	for _, o := range s.b.outputs {
-		list = append(list, o)
+	if s.b.outputs == nil {
+		return nil
 	}
-	// Deterministic order: origin (0,0) first, then left-to-right, top-to-bottom, nameID.
-	slices.SortFunc(list, func(a, b *wlOutputInfo) int {
-		ax, ay := a.x, a.y
-		if a.hasLog {
-			ax, ay = a.logX, a.logY
-		}
-		bx, by := b.x, b.y
-		if b.hasLog {
-			bx, by = b.logX, b.logY
-		}
-		aOrigin := ax == 0 && ay == 0
-		bOrigin := bx == 0 && by == 0
-		if aOrigin != bOrigin {
-			if aOrigin {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Or(
-			cmp.Compare(ax, bx),
-			cmp.Compare(ay, by),
-			cmp.Compare(a.nameID, b.nameID),
-		)
-	})
+	list := s.b.outputs.List()
 	out := make([]driver.Display, 0, len(list))
 	for i, o := range list {
-		rot := outputRotationDegrees(o.transform)
-		physW, physH := o.width, o.height
-		if rot == 90 || rot == 270 {
-			physW, physH = physH, physW
-		}
-		x, y, w, h := o.x, o.y, physW, physH
-		if o.hasLog && o.logW > 0 && o.logH > 0 {
-			x, y, w, h = o.logX, o.logY, o.logW, o.logH
-		} else if o.scale > 1 {
-			w /= int(o.scale)
-			h /= int(o.scale)
-		}
-		sc := float64(max(o.scale, 1))
-		if o.hasLog && o.logW > 0 && physW > 0 {
-			sc = float64(physW) / float64(o.logW)
-		}
+		x, y, w, h := o.LogicalBounds()
 		rect := driver.Rect{X: x, Y: y, Width: w, Height: h}
 		out = append(out, driver.Display{
-			ID:          int64(o.nameID),
-			Label:       o.label,
+			ID:          int64(o.NameID),
+			Label:       o.Label,
 			Bounds:      rect,
 			WorkArea:    rect,
-			ScaleFactor: sc,
-			Rotation:    rot,
-			Internal:    isInternalConnector(o.connector),
+			ScaleFactor: o.ScaleFactor(),
+			Rotation:    o.RotationDegrees(),
+			Internal:    o.IsInternal(),
 			Primary:     i == 0,
 		})
 	}
 	return out
-}
-
-func outputRotationDegrees(transform int32) int {
-	switch transform {
-	case 1, 5: // 90, flipped_90
-		return 90
-	case 2, 6: // 180, flipped_180
-		return 180
-	case 3, 7: // 270, flipped_270
-		return 270
-	default:
-		return 0
-	}
-}
-
-func isInternalConnector(name string) bool {
-	upper := strings.ToUpper(name)
-	return strings.HasPrefix(upper, "EDP") || strings.HasPrefix(upper, "LVDS") || strings.HasPrefix(upper, "DSI")
 }
 
 func (s screen) CursorPoint() driver.Point {
@@ -1063,10 +835,14 @@ func (t theme) FontRendering() driver.FontRendering { return t.b.portal.FontRend
 
 func (t theme) Preferences() driver.Preferences {
 	p := t.b.portal.Preferences()
-	if t.b.seatCaps&wlSeatCapPointer != 0 {
+	var caps uint32
+	if t.b.seatMgr != nil {
+		caps = t.b.seatMgr.Capabilities()
+	}
+	if caps&core.SeatCapabilityPointer != 0 {
 		p.Pointer = driver.PointerFine
 		p.AnyPointer = driver.PointerFine
-	} else if t.b.seatCaps&wlSeatCapTouch != 0 {
+	} else if caps&core.SeatCapabilityTouch != 0 {
 		p.Pointer = driver.PointerCoarse
 		p.AnyPointer = driver.PointerCoarse
 		p.NoHover = true

@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"unsafe"
 
 	"github.com/ebitengine/purego"
 
@@ -145,6 +146,22 @@ func (l *langinfoLib) get(item int, loc uintptr) uintptr {
 		return 0 // an empty string: an item the libc has not
 	}
 	return r
+}
+
+func cptr(p uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&p))
+}
+
+func goString(p uintptr) string {
+	if p == 0 {
+		return ""
+	}
+	base := cptr(p)
+	n := 0
+	for *(*byte)(unsafe.Add(base, n)) != 0 {
+		n++
+	}
+	return string(unsafe.Slice((*byte)(base), n))
 }
 
 // hourCycleOf returns the hour cycle of a strftime format: 12 for %I, %l

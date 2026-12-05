@@ -6,6 +6,11 @@ import (
 	"math"
 	"strings"
 
+	"github.com/ekesti/wlx/proto/core"
+	"github.com/ekesti/wlx/proto/wp"
+	wlshm "github.com/ekesti/wlx/shm"
+	wlsurf "github.com/ekesti/wlx/surface"
+
 	"github.com/ekesti/etch/internal/os/driver"
 )
 
@@ -24,95 +29,79 @@ type chromeSurface interface {
 // and wl_shm swapchain shared by every software-rendered chrome surface.
 type chromeLayer struct {
 	b          *Backend
-	surface    uintptr
-	viewport   uintptr
-	subsurface uintptr
-	shm        *shmSwapchain
+	surface    core.Surface
+	viewport   wp.Viewport
+	subsurface core.Subsurface
+	shm        *wlshm.Ring
 }
 
 func (l *chromeLayer) initSurface(b *Backend, cs chromeSurface) bool {
-	wl := b.wl
-	surf := wl.create(b.compositor, wlCompositorCreateSurface, wl.ifaceSurface)
-	if surf == 0 {
+	if b.wl.Compositor.IsZero() || b.wl.Shm.IsZero() {
 		return false
 	}
-	var vp uintptr
-	if b.viewporter != 0 {
-		vp = wl.create(b.viewporter, wpViewporterGetViewport, wl.ifaceViewport, uint64(surf))
+	surf, err := b.wl.Compositor.CreateSurface()
+	if err != nil {
+		return false
+	}
+	var vp wp.Viewport
+	if !b.wl.Viewporter.IsZero() {
+		vp, _ = b.wl.Viewporter.GetViewport(surf)
 	}
 	l.b = b
 	l.surface = surf
 	l.viewport = vp
-	l.shm = newShmSwapchain()
-	b.chromeSurfaces[surf] = cs
+	l.shm = wlshm.NewRing(b.wl.Shm, 4)
+	b.chromeSurfaces[surf.ID()] = cs
 	return true
 }
 
-func (l *chromeLayer) initSubsurface(b *Backend, parentSurf uintptr, cs chromeSurface) bool {
-	if b.subcompositor == 0 || b.shm == 0 || parentSurf == 0 {
+func (l *chromeLayer) initSubsurface(b *Backend, parentSurf core.Surface, cs chromeSurface) bool {
+	if b.wl.Subcompositor.IsZero() || parentSurf.IsZero() || !l.initSurface(b, cs) {
 		return false
 	}
-	wl := b.wl
-	surf := wl.create(b.compositor, wlCompositorCreateSurface, wl.ifaceSurface)
-	if surf == 0 {
+	sub, err := b.wl.Subcompositor.GetSubsurface(l.surface, parentSurf)
+	if err != nil {
+		l.destroy(cs)
 		return false
 	}
-	sub := wl.create(b.subcompositor, wlSubcompositorGetSubsurface, wl.ifaceSubsurface, uint64(surf), uint64(parentSurf))
-	if sub == 0 {
-		wl.marshalDestroy(surf, wlOpDestroy)
-		return false
-	}
-	wl.call(sub, wlSubsurfaceSetDesync)
-	var vp uintptr
-	if b.viewporter != 0 {
-		vp = wl.create(b.viewporter, wpViewporterGetViewport, wl.ifaceViewport, uint64(surf))
-	}
-	l.b = b
-	l.surface = surf
-	l.viewport = vp
+	_ = sub.SetDesync()
 	l.subsurface = sub
-	l.shm = newShmSwapchain()
-	b.chromeSurfaces[surf] = cs
 	return true
 }
 
 func (l *chromeLayer) setPosition(x, y int) {
-	if l.subsurface == 0 || l.b == nil {
+	if l.subsurface.IsZero() || l.b == nil {
 		return
 	}
-	l.b.wl.call(l.subsurface, wlSubsurfaceSetPosition, int32Arg(int32(x)), int32Arg(int32(y)))
+	_ = l.subsurface.SetPosition(int32(x), int32(y))
 }
 
 func (l *chromeLayer) present(c *bgraCanvas, opaque bool) {
-	if l.surface == 0 || l.b == nil || l.shm == nil {
+	if l.surface.IsZero() || l.b == nil || l.shm == nil {
 		return
 	}
-	wl := l.b.wl
-	if l.viewport != 0 {
-		// Map exact fractional physical pixels (c.pw x c.ph) to logical DIP size
-		// (c.w x c.h) so the compositor displays 1:1 pixels without resampling blur.
-		wl.call(l.viewport, wpViewportSetDestination, int32Arg(int32(c.w)), int32Arg(int32(c.h)))
-	} else if wl.proxyGetVersion(l.surface) >= 3 {
-		sc := max(int32(math.Round(c.scale)), 1)
-		wl.call(l.surface, wlSurfaceSetBufferScale, int32Arg(sc))
-	}
-	l.shm.present(wl, l.b.shm, l.surface, c.pix, c.pw*4, c.pw, c.ph, opaque, nil)
-	wl.displayFlush(l.b.display)
+	// Map exact fractional physical pixels (c.pw x c.ph) to logical DIP size
+	// (c.w x c.h) so the compositor displays 1:1 pixels without resampling blur.
+	wlsurf.ApplyViewport(l.surface, l.viewport, int32(c.w), int32(c.h), c.scale)
+	_ = l.shm.Present(l.surface, c.pix, c.pw*4, c.pw, c.ph, opaque, nil)
+	l.b.flush()
 }
 
 func (l *chromeLayer) unmap() {
-	if l.surface == 0 || l.b == nil {
+	if l.surface.IsZero() || l.b == nil {
 		return
 	}
-	l.b.wl.unmap(l.b.display, l.surface)
+	l.b.unmapSurface(l.surface)
 }
 
-func (l *chromeLayer) destroy(cs chromeSurface, extraProxies ...uintptr) {
+func (l *chromeLayer) destroy(cs chromeSurface) {
 	if l.b == nil {
 		return
 	}
 	b := l.b
-	delete(b.chromeSurfaces, l.surface)
+	if !l.surface.IsZero() {
+		delete(b.chromeSurfaces, l.surface.ID())
+	}
 	if b.chromePointer == cs {
 		b.chromePointer = nil
 	}
@@ -120,48 +109,39 @@ func (l *chromeLayer) destroy(cs chromeSurface, extraProxies ...uintptr) {
 		b.chromeKeyboard = nil
 	}
 	if l.shm != nil {
-		l.shm.destroy(b.wl)
+		l.shm.Close()
 		l.shm = nil
 	}
-	for _, p := range extraProxies {
-		if p != 0 {
-			b.wl.marshalDestroy(p, wlOpDestroy)
-		}
+	if !l.subsurface.IsZero() {
+		_ = l.subsurface.Destroy()
+		l.subsurface = core.Subsurface{}
 	}
-	if l.subsurface != 0 {
-		b.wl.marshalDestroy(l.subsurface, wlOpDestroy)
-		l.subsurface = 0
+	if !l.viewport.IsZero() {
+		_ = l.viewport.Destroy()
+		l.viewport = wp.Viewport{}
 	}
-	if l.viewport != 0 {
-		b.wl.marshalDestroy(l.viewport, wlOpDestroy)
-		l.viewport = 0
+	if !l.surface.IsZero() {
+		_ = l.surface.Destroy()
+		l.surface = core.Surface{}
 	}
-	if l.surface != 0 {
-		b.wl.marshalDestroy(l.surface, wlOpDestroy)
-		l.surface = 0
-	}
-	b.wl.displayFlush(b.display)
+	b.flush()
 }
 
 func chromeScaleFor(b *Backend, parent *window) float64 {
 	s := 1.0
 	if parent != nil && parent.scale > 0 {
 		s = parent.scale
-	} else {
-		for _, out := range b.outputs {
-			if float64(out.scale) > s {
-				s = float64(out.scale)
-			}
-		}
+	} else if b.outputs != nil {
+		s = float64(b.outputs.MaxScale(nil))
 	}
-	if b.viewporter == 0 {
+	if b.wl.Viewporter.IsZero() {
 		s = math.Ceil(s)
 	}
 	return math.Max(1.0, math.Min(s, chromeMaxScale))
 }
 
 func (b *Backend) runChromeLoop(done *bool) {
-	for !*done && !b.loop.quit.Load() && b.loopErr == nil {
+	for !*done && !b.loop.Quitting() && b.loopErr == nil {
 		if err := b.stepLoop(); err != nil {
 			break
 		}

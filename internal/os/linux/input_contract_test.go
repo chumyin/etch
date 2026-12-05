@@ -3,20 +3,29 @@
 package linux
 
 import (
-	"bytes"
-	"io"
 	"os"
 	"reflect"
 	"testing"
-	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"github.com/ekesti/wlx"
+	wlime "github.com/ekesti/wlx/ime"
+	"github.com/ekesti/wlx/proto/core"
+	wlxdg "github.com/ekesti/wlx/proto/xdg"
+	wlseat "github.com/ekesti/wlx/seat"
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/linux/xdg"
 	"github.com/ekesti/etch/sys/transfer"
 )
+
+func fakeSurface(id uint32) core.Surface {
+	return core.SurfaceFromObject(wlx.NewObject(nil, &core.SurfaceInterface, id, 1, 0, 1))
+}
+
+func fakeToplevel(id uint32) wlxdg.Toplevel {
+	return wlxdg.ToplevelFromObject(wlx.NewObject(nil, &wlxdg.ToplevelInterface, id, 1, 0, 1))
+}
 
 type keySink struct {
 	testWindowHandler
@@ -174,19 +183,19 @@ func TestKeyEventUnknownAndOutcomeHandled(t *testing.T) {
 // side buttons -> KeyBack/KeyForward, and wl_pointer.enter never overwrites lastInputSerial.
 func TestMouseButtonsSideKeysAndGrabSerial(t *testing.T) {
 	b, w, sink := newKeyTestFixture()
-	w.surface = 0x1234
-	b.windows[w.surface] = w
+	w.surface = fakeSurface(0x1234)
+	b.windows[w.surface.ID()] = w
 
 	// Button press sets lastInputSerial = 100.
-	b.handlePointerEvent(3 /* button */, []uint64{100, 10, btnRight, wlPointerButtonPressed})
-	b.handlePointerEvent(3 /* button */, []uint64{101, 20, btnRight, wlPointerButtonReleased})
-	b.handlePointerEvent(3 /* button */, []uint64{102, 30, btnMiddle, wlPointerButtonPressed})
-	b.handlePointerEvent(3 /* button */, []uint64{103, 40, btnMiddle, wlPointerButtonReleased})
-	b.handlePointerEvent(3 /* button */, []uint64{104, 50, btnSide, wlPointerButtonPressed})
-	b.handlePointerEvent(3 /* button */, []uint64{105, 60, btnExtra, wlPointerButtonReleased})
+	b.onPointerButton(100, 10, btnRight, true)
+	b.onPointerButton(101, 20, btnRight, false)
+	b.onPointerButton(102, 30, btnMiddle, true)
+	b.onPointerButton(103, 40, btnMiddle, false)
+	b.onPointerButton(104, 50, btnSide, true)
+	b.onPointerButton(105, 60, btnExtra, false)
 
 	// Pointer enter with serial 999 must NOT clobber lastInputSerial (105).
-	b.handlePointerEvent(0 /* enter */, []uint64{999, uint64(w.surface), fixedArg(10), fixedArg(20)})
+	b.onPointerEnter(999, w.surface, 10, 20)
 	if b.lastInputSerial != 105 {
 		t.Fatalf("lastInputSerial = %d after enter(999), want 105", b.lastInputSerial)
 	}
@@ -277,8 +286,8 @@ func TestTouchPoints(t *testing.T) {
 // surrounding rune->byte conversion, and delete_surrounding_text.
 func TestIMECJKOffsetsCancelAndDeleteSurrounding(t *testing.T) {
 	b, w, sink := newKeyTestFixture()
-	w.surface = 0x5678
-	b.windows[w.surface] = w
+	w.surface = fakeSurface(0x5678)
+	b.windows[w.surface.ID()] = w
 	w.textInputState = driver.TextInputState{Active: true, Text: "你好世界", Start: 2, End: 2}
 
 	// Surrounding text must convert rune offset 2 in "你好世界" to UTF-8 byte offset 6.
@@ -287,19 +296,16 @@ func TestIMECJKOffsetsCancelAndDeleteSurrounding(t *testing.T) {
 		t.Fatalf("surroundingForTextInput = (%q, %d, %d), want (%q, 6, 6)", text, cur, anc, "你好世界")
 	}
 
-	b.handleTextInputEvent(0 /* enter */, []uint64{uint64(w.surface)})
+	b.onTextInputEnter(w.surface)
 
 	// Wayland sends preedit "你好" (6 bytes, 2 runes) with cursor at byte 3..6 -> rune 1..2.
-	preeditCS := cstring("你好")
-	b.handleTextInputEvent(2 /* preedit_string */, []uint64{uint64(uintptr(unsafe.Pointer(&preeditCS[0]))), 3, 6})
-	b.handleTextInputEvent(5 /* done */, []uint64{1})
+	b.onTextInputDone(wlime.Event{HasPreedit: true, Preedit: "你好", PreeditBeg: 3, PreeditEnd: 6})
 
 	// User presses Escape: Wayland sends done with NO preedit_string -> must cancel composition.
-	b.handleTextInputEvent(5 /* done */, []uint64{2})
+	b.onTextInputDone(wlime.Event{})
 
 	// IME deletes 3 UTF-8 bytes (1 CJK rune "好") before cursor at rune 2 -> Replace From=1 To=2.
-	b.handleTextInputEvent(4 /* delete_surrounding_text */, []uint64{3, 0})
-	b.handleTextInputEvent(5 /* done */, []uint64{3})
+	b.onTextInputDone(wlime.Event{HasDelete: true, DeleteBefore: 3})
 
 	if len(sink.got) != 3 {
 		t.Fatalf("got %d IME events, want 3: %+v", len(sink.got), sink.got)
@@ -312,38 +318,6 @@ func TestIMECJKOffsetsCancelAndDeleteSurrounding(t *testing.T) {
 	}
 	if ev := sink.got[2]; ev.Kind != driver.TextInput || !ev.Replace || ev.From != 1 || ev.To != 2 {
 		t.Errorf("delete_surrounding event = %+v, want Replace From=1 To=2", ev)
-	}
-}
-
-// Regression test: large clipboard payloads (>64KB Linux pipe buffer) must not be
-// truncated on either blocking or O_NONBLOCK pipes.
-func TestWriteAllFDLargePayload(t *testing.T) {
-	for _, nonblock := range []bool{false, true} {
-		r, w, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if nonblock {
-			if err := unix.SetNonblock(int(w.Fd()), true); err != nil {
-				_ = r.Close()
-				_ = w.Close()
-				t.Fatal(err)
-			}
-		}
-
-		want := bytes.Repeat([]byte("ETCH-CLIPBOARD-PAYLOAD-"), 12000) // ~276KB > 64KB pipe buffer
-		go func() {
-			writeAllFD(int(w.Fd()), want)
-			_ = w.Close()
-		}()
-		got, err := io.ReadAll(r)
-		_ = r.Close()
-		if err != nil {
-			t.Fatalf("nonblock=%v ReadAll: %v", nonblock, err)
-		}
-		if !bytes.Equal(got, want) {
-			t.Fatalf("nonblock=%v pipe read len=%d, want %d", nonblock, len(got), len(want))
-		}
 	}
 }
 
@@ -467,14 +441,14 @@ func TestKeyReleasedClearsText(t *testing.T) {
 func TestPreciseScrollPhases(t *testing.T) {
 	b, w, sink := newKeyTestFixture()
 	send := func(dy float64, stopped bool) {
-		b.axisFrame = pointerAxisFrame{
-			hasAxis:   dy != 0,
-			dy:        dy,
-			hasSource: true,
-			source:    wlPointerAxisSourceFinger,
-			stopped:   stopped,
-		}
-		b.flushAxisFrame()
+		b.onPointerAxis(wlseat.AxisFrame{
+			HasAxis:   dy != 0,
+			DY:        dy,
+			HasSource: true,
+			Source:    core.PointerAxisSourceFinger,
+			StopX:     stopped,
+			StopY:     stopped,
+		})
 	}
 	send(10, false)
 	send(12, false)
@@ -513,22 +487,22 @@ func TestXDGPositionerAnchorsAndResizeEdge(t *testing.T) {
 
 	w := &window{
 		opts:        &driver.WindowOptions{Frameless: true},
-		xdgToplevel: 1,
+		xdgToplevel: fakeToplevel(1),
 		resizable:   true,
 		width:       400,
 		height:      300,
 	}
-	if got := w.resizeEdgeAt(2, 2); got != xdgResizeEdgeTopLeft {
-		t.Errorf("top-left edge = %d, want %d", got, xdgResizeEdgeTopLeft)
+	if got := w.resizeEdgeAt(2, 2); got != wlxdg.ToplevelResizeEdgeTopLeft {
+		t.Errorf("top-left edge = %d, want %d", got, wlxdg.ToplevelResizeEdgeTopLeft)
 	}
-	if got := w.resizeEdgeAt(200, 150); got != xdgResizeEdgeNone {
+	if got := w.resizeEdgeAt(200, 150); got != wlxdg.ToplevelResizeEdgeNone {
 		t.Errorf("interior edge = %d, want 0", got)
 	}
-	if got := w.resizeEdgeAt(398, 298); got != xdgResizeEdgeBottomRight {
-		t.Errorf("bottom-right edge = %d, want %d", got, xdgResizeEdgeBottomRight)
+	if got := w.resizeEdgeAt(398, 298); got != wlxdg.ToplevelResizeEdgeBottomRight {
+		t.Errorf("bottom-right edge = %d, want %d", got, wlxdg.ToplevelResizeEdgeBottomRight)
 	}
 	w.tiled = true
-	if got := w.resizeEdgeAt(2, 2); got != xdgResizeEdgeNone {
+	if got := w.resizeEdgeAt(2, 2); got != wlxdg.ToplevelResizeEdgeNone {
 		t.Errorf("tiled window edge = %d, want 0", got)
 	}
 
@@ -581,8 +555,7 @@ func TestClipboardWatchGenEmptyWriteAndFileListFormat(t *testing.T) {
 		t.Fatal("empty WriteData did not invoke released callback")
 	}
 
-	c.selection = &dataOffer{mimes: []string{"text/uri-list", string(driver.DragSessionFormat)}}
-	fmts := c.Formats()
+	fmts := formatsFromMIMEs([]string{"text/uri-list", string(driver.DragSessionFormat)})
 	hasURI, hasFile, hasSession := false, false, false
 	for _, f := range fmts {
 		if f == transfer.URIList {
@@ -639,8 +612,8 @@ func (f *fakeTextClient) IndexForPoint(float64, float64) (int, bool) { return 0,
 
 func TestTextInputClientTypingAndIME(t *testing.T) {
 	b, w, sink := newKeyTestFixture()
-	w.surface = 0x9999
-	b.windows[w.surface] = w
+	w.surface = fakeSurface(0x9999)
+	b.windows[w.surface.ID()] = w
 	client := &fakeTextClient{}
 	w.textInputState = driver.TextInputState{Active: true, Client: client}
 
@@ -656,47 +629,19 @@ func TestTextInputClientTypingAndIME(t *testing.T) {
 	}
 
 	// IME preedit + commit routes through SetMarkedText, End, and ReplaceText.
-	b.handleTextInputEvent(0 /* enter */, []uint64{uint64(w.surface)})
-	preeditCS := cstring("你好")
-	b.handleTextInputEvent(2 /* preedit_string */, []uint64{uint64(uintptr(unsafe.Pointer(&preeditCS[0]))), 3, 6})
-	b.handleTextInputEvent(5 /* done */, []uint64{1})
+	b.onTextInputEnter(w.surface)
+	b.onTextInputDone(wlime.Event{HasPreedit: true, Preedit: "你好", PreeditBeg: 3, PreeditEnd: 6})
 	if !client.hasMark || client.marked != "你好" || client.markedSel != (driver.TextRange{Start: 1, End: 2}) {
 		t.Fatalf("marked = (%q, %+v, has=%v), want (你好, {1 2}, true)", client.marked, client.markedSel, client.hasMark)
 	}
 
-	commitCS := cstring("世界")
-	b.handleTextInputEvent(3 /* commit_string */, []uint64{uint64(uintptr(unsafe.Pointer(&commitCS[0])))})
-	b.handleTextInputEvent(5 /* done */, []uint64{2})
+	b.onTextInputDone(wlime.Event{HasCommit: true, Commit: "世界"})
 	if client.unmarked != 1 || len(client.replaced) != 2 || client.replaced[1] != "世界" || client.replaceRng[1] == nil {
 		t.Fatalf("after commit: unmarked=%d replaced=%v rng=%+v", client.unmarked, client.replaced, client.replaceRng)
 	}
 }
 
-func TestRotatedDisplayAndCollectMultiItemMIMEs(t *testing.T) {
-	b := New().(*Backend)
-	b.outputs[1] = &wlOutputInfo{
-		nameID:    1,
-		connector: "eDP-1",
-		label:     "Built-in",
-		width:     1920,
-		height:    1080,
-		transform: 1, // 90 deg rotation
-		logX:      0,
-		logY:      0,
-		logW:      720,
-		logH:      1280,
-		hasLog:    true,
-		scale:     2,
-	}
-	disps := b.Screen().Displays()
-	if len(disps) != 1 {
-		t.Fatalf("Displays len = %d", len(disps))
-	}
-	d := disps[0]
-	if d.Rotation != 90 || !d.Internal || d.ScaleFactor != 1.5 {
-		t.Fatalf("rotated display = %+v, want Rotation=90 Internal=true ScaleFactor=1.5", d)
-	}
-
+func TestCollectMultiItemMIMEs(t *testing.T) {
 	// Multi-item FileData must keep all paths joined with CRLF, not just the first item.
 	fd, err := transfer.FileData("/tmp/first.txt", "/tmp/second.txt")
 	if err != nil {
@@ -715,11 +660,9 @@ func TestRotatedDisplayAndCollectMultiItemMIMEs(t *testing.T) {
 
 func TestAxisStopWithoutSourceTouchRemoveAndFrameTimerIsolation(t *testing.T) {
 	b, w, sink := newKeyTestFixture()
-	// Start precise scroll, then deliver standalone axis_stop with hasSource=false.
-	b.axisFrame = pointerAxisFrame{hasAxis: true, dy: 8, hasSource: true, source: wlPointerAxisSourceFinger}
-	b.flushAxisFrame()
-	b.axisFrame = pointerAxisFrame{stopped: true}
-	b.flushAxisFrame()
+	// Start precise scroll, then deliver standalone axis_stop with HasSource=false.
+	b.onPointerAxis(wlseat.AxisFrame{HasAxis: true, DY: 8, HasSource: true, Source: core.PointerAxisSourceFinger})
+	b.onPointerAxis(wlseat.AxisFrame{StopY: true})
 	if len(sink.got) != 2 || !sink.got[1].Precise || sink.got[1].ScrollPhase != driver.ScrollPhaseEnded {
 		t.Fatalf("standalone axis_stop events = %+v", sink.got)
 	}
@@ -736,11 +679,11 @@ func TestAxisStopWithoutSourceTouchRemoveAndFrameTimerIsolation(t *testing.T) {
 
 	// onFrameTimerTick must not clobber a window waiting on paced wl_surface.frame.
 	pacedSink := &keySink{}
-	pacedWin := &window{b: b, h: pacedSink, surface: 0x2222, configured: true, visible: true, frameRequested: true, frameImmediate: false}
+	pacedWin := &window{b: b, h: pacedSink, surface: fakeSurface(0x2222), configured: true, visible: true, frameRequested: true, frameImmediate: false}
 	immSink := &keySink{}
-	immWin := &window{b: b, h: immSink, surface: 0x3333, configured: true, visible: true, frameRequested: true, frameImmediate: true}
-	b.windows[pacedWin.surface] = pacedWin
-	b.windows[immWin.surface] = immWin
+	immWin := &window{b: b, h: immSink, surface: fakeSurface(0x3333), configured: true, visible: true, frameRequested: true, frameImmediate: true}
+	b.windows[pacedWin.surface.ID()] = pacedWin
+	b.windows[immWin.surface.ID()] = immWin
 	b.onFrameTimerTick()
 	if len(pacedSink.got) != 0 {
 		t.Fatalf("paced window received timer frame: %+v", pacedSink.got)
@@ -773,14 +716,14 @@ func TestXKBShiftedSymbolKeyFallback(t *testing.T) {
 		t.Fatalf("Init: %v", err)
 	}
 	defer b.cleanup()
-	if b.xkb == nil || b.xkb.state == 0 {
+	if !b.xkb.Ready() {
 		t.Skip("no XKB keymap received from compositor")
 	}
 	// Simulate Shift held (depressed bit 0 = Shift in standard XKB keymaps).
-	b.xkb.updateModifiers(1, 0, 0, 0)
-	defer b.xkb.updateModifiers(0, 0, 0, 0)
+	b.xkb.UpdateModifiers(1, 0, 0, 0)
+	defer b.xkb.UpdateModifiers(0, 0, 0, 0)
 	// Evdev keycode 2 = '1' / '!' on US layout.
-	_, key, text := b.xkb.translate(2)
+	_, key, text := translateXKBKey(b.xkb, 2)
 	if key == driver.KeyUnknown {
 		t.Fatalf("Shift+1 translated to KeyUnknown (text=%q)", text)
 	}
@@ -835,19 +778,23 @@ func TestPopupMenuUpArrowPressDragAndScroll(t *testing.T) {
 func TestClipboardReadMissingMIMESkipsPipeAndFlushContract(t *testing.T) {
 	b := New().(*Backend)
 	c := newClipboard(b)
-	// Invalid proxy would crash if readOffer were attempted for an unoffered MIME.
-	c.selection = &dataOffer{proxy: 0xdeadbeef, mimes: []string{"text/plain"}}
+	if got := c.ReadHTML(); got != "" {
+		t.Fatalf("ReadHTML without selection = %q, want empty", got)
+	}
+	if got := c.ReadImage(); got != nil {
+		t.Fatalf("ReadImage without selection = %v, want nil", got)
+	}
+	if err := c.Flush(); err != nil {
+		t.Fatalf("Flush without owned clipboard = %v, want nil", err)
+	}
+	c.ownedData = map[string][]byte{"text/plain": []byte("hello")}
+	c.ownedTransfer = transfer.TextData("hello")
 	if got := c.ReadHTML(); got != "" {
 		t.Fatalf("ReadHTML without text/html = %q, want empty", got)
 	}
 	if got := c.ReadImage(); got != nil {
 		t.Fatalf("ReadImage without image/png = %v, want nil", got)
 	}
-	if err := c.Flush(); err != nil {
-		t.Fatalf("Flush without owned clipboard = %v, want nil", err)
-	}
-	c.ownedSource = 0x1234
-	c.ownedTransfer = transfer.TextData("hello")
 	if err := c.Flush(); err != driver.ErrClipboardPersistence {
 		t.Fatalf("Flush with owned clipboard = %v, want ErrClipboardPersistence", err)
 	}
@@ -856,12 +803,9 @@ func TestClipboardReadMissingMIMESkipsPipeAndFlushContract(t *testing.T) {
 func TestTwoAxisScrollPasswordIMEAndCSDResize(t *testing.T) {
 	b, w, sink := newKeyTestFixture()
 	// Diagonal touchpad scroll: stopping X alone must not end Y gesture.
-	b.axisFrame = pointerAxisFrame{hasAxis: true, dx: 4, dy: 8, hasSource: true, source: wlPointerAxisSourceFinger}
-	b.flushAxisFrame()
-	b.axisFrame = pointerAxisFrame{hasAxis: true, dy: 6, stopX: true, hasSource: true, source: wlPointerAxisSourceFinger}
-	b.flushAxisFrame()
-	b.axisFrame = pointerAxisFrame{stopY: true}
-	b.flushAxisFrame()
+	b.onPointerAxis(wlseat.AxisFrame{HasAxis: true, DX: 4, DY: 8, HasSource: true, Source: core.PointerAxisSourceFinger})
+	b.onPointerAxis(wlseat.AxisFrame{HasAxis: true, DY: 6, StopX: true, HasSource: true, Source: core.PointerAxisSourceFinger})
+	b.onPointerAxis(wlseat.AxisFrame{StopY: true})
 	if len(sink.got) != 3 {
 		t.Fatalf("two-axis scroll events = %d, want 3: %+v", len(sink.got), sink.got)
 	}
@@ -873,36 +817,35 @@ func TestTwoAxisScrollPasswordIMEAndCSDResize(t *testing.T) {
 
 	// Password IME must ignore delete_surrounding_text.
 	sink.got = nil
-	w.surface = 0x9999
-	b.windows[w.surface] = w
+	w.surface = fakeSurface(0x9999)
+	b.windows[w.surface.ID()] = w
 	w.textInputState = driver.TextInputState{Active: true, Purpose: driver.TextPurposePassword, Text: "secret", Start: 6, End: 6}
-	b.handleTextInputEvent(0 /* enter */, []uint64{uint64(w.surface)})
-	b.handleTextInputEvent(4 /* delete_surrounding_text */, []uint64{3, 0})
-	b.handleTextInputEvent(5 /* done */, []uint64{1})
+	b.onTextInputEnter(w.surface)
+	b.onTextInputDone(wlime.Event{HasDelete: true, DeleteBefore: 3})
 	if len(sink.got) != 0 {
 		t.Fatalf("password IME emitted events on delete_surrounding_text: %+v", sink.got)
 	}
 
 	// CSD window allows bottom/left/right resize on content surface, and top/corner resize on CSD bar.
-	csdWin := &window{b: b, xdgToplevel: 1, csdMode: true, resizable: true, width: 400, height: 300}
-	if got := csdWin.resizeEdgeAt(200, 2); got != xdgResizeEdgeNone {
+	csdWin := &window{b: b, xdgToplevel: fakeToplevel(1), csdMode: true, resizable: true, width: 400, height: 300}
+	if got := csdWin.resizeEdgeAt(200, 2); got != wlxdg.ToplevelResizeEdgeNone {
 		t.Fatalf("CSD content top edge = %d, want none (bar handles top)", got)
 	}
-	if got := csdWin.resizeEdgeAt(398, 298); got != xdgResizeEdgeBottomRight {
-		t.Fatalf("CSD content bottom-right edge = %d, want %d", got, xdgResizeEdgeBottomRight)
+	if got := csdWin.resizeEdgeAt(398, 298); got != wlxdg.ToplevelResizeEdgeBottomRight {
+		t.Fatalf("CSD content bottom-right edge = %d, want %d", got, wlxdg.ToplevelResizeEdgeBottomRight)
 	}
 	bar := &csdTitleBar{w: csdWin, width: 400, height: csdTitleBarHeight}
-	if got := bar.resizeEdgeAt(200, 1); got != xdgResizeEdgeTop {
-		t.Fatalf("CSD bar top edge = %d, want %d", got, xdgResizeEdgeTop)
+	if got := bar.resizeEdgeAt(200, 1); got != wlxdg.ToplevelResizeEdgeTop {
+		t.Fatalf("CSD bar top edge = %d, want %d", got, wlxdg.ToplevelResizeEdgeTop)
 	}
-	if got := bar.resizeEdgeAt(2, 2); got != xdgResizeEdgeTopLeft {
-		t.Fatalf("CSD bar top-left edge = %d, want %d", got, xdgResizeEdgeTopLeft)
+	if got := bar.resizeEdgeAt(2, 2); got != wlxdg.ToplevelResizeEdgeTopLeft {
+		t.Fatalf("CSD bar top-left edge = %d, want %d", got, wlxdg.ToplevelResizeEdgeTopLeft)
 	}
 	// Stale configure during unmapSync must be ignored.
-	csdWin.unmapSync = 0x5555
+	csdWin.unmapSync = core.CallbackFromObject(wlx.NewObject(nil, &core.CallbackInterface, 0x5555, 1, 0, 1))
 	csdWin.pendingConf = true
 	csdWin.pendingW, csdWin.pendingH = 800, 600
-	csdWin.handleXdgSurfaceEvent(0, []uint64{99})
+	csdWin.handleXdgSurfaceConfigure(99)
 	if csdWin.configured || csdWin.width != 400 {
 		t.Fatalf("configure during unmapSync was not ignored: configured=%v width=%d", csdWin.configured, csdWin.width)
 	}

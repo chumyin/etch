@@ -14,12 +14,17 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"unsafe"
+
+	"github.com/ekesti/wlx"
+	wlime "github.com/ekesti/wlx/ime"
+	"github.com/ekesti/wlx/proto/core"
+	wlxdg "github.com/ekesti/wlx/proto/xdg"
+	wlseat "github.com/ekesti/wlx/seat"
+	"golang.org/x/image/font/basicfont"
 
 	"github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/sys/transfer"
-	"golang.org/x/image/font/basicfont"
 )
 
 type spyAppHandler struct {
@@ -251,21 +256,25 @@ func TestWindowLifecycleFlyoutPanelForeignExport(t *testing.T) {
 	}
 
 	// Test zxdg_exporter_v2 handle export if supported by compositor.
-	if b.exporterV2 != 0 {
+	if !b.wl.ExporterV2.IsZero() {
 		var exportedID string
 		var unexportFn func()
 		win.exportForeignHandle(func(id string, unexp func()) {
 			exportedID = id
 			unexportFn = unexp
 		})
-		b.wl.displayRoundtrip(b.display)
+		if err := b.conn.Roundtrip(); err != nil {
+			t.Fatalf("exportForeignHandle roundtrip: %v", err)
+		}
 		if !strings.HasPrefix(exportedID, "wayland:") {
 			t.Fatalf("exportForeignHandle = %q, want wayland:<handle>", exportedID)
 		}
 		if unexportFn != nil {
 			unexportFn()
 		}
-		b.wl.displayRoundtrip(b.display)
+		if err := b.conn.Roundtrip(); err != nil {
+			t.Fatalf("unexport roundtrip: %v", err)
+		}
 		t.Logf("zxdg_exporter_v2 handle exported & released: %q", exportedID)
 	}
 
@@ -297,7 +306,9 @@ func TestWindowLifecycleFlyoutPanelForeignExport(t *testing.T) {
 		t.Fatalf("NewWindow Flyout: %v", err)
 	}
 	fw.PlaceFlyout(driver.Flyout{Anchor: driver.Rect{X: 40, Y: 40, Width: 80, Height: 24}}, driver.Size{Width: 200, Height: 100})
-	b.wl.displayRoundtrip(b.display)
+	if err := b.conn.Roundtrip(); err != nil {
+		t.Fatalf("PlaceFlyout roundtrip: %v", err)
+	}
 	fw.Close()
 
 	// Test software PresentPixels + PresentDamage + resize.
@@ -314,10 +325,8 @@ func TestWindowLifecycleFlyoutPanelForeignExport(t *testing.T) {
 	stride2 := 400*4 + 64
 	pix2 := make([]byte, stride2*240)
 	w.Surface().PresentPixels(pix2, stride2, 400, 240)
-	b.wl.displayRoundtrip(b.display)
-
-	if errCode := b.wl.displayGetError(b.display); errCode != 0 {
-		t.Fatalf("Wayland display error = %d", errCode)
+	if err := b.conn.Roundtrip(); err != nil {
+		t.Fatalf("Wayland display error: %v", err)
 	}
 
 	// Verify deterministic Screen().Displays() order across repeated calls.
@@ -385,8 +394,8 @@ func TestLiveFramePacingAndVulkanPresent(t *testing.T) {
 	w.Surface().RequestFrame(driver.FrameImmediate)
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for frameCount == 0 && time.Now().Before(deadline) {
-		if err := b.loop.step(b.wl, b.display); err != nil {
-			t.Fatalf("loop.step: %v", err)
+		if err := b.loop.Step(); err != nil {
+			t.Fatalf("loop.Step: %v", err)
 		}
 	}
 	if frameCount < 1 {
@@ -398,8 +407,8 @@ func TestLiveFramePacingAndVulkanPresent(t *testing.T) {
 	w.Surface().RequestFrame(driver.FrameImmediate)
 	deadline = time.Now().Add(500 * time.Millisecond)
 	for frameCount < 2 && time.Now().Before(deadline) {
-		if err := b.loop.step(b.wl, b.display); err != nil {
-			t.Fatalf("loop.step: %v", err)
+		if err := b.loop.Step(); err != nil {
+			t.Fatalf("loop.Step: %v", err)
 		}
 	}
 	w.Surface().FrameNow()
@@ -414,8 +423,8 @@ func TestLiveFramePacingAndVulkanPresent(t *testing.T) {
 	w.Surface().RequestFrame(driver.FramePaced)
 	deadline = time.Now().Add(500 * time.Millisecond)
 	for frameCount == beforePaced && time.Now().Before(deadline) {
-		if err := b.loop.step(b.wl, b.display); err != nil {
-			t.Fatalf("loop.step paced: %v", err)
+		if err := b.loop.Step(); err != nil {
+			t.Fatalf("loop.Step paced: %v", err)
 		}
 	}
 	if frameCount <= beforePaced {
@@ -463,49 +472,55 @@ func TestInputPointerScrollTouchXKBAndIME(t *testing.T) {
 	win := w.(*window)
 
 	// Pointer enter -> motion -> double click -> wheel scroll -> touchpad scroll -> leave.
-	b.handlePointerEvent(0 /* enter */, []uint64{1, uint64(win.surface), fixedArg(50), fixedArg(60)})
-	b.handlePointerEvent(2 /* motion */, []uint64{10, fixedArg(52), fixedArg(61)})
+	b.onPointerEnter(1, win.surface, 50, 60)
+	b.onPointerMotion(10, 52, 61)
 	// Click 1
-	b.handlePointerEvent(3 /* button */, []uint64{2, 11, btnLeft, wlPointerButtonPressed})
-	b.handlePointerEvent(3 /* button */, []uint64{3, 12, btnLeft, wlPointerButtonReleased})
+	b.onPointerButton(2, 11, btnLeft, true)
+	b.onPointerButton(3, 12, btnLeft, false)
 	// Click 2 (double click within threshold)
-	b.handlePointerEvent(3 /* button */, []uint64{4, 20, btnLeft, wlPointerButtonPressed})
-	b.handlePointerEvent(3 /* button */, []uint64{5, 21, btnLeft, wlPointerButtonReleased})
+	b.onPointerButton(4, 20, btnLeft, true)
+	b.onPointerButton(5, 21, btnLeft, false)
 	// Wheel scroll (value120)
-	b.handlePointerEvent(6 /* axis_source */, []uint64{wlPointerAxisSourceWheel})
-	b.handlePointerEvent(4 /* axis */, []uint64{30, wlPointerAxisVertical, fixedArg(15)})
-	b.handlePointerEvent(9 /* axis_value120 */, []uint64{wlPointerAxisVertical, uint64(uint32(120))})
-	b.handlePointerEvent(5 /* frame */, nil)
+	b.onPointerAxis(wlseat.AxisFrame{
+		HasAxis:   true,
+		DY:        15,
+		Value120Y: 120,
+		HasSource: true,
+		Source:    core.PointerAxisSourceWheel,
+	})
 	// Touchpad precise scroll + stop
-	b.handlePointerEvent(6 /* axis_source */, []uint64{wlPointerAxisSourceFinger})
-	b.handlePointerEvent(4 /* axis */, []uint64{40, wlPointerAxisVertical, fixedArg(8.5)})
-	b.handlePointerEvent(5 /* frame */, nil)
-	b.handlePointerEvent(6 /* axis_source */, []uint64{wlPointerAxisSourceFinger})
-	b.handlePointerEvent(7 /* axis_stop */, []uint64{41, wlPointerAxisVertical})
-	b.handlePointerEvent(5 /* frame */, nil)
-	b.handlePointerEvent(1 /* leave */, []uint64{6, uint64(win.surface)})
+	b.onPointerAxis(wlseat.AxisFrame{
+		HasAxis:   true,
+		DY:        8.5,
+		HasSource: true,
+		Source:    core.PointerAxisSourceFinger,
+	})
+	b.onPointerAxis(wlseat.AxisFrame{
+		HasSource: true,
+		Source:    core.PointerAxisSourceFinger,
+		StopY:     true,
+	})
+	b.onPointerLeave(6, win.surface)
 
 	// Touch multi-finger + cancel.
-	b.handleTouchEvent(0 /* down */, []uint64{10, 50, uint64(win.surface), 0, fixedArg(10), fixedArg(20)})
-	b.handleTouchEvent(0 /* down */, []uint64{11, 51, uint64(win.surface), 1, fixedArg(30), fixedArg(40)})
-	b.handleTouchEvent(2 /* motion */, []uint64{52, 0, fixedArg(15), fixedArg(25)})
-	b.handleTouchEvent(1 /* up */, []uint64{12, 53, 0})
-	b.handleTouchEvent(4 /* cancel */, nil)
+	b.onTouchDown(10, 50, win.surface, 0, 10, 20)
+	b.onTouchDown(11, 51, win.surface, 1, 30, 40)
+	b.onTouchMotion(52, 0, 15, 25)
+	b.onTouchUp(12, 53, 0)
+	b.onTouchCancel()
 
 	// Keyboard via live compositor XKB keymap.
-	b.handleKeyboardEvent(1 /* enter */, []uint64{20, uint64(win.surface), 0})
-	b.handleKeyboardEvent(3 /* key A down */, []uint64{21, 60, 30, wlKeyboardStatePressed})
-	b.handleKeyboardEvent(3 /* key A up */, []uint64{22, 61, 30, wlKeyboardStateReleased})
+	b.onKeyboardEnter(20, win.surface, nil)
+	b.onKeyboardKey(21, 60, 30, true)
+	b.onKeyboardKey(22, 61, 30, false)
 	// Ctrl+C should NOT emit TextInput.
 	b.mods = driver.ModCtrl
 	b.dispatchKey(46 /* C */, true, false)
 	b.mods = 0
-	b.handleKeyboardEvent(2 /* leave */, []uint64{23, uint64(win.surface)})
+	b.onKeyboardLeave(23, win.surface)
 
 	// IME (zwp_text_input_v3) preedit + commit.
-	preeditCS := cstring("ni")
-	commitCS := cstring("你")
-	b.handleTextInputEvent(0 /* enter */, []uint64{uint64(win.surface)})
+	b.onTextInputEnter(win.surface)
 	w.Surface().SetTextInput(driver.TextInputState{
 		Active:  true,
 		Purpose: driver.TextPurposeNormal,
@@ -514,12 +529,10 @@ func TestInputPointerScrollTouchXKBAndIME(t *testing.T) {
 		Start:   5,
 		End:     5,
 	})
-	b.handleTextInputEvent(2 /* preedit_string */, []uint64{uint64(uintptr(unsafe.Pointer(&preeditCS[0]))), 0, 2})
-	b.handleTextInputEvent(5 /* done */, []uint64{1})
-	b.handleTextInputEvent(3 /* commit_string */, []uint64{uint64(uintptr(unsafe.Pointer(&commitCS[0])))})
-	b.handleTextInputEvent(5 /* done */, []uint64{2})
+	b.onTextInputDone(wlime.Event{HasPreedit: true, Preedit: "ni", PreeditBeg: 0, PreeditEnd: 2})
+	b.onTextInputDone(wlime.Event{HasCommit: true, Commit: "你"})
 	w.Surface().SetTextInput(driver.TextInputState{Active: false})
-	b.handleTextInputEvent(1 /* leave */, []uint64{uint64(win.surface)})
+	b.onTextInputLeave(win.surface)
 
 	evs := wh.snapshot()
 	var (
@@ -599,8 +612,8 @@ func TestLiveClipboardAndCrossClientTransfer(t *testing.T) {
 	}
 	defer a.cleanup()
 
-	if a.dataControlDev == 0 {
-		t.Skip("compositor lacks zwlr_data_control_manager_v1")
+	if !a.dataDev.HasDataControl() {
+		t.Skip("compositor lacks data-control manager")
 	}
 
 	// Save original clipboard text to avoid clobbering user's clipboard permanently.
@@ -608,7 +621,7 @@ func TestLiveClipboardAndCrossClientTransfer(t *testing.T) {
 	defer func() {
 		if prevText != "" {
 			a.Clipboard().WriteText(prevText)
-			a.wl.displayRoundtrip(a.display)
+			_ = a.conn.Roundtrip()
 		}
 	}()
 
@@ -649,13 +662,13 @@ func TestLiveClipboardAndCrossClientTransfer(t *testing.T) {
 	// while Client B observes WatchChanges and reads over the live compositor pipe.
 	const payload = "Etch零GTK剪贴板跨进程测试-2026"
 	a.Clipboard().WriteText(payload)
-	a.wl.displayFlush(a.display)
+	a.flush()
 
 	aDone := make(chan struct{})
 	go func() {
 		defer close(aDone)
-		for !a.loop.quit.Load() {
-			if err := a.loop.step(a.wl, a.display); err != nil {
+		for !a.loop.Quitting() {
+			if err := a.loop.Step(); err != nil {
 				return
 			}
 		}
@@ -886,7 +899,7 @@ func TestChromeCJKHiDPIAndAccelerators(t *testing.T) {
 
 	// Verify CSD fallback titlebar height/button hit-testing and fullscreen suppression.
 	csdWin := &window{
-		xdgToplevel: 1,
+		xdgToplevel: wlxdg.ToplevelFromObject(wlx.NewObject(nil, &wlxdg.ToplevelInterface, 1, 1, 0, 1)),
 		width:       600,
 		height:      400,
 		csdMode:     true,
