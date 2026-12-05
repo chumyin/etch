@@ -172,6 +172,12 @@ func (a *ATSPI) connect() error {
 	if err != nil {
 		return err
 	}
+	// Export all AT-SPI2 objects/subtrees before Auth starts godbus's inWorker
+	// so defaultHandler's subtree interface maps are never mutated concurrently.
+	if err := a.exportRoot(conn); err != nil {
+		_ = conn.Close()
+		return err
+	}
 	if err := conn.Auth(nil); err != nil {
 		_ = conn.Close()
 		return err
@@ -184,11 +190,6 @@ func (a *ATSPI) connect() error {
 	busName := ""
 	if names := conn.Names(); len(names) > 0 {
 		busName = names[0]
-	}
-
-	if err := a.exportRoot(conn); err != nil {
-		_ = conn.Close()
-		return err
 	}
 
 	a.mu.Lock()
@@ -253,7 +254,7 @@ func (a *ATSPI) RegisterWindow(winID uint64, title string, onAction func(driver.
 	a.mu.Unlock()
 
 	if added && conn != nil {
-		a.emitObjectEvent(conn, atspiAppRootPath, "ChildrenChanged", "add", int32(idx),
+		a.emitObjectEvent(conn, atspiAppRootPath, "ChildrenChanged", "add", int32(idx), 0,
 			dbus.MakeVariant(atspiRef{BusName: busName, Path: a.windowPath(winID)}))
 	}
 }
@@ -271,7 +272,7 @@ func (a *ATSPI) UnregisterWindow(winID uint64) {
 	a.mu.Unlock()
 
 	if conn != nil && idx >= 0 {
-		a.emitObjectEvent(conn, atspiAppRootPath, "ChildrenChanged", "remove", int32(idx),
+		a.emitObjectEvent(conn, atspiAppRootPath, "ChildrenChanged", "remove", int32(idx), 0,
 			dbus.MakeVariant(atspiRef{BusName: busName, Path: a.windowPath(winID)}))
 	}
 }
@@ -286,12 +287,38 @@ func (a *ATSPI) UpdateTree(winID uint64, title string, tree *driver.AccessTree) 
 		return
 	}
 	prevFocus := uint64(0)
+	var prevTextVal string
+	var prevSelEnd int
+	var hadPrevText bool
 	if w.tree != nil {
 		prevFocus = w.tree.Focus
+		if prevFocus != 0 {
+			if idx, ok := w.byID[prevFocus]; ok && idx >= 0 && idx < len(w.tree.Nodes) {
+				n := &w.tree.Nodes[idx]
+				if n.Role == driver.RoleTextField || n.Role == driver.RoleText {
+					hadPrevText = true
+					prevTextVal = n.Value
+					prevSelEnd = n.SelEnd
+				}
+			}
+		}
 	}
 	w.title = title
 	w.tree = tree
 	w.rebuildIndex()
+	var newTextVal string
+	var newSelEnd int
+	var hasNewText bool
+	if tree != nil && tree.Focus != 0 && tree.Focus == prevFocus && hadPrevText {
+		if idx, ok := w.byID[tree.Focus]; ok && idx >= 0 && idx < len(tree.Nodes) {
+			n := &tree.Nodes[idx]
+			if n.Role == driver.RoleTextField || n.Role == driver.RoleText {
+				hasNewText = true
+				newTextVal = n.Value
+				newSelEnd = n.SelEnd
+			}
+		}
+	}
 	conn := a.conn
 	a.mu.Unlock()
 
@@ -300,17 +327,33 @@ func (a *ATSPI) UpdateTree(winID uint64, title string, tree *driver.AccessTree) 
 	}
 	if tree.Focus != prevFocus {
 		if prevFocus != 0 {
-			a.emitObjectEvent(conn, a.nodePath(winID, prevFocus), "StateChanged", "focused", 0, dbus.MakeVariant(int32(0)))
+			a.emitObjectEvent(conn, a.nodePath(winID, prevFocus), "StateChanged", "focused", 0, 0, dbus.MakeVariant(int32(0)))
 		}
 		if tree.Focus != 0 {
-			a.emitObjectEvent(conn, a.nodePath(winID, tree.Focus), "StateChanged", "focused", 1, dbus.MakeVariant(int32(0)))
+			a.emitObjectEvent(conn, a.nodePath(winID, tree.Focus), "StateChanged", "focused", 1, 0, dbus.MakeVariant(int32(0)))
+		}
+	} else if hasNewText {
+		p := a.nodePath(winID, tree.Focus)
+		if prevTextVal != newTextVal {
+			start, delText, delLen, insText, insLen := diffTextRunes(prevTextVal, newTextVal)
+			if delLen > 0 {
+				a.emitObjectEvent(conn, p, "TextChanged", "delete", int32(start), int32(delLen), dbus.MakeVariant(delText))
+			}
+			if insLen > 0 {
+				a.emitObjectEvent(conn, p, "TextChanged", "insert", int32(start), int32(insLen), dbus.MakeVariant(insText))
+			}
+		}
+		if prevSelEnd != newSelEnd {
+			a.emitObjectEvent(conn, p, "TextCaretMoved", "", int32(newSelEnd), 0, dbus.MakeVariant(int32(0)))
 		}
 	}
 	for _, msg := range tree.Announcements {
-		a.emitObjectEvent(conn, a.windowPath(winID), "Announcement", msg, 0 /* polite */, dbus.MakeVariant(""))
+		// ATSPI_LIVE_POLITE = 1; announcement string goes in any_data per AT-SPI2 spec.
+		a.emitObjectEvent(conn, a.windowPath(winID), "Announcement", "", 1, 0, dbus.MakeVariant(msg))
 	}
 	for _, msg := range tree.Alerts {
-		a.emitObjectEvent(conn, a.windowPath(winID), "Announcement", msg, 1 /* assertive */, dbus.MakeVariant(""))
+		// ATSPI_LIVE_ASSERTIVE = 2; announcement string goes in any_data per AT-SPI2 spec.
+		a.emitObjectEvent(conn, a.windowPath(winID), "Announcement", "", 2, 0, dbus.MakeVariant(msg))
 	}
 }
 
@@ -396,8 +439,24 @@ func parseATSPIPath(p dbus.ObjectPath) (winID, nodeID uint64, isRoot, ok bool) {
 	return wid, nid, false, true
 }
 
-func (a *ATSPI) emitObjectEvent(conn *dbus.Conn, path dbus.ObjectPath, member, detail string, d1 int32, anyData dbus.Variant) {
-	_ = conn.Emit(path, atspiEventObjIface+"."+member, detail, d1, int32(0), anyData, map[string]dbus.Variant{})
+func diffTextRunes(oldStr, newStr string) (start int, delText string, delLen int, insText string, insLen int) {
+	oldR, newR := []rune(oldStr), []rune(newStr)
+	minLen := min(len(oldR), len(newR))
+	prefix := 0
+	for prefix < minLen && oldR[prefix] == newR[prefix] {
+		prefix++
+	}
+	suffix := 0
+	for suffix < minLen-prefix && oldR[len(oldR)-1-suffix] == newR[len(newR)-1-suffix] {
+		suffix++
+	}
+	del := oldR[prefix : len(oldR)-suffix]
+	ins := newR[prefix : len(newR)-suffix]
+	return prefix, string(del), len(del), string(ins), len(ins)
+}
+
+func (a *ATSPI) emitObjectEvent(conn *dbus.Conn, path dbus.ObjectPath, member, detail string, d1, d2 int32, anyData dbus.Variant) {
+	_ = conn.Emit(path, atspiEventObjIface+"."+member, detail, d1, d2, anyData, map[string]dbus.Variant{})
 }
 
 func (a *ATSPI) nullRef() atspiRef {
@@ -438,14 +497,14 @@ func (a *ATSPI) exportRoot(conn *dbus.Conn) error {
 			"GetChildAtIndex": "GetChildAtIndex", "GetChildren": "GetChildren", "GetInterfaces": "GetInterfaces",
 		}},
 		{"org.freedesktop.DBus.Properties", map[string]string{
-			"Get": "PropGet", "GetAll": "PropGetAll", "Set": "PropSet",
+			"PropGet": "Get", "PropGetAll": "GetAll", "PropSet": "Set",
 		}},
 		{atspiCompIface, map[string]string{
 			"GetExtents": "GetExtents", "GetPosition": "GetPosition", "GetSize": "GetSize",
 			"GrabFocus": "GrabFocus", "ScrollTo": "ScrollTo",
 		}},
 		{atspiActionIface, map[string]string{
-			"DoAction": "DoAction", "GetName": "GetActionName", "GetDescription": "GetActionDescription",
+			"DoAction": "DoAction", "GetActionName": "GetName", "GetActionDescription": "GetDescription",
 			"GetKeyBinding": "GetKeyBinding", "GetActions": "GetActions",
 		}},
 		{atspiTextIface, map[string]string{
@@ -737,20 +796,28 @@ func (s *atspiSubtree) PropSet(msg dbus.Message, iface, prop string, val dbus.Va
 		if f, ok := toFloat64(val); ok {
 			s.a.mu.RLock()
 			_, n, _, found := s.lookup(msg)
-			var now float64
+			var (
+				now     float64
+				actions driver.AccessActions
+			)
 			if found && n != nil {
 				now = n.Now
+				actions = n.Actions
 			}
 			s.a.mu.RUnlock()
 			if found && n != nil {
 				switch {
-				case f > now:
+				case actions&driver.ActionSetValue != 0:
+					s.dispatchActionText(msg, driver.AccessSetValue, strconv.FormatFloat(f, 'f', -1, 64))
+					return nil
+				case f > now && actions&driver.ActionIncrement != 0:
 					s.dispatchAction(msg, driver.AccessIncrement)
-				case f < now:
+					return nil
+				case f < now && actions&driver.ActionDecrement != 0:
 					s.dispatchAction(msg, driver.AccessDecrement)
+					return nil
 				}
 			}
-			return nil
 		}
 	}
 	return dbus.MakeFailedError(fmt.Errorf("property %s.%s is read-only", iface, prop))
@@ -826,6 +893,10 @@ func (s *atspiSubtree) GetSize(msg dbus.Message) (int32, int32, *dbus.Error) {
 }
 
 func (s *atspiSubtree) dispatchAction(msg dbus.Message, act driver.AccessActionKind) bool {
+	return s.dispatchActionText(msg, act, "")
+}
+
+func (s *atspiSubtree) dispatchActionText(msg dbus.Message, act driver.AccessActionKind, text string) bool {
 	s.a.mu.RLock()
 	w, n, _, ok := s.lookup(msg)
 	var fn func(driver.SurfaceEvent)
@@ -838,7 +909,7 @@ func (s *atspiSubtree) dispatchAction(msg dbus.Message, act driver.AccessActionK
 	if fn == nil || id == 0 {
 		return false
 	}
-	ev := driver.SurfaceEvent{Kind: driver.AccessAction, ID: id, Action: act}
+	ev := driver.SurfaceEvent{Kind: driver.AccessAction, ID: id, Action: act, Text: text}
 	if s.a.dispatch != nil {
 		s.a.dispatch(func() { fn(ev) })
 	} else {

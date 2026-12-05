@@ -682,3 +682,145 @@ func TestMimeAppsMultiHandlerUnregisterAndCLocale(t *testing.T) {
 		t.Fatalf("preferredLangPrefixes under LC_ALL=C = %v, want empty", got)
 	}
 }
+
+func TestTrayStableMenuIDsAndNoMenuSentinel(t *testing.T) {
+	tr := &Tray{menuRev: 1}
+	tr.rebuildMenuLocked(nil)
+	props := tr.sniPropsLocked()
+	if p, _ := toString(props["Menu"]); p != "/NO_DBUSMENU" {
+		t.Fatalf("empty menu path = %q, want /NO_DBUSMENU", p)
+	}
+	if isMenu, ok := toBool(props["ItemIsMenu"]); !ok || isMenu {
+		t.Fatalf("empty menu ItemIsMenu = %v (%v), want false", isMenu, ok)
+	}
+
+	tr.rebuildMenuLocked(&driver.Menu{Items: []*driver.MenuItem{
+		{ID: 100, Label: "First", Visible: true, Enabled: true},
+		{ID: 200, Label: "Second", Visible: true, Enabled: true},
+	}})
+	id100 := tr.menuItemToDBus[100]
+	id200 := tr.menuItemToDBus[200]
+	if id100 == 0 || id200 == 0 || id100 == id200 {
+		t.Fatalf("initial dbus IDs = (%d, %d)", id100, id200)
+	}
+
+	// Remove 100, keep 200, add 300: 200 must keep its ID and 300 must not reuse 100's ID.
+	tr.rebuildMenuLocked(&driver.Menu{Items: []*driver.MenuItem{
+		{ID: 200, Label: "Second", Visible: true, Enabled: true},
+		{ID: 300, Label: "Third", Visible: true, Enabled: true},
+	}})
+	if tr.menuItemToDBus[200] != id200 {
+		t.Fatalf("surviving item 200 dbus ID changed: got %d, want %d", tr.menuItemToDBus[200], id200)
+	}
+	if tr.menuItemToDBus[300] == id100 || tr.menuItemToDBus[300] == id200 {
+		t.Fatalf("new item 300 recycled old dbus ID %d (prev: %d, %d)", tr.menuItemToDBus[300], id100, id200)
+	}
+}
+
+func TestMimeAppsPrecedenceAndCompoundGlobs(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := filepath.Join(tmp, "config")
+	data := filepath.Join(tmp, "data")
+	_ = os.MkdirAll(filepath.Join(cfg), 0o755)
+	_ = os.MkdirAll(filepath.Join(data, "mime"), 0o755)
+	_ = os.MkdirAll(filepath.Join(data, "applications"), 0o755)
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("XDG_CONFIG_DIRS", cfg)
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv("XDG_DATA_DIRS", data)
+	t.Setenv("XDG_CURRENT_DESKTOP", "")
+
+	// Compound glob *.tar.gz must beat *.gz even though stdlib mime knows .gz.
+	_ = os.WriteFile(filepath.Join(data, "mime", "globs2"), []byte(
+		"50:application/gzip:*.gz\n50:application/x-compressed-tar:*.tar.gz\n",
+	), 0o644)
+	if got := guessMIMEType("/tmp/backup.tar.gz"); got != "application/x-compressed-tar" {
+		t.Fatalf("guessMIMEType(backup.tar.gz) = %q, want application/x-compressed-tar", got)
+	}
+
+	// Higher-priority file has [Added Associations] + [Removed Associations];
+	// lower-priority file has [Default Applications] which must take precedence over Added.
+	_ = os.WriteFile(filepath.Join(cfg, "mimeapps.list"), []byte(
+		"[Added Associations]\ntext/plain=added.desktop;\n[Removed Associations]\ntext/plain=removed.desktop;\n",
+	), 0o644)
+	_ = os.WriteFile(filepath.Join(data, "applications", "mimeapps.list"), []byte(
+		"[Default Applications]\ntext/plain=default.desktop;\n",
+	), 0o644)
+	defs, added, removed := lookupMimeApps("text/plain")
+	if !slices.Equal(defs, []string{"default.desktop"}) || !slices.Equal(added, []string{"added.desktop"}) || !removed["removed.desktop"] {
+		t.Fatalf("lookupMimeApps = defs=%v added=%v removed=%v", defs, added, removed)
+	}
+}
+
+func TestBusSignalSubPartialFilterAndATSPISubtreeExport(t *testing.T) {
+	sig := &dbus.Signal{Path: "/a", Name: "org.example.Iface.Changed"}
+	if !(signalSub{filter: signalFilter{Iface: "org.example.Iface"}}).matches(sig) {
+		t.Fatal("iface-only filter failed to match")
+	}
+	if (signalSub{filter: signalFilter{Iface: "org.other.Iface"}}).matches(sig) {
+		t.Fatal("iface-only filter matched wrong interface")
+	}
+	if !(signalSub{filter: signalFilter{Member: "Changed"}}).matches(sig) {
+		t.Fatal("member-only filter failed to match")
+	}
+	if (signalSub{filter: signalFilter{Member: "Other"}}).matches(sig) {
+		t.Fatal("member-only filter matched wrong member")
+	}
+
+	// Verify live D-Bus ExportSubtreeWithMap methods (Properties.Get/Set & Action.GetName)
+	// when a session bus is available.
+	conn, err := dbus.SessionBusPrivate()
+	if err != nil {
+		t.Skip("no D-Bus session bus")
+	}
+	defer func() { _ = conn.Close() }()
+
+	gotActionCh := make(chan driver.SurfaceEvent, 1)
+	a := NewATSPI(NewBus(nil), nil, nil)
+	a.RegisterWindow(77, "AT-SPI Test", func(ev driver.SurfaceEvent) { gotActionCh <- ev })
+	a.UpdateTree(77, "AT-SPI Test", &driver.AccessTree{
+		Nodes: []driver.AccessNode{
+			{ID: 10, Parent: -1, Role: driver.RoleSlider, Label: "Volume", Now: 25, Min: 0, Max: 100, Actions: driver.ActionSetValue},
+		},
+	})
+	if err := a.exportRoot(conn); err != nil {
+		t.Fatalf("exportRoot: %v", err)
+	}
+	if err := conn.Auth(nil); err != nil {
+		t.Fatalf("Auth: %v", err)
+	}
+	if err := conn.Hello(); err != nil {
+		t.Fatalf("Hello: %v", err)
+	}
+	a.mu.Lock()
+	a.busName = conn.Names()[0]
+	a.mu.Unlock()
+	client, err := dbus.ConnectSessionBus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+
+	obj := client.Object(a.busName, a.nodePath(77, 10))
+	var nameVar dbus.Variant
+	if err := obj.Call("org.freedesktop.DBus.Properties.Get", 0, atspiAccessIface, "Name").Store(&nameVar); err != nil {
+		t.Fatalf("AT-SPI Properties.Get failed (broken ExportSubtreeWithMap?): %v", err)
+	}
+	if got, _ := toString(nameVar); got != "Volume" {
+		t.Fatalf("AT-SPI Name = %q, want Volume", got)
+	}
+	var actName string
+	if err := obj.Call(atspiActionIface+".GetName", 0, int32(0)).Store(&actName); err != nil {
+		t.Fatalf("AT-SPI Action.GetName failed: %v", err)
+	}
+	if actName != "click" {
+		t.Fatalf("AT-SPI Action.GetName = %q, want click", actName)
+	}
+	if err := obj.Call("org.freedesktop.DBus.Properties.Set", 0, atspiValueIface, "CurrentValue", dbus.MakeVariant(float64(75))).Err; err != nil {
+		t.Fatalf("AT-SPI Properties.Set(CurrentValue) failed: %v", err)
+	}
+	gotAction := <-gotActionCh
+	if gotAction.Action != driver.AccessSetValue || gotAction.Text != "75" {
+		t.Fatalf("CurrentValue Set dispatched %+v, want AccessSetValue Text=75", gotAction)
+	}
+}

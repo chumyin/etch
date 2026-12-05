@@ -8,6 +8,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"slices"
 	"strings"
 	"sync"
 
@@ -95,10 +96,22 @@ func NewNotifications(bus *Bus, onClicked func(id string)) *Notifications {
 	}
 }
 
-// Supported reports whether a D-Bus session is reachable.
+// Supported reports whether a FreeDesktop notifications service is running or
+// D-Bus-activatable on the session bus.
 func (n *Notifications) Supported() bool {
-	_, err := n.bus.Session()
-	return err == nil
+	conn, err := n.bus.Session()
+	if err != nil {
+		return false
+	}
+	var hasOwner bool
+	if err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, notifyDest).Store(&hasOwner); err == nil && hasOwner {
+		return true
+	}
+	var activatable []string
+	if err := conn.BusObject().Call("org.freedesktop.DBus.ListActivatableNames", 0).Store(&activatable); err == nil {
+		return slices.Contains(activatable, notifyDest)
+	}
+	return false
 }
 
 // Show displays or replaces a desktop notification.
@@ -255,6 +268,26 @@ func (n *Notifications) ensureSubscribed() {
 				delete(n.byAppID, id)
 			}
 		}
+		n.mu.Unlock()
+	})
+
+	_, _ = n.bus.subscribeSession(signalFilter{
+		Path:   "/org/freedesktop/DBus",
+		Iface:  "org.freedesktop.DBus",
+		Member: "NameOwnerChanged",
+		Arg0:   notifyDest,
+	}, func(sig *dbus.Signal) {
+		if len(sig.Body) < 3 {
+			return
+		}
+		oldOwner, _ := sig.Body[1].(string)
+		newOwner, _ := sig.Body[2].(string)
+		if oldOwner == newOwner {
+			return
+		}
+		n.mu.Lock()
+		clear(n.byDBusID)
+		clear(n.byAppID)
 		n.mu.Unlock()
 	})
 }

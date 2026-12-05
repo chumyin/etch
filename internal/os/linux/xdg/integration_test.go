@@ -114,8 +114,8 @@ func TestLiveTrayDBusWireRoundtrip(t *testing.T) {
 	if err := sniObj.Call(sniIface+".ContextMenu", 0, int32(10), int32(20)).Err; err != nil {
 		t.Fatalf("SNI ContextMenu: %v", err)
 	}
-	if clicked.Load() != 1 || rightClicked.Load() != 2 {
-		t.Fatalf("click counts = (%d, %d), want (1, 2)", clicked.Load(), rightClicked.Load())
+	if clicked.Load() != 1 || rightClicked.Load() != 1 {
+		t.Fatalf("click counts = (%d, %d), want (1, 1)", clicked.Load(), rightClicked.Load())
 	}
 
 	// 4. com.canonical.dbusmenu GetLayout + GetGroupProperties + GetProperty + Event

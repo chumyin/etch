@@ -48,6 +48,8 @@ type Portal struct {
 	registered        bool
 	requestListening  bool
 	settingsListening bool
+	unsubResp         func()
+	unsubOwner        func()
 	nextToken         int
 	requests          map[dbus.ObjectPath]func(code uint32, results map[string]dbus.Variant)
 	settingsListeners []func(ns, key string, val dbus.Variant)
@@ -388,7 +390,7 @@ func (p *Portal) ensureRequestListener() error {
 	p.requestListening = true
 	p.mu.Unlock()
 
-	_, err := p.bus.subscribeSession(signalFilter{
+	unsubResp, err := p.bus.subscribeSession(signalFilter{
 		Iface:  PortalRequestIface,
 		Member: "Response",
 	}, func(sig *dbus.Signal) {
@@ -409,8 +411,51 @@ func (p *Portal) ensureRequestListener() error {
 		p.mu.Lock()
 		p.requestListening = false
 		p.mu.Unlock()
+		return err
 	}
-	return err
+	unsubOwner, _ := p.bus.subscribeSession(signalFilter{
+		Path:   "/org/freedesktop/DBus",
+		Iface:  "org.freedesktop.DBus",
+		Member: "NameOwnerChanged",
+		Arg0:   PortalDest,
+	}, p.handlePortalOwnerChanged)
+
+	p.mu.Lock()
+	p.unsubResp = unsubResp
+	p.unsubOwner = unsubOwner
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *Portal) handlePortalOwnerChanged(sig *dbus.Signal) {
+	if len(sig.Body) < 3 {
+		return
+	}
+	oldOwner, _ := sig.Body[1].(string)
+	newOwner, _ := sig.Body[2].(string)
+	if oldOwner == newOwner {
+		return
+	}
+	p.mu.Lock()
+	closed := p.closed
+	p.registered = false
+	pending := p.requests
+	p.requests = map[dbus.ObjectPath]func(uint32, map[string]dbus.Variant){}
+	p.shortcuts.session = ""
+	p.shortcuts.busy = false
+	hasShortcuts := len(p.shortcuts.shortcuts) > 0
+	p.mu.Unlock()
+
+	for _, done := range pending {
+		if done != nil {
+			done(2 /* portal restarted/error */, nil)
+		}
+	}
+	if !closed && newOwner != "" && hasShortcuts {
+		if err := p.syncShortcuts(); err != nil {
+			log.Printf("etch: global shortcuts resync after portal restart: %v", err)
+		}
+	}
 }
 
 // CallRequest invokes a portal method whose final argument is an options
@@ -432,6 +477,10 @@ func (p *Portal) CallRequest(
 	}
 
 	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return "", fmt.Errorf("xdg: portal closed")
+	}
 	p.nextToken++
 	token := "etch" + strconv.Itoa(p.nextToken)
 	sender := ""
@@ -511,10 +560,20 @@ func (p *Portal) Close() {
 	p.shortcuts.session = ""
 	unsubAct := p.shortcuts.unsubAct
 	unsubChange := p.shortcuts.unsubChange
+	unsubResp := p.unsubResp
+	unsubOwner := p.unsubOwner
 	p.shortcuts.unsubAct = nil
 	p.shortcuts.unsubChange = nil
+	p.unsubResp = nil
+	p.unsubOwner = nil
 	p.mu.Unlock()
 
+	if unsubResp != nil {
+		unsubResp()
+	}
+	if unsubOwner != nil {
+		unsubOwner()
+	}
 	if unsubAct != nil {
 		unsubAct()
 	}
@@ -694,11 +753,14 @@ func (p *Portal) ShowOpenDialog(
 	}
 	handle, err := p.CallRequest(FileChooserPortalIface, "OpenFile", []any{parentHandle, title}, options,
 		func(code uint32, results map[string]dbus.Variant) {
-			if code != 0 {
+			switch code {
+			case 0:
+				finish(decodeFileURIs(results), nil)
+			case 1:
 				finish(nil, nil)
-				return
+			default:
+				finish(nil, fmt.Errorf("etch: file chooser portal failed (code %d)", code))
 			}
-			finish(decodeFileURIs(results), nil)
 		})
 	if err != nil {
 		finish(nil, fmt.Errorf("etch: file chooser portal: %w", err))
@@ -731,15 +793,18 @@ func (p *Portal) ShowSaveDialog(
 	}
 	handle, err := p.CallRequest(FileChooserPortalIface, "SaveFile", []any{parentHandle, title}, options,
 		func(code uint32, results map[string]dbus.Variant) {
-			if code != 0 {
+			switch code {
+			case 0:
+				if paths := decodeFileURIs(results); len(paths) > 0 {
+					finish(paths[0], nil)
+					return
+				}
 				finish("", nil)
-				return
+			case 1:
+				finish("", nil)
+			default:
+				finish("", fmt.Errorf("etch: save dialog portal failed (code %d)", code))
 			}
-			if paths := decodeFileURIs(results); len(paths) > 0 {
-				finish(paths[0], nil)
-				return
-			}
-			finish("", nil)
 		})
 	if err != nil {
 		finish("", fmt.Errorf("etch: save dialog portal: %w", err))
@@ -778,8 +843,10 @@ type portalShortcuts struct {
 // SetHotkeyCallbacks configures callbacks invoked when global shortcuts are
 // bound or activated.
 func (p *Portal) SetHotkeyCallbacks(onPressed func(id int, activationToken string), onBound func(id int, trigger string)) {
+	p.mu.Lock()
 	p.shortcuts.onPressed = onPressed
 	p.shortcuts.onBound = onBound
+	p.mu.Unlock()
 }
 
 // RegisterHotkey binds a global shortcut through org.freedesktop.portal.GlobalShortcuts.
@@ -788,12 +855,13 @@ func (p *Portal) RegisterHotkey(id int, acc, description string) error {
 	if err != nil {
 		return err
 	}
-	s := &p.shortcuts
-	if !s.available {
+	p.mu.Lock()
+	avail := p.shortcuts.available
+	p.mu.Unlock()
+	if !avail {
 		if p.Version(GlobalShortcutsPortalIface) == 0 {
 			return fmt.Errorf("etch: global shortcuts require a desktop with the GlobalShortcuts portal: %w", driver.ErrUnsupported)
 		}
-		s.available = true
 		unsubAct, _ := p.bus.subscribeSession(signalFilter{
 			Path:   PortalPath,
 			Iface:  GlobalShortcutsPortalIface,
@@ -805,16 +873,32 @@ func (p *Portal) RegisterHotkey(id int, acc, description string) error {
 			Member: "ShortcutsChanged",
 		}, p.handleShortcutsChanged)
 		p.mu.Lock()
-		s.unsubAct = unsubAct
-		s.unsubChange = unsubChange
+		if !p.shortcuts.available {
+			p.shortcuts.available = true
+			p.shortcuts.unsubAct = unsubAct
+			p.shortcuts.unsubChange = unsubChange
+		} else {
+			p.mu.Unlock()
+			if unsubAct != nil {
+				unsubAct()
+			}
+			if unsubChange != nil {
+				unsubChange()
+			}
+			p.mu.Lock()
+		}
 		p.mu.Unlock()
 	}
-	if s.shortcuts == nil {
-		s.shortcuts = map[int]portalShortcut{}
+	p.mu.Lock()
+	if p.shortcuts.shortcuts == nil {
+		p.shortcuts.shortcuts = map[int]portalShortcut{}
 	}
-	s.shortcuts[id] = portalShortcut{Accelerator: a, description: description}
+	p.shortcuts.shortcuts[id] = portalShortcut{Accelerator: a, description: description}
+	p.mu.Unlock()
 	if err := p.syncShortcuts(); err != nil {
-		delete(s.shortcuts, id)
+		p.mu.Lock()
+		delete(p.shortcuts.shortcuts, id)
+		p.mu.Unlock()
 		return err
 	}
 	return nil
@@ -822,25 +906,25 @@ func (p *Portal) RegisterHotkey(id int, acc, description string) error {
 
 // UnregisterHotkey unbinds a global shortcut.
 func (p *Portal) UnregisterHotkey(id int) {
-	if _, ok := p.shortcuts.shortcuts[id]; ok {
+	p.mu.Lock()
+	_, ok := p.shortcuts.shortcuts[id]
+	if ok {
 		delete(p.shortcuts.shortcuts, id)
+	}
+	p.mu.Unlock()
+	if ok {
 		if err := p.syncShortcuts(); err != nil {
 			log.Printf("etch: global shortcuts: %v", err)
 		}
 	}
 }
 
-func (p *Portal) shortcutIDs() []int {
+func (p *Portal) shortcutSpecsLocked() []portalShortcutSpec {
 	ids := make([]int, 0, len(p.shortcuts.shortcuts))
 	for id := range p.shortcuts.shortcuts {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	return ids
-}
-
-func (p *Portal) shortcutSpecs() []portalShortcutSpec {
-	ids := p.shortcutIDs()
 	out := make([]portalShortcutSpec, len(ids))
 	for i, id := range ids {
 		s := p.shortcuts.shortcuts[id]
@@ -869,85 +953,109 @@ func shortcutSessionToken() string {
 }
 
 func (p *Portal) syncShortcuts() error {
-	s := &p.shortcuts
-	if s.busy {
-		s.stale = true
-		return nil
-	}
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
 		return nil
 	}
-	oldSess := s.session
-	s.session = ""
-	p.mu.Unlock()
-	p.closeSession(oldSess)
-	if len(s.shortcuts) == 0 {
+	if p.shortcuts.busy {
+		p.shortcuts.stale = true
+		p.mu.Unlock()
 		return nil
 	}
+	oldSess := p.shortcuts.session
+	p.shortcuts.session = ""
+	specs := p.shortcutSpecsLocked()
+	if len(specs) == 0 {
+		p.shortcuts.stale = false
+		p.mu.Unlock()
+		p.closeSession(oldSess)
+		return nil
+	}
+	p.shortcuts.busy = true
+	p.shortcuts.stale = false
+	p.mu.Unlock()
+
+	p.closeSession(oldSess)
 	options := map[string]dbus.Variant{
 		"session_handle_token": dbus.MakeVariant(shortcutSessionToken()),
-		"shortcuts":            dbus.MakeVariant(p.shortcutSpecs()),
+		"shortcuts":            dbus.MakeVariant(specs),
 	}
 	_, err := p.CallRequest(GlobalShortcutsPortalIface, "CreateSession", nil, options,
 		func(code uint32, results map[string]dbus.Variant) {
 			p.mu.Lock()
 			closed := p.closed
-			p.mu.Unlock()
 			if closed {
-				s.busy = false
+				p.shortcuts.busy = false
+				p.shortcuts.stale = false
+				p.mu.Unlock()
 				return
 			}
+			p.mu.Unlock()
+
 			sessStr, _ := toString(results["session_handle"])
 			session := dbus.ObjectPath(sessStr)
 			if code != 0 || session == "" {
-				s.busy = false
+				p.mu.Lock()
+				p.shortcuts.busy = false
+				stale := p.shortcuts.stale
+				p.shortcuts.stale = false
+				p.mu.Unlock()
 				log.Printf("etch: global shortcuts: the desktop portal did not create a session (response %d)", code)
 				p.reportShortcuts(nil, false)
-				if s.stale {
+				if stale {
 					if err := p.syncShortcuts(); err != nil {
 						log.Printf("etch: global shortcuts: %v", err)
 					}
 				}
 				return
 			}
-			s.stale = false
-			if len(s.shortcuts) == 0 {
-				s.busy = false
+			p.mu.Lock()
+			p.shortcuts.stale = false
+			empty := len(p.shortcuts.shortcuts) == 0
+			if empty {
+				p.shortcuts.busy = false
+				p.mu.Unlock()
 				p.closeSession(session)
 				return
 			}
-			p.mu.Lock()
-			s.session = session
+			p.shortcuts.session = session
 			p.mu.Unlock()
 			if err := p.bindShortcuts(); err != nil {
-				s.busy = false
+				p.mu.Lock()
+				p.shortcuts.busy = false
+				p.shortcuts.stale = false
+				p.mu.Unlock()
 				log.Printf("etch: global shortcuts: %v", err)
 				p.reportShortcuts(nil, false)
 			}
 		})
 	if err != nil {
+		p.mu.Lock()
+		p.shortcuts.busy = false
+		p.shortcuts.stale = false
+		p.mu.Unlock()
 		if strings.Contains(err.Error(), "Error.NotAllowed") {
 			return fmt.Errorf("etch: global shortcuts on Wayland need the app installed, with its desktop entry %s: %w", DesktopEntryID(), err)
 		}
 		return fmt.Errorf("etch: global shortcuts: %w", err)
 	}
-	s.busy, s.stale = true, false
 	return nil
 }
 
 func (p *Portal) bindShortcuts() error {
-	s := &p.shortcuts
 	p.mu.Lock()
-	sess := s.session
+	sess := p.shortcuts.session
+	specs := p.shortcutSpecsLocked()
 	p.mu.Unlock()
 	_, err := p.CallRequest(GlobalShortcutsPortalIface, "BindShortcuts",
-		[]any{sess, p.shortcutSpecs(), ""}, nil,
+		[]any{sess, specs, ""}, nil,
 		func(code uint32, results map[string]dbus.Variant) {
-			s.busy = false
 			p.mu.Lock()
+			p.shortcuts.busy = false
 			closed := p.closed
+			stale := p.shortcuts.stale
+			p.shortcuts.stale = false
 			p.mu.Unlock()
 			if closed {
 				return
@@ -958,7 +1066,7 @@ func (p *Portal) bindShortcuts() error {
 			} else {
 				p.reportShortcuts(extractShortcutTriggers(results["shortcuts"]), false)
 			}
-			if s.stale {
+			if stale {
 				if err := p.syncShortcuts(); err != nil {
 					log.Printf("etch: global shortcuts: %v", err)
 				}
@@ -990,20 +1098,28 @@ func extractShortcutTriggers(v any) map[string]string {
 }
 
 func (p *Portal) reportShortcuts(keys map[string]string, changed bool) {
-	for _, id := range p.shortcutIDs() {
-		s, ok := p.shortcuts.shortcuts[id]
-		if !ok {
-			continue
-		}
-		k, listed := keys[s.String()]
+	type item struct {
+		id int
+		s  portalShortcut
+	}
+	p.mu.Lock()
+	onBound := p.shortcuts.onBound
+	list := make([]item, 0, len(p.shortcuts.shortcuts))
+	for id, s := range p.shortcuts.shortcuts {
+		list = append(list, item{id: id, s: s})
+	}
+	p.mu.Unlock()
+	slices.SortFunc(list, func(a, b item) int { return a.id - b.id })
+	for _, it := range list {
+		k, listed := keys[it.s.String()]
 		if changed && !listed {
 			continue
 		}
 		if k == "" {
-			log.Printf("etch: global shortcuts: the desktop bound no keys to %s", s.Accelerator)
+			log.Printf("etch: global shortcuts: the desktop bound no keys to %s", it.s.Accelerator)
 		}
-		if p.shortcuts.onBound != nil {
-			p.shortcuts.onBound(id, k)
+		if onBound != nil {
+			onBound(it.id, k)
 		}
 	}
 }
@@ -1027,21 +1143,26 @@ func (p *Portal) handleShortcutActivated(sig *dbus.Signal) {
 		return
 	}
 	sess, _ := toString(sig.Body[0])
-	p.mu.Lock()
-	cur := p.shortcuts.session
-	p.mu.Unlock()
-	if cur == "" || dbus.ObjectPath(sess) != cur {
-		return
-	}
 	name, _ := toString(sig.Body[1])
 	opts, _ := sig.Body[3].(map[string]dbus.Variant)
 	token, _ := toString(opts["activation_token"])
-	for id, s := range p.shortcuts.shortcuts {
-		if s.String() == name {
-			if p.shortcuts.onPressed != nil {
-				p.shortcuts.onPressed(id, token)
+
+	p.mu.Lock()
+	cur := p.shortcuts.session
+	onPressed := p.shortcuts.onPressed
+	foundID := 0
+	found := false
+	if cur != "" && dbus.ObjectPath(sess) == cur {
+		for id, s := range p.shortcuts.shortcuts {
+			if s.String() == name {
+				foundID = id
+				found = true
+				break
 			}
-			return
 		}
+	}
+	p.mu.Unlock()
+	if found && onPressed != nil {
+		onPressed(foundID, token)
 	}
 }

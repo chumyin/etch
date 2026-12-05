@@ -35,6 +35,8 @@ type Network struct {
 
 	mu       sync.Mutex
 	watching bool
+	hasLast  bool
+	last     driver.NetworkStatus
 }
 
 var _ driver.Network = (*Network)(nil)
@@ -62,22 +64,45 @@ func (n *Network) Watch() {
 	n.watching = true
 	n.mu.Unlock()
 
-	notify := func(*dbus.Signal) {
-		if n.onChanged != nil {
-			n.onChanged(n.Status())
+	emitIfChanged := func() {
+		if n.onChanged == nil {
+			return
+		}
+		st := n.Status()
+		n.mu.Lock()
+		changed := !n.hasLast || n.last != st
+		n.last = st
+		n.hasLast = true
+		n.mu.Unlock()
+		if changed {
+			n.onChanged(st)
 		}
 	}
 	_, _ = n.bus.subscribeSystem(signalFilter{
 		Path:   nmPath,
 		Iface:  nmIface,
 		Member: "StateChanged",
-	}, notify)
+	}, func(*dbus.Signal) { emitIfChanged() })
 	_, _ = n.bus.subscribeSystem(signalFilter{
 		Path:   nmPath,
 		Iface:  "org.freedesktop.DBus.Properties",
 		Member: "PropertiesChanged",
 		Arg0:   nmIface,
-	}, notify)
+	}, func(sig *dbus.Signal) {
+		if len(sig.Body) < 2 {
+			return
+		}
+		changed, ok := sig.Body[1].(map[string]dbus.Variant)
+		if !ok {
+			return
+		}
+		if _, hasState := changed["State"]; !hasState {
+			if _, hasMetered := changed["Metered"]; !hasMetered {
+				return
+			}
+		}
+		emitIfChanged()
+	})
 }
 
 func (n *Network) nmStatus() (driver.NetworkStatus, bool) {

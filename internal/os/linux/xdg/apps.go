@@ -35,6 +35,7 @@ type desktopEntry struct {
 	WorkingDir string
 	Icon       string
 	TryExec    string
+	Terminal   bool
 	NoDisplay  bool
 	Hidden     bool
 	OnlyShowIn []string
@@ -91,6 +92,8 @@ func parseDesktopEntry(id, path string, data []byte) desktopEntry {
 			e.Icon = v
 		case k == "TryExec":
 			e.TryExec = v
+		case k == "Terminal":
+			e.Terminal = strings.EqualFold(v, "true")
 		case k == "NoDisplay":
 			e.NoDisplay = strings.EqualFold(v, "true")
 		case k == "Hidden":
@@ -346,7 +349,39 @@ func startDetached(name string, args []string, dir, activationToken string) erro
 	if activationToken != "" {
 		cmd.Env = append(os.Environ(), "XDG_ACTIVATION_TOKEN="+activationToken)
 	}
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+func wrapTerminalCommand(args []string) (string, []string, bool) {
+	candidates := []struct {
+		bin   string
+		flags []string
+	}{
+		{"xdg-terminal-exec", nil},
+		{"x-terminal-emulator", []string{"-e"}},
+		{"kitty", []string{"-e"}},
+		{"alacritty", []string{"-e"}},
+		{"foot", []string{"-e"}},
+		{"wezterm", []string{"start", "--"}},
+		{"ghostty", []string{"-e"}},
+		{"konsole", []string{"-e"}},
+		{"gnome-terminal", []string{"--"}},
+		{"xfce4-terminal", []string{"-x"}},
+		{"xterm", []string{"-e"}},
+	}
+	for _, c := range candidates {
+		if p, err := exec.LookPath(c.bin); err == nil {
+			out := make([]string, 0, len(c.flags)+len(args))
+			out = append(out, c.flags...)
+			out = append(out, args...)
+			return p, out, true
+		}
+	}
+	return "", nil, false
 }
 
 // OpenApplication launches the application described by the .desktop file at path.
@@ -362,6 +397,11 @@ func OpenApplication(path, activationToken string) error {
 	args := parseDesktopExec(e.Exec)
 	if len(args) == 0 {
 		return fmt.Errorf("etch: empty Exec in %q", path)
+	}
+	if e.Terminal {
+		if termBin, termArgs, ok := wrapTerminalCommand(args); ok {
+			return startDetached(termBin, termArgs, e.WorkingDir, activationToken)
+		}
 	}
 	return startDetached(args[0], args[1:], e.WorkingDir, activationToken)
 }
@@ -397,16 +437,13 @@ func OpenPath(bus *Bus, path, activationToken string) error {
 	if err != nil {
 		return err
 	}
-	st, serr := f.Stat()
 	if bus != nil {
 		if conn, cerr := bus.Session(); cerr == nil {
-			method := OpenURIPortalIface + ".OpenFile"
-			if serr == nil && st.IsDir() {
-				method = OpenURIPortalIface + ".OpenDirectory"
-			}
+			// OpenURI.OpenFile opens both files and directories (OpenDirectory
+			// opens the parent folder and highlights the item instead).
 			var handle dbus.ObjectPath
 			perr := conn.Object(PortalDest, PortalPath).Call(
-				method, 0, "", dbus.UnixFD(f.Fd()), openURIOptions(activationToken),
+				OpenURIPortalIface+".OpenFile", 0, "", dbus.UnixFD(f.Fd()), openURIOptions(activationToken),
 			).Store(&handle)
 			_ = f.Close()
 			if perr == nil {
@@ -471,13 +508,19 @@ func DefaultApp(rawURL string) (driver.Application, error) {
 		byID[e.ID] = e
 	}
 
-	for _, id := range lookupMimeAppsDefault(mimeType) {
+	defaults, added, removed := lookupMimeApps(mimeType)
+	for _, id := range defaults {
+		if e, ok := byID[id]; ok && !e.Hidden {
+			return driver.Application{Name: e.Name, ID: e.ID, Path: e.Path}, nil
+		}
+	}
+	for _, id := range added {
 		if e, ok := byID[id]; ok && !e.Hidden {
 			return driver.Application{Name: e.Name, ID: e.ID, Path: e.Path}, nil
 		}
 	}
 	for _, e := range entries {
-		if e.Hidden {
+		if e.Hidden || removed[e.ID] {
 			continue
 		}
 		for _, mt := range e.MimeTypes {
@@ -489,10 +532,27 @@ func DefaultApp(rawURL string) (driver.Application, error) {
 	return driver.Application{}, fmt.Errorf("etch: no application found for %q", rawURL)
 }
 
+func xdgConfigDirs() []string {
+	var dirs []string
+	if home := xdgDir("XDG_CONFIG_HOME", ".config"); home != "" {
+		dirs = append(dirs, home)
+	}
+	env := os.Getenv("XDG_CONFIG_DIRS")
+	if env == "" {
+		env = "/etc/xdg"
+	}
+	for _, d := range strings.Split(env, ":") {
+		if d != "" && filepath.IsAbs(d) {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
+
 func mimeAppsPaths() []string {
 	var paths []string
 	desktops := currentDesktops()
-	if cfg := xdgDir("XDG_CONFIG_HOME", ".config"); cfg != "" {
+	for _, cfg := range xdgConfigDirs() {
 		for _, d := range desktops {
 			paths = append(paths, filepath.Join(cfg, strings.ToLower(d)+"-mimeapps.list"))
 		}
@@ -508,15 +568,16 @@ func mimeAppsPaths() []string {
 	return paths
 }
 
-func lookupMimeAppsDefault(mimeType string) []string {
-	var ids []string
-	seen := map[string]bool{}
+func lookupMimeApps(mimeType string) (defaults, added []string, removed map[string]bool) {
+	seenDef := map[string]bool{}
+	seenAdd := map[string]bool{}
+	removed = map[string]bool{}
 	for _, p := range mimeAppsPaths() {
 		data, err := os.ReadFile(p)
 		if err != nil {
 			continue
 		}
-		inSection := false
+		section := ""
 		sc := bufio.NewScanner(bytes.NewReader(data))
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
@@ -524,57 +585,101 @@ func lookupMimeAppsDefault(mimeType string) []string {
 				continue
 			}
 			if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-				inSection = line == "[Default Applications]" || line == "[Added Associations]"
-				continue
-			}
-			if !inSection {
+				section = line
 				continue
 			}
 			k, v, ok := strings.Cut(line, "=")
 			if !ok || !strings.EqualFold(strings.TrimSpace(k), mimeType) {
 				continue
 			}
-			for _, id := range splitSemicolon(v) {
-				if !seen[id] {
-					seen[id] = true
-					ids = append(ids, id)
+			switch section {
+			case "[Default Applications]":
+				for _, id := range splitSemicolon(v) {
+					if !seenDef[id] {
+						seenDef[id] = true
+						defaults = append(defaults, id)
+					}
+				}
+			case "[Added Associations]":
+				for _, id := range splitSemicolon(v) {
+					if !removed[id] && !seenAdd[id] {
+						seenAdd[id] = true
+						added = append(added, id)
+					}
+				}
+			case "[Removed Associations]":
+				for _, id := range splitSemicolon(v) {
+					removed[id] = true
 				}
 			}
 		}
 	}
-	return ids
+	return defaults, added, removed
+}
+
+func matchSharedMimeGlob(base string) string {
+	lowerBase := strings.ToLower(base)
+	bestMIME := ""
+	bestWeight := -1
+	bestLen := -1
+	for _, dir := range xdgDataDirs() {
+		f, err := os.Open(filepath.Join(dir, "mime", "globs2"))
+		if err != nil {
+			continue
+		}
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			line := sc.Text()
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			parts := strings.Split(line, ":")
+			if len(parts) < 3 {
+				continue
+			}
+			weight, err := strconv.Atoi(parts[0])
+			if err != nil {
+				continue
+			}
+			mt := parts[1]
+			pat := parts[2]
+			caseSensitive := len(parts) >= 4 && strings.Contains(parts[3], "cs")
+			target := lowerBase
+			matchPat := strings.ToLower(pat)
+			if caseSensitive {
+				target = base
+				matchPat = pat
+			}
+			matched, err := filepath.Match(matchPat, target)
+			if err != nil || !matched {
+				continue
+			}
+			if weight > bestWeight || (weight == bestWeight && len(pat) > bestLen) {
+				bestMIME = mt
+				bestWeight = weight
+				bestLen = len(pat)
+			}
+		}
+		_ = f.Close()
+	}
+	return bestMIME
 }
 
 func guessMIMEType(path string) string {
 	if st, err := os.Stat(path); err == nil && st.IsDir() {
 		return "inode/directory"
 	}
-	ext := strings.ToLower(filepath.Ext(path))
-	if ext != "" {
+	// Check FreeDesktop shared-mime-info globs2 first so compound extensions
+	// (e.g. *.tar.gz) and Linux-specific MIME globs take precedence over single-suffix stdlib guesses.
+	if base := filepath.Base(path); base != "" && base != "." && base != "/" {
+		if mt := matchSharedMimeGlob(base); mt != "" {
+			return mt
+		}
+	}
+	if ext := strings.ToLower(filepath.Ext(path)); ext != "" {
 		if mt := mime.TypeByExtension(ext); mt != "" {
 			mt, _, _ = strings.Cut(mt, ";")
 			return strings.TrimSpace(mt)
-		}
-		// Check /usr/share/mime/globs2 for additional Linux types.
-		pattern := "*" + ext
-		for _, dir := range xdgDataDirs() {
-			f, err := os.Open(filepath.Join(dir, "mime", "globs2"))
-			if err != nil {
-				continue
-			}
-			sc := bufio.NewScanner(f)
-			for sc.Scan() {
-				line := sc.Text()
-				if strings.HasPrefix(line, "#") {
-					continue
-				}
-				parts := strings.Split(line, ":")
-				if len(parts) >= 3 && strings.EqualFold(parts[2], pattern) {
-					_ = f.Close()
-					return parts[1]
-				}
-			}
-			_ = f.Close()
 		}
 	}
 	return "application/octet-stream"

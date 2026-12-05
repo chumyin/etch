@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/godbus/dbus/v5"
@@ -52,8 +53,18 @@ func (s signalSub) matches(sig *dbus.Signal) bool {
 	if f.Path != "" && sig.Path != f.Path {
 		return false
 	}
-	if f.Iface != "" && f.Member != "" && sig.Name != f.Iface+"."+f.Member {
-		return false
+	if f.Iface != "" && f.Member != "" {
+		if sig.Name != f.Iface+"."+f.Member {
+			return false
+		}
+	} else if f.Iface != "" {
+		if !strings.HasPrefix(sig.Name, f.Iface+".") {
+			return false
+		}
+	} else if f.Member != "" {
+		if !strings.HasSuffix(sig.Name, "."+f.Member) {
+			return false
+		}
 	}
 	if f.Arg0 != "" {
 		if len(sig.Body) == 0 {

@@ -123,10 +123,12 @@ type Tray struct {
 	activatable bool
 	dark        bool
 
-	menuRev   uint32
-	menuRTL   bool
-	menuNodes map[int32]*trayMenuNode
-	menuNext  int32
+	hasMenu        bool
+	menuRev        uint32
+	menuRTL        bool
+	menuNodes      map[int32]*trayMenuNode
+	menuItemToDBus map[int]int32
+	menuNext       int32
 }
 
 type trayMenuNode struct {
@@ -414,14 +416,32 @@ func (t *Tray) SetMenu(m *driver.Menu) {
 		t.mu.Unlock()
 		return
 	}
+	prevHasMenu := t.hasMenu
 	t.menuRev++
 	rev := t.menuRev
 	t.rebuildMenuLocked(m)
+	hasMenu := t.hasMenu
+	activatable := t.activatable
 	conn := t.conn
 	t.mu.Unlock()
 
 	if conn != nil {
 		_ = conn.Emit(dbusMenuObjectPath, dbusMenuIface+".LayoutUpdated", rev, int32(0))
+		if hasMenu != prevHasMenu {
+			menuPath := dbus.ObjectPath("/NO_DBUSMENU")
+			if hasMenu {
+				menuPath = dbusMenuObjectPath
+			}
+			_ = conn.Emit(sniObjectPath, "org.freedesktop.DBus.Properties.PropertiesChanged",
+				sniIface,
+				map[string]dbus.Variant{
+					"Menu":       dbus.MakeVariant(menuPath),
+					"ItemIsMenu": dbus.MakeVariant(!activatable && hasMenu),
+				},
+				[]string{},
+			)
+			_ = conn.Emit(sniObjectPath, sniIface+".NewTitle")
+		}
 	}
 }
 
@@ -503,15 +523,18 @@ func (t *Tray) SetActivatable(on bool) {
 		return
 	}
 	t.activatable = on
+	hasMenu := t.hasMenu
 	conn := t.conn
 	t.mu.Unlock()
 
 	if conn != nil {
 		_ = conn.Emit(sniObjectPath, "org.freedesktop.DBus.Properties.PropertiesChanged",
 			sniIface,
-			map[string]dbus.Variant{"ItemIsMenu": dbus.MakeVariant(!on)},
+			map[string]dbus.Variant{"ItemIsMenu": dbus.MakeVariant(!on && hasMenu)},
 			[]string{},
 		)
+		// Plasma refreshes cached SNI properties when NewTitle is emitted.
+		_ = conn.Emit(sniObjectPath, sniIface+".NewTitle")
 	}
 }
 
@@ -548,9 +571,7 @@ func (t *Tray) sniActivate(x, y int32) *dbus.Error {
 }
 
 func (t *Tray) sniSecondaryActivate(x, y int32) *dbus.Error {
-	if t.handler != nil {
-		t.runMain(t.handler.RightClicked)
-	}
+	// SecondaryActivate is middle-click in SNI; do not conflate with RightClicked.
 	return nil
 }
 
@@ -589,8 +610,8 @@ func (t *Tray) sniPropsLocked() map[string]dbus.Variant {
 		"AttentionIconPixmap": dbus.MakeVariant(emptyPix),
 		"AttentionMovieName":  dbus.MakeVariant(""),
 		"ToolTip":             dbus.MakeVariant(sniToolTip{IconPixmap: emptyPix, Title: tipTitle}),
-		"ItemIsMenu":          dbus.MakeVariant(!t.activatable),
-		"Menu":                dbus.MakeVariant(dbusMenuObjectPath),
+		"ItemIsMenu":          dbus.MakeVariant(!t.activatable && t.hasMenu),
+		"Menu":                dbus.MakeVariant(t.menuObjectPathLocked()),
 	}
 }
 
@@ -624,10 +645,19 @@ func (*Tray) propSetNoop(iface, prop string, val dbus.Variant) *dbus.Error {
 
 // --- com.canonical.dbusmenu implementation ---
 
+func (t *Tray) menuObjectPathLocked() dbus.ObjectPath {
+	if t.hasMenu {
+		return dbusMenuObjectPath
+	}
+	return dbus.ObjectPath("/NO_DBUSMENU")
+}
+
 func (t *Tray) rebuildMenuLocked(m *driver.Menu) {
+	prevByItem := t.menuItemToDBus
 	t.menuNodes = map[int32]*trayMenuNode{}
-	t.menuNext = 0
+	t.menuItemToDBus = map[int]int32{}
 	t.menuRTL = m != nil && m.RightToLeft
+	t.hasMenu = m != nil && len(m.Items) > 0
 
 	root := &trayMenuNode{
 		dbusID: 0,
@@ -639,17 +669,32 @@ func (t *Tray) rebuildMenuLocked(m *driver.Menu) {
 	if m == nil {
 		return
 	}
-	root.children = t.buildMenuChildrenLocked(m.Items)
+	used := map[int32]bool{}
+	root.children = t.buildMenuChildrenLocked(m.Items, prevByItem, used)
 }
 
-func (t *Tray) buildMenuChildrenLocked(items []*driver.MenuItem) []int32 {
+func (t *Tray) buildMenuChildrenLocked(items []*driver.MenuItem, prevByItem map[int]int32, used map[int32]bool) []int32 {
 	var ids []int32
 	for _, it := range items {
 		if it == nil {
 			continue
 		}
-		t.menuNext++
-		id := t.menuNext
+		var id int32
+		if it.ID != 0 && prevByItem != nil {
+			if prevID, ok := prevByItem[it.ID]; ok && prevID > 0 && !used[prevID] {
+				id = prevID
+			}
+		}
+		if id == 0 {
+			t.menuNext++
+			id = t.menuNext
+		}
+		used[id] = true
+		if it.ID != 0 {
+			if _, exists := t.menuItemToDBus[it.ID]; !exists {
+				t.menuItemToDBus[it.ID] = id
+			}
+		}
 		props := map[string]dbus.Variant{
 			"visible": dbus.MakeVariant(it.Visible),
 			"enabled": dbus.MakeVariant(it.Enabled),
@@ -685,7 +730,7 @@ func (t *Tray) buildMenuChildrenLocked(items []*driver.MenuItem) []int32 {
 		}
 		if it.Submenu != nil && len(it.Submenu.Items) > 0 {
 			props["children-display"] = dbus.MakeVariant("submenu")
-			node.children = t.buildMenuChildrenLocked(it.Submenu.Items)
+			node.children = t.buildMenuChildrenLocked(it.Submenu.Items, prevByItem, used)
 		}
 		t.menuNodes[id] = node
 		ids = append(ids, id)
@@ -973,6 +1018,10 @@ const dbusMenuIntrospectXML = `<node>
       <arg name="updatesNeeded" type="ai" direction="out"/>
       <arg name="idErrors" type="ai" direction="out"/>
     </method>
+    <signal name="ItemsPropertiesUpdated">
+      <arg name="updatedProps" type="a(ia{sv})"/>
+      <arg name="removedProps" type="a(ias)"/>
+    </signal>
     <signal name="LayoutUpdated">
       <arg name="revision" type="u"/>
       <arg name="parent" type="i"/>
