@@ -2587,3 +2587,104 @@ func TestScrubReplaysFrozenCaptureIDBlocksLiveScrollAndExitsOnEsc(t *testing.T) 
 	}
 	waitForPixel(t, h, 50, 50, [4]byte{40, 110, 230, 255})
 }
+
+func TestHostPointerScrollPreArmsNextFrame(t *testing.T) {
+	mockB := mock.New()
+	h, err := New(Config{
+		Backend: mockB,
+		Addr:    "127.0.0.1:0",
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+		AppName: "ScrollPreArmTest",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-done
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "ScrollPreArm", Width: 320, Height: 240}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+	})
+
+	cConn, sConn := net.Pipe()
+	t.Cleanup(func() { _ = cConn.Close() })
+	sess := &clientSession{
+		h:        h,
+		conn:     sConn,
+		writer:   proto.NewFrameWriter(sConn),
+		syncWait: make(map[uint64]chan proto.SyncReply),
+	}
+	h.sessMu.Lock()
+	h.nextSessID++
+	sess.id = h.nextSessID
+	h.activeSess = sess
+	h.sessMu.Unlock()
+	t.Cleanup(sess.close)
+
+	go func() {
+		fr := proto.NewFrameReader(cConn)
+		for {
+			if _, _, err := fr.ReadFrame(); err != nil {
+				return
+			}
+		}
+	}()
+
+	mw := mockB.Windows()[0]
+	ms, ok := mw.Surface().(*mock.Surface)
+	if !ok {
+		t.Fatalf("expected *mock.Surface, got %T", mw.Surface())
+	}
+
+	// Zero-delta MayBegin should NOT pre-arm a client frame.
+	h.clientRequestedFrame.Store(false)
+	h.onMainSync(func() {
+		mw.H.SurfaceEvent(driver.SurfaceEvent{
+			Kind:        driver.PointerScroll,
+			X:           120,
+			Y:           160,
+			Precise:     true,
+			ScrollPhase: driver.ScrollPhaseMayBegin,
+			Timestamp:   16 * time.Millisecond,
+		})
+	})
+	if h.clientRequestedFrame.Load() {
+		t.Fatal("expected zero-delta MayBegin not to pre-arm clientRequestedFrame")
+	}
+
+	// Non-zero PointerScroll immediately pre-arms next VSync with FramePaced.
+	beforeReqs := len(ms.UrgencyHistory())
+	var out driver.EventOutcome
+	h.onMainSync(func() {
+		out = mw.H.SurfaceEvent(driver.SurfaceEvent{
+			Kind:        driver.PointerScroll,
+			X:           120,
+			Y:           160,
+			DY:          24,
+			Precise:     true,
+			ScrollPhase: driver.ScrollPhaseChanged,
+			Timestamp:   32 * time.Millisecond,
+		})
+	})
+	if out != driver.OutcomeIgnored {
+		t.Fatalf("expected host SurfaceEvent to forward PointerScroll (OutcomeIgnored), got %v", out)
+	}
+	if !h.clientRequestedFrame.Load() {
+		t.Fatal("expected forwarding PointerScroll to pre-arm h.clientRequestedFrame for next VSync")
+	}
+	hist := ms.UrgencyHistory()
+	if len(hist) <= beforeReqs || hist[len(hist)-1] != driver.FramePaced {
+		t.Fatalf("expected surf.RequestFrame(FramePaced), history=%v (before=%d)", hist, beforeReqs)
+	}
+}

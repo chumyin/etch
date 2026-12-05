@@ -2150,6 +2150,13 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 				WinID: 1,
 				Event: ev,
 			})
+			// Pre-arm next VSync immediately on scroll events to avoid losing a 120Hz frame to IPC round-trip latency.
+			if ev.Kind == driver.PointerScroll && (ev.DX != 0 || ev.DY != 0 || ev.ScrollPhase == driver.ScrollPhaseEnded || ev.ScrollPhase == driver.ScrollPhaseCancelled) {
+				h.clientRequestedFrame.Store(true)
+				if h.surf != nil {
+					h.surf.RequestFrame(driver.FramePaced)
+				}
+			}
 		}
 		return driver.OutcomeIgnored
 	}

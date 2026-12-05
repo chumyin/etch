@@ -204,12 +204,13 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	if s.dev != nil && s.dev.isMotionPaused() {
 		motionActive = false
 	}
+	scrollGestureActive := s.motion != nil && s.motion.HasActiveScrollGesture()
 	overlayNow := wallNow
 	if ev.Timestamp > overlayNow {
 		overlayNow = ev.Timestamp
 	}
 	_, overlayFading := s.overlay.syncBeforeFrame(s, dirty, motionActive, overlayNow)
-	s.pacer.SetMotionActive(motionActive || overlayFading)
+	s.pacer.SetMotionActive(motionActive || overlayFading || scrollGestureActive)
 
 	if s.visible {
 		clearedLow := false
