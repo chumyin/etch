@@ -333,10 +333,8 @@ func makePresenceScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*Ctx) {
 // (with hit-testing and focus suppressed automatically) until spec finishes,
 // then deterministically unmounts and frees GPU/layer/anchor/binding resources.
 // Flipping shown back to true mid-exit reverses smoothly in place without flicker.
-// Presence mounts body while shown is true and keeps it mounted through exit
-// transitions until the transition settles. Parent rebuilds propagate into body
-// while shown is true (wrap heavy subtrees in Scope for explicit isolation),
-// while exiting subtrees remain frozen until exit settles.
+// Parent rebuilds propagate into body while shown is true (wrap heavy subtrees
+// in Scope for explicit isolation); exiting subtrees remain frozen until settled.
 func Presence(c *Ctx, shown bool, spec motion.TransitionSpec, body func(c *Ctx, st PresenceState)) {
 	if body == nil {
 		return
@@ -547,11 +545,8 @@ func makePresenceCustomScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*C
 //
 // When shown flips to false, the subtree stays mounted in PresenceExiting
 // (hit-testing and focus suppressed) until all tracks registered with WaitFor
-// during the exit build settle, or Done() is invoked.
-// PresenceCustom mounts body while shown is true and keeps it mounted through
-// custom exit animations until st.Done() or WaitFor tracks settle. Parent
-// rebuilds propagate into body while shown is true, while exiting subtrees
-// remain frozen until exit completes.
+// during the exit build settle, or Done() is invoked. Parent rebuilds propagate
+// into body while shown is true; exiting subtrees remain frozen until complete.
 func PresenceCustom(c *Ctx, shown bool, body func(c *Ctx, st PresenceState)) {
 	if body == nil {
 		return

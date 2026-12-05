@@ -629,12 +629,12 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		}
 		if hasDraw {
 			if needsLayer {
-				if v.syncNodeDrawBase(id, effLayer, 0, 0, n.rect[2], n.rect[3], drawZ, overZ) {
-					v.syncNodeDrawOver(id, 0, 0, n.rect[2], n.rect[3])
+				if drawIdx := v.syncNodeDrawBase(id, effLayer, 0, 0, n.rect[2], n.rect[3], drawZ, overZ); drawIdx != 0 {
+					v.syncNodeDrawOver(drawIdx, 0, 0, n.rect[2], n.rect[3])
 				}
 			} else {
-				if v.syncNodeDrawBase(id, effLayer, childOX, childOY, n.rect[2], n.rect[3], drawZ, overZ) {
-					v.syncNodeDrawOver(id, childOX, childOY, n.rect[2], n.rect[3])
+				if drawIdx := v.syncNodeDrawBase(id, effLayer, childOX, childOY, n.rect[2], n.rect[3], drawZ, overZ); drawIdx != 0 {
+					v.syncNodeDrawOver(drawIdx, childOX, childOY, n.rect[2], n.rect[3])
 				}
 			}
 		}
@@ -700,12 +700,12 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		v.surf.Scene().FreeChunk(n.chunk)
 		n.chunk = 0
 	}
-	drawOverPending := false
+	var drawOverIdx uint32
 	if hasDraw {
 		if needsLayer {
-			drawOverPending = v.syncNodeDrawBase(id, effLayer, 0, 0, n.rect[2], n.rect[3], drawZ, overZ)
+			drawOverIdx = v.syncNodeDrawBase(id, effLayer, 0, 0, n.rect[2], n.rect[3], drawZ, overZ)
 		} else {
-			drawOverPending = v.syncNodeDrawBase(id, effLayer, cx, cy, n.rect[2], n.rect[3], drawZ, overZ)
+			drawOverIdx = v.syncNodeDrawBase(id, effLayer, cx, cy, n.rect[2], n.rect[3], drawZ, overZ)
 		}
 	}
 
@@ -740,12 +740,12 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		}
 	}
 	v.commitChildList(id, effLayer, childOX, childOY, childSctx)
-	if drawOverPending {
+	if drawOverIdx != 0 {
 		rn := &v.nodes[id]
 		if needsLayer {
-			v.syncNodeDrawOver(id, 0, 0, rn.rect[2], rn.rect[3])
+			v.syncNodeDrawOver(drawOverIdx, 0, 0, rn.rect[2], rn.rect[3])
 		} else {
-			v.syncNodeDrawOver(id, cx, cy, rn.rect[2], rn.rect[3])
+			v.syncNodeDrawOver(drawOverIdx, cx, cy, rn.rect[2], rn.rect[3])
 		}
 	}
 	v.nodes[id].dirty = 0

@@ -382,34 +382,34 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					buf.scrollX = sx
 					buf.scrollY = sy
 				}
-				contentCaret := buf.CaretRect()
-				contentSel := buf.SelectionRects()
-				if o.Scroll != nil {
-					contentCaret.X += float64(sx)
-					contentCaret.Y += float64(sy)
-					for i := range contentSel {
-						contentSel[i].X += float64(sx)
-						contentSel[i].Y += float64(sy)
-					}
-				}
 
-				if o.Render != nil {
-					marked, hasMarked := buf.MarkedRange()
-					ox, oy := ctrl.rootBounds.X, ctrl.rootBounds.Y
-					ui.Box(c.KeyStr("_content")).Size(ui.Fill, ui.Hug).
-						OnLayout(func(bounds, _ geom.RectF) {
-							// nodeBoundsAndVisible subtracts TextArea's own scroll offset from
-							// child bounds; add it back so textBounds stays in the same
-							// unscrolled frame as rootBounds.
-							csx, csy := scrollOffset()
-							bounds.X += float64(csx)
-							bounds.Y += float64(csy)
-							ctrl.textBounds = bounds
-							ctrl.hasTextBounds = true
-							ctrl.updateOrigin()
-							updateWrapLayout()
-						}).
-						Body(func() {
+				ui.Box(c.KeyStr("_content")).Size(ui.Fill, ui.Hug).
+					OnLayout(func(bounds, _ geom.RectF) {
+						// nodeBoundsAndVisible subtracts TextArea's own scroll offset from
+						// child bounds; add it back so textBounds stays in the same
+						// unscrolled frame as rootBounds.
+						csx, csy := scrollOffset()
+						bounds.X += float64(csx)
+						bounds.Y += float64(csy)
+						ctrl.textBounds = bounds
+						ctrl.hasTextBounds = true
+						ctrl.updateOrigin()
+						updateWrapLayout()
+					}).
+					Body(func() {
+						if o.Render != nil {
+							contentCaret := buf.CaretRect()
+							contentSel := buf.SelectionRects()
+							if o.Scroll != nil {
+								contentCaret.X += float64(sx)
+								contentCaret.Y += float64(sy)
+								for i := range contentSel {
+									contentSel[i].X += float64(sx)
+									contentSel[i].Y += float64(sy)
+								}
+							}
+							marked, hasMarked := buf.MarkedRange()
+							ox, oy := ctrl.rootBounds.X, ctrl.rootBounds.Y
 							o.Render(c, TextAreaRenderState{
 								Handle:         h,
 								Text:           buf.Text(),
@@ -430,27 +430,20 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 								LineBoxes:      buf.LineBoxes(ox, oy),
 								Buffer:         buf,
 							})
-						})
-					return
-				}
+							return
+						}
 
-				showCaret := focused && !o.Disabled
-				ui.Box(c.KeyStr("_content")).Size(ui.Fill, ui.Hug).
-					OnLayout(func(bounds, _ geom.RectF) {
-						csx, csy := scrollOffset()
-						bounds.X += float64(csx)
-						bounds.Y += float64(csy)
-						ctrl.textBounds = bounds
-						ctrl.hasTextBounds = true
-						ctrl.updateOrigin()
-						updateWrapLayout()
-					}).
-					Body(func() {
-						if showCaret && len(contentSel) > 0 {
+						showCaret := focused && !o.Disabled
+						if showCaret && buf.HasSelection() {
 							selCol := resolveSelectionColor(o.SelectionColor)
-							for i, sr := range contentSel {
+							for i, sr := range buf.SelectionRects() {
+								rx, ry := float32(sr.X), float32(sr.Y)
+								if o.Scroll != nil {
+									rx += sx
+									ry += sy
+								}
 								ui.Box(c.KeyInt(i)).Float().
-									Pos(float32(sr.X), float32(sr.Y)).
+									Pos(rx, ry).
 									Size(ui.Px(float32(sr.W)), ui.Px(float32(sr.H))).
 									Bg(selCol).Radius(2)
 							}
@@ -462,11 +455,16 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 							th = th.Fg(*o.TextColor)
 						}
 						if showCaret {
-							cx, cy := float32(contentCaret.X), float32(contentCaret.Y)
+							cr := buf.CaretRect()
+							cx, cy := float32(cr.X), float32(cr.Y)
+							if o.Scroll != nil {
+								cx += sx
+								cy += sy
+							}
 							if empty {
 								cx, cy = 0, 0
 							}
-							ch := float32(contentCaret.H)
+							ch := float32(cr.H)
 							if ch < 12 {
 								ch = buf.effectiveLineHeight()
 							}

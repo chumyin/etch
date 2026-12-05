@@ -161,23 +161,24 @@ func (h Handle) DrawOver(fn func(p *paint.Painter, bounds geom.RectF)) Handle {
 	return h
 }
 
-func (v *View) syncNodeDrawBase(id NodeID, effLayer scene.LayerID, ox, oy, w, h float32, drawZ, overZ int32) bool {
+func (v *View) syncNodeDrawBase(id NodeID, effLayer scene.LayerID, ox, oy, w, h float32, drawZ, overZ int32) uint32 {
 	n := &v.nodes[id]
 	if v.liveDraws == 0 || n.coldLayout == 0 {
-		return false
+		return 0
 	}
 	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
 	if hkIdx == 0 {
-		return false
+		return 0
 	}
 	hk := &v.nodeHooks[hkIdx]
-	if hk.drawIdx == 0 {
-		return false
+	drawIdx := hk.drawIdx
+	if drawIdx == 0 {
+		return 0
 	}
-	nd := &v.drawNodes[hk.drawIdx]
+	nd := &v.drawNodes[drawIdx]
 	if nd.drawFn == nil && nd.overFn == nil {
 		v.freeNodeDraw(hk)
-		return false
+		return 0
 	}
 	curScale := v.commitScale()
 	repackEpoch := v.atlasRepackEpoch()
@@ -190,7 +191,7 @@ func (v *View) syncNodeDrawBase(id NodeID, effLayer scene.LayerID, ox, oy, w, h 
 		nd.lastLayer == effLayer && nd.lastDrawZ == drawZ && nd.lastOverZ == overZ &&
 		nd.lastOX == ox && nd.lastOY == oy && nd.lastW == w && nd.lastH == h &&
 		nd.lastScale == curScale && nd.lastRepackEpoch == repackEpoch {
-		return false
+		return 0
 	}
 
 	nd.canvas.SetLayer(effLayer, drawZ, overZ)
@@ -225,35 +226,15 @@ func (v *View) syncNodeDrawBase(id NodeID, effLayer scene.LayerID, ox, oy, w, h 
 		nd.canvas.ResetPrimitives()
 		nd.canvas.CommitBase()
 	}
-	return true
+	return drawIdx
 }
 
-func (v *View) syncNodeDrawOver(id NodeID, ox, oy, w, h float32) {
-	n := &v.nodes[id]
-	if v.liveDraws == 0 || n.coldLayout == 0 {
-		return
-	}
-	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
-	if hkIdx == 0 {
-		return
-	}
-	hk := &v.nodeHooks[hkIdx]
-	if hk.drawIdx == 0 {
-		return
-	}
-	nd := &v.drawNodes[hk.drawIdx]
-	if nd.canvas == nil {
-		return
-	}
+func (v *View) syncNodeDrawOver(drawIdx uint32, ox, oy, w, h float32) {
+	nd := &v.drawNodes[drawIdx]
 	ds := v.drawScratch
-	if ds == nil {
-		ds = &viewDrawScratch{}
-		v.drawScratch = ds
-	}
 	bounds := geom.RectF{X: 0, Y: 0, W: float64(w), H: float64(h)}
-	hasSize := w > 0 && h > 0
 
-	if nd.overFn != nil && hasSize {
+	if nd.overFn != nil && w > 0 && h > 0 {
 		ds.sink.Reset(nd.canvas, true)
 		ds.painter.Reset(&ds.sink)
 		if ox != 0 || oy != 0 {
