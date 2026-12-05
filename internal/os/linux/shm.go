@@ -46,10 +46,11 @@ func (s *shmSlot) destroy(wl *wlLib) {
 	s.width, s.height, s.stride, s.busy = 0, 0, 0, false
 }
 
-// shmSwapchain manages triple-buffered wl_shm buffers for software rendering
-// (PresentPixels / PresentDamage).
+// shmSwapchain manages up to 4 lazily allocated wl_shm buffers for software
+// rendering (PresentPixels / PresentDamage) so bursts of immediate frames do
+// not overwrite an in-flight compositor buffer.
 type shmSwapchain struct {
-	slots [3]shmSlot
+	slots [4]shmSlot
 }
 
 func newShmSwapchain() *shmSwapchain {
@@ -81,7 +82,7 @@ func (sc *shmSwapchain) acquire(wl *wlLib, shm uintptr, width, height int, opaqu
 		}
 	}
 	if slot == nil {
-		// Both busy; reuse slot 0 rather than dropping the frame.
+		// All slots busy; reuse slot 0 rather than dropping the frame.
 		slot = &sc.slots[0]
 	}
 

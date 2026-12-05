@@ -210,6 +210,10 @@ type wlLib struct {
 	ifaceDataControlDevice     uintptr
 	ifaceDataControlSource     uintptr
 	ifaceDataControlOffer      uintptr
+	ifaceExtDataControlManager uintptr
+	ifaceExtDataControlDevice  uintptr
+	ifaceExtDataControlSource  uintptr
+	ifaceExtDataControlOffer   uintptr
 }
 
 var (
@@ -331,6 +335,10 @@ func (w *wlLib) buildExtensionInterfaces() {
 	w.ifaceDataControlDevice = a.reserveInterface()
 	w.ifaceDataControlSource = a.reserveInterface()
 	w.ifaceDataControlOffer = a.reserveInterface()
+	w.ifaceExtDataControlManager = a.reserveInterface()
+	w.ifaceExtDataControlDevice = a.reserveInterface()
+	w.ifaceExtDataControlSource = a.reserveInterface()
+	w.ifaceExtDataControlOffer = a.reserveInterface()
 
 	// xdg_wm_base v6
 	a.fillInterface(w.ifaceXdgWmBase, "xdg_wm_base", 6,
@@ -656,6 +664,54 @@ func (w *wlLib) buildExtensionInterfaces() {
 			{"offer", "s", []*uintptr{nil}},
 		},
 	)
+
+	// ext_data_control_manager_v1 v1 (standardized successor to zwlr_data_control_manager_v1)
+	a.fillInterface(w.ifaceExtDataControlManager, "ext_data_control_manager_v1", 1,
+		[]msgSpec{
+			{"create_data_source", "n", []*uintptr{&w.ifaceExtDataControlSource}},
+			{"get_data_device", "no", []*uintptr{&w.ifaceExtDataControlDevice, &w.ifaceSeat}},
+			{"destroy", "", nil},
+		},
+		nil,
+	)
+
+	// ext_data_control_device_v1 v1
+	a.fillInterface(w.ifaceExtDataControlDevice, "ext_data_control_device_v1", 1,
+		[]msgSpec{
+			{"set_selection", "?o", []*uintptr{&w.ifaceExtDataControlSource}},
+			{"destroy", "", nil},
+			{"set_primary_selection", "?o", []*uintptr{&w.ifaceExtDataControlSource}},
+		},
+		[]msgSpec{
+			{"data_offer", "n", []*uintptr{&w.ifaceExtDataControlOffer}},
+			{"selection", "?o", []*uintptr{&w.ifaceExtDataControlOffer}},
+			{"finished", "", nil},
+			{"primary_selection", "?o", []*uintptr{&w.ifaceExtDataControlOffer}},
+		},
+	)
+
+	// ext_data_control_source_v1 v1
+	a.fillInterface(w.ifaceExtDataControlSource, "ext_data_control_source_v1", 1,
+		[]msgSpec{
+			{"offer", "s", []*uintptr{nil}},
+			{"destroy", "", nil},
+		},
+		[]msgSpec{
+			{"send", "sh", []*uintptr{nil, nil}},
+			{"cancelled", "", nil},
+		},
+	)
+
+	// ext_data_control_offer_v1 v1
+	a.fillInterface(w.ifaceExtDataControlOffer, "ext_data_control_offer_v1", 1,
+		[]msgSpec{
+			{"receive", "sh", []*uintptr{nil, nil}},
+			{"destroy", "", nil},
+		},
+		[]msgSpec{
+			{"offer", "s", []*uintptr{nil}},
+		},
+	)
 }
 
 func wlDispatcherTrampoline(impl, target uintptr, opcode uint32, message, argsPtr uintptr) int32 {
@@ -724,6 +780,10 @@ func (w *wlLib) create(proxy uintptr, opcode uint32, iface uintptr, args ...uint
 	return w.proxyMarshalArrayFlags(proxy, opcode, iface, w.proxyGetVersion(proxy), 0, unsafe.Pointer(&buf[0]))
 }
 
+func (w *wlLib) sync(display uintptr) uintptr {
+	return w.create(display, wlDisplaySync, w.ifaceCallback)
+}
+
 func (w *wlLib) commit(surface uintptr) {
 	w.call(surface, 6 /* WL_SURFACE_COMMIT */)
 }
@@ -757,23 +817,31 @@ func (w *wlLib) marshalDestroy(proxy uintptr, opcode uint32) {
 
 func (w *wlLib) marshalStr(proxy uintptr, opcode uint32, s string, extra ...uint64) {
 	cs := cstring(s)
+	var pin runtime.Pinner
+	pin.Pin(&cs[0])
+	defer pin.Unpin()
 	var buf [12]uint64
 	buf[0] = uint64(uintptr(unsafe.Pointer(&cs[0])))
 	copy(buf[1:], extra)
 	w.proxyMarshalArrayFlags(proxy, opcode, 0, w.proxyGetVersion(proxy), 0, unsafe.Pointer(&buf[0]))
-	runtime.KeepAlive(cs)
 }
 
 func (w *wlLib) bindGlobal(registry uintptr, name uint32, ifaceName string, iface uintptr, version uint32) uintptr {
+	if iface != 0 {
+		if maxVer := uint32((*wlInterface)(cptr(iface)).version); maxVer > 0 && version > maxVer {
+			version = maxVer
+		}
+	}
 	cs := cstring(ifaceName)
-	p := w.marshal(registry, 0 /* WL_REGISTRY_BIND */, iface, version, 0,
+	var pin runtime.Pinner
+	pin.Pin(&cs[0])
+	defer pin.Unpin()
+	return w.marshal(registry, 0 /* WL_REGISTRY_BIND */, iface, version, 0,
 		uint64(name),
 		uint64(uintptr(unsafe.Pointer(&cs[0]))),
 		uint64(version),
 		0, // new_id slot filled by libwayland-client
 	)
-	runtime.KeepAlive(cs)
-	return p
 }
 
 // Helper conversions for wl_argument entries.

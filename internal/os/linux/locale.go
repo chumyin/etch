@@ -33,19 +33,25 @@ func (a appController) PreferredLanguages() []string {
 	return out
 }
 
-// envLocale returns the locale of a category as glibc reads the
-// environment, LC_ALL, then the category's, then LANG, or "" for the C
-// locale.
-func envLocale(category string) string {
+// rawEnvLocale returns the locale of a category as glibc reads the
+// environment: LC_ALL, then the category's variable, then LANG.
+func rawEnvLocale(category string) string {
 	for _, env := range []string{"LC_ALL", category, "LANG"} {
 		if v := os.Getenv(env); v != "" {
-			if v == "C" || v == "POSIX" || strings.HasPrefix(v, "C.") {
-				return ""
-			}
 			return v
 		}
 	}
 	return ""
+}
+
+// envLocale returns the locale of a category as gettext reads it, returning ""
+// for the C / POSIX locale (where LANGUAGE is ignored).
+func envLocale(category string) string {
+	v := rawEnvLocale(category)
+	if v == "C" || v == "POSIX" || strings.HasPrefix(v, "C.") {
+		return ""
+	}
+	return v
 }
 
 // SavedLocale and SaveLocale leave the app's language to the core's file.
@@ -60,7 +66,7 @@ func (a appController) SetLanguages(tags []string, rtl bool) {}
 // its time format. A libc without them, as musl, or a locale the system
 // has not generated, leaves them to the core.
 func (a appController) Region() driver.Region {
-	r := driver.Region{Locale: envLocale("LC_TIME"), FirstWeekday: -1}
+	r := driver.Region{Locale: rawEnvLocale("LC_TIME"), FirstWeekday: -1}
 	if r.Locale == "" {
 		return r
 	}

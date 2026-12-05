@@ -57,6 +57,12 @@ func TestRegion(t *testing.T) {
 			t.Errorf("%s: Region() = %+v, want first weekday %d, hours %d", c.locale, r, c.first, c.cycle)
 		}
 	}
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LANG", "C.UTF-8")
+	t.Setenv("LC_TIME", "C.UTF-8")
+	if r := (appController{}).Region(); r.Locale != "C.UTF-8" || r.HourCycle != 24 {
+		t.Errorf("C.UTF-8 Region() = %+v, want Locale=C.UTF-8 HourCycle=24", r)
+	}
 	t.Setenv("LC_TIME", "xx_YY.UTF-8") // not generated
 	if r := (appController{}).Region(); r.FirstWeekday != -1 || r.HourCycle != 0 {
 		t.Errorf("a locale that is not there: %+v", r)

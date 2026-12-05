@@ -8,6 +8,9 @@ const (
 	// Common destroy request opcode on standard Wayland/XDG objects.
 	wlOpDestroy = 0
 
+	// wl_display requests.
+	wlDisplaySync = 0
+
 	// wl_compositor requests.
 	wlCompositorCreateSurface = 0
 	wlCompositorCreateRegion  = 1
@@ -54,7 +57,7 @@ const (
 	xdgConstraintAll     = xdgConstraintSlideX | xdgConstraintSlideY |
 		xdgConstraintFlipX | xdgConstraintFlipY |
 		xdgConstraintResizeX | xdgConstraintResizeY
-	xdgConstraintSubmenu = xdgConstraintSlideY | xdgConstraintFlipX | xdgConstraintFlipY
+	xdgConstraintSubmenu = xdgConstraintSlideY | xdgConstraintFlipX | xdgConstraintFlipY | xdgConstraintResizeY
 
 	// xdg_surface requests & events.
 	xdgSurfaceGetToplevel       = 1

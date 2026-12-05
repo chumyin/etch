@@ -152,29 +152,35 @@ func (l *eventLoop) signal() {
 	l.wake()
 }
 
+func (l *eventLoop) hasPendingTasks() bool {
+	if l.signaled.Load() {
+		return true
+	}
+	l.mu.Lock()
+	n := len(l.tasks)
+	l.mu.Unlock()
+	return n > 0
+}
+
 func (l *eventLoop) drainTasks() bool {
 	didWork := false
 	if l.signaled.Swap(false) && l.onSignal != nil {
 		l.onSignal()
 		didWork = true
 	}
-	for {
-		l.mu.Lock()
-		if len(l.tasks) == 0 {
-			l.mu.Unlock()
-			return didWork
-		}
-		batch := l.tasks
-		l.tasks = nil
-		l.mu.Unlock()
-		for _, fn := range batch {
-			fn()
-			didWork = true
-		}
-		if l.signaled.Swap(false) && l.onSignal != nil {
-			l.onSignal()
-		}
+	l.mu.Lock()
+	batch := l.tasks
+	l.tasks = nil
+	l.mu.Unlock()
+	for _, fn := range batch {
+		fn()
+		didWork = true
 	}
+	if l.signaled.Swap(false) && l.onSignal != nil {
+		l.onSignal()
+		didWork = true
+	}
+	return didWork
 }
 
 func (l *eventLoop) armRepeat(delay, interval time.Duration) {
@@ -218,11 +224,9 @@ func (l *eventLoop) armFrameTimer(d time.Duration) {
 }
 
 func (l *eventLoop) step(wl *wlLib, display uintptr) error {
-	// Dispatch any already-queued Go tasks or pending Wayland events first.
-	if l.drainTasks() {
-		wl.displayFlush(display)
-		return nil
-	}
+	// Dispatch one snapshot of queued Go tasks first, then still poll Wayland
+	// non-blockingly so sustained Go work cannot starve compositor events.
+	didTasks := l.drainTasks()
 	if wl.displayPrepareRead(display) != 0 {
 		if wl.displayDispatchPending(display) < 0 {
 			return fmt.Errorf("wayland: display error %d", wl.displayGetError(display))
@@ -246,8 +250,12 @@ func (l *eventLoop) step(wl *wlLib, display uintptr) error {
 		})
 	}
 
+	timeout := -1
+	if didTasks || l.hasPendingTasks() {
+		timeout = 0
+	}
 	var events [16]unix.EpollEvent
-	n, err := unix.EpollWait(l.epfd, events[:], -1)
+	n, err := unix.EpollWait(l.epfd, events[:], timeout)
 	if wantWrite {
 		_ = unix.EpollCtl(l.epfd, unix.EPOLL_CTL_MOD, l.wlfd, &unix.EpollEvent{
 			Events: unix.EPOLLIN,
