@@ -689,3 +689,57 @@ func TestCoreTextCloseReleasesContexts(t *testing.T) {
 		t.Fatalf("close left scratch contexts/buffers alive: maskCtx=%#x colorCtx=%#x", e.maskCtx, e.colorCtx)
 	}
 }
+
+func TestCoreTextUnwrappedCTLineParity(t *testing.T) {
+	t.Parallel()
+	s := newSystem()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.engine().(*coreText)
+
+	cases := []struct {
+		name  string
+		text  string
+		style Style
+		spans []Span
+		rtl   bool
+	}{
+		{name: "latin", text: "Revenue $12,480 · +14.2%", style: Style{Size: 14}},
+		{name: "cjk", text: "订单管理 · 实时数据看板", style: Style{Size: 14}},
+		{name: "arabic_rtl", text: "مرحبا بالعالم ١٢٣", style: Style{Size: 14}, rtl: true},
+		{name: "emoji", text: "🚀 Launch 📊 Metrics", style: Style{Size: 16}},
+		{name: "spanned", text: "Hello Bold World", style: Style{Size: 14}, spans: []Span{{End: 6}, {End: 10, Weight: 700}, {End: 16}}},
+	}
+
+	for _, tc := range cases {
+		runes := []rune(tc.text)
+		gotRaw := e.shapeText(runes, tc.style, tc.spans, 0, tc.rtl, false)
+		got := make([]shapedLine, len(gotRaw))
+		for i, l := range gotRaw {
+			got[i] = cloneLine(l)
+		}
+
+		// Compare directly against CTTypesetter + CTTypesetterCreateLine reference path.
+		font := e.ctFont(tc.style)
+		lang := tc.style.Lang
+		if ct.languageName == 0 || !languageShapes(runes, lang) {
+			lang = ""
+		}
+		e.u16, e.index = appendUTF16(e.u16[:0], e.index[:0], runes)
+		ts := e.newTypesetter(font, e.u16, runes, tc.style, tc.spans, tc.rtl, lang)
+		if ts == 0 {
+			t.Fatalf("%s: nil typesetter", tc.name)
+		}
+		if len(tc.spans) > 0 {
+			e.delegates.done()
+		}
+		line := ctTypesetterCreateLine(ts, cfRange{0, len(e.u16)})
+		want := []shapedLine{cloneLine(e.line(line, e.index, len(e.u16), tc.style.Italic))}
+		cfRelease(line)
+		cfRelease(ts)
+
+		if !sameShape(got, want) {
+			t.Fatalf("%s: CTLineCreateWithAttributedString mismatch vs CTTypesetter:\n  got=%+v\n  want=%+v", tc.name, got, want)
+		}
+	}
+}

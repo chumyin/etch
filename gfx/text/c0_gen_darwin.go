@@ -203,6 +203,7 @@ func init() {
 		f.Exec()
 		return f.GR[0]
 	}
+	ctLineCreate = func(str uintptr) uintptr { return c0rt.GP1(uintptr(ctSym.lineCreate), str) }
 	ctLineGetGlyphRuns = func(line uintptr) uintptr { return c0rt.GP1(uintptr(ctSym.lineGetGlyphRuns), line) }
 	ctLineGetStringRange = func(line uintptr) cfRange {
 		f := c0rt.Frame{Fn: uintptr(ctSym.lineGetStringRange), GP: [8]uintptr{line}}

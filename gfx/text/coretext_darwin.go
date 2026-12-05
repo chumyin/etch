@@ -111,7 +111,7 @@ var ctSym struct {
 	fontGetXHeight, fontGetCapHeight, fontGetUnitsPerEm                                     uintptr
 	fontCopyPostScript, fontCopyTable, fontCreatePath, fontGetBoundingRects, fontDrawGlyphs uintptr
 	paragraphStyleCreate, typesetterCreate, suggestLineBreak, typesetterCreateLine          uintptr
-	lineGetGlyphRuns, lineGetStringRange                                                    uintptr
+	lineCreate, lineGetGlyphRuns, lineGetStringRange                                        uintptr
 	runGetGlyphCount, runGetStringRange, runGetStatus, runGetAttributes                     uintptr
 	runGetGlyphs, runGetPositions, runGetAdvances, runGetStringIndices                      uintptr
 	colorSpaceWithName, colorSpaceDeviceRGB, bitmapContextCreate                            uintptr
@@ -227,6 +227,8 @@ var (
 	ctSuggestLineBreak func(typesetter uintptr, start int, width float64) int
 	//c0:fn ctSym.typesetterCreateLine
 	ctTypesetterCreateLine func(typesetter uintptr, r cfRange) uintptr
+	//c0:fn ctSym.lineCreate
+	ctLineCreate func(str uintptr) uintptr
 	//c0:fn ctSym.lineGetGlyphRuns
 	ctLineGetGlyphRuns func(line uintptr) uintptr
 	//c0:fn ctSym.lineGetStringRange
@@ -370,6 +372,7 @@ func loadCoreText() error {
 	ctSym.typesetterCreate = addr(text, "CTTypesetterCreateWithAttributedString")
 	ctSym.suggestLineBreak = addr(text, "CTTypesetterSuggestLineBreak")
 	ctSym.typesetterCreateLine = addr(text, "CTTypesetterCreateLine")
+	ctSym.lineCreate = addr(text, "CTLineCreateWithAttributedString")
 	ctSym.lineGetGlyphRuns = addr(text, "CTLineGetGlyphRuns")
 	ctSym.lineGetStringRange = addr(text, "CTLineGetStringRange")
 	ctSym.runGetGlyphCount = addr(text, "CTRunGetGlyphCount")

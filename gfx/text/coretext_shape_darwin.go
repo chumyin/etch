@@ -102,6 +102,22 @@ func (e *coreText) shapeText(text []rune, style Style, spans []Span, width float
 	if ct.languageName == 0 || !languageShapes(text, lang) {
 		lang = ""
 	}
+	if width <= 0 {
+		e.u16, e.index = appendUTF16(e.u16[:0], e.index[:0], text)
+		attributed := e.newAttributed(font, e.u16, text, style, spans, rtl, lang)
+		if attributed == 0 {
+			return nil
+		}
+		line := ctLineCreate(attributed)
+		cfRelease(attributed)
+		if line == 0 {
+			return nil
+		}
+		mark := len(e.lines)
+		lines := e.addLine(mark, e.line(line, e.index, len(e.u16), style.Italic))
+		cfRelease(line)
+		return lines
+	}
 	// A typesetter holds the shaping of its text, whatever the width, so a
 	// text wrapped again at another width needs only new line breaks.
 	// Keeping it is for text wrapping: a line that does not wrap has one
