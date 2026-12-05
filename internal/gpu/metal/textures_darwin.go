@@ -141,6 +141,37 @@ func (s *stagedUploadStore) destroy() {
 	s.whiteTex = 0
 }
 
+// resetSession drops session-scoped atlas pages and cached image textures after
+// GPU idle while preserving whiteTex and warm staging buffers.
+func (s *stagedUploadStore) resetSession() {
+	s.endBlitIfOpen()
+	s.activeCmd = 0
+	s.drainAllRetired()
+
+	runtime.LockOSThread()
+	pool := poolPush()
+	defer runtime.UnlockOSThread()
+	defer poolPop(pool)
+
+	for k := range s.atlasPages {
+		for p := range s.atlasPages[k] {
+			if s.atlasPages[k][p].tex != 0 {
+				releaseObj(s.atlasPages[k][p].tex)
+			}
+			s.atlasPages[k][p] = gpuAtlasPage{}
+		}
+	}
+	for idKey, img := range s.images {
+		if img.tex != 0 {
+			releaseObj(img.tex)
+		}
+		delete(s.images, idKey)
+	}
+	s.lastEvictEpoch = 0
+	s.needResync = false
+	s.hasVolatileAtlas = false
+}
+
 func (s *stagedUploadStore) beginFrame(cmd id, slotIdx int) {
 	if len(s.retiredObjs[slotIdx]) > 0 {
 		runtime.LockOSThread()

@@ -187,6 +187,10 @@ func (r *umaSlabRing) invalidateSlot(slot int) {
 	r.slotXforms3DDirty[slot] = true
 	r.slotCurvesDirty[slot] = true
 	r.slotLayerCount[slot] = 0
+	r.primDirty[slot] = r.primDirty[slot][:0]
+	r.layerDirty[slot] = r.layerDirty[slot][:0]
+	r.paramDirty[slot] = r.paramDirty[slot][:0]
+	r.brushDirty[slot] = r.brushDirty[slot][:0]
 }
 
 func (r *umaSlabRing) invalidateAll() {

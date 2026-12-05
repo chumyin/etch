@@ -405,3 +405,58 @@ func BenchmarkMetalBlendModesZeroCopy(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkMetalRenderOverlaySteady(b *testing.B) {
+	dev, err := NewDevice()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer dev.Close()
+
+	r, err := NewOffscreenRenderer(dev, 1280, 720, 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Destroy()
+
+	scApp, appRes := buildMetalBenchScene1000()
+	appPlan := scApp.Compile(image.Rect(0, 0, 1280, 720), 1, 0)
+
+	ovAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
+	ovSlot, _ := ovAtlas.Alloc(8, 8, 1)
+	ovMask := make([]byte, 64)
+	for i := range ovMask {
+		ovMask[i] = 240
+	}
+	ovAtlas.Put(ovSlot, ovMask, 8)
+	scOv := scene.NewScene(nil)
+	scOv.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	ovGlyph := scene.GlyphPrimitive(0, scene.AtlasMask, uint16(ovSlot.Page), 560, 668, 80, 16, float32(ovSlot.X), float32(ovSlot.Y), float32(ovSlot.W), float32(ovSlot.H), scene.PrimFlagInlineColor, 0)
+	ovGlyph.InlineColor = scene.PackRGBA8(244, 244, 245, 255)
+	scOv.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 540, 658, 200, 34, [4]float32{17, 17, 17, 17}, 0, scene.PackRGBA8(24, 24, 27, 244)),
+		ovGlyph,
+	})
+	ovPlan := scOv.Compile(image.Rect(0, 0, 1280, 720), 1, 0)
+	ovRes := gpu.Resources{MaskAtlas: ovAtlas}
+
+	for range maxInFlight {
+		_, _ = r.Render(appPlan, appRes)
+		_, _ = r.RenderOverlay(ovPlan, ovRes)
+		_ = r.Present()
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := r.Render(appPlan, appRes); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := r.RenderOverlay(ovPlan, ovRes); err != nil {
+			b.Fatal(err)
+		}
+		if err := r.Present(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

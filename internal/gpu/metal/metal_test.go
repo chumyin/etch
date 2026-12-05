@@ -2137,3 +2137,183 @@ func TestMetalSmallPartialDamageSkipsIndirectAndEarlyZParity(t *testing.T) {
 		t.Fatalf("expected tiny partial damage on large scene to skip extra indirect compute epoch, got %d", rLarge.indirect.epoch)
 	}
 }
+
+func TestMetalResetSessionReuploadsCollidingAtlasGen(t *testing.T) {
+	const w, h = 64, 64
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+
+	buildGlyphScene := func(puts int, leftFill, rightFill byte) (*scene.FramePlan, gpu.Resources) {
+		pa := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: 4})
+		var target atlas.Slot
+		for i := range puts {
+			s, ok := pa.Alloc(16, 16, 1)
+			if !ok {
+				t.Fatalf("Alloc %d failed", i)
+			}
+			pix := make([]byte, 16*16)
+			for y := range 16 {
+				for x := range 16 {
+					if x < 8 {
+						pix[y*16+x] = leftFill
+					} else {
+						pix[y*16+x] = rightFill
+					}
+				}
+			}
+			pa.Put(s, pix, 16)
+			if i == 0 {
+				target = s
+			}
+		}
+		sc := scene.NewScene(nil)
+		sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+		g := scene.GlyphPrimitive(0, scene.AtlasMask, uint16(target.Page), 0, 0, w, h, float32(target.X), float32(target.Y), float32(target.W), float32(target.H), scene.PrimFlagInlineColor, 0)
+		g.InlineColor = scene.PackRGBA8(255, 255, 255, 255)
+		sc.AllocChunk(0, 0, []scene.Primitive{
+			scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(0, 0, 0, 255)),
+			g,
+		})
+		return sc.Compile(image.Rect(0, 0, w, h), 1, 0), gpu.Resources{MaskAtlas: pa}
+	}
+
+	readAt := func(x, y int) [4]byte {
+		buf := make([]byte, w*h*4)
+		stride, _, _, ok := mtl.Readback(buf)
+		if !ok {
+			t.Fatal("Readback failed")
+		}
+		off := y*stride + x*4
+		return [4]byte{buf[off], buf[off+1], buf[off+2], buf[off+3]}
+	}
+
+	// Session 1: gen=1, version=3 (left half white, right half black).
+	p1, res1 := buildGlyphScene(3, 0xFF, 0x00)
+	if _, err := mtl.Render(p1, res1); err != nil {
+		t.Fatal(err)
+	}
+	if l1, r1 := readAt(16, 32), readAt(48, 32); l1[0] < 240 || r1[0] > 15 {
+		t.Fatalf("session 1 pixels unexpected: left=%v right=%v", l1, r1)
+	}
+
+	// ResetSession clears GPU caches without tearing down device/PSOs; Session 2 starts fresh at gen=1, version=1.
+	mtl.ResetSession()
+	if mtl.BufferAge() != 0 {
+		t.Fatalf("BufferAge after ResetSession = %d, want 0", mtl.BufferAge())
+	}
+	p2, res2 := buildGlyphScene(1, 0x00, 0xFF)
+	if _, err := mtl.Render(p2, res2); err != nil {
+		t.Fatal(err)
+	}
+	if l2, r2 := readAt(16, 32), readAt(48, 32); l2[0] > 15 || r2[0] < 240 {
+		t.Fatalf("session 2 rendered stale atlas after ResetSession: left=%v right=%v", l2, r2)
+	}
+}
+
+func TestMetalRenderOverlayOverEarlyZParity(t *testing.T) {
+	const w, h = 128, 128
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	mtl, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mtl.Destroy()
+	sw := software.NewRenderer(w, h, 1)
+	defer sw.Destroy()
+
+	// App scene triggers PlanHasOpaqueEarlyZ and uses appAtlas page 0.
+	appAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: 4})
+	appSlot, _ := appAtlas.Alloc(8, 8, 1)
+	appMask := make([]byte, 64)
+	for i := range appMask {
+		appMask[i] = 255
+	}
+	appAtlas.Put(appSlot, appMask, 8)
+
+	scApp := scene.NewScene(nil)
+	scApp.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pOpaque, _ := scApp.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.96, 0.97, 0.98, 1}})
+	pAlpha, _ := scApp.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.96, 0.97, 0.98, 0.1}})
+	appGlyph := scene.GlyphPrimitive(0, scene.AtlasMask, uint16(appSlot.Page), 10, 10, 16, 16, float32(appSlot.X), float32(appSlot.Y), float32(appSlot.W), float32(appSlot.H), scene.PrimFlagInlineColor, 0)
+	appGlyph.InlineColor = scene.PackRGBA8(30, 80, 200, 255)
+	scApp.AllocChunk(0, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, scene.PackRGBA8(245, 247, 250, 255)),
+		scene.RectPrimitive(0, 32, 32, 80, 80, [4]float32{}, 0, pOpaque, 0),
+		scene.RectPrimitive(0, 12, 12, 16, 16, [4]float32{}, 0, pAlpha, 0),
+		appGlyph,
+	})
+	appPlan := scApp.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if appPlan.Flags&scene.PlanHasOpaqueEarlyZ == 0 || len(appPlan.EarlyZBatches) == 0 {
+		t.Fatalf("expected PlanHasOpaqueEarlyZ set on app scene, flags=%v", appPlan.Flags)
+	}
+
+	// Overlay scene uses a completely separate MaskAtlas page 0 (diagonal half mask) rendered AFTER EarlyZ.
+	ovAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: 4})
+	ovSlot, _ := ovAtlas.Alloc(8, 8, 1)
+	ovMask := make([]byte, 64)
+	for y := range 8 {
+		for x := range 8 {
+			if x >= 4 {
+				ovMask[y*8+x] = 255
+			}
+		}
+	}
+	ovAtlas.Put(ovSlot, ovMask, 8)
+
+	scOv := scene.NewScene(nil)
+	scOv.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	ovGlyph := scene.GlyphPrimitive(0, scene.AtlasMask, uint16(ovSlot.Page), 56, 56, 32, 32, float32(ovSlot.X), float32(ovSlot.Y), float32(ovSlot.W), float32(ovSlot.H), scene.PrimFlagInlineColor, 0)
+	ovGlyph.InlineColor = scene.PackRGBA8(244, 244, 245, 255)
+	scOv.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 48, 48, 48, 48, [4]float32{}, 0, scene.PackRGBA8(24, 24, 27, 255)),
+		ovGlyph,
+	})
+	ovPlan := scOv.Compile(image.Rect(0, 0, w, h), 1, 1)
+
+	appRes := gpu.Resources{MaskAtlas: appAtlas}
+	ovRes := gpu.Resources{MaskAtlas: ovAtlas}
+
+	if _, err := sw.Render(appPlan, appRes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sw.RenderOverlay(ovPlan, ovRes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mtl.Render(appPlan, appRes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mtl.RenderOverlay(ovPlan, ovRes); err != nil {
+		t.Fatal(err)
+	}
+
+	swPix := make([]byte, w*h*4)
+	mtlPix := make([]byte, w*h*4)
+	if _, _, _, ok := sw.Readback(swPix); !ok {
+		t.Fatal("sw Readback failed")
+	}
+	if _, _, _, ok := mtl.Readback(mtlPix); !ok {
+		t.Fatal("mtl Readback failed")
+	}
+	for i := range swPix {
+		d := int(swPix[i]) - int(mtlPix[i])
+		if d < -2 || d > 2 {
+			px := (i / 4) % w
+			py := (i / 4) / w
+			t.Fatalf("Metal vs Software RenderOverlay mismatch at (%d,%d) chan=%d: mtl=%d sw=%d", px, py, i%4, mtlPix[i], swPix[i])
+		}
+	}
+}

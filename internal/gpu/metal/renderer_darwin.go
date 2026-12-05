@@ -42,11 +42,14 @@ type Renderer struct {
 	height int
 	scale  float32
 
-	slabs     umaSlabRing
-	indirect  metalIndirectState
-	tileCache metalTileCache
-	store     *stagedUploadStore
-	atlasSync gpu.AtlasSync
+	mainSlabs           umaSlabRing
+	slabs               *umaSlabRing
+	indirect            metalIndirectState
+	tileCache           metalTileCache
+	store               *stagedUploadStore
+	atlasSync           gpu.AtlasSync
+	overlay             *metalOverlayState
+	overlayDirtyScratch [32]image.Rectangle
 
 	// Non-atomic per-Renderer PSO cache for r.pixelFmt indexed by [dsIdx][hasClip][psoKind].
 	localPSOs [4][2][psoKindCount]id
@@ -167,11 +170,12 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 		width:             physW,
 		height:            physH,
 		scale:             float32(scale),
-		slabs:             newUMASlabRing(dev.mtlDev),
+		mainSlabs:         newUMASlabRing(dev.mtlDev),
 		store:             newRendererUploadStore(dev),
 		mainColorLoad:     ^uint64(0),
 		transientSharpIdx: -1,
 	}
+	r.slabs = &r.mainSlabs
 	r.store.queue = dev.queue
 	r.store.beforeSharedOverwrite = r.waitAllInFlight
 	r.dirtyRects = r.dirtyScratch[:0]
@@ -205,11 +209,12 @@ func NewOffscreenRenderer(dev *Device, width, height int, scale float32) (*Rende
 		width:             width,
 		height:            height,
 		scale:             scale,
-		slabs:             newUMASlabRing(dev.mtlDev),
+		mainSlabs:         newUMASlabRing(dev.mtlDev),
 		store:             newRendererUploadStore(dev),
 		mainColorLoad:     ^uint64(0),
 		transientSharpIdx: -1,
 	}
+	r.slabs = &r.mainSlabs
 	r.store.queue = dev.queue
 	r.store.beforeSharedOverwrite = r.waitAllInFlight
 	r.dirtyRects = r.dirtyScratch[:0]
@@ -371,7 +376,7 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 			r.store.drainAllRetired()
 		}
 	}
-	pBytes, _ := applyResidency(tier, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
+	pBytes, _ := applyResidency(tier, r.frameSeq.Load(), r.curSlot, &r.mainSlabs, r.store, &r.atlasSync)
 	r.purgeableAmt = pBytes + blurPurgeBytes
 }
 
@@ -414,9 +419,13 @@ func (r *Renderer) Destroy() {
 	r.releaseAllPassRTs()
 	r.tileCache.purge()
 	r.indirect.destroy()
-	r.slabs.destroy()
+	r.mainSlabs.destroy()
 	if r.store != nil {
 		r.store.destroy()
+	}
+	if r.overlay != nil {
+		r.overlay.destroy()
+		r.overlay = nil
 	}
 }
 
@@ -481,7 +490,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 
 	if r.residency != driver.ResidencyActive {
-		applyResidency(driver.ResidencyActive, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
+		applyResidency(driver.ResidencyActive, r.frameSeq.Load(), r.curSlot, &r.mainSlabs, r.store, &r.atlasSync)
 		r.residency = driver.ResidencyActive
 		r.purgeableAmt = 0
 	}
@@ -875,22 +884,26 @@ func (r *Renderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 }
 
 func (r *Renderer) syncTextures(cmd id, plan *scene.FramePlan, res gpu.Resources, frame uint64) {
-	r.store.beginFrame(cmd, r.curSlot)
-	r.store.ensureWhiteTex()
-	r.store.checkPurgedAtlases(&r.atlasSync, frame)
-	r.atlasSync.Sync(res, r.store)
-	if r.store.needResync {
-		r.atlasSync.Reset()
-		r.atlasSync.Sync(res, r.store)
+	r.syncTexturesWith(cmd, plan, res, frame, r.store, &r.atlasSync)
+}
+
+func (r *Renderer) syncTexturesWith(cmd id, plan *scene.FramePlan, res gpu.Resources, frame uint64, store *stagedUploadStore, atlasSync *gpu.AtlasSync) {
+	store.beginFrame(cmd, r.curSlot)
+	store.ensureWhiteTex()
+	store.checkPurgedAtlases(atlasSync, frame)
+	atlasSync.Sync(res, store)
+	if store.needResync {
+		atlasSync.Reset()
+		atlasSync.Sync(res, store)
 	}
-	r.store.sweepEvictedImages(res.Images)
+	store.sweepEvictedImages(res.Images)
 	if res.Images != nil && plan.Flags&scene.PlanHasImages != 0 {
 		var prevImgID uint16
 		for i := range plan.Batches {
 			if plan.Batches[i].Shader == scene.ShaderImage {
 				imgID := uint16(plan.Batches[i].AtlasPage)
 				if imgID != prevImgID {
-					r.store.ensureImage(res.Images, imgID, frame)
+					store.ensureImage(res.Images, imgID, frame)
 					prevImgID = imgID
 				}
 			}
