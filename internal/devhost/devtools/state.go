@@ -98,12 +98,29 @@ type AtlasSnapshot struct {
 	ImageBytes uint64           `json:"image_bytes,omitempty"`
 }
 
+// RefreshMask bits select which Store telemetry slices to refresh asynchronously.
+const (
+	RefreshMaskNone        uint32 = 0
+	RefreshMaskTree        uint32 = 1 << 0
+	RefreshMaskAuditLayout uint32 = 1 << 1
+	RefreshMaskPerf        uint32 = 1 << 2
+	RefreshMaskControls    uint32 = 1 << 3
+	RefreshMaskVault       uint32 = 1 << 4
+	RefreshMaskTab         uint32 = 1 << 5
+	RefreshMaskAll         uint32 = 1 << 6
+)
+
 // Store holds reactive DevTools workbench state decoupled from mount targets
 // (MountInWindow, macOS MountAttachedPanel, or MountDetachedWindow) and talks
 // exclusively through ctl.DevClient.
 type Store struct {
 	mu     sync.RWMutex
 	client ctl.DevClient
+
+	// RunAsync optionally executes slow Store RPC work off the main thread and
+	// posts onDone back onto the host/UI thread. When nil, Dispatch executes
+	// synchronously so unit tests remain deterministic.
+	RunAsync func(work func(), onDone func())
 
 	// Reactive signals driving surgical UI rebuilds.
 	Rev                *ui.State[uint64]
@@ -187,6 +204,115 @@ func (s *Store) bump() {
 	}
 }
 
+// Bump increments Rev to trigger a surgical UI rebuild on subscribed views.
+func (s *Store) Bump() {
+	s.bump()
+}
+
+// Dispatch executes work via RunAsync when configured, or synchronously in-place
+// (work followed by onDone) when RunAsync is nil.
+func (s *Store) Dispatch(work func(), onDone func()) {
+	if s != nil && s.RunAsync != nil {
+		s.RunAsync(work, onDone)
+		return
+	}
+	if work != nil {
+		work()
+	}
+	if onDone != nil {
+		onDone()
+	}
+}
+
+// SnapshotNodes returns a thread-safe snapshot of cached L2 nodes and hierarchy maps.
+func (s *Store) SnapshotNodes() ([]ui.DevNodeInfo, map[uint64]ui.DevNodeInfo, map[uint64][]uint64) {
+	if s == nil {
+		return nil, nil, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Nodes, s.NodeByID, s.NodeChildren
+}
+
+// SnapshotAuditLayout returns a thread-safe snapshot of the cached layout audit result.
+func (s *Store) SnapshotAuditLayout() ctl.AuditLayoutResult {
+	if s == nil {
+		return ctl.AuditLayoutResult{}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.AuditLayout
+}
+
+// DiagnosticsSummary returns a thread-safe snapshot of active override/scrub flags
+// and warning/jank counts for the status pill and diagnostics jump hooks.
+func (s *Store) DiagnosticsSummary() (overrideActive, scrubActive bool, warnCount, jankCount int) {
+	if s == nil {
+		return false, false, 0, 0
+	}
+	scrubActive = s.ScrubMaxPrim.Peek() >= 0 || s.ScrubMaxBatch.Peek() >= 0
+	s.mu.RLock()
+	motionActive := s.Motion.Paused || (s.Motion.TimeScale != 0 && s.Motion.TimeScale != 1 && (s.Motion.TimeScale-1 > 1e-4 || 1-s.Motion.TimeScale > 1e-4))
+	envActive := s.Env.RightToLeft || s.Env.HighContrast || s.Env.ReduceMotion ||
+		len(s.Overrides.Active) > 0 || (s.OverlayMask != "" && strings.ToLower(s.OverlayMask) != "off")
+	warnCount = len(s.AuditLayout.Issues)
+	budgetMS := s.JankBundle.ThresholdMS
+	if budgetMS <= 0 {
+		budgetMS = 16.6
+	}
+	for _, f := range s.JankBundle.Frames {
+		if float64(f.TotalNS)/float64(time.Millisecond) > budgetMS {
+			jankCount++
+		}
+	}
+	s.mu.RUnlock()
+	overrideActive = scrubActive || motionActive || envActive
+	return overrideActive, scrubActive, warnCount, jankCount
+}
+
+// NodeCount returns the number of cached L2 DevNodeInfo entries safely.
+func (s *Store) NodeCount() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.RLock()
+	n := len(s.Nodes)
+	s.mu.RUnlock()
+	return n
+}
+
+// LastSyncTime returns the timestamp of the most recent tree/store sync safely.
+func (s *Store) LastSyncTime() time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	s.mu.RLock()
+	t := s.LastSync
+	s.mu.RUnlock()
+	return t
+}
+
+// HasCapabilities reports whether Capabilities has been populated.
+func (s *Store) HasCapabilities() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	caps := s.Capabilities
+	s.mu.RUnlock()
+	return caps.LiveHost || len(caps.Commands) > 0
+}
+
+// SetCapabilities updates cached DevClient capabilities safely.
+func (s *Store) SetCapabilities(caps ctl.Capabilities) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.Capabilities = caps
+	s.mu.Unlock()
+}
+
 // SetClient updates the DevClient endpoint without losing UI selection state.
 func (s *Store) SetClient(c ctl.DevClient) {
 	s.mu.Lock()
@@ -214,13 +340,15 @@ func (s *Store) SelectNode(nodeID uint64) {
 	if s.OnSelectNodeChange != nil {
 		s.OnSelectNodeChange(copyNode)
 	}
-	if cli := s.getClient(); cli != nil {
-		if nodeID == 0 {
-			_, _ = cli.Command("highlight off")
-		} else {
-			_, _ = cli.Command(fmt.Sprintf("highlight %d", nodeID))
+	s.Dispatch(func() {
+		if cli := s.getClient(); cli != nil {
+			if nodeID == 0 {
+				_, _ = cli.Command("highlight off")
+			} else {
+				_, _ = cli.Command(fmt.Sprintf("highlight %d", nodeID))
+			}
 		}
-	}
+	}, nil)
 }
 
 // HoverNode updates the hovered canvas inspection target (driving the Chrome-grade box mask).
@@ -273,20 +401,25 @@ func (s *Store) JumpToCapture(captureID uint64) {
 // JumpToPixel queries explain-pixel for (x, y) and switches to Perf & X-Ray.
 func (s *Store) JumpToPixel(x, y int) error {
 	s.ActiveTab.Set(TabPerf)
-	cli := s.getClient()
-	if cli == nil {
-		return nil
-	}
 	var res ctl.ExplainPixelResult
-	if err := cli.DoJSON(fmt.Sprintf("%s %d %d", ctl.CmdExplainPixel, x, y), &res); err != nil {
-		s.setErr(err)
-		return err
-	}
-	s.mu.Lock()
-	s.PixelExplain = res
-	s.mu.Unlock()
-	s.bump()
-	return nil
+	var rpcErr error
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		if err := cli.DoJSON(fmt.Sprintf("%s %d %d", ctl.CmdExplainPixel, x, y), &res); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+			return
+		}
+		s.mu.Lock()
+		s.PixelExplain = res
+		s.mu.Unlock()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
 }
 
 // SetScrubLimit updates the active Process A X-Ray primitive/batch draw limit (-1 = full frame).
@@ -345,37 +478,163 @@ func (s *Store) RequestMount(cfg ctl.MountConfig) error {
 	return nil
 }
 
-// RefreshAll pulls capabilities, tree, audits, perf, controls, and vault state on demand.
-func (s *Store) RefreshAll() {
+// RefreshForTab refreshes only the telemetry required by tab.
+// When RunAsync is configured, the refresh executes off the main thread.
+func (s *Store) RefreshForTab(tab TabID) error {
+	var (
+		nextIdx   int
+		updateIdx bool
+		rpcErr    error
+	)
+	s.Dispatch(func() {
+		nextIdx, updateIdx, rpcErr = s.refreshForTabData(tab)
+	}, func() {
+		if updateIdx {
+			s.SelectedCaptureIdx.Set(nextIdx)
+		}
+		s.bump()
+	})
+	return rpcErr
+}
+
+// RefreshForTabSync synchronously refreshes only the telemetry required by tab.
+// Intended for background worker goroutines and CLI/test callers.
+func (s *Store) RefreshForTabSync(tab TabID) error {
+	nextIdx, updateIdx, err := s.refreshForTabData(tab)
+	if updateIdx {
+		s.SelectedCaptureIdx.Set(nextIdx)
+	}
+	s.bump()
+	return err
+}
+
+func (s *Store) refreshForTabData(tab TabID) (nextIdx int, updateIdx bool, err error) {
 	cli := s.getClient()
 	if cli == nil {
-		return
+		return 0, false, nil
+	}
+	switch tab {
+	case TabPerf:
+		nextIdx, updateIdx, err = s.refreshPerfData()
+	case TabControls:
+		if cerr := s.refreshControlsData(); cerr != nil && err == nil {
+			err = cerr
+		}
+		if aerr := s.refreshAuditsData(); aerr != nil && err == nil {
+			err = aerr
+		}
+		if verr := s.refreshVaultData(); verr != nil && err == nil {
+			err = verr
+		}
+	case TabVault:
+		if verr := s.refreshVaultData(); verr != nil {
+			err = verr
+		}
+		_ = s.refreshTokensData()
+	default: // TabElements
+		includeOverrides := s.shouldFetchOverrides()
+		if terr := s.refreshTreeData(includeOverrides); terr != nil {
+			err = terr
+		}
+		if lerr := s.refreshAuditLayoutData(); lerr != nil && err == nil {
+			err = lerr
+		}
+	}
+	s.mu.Lock()
+	s.LastSync = time.Now()
+	s.mu.Unlock()
+	return nextIdx, updateIdx, err
+}
+
+func (s *Store) shouldFetchOverrides() bool {
+	sel := s.SelectedNodeID.Peek()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.Overrides.Active) > 0 {
+		return true
+	}
+	if sel != 0 {
+		for _, p := range s.Overrides.Active {
+			if p.NodeID == sel {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// RefreshAll pulls capabilities, tree, audits, perf, controls, and vault state on demand.
+// When RunAsync is configured, work executes off the main thread; explicit synchronous
+// callers can use RefreshAllSync or leave RunAsync nil.
+func (s *Store) RefreshAll() {
+	var nextIdx int
+	var updateIdx bool
+	s.Dispatch(func() {
+		nextIdx, updateIdx = s.refreshAllData()
+	}, func() {
+		if updateIdx {
+			s.SelectedCaptureIdx.Set(nextIdx)
+		}
+		s.bump()
+	})
+}
+
+// RefreshAllSync synchronously pulls all Store telemetry. Never call on Process A's main thread.
+func (s *Store) RefreshAllSync() {
+	nextIdx, updateIdx := s.refreshAllData()
+	if updateIdx {
+		s.SelectedCaptureIdx.Set(nextIdx)
+	}
+	s.bump()
+}
+
+func (s *Store) refreshAllData() (nextIdx int, updateIdx bool) {
+	cli := s.getClient()
+	if cli == nil {
+		return 0, false
 	}
 	if caps, err := cli.Capabilities(); err == nil {
 		s.mu.Lock()
 		s.Capabilities = caps
 		s.mu.Unlock()
 	}
-	_ = s.RefreshTree()
-	_ = s.RefreshAudits()
-	_ = s.RefreshPerf()
-	_ = s.RefreshControls()
-	_ = s.RefreshVault()
+	_ = s.refreshTreeData(true)
+	_ = s.refreshAuditsData()
+	nextIdx, updateIdx, _ = s.refreshPerfData()
+	_ = s.refreshControlsData()
+	_ = s.refreshVaultData()
 	s.mu.Lock()
 	s.LastSync = time.Now()
 	s.mu.Unlock()
-	s.bump()
+	return nextIdx, updateIdx
 }
 
 // RefreshTree pulls the L2 DevNodeInfo tree snapshot and active node overrides.
 func (s *Store) RefreshTree() error {
+	var rpcErr error
+	s.Dispatch(func() {
+		rpcErr = s.refreshTreeData(true)
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
+}
+
+// RefreshTreeSync synchronously pulls the L2 DevNodeInfo tree snapshot.
+func (s *Store) RefreshTreeSync() error {
+	err := s.refreshTreeData(s.shouldFetchOverrides())
+	s.bump()
+	return err
+}
+
+func (s *Store) refreshTreeData(includeOverrides bool) error {
 	cli := s.getClient()
 	if cli == nil {
 		return nil
 	}
 	var nodes []ui.DevNodeInfo
 	if err := cli.DoJSON("tree", &nodes); err != nil {
-		s.setErr(err)
+		s.setErrData(err)
 		return err
 	}
 	byID := make(map[uint64]ui.DevNodeInfo, len(nodes))
@@ -392,29 +651,66 @@ func (s *Store) RefreshTree() error {
 		}
 	}
 	var ov ctl.NodeOverrideResult
-	_ = cli.DoJSON(ctl.CmdNodeOverride+" get", &ov)
+	if includeOverrides {
+		_ = cli.DoJSON(ctl.CmdNodeOverride+" get", &ov)
+	}
 
 	s.mu.Lock()
 	s.Nodes = nodes
 	s.NodeByID = byID
 	s.NodeChildren = children
 	s.RootIDs = roots
-	s.Overrides = ov
+	if includeOverrides {
+		s.Overrides = ov
+	}
 	s.LastError = ""
+	s.LastSync = time.Now()
 	s.mu.Unlock()
-	s.bump()
 	return nil
 }
 
 // RefreshAudits pulls audit-layout and audit-idle telemetry.
 func (s *Store) RefreshAudits() error {
+	var rpcErr error
+	s.Dispatch(func() {
+		rpcErr = s.refreshAuditsData()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
+}
+
+// RefreshAuditLayoutSync synchronously pulls only audit-layout telemetry.
+func (s *Store) RefreshAuditLayoutSync() error {
+	err := s.refreshAuditLayoutData()
+	s.bump()
+	return err
+}
+
+func (s *Store) refreshAuditLayoutData() error {
 	cli := s.getClient()
 	if cli == nil {
 		return nil
 	}
 	var layoutRes ctl.AuditLayoutResult
 	if err := cli.DoJSON(ctl.CmdAuditLayout, &layoutRes); err != nil {
-		s.setErr(err)
+		s.setErrData(err)
+		return err
+	}
+	s.mu.Lock()
+	s.AuditLayout = layoutRes
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Store) refreshAuditsData() error {
+	cli := s.getClient()
+	if cli == nil {
+		return nil
+	}
+	var layoutRes ctl.AuditLayoutResult
+	if err := cli.DoJSON(ctl.CmdAuditLayout, &layoutRes); err != nil {
+		s.setErrData(err)
 		return err
 	}
 	var idleRes ctl.AuditIdleResult
@@ -424,15 +720,41 @@ func (s *Store) RefreshAudits() error {
 	s.AuditLayout = layoutRes
 	s.AuditIdle = idleRes
 	s.mu.Unlock()
-	s.bump()
 	return nil
 }
 
 // RefreshPerf pulls recent probe frames, jank bundle, and Process A FramePlan captures.
 func (s *Store) RefreshPerf() error {
+	var (
+		nextIdx   int
+		updateIdx bool
+		rpcErr    error
+	)
+	s.Dispatch(func() {
+		nextIdx, updateIdx, rpcErr = s.refreshPerfData()
+	}, func() {
+		if updateIdx {
+			s.SelectedCaptureIdx.Set(nextIdx)
+		}
+		s.bump()
+	})
+	return rpcErr
+}
+
+// RefreshPerfSync synchronously pulls perf telemetry.
+func (s *Store) RefreshPerfSync() error {
+	nextIdx, updateIdx, err := s.refreshPerfData()
+	if updateIdx {
+		s.SelectedCaptureIdx.Set(nextIdx)
+	}
+	s.bump()
+	return err
+}
+
+func (s *Store) refreshPerfData() (nextIdx int, updateIdx bool, err error) {
 	cli := s.getClient()
 	if cli == nil {
-		return nil
+		return 0, false, nil
 	}
 	var frames []probe.FrameRecord
 	_ = cli.DoJSON("frames 0", &frames)
@@ -451,36 +773,76 @@ func (s *Store) RefreshPerf() error {
 		idx := s.SelectedCaptureIdx.Peek()
 		if idx < 0 || idx >= len(captures) {
 			idx = len(captures) - 1
-			s.SelectedCaptureIdx.Set(idx)
+			nextIdx = idx
+			updateIdx = true
 		}
 		s.ActiveCapture = captures[idx]
 	} else {
-		s.SelectedCaptureIdx.Set(-1)
+		if s.SelectedCaptureIdx.Peek() != -1 {
+			nextIdx = -1
+			updateIdx = true
+		}
 		s.ActiveCapture = ctl.FrameCaptureSummary{}
 	}
 	s.mu.Unlock()
-	s.bump()
-	return nil
+	return nextIdx, updateIdx, nil
 }
 
 // CaptureFrameNow requests a single zero-cost Process A FramePlan snapshot and selects it.
 func (s *Store) CaptureFrameNow() error {
-	cli := s.getClient()
-	if cli == nil {
-		return nil
-	}
-	var capSum ctl.FrameCaptureSummary
-	if err := cli.DoJSON(ctl.CmdFrameCapture+" now", &capSum); err != nil {
-		s.setErr(err)
-		return err
-	}
-	_ = s.RefreshPerf()
-	s.JumpToCapture(capSum.CaptureID)
-	return nil
+	var (
+		capSum    ctl.FrameCaptureSummary
+		nextIdx   int
+		updateIdx bool
+		rpcErr    error
+	)
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		if err := cli.DoJSON(ctl.CmdFrameCapture+" now", &capSum); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+			return
+		}
+		nextIdx, updateIdx, _ = s.refreshPerfData()
+	}, func() {
+		if rpcErr != nil {
+			s.bump()
+			return
+		}
+		if updateIdx {
+			s.SelectedCaptureIdx.Set(nextIdx)
+		}
+		if capSum.CaptureID != 0 {
+			s.JumpToCapture(capSum.CaptureID)
+		} else {
+			s.bump()
+		}
+	})
+	return rpcErr
 }
 
 // RefreshControls pulls Env overrides, Motion clock, Overlay mask, explain-input, and tokens.
 func (s *Store) RefreshControls() error {
+	var rpcErr error
+	s.Dispatch(func() {
+		rpcErr = s.refreshControlsData()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
+}
+
+// RefreshControlsSync synchronously pulls Controls telemetry.
+func (s *Store) RefreshControlsSync() error {
+	err := s.refreshControlsData()
+	s.bump()
+	return err
+}
+
+func (s *Store) refreshControlsData() error {
 	cli := s.getClient()
 	if cli == nil {
 		return nil
@@ -511,12 +873,43 @@ func (s *Store) RefreshControls() error {
 	s.Inputs = inputs
 	s.Tokens = toks
 	s.mu.Unlock()
-	s.bump()
+	return nil
+}
+
+func (s *Store) refreshTokensData() error {
+	cli := s.getClient()
+	if cli == nil {
+		return nil
+	}
+	var toks TokenState
+	if err := cli.DoJSON("token list", &toks); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.Tokens = toks
+	s.mu.Unlock()
 	return nil
 }
 
 // RefreshVault pulls persisted Session State Vault keys.
 func (s *Store) RefreshVault() error {
+	var rpcErr error
+	s.Dispatch(func() {
+		rpcErr = s.refreshVaultData()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
+}
+
+// RefreshVaultSync synchronously pulls persisted Session State Vault keys.
+func (s *Store) RefreshVaultSync() error {
+	err := s.refreshVaultData()
+	s.bump()
+	return err
+}
+
+func (s *Store) refreshVaultData() error {
 	cli := s.getClient()
 	if cli == nil {
 		return nil
@@ -530,90 +923,117 @@ func (s *Store) RefreshVault() error {
 	s.mu.Lock()
 	s.VaultKeys = v.Keys
 	s.mu.Unlock()
-	s.bump()
 	return nil
 }
 
 // ApplyNodeOverride sends a non-destructive NodeOverridePatch to Process B and refreshes.
 func (s *Store) ApplyNodeOverride(patch ctl.NodeOverridePatch) error {
-	cli := s.getClient()
-	if cli == nil {
-		return nil
-	}
 	b, err := json.Marshal(patch)
 	if err != nil {
 		return err
 	}
-	var res ctl.NodeOverrideResult
-	if err := cli.DoJSON(ctl.CmdNodeOverride+" set "+string(b), &res); err != nil {
-		s.setErr(err)
-		return err
-	}
-	s.mu.Lock()
-	s.Overrides = res
-	s.mu.Unlock()
-	_ = s.RefreshTree()
-	return nil
+	var rpcErr error
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		var res ctl.NodeOverrideResult
+		if err := cli.DoJSON(ctl.CmdNodeOverride+" set "+string(b), &res); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+			return
+		}
+		s.mu.Lock()
+		s.Overrides = res
+		s.mu.Unlock()
+		_ = s.refreshTreeData(true)
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
 }
 
 // ClearNodeOverride clears overrides for nodeID (0 clears all).
 func (s *Store) ClearNodeOverride(nodeID uint64) error {
-	cli := s.getClient()
-	if cli == nil {
-		return nil
-	}
-	cmd := ctl.CmdNodeOverride + " clear"
-	if nodeID != 0 {
-		cmd += " " + strconv.FormatUint(nodeID, 10)
-	}
-	var res ctl.NodeOverrideResult
-	if err := cli.DoJSON(cmd, &res); err != nil {
-		s.setErr(err)
-		return err
-	}
-	s.mu.Lock()
-	s.Overrides = res
-	s.mu.Unlock()
-	_ = s.RefreshTree()
-	return nil
+	var rpcErr error
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		cmd := ctl.CmdNodeOverride + " clear"
+		if nodeID != 0 {
+			cmd += " " + strconv.FormatUint(nodeID, 10)
+		}
+		var res ctl.NodeOverrideResult
+		if err := cli.DoJSON(cmd, &res); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+			return
+		}
+		s.mu.Lock()
+		s.Overrides = res
+		s.mu.Unlock()
+		_ = s.refreshTreeData(true)
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
 }
 
 // SetEnv sends one key=value override to `env set` (e.g. "dark=true", "scale=2").
 func (s *Store) SetEnv(kv string) error {
-	cli := s.getClient()
-	if cli == nil {
-		return nil
-	}
-	if strings.TrimSpace(kv) == "reset" {
-		_ = cli.DoJSON("env reset", &s.Env)
-		return s.RefreshControls()
-	}
-	if err := cli.DoJSON("env set "+kv, nil); err != nil {
-		s.setErr(err)
-		return err
-	}
-	return s.RefreshControls()
+	var rpcErr error
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		if strings.TrimSpace(kv) == "reset" {
+			var env EnvState
+			if err := cli.DoJSON("env reset", &env); err == nil {
+				s.mu.Lock()
+				s.Env = env
+				s.mu.Unlock()
+			}
+			_ = s.refreshControlsData()
+			return
+		}
+		if err := cli.DoJSON("env set "+kv, nil); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+			return
+		}
+		_ = s.refreshControlsData()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
 }
 
 // SetMotionScale adjusts the animation timescale factor in Process B.
 func (s *Store) SetMotionScale(scale float64) error {
-	cli := s.getClient()
-	if cli == nil {
-		return nil
-	}
-	if _, err := cli.Command(fmt.Sprintf("motion scale %.3f", scale)); err != nil {
-		s.setErr(err)
-		return err
-	}
-	return s.RefreshControls()
+	var rpcErr error
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		if _, err := cli.Command(fmt.Sprintf("motion scale %.3f", scale)); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+			return
+		}
+		_ = s.refreshControlsData()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
 }
 
 // ToggleMotionPause pauses or resumes surface motion clocks in Process B.
 func (s *Store) ToggleMotionPause() error {
-	cli := s.getClient()
-	if cli == nil {
-		return nil
-	}
 	s.mu.RLock()
 	paused := s.Motion.Paused
 	s.mu.RUnlock()
@@ -621,76 +1041,122 @@ func (s *Store) ToggleMotionPause() error {
 	if paused {
 		sub = "resume"
 	}
-	if _, err := cli.Command("motion " + sub); err != nil {
-		s.setErr(err)
-		return err
-	}
-	return s.RefreshControls()
+	var rpcErr error
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		if _, err := cli.Command("motion " + sub); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+			return
+		}
+		_ = s.refreshControlsData()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
 }
 
 // StepMotion advances paused animations by one frame (16.667ms).
 func (s *Store) StepMotion() error {
-	cli := s.getClient()
-	if cli == nil {
-		return nil
-	}
-	if _, err := cli.Command("motion step 16.667"); err != nil {
-		s.setErr(err)
-		return err
-	}
-	return s.RefreshControls()
+	var rpcErr error
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		if _, err := cli.Command("motion step 16.667"); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+			return
+		}
+		_ = s.refreshControlsData()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
 }
 
 // SetOverlayMask toggles a probe visual overlay mask ("off", "damage", "layout", "hits", "clips", "rebuilds", "all").
 func (s *Store) SetOverlayMask(mode string) error {
-	cli := s.getClient()
-	if cli == nil {
-		return nil
-	}
-	if _, err := cli.Command("overlay set " + mode); err != nil {
-		s.setErr(err)
-		return err
-	}
-	return s.RefreshControls()
+	var rpcErr error
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		if _, err := cli.Command("overlay set " + mode); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+			return
+		}
+		_ = s.refreshControlsData()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
 }
 
 // ApplyColorToken hot-patches a named DevColor token in Process B.
 func (s *Store) ApplyColorToken(name, hex string) error {
-	cli := s.getClient()
-	if cli == nil {
-		return nil
-	}
-	if _, err := cli.Command("token set " + name + " " + hex); err != nil {
-		s.setErr(err)
-		return err
-	}
-	return nil
+	var rpcErr error
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		if _, err := cli.Command("token set " + name + " " + hex); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+		}
+	}, func() {
+		if rpcErr != nil {
+			s.bump()
+		}
+	})
+	return rpcErr
 }
 
 // ApplyFloatToken hot-patches a named DevFloat token in Process B.
 func (s *Store) ApplyFloatToken(name string, val float32) error {
-	cli := s.getClient()
-	if cli == nil {
-		return nil
-	}
-	if _, err := cli.Command(fmt.Sprintf("token set %s %g", name, val)); err != nil {
-		s.setErr(err)
-		return err
-	}
-	return nil
+	var rpcErr error
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		if _, err := cli.Command(fmt.Sprintf("token set %s %g", name, val)); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+		}
+	}, func() {
+		if rpcErr != nil {
+			s.bump()
+		}
+	})
+	return rpcErr
 }
 
 // ClearVault clears persisted StateVault entries on Process A.
 func (s *Store) ClearVault() error {
-	cli := s.getClient()
-	if cli == nil {
-		return nil
-	}
-	if _, err := cli.Command(ctl.CmdVault + " clear"); err != nil {
-		s.setErr(err)
-		return err
-	}
-	return s.RefreshVault()
+	var rpcErr error
+	s.Dispatch(func() {
+		cli := s.getClient()
+		if cli == nil {
+			return
+		}
+		if _, err := cli.Command(ctl.CmdVault + " clear"); err != nil {
+			s.setErrData(err)
+			rpcErr = err
+			return
+		}
+		_ = s.refreshVaultData()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
 }
 
 // UpdateAtlas stores an updated Process A GPU atlas occupancy snapshot into Store.
@@ -734,12 +1200,19 @@ func (s *Store) AncestorChain(nodeID uint64) []ui.DevNodeInfo {
 	return out
 }
 
-func (s *Store) setErr(err error) {
+func (s *Store) setErrData(err error) {
 	if err == nil {
 		return
 	}
 	s.mu.Lock()
 	s.LastError = err.Error()
 	s.mu.Unlock()
+}
+
+func (s *Store) setErr(err error) {
+	if err == nil {
+		return
+	}
+	s.setErrData(err)
 	s.bump()
 }

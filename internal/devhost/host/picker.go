@@ -1,13 +1,10 @@
 package host
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -58,13 +55,15 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, pick
 		issueLabel  string
 		issueBounds []geom.RectF
 	)
+	_, nodeByID, nodeChildren := st.SnapshotNodes()
+	auditLayout := st.SnapshotAuditLayout()
 	if targetID != 0 {
-		if n, ok := st.NodeByID[targetID]; ok {
+		if n, ok := nodeByID[targetID]; ok {
 			node = n
 			hasNode = true
 			if (n.FlexDir == "row" || n.FlexDir == "col") && n.Gap > 0 {
-				for _, cid := range st.NodeChildren[targetID] {
-					if ch, ok := st.NodeByID[cid]; ok && ch.Visible && ch.Bounds.W > 0 && ch.Bounds.H > 0 {
+				for _, cid := range nodeChildren[targetID] {
+					if ch, ok := nodeByID[cid]; ok && ch.Visible && ch.Bounds.W > 0 && ch.Bounds.H > 0 {
 						children = append(children, ch)
 					}
 				}
@@ -89,7 +88,7 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, pick
 			}
 		}
 	}
-	for _, iss := range st.AuditLayout.Issues {
+	for _, iss := range auditLayout.Issues {
 		if iss.NodeID == targetID && targetID != 0 && issueLabel == "" {
 			issueLabel = iss.Kind
 		}
@@ -401,7 +400,6 @@ type pickerController struct {
 	lastPickX   float64
 	lastPickY   float64
 	hasLastPick bool
-	inFlight    atomic.Bool
 }
 
 func (p *pickerController) reset() {
@@ -412,9 +410,6 @@ func (p *pickerController) reset() {
 }
 
 func (p *pickerController) allowPickMove(x, y float64, now time.Time) bool {
-	if p.inFlight.Load() {
-		return false
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.hasLastPick {
@@ -442,18 +437,83 @@ func (p *pickerController) recordPick(x, y float64, now time.Time) {
 }
 
 func localPickNodeAt(st *devtools.Store, x, y float64) (uint64, bool) {
-	if st == nil || len(st.Nodes) == 0 {
+	nodes, byID, _ := st.SnapshotNodes()
+	if len(nodes) == 0 {
 		return 0, false
 	}
-	for i := len(st.Nodes) - 1; i >= 0; i-- {
-		nd := st.Nodes[i]
-		if !nd.Visible || nd.Kind == "Scope" || nd.Bounds.W <= 0 || nd.Bounds.H <= 0 {
+
+	depthOf := func(id uint64) int {
+		depth := 0
+		cur := id
+		for steps := 0; steps < 64; steps++ {
+			n, ok := byID[cur]
+			if !ok || n.Parent == 0 {
+				break
+			}
+			depth++
+			cur = uint64(n.Parent)
+		}
+		return depth
+	}
+
+	better := func(d int, area float64, idx int, bestD int, bestArea float64, bestIdx int) bool {
+		if d != bestD {
+			return d > bestD
+		}
+		if math.Abs(area-bestArea) > 1e-3 {
+			return area < bestArea
+		}
+		return idx > bestIdx
+	}
+
+	var (
+		hasConcrete      bool
+		bestConcreteID   uint64
+		bestConcreteD    int
+		bestConcreteArea float64
+		bestConcreteIdx  int
+
+		hasScope      bool
+		bestScopeID   uint64
+		bestScopeD    int
+		bestScopeArea float64
+		bestScopeIdx  int
+	)
+
+	for i, nd := range nodes {
+		if !nd.Visible || nd.Bounds.W <= 0 || nd.Bounds.H <= 0 {
 			continue
 		}
-		if x >= nd.Bounds.X && x <= nd.Bounds.X+nd.Bounds.W &&
-			y >= nd.Bounds.Y && y <= nd.Bounds.Y+nd.Bounds.H {
-			return uint64(nd.ID), true
+		if x < nd.Bounds.X || x > nd.Bounds.X+nd.Bounds.W ||
+			y < nd.Bounds.Y || y > nd.Bounds.Y+nd.Bounds.H {
+			continue
 		}
+		id := uint64(nd.ID)
+		d := depthOf(id)
+		area := nd.Bounds.W * nd.Bounds.H
+		if nd.Kind == "Scope" {
+			if !hasScope || better(d, area, i, bestScopeD, bestScopeArea, bestScopeIdx) {
+				hasScope = true
+				bestScopeID = id
+				bestScopeD = d
+				bestScopeArea = area
+				bestScopeIdx = i
+			}
+			continue
+		}
+		if !hasConcrete || better(d, area, i, bestConcreteD, bestConcreteArea, bestConcreteIdx) {
+			hasConcrete = true
+			bestConcreteID = id
+			bestConcreteD = d
+			bestConcreteArea = area
+			bestConcreteIdx = i
+		}
+	}
+	if hasConcrete {
+		return bestConcreteID, true
+	}
+	if hasScope {
+		return bestScopeID, true
 	}
 	return 0, false
 }
@@ -502,17 +562,7 @@ func (h *Host) handlePickerEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 			m.picker.reset()
 			st.SetPickerActive(false)
 			_ = h.OpenDevTools()
-			if h.bridge != nil {
-				go func() {
-					_ = st.JumpToPixel(px, py)
-					h.postMain(func() {
-						h.syncOverlayFromMount()
-						h.renderCompositeOnMain()
-					})
-				}()
-			} else {
-				_ = st.JumpToPixel(px, py)
-			}
+			_ = st.JumpToPixel(px, py)
 			h.syncOverlayFromMount()
 			h.renderCompositeOnMain()
 			return driver.OutcomeHandled
@@ -540,98 +590,22 @@ func (h *Host) handlePickerEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 }
 
 func (h *Host) pickHoverAt(st *devtools.Store, x, y float64) {
-	if h.bridge == nil || !h.bridge.hasUpstream() {
-		id, _ := localPickNodeAt(st, x, y)
-		st.HoverNode(id)
-		h.syncOverlayFromMount()
-		h.renderCompositeOnMain()
-		return
-	}
-	m := h.mount
-	if !m.picker.inFlight.CompareAndSwap(false, true) {
-		return
-	}
-	go func() {
-		defer m.picker.inFlight.Store(false)
-		resp, err := h.bridge.upstreamCommand(fmt.Sprintf("pick %d %d", int(math.Round(x)), int(math.Round(y))))
-		if err != nil || !resp.OK {
-			return
-		}
-		var hits []ui.DevNodeInfo
-		if len(resp.Data) > 0 {
-			_ = json.Unmarshal(resp.Data, &hits)
-		}
-		h.postMain(func() {
-			if !st.PickerActive.Peek() {
-				return
-			}
-			var topID uint64
-			if len(hits) > 0 {
-				topID = uint64(hits[0].ID)
-				if _, ok := st.NodeByID[topID]; !ok {
-					seedPickedNodes(st, hits)
-				}
-			}
-			st.HoverNode(topID)
-			h.syncOverlayFromMount()
-			h.renderCompositeOnMain()
-		})
-	}()
+	id, _ := localPickNodeAt(st, x, y)
+	st.HoverNode(id)
+	h.syncOverlayFromMount()
+	h.renderCompositeOnMain()
 }
 
 func (h *Host) pickSelectAt(st *devtools.Store, x, y float64) uint64 {
-	if h.bridge != nil && h.bridge.hasUpstream() {
-		if resp, err := h.bridge.upstreamCommand(fmt.Sprintf("pick %d %d", int(math.Round(x)), int(math.Round(y)))); err == nil && resp.OK && len(resp.Data) > 0 {
-			var hits []ui.DevNodeInfo
-			if jerr := json.Unmarshal(resp.Data, &hits); jerr == nil && len(hits) > 0 {
-				topID := uint64(hits[0].ID)
-				if _, ok := st.NodeByID[topID]; !ok {
-					seedPickedNodes(st, hits)
-				}
-				return topID
-			}
-		}
-	}
 	if id, ok := localPickNodeAt(st, x, y); ok {
 		return id
 	}
 	return st.HoveredNodeID.Peek()
 }
 
-func seedPickedNodes(st *devtools.Store, hits []ui.DevNodeInfo) {
-	if st == nil || len(hits) == 0 {
-		return
-	}
-	if st.NodeByID == nil {
-		st.NodeByID = make(map[uint64]ui.DevNodeInfo, len(hits))
-	}
-	for _, nd := range hits {
-		id := uint64(nd.ID)
-		if _, exists := st.NodeByID[id]; !exists {
-			st.NodeByID[id] = nd
-			st.Nodes = append(st.Nodes, nd)
-		}
-	}
-}
-
 func isOverrideActive(st *devtools.Store) (overrideActive, scrubActive bool, warnCount, jankCount int) {
 	if st == nil {
 		return false, false, 0, 0
 	}
-	scrubActive = st.ScrubMaxPrim.Peek() >= 0 || st.ScrubMaxBatch.Peek() >= 0
-	motionActive := st.Motion.Paused || (st.Motion.TimeScale != 0 && math.Abs(st.Motion.TimeScale-1) > 1e-4)
-	envActive := st.Env.RightToLeft || st.Env.HighContrast || st.Env.ReduceMotion ||
-		len(st.Overrides.Active) > 0 || (st.OverlayMask != "" && strings.ToLower(st.OverlayMask) != "off")
-	overrideActive = scrubActive || motionActive || envActive
-	warnCount = len(st.AuditLayout.Issues)
-	budgetMS := st.JankBundle.ThresholdMS
-	if budgetMS <= 0 {
-		budgetMS = 16.6
-	}
-	for _, f := range st.JankBundle.Frames {
-		if float64(f.TotalNS)/float64(time.Millisecond) > budgetMS {
-			jankCount++
-		}
-	}
-	return overrideActive, scrubActive, warnCount, jankCount
+	return st.DiagnosticsSummary()
 }

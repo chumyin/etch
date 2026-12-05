@@ -22,6 +22,11 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
+type mountAsyncTask struct {
+	work   func()
+	onDone func()
+}
+
 type mountManager struct {
 	h      *Host
 	mu     sync.Mutex
@@ -30,6 +35,15 @@ type mountManager struct {
 	cfg    ctl.MountConfig
 	active ctl.MountConfig
 	picker pickerController
+
+	// Coalescing off-main-thread DevTools refresh & RPC worker.
+	workerOnce   sync.Once
+	workerStop   chan struct{}
+	workerWake   chan struct{}
+	pendingMask  atomic.Uint32
+	closedAtomic atomic.Bool
+	asyncMu      sync.Mutex
+	asyncQueue   []mountAsyncTask
 
 	// External DevTools window state — main thread owned.
 	winGen       atomic.Uint64
@@ -59,9 +73,11 @@ func newMountManager(h *Host) *mountManager {
 		}
 	}
 	return &mountManager{
-		h:      h,
-		cfg:    def,
-		active: def,
+		h:          h,
+		cfg:        def,
+		active:     def,
+		workerStop: make(chan struct{}),
+		workerWake: make(chan struct{}, 1),
 	}
 }
 
@@ -99,10 +115,16 @@ func (m *mountManager) ensureStore() *devtools.Store {
 	m.mu.Unlock()
 
 	st.Mount.Set(cfg)
+	st.RunAsync = func(work func(), onDone func()) {
+		m.enqueueAsync(work, onDone)
+	}
 	st.OnPickToggle = func(active bool) {
 		m.picker.reset()
 		if active {
-			m.refreshOnMainAsync()
+			lastSync := st.LastSyncTime()
+			if st.NodeCount() == 0 || (!lastSync.IsZero() && time.Since(lastSync) > 2*time.Second) {
+				m.scheduleRefresh(devtools.RefreshMaskTree)
+			}
 		}
 		m.h.syncOverlayFromMount()
 		m.h.requestOrRenderOverlay()
@@ -271,11 +293,14 @@ func (m *mountManager) ApplyConfig(cfg ctl.MountConfig) (ctl.MountConfig, error)
 		return norm, nil
 	}
 
+	needRefresh := eff.Open && !prevActive.Open
 	applyFn := func() {
 		m.applyEffectiveOnMain(eff)
 		if eff.Open {
 			m.refreshAtlasStatsOnMain()
-			m.refreshStoreIfNeeded()
+			if needRefresh {
+				m.scheduleRefresh(devtools.RefreshMaskTab)
+			}
 		}
 		m.h.syncOverlayFromMount()
 		m.h.requestOrRenderOverlayOnMain()
@@ -362,19 +387,25 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 	var winOpts *driver.WindowOptions
 	if attached {
 		winOpts = &driver.WindowOptions{
-			Title:         "Etch DevTools",
-			Width:         eff.Width,
-			Height:        eff.Height,
-			Parent:        h.win,
-			Panel:         true,
-			AttachedPanel: true,
-			Resizable:     true,
-			Movable:       false,
-			Closable:      true,
-			Focusable:     true,
-			HasShadow:     true,
-			Opacity:       1,
-			Surface:       true,
+			Title:          "Etch DevTools",
+			Width:          eff.Width,
+			Height:         eff.Height,
+			UseContentSize: true,
+			MinSize:        driver.Size{Width: 300, Height: 360},
+			Parent:         h.win,
+			Panel:          true,
+			AttachedPanel:  true,
+			Frameless:      true,
+			CornerRadius:   10,
+			Resizable:      true,
+			Movable:        false,
+			Closable:       false,
+			Minimizable:    false,
+			Maximizable:    false,
+			Focusable:      true,
+			HasShadow:      true,
+			Opacity:        1,
+			Surface:        true,
 		}
 	} else {
 		winOpts = &driver.WindowOptions{
@@ -382,6 +413,7 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 			Width:       eff.Width,
 			Height:      eff.Height,
 			Center:      true,
+			Frameless:   false,
 			Resizable:   true,
 			Movable:     true,
 			Closable:    true,
@@ -450,7 +482,7 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 	m.devConn = conn
 
 	if attached {
-		m.tracker = driver.NewCompanionTracker(h.b, h.win, win, parseCompanionEdge(eff.Edge), companionSizeForConfig(eff), 8)
+		m.tracker = driver.NewCompanionTracker(h.b, h.win, win, parseCompanionEdge(eff.Edge), companionSizeForConfig(eff), 2)
 		win.ShowInactive()
 		m.tracker.Sync()
 	} else {
@@ -561,22 +593,32 @@ func (m *mountManager) Close() {
 		return
 	}
 	m.closed = true
+	m.closedAtomic.Store(true)
+	stopCh := m.workerStop
 	m.mu.Unlock()
 
-	if m.h != nil && m.h.ready.Load() && m.h.b != nil && m.h.b.IsMainThread() {
-		m.closeExternalWindowOnMain()
-	} else {
-		m.closeExternalWindowOnMain()
+	if stopCh != nil {
+		close(stopCh)
 	}
+	m.asyncMu.Lock()
+	m.asyncQueue = nil
+	m.asyncMu.Unlock()
+
+	m.closeExternalWindowOnMain()
+}
+
+func (m *mountManager) getStore() *devtools.Store {
+	m.mu.Lock()
+	st := m.st
+	m.mu.Unlock()
+	return st
 }
 
 func (m *mountManager) refreshAtlasStatsOnMain() {
 	if m == nil || m.h == nil {
 		return
 	}
-	m.mu.Lock()
-	st := m.st
-	m.mu.Unlock()
+	st := m.getStore()
 	if st == nil {
 		return
 	}
@@ -584,32 +626,145 @@ func (m *mountManager) refreshAtlasStatsOnMain() {
 	st.UpdateAtlas(snap)
 }
 
-func (m *mountManager) refreshStoreIfNeeded() {
-	m.mu.Lock()
-	st := m.st
-	m.mu.Unlock()
-	if st == nil {
+func (m *mountManager) ensureWorker() {
+	if m == nil || m.closedAtomic.Load() {
 		return
 	}
-	// Refresh on main thread via hostDevClient (Process A commands are in-process;
-	// upstream is only queried when connected).
-	if m.h.bridge != nil && m.h.bridge.hasUpstream() {
-		st.RefreshAll()
-	} else {
-		if caps, err := m.cli.Capabilities(); err == nil {
-			st.Capabilities = caps
+	m.workerOnce.Do(func() {
+		if m.workerStop == nil {
+			m.workerStop = make(chan struct{})
 		}
-		_ = st.RefreshPerf()
-		_ = st.RefreshVault()
+		if m.workerWake == nil {
+			m.workerWake = make(chan struct{}, 1)
+		}
+		go m.runBackgroundWorker()
+	})
+}
+
+func (m *mountManager) scheduleRefresh(mask uint32) {
+	if m == nil || m.h == nil || m.closedAtomic.Load() || mask == devtools.RefreshMaskNone {
+		return
+	}
+	m.ensureWorker()
+	m.pendingMask.Or(mask)
+	select {
+	case m.workerWake <- struct{}{}:
+	default:
 	}
 }
 
-func (m *mountManager) refreshOnMainAsync() {
-	if m == nil || m.h == nil {
+func (m *mountManager) enqueueAsync(work func(), onDone func()) {
+	if m == nil || m.h == nil || m.closedAtomic.Load() {
 		return
 	}
-	m.refreshAtlasStatsOnMain()
-	m.refreshStoreIfNeeded()
+	m.ensureWorker()
+	m.asyncMu.Lock()
+	m.asyncQueue = append(m.asyncQueue, mountAsyncTask{work: work, onDone: onDone})
+	m.asyncMu.Unlock()
+	select {
+	case m.workerWake <- struct{}{}:
+	default:
+	}
+}
+
+func (m *mountManager) popAsyncTask() (mountAsyncTask, bool) {
+	m.asyncMu.Lock()
+	defer m.asyncMu.Unlock()
+	if len(m.asyncQueue) == 0 {
+		return mountAsyncTask{}, false
+	}
+	task := m.asyncQueue[0]
+	copy(m.asyncQueue, m.asyncQueue[1:])
+	m.asyncQueue[len(m.asyncQueue)-1] = mountAsyncTask{}
+	m.asyncQueue = m.asyncQueue[:len(m.asyncQueue)-1]
+	return task, true
+}
+
+func (m *mountManager) runBackgroundWorker() {
+	for {
+		select {
+		case <-m.workerStop:
+			return
+		case <-m.workerWake:
+		}
+		for {
+			if m.closedAtomic.Load() {
+				return
+			}
+			if task, ok := m.popAsyncTask(); ok {
+				if task.work != nil {
+					task.work()
+				}
+				m.postRefreshDone(task.onDone, task.onDone == nil)
+				continue
+			}
+			mask := m.pendingMask.Swap(0)
+			if mask == 0 {
+				break
+			}
+			m.runRefreshMask(mask)
+		}
+	}
+}
+
+func (m *mountManager) runRefreshMask(mask uint32) {
+	st := m.getStore()
+	if st == nil || m.closedAtomic.Load() {
+		return
+	}
+	if m.cli != nil && !st.HasCapabilities() {
+		if caps, err := m.cli.Capabilities(); err == nil {
+			st.SetCapabilities(caps)
+		}
+	}
+	if mask&devtools.RefreshMaskAll != 0 {
+		st.RefreshAllSync()
+	} else {
+		if mask&devtools.RefreshMaskTab != 0 {
+			_ = st.RefreshForTabSync(st.ActiveTab.Peek())
+		}
+		if mask&devtools.RefreshMaskTree != 0 {
+			_ = st.RefreshTreeSync()
+		}
+		if mask&devtools.RefreshMaskAuditLayout != 0 {
+			_ = st.RefreshAuditLayoutSync()
+		}
+		if mask&devtools.RefreshMaskPerf != 0 {
+			_ = st.RefreshPerfSync()
+		}
+		if mask&devtools.RefreshMaskControls != 0 {
+			_ = st.RefreshControlsSync()
+		}
+		if mask&devtools.RefreshMaskVault != 0 {
+			_ = st.RefreshVaultSync()
+		}
+	}
+	m.postRefreshDone(nil, true)
+}
+
+func (m *mountManager) postRefreshDone(onDone func(), bump bool) {
+	if m == nil || m.h == nil || m.closedAtomic.Load() {
+		return
+	}
+	st := m.getStore()
+	m.h.postMain(func() {
+		if m.closedAtomic.Load() {
+			return
+		}
+		if onDone != nil {
+			onDone()
+		}
+		if st != nil {
+			if st.ActiveTab.Peek() == devtools.TabPerf {
+				m.refreshAtlasStatsOnMain()
+			}
+			if bump {
+				st.Bump()
+			}
+		}
+		m.h.syncOverlayFromMount()
+		m.h.renderCompositeOnMain()
+	})
 }
 
 func (h *Host) collectAtlasSnapshotOnMain() devtools.AtlasSnapshot {

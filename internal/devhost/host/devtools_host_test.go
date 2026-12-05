@@ -1,9 +1,12 @@
 package host
 
 import (
+	"fmt"
 	"image"
 	"net"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/mock"
+	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -434,7 +438,7 @@ func TestMountManagerThreeTargetHotSwitchFullScreenAndFallback(t *testing.T) {
 	if !panelWin.IsVisible() || panelWin.IsFocused() {
 		t.Fatalf("attached panel must be visible and non-activating: vis=%v focused=%v", panelWin.IsVisible(), panelWin.IsFocused())
 	}
-	wantPanelB := driver.Rect{X: 120 + 640 + 8, Y: 100, Width: 340, Height: 480}
+	wantPanelB := driver.Rect{X: 120 + 640 + 2, Y: 100, Width: 340, Height: 480}
 	if panelWin.Bounds() != wantPanelB {
 		t.Fatalf("initial attached panel bounds = %+v, want %+v", panelWin.Bounds(), wantPanelB)
 	}
@@ -445,7 +449,7 @@ func TestMountManagerThreeTargetHotSwitchFullScreenAndFallback(t *testing.T) {
 		parentWin.H.Moved()
 		parentWin.H.Resized()
 	})
-	wantMovedB := driver.Rect{X: 200 + 700 + 8, Y: 140, Width: 340, Height: 500}
+	wantMovedB := driver.Rect{X: 200 + 700 + 2, Y: 140, Width: 340, Height: 500}
 	if panelWin.Bounds() != wantMovedB {
 		t.Fatalf("attached panel did not follow parent move/resize: got=%+v want=%+v", panelWin.Bounds(), wantMovedB)
 	}
@@ -615,4 +619,542 @@ func TestDrawOrderScrubFilteringAndAtlasStats(t *testing.T) {
 	if allocs != 0 {
 		t.Fatalf("expected 0 allocs when scrub inactive, got %v", allocs)
 	}
+}
+
+func TestAttachedPanelUsesFramelessNonMovableWingOptions(t *testing.T) {
+	prevDisplays := mock.Displays
+	mock.Displays = []driver.Display{{
+		ID:       1,
+		Primary:  true,
+		Bounds:   driver.Rect{X: 0, Y: 0, Width: 1600, Height: 1000},
+		WorkArea: driver.Rect{X: 0, Y: 25, Width: 1600, Height: 975},
+	}}
+	t.Cleanup(func() { mock.Displays = prevDisplays })
+
+	mockB := mock.New()
+	mockB.AttachedPanelSupported = true
+	h, err := New(Config{
+		Backend:        mockB,
+		Addr:           "127.0.0.1:0",
+		CtlAddr:        "127.0.0.1:0",
+		SHMDir:         t.TempDir(),
+		GPUPref:        "software",
+		AppName:        "WingOptionsTest",
+		AlwaysShowPill: true,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{
+			Title:  "Parent",
+			X:      100,
+			Y:      80,
+			Width:  640,
+			Height: 480,
+		}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		h.win.Show()
+	})
+
+	if _, err := h.ApplyMount(ctl.MountConfig{
+		Mode:   ctl.MountAttachedPanel,
+		Edge:   "right",
+		Open:   true,
+		Width:  360,
+		Height: 640,
+	}); err != nil {
+		t.Fatalf("ApplyMount attached_panel: %v", err)
+	}
+
+	wins := mockB.Windows()
+	if len(wins) != 2 {
+		t.Fatalf("expected 2 windows, got %d", len(wins))
+	}
+	wing := wins[1]
+	o := wing.Opts
+	if !o.Frameless || o.CornerRadius != 10 || !o.HasShadow || !o.Resizable ||
+		o.Closable || o.Minimizable || o.Maximizable || o.Movable ||
+		!o.Panel || !o.AttachedPanel || o.Parent != h.win ||
+		!o.UseContentSize || o.MinSize != (driver.Size{Width: 300, Height: 360}) {
+		t.Fatalf("unexpected attached wing WindowOptions: %+v", o)
+	}
+	wantBounds := driver.Rect{X: 100 + 640 + 2, Y: 80, Width: 360, Height: 480}
+	if wing.Bounds() != wantBounds {
+		t.Fatalf("attached wing bounds = %+v, want %+v (Gap=2 flush wing)", wing.Bounds(), wantBounds)
+	}
+
+	if _, err := h.ApplyMount(ctl.MountConfig{
+		Mode:   ctl.MountDetachedWindow,
+		Open:   true,
+		Width:  520,
+		Height: 640,
+	}); err != nil {
+		t.Fatalf("ApplyMount detached_window: %v", err)
+	}
+	wins = mockB.Windows()
+	if len(wins) != 3 {
+		t.Fatalf("expected 3rd detached window, got %d", len(wins))
+	}
+	det := wins[2].Opts
+	if det.Frameless || !det.Closable || !det.Minimizable || !det.Movable || !det.Resizable || det.AttachedPanel || det.Panel {
+		t.Fatalf("unexpected detached WindowOptions: %+v", det)
+	}
+}
+
+func TestPickerHoverIsZeroUpstreamIPC(t *testing.T) {
+	mockB := mock.New()
+	var clockMu sync.Mutex
+	now := time.Unix(1700000000, 0)
+	nowFn := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	nodes := []ui.DevNodeInfo{
+		{ID: 1, Kind: "Col", TestID: "root", Bounds: geom.RectF{X: 0, Y: 0, W: 450, H: 400}, Visible: true},
+		{ID: 2, Parent: 1, Kind: "Row", TestID: "panel", Bounds: geom.RectF{X: 30, Y: 30, W: 320, H: 220}, Visible: true},
+		{ID: 3, Parent: 2, Kind: "Box", TestID: "deep-btn", Bounds: geom.RectF{X: 60, Y: 60, W: 120, H: 80}, Visible: true},
+		{ID: 4, Parent: 2, Kind: "Scope", TestID: "btn-scope", Bounds: geom.RectF{X: 60, Y: 60, W: 120, H: 80}, Visible: true},
+		{ID: 5, Kind: "Scope", TestID: "outer-scope", Bounds: geom.RectF{X: 500, Y: 420, W: 120, H: 80}, Visible: true},
+	}
+
+	var cmdMu sync.Mutex
+	var cmds []string
+	recordCmd := func(name string) {
+		cmdMu.Lock()
+		cmds = append(cmds, name)
+		cmdMu.Unlock()
+	}
+	upSrv := startMockUpstreamServer(t, probe.NewRecorder(false), map[string]ctl.RawCommandHandler{
+		"tree": func(_ []string, _ string) (any, error) {
+			recordCmd("tree")
+			return nodes, nil
+		},
+		"pick": func(args []string, _ string) (any, error) {
+			recordCmd("pick " + strings.Join(args, " "))
+			return nodes, nil
+		},
+		"highlight": func(args []string, _ string) (any, error) {
+			recordCmd("highlight " + strings.Join(args, " "))
+			return map[string]any{"ok": true}, nil
+		},
+	})
+	defer upSrv.Close()
+
+	h, err := New(Config{
+		Backend:         mockB,
+		Addr:            "127.0.0.1:0",
+		CtlAddr:         "127.0.0.1:0",
+		UpstreamCtlAddr: upSrv.Addr(),
+		SHMDir:          t.TempDir(),
+		GPUPref:         "software",
+		AppName:         "ZeroIPCPicker",
+		AlwaysShowPill:  true,
+		NowFn:           nowFn,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "Picker", Width: 800, Height: 600}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		h.renderCompositeOnMain()
+	})
+	mw := mockB.Windows()[0]
+
+	st := h.Store()
+	if err := st.RefreshTreeSync(); err != nil {
+		t.Fatalf("RefreshTreeSync: %v", err)
+	}
+	cmdMu.Lock()
+	cmds = nil
+	cmdMu.Unlock()
+
+	h.onMainSync(func() {
+		st.SetPickerActive(true)
+		h.renderCompositeOnMain()
+	})
+
+	// Dispatch 50 PointerMove events over nested nodes and verify deepest concrete match
+	// (concrete Box #3 beats Scope #4 and Row #2; Scope #5 matches only when no concrete node hits).
+	for i := 0; i < 50; i++ {
+		h.onMainSync(func() {
+			advance(40 * time.Millisecond)
+			switch i % 3 {
+			case 0:
+				x := 80.0 + float64(i%10)*2
+				y := 90.0 + float64(i%5)*2
+				mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: x, Y: y})
+				if got := st.HoveredNodeID.Peek(); got != 3 {
+					t.Fatalf("step %d (%v,%v): expected deepest concrete node 3 (not Scope 4), got %d", i, x, y, got)
+				}
+			case 1:
+				x := 260.0 + float64(i%10)*2
+				y := 180.0 + float64(i%5)*2
+				mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: x, Y: y})
+				if got := st.HoveredNodeID.Peek(); got != 2 {
+					t.Fatalf("step %d (%v,%v): expected Row node 2, got %d", i, x, y, got)
+				}
+			default:
+				x := 520.0 + float64(i%10)*2
+				y := 450.0 + float64(i%5)*2
+				mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: x, Y: y})
+				if got := st.HoveredNodeID.Peek(); got != 5 {
+					t.Fatalf("step %d (%v,%v): expected fallback Scope node 5, got %d", i, x, y, got)
+				}
+			}
+		})
+	}
+
+	// Give any async worker a chance to flush so we prove zero upstream pick/highlight happened.
+	time.Sleep(30 * time.Millisecond)
+	cmdMu.Lock()
+	gotCmds := append([]string(nil), cmds...)
+	cmdMu.Unlock()
+	for _, c := range gotCmds {
+		if strings.HasPrefix(c, "pick") || strings.HasPrefix(c, "highlight") {
+			t.Fatalf("expected 0 upstream pick/highlight calls during 50 PointerMoves, got %q (all=%v)", c, gotCmds)
+		}
+	}
+}
+
+func TestDevToolsRefreshDoesNotBlockMainThread(t *testing.T) {
+	mockB := mock.New()
+	var (
+		cmdMu      sync.Mutex
+		cmds       []string
+		treeCalls  atomic.Int32
+		auditCalls atomic.Int32
+	)
+	nodes := []ui.DevNodeInfo{
+		{ID: 1, Kind: "Col", TestID: "root", Bounds: geom.RectF{X: 0, Y: 0, W: 800, H: 600}, Visible: true},
+		{ID: 2, Parent: 1, Kind: "Box", TestID: "card", Bounds: geom.RectF{X: 20, Y: 20, W: 200, H: 100}, Visible: true},
+	}
+
+	slowHandler := func(name string, payload any) ctl.RawCommandHandler {
+		return func(_ []string, _ string) (any, error) {
+			time.Sleep(50 * time.Millisecond)
+			cmdMu.Lock()
+			cmds = append(cmds, name)
+			cmdMu.Unlock()
+			return payload, nil
+		}
+	}
+
+	upSrv := startMockUpstreamServer(t, probe.NewRecorder(false), map[string]ctl.RawCommandHandler{
+		"tree": func(_ []string, _ string) (any, error) {
+			time.Sleep(50 * time.Millisecond)
+			treeCalls.Add(1)
+			cmdMu.Lock()
+			cmds = append(cmds, "tree")
+			cmdMu.Unlock()
+			return nodes, nil
+		},
+		ctl.CmdAuditLayout: func(_ []string, _ string) (any, error) {
+			time.Sleep(50 * time.Millisecond)
+			auditCalls.Add(1)
+			cmdMu.Lock()
+			cmds = append(cmds, ctl.CmdAuditLayout)
+			cmdMu.Unlock()
+			return ctl.AuditLayoutResult{NodeCount: len(nodes)}, nil
+		},
+		ctl.CmdAuditIdle:    slowHandler(ctl.CmdAuditIdle, ctl.AuditIdleResult{Idle: true}),
+		ctl.CmdNodeOverride: slowHandler(ctl.CmdNodeOverride, ctl.NodeOverrideResult{}),
+		"env":               slowHandler("env", devtools.EnvState{Dark: true, Scale: 1}),
+		"motion":            slowHandler("motion", map[string]any{"time_scale": 1.0}),
+		"overlay":           slowHandler("overlay", map[string]string{"overlay": "off"}),
+		"token":             slowHandler("token", devtools.TokenState{}),
+		"frames":            slowHandler("frames", []probe.FrameRecord{}),
+	})
+	defer upSrv.Close()
+
+	h, err := New(Config{
+		Backend:         mockB,
+		Addr:            "127.0.0.1:0",
+		CtlAddr:         "127.0.0.1:0",
+		UpstreamCtlAddr: upSrv.Addr(),
+		SHMDir:          t.TempDir(),
+		GPUPref:         "software",
+		AppName:         "NonBlockingTest",
+		AlwaysShowPill:  true,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "Async", Width: 800, Height: 600}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		h.renderCompositeOnMain()
+	})
+
+	st := h.Store()
+	var openElapsed time.Duration
+	var openErr error
+	h.onMainSync(func() {
+		start := time.Now()
+		openErr = h.OpenDevTools()
+		openElapsed = time.Since(start)
+	})
+	if openErr != nil {
+		t.Fatalf("OpenDevTools: %v", openErr)
+	}
+	if openElapsed >= 5*time.Millisecond {
+		t.Fatalf("OpenDevTools blocked main thread for %v (want <5ms)", openElapsed)
+	}
+
+	// Verify Store mutation methods also return immediately without blocking main thread.
+	h.onMainSync(func() {
+		start := time.Now()
+		st.SelectNode(2)
+		_ = st.SetEnv("dark=false")
+		if d := time.Since(start); d >= 5*time.Millisecond {
+			t.Fatalf("SelectNode/SetEnv blocked main thread for %v (want <5ms)", d)
+		}
+	})
+
+	// Coalesce burst of rapid RefreshMaskTree requests while worker is busy.
+	h.mount.scheduleRefresh(devtools.RefreshMaskTree)
+	h.mount.scheduleRefresh(devtools.RefreshMaskTree)
+	h.mount.scheduleRefresh(devtools.RefreshMaskTree)
+
+	// Wait for async data (both tree and audit-layout) to arrive via coalesced worker + postMain.
+	waitDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(waitDeadline) {
+		if st.NodeCount() == len(nodes) && st.SnapshotAuditLayout().NodeCount == len(nodes) && !st.LastSyncTime().IsZero() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st.NodeCount() != len(nodes) {
+		t.Fatalf("expected async Store.Nodes=%d, got %d", len(nodes), st.NodeCount())
+	}
+	if st.SnapshotAuditLayout().NodeCount != len(nodes) {
+		t.Fatalf("expected async AuditLayout.NodeCount=%d, got %d", len(nodes), st.SnapshotAuditLayout().NodeCount)
+	}
+
+	// Opening TabElements must only have fetched tree + audit-layout (not frames/env/motion/overlay/audit-idle).
+	if auditCalls.Load() == 0 || treeCalls.Load() == 0 {
+		t.Fatalf("expected tree (%d) and audit-layout (%d) calls", treeCalls.Load(), auditCalls.Load())
+	}
+	if treeCalls.Load() > 3 {
+		t.Fatalf("expected coalesced worker to keep tree calls small (<=3), got %d", treeCalls.Load())
+	}
+}
+
+func TestStoreRefreshForTabSelectivityAndAsyncDispatch(t *testing.T) {
+	var mu sync.Mutex
+	var cmds []string
+	rec := func(line string) {
+		mu.Lock()
+		cmds = append(cmds, line)
+		mu.Unlock()
+	}
+	cli := &testStubDevClient{onCmd: rec}
+	st := devtools.NewStore(cli)
+
+	// 1. TabElements (no overrides): fetches ONLY tree + audit-layout.
+	if err := st.RefreshForTab(devtools.TabElements); err != nil {
+		t.Fatalf("RefreshForTab(TabElements): %v", err)
+	}
+	mu.Lock()
+	gotElem := append([]string(nil), cmds...)
+	cmds = nil
+	mu.Unlock()
+	if len(gotElem) != 2 || gotElem[0] != "tree" || gotElem[1] != ctl.CmdAuditLayout {
+		t.Fatalf("TabElements fetched %v, want [tree audit-layout]", gotElem)
+	}
+
+	// 2. TabPerf: fetches ONLY frames + jank-bundle + frame-capture list.
+	if err := st.RefreshForTab(devtools.TabPerf); err != nil {
+		t.Fatalf("RefreshForTab(TabPerf): %v", err)
+	}
+	mu.Lock()
+	gotPerf := append([]string(nil), cmds...)
+	cmds = nil
+	mu.Unlock()
+	if len(gotPerf) != 3 || gotPerf[0] != "frames 0" || gotPerf[1] != ctl.CmdJankBundle+" 16" || gotPerf[2] != ctl.CmdFrameCapture+" list" {
+		t.Fatalf("TabPerf fetched %v, want [frames 0, jank-bundle 16, frame-capture list]", gotPerf)
+	}
+
+	// 3. TabVault: fetches ONLY vault + tokens.
+	if err := st.RefreshForTab(devtools.TabVault); err != nil {
+		t.Fatalf("RefreshForTab(TabVault): %v", err)
+	}
+	mu.Lock()
+	gotVault := append([]string(nil), cmds...)
+	cmds = nil
+	mu.Unlock()
+	if len(gotVault) != 2 || gotVault[0] != ctl.CmdVault+" list" || gotVault[1] != "token list" {
+		t.Fatalf("TabVault fetched %v, want [vault list, token list]", gotVault)
+	}
+
+	// 4. TabControls: fetches env + motion + overlay + explain-input + token + audit-layout + audit-idle + vault.
+	if err := st.RefreshForTab(devtools.TabControls); err != nil {
+		t.Fatalf("RefreshForTab(TabControls): %v", err)
+	}
+	mu.Lock()
+	gotCtrl := append([]string(nil), cmds...)
+	cmds = nil
+	mu.Unlock()
+	for _, forbidden := range []string{"tree", "frames 0", ctl.CmdFrameCapture} {
+		for _, c := range gotCtrl {
+			if strings.HasPrefix(c, forbidden) {
+				t.Fatalf("TabControls unexpectedly fetched %q (all=%v)", c, gotCtrl)
+			}
+		}
+	}
+}
+
+type testStubDevClient struct {
+	onCmd func(string)
+}
+
+func (c *testStubDevClient) Command(line string) (ctl.Response, error) {
+	if c.onCmd != nil {
+		c.onCmd(line)
+	}
+	return ctl.Response{OK: true}, nil
+}
+
+func (c *testStubDevClient) DoJSON(line string, _ any) error {
+	_, err := c.Command(line)
+	return err
+}
+
+func (c *testStubDevClient) Capabilities() (ctl.Capabilities, error) {
+	return ctl.Capabilities{LiveHost: true}, nil
+}
+
+func TestInWindowSashResizesDrawerSmoothlyWithoutUpstreamRPC(t *testing.T) {
+	mockB := mock.New()
+	var upCalls atomic.Int32
+	upSrv := startMockUpstreamServer(t, probe.NewRecorder(false), map[string]ctl.RawCommandHandler{
+		"tree": func(_ []string, _ string) (any, error) {
+			upCalls.Add(1)
+			return []ui.DevNodeInfo{}, nil
+		},
+	})
+	defer upSrv.Close()
+
+	h, err := New(Config{
+		Backend:         mockB,
+		Addr:            "127.0.0.1:0",
+		CtlAddr:         "127.0.0.1:0",
+		UpstreamCtlAddr: upSrv.Addr(),
+		SHMDir:          t.TempDir(),
+		GPUPref:         "software",
+		AppName:         "SashTest",
+		AlwaysShowPill:  true,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "Sash", Width: 800, Height: 600}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		h.renderCompositeOnMain()
+	})
+	mw := mockB.Windows()[0]
+
+	if _, err := h.ApplyMount(ctl.MountConfig{
+		Mode:   ctl.MountInWindow,
+		Edge:   "bottom",
+		Open:   true,
+		Height: 260,
+	}); err != nil {
+		t.Fatalf("ApplyMount: %v", err)
+	}
+	// Let initial open refresh finish, then reset counter.
+	time.Sleep(50 * time.Millisecond)
+	upCalls.Store(0)
+
+	var sashBounds geom.RectF
+	h.onMainSync(func() {
+		h.renderCompositeOnMain()
+		for _, n := range h.overlay.view.DevTreeSnapshot() {
+			if n.TestID == "dev-inwindow-sash" {
+				sashBounds = n.Bounds
+				break
+			}
+		}
+	})
+	if sashBounds.W <= 0 || sashBounds.H != 4 {
+		t.Fatalf("expected 4px dev-inwindow-sash, got %+v", sashBounds)
+	}
+
+	// Drag sash upward by 80px -> height grows from 260 to 340, clamped <= 450 (75% of 600), min >= 220.
+	sx := sashBounds.X + sashBounds.W*0.5
+	sy := sashBounds.Y + sashBounds.H*0.5
+	h.onMainSync(func() {
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: sx, Y: sy, Timestamp: 10 * time.Millisecond})
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerDown, X: sx, Y: sy, Button: 0, Clicks: 1, Timestamp: 20 * time.Millisecond})
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: sx, Y: sy - 80, Timestamp: 36 * time.Millisecond})
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: sx, Y: sy - 400, Timestamp: 52 * time.Millisecond})
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerUp, X: sx, Y: sy - 400, Button: 0, Timestamp: 68 * time.Millisecond})
+		h.renderCompositeOnMain()
+	})
+
+	gotH := h.Store().Mount.Peek().Height
+	if gotH != 450 {
+		t.Fatalf("expected sash drag clamped to 75%% viewport (450), got %d", gotH)
+	}
+	if upCalls.Load() != 0 {
+		t.Fatalf("expected 0 upstream RPCs during in-window sash drag, got %d", upCalls.Load())
+	}
+	_ = fmt.Sprintf("verified sash drag height=%d", gotH)
 }
