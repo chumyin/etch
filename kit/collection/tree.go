@@ -256,350 +256,352 @@ func TreeView[T comparable](
 		loop = *o.Loop
 	}
 
-	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-		ctrl := ui.Use(c, func() *treeController[T] {
-			return &treeController[T]{
-				focusedKey: ui.NewState(ui.NodeKey(0)),
-			}
+	var treeStates input.AccessStates = input.AccessVertical
+	if (state != nil && state.Selection != nil && state.Selection.Mode() == focus.SelectionMultiple) ||
+		((state == nil || state.Selection == nil) && o.SelectionMode == focus.SelectionMultiple) {
+		treeStates |= input.AccessMultiselectable
+	}
+
+	root := ui.Col(c).
+		Access(ui.Access{
+			Role:        input.RoleTree,
+			Label:       o.Label,
+			Description: o.Description,
+			TestID:      o.TestID,
+			States:      treeStates,
 		})
 
-		st := state
-		if st == nil {
-			if ctrl.fallbackState == nil {
-				ctrl.fallbackState = NewTreeState[T](o.SelectionMode)
-			}
-			st = ctrl.fallbackState
-		}
-		if st.Roving == nil {
-			st.Roving = focus.NewRovingController(focus.RovingOpts{Orientation: focus.Vertical})
-		}
-		if st.Selection == nil {
-			st.Selection = focus.NewSelectionModel[T](o.SelectionMode)
-		}
-		if o.TypeaheadReset > 0 {
-			st.Typeahead.ResetDelay = o.TypeaheadReset
-		}
-
-		rovingOpts := focus.RovingOpts{
-			Orientation: focus.Vertical,
-			Loop:        loop,
-		}
-		st.Roving.SetOpts(rovingOpts)
-
-		_ = st.Version(c)
-		_ = st.Selection.Version(c)
-		focusedKey := ctrl.focusedKey.Get(c)
-
-		sel := st.Selection
-		selMode := sel.Mode()
-
-		flat := flattenVisibleTree(roots, st, o, ctrl.flatBuf)
-		ctrl.flatBuf = flat
-		count := len(flat)
-
-		ordered := ctrl.orderedBuf[:0]
-		for i := range flat {
-			ordered = append(ordered, flat[i].item)
-		}
-		ctrl.orderedBuf = ordered
-
-		st.Roving.Begin(count)
-		for i := range count {
-			st.Roving.Register(i, c.KeyID(flat[i].item), flat[i].disabled)
-		}
-
-		labelAt := func(i int) string {
-			if i < 0 || i >= count {
-				return ""
-			}
-			return resolveItemLabel(flat[i].item, o.ItemLabel)
-		}
-		disabledAt := func(i int) bool {
-			if i < 0 || i >= count {
-				return true
-			}
-			return flat[i].disabled
-		}
-		notifySelection := func() {
-			if o.OnChange != nil {
-				o.OnChange(sel.Items())
-			}
-		}
-
-		var treeStates input.AccessStates = input.AccessVertical
-		if selMode == focus.SelectionMultiple {
-			treeStates |= input.AccessMultiselectable
-		}
-
-		root = ui.Col(c.KeyStr("root")).
-			Access(ui.Access{
-				Role:        input.RoleTree,
-				Label:       o.Label,
-				Description: o.Description,
-				TestID:      o.TestID,
-				States:      treeStates,
+	root.Body(func() {
+		ui.ScopeWhen(c.KeyStr("_body"), true, func(c *ui.Ctx) {
+			ctrl := ui.Use(c, func() *treeController[T] {
+				return &treeController[T]{
+					focusedKey: ui.NewState(ui.NodeKey(0)),
+				}
 			})
 
-		root.Body(func() {
-			if renderNode == nil {
-				return
+			st := state
+			if st == nil {
+				if ctrl.fallbackState == nil {
+					ctrl.fallbackState = NewTreeState[T](o.SelectionMode)
+				}
+				st = ctrl.fallbackState
 			}
+			if st.Roving == nil {
+				st.Roving = focus.NewRovingController(focus.RovingOpts{Orientation: focus.Vertical})
+			}
+			if st.Selection == nil {
+				st.Selection = focus.NewSelectionModel[T](o.SelectionMode)
+			}
+			if o.TypeaheadReset > 0 {
+				st.Typeahead.ResetDelay = o.TypeaheadReset
+			}
+
+			rovingOpts := focus.RovingOpts{
+				Orientation: focus.Vertical,
+				Loop:        loop,
+			}
+			st.Roving.SetOpts(rovingOpts)
+
+			_ = st.Version(c)
+			_ = st.Selection.Version(c)
+			focusedKey := ctrl.focusedKey.Get(c)
+
+			sel := st.Selection
+			selMode := sel.Mode()
+
+			flat := flattenVisibleTree(roots, st, o, ctrl.flatBuf)
+			ctrl.flatBuf = flat
+			count := len(flat)
+
+			ordered := ctrl.orderedBuf[:0]
 			for i := range flat {
-				idx := i
-				nd := flat[idx]
-				itemKey := c.KeyID(nd.item)
-				selected := selMode != focus.SelectionNone && sel.IsSelected(nd.item)
-				focused := focusedKey != 0 && focusedKey == itemKey
-				lbl := labelAt(idx)
+				ordered = append(ordered, flat[i].item)
+			}
+			ctrl.orderedBuf = ordered
 
-				var states input.AccessStates
-				if nd.disabled {
-					states |= input.AccessDisabled
-				} else {
-					states |= input.AccessFocusable
-				}
-				if selMode != focus.SelectionNone && !nd.disabled {
-					states |= input.AccessSelectable
-				}
-				if selected {
-					states |= input.AccessSelected | input.AccessChecked
-				}
-				if nd.expandable {
-					states |= input.AccessExpandable
-					if nd.expanded {
-						states |= input.AccessExpanded
-					}
-				}
+			st.Roving.Begin(count)
+			for i := range count {
+				st.Roving.Register(i, c.KeyID(flat[i].item), flat[i].disabled)
+			}
 
-				var actions input.AccessActions
-				if !nd.disabled {
-					actions = input.ActionPress
-					if nd.expandable {
-						actions |= input.ActionExpand | input.ActionCollapse
-					}
+			labelAt := func(i int) string {
+				if i < 0 || i >= count {
+					return ""
 				}
+				return resolveItemLabel(flat[i].item, o.ItemLabel)
+			}
+			disabledAt := func(i int) bool {
+				if i < 0 || i >= count {
+					return true
+				}
+				return flat[i].disabled
+			}
+			notifySelection := func() {
+				if o.OnChange != nil {
+					o.OnChange(sel.Items())
+				}
+			}
 
-				setExpanded := func(want bool) {
-					if nd.disabled || !nd.expandable {
-						return
-					}
-					var changed bool
-					if want {
-						changed = st.Expand(nd.item)
+			ui.Col(c.KeyStr("_rows")).Size(ui.Fill, ui.Hug).Body(func() {
+				if renderNode == nil {
+					return
+				}
+				for i := range flat {
+					idx := i
+					nd := flat[idx]
+					itemKey := c.KeyID(nd.item)
+					selected := selMode != focus.SelectionNone && sel.IsSelected(nd.item)
+					focused := focusedKey != 0 && focusedKey == itemKey
+					lbl := labelAt(idx)
+
+					var states input.AccessStates
+					if nd.disabled {
+						states |= input.AccessDisabled
 					} else {
-						changed = st.Collapse(nd.item)
+						states |= input.AccessFocusable
 					}
-					if changed && o.OnExpandChange != nil {
-						o.OnExpandChange(nd.item, want)
+					if selMode != focus.SelectionNone && !nd.disabled {
+						states |= input.AccessSelectable
 					}
-				}
+					if selected {
+						states |= input.AccessSelected | input.AccessChecked
+					}
+					if nd.expandable {
+						states |= input.AccessExpandable
+						if nd.expanded {
+							states |= input.AccessExpanded
+						}
+					}
 
-				h := ui.Row(c.Key(nd.item)).
-					Focusable().
-					TabIndex(st.Roving.TabIndex(c, idx)).
-					Disabled(nd.disabled).
-					Access(ui.Access{
-						Role:     input.RoleTreeItem,
-						Label:    lbl,
-						Level:    nd.level,
-						PosInSet: nd.posInSet,
-						SetSize:  nd.setSize,
-						States:   states,
-						Actions:  actions,
-						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-							if nd.disabled {
+					var actions input.AccessActions
+					if !nd.disabled {
+						actions = input.ActionPress
+						if nd.expandable {
+							actions |= input.ActionExpand | input.ActionCollapse
+						}
+					}
+
+					setExpanded := func(want bool) {
+						if nd.disabled || !nd.expandable {
+							return
+						}
+						var changed bool
+						if want {
+							changed = st.Expand(nd.item)
+						} else {
+							changed = st.Collapse(nd.item)
+						}
+						if changed && o.OnExpandChange != nil {
+							o.OnExpandChange(nd.item, want)
+						}
+					}
+
+					h := ui.Row(c.Key(nd.item)).
+						Focusable().
+						TabIndex(st.Roving.TabIndex(c, idx)).
+						Disabled(nd.disabled).
+						Access(ui.Access{
+							Role:     input.RoleTreeItem,
+							Label:    lbl,
+							Level:    nd.level,
+							PosInSet: nd.posInSet,
+							SetSize:  nd.setSize,
+							States:   states,
+							Actions:  actions,
+							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+								if nd.disabled {
+									return false
+								}
+								switch kind {
+								case input.AccessPress:
+									st.Roving.FocusItem(c, idx)
+									if selMode != focus.SelectionNone {
+										sel.Select(nd.item)
+										notifySelection()
+									}
+									if o.OnActivate != nil {
+										o.OnActivate(nd.item)
+									}
+									return true
+								case input.AccessExpand:
+									if nd.expandable {
+										setExpanded(true)
+										return true
+									}
+								case input.AccessCollapse:
+									if nd.expandable {
+										setExpanded(false)
+										return true
+									}
+								}
 								return false
+							},
+						}).
+						OnFocus(func(bool) {
+							st.Roving.SetActive(idx)
+							ctrl.focusedKey.Set(itemKey)
+						}).
+						OnBlur(func() {
+							if ctrl.focusedKey.Peek() == itemKey {
+								ctrl.focusedKey.Set(0)
 							}
-							switch kind {
-							case input.AccessPress:
-								st.Roving.FocusItem(c, idx)
-								if selMode != focus.SelectionNone {
+						}).
+						Input(func() ui.Input {
+							var downMods input.Modifiers
+							return ui.Input{
+								OnPointerDown: func(ev *ui.InputEvent) {
+									downMods = ev.Mods
+								},
+								OnClick: func(ev *ui.InputEvent) {
+									mods := ev.Mods | downMods
+									downMods = 0
+									if nd.disabled {
+										return
+									}
+									st.Roving.FocusItem(c, idx)
+									if selMode != focus.SelectionNone {
+										if sel.HandleClick(ordered, nd.item, mods, o.ItemDisabled) {
+											notifySelection()
+										}
+									}
+									if ev.Clicks >= 2 {
+										if o.OnActivate != nil {
+											o.OnActivate(nd.item)
+										} else if nd.expandable {
+											setExpanded(!nd.expanded)
+										}
+									}
+								},
+							}
+						}()).
+						OnKeyDown(func(ev *ui.InputEvent) {
+							if nd.disabled {
+								return
+							}
+							shift := ev.Mods&input.ModShift != 0
+							cmd := ev.Mods&(input.ModCtrl|input.ModSuper) != 0
+
+							// '*' expands all expandable siblings at the same level.
+							if ev.Text == "*" || (ev.Key == input.Key8 && shift) {
+								for si := range flat {
+									sib := flat[si]
+									if sib.parentFlat == nd.parentFlat && sib.expandable && !sib.disabled {
+										if st.Expand(sib.item) && o.OnExpandChange != nil {
+											o.OnExpandChange(sib.item, true)
+										}
+									}
+								}
+								ev.StopPropagation()
+								return
+							}
+
+							switch ev.Key {
+							case input.KeyRight:
+								if nd.expandable && !nd.expanded {
+									setExpanded(true)
+								} else if nd.expandable && nd.expanded {
+									// Move focus to first enabled direct child.
+									for ci := idx + 1; ci < count; ci++ {
+										if flat[ci].parentFlat == idx && !flat[ci].disabled {
+											st.Roving.FocusItem(c, ci)
+											c.ScrollIntoView(c.KeyID(flat[ci].item), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+											break
+										}
+										if flat[ci].level <= nd.level {
+											break
+										}
+									}
+								}
+								ev.StopPropagation()
+								return
+
+							case input.KeyLeft:
+								if nd.expandable && nd.expanded {
+									setExpanded(false)
+								} else if nd.parentFlat >= 0 && !flat[nd.parentFlat].disabled {
+									st.Roving.FocusItem(c, nd.parentFlat)
+									c.ScrollIntoView(c.KeyID(flat[nd.parentFlat].item), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+								}
+								ev.StopPropagation()
+								return
+							}
+
+							if nxt, moved := st.Roving.HandleKey(c, idx, ev); moved {
+								c.ScrollIntoView(c.KeyID(flat[nxt].item), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+								if shift && selMode == focus.SelectionMultiple {
+									sel.SelectRange(ordered, flat[nxt].item, o.ItemDisabled)
+									notifySelection()
+								}
+								return
+							}
+
+							switch ev.Key {
+							case input.KeyA:
+								if cmd && selMode == focus.SelectionMultiple {
+									sel.SelectAll(ordered, o.ItemDisabled)
+									notifySelection()
+									ev.StopPropagation()
+								}
+							case input.KeySpace:
+								if selMode == focus.SelectionMultiple {
+									if shift {
+										sel.SelectRange(ordered, nd.item, o.ItemDisabled)
+									} else {
+										sel.Toggle(nd.item)
+									}
+									notifySelection()
+								} else if selMode == focus.SelectionSingle {
+									sel.Select(nd.item)
+									notifySelection()
+								}
+								if o.OnActivate != nil && selMode != focus.SelectionMultiple {
+									o.OnActivate(nd.item)
+								}
+								ev.StopPropagation()
+							case input.KeyEnter:
+								if selMode == focus.SelectionMultiple {
+									if shift {
+										sel.SelectRange(ordered, nd.item, o.ItemDisabled)
+									} else if cmd {
+										sel.Toggle(nd.item)
+									} else {
+										sel.Select(nd.item)
+									}
+									notifySelection()
+								} else if selMode == focus.SelectionSingle {
 									sel.Select(nd.item)
 									notifySelection()
 								}
 								if o.OnActivate != nil {
 									o.OnActivate(nd.item)
 								}
-								return true
-							case input.AccessExpand:
-								if nd.expandable {
-									setExpanded(true)
-									return true
-								}
-							case input.AccessCollapse:
-								if nd.expandable {
-									setExpanded(false)
-									return true
-								}
-							}
-							return false
-						},
-					}).
-					OnFocus(func(bool) {
-						st.Roving.SetActive(idx)
-						ctrl.focusedKey.Set(itemKey)
-					}).
-					OnBlur(func() {
-						if ctrl.focusedKey.Peek() == itemKey {
-							ctrl.focusedKey.Set(0)
-						}
-					}).
-					Input(func() ui.Input {
-						var downMods input.Modifiers
-						return ui.Input{
-							OnPointerDown: func(ev *ui.InputEvent) {
-								downMods = ev.Mods
-							},
-							OnClick: func(ev *ui.InputEvent) {
-								mods := ev.Mods | downMods
-								downMods = 0
-								if nd.disabled {
-									return
-								}
-								st.Roving.FocusItem(c, idx)
-								if selMode != focus.SelectionNone {
-									if sel.HandleClick(ordered, nd.item, mods, o.ItemDisabled) {
-										notifySelection()
-									}
-								}
-								if ev.Clicks >= 2 {
-									if o.OnActivate != nil {
-										o.OnActivate(nd.item)
-									} else if nd.expandable {
-										setExpanded(!nd.expanded)
-									}
-								}
-							},
-						}
-					}()).
-					OnKeyDown(func(ev *ui.InputEvent) {
-						if nd.disabled {
-							return
-						}
-						shift := ev.Mods&input.ModShift != 0
-						cmd := ev.Mods&(input.ModCtrl|input.ModSuper) != 0
-
-						// '*' expands all expandable siblings at the same level.
-						if ev.Text == "*" || (ev.Key == input.Key8 && shift) {
-							for si := range flat {
-								sib := flat[si]
-								if sib.parentFlat == nd.parentFlat && sib.expandable && !sib.disabled {
-									if st.Expand(sib.item) && o.OnExpandChange != nil {
-										o.OnExpandChange(sib.item, true)
-									}
-								}
-							}
-							ev.StopPropagation()
-							return
-						}
-
-						switch ev.Key {
-						case input.KeyRight:
-							if nd.expandable && !nd.expanded {
-								setExpanded(true)
-							} else if nd.expandable && nd.expanded {
-								// Move focus to first enabled direct child.
-								for ci := idx + 1; ci < count; ci++ {
-									if flat[ci].parentFlat == idx && !flat[ci].disabled {
-										st.Roving.FocusItem(c, ci)
-										c.ScrollIntoView(c.KeyID(flat[ci].item), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
-										break
-									}
-									if flat[ci].level <= nd.level {
-										break
-									}
-								}
-							}
-							ev.StopPropagation()
-							return
-
-						case input.KeyLeft:
-							if nd.expandable && nd.expanded {
-								setExpanded(false)
-							} else if nd.parentFlat >= 0 && !flat[nd.parentFlat].disabled {
-								st.Roving.FocusItem(c, nd.parentFlat)
-								c.ScrollIntoView(c.KeyID(flat[nd.parentFlat].item), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
-							}
-							ev.StopPropagation()
-							return
-						}
-
-						if nxt, moved := st.Roving.HandleKey(c, idx, ev); moved {
-							c.ScrollIntoView(c.KeyID(flat[nxt].item), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
-							if shift && selMode == focus.SelectionMultiple {
-								sel.SelectRange(ordered, flat[nxt].item, o.ItemDisabled)
-								notifySelection()
-							}
-							return
-						}
-
-						switch ev.Key {
-						case input.KeyA:
-							if cmd && selMode == focus.SelectionMultiple {
-								sel.SelectAll(ordered, o.ItemDisabled)
-								notifySelection()
 								ev.StopPropagation()
-							}
-						case input.KeySpace:
-							if selMode == focus.SelectionMultiple {
-								if shift {
-									sel.SelectRange(ordered, nd.item, o.ItemDisabled)
-								} else {
-									sel.Toggle(nd.item)
+							default:
+								if match, ok := st.Typeahead.MatchKey(ev, count, idx, labelAt, disabledAt); ok {
+									st.Roving.FocusItem(c, match)
+									c.ScrollIntoView(c.KeyID(flat[match].item), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
+									ev.StopPropagation()
 								}
-								notifySelection()
-							} else if selMode == focus.SelectionSingle {
-								sel.Select(nd.item)
-								notifySelection()
 							}
-							if o.OnActivate != nil && selMode != focus.SelectionMultiple {
-								o.OnActivate(nd.item)
-							}
-							ev.StopPropagation()
-						case input.KeyEnter:
-							if selMode == focus.SelectionMultiple {
-								if shift {
-									sel.SelectRange(ordered, nd.item, o.ItemDisabled)
-								} else if cmd {
-									sel.Toggle(nd.item)
-								} else {
-									sel.Select(nd.item)
-								}
-								notifySelection()
-							} else if selMode == focus.SelectionSingle {
-								sel.Select(nd.item)
-								notifySelection()
-							}
-							if o.OnActivate != nil {
-								o.OnActivate(nd.item)
-							}
-							ev.StopPropagation()
-						default:
-							if match, ok := st.Typeahead.MatchKey(ev, count, idx, labelAt, disabledAt); ok {
-								st.Roving.FocusItem(c, match)
-								c.ScrollIntoView(c.KeyID(flat[match].item), ui.ScrollIntoOpts{Margin: ui.PadAll(4)})
-								ev.StopPropagation()
-							}
-						}
+						})
+
+					if !nd.disabled {
+						h = h.Cursor(input.CursorPointer)
+					}
+
+					renderNode(c, h, nd.item, TreeNodeState[T]{
+						Level:       nd.level,
+						PosInSet:    nd.posInSet,
+						SetSize:     nd.setSize,
+						Expandable:  nd.expandable,
+						Expanded:    nd.expanded,
+						Selected:    selected,
+						Focused:     focused,
+						Disabled:    nd.disabled,
+						HasChildren: nd.hasKids,
 					})
-
-				if !nd.disabled {
-					h = h.Cursor(input.CursorPointer)
 				}
-
-				renderNode(c, h, nd.item, TreeNodeState[T]{
-					Level:       nd.level,
-					PosInSet:    nd.posInSet,
-					SetSize:     nd.setSize,
-					Expandable:  nd.expandable,
-					Expanded:    nd.expanded,
-					Selected:    selected,
-					Focused:     focused,
-					Disabled:    nd.disabled,
-					HasChildren: nd.hasKids,
-				})
-			}
+			})
 		})
 	})
 

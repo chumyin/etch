@@ -279,189 +279,188 @@ func VirtualList(c *ui.Ctx, opts VirtualListOpts) ui.Handle {
 		return ui.Handle{}
 	}
 
+	overscan := opts.Overscan
+	if overscan == 0 {
+		overscan = 2
+	} else if overscan < 0 {
+		overscan = 0
+	}
+
+	initVPH := opts.ViewportHeight
+	if initVPH <= 0 {
+		initVPH = 600
+	}
+	initPoolSize := max(int(math.Ceil(float64(initVPH/opts.RowHeight)))+2*overscan+2, 4)
+
 	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-		overscan := opts.Overscan
-		if overscan == 0 {
-			overscan = 2
-		} else if overscan < 0 {
-			overscan = 0
-		}
+	if opts.Container != nil {
+		root = opts.Container(c)
+	} else {
+		root = ui.Col(c).Size(ui.Fill, ui.Fill)
+	}
 
-		initVPH := opts.ViewportHeight
-		if initVPH <= 0 {
-			initVPH = 600
+	pool := ui.Use(c.KeyU64(uint64(root.Key())), func() *virtualListPool {
+		s := opts.Scroll
+		if s == nil {
+			s = ui.NewScrollState()
 		}
-		initPoolSize := max(int(math.Ceil(float64(initVPH/opts.RowHeight)))+2*overscan+2, 4)
+		return newVirtualListPool(initPoolSize, s)
+	})
+	pool.containerKey = root.Key()
 
-		pool := ui.Use(c, func() *virtualListPool {
-			s := opts.Scroll
-			if s == nil {
-				s = ui.NewScrollState()
-			}
-			return newVirtualListPool(initPoolSize, s)
+	scroll := opts.Scroll
+	if scroll == nil {
+		scroll = pool.scroll
+	} else {
+		pool.scroll = scroll
+	}
+	pool.count = max(opts.ItemCount, 0)
+	pool.itemH = opts.RowHeight
+	pool.overscan = overscan
+	pool.selection = opts.Selection
+	pool.onActivate = opts.OnActivate
+
+	var listStates input.AccessStates = input.AccessVertical
+	if opts.Selection != nil {
+		listStates |= input.AccessFocusable
+		if opts.Selection.Mode() == focus.SelectionMultiple {
+			listStates |= input.AccessMultiselectable
+		}
+	}
+
+	root = root.
+		Clip(ui.ClipRect).
+		ScrollState(scroll, ui.ScrollOpts{
+			Axes: ui.ScrollVertical,
+			OnOffset: func(_, sy float32) {
+				pool.sync(sy, false)
+			},
+		}).
+		Access(ui.Access{
+			Role:        input.RoleList,
+			Label:       opts.Label,
+			Description: opts.Description,
+			TestID:      opts.TestID,
+			States:      listStates,
 		})
 
-		_ = pool.vpRev.Get(c)
-		vpH := opts.ViewportHeight
-		if vpH <= 0 {
-			vpH = max(pool.vpH, 600)
-		}
-		poolSize := max(int(math.Ceil(float64(vpH/opts.RowHeight)))+2*overscan+2, 4)
-		pool.ensureSize(poolSize)
+	if opts.AccessChild != nil {
+		pool.axProvider.fn = opts.AccessChild
+		root = root.AccessVirtual(pool.axProvider)
+	}
 
-		scroll := opts.Scroll
-		if scroll == nil {
-			scroll = pool.scroll
-		} else {
-			pool.scroll = scroll
-		}
-		pool.count = max(opts.ItemCount, 0)
-		pool.itemH = opts.RowHeight
-		pool.vpH = vpH
-		pool.overscan = overscan
-		pool.selection = opts.Selection
-		pool.onActivate = opts.OnActivate
-
-		effectiveVer := opts.Version
-		if opts.Selection != nil {
-			effectiveVer ^= opts.Selection.Version(c) * 0x9e3779b97f4a7c15
-		}
-		pool.ver = effectiveVer
-
-		_, curSY := scroll.Offset()
-		pool.sync(curSY, true)
-
-		totalH := float32(pool.count) * opts.RowHeight
-
-		if opts.Container != nil {
-			root = opts.Container(c)
-		} else {
-			root = ui.Col(c.KeyStr("root")).Size(ui.Fill, ui.Fill)
-		}
-		pool.containerKey = root.Key()
-
-		var listStates input.AccessStates = input.AccessVertical
-		if opts.Selection != nil {
-			listStates |= input.AccessFocusable
-			if opts.Selection.Mode() == focus.SelectionMultiple {
-				listStates |= input.AccessMultiselectable
-			}
-		}
-
+	if opts.Selection != nil {
 		root = root.
-			Clip(ui.ClipRect).
-			ScrollState(scroll, ui.ScrollOpts{
-				Axes: ui.ScrollVertical,
-				OnOffset: func(_, sy float32) {
-					pool.sync(sy, false)
-				},
-			}).
-			Access(ui.Access{
-				Role:        input.RoleList,
-				Label:       opts.Label,
-				Description: opts.Description,
-				TestID:      opts.TestID,
-				States:      listStates,
-			})
-
-		if opts.AccessChild != nil {
-			pool.axProvider.fn = opts.AccessChild
-			root = root.AccessVirtual(pool.axProvider)
-		}
-
-		if opts.Selection != nil {
-			root = root.
-				Focusable().
-				OnKeyDown(func(ev *ui.InputEvent) {
-					if pool.count <= 0 {
-						return
+			Focusable().
+			OnKeyDown(func(ev *ui.InputEvent) {
+				if pool.count <= 0 {
+					return
+				}
+				cur := pool.activeIdx
+				if cur < 0 || cur >= pool.count {
+					if first, ok := opts.Selection.First(); ok && first >= 0 && first < pool.count {
+						cur = first
+					} else {
+						cur = 0
 					}
-					cur := pool.activeIdx
-					if cur < 0 || cur >= pool.count {
-						if first, ok := opts.Selection.First(); ok && first >= 0 && first < pool.count {
-							cur = first
-						} else {
-							cur = 0
-						}
-					}
-					pageStep := max(int(pool.vpH/pool.itemH), 1)
-					shift := ev.Mods&input.ModShift != 0
-					cmd := ev.Mods&(input.ModCtrl|input.ModSuper) != 0
+				}
+				pageStep := max(int(pool.vpH/pool.itemH), 1)
+				shift := ev.Mods&input.ModShift != 0
+				cmd := ev.Mods&(input.ModCtrl|input.ModSuper) != 0
 
-					moveTo := func(nxt int) {
-						nxt = max(0, min(nxt, pool.count-1))
-						pool.activeIdx = nxt
-						if shift && opts.Selection.Mode() == focus.SelectionMultiple {
-							anc := cur
-							if pool.hasAnchor {
-								anc = pool.anchorIdx
-							} else {
-								pool.anchorIdx = cur
-								pool.hasAnchor = true
-							}
-							pool.selectRangeIndices(anc, nxt)
+				moveTo := func(nxt int) {
+					nxt = max(0, min(nxt, pool.count-1))
+					pool.activeIdx = nxt
+					if shift && opts.Selection.Mode() == focus.SelectionMultiple {
+						anc := cur
+						if pool.hasAnchor {
+							anc = pool.anchorIdx
 						} else {
-							pool.anchorIdx = nxt
+							pool.anchorIdx = cur
 							pool.hasAnchor = true
-							opts.Selection.Select(nxt)
 						}
-						pool.scrollRowIntoView(nxt)
+						pool.selectRangeIndices(anc, nxt)
+					} else {
+						pool.anchorIdx = nxt
+						pool.hasAnchor = true
+						opts.Selection.Select(nxt)
+					}
+					pool.scrollRowIntoView(nxt)
+					ev.StopPropagation()
+				}
+
+				switch ev.Key {
+				case input.KeyUp:
+					if pool.activeIdx < 0 {
+						moveTo(0)
+					} else {
+						moveTo(cur - 1)
+					}
+				case input.KeyDown:
+					if pool.activeIdx < 0 {
+						moveTo(0)
+					} else {
+						moveTo(cur + 1)
+					}
+				case input.KeyHome:
+					moveTo(0)
+				case input.KeyEnd:
+					moveTo(pool.count - 1)
+				case input.KeyPageUp:
+					moveTo(cur - pageStep)
+				case input.KeyPageDown:
+					moveTo(cur + pageStep)
+				case input.KeyA:
+					if cmd && opts.Selection.Mode() == focus.SelectionMultiple && pool.count <= 100000 {
+						batch := make([]int, pool.count)
+						for i := range pool.count {
+							batch[i] = i
+						}
+						opts.Selection.SetSelected(batch...)
 						ev.StopPropagation()
 					}
-
-					switch ev.Key {
-					case input.KeyUp:
-						if pool.activeIdx < 0 {
-							moveTo(0)
-						} else {
-							moveTo(cur - 1)
-						}
-					case input.KeyDown:
-						if pool.activeIdx < 0 {
-							moveTo(0)
-						} else {
-							moveTo(cur + 1)
-						}
-					case input.KeyHome:
-						moveTo(0)
-					case input.KeyEnd:
-						moveTo(pool.count - 1)
-					case input.KeyPageUp:
-						moveTo(cur - pageStep)
-					case input.KeyPageDown:
-						moveTo(cur + pageStep)
-					case input.KeyA:
-						if cmd && opts.Selection.Mode() == focus.SelectionMultiple && pool.count <= 100000 {
-							batch := make([]int, pool.count)
-							for i := range pool.count {
-								batch[i] = i
-							}
-							opts.Selection.SetSelected(batch...)
-							ev.StopPropagation()
-						}
-					case input.KeyEnter:
-						if opts.OnActivate != nil && cur >= 0 && cur < pool.count {
-							opts.OnActivate(cur)
-							ev.StopPropagation()
-						}
-					case input.KeySpace:
-						if cur >= 0 && cur < pool.count {
-							if opts.Selection.Mode() == focus.SelectionMultiple {
-								opts.Selection.Toggle(cur)
-							} else {
-								opts.Selection.Select(cur)
-							}
-							if opts.OnActivate != nil {
-								opts.OnActivate(cur)
-							}
-							ev.StopPropagation()
-						}
+				case input.KeyEnter:
+					if opts.OnActivate != nil && cur >= 0 && cur < pool.count {
+						opts.OnActivate(cur)
+						ev.StopPropagation()
 					}
-				})
-		}
+				case input.KeySpace:
+					if cur >= 0 && cur < pool.count {
+						if opts.Selection.Mode() == focus.SelectionMultiple {
+							opts.Selection.Toggle(cur)
+						} else {
+							opts.Selection.Select(cur)
+						}
+						if opts.OnActivate != nil {
+							opts.OnActivate(cur)
+						}
+						ev.StopPropagation()
+					}
+				}
+			})
+	}
 
-		root.Body(func() {
+	root.Body(func() {
+		ui.ScopeWhen(c.KeyStr("_body"), true, func(c *ui.Ctx) {
+			_ = pool.vpRev.Get(c)
+			vpH := opts.ViewportHeight
+			if vpH <= 0 {
+				vpH = max(pool.vpH, 600)
+			}
+			poolSize := max(int(math.Ceil(float64(vpH/opts.RowHeight)))+2*overscan+2, 4)
+			pool.ensureSize(poolSize)
+			pool.vpH = vpH
+
+			effectiveVer := opts.Version
+			if opts.Selection != nil {
+				effectiveVer ^= opts.Selection.Version(c) * 0x9e3779b97f4a7c15
+			}
+			pool.ver = effectiveVer
+
+			_, curSY := scroll.Offset()
+			pool.sync(curSY, true)
+
+			totalH := float32(pool.count) * opts.RowHeight
 			content := ui.Box(c.KeyStr("content")).Size(ui.Fill, ui.Px(totalH))
 			if opts.ViewportHeight <= 0 {
 				content = content.OnLayout(func(bounds, visible geom.RectF) {

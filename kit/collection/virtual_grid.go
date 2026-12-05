@@ -217,95 +217,95 @@ func VirtualGrid(c *ui.Ctx, opts VirtualGridOpts) ui.Handle {
 		return ui.Handle{}
 	}
 
-	var root ui.Handle
-	ui.ScopeWhen(c, true, func(c *ui.Ctx) {
-		overR := resolveOverscan(opts.OverscanRows)
-		overC := resolveOverscan(opts.OverscanCols)
-		rowGap := max(opts.RowGap, 0)
-		colGap := max(opts.ColGap, 0)
-		rowPitch := opts.RowHeight + rowGap
-		colPitch := opts.ColWidth + colGap
+	overR := resolveOverscan(opts.OverscanRows)
+	overC := resolveOverscan(opts.OverscanCols)
+	rowGap := max(opts.RowGap, 0)
+	colGap := max(opts.ColGap, 0)
+	rowPitch := opts.RowHeight + rowGap
+	colPitch := opts.ColWidth + colGap
 
-		initVPW := opts.ViewportW
-		if initVPW <= 0 {
-			initVPW = 800
-		}
-		initVPH := opts.ViewportH
-		if initVPH <= 0 {
-			initVPH = 600
-		}
-		initCols := max(int(math.Ceil(float64(initVPW/colPitch)))+2*overC+2, 2)
-		initRows := max(int(math.Ceil(float64(initVPH/rowPitch)))+2*overR+2, 2)
+	initVPW := opts.ViewportW
+	if initVPW <= 0 {
+		initVPW = 800
+	}
+	initVPH := opts.ViewportH
+	if initVPH <= 0 {
+		initVPH = 600
+	}
+	initCols := max(int(math.Ceil(float64(initVPW/colPitch)))+2*overC+2, 2)
+	initRows := max(int(math.Ceil(float64(initVPH/rowPitch)))+2*overR+2, 2)
 
-		pool := ui.Use(c, func() *virtualGridPool {
-			s := opts.Scroll
-			if s == nil {
-				s = ui.NewScrollState()
-			}
-			return newVirtualGridPool(initRows, initCols, s)
+	root := ui.Box(c).Size(ui.Fill, ui.Fill)
+
+	pool := ui.Use(c.KeyU64(uint64(root.Key())), func() *virtualGridPool {
+		s := opts.Scroll
+		if s == nil {
+			s = ui.NewScrollState()
+		}
+		return newVirtualGridPool(initRows, initCols, s)
+	})
+
+	scroll := opts.Scroll
+	if scroll == nil {
+		scroll = pool.scroll
+	} else {
+		pool.scroll = scroll
+	}
+	pool.rowCount = max(opts.RowCount, 0)
+	pool.colCount = max(opts.ColCount, 0)
+	pool.rowH = opts.RowHeight
+	pool.colW = opts.ColWidth
+	pool.rowGap = rowGap
+	pool.colGap = colGap
+	pool.overscanR = overR
+	pool.overscanC = overC
+
+	root = root.
+		Clip(ui.ClipRect).
+		ScrollState(scroll, ui.ScrollOpts{
+			Axes: ui.ScrollBoth,
+			OnOffset: func(sx, sy float32) {
+				pool.sync(sx, sy, false)
+			},
+		}).
+		Access(ui.Access{
+			Role:        input.RoleGrid,
+			Label:       opts.Label,
+			Description: opts.Description,
+			TestID:      opts.TestID,
+			RowCount:    pool.rowCount,
+			ColCount:    pool.colCount,
 		})
 
-		_ = pool.vpRev.Get(c)
-		vpW := opts.ViewportW
-		if vpW <= 0 {
-			vpW = max(pool.vpW, 800)
-		}
-		vpH := opts.ViewportH
-		if vpH <= 0 {
-			vpH = max(pool.vpH, 600)
-		}
-		poolCols := max(int(math.Ceil(float64(vpW/colPitch)))+2*overC+2, 2)
-		poolRows := max(int(math.Ceil(float64(vpH/rowPitch)))+2*overR+2, 2)
-		pool.ensureSize(poolRows, poolCols)
+	root.Body(func() {
+		ui.ScopeWhen(c.KeyStr("_body"), true, func(c *ui.Ctx) {
+			_ = pool.vpRev.Get(c)
+			vpW := opts.ViewportW
+			if vpW <= 0 {
+				vpW = max(pool.vpW, 800)
+			}
+			vpH := opts.ViewportH
+			if vpH <= 0 {
+				vpH = max(pool.vpH, 600)
+			}
+			poolCols := max(int(math.Ceil(float64(vpW/colPitch)))+2*overC+2, 2)
+			poolRows := max(int(math.Ceil(float64(vpH/rowPitch)))+2*overR+2, 2)
+			pool.ensureSize(poolRows, poolCols)
+			pool.vpW = vpW
+			pool.vpH = vpH
+			pool.ver = opts.Version
 
-		scroll := opts.Scroll
-		if scroll == nil {
-			scroll = pool.scroll
-		} else {
-			pool.scroll = scroll
-		}
-		pool.rowCount = max(opts.RowCount, 0)
-		pool.colCount = max(opts.ColCount, 0)
-		pool.rowH = opts.RowHeight
-		pool.colW = opts.ColWidth
-		pool.rowGap = rowGap
-		pool.colGap = colGap
-		pool.overscanR = overR
-		pool.overscanC = overC
-		pool.vpW = vpW
-		pool.vpH = vpH
-		pool.ver = opts.Version
+			curSX, curSY := scroll.Offset()
+			pool.sync(curSX, curSY, true)
 
-		curSX, curSY := scroll.Offset()
-		pool.sync(curSX, curSY, true)
+			var totalW, totalH float32
+			if pool.colCount > 0 {
+				totalW = float32(pool.colCount)*opts.ColWidth + float32(pool.colCount-1)*colGap
+			}
+			if pool.rowCount > 0 {
+				totalH = float32(pool.rowCount)*opts.RowHeight + float32(pool.rowCount-1)*rowGap
+			}
 
-		var totalW, totalH float32
-		if pool.colCount > 0 {
-			totalW = float32(pool.colCount)*opts.ColWidth + float32(pool.colCount-1)*colGap
-		}
-		if pool.rowCount > 0 {
-			totalH = float32(pool.rowCount)*opts.RowHeight + float32(pool.rowCount-1)*rowGap
-		}
-
-		root = ui.Box(c.KeyStr("root")).
-			Size(ui.Fill, ui.Fill).
-			Clip(ui.ClipRect).
-			ScrollState(scroll, ui.ScrollOpts{
-				Axes: ui.ScrollBoth,
-				OnOffset: func(sx, sy float32) {
-					pool.sync(sx, sy, false)
-				},
-			}).
-			Access(ui.Access{
-				Role:        input.RoleGrid,
-				Label:       opts.Label,
-				Description: opts.Description,
-				TestID:      opts.TestID,
-				RowCount:    pool.rowCount,
-				ColCount:    pool.colCount,
-			})
-
-		root.Body(func() {
 			content := ui.Box(c.KeyStr("content")).Size(ui.Px(totalW), ui.Px(totalH))
 			if opts.ViewportW <= 0 || opts.ViewportH <= 0 {
 				content = content.OnLayout(func(_, visible geom.RectF) {
