@@ -1,10 +1,14 @@
 package pane_test
 
 import (
+	"encoding/json"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/focus"
 	"github.com/ekesti/etch/kit/pane"
@@ -345,4 +349,118 @@ func TestSplitPaneDisabledIgnoresInput(t *testing.T) {
 	tv.StepFrame(16 * time.Millisecond)
 
 	assertNear32(t, "disabled ratio unchanged", ratio.Peek(), 0.5, 0.001)
+}
+
+func TestSplitPaneDevStateKeyHandoverRatioAndCollapsed(t *testing.T) {
+	etch.ClearReloadState()
+	t.Cleanup(etch.ClearReloadState)
+
+	tmp := t.TempDir()
+	stateFile := filepath.Join(tmp, "split_dev_state.json")
+	payload, err := json.Marshal(map[string]any{
+		"state": map[string]any{
+			"kit.split.editor":  map[string]any{"ratio": 0.3, "collapsed": false, "saved_ratio": 0},
+			"kit.split.sidebar": map[string]any{"ratio": 0.0, "collapsed": true, "saved_ratio": 0.28},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal split state: %v", err)
+	}
+	if err := os.WriteFile(stateFile, payload, 0o600); err != nil {
+		t.Fatalf("write state file: %v", err)
+	}
+
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "")
+	t.Setenv("ETCH_DEV_HOST", "")
+	t.Setenv("ETCH_DEV_STATE", stateFile)
+
+	// Case 1: active ratio restores to 0.3 on Frame 1.
+	editorRatio := ui.NewState[float32](0.5)
+	var firstBounds geom.RectF
+	tv1, err := uitest.NewTestView(func(c *ui.Ctx) {
+		pane.SplitPane(c.KeyStr("esplit"), editorRatio,
+			func(c *ui.Ctx, h ui.Handle) { h.OnLayout(func(b, _ geom.RectF) { firstBounds = b }) },
+			func(c *ui.Ctx, h ui.Handle) {},
+			func(c *ui.Ctx, h ui.Handle, _ pane.SashState) {},
+			pane.SplitPaneOpts{
+				Orientation: focus.Horizontal,
+				SashSize:    6,
+				DevStateKey: "editor",
+			},
+		).Size(ui.Px(406), ui.Px(100))
+	}, uitest.TestViewOptions{Width: 406, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView #1: %v", err)
+	}
+	tv1.StepFrame(0)
+	tv1.Close()
+	assertNear32(t, "restored editorRatio", editorRatio.Peek(), 0.3, 0.001)
+	assertNear32(t, "restored first pane width", float32(firstBounds.W), 120, 0.5)
+
+	// Case 2: collapsed state stays collapsed on Frame 1, and Enter un-collapses back to saved_ratio 0.28.
+	sidebarRatio := ui.NewState[float32](0.5)
+	var sidebarSash pane.SashState
+	var sidebarSashKey ui.NodeKey
+	showSidebar := ui.NewState(true)
+	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
+		if showSidebar.Get(c) {
+			pane.SplitPane(c.KeyStr("ssplit"), sidebarRatio,
+				func(c *ui.Ctx, h ui.Handle) {},
+				func(c *ui.Ctx, h ui.Handle) {},
+				func(c *ui.Ctx, h ui.Handle, st pane.SashState) {
+					sidebarSash = st
+					sidebarSashKey = h.Key()
+				},
+				pane.SplitPaneOpts{
+					Orientation: focus.Horizontal,
+					SashSize:    6,
+					Collapsible: true,
+					DevStateKey: "sidebar",
+				},
+			).Size(ui.Px(406), ui.Px(100))
+		}
+	}, uitest.TestViewOptions{Width: 406, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView #2: %v", err)
+	}
+	tv2.StepFrame(0)
+	if !sidebarSash.Collapsed || sidebarSash.Ratio != 0 {
+		t.Fatalf("expected frame 1 collapsed sidebar sash, got %+v", sidebarSash)
+	}
+	tv2.View.Focus(sidebarSashKey)
+	tv2.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEnter})
+	tv2.StepFrame(16 * time.Millisecond)
+	if sidebarSash.Collapsed {
+		t.Fatal("expected Enter on collapsed sash to un-collapse")
+	}
+	assertNear32(t, "un-collapsed saved_ratio", sidebarRatio.Peek(), 0.28, 0.001)
+
+	// Unmount cleans up dev hook; remount keeps ratio cleanly without stale overwrite.
+	showSidebar.Set(false)
+	tv2.StepFrame(32 * time.Millisecond)
+	sidebarRatio.Set(0.45)
+	showSidebar.Set(true)
+	tv2.StepFrame(48 * time.Millisecond)
+	assertNear32(t, "remounted sidebar ratio", sidebarRatio.Peek(), 0.45, 0.001)
+	tv2.Close()
+
+	// Case 3: inactive dev mode leaves initial ratio untouched.
+	t.Setenv("ETCH_DEV", "")
+	t.Setenv("ETCH_DEV_STATE", "")
+	inactiveRatio := ui.NewState[float32](0.5)
+	tv3, err := uitest.NewTestView(func(c *ui.Ctx) {
+		pane.SplitPane(c.KeyStr("isplit"), inactiveRatio,
+			func(c *ui.Ctx, h ui.Handle) {},
+			func(c *ui.Ctx, h ui.Handle) {},
+			func(c *ui.Ctx, h ui.Handle, _ pane.SashState) {},
+			pane.SplitPaneOpts{DevStateKey: "editor"},
+		).Size(ui.Px(406), ui.Px(100))
+	}, uitest.TestViewOptions{Width: 406, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView #3: %v", err)
+	}
+	tv3.StepFrame(0)
+	tv3.Close()
+	assertNear32(t, "inactive dev ratio unchanged", inactiveRatio.Peek(), 0.5, 0.001)
 }

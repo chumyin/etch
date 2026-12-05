@@ -1,10 +1,14 @@
 package nav_test
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/focus"
@@ -624,5 +628,109 @@ func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) 
 	tvDis.StepFrame(16 * time.Millisecond)
 	if disNavCalls != 0 || disSepCalls != 0 {
 		t.Fatalf("expected 0 disabled nav calls and 0 single-item separators, got nav=%d sep=%d", disNavCalls, disSepCalls)
+	}
+}
+
+func TestTabsDevStateKeyHandoverAndDeletedItemFallback(t *testing.T) {
+	etch.ClearReloadState()
+	t.Cleanup(etch.ClearReloadState)
+
+	tmp := t.TempDir()
+	stateFile := filepath.Join(tmp, "nav_dev_state.json")
+	payload, err := json.Marshal(map[string]any{
+		"state": map[string]any{
+			"kit.tabs.settings":  "Security",
+			"kit.tabs.settings2": "RemovedTab",
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal state: %v", err)
+	}
+	if err := os.WriteFile(stateFile, payload, 0o600); err != nil {
+		t.Fatalf("write state file: %v", err)
+	}
+
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "")
+	t.Setenv("ETCH_DEV_HOST", "")
+	t.Setenv("ETCH_DEV_STATE", stateFile)
+
+	items := []string{"Overview", "Security", "Audit"}
+
+	// Case 1: valid saved tab renders on frame 1 immediately and cleans up on unmount.
+	active1 := ui.NewState("Overview")
+	showTabs := ui.NewState(true)
+	var rendered1 string
+	tv1, err := uitest.NewTestView(func(c *ui.Ctx) {
+		if showTabs.Get(c) {
+			nav.Tabs(c.KeyStr("settingsTabs"), active1, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
+				rendered1 = api.Active()
+				api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
+					renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
+						h.Size(ui.Px(80), ui.Px(28))
+					})
+				})
+			}, nav.TabsOpts[string]{DevStateKey: "settings"})
+		}
+	}, uitest.TestViewOptions{Width: 300, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView #1: %v", err)
+	}
+	tv1.StepFrame(0)
+	if rendered1 != "Security" || active1.Peek() != "Security" {
+		t.Fatalf("expected frame 1 restored tab Security, rendered=%q active=%q", rendered1, active1.Peek())
+	}
+	// Unmount -> Dispose() unregisters hook; remount with fresh state keeps initial value.
+	showTabs.Set(false)
+	tv1.StepFrame(16 * time.Millisecond)
+	active1.Set("Overview")
+	showTabs.Set(true)
+	tv1.StepFrame(32 * time.Millisecond)
+	if rendered1 != "Overview" {
+		t.Fatalf("expected unmounted/remounted Tabs to use initial Overview, got %q", rendered1)
+	}
+	tv1.Close()
+
+	// Case 2: deleted tab name safely falls back to initial tab ("Overview").
+	var rendered2 string
+	tv2, err := uitest.NewTestView(func(c *ui.Ctx) {
+		nav.Tabs(c.KeyStr("settingsTabs2"), nil, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
+			rendered2 = api.Active()
+			api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
+				renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
+					h.Size(ui.Px(80), ui.Px(28))
+				})
+			})
+		}, nav.TabsOpts[string]{DevStateKey: "settings2"})
+	}, uitest.TestViewOptions{Width: 300, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView #2: %v", err)
+	}
+	tv2.StepFrame(0)
+	tv2.Close()
+	if rendered2 != "Overview" {
+		t.Fatalf("expected deleted tab fallback to Overview, got %q", rendered2)
+	}
+
+	// Case 3: inactive dev mode ignores ETCH_DEV_STATE completely.
+	t.Setenv("ETCH_DEV", "")
+	t.Setenv("ETCH_DEV_STATE", "")
+	active3 := ui.NewState("Overview")
+	tv3, err := uitest.NewTestView(func(c *ui.Ctx) {
+		nav.Tabs(c.KeyStr("inactiveTabs"), active3, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
+			api.TabList(c, func(renderTabs func(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState))) {
+				renderTabs(func(c *ui.Ctx, h ui.Handle, item string, st nav.TabState) {
+					h.Size(ui.Px(80), ui.Px(28))
+				})
+			})
+		}, nav.TabsOpts[string]{DevStateKey: "settings"})
+	}, uitest.TestViewOptions{Width: 300, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView #3: %v", err)
+	}
+	tv3.StepFrame(0)
+	tv3.Close()
+	if active3.Peek() != "Overview" {
+		t.Fatalf("expected inactive dev mode to preserve Overview, got %q", active3.Peek())
 	}
 }
