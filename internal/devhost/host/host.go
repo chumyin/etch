@@ -240,6 +240,18 @@ func New(cfg Config) (*Host, error) {
 		},
 	}
 	h.overlay.SetDiffEnabled(cfg.ShowDiff)
+	h.overlay.SetCallbacks(
+		func(text string) {
+			if h.b != nil {
+				if cb := h.b.Clipboard(); cb != nil {
+					cb.WriteText(text)
+				}
+			}
+		},
+		func() {
+			h.ClearOverlay()
+		},
+	)
 
 	ln, resolved, err := proto.Listen(cfg.Addr)
 	if err != nil {
@@ -1528,7 +1540,29 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 		}
 		return driver.OutcomeHandled
 
-	case driver.KeyPressed, driver.DragRegionAt, driver.DataDragOver, driver.DataDrop, driver.FileDragOver, driver.FileDrop, driver.SurfaceCommandEnabled:
+	case driver.KeyPressed:
+		if h.overlay.Mode() == OverlayError {
+			if ev.Key == driver.KeyEscape {
+				h.ClearOverlay()
+				h.renderCompositeOnMain()
+				return driver.OutcomeHandled
+			}
+			out, repaint := h.overlay.HandleEvent(ev)
+			if repaint {
+				h.renderCompositeOnMain()
+			}
+			return out
+		}
+		if sess == nil {
+			return driver.OutcomeIgnored
+		}
+		rep, ok := h.queryClientSync(sess, ev)
+		if !ok {
+			return driver.OutcomeIgnored
+		}
+		return rep.Outcome
+
+	case driver.DragRegionAt, driver.DataDragOver, driver.DataDrop, driver.FileDragOver, driver.FileDrop, driver.SurfaceCommandEnabled:
 		if sess == nil || h.overlay.Mode() == OverlayError {
 			return driver.OutcomeIgnored
 		}
@@ -1542,6 +1576,13 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 		return rep.Outcome
 
 	default:
+		if h.overlay.Mode() == OverlayError {
+			out, repaint := h.overlay.HandleEvent(ev)
+			if repaint {
+				h.renderCompositeOnMain()
+			}
+			return out
+		}
 		if sess != nil {
 			_ = sess.writeSurfaceEvent(proto.SurfaceEventMsg{
 				WinID: 1,

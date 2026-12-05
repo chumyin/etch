@@ -12,6 +12,10 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
 )
 
 type OverlayMode uint8
@@ -26,13 +30,16 @@ const (
 const (
 	syncedDisplayTTL = 1200 * time.Millisecond
 	diffDisplayTTL   = 900 * time.Millisecond
+	copiedBadgeTTL   = 1500 * time.Millisecond
 )
 
-// Overlay builds isolated GPU FramePlans for Process A's live-reload pill,
-// error card, and cross-reload diff highlights, composited via gpu.OverlayRenderer.
+// Overlay renders Process A's live-reload status pill, interactive compile/crash
+// error card, and cross-reload diff boxes using an isolated L2 ui.View + L3 kit
+// controls on a headless rt/engine.Surface, captured into a FramePlan for gpu.OverlayRenderer.
 type Overlay struct {
 	mu       sync.Mutex
 	nowFn    func() time.Time
+	baseTime time.Time
 	mode     OverlayMode
 	title    string
 	detail   string
@@ -43,38 +50,86 @@ type Overlay struct {
 	diffRects   []image.Rectangle
 	diffStarted time.Time
 
-	textPool          *text.AtlasPool
-	textSys           *text.System
+	copiedUntil time.Time
+	onCopy      func(string)
+	onDismiss   func()
+
 	prevOverlayRectPx image.Rectangle
 	lastMode          OverlayMode
 	lastActive        bool
+	closed            bool
+
+	// Lazily constructed UI engine state (nil until first active BuildPlan).
+	// Owned by the host main/render caller outside o.mu.
+	rt           *engine.Runtime
+	surf         *engine.Surface
+	view         *ui.View
+	capR         *overlayCaptureRenderer
+	errScroll    *ui.ScrollState
+	uiW, uiH     float64
+	uiScale      float32
+	lastErrKey   string
+	snap         overlayRenderSnap
+	copyFeedback bool
 }
 
-// NewOverlay initializes an isolated text pool and overlay state builder.
+type overlayRenderSnap struct {
+	mode        OverlayMode
+	title       string
+	detail      string
+	elapsed     time.Duration
+	buildDur    time.Duration
+	alpha       float32
+	copied      bool
+	diffActive  bool
+	diffAlpha   float32
+	diffRects   []image.Rectangle
+	vpW, vpH    float32
+}
+
+// NewOverlay initializes lightweight overlay state; the underlying L2/L3 UI runtime
+// is constructed lazily on first active BuildPlan to avoid steady-state overhead.
 func NewOverlay(nowFn func() time.Time) *Overlay {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
-	pool := text.NewAtlasPool(text.AtlasPoolOptions{
-		MaxMaskPages: 1,
-		MaxPageSize:  512,
-	})
-	sys := text.NewWithPool(pool)
+	base := nowFn()
 	return &Overlay{
 		nowFn:    nowFn,
-		textPool: pool,
-		textSys:  sys,
+		baseTime: base,
 	}
 }
 
-// Close releases the overlay text layout engine.
+// SetCallbacks wires optional host actions for the interactive error overlay.
+func (o *Overlay) SetCallbacks(onCopy func(string), onDismiss func()) {
+	o.mu.Lock()
+	o.onCopy = onCopy
+	o.onDismiss = onDismiss
+	o.mu.Unlock()
+}
+
+// Close releases the lazily initialized L2 View, L1 Surface, and font atlas Runtime.
 func (o *Overlay) Close() {
 	o.mu.Lock()
-	sys := o.textSys
-	o.textSys = nil
+	o.closed = true
+	view := o.view
+	surf := o.surf
+	rt := o.rt
+	o.view = nil
+	o.surf = nil
+	o.rt = nil
+	o.capR = nil
+	o.errScroll = nil
 	o.mu.Unlock()
-	if sys != nil {
-		sys.CloseEngine()
+
+	if view != nil {
+		view.Detach()
+	}
+	if surf != nil {
+		surf.Detach()
+	}
+	if rt != nil {
+		rt.Close()
 	}
 }
 
@@ -83,6 +138,7 @@ func (o *Overlay) SetHidden() {
 	o.mode = OverlayHidden
 	o.title = ""
 	o.detail = ""
+	o.copiedUntil = time.Time{}
 	o.mu.Unlock()
 }
 
@@ -95,6 +151,7 @@ func (o *Overlay) SetBuilding(reason string) {
 		o.mode = OverlayBuilding
 		o.title = "Rebuilding"
 		o.detail = strings.TrimSpace(reason)
+		o.copiedUntil = time.Time{}
 	}
 	o.mu.Unlock()
 }
@@ -106,6 +163,7 @@ func (o *Overlay) SetSynced(dur time.Duration) {
 	o.detail = ""
 	o.buildDur = dur
 	o.started = o.nowFn()
+	o.copiedUntil = time.Time{}
 	o.mu.Unlock()
 }
 
@@ -118,6 +176,7 @@ func (o *Overlay) SetError(title, details string) {
 	o.title = title
 	o.detail = strings.TrimSpace(details)
 	o.started = o.nowFn()
+	o.copiedUntil = time.Time{}
 	o.mu.Unlock()
 }
 
@@ -182,6 +241,146 @@ func (o *Overlay) hasPrevRect() bool {
 	return hasPrev
 }
 
+func (o *Overlay) triggerCopy() {
+	o.mu.Lock()
+	title := o.title
+	detail := o.detail
+	cb := o.onCopy
+	if !o.copiedUntil.IsZero() && o.nowFn().Before(o.copiedUntil) {
+		// Still valid, refresh badge timer below.
+	}
+	o.copiedUntil = o.nowFn().Add(copiedBadgeTTL)
+	o.mu.Unlock()
+
+	if cb != nil {
+		payload := title
+		if detail != "" {
+			if payload != "" {
+				payload += "\n\n" + detail
+			} else {
+				payload = detail
+			}
+		}
+		cb(payload)
+	}
+}
+
+func (o *Overlay) triggerDismiss() {
+	o.mu.Lock()
+	cb := o.onDismiss
+	o.mu.Unlock()
+	if cb != nil {
+		cb()
+		return
+	}
+	o.SetHidden()
+}
+
+// HandleEvent routes OS surface input into the L2/L3 overlay UI when OverlayError
+// is active. Non-error modes are display-only and pass events through unchanged.
+func (o *Overlay) HandleEvent(ev driver.SurfaceEvent) (outcome driver.EventOutcome, needRepaint bool) {
+	o.mu.Lock()
+	mode := o.mode
+	surf := o.surf
+	o.mu.Unlock()
+
+	if mode != OverlayError || surf == nil {
+		return driver.OutcomeIgnored, false
+	}
+
+	outcome = surf.DispatchEvent(ev)
+	switch ev.Kind {
+	case driver.PointerDown, driver.PointerUp, driver.PointerScroll:
+		needRepaint = true
+	case driver.KeyPressed:
+		needRepaint = outcome == driver.OutcomeHandled
+	}
+	return outcome, needRepaint
+}
+
+func (o *Overlay) nowDur() time.Duration {
+	if o.nowFn == nil {
+		return 0
+	}
+	d := o.nowFn().Sub(o.baseTime)
+	if d < 0 {
+		return 0
+	}
+	return d
+}
+
+func (o *Overlay) ensureUI(vpW, vpH float64, scale float32) bool {
+	o.mu.Lock()
+	if o.closed {
+		o.mu.Unlock()
+		return false
+	}
+	if o.surf != nil && o.view != nil && o.capR != nil {
+		o.mu.Unlock()
+		return true
+	}
+	o.mu.Unlock()
+
+	capR := &overlayCaptureRenderer{}
+	rt := engine.NewRuntime(engine.RuntimeOptions{
+		AtlasPool: text.AtlasPoolOptions{
+			MaxMaskPages: 1,
+			MaxPageSize:  512,
+		},
+	})
+	var surf *engine.Surface
+	v, err := ui.BindSurface(o.renderRoot, ui.ViewOptions{}, func(cb engine.Callbacks) (*engine.Runtime, *engine.Surface, error) {
+		surf = engine.NewSurface(engine.SurfaceOptions{
+			Runtime:          rt,
+			Callbacks:        cb,
+			Renderer:         capR,
+			NoResidencyTimer: true,
+			Now:              o.nowDur,
+		})
+		return rt, surf, nil
+	})
+	if err != nil || surf == nil {
+		if surf != nil {
+			surf.Detach()
+		}
+		rt.Close()
+		return false
+	}
+	surf.AttachTarget(engine.SurfaceTarget{
+		InitialWidth:  vpW,
+		InitialHeight: vpH,
+		InitialScale:  scale,
+		Post:          func(fn func()) { fn() },
+	})
+
+	errScroll := ui.NewScrollState()
+	o.mu.Lock()
+	if o.closed {
+		o.mu.Unlock()
+		v.Detach()
+		surf.Detach()
+		rt.Close()
+		return false
+	}
+	if o.surf != nil && o.view != nil && o.capR != nil {
+		o.mu.Unlock()
+		v.Detach()
+		surf.Detach()
+		rt.Close()
+		return true
+	}
+	o.rt = rt
+	o.surf = surf
+	o.view = v
+	o.capR = capR
+	o.errScroll = errScroll
+	o.uiW = vpW
+	o.uiH = vpH
+	o.uiScale = scale
+	o.mu.Unlock()
+	return true
+}
+
 // BuildPlan builds an isolated secondary FramePlan and Resources for
 // gpu.OverlayRenderer without mutating the app's FramePlan or atlas state.
 // prevRectPx returns the prior overlay's pixel bounds so the caller can repair
@@ -191,7 +390,7 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 		scale = 1
 	}
 	if viewport.Empty() {
-		viewport = image.Rect(0, 0, 960, 640)
+		viewport = image.Rect(0, 0, defaultWidth, defaultHeight)
 	}
 
 	o.mu.Lock()
@@ -200,6 +399,7 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 	detail := o.detail
 	started := o.started
 	buildDur := o.buildDur
+	copiedUntil := o.copiedUntil
 	prevRectPx = o.prevOverlayRectPx
 
 	if mode == OverlaySynced && now.Sub(started) >= syncedDisplayTTL {
@@ -235,35 +435,34 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 	vpW := float32(viewport.Dx()) / scale
 	vpH := float32(viewport.Dy()) / scale
 
-	resetOverlayPlan(dst, viewport, scale, vpW, vpH)
-
-	var rectPrims []scene.Primitive
-	var glyphPrims []scene.Primitive
-	var overlayBoundsDIP image.Rectangle
+	snap := overlayRenderSnap{
+		mode:       mode,
+		title:      title,
+		detail:     detail,
+		buildDur:   buildDur,
+		diffActive: diffActive,
+		diffRects:  diffRects,
+		vpW:        vpW,
+		vpH:        vpH,
+	}
 
 	if diffActive {
 		rem := float32(1) - float32(max(diffElapsed, 0))/float32(diffDisplayTTL)
 		if rem < 0 {
 			rem = 0
 		}
-		diffAlpha := rem * rem
-		var diffBounds image.Rectangle
-		rectPrims, diffBounds = appendDiffRectPrimitives(dst, rectPrims, 0, diffRects, diffAlpha)
-		overlayBoundsDIP = unionNonEmpty(overlayBoundsDIP, diffBounds)
+		snap.diffAlpha = rem * rem
 		animateMore = true
 	}
 
 	switch mode {
 	case OverlayBuilding:
-		elapsed := max(now.Sub(started), 0)
-		pillRects, pillGlyphs, pillBounds := o.buildPillOverlay(dst, 0, vpW, vpH, scale, elapsed, title, detail, false, 1)
-		rectPrims = append(rectPrims, pillRects...)
-		glyphPrims = append(glyphPrims, pillGlyphs...)
-		overlayBoundsDIP = unionNonEmpty(overlayBoundsDIP, pillBounds)
+		snap.elapsed = max(now.Sub(started), 0)
+		snap.alpha = 1
 		animateMore = true
 	case OverlaySynced:
-		elapsed := max(now.Sub(started), 0)
-		prog := float32(elapsed) / float32(syncedDisplayTTL)
+		snap.elapsed = max(now.Sub(started), 0)
+		prog := float32(snap.elapsed) / float32(syncedDisplayTTL)
 		alpha := float32(1)
 		if prog > 0.55 {
 			fade := (prog - 0.55) / 0.45
@@ -272,69 +471,59 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 		if alpha < 0 {
 			alpha = 0
 		}
+		snap.alpha = alpha
 		if buildDur > 0 {
-			detail = formatMS(buildDur)
+			snap.detail = formatMS(buildDur)
 		}
-		pillRects, pillGlyphs, pillBounds := o.buildPillOverlay(dst, 0, vpW, vpH, scale, elapsed, title, detail, true, alpha)
-		rectPrims = append(rectPrims, pillRects...)
-		glyphPrims = append(glyphPrims, pillGlyphs...)
-		overlayBoundsDIP = unionNonEmpty(overlayBoundsDIP, pillBounds)
-		if elapsed < syncedDisplayTTL {
+		if snap.elapsed < syncedDisplayTTL {
 			animateMore = true
 		}
 	case OverlayError:
-		errRects, errGlyphs, errBounds := o.buildErrorOverlay(dst, 0, vpW, vpH, scale, title, detail)
-		rectPrims = append(rectPrims, errRects...)
-		glyphPrims = append(glyphPrims, errGlyphs...)
-		overlayBoundsDIP = unionNonEmpty(overlayBoundsDIP, errBounds)
+		snap.alpha = 1
+		if !copiedUntil.IsZero() && now.Before(copiedUntil) {
+			snap.copied = true
+			animateMore = true
+		}
 	}
 
-	dipBox := geom.RectF{
-		X: float64(overlayBoundsDIP.Min.X),
-		Y: float64(overlayBoundsDIP.Min.Y),
-		W: float64(overlayBoundsDIP.Dx()),
-		H: float64(overlayBoundsDIP.Dy()),
+	if !o.ensureUI(float64(vpW), float64(vpH), scale) {
+		return gpu.Resources{}, prevRectPx, false, false
 	}
-	if len(rectPrims) > 0 {
-		start := uint32(len(dst.Primitives))
-		dst.Primitives = append(dst.Primitives, rectPrims...)
-		dst.Batches = append(dst.Batches, scene.DrawBatch{
-			Range:  scene.SlabRange{Start: start, Count: uint32(len(rectPrims))},
-			Shader: scene.ShaderSDF,
-		})
-		dst.BatchBounds = append(dst.BatchBounds, dipBox)
-	}
-	if len(glyphPrims) > 0 {
-		start := uint32(len(dst.Primitives))
-		dst.Primitives = append(dst.Primitives, glyphPrims...)
-		dst.Batches = append(dst.Batches, scene.DrawBatch{
-			Range:     scene.SlabRange{Start: start, Count: uint32(len(glyphPrims))},
-			AtlasPage: 0,
-			AtlasKind: scene.AtlasMask,
-			Shader:    scene.ShaderGlyphMask,
-		})
-		dst.BatchBounds = append(dst.BatchBounds, dipBox)
+	if o.uiW != float64(vpW) || o.uiH != float64(vpH) || o.uiScale != scale {
+		o.surf.Resize(float64(vpW), float64(vpH), scale)
+		o.uiW = float64(vpW)
+		o.uiH = float64(vpH)
+		o.uiScale = scale
 	}
 
-	nPrims := uint32(len(dst.Primitives))
-	if nPrims > 0 {
-		dst.SlabDirty = append(dst.SlabDirty[:0], scene.SlabRange{Start: 0, Count: nPrims})
-		dst.SlabReallocated = true
+	if mode == OverlayError {
+		errKey := title + "\x00" + detail
+		if o.lastErrKey != errKey {
+			o.lastErrKey = errKey
+			if o.errScroll != nil {
+				o.errScroll.ScrollTo(0, 0)
+			}
+		}
+	} else {
+		o.lastErrKey = ""
 	}
-	if len(dst.Params) > 1 {
-		dst.ParamDirty = append(dst.ParamDirty[:0], scene.ParamRange{Start: 0, Count: uint32(len(dst.Params))})
+
+	o.snap = snap
+	o.surf.MarkScopeDirty(1)
+	o.surf.MarkDirty(input.DirtyTree | input.DirtyLayout | input.DirtyPaint)
+	o.surf.StepFrame(input.SurfaceEvent{
+		Kind:      input.SurfaceFrame,
+		Timestamp: o.nowDur(),
+		Paced:     false,
+	})
+
+	if o.capR == nil || o.capR.plan == nil {
+		return gpu.Resources{}, prevRectPx, false, false
 	}
-	dst.Stats.LivePrimitives = int(nPrims)
-	dst.Stats.DirtyPrimitives = int(nPrims)
-	dst.Stats.BatchCount = len(dst.Batches)
 
-	curRectPx := image.Rect(
-		int(math.Floor(float64(overlayBoundsDIP.Min.X)*float64(scale))),
-		int(math.Floor(float64(overlayBoundsDIP.Min.Y)*float64(scale))),
-		int(math.Ceil(float64(overlayBoundsDIP.Max.X)*float64(scale))),
-		int(math.Ceil(float64(overlayBoundsDIP.Max.Y)*float64(scale))),
-	).Intersect(viewport)
+	copyCapturedFramePlan(dst, o.capR.plan, viewport, scale)
 
+	curRectPx := computeTightOverlayBoundsPx(dst, viewport, scale)
 	o.mu.Lock()
 	o.prevOverlayRectPx = curRectPx
 	o.mu.Unlock()
@@ -349,18 +538,198 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 		dst.DamageUnion = viewport
 	}
 
-	if o.textPool != nil {
-		res.MaskAtlas = o.textPool.Mask
-	}
-	return res, prevRectPx, true, animateMore
+	return o.capR.res, prevRectPx, true, animateMore
 }
 
-func resetOverlayPlan(dst *scene.FramePlan, viewport image.Rectangle, scale, vpW, vpH float32) {
+type overlayCaptureRenderer struct {
+	plan *scene.FramePlan
+	res  gpu.Resources
+}
+
+var (
+	_ gpu.Renderer    = (*overlayCaptureRenderer)(nil)
+	_ gpu.FrameWaiter = (*overlayCaptureRenderer)(nil)
+)
+
+func (r *overlayCaptureRenderer) Caps() gpu.Caps {
+	return gpu.Caps{
+		Backend:        gpu.BackendSoftware,
+		PartialDamage:  true,
+		MaxTextureSize: 4096,
+		MaxInFlight:    1,
+	}
+}
+
+func (r *overlayCaptureRenderer) BufferAge() int                  { return 0 }
+func (r *overlayCaptureRenderer) Present() error                  { return nil }
+func (r *overlayCaptureRenderer) Resize(_, _ int, _ float32) error { return nil }
+func (r *overlayCaptureRenderer) SetResidency(gpu.ResidencyTier)  {}
+func (r *overlayCaptureRenderer) Destroy()                        {}
+func (r *overlayCaptureRenderer) Ready(func()) bool               { return true }
+
+func (r *overlayCaptureRenderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameStats, error) {
+	r.plan = plan
+	r.res = res
+	return gpu.FrameStats{}, nil
+}
+
+func copyCapturedFramePlan(dst, src *scene.FramePlan, viewport image.Rectangle, scale float32) {
 	dst.Viewport = viewport
 	dst.Scale = scale
-	dst.BufferAge = 1
+	dst.BufferAge = 0
+	dst.LayersVersion = src.LayersVersion
+	dst.LayersResolveSeq = src.LayersResolveSeq
+	dst.LayerOrderSeq = src.LayerOrderSeq
+	dst.Flags = src.Flags
+
+	dst.Primitives = append(dst.Primitives[:0], src.Primitives...)
+	dst.Layers = append(dst.Layers[:0], src.Layers...)
+	dst.LayerPaintRank = append(dst.LayerPaintRank[:0], src.LayerPaintRank...)
+	dst.Clips = append(dst.Clips[:0], src.Clips...)
+	dst.Params = append(dst.Params[:0], src.Params...)
+	dst.Brushes = append(dst.Brushes[:0], src.Brushes...)
+	dst.GradientStops = append(dst.GradientStops[:0], src.GradientStops...)
+	dst.CurveShapes = append(dst.CurveShapes[:0], src.CurveShapes...)
+	dst.CurveSegs = append(dst.CurveSegs[:0], src.CurveSegs...)
+	dst.CurveBands = append(dst.CurveBands[:0], src.CurveBands...)
+	dst.CurveIndices = append(dst.CurveIndices[:0], src.CurveIndices...)
+	dst.Batches = append(dst.Batches[:0], src.Batches...)
+	dst.BatchBounds = append(dst.BatchBounds[:0], src.BatchBounds...)
+	dst.EarlyZBatches = dst.EarlyZBatches[:0]
+	dst.EarlyZBatchBounds = dst.EarlyZBatchBounds[:0]
+	dst.EarlyZOrders = dst.EarlyZOrders[:0]
+	dst.EarlyZTotalPrims = 0
+	dst.IndirectGroups = dst.IndirectGroups[:0]
+	dst.PrimIndices = dst.PrimIndices[:0]
+	dst.PrimDepths = dst.PrimDepths[:0]
+	dst.Transforms3D = append(dst.Transforms3D[:0], src.Transforms3D...)
+	dst.Passes = append(dst.Passes[:0], src.Passes...)
+	dst.PassOps = append(dst.PassOps[:0], src.PassOps...)
+	dst.CachedLayers = dst.CachedLayers[:0]
+	dst.CompositorLayers = dst.CompositorLayers[:0]
+
+	nPrims := uint32(len(dst.Primitives))
+	if nPrims > 0 {
+		dst.SlabDirty = append(dst.SlabDirty[:0], scene.SlabRange{Start: 0, Count: nPrims})
+		dst.SlabReallocated = true
+	} else {
+		dst.SlabDirty = dst.SlabDirty[:0]
+		dst.SlabReallocated = false
+	}
+	if len(dst.Layers) > 0 {
+		dst.LayerDirty = append(dst.LayerDirty[:0], scene.ParamRange{Start: 0, Count: uint32(len(dst.Layers))})
+		dst.LayersDirty = true
+	} else {
+		dst.LayerDirty = dst.LayerDirty[:0]
+		dst.LayersDirty = false
+	}
+	if len(dst.Params) > 0 {
+		dst.ParamDirty = append(dst.ParamDirty[:0], scene.ParamRange{Start: 0, Count: uint32(len(dst.Params))})
+	} else {
+		dst.ParamDirty = dst.ParamDirty[:0]
+	}
+	if len(dst.Brushes) > 0 {
+		dst.BrushDirty = append(dst.BrushDirty[:0], scene.ParamRange{Start: 0, Count: uint32(len(dst.Brushes))})
+	} else {
+		dst.BrushDirty = dst.BrushDirty[:0]
+	}
+	dst.ClipsDirty = len(dst.Clips) > 0
+	dst.StopsDirty = len(dst.GradientStops) > 0
+	dst.CurvesDirty = len(dst.CurveShapes) > 0
+	dst.Transforms3DDirty = len(dst.Transforms3D) > 0
+	dst.IndirectDirty = false
+	dst.Stats = src.Stats
+	dst.Stats.LivePrimitives = int(nPrims)
+	dst.Stats.DirtyPrimitives = int(nPrims)
+	dst.Stats.BatchCount = len(dst.Batches)
+}
+
+func computeTightOverlayBoundsPx(plan *scene.FramePlan, viewport image.Rectangle, scale float32) image.Rectangle {
+	var dipBounds geom.RectF
+	has := false
+	for i := range plan.Primitives {
+		p := &plan.Primitives[i]
+		if p.Bounds[2] <= 0 || p.Bounds[3] <= 0 {
+			continue
+		}
+		lb := p.LocalBounds()
+		if lb.W <= 0 || lb.H <= 0 {
+			continue
+		}
+		wb := lb
+		if int(p.LayerID) < len(plan.Layers) {
+			l := plan.Layers[p.LayerID]
+			if !l.Visible() {
+				continue
+			}
+			wb = scene.TransformRect(l.Transform, lb)
+			if l.ClipTier() != scene.ClipNone {
+				cr := geom.RectF{
+					X: float64(l.ClipBounds[0]),
+					Y: float64(l.ClipBounds[1]),
+					W: float64(l.ClipBounds[2]),
+					H: float64(l.ClipBounds[3]),
+				}
+				wb = intersectRectF(wb, cr)
+				if wb.W <= 0 || wb.H <= 0 {
+					continue
+				}
+			}
+		}
+		if !has {
+			dipBounds = wb
+			has = true
+		} else {
+			dipBounds = unionRectF(dipBounds, wb)
+		}
+	}
+	if !has {
+		return image.Rectangle{}
+	}
+	return image.Rect(
+		int(math.Floor(dipBounds.X*float64(scale))),
+		int(math.Floor(dipBounds.Y*float64(scale))),
+		int(math.Ceil((dipBounds.X+dipBounds.W)*float64(scale))),
+		int(math.Ceil((dipBounds.Y+dipBounds.H)*float64(scale))),
+	).Intersect(viewport)
+}
+
+func intersectRectF(a, b geom.RectF) geom.RectF {
+	x0 := max(a.X, b.X)
+	y0 := max(a.Y, b.Y)
+	x1 := min(a.X+a.W, b.X+b.W)
+	y1 := min(a.Y+a.H, b.Y+b.H)
+	if x1 <= x0 || y1 <= y0 {
+		return geom.RectF{}
+	}
+	return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+func unionRectF(a, b geom.RectF) geom.RectF {
+	x0 := min(a.X, b.X)
+	y0 := min(a.Y, b.Y)
+	x1 := max(a.X+a.W, b.X+b.W)
+	y1 := max(a.Y+a.H, b.Y+b.H)
+	return geom.RectF{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+func buildStandbyBackdropPlan(dst *scene.FramePlan, viewport image.Rectangle, scale float32) {
+	if scale <= 0 {
+		scale = 1
+	}
+	if viewport.Empty() {
+		viewport = image.Rect(0, 0, defaultWidth, defaultHeight)
+	}
+	vpW := float32(viewport.Dx()) / scale
+	vpH := float32(viewport.Dy()) / scale
+
+	dst.Viewport = viewport
+	dst.Scale = scale
+	dst.BufferAge = 0
 	dst.Flags = 0
-	dst.Primitives = dst.Primitives[:0]
+	dst.Primitives = append(dst.Primitives[:0],
+		scene.InlineRectPrimitive(0, 0, 0, vpW, vpH, [4]float32{}, 0, premulRGBA(15, 18, 26, 255)),
+	)
 	dst.Layers = append(dst.Layers[:0], scene.LayerGPU{
 		Transform:  scene.IdentityTransform(),
 		ClipBounds: [4]float32{0, 0, vpW, vpH},
@@ -377,59 +746,21 @@ func resetOverlayPlan(dst *scene.FramePlan, viewport image.Rectangle, scale, vpW
 	dst.CurveBands = dst.CurveBands[:0]
 	dst.CurveIndices = dst.CurveIndices[:0]
 	dst.Transforms3D = dst.Transforms3D[:0]
-	dst.Batches = dst.Batches[:0]
-	dst.BatchBounds = dst.BatchBounds[:0]
-	dst.EarlyZBatches = dst.EarlyZBatches[:0]
-	dst.EarlyZBatchBounds = dst.EarlyZBatchBounds[:0]
-	dst.EarlyZOrders = dst.EarlyZOrders[:0]
-	dst.EarlyZTotalPrims = 0
-	dst.IndirectGroups = dst.IndirectGroups[:0]
-	dst.IndirectDirty = false
-	dst.PrimIndices = dst.PrimIndices[:0]
-	dst.PrimDepths = dst.PrimDepths[:0]
-	dst.Passes = dst.Passes[:0]
-	dst.PassOps = dst.PassOps[:0]
-	dst.CachedLayers = dst.CachedLayers[:0]
-	dst.CompositorLayers = dst.CompositorLayers[:0]
-	dst.SlabDirty = dst.SlabDirty[:0]
-	dst.ParamDirty = dst.ParamDirty[:0]
-	dst.BrushDirty = dst.BrushDirty[:0]
-	dst.LayerDirty = append(dst.LayerDirty[:0], scene.ParamRange{Start: 0, Count: 1})
-	dst.LayersDirty = true
-	dst.ClipsDirty = false
-	dst.StopsDirty = false
-	dst.CurvesDirty = false
-	dst.Transforms3DDirty = false
-	dst.SlabReallocated = false
-	dst.LayersVersion++
-	dst.LayersResolveSeq++
-	dst.LayerOrderSeq++
-}
-
-func buildStandbyBackdropPlan(dst *scene.FramePlan, viewport image.Rectangle, scale float32) {
-	if scale <= 0 {
-		scale = 1
-	}
-	if viewport.Empty() {
-		viewport = image.Rect(0, 0, defaultWidth, defaultHeight)
-	}
-	vpW := float32(viewport.Dx()) / scale
-	vpH := float32(viewport.Dy()) / scale
-	resetOverlayPlan(dst, viewport, scale, vpW, vpH)
-	dst.BufferAge = 0
-	dst.Primitives = append(dst.Primitives[:0],
-		scene.InlineRectPrimitive(0, 0, 0, vpW, vpH, [4]float32{}, 0, premulRGBA(15, 18, 26, 255)),
-	)
 	dst.Batches = append(dst.Batches[:0], scene.DrawBatch{
 		Range:  scene.SlabRange{Start: 0, Count: 1},
 		Shader: scene.ShaderSDF,
 	})
 	dst.BatchBounds = append(dst.BatchBounds[:0], geom.RectF{X: 0, Y: 0, W: float64(vpW), H: float64(vpH)})
 	dst.SlabDirty = append(dst.SlabDirty[:0], scene.SlabRange{Start: 0, Count: 1})
+	dst.LayerDirty = append(dst.LayerDirty[:0], scene.ParamRange{Start: 0, Count: 1})
+	dst.LayersDirty = true
 	dst.SlabReallocated = true
 	dst.FullDamage = true
 	dst.DamageRects = append(dst.DamageRects[:0], viewport)
 	dst.DamageUnion = viewport
+	dst.LayersVersion++
+	dst.LayersResolveSeq++
+	dst.LayerOrderSeq++
 }
 
 func unionNonEmpty(a, b image.Rectangle) image.Rectangle {
@@ -440,217 +771,6 @@ func unionNonEmpty(a, b image.Rectangle) image.Rectangle {
 		return a
 	}
 	return a.Union(b)
-}
-
-func allocOverlayParam(dst *scene.FramePlan, r, g, b, a uint8) scene.ParamID {
-	id := scene.ParamID(len(dst.Params))
-	af := float32(a) / 255.0
-	dst.Params = append(dst.Params, scene.ParamEntry{
-		Color: [4]float32{
-			(float32(r) / 255.0) * af,
-			(float32(g) / 255.0) * af,
-			(float32(b) / 255.0) * af,
-			af,
-		},
-	})
-	return id
-}
-
-func (o *Overlay) buildPillOverlay(dst *scene.FramePlan, layer scene.LayerID, vpW, vpH, scale float32, elapsed time.Duration, title, detail string, synced bool, alpha float32) (rects, glyphs []scene.Primitive, bounds image.Rectangle) {
-	label := title
-	if detail != "" {
-		label += " · " + detail
-	} else if !synced {
-		label += "…"
-	}
-	if !synced && elapsed >= 150*time.Millisecond {
-		label += fmt.Sprintf("  %.1fs", elapsed.Seconds())
-	}
-
-	maxTextW := max(vpW-76, 60)
-	lay := o.layoutText(label, maxTextW, 12, 500, "system-ui", 1)
-	var textW, textH float32
-	if lay != nil {
-		textW = lay.Width
-		textH = lay.Height
-	} else {
-		textW = float32(len(label)) * 6.8
-		textH = 15
-	}
-
-	const (
-		padLeft    float32 = 34
-		padRight   float32 = 16
-		pillH      float32 = 34
-		rad        float32 = pillH * 0.5
-		shadowBlur float32 = 14
-		shadowOffY float32 = 4
-	)
-	pillW := min(max(textW+padLeft+padRight, 112), max(vpW-16, 112))
-	bottomMargin := float32(18)
-	if vpH < 80 {
-		bottomMargin = 4
-	}
-	pillX := max((vpW-pillW)*0.5, 8)
-	pillY := max(vpH-pillH-bottomMargin, 4)
-
-	// Minimalist monochrome pill with real analytic Gaussian shadows and a 1px SDF hairline border.
-	radii := [4]float32{rad, rad, rad, rad}
-	keyShadow := scene.ShadowPrimitive(layer, pillX, pillY+shadowOffY, pillW, pillH, radii, shadowBlur, 0, 0).
-		WithInlineColor(premulRGBA(0, 0, 0, uint8(float32(64)*alpha)))
-	contactShadow := scene.ShadowPrimitive(layer, pillX, pillY+1.5, pillW, pillH, radii, 4, 0, 0).
-		WithInlineColor(premulRGBA(0, 0, 0, uint8(float32(42)*alpha)))
-	borderParam := allocOverlayParam(dst, 255, 255, 255, uint8(float32(38)*alpha))
-	bgCol := premulRGBA(22, 22, 26, uint8(float32(242)*alpha))
-
-	rects = append(rects,
-		keyShadow,
-		contactShadow,
-		scene.InlineRectPrimitiveBorder(layer, pillX, pillY, pillW, pillH, radii, 1, bgCol, borderParam),
-	)
-
-	// Minimalist monochrome status indicator at left inside the pill.
-	cx := pillX + 18
-	cy := pillY + pillH*0.5
-	if synced {
-		rects = append(rects,
-			scene.InlineRectPrimitive(layer, cx-5, cy-5, 10, 10, [4]float32{5, 5, 5, 5}, 0, premulRGBA(244, 244, 245, uint8(float32(46)*alpha))),
-			scene.InlineRectPrimitive(layer, cx-2.4, cy-2.4, 4.8, 4.8, [4]float32{2.4, 2.4, 2.4, 2.4}, 0, premulRGBA(244, 244, 245, uint8(float32(245)*alpha))),
-		)
-	} else {
-		phase := elapsed.Seconds() * 2.1 * 2 * math.Pi
-		const dots = 6
-		const orbitR = 4.6
-		for i := range dots {
-			ang := phase + float64(i)*(2*math.Pi/dots)
-			dx := float32(math.Cos(ang)) * orbitR
-			dy := float32(math.Sin(ang)) * orbitR
-			w := float32(i+1) / dots
-			dotA := uint8(float64(0.18+0.77*w) * 255 * float64(alpha))
-			r := float32(1.15 + 0.30*w)
-			rects = append(rects, scene.InlineRectPrimitive(
-				layer, cx+dx-r, cy+dy-r, r*2, r*2, [4]float32{r, r, r, r}, 0, premulRGBA(244, 244, 245, dotA),
-			))
-		}
-	}
-
-	textColor := premulRGBA(244, 244, 245, uint8(float32(252)*alpha))
-	textY := pillY + max((pillH-textH)*0.5, 4)
-	glyphs = o.appendLayoutPrimitives(layer, lay, pillX+padLeft, textY, textColor, scale)
-
-	// Cover full 3*sigma Gaussian blur tail + offset so fade-out restores cleanly without haloing.
-	shadowPad := float32(math.Ceil(float64(shadowBlur)*3)) + 2
-	bounds = image.Rect(
-		int(math.Floor(float64(pillX-shadowPad))),
-		int(math.Floor(float64(pillY+shadowOffY-shadowPad))),
-		int(math.Ceil(float64(pillX+pillW+shadowPad))),
-		int(math.Ceil(float64(pillY+pillH+shadowOffY+shadowPad))),
-	)
-	return rects, glyphs, bounds
-}
-
-func (o *Overlay) buildErrorOverlay(dst *scene.FramePlan, layer scene.LayerID, vpW, vpH, scale float32, title, detail string) (rects, glyphs []scene.Primitive, bounds image.Rectangle) {
-	rects = append(rects, scene.InlineRectPrimitive(layer, 0, 0, vpW, vpH, [4]float32{}, 0, premulRGBA(10, 12, 18, 196)))
-
-	cardW := min(vpW-48, float32(680))
-	if cardW < 240 {
-		cardW = max(vpW-16, 160)
-	}
-	cardH := min(vpH-48, float32(360))
-	if cardH < 140 {
-		cardH = max(vpH-16, 100)
-	}
-	cardX := (vpW - cardW) * 0.5
-	cardY := (vpH - cardH) * 0.5
-
-	cardRadii := [4]float32{12, 12, 12, 12}
-	wellRadii := [4]float32{8, 8, 8, 8}
-	cardBorder := allocOverlayParam(dst, 239, 68, 68, 175)
-	wellBorder := allocOverlayParam(dst, 255, 255, 255, 24)
-
-	rects = append(rects,
-		scene.ShadowPrimitive(layer, cardX, cardY+10, cardW, cardH, cardRadii, 28, 0, 0).
-			WithInlineColor(premulRGBA(0, 0, 0, 128)),
-		scene.ShadowPrimitive(layer, cardX, cardY+2, cardW, cardH, cardRadii, 6, 0, 0).
-			WithInlineColor(premulRGBA(0, 0, 0, 72)),
-		scene.InlineRectPrimitiveBorder(layer, cardX, cardY, cardW, cardH, cardRadii, 1.25, premulRGBA(20, 22, 30, 248), cardBorder),
-		scene.InlineRectPrimitiveBorder(layer, cardX+18, cardY+70, cardW-36, cardH-110, wellRadii, 1, premulRGBA(12, 14, 20, 240), wellBorder),
-	)
-
-	headText := "Etch  ·  " + title
-	subText := "Window stayed live — fix and save a file to reload automatically"
-	footText := "Ctrl+C or press [r] in terminal to retry"
-
-	glyphs = append(glyphs, o.appendTextPrimitives(layer, headText, cardX+20, cardY+18, cardW-40, 15, 700, "system-ui", premulRGBA(252, 165, 165, 255), scale, 1)...)
-	glyphs = append(glyphs, o.appendTextPrimitives(layer, subText, cardX+20, cardY+42, cardW-40, 12, 400, "system-ui", premulRGBA(168, 178, 200, 240), scale, 1)...)
-	if detail != "" {
-		glyphs = append(glyphs, o.appendTextPrimitives(layer, detail, cardX+28, cardY+82, cardW-56, 12, 400, "monospace", premulRGBA(241, 245, 249, 250), scale, 12)...)
-	}
-	glyphs = append(glyphs, o.appendTextPrimitives(layer, footText, cardX+20, cardY+cardH-28, cardW-40, 11.5, 500, "system-ui", premulRGBA(148, 163, 184, 220), scale, 1)...)
-
-	bounds = image.Rect(0, 0, int(math.Ceil(float64(vpW))), int(math.Ceil(float64(vpH))))
-	return rects, glyphs, bounds
-}
-
-func (o *Overlay) layoutText(body string, width, size float32, weight int, family string, maxLines int) *text.Layout {
-	if o.textSys == nil || body == "" || width <= 8 {
-		return nil
-	}
-	return o.textSys.Layout(text.Params{
-		Text:     body,
-		Width:    width,
-		MaxLines: maxLines,
-		Style: text.Style{
-			Family: family,
-			Size:   size,
-			Weight: weight,
-		},
-	})
-}
-
-func (o *Overlay) appendLayoutPrimitives(layer scene.LayerID, l *text.Layout, x, y float32, rgba uint32, scale float32) []scene.Primitive {
-	if o.textSys == nil || l == nil || len(l.Lines) == 0 {
-		return nil
-	}
-	var out []scene.Primitive
-	for li := range l.Lines {
-		prevLen := len(out)
-		out = o.textSys.AppendLinePrimitives(out, l, li, layer, 0, rgba, scale, 0, false)
-		for i := prevLen; i < len(out); i++ {
-			out[i].Bounds[0] += x
-			out[i].Bounds[1] += y
-		}
-	}
-	return out
-}
-
-func (o *Overlay) appendTextPrimitives(layer scene.LayerID, body string, x, y, width, size float32, weight int, family string, rgba uint32, scale float32, maxLines int) []scene.Primitive {
-	return o.appendLayoutPrimitives(layer, o.layoutText(body, width, size, weight, family, maxLines), x, y, rgba, scale)
-}
-
-func appendDiffRectPrimitives(dstPlan *scene.FramePlan, dst []scene.Primitive, layer scene.LayerID, rects []image.Rectangle, alpha float32) ([]scene.Primitive, image.Rectangle) {
-	fillCol := premulRGBA(24, 24, 27, uint8(float32(20)*alpha))
-	haloParam := allocOverlayParam(dstPlan, 255, 255, 255, uint8(float32(150)*alpha))
-	lineParam := allocOverlayParam(dstPlan, 24, 24, 27, uint8(float32(190)*alpha))
-
-	var bounds image.Rectangle
-	for _, r := range rects {
-		if r.Empty() {
-			continue
-		}
-		x := float32(r.Min.X)
-		y := float32(r.Min.Y)
-		w := float32(r.Dx())
-		h := float32(r.Dy())
-
-		dst = append(dst,
-			scene.InlineRectPrimitiveBorder(layer, x-1, y-1, w+2, h+2, [4]float32{6, 6, 6, 6}, 1, 0, haloParam),
-			scene.InlineRectPrimitiveBorder(layer, x, y, w, h, [4]float32{5, 5, 5, 5}, 1.5, fillCol, lineParam),
-		)
-
-		bounds = unionNonEmpty(bounds, image.Rect(r.Min.X-3, r.Min.Y-3, r.Max.X+3, r.Max.Y+3))
-	}
-	return dst, bounds
 }
 
 func premulRGBA(r, g, b, a uint8) uint32 {

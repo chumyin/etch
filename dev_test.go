@@ -1,7 +1,6 @@
 package etch
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -10,21 +9,17 @@ import (
 	"testing"
 	"time"
 
-	devclient "github.com/ekesti/etch/internal/devhost/client"
-	devhost "github.com/ekesti/etch/internal/devhost/host"
 	"github.com/ekesti/etch/internal/os/driver"
-	"github.com/ekesti/etch/internal/os/mock"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
-type testVaultAppHandler struct {
-	appHandler
+func ResetDevStateForTest(t *testing.T) { resetDevStateForTest(t) }
+
+func CaptureDevReloadStateForTest() map[string]json.RawMessage {
+	return captureDevReloadSnapshot().State
 }
 
-func (testVaultAppHandler) Ready()              {}
-func (testVaultAppHandler) Dispatch()           {}
-func (testVaultAppHandler) Post(fn func()) bool { return false }
-func (testVaultAppHandler) QuitRequested() bool { return true }
+func HydrateDevHooksFromVaultForTest() { hydrateDevHooksFromVault() }
 
 func resetDevStateForTest(t *testing.T) {
 	t.Helper()
@@ -195,99 +190,5 @@ func TestDevOnReloadClaimAndExpireTTL(t *testing.T) {
 	defer unregC()
 	if c != "initC" {
 		t.Fatalf("k.c after TTL expiry = %q, want untouched initC", c)
-	}
-}
-
-func TestDevHostStateVaultEndToEndHandover(t *testing.T) {
-	resetDevStateForTest(t)
-	t.Setenv("ETCH_DEV_CTL", "")
-	t.Setenv("ETCH_DEV_STATE", "")
-
-	mockB := mock.New()
-	h, err := devhost.New(devhost.Config{
-		Backend: mockB,
-		Addr:    "127.0.0.1:0",
-		SHMDir:  t.TempDir(),
-		GPUPref: "software",
-		AppName: "DevVaultHandoverTest",
-	})
-	if err != nil {
-		t.Fatalf("host.New: %v", err)
-	}
-	hostDone := make(chan error, 1)
-	go func() { hostDone <- h.Run() }()
-	t.Cleanup(func() {
-		h.Quit()
-		<-hostDone
-	})
-
-	t.Setenv("ETCH_DEV", "")
-	t.Setenv("ETCH_DEV_HOST", h.Addr())
-
-	// Session 1: register pre-existing + binary hooks, capture reload snapshot into Host State Vault.
-	cb1 := devclient.NewBackend(h.Addr())
-	if err := cb1.Init(testVaultAppHandler{}, driver.AppOptions{Name: "DevVaultHandoverTest"}); err != nil {
-		t.Fatalf("cb1.Init: %v", err)
-	}
-	rawBin := []byte{0x00, 0xFF, 0xFE, 0x01, 0x7F, 0x80}
-	unreg1 := OnReload("pre.route", func() ([]byte, error) { return json.Marshal("/billing") }, nil)
-	unreg2 := OnReload("lazy.bin", func() ([]byte, error) { return rawBin, nil }, nil)
-
-	snap := captureDevReloadSnapshot()
-	if string(snap.State["pre.route"]) != `"/billing"` {
-		t.Fatalf("captured pre.route = %q", snap.State["pre.route"])
-	}
-	unreg1()
-	unreg2()
-	cb1.Quit()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && h.ActiveClientConnected() {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if keys, _ := h.StateVaultStats(); keys != 2 {
-		t.Fatalf("expected 2 vault keys across reload, got %d", keys)
-	}
-
-	// Session 2: reset local process dev state to simulate Process B restart.
-	resetDevStateForTest(t)
-	var preRestored string
-	// Hook registered BEFORE Backend.Init (like package/pre-Run hooks) should hydrate on startDevControl().
-	uPre := OnReload("pre.route", nil, func(b []byte) error { return json.Unmarshal(b, &preRestored) })
-	defer uPre()
-	if preRestored != "" {
-		t.Fatalf("expected preRestored empty before backend Init, got %q", preRestored)
-	}
-
-	cb2 := devclient.NewBackend(h.Addr())
-	if err := cb2.Init(testVaultAppHandler{}, driver.AppOptions{Name: "DevVaultHandoverTest"}); err != nil {
-		t.Fatalf("cb2.Init: %v", err)
-	}
-	t.Cleanup(cb2.Quit)
-
-	hydrateDevHooksFromVault()
-	if preRestored != "/billing" {
-		t.Fatalf("pre.route after hydrateDevHooksFromVault = %q, want /billing", preRestored)
-	}
-
-	// Lazy hook mounted AFTER hydrateDevHooksFromVault pulls raw binary intact.
-	var gotBin []byte
-	uLazy := OnReload("lazy.bin", nil, func(b []byte) error {
-		gotBin = append([]byte(nil), b...)
-		return nil
-	})
-	defer uLazy()
-	if !bytes.Equal(gotBin, rawBin) {
-		t.Fatalf("lazy raw binary mismatch: got %x, want %x", gotBin, rawBin)
-	}
-
-	// ClearReloadState clears both local pending/claimed state and Host State Vault.
-	ClearReloadState()
-	// StateGetAll acts as a FIFO barrier ensuring Host processed MsgStateClear.
-	if allAfterClear, err := cb2.StateGetAll(); err != nil || len(allAfterClear) != 0 {
-		t.Fatalf("expected empty client StateGetAll after ClearReloadState, len=%d err=%v", len(allAfterClear), err)
-	}
-	if keys, total := h.StateVaultStats(); keys != 0 || total != 0 {
-		t.Fatalf("expected empty vault after ClearReloadState, got %d/%d", keys, total)
 	}
 }
