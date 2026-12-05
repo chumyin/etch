@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"math"
 	"net"
 	"strings"
 	"sync"
@@ -287,7 +288,7 @@ func TestCanvasInspectorBoxPadFlexGapClipAuditAndHUD(t *testing.T) {
 	// 1. Idle & closed -> 0 primitives/nodes emitted.
 	tvIdle, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Fill().PassThrough().Body(func() {
-			renderCanvasInspector(c, st, 640, 480, false, false)
+			renderCanvasInspector(c, st, nil, 640, 480, false, false)
 		})
 	}, uitest.TestViewOptions{Width: 640, Height: 480, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -304,7 +305,7 @@ func TestCanvasInspectorBoxPadFlexGapClipAuditAndHUD(t *testing.T) {
 	st.HoverNode(10)
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Fill().PassThrough().Body(func() {
-			renderCanvasInspector(c, st, 640, 480, true, false)
+			renderCanvasInspector(c, st, nil, 640, 480, true, false)
 		})
 	}, uitest.TestViewOptions{Width: 640, Height: 480, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -1328,7 +1329,7 @@ func TestChromeInspectorSelectedDoesNotMaskAndScrollClearsHover(t *testing.T) {
 
 	tvSel, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Fill().PassThrough().Body(func() {
-			renderCanvasInspector(c, st, 400, 300, false, true)
+			renderCanvasInspector(c, st, nil, 400, 300, false, true)
 		})
 	}, uitest.TestViewOptions{Width: 400, Height: 300, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -1344,7 +1345,7 @@ func TestChromeInspectorSelectedDoesNotMaskAndScrollClearsHover(t *testing.T) {
 	st.HoverNode(1)
 	tvHover, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Box(c).Fill().PassThrough().Body(func() {
-			renderCanvasInspector(c, st, 400, 300, false, true)
+			renderCanvasInspector(c, st, nil, 400, 300, false, true)
 		})
 	}, uitest.TestViewOptions{Width: 400, Height: 300, Scale: 1, Backend: "software"})
 	if err != nil {
@@ -1646,4 +1647,194 @@ func (r *blockingPresentRenderer) Present() error {
 	r.enteredOnce.Do(func() { close(r.entered) })
 	<-r.gate
 	return nil
+}
+
+func makeLayerGPU(tx, ty float32) scene.LayerGPU {
+	return scene.LayerGPU{
+		Transform: scene.Transform2D{1, 0, 0, 1, tx, ty},
+		Opacity:   1,
+		Flags:     uint16(scene.LayerGPUFlagVisible),
+	}
+}
+
+func TestResolveLiveNodeGeometryScrollNestedStickyAndPortal(t *testing.T) {
+	// Tree:
+	// 1: Root (0,0,1280,800)
+	// 2: OuterScroll (LayerID=1, ScrollLayerID=2, Bounds=(240,64,1040,736), ScrollY=20)
+	// 3: InnerScroll (LayerID=3, ScrollLayerID=4, Bounds=(260,300-20,600,300), ScrollX=10, ScrollY=30)
+	// 4: InnerRow (Bounds=(280,500,400,52))
+	// 5: StickyHdr (LayerID=5 inside OuterScroll, Bounds=(240,120,1040,40))
+	// 6: OffscreenRow (Bounds=(240,20,992,52) inside OuterScroll)
+	// 7: PortalTip (Parent=4, Portal=true, LayerID=6, Bounds=(400,220,120,32))
+	n1 := ui.DevNodeInfo{ID: 1, Kind: "Box", Bounds: geom.RectF{X: 0, Y: 0, W: 1280, H: 800}, Visible: true}
+	n2 := ui.DevNodeInfo{
+		ID: 2, Parent: 1, Kind: "Col",
+		Bounds: geom.RectF{X: 240, Y: 64, W: 1040, H: 736},
+		LayerID: 1, ScrollLayerID: 2, ScrollY: 20, Clip: "rect", Visible: true,
+	}
+	n3 := ui.DevNodeInfo{
+		ID: 3, Parent: 2, Kind: "Col",
+		Bounds: geom.RectF{X: 260, Y: 280, W: 600, H: 300},
+		LayerID: 3, ScrollLayerID: 4, ScrollX: 10, ScrollY: 30, Clip: "rect", Visible: true,
+	}
+	n4 := ui.DevNodeInfo{ID: 4, Parent: 3, Kind: "Row", Bounds: geom.RectF{X: 280, Y: 500, W: 400, H: 52}, Visible: true}
+	n5 := ui.DevNodeInfo{ID: 5, Parent: 2, Kind: "Row", LayerID: 5, Bounds: geom.RectF{X: 240, Y: 120, W: 1040, H: 40}, Visible: true}
+	n6 := ui.DevNodeInfo{ID: 6, Parent: 2, Kind: "Row", Bounds: geom.RectF{X: 240, Y: 20, W: 992, H: 52}, Visible: true}
+	n7 := ui.DevNodeInfo{ID: 7, Parent: 4, Kind: "Box", Portal: true, LayerID: 6, Bounds: geom.RectF{X: 400, Y: 220, W: 120, H: 32}, Visible: true}
+
+	byID := map[uint64]ui.DevNodeInfo{1: n1, 2: n2, 3: n3, 4: n4, 5: n5, 6: n6, 7: n7}
+
+	// Live GPU layers:
+	// OuterScroll liveScrollY = 185.5 (was 20 -> delta -165.5)
+	// InnerScroll liveScrollX = 45 (was 10 -> delta -35), liveScrollY = 120 (was 30 -> delta -90)
+	// StickyHdr pinned at screen Y = 64
+	// PortalTip live layer translation (412, 230)
+	layers := make([]scene.LayerGPU, 7)
+	layers[1] = makeLayerGPU(240, 64)
+	layers[2] = makeLayerGPU(240, 64-185.5)
+	layers[3] = makeLayerGPU(260, 280-165.5)
+	layers[4] = makeLayerGPU(260-45, (280-165.5)-120)
+	layers[5] = makeLayerGPU(240, 64)
+	layers[6] = makeLayerGPU(412, 230)
+
+	g4 := resolveLiveNodeGeometry(n4, byID, layers, 1280, 800)
+	// n4 was (280, 500). Outer delta = -165.5, Inner delta = (-35, -90) => (245, 244.5).
+	if math.Abs(g4.bounds.X-245) > 1e-4 || math.Abs(g4.bounds.Y-244.5) > 1e-4 {
+		t.Fatalf("nested scroll bounds = %+v, want X=245 Y=244.5", g4.bounds)
+	}
+	if !g4.hasClip || g4.visible.W <= 0 || g4.visible.H <= 0 {
+		t.Fatalf("expected visible nested child clipped cleanly, got %+v", g4)
+	}
+
+	g5 := resolveLiveNodeGeometry(n5, byID, layers, 1280, 800)
+	if math.Abs(g5.bounds.Y-64) > 1e-4 {
+		t.Fatalf("sticky layer bounds Y = %v, want 64", g5.bounds.Y)
+	}
+
+	// Offscreen row scrolled further up -> completely above OuterScroll clip (Y=64).
+	g6 := resolveLiveNodeGeometry(n6, byID, layers, 1280, 800)
+	if g6.visible.W != 0 || g6.visible.H != 0 {
+		t.Fatalf("expected completely scrolled-off row visible rect to be empty, got %+v", g6.visible)
+	}
+
+	// Portal child escapes OuterScroll/InnerScroll deltas & clip.
+	g7 := resolveLiveNodeGeometry(n7, byID, layers, 1280, 800)
+	if g7.hasClip || math.Abs(g7.bounds.X-412) > 1e-4 || math.Abs(g7.bounds.Y-230) > 1e-4 {
+		t.Fatalf("portal geometry = %+v, want unclipped (412, 230)", g7)
+	}
+}
+
+func TestLocalPickNodeAtLiveScrollLayersAndHeaderClip(t *testing.T) {
+	st := devtools.NewStore(nil)
+	root := ui.DevNodeInfo{ID: 1, Kind: "Col", Bounds: geom.RectF{X: 0, Y: 0, W: 800, H: 400}, Visible: true}
+	hdr := ui.DevNodeInfo{ID: 2, Parent: 1, Kind: "Row", Bounds: geom.RectF{X: 0, Y: 0, W: 800, H: 60}, Visible: true}
+	scrollCol := ui.DevNodeInfo{
+		ID: 3, Parent: 1, Kind: "Col",
+		Bounds: geom.RectF{X: 0, Y: 60, W: 800, H: 340},
+		LayerID: 1, ScrollLayerID: 2, ScrollY: 0, Clip: "rect", Visible: true,
+	}
+	// Rows snapshotted at ScrollY=0:
+	// rowA: Y=60..112 (will scroll behind header at ScrollY=185.5 -> Y=-125.5..-73.5)
+	// rowB: Y=200..252 (will scroll to Y=14.5..66.5 -> partially behind header, visible portion Y=60..66.5)
+	// rowC: Y=252..304 (will scroll to Y=66.5..118.5 -> directly under Y=90)
+	rowA := ui.DevNodeInfo{ID: 4, Parent: 3, Kind: "Row", Bounds: geom.RectF{X: 0, Y: 60, W: 800, H: 52}, Visible: true}
+	rowB := ui.DevNodeInfo{ID: 5, Parent: 3, Kind: "Row", Bounds: geom.RectF{X: 0, Y: 200, W: 800, H: 52}, Visible: true}
+	rowC := ui.DevNodeInfo{ID: 6, Parent: 3, Kind: "Row", Bounds: geom.RectF{X: 0, Y: 252, W: 800, H: 52}, Visible: true}
+
+	nodes := []ui.DevNodeInfo{root, hdr, scrollCol, rowA, rowB, rowC}
+	byID := map[uint64]ui.DevNodeInfo{1: root, 2: hdr, 3: scrollCol, 4: rowA, 5: rowB, 6: rowC}
+	st.Nodes = nodes
+	st.NodeByID = byID
+
+	layers := make([]scene.LayerGPU, 3)
+	layers[1] = makeLayerGPU(0, 60)
+	layers[2] = makeLayerGPU(0, 60-185.5)
+
+	// Point inside rowB's scrolled bounds Y=30 (above scrollCol top Y=60, behind fixed header hdr).
+	// Must hit hdr (ID=2), NOT rowB (ID=5)!
+	gotHdr, ok := localPickNodeAt(st, layers, 800, 400, 100, 30)
+	if !ok || gotHdr != 2 {
+		t.Fatalf("pick at (100,30) behind header = (%d, %v), want header ID 2", gotHdr, ok)
+	}
+
+	// Point inside rowB's visible slice Y=63 (between 60 and 66.5) must hit rowB (ID=5).
+	gotRowB, ok := localPickNodeAt(st, layers, 800, 400, 100, 63)
+	if !ok || gotRowB != 5 {
+		t.Fatalf("pick at (100,63) on partially scrolled rowB = (%d, %v), want ID 5", gotRowB, ok)
+	}
+
+	// Point at Y=90 (which was empty/other at ScrollY=0) must pick rowC (ID=6) after ScrollY=185.5.
+	gotRowC, ok := localPickNodeAt(st, layers, 800, 400, 100, 90)
+	if !ok || gotRowC != 6 {
+		t.Fatalf("pick at (100,90) after 185.5px scroll = (%d, %v), want rowC ID 6", gotRowC, ok)
+	}
+}
+
+func TestOverlayInspectorTracksLiveScrollLayersAndClipsOffscreen(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	ov := NewOverlay(func() time.Time { return now })
+	defer ov.Close()
+
+	st := devtools.NewStore(nil)
+	root := ui.DevNodeInfo{ID: 1, Kind: "Col", Bounds: geom.RectF{X: 0, Y: 0, W: 640, H: 480}, Visible: true}
+	scrollCol := ui.DevNodeInfo{
+		ID: 2, Parent: 1, Kind: "Col",
+		Bounds: geom.RectF{X: 0, Y: 60, W: 640, H: 420},
+		LayerID: 1, ScrollLayerID: 2, ScrollY: 0, Clip: "rect", Visible: true,
+	}
+	row := ui.DevNodeInfo{ID: 3, Parent: 2, Kind: "Row", Bounds: geom.RectF{X: 20, Y: 260, W: 500, H: 52}, Visible: true}
+	st.Nodes = []ui.DevNodeInfo{root, scrollCol, row}
+	st.NodeByID = map[uint64]ui.DevNodeInfo{1: root, 2: scrollCol, 3: row}
+	st.HoverNode(3)
+
+	ov.SetDevToolsState(st, true, false, ctl.MountConfig{}, false, false, 0, 0)
+	layers := make([]scene.LayerGPU, 3)
+	layers[1] = makeLayerGPU(0, 60)
+	layers[2] = makeLayerGPU(0, 60)
+	ov.SetAppLayers(layers)
+
+	vp := image.Rect(0, 0, 640, 480)
+	var plan scene.FramePlan
+	_, _, active1, _ := ov.BuildPlan(&plan, vp, 1, now)
+	if !active1 || len(plan.Primitives) == 0 {
+		t.Fatalf("expected active inspector plan at initial scroll, active=%v prims=%d", active1, len(plan.Primitives))
+	}
+	initBounds := ov.lastSnap.liveTargetBounds
+	if math.Abs(initBounds.Y-260) > 1e-4 {
+		t.Fatalf("initial liveTargetBounds.Y = %v, want 260", initBounds.Y)
+	}
+
+	// Stationary check: no change -> NeedsRender == false.
+	ov.mu.Lock()
+	ov.forceStep = false
+	ov.mu.Unlock()
+	if ov.NeedsRender(now) {
+		t.Fatal("expected NeedsRender=false before scroll")
+	}
+
+	// Scroll purely via live GPU layer transform (storeRev unchanged!).
+	layers[2] = makeLayerGPU(0, 60-120)
+	ov.SetAppLayers(layers)
+	if !ov.NeedsRender(now) {
+		t.Fatal("expected NeedsRender=true when hovered target scrolled via live appLayers")
+	}
+	_, _, active2, _ := ov.BuildPlan(&plan, vp, 1, now)
+	if !active2 {
+		t.Fatal("expected active overlay after live scroll")
+	}
+	scrolledBounds := ov.lastSnap.liveTargetBounds
+	if math.Abs(scrolledBounds.Y-140) > 1e-4 {
+		t.Fatalf("scrolled liveTargetBounds.Y = %v, want 140", scrolledBounds.Y)
+	}
+
+	// Scroll row completely offscreen above clip viewport (Y=260 - 260 = 0 < 60 clip top).
+	layers[2] = makeLayerGPU(0, 60-260)
+	ov.SetAppLayers(layers)
+	_, _, _, _ = ov.BuildPlan(&plan, vp, 1, now)
+	if ov.lastSnap.liveTargetVisible.H != 0 {
+		t.Fatalf("expected empty visible rect when scrolled out of viewport, got %+v", ov.lastSnap.liveTargetVisible)
+	}
+	if len(plan.Primitives) != 0 {
+		t.Fatalf("expected 0 overlay primitives when hovered node scrolled offscreen (pill off), got %d", len(plan.Primitives))
+	}
 }

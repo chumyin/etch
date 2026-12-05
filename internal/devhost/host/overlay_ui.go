@@ -63,7 +63,7 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 		// Chrome-grade canvas inspector (0 primitives when closed & picker off).
 		if o.store != nil {
 			c.Key("canvas-inspector")
-			renderCanvasInspector(c, o.store, snap.vpW, snap.vpH, snap.pickerActive, snap.devToolsOpen)
+			renderCanvasInspector(c, o.store, o.renderLayers, snap.vpW, snap.vpH, snap.pickerActive, snap.devToolsOpen)
 		}
 
 		// In-window DevTools split drawer (MountInWindow).

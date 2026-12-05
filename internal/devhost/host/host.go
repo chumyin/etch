@@ -180,9 +180,12 @@ type Host struct {
 	shmPath      string
 	shmSlotSize  int
 
-	overlay           *Overlay
-	overlayHovering   bool
-	vault             *StateVault
+	overlay             *Overlay
+	overlayHovering     bool
+	pickerLastX         float64
+	pickerLastY         float64
+	pickerRepickPending bool
+	vault               *StateVault
 	xray              *xrayStore
 	bridge            *ctlBridge
 	mount             *mountManager
@@ -1359,6 +1362,13 @@ func (h *Host) requestOverlayFrame(urgency driver.FrameUrgency) {
 	})
 }
 
+func (h *Host) liveAppLayers() []scene.LayerGPU {
+	if h == nil || !h.hasAppFrame.Load() {
+		return nil
+	}
+	return h.appPlan.Layers
+}
+
 func (h *Host) renderCompositeOnMain() {
 	if h.renderer == nil || h.surf == nil {
 		return
@@ -1371,6 +1381,18 @@ func (h *Host) renderCompositeOnMain() {
 	dw, dh, ds := h.currentSurfaceSize()
 	vp := image.Rect(0, 0, max(int(math.Round(dw*ds)), 1), max(int(math.Round(dh*ds)), 1))
 	scale := float32(ds)
+
+	layers := h.liveAppLayers()
+	if h.pickerRepickPending && h.isPickerActive() && h.mount != nil {
+		h.pickerRepickPending = false
+		if st := h.mount.getStore(); st != nil {
+			id, _ := localPickNodeAt(st, layers, float32(dw), float32(dh), h.pickerLastX, h.pickerLastY)
+			if st.HoveredNodeID.Peek() != id {
+				st.HoverNode(id)
+			}
+		}
+	}
+	h.overlay.SetAppLayers(layers)
 
 	ovRes, prevRectPx, active, animateMore := h.overlay.BuildPlan(&h.overlayPlan, vp, scale, h.nowFn())
 
@@ -1790,6 +1812,9 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 				Event: ev,
 			})
 		}
+		if h.mount != nil && h.mount.isOpen() {
+			h.mount.scheduleRefresh(devtools.RefreshMaskTree)
+		}
 		if h.overlay.IsActive(h.nowFn()) || h.overlay.hasPrevRect() {
 			h.renderCompositeOnMain()
 		}
@@ -1948,7 +1973,11 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 			}
 		}
 		if ev.Kind == driver.PointerScroll && h.mount != nil {
-			if st := h.mount.getStore(); st != nil && st.HoveredNodeID.Peek() != 0 {
+			if h.isPickerActive() {
+				h.pickerLastX = ev.X
+				h.pickerLastY = ev.Y
+				h.pickerRepickPending = true
+			} else if st := h.mount.getStore(); st != nil && st.HoveredNodeID.Peek() != 0 {
 				st.HoverNode(0)
 			}
 		}

@@ -121,10 +121,7 @@ func (m *mountManager) ensureStore() *devtools.Store {
 	st.OnPickToggle = func(active bool) {
 		m.picker.reset()
 		if active {
-			lastSync := st.LastSyncTime()
-			if st.NodeCount() == 0 || (!lastSync.IsZero() && time.Since(lastSync) > 2*time.Second) {
-				m.scheduleRefresh(devtools.RefreshMaskTree)
-			}
+			m.scheduleRefresh(devtools.RefreshMaskTree)
 		}
 		m.h.syncOverlayFromMount()
 		m.h.requestOrRenderOverlay()

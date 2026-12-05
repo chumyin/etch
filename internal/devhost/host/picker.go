@@ -9,6 +9,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/sys/input"
@@ -31,10 +32,118 @@ var (
 	colAuditCoral  = paint.Hex(0xF87171)
 )
 
+type liveNodeGeometry struct {
+	bounds  geom.RectF
+	visible geom.RectF
+	clip    geom.RectF
+	hasClip bool
+}
+
+func isPureTranslationVisible(l scene.LayerGPU) bool {
+	return l.Visible() &&
+		math.Abs(float64(l.Transform[0]-1)) < 1e-4 &&
+		math.Abs(float64(l.Transform[3]-1)) < 1e-4 &&
+		math.Abs(float64(l.Transform[1])) < 1e-4 &&
+		math.Abs(float64(l.Transform[2])) < 1e-4
+}
+
+// resolveLiveNodeGeometry computes a DevNodeInfo's live DIP bounds, ancestor clip,
+// and clipped visible bounds using live FramePlan.Layers transforms without IPC.
+func resolveLiveNodeGeometry(node ui.DevNodeInfo, byID map[uint64]ui.DevNodeInfo, layers []scene.LayerGPU, vpW, vpH float32) liveNodeGeometry {
+	var chain [64]ui.DevNodeInfo
+	depth := 0
+	chain[depth] = node
+	depth++
+	curID := uint64(node.Parent)
+	for curID != 0 && depth < len(chain) {
+		pn, ok := byID[curID]
+		if !ok {
+			break
+		}
+		chain[depth] = pn
+		depth++
+		curID = uint64(pn.Parent)
+	}
+
+	var (
+		accDX, accDY float64
+		clip         geom.RectF
+		hasClip      bool
+	)
+	for i := depth - 1; i >= 0; i-- {
+		cur := chain[i]
+		if cur.Portal {
+			accDX, accDY = 0, 0
+			clip = geom.RectF{}
+			hasClip = false
+		}
+		if cur.LayerID != 0 && int(cur.LayerID) < len(layers) && isPureTranslationVisible(layers[cur.LayerID]) {
+			accDX = float64(layers[cur.LayerID].Transform[4]) - cur.Bounds.X
+			accDY = float64(layers[cur.LayerID].Transform[5]) - cur.Bounds.Y
+		}
+		curLive := geom.RectF{
+			X: cur.Bounds.X + accDX,
+			Y: cur.Bounds.Y + accDY,
+			W: cur.Bounds.W,
+			H: cur.Bounds.H,
+		}
+		if i > 0 {
+			if cur.ScrollLayerID != 0 || cur.Clip != "" || cur.ContentW > 0 || cur.ContentH > 0 {
+				if !hasClip {
+					clip = curLive
+					hasClip = true
+				} else {
+					clip = intersectRectF(clip, curLive)
+				}
+			}
+			if cur.ScrollLayerID != 0 && cur.LayerID != 0 && int(cur.ScrollLayerID) < len(layers) && int(cur.LayerID) < len(layers) {
+				clipL := layers[cur.LayerID]
+				contentL := layers[cur.ScrollLayerID]
+				if isPureTranslationVisible(clipL) && isPureTranslationVisible(contentL) {
+					accDX += float64(contentL.Transform[4]-clipL.Transform[4]) + float64(cur.ScrollX)
+					accDY += float64(contentL.Transform[5]-clipL.Transform[5]) + float64(cur.ScrollY)
+				}
+			}
+		}
+	}
+
+	bounds := geom.RectF{
+		X: node.Bounds.X + accDX,
+		Y: node.Bounds.Y + accDY,
+		W: node.Bounds.W,
+		H: node.Bounds.H,
+	}
+	visible := bounds
+	if hasClip {
+		visible = intersectRectF(visible, clip)
+	}
+	if vpW > 0 && vpH > 0 {
+		visible = intersectRectF(visible, geom.RectF{X: 0, Y: 0, W: float64(vpW), H: float64(vpH)})
+	}
+	return liveNodeGeometry{
+		bounds:  bounds,
+		visible: visible,
+		clip:    clip,
+		hasClip: hasClip,
+	}
+}
+
+func resolveInspectorTargetGeometry(st *devtools.Store, layers []scene.LayerGPU, vpW, vpH float32, targetID uint64) (liveNodeGeometry, bool) {
+	if st == nil || targetID == 0 {
+		return liveNodeGeometry{}, false
+	}
+	_, nodeByID, _ := st.SnapshotNodes()
+	n, ok := nodeByID[targetID]
+	if !ok {
+		return liveNodeGeometry{}, false
+	}
+	return resolveLiveNodeGeometry(n, nodeByID, layers, vpW, vpH), true
+}
+
 // renderCanvasInspector renders the Chrome DevTools-grade canvas overlay and
 // floating auto-flipping precision HUD callout inside Process A's overlay.
 // Emits 0 primitives when picker is inactive and DevTools is closed or idle.
-func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, pickerActive, devToolsOpen bool) {
+func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, appLayers []scene.LayerGPU, vpW, vpH float32, pickerActive, devToolsOpen bool) {
 	if c == nil || st == nil || vpW <= 0 || vpH <= 0 {
 		return
 	}
@@ -46,6 +155,7 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, pick
 
 	var (
 		node        ui.DevNodeInfo
+		targetGeom  liveNodeGeometry
 		hasNode     bool
 		children    []ui.DevNodeInfo
 		issueLabel  string
@@ -56,10 +166,14 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, pick
 	if targetID != 0 {
 		if n, ok := nodeByID[targetID]; ok {
 			node = n
+			targetGeom = resolveLiveNodeGeometry(n, nodeByID, appLayers, vpW, vpH)
+			node.Bounds = targetGeom.bounds
 			hasNode = true
 			if (n.FlexDir == "row" || n.FlexDir == "col") && n.Gap > 0 {
 				for _, cid := range nodeChildren[targetID] {
 					if ch, ok := nodeByID[cid]; ok && ch.Visible && ch.Bounds.W > 0 && ch.Bounds.H > 0 {
+						cg := resolveLiveNodeGeometry(ch, nodeByID, appLayers, vpW, vpH)
+						ch.Bounds = cg.bounds
 						children = append(children, ch)
 					}
 				}
@@ -88,8 +202,17 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, pick
 		if iss.NodeID == targetID && targetID != 0 && issueLabel == "" {
 			issueLabel = iss.Kind
 		}
-		if iss.Bounds.W > 0 && iss.Bounds.H > 0 {
-			if iss.NodeID == targetID || pickerActive {
+		if iss.NodeID == targetID || pickerActive {
+			if iss.NodeID != 0 {
+				if in, ok := nodeByID[iss.NodeID]; ok {
+					ig := resolveLiveNodeGeometry(in, nodeByID, appLayers, vpW, vpH)
+					if ig.visible.W > 0 && ig.visible.H > 0 {
+						issueBounds = append(issueBounds, ig.visible)
+					}
+					continue
+				}
+			}
+			if iss.Bounds.W > 0 && iss.Bounds.H > 0 {
 				issueBounds = append(issueBounds, geom.RectF{
 					X: float64(iss.Bounds.X),
 					Y: float64(iss.Bounds.Y),
@@ -114,20 +237,27 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, pick
 	} else {
 		canvasBox = canvasBox.Cursor(input.CursorCrosshair)
 	}
+	showTarget := hasNode && targetGeom.visible.W > 0 && targetGeom.visible.H > 0
 	canvasBox.Draw(func(p *paint.Painter, _ geom.RectF) {
 		if p == nil {
 			return
 		}
-		if hasNode && node.Bounds.W > 0 && node.Bounds.H > 0 {
+		if showTarget {
+			if targetGeom.hasClip {
+				p.PushClip(targetGeom.clip)
+			}
 			paintInspectedNodeOverlay(p, node, children, issueLabel != "")
+			if targetGeom.hasClip {
+				p.PopClip()
+			}
 		}
 		for _, ib := range issueBounds {
 			drawDashedRect(p, ib, 4, 3, 1.5, colAuditCoral)
 		}
 	})
 
-	if hasNode && node.Bounds.W > 0 && node.Bounds.H > 0 {
-		renderInspectorHUDCallout(c, node, issueLabel, vpW, vpH)
+	if showTarget {
+		renderInspectorHUDCallout(c, node, targetGeom.visible, issueLabel, vpW, vpH)
 	}
 }
 
@@ -259,11 +389,14 @@ func drawDashedLine(p *paint.Painter, a, b paint.PtF, dash, gap, width float32, 
 	}
 }
 
-func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, issueLabel string, vpW, vpH float32) {
+func renderInspectorHUDCallout(c *ui.Ctx, node ui.DevNodeInfo, anchor geom.RectF, issueLabel string, vpW, vpH float32) {
 	hudW := ui.Use(c.KeyStr("hud-w"), func() *ui.State[float32] { return ui.NewState[float32](220) })
 	hudH := ui.Use(c.KeyStr("hud-h"), func() *ui.State[float32] { return ui.NewState[float32](48) })
 
-	hx, hy := computeHUDPosition(node.Bounds, hudW.Get(c), hudH.Get(c), vpW, vpH)
+	if anchor.W <= 0 || anchor.H <= 0 {
+		anchor = node.Bounds
+	}
+	hx, hy := computeHUDPosition(anchor, hudW.Get(c), hudH.Get(c), vpW, vpH)
 
 	ui.Col(c.KeyStr("inspector-hud")).
 		Float().
@@ -432,7 +565,7 @@ func (p *pickerController) recordPick(x, y float64, now time.Time) {
 	p.mu.Unlock()
 }
 
-func localPickNodeAt(st *devtools.Store, x, y float64) (uint64, bool) {
+func localPickNodeAt(st *devtools.Store, appLayers []scene.LayerGPU, vpW, vpH float32, x, y float64) (uint64, bool) {
 	nodes, byID, _ := st.SnapshotNodes()
 	if len(nodes) == 0 {
 		return 0, false
@@ -480,13 +613,17 @@ func localPickNodeAt(st *devtools.Store, x, y float64) (uint64, bool) {
 		if !nd.Visible || nd.Bounds.W <= 0 || nd.Bounds.H <= 0 {
 			continue
 		}
-		if x < nd.Bounds.X || x > nd.Bounds.X+nd.Bounds.W ||
-			y < nd.Bounds.Y || y > nd.Bounds.Y+nd.Bounds.H {
+		g := resolveLiveNodeGeometry(nd, byID, appLayers, vpW, vpH)
+		if g.visible.W <= 0 || g.visible.H <= 0 {
+			continue
+		}
+		if x < g.visible.X || x > g.visible.X+g.visible.W ||
+			y < g.visible.Y || y > g.visible.Y+g.visible.H {
 			continue
 		}
 		id := uint64(nd.ID)
 		d := depthOf(id)
-		area := nd.Bounds.W * nd.Bounds.H
+		area := g.bounds.W * g.bounds.H
 		if nd.Kind == "Scope" {
 			if !hasScope || better(d, area, i, bestScopeD, bestScopeArea, bestScopeIdx) {
 				hasScope = true
@@ -586,14 +723,18 @@ func (h *Host) handlePickerEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 }
 
 func (h *Host) pickHoverAt(st *devtools.Store, x, y float64) {
-	id, _ := localPickNodeAt(st, x, y)
+	h.pickerLastX = x
+	h.pickerLastY = y
+	dw, dh, _ := h.currentSurfaceSize()
+	id, _ := localPickNodeAt(st, h.liveAppLayers(), float32(dw), float32(dh), x, y)
 	st.HoverNode(id)
 	h.syncOverlayFromMount()
 	h.renderCompositeOnMain()
 }
 
 func (h *Host) pickSelectAt(st *devtools.Store, x, y float64) uint64 {
-	if id, ok := localPickNodeAt(st, x, y); ok {
+	dw, dh, _ := h.currentSurfaceSize()
+	if id, ok := localPickNodeAt(st, h.liveAppLayers(), float32(dw), float32(dh), x, y); ok {
 		return id
 	}
 	return st.HoveredNodeID.Peek()

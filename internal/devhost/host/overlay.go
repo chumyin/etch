@@ -61,6 +61,8 @@ type Overlay struct {
 	onDismiss   func()
 
 	store            *devtools.Store
+	appLayers        []scene.LayerGPU
+	renderLayers     []scene.LayerGPU
 	devToolsOpen     bool
 	inWindowOpen     bool
 	inWindowCfg      ctl.MountConfig
@@ -115,10 +117,14 @@ type overlayRenderSnap struct {
 	inWindowEdge   string
 	inWindowW      int
 	inWindowH      int
-	hoveredNodeID  uint64
-	selectedNodeID uint64
-	storeRev       uint64
-	overrideActive bool
+	hoveredNodeID     uint64
+	selectedNodeID    uint64
+	storeRev          uint64
+	liveTargetBounds  geom.RectF
+	liveTargetVisible geom.RectF
+	liveTargetClip    geom.RectF
+	hasLiveTargetClip bool
+	overrideActive    bool
 	scrubActive    bool
 	warnCount      int
 	jankCount      int
@@ -146,6 +152,10 @@ func overlaySnapEqual(a, b overlayRenderSnap) bool {
 		a.hoveredNodeID == b.hoveredNodeID &&
 		a.selectedNodeID == b.selectedNodeID &&
 		a.storeRev == b.storeRev &&
+		a.liveTargetBounds == b.liveTargetBounds &&
+		a.liveTargetVisible == b.liveTargetVisible &&
+		a.liveTargetClip == b.liveTargetClip &&
+		a.hasLiveTargetClip == b.hasLiveTargetClip &&
 		a.overrideActive == b.overrideActive &&
 		a.scrubActive == b.scrubActive &&
 		a.warnCount == b.warnCount &&
@@ -181,6 +191,14 @@ func (o *Overlay) SetDevToolsHooks(onToggleDevTools, onTogglePicker, onOpenOverr
 	o.onTogglePicker = onTogglePicker
 	o.onOpenOverride = onOpenOverride
 	o.onOpenWarn = onOpenWarn
+	o.mu.Unlock()
+}
+
+// SetAppLayers stores a read-only view of the latest compiled app FramePlan.Layers
+// owned by the host main thread so live scroll offsets stay synchronized at 120FPS.
+func (o *Overlay) SetAppLayers(layers []scene.LayerGPU) {
+	o.mu.Lock()
+	o.appLayers = layers
 	o.mu.Unlock()
 }
 
@@ -426,23 +444,36 @@ func (o *Overlay) IsActive(now time.Time) bool {
 // Unlike IsActive, it returns false when a persistent idle pill is stationary.
 func (o *Overlay) NeedsRender(now time.Time) bool {
 	o.mu.Lock()
-	defer o.mu.Unlock()
+	need, st, layers, uiW, uiH, hoveredID, prevSnap := o.needsRenderLocked(now)
+	o.mu.Unlock()
+	if need || st == nil || hoveredID == 0 {
+		return need
+	}
+	if g, ok := resolveInspectorTargetGeometry(st, layers, uiW, uiH, hoveredID); ok {
+		return prevSnap.liveTargetBounds != g.bounds ||
+			prevSnap.liveTargetVisible != g.visible ||
+			prevSnap.liveTargetClip != g.clip ||
+			prevSnap.hasLiveTargetClip != g.hasClip
+	}
+	return false
+}
 
+func (o *Overlay) needsRenderLocked(now time.Time) (need bool, st *devtools.Store, layers []scene.LayerGPU, uiW, uiH float32, hoveredNodeID uint64, prevSnap overlayRenderSnap) {
 	if o.closed {
-		return false
+		return false, nil, nil, 0, 0, 0, overlayRenderSnap{}
 	}
 	if o.forceStep {
-		return true
+		return true, nil, nil, 0, 0, 0, overlayRenderSnap{}
 	}
 	if o.mode == OverlayBuilding || o.mode == OverlaySynced {
-		return true
+		return true, nil, nil, 0, 0, 0, overlayRenderSnap{}
 	}
 	if len(o.diffRects) > 0 {
-		return true
+		return true, nil, nil, 0, 0, 0, overlayRenderSnap{}
 	}
 
 	var pickerActive bool
-	var hoveredNodeID, selectedNodeID, storeRev uint64
+	var selectedNodeID, storeRev uint64
 	if o.store != nil {
 		pickerActive = o.store.PickerActive.Peek()
 		hoveredNodeID = o.store.HoveredNodeID.Peek()
@@ -452,22 +483,22 @@ func (o *Overlay) NeedsRender(now time.Time) bool {
 	inspectorActive := pickerActive || (o.devToolsOpen && hoveredNodeID != 0)
 	active := o.mode != OverlayHidden || o.alwaysShowPill || o.inWindowOpen || inspectorActive
 	if !active {
-		return false
+		return false, nil, nil, 0, 0, 0, overlayRenderSnap{}
 	}
 
 	if o.capR == nil || o.capR.plan == nil {
-		return true
+		return true, nil, nil, 0, 0, 0, overlayRenderSnap{}
 	}
 	if o.surf != nil {
 		if mot := o.surf.Motion(); mot != nil && (mot.ActiveCount() > 0 || mot.PendingSettleCount() > 0) {
-			return true
+			return true, nil, nil, 0, 0, 0, overlayRenderSnap{}
 		}
 		if bnd := o.surf.Bindings(); bnd != nil && bnd.Scopes.Count() > 0 {
-			return true
+			return true, nil, nil, 0, 0, 0, overlayRenderSnap{}
 		}
 	}
 	if !o.hasLastSnap {
-		return true
+		return true, nil, nil, 0, 0, 0, overlayRenderSnap{}
 	}
 	if o.lastSnap.mode != o.mode ||
 		o.lastSnap.alwaysShowPill != o.alwaysShowPill ||
@@ -486,12 +517,15 @@ func (o *Overlay) NeedsRender(now time.Time) bool {
 		o.lastSnap.hoveredNodeID != hoveredNodeID ||
 		o.lastSnap.selectedNodeID != selectedNodeID ||
 		o.lastSnap.storeRev != storeRev {
-		return true
+		return true, nil, nil, 0, 0, 0, overlayRenderSnap{}
 	}
 	if o.mode == OverlayError && (o.lastSnap.copied || (!o.copiedUntil.IsZero() && now.Before(o.copiedUntil))) {
-		return true
+		return true, nil, nil, 0, 0, 0, overlayRenderSnap{}
 	}
-	return false
+	if inspectorActive && hoveredNodeID != 0 && o.store != nil {
+		return false, o.store, o.appLayers, float32(o.uiW), float32(o.uiH), hoveredNodeID, o.lastSnap
+	}
+	return false, nil, nil, 0, 0, 0, overlayRenderSnap{}
 }
 
 // ResetPrevRect clears cached previous overlay damage tracking (e.g., on Tier 2 window recreate).
@@ -731,6 +765,7 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 	forceStep := o.forceStep
 	o.forceStep = false
 	st := o.store
+	appLayers := o.appLayers
 	devToolsOpen := o.devToolsOpen
 	inWindowOpen := o.inWindowOpen
 	inWindowCfg := o.inWindowCfg
@@ -806,6 +841,14 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 		scrubActive:    scrubActive,
 		warnCount:      warnCount,
 		jankCount:      jankCount,
+	}
+	if inspectorActive && hoveredNodeID != 0 && st != nil {
+		if g, ok := resolveInspectorTargetGeometry(st, appLayers, vpW, vpH, hoveredNodeID); ok {
+			snap.liveTargetBounds = g.bounds
+			snap.liveTargetVisible = g.visible
+			snap.liveTargetClip = g.clip
+			snap.hasLiveTargetClip = g.hasClip
+		}
 	}
 
 	if diffActive {
@@ -888,6 +931,7 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 	hasActiveMotion := o.surf.Motion() != nil && (o.surf.Motion().ActiveCount() > 0 || o.surf.Motion().PendingSettleCount() > 0)
 	hasPendingScopes := o.surf.Bindings() != nil && o.surf.Bindings().Scopes.Count() > 0
 	if o.capR.plan == nil || snapChanged || resized || hasActiveMotion || hasPendingScopes || forceStep {
+		o.renderLayers = appLayers
 		o.surf.StepFrame(input.SurfaceEvent{
 			Kind:      input.SurfaceFrame,
 			Timestamp: o.nowDur(),
