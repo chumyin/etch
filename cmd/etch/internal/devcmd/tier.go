@@ -1,10 +1,11 @@
-package main
+package devcmd
 
 import (
 	"path/filepath"
 	"strings"
 
 	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/cmd/etch/internal/tier0"
 )
 
 type reloadTier uint8
@@ -60,7 +61,7 @@ func isHostShellFile(workDir, filePath string) bool {
 	return false
 }
 
-func classifyReloadEvent(ev watchEvent, workDir string, t0 *tier0Engine) reloadDecision {
+func classifyReloadEvent(ev watchEvent, workDir string, t0 *tier0.Engine) reloadDecision {
 	if ev.Kind&changeNative != 0 {
 		return reloadDecision{
 			Tier:   tier3HostRestart,

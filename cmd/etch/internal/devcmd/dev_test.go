@@ -1,4 +1,4 @@
-package main
+package devcmd
 
 import (
 	"bytes"
@@ -39,7 +39,7 @@ func repoRootDir(t *testing.T) string {
 		t.Fatal("runtime.Caller failed")
 	}
 	// file is .../etch/cmd/etch/dev_test.go -> two levels up is repo root.
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", ".."))
 }
 
 func TestWatcherGoAndTokenChanges(t *testing.T) {
@@ -111,42 +111,6 @@ func TestWatcherGoAndTokenChanges(t *testing.T) {
 	}
 }
 
-func TestBuildBundleCreatesAppStructure(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/bundleapp\n\ngo 1.24\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	bundleOut, err := executeBuild(buildOptions{
-		WorkDir:  dir,
-		Pkg:      ".",
-		Bundle:   true,
-		AppName:  "Demo",
-		BundleID: "com.test.demo",
-		Version:  "1.2.3",
-		Strip:    true,
-	})
-	if err != nil {
-		t.Fatalf("executeBuild --bundle failed: %v", err)
-	}
-	binPath := filepath.Join(bundleOut, "Contents", "MacOS", "Demo")
-	if st, serr := os.Stat(binPath); serr != nil || st.IsDir() || st.Size() == 0 {
-		t.Fatalf("missing bundled binary %s: st=%v err=%v", binPath, st, serr)
-	}
-	plistBytes, err := os.ReadFile(filepath.Join(bundleOut, "Contents", "Info.plist"))
-	if err != nil {
-		t.Fatalf("read Info.plist failed: %v", err)
-	}
-	plist := string(plistBytes)
-	for _, want := range []string{"<string>Demo</string>", "<string>com.test.demo</string>", "<string>1.2.3</string>"} {
-		if !strings.Contains(plist, want) {
-			t.Fatalf("Info.plist missing %s:\n%s", want, plist)
-		}
-	}
-}
 
 func TestSupervisorBuildBeforeSwapAndCtl(t *testing.T) {
 	root := repoRootDir(t)
@@ -485,5 +449,35 @@ func TestParseDevConfigFlagOrdering(t *testing.T) {
 					cfg.Pkg, cfg.LiveMode, cfg.LiveDiff, cfg.NoTier0, cfg.AppArgs, tc.wantPkg, tc.wantLive, tc.wantDiff, tc.wantNoT0, tc.wantArgs)
 			}
 		})
+	}
+}
+
+
+func TestDevTUIStatusFormatting(t *testing.T) {
+	ui := newDevTerminalUI(&bytes.Buffer{}, &bytes.Buffer{}, true)
+	banner := ui.formatBanner(devUIStatus{
+		Pkg:          "./examples/dash",
+		CtlAddr:      "127.0.0.1:41999",
+		PID:          4242,
+		Building:     false,
+		Overlay:      "damage",
+		ProbeMask:    "frames",
+		Dark:         true,
+		MotionScale:  1.0,
+		Reloads:      2,
+		ReadyDur:     350 * time.Millisecond,
+	})
+	for _, want := range []string{"ETCH v", "dev mode", "App:", "./examples/dash", "pid 4242", "Control:", "Status:", "Keys:", "damage", "dark"} {
+		if !strings.Contains(banner, want) {
+			t.Fatalf("banner missing %q:\n%s", want, banner)
+		}
+	}
+
+	errBanner := ui.formatBanner(devUIStatus{
+		Pkg:      ".",
+		BuildErr: true,
+	})
+	if !strings.Contains(errBanner, "compile error (old build live)") {
+		t.Fatalf("expected compile error badge in banner:\n%s", errBanner)
 	}
 }

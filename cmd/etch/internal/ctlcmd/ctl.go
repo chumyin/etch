@@ -1,4 +1,4 @@
-package main
+package ctlcmd
 
 import (
 	"encoding/json"
@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/rt/probe/ctl"
+
+	"github.com/ekesti/etch/cmd/etch/internal/term"
 )
 
 type ctlCLIOpts struct {
@@ -132,7 +134,7 @@ func parseCtlArgs(args []string) (ctlCLIOpts, []string, error) {
 	return opts, pos, nil
 }
 
-func runCtlCmd(args []string) int {
+func Run(args []string) int {
 	opts, rest, err := parseCtlArgs(args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "etch ctl: %v\n", err)
@@ -159,8 +161,8 @@ func runCtlCmd(args []string) int {
 	}
 	defer cl.Close()
 
-	st := newStyler(os.Stdout, opts.noColor)
-	width, _ := termSize(int(os.Stdout.Fd()))
+	st := term.NewStyler(os.Stdout, opts.noColor)
+	width, _ := term.Size(int(os.Stdout.Fd()))
 	formatOpts := ctlFormatOpts{
 		Limit:       opts.limit,
 		MaxDepth:    opts.maxDepth,
@@ -204,7 +206,7 @@ func runCtlCmd(args []string) int {
 			b, _ := json.Marshal(resp)
 			fmt.Fprintln(os.Stderr, string(b))
 		} else {
-			fmt.Fprintf(os.Stderr, "%s %s\n", st.boldRed("etch ctl:"), resp.Error)
+			fmt.Fprintf(os.Stderr, "%s %s\n", st.BoldRed("etch ctl:"), resp.Error)
 		}
 		return 1
 	}
@@ -218,7 +220,7 @@ func runCtlCmd(args []string) int {
 	if sub == "tree" {
 		var nodes []ctlTreeNode
 		if err := json.Unmarshal(resp.Data, &nodes); err == nil {
-			tty := isTerminal(os.Stdin) && isTerminal(os.Stdout)
+			tty := term.IsTerminal(os.Stdin) && term.IsTerminal(os.Stdout)
 			enterInteractive := opts.interactive || (!opts.flat && tty && len(nodes) > 25)
 			if enterInteractive && !tty {
 				fmt.Fprintln(os.Stderr, "etch ctl: -i requested without TTY, falling back to formatted tree")
@@ -263,7 +265,7 @@ type ctlStreamTick struct {
 	Summary ctlSummaryPayload `json:"summary"`
 }
 
-func runCtlStream(cl *ctl.Client, args []string, jsonOut bool, st styler) int {
+func runCtlStream(cl *ctl.Client, args []string, jsonOut bool, st term.Styler) int {
 	intervalMs := 250
 	var sinceSeq uint64
 	if len(args) > 0 {
@@ -294,17 +296,17 @@ func runCtlStream(cl *ctl.Client, args []string, jsonOut bool, st styler) int {
 			fmt.Println(string(resp.Data))
 			continue
 		}
-		jankStr := st.green(fmt.Sprintf("%d", tick.Summary.JankCount))
+		jankStr := st.Green(fmt.Sprintf("%d", tick.Summary.JankCount))
 		if tick.Summary.JankCount > 0 {
-			jankStr = st.boldRed(fmt.Sprintf("%d", tick.Summary.JankCount))
+			jankStr = st.BoldRed(fmt.Sprintf("%d", tick.Summary.JankCount))
 		}
 		fmt.Printf("%s epoch=%d seq=%d frames=%d wakeups=%d p50=%s p95=%s max=%s jank=%s\n",
-			st.dim(time.Now().Format("15:04:05")),
+			st.Dim(time.Now().Format("15:04:05")),
 			tick.Epoch,
 			tick.LastSeq,
 			tick.Summary.TotalFrames,
 			tick.Summary.Wakeups,
-			formatDuration(tick.Summary.TotalP50),
+			term.FormatDuration(tick.Summary.TotalP50),
 			colorDuration(st, tick.Summary.TotalP95, 8*time.Millisecond, 16*time.Millisecond),
 			colorDuration(st, tick.Summary.TotalMax, 12*time.Millisecond, 20*time.Millisecond),
 			jankStr,

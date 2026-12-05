@@ -5,6 +5,9 @@ import (
 	"os"
 
 	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/cmd/etch/internal/buildcmd"
+	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
+	"github.com/ekesti/etch/cmd/etch/internal/devcmd"
 )
 
 func main() {
@@ -18,11 +21,11 @@ func runCLI(args []string) int {
 	}
 	switch args[0] {
 	case "dev":
-		return runDevCmd(args[1:])
+		return devcmd.Run(args[1:])
 	case "ctl":
-		return runCtlCmd(args[1:])
+		return ctlcmd.Run(args[1:])
 	case "build":
-		return runBuildCmd(args[1:])
+		return buildcmd.Run(args[1:])
 	case "version", "-v", "--version":
 		fmt.Printf("etch v%s\n", etch.Version)
 		return 0

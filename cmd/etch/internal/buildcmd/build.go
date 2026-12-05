@@ -1,4 +1,4 @@
-package main
+package buildcmd
 
 import (
 	"flag"
@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-type buildOptions struct {
+type Options struct {
 	WorkDir  string
 	Pkg      string
 	Out      string
@@ -23,7 +23,7 @@ type buildOptions struct {
 	Version  string
 }
 
-func runBuildCmd(args []string) int {
+func Run(args []string) int {
 	fs := flag.NewFlagSet("build", flag.ContinueOnError)
 	out := fs.String("o", "", "output binary or .app bundle path")
 	tags := fs.String("tags", "", "build tags forwarded to go build")
@@ -47,7 +47,7 @@ func runBuildCmd(args []string) int {
 		return 1
 	}
 
-	opts := buildOptions{
+	opts := Options{
 		WorkDir:  wd,
 		Pkg:      pkg,
 		Out:      strings.TrimSpace(*out),
@@ -59,7 +59,7 @@ func runBuildCmd(args []string) int {
 		BundleID: strings.TrimSpace(*bundleID),
 		Version:  strings.TrimSpace(*version),
 	}
-	target, err := executeBuild(opts)
+	target, err := Execute(opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "etch build: %v\n", err)
 		return 1
@@ -68,7 +68,7 @@ func runBuildCmd(args []string) int {
 	return 0
 }
 
-func inferAppName(opts buildOptions) string {
+func inferAppName(opts Options) string {
 	if opts.AppName != "" {
 		return opts.AppName
 	}
@@ -81,7 +81,7 @@ func inferAppName(opts buildOptions) string {
 	return filepath.Base(opts.WorkDir)
 }
 
-func executeBuild(opts buildOptions) (string, error) {
+func Execute(opts Options) (string, error) {
 	if opts.WorkDir == "" {
 		wd, err := os.Getwd()
 		if err != nil {

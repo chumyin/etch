@@ -1,4 +1,4 @@
-package main
+package ctlcmd
 
 import (
 	"bytes"
@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ekesti/etch/cmd/etch/internal/term"
 )
 
 func TestParseCtlArgsPostSubcommand(t *testing.T) {
@@ -34,8 +36,8 @@ func TestParseCtlArgsPostSubcommand(t *testing.T) {
 }
 
 func TestCtlHumanFormatters(t *testing.T) {
-	colorSt := styler{enabled: true}
-	plainSt := styler{enabled: false}
+	colorSt := term.Styler{Enabled: true}
+	plainSt := term.Styler{Enabled: false}
 
 	statusRaw := json.RawMessage(`{
 		"mask": 3,
@@ -77,7 +79,7 @@ func TestCtlHumanFormatters(t *testing.T) {
 		"ClipTierMax": [4,2,0,0],
 		"WakeHist": [0,15,30,10,0,1,4]
 	}`)
-	sumOut := formatSummaryHuman(summaryRaw, plainSt)
+	sumOut := FormatSummaryHuman(summaryRaw, plainSt)
 	if !strings.Contains(sumOut, "1.20ms") || !strings.Contains(sumOut, "gpu-encode") || !strings.Contains(sumOut, "4.0 KiB") {
 		t.Fatalf("unexpected summary output: %s", sumOut)
 	}
@@ -104,7 +106,7 @@ func TestCtlHumanFormatters(t *testing.T) {
 			"HitRegions": 14
 		}
 	}`)
-	memOut := formatMemoryHuman(memRaw, plainSt)
+	memOut := FormatMemoryHuman(memRaw, plainSt)
 	if !strings.Contains(memOut, "2.0 MiB") || !strings.Contains(memOut, "8.0 MiB") || !strings.Contains(memOut, "chunks=12") {
 		t.Fatalf("unexpected memory output: %s", memOut)
 	}
@@ -147,7 +149,7 @@ func TestStaticTreeTrimmingAndFilter(t *testing.T) {
 		{ID: 6, Parent: 2, Kind: "Label", Text: "Second", Visible: true},
 		{ID: 7, Parent: 2, Kind: "Label", Text: "Third", Visible: true},
 	}
-	st := styler{enabled: false}
+	st := term.Styler{Enabled: false}
 
 	// Depth=1 + MaxChildren=2 should trim depth>=2 and omit siblings beyond 2.
 	trimmed := formatTreeHuman(nodes, st, ctlFormatOpts{MaxDepth: 2, MaxChildren: 2, Width: 80})
@@ -187,7 +189,7 @@ func TestInteractiveTreeBrowserNavigation(t *testing.T) {
 	tb := newTreeBrowser(
 		pr,
 		&out,
-		styler{enabled: false},
+		term.Styler{Enabled: false},
 		100,
 		24,
 		nodes,
@@ -239,34 +241,5 @@ func TestInteractiveTreeBrowserNavigation(t *testing.T) {
 	}
 	if len(highlighted) < 3 || highlighted[len(highlighted)-1] != 0 {
 		t.Fatalf("expected highlight calls ending with 0 (off) on quit, got %v", highlighted)
-	}
-}
-
-func TestDevTUIStatusFormatting(t *testing.T) {
-	ui := newDevTerminalUI(&bytes.Buffer{}, &bytes.Buffer{}, true)
-	banner := ui.formatBanner(devUIStatus{
-		Pkg:          "./examples/dash",
-		CtlAddr:      "127.0.0.1:41999",
-		PID:          4242,
-		Building:     false,
-		Overlay:      "damage",
-		ProbeMask:    "frames",
-		Dark:         true,
-		MotionScale:  1.0,
-		Reloads:      2,
-		ReadyDur:     350 * time.Millisecond,
-	})
-	for _, want := range []string{"ETCH v", "dev mode", "App:", "./examples/dash", "pid 4242", "Control:", "Status:", "Keys:", "damage", "dark"} {
-		if !strings.Contains(banner, want) {
-			t.Fatalf("banner missing %q:\n%s", want, banner)
-		}
-	}
-
-	errBanner := ui.formatBanner(devUIStatus{
-		Pkg:      ".",
-		BuildErr: true,
-	})
-	if !strings.Contains(errBanner, "compile error (old build live)") {
-		t.Fatalf("expected compile error badge in banner:\n%s", errBanner)
 	}
 }

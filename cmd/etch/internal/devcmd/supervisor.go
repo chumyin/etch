@@ -1,4 +1,4 @@
-package main
+package devcmd
 
 import (
 	"bufio"
@@ -20,6 +20,9 @@ import (
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/cmd/etch/internal/ctlcmd"
+	"github.com/ekesti/etch/cmd/etch/internal/term"
+	"github.com/ekesti/etch/cmd/etch/internal/tier0"
 )
 
 type stringSliceFlag []string
@@ -109,7 +112,7 @@ type devSupervisor struct {
 	nextBin   string
 	stateSeq  int
 	overlayIx int
-	tier0     *tier0Engine
+	tier0     *tier0.Engine
 	keyCh     chan string
 
 	darkOverride bool
@@ -215,7 +218,7 @@ func parseDevConfig(args []string, wd string) (supervisorConfig, error) {
 		Tags:        strings.TrimSpace(*tags),
 		AppArgs:     appArgs,
 		ReloadState: !*noReloadState,
-		Interactive: isTerminal(os.Stdin),
+		Interactive: term.IsTerminal(os.Stdin),
 		NoColor:     *noColor,
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,
@@ -225,7 +228,7 @@ func parseDevConfig(args []string, wd string) (supervisorConfig, error) {
 	}, nil
 }
 
-func runDevCmd(args []string) int {
+func Run(args []string) int {
 	wd, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "etch dev: getwd: %v\n", err)
@@ -253,17 +256,6 @@ func runDevCmd(args []string) int {
 		return 1
 	}
 	return 0
-}
-
-func isTerminal(f *os.File) bool {
-	if f == nil {
-		return false
-	}
-	fi, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeCharDevice != 0
 }
 
 func newDevSupervisor(cfg supervisorConfig) (*devSupervisor, error) {
@@ -318,7 +310,7 @@ func newDevSupervisor(cfg supervisorConfig) (*devSupervisor, error) {
 		}
 	}
 	if cfg.LiveMode && !cfg.NoTier0 {
-		s.tier0 = newTier0Engine(cfg.WorkDir, cfg.Pkg, cfg.Tags, filepath.Join(tmpDir, "overlay"))
+		s.tier0 = tier0.NewEngine(cfg.WorkDir, cfg.Pkg, cfg.Tags, filepath.Join(tmpDir, "overlay"))
 	}
 	return s, nil
 }
@@ -431,24 +423,24 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 		keyCh = make(chan string, 8)
 	}
 	if s.cfg.Interactive {
-		restoreTerm, rawOK := enterRawMode(int(os.Stdin.Fd()))
+		restoreTerm, rawOK := term.EnterRawMode(int(os.Stdin.Fd()))
 		defer restoreTerm()
 		go func() {
 			if rawOK {
 				for {
-					ev, rerr := readKey(os.Stdin)
+					ev, rerr := term.ReadKey(os.Stdin)
 					if rerr != nil {
 						return
 					}
 					cmd := ""
-					switch ev.kind {
-					case keyCtrlC:
+					switch ev.Kind {
+					case term.KeyCtrlC:
 						cmd = "q"
-					case keyRune:
-						if ev.r == 'R' {
+					case term.KeyRune:
+						if ev.Rune == 'R' {
 							cmd = "R"
 						} else {
-							cmd = strings.ToLower(string(ev.r))
+							cmd = strings.ToLower(string(ev.Rune))
 						}
 					}
 					if cmd == "" {
@@ -496,9 +488,9 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 			case "f", "flash", "diff":
 				if s.cfg.OnToggleDiff != nil {
 					if s.cfg.OnToggleDiff() {
-						s.ui.logAction("reload diff", s.ui.st.boldYellow("on"))
+						s.ui.logAction("reload diff", s.ui.st.BoldYellow("on"))
 					} else {
-						s.ui.logAction("reload diff", s.ui.st.dim("off"))
+						s.ui.logAction("reload diff", s.ui.st.Dim("off"))
 					}
 				} else {
 					s.ui.logWarn("reload diff requires --live mode")
@@ -522,7 +514,7 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 			dec := classifyReloadEvent(ev, s.cfg.WorkDir, s.tier0)
 			switch dec.Tier {
 			case tier0Noop:
-				s.ui.logAction("tier 0", s.ui.st.dim("no-op ("+dec.Reason+")"))
+				s.ui.logAction("tier 0", s.ui.st.Dim("no-op ("+dec.Reason+")"))
 			case tier0ParamPatch:
 				if len(dec.TokenFiles) > 0 {
 					s.applyTokenFiles(dec.TokenFiles)
@@ -543,7 +535,7 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 				if len(dec.TokenFiles) > 0 {
 					s.applyTokenFiles(dec.TokenFiles)
 				}
-				s.ui.logAction("tier 3", s.ui.st.boldYellow("host/shell change · "+dec.Reason))
+				s.ui.logAction("tier 3", s.ui.st.BoldYellow("host/shell change · "+dec.Reason))
 				if s.cfg.OnHostRestart != nil {
 					s.cfg.OnHostRestart(dec.Reason)
 				}
@@ -627,7 +619,7 @@ func (s *devSupervisor) rebuildAndSwap(ctx context.Context, reason string, coldR
 			return
 		}
 		s.buildErr = true
-		s.ui.logError(fmt.Sprintf("compile failed in %s (keeping pid %d alive)", formatDuration(buildDur), s.ChildPID()), errOut)
+		s.ui.logError(fmt.Sprintf("compile failed in %s (keeping pid %d alive)", term.FormatDuration(buildDur), s.ChildPID()), errOut)
 		if s.cfg.OnBuildError != nil {
 			s.cfg.OnBuildError("Compile Error", errOut)
 		}
@@ -670,9 +662,9 @@ func (s *devSupervisor) rebuildAndSwap(ctx context.Context, reason string, coldR
 		s.cfg.OnSynced(buildDur + swapDur)
 	}
 	s.ui.logSuccess(fmt.Sprintf("rebuilt in %s · swapped in %s %s",
-		s.ui.st.boldGreen(formatDuration(buildDur)),
-		s.ui.st.cyan(formatDuration(swapDur)),
-		s.ui.st.dim(fmt.Sprintf("(pid %d · #%d)", pid, s.reloads))))
+		s.ui.st.BoldGreen(term.FormatDuration(buildDur)),
+		s.ui.st.Cyan(term.FormatDuration(swapDur)),
+		s.ui.st.Dim(fmt.Sprintf("(pid %d · #%d)", pid, s.reloads))))
 	if s.cfg.OnSwap != nil {
 		s.cfg.OnSwap(pid, buildDur, swapDur)
 	}
@@ -801,7 +793,7 @@ func (s *devSupervisor) applyTier0Patches(patches []etch.DevParamPatch) (bool, s
 		s.cfg.OnTier0Patch(out.Applied, dur)
 	}
 	s.ui.logAction("tier 0", fmt.Sprintf("hot-patched %d literal(s) in %s %s",
-		out.Applied, s.ui.st.boldCyan(formatDuration(dur)), s.ui.st.dim("(0 rebuilds)")))
+		out.Applied, s.ui.st.BoldCyan(term.FormatDuration(dur)), s.ui.st.Dim("(0 rebuilds)")))
 	return true, ""
 }
 
@@ -854,7 +846,7 @@ func (s *devSupervisor) applyTokenFiles(paths []string) {
 	dur = time.Since(start)
 	applied = true
 	s.ui.logAction("tokens", fmt.Sprintf("hot-patched %d key(s) in %s %s",
-		len(merged), s.ui.st.boldCyan(formatDuration(dur)), s.ui.st.dim("(0 rebuilds)")))
+		len(merged), s.ui.st.BoldCyan(term.FormatDuration(dur)), s.ui.st.Dim("(0 rebuilds)")))
 }
 
 func (s *devSupervisor) ctlSimple(cmdLine string) (ctl.Response, error) {
@@ -875,7 +867,7 @@ func (s *devSupervisor) cycleOverlay() {
 		return
 	}
 	s.cfg.Overlay = next
-	s.ui.logAction("overlay", s.ui.st.boldYellow(next))
+	s.ui.logAction("overlay", s.ui.st.BoldYellow(next))
 }
 
 func (s *devSupervisor) toggleDark() {
@@ -889,7 +881,7 @@ func (s *devSupervisor) toggleDark() {
 	if s.darkOverride {
 		label = "dark"
 	}
-	s.ui.logAction("theme", s.ui.st.magenta(label))
+	s.ui.logAction("theme", s.ui.st.Magenta(label))
 }
 
 func (s *devSupervisor) toggleRTL() {
@@ -903,7 +895,7 @@ func (s *devSupervisor) toggleRTL() {
 	if s.rtlOverride {
 		label = "rtl"
 	}
-	s.ui.logAction("direction", s.ui.st.cyan(label))
+	s.ui.logAction("direction", s.ui.st.Cyan(label))
 }
 
 func (s *devSupervisor) cycleMotion() {
@@ -927,7 +919,7 @@ func (s *devSupervisor) cycleMotion() {
 		s.ui.logWarn(fmt.Sprintf("motion update failed: %v %s", err, resp.Error))
 		return
 	}
-	s.ui.logAction("motion", s.ui.st.yellow(label))
+	s.ui.logAction("motion", s.ui.st.Yellow(label))
 }
 
 func (s *devSupervisor) stepMotion() {
@@ -940,7 +932,7 @@ func (s *devSupervisor) stepMotion() {
 		s.ui.logWarn(fmt.Sprintf("motion step failed: %v %s", err, resp.Error))
 		return
 	}
-	s.ui.logAction("motion", s.ui.st.cyan("step +16.67ms"))
+	s.ui.logAction("motion", s.ui.st.Cyan("step +16.67ms"))
 }
 
 func (s *devSupervisor) printProbeSummary() {
@@ -951,9 +943,9 @@ func (s *devSupervisor) printProbeSummary() {
 	}
 	memResp, memErr := s.ctlSimple("memory gc")
 	s.ui.stopSpinner()
-	out := formatSummaryHuman(resp.Data, s.ui.st)
+	out := ctlcmd.FormatSummaryHuman(resp.Data, s.ui.st)
 	if memErr == nil && memResp.OK {
-		out += formatMemoryHuman(memResp.Data, s.ui.st)
+		out += ctlcmd.FormatMemoryHuman(memResp.Data, s.ui.st)
 	}
 	s.ui.mu.Lock()
 	_, _ = io.WriteString(s.ui.out, "\n"+out+"\n")

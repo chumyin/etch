@@ -1,13 +1,24 @@
-package main
+package tier0
 
 import (
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+func tier0RepoRootDir(t testing.TB) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	// file is .../etch/cmd/etch/internal/tier0/engine_test.go -> 4 levels up is repo root.
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", ".."))
+}
 
 func writeTier0TestApp(t testing.TB, dir, repoRoot, src string) string {
 	t.Helper()
@@ -92,12 +103,12 @@ func TestTier0OverlayInstrumentBuildAndDiff(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping Tier 0 overlay go build test in -short mode")
 	}
-	repoRoot := repoRootDir(t)
+	repoRoot := tier0RepoRootDir(t)
 	appDir := t.TempDir()
 	ovDir := filepath.Join(t.TempDir(), "overlay")
 	mainPath := writeTier0TestApp(t, appDir, repoRoot, sampleTier0Source)
 
-	eng := newTier0Engine(appDir, ".", "", ovDir)
+	eng := NewEngine(appDir, ".", "", ovDir)
 	ovJSON, slots, err := eng.PrepareOverlay(context.Background())
 	if err != nil {
 		t.Fatalf("PrepareOverlay: %v", err)
@@ -211,13 +222,9 @@ func TestTier0OverlayInstrumentBuildAndDiff(t *testing.T) {
 func BenchmarkTier0DiffFiles(b *testing.B) {
 	ovDir := filepath.Join(b.TempDir(), "overlay")
 	appDir := b.TempDir()
+	repoRoot := tier0RepoRootDir(b)
 
-	wd, err := os.Getwd()
-	if err != nil {
-		b.Fatal(err)
-	}
-	repoRoot := filepath.Clean(filepath.Join(wd, "..", ".."))
-	eng := newTier0Engine(appDir, ".", "", ovDir)
+	eng := NewEngine(appDir, ".", "", ovDir)
 	mainPath := writeTier0TestApp(b, appDir, repoRoot, sampleTier0Source)
 	if _, _, err := eng.PrepareOverlay(context.Background()); err != nil {
 		b.Fatalf("PrepareOverlay: %v", err)

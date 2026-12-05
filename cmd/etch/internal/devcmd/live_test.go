@@ -1,4 +1,4 @@
-package main
+package devcmd
 
 import (
 	"context"
@@ -15,15 +15,8 @@ import (
 	"github.com/ekesti/etch/internal/os/mock"
 )
 
-func TestLiveSupervisorTwoProcessReloadAndStateHandover(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping multi-process go build live reload test in -short mode")
-	}
-
-	repoRoot := repoRootDir(t)
-	appDir := t.TempDir()
-	shmDir := t.TempDir()
-
+func initLiveTestModule(t *testing.T, appDir, repoRoot string) {
+	t.Helper()
 	goMod := fmt.Sprintf(`module liveapp
 
 go 1.27.3
@@ -47,6 +40,17 @@ replace github.com/ekesti/etch => %s
 	if sumBytes, err := os.ReadFile(filepath.Join(repoRoot, "go.sum")); err == nil {
 		_ = os.WriteFile(filepath.Join(appDir, "go.sum"), sumBytes, 0o644)
 	}
+}
+
+func TestLiveSupervisorTwoProcessReloadAndStateHandover(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping multi-process go build live reload test in -short mode")
+	}
+
+	repoRoot := repoRootDir(t)
+	appDir := t.TempDir()
+	shmDir := t.TempDir()
+	initLiveTestModule(t, appDir, repoRoot)
 
 	writeAppSource := func(tag string, hex uint32) {
 		t.Helper()
@@ -295,7 +299,7 @@ func main() {
 		}
 	}
 
-	_ = writeTier0TestApp(t, appDir, repoRoot, "")
+	initLiveTestModule(t, appDir, repoRoot)
 	writeSrc("TierTest", 0x1E5AD2)
 
 	mockB := mock.New()
