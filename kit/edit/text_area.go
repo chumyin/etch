@@ -379,6 +379,10 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				focused := fieldKey != 0 && c.IsFocused(fieldKey)
 
 				sx, sy := scrollOffset()
+				if o.Scroll != nil {
+					buf.scrollX = sx
+					buf.scrollY = sy
+				}
 				contentCaret := buf.CaretRect()
 				contentSel := buf.SelectionRects()
 				if o.Scroll != nil {
@@ -395,6 +399,12 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					ox, oy := ctrl.rootBounds.X, ctrl.rootBounds.Y
 					ui.Box(c.KeyStr("_content")).Size(ui.Fill, ui.Hug).
 						OnLayout(func(bounds, _ geom.RectF) {
+							// nodeBoundsAndVisible subtracts TextArea's own scroll offset from
+							// child bounds; add it back so textBounds stays in the same
+							// unscrolled frame as rootBounds.
+							csx, csy := scrollOffset()
+							bounds.X += float64(csx)
+							bounds.Y += float64(csy)
 							ctrl.textBounds = bounds
 							ctrl.hasTextBounds = true
 							ctrl.updateOrigin()
@@ -430,6 +440,9 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				showCaret := focused && !o.Disabled
 				ui.Box(c.KeyStr("_content")).Size(ui.Fill, ui.Hug).
 					OnLayout(func(bounds, _ geom.RectF) {
+						csx, csy := scrollOffset()
+						bounds.X += float64(csx)
+						bounds.Y += float64(csy)
 						ctrl.textBounds = bounds
 						ctrl.hasTextBounds = true
 						ctrl.updateOrigin()

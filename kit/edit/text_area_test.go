@@ -240,3 +240,57 @@ func TestTextInputAndTextAreaDefaultCaretAndNoOpMarkedText(t *testing.T) {
 		t.Fatalf("no-op SetMarkedText fired OnChange %d times, want 0", onChanges)
 	}
 }
+
+func TestTextAreaScrollHitTestAndOriginStayStable(t *testing.T) {
+	outerScroll := ui.NewScrollState()
+	innerScroll := ui.NewScrollState()
+	val := ui.NewState("line0 aaa\nline1 bbb\nline2 ccc\nline3 ddd\nline4 eee\nline5 fff\nline6 ggg\nline7 hhh\nline8 iii\nline9 jjj")
+	var lastRender edit.TextAreaRenderState
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c.KeyStr("outer")).Size(ui.Fill, ui.Fill).Clip(ui.ClipRect).ScrollState(outerScroll, ui.ScrollOpts{
+			Axes: ui.ScrollVertical,
+		}).Body(func() {
+			ui.Box(c.KeyStr("topSpacer")).Size(ui.Fill, ui.Px(200))
+			edit.TextArea(c.KeyStr("ed"), val, edit.TextAreaOpts{
+				Style:  text.Style{Size: 12, LineHeight: 1.5},
+				Scroll: innerScroll,
+				Render: func(c *ui.Ctx, st edit.TextAreaRenderState) {
+					lastRender = st
+					ui.Text(c, st.DisplayText, text.Style{Size: 12, LineHeight: 1.5})
+				},
+			}).Size(ui.Px(260), ui.Px(120)).PadXY(12, 10)
+			ui.Box(c.KeyStr("botSpacer")).Size(ui.Fill, ui.Px(200))
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 240, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Scroll outer container down 160px so TextArea sits at window Y=40..160.
+	outerScroll.ScrollTo(0, 160)
+	// Scroll inner TextArea down 36px (~2 lines at 18px line height).
+	innerScroll.ScrollTo(0, 36)
+	tv.StepFrame(16 * time.Millisecond)
+
+	// Click near top of visible text inside TextArea (window Y = 40 + padTop(10) + 8 = 58).
+	clickAt := func(x, y float64) {
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, X: x, Y: y, Clicks: 1})
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: 0, X: x, Y: y})
+		tv.StepFrame(16 * time.Millisecond)
+	}
+	clickAt(40, 58)
+	if lastRender.CaretRect.Y < 28 || lastRender.CaretRect.Y > 56 {
+		t.Fatalf("scrolled click landed at wrong CaretRect.Y=%.2f (want ~36..54 on line 2, not double-scrolled)", lastRender.CaretRect.Y)
+	}
+
+	// Scroll inner TextArea back to 0 and click the same window coordinate: must hit line 0.
+	innerScroll.ScrollTo(0, 0)
+	tv.StepFrame(16 * time.Millisecond)
+	clickAt(40, 58)
+	if lastRender.CaretRect.Y > 8 {
+		t.Fatalf("after scrolling back to 0, click at line 0 landed at CaretRect.Y=%.2f (want < 8; origin corrupted by prior scroll)", lastRender.CaretRect.Y)
+	}
+}
