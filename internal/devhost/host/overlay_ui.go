@@ -233,6 +233,8 @@ func renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap)
 				Float().
 				Pos(sx, sy).
 				Size(ui.Px(sw), ui.Px(sh)).
+				Clip(ui.ClipRect).
+				ZOrder(10).
 				Bg(sashBg).
 				OnPan(ui.PanOpts{
 					Slop:       -1,

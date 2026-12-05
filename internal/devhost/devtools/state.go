@@ -9,18 +9,32 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/ui"
 )
 
-// perfTabRenderer and rootViewRenderer decouple Shell, Elements, and Perf/X-Ray
-// modules so each panel and host mount target compiles independently.
+// l1TabRenderer, perfTabRenderer, and rootViewRenderer decouple Shell, Elements,
+// L1 Runtime, and Perf/X-Ray modules so each panel compiles independently.
 var (
+	l1TabRenderer    func(c *ui.Ctx, st *Store)
 	perfTabRenderer  func(c *ui.Ctx, st *Store)
 	rootViewRenderer func(c *ui.Ctx, st *Store)
 )
+
+// RegisterL1Tab registers the L1 Runtime observability tab renderer.
+func RegisterL1Tab(fn func(c *ui.Ctx, st *Store)) {
+	l1TabRenderer = fn
+}
+
+// RenderL1Tab invokes the registered L1 Runtime renderer when present.
+func RenderL1Tab(c *ui.Ctx, st *Store) {
+	if l1TabRenderer != nil {
+		l1TabRenderer(c, st)
+	}
+}
 
 // RegisterPerfTab registers the full-stack Perf & X-Ray tab renderer.
 func RegisterPerfTab(fn func(c *ui.Ctx, st *Store)) {
@@ -51,16 +65,18 @@ type TabID string
 
 const (
 	TabElements TabID = "elements"
+	TabL1       TabID = "l1"
 	TabPerf     TabID = "perf"
 	TabControls TabID = "controls"
 	TabVault    TabID = "vault"
 )
 
-// TreeLens switches the left inspector pane between L2 UI nodes and L0 layers/batches.
+// TreeLens switches the left inspector pane between L2 UI nodes, L1 runtime scopes, and L0 layers/batches.
 type TreeLens string
 
 const (
 	LensL2 TreeLens = "l2"
+	LensL1 TreeLens = "l1"
 	LensL0 TreeLens = "l0"
 )
 
@@ -109,6 +125,7 @@ const (
 	RefreshMaskVault       uint32 = 1 << 4
 	RefreshMaskTab         uint32 = 1 << 5
 	RefreshMaskAll         uint32 = 1 << 6
+	RefreshMaskL1          uint32 = 1 << 7
 )
 
 // Store holds reactive DevTools workbench state decoupled from mount targets
@@ -137,6 +154,7 @@ type Store struct {
 	PerfRecording      *ui.State[bool]
 	PerfZoomWindow     *ui.State[int]
 	PerfPanOffset      *ui.State[int]
+	TimelineViewport   *ui.State[control.TimelineViewport]
 	PickerActive       *ui.State[bool]
 	ShowAuditOverlay   *ui.State[bool]
 	PinnedFlexRev      *ui.State[uint64]
@@ -175,6 +193,7 @@ type Store struct {
 	VaultKeys     []string
 	Tokens        TokenState
 	Atlas         AtlasSnapshot
+	L1State       ctl.L1StateResult
 	PinnedFlexIDs map[uint64]struct{}
 	LastError     string
 	LastSync      time.Time
@@ -197,6 +216,7 @@ func NewStore(client ctl.DevClient) *Store {
 		PerfRecording:      ui.NewState(true),
 		PerfZoomWindow:     ui.NewState(120),
 		PerfPanOffset:      ui.NewState(0),
+		TimelineViewport:   ui.NewState(control.TimelineViewport{Span: 120, FollowLive: true}),
 		PickerActive:       ui.NewState(false),
 		ShowAuditOverlay:   ui.NewState(false),
 		PinnedFlexRev:      ui.NewState[uint64](0),
@@ -377,6 +397,118 @@ func (s *Store) HoverNode(nodeID uint64) {
 	if s.OnHoverNodeChange != nil {
 		s.OnHoverNodeChange(copyNode)
 	}
+}
+
+// JumpToElement selects nodeID in the Elements L2 tree and switches to TabElements.
+func (s *Store) JumpToElement(nodeID uint64) {
+	if s == nil {
+		return
+	}
+	s.ActiveLens.Set(LensL2)
+	s.ActiveTab.Set(TabElements)
+	if nodeID != 0 {
+		s.SelectNode(nodeID)
+	}
+	s.bump()
+}
+
+// JumpToScope locates an L2 node belonging to scopeID (or filters the tree by scopeID)
+// and switches to TabElements.
+func (s *Store) JumpToScope(scopeID uint32) {
+	if s == nil || scopeID == 0 {
+		return
+	}
+	var matchID uint64
+	s.mu.RLock()
+	for _, n := range s.Nodes {
+		if n.ScopeID == scopeID {
+			matchID = uint64(n.ID)
+			break
+		}
+	}
+	s.mu.RUnlock()
+	if matchID != 0 {
+		s.JumpToElement(matchID)
+		return
+	}
+	s.ActiveLens.Set(LensL2)
+	s.ActiveTab.Set(TabElements)
+	if s.TreeFilter != nil {
+		s.TreeFilter.Set(fmt.Sprintf("S%d", scopeID))
+	}
+	s.bump()
+}
+
+// JumpToL1 switches to the dedicated L1 Runtime workbench tab and refreshes L1 telemetry.
+func (s *Store) JumpToL1() {
+	if s == nil {
+		return
+	}
+	s.ActiveTab.Set(TabL1)
+	_ = s.RefreshL1()
+}
+
+// SyncTimelineViewport updates TimelineViewport and mirrors integer PerfZoomWindow /
+// PerfPanOffset state so keyboard, button, wheel, and minimap controls stay in sync.
+func (s *Store) SyncTimelineViewport(vp control.TimelineViewport) {
+	if s == nil {
+		return
+	}
+	s.mu.RLock()
+	total := len(s.Frames)
+	s.mu.RUnlock()
+	clamped := vp.Clamp(total, 8, float64(max(total, 8)))
+	if s.TimelineViewport != nil {
+		s.TimelineViewport.Set(clamped)
+	}
+	if s.PerfZoomWindow != nil {
+		s.PerfZoomWindow.Set(max(int(clamped.Span+0.5), 1))
+	}
+	if s.PerfPanOffset != nil {
+		off := max(total-int(clamped.Start+clamped.Span+0.5), 0)
+		if clamped.FollowLive {
+			off = 0
+		}
+		s.PerfPanOffset.Set(off)
+	}
+}
+
+// CenterTimelineOnFrame pans (and if needed preserves zoom) so sampleIdx sits in view.
+func (s *Store) CenterTimelineOnFrame(frameIdx int) {
+	if s == nil || frameIdx < 0 {
+		return
+	}
+	s.mu.RLock()
+	total := len(s.Frames)
+	s.mu.RUnlock()
+	if total <= 0 {
+		return
+	}
+	cur := control.TimelineViewport{Span: 120, FollowLive: true}
+	if s.TimelineViewport != nil {
+		cur = s.TimelineViewport.Peek()
+	}
+	s.SyncTimelineViewport(cur.CenterOn(frameIdx, total, 8, float64(max(total, 8))))
+}
+
+// JumpToJank switches to TabPerf, selects seq in the inline Jank Inspector,
+// highlights its matching frame on TimelineChart, and centers the viewport on it.
+func (s *Store) JumpToJank(seq uint64) {
+	if s == nil {
+		return
+	}
+	s.ActiveTab.Set(TabPerf)
+	if seq == 0 {
+		s.mu.RLock()
+		if n := len(s.JankBundle.Frames); n > 0 {
+			seq = s.JankBundle.Frames[n-1].Seq
+		}
+		s.mu.RUnlock()
+	}
+	if seq != 0 {
+		s.SelectJank(seq)
+	}
+	s.bump()
 }
 
 // JumpToLayer switches into the X-Ray / L0 view focused on layerID.
@@ -627,6 +759,8 @@ func (s *Store) refreshForTabData(tab TabID) (nextIdx int, updateIdx bool, err e
 		return 0, false, nil
 	}
 	switch tab {
+	case TabL1:
+		err = s.refreshL1Data()
 	case TabPerf:
 		nextIdx, updateIdx, err = s.refreshPerfData()
 	case TabControls:
@@ -712,6 +846,7 @@ func (s *Store) refreshAllData() (nextIdx int, updateIdx bool) {
 		s.mu.Unlock()
 	}
 	_ = s.refreshTreeData(true)
+	_ = s.refreshL1Data()
 	_ = s.refreshAuditsData()
 	nextIdx, updateIdx, _ = s.refreshPerfData()
 	_ = s.refreshControlsData()
@@ -864,6 +999,39 @@ func (s *Store) RefreshPerfSync() error {
 	return err
 }
 
+// RefreshL1 pulls the live L1 Surface/Pacer/Motion/Bindings/Hit/Probe/Scene state snapshot.
+func (s *Store) RefreshL1() error {
+	var rpcErr error
+	s.Dispatch(func() {
+		rpcErr = s.refreshL1Data()
+	}, func() {
+		s.bump()
+	})
+	return rpcErr
+}
+
+// RefreshL1Sync synchronously pulls L1 state telemetry.
+func (s *Store) RefreshL1Sync() error {
+	err := s.refreshL1Data()
+	s.bump()
+	return err
+}
+
+func (s *Store) refreshL1Data() error {
+	cli := s.getClient()
+	if cli == nil {
+		return nil
+	}
+	var l1 ctl.L1StateResult
+	if err := cli.DoJSON(ctl.CmdL1State, &l1); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.L1State = l1
+	s.mu.Unlock()
+	return nil
+}
+
 // SelectJank selects a JankFrameEntry by sequence number and highlights its matching
 // frame in the timeline window if still present.
 func (s *Store) SelectJank(seq uint64) {
@@ -883,8 +1051,11 @@ func (s *Store) SelectJank(seq uint64) {
 			}
 		}
 		s.mu.RUnlock()
-		if matchIdx >= 0 && s.SelectedPerfFrame != nil {
-			s.SelectedPerfFrame.Set(matchIdx)
+		if matchIdx >= 0 {
+			if s.SelectedPerfFrame != nil {
+				s.SelectedPerfFrame.Set(matchIdx)
+			}
+			s.CenterTimelineOnFrame(matchIdx)
 		}
 	}
 	s.bump()
@@ -908,10 +1079,13 @@ func (s *Store) ClearPerf() {
 	if s.PerfPanOffset != nil {
 		s.PerfPanOffset.Set(0)
 	}
+	if s.TimelineViewport != nil {
+		s.TimelineViewport.Set(control.TimelineViewport{Span: 120, FollowLive: true})
+	}
 	s.bump()
 }
 
-const maxPerfFrameWindow = 480
+const maxPerfFrameWindow = 2048
 const maxJankEntryHistory = 64
 
 func mergeRollingFrames(existing, incoming []probe.FrameRecord, maxCap int) []probe.FrameRecord {

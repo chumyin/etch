@@ -3,6 +3,7 @@ package devtools
 import (
 	"fmt"
 
+	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -17,6 +18,7 @@ func init() {
 
 var workbenchTabs = []TabID{
 	TabElements,
+	TabL1,
 	TabPerf,
 	TabControls,
 	TabVault,
@@ -26,6 +28,8 @@ func tabTestID(id TabID) string {
 	switch id {
 	case TabElements:
 		return "devtools-tab-elements"
+	case TabL1:
+		return "devtools-tab-l1"
 	case TabPerf:
 		return "devtools-tab-perf"
 	case TabControls:
@@ -37,24 +41,66 @@ func tabTestID(id TabID) string {
 	}
 }
 
-func tabDisplayLabel(id TabID, compact bool) string {
+func tabDisplayLabel(id TabID, compact, ultraCompact bool) string {
 	switch id {
 	case TabElements:
+		if ultraCompact {
+			return "L2"
+		}
 		if compact {
 			return "Elem"
 		}
 		return "Elements"
+	case TabL1:
+		return "L1"
 	case TabPerf:
+		if ultraCompact {
+			return "Prf"
+		}
 		return "Perf"
 	case TabControls:
+		if ultraCompact {
+			return "Ctl"
+		}
 		if compact {
 			return "Ctrl"
 		}
 		return "Controls"
 	case TabVault:
+		if ultraCompact {
+			return "Vlt"
+		}
 		return "Vault"
 	default:
 		return string(id)
+	}
+}
+
+func tabIcon(id TabID) (icon.Def, bool) {
+	switch id {
+	case TabElements:
+		return icon.Layers, true
+	case TabL1:
+		return icon.Cpu, true
+	case TabPerf:
+		return icon.Activity, true
+	case TabControls:
+		return icon.Sliders, true
+	case TabVault:
+		return icon.Database, true
+	default:
+		return icon.Def{}, false
+	}
+}
+
+func mountIcon(m ctl.MountMode) icon.Def {
+	switch m {
+	case ctl.MountAttachedPanel:
+		return icon.PanelRight
+	case ctl.MountDetachedWindow:
+		return icon.AppWindow
+	default:
+		return icon.LayoutGrid
 	}
 }
 
@@ -138,6 +184,8 @@ func renderShell(c *ui.Ctx, st *Store) {
 					switch activeTab {
 					case TabElements:
 						renderElementsTab(c, st)
+					case TabL1:
+						RenderL1Tab(c, st)
 					case TabPerf:
 						RenderPerfTab(c, st)
 					case TabControls:
@@ -163,7 +211,7 @@ func renderWorkbenchHeader(
 ) {
 	ui.Box(c.KeyStr("hdr-wrap")).
 		W(ui.Fill).
-		H(ui.Px(30)).
+		H(ui.Px(HeaderH)).
 		Bg(ColChrome).
 		Body(func() {
 			ui.Responsive(c.KeyStr("hdr-resp"), func(c *ui.Ctx, w, _ float32) {
@@ -177,51 +225,67 @@ func renderWorkbenchHeader(
 				env = st.Env
 				st.mu.RUnlock()
 
-				compact := w < 400
-				showPickLabel := w >= 540
-				showRTL := w >= 460
+				ultraCompact := w < 380
+				compact := w < 480
+				showPickLabel := w >= 600
+				showRTL := w >= 500
+				showTabIcons := w >= 480
 				issueCount := len(auditLayout.Issues)
+
+				hdrPadX := float32(8)
+				hdrGap := float32(6)
+				leftGap := float32(6)
+				rightGap := float32(4)
+				if ultraCompact {
+					hdrPadX = 5
+					hdrGap = 4
+					leftGap = 3
+					rightGap = 2
+				}
 
 				ui.Row(c.KeyStr("header")).
 					Fill().
-					Pad(ui.PadTRBL(0, 6, 0, 6)).
-					Gap(4).
+					Pad(ui.PadTRBL(0, hdrPadX, 0, hdrPadX)).
+					Gap(hdrGap).
 					Align(ui.AlignSpaceBetween, ui.AlignCenter).
 					Bg(ColChrome).
 					Body(func() {
-						// Left cluster: Pick toggle | 1px hairline | Underline Tabs.
+						// Left cluster: Pick button | 1px hairline | Icon Underline Tabs.
 						ui.Row(c.KeyStr("hdr-left")).
 							W(ui.Flex(1)).
 							H(ui.Fill).
-							Gap(4).
+							Gap(leftGap).
 							Align(ui.AlignStart, ui.AlignCenter).
 							Shrink(1).
 							MinW(ui.Px(0)).
 							Clip(ui.ClipRect).
 							Body(func() {
-								pickLbl := "⊕"
+								pickLbl := ""
 								if showPickLabel {
-									pickLbl = "⊕ Pick"
+									pickLbl = "Inspect"
 								}
-								pickFg := ColTextMuted
-								var pickBg ui.Color
-								if pickerOn {
-									pickFg = ColIce
-									pickBg = ColIceFill
-								}
-								devToolbarButton(c.KeyStr("picker"), pickLbl, pickFg, pickBg, pickerOn, !showPickLabel, "devtools-pick-toggle", "Toggle element picker", func() {
+								DevButton(c.KeyStr("picker"), pickLbl, BtnToggle, DevButtonOpts{
+									Icon:      icon.Crosshair,
+									HasIcon:   true,
+									Compact:   true,
+									Active:    pickerOn,
+									Accent:    ColIce,
+									Fill:      ColIceFill,
+									TestID:    "devtools-pick-toggle",
+									AriaLabel: "Toggle element picker",
+								}, func() {
 									st.TogglePicker()
 								}).Shrink(0)
 
-								ui.Box(c.KeyStr("pick-sep")).
-									W(ui.Px(1)).
-									H(ui.Px(16)).
-									Bg(ColHairline).
-									Shrink(0)
+								ToolbarDivider(c.KeyStr("pick-sep"))
 
+								tabGap := float32(2)
+								if ultraCompact {
+									tabGap = 1
+								}
 								ui.Row(c.KeyStr("tabs")).
 									H(ui.Fill).
-									Gap(2).
+									Gap(tabGap).
 									Align(ui.AlignStart, ui.AlignCenter).
 									Shrink(1).
 									MinW(ui.Px(0)).
@@ -234,7 +298,11 @@ func renderWorkbenchHeader(
 										for _, t := range workbenchTabs {
 											tab := t
 											isActive := activeTab == tab
-											lbl := tabDisplayLabel(tab, compact)
+											lbl := tabDisplayLabel(tab, compact, ultraCompact)
+											ico, hasIco := tabIcon(tab)
+											if !showTabIcons {
+												hasIco = false
+											}
 											badge := ""
 											if tab == TabControls && issueCount > 0 && !compact {
 												badge = fmt.Sprintf("%d", issueCount)
@@ -247,7 +315,7 @@ func renderWorkbenchHeader(
 											if isActive {
 												states |= input.AccessSelected
 											}
-											RenderUnderlineTab(c.KeyStr(string(tab)), lbl, isActive, ColIce, badge, compact, onSelect).
+											RenderUnderlineTabWithIcon(c.KeyStr(string(tab)), lbl, ico, hasIco, isActive, ColIce, badge, compact, onSelect).
 												Shrink(0).
 												Access(ui.Access{
 													Role:    input.RoleTab,
@@ -267,22 +335,23 @@ func renderWorkbenchHeader(
 									})
 							})
 
-						// Right cluster: RTL quick toggle, Mount cycler, Refresh, Close.
+						// Right cluster: RTL quick toggle | Mount switcher | Refresh | Close.
 						ui.Row(c.KeyStr("hdr-right")).
 							H(ui.Fill).
-							Gap(3).
+							Gap(rightGap).
 							Align(ui.AlignEnd, ui.AlignCenter).
 							Shrink(0).
 							Clip(ui.ClipRect).
 							Body(func() {
 								if showRTL {
-									rtlFg := ColTextMuted
-									var rtlBg ui.Color
-									if env.RightToLeft {
-										rtlFg = ColIce
-										rtlBg = ColIceFill
-									}
-									devToolbarButton(c.KeyStr("rtl"), "RTL", rtlFg, rtlBg, env.RightToLeft, false, "devtools-rtl-toggle", "Toggle RTL layout", func() {
+									DevButton(c.KeyStr("rtl"), "RTL", BtnToggle, DevButtonOpts{
+										Compact:   true,
+										Active:    env.RightToLeft,
+										Accent:    ColIce,
+										Fill:      ColIceFill,
+										TestID:    "devtools-rtl-toggle",
+										AriaLabel: "Toggle RTL layout",
+									}, func() {
 										_ = st.SetEnv(fmt.Sprintf("rtl=%t", !env.RightToLeft))
 									}).Shrink(0)
 								}
@@ -292,7 +361,16 @@ func renderWorkbenchHeader(
 									mMode = ctl.MountInWindow
 								}
 								mLbl := mountShortLabel(mMode)
-								devToolbarButton(c.KeyStr("mount-cycle"), mLbl, ColTextMuted, ColWell, false, false, "devtools-mount-cycle", "Cycle DevTools mount mode", func() {
+								if ultraCompact {
+									mLbl = ""
+								}
+								DevButton(c.KeyStr("mount-cycle"), mLbl, BtnSecondary, DevButtonOpts{
+									Icon:      mountIcon(mMode),
+									HasIcon:   true,
+									Compact:   true,
+									TestID:    "devtools-mount-cycle",
+									AriaLabel: "Cycle DevTools mount mode",
+								}, func() {
 									next := nextMountMode(mMode, caps)
 									_ = st.RequestMount(ctl.MountConfig{
 										Mode:   next,
@@ -303,11 +381,21 @@ func renderWorkbenchHeader(
 									})
 								}).Shrink(0)
 
-								devToolbarButton(c.KeyStr("refresh"), "↻", ColTextMuted, ui.Color{}, false, true, "devtools-refresh-btn", "Refresh telemetry", func() {
+								ToolbarDivider(c.KeyStr("act-sep"))
+
+								DevIconButton(c.KeyStr("refresh"), icon.Refresh, BtnQuiet, DevButtonOpts{
+									Compact:   true,
+									TestID:    "devtools-refresh-btn",
+									AriaLabel: "Refresh telemetry",
+								}, func() {
 									_ = st.RefreshForTab(activeTab)
 								}).Shrink(0)
 
-								devToolbarButton(c.KeyStr("close"), "×", ColTextMuted, ui.Color{}, false, true, "devtools-close", "Close DevTools", func() {
+								DevIconButton(c.KeyStr("close"), icon.Close, BtnQuiet, DevButtonOpts{
+									Compact:   true,
+									TestID:    "devtools-close",
+									AriaLabel: "Close DevTools",
+								}, func() {
 									cfg := curMount
 									if cfg.Mode == "" {
 										cfg.Mode = ctl.MountInWindow

@@ -4,6 +4,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -97,6 +98,14 @@ func StyleSection() text.Style {
 	return text.Style{Family: fontUI, Size: 10, Weight: 600, Features: "tnum"}
 }
 
+func StyleTitle() text.Style {
+	return text.Style{Family: fontUI, Size: 12.5, Weight: 600, Features: "tnum"}
+}
+
+func StyleMetricValue() text.Style {
+	return text.Style{Family: fontMono, Size: 14, Weight: 700, Features: "tnum"}
+}
+
 func StyleLabel() text.Style {
 	return text.Style{Family: fontUI, Size: 11.5, Weight: 500, Features: "tnum"}
 }
@@ -129,8 +138,8 @@ func HairlineV(c *ui.Ctx) ui.Handle {
 
 // SectionHeader renders an uppercase tracked instrument section title with optional right slot.
 func SectionHeader(c *ui.Ctx, title string, right func()) {
-	ui.Row(c).W(ui.Fill).H(ui.Px(24)).Align(ui.AlignSpaceBetween, ui.AlignCenter).
-		Pad(ui.PadTRBL(0, 8, 0, 8)).
+	ui.Row(c).W(ui.Fill).H(ui.Px(28)).Align(ui.AlignSpaceBetween, ui.AlignCenter).
+		Pad(ui.PadTRBL(0, 10, 0, 10)).
 		Bg(ColChrome).
 		Body(func() {
 			ui.Text(c, title, StyleSection()).Fg(ColTextMuted).NoWrap(true)
@@ -164,15 +173,32 @@ func RenderUnderlineTab(
 	compact bool,
 	onClick func(),
 ) ui.Handle {
+	return RenderUnderlineTabWithIcon(c, label, icon.Def{}, false, active, accent, countBadge, compact, onClick)
+}
+
+// RenderUnderlineTabWithIcon renders a flat Chrome-DevTools-style underline tab with an optional vector icon and count badge.
+func RenderUnderlineTabWithIcon(
+	c *ui.Ctx,
+	label string,
+	ico icon.Def,
+	hasIcon bool,
+	active bool,
+	accent ui.Color,
+	countBadge string,
+	compact bool,
+	onClick func(),
+) ui.Handle {
 	fg := ColTextMuted
 	if active {
-		fg = ColText
+		fg = ColTextStrong
 	}
 
-	padX := float32(8)
+	padX := float32(10)
+	icoSize := float32(13)
 	lblStyle := StyleLabel()
 	if compact {
-		padX = 5
+		padX = 6
+		icoSize = 11.5
 		lblStyle = StyleMonoSmall()
 	}
 
@@ -184,7 +210,7 @@ func RenderUnderlineTab(
 	h := ui.Row(c).
 		H(ui.Fill).
 		Pad(ui.PadTRBL(0, padX, 0, padX)).
-		Gap(4).
+		Gap(5).
 		Align(ui.AlignCenter, ui.AlignCenter).
 		Focusable().
 		Cursor(input.CursorPointer).
@@ -221,6 +247,16 @@ func RenderUnderlineTab(
 		})
 	}
 	return h.Body(func() {
+		if hasIcon {
+			icoCol := ColTextMuted
+			if active {
+				icoCol = accent
+			}
+			icon.Icon(c.KeyStr("ico"), ico, icon.IconOpts{
+				Size:  icoSize,
+				Color: icoCol,
+			}).Shrink(0)
+		}
 		ui.Text(c, label, lblStyle).Fg(fg).NoWrap(true)
 		if countBadge != "" {
 			ui.Box(c.KeyStr("badge")).
