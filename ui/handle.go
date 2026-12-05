@@ -53,12 +53,32 @@ func AnchorBox(c *Ctx) Handle { return Box(c).Float() }
 func Custom(c *Ctx, l CustomLayout) Handle { return Box(c).CustomLayout(l) }
 
 // Spacer creates an expanding flexible spacer inside Row/Col containers.
+// Spacer expands along the parent linear container's main axis (width in Row,
+// height in Col) while keeping its cross axis at 0 so Hug-sized containers do
+// not stretch to viewport size. Inside non-linear containers it fills both axes.
 func Spacer(c *Ctx) Handle {
 	h := newHandle(c, nodeSpacer)
 	if h.id != 0 {
-		n := &h.c.v.nodes[h.id]
-		n.setSizeAt(0, Fill)
-		n.setSizeAt(1, Fill)
+		v := h.c.v
+		n := &v.nodes[h.id]
+		var parentKind nodeKind
+		for p := n.parent; p != 0; p = v.nodes[p].parent {
+			if k := v.nodes[p].kind; k != nodeScope {
+				parentKind = k
+				break
+			}
+		}
+		switch parentKind {
+		case nodeRow:
+			n.setSizeAt(0, Fill)
+			n.setSizeAt(1, Px(0))
+		case nodeCol:
+			n.setSizeAt(0, Px(0))
+			n.setSizeAt(1, Fill)
+		default:
+			n.setSizeAt(0, Fill)
+			n.setSizeAt(1, Fill)
+		}
 	}
 	return h
 }
