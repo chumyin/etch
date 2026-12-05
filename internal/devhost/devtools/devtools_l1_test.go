@@ -372,3 +372,207 @@ func TestAllFiveTabsResponsiveZeroAuditAndIdleAcross300to960(t *testing.T) {
 		})
 	}
 }
+
+func TestPerfTimelineRangeSelectionAndExportJSON(t *testing.T) {
+	cli := makeRichL1AndXRayClient()
+	st := NewStore(cli)
+	var exported string
+	st.OnCopyText = func(txt string) {
+		exported = txt
+	}
+	st.RefreshAll()
+	st.ActiveTab.Set(TabPerf)
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, uitest.TestViewOptions{Width: 920, Height: 1080, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.Settle(90)
+
+	// Switch timeline tool to Select and verify store state.
+	xrayClickTestID(t, tv, "perf-tool-select")
+	if st.TimelineTool.Peek() != control.TimelineDragSelect {
+		t.Fatalf("expected TimelineTool=TimelineDragSelect, got %v", st.TimelineTool.Peek())
+	}
+
+	// Drag across the histogram to create a range selection.
+	chartNode, ok := xrayFindByTestID(tv, "perf-frame-histogram")
+	if !ok {
+		t.Fatal("expected perf-frame-histogram")
+	}
+	x0 := chartNode.Bounds.X + chartNode.Bounds.W*0.25
+	x1 := chartNode.Bounds.X + chartNode.Bounds.W*0.75
+	yMid := chartNode.Bounds.Y + chartNode.Bounds.H*0.60
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: x0, Y: yMid, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: x1, Y: yMid})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: x1, Y: yMid, Button: 0})
+	tv.Settle(30)
+
+	if !st.TimelineSelection.Peek().Active {
+		t.Fatalf("expected TimelineSelection.Active=true after drag select, got %+v", st.TimelineSelection.Peek())
+	}
+	if _, ok := xrayFindByTestID(tv, "perf-selection-bar"); !ok {
+		t.Fatal("expected perf-selection-bar to appear when selection is active")
+	}
+
+	// Zoom to the selected slice.
+	beforeZoom := st.TimelineViewport.Peek().Span
+	xrayClickTestID(t, tv, "perf-sel-zoom")
+	vp := st.TimelineViewport.Peek()
+	st.mu.RLock()
+	totalFrames := float64(len(st.Frames))
+	st.mu.RUnlock()
+	if !(vp.Span < beforeZoom && vp.Span < totalFrames) || vp.FollowLive {
+		t.Fatalf("expected perf-sel-zoom to narrow Span (<%v, <%v) and clear FollowLive, got %+v", beforeZoom, totalFrames, vp)
+	}
+
+	// Export JSON and verify valid JSON payload + toast banner.
+	xrayClickTestID(t, tv, "perf-export-json")
+	if exported == "" || !json.Valid([]byte(exported)) {
+		t.Fatalf("expected valid exported JSON, got %q", exported)
+	}
+	if _, ok := xrayFindByTestID(tv, "devtools-toast-banner"); !ok {
+		t.Fatal("expected devtools-toast-banner after exporting JSON")
+	}
+
+	// Clear selection and verify clean layout + idle audit.
+	xrayClickTestID(t, tv, "perf-sel-clear")
+	if st.TimelineSelection.Peek().Active {
+		t.Fatalf("expected TimelineSelection.Active=false after perf-sel-clear, got %+v", st.TimelineSelection.Peek())
+	}
+	if issues := tv.View.DevAuditLayout().Issues; len(issues) > 0 {
+		t.Fatalf("DevAuditLayout issues: %+v", issues)
+	}
+	if idle := tv.View.DevAuditIdle(); !idle.Idle {
+		t.Fatalf("DevAuditIdle not idle: %+v", idle)
+	}
+}
+
+func TestCrossPaneJumpFocusSpotlightAndBackNavigation(t *testing.T) {
+	cli := makeRichL1AndXRayClient()
+	st := NewStore(cli)
+	st.RefreshAll()
+	st.ActiveTab.Set(TabPerf)
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, uitest.TestViewOptions{Width: 920, Height: 1080, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.Settle(90)
+
+	// Open inline waterfall and jump to L1 Runtime.
+	xrayClickTestID(t, tv, "perf-jank-card-136")
+	xrayClickTestID(t, tv, "perf-waterfall-l1")
+
+	if st.ActiveTab.Peek() != TabL1 {
+		t.Fatalf("expected ActiveTab=TabL1, got %v", st.ActiveTab.Peek())
+	}
+	if jf := st.JumpFocus.Peek(); jf.TargetKey == "" && jf.SourceLabel == "" {
+		t.Fatalf("expected JumpFocus active after cross-pane jump, got %+v", jf)
+	}
+	if _, ok := xrayFindByTestID(tv, "devtools-jump-banner"); !ok {
+		t.Fatal("expected devtools-jump-banner to be visible after cross-pane jump")
+	}
+
+	// Check L1 section nav buttons keep layout clean and idle.
+	xrayClickTestID(t, tv, "devtools-l1-nav-l1-pacer")
+	xrayClickTestID(t, tv, "devtools-l1-nav-l1-motion")
+	if issues := tv.View.DevAuditLayout().Issues; len(issues) > 0 {
+		t.Fatalf("DevAuditLayout issues on L1 nav: %+v", issues)
+	}
+	if idle := tv.View.DevAuditIdle(); !idle.Idle {
+		t.Fatalf("DevAuditIdle not idle on L1 nav: %+v", idle)
+	}
+
+	// Jump back to Perf tab and verify JumpFocus cleared.
+	xrayClickTestID(t, tv, "devtools-jump-back")
+	if st.ActiveTab.Peek() != TabPerf {
+		t.Fatalf("expected devtools-jump-back to return to TabPerf, got %v", st.ActiveTab.Peek())
+	}
+	if jf := st.JumpFocus.Peek(); jf.TargetKey != "" || jf.SourceLabel != "" {
+		t.Fatalf("expected JumpFocus cleared after devtools-jump-back, got %+v", jf)
+	}
+	if _, ok := xrayFindByTestID(tv, "devtools-jump-banner"); ok {
+		t.Fatal("expected devtools-jump-banner to disappear after devtools-jump-back")
+	}
+}
+
+func TestScrubberExitBannerAndEnlargedSlider(t *testing.T) {
+	cli := makeRichL1AndXRayClient()
+	st := NewStore(cli)
+	st.RefreshAll()
+	st.ActiveTab.Set(TabPerf)
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, uitest.TestViewOptions{Width: 920, Height: 1080, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.Settle(90)
+
+	// Switch to Scrubber subtab and ensure a capture is active.
+	xrayClickTestID(t, tv, "perf-subtab-scrubber")
+	xrayClickTestID(t, tv, "perf-capture-now")
+
+	slider, ok := xrayFindByTestID(tv, "perf-prim-scrubber")
+	if !ok {
+		t.Fatal("expected perf-prim-scrubber slider")
+	}
+	if slider.Bounds.H < 16 {
+		t.Fatalf("expected enlarged slider thumb height >= 16px, got %.1f", slider.Bounds.H)
+	}
+	var sliderRoot ui.DevNodeInfo
+	for _, n := range tv.View.DevTreeSnapshot() {
+		if n.ID == slider.Parent {
+			sliderRoot = n
+			break
+		}
+	}
+	if sliderRoot.Bounds.H < 28 {
+		t.Fatalf("expected enlarged slider root height >= 28px, got %.1f", sliderRoot.Bounds.H)
+	}
+
+	// Click near top edge (Y+3) outside the thin 6px visual rail to verify enlarged 28px hit target activates scrub.
+	sx := sliderRoot.Bounds.X + sliderRoot.Bounds.W*0.40
+	sy := sliderRoot.Bounds.Y + 3
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: sx, Y: sy, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: sx, Y: sy, Button: 0})
+	tv.Settle(30)
+
+	if st.ScrubMaxPrim.Peek() < 0 {
+		t.Fatalf("expected clicking top edge of enlarged slider to activate scrub (ScrubMaxPrim>=0), got %d", st.ScrubMaxPrim.Peek())
+	}
+
+	// Switch to Elements tab and verify global Scrub banner stays visible across tabs.
+	xrayClickTestID(t, tv, "devtools-tab-elements")
+	if _, ok := xrayFindByTestID(tv, "devtools-scrub-banner"); !ok {
+		t.Fatal("expected devtools-scrub-banner to remain visible across tabs")
+	}
+
+	// Exit scrub via banner button and verify state + banner cleared.
+	xrayClickTestID(t, tv, "devtools-scrub-exit-banner")
+	if st.ScrubMaxPrim.Peek() != -1 || st.ScrubMaxBatch.Peek() != -1 {
+		t.Fatalf("expected scrub reset to (-1, -1), got (%d, %d)", st.ScrubMaxPrim.Peek(), st.ScrubMaxBatch.Peek())
+	}
+	if _, ok := xrayFindByTestID(tv, "devtools-scrub-banner"); ok {
+		t.Fatal("expected devtools-scrub-banner to disappear after exit")
+	}
+
+	if issues := tv.View.DevAuditLayout().Issues; len(issues) > 0 {
+		t.Fatalf("DevAuditLayout issues: %+v", issues)
+	}
+	if idle := tv.View.DevAuditIdle(); !idle.Idle {
+		t.Fatalf("DevAuditIdle not idle: %+v", idle)
+	}
+}
