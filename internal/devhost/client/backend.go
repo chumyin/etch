@@ -1,0 +1,466 @@
+package client
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/ekesti/etch/internal/devhost/proto"
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/stub"
+)
+
+var errClosed = errors.New("devhost/client: connection closed")
+
+type rpcResult struct {
+	kind    proto.MsgKind
+	payload []byte
+	err     error
+}
+
+type frameAckWaiter struct {
+	ch chan proto.FrameAck
+}
+
+// Backend implements driver.Backend over Process A's Scene Host socket + SHM ring.
+type Backend struct {
+	stub.Backend
+
+	addr   string
+	h      driver.AppHandler
+	mainID atomic.Uint64
+
+	conn         net.Conn
+	sendMu       sync.Mutex
+	writer       *proto.FrameWriter
+	writeScratch []byte
+	shmMu        sync.RWMutex
+	shm          *proto.SHMRing
+
+	ack    proto.HelloAck
+	winMu  sync.RWMutex
+	wins   map[uint32]*remoteWindow
+	single *remoteWindow // current primary window when single-window mode
+
+	initMu      sync.Mutex
+	pendingWait map[proto.MsgKind]chan rpcResult
+	ackWaitMu   sync.Mutex
+	fastAckSeq  uint64
+	fastAckCh   chan proto.FrameAck
+	frameWait   map[uint64]chan proto.FrameAck
+
+	signalCh chan struct{}
+	wakeCh   chan struct{}
+	evCh     chan incomingMsg
+	quitCh   chan struct{}
+	quitOnce sync.Once
+	closed   atomic.Bool
+}
+
+type incomingMsg struct {
+	kind    proto.MsgKind
+	payload []byte
+	surface proto.SurfaceEventMsg
+}
+
+// NewBackend constructs a remote client backend dialing addr on Init.
+func NewBackend(addr string) *Backend {
+	return &Backend{
+		addr:        addr,
+		wins:        make(map[uint32]*remoteWindow),
+		pendingWait: make(map[proto.MsgKind]chan rpcResult),
+		frameWait:   make(map[uint64]chan proto.FrameAck),
+		signalCh:    make(chan struct{}, 1),
+		wakeCh:      make(chan struct{}, 1),
+		evCh:        make(chan incomingMsg, 256),
+		quitCh:      make(chan struct{}),
+	}
+}
+
+func (b *Backend) Name() string { return "devhost/remote" }
+
+func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
+	b.h = h
+	b.mainID.Store(goroutineID())
+
+	conn, err := proto.Dial(b.addr)
+	if err != nil {
+		return err
+	}
+	b.conn = conn
+	b.sendMu.Lock()
+	b.writer = proto.NewFrameWriter(conn)
+	b.sendMu.Unlock()
+
+	helloCh := b.armWaiter(proto.MsgHelloAck)
+	go b.readLoop()
+
+	if err := b.writeJSON(proto.MsgHello, proto.Hello{
+		Version: proto.ProtocolVersion,
+		PID:     os.Getpid(),
+		AppName: opts.Name,
+	}); err != nil {
+		b.closeConn()
+		return err
+	}
+
+	var res rpcResult
+	select {
+	case res = <-helloCh:
+	case <-time.After(5 * time.Second):
+		b.closeConn()
+		return errors.New("devhost/client: hello handshake timed out")
+	}
+	if res.err != nil {
+		b.closeConn()
+		return res.err
+	}
+	ack, err := proto.DecodeJSON[proto.HelloAck](res.payload)
+	if err != nil {
+		b.closeConn()
+		return err
+	}
+	b.ack = ack
+	if ack.SHMPath != "" && ack.SHMSlotSize > 0 {
+		if shm, err := proto.OpenSHM(ack.SHMPath, ack.SHMSlotSize); err == nil {
+			b.shmMu.Lock()
+			b.shm = shm
+			b.shmMu.Unlock()
+		}
+	}
+	return nil
+}
+
+func (b *Backend) Run() error {
+	b.mainID.Store(goroutineID())
+	if b.h != nil {
+		b.h.Ready()
+	}
+	for {
+		select {
+		case <-b.quitCh:
+			b.closeConn()
+			return nil
+		case <-b.signalCh:
+			if b.h != nil {
+				b.h.Dispatch()
+			}
+		case msg := <-b.evCh:
+			b.handleIncoming(msg)
+		case <-b.wakeCh:
+		}
+	}
+}
+
+func (b *Backend) Quit() {
+	b.quitOnce.Do(func() {
+		close(b.quitCh)
+	})
+	_ = b.writeMsg(proto.MsgQuit, nil)
+	b.closeConn()
+}
+
+func (b *Backend) IsMainThread() bool {
+	mid := b.mainID.Load()
+	return mid == 0 || goroutineID() == mid
+}
+
+func (b *Backend) Signal() {
+	select {
+	case b.signalCh <- struct{}{}:
+	default:
+	}
+}
+
+func (b *Backend) Step() {
+	t := time.NewTimer(25 * time.Millisecond)
+	defer t.Stop()
+	select {
+	case <-b.signalCh:
+		if b.h != nil {
+			b.h.Dispatch()
+		}
+	case msg := <-b.evCh:
+		b.handleIncoming(msg)
+	case <-b.wakeCh:
+	case <-b.quitCh:
+	case <-t.C:
+	}
+}
+
+func (b *Backend) Wake() {
+	select {
+	case b.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (b *Backend) Screen() driver.Screen { return remoteScreen{ack: b.ack} }
+func (b *Backend) Theme() driver.Theme   { return remoteTheme{ack: b.ack} }
+
+func (b *Backend) armWaiter(kind proto.MsgKind) chan rpcResult {
+	ch := make(chan rpcResult, 1)
+	b.initMu.Lock()
+	b.pendingWait[kind] = ch
+	b.initMu.Unlock()
+	return ch
+}
+
+func (b *Backend) closeConn() {
+	if b.closed.Swap(true) {
+		return
+	}
+	if b.conn != nil {
+		_ = b.conn.Close()
+	}
+	b.shmMu.Lock()
+	shm := b.shm
+	b.shm = nil
+	b.shmMu.Unlock()
+	if shm != nil {
+		shm.Close()
+	}
+}
+
+func (b *Backend) writeMsg(kind proto.MsgKind, payload []byte) error {
+	if b.closed.Load() {
+		return errClosed
+	}
+	b.sendMu.Lock()
+	defer b.sendMu.Unlock()
+	if b.writer != nil {
+		return b.writer.WriteFrame(kind, payload)
+	}
+	if b.conn == nil {
+		return errClosed
+	}
+	return proto.WriteMsg(b.conn, kind, payload)
+}
+
+func (b *Backend) writeFrameReady(fr proto.FrameReady) error {
+	if b.closed.Load() {
+		return errClosed
+	}
+	b.sendMu.Lock()
+	defer b.sendMu.Unlock()
+	if b.writer == nil {
+		return errClosed
+	}
+	b.writeScratch = proto.AppendFrameReady(b.writeScratch[:0], fr)
+	return b.writer.WriteFrame(proto.MsgFrameReady, b.writeScratch)
+}
+
+func (b *Backend) writeSyncReply(sr proto.SyncReply) error {
+	if b.closed.Load() {
+		return errClosed
+	}
+	b.sendMu.Lock()
+	defer b.sendMu.Unlock()
+	if b.writer == nil {
+		return errClosed
+	}
+	b.writeScratch = proto.AppendSyncReply(b.writeScratch[:0], sr)
+	return b.writer.WriteFrame(proto.MsgSyncReply, b.writeScratch)
+}
+
+func (b *Backend) writeJSON(kind proto.MsgKind, v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return b.writeMsg(kind, raw)
+}
+
+func (b *Backend) registerFrameWait(seq uint64, ch chan proto.FrameAck) {
+	b.ackWaitMu.Lock()
+	if b.fastAckCh == nil {
+		b.fastAckSeq = seq
+		b.fastAckCh = ch
+	} else {
+		b.frameWait[seq] = ch
+	}
+	b.ackWaitMu.Unlock()
+}
+
+func (b *Backend) dropFrameWait(seq uint64) {
+	b.ackWaitMu.Lock()
+	if seq == b.fastAckSeq {
+		b.fastAckSeq = 0
+		b.fastAckCh = nil
+	} else {
+		delete(b.frameWait, seq)
+	}
+	b.ackWaitMu.Unlock()
+}
+
+func (b *Backend) readLoop() {
+	defer func() {
+		b.initMu.Lock()
+		for k, ch := range b.pendingWait {
+			delete(b.pendingWait, k)
+			ch <- rpcResult{err: io.EOF}
+		}
+		b.initMu.Unlock()
+
+		b.ackWaitMu.Lock()
+		b.fastAckSeq = 0
+		b.fastAckCh = nil
+		clear(b.frameWait)
+		b.ackWaitMu.Unlock()
+
+		b.quitOnce.Do(func() {
+			close(b.quitCh)
+		})
+	}()
+
+	fr := proto.NewFrameReader(b.conn)
+	for {
+		kind, payload, err := fr.ReadFrame()
+		if err != nil {
+			return
+		}
+		switch kind {
+		case proto.MsgHelloAck, proto.MsgWindowCreated:
+			b.initMu.Lock()
+			ch := b.pendingWait[kind]
+			delete(b.pendingWait, kind)
+			b.initMu.Unlock()
+			if ch != nil {
+				cp := append([]byte(nil), payload...)
+				ch <- rpcResult{kind: kind, payload: cp}
+			}
+		case proto.MsgFrameAck:
+			if ack, err := proto.DecodeFrameAck(payload); err == nil {
+				b.ackWaitMu.Lock()
+				var ch chan proto.FrameAck
+				if ack.FrameSeq == b.fastAckSeq && b.fastAckCh != nil {
+					ch = b.fastAckCh
+					b.fastAckSeq = 0
+					b.fastAckCh = nil
+				} else {
+					ch = b.frameWait[ack.FrameSeq]
+					delete(b.frameWait, ack.FrameSeq)
+				}
+				b.ackWaitMu.Unlock()
+				if ch != nil {
+					select {
+					case ch <- ack:
+					default:
+					}
+				}
+			}
+		case proto.MsgSurfaceEvent:
+			if ev, err := proto.DecodeSurfaceEvent(payload); err == nil {
+				select {
+				case b.evCh <- incomingMsg{kind: proto.MsgSurfaceEvent, surface: ev}:
+				case <-b.quitCh:
+					return
+				}
+			}
+		case proto.MsgQuit:
+			b.quitOnce.Do(func() {
+				close(b.quitCh)
+			})
+			return
+		default:
+			cp := append([]byte(nil), payload...)
+			select {
+			case b.evCh <- incomingMsg{kind: kind, payload: cp}:
+			case <-b.quitCh:
+				return
+			}
+		}
+	}
+}
+
+func (b *Backend) lookupWindow(winID uint32) *remoteWindow {
+	b.winMu.RLock()
+	w := b.wins[winID]
+	if w == nil {
+		w = b.single
+	}
+	b.winMu.RUnlock()
+	return w
+}
+
+func (b *Backend) handleIncoming(msg incomingMsg) {
+	switch msg.kind {
+	case proto.MsgWindowEvent:
+		ev, err := proto.DecodeJSON[proto.WindowEvent](msg.payload)
+		if err != nil {
+			return
+		}
+		w := b.lookupWindow(ev.WinID)
+		if w == nil {
+			return
+		}
+		w.handleWindowEvent(ev)
+	case proto.MsgSurfaceEvent:
+		ev := msg.surface
+		w := b.lookupWindow(ev.WinID)
+		if w == nil {
+			return
+		}
+		w.handleSurfaceEvent(ev)
+	case proto.MsgDragDone:
+		dd, err := proto.DecodeJSON[proto.DragDone](msg.payload)
+		if err != nil {
+			return
+		}
+		w := b.lookupWindow(dd.WinID)
+		if w == nil {
+			return
+		}
+		w.handleDragDone(dd)
+	}
+}
+
+type remoteScreen struct{ ack proto.HelloAck }
+
+func (s remoteScreen) Displays() []driver.Display {
+	if len(s.ack.Displays) > 0 {
+		return append([]driver.Display(nil), s.ack.Displays...)
+	}
+	sc := s.ack.Scale
+	if sc <= 0 {
+		sc = 2
+	}
+	return []driver.Display{{
+		ID:          1,
+		Label:       "Live Display",
+		Bounds:      driver.Rect{Width: 1920, Height: 1080},
+		WorkArea:    driver.Rect{Width: 1920, Height: 1040},
+		ScaleFactor: sc,
+		Primary:     true,
+	}}
+}
+
+func (remoteScreen) CursorPoint() driver.Point { return driver.Point{} }
+
+type remoteTheme struct{ ack proto.HelloAck }
+
+func (t remoteTheme) IsDark() bool                        { return t.ack.Dark }
+func (remoteTheme) SetSource(string)                    {}
+func (remoteTheme) UIFont() string                      { return "" }
+func (remoteTheme) FontRendering() driver.FontRendering { return driver.FontRendering{} }
+func (t remoteTheme) Preferences() driver.Preferences   { return t.ack.Prefs }
+
+func goroutineID() uint64 {
+	var buf [64]byte
+	n := runtime.Stack(buf[:], false)
+	var id uint64
+	for i := len("goroutine "); i < n; i++ {
+		c := buf[i]
+		if c < '0' || c > '9' {
+			break
+		}
+		id = id*10 + uint64(c-'0')
+	}
+	return id
+}
