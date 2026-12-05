@@ -212,7 +212,7 @@ func (s *System) PreLayoutBatch(params []Params) {
 		return
 	}
 
-	nWorkers := min(s.batchWorkerCount(), max((nMiss+15)/16, 1))
+	nWorkers := min(s.batchWorkerCount(), max((nMiss+23)/24, 1))
 	if nWorkers < 2 {
 		for i := range misses {
 			s.LayoutFrom(nil, misses[i])
@@ -242,9 +242,14 @@ func (s *System) PreLayoutBatch(params []Params) {
 
 	workers := s.acquireAffinityWorkers(nWorkers, uiFamily, hasRen, renCopy, lang)
 	var wg sync.WaitGroup
+	firstBucket := -1
 	for wi := range workers {
 		shard := buckets[wi]
 		if len(shard) == 0 {
+			continue
+		}
+		if firstBucket < 0 {
+			firstBucket = wi
 			continue
 		}
 		w := workers[wi]
@@ -258,6 +263,15 @@ func (s *System) PreLayoutBatch(params []Params) {
 				results[idx] = c
 			}
 		}(w, shard)
+	}
+	if firstBucket >= 0 {
+		w := workers[firstBucket]
+		w.takeAppFonts()
+		for _, idx := range buckets[firstBucket] {
+			c := w.layout(misses[idx])
+			c.bytes = layoutBytes(c)
+			results[idx] = c
+		}
 	}
 	wg.Wait()
 

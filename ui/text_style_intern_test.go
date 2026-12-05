@@ -133,3 +133,49 @@ func TestTextLayoutCommitParamsParityAndCacheReuse(t *testing.T) {
 		t.Fatalf("missing expected text nodes: left=%v trunc=%v right=%v", seenLeft, seenTrunc, seenRight)
 	}
 }
+
+func TestTextPreLayoutScrollAndMultiScriptCacheParity(t *testing.T) {
+	t.Parallel()
+	samples := []string{
+		"订单管理 · 实时数据",
+		"مرحبا بالعالم",
+		"Revenue Summary",
+		"Active Subscriptions",
+		"平均响应延迟",
+		"المبيعات اليومية",
+		"Checkout Conversion",
+		"客户留存率分析",
+		"إجمالي الطلبات",
+		"Monthly Recurring",
+		"异常告警监控",
+		"تقرير الأداء",
+		"System Throughput",
+		"核心指标概览",
+		"المستخدمون النشطون",
+		"Latency P99 Budget",
+		"新增企业客户",
+		"نسبة التحويل",
+	}
+
+	tv, err := NewTestView(func(c *Ctx) {
+		st := text.Style{Family: "system-ui", Size: 13}
+		Col(c.KeyStr("scroll")).Size(Px(480), Px(320)).Clip(ClipRect).Scroll(ScrollOpts{Axes: ScrollVertical}).Gap(6).Body(func() {
+			for i := 0; i < len(samples); i += 3 {
+				Row(c.KeyStr(fmt.Sprintf("card-%d", i))).W(Fill).H(Px(40)).Gap(8).Body(func() {
+					Text(c, samples[i], st).NoWrap(true)
+					Text(c, samples[i+1], st).NoWrap(true)
+					Text(c, samples[i+2], st).NoWrap(true)
+				})
+			}
+		})
+	}, TestViewOptions{Width: 480, Height: 320, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	if got := tv.View.rt.Text.LayoutsMade(); got != uint64(len(samples)) {
+		t.Fatalf("LayoutsMade = %d, want %d (no duplicate layout/commit shaping)", got, len(samples))
+	}
+}

@@ -6,8 +6,9 @@ import (
 )
 
 const (
-	uiPreLayoutMinChildren = 24
+	uiPreLayoutMinChildren = 12
 	uiPreLayoutMaxDepth    = 12
+	uiPreLayoutMaxCollect  = 256
 )
 
 func (v *View) canPreLayoutText() bool {
@@ -19,17 +20,19 @@ func (v *View) preLayoutWrapOrColChildren(parent NodeID, childAvailW float32, rt
 		return
 	}
 	n := &v.nodes[parent]
+	hasScroll := n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0
+	isRoot := parent == v.rootNode
 	count := 0
 	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
 		cn := &v.nodes[ch]
 		if !cn.isCollapsed() && !cn.isFloat() {
 			count++
-			if count >= uiPreLayoutMinChildren {
+			if hasScroll || isRoot || count >= uiPreLayoutMinChildren {
 				break
 			}
 		}
 	}
-	if count < uiPreLayoutMinChildren {
+	if count == 0 || (!hasScroll && !isRoot && count < uiPreLayoutMinChildren) {
 		return
 	}
 	v.preLayoutScratch = slices.Grow(v.preLayoutScratch[:0], 128)
@@ -95,12 +98,29 @@ func (v *View) preLayoutGridItems(items []gridItemState, cols []gridTrackState, 
 }
 
 func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth int) {
-	if depth > uiPreLayoutMaxDepth {
+	if depth > uiPreLayoutMaxDepth || len(v.preLayoutScratch) >= uiPreLayoutMaxCollect {
 		return
 	}
 	n := &v.nodes[id]
 	if n.isCollapsed() || n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtySubtreeLayout) == 0 {
 		return
+	}
+	if depth > 0 && n.coldLayout != 0 && v.coldLayouts[n.coldLayout].scrollIdx != 0 {
+		// Let nested scroll containers collect only their visible viewport slice.
+		return
+	}
+	if depth > 0 && n.kind == nodeCol {
+		// Large child columns run their own scroll-aware preLayoutWrapOrColChildren pass.
+		subCnt := 0
+		for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+			cn := &v.nodes[ch]
+			if !cn.isCollapsed() && !cn.isFloat() {
+				subCnt++
+				if subCnt >= uiPreLayoutMinChildren {
+					return
+				}
+			}
+		}
 	}
 	rtl := v.resolveRTL(id, parentRTL)
 	var insets Edge
