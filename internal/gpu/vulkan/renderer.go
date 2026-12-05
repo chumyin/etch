@@ -128,6 +128,7 @@ type Renderer struct {
 	curFullDamage      bool
 	hasAcquired        bool
 	suboptimal         bool
+	wsiDirty           bool
 	composed           bool
 	firstSent          bool
 	purgedBytes        uint64
@@ -284,7 +285,7 @@ var _ gpu.FrameWaiter = (*Renderer)(nil)
 // blocking when a background swapchain image acquire is still waiting on the
 // Wayland compositor (e.g. occluded/unmapped surface).
 func (r *Renderer) Ready(wake func()) bool {
-	if r == nil || r.destroyed.Load() || r.isOffscreen || r.wsi.swapchain == 0 {
+	if r == nil || r.destroyed.Load() || r.isOffscreen || r.wsi.swapchain == 0 || r.wsiDirty {
 		return true
 	}
 	return r.acquirer.ready(r.wsi.swapchain, wake)
@@ -327,13 +328,15 @@ func (r *Renderer) rebuildSwapchain(w, h uint32) error {
 	r.dev.destroyTexture(&r.stencilTex)
 	r.dev.destroyTexture(&r.depthStencilTex)
 	opaque := (r.host == nil || !r.host.ShowsMaterial()) && !r.composed
-	if err := r.wsi.initOrRebuild(r.dev, r.store, w, h, opaque); err != nil {
+	displayLinkPaced := r.host != nil && r.host.Caps()&driver.CapDisplayLink != 0
+	if err := r.wsi.initOrRebuild(r.dev, r.store, w, h, opaque, displayLinkPaced); err != nil {
 		return err
 	}
 	r.colorFmt = r.wsi.format
 	r.width = int(r.wsi.width)
 	r.height = int(r.wsi.height)
 	r.suboptimal = false
+	r.wsiDirty = false
 	return nil
 }
 
@@ -348,7 +351,7 @@ func (r *Renderer) BufferAge() int {
 		}
 		return 1
 	}
-	if r.wsi.swapchain == 0 || len(r.wsi.lastFrames) == 0 {
+	if r.wsiDirty || r.wsi.swapchain == 0 || len(r.wsi.lastFrames) == 0 {
 		return 0
 	}
 	minLast := r.wsi.lastFrames[0]
@@ -382,7 +385,7 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 	if scale > 0 {
 		r.scale = scale
 	}
-	if width == r.width && height == r.height && (!r.isOffscreen || r.offscreenTex.img != 0) && (r.isOffscreen || r.wsi.swapchain != 0) {
+	if width == r.width && height == r.height && (!r.isOffscreen || r.offscreenTex.img != 0) && (r.isOffscreen || (r.wsi.swapchain != 0 && !r.wsiDirty)) {
 		if scaleChanged {
 			r.offscreenLastFrame = 0
 			clear(r.wsi.lastFrames)
@@ -413,7 +416,12 @@ func (r *Renderer) Resize(width, height int, scale float32) error {
 			r.store.freeTexDescriptor(oldDS)
 		}
 	} else if r.wsi.surface != 0 {
-		return r.rebuildSwapchain(uint32(width), uint32(height))
+		// Defer swapchain rebuild to the start of the next Render so rapid
+		// resize events coalesce into a single fence wait and swapchain creation.
+		r.width = width
+		r.height = height
+		r.wsiDirty = true
+		clear(r.wsi.lastFrames)
 	}
 	return nil
 }

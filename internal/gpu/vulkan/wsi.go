@@ -8,15 +8,27 @@ import (
 	"unsafe"
 )
 
+const (
+	presentModeMaskImmediate uint8 = 1 << iota
+	presentModeMaskMailbox
+	presentModeMaskFIFO
+)
+
 type vkSwapchainState struct {
 	surface        vkSurfaceKHR
 	swapchain      vkSwapchainKHR
 	format         uint32
 	colorSpace     uint32
+	presentMode    uint32
 	width          uint32
 	height         uint32
 	canSample      bool
 	canTransferSrc bool
+	surfaceProbed  bool
+	chosenFormat   vkSurfaceFormatKHR
+	supportedModes uint8
+	fallbackMode   uint32
+	resetSems      bool
 	images         []vkImage
 	views          []vkImageView
 	descSets       []vkDescriptorSet
@@ -63,6 +75,12 @@ func (s *vkSwapchainState) destroySwapchain(d *Device, store *vkUploadStore) {
 
 func (s *vkSwapchainState) destroyAll(d *Device, store *vkUploadStore) {
 	s.destroySwapchain(d, store)
+	s.surfaceProbed = false
+	s.chosenFormat = vkSurfaceFormatKHR{}
+	s.supportedModes = 0
+	s.fallbackMode = 0
+	s.presentMode = 0
+	s.resetSems = false
 	if s.surface != 0 && d != nil && d.ip.destroySurfaceKHR != 0 {
 		vkCall3(d.ip.destroySurfaceKHR, d.inst, uintptr(s.surface), 0)
 		s.surface = 0
@@ -93,22 +111,30 @@ func (s *vkSwapchainState) hasUnrenderedImage() bool {
 	return false
 }
 
-func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width, height uint32, opaque bool) error {
-	if s.surface == 0 {
-		return fmt.Errorf("vulkan: nil WSI surface")
+func selectPresentMode(supportedMask uint8, fallback uint32, uncapped, displayLinkPaced bool) uint32 {
+	if uncapped {
+		if supportedMask&presentModeMaskImmediate != 0 {
+			return vkPresentModeImmediateKHR
+		}
+		if supportedMask&presentModeMaskMailbox != 0 {
+			return vkPresentModeMailboxKHR
+		}
+	} else if displayLinkPaced && supportedMask&presentModeMaskMailbox != 0 {
+		return vkPresentModeMailboxKHR
 	}
-	if !d.hasSwapchain || d.dp.createSwapchainKHR == 0 {
-		return fmt.Errorf("vulkan: VK_KHR_swapchain unavailable")
+	if supportedMask&presentModeMaskFIFO != 0 {
+		return vkPresentModeFIFOKHR
 	}
+	return fallback
+}
 
+func (s *vkSwapchainState) probeSurface(d *Device) error {
+	if s.surfaceProbed {
+		return nil
+	}
 	var supported vkBool32
 	if res := vkCall4(d.ip.getPhysicalDeviceSurfaceSupport, d.pd, uintptr(d.qFamily), uintptr(s.surface), uintptr(unsafe.Pointer(&supported))); res != vkSuccess || supported == 0 {
 		return fmt.Errorf("vulkan: queue family %d does not support presentation", d.qFamily)
-	}
-
-	var caps vkSurfaceCapabilitiesKHR
-	if res := vkCall3(d.ip.getPhysicalDeviceSurfaceCaps, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&caps))); res != vkSuccess {
-		return d.vkErr("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", res)
 	}
 
 	var fmtCount uint32
@@ -134,30 +160,50 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 
 	var modeCount uint32
 	_ = vkCall4(d.ip.getPhysicalDeviceSurfaceModes, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&modeCount)), 0)
-	presentMode := uint32(vkPresentModeFIFOKHR)
+	var mask uint8
+	fallback := uint32(vkPresentModeFIFOKHR)
 	if modeCount > 0 {
 		modes := make([]uint32, modeCount)
 		if vkCall4(d.ip.getPhysicalDeviceSurfaceModes, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&modeCount)), uintptr(unsafe.Pointer(&modes[0]))) == vkSuccess {
-			hasMode := func(want uint32) bool {
-				for _, m := range modes {
-					if m == want {
-						return true
-					}
+			fallback = modes[0]
+			for _, m := range modes {
+				switch m {
+				case vkPresentModeImmediateKHR:
+					mask |= presentModeMaskImmediate
+				case vkPresentModeMailboxKHR:
+					mask |= presentModeMaskMailbox
+				case vkPresentModeFIFOKHR:
+					mask |= presentModeMaskFIFO
 				}
-				return false
-			}
-			switch {
-			case os.Getenv("ETCH_UNCAPPED") == "1" && hasMode(vkPresentModeImmediateKHR):
-				presentMode = vkPresentModeImmediateKHR
-			case os.Getenv("ETCH_UNCAPPED") == "1" && hasMode(vkPresentModeMailboxKHR):
-				presentMode = vkPresentModeMailboxKHR
-			case hasMode(vkPresentModeFIFOKHR):
-				presentMode = vkPresentModeFIFOKHR
-			default:
-				presentMode = modes[0]
 			}
 		}
 	}
+
+	s.chosenFormat = chosen
+	s.supportedModes = mask
+	s.fallbackMode = fallback
+	s.surfaceProbed = true
+	return nil
+}
+
+func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width, height uint32, opaque, displayLinkPaced bool) error {
+	if s.surface == 0 {
+		return fmt.Errorf("vulkan: nil WSI surface")
+	}
+	if !d.hasSwapchain || d.dp.createSwapchainKHR == 0 {
+		return fmt.Errorf("vulkan: VK_KHR_swapchain unavailable")
+	}
+	if err := s.probeSurface(d); err != nil {
+		return err
+	}
+
+	var caps vkSurfaceCapabilitiesKHR
+	if res := vkCall3(d.ip.getPhysicalDeviceSurfaceCaps, d.pd, uintptr(s.surface), uintptr(unsafe.Pointer(&caps))); res != vkSuccess {
+		return d.vkErr("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", res)
+	}
+
+	chosen := s.chosenFormat
+	presentMode := selectPresentMode(s.supportedModes, s.fallbackMode, os.Getenv("ETCH_UNCAPPED") == "1", displayLinkPaced)
 
 	ext := vkExtent2D{Width: max(width, 1), Height: max(height, 1)}
 	if caps.CurrentExtent.Width != ^uint32(0) && caps.CurrentExtent.Width > 0 && caps.CurrentExtent.Height > 0 {
@@ -247,6 +293,7 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	s.swapchain = newSC
 	s.format = chosen.Format
 	s.colorSpace = chosen.ColorSpace
+	s.presentMode = presentMode
 	s.width = ext.Width
 	s.height = ext.Height
 	s.canSample = canSample
@@ -256,12 +303,21 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 	if res := vkCall4(d.dp.getSwapchainImagesKHR, d.dev, uintptr(newSC), uintptr(unsafe.Pointer(&imgCount)), 0); res != vkSuccess || imgCount == 0 {
 		return d.vkErr("vkGetSwapchainImagesKHR", res)
 	}
-	s.images = make([]vkImage, imgCount)
+	if int(imgCount) > cap(s.images) {
+		s.images = make([]vkImage, imgCount)
+	} else {
+		s.images = s.images[:imgCount]
+	}
 	if res := vkCall4(d.dp.getSwapchainImagesKHR, d.dev, uintptr(newSC), uintptr(unsafe.Pointer(&imgCount)), uintptr(unsafe.Pointer(&s.images[0]))); res != vkSuccess {
 		return d.vkErr("vkGetSwapchainImagesKHR", res)
 	}
 
-	s.views = make([]vkImageView, imgCount)
+	if int(imgCount) > cap(s.views) {
+		s.views = make([]vkImageView, imgCount)
+	} else {
+		s.views = s.views[:imgCount]
+		clear(s.views)
+	}
 	oldDSCount := len(s.descSets)
 	if int(imgCount) > cap(s.descSets) {
 		newDS := make([]vkDescriptorSet, imgCount)
@@ -276,9 +332,26 @@ func (s *vkSwapchainState) initOrRebuild(d *Device, store *vkUploadStore, width,
 		}
 		s.descSets = s.descSets[:imgCount]
 	}
-	s.layouts = make([]uint32, imgCount)
-	s.lastFrames = make([]uint64, imgCount)
+	if int(imgCount) > cap(s.layouts) {
+		s.layouts = make([]uint32, imgCount)
+	} else {
+		s.layouts = s.layouts[:imgCount]
+	}
+	if int(imgCount) > cap(s.lastFrames) {
+		s.lastFrames = make([]uint64, imgCount)
+	} else {
+		s.lastFrames = s.lastFrames[:imgCount]
+	}
 
+	if s.resetSems {
+		for i := range s.renderDoneSems {
+			if s.renderDoneSems[i] != 0 {
+				vkCall3NoPtr(d.dp.destroySemaphore, d.dev, uintptr(s.renderDoneSems[i]), 0)
+				s.renderDoneSems[i] = 0
+			}
+		}
+		s.resetSems = false
+	}
 	oldSemCount := len(s.renderDoneSems)
 	for i := int(imgCount); i < oldSemCount; i++ {
 		if s.renderDoneSems[i] != 0 {
