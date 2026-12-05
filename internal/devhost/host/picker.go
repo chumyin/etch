@@ -22,14 +22,17 @@ const (
 )
 
 var (
-	colIceFill     = paint.HexA(0x38BDF82E)
-	colIceHairline = paint.HexA(0x38BDF8CC)
-	colIceTick     = paint.Hex(0x38BDF8)
-	colPadFill     = paint.HexA(0x34D3992E)
-	colGapFill     = paint.HexA(0xA78BFA38)
-	colGapGuide    = paint.HexA(0xA78BFA99)
-	colClipAmber   = paint.Hex(0xFBBF24)
-	colAuditCoral  = paint.Hex(0xF87171)
+	// Cosmofi Starfield canvas overlay tokens (muted mineral/botanical tints so underlying text stays crisp).
+	colIceFill     = paint.HexA(0xA19EC224)
+	colIceHairline = paint.HexA(0xA19EC2CC)
+	colIceTick     = paint.Hex(0xA19EC2)
+	colPadFill     = paint.HexA(0x7DAD9626)
+	colGapFill     = paint.HexA(0xC88DA52E)
+	colGapGuide    = paint.HexA(0xC88DA599)
+	colFlexOutline = paint.HexA(0xA19EC2B8)
+	colFlexChild   = paint.HexA(0xA19EC266)
+	colClipAmber   = paint.Hex(0xBD9976)
+	colAuditCoral  = paint.Hex(0xDC8789)
 )
 
 type liveNodeGeometry struct {
@@ -140,16 +143,84 @@ func resolveInspectorTargetGeometry(st *devtools.Store, layers []scene.LayerGPU,
 	return resolveLiveNodeGeometry(n, nodeByID, layers, vpW, vpH), true
 }
 
-// renderCanvasInspector renders the Chrome DevTools-grade canvas overlay and
-// floating auto-flipping precision HUD callout inside Process A's overlay.
-// Emits 0 primitives when picker is inactive and DevTools is closed or idle.
+func collectLiveFlexChildren(parent ui.DevNodeInfo, nodeByID map[uint64]ui.DevNodeInfo, nodeChildren map[uint64][]uint64, appLayers []scene.LayerGPU, vpW, vpH float32) []ui.DevNodeInfo {
+	if parent.FlexDir != "row" && parent.FlexDir != "col" {
+		return nil
+	}
+	var children []ui.DevNodeInfo
+	for _, cid := range nodeChildren[uint64(parent.ID)] {
+		if ch, ok := nodeByID[cid]; ok && ch.Visible && ch.Bounds.W > 0 && ch.Bounds.H > 0 {
+			cg := resolveLiveNodeGeometry(ch, nodeByID, appLayers, vpW, vpH)
+			ch.Bounds = cg.bounds
+			children = append(children, ch)
+		}
+	}
+	slices.SortFunc(children, func(a, b ui.DevNodeInfo) int {
+		if parent.FlexDir == "row" {
+			if a.Bounds.X < b.Bounds.X {
+				return -1
+			}
+			if a.Bounds.X > b.Bounds.X {
+				return 1
+			}
+			return 0
+		}
+		if a.Bounds.Y < b.Bounds.Y {
+			return -1
+		}
+		if a.Bounds.Y > b.Bounds.Y {
+			return 1
+		}
+		return 0
+	})
+	return children
+}
+
+func computePinnedFlexLiveUnion(st *devtools.Store, layers []scene.LayerGPU, vpW, vpH float32) geom.RectF {
+	ids := st.PinnedFlexSnapshot()
+	if len(ids) == 0 {
+		return geom.RectF{}
+	}
+	_, nodeByID, _ := st.SnapshotNodes()
+	var u geom.RectF
+	hasU := false
+	for _, id := range ids {
+		n, ok := nodeByID[id]
+		if !ok {
+			continue
+		}
+		g := resolveLiveNodeGeometry(n, nodeByID, layers, vpW, vpH)
+		if g.visible.W <= 0 || g.visible.H <= 0 {
+			continue
+		}
+		if !hasU {
+			u = g.visible
+			hasU = true
+		} else {
+			u = unionRectF(u, g.visible)
+		}
+	}
+	return u
+}
+
+type pinnedFlexPaint struct {
+	node     ui.DevNodeInfo
+	geom     liveNodeGeometry
+	children []ui.DevNodeInfo
+}
+
+// renderCanvasInspector renders Chrome DevTools-grade canvas overlays, pinned flex
+// container guides, optional audit outlines, and the auto-flipping HUD callout.
+// Emits 0 primitives when picker/pins/audits are off and DevTools is closed or idle.
 func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, appLayers []scene.LayerGPU, vpW, vpH float32, pickerActive, devToolsOpen bool) {
 	if c == nil || st == nil || vpW <= 0 || vpH <= 0 {
 		return
 	}
 	hoveredID := st.HoveredNodeID.Peek()
 	targetID := hoveredID
-	if !pickerActive && (!devToolsOpen || targetID == 0) {
+	pinnedIDs := st.PinnedFlexSnapshot()
+	showAudit := st.ShowAuditOverlay != nil && st.ShowAuditOverlay.Peek()
+	if !pickerActive && !showAudit && len(pinnedIDs) == 0 && (!devToolsOpen || targetID == 0) {
 		return
 	}
 
@@ -160,6 +231,7 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, appLayers []scene.Laye
 		children    []ui.DevNodeInfo
 		issueLabel  string
 		issueBounds []geom.RectF
+		pinnedFlex  []pinnedFlexPaint
 	)
 	_, nodeByID, nodeChildren := st.SnapshotNodes()
 	auditLayout := st.SnapshotAuditLayout()
@@ -169,40 +241,32 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, appLayers []scene.Laye
 			targetGeom = resolveLiveNodeGeometry(n, nodeByID, appLayers, vpW, vpH)
 			node.Bounds = targetGeom.bounds
 			hasNode = true
-			if (n.FlexDir == "row" || n.FlexDir == "col") && n.Gap > 0 {
-				for _, cid := range nodeChildren[targetID] {
-					if ch, ok := nodeByID[cid]; ok && ch.Visible && ch.Bounds.W > 0 && ch.Bounds.H > 0 {
-						cg := resolveLiveNodeGeometry(ch, nodeByID, appLayers, vpW, vpH)
-						ch.Bounds = cg.bounds
-						children = append(children, ch)
-					}
-				}
-				slices.SortFunc(children, func(a, b ui.DevNodeInfo) int {
-					if n.FlexDir == "row" {
-						if a.Bounds.X < b.Bounds.X {
-							return -1
-						}
-						if a.Bounds.X > b.Bounds.X {
-							return 1
-						}
-						return 0
-					}
-					if a.Bounds.Y < b.Bounds.Y {
-						return -1
-					}
-					if a.Bounds.Y > b.Bounds.Y {
-						return 1
-					}
-					return 0
-				})
+			if n.Gap > 0 {
+				children = collectLiveFlexChildren(n, nodeByID, nodeChildren, appLayers, vpW, vpH)
 			}
 		}
+	}
+	for _, pid := range pinnedIDs {
+		pn, ok := nodeByID[pid]
+		if !ok {
+			continue
+		}
+		pg := resolveLiveNodeGeometry(pn, nodeByID, appLayers, vpW, vpH)
+		if pg.visible.W <= 0 || pg.visible.H <= 0 {
+			continue
+		}
+		pn.Bounds = pg.bounds
+		pinnedFlex = append(pinnedFlex, pinnedFlexPaint{
+			node:     pn,
+			geom:     pg,
+			children: collectLiveFlexChildren(pn, nodeByID, nodeChildren, appLayers, vpW, vpH),
+		})
 	}
 	for _, iss := range auditLayout.Issues {
 		if iss.NodeID == targetID && targetID != 0 && issueLabel == "" {
 			issueLabel = iss.Kind
 		}
-		if iss.NodeID == targetID && targetID != 0 {
+		if (iss.NodeID == targetID && targetID != 0) || showAudit {
 			if iss.NodeID != 0 {
 				if in, ok := nodeByID[iss.NodeID]; ok {
 					ig := resolveLiveNodeGeometry(in, nodeByID, appLayers, vpW, vpH)
@@ -241,6 +305,16 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, appLayers []scene.Laye
 	canvasBox.Draw(func(p *paint.Painter, _ geom.RectF) {
 		if p == nil {
 			return
+		}
+		for i := range pinnedFlex {
+			pf := &pinnedFlex[i]
+			if pf.geom.hasClip {
+				p.PushClip(pf.geom.clip)
+			}
+			paintPinnedFlexOverlay(p, pf.node, pf.children)
+			if pf.geom.hasClip {
+				p.PopClip()
+			}
 		}
 		if showTarget {
 			if targetGeom.hasClip {
@@ -320,15 +394,49 @@ func paintInspectedNodeOverlay(p *paint.Painter, node ui.DevNodeInfo, children [
 		p.Line(paint.PtF{X: x1, Y: y1 - tl}, paint.PtF{X: x1, Y: y1}, 1.5, colIceTick)
 	}
 
-	// 3. Flex / Stack Gap visualization (Violet #A78BFA38 gap bands + dashed axis guide).
-	if (node.FlexDir == "row" || node.FlexDir == "col") && node.Gap > 0 {
-		guideRect := contentRect
-		if guideRect.W <= 0 || guideRect.H <= 0 {
-			guideRect = b
-		}
-		if node.FlexDir == "row" {
-			cy := float32(guideRect.Y + guideRect.H*0.5)
-			drawDashedLine(p, paint.PtF{X: float32(guideRect.X), Y: cy}, paint.PtF{X: float32(guideRect.X + guideRect.W), Y: cy}, 4, 4, 1, colGapGuide)
+	// 3. Flex / Stack Gap visualization (Remnant #C88DA5 gap bands + dashed axis guide).
+	paintFlexGuidesAndGaps(p, node, contentRect, children, false)
+
+	// 4. Clip mask outline (Regolith) and direct audit marker (Afterglow dashed).
+	if node.Clip != "" {
+		clipRect := geom.RectF{X: b.X - 1, Y: b.Y - 1, W: b.W + 2, H: b.H + 2}
+		p.StrokeRect(clipRect, 1.5, colClipAmber)
+	}
+	if hasAudit {
+		drawDashedRect(p, b, 4, 3, 1.5, colAuditCoral)
+	}
+}
+
+func paintPinnedFlexOverlay(p *paint.Painter, node ui.DevNodeInfo, children []ui.DevNodeInfo) {
+	b := node.Bounds
+	if b.W <= 0 || b.H <= 0 {
+		return
+	}
+	contentRect := geom.RectF{
+		X: b.X + float64(max(node.Pad[3], 0)),
+		Y: b.Y + float64(max(node.Pad[0], 0)),
+		W: max(b.W-float64(max(node.Pad[3], 0)+max(node.Pad[1], 0)), 0),
+		H: max(b.H-float64(max(node.Pad[0], 0)+max(node.Pad[2], 0)), 0),
+	}
+	drawDashedRect(p, b, 4, 3, 1.25, colFlexOutline)
+	paintFlexGuidesAndGaps(p, node, contentRect, children, true)
+	for _, ch := range children {
+		drawDashedRect(p, ch.Bounds, 3, 3, 1, colFlexChild)
+	}
+}
+
+func paintFlexGuidesAndGaps(p *paint.Painter, node ui.DevNodeInfo, contentRect geom.RectF, children []ui.DevNodeInfo, forceGuide bool) {
+	if (node.FlexDir != "row" && node.FlexDir != "col") || (!forceGuide && node.Gap <= 0) {
+		return
+	}
+	guideRect := contentRect
+	if guideRect.W <= 0 || guideRect.H <= 0 {
+		guideRect = node.Bounds
+	}
+	if node.FlexDir == "row" {
+		cy := float32(guideRect.Y + guideRect.H*0.5)
+		drawDashedLine(p, paint.PtF{X: float32(guideRect.X), Y: cy}, paint.PtF{X: float32(guideRect.X + guideRect.W), Y: cy}, 4, 4, 1, colGapGuide)
+		if node.Gap > 0 {
 			for i := 0; i+1 < len(children); i++ {
 				gx0 := children[i].Bounds.X + children[i].Bounds.W
 				gx1 := children[i+1].Bounds.X
@@ -336,26 +444,19 @@ func paintInspectedNodeOverlay(p *paint.Painter, node ui.DevNodeInfo, children [
 					p.FillRect(geom.RectF{X: gx0, Y: guideRect.Y, W: gx1 - gx0, H: guideRect.H}, colGapFill)
 				}
 			}
-		} else {
-			cx := float32(guideRect.X + guideRect.W*0.5)
-			drawDashedLine(p, paint.PtF{X: cx, Y: float32(guideRect.Y)}, paint.PtF{X: cx, Y: float32(guideRect.Y + guideRect.H)}, 4, 4, 1, colGapGuide)
-			for i := 0; i+1 < len(children); i++ {
-				gy0 := children[i].Bounds.Y + children[i].Bounds.H
-				gy1 := children[i+1].Bounds.Y
-				if gy1 > gy0 {
-					p.FillRect(geom.RectF{X: guideRect.X, Y: gy0, W: guideRect.W, H: gy1 - gy0}, colGapFill)
-				}
+		}
+		return
+	}
+	cx := float32(guideRect.X + guideRect.W*0.5)
+	drawDashedLine(p, paint.PtF{X: cx, Y: float32(guideRect.Y)}, paint.PtF{X: cx, Y: float32(guideRect.Y + guideRect.H)}, 4, 4, 1, colGapGuide)
+	if node.Gap > 0 {
+		for i := 0; i+1 < len(children); i++ {
+			gy0 := children[i].Bounds.Y + children[i].Bounds.H
+			gy1 := children[i+1].Bounds.Y
+			if gy1 > gy0 {
+				p.FillRect(geom.RectF{X: guideRect.X, Y: gy0, W: guideRect.W, H: gy1 - gy0}, colGapFill)
 			}
 		}
-	}
-
-	// 4. Clip mask outline (Amber) and direct audit marker (Coral dashed).
-	if node.Clip != "" {
-		clipRect := geom.RectF{X: b.X - 1, Y: b.Y - 1, W: b.W + 2, H: b.H + 2}
-		p.StrokeRect(clipRect, 1.5, colClipAmber)
-	}
-	if hasAudit {
-		drawDashedRect(p, b, 4, 3, 1.5, colAuditCoral)
 	}
 }
 

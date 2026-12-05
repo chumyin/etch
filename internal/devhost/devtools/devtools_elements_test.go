@@ -1093,3 +1093,65 @@ func TestButtonGroupHoverDoesNotLeakToSiblings(t *testing.T) {
 			r3, g3, b3, r3Rest, g3Rest, b3Rest)
 	}
 }
+
+func TestFlexBadgeTogglePinsOverlayAndAuditOutlinesToggle(t *testing.T) {
+	cli := newMockWorkbenchClient()
+	st := NewStore(cli)
+	if err := st.RefreshTreeSync(); err != nil {
+		t.Fatalf("RefreshTreeSync: %v", err)
+	}
+	st.SelectNode(1)
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, uitest.TestViewOptions{Width: 960, Height: 640, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.Settle(90)
+
+	treeNode := mustFindElementsNodeByTestID(t, tv, "devtools-node-tree")
+	flexToggle := mustFindElementsNodeByTestID(t, tv, "devtools-flex-toggle-2")
+	// VirtualList positions row 1 via TranslateY at treeNode.Bounds.Y + 20.
+	flexRect := geom.RectF{
+		X: flexToggle.Bounds.X,
+		Y: treeNode.Bounds.Y + 20,
+		W: flexToggle.Bounds.W,
+		H: 20,
+	}
+	// Hovering over the flex badge / row before clicking must NOT break click activation.
+	tv.SendEvent(input.SurfaceEvent{
+		Kind: input.PointerMove,
+		X:    flexRect.X + flexRect.W*0.5,
+		Y:    flexRect.Y + flexRect.H*0.5,
+	})
+	tv.Settle(30)
+	elementsClickCenter(tv, flexRect)
+
+	if !st.IsFlexPinned(2) {
+		t.Fatal("expected clicking devtools-flex-toggle-2 to pin flex overlay for node #2")
+	}
+	if st.SelectedNodeID.Peek() != 1 {
+		t.Fatalf("expected clicking flex toggle not to clobber SelectedNodeID=1, got %d", st.SelectedNodeID.Peek())
+	}
+
+	// Second click unpins cleanly.
+	elementsClickCenter(tv, flexRect)
+	if st.IsFlexPinned(2) {
+		t.Fatal("expected second click on devtools-flex-toggle-2 to unpin flex overlay for node #2")
+	}
+
+	// Switch to Controls and toggle Audit Outlines pill.
+	ctrlTab := mustFindElementsNodeByTestID(t, tv, "devtools-tab-controls")
+	elementsClickCenter(tv, ctrlTab.Bounds)
+	auditBtn := mustFindElementsNodeByTestID(t, tv, "devtools-overlay-audit-outlines")
+	if st.ShowAuditOverlay.Peek() {
+		t.Fatal("expected ShowAuditOverlay default false")
+	}
+	elementsClickCenter(tv, auditBtn.Bounds)
+	if !st.ShowAuditOverlay.Peek() {
+		t.Fatal("expected clicking Audit Outlines toggle to enable ShowAuditOverlay")
+	}
+}

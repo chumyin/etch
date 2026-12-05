@@ -3,6 +3,7 @@ package devtools
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -132,6 +133,8 @@ type Store struct {
 	SelectedCaptureIdx *ui.State[int]
 	SelectedPerfFrame  *ui.State[int]
 	PickerActive       *ui.State[bool]
+	ShowAuditOverlay   *ui.State[bool]
+	PinnedFlexRev      *ui.State[uint64]
 	Mount              *ui.State[ctl.MountConfig]
 	ScrubMaxPrim       *ui.State[int]
 	ScrubMaxBatch      *ui.State[int]
@@ -141,6 +144,7 @@ type Store struct {
 	OnHoverNodeChange  func(node *ui.DevNodeInfo)
 	OnSelectNodeChange func(node *ui.DevNodeInfo)
 	OnPickToggle       func(active bool)
+	OnOverlayPinsChange func()
 	OnMountRequest     func(cfg ctl.MountConfig)
 	OnScrubChange      func(captureID uint64, maxPrim, maxBatch int)
 
@@ -166,6 +170,7 @@ type Store struct {
 	VaultKeys     []string
 	Tokens        TokenState
 	Atlas         AtlasSnapshot
+	PinnedFlexIDs map[uint64]struct{}
 	LastError     string
 	LastSync      time.Time
 }
@@ -183,6 +188,8 @@ func NewStore(client ctl.DevClient) *Store {
 		SelectedCaptureIdx: ui.NewState(-1),
 		SelectedPerfFrame:  ui.NewState(-1),
 		PickerActive:       ui.NewState(false),
+		ShowAuditOverlay:   ui.NewState(false),
+		PinnedFlexRev:      ui.NewState[uint64](0),
 		Mount: ui.NewState(ctl.MountConfig{
 			Mode:   ctl.MountInWindow,
 			Edge:   "bottom",
@@ -195,6 +202,7 @@ func NewStore(client ctl.DevClient) *Store {
 		OverlayMask:   "off",
 		NodeByID:      make(map[uint64]ui.DevNodeInfo),
 		NodeChildren:  make(map[uint64][]uint64),
+		PinnedFlexIDs: make(map[uint64]struct{}),
 	}
 }
 
@@ -443,6 +451,109 @@ func (s *Store) SetPickerActive(active bool) {
 	if s.OnPickToggle != nil {
 		s.OnPickToggle(active)
 	}
+}
+
+// TogglePinnedFlex pins or unpins nodeID's Chrome-style flex layout overlay on the canvas.
+func (s *Store) TogglePinnedFlex(nodeID uint64) bool {
+	if s == nil || nodeID == 0 {
+		return false
+	}
+	s.mu.Lock()
+	if s.PinnedFlexIDs == nil {
+		s.PinnedFlexIDs = make(map[uint64]struct{})
+	}
+	var pinned bool
+	if _, ok := s.PinnedFlexIDs[nodeID]; ok {
+		delete(s.PinnedFlexIDs, nodeID)
+		pinned = false
+	} else {
+		s.PinnedFlexIDs[nodeID] = struct{}{}
+		pinned = true
+	}
+	s.mu.Unlock()
+	if s.PinnedFlexRev != nil {
+		s.PinnedFlexRev.Set(s.PinnedFlexRev.Peek() + 1)
+	}
+	if s.OnOverlayPinsChange != nil {
+		s.OnOverlayPinsChange()
+	}
+	s.bump()
+	return pinned
+}
+
+// IsFlexPinned reports whether nodeID currently has a pinned flex canvas overlay.
+func (s *Store) IsFlexPinned(nodeID uint64) bool {
+	if s == nil || nodeID == 0 {
+		return false
+	}
+	s.mu.RLock()
+	_, ok := s.PinnedFlexIDs[nodeID]
+	s.mu.RUnlock()
+	return ok
+}
+
+// PinnedFlexCount returns the number of currently pinned flex overlays without allocating.
+func (s *Store) PinnedFlexCount() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.RLock()
+	n := len(s.PinnedFlexIDs)
+	s.mu.RUnlock()
+	return n
+}
+
+// PinnedFlexSnapshot returns a deterministically sorted slice of pinned flex container node IDs.
+func (s *Store) PinnedFlexSnapshot() []uint64 {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	n := len(s.PinnedFlexIDs)
+	if n == 0 {
+		s.mu.RUnlock()
+		return nil
+	}
+	out := make([]uint64, 0, n)
+	for id := range s.PinnedFlexIDs {
+		out = append(out, id)
+	}
+	s.mu.RUnlock()
+	slices.Sort(out)
+	return out
+}
+
+// ClearPinnedFlex removes all pinned flex layout overlays.
+func (s *Store) ClearPinnedFlex() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	had := len(s.PinnedFlexIDs) > 0
+	clear(s.PinnedFlexIDs)
+	s.mu.Unlock()
+	if !had {
+		return
+	}
+	if s.PinnedFlexRev != nil {
+		s.PinnedFlexRev.Set(s.PinnedFlexRev.Peek() + 1)
+	}
+	if s.OnOverlayPinsChange != nil {
+		s.OnOverlayPinsChange()
+	}
+	s.bump()
+}
+
+// SetShowAuditOverlay toggles explicit canvas audit boundary outlines.
+func (s *Store) SetShowAuditOverlay(on bool) {
+	if s == nil || s.ShowAuditOverlay == nil || s.ShowAuditOverlay.Peek() == on {
+		return
+	}
+	s.ShowAuditOverlay.Set(on)
+	if s.OnOverlayPinsChange != nil {
+		s.OnOverlayPinsChange()
+	}
+	s.bump()
 }
 
 // RequestMount asks the host MountManager to switch mount mode / placement.

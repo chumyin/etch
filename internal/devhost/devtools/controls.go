@@ -58,6 +58,9 @@ func renderControlsTab(c *ui.Ctx, st *Store) {
 	auditLayout := st.AuditLayout
 	inputs := st.Inputs.Events
 	st.mu.RUnlock()
+	showAudit := st.ShowAuditOverlay != nil && st.ShowAuditOverlay.Get(c)
+	pinCount := st.PinnedFlexCount()
+	_ = st.PinnedFlexRev != nil && func() bool { _ = st.PinnedFlexRev.Get(c); return true }()
 
 	ctrlScroll := ui.Use(c.KeyStr("ctrl-scroll"), func() *ui.ScrollState {
 		return ui.NewScrollState()
@@ -72,7 +75,7 @@ func renderControlsTab(c *ui.Ctx, st *Store) {
 				HairlineH(c.KeyStr("sep-1"))
 				renderMotionClockSection(c, st, mot, auditIdle)
 				HairlineH(c.KeyStr("sep-2"))
-				renderOverlayMaskSection(c, st, overlayMode)
+				renderOverlayMaskSection(c, st, overlayMode, showAudit, pinCount)
 				HairlineH(c.KeyStr("sep-3"))
 				renderAuditIssuesSection(c, st, auditLayout)
 				HairlineH(c.KeyStr("sep-4"))
@@ -292,13 +295,13 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState,
 	})
 }
 
-func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string) {
+func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string, showAudit bool, pinCount int) {
 	if activeMode == "" {
 		activeMode = "off"
 	}
 
 	ui.Col(c.KeyStr("overlay-sec")).W(ui.Fill).Body(func() {
-		SectionHeader(c.KeyStr("ov-hdr"), "OVERLAY MASK", func() {
+		SectionHeader(c.KeyStr("ov-hdr"), "OVERLAY MASK & INSPECTOR", func() {
 			ui.Text(c, activeMode, StyleMonoSmall()).Fg(ColIce).NoWrap(true)
 		})
 
@@ -318,6 +321,14 @@ func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string) {
 					}
 					devPillButton(c.KeyInt(i), sp.label, fg, bg, isSel, "devtools-overlay-"+sp.mode, func() {
 						_ = st.SetOverlayMask(sp.mode)
+					})
+				}
+				togglePill(c.KeyStr("audit-outlines"), "Audit Outlines", showAudit, "devtools-overlay-audit-outlines", func() {
+					st.SetShowAuditOverlay(!showAudit)
+				})
+				if pinCount > 0 {
+					devPillButton(c.KeyStr("clear-flex-pins"), fmt.Sprintf("Clear Flex (%d)", pinCount), ColHalo, ColHaloSurface, true, "devtools-clear-flex-pins", func() {
+						st.ClearPinnedFlex()
 					})
 				}
 			})

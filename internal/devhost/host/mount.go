@@ -126,6 +126,13 @@ func (m *mountManager) ensureStore() *devtools.Store {
 		m.h.syncOverlayFromMount()
 		m.h.requestOrRenderOverlay()
 	}
+	st.OnOverlayPinsChange = func() {
+		m.h.syncOverlayFromMount()
+		m.h.requestOrRenderOverlay()
+		if m.h != nil && m.h.ready.Load() {
+			m.h.runOnMainSafe(m.wakeDevSurfaceOnMain)
+		}
+	}
 	st.OnHoverNodeChange = func(_ *ui.DevNodeInfo) {
 		m.h.syncOverlayFromMount()
 		m.h.requestOrRenderOverlay()

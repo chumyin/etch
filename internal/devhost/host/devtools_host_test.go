@@ -2110,3 +2110,80 @@ func TestFocusAndSurfaceShownRecoverStrandedClientFrameAndPickerWake(t *testing.
 	}
 	evMu.Unlock()
 }
+
+func TestPinnedFlexOverlayAndExplicitAuditOutlinesRenderAndClipLive(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	ov := NewOverlay(func() time.Time { return now })
+	defer ov.Close()
+
+	st := devtools.NewStore(nil)
+	root := ui.DevNodeInfo{ID: 1, Kind: "Col", Bounds: geom.RectF{X: 0, Y: 0, W: 640, H: 480}, Visible: true}
+	flexRow := ui.DevNodeInfo{
+		ID: 2, Parent: 1, Kind: "Row", FlexDir: "row", Gap: 12,
+		LayerID: 1, ScrollLayerID: 2, ScrollY: 0, Clip: "rect",
+		Bounds: geom.RectF{X: 20, Y: 60, W: 500, H: 120}, Visible: true,
+	}
+	ch1 := ui.DevNodeInfo{ID: 3, Parent: 2, Kind: "Box", Bounds: geom.RectF{X: 20, Y: 60, W: 100, H: 40}, Visible: true}
+	ch2 := ui.DevNodeInfo{ID: 4, Parent: 2, Kind: "Box", Bounds: geom.RectF{X: 132, Y: 60, W: 100, H: 40}, Visible: true}
+	offTarget := ui.DevNodeInfo{ID: 99, Parent: 1, Kind: "Box", Bounds: geom.RectF{X: 400, Y: 300, W: 80, H: 30}, Visible: true}
+	st.Nodes = []ui.DevNodeInfo{root, flexRow, ch1, ch2, offTarget}
+	st.NodeByID = map[uint64]ui.DevNodeInfo{1: root, 2: flexRow, 3: ch1, 4: ch2, 99: offTarget}
+	st.NodeChildren = map[uint64][]uint64{1: {2, 99}, 2: {3, 4}}
+	st.AuditLayout = ctl.AuditLayoutResult{
+		Issues: []ctl.LayoutIssue{{Kind: "zero_size", NodeID: 99, Bounds: ctl.Rect{X: 400, Y: 300, W: 80, H: 30}}},
+	}
+
+	vp := image.Rect(0, 0, 640, 480)
+	layers := make([]scene.LayerGPU, 3)
+	layers[1] = makeLayerGPU(20, 60)
+	layers[2] = makeLayerGPU(20, 60)
+	ov.SetAppLayers(layers)
+
+	// 1. Default Picker active over root (#1) without ShowAuditOverlay: must NOT emit #99's audit outline.
+	st.SetPickerActive(true)
+	st.HoverNode(1)
+	ov.SetDevToolsState(st, false, false, ctl.MountConfig{}, false, false, 1, 0)
+	var plan scene.FramePlan
+	_, _, activePicker, _ := ov.BuildPlan(&plan, vp, 1, now)
+	if !activePicker {
+		t.Fatal("expected overlay active during picker")
+	}
+	for _, p := range plan.Primitives {
+		if p.Bounds[0] == 400 && p.Bounds[1] == 300 {
+			t.Fatalf("unexpected off-target audit box emitted when ShowAuditOverlay is false: %+v", p)
+		}
+	}
+
+	// 2. Turn off Picker, toggle PinnedFlex(2) -> overlay becomes active even with DevTools closed.
+	st.SetPickerActive(false)
+	st.TogglePinnedFlex(2)
+	ov.SetDevToolsState(st, false, false, ctl.MountConfig{}, false, false, 1, 0)
+	if !ov.IsActive(now) {
+		t.Fatal("expected Overlay.IsActive=true when flex container #2 is pinned")
+	}
+	_, _, activePin, _ := ov.BuildPlan(&plan, vp, 1, now)
+	if !activePin || len(plan.Primitives) == 0 {
+		t.Fatalf("expected pinned flex primitives to render, active=%v prims=%d", activePin, len(plan.Primitives))
+	}
+	beforeScrollPrims := len(plan.Primitives)
+	// Scroll parent layer down by 30px -> NeedsRender becomes true via pinnedLiveUnion.
+	layers[1] = makeLayerGPU(20, 90)
+	layers[2] = makeLayerGPU(20, 90)
+	ov.SetAppLayers(layers)
+	if !ov.NeedsRender(now) {
+		t.Fatal("expected NeedsRender=true when pinned flex container moved on scroll")
+	}
+	_, _, _, _ = ov.BuildPlan(&plan, vp, 1, now)
+	if len(plan.Primitives) != beforeScrollPrims {
+		t.Fatalf("pinned flex primitive count drifted across scroll: got %d, want %d", len(plan.Primitives), beforeScrollPrims)
+	}
+
+	// 3. Explicit ShowAuditOverlay enables off-target audit boxes.
+	st.ClearPinnedFlex()
+	st.SetShowAuditOverlay(true)
+	ov.SetDevToolsState(st, true, false, ctl.MountConfig{}, false, false, 1, 0)
+	_, _, activeAudit, _ := ov.BuildPlan(&plan, vp, 1, now)
+	if !activeAudit || len(plan.Primitives) == 0 {
+		t.Fatalf("expected ShowAuditOverlay to emit audit outlines, active=%v prims=%d", activeAudit, len(plan.Primitives))
+	}
+}

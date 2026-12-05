@@ -122,7 +122,10 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 	_ = st.Rev.Get(c)
 	lens := st.ActiveLens.Get(c)
 	selectedID := st.SelectedNodeID.Get(c)
-	hoveredID := st.HoveredNodeID.Get(c)
+	var pinnedFlexRev uint64
+	if st.PinnedFlexRev != nil {
+		pinnedFlexRev = st.PinnedFlexRev.Get(c)
+	}
 	selectedLayer := st.SelectedLayerID.Get(c)
 	filterText := st.TreeFilter.Get(c)
 
@@ -308,7 +311,9 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 				mem.lastScrollID = 0
 			}
 
-			vlVer := mem.flatVer ^ (selectedID * 0x9e3779b97f4a7c15) ^ (hoveredID * 0x85ebca6b)
+			// Never include HoveredNodeID in VirtualList Version: hover must not rebuild row
+			// subtrees or drop in-flight pointer clicks across tree rows and badges.
+			vlVer := mem.flatVer ^ (selectedID * 0x9e3779b97f4a7c15) ^ (pinnedFlexRev * 0xc2b2ae3d27d4eb4f)
 
 			ui.Box(c.KeyStr("tree-vl-box")).
 				W(ui.Fill).
@@ -364,22 +369,23 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 							}
 							rowID := row.id
 							isSel := rowID == selectedID
-							isHov := rowID == hoveredID
 
 							rowBg := ColPlate
 							if isSel {
 								rowBg = ColActive
-							} else if isHov {
-								rowBg = ColHover
 							}
 
 							indent := float32(row.depth) * 12
-							h.W(ui.Fill).
+							rh := h.W(ui.Fill).
 								H(ui.Px(20)).
 								Pad(ui.PadTRBL(0, 6, 0, 4+indent)).
 								Gap(4).
 								Align(ui.AlignSpaceBetween, ui.AlignCenter).
-								Bg(rowBg).
+								Bg(rowBg)
+							if !isSel {
+								rh = rh.HoverBg(ColHover)
+							}
+							rh.
 								Cursor(input.CursorPointer).
 								OnHover(func(entered bool) {
 									if entered {
@@ -397,7 +403,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 								}).
 								Body(func() {
 									renderTreeRowLeft(c, nd, row, mem)
-									renderTreeRowBadges(c, nd, row)
+									renderTreeRowBadges(c, st, nd, row)
 								})
 						},
 					}).Fill()
@@ -551,7 +557,7 @@ func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeE
 		})
 }
 
-func renderTreeRowBadges(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow) {
+func renderTreeRowBadges(c *ui.Ctx, st *Store, nd ui.DevNodeInfo, row flatElemRow) {
 	hasFlex := nd.FlexDir != ""
 	hasScroll := nd.Kind == "Scroll" || nd.ContentW > 0 || nd.ContentH > 0
 	if !hasFlex && !hasScroll && !row.hasIssue {
@@ -563,14 +569,72 @@ func renderTreeRowBadges(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow) {
 		Align(ui.AlignEnd, ui.AlignCenter).
 		Body(func() {
 			if hasFlex {
-				renderMiniBadge(c.KeyStr("flx"), "flex", ColViolet, ColVioletFill)
+				renderFlexToggleBadge(c.KeyStr("flx"), st, nd)
 			}
 			if hasScroll {
-				renderMiniBadge(c.KeyStr("scr"), "scroll", ColOrange, ColAmberFill)
+				renderMiniBadge(c.KeyStr("scr"), "scroll", ColUnripe, ColUnripeSurface)
 			}
 			if row.hasIssue {
 				renderMiniBadge(c.KeyStr("iss"), "!", ColCoral, ColCoralFill)
 			}
+		})
+}
+
+func renderFlexToggleBadge(c *ui.Ctx, st *Store, nd ui.DevNodeInfo) {
+	nodeID := uint64(nd.ID)
+	pinned := st != nil && st.IsFlexPinned(nodeID)
+	fg := ColHalo
+	var bg ui.Color
+	borderCol := ColHaloMuted
+	var toggleStates input.AccessStates = input.AccessFocusable
+	if pinned {
+		fg = ColTextStrong
+		bg = ColHaloSurface
+		borderCol = ColHalo
+		toggleStates |= input.AccessChecked
+	}
+
+	b := ui.Box(c).
+		H(ui.Px(14)).
+		Pad(ui.PadTRBL(0, 5, 0, 5)).
+		Radius(3).
+		Border(ui.Border{Width: 1, Color: borderCol}).
+		Cursor(input.CursorPointer).
+		Align(ui.AlignCenter, ui.AlignCenter)
+	if bg != (ui.Color{}) {
+		b = b.Bg(bg)
+	}
+	if !pinned {
+		b = b.HoverBg(ColHaloSurface.WithAlpha(0.55))
+	}
+	b.Input(ui.Input{
+		Opaque: true,
+		OnPointerDown: func(ev *ui.InputEvent) {
+			ev.StopPropagation()
+		},
+		OnClick: func(ev *ui.InputEvent) {
+			if st != nil {
+				st.TogglePinnedFlex(nodeID)
+			}
+			ev.StopPropagation()
+		},
+	}).
+		Access(ui.Access{
+			Role:    input.RoleButton,
+			Label:   fmt.Sprintf("Toggle flex overlay for %s #%d", nd.Kind, nd.ID),
+			TestID:  fmt.Sprintf("devtools-flex-toggle-%d", nd.ID),
+			States:  toggleStates,
+			Actions: input.ActionPress,
+			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				if kind == input.AccessPress && st != nil {
+					st.TogglePinnedFlex(nodeID)
+					return true
+				}
+				return false
+			},
+		}).
+		Body(func() {
+			ui.Text(c, "flex", StyleMonoSmall()).Fg(fg).NoWrap(true)
 		})
 }
 

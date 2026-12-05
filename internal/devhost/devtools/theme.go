@@ -8,52 +8,85 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
-// Graphite & Optical Ice visual system tokens ("Optical Instrument / Engraved Plate").
+// Cosmofi Starfield visual system tokens: warm cosmic obsidian plates,
+// muted parchment inks, and calm botanical/mineral semantic accents.
 var (
-	// Layered surfaces from deepest recessed well to floating chrome.
-	ColWell     = ui.Hex(0x0D0E11)
-	ColPlate    = ui.Hex(0x141519)
-	ColChrome   = ui.Hex(0x1A1C22)
-	ColHover    = ui.Hex(0x22252E)
-	ColActive   = ui.Hex(0x2A2E3A)
-	ColTrackBg  = ui.Hex(0x1E2028)
-	ColPillBg   = ui.RGBA(22.0/255.0, 22.0/255.0, 26.0/255.0, 0.95)
-	ColBackdrop = ui.RGBA(10.0/255.0, 12.0/255.0, 18.0/255.0, 0.72)
+	// Layered surfaces from deepest ground to floating chrome.
+	ColWell     = ui.Hex(0x171716) // --ground
+	ColRuleBg   = ui.Hex(0x1b1b19) // --sheet
+	ColPlate    = ui.Hex(0x1b1b19) // --sheet
+	ColChrome   = ui.Hex(0x21201f) // --inset
+	ColTrackBg  = ui.Hex(0x252423) // --raised
+	ColSubtle   = ui.Hex(0x282826) // --subtle
+	ColHover    = ui.Hex(0x282826) // --subtle
+	ColActive   = ui.Hex(0x2e2d29) // --moonveil-surface
+	ColPillBg   = ui.RGBA(27.0/255.0, 27.0/255.0, 25.0/255.0, 0.96)
+	ColBackdrop = ui.RGBA(23.0/255.0, 23.0/255.0, 22.0/255.0, 0.78)
 
-	// Etched hairlines and specular borders.
-	ColHairline = ui.RGBA(1, 1, 1, 0.08)
-	ColBorder   = ui.RGBA(1, 1, 1, 0.14)
-	ColBorderHi = ui.RGBA(1, 1, 1, 0.26)
+	// Crisp hairlines, guides, and track borders.
+	ColHairline = ui.Hex(0x2c2c2a) // --hairline
+	ColBorder   = ui.Hex(0x3e3d3a) // --guide
+	ColBorderHi = ui.Hex(0x565552) // --track
+	ColTrack    = ui.Hex(0x565552) // --track
 
-	// Ink hierarchy.
-	ColText      = ui.Hex(0xF4F4F5)
-	ColTextMuted = ui.Hex(0xA1A1AA)
-	ColTextDim   = ui.Hex(0x6B7280)
+	// Ink hierarchy (warm parchment tones).
+	ColTextStrong = ui.Hex(0xd9d7cd) // --ink-strong
+	ColText       = ui.Hex(0xc1bfb3) // --ink
+	ColTextMuted  = ui.Hex(0x92918b) // --ink-soft
+	ColTextDim    = ui.Hex(0x77766d) // --ink-faint
 
-	// Semantic & X-Ray spectrum colors.
-	ColIce     = ui.Hex(0x38BDF8) // Selection, picker reticle, L2 Build
-	ColEmerald = ui.Hex(0x34D399) // Live/healthy, padding box, L0 GPU
-	ColAmber   = ui.Hex(0xFBBF24) // Building, warning, clip mask, L1 Compile
-	ColCoral   = ui.Hex(0xF87171) // Error, jank, overflow/zero-size audit
-	ColViolet  = ui.Hex(0xA78BFA) // Flex/Gap, L2 Layout
-	ColBlue    = ui.Hex(0x60A5FA) // L2 Commit, batch boundary
-	ColOrange  = ui.Hex(0xFB923C) // Layer promotion / portal
+	// Cosmofi Starfield semantic accent families.
+	ColHalo        = ui.Hex(0xa19ec2) // --halo
+	ColHaloStrong  = ui.Hex(0x8a83b0) // --halo-strong
+	ColHaloMuted   = ui.Hex(0x58566f) // --halo-muted
+	ColHaloSurface = ui.Hex(0x2d2c3b) // --halo-surface
 
-	// Chrome DevTools syntax-token colors for Markup & Styles panes.
-	ColTag     = ui.Hex(0x7DD3FC)
-	ColAttr    = ui.Hex(0xC4B5FD)
-	ColStr     = ui.Hex(0xFCD34D)
-	ColNum     = ui.Hex(0x6EE7B7)
-	ColKeyword = ui.Hex(0xF472B6)
-	ColRuleBg  = ui.Hex(0x111318)
+	ColLife        = ui.Hex(0x7dad96) // --life
+	ColLifeStrong  = ui.Hex(0x539579) // --life-strong
+	ColLifeMuted   = ui.Hex(0x4b6a5a) // --life-muted
+	ColLifeSurface = ui.Hex(0x21322a) // --life-surface
 
-	// Translucent canvas inspection & selection masks.
-	ColIceFill     = ui.HexA(0x38BDF82E)
-	ColIceSoft     = ui.HexA(0x38BDF81C)
-	ColEmeraldFill = ui.HexA(0x34D3992E)
-	ColVioletFill  = ui.HexA(0xA78BFA33)
-	ColAmberFill   = ui.HexA(0xFBBF2426)
-	ColCoralFill   = ui.HexA(0xF8717126)
+	ColRegolith        = ui.Hex(0xbd9976) // --regolith
+	ColRegolithMuted   = ui.Hex(0x735940) // --regolith-muted
+	ColRegolithSurface = ui.Hex(0x382b1f) // --regolith-surface
+
+	ColAfterglow        = ui.Hex(0xdc8789) // --afterglow
+	ColAfterglowMuted   = ui.Hex(0x955b5d) // --afterglow-muted
+	ColAfterglowSurface = ui.Hex(0x3b2828) // --afterglow-surface
+
+	ColRemnant        = ui.Hex(0xc88da5) // --remnant
+	ColRemnantMuted   = ui.Hex(0x855b70) // --remnant-muted
+	ColRemnantSurface = ui.Hex(0x39282f) // --remnant-surface
+
+	ColUnripe        = ui.Hex(0xa0a77b) // --unripe
+	ColUnripeMuted   = ui.Hex(0x5b6148) // --unripe-muted
+	ColUnripeSurface = ui.Hex(0x2d301f) // --unripe-surface
+
+	ColMoonveilSurface = ui.Hex(0x2e2d29) // --moonveil-surface
+
+	// Semantic & X-Ray spectrum aliases mapped cleanly onto Cosmofi Starfield.
+	ColIce     = ColHalo        // Selection, picker reticle, L2 Build
+	ColEmerald = ColLife        // Live/healthy, padding box, L0 GPU
+	ColAmber   = ColRegolith    // Building, warning, clip mask, L1 Compile
+	ColCoral   = ColAfterglow   // Error, jank, overflow/zero-size audit
+	ColViolet  = ColRemnant     // Flex/Gap, L2 Layout
+	ColBlue    = ColHaloStrong  // L2 Commit, batch boundary
+	ColOrange  = ColUnripe      // Layer promotion / scroll / portal
+
+	// Syntax-token colors for Markup & Styles panes.
+	ColTag     = ColTextStrong
+	ColAttr    = ColHalo
+	ColStr     = ColRegolith
+	ColNum     = ColLife
+	ColKeyword = ColRemnant
+
+	// Translucent canvas inspection & selection fills.
+	ColIceFill     = ColHaloSurface
+	ColIceSoft     = ColHaloSurface.WithAlpha(0.70)
+	ColEmeraldFill = ColLifeSurface
+	ColVioletFill  = ColRemnantSurface
+	ColAmberFill   = ColRegolithSurface
+	ColCoralFill   = ColAfterglowSurface
 )
 
 const fontMono = "monospace"

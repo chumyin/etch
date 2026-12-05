@@ -120,6 +120,10 @@ type overlayRenderSnap struct {
 	hoveredNodeID     uint64
 	selectedNodeID    uint64
 	storeRev          uint64
+	pinnedFlexRev     uint64
+	pinnedFlexCount   int
+	showAuditOverlay  bool
+	pinnedLiveUnion   geom.RectF
 	liveTargetBounds  geom.RectF
 	liveTargetVisible geom.RectF
 	liveTargetClip    geom.RectF
@@ -152,6 +156,10 @@ func overlaySnapEqual(a, b overlayRenderSnap) bool {
 		a.hoveredNodeID == b.hoveredNodeID &&
 		a.selectedNodeID == b.selectedNodeID &&
 		a.storeRev == b.storeRev &&
+		a.pinnedFlexRev == b.pinnedFlexRev &&
+		a.pinnedFlexCount == b.pinnedFlexCount &&
+		a.showAuditOverlay == b.showAuditOverlay &&
+		a.pinnedLiveUnion == b.pinnedLiveUnion &&
 		a.liveTargetBounds == b.liveTargetBounds &&
 		a.liveTargetVisible == b.liveTargetVisible &&
 		a.liveTargetClip == b.liveTargetClip &&
@@ -430,7 +438,9 @@ func (o *Overlay) IsActive(now time.Time) bool {
 		return true
 	}
 	if o.store != nil {
-		if o.store.PickerActive.Peek() {
+		if o.store.PickerActive.Peek() ||
+			o.store.PinnedFlexCount() > 0 ||
+			(o.store.ShowAuditOverlay != nil && o.store.ShowAuditOverlay.Peek()) {
 			return true
 		}
 		if o.devToolsOpen && o.store.HoveredNodeID.Peek() != 0 {
@@ -446,14 +456,23 @@ func (o *Overlay) NeedsRender(now time.Time) bool {
 	o.mu.Lock()
 	need, st, layers, uiW, uiH, hoveredID, prevSnap := o.needsRenderLocked(now)
 	o.mu.Unlock()
-	if need || st == nil || hoveredID == 0 {
+	if need || st == nil || (hoveredID == 0 && prevSnap.pinnedFlexCount == 0) {
 		return need
 	}
-	if g, ok := resolveInspectorTargetGeometry(st, layers, uiW, uiH, hoveredID); ok {
-		return prevSnap.liveTargetBounds != g.bounds ||
-			prevSnap.liveTargetVisible != g.visible ||
-			prevSnap.liveTargetClip != g.clip ||
-			prevSnap.hasLiveTargetClip != g.hasClip
+	if hoveredID != 0 {
+		if g, ok := resolveInspectorTargetGeometry(st, layers, uiW, uiH, hoveredID); ok {
+			if prevSnap.liveTargetBounds != g.bounds ||
+				prevSnap.liveTargetVisible != g.visible ||
+				prevSnap.liveTargetClip != g.clip ||
+				prevSnap.hasLiveTargetClip != g.hasClip {
+				return true
+			}
+		}
+	}
+	if prevSnap.pinnedFlexCount > 0 {
+		if computePinnedFlexLiveUnion(st, layers, uiW, uiH) != prevSnap.pinnedLiveUnion {
+			return true
+		}
 	}
 	return false
 }
@@ -472,15 +491,23 @@ func (o *Overlay) needsRenderLocked(now time.Time) (need bool, st *devtools.Stor
 		return true, nil, nil, 0, 0, 0, overlayRenderSnap{}
 	}
 
-	var pickerActive bool
-	var selectedNodeID, storeRev uint64
+	var pickerActive, showAuditOverlay bool
+	var selectedNodeID, storeRev, pinnedFlexRev uint64
+	var pinnedFlexCount int
 	if o.store != nil {
 		pickerActive = o.store.PickerActive.Peek()
 		hoveredNodeID = o.store.HoveredNodeID.Peek()
 		selectedNodeID = o.store.SelectedNodeID.Peek()
 		storeRev = o.store.Rev.Peek()
+		pinnedFlexCount = o.store.PinnedFlexCount()
+		if o.store.PinnedFlexRev != nil {
+			pinnedFlexRev = o.store.PinnedFlexRev.Peek()
+		}
+		if o.store.ShowAuditOverlay != nil {
+			showAuditOverlay = o.store.ShowAuditOverlay.Peek()
+		}
 	}
-	inspectorActive := pickerActive || (o.devToolsOpen && hoveredNodeID != 0)
+	inspectorActive := pickerActive || showAuditOverlay || pinnedFlexCount > 0 || (o.devToolsOpen && hoveredNodeID != 0)
 	active := o.mode != OverlayHidden || o.alwaysShowPill || o.inWindowOpen || inspectorActive
 	if !active {
 		return false, nil, nil, 0, 0, 0, overlayRenderSnap{}
@@ -516,13 +543,16 @@ func (o *Overlay) needsRenderLocked(now time.Time) (need bool, st *devtools.Stor
 		o.lastSnap.pickerActive != pickerActive ||
 		o.lastSnap.hoveredNodeID != hoveredNodeID ||
 		o.lastSnap.selectedNodeID != selectedNodeID ||
-		o.lastSnap.storeRev != storeRev {
+		o.lastSnap.storeRev != storeRev ||
+		o.lastSnap.pinnedFlexRev != pinnedFlexRev ||
+		o.lastSnap.pinnedFlexCount != pinnedFlexCount ||
+		o.lastSnap.showAuditOverlay != showAuditOverlay {
 		return true, nil, nil, 0, 0, 0, overlayRenderSnap{}
 	}
 	if o.mode == OverlayError && (o.lastSnap.copied || (!o.copiedUntil.IsZero() && now.Before(o.copiedUntil))) {
 		return true, nil, nil, 0, 0, 0, overlayRenderSnap{}
 	}
-	if inspectorActive && hoveredNodeID != 0 && o.store != nil {
+	if inspectorActive && (hoveredNodeID != 0 || pinnedFlexCount > 0) && o.store != nil {
 		return false, o.store, o.appLayers, float32(o.uiW), float32(o.uiH), hoveredNodeID, o.lastSnap
 	}
 	return false, nil, nil, 0, 0, 0, overlayRenderSnap{}
@@ -774,13 +804,21 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 	warnCount := o.warnCount
 	jankCount := o.jankCount
 
-	var pickerActive bool
-	var hoveredNodeID, selectedNodeID, storeRev uint64
+	var pickerActive, showAuditOverlay bool
+	var hoveredNodeID, selectedNodeID, storeRev, pinnedFlexRev uint64
+	var pinnedFlexCount int
 	if st != nil {
 		pickerActive = st.PickerActive.Peek()
 		hoveredNodeID = st.HoveredNodeID.Peek()
 		selectedNodeID = st.SelectedNodeID.Peek()
 		storeRev = st.Rev.Peek()
+		pinnedFlexCount = st.PinnedFlexCount()
+		if st.PinnedFlexRev != nil {
+			pinnedFlexRev = st.PinnedFlexRev.Peek()
+		}
+		if st.ShowAuditOverlay != nil {
+			showAuditOverlay = st.ShowAuditOverlay.Peek()
+		}
 	}
 
 	if mode == OverlaySynced && now.Sub(started) >= syncedDisplayTTL {
@@ -799,7 +837,7 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 			o.diffRects = nil
 		}
 	}
-	inspectorActive := pickerActive || (devToolsOpen && hoveredNodeID != 0)
+	inspectorActive := pickerActive || showAuditOverlay || pinnedFlexCount > 0 || (devToolsOpen && hoveredNodeID != 0)
 	active = mode != OverlayHidden || diffActive || alwaysShowPill || inWindowOpen || inspectorActive
 	o.lastMode = mode
 	o.lastActive = active
@@ -834,13 +872,16 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 		inWindowEdge:   inWindowCfg.Edge,
 		inWindowW:      inWindowCfg.Width,
 		inWindowH:      inWindowCfg.Height,
-		hoveredNodeID:  hoveredNodeID,
-		selectedNodeID: selectedNodeID,
-		storeRev:       storeRev,
-		overrideActive: overrideActive,
-		scrubActive:    scrubActive,
-		warnCount:      warnCount,
-		jankCount:      jankCount,
+		hoveredNodeID:    hoveredNodeID,
+		selectedNodeID:   selectedNodeID,
+		storeRev:         storeRev,
+		pinnedFlexRev:    pinnedFlexRev,
+		pinnedFlexCount:  pinnedFlexCount,
+		showAuditOverlay: showAuditOverlay,
+		overrideActive:   overrideActive,
+		scrubActive:      scrubActive,
+		warnCount:        warnCount,
+		jankCount:        jankCount,
 	}
 	if inspectorActive && hoveredNodeID != 0 && st != nil {
 		if g, ok := resolveInspectorTargetGeometry(st, appLayers, vpW, vpH, hoveredNodeID); ok {
@@ -849,6 +890,9 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 			snap.liveTargetClip = g.clip
 			snap.hasLiveTargetClip = g.hasClip
 		}
+	}
+	if pinnedFlexCount > 0 && st != nil {
+		snap.pinnedLiveUnion = computePinnedFlexLiveUnion(st, appLayers, vpW, vpH)
 	}
 
 	if diffActive {

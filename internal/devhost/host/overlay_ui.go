@@ -602,7 +602,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 			Bg(bg).
 			Border(ui.Border{
 				Width: 1,
-				Color: ui.RGBA(1, 1, 1, borderA*alpha),
+				Color: devtools.ColBorder.WithAlpha(max(borderA*alpha*3.5, 0.25)),
 			}).
 			Shadow(sh).
 			Body(func() {
