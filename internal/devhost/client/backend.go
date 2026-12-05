@@ -51,10 +51,12 @@ type Backend struct {
 	shmMu        sync.RWMutex
 	shm          *proto.SHMRing
 
-	ack    proto.HelloAck
-	winMu  sync.RWMutex
-	wins   map[uint32]*remoteWindow
-	single *remoteWindow // current primary window when single-window mode
+	ack            proto.HelloAck
+	clockOffset    time.Duration
+	hasClockOffset bool
+	winMu          sync.RWMutex
+	wins           map[uint32]*remoteWindow
+	single         *remoteWindow // current primary window when single-window mode
 
 	initMu      sync.Mutex
 	pendingWait map[proto.MsgKind]chan rpcResult
@@ -69,6 +71,8 @@ type Backend struct {
 	signalCh chan struct{}
 	wakeCh   chan struct{}
 	evCh     chan incomingMsg
+	hasPeek  bool
+	peek     incomingMsg
 	quitCh   chan struct{}
 	quitOnce sync.Once
 	closed   atomic.Bool
@@ -113,6 +117,7 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 	helloCh := b.armWaiter(proto.MsgHelloAck)
 	go b.readLoop()
 
+	t0 := driver.MonotonicNow()
 	if err := b.writeJSON(proto.MsgHello, proto.Hello{
 		Version: proto.ProtocolVersion,
 		PID:     os.Getpid(),
@@ -129,6 +134,7 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 		b.closeConn()
 		return errors.New("devhost/client: hello handshake timed out")
 	}
+	t1 := driver.MonotonicNow()
 	if res.err != nil {
 		b.closeConn()
 		return res.err
@@ -139,6 +145,11 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 		return err
 	}
 	b.ack = ack
+	if ack.HostMonoNS > 0 {
+		tMid := t0 + (t1-t0)/2
+		b.clockOffset = tMid - time.Duration(ack.HostMonoNS)
+		b.hasClockOffset = true
+	}
 	if ack.SHMPath != "" && ack.SHMSlotSize > 0 {
 		if shm, err := proto.OpenSHM(ack.SHMPath, ack.SHMSlotSize); err == nil {
 			b.shmMu.Lock()
@@ -160,12 +171,25 @@ func (b *Backend) Run() error {
 		case <-b.quitCh:
 			b.closeConn()
 			return nil
+		default:
+		}
+		if b.hasPeek {
+			msg := b.peek
+			b.peek = incomingMsg{}
+			b.hasPeek = false
+			b.handleIncomingOrCoalesce(msg)
+			continue
+		}
+		select {
+		case <-b.quitCh:
+			b.closeConn()
+			return nil
 		case <-b.signalCh:
 			if b.h != nil {
 				b.h.Dispatch()
 			}
 		case msg := <-b.evCh:
-			b.handleIncoming(msg)
+			b.handleIncomingOrCoalesce(msg)
 		case <-b.wakeCh:
 		}
 	}
@@ -192,6 +216,13 @@ func (b *Backend) Signal() {
 }
 
 func (b *Backend) Step() {
+	if b.hasPeek {
+		msg := b.peek
+		b.peek = incomingMsg{}
+		b.hasPeek = false
+		b.handleIncomingOrCoalesce(msg)
+		return
+	}
 	t := time.NewTimer(25 * time.Millisecond)
 	defer t.Stop()
 	select {
@@ -200,7 +231,7 @@ func (b *Backend) Step() {
 			b.h.Dispatch()
 		}
 	case msg := <-b.evCh:
-		b.handleIncoming(msg)
+		b.handleIncomingOrCoalesce(msg)
 	case <-b.wakeCh:
 	case <-b.quitCh:
 	case <-t.C:
@@ -540,6 +571,59 @@ func (b *Backend) lookupWindow(winID uint32) *remoteWindow {
 	}
 	b.winMu.RUnlock()
 	return w
+}
+
+func (b *Backend) nextIncomingNonBlock() (incomingMsg, bool) {
+	if b.hasPeek {
+		msg := b.peek
+		b.peek = incomingMsg{}
+		b.hasPeek = false
+		return msg, true
+	}
+	select {
+	case msg := <-b.evCh:
+		return msg, true
+	default:
+		return incomingMsg{}, false
+	}
+}
+
+func canCoalesceScroll(cur proto.SurfaceEventMsg, nxt incomingMsg) bool {
+	if nxt.kind != proto.MsgSurfaceEvent || nxt.surface.ReqID != 0 || nxt.surface.WinID != cur.WinID {
+		return false
+	}
+	a := cur.Event
+	b := nxt.surface.Event
+	return b.Kind == driver.PointerScroll &&
+		b.ScrollPhase == a.ScrollPhase &&
+		b.Precise == a.Precise &&
+		b.Momentum == a.Momentum &&
+		b.Swipe == a.Swipe &&
+		b.Mods == a.Mods
+}
+
+func (b *Backend) handleIncomingOrCoalesce(msg incomingMsg) {
+	if msg.kind == proto.MsgSurfaceEvent && msg.surface.ReqID == 0 && msg.surface.Event.Kind == driver.PointerScroll {
+		for {
+			nxt, ok := b.nextIncomingNonBlock()
+			if !ok {
+				break
+			}
+			if !canCoalesceScroll(msg.surface, nxt) {
+				b.peek = nxt
+				b.hasPeek = true
+				break
+			}
+			msg.surface.Event.DX += nxt.surface.Event.DX
+			msg.surface.Event.DY += nxt.surface.Event.DY
+			msg.surface.Event.X = nxt.surface.Event.X
+			msg.surface.Event.Y = nxt.surface.Event.Y
+			msg.surface.Event.Timestamp = nxt.surface.Event.Timestamp
+			msg.surface.Event.TargetPresent = nxt.surface.Event.TargetPresent
+			msg.surface.Event.RefreshPeriod = nxt.surface.Event.RefreshPeriod
+		}
+	}
+	b.handleIncoming(msg)
 }
 
 func (b *Backend) handleIncoming(msg incomingMsg) {

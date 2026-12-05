@@ -3,7 +3,6 @@ package client
 import (
 	"errors"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/ekesti/etch/gfx/gpu"
@@ -32,9 +31,8 @@ type remoteWindow struct {
 	ignorePtr  bool
 	closed     bool
 
-	framePending atomic.Bool
-	dragDone     func(transfer.Result)
-	localDrags   map[string]any
+	dragDone   func(transfer.Result)
+	localDrags map[string]any
 }
 
 func (b *Backend) NewWindow(opts *driver.WindowOptions, h driver.WindowHandler) (driver.Window, error) {
@@ -335,9 +333,7 @@ func (w *remoteWindow) ShowsMaterial() bool {
 }
 
 func (w *remoteWindow) RequestFrame(urgency driver.FrameUrgency) {
-	if urgency == driver.FrameImmediate || w.framePending.CompareAndSwap(false, true) {
-		w.sendSurfOp(proto.SurfaceOp{Kind: proto.SurfOpRequestFrame, Urgency: urgency})
-	}
+	w.sendSurfOp(proto.SurfaceOp{Kind: proto.SurfOpRequestFrame, Urgency: urgency})
 }
 
 func (w *remoteWindow) FrameNow() {
@@ -475,9 +471,26 @@ func (w *remoteWindow) handleWindowEvent(ev proto.WindowEvent) {
 
 func (w *remoteWindow) handleSurfaceEvent(msg proto.SurfaceEventMsg) {
 	e := msg.Event
+	if w.b != nil && w.b.hasClockOffset {
+		if e.Timestamp > 0 {
+			e.Timestamp += w.b.clockOffset
+			if e.Timestamp < 1 {
+				e.Timestamp = 1
+			}
+		}
+		if e.TargetPresent > 0 {
+			e.TargetPresent += w.b.clockOffset
+			if e.TargetPresent < 1 {
+				e.TargetPresent = 1
+			}
+		}
+	}
+	if e.RefreshPeriod <= 0 {
+		if rr := w.RefreshRate(); rr > 0 {
+			e.RefreshPeriod = time.Second / time.Duration(max(int(rr), 60))
+		}
+	}
 	switch e.Kind {
-	case driver.SurfaceFrame:
-		w.framePending.Store(false)
 	case driver.SurfaceResize:
 		w.mu.Lock()
 		if e.Width > 0 {

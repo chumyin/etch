@@ -524,3 +524,435 @@ func TestClientStateVaultRoundTrip(t *testing.T) {
 		t.Fatalf("expected empty vault after clear, got=%v err=%v", allAfter, err)
 	}
 }
+
+func TestClientClockRebaseAndRefreshPeriod(t *testing.T) {
+	runCase := func(t *testing.T, name string, makeHelloAck func(localNow time.Duration) proto.HelloAck, makeEvents func(hostMonoNS int64) []driver.SurfaceEvent, check func(t *testing.T, before, after time.Duration, got []driver.SurfaceEvent)) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			dir, err := os.MkdirTemp("/tmp", "edc-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(dir)
+
+			ln, addr, err := proto.Listen(filepath.Join(dir, "s.sock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+
+			srvErr := make(chan error, 1)
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					srvErr <- err
+					return
+				}
+				defer conn.Close()
+				fr := proto.NewFrameReader(conn)
+				fw := proto.NewFrameWriter(conn)
+
+				if k, _, err := fr.ReadFrame(); err != nil || k != proto.MsgHello {
+					srvErr <- err
+					return
+				}
+				ack := makeHelloAck(driver.MonotonicNow())
+				rawAck, _ := json.Marshal(ack)
+				if err := fw.WriteFrame(proto.MsgHelloAck, rawAck); err != nil {
+					srvErr <- err
+					return
+				}
+
+				if k, _, err := fr.ReadFrame(); err != nil || k != proto.MsgCreateWindow {
+					srvErr <- err
+					return
+				}
+				rawWC, _ := json.Marshal(proto.WindowCreated{
+					WinID: 1,
+					Metrics: proto.WindowMetrics{
+						SurfWidth:   400,
+						SurfHeight:  300,
+						Scale:       2,
+						RefreshRate: 120,
+						Visible:     true,
+					},
+				})
+				if err := fw.WriteFrame(proto.MsgWindowCreated, rawWC); err != nil {
+					srvErr <- err
+					return
+				}
+
+				for _, ev := range makeEvents(ack.HostMonoNS) {
+					pkt := proto.EncodeSurfaceEvent(proto.SurfaceEventMsg{WinID: 1, Event: ev})
+					if err := fw.WriteFrame(proto.MsgSurfaceEvent, pkt); err != nil {
+						srvErr <- err
+						return
+					}
+				}
+				srvErr <- nil
+				_, _, _ = fr.ReadFrame() // keep conn open until client Quit()
+			}()
+
+			before := driver.MonotonicNow()
+			b := NewBackend(addr)
+			if err := b.Init(&testAppHandler{}, driver.AppOptions{Name: "clock"}); err != nil {
+				t.Fatalf("Init: %v", err)
+			}
+			defer b.Quit()
+
+			events := makeEvents(0)
+			gotCh := make(chan driver.SurfaceEvent, len(events))
+			if _, err := b.NewWindow(&driver.WindowOptions{Width: 400, Height: 300, Surface: true}, &testWinHandler{
+				onEvent: func(ev driver.SurfaceEvent) driver.EventOutcome {
+					gotCh <- ev
+					return driver.OutcomeHandled
+				},
+			}); err != nil {
+				t.Fatalf("NewWindow: %v", err)
+			}
+
+			runDone := make(chan error, 1)
+			go func() {
+				runDone <- b.Run()
+			}()
+
+			got := make([]driver.SurfaceEvent, 0, len(events))
+			for range events {
+				got = append(got, <-gotCh)
+			}
+			after := driver.MonotonicNow()
+			b.Quit()
+			if err := <-runDone; err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if err := <-srvErr; err != nil {
+				t.Fatalf("server: %v", err)
+			}
+			check(t, before, after, got)
+		})
+	}
+
+	runCase(t, "host_ahead_10s_and_clamp",
+		func(localNow time.Duration) proto.HelloAck {
+			return proto.HelloAck{
+				Version:    proto.ProtocolVersion,
+				Scale:      2,
+				HostMonoNS: (localNow + 10*time.Second).Nanoseconds(),
+			}
+		},
+		func(hostMonoNS int64) []driver.SurfaceEvent {
+			hostNow := time.Duration(hostMonoNS)
+			return []driver.SurfaceEvent{
+				{
+					Kind:          driver.SurfaceFrame,
+					Paced:         true,
+					Timestamp:     hostNow + 5*time.Millisecond,
+					TargetPresent: hostNow + 21*time.Millisecond,
+					RefreshPeriod: 8333333 * time.Nanosecond,
+				},
+				{
+					Kind:          driver.SurfaceFrame,
+					Paced:         true,
+					Timestamp:     1 * time.Millisecond,
+					TargetPresent: 2 * time.Millisecond,
+					RefreshPeriod: 0, // fallback to WindowMetrics.RefreshRate (120Hz)
+				},
+			}
+		},
+		func(t *testing.T, before, after time.Duration, got []driver.SurfaceEvent) {
+			ev0 := got[0]
+			if ev0.Timestamp < before || ev0.Timestamp > after+50*time.Millisecond {
+				t.Fatalf("rebased Timestamp out of local range [%v, %v]: got %v", before, after+50*time.Millisecond, ev0.Timestamp)
+			}
+			if ev0.TargetPresent-ev0.Timestamp != 16*time.Millisecond {
+				t.Fatalf("TargetPresent-Timestamp = %v, want 16ms", ev0.TargetPresent-ev0.Timestamp)
+			}
+			if ev0.RefreshPeriod != 8333333*time.Nanosecond {
+				t.Fatalf("RefreshPeriod = %v, want 8333333ns", ev0.RefreshPeriod)
+			}
+
+			ev1 := got[1]
+			if ev1.Timestamp != 1 || ev1.TargetPresent != 1 {
+				t.Fatalf("expected negative rebased timestamps clamped to 1ns, got ts=%v tp=%v", ev1.Timestamp, ev1.TargetPresent)
+			}
+			wantPeriod := time.Second / 120
+			if ev1.RefreshPeriod != wantPeriod {
+				t.Fatalf("fallback RefreshPeriod = %v, want %v", ev1.RefreshPeriod, wantPeriod)
+			}
+		},
+	)
+
+	runCase(t, "host_behind",
+		func(localNow time.Duration) proto.HelloAck {
+			// Ensure positive HostMonoNS well behind local clock.
+			return proto.HelloAck{
+				Version:    proto.ProtocolVersion,
+				Scale:      2,
+				HostMonoNS: 1,
+			}
+		},
+		func(hostMonoNS int64) []driver.SurfaceEvent {
+			return []driver.SurfaceEvent{
+				{
+					Kind:          driver.SurfaceFrame,
+					Paced:         true,
+					Timestamp:     5 * time.Millisecond,
+					TargetPresent: 21 * time.Millisecond,
+					RefreshPeriod: 16666667 * time.Nanosecond,
+				},
+			}
+		},
+		func(t *testing.T, before, after time.Duration, got []driver.SurfaceEvent) {
+			ev := got[0]
+			if ev.Timestamp < before+4*time.Millisecond || ev.Timestamp > after+50*time.Millisecond {
+				t.Fatalf("rebased behind-host Timestamp out of local range [%v, %v]: got %v", before+4*time.Millisecond, after+50*time.Millisecond, ev.Timestamp)
+			}
+			if ev.TargetPresent-ev.Timestamp != 16*time.Millisecond {
+				t.Fatalf("TargetPresent-Timestamp = %v, want 16ms", ev.TargetPresent-ev.Timestamp)
+			}
+		},
+	)
+}
+
+func TestClientScrollBurstCoalescing(t *testing.T) {
+	b := NewBackend("")
+	var got []driver.SurfaceEvent
+	w := &remoteWindow{
+		b:  b,
+		id: 1,
+		h: &testWinHandler{
+			onEvent: func(ev driver.SurfaceEvent) driver.EventOutcome {
+				got = append(got, ev)
+				return driver.OutcomeHandled
+			},
+		},
+		metrics: proto.WindowMetrics{RefreshRate: 120},
+	}
+	b.winMu.Lock()
+	b.wins[1] = w
+	b.single = w
+	b.winMu.Unlock()
+
+	enqueue := func(ev driver.SurfaceEvent) {
+		b.evCh <- incomingMsg{
+			kind: proto.MsgSurfaceEvent,
+			surface: proto.SurfaceEventMsg{
+				WinID: 1,
+				Event: ev,
+			},
+		}
+	}
+
+	// 1-3: matching PointerScroll burst -> coalesced into one event.
+	enqueue(driver.SurfaceEvent{
+		Kind:          driver.PointerScroll,
+		ScrollPhase:   driver.ScrollPhaseChanged,
+		Precise:       true,
+		Mods:          driver.ModShift,
+		X:             10,
+		Y:             20,
+		DX:            1.5,
+		DY:            -2.0,
+		Timestamp:     10 * time.Millisecond,
+		TargetPresent: 18 * time.Millisecond,
+		RefreshPeriod: 8 * time.Millisecond,
+	})
+	enqueue(driver.SurfaceEvent{
+		Kind:          driver.PointerScroll,
+		ScrollPhase:   driver.ScrollPhaseChanged,
+		Precise:       true,
+		Mods:          driver.ModShift,
+		X:             11,
+		Y:             21,
+		DX:            2.5,
+		DY:            -3.0,
+		Timestamp:     12 * time.Millisecond,
+		TargetPresent: 20 * time.Millisecond,
+		RefreshPeriod: 8 * time.Millisecond,
+	})
+	enqueue(driver.SurfaceEvent{
+		Kind:          driver.PointerScroll,
+		ScrollPhase:   driver.ScrollPhaseChanged,
+		Precise:       true,
+		Mods:          driver.ModShift,
+		X:             12,
+		Y:             22,
+		DX:            1.0,
+		DY:            -5.0,
+		Timestamp:     14 * time.Millisecond,
+		TargetPresent: 22 * time.Millisecond,
+		RefreshPeriod: 16 * time.Millisecond,
+	})
+	// 4: ScrollPhase change stops coalescing and stays in FIFO order.
+	enqueue(driver.SurfaceEvent{
+		Kind:        driver.PointerScroll,
+		ScrollPhase: driver.ScrollPhaseEnded,
+		Precise:     true,
+		Mods:        driver.ModShift,
+		X:           13,
+		Y:           23,
+		DX:          0.5,
+		DY:          -1.0,
+		Timestamp:   15 * time.Millisecond,
+	})
+	// 5: PointerDown stops coalescing and stays in FIFO order.
+	enqueue(driver.SurfaceEvent{
+		Kind:   driver.PointerDown,
+		Button: 1,
+		X:      13,
+		Y:      23,
+	})
+	// 6-7: another matching scroll pair after PointerDown.
+	enqueue(driver.SurfaceEvent{
+		Kind:        driver.PointerScroll,
+		ScrollPhase: driver.ScrollPhaseBegan,
+		X:           14,
+		Y:           24,
+		DX:          3.0,
+		DY:          4.0,
+	})
+	enqueue(driver.SurfaceEvent{
+		Kind:        driver.PointerScroll,
+		ScrollPhase: driver.ScrollPhaseBegan,
+		X:           15,
+		Y:           25,
+		DX:          2.0,
+		DY:          1.0,
+	})
+	// 8: scroll with nonzero ReqID stops coalescing and preserves FIFO order.
+	b.evCh <- incomingMsg{
+		kind: proto.MsgSurfaceEvent,
+		surface: proto.SurfaceEventMsg{
+			WinID: 1,
+			ReqID: 99,
+			Event: driver.SurfaceEvent{
+				Kind:        driver.PointerScroll,
+				ScrollPhase: driver.ScrollPhaseBegan,
+				X:           16,
+				Y:           26,
+				DX:          9.0,
+				DY:          8.0,
+			},
+		},
+	}
+
+	for range 5 {
+		b.Step()
+	}
+
+	if len(got) != 5 {
+		t.Fatalf("got %d dispatched events, want 5: %+v", len(got), got)
+	}
+	if got[0].Kind != driver.PointerScroll || got[0].ScrollPhase != driver.ScrollPhaseChanged ||
+		got[0].DX != 5.0 || got[0].DY != -10.0 ||
+		got[0].X != 12 || got[0].Y != 22 ||
+		got[0].Timestamp != 14*time.Millisecond || got[0].TargetPresent != 22*time.Millisecond ||
+		got[0].RefreshPeriod != 16*time.Millisecond {
+		t.Fatalf("coalesced event 0 mismatch: %+v", got[0])
+	}
+	if got[1].Kind != driver.PointerScroll || got[1].ScrollPhase != driver.ScrollPhaseEnded || got[1].DX != 0.5 || got[1].DY != -1.0 {
+		t.Fatalf("event 1 mismatch: %+v", got[1])
+	}
+	if got[2].Kind != driver.PointerDown || got[2].X != 13 || got[2].Y != 23 {
+		t.Fatalf("event 2 mismatch: %+v", got[2])
+	}
+	if got[3].Kind != driver.PointerScroll || got[3].ScrollPhase != driver.ScrollPhaseBegan ||
+		got[3].DX != 5.0 || got[3].DY != 5.0 || got[3].X != 15 || got[3].Y != 25 {
+		t.Fatalf("coalesced event 3 mismatch: %+v", got[3])
+	}
+	if got[4].Kind != driver.PointerScroll || got[4].DX != 9.0 || got[4].DY != 8.0 || got[4].X != 16 || got[4].Y != 26 {
+		t.Fatalf("sync scroll event 4 mismatch: %+v", got[4])
+	}
+}
+
+func TestClientRequestFrameNeverLatched(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "edc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+
+	ln, addr, err := proto.Listen(filepath.Join(dir, "s.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	opsCh := make(chan proto.SurfaceOp, 4)
+	srvErr := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			srvErr <- err
+			return
+		}
+		defer conn.Close()
+		fr := proto.NewFrameReader(conn)
+		fw := proto.NewFrameWriter(conn)
+
+		if k, _, err := fr.ReadFrame(); err != nil || k != proto.MsgHello {
+			srvErr <- err
+			return
+		}
+		rawAck, _ := json.Marshal(proto.HelloAck{Version: proto.ProtocolVersion, Scale: 2})
+		if err := fw.WriteFrame(proto.MsgHelloAck, rawAck); err != nil {
+			srvErr <- err
+			return
+		}
+		if k, _, err := fr.ReadFrame(); err != nil || k != proto.MsgCreateWindow {
+			srvErr <- err
+			return
+		}
+		rawWC, _ := json.Marshal(proto.WindowCreated{WinID: 1, Metrics: proto.WindowMetrics{SurfWidth: 400, SurfHeight: 300, Scale: 2, Visible: true}})
+		if err := fw.WriteFrame(proto.MsgWindowCreated, rawWC); err != nil {
+			srvErr <- err
+			return
+		}
+
+		for range 3 {
+			k, p, err := fr.ReadFrame()
+			if err != nil {
+				srvErr <- err
+				return
+			}
+			if k != proto.MsgSurfaceOp {
+				srvErr <- proto.ErrBadPayload
+				return
+			}
+			op, err := proto.DecodeJSON[proto.SurfaceOp](p)
+			if err != nil {
+				srvErr <- err
+				return
+			}
+			opsCh <- op
+		}
+		srvErr <- nil
+	}()
+
+	b := NewBackend(addr)
+	if err := b.Init(&testAppHandler{}, driver.AppOptions{Name: "reqframe"}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer b.Quit()
+
+	win, err := b.NewWindow(&driver.WindowOptions{Width: 400, Height: 300, Surface: true}, &testWinHandler{})
+	if err != nil {
+		t.Fatalf("NewWindow: %v", err)
+	}
+
+	// Send repeated FramePaced requests without any SurfaceFrame tick arriving in between.
+	surf := win.Surface()
+	surf.RequestFrame(driver.FramePaced)
+	surf.RequestFrame(driver.FramePaced)
+	surf.RequestFrame(driver.FramePaced)
+
+	if err := <-srvErr; err != nil {
+		t.Fatalf("server: %v", err)
+	}
+	for i := range 3 {
+		op := <-opsCh
+		if op.Kind != proto.SurfOpRequestFrame || op.Urgency != driver.FramePaced {
+			t.Fatalf("op[%d] = %+v, want SurfOpRequestFrame FramePaced", i, op)
+		}
+	}
+}

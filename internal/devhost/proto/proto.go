@@ -295,15 +295,16 @@ type Hello struct {
 }
 
 type HelloAck struct {
-	Version     uint32          `json:"version"`
-	Dark        bool            `json:"dark"`
-	RefreshRate float64         `json:"refresh_rate"`
-	WideGamut   bool            `json:"wide_gamut"`
-	Scale       float64         `json:"scale"`
-	Displays    []driver.Display `json:"displays,omitempty"`
+	Version     uint32             `json:"version"`
+	Dark        bool               `json:"dark"`
+	RefreshRate float64            `json:"refresh_rate"`
+	WideGamut   bool               `json:"wide_gamut"`
+	Scale       float64            `json:"scale"`
+	Displays    []driver.Display   `json:"displays,omitempty"`
 	Prefs       driver.Preferences `json:"prefs"`
-	SHMPath     string          `json:"shm_path,omitempty"`
-	SHMSlotSize int             `json:"shm_slot_size,omitempty"`
+	SHMPath     string             `json:"shm_path,omitempty"`
+	SHMSlotSize int                `json:"shm_slot_size,omitempty"`
+	HostMonoNS  int64              `json:"host_mono_ns,omitempty"`
 }
 
 type CreateWindow struct {
@@ -736,6 +737,7 @@ func AppendSurfaceEvent(dst []byte, m SurfaceEventMsg) []byte {
 	b = append(b, byte(e.Action))
 	b = binary.LittleEndian.AppendUint64(b, uint64(e.Timestamp))
 	b = binary.LittleEndian.AppendUint64(b, uint64(e.TargetPresent))
+	b = binary.LittleEndian.AppendUint64(b, uint64(e.RefreshPeriod))
 
 	b = binary.LittleEndian.AppendUint64(b, math.Float64bits(e.X))
 	b = binary.LittleEndian.AppendUint64(b, math.Float64bits(e.Y))
@@ -787,7 +789,7 @@ func EncodeSurfaceEvent(m SurfaceEventMsg) []byte {
 }
 
 func DecodeSurfaceEvent(src []byte) (SurfaceEventMsg, error) {
-	if len(src) < 149 {
+	if len(src) < 157 {
 		return SurfaceEventMsg{}, ErrBadPayload
 	}
 	var m SurfaceEventMsg
@@ -822,7 +824,8 @@ func DecodeSurfaceEvent(src []byte) (SurfaceEventMsg, error) {
 	e.Action = input.AccessActionKind(src[off+44])
 	e.Timestamp = time.Duration(binary.LittleEndian.Uint64(src[off+45 : off+53]))
 	e.TargetPresent = time.Duration(binary.LittleEndian.Uint64(src[off+53 : off+61]))
-	off += 61
+	e.RefreshPeriod = time.Duration(binary.LittleEndian.Uint64(src[off+61 : off+69]))
+	off += 69
 
 	if off+72 > len(src) {
 		return SurfaceEventMsg{}, ErrBadPayload

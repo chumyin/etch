@@ -2,6 +2,7 @@ package proto
 
 import (
 	"bytes"
+	"encoding/json"
 	"net"
 	"path/filepath"
 	"testing"
@@ -26,9 +27,11 @@ func TestProtoMessageCodecs(t *testing.T) {
 			Key:         driver.KeyA,
 			PhysicalKey: driver.KeyA,
 			Mods:        driver.ModSuper | driver.ModShift,
-			Text:        "A",
-			Files:       []string{"/tmp/a.txt"},
-			Timestamp:   42 * time.Millisecond,
+			Text:          "A",
+			Files:         []string{"/tmp/a.txt"},
+			Timestamp:     42 * time.Millisecond,
+			TargetPresent: 58 * time.Millisecond,
+			RefreshPeriod: 8333333 * time.Nanosecond,
 			Drag: &driver.DataDragEvent{
 				Session:   "drag-1",
 				Operation: transfer.Copy,
@@ -85,6 +88,8 @@ func TestProtoMessageCodecs(t *testing.T) {
 		}
 	}
 	if outEv.WinID != 7 || outEv.ReqID != 99 || outEv.Event.Key != driver.KeyA || outEv.Event.Text != "A" ||
+		outEv.Event.Timestamp != 42*time.Millisecond || outEv.Event.TargetPresent != 58*time.Millisecond ||
+		outEv.Event.RefreshPeriod != 8333333*time.Nanosecond ||
 		outEv.Event.Drag == nil || outEv.Event.Drag.Session != "drag-1" || gotDragText != "hello" {
 		t.Fatalf("decoded SurfaceEvent mismatch: %+v text=%q", outEv, gotDragText)
 	}
@@ -337,5 +342,51 @@ func TestProtoStateVaultCodecs(t *testing.T) {
 	}
 	if _, err := DecodeStateReply(rawRep[:15]); err != ErrBadPayload {
 		t.Fatalf("expected ErrBadPayload on truncated StateReply, got %v", err)
+	}
+}
+
+func TestProtoHelloAckHostMonoAndSurfaceTiming(t *testing.T) {
+	ack := HelloAck{
+		Version:    ProtocolVersion,
+		Scale:      2,
+		HostMonoNS: 9876543210,
+	}
+	raw, err := json.Marshal(ack)
+	if err != nil {
+		t.Fatalf("marshal HelloAck: %v", err)
+	}
+	gotAck, err := DecodeJSON[HelloAck](raw)
+	if err != nil {
+		t.Fatalf("decode HelloAck: %v", err)
+	}
+	if gotAck.HostMonoNS != ack.HostMonoNS {
+		t.Fatalf("HostMonoNS = %d, want %d", gotAck.HostMonoNS, ack.HostMonoNS)
+	}
+
+	ev := SurfaceEventMsg{
+		WinID: 4,
+		Event: driver.SurfaceEvent{
+			Kind:          driver.SurfaceFrame,
+			Paced:         true,
+			Timestamp:     123456789 * time.Nanosecond,
+			TargetPresent: 140123456 * time.Nanosecond,
+			RefreshPeriod: 16666667 * time.Nanosecond,
+			X:             11.25,
+			Y:             22.5,
+		},
+	}
+	encoded := AppendSurfaceEvent(nil, ev)
+	decoded, err := DecodeSurfaceEvent(encoded)
+	if err != nil {
+		t.Fatalf("DecodeSurfaceEvent: %v", err)
+	}
+	if decoded.Event.Timestamp != ev.Event.Timestamp ||
+		decoded.Event.TargetPresent != ev.Event.TargetPresent ||
+		decoded.Event.RefreshPeriod != ev.Event.RefreshPeriod ||
+		decoded.Event.X != ev.Event.X || decoded.Event.Y != ev.Event.Y {
+		t.Fatalf("timing/position mismatch: got %+v, want %+v", decoded.Event, ev.Event)
+	}
+	if _, err := DecodeSurfaceEvent(encoded[:156]); err != ErrBadPayload {
+		t.Fatalf("expected ErrBadPayload for len=156, got %v", err)
 	}
 }
