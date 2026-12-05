@@ -82,7 +82,11 @@ func (b *Backend) initDataControl() {
 	if b.dataControlMgr == 0 || b.seat == 0 || b.dataControlDev != 0 {
 		return
 	}
-	b.dataControlDev = b.wl.create(b.dataControlMgr, 1 /* get_data_device */, b.wl.ifaceDataControlDevice, uint64(b.seat))
+	iface := b.wl.ifaceDataControlDevice
+	if b.dataControlExt {
+		iface = b.wl.ifaceExtDataControlDevice
+	}
+	b.dataControlDev = b.wl.create(b.dataControlMgr, 1 /* get_data_device */, iface, uint64(b.seat))
 	b.wl.listen(b.dataControlDev, b.clip.handleDataControlEvent)
 }
 
@@ -190,10 +194,12 @@ func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
 		c.dndOffer = c.offers[argPtr(args[4])]
 		c.acceptDnDOffer()
 	case 2: // leave
-		if c.dndIsFile {
-			c.dndWindow.send(driver.SurfaceEvent{Kind: driver.FileDragLeave})
-		} else {
-			c.dndWindow.send(driver.SurfaceEvent{Kind: driver.DataDragLeave})
+		if c.dndWindow != nil && c.dndOffer != nil {
+			if c.dndIsFile {
+				c.dndWindow.send(driver.SurfaceEvent{Kind: driver.FileDragLeave})
+			} else {
+				c.dndWindow.send(driver.SurfaceEvent{Kind: driver.DataDragLeave})
+			}
 		}
 		c.clearDnD()
 	case 3: // motion(time, x, y)
@@ -219,56 +225,75 @@ func (c *wlClipboard) handleDataDeviceEvent(opcode uint32, args []uint64) {
 					Formats:   c.drag.req.Data.Formats(),
 					Session:   c.drag.req.Session,
 					Operation: op,
-					Resolved:  true,
 				}
 				if c.dndWindow.send(driver.SurfaceEvent{
 					Kind: driver.DataDrop,
 					X:    c.dndX,
 					Y:    c.dndY,
 					Drag: ev,
-				}) == driver.OutcomeHandled {
+				}) == driver.OutcomeHandled && ev.Operation != transfer.None {
 					accepted = true
 				}
 			case c.dndIsFile:
 				if raw, ok := c.readOffer(c.dndOffer, "text/uri-list"); ok {
 					if files := parseURIList(string(raw)); len(files) > 0 {
-						c.dndWindow.send(driver.SurfaceEvent{
+						if c.dndWindow.send(driver.SurfaceEvent{
 							Kind:  driver.FileDrop,
 							X:     c.dndX,
 							Y:     c.dndY,
 							Files: files,
-						})
-						accepted = true
+						}) == driver.OutcomeHandled {
+							accepted = true
+						}
 					}
 				}
 			case c.dndMIME != "":
-				if raw, ok := c.readOffer(c.dndOffer, c.dndMIME); ok {
-					if f, ok := formatForMIME(c.dndMIME); ok {
-						reps := []transfer.Representation{transfer.Bytes(f, raw)}
-						fmts := []transfer.Format{f}
-						if f == transfer.URIList {
-							reps = append(reps, transfer.Bytes(transfer.FileList, raw))
-							fmts = append(fmts, transfer.FileList)
-						}
-						data := transfer.New(transfer.NewItem(reps...))
-						c.dndWindow.send(driver.SurfaceEvent{
-							Kind: driver.DataDrop,
-							X:    c.dndX,
-							Y:    c.dndY,
-							Drag: &driver.DataDragEvent{
-								Data:      data,
-								Formats:   fmts,
-								Operation: op,
-								Resolved:  true,
-							},
-						})
+				// Read all offered supported MIMEs so multi-format external drops
+				// (e.g. text/html + text/plain) preserve every representation.
+				var reps []transfer.Representation
+				var fmts []transfer.Format
+				seen := map[transfer.Format]bool{}
+				for _, m := range c.dndOffer.mimes {
+					if m == string(driver.DragSessionFormat) {
+						continue
+					}
+					f, ok := formatForMIME(m)
+					if !ok || seen[f] {
+						continue
+					}
+					raw, ok := c.readOffer(c.dndOffer, m)
+					if !ok {
+						continue
+					}
+					seen[f] = true
+					reps = append(reps, transfer.Bytes(f, raw))
+					fmts = append(fmts, f)
+					if f == transfer.URIList && !seen[transfer.FileList] {
+						seen[transfer.FileList] = true
+						reps = append(reps, transfer.Bytes(transfer.FileList, raw))
+						fmts = append(fmts, transfer.FileList)
+					}
+				}
+				if len(reps) > 0 {
+					data := transfer.New(transfer.NewItem(reps...))
+					ev := &driver.DataDragEvent{
+						Data:      data,
+						Formats:   fmts,
+						Operation: op,
+					}
+					if c.dndWindow.send(driver.SurfaceEvent{
+						Kind: driver.DataDrop,
+						X:    c.dndX,
+						Y:    c.dndY,
+						Drag: ev,
+					}) == driver.OutcomeHandled && ev.Operation != transfer.None {
 						accepted = true
 					}
 				}
 			}
 			// Wayland v3 forbids wl_data_offer.finish unless an action was negotiated
 			// and a MIME type was accepted (otherwise invalid_finish protocol error).
-			if accepted && wl.proxyGetVersion(c.dndOffer.proxy) >= 3 && c.dndOffer.action != 0 {
+			if accepted && c.dndMIME != "" && wl.proxyGetVersion(c.dndOffer.proxy) >= 3 && c.dndOffer.action != 0 {
 				wl.call(c.dndOffer.proxy, 3 /* finish */)
 			}
 		}
@@ -322,7 +347,7 @@ func (c *wlClipboard) acceptDnDOffer() {
 		var firstMIME string
 		for _, m := range c.dndOffer.mimes {
 			if m == string(driver.DragSessionFormat) {
-				if firstMIME == "" {
+				if c.drag != nil && firstMIME == "" {
 					firstMIME = m
 				}
 				continue
@@ -369,14 +394,15 @@ func (c *wlClipboard) acceptDnDOffer() {
 	c.dndMIME = acceptedMIME
 	c.dndOp = chosenOp
 	var mimePtr uintptr
-	var cs []byte
+	var pin runtime.Pinner
 	if acceptedMIME != "" {
-		cs = cstring(acceptedMIME)
+		cs := cstring(acceptedMIME)
+		pin.Pin(&cs[0])
 		mimePtr = uintptr(unsafe.Pointer(&cs[0]))
 	}
 	ver := c.b.wl.proxyGetVersion(c.dndOffer.proxy)
 	c.b.wl.call(c.dndOffer.proxy, 0 /* accept */, uint64(c.dndSerial), uint64(mimePtr))
-	runtime.KeepAlive(cs)
+	pin.Unpin()
 	if ver >= 3 {
 		var actions, pref uint32
 		if acceptedMIME != "" {
@@ -504,11 +530,15 @@ func (c *wlClipboard) ReadData(formats []transfer.Format) (transfer.Data, error)
 	return transfer.New(transfer.NewItem(reps...)), nil
 }
 
-func collectTransferMIMEs(data transfer.Data) map[string][]byte {
+func collectTransferMIMEs(data transfer.Data) (map[string][]byte, error) {
 	mimes := map[string][]byte{}
+	var firstErr error
 	for _, f := range data.Formats() {
 		raw, err := data.Read(f)
 		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
 		for _, m := range mimesForFormat(f) {
@@ -517,7 +547,10 @@ func collectTransferMIMEs(data transfer.Data) map[string][]byte {
 			}
 		}
 	}
-	return mimes
+	if len(mimes) == 0 && firstErr != nil {
+		return nil, firstErr
+	}
+	return mimes, nil
 }
 
 func writeAllFD(fd int, payload []byte) {
@@ -565,7 +598,10 @@ func (c *wlClipboard) WriteData(data transfer.Data, concealed bool, released fun
 	if !useCtrl && (c.b.dataDeviceMgr == 0 || c.b.dataDevice == 0) {
 		return driver.ErrUnsupported
 	}
-	mimes := collectTransferMIMEs(data)
+	mimes, err := collectTransferMIMEs(data)
+	if err != nil {
+		return err
+	}
 	if concealed {
 		mimes["x-kde-passwordManagerHint"] = []byte("secret")
 	}
@@ -575,7 +611,11 @@ func (c *wlClipboard) WriteData(data transfer.Data, concealed bool, released fun
 	wl := c.b.wl
 	var src uintptr
 	if useCtrl {
-		src = wl.marshal(c.b.dataControlMgr, 0 /* create_data_source */, wl.ifaceDataControlSource, 1, 0, 0)
+		iface := wl.ifaceDataControlSource
+		if c.b.dataControlExt {
+			iface = wl.ifaceExtDataControlSource
+		}
+		src = wl.marshal(c.b.dataControlMgr, 0 /* create_data_source */, iface, 1, 0, 0)
 	} else {
 		src = wl.create(c.b.dataDeviceMgr, 0 /* create_data_source */, wl.ifaceDataSource)
 	}
@@ -645,7 +685,14 @@ func (c *wlClipboard) startDrag(w *window, req driver.DragRequest) {
 	}
 	c.cancelDrag(nil)
 
-	mimes := collectTransferMIMEs(req.Data)
+	mimes, err := collectTransferMIMEs(req.Data)
+	if err != nil {
+		if req.Session == "" {
+			finishErr(err)
+			return
+		}
+		mimes = map[string][]byte{}
+	}
 	if req.Session != "" {
 		mimes[string(driver.DragSessionFormat)] = []byte(req.Session)
 	}
@@ -680,7 +727,6 @@ func (c *wlClipboard) startDrag(w *window, req driver.DragRequest) {
 		iconSurf = wl.create(c.b.compositor, 0 /* create_surface */, wl.ifaceSurface)
 		if iconSurf != 0 {
 			iconShm = newShmSwapchain()
-			iconShm.presentOffset(wl, c.b.shm, iconSurf, req.Preview, req.Width*4, req.Width, req.Height, -req.HotX, -req.HotY, false, nil)
 		}
 	}
 
@@ -723,12 +769,21 @@ func (c *wlClipboard) startDrag(w *window, req driver.DragRequest) {
 		}
 	})
 
+	serial := c.b.grabSerial()
+	if serial == 0 {
+		serial = c.b.lastButtonSerial
+	}
 	wl.call(c.b.dataDevice, 0, /* start_drag */
 		uint64(src),
 		uint64(w.surface),
 		uint64(iconSurf),
-		uint64(c.b.lastButtonSerial),
+		uint64(serial),
 	)
+	if iconSurf != 0 && iconShm != nil {
+		// Attach and offset the drag icon buffer after start_drag assigns the
+		// dnd-icon surface role so compositors such as Niri honor hotspot offsets.
+		iconShm.presentOffset(wl, c.b.shm, iconSurf, req.Preview, req.Width*4, req.Width, req.Height, -req.HotX, -req.HotY, false, nil)
+	}
 	wl.displayFlush(c.b.display)
 }
 
@@ -793,7 +848,17 @@ func (c *wlClipboard) Formats() []transfer.Format {
 	return out
 }
 
-func (*wlClipboard) Flush() error { return nil }
+func (c *wlClipboard) Flush() error {
+	if c.ownedSource == 0 {
+		return nil
+	}
+	m, err := c.ownedTransfer.Materialize(c.ownedTransfer.Formats())
+	if err != nil {
+		return err
+	}
+	c.ownedTransfer = m
+	return driver.ErrClipboardPersistence
+}
 func (c *wlClipboard) Close() {
 	c.cancelDrag(nil)
 	c.clearDnD()
@@ -821,6 +886,9 @@ func (c *wlClipboard) WriteText(text string) {
 }
 
 func (c *wlClipboard) ReadHTML() string {
+	if !c.hasMIME("text/html") {
+		return ""
+	}
 	if b, ok := c.readMIME("text/html"); ok {
 		return string(b)
 	}
@@ -835,6 +903,9 @@ func (c *wlClipboard) WriteHTML(markup string) {
 }
 
 func (c *wlClipboard) ReadImage() []byte {
+	if !c.hasMIME("image/png") {
+		return nil
+	}
 	if b, ok := c.readMIME("image/png"); ok {
 		return b
 	}

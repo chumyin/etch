@@ -532,18 +532,24 @@ func TestXDGPositionerAnchorsAndResizeEdge(t *testing.T) {
 		t.Errorf("tiled window edge = %d, want 0", got)
 	}
 
-	ov := &windowButtonsOverlay{buttons: []string{"minimize", "maximize", "close"}}
-	if got := ov.buttonAt(0); got != -1 {
-		t.Errorf("buttonAt(0) = %d, want -1", got)
+	ov := &windowButtonsOverlay{buttons: []string{"minimize", "maximize", "close"}, height: titleBarDefaultHeight}
+	if got := ov.buttonAt(0, 10); got != -1 {
+		t.Errorf("buttonAt(0, 10) = %d, want -1", got)
 	}
-	if got := ov.buttonAt(5.5); got != -1 {
-		t.Errorf("buttonAt(5.5) = %d, want -1", got)
+	if got := ov.buttonAt(5.5, 10); got != -1 {
+		t.Errorf("buttonAt(5.5, 10) = %d, want -1", got)
 	}
-	if got := ov.buttonAt(10); got != 0 {
-		t.Errorf("buttonAt(10) = %d, want 0", got)
+	if got := ov.buttonAt(10, 10); got != 0 {
+		t.Errorf("buttonAt(10, 10) = %d, want 0", got)
 	}
-	if got := ov.buttonAt(70); got != 2 {
-		t.Errorf("buttonAt(70) = %d, want 2", got)
+	if got := ov.buttonAt(70, 10); got != 2 {
+		t.Errorf("buttonAt(70, 10) = %d, want 2", got)
+	}
+	if got := ov.buttonAt(70, -1); got != -1 {
+		t.Errorf("buttonAt(70, -1) = %d, want -1", got)
+	}
+	if got := ov.buttonAt(70, float64(titleBarDefaultHeight)); got != -1 {
+		t.Errorf("buttonAt(70, height) = %d, want -1", got)
 	}
 }
 
@@ -696,7 +702,10 @@ func TestRotatedDisplayAndCollectMultiItemMIMEs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mimes := collectTransferMIMEs(fd)
+	mimes, err := collectTransferMIMEs(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
 	gotURIs := parseURIList(string(mimes["text/uri-list"]))
 	wantURIs := []string{"/tmp/first.txt", "/tmp/second.txt"}
 	if !reflect.DeepEqual(gotURIs, wantURIs) {
@@ -774,5 +783,127 @@ func TestXKBShiftedSymbolKeyFallback(t *testing.T) {
 	_, key, text := b.xkb.translate(2)
 	if key == driver.KeyUnknown {
 		t.Fatalf("Shift+1 translated to KeyUnknown (text=%q)", text)
+	}
+}
+
+func TestPopupMenuUpArrowPressDragAndScroll(t *testing.T) {
+	pm := &popupMenu{
+		width:         200,
+		height:        60,
+		contentHeight: 150,
+		hoverIdx:      -1,
+		pressedIdx:    -1,
+		openSubIdx:    -1,
+		rows: []popupMenuRow{
+			{item: &driver.MenuItem{ID: 1, Enabled: true}, y: 6, h: 30},
+			{sep: true, y: 36, h: 9},
+			{item: &driver.MenuItem{ID: 2, Enabled: true}, y: 45, h: 30},
+			{item: &driver.MenuItem{ID: 3, Enabled: true}, y: 75, h: 30},
+		},
+	}
+	// Up Arrow with hoverIdx == -1 must select the last clickable item without panicking.
+	pm.stepSelection(-1)
+	if pm.hoverIdx != 3 {
+		t.Fatalf("Up Arrow from -1 selected %d, want 3", pm.hoverIdx)
+	}
+	if pm.scrollY <= 0 {
+		t.Fatalf("scrollY = %d after jumping to bottom row, want > 0", pm.scrollY)
+	}
+	pm.onPointerScroll(-200)
+	if pm.scrollY != 0 {
+		t.Fatalf("scrollY after scroll up = %d, want 0", pm.scrollY)
+	}
+	// Press inside row 0, release outside -> must NOT activate.
+	pm.onPointerButton(etchMouseLeft, true, 20, 15)
+	pm.onPointerButton(etchMouseLeft, false, 250, 15)
+	if pm.chosenID != 0 || pm.done {
+		t.Fatalf("outside release activated row: chosen=%d done=%v", pm.chosenID, pm.done)
+	}
+	// Release without press -> must NOT activate.
+	pm.onPointerButton(etchMouseLeft, false, 20, 15)
+	if pm.chosenID != 0 || pm.done {
+		t.Fatalf("unmatched release activated row: chosen=%d done=%v", pm.chosenID, pm.done)
+	}
+	// Press and release on same row -> activates.
+	pm.onPointerButton(etchMouseLeft, true, 20, 15)
+	pm.onPointerButton(etchMouseLeft, false, 20, 15)
+	if pm.chosenID != 1 || !pm.done {
+		t.Fatalf("matching click result: chosen=%d done=%v, want 1/true", pm.chosenID, pm.done)
+	}
+}
+
+func TestClipboardReadMissingMIMESkipsPipeAndFlushContract(t *testing.T) {
+	b := New().(*Backend)
+	c := newClipboard(b)
+	// Invalid proxy would crash if readOffer were attempted for an unoffered MIME.
+	c.selection = &dataOffer{proxy: 0xdeadbeef, mimes: []string{"text/plain"}}
+	if got := c.ReadHTML(); got != "" {
+		t.Fatalf("ReadHTML without text/html = %q, want empty", got)
+	}
+	if got := c.ReadImage(); got != nil {
+		t.Fatalf("ReadImage without image/png = %v, want nil", got)
+	}
+	if err := c.Flush(); err != nil {
+		t.Fatalf("Flush without owned clipboard = %v, want nil", err)
+	}
+	c.ownedSource = 0x1234
+	c.ownedTransfer = transfer.TextData("hello")
+	if err := c.Flush(); err != driver.ErrClipboardPersistence {
+		t.Fatalf("Flush with owned clipboard = %v, want ErrClipboardPersistence", err)
+	}
+}
+
+func TestTwoAxisScrollPasswordIMEAndCSDResize(t *testing.T) {
+	b, w, sink := newKeyTestFixture()
+	// Diagonal touchpad scroll: stopping X alone must not end Y gesture.
+	b.axisFrame = pointerAxisFrame{hasAxis: true, dx: 4, dy: 8, hasSource: true, source: wlPointerAxisSourceFinger}
+	b.flushAxisFrame()
+	b.axisFrame = pointerAxisFrame{hasAxis: true, dy: 6, stopX: true, hasSource: true, source: wlPointerAxisSourceFinger}
+	b.flushAxisFrame()
+	b.axisFrame = pointerAxisFrame{stopY: true}
+	b.flushAxisFrame()
+	if len(sink.got) != 3 {
+		t.Fatalf("two-axis scroll events = %d, want 3: %+v", len(sink.got), sink.got)
+	}
+	if sink.got[0].ScrollPhase != driver.ScrollPhaseBegan ||
+		sink.got[1].ScrollPhase != driver.ScrollPhaseChanged ||
+		sink.got[2].ScrollPhase != driver.ScrollPhaseEnded {
+		t.Fatalf("two-axis scroll phases = %v,%v,%v", sink.got[0].ScrollPhase, sink.got[1].ScrollPhase, sink.got[2].ScrollPhase)
+	}
+
+	// Password IME must ignore delete_surrounding_text.
+	sink.got = nil
+	w.surface = 0x9999
+	b.windows[w.surface] = w
+	w.textInputState = driver.TextInputState{Active: true, Purpose: driver.TextPurposePassword, Text: "secret", Start: 6, End: 6}
+	b.handleTextInputEvent(0 /* enter */, []uint64{uint64(w.surface)})
+	b.handleTextInputEvent(4 /* delete_surrounding_text */, []uint64{3, 0})
+	b.handleTextInputEvent(5 /* done */, []uint64{1})
+	if len(sink.got) != 0 {
+		t.Fatalf("password IME emitted events on delete_surrounding_text: %+v", sink.got)
+	}
+
+	// CSD window allows bottom/left/right resize on content surface, and top/corner resize on CSD bar.
+	csdWin := &window{b: b, xdgToplevel: 1, csdMode: true, resizable: true, width: 400, height: 300}
+	if got := csdWin.resizeEdgeAt(200, 2); got != xdgResizeEdgeNone {
+		t.Fatalf("CSD content top edge = %d, want none (bar handles top)", got)
+	}
+	if got := csdWin.resizeEdgeAt(398, 298); got != xdgResizeEdgeBottomRight {
+		t.Fatalf("CSD content bottom-right edge = %d, want %d", got, xdgResizeEdgeBottomRight)
+	}
+	bar := &csdTitleBar{w: csdWin, width: 400, height: csdTitleBarHeight}
+	if got := bar.resizeEdgeAt(200, 1); got != xdgResizeEdgeTop {
+		t.Fatalf("CSD bar top edge = %d, want %d", got, xdgResizeEdgeTop)
+	}
+	if got := bar.resizeEdgeAt(2, 2); got != xdgResizeEdgeTopLeft {
+		t.Fatalf("CSD bar top-left edge = %d, want %d", got, xdgResizeEdgeTopLeft)
+	}
+	// Stale configure during unmapSync must be ignored.
+	csdWin.unmapSync = 0x5555
+	csdWin.pendingConf = true
+	csdWin.pendingW, csdWin.pendingH = 800, 600
+	csdWin.handleXdgSurfaceEvent(0, []uint64{99})
+	if csdWin.configured || csdWin.width != 400 {
+		t.Fatalf("configure during unmapSync was not ignored: configured=%v width=%d", csdWin.configured, csdWin.width)
 	}
 }

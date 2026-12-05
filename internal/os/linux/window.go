@@ -6,6 +6,7 @@ import (
 	"image"
 	"math"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unsafe"
@@ -29,10 +30,13 @@ type window struct {
 	fractionalScale uintptr
 	viewport        uintptr
 	frameCallback   uintptr
+	unmapSync       uintptr
 
 	title       string
 	width       int
 	height      int
+	normalW     int
+	normalH     int
 	scale       float64 // exact scale factor (e.g. 1.0, 1.25, 1.5, 2.0)
 	minSize     driver.Size
 	maxSize     driver.Size
@@ -82,6 +86,8 @@ type window struct {
 	frameDeferred  bool
 	firstFrameDone bool
 	unmapped       bool
+	pendingShow    bool
+	pendingShowAct bool
 	cursor         driver.Cursor
 	resizeEdge     uint32
 	textInputState driver.TextInputState
@@ -99,6 +105,8 @@ type window struct {
 	held              driver.HeldKeys
 	clientComposition driver.InputComposition
 	scrolling         bool
+	scrollActiveX     bool
+	scrollActiveY     bool
 
 	// Pending zxdg_exported_v2 handles awaiting compositor handle events.
 	pendingExports map[uintptr]func()
@@ -230,6 +238,8 @@ func (b *Backend) newWindow(opts *driver.WindowOptions, h driver.WindowHandler) 
 		w.width = opts.StateBounds.Width
 		w.height = opts.StateBounds.Height
 	}
+	w.normalW = w.width
+	w.normalH = w.height
 	if w.opacity <= 0 {
 		w.opacity = 1
 	}
@@ -276,7 +286,12 @@ func (b *Backend) newWindow(opts *driver.WindowOptions, h driver.WindowHandler) 
 	// Roundtrip so the compositor sends the initial xdg_surface.configure
 	// (and fractional scale) before callers attach a Vulkan swapchain or
 	// software wl_shm buffer (xdg-shell requires ack_configure before attach).
-	wl.displayRoundtrip(b.display)
+	if wl.displayRoundtrip(b.display) < 0 {
+		err := errWayland("newWindow wl_display_roundtrip failed (error " + strconv.Itoa(int(wl.displayGetError(b.display))) + ")")
+		b.loopErr = err
+		w.Close()
+		return nil, err
+	}
 
 	if b.atspi != nil {
 		b.atspi.RegisterWindow(w.id, w.title, func(ev driver.SurfaceEvent) {
@@ -295,17 +310,6 @@ func (w *window) createToplevel() {
 	w.xdgToplevel = wl.create(w.xdgSurface, xdgSurfaceGetToplevel, wl.ifaceXdgToplevel)
 	wl.listen(w.xdgToplevel, w.handleToplevelEvent)
 
-	if w.title != "" {
-		w.SetTitle(w.title)
-	}
-	if appID := strings.TrimSuffix(w.b.appID, ".desktop"); appID != "" {
-		wl.marshalStr(w.xdgToplevel, xdgToplevelSetAppID, appID)
-	}
-	if parent, ok := w.opts.Parent.(*window); ok && parent != nil && parent.xdgToplevel != 0 {
-		wl.call(w.xdgToplevel, xdgToplevelSetParent, uint64(parent.xdgToplevel))
-	}
-	w.applySizeLimits(false)
-
 	if w.b.decorationMgr != 0 {
 		w.decoration = wl.create(w.b.decorationMgr, xdgDecorationMgrGet, wl.ifaceXdgToplevelDecoration, uint64(w.xdgToplevel))
 		wl.listen(w.decoration, func(opcode uint32, args []uint64) {
@@ -314,22 +318,44 @@ func (w *window) createToplevel() {
 				w.hasPendingCSD = true
 			}
 		})
-		mode := uint32(xdgDecorationServerSide)
-		if w.undecorated() {
-			mode = xdgDecorationClientSide
-		}
-		wl.call(w.decoration, xdgDecorationSetMode, uint64(mode))
 	} else if !w.undecorated() {
 		// Compositor lacks zxdg_decoration_manager_v1 (e.g. GNOME/Mutter):
 		// draw fallback client-side titlebar so windows have title & controls.
 		w.csdMode = true
 	}
 
-	if w.opts.Maximized {
-		w.Maximize()
+	w.replayToplevelState(w.opts != nil && w.opts.Maximized, w.opts != nil && w.opts.FullScreen)
+}
+
+func (w *window) replayToplevelState(maximized, fullscreen bool) {
+	if w.closed || w.xdgToplevel == 0 {
+		return
 	}
-	if w.opts.FullScreen {
-		w.SetFullScreen(true)
+	wl := w.b.wl
+	if w.title != "" {
+		wl.marshalStr(w.xdgToplevel, xdgToplevelSetTitle, w.title)
+	}
+	if appID := strings.TrimSuffix(w.b.appID, ".desktop"); appID != "" {
+		wl.marshalStr(w.xdgToplevel, xdgToplevelSetAppID, appID)
+	}
+	if w.opts != nil {
+		if parent, ok := w.opts.Parent.(*window); ok && parent != nil && !parent.closed && parent.xdgToplevel != 0 {
+			wl.call(w.xdgToplevel, xdgToplevelSetParent, uint64(parent.xdgToplevel))
+		}
+	}
+	if w.decoration != 0 {
+		mode := uint32(xdgDecorationServerSide)
+		if w.undecorated() {
+			mode = xdgDecorationClientSide
+		}
+		wl.call(w.decoration, xdgDecorationSetMode, uint64(mode))
+	}
+	w.applySizeLimits(false)
+	if maximized {
+		wl.call(w.xdgToplevel, xdgToplevelSetMaximized)
+	}
+	if fullscreen {
+		wl.call(w.xdgToplevel, xdgToplevelSetFullscreen, 0)
 	}
 }
 
@@ -337,6 +363,8 @@ func (w *window) createLayerSurface() {
 	wl := w.b.wl
 	w.isOverlay = overlayWindow(w.opts)
 	ns := cstring("etch-panel")
+	var pin runtime.Pinner
+	pin.Pin(&ns[0])
 	// Layer 3 = overlay (above fullscreen windows, out of taskbar).
 	w.layerSurface = wl.create(w.b.layerShell, layerShellGetLayerSurface, wl.ifaceLayerSurface,
 		uint64(w.surface),
@@ -344,26 +372,19 @@ func (w *window) createLayerSurface() {
 		3, // ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY
 		uint64(uintptr(unsafe.Pointer(&ns[0]))),
 	)
-	runtime.KeepAlive(ns)
+	pin.Unpin()
 	if w.layerSurface == 0 {
 		return
 	}
-	wl.call(w.layerSurface, layerSurfaceSetSize, uint64(uint32(max(w.width, 1))), uint64(uint32(max(w.height, 1))))
-	if w.isOverlay {
-		// Overlays ignore panel exclusive zones so they can sit anywhere on the output.
-		wl.call(w.layerSurface, layerSurfaceSetExclusiveZone, int32Arg(-1))
-	}
 	if w.opts != nil && !w.opts.Center && (w.opts.X != 0 || w.opts.Y != 0) {
-		wl.call(w.layerSurface, layerSurfaceSetAnchor, layerAnchorTopLeft)
-		wl.call(w.layerSurface, layerSurfaceSetMargin, int32Arg(int32(w.opts.Y)), 0, 0, int32Arg(int32(w.opts.X)))
 		w.layerX, w.layerY, w.hasLayerPos = w.opts.X, w.opts.Y, true
 	}
-	w.applyLayerKeyboard(!w.isOverlay && w.opts != nil && w.opts.Focusable)
+	w.replayLayerState(!w.isOverlay && w.opts != nil && w.opts.Focusable)
 
 	wl.listen(w.layerSurface, func(opcode uint32, args []uint64) {
 		switch opcode {
 		case 0: // configure(serial, width, height)
-			if len(args) < 3 || w.closed {
+			if len(args) < 3 || w.closed || w.unmapSync != 0 {
 				return
 			}
 			serial := argU32(args[0])
@@ -381,6 +402,23 @@ func (w *window) createLayerSurface() {
 			w.Close()
 		}
 	})
+}
+
+func (w *window) replayLayerState(takeKeyboard bool) {
+	if w.layerSurface == 0 || w.closed {
+		return
+	}
+	wl := w.b.wl
+	wl.call(w.layerSurface, layerSurfaceSetSize, uint64(uint32(max(w.width, 1))), uint64(uint32(max(w.height, 1))))
+	if w.isOverlay {
+		// Overlays ignore panel exclusive zones so they can sit anywhere on the output.
+		wl.call(w.layerSurface, layerSurfaceSetExclusiveZone, int32Arg(-1))
+	}
+	if w.hasLayerPos {
+		wl.call(w.layerSurface, layerSurfaceSetAnchor, layerAnchorTopLeft)
+		wl.call(w.layerSurface, layerSurfaceSetMargin, int32Arg(int32(w.layerY)), 0, 0, int32Arg(int32(w.layerX)))
+	}
+	w.applyLayerKeyboard(takeKeyboard)
 }
 
 func (w *window) applyLayerKeyboard(take bool) {
@@ -418,6 +456,14 @@ func (w *window) createPopup(f driver.Flyout) {
 		return
 	}
 	w.b.abortActivePopup()
+	if f.Focusable {
+		for _, other := range w.b.windows {
+			if other != w && !other.closed && other.xdgPopup != 0 &&
+				other.opts != nil && other.opts.Flyout != nil && other.opts.Flyout.Focusable {
+				other.Close()
+			}
+		}
+	}
 	if parent != nil && !parent.closed {
 		f.Anchor.Y += parent.csdHeight()
 	}
@@ -427,8 +473,8 @@ func (w *window) createPopup(f driver.Flyout) {
 	if parentXdg == 0 && parentLayer != 0 {
 		wl.call(parentLayer, layerSurfaceGetPopup, uint64(w.xdgPopup))
 	}
-	if f.Focusable && w.b.seat != 0 && w.b.lastInputSerial != 0 {
-		wl.call(w.xdgPopup, xdgPopupGrab, uint64(w.b.seat), uint64(w.b.lastInputSerial))
+	if serial := w.b.grabSerial(); f.Focusable && w.b.seat != 0 && serial != 0 {
+		wl.call(w.xdgPopup, xdgPopupGrab, uint64(w.b.seat), uint64(serial))
 	}
 	wl.listen(w.xdgPopup, func(opcode uint32, args []uint64) {
 		switch opcode {
@@ -604,6 +650,13 @@ func (w *window) handleXdgSurfaceEvent(opcode uint32, args []uint64) {
 	if opcode != 0 || len(args) < 1 || w.closed {
 		return
 	}
+	if w.unmapSync != 0 {
+		// Ignore stale configures sent by the compositor before it processed
+		// our unmap commit (prevents Sway wrong_configure_serial disconnects).
+		w.pendingConf = false
+		w.hasPendingCSD = false
+		return
+	}
 	serial := argU32(args[0])
 	w.b.wl.call(w.xdgSurface, xdgSurfaceAckConfigure, uint64(serial))
 
@@ -611,13 +664,10 @@ func (w *window) handleXdgSurfaceEvent(opcode uint32, args []uint64) {
 	w.configured = true
 
 	resized := false
-	csdChanged := false
+	prevCSDH := w.csdHeight()
 	if w.hasPendingCSD {
 		w.hasPendingCSD = false
-		if w.pendingCSD != w.csdMode {
-			w.csdMode = w.pendingCSD
-			csdChanged = true
-		}
+		w.csdMode = w.pendingCSD
 	}
 	if w.pendingConf {
 		w.pendingConf = false
@@ -634,6 +684,16 @@ func (w *window) handleXdgSurfaceEvent(opcode uint32, args []uint64) {
 			if contentW != w.width || contentH != w.height {
 				w.width = contentW
 				w.height = contentH
+				resized = true
+			}
+			if !w.maximized && !w.fullscreen {
+				w.normalW = w.width
+				w.normalH = w.height
+			}
+		} else if (wasMax || wasFS) && !w.maximized && !w.fullscreen && w.normalW > 0 && w.normalH > 0 {
+			if w.normalW != w.width || w.normalH != w.height {
+				w.width = w.normalW
+				w.height = w.normalH
 				resized = true
 			}
 		}
@@ -654,7 +714,7 @@ func (w *window) handleXdgSurfaceEvent(opcode uint32, args []uint64) {
 			}
 			if w.fullscreen != wasFS {
 				if w.controls != nil {
-					w.controls.setVisible(!w.fullscreen)
+					w.controls.setVisible(w.visible && !w.fullscreen)
 				}
 				if w.fullscreen {
 					w.h.EnteredFullScreen()
@@ -669,7 +729,7 @@ func (w *window) handleXdgSurfaceEvent(opcode uint32, args []uint64) {
 		w.setFocused(w.pendingAct)
 	}
 
-	if csdChanged {
+	if w.csdHeight() != prevCSDH {
 		w.applySizeLimits(false)
 	}
 	w.finishConfigure(firstConfigure, resized)
@@ -679,6 +739,9 @@ func (w *window) finishConfigure(first, resized bool) {
 	w.applyViewport()
 	w.applyOpaqueRegion()
 	w.controls.reposition()
+	if w.visible && w.controls != nil {
+		w.controls.setVisible(!w.fullscreen)
+	}
 	w.syncCSD()
 	if first || resized {
 		if resized && w.h != nil && !w.closed {
@@ -886,6 +949,10 @@ func (w *window) SetContentBounds(r driver.Rect) {
 	}
 	w.width = r.Width
 	w.height = r.Height
+	if !w.maximized && !w.fullscreen {
+		w.normalW = r.Width
+		w.normalH = r.Height
+	}
 	w.applyViewport()
 	w.applyOpaqueRegion()
 	if !w.resizable && w.xdgToplevel != 0 {
@@ -922,12 +989,20 @@ func (w *window) applySizeLimits(commit bool) {
 	if maxS.Height > 0 {
 		maxS.Height += csdH
 	}
+	minW, minH := max(minS.Width, 0), max(minS.Height, 0)
+	maxW, maxH := max(maxS.Width, 0), max(maxS.Height, 0)
+	if maxW > 0 && minW > maxW {
+		maxW = minW
+	}
+	if maxH > 0 && minH > maxH {
+		maxH = minH
+	}
 	wl := w.b.wl
 	wl.call(w.xdgToplevel, xdgToplevelSetMinSize,
-		int32Arg(int32(max(minS.Width, 0))), int32Arg(int32(max(minS.Height, 0))),
+		int32Arg(int32(minW)), int32Arg(int32(minH)),
 	)
 	wl.call(w.xdgToplevel, xdgToplevelSetMaxSize,
-		int32Arg(int32(max(maxS.Width, 0))), int32Arg(int32(max(maxS.Height, 0))),
+		int32Arg(int32(maxW)), int32Arg(int32(maxH)),
 	)
 	if commit && w.configured && w.surface != 0 {
 		wl.commit(w.surface)
@@ -1027,24 +1102,59 @@ func (w *window) show(activate bool) {
 	w.visible = true
 	w.appHid = false
 	w.b.appHidden = false
-	if w.layerSurface != 0 {
-		w.applyLayerKeyboard(activate && !w.isOverlay && w.opts != nil && w.opts.Focusable)
-		if w.configured && w.surface != 0 {
-			w.b.wl.commit(w.surface)
-			w.b.wl.displayFlush(w.b.display)
-		}
+	if w.unmapSync != 0 {
+		// Wait for the compositor to process the preceding unmap commit before
+		// sending the remap commit, avoiding stale-configure protocol errors.
+		w.pendingShow = true
+		w.pendingShowAct = activate
+		return
 	}
 	if !w.configured && w.surface != 0 {
-		// Remapping an unmapped xdg_surface requires a fresh initial commit +
-		// configure + ack_configure sequence before attaching a new buffer.
-		w.b.wl.commit(w.surface)
+		w.completeRemap(activate, true)
+	} else {
+		if w.layerSurface != 0 {
+			w.applyLayerKeyboard(activate && !w.isOverlay && w.opts != nil && w.opts.Focusable)
+			if w.surface != 0 {
+				w.b.wl.commit(w.surface)
+				w.b.wl.displayFlush(w.b.display)
+			}
+		}
+		if w.configured && !wasVisible {
+			if w.controls != nil {
+				w.controls.setVisible(!w.fullscreen)
+			}
+			w.syncCSD()
+			w.send(driver.SurfaceEvent{Kind: driver.SurfaceShown})
+		}
+	}
+	if activate {
+		w.b.activateWithPendingToken(w)
+	}
+	if w.frameRequested {
+		w.armFrameCallback()
+	}
+}
+
+func (w *window) completeRemap(activate, roundtrip bool) {
+	if w.closed || w.surface == 0 {
+		return
+	}
+	// Remapping an unmapped xdg_surface / layer_surface requires replaying
+	// desired role state and issuing a fresh bufferless commit + configure +
+	// ack_configure sequence before attaching a new buffer.
+	if w.opts != nil && w.opts.Flyout != nil && w.xdgPopup == 0 && w.xdgSurface != 0 {
+		w.createPopup(*w.opts.Flyout)
+	} else if w.xdgToplevel != 0 {
+		w.replayToplevelState(w.maximized, w.fullscreen)
+	} else if w.layerSurface != 0 {
+		w.replayLayerState(activate && !w.isOverlay && w.opts != nil && w.opts.Focusable)
+	}
+	w.applyOpaqueRegion()
+	w.b.wl.commit(w.surface)
+	if roundtrip {
 		w.b.wl.displayRoundtrip(w.b.display)
-		// Only mark configured if the compositor actually sent+acked configure;
-		// if configure arrives asynchronously, finishConfigure delivers SurfaceShown
-		// and arms the pending frame safely after ack_configure.
-	} else if w.configured && !wasVisible {
-		w.syncCSD()
-		w.send(driver.SurfaceEvent{Kind: driver.SurfaceShown})
+	} else {
+		w.b.wl.displayFlush(w.b.display)
 	}
 	if activate {
 		w.b.activateWithPendingToken(w)
@@ -1058,7 +1168,16 @@ func (w *window) Hide() {
 	if w.closed || !w.visible {
 		return
 	}
+	if pm := w.b.activePopup; pm != nil && pm.parent == w {
+		pm.abort()
+	}
+	for _, other := range w.b.windows {
+		if other != w && !other.closed && other.xdgPopup != 0 && other.opts != nil && other.opts.Parent == driver.Window(w) {
+			other.Close()
+		}
+	}
 	w.visible = false
+	w.pendingShow = false
 	w.frameImmediate = false
 	w.frameDeferred = false
 	wl := w.b.wl
@@ -1066,15 +1185,49 @@ func (w *window) Hide() {
 		wl.destroyProxy(w.frameCallback)
 		w.frameCallback = 0
 	}
-	// Detach buffer to unmap surface on Wayland; once a buffer has been mapped,
-	// both xdg-shell and wlr-layer-shell reset configured state on unmap and
-	// require a fresh commit + configure + ack_configure before remapping.
-	if (w.xdgSurface != 0 || w.layerSurface != 0) && w.firstFrameDone {
+	w.controls.setVisible(false)
+	w.csdBar.setVisible(false)
+	if w.xdgPopup != 0 {
+		// Destroy the xdg_popup role on Hide so a reusable flyout creates a
+		// fresh popup on Show() instead of remapping a defunct role.
+		wl.marshalDestroy(w.xdgPopup, wlOpDestroy)
+		w.xdgPopup = 0
 		w.configured = false
 		w.unmapped = true
 	}
-	w.csdBar.setVisible(false)
+	// Detach buffer to unmap surface on Wayland; once a buffer has been mapped,
+	// both xdg-shell and wlr-layer-shell reset configured state on unmap and
+	// require a fresh commit + configure + ack_configure before remapping.
+	needSync := (w.xdgSurface != 0 || w.layerSurface != 0) && w.firstFrameDone
+	if needSync {
+		w.configured = false
+		w.unmapped = true
+	}
 	wl.unmap(w.b.display, w.surface)
+	if needSync {
+		if w.unmapSync != 0 {
+			wl.destroyProxy(w.unmapSync)
+			w.unmapSync = 0
+		}
+		if cb := wl.sync(w.b.display); cb != 0 {
+			w.unmapSync = cb
+			wl.listen(cb, func(opcode uint32, _ []uint64) {
+				if opcode != 0 {
+					return
+				}
+				wl.destroyProxy(cb)
+				if w.unmapSync == cb {
+					w.unmapSync = 0
+				}
+				if !w.closed && w.pendingShow {
+					act := w.pendingShowAct
+					w.pendingShow = false
+					w.completeRemap(act, false)
+				}
+			})
+			wl.displayFlush(w.b.display)
+		}
+	}
 	w.send(driver.SurfaceEvent{Kind: driver.SurfaceHidden})
 }
 
@@ -1123,6 +1276,7 @@ func (w *window) Restore() {
 	}
 	if w.minimized {
 		w.minimized = false
+		w.b.activateWithPendingToken(w)
 		if w.h != nil && !w.closed {
 			w.h.Restored()
 		}
@@ -1160,6 +1314,9 @@ func (w *window) SetInputRegion(region []driver.Rect) {
 }
 
 func (w *window) applyInputRegion() {
+	if w.controls != nil {
+		w.controls.setIgnoreMouse(w.ignoreMouse)
+	}
 	if w.closed || w.surface == 0 || w.b.compositor == 0 {
 		return
 	}
@@ -1198,17 +1355,18 @@ func (w *window) undecorated() bool {
 }
 
 func (w *window) resizeEdgeAt(x, y float64) uint32 {
-	if w == nil || w.closed || w.xdgToplevel == 0 || !w.undecorated() || !w.resizable || w.maximized || w.fullscreen || w.tiled {
+	csd := w != nil && w.wantsCSD()
+	if w == nil || w.closed || w.xdgToplevel == 0 || (!w.undecorated() && !csd) || !w.resizable || w.maximized || w.fullscreen || w.tiled {
 		return xdgResizeEdgeNone
 	}
 	const inset, corner = 6.0, 14.0
 	fw, fh := float64(w.width), float64(w.height)
-	top, bottom := y < inset, y >= fh-inset
+	top, bottom := !csd && y < inset, y >= fh-inset
 	left, right := x < inset, x >= fw-inset
 	if !top && !bottom && !left && !right {
 		return xdgResizeEdgeNone
 	}
-	top = top || (left || right) && y < corner
+	top = !csd && (top || (left || right) && y < corner)
 	bottom = bottom || (left || right) && y >= fh-corner
 	left = left || (top || bottom) && x < corner
 	right = right || (top || bottom) && x >= fw-corner
@@ -1258,7 +1416,7 @@ func (w *window) SetProgressBar(state string, value float64) {
 }
 
 func (w *window) StartDrag() {
-	if w.closed || w.xdgToplevel == 0 || w.b.seat == 0 || w.b.lastButtonSerial == 0 {
+	if w.closed || !w.movable || w.xdgToplevel == 0 || w.b.seat == 0 || w.b.lastButtonSerial == 0 {
 		return
 	}
 	w.b.wl.call(w.xdgToplevel, xdgToplevelMove, uint64(w.b.seat), uint64(w.b.lastButtonSerial))
@@ -1277,16 +1435,16 @@ func (w *window) PlaceFlyout(f driver.Flyout, size driver.Size) {
 	if w.closed || w.xdgPopup == 0 {
 		return
 	}
+	reqW, reqH := w.width, w.height
 	if size.Width > 0 && size.Height > 0 {
-		w.width = size.Width
-		w.height = size.Height
+		reqW, reqH = size.Width, size.Height
 	}
 	wl := w.b.wl
 	if wl.proxyGetVersion(w.xdgPopup) >= 3 {
 		if parent, ok := w.opts.Parent.(*window); ok && parent != nil && !parent.closed {
 			f.Anchor.Y += parent.csdHeight()
 		}
-		pos := w.b.buildPositioner(f, w.width, w.height)
+		pos := w.b.buildPositioner(f, reqW, reqH)
 		w.b.popupRepositionToken++
 		wl.call(w.xdgPopup, xdgPopupReposition, uint64(pos), uint64(w.b.popupRepositionToken))
 		wl.marshalDestroy(pos, wlOpDestroy)
@@ -1339,10 +1497,15 @@ func (w *window) Close() {
 		w.b.atspi.UnregisterWindow(w.id)
 	}
 	delete(w.b.windows, w.surface)
+	w.pendingShow = false
 
 	if w.frameCallback != 0 {
 		wl.destroyProxy(w.frameCallback)
 		w.frameCallback = 0
+	}
+	if w.unmapSync != 0 {
+		wl.destroyProxy(w.unmapSync)
+		w.unmapSync = 0
 	}
 	if w.controls != nil {
 		w.controls.destroy()

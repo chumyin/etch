@@ -81,6 +81,7 @@ type windowButtonsOverlay struct {
 	width       int
 	height      int
 	hoverIdx    int
+	pressedIdx  int
 	themeSource string
 }
 
@@ -116,17 +117,21 @@ func (w *window) initTitleBarControls() {
 		h = titleBarDefaultHeight
 	}
 	ov := &windowButtonsOverlay{
-		w:        w,
-		buttons:  btns,
-		leading:  isLeading,
-		width:    len(btns)*winBtnStep + 2*winBtnStripPad,
-		height:   h,
-		hoverIdx: -1,
+		w:          w,
+		buttons:    btns,
+		leading:    isLeading,
+		width:      len(btns)*winBtnStep + 2*winBtnStripPad,
+		height:     h,
+		hoverIdx:   -1,
+		pressedIdx: -1,
 	}
 	if !ov.layer.initSubsurface(w.b, w.surface, ov) {
 		return
 	}
 	w.controls = ov
+	if w.ignoreMouse {
+		ov.setIgnoreMouse(true)
+	}
 	ov.reposition()
 	ov.render()
 }
@@ -150,7 +155,28 @@ func (ov *windowButtonsOverlay) setVisible(visible bool) {
 		ov.render()
 		return
 	}
+	ov.hoverIdx = -1
+	ov.pressedIdx = -1
 	ov.layer.unmap()
+}
+
+func (ov *windowButtonsOverlay) setIgnoreMouse(ignore bool) {
+	if ov == nil || ov.layer.surface == 0 || ov.w == nil || ov.w.b.compositor == 0 {
+		return
+	}
+	wl := ov.w.b.wl
+	if !ignore {
+		wl.call(ov.layer.surface, wlSurfaceSetInputRegion, 0)
+	} else {
+		reg := wl.create(ov.w.b.compositor, wlCompositorCreateRegion, wl.ifaceRegion)
+		if reg == 0 {
+			return
+		}
+		wl.call(ov.layer.surface, wlSurfaceSetInputRegion, uint64(reg))
+		wl.marshalDestroy(reg, wlOpDestroy)
+	}
+	wl.commit(ov.layer.surface)
+	wl.displayFlush(ov.w.b.display)
 }
 
 func (ov *windowButtonsOverlay) reloadLayout() {
@@ -159,6 +185,7 @@ func (ov *windowButtonsOverlay) reloadLayout() {
 	}
 	ov.buttons, ov.leading = resolveWindowButtons(ov.w.b)
 	ov.hoverIdx = -1
+	ov.pressedIdx = -1
 	if len(ov.buttons) == 0 {
 		ov.width = 0
 		ov.setVisible(false)
@@ -167,6 +194,11 @@ func (ov *windowButtonsOverlay) reloadLayout() {
 	ov.width = len(ov.buttons)*winBtnStep + 2*winBtnStripPad
 	ov.reposition()
 	ov.render()
+	if ov.w.surface != 0 {
+		// wl_subsurface.set_position takes effect on the next parent commit.
+		ov.w.b.wl.commit(ov.w.surface)
+		ov.w.b.wl.displayFlush(ov.w.b.display)
+	}
 }
 
 func (ov *windowButtonsOverlay) render() {
@@ -198,8 +230,8 @@ func (ov *windowButtonsOverlay) destroy() {
 	ov.layer.destroy(ov)
 }
 
-func (ov *windowButtonsOverlay) buttonAt(x float64) int {
-	if x < winBtnStripPad {
+func (ov *windowButtonsOverlay) buttonAt(x, y float64) int {
+	if y < 0 || y >= float64(ov.height) || x < winBtnStripPad {
 		return -1
 	}
 	idx := int(x-winBtnStripPad) / winBtnStep
@@ -209,8 +241,8 @@ func (ov *windowButtonsOverlay) buttonAt(x float64) int {
 	return idx
 }
 
-func (ov *windowButtonsOverlay) onPointerMove(x, _ float64) {
-	idx := ov.buttonAt(x)
+func (ov *windowButtonsOverlay) onPointerMove(x, y float64) {
+	idx := ov.buttonAt(x, y)
 	if idx >= 0 && !ov.w.controlButtonEnabled(ov.buttons[idx]) {
 		idx = -1
 	}
@@ -221,17 +253,25 @@ func (ov *windowButtonsOverlay) onPointerMove(x, _ float64) {
 }
 
 func (ov *windowButtonsOverlay) onPointerLeave() {
+	ov.pressedIdx = -1
 	if ov.hoverIdx != -1 {
 		ov.hoverIdx = -1
 		ov.render()
 	}
 }
 
-func (ov *windowButtonsOverlay) onPointerButton(btn int, pressed bool, x, _ float64) {
-	if btn != etchMouseLeft || pressed {
+func (ov *windowButtonsOverlay) onPointerButton(btn int, pressed bool, x, y float64) {
+	if btn != etchMouseLeft {
 		return
 	}
-	if idx := ov.buttonAt(x); idx >= 0 {
+	idx := ov.buttonAt(x, y)
+	if pressed {
+		ov.pressedIdx = idx
+		return
+	}
+	downIdx := ov.pressedIdx
+	ov.pressedIdx = -1
+	if idx >= 0 && idx == downIdx {
 		ov.w.invokeControlButton(ov.buttons[idx])
 	}
 }
@@ -245,15 +285,17 @@ func (*windowButtonsOverlay) onKey(driver.Key, bool) {}
 // with xdg_surface.set_window_geometry covering both bar and content.
 
 type csdTitleBar struct {
-	w         *window
-	layer     chromeLayer
-	leading   []string
-	trailing  []string
-	width     int
-	height    int
-	visible   bool
-	hoverKind string
-	clicks    driver.ClickCounter
+	w           *window
+	layer       chromeLayer
+	leading     []string
+	trailing    []string
+	width       int
+	height      int
+	visible     bool
+	hoverKind   string
+	pressedKind string
+	resizeEdge  uint32
+	clicks      driver.ClickCounter
 }
 
 func resolveCSDButtons(b *Backend) (leading, trailing []string) {
@@ -417,10 +459,48 @@ func (bar *csdTitleBar) destroy() {
 	bar.layer.destroy(bar)
 }
 
+func (bar *csdTitleBar) resizeEdgeAt(x, y float64) uint32 {
+	w := bar.w
+	if w == nil || w.closed || w.xdgToplevel == 0 || !w.resizable || w.maximized || w.fullscreen || w.tiled {
+		return xdgResizeEdgeNone
+	}
+	const inset, corner = 5.0, 14.0
+	fw := float64(bar.width)
+	top := y < inset
+	left := x < inset
+	right := x >= fw-inset
+	if !top && !left && !right {
+		return xdgResizeEdgeNone
+	}
+	top = top || ((left || right) && y < corner)
+	left = left || (top && x < corner)
+	right = right || (top && x >= fw-corner)
+	var edge uint32
+	if top {
+		edge |= xdgResizeEdgeTop
+	}
+	if left {
+		edge |= xdgResizeEdgeLeft
+	} else if right {
+		edge |= xdgResizeEdgeRight
+	}
+	return edge
+}
+
 func (bar *csdTitleBar) onPointerMove(x, y float64) {
-	kind := bar.buttonAt(x, y)
-	if kind != "" && !bar.w.controlButtonEnabled(kind) {
-		kind = ""
+	edge := bar.resizeEdgeAt(x, y)
+	if edge != bar.resizeEdge {
+		bar.resizeEdge = edge
+		if bar.w != nil {
+			bar.w.b.applyCursor(resizeEdgeCursor(edge))
+		}
+	}
+	kind := ""
+	if edge == xdgResizeEdgeNone {
+		kind = bar.buttonAt(x, y)
+		if kind != "" && !bar.w.controlButtonEnabled(kind) {
+			kind = ""
+		}
 	}
 	if kind != bar.hoverKind {
 		bar.hoverKind = kind
@@ -429,6 +509,8 @@ func (bar *csdTitleBar) onPointerMove(x, y float64) {
 }
 
 func (bar *csdTitleBar) onPointerLeave() {
+	bar.pressedKind = ""
+	bar.resizeEdge = xdgResizeEdgeNone
 	if bar.hoverKind != "" {
 		bar.hoverKind = ""
 		bar.render()
@@ -453,25 +535,34 @@ func (bar *csdTitleBar) onPointerButton(btn int, pressed bool, x, y float64) {
 	if btn != etchMouseLeft {
 		return
 	}
-	kind := bar.buttonAt(x, y)
-	if kind == "" {
-		if !pressed {
+	if pressed {
+		if edge := bar.resizeEdgeAt(x, y); edge != xdgResizeEdgeNone {
+			bar.pressedKind = ""
+			bar.w.startResize(edge)
 			return
 		}
-		ms := uint32(driver.MonotonicNow().Milliseconds())
-		if bar.clicks.Press(btn, x, y, ms, b.doubleClick()) >= 2 {
-			bar.clicks = driver.ClickCounter{}
-			bar.w.invokeControlButton(winBtnMaximize)
+		kind := bar.buttonAt(x, y)
+		if kind == "" {
+			bar.pressedKind = ""
+			ms := uint32(driver.MonotonicNow().Milliseconds())
+			if bar.clicks.Press(btn, x, y, ms, b.doubleClick()) >= 2 {
+				bar.clicks = driver.ClickCounter{}
+				bar.w.invokeControlButton(winBtnMaximize)
+				return
+			}
+			if bar.w.movable && b.seat != 0 && b.lastButtonSerial != 0 {
+				b.wl.call(bar.w.xdgToplevel, xdgToplevelMove, uint64(b.seat), uint64(b.lastButtonSerial))
+				b.wl.displayFlush(b.display)
+			}
 			return
 		}
-		if bar.w.movable && b.seat != 0 && b.lastButtonSerial != 0 {
-			b.wl.call(bar.w.xdgToplevel, xdgToplevelMove, uint64(b.seat), uint64(b.lastButtonSerial))
-			b.wl.displayFlush(b.display)
-		}
+		bar.pressedKind = kind
 		return
 	}
-	if !pressed {
-		bar.w.invokeControlButton(kind)
+	downKind := bar.pressedKind
+	bar.pressedKind = ""
+	if downKind != "" && bar.buttonAt(x, y) == downKind {
+		bar.w.invokeControlButton(downKind)
 	}
 }
 

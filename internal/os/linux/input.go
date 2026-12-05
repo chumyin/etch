@@ -57,6 +57,8 @@ type pointerAxisFrame struct {
 	hasSource bool
 	source    uint32
 	stopped   bool
+	stopX     bool
+	stopY     bool
 }
 
 type imePending struct {
@@ -259,6 +261,27 @@ func evdevSideButtonKey(btn uint32) (driver.Key, bool) {
 	}
 }
 
+func (b *Backend) modalBlocksWindow(w *window) bool {
+	if b.activeModal == nil || w == nil {
+		return false
+	}
+	return b.activeModal.parent == nil || b.activeModal.parent == w
+}
+
+func (b *Backend) modalBlocksChrome(cs chromeSurface) bool {
+	if b.activeModal == nil || cs == nil || cs == b.activeModal {
+		return false
+	}
+	switch t := cs.(type) {
+	case *windowButtonsOverlay:
+		return b.modalBlocksWindow(t.w)
+	case *csdTitleBar:
+		return b.modalBlocksWindow(t.w)
+	default:
+		return false
+	}
+}
+
 func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 	switch opcode {
 	case 0: // enter(serial, surface, x, y)
@@ -311,6 +334,8 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 		b.swallowedButtons = 0
 		if w != nil {
 			w.scrolling = false
+			w.scrollActiveX = false
+			w.scrollActiveY = false
 			w.resizeEdge = xdgResizeEdgeNone
 		}
 		w.send(driver.SurfaceEvent{
@@ -326,10 +351,13 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 		b.pointerX = argFixed(args[1])
 		b.pointerY = argFixed(args[2])
 		if cs := b.chromePointer; cs != nil {
+			if b.modalBlocksChrome(cs) {
+				return
+			}
 			cs.onPointerMove(b.pointerX, b.pointerY)
 			return
 		}
-		if w := b.pointerFocus; w != nil {
+		if w := b.pointerFocus; w != nil && !b.modalBlocksWindow(w) {
 			if edge := w.resizeEdgeAt(b.pointerX, b.pointerY); edge != w.resizeEdge {
 				w.resizeEdge = edge
 				if edge != xdgResizeEdgeNone {
@@ -358,6 +386,9 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 		pressed := argU32(args[3]) == wlPointerButtonPressed
 		b.lastButtonSerial = serial
 		b.lastInputSerial = serial
+		if pressed {
+			b.lastPressSerial = serial
+		}
 
 		if key, ok := evdevSideButtonKey(evBtn); ok {
 			kind := driver.KeyReleased
@@ -383,6 +414,16 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 			b.pointerButtons &^= mask
 		}
 		if cs := b.chromePointer; cs != nil {
+			if b.modalBlocksChrome(cs) {
+				return
+			}
+			if b.activePopup != nil && !b.activePopup.containsSurface(cs) {
+				if pressed {
+					b.activePopup.rootMenu().done = true
+					b.swallowedButtons |= mask
+				}
+				return
+			}
 			cs.onPointerButton(btn, pressed, b.pointerX, b.pointerY)
 			return
 		}
@@ -394,7 +435,7 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 			return
 		}
 		w := b.pointerFocus
-		if w == nil || w.h == nil || w.closed {
+		if w == nil || w.h == nil || w.closed || b.modalBlocksWindow(w) {
 			return
 		}
 		ev := driver.SurfaceEvent{
@@ -408,13 +449,13 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 			Timestamp: driver.MonotonicNow(),
 		}
 		if pressed {
-			if btn == 0 && w.resizeEdge != xdgResizeEdgeNone {
+			if btn == etchMouseLeft && w.resizeEdge != xdgResizeEdgeNone {
 				b.swallowedButtons |= mask
 				w.startResize(w.resizeEdge)
 				return
 			}
 			clicks := w.clicks.Press(btn, b.pointerX, b.pointerY, ms, b.doubleClick())
-			if btn == 0 && w.send(driver.SurfaceEvent{
+			if btn == etchMouseLeft && w.send(driver.SurfaceEvent{
 				Kind: driver.DragRegionAt,
 				X:    b.pointerX,
 				Y:    b.pointerY,
@@ -456,7 +497,15 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 			b.axisFrame.source = argU32(args[0])
 		}
 	case 7: // axis_stop(time, axis)
-		b.axisFrame.stopped = true
+		if len(args) >= 2 {
+			if argU32(args[1]) == wlPointerAxisVertical {
+				b.axisFrame.stopY = true
+			} else {
+				b.axisFrame.stopX = true
+			}
+		} else {
+			b.axisFrame.stopped = true
+		}
 	case 8: // axis_discrete(axis, discrete)
 		if len(args) < 2 {
 			return
@@ -481,21 +530,34 @@ func (b *Backend) handlePointerEvent(opcode uint32, args []uint64) {
 func (b *Backend) flushAxisFrame() {
 	af := b.axisFrame
 	b.axisFrame = pointerAxisFrame{}
-	if !af.hasAxis && !af.stopped {
+	anyStop := af.stopped || af.stopX || af.stopY
+	if !af.hasAxis && !anyStop {
+		return
+	}
+	if cs := b.chromePointer; cs != nil {
+		if sc, ok := cs.(interface{ onPointerScroll(float64) }); ok && af.hasAxis {
+			dy := af.dy
+			if dy == 0 && af.value120Y != 0 {
+				dy = float64(af.value120Y) * 30.0 / 120.0
+			} else if dy == 0 && af.discreteY != 0 {
+				dy = float64(af.discreteY) * 30.0
+			}
+			sc.onPointerScroll(dy)
+		}
 		return
 	}
 	w := b.pointerFocus
-	if w == nil || w.h == nil || w.closed {
+	if w == nil || w.h == nil || w.closed || b.modalBlocksWindow(w) {
 		return
 	}
 	precise := af.hasSource && (af.source == wlPointerAxisSourceFinger || af.source == wlPointerAxisSourceContinuous)
 	// Many compositors (e.g. Mutter, wlroots) emit axis_stop in a standalone
 	// wl_pointer.frame without repeating axis_source; keep precise=true so the
 	// ongoing touchpad scroll finishes with ScrollPhaseEnded.
-	if !precise && af.stopped && !af.hasSource && w.scrolling {
+	if !precise && anyStop && !af.hasSource && w.scrolling {
 		precise = true
 	}
-	if !af.hasAxis && af.stopped && !precise {
+	if !af.hasAxis && anyStop && !precise {
 		return
 	}
 	dx, dy := af.dx, af.dy
@@ -511,10 +573,33 @@ func (b *Backend) flushAxisFrame() {
 	}
 	phase := driver.ScrollPhaseNone
 	if precise {
+		if af.dx != 0 {
+			w.scrollActiveX = true
+		}
+		if af.dy != 0 {
+			w.scrollActiveY = true
+		}
+		if af.stopped {
+			w.scrollActiveX = false
+			w.scrollActiveY = false
+		}
+		if af.stopX {
+			w.scrollActiveX = false
+		}
+		if af.stopY {
+			w.scrollActiveY = false
+		}
+		allStopped := anyStop && !af.hasAxis && !w.scrollActiveX && !w.scrollActiveY
 		switch {
-		case af.stopped:
+		case allStopped:
+			if !w.scrolling {
+				return
+			}
 			w.scrolling = false
 			phase = driver.ScrollPhaseEnded
+		case !af.hasAxis:
+			// One axis stopped while the orthogonal axis is still scrolling.
+			return
 		case !w.scrolling:
 			w.scrolling = true
 			phase = driver.ScrollPhaseBegan
@@ -523,6 +608,8 @@ func (b *Backend) flushAxisFrame() {
 		}
 	} else {
 		w.scrolling = false
+		w.scrollActiveX = false
+		w.scrollActiveY = false
 	}
 	// Wayland wl_pointer.axis uses positive values for scroll down/right,
 	// matching Etch's PointerScroll convention directly.
@@ -606,11 +693,17 @@ func (b *Backend) handleKeyboardEvent(opcode uint32, args []uint64) {
 		code := argU32(args[2])
 		pressed := argU32(args[3]) == wlKeyboardStatePressed
 		if cs := b.chromeKeyboard; cs != nil {
+			if b.modalBlocksChrome(cs) {
+				return
+			}
 			key := driver.KeyForScancode(uint16(code))
 			if b.xkb != nil {
 				_, key, _ = b.xkb.translate(code)
 			}
 			cs.onKey(key, pressed)
+			return
+		}
+		if b.modalBlocksWindow(b.keyboardFocus) {
 			return
 		}
 		if pressed {
@@ -644,6 +737,9 @@ func (b *Backend) handleKeyboardEvent(opcode uint32, args []uint64) {
 		}
 		b.repeatRate = int(argI32(args[0]))
 		b.repeatDelay = time.Duration(argI32(args[1])) * time.Millisecond
+		if b.repeatRate <= 0 {
+			b.stopKeyRepeat()
+		}
 	}
 }
 
@@ -738,8 +834,12 @@ func (b *Backend) dispatchKeyEvent(w *window, evdevCode, sym uint32, key driver.
 }
 
 func (b *Backend) startKeyRepeat(evdevCode uint32) {
-	if b.repeatRate <= 0 || (b.xkb != nil && !b.xkb.keyRepeats(evdevCode)) {
+	if b.repeatRate <= 0 {
 		b.stopKeyRepeat()
+		return
+	}
+	if b.xkb != nil && !b.xkb.keyRepeats(evdevCode) {
+		// Non-repeating keys (e.g. Shift/Ctrl) must not interrupt an active repeat.
 		return
 	}
 	b.repeatKey = evdevCode
@@ -793,11 +893,40 @@ func (b *Backend) handleTouchEvent(opcode uint32, args []uint64) {
 		if len(args) < 6 {
 			return
 		}
-		b.lastInputSerial = argU32(args[0])
+		serial := argU32(args[0])
+		b.lastInputSerial = serial
+		b.lastPressSerial = serial
 		ms := argU32(args[1])
-		w := b.windows[argPtr(args[2])]
+		surf := argPtr(args[2])
 		slot := argI32(args[3])
 		x, y := argFixed(args[4]), argFixed(args[5])
+		if cs := b.chromeSurfaces[surf]; cs != nil {
+			if b.modalBlocksChrome(cs) {
+				return
+			}
+			if b.activePopup != nil && !b.activePopup.containsSurface(cs) {
+				b.activePopup.rootMenu().done = true
+				return
+			}
+			if !b.hasChromeTouch {
+				b.hasChromeTouch = true
+				b.chromeTouchSlot = slot
+				b.chromeTouchSurf = cs
+				b.chromeTouchX = x
+				b.chromeTouchY = y
+				cs.onPointerMove(x, y)
+				cs.onPointerButton(etchMouseLeft, true, x, y)
+			}
+			return
+		}
+		if b.activePopup != nil {
+			b.activePopup.rootMenu().done = true
+			return
+		}
+		w := b.windows[surf]
+		if b.modalBlocksWindow(w) {
+			return
+		}
 		fingerID, ok := b.touchPts.begin(slot, w, x, y)
 		if !ok || w == nil {
 			return
@@ -818,7 +947,19 @@ func (b *Backend) handleTouchEvent(opcode uint32, args []uint64) {
 		}
 		b.lastInputSerial = argU32(args[0])
 		ms := argU32(args[1])
-		pt, ok := b.touchPts.end(argI32(args[2]))
+		slot := argI32(args[2])
+		if b.hasChromeTouch && slot == b.chromeTouchSlot {
+			cs := b.chromeTouchSurf
+			x, y := b.chromeTouchX, b.chromeTouchY
+			b.hasChromeTouch = false
+			b.chromeTouchSurf = nil
+			if cs != nil {
+				cs.onPointerButton(etchMouseLeft, false, x, y)
+				cs.onPointerLeave()
+			}
+			return
+		}
+		pt, ok := b.touchPts.end(slot)
 		if !ok || pt.win == nil {
 			return
 		}
@@ -837,7 +978,17 @@ func (b *Backend) handleTouchEvent(opcode uint32, args []uint64) {
 			return
 		}
 		ms := argU32(args[0])
-		pt, ok := b.touchPts.move(argI32(args[1]), argFixed(args[2]), argFixed(args[3]))
+		slot := argI32(args[1])
+		x, y := argFixed(args[2]), argFixed(args[3])
+		if b.hasChromeTouch && slot == b.chromeTouchSlot {
+			b.chromeTouchX = x
+			b.chromeTouchY = y
+			if b.chromeTouchSurf != nil {
+				b.chromeTouchSurf.onPointerMove(x, y)
+			}
+			return
+		}
+		pt, ok := b.touchPts.move(slot, x, y)
 		if !ok || pt.win == nil {
 			return
 		}
@@ -852,6 +1003,14 @@ func (b *Backend) handleTouchEvent(opcode uint32, args []uint64) {
 		})
 		b.emitTouchGestureEvents(pt.win, ms, pt.win.touch.Move(uintptr(pt.id), pt.x, pt.y))
 	case 4: // cancel
+		if b.hasChromeTouch {
+			cs := b.chromeTouchSurf
+			b.hasChromeTouch = false
+			b.chromeTouchSurf = nil
+			if cs != nil {
+				cs.onPointerLeave()
+			}
+		}
 		now := driver.MonotonicNow()
 		for _, pt := range b.touchPts.reset() {
 			if pt.win == nil {
@@ -1007,6 +1166,8 @@ func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 		b.textInputFocus = w
 		b.imePending = imePending{}
 		b.imeComposing = false
+		b.textInputEnabled = false
+		b.imeSyncDeferred = false
 		if w != nil && w.textInputState.Active {
 			b.syncTextInput(w)
 		}
@@ -1014,7 +1175,9 @@ func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 		b.clearIMEComposition(b.textInputFocus, true)
 		b.textInputFocus = nil
 		b.imePending = imePending{}
-		if b.textInput != 0 {
+		b.imeSyncDeferred = false
+		if b.textInput != 0 && b.textInputEnabled {
+			b.textInputEnabled = false
 			b.wl.call(b.textInput, 2 /* disable */)
 			b.wl.call(b.textInput, 7 /* commit */)
 		}
@@ -1046,14 +1209,22 @@ func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 		if w == nil || w.h == nil || w.closed {
 			return
 		}
-		if pend.hasDelete {
+		b.imeInDone = true
+		// zwp_text_input_v3 order: clear existing preedit before deleting
+		// surrounding text or committing text, then install the new preedit.
+		hasNewPreedit := pend.hasPreedit && pend.preedit != ""
+		hasNewCommit := pend.hasCommit && pend.commit != ""
+		if b.imeComposing && (pend.hasDelete || hasNewCommit || !hasNewPreedit) {
+			canceled := !pend.hasCommit && !pend.hasDelete && !hasNewPreedit
+			b.clearIMEComposition(w, canceled)
+		}
+		if pend.hasDelete && w.textInputState.Purpose != driver.TextPurposePassword {
 			applyDeleteSurrounding(w, pend.delBefore, pend.delAfter)
 		}
-		if pend.hasCommit && pend.commit != "" {
-			b.clearIMEComposition(w, false)
+		if hasNewCommit {
 			w.commitText(pend.commit)
 		}
-		if pend.hasPreedit && pend.preedit != "" {
+		if hasNewPreedit {
 			b.imeComposing = true
 			beg := byteOffsetToRune(pend.preedit, pend.preeditBeg)
 			end := byteOffsetToRune(pend.preedit, pend.preeditEnd)
@@ -1076,8 +1247,13 @@ func (b *Backend) handleTextInputEvent(opcode uint32, args []uint64) {
 					Timestamp:           driver.MonotonicNow(),
 				})
 			}
-		} else {
-			b.clearIMEComposition(w, !pend.hasCommit)
+		}
+		b.imeInDone = false
+		if b.imeSyncDeferred {
+			b.imeSyncDeferred = false
+			if b.textInputFocus == w && !w.closed {
+				b.syncTextInput(w)
+			}
 		}
 	}
 }
@@ -1104,21 +1280,33 @@ func (b *Backend) syncTextInput(w *window) {
 	if b.textInput == 0 {
 		return
 	}
+	if b.imeInDone {
+		b.imeSyncDeferred = true
+		return
+	}
 	wl := b.wl
 	t := w.textInputState
 	if !t.Active || t.NoInputMethod {
 		b.imeComposing = false
-		wl.call(b.textInput, 2 /* disable */)
-		wl.call(b.textInput, 7 /* commit */)
-		wl.displayFlush(b.display)
+		if b.textInputEnabled {
+			b.textInputEnabled = false
+			wl.call(b.textInput, 2 /* disable */)
+			wl.call(b.textInput, 7 /* commit */)
+			wl.displayFlush(b.display)
+		}
 		return
 	}
-	wl.call(b.textInput, 1 /* enable */)
-	text, cur, anc := surroundingForTextInput(t)
-	wl.marshalStr(b.textInput, 3 /* set_surrounding_text */, text,
-		int32Arg(int32(cur)),
-		int32Arg(int32(anc)),
-	)
+	if !b.textInputEnabled {
+		b.textInputEnabled = true
+		wl.call(b.textInput, 1 /* enable */)
+	}
+	if t.Purpose != driver.TextPurposePassword {
+		text, cur, anc := surroundingForTextInput(t)
+		wl.marshalStr(b.textInput, 3 /* set_surrounding_text */, text,
+			int32Arg(int32(cur)),
+			int32Arg(int32(anc)),
+		)
+	}
 	hint, purpose := textInputContentType(t.Purpose)
 	wl.call(b.textInput, 5 /* set_content_type */, uint64(hint), uint64(purpose))
 	wl.call(b.textInput, 6, /* set_cursor_rectangle */

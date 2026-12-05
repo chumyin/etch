@@ -745,10 +745,13 @@ func TestChromeCanvasPopupMessageBoxAndButtons(t *testing.T) {
 			{idx: 1, label: "Delete", x: 300, y: 120, w: 90, h: 32, isDefault: true, destructive: true},
 			{idx: 0, label: "Cancel", x: 200, y: 120, w: 90, h: 32},
 		},
-		checkRect: image.Rect(20, 80, 200, 104),
-		hoverBtn:  -1,
+		checkRect:  image.Rect(20, 80, 200, 104),
+		hoverBtn:   -1,
+		pressedBtn: -1,
+		focusIdx:   -1,
 	}
-	mb.onPointerButton(0, false, 40, 90) // toggle checkbox
+	mb.onPointerButton(0, true, 40, 90)  // press checkbox
+	mb.onPointerButton(0, false, 40, 90) // release checkbox
 	if !mb.checked {
 		t.Fatal("MessageBox checkbox click did not toggle")
 	}
@@ -826,19 +829,27 @@ func TestChromeCJKHiDPIAndAccelerators(t *testing.T) {
 
 	// Verify parent+child submenu state machine (non-blocking single root loop).
 	root := &popupMenu{
+		width:         200,
+		height:        72,
+		contentHeight: 72,
 		rows: []popupMenuRow{
 			{item: &driver.MenuItem{ID: 10, Label: "低速", Enabled: true, Visible: true}, y: 6, h: 30},
 			{item: &driver.MenuItem{ID: 20, Label: "嵌套子菜单", Enabled: true, Visible: true}, hasSub: true, y: 36, h: 30},
 		},
 		hoverIdx:   1,
+		pressedIdx: -1,
 		openSubIdx: 1,
 	}
 	child := &popupMenu{
-		parentMenu: root,
+		parentMenu:    root,
+		width:         160,
+		height:        42,
+		contentHeight: 42,
 		rows: []popupMenuRow{
 			{item: &driver.MenuItem{ID: 21, Label: "子项 A", Enabled: true, Visible: true}, y: 6, h: 30},
 		},
 		hoverIdx:   0,
+		pressedIdx: -1,
 		openSubIdx: -1,
 	}
 	root.child = child
@@ -852,6 +863,7 @@ func TestChromeCJKHiDPIAndAccelerators(t *testing.T) {
 	// Re-attach child: clicking a child item chooses it on root and finishes root.
 	root.child = child
 	root.openSubIdx = 1
+	child.onPointerButton(0, true, 10, 15)
 	child.onPointerButton(0, false, 10, 15)
 	if !root.done || root.chosenID != 21 {
 		t.Fatalf("child click: done=%v chosenID=%d, want (true, 21)", root.done, root.chosenID)
@@ -866,6 +878,7 @@ func TestChromeCJKHiDPIAndAccelerators(t *testing.T) {
 	if root.child != nil || root.hoverIdx != 0 {
 		t.Fatalf("hover parent non-submenu row: child=%v hoverIdx=%d, want (nil, 0)", root.child, root.hoverIdx)
 	}
+	root.onPointerButton(0, true, 10, 15)
 	root.onPointerButton(0, false, 10, 15)
 	if !root.done || root.chosenID != 10 {
 		t.Fatalf("click parent item: done=%v chosenID=%d, want (true, 10)", root.done, root.chosenID)

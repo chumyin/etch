@@ -66,6 +66,7 @@ type Backend struct {
 	layerShell         uintptr
 	dataControlMgr     uintptr
 	dataControlDev     uintptr
+	dataControlExt     bool
 	seat               uintptr
 	seatCaps           uint32
 	pointer            uintptr
@@ -96,6 +97,7 @@ type Backend struct {
 	heldModSides         uint8
 	lastEnterSerial      uint32
 	lastButtonSerial     uint32
+	lastPressSerial      uint32
 	lastInputSerial      uint32
 	axisFrame            pointerAxisFrame
 	repeatDelay          time.Duration
@@ -104,10 +106,20 @@ type Backend struct {
 	repeatActive         bool
 	imePending           imePending
 	imeComposing         bool
+	textInputEnabled     bool
+	imeInDone            bool
+	imeSyncDeferred      bool
+	hasChromeTouch       bool
+	chromeTouchSlot      int32
+	chromeTouchSurf      chromeSurface
+	chromeTouchX         float64
+	chromeTouchY         float64
 	popupRepositionToken uint32
 	pendingToken         string
 	appHidden            bool
 	activePopup          *popupMenu
+	activeModal          *messageBox
+	loopErr              error
 
 	// Theme & launcher state.
 	themeSource string
@@ -281,10 +293,17 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 	// third (when a keyboard exists) receives the initial XKB keymap and repeat_info.
 	b.reg = wl.create(disp, 1 /* WL_DISPLAY_GET_REGISTRY */, wl.ifaceRegistry)
 	wl.listen(b.reg, b.handleRegistryEvent)
-	wl.displayRoundtrip(disp)
-	wl.displayRoundtrip(disp)
-	if b.keyboard != 0 {
-		wl.displayRoundtrip(disp)
+	for range 2 {
+		if wl.displayRoundtrip(disp) < 0 {
+			errCode := wl.displayGetError(disp)
+			b.cleanup()
+			return errWayland("initial wl_display_roundtrip failed (error " + strconv.Itoa(int(errCode)) + ")")
+		}
+	}
+	if b.keyboard != 0 && wl.displayRoundtrip(disp) < 0 {
+		errCode := wl.displayGetError(disp)
+		b.cleanup()
+		return errWayland("keyboard wl_display_roundtrip failed (error " + strconv.Itoa(int(errCode)) + ")")
 	}
 
 	if b.compositor == 0 || b.xdgWmBase == 0 {
@@ -331,6 +350,9 @@ func (b *Backend) handleRegistryEvent(opcode uint32, args []uint64) {
 		b.viewporter = wl.bindGlobal(b.reg, name, iface, wl.ifaceViewporter, 1)
 	case "wp_cursor_shape_manager_v1":
 		b.cursorShapeMgr = wl.bindGlobal(b.reg, name, iface, wl.ifaceCursorShapeManager, 1)
+		if b.pointer != 0 && b.cursorShapeDev == 0 {
+			b.cursorShapeDev = wl.create(b.cursorShapeMgr, 1 /* get_pointer */, wl.ifaceCursorShapeDevice, uint64(b.pointer))
+		}
 	case "xdg_activation_v1":
 		b.activation = wl.bindGlobal(b.reg, name, iface, wl.ifaceXdgActivation, 1)
 	case "zxdg_exporter_v2":
@@ -352,10 +374,21 @@ func (b *Backend) handleRegistryEvent(opcode uint32, args []uint64) {
 		}
 	case "zwlr_layer_shell_v1":
 		b.layerShell = wl.bindGlobal(b.reg, name, iface, wl.ifaceLayerShell, min(ver, 4))
+	case "ext_data_control_manager_v1":
+		if b.dataControlMgr == 0 {
+			b.dataControlMgr = wl.bindGlobal(b.reg, name, iface, wl.ifaceExtDataControlManager, 1)
+			b.dataControlExt = true
+			if b.seat != 0 && b.dataControlDev == 0 {
+				b.initDataControl()
+			}
+		}
 	case "zwlr_data_control_manager_v1":
-		b.dataControlMgr = wl.bindGlobal(b.reg, name, iface, wl.ifaceDataControlManager, min(ver, 2))
-		if b.seat != 0 && b.dataControlDev == 0 {
-			b.initDataControl()
+		if b.dataControlMgr == 0 {
+			b.dataControlMgr = wl.bindGlobal(b.reg, name, iface, wl.ifaceDataControlManager, min(ver, 2))
+			b.dataControlExt = false
+			if b.seat != 0 && b.dataControlDev == 0 {
+				b.initDataControl()
+			}
 		}
 	case "wl_seat":
 		if b.seat == 0 {
@@ -384,6 +417,11 @@ func (b *Backend) handleRegistryEvent(opcode uint32, args []uint64) {
 					info.refreshHz = float64(argI32(a[3])) / 1000.0
 				}
 			case 2: // done
+				for _, w := range b.windows {
+					if !w.closed && w.fractionalScale == 0 && w.outputs[out] {
+						w.syncOutputScale()
+					}
+				}
 				if b.h != nil {
 					b.h.DisplaysChanged()
 				}
@@ -490,18 +528,40 @@ func (b *Backend) onFrameTimerTick() {
 	}
 }
 
+func (b *Backend) stepLoop() error {
+	if b.loopErr != nil {
+		return b.loopErr
+	}
+	if b.loop == nil || b.display == 0 {
+		return nil
+	}
+	if err := b.loop.step(b.wl, b.display); err != nil {
+		b.loopErr = err
+		return err
+	}
+	return nil
+}
+
+func (b *Backend) grabSerial() uint32 {
+	if b.lastPressSerial != 0 {
+		return b.lastPressSerial
+	}
+	return b.lastInputSerial
+}
+
 func (b *Backend) Run() error {
 	if b.h != nil {
 		b.h.Ready()
 	}
-	for !b.loop.quit.Load() {
-		if err := b.loop.step(b.wl, b.display); err != nil {
+	for !b.loop.quit.Load() && b.loopErr == nil {
+		if err := b.stepLoop(); err != nil {
 			b.cleanup()
 			return err
 		}
 	}
+	err := b.loopErr
 	b.cleanup()
-	return nil
+	return err
 }
 
 func (b *Backend) Quit() {
@@ -512,6 +572,7 @@ func (b *Backend) Quit() {
 }
 
 func (b *Backend) cleanup() {
+	b.abortActivePopup()
 	// Close child popups before their parent toplevel/layer surfaces so
 	// compositors never raise xdg_wm_base::not_the_topmost_popup or
 	// defunct_surfaces errors.
@@ -588,9 +649,7 @@ func (b *Backend) Signal() {
 }
 
 func (b *Backend) Step() {
-	if b.loop != nil && b.display != 0 {
-		_ = b.loop.step(b.wl, b.display)
-	}
+	_ = b.stepLoop()
 }
 
 func (b *Backend) Wake() {

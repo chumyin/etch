@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"math"
 	"strings"
 
 	"github.com/ekesti/etch/internal/os/driver"
@@ -26,7 +27,7 @@ const (
 	popupRightPad      = 14
 	popupLabelTrailPad = 18
 	popupRightColGap   = 22
-	popupSubmenuGap    = 2
+	popupSubmenuGap    = 0
 )
 
 // formatAccelerator converts Etch cross-platform accelerator tokens to Linux display labels.
@@ -76,18 +77,22 @@ type popupMenu struct {
 	xdgSurf    uintptr
 	xdgPop     uintptr
 
-	rows       []popupMenuRow
-	width      int
-	height     int
-	scale      float64
-	hasChecks  bool
-	hoverIdx   int
-	openSubIdx int
-	done       bool
-	chosenID   int
-	configured bool
-	dark       bool
-	rtl        bool
+	rows          []popupMenuRow
+	width         int
+	height        int
+	contentHeight int
+	scrollY       int
+	scale         float64
+	hasChecks     bool
+	hoverIdx      int
+	pressedIdx    int
+	openSubIdx    int
+	grabSerial    uint32
+	done          bool
+	chosenID      int
+	configured    bool
+	dark          bool
+	rtl           bool
 }
 
 func (pm *popupMenu) rootMenu() *popupMenu {
@@ -104,6 +109,18 @@ func (pm *popupMenu) deepest() *popupMenu {
 		cur = cur.child
 	}
 	return cur
+}
+
+func (pm *popupMenu) containsSurface(cs chromeSurface) bool {
+	if pm == nil || cs == nil {
+		return false
+	}
+	for cur := pm.rootMenu(); cur != nil; cur = cur.child {
+		if cur == cs {
+			return true
+		}
+	}
+	return false
 }
 
 func (pm *popupMenu) textX() int {
@@ -182,13 +199,21 @@ func (b *Backend) abortActivePopup() {
 }
 
 func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *window, parentXdgSurf uintptr, parentMenu *popupMenu, anchor driver.Rect, grab bool) *popupMenu {
+	var grabSerial uint32
+	if parentMenu != nil {
+		grabSerial = parentMenu.rootMenu().grabSerial
+	} else {
+		grabSerial = b.grabSerial()
+	}
 	pm := &popupMenu{
 		b:          b,
 		parent:     parent,
 		parentMenu: parentMenu,
 		scale:      chromeScaleFor(b, parent),
 		hoverIdx:   -1,
+		pressedIdx: -1,
 		openSubIdx: -1,
+		grabSerial: grabSerial,
 		dark:       theme{b}.IsDark(),
 		rtl:        rtl,
 	}
@@ -237,7 +262,8 @@ func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *wi
 		return nil
 	}
 	pm.width = min(maxW, popupMaxWidth)
-	pm.height = y + popupPadY
+	pm.contentHeight = y + popupPadY
+	pm.height = pm.contentHeight
 
 	if !pm.layer.initSurface(b, pm) {
 		return nil
@@ -276,11 +302,26 @@ func (b *Backend) createPopupMenu(items []*driver.MenuItem, rtl bool, parent *wi
 	}
 	pm.xdgPop = wl.create(pm.xdgSurf, xdgSurfaceGetPopup, wl.ifaceXdgPopup, uint64(parentXdgSurf), uint64(posObj))
 	wl.marshalDestroy(posObj, wlOpDestroy)
-	if grab && b.seat != 0 && b.lastInputSerial != 0 {
-		wl.call(pm.xdgPop, xdgPopupGrab, uint64(b.seat), uint64(b.lastInputSerial))
+	// Grab both root and child submenus with the same serial so Mutter keeps
+	// the entire cascade in one valid grab tree.
+	if b.seat != 0 && pm.grabSerial != 0 {
+		wl.call(pm.xdgPop, xdgPopupGrab, uint64(b.seat), uint64(pm.grabSerial))
 	}
-	wl.listen(pm.xdgPop, func(op uint32, _ []uint64) {
-		if op == xdgPopupEvDone {
+	wl.listen(pm.xdgPop, func(op uint32, a []uint64) {
+		switch op {
+		case xdgPopupEvConfigure:
+			if len(a) >= 4 {
+				ch := int(argI32(a[3]))
+				if ch > 0 {
+					if ch < pm.contentHeight {
+						pm.height = max(ch, popupRowHeight+2*popupPadY)
+					} else {
+						pm.height = pm.contentHeight
+					}
+					pm.clampScroll()
+				}
+			}
+		case xdgPopupEvDone:
 			if pm.parentMenu != nil {
 				pm.parentMenu.closeChild()
 			} else {
@@ -322,7 +363,7 @@ func (pm *popupMenu) openSubmenu(rowIdx int, selectFirst bool) {
 	pm.closeChild()
 	// Anchor spans the full width of the parent popup so SideRight places the
 	// submenu outside the right edge, and FLIP_X flips it outside the left edge.
-	anchor := driver.Rect{X: 0, Y: row.y - popupPadY, Width: pm.width, Height: row.h}
+	anchor := driver.Rect{X: 0, Y: row.y - pm.scrollY - popupPadY, Width: pm.width, Height: row.h}
 	child := pm.b.createPopupMenu(row.item.Submenu.Items, pm.rtl, pm.parent, pm.xdgSurf, pm, anchor, false)
 	if child == nil {
 		return
@@ -344,12 +385,46 @@ func (pm *popupMenu) selectFirst() {
 	}
 }
 
+func (pm *popupMenu) clampScroll() {
+	maxScroll := max(pm.contentHeight-pm.height, 0)
+	if pm.scrollY < 0 {
+		pm.scrollY = 0
+	} else if pm.scrollY > maxScroll {
+		pm.scrollY = maxScroll
+	}
+}
+
+func (pm *popupMenu) ensureRowVisible(idx int) {
+	if idx < 0 || idx >= len(pm.rows) || pm.contentHeight <= pm.height {
+		return
+	}
+	row := pm.rows[idx]
+	if row.y < pm.scrollY+popupPadY {
+		pm.scrollY = row.y - popupPadY
+	} else if row.y+row.h > pm.scrollY+pm.height-popupPadY {
+		pm.scrollY = row.y + row.h - pm.height + popupPadY
+	}
+	pm.clampScroll()
+}
+
 func (pm *popupMenu) stepSelection(dir int) {
 	n := len(pm.rows)
+	if n == 0 || dir == 0 {
+		return
+	}
+	start := pm.hoverIdx
+	if start < 0 || start >= n {
+		if dir > 0 {
+			start = -1
+		} else {
+			start = n
+		}
+	}
 	for step := 1; step <= n; step++ {
-		next := (pm.hoverIdx + dir*step + n) % n
+		next := ((start+dir*step)%n + n) % n
 		if pm.rows[next].clickable() {
 			pm.hoverIdx = next
+			pm.ensureRowVisible(next)
 			pm.render()
 			return
 		}
@@ -399,18 +474,22 @@ func (pm *popupMenu) render() {
 
 	textX := pm.textX()
 	for i, row := range pm.rows {
+		ry := row.y - pm.scrollY
+		if ry+row.h <= popupPadY-2 || ry >= pm.height-(popupPadY-2) {
+			continue
+		}
 		if row.sep {
-			c.fillHairlineH(popupSepPadX, row.y+row.h/2, pm.width-2*popupSepPadX, pal.separator)
+			c.fillHairlineH(popupSepPadX, ry+row.h/2, pm.width-2*popupSepPadX, pal.separator)
 			continue
 		}
 		if i == pm.hoverIdx && row.item.Enabled {
-			c.fillRoundRect(popupHoverInsetX, row.y+popupHoverInsetY, pm.width-2*popupHoverInsetX, row.h-2*popupHoverInsetY, popupHoverRadius, pal.hover)
+			c.fillRoundRect(popupHoverInsetX, ry+popupHoverInsetY, pm.width-2*popupHoverInsetX, row.h-2*popupHoverInsetY, popupHoverRadius, pal.hover)
 		}
 		tc := pal.text
 		if !row.item.Enabled {
 			tc = pal.muted
 		}
-		cy := float64(row.y) + float64(row.h)/2.0
+		cy := float64(ry) + float64(row.h)/2.0
 		if row.item.Checked {
 			if row.item.Type == driver.MenuItemRadio {
 				c.drawCircle(popupCheckCenterX, cy, popupRadioRadius, pal.accent)
@@ -432,19 +511,41 @@ func (pm *popupMenu) render() {
 			c.drawSubmenuChevron(float64(pm.width-popupRightPad), cy, pal.muted)
 		}
 	}
+	if pm.contentHeight > pm.height {
+		// Re-stroke rounded border cleanly over clipped scroll content.
+		c.strokeRoundRect(0, 0, pm.width, pm.height, popupCornerRadius, pal.border)
+	}
 
 	pm.layer.present(c, false)
 }
 
-func (pm *popupMenu) onPointerMove(_, y float64) {
-	idx := -1
-	yi := int(y)
+func (pm *popupMenu) rowAt(x, y float64) int {
+	if x < 0 || x >= float64(pm.width) || y < 0 || y >= float64(pm.height) {
+		return -1
+	}
+	yi := int(y) + pm.scrollY
 	for i, row := range pm.rows {
 		if !row.sep && yi >= row.y && yi < row.y+row.h {
-			idx = i
-			break
+			return i
 		}
 	}
+	return -1
+}
+
+func (pm *popupMenu) onPointerScroll(dy float64) {
+	if pm.contentHeight <= pm.height || dy == 0 {
+		return
+	}
+	prev := pm.scrollY
+	pm.scrollY += int(math.Round(dy))
+	pm.clampScroll()
+	if pm.scrollY != prev {
+		pm.render()
+	}
+}
+
+func (pm *popupMenu) onPointerMove(x, y float64) {
+	idx := pm.rowAt(x, y)
 	if idx != pm.hoverIdx {
 		pm.hoverIdx = idx
 		pm.render()
@@ -457,6 +558,7 @@ func (pm *popupMenu) onPointerMove(_, y float64) {
 }
 
 func (pm *popupMenu) onPointerLeave() {
+	pm.pressedIdx = -1
 	if pm.child != nil && pm.openSubIdx >= 0 {
 		// Keep the submenu's parent row highlighted while the pointer moves
 		// from the parent menu into the open submenu.
@@ -472,12 +574,21 @@ func (pm *popupMenu) onPointerLeave() {
 	}
 }
 
-func (pm *popupMenu) onPointerButton(btn int, pressed bool, _, y float64) {
-	if btn != etchMouseLeft || pressed {
+func (pm *popupMenu) onPointerButton(btn int, pressed bool, x, y float64) {
+	if btn != etchMouseLeft {
 		return
 	}
-	pm.onPointerMove(0, y)
-	pm.activateRow(pm.hoverIdx, false)
+	idx := pm.rowAt(x, y)
+	if pressed {
+		pm.pressedIdx = idx
+		return
+	}
+	downIdx := pm.pressedIdx
+	pm.pressedIdx = -1
+	if idx >= 0 && idx == downIdx {
+		pm.hoverIdx = idx
+		pm.activateRow(idx, false)
+	}
 }
 
 func (pm *popupMenu) onKey(key driver.Key, pressed bool) {

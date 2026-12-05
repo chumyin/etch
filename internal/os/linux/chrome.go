@@ -161,8 +161,8 @@ func chromeScaleFor(b *Backend, parent *window) float64 {
 }
 
 func (b *Backend) runChromeLoop(done *bool) {
-	for !*done && !b.loop.quit.Load() {
-		if err := b.loop.step(b.wl, b.display); err != nil {
+	for !*done && !b.loop.quit.Load() && b.loopErr == nil {
+		if err := b.stepLoop(); err != nil {
 			break
 		}
 	}
