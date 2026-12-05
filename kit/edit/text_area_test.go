@@ -154,3 +154,89 @@ func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
 		t.Fatalf("expected vertical scroll offset > 0 after moving to bottom, got %.2f", sy)
 	}
 }
+
+func TestTextAreaCustomRenderPaddingWrapAndScrollCaretCoords(t *testing.T) {
+	val := ui.NewState("line zero\nline one\nline two\nline three\nline four\nline five\nline six")
+	sc := ui.NewScrollState()
+	var editorKey ui.NodeKey
+	var lastRender edit.TextAreaRenderState
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		editorKey = edit.TextArea(c.KeyStr("editor"), val, edit.TextAreaOpts{
+			Style:  text.Style{Size: 14},
+			Scroll: sc,
+			Render: func(c *ui.Ctx, st edit.TextAreaRenderState) {
+				lastRender = st
+				ui.Text(c, st.DisplayText, text.Style{Size: 14})
+			},
+		}).Size(ui.Px(220), ui.Px(60)).PadAll(12).Key()
+	}, uitest.TestViewOptions{Width: 260, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.View.Focus(editorKey)
+	// Caret is at end of document (line 6). Record its content-space Y before & after scrolling.
+	tv.StepFrame(16 * time.Millisecond)
+	unscrolledY := lastRender.CaretRect.Y
+	sc.ScrollTo(0, 30)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyLeft})
+	tv.StepFrame(16 * time.Millisecond)
+	scrolledY := lastRender.CaretRect.Y
+	if unscrolledY <= 0 {
+		t.Fatalf("expected positive CaretRect.Y on line 6, got %.2f", unscrolledY)
+	}
+	if scrolledY < unscrolledY-2 || scrolledY > unscrolledY+2 {
+		t.Fatalf("TextAreaRenderState.CaretRect.Y shifted across scroll (unscrolled=%.2f scrolled=%.2f); must remain in content coordinates", unscrolledY, scrolledY)
+	}
+}
+
+func TestTextInputAndTextAreaDefaultCaretAndNoOpMarkedText(t *testing.T) {
+	inVal := ui.NewState("hi")
+	caretCol := ui.Hex(0xFF0000)
+	onChanges := 0
+	var inKey ui.NodeKey
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0xFFFFFF)).Body(func() {
+			inKey = edit.TextInput(c.KeyStr("in"), inVal, edit.TextInputOpts{
+				Style:      text.Style{Size: 14},
+				CaretColor: &caretCol,
+				OnChange:   func(string) { onChanges++ },
+			}).Size(ui.Px(160), ui.Px(32)).PadXY(8, 0).Key()
+		})
+	}, uitest.TestViewOptions{Width: 180, Height: 48, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.View.Focus(inKey)
+	tv.StepFrame(16 * time.Millisecond)
+
+	// Verify default TextInput (Render == nil) renders the red caret pixel when focused.
+	w, h, pix := tv.Readback()
+	foundRed := false
+	for y := 0; y < h && !foundRed; y++ {
+		for x := 0; x < w; x++ {
+			off := (y*w + x) * 4
+			if pix[off] > 200 && pix[off+1] < 50 && pix[off+2] < 50 {
+				foundRed = true
+				break
+			}
+		}
+	}
+	if !foundRed {
+		t.Fatal("expected default TextInput to render visible CaretColor when focused")
+	}
+
+	// No-op SetMarkedText(nil, "", 0..0) must not spuriously fire OnChange.
+	st := tv.Harness.TextInputState()
+	st.Client.SetMarkedText(nil, "", input.TextRange{})
+	if onChanges != 0 {
+		t.Fatalf("no-op SetMarkedText fired OnChange %d times, want 0", onChanges)
+	}
+}

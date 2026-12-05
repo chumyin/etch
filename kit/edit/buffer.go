@@ -1154,7 +1154,7 @@ func (b *TextBuffer) SetMarkedText(r *input.TextRange, txt string, sel input.Tex
 	b.affinity = text.Downstream
 	b.hasPreferredX = false
 	b.preferredCol = -1
-	b.publish(true)
+	b.publish(a != e || len(ins) > 0)
 }
 
 // UnmarkText implements input.TextInputClient.

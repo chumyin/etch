@@ -2,6 +2,7 @@ package edit
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -37,6 +38,8 @@ type TextAreaOpts struct {
 	Style            text.Style
 	TextColor        *ui.Color
 	PlaceholderColor *ui.Color
+	CaretColor       *ui.Color
+	SelectionColor   *ui.Color
 	Disabled         bool
 	ReadOnly         bool
 	Invalid          bool
@@ -63,6 +66,9 @@ type TextAreaOpts struct {
 func (fc *textFieldCtrl) wrapWidth(noWrap bool) float32 {
 	if noWrap || !fc.hasRootBounds {
 		return 0
+	}
+	if fc.hasTextBounds && fc.textBounds.W > 0 {
+		return float32(fc.textBounds.W)
 	}
 	ox := float32(0)
 	if fc.hasTextBounds {
@@ -230,6 +236,15 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 		})
 	}
 
+	updateWrapLayout := func() {
+		wrapW := ctrl.wrapWidth(o.NoWrap)
+		if ts != nil && !o.NoWrap && wrapW > 0 && wrapW != ctrl.lastWrapW {
+			ctrl.lastWrapW = wrapW
+			sx, sy := scrollOffset()
+			buf.SetLayout(shapeForWidth(buf.DisplayText(), wrapW), sx, sy, buf.lineHeight)
+		}
+	}
+
 	h = h.
 		Disabled(o.Disabled).
 		OnFocus(func(visible bool) {
@@ -248,12 +263,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 			ctrl.rootBounds = bounds
 			ctrl.hasRootBounds = true
 			ctrl.updateOrigin()
-			wrapW := ctrl.wrapWidth(o.NoWrap)
-			if ts != nil && !o.NoWrap && wrapW > 0 && wrapW != ctrl.lastWrapW {
-				ctrl.lastWrapW = wrapW
-				sx, sy := scrollOffset()
-				buf.SetLayout(shapeForWidth(buf.DisplayText(), wrapW), sx, sy, buf.lineHeight)
-			}
+			updateWrapLayout()
 		}).
 		Input(ui.Input{
 			Opaque: true,
@@ -368,44 +378,98 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				empty := buf.RuneCount() == 0
 				focused := fieldKey != 0 && c.IsFocused(fieldKey)
 
+				sx, sy := scrollOffset()
+				contentCaret := buf.CaretRect()
+				contentSel := buf.SelectionRects()
+				if o.Scroll != nil {
+					contentCaret.X += float64(sx)
+					contentCaret.Y += float64(sy)
+					for i := range contentSel {
+						contentSel[i].X += float64(sx)
+						contentSel[i].Y += float64(sy)
+					}
+				}
+
 				if o.Render != nil {
 					marked, hasMarked := buf.MarkedRange()
 					ox, oy := ctrl.rootBounds.X, ctrl.rootBounds.Y
-					o.Render(c, TextAreaRenderState{
-						Handle:         h,
-						Text:           buf.Text(),
-						DisplayText:    disp,
-						Placeholder:    o.Placeholder,
-						Empty:          empty,
-						Focused:        focused,
-						Selection:      buf.Selection().Range,
-						RuneSelection:  buf.RuneSelection(),
-						CaretRect:      buf.CaretRect(),
-						SelectionRects: buf.SelectionRects(),
-						MarkedRange:    marked,
-						HasMarked:      hasMarked,
-						Disabled:       o.Disabled,
-						ReadOnly:       o.ReadOnly,
-						Invalid:        o.Invalid,
-						LineCount:      buf.LineCount(),
-						LineBoxes:      buf.LineBoxes(ox, oy),
-						Buffer:         buf,
-					})
+					ui.Box(c.KeyStr("_content")).Size(ui.Fill, ui.Hug).
+						OnLayout(func(bounds, _ geom.RectF) {
+							ctrl.textBounds = bounds
+							ctrl.hasTextBounds = true
+							ctrl.updateOrigin()
+							updateWrapLayout()
+						}).
+						Body(func() {
+							o.Render(c, TextAreaRenderState{
+								Handle:         h,
+								Text:           buf.Text(),
+								DisplayText:    disp,
+								Placeholder:    o.Placeholder,
+								Empty:          empty,
+								Focused:        focused,
+								Selection:      buf.Selection().Range,
+								RuneSelection:  buf.RuneSelection(),
+								CaretRect:      contentCaret,
+								SelectionRects: contentSel,
+								MarkedRange:    marked,
+								HasMarked:      hasMarked,
+								Disabled:       o.Disabled,
+								ReadOnly:       o.ReadOnly,
+								Invalid:        o.Invalid,
+								LineCount:      buf.LineCount(),
+								LineBoxes:      buf.LineBoxes(ox, oy),
+								Buffer:         buf,
+							})
+						})
 					return
 				}
 
-				th := ui.TextState(c, buf.displayState, o.Style).
-					NoWrap(o.NoWrap).
+				caretPaint := resolveCaretPaint(o.CaretColor, o.TextColor)
+				selPaint := resolveSelectionPaint(o.SelectionColor)
+				showCaret := focused && !o.Disabled
+				ui.Box(c.KeyStr("_content")).Size(ui.Fill, ui.Hug).
 					OnLayout(func(bounds, _ geom.RectF) {
 						ctrl.textBounds = bounds
 						ctrl.hasTextBounds = true
 						ctrl.updateOrigin()
+						updateWrapLayout()
+					}).
+					Draw(func(p *paint.Painter, _ geom.RectF) {
+						if !showCaret || len(contentSel) == 0 {
+							return
+						}
+						for _, sr := range contentSel {
+							p.FillRoundedRect(sr, 2, selPaint)
+						}
+					}).
+					DrawOver(func(p *paint.Painter, _ geom.RectF) {
+						if !showCaret {
+							return
+						}
+						cx, cy := contentCaret.X, contentCaret.Y
+						if empty {
+							cx, cy = 0, 0
+						}
+						ch := contentCaret.H
+						if ch < 12 {
+							ch = float64(buf.effectiveLineHeight())
+						}
+						p.FillRoundedRect(geom.RectF{
+							X: max(0, cx),
+							Y: max(0, cy+1),
+							W: 1.5,
+							H: max(ch-2, 12),
+						}, 0.75, caretPaint)
+					}).
+					Body(func() {
+						th := ui.TextState(c, buf.displayState, o.Style).NoWrap(o.NoWrap)
+						if empty && o.PlaceholderColor != nil {
+							th = th.Fg(*o.PlaceholderColor)
+						} else if o.TextColor != nil {
+							th = th.Fg(*o.TextColor)
+						}
 					})
-				if empty && o.PlaceholderColor != nil {
-					th = th.Fg(*o.PlaceholderColor)
-				} else if o.TextColor != nil {
-					th = th.Fg(*o.TextColor)
-				}
 			})
 		})
 
