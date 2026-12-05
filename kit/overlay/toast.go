@@ -361,7 +361,7 @@ func Toaster(
 					shown := ent.shown
 					dismissible := boolDefault(it.Spec.Dismissible, true)
 
-					ui.PresenceWhen(c.KeyU64(id), shown, true, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+					ui.Presence(c.KeyU64(id), shown, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 						ent.seenInBuild = true
 
 						if _, done := slot.announced[id]; !done && shown {

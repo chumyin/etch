@@ -425,7 +425,7 @@ func renderCollapsiblePanel(
 	body func(c *ui.Ctx, st ui.PresenceState),
 ) {
 	if !keepMounted {
-		ui.PresenceWhen(c, isOpen, true, spec, func(c *ui.Ctx, st ui.PresenceState) {
+		ui.Presence(c, isOpen, spec, func(c *ui.Ctx, st ui.PresenceState) {
 			panel := ui.Col(c.KeyStr("panel")).Access(ui.Access{
 				Role:  input.RoleRegion,
 				Label: label,

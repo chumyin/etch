@@ -196,7 +196,7 @@ func Popover(
 		}
 
 		contentRole := popoverContentRole(hasPopup)
-		ui.PresenceWhen(c, isOpen, true, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 			p := ui.Portal(c.KeyStr("content"), ui.PortalOpts{
 				ZOrder:           o.ZOrder,
 				Modal:            o.Modal,

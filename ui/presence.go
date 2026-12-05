@@ -334,17 +334,10 @@ func makePresenceScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*Ctx) {
 // then deterministically unmounts and frees GPU/layer/anchor/binding resources.
 // Flipping shown back to true mid-exit reverses smoothly in place without flicker.
 // Presence mounts body while shown is true and keeps it mounted through exit
-// transitions until the transition settles. Like Scope, steady parent rebuilds
-// do not rebuild body unless shown or phase changes; use PresenceWhen when
-// parent closures must propagate into an active mounted subtree.
+// transitions until the transition settles. Parent rebuilds propagate into body
+// while shown is true (wrap heavy subtrees in Scope for explicit isolation),
+// while exiting subtrees remain frozen until exit settles.
 func Presence(c *Ctx, shown bool, spec motion.TransitionSpec, body func(c *Ctx, st PresenceState)) {
-	PresenceWhen(c, shown, false, spec, body)
-}
-
-// PresenceWhen behaves like Presence, but also rebuilds the mounted body when
-// shown && dirty is true (mirroring ScopeWhen). Exiting subtrees are never
-// spuriously rebuilt by dirty.
-func PresenceWhen(c *Ctx, shown, dirty bool, spec motion.TransitionSpec, body func(c *Ctx, st PresenceState)) {
 	if body == nil {
 		return
 	}
@@ -443,7 +436,7 @@ func PresenceWhen(c *Ctx, shown, dirty bool, spec motion.TransitionSpec, body fu
 		v.markScopeDirtyFlag(ps.childScope)
 	}
 
-	scopeWithNodeKey(c, ps.childKey, (shown && dirty) || needChildRebuild, ps.scopeFn)
+	scopeWithNodeKey(c, ps.childKey, shown || needChildRebuild, ps.scopeFn)
 }
 
 func completePresenceCustomExit(v *View, parentScope ScopeID, nk NodeKey, expectedGen uint64) {
@@ -556,16 +549,10 @@ func makePresenceCustomScopeFn(v *View, parentScope ScopeID, nk NodeKey) func(*C
 // (hit-testing and focus suppressed) until all tracks registered with WaitFor
 // during the exit build settle, or Done() is invoked.
 // PresenceCustom mounts body while shown is true and keeps it mounted through
-// custom exit animations until st.Done() or WaitFor tracks settle. Like Scope,
-// steady parent rebuilds do not rebuild body; use PresenceCustomWhen when
-// parent closures must propagate into an active mounted subtree.
+// custom exit animations until st.Done() or WaitFor tracks settle. Parent
+// rebuilds propagate into body while shown is true, while exiting subtrees
+// remain frozen until exit completes.
 func PresenceCustom(c *Ctx, shown bool, body func(c *Ctx, st PresenceState)) {
-	PresenceCustomWhen(c, shown, false, body)
-}
-
-// PresenceCustomWhen behaves like PresenceCustom, but also rebuilds the mounted
-// body when shown && dirty is true.
-func PresenceCustomWhen(c *Ctx, shown, dirty bool, body func(c *Ctx, st PresenceState)) {
 	if body == nil {
 		return
 	}
@@ -628,5 +615,5 @@ func PresenceCustomWhen(c *Ctx, shown, dirty bool, body func(c *Ctx, st Presence
 		v.markScopeDirtyFlag(ps.childScope)
 	}
 
-	scopeWithNodeKey(c, ps.childKey, (shown && dirty) || needChildRebuild, ps.scopeFn)
+	scopeWithNodeKey(c, ps.childKey, shown || needChildRebuild, ps.scopeFn)
 }
