@@ -164,7 +164,9 @@ func (w *window) orderChildren() id {
 	for i := len(kids) - 1; i >= 0; i-- { // back to front
 		c := kids[i]
 		c.hiddenWithParent = false
-		c.orderAbove(top)
+		if !(c.attached && c.isAttachedPanel() && c.onScreen()) {
+			c.orderAbove(top)
+		}
 		c.attach()
 		top = c.orderChildren()
 	}

@@ -233,11 +233,12 @@ func (w *window) create() {
 	}
 	if o.Panel {
 		if o.AttachedPanel && o.Parent != nil {
-			// Parent-scoped companion inspector: stays on Parent's Space, hides with
-			// the app when deactivated, and only becomes key when an explicit text
-			// control (search/filter/value field) requests focus.
+			// Parent-scoped companion inspector: stays on Parent's Space without
+			// AppKit hiding it behind w.attached's back on deactivation, and only
+			// becomes key when an explicit text control (search/filter/value field)
+			// requests focus.
 			behavior = collectionFullScreenAuxiliary | collectionTransient | collectionIgnoresCycle
-			send(w.win, "setHidesOnDeactivate:", 1)
+			send(w.win, "setHidesOnDeactivate:", 0)
 			send(w.win, "setBecomesKeyOnlyIfNeeded:", 1)
 		} else {
 			// On the Space the user is on, full-screen ones included, as they

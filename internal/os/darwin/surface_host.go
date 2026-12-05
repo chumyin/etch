@@ -417,6 +417,7 @@ func (s *surface) frameNow(paced bool) {
 }
 
 func (s *surface) frameWithTiming(paced bool, ts, targetPresent, refreshPeriod time.Duration) {
+	s.due = false
 	s.resized = false
 	s.idleTicks = 0
 	s.framePass = caPass
@@ -500,7 +501,6 @@ func (s *surface) handleDisplayLinkTick(link id) {
 		s.pauseLink(link)
 		return
 	}
-	s.due = false
 	s.idleTicks = 0
 	if s.view != 0 && sendBool(send(s.view, "layer"), "needsDisplay") {
 		// AppKit displays the view in this pass, as after a
@@ -508,6 +508,7 @@ func (s *surface) handleDisplayLinkTick(link id) {
 		// frame shows with the window's changes then.
 		return
 	}
+	s.due = false
 	now := driver.MonotonicNow()
 	var targetPresent time.Duration
 	refreshPeriod := s.refresh()
