@@ -2,6 +2,7 @@ package host
 
 import (
 	"image"
+	"math"
 	"net"
 	"strings"
 	"sync"
@@ -243,11 +244,25 @@ func TestOverlayPersistentPillExpandShrinkAndVerticalMorph(t *testing.T) {
 		t.Fatalf("expected DockLeft after left-edge drag, got %+v", got)
 	}
 	leftB := pillBounds()
-	if !(leftB.X == 18 && leftB.W == 36 && leftB.H >= leftB.W) {
-		t.Fatalf("expected vertical left-docked 36px rail pill bounds, got %+v", leftB)
+	if !(leftB.X == 18 && leftB.W == 36 && leftB.H == idleB.W) {
+		t.Fatalf("expected rotated vertical left-docked pill to swap dimensions (W=36, H=%v): got %+v", idleB.W, leftB)
+	}
+	hasRotatedLayer := false
+	for _, l := range plan.Layers {
+		if l.Visible() &&
+			math.Abs(float64(l.Transform[0])) < 1e-3 &&
+			math.Abs(float64(l.Transform[1]-1)) < 1e-3 &&
+			math.Abs(float64(l.Transform[2]+1)) < 1e-3 &&
+			math.Abs(float64(l.Transform[3])) < 1e-3 {
+			hasRotatedLayer = true
+			break
+		}
+	}
+	if !hasRotatedLayer {
+		t.Fatal("expected visible 90-degree rotated layer for vertically docked pill")
 	}
 
-	// Entering Building while docked Left extends vertical length without changing the 36px rail width.
+	// Entering Building while docked Left extends vertical length with constant 36px rail width.
 	ov.SetBuilding("Rebuilding dashboard.go")
 	now = now.Add(600 * time.Millisecond)
 	_, _, _, _ = ov.BuildPlan(&plan, vp, 1, now)
@@ -275,8 +290,8 @@ func TestOverlayPersistentPillExpandShrinkAndVerticalMorph(t *testing.T) {
 		t.Fatalf("expected DockTop after top-edge drag, got %+v", got)
 	}
 	topB := pillBounds()
-	if !(topB.Y == 18 && topB.H == 36 && topB.W > topB.H) {
-		t.Fatalf("expected horizontal top-docked 36px pill bounds, got %+v", topB)
+	if !(topB.Y == 18 && topB.H == 36 && topB.W == idleB.W) {
+		t.Fatalf("expected horizontal top-docked 36px pill bounds (W=%v, H=36), got %+v", idleB.W, topB)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/control"
 	kitoverlay "github.com/ekesti/etch/kit/overlay"
@@ -99,7 +100,6 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 	if snap.vpH < 80 {
 		edgeMargin = 4
 	}
-	maxPillW := max(snap.vpW-edgeMargin*2, 112)
 	alpha := snap.alpha
 	pillSpring := motion.SpringSpec{
 		Stiffness:    320,
@@ -109,6 +109,15 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 	}.ForDIP()
 
 	kitoverlay.EdgeDock(c, o.dockState, func(c *ui.Ctx, d kitoverlay.EdgeDockParts) {
+		rowLen := ui.Use(c, func() *ui.State[float32] {
+			return ui.NewState[float32](0)
+		})
+
+		maxPillLen := max(snap.vpW-edgeMargin*2, 112)
+		if d.Vertical {
+			maxPillLen = max(snap.vpH-edgeMargin*2, 112)
+		}
+
 		bg := ui.RGBA(22.0/255.0, 22.0/255.0, 26.0/255.0, 0.95*alpha)
 		if d.Dragging {
 			bg = ui.RGBA(30.0/255.0, 30.0/255.0, 36.0/255.0, 0.98*alpha)
@@ -132,6 +141,42 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 			}
 		}
 
+		renderPillRow := func() {
+			textA := float32(0.88)
+			if !isIdle {
+				textA = 0.99
+			}
+			row := ui.Row(c).
+				MaxW(ui.Px(maxPillLen)).
+				H(ui.Px(pillRailSize)).
+				Align(ui.AlignStart, ui.AlignCenter).
+				Pad(ui.PadTRBL(0, 14, 0, 12)).
+				Gap(8).
+				OnLayout(func(b, _ geom.RectF) {
+					if bw := float32(math.Round(b.W*2) / 2); bw > 0 {
+						rowLen.Set(bw)
+					}
+				})
+			if !isIdle {
+				row = row.MinW(ui.Px(112))
+			}
+			row.Body(func() {
+				c.Key("pill-grip")
+				renderPillGrip(c, alpha, d.Dragging || d.Hovering)
+				c.Key("pill-status")
+				renderPillStatusDot(c, snap, label, isBuilding, isSynced, alpha)
+				c.Key("pill-label")
+				ui.Text(c, label, text.Style{
+					Family: "system-ui",
+					Size:   12,
+					Weight: 500,
+				}).
+					Fg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, textA*alpha)).
+					NoWrap(true).
+					Truncate(ui.TruncateEnd)
+			})
+		}
+
 		d.Handle.
 			Radius(pillRadius).
 			Bg(bg).
@@ -142,71 +187,34 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 			Shadow(sh).
 			Body(func() {
 				d.Content(func() {
-					if d.Vertical {
-						compactTxt := ""
-						if isBuilding {
-							compactTxt = "…"
-							if snap.elapsed >= 150e6 {
-								compactTxt = fmt.Sprintf("%.1fs", snap.elapsed.Seconds())
-							}
-						} else if isSynced {
-							compactTxt = "OK"
-							if snap.detail != "" {
-								compactTxt = snap.detail
-							}
-						}
-						ui.Col(c).
-							W(ui.Px(pillRailSize)).
-							Align(ui.AlignCenter, ui.AlignCenter).
-							Pad(ui.PadTRBL(11, 0, 11, 0)).
-							Gap(7).
-							Body(func() {
-								c.Key("pill-grip")
-								renderPillGrip(c, true, alpha, d.Dragging || d.Hovering)
-								c.Key("pill-status")
-								renderPillStatusDot(c, snap, label, isBuilding, isSynced, alpha)
-								if !isIdle {
-									c.Key("pill-label")
-									ui.Text(c, compactTxt, text.Style{
-										Family: "system-ui",
-										Size:   9.5,
-										Weight: 500,
-									}).
-										Fg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, 0.88*alpha)).
-										NoWrap(true)
-								}
-							})
+					if !d.Vertical {
+						c.Key("pill-horiz")
+						renderPillRow()
 						return
 					}
 
-					textA := float32(0.88)
-					if !isIdle {
-						textA = 0.99
+					length := rowLen.Get(c)
+					if length < pillRailSize {
+						length = pillRailSize
 					}
-					row := ui.Row(c).
-						MaxW(ui.Px(maxPillW)).
-						H(ui.Px(pillRailSize)).
-						Align(ui.AlignStart, ui.AlignCenter).
-						Pad(ui.PadTRBL(0, 14, 0, 12)).
-						Gap(8)
-					if !isIdle {
-						row = row.MinW(ui.Px(112))
-					}
-					row.Body(func() {
-						c.Key("pill-grip")
-						renderPillGrip(c, false, alpha, d.Dragging || d.Hovering)
-						c.Key("pill-status")
-						renderPillStatusDot(c, snap, label, isBuilding, isSynced, alpha)
-						c.Key("pill-label")
-						ui.Text(c, label, text.Style{
-							Family: "system-ui",
-							Size:   12,
-							Weight: 500,
-						}).
-							Fg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, textA*alpha)).
-							NoWrap(true).
-							Truncate(ui.TruncateEnd)
-					})
+					c.Key("pill-vert")
+					ui.Box(c).
+						Size(ui.Px(pillRailSize), ui.Px(length)).
+						PassThrough().
+						Body(func() {
+							// Fixed (maxPillLen x 36) wrapper lets the inner Row measure its full
+							// natural length without being constrained by the 36px vertical rail,
+							// then rotates [0..L] x [0..36] onto [0..36] x [0..L] around (0,0) at Pos(36,0).
+							c.Key("pill-vert-rot")
+							ui.Box(c).
+								Float().
+								Pos(pillRailSize, 0).
+								Size(ui.Px(maxPillLen), ui.Px(pillRailSize)).
+								TransformOrigin(0, 0).
+								Rotate(ui.F(math.Pi / 2)).
+								PassThrough().
+								Body(renderPillRow)
+						})
 				})
 			})
 	}, kitoverlay.EdgeDockOpts{
@@ -219,16 +227,12 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 	})
 }
 
-func renderPillGrip(c *ui.Ctx, vertical bool, alpha float32, active bool) {
+func renderPillGrip(c *ui.Ctx, alpha float32, active bool) {
 	a := float32(0.28)
 	if active {
 		a = 0.52
 	}
 	col := ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, a*alpha)
-	if vertical {
-		ui.Box(c).Size(ui.Px(12), ui.Px(2.5)).Radius(1.25).Bg(col)
-		return
-	}
 	ui.Box(c).Size(ui.Px(2.5), ui.Px(10)).Radius(1.25).Bg(col)
 }
 
