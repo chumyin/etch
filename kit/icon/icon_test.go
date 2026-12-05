@@ -7,6 +7,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -441,5 +442,60 @@ func TestImageComponentRender(t *testing.T) {
 	}
 	if !foundImage {
 		t.Fatal("missing expected AccessNode for test-image")
+	}
+}
+
+func TestSVGAndIconFromSVG(t *testing.T) {
+	doc := svg.MustParse([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="3" fill="#ff0000"/></svg>`))
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Row(c).Size(ui.Px(80), ui.Px(36)).Pad(ui.PadAll(4)).Gap(8).Body(func() {
+			icon.SVG(c, doc, ui.SVGOpts{
+				W:      24,
+				H:      24,
+				Label:  "Doc Logo",
+				TestID: "icon-svg",
+			})
+			icon.IconFromSVG(c, doc, icon.IconOpts{
+				Size:   24,
+				Color:  ui.Hex(0x22c55e),
+				Label:  "Tinted Icon",
+				TestID: "icon-svg-tinted",
+			})
+		})
+	}, uitest.TestViewOptions{Width: 80, Height: 36, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.Settle(30)
+
+	w, _, pix := tv.Readback()
+	// First icon at (4..28, 4..28) -> red
+	c1 := (16*w + 16) * 4
+	if pix[c1] < 200 || pix[c1+1] > 40 {
+		t.Fatalf("expected red original SVG at (16,16), got RGBA=%v", pix[c1:c1+4])
+	}
+	// Second tinted icon at (36..60, 4..28) -> green (#22c55e)
+	c2 := (16*w + 48) * 4
+	if pix[c2+1] <= pix[c2] || pix[c2+1] <= pix[c2+2] {
+		t.Fatalf("expected green tinted IconFromSVG at (48,16), got RGBA=%v", pix[c2:c2+4])
+	}
+
+	tree, _ := tv.Harness.AccessTree()
+	if tree == nil {
+		t.Fatal("expected AccessTree")
+	}
+	seen1, seen2 := false, false
+	for _, nd := range tree.Nodes {
+		if nd.TestID == "icon-svg" && nd.Role == input.RoleImage && nd.Label == "Doc Logo" {
+			seen1 = true
+		}
+		if nd.TestID == "icon-svg-tinted" && nd.Role == input.RoleImage && nd.Label == "Tinted Icon" {
+			seen2 = true
+		}
+	}
+	if !seen1 || !seen2 {
+		t.Fatalf("missing accessibility nodes: seen1=%v seen2=%v", seen1, seen2)
 	}
 }
