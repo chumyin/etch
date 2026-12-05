@@ -11,13 +11,15 @@ import (
 )
 
 type spyRenderer struct {
-	caps      Caps
-	bufferAge int
-	residency ResidencyTier
-	resized   bool
-	presented bool
-	destroyed bool
-	calls     int
+	caps         Caps
+	bufferAge    int
+	residency    ResidencyTier
+	resized      bool
+	presented    bool
+	destroyed    bool
+	sessionReset bool
+	overlayCalls int
+	calls        int
 }
 
 func (s *spyRenderer) Caps() Caps                                          { return s.caps }
@@ -37,6 +39,11 @@ func (s *spyRenderer) Readback(dst []byte) (int, int, int, bool) {
 	return 4, 1, 1, true
 }
 func (s *spyRenderer) Ready(func()) bool { return true }
+func (s *spyRenderer) ResetSession()   { s.sessionReset = true }
+func (s *spyRenderer) RenderOverlay(*scene.FramePlan, Resources) (FrameStats, error) {
+	s.overlayCalls++
+	return FrameStats{Instances: 2}, nil
+}
 
 func TestTapRenderer(t *testing.T) {
 	spy := &spyRenderer{caps: Caps{Backend: BackendSoftware}, bufferAge: 1}
@@ -56,10 +63,14 @@ func TestTapRenderer(t *testing.T) {
 		t.Fatal("TapRenderer Readback delegation failed")
 	}
 	_ = tap.Resize(10, 10, 1)
+	if ovSt, ovErr := tap.RenderOverlay(&scene.FramePlan{}, Resources{}); ovErr != nil || ovSt.Instances != 2 || spy.overlayCalls != 1 {
+		t.Fatalf("TapRenderer RenderOverlay mismatch: st=%+v calls=%d err=%v", ovSt, spy.overlayCalls, ovErr)
+	}
+	tap.ResetSession()
 	_ = tap.Present()
 	tap.SetResidency(ResidencyHidden)
 	tap.Destroy()
-	if !spy.resized || !spy.presented || !spy.destroyed || spy.residency != ResidencyHidden {
+	if !spy.resized || !spy.presented || !spy.destroyed || !spy.sessionReset || spy.residency != ResidencyHidden {
 		t.Fatal("TapRenderer lifecycle forwarding failed")
 	}
 }

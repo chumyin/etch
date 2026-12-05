@@ -178,6 +178,13 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 	}
 }
 
+var (
+	_ gpu.Renderer         = (*Renderer)(nil)
+	_ gpu.ReadbackRenderer = (*Renderer)(nil)
+	_ gpu.SessionResetter  = (*Renderer)(nil)
+	_ gpu.OverlayRenderer  = (*Renderer)(nil)
+)
+
 // Destroy releases internal framebuffers.
 func (r *Renderer) Destroy() {
 	r.buf = nil
@@ -189,6 +196,103 @@ func (r *Renderer) Destroy() {
 	r.presentValid = false
 	r.width = 0
 	r.height = 0
+}
+
+// ResetSession resets frame history and damage state while preserving the backing framebuffer.
+func (r *Renderer) ResetSession() {
+	r.hasRendered = false
+	r.presentValid = false
+	r.dirtyRects = r.dirtyRects[:0]
+	r.damageUnion = image.Rectangle{}
+}
+
+// RenderOverlay composites a secondary host-owned FramePlan over the current
+// framebuffer without clearing previous contents.
+func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameStats, error) {
+	start := time.Now()
+	var stats gpu.FrameStats
+	if plan == nil || len(plan.Batches) == 0 || r.width <= 0 || r.height <= 0 || len(r.buf) < r.width*r.height*4 {
+		return stats, nil
+	}
+	scale := plan.Scale
+	if scale <= 0 {
+		scale = r.scale
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+
+	fullRect := image.Rect(0, 0, r.width, r.height)
+	var ovScratch [32]image.Rectangle
+	ovDirty := ovScratch[:0]
+	if plan.FullDamage || len(plan.DamageRects) == 0 {
+		ovDirty = append(ovDirty, fullRect)
+		stats.FullDamage = true
+	} else {
+		for _, dr := range plan.DamageRects {
+			clamped := dr.Intersect(fullRect)
+			if clamped.Empty() {
+				continue
+			}
+			if clamped == fullRect || len(ovDirty) >= len(ovScratch) {
+				ovDirty = append(ovDirty[:0], fullRect)
+				stats.FullDamage = true
+				break
+			}
+			ovDirty = append(ovDirty, clamped)
+		}
+	}
+	if len(ovDirty) == 0 {
+		return stats, nil
+	}
+	stats.DamageRects = uint32(len(ovDirty))
+
+	frame := r.frameSeq.Add(1)
+	prevDirty := r.dirtyRects
+	prevUnion := r.damageUnion
+
+	r.dirtyRects = ovDirty
+	r.damageUnion = rectSliceUnion(ovDirty)
+	if res.AtlasLocker != nil {
+		res.AtlasLocker.Lock()
+	}
+	r.target = renderTarget{
+		buf:    r.buf,
+		width:  r.width,
+		height: r.height,
+		stride: r.width * 4,
+	}
+	if plan.Flags&scene.PlanHasPasses != 0 && len(plan.Passes) > 0 {
+		r.renderPassGraph(plan, res, scale, frame, &stats)
+	} else {
+		r.renderBatchRange(plan.Batches, plan, res, scale, frame, &stats)
+	}
+	if res.AtlasLocker != nil {
+		res.AtlasLocker.Unlock()
+	}
+
+	// Merge overlay dirty rects back into r.dirtyRects so Present covers both layers.
+	merged := r.damageScratch[:0]
+	for _, dr := range prevDirty {
+		if !dr.Empty() && len(merged) < len(r.damageScratch) {
+			merged = append(merged, dr)
+		}
+	}
+	for _, dr := range ovDirty {
+		if len(merged) >= len(r.damageScratch) {
+			merged = append(merged[:0], fullRect)
+			break
+		}
+		merged = append(merged, dr)
+	}
+	if len(merged) == 0 {
+		merged = append(merged, fullRect)
+	}
+	r.dirtyRects = merged
+	r.damageUnion = prevUnion.Union(r.damageUnion)
+	r.hasRendered = true
+	stats.EncodeNS = time.Since(start).Nanoseconds()
+	return stats, nil
 }
 
 // Render executes plan into the persistent RGBA8 framebuffer, clipping work to

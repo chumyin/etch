@@ -56,6 +56,22 @@ type FrameWaiter interface {
 	Ready(wake func()) bool
 }
 
+// SessionResetter is an optional interface implemented by renderers that can
+// discard session-scoped GPU caches (atlases, cached images, tile caches,
+// slab sync history, and buffer-age history) while keeping the underlying
+// GPU device, pipelines, and swapchain warm.
+type SessionResetter interface {
+	ResetSession()
+}
+
+// OverlayRenderer is an optional interface implemented by renderers that can
+// composite a secondary host-owned FramePlan and isolated Resources on top
+// of the active backbuffer between Render and Present without mutating the
+// application's FramePlan or sharing its atlas/slab state.
+type OverlayRenderer interface {
+	RenderOverlay(plan *scene.FramePlan, res Resources) (FrameStats, error)
+}
+
 // Renderer executes compiled scene.FramePlan command streams on CPU or GPU.
 type Renderer interface {
 	Caps() Caps

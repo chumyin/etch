@@ -150,6 +150,25 @@ func (t *TapRenderer) Ready(wake func()) bool {
 	return true
 }
 
+// ResetSession implements SessionResetter when the underlying Renderer supports it.
+func (t *TapRenderer) ResetSession() {
+	if t != nil && t.inner != nil {
+		if sr, ok := t.inner.(SessionResetter); ok {
+			sr.ResetSession()
+		}
+	}
+}
+
+// RenderOverlay implements OverlayRenderer when the underlying Renderer supports it.
+func (t *TapRenderer) RenderOverlay(plan *scene.FramePlan, res Resources) (FrameStats, error) {
+	if t != nil && t.inner != nil {
+		if ov, ok := t.inner.(OverlayRenderer); ok {
+			return ov.RenderOverlay(plan, res)
+		}
+	}
+	return FrameStats{}, nil
+}
+
 // Readback implements ReadbackRenderer when the underlying Renderer supports it.
 func (t *TapRenderer) Readback(dst []byte) (stride, width, height int, ok bool) {
 	if t != nil && t.inner != nil {
