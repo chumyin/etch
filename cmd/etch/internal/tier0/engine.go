@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -49,10 +50,15 @@ type tier0Slot struct {
 	currentValue string
 }
 
+type trackedCandidate struct {
+	astKind string
+	rawText string
+}
+
 type instrumentedFile struct {
 	absPath  string
 	tokens   []string
-	cands    []astCandidate
+	cands    []trackedCandidate
 	slotMask []bool
 	slotsByC map[int]*tier0Slot
 	slots    []*tier0Slot
@@ -66,13 +72,9 @@ type Engine struct {
 	tags       string
 	overlayDir string
 
-	mu         sync.Mutex
-	nextID     uint32
-	files      map[string]*instrumentedFile
-	cacheValid bool
-	pkgList    []listedPackage
-	exportMap  map[string]string
-	etchDeps   map[string]struct{}
+	mu     sync.Mutex
+	nextID uint32
+	files  map[string]*instrumentedFile
 }
 
 func NewEngine(workDir, pkg, tags, overlayDir string) *Engine {
@@ -86,21 +88,22 @@ func NewEngine(workDir, pkg, tags, overlayDir string) *Engine {
 	}
 }
 
-func (e *Engine) InvalidateCache() {
-	e.mu.Lock()
-	e.cacheValid = false
-	e.pkgList = nil
-	e.exportMap = nil
-	e.etchDeps = nil
-	e.mu.Unlock()
-}
+func (e *Engine) InvalidateCache() {}
 
 func (e *Engine) PrepareOverlay(ctx context.Context) (overlayJSONPath string, slotCount int, err error) {
+	overlayJSONPath, slotCount, err = e.prepareOverlayWork(ctx)
+	// Return large transient go/types + go/importer + go list heap spans back
+	// to the OS now that the per-package typecheck stack frames have unwound.
+	debug.FreeOSMemory()
+	return overlayJSONPath, slotCount, err
+}
+
+func (e *Engine) prepareOverlayWork(ctx context.Context) (overlayJSONPath string, slotCount int, err error) {
 	if err := os.MkdirAll(e.overlayDir, 0o755); err != nil {
 		return "", 0, err
 	}
 
-	pkgs, exportMap, etchDeps, err := e.loadPackageGraph(ctx)
+	mainPkgs, exportMap, etchDeps, err := e.loadPackageGraph(ctx)
 	if err != nil {
 		return "", 0, err
 	}
@@ -108,144 +111,21 @@ func (e *Engine) PrepareOverlay(ctx context.Context) (overlayJSONPath string, sl
 		return "", 0, nil
 	}
 
-	fset := token.NewFileSet()
 	newFiles := make(map[string]*instrumentedFile)
 	replaceMap := make(map[string]string)
 	nextID := uint32(1)
 	overlaySeq := 0
 	totalSlots := 0
 
-	for _, lp := range pkgs {
-		if lp.Module == nil || !lp.Module.Main || lp.Name == "" || len(lp.GoFiles) == 0 {
-			continue
-		}
+	for _, lp := range mainPkgs {
 		if _, skip := etchDeps[lp.ImportPath]; skip {
 			continue
 		}
-
-		parsedFiles := make([]*ast.File, 0, len(lp.GoFiles))
-		absPaths := make([]string, 0, len(lp.GoFiles))
-		rawSources := make([][]byte, 0, len(lp.GoFiles))
-		var parseErr error
-		for _, gf := range lp.GoFiles {
-			ap := filepath.Clean(filepath.Join(lp.Dir, gf))
-			src, rerr := os.ReadFile(ap)
-			if rerr != nil {
-				parseErr = rerr
-				break
-			}
-			pf, perr := parser.ParseFile(fset, ap, src, parser.ParseComments)
-			if perr != nil {
-				parseErr = perr
-				break
-			}
-			parsedFiles = append(parsedFiles, pf)
-			absPaths = append(absPaths, ap)
-			rawSources = append(rawSources, src)
+		slotsAdded, ierr := e.instrumentPackage(lp, exportMap, newFiles, replaceMap, &nextID, &overlaySeq)
+		if ierr != nil {
+			return "", 0, ierr
 		}
-		if parseErr != nil || len(parsedFiles) == 0 {
-			continue
-		}
-
-		info := &types.Info{
-			Types: make(map[ast.Expr]types.TypeAndValue),
-			Uses:  make(map[*ast.Ident]types.Object),
-		}
-		imp := goimporter.ForCompiler(fset, "gc", func(impPath string) (io.ReadCloser, error) {
-			resolved := impPath
-			if mapped, ok := lp.ImportMap[impPath]; ok && mapped != "" {
-				resolved = mapped
-			}
-			if exp := exportMap[resolved]; exp != "" {
-				return os.Open(exp)
-			}
-			if exp := exportMap[impPath]; exp != "" {
-				return os.Open(exp)
-			}
-			return nil, fmt.Errorf("no export data for %s", impPath)
-		})
-		conf := types.Config{
-			Importer: imp,
-			Error:    func(error) {},
-		}
-		pkgTypes, checkErr := conf.Check(lp.ImportPath, fset, parsedFiles, info)
-		if checkErr != nil || pkgTypes == nil {
-			continue
-		}
-
-		for fi, pf := range parsedFiles {
-			ap := absPaths[fi]
-			src := rawSources[fi]
-			tf := fset.File(pf.Package)
-			if tf == nil {
-				continue
-			}
-
-			extracted := extractFileAST(pf, tf)
-			fileImports := collectFileImports(pf)
-			slotMask := make([]bool, len(extracted.cands))
-			slotsByC := make(map[int]*tier0Slot, len(extracted.cands))
-			var slots []*tier0Slot
-
-			for ci, cand := range extracted.cands {
-				if cand.astKind == "bool" {
-					if id, ok := cand.expr.(*ast.Ident); ok {
-						if obj, uok := info.Uses[id].(*types.Const); !uok || obj.Pkg() != nil {
-							continue
-						}
-					}
-				}
-				tv, ok := info.Types[cand.expr]
-				if !ok || tv.Type == nil {
-					continue
-				}
-				typeExpr, valKind, tok := resolveScalarTypeExpr(tv.Type, pkgTypes, fileImports)
-				if !tok || typeExpr == "" {
-					continue
-				}
-				normVal, nok := normalizeLiteral(valKind, cand.astKind, cand.rawText)
-				if !nok {
-					continue
-				}
-				id := nextID
-				nextID++
-				slot := &tier0Slot{
-					id:           id,
-					candIdx:      ci,
-					start:        cand.start,
-					end:          cand.end,
-					typeExpr:     typeExpr,
-					kind:         valKind,
-					currentValue: normVal,
-				}
-				slotMask[ci] = true
-				slotsByC[ci] = slot
-				slots = append(slots, slot)
-			}
-
-			inst := &instrumentedFile{
-				absPath:  ap,
-				tokens:   extracted.tokens,
-				cands:    extracted.cands,
-				slotMask: slotMask,
-				slotsByC: slotsByC,
-				slots:    slots,
-			}
-			newFiles[ap] = inst
-
-			if len(slots) == 0 {
-				continue
-			}
-
-			instSrc := applyInstrumentSplices(src, tf.Offset(pf.Name.End()), slots)
-			overlaySeq++
-			outFile := filepath.Join(e.overlayDir, fmt.Sprintf("%d_%s", overlaySeq, filepath.Base(ap)))
-			if werr := os.WriteFile(outFile, instSrc, 0o600); werr != nil {
-				return "", 0, werr
-			}
-			replaceMap[ap] = outFile
-			totalSlots += len(slots)
-		}
+		totalSlots += slotsAdded
 	}
 
 	overlayPath := filepath.Join(e.overlayDir, "overlay.json")
@@ -270,6 +150,143 @@ func (e *Engine) PrepareOverlay(ctx context.Context) (overlayJSONPath string, sl
 	return overlayPath, totalSlots, nil
 }
 
+func (e *Engine) instrumentPackage(
+	lp listedPackage,
+	exportMap map[string]string,
+	newFiles map[string]*instrumentedFile,
+	replaceMap map[string]string,
+	nextID *uint32,
+	overlaySeq *int,
+) (int, error) {
+	fset := token.NewFileSet()
+	parsedFiles := make([]*ast.File, 0, len(lp.GoFiles))
+	absPaths := make([]string, 0, len(lp.GoFiles))
+	rawSources := make([][]byte, 0, len(lp.GoFiles))
+	for _, gf := range lp.GoFiles {
+		ap := filepath.Clean(filepath.Join(lp.Dir, gf))
+		src, rerr := os.ReadFile(ap)
+		if rerr != nil {
+			return 0, nil
+		}
+		pf, perr := parser.ParseFile(fset, ap, src, parser.ParseComments)
+		if perr != nil {
+			return 0, nil
+		}
+		parsedFiles = append(parsedFiles, pf)
+		absPaths = append(absPaths, ap)
+		rawSources = append(rawSources, src)
+	}
+	if len(parsedFiles) == 0 {
+		return 0, nil
+	}
+
+	info := &types.Info{
+		Types: make(map[ast.Expr]types.TypeAndValue),
+		Uses:  make(map[*ast.Ident]types.Object),
+	}
+	imp := goimporter.ForCompiler(fset, "gc", func(impPath string) (io.ReadCloser, error) {
+		resolved := impPath
+		if mapped, ok := lp.ImportMap[impPath]; ok && mapped != "" {
+			resolved = mapped
+		}
+		if exp := exportMap[resolved]; exp != "" {
+			return os.Open(exp)
+		}
+		if exp := exportMap[impPath]; exp != "" {
+			return os.Open(exp)
+		}
+		return nil, fmt.Errorf("no export data for %s", impPath)
+	})
+	conf := types.Config{
+		Importer: imp,
+		Error:    func(error) {},
+	}
+	pkgTypes, checkErr := conf.Check(lp.ImportPath, fset, parsedFiles, info)
+	if checkErr != nil || pkgTypes == nil {
+		return 0, nil
+	}
+
+	totalSlots := 0
+	for fi, pf := range parsedFiles {
+		ap := absPaths[fi]
+		src := rawSources[fi]
+		tf := fset.File(pf.Package)
+		if tf == nil {
+			continue
+		}
+
+		extracted := extractFileAST(pf, tf)
+		fileImports := collectFileImports(pf)
+		tracked := make([]trackedCandidate, len(extracted.cands))
+		slotMask := make([]bool, len(extracted.cands))
+		slotsByC := make(map[int]*tier0Slot, len(extracted.cands))
+		var slots []*tier0Slot
+
+		for ci, cand := range extracted.cands {
+			tracked[ci] = trackedCandidate{
+				astKind: cand.astKind,
+				rawText: cand.rawText,
+			}
+			if cand.astKind == "bool" {
+				if id, ok := cand.expr.(*ast.Ident); ok {
+					if obj, uok := info.Uses[id].(*types.Const); !uok || obj.Pkg() != nil {
+						continue
+					}
+				}
+			}
+			tv, ok := info.Types[cand.expr]
+			if !ok || tv.Type == nil {
+				continue
+			}
+			typeExpr, valKind, tok := resolveScalarTypeExpr(tv.Type, pkgTypes, fileImports)
+			if !tok || typeExpr == "" {
+				continue
+			}
+			normVal, nok := normalizeLiteral(valKind, cand.astKind, cand.rawText)
+			if !nok {
+				continue
+			}
+			id := *nextID
+			(*nextID)++
+			slot := &tier0Slot{
+				id:           id,
+				candIdx:      ci,
+				start:        cand.start,
+				end:          cand.end,
+				typeExpr:     typeExpr,
+				kind:         valKind,
+				currentValue: normVal,
+			}
+			slotMask[ci] = true
+			slotsByC[ci] = slot
+			slots = append(slots, slot)
+		}
+
+		newFiles[ap] = &instrumentedFile{
+			absPath:  ap,
+			tokens:   extracted.tokens,
+			cands:    tracked,
+			slotMask: slotMask,
+			slotsByC: slotsByC,
+			slots:    slots,
+		}
+
+		if len(slots) == 0 {
+			continue
+		}
+
+		instSrc := applyInstrumentSplices(src, tf.Offset(pf.Name.End()), slots)
+		*overlaySeq++
+		outFile := filepath.Join(e.overlayDir, fmt.Sprintf("%d_%s", *overlaySeq, filepath.Base(ap)))
+		if werr := os.WriteFile(outFile, instSrc, 0o600); werr != nil {
+			return 0, werr
+		}
+		replaceMap[ap] = outFile
+		totalSlots += len(slots)
+	}
+	return totalSlots, nil
+}
+
 func (e *Engine) loadPackageGraph(ctx context.Context) ([]listedPackage, map[string]string, map[string]struct{}, error) {
 	args := []string{"list", "-export", "-deps", "-json"}
 	if e.tags != "" {
@@ -279,45 +296,51 @@ func (e *Engine) loadPackageGraph(ctx context.Context) ([]listedPackage, map[str
 
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = e.workDir
-	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("go list -export stdout pipe: %w", err)
+	}
+	var stderr strings.Builder
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, nil, nil, fmt.Errorf("go list -export: %w: %s", err, strings.TrimSpace(stderr.String()))
+	if err := cmd.Start(); err != nil {
+		return nil, nil, nil, fmt.Errorf("go list -export start: %w", err)
 	}
 
-	var pkgs []listedPackage
-	pkgByPath := make(map[string]listedPackage, 64)
+	var mainPkgs []listedPackage
 	exportMap := make(map[string]string, 64)
-	dec := json.NewDecoder(strings.NewReader(stdout.String()))
+	etchDeps := make(map[string]struct{})
+	dec := json.NewDecoder(stdoutPipe)
+	var decodeErr error
 	for dec.More() {
 		var lp listedPackage
-		if err := dec.Decode(&lp); err != nil {
-			return nil, nil, nil, err
+		if derr := dec.Decode(&lp); derr != nil {
+			decodeErr = derr
+			_, _ = io.Copy(io.Discard, stdoutPipe)
+			break
 		}
-		pkgs = append(pkgs, lp)
-		pkgByPath[lp.ImportPath] = lp
 		if lp.Export != "" {
 			exportMap[lp.ImportPath] = lp.Export
 		}
-	}
-
-	etchDeps := make(map[string]struct{})
-	if etchPkg, ok := pkgByPath[etchImportPath]; ok {
-		etchDeps[etchImportPath] = struct{}{}
-		for _, dep := range etchPkg.Deps {
-			etchDeps[dep] = struct{}{}
+		if lp.ImportPath == etchImportPath {
+			etchDeps[etchImportPath] = struct{}{}
+			for _, dep := range lp.Deps {
+				etchDeps[dep] = struct{}{}
+			}
+		}
+		if lp.Module != nil && lp.Module.Main && lp.Name != "" && len(lp.GoFiles) > 0 {
+			mainPkgs = append(mainPkgs, lp)
 		}
 	}
 
-	e.mu.Lock()
-	e.cacheValid = true
-	e.pkgList = pkgs
-	e.exportMap = exportMap
-	e.etchDeps = etchDeps
-	e.mu.Unlock()
+	waitErr := cmd.Wait()
+	if waitErr != nil {
+		return nil, nil, nil, fmt.Errorf("go list -export: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
+	}
+	if decodeErr != nil {
+		return nil, nil, nil, decodeErr
+	}
 
-	return pkgs, exportMap, etchDeps, nil
+	return mainPkgs, exportMap, etchDeps, nil
 }
 
 // DiffFiles analyzes changedGoFiles against the active instrumented AST snapshots.

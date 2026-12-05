@@ -243,3 +243,44 @@ func BenchmarkTier0DiffFiles(b *testing.B) {
 		}
 	}
 }
+
+func TestTier0PrepareOverlayReleasesTypecheckHeap(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping Tier 0 memory release test in -short mode")
+	}
+	repoRoot := tier0RepoRootDir(t)
+	appDir := t.TempDir()
+	ovDir := filepath.Join(t.TempDir(), "overlay")
+	mainPath := writeTier0TestApp(t, appDir, repoRoot, sampleTier0Source)
+
+	eng := NewEngine(appDir, ".", "", ovDir)
+	ovJSON, slots, err := eng.PrepareOverlay(context.Background())
+	if err != nil {
+		t.Fatalf("PrepareOverlay: %v", err)
+	}
+	if ovJSON == "" || slots < 8 {
+		t.Fatalf("expected non-empty overlay with >=8 slots, got json=%q slots=%d", ovJSON, slots)
+	}
+
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	t.Logf("post-PrepareOverlay mem: heap_alloc=%.2f MiB, heap_inuse=%.2f MiB, heap_retained=%.2f MiB",
+		float64(ms.HeapAlloc)/(1024*1024),
+		float64(ms.HeapInuse)/(1024*1024),
+		float64(ms.HeapSys-ms.HeapReleased)/(1024*1024),
+	)
+	const maxPostPrepareHeapBytes = 12 * 1024 * 1024
+	if ms.HeapAlloc >= maxPostPrepareHeapBytes {
+		t.Fatalf("expected post-PrepareOverlay HeapAlloc < 12 MiB after cleanup, got %.2f MiB", float64(ms.HeapAlloc)/(1024*1024))
+	}
+
+	// Ensure DiffFiles continues to function cleanly without AST/types caches.
+	edited := strings.Replace(sampleTier0Source, `0x1E5AD2`, `0xFF4400`, 1)
+	if err := os.WriteFile(mainPath, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	patches, canTier0, reason := eng.DiffFiles([]string{mainPath})
+	if !canTier0 || len(patches) != 1 {
+		t.Fatalf("expected 1 Tier 0 literal patch after cleanup, got %+v canTier0=%v reason=%q", patches, canTier0, reason)
+	}
+}
