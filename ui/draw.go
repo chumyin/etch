@@ -126,7 +126,6 @@ func (h Handle) Draw(fn func(p *paint.Painter, bounds geom.RectF)) Handle {
 	nd := v.allocNodeDraw(h.id, hk)
 	nd.drawFn = fn
 	nd.dirty = true
-	v.paintOrderDirty = true
 	v.markNodeDirty(h.id, nodeDirtyCommit)
 	return h
 }
@@ -158,28 +157,27 @@ func (h Handle) DrawOver(fn func(p *paint.Painter, bounds geom.RectF)) Handle {
 	nd := v.allocNodeDraw(h.id, hk)
 	nd.overFn = fn
 	nd.dirty = true
-	v.paintOrderDirty = true
 	v.markNodeDirty(h.id, nodeDirtyCommit)
 	return h
 }
 
-func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h float32, drawZ, overZ int32) {
+func (v *View) syncNodeDrawBase(id NodeID, effLayer scene.LayerID, ox, oy, w, h float32, drawZ, overZ int32) bool {
 	n := &v.nodes[id]
 	if v.liveDraws == 0 || n.coldLayout == 0 {
-		return
+		return false
 	}
 	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
 	if hkIdx == 0 {
-		return
+		return false
 	}
 	hk := &v.nodeHooks[hkIdx]
 	if hk.drawIdx == 0 {
-		return
+		return false
 	}
 	nd := &v.drawNodes[hk.drawIdx]
 	if nd.drawFn == nil && nd.overFn == nil {
 		v.freeNodeDraw(hk)
-		return
+		return false
 	}
 	curScale := v.commitScale()
 	repackEpoch := v.atlasRepackEpoch()
@@ -192,7 +190,7 @@ func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h floa
 		nd.lastLayer == effLayer && nd.lastDrawZ == drawZ && nd.lastOverZ == overZ &&
 		nd.lastOX == ox && nd.lastOY == oy && nd.lastW == w && nd.lastH == h &&
 		nd.lastScale == curScale && nd.lastRepackEpoch == repackEpoch {
-		return
+		return false
 	}
 
 	nd.canvas.SetLayer(effLayer, drawZ, overZ)
@@ -227,6 +225,33 @@ func (v *View) syncNodeDraw(id NodeID, effLayer scene.LayerID, ox, oy, w, h floa
 		nd.canvas.ResetPrimitives()
 		nd.canvas.CommitBase()
 	}
+	return true
+}
+
+func (v *View) syncNodeDrawOver(id NodeID, ox, oy, w, h float32) {
+	n := &v.nodes[id]
+	if v.liveDraws == 0 || n.coldLayout == 0 {
+		return
+	}
+	hkIdx := v.coldLayouts[n.coldLayout].hookIdx
+	if hkIdx == 0 {
+		return
+	}
+	hk := &v.nodeHooks[hkIdx]
+	if hk.drawIdx == 0 {
+		return
+	}
+	nd := &v.drawNodes[hk.drawIdx]
+	if nd.canvas == nil {
+		return
+	}
+	ds := v.drawScratch
+	if ds == nil {
+		ds = &viewDrawScratch{}
+		v.drawScratch = ds
+	}
+	bounds := geom.RectF{X: 0, Y: 0, W: float64(w), H: float64(h)}
+	hasSize := w > 0 && h > 0
 
 	if nd.overFn != nil && hasSize {
 		ds.sink.Reset(nd.canvas, true)

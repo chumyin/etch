@@ -465,6 +465,8 @@ func (s *Slab) SetChunkLayer(id ChunkID, layer LayerID, zOrder int32) bool {
 			s.appendDirty(sl.start, sl.count)
 		}
 		sl.layer = layer
+		s.allocSeq++
+		sl.allocSeq = s.allocSeq
 		s.addLayerChunk(id.Index(), sl)
 	}
 	sl.zOrder = zOrder

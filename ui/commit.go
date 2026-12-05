@@ -629,9 +629,13 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		}
 		if hasDraw {
 			if needsLayer {
-				v.syncNodeDraw(id, effLayer, 0, 0, n.rect[2], n.rect[3], drawZ, overZ)
+				if v.syncNodeDrawBase(id, effLayer, 0, 0, n.rect[2], n.rect[3], drawZ, overZ) {
+					v.syncNodeDrawOver(id, 0, 0, n.rect[2], n.rect[3])
+				}
 			} else {
-				v.syncNodeDraw(id, effLayer, childOX, childOY, n.rect[2], n.rect[3], drawZ, overZ)
+				if v.syncNodeDrawBase(id, effLayer, childOX, childOY, n.rect[2], n.rect[3], drawZ, overZ) {
+					v.syncNodeDrawOver(id, childOX, childOY, n.rect[2], n.rect[3])
+				}
 			}
 		}
 		if n.kind == nodeText {
@@ -696,11 +700,12 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		v.surf.Scene().FreeChunk(n.chunk)
 		n.chunk = 0
 	}
+	drawOverPending := false
 	if hasDraw {
 		if needsLayer {
-			v.syncNodeDraw(id, effLayer, 0, 0, n.rect[2], n.rect[3], drawZ, overZ)
+			drawOverPending = v.syncNodeDrawBase(id, effLayer, 0, 0, n.rect[2], n.rect[3], drawZ, overZ)
 		} else {
-			v.syncNodeDraw(id, effLayer, cx, cy, n.rect[2], n.rect[3], drawZ, overZ)
+			drawOverPending = v.syncNodeDrawBase(id, effLayer, cx, cy, n.rect[2], n.rect[3], drawZ, overZ)
 		}
 	}
 
@@ -735,6 +740,14 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 		}
 	}
 	v.commitChildList(id, effLayer, childOX, childOY, childSctx)
+	if drawOverPending {
+		rn := &v.nodes[id]
+		if needsLayer {
+			v.syncNodeDrawOver(id, 0, 0, rn.rect[2], rn.rect[3])
+		} else {
+			v.syncNodeDrawOver(id, cx, cy, rn.rect[2], rn.rect[3])
+		}
+	}
 	v.nodes[id].dirty = 0
 	v.setChunkMemo(id, chunkCommitMemo{layer: parentLayer, zOrder: bgZ, ox: ox, oy: oy})
 }
