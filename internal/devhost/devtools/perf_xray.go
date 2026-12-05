@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/kit/collection"
 	"github.com/ekesti/etch/kit/control"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/kit/pane"
@@ -25,8 +26,39 @@ type perfSubView string
 
 const (
 	perfSubTimeline perfSubView = "timeline"
+	perfSubScrubber perfSubView = "scrubber"
+	perfSubPixel    perfSubView = "pixel"
 	perfSubAtlas    perfSubView = "atlas"
 )
+
+var perfSubViews = []perfSubView{
+	perfSubTimeline,
+	perfSubScrubber,
+	perfSubPixel,
+	perfSubAtlas,
+}
+
+func perfSubViewLabel(v perfSubView) string {
+	switch v {
+	case perfSubTimeline:
+		return "Timeline"
+	case perfSubScrubber:
+		return "Scrubber"
+	case perfSubPixel:
+		return "Pixel X-Ray"
+	case perfSubAtlas:
+		return "Atlas"
+	default:
+		return string(v)
+	}
+}
+
+type perfTabRouter struct {
+	sub             *ui.State[perfSubView]
+	initDone        bool
+	lastPixelKey    string
+	lastScrubActive bool
+}
 
 type perfSnapshot struct {
 	frames    []probe.FrameRecord
@@ -66,6 +98,14 @@ func snapshotPerfStore(st *Store) perfSnapshot {
 	return snap
 }
 
+func pixelExplainKey(px ctl.ExplainPixelResult) (key string, hasData bool) {
+	hasData = px.Hex != "" || len(px.Primitives) > 0 || len(px.L2HitIDs) > 0
+	if !hasData {
+		return "", false
+	}
+	return fmt.Sprintf("%d:%d:%s:%d:%d", px.X, px.Y, px.Hex, len(px.Primitives), len(px.L2HitIDs)), true
+}
+
 func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 	if c == nil || st == nil {
 		return
@@ -78,10 +118,34 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 
 	snap := snapshotPerfStore(st)
 
-	subView := ui.Use(c, func() *ui.State[perfSubView] {
-		return ui.NewState(perfSubTimeline)
+	router := ui.Use(c, func() *perfTabRouter {
+		return &perfTabRouter{
+			sub: ui.NewState(perfSubTimeline),
+		}
 	})
-	activeSub := subView.Get(c)
+
+	pxKey, hasPx := pixelExplainKey(snap.pixel)
+	scrubActive := scrubPrim >= 0 || scrubBatch >= 0
+	if !router.initDone {
+		router.initDone = true
+		router.lastPixelKey = pxKey
+		router.lastScrubActive = scrubActive
+	} else {
+		if hasPx && pxKey != router.lastPixelKey {
+			router.lastPixelKey = pxKey
+			if router.sub.Peek() != perfSubPixel {
+				router.sub.Set(perfSubPixel)
+			}
+		}
+		if scrubActive && !router.lastScrubActive {
+			if router.sub.Peek() != perfSubScrubber {
+				router.sub.Set(perfSubScrubber)
+			}
+		}
+		router.lastScrubActive = scrubActive
+	}
+
+	activeSub := router.sub.Get(c)
 
 	ui.Col(c).W(ui.Fill).H(ui.Fill).Bg(ColWell).
 		Access(ui.Access{
@@ -90,50 +154,18 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 			TestID: "perf-xray-tab",
 		}).
 		Body(func() {
-			// Top workbench sub-view toolbar.
-			ui.Row(c.KeyStr("topbar")).W(ui.Fill).H(ui.Px(38)).
-				Bg(ColChrome).
-				Pad(ui.PadXY(10, 5)).
-				Align(ui.AlignSpaceBetween, ui.AlignCenter).
-				Body(func() {
-					renderPerfSubViewToggle(c, subView)
-
-					ui.Row(c).H(ui.Hug).Gap(6).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
-						Chip(c, fmt.Sprintf("%d frames", len(snap.frames)), ColTextMuted, ColWell)
-						jankCol, jankBg := ColEmerald, ColEmeraldFill
-						if len(snap.jank.Frames) > 0 {
-							jankCol, jankBg = ColCoral, ColCoralFill
-						}
-						Chip(c, fmt.Sprintf("%d janks", len(snap.jank.Frames)), jankCol, jankBg)
-						Chip(c, fmt.Sprintf("%d captures", len(snap.captures)), ColIce, ColIceSoft)
-						control.Button(c.KeyStr("refresh"), func() {
-							_ = st.RefreshPerf()
-						}, control.ButtonOpts{
-							Label:  "Refresh",
-							TestID: "perf-refresh-btn",
-						}).
-							H(ui.Px(24)).
-							Pad(ui.PadXY(8, 0)).
-							Radius(4).
-							Bg(ColActive).
-							HoverBg(ColHover).
-							Border(ui.Border{Width: 1, Color: ColBorder}).
-							Align(ui.AlignCenter, ui.AlignCenter).
-							Body(func() {
-								ui.Text(c, "Refresh", StyleMonoSmall()).Fg(ColText).NoWrap(true)
-							})
-					})
-				})
-			HairlineH(c)
+			renderPerfSubTabBar(c, st, router.sub)
+			HairlineH(c.KeyStr("subbar-sep"))
 
 			if snap.lastErr != "" {
 				ui.Row(c.KeyStr("err")).W(ui.Fill).H(ui.Hug).
 					Bg(ColCoralFill).
-					Pad(ui.PadXY(10, 4)).
+					Pad(ui.PadXY(8, 3)).
 					Body(func() {
-						ui.Text(c, snap.lastErr, StyleMonoSmall()).Fg(ColCoral)
+						ui.Text(c, snap.lastErr, StyleMonoSmall()).
+							Fg(ColCoral).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 					})
-				HairlineH(c)
+				HairlineH(c.KeyStr("err-sep"))
 			}
 
 			perfScroll := ui.Use(c.KeyStr("perf-scroll"), func() *ui.ScrollState {
@@ -142,21 +174,21 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 
 			pane.ScrollArea(c.KeyStr("scroll"), perfScroll, func(c *ui.Ctx) {
 				ui.Col(c.KeyStr("body")).W(ui.Fill).H(ui.Hug).
-					Pad(ui.PadAll(10)).
-					Gap(10).
 					Body(func() {
-						if activeSub == perfSubAtlas {
+						switch activeSub {
+						case perfSubScrubber:
+							renderScrubberSubView(c, st, snap, selCapIdx, scrubPrim, scrubBatch)
+						case perfSubPixel:
+							renderPixelXRaySubView(c, st, snap)
+						case perfSubAtlas:
 							renderAtlasPanel(c, st)
-							return
+						default:
+							renderTimelineSubView(c, st, router.sub, snap, selFrameIdx)
 						}
-						renderFrameHistogramSection(c, st, snap, selFrameIdx)
-						renderJankTriageSection(c, st, snap)
-						renderCaptureScrubberSection(c, st, snap, selCapIdx, scrubPrim, scrubBatch)
-						renderPixelXRaySection(c, st, snap)
 					})
 			}, pane.ScrollAreaOpts{
 				Axes:          ui.ScrollVertical,
-				ScrollbarSize: 7,
+				ScrollbarSize: 6,
 				Label:         "Performance & X-Ray Scroll",
 				TestID:        "perf-xray-scroll",
 				RenderVBar:    devScrollVBar,
@@ -164,55 +196,164 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 		})
 }
 
-func renderPerfSubViewToggle(c *ui.Ctx, subView *ui.State[perfSubView]) {
-	items := []perfSubView{perfSubTimeline, perfSubAtlas}
-	nav.Segmented(c.KeyStr("subview"), subView, items, func(c *ui.Ctx, parts nav.SegmentedParts[perfSubView]) {
-		parts.Root.
-			H(ui.Px(26)).
-			Pad(ui.PadAll(2)).
-			Gap(2).
-			Radius(5).
-			Bg(ColWell).
-			Border(ui.Border{Width: 1, Color: ColHairline})
-		parts.Indicator.
-			Radius(4).
-			Bg(ColActive).
-			Border(ui.Border{Width: 1, Color: ColBorderHi})
-		parts.RenderItems(func(c *ui.Ctx, h ui.Handle, item perfSubView, st nav.SegmentedItemState) {
-			label := "Timeline & Scrubber"
-			if item == perfSubAtlas {
-				label = "GPU Atlases"
-			}
-			fg := ColTextMuted
-			if st.Selected {
-				fg = ColText
-			}
-			h.H(ui.Fill).Pad(ui.PadXY(10, 0)).Radius(4).
+func renderPerfSubTabBar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView]) {
+	ui.Row(c.KeyStr("subbar")).W(ui.Fill).H(ui.Px(26)).
+		Bg(ColChrome).
+		Pad(ui.PadXY(6, 0)).
+		Gap(4).
+		Align(ui.AlignSpaceBetween, ui.AlignCenter).
+		Body(func() {
+			nav.Tabs(c.KeyStr("subtabs"), subView, perfSubViews, func(c *ui.Ctx, api nav.TabsAPI[perfSubView]) {
+				api.TabList(c, func(renderItems func(func(c *ui.Ctx, h ui.Handle, item perfSubView, st nav.TabState))) {
+					renderItems(func(c *ui.Ctx, h ui.Handle, item perfSubView, ts nav.TabState) {
+						fg := ColTextMuted
+						pad := ui.PadTRBL(0, 6, 2, 6)
+						var border ui.Border
+						if ts.Selected {
+							fg = ColIce
+							pad = ui.PadTRBL(0, 6, 0, 6)
+							border = ui.Border{Sides: [4]float32{0, 0, 2, 0}, Color: ColIce}
+						}
+						h.H(ui.Fill).
+							Pad(pad).
+							Border(border).
+							Align(ui.AlignCenter, ui.AlignCenter).
+							Access(ui.Access{
+								Role:     input.RoleTab,
+								Label:    perfSubViewLabel(item),
+								TestID:   "perf-subtab-" + string(item),
+								States:   tabItemAccessStates(ts),
+								Actions:  input.ActionPress,
+								PosInSet: ts.Index + 1,
+								SetSize:  ts.Count,
+							}).
+							Body(func() {
+								ui.Text(c, perfSubViewLabel(item), StyleMonoSmall()).Fg(fg).NoWrap(true)
+							})
+					})
+				}).H(ui.Fill).Gap(2).Align(ui.AlignStart, ui.AlignCenter)
+			}, nav.TabsOpts[perfSubView]{
+				ItemLabel: perfSubViewLabel,
+				Label:     "Perf & X-Ray Sub-Tabs",
+				TestID:    "perf-subview-tabs",
+			})
+
+			control.Button(c.KeyStr("refresh"), func() {
+				_ = st.RefreshPerf()
+			}, control.ButtonOpts{
+				Label:  "Refresh",
+				TestID: "perf-refresh-btn",
+			}).
+				Size(ui.Px(22), ui.Px(20)).
+				Radius(4).
+				Bg(ColWell).
+				HoverBg(ColHover).
+				Border(ui.Border{Width: 1, Color: ColHairline}).
 				Align(ui.AlignCenter, ui.AlignCenter).
+				Shrink(0).
 				Body(func() {
-					ui.Text(c, label, StyleLabel()).Fg(fg).NoWrap(true)
+					ui.Text(c, "↻", StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
 				})
 		})
-	}, nav.SegmentedOpts[perfSubView]{
-		Label:  "Perf Sub-View",
-		TestID: "perf-subview-segmented",
-		ItemLabel: func(v perfSubView) string {
-			if v == perfSubAtlas {
-				return "GPU Atlases"
-			}
-			return "Timeline & Scrubber"
-		},
-	})
 }
 
-// Section 1 — Live Stacked Frame Budget Histogram.
-func renderFrameHistogramSection(c *ui.Ctx, st *Store, snap perfSnapshot, selFrameIdx int) {
+func tabItemAccessStates(ts nav.TabState) input.AccessStates {
+	var s input.AccessStates
+	if ts.Disabled {
+		s |= input.AccessDisabled
+	} else {
+		s |= input.AccessFocusable
+	}
+	if ts.Selected {
+		s |= input.AccessSelected | input.AccessChecked
+	}
+	return s
+}
+
+// -----------------------------------------------------------------------------
+// Sub-view 1: Timeline
+// -----------------------------------------------------------------------------
+
+func renderTimelineSubView(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap perfSnapshot, selFrameIdx int) {
 	start := 0
 	if len(snap.frames) > 120 {
 		start = len(snap.frames) - 120
 	}
 	window := snap.frames[start:]
 
+	renderTimelineKPIStrip(c, snap, window)
+	HairlineH(c.KeyStr("kpi-sep"))
+	renderTimelineHistogramAndLegend(c, st, window, start, selFrameIdx)
+	HairlineH(c.KeyStr("hist-sep"))
+	renderTimelineBreakdownAndJank(c, st, subView, snap, window, start, selFrameIdx)
+}
+
+func renderTimelineKPIStrip(c *ui.Ctx, snap perfSnapshot, window []probe.FrameRecord) {
+	var lastMS, avgMS, maxMS float32
+	var prims, batches uint32
+	hasFrames := len(window) > 0
+	if hasFrames {
+		var sum float32
+		for _, rec := range window {
+			t := frameTotalMS(rec)
+			sum += t
+			if t > maxMS {
+				maxMS = t
+			}
+		}
+		lastRec := window[len(window)-1]
+		lastMS = frameTotalMS(lastRec)
+		avgMS = sum / float32(len(window))
+		prims = lastRec.Instances
+		batches = lastRec.Draws
+	} else {
+		prims = uint32(snap.activeCap.PrimCount)
+		batches = uint32(snap.activeCap.BatchCount)
+	}
+
+	budgetMS := snap.jank.ThresholdMS
+	if budgetMS <= 0 {
+		budgetMS = 16.6
+	}
+	jankCount := len(snap.jank.Frames)
+	budgetCol := ColEmerald
+	if jankCount > 0 {
+		budgetCol = ColCoral
+	}
+
+	lastStr, avgStr, maxStr := "--", "--", "--"
+	lastCol, avgCol, maxCol := ColTextDim, ColTextDim, ColTextDim
+	if hasFrames {
+		lastStr = fmt.Sprintf("%.2fms", lastMS)
+		avgStr = fmt.Sprintf("%.2fms", avgMS)
+		maxStr = fmt.Sprintf("%.2fms", maxMS)
+		lastCol = frameBudgetColor(lastMS)
+		avgCol = frameBudgetColor(avgMS)
+		maxCol = frameBudgetColor(maxMS)
+	}
+
+	ui.Wrap(c.KeyStr("kpi-strip")).W(ui.Fill).H(ui.Hug).
+		Bg(ColPlate).
+		Pad(ui.PadXY(8, 5)).
+		Gap(10).
+		Align(ui.AlignStart, ui.AlignCenter).
+		Access(ui.Access{
+			Role:   input.RoleGroup,
+			Label:  "Performance KPI Strip",
+			TestID: "perf-kpi-strip",
+		}).
+		Body(func() {
+			renderMonoKV(c.KeyStr("last"), "Last", lastStr, lastCol)
+			renderMonoKV(c.KeyStr("avg"), "Avg", avgStr, avgCol)
+			renderMonoKV(c.KeyStr("max"), "Max", maxStr, maxCol)
+			renderMonoKV(c.KeyStr("budget"), "Budget", fmt.Sprintf("%.1fms", budgetMS), budgetCol)
+			renderMonoKV(c.KeyStr("prims"), "Prims", strconv.FormatUint(uint64(prims), 10), ColText)
+			renderMonoKV(c.KeyStr("batches"), "Batches", strconv.FormatUint(uint64(batches), 10), ColBlue)
+			renderMonoKV(c.KeyStr("nodes"), "Nodes", strconv.Itoa(len(snap.nodes)), ColIce)
+		})
+}
+
+func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, window []probe.FrameRecord, start, selFrameIdx int) {
 	samples := make([]control.BarSample, len(window))
 	var peakMS float32
 	for i, rec := range window {
@@ -220,13 +361,10 @@ func renderFrameHistogramSection(c *ui.Ctx, st *Store, snap perfSnapshot, selFra
 		lMS := durMS(rec.Phases[probe.PhaseLayout])
 		cmMS := durMS(rec.Phases[probe.PhaseCommit])
 		cpMS := durMS(rec.Phases[probe.PhaseCompile])
-		gMS := durMS(rec.Phases[probe.PhaseGPUEncode] + rec.Phases[probe.PhaseGPUPresent])
-		sum := bMS + lMS + cmMS + cpMS + gMS
-		if tot := durMS(rec.Total); tot > sum {
-			peakMS = max(peakMS, tot)
-		} else {
-			peakMS = max(peakMS, sum)
-		}
+		encMS := durMS(rec.Phases[probe.PhaseGPUEncode])
+		presMS := durMS(rec.Phases[probe.PhaseGPUPresent])
+		sum := bMS + lMS + cmMS + cpMS + encMS + presMS
+		peakMS = max(peakMS, max(sum, durMS(rec.Total)))
 		id := rec.Frame
 		if id == 0 {
 			id = rec.Seq
@@ -239,7 +377,8 @@ func renderFrameHistogramSection(c *ui.Ctx, st *Store, snap perfSnapshot, selFra
 				{Value: lMS, Color: ColViolet, Label: "Layout"},
 				{Value: cmMS, Color: ColBlue, Label: "Commit"},
 				{Value: cpMS, Color: ColAmber, Label: "Compile"},
-				{Value: gMS, Color: ColEmerald, Label: "GPU/Submit"},
+				{Value: encMS, Color: ColEmerald, Label: "GPU Enc"},
+				{Value: presMS, Color: ColOrange, Label: "Present"},
 			},
 		}
 	}
@@ -254,56 +393,50 @@ func renderFrameHistogramSection(c *ui.Ctx, st *Store, snap perfSnapshot, selFra
 		return ui.NewState(-1)
 	})
 
-	ui.Col(c.KeyStr("sec-hist")).W(ui.Fill).H(ui.Hug).
+	ui.Col(c.KeyStr("hist-sec")).W(ui.Fill).H(ui.Hug).
 		Bg(ColPlate).
-		Radius(6).
-		Border(ui.Border{Width: 1, Color: ColBorder}).
-		Clip(ui.ClipRect).
+		Pad(ui.PadXY(8, 6)).
+		Gap(5).
 		Body(func() {
-			SectionHeader(c, "FRAME BUDGET HISTOGRAM (L2 + L1 + L0)", func() {
-				renderPhaseLegend(c)
+			control.StackedBarChart(c.KeyStr("chart"), samples, func(c *ui.Ctx, parts control.StackedBarChartParts) {
+				parts.Canvas.
+					W(ui.Fill).
+					H(ui.Px(136)).
+					Bg(ColWell).
+					Radius(4).
+					Border(ui.Border{Width: 1, Color: ColHairline}).
+					Pad(ui.PadXY(4, 4))
+			}, control.StackedBarChartOpts{
+				MaxValue:      chartMax,
+				BarGap:        1,
+				Radius:        1.5,
+				SelectedIndex: selectedBarIdx,
+				SelectedColor: ColIceFill,
+				HoverColor:    ui.RGBA(1, 1, 1, 0.14),
+				Thresholds: []control.ThresholdLine{
+					{Value: 16.6, Color: ColCoral, Label: "16.6ms (60fps)"},
+					{Value: 8.3, Color: ColAmber, Label: "8.3ms (120fps)"},
+				},
+				Label:  "Frame Budget Histogram",
+				TestID: "perf-frame-histogram",
+				OnHover: func(idx int) {
+					hoveredHistIdx.Set(idx)
+				},
+				OnSelect: func(idx int) {
+					st.SelectedPerfFrame.Set(start + idx)
+				},
 			})
-			HairlineH(c)
 
-			ui.Col(c).W(ui.Fill).H(ui.Hug).Pad(ui.PadAll(10)).Gap(8).Body(func() {
-				control.StackedBarChart(c.KeyStr("chart"), samples, func(c *ui.Ctx, parts control.StackedBarChartParts) {
-					parts.Canvas.
-						W(ui.Fill).
-						H(ui.Px(124)).
-						Bg(ColWell).
-						Radius(4).
-						Border(ui.Border{Width: 1, Color: ColHairline}).
-						Pad(ui.PadXY(6, 6))
-				}, control.StackedBarChartOpts{
-					MaxValue:      chartMax,
-					BarGap:        1,
-					Radius:        2,
-					SelectedIndex: selectedBarIdx,
-					SelectedColor: ColIceFill,
-					HoverColor:    ui.RGBA(1, 1, 1, 0.14),
-					Thresholds: []control.ThresholdLine{
-						{Value: 16.6, Color: ColCoral, Label: "16.6ms (60fps)"},
-						{Value: 8.3, Color: ColAmber, Label: "8.3ms (120fps)"},
-					},
-					Label:  "Frame Budget Histogram",
-					TestID: "perf-frame-histogram",
-					OnHover: func(idx int) {
-						hoveredHistIdx.Set(idx)
-					},
-					OnSelect: func(idx int) {
-						st.SelectedPerfFrame.Set(start + idx)
-					},
-				})
-
-				ui.ScopeWhen(c.KeyStr("strip-scope"), true, func(c *ui.Ctx) {
-					hIdx := hoveredHistIdx.Get(c)
-					renderInspectedFrameStrip(c, st, snap, window, hIdx, selectedBarIdx)
-				})
-			})
+			renderPhaseLegendWrap(c)
 		})
+
+	ui.ScopeWhen(c.KeyStr("hover-strip-scope"), true, func(c *ui.Ctx) {
+		hIdx := hoveredHistIdx.Get(c)
+		_ = hIdx
+	})
 }
 
-func renderPhaseLegend(c *ui.Ctx) {
+func renderPhaseLegendWrap(c *ui.Ctx) {
 	items := []struct {
 		label string
 		col   ui.Color
@@ -312,34 +445,56 @@ func renderPhaseLegend(c *ui.Ctx) {
 		{"Layout", ColViolet},
 		{"Commit", ColBlue},
 		{"Compile", ColAmber},
-		{"GPU", ColEmerald},
+		{"GPU Enc", ColEmerald},
+		{"Present", ColOrange},
 		{"16.6ms", ColCoral},
 		{"8.3ms", ColAmber},
 	}
-	ui.Row(c).H(ui.Hug).Gap(8).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
-		for i, it := range items {
-			it := it
-			ui.Row(c.KeyInt(i)).H(ui.Hug).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-				ui.Box(c).Size(ui.Px(7), ui.Px(7)).Radius(2).Bg(it.col)
-				ui.Text(c, it.label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
-			})
-		}
-	})
+	ui.Wrap(c.KeyStr("legend")).W(ui.Fill).H(ui.Hug).Gap(8).
+		Align(ui.AlignStart, ui.AlignCenter).
+		Body(func() {
+			for i, it := range items {
+				it := it
+				ui.Row(c.KeyInt(i)).H(ui.Hug).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+					ui.Box(c).Size(ui.Px(6), ui.Px(6)).Radius(2).Bg(it.col)
+					ui.Text(c, it.label, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
+				})
+			}
+		})
+}
+
+func renderTimelineBreakdownAndJank(
+	c *ui.Ctx,
+	st *Store,
+	subView *ui.State[perfSubView],
+	snap perfSnapshot,
+	window []probe.FrameRecord,
+	start, selFrameIdx int,
+) {
+	selectedBarIdx := -1
+	if selFrameIdx >= start && selFrameIdx < start+len(window) {
+		selectedBarIdx = selFrameIdx - start
+	}
+	renderInspectedFrameStrip(c, st, subView, snap, window, -1, selectedBarIdx)
+	HairlineH(c.KeyStr("brk-sep"))
+	renderJankTriageSection(c, st, subView, snap)
 }
 
 func renderInspectedFrameStrip(
 	c *ui.Ctx,
 	st *Store,
+	subView *ui.State[perfSubView],
 	snap perfSnapshot,
 	window []probe.FrameRecord,
 	hoveredIdx, selectedIdx int,
 ) {
 	if len(window) == 0 {
-		ui.Row(c.KeyStr("empty-strip")).W(ui.Fill).H(ui.Hug).
-			Bg(ColChrome).Radius(4).Pad(ui.PadXY(10, 6)).
+		ui.Wrap(c.KeyStr("empty-strip")).W(ui.Fill).H(ui.Hug).
+			Bg(ColChrome).Pad(ui.PadXY(8, 6)).Gap(6).
+			Align(ui.AlignSpaceBetween, ui.AlignCenter).
 			Body(func() {
-				ui.Text(c, "No sampled frames yet — run Refresh or render frames to populate histogram.", StyleMuted()).
-					Fg(ColTextDim)
+				ui.Text(c, "No frames recorded yet — click Refresh.", StyleMonoSmall()).Fg(ColTextDim)
+				renderQuickSubButtons(c, subView)
 			})
 		return
 	}
@@ -353,27 +508,19 @@ func renderInspectedFrameStrip(
 		tagCol = ColIce
 	} else if selectedIdx >= 0 && selectedIdx < len(window) {
 		idx = selectedIdx
-		tag = "SELECTED"
+		tag = "SEL"
 		tagCol = ColViolet
 	}
 
 	rec := window[idx]
-	totalMS := durMS(rec.Total)
-	totCol, totBg := ColEmerald, ColEmeraldFill
-	if totalMS > 16.6 {
-		totCol, totBg = ColCoral, ColCoralFill
-	} else if totalMS > 8.3 {
-		totCol, totBg = ColAmber, ColAmberFill
-	}
-
+	totalMS := frameTotalMS(rec)
+	totCol := frameBudgetColor(totalMS)
 	capID, hasCap := findCaptureForFrame(rec, snap.jank, snap.captures)
 
 	ui.Wrap(c.KeyStr("strip")).W(ui.Fill).H(ui.Hug).
 		Bg(ColChrome).
-		Radius(4).
-		Border(ui.Border{Width: 1, Color: ColHairline}).
 		Pad(ui.PadXY(8, 6)).
-		Gap(6).
+		Gap(7).
 		Align(ui.AlignStart, ui.AlignCenter).
 		Access(ui.Access{
 			Role:   input.RoleGroup,
@@ -382,37 +529,36 @@ func renderInspectedFrameStrip(
 		}).
 		Body(func() {
 			Chip(c, tag, tagCol, ColWell)
-			Chip(c, fmt.Sprintf("Frame #%d", rec.Frame), ColText, ColWell)
-			Chip(c, fmt.Sprintf("Total %.2fms", totalMS), totCol, totBg)
-			Chip(c, fmt.Sprintf("Build %.2f", durMS(rec.Phases[probe.PhaseBuild])), ColIce, ColWell)
-			Chip(c, fmt.Sprintf("Layout %.2f", durMS(rec.Phases[probe.PhaseLayout])), ColViolet, ColWell)
-			Chip(c, fmt.Sprintf("Commit %.2f", durMS(rec.Phases[probe.PhaseCommit])), ColBlue, ColWell)
-			Chip(c, fmt.Sprintf("Compile %.2f", durMS(rec.Phases[probe.PhaseCompile])), ColAmber, ColWell)
-			Chip(c, fmt.Sprintf("GPU %.2f", durMS(rec.Phases[probe.PhaseGPUEncode]+rec.Phases[probe.PhaseGPUPresent])), ColEmerald, ColWell)
-			Chip(c, fmt.Sprintf("Prims %d", rec.Instances), ColTextMuted, ColWell)
-			Chip(c, fmt.Sprintf("Batches %d", rec.Draws), ColTextMuted, ColWell)
+			renderMonoKV(c.KeyStr("frame"), "F", fmt.Sprintf("#%d", rec.Frame), ColText)
+			renderMonoKV(c.KeyStr("tot"), "Tot", fmt.Sprintf("%.2fms", totalMS), totCol)
+			renderMonoKV(c.KeyStr("b"), "Bld", fmt.Sprintf("%.2f", durMS(rec.Phases[probe.PhaseBuild])), ColIce)
+			renderMonoKV(c.KeyStr("l"), "Lay", fmt.Sprintf("%.2f", durMS(rec.Phases[probe.PhaseLayout])), ColViolet)
+			renderMonoKV(c.KeyStr("cm"), "Cmt", fmt.Sprintf("%.2f", durMS(rec.Phases[probe.PhaseCommit])), ColBlue)
+			renderMonoKV(c.KeyStr("cp"), "Cmp", fmt.Sprintf("%.2f", durMS(rec.Phases[probe.PhaseCompile])), ColAmber)
+			renderMonoKV(c.KeyStr("ge"), "Enc", fmt.Sprintf("%.2f", durMS(rec.Phases[probe.PhaseGPUEncode])), ColEmerald)
+			renderMonoKV(c.KeyStr("gp"), "Prs", fmt.Sprintf("%.2f", durMS(rec.Phases[probe.PhaseGPUPresent])), ColOrange)
 			if rec.RootRebuild {
 				Chip(c, "Root Rebuild", ColCoral, ColCoralFill)
 			}
 			if hasCap {
-				control.Button(c.KeyStr("jump-cap"), func() {
-					st.JumpToCapture(capID)
-				}, control.ButtonOpts{
-					Label:  fmt.Sprintf("Inspect Capture #%d", capID),
-					TestID: "perf-frame-jump-capture",
-				}).
-					H(ui.Px(20)).
-					Pad(ui.PadXY(7, 0)).
-					Radius(4).
-					Bg(ColIceFill).
-					HoverBg(ColActive).
-					Border(ui.Border{Width: 1, Color: ColIce}).
-					Align(ui.AlignCenter, ui.AlignCenter).
-					Body(func() {
-						ui.Text(c, fmt.Sprintf("Jump to Capture #%d", capID), StyleMonoSmall()).
-							Fg(ColIce).NoWrap(true)
+				renderActionPill(c.KeyStr("jump-cap"), fmt.Sprintf("Cap #%d →", capID), ColIce, ColIceFill, ColIce,
+					fmt.Sprintf("Inspect Capture #%d", capID), "perf-frame-jump-capture", func() {
+						st.JumpToCapture(capID)
+						subView.Set(perfSubScrubber)
 					})
 			}
+			renderQuickSubButtons(c, subView)
+		})
+}
+
+func renderQuickSubButtons(c *ui.Ctx, subView *ui.State[perfSubView]) {
+	renderActionPill(c.KeyStr("go-scrub"), "Scrub →", ColTextMuted, ColWell, ColBorder,
+		"Open Scrubber", "perf-quick-scrubber", func() {
+			subView.Set(perfSubScrubber)
+		})
+	renderActionPill(c.KeyStr("go-pixel"), "Pixel →", ColTextMuted, ColWell, ColBorder,
+		"Open Pixel X-Ray", "perf-quick-pixel", func() {
+			subView.Set(perfSubPixel)
 		})
 }
 
@@ -436,46 +582,49 @@ func findCaptureForFrame(rec probe.FrameRecord, jank ctl.JankBundleResult, captu
 	return 0, false
 }
 
-// Section 2 — Visual Jank Triage Strip.
-func renderJankTriageSection(c *ui.Ctx, st *Store, snap perfSnapshot) {
-	ui.Col(c.KeyStr("sec-jank")).W(ui.Fill).H(ui.Hug).
-		Bg(ColPlate).
-		Radius(6).
-		Border(ui.Border{Width: 1, Color: ColBorder}).
-		Clip(ui.ClipRect).
-		Body(func() {
-			SectionHeader(c, "VISUAL JANK TRIAGE STRIP", func() {
-				thr := snap.jank.ThresholdMS
-				if thr <= 0 {
-					thr = 16.6
-				}
-				Chip(c, fmt.Sprintf("> %.1fms · %d outliers", thr, len(snap.jank.Frames)), ColCoral, ColCoralFill)
+func renderJankTriageSection(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap perfSnapshot) {
+	thr := snap.jank.ThresholdMS
+	if thr <= 0 {
+		thr = 16.6
+	}
+	outCol, outBg := ColEmerald, ColEmeraldFill
+	if len(snap.jank.Frames) > 0 {
+		outCol, outBg = ColCoral, ColCoralFill
+	}
+
+	ui.Col(c.KeyStr("sec-jank")).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Body(func() {
+		ui.Row(c.KeyStr("jank-hdr")).W(ui.Fill).H(ui.Px(24)).
+			Bg(ColChrome).
+			Pad(ui.PadXY(8, 0)).
+			Align(ui.AlignSpaceBetween, ui.AlignCenter).
+			Body(func() {
+				ui.Text(c, fmt.Sprintf("JANK > %.1fms", thr), StyleSection()).
+					Fg(ColTextMuted).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+				Chip(c, fmt.Sprintf("%d outliers", len(snap.jank.Frames)), outCol, outBg)
 			})
-			HairlineH(c)
+		HairlineH(c.KeyStr("jank-hdr-sep"))
 
-			if len(snap.jank.Frames) == 0 {
-				ui.Row(c.KeyStr("no-jank")).W(ui.Fill).H(ui.Hug).Pad(ui.PadAll(10)).Gap(6).
-					Align(ui.AlignStart, ui.AlignCenter).
-					Body(func() {
-						ui.Box(c).Size(ui.Px(8), ui.Px(8)).Radius(4).Bg(ColEmerald)
-						ui.Text(c, "No slow frames captured above budget threshold.", StyleMuted()).Fg(ColTextMuted)
-					})
-				return
-			}
-
-			ui.Row(c.KeyStr("jank-strip")).W(ui.Fill).H(ui.Hug).
-				Scroll(ui.ScrollOpts{Axes: ui.ScrollHorizontal}).
-				Pad(ui.PadAll(10)).
-				Gap(8).
+		if len(snap.jank.Frames) == 0 {
+			ui.Row(c.KeyStr("no-jank")).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(8, 6)).Gap(6).
+				Align(ui.AlignStart, ui.AlignCenter).
 				Body(func() {
-					for i, entry := range snap.jank.Frames {
-						renderJankCard(c.KeyInt(i), st, snap, i, entry)
-					}
+					ui.Box(c).Size(ui.Px(7), ui.Px(7)).Radius(4).Bg(ColEmerald)
+					ui.Text(c, "No slow frames captured above budget.", StyleMonoSmall()).
+						Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
 				})
-		})
+			return
+		}
+
+		for i, entry := range snap.jank.Frames {
+			renderJankRow(c.KeyInt(i), st, subView, snap, i, entry)
+			if i+1 < len(snap.jank.Frames) {
+				HairlineH(c.KeyStr("jank-sep-" + strconv.Itoa(i)))
+			}
+		}
+	})
 }
 
-func renderJankCard(c *ui.Ctx, st *Store, snap perfSnapshot, idx int, entry ctl.JankFrameEntry) {
+func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap perfSnapshot, idx int, entry ctl.JankFrameEntry) {
 	totalMS := float64(entry.TotalNS) / 1e6
 	phases := []struct {
 		name string
@@ -498,13 +647,11 @@ func renderJankCard(c *ui.Ctx, st *Store, snap perfSnapshot, idx int, entry ctl.
 		}
 	}
 
-	ui.Col(c).W(ui.Px(264)).H(ui.Hug).
-		Bg(ColChrome).
+	ui.Col(c).W(ui.Fill).H(ui.Hug).
+		Bg(ColPlate).
 		HoverBg(ColHover).
-		Radius(6).
-		Border(ui.Border{Width: 1, Color: ColBorder}).
-		Pad(ui.PadAll(8)).
-		Gap(6).
+		Pad(ui.PadXY(8, 5)).
+		Gap(4).
 		Access(ui.Access{
 			Role:   input.RoleGroup,
 			Label:  fmt.Sprintf("Jank Frame %d", entry.Seq),
@@ -519,20 +666,29 @@ func renderJankCard(c *ui.Ctx, st *Store, snap perfSnapshot, idx int, entry ctl.
 			}
 		}).
 		Body(func() {
-			ui.Row(c).W(ui.Fill).H(ui.Hug).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-				ui.Row(c).H(ui.Hug).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-					ui.Text(c, fmt.Sprintf("Seq #%d", entry.Seq), StyleLabel()).Fg(ColText).NoWrap(true)
-					if entry.PrimCount > 0 || entry.BatchCount > 0 {
-						ui.Text(c, fmt.Sprintf("%dp/%db", entry.PrimCount, entry.BatchCount), StyleMonoSmall()).
-							Fg(ColTextDim).NoWrap(true)
+			ui.Row(c.KeyStr("top")).W(ui.Fill).H(ui.Hug).Gap(6).
+				Align(ui.AlignSpaceBetween, ui.AlignCenter).
+				Body(func() {
+					ui.RichText(c.KeyStr("meta"),
+						ui.TextSpan{Text: fmt.Sprintf("Seq #%d ", entry.Seq), Color: ColText},
+						ui.TextSpan{Text: fmt.Sprintf("%.2fms ", totalMS), Color: ColCoral},
+						ui.TextSpan{Text: fmt.Sprintf("· Peak %s (%.1fms) · %dp/%db", topName, float64(topNS)/1e6, entry.PrimCount, entry.BatchCount), Color: ColTextMuted},
+					).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+
+					if entry.CaptureID != 0 {
+						renderActionPill(c.KeyStr("inspect"), fmt.Sprintf("Cap #%d →", entry.CaptureID), ColIce, ColIceFill, ColIce,
+							fmt.Sprintf("Inspect in X-Ray #%d", entry.CaptureID),
+							fmt.Sprintf("perf-jank-inspect-%d", entry.CaptureID),
+							func() {
+								st.JumpToCapture(entry.CaptureID)
+								subView.Set(perfSubScrubber)
+							})
 					}
 				})
-				Chip(c, fmt.Sprintf("%.2f ms", totalMS), ColCoral, ColCoralFill)
-			})
 
-			// Proportional mini phase-distribution bar.
-			ui.Row(c.KeyStr("phase-bar")).W(ui.Fill).H(ui.Px(8)).
-				Radius(4).
+			// Proportional 4px phase micro-bar.
+			ui.Row(c.KeyStr("phase-bar")).W(ui.Fill).H(ui.Px(4)).
+				Radius(2).
 				Bg(ColWell).
 				Clip(ui.ClipRect).
 				Body(func() {
@@ -545,55 +701,20 @@ func renderJankCard(c *ui.Ctx, st *Store, snap perfSnapshot, idx int, entry ctl.
 						ui.Box(c.KeyInt(pi)).W(ui.Flex(float32(ph.ns))).H(ui.Fill).Bg(ph.col)
 					}
 					if !hasPos {
-						ui.Box(c.KeyStr("none")).W(ui.Fill).H(ui.Fill).Bg(ColCoral.WithAlpha(0.4))
+						ui.Box(c.KeyStr("none")).W(ui.Fill).H(ui.Fill).Bg(ColCoral.WithAlpha(0.45))
 					}
 				})
-
-			ui.Text(c, fmt.Sprintf("Peak phase: %s (%.2fms)", topName, float64(topNS)/1e6), StyleMonoSmall()).
-				Fg(ColTextMuted).NoWrap(true)
 
 			if len(entry.DirtyScopes) > 0 {
 				ui.Wrap(c.KeyStr("scopes")).W(ui.Fill).H(ui.Hug).Gap(4).Body(func() {
 					for si, scope := range entry.DirtyScopes {
 						scope := scope
-						control.Button(c.KeyInt(si), func() {
-							selectScopeNodeOrFilter(st, snap.nodes, scope)
-						}, control.ButtonOpts{
-							Label:  "Scope " + scope,
-							TestID: fmt.Sprintf("perf-jank-scope-%d-%d", idx, si),
-						}).
-							H(ui.Px(18)).
-							Pad(ui.PadXY(6, 0)).
-							Radius(4).
-							Bg(ColWell).
-							HoverBg(ColActive).
-							Border(ui.Border{Width: 1, Color: ColHairline}).
-							Align(ui.AlignCenter, ui.AlignCenter).
-							Body(func() {
-								ui.Text(c, scope, StyleMonoSmall()).Fg(ColAmber).NoWrap(true)
+						renderActionPill(c.KeyInt(si), scope, ColAmber, ColWell, ColHairline,
+							"Scope "+scope, fmt.Sprintf("perf-jank-scope-%d-%d", idx, si), func() {
+								selectScopeNodeOrFilter(st, snap.nodes, scope)
 							})
 					}
 				})
-			}
-
-			if entry.CaptureID != 0 {
-				control.Button(c.KeyStr("inspect"), func() {
-					st.JumpToCapture(entry.CaptureID)
-				}, control.ButtonOpts{
-					Label:  fmt.Sprintf("Inspect in X-Ray #%d", entry.CaptureID),
-					TestID: fmt.Sprintf("perf-jank-inspect-%d", entry.CaptureID),
-				}).
-					W(ui.Fill).
-					H(ui.Px(24)).
-					Radius(4).
-					Bg(ColIceFill).
-					HoverBg(ColActive).
-					Border(ui.Border{Width: 1, Color: ColIce}).
-					Align(ui.AlignCenter, ui.AlignCenter).
-					Body(func() {
-						ui.Text(c, fmt.Sprintf("Inspect in X-Ray (#%d)", entry.CaptureID), StyleMonoSmall()).
-							Fg(ColIce).NoWrap(true)
-					})
 			}
 		})
 }
@@ -604,148 +725,166 @@ func selectScopeNodeOrFilter(st *Store, nodes []ui.DevNodeInfo, scope string) {
 	}
 	for _, n := range nodes {
 		if n.TestID == scope || n.Label == scope {
-			st.SelectNode(uint64(n.ID))
-			st.ActiveTab.Set(TabElements)
+			jumpToElementNode(st, uint64(n.ID))
 			return
 		}
 	}
 	trimmed := strings.TrimPrefix(scope, "node:")
 	if id, err := strconv.ParseUint(trimmed, 10, 64); err == nil && id != 0 {
-		st.SelectNode(id)
-		st.ActiveTab.Set(TabElements)
+		jumpToElementNode(st, id)
 		return
 	}
 	st.TreeFilter.Set(scope)
 	st.ActiveTab.Set(TabElements)
 }
 
-// Section 3 — RenderDoc-Lite Frame Capture & Draw-Order Scrubber.
-func renderCaptureScrubberSection(
-	c *ui.Ctx,
-	st *Store,
-	snap perfSnapshot,
-	selCapIdx, scrubPrim, scrubBatch int,
-) {
-	ui.Col(c.KeyStr("sec-cap")).W(ui.Fill).H(ui.Hug).
-		Bg(ColPlate).
-		Radius(6).
-		Border(ui.Border{Width: 1, Color: ColBorder}).
-		Clip(ui.ClipRect).
+// -----------------------------------------------------------------------------
+// Sub-view 2: Scrubber (RenderDoc-lite Frame Capture & Draw-Order Scrubber)
+// -----------------------------------------------------------------------------
+
+func renderScrubberSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selCapIdx, scrubPrim, scrubBatch int) {
+	// Capture toolbar wrapping cleanly at 320px.
+	ui.Wrap(c.KeyStr("cap-bar")).W(ui.Fill).H(ui.Hug).
+		Bg(ColChrome).
+		Pad(ui.PadXY(8, 6)).
+		Gap(5).
+		Align(ui.AlignStart, ui.AlignCenter).
 		Body(func() {
-			SectionHeader(c, "RENDERDOC-LITE FRAME CAPTURE & DRAW-ORDER SCRUBBER", func() {
-				control.Button(c.KeyStr("capture-now"), func() {
+			for i, cp := range snap.captures {
+				cp := cp
+				active := cp.CaptureID == snap.activeCap.CaptureID || i == selCapIdx
+				bg, borderCol, fg := ColWell, ColHairline, ColTextMuted
+				if active {
+					bg, borderCol, fg = ColIceFill, ColIce, ColIce
+				}
+				renderActionPill(c.KeyU64(cp.CaptureID),
+					fmt.Sprintf("Cap #%d · %dp/%db", cp.CaptureID, cp.PrimCount, cp.BatchCount),
+					fg, bg, borderCol,
+					fmt.Sprintf("Capture #%d", cp.CaptureID),
+					fmt.Sprintf("perf-capture-chip-%d", cp.CaptureID),
+					func() {
+						st.JumpToCapture(cp.CaptureID)
+					})
+			}
+			renderActionPill(c.KeyStr("capture-now"), "Capture Now", ColIce, ColIceFill, ColIce,
+				"Capture Frame", "perf-capture-now", func() {
 					_ = st.CaptureFrameNow()
-				}, control.ButtonOpts{
-					Label:  "Capture Frame",
-					TestID: "perf-capture-now",
-				}).
-					H(ui.Px(20)).
-					Pad(ui.PadXY(8, 0)).
-					Radius(4).
-					Bg(ColIceFill).
-					HoverBg(ColActive).
-					Border(ui.Border{Width: 1, Color: ColIce}).
-					Align(ui.AlignCenter, ui.AlignCenter).
-					Body(func() {
-						ui.Text(c, "Capture Frame", StyleMonoSmall()).Fg(ColIce).NoWrap(true)
-					})
-			})
-			HairlineH(c)
-
-			ui.Col(c).W(ui.Fill).H(ui.Hug).Pad(ui.PadAll(10)).Gap(8).Body(func() {
-				if len(snap.captures) > 0 {
-					ui.Wrap(c.KeyStr("cap-list")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
-						for i, cp := range snap.captures {
-							cp := cp
-							active := cp.CaptureID == snap.activeCap.CaptureID || i == selCapIdx
-							bg, borderCol, fg := ColChrome, ColHairline, ColTextMuted
-							if active {
-								bg, borderCol, fg = ColIceFill, ColIce, ColIce
-							}
-							control.Button(c.KeyU64(cp.CaptureID), func() {
-								st.JumpToCapture(cp.CaptureID)
-							}, control.ButtonOpts{
-								Label:  fmt.Sprintf("Capture #%d", cp.CaptureID),
-								TestID: fmt.Sprintf("perf-capture-chip-%d", cp.CaptureID),
-							}).
-								H(ui.Px(22)).
-								Pad(ui.PadXY(8, 0)).
-								Radius(4).
-								Bg(bg).
-								HoverBg(ColHover).
-								Border(ui.Border{Width: 1, Color: borderCol}).
-								Align(ui.AlignCenter, ui.AlignCenter).
-								Body(func() {
-									ui.Text(c, fmt.Sprintf("#%d · %dp · %db", cp.CaptureID, cp.PrimCount, cp.BatchCount), StyleMonoSmall()).
-										Fg(fg).NoWrap(true)
-								})
-						}
-					})
-				}
-
-				capSum := snap.activeCap
-				hasCap := capSum.CaptureID != 0 || capSum.PrimCount > 0 || len(capSum.Batches) > 0 || len(capSum.Layers) > 0
-				if !hasCap {
-					ui.Text(c, "No active FramePlan capture — click Capture Frame to snapshot L0 primitives, batches, and layers.", StyleMuted()).
-						Fg(ColTextDim)
-					return
-				}
-
-				// Summary chips + EarlyZ Efficiency Bar.
-				earlyZRatio := float32(0)
-				if capSum.PrimCount > 0 && capSum.EarlyZPrims > 0 {
-					earlyZRatio = min(float32(capSum.EarlyZPrims)/float32(capSum.PrimCount), 1)
-				}
-
-				ui.Wrap(c.KeyStr("cap-summary")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
-					Chip(c, fmt.Sprintf("Prims %d", capSum.PrimCount), ColText, ColChrome)
-					Chip(c, fmt.Sprintf("Batches %d", capSum.BatchCount), ColBlue, ColChrome)
-					Chip(c, fmt.Sprintf("Layers %d", capSum.LayerCount), ColOrange, ColChrome)
-					Chip(c, fmt.Sprintf("EarlyZ %d/%d (%.0f%%)", capSum.EarlyZPrims, capSum.PrimCount, earlyZRatio*100), ColEmerald, ColEmeraldFill)
-					if capSum.Viewport[0] > 0 && capSum.Viewport[1] > 0 {
-						Chip(c, fmt.Sprintf("%dx%d @%.1fx", capSum.Viewport[0], capSum.Viewport[1], capSum.Scale), ColTextMuted, ColChrome)
-					}
 				})
-
-				ui.Col(c.KeyStr("earlyz-wrap")).W(ui.Fill).H(ui.Hug).Gap(3).Body(func() {
-					ui.Row(c).W(ui.Fill).H(ui.Hug).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-						ui.Text(c, "EarlyZ Opaque Occlusion Efficiency", StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
-						ui.Text(c, fmt.Sprintf("%.1f%%", earlyZRatio*100), StyleMonoSmall()).Fg(ColEmerald).NoWrap(true)
-					})
-					ui.Row(c.KeyStr("earlyz-bar")).W(ui.Fill).H(ui.Px(8)).
-						Radius(4).
-						Bg(ColTrackBg).
-						Clip(ui.ClipRect).
-						Access(ui.Access{
-							Role:   input.RoleGroup,
-							Label:  "EarlyZ Efficiency Bar",
-							TestID: "perf-earlyz-bar",
-						}).
-						Body(func() {
-							if earlyZRatio > 0 {
-								ui.Box(c.KeyStr("fill")).W(ui.Pct(earlyZRatio)).H(ui.Fill).Bg(ColEmerald)
-							}
-						})
+			renderActionPill(c.KeyStr("reset"), "Reset", ColTextMuted, ColWell, ColBorder,
+				"Reset Full Frame", "perf-scrub-reset", func() {
+					st.SetScrubLimit(-1, -1)
 				})
-
-				// Draw-Order Scrubber via control.Slider.
-				renderDrawOrderSlider(c, st, capSum.PrimCount, scrubPrim)
-
-				// Proportional Batch Timeline Strip.
-				renderBatchTimelineStrip(c, st, capSum.Batches, scrubBatch)
-
-				// Clickable Scene Layer Badges.
-				if len(capSum.Layers) > 0 {
-					renderCaptureLayerStrip(c, st, capSum.Layers)
-				}
-			})
 		})
+	HairlineH(c.KeyStr("cap-bar-sep"))
+
+	capSum := snap.activeCap
+	hasCap := capSum.CaptureID != 0 || capSum.PrimCount > 0 || len(capSum.Batches) > 0 || len(capSum.Layers) > 0
+	if !hasCap {
+		ui.Row(c.KeyStr("no-cap")).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(8, 10)).Body(func() {
+			ui.Text(c, "No active FramePlan capture — click Capture Now to snapshot primitives and batches.", StyleMonoSmall()).
+				Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
+		})
+		return
+	}
+
+	// Summary metrics & EarlyZ bar.
+	earlyZRatio := float32(0)
+	if capSum.PrimCount > 0 && capSum.EarlyZPrims > 0 {
+		earlyZRatio = min(float32(capSum.EarlyZPrims)/float32(capSum.PrimCount), 1)
+	}
+	ui.Col(c.KeyStr("cap-sum")).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(8, 5)).Gap(5).Body(func() {
+		ui.Wrap(c.KeyStr("kpis")).W(ui.Fill).H(ui.Hug).Gap(10).Body(func() {
+			renderMonoKV(c.KeyStr("cap"), "Cap", fmt.Sprintf("#%d", capSum.CaptureID), ColIce)
+			renderMonoKV(c.KeyStr("prims"), "Prims", strconv.Itoa(capSum.PrimCount), ColText)
+			renderMonoKV(c.KeyStr("batches"), "Batches", strconv.Itoa(capSum.BatchCount), ColBlue)
+			renderMonoKV(c.KeyStr("layers"), "Layers", strconv.Itoa(capSum.LayerCount), ColOrange)
+			renderMonoKV(c.KeyStr("ez"), "EarlyZ", fmt.Sprintf("%.0f%%", earlyZRatio*100), ColEmerald)
+			if capSum.Viewport[0] > 0 && capSum.Viewport[1] > 0 {
+				renderMonoKV(c.KeyStr("vp"), "VP", fmt.Sprintf("%dx%d@%.1fx", capSum.Viewport[0], capSum.Viewport[1], capSum.Scale), ColTextMuted)
+			}
+		})
+
+		ui.Row(c.KeyStr("earlyz-bar")).W(ui.Fill).H(ui.Px(5)).
+			Radius(3).
+			Bg(ColTrackBg).
+			Clip(ui.ClipRect).
+			Access(ui.Access{
+				Role:   input.RoleGroup,
+				Label:  "EarlyZ Efficiency Bar",
+				TestID: "perf-earlyz-bar",
+			}).
+			Body(func() {
+				if earlyZRatio > 0 {
+					ui.Box(c.KeyStr("fill")).W(ui.Pct(max(earlyZRatio, 0.005))).H(ui.Fill).Bg(ColEmerald)
+				}
+			})
+	})
+	HairlineH(c.KeyStr("sum-sep"))
+
+	// Draw-Order Primitive & Batch scrubber sliders + steppers.
+	renderScrubberSlider(c.KeyStr("prim-scrub"), scrubberSliderCfg{
+		title:       "Prim",
+		curVal:      scrubPrim,
+		maxVal:      capSum.PrimCount,
+		accent:      ColIce,
+		label:       "Draw-Order Primitive Scrubber",
+		testID:      "perf-prim-scrubber",
+		decTestID:   "perf-prim-step-dec",
+		incTestID:   "perf-prim-step-inc",
+		valuePrefix: "0..",
+		onSet: func(next int) {
+			st.SetScrubLimit(next, -1)
+		},
+	})
+	HairlineH(c.KeyStr("prim-sep"))
+
+	maxBatchIdx := max(len(capSum.Batches)-1, 0)
+	renderScrubberSlider(c.KeyStr("batch-scrub"), scrubberSliderCfg{
+		title:       "Batch",
+		curVal:      scrubBatch,
+		maxVal:      maxBatchIdx,
+		disabled:    len(capSum.Batches) == 0,
+		accent:      ColBlue,
+		label:       "Draw-Order Batch Scrubber",
+		testID:      "perf-batch-scrubber",
+		decTestID:   "perf-batch-step-dec",
+		incTestID:   "perf-batch-step-inc",
+		valuePrefix: "#",
+		onSet: func(next int) {
+			st.SetScrubLimit(-1, next)
+		},
+	})
+	HairlineH(c.KeyStr("batch-sep"))
+
+	// Dense clickable batch list (VirtualList).
+	renderScrubberBatchList(c, st, capSum.Batches, scrubBatch)
+
+	// Scene Layers strip.
+	if len(capSum.Layers) > 0 {
+		HairlineH(c.KeyStr("layer-sep"))
+		renderCaptureLayerStrip(c, st, capSum.Layers)
+	}
 }
 
-func renderDrawOrderSlider(c *ui.Ctx, st *Store, primCount, scrubPrim int) {
-	desired := float64(primCount)
-	if scrubPrim >= 0 {
-		desired = min(max(float64(scrubPrim), 0), float64(max(primCount, 0)))
+type scrubberSliderCfg struct {
+	title       string
+	curVal      int
+	maxVal      int
+	disabled    bool
+	accent      ui.Color
+	label       string
+	testID      string
+	decTestID   string
+	incTestID   string
+	valuePrefix string
+	onSet       func(int)
+}
+
+func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
+	upper := max(cfg.maxVal, 0)
+	desired := float64(upper)
+	if cfg.curVal >= 0 {
+		desired = min(max(float64(cfg.curVal), 0), float64(upper))
 	}
 	sliderVal := ui.Use(c, func() *ui.State[float64] {
 		return ui.NewState(desired)
@@ -754,154 +893,262 @@ func renderDrawOrderSlider(c *ui.Ctx, st *Store, primCount, scrubPrim int) {
 		sliderVal.Set(desired)
 	}
 
-	trackW := ui.Use(c, func() *ui.State[float32] {
-		return ui.NewState[float32](320)
+	trackW := ui.Use(c.KeyStr("tw"), func() *ui.State[float32] {
+		return ui.NewState[float32](280)
 	})
 
-	limitLabel := "Full Frame"
-	if scrubPrim >= 0 {
-		limitLabel = fmt.Sprintf("Prim 0..%d / %d", scrubPrim, primCount)
+	readout := fmt.Sprintf("All (%d)", upper)
+	if cfg.disabled {
+		readout = "None"
+	} else if cfg.curVal >= 0 {
+		readout = fmt.Sprintf("%s%d / %d", cfg.valuePrefix, cfg.curVal, upper)
 	}
 
-	ui.Col(c.KeyStr("scrubber-box")).W(ui.Fill).H(ui.Hug).
-		Bg(ColChrome).
-		Radius(5).
-		Border(ui.Border{Width: 1, Color: ColHairline}).
-		Pad(ui.PadAll(8)).
-		Gap(6).
-		Body(func() {
-			ui.Row(c).W(ui.Fill).H(ui.Hug).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-				ui.Row(c).H(ui.Hug).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-					ui.Text(c, "Draw-Order Scrubber", StyleLabel()).Fg(ColText).NoWrap(true)
-					Chip(c, limitLabel, ColIce, ColWell)
-				})
-				control.Button(c.KeyStr("reset"), func() {
-					st.SetScrubLimit(-1, -1)
-				}, control.ButtonOpts{
-					Label:  "Reset Full Frame",
-					TestID: "perf-scrub-reset",
-				}).
-					H(ui.Px(20)).
-					Pad(ui.PadXY(7, 0)).
-					Radius(4).
-					Bg(ColWell).
-					HoverBg(ColActive).
-					Border(ui.Border{Width: 1, Color: ColBorder}).
-					Align(ui.AlignCenter, ui.AlignCenter).
-					Body(func() {
-						ui.Text(c, "Reset Full Frame", StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
+	effectiveCur := upper
+	if cfg.curVal >= 0 {
+		effectiveCur = min(cfg.curVal, upper)
+	}
+
+	ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(8, 5)).Gap(3).Body(func() {
+		ui.Row(c.KeyStr("hdr")).W(ui.Fill).H(ui.Hug).
+			Align(ui.AlignSpaceBetween, ui.AlignCenter).Gap(6).Body(func() {
+			ui.RichText(c.KeyStr("lbl"),
+				ui.TextSpan{Text: cfg.title + " ", Color: ColTextMuted},
+				ui.TextSpan{Text: readout, Color: cfg.accent},
+			).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+
+			ui.Row(c.KeyStr("steppers")).H(ui.Hug).Gap(4).Shrink(0).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+				renderActionPill(c.KeyStr("dec"), "-", ColText, ColWell, ColBorder,
+					"Decrease "+cfg.title, cfg.decTestID, func() {
+						if cfg.disabled {
+							return
+						}
+						cfg.onSet(max(effectiveCur-1, 0))
+					})
+				renderActionPill(c.KeyStr("inc"), "+", ColText, ColWell, ColBorder,
+					"Increase "+cfg.title, cfg.incTestID, func() {
+						if cfg.disabled {
+							return
+						}
+						cfg.onSet(min(effectiveCur+1, upper))
 					})
 			})
+		})
 
-			maxSlider := float64(max(primCount, 1))
-			control.Slider(c.KeyStr("slider"), sliderVal, func(c *ui.Ctx, parts control.SliderParts) {
-				tw := trackW.Get(c)
-				parts.Root.W(ui.Fill).H(ui.Px(24)).
-					Align(ui.AlignStart, ui.AlignCenter).
-					OnLayout(func(bounds, _ geom.RectF) {
-						if bounds.W > 0 && float32(bounds.W) != trackW.Peek() {
-							trackW.Set(float32(bounds.W))
-						}
-					})
-				parts.Track.W(ui.Fill).H(ui.Px(8)).Radius(4).
-					Bg(ColTrackBg).
-					Border(ui.Border{Width: 1, Color: ColHairline}).
-					Clip(ui.ClipRect).
-					Body(func() {
-						if parts.Fraction > 0 {
-							ui.Box(c.KeyStr("fill")).W(ui.Pct(parts.Fraction)).H(ui.Fill).Bg(ColIce)
-						}
-					})
-				thumbCol := ColText
-				if parts.Dragging {
-					thumbCol = ColIce
+		maxSlider := float64(max(upper, 1))
+		control.Slider(c.KeyStr("slider"), sliderVal, func(c *ui.Ctx, parts control.SliderParts) {
+			tw := trackW.Get(c)
+			parts.Root.W(ui.Fill).H(ui.Px(20)).
+				Align(ui.AlignStart, ui.AlignCenter).
+				OnLayout(func(bounds, _ geom.RectF) {
+					if bounds.W > 0 && float32(bounds.W) != trackW.Peek() {
+						trackW.Set(float32(bounds.W))
+					}
+				})
+			parts.Track.W(ui.Fill).H(ui.Px(6)).Radius(3).
+				Bg(ColTrackBg).
+				Border(ui.Border{Width: 1, Color: ColHairline}).
+				Clip(ui.ClipRect).
+				Body(func() {
+					if parts.Fraction > 0 {
+						ui.Box(c.KeyStr("fill")).W(ui.Pct(max(parts.Fraction, 0.005))).H(ui.Fill).Bg(cfg.accent)
+					}
+				})
+			thumbCol := ColText
+			if parts.Dragging {
+				thumbCol = cfg.accent
+			}
+			thumbX := parts.Fraction * max(tw-12, 0)
+			parts.Thumb.Float().Pos(thumbX, 4).Size(ui.Px(12), ui.Px(12)).Radius(6).
+				Bg(thumbCol).Border(ui.Border{Width: 2, Color: cfg.accent})
+		}, control.SliderOpts{
+			Min:      0,
+			Max:      maxSlider,
+			Step:     1,
+			Disabled: cfg.disabled,
+			Label:    cfg.label,
+			TestID:   cfg.testID,
+			ValueText: func(v float64) string {
+				return fmt.Sprintf("%.0f / %d", v, upper)
+			},
+			OnChange: func(v float64) {
+				cfg.onSet(int(math.Round(v)))
+			},
+		})
+	})
+}
+
+func renderScrubberBatchList(c *ui.Ctx, st *Store, batches []ctl.BatchSummary, scrubBatch int) {
+	ui.Col(c.KeyStr("batches")).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Body(func() {
+		ui.Wrap(c.KeyStr("hdr")).W(ui.Fill).H(ui.Hug).
+			Bg(ColChrome).
+			Pad(ui.PadXY(8, 4)).
+			Gap(8).
+			Align(ui.AlignSpaceBetween, ui.AlignCenter).
+			Body(func() {
+				batchTxt := "All"
+				if scrubBatch >= 0 {
+					batchTxt = fmt.Sprintf("#%d", scrubBatch)
 				}
-				thumbX := parts.Fraction * max(tw-14, 0)
-				parts.Thumb.Float().Pos(thumbX, 5).Size(ui.Px(14), ui.Px(14)).Radius(7).
-					Bg(thumbCol).Border(ui.Border{Width: 2, Color: ColIce})
-			}, control.SliderOpts{
-				Min:      0,
-				Max:      maxSlider,
-				Step:     1,
-				Disabled: primCount <= 0,
-				Label:    "Draw-Order Primitive Scrubber",
-				TestID:   "perf-prim-scrubber",
-				ValueText: func(v float64) string {
-					return fmt.Sprintf("%.0f / %d", v, primCount)
-				},
-				OnChange: func(v float64) {
-					st.SetScrubLimit(int(math.Round(v)), -1)
-				},
+				ui.RichText(c.KeyStr("title"),
+					ui.TextSpan{Text: "BATCHES ", Color: ColTextMuted},
+					ui.TextSpan{Text: batchTxt, Color: ColBlue},
+				).TextStyle(StyleSection()).NoWrap(true)
+
+				ui.Row(c.KeyStr("tags")).H(ui.Hug).Gap(6).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+					renderBreakTag(c.KeyStr("layer"), "layer", ColOrange)
+					renderBreakTag(c.KeyStr("clip"), "clip", ColAmber)
+					renderBreakTag(c.KeyStr("kind"), "kind", ColViolet)
+					renderBreakTag(c.KeyStr("blend"), "blend", ColCoral)
+				})
+			})
+		HairlineH(c.KeyStr("hdr-sep"))
+
+		if len(batches) == 0 {
+			ui.Row(c.KeyStr("empty")).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(8, 6)).Body(func() {
+				ui.Text(c, "No GPU batches recorded in capture.", StyleMonoSmall()).Fg(ColTextDim)
+			})
+			return
+		}
+
+		// Compute cumulative primitive ranges per batch.
+		primStarts := make([]int, len(batches))
+		running := 0
+		for i, b := range batches {
+			primStarts[i] = running
+			running += b.PrimCount
+		}
+
+		const rowH = float32(24)
+		listH := min(float32(len(batches))*rowH, 120)
+		listScroll := ui.Use(c.KeyStr("batch-scroll"), func() *ui.ScrollState {
+			return ui.NewScrollState()
+		})
+
+		if len(batches) <= 48 {
+			pane.ScrollArea(c.KeyStr("batch-area"), listScroll, func(c *ui.Ctx) {
+				ui.Col(c.KeyStr("rows")).W(ui.Fill).H(ui.Hug).
+					Access(ui.Access{
+						Role:   input.RoleList,
+						Label:  "Draw-Order Batch List",
+						TestID: "perf-batch-list",
+					}).
+					Body(func() {
+						for idx, b := range batches {
+							pStart := primStarts[idx]
+							pEnd := pStart + max(b.PrimCount-1, 0)
+							if b.PrimCount == 0 {
+								pEnd = pStart
+							}
+							h := ui.Row(c.KeyInt(idx)).W(ui.Fill).H(ui.Px(rowH)).
+								OnClick(func(*ui.InputEvent) {
+									st.SetScrubLimit(-1, b.Index)
+								})
+							renderBatchRow(c, st, h, idx, b, pStart, pEnd, scrubBatch)
+						}
+					})
+			}, pane.ScrollAreaOpts{
+				Axes:          ui.ScrollVertical,
+				ScrollbarSize: 5,
+				Label:         "Batch List Scroll",
+				RenderVBar:    devScrollVBar,
+			}).W(ui.Fill).H(ui.Px(listH)).Bg(ColWell)
+			return
+		}
+
+		ver := uint64(len(batches))<<32 | uint64(uint32(scrubBatch+1))
+		collection.VirtualList(c.KeyStr("batch-vlist"), collection.VirtualListOpts{
+			Scroll:         listScroll,
+			ItemCount:      len(batches),
+			RowHeight:      rowH,
+			ViewportHeight: listH,
+			Overscan:       1,
+			Version:        ver,
+			Label:          "Draw-Order Batch List",
+			TestID:         "perf-batch-list",
+			Container: func(c *ui.Ctx) ui.Handle {
+				return ui.Col(c.KeyStr("root")).W(ui.Fill).H(ui.Px(listH)).Bg(ColWell)
+			},
+			OnActivate: func(idx int) {
+				if idx >= 0 && idx < len(batches) {
+					st.SetScrubLimit(-1, batches[idx].Index)
+				}
+			},
+			RenderRow: func(c *ui.Ctx, h ui.Handle, idx int) {
+				b := batches[idx]
+				pStart := primStarts[idx]
+				pEnd := pStart + max(b.PrimCount-1, 0)
+				if b.PrimCount == 0 {
+					pEnd = pStart
+				}
+				renderBatchRow(c, st, h, idx, b, pStart, pEnd, scrubBatch)
+			},
+		})
+	})
+}
+
+func renderBatchRow(c *ui.Ctx, st *Store, h ui.Handle, idx int, b ctl.BatchSummary, pStart, pEnd, scrubBatch int) {
+	breakCol := breakReasonColor(b.BreakReason)
+	selected := scrubBatch == b.Index
+	bg := ColPlate
+	if idx%2 == 1 {
+		bg = ColChrome
+	}
+	if selected {
+		bg = ColActive
+	}
+
+	h.Bg(bg).
+		HoverBg(ColHover).
+		Border(ui.Border{Sides: [4]float32{0, 0, 1, 0}, Color: ColHairline}).
+		Pad(ui.PadTRBL(0, 8, 0, 0)).
+		Gap(6).
+		Align(ui.AlignStart, ui.AlignCenter).
+		Cursor(input.CursorPointer).
+		Access(ui.Access{
+			Role:    input.RoleButton,
+			Label:   fmt.Sprintf("Batch %d %s (%d prims)", b.Index, b.Kind, b.PrimCount),
+			TestID:  fmt.Sprintf("perf-batch-%d", b.Index),
+			States:  input.AccessFocusable,
+			Actions: input.ActionPress,
+			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				if kind == input.AccessPress {
+					st.SetScrubLimit(-1, b.Index)
+					return true
+				}
+				return false
+			},
+		}).
+		Body(func() {
+			ui.Box(c.KeyStr("brk")).W(ui.Px(3)).H(ui.Fill).Bg(breakCol).Shrink(0)
+			ui.RichText(c.KeyStr("summary"),
+				ui.TextSpan{Text: fmt.Sprintf("#%d ", b.Index), Color: ColIce},
+				ui.TextSpan{Text: b.Kind + " ", Color: KindColor(b.Kind)},
+				ui.TextSpan{Text: fmt.Sprintf("%d..%d (%dp)", pStart, pEnd, b.PrimCount), Color: ColText},
+			).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+
+			ui.Row(c.KeyStr("badges")).H(ui.Hug).Gap(4).Shrink(0).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+				if shortBrk := shortBreakLabel(b.BreakReason); shortBrk != "" {
+					Chip(c, shortBrk, breakCol, ColWell)
+				}
+				Chip(c, fmt.Sprintf("L%d", b.LayerID), ColOrange, ColWell)
 			})
 		})
 }
 
-func renderBatchTimelineStrip(c *ui.Ctx, st *Store, batches []ctl.BatchSummary, scrubBatch int) {
-	ui.Col(c.KeyStr("batches")).W(ui.Fill).H(ui.Hug).Gap(5).Body(func() {
-		ui.Row(c).W(ui.Fill).H(ui.Hug).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-			batchTxt := "All Batches"
-			if scrubBatch >= 0 {
-				batchTxt = fmt.Sprintf("Batch #%d", scrubBatch)
-			}
-			ui.Row(c).H(ui.Hug).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-				ui.Text(c, "Batch Timeline", StyleLabel()).Fg(ColText).NoWrap(true)
-				Chip(c, batchTxt, ColBlue, ColWell)
-			})
-			ui.Row(c).H(ui.Hug).Gap(6).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
-				renderBreakTag(c.KeyStr("layer"), "layer", ColOrange)
-				renderBreakTag(c.KeyStr("clip"), "clip", ColAmber)
-				renderBreakTag(c.KeyStr("kind"), "kind", ColViolet)
-				renderBreakTag(c.KeyStr("blend"), "blend", ColCoral)
-			})
-		})
-
-		if len(batches) == 0 {
-			ui.Text(c, "No GPU batches recorded in capture.", StyleMuted()).Fg(ColTextDim)
-			return
-		}
-
-		ui.Row(c.KeyStr("strip")).W(ui.Fill).H(ui.Px(34)).
-			Bg(ColWell).
-			Radius(5).
-			Border(ui.Border{Width: 1, Color: ColHairline}).
-			Pad(ui.PadAll(3)).
-			Gap(2).
-			Body(func() {
-				for _, b := range batches {
-					b := b
-					breakCol := breakReasonColor(b.BreakReason)
-					selected := scrubBatch == b.Index
-					bg := ColChrome
-					borderCol := ColHairline
-					if selected {
-						bg = ColActive
-						borderCol = ColIce
-					}
-					weight := float32(max(b.PrimCount, 1))
-					control.Button(c.KeyInt(b.Index), func() {
-						st.SetScrubLimit(-1, b.Index)
-					}, control.ButtonOpts{
-						Label:  fmt.Sprintf("Batch %d %s (%d prims)", b.Index, b.Kind, b.PrimCount),
-						TestID: fmt.Sprintf("perf-batch-%d", b.Index),
-					}).
-						W(ui.Flex(weight)).
-						H(ui.Fill).
-						Radius(3).
-						Bg(bg).
-						HoverBg(ColHover).
-						Border(ui.Border{Width: 1, Color: borderCol}).
-						Clip(ui.ClipRect).
-						Align(ui.AlignStart, ui.AlignCenter).
-						Body(func() {
-							ui.Box(c.KeyStr("brk")).W(ui.Px(3)).H(ui.Fill).Bg(breakCol)
-							ui.Row(c).W(ui.Flex(1)).H(ui.Fill).Pad(ui.PadXY(5, 0)).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-								ui.Text(c, fmt.Sprintf("B%d %s (%d)", b.Index, b.Kind, b.PrimCount), StyleMonoSmall()).
-									Fg(ColText).NoWrap(true).Truncate(ui.TruncateEnd)
-							})
-						})
-				}
-			})
-	})
+func shortBreakLabel(reason string) string {
+	switch strings.ToLower(strings.TrimSpace(reason)) {
+	case "layer_change":
+		return "layer"
+	case "clip_change":
+		return "clip"
+	case "kind_change":
+		return "kind"
+	case "blend_change":
+		return "blend"
+	default:
+		return strings.TrimSpace(reason)
+	}
 }
 
 func renderBreakTag(c *ui.Ctx, label string, col ui.Color) {
@@ -927,9 +1174,9 @@ func breakReasonColor(reason string) ui.Color {
 }
 
 func renderCaptureLayerStrip(c *ui.Ctx, st *Store, layers []ctl.LayerSummary) {
-	ui.Col(c.KeyStr("layers")).W(ui.Fill).H(ui.Hug).Gap(4).Body(func() {
-		ui.Text(c, "Scene Layers (click to inspect in L0 Tree)", StyleMonoSmall()).Fg(ColTextMuted)
-		ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+	ui.Col(c.KeyStr("layers")).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(8, 5)).Gap(4).Body(func() {
+		ui.Text(c, "SCENE LAYERS", StyleSection()).Fg(ColTextMuted).NoWrap(true)
+		ui.Wrap(c).W(ui.Fill).H(ui.Hug).Gap(5).Body(func() {
 			for _, layer := range layers {
 				layer := layer
 				fg := ColOrange
@@ -940,179 +1187,274 @@ func renderCaptureLayerStrip(c *ui.Ctx, st *Store, layers []ctl.LayerSummary) {
 				if layer.Clip != "" {
 					label += " · " + layer.Clip
 				}
-				control.Button(c.KeyU64(uint64(layer.ID)), func() {
-					st.JumpToLayer(layer.ID)
-				}, control.ButtonOpts{
-					Label:  fmt.Sprintf("Layer %d", layer.ID),
-					TestID: fmt.Sprintf("perf-layer-%d", layer.ID),
-				}).
-					H(ui.Px(22)).
-					Pad(ui.PadXY(8, 0)).
-					Radius(4).
-					Bg(ColChrome).
-					HoverBg(ColHover).
-					Border(ui.Border{Width: 1, Color: ColHairline}).
-					Align(ui.AlignCenter, ui.AlignCenter).
-					Body(func() {
-						ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+				renderActionPill(c.KeyU64(uint64(layer.ID)), label, fg, ColChrome, ColHairline,
+					fmt.Sprintf("Layer %d", layer.ID), fmt.Sprintf("perf-layer-%d", layer.ID), func() {
+						st.JumpToLayer(layer.ID)
 					})
 			}
 		})
 	})
 }
 
-// Section 4 — Pixel X-Ray Paint Stack.
-func renderPixelXRaySection(c *ui.Ctx, st *Store, snap perfSnapshot) {
+// -----------------------------------------------------------------------------
+// Sub-view 3: Pixel X-Ray
+// -----------------------------------------------------------------------------
+
+func renderPixelXRaySubView(c *ui.Ctx, st *Store, snap perfSnapshot) {
 	px := snap.pixel
-	ui.Col(c.KeyStr("sec-pixel")).W(ui.Fill).H(ui.Hug).
-		Bg(ColPlate).
-		Radius(6).
-		Border(ui.Border{Width: 1, Color: ColBorder}).
-		Clip(ui.ClipRect).
+	ui.Row(c.KeyStr("px-bar")).W(ui.Fill).H(ui.Hug).
+		Bg(ColChrome).
+		Pad(ui.PadXY(8, 5)).
+		Gap(6).
+		Align(ui.AlignSpaceBetween, ui.AlignCenter).
 		Body(func() {
-			SectionHeader(c, "PIXEL X-RAY PAINT STACK", func() {
-				ui.Row(c).H(ui.Hug).Gap(6).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
-					Chip(c, fmt.Sprintf("X:%d  Y:%d", px.X, px.Y), ColIce, ColWell)
-					control.Button(c.KeyStr("requery"), func() {
-						_ = st.JumpToPixel(px.X, px.Y)
-					}, control.ButtonOpts{
-						Label:  "Re-query Pixel",
-						TestID: "perf-pixel-requery",
-					}).
-						H(ui.Px(20)).
-						Pad(ui.PadXY(7, 0)).
-						Radius(4).
-						Bg(ColWell).
-						HoverBg(ColActive).
-						Border(ui.Border{Width: 1, Color: ColBorder}).
-						Align(ui.AlignCenter, ui.AlignCenter).
-						Body(func() {
-							ui.Text(c, "Re-query", StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
-						})
+			ui.Row(c.KeyStr("left")).H(ui.Hug).Gap(6).Shrink(1).MinW(ui.Px(0)).
+				Align(ui.AlignStart, ui.AlignCenter).
+				Body(func() {
+					Chip(c, fmt.Sprintf("(%d, %d)", px.X, px.Y), ColIce, ColWell)
+					ui.Text(c, "Shift+Click live canvas to inspect pixel", StyleMonoSmall()).
+						Fg(ColTextMuted).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+				})
+
+			renderActionPill(c.KeyStr("requery"), "Re-query", ColTextMuted, ColWell, ColBorder,
+				"Re-query Pixel", "perf-pixel-requery", func() {
+					_ = st.JumpToPixel(px.X, px.Y)
+				})
+		})
+	HairlineH(c.KeyStr("px-bar-sep"))
+
+	if px.Hex == "" && len(px.Primitives) == 0 && len(px.L2HitIDs) == 0 {
+		ui.Row(c.KeyStr("px-empty")).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(8, 10)).Body(func() {
+			ui.Text(c, "No pixel inspected yet — Shift+Click live canvas or click Re-query.", StyleMonoSmall()).
+				Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
+		})
+		return
+	}
+
+	swatch := resolvePixelColor(px.Hex, px.RGBA)
+	hexLabel := px.Hex
+	if hexLabel == "" {
+		hexLabel = fmt.Sprintf("#%02X%02X%02X%02X", px.RGBA[0], px.RGBA[1], px.RGBA[2], px.RGBA[3])
+	}
+
+	ui.Wrap(c.KeyStr("pixel-head")).W(ui.Fill).H(ui.Hug).
+		Bg(ColPlate).
+		Pad(ui.PadXY(8, 6)).
+		Gap(8).
+		Align(ui.AlignSpaceBetween, ui.AlignCenter).
+		Body(func() {
+			ui.Row(c.KeyStr("left")).H(ui.Hug).Gap(8).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				ui.Box(c.KeyStr("swatch")).Size(ui.Px(26), ui.Px(26)).
+					Radius(4).
+					Bg(swatch).
+					Border(ui.Border{Width: 1, Color: ColBorderHi})
+				ui.Col(c.KeyStr("info")).H(ui.Hug).Gap(2).Body(func() {
+					ui.RichText(c.KeyStr("hex"),
+						ui.TextSpan{Text: hexLabel + " ", Color: ColText},
+						ui.TextSpan{Text: fmt.Sprintf("RGBA(%d,%d,%d,%d)", px.RGBA[0], px.RGBA[1], px.RGBA[2], px.RGBA[3]), Color: ColTextMuted},
+					).TextStyle(StyleMonoSmall()).NoWrap(true)
+					ui.Text(c, fmt.Sprintf("%d primitives · %d L2 hits", len(px.Primitives), len(px.L2HitIDs)), StyleMonoSmall()).
+						Fg(ColTextDim).NoWrap(true)
 				})
 			})
-			HairlineH(c)
 
-			ui.Col(c).W(ui.Fill).H(ui.Hug).Pad(ui.PadAll(10)).Gap(8).Body(func() {
-				if px.Hex == "" && len(px.Primitives) == 0 && len(px.L2HitIDs) == 0 {
-					ui.Text(c, "No pixel inspected yet — click an element on canvas or run explain-pixel.", StyleMuted()).
-						Fg(ColTextDim)
-					return
-				}
+			if len(px.L2HitIDs) > 0 {
+				topID := px.L2HitIDs[len(px.L2HitIDs)-1]
+				ownerLabel := formatL2OwnerLabel(px, topID)
+				renderActionPill(c.KeyStr("owner-l2"), "Node #"+strconv.FormatUint(topID, 10)+" · "+ownerLabel+" →", ColIce, ColIceFill, ColIce,
+					"Inspect L2 Owner "+ownerLabel, "perf-pixel-owner-l2", func() {
+						jumpToElementNode(st, topID)
+					})
+			}
+		})
+	HairlineH(c.KeyStr("px-head-sep"))
 
-				swatch := resolvePixelColor(px.Hex, px.RGBA)
-				hexLabel := px.Hex
-				if hexLabel == "" {
-					hexLabel = fmt.Sprintf("#%02X%02X%02X%02X", px.RGBA[0], px.RGBA[1], px.RGBA[2], px.RGBA[3])
-				}
+	if len(px.Primitives) == 0 {
+		if len(px.L2HitIDs) > 0 {
+			renderPixelL2FallbackRows(c, st, snap.nodes, px.L2HitIDs)
+		}
+		return
+	}
 
-				ui.Row(c.KeyStr("pixel-head")).W(ui.Fill).H(ui.Hug).
-					Bg(ColChrome).
-					Radius(5).
-					Border(ui.Border{Width: 1, Color: ColHairline}).
-					Pad(ui.PadAll(8)).
-					Align(ui.AlignSpaceBetween, ui.AlignCenter).
-					Gap(8).
-					Body(func() {
-						ui.Row(c).H(ui.Hug).Gap(10).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-							ui.Box(c.KeyStr("swatch")).Size(ui.Px(34), ui.Px(34)).
-								Radius(6).
-								Bg(swatch).
-								Border(ui.Border{Width: 1, Color: ColBorderHi})
-							ui.Col(c).H(ui.Hug).Gap(3).Body(func() {
-								ui.Row(c).H(ui.Hug).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-									Chip(c, hexLabel, ColText, ColWell)
-									ui.Text(c, fmt.Sprintf("RGBA(%d, %d, %d, %d)", px.RGBA[0], px.RGBA[1], px.RGBA[2], px.RGBA[3]), StyleMonoSmall()).
-										Fg(ColTextMuted).NoWrap(true)
-								})
-								ui.Text(c, fmt.Sprintf("%d covering primitives · %d L2 hits", len(px.Primitives), len(px.L2HitIDs)), StyleMuted()).
-									Fg(ColTextDim).NoWrap(true)
-							})
+	ui.Col(c.KeyStr("stack")).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Body(func() {
+		for i, hit := range px.Primitives {
+			batchIdx := findBatchForPrim(snap.activeCap.Batches, hit.Index)
+			ownerID := resolvePixelOwnerNode(st, snap.nodes, px.L2HitIDs, hit.LayerID)
+			renderPixelPrimRow(c.KeyInt(i), st, i, hit, batchIdx, ownerID)
+			if i+1 < len(px.Primitives) {
+				HairlineH(c.KeyStr("sep-" + strconv.Itoa(i)))
+			}
+		}
+	})
+}
+
+func renderPixelL2FallbackRows(c *ui.Ctx, st *Store, nodes []ui.DevNodeInfo, hitIDs []uint64) {
+	byID := make(map[uint64]ui.DevNodeInfo, len(nodes))
+	for _, n := range nodes {
+		byID[uint64(n.ID)] = n
+	}
+	ui.Col(c.KeyStr("l2-stack")).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Body(func() {
+		for i := len(hitIDs) - 1; i >= 0; i-- {
+			id := hitIDs[i]
+			n, ok := byID[id]
+			label := fmt.Sprintf("Node #%d", id)
+			if ok && n.TestID != "" {
+				label = fmt.Sprintf("%s #%d", n.Kind, id)
+			}
+			ui.Row(c.KeyInt(i)).W(ui.Fill).H(ui.Hug).
+				Pad(ui.PadXY(8, 5)).
+				Gap(6).
+				Align(ui.AlignSpaceBetween, ui.AlignCenter).
+				Body(func() {
+					ui.Text(c, label, StyleMonoSmall()).Fg(ColText).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+					renderActionPill(c.KeyStr("jump"), fmt.Sprintf("Node #%d →", id), ColIce, ColIceFill, ColIce,
+						fmt.Sprintf("Jump to Node %d", id), fmt.Sprintf("perf-pixel-l2-%d", id), func() {
+							jumpToElementNode(st, id)
 						})
+				})
+			if i > 0 {
+				HairlineH(c.KeyStr("sep-" + strconv.Itoa(i)))
+			}
+		}
+	})
+}
 
-						if len(px.L2HitIDs) > 0 {
-							topID := px.L2HitIDs[len(px.L2HitIDs)-1]
-							ownerLabel := formatL2OwnerLabel(px, topID)
-							control.Button(c.KeyStr("owner-l2"), func() {
-								st.SelectNode(topID)
-								st.ActiveTab.Set(TabElements)
-							}, control.ButtonOpts{
-								Label:  "Inspect L2 Owner " + ownerLabel,
-								TestID: "perf-pixel-owner-l2",
-							}).
-								H(ui.Px(26)).
-								Pad(ui.PadXY(9, 0)).
-								Radius(4).
-								Bg(ColIceFill).
-								HoverBg(ColActive).
-								Border(ui.Border{Width: 1, Color: ColIce}).
-								Align(ui.AlignCenter, ui.AlignCenter).
-								Body(func() {
-									ui.Text(c, "L2: "+ownerLabel, StyleMonoSmall()).Fg(ColIce).NoWrap(true)
-								})
-						}
-					})
+func renderPixelPrimRow(c *ui.Ctx, st *Store, idx int, hit ctl.PixelPrimHit, batchIdx int, ownerID uint64) {
+	primCol, ok := ui.ParseHexColor(hit.ColorHex)
+	if !ok {
+		primCol = ColTrackBg
+	}
+	batchSpan := ""
+	if batchIdx >= 0 {
+		batchSpan = fmt.Sprintf(" · B%d", batchIdx)
+	}
+	flagsSpan := ""
+	if hit.EarlyZ {
+		flagsSpan += " · EarlyZ"
+	}
+	if hit.Clipped {
+		flagsSpan += " · Clipped"
+	}
 
-				if len(px.Primitives) > 0 {
-					ui.Col(c.KeyStr("stack")).W(ui.Fill).H(ui.Hug).Gap(5).Body(func() {
-						for i, hit := range px.Primitives {
-							renderPixelPrimCard(c.KeyInt(i), st, i, hit)
-						}
+	ui.Row(c).W(ui.Fill).H(ui.Hug).
+		Bg(ColPlate).
+		HoverBg(ColHover).
+		Pad(ui.PadXY(8, 5)).
+		Align(ui.AlignSpaceBetween, ui.AlignCenter).
+		Gap(6).
+		Body(func() {
+			ui.Row(c.KeyStr("left")).H(ui.Hug).Gap(6).Shrink(1).MinW(ui.Px(0)).
+				Align(ui.AlignStart, ui.AlignCenter).
+				Body(func() {
+					ui.Box(c.KeyStr("swatch")).Size(ui.Px(14), ui.Px(14)).
+						Radius(3).
+						Bg(primCol).
+						Border(ui.Border{Width: 1, Color: ColBorder}).
+						Shrink(0)
+
+					ui.RichText(c.KeyStr("desc"),
+						ui.TextSpan{Text: fmt.Sprintf("#%d ", hit.Index), Color: ColTextMuted},
+						ui.TextSpan{Text: hit.Kind, Color: KindColor(hit.Kind)},
+						ui.TextSpan{Text: batchSpan, Color: ColBlue},
+						ui.TextSpan{Text: fmt.Sprintf(" · %.0fx%.0f @(%.0f,%.0f) · α%.2f", hit.Bounds.W, hit.Bounds.H, hit.Bounds.X, hit.Bounds.Y, hit.Opacity), Color: ColTextDim},
+						ui.TextSpan{Text: flagsSpan, Color: ColEmerald},
+					).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+				})
+
+			ui.Row(c.KeyStr("actions")).H(ui.Hug).Gap(4).Shrink(0).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+				renderActionPill(c.KeyStr("layer"), fmt.Sprintf("L%d", hit.LayerID), ColOrange, ColWell, ColOrange,
+					fmt.Sprintf("Jump to Layer %d", hit.LayerID),
+					fmt.Sprintf("perf-pixel-layer-%d-%d", idx, hit.LayerID),
+					func() {
+						st.JumpToLayer(hit.LayerID)
 					})
+				if ownerID != 0 {
+					renderActionPill(c.KeyStr("node"), fmt.Sprintf("Node #%d →", ownerID), ColIce, ColIceFill, ColIce,
+						fmt.Sprintf("Jump to Node #%d", ownerID),
+						fmt.Sprintf("perf-pixel-node-%d-%d", idx, ownerID),
+						func() {
+							jumpToElementNode(st, ownerID)
+						})
 				}
 			})
 		})
 }
 
-func renderPixelPrimCard(c *ui.Ctx, st *Store, idx int, hit ctl.PixelPrimHit) {
-	primCol, ok := ui.ParseHexColor(hit.ColorHex)
-	if !ok {
-		primCol = ColTrackBg
+func findBatchForPrim(batches []ctl.BatchSummary, primIdx int) int {
+	if primIdx < 0 || len(batches) == 0 {
+		return -1
 	}
-	ui.Row(c).W(ui.Fill).H(ui.Hug).
-		Bg(ColChrome).
-		Radius(5).
-		Border(ui.Border{Width: 1, Color: ColHairline}).
-		Pad(ui.PadXY(8, 6)).
-		Align(ui.AlignSpaceBetween, ui.AlignCenter).
-		Gap(8).
-		Body(func() {
-			ui.Row(c).H(ui.Hug).Gap(8).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-				ui.Box(c.KeyStr("swatch")).Size(ui.Px(18), ui.Px(18)).
-					Radius(4).
-					Bg(primCol).
-					Border(ui.Border{Width: 1, Color: ColBorder})
-				Chip(c, fmt.Sprintf("#%d", hit.Index), ColTextMuted, ColWell)
-				ui.Text(c, hit.Kind, StyleLabel()).Fg(KindColor(hit.Kind)).NoWrap(true)
-				ui.Text(c, fmt.Sprintf("%.0fx%.0f @(%.0f,%.0f)", hit.Bounds.W, hit.Bounds.H, hit.Bounds.X, hit.Bounds.Y), StyleMonoSmall()).
-					Fg(ColTextDim).NoWrap(true)
-			})
+	cursor := 0
+	for _, b := range batches {
+		if primIdx >= cursor && primIdx < cursor+b.PrimCount {
+			return b.Index
+		}
+		cursor += b.PrimCount
+	}
+	return -1
+}
 
-			ui.Row(c).H(ui.Hug).Gap(5).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
-				Chip(c, fmt.Sprintf("α %.2f", hit.Opacity), ColTextMuted, ColWell)
-				if hit.EarlyZ {
-					Chip(c, "EarlyZ", ColEmerald, ColEmeraldFill)
-				}
-				if hit.Clipped {
-					Chip(c, "Clipped", ColAmber, ColAmberFill)
-				}
-				control.Button(c.KeyStr("layer"), func() {
-					st.JumpToLayer(hit.LayerID)
-				}, control.ButtonOpts{
-					Label:  fmt.Sprintf("Jump to Layer %d", hit.LayerID),
-					TestID: fmt.Sprintf("perf-pixel-layer-%d-%d", idx, hit.LayerID),
-				}).
-					H(ui.Px(20)).
-					Pad(ui.PadXY(6, 0)).
-					Radius(4).
-					Bg(ColWell).
-					HoverBg(ColActive).
-					Border(ui.Border{Width: 1, Color: ColOrange}).
-					Align(ui.AlignCenter, ui.AlignCenter).
-					Body(func() {
-						ui.Text(c, fmt.Sprintf("L%d", hit.LayerID), StyleMonoSmall()).Fg(ColOrange).NoWrap(true)
-					})
-			})
+func resolvePixelOwnerNode(st *Store, nodes []ui.DevNodeInfo, l2Hits []uint64, layerID uint32) uint64 {
+	byID := make(map[uint64]ui.DevNodeInfo, len(nodes))
+	for _, n := range nodes {
+		byID[uint64(n.ID)] = n
+	}
+	// Prefer the topmost L2 hit whose LayerID matches the primitive's layer.
+	for i := len(l2Hits) - 1; i >= 0; i-- {
+		id := l2Hits[i]
+		if n, ok := byID[id]; ok && n.LayerID == layerID {
+			return id
+		}
+	}
+	if id, ok := st.FindNodeForLayer(layerID); ok {
+		return id
+	}
+	if len(l2Hits) > 0 {
+		return l2Hits[len(l2Hits)-1]
+	}
+	return 0
+}
+
+func jumpToElementNode(st *Store, nodeID uint64) {
+	if st == nil || nodeID == 0 {
+		return
+	}
+	st.SelectNode(nodeID)
+	st.ActiveTab.Set(TabElements)
+}
+
+// -----------------------------------------------------------------------------
+// Shared Compact Helpers
+// -----------------------------------------------------------------------------
+
+func renderMonoKV(c *ui.Ctx, label, val string, valCol ui.Color) {
+	ui.RichText(c,
+		ui.TextSpan{Text: label + " ", Color: ColTextMuted},
+		ui.TextSpan{Text: val, Color: valCol},
+	).TextStyle(StyleMonoSmall()).NoWrap(true)
+}
+
+func renderActionPill(
+	c *ui.Ctx,
+	text string,
+	fg, bg, borderCol ui.Color,
+	ariaLabel, testID string,
+	onClick func(),
+) ui.Handle {
+	return control.Button(c, onClick, control.ButtonOpts{
+		Label:  ariaLabel,
+		TestID: testID,
+	}).
+		H(ui.Px(20)).
+		Pad(ui.PadXY(6, 0)).
+		Radius(4).
+		Bg(bg).
+		HoverBg(ColActive).
+		Border(ui.Border{Width: 1, Color: borderCol}).
+		Align(ui.AlignCenter, ui.AlignCenter).
+		Shrink(0).
+		Body(func() {
+			ui.Text(c, text, StyleMonoSmall()).Fg(fg).NoWrap(true)
 		})
 }
 
@@ -1139,6 +1481,27 @@ func formatL2OwnerLabel(px ctl.ExplainPixelResult, topID uint64) string {
 	default:
 		return fmt.Sprintf("Node #%d", topID)
 	}
+}
+
+func frameTotalMS(rec probe.FrameRecord) float32 {
+	if t := durMS(rec.Total); t > 0 {
+		return t
+	}
+	var sum time.Duration
+	for _, ph := range rec.Phases {
+		sum += ph
+	}
+	return durMS(sum)
+}
+
+func frameBudgetColor(ms float32) ui.Color {
+	if ms > 16.6 {
+		return ColCoral
+	}
+	if ms > 8.3 {
+		return ColAmber
+	}
+	return ColEmerald
 }
 
 func durMS(d time.Duration) float32 {

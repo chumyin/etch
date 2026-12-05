@@ -251,15 +251,6 @@ func xrayFindByTestID(tv *uitest.TestView, testID string) (ui.DevNodeInfo, bool)
 	return ui.DevNodeInfo{}, false
 }
 
-func xrayFindByLabel(tv *uitest.TestView, label string) (ui.DevNodeInfo, bool) {
-	for _, n := range tv.View.DevTreeSnapshot() {
-		if n.Label == label {
-			return n, true
-		}
-	}
-	return ui.DevNodeInfo{}, false
-}
-
 func xrayClickNode(t *testing.T, tv *uitest.TestView, n ui.DevNodeInfo) {
 	t.Helper()
 	if n.Bounds.W <= 0 || n.Bounds.H <= 0 {
@@ -290,7 +281,7 @@ func TestPerfXRayHistogram120FramesAndJankTriage(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		RenderPerfTab(c, st)
-	}, uitest.TestViewOptions{Width: 960, Height: 1200, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 960, Height: 700, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -305,6 +296,9 @@ func TestPerfXRayHistogram120FramesAndJankTriage(t *testing.T) {
 	}
 	if histNode.ChildCount > 0 {
 		t.Fatalf("expected single-canvas histogram with 0 child nodes, got %d", histNode.ChildCount)
+	}
+	if histNode.Bounds.H < 130 {
+		t.Fatalf("expected ~136px histogram height, got %v", histNode.Bounds.H)
 	}
 
 	// Click near midpoint of histogram to select a frame in the trailing 120-frame window [20..139].
@@ -328,8 +322,13 @@ func TestPerfXRayHistogram120FramesAndJankTriage(t *testing.T) {
 	if st.ActiveCapture.CaptureID != 42 {
 		t.Fatalf("expected perf-frame-jump-capture to activate capture 42, got %d", st.ActiveCapture.CaptureID)
 	}
+	// Jumping to capture activates Scrubber sub-view.
+	if _, ok := xrayFindByTestID(tv, "perf-capture-now"); !ok {
+		t.Fatal("expected perf-frame-jump-capture to navigate to Scrubber sub-view")
+	}
 
-	// 2. Verify Jank triage card & "Inspect in X-Ray" jumps to capture #42.
+	// Switch back to Timeline sub-view for Jank triage strip checks.
+	xrayClickTestID(t, tv, "perf-subtab-timeline")
 	if _, ok := xrayFindByTestID(tv, "perf-jank-card-136"); !ok {
 		t.Fatal("expected jank card perf-jank-card-136")
 	}
@@ -338,7 +337,8 @@ func TestPerfXRayHistogram120FramesAndJankTriage(t *testing.T) {
 		t.Fatalf("expected ActiveCapture=42 on TabPerf, got cap=%d tab=%v", st.ActiveCapture.CaptureID, st.ActiveTab.Peek())
 	}
 
-	// 3. Click dirty scope chip "header-bar" -> selects L2 node #2 and switches to TabElements.
+	// Switch back to Timeline and click dirty scope chip "header-bar" -> selects L2 node #2 and switches to TabElements.
+	xrayClickTestID(t, tv, "perf-subtab-timeline")
 	xrayClickTestID(t, tv, "perf-jank-scope-0-0")
 	if st.SelectedNodeID.Peek() != 2 || st.ActiveTab.Peek() != TabElements {
 		t.Fatalf("expected scope click to select node 2 and switch to TabElements, got node=%d tab=%v",
@@ -364,7 +364,7 @@ func TestPerfXRayCaptureScrubberBatchAndLayerNavigation(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		RenderPerfTab(c, st)
-	}, uitest.TestViewOptions{Width: 960, Height: 1200, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 960, Height: 700, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -372,7 +372,10 @@ func TestPerfXRayCaptureScrubberBatchAndLayerNavigation(t *testing.T) {
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	// 1. Click "Capture Frame" CTA -> captures #99 and resets scrub (-1, -1).
+	// Switch to Scrubber sub-tab.
+	xrayClickTestID(t, tv, "perf-subtab-scrubber")
+
+	// 1. Click "Capture Now" CTA -> captures #99 and resets scrub (-1, -1).
 	xrayClickTestID(t, tv, "perf-capture-now")
 	if st.ActiveCapture.CaptureID != 99 {
 		t.Fatalf("expected CaptureFrameNow to activate capture 99, got %d", st.ActiveCapture.CaptureID)
@@ -401,16 +404,28 @@ func TestPerfXRayCaptureScrubberBatchAndLayerNavigation(t *testing.T) {
 		t.Fatalf("expected OnScrubChange(99, 40, -1), got scrub=%d calls=%+v", st.ScrubMaxPrim.Peek(), scrubCalls)
 	}
 
-	// 3. Click Reset Full Frame chip -> (-1, -1).
+	// Stepper increment -> 41.
+	xrayClickTestID(t, tv, "perf-prim-step-inc")
+	if st.ScrubMaxPrim.Peek() != 41 {
+		t.Fatalf("expected prim stepper +1 to reach 41, got %d", st.ScrubMaxPrim.Peek())
+	}
+
+	// 3. Click Reset -> (-1, -1).
 	xrayClickTestID(t, tv, "perf-scrub-reset")
 	if st.ScrubMaxPrim.Peek() != -1 || scrubCalls[len(scrubCalls)-1] != (scrubCall{99, -1, -1}) {
 		t.Fatalf("expected Reset Full Frame to emit (99, -1, -1), got %+v", scrubCalls)
 	}
 
-	// 4. Click Batch #1 in proportional Batch Timeline -> OnScrubChange(99, -1, 1).
+	// 4. Click Batch #1 in Batch List -> OnScrubChange(99, -1, 1).
 	xrayClickTestID(t, tv, "perf-batch-1")
 	if st.ScrubMaxBatch.Peek() != 1 || scrubCalls[len(scrubCalls)-1] != (scrubCall{99, -1, 1}) {
 		t.Fatalf("expected batch click to emit (99, -1, 1), got %+v", scrubCalls)
+	}
+
+	// Batch stepper increment -> 2.
+	xrayClickTestID(t, tv, "perf-batch-step-inc")
+	if st.ScrubMaxBatch.Peek() != 2 || scrubCalls[len(scrubCalls)-1] != (scrubCall{99, -1, 2}) {
+		t.Fatalf("expected batch stepper +1 to emit (99, -1, 2), got batch=%d calls=%+v", st.ScrubMaxBatch.Peek(), scrubCalls)
 	}
 
 	// 5. Switch between capture chips (#42 -> #99).
@@ -438,7 +453,7 @@ func TestPerfXRayPixelExplainStackAndOwnerNavigation(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		RenderPerfTab(c, st)
-	}, uitest.TestViewOptions{Width: 960, Height: 1200, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 960, Height: 700, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -446,14 +461,25 @@ func TestPerfXRayPixelExplainStackAndOwnerNavigation(t *testing.T) {
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	// 1. Click Layer badge inside first PixelPrimHit card -> JumpToLayer(5).
+	// Switch to Pixel X-Ray sub-tab.
+	xrayClickTestID(t, tv, "perf-subtab-pixel")
+
+	// 1. Click Layer badge inside first PixelPrimHit row -> JumpToLayer(5).
 	xrayClickTestID(t, tv, "perf-pixel-layer-0-5")
 	if st.SelectedLayerID.Peek() != 5 || st.ActiveLens.Peek() != LensL0 || st.ActiveTab.Peek() != TabElements {
 		t.Fatalf("pixel hit layer click failed: layer=%d lens=%v tab=%v",
 			st.SelectedLayerID.Peek(), st.ActiveLens.Peek(), st.ActiveTab.Peek())
 	}
 
-	// 2. Click owning L2 button -> SelectNode(4) + switch to TabElements.
+	// 2. Click Node #4 -> jump button inside hit row -> SelectNode(4) + TabElements.
+	st.ActiveTab.Set(TabPerf)
+	tv.StepFrame(16 * time.Millisecond)
+	xrayClickTestID(t, tv, "perf-pixel-node-0-4")
+	if st.SelectedNodeID.Peek() != 4 || st.ActiveTab.Peek() != TabElements {
+		t.Fatalf("pixel node jump click failed: node=%d tab=%v", st.SelectedNodeID.Peek(), st.ActiveTab.Peek())
+	}
+
+	// 3. Click owning L2 button -> SelectNode(4) + switch to TabElements.
 	st.ActiveTab.Set(TabPerf)
 	tv.StepFrame(16 * time.Millisecond)
 	xrayClickTestID(t, tv, "perf-pixel-owner-l2")
@@ -461,7 +487,7 @@ func TestPerfXRayPixelExplainStackAndOwnerNavigation(t *testing.T) {
 		t.Fatalf("pixel owner L2 click failed: node=%d tab=%v", st.SelectedNodeID.Peek(), st.ActiveTab.Peek())
 	}
 
-	// 3. Click Re-query Pixel button -> sends explain-pixel 120 88.
+	// 4. Click Re-query Pixel button -> sends explain-pixel 120 88.
 	st.ActiveTab.Set(TabPerf)
 	tv.StepFrame(16 * time.Millisecond)
 	xrayClickTestID(t, tv, "perf-pixel-requery")
@@ -491,7 +517,7 @@ func TestPerfXRayAtlasVisualizationAndSubViewToggle(t *testing.T) {
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		RenderPerfTab(c, st)
-	}, uitest.TestViewOptions{Width: 960, Height: 900, Scale: 1, Backend: "software"})
+	}, uitest.TestViewOptions{Width: 960, Height: 700, Scale: 1, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewTestView: %v", err)
 	}
@@ -499,12 +525,8 @@ func TestPerfXRayAtlasVisualizationAndSubViewToggle(t *testing.T) {
 	tv.Harness.SetAccessibility(true)
 	tv.StepFrame(0)
 
-	// Switch to GPU Atlases sub-view via nav.Segmented item.
-	atlasBtn, ok := xrayFindByLabel(tv, "GPU Atlases")
-	if !ok {
-		t.Fatal("expected GPU Atlases segmented toggle item")
-	}
-	xrayClickNode(t, tv, atlasBtn)
+	// Switch to Atlas sub-view via underline sub-tab.
+	xrayClickTestID(t, tv, "perf-subtab-atlas")
 	tv.Settle(30)
 
 	for _, id := range []string{"perf-atlas-panel", "atlas-memory-bar", "atlas-grid-mask", "atlas-grid-shape", "atlas-grid-color"} {
@@ -527,4 +549,156 @@ func TestPerfXRayAtlasVisualizationAndSubViewToggle(t *testing.T) {
 		t.Fatalf("expected opaque rendered pixels in atlas grid at (%d,%d)", cx, cy)
 	}
 	_ = fmt.Sprintf("verified %d bytes", len(pix))
+}
+
+func TestPerfXRayResponsiveZeroAuditIssues(t *testing.T) {
+	RegisterPerfTab(renderPerfXRayTab)
+	cli := makeSampleXRayClient()
+	st := NewStore(cli)
+	st.RefreshAll()
+	_ = st.JumpToPixel(120, 88)
+	st.ActiveTab.Set(TabPerf)
+	st.UpdateAtlas(AtlasSnapshot{
+		TotalBytes: 18 * 1024 * 1024,
+		ImageCount: 7,
+		ImageBytes: 6 * 1024 * 1024,
+		Kinds: []AtlasKindStats{
+			{Kind: "Mask", Pages: 6, ActivePages: 4, PinnedPages: 2, UsedArea: 720, TotalArea: 1000, BackingBytes: 4 * 1024 * 1024},
+			{Kind: "Shape", Pages: 4, ActivePages: 3, PinnedPages: 1, UsedArea: 540, TotalArea: 1000, BackingBytes: 3 * 1024 * 1024},
+			{Kind: "Color", Pages: 0, ActivePages: 0, PinnedPages: 0, UsedArea: 0, TotalArea: 0, BackingBytes: 0},
+		},
+	})
+
+	viewports := []struct {
+		name string
+		w, h int
+	}{
+		{"320x600", 320, 600},
+		{"420x700", 420, 700},
+		{"900x600", 900, 600},
+	}
+
+	subTabs := []struct {
+		name   string
+		testID string
+	}{
+		{"Timeline", "perf-subtab-timeline"},
+		{"Scrubber", "perf-subtab-scrubber"},
+		{"PixelXRay", "perf-subtab-pixel"},
+		{"Atlas", "perf-subtab-atlas"},
+	}
+
+	assertClean := func(t *testing.T, tv *uitest.TestView, label string) {
+		t.Helper()
+		tv.Settle(120)
+		layoutRes := tv.View.DevAuditLayout()
+		if len(layoutRes.Issues) != 0 {
+			t.Fatalf("[%s] DevAuditLayout reported %d issues: %+v", label, len(layoutRes.Issues), layoutRes.Issues)
+		}
+		idleRes := tv.View.DevAuditIdle()
+		if !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 || len(idleRes.Blockers) != 0 {
+			t.Fatalf("[%s] DevAuditIdle not idle: %+v", label, idleRes)
+		}
+	}
+
+	// 1. Mount renderPerfXRayTab directly across 300x600, 320x600, 420x700, 900x600 and all 4 sub-views.
+	perfOnlyViewports := append([]struct {
+		name string
+		w, h int
+	}{{"300x600", 300, 600}}, viewports...)
+	for _, vp := range perfOnlyViewports {
+		t.Run("PerfTab_"+vp.name, func(t *testing.T) {
+			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+				renderPerfXRayTab(c, st)
+			}, uitest.TestViewOptions{Width: vp.w, Height: vp.h, Scale: 1, Backend: "software"})
+			if err != nil {
+				t.Fatalf("NewTestView(%s): %v", vp.name, err)
+			}
+			defer tv.Close()
+			tv.Harness.SetAccessibility(true)
+			tv.StepFrame(0)
+
+			for _, sub := range subTabs {
+				xrayClickTestID(t, tv, sub.testID)
+				assertClean(t, tv, "PerfTab/"+vp.name+"/"+sub.name)
+			}
+			// Also verify empty/zero-allocation Atlas state is audit-clean.
+			st.UpdateAtlas(AtlasSnapshot{})
+			assertClean(t, tv, "PerfTab/"+vp.name+"/AtlasEmpty")
+			st.UpdateAtlas(AtlasSnapshot{
+				TotalBytes: 18 * 1024 * 1024,
+				ImageCount: 7,
+				ImageBytes: 6 * 1024 * 1024,
+				Kinds: []AtlasKindStats{
+					{Kind: "Mask", Pages: 6, ActivePages: 4, PinnedPages: 2, UsedArea: 720, TotalArea: 1000, BackingBytes: 4 * 1024 * 1024},
+					{Kind: "Shape", Pages: 4, ActivePages: 3, PinnedPages: 1, UsedArea: 540, TotalArea: 1000, BackingBytes: 3 * 1024 * 1024},
+					{Kind: "Color", Pages: 0, ActivePages: 0, PinnedPages: 0, UsedArea: 0, TotalArea: 0, BackingBytes: 0},
+				},
+			})
+		})
+	}
+
+	subtreeIDs := func(tv *uitest.TestView, rootTestID string) map[uint64]bool {
+		nodes := tv.View.DevTreeSnapshot()
+		var rootID uint64
+		for _, n := range nodes {
+			if n.TestID == rootTestID {
+				rootID = uint64(n.ID)
+				break
+			}
+		}
+		out := make(map[uint64]bool)
+		if rootID == 0 {
+			return out
+		}
+		out[rootID] = true
+		changed := true
+		for changed {
+			changed = false
+			for _, n := range nodes {
+				if !out[uint64(n.ID)] && out[uint64(n.Parent)] {
+					out[uint64(n.ID)] = true
+					changed = true
+				}
+			}
+		}
+		return out
+	}
+
+	// 2. Also verify RenderView on TabPerf across all viewports and sub-views:
+	// zero layout issues in the perf-xray-tab subtree and Idle == true.
+	for _, vp := range viewports {
+		t.Run("RenderView_TabPerf_"+vp.name, func(t *testing.T) {
+			st.ActiveTab.Set(TabPerf)
+			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+				RenderView(c, st)
+			}, uitest.TestViewOptions{Width: vp.w, Height: vp.h, Scale: 1, Backend: "software"})
+			if err != nil {
+				t.Fatalf("NewTestView(RenderView %s): %v", vp.name, err)
+			}
+			defer tv.Close()
+			tv.Harness.SetAccessibility(true)
+			tv.StepFrame(0)
+			tv.Settle(120)
+
+			for _, sub := range subTabs {
+				xrayClickTestID(t, tv, sub.testID)
+				tv.Settle(120)
+				perfIDs := subtreeIDs(tv, "perf-xray-tab")
+				if len(perfIDs) == 0 {
+					t.Fatalf("[RenderView/%s/%s] missing perf-xray-tab subtree", vp.name, sub.name)
+				}
+				layoutRes := tv.View.DevAuditLayout()
+				for _, iss := range layoutRes.Issues {
+					if perfIDs[iss.NodeID] {
+						t.Fatalf("[RenderView/%s/%s] DevAuditLayout issue in perf-xray-tab: %+v", vp.name, sub.name, iss)
+					}
+				}
+				idleRes := tv.View.DevAuditIdle()
+				if !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 || len(idleRes.Blockers) != 0 {
+					t.Fatalf("[RenderView/%s/%s] DevAuditIdle not idle: %+v", vp.name, sub.name, idleRes)
+				}
+			}
+		})
+	}
 }
