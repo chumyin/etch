@@ -357,11 +357,14 @@ func TestLiveHostClientPipelineInputAndPersistentWindowReload(t *testing.T) {
 	if gotWins := len(mockB.Windows()); gotWins != 1 {
 		t.Fatalf("mock backend window count = %d after reload, want 1 (reused window)", gotWins)
 	}
+	// Wait for Client #2's first purple frame to render (top-left outside overlay pill) before advancing TTL clock.
+	waitForPixel(t, h, 8, 8, [4]byte{180, 60, 200, 255})
 	// Advance past synced confirmation TTL cleanly and verify base purple frame fills the center.
 	clockNS.Add(int64(2 * time.Second))
 	h.onMainSync(func() {
 		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
 	})
+	waitForPixel(t, h, 80, 90, [4]byte{180, 60, 200, 255})
 	waitForPixel(t, h, 20, 90, [4]byte{180, 60, 200, 255})
 }
 
@@ -1006,6 +1009,17 @@ func TestLiveHostOverlayFadeRestoresAppPixelsCleanly(t *testing.T) {
 		return px[0] < 120
 	}, "dark grayscale pill pixel")
 
+	// Verify real Gaussian drop shadow casts a smooth monotonic falloff below pill bottom (y=182).
+	pix, stride, _, _, ok := h.LastPixels()
+	if !ok {
+		t.Fatal("LastPixels unavailable during active pill shadow check")
+	}
+	shadowNear := pixelAt(pix, stride, W/2, H-18+3)  // y=185 (near pill bottom)
+	shadowFar := pixelAt(pix, stride, W/2, H-18+11)  // y=193 (further into blur tail)
+	if !(shadowNear[0] < shadowFar[0] && shadowFar[0] < 245) {
+		t.Fatalf("expected smooth Gaussian shadow falloff (near < far < 245), got near=%v far=%v", shadowNear, shadowFar)
+	}
+
 	// Step halfway through fade (850ms) -> still composites cleanly.
 	clockNS.Add(int64(850 * time.Millisecond))
 	h.onMainSync(func() {
@@ -1016,12 +1030,14 @@ func TestLiveHostOverlayFadeRestoresAppPixelsCleanly(t *testing.T) {
 	}, "partial fade pixel")
 	_ = fadePx
 
-	// Expire past syncedDisplayTTL -> app pixels restored cleanly with zero haloing.
+	// Expire past syncedDisplayTTL -> app pixels (both pill body & outer shadow halo) restore cleanly.
 	clockNS.Add(int64(500 * time.Millisecond))
 	h.onMainSync(func() {
 		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
 	})
 	waitForPixel(t, h, sampleX, sampleY, [4]byte{245, 247, 250, 255})
+	waitForPixel(t, h, W/2, H-18+3, [4]byte{245, 247, 250, 255})
+	waitForPixel(t, h, W/2, H-18+11, [4]byte{245, 247, 250, 255})
 }
 
 func TestLiveHostHotPatchUnifiedDiffAndToggle(t *testing.T) {

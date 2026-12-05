@@ -248,7 +248,7 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 		}
 		diffAlpha := rem * rem
 		var diffBounds image.Rectangle
-		rectPrims, diffBounds = appendDiffRectPrimitives(rectPrims, 0, diffRects, diffAlpha)
+		rectPrims, diffBounds = appendDiffRectPrimitives(dst, rectPrims, 0, diffRects, diffAlpha)
 		overlayBoundsDIP = unionNonEmpty(overlayBoundsDIP, diffBounds)
 		animateMore = true
 	}
@@ -256,7 +256,7 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 	switch mode {
 	case OverlayBuilding:
 		elapsed := max(now.Sub(started), 0)
-		pillRects, pillGlyphs, pillBounds := o.buildPillOverlay(0, vpW, vpH, scale, elapsed, title, detail, false, 1)
+		pillRects, pillGlyphs, pillBounds := o.buildPillOverlay(dst, 0, vpW, vpH, scale, elapsed, title, detail, false, 1)
 		rectPrims = append(rectPrims, pillRects...)
 		glyphPrims = append(glyphPrims, pillGlyphs...)
 		overlayBoundsDIP = unionNonEmpty(overlayBoundsDIP, pillBounds)
@@ -275,7 +275,7 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 		if buildDur > 0 {
 			detail = formatMS(buildDur)
 		}
-		pillRects, pillGlyphs, pillBounds := o.buildPillOverlay(0, vpW, vpH, scale, elapsed, title, detail, true, alpha)
+		pillRects, pillGlyphs, pillBounds := o.buildPillOverlay(dst, 0, vpW, vpH, scale, elapsed, title, detail, true, alpha)
 		rectPrims = append(rectPrims, pillRects...)
 		glyphPrims = append(glyphPrims, pillGlyphs...)
 		overlayBoundsDIP = unionNonEmpty(overlayBoundsDIP, pillBounds)
@@ -283,7 +283,7 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 			animateMore = true
 		}
 	case OverlayError:
-		errRects, errGlyphs, errBounds := o.buildErrorOverlay(0, vpW, vpH, scale, title, detail)
+		errRects, errGlyphs, errBounds := o.buildErrorOverlay(dst, 0, vpW, vpH, scale, title, detail)
 		rectPrims = append(rectPrims, errRects...)
 		glyphPrims = append(glyphPrims, errGlyphs...)
 		overlayBoundsDIP = unionNonEmpty(overlayBoundsDIP, errBounds)
@@ -320,6 +320,9 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 	if nPrims > 0 {
 		dst.SlabDirty = append(dst.SlabDirty[:0], scene.SlabRange{Start: 0, Count: nPrims})
 		dst.SlabReallocated = true
+	}
+	if len(dst.Params) > 1 {
+		dst.ParamDirty = append(dst.ParamDirty[:0], scene.ParamRange{Start: 0, Count: uint32(len(dst.Params))})
 	}
 	dst.Stats.LivePrimitives = int(nPrims)
 	dst.Stats.DirtyPrimitives = int(nPrims)
@@ -366,7 +369,7 @@ func resetOverlayPlan(dst *scene.FramePlan, viewport image.Rectangle, scale, vpW
 	})
 	dst.LayerPaintRank = append(dst.LayerPaintRank[:0], 0)
 	dst.Clips = dst.Clips[:0]
-	dst.Params = dst.Params[:0]
+	dst.Params = append(dst.Params[:0], scene.ParamEntry{})
 	dst.Brushes = dst.Brushes[:0]
 	dst.GradientStops = dst.GradientStops[:0]
 	dst.CurveShapes = dst.CurveShapes[:0]
@@ -439,7 +442,21 @@ func unionNonEmpty(a, b image.Rectangle) image.Rectangle {
 	return a.Union(b)
 }
 
-func (o *Overlay) buildPillOverlay(layer scene.LayerID, vpW, vpH, scale float32, elapsed time.Duration, title, detail string, synced bool, alpha float32) (rects, glyphs []scene.Primitive, bounds image.Rectangle) {
+func allocOverlayParam(dst *scene.FramePlan, r, g, b, a uint8) scene.ParamID {
+	id := scene.ParamID(len(dst.Params))
+	af := float32(a) / 255.0
+	dst.Params = append(dst.Params, scene.ParamEntry{
+		Color: [4]float32{
+			(float32(r) / 255.0) * af,
+			(float32(g) / 255.0) * af,
+			(float32(b) / 255.0) * af,
+			af,
+		},
+	})
+	return id
+}
+
+func (o *Overlay) buildPillOverlay(dst *scene.FramePlan, layer scene.LayerID, vpW, vpH, scale float32, elapsed time.Duration, title, detail string, synced bool, alpha float32) (rects, glyphs []scene.Primitive, bounds image.Rectangle) {
 	label := title
 	if detail != "" {
 		label += " · " + detail
@@ -462,10 +479,12 @@ func (o *Overlay) buildPillOverlay(layer scene.LayerID, vpW, vpH, scale float32,
 	}
 
 	const (
-		padLeft  float32 = 34
-		padRight float32 = 16
-		pillH    float32 = 34
-		rad      float32 = pillH * 0.5
+		padLeft    float32 = 34
+		padRight   float32 = 16
+		pillH      float32 = 34
+		rad        float32 = pillH * 0.5
+		shadowBlur float32 = 14
+		shadowOffY float32 = 4
 	)
 	pillW := min(max(textW+padLeft+padRight, 112), max(vpW-16, 112))
 	bottomMargin := float32(18)
@@ -475,15 +494,19 @@ func (o *Overlay) buildPillOverlay(layer scene.LayerID, vpW, vpH, scale float32,
 	pillX := max((vpW-pillW)*0.5, 8)
 	pillY := max(vpH-pillH-bottomMargin, 4)
 
-	// Minimalist monochrome grayscale pill: subtle drop shadow, hairline border, matte charcoal fill.
-	shadowAlpha := uint8(float32(58) * alpha)
-	borderCol := premulRGBA(72, 72, 78, uint8(float32(235)*alpha))
-	bgCol := premulRGBA(24, 24, 27, uint8(float32(244)*alpha))
+	// Minimalist monochrome pill with real analytic Gaussian shadows and a 1px SDF hairline border.
+	radii := [4]float32{rad, rad, rad, rad}
+	keyShadow := scene.ShadowPrimitive(layer, pillX, pillY+shadowOffY, pillW, pillH, radii, shadowBlur, 0, 0).
+		WithInlineColor(premulRGBA(0, 0, 0, uint8(float32(64)*alpha)))
+	contactShadow := scene.ShadowPrimitive(layer, pillX, pillY+1.5, pillW, pillH, radii, 4, 0, 0).
+		WithInlineColor(premulRGBA(0, 0, 0, uint8(float32(42)*alpha)))
+	borderParam := allocOverlayParam(dst, 255, 255, 255, uint8(float32(38)*alpha))
+	bgCol := premulRGBA(22, 22, 26, uint8(float32(242)*alpha))
 
 	rects = append(rects,
-		scene.InlineRectPrimitive(layer, pillX-1, pillY+2, pillW+2, pillH+3, [4]float32{rad + 1, rad + 1, rad + 1, rad + 1}, 0, premulRGBA(0, 0, 0, shadowAlpha)),
-		scene.InlineRectPrimitive(layer, pillX, pillY, pillW, pillH, [4]float32{rad, rad, rad, rad}, 0, borderCol),
-		scene.InlineRectPrimitive(layer, pillX+1, pillY+1, pillW-2, pillH-2, [4]float32{rad - 1, rad - 1, rad - 1, rad - 1}, 0, bgCol),
+		keyShadow,
+		contactShadow,
+		scene.InlineRectPrimitiveBorder(layer, pillX, pillY, pillW, pillH, radii, 1, bgCol, borderParam),
 	)
 
 	// Minimalist monochrome status indicator at left inside the pill.
@@ -515,11 +538,18 @@ func (o *Overlay) buildPillOverlay(layer scene.LayerID, vpW, vpH, scale float32,
 	textY := pillY + max((pillH-textH)*0.5, 4)
 	glyphs = o.appendLayoutPrimitives(layer, lay, pillX+padLeft, textY, textColor, scale)
 
-	bounds = image.Rect(int(math.Floor(float64(pillX-4))), int(math.Floor(float64(pillY-2))), int(math.Ceil(float64(pillX+pillW+4))), int(math.Ceil(float64(pillY+pillH+6))))
+	// Cover full 3*sigma Gaussian blur tail + offset so fade-out restores cleanly without haloing.
+	shadowPad := float32(math.Ceil(float64(shadowBlur)*3)) + 2
+	bounds = image.Rect(
+		int(math.Floor(float64(pillX-shadowPad))),
+		int(math.Floor(float64(pillY+shadowOffY-shadowPad))),
+		int(math.Ceil(float64(pillX+pillW+shadowPad))),
+		int(math.Ceil(float64(pillY+pillH+shadowOffY+shadowPad))),
+	)
 	return rects, glyphs, bounds
 }
 
-func (o *Overlay) buildErrorOverlay(layer scene.LayerID, vpW, vpH, scale float32, title, detail string) (rects, glyphs []scene.Primitive, bounds image.Rectangle) {
+func (o *Overlay) buildErrorOverlay(dst *scene.FramePlan, layer scene.LayerID, vpW, vpH, scale float32, title, detail string) (rects, glyphs []scene.Primitive, bounds image.Rectangle) {
 	rects = append(rects, scene.InlineRectPrimitive(layer, 0, 0, vpW, vpH, [4]float32{}, 0, premulRGBA(10, 12, 18, 196)))
 
 	cardW := min(vpW-48, float32(680))
@@ -533,12 +563,18 @@ func (o *Overlay) buildErrorOverlay(layer scene.LayerID, vpW, vpH, scale float32
 	cardX := (vpW - cardW) * 0.5
 	cardY := (vpH - cardH) * 0.5
 
+	cardRadii := [4]float32{12, 12, 12, 12}
+	wellRadii := [4]float32{8, 8, 8, 8}
+	cardBorder := allocOverlayParam(dst, 239, 68, 68, 175)
+	wellBorder := allocOverlayParam(dst, 255, 255, 255, 24)
+
 	rects = append(rects,
-		scene.InlineRectPrimitive(layer, cardX-2, cardY+4, cardW+4, cardH+6, [4]float32{14, 14, 14, 14}, 0, premulRGBA(0, 0, 0, 130)),
-		scene.InlineRectPrimitive(layer, cardX, cardY, cardW, cardH, [4]float32{12, 12, 12, 12}, 0, premulRGBA(239, 68, 68, 225)),
-		scene.InlineRectPrimitive(layer, cardX+1.5, cardY+1.5, cardW-3, cardH-3, [4]float32{10.5, 10.5, 10.5, 10.5}, 0, premulRGBA(20, 22, 30, 248)),
-		scene.InlineRectPrimitive(layer, cardX+1.5, cardY+1.5, cardW-3, 4, [4]float32{10, 10, 0, 0}, 0, premulRGBA(239, 68, 68, 255)),
-		scene.InlineRectPrimitive(layer, cardX+18, cardY+70, cardW-36, cardH-110, [4]float32{8, 8, 8, 8}, 0, premulRGBA(12, 14, 20, 240)),
+		scene.ShadowPrimitive(layer, cardX, cardY+10, cardW, cardH, cardRadii, 28, 0, 0).
+			WithInlineColor(premulRGBA(0, 0, 0, 128)),
+		scene.ShadowPrimitive(layer, cardX, cardY+2, cardW, cardH, cardRadii, 6, 0, 0).
+			WithInlineColor(premulRGBA(0, 0, 0, 72)),
+		scene.InlineRectPrimitiveBorder(layer, cardX, cardY, cardW, cardH, cardRadii, 1.25, premulRGBA(20, 22, 30, 248), cardBorder),
+		scene.InlineRectPrimitiveBorder(layer, cardX+18, cardY+70, cardW-36, cardH-110, wellRadii, 1, premulRGBA(12, 14, 20, 240), wellBorder),
 	)
 
 	headText := "Etch  ·  " + title
@@ -592,10 +628,10 @@ func (o *Overlay) appendTextPrimitives(layer scene.LayerID, body string, x, y, w
 	return o.appendLayoutPrimitives(layer, o.layoutText(body, width, size, weight, family, maxLines), x, y, rgba, scale)
 }
 
-func appendDiffRectPrimitives(dst []scene.Primitive, layer scene.LayerID, rects []image.Rectangle, alpha float32) ([]scene.Primitive, image.Rectangle) {
-	fillCol := premulRGBA(24, 24, 27, uint8(float32(22)*alpha))
-	haloCol := premulRGBA(255, 255, 255, uint8(float32(140)*alpha))
-	lineCol := premulRGBA(24, 24, 27, uint8(float32(185)*alpha))
+func appendDiffRectPrimitives(dstPlan *scene.FramePlan, dst []scene.Primitive, layer scene.LayerID, rects []image.Rectangle, alpha float32) ([]scene.Primitive, image.Rectangle) {
+	fillCol := premulRGBA(24, 24, 27, uint8(float32(20)*alpha))
+	haloParam := allocOverlayParam(dstPlan, 255, 255, 255, uint8(float32(150)*alpha))
+	lineParam := allocOverlayParam(dstPlan, 24, 24, 27, uint8(float32(190)*alpha))
 
 	var bounds image.Rectangle
 	for _, r := range rects {
@@ -607,25 +643,14 @@ func appendDiffRectPrimitives(dst []scene.Primitive, layer scene.LayerID, rects 
 		w := float32(r.Dx())
 		h := float32(r.Dy())
 
-		dst = append(dst, scene.InlineRectPrimitive(layer, x, y, w, h, [4]float32{4, 4, 4, 4}, 0, fillCol))
-		dst = appendOutlineStrips(dst, layer, x-1, y-1, w+2, h+2, 1, haloCol)
-		dst = appendOutlineStrips(dst, layer, x, y, w, h, 1.5, lineCol)
+		dst = append(dst,
+			scene.InlineRectPrimitiveBorder(layer, x-1, y-1, w+2, h+2, [4]float32{6, 6, 6, 6}, 1, 0, haloParam),
+			scene.InlineRectPrimitiveBorder(layer, x, y, w, h, [4]float32{5, 5, 5, 5}, 1.5, fillCol, lineParam),
+		)
 
 		bounds = unionNonEmpty(bounds, image.Rect(r.Min.X-3, r.Min.Y-3, r.Max.X+3, r.Max.Y+3))
 	}
 	return dst, bounds
-}
-
-func appendOutlineStrips(dst []scene.Primitive, layer scene.LayerID, x, y, w, h, t float32, rgba uint32) []scene.Primitive {
-	if w <= 0 || h <= 0 || t <= 0 {
-		return dst
-	}
-	return append(dst,
-		scene.InlineRectPrimitive(layer, x, y, w, t, [4]float32{}, 0, rgba),
-		scene.InlineRectPrimitive(layer, x, y+h-t, w, t, [4]float32{}, 0, rgba),
-		scene.InlineRectPrimitive(layer, x, y+t, t, max(h-2*t, 0), [4]float32{}, 0, rgba),
-		scene.InlineRectPrimitive(layer, x+w-t, y+t, t, max(h-2*t, 0), [4]float32{}, 0, rgba),
-	)
 }
 
 func premulRGBA(r, g, b, a uint8) uint32 {
