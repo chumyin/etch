@@ -15,6 +15,7 @@ type devUIStatus struct {
 	Pkg          string
 	CtlAddr      string
 	PID          int
+	LiveMode     bool
 	Building     bool
 	BuildErr     bool
 	Overlay      string
@@ -85,6 +86,9 @@ func (u *devTerminalUI) formatBanner(st devUIStatus) string {
 
 	badge := s.badgeCyan("ETCH v" + etch.Version)
 	mode := s.bold("dev mode")
+	if st.LiveMode {
+		mode = s.boldCyan("live mode")
+	}
 	ready := ""
 	if st.ReadyDur > 0 {
 		ready = s.dim("  ready in ") + s.boldGreen(formatDuration(st.ReadyDur))
@@ -147,7 +151,9 @@ func (u *devTerminalUI) keyHintsLine() string {
 	}
 	return strings.Join([]string{
 		kv("r", "reload"),
+		kv("R", "cold"),
 		kv("o", "overlay"),
+		kv("f", "diff"),
 		kv("d", "dark"),
 		kv("l", "rtl"),
 		kv("m", "motion"),
@@ -277,7 +283,9 @@ func (u *devTerminalUI) printHelp() {
 	fmt.Fprintf(u.out, "\n  %s\n", s.bold("Etch Dev Mode Shortcuts"))
 	rows := [][2]string{
 		{"r", "State-preserving Build-Before-Swap reload"},
+		{"R", "Cold reset (clear session state vault and rebuild clean)"},
 		{"o", "Cycle GPU overlay (off → damage → clips → rebuilds → layout → hits → all)"},
+		{"f", "Toggle live reload changed-area flash overlay (--live)"},
 		{"d", "Toggle Light / Dark appearance override (env set)"},
 		{"l", "Toggle LTR / RTL layout direction override (env set)"},
 		{"m", "Cycle motion speed (1.0x → 0.25x → paused → 1.0x)"},

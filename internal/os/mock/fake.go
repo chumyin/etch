@@ -230,6 +230,14 @@ func (b *Backend) Wake() {
 	}
 }
 
+// Post schedules fn to run on the mock backend's main event loop.
+func (b *Backend) Post(fn func()) bool {
+	if b == nil || b.h == nil || fn == nil {
+		return false
+	}
+	return b.h.Post(fn)
+}
+
 // QuitRequested simulates Cmd+Q and reports whether the app agreed.
 func (b *Backend) QuitRequested() bool {
 	if b.h.QuitRequested() {

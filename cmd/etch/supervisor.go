@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
@@ -52,14 +53,50 @@ type supervisorConfig struct {
 	Stdout io.Writer
 	Stderr io.Writer
 
+	LiveMode      bool
+	LiveDiff      bool
+	NoTier0       bool
+	LiveHostAddr  string
+	OnBuilding    func(reason string)
+	OnBuildError  func(title, errText string)
+	OnSynced      func(totalDur time.Duration)
+	OnChildCrash  func(stderrTail string)
+	OnToggleDiff  func() bool
+	OnClearVault  func()
+	OnHostRestart func(reason string)
+	OnTier0Patch  func(count int, dur time.Duration)
+
 	OnSwap        func(pid int, buildDur, swapDur time.Duration)
 	OnBuildFailed func(errText string)
 }
 
 type childProc struct {
-	cmd    *exec.Cmd
-	pid    int
-	doneCh chan error
+	cmd          *exec.Cmd
+	pid          int
+	doneCh       chan error
+	expectedStop bool
+}
+
+type tailBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf = append(b.buf, p...)
+	if b.max > 0 && len(b.buf) > b.max {
+		b.buf = append(b.buf[:0], b.buf[len(b.buf)-b.max:]...)
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.TrimSpace(string(b.buf))
 }
 
 type devSupervisor struct {
@@ -70,6 +107,8 @@ type devSupervisor struct {
 	nextBin   string
 	stateSeq  int
 	overlayIx int
+	tier0     *tier0Engine
+	keyCh     chan string
 
 	darkOverride bool
 	rtlOverride  bool
@@ -87,7 +126,43 @@ type devSupervisor struct {
 
 var overlayCycleOrder = []string{"off", "damage", "clips", "rebuilds", "layout", "hits", "all"}
 
-func runDevCmd(args []string) int {
+var devValueFlags = map[string]bool{
+	"watch":        true,
+	"watch-tokens": true,
+	"addr":         true,
+	"probe":        true,
+	"overlay":      true,
+	"interval":     true,
+	"tags":         true,
+	"args":         true,
+}
+
+func reorderDevArgs(args []string) (flagArgs, posArgs, dashArgs []string) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			dashArgs = append(dashArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			flagArgs = append(flagArgs, a)
+			raw := strings.TrimPrefix(a, "--")
+			if len(raw) == len(a) {
+				raw = strings.TrimPrefix(a, "-")
+			}
+			name, _, hasEq := strings.Cut(raw, "=")
+			if !hasEq && devValueFlags[name] && i+1 < len(args) {
+				i++
+				flagArgs = append(flagArgs, args[i])
+			}
+			continue
+		}
+		posArgs = append(posArgs, a)
+	}
+	return flagArgs, posArgs, dashArgs
+}
+
+func parseDevConfig(args []string, wd string) (supervisorConfig, error) {
 	fs := flag.NewFlagSet("dev", flag.ContinueOnError)
 	var watchDirs stringSliceFlag
 	var tokenFiles stringSliceFlag
@@ -101,36 +176,32 @@ func runDevCmd(args []string) int {
 	appArgsStr := fs.String("args", "", "space-separated arguments forwarded to child app")
 	noReloadState := fs.Bool("no-reload-state", false, "disable automatic state handover across restarts")
 	noColor := fs.Bool("no-color", false, "disable ANSI colors in terminal UI")
-	liveMode := fs.Bool("live", false, "use Always-Live Inverted Control Window host (Phase 2)")
+	liveMode := fs.Bool("live", false, "use Always-Live Scene Host window (Process A + B)")
+	liveDiff := fs.Bool("live-diff", false, "flash changed UI regions across --live reloads")
+	noTier0 := fs.Bool("no-tier0", false, "disable Tier 0 instant literal hot-patching under --live")
 
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	if *liveMode {
-		fmt.Fprintln(os.Stderr, "etch dev --live (Always-Live Inverted Control Window) is planned for Phase 2.")
-		fmt.Fprintln(os.Stderr, "Run 'etch dev [pkg]' now for Standard Dev Mode (Build-Before-Swap, state handover, live tokens, and ctl).")
-		return 2
+	flagArgs, posArgs, dashArgs := reorderDevArgs(args)
+	if err := fs.Parse(flagArgs); err != nil {
+		return supervisorConfig{}, err
 	}
 
 	pkg := "."
 	if fs.NArg() > 0 {
 		pkg = fs.Arg(0)
-	}
-	wd, err := os.Getwd()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "etch dev: getwd: %v\n", err)
-		return 1
+	} else if len(posArgs) > 0 {
+		pkg = posArgs[0]
 	}
 
 	var appArgs []string
 	if strings.TrimSpace(*appArgsStr) != "" {
 		appArgs = strings.Fields(*appArgsStr)
 	}
+	appArgs = append(appArgs, dashArgs...)
 	if len(watchDirs) == 0 {
 		watchDirs = []string{wd}
 	}
 
-	cfg := supervisorConfig{
+	return supervisorConfig{
 		WorkDir:     wd,
 		Pkg:         pkg,
 		WatchDirs:   watchDirs,
@@ -146,10 +217,29 @@ func runDevCmd(args []string) int {
 		NoColor:     *noColor,
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,
+		LiveMode:    *liveMode,
+		LiveDiff:    *liveDiff,
+		NoTier0:     *noTier0,
+	}, nil
+}
+
+func runDevCmd(args []string) int {
+	wd, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "etch dev: getwd: %v\n", err)
+		return 1
+	}
+	cfg, err := parseDevConfig(args, wd)
+	if err != nil {
+		return 2
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if cfg.LiveMode {
+		return runLiveDevCmd(ctx, stop, cfg)
+	}
 
 	sup, err := newDevSupervisor(cfg)
 	if err != nil {
@@ -217,12 +307,16 @@ func newDevSupervisor(cfg supervisorConfig) (*devSupervisor, error) {
 		tmpDir:    tmpDir,
 		activeBin: filepath.Join(tmpDir, "app"+ext),
 		nextBin:   filepath.Join(tmpDir, "app.next"+ext),
+		keyCh:     make(chan string, 8),
 	}
 	for i, name := range overlayCycleOrder {
 		if strings.EqualFold(name, cfg.Overlay) {
 			s.overlayIx = i
 			break
 		}
+	}
+	if cfg.LiveMode && !cfg.NoTier0 {
+		s.tier0 = newTier0Engine(cfg.WorkDir, cfg.Pkg, cfg.Tags, filepath.Join(tmpDir, "overlay"))
 	}
 	return s, nil
 }
@@ -249,6 +343,7 @@ func (s *devSupervisor) statusSnapshot(building bool) devUIStatus {
 		Pkg:          s.cfg.Pkg,
 		CtlAddr:      s.cfg.CtlAddr,
 		PID:          s.ChildPID(),
+		LiveMode:     s.cfg.LiveMode,
 		Building:     building,
 		BuildErr:     s.buildErr,
 		Overlay:      s.cfg.Overlay,
@@ -283,25 +378,40 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 	defer s.ui.stopSpinner()
 
 	s.ui.startSpinner(s.cfg.Pkg)
+	if s.cfg.OnBuilding != nil {
+		s.cfg.OnBuilding(s.cfg.Pkg)
+	}
 	buildStart := time.Now()
 	if errOut, err := s.compile(ctx, s.activeBin); err != nil {
-		s.ui.logError("initial build failed", errOut)
-		return fmt.Errorf("initial build failed: %w", err)
-	}
-	buildDur := time.Since(buildStart)
-	s.readyDur = buildDur
-
-	swapStart := time.Now()
-	pid, err := s.startChild("")
-	if err != nil {
 		s.ui.stopSpinner()
-		return err
-	}
-	swapDur := time.Since(swapStart)
-	s.ui.stopSpinner()
-	s.ui.printBanner(s.statusSnapshot(false))
-	if s.cfg.OnSwap != nil {
-		s.cfg.OnSwap(pid, buildDur, swapDur)
+		s.ui.logError("initial build failed", errOut)
+		if !s.cfg.LiveMode {
+			return fmt.Errorf("initial build failed: %w", err)
+		}
+		s.buildErr = true
+		if s.cfg.OnBuildError != nil {
+			s.cfg.OnBuildError("Compile Error", errOut)
+		}
+		s.ui.printBanner(s.statusSnapshot(false))
+	} else {
+		buildDur := time.Since(buildStart)
+		s.readyDur = buildDur
+
+		swapStart := time.Now()
+		pid, err := s.startChild("")
+		if err != nil {
+			s.ui.stopSpinner()
+			return err
+		}
+		swapDur := time.Since(swapStart)
+		s.ui.stopSpinner()
+		s.ui.printBanner(s.statusSnapshot(false))
+		if s.cfg.OnSynced != nil {
+			s.cfg.OnSynced(buildDur + swapDur)
+		}
+		if s.cfg.OnSwap != nil {
+			s.cfg.OnSwap(pid, buildDur, swapDur)
+		}
 	}
 
 	watchCh := make(chan watchEvent, 16)
@@ -314,7 +424,10 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 	})
 	go w.run(ctx, watchCh)
 
-	keyCh := make(chan string, 8)
+	keyCh := s.keyCh
+	if keyCh == nil {
+		keyCh = make(chan string, 8)
+	}
 	if s.cfg.Interactive {
 		restoreTerm, rawOK := enterRawMode(int(os.Stdin.Fd()))
 		defer restoreTerm()
@@ -330,7 +443,11 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 					case keyCtrlC:
 						cmd = "q"
 					case keyRune:
-						cmd = strings.ToLower(string(ev.r))
+						if ev.r == 'R' {
+							cmd = "R"
+						} else {
+							cmd = strings.ToLower(string(ev.r))
+						}
 					}
 					if cmd == "" {
 						continue
@@ -344,7 +461,11 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 			}
 			sc := bufio.NewScanner(os.Stdin)
 			for sc.Scan() {
-				cmd := strings.ToLower(strings.TrimSpace(sc.Text()))
+				raw := strings.TrimSpace(sc.Text())
+				cmd := strings.ToLower(raw)
+				if raw == "R" {
+					cmd = "R"
+				}
 				select {
 				case keyCh <- cmd:
 				case <-ctx.Done():
@@ -364,9 +485,22 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 				s.ui.logAction("quit", "shutting down cleanly...")
 				return nil
 			case "r", "reload":
-				s.rebuildAndSwap(ctx, "manual reload")
+				s.rebuildAndSwap(ctx, "manual reload", false)
+			case "R", "reset", "cold":
+				s.ui.logAction("cold reset", "clearing state vault & rebuilding...")
+				s.rebuildAndSwap(ctx, "cold reset", true)
 			case "o", "overlay":
 				s.cycleOverlay()
+			case "f", "flash", "diff":
+				if s.cfg.OnToggleDiff != nil {
+					if s.cfg.OnToggleDiff() {
+						s.ui.logAction("reload diff", s.ui.st.boldYellow("on"))
+					} else {
+						s.ui.logAction("reload diff", s.ui.st.dim("off"))
+					}
+				} else {
+					s.ui.logWarn("reload diff requires --live mode")
+				}
 			case "d", "dark":
 				s.toggleDark()
 			case "l", "rtl":
@@ -383,11 +517,41 @@ func (s *devSupervisor) Run(ctx context.Context) error {
 				s.ui.printHelp()
 			}
 		case ev := <-watchCh:
-			if ev.Kind&changeToken != 0 && ev.Kind&changeGo == 0 {
-				s.applyTokenFiles(ev.TokenFiles)
-			}
-			if ev.Kind&changeGo != 0 {
-				s.rebuildAndSwap(ctx, shortFileList(s.cfg.WorkDir, ev.GoFiles))
+			dec := classifyReloadEvent(ev, s.cfg.WorkDir, s.tier0)
+			switch dec.Tier {
+			case tier0Noop:
+				s.ui.logAction("tier 0", s.ui.st.dim("no-op ("+dec.Reason+")"))
+			case tier0ParamPatch:
+				if len(dec.TokenFiles) > 0 {
+					s.applyTokenFiles(dec.TokenFiles)
+				}
+				if len(dec.Patches) > 0 {
+					if ok, promoteReason := s.applyTier0Patches(dec.Patches); !ok {
+						reason := shortFileList(s.cfg.WorkDir, ev.GoFiles)
+						if promoteReason != "" {
+							reason += " (tier 1: " + promoteReason + ")"
+						}
+						s.rebuildAndSwap(ctx, reason, false)
+					}
+				}
+			case tier3HostRestart:
+				if s.tier0 != nil {
+					s.tier0.InvalidateCache()
+				}
+				if len(dec.TokenFiles) > 0 {
+					s.applyTokenFiles(dec.TokenFiles)
+				}
+				s.ui.logAction("tier 3", s.ui.st.boldYellow("host/shell change · "+dec.Reason))
+				if s.cfg.OnHostRestart != nil {
+					s.cfg.OnHostRestart(dec.Reason)
+				}
+				files := append(append([]string(nil), ev.GoFiles...), ev.NativeFiles...)
+				s.rebuildAndSwap(ctx, "tier 3 · "+shortFileList(s.cfg.WorkDir, files), true)
+			default:
+				if len(dec.TokenFiles) > 0 {
+					s.applyTokenFiles(dec.TokenFiles)
+				}
+				s.rebuildAndSwap(ctx, shortFileList(s.cfg.WorkDir, ev.GoFiles), false)
 			}
 		}
 	}
@@ -434,6 +598,11 @@ func (s *devSupervisor) compile(parent context.Context, outPath string) (string,
 	if s.cfg.Tags != "" {
 		args = append(args, "-tags", s.cfg.Tags)
 	}
+	if s.tier0 != nil {
+		if ovPath, _, oerr := s.tier0.PrepareOverlay(ctx); oerr == nil && ovPath != "" {
+			args = append(args, "-overlay", ovPath)
+		}
+	}
 	args = append(args, "-o", outPath, s.cfg.Pkg)
 
 	cmd := exec.CommandContext(ctx, "go", args...)
@@ -442,8 +611,11 @@ func (s *devSupervisor) compile(parent context.Context, outPath string) (string,
 	return string(out), err
 }
 
-func (s *devSupervisor) rebuildAndSwap(ctx context.Context, reason string) {
+func (s *devSupervisor) rebuildAndSwap(ctx context.Context, reason string, coldReset bool) {
 	s.ui.startSpinner(reason)
+	if s.cfg.OnBuilding != nil {
+		s.cfg.OnBuilding(reason)
+	}
 	buildStart := time.Now()
 	errOut, err := s.compile(ctx, s.nextBin)
 	buildDur := time.Since(buildStart)
@@ -454,6 +626,9 @@ func (s *devSupervisor) rebuildAndSwap(ctx context.Context, reason string) {
 		}
 		s.buildErr = true
 		s.ui.logError(fmt.Sprintf("compile failed in %s (keeping pid %d alive)", formatDuration(buildDur), s.ChildPID()), errOut)
+		if s.cfg.OnBuildError != nil {
+			s.cfg.OnBuildError("Compile Error", errOut)
+		}
 		if s.cfg.OnBuildFailed != nil {
 			s.cfg.OnBuildFailed(errOut)
 		}
@@ -463,24 +638,35 @@ func (s *devSupervisor) rebuildAndSwap(ctx context.Context, reason string) {
 
 	swapStart := time.Now()
 	var stateFile string
-	if s.cfg.ReloadState {
+	if coldReset {
+		s.clearReloadState()
+	} else if s.cfg.ReloadState {
 		stateFile = s.requestReloadState()
 	}
 
 	s.stopChild()
 	if err := os.Rename(s.nextBin, s.activeBin); err != nil {
 		s.ui.logError("binary swap failed", err.Error())
+		if s.cfg.OnBuildError != nil {
+			s.cfg.OnBuildError("Swap Failed", err.Error())
+		}
 		return
 	}
 
 	pid, err := s.startChild(stateFile)
 	if err != nil {
 		s.ui.logError("launch failed", err.Error())
+		if s.cfg.OnBuildError != nil {
+			s.cfg.OnBuildError("Launch Failed", err.Error())
+		}
 		return
 	}
 	s.reloads++
 	s.reapplyDevOverrides()
 	swapDur := time.Since(swapStart)
+	if s.cfg.OnSynced != nil {
+		s.cfg.OnSynced(buildDur + swapDur)
+	}
 	s.ui.logSuccess(fmt.Sprintf("rebuilt in %s · swapped in %s %s",
 		s.ui.st.boldGreen(formatDuration(buildDur)),
 		s.ui.st.cyan(formatDuration(swapDur)),
@@ -538,6 +724,65 @@ func (s *devSupervisor) requestReloadState() string {
 		return ""
 	}
 	return statePath
+}
+
+func (s *devSupervisor) clearReloadState() {
+	if cl, err := ctl.Dial(s.cfg.CtlAddr); err == nil {
+		_, _ = cl.Command("reload_clear")
+		cl.Close()
+	}
+	if s.cfg.OnClearVault != nil {
+		s.cfg.OnClearVault()
+	}
+}
+
+func (s *devSupervisor) applyTier0Patches(patches []etch.DevParamPatch) (bool, string) {
+	payload, err := json.Marshal(patches)
+	if err != nil {
+		return false, err.Error()
+	}
+	start := time.Now()
+	cl, err := ctl.Dial(s.cfg.CtlAddr)
+	if err != nil {
+		return false, "ctl unreachable"
+	}
+	defer cl.Close()
+
+	resp, err := cl.Command("devparam patch " + string(payload))
+	if err != nil || !resp.OK {
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		} else {
+			msg = resp.Error
+		}
+		return false, msg
+	}
+	var out struct {
+		Applied int    `json:"applied"`
+		Stale   bool   `json:"stale"`
+		Reason  string `json:"reason"`
+	}
+	if err := json.Unmarshal(resp.Data, &out); err != nil {
+		return false, err.Error()
+	}
+	if out.Stale || out.Applied <= 0 {
+		return false, out.Reason
+	}
+	if s.tier0 != nil {
+		s.tier0.CommitPatches(patches)
+	}
+	dur := time.Since(start)
+	s.reloads++
+	if s.cfg.OnSynced != nil {
+		s.cfg.OnSynced(dur)
+	}
+	if s.cfg.OnTier0Patch != nil {
+		s.cfg.OnTier0Patch(out.Applied, dur)
+	}
+	s.ui.logAction("tier 0", fmt.Sprintf("hot-patched %d literal(s) in %s %s",
+		out.Applied, s.ui.st.boldCyan(formatDuration(dur)), s.ui.st.dim("(0 rebuilds)")))
+	return true, ""
 }
 
 func (s *devSupervisor) applyTokenFiles(paths []string) {
@@ -692,7 +937,8 @@ func (s *devSupervisor) startChild(statePath string) (int, error) {
 	cmd := exec.Command(s.activeBin, s.cfg.AppArgs...)
 	cmd.Dir = s.cfg.WorkDir
 	cmd.Stdout = s.ui.wrappedStdout()
-	cmd.Stderr = s.ui.wrappedStderr()
+	stderrTail := &tailBuffer{max: 8192}
+	cmd.Stderr = io.MultiWriter(s.ui.wrappedStderr(), stderrTail)
 	configureChildCmd(cmd)
 
 	env := os.Environ()
@@ -703,6 +949,9 @@ func (s *devSupervisor) startChild(statePath string) (int, error) {
 		"ETCH_PROBE="+s.cfg.ProbeMask,
 		"ETCH_PROBE_OVERLAY="+s.cfg.Overlay,
 	)
+	if s.cfg.LiveHostAddr != "" {
+		env = append(env, "ETCH_DEV_HOST="+s.cfg.LiveHostAddr)
+	}
 	if statePath != "" {
 		env = append(env, "ETCH_DEV_STATE="+statePath)
 	}
@@ -717,7 +966,20 @@ func (s *devSupervisor) startChild(statePath string) (int, error) {
 		doneCh: make(chan error, 1),
 	}
 	go func() {
-		cp.doneCh <- cmd.Wait()
+		werr := cmd.Wait()
+		cp.doneCh <- werr
+		if werr != nil && s.cfg.OnChildCrash != nil {
+			s.mu.Lock()
+			stopped := cp.expectedStop
+			s.mu.Unlock()
+			if !stopped {
+				msg := stderrTail.String()
+				if msg == "" {
+					msg = werr.Error()
+				}
+				s.cfg.OnChildCrash(msg)
+			}
+		}
 	}()
 	s.mu.Lock()
 	s.child = cp
@@ -728,6 +990,9 @@ func (s *devSupervisor) startChild(statePath string) (int, error) {
 func (s *devSupervisor) stopChild() {
 	s.mu.Lock()
 	cp := s.child
+	if cp != nil {
+		cp.expectedStop = true
+	}
 	s.child = nil
 	s.mu.Unlock()
 	if cp == nil {

@@ -438,3 +438,52 @@ func main() {
 		t.Fatalf("expected .etch-dev.addr cleanup on exit, stat err=%v", statErr)
 	}
 }
+
+func TestParseDevConfigFlagOrdering(t *testing.T) {
+	cases := []struct {
+		name      string
+		args      []string
+		wantPkg   string
+		wantLive  bool
+		wantDiff  bool
+		wantNoT0  bool
+		wantArgs  []string
+	}{
+		{
+			name:     "flags_after_pkg",
+			args:     []string{"--live", "./cmd/etch-stage35", "--args", "-window"},
+			wantPkg:  "./cmd/etch-stage35",
+			wantLive: true,
+			wantArgs: []string{"-window"},
+		},
+		{
+			name:     "flags_before_pkg",
+			args:     []string{"--live", "--live-diff", "--no-tier0", "--args", "-window -scenario idle", "./cmd/etch-stage35"},
+			wantPkg:  "./cmd/etch-stage35",
+			wantLive: true,
+			wantDiff: true,
+			wantNoT0: true,
+			wantArgs: []string{"-window", "-scenario", "idle"},
+		},
+		{
+			name:     "double_dash_passthrough",
+			args:     []string{"--live", "./cmd/etch-stage35", "--", "-window", "-scenario", "idle"},
+			wantPkg:  "./cmd/etch-stage35",
+			wantLive: true,
+			wantArgs: []string{"-window", "-scenario", "idle"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parseDevConfig(tc.args, "/tmp/work")
+			if err != nil {
+				t.Fatalf("parseDevConfig(%v): %v", tc.args, err)
+			}
+			if cfg.Pkg != tc.wantPkg || cfg.LiveMode != tc.wantLive || cfg.LiveDiff != tc.wantDiff || cfg.NoTier0 != tc.wantNoT0 || strings.Join(cfg.AppArgs, ",") != strings.Join(tc.wantArgs, ",") {
+				t.Fatalf("got pkg=%q live=%v diff=%v noTier0=%v args=%v, want pkg=%q live=%v diff=%v noTier0=%v args=%v",
+					cfg.Pkg, cfg.LiveMode, cfg.LiveDiff, cfg.NoTier0, cfg.AppArgs, tc.wantPkg, tc.wantLive, tc.wantDiff, tc.wantNoT0, tc.wantArgs)
+			}
+		})
+	}
+}
