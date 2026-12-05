@@ -42,9 +42,10 @@ type supervisorConfig struct {
 	WorkDir     string
 	Pkg         string
 	WatchDirs   []string
-	TokenFiles  []string
-	CtlAddr     string
-	ProbeMask   string
+	TokenFiles    []string
+	CtlAddr       string
+	PublicCtlAddr string
+	ProbeMask     string
 	Overlay     string
 	Interval    time.Duration
 	Tags        string
@@ -352,13 +353,17 @@ func (s *devSupervisor) statusSnapshot(building bool) devUIStatus {
 }
 
 func (s *devSupervisor) writeDiscoveryFiles() func() {
+	addr := s.cfg.PublicCtlAddr
+	if addr == "" {
+		addr = s.cfg.CtlAddr
+	}
 	localAddrFile := filepath.Join(s.cfg.WorkDir, ".etch-dev.addr")
 	globalAddrFile := filepath.Join(os.TempDir(), "etch-dev.addr")
-	_ = os.WriteFile(localAddrFile, []byte(s.cfg.CtlAddr+"\n"), 0o600)
-	_ = os.WriteFile(globalAddrFile, []byte(s.cfg.CtlAddr+"\n"), 0o600)
+	_ = os.WriteFile(localAddrFile, []byte(addr+"\n"), 0o600)
+	_ = os.WriteFile(globalAddrFile, []byte(addr+"\n"), 0o600)
 	return func() {
 		_ = os.Remove(localAddrFile)
-		if cur, err := os.ReadFile(globalAddrFile); err == nil && strings.TrimSpace(string(cur)) == s.cfg.CtlAddr {
+		if cur, err := os.ReadFile(globalAddrFile); err == nil && strings.TrimSpace(string(cur)) == addr {
 			_ = os.Remove(globalAddrFile)
 		}
 	}

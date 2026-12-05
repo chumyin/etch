@@ -29,15 +29,17 @@ const (
 
 // Config configures Process A's persistent Scene Host.
 type Config struct {
-	Backend        driver.Backend
-	Addr           string
-	SHMDir         string
-	GPUPref        string
-	AppName        string
-	ShowDiff       bool
-	AlwaysShowPill bool
-	NowFn          func() time.Time
-	OnQuit         func()
+	Backend         driver.Backend
+	Addr            string
+	CtlAddr         string
+	UpstreamCtlAddr string
+	SHMDir          string
+	GPUPref         string
+	AppName         string
+	ShowDiff        bool
+	AlwaysShowPill  bool
+	NowFn           func() time.Time
+	OnQuit          func()
 }
 
 type windowStyleKey struct {
@@ -178,7 +180,9 @@ type Host struct {
 	overlay         *Overlay
 	overlayHovering bool
 	vault           *StateVault
-	reader        gpu.StreamReader
+	xray            *xrayStore
+	bridge          *ctlBridge
+	reader          gpu.StreamReader
 	appRes        gpu.Resources
 	appPlan       scene.FramePlan
 	overlayPlan   scene.FramePlan
@@ -213,11 +217,13 @@ type Host struct {
 	dispatchMu sync.Mutex
 	dispatchQ  []func()
 
-	ready      atomic.Bool
-	pendingFn  []func()
-	quitOnce   sync.Once
-	closed     atomic.Bool
-	windowLost atomic.Bool
+	ready        atomic.Bool
+	pendingFn    []func()
+	quitOnce     sync.Once
+	shutdownOnce sync.Once
+	doneCh       chan struct{}
+	closed       atomic.Bool
+	windowLost   atomic.Bool
 }
 
 // New constructs a Scene Host backed by cfg.Backend.
@@ -234,6 +240,7 @@ func New(cfg Config) (*Host, error) {
 		nowFn:   cfg.NowFn,
 		overlay: NewOverlay(cfg.NowFn),
 		vault:   NewStateVault(0, 0),
+		doneCh:  make(chan struct{}),
 		appRes: gpu.Resources{
 			MaskAtlas:  atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: atlas.MaxAtlasSize, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
 			ShapeAtlas: atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: atlas.MaxAtlasSize, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
@@ -272,11 +279,36 @@ func New(cfg Config) (*Host, error) {
 			h.shmSlotSize = ring.SlotSize()
 		}
 	}
+	if cfg.CtlAddr != "" {
+		h.xray = newXrayStore()
+		bridge, berr := newCtlBridge(h, cfg.CtlAddr, cfg.UpstreamCtlAddr)
+		if berr != nil {
+			h.shutdownResources()
+			return nil, berr
+		}
+		h.bridge = bridge
+	}
 	return h, nil
 }
 
 // Addr returns the dialable host socket address.
 func (h *Host) Addr() string { return h.resolvedAddr }
+
+// CtlAddr returns the bound DevTools control server address, or "" when disabled.
+func (h *Host) CtlAddr() string {
+	if h == nil || h.bridge == nil {
+		return ""
+	}
+	return h.bridge.Addr()
+}
+
+// SetUpstreamCtlAddr updates Process B's internal control address used for proxy fallback.
+func (h *Host) SetUpstreamCtlAddr(addr string) {
+	if h == nil || h.bridge == nil {
+		return
+	}
+	h.bridge.SetUpstream(addr)
+}
 
 // ActiveClientConnected reports whether a Process B session is currently attached.
 func (h *Host) ActiveClientConnected() bool {
@@ -410,23 +442,28 @@ func (h *Host) LastPixels() (pix []byte, stride, width, height int, ok bool) {
 	done := make(chan struct{})
 	h.postMain(func() {
 		defer close(done)
-		if rr, isRR := h.renderer.(gpu.ReadbackRenderer); isRR {
-			dw, dh, ds := h.currentSurfaceSize()
-			w := max(int(math.Round(dw*ds)), 1)
-			hdrStride := w * 4
-			hh := max(int(math.Round(dh*ds)), 1)
-			buf := make([]byte, hdrStride*hh)
-			stride, width, height, ok = rr.Readback(buf)
-			if !ok && stride > 0 && height > 0 && stride*height > len(buf) {
-				buf = make([]byte, stride*height)
-				stride, width, height, ok = rr.Readback(buf)
-			}
-			if ok {
-				pix = buf
-			}
-		}
+		pix, stride, width, height, ok = h.readPixelsOnMain()
 	})
 	<-done
+	return pix, stride, width, height, ok
+}
+
+func (h *Host) readPixelsOnMain() (pix []byte, stride, width, height int, ok bool) {
+	if rr, isRR := h.renderer.(gpu.ReadbackRenderer); isRR {
+		dw, dh, ds := h.currentSurfaceSize()
+		w := max(int(math.Round(dw*ds)), 1)
+		hdrStride := w * 4
+		hh := max(int(math.Round(dh*ds)), 1)
+		buf := make([]byte, hdrStride*hh)
+		stride, width, height, ok = rr.Readback(buf)
+		if !ok && stride > 0 && height > 0 && stride*height > len(buf) {
+			buf = make([]byte, stride*height)
+			stride, width, height, ok = rr.Readback(buf)
+		}
+		if ok {
+			pix = buf
+		}
+	}
 	return pix, stride, width, height, ok
 }
 
@@ -454,6 +491,9 @@ func (h *Host) Run() error {
 func (h *Host) Quit() {
 	h.quitOnce.Do(func() {
 		h.closed.Store(true)
+		if h.bridge != nil {
+			_ = h.bridge.Close()
+		}
 		if h.ln != nil {
 			_ = h.ln.Close()
 		}
@@ -467,35 +507,56 @@ func (h *Host) Quit() {
 	})
 }
 
+// Close shuts down the host, bridge listener, and associated resources cleanly.
+func (h *Host) Close() error {
+	if h == nil {
+		return nil
+	}
+	h.Quit()
+	if !h.ready.Load() {
+		h.shutdownResources()
+	}
+	return nil
+}
+
 func (h *Host) shutdownResources() {
-	if h.ln != nil {
-		_ = h.ln.Close()
-	}
-	if sess := h.getActiveSession(); sess != nil {
-		sess.close()
-	}
-	h.winGen.Add(1)
-	if h.renderer != nil {
-		h.renderer.Destroy()
-		h.renderer = nil
-	}
-	if h.win != nil && !h.windowLost.Load() {
-		h.win.Close()
-		h.win = nil
-	}
-	if h.overlay != nil {
-		h.overlay.Close()
-	}
-	h.shmMu.Lock()
-	shm := h.shm
-	h.shm = nil
-	h.shmMu.Unlock()
-	if shm != nil {
-		shm.Close()
-	}
-	if h.cfg.OnQuit != nil {
-		h.cfg.OnQuit()
-	}
+	h.shutdownOnce.Do(func() {
+		h.closed.Store(true)
+		if h.doneCh != nil {
+			close(h.doneCh)
+		}
+		if h.bridge != nil {
+			_ = h.bridge.Close()
+		}
+		if h.ln != nil {
+			_ = h.ln.Close()
+		}
+		if sess := h.getActiveSession(); sess != nil {
+			sess.close()
+		}
+		h.winGen.Add(1)
+		if h.renderer != nil {
+			h.renderer.Destroy()
+			h.renderer = nil
+		}
+		if h.win != nil && !h.windowLost.Load() {
+			h.win.Close()
+			h.win = nil
+		}
+		if h.overlay != nil {
+			h.overlay.Close()
+		}
+		h.shmMu.Lock()
+		shm := h.shm
+		h.shm = nil
+		h.shmMu.Unlock()
+		if shm != nil {
+			shm.Close()
+		}
+		if h.cfg.OnQuit != nil {
+			h.cfg.OnQuit()
+		}
+	})
 }
 
 func (h *Host) appTitleFallback() string {
@@ -534,6 +595,27 @@ func (h *Host) onMainSync(fn func()) {
 		fn()
 	})
 	<-done
+}
+
+func (h *Host) runOnMainSafe(fn func()) bool {
+	if h == nil || fn == nil || h.closed.Load() || !h.ready.Load() {
+		return false
+	}
+	if h.b.IsMainThread() {
+		fn()
+		return true
+	}
+	done := make(chan struct{})
+	h.postMain(func() {
+		defer close(done)
+		fn()
+	})
+	select {
+	case <-done:
+		return true
+	case <-h.doneCh:
+		return false
+	}
 }
 
 func (h *Host) drainDispatch() {
@@ -1197,6 +1279,9 @@ func (h *Host) renderCompositeOnMain() {
 
 	var err error
 	if basePlan == &h.appPlan {
+		if h.xray != nil && h.xray.armed.Load() {
+			h.xray.maybeCaptureOnMain(&h.appPlan, h.nowFn().UnixNano())
+		}
 		savedFull := h.appPlan.FullDamage
 		savedRects := h.appPlan.DamageRects
 		savedUnion := h.appPlan.DamageUnion

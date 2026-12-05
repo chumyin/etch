@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/ekesti/etch/internal/devhost/host"
@@ -23,7 +24,22 @@ func runLiveDevCmd(ctx context.Context, stop context.CancelFunc, cfg supervisorC
 	}
 	defer os.RemoveAll(shmDir)
 
+	if cfg.WorkDir == "" {
+		if wd, werr := os.Getwd(); werr == nil {
+			cfg.WorkDir = wd
+		}
+	}
+
 	sockAddr := defaultLiveHostAddr()
+	publicCtlAddr := cfg.CtlAddr
+	if publicCtlAddr == "" {
+		publicCtlAddr = defaultControlAddr(cfg.WorkDir)
+	}
+	childCtlAddr := defaultLiveChildCtlAddr(publicCtlAddr)
+	if runtime.GOOS != "windows" {
+		defer os.Remove(childCtlAddr)
+	}
+
 	appName := filepath.Base(cfg.WorkDir)
 	if cfg.Pkg != "" && cfg.Pkg != "." {
 		base := filepath.Base(cfg.Pkg)
@@ -36,12 +52,14 @@ func runLiveDevCmd(ctx context.Context, stop context.CancelFunc, cfg supervisorC
 	defer runCancel()
 
 	liveHost, err := host.New(host.Config{
-		Backend:        bootstrap.NewBackend(),
-		Addr:           sockAddr,
-		SHMDir:         shmDir,
-		AppName:        appName,
-		ShowDiff:       cfg.LiveDiff,
-		AlwaysShowPill: true,
+		Backend:         bootstrap.NewBackend(),
+		Addr:            sockAddr,
+		CtlAddr:         publicCtlAddr,
+		UpstreamCtlAddr: childCtlAddr,
+		SHMDir:          shmDir,
+		AppName:         appName,
+		ShowDiff:        cfg.LiveDiff,
+		AlwaysShowPill:  true,
 		OnQuit: func() {
 			runCancel()
 			if stop != nil {
@@ -54,6 +72,11 @@ func runLiveDevCmd(ctx context.Context, stop context.CancelFunc, cfg supervisorC
 		return 1
 	}
 
+	resolvedCtlAddr := liveHost.CtlAddr()
+	if resolvedCtlAddr != "" {
+		cfg.PublicCtlAddr = resolvedCtlAddr
+	}
+	cfg.CtlAddr = childCtlAddr
 	cfg.LiveHostAddr = liveHost.Addr()
 	cfg.OnBuilding = func(reason string) {
 		liveHost.SetBuilding(reason)
@@ -115,4 +138,24 @@ func defaultLiveHostAddr() string {
 	}
 	// Keep socket path well under macOS sun_path 104-byte limit.
 	return fmt.Sprintf("/tmp/etch-live-%d.sock", os.Getpid())
+}
+
+var liveChildCtlSeq atomic.Uint64
+
+func defaultLiveChildCtlAddr(publicCtlAddr string) string {
+	if runtime.GOOS == "windows" {
+		for range 4 {
+			addr := defaultControlAddr("")
+			if addr != publicCtlAddr {
+				return addr
+			}
+		}
+		return defaultControlAddr("")
+	}
+	seq := liveChildCtlSeq.Add(1)
+	addr := fmt.Sprintf("/tmp/etch-live-child-%d-%d.sock", os.Getpid(), seq)
+	if addr == publicCtlAddr {
+		addr = fmt.Sprintf("/tmp/etch-live-child-%d-%d-b.sock", os.Getpid(), seq)
+	}
+	return addr
 }
