@@ -14,9 +14,12 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
-// perfTabRenderer is wired by perf_xray.go so Elements/Shell and Perf/X-Ray modules
-// compile and test independently without tight file coupling.
-var perfTabRenderer func(c *ui.Ctx, st *Store)
+// perfTabRenderer and rootViewRenderer decouple Shell, Elements, and Perf/X-Ray
+// modules so each panel and host mount target compiles independently.
+var (
+	perfTabRenderer  func(c *ui.Ctx, st *Store)
+	rootViewRenderer func(c *ui.Ctx, st *Store)
+)
 
 // RegisterPerfTab registers the full-stack Perf & X-Ray tab renderer.
 func RegisterPerfTab(fn func(c *ui.Ctx, st *Store)) {
@@ -27,6 +30,18 @@ func RegisterPerfTab(fn func(c *ui.Ctx, st *Store)) {
 func RenderPerfTab(c *ui.Ctx, st *Store) {
 	if perfTabRenderer != nil {
 		perfTabRenderer(c, st)
+	}
+}
+
+// RegisterRootRenderer registers the main DevTools workbench shell renderer.
+func RegisterRootRenderer(fn func(c *ui.Ctx, st *Store)) {
+	rootViewRenderer = fn
+}
+
+// RenderView renders the shared L2/L3 DevTools workbench inside any mount surface.
+func RenderView(c *ui.Ctx, st *Store) {
+	if rootViewRenderer != nil {
+		rootViewRenderer(c, st)
 	}
 }
 
