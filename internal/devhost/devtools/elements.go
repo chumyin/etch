@@ -68,6 +68,7 @@ func renderElementsTab(c *ui.Ctx, st *Store) {
 	})
 
 	ui.Responsive(c.KeyStr("elements-resp"), func(c *ui.Ctx, w, _ float32) {
+		_ = st.Rev.Get(c)
 		vertical := w < 620
 		key := "elements-split-h"
 		ratio := splitRatioH
@@ -118,6 +119,7 @@ func renderElementsTab(c *ui.Ctx, st *Store) {
 }
 
 func renderElementsLeftPane(c *ui.Ctx, st *Store) {
+	_ = st.Rev.Get(c)
 	lens := st.ActiveLens.Get(c)
 	selectedID := st.SelectedNodeID.Get(c)
 	hoveredID := st.HoveredNodeID.Get(c)
@@ -312,6 +314,11 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 				W(ui.Fill).
 				H(ui.Flex(1)).
 				Clip(ui.ClipRect).
+				OnHover(func(entered bool) {
+					if !entered {
+						st.HoverNode(0)
+					}
+				}).
 				Body(func() {
 					collection.VirtualList(c.KeyStr("l2-vlist"), collection.VirtualListOpts{
 						Scroll:    treeScroll,
@@ -949,6 +956,7 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 }
 
 func renderElementsRightPane(c *ui.Ctx, st *Store) {
+	_ = st.Rev.Get(c)
 	selectedID := st.SelectedNodeID.Get(c)
 
 	st.mu.RLock()

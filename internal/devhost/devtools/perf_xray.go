@@ -886,14 +886,14 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 	if cfg.curVal >= 0 {
 		desired = min(max(float64(cfg.curVal), 0), float64(upper))
 	}
-	sliderVal := ui.Use(c, func() *ui.State[float64] {
+	sliderVal := ui.Use(c.KeyStr("sv-"+cfg.decTestID), func() *ui.State[float64] {
 		return ui.NewState(desired)
 	})
 	if sliderVal.Peek() != desired {
 		sliderVal.Set(desired)
 	}
 
-	trackW := ui.Use(c.KeyStr("tw"), func() *ui.State[float32] {
+	trackW := ui.Use(c.KeyStr("tw-"+cfg.decTestID), func() *ui.State[float32] {
 		return ui.NewState[float32](280)
 	})
 
@@ -909,7 +909,7 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 		effectiveCur = min(cfg.curVal, upper)
 	}
 
-	ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(8, 5)).Gap(3).Body(func() {
+	ui.Col(c.KeyStr("col-" + cfg.decTestID)).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(8, 5)).Gap(3).Body(func() {
 		ui.Row(c.KeyStr("hdr")).W(ui.Fill).H(ui.Hug).
 			Align(ui.AlignSpaceBetween, ui.AlignCenter).Gap(6).Body(func() {
 			ui.RichText(c.KeyStr("lbl"),

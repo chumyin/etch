@@ -877,3 +877,219 @@ func TestElementsTreeVirtualized2000Nodes(t *testing.T) {
 		t.Fatalf("expected virtualized O(viewport) tree rows (<80) after deep selection, got %d", treeRowsAfter)
 	}
 }
+
+func TestElementsTreeUpdatesOnAsyncRevBumpInsideResponsive(t *testing.T) {
+	cli := newMockWorkbenchClient()
+	populatedNodes := append([]ui.DevNodeInfo(nil), cli.nodes...)
+	cli.nodes = nil
+	cli.auditLayout = ctl.AuditLayoutResult{NodeCount: 0}
+	cli.auditIdle = ctl.AuditIdleResult{Idle: true}
+
+	st := NewStore(cli)
+	st.RefreshAll()
+	if len(st.Nodes) != 0 {
+		t.Fatalf("expected initially empty Store.Nodes, got %d", len(st.Nodes))
+	}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, uitest.TestViewOptions{Width: 960, Height: 640, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.Settle(120)
+
+	treeItemRole := fmt.Sprintf("role(%d)", input.RoleTreeItem)
+	countTreeRows := func() int {
+		n := 0
+		for _, nd := range tv.View.DevTreeSnapshot() {
+			if nd.Role == treeItemRole {
+				n++
+			}
+		}
+		return n
+	}
+
+	if got := countTreeRows(); got != 0 {
+		t.Fatalf("expected 0 tree rows before async populate, got %d", got)
+	}
+	_ = mustFindElementsNodeByTestID(t, tv, "devtools-tree-sync")
+
+	// Simulate async RPC completion populating Store.Nodes + calling st.Bump()
+	// with ZERO pointer movement or viewport resize.
+	st.mu.Lock()
+	st.Nodes = populatedNodes
+	st.NodeByID = map[uint64]ui.DevNodeInfo{
+		1: populatedNodes[0],
+		2: populatedNodes[1],
+		3: populatedNodes[2],
+	}
+	st.NodeChildren = map[uint64][]uint64{
+		1: {2},
+		2: {3},
+	}
+	st.RootIDs = []uint64{1}
+	st.AuditLayout = ctl.AuditLayoutResult{
+		NodeCount: len(populatedNodes),
+		Issues: []ctl.LayoutIssue{
+			{Kind: "clipped_overflow", NodeID: 3, TestID: "hero-title", Detail: "async issue"},
+		},
+	}
+	st.mu.Unlock()
+	st.Bump()
+	tv.Settle(60)
+
+	if got := countTreeRows(); got != 3 {
+		t.Fatalf("expected 3 RoleTreeItem rows after st.Bump() without pointer/resize, got %d", got)
+	}
+	// Verify header Responsive scope also rebuilt on st.Bump() to show Controls issue badge / audit jump.
+	_ = mustFindElementsNodeByTestID(t, tv, "devtools-audit-jump")
+	if layoutRes := tv.View.DevAuditLayout(); len(layoutRes.Issues) != 0 {
+		t.Fatalf("expected 0 layout audit issues, got %+v", layoutRes.Issues)
+	}
+	if idleRes := tv.View.DevAuditIdle(); !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 {
+		t.Fatalf("expected idle state after settle, got %+v", idleRes)
+	}
+}
+
+func readbackSampleRGB(t *testing.T, tv *uitest.TestView, b geom.RectF) (r, g, bl uint8) {
+	t.Helper()
+	w, h, pix := tv.Readback()
+	x := int(b.X + 3)
+	y := int(b.Y + 4)
+	if x < 0 || y < 0 || x >= w || y >= h {
+		t.Fatalf("sample point (%d,%d) out of readback bounds (%d,%d) for rect %+v", x, y, w, h, b)
+	}
+	off := (y*w + x) * 4
+	return pix[off], pix[off+1], pix[off+2]
+}
+
+func approxRGB(r, g, b uint8, col ui.Color) bool {
+	wr := uint8(col.R*255 + 0.5)
+	wg := uint8(col.G*255 + 0.5)
+	wb := uint8(col.B*255 + 0.5)
+	absDiff := func(a, b uint8) int {
+		d := int(a) - int(b)
+		if d < 0 {
+			return -d
+		}
+		return d
+	}
+	return absDiff(r, wr) <= 3 && absDiff(g, wg) <= 3 && absDiff(b, wb) <= 3
+}
+
+func TestButtonGroupHoverDoesNotLeakToSiblings(t *testing.T) {
+	cli := newMockWorkbenchClient()
+	cli.auditLayout = ctl.AuditLayoutResult{NodeCount: 3}
+	cli.auditIdle = ctl.AuditIdleResult{Idle: true}
+
+	st := NewStore(cli)
+	st.RefreshAll()
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, uitest.TestViewOptions{Width: 1060, Height: 680, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.Settle(120)
+
+	// 1. Header tabs: Elements is active; hovering Elements must NOT highlight Perf/Controls/Vault.
+	elemTab := mustFindElementsNodeByTestID(t, tv, "devtools-tab-elements")
+	perfTab := mustFindElementsNodeByTestID(t, tv, "devtools-tab-perf")
+	ctrlTab := mustFindElementsNodeByTestID(t, tv, "devtools-tab-controls")
+	perfRestR, perfRestG, perfRestB := readbackSampleRGB(t, tv, perfTab.Bounds)
+
+	tv.SendEvent(input.SurfaceEvent{
+		Kind: input.PointerMove,
+		X:    elemTab.Bounds.X + elemTab.Bounds.W*0.5,
+		Y:    elemTab.Bounds.Y + elemTab.Bounds.H*0.5,
+	})
+	tv.Settle(30)
+
+	elemTab = mustFindElementsNodeByTestID(t, tv, "devtools-tab-elements")
+	perfTab = mustFindElementsNodeByTestID(t, tv, "devtools-tab-perf")
+	ctrlTab = mustFindElementsNodeByTestID(t, tv, "devtools-tab-controls")
+	if !elemTab.Hovered || perfTab.Hovered || ctrlTab.Hovered {
+		t.Fatalf("unexpected header tab hover flags when hovering Elements: elem=%v perf=%v ctrl=%v",
+			elemTab.Hovered, perfTab.Hovered, ctrlTab.Hovered)
+	}
+	pr, pg, pb := readbackSampleRGB(t, tv, perfTab.Bounds)
+	if pr != perfRestR || pg != perfRestG || pb != perfRestB {
+		t.Fatalf("Perf tab bg changed when hovering Elements: got (%d,%d,%d), want resting (%d,%d,%d)",
+			pr, pg, pb, perfRestR, perfRestG, perfRestB)
+	}
+
+	// Hover inactive Perf tab -> ONLY Perf gets ColHover; Controls stays at resting bg.
+	tv.SendEvent(input.SurfaceEvent{
+		Kind: input.PointerMove,
+		X:    perfTab.Bounds.X + perfTab.Bounds.W*0.5,
+		Y:    perfTab.Bounds.Y + perfTab.Bounds.H*0.5,
+	})
+	tv.Settle(30)
+
+	elemTab = mustFindElementsNodeByTestID(t, tv, "devtools-tab-elements")
+	perfTab = mustFindElementsNodeByTestID(t, tv, "devtools-tab-perf")
+	ctrlTab = mustFindElementsNodeByTestID(t, tv, "devtools-tab-controls")
+	if elemTab.Hovered || !perfTab.Hovered || ctrlTab.Hovered {
+		t.Fatalf("unexpected header tab hover flags when hovering Perf: elem=%v perf=%v ctrl=%v",
+			elemTab.Hovered, perfTab.Hovered, ctrlTab.Hovered)
+	}
+	pr, pg, pb = readbackSampleRGB(t, tv, perfTab.Bounds)
+	if !approxRGB(pr, pg, pb, ColHover) {
+		t.Fatalf("expected hovered Perf tab to use ColHover, got (%d,%d,%d)", pr, pg, pb)
+	}
+	cr, cg, cb := readbackSampleRGB(t, tv, ctrlTab.Bounds)
+	if approxRGB(cr, cg, cb, ColHover) {
+		t.Fatalf("Controls tab leaked hover background (%d,%d,%d) while Perf hovered", cr, cg, cb)
+	}
+
+	// 2. Switch to TabControls, select 2x so 1x is inactive, then hover 1x inside Scale group.
+	elementsClickCenter(tv, ctrlTab.Bounds)
+	scale2x := mustFindElementsNodeByTestID(t, tv, "devtools-env-scale-2x")
+	elementsClickCenter(tv, scale2x.Bounds)
+
+	// Move pointer away from the Scale group first to record clean resting colors.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 900, Y: 500})
+	tv.Settle(30)
+
+	scale1x := mustFindElementsNodeByTestID(t, tv, "devtools-env-scale-1x")
+	scale2x = mustFindElementsNodeByTestID(t, tv, "devtools-env-scale-2x")
+	scale3x := mustFindElementsNodeByTestID(t, tv, "devtools-env-scale-3x")
+	r2Rest, g2Rest, b2Rest := readbackSampleRGB(t, tv, scale2x.Bounds)
+	r3Rest, g3Rest, b3Rest := readbackSampleRGB(t, tv, scale3x.Bounds)
+
+	tv.SendEvent(input.SurfaceEvent{
+		Kind: input.PointerMove,
+		X:    scale1x.Bounds.X + scale1x.Bounds.W*0.5,
+		Y:    scale1x.Bounds.Y + scale1x.Bounds.H*0.5,
+	})
+	tv.Settle(30)
+
+	scale1x = mustFindElementsNodeByTestID(t, tv, "devtools-env-scale-1x")
+	scale2x = mustFindElementsNodeByTestID(t, tv, "devtools-env-scale-2x")
+	scale3x = mustFindElementsNodeByTestID(t, tv, "devtools-env-scale-3x")
+	if !scale1x.Hovered || scale2x.Hovered || scale3x.Hovered {
+		t.Fatalf("unexpected Scale button hover flags: 1x=%v 2x=%v 3x=%v",
+			scale1x.Hovered, scale2x.Hovered, scale3x.Hovered)
+	}
+
+	r1, g1, b1 := readbackSampleRGB(t, tv, scale1x.Bounds)
+	if !approxRGB(r1, g1, b1, ColHover) {
+		t.Fatalf("expected hovered 1x pill to have ColHover background, got (%d,%d,%d)", r1, g1, b1)
+	}
+	r2, g2, b2 := readbackSampleRGB(t, tv, scale2x.Bounds)
+	if r2 != r2Rest || g2 != g2Rest || b2 != b2Rest {
+		t.Fatalf("2x pill background changed on 1x hover: got (%d,%d,%d), want resting (%d,%d,%d)",
+			r2, g2, b2, r2Rest, g2Rest, b2Rest)
+	}
+	r3, g3, b3 := readbackSampleRGB(t, tv, scale3x.Bounds)
+	if r3 != r3Rest || g3 != g3Rest || b3 != b3Rest {
+		t.Fatalf("3x pill background changed on 1x hover: got (%d,%d,%d), want resting (%d,%d,%d)",
+			r3, g3, b3, r3Rest, g3Rest, b3Rest)
+	}
+}

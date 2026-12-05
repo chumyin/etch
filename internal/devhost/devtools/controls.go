@@ -49,6 +49,7 @@ var overlayModes = []overlayModeSpec{
 }
 
 func renderControlsTab(c *ui.Ctx, st *Store) {
+	_ = st.Rev.Get(c)
 	st.mu.RLock()
 	env := st.Env
 	mot := st.Motion
@@ -457,6 +458,7 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 }
 
 func renderVaultTab(c *ui.Ctx, st *Store) {
+	_ = st.Rev.Get(c)
 	st.mu.RLock()
 	keys := st.VaultKeys
 	tokens := st.Tokens

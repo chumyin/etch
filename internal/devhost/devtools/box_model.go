@@ -344,7 +344,7 @@ func renderInlineScrubToken(
 	dashZero bool,
 	onChange func(float64),
 ) ui.Handle {
-	mem := ui.Use(c.KeyStr("mem"), func() *scrubSyncMem {
+	mem := ui.Use(c.KeyStr("mem-"+testID), func() *scrubSyncMem {
 		return &scrubSyncMem{
 			val:     ui.NewState(extVal),
 			lastExt: extVal,
@@ -397,7 +397,7 @@ func renderInlineScrubToken(
 		}
 	}
 
-	return edit.NumberInput(c.KeyStr("num"), mem.val, func(c *ui.Ctx, parts edit.NumberInputParts) {
+	return edit.NumberInput(c.KeyStr("num-"+testID), mem.val, func(c *ui.Ctx, parts edit.NumberInputParts) {
 		borderCol := ColHairline
 		if parts.Scrubbing {
 			borderCol = accent

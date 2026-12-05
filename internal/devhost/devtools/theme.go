@@ -131,19 +131,9 @@ func RenderUnderlineTab(
 	compact bool,
 	onClick func(),
 ) ui.Handle {
-	hovered := ui.Use(c.KeyStr("tab-hov"), func() *ui.State[bool] { return ui.NewState(false) })
-	isHov := hovered.Get(c)
-
 	fg := ColTextMuted
 	if active {
 		fg = ColText
-	} else if isHov {
-		fg = ColText
-	}
-
-	var bg ui.Color
-	if isHov && !active {
-		bg = ColHover
 	}
 
 	padX := float32(8)
@@ -165,7 +155,6 @@ func RenderUnderlineTab(
 		Align(ui.AlignCenter, ui.AlignCenter).
 		Focusable().
 		Cursor(input.CursorPointer).
-		OnHover(func(entered bool) { hovered.Set(entered) }).
 		OnClick(func(*ui.InputEvent) {
 			if onClick != nil {
 				onClick()
@@ -190,8 +179,8 @@ func RenderUnderlineTab(
 				return false
 			},
 		})
-	if bg != (ui.Color{}) {
-		h = h.Bg(bg)
+	if !active {
+		h = h.HoverBg(ColHover)
 	}
 	if active {
 		h = h.DrawOver(func(p *paint.Painter, bounds geom.RectF) {

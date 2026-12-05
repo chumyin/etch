@@ -167,6 +167,16 @@ func renderWorkbenchHeader(
 		Bg(ColChrome).
 		Body(func() {
 			ui.Responsive(c.KeyStr("hdr-resp"), func(c *ui.Ctx, w, _ float32) {
+				_ = st.Rev.Get(c)
+				activeTab = st.ActiveTab.Get(c)
+				pickerOn = st.PickerActive.Get(c)
+				curMount = st.Mount.Get(c)
+				st.mu.RLock()
+				caps = st.Capabilities
+				auditLayout = st.AuditLayout
+				env = st.Env
+				st.mu.RUnlock()
+
 				compact := w < 400
 				showPickLabel := w >= 540
 				showRTL := w >= 460
@@ -319,21 +329,12 @@ func devToolbarButton(
 	testID, ariaLabel string,
 	onClick func(),
 ) ui.Handle {
-	hovered := ui.Use(c.KeyStr("tb-hov"), func() *ui.State[bool] { return ui.NewState(false) })
-	isHov := hovered.Get(c)
-
-	curBg := bg
-	if isHov && !active {
-		curBg = ColHover
-	}
-
 	h := ui.Row(c).
 		H(ui.Px(22)).
 		Radius(4).
 		Align(ui.AlignCenter, ui.AlignCenter).
 		Focusable().
 		Cursor(input.CursorPointer).
-		OnHover(func(entered bool) { hovered.Set(entered) }).
 		OnClick(func(*ui.InputEvent) {
 			if onClick != nil {
 				onClick()
@@ -364,8 +365,11 @@ func devToolbarButton(
 	} else {
 		h = h.Pad(ui.PadTRBL(0, 6, 0, 6))
 	}
-	if curBg != (ui.Color{}) {
-		h = h.Bg(curBg)
+	if bg != (ui.Color{}) {
+		h = h.Bg(bg)
+	}
+	if !active {
+		h = h.HoverBg(ColHover)
 	}
 	if active {
 		h = h.Border(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.5)})
@@ -459,28 +463,20 @@ func devPillButton(
 	testID string,
 	onClick func(),
 ) ui.Handle {
-	hovered := ui.Use(c.KeyStr("hov"), func() *ui.State[bool] { return ui.NewState(false) })
-	isHov := hovered.Get(c)
-
-	curBg := bg
 	borderCol := ColHairline
 	if active {
 		borderCol = ColIce.WithAlpha(0.65)
-	} else if isHov {
-		curBg = ColHover
-		borderCol = ColBorder
 	}
 
-	return ui.Row(c).
+	h := ui.Row(c).
 		H(ui.Px(22)).
 		Pad(ui.PadTRBL(0, 7, 0, 7)).
 		Radius(4).
-		Bg(curBg).
+		Bg(bg).
 		Border(ui.Border{Width: 1, Color: borderCol}).
 		Align(ui.AlignCenter, ui.AlignCenter).
 		Focusable().
 		Cursor(input.CursorPointer).
-		OnHover(func(entered bool) { hovered.Set(entered) }).
 		OnClick(func(*ui.InputEvent) {
 			if onClick != nil {
 				onClick()
@@ -505,10 +501,13 @@ func devPillButton(
 				}
 				return false
 			},
-		}).
-		Body(func() {
-			ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap(true)
 		})
+	if !active {
+		h = h.HoverBg(ColHover)
+	}
+	return h.Body(func() {
+		ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap(true)
+	})
 }
 
 func devScrollVBar(c *ui.Ctx, bar pane.ScrollbarParts) {
