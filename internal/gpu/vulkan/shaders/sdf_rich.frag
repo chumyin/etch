@@ -281,43 +281,27 @@ float sd_per_side_inner_box(
             if (abs(rx - ry) <= 1e-4) {
                 return length(q) - rx;
             }
-            vec2 r = vec2(rx, ry);
-            vec2 u = q / r;
+            vec2 inv_r = 1.0 / vec2(rx, ry);
+            vec2 u = q * inv_r;
             float k0 = length(u);
             if (k0 <= 1e-4) {
                 return -min(rx, ry);
             }
-            float k1 = length(u / r);
+            float k1 = length(u * inv_r);
             return k0 * (k0 - 1.0) / max(k1, 1e-12);
         }
-        vec2 r = vec2(rx, ry);
-        vec2 u = q / r;
+        vec2 inv_r = 1.0 / vec2(rx, ry);
+        vec2 u = q * inv_r;
         vec2 u2 = u * u;
         float s4 = u2.x * u2.x + u2.y * u2.y;
         if (s4 <= 1e-12) {
             return -min(rx, ry);
         }
-        float g = max(pow(s4, -0.75) * length(vec2(u2.x * u.x / rx, u2.y * u.y / ry)), 1e-4);
-        return (pow(s4, 0.25) - 1.0) / g;
+        float q4 = sqrt(sqrt(s4));
+        float g = max((q4 / s4) * length(u2 * u * inv_r), 1e-4);
+        return (q4 - 1.0) / g;
     }
     return max(e.x, e.y);
-}
-
-float sd_per_side_inner_box_aa(
-    vec2 p,
-    vec2 in_half,
-    vec2 outer_half,
-    vec4 outer_radii,
-    float bt, float br, float bb, float bl,
-    bool is_squircle,
-    float dist,
-    vec2 dpdx,
-    vec2 dpdy
-) {
-    const float h = 0.0625;
-    float ddx = (sd_per_side_inner_box(p + dpdx * h, in_half, outer_half, outer_radii, bt, br, bb, bl, is_squircle) - dist) * 16.0;
-    float ddy = (sd_per_side_inner_box(p + dpdy * h, in_half, outer_half, outer_radii, bt, br, bb, bl, is_squircle) - dist) * 16.0;
-    return max(length(vec2(ddx, ddy)), 1e-4);
 }
 
 void main() {
@@ -427,10 +411,8 @@ void main() {
             vec2 in_half = max(vec2(box_hx - (bl + br) * 0.5, box_hy - (bt + bb) * 0.5), 0.0);
             if (in_half.x > 0.0 && in_half.y > 0.0) {
                 vec2 in_center = center + vec2((bl - br) * 0.5, (bt - bb) * 0.5);
-                vec2 in_p = v_local_px - in_center;
-                float d_in = sd_per_side_inner_box(in_p, in_half, vec2(box_hx, box_hy), radii, bt, br, bb, bl, is_squircle);
-                float aa_in = is_3d ? sd_per_side_inner_box_aa(in_p, in_half, vec2(box_hx, box_hy), radii, bt, br, bb, bl, is_squircle, d_in, dpdx, dpdy) : 1.0;
-                cov_in = clamp(0.5 - d_in / aa_in, 0.0, 1.0);
+                float d_in = sd_per_side_inner_box(v_local_px - in_center, in_half, vec2(box_hx, box_hy), radii, bt, br, bb, bl, is_squircle);
+                cov_in = clamp(0.5 - d_in / aa, 0.0, 1.0);
             }
             w_border = max(cov_out - cov_in, 0.0);
             fill_cov = cov_in;

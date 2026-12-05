@@ -338,43 +338,27 @@ inline float sd_per_side_inner_box(
             if (fabs(rx - ry) <= 1e-4f) {
                 return length(q) - rx;
             }
-            float2 r = float2(rx, ry);
-            float2 u = q / r;
+            float2 inv_r = 1.0f / float2(rx, ry);
+            float2 u = q * inv_r;
             float k0 = length(u);
             if (k0 <= 1e-4f) {
                 return -min(rx, ry);
             }
-            float k1 = length(u / r);
+            float k1 = length(u * inv_r);
             return k0 * (k0 - 1.0f) / max(k1, 1e-12f);
         }
-        float2 r = float2(rx, ry);
-        float2 u = q / r;
+        float2 inv_r = 1.0f / float2(rx, ry);
+        float2 u = q * inv_r;
         float2 u2 = u * u;
         float s4 = u2.x * u2.x + u2.y * u2.y;
         if (s4 <= 1e-12f) {
             return -min(rx, ry);
         }
-        float g = max(pow(s4, -0.75f) * length(float2(u2.x * u.x / rx, u2.y * u.y / ry)), 1e-4f);
-        return (pow(s4, 0.25f) - 1.0f) / g;
+        float q4 = sqrt(sqrt(s4));
+        float g = max((q4 / s4) * length(u2 * u * inv_r), 1e-4f);
+        return (q4 - 1.0f) / g;
     }
     return max(e.x, e.y);
-}
-
-inline float sd_per_side_inner_box_aa(
-    float2 p,
-    float2 in_half,
-    float2 outer_half,
-    float4 outer_radii,
-    float bt, float br, float bb, float bl,
-    bool is_squircle,
-    float dist,
-    float2 dpdx,
-    float2 dpdy
-) {
-    const float h = 0.0625f;
-    float ddx = (sd_per_side_inner_box(p + dpdx * h, in_half, outer_half, outer_radii, bt, br, bb, bl, is_squircle) - dist) * 16.0f;
-    float ddy = (sd_per_side_inner_box(p + dpdy * h, in_half, outer_half, outer_radii, bt, br, bb, bl, is_squircle) - dist) * 16.0f;
-    return max(length(float2(ddx, ddy)), 1e-4f);
 }
 
 inline float rect_perimeter_arc(float2 q, float hx, float hy) {
@@ -1169,10 +1153,8 @@ fragment float4 fs_sdf_rich(
             float2 in_half = max(float2(hx - (bl + br) * 0.5f, hy - (bt + bb) * 0.5f), 0.0f);
             if (in_half.x > 0.0f && in_half.y > 0.0f) {
                 float2 in_center = center + float2((bl - br) * 0.5f, (bt - bb) * 0.5f);
-                float2 in_p = in.local_px - in_center;
-                float d_in = sd_per_side_inner_box(in_p, in_half, float2(hx, hy), radii, bt, br, bb, bl, is_squircle);
-                float aa_in = is_3d ? sd_per_side_inner_box_aa(in_p, in_half, float2(hx, hy), radii, bt, br, bb, bl, is_squircle, d_in, dpdx, dpdy) : 1.0f;
-                cov_in = clamp(0.5f - d_in / aa_in, 0.0f, 1.0f);
+                float d_in = sd_per_side_inner_box(in.local_px - in_center, in_half, float2(hx, hy), radii, bt, br, bb, bl, is_squircle);
+                cov_in = clamp(0.5f - d_in / aa, 0.0f, 1.0f);
             }
             w_border = max(cov_out - cov_in, 0.0f);
             fill_cov = cov_in;

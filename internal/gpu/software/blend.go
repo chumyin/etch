@@ -284,28 +284,6 @@ func (pl *preparedLayer) sdfBoxAA(lx, ly, fpx, fpy, cx, cy, hx, hy float32, radi
 	return dist, pl.sdfAAFromStep(dist, dx, dy)
 }
 
-func (pl *preparedLayer) sdfPerSideInnerBoxAA(
-	lx, ly, fpx, fpy, inCX, inCY, inHX, inHY, hx, hy float32,
-	radii [4]float32,
-	bt, br, bb, bl float32,
-	isSquircle bool,
-) (dist, aa float32) {
-	dist = sdPerSideInnerBox(lx-inCX, ly-inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, isSquircle)
-	if !pl.is3D {
-		return dist, 1.0
-	}
-	const step = 0.0625
-	const invStep = 16.0
-	var dx, dy float32
-	if lx1, ly1, ok1 := pl.unprojectPx(fpx+step, fpy); ok1 {
-		dx = (sdPerSideInnerBox(lx1-inCX, ly1-inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, isSquircle) - dist) * invStep
-	}
-	if lx2, ly2, ok2 := pl.unprojectPx(fpx, fpy+step); ok2 {
-		dy = (sdPerSideInnerBox(lx2-inCX, ly2-inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, isSquircle) - dist) * invStep
-	}
-	return dist, pl.sdfAAFromStep(dist, dx, dy)
-}
-
 func primitivePixelBounds(p *scene.Primitive, pl *preparedLayer, scale, expandPx float32) image.Rectangle {
 	x, y, w, h := p.Bounds[0], p.Bounds[1], p.Bounds[2], p.Bounds[3]
 	if w <= 0 || h <= 0 {
@@ -601,42 +579,49 @@ func sdPerSideInnerBox(
 	if rx <= 1e-4 || ry <= 1e-4 {
 		mx := max(ex, 0)
 		my := max(ey, 0)
-		return float32(math.Hypot(float64(mx), float64(my))) + min(max(ex, ey), 0)
+		return float32(math.Sqrt(float64(mx*mx+my*my))) + min(max(ex, ey), 0)
 	}
 	qx := ex + rx
 	qy := ey + ry
 	if qx > 0 && qy > 0 {
 		if !squircle {
 			if abs32(rx-ry) <= 1e-4 {
-				return float32(math.Hypot(float64(qx), float64(qy))) - rx
+				return float32(math.Sqrt(float64(qx*qx+qy*qy))) - rx
 			}
-			ux := float64(qx / rx)
-			uy := float64(qy / ry)
-			k0 := math.Hypot(ux, uy)
+			invRX := 1.0 / float64(rx)
+			invRY := 1.0 / float64(ry)
+			ux := float64(qx) * invRX
+			uy := float64(qy) * invRY
+			k0 := math.Sqrt(ux*ux + uy*uy)
 			if k0 <= 1e-4 {
 				return -min(rx, ry)
 			}
-			k1 := math.Hypot(ux/float64(rx), uy/float64(ry))
+			kx := ux * invRX
+			ky := uy * invRY
+			k1 := math.Sqrt(kx*kx + ky*ky)
 			if k1 < 1e-12 {
 				k1 = 1e-12
 			}
 			return float32(k0 * (k0 - 1.0) / k1)
 		}
-		ux := float64(qx / rx)
-		uy := float64(qy / ry)
+		invRX := 1.0 / float64(rx)
+		invRY := 1.0 / float64(ry)
+		ux := float64(qx) * invRX
+		uy := float64(qy) * invRY
 		u2x := ux * ux
 		u2y := uy * uy
 		s4 := u2x*u2x + u2y*u2y
 		if s4 <= 1e-12 {
 			return -min(rx, ry)
 		}
-		gx := u2x * ux / float64(rx)
-		gy := u2y * uy / float64(ry)
-		g := math.Pow(s4, -0.75) * math.Hypot(gx, gy)
+		q4 := math.Sqrt(math.Sqrt(s4))
+		gx := u2x * ux * invRX
+		gy := u2y * uy * invRY
+		g := (q4 / s4) * math.Sqrt(gx*gx+gy*gy)
 		if g < 1e-4 {
 			g = 1e-4
 		}
-		return float32((math.Pow(s4, 0.25) - 1.0) / g)
+		return float32((q4 - 1.0) / g)
 	}
 	return max(ex, ey)
 }

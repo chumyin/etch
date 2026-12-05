@@ -162,8 +162,8 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 					var covIn, wBorder, fillCov float32
 					if isPerSide {
 						if inHX > 0 && inHY > 0 {
-							dIn, aaIn := pl.sdfPerSideInnerBoxAA(lx, ly, fpx, fpy, inCX, inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, isSquircle)
-							covIn = clamp01(0.5 - dIn/aaIn)
+							dIn := sdPerSideInnerBox(lx-inCX, ly-inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, isSquircle)
+							covIn = clamp01(0.5 - dIn/aa)
 						}
 						wBorder = max(covOut-covIn, 0)
 						fillCov = covIn
