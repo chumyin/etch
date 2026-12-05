@@ -57,25 +57,6 @@ type ctrlNavMem struct {
 }
 
 func renderControlsTab(c *ui.Ctx, st *Store) {
-	_ = st.Rev.Get(c)
-	var jumpFocus JumpFocus
-	if st.JumpFocus != nil {
-		jumpFocus = st.JumpFocus.Get(c)
-	}
-	st.mu.RLock()
-	env := st.Env
-	mot := st.Motion
-	overlayMode := st.OverlayMask
-	auditIdle := st.AuditIdle
-	auditLayout := st.AuditLayout
-	inputs := st.Inputs.Events
-	st.mu.RUnlock()
-	showAudit := st.ShowAuditOverlay != nil && st.ShowAuditOverlay.Get(c)
-	pinCount := st.PinnedFlexCount()
-	if st.PinnedFlexRev != nil {
-		_ = st.PinnedFlexRev.Get(c)
-	}
-
 	ctrlScroll := ui.Use(c.KeyStr("ctrl-scroll"), func() *ui.ScrollState {
 		return ui.NewScrollState()
 	})
@@ -83,44 +64,71 @@ func renderControlsTab(c *ui.Ctx, st *Store) {
 		return &ctrlNavMem{}
 	})
 
-	auditSpot := jumpFocus.Tab == TabControls && jumpFocus.TargetKey == "controls-audit"
-	if auditSpot && jumpFocus.Rev != navMem.lastJumpRev {
-		navMem.lastJumpRev = jumpFocus.Rev
-		if navMem.auditY > navMem.bodyY {
-			ctrlScroll.ScrollTo(0, max(navMem.auditY-navMem.bodyY, 0))
-		}
-	}
+	ui.Col(c.KeyStr("ctrl-root")).
+		Fill().
+		Bg(ColWell).
+		Body(func() {
+			ui.Responsive(c.KeyStr("ctrl-resp"), func(c *ui.Ctx, w, _ float32) {
+				_ = st.Rev.Get(c)
+				var jumpFocus JumpFocus
+				if st.JumpFocus != nil {
+					jumpFocus = st.JumpFocus.Get(c)
+				}
+				showAudit := st.ShowAuditOverlay != nil && st.ShowAuditOverlay.Get(c)
+				pinCount := st.PinnedFlexCount()
+				if st.PinnedFlexRev != nil {
+					_ = st.PinnedFlexRev.Get(c)
+				}
+				st.mu.RLock()
+				env := st.Env
+				mot := st.Motion
+				overlayMode := st.OverlayMask
+				auditIdle := st.AuditIdle
+				auditLayout := st.AuditLayout
+				inputs := st.Inputs.Events
+				st.mu.RUnlock()
 
-	pane.ScrollArea(c.KeyStr("ctrl-scroll-area"), ctrlScroll, func(c *ui.Ctx) {
-		ui.Col(c.KeyStr("ctrl-body")).
-			W(ui.Fill).
-			Bg(ColWell).
-			Pad(ui.PadXY(10, 10)).
-			Gap(10).
-			OnLayout(func(b, _ geom.RectF) {
-				navMem.bodyY = float32(b.Y)
-			}).
-			Body(func() {
-				renderEnvSimSection(c, st, env)
-				renderMotionClockSection(c, st, mot, auditIdle)
-				renderOverlayMaskSection(c, st, overlayMode, showAudit, pinCount)
-				ui.Box(c.KeyStr("w-audit")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
-					navMem.auditY = float32(b.Y)
-				}).Body(func() {
-					renderAuditIssuesSection(c, st, auditLayout, auditSpot)
-				})
-				renderInputAttributionSection(c, st, inputs)
+				wide := w >= 480
+				auditSpot := jumpFocus.Tab == TabControls && jumpFocus.TargetKey == "controls-audit"
+				if auditSpot && jumpFocus.Rev != navMem.lastJumpRev {
+					navMem.lastJumpRev = jumpFocus.Rev
+					if navMem.auditY > navMem.bodyY {
+						ctrlScroll.ScrollTo(0, max(navMem.auditY-navMem.bodyY, 0))
+					}
+				}
+
+				pane.ScrollArea(c.KeyStr("ctrl-scroll-area"), ctrlScroll, func(c *ui.Ctx) {
+					ui.Col(c.KeyStr("ctrl-body")).
+						W(ui.Fill).
+						Bg(ColWell).
+						Pad(ui.PadXY(10, 8)).
+						Gap(7).
+						OnLayout(func(b, _ geom.RectF) {
+							navMem.bodyY = float32(b.Y)
+						}).
+						Body(func() {
+							renderEnvSimSection(c, st, env, wide)
+							renderMotionClockSection(c, st, mot, auditIdle, wide)
+							renderOverlayMaskSection(c, st, overlayMode, showAudit, pinCount, wide)
+							ui.Box(c.KeyStr("w-audit")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+								navMem.auditY = float32(b.Y)
+							}).Body(func() {
+								renderAuditIssuesSection(c, st, auditLayout, auditSpot)
+							})
+							renderInputAttributionSection(c, st, inputs)
+						})
+				}, pane.ScrollAreaOpts{
+					Axes:          ui.ScrollVertical,
+					ScrollbarSize: 7,
+					Label:         "DevTools controls",
+					TestID:        "devtools-controls-scroll",
+					RenderVBar:    devScrollVBar,
+				}).Fill()
 			})
-	}, pane.ScrollAreaOpts{
-		Axes:          ui.ScrollVertical,
-		ScrollbarSize: 7,
-		Label:         "DevTools controls",
-		TestID:        "devtools-controls-scroll",
-		RenderVBar:    devScrollVBar,
-	}).Fill()
+		})
 }
 
-func renderEnvSimSection(c *ui.Ctx, st *Store, env EnvState) {
+func renderEnvSimSection(c *ui.Ctx, st *Store, env EnvState, wide bool) {
 	scaleStr := "1x"
 	switch {
 	case math.Abs(env.Scale-3) < 0.25:
@@ -147,8 +155,8 @@ func renderEnvSimSection(c *ui.Ctx, st *Store, env EnvState) {
 			_ = st.SetEnv("reset")
 		})
 	}, func() {
-		ui.Row(c.KeyStr("scale-row")).W(ui.Fill).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
-			ui.Text(c, "Display Scale", StyleMuted()).Fg(ColTextMuted).NoWrap(true)
+		ui.Row(c.KeyStr("scale-row")).W(ui.Fill).H(ui.Px(26)).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+			ui.Text(c, "Display Scale", StyleLabel()).Fg(ColTextStrong).NoWrap(true)
 			DevSegmented(c.KeyStr("scale-grp"), scaleState, envScaleChoices,
 				func(s string) string { return s },
 				nil,
@@ -162,44 +170,53 @@ func renderEnvSimSection(c *ui.Ctx, st *Store, env EnvState) {
 			)
 		})
 
-		ui.Wrap(c.KeyStr("env-wrap")).
-			W(ui.Fill).
-			Gap(6).
-			Align(ui.AlignStart, ui.AlignCenter).
-			Body(func() {
-				themeLbl := "Light Theme"
-				themeAccent := ColAmber
-				themeFill := ColAmberFill
-				if env.Dark {
-					themeLbl = "Dark Theme"
-					themeAccent = ColIce
-					themeFill = ColIceFill
-				}
-				DevButton(c.KeyStr("env-dark"), themeLbl, BtnToggle, DevButtonOpts{
-					Compact:   true,
-					Active:    true,
-					Accent:    themeAccent,
-					Fill:      themeFill,
-					TestID:    "devtools-env-dark",
-					AriaLabel: "Toggle dark theme override",
-				}, func() {
-					_ = st.SetEnv(fmt.Sprintf("dark=%t", !env.Dark))
-				})
+		HairlineH(c.KeyStr("env-scale-sep"))
 
-				togglePill(c.KeyStr("env-rtl"), "RTL Layout", env.RightToLeft, "devtools-env-rtl", func() {
+		renderSwitchCell := func(key, label string, on bool, accent ui.Color, testID, ariaLabel string, onToggle func()) ui.Handle {
+			return DevSettingRow(c.KeyStr(key), label, "", func() {
+				DevSwitch(c.KeyStr("sw"), on, accent, testID, ariaLabel, onToggle)
+			}).H(ui.Px(26))
+		}
+
+		if wide {
+			ui.Row(c.KeyStr("env-r1")).W(ui.Fill).H(ui.Px(26)).Gap(14).Body(func() {
+				renderSwitchCell("env-dark", "Dark Theme", env.Dark, ColIce, "devtools-env-dark", "Toggle dark theme override", func() {
+					_ = st.SetEnv(fmt.Sprintf("dark=%t", !env.Dark))
+				}).W(ui.Flex(1)).MinW(ui.Px(0))
+				renderSwitchCell("env-rtl", "RTL Layout", env.RightToLeft, ColEmerald, "devtools-env-rtl", "Toggle RTL layout override", func() {
 					_ = st.SetEnv(fmt.Sprintf("rtl=%t", !env.RightToLeft))
-				})
-				togglePill(c.KeyStr("env-hc"), "Hi-Contrast", env.HighContrast, "devtools-env-high-contrast", func() {
-					_ = st.SetEnv(fmt.Sprintf("high_contrast=%t", !env.HighContrast))
-				})
-				togglePill(c.KeyStr("env-rm"), "Reduce Motion", env.ReduceMotion, "devtools-env-reduce-motion", func() {
-					_ = st.SetEnv(fmt.Sprintf("reduce_motion=%t", !env.ReduceMotion))
-				})
+				}).W(ui.Flex(1)).MinW(ui.Px(0))
 			})
+			HairlineH(c.KeyStr("env-row-sep"))
+			ui.Row(c.KeyStr("env-r2")).W(ui.Fill).H(ui.Px(26)).Gap(14).Body(func() {
+				renderSwitchCell("env-hc", "Hi-Contrast", env.HighContrast, ColAmber, "devtools-env-high-contrast", "Toggle high contrast override", func() {
+					_ = st.SetEnv(fmt.Sprintf("high_contrast=%t", !env.HighContrast))
+				}).W(ui.Flex(1)).MinW(ui.Px(0))
+				renderSwitchCell("env-rm", "Reduce Motion", env.ReduceMotion, ColViolet, "devtools-env-reduce-motion", "Toggle reduce motion override", func() {
+					_ = st.SetEnv(fmt.Sprintf("reduce_motion=%t", !env.ReduceMotion))
+				}).W(ui.Flex(1)).MinW(ui.Px(0))
+			})
+		} else {
+			renderSwitchCell("env-dark", "Dark Theme", env.Dark, ColIce, "devtools-env-dark", "Toggle dark theme override", func() {
+				_ = st.SetEnv(fmt.Sprintf("dark=%t", !env.Dark))
+			})
+			HairlineH(c.KeyStr("env-s1"))
+			renderSwitchCell("env-rtl", "RTL Layout", env.RightToLeft, ColEmerald, "devtools-env-rtl", "Toggle RTL layout override", func() {
+				_ = st.SetEnv(fmt.Sprintf("rtl=%t", !env.RightToLeft))
+			})
+			HairlineH(c.KeyStr("env-s2"))
+			renderSwitchCell("env-hc", "Hi-Contrast", env.HighContrast, ColAmber, "devtools-env-high-contrast", "Toggle high contrast override", func() {
+				_ = st.SetEnv(fmt.Sprintf("high_contrast=%t", !env.HighContrast))
+			})
+			HairlineH(c.KeyStr("env-s3"))
+			renderSwitchCell("env-rm", "Reduce Motion", env.ReduceMotion, ColViolet, "devtools-env-reduce-motion", "Toggle reduce motion override", func() {
+				_ = st.SetEnv(fmt.Sprintf("reduce_motion=%t", !env.ReduceMotion))
+			})
+		}
 	})
 }
 
-func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState, auditIdle ctl.AuditIdleResult) {
+func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState, auditIdle ctl.AuditIdleResult, wide bool) {
 	curSpeed := speed1x
 	switch {
 	case mot.Paused:
@@ -227,84 +244,91 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState,
 	DevCard(c.KeyStr("motion-sec"), "MOTION CLOCK", icon.Play, true, func() {
 		ui.Text(c, statusTxt, StyleMonoSmall()).Fg(statusCol).NoWrap(true)
 	}, func() {
-		ui.Wrap(c.KeyStr("mot-ctrls")).
-			W(ui.Fill).
-			Gap(6).
-			Align(ui.AlignStart, ui.AlignCenter).
-			Body(func() {
-				DevSegmented(c.KeyStr("mot-spd"), speedState, motionSpeedChoices,
-					func(opt motionSpeedOption) string {
-						if opt == speedPause {
-							return "Pause"
-						}
-						return string(opt)
-					},
-					func(opt motionSpeedOption) (icon.Def, bool) {
-						if opt == speedPause {
-							return icon.Pause, true
-						}
-						return icon.Def{}, false
-					},
-					func(opt motionSpeedOption) string {
-						if opt == speedPause {
-							return "devtools-motion-Pause"
-						}
-						return "devtools-motion-" + string(opt)
-					},
-					"devtools-motion-speed",
-					"Motion timescale",
-					true,
-					func(m motionSpeedOption) {
-						if m == speedPause {
-							if !mot.Paused {
-								_ = st.ToggleMotionPause()
-							}
-							return
-						}
-						if mot.Paused {
+		renderSpeedSeg := func() {
+			DevSegmented(c.KeyStr("mot-spd"), speedState, motionSpeedChoices,
+				func(opt motionSpeedOption) string {
+					if opt == speedPause {
+						return "Pause"
+					}
+					return string(opt)
+				},
+				func(opt motionSpeedOption) (icon.Def, bool) {
+					if opt == speedPause {
+						return icon.Pause, true
+					}
+					return icon.Def{}, false
+				},
+				func(opt motionSpeedOption) string {
+					if opt == speedPause {
+						return "devtools-motion-Pause"
+					}
+					return "devtools-motion-" + string(opt)
+				},
+				"devtools-motion-speed",
+				"Motion timescale",
+				true,
+				func(m motionSpeedOption) {
+					if m == speedPause {
+						if !mot.Paused {
 							_ = st.ToggleMotionPause()
 						}
-						switch m {
-						case speed01x:
-							_ = st.SetMotionScale(0.1)
-						case speed025x:
-							_ = st.SetMotionScale(0.25)
-						case speed1x:
-							_ = st.SetMotionScale(1.0)
-						}
-					},
-				)
-
-				DevButton(c.KeyStr("mot-step"), "+1f", BtnSecondary, DevButtonOpts{
-					Icon:      icon.StepForward,
-					HasIcon:   true,
-					Compact:   true,
-					TestID:    "devtools-motion-step",
-					AriaLabel: "Step motion clock 1 frame",
-				}, func() {
-					_ = st.StepMotion()
-				})
-
-				DevButton(c.KeyStr("mot-audit"), "Idle Check", BtnQuiet, DevButtonOpts{
-					Icon:      icon.Refresh,
-					HasIcon:   true,
-					Compact:   true,
-					TestID:    "devtools-motion-audit",
-					AriaLabel: "Run idle audit",
-				}, func() {
-					_ = st.RefreshAudits()
-				})
-
-				DevButton(c.KeyStr("mot-l1"), "L1 Runtime", BtnQuiet, DevButtonOpts{
-					Icon:      icon.Cpu,
-					HasIcon:   true,
-					Compact:   true,
-					TestID:    "devtools-motion-open-l1",
-					AriaLabel: "Open L1 Runtime tab",
-				}, func() {
-					st.JumpToL1()
-				})
+						return
+					}
+					if mot.Paused {
+						_ = st.ToggleMotionPause()
+					}
+					switch m {
+					case speed01x:
+						_ = st.SetMotionScale(0.1)
+					case speed025x:
+						_ = st.SetMotionScale(0.25)
+					case speed1x:
+						_ = st.SetMotionScale(1.0)
+					}
+				},
+			)
+		}
+		renderMotActs := func() {
+			DevButton(c.KeyStr("mot-step"), "+1f", BtnSecondary, DevButtonOpts{
+				Icon:      icon.StepForward,
+				HasIcon:   true,
+				Compact:   true,
+				TestID:    "devtools-motion-step",
+				AriaLabel: "Step motion clock 1 frame",
+			}, func() {
+				_ = st.StepMotion()
 			})
+
+			DevButton(c.KeyStr("mot-audit"), "Idle Check", BtnQuiet, DevButtonOpts{
+				Icon:      icon.Refresh,
+				HasIcon:   true,
+				Compact:   true,
+				TestID:    "devtools-motion-audit",
+				AriaLabel: "Run idle audit",
+			}, func() {
+				_ = st.RefreshAudits()
+			})
+
+			DevButton(c.KeyStr("mot-l1"), "L1 Runtime", BtnQuiet, DevButtonOpts{
+				Icon:      icon.Cpu,
+				HasIcon:   true,
+				Compact:   true,
+				TestID:    "devtools-motion-open-l1",
+				AriaLabel: "Open L1 Runtime tab",
+			}, func() {
+				st.JumpToL1()
+			})
+		}
+
+		if wide {
+			ui.Row(c.KeyStr("mot-ctrls")).W(ui.Fill).H(ui.Px(24)).Gap(6).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+				renderSpeedSeg()
+				ToolbarGroup(c.KeyStr("mot-acts"), renderMotActs).Shrink(0)
+			})
+		} else {
+			ui.Row(c.KeyStr("mot-r1")).W(ui.Fill).H(ui.Px(24)).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(renderSpeedSeg)
+			ui.Row(c.KeyStr("mot-r2")).W(ui.Fill).H(ui.Px(22)).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(renderMotActs)
+		}
 
 		// Compact idle / blocker status line(s).
 		if auditIdle.Idle && len(auditIdle.Blockers) == 0 {
@@ -340,7 +364,7 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState,
 					Border(ui.Border{Width: 1, Color: ColHairline}).
 					Align(ui.AlignSpaceBetween, ui.AlignCenter)
 				if hasNode {
-					row = row.HoverBg(ColHover).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+					row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 						st.JumpToElement(nid)
 					})
 				}
@@ -370,7 +394,7 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState,
 	})
 }
 
-func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string, showAudit bool, pinCount int) {
+func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string, showAudit bool, pinCount int, wide bool) {
 	if activeMode == "" {
 		activeMode = "off"
 	}
@@ -378,32 +402,42 @@ func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string, showAudit
 	DevCard(c.KeyStr("overlay-sec"), "GPU OVERLAYS & PINS", icon.Eye, true, func() {
 		DevBadge(c, strings.ToUpper(activeMode), ColIce, ColIceFill, ColIce.WithAlpha(0.45))
 	}, func() {
-		ui.Wrap(c.KeyStr("ov-wrap")).
-			W(ui.Fill).
-			Gap(5).
-			Body(func() {
-				for i, spec := range overlayModes {
-					sp := spec
-					isSel := strings.EqualFold(activeMode, sp.mode)
-					DevButton(c.KeyInt(i), sp.label, BtnToggle, DevButtonOpts{
-						Compact:   true,
-						Active:    isSel,
-						Accent:    sp.color,
-						Fill:      sp.fill,
-						TestID:    "devtools-overlay-" + sp.mode,
-						AriaLabel: "Overlay mode " + sp.label,
-					}, func() {
-						_ = st.SetOverlayMask(sp.mode)
-					})
+		renderModeBtn := func(i int, sp overlayModeSpec) ui.Handle {
+			isSel := strings.EqualFold(activeMode, sp.mode)
+			return DevButton(c.KeyInt(i), sp.label, BtnToggle, DevButtonOpts{
+				Compact:   true,
+				Active:    isSel,
+				Accent:    sp.color,
+				Fill:      sp.fill,
+				TestID:    "devtools-overlay-" + sp.mode,
+				AriaLabel: "Overlay mode " + sp.label,
+			}, func() {
+				_ = st.SetOverlayMask(sp.mode)
+			})
+		}
+
+		if wide {
+			ui.Row(c.KeyStr("ov-r1")).W(ui.Fill).H(ui.Px(22)).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				for i, sp := range overlayModes {
+					renderModeBtn(i, sp).W(ui.Flex(1)).MinW(ui.Px(0))
 				}
 			})
+		} else {
+			ui.Row(c.KeyStr("ov-r1")).W(ui.Fill).H(ui.Px(22)).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				for i := 0; i < 4; i++ {
+					renderModeBtn(i, overlayModes[i]).W(ui.Flex(1)).MinW(ui.Px(0))
+				}
+			})
+			ui.Row(c.KeyStr("ov-r2")).W(ui.Fill).H(ui.Px(22)).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				for i := 4; i < len(overlayModes); i++ {
+					renderModeBtn(i, overlayModes[i]).W(ui.Flex(1)).MinW(ui.Px(0))
+				}
+			})
+		}
 
 		HairlineH(c.KeyStr("ov-sub-sep"))
 
-		ui.Wrap(c.KeyStr("ov-pins")).W(ui.Fill).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-			togglePill(c.KeyStr("audit-outlines"), "Audit Outlines", showAudit, "devtools-overlay-audit-outlines", func() {
-				st.SetShowAuditOverlay(!showAudit)
-			})
+		DevSettingRow(c.KeyStr("audit-outlines-row"), "Audit Outlines", "", func() {
 			if pinCount > 0 {
 				DevButton(c.KeyStr("clear-flex-pins"), fmt.Sprintf("Clear Flex (%d)", pinCount), BtnDanger, DevButtonOpts{
 					Icon:      icon.Pin,
@@ -415,7 +449,10 @@ func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string, showAudit
 					st.ClearPinnedFlex()
 				})
 			}
-		})
+			DevSwitch(c.KeyStr("audit-outlines"), showAudit, ColEmerald, "devtools-overlay-audit-outlines", "Audit Outlines", func() {
+				st.SetShowAuditOverlay(!showAudit)
+			})
+		}).H(ui.Px(26))
 	})
 }
 
@@ -453,7 +490,7 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult,
 				Border(ui.Border{Width: 1, Color: ColHairline}).
 				Align(ui.AlignSpaceBetween, ui.AlignCenter)
 			if nid != 0 {
-				row = row.HoverBg(ColHover).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+				row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 					st.JumpToElement(nid)
 				})
 			}
@@ -531,7 +568,7 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 				Border(ui.Border{Width: 1, Color: ColHairline}).
 				Align(ui.AlignSpaceBetween, ui.AlignCenter)
 			if targetID != 0 {
-				row = row.HoverBg(ColHover).Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
+				row = row.HoverBg(ColHover).PressBg(ColActive).LookTransition().Cursor(input.CursorPointer).OnClick(func(*ui.InputEvent) {
 					st.HoverNode(targetID)
 					st.JumpToElement(targetID)
 				})
@@ -665,22 +702,6 @@ func renderVaultTab(c *ui.Ctx, st *Store) {
 		TestID:        "devtools-vault-scroll",
 		RenderVBar:    devScrollVBar,
 	}).Fill()
-}
-
-func togglePill(c *ui.Ctx, label string, on bool, testID string, onClick func()) {
-	opts := DevButtonOpts{
-		Compact:   true,
-		Active:    on,
-		Accent:    ColEmerald,
-		Fill:      ColEmeraldFill,
-		TestID:    testID,
-		AriaLabel: label,
-	}
-	if on {
-		opts.Icon = icon.Check
-		opts.HasIcon = true
-	}
-	DevButton(c, label, BtnToggle, opts, onClick)
 }
 
 func parseBlockerNodeID(id string) (uint64, bool) {

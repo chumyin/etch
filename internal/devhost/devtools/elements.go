@@ -190,6 +190,8 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 					Radius(CtrlRadius - 1).
 					Bg(ColWell).
 					Border(ui.Border{Width: 1, Color: ColHairline}).
+					FocusBorder(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.75)}).
+					LookTransition().
 					Align(ui.AlignStart, ui.AlignCenter).
 					Clip(ui.ClipRounded)
 
@@ -208,7 +210,9 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 						Pad(ui.PadTRBL(0, 5, 0, 5)).
 						Radius(3).
 						Bg(ColCoralFill).
+						HoverBg(ColCoral.WithAlpha(0.28)).
 						Border(ui.Border{Width: 1, Color: ColCoral.WithAlpha(0.4)}).
+						LookTransition().
 						Align(ui.AlignCenter, ui.AlignCenter).
 						Shrink(0).
 						Cursor(input.CursorPointer).
@@ -408,7 +412,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 							if isSpot {
 								rh = rh.Border(ui.Border{Sides: [4]float32{0, 0, 0, 2.5}, Color: ColIce})
 							} else if !isSel {
-								rh = rh.HoverBg(ColHover)
+								rh = rh.HoverBg(ColHover).LookTransition()
 							}
 							rh.
 								Cursor(input.CursorPointer).
@@ -647,7 +651,7 @@ func renderFlexToggleBadge(c *ui.Ctx, st *Store, nd ui.DevNodeInfo) {
 		b = b.Bg(bg)
 	}
 	if !pinned {
-		b = b.HoverBg(ColHaloSurface.WithAlpha(0.55))
+		b = b.HoverBg(ColHaloSurface.WithAlpha(0.55)).LookTransition()
 	}
 	b.Input(ui.Input{
 		Opaque: true,
@@ -734,6 +738,8 @@ func renderTreeBreadcrumbBar(c *ui.Ctx, st *Store, chain []ui.DevNodeInfo) {
 					H(ui.Px(18)).
 					Pad(ui.PadTRBL(0, 4, 0, 4)).
 					Radius(3).
+					HoverBg(ColHover).
+					LookTransition().
 					Align(ui.AlignCenter, ui.AlignCenter).
 					Shrink(0).
 					Cursor(input.CursorPointer).

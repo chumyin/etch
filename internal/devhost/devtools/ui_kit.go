@@ -639,8 +639,8 @@ func DevMetricCell(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 		Bg(ColTrackBg).
 		Border(ui.Border{Width: 1, Color: ColHairline}).
 		Body(func() {
-			ui.Text(c.KeyStr("lbl"), label, StyleSection()).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd)
-			ui.Text(c.KeyStr("val"), value, StyleMetricValue()).Fg(accent).NoWrap(true).Truncate(ui.TruncateEnd)
+			ui.Text(c.KeyStr("lbl"), label, StyleSection()).W(ui.Fill).MinW(ui.Px(0)).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd)
+			ui.Text(c.KeyStr("val"), value, StyleMetricValue()).W(ui.Fill).MinW(ui.Px(0)).Fg(accent).NoWrap(true).Truncate(ui.TruncateEnd)
 		})
 }
 

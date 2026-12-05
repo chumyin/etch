@@ -580,3 +580,169 @@ func TestScrubberExitBannerAndEnlargedSlider(t *testing.T) {
 		t.Fatalf("DevAuditIdle not idle: %+v", idle)
 	}
 }
+
+func TestDevToolsZeroReflowOnFloatingBannersAndLiveUpdates(t *testing.T) {
+	cli := makeRichL1AndXRayClient()
+	// Give frame 134 vs 135 distinct Wake / RebuiltScopes / RootRebuild flags to verify fixed breakdown height.
+	if len(cli.frames) > 136 {
+		cli.frames[134].Wake = 1 // WakeInput
+		cli.frames[134].RebuiltScopes = 0
+		cli.frames[134].RootRebuild = false
+		cli.frames[135].Wake = 2 // WakeMotion
+		cli.frames[135].RebuiltScopes = 14
+		cli.frames[135].RootRebuild = true
+	}
+
+	st := NewStore(cli)
+	st.RefreshAll()
+	st.ActiveTab.Set(TabPerf)
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, uitest.TestViewOptions{Width: 920, Height: 900, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.Settle(90)
+
+	// 1. Floating banners (JumpFocus, Toast on Perf; Scrub, JumpFocus, Toast on Elements) must NEVER shift content Y.
+	histBase, ok := xrayFindByTestID(tv, "perf-frame-histogram")
+	if !ok {
+		t.Fatal("missing perf-frame-histogram")
+	}
+	baseHistY := histBase.Bounds.Y
+
+	st.JumpFocus.Set(JumpFocus{
+		Tab:         TabPerf,
+		SubView:     "timeline",
+		TargetKey:   "jank-136",
+		SourceLabel: "L1",
+		BackTab:     TabL1,
+		Rev:         1,
+	})
+	st.ToastMessage.Set("Exported trace JSON")
+	tv.Settle(90)
+
+	if _, ok := xrayFindByTestID(tv, "devtools-jump-banner"); !ok {
+		t.Fatal("expected floating devtools-jump-banner")
+	}
+	if _, ok := xrayFindByTestID(tv, "devtools-toast-banner"); !ok {
+		t.Fatal("expected floating devtools-toast-banner")
+	}
+	histWithBanners, ok := xrayFindByTestID(tv, "perf-frame-histogram")
+	if !ok {
+		t.Fatal("missing perf-frame-histogram with banners")
+	}
+	if histWithBanners.Bounds.Y != baseHistY {
+		t.Fatalf("floating banners shifted perf-frame-histogram Y: base=%.1f withBanners=%.1f", baseHistY, histWithBanners.Bounds.Y)
+	}
+
+	// Clear banners back and verify histogram Y remains identical.
+	st.ClearJumpFocus()
+	st.ClearToast()
+	tv.Settle(90)
+	histCleared, _ := xrayFindByTestID(tv, "perf-frame-histogram")
+	if histCleared.Bounds.Y != baseHistY {
+		t.Fatalf("clearing banners shifted perf-frame-histogram Y: base=%.1f cleared=%.1f", baseHistY, histCleared.Bounds.Y)
+	}
+
+	// Verify Scrub + Jump + Toast floating banners on Elements leave devtools-node-tree Y untouched.
+	xrayClickTestID(t, tv, "devtools-tab-elements")
+	tv.Settle(60)
+	treeBase, ok := xrayFindByTestID(tv, "devtools-node-tree")
+	if !ok {
+		t.Fatal("missing devtools-node-tree")
+	}
+	baseTreeY := treeBase.Bounds.Y
+	st.ScrubMaxPrim.Set(12)
+	st.JumpFocus.Set(JumpFocus{Tab: TabElements, TargetKey: "node:2", SourceLabel: "Perf", BackTab: TabPerf, Rev: 2})
+	st.ToastMessage.Set("Captured L0 frame")
+	tv.Settle(90)
+	if _, ok := xrayFindByTestID(tv, "devtools-scrub-banner"); !ok {
+		t.Fatal("expected floating devtools-scrub-banner on Elements")
+	}
+	treeWithBanners, _ := xrayFindByTestID(tv, "devtools-node-tree")
+	if treeWithBanners.Bounds.Y != baseTreeY {
+		t.Fatalf("floating banners shifted devtools-node-tree Y: base=%.1f withBanners=%.1f", baseTreeY, treeWithBanners.Bounds.Y)
+	}
+	st.ScrubMaxPrim.Set(-1)
+	st.ScrubMaxBatch.Set(-1)
+	st.ClearJumpFocus()
+	st.ClearToast()
+	xrayClickTestID(t, tv, "devtools-tab-perf")
+	tv.Settle(90)
+	histCleared, _ = xrayFindByTestID(tv, "perf-frame-histogram")
+
+	// 2. Perf hover across histogram bars with differing Wake/Scopes/RootRebuild must not shift jank cards below.
+	jankBase, ok := xrayFindByTestID(tv, "perf-jank-card-136")
+	if !ok {
+		t.Fatal("missing perf-jank-card-136")
+	}
+	baseJankY := jankBase.Bounds.Y
+	for _, frac := range []float64{0.2, 0.5, 0.85, 0.96} {
+		tv.SendEvent(input.SurfaceEvent{
+			Kind: input.PointerMove,
+			X:    histCleared.Bounds.X + histCleared.Bounds.W*frac,
+			Y:    histCleared.Bounds.Y + histCleared.Bounds.H*0.5,
+		})
+		tv.Settle(30)
+		jc, ok := xrayFindByTestID(tv, "perf-jank-card-136")
+		if !ok {
+			t.Fatal("missing perf-jank-card-136 during hover sweep")
+		}
+		if jc.Bounds.Y != baseJankY {
+			t.Fatalf("hovering histogram at frac=%.2f shifted perf-jank-card-136 Y: base=%.1f got=%.1f", frac, baseJankY, jc.Bounds.Y)
+		}
+	}
+
+	// 3. L1 live status light toggles (Focused, MotionActive, FullDamage, DirtyBits) must produce 0px reflow.
+	xrayClickTestID(t, tv, "devtools-tab-l1")
+	tv.Settle(90)
+	jankBtnBase, ok := xrayFindByTestID(tv, "devtools-l1-open-jank")
+	if !ok {
+		t.Fatal("missing devtools-l1-open-jank")
+	}
+	baseL1JankY := jankBtnBase.Bounds.Y
+
+	for _, step := range []struct {
+		focused bool
+		motion  bool
+		fullDmg bool
+		dirty   []string
+	}{
+		{false, false, true, []string{"tree", "layout", "paint", "compositor"}},
+		{true, true, false, nil},
+		{false, true, true, []string{"dirty"}},
+	} {
+		cli.l1.Surface.Focused = step.focused
+		cli.l1.Pacer.MotionActive = step.motion
+		cli.l1.Scene.FullDamage = step.fullDmg
+		cli.l1.Surface.DirtyBits = step.dirty
+		_ = st.RefreshL1()
+		tv.Settle(90)
+
+		jankBtnCur, ok := xrayFindByTestID(tv, "devtools-l1-open-jank")
+		if !ok {
+			t.Fatal("missing devtools-l1-open-jank after L1 update")
+		}
+		if jankBtnCur.Bounds.Y != baseL1JankY {
+			t.Fatalf("L1 live state update shifted devtools-l1-open-jank Y: base=%.1f got=%.1f", baseL1JankY, jankBtnCur.Bounds.Y)
+		}
+	}
+
+	// 4. Controls DevSwitch toggles must animate smoothly and settle cleanly with 0 layout audit issues.
+	xrayClickTestID(t, tv, "devtools-tab-controls")
+	tv.Settle(90)
+	for _, switchID := range []string{"devtools-env-dark", "devtools-env-rtl", "devtools-overlay-audit-outlines"} {
+		xrayClickTestID(t, tv, switchID)
+		tv.Settle(90)
+	}
+	if issues := tv.View.DevAuditLayout().Issues; len(issues) > 0 {
+		t.Fatalf("DevAuditLayout issues after DevSwitch toggles: %+v", issues)
+	}
+	if idle := tv.View.DevAuditIdle(); !idle.Idle {
+		t.Fatalf("DevAuditIdle not idle after DevSwitch toggles: %+v", idle)
+	}
+}
