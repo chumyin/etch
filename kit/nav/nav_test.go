@@ -734,3 +734,51 @@ func TestTabsDevStateKeyHandoverAndDeletedItemFallback(t *testing.T) {
 		t.Fatalf("expected inactive dev mode to preserve Overview, got %q", active3.Peek())
 	}
 }
+
+func TestTabsPanelRebuildsOnParentStateWithoutKeepMounted(t *testing.T) {
+	items := []string{"Editor", "Plugin"}
+	active := ui.NewState("Editor")
+	docTitle := ui.NewState("Doc A")
+	var renderedTitle string
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		title := docTitle.Get(c)
+		nav.Tabs(c.KeyStr("tabs"), active, items, func(c *ui.Ctx, api nav.TabsAPI[string]) {
+			api.Panel(c, "Editor", func(c *ui.Ctx, _ ui.PresenceState) {
+				renderedTitle = title
+				ui.Box(c).Size(ui.Px(100), ui.Px(20))
+			})
+			api.Panel(c, "Plugin", func(c *ui.Ctx, _ ui.PresenceState) {
+				renderedTitle = "plugin:" + title
+				ui.Box(c).Size(ui.Px(100), ui.Px(20))
+			})
+		})
+	}, uitest.TestViewOptions{Width: 320, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	if renderedTitle != "Doc A" {
+		t.Fatalf("initial panel title = %q, want %q", renderedTitle, "Doc A")
+	}
+
+	docTitle.Set("Doc B")
+	tv.StepFrame(16)
+	if renderedTitle != "Doc B" {
+		t.Fatalf("updated panel title = %q, want %q", renderedTitle, "Doc B")
+	}
+
+	active.Set("Plugin")
+	tv.StepFrame(32)
+	if renderedTitle != "plugin:Doc B" {
+		t.Fatalf("switched panel title = %q, want %q", renderedTitle, "plugin:Doc B")
+	}
+
+	docTitle.Set("Doc C")
+	tv.StepFrame(48)
+	if renderedTitle != "plugin:Doc C" {
+		t.Fatalf("updated second panel title = %q, want %q", renderedTitle, "plugin:Doc C")
+	}
+}
