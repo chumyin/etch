@@ -664,14 +664,17 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 
 	hasDraw := v.nodeHasDraw(n)
 	hasAnchor := v.nodeHasAnchor(n)
-	drawZ := v.minBgZForContainer(n)
-	var overZ int32
-	if hasDraw {
-		overZ = v.maxOverZForContainer(n)
-	}
-	bgZ := drawZ
-	if hasDraw {
-		bgZ = drawZ - 1
+	bgZ := n.zOrder
+	drawZ := n.zOrder
+	overZ := n.zOrder
+	if needsLayer {
+		drawZ = v.minBgZForContainer(n)
+		if hasDraw {
+			overZ = v.maxOverZForContainer(n)
+			bgZ = drawZ - 1
+		} else {
+			bgZ = drawZ
+		}
 	}
 	if needsLayer {
 		memo, ok := v.getChunkMemo(id)
@@ -681,7 +684,7 @@ func (v *View) commitSubtree(id NodeID, parentLayer scene.LayerID, ox, oy float3
 			v.appendNodePrimitivesBox(id, effLayer, 0, 0, layerW, layerH, clippedOuterShadow)
 			v.syncSingleChunk(id, effLayer, bgZ)
 		}
-	} else if id == v.rootNode && n.hasVisualPaint() {
+	} else if (id == v.rootNode || hasDraw) && n.hasVisualPaint() {
 		memo, ok := v.getChunkMemo(id)
 		if n.dirty&(nodeDirtyBuild|nodeDirtyLayout|nodeDirtyCommit) != 0 || !ok || memo.count != 0 ||
 			memo.layer != parentLayer || memo.ox != ox || memo.oy != oy || memo.zOrder != bgZ {

@@ -126,6 +126,7 @@ func (h Handle) Draw(fn func(p *paint.Painter, bounds geom.RectF)) Handle {
 	nd := v.allocNodeDraw(h.id, hk)
 	nd.drawFn = fn
 	nd.dirty = true
+	v.paintOrderDirty = true
 	v.markNodeDirty(h.id, nodeDirtyCommit)
 	return h
 }
@@ -157,6 +158,7 @@ func (h Handle) DrawOver(fn func(p *paint.Painter, bounds geom.RectF)) Handle {
 	nd := v.allocNodeDraw(h.id, hk)
 	nd.overFn = fn
 	nd.dirty = true
+	v.paintOrderDirty = true
 	v.markNodeDirty(h.id, nodeDirtyCommit)
 	return h
 }

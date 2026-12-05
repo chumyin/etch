@@ -332,8 +332,12 @@ func (v *View) nodeNeedsLayer(n *hotNode) bool {
 			}
 			if v.liveDraws > 0 && hk.drawIdx != 0 {
 				nd := &v.drawNodes[hk.drawIdx]
-				if (nd.drawFn != nil || nd.overFn != nil) && (n.firstChild != 0 || n.hasVisualPaint() || (nd.drawFn != nil && nd.overFn != nil)) {
-					return true
+				if (nd.drawFn != nil || nd.overFn != nil) && n.firstChild != 0 {
+					for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+						if v.nodes[ch].zOrder != n.zOrder {
+							return true
+						}
+					}
 				}
 			}
 		}
