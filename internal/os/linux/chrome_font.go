@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	gtfont "github.com/go-text/typesetting/font"
 	gtot "github.com/go-text/typesetting/font/opentype"
@@ -155,15 +156,19 @@ func (s *chromeFontStack) loadNextFaceLocked() bool {
 		r := bytes.NewReader(raw)
 		var face *gtfont.Face
 		if string(raw[:4]) == "ttcf" {
-			faces, err := gtfont.ParseTTC(r)
-			if err != nil || len(faces) == 0 {
+			loaders, err := gtot.NewLoaders(r)
+			if err != nil || len(loaders) == 0 {
 				continue
 			}
 			idx := spec.ttcIndex
-			if idx < 0 || idx >= len(faces) {
+			if idx < 0 || idx >= len(loaders) {
 				idx = 0
 			}
-			face = faces[idx]
+			fontObj, err := gtfont.NewFont(loaders[idx])
+			if err != nil || fontObj == nil {
+				continue
+			}
+			face = gtfont.NewFace(fontObj)
 		} else {
 			f, err := gtfont.ParseTTF(r)
 			if err != nil || f == nil {
@@ -180,19 +185,48 @@ func (s *chromeFontStack) loadNextFaceLocked() bool {
 	return false
 }
 
+func hasVectorOutline(f *gtfont.Face, g gtfont.GID, r rune) bool {
+	if unicode.IsSpace(r) {
+		return true
+	}
+	_, isOutline := f.GlyphData(g).(gtfont.GlyphOutline)
+	return isOutline
+}
+
 func (s *chromeFontStack) lookupLocked(r rune) (faceIdx int, face *gtfont.Face, gid gtfont.GID, ok bool) {
 	s.ensureCandidatesLocked()
+	fallbackIdx := -1
+	var fallbackFace *gtfont.Face
+	var fallbackGID gtfont.GID
+
+	check := func(i int, f *gtfont.Face) (gtfont.GID, bool) {
+		g, found := f.NominalGlyph(r)
+		if !found || g == 0 {
+			return 0, false
+		}
+		if hasVectorOutline(f, g, r) {
+			return g, true
+		}
+		if fallbackFace == nil {
+			fallbackIdx, fallbackFace, fallbackGID = i, f, g
+		}
+		return 0, false
+	}
+
 	for i, f := range s.faces {
-		if g, found := f.NominalGlyph(r); found && g != 0 {
+		if g, hit := check(i, f); hit {
 			return i, f, g, true
 		}
 	}
 	for s.loadNextFaceLocked() {
 		i := len(s.faces) - 1
 		f := s.faces[i]
-		if g, found := f.NominalGlyph(r); found && g != 0 {
+		if g, hit := check(i, f); hit {
 			return i, f, g, true
 		}
+	}
+	if fallbackFace != nil {
+		return fallbackIdx, fallbackFace, fallbackGID, true
 	}
 	if len(s.faces) > 0 {
 		return 0, s.faces[0], 0, true
