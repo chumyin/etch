@@ -2,6 +2,7 @@ package devtools
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -425,25 +426,25 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 	tv.Harness.SetAccessibility(true)
 	tv.Settle(180)
 
-	// 1. Verify workbench root and tree node hover + selection callbacks.
+	// 1. Verify workbench root and virtualized 20px tree node hover + selection callbacks.
 	_ = mustFindElementsNodeByTestID(t, tv, "devtools-workbench")
-
-	var heroTreeBounds geom.RectF
-	for _, n := range tv.View.DevTreeSnapshot() {
-		if n.Kind == "Row" && strings.Contains(n.Label, "hero-card") {
-			heroTreeBounds = n.Bounds
-			break
-		}
-	}
-	if heroTreeBounds.W <= 0 {
-		t.Fatal("expected hero-card tree row in L2 tree")
+	treeNode := mustFindElementsNodeByTestID(t, tv, "devtools-node-tree")
+	if treeNode.Bounds.W <= 0 || treeNode.Bounds.H <= 0 {
+		t.Fatalf("expected non-zero devtools-node-tree bounds, got %+v", treeNode.Bounds)
 	}
 
-	// Hover tree row -> OnHoverNodeChange(2), move away -> OnHoverNodeChange(0), click -> SelectNode(2).
+	// Row 1 (index 1) is node #2 ("hero-card") at Y = treeTop + 1*20 + 10.
+	heroRowRect := geom.RectF{
+		X: treeNode.Bounds.X,
+		Y: treeNode.Bounds.Y + 20,
+		W: treeNode.Bounds.W,
+		H: 20,
+	}
+
 	tv.SendEvent(input.SurfaceEvent{
 		Kind: input.PointerMove,
-		X:    heroTreeBounds.X + 40,
-		Y:    heroTreeBounds.Y + heroTreeBounds.H*0.5,
+		X:    heroRowRect.X + 60,
+		Y:    heroRowRect.Y + 10,
 	})
 	tv.Settle(30)
 	if st.HoveredNodeID.Peek() != 2 {
@@ -459,7 +460,7 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 		t.Fatalf("expected HoveredNodeID=0 after pointer left tree row, got %d", st.HoveredNodeID.Peek())
 	}
 
-	elementsClickCenter(tv, heroTreeBounds)
+	elementsClickCenter(tv, heroRowRect)
 	if st.SelectedNodeID.Peek() != 2 {
 		t.Fatalf("expected SelectedNodeID=2 on tree row click, got %d", st.SelectedNodeID.Peek())
 	}
@@ -470,20 +471,13 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 	if st.SelectedNodeID.Peek() != 1 {
 		t.Fatalf("expected clicking first breadcrumb to select root node 1, got %d", st.SelectedNodeID.Peek())
 	}
-	// Re-select node 2 by looking up its current row bounds.
-	var heroBounds2 geom.RectF
-	for _, n := range tv.View.DevTreeSnapshot() {
-		if n.Kind == "Row" && strings.Contains(n.Label, "hero-card") {
-			heroBounds2 = n.Bounds
-			break
-		}
-	}
-	elementsClickCenter(tv, heroBounds2)
+	// Re-select node 2 via tree row 1.
+	elementsClickCenter(tv, heroRowRect)
 	if st.SelectedNodeID.Peek() != 2 {
-		t.Fatalf("expected re-selecting node 2, got %d (bounds1=%+v bounds2=%+v)", st.SelectedNodeID.Peek(), heroTreeBounds, heroBounds2)
+		t.Fatalf("expected re-selecting node 2, got %d", st.SelectedNodeID.Peek())
 	}
 
-	// 2. Box Model interactive scrub override on top padding edge.
+	// 2. Styles sub-tab interactive scrub override on top padding token.
 	padTopNode := mustFindElementsNodeByTestID(t, tv, "devtools-pad-top")
 	var padTopScrubBounds geom.RectF
 	for _, n := range tv.View.DevTreeSnapshot() {
@@ -502,20 +496,30 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: sx + 12, Y: sy, Button: 0, Timestamp: 42 * time.Millisecond})
 	tv.Settle(60)
 	if !cli.hasCmdPrefix(ctl.CmdNodeOverride + " set") {
-		t.Fatalf("expected Box Model scrub to send node-override set, cmds=%v", cli.cmds)
+		t.Fatalf("expected Styles scrub to send node-override set, cmds=%v", cli.cmds)
 	}
 	if st.Overrides.GoSnippet == "" {
-		t.Fatal("expected non-empty GoSnippet after Box Model scrub")
+		t.Fatal("expected non-empty GoSnippet after Styles scrub")
 	}
 
-	// 3. Live Edit: toggle ColorPicker, toggle Hidden, reset overrides.
+	// 3. Live Edit in Styles: toggle ColorPicker, toggle visible, copy & reset overrides via on-demand diff strip.
+	var copiedSnippet string
+	prevCopy := copyClipboardFunc
+	copyClipboardFunc = func(s string) { copiedSnippet = s }
+	defer func() { copyClipboardFunc = prevCopy }()
+
+	copyBtn := mustFindElementsNodeByTestID(t, tv, "devtools-snippet-copy")
+	elementsClickCenter(tv, copyBtn.Bounds)
+	if copiedSnippet == "" {
+		t.Fatal("expected Copy Go button to copy non-empty GoSnippet")
+	}
+
 	bgToggle := mustFindElementsNodeByTestID(t, tv, "devtools-bg-picker-toggle")
 	elementsClickCenter(tv, bgToggle.Bounds)
 	pickerNode := mustFindElementsNodeByTestID(t, tv, "devtools-color-picker")
 	if pickerNode.Bounds.W <= 0 {
 		t.Fatal("expected expanded ColorPicker")
 	}
-	// Click inside SVPlane (first child Box of ColorPicker) to update Bg.
 	var svBounds geom.RectF
 	for _, n := range tv.View.DevTreeSnapshot() {
 		if n.Parent == pickerNode.ID && n.Bounds.H > 40 {
@@ -534,39 +538,44 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 	hidBtn := mustFindElementsNodeByTestID(t, tv, "devtools-edit-hidden")
 	elementsClickCenter(tv, hidBtn.Bounds)
 	if st.NodeByID[2].Visible {
-		t.Fatal("expected node #2 Visible=false after clicking Hidden toggle")
+		t.Fatal("expected node #2 Visible=false after clicking visible toggle")
 	}
 
 	resetBtn := mustFindElementsNodeByTestID(t, tv, "devtools-snippet-reset")
 	elementsClickCenter(tv, resetBtn.Bounds)
 	if !cli.hasCmdPrefix(ctl.CmdNodeOverride + " clear") {
-		t.Fatalf("expected Reset All to send node-override clear, cmds=%v", cli.cmds)
+		t.Fatalf("expected Reset to send node-override clear, cmds=%v", cli.cmds)
 	}
+
+	// 3b. Switch Inspector sub-tabs: Computed -> Props -> L0 -> Styles.
+	compTab := mustFindElementsNodeByTestID(t, tv, "devtools-insp-tab-computed")
+	elementsClickCenter(tv, compTab.Bounds)
+	_ = mustFindElementsNodeByTestID(t, tv, "devtools-computed-pad-top")
+
+	propsTab := mustFindElementsNodeByTestID(t, tv, "devtools-insp-tab-props")
+	elementsClickCenter(tv, propsTab.Bounds)
+
+	l0SubTab := mustFindElementsNodeByTestID(t, tv, "devtools-insp-tab-l0")
+	elementsClickCenter(tv, l0SubTab.Bounds)
+	_ = mustFindElementsNodeByTestID(t, tv, "devtools-l0-open-perf")
+
+	stylesTab := mustFindElementsNodeByTestID(t, tv, "devtools-insp-tab-styles")
+	elementsClickCenter(tv, stylesTab.Bounds)
 
 	// 4. Filter L2 tree via TextInput.
 	st.TreeFilter.Set("hero-title")
 	tv.Settle(40)
-	var foundRootInFiltered bool
 	for _, n := range tv.View.DevTreeSnapshot() {
 		if n.Kind == "Row" && strings.Contains(n.Label, "app-root") {
-			foundRootInFiltered = true
+			t.Fatal("expected app-root to be filtered out when TreeFilter=\"hero-title\"")
 		}
-	}
-	if foundRootInFiltered {
-		t.Fatal("expected app-root to be filtered out when TreeFilter=\"hero-title\"")
 	}
 	st.TreeFilter.Set("")
 	tv.Settle(40)
 
 	// 5. L0 Lens switch & jump back to L2 node.
-	lensSwitch := mustFindElementsNodeByTestID(t, tv, "devtools-lens-switch")
-	// Click right half ("L0") of lens segmented control.
-	elementsClickCenter(tv, geom.RectF{
-		X: lensSwitch.Bounds.X + lensSwitch.Bounds.W*0.75,
-		Y: lensSwitch.Bounds.Y,
-		W: lensSwitch.Bounds.W * 0.25,
-		H: lensSwitch.Bounds.H,
-	})
+	l0LensBtn := mustFindElementsNodeByTestID(t, tv, "devtools-lens-l0")
+	elementsClickCenter(tv, l0LensBtn.Bounds)
 	if st.ActiveLens.Peek() != LensL0 {
 		t.Fatalf("expected ActiveLens=LensL0, got %v", st.ActiveLens.Peek())
 	}
@@ -576,21 +585,18 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 		t.Fatalf("expected jump from L0 layer 4 to LensL2 node 2, got lens=%v id=%d", st.ActiveLens.Peek(), st.SelectedNodeID.Peek())
 	}
 
-	// 6. Tab switching -> Perf & X-Ray -> Controls -> Vault.
-	tabsNode := mustFindElementsNodeByTestID(t, tv, "devtools-tabs")
-	elementsClickCenter(tv, geom.RectF{
-		X: tabsNode.Bounds.X + tabsNode.Bounds.W*0.38,
-		Y: tabsNode.Bounds.Y,
-		W: 10,
-		H: tabsNode.Bounds.H,
-	})
+	// 6. Tab switching via underline tabs -> Perf -> Controls -> Vault.
+	perfTabBtn := mustFindElementsNodeByTestID(t, tv, "devtools-tab-perf")
+	elementsClickCenter(tv, perfTabBtn.Bounds)
 	if st.ActiveTab.Peek() != TabPerf || perfRenderCalls == 0 {
 		t.Fatalf("expected TabPerf active and perfRenderCalls>0, got tab=%v calls=%d", st.ActiveTab.Peek(), perfRenderCalls)
 	}
 
-	// Controls tab: Env Simulation, Motion Time Lab, Overlay Mask, Input Attribution.
-	st.ActiveTab.Set(TabControls)
-	tv.Settle(60)
+	ctrlTabBtn := mustFindElementsNodeByTestID(t, tv, "devtools-tab-controls")
+	elementsClickCenter(tv, ctrlTabBtn.Bounds)
+	if st.ActiveTab.Peek() != TabControls {
+		t.Fatalf("expected TabControls active, got %v", st.ActiveTab.Peek())
+	}
 
 	darkBtn := mustFindElementsNodeByTestID(t, tv, "devtools-env-dark")
 	elementsClickCenter(tv, darkBtn.Bounds)
@@ -613,7 +619,7 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 	// Click recent input attribution event row -> highlights & selects TargetNodeID=2.
 	var inputRowBounds geom.RectF
 	for _, n := range tv.View.DevTreeSnapshot() {
-		if n.Kind == "Row" && n.Bounds.H == 24 && n.Bounds.W > 300 {
+		if n.Kind == "Row" && n.Bounds.H == 22 && n.Bounds.W > 300 {
 			inputRowBounds = n.Bounds
 		}
 	}
@@ -626,8 +632,11 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 	}
 
 	// Vault tab + 2-step Clear Vault.
-	st.ActiveTab.Set(TabVault)
-	tv.Settle(60)
+	vaultTabBtn := mustFindElementsNodeByTestID(t, tv, "devtools-tab-vault")
+	elementsClickCenter(tv, vaultTabBtn.Bounds)
+	if st.ActiveTab.Peek() != TabVault {
+		t.Fatalf("expected TabVault active, got %v", st.ActiveTab.Peek())
+	}
 	clearBtn := mustFindElementsNodeByTestID(t, tv, "devtools-vault-clear")
 	elementsClickCenter(tv, clearBtn.Bounds)
 	confirmBtn := mustFindElementsNodeByTestID(t, tv, "devtools-vault-clear-confirm")
@@ -636,39 +645,30 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 		t.Fatalf("expected vault clear command, cmds=%v", cli.cmds)
 	}
 
-	// 7. Header audit pills & picker toggle.
-	pickerBtn := mustFindElementsNodeByTestID(t, tv, "devtools-picker-btn")
+	// 7. Header pick toggle, !N audit jump, mount cycler, and close button.
+	pickerBtn := mustFindElementsNodeByTestID(t, tv, "devtools-pick-toggle")
 	elementsClickCenter(tv, pickerBtn.Bounds)
 	if !st.PickerActive.Peek() {
-		t.Fatal("expected PickerActive=true after clicking picker button")
+		t.Fatal("expected PickerActive=true after clicking pick toggle")
 	}
 	elementsClickCenter(tv, pickerBtn.Bounds)
 	if st.PickerActive.Peek() {
 		t.Fatal("expected PickerActive=false after second click")
 	}
 
-	auditLayoutPill := mustFindElementsNodeByTestID(t, tv, "devtools-audit-layout-pill")
-	elementsClickCenter(tv, auditLayoutPill.Bounds)
+	elemTabBtn := mustFindElementsNodeByTestID(t, tv, "devtools-tab-elements")
+	elementsClickCenter(tv, elemTabBtn.Bounds)
+	auditJump := mustFindElementsNodeByTestID(t, tv, "devtools-audit-jump")
+	elementsClickCenter(tv, auditJump.Bounds)
 	if st.ActiveTab.Peek() != TabElements || st.SelectedNodeID.Peek() != 3 {
-		t.Fatalf("expected audit-layout pill to jump to Elements node 3, got tab=%v id=%d", st.ActiveTab.Peek(), st.SelectedNodeID.Peek())
+		t.Fatalf("expected audit jump to select node 3, got tab=%v id=%d", st.ActiveTab.Peek(), st.SelectedNodeID.Peek())
 	}
 
-	auditIdlePill := mustFindElementsNodeByTestID(t, tv, "devtools-audit-idle-pill")
-	elementsClickCenter(tv, auditIdlePill.Bounds)
-	if st.ActiveTab.Peek() != TabControls {
-		t.Fatalf("expected audit-idle pill to jump to TabControls, got %v", st.ActiveTab.Peek())
-	}
-
-	// 8. Mount Switcher: verify Outside enabled when AttachedPanel=true, and gated when false.
-	mountSwitch := mustFindElementsNodeByTestID(t, tv, "devtools-mount-switcher")
-	elementsClickCenter(tv, geom.RectF{
-		X: mountSwitch.Bounds.X + mountSwitch.Bounds.W*0.5,
-		Y: mountSwitch.Bounds.Y,
-		W: 10,
-		H: mountSwitch.Bounds.H,
-	})
+	// 8. Mount cycler: cycles In -> Wing (when AttachedPanel=true), and skips Wing when AttachedPanel=false.
+	mountCycleBtn := mustFindElementsNodeByTestID(t, tv, "devtools-mount-cycle")
+	elementsClickCenter(tv, mountCycleBtn.Bounds)
 	if st.Mount.Peek().Mode != ctl.MountAttachedPanel {
-		t.Fatalf("expected MountAttachedPanel when AttachedPanel=true, got %v", st.Mount.Peek().Mode)
+		t.Fatalf("expected MountAttachedPanel on mount cycle when AttachedPanel=true, got %v", st.Mount.Peek().Mode)
 	}
 
 	cli.mu.Lock()
@@ -676,20 +676,24 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 	cli.mu.Unlock()
 	st.RefreshAll()
 	tv.Settle(60)
-	tree, _ := tv.Harness.AccessTree()
-	if tree == nil {
-		t.Fatal("expected AccessTree")
+	// Reset to MountInWindow and cycle -> should skip MountAttachedPanel and land on MountDetachedWindow.
+	_ = st.RequestMount(ctl.MountConfig{Mode: ctl.MountInWindow, Open: true})
+	tv.Settle(40)
+	mountCycleBtn = mustFindElementsNodeByTestID(t, tv, "devtools-mount-cycle")
+	elementsClickCenter(tv, mountCycleBtn.Bounds)
+	if st.Mount.Peek().Mode != ctl.MountDetachedWindow {
+		t.Fatalf("expected mount cycle to skip AttachedPanel and select MountDetachedWindow, got %v", st.Mount.Peek().Mode)
 	}
-	for _, an := range tree.Nodes {
-		if an.Role == input.RoleRadio && an.Label == "Outside" && an.States&input.AccessDisabled == 0 {
-			t.Fatalf("expected Outside mount radio disabled when AttachedPanel=false, states=%v", an.States)
-		}
+
+	closeBtn := mustFindElementsNodeByTestID(t, tv, "devtools-close")
+	elementsClickCenter(tv, closeBtn.Bounds)
+	if st.Mount.Peek().Open {
+		t.Fatal("expected devtools-close to set Mount.Open=false")
 	}
 }
 
 func TestWorkbenchSelfAuditLayoutAndIdleZeroIssues(t *testing.T) {
 	cli := newMockWorkbenchClient()
-	// Keep initial self-audit tree crisp and concise so all visible rows fit viewport.
 	cli.nodes = cli.nodes[:2]
 	cli.auditLayout = ctl.AuditLayoutResult{NodeCount: 2}
 	cli.auditIdle = ctl.AuditIdleResult{Idle: true}
@@ -729,4 +733,147 @@ func TestWorkbenchSelfAuditLayoutAndIdleZeroIssues(t *testing.T) {
 
 	st.ActiveTab.Set(TabVault)
 	assertCleanAudit("TabVault")
+}
+
+func TestWorkbenchResponsiveZeroAuditIssues(t *testing.T) {
+	sizes := []struct {
+		name string
+		w, h int
+	}{
+		{"320x600", 320, 600},
+		{"420x700", 420, 700},
+		{"680x560", 680, 560},
+		{"1100x700", 1100, 700},
+	}
+
+	for _, sz := range sizes {
+		t.Run(sz.name, func(t *testing.T) {
+			cli := newMockWorkbenchClient()
+			cli.auditLayout = ctl.AuditLayoutResult{NodeCount: 3}
+			cli.auditIdle = ctl.AuditIdleResult{Idle: true}
+
+			st := NewStore(cli)
+			st.RefreshAll()
+			st.SelectNode(2)
+
+			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+				RenderView(c, st)
+			}, uitest.TestViewOptions{Width: sz.w, Height: sz.h, Scale: 1, Backend: "software"})
+			if err != nil {
+				t.Fatalf("NewTestView(%s): %v", sz.name, err)
+			}
+			defer tv.Close()
+			tv.Harness.SetAccessibility(true)
+
+			assertClean := func(label string) {
+				t.Helper()
+				tv.Settle(180)
+				layoutRes := tv.View.DevAuditLayout()
+				if len(layoutRes.Issues) != 0 {
+					t.Fatalf("[%s/%s] DevAuditLayout found %d issues: %+v", sz.name, label, len(layoutRes.Issues), layoutRes.Issues)
+				}
+				idleRes := tv.View.DevAuditIdle()
+				if !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 || len(idleRes.Blockers) != 0 {
+					t.Fatalf("[%s/%s] DevAuditIdle not idle: %+v", sz.name, label, idleRes)
+				}
+			}
+
+			// TabElements + Styles subtab (default)
+			assertClean("Elements-Styles")
+
+			// TabElements + Computed, Props, L0 subtabs
+			for _, sub := range []struct {
+				name   string
+				testID string
+			}{
+				{"Computed", "devtools-insp-tab-computed"},
+				{"Props", "devtools-insp-tab-props"},
+				{"L0", "devtools-insp-tab-l0"},
+			} {
+				btn := mustFindElementsNodeByTestID(t, tv, sub.testID)
+				elementsClickCenter(tv, btn.Bounds)
+				assertClean("Elements-" + sub.name)
+			}
+
+			// TabControls
+			st.ActiveTab.Set(TabControls)
+			assertClean("Controls")
+
+			// TabVault
+			st.ActiveTab.Set(TabVault)
+			assertClean("Vault")
+		})
+	}
+}
+
+func TestElementsTreeVirtualized2000Nodes(t *testing.T) {
+	cli := newMockWorkbenchClient()
+	nodes := make([]ui.DevNodeInfo, 0, 2000)
+	nodes = append(nodes, ui.DevNodeInfo{
+		ID: 1, Kind: "Col", TestID: "app-root",
+		Bounds: geom.RectF{W: 1200, H: 800}, Visible: true, ChildCount: 199,
+	})
+	// 199 group nodes at depth 1 (IDs 2..200) and 1800 leaf nodes at depth 2..3 (IDs 201..2000).
+	for id := 2; id <= 200; id++ {
+		nodes = append(nodes, ui.DevNodeInfo{
+			ID: ui.NodeID(id), Parent: 1, Kind: "Row",
+			TestID: fmt.Sprintf("grp-%d", id),
+			Bounds: geom.RectF{W: 400, H: 32}, Visible: true, ChildCount: 9,
+		})
+	}
+	for id := 201; id <= 2000; id++ {
+		parent := 2 + ((id - 201) % 199)
+		if id > 1500 {
+			// Put deeper nodes under id 201..400 so depth >= 2 exercises auto-expand on selection.
+			parent = 201 + ((id - 1501) % 100)
+		}
+		nodes = append(nodes, ui.DevNodeInfo{
+			ID: ui.NodeID(id), Parent: ui.NodeID(parent), Kind: "Text",
+			Text:   fmt.Sprintf("Item %d", id),
+			Bounds: geom.RectF{W: 120, H: 20}, Visible: true,
+		})
+	}
+	cli.nodes = nodes
+	cli.auditLayout = ctl.AuditLayoutResult{NodeCount: len(nodes)}
+	cli.auditIdle = ctl.AuditIdleResult{Idle: true}
+
+	st := NewStore(cli)
+	st.RefreshAll()
+	if len(st.Nodes) != 2000 {
+		t.Fatalf("expected 2000 nodes in store, got %d", len(st.Nodes))
+	}
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, uitest.TestViewOptions{Width: 960, Height: 640, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.Settle(120)
+
+	treeItemRole := fmt.Sprintf("role(%d)", input.RoleTreeItem)
+	treeRows := 0
+	for _, n := range tv.View.DevTreeSnapshot() {
+		if n.Role == treeItemRole {
+			treeRows++
+		}
+	}
+	if treeRows == 0 || treeRows >= 80 {
+		t.Fatalf("expected virtualized O(viewport) tree rows (1..79) for 2000 nodes, got %d", treeRows)
+	}
+
+	// Selecting a deep node (#1600) should auto-expand its ancestors without hanging or exploding row count.
+	st.SelectNode(1600)
+	tv.Settle(60)
+	treeRowsAfter := 0
+	for _, n := range tv.View.DevTreeSnapshot() {
+		if n.Role == treeItemRole {
+			treeRowsAfter++
+		}
+	}
+	if treeRowsAfter == 0 || treeRowsAfter >= 80 {
+		t.Fatalf("expected virtualized O(viewport) tree rows (<80) after deep selection, got %d", treeRowsAfter)
+	}
 }
