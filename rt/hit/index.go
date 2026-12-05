@@ -33,6 +33,8 @@ const (
 	FlagScrollable
 	// FlagPreserveFocus prevents PointerDown on a non-focusable Region from auto-clearing Focus.
 	FlagPreserveFocus
+	// FlagDropTarget marks a Region as a drag-and-drop target without making it draggable.
+	FlagDropTarget
 )
 
 // Region describes one retained interactive hit region bound to a scene LayerID.

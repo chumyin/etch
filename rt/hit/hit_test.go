@@ -1475,3 +1475,91 @@ func TestHitSpatialGridParityWithLinear(t *testing.T) {
 		}
 	}
 }
+
+func TestRouterClickDragSlopAndOverlaySemantics(t *testing.T) {
+	sc := scene.NewScene(nil)
+	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+	vp := geom.RectF{X: 0, Y: 0, W: 400, H: 400}
+
+	idx := NewIndex()
+	// 1. Plain FlagPressable button (non-draggable): 10..110 x 10..40
+	idx.Add(Region{NodeID: 10, Bounds: geom.RectF{X: 10, Y: 10, W: 100, H: 30}, Flags: FlagHoverable | FlagPressable | FlagOpaque})
+	// 2. Draggable + Pressable node: 10..110 x 60..90
+	idx.Add(Region{NodeID: 20, Bounds: geom.RectF{X: 10, Y: 60, W: 100, H: 30}, Flags: FlagHoverable | FlagPressable | FlagDraggable | FlagOpaque})
+	// 3. Button with a non-opaque overlay above it: 10..110 x 110..140
+	idx.Add(Region{NodeID: 30, Bounds: geom.RectF{X: 10, Y: 110, W: 100, H: 30}, Flags: FlagHoverable | FlagPressable | FlagOpaque, ZOrder: 1})
+	idx.Add(Region{NodeID: 31, Bounds: geom.RectF{X: 10, Y: 110, W: 100, H: 30}, Flags: FlagHoverable, ZOrder: 2})
+	idx.Prepare(plan, vp)
+
+	r := NewRouter()
+
+	// Mouse PointerDown -> PointerMove >= TouchSlop inside non-draggable FlagPressable button -> PointerUp inside -> click!
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, Buttons: 1, Pointer: input.PointerMouse, X: 20, Y: 25}, idx, plan, vp, nil, nil)
+	res := r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, Buttons: 1, Pointer: input.PointerMouse, X: 95, Y: 25}, idx, plan, vp, nil, nil)
+	if !res.DragExceeded {
+		t.Fatal("expected DragExceeded=true after mouse movement >= TouchSlop")
+	}
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: 0, Pointer: input.PointerMouse, X: 95, Y: 25}, idx, plan, vp, nil, nil)
+	if res.ClickedNode != 10 {
+		t.Fatalf("mouse slide inside non-draggable button: ClickedNode=%d, want 10", res.ClickedNode)
+	}
+
+	// Mouse PointerDown -> move outside bounds -> move back inside -> PointerUp inside -> click!
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, Buttons: 1, Pointer: input.PointerMouse, X: 20, Y: 25}, idx, plan, vp, nil, nil)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, Buttons: 1, Pointer: input.PointerMouse, X: 250, Y: 250}, idx, plan, vp, nil, nil)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, Buttons: 1, Pointer: input.PointerMouse, X: 35, Y: 25}, idx, plan, vp, nil, nil)
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: 0, Pointer: input.PointerMouse, X: 35, Y: 25}, idx, plan, vp, nil, nil)
+	if res.ClickedNode != 10 {
+		t.Fatalf("mouse drag-out-and-back on non-draggable button: ClickedNode=%d, want 10", res.ClickedNode)
+	}
+
+	// Mouse PointerDown -> move outside bounds -> PointerUp outside bounds -> no click!
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, Buttons: 1, Pointer: input.PointerMouse, X: 20, Y: 25}, idx, plan, vp, nil, nil)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, Buttons: 1, Pointer: input.PointerMouse, X: 250, Y: 250}, idx, plan, vp, nil, nil)
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: 0, Pointer: input.PointerMouse, X: 250, Y: 250}, idx, plan, vp, nil, nil)
+	if res.ClickedNode != 0 {
+		t.Fatalf("release outside bounds: ClickedNode=%d, want 0", res.ClickedNode)
+	}
+
+	// Touch PointerDown -> PointerMove >= TouchSlop inside button -> PointerUp inside -> no click!
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, Buttons: 1, Pointer: input.PointerTouch, X: 20, Y: 25}, idx, plan, vp, nil, nil)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, Buttons: 1, Pointer: input.PointerTouch, X: 50, Y: 25}, idx, plan, vp, nil, nil)
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: 0, Pointer: input.PointerTouch, X: 50, Y: 25}, idx, plan, vp, nil, nil)
+	if res.ClickedNode != 0 {
+		t.Fatalf("touch slide >= TouchSlop inside button: ClickedNode=%d, want 0", res.ClickedNode)
+	}
+
+	// Draggable node moved >= TouchSlop inside itself -> no click!
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, Buttons: 1, Pointer: input.PointerMouse, X: 20, Y: 75}, idx, plan, vp, nil, nil)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerMove, Buttons: 1, Pointer: input.PointerMouse, X: 50, Y: 75}, idx, plan, vp, nil, nil)
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: 0, Pointer: input.PointerMouse, X: 50, Y: 75}, idx, plan, vp, nil, nil)
+	if res.ClickedNode != 0 {
+		t.Fatalf("draggable moved >= TouchSlop inside node: ClickedNode=%d, want 0", res.ClickedNode)
+	}
+
+	// Non-opaque overlay over FlagPressable button: PointerDown on button -> PointerUp hits [overlay, button] -> click!
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, Buttons: 1, X: 20, Y: 125}, idx, plan, vp, nil, nil)
+	// Replace node 30 press manually to simulate press down reaching button before overlay appeared, or verify non-opaque overlay above pressable.
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: 0, X: 20, Y: 125}, idx, plan, vp, nil, nil)
+	// Force pressedNode = 30 via an index without overlay, then add overlay before PointerUp.
+	idxOv := NewIndex()
+	idxOv.Add(Region{NodeID: 30, Bounds: geom.RectF{X: 10, Y: 110, W: 100, H: 30}, Flags: FlagHoverable | FlagPressable | FlagOpaque, ZOrder: 1})
+	idxOv.Prepare(plan, vp)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, Buttons: 1, X: 20, Y: 125}, idxOv, plan, vp, nil, nil)
+	idxOv.Add(Region{NodeID: 31, Bounds: geom.RectF{X: 10, Y: 110, W: 100, H: 30}, Flags: FlagHoverable, ZOrder: 2})
+	idxOv.Prepare(plan, vp)
+	res = r.HandleEvent(input.SurfaceEvent{Kind: input.PointerUp, Button: 0, X: 20, Y: 125}, idxOv, plan, vp, nil, nil)
+	if res.ClickedNode != 30 {
+		t.Fatalf("release under non-opaque overlay: ClickedNode=%d, want 30", res.ClickedNode)
+	}
+
+	// Stale press/capture is cleared when a new primary PointerDown hits empty space.
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, Buttons: 1, X: 20, Y: 25}, idx, plan, vp, nil, nil)
+	if r.Pressed() != 10 || r.Captured() != 10 {
+		t.Fatalf("expected pressed=10 captured=10, got pressed=%d captured=%d", r.Pressed(), r.Captured())
+	}
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerDown, Button: 0, Buttons: 1, X: 350, Y: 350}, idx, plan, vp, nil, nil)
+	if r.Pressed() != 0 || r.Captured() != 0 {
+		t.Fatalf("expected stale press/capture cleared on empty PointerDown, got pressed=%d captured=%d", r.Pressed(), r.Captured())
+	}
+}

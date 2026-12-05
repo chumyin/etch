@@ -373,6 +373,159 @@ func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
 	}
 }
 
+func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
+	var pillClicks, dragSrcClicks, dropTgtClicks int
+	var hoverCardClicks int
+	var interactiveCardClicks, interactiveChildBtnClicks, interactiveSliderMoves int
+
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c.KeyStr("root")).Size(Px(400), Px(320)).Gap(8).PadAll(10).Body(func() {
+			// 1. 40x22 Radius(11) pill toggle/button at (10,10)..(50,32)
+			Row(c.KeyStr("pill")).
+				Size(Px(40), Px(22)).
+				Radius(11).
+				Bg(Hex(0x2563eb)).
+				OnClick(func(*InputEvent) { pillClicks++ })
+
+			// 2. DragSource button at (10,40)..(110,68)
+			Box(c.KeyStr("dragSrc")).
+				Size(Px(100), Px(28)).
+				Bg(Hex(0x64748b)).
+				DragSource(DragSource{
+					OnDragStart: func(*InputEvent) (DragPayload, bool) {
+						return DragPayload{Local: "item"}, true
+					},
+				}).
+				OnClick(func(*InputEvent) { dragSrcClicks++ })
+
+			// 3. DropTarget-only clickable node at (10,76)..(110,104)
+			Box(c.KeyStr("dropTgt")).
+				Size(Px(100), Px(28)).
+				Bg(Hex(0x059669)).
+				DropTarget(DropTarget{
+					OnDrop: func(*DragEvent) bool { return false },
+				}).
+				OnClick(func(*InputEvent) { dropTgtClicks++ })
+
+			// 4. Non-clickable HoverBg child inside clickable parent button at (10,112)..(170,152)
+			Row(c.KeyStr("hoverCard")).
+				Size(Px(160), Px(40)).
+				Bg(Hex(0xe2e8f0)).
+				OnClick(func(*InputEvent) { hoverCardClicks++ }).
+				Body(func() {
+					Box(c.KeyStr("hoverChild")).Size(Px(60), Px(40)).HoverBg(Hex(0xcbd5e1))
+				})
+
+			// 5. Clickable child + pointer-interactive child inside clickable card at (10,160)..(210,200)
+			Row(c.KeyStr("interactiveCard")).
+				Size(Px(200), Px(40)).
+				Bg(Hex(0xf1f5f9)).
+				OnClick(func(*InputEvent) { interactiveCardClicks++ }).
+				Body(func() {
+					Box(c.KeyStr("innerBtn")).
+						Size(Px(80), Px(40)).
+						Bg(Hex(0x94a3b8)).
+						OnClick(func(*InputEvent) { interactiveChildBtnClicks++ })
+					Box(c.KeyStr("innerSlider")).
+						Size(Px(60), Px(40)).
+						Bg(Hex(0x475569)).
+						Input(Input{
+							OnPointerDown: func(*InputEvent) {},
+							OnPointerMove: func(*InputEvent) { interactiveSliderMoves++ },
+							OnPointerUp:   func(*InputEvent) {},
+						})
+				})
+		})
+	}, TestViewOptions{Width: 400, Height: 320, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Pill clicks with horizontal movement dx = 0, 8, 12, 20 inside the pill (10..50, y=21).
+	for i, dx := range []float64{0, 8, 12, 20} {
+		downX := 16.0
+		upX := downX + dx
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: downX, Y: 21, Button: 0, Buttons: 1, Pointer: input.PointerMouse})
+		tv.StepFrame(16 * time.Millisecond)
+		if dx > 0 {
+			tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: upX, Y: 21, Buttons: 1, Pointer: input.PointerMouse})
+			tv.StepFrame(16 * time.Millisecond)
+		}
+		tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: upX, Y: 21, Button: 0, Buttons: 0, Pointer: input.PointerMouse})
+		tv.StepFrame(16 * time.Millisecond)
+		if pillClicks != i+1 {
+			t.Fatalf("pill click dx=%.0f: pillClicks=%d, want %d", dx, pillClicks, i+1)
+		}
+	}
+
+	// Drag out of pill then back in before release -> still fires OnClick!
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 25, Y: 21, Button: 0, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 300, Y: 200, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 30, Y: 21, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 30, Y: 21, Button: 0, Buttons: 0, Pointer: input.PointerMouse})
+	if pillClicks != 5 {
+		t.Fatalf("pill drag-out-and-back: pillClicks=%d, want 5", pillClicks)
+	}
+
+	// Release outside pill -> must not fire OnClick.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 25, Y: 21, Button: 0, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 300, Y: 200, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 300, Y: 200, Button: 0, Buttons: 0, Pointer: input.PointerMouse})
+	if pillClicks != 5 {
+		t.Fatalf("pill release outside: pillClicks=%d, want 5", pillClicks)
+	}
+
+	// PointerTouch movement >= 8 DIP inside pill -> must NOT fire OnClick.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 21, Button: 0, Buttons: 1, Pointer: input.PointerTouch})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 32, Y: 21, Buttons: 1, Pointer: input.PointerTouch})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 32, Y: 21, Button: 0, Buttons: 0, Pointer: input.PointerTouch})
+	if pillClicks != 5 {
+		t.Fatalf("pill touch slide: pillClicks=%d, want 5", pillClicks)
+	}
+
+	// DragSource moved >= 8 DIP inside itself -> must NOT fire OnClick.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 54, Button: 0, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 35, Y: 54, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 35, Y: 54, Button: 0, Buttons: 0, Pointer: input.PointerMouse})
+	if dragSrcClicks != 0 {
+		t.Fatalf("dragSrc moved >= TouchSlop: dragSrcClicks=%d, want 0", dragSrcClicks)
+	}
+
+	// DropTarget-only clickable node moved >= 8 DIP inside itself -> MUST fire OnClick.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 20, Y: 90, Button: 0, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 35, Y: 90, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 35, Y: 90, Button: 0, Buttons: 0, Pointer: input.PointerMouse})
+	if dropTgtClicks != 1 {
+		t.Fatalf("dropTgt moved >= TouchSlop: dropTgtClicks=%d, want 1", dropTgtClicks)
+	}
+
+	// Non-clickable HoverBg child (10..70) -> release on parent hoverCard (120) -> fires hoverCard OnClick.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 30, Y: 132, Button: 0, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 120, Y: 132, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 120, Y: 132, Button: 0, Buttons: 0, Pointer: input.PointerMouse})
+	if hoverCardClicks != 1 {
+		t.Fatalf("hoverChild -> hoverCard release: hoverCardClicks=%d, want 1", hoverCardClicks)
+	}
+
+	// Clickable innerBtn (10..90) -> release on parent interactiveCard (180) -> fires neither.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 30, Y: 180, Button: 0, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 180, Y: 180, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 180, Y: 180, Button: 0, Buttons: 0, Pointer: input.PointerMouse})
+	if interactiveChildBtnClicks != 0 || interactiveCardClicks != 0 {
+		t.Fatalf("innerBtn -> interactiveCard: child=%d card=%d, want 0/0", interactiveChildBtnClicks, interactiveCardClicks)
+	}
+
+	// Pointer-interactive innerSlider (90..150) -> release on parent interactiveCard (180) -> fires neither.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 110, Y: 180, Button: 0, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 180, Y: 180, Buttons: 1, Pointer: input.PointerMouse})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 180, Y: 180, Button: 0, Buttons: 0, Pointer: input.PointerMouse})
+	if interactiveSliderMoves == 0 || interactiveCardClicks != 0 {
+		t.Fatalf("innerSlider -> interactiveCard: moves=%d card=%d, want >0/0", interactiveSliderMoves, interactiveCardClicks)
+	}
+}
+
 func equalStringSlices(a, b []string) bool {
 	if len(a) != len(b) {
 		return false

@@ -79,6 +79,9 @@ func (r *Router) handlePointerDown(ev input.SurfaceEvent, idx *Index, plan *scen
 	hits := r.queryModalHits(idx, plan, viewport, ev.X, ev.Y)
 	if len(hits) == 0 {
 		if ev.Button == 0 {
+			r.clearPress(tbl, mot, res)
+			r.capturedNode = 0
+			r.dragSlop = false
 			if r.modalLen > 0 {
 				r.setHoverChain(nil, tbl, mot, res)
 				r.setCursor(res, input.CursorDefault)
@@ -107,9 +110,13 @@ func (r *Router) handlePointerDown(ev input.SurfaceEvent, idx *Index, plan *scen
 		r.dragSlop = false
 		if reg.Flags&(FlagPressable|FlagCapturable|FlagDraggable) != 0 || reg.HasHandler {
 			r.setPress(reg.NodeID, reg.Look, tbl, mot, res)
+		} else {
+			r.clearPress(tbl, mot, res)
 		}
 		if reg.Flags&(FlagCapturable|FlagDraggable) != 0 || (!r.policy.NoPressCapture && reg.Flags&FlagPressable != 0) {
 			r.capturedNode = reg.NodeID
+		} else {
+			r.capturedNode = 0
 		}
 		if reg.Flags&FlagFocusable != 0 {
 			if r.SetFocus(reg.NodeID, reg.Look, tbl, mot) {
@@ -146,21 +153,30 @@ func (r *Router) handlePointerUp(ev input.SurfaceEvent, idx *Index, plan *scene.
 	}
 	var prevPressed uint64
 	var prevWasHandler bool
+	var prevFlags NodeFlags
 	if r.pressedNode != 0 {
 		prevPressed = r.pressedNode
 		if idx != nil {
 			if pr, ok := idx.Find(prevPressed); ok {
 				prevWasHandler = pr.HasHandler
+				prevFlags = pr.Flags
 			}
 		}
 	}
+	res.DragExceeded = r.dragSlop
+	dragCanceled := r.dragSlop && (prevFlags&FlagDraggable != 0 || ev.Pointer == input.PointerTouch)
 	r.clearPress(tbl, mot, res)
 	r.capturedNode = 0
 	if idx != nil {
 		hits := r.queryModalHits(idx, plan, viewport, ev.X, ev.Y)
 		r.applyHoverFromHits(hits, tbl, mot, res)
-		if len(hits) > 0 && !ev.Canceled && prevPressed != 0 && hits[0].NodeID == prevPressed && !r.dragSlop {
-			res.ClickedNode = hits[0].NodeID
+		if !ev.Canceled && prevPressed != 0 && !dragCanceled {
+			for i := range hits {
+				if hits[i].NodeID == prevPressed {
+					res.ClickedNode = prevPressed
+					break
+				}
+			}
 		}
 	}
 	if prevWasHandler || res.ClickedNode != 0 {

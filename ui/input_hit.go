@@ -158,7 +158,7 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 			flags |= hit.FlagDraggable | hit.FlagCapturable | hit.FlagPressable
 		}
 		if in.hasDropTarget {
-			flags |= hit.FlagDraggable
+			flags |= hit.FlagDropTarget
 		}
 		if in.input.OnScroll != nil {
 			flags |= hit.FlagScrollable

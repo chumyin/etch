@@ -180,6 +180,86 @@ func (v *View) hitTargetNode(reg hit.Region) NodeID {
 	return id
 }
 
+func (v *View) clickedTargetNode(s *engine.Surface, lh hit.RouterResult) NodeID {
+	if v == nil || lh.ClickedNode == 0 || int(lh.ClickedNode) >= len(v.nodes) {
+		return 0
+	}
+	id := NodeID(lh.ClickedNode)
+	if !v.nodes[id].isAlive() {
+		return 0
+	}
+	if lh.HasHit && lh.Hit.NodeID == lh.ClickedNode {
+		if lh.Hit.Owner == v.hitOwner {
+			return id
+		}
+		return 0
+	}
+	if s != nil {
+		if idx := s.Hit(); idx != nil {
+			if reg, ok := idx.Find(lh.ClickedNode); ok && reg.Owner == v.hitOwner {
+				return id
+			}
+		}
+	}
+	return 0
+}
+
+func (v *View) isModalPortalNode(id NodeID) bool {
+	if !v.isPortalNode(id) {
+		return false
+	}
+	if in := v.nodeInteractIf(id); in != nil {
+		if po := in.portalAt(v); po != nil {
+			return po.Modal
+		}
+	}
+	return false
+}
+
+func (v *View) resolveClickAncestor(downTarget, upHit NodeID, ev input.SurfaceEvent, lh hit.RouterResult) NodeID {
+	if v == nil || downTarget == 0 || upHit == 0 ||
+		int(downTarget) >= len(v.nodes) || int(upHit) >= len(v.nodes) ||
+		!v.nodes[downTarget].isAlive() || !v.nodes[upHit].isAlive() {
+		return 0
+	}
+	if ev.Pointer == input.PointerTouch && lh.DragExceeded {
+		return 0
+	}
+	var lca NodeID
+	for a := downTarget; a != 0 && int(a) < len(v.nodes) && v.nodes[a].isAlive(); {
+		for b := upHit; b != 0 && int(b) < len(v.nodes) && v.nodes[b].isAlive(); {
+			if b == a {
+				lca = a
+				break
+			}
+			if v.isModalPortalNode(b) {
+				break
+			}
+			b = v.nodes[b].parent
+		}
+		if lca != 0 || v.isModalPortalNode(a) {
+			break
+		}
+		a = v.nodes[a].parent
+	}
+	if lca == 0 {
+		return 0
+	}
+	for cur := downTarget; cur != 0 && cur != lca; cur = v.nodes[cur].parent {
+		if in := v.nodeInteractIf(cur); in != nil {
+			if in.onClick != nil || in.input.OnClick != nil ||
+				in.input.OnPointerDown != nil || in.input.OnPointerUp != nil ||
+				in.input.OnPointerMove != nil || in.hasDragSource {
+				return 0
+			}
+		}
+	}
+	if in := v.nodeInteractIf(lca); in != nil && in.hasDragSource && lh.DragExceeded {
+		return 0
+	}
+	return lca
+}
+
 func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutcome {
 	if v == nil || v.detached.Load() || s == nil {
 		return input.OutcomeIgnored
@@ -270,7 +350,11 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 		}
 
 	case input.PointerUp:
+		var downTarget NodeID
 		if ev.Button == 0 {
+			if len(v.pressedChain) > 0 {
+				downTarget = v.pressedChain[0]
+			}
 			v.clearPointerPress()
 		}
 		if ev.Button == 0 && v.activeDrag.state.Active {
@@ -295,10 +379,19 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 				}
 			})
 		}
+		var clickTarget NodeID
+		if !upPrevented && ev.Button == 0 && !ev.Canceled {
+			if lh.ClickedNode != 0 {
+				clickTarget = v.clickedTargetNode(s, lh)
+			} else if downTarget != 0 && lh.HasHit {
+				if upHit := v.hitTargetNode(lh.Hit); upHit != 0 && upHit != downTarget {
+					clickTarget = v.resolveClickAncestor(downTarget, upHit, ev, lh)
+				}
+			}
+		}
 		var clickHandled bool
-		if !upPrevented && lh.ClickedNode != 0 && lh.HasHit && lh.Hit.Owner == v.hitOwner && lh.Hit.NodeID == lh.ClickedNode &&
-			int(lh.ClickedNode) < len(v.nodes) && v.nodes[lh.ClickedNode].isAlive() {
-			clickHandled, _ = v.dispatchInputPath(NodeID(lh.ClickedNode), ev, func(in *nodeInteract, ie *InputEvent) {
+		if clickTarget != 0 {
+			clickHandled, _ = v.dispatchInputPath(clickTarget, ev, func(in *nodeInteract, ie *InputEvent) {
 				if in.onClick != nil {
 					in.onClick(ie)
 				}
