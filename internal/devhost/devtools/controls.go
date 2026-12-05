@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/rt/engine"
@@ -49,8 +50,18 @@ var overlayModes = []overlayModeSpec{
 	{mode: "all", label: "All", color: ColOrange, fill: ColAmberFill},
 }
 
+type ctrlNavMem struct {
+	bodyY       float32
+	auditY      float32
+	lastJumpRev uint64
+}
+
 func renderControlsTab(c *ui.Ctx, st *Store) {
 	_ = st.Rev.Get(c)
+	var jumpFocus JumpFocus
+	if st.JumpFocus != nil {
+		jumpFocus = st.JumpFocus.Get(c)
+	}
 	st.mu.RLock()
 	env := st.Env
 	mot := st.Motion
@@ -68,6 +79,17 @@ func renderControlsTab(c *ui.Ctx, st *Store) {
 	ctrlScroll := ui.Use(c.KeyStr("ctrl-scroll"), func() *ui.ScrollState {
 		return ui.NewScrollState()
 	})
+	navMem := ui.Use(c.KeyStr("ctrl-nav-mem"), func() *ctrlNavMem {
+		return &ctrlNavMem{}
+	})
+
+	auditSpot := jumpFocus.Tab == TabControls && jumpFocus.TargetKey == "controls-audit"
+	if auditSpot && jumpFocus.Rev != navMem.lastJumpRev {
+		navMem.lastJumpRev = jumpFocus.Rev
+		if navMem.auditY > navMem.bodyY {
+			ctrlScroll.ScrollTo(0, max(navMem.auditY-navMem.bodyY, 0))
+		}
+	}
 
 	pane.ScrollArea(c.KeyStr("ctrl-scroll-area"), ctrlScroll, func(c *ui.Ctx) {
 		ui.Col(c.KeyStr("ctrl-body")).
@@ -75,11 +97,18 @@ func renderControlsTab(c *ui.Ctx, st *Store) {
 			Bg(ColWell).
 			Pad(ui.PadXY(10, 10)).
 			Gap(10).
+			OnLayout(func(b, _ geom.RectF) {
+				navMem.bodyY = float32(b.Y)
+			}).
 			Body(func() {
 				renderEnvSimSection(c, st, env)
 				renderMotionClockSection(c, st, mot, auditIdle)
 				renderOverlayMaskSection(c, st, overlayMode, showAudit, pinCount)
-				renderAuditIssuesSection(c, st, auditLayout)
+				ui.Box(c.KeyStr("w-audit")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+					navMem.auditY = float32(b.Y)
+				}).Body(func() {
+					renderAuditIssuesSection(c, st, auditLayout, auditSpot)
+				})
 				renderInputAttributionSection(c, st, inputs)
 			})
 	}, pane.ScrollAreaOpts{
@@ -390,8 +419,8 @@ func renderOverlayMaskSection(c *ui.Ctx, st *Store, activeMode string, showAudit
 	})
 }
 
-func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult) {
-	DevCard(c.KeyStr("issues-sec"), fmt.Sprintf("LAYOUT ISSUES (%d)", len(audit.Issues)), icon.AlertTriangle, true, func() {
+func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult, spotlight bool) {
+	DevSpotlightCard(c.KeyStr("issues-sec"), fmt.Sprintf("LAYOUT ISSUES (%d)", len(audit.Issues)), icon.AlertTriangle, true, spotlight, func() {
 		DevButton(c.KeyStr("iss-ref"), "Audit", BtnSecondary, DevButtonOpts{
 			Icon:      icon.Search,
 			HasIcon:   true,

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -15,11 +16,21 @@ func init() {
 	RegisterL1Tab(renderL1Tab)
 }
 
+type l1NavMem struct {
+	bodyY       float32
+	cardY       map[string]float32
+	lastJumpRev uint64
+}
+
 func renderL1Tab(c *ui.Ctx, st *Store) {
 	if c == nil || st == nil {
 		return
 	}
 	_ = st.Rev.Get(c)
+	var jumpFocus JumpFocus
+	if st.JumpFocus != nil {
+		jumpFocus = st.JumpFocus.Get(c)
+	}
 	st.mu.RLock()
 	l1 := st.L1State
 	jankCount := len(st.JankBundle.Frames)
@@ -28,6 +39,26 @@ func renderL1Tab(c *ui.Ctx, st *Store) {
 	l1Scroll := ui.Use(c.KeyStr("l1-scroll"), func() *ui.ScrollState {
 		return ui.NewScrollState()
 	})
+	navMem := ui.Use(c.KeyStr("l1-nav-mem"), func() *l1NavMem {
+		return &l1NavMem{cardY: make(map[string]float32, 6)}
+	})
+
+	activeSpot := ""
+	if jumpFocus.Tab == TabL1 && jumpFocus.TargetKey != "" {
+		activeSpot = jumpFocus.TargetKey
+		if jumpFocus.Rev != navMem.lastJumpRev {
+			navMem.lastJumpRev = jumpFocus.Rev
+			if y, ok := navMem.cardY[activeSpot]; ok {
+				l1Scroll.ScrollTo(0, max(y-navMem.bodyY, 0))
+			}
+		}
+	}
+
+	scrollToSection := func(sec string) {
+		if y, ok := navMem.cardY[sec]; ok {
+			l1Scroll.ScrollTo(0, max(y-navMem.bodyY, 0))
+		}
+	}
 
 	ui.Col(c.KeyStr("l1-root")).
 		Fill().
@@ -38,6 +69,42 @@ func renderL1Tab(c *ui.Ctx, st *Store) {
 			TestID: "devtools-l1-tab",
 		}).
 		Body(func() {
+			// Compact section jump bar for fast L1 navigation across Pacer, Wakeups, Hit, Motion, Bindings.
+			ui.Wrap(c.KeyStr("l1-sec-bar")).
+				W(ui.Fill).
+				H(ui.Hug).
+				Bg(ColChrome).
+				Pad(ui.PadXY(10, 5)).
+				Gap(5).
+				Align(ui.AlignStart, ui.AlignCenter).
+				Body(func() {
+					sections := []struct {
+						key   string
+						label string
+					}{
+						{"l1-pacer", "Pacer"},
+						{"l1-wake", "Wakeups"},
+						{"l1-hit", "Hit Router"},
+						{"l1-motion", "Motion"},
+						{"l1-bindings", "Bindings"},
+					}
+					for i, sec := range sections {
+						sec := sec
+						isSpot := activeSpot == sec.key
+						DevButton(c.KeyInt(i), sec.label, BtnToggle, DevButtonOpts{
+							Compact:   true,
+							Active:    isSpot,
+							Accent:    ColIce,
+							Fill:      ColIceFill,
+							TestID:    "devtools-l1-nav-" + sec.key,
+							AriaLabel: "Jump to " + sec.label,
+						}, func() {
+							scrollToSection(sec.key)
+						})
+					}
+				})
+			HairlineH(c.KeyStr("l1-nav-sep"))
+
 			pane.ScrollArea(c.KeyStr("l1-scroll-area"), l1Scroll, func(c *ui.Ctx) {
 				ui.Col(c.KeyStr("l1-body")).
 					W(ui.Fill).
@@ -45,12 +112,35 @@ func renderL1Tab(c *ui.Ctx, st *Store) {
 					Bg(ColWell).
 					Pad(ui.PadXY(10, 10)).
 					Gap(10).
+					OnLayout(func(bounds, _ geom.RectF) {
+						navMem.bodyY = float32(bounds.Y)
+					}).
 					Body(func() {
-						renderL1SurfacePacerCard(c, st, l1)
-						renderL1WakeupCard(c, st, l1, jankCount)
-						renderL1HitRouterCard(c, st, l1)
-						renderL1MotionCard(c, st, l1)
-						renderL1BindingsCard(c, st, l1)
+						ui.Box(c.KeyStr("w-pacer")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+							navMem.cardY["l1-pacer"] = float32(b.Y)
+						}).Body(func() {
+							renderL1SurfacePacerCard(c, st, l1, activeSpot == "l1-pacer")
+						})
+						ui.Box(c.KeyStr("w-wake")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+							navMem.cardY["l1-wake"] = float32(b.Y)
+						}).Body(func() {
+							renderL1WakeupCard(c, st, l1, jankCount, activeSpot == "l1-wake")
+						})
+						ui.Box(c.KeyStr("w-hit")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+							navMem.cardY["l1-hit"] = float32(b.Y)
+						}).Body(func() {
+							renderL1HitRouterCard(c, st, l1, activeSpot == "l1-hit")
+						})
+						ui.Box(c.KeyStr("w-motion")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+							navMem.cardY["l1-motion"] = float32(b.Y)
+						}).Body(func() {
+							renderL1MotionCard(c, st, l1, activeSpot == "l1-motion")
+						})
+						ui.Box(c.KeyStr("w-bindings")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+							navMem.cardY["l1-bindings"] = float32(b.Y)
+						}).Body(func() {
+							renderL1BindingsCard(c, st, l1, activeSpot == "l1-bindings")
+						})
 					})
 			}, pane.ScrollAreaOpts{
 				Axes:          ui.ScrollVertical,
@@ -58,7 +148,7 @@ func renderL1Tab(c *ui.Ctx, st *Store) {
 				Label:         "L1 runtime scroll",
 				TestID:        "devtools-l1-scroll",
 				RenderVBar:    devScrollVBar,
-			}).Fill()
+			}).W(ui.Fill).H(ui.Flex(1))
 		})
 }
 
@@ -79,7 +169,7 @@ func residencyBadgeColors(tier string) (fg, bg ui.Color) {
 	}
 }
 
-func renderL1SurfacePacerCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult) {
+func renderL1SurfacePacerCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight bool) {
 	tier := l1.Surface.ResidencyTier
 	if tier == "" {
 		tier = "Active"
@@ -91,7 +181,7 @@ func renderL1SurfacePacerCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult) {
 	}
 	p95Str := fmt.Sprintf("%.2f ms", float64(l1.Pacer.P95NS)/1e6)
 
-	DevCard(c.KeyStr("l1-surf-card"), "SURFACE & FRAME PACER", icon.Cpu, true, func() {
+	DevSpotlightCard(c.KeyStr("l1-surf-card"), "SURFACE & FRAME PACER", icon.Cpu, true, spotlight, func() {
 		ToolbarGroup(c.KeyStr("surf-acts"), func() {
 			DevBadge(c.KeyStr("res"), tier, tierFg, tierBg, tierFg.WithAlpha(0.45))
 			DevButton(c.KeyStr("ref"), "Refresh", BtnQuiet, DevButtonOpts{
@@ -149,7 +239,7 @@ func renderL1SurfacePacerCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult) {
 	})
 }
 
-func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, storedJank int) {
+func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, storedJank int, spotlight bool) {
 	p := l1.Probe
 	wakes := []struct {
 		name string
@@ -174,7 +264,7 @@ func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, storedJank i
 		jankCol, jankFill = ColCoral, ColCoralFill
 	}
 
-	DevCard(c.KeyStr("l1-wake-card"), "WAKEUP & REBUILD ATTRIBUTION", icon.Zap, true, func() {
+	DevSpotlightCard(c.KeyStr("l1-wake-card"), "WAKEUP & REBUILD ATTRIBUTION", icon.Zap, true, spotlight, func() {
 		DevButton(c.KeyStr("jank-btn"), fmt.Sprintf("%d Jank", jankNum), BtnToggle, DevButtonOpts{
 			Icon:      icon.Flame,
 			HasIcon:   jankNum > 0,
@@ -221,9 +311,9 @@ func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, storedJank i
 	})
 }
 
-func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult) {
+func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight bool) {
 	h := l1.Hit
-	DevCard(c.KeyStr("l1-hit-card"), fmt.Sprintf("HIT ROUTER (%d REGIONS)", h.RegionCount), icon.Crosshair, true, func() {
+	DevSpotlightCard(c.KeyStr("l1-hit-card"), fmt.Sprintf("HIT ROUTER (%d REGIONS)", h.RegionCount), icon.Crosshair, true, spotlight, func() {
 		if h.Cursor != "" {
 			DevBadge(c.KeyStr("cur"), h.Cursor, ColTextMuted, ColWell, ColHairline)
 		}
@@ -332,9 +422,9 @@ func renderL1NodeLinkChip(c *ui.Ctx, st *Store, label string, nodeID uint64, fg,
 	})
 }
 
-func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult) {
+func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight bool) {
 	m := l1.Motion
-	DevCard(c.KeyStr("l1-mot-card"), fmt.Sprintf("MOTION TRACKS (%d ACTIVE)", m.ActiveCount), icon.Play, true, func() {
+	DevSpotlightCard(c.KeyStr("l1-mot-card"), fmt.Sprintf("MOTION TRACKS (%d ACTIVE)", m.ActiveCount), icon.Play, true, spotlight, func() {
 		ToolbarGroup(c.KeyStr("mot-acts"), func() {
 			pLbl, pIco := "Pause", icon.Pause
 			if m.Paused {
@@ -430,9 +520,9 @@ func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult) {
 	})
 }
 
-func renderL1BindingsCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult) {
+func renderL1BindingsCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight bool) {
 	b := l1.Bindings
-	DevCard(c.KeyStr("l1-bind-card"), fmt.Sprintf("REACTIVE BINDINGS (EPOCH %d)", b.Epoch), icon.Layers, true, func() {
+	DevSpotlightCard(c.KeyStr("l1-bind-card"), fmt.Sprintf("REACTIVE BINDINGS (EPOCH %d)", b.Epoch), icon.Layers, true, spotlight, func() {
 		DevBadge(c.KeyStr("sc"), fmt.Sprintf("%d pending scopes", b.PendingScopeCount), ColAmber, ColAmberFill, ColAmber.WithAlpha(0.45))
 	}, func() {
 		ui.Wrap(c.KeyStr("bind-kpis")).W(ui.Fill).Gap(8).Body(func() {
@@ -531,9 +621,9 @@ func renderL1LensList(c *ui.Ctx, st *Store) {
 
 		pane.ScrollArea(c.KeyStr("l1-lens-sa"), l1LensScroll, func(c *ui.Ctx) {
 			ui.Col(c.KeyStr("l1-lens-body")).W(ui.Fill).Pad(ui.PadXY(8, 8)).Gap(8).Body(func() {
-				renderL1HitRouterCard(c, st, l1)
-				renderL1BindingsCard(c, st, l1)
-				renderL1MotionCard(c, st, l1)
+				renderL1HitRouterCard(c, st, l1, false)
+				renderL1BindingsCard(c, st, l1, false)
+				renderL1MotionCard(c, st, l1, false)
 			})
 		}, pane.ScrollAreaOpts{
 			Axes:          ui.ScrollVertical,

@@ -27,6 +27,11 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 	st.mu.RLock()
 	atlas := st.Atlas
 	st.mu.RUnlock()
+	var spotlight bool
+	if st.JumpFocus != nil {
+		jf := st.JumpFocus.Get(c)
+		spotlight = jf.Tab == TabPerf && jf.SubView == "atlas" && jf.TargetKey == "atlas-panel"
+	}
 
 	var maskBytes, shapeBytes, colorBytes, otherBytes uint64
 	var totalPages, totalActive, totalPinned int
@@ -64,21 +69,27 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 		slices = append(slices, memSlice{key: "other", label: "Shadow/Other", bytes: otherBytes, color: ColBlue})
 	}
 
-	ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).
+	panel := ui.Col(c).W(ui.Fill).H(ui.Hug).Bg(ColPlate).
 		Access(ui.Access{
 			Role:   input.RoleGroup,
 			Label:  "GPU Atlas Panel",
 			TestID: "perf-atlas-panel",
-		}).
-		Body(func() {
-			// Summary KPI strip wrapping smoothly at narrow widths.
-			ui.Wrap(c.KeyStr("summary")).W(ui.Fill).H(ui.Hug).
-				Bg(ColChrome).
-				Pad(ui.PadXY(8, 6)).
-				Gap(10).
-				Align(ui.AlignStart, ui.AlignCenter).
-				Body(func() {
-					renderAtlasMetric(c.KeyStr("backing"), "Total GPU Backing", fmtBytes(reportedTotal), ColText)
+		})
+	if spotlight {
+		panel = panel.Border(ui.Border{Sides: [4]float32{2, 0, 0, 0}, Color: ColIce})
+	}
+	panel.Body(func() {
+		// Summary KPI strip wrapping smoothly at narrow widths.
+		ui.Wrap(c.KeyStr("summary")).W(ui.Fill).H(ui.Hug).
+			Bg(ColChrome).
+			Pad(ui.PadXY(8, 6)).
+			Gap(10).
+			Align(ui.AlignStart, ui.AlignCenter).
+			Body(func() {
+				if spotlight {
+					DevBadge(c.KeyStr("linked"), "LINKED", ColIce, ColIceFill, ColIce.WithAlpha(0.6))
+				}
+				renderAtlasMetric(c.KeyStr("backing"), "Total GPU Backing", fmtBytes(reportedTotal), ColText)
 					renderAtlasMetric(c.KeyStr("pages"), "Atlas Pages", fmt.Sprintf("%d (%d act/%d pin)", totalPages, totalActive, totalPinned), ColIce)
 					renderAtlasMetric(c.KeyStr("images"), "Cached Images", fmt.Sprintf("%d (%s)", atlas.ImageCount, fmtBytes(atlas.ImageBytes)), ColOrange)
 				})

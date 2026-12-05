@@ -2,6 +2,7 @@ package devtools
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/ekesti/etch/gfx/geom"
@@ -131,6 +132,16 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 	}
 	selectedLayer := st.SelectedLayerID.Get(c)
 	filterText := st.TreeFilter.Get(c)
+	var jumpFocus JumpFocus
+	if st.JumpFocus != nil {
+		jumpFocus = st.JumpFocus.Get(c)
+	}
+	var spotlightNodeID uint64
+	if jumpFocus.Tab == TabElements && strings.HasPrefix(jumpFocus.TargetKey, "node:") {
+		if id, err := strconv.ParseUint(strings.TrimPrefix(jumpFocus.TargetKey, "node:"), 10, 64); err == nil {
+			spotlightNodeID = id
+		}
+	}
 
 	st.mu.RLock()
 	nodes := st.Nodes
@@ -202,10 +213,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 						Shrink(0).
 						Cursor(input.CursorPointer).
 						OnClick(func(*ui.InputEvent) {
-							st.ActiveLens.Set(LensL2)
-							if firstIssueID != 0 {
-								st.SelectNode(firstIssueID)
-							}
+							st.JumpToElement(firstIssueID)
 						}).
 						Access(ui.Access{
 							Role:    input.RoleButton,
@@ -214,10 +222,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 							Actions: input.ActionPress,
 							OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 								if kind == input.AccessPress {
-									st.ActiveLens.Set(LensL2)
-									if firstIssueID != 0 {
-										st.SelectNode(firstIssueID)
-									}
+									st.JumpToElement(firstIssueID)
 									return true
 								}
 								return false
@@ -328,7 +333,7 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 
 			// Never include HoveredNodeID in VirtualList Version: hover must not rebuild row
 			// subtrees or drop in-flight pointer clicks across tree rows and badges.
-			vlVer := mem.flatVer ^ (selectedID * 0x9e3779b97f4a7c15) ^ (pinnedFlexRev * 0xc2b2ae3d27d4eb4f)
+			vlVer := mem.flatVer ^ (selectedID * 0x9e3779b97f4a7c15) ^ (pinnedFlexRev * 0xc2b2ae3d27d4eb4f) ^ (spotlightNodeID * 0x517cc1b727220a95)
 
 			ui.Box(c.KeyStr("tree-vl-box")).
 				W(ui.Fill).
@@ -384,9 +389,12 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 							}
 							rowID := row.id
 							isSel := rowID == selectedID
+							isSpot := spotlightNodeID != 0 && rowID == spotlightNodeID
 
 							rowBg := ColPlate
-							if isSel {
+							if isSpot {
+								rowBg = ColIceFill.WithAlpha(0.75)
+							} else if isSel {
 								rowBg = ColActive
 							}
 
@@ -397,7 +405,9 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 								Gap(4).
 								Align(ui.AlignSpaceBetween, ui.AlignCenter).
 								Bg(rowBg)
-							if !isSel {
+							if isSpot {
+								rh = rh.Border(ui.Border{Sides: [4]float32{0, 0, 0, 2.5}, Color: ColIce})
+							} else if !isSel {
 								rh = rh.HoverBg(ColHover)
 							}
 							rh.
