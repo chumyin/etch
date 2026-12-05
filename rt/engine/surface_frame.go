@@ -259,21 +259,34 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 		return driver.OutcomeHandled
 	}
 
-	if hadUIWork && s.AccessibilityOn() && s.cb.OnAccess != nil &&
-		dirty&(content.DirtyTree|content.DirtyLayout|content.DirtyAccess) != 0 {
-		var tAccess time.Duration
-		if wantPhases {
-			tAccess = driver.MonotonicNow()
+	if hadUIWork && s.AccessibilityOn() && s.cb.OnAccess != nil {
+		runAccess := dirty&(content.DirtyTree|content.DirtyLayout|content.DirtyAccess) != 0
+		motionActiveNow := motionActive || scrollGestureActive
+		if !runAccess && (dirty&content.DirtyMotion != 0 || s.pendingMotionAccess) {
+			const motionAccessInterval = 100 * time.Millisecond
+			if !motionActiveNow || s.lastMotionAccessNS == 0 || wallNow-s.lastMotionAccessNS >= motionAccessInterval {
+				runAccess = true
+			} else {
+				s.pendingMotionAccess = true
+			}
 		}
-		accLocked := s.lockUI()
-		s.cb.OnAccess(s)
-		s.unlockUI(accLocked)
-		if s.detached.Load() {
-			s.inRenderFrame.Store(false)
-			return driver.OutcomeHandled
-		}
-		if wantPhases {
-			rec.Phases[probe.PhaseAccess] = max(driver.MonotonicNow()-tAccess, 0)
+		if runAccess {
+			var tAccess time.Duration
+			if wantPhases {
+				tAccess = driver.MonotonicNow()
+			}
+			accLocked := s.lockUI()
+			s.cb.OnAccess(s)
+			s.unlockUI(accLocked)
+			if s.detached.Load() {
+				s.inRenderFrame.Store(false)
+				return driver.OutcomeHandled
+			}
+			if wantPhases {
+				rec.Phases[probe.PhaseAccess] = max(driver.MonotonicNow()-tAccess, 0)
+			}
+			s.lastMotionAccessNS = wallNow
+			s.pendingMotionAccess = false
 		}
 	}
 

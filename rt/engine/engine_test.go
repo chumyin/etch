@@ -1267,6 +1267,7 @@ func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:  200,
 		Height: 160,
+		Probe:  probe.NewRecorder(false),
 		Callbacks: engine.Callbacks{
 			OnBuild: func(s *engine.Surface, _ content.DirtyScope) {
 				sc := s.Scene()
@@ -1337,7 +1338,7 @@ func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 
 func TestSurfaceEventClockIsolatedFromFutureTargetPresent(t *testing.T) {
 	t.Parallel()
-	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 160, Height: 120})
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 160, Height: 120, Probe: probe.NewRecorder(false)})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
 	}
@@ -1923,5 +1924,68 @@ func TestSurfaceAndHarnessInteractionSeams(t *testing.T) {
 		syncTest.Upsert(an)
 	}); allocs != 0 || engine.AccessSyncDirtyForTest(syncTest) {
 		t.Fatalf("expected 0 allocs and dirty=false on identical AccessSync.Upsert, got allocs=%v dirty=%v", allocs, engine.AccessSyncDirtyForTest(syncTest))
+	}
+}
+
+func TestSurfaceMotionAccessThrottleAndFlushOnSettle(t *testing.T) {
+	t.Parallel()
+	var accessCalls int
+	rec := probe.NewRecorderMask(probe.MaskFrame | probe.MaskPhases)
+	accSync := engine.NewAccessSync()
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
+		Width:  320,
+		Height: 240,
+		Scale:  1,
+		Probe:  rec,
+		Callbacks: engine.Callbacks{
+			OnAccess: func(s *engine.Surface) {
+				accessCalls++
+				accSync.Reset()
+				accSync.Upsert(input.AccessNode{ID: 1, Role: input.RoleGroup, Label: "Root"})
+				accSync.Flush(s)
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	h.SetAccessibility(true)
+	h.StepFrame(0)
+	if !h.Surface.DevL1State().Surface.AccessOn {
+		t.Fatal("expected DevL1State.Surface.AccessOn=true when AccessibilityOn is enabled")
+	}
+	initialCalls := accessCalls
+
+	// Attach an active spring so motionActiveNow stays true across 8.33ms frames (< 100ms).
+	h.Surface.Motion().AddSpring(motion.SpringSnappy, 0, 100, nil)
+	const frameDT = 8333 * time.Microsecond
+	for range 6 {
+		h.Surface.MarkDirty(content.DirtyMotion)
+		h.StepFrame(frameDT)
+	}
+	// First tick runs AX (>=100ms since wall=0 or last), remaining 5 ticks within 50ms must throttle AX!
+	burstCalls := accessCalls - initialCalls
+	if burstCalls > 2 {
+		t.Fatalf("expected motion AX sync to throttle across 50ms 120Hz burst, got %d calls", burstCalls)
+	}
+	// Advance until spring settles and verify pending motion AX flushes immediately on settle.
+	settled := false
+	for range 240 {
+		h.StepFrame(frameDT)
+		if h.Surface.Motion().ActiveCount() == 0 {
+			settled = true
+			break
+		}
+	}
+	if !settled {
+		t.Fatal("expected spring to settle")
+	}
+	if accessCalls <= initialCalls+burstCalls {
+		t.Fatalf("expected pending motion AX sync to flush once motion settled, calls stayed %d", accessCalls)
+	}
+	if recs := rec.Recent(nil); len(recs) == 0 || recs[len(recs)-1].Phases[probe.PhaseAccess] == 0 {
+		t.Fatalf("expected final settle AX call attributed under PhaseAccess, last=%+v", recs)
 	}
 }

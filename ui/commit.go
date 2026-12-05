@@ -140,9 +140,6 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 		if v.imeActive && dirty&input.DirtyMotion != 0 {
 			v.syncTextInput()
 		}
-		if dirty&input.DirtyMotion != 0 && dirty&input.DirtyAccess == 0 && s.AccessibilityOn() {
-			v.onAccess(s)
-		}
 		if v.dev != nil && dirty != 0 {
 			v.syncDevOverlayIfActive(false)
 		}

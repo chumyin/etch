@@ -261,8 +261,15 @@ type ctlSummaryPayload struct {
 	PhaseMax       []time.Duration `json:"PhaseMax"`
 	AvgUploadBytes uint64          `json:"AvgUploadBytes"`
 	FullDamageCnt  int             `json:"FullDamageCnt"`
-	ClipTierMax    []uint16        `json:"ClipTierMax"`
-	WakeHist       []uint64        `json:"WakeHist"`
+	ClipTierMax     []uint16        `json:"ClipTierMax"`
+	WakeHist        []uint64        `json:"WakeHist"`
+	ActiveIntervals int             `json:"ActiveIntervals"`
+	DtP50           time.Duration   `json:"DtP50"`
+	DtP90           time.Duration   `json:"DtP90"`
+	DtP95           time.Duration   `json:"DtP95"`
+	DtMax           time.Duration   `json:"DtMax"`
+	MissedVSyncCnt  int             `json:"MissedVSyncCnt"`
+	EffectiveFPS    float64         `json:"EffectiveFPS"`
 }
 
 func FormatSummaryHuman(data json.RawMessage, st term.Styler) string {
@@ -294,6 +301,22 @@ func FormatSummaryHuman(data json.RawMessage, st term.Styler) string {
 		st.Gray("pipeline:"),
 		s.FullDamageCnt, s.ColdResumeCnt, s.OverlayFrames,
 	)
+	if s.ActiveIntervals > 0 {
+		missedPct := 100 * float64(s.MissedVSyncCnt) / float64(s.ActiveIntervals)
+		missedStr := st.Green(fmt.Sprintf("%d/%d (%.1f%%)", s.MissedVSyncCnt, s.ActiveIntervals, missedPct))
+		if s.MissedVSyncCnt > 0 {
+			missedStr = st.BoldRed(fmt.Sprintf("%d/%d (%.1f%%)", s.MissedVSyncCnt, s.ActiveIntervals, missedPct))
+		}
+		fmt.Fprintf(&b, "\n  %-12s fps=%.1f  dt_p50=%s  dt_p90=%s  dt_p95=%s  dt_max=%s  missed_vsync=%s",
+			st.Gray("cadence:"),
+			s.EffectiveFPS,
+			term.FormatDuration(s.DtP50),
+			colorDuration(st, s.DtP90, 9*time.Millisecond, 12*time.Millisecond),
+			colorDuration(st, s.DtP95, 10*time.Millisecond, 14*time.Millisecond),
+			colorDuration(st, s.DtMax, 12*time.Millisecond, 18*time.Millisecond),
+			missedStr,
+		)
+	}
 
 	var phases []string
 	for i, name := range probePhaseNames {

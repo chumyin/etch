@@ -544,7 +544,12 @@ func (m *mountManager) postRefreshDone(onDone func(), bump bool) {
 		}
 		m.wakeDevSurfaceOnMain()
 		m.h.syncOverlayFromMount()
-		m.h.renderCompositeOnMain()
+		if m.h.surf != nil && !m.h.surf.Occluded() {
+			now := m.h.nowFn()
+			if m.h.overlay.NeedsRender(now) || (m.h.overlay.hasPrevRect() && !m.h.overlay.IsActive(now)) {
+				m.h.surf.RequestFrame(driver.FramePaced)
+			}
+		}
 	})
 }
 

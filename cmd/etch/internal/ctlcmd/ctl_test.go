@@ -247,3 +247,16 @@ func TestInteractiveTreeBrowserNavigation(t *testing.T) {
 		t.Fatalf("expected highlight calls ending with 0 (off) on quit, got %v", highlighted)
 	}
 }
+
+func TestCtlSummaryCadenceAndAliasNormalization(t *testing.T) {
+	t.Parallel()
+	cmd, err := buildCtlCommand("l1-state", []string{"l1-state"}, defaultCtlCLIOpts())
+	if err != nil || cmd != "l1-state" {
+		t.Fatalf("buildCtlCommand l1-state = (%q, %v)", cmd, err)
+	}
+	raw := []byte(`{"TotalFrames":120,"Wakeups":120,"RootRebuilds":1,"JankCount":0,"Buffered":120,"TotalP50":600000,"TotalP95":900000,"TotalMax":1200000,"ActiveIntervals":100,"DtP50":8333333,"DtP90":8400000,"DtP95":16666667,"DtMax":16700000,"MissedVSyncCnt":10,"EffectiveFPS":110.2}`)
+	out := FormatSummaryHuman(raw, term.NewStyler(io.Discard, true))
+	if !strings.Contains(out, "cadence:") || !strings.Contains(out, "fps=110.2") || !strings.Contains(out, "missed_vsync=10/100") {
+		t.Fatalf("expected cadence summary line in formatted output, got:\n%s", out)
+	}
+}

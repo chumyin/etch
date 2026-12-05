@@ -266,10 +266,17 @@ type Summary struct {
 	PhaseP95       [PhaseCount]time.Duration
 	PhaseMax       [PhaseCount]time.Duration
 	AvgUploadBytes uint64
-	FullDamageCnt  int
-	ClipTierMax    [4]uint16
-	WakeHist       [WakeCount]uint64
-	DirtyHist      [8]uint64
+	FullDamageCnt   int
+	ClipTierMax     [4]uint16
+	WakeHist        [WakeCount]uint64
+	DirtyHist       [8]uint64
+	ActiveIntervals int
+	DtP50           time.Duration
+	DtP90           time.Duration
+	DtP95           time.Duration
+	DtMax           time.Duration
+	MissedVSyncCnt  int
+	EffectiveFPS    float64
 }
 
 type probeStore struct {
@@ -937,6 +944,38 @@ func (r *Recorder) Summary() Summary {
 		slices.Sort(buf[:sampleN])
 		s.PhaseP95[ph] = buf[p95Idx]
 		s.PhaseMax[ph] = buf[sampleN-1]
+	}
+
+	var dtSum time.Duration
+	dtN := 0
+	for i := 1; i < n; i++ {
+		dt := snap[i].Timestamp - snap[i-1].Timestamp
+		if dt <= 0 || dt >= 50*time.Millisecond {
+			continue
+		}
+		buf[dtN] = dt
+		dtN++
+		dtSum += dt
+		budget := snap[i].FrameBudget
+		if budget <= 0 {
+			budget = 16666667 * time.Nanosecond
+		}
+		if dt > budget+budget/4 {
+			s.MissedVSyncCnt++
+		}
+	}
+	if dtN > 0 {
+		s.ActiveIntervals = dtN
+		slices.Sort(buf[:dtN])
+		dtP90Idx := min(max(((dtN*90+99)/100)-1, 0), dtN-1)
+		dtP95Idx := min(max(((dtN*95+99)/100)-1, 0), dtN-1)
+		s.DtP50 = buf[(dtN-1)/2]
+		s.DtP90 = buf[dtP90Idx]
+		s.DtP95 = buf[dtP95Idx]
+		s.DtMax = buf[dtN-1]
+		if avgNS := float64(dtSum.Nanoseconds()) / float64(dtN); avgNS > 0 {
+			s.EffectiveFPS = 1e9 / avgNS
+		}
 	}
 	return s
 }

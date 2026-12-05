@@ -246,7 +246,7 @@ type L1SurfaceInfo struct {
 	Scale           float32  `json:"scale"`
 	Visible         bool     `json:"visible"`
 	Focused         bool     `json:"focused"`
-	AccessOn        bool     `json:"access_on,omitempty"`
+	AccessOn        bool     `json:"access_on"`
 	ResidencyTier   string   `json:"residency_tier"`
 	ResidencyIdleNS int64    `json:"residency_idle_ns,omitempty"`
 	ResidencyNextNS int64    `json:"residency_next_ns,omitempty"`

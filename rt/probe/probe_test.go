@@ -365,3 +365,36 @@ func TestMaskParsingLazyStorageJankAndDeltas(t *testing.T) {
 		t.Fatalf("Release did not clear store cleanly: hasStorage=%v epoch=%d frames=%d", r.HasStorage(), r.Epoch(), r.Frames())
 	}
 }
+
+func TestProbeSummaryCadenceAndMissedVSync(t *testing.T) {
+	t.Parallel()
+	r := NewRecorderMask(MaskFrame)
+	const budget = 8333333 * time.Nanosecond
+	ts := time.Second
+	dts := []time.Duration{
+		8333 * time.Microsecond,
+		8333 * time.Microsecond,
+		16667 * time.Microsecond, // missed 120Hz VSync (> 8.33ms * 1.25)
+		8333 * time.Microsecond,
+		120 * time.Millisecond, // idle gap (>=50ms) ignored by active cadence
+		8333 * time.Microsecond,
+	}
+	r.Record(FrameRecord{Timestamp: ts, FrameBudget: budget, Total: 500 * time.Microsecond})
+	for _, dt := range dts {
+		ts += dt
+		r.Record(FrameRecord{Timestamp: ts, FrameBudget: budget, Total: 500 * time.Microsecond})
+	}
+	sum := r.Summary()
+	if sum.ActiveIntervals != 5 {
+		t.Fatalf("ActiveIntervals = %d, want 5", sum.ActiveIntervals)
+	}
+	if sum.MissedVSyncCnt != 1 {
+		t.Fatalf("MissedVSyncCnt = %d, want 1", sum.MissedVSyncCnt)
+	}
+	if sum.DtMax != 16667*time.Microsecond {
+		t.Fatalf("DtMax = %v, want 16.667ms", sum.DtMax)
+	}
+	if sum.EffectiveFPS <= 95 || sum.EffectiveFPS >= 115 {
+		t.Fatalf("EffectiveFPS = %.2f, want ~100", sum.EffectiveFPS)
+	}
+}

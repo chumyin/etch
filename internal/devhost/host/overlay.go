@@ -143,15 +143,24 @@ func (o *Overlay) SetAppLayers(layers []scene.LayerGPU) {
 // picker, override, and warning/jank badges, requesting a step on next BuildPlan.
 func (o *Overlay) SetDevToolsState(st *devtools.Store, devToolsOpen, inWindowOpen bool, cfg ctl.MountConfig, overrideActive, scrubActive bool, warnCount, jankCount int) {
 	o.mu.Lock()
-	o.store = st
-	o.devToolsOpen = devToolsOpen
-	o.inWindowOpen = inWindowOpen
-	o.inWindowCfg = cfg
-	o.overrideActive = overrideActive
-	o.scrubActive = scrubActive
-	o.warnCount = warnCount
-	o.jankCount = jankCount
-	o.forceStep = true
+	if o.store != st ||
+		o.devToolsOpen != devToolsOpen ||
+		o.inWindowOpen != inWindowOpen ||
+		o.inWindowCfg != cfg ||
+		o.overrideActive != overrideActive ||
+		o.scrubActive != scrubActive ||
+		o.warnCount != warnCount ||
+		o.jankCount != jankCount {
+		o.store = st
+		o.devToolsOpen = devToolsOpen
+		o.inWindowOpen = inWindowOpen
+		o.inWindowCfg = cfg
+		o.overrideActive = overrideActive
+		o.scrubActive = scrubActive
+		o.warnCount = warnCount
+		o.jankCount = jankCount
+		o.forceStep = true
+	}
 	o.mu.Unlock()
 }
 
@@ -462,9 +471,9 @@ func (o *Overlay) needsRenderLocked(now time.Time) (need bool, st *devtools.Stor
 		o.lastSnap.detail != o.detail ||
 		o.lastSnap.devToolsOpen != o.devToolsOpen ||
 		o.lastSnap.inWindowOpen != o.inWindowOpen ||
-		o.lastSnap.inWindowEdge != o.inWindowCfg.Edge ||
-		o.lastSnap.inWindowW != o.inWindowCfg.Width ||
-		o.lastSnap.inWindowH != o.inWindowCfg.Height ||
+		(o.inWindowOpen && (o.lastSnap.inWindowEdge != o.inWindowCfg.Edge ||
+			o.lastSnap.inWindowW != o.inWindowCfg.Width ||
+			o.lastSnap.inWindowH != o.inWindowCfg.Height)) ||
 		o.lastSnap.overrideActive != o.overrideActive ||
 		o.lastSnap.scrubActive != o.scrubActive ||
 		o.lastSnap.warnCount != o.warnCount ||
@@ -472,7 +481,7 @@ func (o *Overlay) needsRenderLocked(now time.Time) (need bool, st *devtools.Stor
 		o.lastSnap.pickerActive != pickerActive ||
 		o.lastSnap.hoveredNodeID != hoveredNodeID ||
 		o.lastSnap.selectedNodeID != selectedNodeID ||
-		o.lastSnap.storeRev != storeRev ||
+		((o.inWindowOpen || inspectorActive) && o.lastSnap.storeRev != storeRev) ||
 		o.lastSnap.pinnedFlexRev != pinnedFlexRev ||
 		o.lastSnap.pinnedFlexCount != pinnedFlexCount ||
 		o.lastSnap.showAuditOverlay != showAuditOverlay {

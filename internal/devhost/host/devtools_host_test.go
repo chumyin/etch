@@ -642,6 +642,31 @@ func TestSurfaceFrameSinglePresentAndStationaryPillNeedsRender(t *testing.T) {
 		t.Fatalf("expected SurfaceShown to clear needPresentOnShow and present once (2), got needPresent=%v presents=%d",
 			h.needPresentOnShow, spyR.presents.Load())
 	}
+
+	// Background store Rev bump (e.g. 100ms perf streaming while DevTools isn't in-window)
+	// must NOT invalidate stationary app pill NeedsRender or force an extra Present.
+	st := h.Store()
+	h.onMainSync(func() {
+		h.syncOverlayFromMount()
+		h.renderCompositeOnMain()
+	})
+	beforePerfPresents := spyR.presents.Load()
+	prevRev := st.Rev.Peek()
+	h.mount.postRefreshDone(nil, true)
+	revDeadline := time.Now().Add(time.Second)
+	for time.Now().Before(revDeadline) && st.Rev.Peek() == prevRev {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if st.Rev.Peek() == prevRev {
+		t.Fatal("expected postRefreshDone to bump store rev")
+	}
+	if h.overlay.NeedsRender(now) {
+		t.Fatal("expected stationary pill NeedsRender=false after background store Rev bump")
+	}
+	if spyR.presents.Load() != beforePerfPresents {
+		t.Fatalf("expected postRefreshDone not to trigger synchronous app Present (got %d, want %d)",
+			spyR.presents.Load(), beforePerfPresents)
+	}
 }
 
 func TestEarlyFrameAckBeforePresentAndRefreshRate(t *testing.T) {

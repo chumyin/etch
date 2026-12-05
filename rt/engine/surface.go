@@ -99,10 +99,12 @@ type Surface struct {
 	driverW         int
 	driverH         int
 	driverScale     float32
-	visible         bool
-	focused         bool
-	accessOn        bool
-	shortcutCapture bool
+	visible             bool
+	focused             bool
+	accessOn            bool
+	lastMotionAccessNS  time.Duration
+	pendingMotionAccess bool
+	shortcutCapture     bool
 	hasPointerPos   bool
 	lastPointerX    float32
 	lastPointerY    float32
