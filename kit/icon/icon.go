@@ -4,6 +4,7 @@ import (
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/paint"
+	"github.com/ekesti/etch/gfx/svg"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -15,6 +16,7 @@ type Path struct {
 	Stroke      bool
 	FillRule    paint.FillRule
 	StrokeWidth float32
+	compiled    paint.Path
 }
 
 // Def defines a reusable multi-path vector icon in viewBox coordinates.
@@ -30,9 +32,11 @@ type Def struct {
 func StrokeDef(name string, viewBox, strokeW float32, d ...string) Def {
 	paths := make([]Path, len(d))
 	for i, s := range d {
+		cmds := MustParsePath(s)
 		paths[i] = Path{
-			Cmds:   MustParsePath(s),
-			Stroke: true,
+			Cmds:     cmds,
+			Stroke:   true,
+			compiled: paint.WrapPath(cmds),
 		}
 	}
 	return Def{
@@ -48,10 +52,12 @@ func StrokeDef(name string, viewBox, strokeW float32, d ...string) Def {
 func FillDef(name string, viewBox float32, d ...string) Def {
 	paths := make([]Path, len(d))
 	for i, s := range d {
+		cmds := MustParsePath(s)
 		paths[i] = Path{
-			Cmds:     MustParsePath(s),
+			Cmds:     cmds,
 			Fill:     true,
 			FillRule: paint.FillNonZero,
+			compiled: paint.WrapPath(cmds),
 		}
 	}
 	return Def{
@@ -134,14 +140,22 @@ func Icon(c *ui.Ctx, def Def, opts ...IconOpts) ui.Handle {
 				continue
 			}
 			if pt.Fill {
-				p.FillPath(pt.Cmds, pt.FillRule, col)
+				if !pt.compiled.Empty() {
+					p.FillCompiledPath(pt.compiled, pt.FillRule, col)
+				} else {
+					p.FillPath(pt.Cmds, pt.FillRule, col)
+				}
 			}
 			if pt.Stroke || !pt.Fill {
 				sw := pt.StrokeWidth
 				if sw <= 0 {
 					sw = strokeW
 				}
-				p.StrokePath(pt.Cmds, sw, col)
+				if !pt.compiled.Empty() {
+					p.StrokeCompiledPath(pt.compiled, sw, col)
+				} else {
+					p.StrokePath(pt.Cmds, sw, col)
+				}
 			}
 		}
 		p.PopTransform()
@@ -211,5 +225,36 @@ func Image(c *ui.Ctx, img gpu.ImageHandle, opts ...ImageOpts) ui.Handle {
 			return
 		}
 		p.Image(bounds, radii, img, uv, tint)
+	})
+}
+
+// SVG renders a compiled *svg.Doc inside UI layout using native GPU curves.
+func SVG(c *ui.Ctx, doc *svg.Doc, opts ...ui.SVGOpts) ui.Handle {
+	return ui.SVG(c, doc, opts...)
+}
+
+// IconFromSVG renders a compiled *svg.Doc as a monochrome square icon tinted with Color.
+func IconFromSVG(c *ui.Ctx, doc *svg.Doc, opts ...IconOpts) ui.Handle {
+	var o IconOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	sz := o.Size
+	if sz <= 0 {
+		sz = 16
+	}
+	col := o.Color
+	if col.A <= 0 {
+		col = ui.RGBA(1, 1, 1, 1)
+	}
+	return ui.SVG(c, doc, ui.SVGOpts{
+		W:            sz,
+		H:            sz,
+		CurrentColor: col,
+		Tint:         col,
+		HasTint:      true,
+		Fit:          svg.FitContain,
+		Label:        o.Label,
+		TestID:       o.TestID,
 	})
 }
