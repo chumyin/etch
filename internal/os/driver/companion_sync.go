@@ -1,0 +1,228 @@
+package driver
+
+import "sync"
+
+// SupportsAttachedPanel reports whether b supports non-activating external
+// companion panels mounted outside a parent window's frame.
+func SupportsAttachedPanel(b Backend) bool {
+	if b == nil {
+		return false
+	}
+	ap, ok := b.(AttachedPanelBackend)
+	return ok && ap.SupportsAttachedPanel()
+}
+
+// CompanionTracker keeps an external companion Window positioned flush against
+// an outer boundary of its parent Window within the parent's display work area.
+type CompanionTracker struct {
+	mu           sync.Mutex
+	b            Backend
+	parent       Window
+	companion    Window
+	edge         CompanionEdge
+	activeEdge   CompanionEdge
+	size         Size
+	gap          int
+	bounds       Rect
+	inFullScreen bool
+	hiddenByFS   bool
+}
+
+// NewCompanionTracker creates a tracker for parent and companion and computes the
+// initial companion placement when both windows are non-nil.
+func NewCompanionTracker(b Backend, parent, companion Window, edge CompanionEdge, size Size, gap int) *CompanionTracker {
+	t := &CompanionTracker{
+		b:          b,
+		parent:     parent,
+		companion:  companion,
+		edge:       edge,
+		activeEdge: edge,
+		size:       size,
+		gap:        gap,
+	}
+	if parent != nil && companion != nil {
+		t.Sync()
+	}
+	return t
+}
+
+// Sync recomputes companion bounds via PlaceCompanion against the parent's
+// display work area and applies them via SetBounds without stealing focus.
+func (t *CompanionTracker) Sync() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	if t.inFullScreen || t.parent == nil || t.companion == nil {
+		t.mu.Unlock()
+		return
+	}
+	b := t.b
+	parent := t.parent
+	companion := t.companion
+	edge := t.edge
+	size := t.size
+	gap := t.gap
+	t.mu.Unlock()
+
+	if isWindowClosed(parent) || isWindowClosed(companion) {
+		return
+	}
+
+	parentBounds := parent.Bounds()
+	workArea := workAreaForParent(b, parentBounds)
+	r, actualEdge := PlaceCompanion(parentBounds, edge, size, gap, workArea)
+
+	t.mu.Lock()
+	t.bounds = r
+	t.activeEdge = actualEdge
+	t.mu.Unlock()
+
+	companion.SetBounds(r)
+}
+
+// SetEdge sets the preferred companion edge and re-syncs bounds.
+func (t *CompanionTracker) SetEdge(edge CompanionEdge) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.edge = edge
+	inFS := t.inFullScreen
+	t.mu.Unlock()
+	if !inFS {
+		t.Sync()
+	}
+}
+
+// SetSize sets the requested companion size and re-syncs bounds.
+func (t *CompanionTracker) SetSize(size Size) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.size = size
+	inFS := t.inFullScreen
+	t.mu.Unlock()
+	if !inFS {
+		t.Sync()
+	}
+}
+
+// ActiveEdge returns the effective edge computed by the most recent Sync.
+func (t *CompanionTracker) ActiveEdge() CompanionEdge {
+	if t == nil {
+		return CompanionRight
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.activeEdge
+}
+
+// Bounds returns the companion bounds computed by the most recent Sync.
+func (t *CompanionTracker) Bounds() Rect {
+	if t == nil {
+		return Rect{}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.bounds
+}
+
+// OnParentFullScreen transitions companion presentation when the parent enters
+// or exits Full Screen. When inFS is true it hides the external companion and
+// returns true to signal in-window fallback; when false it restores visibility
+// via ShowInactive (unless closed or previously hidden), re-syncs, and returns false.
+func (t *CompanionTracker) OnParentFullScreen(inFS bool) (fallbackInWindow bool) {
+	if t == nil {
+		return inFS
+	}
+	if inFS {
+		t.mu.Lock()
+		companion := t.companion
+		wasFS := t.inFullScreen
+		t.inFullScreen = true
+		if !wasFS && companion != nil && !isWindowClosed(companion) {
+			t.hiddenByFS = companion.IsVisible()
+		}
+		t.mu.Unlock()
+
+		if companion != nil && !isWindowClosed(companion) {
+			companion.Hide()
+		}
+		return true
+	}
+
+	t.mu.Lock()
+	companion := t.companion
+	shouldShow := t.hiddenByFS
+	t.inFullScreen = false
+	t.hiddenByFS = false
+	t.mu.Unlock()
+
+	if companion != nil && !isWindowClosed(companion) {
+		if shouldShow {
+			companion.ShowInactive()
+		}
+		t.Sync()
+	}
+	return false
+}
+
+// BeginTextFocus preserves the parent window's active appearance while the
+// companion temporarily holds key focus for text input.
+func (t *CompanionTracker) BeginTextFocus() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	parent := t.parent
+	t.mu.Unlock()
+	if parent != nil && !isWindowClosed(parent) {
+		parent.SetActiveAppearance(true)
+	}
+}
+
+// EndTextFocus returns key focus to the parent window and restores its normal
+// active appearance tracking when temporary companion text focus ends.
+func (t *CompanionTracker) EndTextFocus() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	parent := t.parent
+	t.mu.Unlock()
+	if parent != nil && !isWindowClosed(parent) {
+		parent.Focus()
+		parent.SetActiveAppearance(false)
+	}
+}
+
+func workAreaForParent(b Backend, parentBounds Rect) Rect {
+	if b == nil {
+		return Rect{}
+	}
+	scr := b.Screen()
+	if scr == nil {
+		return Rect{}
+	}
+	displays := scr.Displays()
+	if len(displays) == 0 {
+		return Rect{}
+	}
+	workArea := WorkAreaFor(parentBounds, displays)
+	if workArea.Width <= 0 || workArea.Height <= 0 {
+		workArea = PrimaryWorkArea(displays)
+	}
+	return workArea
+}
+
+func isWindowClosed(w Window) bool {
+	if w == nil {
+		return true
+	}
+	if c, ok := w.(interface{ IsClosed() bool }); ok {
+		return c.IsClosed()
+	}
+	return false
+}

@@ -959,6 +959,10 @@ func (w *window) ShowInactive() {
 		w.showOverFlyout(false)
 		return
 	}
+	if w.isAttachedPanel() {
+		w.showAttachedPanelInactive()
+		return
+	}
 	w.showAboveParent(false)
 }
 
@@ -1025,6 +1029,10 @@ func (w *window) Focus() {
 	}
 	if w.opts.Flyout != nil {
 		w.Show() // the key window only when it takes the keyboard
+		return
+	}
+	if w.isAttachedPanel() {
+		w.focusAttachedPanel()
 		return
 	}
 	w.hiddenWithParent, w.hidMiniaturized = false, false
@@ -1236,6 +1244,9 @@ func (w *window) SetVibrancy(material string) {
 // is. NSVisualEffectView has a public setting for it (its state, which
 // SetVibrancy sets); NSGlassEffectView has none.
 func (w *window) SetActiveAppearance(v bool) {
+	if w.closed || w.win == 0 {
+		return
+	}
 	w.keepActive = v
 	if respondsTo(w.win, "_setForceMainAppearance:") {
 		send(w.win, "_setForceMainAppearance:", boolArg(v))

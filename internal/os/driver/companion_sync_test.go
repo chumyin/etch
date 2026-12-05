@@ -1,0 +1,351 @@
+package driver_test
+
+import (
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/internal/os/mock"
+)
+
+type testWinHandler struct {
+	mu       sync.Mutex
+	onSync   func()
+	focused  atomic.Int32
+	blurred  atomic.Int32
+	resized  atomic.Int32
+	moved    atomic.Int32
+	closed   atomic.Int32
+	inFS     atomic.Bool
+}
+
+func (h *testWinHandler) ShouldClose() bool { return true }
+func (h *testWinHandler) Closed()           { h.closed.Add(1) }
+func (h *testWinHandler) Focused()          { h.focused.Add(1) }
+func (h *testWinHandler) Blurred()          { h.blurred.Add(1) }
+func (h *testWinHandler) MenuItemClicked(int) {
+}
+func (h *testWinHandler) Resized() {
+	h.resized.Add(1)
+	h.mu.Lock()
+	fn := h.onSync
+	h.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+func (h *testWinHandler) Moved() {
+	h.moved.Add(1)
+	h.mu.Lock()
+	fn := h.onSync
+	h.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+func (h *testWinHandler) Minimized()        {}
+func (h *testWinHandler) Restored()         {}
+func (h *testWinHandler) Maximized()        {}
+func (h *testWinHandler) Unmaximized()      {}
+func (h *testWinHandler) EnteredFullScreen() {
+	h.inFS.Store(true)
+}
+func (h *testWinHandler) LeftFullScreen() {
+	h.inFS.Store(false)
+}
+func (h *testWinHandler) TitleBarChanged() {}
+func (h *testWinHandler) SurfaceEvent(driver.SurfaceEvent) driver.EventOutcome {
+	return driver.OutcomeIgnored
+}
+
+func (h *testWinHandler) setOnSync(fn func()) {
+	h.mu.Lock()
+	h.onSync = fn
+	h.mu.Unlock()
+}
+
+type bareBackend struct {
+	driver.Backend
+}
+
+func setTestDisplays(t *testing.T, displays []driver.Display) {
+	t.Helper()
+	prev := mock.Displays
+	mock.Displays = displays
+	t.Cleanup(func() {
+		mock.Displays = prev
+	})
+}
+
+func newCompanionPair(t *testing.T, attachedSupported bool, parentBounds driver.Rect) (*mock.Backend, *mock.Window, *mock.Window, *testWinHandler, *testWinHandler) {
+	t.Helper()
+	b := mock.New()
+	b.AttachedPanelSupported = attachedSupported
+
+	ph := &testWinHandler{}
+	pw, err := b.NewWindow(&driver.WindowOptions{
+		Title:  "Parent",
+		X:      parentBounds.X,
+		Y:      parentBounds.Y,
+		Width:  parentBounds.Width,
+		Height: parentBounds.Height,
+	}, ph)
+	if err != nil {
+		t.Fatalf("NewWindow(parent) failed: %v", err)
+	}
+
+	ch := &testWinHandler{}
+	cw, err := b.NewWindow(&driver.WindowOptions{
+		Title:         "Companion",
+		Parent:        pw,
+		Panel:         true,
+		AttachedPanel: true,
+		Width:         320,
+		Height:        parentBounds.Height,
+	}, ch)
+	if err != nil {
+		t.Fatalf("NewWindow(companion) failed: %v", err)
+	}
+
+	return b, pw.(*mock.Window), cw.(*mock.Window), ph, ch
+}
+
+func TestSupportsAttachedPanel(t *testing.T) {
+	if driver.SupportsAttachedPanel(nil) {
+		t.Fatal("SupportsAttachedPanel(nil) = true, want false")
+	}
+
+	b := mock.New()
+	if driver.SupportsAttachedPanel(b) {
+		t.Fatal("SupportsAttachedPanel(false) = true, want false")
+	}
+
+	b.AttachedPanelSupported = true
+	if !driver.SupportsAttachedPanel(b) {
+		t.Fatal("SupportsAttachedPanel(true) = false, want true")
+	}
+
+	if driver.SupportsAttachedPanel(bareBackend{}) {
+		t.Fatal("SupportsAttachedPanel(bareBackend) = true, want false")
+	}
+}
+
+func TestCompanionTrackerSyncMoveResizeAndEdgeFlip(t *testing.T) {
+	setTestDisplays(t, []driver.Display{
+		{
+			ID:       1,
+			Label:    "Primary",
+			Primary:  true,
+			Bounds:   driver.Rect{X: 0, Y: 0, Width: 1440, Height: 900},
+			WorkArea: driver.Rect{X: 0, Y: 25, Width: 1440, Height: 875},
+		},
+		{
+			ID:       2,
+			Label:    "Secondary",
+			Bounds:   driver.Rect{X: 1440, Y: 0, Width: 1280, Height: 800},
+			WorkArea: driver.Rect{X: 1440, Y: 25, Width: 1280, Height: 775},
+		},
+	})
+
+	for _, attachedSupported := range []bool{true, false} {
+		name := "attached_unsupported"
+		if attachedSupported {
+			name = "attached_supported"
+		}
+		t.Run(name, func(t *testing.T) {
+			b, parent, comp, ph, ch := newCompanionPair(t, attachedSupported, driver.Rect{X: 400, Y: 100, Width: 600, Height: 400})
+			if got := driver.SupportsAttachedPanel(b); got != attachedSupported {
+				t.Fatalf("SupportsAttachedPanel = %v, want %v", got, attachedSupported)
+			}
+
+			comp.ShowInactive()
+			if !comp.IsVisible() {
+				t.Fatal("expected companion to be visible after ShowInactive")
+			}
+			if comp.IsFocused() || ch.focused.Load() != 0 {
+				t.Fatalf("ShowInactive stole focus: isFocused=%v focusedCallbacks=%d", comp.IsFocused(), ch.focused.Load())
+			}
+
+			tr := driver.NewCompanionTracker(b, parent, comp, driver.CompanionRight, driver.Size{Width: 320}, 8)
+
+			// Re-entrant read inside companion Resized callback must not deadlock.
+			ch.setOnSync(func() {
+				_ = tr.Bounds()
+				_ = tr.ActiveEdge()
+			})
+			ph.setOnSync(func() {
+				tr.Sync()
+			})
+
+			want := driver.Rect{X: 1008, Y: 100, Width: 320, Height: 400}
+			if tr.ActiveEdge() != driver.CompanionRight || tr.Bounds() != want || comp.Bounds() != want {
+				t.Fatalf("initial placement = (%+v, %v, comp=%+v), want (%+v, right)", tr.Bounds(), tr.ActiveEdge(), comp.Bounds(), want)
+			}
+
+			// Move parent near right edge of primary display -> auto-flip Right -> Left.
+			parent.SetBounds(driver.Rect{X: 900, Y: 100, Width: 500, Height: 400})
+			wantFlip := driver.Rect{X: 572, Y: 100, Width: 320, Height: 400}
+			if tr.ActiveEdge() != driver.CompanionLeft || tr.Bounds() != wantFlip || comp.Bounds() != wantFlip {
+				t.Fatalf("flipped placement = (%+v, %v, comp=%+v), want (%+v, left)", tr.Bounds(), tr.ActiveEdge(), comp.Bounds(), wantFlip)
+			}
+
+			// Resize parent back where right fits -> returns to CompanionRight with new height.
+			parent.SetBounds(driver.Rect{X: 300, Y: 150, Width: 500, Height: 450})
+			wantResized := driver.Rect{X: 808, Y: 150, Width: 320, Height: 450}
+			if tr.ActiveEdge() != driver.CompanionRight || tr.Bounds() != wantResized || comp.Bounds() != wantResized {
+				t.Fatalf("resized placement = (%+v, %v, comp=%+v), want (%+v, right)", tr.Bounds(), tr.ActiveEdge(), comp.Bounds(), wantResized)
+			}
+
+			// Move parent onto secondary display near its right edge (X+W = 2650, workR = 2720).
+			parent.SetBounds(driver.Rect{X: 2200, Y: 100, Width: 450, Height: 350})
+			wantSecondary := driver.Rect{X: 1872, Y: 100, Width: 320, Height: 350}
+			if tr.ActiveEdge() != driver.CompanionLeft || tr.Bounds() != wantSecondary || comp.Bounds() != wantSecondary {
+				t.Fatalf("secondary display flip = (%+v, %v, comp=%+v), want (%+v, left)", tr.Bounds(), tr.ActiveEdge(), comp.Bounds(), wantSecondary)
+			}
+
+			// SetEdge and SetSize immediately re-sync.
+			tr.SetEdge(driver.CompanionBottom)
+			tr.SetSize(driver.Size{Height: 180})
+			wantBottom := driver.Rect{X: 2200, Y: 458, Width: 450, Height: 180}
+			if tr.ActiveEdge() != driver.CompanionBottom || tr.Bounds() != wantBottom || comp.Bounds() != wantBottom {
+				t.Fatalf("bottom placement = (%+v, %v, comp=%+v), want (%+v, bottom)", tr.Bounds(), tr.ActiveEdge(), comp.Bounds(), wantBottom)
+			}
+
+			if comp.IsFocused() || ch.focused.Load() != 0 {
+				t.Fatalf("Sync/SetBounds unexpectedly focused companion: isFocused=%v focused=%d", comp.IsFocused(), ch.focused.Load())
+			}
+		})
+	}
+}
+
+func TestCompanionTrackerFullScreenFallbackAndRestore(t *testing.T) {
+	setTestDisplays(t, []driver.Display{
+		{
+			ID:       1,
+			Primary:  true,
+			Bounds:   driver.Rect{X: 0, Y: 0, Width: 1440, Height: 900},
+			WorkArea: driver.Rect{X: 0, Y: 25, Width: 1440, Height: 875},
+		},
+	})
+
+	for _, attachedSupported := range []bool{true, false} {
+		name := "attached_unsupported"
+		if attachedSupported {
+			name = "attached_supported"
+		}
+		t.Run(name, func(t *testing.T) {
+			b, parent, comp, _, ch := newCompanionPair(t, attachedSupported, driver.Rect{X: 200, Y: 100, Width: 600, Height: 400})
+			tr := driver.NewCompanionTracker(b, parent, comp, driver.CompanionRight, driver.Size{Width: 300}, 8)
+
+			// 1. Visible companion hides on FS enter (fallback=true) and restores inactive on exit (fallback=false).
+			comp.ShowInactive()
+			if !comp.IsVisible() {
+				t.Fatal("expected companion visible")
+			}
+
+			if !tr.OnParentFullScreen(true) {
+				t.Fatal("OnParentFullScreen(true) = false, want true (in-window fallback)")
+			}
+			if comp.IsVisible() {
+				t.Fatal("expected companion hidden while parent is in full screen")
+			}
+
+			// Parent resizing in full screen should not show or reposition the hidden companion.
+			parent.SetBounds(driver.Rect{X: 0, Y: 0, Width: 1440, Height: 900})
+			tr.Sync()
+			if comp.IsVisible() {
+				t.Fatal("companion became visible during full-screen Sync")
+			}
+
+			// Restore parent bounds and exit full screen.
+			parent.SetBounds(driver.Rect{X: 250, Y: 120, Width: 620, Height: 420})
+			if tr.OnParentFullScreen(false) {
+				t.Fatal("OnParentFullScreen(false) = true, want false")
+			}
+			if !comp.IsVisible() {
+				t.Fatal("expected companion restored via ShowInactive on full screen exit")
+			}
+			if comp.IsFocused() || ch.focused.Load() != 0 {
+				t.Fatalf("full-screen restore stole focus: isFocused=%v focused=%d", comp.IsFocused(), ch.focused.Load())
+			}
+			wantRestored := driver.Rect{X: 878, Y: 120, Width: 300, Height: 420}
+			if tr.Bounds() != wantRestored || comp.Bounds() != wantRestored {
+				t.Fatalf("restored bounds = (%+v, comp=%+v), want %+v", tr.Bounds(), comp.Bounds(), wantRestored)
+			}
+
+			// 2. Hidden companion stays hidden after exiting full screen.
+			comp.Hide()
+			if !tr.OnParentFullScreen(true) {
+				t.Fatal("OnParentFullScreen(true) while hidden = false, want true")
+			}
+			if tr.OnParentFullScreen(false) {
+				t.Fatal("OnParentFullScreen(false) while hidden = true, want false")
+			}
+			if comp.IsVisible() {
+				t.Fatal("explicitly hidden companion must stay hidden after full screen exit")
+			}
+
+			// 3. Closed companion stays closed/hidden after exiting full screen.
+			comp.ShowInactive()
+			if !tr.OnParentFullScreen(true) {
+				t.Fatal("OnParentFullScreen(true) = false, want true")
+			}
+			comp.Close()
+			if tr.OnParentFullScreen(false) {
+				t.Fatal("OnParentFullScreen(false) after close = true, want false")
+			}
+			if comp.IsVisible() {
+				t.Fatal("closed companion must not become visible after full screen exit")
+			}
+		})
+	}
+}
+
+func TestCompanionTrackerTextFocusAndConcurrency(t *testing.T) {
+	setTestDisplays(t, []driver.Display{
+		{
+			ID:       1,
+			Primary:  true,
+			Bounds:   driver.Rect{X: 0, Y: 0, Width: 1440, Height: 900},
+			WorkArea: driver.Rect{X: 0, Y: 25, Width: 1440, Height: 875},
+		},
+	})
+
+	b, parent, comp, ph, _ := newCompanionPair(t, true, driver.Rect{X: 200, Y: 100, Width: 600, Height: 400})
+	tr := driver.NewCompanionTracker(b, parent, comp, driver.CompanionRight, driver.Size{Width: 300}, 8)
+
+	tr.BeginTextFocus()
+	if !parent.ActiveAppearance() {
+		t.Fatal("expected parent ActiveAppearance=true during BeginTextFocus")
+	}
+	if ph.focused.Load() != 0 {
+		t.Fatalf("BeginTextFocus unexpectedly focused parent: %d", ph.focused.Load())
+	}
+
+	tr.EndTextFocus()
+	if parent.ActiveAppearance() {
+		t.Fatal("expected parent ActiveAppearance=false after EndTextFocus")
+	}
+	if ph.focused.Load() != 1 {
+		t.Fatalf("EndTextFocus parent Focus() count = %d, want 1", ph.focused.Load())
+	}
+
+	// Concurrent Sync and read operations under -race.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			for j := 0; j < 25; j++ {
+				if idx%2 == 0 {
+					tr.Sync()
+				} else {
+					_ = tr.Bounds()
+					_ = tr.ActiveEdge()
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+}
