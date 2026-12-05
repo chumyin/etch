@@ -399,7 +399,7 @@ func TestAuditShadowsLayersZOrderAndTextPaint(t *testing.T) {
 				Bg(ui.Hex(0x2244aa)).
 				Shadow(ui.Shadow{Blur: 8, OffsetY: 4, Color: ui.HexA(0xffffffaa)})
 			if !layered.Get(c) {
-				outer.Clip(ui.ClipNone)
+				outer.Clip(ui.ClipNone).ZOrder(0)
 			}
 			outer.Body(func() {
 				ui.Box(c.KeyStr("child")).Pos(6, 6).ZOrder(3).Size(ui.Fixed(16), ui.Fixed(16)).Bg(ui.Hex(0xffff00))
@@ -554,5 +554,41 @@ func TestClippedOuterShadowTracksTransformAndOpacity(t *testing.T) {
 	}
 	if got := tv.Harness.Surface.Scene().Layers().LiveCount(); got != 2 {
 		t.Fatalf("frame 4: expected 2 live layers (root + transform layer) after freeing clipLayer, got LiveCount=%d", got)
+	}
+}
+
+func TestZOrderContainerPaintsChildrenAboveOwnBackground(t *testing.T) {
+	tv := mustTestView(t, 200, 120, uitest.TestViewOptions{Backend: "software"}, func(c *ui.Ctx) {
+		ui.ZStack(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x111111)).Body(func() {
+			// Sibling underneath at ZOrder(5).
+			ui.Box(c.KeyStr("under")).Pos(10, 10).Size(ui.Px(160), ui.Px(80)).ZOrder(5).Bg(ui.Hex(0x1D4ED8))
+
+			// Container at ZOrder(12) whose children default to ZOrder(0):
+			// container Bg must paint above "under" (Z=5), yet BELOW its own child (Z=0).
+			ui.Row(c.KeyStr("banner")).
+				Float().
+				ZOrder(12).
+				Pos(20, 20).
+				Size(ui.Px(140), ui.Px(40)).
+				Bg(ui.Hex(0x181818)).
+				Align(ui.AlignStart, ui.AlignCenter).
+				Pad(ui.PadXY(12, 0)).
+				Body(func() {
+					ui.Box(c.KeyStr("child-dot")).Size(ui.Px(16), ui.Px(16)).Bg(ui.Hex(0xF59E0B))
+				})
+		})
+	})
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Child box at (32..48, 32..48) must be bright amber, NOT occluded by parent Bg (#181818).
+	childPx := pxAt(tv, 40, 40)
+	if childPx[0] < 200 || childPx[1] < 120 || childPx[2] > 40 {
+		t.Fatalf("expected child box to paint above parent ZOrder(12) Bg, got RGBA=%v", childPx)
+	}
+	// Parent container area outside child at (100, 40) must paint parent Bg (#181818) ABOVE sibling ZOrder(5) (#1D4ED8).
+	parentPx := pxAt(tv, 100, 40)
+	if parentPx[0] > 40 || parentPx[1] > 40 || parentPx[2] > 40 {
+		t.Fatalf("expected ZOrder(12) container Bg to paint above ZOrder(5) sibling, got RGBA=%v", parentPx)
 	}
 }

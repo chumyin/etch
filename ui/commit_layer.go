@@ -311,6 +311,9 @@ func (v *View) syncHitOrderSubtree(id NodeID, idx *hit.Index, order *uint32) boo
 }
 
 func (v *View) nodeNeedsLayer(n *hotNode) bool {
+	if n.zOrder != 0 && n.firstChild != 0 {
+		return true
+	}
 	if n.layoutFlags&layoutFlagScroll != 0 {
 		return true
 	}
