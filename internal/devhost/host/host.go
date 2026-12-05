@@ -185,6 +185,9 @@ type Host struct {
 	pickerLastX         float64
 	pickerLastY         float64
 	pickerRepickPending bool
+	pickerConsumedDown  bool
+	prevOverlayRects    [3]image.Rectangle
+	prevOverlayIdx      int
 	vault               *StateVault
 	xray              *xrayStore
 	bridge            *ctlBridge
@@ -1282,7 +1285,17 @@ func (h *Host) applySurfaceOpOnMain(sess *clientSession, op proto.SurfaceOp) {
 	case proto.SurfOpSetFrameRate:
 		h.surf.SetFrameRate(op.FPS)
 	case proto.SurfOpSetResidency:
-		h.surf.SetResidency(op.Residency)
+		tier := op.Residency
+		// Do not allow Process B to pause the host display link while the surface
+		// is visible on screen or has an in-flight/requested frame.
+		if h.surf != nil && !h.surf.Occluded() {
+			if tier == driver.ResidencyHidden {
+				tier = driver.ResidencyTier1A
+			} else if tier == driver.ResidencyTier1B && h.clientRequestedFrame.Load() {
+				tier = driver.ResidencyActive
+			}
+		}
+		h.surf.SetResidency(tier)
 	case proto.SurfOpSetBackground:
 		h.surf.SetBackground(op.Color)
 	case proto.SurfOpSetOpaque:
@@ -1418,8 +1431,17 @@ func (h *Host) renderCompositeOnMain() {
 		savedUnion := h.appPlan.DamageUnion
 
 		repair := prevRectPx.Intersect(vp)
+		for _, prev := range h.prevOverlayRects {
+			repair = unionNonEmpty(repair, prev.Intersect(vp))
+		}
+		var curOverlayPx image.Rectangle
+		if active {
+			curOverlayPx = h.overlayPlan.DamageUnion.Intersect(vp)
+		}
+		h.prevOverlayRects[h.prevOverlayIdx] = curOverlayPx
+		h.prevOverlayIdx = (h.prevOverlayIdx + 1) % len(h.prevOverlayRects)
 		if repair.Empty() && !h.appPlanFresh && active {
-			repair = h.overlayPlan.DamageUnion.Intersect(vp)
+			repair = curOverlayPx
 		}
 		if !repair.Empty() && !h.appPlan.FullDamage {
 			patched := h.damageScratch[:0]
@@ -1650,7 +1672,11 @@ func (a hostAppHandler) QuitRequested() bool {
 }
 func (a hostAppHandler) Terminating()                       { a.h.Quit() }
 func (a hostAppHandler) Activated(bool)                     {}
-func (a hostAppHandler) DidBecomeActive()                   {}
+func (a hostAppHandler) DidBecomeActive() {
+	if a.h != nil && a.h.ready.Load() {
+		a.h.runOnMainSafe(a.h.wakePendingOnMain)
+	}
+}
 func (a hostAppHandler) DidResignActive()                   {}
 func (a hostAppHandler) OpenURLs([]string)                  {}
 func (a hostAppHandler) OpenFiles([]string)                 {}
@@ -1679,9 +1705,28 @@ func (w hostWinHandler) Closed() {
 	w.h.windowLost.Store(true)
 	w.h.Quit()
 }
+func (h *Host) wakePendingOnMain() {
+	if h == nil || h.windowLost.Load() {
+		return
+	}
+	if h.surf != nil && !h.surf.Occluded() {
+		if sess := h.getActiveSession(); sess != nil && h.clientRequestedFrame.Swap(false) {
+			_ = sess.writeSurfaceEvent(proto.SurfaceEventMsg{
+				WinID: 1,
+				Event: driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true},
+			})
+		}
+		h.surf.RequestFrame(driver.FrameImmediate)
+	}
+	if h.mount != nil {
+		h.mount.wakeDevSurfaceOnMain()
+	}
+}
+
 func (w hostWinHandler) Focused() {
 	if w.active() {
 		w.h.sendWindowEvent(proto.WinEvFocused)
+		w.h.wakePendingOnMain()
 	}
 }
 func (w hostWinHandler) Blurred() {
@@ -1799,6 +1844,7 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 				Event: ev,
 			})
 		}
+		h.wakePendingOnMain()
 		return driver.OutcomeHandled
 
 	case driver.SurfaceResize:
@@ -1899,6 +1945,13 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 				h.renderCompositeOnMain()
 			}
 			return out
+		}
+		if ev.Kind == driver.PointerDown || ev.Kind == driver.SurfaceBlur {
+			h.pickerConsumedDown = false
+		} else if (ev.Kind == driver.PointerUp || ev.Kind == driver.PointerCancel) &&
+			!h.overlay.IsCapturingPointer() && h.pickerConsumedDown {
+			h.pickerConsumedDown = false
+			return driver.OutcomeHandled
 		}
 		if h.overlay.IsActive(h.nowFn()) {
 			switch ev.Kind {

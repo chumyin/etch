@@ -202,7 +202,7 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, appLayers []scene.Laye
 		if iss.NodeID == targetID && targetID != 0 && issueLabel == "" {
 			issueLabel = iss.Kind
 		}
-		if iss.NodeID == targetID || pickerActive {
+		if iss.NodeID == targetID && targetID != 0 {
 			if iss.NodeID != 0 {
 				if in, ok := nodeByID[iss.NodeID]; ok {
 					ig := resolveLiveNodeGeometry(in, nodeByID, appLayers, vpW, vpH)
@@ -690,6 +690,7 @@ func (h *Host) handlePickerEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 	case driver.PointerDown:
 		// Shift+Click or right-click triggers X-Ray pixel inspection.
 		if ev.Mods&driver.ModShift != 0 || ev.Button == 2 {
+			h.pickerConsumedDown = true
 			px := int(math.Round(ev.X))
 			py := int(math.Round(ev.Y))
 			m.picker.reset()
@@ -703,14 +704,30 @@ func (h *Host) handlePickerEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 
 		// Left click selects the hovered/picked node, switches to Elements, opens DevTools, exits Picker.
 		if ev.Button == 0 {
-			targetID := h.pickSelectAt(st, ev.X, ev.Y)
-			if targetID != 0 {
-				st.SelectNode(targetID)
+			h.pickerConsumedDown = true
+			if st.NodeCount() == 0 {
+				px, py := ev.X, ev.Y
+				m.enqueueAsync(func() {
+					_ = st.RefreshTreeSync()
+				}, func() {
+					if targetID := h.pickSelectAt(st, px, py); targetID != 0 {
+						st.SelectNode(targetID)
+					}
+					st.ActiveTab.Set(devtools.TabElements)
+					_ = h.OpenDevTools()
+					h.syncOverlayFromMount()
+					h.renderCompositeOnMain()
+				})
+			} else {
+				targetID := h.pickSelectAt(st, ev.X, ev.Y)
+				if targetID != 0 {
+					st.SelectNode(targetID)
+				}
+				st.ActiveTab.Set(devtools.TabElements)
+				_ = h.OpenDevTools()
 			}
-			st.ActiveTab.Set(devtools.TabElements)
 			m.picker.reset()
 			st.SetPickerActive(false)
-			_ = h.OpenDevTools()
 			h.syncOverlayFromMount()
 			h.renderCompositeOnMain()
 		}

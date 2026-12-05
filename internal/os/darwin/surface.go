@@ -960,6 +960,7 @@ func registerSurfaceClass() {
 		method("resignFirstResponder", func(self id, _ objc.SEL) bool {
 			if s := b().surfaceOf(self); s != nil {
 				s.buttons = 0
+				s.secondaryClick = false
 				s.blurred = driver.TextInputState{}
 				s.send(driver.SurfaceEvent{Kind: driver.SurfaceBlur})
 			}

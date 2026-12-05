@@ -121,6 +121,7 @@ func (s *Surface) applyVisibility(visible bool, now time.Duration) {
 	}
 	s.scheduleResidencyTimer(nextCheck)
 	if visible {
+		s.frameRequested.Store(false)
 		if prevTier == driver.ResidencyHidden || prevTier == driver.ResidencyLowMemory {
 			s.sc.ResetSwapchainHistory()
 			s.coldResumeNext = true
@@ -135,6 +136,7 @@ func (s *Surface) applyFocus(focused bool, now time.Duration) {
 	if s.focused == focused {
 		return
 	}
+	prevTier := s.residency.Tier()
 	s.focused = focused
 	s.env.Focused = focused
 	tier, nextCheck, changed := s.residency.SetFocused(focused, now)
@@ -142,6 +144,16 @@ func (s *Surface) applyFocus(focused bool, now time.Duration) {
 		s.applyResidency(tier, true)
 	}
 	s.scheduleResidencyTimer(nextCheck)
+	if focused && prevTier != driver.ResidencyActive {
+		s.frameRequested.Store(false)
+		if prevTier == driver.ResidencyHidden || prevTier == driver.ResidencyLowMemory {
+			s.sc.ResetSwapchainHistory()
+			s.coldResumeNext = true
+			s.markDirtyOnMain(content.DirtyPaint, probe.WakeExplicit)
+		} else {
+			s.requestFrameOnMain(probe.WakeExplicit)
+		}
+	}
 }
 
 func (s *Surface) applyAccessibility(on bool, wake probe.WakeReason, notify bool) {

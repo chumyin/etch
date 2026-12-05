@@ -234,12 +234,13 @@ func (w *window) create() {
 	if o.Panel {
 		if o.AttachedPanel && o.Parent != nil {
 			// Parent-scoped companion inspector: stays on Parent's Space without
-			// AppKit hiding it behind w.attached's back on deactivation, and only
-			// becomes key when an explicit text control (search/filter/value field)
-			// requests focus.
+			// AppKit hiding it behind w.attached's back on deactivation.
+			// styleNonactivatingPanel + ShowInactive keep opening non-activating,
+			// while becomesKeyOnlyIfNeeded=0 ensures first click anywhere in the
+			// panel focuses and dispatches immediately instead of being swallowed.
 			behavior = collectionFullScreenAuxiliary | collectionTransient | collectionIgnoresCycle
 			send(w.win, "setHidesOnDeactivate:", 0)
-			send(w.win, "setBecomesKeyOnlyIfNeeded:", 1)
+			send(w.win, "setBecomesKeyOnlyIfNeeded:", 0)
 		} else {
 			// On the Space the user is on, full-screen ones included, as they
 			// switch, and out of Mission Control and the window cycle.
@@ -1614,6 +1615,9 @@ func registerWindowClasses() {
 					w.orderChildrenLater()
 					w.h.Focused()
 					w.surfaceKeyChanged(true)
+					if w.surface != nil && (w.surface.due || w.surface.deferred) {
+						w.surface.RequestFrame(driver.FrameImmediate)
+					}
 				}
 			}),
 			method("windowDidResignKey:", func(self id, _ objc.SEL, n id) {
@@ -1676,6 +1680,9 @@ func registerWindowClasses() {
 						kind = driver.SurfaceHidden
 					}
 					w.surface.send(driver.SurfaceEvent{Kind: kind})
+					if kind == driver.SurfaceShown && (w.surface.due || w.surface.deferred) {
+						w.surface.RequestFrame(driver.FrameImmediate)
+					}
 				}
 			}),
 			method("windowDidMiniaturize:", func(self id, _ objc.SEL, n id) {

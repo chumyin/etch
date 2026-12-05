@@ -1838,3 +1838,275 @@ func TestOverlayInspectorTracksLiveScrollLayersAndClipsOffscreen(t *testing.T) {
 		t.Fatalf("expected 0 overlay primitives when hovered node scrolled offscreen (pill off), got %d", len(plan.Primitives))
 	}
 }
+
+type damageRecordRenderer struct {
+	inner       gpu.Renderer
+	mu          sync.Mutex
+	damageUnion []image.Rectangle
+	residency   driver.ResidencyTier
+}
+
+func (r *damageRecordRenderer) Caps() gpu.Caps       { return r.inner.Caps() }
+func (r *damageRecordRenderer) BufferAge() int     { return r.inner.BufferAge() }
+func (r *damageRecordRenderer) Present() error     { return r.inner.Present() }
+func (r *damageRecordRenderer) Resize(w, h int, s float32) error {
+	return r.inner.Resize(w, h, s)
+}
+func (r *damageRecordRenderer) SetResidency(t gpu.ResidencyTier) {
+	r.mu.Lock()
+	r.residency = t
+	r.mu.Unlock()
+	r.inner.SetResidency(t)
+}
+func (r *damageRecordRenderer) Destroy() { r.inner.Destroy() }
+func (r *damageRecordRenderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameStats, error) {
+	r.mu.Lock()
+	r.damageUnion = append(r.damageUnion, plan.DamageUnion)
+	r.mu.Unlock()
+	return r.inner.Render(plan, res)
+}
+
+func TestOverlayTripleBufferDamageRepairHistory(t *testing.T) {
+	mockB := mock.New()
+	now := time.Unix(1700000000, 0)
+	h, err := New(Config{
+		Backend:        mockB,
+		Addr:           "127.0.0.1:0",
+		CtlAddr:        "127.0.0.1:0",
+		SHMDir:         t.TempDir(),
+		GPUPref:        "software",
+		AppName:        "TripleBufferRepair",
+		AlwaysShowPill: false,
+		NowFn:          func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	var rec *damageRecordRenderer
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "Repair", Width: 640, Height: 480}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		rec = &damageRecordRenderer{inner: h.renderer}
+		h.renderer = rec
+
+		vp := image.Rect(0, 0, 640, 480)
+		h.appPlan = scene.FramePlan{
+			Viewport: vp,
+			Scale:    1,
+			Primitives: []scene.Primitive{
+				scene.InlineRectPrimitive(0, 0, 0, 640, 480, [4]float32{}, 0, premulRGBA(255, 255, 255, 255)),
+			},
+			Layers:         []scene.LayerGPU{{Transform: scene.IdentityTransform(), ClipBounds: [4]float32{0, 0, 640, 480}, Opacity: 1, Flags: scene.LayerGPUFlagVisible}},
+			LayerPaintRank: []uint16{0},
+			Params:         []scene.ParamEntry{{}},
+			Batches:        []scene.DrawBatch{{Range: scene.SlabRange{Start: 0, Count: 1}, Shader: scene.ShaderSDF}},
+			BatchBounds:    []geom.RectF{{X: 0, Y: 0, W: 640, H: 480}},
+			SlabDirty:      []scene.SlabRange{{Start: 0, Count: 1}},
+			LayerDirty:     []scene.ParamRange{{Start: 0, Count: 1}},
+			LayersDirty:    true,
+		}
+		h.hasAppFrame.Store(true)
+	})
+
+	st := h.Store()
+	nRoot := ui.DevNodeInfo{ID: 1, Kind: "Col", Bounds: geom.RectF{X: 0, Y: 0, W: 640, H: 480}, Visible: true}
+	nA := ui.DevNodeInfo{ID: 2, Parent: 1, Kind: "Box", Bounds: geom.RectF{X: 20, Y: 20, W: 100, H: 40}, Visible: true}
+	nB := ui.DevNodeInfo{ID: 3, Parent: 1, Kind: "Box", Bounds: geom.RectF{X: 20, Y: 200, W: 100, H: 40}, Visible: true}
+	nC := ui.DevNodeInfo{ID: 4, Parent: 1, Kind: "Box", Bounds: geom.RectF{X: 20, Y: 380, W: 100, H: 40}, Visible: true}
+	st.Nodes = []ui.DevNodeInfo{nRoot, nA, nB, nC}
+	st.NodeByID = map[uint64]ui.DevNodeInfo{1: nRoot, 2: nA, 3: nB, 4: nC}
+
+	h.onMainSync(func() {
+		st.SetPickerActive(true)
+		st.HoverNode(2) // Frame 1: overlay at nA
+		h.syncOverlayFromMount()
+		h.appPlanFresh = false
+		h.appPlan.DamageUnion = image.Rectangle{}
+		h.renderCompositeOnMain()
+
+		st.HoverNode(3) // Frame 2: move to nB (repairs nA)
+		h.syncOverlayFromMount()
+		h.appPlanFresh = false
+		h.appPlan.DamageUnion = image.Rectangle{}
+		h.renderCompositeOnMain()
+
+		st.HoverNode(4) // Frame 3: move to nC (must repair BOTH nA and nB!)
+		h.syncOverlayFromMount()
+		h.appPlanFresh = false
+		h.appPlan.DamageUnion = image.Rectangle{}
+		h.renderCompositeOnMain()
+
+		st.SetPickerActive(false)
+		st.HoverNode(0) // Frame 4: hide overlay (must repair all 3: nA, nB, nC)
+		h.syncOverlayFromMount()
+		h.appPlanFresh = false
+		h.appPlan.DamageUnion = image.Rectangle{}
+		h.renderCompositeOnMain()
+
+		// Frames 5-7: idle frames drain prevOverlayRects to empty.
+		for i := 0; i < 3; i++ {
+			h.appPlanFresh = false
+			h.appPlan.DamageUnion = image.Rectangle{}
+			h.renderCompositeOnMain()
+		}
+	})
+
+	rec.mu.Lock()
+	unions := append([]image.Rectangle(nil), rec.damageUnion...)
+	rec.mu.Unlock()
+	if len(unions) < 7 {
+		t.Fatalf("expected 7 rendered frames, got %d", len(unions))
+	}
+	// Frame 4 (index 3) turned overlay off -> union must cover nA (y<=20) AND nC (y>=420).
+	f4 := unions[3]
+	if !(f4.Min.Y <= 20 && f4.Max.Y >= 420) {
+		t.Fatalf("Frame 4 repair union = %v, want span covering nA..nC (MinY<=20 && MaxY>=420)", f4)
+	}
+	// Frame 7 (index 6) after 3 idle frames must have drained to empty repair damage.
+	if f7 := unions[6]; !f7.Empty() {
+		t.Fatalf("expected Frame 7 repair union to drain to empty after 3 frames, got %v", f7)
+	}
+}
+
+func TestFocusAndSurfaceShownRecoverStrandedClientFrameAndPickerWake(t *testing.T) {
+	mockB := mock.New()
+	h, err := New(Config{
+		Backend:        mockB,
+		Addr:           "127.0.0.1:0",
+		CtlAddr:        "127.0.0.1:0",
+		SHMDir:         t.TempDir(),
+		GPUPref:        "software",
+		AppName:        "RecoveryWake",
+		AlwaysShowPill: true,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "Wake", Width: 640, Height: 480}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		h.hasAppFrame.Store(true)
+	})
+	mw := mockB.Windows()[0]
+
+	cConn, sConn := net.Pipe()
+	t.Cleanup(func() { _ = cConn.Close() })
+	sess := &clientSession{
+		h:        h,
+		conn:     sConn,
+		writer:   proto.NewFrameWriter(sConn),
+		syncWait: make(map[uint64]chan proto.SyncReply),
+	}
+	h.sessMu.Lock()
+	h.nextSessID++
+	sess.id = h.nextSessID
+	h.activeSess = sess
+	h.sessMu.Unlock()
+	t.Cleanup(sess.close)
+
+	var evMu sync.Mutex
+	var forwarded []proto.SurfaceEventMsg
+	go func() {
+		fr := proto.NewFrameReader(cConn)
+		for {
+			kind, raw, err := fr.ReadFrame()
+			if err != nil {
+				return
+			}
+			if kind == proto.MsgSurfaceEvent {
+				if msg, err := proto.DecodeSurfaceEvent(raw); err == nil {
+					evMu.Lock()
+					forwarded = append(forwarded, msg)
+					evMu.Unlock()
+				}
+			}
+		}
+	}()
+
+	// 1. Stranded clientRequestedFrame + Occluded=false must clamp ResidencyTier1B -> Active,
+	// and SurfaceShown must synthesize a recovery SurfaceFrame to Process B even when hasAppFrame=true.
+	h.onMainSync(func() {
+		h.clientRequestedFrame.Store(true)
+		h.applySurfaceOpOnMain(sess, proto.SurfaceOp{Kind: proto.SurfOpSetResidency, Residency: driver.ResidencyTier1B})
+	})
+	ms := h.surf.(*mock.Surface)
+	if ms.Residency() != driver.ResidencyActive {
+		t.Fatalf("SurfOpSetResidency clamped = %v, want ResidencyActive while unoccluded + frame requested", ms.Residency())
+	}
+
+	h.onMainSync(func() {
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
+	})
+	deadlineShown := time.Now().Add(time.Second)
+	gotRecoveryFrame := false
+	for time.Now().Before(deadlineShown) && !gotRecoveryFrame {
+		evMu.Lock()
+		for _, m := range forwarded {
+			if m.Event.Kind == driver.SurfaceFrame {
+				gotRecoveryFrame = true
+				break
+			}
+		}
+		evMu.Unlock()
+		if !gotRecoveryFrame {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if !gotRecoveryFrame {
+		t.Fatal("expected SurfaceShown to synthesize recovery SurfaceFrame when clientRequestedFrame was stranded")
+	}
+
+	// 2. Exiting Picker on PointerDown must swallow matching PointerUp (no leak to Process B).
+	evMu.Lock()
+	forwarded = nil
+	evMu.Unlock()
+
+	st := h.Store()
+	nRoot := ui.DevNodeInfo{ID: 1, Kind: "Col", Bounds: geom.RectF{X: 0, Y: 0, W: 640, H: 480}, Visible: true}
+	nBtn := ui.DevNodeInfo{ID: 2, Parent: 1, Kind: "Box", Bounds: geom.RectF{X: 50, Y: 50, W: 120, H: 40}, Visible: true}
+	st.Nodes = []ui.DevNodeInfo{nRoot, nBtn}
+	st.NodeByID = map[uint64]ui.DevNodeInfo{1: nRoot, 2: nBtn}
+
+	h.onMainSync(func() {
+		st.SetPickerActive(true)
+		h.renderCompositeOnMain()
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerDown, Button: 0, X: 80, Y: 70})
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerUp, Button: 0, X: 80, Y: 70})
+	})
+
+	if st.PickerActive.Peek() {
+		t.Fatal("expected Picker to exit on PointerDown")
+	}
+	evMu.Lock()
+	for _, m := range forwarded {
+		if m.Event.Kind == driver.PointerDown || m.Event.Kind == driver.PointerUp {
+			t.Fatalf("expected no leaked PointerDown/PointerUp to Process B when exiting Picker, got %+v", m.Event.Kind)
+		}
+	}
+	evMu.Unlock()
+}

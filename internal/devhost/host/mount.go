@@ -129,10 +129,16 @@ func (m *mountManager) ensureStore() *devtools.Store {
 	st.OnHoverNodeChange = func(_ *ui.DevNodeInfo) {
 		m.h.syncOverlayFromMount()
 		m.h.requestOrRenderOverlay()
+		if m.h != nil && m.h.ready.Load() {
+			m.h.runOnMainSafe(m.wakeDevSurfaceOnMain)
+		}
 	}
 	st.OnSelectNodeChange = func(_ *ui.DevNodeInfo) {
 		m.h.syncOverlayFromMount()
 		m.h.requestOrRenderOverlay()
+		if m.h != nil && m.h.ready.Load() {
+			m.h.runOnMainSafe(m.wakeDevSurfaceOnMain)
+		}
 	}
 	st.OnMountRequest = func(req ctl.MountConfig) {
 		_, _ = m.ApplyConfig(req)
@@ -158,6 +164,9 @@ func (m *mountManager) Open() error {
 	cur := m.cfg
 	m.mu.Unlock()
 	if cur.Open {
+		if m.h != nil && m.h.ready.Load() {
+			m.h.runOnMainSafe(m.wakeDevSurfaceOnMain)
+		}
 		return nil
 	}
 	cur.Open = true
@@ -449,9 +458,21 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 		Backend: h.cfg.GPUPref,
 		Probe:   probe.NewRecorder(false),
 	})
-	view := ui.NewView(rt, func(c *ui.Ctx) {
+	view, err := ui.BindSurface(func(c *ui.Ctx) {
 		devtools.RenderView(c, st)
-	}, ui.ViewOptions{})
+	}, ui.ViewOptions{}, func(cb engine.Callbacks) (*engine.Runtime, *engine.Surface, error) {
+		return rt, engine.NewSurface(engine.SurfaceOptions{
+			Runtime:          rt,
+			Callbacks:        cb,
+			NoResidencyTimer: true,
+		}), nil
+	})
+	if err != nil {
+		m.winGen.Add(1)
+		rt.Close()
+		win.Close()
+		return err
+	}
 
 	_, _, scale := sHost.Size()
 	if scale <= 0 {
@@ -910,6 +931,7 @@ func (w *devToolsWinHandler) Focused() {
 		if w.conn.EnvChanged != nil {
 			w.conn.EnvChanged(w.conn.Env, content.EnvFocused)
 		}
+		w.m.wakeDevSurfaceOnMain()
 	}
 }
 func (w *devToolsWinHandler) Blurred() {
