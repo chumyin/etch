@@ -1,9 +1,12 @@
 package ui_test
 
 import (
+	"image"
+	"math"
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 	"github.com/ekesti/etch/ui/uitest"
 )
@@ -93,6 +96,76 @@ func TestStickyTopBottomLeftGPUAndDPISnapping(t *testing.T) {
 			if rgba[i] < 240 || rgba[i+1] > 15 {
 				t.Fatalf("scale %.2f fractional seam at pixel x=%d/%d: rgba=%v", sc, x, wPx, rgba[i:i+4])
 			}
+		}
+	}
+}
+
+func TestStickyHeaderStaysSnappedWithoutJitterDuringScroll(t *testing.T) {
+	red := ui.RGBA(1, 0, 0, 1)
+	green := ui.RGBA(0, 1, 0, 1)
+	blue := ui.RGBA(0, 0, 1, 1)
+
+	st := ui.NewScrollState()
+	tv := mustTestView(t, 120, 100, uitest.TestViewOptions{Scale: 1.5}, func(c *ui.Ctx) {
+		ui.Col(c).Size(ui.Px(120), ui.Px(100)).Bg(ui.RGBA(0, 0, 0, 1)).ScrollState(st, ui.ScrollOpts{
+			Axes: ui.ScrollVertical,
+		}).Body(func() {
+			ui.Box(c).Size(ui.Px(120), ui.Px(60)).Bg(red)
+			ui.Col(c).Size(ui.Px(120), ui.Px(620)).Body(func() {
+				ui.Box(c).Size(ui.Px(120), ui.Px(20)).Bg(blue).Sticky(ui.StickyTop(0))
+				ui.Box(c).Size(ui.Px(120), ui.Px(600)).Bg(green)
+			})
+			ui.Box(c).Size(ui.Px(120), ui.Px(100)).Bg(ui.RGBA(0, 0, 0, 1))
+		})
+	})
+	tv.StepFrame(0)
+
+	// Scroll momentum past stickStart=60 into the pinned range [60..300].
+	tv.SendEvent(input.SurfaceEvent{
+		Kind:        input.PointerScroll,
+		X:           60,
+		Y:           50,
+		DY:          95,
+		Precise:     false,
+		ScrollPhase: input.ScrollPhaseChanged,
+	})
+	tv.SendEvent(input.SurfaceEvent{
+		Kind:        input.PointerScroll,
+		X:           60,
+		Y:           50,
+		ScrollPhase: input.ScrollPhaseEnded,
+	})
+
+	vp := image.Rect(0, 0, 180, 150)
+	for frame := 1; frame <= 8; frame++ {
+		tv.StepFrame(16 * time.Millisecond)
+		plan := tv.Harness.Surface.Scene().Compile(vp, 1.5, frame)
+
+		stickyCount := 0
+		for _, p := range plan.Primitives {
+			if p.LayerID == 0 || int(p.LayerID) >= len(plan.Layers) {
+				continue
+			}
+			l := plan.Layers[p.LayerID]
+			if !l.Visible() {
+				continue
+			}
+			// Check the blue sticky layer primitives once pinned near screen Y=0.
+			if p.Bounds == [4]float32{0, 0, 120, 20} {
+				stickyCount++
+				if !l.SnapText() {
+					t.Fatalf("frame %d: expected sticky layer SnapText=true during scroll, flags=%v", frame, l.Flags)
+				}
+				if math.Abs(float64(l.Transform[5])) > 1e-4 {
+					t.Fatalf("frame %d: sticky header jittered off y=0 while pinned, got ty=%.6f", frame, l.Transform[5])
+				}
+			}
+		}
+		if stickyCount == 0 {
+			t.Fatalf("frame %d: failed to locate blue sticky header primitives", frame)
+		}
+		if got := pxAt(tv, 20, 10); got[2] < 240 {
+			t.Fatalf("frame %d: expected pinned blue sticky header at y=10, got %v", frame, got)
 		}
 	}
 }

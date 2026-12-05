@@ -25,6 +25,7 @@ type Scene struct {
 
 	prevLayers        []LayerGPU
 	resolvedLayers    []LayerGPU
+	layerUnsnappedWT  []Transform2D
 	prevClips         []ClipNodeGPU
 	clips             []ClipNodeGPU
 	clipHead          []uint16

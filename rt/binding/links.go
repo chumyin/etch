@@ -38,6 +38,7 @@ const (
 	linkLayerBitScaleX
 	linkLayerBitScaleY
 	linkLayerBitClipRadius
+	linkLayerBitActiveSubpixel
 )
 
 const (
@@ -67,6 +68,10 @@ type LinkSpec struct {
 	OutMin      float32
 	OutMax      float32
 	Clamp       bool
+	// KeepSnapped keeps LayerInMotion cleared for transform links (such as
+	// scroll-driven sticky pinning) so text stays pixel-snapped in lockstep with
+	// its parent layer.
+	KeepSnapped bool
 }
 
 type linkSlot struct {
@@ -436,21 +441,39 @@ func (t *Table) flushLinks(sc *scene.Scene, mot *motion.Manager) (paramChanged b
 			case LinkLayerDX:
 				t.linkHasLayer[lb] |= linkLayerBitDX
 				t.linkDX[lb] += out
+				if srcActive && !lk.spec.KeepSnapped {
+					t.linkHasLayer[lb] |= linkLayerBitActiveSubpixel
+				}
 			case LinkLayerDY:
 				t.linkHasLayer[lb] |= linkLayerBitDY
 				t.linkDY[lb] += out
+				if srcActive && !lk.spec.KeepSnapped {
+					t.linkHasLayer[lb] |= linkLayerBitActiveSubpixel
+				}
 			case LinkLayerScale:
 				t.linkHasLayer[lb] |= linkLayerBitScale
 				t.linkScale[lb] *= out
+				if srcActive && !lk.spec.KeepSnapped {
+					t.linkHasLayer[lb] |= linkLayerBitActiveSubpixel
+				}
 			case LinkLayerScaleX:
 				t.linkHasLayer[lb] |= linkLayerBitScaleX
 				t.linkScaleX[lb] *= out
+				if srcActive && !lk.spec.KeepSnapped {
+					t.linkHasLayer[lb] |= linkLayerBitActiveSubpixel
+				}
 			case LinkLayerScaleY:
 				t.linkHasLayer[lb] |= linkLayerBitScaleY
 				t.linkScaleY[lb] *= out
+				if srcActive && !lk.spec.KeepSnapped {
+					t.linkHasLayer[lb] |= linkLayerBitActiveSubpixel
+				}
 			case LinkLayerRot:
 				t.linkHasLayer[lb] |= linkLayerBitRot
 				t.linkRot[lb] += out
+				if srcActive && !lk.spec.KeepSnapped {
+					t.linkHasLayer[lb] |= linkLayerBitActiveSubpixel
+				}
 			case LinkLayerOpacity:
 				t.linkHasLayer[lb] |= linkLayerBitAlpha
 				t.linkAlpha[lb] *= out

@@ -227,7 +227,7 @@ func (s *Scene) Compile(viewport image.Rectangle, scale float32, bufferAge int) 
 
 	stopsDirty := !s.hasCompiled || s.brushes.DrainStopsDirty()
 	if !s.hasPasses {
-		s.prepareTileCacheLayers(nLayers, scale, dirtyParamMask, stopsDirty)
+		s.prepareTileCacheLayers(nLayers, dirtyParamMask, stopsDirty)
 	} else {
 		s.clearTileCache(nLayers)
 	}

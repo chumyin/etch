@@ -282,30 +282,31 @@ type LayerBindingSpec struct {
 	StateOpacity     [4]float32 // target opacity per LookChannel when bit (1<<ch) is set in StateOpacityMask
 	StateOpacityMask uint8      // bitmask of (1 << LookChannel)
 	HasClip          bool
-	ClipFlags     scene.LayerFlags
-	BaseClip      geom.RectF
-	BaseClipRadii [4]float32
-	ClipMaskSlot  uint16
+	ClipFlags        scene.LayerFlags
+	BaseClip         geom.RectF
+	BaseClipRadii    [4]float32
+	ClipMaskSlot     uint16
 }
 
 type layerBindSlot struct {
-	alive           bool
-	initialized     bool
-	dirty           bool
-	lastMotion      bool
-	inMotionList    bool
-	hasMotionTracks bool
-	lastHasClip     bool
-	gen             uint32
-	flushEpoch      uint64
-	spec            LayerBindingSpec
-	lastTr          scene.Transform2D
-	lastOpacity     float32
-	lastClip        geom.RectF
-	lastClipFlags   scene.LayerFlags
-	lastClipRadii   [4]float32
-	lastClipMask    uint16
-	links           []LinkID
+	alive              bool
+	initialized        bool
+	dirty              bool
+	lastMotion         bool
+	lastSubpixelMotion bool
+	inMotionList       bool
+	hasMotionTracks    bool
+	lastHasClip        bool
+	gen                uint32
+	flushEpoch         uint64
+	spec               LayerBindingSpec
+	lastTr             scene.Transform2D
+	lastOpacity        float32
+	lastClip           geom.RectF
+	lastClipFlags      scene.LayerFlags
+	lastClipRadii      [4]float32
+	lastClipMask       uint16
+	links              []LinkID
 }
 
 func normalizeLayerSpec(spec LayerBindingSpec) LayerBindingSpec {
@@ -453,7 +454,7 @@ func (t *Table) FreeLayerBinding(id LayerBindingID) {
 	if lb.inMotionList {
 		t.motionLayers = swapRemoveID(t.motionLayers, id)
 	}
-	if lb.lastMotion && lb.spec.Target != 0 {
+	if lb.lastSubpixelMotion && lb.spec.Target != 0 {
 		t.clearMotionLayers = append(t.clearMotionLayers, lb.spec.Target)
 	}
 	t.resetLinkLayer(id)
