@@ -339,18 +339,20 @@ func deriveNodeKey(scope ScopeID, salt any, ordinal uint32) NodeKey {
 }
 
 type buildFrame struct {
-	parent      NodeID
-	oldStart    int
-	oldCursor   int
-	oldEnd      int
-	newLast     NodeID
-	ordinal     uint32
-	listChanged bool
-	reordered   bool
-	oldKeyCache map[NodeKey]int
+	parent               NodeID
+	oldStart             int
+	oldCursor            int
+	oldEnd               int
+	newLast              NodeID
+	ordinal              uint32
+	listChanged          bool
+	reordered            bool
+	hasPendingChildPrune bool
+	oldKeyCache          map[NodeKey]int
 }
 
 func (v *View) pushParent(c *Ctx, parent NodeID) {
+	v.nodes[parent].dirty &^= nodeDirtyPendingChildren
 	oldStart := len(c.oldSibScratch)
 	for cur := v.nodes[parent].firstChild; cur != 0; {
 		nxt := v.nodes[cur].nextSibling
@@ -382,6 +384,23 @@ func (v *View) popParent(c *Ctx) {
 		if id := c.oldSibScratch[i]; id != 0 {
 			removed = true
 			v.freeSubtree(id)
+		}
+	}
+	if fr.hasPendingChildPrune {
+		for ch := v.nodes[fr.parent].firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
+			if v.nodes[ch].dirty&nodeDirtyPendingChildren == 0 {
+				continue
+			}
+			v.nodes[ch].dirty &^= nodeDirtyPendingChildren
+			for g := v.nodes[ch].firstChild; g != 0; {
+				nxt := v.nodes[g].nextSibling
+				v.nodes[g].nextSibling = 0
+				v.freeSubtree(g)
+				g = nxt
+			}
+			v.nodes[ch].firstChild = 0
+			v.markNodeDirty(ch, nodeDirtyLayout|nodeDirtyCommit)
+			removed = true
 		}
 	}
 	if fr.reordered {
@@ -462,6 +481,10 @@ func (v *View) reconcileChild(parent NodeID, key NodeKey, kind nodeKind) NodeID 
 		}
 		if kind != nodeScope {
 			n.dirty |= nodeDirtyBuild | nodeDirtyCommit
+			if n.firstChild != 0 {
+				n.dirty |= nodeDirtyPendingChildren
+				fr.hasPendingChildPrune = true
+			}
 		}
 	} else {
 		id = v.allocNode(c.curScope, key, kind)

@@ -54,6 +54,7 @@ const (
 	nodeDirtySubtreeCommit
 	nodeDirtyBoundary
 	nodeDirtyStatePaint
+	nodeDirtyPendingChildren
 )
 
 const (

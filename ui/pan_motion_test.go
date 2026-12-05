@@ -171,3 +171,41 @@ func TestLayoutTransitionOptsSharedPosition(t *testing.T) {
 		t.Fatalf("expected settled activeTransitionNodes=0, got %d", len(tv.View.activeTransitionNodes))
 	}
 }
+
+func TestReconcileContainerDroppingBodyPrunesStaleChildren(t *testing.T) {
+	withBody := NewState(true)
+	tv, err := NewTestView(func(c *Ctx) {
+		Box(c).Size(Px(100), Px(100)).Body(func() {
+			b := Box(c).Size(Px(40), Px(20))
+			if withBody.Get(c) {
+				b.Body(func() {
+					Box(c).Size(Px(10), Px(10)).Access(Access{TestID: "stale-child"})
+				})
+			}
+		})
+	}, TestViewOptions{Width: 100, Height: 100, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	hasChild := func() bool {
+		for _, n := range tv.View.DevTreeSnapshot() {
+			if n.TestID == "stale-child" {
+				return true
+			}
+		}
+		return false
+	}
+
+	tv.StepFrame(0)
+	if !hasChild() {
+		t.Fatal("expected initial frame to contain stale-child")
+	}
+
+	withBody.Set(false)
+	tv.StepFrame(16 * time.Millisecond)
+	if hasChild() {
+		t.Fatal("expected container omitting Body on rebuild to prune previous child subtree")
+	}
+}
