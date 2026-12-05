@@ -1,8 +1,10 @@
 package scene
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
+	"math"
 	"structs"
+
+	"github.com/ekesti/etch/gfx/geom"
 )
 
 // LayerFlags configures transform, visibility, clipping, blur, and OS promotion behavior.
@@ -100,6 +102,21 @@ func (g LayerGPU) Visible() bool { return g.Flags&LayerGPUFlagVisible != 0 }
 
 // SnapText reports whether settled text snapping is active on this layer.
 func (g LayerGPU) SnapText() bool { return g.Flags&LayerGPUFlagSnapText != 0 }
+
+// OriginPx returns the layer's world translation in physical pixels at scale,
+// snapping to exact integer pixels when LayerGPUFlagSnapText is set.
+func (g LayerGPU) OriginPx(scale float32) (float32, float32) {
+	if scale <= 0 {
+		scale = 1
+	}
+	ox := g.Transform[4] * scale
+	oy := g.Transform[5] * scale
+	if g.SnapText() {
+		ox = float32(math.Round(float64(ox)))
+		oy = float32(math.Round(float64(oy)))
+	}
+	return ox, oy
+}
 
 // HasClipChain reports whether ClipAux indexes a FramePlan.Clips head node.
 func (g LayerGPU) HasClipChain() bool { return g.Flags&LayerGPUFlagHasClipChain != 0 }

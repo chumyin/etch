@@ -195,8 +195,7 @@ func (r *Renderer) prepareTileCache(
 		}
 
 		sLayer := float64(layer.Transform[0])
-		oxPx := layer.Transform[4] * scale
-		oyPx := layer.Transform[5] * scale
+		oxPx, oyPx := layer.OriginPx(scale)
 
 		cMinX := cl.LocalBounds.X*sLayer*float64(scale) - 2
 		cMinY := cl.LocalBounds.Y*sLayer*float64(scale) - 2

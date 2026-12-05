@@ -40,8 +40,8 @@ func (s *Scene) layerCullClipRect(lid LayerID, layer LayerGPU, scale float32, cl
 	if effScale <= 0 {
 		effScale = 1
 	}
-	tx := float64(layer.Transform[4]) * effScale
-	ty := float64(layer.Transform[5]) * effScale
+	oxPx, oyPx := layer.OriginPx(scale)
+	tx, ty := float64(oxPx), float64(oyPx)
 	cb0Px := clipRect.X * effScale
 	cb1Px := clipRect.Y * effScale
 	cb2Px := clipRect.W * effScale
@@ -80,7 +80,7 @@ func (s *Scene) clearTileCache(nLayers int) {
 	}
 }
 
-func (s *Scene) prepareTileCacheLayers(nLayers int, scale float32, dirtyParamMask [2]uint64, stopsDirty bool) {
+func (s *Scene) prepareTileCacheLayers(nLayers int, dirtyParamMask [2]uint64, stopsDirty bool) {
 	s.planFlags &^= PlanHasTileCache
 	s.cachedLayers = s.cachedLayers[:0]
 	s.hasTileCandidates = false
@@ -244,19 +244,8 @@ func (s *Scene) prepareTileCacheLayers(nLayers int, scale float32, dirtyParamMas
 			continue
 		}
 
-		effScale := float64(scale)
-		if effScale <= 0 {
-			effScale = 1
-		}
-		var snapPhase uint64
-		if l.SnapText() {
-			fx := uint64(int64(math.Round(float64(l.Transform[4])*effScale*256.0)) & 0xff)
-			fy := uint64(int64(math.Round(float64(l.Transform[5])*effScale*256.0)) & 0xff)
-			snapPhase = fx | (fy << 8)
-		}
-
 		h := s.tileCachedStructHash[i]
-		h ^= uint64(s.layerContentEpoch[i]) | (uint64(l.Flags) << 32) | (snapPhase << 48)
+		h ^= uint64(s.layerContentEpoch[i]) | (uint64(l.Flags) << 32)
 		h *= fnvPrime
 		h ^= uint64(pc) | (uint64(math.Float32bits(l.Opacity)) << 32)
 		h *= fnvPrime

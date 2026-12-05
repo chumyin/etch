@@ -5,6 +5,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
+	"image"
 	"math"
 	"testing"
 	"time"
@@ -990,5 +991,112 @@ func TestLinkLayerClipRadius(t *testing.T) {
 	d1, _ := sc.Layers().Get(lid)
 	if math.Abs(float64(d1.ClipRadii[0]-24)) > 0.1 || d1.ClipRadii[0] != d1.ClipRadii[3] {
 		t.Fatalf("settled ClipRadii=%v, want ~[24 24 24 24]", d1.ClipRadii)
+	}
+}
+
+func TestScrollAndOpacityKeepTextSnappedWhileGeometrySetsInMotion(t *testing.T) {
+	tbl := NewTable()
+	mot := motion.NewManager()
+	sc := scene.NewScene(nil)
+
+	scrollLayer, ok := sc.Layers().Alloc(scene.LayerDesc{
+		Flags:     scene.LayerVisible | scene.LayerSnapOnSettle | scene.LayerExplicitTransform,
+		Opacity:   1,
+		Transform: scene.IdentityTransform(),
+	})
+	if !ok {
+		t.Fatal("Alloc scrollLayer failed")
+	}
+	scTrack := mot.AddScroll(motion.ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 200}, 0)
+	opTrack := mot.AddTween(motion.TweenSpec{Duration: 80 * time.Millisecond}, 0.5, 1, nil)
+	tbl.AddLayerBinding(LayerBindingSpec{
+		Target:            scrollLayer,
+		BaseScaleX:        1,
+		BaseScaleY:        1,
+		ExplicitBaseScale: true,
+		BaseOpacity:       1,
+		ScrollY:           scTrack,
+		Opacity:           opTrack,
+	})
+
+	animLayer, ok := sc.Layers().Alloc(scene.LayerDesc{
+		Flags:     scene.LayerVisible | scene.LayerSnapOnSettle,
+		Opacity:   1,
+		Transform: scene.IdentityTransform(),
+	})
+	if !ok {
+		t.Fatal("Alloc animLayer failed")
+	}
+	txTrack := mot.AddSpring(motion.SpringSnappy, 0, 50, nil)
+	tbl.AddLayerBinding(LayerBindingSpec{
+		Target:      animLayer,
+		BaseOpacity: 1,
+		TranslateX:  txTrack,
+	})
+
+	now := time.Duration(0)
+	mot.Step(now, false)
+	tbl.Flush(sc, mot, now)
+
+	// Start momentum scroll at a fractional scale (1.5x) so subpixel scroll offsets occur.
+	mot.ApplyScroll(scTrack, 12.3, input.ScrollPhaseChanged, false, 0.008, nil)
+	mot.ApplyScroll(scTrack, 0, input.ScrollPhaseEnded, false, 0.008, nil)
+
+	const scale = float32(1.5)
+	vp := image.Rect(0, 0, 600, 400)
+	prevY := float32(0)
+	movedFrames := 0
+	frame := 1
+
+	for range 12 {
+		now += 16 * time.Millisecond
+		mot.Step(now, false)
+		tbl.Flush(sc, mot, now)
+		frame++
+
+		sd, _ := sc.Layers().Get(scrollLayer)
+		if sd.Flags&scene.LayerInMotion != 0 {
+			t.Fatalf("scroll/opacity layer set LayerInMotion during scroll at t=%v", now)
+		}
+		if sd.Transform[5] != prevY {
+			movedFrames++
+			prevY = sd.Transform[5]
+		}
+
+		plan := sc.Compile(vp, scale, frame)
+		gpuLayer := plan.Layers[scrollLayer]
+		if !gpuLayer.SnapText() {
+			t.Fatalf("expected SnapText=true during active scroll at t=%v", now)
+		}
+		pxY := float64(gpuLayer.Transform[5]) * float64(scale)
+		if math.Abs(pxY-math.Round(pxY)) > 1e-4 {
+			t.Fatalf("expected scroll layer Y snapped to integer device pixels at scale %.1f, got %.6f px", scale, pxY)
+		}
+
+		if mot.IsActive(txTrack) {
+			ad, _ := sc.Layers().Get(animLayer)
+			if ad.Flags&scene.LayerInMotion == 0 {
+				t.Fatalf("expected TranslateX spring to keep LayerInMotion=true at t=%v", now)
+			}
+		}
+	}
+	if movedFrames < 3 {
+		t.Fatalf("expected active scroll binding to keep flushing across frames, movedFrames=%d", movedFrames)
+	}
+
+	// Settle all tracks and verify motionLayers eviction leaves idle Flush quiet.
+	for range 240 {
+		now += 16 * time.Millisecond
+		act, _ := mot.Step(now, false)
+		tbl.Flush(sc, mot, now)
+		if act == 0 {
+			break
+		}
+	}
+	if ad, _ := sc.Layers().Get(animLayer); ad.Flags&scene.LayerInMotion != 0 {
+		t.Fatal("expected TranslateX layer LayerInMotion=false after settle")
+	}
+	if pc, bc, lc := tbl.Flush(sc, mot, now+16*time.Millisecond); pc || bc || lc {
+		t.Fatalf("expected settled Flush to be a no-op, got p=%v b=%v l=%v", pc, bc, lc)
 	}
 }

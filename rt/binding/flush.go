@@ -9,19 +9,26 @@ import (
 	"github.com/ekesti/etch/rt/motion"
 )
 
-func layerHasActiveTrack(lb *layerBindSlot, mot *motion.Manager) bool {
+func layerActiveTracks(lb *layerBindSlot, mot *motion.Manager) (hasActive, hasSubpixelMotion bool) {
 	if mot == nil {
-		return false
+		return false, false
 	}
-	for _, tr := range [8]motion.TrackID{
-		lb.spec.ScrollX, lb.spec.ScrollY, lb.spec.TranslateX, lb.spec.TranslateY,
-		lb.spec.ScaleX, lb.spec.ScaleY, lb.spec.Rotation, lb.spec.Opacity,
+	for _, tr := range [5]motion.TrackID{
+		lb.spec.TranslateX, lb.spec.TranslateY,
+		lb.spec.ScaleX, lb.spec.ScaleY, lb.spec.Rotation,
 	} {
 		if tr.IsValid() && mot.IsActive(tr) {
-			return true
+			return true, true
 		}
 	}
-	return false
+	for _, tr := range [3]motion.TrackID{
+		lb.spec.ScrollX, lb.spec.ScrollY, lb.spec.Opacity,
+	} {
+		if tr.IsValid() && mot.IsActive(tr) {
+			return true, false
+		}
+	}
+	return false, false
 }
 
 func (t *Table) syncExternalMotion(mot *motion.Manager) {
@@ -84,7 +91,8 @@ func (t *Table) syncExternalMotion(mot *motion.Manager) {
 		if !lb.alive {
 			continue
 		}
-		if snapped || layerHasActiveTrack(lb, mot) {
+		active, _ := layerActiveTracks(lb, mot)
+		if snapped || active {
 			t.markLayerDirty(lid)
 		}
 	}
@@ -302,14 +310,30 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 	}
 	lb.flushEpoch = t.flushEpoch
 	lb.dirty = false
-	hasActiveTrack := lb.hasMotionTracks && layerHasActiveTrack(lb, mot)
-	_, lookPtr := t.lookSlotFor(lb.spec.Look)
-	if !hasActiveTrack && lookPtr != nil && lookPtr.active &&
-		(lb.spec.PressScale != 0 || lb.spec.HoverLiftY != 0 || lb.spec.HoverOpacity != 0 || lb.spec.StateOpacityMask != 0) {
-		hasActiveTrack = true
+	const linkLayerBitTransform = linkLayerBitDX | linkLayerBitDY | linkLayerBitScale | linkLayerBitScaleX | linkLayerBitScaleY | linkLayerBitRot
+
+	var hasActiveTrack, subpixelMotion bool
+	if lb.hasMotionTracks {
+		hasActiveTrack, subpixelMotion = layerActiveTracks(lb, mot)
 	}
-	if !hasActiveTrack && int(id) < len(t.linkHasLayer) && t.linkHasLayer[id]&linkLayerBitActive != 0 {
-		hasActiveTrack = true
+	_, lookPtr := t.lookSlotFor(lb.spec.Look)
+	if lookPtr != nil && lookPtr.active {
+		if lb.spec.PressScale != 0 || lb.spec.HoverLiftY != 0 {
+			hasActiveTrack = true
+			subpixelMotion = true
+		} else if lb.spec.HoverOpacity != 0 || lb.spec.StateOpacityMask != 0 {
+			hasActiveTrack = true
+		}
+	}
+	var lmask uint16
+	if int(id) < len(t.linkHasLayer) {
+		lmask = t.linkHasLayer[id]
+		if lmask&linkLayerBitActive != 0 {
+			hasActiveTrack = true
+			if lmask&linkLayerBitTransform != 0 {
+				subpixelMotion = true
+			}
+		}
 	}
 	if hasActiveTrack && !lb.inMotionList {
 		lb.inMotionList = true
@@ -318,6 +342,7 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 	if lb.spec.Target == 0 {
 		lb.initialized = true
 		lb.lastMotion = hasActiveTrack
+		lb.lastSubpixelMotion = subpixelMotion
 		return false
 	}
 
@@ -377,10 +402,6 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 			}
 		}
 	}
-	var lmask uint16
-	if int(id) < len(t.linkHasLayer) {
-		lmask = t.linkHasLayer[id]
-	}
 	if lmask&^linkLayerBitActive != 0 {
 		if lmask&linkLayerBitDX != 0 {
 			x += t.linkDX[id]
@@ -424,12 +445,13 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 
 	firstInit := !lb.initialized
 	lb.initialized = true
+	lb.lastMotion = hasActiveTrack
 	changed := false
-	if firstInit || tr != lb.lastTr || op != lb.lastOpacity || hasActiveTrack != lb.lastMotion {
+	if firstInit || tr != lb.lastTr || op != lb.lastOpacity || subpixelMotion != lb.lastSubpixelMotion {
 		lb.lastTr = tr
 		lb.lastOpacity = op
-		lb.lastMotion = hasActiveTrack
-		if dyChanged, _ := sc.Layers().SetDynamic(lb.spec.Target, tr, op, hasActiveTrack); dyChanged {
+		lb.lastSubpixelMotion = subpixelMotion
+		if dyChanged, _ := sc.Layers().SetDynamic(lb.spec.Target, tr, op, subpixelMotion); dyChanged {
 			changed = true
 		}
 	}
