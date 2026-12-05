@@ -175,6 +175,17 @@ func Slider(
 			}
 		}
 
+		parts.Root = parts.Root.Input(ui.Input{
+			Opaque:          true,
+			OnPointerDown:   onDown,
+			OnPointerMove:   onMove,
+			OnPointerUp:     onUp,
+			OnPointerCancel: onCancel,
+		})
+		if !o.Disabled {
+			parts.Root = parts.Root.Cursor(input.CursorPointer)
+		}
+
 		parts.Track = parts.Track.
 			OnLayout(func(bounds, _ geom.RectF) {
 				mem.trackBounds = bounds
@@ -488,6 +499,17 @@ func RangeSlider(
 				curL, curH := peekBounds()
 				o.OnChangeEnd(curL, curH)
 			}
+		}
+
+		parts.Root = parts.Root.Input(ui.Input{
+			Opaque:          true,
+			OnPointerDown:   func(ev *ui.InputEvent) { beginDrag(rangeDragNone, ev) },
+			OnPointerMove:   onMove,
+			OnPointerUp:     func(ev *ui.InputEvent) { endDrag(ev, true) },
+			OnPointerCancel: func(ev *ui.InputEvent) { endDrag(ev, false) },
+		})
+		if !o.Disabled {
+			parts.Root = parts.Root.Cursor(input.CursorPointer)
 		}
 
 		parts.Track = parts.Track.

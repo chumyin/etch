@@ -255,3 +255,39 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 		t.Fatalf("unexpected RangeSlider AccessNodes: okL=%v %+v | okH=%v %+v", okL, lowNode, okH, highNode)
 	}
 }
+
+func TestSliderRootEnlargedHitAreaOutsideThinTrack(t *testing.T) {
+	val := ui.NewState(20.0)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		control.Slider(c.KeyStr("thin"), val, func(c *ui.Ctx, parts control.SliderParts) {
+			parts.Root.Size(ui.Px(200), ui.Px(28)).Pos(20, 20)
+			parts.Track.Size(ui.Px(200), ui.Px(6)).Pos(0, 11)
+			parts.Thumb.Size(ui.Px(14), ui.Px(14)).Pos(parts.Fraction*186, 7)
+		}, control.SliderOpts{
+			Min:   0,
+			Max:   100,
+			Step:  1,
+			Label: "Scrub",
+		})
+	}, uitest.TestViewOptions{Width: 260, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Root spans Y=[20..48), while thin 6px Track only spans Y=[31..37).
+	// Click and drag at Y=23 (above thin Track, inside Root hit target).
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 120, Y: 23})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 120, Y: 23, Button: 0, Clicks: 1})
+	tv.StepFrame(16 * time.Millisecond)
+	if val.Peek() != 50 {
+		t.Fatalf("expected click in enlarged Root above thin track to set 50, got %.1f", val.Peek())
+	}
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 180, Y: 23})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 180, Y: 23, Button: 0})
+	tv.StepFrame(16 * time.Millisecond)
+	if val.Peek() != 80 {
+		t.Fatalf("expected drag in enlarged Root to set 80, got %.1f", val.Peek())
+	}
+}

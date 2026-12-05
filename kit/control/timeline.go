@@ -153,6 +153,52 @@ func (v TimelineViewport) CenterOn(sampleIdx, total int, minSpan, maxSpan float6
 	}
 }
 
+// TimelineDragTool selects how plain left-drags across the main chart behave.
+type TimelineDragTool uint8
+
+const (
+	// TimelineDragPan pans horizontally on plain drag; Shift+Drag or ruler drag selects a range.
+	TimelineDragPan TimelineDragTool = iota
+	// TimelineDragSelect creates or updates a range selection on plain drag.
+	TimelineDragSelect
+)
+
+// TimelineSelection represents an inclusive [Start..End] sample range selection.
+type TimelineSelection struct {
+	Start  int
+	End    int
+	Active bool
+}
+
+// Normalized returns s with Start <= End clamped to [0..total-1] (or inactive if empty).
+func (s TimelineSelection) Normalized(total int) TimelineSelection {
+	if !s.Active || total <= 0 {
+		return TimelineSelection{}
+	}
+	a, b := s.Start, s.End
+	if a > b {
+		a, b = b, a
+	}
+	if a < 0 {
+		a = 0
+	}
+	if b >= total {
+		b = total - 1
+	}
+	if b < a {
+		return TimelineSelection{}
+	}
+	return TimelineSelection{Start: a, End: b, Active: true}
+}
+
+// Count returns the number of samples in the normalized selection (0 when inactive).
+func (s TimelineSelection) Count() int {
+	if !s.Active || s.End < s.Start {
+		return 0
+	}
+	return s.End - s.Start + 1
+}
+
 // TimelineMarker annotates a sample index on the ruler and minimap.
 type TimelineMarker struct {
 	Index int
@@ -162,30 +208,34 @@ type TimelineMarker struct {
 
 // TimelineChartOpts configures an interactive zoomable and draggable TimelineChart.
 type TimelineChartOpts struct {
-	MaxValue         float32
-	MinSpan          float64
-	MaxSpan          float64
-	BarGap           float32
-	Radius           float32
-	SelectedIndex    int
-	SelectedColor    ui.Color
-	HoverColor       ui.Color
-	CrosshairColor   ui.Color
-	RulerBg          ui.Color
-	MinimapBg        ui.Color
-	TextColor        ui.Color
-	AccentColor      ui.Color
-	Thresholds       []ThresholdLine
-	Markers          []TimelineMarker
-	ShowRuler        bool
-	ShowMinimap      bool
-	RulerLabel       func(idx int) string
-	Label            string
-	TestID           string
-	OnHover          func(idx int)
-	OnSelect         func(idx int)
-	OnMarkerClick    func(markerIdx, sampleIdx int)
-	OnViewportChange func(TimelineViewport)
+	MaxValue          float32
+	MinSpan           float64
+	MaxSpan           float64
+	BarGap            float32
+	Radius            float32
+	SelectedIndex     int
+	DragTool          TimelineDragTool
+	Selection         TimelineSelection
+	SelectionColor    ui.Color
+	SelectedColor     ui.Color
+	HoverColor        ui.Color
+	CrosshairColor    ui.Color
+	RulerBg           ui.Color
+	MinimapBg         ui.Color
+	TextColor         ui.Color
+	AccentColor       ui.Color
+	Thresholds        []ThresholdLine
+	Markers           []TimelineMarker
+	ShowRuler         bool
+	ShowMinimap       bool
+	RulerLabel        func(idx int) string
+	Label             string
+	TestID            string
+	OnHover           func(idx int)
+	OnSelect          func(idx int)
+	OnSelectionChange func(TimelineSelection)
+	OnMarkerClick     func(markerIdx, sampleIdx int)
+	OnViewportChange  func(TimelineViewport)
 }
 
 // TimelineChartParts exposes the pre-wired container and canvas handles plus live state.
@@ -193,6 +243,7 @@ type TimelineChartParts struct {
 	Root          ui.Handle
 	Canvas        ui.Handle
 	Viewport      TimelineViewport
+	Selection     TimelineSelection
 	HoveredIndex  int
 	SelectedIndex int
 	MaxValue      float32
@@ -204,6 +255,10 @@ const (
 	tlDragNone timelineDragMode = iota
 	tlDragPanPending
 	tlDragPan
+	tlDragSelectPending
+	tlDragSelect
+	tlDragSelectLeft
+	tlDragSelectRight
 	tlDragMarkerPending
 	tlDragMinimapDrag
 	tlDragMinimapResizeLeft
@@ -221,6 +276,9 @@ type timelineMem struct {
 	hoveredIdx       int
 	selectedIdx      int
 	lastOptSelected  int
+	sel              TimelineSelection
+	lastOptSel       TimelineSelection
+	selectAnchorIdx  int
 	maxVal           float32
 	samples          []BarSample
 	opts             TimelineChartOpts
@@ -375,6 +433,12 @@ func TimelineChart(
 			mem.lastOptSelected = o.SelectedIndex
 			mem.selectedIdx = o.SelectedIndex
 		}
+		if o.Selection != mem.lastOptSel {
+			mem.lastOptSel = o.Selection
+			mem.sel = o.Selection
+		}
+		mem.sel = mem.sel.Normalized(n)
+		curSel := mem.sel
 
 		if mem.hoveredIdx >= n {
 			mem.hoveredIdx = -1
@@ -446,6 +510,18 @@ func TimelineChart(
 			}
 		}
 
+		setRangeSelection := func(next TimelineSelection) {
+			norm := next.Normalized(len(mem.samples))
+			if norm == mem.sel {
+				return
+			}
+			mem.sel = norm
+			mem.rev.Set(mem.rev.Peek() + 1)
+			if mem.opts.OnSelectionChange != nil {
+				mem.opts.OnSelectionChange(norm)
+			}
+		}
+
 		updateHoverAt := func(lx, ly float32, bands timelineBands, vp TimelineViewport) {
 			if bands.w <= 0 || bands.chartH <= 0 || lx < 0 || lx > bands.w || ly < bands.chartY || ly >= bands.chartY+bands.chartH {
 				setHovered(-1)
@@ -459,7 +535,8 @@ func TimelineChart(
 				setCursor(input.CursorGrabbing)
 				return
 			}
-			if mem.dragMode == tlDragMinimapResizeLeft || mem.dragMode == tlDragMinimapResizeRight {
+			if mem.dragMode == tlDragMinimapResizeLeft || mem.dragMode == tlDragMinimapResizeRight ||
+				mem.dragMode == tlDragSelectLeft || mem.dragMode == tlDragSelectRight {
 				setCursor(input.CursorResizeEW)
 				return
 			}
@@ -476,9 +553,20 @@ func TimelineChart(
 				setCursor(input.CursorPointer)
 				return
 			}
+			if mem.sel.Active && len(mem.samples) > 0 {
+				slPx, srPx := selectionRangePx(bands.w, vp, mem.sel)
+				if math.Abs(float64(lx-slPx)) <= timelineMinimapEdgeHitSlop || math.Abs(float64(lx-srPx)) <= timelineMinimapEdgeHitSlop {
+					setCursor(input.CursorResizeEW)
+					return
+				}
+			}
 			if bands.rulerH > 0 && ly < bands.rulerH {
 				if _, _, ok := hitTestTimelineMarker(lx, bands.w, vp, mem.opts.Markers); ok {
 					setCursor(input.CursorPointer)
+					return
+				}
+				if len(mem.samples) > 0 {
+					setCursor(input.CursorCrosshair)
 					return
 				}
 			}
@@ -594,7 +682,53 @@ func TimelineChart(
 								mem.pendingSampleIdx = sIdx
 								return
 							}
+							if mem.sel.Active && len(mem.samples) > 0 {
+								slPx, srPx := selectionRangePx(bands.w, vp, mem.sel)
+								dL := math.Abs(float64(lx - slPx))
+								dR := math.Abs(float64(lx - srPx))
+								if dL <= timelineMinimapEdgeHitSlop || dR <= timelineMinimapEdgeHitSlop {
+									if dL <= dR {
+										mem.dragMode = tlDragSelectLeft
+										mem.selectAnchorIdx = mem.sel.End
+									} else {
+										mem.dragMode = tlDragSelectRight
+										mem.selectAnchorIdx = mem.sel.Start
+									}
+									mem.movedBeyondSlop = true
+									updateCursorAt(lx, ly, bands, vp)
+									return
+								}
+							}
+							if len(mem.samples) > 0 {
+								mem.selectAnchorIdx = timelineSampleClampedAt(lx, bands.w, vp, len(mem.samples))
+								mem.dragMode = tlDragSelectPending
+								return
+							}
 							mem.dragMode = tlDragNone
+							return
+						}
+
+						if mem.sel.Active && len(mem.samples) > 0 {
+							slPx, srPx := selectionRangePx(bands.w, vp, mem.sel)
+							dL := math.Abs(float64(lx - slPx))
+							dR := math.Abs(float64(lx - srPx))
+							if dL <= timelineMinimapEdgeHitSlop || dR <= timelineMinimapEdgeHitSlop {
+								if dL <= dR {
+									mem.dragMode = tlDragSelectLeft
+									mem.selectAnchorIdx = mem.sel.End
+								} else {
+									mem.dragMode = tlDragSelectRight
+									mem.selectAnchorIdx = mem.sel.Start
+								}
+								mem.movedBeyondSlop = true
+								updateCursorAt(lx, ly, bands, vp)
+								return
+							}
+						}
+
+						if (mem.opts.DragTool == TimelineDragSelect || ev.Mods&input.ModShift != 0) && len(mem.samples) > 0 {
+							mem.selectAnchorIdx = timelineSampleClampedAt(lx, bands.w, vp, len(mem.samples))
+							mem.dragMode = tlDragSelectPending
 							return
 						}
 
@@ -631,6 +765,30 @@ func TimelineChart(
 								mem.lastX = lx
 								delta := -float64(stepX) / (float64(bands.w) / vp.Span)
 								commitViewport(vp.PanBy(delta, tot, mMin, mMax))
+							}
+							ev.StopPropagation()
+						case tlDragSelectPending:
+							if math.Abs(float64(lx-mem.downX)) > timelineDragSlop {
+								mem.dragMode = tlDragSelect
+								mem.movedBeyondSlop = true
+								vp := peekViewport()
+								if curIdx := timelineSampleClampedAt(lx, bands.w, vp, tot); curIdx >= 0 && mem.selectAnchorIdx >= 0 {
+									setRangeSelection(TimelineSelection{
+										Start:  mem.selectAnchorIdx,
+										End:    curIdx,
+										Active: true,
+									})
+								}
+								ev.StopPropagation()
+							}
+						case tlDragSelect, tlDragSelectLeft, tlDragSelectRight:
+							vp := peekViewport()
+							if curIdx := timelineSampleClampedAt(lx, bands.w, vp, tot); curIdx >= 0 && mem.selectAnchorIdx >= 0 {
+								setRangeSelection(TimelineSelection{
+									Start:  mem.selectAnchorIdx,
+									End:    curIdx,
+									Active: true,
+								})
 							}
 							ev.StopPropagation()
 						case tlDragMarkerPending:
@@ -703,7 +861,7 @@ func TimelineChart(
 										mem.opts.OnMarkerClick(pMarker, pSample)
 									}
 									setSelected(pSample)
-								} else if mode == tlDragPanPending {
+								} else if mode == tlDragPanPending || mode == tlDragSelectPending {
 									if bands.rulerH > 0 && ev.LocalY <= bands.rulerH+4 {
 										if mIdx, sIdx, ok := hitTestTimelineMarker(ev.LocalX, bands.w, vp, mem.opts.Markers); ok {
 											if mem.opts.OnMarkerClick != nil {
@@ -812,6 +970,11 @@ func TimelineChart(
 						setSelected(next)
 						commitViewport(ensureVisible(next, vp))
 						ev.StopPropagation()
+					case input.KeyEscape:
+						if mem.sel.Active {
+							setRangeSelection(TimelineSelection{})
+							ev.StopPropagation()
+						}
 					case input.KeyEqual:
 						commitViewport(vp.ZoomAt(0.75, 0.5, tot, mMin, mMax))
 						ev.StopPropagation()
@@ -836,7 +999,7 @@ func TimelineChart(
 					}
 				}).
 				Draw(func(p *paint.Painter, bounds geom.RectF) {
-					drawTimelineChart(p, bounds, mem, samples, curVP, maxVal, curHover, curSelected, o)
+					drawTimelineChart(p, bounds, mem, samples, curVP, curSel, maxVal, curHover, curSelected, o)
 				})
 
 			if mem.cursor != 0 {
@@ -850,6 +1013,7 @@ func TimelineChart(
 			Root:          root,
 			Canvas:        canvas,
 			Viewport:      curVP,
+			Selection:     curSel,
 			HoveredIndex:  curHover,
 			SelectedIndex: curSelected,
 			MaxValue:      maxVal,
@@ -867,6 +1031,36 @@ func timelineSampleAt(lx, w float32, vp TimelineViewport, total int) int {
 		return -1
 	}
 	return idx
+}
+
+func timelineSampleClampedAt(lx, w float32, vp TimelineViewport, total int) int {
+	if total <= 0 || w <= 0 || vp.Span <= 0 {
+		return -1
+	}
+	clamped := lx
+	if clamped < 0 {
+		clamped = 0
+	} else if clamped > w {
+		clamped = w
+	}
+	sampleFloat := vp.Start + (float64(clamped)/float64(w))*vp.Span
+	idx := int(math.Floor(sampleFloat))
+	if idx < 0 {
+		return 0
+	}
+	if idx >= total {
+		return total - 1
+	}
+	return idx
+}
+
+func selectionRangePx(w float32, vp TimelineViewport, sel TimelineSelection) (left, right float32) {
+	if w <= 0 || vp.Span <= 0 || !sel.Active {
+		return 0, 0
+	}
+	left = float32(((float64(sel.Start) - vp.Start) / vp.Span) * float64(w))
+	right = float32(((float64(sel.End+1) - vp.Start) / vp.Span) * float64(w))
+	return left, right
 }
 
 func minimapWindowPx(w float32, vp TimelineViewport, total int) (left, right float32) {
@@ -955,6 +1149,7 @@ func drawTimelineChart(
 	mem *timelineMem,
 	samples []BarSample,
 	vp TimelineViewport,
+	sel TimelineSelection,
 	maxVal float32,
 	hoveredIdx, selectedIdx int,
 	o TimelineChartOpts,
@@ -968,6 +1163,7 @@ func drawTimelineChart(
 	n := len(samples)
 
 	accentCol := resolveColorOr(o.AccentColor, ui.Hex(0x38BDF8))
+	selFillCol := resolveColorOr(o.SelectionColor, accentCol.WithAlpha(0.18))
 	rulerBg := resolveColorOr(o.RulerBg, ui.RGBA(0.08, 0.10, 0.14, 0.92))
 	minimapBg := resolveColorOr(o.MinimapBg, ui.RGBA(0.06, 0.08, 0.11, 0.95))
 	textCol := resolveColorOr(o.TextColor, ui.RGBA(0.78, 0.84, 0.92, 0.90))
@@ -980,6 +1176,16 @@ func drawTimelineChart(
 		p.PushClip(geom.RectF{X: 0, Y: 0, W: float64(b.w), H: float64(b.rulerH)})
 		p.FillRect(geom.RectF{X: 0, Y: 0, W: float64(b.w), H: float64(b.rulerH)}, rulerBg.Paint())
 		p.FillRect(geom.RectF{X: 0, Y: float64(b.rulerH - 1), W: float64(b.w), H: 1}, hairlinePaint)
+
+		if sel.Active && n > 0 {
+			sx0, sx1 := selectionRangePx(b.w, vp, sel)
+			c0 := max(sx0, 0)
+			c1 := min(sx1, b.w)
+			if c1 > c0 {
+				p.FillRect(geom.RectF{X: float64(c0), Y: 0, W: float64(c1 - c0), H: float64(max(b.rulerH-1, 1))}, accentCol.WithAlpha(0.24).Paint())
+				p.FillRect(geom.RectF{X: float64(c0), Y: 0, W: float64(c1 - c0), H: 2}, accentCol.WithAlpha(0.85).Paint())
+			}
+		}
 
 		step := niceTimelineTickStep(vp.Span, b.w)
 		firstTick := max(int(math.Ceil(vp.Start/float64(step)))*step, 0)
@@ -1039,6 +1245,22 @@ func drawTimelineChart(
 			if selectedIdx >= firstIdx && selectedIdx < lastIdx && o.SelectedColor.A > 0 {
 				sx := float32(((float64(selectedIdx) - vp.Start) / vp.Span) * float64(b.w))
 				p.FillRect(geom.RectF{X: float64(sx), Y: float64(b.chartY), W: float64(barW), H: float64(b.chartH)}, o.SelectedColor.Paint())
+			}
+
+			if sel.Active {
+				sx0, sx1 := selectionRangePx(b.w, vp, sel)
+				c0 := max(sx0, 0)
+				c1 := min(sx1, b.w)
+				if c1 > c0 {
+					p.FillRect(geom.RectF{X: float64(c0), Y: float64(b.chartY), W: float64(c1 - c0), H: float64(b.chartH)}, selFillCol.Paint())
+				}
+				edgePaint := accentCol.WithAlpha(0.85).Paint()
+				if sx0 >= -1 && sx0 <= b.w+1 {
+					p.FillRect(geom.RectF{X: float64(sx0), Y: float64(b.chartY), W: 1.5, H: float64(b.chartH)}, edgePaint)
+				}
+				if sx1 >= -1 && sx1 <= b.w+1 {
+					p.FillRect(geom.RectF{X: float64(max(sx1-1.5, 0)), Y: float64(b.chartY), W: 1.5, H: float64(b.chartH)}, edgePaint)
+				}
 			}
 
 			if hoveredIdx >= firstIdx && hoveredIdx < lastIdx {

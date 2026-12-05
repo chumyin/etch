@@ -403,3 +403,94 @@ func TestTimelineChartNilViewportFallbackAndAuditParity(t *testing.T) {
 		t.Fatalf("nil viewport fallback did not zoom on PointerScroll: %+v", gotParts.Viewport)
 	}
 }
+
+func TestTimelineChartRangeSelectionToolsResizeAndEscape(t *testing.T) {
+	samples := makeStackedSamples(100)
+	vpState := ui.NewState(control.TimelineViewport{Start: 0, Span: 100, FollowLive: false})
+	toolState := ui.NewState(control.TimelineDragSelect)
+	selState := ui.NewState(control.TimelineSelection{})
+	var lastParts control.TimelineChartParts
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		tool := toolState.Get(c)
+		sel := selState.Get(c)
+		control.TimelineChart(c, samples, vpState, func(c *ui.Ctx, parts control.TimelineChartParts) {
+			lastParts = parts
+			parts.Root.Size(ui.Px(400), ui.Px(140)).Pos(0, 0)
+		}, control.TimelineChartOpts{
+			DragTool:    tool,
+			Selection:   sel,
+			ShowRuler:   true,
+			ShowMinimap: true,
+			TestID:      "sel-timeline",
+			OnSelectionChange: func(s control.TimelineSelection) {
+				selState.Set(s)
+			},
+		})
+	}, uitest.TestViewOptions{Width: 400, Height: 140, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// 1. In TimelineDragSelect mode, drag from X=80 (sample 20) to X=200 (sample 50).
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 80, Y: 60})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 80, Y: 60, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 200, Y: 60})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 200, Y: 60, Button: 0})
+	tv.StepFrame(16 * time.Millisecond)
+
+	s := selState.Peek()
+	if !s.Active || s.Start != 20 || s.End != 50 {
+		t.Fatalf("expected selection [20..50], got %+v", s)
+	}
+	if lastParts.Selection != s {
+		t.Fatalf("expected parts.Selection=%+v, got %+v", s, lastParts.Selection)
+	}
+
+	// 2. Resize right edge of active selection from X=204 (edge of sample 50) to X=280 (sample 70).
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 204, Y: 60})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 204, Y: 60, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 280, Y: 60})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 280, Y: 60, Button: 0})
+	tv.StepFrame(16 * time.Millisecond)
+
+	s = selState.Peek()
+	if !s.Active || s.Start != 20 || s.End != 70 {
+		t.Fatalf("expected resized selection [20..70], got %+v", s)
+	}
+
+	// 3. Pressing Esc clears selection.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.KeyPressed, Key: input.KeyEscape})
+	tv.StepFrame(16 * time.Millisecond)
+	if selState.Peek().Active {
+		t.Fatalf("expected Esc to clear selection, got %+v", selState.Peek())
+	}
+
+	// 4. Switch to TimelineDragPan mode + Shift+Drag creates a range selection [10..30].
+	toolState.Set(control.TimelineDragPan)
+	tv.StepFrame(16 * time.Millisecond)
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 120, Y: 60, Mods: input.ModShift})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 120, Y: 60, Button: 0, Clicks: 1, Mods: input.ModShift})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 40, Y: 60, Mods: input.ModShift})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 60, Button: 0, Mods: input.ModShift})
+	tv.StepFrame(16 * time.Millisecond)
+
+	s = selState.Peek()
+	if !s.Active || s.Start != 10 || s.End != 30 {
+		t.Fatalf("expected Shift+Drag selection [10..30], got %+v", s)
+	}
+
+	// 5. Drag on top ruler (Y=8) creates range selection [60..80] without Shift.
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 240, Y: 8})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 240, Y: 8, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerMove, X: 320, Y: 8})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 320, Y: 8, Button: 0})
+	tv.StepFrame(16 * time.Millisecond)
+
+	s = selState.Peek()
+	if !s.Active || s.Start != 60 || s.End != 80 {
+		t.Fatalf("expected ruler drag selection [60..80], got %+v", s)
+	}
+}
