@@ -107,8 +107,10 @@ type compiledPaint struct {
 	center    paint.PtF
 	innerR    float32
 	radius    float32
-	gradMat   paint.Mat2D
-	stops     []gradStop
+	gradMat        paint.Mat2D
+	stops          []gradStop
+	staticStops    []paint.GradientStop
+	hasCurrentStop bool
 }
 
 type textAnchor uint8

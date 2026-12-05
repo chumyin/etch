@@ -29,6 +29,7 @@ type Painter struct {
 	opSpill  []float32
 
 	scratchCmds [6]PathCmd
+	stopScratch []GradientStop
 }
 
 // NewPainter constructs a Painter bound to sink.
@@ -306,6 +307,18 @@ func (p *Painter) Shadow(r geom.RectF, style ShadowStyle) {
 		return
 	}
 	p.sink.Shadow(&p.cur, r, style)
+}
+
+// ScratchStops returns a reusable GradientStop slice of length n owned by p
+// for zero-allocation dynamic gradient stop construction across Draw calls.
+func (p *Painter) ScratchStops(n int) []GradientStop {
+	if p == nil || n <= 0 {
+		return nil
+	}
+	if cap(p.stopScratch) < n {
+		p.stopScratch = make([]GradientStop, n)
+	}
+	return p.stopScratch[:n]
 }
 
 // FillPath fills a vector path described by cmds.

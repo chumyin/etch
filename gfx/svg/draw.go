@@ -142,8 +142,6 @@ func (d *Doc) DrawWith(p *paint.Painter, m paint.Mat2D, opts ...DrawOptions) {
 		p.PushTransform(m)
 	}
 
-	var stackStops [32]paint.GradientStop
-
 	for i := range ops {
 		op := &ops[i]
 		switch op.kind {
@@ -162,9 +160,9 @@ func (d *Doc) DrawWith(p *paint.Painter, m paint.Mat2D, opts ...DrawOptions) {
 		case opPopOpacity:
 			p.PopOpacity()
 		case opFillPath:
-			d.emitFillOp(p, op, curCol, o, &stackStops)
+			d.emitFillOp(p, op, curCol, o)
 		case opStrokePath:
-			d.emitStrokeOp(p, op, curCol, o, &stackStops)
+			d.emitStrokeOp(p, op, curCol, o)
 		case opText:
 			if o.TextShaper != nil && op.textStr != "" {
 				lay := o.TextShaper.Layout(op.textStr, op.textStyle)
@@ -215,7 +213,7 @@ func resolveSolidPaint(cp compiledPaint, curCol paint.Color, o DrawOptions) pain
 	return paint.Color{}
 }
 
-func (d *Doc) emitFillOp(p *paint.Painter, op *drawOp, curCol paint.Color, o DrawOptions, stackStops *[32]paint.GradientStop) {
+func (d *Doc) emitFillOp(p *paint.Painter, op *drawOp, curCol paint.Color, o DrawOptions) {
 	if o.HasOverride || !op.paint.hasGrad {
 		col := resolveSolidPaint(op.paint, curCol, o)
 		if col.A > 0 {
@@ -223,11 +221,11 @@ func (d *Doc) emitFillOp(p *paint.Painter, op *drawOp, curCol paint.Color, o Dra
 		}
 		return
 	}
-	brush := buildRuntimeBrush(op.paint, curCol, stackStops)
+	brush := buildRuntimeBrush(p, op.paint, curCol)
 	p.FillCompiledPathBrush(op.path, op.fillRule, brush)
 }
 
-func (d *Doc) emitStrokeOp(p *paint.Painter, op *drawOp, curCol paint.Color, o DrawOptions, stackStops *[32]paint.GradientStop) {
+func (d *Doc) emitStrokeOp(p *paint.Painter, op *drawOp, curCol paint.Color, o DrawOptions) {
 	sw := op.strokeW
 	if op.nonScaling {
 		xf := p.State().Transform
@@ -248,27 +246,24 @@ func (d *Doc) emitStrokeOp(p *paint.Painter, op *drawOp, curCol paint.Color, o D
 		}
 		return
 	}
-	brush := buildRuntimeBrush(op.paint, curCol, stackStops)
+	brush := buildRuntimeBrush(p, op.paint, curCol)
 	p.StrokeCompiledPathBrush(op.path, sw, brush)
 }
 
-func buildRuntimeBrush(cp compiledPaint, curCol paint.Color, stackStops *[32]paint.GradientStop) paint.Brush {
-	n := len(cp.stops)
-	var stops []paint.GradientStop
-	if n <= len(stackStops) {
-		stops = stackStops[:n]
-	} else {
-		stops = make([]paint.GradientStop, n)
-	}
-	for i := range cp.stops {
-		s := cp.stops[i]
-		col := s.color
-		if s.isCurrent {
-			col = curCol.MulAlpha(s.opacity)
-		}
-		stops[i] = paint.GradientStop{
-			Offset: s.offset,
-			Color:  col,
+func buildRuntimeBrush(p *paint.Painter, cp compiledPaint, curCol paint.Color) paint.Brush {
+	stops := cp.staticStops
+	if cp.hasCurrentStop {
+		stops = p.ScratchStops(len(cp.stops))
+		for i := range cp.stops {
+			s := cp.stops[i]
+			col := s.color
+			if s.isCurrent {
+				col = curCol.MulAlpha(s.opacity)
+			}
+			stops[i] = paint.GradientStop{
+				Offset: s.offset,
+				Color:  col,
+			}
 		}
 	}
 	return paint.Brush{

@@ -809,13 +809,24 @@ func (c *compiler) compileGradientRef(id string, alpha float32, bbox geom.RectF,
 		brushMat = paint.MulMat2D(bboxMat, gradTransform)
 	}
 
+	hasCurStop := false
+	staticStops := make([]paint.GradientStop, len(stops))
+	for i, s := range stops {
+		if s.isCurrent {
+			hasCurStop = true
+		}
+		staticStops[i] = paint.GradientStop{Offset: s.offset, Color: s.color}
+	}
+
 	cp := compiledPaint{
-		hasGrad:   true,
-		spread:    spread,
-		interp:    interp,
-		userSpace: userSpace,
-		gradMat:   brushMat,
-		stops:     stops,
+		hasGrad:        true,
+		spread:         spread,
+		interp:         interp,
+		userSpace:      userSpace,
+		gradMat:        brushMat,
+		stops:          stops,
+		staticStops:    staticStops,
+		hasCurrentStop: hasCurStop,
 	}
 
 	refW, refH := 1.0, 1.0

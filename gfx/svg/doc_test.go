@@ -126,6 +126,9 @@ func BenchmarkDocDrawGradientZeroAlloc(b *testing.B) {
 	bounds := geom.RectF{X: 0, Y: 0, W: 48, H: 48}
 	opts := svg.DrawOptions{CurrentColor: paint.Hex(0x38BDF8)}
 
+	// Warm up Painter stopScratch for steady-state draw.
+	doc.Draw(p, bounds, opts)
+
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
