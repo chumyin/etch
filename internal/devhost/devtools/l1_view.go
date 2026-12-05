@@ -69,86 +69,102 @@ func renderL1Tab(c *ui.Ctx, st *Store) {
 			TestID: "devtools-l1-tab",
 		}).
 		Body(func() {
-			// Compact section jump bar for fast L1 navigation across Pacer, Wakeups, Hit, Motion, Bindings.
-			ui.Wrap(c.KeyStr("l1-sec-bar")).
-				W(ui.Fill).
-				H(ui.Hug).
-				Bg(ColChrome).
-				Pad(ui.PadXY(10, 5)).
-				Gap(5).
-				Align(ui.AlignStart, ui.AlignCenter).
-				Body(func() {
+			ui.Responsive(c.KeyStr("l1-resp"), func(c *ui.Ctx, w, _ float32) {
+				_ = st.Rev.Get(c)
+				if st.JumpFocus != nil {
+					_ = st.JumpFocus.Get(c)
+				}
+				narrow := w < 380
+				wide := w >= 580
+
+				ui.Col(c.KeyStr("l1-col")).Fill().Body(func() {
+					// Fixed single-line section jump bar for fast L1 navigation across Pacer, Wakeups, Hit, Motion, Bindings.
 					sections := []struct {
 						key   string
 						label string
+						short string
 					}{
-						{"l1-pacer", "Pacer"},
-						{"l1-wake", "Wakeups"},
-						{"l1-hit", "Hit Router"},
-						{"l1-motion", "Motion"},
-						{"l1-bindings", "Bindings"},
+						{"l1-pacer", "Pacer", "Pacer"},
+						{"l1-wake", "Wakeups", "Wake"},
+						{"l1-hit", "Hit Router", "Hit"},
+						{"l1-motion", "Motion", "Mot"},
+						{"l1-bindings", "Bindings", "Bind"},
 					}
-					for i, sec := range sections {
-						sec := sec
-						isSpot := activeSpot == sec.key
-						DevButton(c.KeyInt(i), sec.label, BtnToggle, DevButtonOpts{
-							Compact:   true,
-							Active:    isSpot,
-							Accent:    ColIce,
-							Fill:      ColIceFill,
-							TestID:    "devtools-l1-nav-" + sec.key,
-							AriaLabel: "Jump to " + sec.label,
-						}, func() {
-							scrollToSection(sec.key)
+					ui.Row(c.KeyStr("l1-sec-row")).
+						W(ui.Fill).
+						H(ui.Px(26)).
+						Bg(ColChrome).
+						Pad(ui.PadXY(8, 2)).
+						Gap(4).
+						Align(ui.AlignStart, ui.AlignCenter).
+						Body(func() {
+							for i, sec := range sections {
+								sec := sec
+								lbl := sec.label
+								if narrow {
+									lbl = sec.short
+								}
+								isSpot := activeSpot == sec.key
+								DevButton(c.KeyInt(i), lbl, BtnToggle, DevButtonOpts{
+									Compact:   true,
+									Active:    isSpot,
+									Accent:    ColIce,
+									Fill:      ColIceFill,
+									TestID:    "devtools-l1-nav-" + sec.key,
+									AriaLabel: "Jump to " + sec.label,
+								}, func() {
+									scrollToSection(sec.key)
+								}).W(ui.Flex(1)).MinW(ui.Px(0))
+							}
 						})
-					}
-				})
-			HairlineH(c.KeyStr("l1-nav-sep"))
+					HairlineH(c.KeyStr("l1-nav-sep"))
 
-			pane.ScrollArea(c.KeyStr("l1-scroll-area"), l1Scroll, func(c *ui.Ctx) {
-				ui.Col(c.KeyStr("l1-body")).
-					W(ui.Fill).
-					H(ui.Hug).
-					Bg(ColWell).
-					Pad(ui.PadXY(10, 10)).
-					Gap(10).
-					OnLayout(func(bounds, _ geom.RectF) {
-						navMem.bodyY = float32(bounds.Y)
-					}).
-					Body(func() {
-						ui.Box(c.KeyStr("w-pacer")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
-							navMem.cardY["l1-pacer"] = float32(b.Y)
-						}).Body(func() {
-							renderL1SurfacePacerCard(c, st, l1, activeSpot == "l1-pacer")
-						})
-						ui.Box(c.KeyStr("w-wake")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
-							navMem.cardY["l1-wake"] = float32(b.Y)
-						}).Body(func() {
-							renderL1WakeupCard(c, st, l1, jankCount, activeSpot == "l1-wake")
-						})
-						ui.Box(c.KeyStr("w-hit")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
-							navMem.cardY["l1-hit"] = float32(b.Y)
-						}).Body(func() {
-							renderL1HitRouterCard(c, st, l1, activeSpot == "l1-hit")
-						})
-						ui.Box(c.KeyStr("w-motion")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
-							navMem.cardY["l1-motion"] = float32(b.Y)
-						}).Body(func() {
-							renderL1MotionCard(c, st, l1, activeSpot == "l1-motion")
-						})
-						ui.Box(c.KeyStr("w-bindings")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
-							navMem.cardY["l1-bindings"] = float32(b.Y)
-						}).Body(func() {
-							renderL1BindingsCard(c, st, l1, activeSpot == "l1-bindings")
-						})
-					})
-			}, pane.ScrollAreaOpts{
-				Axes:          ui.ScrollVertical,
-				ScrollbarSize: 7,
-				Label:         "L1 runtime scroll",
-				TestID:        "devtools-l1-scroll",
-				RenderVBar:    devScrollVBar,
-			}).W(ui.Fill).H(ui.Flex(1))
+					pane.ScrollArea(c.KeyStr("l1-scroll-area"), l1Scroll, func(c *ui.Ctx) {
+						ui.Col(c.KeyStr("l1-body")).
+							W(ui.Fill).
+							H(ui.Hug).
+							Bg(ColWell).
+							Pad(ui.PadXY(10, 6)).
+							Gap(6).
+							OnLayout(func(bounds, _ geom.RectF) {
+								navMem.bodyY = float32(bounds.Y)
+							}).
+							Body(func() {
+								ui.Box(c.KeyStr("w-pacer")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+									navMem.cardY["l1-pacer"] = float32(b.Y)
+								}).Body(func() {
+									renderL1SurfacePacerCard(c, st, l1, activeSpot == "l1-pacer", wide)
+								})
+								ui.Box(c.KeyStr("w-wake")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+									navMem.cardY["l1-wake"] = float32(b.Y)
+								}).Body(func() {
+									renderL1WakeupCard(c, st, l1, jankCount, activeSpot == "l1-wake", wide)
+								})
+								ui.Box(c.KeyStr("w-hit")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+									navMem.cardY["l1-hit"] = float32(b.Y)
+								}).Body(func() {
+									renderL1HitRouterCard(c, st, l1, activeSpot == "l1-hit", wide)
+								})
+								ui.Box(c.KeyStr("w-motion")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+									navMem.cardY["l1-motion"] = float32(b.Y)
+								}).Body(func() {
+									renderL1MotionCard(c, st, l1, activeSpot == "l1-motion", wide)
+								})
+								ui.Box(c.KeyStr("w-bindings")).W(ui.Fill).H(ui.Hug).OnLayout(func(b, _ geom.RectF) {
+									navMem.cardY["l1-bindings"] = float32(b.Y)
+								}).Body(func() {
+									renderL1BindingsCard(c, st, l1, activeSpot == "l1-bindings", wide)
+								})
+							})
+					}, pane.ScrollAreaOpts{
+						Axes:          ui.ScrollVertical,
+						ScrollbarSize: 7,
+						Label:         "L1 runtime scroll",
+						TestID:        "devtools-l1-scroll",
+						RenderVBar:    devScrollVBar,
+					}).W(ui.Fill).H(ui.Flex(1))
+				})
+			})
 		})
 }
 
@@ -169,7 +185,7 @@ func residencyBadgeColors(tier string) (fg, bg ui.Color) {
 	}
 }
 
-func renderL1SurfacePacerCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight bool) {
+func renderL1SurfacePacerCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight, wide bool) {
 	tier := l1.Surface.ResidencyTier
 	if tier == "" {
 		tier = "Active"
@@ -205,41 +221,62 @@ func renderL1SurfacePacerCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotli
 			})
 		})
 	}, func() {
-		ui.Wrap(c.KeyStr("metrics")).W(ui.Fill).Gap(6).Body(func() {
-			DevMetricTile(c.KeyStr("hz"), "TARGET", hzStr, ColIce)
-			DevMetricTile(c.KeyStr("p95"), "PACER P95", p95Str, ColEmerald)
-			DevMetricTile(c.KeyStr("cw"), "COLD WAKES", fmt.Sprintf("%d", l1.Pacer.ColdWakes), ColAmber)
-			DevMetricTile(c.KeyStr("seq"), "FRAME SEQ", fmt.Sprintf("#%d", l1.Surface.FrameSeq), ColTextStrong)
-			DevMetricTile(c.KeyStr("scn"), "L0 SCENE", fmt.Sprintf("%dp / %db", l1.Scene.Primitives, l1.Scene.Batches), ColViolet)
-		})
-
-		ui.Wrap(c.KeyStr("flags")).W(ui.Fill).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-			vpTxt := fmt.Sprintf("%dx%d @%.1fx", l1.Surface.Viewport[0], l1.Surface.Viewport[1], max(l1.Surface.Scale, 1))
-			DevBadge(c.KeyStr("vp"), vpTxt, ColTextMuted, ColWell, ColHairline)
-			if l1.Surface.Focused {
-				DevBadge(c.KeyStr("foc"), "Focused", ColEmerald, ColEmeraldFill, ColEmerald.WithAlpha(0.4))
+		// Static-width KPI layout: 1x5 when wide, 3+2 when narrow (zero live reflow).
+		ui.Col(c.KeyStr("surf-cols")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+			if wide {
+				ui.Row(c.KeyStr("metrics-r1")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+					DevMetricCell(c.KeyStr("hz"), "TARGET", hzStr, ColIce)
+					DevMetricCell(c.KeyStr("p95"), "PACER P95", p95Str, ColEmerald)
+					DevMetricCell(c.KeyStr("cw"), "COLD WAKES", fmt.Sprintf("%d", l1.Pacer.ColdWakes), ColAmber)
+					DevMetricCell(c.KeyStr("seq"), "FRAME SEQ", fmt.Sprintf("#%d", l1.Surface.FrameSeq), ColTextStrong)
+					DevMetricCell(c.KeyStr("scn"), "L0 SCENE", fmt.Sprintf("%dp / %db", l1.Scene.Primitives, l1.Scene.Batches), ColViolet)
+				})
 			} else {
-				DevBadge(c.KeyStr("foc"), "Unfocused", ColTextDim, ColWell, ColHairline)
+				ui.Row(c.KeyStr("metrics-r1")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+					DevMetricCell(c.KeyStr("hz"), "TARGET", hzStr, ColIce)
+					DevMetricCell(c.KeyStr("p95"), "PACER P95", p95Str, ColEmerald)
+					DevMetricCell(c.KeyStr("cw"), "COLD WAKES", fmt.Sprintf("%d", l1.Pacer.ColdWakes), ColAmber)
+				})
+				ui.Row(c.KeyStr("metrics-r2")).W(ui.Fill).H(ui.Hug).Gap(6).Body(func() {
+					DevMetricCell(c.KeyStr("seq"), "FRAME SEQ", fmt.Sprintf("#%d", l1.Surface.FrameSeq), ColTextStrong)
+					DevMetricCell(c.KeyStr("scn"), "L0 SCENE", fmt.Sprintf("%dp / %db", l1.Scene.Primitives, l1.Scene.Batches), ColViolet)
+				})
 			}
-			if l1.Pacer.MotionActive {
-				DevBadge(c.KeyStr("mot"), "MotionActive", ColAmber, ColAmberFill, ColAmber.WithAlpha(0.45))
+
+			// Fixed 4-slot status light bar: lights animate in place without mount/unmount reflow.
+			ui.Row(c.KeyStr("lights")).W(ui.Fill).H(ui.Px(20)).Gap(4).Body(func() {
+				DevStatusLight(c.KeyStr("foc"), "Focus", l1.Surface.Focused, ColEmerald, "devtools-l1-light-focus")
+				DevStatusLight(c.KeyStr("mot"), "Motion", l1.Pacer.MotionActive, ColAmber, "devtools-l1-light-motion")
+				DevStatusLight(c.KeyStr("fdmg"), "FullDmg", l1.Scene.FullDamage, ColCoral, "devtools-l1-light-fulldmg")
+				DevStatusLight(c.KeyStr("drt"), "Dirty", len(l1.Surface.DirtyBits) > 0, ColAmber, "devtools-l1-light-dirty")
+			})
+
+			// Fixed 1-line surface/wake/dirty metadata strip.
+			metaParts := []string{
+				fmt.Sprintf("%dx%d@%.1fx", l1.Surface.Viewport[0], l1.Surface.Viewport[1], max(l1.Surface.Scale, 1)),
 			}
 			if l1.Surface.LastWakeReason != "" {
-				DevBadge(c.KeyStr("wake"), "Wake:"+l1.Surface.LastWakeReason, ColIce, ColIceFill, ColIce.WithAlpha(0.4))
+				metaParts = append(metaParts, "Wake:"+l1.Surface.LastWakeReason)
+			} else {
+				metaParts = append(metaParts, "Wake:idle")
 			}
 			if l1.Scene.FullDamage {
-				DevBadge(c.KeyStr("dmg"), "FullDamage", ColCoral, ColCoralFill, ColCoral.WithAlpha(0.45))
-			} else if l1.Scene.DamageRects > 0 {
-				DevBadge(c.KeyStr("dmg"), fmt.Sprintf("Dmg:%d", l1.Scene.DamageRects), ColTextMuted, ColWell, ColHairline)
+				metaParts = append(metaParts, "Dmg:full")
+			} else {
+				metaParts = append(metaParts, fmt.Sprintf("Dmg:%d", l1.Scene.DamageRects))
 			}
-			for i, db := range l1.Surface.DirtyBits {
-				DevBadge(c.KeyInt(100+i), "dirty:"+db, ColAmber, ColAmberFill, ColAmber.WithAlpha(0.4))
+			if len(l1.Surface.DirtyBits) > 0 {
+				metaParts = append(metaParts, strings.Join(l1.Surface.DirtyBits, ","))
 			}
+			ui.Row(c.KeyStr("meta-line")).W(ui.Fill).H(ui.Px(16)).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				ui.Text(c.KeyStr("txt"), strings.Join(metaParts, " · "), StyleMonoSmall()).
+					W(ui.Fill).Fg(ColTextMuted).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+			})
 		})
 	})
 }
 
-func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, storedJank int, spotlight bool) {
+func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, storedJank int, spotlight, wide bool) {
 	p := l1.Probe
 	wakes := []struct {
 		name string
@@ -297,44 +334,94 @@ func renderL1WakeupCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, storedJank i
 				}
 			})
 
-		ui.Wrap(c.KeyStr("wake-legend")).W(ui.Fill).Gap(8).Body(func() {
-			renderMonoKV(c.KeyStr("wk-tot"), "Wakeups", fmt.Sprintf("%d", p.Wakeups), ColTextStrong)
-			renderMonoKV(c.KeyStr("wk-fr"), "Frames", fmt.Sprintf("%d", p.TotalFrames), ColText)
-			renderMonoKV(c.KeyStr("wk-rr"), "RootRebuilds", fmt.Sprintf("%d", p.RootRebuilds), ColCoral)
-			for i, w := range wakes {
-				if w.cnt == 0 {
-					continue
-				}
-				renderMonoKV(c.KeyInt(i), w.name, fmt.Sprintf("%d", w.cnt), w.col)
-			}
+		// Compact fixed-slot summary + wake breakdown (zero wrap reflow).
+		ui.Row(c.KeyStr("wk-sum")).W(ui.Fill).H(ui.Px(18)).Gap(8).Body(func() {
+			renderFixedKVCell(c.KeyStr("wk-tot"), "Wakeups", fmt.Sprintf("%d", p.Wakeups), ColTextStrong)
+			renderFixedKVCell(c.KeyStr("wk-fr"), "Frames", fmt.Sprintf("%d", p.TotalFrames), ColText)
+			renderFixedKVCell(c.KeyStr("wk-rr"), "RootReb", fmt.Sprintf("%d", p.RootRebuilds), ColCoral)
 		})
+
+		renderWakeLegendCell := func(id int, name string, cnt uint64, col ui.Color) {
+			cCol := col
+			if cnt == 0 {
+				cCol = ColTextDim
+			}
+			ui.Row(c.KeyInt(id)).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Px(17)).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				ui.Box(c.KeyStr("dot")).Size(ui.Px(5), ui.Px(5)).Radius(2.5).Bg(cCol).Shrink(0)
+				ui.Text(c.KeyStr("k"), name, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Shrink(0)
+				ui.Text(c.KeyStr("v"), fmt.Sprintf("%d", cnt), StyleMonoSmall()).Fg(cCol).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+			})
+		}
+		if wide {
+			ui.Row(c.KeyStr("wk-leg-all")).W(ui.Fill).H(ui.Px(17)).Gap(6).Body(func() {
+				for i, wk := range wakes {
+					renderWakeLegendCell(i, wk.name, wk.cnt, wk.col)
+				}
+			})
+		} else {
+			ui.Col(c.KeyStr("wk-leg-cols")).W(ui.Fill).H(ui.Hug).Gap(3).Body(func() {
+				ui.Row(c.KeyStr("wk-leg-1")).W(ui.Fill).H(ui.Px(17)).Gap(6).Body(func() {
+					for i := 0; i < 3; i++ {
+						renderWakeLegendCell(i, wakes[i].name, wakes[i].cnt, wakes[i].col)
+					}
+				})
+				ui.Row(c.KeyStr("wk-leg-2")).W(ui.Fill).H(ui.Px(17)).Gap(6).Body(func() {
+					for i := 3; i < 6; i++ {
+						renderWakeLegendCell(i, wakes[i].name, wakes[i].cnt, wakes[i].col)
+					}
+				})
+			})
+		}
 	})
 }
 
-func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight bool) {
+func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight, wide bool) {
 	h := l1.Hit
 	DevSpotlightCard(c.KeyStr("l1-hit-card"), fmt.Sprintf("HIT ROUTER (%d REGIONS)", h.RegionCount), icon.Crosshair, true, spotlight, func() {
 		if h.Cursor != "" {
 			DevBadge(c.KeyStr("cur"), h.Cursor, ColTextMuted, ColWell, ColHairline)
 		}
 	}, func() {
-		ui.Wrap(c.KeyStr("router-state")).W(ui.Fill).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-			renderL1NodeLinkChip(c.KeyStr("hov"), st, "Hovered", h.Hovered, ColIce, ColIceFill, "devtools-l1-hit-hovered")
-			renderL1NodeLinkChip(c.KeyStr("foc"), st, "Focused", h.Focused, ColEmerald, ColEmeraldFill, "devtools-l1-hit-focused")
-			renderL1NodeLinkChip(c.KeyStr("prs"), st, "Pressed", h.Pressed, ColAmber, ColAmberFill, "devtools-l1-hit-pressed")
-			renderL1NodeLinkChip(c.KeyStr("cap"), st, "Captured", h.Captured, ColViolet, ColVioletFill, "devtools-l1-hit-captured")
-			if h.ModalDepth > 0 {
-				DevBadge(c.KeyStr("mod"), fmt.Sprintf("Modal:%d (#%d)", h.ModalDepth, h.ActiveModalID), ColCoral, ColCoralFill, ColCoral.WithAlpha(0.5))
-			}
-			if h.HasPointerPos {
-				DevBadge(c.KeyStr("pos"), fmt.Sprintf("(%.0f, %.0f)", h.PointerX, h.PointerY), ColTextMuted, ColWell, ColHairline)
-			}
+		// Responsive fixed grid for hit router targets: 1x4 when wide, 2x2 when narrow (zero reflow).
+		if wide {
+			ui.Row(c.KeyStr("router-r1")).W(ui.Fill).H(ui.Px(22)).Gap(6).Body(func() {
+				renderL1NodeLinkCell(c.KeyStr("hov"), st, "Hover", h.Hovered, ColIce, ColIceFill, "devtools-l1-hit-hovered")
+				renderL1NodeLinkCell(c.KeyStr("foc"), st, "Focus", h.Focused, ColEmerald, ColEmeraldFill, "devtools-l1-hit-focused")
+				renderL1NodeLinkCell(c.KeyStr("prs"), st, "Press", h.Pressed, ColAmber, ColAmberFill, "devtools-l1-hit-pressed")
+				renderL1NodeLinkCell(c.KeyStr("cap"), st, "Capt", h.Captured, ColViolet, ColVioletFill, "devtools-l1-hit-captured")
+			})
+		} else {
+			ui.Col(c.KeyStr("router-cols")).W(ui.Fill).H(ui.Hug).Gap(5).Body(func() {
+				ui.Row(c.KeyStr("router-r1")).W(ui.Fill).H(ui.Px(22)).Gap(6).Body(func() {
+					renderL1NodeLinkCell(c.KeyStr("hov"), st, "Hover", h.Hovered, ColIce, ColIceFill, "devtools-l1-hit-hovered")
+					renderL1NodeLinkCell(c.KeyStr("foc"), st, "Focus", h.Focused, ColEmerald, ColEmeraldFill, "devtools-l1-hit-focused")
+				})
+				ui.Row(c.KeyStr("router-r2")).W(ui.Fill).H(ui.Px(22)).Gap(6).Body(func() {
+					renderL1NodeLinkCell(c.KeyStr("prs"), st, "Press", h.Pressed, ColAmber, ColAmberFill, "devtools-l1-hit-pressed")
+					renderL1NodeLinkCell(c.KeyStr("cap"), st, "Capt", h.Captured, ColViolet, ColVioletFill, "devtools-l1-hit-captured")
+				})
+			})
+		}
+
+		ptrTxt := "Pointer: —"
+		if h.HasPointerPos {
+			ptrTxt = fmt.Sprintf("Pointer: (%.0f, %.0f)", h.PointerX, h.PointerY)
+		}
+		modTxt := "Modal: 0"
+		modCol := ColTextDim
+		if h.ModalDepth > 0 {
+			modTxt = fmt.Sprintf("Modal: %d (#%d)", h.ModalDepth, h.ActiveModalID)
+			modCol = ColCoral
+		}
+		ui.Row(c.KeyStr("router-meta")).W(ui.Fill).H(ui.Px(16)).Gap(8).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
+			ui.Text(c.KeyStr("ptr"), ptrTxt, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+			ui.Text(c.KeyStr("mod"), modTxt, StyleMonoSmall()).Fg(modCol).NoWrap(true).Shrink(0)
 		})
 
 		if len(h.HoveredChain) > 1 {
-			ui.Wrap(c.KeyStr("chain")).W(ui.Fill).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
-				ui.Text(c, "HoverChain:", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
-				limit := min(len(h.HoveredChain), 5)
+			ui.Row(c.KeyStr("chain")).W(ui.Fill).H(ui.Px(22)).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				ui.Text(c, "Chain:", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
+				limit := min(len(h.HoveredChain), 4)
 				for i := 0; i < limit; i++ {
 					nid := h.HoveredChain[i]
 					DevButton(c.KeyInt(i), fmt.Sprintf("#%d", nid), BtnQuiet, DevButtonOpts{
@@ -344,7 +431,7 @@ func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight
 						AriaLabel: fmt.Sprintf("Inspect hovered node #%d", nid),
 					}, func() {
 						st.JumpToElement(nid)
-					})
+					}).Shrink(1).MinW(ui.Px(0))
 				}
 			})
 		}
@@ -354,7 +441,7 @@ func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight
 				W(ui.Fill).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 			return
 		}
-		limit := min(len(h.RecentInput), 6)
+		limit := min(len(h.RecentInput), 4)
 		for i := 0; i < limit; i++ {
 			ev := h.RecentInput[len(h.RecentInput)-1-i]
 			outCol := ColEmerald
@@ -362,53 +449,72 @@ func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight
 				outCol = ColAmber
 			}
 			targetID := ev.TargetNodeID
-			ui.Row(c.KeyInt(50+i)).
+			row := ui.Row(c.KeyInt(50+i)).
 				W(ui.Fill).
-				H(ui.Px(24)).
+				H(ui.Px(20)).
 				Pad(ui.PadTRBL(0, 8, 0, 8)).
 				Gap(6).
 				Radius(CtrlRadius).
 				Bg(ColWell).
 				Border(ui.Border{Width: 1, Color: ColHairline}).
-				Align(ui.AlignSpaceBetween, ui.AlignCenter).
-				Body(func() {
-					ui.Row(c.KeyStr("l")).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
-						ui.Text(c, fmt.Sprintf("#%d", ev.Seq), StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
-						ui.Text(c, ev.Kind, StyleMonoSmall()).Fg(ColIce).NoWrap(true)
-						ui.Text(c, ev.Outcome, StyleMonoSmall()).Fg(outCol).NoWrap(true)
-						if ev.BlockedBy != "" {
-							DevBadge(c.KeyStr("blk"), ev.BlockedBy, ColCoral, ColCoralFill, ColCoral.WithAlpha(0.4))
-						}
-					})
-					if targetID != 0 {
-						lbl := fmt.Sprintf("#%d", targetID)
-						if ev.TargetTestID != "" {
-							lbl += " " + ev.TargetTestID
-						}
-						DevButton(c.KeyStr("tgt"), lbl, BtnQuiet, DevButtonOpts{
-							Icon:      icon.ArrowRight,
-							HasIcon:   true,
-							Compact:   true,
-							Accent:    ColIce,
-							TestID:    fmt.Sprintf("devtools-l1-input-node-%d-%d", i, targetID),
-							AriaLabel: fmt.Sprintf("Inspect node #%d", targetID),
-						}, func() {
-							st.JumpToElement(targetID)
-						}).Shrink(0)
-					} else {
-						ui.Text(c, "—", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
+				HoverBg(ColHover).
+				LookTransition().
+				Align(ui.AlignSpaceBetween, ui.AlignCenter)
+			row.Body(func() {
+				ui.Row(c.KeyStr("l")).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
+					ui.Text(c, fmt.Sprintf("#%d", ev.Seq), StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+					ui.Text(c, ev.Kind, StyleMonoSmall()).Fg(ColIce).NoWrap(true)
+					ui.Text(c, ev.Outcome, StyleMonoSmall()).Fg(outCol).NoWrap(true)
+					if ev.BlockedBy != "" {
+						ui.Text(c, ev.BlockedBy, StyleMonoSmall()).Fg(ColCoral).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 					}
 				})
+				if targetID != 0 {
+					lbl := fmt.Sprintf("#%d", targetID)
+					if ev.TargetTestID != "" {
+						lbl += " " + ev.TargetTestID
+					}
+					DevButton(c.KeyStr("tgt"), lbl, BtnQuiet, DevButtonOpts{
+						Icon:      icon.ArrowRight,
+						HasIcon:   true,
+						Compact:   true,
+						Accent:    ColIce,
+						TestID:    fmt.Sprintf("devtools-l1-input-node-%d-%d", i, targetID),
+						AriaLabel: fmt.Sprintf("Inspect node #%d", targetID),
+					}, func() {
+						st.JumpToElement(targetID)
+					}).Shrink(0)
+				} else {
+					ui.Text(c, "—", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
+				}
+			})
 		}
 	})
 }
 
-func renderL1NodeLinkChip(c *ui.Ctx, st *Store, label string, nodeID uint64, fg, bg ui.Color, testID string) {
+func renderL1NodeLinkCell(c *ui.Ctx, st *Store, label string, nodeID uint64, fg, bg ui.Color, testID string) {
 	if nodeID == 0 {
-		DevBadge(c, label+": —", ColTextDim, ColWell, ColHairline)
+		ui.Row(c).
+			W(ui.Flex(1)).
+			MinW(ui.Px(0)).
+			H(ui.Px(22)).
+			Pad(ui.PadTRBL(0, 7, 0, 7)).
+			Radius(CtrlRadius).
+			Bg(ColWell).
+			Border(ui.Border{Width: 1, Color: ColHairline}).
+			Align(ui.AlignSpaceBetween, ui.AlignCenter).
+			Access(ui.Access{
+				Role:   input.RoleStatus,
+				Label:  label + ": none",
+				TestID: testID,
+			}).
+			Body(func() {
+				ui.Text(c.KeyStr("k"), label, StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
+				ui.Text(c.KeyStr("v"), "—", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
+			})
 		return
 	}
-	DevButton(c, fmt.Sprintf("%s: #%d", label, nodeID), BtnToggle, DevButtonOpts{
+	DevButton(c, fmt.Sprintf("%s #%d", label, nodeID), BtnToggle, DevButtonOpts{
 		Icon:      icon.ExternalLink,
 		HasIcon:   true,
 		Compact:   true,
@@ -419,10 +525,10 @@ func renderL1NodeLinkChip(c *ui.Ctx, st *Store, label string, nodeID uint64, fg,
 		AriaLabel: fmt.Sprintf("Select %s node #%d in Elements", label, nodeID),
 	}, func() {
 		st.JumpToElement(nodeID)
-	})
+	}).W(ui.Flex(1)).MinW(ui.Px(0))
 }
 
-func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight bool) {
+func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight, wide bool) {
 	m := l1.Motion
 	DevSpotlightCard(c.KeyStr("l1-mot-card"), fmt.Sprintf("MOTION TRACKS (%d ACTIVE)", m.ActiveCount), icon.Play, true, spotlight, func() {
 		ToolbarGroup(c.KeyStr("mot-acts"), func() {
@@ -455,16 +561,33 @@ func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight bo
 			})
 		})
 	}, func() {
-		ui.Wrap(c.KeyStr("counts")).W(ui.Fill).Gap(8).Body(func() {
-			renderMonoKV(c.KeyStr("sp"), "Springs", fmt.Sprintf("%d", m.Springs), ColIce)
-			renderMonoKV(c.KeyStr("tw"), "Tweens", fmt.Sprintf("%d", m.Tweens), ColViolet)
-			renderMonoKV(c.KeyStr("sc"), "Scrolls", fmt.Sprintf("%d", m.Scrolls), ColOrange)
-			renderMonoKV(c.KeyStr("tr"), "Transitions", fmt.Sprintf("%d", m.Transitions), ColEmerald)
-			renderMonoKV(c.KeyStr("st"), "Steppers", fmt.Sprintf("%d", m.Steppers), ColBlue)
-			if m.TimeScale > 0 && m.TimeScale != 1 {
-				renderMonoKV(c.KeyStr("ts"), "Scale", fmt.Sprintf("%.2fx", m.TimeScale), ColAmber)
-			}
-		})
+		scaleVal := m.TimeScale
+		if scaleVal <= 0 {
+			scaleVal = 1
+		}
+		if wide {
+			ui.Row(c.KeyStr("counts-1")).W(ui.Fill).H(ui.Px(18)).Gap(6).Body(func() {
+				renderFixedKVCell(c.KeyStr("sp"), "Spr", fmt.Sprintf("%d", m.Springs), ColIce)
+				renderFixedKVCell(c.KeyStr("tw"), "Twn", fmt.Sprintf("%d", m.Tweens), ColViolet)
+				renderFixedKVCell(c.KeyStr("sc"), "Scr", fmt.Sprintf("%d", m.Scrolls), ColOrange)
+				renderFixedKVCell(c.KeyStr("tr"), "Trn", fmt.Sprintf("%d", m.Transitions), ColEmerald)
+				renderFixedKVCell(c.KeyStr("st"), "Stp", fmt.Sprintf("%d", m.Steppers), ColBlue)
+				renderFixedKVCell(c.KeyStr("ts"), "Scale", fmt.Sprintf("%.2fx", scaleVal), ColAmber)
+			})
+		} else {
+			ui.Col(c.KeyStr("counts-cols")).W(ui.Fill).H(ui.Hug).Gap(3).Body(func() {
+				ui.Row(c.KeyStr("counts-1")).W(ui.Fill).H(ui.Px(18)).Gap(6).Body(func() {
+					renderFixedKVCell(c.KeyStr("sp"), "Springs", fmt.Sprintf("%d", m.Springs), ColIce)
+					renderFixedKVCell(c.KeyStr("tw"), "Tweens", fmt.Sprintf("%d", m.Tweens), ColViolet)
+					renderFixedKVCell(c.KeyStr("sc"), "Scrolls", fmt.Sprintf("%d", m.Scrolls), ColOrange)
+				})
+				ui.Row(c.KeyStr("counts-2")).W(ui.Fill).H(ui.Px(18)).Gap(6).Body(func() {
+					renderFixedKVCell(c.KeyStr("tr"), "Trans", fmt.Sprintf("%d", m.Transitions), ColEmerald)
+					renderFixedKVCell(c.KeyStr("st"), "Steps", fmt.Sprintf("%d", m.Steppers), ColBlue)
+					renderFixedKVCell(c.KeyStr("ts"), "Scale", fmt.Sprintf("%.2fx", scaleVal), ColAmber)
+				})
+			})
+		}
 
 		if len(m.Tracks) == 0 {
 			ui.Text(c, "All motion tracks settled (0 active animations).", StyleMonoSmall()).
@@ -500,12 +623,14 @@ func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight bo
 			}
 			ui.Row(c.KeyInt(i)).
 				W(ui.Fill).
-				H(ui.Px(24)).
+				H(ui.Px(20)).
 				Pad(ui.PadTRBL(0, 8, 0, 8)).
 				Gap(6).
 				Radius(CtrlRadius).
 				Bg(ColWell).
 				Border(ui.Border{Width: 1, Color: ColHairline}).
+				HoverBg(ColHover).
+				LookTransition().
 				Align(ui.AlignSpaceBetween, ui.AlignCenter).
 				Body(func() {
 					ui.Row(c.KeyStr("l")).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
@@ -520,20 +645,34 @@ func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight bo
 	})
 }
 
-func renderL1BindingsCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight bool) {
+func renderL1BindingsCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight, wide bool) {
 	b := l1.Bindings
 	DevSpotlightCard(c.KeyStr("l1-bind-card"), fmt.Sprintf("REACTIVE BINDINGS (EPOCH %d)", b.Epoch), icon.Layers, true, spotlight, func() {
 		DevBadge(c.KeyStr("sc"), fmt.Sprintf("%d pending scopes", b.PendingScopeCount), ColAmber, ColAmberFill, ColAmber.WithAlpha(0.45))
 	}, func() {
-		ui.Wrap(c.KeyStr("bind-kpis")).W(ui.Fill).Gap(8).Body(func() {
-			renderMonoKV(c.KeyStr("tok"), "Tokens", fmt.Sprintf("%d", b.Tokens), ColText)
-			renderMonoKV(c.KeyStr("lk"), "Looks", fmt.Sprintf("%d/%d", b.ActiveLooks, b.Looks), ColIce)
-			renderMonoKV(c.KeyStr("sc"), "Scalars", fmt.Sprintf("%d/%d", b.ActiveScalars, b.Scalars), ColViolet)
-			renderMonoKV(c.KeyStr("ex"), "Exprs", fmt.Sprintf("%d/%d", b.ActiveExprs, b.Exprs), ColBlue)
-			renderMonoKV(c.KeyStr("cl"), "Colors", fmt.Sprintf("%d", b.Colors), ColEmerald)
-			renderMonoKV(c.KeyStr("ly"), "Layers", fmt.Sprintf("%d", b.Layers), ColOrange)
-			renderMonoKV(c.KeyStr("ln"), "Links", fmt.Sprintf("%d/%d", b.ActiveLinks, b.Links), ColAmber)
-		})
+		if wide {
+			ui.Row(c.KeyStr("bind-r1")).W(ui.Fill).H(ui.Px(18)).Gap(6).Body(func() {
+				renderFixedKVCell(c.KeyStr("tok"), "Tok", fmt.Sprintf("%d", b.Tokens), ColText)
+				renderFixedKVCell(c.KeyStr("lk"), "Look", fmt.Sprintf("%d/%d", b.ActiveLooks, b.Looks), ColIce)
+				renderFixedKVCell(c.KeyStr("sc"), "Scl", fmt.Sprintf("%d/%d", b.ActiveScalars, b.Scalars), ColViolet)
+				renderFixedKVCell(c.KeyStr("ex"), "Exp", fmt.Sprintf("%d/%d", b.ActiveExprs, b.Exprs), ColBlue)
+				renderFixedKVCell(c.KeyStr("cl"), "Col", fmt.Sprintf("%d", b.Colors), ColEmerald)
+				renderFixedKVCell(c.KeyStr("ln"), "Lnk", fmt.Sprintf("%d/%d", b.ActiveLinks, b.Links), ColAmber)
+			})
+		} else {
+			ui.Col(c.KeyStr("bind-cols")).W(ui.Fill).H(ui.Hug).Gap(3).Body(func() {
+				ui.Row(c.KeyStr("bind-r1")).W(ui.Fill).H(ui.Px(18)).Gap(6).Body(func() {
+					renderFixedKVCell(c.KeyStr("tok"), "Tok", fmt.Sprintf("%d", b.Tokens), ColText)
+					renderFixedKVCell(c.KeyStr("lk"), "Looks", fmt.Sprintf("%d/%d", b.ActiveLooks, b.Looks), ColIce)
+					renderFixedKVCell(c.KeyStr("sc"), "Scalars", fmt.Sprintf("%d/%d", b.ActiveScalars, b.Scalars), ColViolet)
+				})
+				ui.Row(c.KeyStr("bind-r2")).W(ui.Fill).H(ui.Px(18)).Gap(6).Body(func() {
+					renderFixedKVCell(c.KeyStr("ex"), "Exprs", fmt.Sprintf("%d/%d", b.ActiveExprs, b.Exprs), ColBlue)
+					renderFixedKVCell(c.KeyStr("cl"), "Colors", fmt.Sprintf("%d", b.Colors), ColEmerald)
+					renderFixedKVCell(c.KeyStr("ln"), "Links", fmt.Sprintf("%d/%d", b.ActiveLinks, b.Links), ColAmber)
+				})
+			})
+		}
 
 		if len(b.PendingScopeIDs) > 0 {
 			ui.Wrap(c.KeyStr("pending-scopes")).W(ui.Fill).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
@@ -571,6 +710,14 @@ func renderL1BindingsCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult, spotlight 
 				}
 			})
 		}
+	})
+}
+
+// renderFixedKVCell draws an equal-width compact mono label/value pair with zero wrap reflow.
+func renderFixedKVCell(c *ui.Ctx, label, value string, valCol ui.Color) {
+	ui.Row(c).W(ui.Flex(1)).MinW(ui.Px(0)).H(ui.Px(18)).Gap(4).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+		ui.Text(c.KeyStr("k"), label, StyleMonoSmall()).Fg(ColTextDim).NoWrap(true).Shrink(0)
+		ui.Text(c.KeyStr("v"), value, StyleMonoSmall()).Fg(valCol).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 	})
 }
 
@@ -621,9 +768,9 @@ func renderL1LensList(c *ui.Ctx, st *Store) {
 
 		pane.ScrollArea(c.KeyStr("l1-lens-sa"), l1LensScroll, func(c *ui.Ctx) {
 			ui.Col(c.KeyStr("l1-lens-body")).W(ui.Fill).Pad(ui.PadXY(8, 8)).Gap(8).Body(func() {
-				renderL1HitRouterCard(c, st, l1, false)
-				renderL1BindingsCard(c, st, l1, false)
-				renderL1MotionCard(c, st, l1, false)
+				renderL1HitRouterCard(c, st, l1, false, false)
+				renderL1BindingsCard(c, st, l1, false, false)
+				renderL1MotionCard(c, st, l1, false, false)
 			})
 		}, pane.ScrollAreaOpts{
 			Axes:          ui.ScrollVertical,

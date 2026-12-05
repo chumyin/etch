@@ -373,7 +373,7 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 		Body(func() {
 			ui.Row(c.KeyStr("hdr")).
 				W(ui.Fill).
-				H(ui.Px(32)).
+				H(ui.Px(26)).
 				Pad(ui.PadTRBL(0, 10, 0, 10)).
 				Gap(6).
 				Bg(hdrBg).
@@ -413,8 +413,8 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 			ui.Col(c.KeyStr("body")).
 				W(ui.Fill).
 				H(ui.Hug).
-				Pad(ui.PadXY(10, 10)).
-				Gap(8).
+				Pad(ui.PadXY(10, 5)).
+				Gap(4).
 				Body(body)
 		})
 }
@@ -599,7 +599,7 @@ func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testI
 	h := ui.Row(c).
 		W(ui.Flex(1)).
 		MinW(ui.Px(0)).
-		H(ui.Px(22)).
+		H(ui.Px(20)).
 		Pad(ui.PadTRBL(0, 6, 0, 6)).
 		Gap(5).
 		Radius(4).
@@ -633,8 +633,8 @@ func DevMetricCell(c *ui.Ctx, label, value string, accent ui.Color) ui.Handle {
 		W(ui.Flex(1)).
 		MinW(ui.Px(0)).
 		H(ui.Hug).
-		Pad(ui.PadXY(8, 6)).
-		Gap(2).
+		Pad(ui.PadXY(7, 3)).
+		Gap(1).
 		Radius(CtrlRadius).
 		Bg(ColTrackBg).
 		Border(ui.Border{Width: 1, Color: ColHairline}).
