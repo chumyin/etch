@@ -10,6 +10,7 @@ import (
 
 func (s *Scene) ensureLayerScratch(n int) {
 	s.resolvedLayers = growClearSlice(s.resolvedLayers, n)
+	s.layerUnsnappedWT = growClearSlice(s.layerUnsnappedWT, n)
 	s.layerInMotion = growClearSlice(s.layerInMotion, n)
 	s.layerDirty = growClearSlice(s.layerDirty, n)
 
@@ -174,10 +175,17 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 			visible = visible && pGPU.Visible()
 		}
 
+		unsnapped := desc.Transform
 		wt := desc.Transform
 		if id != 0 {
-			wt = MulTransform(pGPU.Transform, desc.Transform)
+			unsnapped = MulTransform(s.layerUnsnappedWT[parentID], desc.Transform)
+			if desc.Flags&LayerIgnoreParentSnap != 0 {
+				wt = unsnapped
+			} else {
+				wt = MulTransform(pGPU.Transform, desc.Transform)
+			}
 		}
+		s.layerUnsnappedWT[id] = unsnapped
 
 		inMotion := desc.Flags&LayerInMotion != 0
 		if id != 0 && s.layerInMotion[parentID] {
@@ -223,11 +231,12 @@ func (s *Scene) resolveLayers(scale float32, dirtyParamMask [2]uint64, layersDir
 		}
 
 		if !is3D && !inMotion && desc.Flags&LayerSnapOnSettle != 0 && IsAxisAligned(wt) {
-			if scale > 0 {
-				inv := float64(scale)
-				wt[4] = float32(math.Round(float64(wt[4])*inv) / inv)
-				wt[5] = float32(math.Round(float64(wt[5])*inv) / inv)
+			effScale := float64(scale)
+			if effScale <= 0 {
+				effScale = 1
 			}
+			wt[4] = float32(math.Round(float64(wt[4])*effScale) / effScale)
+			wt[5] = float32(math.Round(float64(wt[5])*effScale) / effScale)
 			flags |= LayerGPUFlagSnapText
 		}
 

@@ -32,6 +32,10 @@ const (
 	LayerBackfaceCull
 	// LayerExplicitTransform preserves a zero Transform2D (e.g. Scale(0, 0) at (0, 0)) instead of coercing it to identity.
 	LayerExplicitTransform
+	// LayerIgnoreParentSnap composes world transform from the parent's pre-snap transform
+	// before applying this layer's own LayerSnapOnSettle, preventing parent snap residuals
+	// from jittering counter-translated layers such as sticky headers.
+	LayerIgnoreParentSnap
 )
 
 // BlendMode selects the Porter-Duff / W3C compositing blend mode for an isolated layer pass.

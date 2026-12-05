@@ -400,6 +400,43 @@ func TestCompileSnapOnSettle(t *testing.T) {
 	if !plan.Layers[layer].SnapText() || plan.Layers[layer].Transform[4] != 10.5 || plan.Layers[layer].Transform[5] != 20.5 {
 		t.Fatalf("re-settled layer = %+v", plan.Layers[layer])
 	}
+
+	// scale <= 0 normalizes to 1 so Transform and OriginPx(0) agree cleanly.
+	planZero := sc.Compile(vp, 0, 2)
+	gl := planZero.Layers[layer]
+	if !gl.SnapText() || gl.Transform[4] != 10 || gl.Transform[5] != 21 {
+		t.Fatalf("scale=0 snapped layer = %+v, want Transform[4..5]=(10,21)", gl)
+	}
+	if ox, oy := gl.OriginPx(0); ox != 10 || oy != 21 {
+		t.Fatalf("OriginPx(0) = (%v, %v), want (10, 21)", ox, oy)
+	}
+
+	// LayerIgnoreParentSnap cancels odd half-pixel parent scroll at scale=1.5 cleanly.
+	scrollP, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    0,
+		Flags:     LayerVisible | LayerSnapOnSettle,
+		Opacity:   1,
+		Transform: TranslateTransform(0, -95),
+	})
+	normalChild, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    scrollP,
+		Flags:     LayerVisible | LayerSnapOnSettle,
+		Opacity:   1,
+		Transform: TranslateTransform(0, 95),
+	})
+	stickyChild, _ := sc.Layers().Alloc(LayerDesc{
+		Parent:    scrollP,
+		Flags:     LayerVisible | LayerSnapOnSettle | LayerIgnoreParentSnap,
+		Opacity:   1,
+		Transform: TranslateTransform(0, 95),
+	})
+	planHalf := sc.Compile(vp, 1.5, 3)
+	if !planHalf.Layers[stickyChild].SnapText() || planHalf.Layers[stickyChild].Transform[5] != 0 {
+		t.Fatalf("stickyChild Transform[5] = %v (snap=%v), want 0", planHalf.Layers[stickyChild].Transform[5], planHalf.Layers[stickyChild].SnapText())
+	}
+	if planHalf.Layers[normalChild].Transform[5] == 0 {
+		t.Fatalf("expected normalChild to inherit snapped parent transform, got %v", planHalf.Layers[normalChild].Transform[5])
+	}
 }
 
 func TestCompileCompositorAndBackdropBlur(t *testing.T) {

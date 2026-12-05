@@ -388,6 +388,9 @@ func (v *View) syncNodeLayer(id NodeID, parentLayer scene.LayerID, x, y float32,
 	}
 
 	flags := scene.LayerVisible | scene.LayerSnapOnSettle
+	if hasSticky {
+		flags |= scene.LayerIgnoreParentSnap
+	}
 	radii := v.nodeRadii(n)
 	if n.coldPaint != 0 && v.coldPaints[n.coldPaint].flags&paintFlagSquircle != 0 {
 		flags |= scene.LayerClipSquircle

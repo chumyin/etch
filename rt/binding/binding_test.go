@@ -1100,3 +1100,131 @@ func TestScrollAndOpacityKeepTextSnappedWhileGeometrySetsInMotion(t *testing.T) 
 		t.Fatalf("expected settled Flush to be a no-op, got p=%v b=%v l=%v", pc, bc, lc)
 	}
 }
+
+func TestKeepSnappedStickyAndPerLinkSubpixelMotion(t *testing.T) {
+	tbl := NewTable()
+	mot := motion.NewManager()
+	sc := scene.NewScene(nil)
+
+	// 1. Scroll parent + sticky child with KeepSnapped: true.
+	scrollLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Flags:     scene.LayerVisible | scene.LayerSnapOnSettle | scene.LayerExplicitTransform,
+		Opacity:   1,
+		Transform: scene.IdentityTransform(),
+	})
+	stickyLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Parent:    scrollLayer,
+		Flags:     scene.LayerVisible | scene.LayerSnapOnSettle | scene.LayerIgnoreParentSnap,
+		Opacity:   1,
+		Transform: scene.TranslateTransform(0, 40),
+	})
+
+	scTrack := mot.AddScroll(motion.ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 200}, 0)
+	tbl.AddLayerBinding(LayerBindingSpec{
+		Target:            scrollLayer,
+		BaseScaleX:        1,
+		BaseScaleY:        1,
+		ExplicitBaseScale: true,
+		BaseOpacity:       1,
+		ScrollY:           scTrack,
+	})
+	stickyBind := tbl.AddLayerBinding(LayerBindingSpec{
+		Target:            stickyLayer,
+		BaseY:             40,
+		BaseScaleX:        1,
+		BaseScaleY:        1,
+		ExplicitBaseScale: true,
+		BaseOpacity:       1,
+	})
+	tbl.AddLink(LinkSpec{
+		Motion:      scTrack,
+		TargetKind:  LinkLayerDY,
+		LayerBind:   stickyBind,
+		InMin:       40,
+		InMax:       840,
+		OutMin:      0,
+		OutMax:      800,
+		Clamp:       true,
+		KeepSnapped: true,
+	})
+
+	// 2. Mixed Look & mixed Links on a separate layer.
+	mixLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
+		Flags:     scene.LayerVisible | scene.LayerSnapOnSettle,
+		Opacity:   1,
+		Transform: scene.IdentityTransform(),
+	})
+	mixLook := tbl.AddLook(DefaultLookSpec)
+	mixBind := tbl.AddLayerBinding(LayerBindingSpec{
+		Target:       mixLayer,
+		BaseOpacity:  1,
+		HoverOpacity: 0.6,
+		PressScale:   0.95,
+		Look:         mixLook,
+	})
+	settledX := mot.AddSpring(motion.SpringSnappy, 10, 10, nil)
+	opTween := mot.AddTween(motion.TweenSpec{Duration: 80 * time.Millisecond}, 0.5, 1, nil)
+	tbl.AddLink(LinkSpec{Motion: settledX, TargetKind: LinkLayerDX, LayerBind: mixBind, InMin: 0, InMax: 100, OutMin: 0, OutMax: 100})
+	tbl.AddLink(LinkSpec{Motion: opTween, TargetKind: LinkLayerOpacity, LayerBind: mixBind, InMin: 0, InMax: 1, OutMin: 0, OutMax: 1})
+
+	now := time.Duration(0)
+	mot.Step(now, false)
+	tbl.Flush(sc, mot, now)
+
+	// Start hover (opacity-only Look) + active opacity Link alongside settled DX Link.
+	tbl.SetLookFlag(mot, mixLook, LookHovered, true)
+	now += 16 * time.Millisecond
+	mot.Step(now, false)
+	tbl.Flush(sc, mot, now)
+
+	if md, _ := sc.Layers().Get(mixLayer); md.Flags&scene.LayerInMotion != 0 {
+		t.Fatal("expected inactive PressScale/LinkLayerDX + active opacity Look/Link to keep LayerInMotion=false")
+	}
+
+	// Start active scroll past stickStart (40) via momentum at 1.5x scale.
+	mot.ApplyScroll(scTrack, 80, input.ScrollPhaseChanged, false, 0.008, nil)
+	mot.ApplyScroll(scTrack, 0, input.ScrollPhaseEnded, false, 0.008, nil)
+	const scale = float32(1.5)
+	vp := image.Rect(0, 0, 600, 400)
+	frame := 1
+
+	for range 8 {
+		now += 16 * time.Millisecond
+		mot.Step(now, false)
+		tbl.Flush(sc, mot, now)
+		frame++
+
+		sd, _ := sc.Layers().Get(stickyLayer)
+		if sd.Flags&scene.LayerInMotion != 0 {
+			t.Fatalf("expected KeepSnapped sticky child to keep LayerInMotion=false during scroll at t=%v", now)
+		}
+		plan := sc.Compile(vp, scale, frame)
+		gpuSticky := plan.Layers[stickyLayer]
+		if !gpuSticky.SnapText() {
+			t.Fatalf("expected sticky child SnapText=true during scroll at t=%v", now)
+		}
+		if math.Abs(float64(gpuSticky.Transform[5])) > 1e-4 {
+			t.Fatalf("expected pinned sticky child screen Y == 0 during scroll at t=%v, got %.6f", now, gpuSticky.Transform[5])
+		}
+	}
+
+	// Exact odd-integer scroll offset 95 at 1.5x scale (-95*1.5 = -142.5) produces
+	// a -0.5px snap residual on scrollLayer; stickyLayer must still hold 0.0px jitter.
+	mot.ApplyScroll(scTrack, 95-80, input.ScrollPhaseChanged, true, 0.016, nil)
+	now += 16 * time.Millisecond
+	mot.Step(now, false)
+	tbl.Flush(sc, mot, now)
+	planOdd := sc.Compile(vp, scale, frame+1)
+	if !planOdd.Layers[stickyLayer].SnapText() || math.Abs(float64(planOdd.Layers[stickyLayer].Transform[5])) > 1e-4 {
+		t.Fatalf("odd half-px parent residual jittered stickyLayer: %+v", planOdd.Layers[stickyLayer])
+	}
+
+	// Pressing mixLook activates PressScale (geometry channel) -> must set LayerInMotion=true.
+	tbl.SetLookFlag(mot, mixLook, LookPressed, true)
+	now += 16 * time.Millisecond
+	mot.Step(now, false)
+	tbl.Flush(sc, mot, now)
+	if md, _ := sc.Layers().Get(mixLayer); md.Flags&scene.LayerInMotion == 0 {
+		t.Fatal("expected active PressScale LookPressed to set LayerInMotion=true")
+	}
+}

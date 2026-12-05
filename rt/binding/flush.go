@@ -310,19 +310,21 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 	}
 	lb.flushEpoch = t.flushEpoch
 	lb.dirty = false
-	const linkLayerBitTransform = linkLayerBitDX | linkLayerBitDY | linkLayerBitScale | linkLayerBitScaleX | linkLayerBitScaleY | linkLayerBitRot
-
 	var hasActiveTrack, subpixelMotion bool
 	if lb.hasMotionTracks {
 		hasActiveTrack, subpixelMotion = layerActiveTracks(lb, mot)
 	}
 	_, lookPtr := t.lookSlotFor(lb.spec.Look)
 	if lookPtr != nil && lookPtr.active {
-		if lb.spec.PressScale != 0 || lb.spec.HoverLiftY != 0 {
+		if lb.spec.PressScale != 0 || lb.spec.HoverLiftY != 0 || lb.spec.HoverOpacity != 0 || lb.spec.StateOpacityMask != 0 {
 			hasActiveTrack = true
-			subpixelMotion = true
-		} else if lb.spec.HoverOpacity != 0 || lb.spec.StateOpacityMask != 0 {
-			hasActiveTrack = true
+		}
+		if mot != nil {
+			pressActive := lb.spec.PressScale != 0 && lookPtr.tracks[ChannelPress].IsValid() && mot.IsActive(lookPtr.tracks[ChannelPress])
+			hoverActive := lb.spec.HoverLiftY != 0 && lookPtr.tracks[ChannelHover].IsValid() && mot.IsActive(lookPtr.tracks[ChannelHover])
+			if pressActive || hoverActive {
+				subpixelMotion = true
+			}
 		}
 	}
 	var lmask uint16
@@ -330,9 +332,9 @@ func (t *Table) flushLayerBinding(sc *scene.Scene, mot *motion.Manager, id Layer
 		lmask = t.linkHasLayer[id]
 		if lmask&linkLayerBitActive != 0 {
 			hasActiveTrack = true
-			if lmask&linkLayerBitTransform != 0 {
-				subpixelMotion = true
-			}
+		}
+		if lmask&linkLayerBitActiveSubpixel != 0 {
+			subpixelMotion = true
 		}
 	}
 	if hasActiveTrack && !lb.inMotionList {
