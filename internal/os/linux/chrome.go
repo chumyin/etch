@@ -36,7 +36,6 @@ func (p *pendingShmFrame) store(pix []byte, stride, width, height int, opaque bo
 	if p == nil {
 		p = &pendingShmFrame{}
 	}
-	sameSize := p.width == width && p.height == height && len(p.pix) == need
 	if cap(p.pix) < need {
 		p.pix = make([]byte, need)
 	} else {
@@ -49,11 +48,11 @@ func (p *pendingShmFrame) store(pix []byte, stride, width, height int, opaque bo
 			copy(p.pix[y*rowBytes:(y+1)*rowBytes], pix[y*stride:y*stride+rowBytes])
 		}
 	}
-	if !sameSize || len(damage) == 0 || p.fullDirty {
-		p.fullDirty = true
+	p.fullDirty = len(damage) == 0
+	if p.fullDirty {
 		p.damage = nil
 	} else {
-		p.damage = append(p.damage, damage...)
+		p.damage = append(p.damage[:0], damage...)
 	}
 	p.width = width
 	p.height = height
