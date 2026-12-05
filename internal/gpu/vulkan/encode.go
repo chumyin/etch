@@ -35,9 +35,9 @@ func (r *Renderer) pipelineDepth(kind psoKind, stencilMode, depthMode uint8) (vk
 	return p, err
 }
 
-func (r *Renderer) bindSlabs(cmd vkCommandBuffer, slotIdx int, layout vkPipelineLayout) {
+func (r *Renderer) bindSlabs(cmd vkCommandBuffer, slotIdx int, layout vkPipelineLayout, slabs *vkSlabRing) {
 	vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
-		uintptr(layout), 0, 1, uintptr(unsafe.Pointer(&r.slabs.descSets[slotIdx])), 0, 0)
+		uintptr(layout), 0, 1, uintptr(unsafe.Pointer(&slabs.descSets[slotIdx])), 0, 0)
 	vkCall6(r.dev.dp.cmdPushConstants, cmd, uintptr(layout),
 		vkShaderStageVertexBit|vkShaderStageFragmentBit, 0, unsafe.Sizeof(r.fu), uintptr(unsafe.Pointer(&r.fu)))
 }

@@ -769,7 +769,11 @@ func (r *Renderer) encodeBatches(
 				r.fu.passOriginY = float32(t.origY)
 			}
 			r.fu.flags = flags
-			r.bindSlabs(cmd, r.curSlot, pl)
+			slabs := t.slabs
+			if slabs == nil {
+				slabs = &r.slabs
+			}
+			r.bindSlabs(cmd, r.curSlot, pl, slabs)
 			st.slabsBound = true
 			st.boundPL = pl
 			st.boundHasClipMask = flags

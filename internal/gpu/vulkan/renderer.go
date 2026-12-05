@@ -48,14 +48,11 @@ type Renderer struct {
 	height int
 	scale  float32
 
-	mainSlabs           vkSlabRing
-	slabs               *vkSlabRing
-	store               *vkUploadStore
-	atlasSync           gpu.AtlasSync
-	indirect            vkIndirectState
-	tileCache           vkTileCache
-	overlay             *vkOverlayState
-	overlayDirtyScratch [32]image.Rectangle
+	slabs     vkSlabRing
+	store     *vkUploadStore
+	atlasSync gpu.AtlasSync
+	indirect  vkIndirectState
+	tileCache vkTileCache
 
 	// Persistent offscreen color target & host-visible readback buffer.
 	offscreenTex vkTex
@@ -136,6 +133,7 @@ type Renderer struct {
 	uploadSlot         int
 	uploadErr          error
 	destroyed          atomic.Bool
+	overlay            *vkOverlayState
 }
 
 // NewRenderer creates a Vulkan Renderer bound to host's Wayland or Metal surface.
@@ -224,11 +222,10 @@ func initBaseRenderer(dev *Device, offscreen bool, colorFmt uint32, w, h int, sc
 		width:            w,
 		height:           h,
 		scale:            scale,
-		mainSlabs:        slabs,
+		slabs:            slabs,
 		store:            store,
 		transientSnapIdx: -1,
 	}
-	r.slabs = &r.mainSlabs
 	r.dirtyRects = r.dirtyScratch[:0]
 	r.waitIdleFn = r.waitAllInFlightFences
 	r.store.ensureCmdFn = r.ensureUploadCmd
@@ -486,7 +483,7 @@ func (r *Renderer) Destroy() {
 	r.readbackBuf.destroy(r.dev)
 	r.tileCache.purge(r.dev, r.store)
 	r.indirect.destroy(r.dev)
-	r.mainSlabs.destroy()
+	r.slabs.destroy()
 	if r.store != nil {
 		r.store.destroy()
 		r.store = nil

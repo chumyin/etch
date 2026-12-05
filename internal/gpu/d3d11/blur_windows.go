@@ -147,6 +147,7 @@ func (r *Renderer) ensureBlurSourceCopy() error {
 }
 
 func (r *Renderer) encodeBlurDownUp(
+	slabs *slabStore,
 	mips *[blurPyramidLevels]blurMip,
 	levels int,
 	blurROI image.Rectangle,
@@ -168,7 +169,7 @@ func (r *Renderer) encodeBlurDownUp(
 			TexelY: 0.5 / float32(srcH),
 		}
 		mipROI := scaleBlurROI(blurROI, lvl+1, mip.w, mip.h)
-		if err := r.runFullscreenFilterPass(mip.rtv, mip.w, mip.h, mipROI, srcSRV); err != nil {
+		if err := r.runFullscreenFilterPass(slabs, mip.rtv, mip.w, mip.h, mipROI, srcSRV); err != nil {
 			return err
 		}
 		if stats != nil {
@@ -188,7 +189,7 @@ func (r *Renderer) encodeBlurDownUp(
 				TexelY: 0.5 / float32(srcMip.h),
 			}
 			dstROI := scaleBlurROI(blurROI, lvl, dstMip.w, dstMip.h)
-			if err := r.runFullscreenFilterPass(dstMip.rtv, dstMip.w, dstMip.h, dstROI, srcMip.srv); err != nil {
+			if err := r.runFullscreenFilterPass(slabs, dstMip.rtv, dstMip.w, dstMip.h, dstROI, srcMip.srv); err != nil {
 				return err
 			}
 			if stats != nil {
@@ -215,8 +216,9 @@ func (r *Renderer) encodeElementBlur(
 	r.nullSRV = 0
 	comCall3(ctx, vtblID3D11DeviceContextOMSetRenderTargets, 0, 0, 0)
 
+	slabs := r.activeSlabs(st)
 	blurROI := image.Rect(0, 0, pw, ph)
-	if err := r.encodeBlurDownUp(&r.elemBlurMips, levels, blurROI, rt.srv, rt.w, rt.h, stats); err != nil {
+	if err := r.encodeBlurDownUp(slabs, &r.elemBlurMips, levels, blurROI, rt.srv, rt.w, rt.h, stats); err != nil {
 		return err
 	}
 	if levels == 1 {
@@ -228,7 +230,7 @@ func (r *Renderer) encodeElementBlur(
 		TexelX: 0.5 / float32(m0.w),
 		TexelY: 0.5 / float32(m0.h),
 	}
-	if err := r.runFullscreenFilterPass(rt.rtv, rt.w, rt.h, rectToD3D11(blurROI), m0.srv); err != nil {
+	if err := r.runFullscreenFilterPass(slabs, rt.rtv, rt.w, rt.h, rectToD3D11(blurROI), m0.srv); err != nil {
 		return err
 	}
 	stats.BlurPasses++
@@ -398,7 +400,7 @@ func (r *Renderer) encodeBackdropBlurOn(
 		sharpInvH = 1.0 / float32(r.dstSnapH)
 	}
 
-	if err := r.encodeBlurDownUp(mips, levels, blurROI, srcSRV, tv.w, tv.h, nil); err != nil {
+	if err := r.encodeBlurDownUp(r.activeSlabs(st), mips, levels, blurROI, srcSRV, tv.w, tv.h, nil); err != nil {
 		return false, err
 	}
 
@@ -429,7 +431,7 @@ func (r *Renderer) encodeBackdropBlurOn(
 		Aux2:     p.Extra[3],
 		Flags:    blurFlags,
 	}
-	if err := r.slabs.blurCB.update(r.dev, unsafe.Pointer(&r.bu), uint32(unsafe.Sizeof(r.bu))); err != nil {
+	if err := r.activeSlabs(st).blurCB.update(r.dev, unsafe.Pointer(&r.bu), uint32(unsafe.Sizeof(r.bu))); err != nil {
 		return false, err
 	}
 
@@ -504,9 +506,9 @@ func scaleBlurROI(roi image.Rectangle, shift, mipW, mipH int) D3D11_RECT {
 	return D3D11_RECT{Left: int32(l), Top: int32(t), Right: int32(r), Bottom: int32(b)}
 }
 
-func (r *Renderer) runFullscreenFilterPass(dstRTV uintptr, dstW, dstH int, sc D3D11_RECT, srcSRV uintptr) error {
+func (r *Renderer) runFullscreenFilterPass(slabs *slabStore, dstRTV uintptr, dstW, dstH int, sc D3D11_RECT, srcSRV uintptr) error {
 	ctx := r.dev.d3dCtx
-	if err := r.slabs.blurCB.update(r.dev, unsafe.Pointer(&r.bu), uint32(unsafe.Sizeof(r.bu))); err != nil {
+	if err := slabs.blurCB.update(r.dev, unsafe.Pointer(&r.bu), uint32(unsafe.Sizeof(r.bu))); err != nil {
 		return err
 	}
 	r.nullSRV = 0

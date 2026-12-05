@@ -42,14 +42,11 @@ type Renderer struct {
 	height int
 	scale  float32
 
-	mainSlabs           umaSlabRing
-	slabs               *umaSlabRing
-	indirect            metalIndirectState
-	tileCache           metalTileCache
-	store               *stagedUploadStore
-	atlasSync           gpu.AtlasSync
-	overlay             *metalOverlayState
-	overlayDirtyScratch [32]image.Rectangle
+	slabs     umaSlabRing
+	indirect  metalIndirectState
+	tileCache metalTileCache
+	store     *stagedUploadStore
+	atlasSync gpu.AtlasSync
 
 	// Non-atomic per-Renderer PSO cache for r.pixelFmt indexed by [dsIdx][hasClip][psoKind].
 	localPSOs [4][2][psoKindCount]id
@@ -107,6 +104,7 @@ type Renderer struct {
 	curNeedBlur  bool
 	firstSent    bool
 	purgeableAmt uint64
+	overlay      *metalOverlayState
 }
 
 // NewRenderer creates a Metal Renderer bound to host's CAMetalLayer.
@@ -170,12 +168,11 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 		width:             physW,
 		height:            physH,
 		scale:             float32(scale),
-		mainSlabs:         newUMASlabRing(dev.mtlDev),
+		slabs:             newUMASlabRing(dev.mtlDev),
 		store:             newRendererUploadStore(dev),
 		mainColorLoad:     ^uint64(0),
 		transientSharpIdx: -1,
 	}
-	r.slabs = &r.mainSlabs
 	r.store.queue = dev.queue
 	r.store.beforeSharedOverwrite = r.waitAllInFlight
 	r.dirtyRects = r.dirtyScratch[:0]
@@ -209,12 +206,11 @@ func NewOffscreenRenderer(dev *Device, width, height int, scale float32) (*Rende
 		width:             width,
 		height:            height,
 		scale:             scale,
-		mainSlabs:         newUMASlabRing(dev.mtlDev),
+		slabs:             newUMASlabRing(dev.mtlDev),
 		store:             newRendererUploadStore(dev),
 		mainColorLoad:     ^uint64(0),
 		transientSharpIdx: -1,
 	}
-	r.slabs = &r.mainSlabs
 	r.store.queue = dev.queue
 	r.store.beforeSharedOverwrite = r.waitAllInFlight
 	r.dirtyRects = r.dirtyScratch[:0]
@@ -376,7 +372,7 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 			r.store.drainAllRetired()
 		}
 	}
-	pBytes, _ := applyResidency(tier, r.frameSeq.Load(), r.curSlot, &r.mainSlabs, r.store, &r.atlasSync)
+	pBytes, _ := applyResidency(tier, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
 	r.purgeableAmt = pBytes + blurPurgeBytes
 }
 
@@ -419,7 +415,7 @@ func (r *Renderer) Destroy() {
 	r.releaseAllPassRTs()
 	r.tileCache.purge()
 	r.indirect.destroy()
-	r.mainSlabs.destroy()
+	r.slabs.destroy()
 	if r.store != nil {
 		r.store.destroy()
 	}
@@ -490,7 +486,7 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	}
 
 	if r.residency != driver.ResidencyActive {
-		applyResidency(driver.ResidencyActive, r.frameSeq.Load(), r.curSlot, &r.mainSlabs, r.store, &r.atlasSync)
+		applyResidency(driver.ResidencyActive, r.frameSeq.Load(), r.curSlot, &r.slabs, r.store, &r.atlasSync)
 		r.residency = driver.ResidencyActive
 		r.purgeableAmt = 0
 	}

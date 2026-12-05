@@ -403,7 +403,11 @@ func (r *Renderer) encodeBatches(
 				r.fu.passOriginY = float32(t.origY)
 			}
 			r.fu.flags = hasClipMask
-			r.bindFrameBuffers(enc, r.curSlot)
+			slabs := t.slabs
+			if slabs == nil {
+				slabs = &r.slabs
+			}
+			r.bindFrameBuffers(enc, r.curSlot, slabs)
 			st.buffersBound = true
 			st.boundClipTex = r.store.whiteTex
 			st.boundHasClipMask = hasClipMask
@@ -517,14 +521,14 @@ func (r *Renderer) encodeBatches(
 	return enc, nil
 }
 
-func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
-	pBuf := r.slabs.prims[slotIdx].buf
-	lBuf := r.slabs.layers[slotIdx].buf
-	cBuf := r.slabs.clips[slotIdx].buf
-	uBuf := r.slabs.params[slotIdx].buf
-	bBuf := r.slabs.brushes[slotIdx].buf
-	sBuf := r.slabs.gradStops[slotIdx].buf
-	xBuf := r.slabs.xforms3D[slotIdx].buf
+func (r *Renderer) bindFrameBuffers(enc id, slotIdx int, slabs *umaSlabRing) {
+	pBuf := slabs.prims[slotIdx].buf
+	lBuf := slabs.layers[slotIdx].buf
+	cBuf := slabs.clips[slotIdx].buf
+	uBuf := slabs.params[slotIdx].buf
+	bBuf := slabs.brushes[slotIdx].buf
+	sBuf := slabs.gradStops[slotIdx].buf
+	xBuf := slabs.xforms3D[slotIdx].buf
 
 	r.binds.vbufs[0] = uintptr(pBuf)
 	r.binds.vbufs[1] = uintptr(lBuf)
@@ -556,10 +560,10 @@ func (r *Renderer) bindFrameBuffers(enc id, slotIdx int) {
 		nfb = 3
 	}
 	r.binds.setFragmentBuffers(enc, 4, nfb)
-	csBuf := r.slabs.curveShapes[slotIdx].buf
-	cgBuf := r.slabs.curveSegs[slotIdx].buf
-	cbBuf := r.slabs.curveBands[slotIdx].buf
-	ciBuf := r.slabs.curveIndices[slotIdx].buf
+	csBuf := slabs.curveShapes[slotIdx].buf
+	cgBuf := slabs.curveSegs[slotIdx].buf
+	cbBuf := slabs.curveBands[slotIdx].buf
+	ciBuf := slabs.curveIndices[slotIdx].buf
 	if csBuf != 0 && cgBuf != 0 && cbBuf != 0 && ciBuf != 0 {
 		r.binds.fbufs[0] = uintptr(csBuf)
 		r.binds.fbufs[1] = uintptr(cgBuf)

@@ -18,9 +18,10 @@ var (
 )
 
 type metalOverlayState struct {
-	slabs     umaSlabRing
-	store     *stagedUploadStore
-	atlasSync gpu.AtlasSync
+	slabs        umaSlabRing
+	store        *stagedUploadStore
+	atlasSync    gpu.AtlasSync
+	dirtyScratch [32]image.Rectangle
 }
 
 func newMetalOverlayState(dev *Device, beforeOverwrite func()) *metalOverlayState {
@@ -69,8 +70,7 @@ func (r *Renderer) ResetSession() {
 	if r.store != nil {
 		r.store.resetSession()
 	}
-	r.mainSlabs.invalidateAll()
-	r.slabs = &r.mainSlabs
+	r.slabs.invalidateAll()
 
 	r.seenDrawables = [maxInFlight]id{}
 	r.seenDrawableSeq = [maxInFlight]uint64{}
@@ -122,7 +122,7 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 	}
 
 	fullRect := image.Rect(0, 0, r.width, r.height)
-	ovDirty := r.overlayDirtyScratch[:0]
+	ovDirty := ov.dirtyScratch[:0]
 	if plan.FullDamage || len(plan.DamageRects) == 0 {
 		ovDirty = append(ovDirty, fullRect)
 		stats.FullDamage = true
@@ -132,7 +132,7 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 			if clamped.Empty() {
 				continue
 			}
-			if clamped == fullRect || len(ovDirty) >= len(r.overlayDirtyScratch) {
+			if clamped == fullRect || len(ovDirty) >= len(ov.dirtyScratch) {
 				ovDirty = append(ovDirty[:0], fullRect)
 				stats.FullDamage = true
 				break
@@ -169,13 +169,12 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 		return stats, fmt.Errorf("metal: failed to begin overlay render encoder")
 	}
 
-	// Swap active slab/store/uniform/dirty pointers onto Renderer so encodeBatches
-	// reads isolated overlay buffers/textures with zero changes to the hot path.
-	prevSlabs := r.slabs
+	// Swap active store/uniform/dirty pointers onto Renderer so encodeBatches
+	// reads isolated overlay textures/uniforms with zero changes to the hot path;
+	// slabs are passed directly via t.slabs without touching r.slabs.
 	prevStore := r.store
 	prevFU := r.fu
 	prevDirty := r.dirtyRects
-	r.slabs = &ov.slabs
 	r.store = ov.store
 	r.dirtyRects = ovDirty
 	r.fu = frameUniforms{
@@ -198,6 +197,7 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 		h:           r.height,
 		needStencil: needStencil,
 		batchBounds: plan.BatchBounds,
+		slabs:       &ov.slabs,
 	}
 	enc, err := r.encodeBatches(cmd, enc, t, &st, plan.Batches, plan, res, scale, frame, &stats)
 	if enc != 0 {
@@ -209,7 +209,6 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 	stats.StagedCopies = ov.store.frameCopies
 
 	// Restore main renderer state cleanly even if encodeBatches errored.
-	r.slabs = prevSlabs
 	r.store = prevStore
 	r.fu = prevFU
 	r.dirtyRects = prevDirty

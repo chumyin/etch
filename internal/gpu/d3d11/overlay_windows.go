@@ -13,9 +13,10 @@ import (
 )
 
 type d3dOverlayState struct {
-	slabs     slabStore
-	store     *textureStore
-	atlasSync gpu.AtlasSync
+	slabs        slabStore
+	store        *textureStore
+	atlasSync    gpu.AtlasSync
+	dirtyScratch [32]image.Rectangle
 }
 
 func newD3DOverlayState(dev *Device) (*d3dOverlayState, error) {
@@ -63,8 +64,7 @@ func (r *Renderer) ResetSession() {
 	if r.store != nil {
 		r.store.resetSession()
 	}
-	r.mainSlabs.invalidateAll()
-	r.slabs = &r.mainSlabs
+	r.slabs.invalidateAll()
 	r.resetFullFramesNeeded()
 	r.frameEncoded = false
 	r.dirtyRects = r.dirtyRects[:0]
@@ -124,7 +124,7 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 	ov := r.overlay
 
 	fullRect := image.Rect(0, 0, r.width, r.height)
-	ovDirty := r.overlayDirtyScratch[:0]
+	ovDirty := ov.dirtyScratch[:0]
 	if plan.FullDamage || len(plan.DamageRects) == 0 {
 		ovDirty = append(ovDirty, fullRect)
 		stats.FullDamage = true
@@ -134,7 +134,7 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 			if clamped.Empty() {
 				continue
 			}
-			if clamped == fullRect || len(ovDirty) >= len(r.overlayDirtyScratch) {
+			if clamped == fullRect || len(ovDirty) >= len(ov.dirtyScratch) {
 				ovDirty = append(ovDirty[:0], fullRect)
 				stats.FullDamage = true
 				break
@@ -170,12 +170,10 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 		}
 	}
 
-	prevSlabs := r.slabs
 	prevStore := r.store
 	prevFU := r.fu
 	prevDirty := r.dirtyRects
 
-	r.slabs = &ov.slabs
 	r.store = ov.store
 	r.dirtyRects = ovDirty
 	r.fu = FrameUniforms{
@@ -189,13 +187,13 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 		Xform3DCount: uint32(len(plan.Transforms3D)),
 	}
 
-	err := r.slabs.frameCB.update(r.dev, unsafe.Pointer(&r.fu), uint32(unsafe.Sizeof(r.fu)))
+	err := ov.slabs.frameCB.update(r.dev, unsafe.Pointer(&r.fu), uint32(unsafe.Sizeof(r.fu)))
 	if err == nil {
 		needStencil := plan.Flags&scene.PlanHasStencil != 0
 		if needStencil {
 			r.ensureStencil()
 		}
-		r.bindFrameState()
+		r.bindFrameState(&ov.slabs)
 
 		ctx := r.dev.d3dCtx
 		var st renderStateCache
@@ -204,6 +202,7 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 		st.boundViewportH = float32(r.height)
 		st.hasA8Clips = res.ShapeAtlas != nil && plan.Flags&scene.PlanHasClipMask != 0
 		st.needStencil = needStencil
+		st.slabs = &ov.slabs
 		if wsrv := r.store.ensureWhiteSRV(); wsrv != 0 {
 			r.srvScratch = wsrv
 			comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 6, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
@@ -224,7 +223,6 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 	stats.UploadedBytes = ov.store.frameUploaded
 	stats.StagedCopies = ov.store.frameCopies
 
-	r.slabs = prevSlabs
 	r.store = prevStore
 	r.fu = prevFU
 

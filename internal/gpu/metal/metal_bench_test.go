@@ -96,6 +96,52 @@ func BenchmarkMetalEncodeSteadyFrame1000Prims(b *testing.B) {
 	}
 }
 
+// BenchmarkMetalSyncSteady1000Prims isolates the CPU-only steady-state slab
+// and texture sync path without GPU command submission or synchronization.
+func BenchmarkMetalSyncSteady1000Prims(b *testing.B) {
+	dev, err := NewDevice()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer dev.Close()
+
+	r, err := NewOffscreenRenderer(dev, 1920, 1080, 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer r.Destroy()
+
+	sc, res := buildMetalBenchScene1000()
+	plan := sc.Compile(image.Rect(0, 0, 1920, 1080), 1, 0)
+	for range maxInFlight {
+		_, _ = r.Render(plan, res)
+		_ = r.Present()
+	}
+
+	steady := *plan
+	steady.FullDamage = false
+	steady.BufferAge = 1
+	steady.DamageRects = []image.Rectangle{image.Rect(0, 0, 1920, 1080)}
+	steady.LayersDirty = false
+	steady.LayerDirty = nil
+	steady.SlabReallocated = false
+	steady.SlabDirty = nil
+	steady.ParamDirty = nil
+	steady.ClipsDirty = false
+	steady.BrushDirty = nil
+	steady.StopsDirty = false
+	steady.Transforms3DDirty = false
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		slotIdx := i % maxInFlight
+		r.curSlot = slotIdx
+		r.slabs.syncSlot(slotIdx, &steady)
+		r.syncTextures(0, &steady, res, uint64(i+maxInFlight+1))
+	}
+}
+
 func BenchmarkMetalAtlasUploadB1(b *testing.B) {
 	dev, err := NewDevice()
 	if err != nil {

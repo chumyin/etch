@@ -11,10 +11,10 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 )
 
-func (r *Renderer) bindFrameState() {
+func (r *Renderer) bindFrameState(slabs *slabStore) {
 	ctx := r.dev.d3dCtx
 	comCall1(ctx, vtblID3D11DeviceContextIASetInputLayout, r.dev.primIdxLayout)
-	r.vbScratch = r.slabs.primIdxBuf()
+	r.vbScratch = slabs.primIdxBuf()
 	r.vbStride = 4
 	r.vbOffset = 0
 	comCall5(
@@ -28,26 +28,26 @@ func (r *Renderer) bindFrameState() {
 	)
 	comCall1(ctx, vtblID3D11DeviceContextIASetPrimitiveTopology, d3d11PrimitiveTopologyTriangleStrip)
 
-	r.vsCBScratch = r.slabs.frameCB.buf
+	r.vsCBScratch = slabs.frameCB.buf
 	comCall3(ctx, vtblID3D11DeviceContextVSSetConstantBuffers, 0, 1, uintptr(unsafe.Pointer(&r.vsCBScratch)))
 
-	r.psCBs = [2]uintptr{r.slabs.frameCB.buf, r.slabs.blurCB.buf}
+	r.psCBs = [2]uintptr{slabs.frameCB.buf, slabs.blurCB.buf}
 	comCall3(ctx, vtblID3D11DeviceContextPSSetConstantBuffers, 0, 2, uintptr(unsafe.Pointer(&r.psCBs[0])))
 
-	r.vsSRVs = [2]uintptr{r.slabs.activePrimsSRV(), r.slabs.activeLayersSRV()}
+	r.vsSRVs = [2]uintptr{slabs.activePrimsSRV(), slabs.activeLayersSRV()}
 	comCall3(ctx, vtblID3D11DeviceContextVSSetShaderResources, 0, 2, uintptr(unsafe.Pointer(&r.vsSRVs[0])))
 
 	r.psSRVs = [5]uintptr{
-		r.slabs.activePrimsSRV(),
-		r.slabs.activeLayersSRV(),
-		r.slabs.activeParamsSRV(),
-		r.slabs.activeClipsSRV(),
-		r.slabs.activeBrushesSRV(),
+		slabs.activePrimsSRV(),
+		slabs.activeLayersSRV(),
+		slabs.activeParamsSRV(),
+		slabs.activeClipsSRV(),
+		slabs.activeBrushesSRV(),
 	}
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 0, 5, uintptr(unsafe.Pointer(&r.psSRVs[0])))
-	r.srvScratch = r.slabs.activeGradStopsSRV()
+	r.srvScratch = slabs.activeGradStopsSRV()
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 7, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
-	r.srvScratch = r.slabs.activeXforms3DSRV()
+	r.srvScratch = slabs.activeXforms3DSRV()
 	comCall3(ctx, vtblID3D11DeviceContextVSSetShaderResources, 8, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 	comCall3(ctx, vtblID3D11DeviceContextPSSetShaderResources, 8, 1, uintptr(unsafe.Pointer(&r.srvScratch)))
 

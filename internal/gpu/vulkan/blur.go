@@ -599,8 +599,12 @@ func (r *Renderer) encodeBackdropBlur(
 	if effClipDS == 0 {
 		effClipDS = r.store.whiteTex.descSet
 	}
+	slabs := t.slabs
+	if slabs == nil {
+		slabs = &r.slabs
+	}
 	r.backdropDSScratch = [3]vkDescriptorSet{
-		r.slabs.descSets[r.curSlot],
+		slabs.descSets[r.curSlot],
 		compositeDS,
 		effClipDS,
 	}

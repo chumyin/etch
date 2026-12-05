@@ -542,7 +542,7 @@ func (r *Renderer) encodeIndirectGroups(
 			r.fu.passOriginY = float32(t.origY)
 			r.fu.flags = hasClipMask
 			r.fu.depthStep = 0
-			r.bindSlabs(cmd, slotIdx, pl)
+			r.bindSlabs(cmd, slotIdx, pl, &r.slabs)
 			r.indirect.curVertDS = sl.vertDS
 			vkCall8(r.dev.dp.cmdBindDescriptorSets, cmd, vkPipelineBindPointGraphics,
 				uintptr(pl), 3, 1, uintptr(unsafe.Pointer(&r.indirect.curVertDS)), 0, 0)

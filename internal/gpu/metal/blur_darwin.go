@@ -368,9 +368,13 @@ func (r *Renderer) encodeBackdropBlur(
 	if t.needStencil || t.needDepth {
 		msg1(enc, selSetDepthStencilState, uintptr(r.dev.dssDisabled))
 	}
-	msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.layers[r.curSlot].buf), 0, 1)
-	msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(r.slabs.clips[r.curSlot].buf), 0, 2)
-	if xBuf := r.slabs.xforms3D[r.curSlot].buf; xBuf != 0 {
+	slabs := t.slabs
+	if slabs == nil {
+		slabs = &r.slabs
+	}
+	msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(slabs.layers[r.curSlot].buf), 0, 1)
+	msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(slabs.clips[r.curSlot].buf), 0, 2)
+	if xBuf := slabs.xforms3D[r.curSlot].buf; xBuf != 0 {
 		msg3(enc, selSetFragmentBufferOffsetAtIndex, uintptr(xBuf), 0, 3)
 	}
 	msg2(enc, selSetFragmentTextureAtIndex, uintptr(compositeTex), 0)

@@ -17,9 +17,10 @@ var (
 )
 
 type vkOverlayState struct {
-	slabs     vkSlabRing
-	store     *vkUploadStore
-	atlasSync gpu.AtlasSync
+	slabs        vkSlabRing
+	store        *vkUploadStore
+	atlasSync    gpu.AtlasSync
+	dirtyScratch [32]image.Rectangle
 }
 
 func newVKOverlayState(d *Device) (*vkOverlayState, error) {
@@ -67,8 +68,7 @@ func (r *Renderer) ResetSession() {
 	if r.store != nil {
 		r.store.resetSession()
 	}
-	r.mainSlabs.invalidateAll()
-	r.slabs = &r.mainSlabs
+	r.slabs.invalidateAll()
 	r.offscreenLastFrame = 0
 	clear(r.wsi.lastFrames)
 }
@@ -146,7 +146,7 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 	ov := r.overlay
 
 	fullRect := image.Rect(0, 0, r.width, r.height)
-	ovDirty := r.overlayDirtyScratch[:0]
+	ovDirty := ov.dirtyScratch[:0]
 	if plan.FullDamage || len(plan.DamageRects) == 0 {
 		ovDirty = append(ovDirty, fullRect)
 		stats.FullDamage = true
@@ -156,7 +156,7 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 			if clamped.Empty() {
 				continue
 			}
-			if clamped == fullRect || len(ovDirty) >= len(r.overlayDirtyScratch) {
+			if clamped == fullRect || len(ovDirty) >= len(ov.dirtyScratch) {
 				ovDirty = append(ovDirty[:0], fullRect)
 				stats.FullDamage = true
 				break
@@ -185,12 +185,10 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 	ov.slabs.syncSlot(slotIdx, plan)
 	ov.store.gcSlot(slotIdx)
 
-	prevSlabs := r.slabs
 	prevStore := r.store
 	prevFU := r.fu
 	prevDirty := r.dirtyRects
 
-	r.slabs = &ov.slabs
 	r.store = ov.store
 	ov.store.beginUploads(cmd, slotIdx)
 	ov.store.ensureWhiteTex()
@@ -238,6 +236,7 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 		canTransferSrc: r.isOffscreen || r.wsi.canTransferSrc,
 		needStencil:    stencilVW != 0,
 		batchBounds:    plan.BatchBounds,
+		slabs:          &ov.slabs,
 	}
 	r.beginDynamicRenderingRect(cmd, r.curTargetVW, 0, stencilVW, r.width, r.height, ovUnion, vkAttachmentLoadOpLoad, vkAttachmentLoadOpClear)
 	st := vkBatchState{}
@@ -250,7 +249,6 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 	stats.UploadedBytes = ov.store.uploadedBytes
 	stats.StagedCopies = ov.store.stagedCopies
 
-	r.slabs = prevSlabs
 	r.store = prevStore
 	r.fu = prevFU
 

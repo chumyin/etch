@@ -31,6 +31,14 @@ type renderStateCache struct {
 	whiteSRV    uintptr
 	hasA8Clips  bool
 	needStencil bool
+	slabs       *slabStore
+}
+
+func (r *Renderer) activeSlabs(st *renderStateCache) *slabStore {
+	if st != nil && st.slabs != nil {
+		return st.slabs
+	}
+	return &r.slabs
 }
 
 func (st *renderStateCache) setInputLayout(ctx, il uintptr) {
@@ -102,7 +110,7 @@ func (r *Renderer) updateFrameCBIfNeeded(st *renderStateCache, vpW, vpH, orgX, o
 	r.fu.PassOriginY = orgY
 	r.fu.ImageIsA8 = imgA8
 	r.fu.Flags = hasClipMask
-	if err := r.slabs.frameCB.update(r.dev, unsafe.Pointer(&r.fu), uint32(unsafe.Sizeof(r.fu))); err != nil {
+	if err := r.activeSlabs(st).frameCB.update(r.dev, unsafe.Pointer(&r.fu), uint32(unsafe.Sizeof(r.fu))); err != nil {
 		return err
 	}
 	st.boundViewportW = vpW
@@ -162,7 +170,7 @@ func (r *Renderer) renderFrameScene(
 		return err
 	}
 
-	r.bindFrameState()
+	r.bindFrameState(&r.slabs)
 
 	ctx := r.dev.d3dCtx
 	var st renderStateCache

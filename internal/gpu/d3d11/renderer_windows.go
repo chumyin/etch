@@ -74,12 +74,9 @@ type Renderer struct {
 	dstSnapW         int
 	dstSnapH         int
 
-	mainSlabs           slabStore
-	slabs               *slabStore
-	store               *textureStore
-	atlasSync           gpu.AtlasSync
-	overlay             *d3dOverlayState
-	overlayDirtyScratch [32]image.Rectangle
+	slabs     slabStore
+	store     *textureStore
+	atlasSync gpu.AtlasSync
 
 	frameSeq  atomic.Uint64
 	residency driver.ResidencyTier
@@ -116,6 +113,7 @@ type Renderer struct {
 	fullFramesNeeded int
 	firstSent        bool
 	purgeableAmt     uint64
+	overlay          *d3dOverlayState
 }
 
 var (
@@ -194,11 +192,10 @@ func NewRenderer(dev *Device, host driver.RenderHost) (*Renderer, error) {
 		height:           physH,
 		scale:            float32(scale),
 		minimized:        w <= 0 || h <= 0,
-		mainSlabs:        slabs,
+		slabs:            slabs,
 		store:            newTextureStore(dev),
 		fullFramesNeeded: swapChainBufCount,
 	}
-	r.slabs = &r.mainSlabs
 	r.dirtyRects = r.dirtyScratch[:0]
 
 	if err := r.initSwapChain(); err != nil {
@@ -273,11 +270,10 @@ func NewOffscreenRenderer(dev *Device, width, height int, scale float32) (*Rende
 		width:            width,
 		height:           height,
 		scale:            scale,
-		mainSlabs:        slabs,
+		slabs:            slabs,
 		store:            newTextureStore(dev),
 		fullFramesNeeded: 1,
 	}
-	r.slabs = &r.mainSlabs
 	r.dirtyRects = r.dirtyScratch[:0]
 
 	if err := r.createTargetViews(); err != nil {
@@ -597,7 +593,7 @@ func (r *Renderer) Destroy() {
 	r.purgeableAmt = 0
 	r.releaseAttachments()
 
-	r.mainSlabs.destroy()
+	r.slabs.destroy()
 	if r.store != nil {
 		r.store.destroy()
 	}

@@ -43,6 +43,7 @@ type vkTargetInfo struct {
 	depthStep      float32
 	orders         []uint32
 	batchBounds    []geom.RectF
+	slabs          *vkSlabRing
 }
 
 func (r *Renderer) acquirePassRT(w, h int, frame uint64) (int, bool) {

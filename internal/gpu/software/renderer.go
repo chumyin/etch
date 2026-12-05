@@ -66,6 +66,7 @@ type Renderer struct {
 	hasRendered    bool
 	presentValid   bool
 	frameSeq       atomic.Uint64
+	overlayDirty   *[32]image.Rectangle
 }
 
 // NewRenderer creates an offscreen CPU software Renderer sized to width x height physical pixels.
@@ -192,6 +193,7 @@ func (r *Renderer) Destroy() {
 	r.target = renderTarget{}
 	r.releaseBlurAndPassScratch()
 	r.dirtyRects = nil
+	r.overlayDirty = nil
 	r.hasRendered = false
 	r.presentValid = false
 	r.width = 0
@@ -223,8 +225,10 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 	}
 
 	fullRect := image.Rect(0, 0, r.width, r.height)
-	var ovScratch [32]image.Rectangle
-	ovDirty := ovScratch[:0]
+	if r.overlayDirty == nil {
+		r.overlayDirty = new([32]image.Rectangle)
+	}
+	ovDirty := r.overlayDirty[:0]
 	if plan.FullDamage || len(plan.DamageRects) == 0 {
 		ovDirty = append(ovDirty, fullRect)
 		stats.FullDamage = true
@@ -234,7 +238,7 @@ func (r *Renderer) RenderOverlay(plan *scene.FramePlan, res gpu.Resources) (gpu.
 			if clamped.Empty() {
 				continue
 			}
-			if clamped == fullRect || len(ovDirty) >= len(ovScratch) {
+			if clamped == fullRect || len(ovDirty) >= len(r.overlayDirty) {
 				ovDirty = append(ovDirty[:0], fullRect)
 				stats.FullDamage = true
 				break

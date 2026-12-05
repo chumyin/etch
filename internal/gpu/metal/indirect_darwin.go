@@ -368,7 +368,7 @@ func (r *Renderer) encodeIndirectGroups(
 			r.fu.passOriginY = float32(t.origY)
 			r.fu.flags = hasClipMask
 			r.fu.depthStep = t.depthStep
-			r.bindFrameBuffers(enc, slotIdx)
+			r.bindFrameBuffers(enc, slotIdx, &r.slabs)
 			r.binds.vbufs[0] = uintptr(sl.outIndices.buf)
 			r.binds.vbufs[1] = uintptr(sl.outDepths.buf)
 			r.binds.voffs[0], r.binds.voffs[1] = 0, 0
