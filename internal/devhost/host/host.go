@@ -189,6 +189,8 @@ type Host struct {
 	prevOverlayRects    [3]image.Rectangle
 	prevOverlayIdx      int
 	lastPerfStreamNS    atomic.Int64
+	lastSeenJankTotal   atomic.Uint64
+	lastSeenJankSeq     atomic.Uint64
 	vault               *StateVault
 	xray              *xrayStore
 	bridge            *ctlBridge

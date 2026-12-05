@@ -127,6 +127,7 @@ type Surface struct {
 	inRenderFrame      atomic.Bool
 	dirtyBits          atomic.Uint32
 	wakeReason         atomic.Uint32
+	lastWake           atomic.Uint32
 	resTier            atomic.Uint32
 	detached           atomic.Bool
 	nextHitOwner       atomic.Uint32
@@ -771,6 +772,7 @@ func (s *Surface) Detach() {
 	s.lastPointerY = 0
 	s.pendingInputNS = 0
 	s.frameRebuiltScopes.Store(0)
+	s.lastWake.Store(uint32(probe.WakeNone))
 	s.coldResumeNext = true
 	s.hasLastMemSample = false
 	s.lastMemSample = probe.MemSample{}

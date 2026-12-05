@@ -6,12 +6,16 @@ import (
 	"math"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/probe/ctl"
 )
 
-const xrayRingCap = 8
+const (
+	xrayRingCap        = 8
+	autoJankCooldownNS = int64(250 * time.Millisecond)
+)
 
 type xrayCapture struct {
 	id      uint64
@@ -24,12 +28,14 @@ type xrayCapture struct {
 // snapshots for zero-overhead on-demand inspection in Process A.
 // When armed is false, normal frame rendering performs zero allocations or locks.
 type xrayStore struct {
-	armed  atomic.Bool
-	mu     sync.RWMutex
-	nextID uint64
-	ring   [xrayRingCap]xrayCapture
-	head   int
-	count  int
+	armed          atomic.Bool
+	userCleared    atomic.Bool
+	lastAutoJankNS atomic.Int64
+	mu             sync.RWMutex
+	nextID         uint64
+	ring           [xrayRingCap]xrayCapture
+	head           int
+	count          int
 }
 
 func newXrayStore() *xrayStore {
@@ -40,7 +46,24 @@ func (x *xrayStore) armCapture() {
 	if x == nil {
 		return
 	}
+	x.userCleared.Store(false)
 	x.armed.Store(true)
+}
+
+func (x *xrayStore) autoCaptureJankOnMain(plan *scene.FramePlan, tsNS int64) bool {
+	if x == nil || plan == nil {
+		return false
+	}
+	prev := x.lastAutoJankNS.Load()
+	if prev != 0 && tsNS >= prev && tsNS-prev < autoJankCooldownNS {
+		return false
+	}
+	if !x.lastAutoJankNS.CompareAndSwap(prev, tsNS) {
+		return false
+	}
+	x.userCleared.Store(false)
+	x.capture(plan, tsNS)
+	return true
 }
 
 func (x *xrayStore) maybeCaptureOnMain(plan *scene.FramePlan, tsNS int64) bool {
@@ -55,6 +78,7 @@ func (x *xrayStore) maybeCaptureOnMain(plan *scene.FramePlan, tsNS int64) bool {
 }
 
 func (x *xrayStore) capture(plan *scene.FramePlan, tsNS int64) ctl.FrameCaptureSummary {
+	x.userCleared.Store(false)
 	x.mu.Lock()
 	defer x.mu.Unlock()
 
@@ -106,6 +130,7 @@ func (x *xrayStore) clear() {
 		return
 	}
 	x.armed.Store(false)
+	x.userCleared.Store(true)
 	x.mu.Lock()
 	x.head = 0
 	x.count = 0

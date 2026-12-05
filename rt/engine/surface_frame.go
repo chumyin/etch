@@ -42,6 +42,9 @@ func (s *Surface) renderFrame(ev driver.SurfaceEvent) driver.EventOutcome {
 	s.pacer.BeginFrame(wallNow, ev.RefreshPeriod)
 
 	wake := probe.WakeReason(s.wakeReason.Swap(uint32(probe.WakeNone)))
+	if wake != probe.WakeNone {
+		s.lastWake.Store(uint32(wake))
+	}
 	pm := s.probeMask()
 	const frameMask = probe.MaskFrame | probe.MaskPhases | probe.MaskJank | probe.MaskAttribution | probe.MaskGPU | probe.MaskMemory
 	wantFrame := pm&frameMask != 0

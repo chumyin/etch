@@ -13,6 +13,7 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/client"
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/mock"
 	"github.com/ekesti/etch/rt/probe"
@@ -647,4 +648,251 @@ func TestBridgeDevMountRejectsAttachedPanelWhenUnsupported(t *testing.T) {
 		t.Fatalf("expected default mode %q, got %q", ctl.MountInWindow, mc.Mode)
 	}
 	_ = fmt.Sprintf("%v", mc)
+}
+
+func TestXrayAutoCaptureCooldownUserClearedAndLazyList(t *testing.T) {
+	xs := newXrayStore()
+	plan := &scene.FramePlan{
+		Viewport: image.Rect(0, 0, 200, 120),
+		Scale:    1,
+		Layers:   []scene.LayerGPU{{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerGPUFlagVisible}},
+		Primitives: []scene.Primitive{
+			scene.InlineRectPrimitive(0, 0, 0, 50, 50, [4]float32{}, 0, scene.PackRGBA8(10, 20, 30, 255)),
+		},
+	}
+
+	// First autoCaptureJankOnMain succeeds; immediate second call within 250ms is skipped.
+	base := int64(1_000_000_000)
+	if !xs.autoCaptureJankOnMain(plan, base) {
+		t.Fatal("expected first autoCaptureJankOnMain to capture")
+	}
+	if xs.autoCaptureJankOnMain(plan, base+int64(100*time.Millisecond)) {
+		t.Fatal("expected cooldown (<250ms) to skip second autoCaptureJankOnMain")
+	}
+	if !xs.autoCaptureJankOnMain(plan, base+int64(250*time.Millisecond)) {
+		t.Fatal("expected autoCaptureJankOnMain after 250ms cooldown to capture")
+	}
+	if got := len(xs.list()); got != 2 {
+		t.Fatalf("expected 2 captures, got %d", got)
+	}
+
+	// clear() sets userCleared=true; armCapture/capture/autoCapture clear it.
+	xs.clear()
+	if !xs.userCleared.Load() {
+		t.Fatal("expected userCleared=true after clear")
+	}
+	xs.armCapture()
+	if xs.userCleared.Load() {
+		t.Fatal("expected userCleared=false after armCapture")
+	}
+	xs.clear()
+	if !xs.autoCaptureJankOnMain(plan, base+int64(600*time.Millisecond)) {
+		t.Fatal("expected autoCaptureJankOnMain after cooldown to succeed")
+	}
+	if xs.userCleared.Load() {
+		t.Fatal("expected userCleared=false after autoCaptureJankOnMain")
+	}
+}
+
+func TestBridgeL1StateMergeLazyListAndEnrichedJankBundle(t *testing.T) {
+	upRec := probe.NewRecorder(true)
+	upRec.SetMask(probe.MaskAll)
+	upRec.Record(probe.FrameRecord{
+		Frame:         7,
+		Timestamp:     100 * time.Millisecond,
+		FrameBudget:   16 * time.Millisecond,
+		Total:         22 * time.Millisecond,
+		Wake:          probe.WakeInput,
+		DirtyMask:     uint8(content.DirtyTree | content.DirtyLayout),
+		RebuiltScopes: 4,
+		RootRebuild:   true,
+		ResidencyTier: uint8(gpu.ResidencyTier1A),
+		Draws:         3,
+		Instances:     19,
+		ClipTiers:     [4]uint16{2, 1, 0, 0},
+		UploadedBytes: 4096,
+		DamageRects:   2,
+		BlurPasses:    1,
+		FullDamage:    true,
+		Phases: [probe.PhaseCount]time.Duration{
+			probe.PhaseInput:      1 * time.Millisecond,
+			probe.PhaseAnimate:    2 * time.Millisecond,
+			probe.PhaseBuild:      4 * time.Millisecond,
+			probe.PhaseLayout:     9 * time.Millisecond,
+			probe.PhaseCommit:     1 * time.Millisecond,
+			probe.PhaseCompile:    2 * time.Millisecond,
+			probe.PhaseGPUEncode:  2 * time.Millisecond,
+			probe.PhaseGPUPresent: 1 * time.Millisecond,
+			probe.PhaseAccess:     500 * time.Microsecond,
+		},
+	})
+	upRec.RecordScope(7, 101, probe.ReasonDirtyScope)
+	upRec.RecordScope(7, 202, probe.ReasonStateMutation)
+
+	upSrv := startMockUpstreamServer(t, upRec, map[string]ctl.RawCommandHandler{
+		ctl.CmdL1State: func(_ []string, _ string) (any, error) {
+			return ctl.L1StateResult{
+				TimestampNS: 123456,
+				Surface: ctl.L1SurfaceInfo{
+					ResidencyTier:  "active",
+					LastWakeReason: "input",
+					FrameSeq:       7,
+				},
+				Pacer: ctl.L1PacerInfo{TargetHz: 120, Frames: 7},
+				// Scene.Primitives == 0 so bridge merges live host appPlan Scene stats.
+			}, nil
+		},
+	})
+	defer upSrv.Close()
+
+	mockB := mock.New()
+	h, err := New(Config{
+		Backend:         mockB,
+		Addr:            "127.0.0.1:0",
+		CtlAddr:         "127.0.0.1:0",
+		UpstreamCtlAddr: upSrv.Addr(),
+		SHMDir:          t.TempDir(),
+		GPUPref:         "software",
+		AppName:         "L1BridgeTest",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostErr := make(chan error, 1)
+	go func() { hostErr <- h.Run() }()
+	defer func() {
+		h.Quit()
+		<-hostErr
+	}()
+
+	cb := client.NewBackend(h.Addr())
+	ready := make(chan error, 1)
+	cbDone := make(chan struct{})
+	go func() {
+		defer close(cbDone)
+		if err := cb.Init(&clientAppHandler{readyCh: ready}, driver.AppOptions{Name: "L1BridgeClient"}); err != nil {
+			ready <- err
+			return
+		}
+		_ = cb.Run()
+	}()
+	if err := <-ready; err != nil {
+		t.Fatalf("client.Init: %v", err)
+	}
+	defer func() {
+		cb.Quit()
+		<-cbDone
+	}()
+
+	var rr gpu.Renderer
+	winReady := make(chan error, 1)
+	clientOnMain(cb, func() {
+		w, err := cb.NewWindow(&driver.WindowOptions{
+			Title:   "L1Win",
+			Width:   240,
+			Height:  180,
+			Surface: true,
+			Opacity: 1,
+		}, &clientWinHandler{st: &testAppState{}, width: 240, height: 180})
+		if err != nil {
+			winReady <- err
+			return
+		}
+		rr, err = w.Surface().(driver.RendererProvider).OpenRenderer("auto")
+		if err != nil {
+			winReady <- err
+			return
+		}
+		w.Show()
+		winReady <- nil
+	})
+	if err := <-winReady; err != nil {
+		t.Fatalf("client window: %v", err)
+	}
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	sc.AllocChunk(0, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 10, 10, 80, 60, [4]float32{}, 0, scene.PackRGBA8(40, 200, 110, 255)),
+		scene.InlineRectPrimitive(0, 20, 20, 40, 40, [4]float32{}, 0, scene.PackRGBA8(10, 20, 30, 255)),
+	})
+	plan := sc.Compile(image.Rect(0, 0, 240, 180), 1, 0)
+	if _, err := rr.Render(plan, gpu.Resources{}); err != nil {
+		t.Fatalf("client Render: %v", err)
+	}
+
+	dl := time.Now().Add(5 * time.Second)
+	for time.Now().Before(dl) && !h.hasAppFrame.Load() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !h.hasAppFrame.Load() {
+		t.Fatal("host did not receive app frame")
+	}
+
+	cli, err := ctl.Dial(h.CtlAddr())
+	if err != nil {
+		t.Fatalf("ctl.Dial: %v", err)
+	}
+	defer cli.Close()
+
+	// 1. Capabilities advertises L1State.
+	caps, err := cli.Capabilities()
+	if err != nil || !caps.L1State || !slices.Contains(caps.Commands, ctl.CmdL1State) {
+		t.Fatalf("unexpected L1State capability: err=%v caps=%+v", err, caps)
+	}
+
+	// 2. l1-state proxies upstream and merges live host Scene stats.
+	var l1 ctl.L1StateResult
+	if err := cli.DoJSON(ctl.CmdL1State, &l1); err != nil {
+		t.Fatalf("l1-state: %v", err)
+	}
+	if l1.Surface.FrameSeq != 7 || l1.Pacer.TargetHz != 120 {
+		t.Fatalf("unexpected upstream l1-state fields: %+v", l1)
+	}
+	if l1.Scene.Primitives != 2 || l1.Scene.Batches != 1 || l1.Scene.Layers < 1 {
+		t.Fatalf("expected merged host appPlan Scene stats, got %+v", l1.Scene)
+	}
+
+	// 3. Lazy initial capture on frame-capture list; clear keeps subsequent list empty.
+	var capList []ctl.FrameCaptureSummary
+	if err := cli.DoJSON("frame-capture list", &capList); err != nil {
+		t.Fatalf("frame-capture list: %v", err)
+	}
+	if len(capList) != 1 || capList[0].PrimCount != 2 {
+		t.Fatalf("expected lazy initial capture with PrimCount=2, got %+v", capList)
+	}
+	if err := cli.DoJSON("frame-capture clear", &map[string]any{}); err != nil {
+		t.Fatalf("frame-capture clear: %v", err)
+	}
+	if err := cli.DoJSON("frame-capture list", &capList); err != nil {
+		t.Fatalf("frame-capture list after clear: %v", err)
+	}
+	if len(capList) != 0 {
+		t.Fatalf("expected empty frame-capture list after clear, got %+v", capList)
+	}
+
+	// 4. Enriched jank-bundle populates all fields, ScopeIDs, Cause, and auto-L0 capture.
+	var jb ctl.JankBundleResult
+	if err := cli.DoJSON("jank-bundle 5", &jb); err != nil {
+		t.Fatalf("jank-bundle: %v", err)
+	}
+	if len(jb.Frames) != 1 {
+		t.Fatalf("expected 1 jank frame, got %+v", jb)
+	}
+	jf := jb.Frames[0]
+	if jf.Frame != 7 || jf.WakeReason != "input" || jf.ResidencyTier != "tier1a" || !jf.RootRebuild || !jf.FullDamage {
+		t.Fatalf("unexpected enriched jank metadata: %+v", jf)
+	}
+	if !slices.Equal(jf.DirtyMask, []string{"layout", "tree"}) || jf.RebuiltScopes != 4 {
+		t.Fatalf("unexpected jank dirty mask / scopes: %+v", jf)
+	}
+	if jf.InputNS == 0 || jf.AnimateNS == 0 || jf.AccessNS == 0 || jf.UploadedBytes != 4096 || jf.DamageRects != 2 || jf.BlurPasses != 1 || jf.ClipTiers != [4]uint16{2, 1, 0, 0} {
+		t.Fatalf("unexpected jank phase/gpu fields: %+v", jf)
+	}
+	if !slices.Equal(jf.ScopeIDs, []uint32{101, 202}) {
+		t.Fatalf("expected ScopeIDs=[101 202], got %v", jf.ScopeIDs)
+	}
+	if jf.Cause == "" || jf.CaptureID == 0 {
+		t.Fatalf("expected non-empty Cause and auto CaptureID, got cause=%q capture_id=%d", jf.Cause, jf.CaptureID)
+	}
 }

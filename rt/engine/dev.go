@@ -546,6 +546,11 @@ func (s *Surface) attachDevControl() {
 	unsubs = append(unsubs, ctl.RegisterCommand(ctl.CmdExplainInput, func(args []string) (any, error) {
 		return s.handleCtlExplainInput(args)
 	}))
+	unsubs = append(unsubs, ctl.RegisterCommand(ctl.CmdL1State, func(_ []string) (any, error) {
+		return s.runOnSurface(func() (any, error) {
+			return s.DevL1State(), nil
+		})
+	}))
 
 	d.mu.Lock()
 	if s.detached.Load() {

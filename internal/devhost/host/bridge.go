@@ -12,8 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/proto"
+	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -85,6 +87,7 @@ func newCtlBridge(h *Host, ctlAddr, upstreamAddr string) (*ctlBridge, error) {
 			ctl.CmdJankBundle:   b.handleJankBundle,
 			ctl.CmdVault:        b.handleVault,
 			ctl.CmdDevMount:     b.handleDevMount,
+			ctl.CmdL1State:      b.handleL1State,
 		},
 		Fallback: b.fallback,
 	})
@@ -114,6 +117,10 @@ func (b *ctlBridge) SetUpstream(addr string) {
 			b.upCli = nil
 		}
 		b.upAddr = addr
+		if b.h != nil {
+			b.h.lastSeenJankTotal.Store(0)
+			b.h.lastSeenJankSeq.Store(0)
+		}
 	}
 	b.upMu.Unlock()
 }
@@ -142,6 +149,7 @@ func (b *ctlBridge) capabilities() ctl.Capabilities {
 		FrameCapture:  true,
 		ExplainPixel:  true,
 		StateVault:    true,
+		L1State:       true,
 	}
 }
 
@@ -317,7 +325,16 @@ func (b *ctlBridge) handleFrameCapture(args []string, _ string) (any, error) {
 		return sum, nil
 
 	case "list":
-		return b.h.xray.list(), nil
+		list := b.h.xray.list()
+		if len(list) == 0 && b.h != nil && b.h.xray != nil && !b.h.xray.userCleared.Load() && b.h.hasAppFrame.Load() {
+			b.h.runOnMainSafe(func() {
+				if b.h.hasAppFrame.Load() && !b.h.xray.userCleared.Load() && len(b.h.xray.list()) == 0 {
+					b.h.xray.capture(&b.h.appPlan, b.h.nowFn().UnixNano())
+				}
+			})
+			list = b.h.xray.list()
+		}
+		return list, nil
 
 	case "clear":
 		b.h.xray.clear()
@@ -332,6 +349,71 @@ func (b *ctlBridge) handleFrameCapture(args []string, _ string) (any, error) {
 	}
 }
 
+func (b *ctlBridge) handleL1State(_ []string, _ string) (any, error) {
+	if b.hasUpstream() {
+		resp, err := b.upstreamCommand(ctl.CmdL1State)
+		if err != nil {
+			return nil, err
+		}
+		if !resp.OK {
+			if resp.Error != "" {
+				return nil, errors.New(resp.Error)
+			}
+			return nil, errors.New("l1-state: upstream error")
+		}
+		var res ctl.L1StateResult
+		if len(resp.Data) > 0 {
+			if err := json.Unmarshal(resp.Data, &res); err != nil {
+				return nil, err
+			}
+		}
+		if res.Scene.Primitives == 0 {
+			if plan, hasPlan, _, _, _, _, _ := b.snapshotLivePlanAndPixels(false); hasPlan {
+				res.Scene = sceneInfoFromPlan(&plan)
+			}
+		}
+		return res, nil
+	}
+	var res ctl.L1StateResult
+	if b.h != nil {
+		res.TimestampNS = b.h.nowFn().UnixNano()
+	}
+	if plan, hasPlan, _, _, _, _, _ := b.snapshotLivePlanAndPixels(false); hasPlan {
+		res.Scene = sceneInfoFromPlan(&plan)
+	}
+	return res, nil
+}
+
+func sceneInfoFromPlan(p *scene.FramePlan) ctl.L1SceneInfo {
+	if p == nil {
+		return ctl.L1SceneInfo{}
+	}
+	prims := p.Stats.LivePrimitives
+	if prims <= 0 {
+		if len(p.Batches) > 0 {
+			for _, batch := range p.Batches {
+				prims += int(batch.Range.Count)
+			}
+		} else {
+			prims = len(p.Primitives)
+		}
+	}
+	earlyZ := int(p.EarlyZTotalPrims)
+	if earlyZ == 0 && len(p.EarlyZBatches) > 0 {
+		for _, eb := range p.EarlyZBatches {
+			earlyZ += int(eb.Range.Count)
+		}
+	}
+	return ctl.L1SceneInfo{
+		Layers:      len(p.Layers),
+		Primitives:  prims,
+		Batches:     len(p.Batches),
+		EarlyZPrims: earlyZ,
+		DamageRects: len(p.DamageRects),
+		FullDamage:  p.FullDamage,
+	}
+}
+
 func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 	limit := 32
 	if len(args) > 0 {
@@ -343,15 +425,48 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 	}
 
 	var recs []probe.FrameRecord
+	var attrs []probe.ScopeAttribution
 	if b.hasUpstream() {
 		if resp, err := b.upstreamCommand("jank"); err == nil && resp.OK && len(resp.Data) > 0 {
 			_ = json.Unmarshal(resp.Data, &recs)
+		}
+		if resp, err := b.upstreamCommand("scopes"); err == nil && resp.OK && len(resp.Data) > 0 {
+			_ = json.Unmarshal(resp.Data, &attrs)
 		}
 	}
 
 	var captures []ctl.FrameCaptureSummary
 	if b.h != nil && b.h.xray != nil {
 		captures = b.h.xray.list()
+	}
+
+	if b.h != nil && len(recs) > 0 {
+		var maxSeq uint64
+		for _, r := range recs {
+			if r.Seq > maxSeq {
+				maxSeq = r.Seq
+			}
+		}
+		prevSeq := b.h.lastSeenJankSeq.Load()
+		prevTot := b.h.lastSeenJankTotal.Load()
+		curTot := uint64(len(recs))
+		hasNew := (maxSeq > 0 && maxSeq != prevSeq) || (maxSeq == 0 && curTot > prevTot)
+		if hasNew {
+			b.h.lastSeenJankSeq.Store(maxSeq)
+			b.h.lastSeenJankTotal.Store(curTot)
+			if b.h.xray != nil {
+				if len(captures) == 0 && b.h.hasAppFrame.Load() {
+					b.h.runOnMainSafe(func() {
+						if b.h.hasAppFrame.Load() {
+							b.h.xray.autoCaptureJankOnMain(&b.h.appPlan, b.h.nowFn().UnixNano())
+						}
+					})
+					captures = b.h.xray.list()
+				} else {
+					b.h.xray.armCapture()
+				}
+			}
+		}
 	}
 
 	thresholdMS := 16.6
@@ -365,18 +480,37 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 	frames := make([]ctl.JankFrameEntry, 0, max(len(recs), len(captures)))
 	if len(recs) > 0 {
 		for _, r := range recs {
+			var wakeStr string
+			if r.Wake != probe.WakeNone {
+				wakeStr = r.Wake.String()
+			}
 			entry := ctl.JankFrameEntry{
-				Seq:         r.Seq,
-				TimestampNS: r.Timestamp.Nanoseconds(),
-				TotalNS:     r.Total.Nanoseconds(),
-				BuildNS:     r.Phases[probe.PhaseBuild].Nanoseconds(),
-				LayoutNS:    r.Phases[probe.PhaseLayout].Nanoseconds(),
-				CommitNS:    r.Phases[probe.PhaseCommit].Nanoseconds(),
-				CompileNS:   r.Phases[probe.PhaseCompile].Nanoseconds(),
-				RenderNS:    (r.Phases[probe.PhaseGPUEncode] + r.Phases[probe.PhaseGPUPresent]).Nanoseconds(),
-				DirtyScopes: jankDirtyScopesForRecord(r),
-				PrimCount:   int(r.Instances),
-				BatchCount:  int(r.Draws),
+				Seq:           r.Seq,
+				Frame:         r.Frame,
+				TimestampNS:   r.Timestamp.Nanoseconds(),
+				TotalNS:       r.Total.Nanoseconds(),
+				InputNS:       r.Phases[probe.PhaseInput].Nanoseconds(),
+				AnimateNS:     r.Phases[probe.PhaseAnimate].Nanoseconds(),
+				BuildNS:       r.Phases[probe.PhaseBuild].Nanoseconds(),
+				LayoutNS:      r.Phases[probe.PhaseLayout].Nanoseconds(),
+				CommitNS:      r.Phases[probe.PhaseCommit].Nanoseconds(),
+				CompileNS:     r.Phases[probe.PhaseCompile].Nanoseconds(),
+				RenderNS:      (r.Phases[probe.PhaseGPUEncode] + r.Phases[probe.PhaseGPUPresent]).Nanoseconds(),
+				AccessNS:      r.Phases[probe.PhaseAccess].Nanoseconds(),
+				WakeReason:    wakeStr,
+				DirtyMask:     jankDirtyMaskNames(r.DirtyMask),
+				RebuiltScopes: r.RebuiltScopes,
+				RootRebuild:   r.RootRebuild,
+				ResidencyTier: jankResidencyTierName(r.ResidencyTier),
+				ClipTiers:     r.ClipTiers,
+				UploadedBytes: r.UploadedBytes,
+				DamageRects:   r.DamageRects,
+				BlurPasses:    r.BlurPasses,
+				FullDamage:    r.FullDamage,
+				DirtyScopes:   jankDirtyScopesForRecord(r),
+				ScopeIDs:      matchScopeIDsForJank(r, attrs),
+				PrimCount:     int(r.Instances),
+				BatchCount:    int(r.Draws),
 			}
 			if capMatch := matchCaptureForJank(r.Timestamp.Nanoseconds(), captures); capMatch != nil {
 				entry.CaptureID = capMatch.CaptureID
@@ -387,6 +521,7 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 					entry.BatchCount = capMatch.BatchCount
 				}
 			}
+			entry.Cause = synthesizeJankCause(r, entry.PrimCount)
 			frames = append(frames, entry)
 		}
 	} else if len(captures) > 0 {
@@ -409,6 +544,141 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 		ThresholdMS: thresholdMS,
 		Frames:      frames,
 	}, nil
+}
+
+func jankDirtyMaskNames(raw uint8) []string {
+	m := content.DirtyScope(raw)
+	if m == 0 {
+		return nil
+	}
+	var out []string
+	if m&content.DirtyParam != 0 {
+		out = append(out, "param")
+	}
+	if m&content.DirtyLayout != 0 {
+		out = append(out, "layout")
+	}
+	if m&content.DirtyTree != 0 {
+		out = append(out, "tree")
+	}
+	if m&content.DirtyAccess != 0 {
+		out = append(out, "access")
+	}
+	if m&content.DirtyPaint != 0 {
+		out = append(out, "paint")
+	}
+	if m&content.DirtyMotion != 0 {
+		out = append(out, "motion")
+	}
+	return out
+}
+
+func jankResidencyTierName(tier uint8) string {
+	switch gpu.ResidencyTier(tier) {
+	case gpu.ResidencyActive:
+		return "active"
+	case gpu.ResidencyTier1A:
+		return "tier1a"
+	case gpu.ResidencyTier1B:
+		return "tier1b"
+	case gpu.ResidencyHidden:
+		return "hidden"
+	case gpu.ResidencyLowMemory:
+		return "low_memory"
+	default:
+		return fmt.Sprintf("tier(%d)", tier)
+	}
+}
+
+func matchScopeIDsForJank(r probe.FrameRecord, attrs []probe.ScopeAttribution) []uint32 {
+	if len(attrs) == 0 {
+		return nil
+	}
+	var ids []uint32
+	for _, a := range attrs {
+		match := (r.Frame != 0 && a.Frame == r.Frame) || (r.Frame == 0 && r.Seq != 0 && a.Seq == r.Seq)
+		if !match {
+			continue
+		}
+		if !slices.Contains(ids, a.ScopeID) {
+			ids = append(ids, a.ScopeID)
+		}
+	}
+	return ids
+}
+
+func synthesizeJankCause(r probe.FrameRecord, primCount int) string {
+	type phaseItem struct {
+		name string
+		dur  time.Duration
+	}
+	phases := [8]phaseItem{
+		{name: "Input", dur: r.Phases[probe.PhaseInput]},
+		{name: "Animate", dur: r.Phases[probe.PhaseAnimate]},
+		{name: "Build", dur: r.Phases[probe.PhaseBuild]},
+		{name: "Layout", dur: r.Phases[probe.PhaseLayout]},
+		{name: "Commit", dur: r.Phases[probe.PhaseCommit]},
+		{name: "Compile", dur: r.Phases[probe.PhaseCompile]},
+		{name: "Render", dur: r.Phases[probe.PhaseGPUEncode] + r.Phases[probe.PhaseGPUPresent]},
+		{name: "Access", dur: r.Phases[probe.PhaseAccess]},
+	}
+	var best phaseItem
+	for _, p := range phases {
+		if p.dur > best.dur {
+			best = p
+		}
+	}
+
+	if r.RootRebuild {
+		cause := "Root rebuild"
+		if r.Wake != probe.WakeNone {
+			w := r.Wake.String()
+			if len(w) > 0 {
+				w = strings.ToUpper(w[:1]) + w[1:]
+			}
+			cause += " under Wake:" + w
+		}
+		var extras []string
+		if r.FullDamage {
+			extras = append(extras, "full damage")
+		}
+		if primCount > 0 {
+			extras = append(extras, fmt.Sprintf("%d prims", primCount))
+		}
+		if r.RebuiltScopes > 0 {
+			extras = append(extras, fmt.Sprintf("%d rebuilt scopes", r.RebuiltScopes))
+		}
+		if len(extras) > 0 {
+			cause += " — " + strings.Join(extras, ", ")
+		}
+		return cause
+	}
+
+	if best.dur > 0 && r.Total > 0 {
+		pct := int(math.Round(float64(best.dur) * 100 / float64(r.Total)))
+		ms := float64(best.dur) / float64(time.Millisecond)
+		cause := fmt.Sprintf("%s bottleneck (%.1fms / %d%%)", best.name, ms, pct)
+		switch {
+		case r.RebuiltScopes > 0:
+			cause += fmt.Sprintf(" — %d rebuilt scopes", r.RebuiltScopes)
+		case r.FullDamage:
+			cause += " — full damage"
+		case r.BlurPasses > 0:
+			cause += fmt.Sprintf(" — %d blur passes", r.BlurPasses)
+		case r.UploadedBytes >= 1024:
+			cause += fmt.Sprintf(" — %d KB uploaded", r.UploadedBytes/1024)
+		case primCount > 0:
+			cause += fmt.Sprintf(" — %d prims", primCount)
+		}
+		return cause
+	}
+	if r.Skipped {
+		return "Frame skipped"
+	}
+	if r.FullDamage {
+		return "Full damage redraw"
+	}
+	return "Slow frame"
 }
 
 func jankDirtyScopesForRecord(r probe.FrameRecord) []string {

@@ -13,6 +13,7 @@ const (
 	CmdJankBundle   = "jank-bundle"
 	CmdVault        = "vault"
 	CmdDevMount     = "dev-mount"
+	CmdL1State      = "l1-state"
 )
 
 // MountMode selects how the DevTools workbench is mounted.
@@ -40,6 +41,7 @@ type Capabilities struct {
 	FrameCapture  bool     `json:"frame_capture"`
 	ExplainPixel  bool     `json:"explain_pixel"`
 	StateVault    bool     `json:"state_vault"`
+	L1State       bool     `json:"l1_state,omitempty"`
 	Commands      []string `json:"commands,omitempty"`
 }
 
@@ -192,22 +194,183 @@ type FrameCaptureSummary struct {
 
 // JankFrameEntry summarizes one captured slow frame for Tier 0 triage and Tier 0.5 replay.
 type JankFrameEntry struct {
-	Seq         uint64   `json:"seq"`
-	TimestampNS int64    `json:"ts_ns"`
-	TotalNS     int64    `json:"total_ns"`
-	BuildNS     int64    `json:"build_ns"`
-	LayoutNS    int64    `json:"layout_ns"`
-	CommitNS    int64    `json:"commit_ns"`
-	CompileNS   int64    `json:"compile_ns"`
-	RenderNS    int64    `json:"render_ns"`
-	DirtyScopes []string `json:"dirty_scopes,omitempty"`
-	PrimCount   int      `json:"prim_count,omitempty"`
-	BatchCount  int      `json:"batch_count,omitempty"`
-	CaptureID   uint64   `json:"capture_id,omitempty"`
+	Seq           uint64    `json:"seq"`
+	Frame         uint64    `json:"frame,omitempty"`
+	TimestampNS   int64     `json:"ts_ns"`
+	TotalNS       int64     `json:"total_ns"`
+	InputNS       int64     `json:"input_ns,omitempty"`
+	AnimateNS     int64     `json:"animate_ns,omitempty"`
+	BuildNS       int64     `json:"build_ns"`
+	LayoutNS      int64     `json:"layout_ns"`
+	CommitNS      int64     `json:"commit_ns"`
+	CompileNS     int64     `json:"compile_ns"`
+	RenderNS      int64     `json:"render_ns"`
+	AccessNS      int64     `json:"access_ns,omitempty"`
+	WakeReason    string    `json:"wake_reason,omitempty"`
+	DirtyMask     []string  `json:"dirty_mask,omitempty"`
+	RebuiltScopes uint32    `json:"rebuilt_scopes,omitempty"`
+	RootRebuild   bool      `json:"root_rebuild,omitempty"`
+	ResidencyTier string    `json:"residency_tier,omitempty"`
+	ClipTiers     [4]uint16 `json:"clip_tiers,omitempty"`
+	UploadedBytes uint64    `json:"uploaded_bytes,omitempty"`
+	DamageRects   uint32    `json:"damage_rects,omitempty"`
+	BlurPasses    uint32    `json:"blur_passes,omitempty"`
+	FullDamage    bool      `json:"full_damage,omitempty"`
+	DirtyScopes   []string  `json:"dirty_scopes,omitempty"`
+	ScopeIDs      []uint32  `json:"scope_ids,omitempty"`
+	PrimCount     int       `json:"prim_count,omitempty"`
+	BatchCount    int       `json:"batch_count,omitempty"`
+	CaptureID     uint64    `json:"capture_id,omitempty"`
+	Cause         string    `json:"cause,omitempty"`
 }
 
 // JankBundleResult is returned by CmdJankBundle.
 type JankBundleResult struct {
 	ThresholdMS float64          `json:"threshold_ms"`
 	Frames      []JankFrameEntry `json:"frames"`
+}
+
+// L1SurfaceInfo summarizes Surface viewport, residency, dirty state, and wake attribution.
+type L1SurfaceInfo struct {
+	Viewport        [2]int   `json:"viewport"`
+	DIPViewport     Rect     `json:"dip_viewport"`
+	Scale           float32  `json:"scale"`
+	Visible         bool     `json:"visible"`
+	Focused         bool     `json:"focused"`
+	AccessOn        bool     `json:"access_on,omitempty"`
+	ResidencyTier   string   `json:"residency_tier"`
+	ResidencyIdleNS int64    `json:"residency_idle_ns,omitempty"`
+	ResidencyNextNS int64    `json:"residency_next_ns,omitempty"`
+	DirtyBits       []string `json:"dirty_bits,omitempty"`
+	LastWakeReason  string   `json:"last_wake_reason,omitempty"`
+	PendingScopes   int      `json:"pending_scopes,omitempty"`
+	PendingScopeIDs []uint32 `json:"pending_scope_ids,omitempty"`
+	FrameSeq        uint64   `json:"frame_seq"`
+	AsyncPipeline   bool     `json:"async_pipeline,omitempty"`
+}
+
+// L1PacerInfo reports per-surface frame pacer metrics.
+type L1PacerInfo struct {
+	RefreshNS      int64   `json:"refresh_ns"`
+	TargetHz       float64 `json:"target_hz"`
+	P95NS          int64   `json:"p95_ns"`
+	SafetyMarginNS int64   `json:"safety_margin_ns"`
+	MotionActive   bool    `json:"motion_active"`
+	Uncapped       bool    `json:"uncapped"`
+	Frames         uint64  `json:"frames"`
+	ColdWakes      uint64  `json:"cold_wakes"`
+}
+
+// L1MotionTrack describes a single live L1 animation or scroll track.
+type L1MotionTrack struct {
+	Kind     string  `json:"kind"`
+	Slot     uint32  `json:"slot"`
+	Gen      uint16  `json:"gen"`
+	Active   bool    `json:"active"`
+	Value    float32 `json:"value"`
+	Target   float32 `json:"target"`
+	Velocity float32 `json:"velocity,omitempty"`
+	Dragging bool    `json:"dragging,omitempty"`
+	Bouncing bool    `json:"bouncing,omitempty"`
+}
+
+// L1MotionInfo reports L1 motion manager counts, dev virtual clock, and sampled tracks.
+type L1MotionInfo struct {
+	ActiveCount    int             `json:"active_count"`
+	Springs        int             `json:"springs"`
+	Tweens         int             `json:"tweens"`
+	Scrolls        int             `json:"scrolls"`
+	Transitions    int             `json:"transitions"`
+	Steppers       int             `json:"steppers"`
+	PendingSettles int             `json:"pending_settles"`
+	ReducedMotion  bool            `json:"reduced_motion"`
+	Paused         bool            `json:"paused,omitempty"`
+	TimeScale      float64         `json:"time_scale,omitempty"`
+	Tracks         []L1MotionTrack `json:"tracks,omitempty"`
+}
+
+// L1BindingsInfo reports live binding populations and pending dirty scopes.
+type L1BindingsInfo struct {
+	Epoch             uint64   `json:"epoch"`
+	Tokens            int      `json:"tokens"`
+	Looks             int      `json:"looks"`
+	ActiveLooks       int      `json:"active_looks"`
+	Scalars           int      `json:"scalars"`
+	ActiveScalars     int      `json:"active_scalars"`
+	Exprs             int      `json:"exprs"`
+	ActiveExprs       int      `json:"active_exprs"`
+	Colors            int      `json:"colors"`
+	Brushes           int      `json:"brushes"`
+	Layers            int      `json:"layers"`
+	Links             int      `json:"links"`
+	ActiveLinks       int      `json:"active_links"`
+	PendingScopeCount int      `json:"pending_scope_count"`
+	PendingScopeIDs   []uint32 `json:"pending_scope_ids,omitempty"`
+}
+
+// L1HitInfo reports L1 hit index size, router state, pointer coordinates, and recent inputs.
+type L1HitInfo struct {
+	RegionCount   int                `json:"region_count"`
+	Hovered       uint64             `json:"hovered,omitempty"`
+	HoveredChain  []uint64           `json:"hovered_chain,omitempty"`
+	Pressed       uint64             `json:"pressed,omitempty"`
+	Captured      uint64             `json:"captured,omitempty"`
+	Focused       uint64             `json:"focused,omitempty"`
+	ModalDepth    int                `json:"modal_depth,omitempty"`
+	ActiveModalID uint64             `json:"active_modal_id,omitempty"`
+	Cursor        string             `json:"cursor,omitempty"`
+	HasPointerPos bool               `json:"has_pointer_pos"`
+	PointerX      float32            `json:"pointer_x,omitempty"`
+	PointerY      float32            `json:"pointer_y,omitempty"`
+	RecentInput   []InputEventRecord `json:"recent_input,omitempty"`
+}
+
+// L1ScopeAttribution describes one recorded scope rebuild event.
+type L1ScopeAttribution struct {
+	Seq     uint64 `json:"seq"`
+	Frame   uint64 `json:"frame"`
+	ScopeID uint32 `json:"scope_id"`
+	Reason  string `json:"reason"`
+}
+
+// L1ProbeInfo summarizes probe telemetry totals, wake histograms, and recent scope attributions.
+type L1ProbeInfo struct {
+	Enabled      bool                 `json:"enabled"`
+	Mask         uint32               `json:"mask"`
+	TotalFrames  uint64               `json:"total_frames"`
+	Wakeups      uint64               `json:"wakeups"`
+	RootRebuilds uint64               `json:"root_rebuilds"`
+	JankCount    uint64               `json:"jank_count"`
+	TotalP50NS   int64                `json:"total_p50_ns,omitempty"`
+	TotalP95NS   int64                `json:"total_p95_ns,omitempty"`
+	TotalMaxNS   int64                `json:"total_max_ns,omitempty"`
+	WakeInput    uint64               `json:"wake_input,omitempty"`
+	WakeMotion   uint64               `json:"wake_motion,omitempty"`
+	WakeDirty    uint64               `json:"wake_dirty,omitempty"`
+	WakeEnv      uint64               `json:"wake_env,omitempty"`
+	WakeResize   uint64               `json:"wake_resize,omitempty"`
+	WakeExplicit uint64               `json:"wake_explicit,omitempty"`
+	Attributions []L1ScopeAttribution `json:"attributions,omitempty"`
+}
+
+// L1SceneInfo summarizes the latest compiled L0 FramePlan counts.
+type L1SceneInfo struct {
+	Layers      int  `json:"layers"`
+	Primitives  int  `json:"primitives"`
+	Batches     int  `json:"batches"`
+	EarlyZPrims int  `json:"early_z_prims"`
+	DamageRects int  `json:"damage_rects"`
+	FullDamage  bool `json:"full_damage"`
+}
+
+// L1StateResult is returned by CmdL1State.
+type L1StateResult struct {
+	TimestampNS int64          `json:"ts_ns"`
+	Surface     L1SurfaceInfo  `json:"surface"`
+	Pacer       L1PacerInfo    `json:"pacer"`
+	Motion      L1MotionInfo   `json:"motion"`
+	Bindings    L1BindingsInfo `json:"bindings"`
+	Hit         L1HitInfo      `json:"hit"`
+	Probe       L1ProbeInfo    `json:"probe"`
+	Scene       L1SceneInfo    `json:"scene"`
 }

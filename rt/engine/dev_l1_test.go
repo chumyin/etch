@@ -1,0 +1,113 @@
+package engine
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/rt/binding"
+	"github.com/ekesti/etch/rt/hit"
+	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/sys/input"
+)
+
+func TestDevL1StateAndCtlCommand(t *testing.T) {
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	rec := probe.NewRecorderMask(probe.MaskAll)
+	srv, err := ctl.StartEnv(rec)
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	now := 100 * time.Millisecond
+	rt := NewRuntime(RuntimeOptions{Probe: rec})
+	defer rt.Close()
+
+	s := NewSurface(SurfaceOptions{
+		Runtime:          rt,
+		Now:              func() time.Duration { return now },
+		NoResidencyTimer: true,
+	})
+	defer s.Detach()
+	s.AttachTarget(SurfaceTarget{
+		InitialWidth:  400,
+		InitialHeight: 300,
+		InitialScale:  2,
+		InitialEnv: input.Env{
+			Scale:         2,
+			Focused:       true,
+			RefreshPeriod: time.Second / 120,
+		},
+	})
+
+	// Populate L0 scene, L1 bindings, motion, hit regions, and scope attributions.
+	s.Scene().Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	s.Scene().AllocChunk(0, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 10, 10, 80, 40, [4]float32{}, 0, scene.PackRGBA8(10, 20, 30, 255)),
+	})
+
+	tok := s.Bindings().AddColorToken([4]float32{0.5, 0.5, 0.5, 1})
+	s.Bindings().AddColorBinding(binding.ColorBindingSpec{Target: 1, Base: tok})
+	s.Bindings().Scopes.Mark(42)
+
+	spr := s.Motion().AddSpring(motion.SpringSnappy, 0, 100, nil)
+	s.Hit().Add(hit.Region{
+		NodeID: 77,
+		Bounds: geom.RectF{X: 10, Y: 10, W: 80, H: 40},
+		Cursor: input.CursorPointer,
+		Flags:  hit.FlagHoverable | hit.FlagFocusable | hit.FlagPressable,
+	})
+
+	s.MarkDirty(input.DirtyLayout)
+	s.StepFrame(input.SurfaceEvent{Timestamp: now, RefreshPeriod: time.Second / 120})
+	s.NoteScopeRebuilt(42, probe.ReasonDirtyScope)
+
+	now = 110 * time.Millisecond
+	s.DispatchEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 25, Y: 25, Button: 0, Timestamp: now})
+
+	// Verify DevL1State() directly and via ctl l1-state command.
+	st := s.DevL1State()
+	if st.Surface.Viewport != [2]int{800, 600} || st.Surface.Scale != 2 {
+		t.Fatalf("unexpected surface viewport/scale: %+v", st.Surface)
+	}
+	if st.Surface.ResidencyTier != "active" || st.Surface.LastWakeReason != "motion" {
+		t.Fatalf("unexpected residency/wake: %+v", st.Surface)
+	}
+	if !slices.Equal(st.Surface.PendingScopeIDs, []uint32{42}) || st.Bindings.Tokens != 1 || st.Bindings.Colors != 1 {
+		t.Fatalf("unexpected bindings snapshot: %+v", st.Bindings)
+	}
+	if st.Motion.Springs != 1 || st.Motion.ActiveCount < 1 || len(st.Motion.Tracks) == 0 || st.Motion.Tracks[0].Slot != spr.Slot {
+		t.Fatalf("unexpected motion snapshot: %+v", st.Motion)
+	}
+	if st.Hit.RegionCount != 1 || st.Hit.Focused != 77 || st.Hit.Hovered != 77 || st.Hit.Cursor != "pointer" || !st.Hit.HasPointerPos {
+		t.Fatalf("unexpected hit info: %+v", st.Hit)
+	}
+	if len(st.Hit.RecentInput) == 0 {
+		t.Fatalf("expected RecentInput populated, got empty")
+	}
+	if !st.Probe.Enabled || st.Probe.TotalFrames < 1 || len(st.Probe.Attributions) == 0 || st.Probe.Attributions[0].ScopeID != 42 {
+		t.Fatalf("unexpected probe info: %+v", st.Probe)
+	}
+	if st.Scene.Primitives != 1 || st.Scene.Layers < 1 || st.Scene.Batches < 1 {
+		t.Fatalf("unexpected scene info: %+v", st.Scene)
+	}
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("ctl.Dial: %v", err)
+	}
+	defer cl.Close()
+
+	var viaCtl ctl.L1StateResult
+	if err := cl.DoJSON(ctl.CmdL1State, &viaCtl); err != nil {
+		t.Fatalf("l1-state command failed: %v", err)
+	}
+	if viaCtl.Hit.Focused != 77 || viaCtl.Bindings.Colors != 1 || viaCtl.Scene.Primitives != 1 {
+		t.Fatalf("unexpected l1-state ctl response: %+v", viaCtl)
+	}
+}
