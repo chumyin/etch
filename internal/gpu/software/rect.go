@@ -107,12 +107,6 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 	inHY := max(hy-(bt+bb)*0.5, 0)
 	inCX := cxLocal + (bl-br)*0.5
 	inCY := cyLocal + (bt-bb)*0.5
-	inRadii := [4]float32{
-		max(radii[0]-min(bt, bl), 0),
-		max(radii[1]-min(bt, br), 0),
-		max(radii[2]-min(bb, br), 0),
-		max(radii[3]-min(bb, bl), 0),
-	}
 
 	invScale := pl.invScale
 	opacity := pl.layer.Opacity
@@ -168,7 +162,7 @@ func (r *Renderer) drawRect(p *scene.Primitive, pl *preparedLayer, params []scen
 					var covIn, wBorder, fillCov float32
 					if isPerSide {
 						if inHX > 0 && inHY > 0 {
-							dIn, aaIn := pl.sdfBoxAA(lx, ly, fpx, fpy, inCX, inCY, inHX, inHY, inRadii, isSquircle)
+							dIn, aaIn := pl.sdfPerSideInnerBoxAA(lx, ly, fpx, fpy, inCX, inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, isSquircle)
 							covIn = clamp01(0.5 - dIn/aaIn)
 						}
 						wBorder = max(covOut-covIn, 0)

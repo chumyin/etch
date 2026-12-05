@@ -1415,3 +1415,64 @@ func TestSoftwareResetSessionAndRenderOverlayIsolatedAtlas(t *testing.T) {
 		t.Fatalf("BufferAge after ResetSession = %d, want 0", r.BufferAge())
 	}
 }
+
+func TestSoftwarePerSideRoundedBorderConcentricEllipticalInnerCorners(t *testing.T) {
+	const w, h = 160, 120
+	const scale float32 = 2.0
+
+	renderSides := func(sides [4]float32) []byte {
+		sc := scene.NewScene(nil)
+		maskAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 2})
+		colorAtlas := atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 64, MaxPageSize: 128, MaxPages: 2})
+		shapeAtlas := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 2})
+		imgs := gpu.NewImageCache(1 << 20)
+
+		pBg, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.05, 0.05, 0.08, 1}})
+		pFill, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.05, 0.10, 0.35, 1}})
+		pBorder, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{1.0, 0.15, 0.15, 1}})
+
+		bg := scene.RectPrimitive(0, 0, 0, float32(w)/scale, float32(h)/scale, [4]float32{}, 0, pBg, 0)
+		box := scene.PerSideBorderRectPrimitive(0, 10, 10, 60, 40, [4]float32{6, 6, 6, 6}, sides, pFill, pBorder, 0)
+		sc.AllocChunk(0, 0, []scene.Primitive{bg, box})
+		plan := sc.Compile(image.Rect(0, 0, w, h), scale, 0)
+
+		r := NewRenderer(w, h, 1)
+		defer r.Destroy()
+		if _, err := r.Render(plan, gpu.Resources{
+			MaskAtlas:  maskAtlas,
+			ColorAtlas: colorAtlas,
+			ShapeAtlas: shapeAtlas,
+			Images:     imgs,
+		}); err != nil {
+			t.Fatalf("Render: %v", err)
+		}
+		return append([]byte(nil), r.Pixels()...)
+	}
+
+	// Case A: {top:2, right:1, bottom:1, left:1} DIPs @2x => top=4px, left/right/bottom=2px, outerR=12px.
+	pixA := renderSides([4]float32{2, 1, 1, 1})
+	if px := pixelAt(pixA, w, 80, 22); px[0] < 240 || px[2] > 60 {
+		t.Fatalf("Case A: expected top border at (80,22), got %v", px)
+	}
+	if px := pixelAt(pixA, w, 80, 24); px[0] > 30 || px[2] < 70 {
+		t.Fatalf("Case A: expected interior fill below 4px top border at (80,24), got %v", px)
+	}
+	// At (x0+bl, y0+outerR) = (22, 31) and (22, 32), concentric CSS ellipse has rx=10, ry=8 centered at (32, 32):
+	// interior fill reaches the tangent cleanly without circular center shift downward to y=34.
+	if px := pixelAt(pixA, w, 22, 31); px[0] > 35 || px[2] < 70 {
+		t.Fatalf("Case A: inner corner offset leaked border at tangent (22,31): %v", px)
+	}
+	if px := pixelAt(pixA, w, 22, 32); px[0] > 30 || px[2] < 70 {
+		t.Fatalf("Case A: expected pure fill at (22,32), got %v", px)
+	}
+
+	// Case B: single left accent {0, 0, 0, 3} DIPs @2x => left=6px, top=0px, outerR=12px.
+	// At top edge tangent (x0+outerR, y0) = (32, 20), border is 0px thick and must show zero horizontal bleed.
+	pixB := renderSides([4]float32{0, 0, 0, 3})
+	if px := pixelAt(pixB, w, 32, 20); px[0] > 30 || px[2] < 70 {
+		t.Fatalf("Case B: expected pure fill with zero border bleed at top tangent (32,20), got %v", px)
+	}
+	if px := pixelAt(pixB, w, 22, 40); px[0] < 240 || px[2] > 60 {
+		t.Fatalf("Case B: expected solid left border at (22,40), got %v", px)
+	}
+}

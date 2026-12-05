@@ -460,6 +460,74 @@ float sd_box_aa(float2 p, float2 half_size, float4 radii, bool is_squircle, floa
     return max(length(float2(ddx_v, ddy_v)), 1e-4);
 }
 
+// Per-side rounded borders use CSS Backgrounds & Borders L3 elliptical inner corners
+// with semi-axes max(R - bx, 0), max(R - by, 0) concentric with the outer corner.
+float sd_per_side_inner_box(
+    float2 p,
+    float2 in_half,
+    float2 outer_half,
+    float4 outer_radii,
+    float bt, float br, float bb, float bl,
+    bool squircle
+) {
+    float bx = (p.x >= 0.0) ? br : bl;
+    float by = (p.y < 0.0) ? bt : bb;
+    float outer_r = (p.x >= 0.0)
+        ? ((p.y < 0.0) ? outer_radii.y : outer_radii.z)
+        : ((p.y < 0.0) ? outer_radii.x : outer_radii.w);
+    outer_r = clamp(outer_r, 0.0, min(outer_half.x, outer_half.y));
+    float rx = min(max(outer_r - bx, 0.0), in_half.x);
+    float ry = min(max(outer_r - by, 0.0), in_half.y);
+
+    float2 e = abs(p) - in_half;
+    if (rx <= 1e-4 || ry <= 1e-4) {
+        return length(max(e, 0.0)) + min(max(e.x, e.y), 0.0);
+    }
+    float2 q = e + float2(rx, ry);
+    if (q.x > 0.0 && q.y > 0.0) {
+        if (!squircle) {
+            if (abs(rx - ry) <= 1e-4) {
+                return length(q) - rx;
+            }
+            float2 r = float2(rx, ry);
+            float2 u = q / r;
+            float k0 = length(u);
+            if (k0 <= 1e-4) {
+                return -min(rx, ry);
+            }
+            float k1 = length(u / r);
+            return k0 * (k0 - 1.0) / max(k1, 1e-12);
+        }
+        float2 r = float2(rx, ry);
+        float2 u = q / r;
+        float2 u2 = u * u;
+        float s4 = u2.x * u2.x + u2.y * u2.y;
+        if (s4 <= 1e-12) {
+            return -min(rx, ry);
+        }
+        float g = max(pow(s4, -0.75) * length(float2(u2.x * u.x / rx, u2.y * u.y / ry)), 1e-4);
+        return (pow(s4, 0.25) - 1.0) / g;
+    }
+    return max(e.x, e.y);
+}
+
+float sd_per_side_inner_box_aa(
+    float2 p,
+    float2 in_half,
+    float2 outer_half,
+    float4 outer_radii,
+    float bt, float br, float bb, float bl,
+    bool is_squircle,
+    float dist,
+    float2 dpdx,
+    float2 dpdy
+) {
+    static const float h = 0.0625;
+    float ddx_v = (sd_per_side_inner_box(p + dpdx * h, in_half, outer_half, outer_radii, bt, br, bb, bl, is_squircle) - dist) * 16.0;
+    float ddy_v = (sd_per_side_inner_box(p + dpdy * h, in_half, outer_half, outer_radii, bt, br, bb, bl, is_squircle) - dist) * 16.0;
+    return max(length(float2(ddx_v, ddy_v)), 1e-4);
+}
+
 float rect_perimeter_arc(float2 q, float hx, float hy) {
     if (abs(q.y) * hx >= abs(q.x) * hy) {
         return (q.y < 0.0) ? (q.x + hx) : (2.0 * hx + 2.0 * hy + (hx - q.x));
@@ -855,8 +923,10 @@ float4 eval_sdf_rich(QuadOut input, bool is_shadow) {
             float2 in_half = max(float2(half_w - (bl + br) * 0.5, half_h - (bt + bb) * 0.5), 0.0);
             if (in_half.x > 0.0 && in_half.y > 0.0) {
                 float2 in_center = center + float2((bl - br) * 0.5, (bt - bb) * 0.5);
-                float4 in_radii = max(radii - float4(min(bt, bl), min(bt, br), min(bb, br), min(bb, bl)), 0.0);
-                cov_in = clamp(0.5 - sd_box(input.local_px - in_center, in_half, in_radii, is_squircle) / aa, 0.0, 1.0);
+                float2 in_p = input.local_px - in_center;
+                float d_in = sd_per_side_inner_box(in_p, in_half, float2(half_w, half_h), radii, bt, br, bb, bl, is_squircle);
+                float aa_in = is_3d ? sd_per_side_inner_box_aa(in_p, in_half, float2(half_w, half_h), radii, bt, br, bb, bl, is_squircle, d_in, dpdx, dpdy) : 1.0;
+                cov_in = clamp(0.5 - d_in / aa_in, 0.0, 1.0);
             }
             w_border = max(cov_out - cov_in, 0.0);
             fill_cov = cov_in;

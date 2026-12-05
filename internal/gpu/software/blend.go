@@ -284,6 +284,28 @@ func (pl *preparedLayer) sdfBoxAA(lx, ly, fpx, fpy, cx, cy, hx, hy float32, radi
 	return dist, pl.sdfAAFromStep(dist, dx, dy)
 }
 
+func (pl *preparedLayer) sdfPerSideInnerBoxAA(
+	lx, ly, fpx, fpy, inCX, inCY, inHX, inHY, hx, hy float32,
+	radii [4]float32,
+	bt, br, bb, bl float32,
+	isSquircle bool,
+) (dist, aa float32) {
+	dist = sdPerSideInnerBox(lx-inCX, ly-inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, isSquircle)
+	if !pl.is3D {
+		return dist, 1.0
+	}
+	const step = 0.0625
+	const invStep = 16.0
+	var dx, dy float32
+	if lx1, ly1, ok1 := pl.unprojectPx(fpx+step, fpy); ok1 {
+		dx = (sdPerSideInnerBox(lx1-inCX, ly1-inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, isSquircle) - dist) * invStep
+	}
+	if lx2, ly2, ok2 := pl.unprojectPx(fpx, fpy+step); ok2 {
+		dy = (sdPerSideInnerBox(lx2-inCX, ly2-inCY, inHX, inHY, hx, hy, radii, bt, br, bb, bl, isSquircle) - dist) * invStep
+	}
+	return dist, pl.sdfAAFromStep(dist, dx, dy)
+}
+
 func primitivePixelBounds(p *scene.Primitive, pl *preparedLayer, scale, expandPx float32) image.Rectangle {
 	x, y, w, h := p.Bounds[0], p.Bounds[1], p.Bounds[2], p.Bounds[3]
 	if w <= 0 || h <= 0 {
@@ -552,6 +574,71 @@ func sdRoundedBox(px, py, hx, hy float32, r [4]float32) float32 {
 		return float32(math.Sqrt(float64(qx*qx+qy*qy))) - rad
 	}
 	return max(qx, qy) - rad
+}
+
+// sdPerSideInnerBox evaluates the inner padding-edge SDF for a per-side rounded
+// border using CSS elliptical inner corners (max(R-bx, 0), max(R-by, 0)).
+func sdPerSideInnerBox(
+	px, py, inHX, inHY, outerHX, outerHY float32,
+	outerR [4]float32,
+	bt, br, bb, bl float32,
+	squircle bool,
+) float32 {
+	bx := bl
+	if px >= 0 {
+		bx = br
+	}
+	by := bb
+	if py < 0 {
+		by = bt
+	}
+	r := selectClampedCornerRadius(px, py, outerHX, outerHY, outerR)
+	rx := min(max(r-bx, 0), inHX)
+	ry := min(max(r-by, 0), inHY)
+
+	ex := abs32(px) - inHX
+	ey := abs32(py) - inHY
+	if rx <= 1e-4 || ry <= 1e-4 {
+		mx := max(ex, 0)
+		my := max(ey, 0)
+		return float32(math.Hypot(float64(mx), float64(my))) + min(max(ex, ey), 0)
+	}
+	qx := ex + rx
+	qy := ey + ry
+	if qx > 0 && qy > 0 {
+		if !squircle {
+			if abs32(rx-ry) <= 1e-4 {
+				return float32(math.Hypot(float64(qx), float64(qy))) - rx
+			}
+			ux := float64(qx / rx)
+			uy := float64(qy / ry)
+			k0 := math.Hypot(ux, uy)
+			if k0 <= 1e-4 {
+				return -min(rx, ry)
+			}
+			k1 := math.Hypot(ux/float64(rx), uy/float64(ry))
+			if k1 < 1e-12 {
+				k1 = 1e-12
+			}
+			return float32(k0 * (k0 - 1.0) / k1)
+		}
+		ux := float64(qx / rx)
+		uy := float64(qy / ry)
+		u2x := ux * ux
+		u2y := uy * uy
+		s4 := u2x*u2x + u2y*u2y
+		if s4 <= 1e-12 {
+			return -min(rx, ry)
+		}
+		gx := u2x * ux / float64(rx)
+		gy := u2y * uy / float64(ry)
+		g := math.Pow(s4, -0.75) * math.Hypot(gx, gy)
+		if g < 1e-4 {
+			g = 1e-4
+		}
+		return float32((math.Pow(s4, 0.25) - 1.0) / g)
+	}
+	return max(ex, ey)
 }
 
 func aaInteriorSpanX(area image.Rectangle, fpy, wx0, wx1, wy0, wy1, leftR, rightR, topR, botR, borderW float32) (int, int) {
