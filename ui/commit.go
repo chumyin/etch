@@ -108,6 +108,9 @@ func (v *View) onCommit(s *engine.Surface, dirty input.DirtyScope) {
 	if v.rootNode == 0 || !v.nodes[v.rootNode].isAlive() {
 		return
 	}
+	if v.dev != nil && v.dev.hasOverrides {
+		v.applyDevCommitOverrides()
+	}
 	curScale := v.commitScale()
 	scaleChanged := v.lastCommitScale != curScale
 	if scaleChanged {

@@ -1,0 +1,329 @@
+package ui_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
+	"github.com/ekesti/etch/sys/input"
+	"github.com/ekesti/etch/ui"
+	"github.com/ekesti/etch/ui/uitest"
+)
+
+func TestAuditLayoutDetectorsAndCtl(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	toggle := ui.NewState(false)
+	oscCount := 0
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Px(300), ui.Px(200)).Body(func() {
+			// 1. zero_size visible non-collapsed non-spacer node.
+			ui.Box(c).Size(ui.Px(0), ui.Px(24)).Access(ui.Access{TestID: "zero-box"})
+
+			// Spacer and Collapsed should NOT trigger zero_size.
+			ui.Spacer(c)
+			ui.Box(c).Size(ui.Px(0), ui.Px(0)).Collapsed().Access(ui.Access{TestID: "collapsed-box"})
+
+			// 2. clipped_overflow: child wider than clipped parent.
+			ui.Box(c).Size(ui.Px(100), ui.Px(60)).Clip(ui.ClipRect).Body(func() {
+				ui.Box(c).Size(ui.Px(140), ui.Px(30)).Access(ui.Access{TestID: "overflow-child"})
+			})
+
+			// 3. off_viewport: positioned completely outside 300x200 viewport.
+			ui.Box(c).Pos(420, 40).Size(ui.Px(40), ui.Px(20)).Access(ui.Access{TestID: "offscreen-box"})
+
+			// 4. layout_oscillation: OnLayout toggles width every frame.
+			w := float32(50)
+			if toggle.Get(c) {
+				w = 64
+			}
+			ui.Box(c).Size(ui.Px(w), ui.Px(20)).
+				Access(ui.Access{TestID: "osc-box"}).
+				OnLayout(func(_, _ geom.RectF) {
+					oscCount++
+					if oscCount <= 8 {
+						toggle.Set(!toggle.Peek())
+					}
+				})
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	// Step 4 consecutive frames so osc-box fires OnLayout on each consecutive layout pass.
+	for range 4 {
+		tv.StepFrame(16 * time.Millisecond)
+	}
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	var audit ctl.AuditLayoutResult
+	if err := cl.DoJSON(ctl.CmdAuditLayout, &audit); err != nil {
+		t.Fatalf("audit-layout: %v", err)
+	}
+	if audit.NodeCount < 6 {
+		t.Fatalf("expected NodeCount >= 6, got %d", audit.NodeCount)
+	}
+
+	byKind := make(map[string]ctl.LayoutIssue)
+	for _, iss := range audit.Issues {
+		if iss.Kind == "zero_size" && (iss.TestID == "" || iss.TestID == "collapsed-box") {
+			t.Fatalf("unexpected zero_size issue on spacer/collapsed/root: %+v", iss)
+		}
+		if _, ok := byKind[iss.Kind+":"+iss.TestID]; !ok {
+			byKind[iss.Kind+":"+iss.TestID] = iss
+		}
+	}
+
+	if iss, ok := byKind["zero_size:zero-box"]; !ok || iss.Bounds.W != 0 {
+		t.Fatalf("missing zero_size issue for zero-box: %+v", audit.Issues)
+	}
+	if iss, ok := byKind["clipped_overflow:overflow-child"]; !ok || iss.ParentBounds.W != 100 || iss.Bounds.W != 140 {
+		t.Fatalf("missing/invalid clipped_overflow issue for overflow-child: %+v", audit.Issues)
+	}
+	if iss, ok := byKind["off_viewport:offscreen-box"]; !ok || iss.Bounds.X != 420 {
+		t.Fatalf("missing off_viewport issue for offscreen-box: %+v", audit.Issues)
+	}
+	if _, ok := byKind["layout_oscillation:osc-box"]; !ok {
+		t.Fatalf("missing layout_oscillation issue for osc-box: %+v", audit.Issues)
+	}
+}
+
+func TestAuditIdleDetectorsAndCtl(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Px(100), ui.Px(50))
+	}, uitest.TestViewOptions{Width: 200, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	// Settled initially -> Idle == true.
+	var idleRes ctl.AuditIdleResult
+	if err := cl.DoJSON(ctl.CmdAuditIdle, &idleRes); err != nil {
+		t.Fatalf("audit-idle: %v", err)
+	}
+	if !idleRes.Idle || idleRes.ActiveMotions != 0 || idleRes.PendingScopes != 0 || len(idleRes.Blockers) != 0 {
+		t.Fatalf("expected clean idle result, got %+v", idleRes)
+	}
+
+	// Add active motion tween + mark a pending scope on Bindings().Scopes.
+	trk := tv.View.Surface().Motion().AddTween(motion.TweenSpec{Duration: 200 * time.Millisecond}, 0, 100, nil)
+	defer tv.View.Surface().Motion().Release(trk)
+	tv.View.Surface().Bindings().Scopes.Mark(1)
+	tv.View.Surface().MarkDirty(input.DirtyMotion | input.DirtyTree)
+
+	var busyRes ctl.AuditIdleResult
+	if err := cl.DoJSON(ctl.CmdAuditIdle, &busyRes); err != nil {
+		t.Fatalf("audit-idle busy: %v", err)
+	}
+	if busyRes.Idle || busyRes.ActiveMotions != 1 || busyRes.PendingScopes != 1 || len(busyRes.Blockers) < 2 {
+		t.Fatalf("expected busy audit-idle result with motion+scope blockers, got %+v", busyRes)
+	}
+
+	// Settle everything and re-verify Idle == true.
+	tv.Settle(30)
+	var settledRes ctl.AuditIdleResult
+	if err := cl.DoJSON(ctl.CmdAuditIdle, &settledRes); err != nil {
+		t.Fatalf("audit-idle settled: %v", err)
+	}
+	if !settledRes.Idle || settledRes.ActiveMotions != 0 || settledRes.PendingScopes != 0 {
+		t.Fatalf("expected settled idle=true, got %+v", settledRes)
+	}
+}
+
+func TestNodeOverrideNonDestructiveAndCtl(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "127.0.0.1:0")
+	srv, err := ctl.StartEnv(probe.NewRecorderMask(probe.MaskDefault))
+	if err != nil {
+		t.Fatalf("StartEnv: %v", err)
+	}
+	defer func() { _ = ctl.CloseActive() }()
+
+	count := ui.NewState(0)
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		_ = count.Get(c)
+		ui.Col(c).Size(ui.Px(300), ui.Px(200)).Bg(ui.Hex(0x000000)).Body(func() {
+			ui.Box(c).
+				Size(ui.Px(80), ui.Px(40)).
+				Bg(ui.Hex(0x112233)).
+				Radius(4).
+				Access(ui.Access{TestID: "card"}).
+				Body(func() {
+					ui.Box(c).Size(ui.Px(20), ui.Px(10)).Bg(ui.Hex(0xEEEEEE)).Access(ui.Access{TestID: "inner"})
+				})
+		})
+	}, uitest.TestViewOptions{Width: 300, Height: 200, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	// Locate card NodeID via DevTreeSnapshot.
+	var cardID uint64
+	for _, nd := range tv.View.DevTreeSnapshot() {
+		if nd.TestID == "card" {
+			cardID = uint64(nd.ID)
+			break
+		}
+	}
+	if cardID == 0 {
+		t.Fatal("failed to locate card NodeID")
+	}
+
+	pixelAt := func(x, y int) [4]uint8 {
+		w, _, px := tv.Readback()
+		off := (y*w + x) * 4
+		return [4]uint8{px[off], px[off+1], px[off+2], px[off+3]}
+	}
+	origPx := pixelAt(20, 20)
+	if origPx[0] == 0 && origPx[1] == 0 && origPx[2] == 0 {
+		t.Fatalf("expected non-black original pixel at (20,20), got %v", origPx)
+	}
+
+	cl, err := ctl.Dial(srv.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cl.Close()
+
+	// Set layout + visual overrides via ctl.
+	pad := [4]float32{8, 8, 8, 8}
+	gap := float32(12)
+	wVal := float32(120)
+	hVal := float32(60)
+	rad := float32(10)
+	op := float32(0.5)
+	bg := "#FF0000"
+	hidden := false
+	patch := ctl.NodeOverridePatch{
+		NodeID:  cardID,
+		Pad:     &pad,
+		Gap:     &gap,
+		W:       &wVal,
+		H:       &hVal,
+		Radius:  &rad,
+		Opacity: &op,
+		Bg:      &bg,
+		Hidden:  &hidden,
+	}
+	payload, _ := json.Marshal(patch)
+	var setRes ctl.NodeOverrideResult
+	if err := cl.DoJSON(fmt.Sprintf("%s set %s", ctl.CmdNodeOverride, payload), &setRes); err != nil {
+		t.Fatalf("node-override set: %v", err)
+	}
+	if len(setRes.Active) != 1 || setRes.Active[0].TestID != "card" {
+		t.Fatalf("unexpected node-override set active: %+v", setRes)
+	}
+	wantSnippet := `.Size(ui.Px(120), ui.Px(60)).PadAll(8).Gap(12).Radius(10).Bg(ui.Hex(0xFF0000)).Opacity(ui.F(0.5))`
+	if setRes.GoSnippet != wantSnippet {
+		t.Fatalf("GoSnippet = %q, want %q", setRes.GoSnippet, wantSnippet)
+	}
+
+	tv.StepFrame(16 * time.Millisecond)
+
+	// Verify overridden bounds (120x60) and inner child offset by Pad(8,8).
+	snap := tv.View.DevTreeSnapshot()
+	for _, nd := range snap {
+		if uint64(nd.ID) == cardID && (nd.Bounds.W != 120 || nd.Bounds.H != 60) {
+			t.Fatalf("expected overridden card bounds 120x60, got %+v", nd.Bounds)
+		}
+		if nd.TestID == "inner" && (nd.Bounds.X != 8 || nd.Bounds.Y != 8) {
+			t.Fatalf("expected inner child offset by pad(8,8), got %+v", nd.Bounds)
+		}
+	}
+	// Pixel at (100, 50) was outside 80x40 originally, now inside 120x60 and red (50% opacity over black -> ~128,0,0).
+	ovPx := pixelAt(100, 50)
+	if ovPx[0] < 80 || ovPx[1] > 20 || ovPx[2] > 20 {
+		t.Fatalf("expected reddish overridden pixel at (100,50), got %v", ovPx)
+	}
+
+	// Trigger a scope rebuild while override is active -> override must persist!
+	count.Set(1)
+	tv.StepFrame(32 * time.Millisecond)
+	for _, nd := range tv.View.DevTreeSnapshot() {
+		if uint64(nd.ID) == cardID && (nd.Bounds.W != 120 || nd.Bounds.H != 60) {
+			t.Fatalf("override did not survive scope rebuild: %+v", nd.Bounds)
+		}
+	}
+
+	// Test Hidden=true override.
+	hideTrue := true
+	hidePayload, _ := json.Marshal(ctl.NodeOverridePatch{NodeID: cardID, Hidden: &hideTrue})
+	var hideRes ctl.NodeOverrideResult
+	if err := cl.DoJSON(fmt.Sprintf("%s set %s", ctl.CmdNodeOverride, hidePayload), &hideRes); err != nil {
+		t.Fatalf("node-override set hidden: %v", err)
+	}
+	tv.StepFrame(48 * time.Millisecond)
+	hidPx := pixelAt(20, 20)
+	if hidPx[0] != 0 || hidPx[1] != 0 || hidPx[2] != 0 {
+		t.Fatalf("expected black background when Hidden=true override active, got %v", hidPx)
+	}
+
+	// Get overrides via ctl.
+	var getRes ctl.NodeOverrideResult
+	if err := cl.DoJSON(ctl.CmdNodeOverride+" get", &getRes); err != nil {
+		t.Fatalf("node-override get: %v", err)
+	}
+	if len(getRes.Active) != 1 || getRes.Active[0].Hidden == nil || !*getRes.Active[0].Hidden {
+		t.Fatalf("unexpected node-override get result: %+v", getRes)
+	}
+
+	// Clear override -> restores original bounds and color!
+	var clearRes ctl.NodeOverrideResult
+	if err := cl.DoJSON(fmt.Sprintf("%s clear %d", ctl.CmdNodeOverride, cardID), &clearRes); err != nil {
+		t.Fatalf("node-override clear: %v", err)
+	}
+	if len(clearRes.Active) != 0 || clearRes.GoSnippet != "" {
+		t.Fatalf("expected empty active overrides after clear, got %+v", clearRes)
+	}
+	tv.StepFrame(64 * time.Millisecond)
+	for _, nd := range tv.View.DevTreeSnapshot() {
+		if uint64(nd.ID) == cardID && (nd.Bounds.W != 80 || nd.Bounds.H != 40) {
+			t.Fatalf("expected restored card bounds 80x40 after clear, got %+v", nd.Bounds)
+		}
+	}
+	restoredPx := pixelAt(20, 20)
+	if restoredPx != origPx {
+		t.Fatalf("expected restored pixel %v after clear, got %v", origPx, restoredPx)
+	}
+	outsidePx := pixelAt(100, 50)
+	if outsidePx[0] != 0 || outsidePx[1] != 0 || outsidePx[2] != 0 {
+		t.Fatalf("expected black pixel at (100,50) after clear, got %v", outsidePx)
+	}
+}

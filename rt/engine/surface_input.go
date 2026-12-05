@@ -169,10 +169,15 @@ func (s *Surface) handleEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 	if s.dev != nil && s.dev.tracing.Load() {
 		s.dev.recordTraceEvent(ev, now)
 	}
+	var preCap uint64
+	if s.dev != nil && s.router != nil {
+		preCap = s.router.Captured()
+	}
 	pm := s.probeMask()
+	var out driver.EventOutcome
 	if pm&(probe.MaskPhases|probe.MaskInput) != 0 {
 		t0 := driver.MonotonicNow()
-		out := s.handleNonFrameEvent(ev, now)
+		out = s.handleNonFrameEvent(ev, now)
 		dur := max(driver.MonotonicNow()-t0, 0)
 		if pm&probe.MaskPhases != 0 {
 			s.pendingInputNS += dur
@@ -180,9 +185,13 @@ func (s *Surface) handleEvent(ev driver.SurfaceEvent) driver.EventOutcome {
 		if pm&probe.MaskInput != 0 {
 			s.recordInputProbe(ev, now, dur, out)
 		}
-		return out
+	} else {
+		out = s.handleNonFrameEvent(ev, now)
 	}
-	return s.handleNonFrameEvent(ev, now)
+	if s.dev != nil {
+		s.dev.recordDiagInput(s, ev, now, out, preCap)
+	}
+	return out
 }
 
 func (s *Surface) recordInputProbe(ev driver.SurfaceEvent, now, dur time.Duration, out driver.EventOutcome) {

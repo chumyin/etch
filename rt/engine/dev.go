@@ -11,6 +11,7 @@ import (
 
 	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/internal/os/content"
+	"github.com/ekesti/etch/rt/hit"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
@@ -76,6 +77,10 @@ type surfaceDevState struct {
 	debugRects []DebugRect
 	debugVer   uint64
 
+	// Input dispatch diagnostics ring (allocated lazily inside ensureDev).
+	inputRing      *inputDiagRing
+	diagHitScratch []hit.Region
+
 	// Control plane unregistrations.
 	ctlUnsubs []func()
 }
@@ -84,7 +89,10 @@ func (s *Surface) ensureDev() *surfaceDevState {
 	if s.dev == nil {
 		s.dev = &surfaceDevState{
 			motionScale: 1.0,
+			inputRing:   &inputDiagRing{},
 		}
+	} else if s.dev.inputRing == nil {
+		s.dev.inputRing = &inputDiagRing{}
 	}
 	return s.dev
 }
@@ -459,6 +467,8 @@ func (s *Surface) detachDev() {
 	d.ctlUnsubs = nil
 	d.debugRects = nil
 	d.traceBuf = nil
+	d.inputRing = nil
+	d.diagHitScratch = nil
 	d.mu.Unlock()
 	for _, fn := range unsubs {
 		if fn != nil {
@@ -532,6 +542,9 @@ func (s *Surface) attachDevControl() {
 	}))
 	unsubs = append(unsubs, ctl.RegisterCommand("trace", func(args []string) (any, error) {
 		return s.handleCtlTrace(args)
+	}))
+	unsubs = append(unsubs, ctl.RegisterCommand(ctl.CmdExplainInput, func(args []string) (any, error) {
+		return s.handleCtlExplainInput(args)
 	}))
 
 	d.mu.Lock()

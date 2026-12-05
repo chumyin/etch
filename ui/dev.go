@@ -73,6 +73,10 @@ type viewDevState struct {
 	restoreDeadline   time.Time
 	restorePasses     int
 	forceFullRebuild  atomic.Bool
+	hasOverrides      bool
+	overrides         map[NodeID]*devNodeOverride
+	postLayoutSeq     uint64
+	onLayoutTracks    map[NodeID]devOnLayoutTrack
 }
 
 type devStateSlot[T any] struct {
@@ -363,6 +367,19 @@ func (v *View) attachDev() {
 			ctl.RegisterRawCommand("token", func(args []string, rawArgs string) (any, error) {
 				return handleCtlToken(args, rawArgs)
 			}),
+			ctl.RegisterCommand(ctl.CmdAuditLayout, func(_ []string) (any, error) {
+				return v.runOnViewThread(func() (any, error) {
+					return v.DevAuditLayout(), nil
+				})
+			}),
+			ctl.RegisterCommand(ctl.CmdAuditIdle, func(_ []string) (any, error) {
+				return v.runOnViewThread(func() (any, error) {
+					return v.DevAuditIdle(), nil
+				})
+			}),
+			ctl.RegisterRawCommand(ctl.CmdNodeOverride, func(args []string, rawArgs string) (any, error) {
+				return v.handleCtlNodeOverride(args, rawArgs)
+			}),
 		)
 	}
 }
@@ -373,6 +390,9 @@ func (v *View) detachDev() {
 	}
 	unsubs := v.dev.unsubs
 	v.dev.unsubs = nil
+	v.dev.overrides = nil
+	v.dev.onLayoutTracks = nil
+	v.dev.hasOverrides = false
 	v.dev = nil
 	for _, fn := range unsubs {
 		if fn != nil {
@@ -458,6 +478,10 @@ func (v *View) applyDevPostLayout() {
 	if d == nil {
 		return
 	}
+	if d.hasOverrides {
+		v.reapplyDevOverridesPostLayout()
+	}
+	v.trackDevOnLayoutOscillation()
 	if d.hasPendingRestore {
 		now := devViewNowFn()
 		if d.restoreDeadline.IsZero() {
