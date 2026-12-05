@@ -18,7 +18,7 @@ func TestPresenceRebuildsOnParentClosureUpdate(t *testing.T) {
 		cur := label.Get(c)
 		isShown := show.Get(c)
 		Box(c).Size(Px(160), Px(80)).Body(func() {
-			Presence(c, isShown, spec, func(c *Ctx, st PresenceState) {
+			PresenceWhen(c, isShown, true, spec, func(c *Ctx, st PresenceState) {
 				if st.Exiting {
 					exitingBuilds++
 				} else {

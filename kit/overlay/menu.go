@@ -324,7 +324,7 @@ func Menu(
 			renderTrigger(c, trigH, isOpen)
 		}
 
-		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+		ui.PresenceWhen(c, isOpen, true, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 			renderMenuPanel(c, st, menuPanelCfg{
 				items:           items,
 				zOrder:          o.ZOrder,
@@ -473,7 +473,7 @@ func ContextMenu(
 			NoFlip:      true,
 		}
 
-		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+		ui.PresenceWhen(c, isOpen, true, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 			renderMenuPanel(c, st, menuPanelCfg{
 				items:           items,
 				zOrder:          o.ZOrder,
@@ -729,7 +729,7 @@ func MenuBar(
 					secOpen := openIdx == idx && !sec.Disabled
 					trigKey := slot.triggerKeys[idx]
 
-					ui.Presence(c.KeyU64(uint64(idx)), secOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+					ui.PresenceWhen(c.KeyU64(uint64(idx)), secOpen, true, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 						renderMenuPanel(c, st, menuPanelCfg{
 							items:           sec.Items,
 							zOrder:          o.ZOrder,
@@ -1185,7 +1185,7 @@ func renderMenuPanel(c *ui.Ctx, st ui.PresenceState, cfg menuPanelCfg) {
 				if subZ != 0 {
 					subZ++
 				}
-				ui.Presence(c.KeyU64(uint64(idx)), subOpen, cfg.transition, func(c *ui.Ctx, subSt ui.PresenceState) {
+				ui.PresenceWhen(c.KeyU64(uint64(idx)), subOpen, true, cfg.transition, func(c *ui.Ctx, subSt ui.PresenceState) {
 					renderMenuPanel(c, subSt, menuPanelCfg{
 						items:  it.Children,
 						zOrder: subZ,

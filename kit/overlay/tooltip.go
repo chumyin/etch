@@ -278,7 +278,7 @@ func Tooltip(
 			slot.describedBuf[0] = 0
 		}
 
-		ui.Presence(c, isOpen && !o.Disabled, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+		ui.PresenceWhen(c, isOpen && !o.Disabled, true, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 			p := ui.Portal(c.KeyStr("tooltip"), ui.PortalOpts{
 				ZOrder:    900,
 				AnchorKey: trigKey,

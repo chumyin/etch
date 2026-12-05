@@ -408,7 +408,7 @@ func Combobox[T comparable](
 					})
 				_ = inputH
 
-				ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+				ui.PresenceWhen(c, isOpen, true, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 					p := ui.Portal(c.KeyStr("popup"), ui.PortalOpts{
 						ZOrder:           o.ZOrder,
 						DismissOnOutside: true,

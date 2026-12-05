@@ -134,7 +134,7 @@ func renderDialog(
 			}
 		}
 
-		ui.Presence(c, isOpen, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+		ui.PresenceWhen(c, isOpen, true, o.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 			portalDismissOutside := !modal && dismissOutside
 			root := ui.Portal(c.KeyStr("portal"), ui.PortalOpts{
 				ZOrder:           o.ZOrder,

@@ -453,7 +453,7 @@ func (a TabsAPI[T]) Panel(c *ui.Ctx, item T, body func(c *ui.Ctx, st ui.Presence
 	if !isSelected {
 		ctrl.panelControls[idx][0] = 0
 	}
-	ui.Presence(c.KeyU64(panelPresenceKeySalt|uint64(idx)), isSelected, a.opts.Transition, func(c *ui.Ctx, st ui.PresenceState) {
+	ui.PresenceWhen(c.KeyU64(panelPresenceKeySalt|uint64(idx)), isSelected, true, a.opts.Transition, func(c *ui.Ctx, st ui.PresenceState) {
 		p := ui.Col(c.KeyStr("panel")).
 			Access(ui.Access{
 				Role:  input.RoleTabPanel,

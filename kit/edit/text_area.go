@@ -2,7 +2,6 @@ package edit
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -435,8 +434,6 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					return
 				}
 
-				caretPaint := resolveCaretPaint(o.CaretColor, o.TextColor)
-				selPaint := resolveSelectionPaint(o.SelectionColor)
 				showCaret := focused && !o.Disabled
 				ui.Box(c.KeyStr("_content")).Size(ui.Fill, ui.Hug).
 					OnLayout(func(bounds, _ geom.RectF) {
@@ -448,39 +445,36 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 						ctrl.updateOrigin()
 						updateWrapLayout()
 					}).
-					Draw(func(p *paint.Painter, _ geom.RectF) {
-						if !showCaret || len(contentSel) == 0 {
-							return
-						}
-						for _, sr := range contentSel {
-							p.FillRoundedRect(sr, 2, selPaint)
-						}
-					}).
-					DrawOver(func(p *paint.Painter, _ geom.RectF) {
-						if !showCaret {
-							return
-						}
-						cx, cy := contentCaret.X, contentCaret.Y
-						if empty {
-							cx, cy = 0, 0
-						}
-						ch := contentCaret.H
-						if ch < 12 {
-							ch = float64(buf.effectiveLineHeight())
-						}
-						p.FillRoundedRect(geom.RectF{
-							X: max(0, cx),
-							Y: max(0, cy+1),
-							W: 1.5,
-							H: max(ch-2, 12),
-						}, 0.75, caretPaint)
-					}).
 					Body(func() {
+						if showCaret && len(contentSel) > 0 {
+							selCol := resolveSelectionColor(o.SelectionColor)
+							for i, sr := range contentSel {
+								ui.Box(c.KeyInt(i)).Float().
+									Pos(float32(sr.X), float32(sr.Y)).
+									Size(ui.Px(float32(sr.W)), ui.Px(float32(sr.H))).
+									Bg(selCol).Radius(2)
+							}
+						}
 						th := ui.TextState(c, buf.displayState, o.Style).NoWrap(o.NoWrap)
 						if empty && o.PlaceholderColor != nil {
 							th = th.Fg(*o.PlaceholderColor)
 						} else if o.TextColor != nil {
 							th = th.Fg(*o.TextColor)
+						}
+						if showCaret {
+							cx, cy := float32(contentCaret.X), float32(contentCaret.Y)
+							if empty {
+								cx, cy = 0, 0
+							}
+							ch := float32(contentCaret.H)
+							if ch < 12 {
+								ch = buf.effectiveLineHeight()
+							}
+							ui.Box(c.KeyStr("_caret")).Float().
+								Pos(max(0, cx), max(0, cy+1)).
+								Size(ui.Px(1.5), ui.Px(max(ch-2, 12))).
+								Bg(resolveCaretColor(o.CaretColor, o.TextColor)).
+								Radius(0.75)
 						}
 					})
 			})

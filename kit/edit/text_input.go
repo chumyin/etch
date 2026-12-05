@@ -2,7 +2,6 @@ package edit
 
 import (
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/sys/clipboard"
 	"github.com/ekesti/etch/sys/input"
@@ -704,50 +703,28 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 					return
 				}
 
-				caretRect := buf.CaretRect()
-				selRects := buf.SelectionRects()
-				caretPaint := resolveCaretPaint(o.CaretColor, o.TextColor)
-				selPaint := resolveSelectionPaint(o.SelectionColor)
 				showCaret := focused && !o.Disabled
-
 				ui.Box(c.KeyStr("_content")).Size(ui.Fill, ui.Hug).
 					OnLayout(func(bounds, _ geom.RectF) {
 						ctrl.textBounds = bounds
 						ctrl.hasTextBounds = true
 						ctrl.updateOrigin()
 					}).
-					Draw(func(p *paint.Painter, bounds geom.RectF) {
-						if !showCaret || len(selRects) == 0 {
-							return
-						}
-						for _, sr := range selRects {
-							r := sr
-							if r.H <= 0 {
-								r.H = bounds.H
-							}
-							p.FillRoundedRect(r, 2, selPaint)
-						}
-					}).
-					DrawOver(func(p *paint.Painter, bounds geom.RectF) {
-						if !showCaret {
-							return
-						}
-						cx := caretRect.X
-						if empty {
-							cx = 0
-						}
-						ch := bounds.H
-						if ch < 12 {
-							ch = float64(buf.effectiveLineHeight())
-						}
-						p.FillRoundedRect(geom.RectF{
-							X: max(0, cx),
-							Y: 1,
-							W: 1.5,
-							H: max(ch-2, 12),
-						}, 0.75, caretPaint)
-					}).
 					Body(func() {
+						if showCaret && buf.HasSelection() {
+							selCol := resolveSelectionColor(o.SelectionColor)
+							lh := buf.effectiveLineHeight()
+							for i, sr := range buf.SelectionRects() {
+								sh := float32(sr.H)
+								if sh <= 0 {
+									sh = lh
+								}
+								ui.Box(c.KeyInt(i)).Float().
+									Pos(float32(sr.X), float32(sr.Y)).
+									Size(ui.Px(float32(sr.W)), ui.Px(sh)).
+									Bg(selCol).Radius(2)
+							}
+						}
 						th := ui.TextState(c, buf.displayState, o.Style).NoWrap(true)
 						if buf.scrollX != 0 {
 							th = th.TranslateX(ui.F(-buf.scrollX))
@@ -757,6 +734,22 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 						} else if o.TextColor != nil {
 							th = th.Fg(*o.TextColor)
 						}
+						if showCaret {
+							cr := buf.CaretRect()
+							cx := float32(cr.X)
+							if empty || cx < 0 {
+								cx = 0
+							}
+							ch := float32(cr.H)
+							if ch < 12 {
+								ch = buf.effectiveLineHeight()
+							}
+							ui.Box(c.KeyStr("_caret")).Float().
+								Pos(cx, 1).
+								Size(ui.Px(1.5), ui.Px(max(ch-2, 12))).
+								Bg(resolveCaretColor(o.CaretColor, o.TextColor)).
+								Radius(0.75)
+						}
 					})
 			})
 		})
@@ -764,21 +757,21 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 	return h
 }
 
-func resolveCaretPaint(caretColor, textColor *ui.Color) paint.Color {
+func resolveCaretColor(caretColor, textColor *ui.Color) ui.Color {
 	if caretColor != nil {
-		return caretColor.Paint()
+		return *caretColor
 	}
 	if textColor != nil {
-		return textColor.Paint()
+		return *textColor
 	}
-	return paint.Hex(0x0F172A)
+	return ui.Hex(0x0F172A)
 }
 
-func resolveSelectionPaint(selColor *ui.Color) paint.Color {
+func resolveSelectionColor(selColor *ui.Color) ui.Color {
 	if selColor != nil {
-		return selColor.Paint()
+		return *selColor
 	}
-	return paint.RGBA(37.0/255.0, 99.0/255.0, 235.0/255.0, 0.22)
+	return ui.RGBA(37.0/255.0, 99.0/255.0, 235.0/255.0, 0.22)
 }
 
 func safeReadClipboardText() (out string) {
