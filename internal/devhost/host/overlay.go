@@ -13,9 +13,11 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/os/driver"
 	kitoverlay "github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/rt/engine"
+	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
@@ -58,6 +60,19 @@ type Overlay struct {
 	onCopy      func(string)
 	onDismiss   func()
 
+	store            *devtools.Store
+	devToolsOpen     bool
+	inWindowOpen     bool
+	inWindowCfg      ctl.MountConfig
+	overrideActive   bool
+	scrubActive      bool
+	warnCount        int
+	jankCount        int
+	onToggleDevTools func()
+	onTogglePicker   func()
+	onOpenOverride   func()
+	onOpenWarn       func()
+
 	prevOverlayRectPx image.Rectangle
 	lastMode          OverlayMode
 	lastActive        bool
@@ -93,6 +108,20 @@ type overlayRenderSnap struct {
 	diffAlpha      float32
 	diffRects      []image.Rectangle
 	vpW, vpH       float32
+
+	pickerActive   bool
+	devToolsOpen   bool
+	inWindowOpen   bool
+	inWindowEdge   string
+	inWindowW      int
+	inWindowH      int
+	hoveredNodeID  uint64
+	selectedNodeID uint64
+	storeRev       uint64
+	overrideActive bool
+	scrubActive    bool
+	warnCount      int
+	jankCount      int
 }
 
 func overlaySnapEqual(a, b overlayRenderSnap) bool {
@@ -108,6 +137,19 @@ func overlaySnapEqual(a, b overlayRenderSnap) bool {
 		a.diffAlpha == b.diffAlpha &&
 		a.vpW == b.vpW &&
 		a.vpH == b.vpH &&
+		a.pickerActive == b.pickerActive &&
+		a.devToolsOpen == b.devToolsOpen &&
+		a.inWindowOpen == b.inWindowOpen &&
+		a.inWindowEdge == b.inWindowEdge &&
+		a.inWindowW == b.inWindowW &&
+		a.inWindowH == b.inWindowH &&
+		a.hoveredNodeID == b.hoveredNodeID &&
+		a.selectedNodeID == b.selectedNodeID &&
+		a.storeRev == b.storeRev &&
+		a.overrideActive == b.overrideActive &&
+		a.scrubActive == b.scrubActive &&
+		a.warnCount == b.warnCount &&
+		a.jankCount == b.jankCount &&
 		slices.Equal(a.diffRects, b.diffRects)
 }
 
@@ -129,6 +171,32 @@ func (o *Overlay) SetCallbacks(onCopy func(string), onDismiss func()) {
 	o.mu.Lock()
 	o.onCopy = onCopy
 	o.onDismiss = onDismiss
+	o.mu.Unlock()
+}
+
+// SetDevToolsHooks wires host callbacks invoked by Pill 2.0 segments.
+func (o *Overlay) SetDevToolsHooks(onToggleDevTools, onTogglePicker, onOpenOverride, onOpenWarn func()) {
+	o.mu.Lock()
+	o.onToggleDevTools = onToggleDevTools
+	o.onTogglePicker = onTogglePicker
+	o.onOpenOverride = onOpenOverride
+	o.onOpenWarn = onOpenWarn
+	o.mu.Unlock()
+}
+
+// SetDevToolsState updates the overlay's snapshot of DevTools store, mount drawer,
+// picker, override, and warning/jank badges, requesting a step on next BuildPlan.
+func (o *Overlay) SetDevToolsState(st *devtools.Store, devToolsOpen, inWindowOpen bool, cfg ctl.MountConfig, overrideActive, scrubActive bool, warnCount, jankCount int) {
+	o.mu.Lock()
+	o.store = st
+	o.devToolsOpen = devToolsOpen
+	o.inWindowOpen = inWindowOpen
+	o.inWindowCfg = cfg
+	o.overrideActive = overrideActive
+	o.scrubActive = scrubActive
+	o.warnCount = warnCount
+	o.jankCount = jankCount
+	o.forceStep = true
 	o.mu.Unlock()
 }
 
@@ -276,7 +344,7 @@ func (o *Overlay) IsCapturingPointer() bool {
 }
 
 // ContainsPoint reports whether viewport coordinates (x, y) in DIPs hit an
-// opaque interactive region of the overlay (such as the pill or error card).
+// opaque interactive region of the overlay (such as the pill, drawer, or error card).
 func (o *Overlay) ContainsPoint(x, y float64) bool {
 	o.mu.Lock()
 	surf := o.surf
@@ -291,12 +359,65 @@ func (o *Overlay) ContainsPoint(x, y float64) bool {
 	return ok
 }
 
-// IsActive reports whether any overlay pill, error card, or diff flash needs compositing.
+// ContainsChromePoint reports whether (x, y) hits an interactive overlay chrome
+// widget (pill, in-window DevTools drawer, or error card), excluding the full-viewport
+// picker capture canvas.
+func (o *Overlay) ContainsChromePoint(x, y float64) bool {
+	o.mu.Lock()
+	surf := o.surf
+	capR := o.capR
+	w := o.uiW
+	h := o.uiH
+	o.mu.Unlock()
+	if surf == nil || capR == nil || capR.plan == nil || w <= 0 || h <= 0 {
+		return false
+	}
+	reg, ok := surf.Hit().HitTest(capR.plan, geom.RectF{X: 0, Y: 0, W: w, H: h}, float32(x), float32(y))
+	if !ok {
+		return false
+	}
+	if reg.Cursor == input.CursorCrosshair && !reg.HasHandler {
+		return false
+	}
+	return true
+}
+
+// HasFocus reports whether an overlay widget (such as an input in the in-window drawer)
+// currently holds keyboard focus.
+func (o *Overlay) HasFocus() bool {
+	o.mu.Lock()
+	surf := o.surf
+	o.mu.Unlock()
+	return surf != nil && surf.Router() != nil && surf.Router().Focused() != 0
+}
+
+// ClearFocus clears keyboard focus inside the overlay surface when clicking back into the app.
+func (o *Overlay) ClearFocus() {
+	o.mu.Lock()
+	surf := o.surf
+	o.mu.Unlock()
+	if surf != nil && surf.Router() != nil && surf.Router().Focused() != 0 {
+		surf.Router().SetFocus(0, 0, surf.Bindings(), surf.Motion())
+		o.mu.Lock()
+		o.forceStep = true
+		o.mu.Unlock()
+	}
+}
+
+// IsActive reports whether any overlay pill, inspector, drawer, error card, or diff flash needs compositing.
 func (o *Overlay) IsActive(now time.Time) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.alwaysShowPill || o.mode != OverlayHidden {
+	if o.alwaysShowPill || o.mode != OverlayHidden || o.inWindowOpen {
 		return true
+	}
+	if o.store != nil {
+		if o.store.PickerActive.Peek() {
+			return true
+		}
+		if o.devToolsOpen && (o.store.HoveredNodeID.Peek() != 0 || o.store.SelectedNodeID.Peek() != 0) {
+			return true
+		}
 	}
 	return o.diffEnabled && len(o.diffRects) > 0 && now.Sub(o.diffStarted) < diffDisplayTTL
 }
@@ -352,16 +473,61 @@ func (o *Overlay) triggerDismiss() {
 	o.SetHidden()
 }
 
-// HandleEvent routes OS surface input into the L2/L3 overlay UI when OverlayError
-// or an interactive pill is active.
+func (o *Overlay) triggerToggleDevTools() {
+	o.mu.Lock()
+	cb := o.onToggleDevTools
+	o.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (o *Overlay) triggerTogglePicker() {
+	o.mu.Lock()
+	cb := o.onTogglePicker
+	st := o.store
+	o.mu.Unlock()
+	if cb != nil {
+		cb()
+		return
+	}
+	if st != nil {
+		st.TogglePicker()
+	}
+}
+
+func (o *Overlay) triggerOpenOverride() {
+	o.mu.Lock()
+	cb := o.onOpenOverride
+	o.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (o *Overlay) triggerOpenWarn() {
+	o.mu.Lock()
+	cb := o.onOpenWarn
+	o.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+// HandleEvent routes OS surface input into the L2/L3 overlay UI when OverlayError,
+// an interactive pill, picker canvas, or in-window DevTools drawer is active.
 func (o *Overlay) HandleEvent(ev driver.SurfaceEvent) (outcome driver.EventOutcome, needRepaint bool) {
 	o.mu.Lock()
 	mode := o.mode
 	always := o.alwaysShowPill
+	inWin := o.inWindowOpen
+	devOpen := o.devToolsOpen
+	st := o.store
 	surf := o.surf
 	o.mu.Unlock()
 
-	if surf == nil || (mode != OverlayError && !always && mode != OverlayBuilding && mode != OverlaySynced) {
+	pickerOn := st != nil && st.PickerActive.Peek()
+	if surf == nil || (mode != OverlayError && !always && mode != OverlayBuilding && mode != OverlaySynced && !inWin && !pickerOn && !devOpen) {
 		return driver.OutcomeIgnored, false
 	}
 
@@ -492,6 +658,23 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 	prevRectPx = o.prevOverlayRectPx
 	forceStep := o.forceStep
 	o.forceStep = false
+	st := o.store
+	devToolsOpen := o.devToolsOpen
+	inWindowOpen := o.inWindowOpen
+	inWindowCfg := o.inWindowCfg
+	overrideActive := o.overrideActive
+	scrubActive := o.scrubActive
+	warnCount := o.warnCount
+	jankCount := o.jankCount
+
+	var pickerActive bool
+	var hoveredNodeID, selectedNodeID, storeRev uint64
+	if st != nil {
+		pickerActive = st.PickerActive.Peek()
+		hoveredNodeID = st.HoveredNodeID.Peek()
+		selectedNodeID = st.SelectedNodeID.Peek()
+		storeRev = st.Rev.Peek()
+	}
 
 	if mode == OverlaySynced && now.Sub(started) >= syncedDisplayTTL {
 		o.mode = OverlayHidden
@@ -509,7 +692,8 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 			o.diffRects = nil
 		}
 	}
-	active = mode != OverlayHidden || diffActive || alwaysShowPill
+	inspectorActive := pickerActive || (devToolsOpen && (hoveredNodeID != 0 || selectedNodeID != 0))
+	active = mode != OverlayHidden || diffActive || alwaysShowPill || inWindowOpen || inspectorActive
 	o.lastMode = mode
 	o.lastActive = active
 	if !active {
@@ -537,6 +721,19 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 		diffRects:      diffRects,
 		vpW:            vpW,
 		vpH:            vpH,
+		pickerActive:   pickerActive,
+		devToolsOpen:   devToolsOpen,
+		inWindowOpen:   inWindowOpen,
+		inWindowEdge:   inWindowCfg.Edge,
+		inWindowW:      inWindowCfg.Width,
+		inWindowH:      inWindowCfg.Height,
+		hoveredNodeID:  hoveredNodeID,
+		selectedNodeID: selectedNodeID,
+		storeRev:       storeRev,
+		overrideActive: overrideActive,
+		scrubActive:    scrubActive,
+		warnCount:      warnCount,
+		jankCount:      jankCount,
 	}
 
 	if diffActive {

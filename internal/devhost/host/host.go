@@ -12,11 +12,14 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/atlas"
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/devhost/proto"
 	gpuBackend "github.com/ekesti/etch/internal/gpu"
 	"github.com/ekesti/etch/internal/os/driver"
+	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/transfer"
 )
 
@@ -177,21 +180,28 @@ type Host struct {
 	shmPath      string
 	shmSlotSize  int
 
-	overlay         *Overlay
-	overlayHovering bool
-	vault           *StateVault
-	xray            *xrayStore
-	bridge          *ctlBridge
-	reader          gpu.StreamReader
-	appRes        gpu.Resources
-	appPlan       scene.FramePlan
-	overlayPlan   scene.FramePlan
-	backdropPlan  scene.FramePlan
-	damageScratch [34]image.Rectangle
-	appPlanFresh  bool
-	hasAppFrame   atomic.Bool
-	needReset     bool
-	firstSent     bool
+	overlay           *Overlay
+	overlayHovering   bool
+	vault             *StateVault
+	xray              *xrayStore
+	bridge            *ctlBridge
+	mount             *mountManager
+	reader            gpu.StreamReader
+	appRes            gpu.Resources
+	appPlan           scene.FramePlan
+	overlayPlan       scene.FramePlan
+	backdropPlan      scene.FramePlan
+	scrubPlan         scene.FramePlan
+	scrubBatchScratch []scene.DrawBatch
+	scrubBoundScratch []geom.RectF
+	scrubOpScratch    []scene.PassOp
+	scrubMaxPrim      atomic.Int64
+	scrubMaxBatch     atomic.Int64
+	damageScratch     [34]image.Rectangle
+	appPlanFresh      bool
+	hasAppFrame       atomic.Bool
+	needReset         bool
+	firstSent         bool
 
 	win       driver.Window
 	surf      driver.Surface
@@ -248,6 +258,8 @@ func New(cfg Config) (*Host, error) {
 			Images:     gpu.NewImageCache(gpu.DefaultImageCacheBudget),
 		},
 	}
+	h.scrubMaxPrim.Store(-1)
+	h.scrubMaxBatch.Store(-1)
 	h.overlay.SetDiffEnabled(cfg.ShowDiff)
 	h.overlay.SetAlwaysShowPill(cfg.AlwaysShowPill)
 	h.overlay.SetCallbacks(
@@ -262,6 +274,16 @@ func New(cfg Config) (*Host, error) {
 			h.ClearOverlay()
 		},
 	)
+
+	if cfg.CtlAddr != "" || cfg.AlwaysShowPill {
+		h.mount = newMountManager(h)
+		h.overlay.SetDevToolsHooks(
+			h.ToggleDevTools,
+			func() { h.mount.TogglePicker() },
+			func() { h.mount.OpenOverrideTab() },
+			func() { h.mount.OpenDiagnosticsTab() },
+		)
+	}
 
 	ln, resolved, err := proto.Listen(cfg.Addr)
 	if err != nil {
@@ -287,8 +309,74 @@ func New(cfg Config) (*Host, error) {
 			return nil, berr
 		}
 		h.bridge = bridge
+		if h.mount != nil {
+			bridge.mountMu.Lock()
+			bridge.onMount = h.mount.ApplyConfig
+			bridge.getMount = h.mount.config
+			bridge.mountMu.Unlock()
+		}
 	}
 	return h, nil
+}
+
+// ToggleDevTools opens or closes the DevTools workbench via the MountManager.
+func (h *Host) ToggleDevTools() {
+	if h == nil {
+		return
+	}
+	if h.mount == nil {
+		h.mount = newMountManager(h)
+	}
+	h.mount.Toggle()
+}
+
+// OpenDevTools opens the DevTools workbench on the currently configured mount target.
+func (h *Host) OpenDevTools() error {
+	if h == nil {
+		return nil
+	}
+	if h.mount == nil {
+		h.mount = newMountManager(h)
+	}
+	return h.mount.Open()
+}
+
+// CloseDevTools closes the DevTools workbench across all mount targets.
+func (h *Host) CloseDevTools() {
+	if h == nil || h.mount == nil {
+		return
+	}
+	h.mount.CloseDevTools()
+}
+
+// Store returns the lazily initialized DevTools Store for host integration and testing.
+func (h *Host) Store() *devtools.Store {
+	if h == nil {
+		return nil
+	}
+	if h.mount == nil {
+		h.mount = newMountManager(h)
+	}
+	return h.mount.ensureStore()
+}
+
+// ApplyMount updates and hot-switches the active DevTools mount placement.
+func (h *Host) ApplyMount(cfg ctl.MountConfig) (ctl.MountConfig, error) {
+	if h == nil {
+		return cfg, nil
+	}
+	if h.mount == nil {
+		h.mount = newMountManager(h)
+	}
+	return h.mount.ApplyConfig(cfg)
+}
+
+func (h *Host) setScrubLimits(maxPrim, maxBatch int) {
+	if h == nil {
+		return
+	}
+	h.scrubMaxPrim.Store(int64(maxPrim))
+	h.scrubMaxBatch.Store(int64(maxBatch))
 }
 
 // Addr returns the dialable host socket address.
@@ -533,6 +621,9 @@ func (h *Host) shutdownResources() {
 		}
 		if sess := h.getActiveSession(); sess != nil {
 			sess.close()
+		}
+		if h.mount != nil {
+			h.mount.Close()
 		}
 		h.winGen.Add(1)
 		if h.renderer != nil {
@@ -1027,6 +1118,9 @@ func (h *Host) recreateWindowOnMain(sess *clientSession, req proto.CreateWindow)
 			h.win.ShowInactive()
 		}
 	}
+	if h.mount != nil {
+		h.mount.OnParentRecreated()
+	}
 	sess.reusedStartup = wasVisible && !wasFocused
 	return nil
 }
@@ -1307,7 +1401,14 @@ func (h *Host) renderCompositeOnMain() {
 			h.appPlan.DamageUnion = unionNonEmpty(h.appPlan.DamageUnion, repair)
 		}
 
-		_, err = h.renderer.Render(&h.appPlan, h.appRes)
+		maxPrim := int(h.scrubMaxPrim.Load())
+		maxBatch := int(h.scrubMaxBatch.Load())
+		if maxPrim < 0 && maxBatch < 0 {
+			_, err = h.renderer.Render(&h.appPlan, h.appRes)
+		} else {
+			scrubbed := clampDrawOrderPlan(&h.scrubPlan, &h.appPlan, &h.scrubBatchScratch, &h.scrubBoundScratch, &h.scrubOpScratch, maxPrim, maxBatch)
+			_, err = h.renderer.Render(scrubbed, h.appRes)
+		}
 
 		h.appPlan.FullDamage = savedFull
 		h.appPlan.DamageRects = savedRects
@@ -1545,6 +1646,9 @@ func (w hostWinHandler) Resized() {
 		dw, dh, ds := w.h.currentSurfaceSize()
 		_ = w.h.renderer.Resize(max(int(math.Round(dw*ds)), 1), max(int(math.Round(dh*ds)), 1), float32(ds))
 	}
+	if w.h.mount != nil {
+		w.h.mount.OnParentMovedOrResized()
+	}
 	w.h.sendWindowEvent(proto.WinEvResized)
 	if w.h.overlay.IsActive(w.h.nowFn()) || w.h.overlay.hasPrevRect() {
 		w.h.renderCompositeOnMain()
@@ -1552,6 +1656,9 @@ func (w hostWinHandler) Resized() {
 }
 func (w hostWinHandler) Moved() {
 	if w.active() {
+		if w.h.mount != nil {
+			w.h.mount.OnParentMovedOrResized()
+		}
 		w.h.sendWindowEvent(proto.WinEvMoved)
 	}
 }
@@ -1577,11 +1684,17 @@ func (w hostWinHandler) Unmaximized() {
 }
 func (w hostWinHandler) EnteredFullScreen() {
 	if w.active() {
+		if w.h.mount != nil {
+			w.h.mount.OnParentFullScreen(true)
+		}
 		w.h.sendWindowEvent(proto.WinEvEnteredFS)
 	}
 }
 func (w hostWinHandler) LeftFullScreen() {
 	if w.active() {
+		if w.h.mount != nil {
+			w.h.mount.OnParentFullScreen(false)
+		}
 		w.h.sendWindowEvent(proto.WinEvLeftFS)
 	}
 }
@@ -1641,6 +1754,18 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 			}
 			return out
 		}
+		if h.isPickerActive() && ev.Key == driver.KeyEscape {
+			return h.handlePickerEvent(ev)
+		}
+		if h.overlay.HasFocus() && h.overlay.IsActive(h.nowFn()) {
+			out, repaint := h.overlay.HandleEvent(ev)
+			if repaint {
+				h.renderCompositeOnMain()
+			}
+			if out == driver.OutcomeHandled {
+				return out
+			}
+		}
 		if sess == nil {
 			return driver.OutcomeIgnored
 		}
@@ -1649,6 +1774,31 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 			return driver.OutcomeIgnored
 		}
 		return rep.Outcome
+
+	case driver.KeyReleased, driver.TextInput:
+		if h.overlay.Mode() == OverlayError {
+			out, repaint := h.overlay.HandleEvent(ev)
+			if repaint {
+				h.renderCompositeOnMain()
+			}
+			return out
+		}
+		if h.overlay.HasFocus() && h.overlay.IsActive(h.nowFn()) {
+			out, repaint := h.overlay.HandleEvent(ev)
+			if repaint {
+				h.renderCompositeOnMain()
+			}
+			if out == driver.OutcomeHandled {
+				return out
+			}
+		}
+		if sess != nil {
+			_ = sess.writeSurfaceEvent(proto.SurfaceEventMsg{
+				WinID: 1,
+				Event: ev,
+			})
+		}
+		return driver.OutcomeIgnored
 
 	case driver.DragRegionAt, driver.DataDragOver, driver.DataDrop, driver.FileDragOver, driver.FileDrop, driver.SurfaceCommandEnabled:
 		if sess == nil || h.overlay.Mode() == OverlayError {
@@ -1674,12 +1824,16 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 		if h.overlay.IsActive(h.nowFn()) {
 			switch ev.Kind {
 			case driver.PointerDown:
-				if h.overlay.ContainsPoint(ev.X, ev.Y) {
+				if h.overlay.ContainsChromePoint(ev.X, ev.Y) {
 					_, repaint := h.overlay.HandleEvent(ev)
 					if repaint {
 						h.renderCompositeOnMain()
 					}
 					return driver.OutcomeHandled
+				}
+				h.overlay.ClearFocus()
+				if h.isPickerActive() {
+					return h.handlePickerEvent(ev)
 				}
 			case driver.PointerMove:
 				if h.overlay.IsCapturingPointer() {
@@ -1689,7 +1843,7 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 					}
 					return driver.OutcomeHandled
 				}
-				if h.overlay.ContainsPoint(ev.X, ev.Y) {
+				if h.overlay.ContainsChromePoint(ev.X, ev.Y) {
 					h.overlayHovering = true
 					_, repaint := h.overlay.HandleEvent(ev)
 					if repaint {
@@ -1707,8 +1861,22 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 						h.renderCompositeOnMain()
 					}
 				}
+				if h.isPickerActive() {
+					return h.handlePickerEvent(ev)
+				}
 			case driver.PointerUp, driver.PointerCancel:
 				if h.overlay.IsCapturingPointer() {
+					_, repaint := h.overlay.HandleEvent(ev)
+					if repaint {
+						h.renderCompositeOnMain()
+					}
+					return driver.OutcomeHandled
+				}
+				if h.isPickerActive() {
+					return h.handlePickerEvent(ev)
+				}
+			case driver.PointerScroll:
+				if h.overlay.ContainsChromePoint(ev.X, ev.Y) {
 					_, repaint := h.overlay.HandleEvent(ev)
 					if repaint {
 						h.renderCompositeOnMain()

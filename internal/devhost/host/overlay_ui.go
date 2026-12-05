@@ -3,20 +3,24 @@ package host
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/kit/control"
 	kitoverlay "github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/rt/motion"
+	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
 )
 
 func (o *Overlay) renderRoot(c *ui.Ctx) {
 	snap := o.snap
 
-	// Transparent pass-through root container so only the pill, error card, or
-	// interactive regions intercept input while keeping overlay damage tight.
+	// Transparent pass-through root container so only the pill, drawer, error card,
+	// or active picker canvas intercept input while keeping overlay damage tight.
 	c.Key("overlay-root")
 	ui.Box(c).Fill().PassThrough().Body(func() {
 		if snap.diffActive {
@@ -56,6 +60,18 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 			}
 		}
 
+		// Chrome-grade canvas inspector (0 primitives when closed & picker off).
+		if o.store != nil {
+			c.Key("canvas-inspector")
+			renderCanvasInspector(c, o.store, snap.vpW, snap.vpH, snap.pickerActive, snap.devToolsOpen)
+		}
+
+		// In-window DevTools split drawer (MountInWindow).
+		if snap.inWindowOpen && o.store != nil && snap.mode != OverlayError {
+			c.Key("inwindow-drawer")
+			renderInWindowDrawer(c, o.store, snap)
+		}
+
 		switch snap.mode {
 		case OverlayHidden:
 			if snap.alwaysShowPill {
@@ -72,22 +88,142 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 	})
 }
 
+func renderInWindowDrawer(c *ui.Ctx, st *devtools.Store, snap overlayRenderSnap) {
+	edge := strings.ToLower(strings.TrimSpace(snap.inWindowEdge))
+	if edge == "" {
+		edge = "bottom"
+	}
+
+	spring := motion.SpringSpec{
+		Stiffness:    360,
+		Damping:      38,
+		Mass:         1,
+		RetargetMode: motion.RetargetPreserveVelocity,
+	}.ForDIP()
+
+	initState := ui.Use(c.KeyStr("drawer-init"), func() *ui.State[bool] { return ui.NewState(false) })
+	initialized := initState.Peek()
+	if !initialized {
+		initState.Set(true)
+	}
+
+	var dx, dy, dw, dh float32
+	switch edge {
+	case "right":
+		reqW := float32(snap.inWindowW)
+		if reqW <= 0 {
+			reqW = 420
+		}
+		maxW := max(snap.vpW-56, 180)
+		targetW := min(max(reqW, 240), maxW)
+		if targetW > snap.vpW {
+			targetW = snap.vpW
+		}
+		dw = ui.AnimateFloatSnap(c, targetW, !initialized, spring)
+		dh = snap.vpH
+		dx = max(snap.vpW-dw, 0)
+		dy = 0
+	case "left":
+		reqW := float32(snap.inWindowW)
+		if reqW <= 0 {
+			reqW = 420
+		}
+		maxW := max(snap.vpW-56, 180)
+		targetW := min(max(reqW, 240), maxW)
+		if targetW > snap.vpW {
+			targetW = snap.vpW
+		}
+		dw = ui.AnimateFloatSnap(c, targetW, !initialized, spring)
+		dh = snap.vpH
+		dx = 0
+		dy = 0
+	case "top":
+		reqH := float32(snap.inWindowH)
+		if reqH <= 0 {
+			reqH = 280
+		}
+		maxH := max(snap.vpH-56, 120)
+		targetH := min(max(reqH, 160), maxH)
+		if targetH > snap.vpH {
+			targetH = snap.vpH
+		}
+		dw = snap.vpW
+		dh = ui.AnimateFloatSnap(c, targetH, !initialized, spring)
+		dx = 0
+		dy = 0
+	default: // "bottom"
+		reqH := float32(snap.inWindowH)
+		if reqH <= 0 {
+			reqH = 280
+		}
+		maxH := max(snap.vpH-56, 120)
+		targetH := min(max(reqH, 160), maxH)
+		if targetH > snap.vpH {
+			targetH = snap.vpH
+		}
+		dw = snap.vpW
+		dh = ui.AnimateFloatSnap(c, targetH, !initialized, spring)
+		dx = 0
+		dy = max(snap.vpH-dh, 0)
+	}
+
+	ui.Col(c.KeyStr("drawer-shell")).
+		Float().
+		Pos(dx, dy).
+		Size(ui.Px(dw), ui.Px(dh)).
+		Bg(devtools.ColPlate).
+		Border(ui.Border{Width: 1, Color: devtools.ColBorder}).
+		Shadow(ui.Shadow{Blur: 18, OffsetY: -4, Color: ui.RGBA(0, 0, 0, 0.36)}).
+		Clip(ui.ClipRect).
+		OnClick(func(ev *ui.InputEvent) {
+			if ev != nil {
+				ev.StopPropagation()
+			}
+		}).
+		Access(ui.Access{
+			Role:   input.RoleGroup,
+			Label:  "Etch DevTools Drawer",
+			TestID: "dev-inwindow-drawer",
+		}).
+		Body(func() {
+			devtools.RenderView(c, st)
+		})
+}
+
 func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 	isBuilding := snap.mode == OverlayBuilding
 	isSynced := snap.mode == OverlaySynced
 	isIdle := !isBuilding && !isSynced
 
 	label := snap.title
-	if isIdle {
-		label = "Live"
-	} else {
-		if snap.detail != "" {
-			label += " · " + snap.detail
-		} else if isBuilding {
-			label += "…"
+	if snap.alwaysShowPill {
+		if isIdle {
+			label = "Live"
+		} else {
+			if isSynced {
+				label = "Synced"
+			}
+			if snap.detail != "" {
+				label += " · " + snap.detail
+			} else if isBuilding {
+				label += "…"
+			}
+			if isBuilding && snap.elapsed >= 150e6 { // 150ms
+				label += fmt.Sprintf("  %.1fs", snap.elapsed.Seconds())
+			}
 		}
-		if isBuilding && snap.elapsed >= 150e6 { // 150ms
-			label += fmt.Sprintf("  %.1fs", snap.elapsed.Seconds())
+	} else {
+		if isIdle {
+			label = "Live"
+		} else {
+			if snap.detail != "" {
+				label += " · " + snap.detail
+			} else if isBuilding {
+				label += "…"
+			}
+			if isBuilding && snap.elapsed >= 150e6 { // 150ms
+				label += fmt.Sprintf("  %.1fs", snap.elapsed.Seconds())
+			}
 		}
 	}
 
@@ -142,38 +278,203 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 		}
 
 		renderPillRow := func() {
-			textA := float32(0.88)
-			if !isIdle {
-				textA = 0.99
+			if !snap.alwaysShowPill {
+				textA := float32(0.88)
+				if !isIdle {
+					textA = 0.99
+				}
+				row := ui.Row(c).
+					MaxW(ui.Px(maxPillLen)).
+					H(ui.Px(pillRailSize)).
+					Align(ui.AlignStart, ui.AlignCenter).
+					Pad(ui.PadTRBL(0, 14, 0, 12)).
+					Gap(8).
+					OnLayout(func(b, _ geom.RectF) {
+						if bw := float32(math.Round(b.W*2) / 2); bw > 0 {
+							rowLen.Set(bw)
+						}
+					})
+				if !isIdle {
+					row = row.MinW(ui.Px(112))
+				}
+				row.Body(func() {
+					c.Key("pill-grip")
+					renderPillGrip(c, alpha, d.Dragging || d.Hovering)
+					c.Key("pill-status")
+					renderPillStatusDot(c, snap, label, isBuilding, isSynced, alpha)
+					c.Key("pill-label")
+					ui.Text(c, label, text.Style{
+						Family: "system-ui",
+						Size:   12,
+						Weight: 500,
+					}).
+						Fg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, textA*alpha)).
+						NoWrap(true).
+						Truncate(ui.TruncateEnd)
+				})
+				return
 			}
+
+			// Pill 2.0: Segmented Optical Instrument Pill.
 			row := ui.Row(c).
 				MaxW(ui.Px(maxPillLen)).
 				H(ui.Px(pillRailSize)).
 				Align(ui.AlignStart, ui.AlignCenter).
-				Pad(ui.PadTRBL(0, 14, 0, 12)).
-				Gap(8).
+				Pad(ui.PadTRBL(0, 8, 0, 8)).
+				Gap(6).
 				OnLayout(func(b, _ geom.RectF) {
 					if bw := float32(math.Round(b.W*2) / 2); bw > 0 {
 						rowLen.Set(bw)
 					}
 				})
 			if !isIdle {
-				row = row.MinW(ui.Px(112))
+				row = row.MinW(ui.Px(132))
 			}
 			row.Body(func() {
 				c.Key("pill-grip")
 				renderPillGrip(c, alpha, d.Dragging || d.Hovering)
-				c.Key("pill-status")
-				renderPillStatusDot(c, snap, label, isBuilding, isSynced, alpha)
-				c.Key("pill-label")
-				ui.Text(c, label, text.Style{
-					Family: "system-ui",
-					Size:   12,
-					Weight: 500,
+
+				// 1. Etch Badge (EtchMark + status dot inside clickable chip -> ToggleDevTools).
+				badgeAccent := devtools.ColEmerald
+				if isBuilding {
+					badgeAccent = devtools.ColAmber
+				} else if snap.devToolsOpen || isSynced {
+					badgeAccent = devtools.ColIce
+				} else if snap.jankCount > 0 || snap.warnCount > 0 {
+					badgeAccent = devtools.ColCoral
+				}
+				badgeBg := devtools.ColChrome
+				badgeBorder := devtools.ColHairline
+				if snap.devToolsOpen {
+					badgeBg = devtools.ColIceSoft
+					badgeBorder = devtools.ColIce.WithAlpha(0.55)
+				}
+				c.Key("pill-etch-badge")
+				control.Button(c, func() {
+					if !d.Dragging {
+						o.triggerToggleDevTools()
+					}
+				}, control.ButtonOpts{
+					Label:         "Toggle Etch DevTools",
+					TestID:        "dev-pill-etch-badge",
+					PreserveFocus: true,
 				}).
-					Fg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, textA*alpha)).
-					NoWrap(true).
-					Truncate(ui.TruncateEnd)
+					Shrink(0).
+					H(ui.Px(24)).
+					Pad(ui.PadXY(5, 0)).
+					Gap(4).
+					Radius(12).
+					Bg(badgeBg).
+					Border(ui.Border{Width: 1, Color: badgeBorder}).
+					Align(ui.AlignCenter, ui.AlignCenter).
+					Body(func() {
+						c.Key("badge-mark")
+						devtools.RenderEtchMark(c, 15, badgeAccent)
+						c.Key("badge-dot")
+						renderPillStatusDot(c, snap, label, isBuilding, isSynced, alpha)
+					})
+
+				// 2. Messages (elastic capsule, clickable when jank/warning indicator active).
+				hasDiag := isIdle && (snap.jankCount > 0 || snap.warnCount > 0)
+				msgText := label
+				msgFg := devtools.ColText.WithAlpha(0.90 * alpha)
+				if !isIdle {
+					msgFg = devtools.ColText.WithAlpha(0.99 * alpha)
+				}
+				if hasDiag {
+					total := snap.jankCount + snap.warnCount
+					if snap.jankCount > 0 {
+						msgText = fmt.Sprintf("Jank %d", snap.jankCount)
+						msgFg = devtools.ColCoral
+					} else {
+						msgText = fmt.Sprintf("Warn %d", total)
+						msgFg = devtools.ColAmber
+					}
+				}
+				c.Key("pill-messages")
+				msgBox := ui.Row(c).
+					H(ui.Px(24)).
+					Pad(ui.PadXY(4, 0)).
+					Align(ui.AlignStart, ui.AlignCenter).
+					Shrink(1)
+				if hasDiag {
+					msgBox = msgBox.
+						Radius(10).
+						Bg(devtools.ColAmberFill).
+						Cursor(input.CursorPointer).
+						OnClick(func(*ui.InputEvent) {
+							if !d.Dragging {
+								o.triggerOpenWarn()
+							}
+						})
+				}
+				msgBox.Body(func() {
+					c.Key("pill-label")
+					ui.Text(c, msgText, devtools.StyleLabel()).
+						Fg(msgFg).
+						NoWrap(true).
+						Truncate(ui.TruncateEnd)
+				})
+
+				// 3. Picker Toggle (crisp 14x14 pure-geometry vector crosshair reticle).
+				pickBg := devtools.ColChrome
+				pickBorder := devtools.ColHairline
+				reticleCol := paint.Color{R: devtools.ColTextMuted.R, G: devtools.ColTextMuted.G, B: devtools.ColTextMuted.B, A: 0.9 * alpha}
+				if snap.pickerActive {
+					pickBg = devtools.ColIceSoft
+					pickBorder = devtools.ColIce
+					reticleCol = paint.Color{R: devtools.ColIce.R, G: devtools.ColIce.G, B: devtools.ColIce.B, A: alpha}
+				}
+				c.Key("pill-picker-toggle")
+				control.Button(c, func() {
+					if !d.Dragging {
+						o.triggerTogglePicker()
+					}
+				}, control.ButtonOpts{
+					Label:         "Toggle Canvas Picker",
+					TestID:        "dev-pill-picker-toggle",
+					PreserveFocus: true,
+				}).
+					Shrink(0).
+					Size(ui.Px(24), ui.Px(24)).
+					Radius(12).
+					Bg(pickBg).
+					Border(ui.Border{Width: 1, Color: pickBorder}).
+					Align(ui.AlignCenter, ui.AlignCenter).
+					Body(func() {
+						c.Key("picker-reticle")
+						renderPickerReticle(c, reticleCol)
+					})
+
+				// 4. Override Badge (compact ColAmber dot/chip shown ONLY when scrub or Env/Motion override active).
+				if snap.overrideActive {
+					ovrLabel := "OVR"
+					if snap.scrubActive {
+						ovrLabel = "SCRUB"
+					}
+					c.Key("pill-override-badge")
+					control.Button(c, func() {
+						if !d.Dragging {
+							o.triggerOpenOverride()
+						}
+					}, control.ButtonOpts{
+						Label:         "Jump to active override",
+						TestID:        "dev-pill-override-badge",
+						PreserveFocus: true,
+					}).
+						Shrink(0).
+						H(ui.Px(22)).
+						Pad(ui.PadXY(6, 0)).
+						Gap(4).
+						Radius(11).
+						Bg(devtools.ColAmberFill).
+						Border(ui.Border{Width: 1, Color: devtools.ColAmber.WithAlpha(0.7)}).
+						Align(ui.AlignCenter, ui.AlignCenter).
+						Body(func() {
+							ui.Box(c.KeyStr("ovr-dot")).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(devtools.ColAmber)
+							ui.Text(c, ovrLabel, devtools.StyleMonoSmall()).Fg(devtools.ColAmber).NoWrap(true)
+						})
+				}
 			})
 		}
 
@@ -477,5 +778,24 @@ func (o *Overlay) renderErrorCard(c *ui.Ctx, snap overlayRenderSnap) {
 								Truncate(ui.TruncateEnd)
 						})
 				})
+		})
+}
+
+func renderPickerReticle(c *ui.Ctx, col paint.Color) {
+	ui.Box(c).
+		Size(ui.Px(14), ui.Px(14)).
+		PassThrough().
+		Draw(func(p *paint.Painter, b geom.RectF) {
+			if p == nil || b.W <= 0 || b.H <= 0 {
+				return
+			}
+			cx := float32(b.X + b.W*0.5)
+			cy := float32(b.Y + b.H*0.5)
+			p.StrokeCircle(paint.PtF{X: cx, Y: cy}, 4.0, 1.25, col)
+			p.Line(paint.PtF{X: cx, Y: float32(b.Y) + 0.5}, paint.PtF{X: cx, Y: cy - 2.8}, 1.25, col)
+			p.Line(paint.PtF{X: cx, Y: cy + 2.8}, paint.PtF{X: cx, Y: float32(b.Y+b.H) - 0.5}, 1.25, col)
+			p.Line(paint.PtF{X: float32(b.X) + 0.5, Y: cy}, paint.PtF{X: cx - 2.8, Y: cy}, 1.25, col)
+			p.Line(paint.PtF{X: cx + 2.8, Y: cy}, paint.PtF{X: float32(b.X+b.W) - 0.5, Y: cy}, 1.25, col)
+			p.Circle(paint.PtF{X: cx, Y: cy}, 1.1, col)
 		})
 }

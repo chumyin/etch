@@ -43,8 +43,10 @@ type ctlBridge struct {
 	upAddr string
 	upCli  *ctl.Client
 
-	mountMu sync.RWMutex
-	mount   ctl.MountConfig
+	mountMu  sync.RWMutex
+	mount    ctl.MountConfig
+	onMount  func(ctl.MountConfig) (ctl.MountConfig, error)
+	getMount func() ctl.MountConfig
 
 	closed atomic.Bool
 }
@@ -461,7 +463,11 @@ func (b *ctlBridge) handleDevMount(args []string, rawArgs string) (any, error) {
 	case "get":
 		b.mountMu.RLock()
 		mc := b.mount
+		getFn := b.getMount
 		b.mountMu.RUnlock()
+		if getFn != nil {
+			mc = getFn()
+		}
 		return mc, nil
 
 	case "set":
@@ -505,8 +511,19 @@ func (b *ctlBridge) handleDevMount(args []string, rawArgs string) (any, error) {
 			return nil, errors.New("dev-mount: width and height must be non-negative")
 		}
 		b.mountMu.Lock()
+		onFn := b.onMount
 		b.mount = mc
 		b.mountMu.Unlock()
+		if onFn != nil {
+			actual, err := onFn(mc)
+			if err != nil {
+				return nil, err
+			}
+			b.mountMu.Lock()
+			b.mount = actual
+			b.mountMu.Unlock()
+			return actual, nil
+		}
 		return mc, nil
 
 	default:
