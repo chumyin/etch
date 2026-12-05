@@ -1038,9 +1038,8 @@ func TestScrollAndOpacityKeepTextSnappedWhileGeometrySetsInMotion(t *testing.T) 
 	mot.Step(now, false)
 	tbl.Flush(sc, mot, now)
 
-	// Start momentum scroll at a fractional scale (1.5x) so subpixel scroll offsets occur.
-	mot.ApplyScroll(scTrack, 12.3, input.ScrollPhaseChanged, false, 0.008, nil)
-	mot.ApplyScroll(scTrack, 0, input.ScrollPhaseEnded, false, 0.008, nil)
+	// Start smooth discrete-wheel scroll at a fractional scale (1.5x) so subpixel scroll offsets occur.
+	mot.ApplyScroll(scTrack, 120.3, input.ScrollPhaseNone, false, 0.008, nil)
 
 	const scale = float32(1.5)
 	vp := image.Rect(0, 0, 600, 400)
