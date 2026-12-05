@@ -12,8 +12,8 @@ import (
 type changeKind uint8
 
 const (
-	changeNone  changeKind = 0
-	changeGo    changeKind = 1 << iota
+	changeNone changeKind = 0
+	changeGo   changeKind = 1 << iota
 	changeToken
 	changeNative
 )

@@ -111,7 +111,6 @@ func TestWatcherGoAndTokenChanges(t *testing.T) {
 	}
 }
 
-
 func TestSupervisorBuildBeforeSwapAndCtl(t *testing.T) {
 	root := repoRootDir(t)
 	dir := t.TempDir()
@@ -405,13 +404,13 @@ func main() {
 
 func TestParseDevConfigFlagOrdering(t *testing.T) {
 	cases := []struct {
-		name      string
-		args      []string
-		wantPkg   string
-		wantLive  bool
-		wantDiff  bool
-		wantNoT0  bool
-		wantArgs  []string
+		name     string
+		args     []string
+		wantPkg  string
+		wantLive bool
+		wantDiff bool
+		wantNoT0 bool
+		wantArgs []string
 	}{
 		{
 			name:     "flags_after_pkg",
@@ -452,20 +451,19 @@ func TestParseDevConfigFlagOrdering(t *testing.T) {
 	}
 }
 
-
 func TestDevTUIStatusFormatting(t *testing.T) {
 	ui := newDevTerminalUI(&bytes.Buffer{}, &bytes.Buffer{}, true)
 	banner := ui.formatBanner(devUIStatus{
-		Pkg:          "./examples/dash",
-		CtlAddr:      "127.0.0.1:41999",
-		PID:          4242,
-		Building:     false,
-		Overlay:      "damage",
-		ProbeMask:    "frames",
-		Dark:         true,
-		MotionScale:  1.0,
-		Reloads:      2,
-		ReadyDur:     350 * time.Millisecond,
+		Pkg:         "./examples/dash",
+		CtlAddr:     "127.0.0.1:41999",
+		PID:         4242,
+		Building:    false,
+		Overlay:     "damage",
+		ProbeMask:   "frames",
+		Dark:        true,
+		MotionScale: 1.0,
+		Reloads:     2,
+		ReadyDur:    350 * time.Millisecond,
 	})
 	for _, want := range []string{"ETCH v", "dev mode", "App:", "./examples/dash", "pid 4242", "Control:", "Status:", "Keys:", "damage", "dark"} {
 		if !strings.Contains(banner, want) {

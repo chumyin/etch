@@ -150,23 +150,23 @@ func (a *clientAppHandler) Post(fn func()) bool {
 	a.st.b.Signal()
 	return true
 }
-func (a *clientAppHandler) QuitRequested() bool                  { return true }
-func (a *clientAppHandler) Terminating()                         {}
-func (a *clientAppHandler) Activated(bool)                       {}
-func (a *clientAppHandler) DidBecomeActive()                     {}
-func (a *clientAppHandler) DidResignActive()                     {}
-func (a *clientAppHandler) OpenURLs([]string)                    {}
-func (a *clientAppHandler) OpenFiles([]string)                   {}
-func (a *clientAppHandler) MenuItemClicked(int)                  {}
-func (a *clientAppHandler) ThemeChanged()                        {}
-func (a *clientAppHandler) DisplaysChanged()                     {}
-func (a *clientAppHandler) LocaleChanged()                       {}
-func (a *clientAppHandler) PowerEvent(string)                    {}
-func (a *clientAppHandler) NetworkChanged(driver.NetworkStatus)  {}
-func (a *clientAppHandler) HotkeyPressed(int)                    {}
-func (a *clientAppHandler) HotkeyBound(int, string)              {}
-func (a *clientAppHandler) NotificationClicked(string)           {}
-func (a *clientAppHandler) MemoryWarning()                       {}
+func (a *clientAppHandler) QuitRequested() bool                 { return true }
+func (a *clientAppHandler) Terminating()                        {}
+func (a *clientAppHandler) Activated(bool)                      {}
+func (a *clientAppHandler) DidBecomeActive()                    {}
+func (a *clientAppHandler) DidResignActive()                    {}
+func (a *clientAppHandler) OpenURLs([]string)                   {}
+func (a *clientAppHandler) OpenFiles([]string)                  {}
+func (a *clientAppHandler) MenuItemClicked(int)                 {}
+func (a *clientAppHandler) ThemeChanged()                       {}
+func (a *clientAppHandler) DisplaysChanged()                    {}
+func (a *clientAppHandler) LocaleChanged()                      {}
+func (a *clientAppHandler) PowerEvent(string)                   {}
+func (a *clientAppHandler) NetworkChanged(driver.NetworkStatus) {}
+func (a *clientAppHandler) HotkeyPressed(int)                   {}
+func (a *clientAppHandler) HotkeyBound(int, string)             {}
+func (a *clientAppHandler) NotificationClicked(string)          {}
+func (a *clientAppHandler) MemoryWarning()                      {}
 
 type clientWinHandler struct {
 	st            *testAppState
@@ -1014,8 +1014,8 @@ func TestLiveHostOverlayFadeRestoresAppPixelsCleanly(t *testing.T) {
 	if !ok {
 		t.Fatal("LastPixels unavailable during active pill shadow check")
 	}
-	shadowNear := pixelAt(pix, stride, W/2, H-18+3)  // y=185 (near pill bottom)
-	shadowFar := pixelAt(pix, stride, W/2, H-18+11)  // y=193 (further into blur tail)
+	shadowNear := pixelAt(pix, stride, W/2, H-18+3) // y=185 (near pill bottom)
+	shadowFar := pixelAt(pix, stride, W/2, H-18+11) // y=193 (further into blur tail)
 	if !(shadowNear[0] < shadowFar[0] && shadowFar[0] < 245) {
 		t.Fatalf("expected smooth Gaussian shadow falloff (near < far < 245), got near=%v far=%v", shadowNear, shadowFar)
 	}

@@ -1245,16 +1245,18 @@ func TestInWindowSashResizesDrawerSmoothlyWithoutUpstreamRPC(t *testing.T) {
 }
 
 type renderCountRenderer struct {
-	renders atomic.Int32
+	renders  atomic.Int32
 	presents atomic.Int32
 	bufAge   int
 }
 
-func (r *renderCountRenderer) Caps() gpu.Caps { return gpu.Caps{Backend: gpu.BackendSoftware, MaxInFlight: 1} }
-func (r *renderCountRenderer) BufferAge() int        { return r.bufAge }
-func (r *renderCountRenderer) Resize(_, _ int, _ float32) error { return nil }
+func (r *renderCountRenderer) Caps() gpu.Caps {
+	return gpu.Caps{Backend: gpu.BackendSoftware, MaxInFlight: 1}
+}
+func (r *renderCountRenderer) BufferAge() int                    { return r.bufAge }
+func (r *renderCountRenderer) Resize(_, _ int, _ float32) error  { return nil }
 func (r *renderCountRenderer) SetResidency(driver.ResidencyTier) {}
-func (r *renderCountRenderer) Destroy()              {}
+func (r *renderCountRenderer) Destroy()                          {}
 func (r *renderCountRenderer) Render(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
 	r.renders.Add(1)
 	return gpu.FrameStats{}, nil
@@ -1717,7 +1719,9 @@ type blockingPresentRenderer struct {
 	gate        chan struct{}
 }
 
-func (r *blockingPresentRenderer) Caps() gpu.Caps { return gpu.Caps{Backend: gpu.BackendSoftware, MaxInFlight: 1} }
+func (r *blockingPresentRenderer) Caps() gpu.Caps {
+	return gpu.Caps{Backend: gpu.BackendSoftware, MaxInFlight: 1}
+}
 func (r *blockingPresentRenderer) BufferAge() int                    { return 1 }
 func (r *blockingPresentRenderer) Resize(_, _ int, _ float32) error  { return nil }
 func (r *blockingPresentRenderer) SetResidency(driver.ResidencyTier) {}
@@ -1751,12 +1755,12 @@ func TestResolveLiveNodeGeometryScrollNestedStickyAndPortal(t *testing.T) {
 	n1 := ui.DevNodeInfo{ID: 1, Kind: "Box", Bounds: geom.RectF{X: 0, Y: 0, W: 1280, H: 800}, Visible: true}
 	n2 := ui.DevNodeInfo{
 		ID: 2, Parent: 1, Kind: "Col",
-		Bounds: geom.RectF{X: 240, Y: 64, W: 1040, H: 736},
+		Bounds:  geom.RectF{X: 240, Y: 64, W: 1040, H: 736},
 		LayerID: 1, ScrollLayerID: 2, ScrollY: 20, Clip: "rect", Visible: true,
 	}
 	n3 := ui.DevNodeInfo{
 		ID: 3, Parent: 2, Kind: "Col",
-		Bounds: geom.RectF{X: 260, Y: 280, W: 600, H: 300},
+		Bounds:  geom.RectF{X: 260, Y: 280, W: 600, H: 300},
 		LayerID: 3, ScrollLayerID: 4, ScrollX: 10, ScrollY: 30, Clip: "rect", Visible: true,
 	}
 	n4 := ui.DevNodeInfo{ID: 4, Parent: 3, Kind: "Row", Bounds: geom.RectF{X: 280, Y: 500, W: 400, H: 52}, Visible: true}
@@ -1812,7 +1816,7 @@ func TestLocalPickNodeAtLiveScrollLayersAndHeaderClip(t *testing.T) {
 	hdr := ui.DevNodeInfo{ID: 2, Parent: 1, Kind: "Row", Bounds: geom.RectF{X: 0, Y: 0, W: 800, H: 60}, Visible: true}
 	scrollCol := ui.DevNodeInfo{
 		ID: 3, Parent: 1, Kind: "Col",
-		Bounds: geom.RectF{X: 0, Y: 60, W: 800, H: 340},
+		Bounds:  geom.RectF{X: 0, Y: 60, W: 800, H: 340},
 		LayerID: 1, ScrollLayerID: 2, ScrollY: 0, Clip: "rect", Visible: true,
 	}
 	// Rows snapshotted at ScrollY=0:
@@ -1861,7 +1865,7 @@ func TestOverlayInspectorTracksLiveScrollLayersAndClipsOffscreen(t *testing.T) {
 	root := ui.DevNodeInfo{ID: 1, Kind: "Col", Bounds: geom.RectF{X: 0, Y: 0, W: 640, H: 480}, Visible: true}
 	scrollCol := ui.DevNodeInfo{
 		ID: 2, Parent: 1, Kind: "Col",
-		Bounds: geom.RectF{X: 0, Y: 60, W: 640, H: 420},
+		Bounds:  geom.RectF{X: 0, Y: 60, W: 640, H: 420},
 		LayerID: 1, ScrollLayerID: 2, ScrollY: 0, Clip: "rect", Visible: true,
 	}
 	row := ui.DevNodeInfo{ID: 3, Parent: 2, Kind: "Row", Bounds: geom.RectF{X: 20, Y: 260, W: 500, H: 52}, Visible: true}
@@ -1928,9 +1932,9 @@ type damageRecordRenderer struct {
 	residency   driver.ResidencyTier
 }
 
-func (r *damageRecordRenderer) Caps() gpu.Caps       { return r.inner.Caps() }
-func (r *damageRecordRenderer) BufferAge() int     { return r.inner.BufferAge() }
-func (r *damageRecordRenderer) Present() error     { return r.inner.Present() }
+func (r *damageRecordRenderer) Caps() gpu.Caps { return r.inner.Caps() }
+func (r *damageRecordRenderer) BufferAge() int { return r.inner.BufferAge() }
+func (r *damageRecordRenderer) Present() error { return r.inner.Present() }
 func (r *damageRecordRenderer) Resize(w, h int, s float32) error {
 	return r.inner.Resize(w, h, s)
 }

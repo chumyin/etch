@@ -1,0 +1,412 @@
+package host
+
+import (
+	"image"
+	"math"
+	"time"
+
+	"github.com/ekesti/etch/gfx/gpu"
+	"github.com/ekesti/etch/gfx/scene"
+	"github.com/ekesti/etch/internal/devhost/devtools"
+	"github.com/ekesti/etch/internal/devhost/proto"
+	"github.com/ekesti/etch/internal/os/driver"
+)
+
+// LastPixels reads back the current composited RGBA8 framebuffer when supported by the renderer.
+func (h *Host) LastPixels() (pix []byte, stride, width, height int, ok bool) {
+	done := make(chan struct{})
+	h.postMain(func() {
+		defer close(done)
+		pix, stride, width, height, ok = h.readPixelsOnMain()
+	})
+	<-done
+	return pix, stride, width, height, ok
+}
+
+func (h *Host) readPixelsOnMain() (pix []byte, stride, width, height int, ok bool) {
+	if rr, isRR := h.renderer.(gpu.ReadbackRenderer); isRR {
+		dw, dh, ds := h.currentSurfaceSize()
+		w := max(int(math.Round(dw*ds)), 1)
+		hdrStride := w * 4
+		hh := max(int(math.Round(dh*ds)), 1)
+		buf := make([]byte, hdrStride*hh)
+		stride, width, height, ok = rr.Readback(buf)
+		if !ok && stride > 0 && height > 0 && stride*height > len(buf) {
+			buf = make([]byte, stride*height)
+			stride, width, height, ok = rr.Readback(buf)
+		}
+		if ok {
+			pix = buf
+		}
+	}
+	return pix, stride, width, height, ok
+}
+
+func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
+	ready, decErr := proto.DecodeFrameReady(payload)
+	if decErr != nil {
+		return
+	}
+	var inline []byte
+	if ready.Slot < 0 {
+		if len(ready.Payload) == 0 {
+			return
+		}
+		inline = append([]byte(nil), ready.Payload...)
+	}
+	h.postMain(func() {
+		if h.getActiveSession() != sess || h.win == nil || h.renderer == nil {
+			return
+		}
+		wasReset := h.needReset || ready.Full
+		hotDiff := false
+		if !wasReset && h.pendingDiffUntilNS.Load() != 0 {
+			hotDiff = h.isHotPatchDiffPending(h.nowFn().UnixNano())
+		}
+		wantDiff := (wasReset || hotDiff) && h.overlay.DiffEnabled() && h.hasAppFrame.Load()
+		var prevSnap []primSig
+		if wantDiff {
+			prevSnap = snapshotFramePrimitives(&h.appPlan, h.appRes)
+		}
+		if wasReset {
+			h.needReset = false
+			h.pendingDiffUntilNS.Store(0)
+			h.resetAppStateForNewClient()
+		}
+
+		var err error
+		if ready.Slot >= 0 {
+			h.shmMu.RLock()
+			shm := h.shm
+			if shm != nil && ready.Slot < 2 && int(ready.ByteLen) <= shm.SlotSize() {
+				_, err = h.reader.DecodeFrame(shm.SlotBytes(int(ready.Slot))[:ready.ByteLen], &h.appPlan, h.appRes)
+			} else {
+				err = proto.ErrBadPayload
+			}
+			h.shmMu.RUnlock()
+		} else {
+			_, err = h.reader.DecodeFrame(inline, &h.appPlan, h.appRes)
+		}
+		if err != nil {
+			return
+		}
+
+		if wantDiff && len(prevSnap) > 0 {
+			curSnap := snapshotFramePrimitives(&h.appPlan, h.appRes)
+			rects := diffFrameSnapshots(prevSnap, curSnap, planDIPViewport(&h.appPlan))
+			if wasReset || len(rects) > 0 {
+				h.pendingDiffUntilNS.Store(0)
+				h.overlay.SetDiffRects(rects)
+			}
+		}
+		if wasReset {
+			// Newly restarted app frames carry initial slab versions; force clean full-surface damage.
+			h.appPlan.FullDamage = true
+			h.appPlan.SlabReallocated = true
+			h.appPlan.LayersDirty = true
+			if !h.appPlan.Viewport.Empty() {
+				h.appPlan.DamageRects = append(h.appPlan.DamageRects[:0], h.appPlan.Viewport)
+				h.appPlan.DamageUnion = h.appPlan.Viewport
+			}
+		}
+		h.appPlanFresh = true
+		h.hasAppFrame.Store(true)
+		if h.hasPendingReload.Swap(false) || h.overlay.Mode() == OverlayError {
+			h.overlay.SetSynced(time.Duration(h.pendingSyncDur.Swap(0)))
+		}
+		if h.xray != nil && h.xray.armed.Load() {
+			h.xray.maybeCaptureOnMain(&h.appPlan, h.nowFn().UnixNano())
+		}
+		age := int32(h.renderer.BufferAge())
+		_ = sess.writeFrameAck(proto.FrameAck{
+			WinID:     ready.WinID,
+			FrameSeq:  ready.FrameSeq,
+			BufferAge: age,
+			PresentNS: h.lastPresentNS,
+		})
+		h.renderCompositeOnMain()
+		h.maybeStreamPerfOnMain(h.nowFn().UnixNano())
+	})
+}
+
+func (h *Host) requestOverlayFrame(urgency driver.FrameUrgency) {
+	h.postMain(func() {
+		if h.surf != nil {
+			h.surf.RequestFrame(urgency)
+		}
+	})
+}
+
+func (h *Host) liveAppLayers() []scene.LayerGPU {
+	if h == nil || !h.hasAppFrame.Load() {
+		return nil
+	}
+	return h.appPlan.Layers
+}
+
+func (h *Host) renderCompositeOnMain() {
+	if h.renderer == nil || h.surf == nil {
+		return
+	}
+	if h.surf.Occluded() && h.firstSent {
+		h.needPresentOnShow = true
+		return
+	}
+	p0 := driver.MonotonicNow()
+	dw, dh, ds := h.currentSurfaceSize()
+	vp := image.Rect(0, 0, max(int(math.Round(dw*ds)), 1), max(int(math.Round(dh*ds)), 1))
+	scale := float32(ds)
+
+	layers := h.liveAppLayers()
+	if h.pickerRepickPending && h.isPickerActive() && h.mount != nil {
+		h.pickerRepickPending = false
+		if st := h.mount.getStore(); st != nil {
+			id, _ := localPickNodeAt(st, layers, float32(dw), float32(dh), h.pickerLastX, h.pickerLastY)
+			if st.HoveredNodeID.Peek() != id {
+				st.HoverNode(id)
+			}
+		}
+	}
+	h.overlay.SetAppLayers(layers)
+
+	ovRes, prevRectPx, active, animateMore := h.overlay.BuildPlan(&h.overlayPlan, vp, scale, h.nowFn())
+
+	var basePlan *scene.FramePlan
+	if h.hasAppFrame.Load() {
+		basePlan = &h.appPlan
+	} else {
+		buildStandbyBackdropPlan(&h.backdropPlan, vp, scale)
+		basePlan = &h.backdropPlan
+	}
+
+	if !basePlan.Viewport.Empty() && (basePlan.Viewport.Dx() != vp.Dx() || basePlan.Viewport.Dy() != vp.Dy()) {
+		_ = h.renderer.Resize(basePlan.Viewport.Dx(), basePlan.Viewport.Dy(), scale)
+	}
+
+	var err error
+	if basePlan == &h.appPlan {
+		if h.xray != nil && h.xray.armed.Load() {
+			h.xray.maybeCaptureOnMain(&h.appPlan, h.nowFn().UnixNano())
+		}
+		savedFull := h.appPlan.FullDamage
+		savedRects := h.appPlan.DamageRects
+		savedUnion := h.appPlan.DamageUnion
+
+		repair := prevRectPx.Intersect(vp)
+		for _, prev := range h.prevOverlayRects {
+			repair = unionNonEmpty(repair, prev.Intersect(vp))
+		}
+		var curOverlayPx image.Rectangle
+		if active {
+			curOverlayPx = h.overlayPlan.DamageUnion.Intersect(vp)
+		}
+		h.prevOverlayRects[h.prevOverlayIdx] = curOverlayPx
+		h.prevOverlayIdx = (h.prevOverlayIdx + 1) % len(h.prevOverlayRects)
+		if repair.Empty() && !h.appPlanFresh && active {
+			repair = curOverlayPx
+		}
+		if !repair.Empty() && !h.appPlan.FullDamage {
+			patched := h.damageScratch[:0]
+			if h.appPlanFresh {
+				for _, r := range h.appPlan.DamageRects {
+					if c := r.Intersect(vp); !c.Empty() {
+						patched = append(patched, c)
+						if len(patched) >= len(h.damageScratch)-1 {
+							break
+						}
+					}
+				}
+			}
+			patched = append(patched, repair)
+			h.appPlan.DamageRects = patched
+			h.appPlan.DamageUnion = unionNonEmpty(h.appPlan.DamageUnion, repair)
+		}
+
+		maxPrim := int(h.scrubMaxPrim.Load())
+		maxBatch := int(h.scrubMaxBatch.Load())
+		if maxPrim < 0 && maxBatch < 0 {
+			h.scrubFrozenID = 0
+			_, err = h.renderer.Render(&h.appPlan, h.appRes)
+		} else {
+			srcPlan := &h.appPlan
+			if capID := h.scrubCaptureID.Load(); capID != 0 && h.xray != nil {
+				if h.scrubFrozenID != capID {
+					if h.xray.snapshotPlanByID(capID, &h.scrubFrozenPlan) {
+						h.scrubFrozenID = capID
+					} else {
+						h.scrubFrozenID = 0
+					}
+				}
+				if h.scrubFrozenID == capID {
+					srcPlan = &h.scrubFrozenPlan
+				}
+			} else {
+				h.scrubFrozenID = 0
+			}
+			scrubbed := clampDrawOrderPlan(&h.scrubPlan, srcPlan, &h.scrubBatchScratch, &h.scrubBoundScratch, &h.scrubOpScratch, maxPrim, maxBatch)
+			if !vp.Empty() {
+				scrubbed.FullDamage = true
+				scrubbed.DamageRects = append(h.damageScratch[:0], vp)
+				scrubbed.DamageUnion = vp
+			}
+			_, err = h.renderer.Render(scrubbed, h.appRes)
+		}
+
+		h.appPlan.FullDamage = savedFull
+		h.appPlan.DamageRects = savedRects
+		h.appPlan.DamageUnion = savedUnion
+		if h.appPlanFresh {
+			clearAppPlanDirtyFlags(&h.appPlan)
+			h.appPlanFresh = false
+		}
+	} else {
+		_, err = h.renderer.Render(basePlan, gpu.Resources{})
+	}
+
+	if err == nil && active {
+		if ovR, ok := h.renderer.(gpu.OverlayRenderer); ok {
+			_, _ = ovR.RenderOverlay(&h.overlayPlan, ovRes)
+		}
+	}
+	if err == nil {
+		_ = h.renderer.Present()
+		h.needPresentOnShow = false
+		if !h.firstSent {
+			h.firstSent = true
+			h.surf.FirstFrame()
+		}
+	}
+	h.lastPresentNS = (driver.MonotonicNow() - p0).Nanoseconds()
+	if animateMore {
+		h.surf.RequestFrame(driver.FramePaced)
+	}
+}
+
+func clearAppPlanDirtyFlags(p *scene.FramePlan) {
+	p.FullDamage = false
+	p.BufferAge = 1
+	p.LayersDirty = false
+	p.LayerDirty = nil
+	p.SlabReallocated = false
+	p.SlabDirty = nil
+	p.ParamDirty = nil
+	p.BrushDirty = nil
+	p.ClipsDirty = false
+	p.StopsDirty = false
+	p.CurvesDirty = false
+	p.Transforms3DDirty = false
+	p.IndirectDirty = false
+}
+
+func (h *Host) currentSurfaceSize() (w, ht, s float64) {
+	if h.surf != nil {
+		w, ht, s = h.surf.Size()
+	}
+	if w <= 0 {
+		w = defaultWidth
+	}
+	if ht <= 0 {
+		ht = defaultHeight
+	}
+	if s <= 0 {
+		s = 1
+	}
+	return w, ht, s
+}
+
+func (h *Host) detectRefreshRate() float64 {
+	if h != nil && h.surf != nil {
+		if hz := h.surf.RefreshRate(); hz > 0 {
+			return hz
+		}
+	}
+	return 60
+}
+
+func (h *Host) captureMetricsOnMain() proto.WindowMetrics {
+	if h.win == nil || h.surf == nil {
+		return proto.WindowMetrics{Scale: 1, SurfWidth: defaultWidth, SurfHeight: defaultHeight, RefreshRate: 60}
+	}
+	sw, sh, sc := h.surf.Size()
+	hz := h.detectRefreshRate()
+	h.cacheMu.Lock()
+	h.helloMeta.RefreshRate = hz
+	h.cacheMu.Unlock()
+	return proto.WindowMetrics{
+		Bounds:        h.win.Bounds(),
+		ContentBounds: h.win.ContentBounds(),
+		TitleBar:      h.win.TitleBar(),
+		CornerRadius:  h.win.CornerRadius(),
+		SurfWidth:     sw,
+		SurfHeight:    sh,
+		Scale:         sc,
+		RefreshRate:   hz,
+		Caps:          h.surf.Caps(),
+		Visible:       h.win.IsVisible(),
+		Focused:       h.win.IsFocused(),
+		Minimized:     h.win.IsMinimized(),
+		Maximized:     h.win.IsMaximized(),
+		FullScreen:    h.win.IsFullScreen(),
+		Occluded:      h.surf.Occluded(),
+		WideGamut:     h.surf.WideGamut(),
+		ShowsMaterial: h.surf.ShowsMaterial(),
+	}
+}
+
+func (h *Host) maybeStreamPerfOnMain(nowNS int64) {
+	if h == nil || h.mount == nil || !h.mount.isOpen() {
+		return
+	}
+	st := h.mount.getStore()
+	if st == nil || st.ActiveTab.Peek() != devtools.TabPerf {
+		return
+	}
+	if st.PerfLive != nil && !st.PerfLive.Peek() {
+		return
+	}
+	if st.PerfRecording != nil && !st.PerfRecording.Peek() {
+		return
+	}
+	const minPerfStreamIntervalNS = int64(100 * time.Millisecond)
+	prev := h.lastPerfStreamNS.Load()
+	if prev != 0 && nowNS-prev < minPerfStreamIntervalNS {
+		return
+	}
+	h.lastPerfStreamNS.Store(nowNS)
+	h.mount.scheduleRefresh(devtools.RefreshMaskPerf)
+}
+
+func (h *Host) wakePendingOnMain() {
+	if h == nil || h.windowLost.Load() {
+		return
+	}
+	if h.surf != nil && !h.surf.Occluded() {
+		if sess := h.getActiveSession(); sess != nil && h.clientRequestedFrame.Swap(false) {
+			_ = sess.writeSurfaceEvent(proto.SurfaceEventMsg{
+				WinID: 1,
+				Event: driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true},
+			})
+		}
+		h.surf.RequestFrame(driver.FrameImmediate)
+	}
+	if h.mount != nil {
+		h.mount.wakeDevSurfaceOnMain()
+	}
+}
+
+func (w hostWinHandler) Resized() {
+	if !w.active() {
+		return
+	}
+	if w.h.renderer != nil {
+		dw, dh, ds := w.h.currentSurfaceSize()
+		_ = w.h.renderer.Resize(max(int(math.Round(dw*ds)), 1), max(int(math.Round(dh*ds)), 1), float32(ds))
+	}
+	if w.h.mount != nil {
+		w.h.mount.OnParentMovedOrResized()
+	}
+	w.h.sendWindowEvent(proto.WinEvResized)
+	if w.h.overlay.IsActive(w.h.nowFn()) || w.h.overlay.hasPrevRect() {
+		w.h.renderCompositeOnMain()
+	}
+}
