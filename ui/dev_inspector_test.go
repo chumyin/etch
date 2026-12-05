@@ -2,6 +2,8 @@ package ui
 
 import (
 	"encoding/json"
+	"image"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -287,5 +289,56 @@ func TestDevInspectorScopeRebuildCounts(t *testing.T) {
 	}
 	if scopeNode2.RebuildCount != 3 {
 		t.Fatalf("child Scope node RebuildCount = %d, want 3", scopeNode2.RebuildCount)
+	}
+}
+
+func TestDevTreeSnapshotScrollLayerIDMatchesLiveLayerTransform(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "")
+
+	scState := NewScrollState()
+	tv, err := NewTestView(func(c *Ctx) {
+		Col(c).Size(Px(400), Px(300)).Access(Access{TestID: "root-col"}).Body(func() {
+			Col(c).Size(Px(300), Px(140)).Clip(ClipRect).
+				ScrollState(scState, ScrollOpts{Axes: ScrollVertical}).
+				Access(Access{TestID: "scroller"}).Body(func() {
+				Box(c).Size(Px(280), Px(500)).Access(Access{TestID: "scroll-child"})
+			})
+			Box(c).Size(Px(80), Px(30)).Portal(PortalOpts{}).Pos(20, 40).Access(Access{TestID: "portal-box"})
+		})
+	}, TestViewOptions{Width: 400, Height: 300, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+
+	snap := tv.View.DevTreeSnapshot()
+	scroller, ok := findDevNodeByTestID(snap, "scroller")
+	if !ok {
+		t.Fatal("missing scroller in DevTreeSnapshot")
+	}
+	if scroller.LayerID == 0 || scroller.ScrollLayerID == 0 || scroller.ScrollLayerID == scroller.LayerID {
+		t.Fatalf("unexpected scroll layer IDs: LayerID=%d ScrollLayerID=%d", scroller.LayerID, scroller.ScrollLayerID)
+	}
+	portalBox, ok := findDevNodeByTestID(snap, "portal-box")
+	if !ok || !portalBox.Portal {
+		t.Fatalf("expected portal-box with Portal=true, got %+v (ok=%v)", portalBox, ok)
+	}
+
+	// Scroll cleanly on L1 motion path without rebuilding L2 tree.
+	scState.ScrollTo(0, 120)
+	tv.StepFrame(16 * time.Millisecond)
+
+	plan := tv.Harness.Surface.Scene().Compile(image.Rect(0, 0, 400, 300), 1, 0)
+	if int(scroller.LayerID) >= len(plan.Layers) || int(scroller.ScrollLayerID) >= len(plan.Layers) {
+		t.Fatalf("layer IDs out of bounds: LayerID=%d ScrollLayerID=%d len=%d", scroller.LayerID, scroller.ScrollLayerID, len(plan.Layers))
+	}
+	clipL := plan.Layers[scroller.LayerID]
+	contentL := plan.Layers[scroller.ScrollLayerID]
+	dy := contentL.Transform[5] - clipL.Transform[5]
+	if math.Abs(float64(dy-(-120))) > 1e-3 {
+		t.Fatalf("contentLayer - clipLayer Transform[5] = %v, want -120 (clip=%v content=%v)", dy, clipL.Transform[5], contentL.Transform[5])
 	}
 }

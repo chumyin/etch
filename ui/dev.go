@@ -28,8 +28,10 @@ type DevNodeInfo struct {
 	Kind         string     `json:"kind"`
 	Bounds       geom.RectF `json:"bounds"`
 	VisibleRect  geom.RectF `json:"visible_rect,omitempty"`
-	LayerID      uint32     `json:"layer_id,omitempty"`
-	ChunkID      uint32     `json:"chunk_id,omitempty"`
+	LayerID       uint32     `json:"layer_id,omitempty"`
+	ScrollLayerID uint32     `json:"scroll_layer_id,omitempty"`
+	Portal        bool       `json:"portal,omitempty"`
+	ChunkID       uint32     `json:"chunk_id,omitempty"`
 	ScopeID      uint32     `json:"scope_id,omitempty"`
 	Focused      bool       `json:"focused,omitempty"`
 	Hovered      bool       `json:"hovered,omitempty"`
@@ -654,6 +656,7 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 		Bounds:      b,
 		VisibleRect: vis,
 		LayerID:     uint32(n.layer),
+		Portal:      v.isPortalNode(id),
 		ChunkID:     uint32(n.chunk),
 		ScopeID:     uint32(n.scope),
 		Focused:     v.focusedNode == id,
@@ -701,6 +704,7 @@ func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
 				info.ScrollX, info.ScrollY = v.nodeScrollOffset(id)
 			}
 			cs := &v.coldScrolls[cl.scrollIdx]
+			info.ScrollLayerID = uint32(cs.contentLayer)
 			info.ContentW = cs.contentW
 			info.ContentH = cs.contentH
 		}
