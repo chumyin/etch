@@ -132,11 +132,17 @@ func reportUnsupportedNodes(n *xmlNode, rep *unsupportedReport, basic bool) {
 	if unsupportedElements[n.name] {
 		rep.add("<" + n.name + ">")
 	}
-	if !basic {
-		for k, v := range n.resolved {
-			lv := strings.ToLower(strings.TrimSpace(v))
-			if (k == "mask" || k == "filter") && lv != "" && lv != "none" {
-				rep.add(k)
+	for _, prop := range []string{"mask", "filter"} {
+		if v, ok := n.attr(prop); ok {
+			if lv := strings.ToLower(strings.TrimSpace(v)); lv != "" && lv != "none" {
+				rep.add(prop)
+			}
+		}
+		if !basic {
+			if v, ok := n.resolved[prop]; ok {
+				if lv := strings.ToLower(strings.TrimSpace(v)); lv != "" && lv != "none" {
+					rep.add(prop)
+				}
 			}
 		}
 	}

@@ -106,6 +106,8 @@ var svgProperties = map[string]bool{
 	"text-anchor":       true,
 	"stop-color":        true,
 	"stop-opacity":      true,
+	"filter":            true,
+	"mask":              true,
 }
 
 var inheritedProperties = map[string]bool{
