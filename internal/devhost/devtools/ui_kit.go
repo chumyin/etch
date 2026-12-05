@@ -355,67 +355,72 @@ func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spot
 	if spotlight {
 		target = 1
 	}
-	spotT := ui.Spring(c.KeyStr("spot-t"), target, ui.SpringSnappy)
-	borderCol := ui.Mix(c, ColHairline, ColIce.WithAlpha(0.85), spotT)
-	hdrBg := ui.Mix(c, ColChrome, ColIceFill.WithAlpha(0.55), spotT)
-	titleCol := ui.Mix(c, ColTextMuted, ColTextStrong, spotT)
 	var borderW float32 = 1
 	if spotlight {
 		borderW = 1.5
 	}
-	return ui.Col(c).
+	return ui.Box(c).
 		W(ui.Fill).
 		H(ui.Hug).
-		Radius(CardRadius).
-		Bg(ColPlate).
-		Border(ui.Border{Width: borderW, Color: borderCol}).
-		Clip(ui.ClipRounded).
 		Body(func() {
-			ui.Row(c.KeyStr("hdr")).
-				W(ui.Fill).
-				H(ui.Px(26)).
-				Pad(ui.PadTRBL(0, 10, 0, 10)).
-				Gap(6).
-				Bg(hdrBg).
-				Align(ui.AlignSpaceBetween, ui.AlignCenter).
-				Body(func() {
-					ui.Row(c.KeyStr("title-grp")).
-						Gap(6).
-						Align(ui.AlignStart, ui.AlignCenter).
-						Shrink(1).
-						MinW(ui.Px(0)).
-						Body(func() {
-							if hasIcon {
-								icon.Icon(c.KeyStr("ico"), titleIcon, icon.IconOpts{
-									Size:  13,
-									Color: ColIce,
-								}).Shrink(0)
-							}
-							ui.Text(c.KeyStr("t"), title, StyleSection()).
-								Fg(titleCol).
-								NoWrap(true).
-								Truncate(ui.TruncateEnd).
-								Shrink(1).
-								MinW(ui.Px(0))
-							// Permanent indicator slot: smoothly glows when spotlight is active without reflow.
-							ui.Box(c.KeyStr("linked-dot")).
-								Size(ui.Px(6), ui.Px(6)).
-								Radius(3).
-								Bg(ColIce).
-								Opacity(spotT).
-								Shrink(0)
-						})
-					if rightSlot != nil {
-						ui.Row(c.KeyStr("right")).Gap(5).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(rightSlot)
-					}
-				})
-			HairlineH(c.KeyStr("sep"))
-			ui.Col(c.KeyStr("body")).
+			spotT := ui.Spring(c, target, ui.SpringSnappy)
+			borderCol := ui.Mix(c, ColHairline, ColIce.WithAlpha(0.85), spotT)
+			hdrBg := ui.Mix(c, ColChrome, ColIceFill.WithAlpha(0.55), spotT)
+			titleCol := ui.Mix(c, ColTextMuted, ColTextStrong, spotT)
+			ui.Col(c.KeyStr("card")).
 				W(ui.Fill).
 				H(ui.Hug).
-				Pad(ui.PadXY(10, 5)).
-				Gap(4).
-				Body(body)
+				Radius(CardRadius).
+				Bg(ColPlate).
+				Border(ui.Border{Width: borderW, Color: borderCol}).
+				Clip(ui.ClipRounded).
+				Body(func() {
+					ui.Row(c.KeyStr("hdr")).
+						W(ui.Fill).
+						H(ui.Px(26)).
+						Pad(ui.PadTRBL(0, 10, 0, 10)).
+						Gap(6).
+						Bg(hdrBg).
+						Align(ui.AlignSpaceBetween, ui.AlignCenter).
+						Body(func() {
+							ui.Row(c.KeyStr("title-grp")).
+								Gap(6).
+								Align(ui.AlignStart, ui.AlignCenter).
+								Shrink(1).
+								MinW(ui.Px(0)).
+								Body(func() {
+									if hasIcon {
+										icon.Icon(c.KeyStr("ico"), titleIcon, icon.IconOpts{
+											Size:  13,
+											Color: ColIce,
+										}).Shrink(0)
+									}
+									ui.Text(c.KeyStr("t"), title, StyleSection()).
+										Fg(titleCol).
+										NoWrap(true).
+										Truncate(ui.TruncateEnd).
+										Shrink(1).
+										MinW(ui.Px(0))
+									// Permanent indicator slot: smoothly glows when spotlight is active without reflow.
+									ui.Box(c.KeyStr("linked-dot")).
+										Size(ui.Px(6), ui.Px(6)).
+										Radius(3).
+										Bg(ColIce).
+										Opacity(spotT).
+										Shrink(0)
+								})
+							if rightSlot != nil {
+								ui.Row(c.KeyStr("right")).Gap(5).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(rightSlot)
+							}
+						})
+					HairlineH(c.KeyStr("sep"))
+					ui.Col(c.KeyStr("body")).
+						W(ui.Fill).
+						H(ui.Hug).
+						Pad(ui.PadXY(10, 5)).
+						Gap(4).
+						Body(body)
+				})
 		})
 }
 
@@ -501,12 +506,6 @@ func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, on
 		tVal = 1
 		thumbTarget = 16
 	}
-	prog := ui.Spring(c.KeyStr("sw-t"), tVal, ui.SpringSnappy)
-	thumbX := ui.Spring(c.KeyStr("sw-x"), thumbTarget, ui.SpringSnappy)
-	trackBg := ui.Mix(c, ColTrackBg, accent.WithAlpha(0.55), prog)
-	trackBorder := ui.Mix(c, ColBorder, accent.WithAlpha(0.85), prog)
-	thumbCol := ui.Mix(c, ColTextMuted, ColTextStrong, prog)
-
 	states := input.AccessFocusable
 	if on {
 		states |= input.AccessChecked
@@ -516,8 +515,7 @@ func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, on
 		W(ui.Px(30)).
 		H(ui.Px(16)).
 		Radius(8).
-		Bg(trackBg).
-		Border(ui.Border{Width: 1, Color: trackBorder}).
+		Clip(ui.ClipRounded).
 		Hover(ui.Style{}.Border(ui.Border{Width: 1, Color: accent.WithAlpha(0.9)})).
 		Press(ui.Style{}.Bg(ColActive)).
 		FocusBorder(ui.Border{Width: 1, Color: ColIce}).
@@ -550,6 +548,17 @@ func DevSwitch(c *ui.Ctx, on bool, accent ui.Color, testID, ariaLabel string, on
 			},
 		}).
 		Body(func() {
+			prog := ui.Spring(c, tVal, ui.SpringSnappy)
+			thumbX := ui.Spring(c, thumbTarget, ui.SpringSnappy)
+			trackBg := ui.Mix(c, ColTrackBg, accent.WithAlpha(0.55), prog)
+			trackBorder := ui.Mix(c, ColBorder, accent.WithAlpha(0.85), prog)
+			thumbCol := ui.Mix(c, ColTextMuted, ColTextStrong, prog)
+
+			ui.Box(c.KeyStr("track")).
+				Fill().
+				Radius(8).
+				Bg(trackBg).
+				Border(ui.Border{Width: 1, Color: trackBorder})
 			ui.Box(c.KeyStr("thumb")).
 				Float().
 				Pos(0, 2).
@@ -590,22 +599,11 @@ func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testI
 	if active {
 		target = 1
 	}
-	prog := ui.Spring(c.KeyStr("light"), target, ui.SpringSnappy)
-	bg := ui.Mix(c, ColWell, accent.WithAlpha(0.18), prog)
-	borderCol := ui.Mix(c, ColHairline, accent.WithAlpha(0.55), prog)
-	dotCol := ui.Mix(c, ColTextDim, accent, prog)
-	fgCol := ui.Mix(c, ColTextDim, ColTextStrong, prog)
 
-	h := ui.Row(c).
+	h := ui.Box(c).
 		W(ui.Flex(1)).
 		MinW(ui.Px(0)).
-		H(ui.Px(20)).
-		Pad(ui.PadTRBL(0, 6, 0, 6)).
-		Gap(5).
-		Radius(4).
-		Bg(bg).
-		Border(ui.Border{Width: 1, Color: borderCol}).
-		Align(ui.AlignStart, ui.AlignCenter)
+		H(ui.Px(20))
 	if testID != "" {
 		h = h.Access(ui.Access{
 			Role:   input.RoleStatus,
@@ -614,13 +612,29 @@ func DevStatusLight(c *ui.Ctx, label string, active bool, accent ui.Color, testI
 		})
 	}
 	return h.Body(func() {
-		ui.Box(c.KeyStr("dot")).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(dotCol).Shrink(0)
-		ui.Text(c.KeyStr("lbl"), label, StyleMonoSmall()).
-			Fg(fgCol).
-			NoWrap(true).
-			Truncate(ui.TruncateEnd).
-			Shrink(1).
-			MinW(ui.Px(0))
+		prog := ui.Spring(c, target, ui.SpringSnappy)
+		bg := ui.Mix(c, ColWell, accent.WithAlpha(0.18), prog)
+		borderCol := ui.Mix(c, ColHairline, accent.WithAlpha(0.55), prog)
+		dotCol := ui.Mix(c, ColTextDim, accent, prog)
+		fgCol := ui.Mix(c, ColTextDim, ColTextStrong, prog)
+
+		ui.Row(c.KeyStr("pill")).
+			Fill().
+			Pad(ui.PadTRBL(0, 6, 0, 6)).
+			Gap(5).
+			Radius(4).
+			Bg(bg).
+			Border(ui.Border{Width: 1, Color: borderCol}).
+			Align(ui.AlignStart, ui.AlignCenter).
+			Body(func() {
+				ui.Box(c.KeyStr("dot")).Size(ui.Px(6), ui.Px(6)).Radius(3).Bg(dotCol).Shrink(0)
+				ui.Text(c.KeyStr("lbl"), label, StyleMonoSmall()).
+					Fg(fgCol).
+					NoWrap(true).
+					Truncate(ui.TruncateEnd).
+					Shrink(1).
+					MinW(ui.Px(0))
+			})
 	})
 }
 

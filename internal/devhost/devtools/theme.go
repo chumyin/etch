@@ -249,9 +249,9 @@ func RenderUnderlineTabWithIcon(
 	if active {
 		indTarget = 1
 	}
-	indProg := ui.Spring(c.KeyStr("tab-ind"), indTarget, ui.SpringSnappy)
 
 	return h.Body(func() {
+		indProg := ui.Spring(c, indTarget, ui.SpringSnappy)
 		if hasIcon {
 			icoCol := ColTextMuted
 			if active {

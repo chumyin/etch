@@ -746,3 +746,80 @@ func TestDevToolsZeroReflowOnFloatingBannersAndLiveUpdates(t *testing.T) {
 		t.Fatalf("DevAuditIdle not idle after DevSwitch toggles: %+v", idle)
 	}
 }
+
+func TestUnderlineTabAndStatusLightIndependentSprings(t *testing.T) {
+	cli := makeRichL1AndXRayClient()
+	st := NewStore(cli)
+	st.RefreshAll()
+	st.ActiveTab.Set(TabVault)
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		RenderView(c, st)
+	}, uitest.TestViewOptions{Width: 920, Height: 700, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.Settle(90)
+
+	w, h, rgba := tv.Readback()
+	px := func(x, y float64) [4]byte {
+		ix, iy := int(x), int(y)
+		if ix < 0 || iy < 0 || ix >= w || iy >= h {
+			return [4]byte{}
+		}
+		i := (iy*w + ix) * 4
+		return [4]byte{rgba[i], rgba[i+1], rgba[i+2], rgba[i+3]}
+	}
+
+	// Compare the 2px bottom underline bar of each tab against the ColChrome header baseline pixel.
+	hdrBG := px(4, float64(HeaderH-2))
+	vaultTab, ok := xrayFindByTestID(tv, "devtools-tab-vault")
+	if !ok {
+		t.Fatal("missing devtools-tab-vault")
+	}
+	vaultBar := px(vaultTab.Bounds.X+vaultTab.Bounds.W*0.5, vaultTab.Bounds.Y+vaultTab.Bounds.H-1)
+	if vaultBar[2] <= hdrBG[2]+20 {
+		t.Fatalf("expected active devtools-tab-vault underline to show accent blue tint vs chrome bg %v, got %v", hdrBG, vaultBar)
+	}
+
+	for _, inactiveTID := range []string{"devtools-tab-elements", "devtools-tab-l1", "devtools-tab-perf", "devtools-tab-controls"} {
+		tabNode, ok := xrayFindByTestID(tv, inactiveTID)
+		if !ok {
+			t.Fatalf("missing %s", inactiveTID)
+		}
+		barPx := px(tabNode.Bounds.X+tabNode.Bounds.W*0.5, tabNode.Bounds.Y+tabNode.Bounds.H-1)
+		if barPx != hdrBG {
+			t.Fatalf("expected inactive %s underline to be hidden (match header bg %v), got %v", inactiveTID, hdrBG, barPx)
+		}
+	}
+
+	// Verify L1 status lights animate independently: Focused=true, MotionActive=false, FullDamage=true, Dirty=false.
+	cli.l1.Surface.Focused = true
+	cli.l1.Pacer.MotionActive = false
+	cli.l1.Scene.FullDamage = true
+	cli.l1.Surface.DirtyBits = nil
+	_ = st.RefreshL1()
+	xrayClickTestID(t, tv, "devtools-tab-l1")
+	tv.Settle(90)
+
+	w, h, rgba = tv.Readback()
+	focusL, ok1 := xrayFindByTestID(tv, "devtools-l1-light-focus")
+	motionL, ok2 := xrayFindByTestID(tv, "devtools-l1-light-motion")
+	fullL, ok3 := xrayFindByTestID(tv, "devtools-l1-light-fulldmg")
+	dirtyL, ok4 := xrayFindByTestID(tv, "devtools-l1-light-dirty")
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		t.Fatalf("missing L1 status lights: ok=(%v,%v,%v,%v)", ok1, ok2, ok3, ok4)
+	}
+	sampleRightBG := func(n ui.DevNodeInfo) [4]byte {
+		return px(n.Bounds.X+n.Bounds.W-3, n.Bounds.Y+n.Bounds.H*0.5)
+	}
+	focBG := sampleRightBG(focusL)
+	motBG := sampleRightBG(motionL)
+	fdmBG := sampleRightBG(fullL)
+	drtBG := sampleRightBG(dirtyL)
+	if focBG == motBG || fdmBG == drtBG || motBG != drtBG {
+		t.Fatalf("expected distinct active vs inactive L1 status light backgrounds (Focus=%v Motion=%v FullDmg=%v Dirty=%v)", focBG, motBG, fdmBG, drtBG)
+	}
+}
