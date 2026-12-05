@@ -364,10 +364,6 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 
 	frames := make([]ctl.JankFrameEntry, 0, max(len(recs), len(captures)))
 	if len(recs) > 0 {
-		var latestCap *ctl.FrameCaptureSummary
-		if len(captures) > 0 {
-			latestCap = &captures[len(captures)-1]
-		}
 		for _, r := range recs {
 			entry := ctl.JankFrameEntry{
 				Seq:         r.Seq,
@@ -378,16 +374,17 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 				CommitNS:    r.Phases[probe.PhaseCommit].Nanoseconds(),
 				CompileNS:   r.Phases[probe.PhaseCompile].Nanoseconds(),
 				RenderNS:    (r.Phases[probe.PhaseGPUEncode] + r.Phases[probe.PhaseGPUPresent]).Nanoseconds(),
+				DirtyScopes: jankDirtyScopesForRecord(r),
 				PrimCount:   int(r.Instances),
 				BatchCount:  int(r.Draws),
 			}
-			if latestCap != nil {
-				entry.CaptureID = latestCap.CaptureID
+			if capMatch := matchCaptureForJank(r.Timestamp.Nanoseconds(), captures); capMatch != nil {
+				entry.CaptureID = capMatch.CaptureID
 				if entry.PrimCount == 0 {
-					entry.PrimCount = latestCap.PrimCount
+					entry.PrimCount = capMatch.PrimCount
 				}
 				if entry.BatchCount == 0 {
-					entry.BatchCount = latestCap.BatchCount
+					entry.BatchCount = capMatch.BatchCount
 				}
 			}
 			frames = append(frames, entry)
@@ -412,6 +409,56 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 		ThresholdMS: thresholdMS,
 		Frames:      frames,
 	}, nil
+}
+
+func jankDirtyScopesForRecord(r probe.FrameRecord) []string {
+	var scopes []string
+	if r.RootRebuild {
+		scopes = append(scopes, "root-rebuild")
+	}
+	if r.RebuiltScopes > 0 {
+		scopes = append(scopes, fmt.Sprintf("rebuilt:%d", r.RebuiltScopes))
+	}
+	if r.Wake != probe.WakeNone {
+		scopes = append(scopes, "wake:"+r.Wake.String())
+	}
+	if r.FullDamage {
+		scopes = append(scopes, "full-damage")
+	}
+	if r.BlurPasses > 0 {
+		scopes = append(scopes, fmt.Sprintf("blur:%d", r.BlurPasses))
+	}
+	return scopes
+}
+
+func matchCaptureForJank(tsNS int64, captures []ctl.FrameCaptureSummary) *ctl.FrameCaptureSummary {
+	if len(captures) == 0 {
+		return nil
+	}
+	if tsNS <= 0 {
+		return &captures[len(captures)-1]
+	}
+	bestIdx := len(captures) - 1
+	bestDiff := int64(-1)
+	for i := range captures {
+		cts := captures[i].TimestampNS
+		if cts <= 0 {
+			continue
+		}
+		d := cts - tsNS
+		if d < 0 {
+			d = -d
+		}
+		if bestDiff < 0 || d < bestDiff {
+			bestDiff = d
+			bestIdx = i
+		}
+	}
+	// If record and capture timestamps come from unrelated clock epochs, fall back to latest.
+	if bestDiff > int64(5*time.Second) {
+		bestIdx = len(captures) - 1
+	}
+	return &captures[bestIdx]
 }
 
 func (b *ctlBridge) handleVault(args []string, _ string) (any, error) {

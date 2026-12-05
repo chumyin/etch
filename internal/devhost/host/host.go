@@ -188,6 +188,7 @@ type Host struct {
 	pickerConsumedDown  bool
 	prevOverlayRects    [3]image.Rectangle
 	prevOverlayIdx      int
+	lastPerfStreamNS    atomic.Int64
 	vault               *StateVault
 	xray              *xrayStore
 	bridge            *ctlBridge
@@ -957,6 +958,7 @@ func (h *Host) serveClient(conn net.Conn) {
 					PresentNS: h.lastPresentNS,
 				})
 				h.renderCompositeOnMain()
+				h.maybeStreamPerfOnMain(h.nowFn().UnixNano())
 			})
 
 		case proto.MsgSyncReply:
@@ -1705,6 +1707,29 @@ func (w hostWinHandler) Closed() {
 	w.h.windowLost.Store(true)
 	w.h.Quit()
 }
+func (h *Host) maybeStreamPerfOnMain(nowNS int64) {
+	if h == nil || h.mount == nil || !h.mount.isOpen() {
+		return
+	}
+	st := h.mount.getStore()
+	if st == nil || st.ActiveTab.Peek() != devtools.TabPerf {
+		return
+	}
+	if st.PerfLive != nil && !st.PerfLive.Peek() {
+		return
+	}
+	if st.PerfRecording != nil && !st.PerfRecording.Peek() {
+		return
+	}
+	const minPerfStreamIntervalNS = int64(100 * time.Millisecond)
+	prev := h.lastPerfStreamNS.Load()
+	if prev != 0 && nowNS-prev < minPerfStreamIntervalNS {
+		return
+	}
+	h.lastPerfStreamNS.Store(nowNS)
+	h.mount.scheduleRefresh(devtools.RefreshMaskPerf)
+}
+
 func (h *Host) wakePendingOnMain() {
 	if h == nil || h.windowLost.Load() {
 		return

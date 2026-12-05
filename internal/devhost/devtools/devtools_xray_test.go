@@ -702,3 +702,103 @@ func TestPerfXRayResponsiveZeroAuditIssues(t *testing.T) {
 		})
 	}
 }
+
+func TestPerfLiveStreamingMergePauseClearZoomPanAndJankWaterfall(t *testing.T) {
+	RegisterPerfTab(renderPerfXRayTab)
+	cli := makeSampleXRayClient()
+	st := NewStore(cli)
+	if err := st.RefreshPerfSync(); err != nil {
+		t.Fatalf("RefreshPerfSync: %v", err)
+	}
+	if len(st.Frames) != 140 {
+		t.Fatalf("expected 140 frames, got %d", len(st.Frames))
+	}
+
+	// Stream additional newer frames (Seq 141..160) -> rolling merge grows to 160 without duplicates.
+	cli.mu.Lock()
+	for s := 141; s <= 160; s++ {
+		cli.frames = append(cli.frames, probe.FrameRecord{
+			Seq:   uint64(s),
+			Frame: uint64(s),
+			Total: 5 * time.Millisecond,
+		})
+	}
+	cli.mu.Unlock()
+	if err := st.RefreshPerfSync(); err != nil {
+		t.Fatalf("RefreshPerfSync append: %v", err)
+	}
+	if len(st.Frames) != 160 {
+		t.Fatalf("expected rolling merge of 160 frames, got %d", len(st.Frames))
+	}
+
+	// Pause recording -> new incoming frames must NOT overwrite frozen timeline.
+	st.PerfRecording.Set(false)
+	cli.mu.Lock()
+	cli.frames = append(cli.frames, probe.FrameRecord{Seq: 161, Frame: 161, Total: 7 * time.Millisecond})
+	cli.mu.Unlock()
+	if err := st.RefreshPerfSync(); err != nil {
+		t.Fatalf("RefreshPerfSync paused: %v", err)
+	}
+	if len(st.Frames) != 160 {
+		t.Fatalf("expected paused timeline to freeze at 160 frames, got %d", len(st.Frames))
+	}
+	st.PerfRecording.Set(true)
+
+	// Add an aged-out jank entry (Seq=999) not present in st.Frames -> must still be clickable and open Waterfall card!
+	st.mu.Lock()
+	st.JankBundle.Frames = append(st.JankBundle.Frames, ctl.JankFrameEntry{
+		Seq:        999,
+		TotalNS:    24_500_000,
+		BuildNS:    8_000_000,
+		LayoutNS:   9_500_000,
+		RenderNS:   7_000_000,
+		PrimCount:  120,
+		BatchCount: 5,
+		CaptureID:  42,
+	})
+	st.mu.Unlock()
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		RenderPerfTab(c, st)
+	}, uitest.TestViewOptions{Width: 900, Height: 700, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.Harness.SetAccessibility(true)
+	tv.Settle(90)
+
+	// Zoom 60f and Pan prev/latest.
+	xrayClickTestID(t, tv, "perf-zoom-60")
+	if st.PerfZoomWindow.Peek() != 60 {
+		t.Fatalf("expected PerfZoomWindow=60, got %d", st.PerfZoomWindow.Peek())
+	}
+	xrayClickTestID(t, tv, "perf-pan-prev")
+	if st.PerfPanOffset.Peek() == 0 {
+		t.Fatal("expected PerfPanOffset > 0 after pan prev")
+	}
+	xrayClickTestID(t, tv, "perf-pan-latest")
+	if st.PerfPanOffset.Peek() != 0 {
+		t.Fatalf("expected PerfPanOffset=0 after Latest, got %d", st.PerfPanOffset.Peek())
+	}
+
+	// Click aged-out Jank card #999 -> sets SelectedJankSeq=999 and opens Waterfall detail card.
+	xrayClickTestID(t, tv, "perf-jank-card-999")
+	if st.SelectedJankSeq.Peek() != 999 {
+		t.Fatalf("expected SelectedJankSeq=999, got %d", st.SelectedJankSeq.Peek())
+	}
+	if _, ok := xrayFindByTestID(tv, "perf-jank-waterfall"); !ok {
+		t.Fatal("expected perf-jank-waterfall card visible after clicking jank card #999")
+	}
+	xrayClickTestID(t, tv, "perf-jank-waterfall-close")
+	if st.SelectedJankSeq.Peek() != 0 {
+		t.Fatalf("expected SelectedJankSeq=0 after close, got %d", st.SelectedJankSeq.Peek())
+	}
+
+	// Clear button empties frames & jank records.
+	xrayClickTestID(t, tv, "perf-clear-btn")
+	if len(st.Frames) != 0 || len(st.JankBundle.Frames) != 0 {
+		t.Fatalf("expected ClearPerf to clear frames & jank records, got frames=%d jank=%d",
+			len(st.Frames), len(st.JankBundle.Frames))
+	}
+}

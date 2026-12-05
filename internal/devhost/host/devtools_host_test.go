@@ -2187,3 +2187,121 @@ func TestPinnedFlexOverlayAndExplicitAuditOutlinesRenderAndClipLive(t *testing.T
 		t.Fatalf("expected ShowAuditOverlay to emit audit outlines, active=%v prims=%d", activeAudit, len(plan.Primitives))
 	}
 }
+
+func TestPerfLiveStreamThrottledOnFrameReadyAndSilentWhenIdleOrPaused(t *testing.T) {
+	mockB := mock.New()
+	var clockMu sync.Mutex
+	now := time.Unix(1700000000, 0)
+	nowFn := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	var frameCmds atomic.Int32
+	upSrv := startMockUpstreamServer(t, probe.NewRecorder(false), map[string]ctl.RawCommandHandler{
+		"frames": func(_ []string, _ string) (any, error) {
+			frameCmds.Add(1)
+			return []probe.FrameRecord{{Seq: 1, Frame: 1, Total: 4 * time.Millisecond}}, nil
+		},
+	})
+	defer upSrv.Close()
+
+	h, err := New(Config{
+		Backend:         mockB,
+		Addr:            "127.0.0.1:0",
+		CtlAddr:         "127.0.0.1:0",
+		UpstreamCtlAddr: upSrv.Addr(),
+		SHMDir:          t.TempDir(),
+		GPUPref:         "software",
+		AppName:         "LivePerfStream",
+		AlwaysShowPill:  true,
+		NowFn:           nowFn,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "PerfStream", Width: 640, Height: 480}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+	})
+
+	st := h.Store()
+	if err := h.OpenDevTools(); err != nil {
+		t.Fatalf("OpenDevTools: %v", err)
+	}
+
+	// On TabElements: maybeStreamPerfOnMain must NOT trigger perf refresh.
+	frameCmds.Store(0)
+	h.onMainSync(func() {
+		st.ActiveTab.Set(devtools.TabElements)
+		advance(200 * time.Millisecond)
+		h.maybeStreamPerfOnMain(nowFn().UnixNano())
+	})
+	time.Sleep(40 * time.Millisecond)
+	if frameCmds.Load() != 0 {
+		t.Fatalf("expected 0 perf stream refreshes on TabElements, got %d", frameCmds.Load())
+	}
+
+	// Switch to TabPerf + Live + Recording -> triggers once, throttles <100ms, triggers again >=100ms.
+	st.ActiveTab.Set(devtools.TabPerf)
+	st.PerfLive.Set(true)
+	st.PerfRecording.Set(true)
+	h.onMainSync(func() {
+		advance(200 * time.Millisecond)
+		h.maybeStreamPerfOnMain(nowFn().UnixNano())
+	})
+	waitFrames := func(want int32) {
+		dl := time.Now().Add(time.Second)
+		for time.Now().Before(dl) && frameCmds.Load() < want {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if frameCmds.Load() != want {
+			t.Fatalf("frameCmds = %d, want %d", frameCmds.Load(), want)
+		}
+	}
+	waitFrames(1)
+
+	h.onMainSync(func() {
+		advance(40 * time.Millisecond) // < 100ms throttle window -> skipped
+		h.maybeStreamPerfOnMain(nowFn().UnixNano())
+	})
+	time.Sleep(30 * time.Millisecond)
+	if frameCmds.Load() != 1 {
+		t.Fatalf("expected throttled call (<100ms) to skip, got frameCmds=%d", frameCmds.Load())
+	}
+
+	h.onMainSync(func() {
+		advance(120 * time.Millisecond) // >= 100ms -> allowed
+		h.maybeStreamPerfOnMain(nowFn().UnixNano())
+	})
+	waitFrames(2)
+
+	// Paused or non-Live must NOT trigger streaming.
+	st.PerfRecording.Set(false)
+	h.onMainSync(func() {
+		advance(200 * time.Millisecond)
+		h.maybeStreamPerfOnMain(nowFn().UnixNano())
+	})
+	time.Sleep(30 * time.Millisecond)
+	if frameCmds.Load() != 2 {
+		t.Fatalf("expected paused profiler not to stream, got frameCmds=%d", frameCmds.Load())
+	}
+}

@@ -132,6 +132,11 @@ type Store struct {
 	SelectedLayerID    *ui.State[uint32]
 	SelectedCaptureIdx *ui.State[int]
 	SelectedPerfFrame  *ui.State[int]
+	SelectedJankSeq    *ui.State[uint64]
+	PerfLive           *ui.State[bool]
+	PerfRecording      *ui.State[bool]
+	PerfZoomWindow     *ui.State[int]
+	PerfPanOffset      *ui.State[int]
 	PickerActive       *ui.State[bool]
 	ShowAuditOverlay   *ui.State[bool]
 	PinnedFlexRev      *ui.State[uint64]
@@ -187,6 +192,11 @@ func NewStore(client ctl.DevClient) *Store {
 		SelectedLayerID:    ui.NewState[uint32](0),
 		SelectedCaptureIdx: ui.NewState(-1),
 		SelectedPerfFrame:  ui.NewState(-1),
+		SelectedJankSeq:    ui.NewState[uint64](0),
+		PerfLive:           ui.NewState(true),
+		PerfRecording:      ui.NewState(true),
+		PerfZoomWindow:     ui.NewState(120),
+		PerfPanOffset:      ui.NewState(0),
 		PickerActive:       ui.NewState(false),
 		ShowAuditOverlay:   ui.NewState(false),
 		PinnedFlexRev:      ui.NewState[uint64](0),
@@ -854,23 +864,178 @@ func (s *Store) RefreshPerfSync() error {
 	return err
 }
 
+// SelectJank selects a JankFrameEntry by sequence number and highlights its matching
+// frame in the timeline window if still present.
+func (s *Store) SelectJank(seq uint64) {
+	if s == nil {
+		return
+	}
+	if s.SelectedJankSeq != nil {
+		s.SelectedJankSeq.Set(seq)
+	}
+	if seq != 0 {
+		s.mu.RLock()
+		matchIdx := -1
+		for i, fr := range s.Frames {
+			if fr.Seq == seq {
+				matchIdx = i
+				break
+			}
+		}
+		s.mu.RUnlock()
+		if matchIdx >= 0 && s.SelectedPerfFrame != nil {
+			s.SelectedPerfFrame.Set(matchIdx)
+		}
+	}
+	s.bump()
+}
+
+// ClearPerf clears accumulated frames and jank entries from the live profiler window.
+func (s *Store) ClearPerf() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.Frames = nil
+	s.JankBundle.Frames = nil
+	s.mu.Unlock()
+	if s.SelectedPerfFrame != nil {
+		s.SelectedPerfFrame.Set(-1)
+	}
+	if s.SelectedJankSeq != nil {
+		s.SelectedJankSeq.Set(0)
+	}
+	if s.PerfPanOffset != nil {
+		s.PerfPanOffset.Set(0)
+	}
+	s.bump()
+}
+
+const maxPerfFrameWindow = 480
+const maxJankEntryHistory = 64
+
+func mergeRollingFrames(existing, incoming []probe.FrameRecord, maxCap int) []probe.FrameRecord {
+	if len(incoming) == 0 {
+		return existing
+	}
+	if len(existing) == 0 {
+		if maxCap > 0 && len(incoming) > maxCap {
+			incoming = incoming[len(incoming)-maxCap:]
+		}
+		out := make([]probe.FrameRecord, len(incoming))
+		copy(out, incoming)
+		return out
+	}
+	// Reset history if sequence wrapped backwards (e.g., Process B restarted).
+	lastExistingSeq := existing[len(existing)-1].Seq
+	lastIncomingSeq := incoming[len(incoming)-1].Seq
+	if lastExistingSeq != 0 && lastIncomingSeq != 0 && lastIncomingSeq < lastExistingSeq {
+		if maxCap > 0 && len(incoming) > maxCap {
+			incoming = incoming[len(incoming)-maxCap:]
+		}
+		out := make([]probe.FrameRecord, len(incoming))
+		copy(out, incoming)
+		return out
+	}
+
+	out := make([]probe.FrameRecord, 0, min(len(existing)+len(incoming), maxCap+16))
+	idxBySeq := make(map[uint64]int, len(existing))
+	for _, fr := range existing {
+		if fr.Seq != 0 {
+			idxBySeq[fr.Seq] = len(out)
+		}
+		out = append(out, fr)
+	}
+	for _, fr := range incoming {
+		if fr.Seq != 0 {
+			if pos, ok := idxBySeq[fr.Seq]; ok {
+				out[pos] = fr
+				continue
+			}
+			idxBySeq[fr.Seq] = len(out)
+		} else {
+			// Skip exact duplicate zero-seq records when unchanged.
+			dup := false
+			for _, prev := range existing {
+				if prev.Seq == 0 && prev.Frame == fr.Frame && prev.Timestamp == fr.Timestamp {
+					dup = true
+					break
+				}
+			}
+			if dup {
+				continue
+			}
+		}
+		out = append(out, fr)
+	}
+	if maxCap > 0 && len(out) > maxCap {
+		out = out[len(out)-maxCap:]
+	}
+	return out
+}
+
+func mergeRollingJank(existing, incoming ctl.JankBundleResult, maxCap int) ctl.JankBundleResult {
+	res := existing
+	if incoming.ThresholdMS > 0 {
+		res.ThresholdMS = incoming.ThresholdMS
+	}
+	if len(incoming.Frames) == 0 {
+		return res
+	}
+	out := make([]ctl.JankFrameEntry, 0, len(existing.Frames)+len(incoming.Frames))
+	idxBySeq := make(map[uint64]int, len(existing.Frames))
+	for _, jf := range existing.Frames {
+		if jf.Seq != 0 {
+			idxBySeq[jf.Seq] = len(out)
+		}
+		out = append(out, jf)
+	}
+	for _, jf := range incoming.Frames {
+		if jf.Seq != 0 {
+			if pos, ok := idxBySeq[jf.Seq]; ok {
+				// Preserve non-empty local annotations if incoming omitted them.
+				if len(jf.DirtyScopes) == 0 {
+					jf.DirtyScopes = out[pos].DirtyScopes
+				}
+				if jf.CaptureID == 0 {
+					jf.CaptureID = out[pos].CaptureID
+				}
+				out[pos] = jf
+				continue
+			}
+			idxBySeq[jf.Seq] = len(out)
+		}
+		out = append(out, jf)
+	}
+	if maxCap > 0 && len(out) > maxCap {
+		out = out[len(out)-maxCap:]
+	}
+	res.Frames = out
+	return res
+}
+
 func (s *Store) refreshPerfData() (nextIdx int, updateIdx bool, err error) {
 	cli := s.getClient()
 	if cli == nil {
 		return 0, false, nil
 	}
-	var frames []probe.FrameRecord
-	_ = cli.DoJSON("frames 0", &frames)
+	recording := s.PerfRecording == nil || s.PerfRecording.Peek()
 
+	var frames []probe.FrameRecord
 	var jank ctl.JankBundleResult
-	_ = cli.DoJSON(ctl.CmdJankBundle+" 16", &jank)
+	if recording {
+		_ = cli.DoJSON("frames 0", &frames)
+		_ = cli.DoJSON(ctl.CmdJankBundle+" 16", &jank)
+	}
 
 	var captures []ctl.FrameCaptureSummary
 	_ = cli.DoJSON(ctl.CmdFrameCapture+" list", &captures)
 
 	s.mu.Lock()
-	s.Frames = frames
-	s.JankBundle = jank
+	if recording {
+		s.Frames = mergeRollingFrames(s.Frames, frames, maxPerfFrameWindow)
+		s.JankBundle = mergeRollingJank(s.JankBundle, jank, maxJankEntryHistory)
+	}
 	s.Captures = captures
 	if len(captures) > 0 {
 		idx := s.SelectedCaptureIdx.Peek()

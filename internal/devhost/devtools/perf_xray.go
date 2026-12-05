@@ -3,6 +3,7 @@ package devtools
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -115,6 +116,21 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 	selCapIdx := st.SelectedCaptureIdx.Get(c)
 	scrubPrim := st.ScrubMaxPrim.Get(c)
 	scrubBatch := st.ScrubMaxBatch.Get(c)
+	if st.PerfLive != nil {
+		_ = st.PerfLive.Get(c)
+	}
+	if st.PerfRecording != nil {
+		_ = st.PerfRecording.Get(c)
+	}
+	if st.SelectedJankSeq != nil {
+		_ = st.SelectedJankSeq.Get(c)
+	}
+	if st.PerfZoomWindow != nil {
+		_ = st.PerfZoomWindow.Get(c)
+	}
+	if st.PerfPanOffset != nil {
+		_ = st.PerfPanOffset.Get(c)
+	}
 
 	snap := snapshotPerfStore(st)
 
@@ -275,35 +291,170 @@ func tabItemAccessStates(ts nav.TabState) input.AccessStates {
 // -----------------------------------------------------------------------------
 
 func renderTimelineSubView(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap perfSnapshot, selFrameIdx int) {
-	start := 0
-	if len(snap.frames) > 120 {
-		start = len(snap.frames) - 120
+	zoomWin := 120
+	if st.PerfZoomWindow != nil && st.PerfZoomWindow.Peek() > 0 {
+		zoomWin = st.PerfZoomWindow.Peek()
 	}
-	window := snap.frames[start:]
+	panOff := 0
+	if st.PerfPanOffset != nil && st.PerfPanOffset.Peek() > 0 {
+		panOff = st.PerfPanOffset.Peek()
+	}
 
-	renderTimelineKPIStrip(c, snap, window)
+	totalFrames := len(snap.frames)
+	maxPan := max(totalFrames-zoomWin, 0)
+	if panOff > maxPan {
+		panOff = maxPan
+	}
+	end := max(totalFrames-panOff, 0)
+	start := max(end-zoomWin, 0)
+	window := snap.frames[start:end]
+
+	renderPerfProfilerToolbar(c, st, subView, totalFrames, zoomWin, panOff)
+	HairlineH(c.KeyStr("prof-tb-sep"))
+	renderTimelineKPIStrip(c, snap, window, start, end, totalFrames)
 	HairlineH(c.KeyStr("kpi-sep"))
 	renderTimelineHistogramAndLegend(c, st, window, start, selFrameIdx)
 	HairlineH(c.KeyStr("hist-sep"))
 	renderTimelineBreakdownAndJank(c, st, subView, snap, window, start, selFrameIdx)
 }
 
-func renderTimelineKPIStrip(c *ui.Ctx, snap perfSnapshot, window []probe.FrameRecord) {
-	var lastMS, avgMS, maxMS float32
+func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], totalFrames, zoomWin, panOff int) {
+	perfRec := st.PerfRecording == nil || st.PerfRecording.Peek()
+	perfLive := st.PerfLive != nil && st.PerfLive.Peek()
+
+	recLbl, recFg, recBg, recBorder := "● Rec", ColCoral, ColCoralFill, ColCoral.WithAlpha(0.65)
+	if !perfRec {
+		recLbl, recFg, recBg, recBorder = "❚❚ Paused", ColAmber, ColAmberFill, ColAmber.WithAlpha(0.65)
+	}
+	liveLbl, liveFg, liveBg, liveBorder := "⚡ Live", ColEmerald, ColEmeraldFill, ColEmerald.WithAlpha(0.65)
+	if !perfLive {
+		liveLbl, liveFg, liveBg, liveBorder = "Manual", ColTextMuted, ColWell, ColHairline
+	}
+
+	ui.Wrap(c.KeyStr("prof-toolbar")).W(ui.Fill).H(ui.Hug).
+		Bg(ColChrome).
+		Pad(ui.PadXY(8, 5)).
+		Gap(5).
+		Align(ui.AlignStart, ui.AlignCenter).
+		Body(func() {
+			renderActionPill(c.KeyStr("rec"), recLbl, recFg, recBg, recBorder,
+				"Toggle Frame Recording", "perf-rec-toggle", func() {
+					if st.PerfRecording != nil {
+						next := !st.PerfRecording.Peek()
+						st.PerfRecording.Set(next)
+						if next {
+							_ = st.RefreshPerf()
+						}
+					}
+				})
+			renderActionPill(c.KeyStr("live"), liveLbl, liveFg, liveBg, liveBorder,
+				"Toggle Live Frame Streaming", "perf-live-toggle", func() {
+					if st.PerfLive != nil {
+						next := !st.PerfLive.Peek()
+						st.PerfLive.Set(next)
+						if next {
+							_ = st.RefreshPerf()
+						}
+					}
+				})
+			renderActionPill(c.KeyStr("clear"), "Clear", ColTextMuted, ColWell, ColHairline,
+				"Clear Perf Timeline", "perf-clear-btn", func() {
+					st.ClearPerf()
+				})
+			renderActionPill(c.KeyStr("snap-l0"), "Snap L0", ColIce, ColIceFill, ColIce.WithAlpha(0.6),
+				"Capture FramePlan Snapshot", "perf-snap-l0-btn", func() {
+					_ = st.CaptureFrameNow()
+				})
+
+			// Zoom presets.
+			zoomPresets := []struct {
+				win   int
+				label string
+			}{
+				{60, "60f"},
+				{120, "120f"},
+				{240, "240f"},
+				{480, "All"},
+			}
+			for _, zp := range zoomPresets {
+				zp := zp
+				active := zoomWin == zp.win
+				fg, bg, br := ColTextMuted, ColWell, ColHairline
+				if active {
+					fg, bg, br = ColTextStrong, ColHaloSurface, ColHalo
+				}
+				renderActionPill(c.KeyStr(fmt.Sprintf("z%d", zp.win)), zp.label, fg, bg, br,
+					fmt.Sprintf("Zoom %s window", zp.label), fmt.Sprintf("perf-zoom-%d", zp.win), func() {
+						if st.PerfZoomWindow != nil {
+							st.PerfZoomWindow.Set(zp.win)
+						}
+						if st.PerfPanOffset != nil {
+							maxOff := max(totalFrames-zp.win, 0)
+							if st.PerfPanOffset.Peek() > maxOff {
+								st.PerfPanOffset.Set(maxOff)
+							}
+						}
+					})
+			}
+
+			// Pan controls (< / > / Latest).
+			panStep := max(zoomWin/4, 1)
+			maxPan := max(totalFrames-zoomWin, 0)
+			renderActionPill(c.KeyStr("pan-prev"), "‹", ColTextMuted, ColWell, ColHairline,
+				"Pan earlier frames", "perf-pan-prev", func() {
+					if st.PerfPanOffset != nil && maxPan > 0 {
+						st.PerfPanOffset.Set(min(st.PerfPanOffset.Peek()+panStep, maxPan))
+					}
+				})
+			renderActionPill(c.KeyStr("pan-next"), "›", ColTextMuted, ColWell, ColHairline,
+				"Pan newer frames", "perf-pan-next", func() {
+					if st.PerfPanOffset != nil {
+						st.PerfPanOffset.Set(max(st.PerfPanOffset.Peek()-panStep, 0))
+					}
+				})
+			if panOff > 0 {
+				renderActionPill(c.KeyStr("pan-latest"), "Latest", ColIce, ColIceFill, ColIce.WithAlpha(0.6),
+					"Jump to latest frames", "perf-pan-latest", func() {
+						if st.PerfPanOffset != nil {
+							st.PerfPanOffset.Set(0)
+						}
+					})
+			}
+			if subView != nil && st.ActiveCapture.CaptureID != 0 {
+				renderActionPill(c.KeyStr("cap-chip"), fmt.Sprintf("Cap #%d", st.ActiveCapture.CaptureID), ColHalo, ColHaloSurface, ColHaloMuted,
+					"Inspect latest L0 capture", "perf-toolbar-cap-chip", func() {
+						subView.Set(perfSubScrubber)
+					})
+			}
+		})
+}
+
+func renderTimelineKPIStrip(c *ui.Ctx, snap perfSnapshot, window []probe.FrameRecord, start, end, totalFrames int) {
+	var lastMS, avgMS, p95MS, maxMS float32
+	var fps float32
 	var prims, batches uint32
 	hasFrames := len(window) > 0
 	if hasFrames {
 		var sum float32
-		for _, rec := range window {
+		totals := make([]float32, len(window))
+		for i, rec := range window {
 			t := frameTotalMS(rec)
+			totals[i] = t
 			sum += t
 			if t > maxMS {
 				maxMS = t
 			}
 		}
+		slices.Sort(totals)
+		p95Idx := min(int(float64(len(totals)-1)*0.95), len(totals)-1)
+		p95MS = totals[p95Idx]
+
 		lastRec := window[len(window)-1]
 		lastMS = frameTotalMS(lastRec)
 		avgMS = sum / float32(len(window))
+		if avgMS > 0 {
+			fps = min(1000.0/avgMS, 240.0)
+		}
 		prims = lastRec.Instances
 		batches = lastRec.Draws
 	} else {
@@ -321,14 +472,19 @@ func renderTimelineKPIStrip(c *ui.Ctx, snap perfSnapshot, window []probe.FrameRe
 		budgetCol = ColCoral
 	}
 
-	lastStr, avgStr, maxStr := "--", "--", "--"
-	lastCol, avgCol, maxCol := ColTextDim, ColTextDim, ColTextDim
+	lastStr, avgStr, p95Str, maxStr, fpsStr := "--", "--", "--", "--", "--"
+	lastCol, avgCol, p95Col, maxCol := ColTextDim, ColTextDim, ColTextDim, ColTextDim
 	if hasFrames {
 		lastStr = fmt.Sprintf("%.2fms", lastMS)
 		avgStr = fmt.Sprintf("%.2fms", avgMS)
+		p95Str = fmt.Sprintf("%.2fms", p95MS)
 		maxStr = fmt.Sprintf("%.2fms", maxMS)
+		if fps > 0 {
+			fpsStr = fmt.Sprintf("%.0f", fps)
+		}
 		lastCol = frameBudgetColor(lastMS)
 		avgCol = frameBudgetColor(avgMS)
+		p95Col = frameBudgetColor(p95MS)
 		maxCol = frameBudgetColor(maxMS)
 	}
 
@@ -343,13 +499,18 @@ func renderTimelineKPIStrip(c *ui.Ctx, snap perfSnapshot, window []probe.FrameRe
 			TestID: "perf-kpi-strip",
 		}).
 		Body(func() {
+			renderMonoKV(c.KeyStr("fps"), "FPS", fpsStr, avgCol)
 			renderMonoKV(c.KeyStr("last"), "Last", lastStr, lastCol)
 			renderMonoKV(c.KeyStr("avg"), "Avg", avgStr, avgCol)
+			renderMonoKV(c.KeyStr("p95"), "P95", p95Str, p95Col)
 			renderMonoKV(c.KeyStr("max"), "Max", maxStr, maxCol)
 			renderMonoKV(c.KeyStr("budget"), "Budget", fmt.Sprintf("%.1fms", budgetMS), budgetCol)
 			renderMonoKV(c.KeyStr("prims"), "Prims", strconv.FormatUint(uint64(prims), 10), ColText)
 			renderMonoKV(c.KeyStr("batches"), "Batches", strconv.FormatUint(uint64(batches), 10), ColBlue)
 			renderMonoKV(c.KeyStr("nodes"), "Nodes", strconv.Itoa(len(snap.nodes)), ColIce)
+			if totalFrames > 0 && end > start {
+				renderMonoKV(c.KeyStr("win"), "Win", fmt.Sprintf("%d..%d/%d", start+1, end, totalFrames), ColTextMuted)
+			}
 		})
 }
 
@@ -591,6 +752,10 @@ func renderJankTriageSection(c *ui.Ctx, st *Store, subView *ui.State[perfSubView
 	if len(snap.jank.Frames) > 0 {
 		outCol, outBg = ColCoral, ColCoralFill
 	}
+	var selJankSeq uint64
+	if st.SelectedJankSeq != nil {
+		selJankSeq = st.SelectedJankSeq.Peek()
+	}
 
 	ui.Col(c.KeyStr("sec-jank")).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Body(func() {
 		ui.Row(c.KeyStr("jank-hdr")).W(ui.Fill).H(ui.Px(24)).
@@ -615,16 +780,26 @@ func renderJankTriageSection(c *ui.Ctx, st *Store, subView *ui.State[perfSubView
 			return
 		}
 
+		var selEntry *ctl.JankFrameEntry
 		for i, entry := range snap.jank.Frames {
-			renderJankRow(c.KeyInt(i), st, subView, snap, i, entry)
+			if selJankSeq != 0 && entry.Seq == selJankSeq {
+				cp := entry
+				selEntry = &cp
+			}
+			renderJankRow(c.KeyInt(i), st, subView, snap, i, entry, selJankSeq)
 			if i+1 < len(snap.jank.Frames) {
 				HairlineH(c.KeyStr("jank-sep-" + strconv.Itoa(i)))
 			}
 		}
+
+		if selEntry != nil {
+			HairlineH(c.KeyStr("jank-wf-sep"))
+			renderJankWaterfallDetailCard(c, st, subView, snap, *selEntry, thr)
+		}
 	})
 }
 
-func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap perfSnapshot, idx int, entry ctl.JankFrameEntry) {
+func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap perfSnapshot, idx int, entry ctl.JankFrameEntry, selJankSeq uint64) {
 	totalMS := float64(entry.TotalNS) / 1e6
 	phases := []struct {
 		name string
@@ -647,22 +822,37 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 		}
 	}
 
+	selected := selJankSeq != 0 && entry.Seq == selJankSeq
+	bg := ColPlate
+	if selected {
+		bg = ColActive
+	}
+
 	ui.Col(c).W(ui.Fill).H(ui.Hug).
-		Bg(ColPlate).
+		Bg(bg).
 		HoverBg(ColHover).
 		Pad(ui.PadXY(8, 5)).
 		Gap(4).
+		Focusable().
+		Cursor(input.CursorPointer).
 		Access(ui.Access{
-			Role:   input.RoleGroup,
-			Label:  fmt.Sprintf("Jank Frame %d", entry.Seq),
-			TestID: fmt.Sprintf("perf-jank-card-%d", entry.Seq),
+			Role:    input.RoleButton,
+			Label:   fmt.Sprintf("Inspect Jank Frame %d", entry.Seq),
+			TestID:  fmt.Sprintf("perf-jank-card-%d", entry.Seq),
+			Actions: input.ActionPress,
+			OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+				if kind == input.AccessPress {
+					st.SelectJank(entry.Seq)
+					return true
+				}
+				return false
+			},
 		}).
 		OnClick(func(*ui.InputEvent) {
-			for fi, fr := range snap.frames {
-				if fr.Seq == entry.Seq && entry.Seq != 0 {
-					st.SelectedPerfFrame.Set(fi)
-					break
-				}
+			if selected {
+				st.SelectJank(0)
+			} else {
+				st.SelectJank(entry.Seq)
 			}
 		}).
 		Body(func() {
@@ -670,7 +860,7 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 				Align(ui.AlignSpaceBetween, ui.AlignCenter).
 				Body(func() {
 					ui.RichText(c.KeyStr("meta"),
-						ui.TextSpan{Text: fmt.Sprintf("Seq #%d ", entry.Seq), Color: ColText},
+						ui.TextSpan{Text: fmt.Sprintf("Seq #%d ", entry.Seq), Color: ColTextStrong},
 						ui.TextSpan{Text: fmt.Sprintf("%.2fms ", totalMS), Color: ColCoral},
 						ui.TextSpan{Text: fmt.Sprintf("· Peak %s (%.1fms) · %dp/%db", topName, float64(topNS)/1e6, entry.PrimCount, entry.BatchCount), Color: ColTextMuted},
 					).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
@@ -716,6 +906,109 @@ func renderJankRow(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap pe
 					}
 				})
 			}
+		})
+}
+
+func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], snap perfSnapshot, entry ctl.JankFrameEntry, thr float64) {
+	totalNS := entry.TotalNS
+	if totalNS <= 0 {
+		totalNS = entry.BuildNS + entry.LayoutNS + entry.CommitNS + entry.CompileNS + entry.RenderNS
+	}
+	totalMS := float64(totalNS) / 1e6
+	overMS := max(totalMS-thr, 0)
+
+	phases := []struct {
+		name string
+		ns   int64
+		col  ui.Color
+	}{
+		{"Build", entry.BuildNS, ColIce},
+		{"Layout", entry.LayoutNS, ColViolet},
+		{"Commit", entry.CommitNS, ColBlue},
+		{"Compile", entry.CompileNS, ColAmber},
+		{"GPU Render", entry.RenderNS, ColEmerald},
+	}
+
+	ui.Col(c.KeyStr("jank-waterfall")).
+		W(ui.Fill).
+		H(ui.Hug).
+		Bg(ColChrome).
+		Pad(ui.PadXY(8, 7)).
+		Gap(5).
+		Border(ui.Border{Sides: [4]float32{2, 0, 0, 0}, Color: ColCoral}).
+		Access(ui.Access{
+			Role:   input.RoleGroup,
+			Label:  fmt.Sprintf("Jank Waterfall Frame %d", entry.Seq),
+			TestID: "perf-jank-waterfall",
+		}).
+		Body(func() {
+			ui.Row(c.KeyStr("wf-hdr")).W(ui.Fill).H(ui.Hug).Gap(6).
+				Align(ui.AlignSpaceBetween, ui.AlignCenter).
+				Body(func() {
+					ui.RichText(c.KeyStr("wf-title"),
+						ui.TextSpan{Text: fmt.Sprintf("WATERFALL · Seq #%d ", entry.Seq), Color: ColIce},
+						ui.TextSpan{Text: fmt.Sprintf("%.2fms ", totalMS), Color: ColCoral},
+						ui.TextSpan{Text: fmt.Sprintf("(+%.2fms > %.1fms)", overMS, thr), Color: ColTextMuted},
+					).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
+
+					renderActionPill(c.KeyStr("wf-close"), "×", ColTextMuted, ColWell, ColHairline,
+						"Close Waterfall Detail", "perf-jank-waterfall-close", func() {
+							st.SelectJank(0)
+						}).Shrink(0)
+				})
+
+			for pi, ph := range phases {
+				pct := float32(0)
+				if totalNS > 0 && ph.ns > 0 {
+					pct = min(max(float32(ph.ns)/float32(totalNS), 0.02), 1)
+				}
+				phMS := float64(ph.ns) / 1e6
+				ui.Row(c.KeyInt(100+pi)).W(ui.Fill).H(ui.Px(16)).Gap(6).
+					Align(ui.AlignStart, ui.AlignCenter).
+					Body(func() {
+						ui.Text(c.KeyStr("n"), ph.name, StyleMonoSmall()).W(ui.Px(74)).Fg(ColTextMuted).NoWrap(true).Shrink(0)
+						ui.Row(c.KeyStr("trk")).W(ui.Flex(1)).MinW(ui.Px(40)).H(ui.Px(7)).
+							Radius(3).Bg(ColWell).Border(ui.Border{Width: 1, Color: ColHairline}).Clip(ui.ClipRect).
+							Body(func() {
+								if pct > 0 {
+									ui.Box(c.KeyStr("fill")).W(ui.Pct(pct)).H(ui.Fill).Bg(ph.col)
+								}
+							})
+						ui.Text(c.KeyStr("v"), fmt.Sprintf("%.2fms", phMS), StyleMonoSmall()).
+							W(ui.Px(54)).Fg(ph.col).NoWrap(true).Shrink(0)
+					})
+			}
+
+			ui.Wrap(c.KeyStr("wf-acts")).W(ui.Fill).H(ui.Hug).Gap(5).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				renderMonoKV(c.KeyStr("wf-pb"), "Scene", fmt.Sprintf("%dp / %db", entry.PrimCount, entry.BatchCount), ColText)
+				if entry.CaptureID != 0 {
+					renderActionPill(c.KeyStr("wf-cap"), fmt.Sprintf("Inspect L0 Cap #%d →", entry.CaptureID), ColIce, ColIceFill, ColIce,
+						"Inspect in Draw-Order Scrubber", "perf-waterfall-inspect-cap", func() {
+							st.JumpToCapture(entry.CaptureID)
+							subView.Set(perfSubScrubber)
+						})
+				} else {
+					renderActionPill(c.KeyStr("wf-snap"), "Snap L0 Frame →", ColIce, ColIceFill, ColIce,
+						"Capture L0 Frame", "perf-waterfall-snap-l0", func() {
+							_ = st.CaptureFrameNow()
+							subView.Set(perfSubScrubber)
+						})
+				}
+				renderActionPill(c.KeyStr("wf-atlas"), "Atlas Memory →", ColEmerald, ColEmeraldFill, ColEmerald.WithAlpha(0.6),
+					"Open Atlas Memory", "perf-waterfall-atlas", func() {
+						subView.Set(perfSubAtlas)
+					})
+				if len(snap.nodes) > 0 {
+					firstID := uint64(snap.nodes[0].ID)
+					renderActionPill(c.KeyStr("wf-elem"), "Elements →", ColTextMuted, ColWell, ColHairline,
+						"Jump to Elements Tree", "perf-waterfall-elements", func() {
+							if st.SelectedNodeID.Peek() == 0 {
+								st.SelectNode(firstID)
+							}
+							st.ActiveTab.Set(TabElements)
+						})
+				}
+			})
 		})
 }
 
