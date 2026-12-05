@@ -319,12 +319,28 @@ func DevSegmented[T comparable](
 // DevCard renders a ruled Incipit panel card with an uppercase tracked header band
 // and a generously padded body.
 func DevCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon bool, rightSlot func(), body func()) ui.Handle {
+	return DevSpotlightCard(c, title, titleIcon, hasIcon, false, rightSlot, body)
+}
+
+// DevSpotlightCard renders a DevCard with an accented border, header tint, and
+// "LINKED" pill when spotlight is true (used after cross-pane jumps).
+func DevSpotlightCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon, spotlight bool, rightSlot func(), body func()) ui.Handle {
+	borderCol := ColHairline
+	hdrBg := ColChrome
+	titleCol := ColTextMuted
+	var borderW float32 = 1
+	if spotlight {
+		borderCol = ColIce.WithAlpha(0.85)
+		hdrBg = ColIceFill.WithAlpha(0.55)
+		titleCol = ColTextStrong
+		borderW = 1.5
+	}
 	return ui.Col(c).
 		W(ui.Fill).
 		H(ui.Hug).
 		Radius(CardRadius).
 		Bg(ColPlate).
-		Border(ui.Border{Width: 1, Color: ColHairline}).
+		Border(ui.Border{Width: borderW, Color: borderCol}).
 		Clip(ui.ClipRect).
 		Body(func() {
 			ui.Row(c.KeyStr("hdr")).
@@ -332,7 +348,7 @@ func DevCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon bool, rightSlo
 				H(ui.Px(30)).
 				Pad(ui.PadTRBL(0, 10, 0, 10)).
 				Gap(6).
-				Bg(ColChrome).
+				Bg(hdrBg).
 				Align(ui.AlignSpaceBetween, ui.AlignCenter).
 				Body(func() {
 					ui.Row(c.KeyStr("title-grp")).
@@ -348,11 +364,14 @@ func DevCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon bool, rightSlo
 								}).Shrink(0)
 							}
 							ui.Text(c.KeyStr("t"), title, StyleSection()).
-								Fg(ColTextMuted).
+								Fg(titleCol).
 								NoWrap(true).
 								Truncate(ui.TruncateEnd).
 								Shrink(1).
 								MinW(ui.Px(0))
+							if spotlight {
+								DevBadge(c.KeyStr("linked"), "LINKED", ColIce, ColIceFill, ColIce.WithAlpha(0.6)).Shrink(0)
+							}
 						})
 					if rightSlot != nil {
 						ui.Row(c.KeyStr("right")).Gap(5).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(rightSlot)
@@ -366,6 +385,69 @@ func DevCard(c *ui.Ctx, title string, titleIcon icon.Def, hasIcon bool, rightSlo
 				Gap(7).
 				Body(body)
 		})
+}
+
+// DevStatusBanner renders a compact global strip beneath the workbench header with
+// an icon, truncating message, optional primary CTA, and dismiss control.
+func DevStatusBanner(
+	c *ui.Ctx,
+	ico icon.Def,
+	msg string,
+	accent, bg ui.Color,
+	bannerTestID string,
+	primaryLabel, primaryTestID string,
+	onPrimary func(),
+	dismissLabel, dismissTestID string,
+	onDismiss func(),
+) ui.Handle {
+	h := ui.Row(c).
+		W(ui.Fill).
+		H(ui.Hug).
+		Bg(bg).
+		Pad(ui.PadXY(8, 4)).
+		Gap(6).
+		Align(ui.AlignSpaceBetween, ui.AlignCenter)
+	if bannerTestID != "" {
+		h = h.Access(ui.Access{
+			Role:   input.RoleGroup,
+			Label:  msg,
+			TestID: bannerTestID,
+		})
+	}
+	return h.Body(func() {
+		ui.Row(c.KeyStr("msg-grp")).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
+			icon.Icon(c.KeyStr("ico"), ico, icon.IconOpts{Size: 12, Color: accent}).Shrink(0)
+			ui.Text(c.KeyStr("msg"), msg, StyleMonoSmall()).
+				Fg(accent).
+				NoWrap(true).
+				Truncate(ui.TruncateEnd).
+				Shrink(1).
+				MinW(ui.Px(0))
+		})
+		ui.Row(c.KeyStr("acts")).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Shrink(0).Body(func() {
+			if primaryLabel != "" && onPrimary != nil {
+				DevButton(c.KeyStr("act"), primaryLabel, BtnToggle, DevButtonOpts{
+					Compact:   true,
+					Active:    true,
+					Accent:    accent,
+					Fill:      ColPlate,
+					TestID:    primaryTestID,
+					AriaLabel: primaryLabel,
+				}, onPrimary)
+			}
+			if onDismiss != nil {
+				lbl := dismissLabel
+				if lbl == "" {
+					lbl = "Dismiss"
+				}
+				DevIconButton(c.KeyStr("close"), icon.Close, BtnQuiet, DevButtonOpts{
+					Compact:   true,
+					TestID:    dismissTestID,
+					AriaLabel: lbl,
+				}, onDismiss)
+			}
+		})
+	})
 }
 
 // DevMetricTile renders an Incipit KPI card with uppercase micro-label and crisp tabular figure.

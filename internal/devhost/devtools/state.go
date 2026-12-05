@@ -80,6 +80,18 @@ const (
 	LensL0 TreeLens = "l0"
 )
 
+// JumpFocus tracks cross-pane navigation context so destination panes can spotlight
+// the linked item, scroll it into view, and offer a one-click Return Back chip.
+type JumpFocus struct {
+	Tab         TabID
+	SubView     string
+	TargetKey   string
+	SourceLabel string
+	BackTab     TabID
+	BackSubView string
+	Rev         uint64
+}
+
 // TokenState lists registered DevColor and DevFloat hot-patch tokens.
 type TokenState struct {
 	Colors []string `json:"colors"`
@@ -155,6 +167,11 @@ type Store struct {
 	PerfZoomWindow     *ui.State[int]
 	PerfPanOffset      *ui.State[int]
 	TimelineViewport   *ui.State[control.TimelineViewport]
+	TimelineTool       *ui.State[control.TimelineDragTool]
+	TimelineSelection  *ui.State[control.TimelineSelection]
+	PerfSubView        *ui.State[string]
+	JumpFocus          *ui.State[JumpFocus]
+	ToastMessage       *ui.State[string]
 	PickerActive       *ui.State[bool]
 	ShowAuditOverlay   *ui.State[bool]
 	PinnedFlexRev      *ui.State[uint64]
@@ -164,12 +181,13 @@ type Store struct {
 	TreeFilter         *ui.State[string]
 
 	// Host/compositor hooks triggered when user interacts inside DevTools.
-	OnHoverNodeChange  func(node *ui.DevNodeInfo)
-	OnSelectNodeChange func(node *ui.DevNodeInfo)
-	OnPickToggle       func(active bool)
+	OnHoverNodeChange   func(node *ui.DevNodeInfo)
+	OnSelectNodeChange  func(node *ui.DevNodeInfo)
+	OnPickToggle        func(active bool)
 	OnOverlayPinsChange func()
-	OnMountRequest     func(cfg ctl.MountConfig)
-	OnScrubChange      func(captureID uint64, maxPrim, maxBatch int)
+	OnMountRequest      func(cfg ctl.MountConfig)
+	OnScrubChange       func(captureID uint64, maxPrim, maxBatch int)
+	OnCopyText          func(text string)
 
 	// Pull-on-demand telemetry & inspection snapshots.
 	Capabilities ctl.Capabilities
@@ -217,6 +235,11 @@ func NewStore(client ctl.DevClient) *Store {
 		PerfZoomWindow:     ui.NewState(120),
 		PerfPanOffset:      ui.NewState(0),
 		TimelineViewport:   ui.NewState(control.TimelineViewport{Span: 120, FollowLive: true}),
+		TimelineTool:       ui.NewState(control.TimelineDragPan),
+		TimelineSelection:  ui.NewState(control.TimelineSelection{}),
+		PerfSubView:        ui.NewState("timeline"),
+		JumpFocus:          ui.NewState(JumpFocus{}),
+		ToastMessage:       ui.NewState(""),
 		PickerActive:       ui.NewState(false),
 		ShowAuditOverlay:   ui.NewState(false),
 		PinnedFlexRev:      ui.NewState[uint64](0),
@@ -404,6 +427,7 @@ func (s *Store) JumpToElement(nodeID uint64) {
 	if s == nil {
 		return
 	}
+	s.setJumpFocus(TabElements, "", fmt.Sprintf("node:%d", nodeID), "Node Inspector")
 	s.ActiveLens.Set(LensL2)
 	s.ActiveTab.Set(TabElements)
 	if nodeID != 0 {
@@ -428,9 +452,14 @@ func (s *Store) JumpToScope(scopeID uint32) {
 	}
 	s.mu.RUnlock()
 	if matchID != 0 {
-		s.JumpToElement(matchID)
+		s.setJumpFocus(TabElements, "", fmt.Sprintf("node:%d", matchID), fmt.Sprintf("Scope S%d", scopeID))
+		s.ActiveLens.Set(LensL2)
+		s.ActiveTab.Set(TabElements)
+		s.SelectNode(matchID)
+		s.bump()
 		return
 	}
+	s.setJumpFocus(TabElements, "", fmt.Sprintf("scope:%d", scopeID), fmt.Sprintf("Scope S%d", scopeID))
 	s.ActiveLens.Set(LensL2)
 	s.ActiveTab.Set(TabElements)
 	if s.TreeFilter != nil {
@@ -441,11 +470,257 @@ func (s *Store) JumpToScope(scopeID uint32) {
 
 // JumpToL1 switches to the dedicated L1 Runtime workbench tab and refreshes L1 telemetry.
 func (s *Store) JumpToL1() {
+	s.JumpToL1Section("l1-pacer", "L1 Deep Link")
+}
+
+// JumpToL1Section switches to TabL1, spotlights section ("l1-pacer"|"l1-wake"|"l1-hit"|"l1-motion"|"l1-bindings"),
+// and records cross-pane back navigation context.
+func (s *Store) JumpToL1Section(section, sourceLabel string) {
 	if s == nil {
 		return
 	}
+	if sourceLabel == "" {
+		sourceLabel = "DevTools"
+	}
+	s.setJumpFocus(TabL1, "", section, sourceLabel)
 	s.ActiveTab.Set(TabL1)
 	_ = s.RefreshL1()
+}
+
+// JumpToAtlas switches to TabPerf/Atlas sub-view with cross-pane spotlight context.
+func (s *Store) JumpToAtlas(sourceLabel string) {
+	if s == nil {
+		return
+	}
+	if sourceLabel == "" {
+		sourceLabel = "Perf"
+	}
+	s.setJumpFocus(TabPerf, "atlas", "atlas-panel", sourceLabel)
+	if s.PerfSubView != nil {
+		s.PerfSubView.Set("atlas")
+	}
+	s.ActiveTab.Set(TabPerf)
+	s.bump()
+}
+
+// JumpToControlsAudit switches to TabControls and spotlights the Layout Audit card.
+func (s *Store) JumpToControlsAudit(sourceLabel string) {
+	if s == nil {
+		return
+	}
+	if sourceLabel == "" {
+		sourceLabel = "Controls"
+	}
+	s.setJumpFocus(TabControls, "", "controls-audit", sourceLabel)
+	s.ActiveTab.Set(TabControls)
+	_ = s.RefreshControls()
+}
+
+func (s *Store) setJumpFocus(tab TabID, subView, targetKey, sourceLabel string) {
+	if s == nil || s.JumpFocus == nil {
+		return
+	}
+	curTab := s.ActiveTab.Peek()
+	curSub := ""
+	if curTab == TabPerf && s.PerfSubView != nil {
+		curSub = s.PerfSubView.Peek()
+	}
+	// Preserve existing origin when bouncing within or refining the same destination,
+	// unless switching from a genuinely different pane/sub-view.
+	backTab := curTab
+	backSub := curSub
+	prev := s.JumpFocus.Peek()
+	if curTab == tab && curSub == subView {
+		if prev.BackTab == "" {
+			return
+		}
+		backTab = prev.BackTab
+		backSub = prev.BackSubView
+	}
+	s.JumpFocus.Set(JumpFocus{
+		Tab:         tab,
+		SubView:     subView,
+		TargetKey:   targetKey,
+		SourceLabel: sourceLabel,
+		BackTab:     backTab,
+		BackSubView: backSub,
+		Rev:         prev.Rev + 1,
+	})
+}
+
+// ClearJumpFocus dismisses the active cross-pane highlight/back banner.
+func (s *Store) ClearJumpFocus() {
+	if s == nil || s.JumpFocus == nil {
+		return
+	}
+	cur := s.JumpFocus.Peek()
+	if cur.TargetKey != "" || cur.SourceLabel != "" {
+		s.JumpFocus.Set(JumpFocus{Rev: cur.Rev})
+	}
+}
+
+// JumpBack returns to the pane recorded before the latest cross-pane jump.
+func (s *Store) JumpBack() {
+	if s == nil || s.JumpFocus == nil {
+		return
+	}
+	cur := s.JumpFocus.Peek()
+	if cur.BackTab == "" {
+		s.ClearJumpFocus()
+		return
+	}
+	backTab := cur.BackTab
+	backSub := cur.BackSubView
+	s.JumpFocus.Set(JumpFocus{Rev: cur.Rev})
+	if backTab == TabPerf && backSub != "" && s.PerfSubView != nil {
+		s.PerfSubView.Set(backSub)
+	}
+	s.ActiveTab.Set(backTab)
+	s.bump()
+}
+
+// ExitScrub restores normal live frame rendering cleanly from any DevTools pane.
+func (s *Store) ExitScrub() {
+	if s == nil {
+		return
+	}
+	if s.ScrubMaxPrim.Peek() < 0 && s.ScrubMaxBatch.Peek() < 0 {
+		return
+	}
+	s.SetScrubLimit(-1, -1)
+	s.bump()
+}
+
+// CopyText copies text via the host clipboard hook or devtools fallback and sets a status toast.
+func (s *Store) CopyText(text, toast string) {
+	if s == nil {
+		return
+	}
+	if s.OnCopyText != nil && text != "" {
+		s.OnCopyText(text)
+	} else if text != "" {
+		devCopyClipboard(text)
+	}
+	if toast != "" && s.ToastMessage != nil {
+		s.ToastMessage.Set(toast)
+	}
+}
+
+// ClearToast dismisses the current status toast banner.
+func (s *Store) ClearToast() {
+	if s != nil && s.ToastMessage != nil && s.ToastMessage.Peek() != "" {
+		s.ToastMessage.Set("")
+	}
+}
+
+// ExportPerfTraceJSON serializes buffered frames (or active selection slice), jank bundles,
+// and L1/capture summaries into formatted JSON, copies it to clipboard, and shows a toast.
+func (s *Store) ExportPerfTraceJSON() (string, error) {
+	if s == nil {
+		return "", fmt.Errorf("store is nil")
+	}
+	s.mu.RLock()
+	frames := make([]probe.FrameRecord, len(s.Frames))
+	copy(frames, s.Frames)
+	janks := s.JankBundle
+	if len(s.JankBundle.Frames) > 0 {
+		janks.Frames = make([]ctl.JankFrameEntry, len(s.JankBundle.Frames))
+		copy(janks.Frames, s.JankBundle.Frames)
+	}
+	caps := make([]ctl.FrameCaptureSummary, len(s.Captures))
+	copy(caps, s.Captures)
+	activeCap := s.ActiveCapture
+	l1 := s.L1State
+	atlas := s.Atlas
+	s.mu.RUnlock()
+
+	sliceLabel := "all"
+	exportFrames := frames
+	if s.TimelineSelection != nil {
+		sel := s.TimelineSelection.Peek().Normalized(len(frames))
+		if sel.Active {
+			exportFrames = frames[sel.Start : sel.End+1]
+			sliceLabel = fmt.Sprintf("%d..%d", sel.Start+1, sel.End+1)
+		}
+	}
+
+	payloadStruct := struct {
+		ExportedAt    string                    `json:"exported_at"`
+		Slice         string                    `json:"slice"`
+		FrameCount    int                       `json:"frame_count"`
+		Frames        []probe.FrameRecord       `json:"frames"`
+		JankBundle    ctl.JankBundleResult      `json:"jank_bundle"`
+		Captures      []ctl.FrameCaptureSummary `json:"captures,omitempty"`
+		ActiveCapture ctl.FrameCaptureSummary   `json:"active_capture,omitempty"`
+		L1State       ctl.L1StateResult         `json:"l1_state,omitempty"`
+		Atlas         AtlasSnapshot             `json:"atlas,omitempty"`
+	}{
+		ExportedAt:    time.Now().UTC().Format(time.RFC3339),
+		Slice:         sliceLabel,
+		FrameCount:    len(exportFrames),
+		Frames:        exportFrames,
+		JankBundle:    janks,
+		Captures:      caps,
+		ActiveCapture: activeCap,
+		L1State:       l1,
+		Atlas:         atlas,
+	}
+	raw, err := json.MarshalIndent(payloadStruct, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	text := string(raw)
+	s.CopyText(text, fmt.Sprintf("Copied Perf JSON (%d frames [%s], %d janks · %.1f KB)",
+		len(exportFrames), sliceLabel, len(janks.Frames), float64(len(raw))/1024.0))
+	return text, nil
+}
+
+// ExportCaptureJSON dumps detailed primitives/layers/batches for captureID (or ActiveCapture),
+// copies JSON to clipboard, and shows a confirmation toast.
+func (s *Store) ExportCaptureJSON(captureID uint64) (string, error) {
+	if s == nil {
+		return "", fmt.Errorf("store is nil")
+	}
+	cli := s.getClient()
+	var dump ctl.FrameCaptureDump
+	gotDump := false
+	if cli != nil {
+		cmd := ctl.CmdFrameCapture + " dump"
+		if captureID != 0 {
+			cmd = fmt.Sprintf("%s dump %d", ctl.CmdFrameCapture, captureID)
+		}
+		if err := cli.DoJSON(cmd, &dump); err == nil && (dump.Summary.CaptureID != 0 || len(dump.Primitives) > 0) {
+			gotDump = true
+		}
+	}
+	if !gotDump {
+		s.mu.RLock()
+		sum := s.ActiveCapture
+		if captureID != 0 {
+			for _, cp := range s.Captures {
+				if cp.CaptureID == captureID {
+					sum = cp
+					break
+				}
+			}
+		}
+		s.mu.RUnlock()
+		dump = ctl.FrameCaptureDump{
+			Summary:     sum,
+			Primitives:  []ctl.PixelPrimHit{},
+			Layers:      sum.Layers,
+			Batches:     sum.Batches,
+			DamageRects: sum.DamageRects,
+		}
+	}
+	raw, err := json.MarshalIndent(dump, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	text := string(raw)
+	s.CopyText(text, fmt.Sprintf("Copied Cap #%d JSON (%d prims, %d batches · %.1f KB)",
+		dump.Summary.CaptureID, len(dump.Primitives), len(dump.Batches), float64(len(raw))/1024.0))
+	return text, nil
 }
 
 // SyncTimelineViewport updates TimelineViewport and mirrors integer PerfZoomWindow /
@@ -513,13 +788,18 @@ func (s *Store) JumpToJank(seq uint64) {
 
 // JumpToLayer switches into the X-Ray / L0 view focused on layerID.
 func (s *Store) JumpToLayer(layerID uint32) {
+	s.setJumpFocus(TabElements, "", fmt.Sprintf("layer:%d", layerID), fmt.Sprintf("Layer #%d", layerID))
 	s.SelectedLayerID.Set(layerID)
 	s.ActiveLens.Set(LensL0)
 	s.ActiveTab.Set(TabElements)
 }
 
-// JumpToCapture switches to Perf & X-Ray inspecting captureID (resetting scrub limits).
+// JumpToCapture switches to Perf & X-Ray Scrubber inspecting captureID (resetting scrub limits).
 func (s *Store) JumpToCapture(captureID uint64) {
+	s.setJumpFocus(TabPerf, "scrubber", fmt.Sprintf("cap:%d", captureID), fmt.Sprintf("Capture #%d", captureID))
+	if s.PerfSubView != nil {
+		s.PerfSubView.Set("scrubber")
+	}
 	s.ActiveTab.Set(TabPerf)
 	s.mu.Lock()
 	found := -1
@@ -540,8 +820,12 @@ func (s *Store) JumpToCapture(captureID uint64) {
 	s.bump()
 }
 
-// JumpToPixel queries explain-pixel for (x, y) and switches to Perf & X-Ray.
+// JumpToPixel queries explain-pixel for (x, y) and switches to Perf & X-Ray Pixel sub-view.
 func (s *Store) JumpToPixel(x, y int) error {
+	s.setJumpFocus(TabPerf, "pixel", fmt.Sprintf("pixel:%d:%d", x, y), fmt.Sprintf("Pixel (%d,%d)", x, y))
+	if s.PerfSubView != nil {
+		s.PerfSubView.Set("pixel")
+	}
 	s.ActiveTab.Set(TabPerf)
 	var res ctl.ExplainPixelResult
 	var rpcErr error

@@ -157,6 +157,13 @@ func (m *mountManager) ensureStore() *devtools.Store {
 		m.h.syncOverlayFromMount()
 		m.h.requestOrRenderOverlay()
 	}
+	st.OnCopyText = func(txt string) {
+		if m.h != nil && m.h.b != nil {
+			if cb := m.h.b.Clipboard(); cb != nil {
+				cb.WriteText(txt)
+			}
+		}
+	}
 	return st
 }
 

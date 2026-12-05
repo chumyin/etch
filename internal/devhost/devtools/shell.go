@@ -151,13 +151,26 @@ func renderShell(c *ui.Ctx, st *Store) {
 	activeTab := st.ActiveTab.Get(c)
 	pickerOn := st.PickerActive.Get(c)
 	curMount := st.Mount.Get(c)
+	scrubPrim := st.ScrubMaxPrim.Get(c)
+	scrubBatch := st.ScrubMaxBatch.Get(c)
+	var jumpFocus JumpFocus
+	if st.JumpFocus != nil {
+		jumpFocus = st.JumpFocus.Get(c)
+	}
+	var toastMsg string
+	if st.ToastMessage != nil {
+		toastMsg = st.ToastMessage.Get(c)
+	}
 
 	st.mu.RLock()
 	caps := st.Capabilities
 	auditLayout := st.AuditLayout
+	activeCap := st.ActiveCapture
 	env := st.Env
 	lastErr := st.LastError
 	st.mu.RUnlock()
+
+	scrubActive := scrubPrim >= 0 || scrubBatch >= 0
 
 	ui.Col(c.KeyStr("devtools-root")).
 		Fill().
@@ -167,9 +180,93 @@ func renderShell(c *ui.Ctx, st *Store) {
 			Label:  "Etch DevTools Workbench",
 			TestID: "devtools-workbench",
 		}).
+		OnKeyDown(func(ev *ui.InputEvent) {
+			if ev == nil || ev.Key != input.KeyEscape {
+				return
+			}
+			if st.ScrubMaxPrim.Peek() >= 0 || st.ScrubMaxBatch.Peek() >= 0 {
+				st.ExitScrub()
+				ev.StopPropagation()
+				return
+			}
+			if st.ToastMessage != nil && st.ToastMessage.Peek() != "" {
+				st.ClearToast()
+				ev.StopPropagation()
+				return
+			}
+			if st.JumpFocus != nil && st.JumpFocus.Peek().TargetKey != "" {
+				st.ClearJumpFocus()
+				ev.StopPropagation()
+			}
+		}).
 		Body(func() {
 			renderWorkbenchHeader(c, st, activeTab, pickerOn, curMount, caps, auditLayout, env)
 			HairlineH(c.KeyStr("hdr-sep"))
+
+			if scrubActive {
+				var msg string
+				switch {
+				case scrubBatch >= 0:
+					msg = fmt.Sprintf("SCRUBBING Cap #%d · Batch #%d (Frozen)", activeCap.CaptureID, scrubBatch)
+				default:
+					msg = fmt.Sprintf("SCRUBBING Cap #%d · Prim 0..%d (Frozen)", activeCap.CaptureID, scrubPrim)
+				}
+				DevStatusBanner(
+					c.KeyStr("scrub-banner"),
+					icon.Film,
+					msg,
+					ColAmber,
+					ColAmberFill,
+					"devtools-scrub-banner",
+					"Exit to Live",
+					"devtools-scrub-exit-banner",
+					func() {
+						st.ExitScrub()
+					},
+					"", "", nil,
+				)
+				HairlineH(c.KeyStr("scrub-banner-sep"))
+			}
+
+			if jumpFocus.SourceLabel != "" && jumpFocus.TargetKey != "" && jumpFocus.BackTab != "" {
+				DevStatusBanner(
+					c.KeyStr("jump-banner"),
+					icon.RotateCcw,
+					"From "+jumpFocus.SourceLabel,
+					ColIce,
+					ColIceFill.WithAlpha(0.75),
+					"devtools-jump-banner",
+					"Back",
+					"devtools-jump-back",
+					func() {
+						st.JumpBack()
+					},
+					"Dismiss jump context",
+					"devtools-jump-dismiss",
+					func() {
+						st.ClearJumpFocus()
+					},
+				)
+				HairlineH(c.KeyStr("jump-banner-sep"))
+			}
+
+			if toastMsg != "" {
+				DevStatusBanner(
+					c.KeyStr("toast-banner"),
+					icon.Check,
+					toastMsg,
+					ColEmerald,
+					ColEmeraldFill,
+					"devtools-toast-banner",
+					"", "", nil,
+					"Dismiss notification",
+					"devtools-toast-dismiss",
+					func() {
+						st.ClearToast()
+					},
+				)
+				HairlineH(c.KeyStr("toast-banner-sep"))
+			}
 
 			if lastErr != "" {
 				renderErrorStrip(c, st, lastErr)

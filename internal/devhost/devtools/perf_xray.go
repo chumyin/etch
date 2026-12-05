@@ -90,6 +90,7 @@ type perfTabRouter struct {
 	initDone        bool
 	lastPixelKey    string
 	lastScrubActive bool
+	lastStoreSub    string
 }
 
 type perfSnapshot struct {
@@ -166,14 +167,44 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 	if st.TimelineViewport != nil {
 		_ = st.TimelineViewport.Get(c)
 	}
+	if st.TimelineTool != nil {
+		_ = st.TimelineTool.Get(c)
+	}
+	if st.TimelineSelection != nil {
+		_ = st.TimelineSelection.Get(c)
+	}
+	storeSub := ""
+	if st.PerfSubView != nil {
+		storeSub = st.PerfSubView.Get(c)
+	}
 
 	snap := snapshotPerfStore(st)
 
 	router := ui.Use(c, func() *perfTabRouter {
+		initSub := perfSubTimeline
+		if storeSub != "" {
+			initSub = perfSubView(storeSub)
+		}
 		return &perfTabRouter{
-			sub: ui.NewState(perfSubTimeline),
+			sub:          ui.NewState(initSub),
+			lastStoreSub: storeSub,
 		}
 	})
+
+	if storeSub != "" && storeSub != router.lastStoreSub {
+		router.lastStoreSub = storeSub
+		if router.sub.Peek() != perfSubView(storeSub) {
+			router.sub.Set(perfSubView(storeSub))
+		}
+	} else if st.PerfSubView != nil {
+		curLocal := string(router.sub.Peek())
+		if curLocal != router.lastStoreSub {
+			router.lastStoreSub = curLocal
+			if st.PerfSubView.Peek() != curLocal {
+				st.PerfSubView.Set(curLocal)
+			}
+		}
+	}
 
 	pxKey, hasPx := pixelExplainKey(snap.pixel)
 	scrubActive := scrubPrim >= 0 || scrubBatch >= 0
@@ -181,16 +212,27 @@ func renderPerfXRayTab(c *ui.Ctx, st *Store) {
 		router.initDone = true
 		router.lastPixelKey = pxKey
 		router.lastScrubActive = scrubActive
+		if hasPx && storeSub == "" && router.sub.Peek() == perfSubTimeline {
+			router.sub.Set(perfSubPixel)
+		}
 	} else {
 		if hasPx && pxKey != router.lastPixelKey {
 			router.lastPixelKey = pxKey
 			if router.sub.Peek() != perfSubPixel {
 				router.sub.Set(perfSubPixel)
+				if st.PerfSubView != nil {
+					st.PerfSubView.Set(string(perfSubPixel))
+					router.lastStoreSub = string(perfSubPixel)
+				}
 			}
 		}
 		if scrubActive && !router.lastScrubActive {
 			if router.sub.Peek() != perfSubScrubber {
 				router.sub.Set(perfSubScrubber)
+				if st.PerfSubView != nil {
+					st.PerfSubView.Set(string(perfSubScrubber))
+					router.lastStoreSub = string(perfSubScrubber)
+				}
 			}
 		}
 		router.lastScrubActive = scrubActive
@@ -464,6 +506,45 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 					}, func() {
 						st.ClearPerf()
 					})
+					ToolbarDivider(c.KeyStr("div-tool"))
+					curTool := control.TimelineDragPan
+					if st.TimelineTool != nil {
+						curTool = st.TimelineTool.Peek()
+					}
+					DevButton(c.KeyStr("tool-pan"), "Pan", BtnToggle, DevButtonOpts{
+						Compact:   true,
+						Active:    curTool == control.TimelineDragPan,
+						Accent:    ColIce,
+						Fill:      ColIceFill,
+						TestID:    "perf-tool-pan",
+						AriaLabel: "Pan Timeline Drag Tool",
+					}, func() {
+						if st.TimelineTool != nil {
+							st.TimelineTool.Set(control.TimelineDragPan)
+						}
+					})
+					DevButton(c.KeyStr("tool-sel"), "Select", BtnToggle, DevButtonOpts{
+						Compact:   true,
+						Active:    curTool == control.TimelineDragSelect,
+						Accent:    ColIce,
+						Fill:      ColIceFill,
+						TestID:    "perf-tool-select",
+						AriaLabel: "Range Select Timeline Tool",
+					}, func() {
+						if st.TimelineTool != nil {
+							st.TimelineTool.Set(control.TimelineDragSelect)
+						}
+					})
+					DevButton(c.KeyStr("export"), "Export", BtnSecondary, DevButtonOpts{
+						Icon:      icon.Copy,
+						HasIcon:   true,
+						Compact:   true,
+						TestID:    "perf-export-json",
+						AriaLabel: "Export Perf Trace JSON",
+					}, func() {
+						_, _ = st.ExportPerfTraceJSON()
+					})
+					DevBadge(c.KeyStr("buf-cap"), fmt.Sprintf("%d/%df", totalFrames, maxPerfFrameWindow), ColTextMuted, ColWell, ColHairline)
 				})
 
 			// Group 2: Timeline zoom presets, +/- interactive zoom, pan, and follow live.
@@ -725,6 +806,14 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, subView *ui.State[pe
 	chartMax := max(float32(20.0), peakMS*1.15)
 	minSpan := 8.0
 	maxSpan := float64(max(len(samples), 8))
+	dragTool := control.TimelineDragPan
+	if st.TimelineTool != nil {
+		dragTool = st.TimelineTool.Peek()
+	}
+	var activeSel control.TimelineSelection
+	if st.TimelineSelection != nil {
+		activeSel = st.TimelineSelection.Peek().Normalized(len(snap.frames))
+	}
 
 	ui.Col(c.KeyStr("hist-sec")).W(ui.Fill).H(ui.Hug).
 		Bg(ColPlate).
@@ -745,6 +834,9 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, subView *ui.State[pe
 				BarGap:         1,
 				Radius:         1.5,
 				SelectedIndex:  selFrameIdx,
+				DragTool:       dragTool,
+				Selection:      activeSel,
+				SelectionColor: ColIce.WithAlpha(0.20),
 				SelectedColor:  ColIceFill,
 				HoverColor:     ui.RGBA(1, 1, 1, 0.14),
 				CrosshairColor: ColIce.WithAlpha(0.70),
@@ -772,6 +864,11 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, subView *ui.State[pe
 						st.SelectedJankSeq.Set(seq)
 					}
 				},
+				OnSelectionChange: func(sel control.TimelineSelection) {
+					if st.TimelineSelection != nil {
+						st.TimelineSelection.Set(sel)
+					}
+				},
 				OnMarkerClick: func(markerIdx, sampleIdx int) {
 					_ = markerIdx
 					st.SelectedPerfFrame.Set(sampleIdx)
@@ -784,11 +881,100 @@ func renderTimelineHistogramAndLegend(c *ui.Ctx, st *Store, subView *ui.State[pe
 				},
 			})
 
+			if activeSel.Active && activeSel.End < len(snap.frames) {
+				renderTimelineSelectionBar(c, st, snap.frames, activeSel)
+			}
+
 			renderPhaseLegendWrap(c)
-			ui.Text(c.KeyStr("hint"), "Drag to pan · Wheel to zoom · Minimap to scrub", StyleMonoSmall()).
+			ui.Text(c.KeyStr("hint"), "Drag to pan (Shift+Drag or Select tool for range) · Wheel to zoom · Minimap to scrub", StyleMonoSmall()).
 				W(ui.Fill).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd)
 		})
 	_ = subView
+}
+
+func renderTimelineSelectionBar(c *ui.Ctx, st *Store, frames []probe.FrameRecord, sel control.TimelineSelection) {
+	slice := frames[sel.Start : sel.End+1]
+	if len(slice) == 0 {
+		return
+	}
+	var sum, maxV float32
+	janks := 0
+	vals := make([]float32, len(slice))
+	for i, rec := range slice {
+		v := frameTotalMS(rec)
+		vals[i] = v
+		sum += v
+		if v > maxV {
+			maxV = v
+		}
+		if rec.Flags&probe.FrameFlagJank != 0 || v > 16.6 {
+			janks++
+		}
+	}
+	slices.Sort(vals)
+	avgV := sum / float32(len(slice))
+	p95V := vals[min(int(float64(len(vals)-1)*0.95), len(vals)-1)]
+
+	jankCol := ColEmerald
+	if janks > 0 {
+		jankCol = ColCoral
+	}
+
+	ui.Wrap(c.KeyStr("sel-bar")).W(ui.Fill).H(ui.Hug).
+		Bg(ColIceFill.WithAlpha(0.55)).
+		Pad(ui.PadXY(8, 5)).
+		Gap(6).
+		Radius(CtrlRadius).
+		Border(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.5)}).
+		Align(ui.AlignSpaceBetween, ui.AlignCenter).
+		Access(ui.Access{
+			Role:   input.RoleGroup,
+			Label:  "Timeline Range Selection",
+			TestID: "perf-selection-bar",
+		}).
+		Body(func() {
+			ui.Wrap(c.KeyStr("stats")).Gap(8).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+				DevBadge(c.KeyStr("rng"), fmt.Sprintf("Slice %d..%d (%df)", sel.Start+1, sel.End+1, len(slice)), ColIce, ColChrome, ColIce.WithAlpha(0.5))
+				renderMonoKV(c.KeyStr("avg"), "Avg", fmt.Sprintf("%.2fms", avgV), ColTextStrong)
+				renderMonoKV(c.KeyStr("p95"), "P95", fmt.Sprintf("%.2fms", p95V), frameBudgetColor(p95V))
+				renderMonoKV(c.KeyStr("max"), "Max", fmt.Sprintf("%.2fms", maxV), frameBudgetColor(maxV))
+				renderMonoKV(c.KeyStr("tot"), "Sum", fmt.Sprintf("%.1fms", sum), ColTextMuted)
+				renderMonoKV(c.KeyStr("jnk"), "Jank", strconv.Itoa(janks), jankCol)
+			})
+			ui.Row(c.KeyStr("acts")).Gap(4).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+				DevButton(c.KeyStr("zoom"), "Zoom Slice", BtnPrimary, DevButtonOpts{
+					Icon:      icon.ZoomIn,
+					HasIcon:   true,
+					Compact:   true,
+					TestID:    "perf-sel-zoom",
+					AriaLabel: "Zoom Timeline to Selected Range",
+				}, func() {
+					st.SyncTimelineViewport(control.TimelineViewport{
+						Start:      float64(sel.Start),
+						Span:       max(float64(sel.Count()), 8),
+						FollowLive: false,
+					})
+				})
+				DevButton(c.KeyStr("exp"), "Export", BtnSecondary, DevButtonOpts{
+					Icon:      icon.Copy,
+					HasIcon:   true,
+					Compact:   true,
+					TestID:    "perf-sel-export",
+					AriaLabel: "Export Selected Range JSON",
+				}, func() {
+					_, _ = st.ExportPerfTraceJSON()
+				})
+				DevIconButton(c.KeyStr("clr"), icon.Close, BtnQuiet, DevButtonOpts{
+					Compact:   true,
+					TestID:    "perf-sel-clear",
+					AriaLabel: "Clear Timeline Selection",
+				}, func() {
+					if st.TimelineSelection != nil {
+						st.TimelineSelection.Set(control.TimelineSelection{})
+					}
+				})
+			})
+		})
 }
 
 func renderPhaseLegendWrap(c *ui.Ctx) {
@@ -1348,7 +1534,11 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 					TestID:    "perf-waterfall-l1",
 					AriaLabel: "Open L1 Runtime tab",
 				}, func() {
-					st.JumpToL1()
+					target := "l1-pacer"
+					if entry.RootRebuild || entry.RebuiltScopes > 0 || entry.WakeReason != "" {
+						target = "l1-wake"
+					}
+					st.JumpToL1Section(target, fmt.Sprintf("Perf Jank #%d", entry.Seq))
 				})
 				DevButton(c.KeyStr("wf-atlas"), "Atlas Memory", BtnSecondary, DevButtonOpts{
 					Icon:      icon.Grid,
@@ -1358,7 +1548,7 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 					TestID:    "perf-waterfall-atlas",
 					AriaLabel: "Open Atlas Memory",
 				}, func() {
-					subView.Set(perfSubAtlas)
+					st.JumpToAtlas(fmt.Sprintf("Perf Jank #%d", entry.Seq))
 				})
 				if len(snap.nodes) > 0 {
 					firstID := uint64(snap.nodes[0].ID)
@@ -1370,10 +1560,11 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 						TestID:    "perf-waterfall-elements",
 						AriaLabel: "Jump to Elements Tree",
 					}, func() {
-						if st.SelectedNodeID.Peek() == 0 {
-							st.SelectNode(firstID)
+						id := st.SelectedNodeID.Peek()
+						if id == 0 {
+							id = firstID
 						}
-						st.ActiveTab.Set(TabElements)
+						st.JumpToElement(id)
 					})
 				}
 			})
@@ -1404,44 +1595,97 @@ func selectScopeNodeOrFilter(st *Store, nodes []ui.DevNodeInfo, scope string) {
 // -----------------------------------------------------------------------------
 
 func renderScrubberSubView(c *ui.Ctx, st *Store, snap perfSnapshot, selCapIdx, scrubPrim, scrubBatch int) {
-	// Capture toolbar wrapping cleanly at 320px.
-	ui.Wrap(c.KeyStr("cap-bar")).W(ui.Fill).H(ui.Hug).
-		Bg(ColChrome).
-		Pad(ui.PadXY(8, 6)).
-		Gap(5).
-		Align(ui.AlignStart, ui.AlignCenter).
-		Body(func() {
-			for i, cp := range snap.captures {
-				cp := cp
-				active := cp.CaptureID == snap.activeCap.CaptureID || i == selCapIdx
-				bg, borderCol, fg := ColWell, ColHairline, ColTextMuted
-				if active {
-					bg, borderCol, fg = ColIceFill, ColIce, ColIce
-				}
-				renderActionPill(c.KeyU64(cp.CaptureID),
-					fmt.Sprintf("Cap #%d · %dp/%db", cp.CaptureID, cp.PrimCount, cp.BatchCount),
-					fg, bg, borderCol,
-					fmt.Sprintf("Capture #%d", cp.CaptureID),
-					fmt.Sprintf("perf-capture-chip-%d", cp.CaptureID),
-					func() {
-						st.JumpToCapture(cp.CaptureID)
-					})
-			}
-			renderActionPill(c.KeyStr("capture-now"), "Capture Now", ColIce, ColIceFill, ColIce,
-				"Capture Frame", "perf-capture-now", func() {
-					_ = st.CaptureFrameNow()
-				})
-			renderActionPill(c.KeyStr("reset"), "Reset", ColTextMuted, ColWell, ColBorder,
-				"Reset Full Frame", "perf-scrub-reset", func() {
-					st.SetScrubLimit(-1, -1)
-				})
-		})
-	HairlineH(c.KeyStr("cap-bar-sep"))
-
+	scrubbing := scrubPrim >= 0 || scrubBatch >= 0
 	capSum := snap.activeCap
 	hasCap := capSum.CaptureID != 0 || capSum.PrimCount > 0 || len(capSum.Batches) > 0 || len(capSum.Layers) > 0
+
+	// Clear Capture ↔ Scrub Mode header & action bar.
+	ui.Col(c.KeyStr("cap-bar-col")).W(ui.Fill).H(ui.Hug).Bg(ColChrome).Pad(ui.PadXY(10, 8)).Gap(6).Body(func() {
+		ui.Wrap(c.KeyStr("cap-status")).W(ui.Fill).H(ui.Hug).Gap(6).
+			Align(ui.AlignSpaceBetween, ui.AlignCenter).
+			Body(func() {
+				ui.Row(c.KeyStr("mode-grp")).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Shrink(1).MinW(ui.Px(0)).Body(func() {
+					if scrubbing {
+						DevBadge(c.KeyStr("mode"), fmt.Sprintf("FROZEN SCRUB · Cap #%d", capSum.CaptureID), ColAmber, ColAmberFill, ColAmber.WithAlpha(0.7))
+					} else if hasCap {
+						DevBadge(c.KeyStr("mode"), fmt.Sprintf("LIVE · Cap #%d Selected", capSum.CaptureID), ColIce, ColIceFill, ColIce.WithAlpha(0.5))
+					} else {
+						DevBadge(c.KeyStr("mode"), "NO CAPTURE", ColTextDim, ColWell, ColHairline)
+					}
+					if len(snap.captures) > 0 {
+						DevBadge(c.KeyStr("ring"), fmt.Sprintf("%d/8 FIFO", len(snap.captures)), ColTextMuted, ColWell, ColHairline)
+					}
+				})
+
+				ui.Wrap(c.KeyStr("acts")).Gap(5).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+					DevButton(c.KeyStr("capture-now"), "Capture Now", BtnPrimary, DevButtonOpts{
+						Icon:      icon.Camera,
+						HasIcon:   true,
+						Compact:   true,
+						TestID:    "perf-capture-now",
+						AriaLabel: "Capture Frame",
+					}, func() {
+						_ = st.CaptureFrameNow()
+					})
+					if hasCap {
+						DevButton(c.KeyStr("export"), "Export", BtnSecondary, DevButtonOpts{
+							Icon:      icon.Copy,
+							HasIcon:   true,
+							Compact:   true,
+							TestID:    "perf-scrub-export",
+							AriaLabel: "Export Capture JSON",
+						}, func() {
+							_, _ = st.ExportCaptureJSON(capSum.CaptureID)
+						})
+					}
+					resetVariant := BtnQuiet
+					resetLbl := "Reset"
+					if scrubbing {
+						resetVariant = BtnDanger
+						resetLbl = "Exit to Live"
+					}
+					DevButton(c.KeyStr("reset"), resetLbl, resetVariant, DevButtonOpts{
+						Icon:      icon.Close,
+						HasIcon:   scrubbing,
+						Compact:   true,
+						TestID:    "perf-scrub-reset",
+						AriaLabel: "Reset Full Frame",
+					}, func() {
+						st.ExitScrub()
+						if !scrubbing {
+							st.SetScrubLimit(-1, -1)
+						}
+					})
+				})
+			})
+
+		if len(snap.captures) > 0 {
+			ui.Wrap(c.KeyStr("cap-bar")).W(ui.Fill).H(ui.Hug).Gap(5).
+				Align(ui.AlignStart, ui.AlignCenter).
+				Body(func() {
+					for i, cp := range snap.captures {
+						cp := cp
+						active := cp.CaptureID == capSum.CaptureID || i == selCapIdx
+						DevButton(c.KeyU64(cp.CaptureID), fmt.Sprintf("Cap #%d · %dp/%db", cp.CaptureID, cp.PrimCount, cp.BatchCount), BtnToggle, DevButtonOpts{
+							Icon:      icon.Film,
+							HasIcon:   true,
+							Compact:   true,
+							Active:    active,
+							Accent:    ColIce,
+							Fill:      ColIceFill,
+							TestID:    fmt.Sprintf("perf-capture-chip-%d", cp.CaptureID),
+							AriaLabel: fmt.Sprintf("Capture #%d", cp.CaptureID),
+						}, func() {
+							st.JumpToCapture(cp.CaptureID)
+						})
+					}
+				})
+		}
+	})
+	HairlineH(c.KeyStr("cap-bar-sep"))
+
 	if !hasCap {
-		ui.Row(c.KeyStr("no-cap")).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(8, 10)).Body(func() {
+		ui.Row(c.KeyStr("no-cap")).W(ui.Fill).H(ui.Hug).Pad(ui.PadXY(10, 12)).Body(func() {
 			ui.Text(c, "No active FramePlan capture — click Capture Now to snapshot primitives and batches.", StyleMonoSmall()).
 				Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
 		})
@@ -1570,7 +1814,7 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 		effectiveCur = min(cfg.curVal, upper)
 	}
 
-	ui.Col(c.KeyStr("col-" + cfg.decTestID)).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(8, 5)).Gap(3).Body(func() {
+	ui.Col(c.KeyStr("col-" + cfg.decTestID)).W(ui.Fill).H(ui.Hug).Bg(ColPlate).Pad(ui.PadXY(10, 7)).Gap(4).Body(func() {
 		ui.Row(c.KeyStr("hdr")).W(ui.Fill).H(ui.Hug).
 			Align(ui.AlignSpaceBetween, ui.AlignCenter).Gap(6).Body(func() {
 			ui.RichText(c.KeyStr("lbl"),
@@ -1579,6 +1823,15 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 			).TextStyle(StyleMonoSmall()).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 
 			ui.Row(c.KeyStr("steppers")).H(ui.Hug).Gap(4).Shrink(0).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
+				if upper >= 10 {
+					renderActionPill(c.KeyStr("dec10"), "-10", ColTextMuted, ColWell, ColBorder,
+						"Decrease "+cfg.title+" by 10", cfg.decTestID+"10", func() {
+							if cfg.disabled {
+								return
+							}
+							cfg.onSet(max(effectiveCur-10, 0))
+						})
+				}
 				renderActionPill(c.KeyStr("dec"), "-", ColText, ColWell, ColBorder,
 					"Decrease "+cfg.title, cfg.decTestID, func() {
 						if cfg.disabled {
@@ -1593,34 +1846,47 @@ func renderScrubberSlider(c *ui.Ctx, cfg scrubberSliderCfg) {
 						}
 						cfg.onSet(min(effectiveCur+1, upper))
 					})
+				if upper >= 10 {
+					renderActionPill(c.KeyStr("inc10"), "+10", ColTextMuted, ColWell, ColBorder,
+						"Increase "+cfg.title+" by 10", cfg.incTestID+"10", func() {
+							if cfg.disabled {
+								return
+							}
+							cfg.onSet(min(effectiveCur+10, upper))
+						})
+				}
 			})
 		})
 
 		maxSlider := float64(max(upper, 1))
 		control.Slider(c.KeyStr("slider"), sliderVal, func(c *ui.Ctx, parts control.SliderParts) {
 			tw := trackW.Get(c)
-			parts.Root.W(ui.Fill).H(ui.Px(20)).
+			parts.Root.W(ui.Fill).H(ui.Px(28)).
 				Align(ui.AlignStart, ui.AlignCenter).
 				OnLayout(func(bounds, _ geom.RectF) {
 					if bounds.W > 0 && float32(bounds.W) != trackW.Peek() {
 						trackW.Set(float32(bounds.W))
 					}
 				})
-			parts.Track.W(ui.Fill).H(ui.Px(6)).Radius(3).
-				Bg(ColTrackBg).
-				Border(ui.Border{Width: 1, Color: ColHairline}).
-				Clip(ui.ClipRect).
+			parts.Track.W(ui.Fill).H(ui.Px(28)).
+				Align(ui.AlignStart, ui.AlignCenter).
 				Body(func() {
-					if parts.Fraction > 0 {
-						ui.Box(c.KeyStr("fill")).W(ui.Pct(max(parts.Fraction, 0.005))).H(ui.Fill).Bg(cfg.accent)
-					}
+					ui.Row(c.KeyStr("rail")).W(ui.Fill).H(ui.Px(6)).Radius(3).
+						Bg(ColTrackBg).
+						Border(ui.Border{Width: 1, Color: ColHairline}).
+						Clip(ui.ClipRect).
+						Body(func() {
+							if parts.Fraction > 0 {
+								ui.Box(c.KeyStr("fill")).W(ui.Pct(max(parts.Fraction, 0.005))).H(ui.Fill).Bg(cfg.accent)
+							}
+						})
 				})
 			thumbCol := ColText
 			if parts.Dragging {
 				thumbCol = cfg.accent
 			}
-			thumbX := parts.Fraction * max(tw-12, 0)
-			parts.Thumb.Float().Pos(thumbX, 4).Size(ui.Px(12), ui.Px(12)).Radius(6).
+			thumbX := parts.Fraction * max(tw-16, 0)
+			parts.Thumb.Float().Pos(thumbX, 6).Size(ui.Px(16), ui.Px(16)).Radius(8).
 				Bg(thumbCol).Border(ui.Border{Width: 2, Color: cfg.accent})
 		}, control.SliderOpts{
 			Min:      0,
@@ -2080,8 +2346,7 @@ func jumpToElementNode(st *Store, nodeID uint64) {
 	if st == nil || nodeID == 0 {
 		return
 	}
-	st.SelectNode(nodeID)
-	st.ActiveTab.Set(TabElements)
+	st.JumpToElement(nodeID)
 }
 
 // -----------------------------------------------------------------------------
