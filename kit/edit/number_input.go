@@ -25,8 +25,10 @@ type NumberInputOpts struct {
 	Invalid       bool
 	ClampOnBlur   *bool // nil defaults to true
 	NoClampOnBlur bool
-	AllowWheel    bool
-	Style         text.Style
+	AllowWheel       bool
+	AllowScrub       bool
+	ScrubSensitivity float64 // DIPs per Step when scrubbing; defaults to 4 when <= 0
+	Style            text.Style
 	TextColor     *ui.Color
 	Placeholder   string
 	Label         string
@@ -47,24 +49,32 @@ type NumberInputParts struct {
 	Input        ui.Handle
 	IncrementBtn ui.Handle
 	DecrementBtn ui.Handle
+	ScrubHandle  ui.Handle
 	Text         *ui.State[string]
 	Value        float64
 	CanIncrement bool
 	CanDecrement bool
+	Scrubbing    bool
 }
 
 type numberInputCtrl struct {
 	text       *ui.State[string]
 	buf        *TextBuffer
+	localVal   *ui.State[float64]
+	scrubbing  *ui.State[bool]
 	lastVal    float64
 	hasSynced  bool
 	inputKey   ui.NodeKey
+	scrubLastX float32
+	scrubAccum float64
 }
 
 func newNumberInputCtrl(initialText string, initialVal float64) *numberInputCtrl {
 	return &numberInputCtrl{
 		text:      ui.NewState(initialText),
 		buf:       NewTextBuffer(initialText),
+		localVal:  ui.NewState(initialVal),
+		scrubbing: ui.NewState(false),
 		lastVal:   initialVal,
 		hasSynced: true,
 	}
@@ -176,11 +186,13 @@ func NumberInput(
 			return newNumberInputCtrl(formatVal(initVal), initVal)
 		})
 
+	valState := value
+	if valState == nil {
+		valState = ctrl.localVal
+	}
+
 	currentVal := func() float64 {
-		if value != nil {
-			return value.Peek()
-		}
-		return ctrl.lastVal
+		return valState.Peek()
 	}
 
 	setNumericValue := func(next float64, clamp bool, syncText bool) {
@@ -194,13 +206,14 @@ func NumberInput(
 		}
 		prev := currentVal()
 		ctrl.lastVal = next
-		if value != nil {
-			value.Set(next)
-		}
+		valState.Set(next)
 		if syncText {
 			formatted := formatVal(next)
 			if ctrl.text.Peek() != formatted {
 				ctrl.text.Set(formatted)
+			}
+			if ctrl.buf != nil && ctrl.buf.Text() != formatted {
+				ctrl.buf.SetText(formatted)
 			}
 		}
 		if next != prev && o.OnChange != nil {
@@ -298,16 +311,17 @@ func NumberInput(
 		}
 	}
 
-	cur := initVal
-	if value != nil {
-		cur = value.Get(c)
-	}
+	cur := valState.Get(c)
+	scrubbing := ctrl.scrubbing.Get(c)
 	if !ctrl.hasSynced || cur != ctrl.lastVal {
 		ctrl.lastVal = cur
 		ctrl.hasSynced = true
 		formatted := formatVal(cur)
 		if ctrl.text.Peek() != formatted {
 			ctrl.text.Set(formatted)
+		}
+		if ctrl.buf != nil && ctrl.buf.Text() != formatted {
+			ctrl.buf.SetText(formatted)
 		}
 	}
 
@@ -470,6 +484,77 @@ func NumberInput(
 			if canInc {
 				incBtn = incBtn.Cursor(input.CursorPointer)
 			}
+
+			scrubHandle := ui.Box(c.KeyStr("scrub"))
+			if o.AllowScrub {
+				sensitivity := o.ScrubSensitivity
+				if sensitivity <= 0 {
+					sensitivity = 4
+				}
+				applyScrubDelta := func(deltaX float64, mods input.Modifiers) {
+					if o.Disabled || o.ReadOnly || deltaX == 0 {
+						return
+					}
+					ctrl.scrubAccum += deltaX / sensitivity
+					wholeSteps := math.Trunc(ctrl.scrubAccum)
+					if wholeSteps == 0 {
+						return
+					}
+					ctrl.scrubAccum -= wholeSteps
+					unit := step
+					if mods&input.ModShift != 0 {
+						unit = largeStep
+					} else if mods&input.ModAlt != 0 {
+						unit = roundToDecimals(0.1*step, min(decimalPlaces(step)+1, 10))
+					}
+					stepDelta := roundToDecimals(wholeSteps*unit, min(decimalPlaces(unit), 10))
+					if stepDelta != 0 {
+						stepBy(stepDelta)
+					}
+				}
+				scrubHandle = scrubHandle.OnPan(ui.PanOpts{
+					Disabled:   o.Disabled || o.ReadOnly,
+					Cursor:     input.CursorResizeEW,
+					DragCursor: input.CursorResizeEW,
+					OnPan: func(ev *ui.PanEvent) {
+						if ev == nil {
+							return
+						}
+						switch ev.Phase {
+						case ui.PanStart:
+							if o.Disabled || o.ReadOnly {
+								return
+							}
+							ctrl.scrubbing.Set(true)
+							ctrl.scrubAccum = 0
+							ctrl.scrubLastX = ev.StartX
+						case ui.PanMove:
+							if o.Disabled || o.ReadOnly {
+								return
+							}
+							deltaX := float64(ev.WindowX - ctrl.scrubLastX)
+							ctrl.scrubLastX = ev.WindowX
+							applyScrubDelta(deltaX, ev.Mods)
+							syncParts(currentVal())
+						case ui.PanEnd:
+							if !o.Disabled && !o.ReadOnly {
+								deltaX := float64(ev.WindowX - ctrl.scrubLastX)
+								ctrl.scrubLastX = ev.WindowX
+								applyScrubDelta(deltaX, ev.Mods)
+								syncParts(currentVal())
+							}
+							ctrl.scrubbing.Set(false)
+							ctrl.scrubAccum = 0
+						case ui.PanCancel:
+							ctrl.scrubbing.Set(false)
+							ctrl.scrubAccum = 0
+						}
+					},
+				})
+			} else {
+				scrubHandle = scrubHandle.Collapsed()
+			}
+
 			syncParts(cur)
 
 			if render != nil {
@@ -478,12 +563,15 @@ func NumberInput(
 					Input:        inp,
 					IncrementBtn: incBtn,
 					DecrementBtn: decBtn,
+					ScrubHandle:  scrubHandle,
 					Text:         ctrl.text,
 					Value:        cur,
 					CanIncrement: canInc,
 					CanDecrement: canDec,
+					Scrubbing:    scrubbing,
 				})
 			} else {
+				scrubHandle.Collapsed()
 				decBtn.Body(func() {
 					ui.Text(c, "-", o.Style)
 				})
