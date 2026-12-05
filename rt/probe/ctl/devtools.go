@@ -6,6 +6,7 @@ const (
 	CmdCapabilities = "capabilities"
 	CmdAuditLayout  = "audit-layout"
 	CmdAuditIdle    = "audit-idle"
+	CmdAuditParity  = "audit-parity"
 	CmdExplainInput = "explain-input"
 	CmdNodeOverride = "node-override"
 	CmdExplainPixel = "explain-pixel"
@@ -386,4 +387,27 @@ type L1StateResult struct {
 	Hit         L1HitInfo      `json:"hit"`
 	Probe       L1ProbeInfo    `json:"probe"`
 	Scene       L1SceneInfo    `json:"scene"`
+}
+
+// AuditParityResult is returned by CmdAuditParity to report FramePlan integrity,
+// host GPU sync health counters, and offscreen cross-backend pixel parity.
+type AuditParityResult struct {
+	OK                   bool     `json:"ok"`
+	Backend              string   `json:"backend"`
+	Viewport             [2]int   `json:"viewport"`
+	Scale                float32  `json:"scale"`
+	PixelChecked         bool     `json:"pixel_checked"`
+	MaxDelta             int      `json:"max_delta"`
+	MismatchPixels       int      `json:"mismatch_pixels"`
+	TotalPixels          int      `json:"total_pixels"`
+	MismatchPct          float64  `json:"mismatch_pct"`
+	FirstMismatchXY      [2]int   `json:"first_mismatch_xy,omitempty"`
+	GotRGBA              [4]uint8 `json:"got_rgba,omitempty"`
+	WantRGBA             [4]uint8 `json:"want_rgba,omitempty"`
+	UnrenderedOverwrites uint64   `json:"unrendered_overwrites"`
+	DrawableDeferrals    uint64   `json:"drawable_deferrals"`
+	RenderErrors         uint64   `json:"render_errors"`
+	SlabSyncRecoveries   uint64   `json:"slab_sync_recoveries"`
+	IntegrityIssues      []string `json:"integrity_issues,omitempty"`
+	Note                 string   `json:"note,omitempty"`
 }

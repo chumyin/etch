@@ -3,9 +3,11 @@ package host
 import (
 	"fmt"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/client"
+	"github.com/ekesti/etch/internal/devhost/proto"
 	"github.com/ekesti/etch/internal/os/content"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/internal/os/mock"
@@ -926,5 +929,70 @@ func TestBridgeL1StateMergeLazyListAndEnrichedJankBundle(t *testing.T) {
 	}
 	if jf.Cause == "" || jf.CaptureID == 0 {
 		t.Fatalf("expected non-empty Cause and auto CaptureID, got cause=%q capture_id=%d", jf.Cause, jf.CaptureID)
+	}
+}
+
+func TestCheckFramePlanIntegrityAndAuditParity(t *testing.T) {
+	t.Parallel()
+	// 1. Integrity checker catches OOB batch ranges, OOB PrimIndices, missing atlas page, and NaN rect.
+	badPrim := scene.InlineRectPrimitive(0, 0, 0, 10, 10, [4]float32{}, 0, 0xFFFFFFFF)
+	badPrim.Bounds[0] = float32(math.NaN())
+	badPlan := &scene.FramePlan{
+		Layers: []scene.LayerGPU{
+			{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerGPUFlagVisible},
+		},
+		Primitives: []scene.Primitive{badPrim},
+		Batches: []scene.DrawBatch{
+			{Range: scene.SlabRange{Start: 0, Count: 5}, LayerID: 0, Shader: scene.ShaderGlyphMask, AtlasKind: scene.AtlasMask, AtlasPage: 0},
+		},
+		IndirectGroups: []scene.IndirectGroup{
+			{Start: 0, Count: 3},
+		},
+		PrimIndices: []uint32{99},
+	}
+	issues := checkFramePlanIntegrity(badPlan, gpu.Resources{})
+	joined := strings.Join(issues, "\n")
+	for _, wantSub := range []string{"non-finite bounds", "exceeds prims", "missing MaskAtlas", "exceeds prim_indices", "prim_indices[0]=99"} {
+		if !strings.Contains(joined, wantSub) {
+			t.Fatalf("expected integrity issue %q, got:\n%s", wantSub, joined)
+		}
+	}
+
+	// 2. Host audit-parity RPC succeeds with OK=true on valid rendered plan.
+	h, _, _ := newTestHostWithWindow(t, Config{
+		AppName:        "AuditParity",
+		GPUPref:        "software",
+		CtlAddr:        "127.0.0.1:0",
+		AlwaysShowPill: true,
+	}, proto.CreateWindow{Title: "Audit", Width: 160, Height: 120})
+	cli, err := ctl.Dial(h.CtlAddr())
+	if err != nil {
+		t.Fatalf("Dial host ctl: %v", err)
+	}
+	defer func() { _ = cli.Close() }()
+
+	h.onMainSync(func() {
+		h.appPlan = scene.FramePlan{
+			Viewport: image.Rect(0, 0, 160, 120),
+			Scale:    1,
+			Layers: []scene.LayerGPU{
+				{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerGPUFlagVisible},
+			},
+			Primitives: []scene.Primitive{
+				scene.InlineRectPrimitive(0, 0, 0, 160, 120, [4]float32{}, 0, scene.PackRGBA8(20, 40, 80, 255)),
+			},
+			Batches: []scene.DrawBatch{
+				{Range: scene.SlabRange{Start: 0, Count: 1}, LayerID: 0, Shader: scene.ShaderSDF},
+			},
+		}
+		h.hasAppFrame.Store(true)
+	})
+
+	var res ctl.AuditParityResult
+	if err := cli.DoJSON(ctl.CmdAuditParity, &res); err != nil {
+		t.Fatalf("audit-parity RPC: %v", err)
+	}
+	if !res.OK || !res.PixelChecked || res.MaxDelta != 0 || res.TotalPixels != 160*120 {
+		t.Fatalf("unexpected audit-parity result: %+v", res)
 	}
 }

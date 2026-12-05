@@ -84,6 +84,19 @@ func newDevToolsTestHarness(t *testing.T) *devtoolsTestHarness {
 					},
 				}, nil
 			},
+			ctl.CmdAuditParity: func(args []string, _ string) (any, error) {
+				return ctl.AuditParityResult{
+					OK:                 true,
+					Backend:            "metal",
+					Viewport:           [2]int{800, 600},
+					Scale:              2,
+					PixelChecked:       true,
+					MaxDelta:           0,
+					TotalPixels:        800 * 600,
+					DrawableDeferrals:  2,
+					SlabSyncRecoveries: 1,
+				}, nil
+			},
 			ctl.CmdExplainInput: func(args []string, _ string) (any, error) {
 				events := []ctl.InputEventRecord{
 					{
@@ -655,6 +668,12 @@ func TestDevToolsFormattersEdgeCases(t *testing.T) {
 	if out := formatAuditIdleHuman(json.RawMessage(`{"idle":true,"active_motions":0,"pending_scopes":0}`), plain); !strings.Contains(out, "IDLE") {
 		t.Fatalf("unexpected idle audit-idle output: %s", out)
 	}
+	if out := formatAuditParityHuman(json.RawMessage(`{"ok":true,"backend":"metal","viewport":[800,600],"scale":2,"pixel_checked":true,"max_delta":0,"mismatch_pixels":0,"total_pixels":480000,"unrendered_overwrites":1,"drawable_deferrals":2,"render_errors":0,"slab_sync_recoveries":1}`), plain); !strings.Contains(out, "OK") || !strings.Contains(out, "max_delta=0") {
+		t.Fatalf("unexpected audit-parity human output: %s", out)
+	}
+	if out := formatAuditParityHuman(json.RawMessage(`{"ok":false,"backend":"metal","viewport":[800,600],"scale":2,"pixel_checked":true,"max_delta":99,"mismatch_pixels":12,"total_pixels":480000,"first_mismatch_xy":[40,80],"got_rgba":[1,2,3,4],"want_rgba":[100,2,3,4],"unrendered_overwrites":1,"drawable_deferrals":0,"render_errors":0,"slab_sync_recoveries":0,"integrity_issues":["prim 1 OOB"]}`), plain); !strings.Contains(out, "FAIL") || !strings.Contains(out, "prim 1 OOB") {
+		t.Fatalf("unexpected failing audit-parity human output: %s", out)
+	}
 	if out := formatExplainInputHuman(json.RawMessage(`{"events":[]}`), plain, 20); !strings.Contains(out, "no input events recorded") {
 		t.Fatalf("unexpected empty explain-input output: %s", out)
 	}
@@ -678,6 +697,7 @@ func TestDevToolsCLIConcurrentRace(t *testing.T) {
 		{"--json", "capabilities"},
 		{"audit-layout"},
 		{"audit-idle"},
+		{"audit-parity"},
 		{"explain-input", "2"},
 		{"explain-pixel", "40", "80"},
 		{"frame-capture", "now"},

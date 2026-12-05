@@ -101,6 +101,10 @@ func formatCtlResponse(sub string, data json.RawMessage, st term.Styler, opts ct
 		if out := formatAuditIdleHuman(trimmed, st); out != "" {
 			return out
 		}
+	case ctl.CmdAuditParity:
+		if out := formatAuditParityHuman(trimmed, st); out != "" {
+			return out
+		}
 	case ctl.CmdExplainInput:
 		if out := formatExplainInputHuman(trimmed, st, opts.Limit); out != "" {
 			return out

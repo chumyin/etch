@@ -118,6 +118,49 @@ func formatAuditIdleHuman(data json.RawMessage, st term.Styler) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
+func formatAuditParityHuman(data json.RawMessage, st term.Styler) string {
+	if !hasJSONKey(data, "pixel_checked", "unrendered_overwrites", "max_delta") {
+		return ""
+	}
+	var res ctl.AuditParityResult
+	if err := json.Unmarshal(data, &res); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	badge := st.BoldRed("FAIL")
+	if res.OK {
+		badge = st.BoldGreen("OK")
+	}
+	fmt.Fprintf(&b, "%s  %s\n", st.BoldCyan("GPU Parity Audit"), badge)
+	fmt.Fprintf(&b, "  %-12s backend=%s  viewport=%dx%d @ %.2gx\n",
+		st.Gray("target:"), res.Backend, res.Viewport[0], res.Viewport[1], res.Scale,
+	)
+	if res.PixelChecked {
+		fmt.Fprintf(&b, "  %-12s max_delta=%d  mismatched=%d/%d (%.2f%%)",
+			st.Gray("pixels:"), res.MaxDelta, res.MismatchPixels, res.TotalPixels, res.MismatchPct,
+		)
+		if res.MismatchPixels > 0 {
+			fmt.Fprintf(&b, "  first=(%d,%d) got=%v want=%v",
+				res.FirstMismatchXY[0], res.FirstMismatchXY[1], res.GotRGBA, res.WantRGBA,
+			)
+		}
+		b.WriteByte('\n')
+	}
+	fmt.Fprintf(&b, "  %-12s deferrals=%d  overwrites=%d  recoveries=%d  render_errors=%d",
+		st.Gray("host sync:"), res.DrawableDeferrals, res.UnrenderedOverwrites, res.SlabSyncRecoveries, res.RenderErrors,
+	)
+	if len(res.IntegrityIssues) > 0 {
+		fmt.Fprintf(&b, "\n  %s\n", st.Gray("issues:"))
+		for _, iss := range res.IntegrityIssues {
+			fmt.Fprintf(&b, "    • %s\n", st.Red(iss))
+		}
+	}
+	if res.Note != "" {
+		fmt.Fprintf(&b, "\n  %-12s %s", st.Gray("note:"), st.Dim(res.Note))
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
 func formatExplainInputHuman(data json.RawMessage, st term.Styler, limit int) string {
 	var events []ctl.InputEventRecord
 	switch {

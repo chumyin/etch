@@ -305,6 +305,11 @@ func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error)
 			return "", errors.New("usage: etch ctl audit-idle")
 		}
 		return ctl.CmdAuditIdle, nil
+	case ctl.CmdAuditParity:
+		if len(rest) > 1 {
+			return "", errors.New("usage: etch ctl audit-parity")
+		}
+		return ctl.CmdAuditParity, nil
 	case ctl.CmdExplainInput:
 		return buildLimitCommand(ctl.CmdExplainInput, rest, opts)
 	case ctl.CmdExplainPixel:
@@ -556,6 +561,7 @@ Commands:
   highlight <nodeID|off>            Highlight node bounds in live overlay
   audit-layout                      Audit live view tree for layout, clipping, and visibility issues
   audit-idle                        Check whether motions and dirty scopes have settled
+  audit-parity                      Validate live FramePlan integrity and cross-backend pixel parity
   explain-input [limit]             Show recent pointer/key dispatch & hit-stack attribution
   explain-pixel <x> <y>             Inspect L0 primitives, color, and L2 hits at pixel (x, y)
   frame-capture [now|last|list|clear]

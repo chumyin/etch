@@ -88,6 +88,7 @@ func newCtlBridge(h *Host, ctlAddr, upstreamAddr string) (*ctlBridge, error) {
 			ctl.CmdVault:        b.handleVault,
 			ctl.CmdDevMount:     b.handleDevMount,
 			ctl.CmdL1State:      b.handleL1State,
+			ctl.CmdAuditParity:  b.handleAuditParity,
 		},
 		Fallback: b.fallback,
 	})
