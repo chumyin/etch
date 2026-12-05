@@ -10,6 +10,7 @@ import (
 )
 
 func TestTextBufferUTF16AndEmojiEditing(t *testing.T) {
+	t.Parallel()
 	b := edit.NewTextBuffer("a😀b")
 	if b.RuneCount() != 3 || b.Len() != 4 {
 		t.Fatalf("RuneCount=%d Len=%d, want 3 / 4", b.RuneCount(), b.Len())
@@ -52,6 +53,7 @@ func TestTextBufferUTF16AndEmojiEditing(t *testing.T) {
 }
 
 func TestTextBufferConfigMaskFilterMaxLengthAndSync(t *testing.T) {
+	t.Parallel()
 	var changes []string
 	b := edit.NewTextBuffer("")
 	b.MaxLength = 4
@@ -101,6 +103,7 @@ func TestTextBufferConfigMaskFilterMaxLengthAndSync(t *testing.T) {
 }
 
 func TestTextBufferUndoRedoCoalescingAndTransactions(t *testing.T) {
+	t.Parallel()
 	b := edit.NewTextBuffer("")
 	b.MaxUndo = 50
 
@@ -174,6 +177,7 @@ func TestTextBufferUndoRedoCoalescingAndTransactions(t *testing.T) {
 }
 
 func TestTextBufferWordNavigationAndSelection(t *testing.T) {
+	t.Parallel()
 	b := edit.NewTextBuffer("hello_world  foo-bar")
 	b.MoveDocStart(false)
 	b.MoveWordRight(false)
@@ -207,6 +211,7 @@ func TestTextBufferWordNavigationAndSelection(t *testing.T) {
 }
 
 func TestTextBufferMultilineShapedLayoutAndLineBoxes(t *testing.T) {
+	t.Parallel()
 	ts := text.New()
 	defer ts.CloseEngine()
 

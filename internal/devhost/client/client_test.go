@@ -29,25 +29,25 @@ func (a *testAppHandler) Ready() {
 		}
 	}
 }
-func (*testAppHandler) Dispatch()                            {}
-func (*testAppHandler) Post(func()) bool                     { return true }
-func (*testAppHandler) QuitRequested() bool                  { return true }
-func (*testAppHandler) Terminating()                         {}
-func (*testAppHandler) Activated(bool)                       {}
-func (*testAppHandler) DidBecomeActive()                     {}
-func (*testAppHandler) DidResignActive()                     {}
-func (*testAppHandler) OpenURLs([]string)                    {}
-func (*testAppHandler) OpenFiles([]string)                   {}
-func (*testAppHandler) MenuItemClicked(int)                  {}
-func (*testAppHandler) ThemeChanged()                        {}
-func (*testAppHandler) DisplaysChanged()                     {}
-func (*testAppHandler) LocaleChanged()                       {}
-func (*testAppHandler) PowerEvent(string)                    {}
-func (*testAppHandler) NetworkChanged(driver.NetworkStatus)  {}
-func (*testAppHandler) HotkeyPressed(int)                    {}
-func (*testAppHandler) HotkeyBound(int, string)              {}
-func (*testAppHandler) NotificationClicked(string)           {}
-func (*testAppHandler) MemoryWarning()                       {}
+func (*testAppHandler) Dispatch()                           {}
+func (*testAppHandler) Post(func()) bool                    { return true }
+func (*testAppHandler) QuitRequested() bool                 { return true }
+func (*testAppHandler) Terminating()                        {}
+func (*testAppHandler) Activated(bool)                      {}
+func (*testAppHandler) DidBecomeActive()                    {}
+func (*testAppHandler) DidResignActive()                    {}
+func (*testAppHandler) OpenURLs([]string)                   {}
+func (*testAppHandler) OpenFiles([]string)                  {}
+func (*testAppHandler) MenuItemClicked(int)                 {}
+func (*testAppHandler) ThemeChanged()                       {}
+func (*testAppHandler) DisplaysChanged()                    {}
+func (*testAppHandler) LocaleChanged()                      {}
+func (*testAppHandler) PowerEvent(string)                   {}
+func (*testAppHandler) NetworkChanged(driver.NetworkStatus) {}
+func (*testAppHandler) HotkeyPressed(int)                   {}
+func (*testAppHandler) HotkeyBound(int, string)             {}
+func (*testAppHandler) NotificationClicked(string)          {}
+func (*testAppHandler) MemoryWarning()                      {}
 
 type testWinHandler struct {
 	onEvent func(driver.SurfaceEvent) driver.EventOutcome
@@ -289,6 +289,7 @@ func (h *mockHost) close() {
 }
 
 func TestClientDirectSHMAndInlineFallback(t *testing.T) {
+	t.Parallel()
 	// 1. Direct SHM path.
 	h := startMockHost(t, 64*1024)
 	b := NewBackend(h.addr)
@@ -371,6 +372,7 @@ func TestClientDirectSHMAndInlineFallback(t *testing.T) {
 }
 
 func TestClientSurfaceEventSyncReplyAndConcurrentQuit(t *testing.T) {
+	t.Parallel()
 	dir, err := os.MkdirTemp("/tmp", "edc-")
 	if err != nil {
 		t.Fatal(err)
@@ -526,9 +528,11 @@ func TestClientStateVaultRoundTrip(t *testing.T) {
 }
 
 func TestClientClockRebaseAndRefreshPeriod(t *testing.T) {
+	t.Parallel()
 	runCase := func(t *testing.T, name string, makeHelloAck func(localNow time.Duration) proto.HelloAck, makeEvents func(hostMonoNS int64) []driver.SurfaceEvent, check func(t *testing.T, before, after time.Duration, got []driver.SurfaceEvent)) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir, err := os.MkdirTemp("/tmp", "edc-")
 			if err != nil {
 				t.Fatal(err)
@@ -715,6 +719,7 @@ func TestClientClockRebaseAndRefreshPeriod(t *testing.T) {
 }
 
 func TestClientScrollBurstCoalescing(t *testing.T) {
+	t.Parallel()
 	b := NewBackend("")
 	var got []driver.SurfaceEvent
 	w := &remoteWindow{
@@ -866,6 +871,7 @@ func TestClientScrollBurstCoalescing(t *testing.T) {
 }
 
 func TestClientRequestFrameNeverLatched(t *testing.T) {
+	t.Parallel()
 	dir, err := os.MkdirTemp("/tmp", "edc-")
 	if err != nil {
 		t.Fatal(err)

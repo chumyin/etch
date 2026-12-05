@@ -6,6 +6,7 @@ import (
 )
 
 func TestEveryTicksAndCancelsCleanly(t *testing.T) {
+	t.Parallel()
 	active := NewState(true)
 	ticks := 0
 
@@ -51,6 +52,7 @@ func TestEveryTicksAndCancelsCleanly(t *testing.T) {
 }
 
 func TestAfterFiresOnceCancelsEarlyAndRearms(t *testing.T) {
+	t.Parallel()
 	active := NewState(true)
 	fired := 0
 
@@ -98,6 +100,7 @@ func TestAfterFiresOnceCancelsEarlyAndRearms(t *testing.T) {
 }
 
 func TestFloatMulAddReactiveLayerTransform(t *testing.T) {
+	t.Parallel()
 	s := NewState[float32](0.5)
 	tv, err := NewTestView(func(c *Ctx) {
 		f := StateFloat(c, s)

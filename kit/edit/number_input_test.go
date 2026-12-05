@@ -13,6 +13,7 @@ import (
 )
 
 func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState(5.0)
 	var rootKey, inpKey, incKey, decKey ui.NodeKey
 	var partsSnap edit.NumberInputParts
@@ -174,6 +175,7 @@ func TestNumberInputSteppingClampingWheelARIAAndZeroParentRebuild(t *testing.T) 
 }
 
 func TestNumberInputPrecisionAndNoFloatNoise(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState(0.2)
 	var inpKey ui.NodeKey
 	var textState *ui.State[string]

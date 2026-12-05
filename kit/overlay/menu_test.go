@@ -13,6 +13,7 @@ import (
 )
 
 func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
+	t.Parallel()
 	open := ui.NewState(false)
 	gridChecked := ui.NewState(false)
 	zoomMode := ui.NewState("100%")
@@ -190,6 +191,7 @@ func TestMenuHeterogeneousItemsNavigationTypeaheadAndSubmenu(t *testing.T) {
 }
 
 func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
+	t.Parallel()
 	var picked string
 	var targetKey ui.NodeKey
 	spec := motion.TransitionSpec{Duration: 60 * time.Millisecond}
@@ -285,6 +287,7 @@ func TestContextMenuSecondaryClickAndKeyboard(t *testing.T) {
 }
 
 func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
+	t.Parallel()
 	var openSec int = -1
 	var selected string
 	var secKeys [3]ui.NodeKey
@@ -391,6 +394,7 @@ func TestMenuBarRovingAndHoverSwitch(t *testing.T) {
 }
 
 func TestMenuStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
+	t.Parallel()
 	open := ui.NewState(false)
 	items := []overlay.MenuItem{
 		{ID: "csv", Kind: overlay.MenuAction, Label: "Export CSV"},
@@ -466,6 +470,7 @@ func TestMenuStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
 }
 
 func TestMenuBarStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
+	t.Parallel()
 	openSec := -1
 	sections := []overlay.MenuBarSection{
 		{

@@ -33,6 +33,7 @@ func (*testTextInputClient) BoundsForRange(driver.TextRange) (driver.RectF, driv
 func (*testTextInputClient) IndexForPoint(float64, float64) (int, bool) { return 0, false }
 
 func TestTextBlockOriginAffinityLazyChunksZOrderAndIMEOptions(t *testing.T) {
+	t.Parallel()
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 320, Height: 200})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)

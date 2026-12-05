@@ -39,6 +39,7 @@ func countTooltipNodes(tree *input.AccessTree) int {
 }
 
 func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
+	t.Parallel()
 	openDelay := 120 * time.Millisecond
 	closeDelay := 80 * time.Millisecond
 	bgClicks := 0
@@ -167,6 +168,7 @@ func TestTooltipHoverDelayCancelCloseDelayAndKeyboard(t *testing.T) {
 }
 
 func TestTooltipGroupWarmupCooldownAndDisabled(t *testing.T) {
+	t.Parallel()
 	disabled := ui.NewState(false)
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {

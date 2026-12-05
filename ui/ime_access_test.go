@@ -111,6 +111,7 @@ func (c *testUTF16TextClient) IndexForPoint(x, y float64) (int, bool) {
 }
 
 func TestIMETextInputClientCaretSyncScrollCompositionAndBlur(t *testing.T) {
+	t.Parallel()
 	client := newTestUTF16TextClient("a😀b", 3) // 'a' (1) + '😀' (2) = caret at UTF-16 offset 3
 	showField := NewState(true)
 	sc := NewScrollState()
@@ -225,6 +226,7 @@ func (m *mockVirtualListProvider) AccessAction(index int, action input.AccessAct
 }
 
 func TestAccessibilityLazyZeroCostAndVirtualProvider10K(t *testing.T) {
+	t.Parallel()
 	prov := &mockVirtualListProvider{totalRows: 10000, clickedRow: -1}
 	btnClicks := 0
 	var btnKey, panelKey NodeKey

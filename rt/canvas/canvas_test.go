@@ -20,6 +20,7 @@ func canvasAuditBackend() string {
 }
 
 func TestPathCacheCanvasAndAccessSync(t *testing.T) {
+	t.Parallel()
 	var cv *canvas.Canvas
 	var imgHandle gpu.ImageHandle
 	var acc *engine.AccessSync
@@ -325,6 +326,7 @@ func TestCanvasSubChunksPatchAndAuditParity(t *testing.T) {
 }
 
 func TestCanvasUnpinImageGranular(t *testing.T) {
+	t.Parallel()
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 128, Height: 96, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
@@ -370,6 +372,7 @@ func TestCanvasUnpinImageGranular(t *testing.T) {
 }
 
 func TestCanvasPersistentAndTransientHitRegions(t *testing.T) {
+	t.Parallel()
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 128, Height: 96, Backend: "software"})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
@@ -426,6 +429,7 @@ func TestCanvasPersistentAndTransientHitRegions(t *testing.T) {
 }
 
 func TestPathCacheRasterExtentClamp(t *testing.T) {
+	t.Parallel()
 	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	defer rt.Close()
 	pc := canvas.NewPathCache(rt)

@@ -53,6 +53,7 @@ func TestHostCtlDisabledZeroOverhead(t *testing.T) {
 }
 
 func TestXrayStoreRingBufferAndDeepCopyIsolation(t *testing.T) {
+	t.Parallel()
 	xs := newXrayStore()
 
 	src := scene.FramePlan{
@@ -118,6 +119,7 @@ func TestXrayStoreRingBufferAndDeepCopyIsolation(t *testing.T) {
 }
 
 func TestBuildFrameCaptureSummaryBreakReasonsAndLayers(t *testing.T) {
+	t.Parallel()
 	plan := &scene.FramePlan{
 		Viewport:         image.Rect(0, 0, 800, 600),
 		Scale:            2,
@@ -177,6 +179,7 @@ func TestBuildFrameCaptureSummaryBreakReasonsAndLayers(t *testing.T) {
 }
 
 func TestExplainPixelPaintOrderTransformClipAndEarlyZ(t *testing.T) {
+	t.Parallel()
 	plan := &scene.FramePlan{
 		Viewport: image.Rect(0, 0, 200, 200),
 		Scale:    2,
@@ -607,6 +610,7 @@ func TestBridgeEndToEndCommandsProxyAndRestartResilience(t *testing.T) {
 }
 
 func TestBridgeDevMountRejectsAttachedPanelWhenUnsupported(t *testing.T) {
+	t.Parallel()
 	mockB := mock.New()
 	mockB.AttachedPanelSupported = false
 
@@ -651,6 +655,7 @@ func TestBridgeDevMountRejectsAttachedPanelWhenUnsupported(t *testing.T) {
 }
 
 func TestXrayAutoCaptureCooldownUserClearedAndLazyList(t *testing.T) {
+	t.Parallel()
 	xs := newXrayStore()
 	plan := &scene.FramePlan{
 		Viewport: image.Rect(0, 0, 200, 120),

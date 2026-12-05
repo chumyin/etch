@@ -25,6 +25,7 @@ func assertNear32(t *testing.T, name string, got, want, tol float32) {
 }
 
 func TestSplitPaneHorizontalDragClampAndDoubleClickReset(t *testing.T) {
+	t.Parallel()
 	ratio := ui.NewState[float32](0.5)
 	var firstBounds, sashBounds, secondBounds geom.RectF
 	var lastSash pane.SashState
@@ -138,6 +139,7 @@ func TestSplitPaneHorizontalDragClampAndDoubleClickReset(t *testing.T) {
 }
 
 func TestSplitPaneVerticalDragAndRatioBounds(t *testing.T) {
+	t.Parallel()
 	ratio := ui.NewState[float32](0.5)
 	var firstBounds, sashBounds, secondBounds geom.RectF
 
@@ -191,6 +193,7 @@ func TestSplitPaneVerticalDragAndRatioBounds(t *testing.T) {
 }
 
 func TestSplitPaneKeyboardCollapsibleAndARIA(t *testing.T) {
+	t.Parallel()
 	ratio := ui.NewState[float32](0.5)
 	var sashKey ui.NodeKey
 	var lastSash pane.SashState
@@ -209,8 +212,8 @@ func TestSplitPaneKeyboardCollapsibleAndARIA(t *testing.T) {
 			},
 			pane.SplitPaneOpts{
 				Orientation: focus.Horizontal,
-				MinFirst:    40,  // 0.2
-				MinSecond:   20,  // max 0.9
+				MinFirst:    40, // 0.2
+				MinSecond:   20, // max 0.9
 				SashSize:    6,
 				Step:        0.05,
 				LargeStep:   0.20,
@@ -316,6 +319,7 @@ func TestSplitPaneKeyboardCollapsibleAndARIA(t *testing.T) {
 }
 
 func TestSplitPaneDisabledIgnoresInput(t *testing.T) {
+	t.Parallel()
 	ratio := ui.NewState[float32](0.5)
 	var sashKey ui.NodeKey
 

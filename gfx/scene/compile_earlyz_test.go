@@ -6,6 +6,7 @@ import (
 )
 
 func TestEarlyZPartitionAndEligibility(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
 	lTrans, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Transform: IdentityTransform(), Opacity: 0.75, Flags: LayerVisible})
@@ -71,6 +72,7 @@ func TestEarlyZPartitionAndEligibility(t *testing.T) {
 }
 
 func TestEarlyZGatesOutNonOverlappingAndSlivers(t *testing.T) {
+	t.Parallel()
 	vp := image.Rect(0, 0, 400, 400) // 160,000 px (4% threshold = 6,400 px)
 
 	// Case 1: Diagonal non-overlapping opaque cards should not pay D32S8 Early-Z overhead.
@@ -100,6 +102,7 @@ func TestEarlyZGatesOutNonOverlappingAndSlivers(t *testing.T) {
 }
 
 func TestEarlyZDoesNotMergeAcrossPaintOrderGap(t *testing.T) {
+	t.Parallel()
 	vp := image.Rect(0, 0, 200, 200)
 
 	t.Run("translucent_across_intervening_opaque", func(t *testing.T) {
@@ -200,6 +203,7 @@ func TestEarlyZDoesNotMergeAcrossPaintOrderGap(t *testing.T) {
 }
 
 func TestEarlyZPassGraphNonUsefulSegmentPreservesPainterOrder(t *testing.T) {
+	t.Parallel()
 	vp := image.Rect(0, 0, 200, 200) // 40,000 px (4% = 1,600 px)
 	sc := NewScene(nil)
 	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})

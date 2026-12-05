@@ -12,6 +12,7 @@ import (
 )
 
 func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
+	t.Parallel()
 	items := []string{"Berlin", "Boston", "Chicago", "Seattle", "Sydney"}
 	val := ui.NewState("")
 	query := ui.NewState("")

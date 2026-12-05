@@ -19,6 +19,7 @@ type tableRow struct {
 }
 
 func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
+	t.Parallel()
 	cols := []collection.TableColumn[tableRow]{
 		{ID: "name", Label: "Name", Width: 120, MinWidth: 60, MaxWidth: 220, Sortable: true, Resizable: true},
 		{ID: "score", Label: "Score", Width: 80, Sortable: true},
@@ -56,8 +57,10 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 					RowHeight:      28,
 					ViewportHeight: 160,
 					Label:          "Users",
-					OnSort:         func(colID string, dir collection.SortDir) { sortEvents = append(sortEvents, fmt.Sprintf("%s:%d", colID, dir)) },
-					OnRowClick:     func(idx int, _ tableRow) { clickedRows = append(clickedRows, idx) },
+					OnSort: func(colID string, dir collection.SortDir) {
+						sortEvents = append(sortEvents, fmt.Sprintf("%s:%d", colID, dir))
+					},
+					OnRowClick: func(idx int, _ tableRow) { clickedRows = append(clickedRows, idx) },
 				},
 			).Size(ui.Fill, ui.Fill)
 		})
@@ -145,6 +148,7 @@ func TestTableSortResizeSelectionAndVirtualization(t *testing.T) {
 }
 
 func TestTableGridMode2DCellKeyboardNavigation(t *testing.T) {
+	t.Parallel()
 	cols := []collection.TableColumn[tableRow]{
 		{ID: "a", Label: "A", Width: 80},
 		{ID: "b", Label: "B", Width: 80},

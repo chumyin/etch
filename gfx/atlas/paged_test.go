@@ -7,6 +7,7 @@ import (
 )
 
 func TestPagedAtlasGrowthPreservesExistingSlotsAndGens(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{
 		BPP:         1,
 		InitialSize: 64,
@@ -56,6 +57,7 @@ func TestPagedAtlasGrowthPreservesExistingSlotsAndGens(t *testing.T) {
 }
 
 func TestPagedAtlasPinProtectsAgainstReclaimAndShrink(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{
 		BPP:         1,
 		InitialSize: 64,
@@ -112,6 +114,7 @@ func TestPagedAtlasPinProtectsAgainstReclaimAndShrink(t *testing.T) {
 }
 
 func TestPagedAtlasBoundedMultiRectChanges(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{BPP: 1, InitialSize: 1024, MaxPageSize: 1024, MaxPages: 1})
 	p := pa.Page(0)
 	v0 := p.Version()
@@ -143,6 +146,7 @@ func TestPagedAtlasBoundedMultiRectChanges(t *testing.T) {
 }
 
 func TestPagedAtlasLazyColorAndPinGen(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{
 		BPP:           4,
 		InitialSize:   128,
@@ -187,6 +191,7 @@ func TestPagedAtlasLazyColorAndPinGen(t *testing.T) {
 }
 
 func TestPagedAtlasShrinkFreesBackingAndBumpsGenOnceInEnsurePageFor(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{BPP: 1, InitialSize: 256, MaxPageSize: 256, MaxPages: 1})
 	g0 := pa.Page(0).Generation()
 	if _, didReclaim, changed := pa.EnsurePageFor(1024, 1024, 1); !changed || !didReclaim {
@@ -208,6 +213,7 @@ func TestPagedAtlasShrinkFreesBackingAndBumpsGenOnceInEnsurePageFor(t *testing.T
 }
 
 func TestPagedAtlasClampsMaxPages(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{
 		BPP:         1,
 		InitialSize: 64,
@@ -220,6 +226,7 @@ func TestPagedAtlasClampsMaxPages(t *testing.T) {
 }
 
 func TestPageAppendChangesAndPinBatchConcurrentRace(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{
 		BPP:         1,
 		InitialSize: 256,
@@ -285,6 +292,7 @@ func TestPageAppendChangesAndPinBatchConcurrentRace(t *testing.T) {
 }
 
 func TestPagedAtlasEnsurePageForReclaimsAndGrowsColdPageWhenFittingFull(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{
 		BPP:         1,
 		InitialSize: 64,
@@ -324,6 +332,7 @@ func TestPagedAtlasEnsurePageForReclaimsAndGrowsColdPageWhenFittingFull(t *testi
 }
 
 func TestPageCompactLogPreservesIncrementalUpdatesOver600Puts(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{
 		BPP:         1,
 		InitialSize: 512,
@@ -358,6 +367,7 @@ func TestPageCompactLogPreservesIncrementalUpdatesOver600Puts(t *testing.T) {
 }
 
 func TestPagedAtlasEvictColdestPinnedBumpsRepackEpoch(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{
 		BPP:         1,
 		InitialSize: 64,

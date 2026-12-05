@@ -9,6 +9,7 @@ import (
 )
 
 func TestNeedsStrokeExpansion(t *testing.T) {
+	t.Parallel()
 	round := svg.StrokeStyle{Width: 2, Cap: svg.CapRound, Join: svg.JoinRound}
 	if svg.NeedsStrokeExpansion(round) {
 		t.Fatal("solid round+round stroke should use native L0 SDF path")
@@ -31,6 +32,7 @@ func TestNeedsStrokeExpansion(t *testing.T) {
 }
 
 func TestExpandStrokeCapsJoinsAndDashes(t *testing.T) {
+	t.Parallel()
 	line := svg.LinePath(10, 10, 30, 10)
 
 	// CapButt: exact bounds [10..30] x [8..12] for width 4.

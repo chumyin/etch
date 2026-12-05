@@ -239,6 +239,7 @@ func TestGlyphRaster(t *testing.T) {
 // TestShadeOf checks shades against the steps of Core Text's smoothing,
 // measured on macOS 27.
 func TestShadeOf(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		r, g, b uint8
 		want    Shade
@@ -257,6 +258,7 @@ func TestShadeOf(t *testing.T) {
 // TestGlyphShades rasterizes lighter text bolder where the engine does, as
 // AppKit draws it, and color glyphs once.
 func TestGlyphShades(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "O", Style: Style{Size: 13}})
 	g := l.Lines[0].Glyphs[0]
@@ -290,6 +292,7 @@ func TestGlyphShades(t *testing.T) {
 // engine thickens glyphs (Core Graphics' smoothing has four strengths),
 // whether or not the user smooths fonts, and as other text elsewhere.
 func TestThick(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "O", Style: Style{Size: 13}})
 	g := l.Lines[0].Glyphs[0]
@@ -323,6 +326,7 @@ func TestThick(t *testing.T) {
 // TestFlat rasterizes Flat text unsmoothed, thinner than the darkest shade
 // where the engine smooths fonts, and as other text elsewhere.
 func TestFlat(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "O", Style: Style{Size: 13}})
 	g := l.Lines[0].Glyphs[0]
@@ -376,6 +380,7 @@ func (s *System) maskPixel(g GlyphImage) byte {
 }
 
 func TestMaskLastsOnceDrawnAgain(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	p0 := s.ShapeAtlas.Page(0)
 	width := p0.W
@@ -420,6 +425,7 @@ func TestMaskLastsOnceDrawnAgain(t *testing.T) {
 }
 
 func TestMakeRoom(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	// Single-page fixed-size atlas exercises cold reclamation on MakeRoom.
 	s.setTestShapeAtlas(atlas.Options{BPP: 1, InitialSize: 1024, MaxPageSize: 1024, MaxPages: 1})
@@ -476,6 +482,7 @@ func TestMakeRoom(t *testing.T) {
 }
 
 func TestMakeRoomRetainsRecentGlyphs(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "AB", Style: Style{Size: 18}})
 	var glyphs []Glyph
@@ -518,6 +525,7 @@ func TestMakeRoomRetainsRecentGlyphs(t *testing.T) {
 }
 
 func TestUnkeep(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.setTestShapeAtlas(atlas.Options{BPP: 1, InitialSize: 1024, MaxPageSize: 1024, MaxPages: 1})
 	var calls int
@@ -548,6 +556,7 @@ func TestUnkeep(t *testing.T) {
 }
 
 func TestLeftOutCountsOnce(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.setTestShapeAtlas(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: 256, MaxPages: 2})
 	draws := 0
@@ -614,6 +623,7 @@ func TestLeftOutCountsOnce(t *testing.T) {
 }
 
 func TestMakeRoomForLongMasks(t *testing.T) {
+	t.Parallel()
 	for _, size := range []image.Point{{X: 2000, Y: 3}, {X: 3, Y: 2000}} {
 		s := newSystem()
 		s.BeginFrame()
@@ -636,6 +646,7 @@ func TestMakeRoomForLongMasks(t *testing.T) {
 }
 
 func TestTryMaskAsksForNoRoom(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.BeginFrame()
 	draw := func() (int, int, []byte) {
@@ -661,6 +672,7 @@ func TestTryMaskAsksForNoRoom(t *testing.T) {
 }
 
 func TestMaskCanDeferRasterizationUntilRoom(t *testing.T) {
+	t.Parallel()
 	for _, size := range []image.Point{{X: 256, Y: 3}, {X: 3, Y: 256}} {
 		s := newSystem()
 		s.BeginFrame()
@@ -693,6 +705,7 @@ func TestMaskCanDeferRasterizationUntilRoom(t *testing.T) {
 }
 
 func TestRepeatedMaskReclaimsStaleLastingRoom(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.setTestShapeAtlas(atlas.Options{BPP: 1, InitialSize: 256, MaxPageSize: 256, MaxPages: 1})
 	ignored, calls := 0, 0
@@ -741,6 +754,7 @@ func TestRepeatedMaskReclaimsStaleLastingRoom(t *testing.T) {
 }
 
 func TestRepeatedMissingMaskUsesLastingRoom(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	draw := func(w int) func() (int, int, []byte) {
 		return func() (int, int, []byte) {
@@ -770,6 +784,7 @@ func TestRepeatedMissingMaskUsesLastingRoom(t *testing.T) {
 }
 
 func TestRepeatedMissingMaskUsesTransientRoom(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.setTestShapeAtlas(atlas.Options{BPP: 1, InitialSize: atlas.MaxAtlasSize, MaxPageSize: atlas.MaxAtlasSize, MaxPages: 1})
 	const size = atlas.MaxAtlasSize/2 - 1
@@ -959,6 +974,7 @@ func TestEllipsis(t *testing.T) {
 }
 
 func TestEllipsisTooNarrow(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	style := Style{Size: 14}
 	lineHeight := s.Layout(Params{Text: "some/path", Style: style}).Height
@@ -1105,6 +1121,7 @@ func checkMiddleCut(t *testing.T, l *Layout) (cut, resume int) {
 }
 
 func TestTruncateMiddle(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	path := "src/components/settings/appearance/theme/picker.go"
 	p := Params{Text: path, Style: Style{Size: 14}, Width: 160, MaxLines: 1, TruncateMiddle: true}
@@ -1143,6 +1160,7 @@ func TestTruncateMiddle(t *testing.T) {
 }
 
 func TestTruncateMiddleGraphemes(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	// Each grapheme is two runes: an e and its accent, and a family of
 	// four joined into one emoji is seven.
@@ -1160,6 +1178,7 @@ func TestTruncateMiddleGraphemes(t *testing.T) {
 }
 
 func TestTruncateMiddleRTL(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	for _, text := range []string{
 		"שלום עולם זהו טקסט ארוך מאוד שצריך לקצר באמצע",
@@ -1183,6 +1202,7 @@ func TestTruncateMiddleRTL(t *testing.T) {
 }
 
 func TestTruncateMiddleSpans(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	// A folder in the style of the text, then a file's name larger.
 	text := "src/components/settings/theme/picker.go"
@@ -1205,6 +1225,7 @@ func TestTruncateMiddleSpans(t *testing.T) {
 }
 
 func TestTruncateMiddleEnds(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	text := "src/components/settings/appearance/theme/picker.go"
 	p := Params{Text: text, Style: Style{Size: 14}, Width: 160, MaxLines: 1, TruncateMiddle: true}
@@ -1252,6 +1273,7 @@ func checkStartCut(t *testing.T, l *Layout) (resume int) {
 }
 
 func TestTruncateStart(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	path := "src/components/settings/appearance/theme/picker.go"
 	p := Params{Text: path, Style: Style{Size: 14}, Width: 160, MaxLines: 1, TruncateStart: true}
@@ -1302,6 +1324,7 @@ func TestTruncateStart(t *testing.T) {
 }
 
 func TestTruncateStartGraphemes(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	for _, text := range []string{strings.Repeat("é", 40), strings.Repeat("👩‍👩‍👧‍👦", 12)} {
 		l := s.Layout(Params{Text: text, Style: Style{Size: 14}, Width: 90, MaxLines: 1, TruncateStart: true})
@@ -1315,6 +1338,7 @@ func TestTruncateStartGraphemes(t *testing.T) {
 }
 
 func TestTruncateStartRTL(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	for _, text := range []string{
 		"שלום עולם זהו טקסט ארוך מאוד שצריך לקצר בהתחלה",
@@ -1336,6 +1360,7 @@ func TestTruncateStartRTL(t *testing.T) {
 }
 
 func TestTruncateStartSpans(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	// A folder in the style of the text, then a file's name larger.
 	text := "src/components/settings/theme/picker.go"
@@ -1369,6 +1394,7 @@ func TestTruncateStartSpans(t *testing.T) {
 }
 
 func TestTruncateStartEnds(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	text := "src/components/settings/appearance/theme/picker.go"
 	p := Params{Text: text, Style: Style{Size: 14}, Width: 160, MaxLines: 1, TruncateStart: true}
@@ -1424,6 +1450,7 @@ func TestColorEmoji(t *testing.T) {
 // ⏺, draw in the text's color though only a color font has them, and that
 // emoji and those with the emoji presentation selector draw in color.
 func TestTextPresentation(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
 		t.Skip("emoji fonts vary")
 	}
@@ -1700,6 +1727,7 @@ func TestUIFamily(t *testing.T) {
 }
 
 func TestLetterSpacing(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	width := func(spacing float32) float32 {
 		return s.Layout(Params{Text: "Hello", Style: Style{Size: 20, LetterSpacing: spacing}}).Width
@@ -1716,6 +1744,7 @@ func TestLetterSpacing(t *testing.T) {
 }
 
 func TestFontFeatures(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	width := func(features string) float32 {
 		return s.Layout(Params{Text: "AVAVAVAVAV", Style: Style{Size: 40, Features: features}}).Width
@@ -1731,6 +1760,7 @@ func TestFontFeatures(t *testing.T) {
 }
 
 func TestParseFeatures(t *testing.T) {
+	t.Parallel()
 	got := features(" tnum, liga=0 ,salt=2,toolong, bad=x, ss01")
 	want := []feature{{[4]byte{'t', 'n', 'u', 'm'}, 1}, {[4]byte{'l', 'i', 'g', 'a'}, 0}, {[4]byte{'s', 'a', 'l', 't'}, 2}, {[4]byte{'s', 's', '0', '1'}, 1}}
 	if !slices.Equal(got, want) {
@@ -1777,6 +1807,7 @@ func TestSpans(t *testing.T) {
 }
 
 func TestEncodeSpans(t *testing.T) {
+	t.Parallel()
 	spans := []Span{{End: 3, Family: "A, B", Size: 1.5, Weight: 600, Italic: true, LetterSpacing: -0.5, Features: "tnum", Lang: "ja"}, {End: 5, BaselineShift: -2.5}, {End: 7, SpacingSet: true, PaddingX: 3}, {End: 8, PaddingStart: 16}, {End: 9}}
 	if got := DecodeSpans(EncodeSpans(spans)); !slices.Equal(got, spans) {
 		t.Errorf("decoded %+v, want %+v", got, spans)
@@ -1795,6 +1826,7 @@ func TestEncodeSpans(t *testing.T) {
 // once set, is its own over the text's, as CSS's letter-spacing: 0 on an
 // inline box, and that a zero not set is the text's.
 func TestSpanZeroLetterSpacing(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	width := func(spacing float32, spans ...Span) float32 {
 		return s.Layout(Params{Text: "LABEL 42", Style: Style{Size: 20, LetterSpacing: spacing}, Spans: EncodeSpans(spans)}).Width
@@ -1821,6 +1853,7 @@ func TestSpanZeroLetterSpacing(t *testing.T) {
 // too, not twice; in right-to-left text the room is at the span's right,
 // which is where it starts.
 func TestSpanPaddingStart(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	const pad = 16
 	lay := func(text string, spans ...Span) *Layout {
@@ -1861,6 +1894,7 @@ func TestSpanPaddingStart(t *testing.T) {
 // piece of a span takes it at both ends, moving its glyphs in and the
 // text after it on, and lines break to fit it.
 func TestSpanPadding(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	const text = "See Ctrl K now"
 	const pad = 6
@@ -1932,6 +1966,7 @@ func TestSpanPadding(t *testing.T) {
 }
 
 func TestSpansAcrossParagraphs(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "ab\ncd", Style: Style{Size: 14}, Spans: EncodeSpans([]Span{{End: 1}, {End: 4, Size: 30}})})
 	sizes := map[int]float32{}
@@ -1948,6 +1983,7 @@ func TestSpansAcrossParagraphs(t *testing.T) {
 // TestDigitFeatures picks proportional or tabular figures of the system's
 // font, where it has both.
 func TestDigitFeatures(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	width := func(features string) float32 {
 		return s.Layout(Params{Text: "1111111111", Style: Style{Size: 40, Features: features}}).Width
@@ -2002,6 +2038,7 @@ func TestFontListFallback(t *testing.T) {
 // TestFontsOfManySizes lets go of the fonts of sizes once they are many,
 // as with an animated size, and draws on.
 func TestFontsOfManySizes(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	f, ok := s.engine().(fontForgetter)
 	if !ok {
@@ -2278,6 +2315,7 @@ func TestNewSystemsUnreachable(t *testing.T) {
 // Core Graphics' two positions a pixel at 26 pixels an em, left of the pen,
 // and baselines down to the next pixel; GTK's whole pixels.
 func TestPlacement(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "l", Style: Style{Size: 13}})
 	g := l.Lines[0].Glyphs[0]
@@ -2311,6 +2349,7 @@ func TestPlacement(t *testing.T) {
 // on whole pixels with a thickness of the app's, and on macOS where AppKit draws them for the system font at 13 points,
 // skipping the ink of descenders.
 func TestDecorate(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "Hello", Style: Style{Size: 13}})
 	under := s.Decorate(l, 0, 0, len(l.Lines[0].Glyphs), 0, 0, 1, Underline, LineStyle{})
@@ -2358,6 +2397,7 @@ func TestDecorate(t *testing.T) {
 // as without it, a strikethrough where it was, and an underline low
 // enough to clear the descenders skipping none of them.
 func TestUnderlineOffset(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "Hello", Style: Style{Size: 13}})
 	n := len(l.Lines[0].Glyphs)
@@ -2413,6 +2453,7 @@ func TestUnderlineOffset(t *testing.T) {
 }
 
 func TestLangRuns(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		text, base string
 		spans      []Span
@@ -2496,6 +2537,7 @@ func TestLangRuns(t *testing.T) {
 // characters take the first list's first language that writes them, else
 // the second's, and a list is read only when needed.
 func TestResolveUserHanLanguage(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		locale       string
 		ui, profile  []string
@@ -2539,6 +2581,7 @@ func TestResolveUserHanLanguage(t *testing.T) {
 // TestSetLanguage holds the system's language to a new generation of
 // layouts, which the layouts of text without a language are made anew in.
 func TestSetLanguage(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	p := Params{Text: "abc", Style: Style{Size: 14}}
 	before, gen := s.Layout(p), s.Generation()
@@ -2587,6 +2630,7 @@ func TestLayoutAtMeasuredWidth(t *testing.T) {
 // lines fit in is shaped once for every width, and lays out as it would at
 // each, its lines where its alignment puts them.
 func TestLayoutUnwrappedAtWidths(t *testing.T) {
+	t.Parallel()
 	style := Style{Size: 14}
 	for _, c := range []struct {
 		name   string
@@ -2609,6 +2653,7 @@ func TestLayoutUnwrappedAtWidths(t *testing.T) {
 		{"wrapping", Params{Text: "Forest in the rain, and the sea at dusk", Style: style}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			// From the layout at the width before, as a box resizing lays
 			// its text out, and from the text's unwrapped layout.
 			for _, unwrapped := range []bool{false, true} {
@@ -2691,6 +2736,7 @@ func sameLayout(a, b *Layout) bool {
 }
 
 func TestReleaseShapingShrinksOversizedAtlases(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	// Normal 1-page atlases stay intact on ReleaseShaping.
 	maskPix := make([]byte, 10*10)
@@ -2752,6 +2798,7 @@ func TestReleaseShapingShrinksOversizedAtlases(t *testing.T) {
 }
 
 func TestGlyphRetainedAndShapeAtlasIsolation(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "Etch", Style: Style{Size: 16}})
 	if len(l.Lines) == 0 || len(l.Lines[0].Glyphs) == 0 {
@@ -2778,6 +2825,7 @@ func TestGlyphRetainedAndShapeAtlasIsolation(t *testing.T) {
 }
 
 func TestNoWrapMaxLinesTruncation(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{
 		Text:     "Long single line label that overflows width",
@@ -2792,6 +2840,7 @@ func TestNoWrapMaxLinesTruncation(t *testing.T) {
 }
 
 func TestTrimMemoryShrinksIndependently(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "Etch", Style: Style{Size: 16}})
 	if len(l.Lines) == 0 || len(l.Lines[0].Glyphs) == 0 {
@@ -2829,6 +2878,7 @@ func TestTrimMemoryShrinksIndependently(t *testing.T) {
 }
 
 func TestAddGlyphsLeadingBlankSubpixel(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	slot, ok := s.ColorAtlas.Alloc(2, 2, 1)
 	if !ok {

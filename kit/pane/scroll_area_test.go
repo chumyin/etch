@@ -11,6 +11,7 @@ import (
 )
 
 func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
+	t.Parallel()
 	scroll := ui.NewScrollState()
 	var lastVBar pane.ScrollbarParts
 	var rootKey ui.NodeKey
@@ -128,9 +129,9 @@ func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
 	prevRoot := rootBuilds
 	prevContent := contentBuilds
 	tv.SendEvent(input.SurfaceEvent{
-		Kind:        input.PointerMove,
-		X:           100,
-		Y:           100,
+		Kind: input.PointerMove,
+		X:    100,
+		Y:    100,
 	})
 	tv.SendEvent(input.SurfaceEvent{
 		Kind:        input.PointerScroll,
@@ -153,6 +154,7 @@ func TestScrollAreaThumbSizingDragTrackClickAndARIA(t *testing.T) {
 }
 
 func TestScrollAreaMinThumbSizeAndHiddenWhenContentFits(t *testing.T) {
+	t.Parallel()
 	scroll := ui.NewScrollState()
 	contentH := ui.NewState[float32](4000)
 	var lastVBar pane.ScrollbarParts
@@ -193,6 +195,7 @@ func TestScrollAreaMinThumbSizeAndHiddenWhenContentFits(t *testing.T) {
 }
 
 func TestScrollAreaBothAxesHorizontalThumbDrag(t *testing.T) {
+	t.Parallel()
 	scroll := ui.NewScrollState()
 	var lastVBar, lastHBar pane.ScrollbarParts
 

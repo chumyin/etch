@@ -8,6 +8,7 @@ import (
 )
 
 func TestPreLayoutBatchAndDocLayoutParallel(t *testing.T) {
+	t.Parallel()
 	sys := New()
 	defer sys.CloseEngine()
 	seq := New()

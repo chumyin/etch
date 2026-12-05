@@ -46,6 +46,7 @@ func (s *spyRenderer) RenderOverlay(*scene.FramePlan, Resources) (FrameStats, er
 }
 
 func TestTapRenderer(t *testing.T) {
+	t.Parallel()
 	spy := &spyRenderer{caps: Caps{Backend: BackendSoftware}, bufferAge: 1}
 	var tapped []FrameStats
 	tap := NewTapRenderer(spy, func(plan *scene.FramePlan, res Resources, stats FrameStats) {
@@ -76,6 +77,7 @@ func TestTapRenderer(t *testing.T) {
 }
 
 func TestStreamWriterReaderIncrementalAndResources(t *testing.T) {
+	t.Parallel()
 	srcMask := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 4})
 	slot, ok := srcMask.Alloc(8, 8, 1)
 	if !ok {
@@ -212,6 +214,7 @@ func (u *recordingAtlasUploader) UploadRect(_ scene.AtlasKind, _ atlas.PageID, _
 func (u *recordingAtlasUploader) ReleasePage(_ scene.AtlasKind, _ atlas.PageID) {}
 
 func TestStreamReaderGenOffsetForcesPersistentAtlasResync(t *testing.T) {
+	t.Parallel()
 	dstRes := Resources{
 		MaskAtlas:  atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
 		ShapeAtlas: atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
@@ -318,6 +321,7 @@ func checkStructFieldCoverage(t *testing.T, structType reflect.Type, expected ma
 }
 
 func TestStreamCoversAllFramePlanFields(t *testing.T) {
+	t.Parallel()
 	framePlanFields := map[string]bool{
 		"Viewport":          true,
 		"Scale":             true,

@@ -7,6 +7,7 @@ import "testing"
 // before as they are; leaves a last line of words, a paragraph whose line
 // before has no word to spare, and one MaxLines cuts as they wrap.
 func TestPretty(t *testing.T) {
+	t.Parallel()
 	s := breakSystem(0)
 	p := Params{Text: "aaa bbb ccc ddd eee fff ggg hhh i", Style: Style{Size: 10}, Width: 160}
 	if l := s.Layout(p); len(l.Lines) != 3 || lineText(l, 2) != "i" {

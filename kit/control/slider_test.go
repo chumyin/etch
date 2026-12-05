@@ -14,6 +14,7 @@ import (
 )
 
 func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState(25.0)
 	rootBuilds := 0
 	var changed []float64
@@ -121,6 +122,7 @@ func TestSliderPointerDragCaptureKeyboardAndARIA(t *testing.T) {
 }
 
 func TestSliderInvertedAndVertical(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState(20.0)
 	var frac float32
 	var thumbKey ui.NodeKey
@@ -175,6 +177,7 @@ func TestSliderInvertedAndVertical(t *testing.T) {
 }
 
 func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
+	t.Parallel()
 	low := ui.NewState(20.0)
 	high := ui.NewState(80.0)
 	var lowKey, highKey ui.NodeKey
@@ -257,6 +260,7 @@ func TestRangeSliderNearestThumbMinGapClampAndDualARIA(t *testing.T) {
 }
 
 func TestSliderRootEnlargedHitAreaOutsideThinTrack(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState(20.0)
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		control.Slider(c.KeyStr("thin"), val, func(c *ui.Ctx, parts control.SliderParts) {

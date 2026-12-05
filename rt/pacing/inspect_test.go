@@ -10,6 +10,7 @@ import (
 )
 
 func TestPacerAndResidencyStatsNonMutating(t *testing.T) {
+	t.Parallel()
 	var nilP *Pacer
 	if got := nilP.Stats(); got.RefreshNS != 0 {
 		t.Fatalf("nil Pacer Stats = %+v, want zero", got)

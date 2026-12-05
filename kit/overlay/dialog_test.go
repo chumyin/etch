@@ -14,6 +14,7 @@ import (
 )
 
 func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
+	t.Parallel()
 	open := ui.NewState(false)
 	bgClicks := 0
 	var reasons []focus.DismissReason
@@ -125,6 +126,7 @@ func TestDialogModalFocusTrapRestoreAndDismissReasons(t *testing.T) {
 }
 
 func TestAlertDialogIgnoresOutsideClick(t *testing.T) {
+	t.Parallel()
 	open := ui.NewState(true)
 	var closedByProgram bool
 
@@ -190,6 +192,7 @@ func TestAlertDialogIgnoresOutsideClick(t *testing.T) {
 }
 
 func TestSheetDockingEdges(t *testing.T) {
+	t.Parallel()
 	sides := []struct {
 		name string
 		side overlay.SheetSide
@@ -203,7 +206,9 @@ func TestSheetDockingEdges(t *testing.T) {
 	}
 
 	for _, tc := range sides {
+		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			open := ui.NewState(true)
 			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {

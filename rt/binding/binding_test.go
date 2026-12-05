@@ -12,6 +12,7 @@ import (
 )
 
 func TestMixPremulOklabAndLinearPreservesMidpointLightness(t *testing.T) {
+	t.Parallel()
 	red := PremulRGBA(1, 0, 0, 1)
 	cyan := PremulRGBA(0, 1, 1, 1)
 
@@ -36,6 +37,7 @@ func TestMixPremulOklabAndLinearPreservesMidpointLightness(t *testing.T) {
 }
 
 func TestTokensLooksBindingsAndLinksFlush(t *testing.T) {
+	t.Parallel()
 	tbl := NewTable()
 	mot := motion.NewManager()
 	sc := scene.NewScene(nil)
@@ -145,6 +147,7 @@ func TestTokensLooksBindingsAndLinksFlush(t *testing.T) {
 }
 
 func TestBindingAuditHardening(t *testing.T) {
+	t.Parallel()
 	tbl := NewTable()
 	mot := motion.NewManager()
 	sc := scene.NewScene(nil)
@@ -466,6 +469,7 @@ func BenchmarkBindingFlush1000Sparse1Active(b *testing.B) {
 }
 
 func TestReduceMotionSettlePropagatesAndBindingLifecycleHardening(t *testing.T) {
+	t.Parallel()
 	tbl := NewTable()
 	mot := motion.NewManager()
 	sc := scene.NewScene(nil)
@@ -671,6 +675,7 @@ func TestScalarIDChannelsDirectParamLinksAndZeroAlloc(t *testing.T) {
 }
 
 func TestBindingInPlaceUpdatesLiteralColorsScaleXYAndClipDiff(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	mot := motion.NewManager()
 	tbl := NewTable()
@@ -765,6 +770,7 @@ func TestBindingInPlaceUpdatesLiteralColorsScaleXYAndClipDiff(t *testing.T) {
 }
 
 func TestLayerBindingTransformOriginPivot(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	mot := motion.NewManager()
 	tbl := NewTable()
@@ -803,6 +809,7 @@ func TestLayerBindingTransformOriginPivot(t *testing.T) {
 }
 
 func TestLinkInvalidLookChannelNoPanic(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	mot := motion.NewManager()
 	tbl := NewTable()
@@ -827,6 +834,7 @@ func TestLinkInvalidLookChannelNoPanic(t *testing.T) {
 }
 
 func TestLookStateColorsPrecedenceOpacityAndRest(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	mot := motion.NewManager()
 	tbl := NewTable()
@@ -947,6 +955,7 @@ func TestLookStateColorsPrecedenceOpacityAndRest(t *testing.T) {
 }
 
 func TestLinkLayerClipRadius(t *testing.T) {
+	t.Parallel()
 	tbl := NewTable()
 	mot := motion.NewManager()
 	sc := scene.NewScene(nil)
@@ -995,6 +1004,7 @@ func TestLinkLayerClipRadius(t *testing.T) {
 }
 
 func TestScrollAndOpacityKeepTextSnappedWhileGeometrySetsInMotion(t *testing.T) {
+	t.Parallel()
 	tbl := NewTable()
 	mot := motion.NewManager()
 	sc := scene.NewScene(nil)
@@ -1101,6 +1111,7 @@ func TestScrollAndOpacityKeepTextSnappedWhileGeometrySetsInMotion(t *testing.T) 
 }
 
 func TestKeepSnappedStickyAndPerLinkSubpixelMotion(t *testing.T) {
+	t.Parallel()
 	tbl := NewTable()
 	mot := motion.NewManager()
 	sc := scene.NewScene(nil)

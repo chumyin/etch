@@ -8,6 +8,7 @@ import (
 )
 
 func TestGPUStructSizes(t *testing.T) {
+	t.Parallel()
 	if got := unsafe.Sizeof(Primitive{}); got != 64 {
 		t.Fatalf("sizeof(Primitive) = %d, want exact 64", got)
 	}
@@ -35,6 +36,7 @@ func TestGPUStructSizes(t *testing.T) {
 }
 
 func TestTransformAndBounds(t *testing.T) {
+	t.Parallel()
 	p := MulTransform(TranslateTransform(10, 20), Transform2D{2, 0, 0, 3, 4, 5})
 	if !IsAxisAligned(p) {
 		t.Fatal("scaled translation should stay axis aligned")
@@ -146,6 +148,7 @@ func TestLayerAndParamTablesZeroAlloc(t *testing.T) {
 }
 
 func TestLayerFIFOAndBrushAndInvertTransform(t *testing.T) {
+	t.Parallel()
 	lt := NewLayerTable()
 	a, _ := lt.Alloc(LayerDesc{Flags: LayerVisible, Opacity: 1})
 	b, _ := lt.Alloc(LayerDesc{Flags: LayerVisible, Opacity: 1})
@@ -196,6 +199,7 @@ func TestLayerFIFOAndBrushAndInvertTransform(t *testing.T) {
 }
 
 func TestBrushTableMultiStopConicStripesAndCompaction(t *testing.T) {
+	t.Parallel()
 	bt := NewBrushTable()
 	stops3 := []GradientStopGPU{
 		{Color: [4]float32{0, 0, 1, 1}, Offset: 1.0},
@@ -240,6 +244,7 @@ func TestBrushTableMultiStopConicStripesAndCompaction(t *testing.T) {
 }
 
 func TestWithInlineColorInternColorAndExplicitZeroTransform(t *testing.T) {
+	t.Parallel()
 	rgba := PackRGBA8(10, 20, 30, 255)
 	sh := ShadowPrimitive(0, 1, 2, 3, 4, [4]float32{2, 2, 2, 2}, 4, 0, 9).WithInlineColor(rgba)
 	if sh.Flags&PrimFlagInlineColor == 0 || sh.ParamID != 0 || sh.InlineColor != rgba {

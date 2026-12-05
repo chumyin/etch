@@ -58,8 +58,8 @@ type Backend struct {
 	wins           map[uint32]*remoteWindow
 	single         *remoteWindow // current primary window when single-window mode
 
-	initMu      sync.Mutex
-	pendingWait map[proto.MsgKind]chan rpcResult
+	initMu       sync.Mutex
+	pendingWait  map[proto.MsgKind]chan rpcResult
 	ackWaitMu    sync.Mutex
 	fastAckSeq   uint64
 	fastAckCh    chan proto.FrameAck
@@ -682,7 +682,7 @@ func (remoteScreen) CursorPoint() driver.Point { return driver.Point{} }
 
 type remoteTheme struct{ ack proto.HelloAck }
 
-func (t remoteTheme) IsDark() bool                        { return t.ack.Dark }
+func (t remoteTheme) IsDark() bool                      { return t.ack.Dark }
 func (remoteTheme) SetSource(string)                    {}
 func (remoteTheme) UIFont() string                      { return "" }
 func (remoteTheme) FontRendering() driver.FontRendering { return driver.FontRendering{} }

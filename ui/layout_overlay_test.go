@@ -6,6 +6,7 @@ import (
 )
 
 func TestOverlayFloatInsetAndAnchorFlipClamp(t *testing.T) {
+	t.Parallel()
 	moveTarget := NewState(false)
 
 	tv, err := NewTestView(func(c *Ctx) {

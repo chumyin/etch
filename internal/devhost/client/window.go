@@ -17,19 +17,19 @@ type remoteWindow struct {
 	h       driver.WindowHandler
 	surface bool
 
-	mu         sync.RWMutex
-	title      string
-	metrics    proto.WindowMetrics
-	resizable  bool
-	movable    bool
-	minimiz    bool
-	maximiz    bool
-	closable   bool
-	topmost    bool
-	opacity    float64
-	hasShadow  bool
-	ignorePtr  bool
-	closed     bool
+	mu        sync.RWMutex
+	title     string
+	metrics   proto.WindowMetrics
+	resizable bool
+	movable   bool
+	minimiz   bool
+	maximiz   bool
+	closable  bool
+	topmost   bool
+	opacity   float64
+	hasShadow bool
+	ignorePtr bool
+	closed    bool
 
 	dragDone   func(transfer.Result)
 	localDrags map[string]any
@@ -175,13 +175,13 @@ func (w *remoteWindow) SetMovable(v bool) {
 	w.mu.Unlock()
 	w.sendWinOp(proto.WindowOp{Kind: proto.WinOpSetMovable, Bool: v})
 }
-func (w *remoteWindow) IsMovable() bool      { w.mu.RLock(); defer w.mu.RUnlock(); return w.movable }
-func (w *remoteWindow) SetMinimizable(bool)  {}
-func (w *remoteWindow) IsMinimizable() bool  { w.mu.RLock(); defer w.mu.RUnlock(); return w.minimiz }
-func (w *remoteWindow) SetMaximizable(bool)  {}
-func (w *remoteWindow) IsMaximizable() bool  { w.mu.RLock(); defer w.mu.RUnlock(); return w.maximiz }
-func (w *remoteWindow) SetClosable(bool)     {}
-func (w *remoteWindow) IsClosable() bool     { w.mu.RLock(); defer w.mu.RUnlock(); return w.closable }
+func (w *remoteWindow) IsMovable() bool     { w.mu.RLock(); defer w.mu.RUnlock(); return w.movable }
+func (w *remoteWindow) SetMinimizable(bool) {}
+func (w *remoteWindow) IsMinimizable() bool { w.mu.RLock(); defer w.mu.RUnlock(); return w.minimiz }
+func (w *remoteWindow) SetMaximizable(bool) {}
+func (w *remoteWindow) IsMaximizable() bool { w.mu.RLock(); defer w.mu.RUnlock(); return w.maximiz }
+func (w *remoteWindow) SetClosable(bool)    {}
+func (w *remoteWindow) IsClosable() bool    { w.mu.RLock(); defer w.mu.RUnlock(); return w.closable }
 func (w *remoteWindow) SetAlwaysOnTop(v bool) {
 	w.mu.Lock()
 	w.topmost = v
@@ -216,12 +216,20 @@ func (w *remoteWindow) CornerRadius() float64 {
 	defer w.mu.RUnlock()
 	return w.metrics.CornerRadius
 }
-func (w *remoteWindow) Minimize()         { w.sendWinOp(proto.WindowOp{Kind: proto.WinOpMinimize}) }
-func (w *remoteWindow) IsMinimized() bool { w.mu.RLock(); defer w.mu.RUnlock(); return w.metrics.Minimized }
-func (w *remoteWindow) Maximize()         { w.sendWinOp(proto.WindowOp{Kind: proto.WinOpMaximize}) }
-func (w *remoteWindow) Unmaximize()       { w.sendWinOp(proto.WindowOp{Kind: proto.WinOpUnmaximize}) }
-func (w *remoteWindow) IsMaximized() bool { w.mu.RLock(); defer w.mu.RUnlock(); return w.metrics.Maximized }
-func (w *remoteWindow) Restore()          { w.sendWinOp(proto.WindowOp{Kind: proto.WinOpRestore}) }
+func (w *remoteWindow) Minimize() { w.sendWinOp(proto.WindowOp{Kind: proto.WinOpMinimize}) }
+func (w *remoteWindow) IsMinimized() bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.metrics.Minimized
+}
+func (w *remoteWindow) Maximize()   { w.sendWinOp(proto.WindowOp{Kind: proto.WinOpMaximize}) }
+func (w *remoteWindow) Unmaximize() { w.sendWinOp(proto.WindowOp{Kind: proto.WinOpUnmaximize}) }
+func (w *remoteWindow) IsMaximized() bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.metrics.Maximized
+}
+func (w *remoteWindow) Restore() { w.sendWinOp(proto.WindowOp{Kind: proto.WinOpRestore}) }
 func (w *remoteWindow) SetFullScreen(v bool) {
 	w.sendWinOp(proto.WindowOp{Kind: proto.WinOpSetFullScreen, Bool: v})
 }
@@ -267,22 +275,24 @@ func (w *remoteWindow) SetVibrancy(material string) {
 func (w *remoteWindow) SetVibrancyTint(c *driver.Color) {
 	w.sendWinOp(proto.WindowOp{Kind: proto.WinOpSetVibrancyTint, Color: c})
 }
-func (w *remoteWindow) SetActiveAppearance(bool)                   {}
-func (w *remoteWindow) SetWindowButtonsTheme(string)               {}
-func (w *remoteWindow) SetProgressBar(string, float64)             {}
-func (w *remoteWindow) FlashFrame(bool)                            {}
-func (w *remoteWindow) SetSkipTaskbar(bool)                        {}
-func (w *remoteWindow) SetVisibleOnAllWorkspaces(bool)             {}
-func (w *remoteWindow) SetIcon([]byte) error                       { return nil }
-func (w *remoteWindow) SetMenu(*driver.Menu)                       {}
-func (w *remoteWindow) SetAutoHideMenu(bool)                       {}
+func (w *remoteWindow) SetActiveAppearance(bool)       {}
+func (w *remoteWindow) SetWindowButtonsTheme(string)   {}
+func (w *remoteWindow) SetProgressBar(string, float64) {}
+func (w *remoteWindow) FlashFrame(bool)                {}
+func (w *remoteWindow) SetSkipTaskbar(bool)            {}
+func (w *remoteWindow) SetVisibleOnAllWorkspaces(bool) {}
+func (w *remoteWindow) SetIcon([]byte) error           { return nil }
+func (w *remoteWindow) SetMenu(*driver.Menu)           {}
+func (w *remoteWindow) SetAutoHideMenu(bool)           {}
 func (w *remoteWindow) TitleBar() driver.TitleBar {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	return w.metrics.TitleBar
 }
-func (w *remoteWindow) StartDrag()                             { w.sendWinOp(proto.WindowOp{Kind: proto.WinOpStartDrag}) }
-func (w *remoteWindow) TitleBarDoubleClicked()                 { w.sendWinOp(proto.WindowOp{Kind: proto.WinOpTitleDouble}) }
+func (w *remoteWindow) StartDrag() { w.sendWinOp(proto.WindowOp{Kind: proto.WinOpStartDrag}) }
+func (w *remoteWindow) TitleBarDoubleClicked() {
+	w.sendWinOp(proto.WindowOp{Kind: proto.WinOpTitleDouble})
+}
 func (w *remoteWindow) PlaceFlyout(driver.Flyout, driver.Size) {}
 func (w *remoteWindow) Close() {
 	w.mu.Lock()

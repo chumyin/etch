@@ -78,6 +78,7 @@ func (f *fakeDevClient) Capabilities() (ctl.Capabilities, error) {
 }
 
 func TestStoreCrossNavigationAndEtchMark(t *testing.T) {
+	t.Parallel()
 	cli := &fakeDevClient{
 		caps: ctl.Capabilities{LiveHost: true, AttachedPanel: true, FrameCapture: true, ExplainPixel: true, StateVault: true},
 		nodes: []ui.DevNodeInfo{

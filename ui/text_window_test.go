@@ -13,6 +13,7 @@ import (
 )
 
 func TestScrollVisibleWindowCullsLongTextAndUpdatesOnScrollAndEdit(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	for i := range 240 {
 		if i == 120 {
@@ -112,6 +113,7 @@ func TestScrollVisibleWindowCullsLongTextAndUpdatesOnScrollAndEdit(t *testing.T)
 }
 
 func TestScrollDeferredTextSyncParity(t *testing.T) {
+	t.Parallel()
 	buildGridView := func(wideInit bool) (*uitest.TestView, *ui.State[bool], *ui.ScrollState) {
 		wide := ui.NewState(wideInit)
 		scrollSt := ui.NewScrollState()

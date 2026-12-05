@@ -8,6 +8,7 @@ import (
 )
 
 func TestDamageTrackerEmptyFrame(t *testing.T) {
+	t.Parallel()
 	d := NewDamageTracker()
 	// Before any frame is committed, age queries require a full redraw.
 	if rects, full := d.DamageForBufferAge(1); !full || rects != nil {
@@ -30,6 +31,7 @@ func TestDamageTrackerEmptyFrame(t *testing.T) {
 }
 
 func TestDamageTrackerBufferAgeHistory(t *testing.T) {
+	t.Parallel()
 	d := NewDamageTracker()
 	vp := image.Rect(0, 0, 1000, 1000)
 	d.SetViewport(vp)
@@ -108,6 +110,7 @@ func TestDamageTrackerBufferAgeHistory(t *testing.T) {
 }
 
 func TestDamageTrackerSetViewportResetsHistory(t *testing.T) {
+	t.Parallel()
 	d := NewDamageTracker()
 	d.SetViewport(image.Rect(0, 0, 800, 600))
 	d.CommitFrame()
@@ -147,6 +150,7 @@ func TestDamageTrackerSetViewportResetsHistory(t *testing.T) {
 }
 
 func TestDamageTrackerAddRectConservativeScale(t *testing.T) {
+	t.Parallel()
 	d := NewDamageTracker()
 	d.SetViewport(image.Rect(0, 0, 1000, 1000))
 	d.CommitFrame()
@@ -177,6 +181,7 @@ func TestDamageTrackerAddRectConservativeScale(t *testing.T) {
 }
 
 func TestDamageTrackerExpandForBlur(t *testing.T) {
+	t.Parallel()
 	d := NewDamageTracker()
 	vp := image.Rect(0, 0, 1000, 1000)
 	d.SetViewport(vp)
@@ -247,6 +252,7 @@ func TestDamageTrackerExpandForBlur(t *testing.T) {
 }
 
 func TestDamageTrackerCoalesceAndFullEscalation(t *testing.T) {
+	t.Parallel()
 	d := NewDamageTracker()
 	vp := image.Rect(0, 0, 1000, 1000)
 	d.SetViewport(vp)
@@ -329,6 +335,7 @@ func containsRect(rects []image.Rectangle, target image.Rectangle) bool {
 }
 
 func TestSceneOverlayDamageIsolationAndLiveTransform(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	vp := image.Rect(0, 0, 400, 300)
 	appLayer, ok := sc.Layers().Alloc(LayerDesc{

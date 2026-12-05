@@ -7,6 +7,7 @@ import (
 )
 
 func TestFocusTabOrderQuietPreventScrollAndPreserve(t *testing.T) {
+	t.Parallel()
 	sc := NewScrollState()
 	var focusLog []string
 	var lastVis bool
@@ -106,6 +107,7 @@ func TestFocusTabOrderQuietPreventScrollAndPreserve(t *testing.T) {
 }
 
 func TestFocusTrapContainmentRestoreAndCaptureShortcuts(t *testing.T) {
+	t.Parallel()
 	showTrap := NewState(false)
 	recordKeys := NewState(false)
 	autoFocusKey := NewState(false)

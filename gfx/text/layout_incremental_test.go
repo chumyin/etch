@@ -61,6 +61,7 @@ func assertLayoutBitExact(t *testing.T, name string, got, want *Layout) {
 }
 
 func TestLayoutFromMultiParagraphIncrementalParity(t *testing.T) {
+	t.Parallel()
 	sys := newSystem()
 
 	var doc strings.Builder
@@ -171,6 +172,7 @@ func TestLayoutFromMultiParagraphIncrementalParity(t *testing.T) {
 }
 
 func TestLayoutIncrementalZeroCopySuffixAndQueries(t *testing.T) {
+	t.Parallel()
 	sys := newSystem()
 	base := "First paragraph\nMiddle paragraph before edit\nSuffix paragraph one with 汉字 and Latin\nSuffix paragraph two final line"
 	p0 := Params{
@@ -240,6 +242,7 @@ func TestLayoutIncrementalZeroCopySuffixAndQueries(t *testing.T) {
 }
 
 func TestPackedTextStructSizes(t *testing.T) {
+	t.Parallel()
 	if sz := unsafe.Sizeof(Glyph{}); sz > 48 {
 		t.Fatalf("Glyph size=%d, want <= 48", sz)
 	}
@@ -249,6 +252,7 @@ func TestPackedTextStructSizes(t *testing.T) {
 }
 
 func TestLayoutFromLargeDocBypassCache(t *testing.T) {
+	t.Parallel()
 	sys := newSystem()
 	var sb strings.Builder
 	for i := range 320 {

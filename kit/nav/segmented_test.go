@@ -15,6 +15,7 @@ import (
 )
 
 func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t *testing.T) {
+	t.Parallel()
 	items := []string{"Day", "Week", "Month", "Year"}
 	active := ui.NewState("Day")
 	rootBuilds := 0
@@ -103,7 +104,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 	if !rgFound {
 		t.Fatal("missing RoleRadioGroup node")
 	}
-	if dayNode.States&(input.AccessChecked|input.AccessSegment) != (input.AccessChecked | input.AccessSegment) ||
+	if dayNode.States&(input.AccessChecked|input.AccessSegment) != (input.AccessChecked|input.AccessSegment) ||
 		dayNode.PosInSet != 1 || dayNode.SetSize != 4 {
 		t.Fatalf("unexpected Day RoleRadio AccessNode: %+v", dayNode)
 	}
@@ -213,6 +214,7 @@ func TestSegmentedIndicatorSpringInterpolationARIAKeyboardAndZeroParentRebuild(t
 }
 
 func TestSegmentedVerticalDisabledAndInstantSpring(t *testing.T) {
+	t.Parallel()
 	items := []string{"A", "B", "C"}
 	active := ui.NewState("A")
 	disabled := ui.NewState(false)

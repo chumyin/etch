@@ -6,6 +6,7 @@ import "testing"
 // three standard deviations past it, symmetric, and shades a sharp
 // shadow of a color glyph by its alpha.
 func TestBlurBitmap(t *testing.T) {
+	t.Parallel()
 	b := bitmap{left: 2, top: -8, w: 4, h: 4, pix: make([]byte, 16)}
 	for i := range b.pix {
 		b.pix[i] = 255

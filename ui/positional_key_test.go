@@ -21,6 +21,7 @@ func (d *posDispose) Dispose() {
 }
 
 func TestPositionalKeyIdentityAndExplicitPrefixDisjoint(t *testing.T) {
+	t.Parallel()
 	tick := ui.NewState(0)
 	cond := ui.NewState(false)
 	showPres := ui.NewState(true)

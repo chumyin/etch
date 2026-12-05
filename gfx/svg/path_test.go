@@ -16,6 +16,7 @@ func evalCubicPt(p0x, p0y, c1x, c1y, c2x, c2y, p3x, p3y, t float64) (float64, fl
 }
 
 func TestParsePathCommandsAndArcs(t *testing.T) {
+	t.Parallel()
 	// Compact spacing, negative signs as separators, decimal-without-zero, compact arc flags "01".
 	d := "M10-20.5.5 2h5v-3l2,3L15 20H10V10C12 10,14 12,16 14s4 2 6 0Q24 10 26 14t4 0A10 5 30 0135 20a5 5 0 1010 0z"
 	cmds, err := svg.ParsePath(d)
@@ -59,6 +60,7 @@ func TestParsePathCommandsAndArcs(t *testing.T) {
 }
 
 func TestBasicShapesAndTransform(t *testing.T) {
+	t.Parallel()
 	if got := svg.RectPath(0, 0, 0, 10, 0, 0); got != nil {
 		t.Fatalf("expected nil for zero-width rect, got %d", len(got))
 	}

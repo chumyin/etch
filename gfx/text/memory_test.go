@@ -12,6 +12,7 @@ import (
 // Scrolling must not retain hundreds of frames of glyph arrays that
 // cannot expire once the window stops drawing.
 func TestLayoutCacheBoundsScrollingMemory(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.eng = &stubEngine{}
 	const rows = 40
@@ -27,6 +28,7 @@ func TestLayoutCacheBoundsScrollingMemory(t *testing.T) {
 }
 
 func TestLayoutCacheReusesDisplayedText(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.eng = &stubEngine{}
 	p := Params{Text: "unchanged visible text"}
@@ -60,6 +62,7 @@ func TestLayoutCacheReleasesEvictedText(t *testing.T) {
 }
 
 func TestLayoutCacheKeepsFrequentlyUsedText(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.eng = &stubEngine{}
 	p := Params{Text: "a frequently used label"}
@@ -73,6 +76,7 @@ func TestLayoutCacheKeepsFrequentlyUsedText(t *testing.T) {
 }
 
 func TestLayoutCacheSkipsOversizedParagraph(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.eng = &stubEngine{}
 	p := Params{Text: "a small label"}
@@ -140,6 +144,7 @@ func document(s *System) []Params {
 // A window drawing a document a little over the budget must not evict
 // each paragraph just before its next frame lays it out again.
 func TestLayoutCacheKeepsDisplayedDocument(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.eng = &stubEngine{}
 	ps := document(s)
@@ -165,6 +170,7 @@ func TestLayoutCacheKeepsDisplayedDocument(t *testing.T) {
 // Once no frame draws the document, the cache goes back to its budget,
 // whichever window's frames go by, and later forgets the rest.
 func TestLayoutCacheTrimsUnusedDocument(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.eng = &stubEngine{}
 	s.SetLayoutTTL(240)
@@ -193,6 +199,7 @@ func TestLayoutCacheTrimsUnusedDocument(t *testing.T) {
 // Windows take turns: another window's frames between two of the
 // document's keep its layouts.
 func TestLayoutCacheKeepsDocumentAcrossWindows(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.eng = &stubEngine{}
 	ps := document(s)
@@ -212,6 +219,7 @@ func TestLayoutCacheKeepsDocumentAcrossWindows(t *testing.T) {
 
 // Recent layouts still stay within a hard limit.
 func TestLayoutCacheCapsRecentBytes(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.eng = &stubEngine{}
 	first := s.Layout(Params{Text: "first"})
@@ -245,6 +253,7 @@ func sectionRow(i int) Params {
 // An unchanged paragraph above the ordinary budget is not laid out again
 // while frames draw it, and is let go once they stop.
 func TestOversizedParagraphWarmReuse(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.eng = &stubEngine{}
 	p, _ := largeParagraph(t, s)
@@ -271,6 +280,7 @@ func TestOversizedParagraphWarmReuse(t *testing.T) {
 // A large paragraph that would evict layouts recent frames drew is laid
 // out without caching it, and leaves them cached.
 func TestOversizedParagraphKeepsLiveLayouts(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.eng = &stubEngine{}
 	big, n := largeParagraph(t, s)
@@ -295,6 +305,7 @@ func TestOversizedParagraphKeepsLiveLayouts(t *testing.T) {
 // Making room for a large paragraph evicts the layouts no recent frame
 // used, whether for their bytes or their count.
 func TestOversizedParagraphEvictsUnusedLayouts(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.eng = &stubEngine{}
 	big, _ := largeParagraph(t, s)

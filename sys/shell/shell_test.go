@@ -13,6 +13,7 @@ import (
 )
 
 func TestFileIcon(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	data, err := Shell.FileIcon(dir, 24)
 	if err != nil {
@@ -30,6 +31,7 @@ func TestFileIcon(t *testing.T) {
 }
 
 func TestTypeIcon(t *testing.T) {
+	t.Parallel()
 	data, err := Shell.TypeIcon(".pdf", 24)
 	if err != nil {
 		t.Fatal(err)

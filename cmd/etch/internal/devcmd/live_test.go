@@ -43,6 +43,7 @@ replace github.com/ekesti/etch => %s
 }
 
 func TestLiveSupervisorTwoProcessReloadAndStateHandover(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping multi-process go build live reload test in -short mode")
 	}
@@ -242,6 +243,7 @@ func main() {
 }
 
 func TestLiveSupervisorTier0InstantPatchTier1PromotionAndColdReset(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping multi-tier E2E live reload test in -short mode")
 	}

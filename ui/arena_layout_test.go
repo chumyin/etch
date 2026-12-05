@@ -25,6 +25,7 @@ func typeHasGCPointer(t reflect.Type) (string, bool) {
 }
 
 func TestArenaSlabsZeroGCPointers(t *testing.T) {
+	t.Parallel()
 	if sz := unsafe.Sizeof(hotNode{}); sz > 96 {
 		t.Fatalf("unsafe.Sizeof(hotNode{}) = %d, want <= 96", sz)
 	}

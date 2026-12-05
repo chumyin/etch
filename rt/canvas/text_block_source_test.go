@@ -181,6 +181,7 @@ func TestTextBlock1MColdOpenAndSourceEdit(t *testing.T) {
 }
 
 func TestTextBlockAutoDocLayoutThresholdAndFallbackMaterialize(t *testing.T) {
+	t.Parallel()
 	largeDoc := buildLargeMultiParaText(24 * 1024)
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 400, Height: 300, Backend: "software"})
 	if err != nil {
@@ -220,6 +221,7 @@ func TestTextBlockAutoDocLayoutThresholdAndFallbackMaterialize(t *testing.T) {
 }
 
 func TestTextBlockSetTextPreservesDocLayout(t *testing.T) {
+	t.Parallel()
 	largeDoc := buildLargeMultiParaText(24 * 1024)
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 400, Height: 300, Backend: "software"})
 	if err != nil {
@@ -263,6 +265,7 @@ func TestTextBlockSetTextPreservesDocLayout(t *testing.T) {
 }
 
 func TestTextBlockSetText240LinesMidEdit(t *testing.T) {
+	t.Parallel()
 	var sb strings.Builder
 	for i := range 240 {
 		if i == 120 {

@@ -81,6 +81,7 @@ func TestHitIndexTransformClipAndZeroAllocSweep(t *testing.T) {
 }
 
 func TestRouterHoverPressCaptureFocusAndZeroL2Wakeup(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	mot := motion.NewManager()
 	tbl := binding.NewTable()
@@ -717,6 +718,7 @@ func TestHitIndexLazyPerLayerTransformInvalidation(t *testing.T) {
 }
 
 func TestHitPreparedRegionSizeAndPreCull(t *testing.T) {
+	t.Parallel()
 	if sz := unsafe.Sizeof(preparedRegion{}); sz != 16 {
 		t.Fatalf("preparedRegion size = %d B, want 16 B", sz)
 	}
@@ -868,6 +870,7 @@ func BenchmarkHitUpdateBounds(b *testing.B) {
 }
 
 func TestRouterHoverLeaveNestedScrollAxisLockPauseLiftAndOpacityParam(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	mot := motion.NewManager()
 	vp := geom.RectF{X: 0, Y: 0, W: 400, H: 400}
@@ -940,6 +943,7 @@ func TestRouterHoverLeaveNestedScrollAxisLockPauseLiftAndOpacityParam(t *testing
 }
 
 func TestRouterPolicyDelegationFlagPreserveFocusAndDragSlop(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
 	vp := geom.RectF{X: 0, Y: 0, W: 400, H: 400}
@@ -1066,6 +1070,7 @@ func TestHitIndex3DPerspectiveAndBackfaceCull(t *testing.T) {
 }
 
 func TestHitIndexWorldToLocalSetOrderNoopUpdateAndRouterPushModal(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	layer2D, ok := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:    0,
@@ -1142,6 +1147,7 @@ func TestHitIndexWorldToLocalSetOrderNoopUpdateAndRouterPushModal(t *testing.T) 
 }
 
 func TestHitIndexPlanTransitionToNilAndRouterNilAndFocusClear(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	translatedLayer, ok := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:    0,
@@ -1214,6 +1220,7 @@ func assertNoGoPointers(t *testing.T, typ reflect.Type, path string) {
 }
 
 func TestHitRegionCoreNoscanAndSparseCustomHit(t *testing.T) {
+	t.Parallel()
 	assertNoGoPointers(t, reflect.TypeOf(hitRegionCore{}), "hitRegionCore")
 
 	vp := geom.RectF{X: 0, Y: 0, W: 400, H: 400}
@@ -1285,6 +1292,7 @@ func assertRegionsMatchParity(t *testing.T, label string, got, want []Region) {
 }
 
 func TestHitSpatialGridParityWithLinear(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	smallLayer, _ := sc.Layers().Alloc(scene.LayerDesc{
 		Parent:    0,
@@ -1477,6 +1485,7 @@ func TestHitSpatialGridParityWithLinear(t *testing.T) {
 }
 
 func TestRouterClickDragSlopAndOverlaySemantics(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
 	vp := geom.RectF{X: 0, Y: 0, W: 400, H: 400}

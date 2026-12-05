@@ -9,6 +9,7 @@ import (
 )
 
 func TestHitOrderReorderInsertUnhideAndTrailingModal(t *testing.T) {
+	t.Parallel()
 	// 1. Sibling reorder of overlapping clickable boxes must update topmost hit winner.
 	orderFlipped := NewState(false)
 	showMiddle := NewState(false)
@@ -119,6 +120,7 @@ func TestHitOrderReorderInsertUnhideAndTrailingModal(t *testing.T) {
 }
 
 func TestCompactActiveHookListsLifecycle(t *testing.T) {
+	t.Parallel()
 	mounted := NewState(true)
 	enabled := NewState(true)
 	onLayoutCount := 0

@@ -909,14 +909,22 @@ func (s *stage3PageScenario) tickScrollAndTheme(step int) {
 // ---------------------------------------------------------------------------
 
 func TestStage3ScenariosFairnessAndParity(t *testing.T) {
+	t.Parallel()
 	backends := enginetest.AvailableBackends()
 	if len(backends) == 0 {
 		t.Fatal("expected at least software backend")
 	}
 
 	for _, bk := range backends {
+		bk := bk
 		t.Run(bk, func(t *testing.T) {
+			if bk == "software" {
+				t.Parallel()
+			}
 			t.Run("hover", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				rec := probe.NewRecorder(true)
 				s := newStage3HoverScenario(t, bk, rec)
 				defer s.tv.Close()
@@ -939,6 +947,9 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("field", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				rec := probe.NewRecorder(true)
 				s := newStage3FieldScenario(t, bk, rec)
 				defer s.tv.Close()
@@ -969,6 +980,9 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("typing", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				rec := probe.NewRecorder(true)
 				s := newStage3TypingScenario(t, bk, rec)
 				defer s.tv.Close()
@@ -991,6 +1005,9 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("list3000", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				rec := probe.NewRecorder(true)
 				s := newStage3List3000Scenario(t, bk, rec)
 				defer s.tv.Close()
@@ -1058,6 +1075,9 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("glass", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				rec := probe.NewRecorder(true)
 				s := newStage3GlassScenario(t, bk, rec)
 				defer s.tv.Close()
@@ -1075,6 +1095,9 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("page", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				rec := probe.NewRecorder(true)
 				s := newStage3PageScenario(t, bk, rec)
 
@@ -1096,6 +1119,9 @@ func TestStage3ScenariosFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("vector-export", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				rt := engine.NewRuntime(engine.RuntimeOptions{Backend: bk})
 				defer rt.Close()
 				layout := rt.Text.Layout(text.Params{

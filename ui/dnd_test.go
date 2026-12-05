@@ -8,6 +8,7 @@ import (
 )
 
 func TestDnDSameFrameMultiTypeNegotiationAndZeroClick(t *testing.T) {
+	t.Parallel()
 	type cardItem struct{ ID int }
 
 	var log []string
@@ -123,6 +124,7 @@ func TestDnDSameFrameMultiTypeNegotiationAndZeroClick(t *testing.T) {
 }
 
 func TestDnDNativeExternalFileAndSourceUnmountCancel(t *testing.T) {
+	t.Parallel()
 	showSrc := NewState(true)
 	var osDroppedText string
 	var filesDropped []string

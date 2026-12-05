@@ -12,6 +12,7 @@ import (
 )
 
 func TestSecrets(t *testing.T) {
+	t.Parallel()
 	const key = "test-token"
 	t.Cleanup(func() { Secrets.Delete(key) })
 
@@ -63,6 +64,7 @@ func TestSecrets(t *testing.T) {
 }
 
 func TestSecretsInvalid(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"", "a\x00b", strings.Repeat("k", maxSecretKeyLen+1)} {
 		if err := Secrets.Set(key, []byte("x")); err == nil {
 			t.Errorf("Set(%q) succeeded", key)
@@ -110,6 +112,7 @@ func TestSecretsStoreError(t *testing.T) {
 // thread of the running app, where they run on another goroutine while
 // the loop keeps handling events.
 func TestSecretsOnMainThread(t *testing.T) {
+	t.Parallel()
 	t.Cleanup(func() { Secrets.Delete("main") })
 	var got []byte
 	var err error
@@ -124,6 +127,7 @@ func TestSecretsOnMainThread(t *testing.T) {
 }
 
 func TestSecretsConcurrent(t *testing.T) {
+	t.Parallel()
 	var wg sync.WaitGroup
 	for i := range 8 {
 		key := "concurrent-" + string(rune('a'+i))
@@ -147,6 +151,7 @@ func TestSecretsConcurrent(t *testing.T) {
 // TestSecretsService checks that Service keeps secrets under another
 // service than the app's, as keytar's service and account.
 func TestSecretsService(t *testing.T) {
+	t.Parallel()
 	cli := Secrets.Service("example-cli")
 	t.Cleanup(func() { cli.Delete("token") })
 	if err := cli.Set("token", []byte("shared")); err != nil {

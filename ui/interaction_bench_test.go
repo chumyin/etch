@@ -54,6 +54,7 @@ func (c *confTextClient) IndexForPoint(x, _ float64) (int, bool) {
 }
 
 func TestL23VirtualClockZeroLagConformance(t *testing.T) {
+	t.Parallel()
 	client := &confTextClient{units: utf16.Encode([]rune("hi")), caret: 2}
 	showModal := ui.NewState(false)
 	dragEnters := 0
@@ -149,6 +150,7 @@ func TestL23VirtualClockZeroLagConformance(t *testing.T) {
 }
 
 func TestL23InteractiveChurn10K(t *testing.T) {
+	t.Parallel()
 	const N = 10000
 	mounted := ui.NewState(true)
 

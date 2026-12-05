@@ -13,6 +13,7 @@ import (
 )
 
 func TestProtoMessageCodecs(t *testing.T) {
+	t.Parallel()
 	c1, c2 := net.Pipe()
 	defer c1.Close()
 	defer c2.Close()
@@ -117,6 +118,7 @@ func TestProtoMessageCodecs(t *testing.T) {
 }
 
 func TestSHMRingRoundTrip(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "ring.shm")
 	srv, err := CreateSHM(path, 4096)
 	if err != nil {
@@ -139,6 +141,7 @@ func TestSHMRingRoundTrip(t *testing.T) {
 }
 
 func TestFrameReaderZeroCopyAndErrors(t *testing.T) {
+	t.Parallel()
 	var wire bytes.Buffer
 
 	ack := FrameAck{WinID: 3, FrameSeq: 41, BufferAge: 1, PresentNS: 123456}
@@ -268,6 +271,7 @@ func TestFrameReaderZeroCopyAndErrors(t *testing.T) {
 }
 
 func TestAppendEncodersParity(t *testing.T) {
+	t.Parallel()
 	fr := FrameReady{WinID: 9, FrameSeq: 123, Slot: 1, ByteLen: 1024, Width: 800, Height: 600, Scale: 1.5, Full: true}
 	if !bytes.Equal(AppendFrameReady(nil, fr), EncodeFrameReady(fr)) {
 		t.Fatal("AppendFrameReady != EncodeFrameReady")
@@ -287,6 +291,7 @@ func TestAppendEncodersParity(t *testing.T) {
 }
 
 func TestProtoStateVaultCodecs(t *testing.T) {
+	t.Parallel()
 	put := StatePut{Key: "nav.route", Value: []byte(`{"tab":"billing"}`), Delete: false}
 	rawPut := EncodeStatePut(put)
 	if !bytes.Equal(AppendStatePut(nil, put), rawPut) {
@@ -346,6 +351,7 @@ func TestProtoStateVaultCodecs(t *testing.T) {
 }
 
 func TestProtoHelloAckHostMonoAndSurfaceTiming(t *testing.T) {
+	t.Parallel()
 	ack := HelloAck{
 		Version:    ProtocolVersion,
 		Scale:      2,

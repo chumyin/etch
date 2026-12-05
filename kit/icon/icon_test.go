@@ -19,6 +19,7 @@ func approxEq(a, b, tol float32) bool {
 }
 
 func TestParsePathCommandsAndEdgeCases(t *testing.T) {
+	t.Parallel()
 	// Empty / whitespace-only returns nil slice without error.
 	if cmds, err := icon.ParsePath("   \t\n "); err != nil || len(cmds) != 0 {
 		t.Fatalf("empty ParsePath = (%v, %v), want (nil, nil)", cmds, err)
@@ -124,6 +125,7 @@ func TestParsePathCommandsAndEdgeCases(t *testing.T) {
 }
 
 func TestParsePathArcAndCompactFlags(t *testing.T) {
+	t.Parallel()
 	// Compact arc flags: a5 5 0 0110 0 -> rx=5, ry=5, rot=0, largeArc=0, sweep=1, dx=10, dy=0.
 	// From (2, 12) to (12, 12) is a semicircle of radius 5 centered at (7, 12), sweeping clockwise (top half in Y-down, minY=7).
 	cmds, err := icon.ParsePath("M2 12 a5 5 0 0110 0")
@@ -161,11 +163,12 @@ func TestParsePathArcAndCompactFlags(t *testing.T) {
 }
 
 func TestParsePathErrorsAndMustParse(t *testing.T) {
+	t.Parallel()
 	badPaths := []string{
-		"L10 10",         // must start with M/m
-		"M10",            // truncated M
-		"M0 0 X10 10",    // unknown command
-		"M0 0 C1 2 3 4",  // truncated C
+		"L10 10",                // must start with M/m
+		"M10",                   // truncated M
+		"M0 0 X10 10",           // unknown command
+		"M0 0 C1 2 3 4",         // truncated C
 		"M0 0 A5 5 0 2 0 10 10", // invalid arc flag '2'
 		"M0 0 A5 5 0 0",         // truncated arc
 		"M. 10",                 // bare dot
@@ -203,6 +206,7 @@ func countNonZeroPixels(pix []byte, x0, y0, x1, y1, strideW int) int {
 }
 
 func TestOpen1DStrokePathsSoftwareRender(t *testing.T) {
+	t.Parallel()
 	horiz := icon.StrokeDef("horiz", 24, 2, "M4 12 H20")
 	vert := icon.StrokeDef("vert", 24, 2, "M12 4 V20")
 
@@ -232,6 +236,7 @@ func TestOpen1DStrokePathsSoftwareRender(t *testing.T) {
 }
 
 func TestAllCatalogIconsAndImageRender(t *testing.T) {
+	t.Parallel()
 	catalog := []icon.Def{
 		icon.Crosshair,
 		icon.Layers,
@@ -379,6 +384,7 @@ func TestAllCatalogIconsAndImageRender(t *testing.T) {
 }
 
 func TestImageComponentRender(t *testing.T) {
+	t.Parallel()
 	imgState := ui.NewState(gpu.ImageHandle{})
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -446,6 +452,7 @@ func TestImageComponentRender(t *testing.T) {
 }
 
 func TestSVGAndIconFromSVG(t *testing.T) {
+	t.Parallel()
 	doc := svg.MustParse([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="3" fill="#ff0000"/></svg>`))
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 		ui.Row(c).Size(ui.Px(80), ui.Px(36)).Pad(ui.PadAll(4)).Gap(8).Body(func() {

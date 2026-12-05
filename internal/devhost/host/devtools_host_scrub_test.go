@@ -24,6 +24,7 @@ import (
 )
 
 func TestCanvasInspectorBoxPadFlexGapClipAuditAndHUD(t *testing.T) {
+	t.Parallel()
 	st := devtools.NewStore(nil)
 	rowNode := ui.DevNodeInfo{
 		ID:           10,
@@ -214,6 +215,7 @@ func TestDrawOrderScrubFilteringAndAtlasStats(t *testing.T) {
 }
 
 func TestChromeInspectorSelectedDoesNotMaskAndScrollClearsHover(t *testing.T) {
+	t.Parallel()
 	// 1. Verify renderCanvasInspector emits 0 primitives when devToolsOpen && !pickerActive && hoveredID == 0 && selectedID != 0,
 	// and emits overlay primitives when hoveredID != 0.
 	var upCmds []string
@@ -293,6 +295,7 @@ func TestChromeInspectorSelectedDoesNotMaskAndScrollClearsHover(t *testing.T) {
 }
 
 func TestResolveLiveNodeGeometryScrollNestedStickyAndPortal(t *testing.T) {
+	t.Parallel()
 	// Tree:
 	// 1: Root (0,0,1280,800)
 	// 2: OuterScroll (LayerID=1, ScrollLayerID=2, Bounds=(240,64,1040,736), ScrollY=20)
@@ -360,6 +363,7 @@ func TestResolveLiveNodeGeometryScrollNestedStickyAndPortal(t *testing.T) {
 }
 
 func TestLocalPickNodeAtLiveScrollLayersAndHeaderClip(t *testing.T) {
+	t.Parallel()
 	st := devtools.NewStore(nil)
 	root := ui.DevNodeInfo{ID: 1, Kind: "Col", Bounds: geom.RectF{X: 0, Y: 0, W: 800, H: 400}, Visible: true}
 	hdr := ui.DevNodeInfo{ID: 2, Parent: 1, Kind: "Row", Bounds: geom.RectF{X: 0, Y: 0, W: 800, H: 60}, Visible: true}
@@ -406,6 +410,7 @@ func TestLocalPickNodeAtLiveScrollLayersAndHeaderClip(t *testing.T) {
 }
 
 func TestOverlayInspectorTracksLiveScrollLayersAndClipsOffscreen(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1700000000, 0)
 	ov := NewOverlay(func() time.Time { return now })
 	defer ov.Close()
@@ -475,6 +480,7 @@ func TestOverlayInspectorTracksLiveScrollLayersAndClipsOffscreen(t *testing.T) {
 }
 
 func TestPinnedFlexOverlayAndExplicitAuditOutlinesRenderAndClipLive(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1700000000, 0)
 	ov := NewOverlay(func() time.Time { return now })
 	defer ov.Close()
@@ -552,6 +558,7 @@ func TestPinnedFlexOverlayAndExplicitAuditOutlinesRenderAndClipLive(t *testing.T
 }
 
 func TestPerfLiveStreamThrottledOnFrameReadyAndSilentWhenIdleOrPaused(t *testing.T) {
+	t.Parallel()
 	clk := newTestClock(t)
 
 	var frameCmds atomic.Int32
@@ -684,6 +691,7 @@ func TestPillJankBadgeOpensPerfWithInlineWaterfallSelected(t *testing.T) {
 }
 
 func TestScrubReplaysFrozenCaptureIDBlocksLiveScrollAndExitsOnEsc(t *testing.T) {
+	t.Parallel()
 	const W, H = 200, 120
 	h, _, mw := newTestHostWithWindow(t, Config{
 		CtlAddr:        "127.0.0.1:0",
@@ -778,6 +786,7 @@ func TestScrubReplaysFrozenCaptureIDBlocksLiveScrollAndExitsOnEsc(t *testing.T) 
 }
 
 func TestHostPointerScrollPreArmsNextFrame(t *testing.T) {
+	t.Parallel()
 	h, _, mw := newTestHostWithWindow(t, Config{
 		AppName: "ScrollPreArmTest",
 	}, proto.CreateWindow{Title: "ScrollPreArm", Width: 320, Height: 240})

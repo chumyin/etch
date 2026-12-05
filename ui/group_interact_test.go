@@ -36,6 +36,7 @@ func renderChildBadge(c *Ctx, builds *int) {
 }
 
 func TestGroupInteractCrossScopeAndFunctionZeroRebuild(t *testing.T) {
+	t.Parallel()
 	parentBuilds := 0
 	childBuilds := 0
 
@@ -114,6 +115,7 @@ func TestGroupInteractCrossScopeAndFunctionZeroRebuild(t *testing.T) {
 }
 
 func TestGroupInteractLookTransitionBothOrders(t *testing.T) {
+	t.Parallel()
 	builds := 0
 	spec := binding.DefaultLookSpec
 
@@ -174,6 +176,7 @@ func TestGroupInteractLookTransitionBothOrders(t *testing.T) {
 }
 
 func TestGroupInteractNestedScopingAndNoAncestor(t *testing.T) {
+	t.Parallel()
 	noAncVal := float32(-1)
 	tv, err := NewTestView(func(c *Ctx) {
 		noAncVal = GroupHover(c).Value()
@@ -223,6 +226,7 @@ func TestGroupInteractNestedScopingAndNoAncestor(t *testing.T) {
 }
 
 func TestGroupInteractUnmountCleanup(t *testing.T) {
+	t.Parallel()
 	show := NewState(true)
 	tv, err := NewTestView(func(c *Ctx) {
 		Scope(c, func(c *Ctx) {

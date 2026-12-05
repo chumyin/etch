@@ -41,6 +41,7 @@ func TestPassGraphZeroOverheadFastPath(t *testing.T) {
 }
 
 func TestPassGraphNestedIsolateOpacityAndNoDoubleMultiply(t *testing.T) {
+	t.Parallel()
 	s := NewScene(nil)
 	vp := image.Rect(0, 0, 400, 400)
 	col, _ := s.Params().Alloc(ParamEntry{Color: [4]float32{1, 1, 1, 1}})
@@ -126,6 +127,7 @@ func TestPassGraphNestedIsolateOpacityAndNoDoubleMultiply(t *testing.T) {
 }
 
 func TestPassGraphBlendMaskAndRemovalTransition(t *testing.T) {
+	t.Parallel()
 	s := NewScene(nil)
 	vp := image.Rect(0, 0, 500, 500)
 	col, _ := s.Params().Alloc(ParamEntry{Color: [4]float32{1, 0.5, 0.2, 1}})
@@ -285,6 +287,7 @@ func TestPassGraphBlurParamHaloDamageAndZeroAlloc(t *testing.T) {
 }
 
 func TestPassGraphContiguousSlabNoCrossPassMerge(t *testing.T) {
+	t.Parallel()
 	s := NewScene(nil)
 	vp := image.Rect(0, 0, 200, 200)
 	col, _ := s.Params().Alloc(ParamEntry{Color: [4]float32{1, 1, 1, 1}})

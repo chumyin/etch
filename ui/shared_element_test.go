@@ -10,6 +10,7 @@ import (
 )
 
 func TestSharedTabPillCrossTreeFlightAndZeroLayerAtRest(t *testing.T) {
+	t.Parallel()
 	activeTab := NewState(0)
 
 	tv, err := NewTestView(func(c *Ctx) {
@@ -87,6 +88,7 @@ func TestSharedTabPillCrossTreeFlightAndZeroLayerAtRest(t *testing.T) {
 }
 
 func TestSharedDualMountPortalHeroMorph(t *testing.T) {
+	t.Parallel()
 	openHero := NewState(false)
 	scroll := NewScrollState()
 	var srcID, heroID NodeID
@@ -179,6 +181,7 @@ func TestSharedDualMountPortalHeroMorph(t *testing.T) {
 }
 
 func TestSharedGestureVelocityHandoff(t *testing.T) {
+	t.Parallel()
 	tab := NewState(0)
 	var useVel float32
 
@@ -222,6 +225,7 @@ func TestSharedGestureVelocityHandoff(t *testing.T) {
 }
 
 func TestSharedPresenceHeroOpenCloseAndMidExitReopen(t *testing.T) {
+	t.Parallel()
 	openHero := NewState(false)
 	srcY := NewState(float32(20))
 	var srcID, heroID NodeID

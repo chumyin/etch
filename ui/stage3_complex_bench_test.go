@@ -675,13 +675,21 @@ func (s *stage3IncipitCanvasScenario) step(i int) {
 // ---------------------------------------------------------------------------
 
 func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
+	t.Parallel()
 	backends := enginetest.AvailableBackends()
 	if len(backends) == 0 {
 		t.Fatal("expected at least software backend")
 	}
 	for _, bk := range backends {
+		bk := bk
 		t.Run(bk, func(t *testing.T) {
+			if bk == "software" {
+				t.Parallel()
+			}
 			t.Run("studio-workspace", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage3StudioScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, before := s.tv.Readback()
@@ -697,6 +705,9 @@ func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("morph-gallery", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage3MorphScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -714,6 +725,9 @@ func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("animated-list", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage3AnimListScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -726,6 +740,9 @@ func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("live-data-grid", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage3DataGridScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -744,6 +761,9 @@ func TestStage3ComplexScenariosFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("incipit-canvas", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage3IncipitCanvasScenario(t, bk, probe.NewRecorder(true))
 				w, h, f0 := s.tv.Readback()
 				stage3AssertNonBlank(t, "incipit-f0", w, h, f0)

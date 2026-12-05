@@ -9,6 +9,7 @@ import (
 )
 
 func TestLayoutTransitionLazyFLIPAndZeroLayerAtRest(t *testing.T) {
+	t.Parallel()
 	posState := NewState(float32(10))
 	sizeState := NewState(float32(40))
 	builds := 0
@@ -87,6 +88,7 @@ func TestLayoutTransitionLazyFLIPAndZeroLayerAtRest(t *testing.T) {
 }
 
 func TestLayoutTransitionForReorderAndMidFlightRetarget(t *testing.T) {
+	t.Parallel()
 	order := NewState(false)
 	var rowID1 NodeID
 
@@ -157,6 +159,7 @@ func TestLayoutTransitionForReorderAndMidFlightRetarget(t *testing.T) {
 }
 
 func TestLayoutTransitionReducedMotionSnaps(t *testing.T) {
+	t.Parallel()
 	posState := NewState(float32(0))
 	rm := true
 

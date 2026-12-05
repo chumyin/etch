@@ -14,6 +14,7 @@ import (
 )
 
 func TestPropertyArcEllipseInvariants(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(0x5EED1234, 0xCAFEBABE))
 	for i := range 120 {
 		rx := 5.0 + rng.Float64()*40.0
@@ -51,6 +52,7 @@ func TestPropertyArcEllipseInvariants(t *testing.T) {
 }
 
 func TestPropertyStrokeExpansionInvariants(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(0x12345678, 0x87654321))
 	caps := []svg.LineCap{svg.CapButt, svg.CapRound, svg.CapSquare}
 	joins := []svg.LineJoin{svg.JoinMiter, svg.JoinRound, svg.JoinBevel}
@@ -112,6 +114,7 @@ func TestPropertyStrokeExpansionInvariants(t *testing.T) {
 }
 
 func TestPropertyParseBasicEquivalenceAndRandomFuzzNoPanic(t *testing.T) {
+	t.Parallel()
 	icons := []string{
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>`,
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#38bdf8"/><rect x="8" y="8" width="8" height="8" rx="2" fill="white" fill-opacity="0.8"/></svg>`,
@@ -164,6 +167,7 @@ func TestPropertyParseBasicEquivalenceAndRandomFuzzNoPanic(t *testing.T) {
 }
 
 func TestConcurrentDocDrawRaceFree(t *testing.T) {
+	t.Parallel()
 	doc := svg.MustParse([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
 		<style>
 			path { fill: currentColor; }

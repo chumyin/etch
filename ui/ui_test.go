@@ -32,6 +32,7 @@ func (c closeCounter) Close() error {
 }
 
 func TestStructSizesAndPointerFree(t *testing.T) {
+	t.Parallel()
 	if got := unsafe.Sizeof(ui.Color{}); got != 20 {
 		t.Fatalf("sizeof(ui.Color) = %d, want 20", got)
 	}
@@ -44,6 +45,7 @@ func TestStructSizesAndPointerFree(t *testing.T) {
 }
 
 func TestScopeIsolationAndChunkPacking(t *testing.T) {
+	t.Parallel()
 	var rootBuilds, scopeABuilds, scopeBBuilds int
 	countB := ui.NewState(1)
 
@@ -107,6 +109,7 @@ func TestScopeIsolationAndChunkPacking(t *testing.T) {
 }
 
 func TestUseDeterministicDispose(t *testing.T) {
+	t.Parallel()
 	var disposes, closes atomic.Int32
 	show := ui.NewState(true)
 	slotKey := ui.NewState("k1")
@@ -158,6 +161,7 @@ func TestUseDeterministicDispose(t *testing.T) {
 }
 
 func TestContextAcrossPartialScopeRebuild(t *testing.T) {
+	t.Parallel()
 	accentKey := ui.NewContext(ui.Hex(0x000000))
 	parentAccent := ui.NewState(ui.Hex(0x11aa44))
 	childTicks := ui.NewState(0)
@@ -205,6 +209,7 @@ func TestContextAcrossPartialScopeRebuild(t *testing.T) {
 }
 
 func TestStateConcurrentGoroutines(t *testing.T) {
+	t.Parallel()
 	counter := ui.NewState(0)
 	tint := ui.NewState(ui.Hex(0x204060))
 	scalar := ui.NewState(float32(0.5))
@@ -255,6 +260,7 @@ func TestStateConcurrentGoroutines(t *testing.T) {
 }
 
 func TestGPUBoundColorAndFloatZeroRebuild(t *testing.T) {
+	t.Parallel()
 	var builds int
 	colA := ui.NewState(ui.Hex(0x1122cc))
 	colB := ui.NewState(ui.Hex(0xdd4411))
@@ -303,6 +309,7 @@ func TestGPUBoundColorAndFloatZeroRebuild(t *testing.T) {
 }
 
 func TestTextStateLeafPatchZeroParentRebuild(t *testing.T) {
+	t.Parallel()
 	var builds int
 	msg := ui.NewState("Hello")
 
@@ -336,6 +343,7 @@ func TestTextStateLeafPatchZeroParentRebuild(t *testing.T) {
 }
 
 func TestChurnZeroLeaks10K(t *testing.T) {
+	t.Parallel()
 	const N = 10000
 	mounted := ui.NewState(true)
 	col := ui.NewState(ui.Hex(0x4488cc))
@@ -424,9 +432,14 @@ func TestChurnZeroLeaks10K(t *testing.T) {
 }
 
 func TestAuditParityCrossBackend(t *testing.T) {
+	t.Parallel()
 	backends := []string{"software", "metal", "vulkan"}
 	for _, bk := range backends {
+		bk := bk
 		t.Run(bk, func(t *testing.T) {
+			if bk == "software" {
+				t.Parallel()
+			}
 			order := ui.NewState([]string{"a", "b", "c"})
 			accent := ui.NewState(ui.Hex(0x2299dd))
 			showExtra := ui.NewState(true)
@@ -489,8 +502,13 @@ func TestAuditParityCrossBackend(t *testing.T) {
 }
 
 func TestProgressiveBackdropBlurOverScrollDrawsBlurAndBorder(t *testing.T) {
+	t.Parallel()
 	for _, bk := range []string{"software", "metal", "vulkan"} {
+		bk := bk
 		t.Run(bk, func(t *testing.T) {
+			if bk == "software" {
+				t.Parallel()
+			}
 			scrollSt := ui.NewScrollState()
 			tv, err := uitest.NewTestView(func(c *ui.Ctx) {
 				ui.ZStack(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x0a0f1c)).Body(func() {
@@ -576,6 +594,7 @@ func TestProgressiveBackdropBlurOverScrollDrawsBlurAndBorder(t *testing.T) {
 }
 
 func TestTransformOriginStaticAnimatedAndHitTest(t *testing.T) {
+	t.Parallel()
 	scSt := ui.NewState(float32(0.5))
 	hits := 0
 
@@ -650,10 +669,12 @@ func TestTransformOriginStaticAnimatedAndHitTest(t *testing.T) {
 }
 
 func TestIsolatedBackdropSiblingDrawsForegroundParity(t *testing.T) {
+	t.Parallel()
 	var swPixels []byte
 	var swW, swH int
 
 	for _, bk := range []string{"software", "metal", "vulkan"} {
+		bk := bk
 		t.Run(bk, func(t *testing.T) {
 			opSt := ui.NewState(float32(0.5))
 			scSt := ui.NewState(float32(0.85))

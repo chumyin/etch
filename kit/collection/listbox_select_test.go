@@ -14,6 +14,7 @@ import (
 )
 
 func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
+	t.Parallel()
 	items := []string{"Apple", "Banana", "Cherry", "Date", "Elderberry"}
 	active := ui.NewState("Apple")
 	multiSel := focus.NewSelectionModel[string](focus.SelectionMultiple)
@@ -158,6 +159,7 @@ func TestListboxSingleMultiShiftCtrlTypeaheadAndAccess(t *testing.T) {
 }
 
 func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
+	t.Parallel()
 	items := []string{"Alpha", "Beta", "Gamma", "Delta"}
 	val := ui.NewState("")
 	var changes []string
@@ -272,6 +274,7 @@ func TestSelectTriggerTypeaheadPopupAndFocusRestore(t *testing.T) {
 }
 
 func TestSelectStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
+	t.Parallel()
 	items := []string{"Alpha", "Beta", "Gamma"}
 	val := ui.NewState("Alpha")
 

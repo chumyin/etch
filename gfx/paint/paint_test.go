@@ -11,6 +11,7 @@ import (
 )
 
 func TestColorPremulAndOpacity(t *testing.T) {
+	t.Parallel()
 	c := RGBA8(200, 100, 50, 255).WithAlpha(0.5)
 	if math.Abs(float64(c.A-0.5)) > 1e-4 {
 		t.Fatalf("unexpected alpha: %v", c.A)
@@ -30,6 +31,7 @@ func TestColorPremulAndOpacity(t *testing.T) {
 }
 
 func TestPainterStackAndSpill(t *testing.T) {
+	t.Parallel()
 	rec := NewRecorder(RecorderOptions{})
 	p := NewPainter(rec)
 
@@ -135,6 +137,7 @@ func TestPainterStackAndSpill(t *testing.T) {
 }
 
 func TestRecorderSinglePassVectorAndGlyphOutlines(t *testing.T) {
+	t.Parallel()
 	sys := text.New()
 
 	layout := sys.Layout(text.Params{
@@ -173,6 +176,7 @@ func TestRecorderSinglePassVectorAndGlyphOutlines(t *testing.T) {
 }
 
 func TestRecorderGlyphOutlineGeometry(t *testing.T) {
+	t.Parallel()
 	sys := text.New()
 
 	layout := sys.Layout(text.Params{
@@ -230,6 +234,7 @@ func TestRecorderGlyphOutlineGeometry(t *testing.T) {
 }
 
 func TestMat2DRotationAndMul(t *testing.T) {
+	t.Parallel()
 	rot := Rotate2D(float32(math.Pi / 2))
 	x, y := ApplyMat2D(rot, 10, 0)
 	if math.Abs(float64(x)) > 1e-4 || math.Abs(float64(y-10)) > 1e-4 {
@@ -244,16 +249,16 @@ func TestMat2DRotationAndMul(t *testing.T) {
 
 type noopSink struct{}
 
-func (noopSink) FillRect(*DrawState, geom.RectF, [4]float32, Color)                     {}
-func (noopSink) Border(*DrawState, geom.RectF, BorderStyle)                             {}
-func (noopSink) Shadow(*DrawState, geom.RectF, ShadowStyle)                             {}
-func (noopSink) FillPath(*DrawState, []PathCmd, FillRule, Color)                        {}
-func (noopSink) StrokePath(*DrawState, []PathCmd, float32, Color)                       {}
-func (noopSink) FillPathBrush(*DrawState, []PathCmd, uint64, FillRule, Brush)           {}
-func (noopSink) StrokePathBrush(*DrawState, []PathCmd, uint64, float32, Brush)          {}
+func (noopSink) FillRect(*DrawState, geom.RectF, [4]float32, Color)                           {}
+func (noopSink) Border(*DrawState, geom.RectF, BorderStyle)                                   {}
+func (noopSink) Shadow(*DrawState, geom.RectF, ShadowStyle)                                   {}
+func (noopSink) FillPath(*DrawState, []PathCmd, FillRule, Color)                              {}
+func (noopSink) StrokePath(*DrawState, []PathCmd, float32, Color)                             {}
+func (noopSink) FillPathBrush(*DrawState, []PathCmd, uint64, FillRule, Brush)                 {}
+func (noopSink) StrokePathBrush(*DrawState, []PathCmd, uint64, float32, Brush)                {}
 func (noopSink) Image(*DrawState, geom.RectF, [4]float32, gpu.ImageHandle, geom.RectF, Color) {}
-func (noopSink) Text(*DrawState, PtF, *text.Layout, Color)                              {}
-func (noopSink) OverlayFill(*DrawState, geom.RectF, [4]float32, Color)                  {}
+func (noopSink) Text(*DrawState, PtF, *text.Layout, Color)                                    {}
+func (noopSink) OverlayFill(*DrawState, geom.RectF, [4]float32, Color)                        {}
 
 func BenchmarkPainterZeroAlloc(b *testing.B) {
 	var sink noopSink

@@ -21,6 +21,7 @@ func assertClose(t *testing.T, name string, got, want, tol float64) {
 }
 
 func TestTimelineViewportMath(t *testing.T) {
+	t.Parallel()
 	// 1. Clamp defaults and FollowLive pinning
 	vp := (control.TimelineViewport{Start: -10, Span: 4, FollowLive: false}).Clamp(100, 0, 0)
 	assertClose(t, "Clamp minSpan default", vp.Span, 8, 1e-9)
@@ -108,6 +109,7 @@ func TestTimelineViewportMath(t *testing.T) {
 }
 
 func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
+	t.Parallel()
 	samples := makeStackedSamples(100)
 	samplesState := ui.NewState(samples)
 	vpState := ui.NewState(control.TimelineViewport{Start: 0, Span: 100, FollowLive: true})
@@ -371,6 +373,7 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 }
 
 func TestTimelineChartNilViewportFallbackAndAuditParity(t *testing.T) {
+	t.Parallel()
 	samples := makeStackedSamples(48)
 	var gotParts control.TimelineChartParts
 
@@ -405,6 +408,7 @@ func TestTimelineChartNilViewportFallbackAndAuditParity(t *testing.T) {
 }
 
 func TestTimelineChartRangeSelectionToolsResizeAndEscape(t *testing.T) {
+	t.Parallel()
 	samples := makeStackedSamples(100)
 	vpState := ui.NewState(control.TimelineViewport{Start: 0, Span: 100, FollowLive: false})
 	toolState := ui.NewState(control.TimelineDragSelect)

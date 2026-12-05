@@ -6,6 +6,7 @@ import (
 )
 
 func TestStandsAlone(t *testing.T) {
+	t.Parallel()
 	for _, r := range "我们公园今日直骨々あをはカタナーｶｰ" {
 		if !StandsAlone(r) || !IsWordRune(r) {
 			t.Errorf("%q: StandsAlone %v, IsWordRune %v", r, StandsAlone(r), IsWordRune(r))
@@ -20,6 +21,7 @@ func TestStandsAlone(t *testing.T) {
 }
 
 func TestWordBoundary(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		a, b rune
 		want bool
@@ -50,6 +52,7 @@ func words(s string, step func(*Boundaries, int) int, from int) []int {
 }
 
 func TestWordMovement(t *testing.T) {
+	t.Parallel()
 	next := (*Boundaries).NextWord
 	prev := (*Boundaries).PrevWord
 	for _, c := range []struct {
@@ -75,6 +78,7 @@ func TestWordMovement(t *testing.T) {
 }
 
 func TestWordAtCJK(t *testing.T) {
+	t.Parallel()
 	s := "say 我们去，ok_1\nx"
 	var b Boundaries
 	b.Reset([]rune(s))

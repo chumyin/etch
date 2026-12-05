@@ -17,6 +17,7 @@ import (
 )
 
 func TestPill20SegmentsBadgeTogglePickerAndOverride(t *testing.T) {
+	t.Parallel()
 	clk := newTestClock(t)
 	h, _, mw := newTestHostWithWindow(t, Config{
 		CtlAddr:        "127.0.0.1:0",
@@ -397,6 +398,7 @@ func TestAttachedWingManualResizePersistsAcrossParentDrag(t *testing.T) {
 }
 
 func TestInWindowSashResizesDrawerSmoothlyWithoutUpstreamRPC(t *testing.T) {
+	t.Parallel()
 	var upCalls atomic.Int32
 	upSrv := startMockUpstreamServer(t, probe.NewRecorder(false), map[string]ctl.RawCommandHandler{
 		"tree": func(_ []string, _ string) (any, error) {
@@ -462,6 +464,7 @@ func TestInWindowSashResizesDrawerSmoothlyWithoutUpstreamRPC(t *testing.T) {
 }
 
 func TestPillDiagButtonOpensControlsAndWakesExternalDevSurf(t *testing.T) {
+	t.Parallel()
 	mockB := mock.New()
 	mockB.AttachedPanelSupported = true
 	h, _, mw := newTestHostWithWindow(t, Config{

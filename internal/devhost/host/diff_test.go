@@ -12,6 +12,7 @@ import (
 )
 
 func TestDiffFrameSnapshotsIgnoresAtlasSlotShift(t *testing.T) {
+	t.Parallel()
 	const W, H = 200, 120
 	vp := image.Rect(0, 0, W, H)
 
@@ -60,6 +61,7 @@ func TestDiffFrameSnapshotsIgnoresAtlasSlotShift(t *testing.T) {
 }
 
 func TestDiffFrameSnapshotsDetectsColorAndGlyphChange(t *testing.T) {
+	t.Parallel()
 	const W, H = 400, 240
 	vp := image.Rect(0, 0, W, H)
 
@@ -116,6 +118,7 @@ func TestDiffFrameSnapshotsDetectsColorAndGlyphChange(t *testing.T) {
 }
 
 func TestOverlayRendersAndClearsDiffBoxes(t *testing.T) {
+	t.Parallel()
 	const W, H = 200, 160
 	vp := image.Rect(0, 0, W, H)
 

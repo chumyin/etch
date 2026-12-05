@@ -8,6 +8,7 @@ import (
 )
 
 func TestIndirectGroupingFragmented10k(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	maskAt := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 8})
 	var slots [4]atlas.Slot

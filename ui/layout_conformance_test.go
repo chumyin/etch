@@ -11,8 +11,13 @@ import (
 )
 
 func TestL22LayoutConformanceAndCrossBackendDPIParity(t *testing.T) {
+	t.Parallel()
 	for _, bk := range []string{"software", "metal", "vulkan"} {
+		bk := bk
 		t.Run(bk, func(t *testing.T) {
+			if bk == "software" {
+				t.Parallel()
+			}
 			folded := ui.NewState(false)
 			scrollSt := ui.NewScrollState()
 			badgeText := ui.NewState("Live")

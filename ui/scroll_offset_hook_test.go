@@ -9,6 +9,7 @@ import (
 )
 
 func TestScopeWhenSyncRebuildAndSkip(t *testing.T) {
+	t.Parallel()
 	parentTick := NewState(0)
 	dirtyChild := false
 	childBuilds := 0
@@ -51,6 +52,7 @@ func TestScopeWhenSyncRebuildAndSkip(t *testing.T) {
 }
 
 func TestScrollOffsetHookLifecycleAndEvents(t *testing.T) {
+	t.Parallel()
 	mounted := NewState(true)
 	hookEnabled := NewState(true)
 	scroll := NewScrollState()

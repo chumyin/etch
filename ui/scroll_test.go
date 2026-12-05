@@ -11,6 +11,7 @@ import (
 )
 
 func TestScrollGPUOnlyZeroRelayoutSnapAndScrollIntoView(t *testing.T) {
+	t.Parallel()
 	red := RGBA(1, 0, 0, 1)
 	green := RGBA(0, 1, 0, 1)
 	blue := RGBA(0, 0, 1, 1)
@@ -97,6 +98,7 @@ func TestScrollGPUOnlyZeroRelayoutSnapAndScrollIntoView(t *testing.T) {
 }
 
 func TestScrollNestedVisibleRectAnd2DScroll(t *testing.T) {
+	t.Parallel()
 	outerSt := NewScrollState()
 	innerSt := NewScrollState()
 	var childVis geom.RectF
@@ -224,6 +226,7 @@ func TestScrollBottomReversalSteadyFramesWithProbe(t *testing.T) {
 }
 
 func TestScrollDropOnRebuildCleansFacetAndHitRegion(t *testing.T) {
+	t.Parallel()
 	scrollable := NewState(true)
 	stLeaf := NewScrollState()
 	stContainer := NewScrollState()

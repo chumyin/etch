@@ -9,6 +9,7 @@ import (
 
 // Numbers put together are what DirectWrite shapes, in the system's fonts.
 func TestDWriteNumbers(t *testing.T) {
+	t.Parallel()
 	numbers := []string{"0", "7", "11", "1,234,567.89", "-42.5%", "+3.14", "$1,000", "1.1.1.1", "$-0.50", "%%", "--", "..", "1+1-1", "00000000000000000000000000000000", "12.345", "98765.4321"}
 	styles := []Style{{Size: 11}, {Size: 13}, {Size: 13, Weight: 700}, {Size: 14, Italic: true}, {Size: 14, Family: "Consolas"}, {Size: 16, Family: "Arial"}, {Size: 15, Family: "Georgia"}, {Size: 13, Family: "Times New Roman"}, {Size: 13, Lang: "zh-Hans"}, {Size: 13, Lang: "en"}}
 	s := newSystem()
@@ -38,6 +39,7 @@ func TestDWriteNumbers(t *testing.T) {
 // What is not a number, wraps, or takes more than its characters' glyphs is
 // left to DirectWrite, and a font it disagrees with stays with it.
 func TestDWriteNumbersLeftOut(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.mu.Lock()
 	defer s.mu.Unlock()

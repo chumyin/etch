@@ -12,6 +12,7 @@ import (
 )
 
 func TestParseCtlArgsPostSubcommand(t *testing.T) {
+	t.Parallel()
 	opts, rest, err := parseCtlArgs([]string{"tree", "-i", "--depth", "4", "--max-children=8", "--filter", "btn", "--limit", "10", "--no-color"})
 	if err != nil {
 		t.Fatalf("parseCtlArgs unexpected error: %v", err)
@@ -36,6 +37,7 @@ func TestParseCtlArgsPostSubcommand(t *testing.T) {
 }
 
 func TestCtlHumanFormatters(t *testing.T) {
+	t.Parallel()
 	colorSt := term.Styler{Enabled: true}
 	plainSt := term.Styler{Enabled: false}
 
@@ -140,6 +142,7 @@ func TestCtlHumanFormatters(t *testing.T) {
 }
 
 func TestStaticTreeTrimmingAndFilter(t *testing.T) {
+	t.Parallel()
 	nodes := []ctlTreeNode{
 		{ID: 1, Kind: "Root", Bounds: ctlRect{0, 0, 800, 600}, Visible: true},
 		{ID: 2, Parent: 1, Kind: "Column", Bounds: ctlRect{0, 0, 800, 600}, Visible: true},
@@ -174,6 +177,7 @@ func TestStaticTreeTrimmingAndFilter(t *testing.T) {
 }
 
 func TestInteractiveTreeBrowserNavigation(t *testing.T) {
+	t.Parallel()
 	nodes := []ctlTreeNode{
 		{ID: 1, Kind: "Root", Bounds: ctlRect{0, 0, 800, 600}, Visible: true},
 		{ID: 2, Parent: 1, Kind: "Panel", Visible: true},

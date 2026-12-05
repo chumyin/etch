@@ -24,6 +24,7 @@ func keptBreaks(text []rune, lang string, spans []Span) []int {
 }
 
 func TestKeepWordsWholeBreaksKoreanAtSpaces(t *testing.T) {
+	t.Parallel()
 	text := []rune("안녕하세요 반갑습니다, Stacia2 앱")
 	var seg segmenter.Segmenter
 	breaks := lineBreaks(&seg, nil, text)
@@ -55,6 +56,7 @@ func TestKeepWordsWholeBreaksKoreanAtSpaces(t *testing.T) {
 }
 
 func TestKeepWordsWhole(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		text, lang string
 		spans      []Span

@@ -6,6 +6,7 @@ import (
 )
 
 func TestClassifyReloadEventAllTiers(t *testing.T) {
+	t.Parallel()
 	workDir := "/repo/etch"
 
 	cases := []struct {

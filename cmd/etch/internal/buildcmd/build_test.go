@@ -8,6 +8,7 @@ import (
 )
 
 func TestBuildBundleCreatesAppStructure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/bundleapp\n\ngo 1.24\n"), 0o644); err != nil {
 		t.Fatal(err)

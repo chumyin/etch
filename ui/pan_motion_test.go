@@ -9,6 +9,7 @@ import (
 )
 
 func TestOnPanClickFallbackCaptureDeltaVelocityAndCancel(t *testing.T) {
+	t.Parallel()
 	var phases []PanPhase
 	var lastEv PanEvent
 	clicks := 0
@@ -69,6 +70,7 @@ func TestOnPanClickFallbackCaptureDeltaVelocityAndCancel(t *testing.T) {
 }
 
 func TestAnimateFloatSpringRebuildAndSnap(t *testing.T) {
+	t.Parallel()
 	targetW := NewState[float32](60)
 	snapMode := NewState(false)
 	builds := 0
@@ -132,6 +134,7 @@ func TestAnimateFloatSpringRebuildAndSnap(t *testing.T) {
 }
 
 func TestLayoutTransitionOptsSharedPosition(t *testing.T) {
+	t.Parallel()
 	posX := NewState[float32](10)
 	sizeW := NewState[float32](40)
 
@@ -173,6 +176,7 @@ func TestLayoutTransitionOptsSharedPosition(t *testing.T) {
 }
 
 func TestReconcileContainerDroppingBodyPrunesStaleChildren(t *testing.T) {
+	t.Parallel()
 	withBody := NewState(true)
 	tv, err := NewTestView(func(c *Ctx) {
 		Box(c).Size(Px(100), Px(100)).Body(func() {

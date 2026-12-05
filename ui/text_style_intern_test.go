@@ -10,6 +10,7 @@ import (
 )
 
 func TestTextStyleInterningDeduplicationAndInvalidation(t *testing.T) {
+	t.Parallel()
 	if sz := unsafe.Sizeof(coldText{}); sz > 192 {
 		t.Fatalf("expected slimmed coldText <= 192 B after interning, got %d", sz)
 	}

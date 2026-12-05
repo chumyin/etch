@@ -43,6 +43,7 @@ func repoRootDir(t *testing.T) string {
 }
 
 func TestWatcherGoAndTokenChanges(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	goFile := filepath.Join(dir, "main.go")
 	tokFile := filepath.Join(dir, "tokens.json")
@@ -403,6 +404,7 @@ func main() {
 }
 
 func TestParseDevConfigFlagOrdering(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		args     []string
@@ -452,6 +454,7 @@ func TestParseDevConfigFlagOrdering(t *testing.T) {
 }
 
 func TestDevTUIStatusFormatting(t *testing.T) {
+	t.Parallel()
 	ui := newDevTerminalUI(&bytes.Buffer{}, &bytes.Buffer{}, true)
 	banner := ui.formatBanner(devUIStatus{
 		Pkg:         "./examples/dash",

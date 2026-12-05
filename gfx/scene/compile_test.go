@@ -137,6 +137,7 @@ func TestCompileScrollLayer5000QuadsZeroSlabDirty(t *testing.T) {
 }
 
 func TestCompileParamThemeUpdateBloomMask(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	accentParam, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.1, 0.5, 0.9, 1}})
 	otherParam, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.8, 0.8, 0.8, 1}})
@@ -200,6 +201,7 @@ func TestCompileParamThemeUpdateBloomMask(t *testing.T) {
 }
 
 func TestCompileChunkPartialEditAndRemoval(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	c1 := sc.AllocChunk(0, 0, []Primitive{
 		InlineRectPrimitive(0, 10, 10, 20, 20, [4]float32{}, 0, PackRGBA8(255, 255, 255, 255)),
@@ -247,6 +249,7 @@ func TestCompileChunkPartialEditAndRemoval(t *testing.T) {
 }
 
 func TestCompileClipTierClassificationAndCycleSafety(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 
 	scissorParent, _ := sc.Layers().Alloc(LayerDesc{
@@ -357,6 +360,7 @@ func TestCompileClipTierClassificationAndCycleSafety(t *testing.T) {
 }
 
 func TestCompileSnapOnSettle(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	layer, _ := sc.Layers().Alloc(LayerDesc{
 		Parent:    0,
@@ -440,6 +444,7 @@ func TestCompileSnapOnSettle(t *testing.T) {
 }
 
 func TestCompileCompositorAndBackdropBlur(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	vibLayer, _ := sc.Layers().Alloc(LayerDesc{
 		Parent:             0,
@@ -524,6 +529,7 @@ func TestCompileCompositorAndBackdropBlur(t *testing.T) {
 }
 
 func TestCompileBatchPartitioningAndPaintOrder(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	layerA, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, ZOrder: 10, Opacity: 1})
 	layerB, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, ZOrder: 1, Opacity: 1})
@@ -567,6 +573,7 @@ func TestCompileBatchPartitioningAndPaintOrder(t *testing.T) {
 }
 
 func TestCompileClippedOffscreenCullingAndScaleReset(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	clipLayer, _ := sc.Layers().Alloc(LayerDesc{
 		Parent:     0,
@@ -652,6 +659,7 @@ func TestCompileClippedOffscreenCullingAndScaleReset(t *testing.T) {
 }
 
 func TestSceneCachedBatchInvalidation(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	vp := image.Rect(0, 0, 800, 600)
 	pColor, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.2, 0.4, 0.8, 1}})
@@ -717,6 +725,7 @@ func TestSceneCachedBatchInvalidation(t *testing.T) {
 }
 
 func TestCompileCrossLayerCoalescingAndFlags(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	l1, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, ZOrder: 1, Opacity: 1})
 	l2, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Flags: LayerVisible, ZOrder: 2, Opacity: 1})
@@ -758,6 +767,7 @@ func TestCompileCrossLayerCoalescingAndFlags(t *testing.T) {
 }
 
 func TestSceneClipChainsBrushesExactParamsSubtreeAndCompact(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	vp := image.Rect(0, 0, 400, 300)
 
@@ -885,6 +895,7 @@ func TestSceneClipChainsBrushesExactParamsSubtreeAndCompact(t *testing.T) {
 }
 
 func TestFramePlanLayerPaintRankAndABISize(t *testing.T) {
+	t.Parallel()
 	if got := unsafe.Sizeof(LayerGPU{}); got != 64 {
 		t.Fatalf("LayerGPU size = %d bytes, want strict 64 B GPU ABI", got)
 	}
@@ -917,6 +928,7 @@ func TestFramePlanLayerPaintRankAndABISize(t *testing.T) {
 }
 
 func TestCompileAncestorZAndClipChainDamageAndCollapsedScissor(t *testing.T) {
+	t.Parallel()
 	vp := image.Rect(0, 0, 200, 200)
 
 	// 1. Raising container ZOrder must emit damage for child chunk even under BufferAge=1.
@@ -1000,6 +1012,7 @@ func TestCompileAncestorZAndClipChainDamageAndCollapsedScissor(t *testing.T) {
 }
 
 func TestCompileDamageRectsDisjoint(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	vp := image.Rect(0, 0, 800, 600)
 	// Add two chunks whose updated bounds overlap across diagonal corners so
@@ -1043,6 +1056,7 @@ func TestCompileDamageRectsDisjoint(t *testing.T) {
 }
 
 func TestFramePlanLayerOrderSeqTopologyOnly(t *testing.T) {
+	t.Parallel()
 	sc := NewScene(nil)
 	vp := image.Rect(0, 0, 400, 400)
 	pID, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{1, 1, 1, 1}})
@@ -1240,6 +1254,7 @@ func TestCompileDirtyFastPathParity(t *testing.T) {
 }
 
 func TestClipTiersPreservedAcrossNonLayerCompiles(t *testing.T) {
+	t.Parallel()
 	s := NewScene(nil)
 	vp := image.Rect(0, 0, 800, 600)
 	col, _ := s.Params().Alloc(ParamEntry{Color: [4]float32{1, 0, 0, 1}})
@@ -1280,6 +1295,7 @@ func TestClipTiersPreservedAcrossNonLayerCompiles(t *testing.T) {
 }
 
 func TestPromotedLayerBoundsUpdateOnChunkEdit(t *testing.T) {
+	t.Parallel()
 	s := NewScene(nil)
 	vp := image.Rect(0, 0, 800, 600)
 	col, _ := s.Params().Alloc(ParamEntry{Color: [4]float32{1, 1, 1, 1}})
@@ -1305,6 +1321,7 @@ func TestPromotedLayerBoundsUpdateOnChunkEdit(t *testing.T) {
 }
 
 func TestPlanFlagsSyncOnSameShaderGradientAndSameTierClipChain(t *testing.T) {
+	t.Parallel()
 	s := NewScene(nil)
 	vp := image.Rect(0, 0, 800, 600)
 	col, _ := s.Params().Alloc(ParamEntry{Color: [4]float32{1, 1, 1, 1}})
@@ -1543,6 +1560,7 @@ func TestScenePanLargeLayerWithBlurSpatialGrid(t *testing.T) {
 }
 
 func TestSceneVisibilityChurnPreservesOrder(t *testing.T) {
+	t.Parallel()
 	build := func() (*Scene, LayerID, LayerID, LayerID, []ChunkID, ParamID, BrushID) {
 		sc := NewScene(nil)
 		pDyn, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.2, 0.7, 0.4, 1}})
@@ -1696,6 +1714,7 @@ func TestSceneVisibilityChurnPreservesOrder(t *testing.T) {
 }
 
 func TestSceneOrderDirtyIncrementalLayerVisParity(t *testing.T) {
+	t.Parallel()
 	type chunkSpec struct {
 		alive  bool
 		layer  LayerID
@@ -1910,6 +1929,7 @@ func TestSceneOrderDirtyIncrementalLayerVisParity(t *testing.T) {
 }
 
 func TestDrawBatchLocalBoundsAndMergeFlags(t *testing.T) {
+	t.Parallel()
 	vp := image.Rect(0, 0, 800, 600)
 	sc := NewScene(nil)
 	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})

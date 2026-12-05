@@ -11,6 +11,7 @@ import (
 )
 
 func TestUseSymbolInheritanceAndCycleGuard(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">
 		<defs>
 			<symbol id="badge" viewBox="0 0 20 20">
@@ -50,6 +51,7 @@ func TestUseSymbolInheritanceAndCycleGuard(t *testing.T) {
 }
 
 func TestGradientInheritanceTransformSpreadAndLinearRGB(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
 		<defs>
 			<linearGradient id="base">
@@ -106,6 +108,7 @@ func TestGradientInheritanceTransformSpreadAndLinearRGB(t *testing.T) {
 }
 
 func TestPaintOrderMarkersClipAndNonScalingStroke(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
 		<defs>
 			<clipPath id="cpRect"><rect x="4" y="4" width="32" height="32" rx="6"/></clipPath>

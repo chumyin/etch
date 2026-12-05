@@ -192,6 +192,7 @@ func TestSingleInstanceLockRace(t *testing.T) {
 // TestSingleInstanceRace checks that of instances started at once one
 // runs and the others hand their command line over to it.
 func TestSingleInstanceRace(t *testing.T) {
+	t.Parallel()
 	name := "EtchTest-" + t.Name()
 	testInstancePaths(t, name)
 	var instances []*testInstance
@@ -215,6 +216,7 @@ func TestSingleInstanceRace(t *testing.T) {
 // until the process exits, and that a launch meanwhile, as Relaunch's,
 // waits for it instead of handing its command line to an ending instance.
 func TestSingleInstanceWaitsForQuit(t *testing.T) {
+	t.Parallel()
 	name := "EtchTest-" + t.Name()
 	socket, lock := testInstancePaths(t, name)
 	first := startInstance(t, name, "quit")
@@ -237,6 +239,7 @@ func TestSingleInstanceWaitsForQuit(t *testing.T) {
 // lock held by an instance not listening yet hands its command line over
 // once it listens.
 func TestSingleInstanceWaitsForListener(t *testing.T) {
+	t.Parallel()
 	name := "EtchTest-" + t.Name()
 	socket, lockPath := testInstancePaths(t, name)
 	lock, err := openSingleInstanceLock(lockPath)
@@ -268,6 +271,7 @@ func TestSingleInstanceWaitsForListener(t *testing.T) {
 // TestSingleInstanceReleasedOnExit checks that the lock of an instance
 // that is killed is released, although a process it started still runs.
 func TestSingleInstanceReleasedOnExit(t *testing.T) {
+	t.Parallel()
 	name := "EtchTest-" + t.Name()
 	_, lock := testInstancePaths(t, name)
 	first := startInstance(t, name, "child")
@@ -296,6 +300,7 @@ func TestSingleInstanceReleasedOnExit(t *testing.T) {
 // later one's message, and answers it, without waiting for the end of the
 // connection, which Windows sometimes never reports.
 func TestReadSecondInstanceWithoutEOF(t *testing.T) {
+	t.Parallel()
 	first, next := net.Pipe()
 	defer first.Close()
 	defer next.Close()

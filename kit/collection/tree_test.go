@@ -13,8 +13,9 @@ import (
 )
 
 func TestTreeViewWAIARIAKeyboardExpandCollapseAndAccess(t *testing.T) {
+	t.Parallel()
 	children := map[string][]string{
-		"src": {"main.go", "util"},
+		"src":  {"main.go", "util"},
 		"util": {"strings.go", "math.go"},
 		"docs": {"readme.md"},
 	}

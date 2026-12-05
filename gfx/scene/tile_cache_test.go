@@ -8,6 +8,7 @@ import (
 )
 
 func TestTileCachePromotionScrollAndInvalidation(t *testing.T) {
+	t.Parallel()
 	vp := image.Rect(0, 0, 800, 600)
 	sc := NewScene(nil)
 	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
@@ -81,6 +82,7 @@ func TestTileCachePromotionScrollAndInvalidation(t *testing.T) {
 }
 
 func TestTileCacheBlurOverlayAndClipScrollInvariant(t *testing.T) {
+	t.Parallel()
 	vp := image.Rect(0, 0, 800, 600)
 	sc := NewScene(nil)
 	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
@@ -142,6 +144,7 @@ func TestTileCacheBlurOverlayAndClipScrollInvariant(t *testing.T) {
 }
 
 func TestTileCacheSnapTextTransitionAndLayerGrowth(t *testing.T) {
+	t.Parallel()
 	vp := image.Rect(0, 0, 800, 600)
 	sc := NewScene(nil)
 	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})

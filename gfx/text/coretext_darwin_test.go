@@ -14,6 +14,7 @@ import (
 )
 
 func TestCoreTextSyntheticItalic(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ family, text string }{
 		{"PingFang SC", "口中文斜体"}, {"system-ui", "口中文斜体"}, {"Helvetica, PingFang SC", "口中文斜体"}, {"PingFang SC", "gy"},
 	} {
@@ -98,6 +99,7 @@ func inkCentroid(b bitmap, fraction float64) float64 {
 }
 
 func TestCoreTextTrueItalic(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "italic", Style: Style{Family: "system-ui", Size: 48, Italic: true}})
 	identity := cgAffineTransform{a: 1, d: 1}
@@ -112,6 +114,7 @@ func TestCoreTextTrueItalic(t *testing.T) {
 }
 
 func TestCoreTextItalicFallbackSpans(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	// In PingFang SC, both spans are in one font, which Core Text would
 	// shape as one run.
@@ -135,6 +138,7 @@ func TestCoreTextItalicFallbackSpans(t *testing.T) {
 // Core Text draws color glyphs upright whatever the font's matrix, so
 // emoji in italic text keep the upright font, as in WebKit.
 func TestCoreTextItalicColorGlyphs(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	for _, family := range []string{"PingFang SC", "Helvetica"} {
 		l := s.Layout(Params{Text: "中😀", Style: Style{Family: family, Size: 32, Italic: true}})
@@ -156,6 +160,7 @@ func TestCoreTextItalicColorGlyphs(t *testing.T) {
 // language. A language that writes no Han characters leaves them as text
 // without a language has them, and Latin letters keep their glyphs.
 func TestCoreTextLanguage(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	ids := func(family, lang string, spans []Span) []uint32 {
 		l := s.Layout(Params{Text: "直骨 Ag", Style: Style{Family: family, Size: 32, Lang: lang}, Spans: EncodeSpans(spans)})
@@ -196,6 +201,7 @@ func TestCoreTextLanguage(t *testing.T) {
 // width of a line, so that text laid out as wide as it measured stays on
 // one line.
 func TestCoreTextLanguageSpacing(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	for _, lang := range []string{"", "zh-Hans", "ja"} {
 		p := Params{Text: "2026年1月5日星期一", Style: Style{Size: 13, Lang: lang}}
@@ -216,6 +222,7 @@ func TestCoreTextLanguageSpacing(t *testing.T) {
 // and lays out as the same text does when shaped anew, in every script and
 // direction and with what a style gives its attributes.
 func TestCoreTextKeptTypesetter(t *testing.T) {
+	t.Parallel()
 	texts := []string{
 		"The quick brown fox jumps over the lazy dog, and then some more words follow to wrap the paragraph.",
 		"你好世界，这段中文会换行。The fonts fall back within a line 日本語のテキストも含む。",
@@ -265,6 +272,7 @@ func TestCoreTextKeptTypesetter(t *testing.T) {
 // Typesetters go once their text stopped wrapping again, and all of them as
 // windows go idle, and what does not wrap keeps none.
 func TestCoreTextTypesettersGo(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	e := s.engine().(*coreText)
 	wrapped := Params{Text: "A paragraph that wraps", Width: 60, Style: Style{Size: 14}}
@@ -294,6 +302,7 @@ func TestCoreTextTypesettersGo(t *testing.T) {
 // (languageShapes), lays out as it does when the engine is told, in the fonts
 // of the system, so that leaving it out costs no one a glyph or a line break.
 func TestCoreTextLanguageLeftOut(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		text  string
 		langs []string
@@ -395,6 +404,7 @@ func sameShape(a, b []shapedLine) bool {
 // font and style, whatever the kerning between its characters, as each of
 // them is checked here rather than only the first of a font.
 func TestCoreTextNumbers(t *testing.T) {
+	t.Parallel()
 	numbers := []string{"0", "7", "11", "1,234,567.89", "-42.5%", "+3.14", "$1,000", "1.1.1.1", "$-0.50", "%%", "--", "..", "1+1-1", "00000000000000000000000000000000", "12.345", "98765.4321"}
 	styles := []Style{{Size: 11}, {Size: 13}, {Size: 13, Weight: 700}, {Size: 14, Italic: true}, {Size: 14, Family: "Menlo"}, {Size: 16, Family: "Helvetica Neue"}, {Size: 15, Family: "Georgia"}, {Size: 13, Lang: "zh-Hans"}, {Size: 13, Lang: "en"}}
 	s := newSystem()
@@ -424,6 +434,7 @@ func TestCoreTextNumbers(t *testing.T) {
 // What is not a number, wraps, or takes more than its characters' glyphs is
 // left to Core Text, and a font it disagrees with stays with it.
 func TestCoreTextNumbersLeftOut(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -479,6 +490,7 @@ func TestCoreTextNumbersLeftOut(t *testing.T) {
 // Latin text wrapped from one line is what Core Text wraps, for any text made
 // of what wrapping takes, at any width, in a font's first checks and beyond.
 func TestCoreTextWrapFuzz(t *testing.T) {
+	t.Parallel()
 	iterations := 400
 	if n, err := strconv.Atoi(os.Getenv("ETCH_WRAP_FUZZ")); err == nil {
 		iterations = n
@@ -562,6 +574,7 @@ func report(t *testing.T, text []rune, style Style, width float32, got, want []s
 // long text apart; with spans, words kept whole, and a line longer than a
 // window.
 func TestCoreTextLongTextTypesetsByWindow(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -606,6 +619,7 @@ func TestCoreTextLongTextTypesetsByWindow(t *testing.T) {
 // A long text changed a little is typeset into the lines it would be from
 // nothing, though only the lines about the change are typeset again.
 func TestCoreTextLongTextChangedTypesetsAsAnew(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -655,6 +669,7 @@ func TestCoreTextLongTextChangedTypesetsAsAnew(t *testing.T) {
 }
 
 func TestCoreTextCloseReleasesContexts(t *testing.T) {
+	t.Parallel()
 	e, err := newCoreText()
 	if err != nil {
 		t.Fatal(err)

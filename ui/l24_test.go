@@ -17,6 +17,7 @@ import (
 )
 
 func TestDrawAndDrawOverOrderingIdleHideAndUnmount(t *testing.T) {
+	t.Parallel()
 	showBox := NewState(true)
 	hiddenBox := NewState(false)
 	siblingBump := NewState(0)
@@ -131,6 +132,7 @@ func TestDrawAndDrawOverOrderingIdleHideAndUnmount(t *testing.T) {
 }
 
 func TestAnchorLifecycleClipScrollHideAndDetach(t *testing.T) {
+	t.Parallel()
 	showAnchor := NewState(true)
 	hideAnchor := NewState(false)
 	mountCalls := 0
@@ -243,6 +245,7 @@ func TestAnchorLifecycleClipScrollHideAndDetach(t *testing.T) {
 }
 
 func TestTransitionMasterClockLockstep50Cards(t *testing.T) {
+	t.Parallel()
 	open := NewState(false)
 	spec := motion.TransitionSpec{
 		Duration: 200 * time.Millisecond,
@@ -323,6 +326,7 @@ func TestTransitionMasterClockLockstep50Cards(t *testing.T) {
 }
 
 func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T) {
+	t.Parallel()
 	show := NewState(false)
 	spec := motion.TransitionSpec{
 		Duration: 120 * time.Millisecond,
@@ -518,6 +522,7 @@ func TestPresenceLifecycleMidExitReenterInputFocusAndReducedMotion(t *testing.T)
 }
 
 func TestL24ChurnZeroLeaks10K(t *testing.T) {
+	t.Parallel()
 	const N = 10000
 	mounted := NewState(true)
 	var unmounts atomic.Int32

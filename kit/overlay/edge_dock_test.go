@@ -12,6 +12,7 @@ import (
 )
 
 func TestEdgeDockSnapMorphSizeAnimationAndClick(t *testing.T) {
+	t.Parallel()
 	dock := ui.NewState(overlay.DockState{Edge: overlay.DockBottom, Offset: 0.5})
 	wideContent := ui.NewState(false)
 	clicks := 0

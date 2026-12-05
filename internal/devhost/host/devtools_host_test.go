@@ -278,6 +278,7 @@ func (r *damageRecordRenderer) Render(plan *scene.FramePlan, res gpu.Resources) 
 }
 
 func TestPickerHoverIsZeroUpstreamIPC(t *testing.T) {
+	t.Parallel()
 	clk := newTestClock(t)
 
 	nodes := []ui.DevNodeInfo{
@@ -379,6 +380,7 @@ func TestPickerHoverIsZeroUpstreamIPC(t *testing.T) {
 }
 
 func TestDevToolsRefreshDoesNotBlockMainThread(t *testing.T) {
+	t.Parallel()
 	var (
 		cmdMu      sync.Mutex
 		cmds       []string
@@ -492,6 +494,7 @@ func TestDevToolsRefreshDoesNotBlockMainThread(t *testing.T) {
 }
 
 func TestStoreRefreshForTabSelectivityAndAsyncDispatch(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var cmds []string
 	rec := func(line string) {
@@ -556,6 +559,7 @@ func TestStoreRefreshForTabSelectivityAndAsyncDispatch(t *testing.T) {
 }
 
 func TestSurfaceFrameSinglePresentAndStationaryPillNeedsRender(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1700000000, 0)
 	h, _, mw := newTestHostWithWindow(t, Config{
 		AppName:        "SinglePresentTest",
@@ -641,6 +645,7 @@ func TestSurfaceFrameSinglePresentAndStationaryPillNeedsRender(t *testing.T) {
 }
 
 func TestEarlyFrameAckBeforePresentAndRefreshRate(t *testing.T) {
+	t.Parallel()
 	h, mockB, _ := newTestHostWithWindow(t, Config{
 		AppName: "EarlyAckTest",
 	}, proto.CreateWindow{Title: "EarlyAck", Width: 200, Height: 120})
@@ -740,6 +745,7 @@ func TestEarlyFrameAckBeforePresentAndRefreshRate(t *testing.T) {
 }
 
 func TestOverlayTripleBufferDamageRepairHistory(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1700000000, 0)
 	h, _, _ := newTestHostWithWindow(t, Config{
 		AppName:        "TripleBufferRepair",
@@ -832,6 +838,7 @@ func TestOverlayTripleBufferDamageRepairHistory(t *testing.T) {
 }
 
 func TestFocusAndSurfaceShownRecoverStrandedClientFrameAndPickerWake(t *testing.T) {
+	t.Parallel()
 	h, _, mw := newTestHostWithWindow(t, Config{
 		AppName:        "RecoveryWake",
 		AlwaysShowPill: true,

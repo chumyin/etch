@@ -20,6 +20,7 @@ import (
 )
 
 func TestSurfaceHitRouterZeroL2HoverAndCursor(t *testing.T) {
+	t.Parallel()
 	var onEventCalls int
 	var btnLook binding.LookID
 	var btnParam scene.ParamID
@@ -96,6 +97,7 @@ func TestSurfaceHitRouterZeroL2HoverAndCursor(t *testing.T) {
 }
 
 func TestSurfaceZeroL2ScrollRouting(t *testing.T) {
+	t.Parallel()
 	var onEventCalls int
 	var scrollTrack motion.TrackID
 	var layer scene.LayerID
@@ -220,6 +222,7 @@ func TestSurfaceZeroL2ScrollRouting(t *testing.T) {
 }
 
 func TestSlabAutoPinProtectsTextBlockFromHiddenShrink(t *testing.T) {
+	t.Parallel()
 	var tb *canvas.TextBlock
 	var fgParam scene.ParamID
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
@@ -433,6 +436,7 @@ func TestCurveGlyphOutlineZoomRotateParity(t *testing.T) {
 }
 
 func TestP6AsyncPipelineStallIsolation(t *testing.T) {
+	t.Parallel()
 	var stallArmed atomic.Bool
 	var builds atomic.Int32
 	var commits atomic.Int32

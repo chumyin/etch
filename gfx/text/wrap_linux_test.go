@@ -13,6 +13,7 @@ import (
 // Latin text wrapped from one line is what Pango wraps, for any text made of
 // what wrapping takes, at any width, in a font's first checks and beyond.
 func TestPangoWrapFuzz(t *testing.T) {
+	t.Parallel()
 	iterations := 400
 	if n, err := strconv.Atoi(os.Getenv("ETCH_WRAP_FUZZ")); err == nil {
 		iterations = n
@@ -73,6 +74,7 @@ func TestPangoWrapFuzz(t *testing.T) {
 // A text wrapped across widths is kept while frames wrap it, and let go of
 // after.
 func TestPangoWrapKept(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.mu.Lock()
 	defer s.mu.Unlock()

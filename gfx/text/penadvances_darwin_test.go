@@ -11,6 +11,7 @@ import (
 // tanween starts the line at 57, its advance taking the pen back to 0,
 // and its shadda sits 18 past the pen; HarfBuzz gives the word 203.1.
 func TestPenAdvancesRightToLeft(t *testing.T) {
+	t.Parallel()
 	glyphs := []Glyph{
 		{X: 57.2, Advance: -57.2, RTL: true},
 		{X: 0, Advance: 119.7, RTL: true},

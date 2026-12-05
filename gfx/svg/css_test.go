@@ -7,6 +7,7 @@ import (
 )
 
 func TestCSSColorParsing(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in      string
 		wantR   float32
@@ -48,6 +49,7 @@ func TestCSSColorParsing(t *testing.T) {
 }
 
 func TestCSSCascadeVarsAndColorScheme(t *testing.T) {
+	t.Parallel()
 	svgData := []byte(`
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
   <style>
@@ -106,6 +108,7 @@ func TestCSSCascadeVarsAndColorScheme(t *testing.T) {
 }
 
 func TestXMLDepthGuard(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg">`)
 	for range 140 {

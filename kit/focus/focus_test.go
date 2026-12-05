@@ -12,6 +12,7 @@ import (
 )
 
 func TestRovingControllerArrowsLoopSkipDisabledAndTabIndex(t *testing.T) {
+	t.Parallel()
 	items := []string{"Alpha", "Beta", "Gamma", "Delta"}
 	disabled := []bool{false, true, false, false}
 	var keys [4]ui.NodeKey
@@ -80,6 +81,7 @@ func TestRovingControllerArrowsLoopSkipDisabledAndTabIndex(t *testing.T) {
 }
 
 func TestTypeaheadPrefixAndRepeatedCharCycle(t *testing.T) {
+	t.Parallel()
 	items := []string{"Apple", "Apricot", "Banana", "Blueberry", "Cherry"}
 	disabled := []bool{false, false, true, false, false}
 	var ta focus.Typeahead
@@ -139,6 +141,7 @@ func TestTypeaheadPrefixAndRepeatedCharCycle(t *testing.T) {
 }
 
 func TestSelectionModelSingleMultipleRangeAndReactivity(t *testing.T) {
+	t.Parallel()
 	items := []string{"one", "two", "three", "four"}
 	sel := focus.NewSelectionModel(focus.SelectionMultiple, "two")
 	var changes [][]string
@@ -194,6 +197,7 @@ func TestSelectionModelSingleMultipleRangeAndReactivity(t *testing.T) {
 }
 
 func TestHoverDelayGroupWarmupAndCooldown(t *testing.T) {
+	t.Parallel()
 	grp := focus.NewHoverDelayGroup(focus.HoverDelayOpts{
 		OpenDelay:  400 * time.Millisecond,
 		CloseDelay: 50 * time.Millisecond,

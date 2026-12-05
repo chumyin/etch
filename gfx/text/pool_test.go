@@ -11,12 +11,14 @@ import (
 )
 
 func TestGlyphImageSize(t *testing.T) {
+	t.Parallel()
 	if got := unsafe.Sizeof(GlyphImage{}); got != 32 {
 		t.Fatalf("sizeof(GlyphImage) = %d, want 32", got)
 	}
 }
 
 func TestGlyphRetainedShadeParity(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "O", Style: Style{Size: 13}})
 	g := l.Lines[0].Glyphs[0]
@@ -55,6 +57,7 @@ func TestGlyphRetainedShadeParity(t *testing.T) {
 }
 
 func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "fi", Style: Style{Size: 16}})
 	if len(l.Lines) == 0 || len(l.Lines[0].Glyphs) < 2 {
@@ -93,6 +96,7 @@ func TestGlyphRunRetainedAndStagingSafety(t *testing.T) {
 }
 
 func TestSharedAtlasPoolAcrossSystems(t *testing.T) {
+	t.Parallel()
 	pool := NewAtlasPool(AtlasPoolOptions{})
 	s1 := NewWithPool(pool)
 	s2 := NewWithPool(pool)
@@ -135,6 +139,7 @@ func TestSharedAtlasPoolAcrossSystems(t *testing.T) {
 }
 
 func TestPinnedPagesSurviveEvictionAndTrim(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "Etch", Style: Style{Size: 16}})
 	g := l.Lines[0].Glyphs[0]
@@ -179,6 +184,7 @@ func TestPinnedPagesSurviveEvictionAndTrim(t *testing.T) {
 }
 
 func TestConcurrentLayoutAndGlyph(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	warm := s.Layout(Params{Text: "Warmup text for concurrent test", Style: Style{Size: 16}})
 	var glyphs []Glyph
@@ -220,6 +226,7 @@ func TestConcurrentLayoutAndGlyph(t *testing.T) {
 }
 
 func TestPoolReuseAndStaleGenerationGuards(t *testing.T) {
+	t.Parallel()
 	pool := NewAtlasPool(AtlasPoolOptions{})
 	s1 := NewWithPool(pool)
 	s2 := NewWithPool(pool)
@@ -269,6 +276,7 @@ func TestPoolReuseAndStaleGenerationGuards(t *testing.T) {
 }
 
 func TestMaskRetainedAndLineBridgePrimitives(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	pool := s.Pool()
 	pool.BeginFrame()
@@ -307,6 +315,7 @@ func TestMaskRetainedAndLineBridgePrimitives(t *testing.T) {
 }
 
 func TestLayoutConcurrentNavigationAndPositionAtBinarySearch(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	longText := ""
 	for i := range 60 {
@@ -347,6 +356,7 @@ func TestLayoutConcurrentNavigationAndPositionAtBinarySearch(t *testing.T) {
 }
 
 func TestCloseEngineAndPoolResidencyConcurrent(t *testing.T) {
+	t.Parallel()
 	pool := NewAtlasPool(AtlasPoolOptions{})
 	sys := NewWithPool(pool)
 	l := sys.Layout(Params{Text: "Close race", Style: Style{Size: 16}})
@@ -373,6 +383,7 @@ func TestCloseEngineAndPoolResidencyConcurrent(t *testing.T) {
 }
 
 func TestPinnedFullAtlasRecoversInSingleMakeRoomAndSkipsObjects(t *testing.T) {
+	t.Parallel()
 	pool := NewAtlasPool(AtlasPoolOptions{MaxMaskPages: 1, MaxPageSize: 256})
 	sys := NewWithPool(pool)
 

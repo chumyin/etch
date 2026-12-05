@@ -160,6 +160,7 @@ func makeRichL1AndXRayClient() *l1RichMockClient {
 }
 
 func TestL1RuntimeTabCardsAndCrossPaneJumps(t *testing.T) {
+	t.Parallel()
 	cli := makeRichL1AndXRayClient()
 	st := NewStore(cli)
 	st.RefreshAll()
@@ -210,6 +211,7 @@ func TestL1RuntimeTabCardsAndCrossPaneJumps(t *testing.T) {
 }
 
 func TestElementsL1LensAndNodeInspectorL1SubTab(t *testing.T) {
+	t.Parallel()
 	cli := makeRichL1AndXRayClient()
 	st := NewStore(cli)
 	st.RefreshAll()
@@ -251,6 +253,7 @@ func TestElementsL1LensAndNodeInspectorL1SubTab(t *testing.T) {
 }
 
 func TestPerfTimelineInteractiveZoomPanAndInlineJankWaterfall(t *testing.T) {
+	t.Parallel()
 	cli := makeRichL1AndXRayClient()
 	st := NewStore(cli)
 	st.RefreshAll()
@@ -325,6 +328,7 @@ func TestPerfTimelineInteractiveZoomPanAndInlineJankWaterfall(t *testing.T) {
 }
 
 func TestAllFiveTabsResponsiveZeroAuditAndIdleAcross300to960(t *testing.T) {
+	t.Parallel()
 	cli := makeRichL1AndXRayClient()
 	st := NewStore(cli)
 	st.RefreshAll()
@@ -374,6 +378,7 @@ func TestAllFiveTabsResponsiveZeroAuditAndIdleAcross300to960(t *testing.T) {
 }
 
 func TestPerfTimelineRangeSelectionAndExportJSON(t *testing.T) {
+	t.Parallel()
 	cli := makeRichL1AndXRayClient()
 	st := NewStore(cli)
 	var exported string
@@ -454,6 +459,7 @@ func TestPerfTimelineRangeSelectionAndExportJSON(t *testing.T) {
 }
 
 func TestCrossPaneJumpFocusSpotlightAndBackNavigation(t *testing.T) {
+	t.Parallel()
 	cli := makeRichL1AndXRayClient()
 	st := NewStore(cli)
 	st.RefreshAll()
@@ -509,6 +515,7 @@ func TestCrossPaneJumpFocusSpotlightAndBackNavigation(t *testing.T) {
 }
 
 func TestScrubberExitBannerAndEnlargedSlider(t *testing.T) {
+	t.Parallel()
 	cli := makeRichL1AndXRayClient()
 	st := NewStore(cli)
 	st.RefreshAll()
@@ -582,6 +589,7 @@ func TestScrubberExitBannerAndEnlargedSlider(t *testing.T) {
 }
 
 func TestDevToolsZeroReflowOnFloatingBannersAndLiveUpdates(t *testing.T) {
+	t.Parallel()
 	cli := makeRichL1AndXRayClient()
 	// Give frame 134 vs 135 distinct Wake / RebuiltScopes / RootRebuild flags to verify fixed breakdown height.
 	if len(cli.frames) > 136 {
@@ -748,6 +756,7 @@ func TestDevToolsZeroReflowOnFloatingBannersAndLiveUpdates(t *testing.T) {
 }
 
 func TestUnderlineTabAndStatusLightIndependentSprings(t *testing.T) {
+	t.Parallel()
 	cli := makeRichL1AndXRayClient()
 	st := NewStore(cli)
 	st.RefreshAll()

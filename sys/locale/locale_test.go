@@ -14,6 +14,7 @@ import (
 )
 
 func TestLocaleHelpers(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"":              "",
 		"C":             "",

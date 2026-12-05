@@ -21,6 +21,7 @@ func (d *forDisposeTracker) Dispose() {
 }
 
 func TestForPreservesCleanSubtreesZeroAllocsAndDisposesOnFilter(t *testing.T) {
+	t.Parallel()
 	items := ui.NewState([]int{1, 2, 3, 4})
 	renders := make(map[int]int)
 	disposed := 0
@@ -100,6 +101,7 @@ func TestForPreservesCleanSubtreesZeroAllocsAndDisposesOnFilter(t *testing.T) {
 }
 
 func TestForReorderPixelParity(t *testing.T) {
+	t.Parallel()
 	items := ui.NewState([]int{1, 2, 3, 4, 5, 6})
 	buildList := func(st *ui.State[[]int]) func(*ui.Ctx) {
 		return func(c *ui.Ctx) {
@@ -198,6 +200,7 @@ func TestForReorderSteadyZeroAllocs(t *testing.T) {
 }
 
 func TestForReactiveSingleItemAndPreLayoutSkip(t *testing.T) {
+	t.Parallel()
 	const count = 48
 	ids := make([]int, count)
 	rowLabels := make([]*ui.State[string], count)
@@ -254,6 +257,7 @@ func TestForReactiveSingleItemAndPreLayoutSkip(t *testing.T) {
 }
 
 func TestForRefreshesBoundItemOnRebuild(t *testing.T) {
+	t.Parallel()
 	type rowItem struct {
 		id    int
 		label string

@@ -12,6 +12,7 @@ import (
 )
 
 func TestTextInputUTF16IMEClipboardUndoWordNavAndZeroParentRebuild(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState("")
 	var submitted, clipBuf string
 	var canceled int
@@ -144,6 +145,7 @@ func TestTextInputUTF16IMEClipboardUndoWordNavAndZeroParentRebuild(t *testing.T)
 }
 
 func TestTextInputBackspaceDoesNotSwallowNextTextInput(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState("")
 	var fieldKey ui.NodeKey
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
@@ -177,6 +179,7 @@ func TestTextInputBackspaceDoesNotSwallowNextTextInput(t *testing.T) {
 }
 
 func TestTextInputPointerClickDoubleTripleAndDragSelect(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState("hello world")
 	var fieldKey ui.NodeKey
 	var lastRender edit.TextInputRenderState
@@ -250,6 +253,7 @@ func TestTextInputPointerClickDoubleTripleAndDragSelect(t *testing.T) {
 }
 
 func TestTextInputPasswordAndAccessActions(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState("secret")
 	var clipBuf string
 	var fieldKey ui.NodeKey

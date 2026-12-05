@@ -8,6 +8,7 @@ import (
 )
 
 func TestSpringPhysicsRetargetAndSettle(t *testing.T) {
+	t.Parallel()
 	m := NewManager()
 	settled := false
 	id := m.AddSpring(SpringSnappy, 0, 100, func() { settled = true })
@@ -66,6 +67,7 @@ func TestSpringPhysicsRetargetAndSettle(t *testing.T) {
 }
 
 func TestTweenBezierDelayReverseAndReducedMotion(t *testing.T) {
+	t.Parallel()
 	m := NewManager()
 	done := false
 	tw := m.AddTween(TweenSpec{
@@ -108,6 +110,7 @@ func TestTweenBezierDelayReverseAndReducedMotion(t *testing.T) {
 }
 
 func TestScrollPhysicsRubberBandMomentumAndSnapPoints(t *testing.T) {
+	t.Parallel()
 	m := NewManager()
 	sc := m.AddScroll(ScrollSpec{
 		MinOffset:    0,
@@ -153,6 +156,7 @@ func TestScrollPhysicsRubberBandMomentumAndSnapPoints(t *testing.T) {
 }
 
 func TestTier3StepperAndInvalidInputs(t *testing.T) {
+	t.Parallel()
 	m := NewManager()
 	ticks := 0
 	var sid StepperID
@@ -182,6 +186,7 @@ func TestTier3StepperAndInvalidInputs(t *testing.T) {
 }
 
 func TestMotionAuditHardening(t *testing.T) {
+	t.Parallel()
 	m := NewManager()
 	now := time.Duration(0)
 
@@ -258,6 +263,7 @@ func TestMotionAuditHardening(t *testing.T) {
 }
 
 func TestMotionActiveCountInvariant(t *testing.T) {
+	t.Parallel()
 	m := NewManager()
 	check := func(ctx string) {
 		t.Helper()
@@ -355,6 +361,7 @@ func TestMotionActiveCountInvariant(t *testing.T) {
 }
 
 func TestMotionReduceMotionSnapSeqPendingSettleAndAnimateScrollTo(t *testing.T) {
+	t.Parallel()
 	m := NewManager()
 	settledSp := false
 	sp := m.AddSpring(SpringSnappy, 10, 10, func() { settledSp = true })
@@ -444,6 +451,7 @@ func BenchmarkMotionScrollCoast(b *testing.B) {
 }
 
 func TestPostIdleJumpSnapTargetReducedMotionInstantAndForDIP(t *testing.T) {
+	t.Parallel()
 	m := NewManager()
 
 	// Advance clock during an initial track until idle.
@@ -500,6 +508,7 @@ func TestPostIdleJumpSnapTargetReducedMotionInstantAndForDIP(t *testing.T) {
 }
 
 func TestTransitionMasterClockRetargetProportionalAndSetOnSettle(t *testing.T) {
+	t.Parallel()
 	m := NewManager()
 	settled := 0
 	spec := TransitionSpec{
@@ -639,6 +648,7 @@ func BenchmarkMotionTransitionStepZeroAlloc(b *testing.B) {
 }
 
 func TestScrollOSMomentumNoDoubleIntegrationAndNaturalDeceleration(t *testing.T) {
+	t.Parallel()
 	m := NewManager()
 	sc := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 5000, ViewportSize: 400}, 0)
 
@@ -722,6 +732,7 @@ func TestScrollOSMomentumNoDoubleIntegrationAndNaturalDeceleration(t *testing.T)
 }
 
 func TestScrollOverscrollBoundedAndLongDistanceMomentumBounce(t *testing.T) {
+	t.Parallel()
 	m := NewManager()
 	sc := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 600}, 1000)
 
@@ -804,6 +815,7 @@ func TestScrollOverscrollBoundedAndLongDistanceMomentumBounce(t *testing.T) {
 }
 
 func TestScrollOSMomentumBoundarySingleBounceNoRepeatShake(t *testing.T) {
+	t.Parallel()
 	m := NewManager()
 
 	// 1. Long-distance flick crossing maxO followed by 65 frames (~1040ms) of decaying outward

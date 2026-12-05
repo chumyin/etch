@@ -14,6 +14,7 @@ import (
 // made of what wrapping takes, at any width, in a font's first checks and
 // beyond.
 func TestDWriteWrapFuzz(t *testing.T) {
+	t.Parallel()
 	iterations := 400
 	if n, err := strconv.Atoi(os.Getenv("ETCH_WRAP_FUZZ")); err == nil {
 		iterations = n
@@ -76,6 +77,7 @@ func TestDWriteWrapFuzz(t *testing.T) {
 // A text wrapped across widths is kept while frames wrap it, and let go of
 // after.
 func TestDWriteWrapKept(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -128,6 +130,7 @@ func report(t *testing.T, text []rune, style Style, width float32, got, want []s
 // Prose of plain words, as most text is, wraps from one line in every font,
 // as DirectWrite wraps it.
 func TestDWriteWrapProse(t *testing.T) {
+	t.Parallel()
 	words := []string{"a", "I", "to", "the", "window", "layout", "AVATAR", "Type", "don't", "end.", "yes,", "stop;", "wait:", "what?", "no!", "(paren)", "\"quoted\"", "café", "Über", "señor", "naïve", "Ærø", "garçon", "T.", "V,", "Y.", "L'", "ß", "WAVE", "Toyota", "AVAST", "1984", "x2"}
 	styles := []Style{{Size: 13}, {Size: 14, Weight: 700}, {Size: 13, Italic: true}, {Size: 15, Family: "Georgia"}, {Size: 12, Family: "Arial"}, {Size: 13, Family: "Consolas"}, {Size: 16, Family: "Times New Roman"}, {Size: 11, Family: "Tahoma"}, {Size: 13, Lang: "en-US"}}
 	rng := rand.New(rand.NewPCG(3, 4))

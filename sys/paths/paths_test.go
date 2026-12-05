@@ -37,6 +37,7 @@ func TestSetAndGetOverride(t *testing.T) {
 }
 
 func TestUnknownPath(t *testing.T) {
+	t.Parallel()
 	if p, err := Get(Name("bogus")); err == nil || p != "" {
 		t.Errorf("Get(bogus) = (%q, %v), want error", p, err)
 	}
@@ -79,6 +80,7 @@ func TestStandardPaths(t *testing.T) {
 }
 
 func TestResourcesDir(t *testing.T) {
+	t.Parallel()
 	wd := filepath.Join("/work", "app")
 	if got := resourcesDir(filepath.Join("/Applications", "MyApp.app", "Contents", "MacOS", "MyApp"), wd); got != filepath.Join("/Applications", "MyApp.app", "Contents", "Resources") {
 		t.Errorf("macOS bundle resourcesDir = %q", got)

@@ -19,6 +19,7 @@ import (
 )
 
 func TestOverlayErrorCardButtonsCopyAndDismiss(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1700000000, 0)
 	ov := NewOverlay(func() time.Time { return now })
 	defer ov.Close()
@@ -102,6 +103,7 @@ func TestOverlayErrorCardButtonsCopyAndDismiss(t *testing.T) {
 }
 
 func TestLiveHostErrorOverlayEscapeAndInputIsolation(t *testing.T) {
+	t.Parallel()
 	mockB := mock.New()
 	h, err := New(Config{
 		Backend: mockB,
@@ -147,6 +149,7 @@ func TestLiveHostErrorOverlayEscapeAndInputIsolation(t *testing.T) {
 }
 
 func TestOverlayPersistentPillExpandShrinkAndVerticalMorph(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1700000000, 0)
 	ov := NewOverlay(func() time.Time { return now })
 	ov.SetAlwaysShowPill(true)
@@ -296,6 +299,7 @@ func TestOverlayPersistentPillExpandShrinkAndVerticalMorph(t *testing.T) {
 }
 
 func TestLiveHostPersistentPillDragInterceptAndClientPassThrough(t *testing.T) {
+	t.Parallel()
 	mockB := mock.New()
 	var clockMu sync.Mutex
 	now := time.Unix(1700000000, 0)

@@ -12,6 +12,7 @@ import (
 // TestStrokeBitmap strokes a square: around its edge, centered on it,
 // neither inside its middle nor far outside.
 func TestStrokeBitmap(t *testing.T) {
+	t.Parallel()
 	const n = 20
 	pix := make([]byte, n*n)
 	for i := range pix {
@@ -48,6 +49,7 @@ func TestStrokeBitmap(t *testing.T) {
 // TestStrokeBitmapHalfCovered keeps the place of an antialiased edge: a
 // column half covered moves the stroke by half a pixel.
 func TestStrokeBitmapHalfCovered(t *testing.T) {
+	t.Parallel()
 	const n = 10
 	pix := make([]byte, n*n)
 	for y := range n {
@@ -73,6 +75,7 @@ func TestStrokeBitmapHalfCovered(t *testing.T) {
 }
 
 func TestStrokeGlyph(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	l := s.Layout(Params{Text: "O", Style: Style{Size: 40}})
 	g := l.Lines[0].Glyphs[0]
@@ -116,6 +119,7 @@ func TestStrokeGlyph(t *testing.T) {
 // TestTabSize puts tab stops every TabSize spaces from the start of each
 // line.
 func TestTabSize(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	style := Style{Family: "monospace", Size: 16}
 	space := s.Layout(Params{Text: "a a", Style: style}).Width - s.Layout(Params{Text: "aa", Style: style}).Width

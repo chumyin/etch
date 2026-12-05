@@ -25,6 +25,7 @@ func hasNonBlackPixelInRect(tv *uitest.TestView, x0, y0, w, h int) bool {
 }
 
 func TestLayoutJustifyWrapAlignSelfAndVisibilityRender(t *testing.T) {
+	t.Parallel()
 	red := ui.RGBA(1, 0, 0, 1)
 	green := ui.RGBA(0, 1, 0, 1)
 	blue := ui.RGBA(0, 0, 1, 1)
@@ -103,6 +104,7 @@ func TestLayoutJustifyWrapAlignSelfAndVisibilityRender(t *testing.T) {
 }
 
 func TestLayoutBorderedTextAndTextOptsAndLiveRTL(t *testing.T) {
+	t.Parallel()
 	txt := ui.NewState("Hello brave new wrapping world for truncation test")
 	tv := mustTestView(t, 240, 120, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Col(c).Size(ui.Px(240), ui.Px(120)).Bg(ui.RGBA(0, 0, 0, 1)).Body(func() {

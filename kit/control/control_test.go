@@ -26,6 +26,7 @@ func findAccessByLabel(tree *input.AccessTree, label string) (input.AccessNode, 
 }
 
 func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
+	t.Parallel()
 	clicks := 0
 	var customActions []input.AccessActionKind
 	disabled := ui.NewState(false)
@@ -129,6 +130,7 @@ func TestButtonKeyBindingKeyboardDisabledBusyAndPreserveFocus(t *testing.T) {
 }
 
 func TestToggleButtonZeroParentRebuildAndARIA(t *testing.T) {
+	t.Parallel()
 	pressed := ui.NewState(false)
 	rootBuilds := 0
 	var changes []bool
@@ -175,6 +177,7 @@ func TestToggleButtonZeroParentRebuildAndARIA(t *testing.T) {
 }
 
 func TestLinkEnterOnlyAndCurrent(t *testing.T) {
+	t.Parallel()
 	navs := 0
 	var linkKey, wantKey ui.NodeKey
 
@@ -221,6 +224,7 @@ func TestLinkEnterOnlyAndCurrent(t *testing.T) {
 }
 
 func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
+	t.Parallel()
 	cbState := ui.NewState(control.CheckUnchecked)
 	readOnly := ui.NewState(false)
 	invalid := ui.NewState(true)
@@ -316,6 +320,7 @@ func TestCheckboxTriStateReadOnlyInvalidAndSwitch(t *testing.T) {
 }
 
 func TestCheckboxGroupAndGroupCheckState(t *testing.T) {
+	t.Parallel()
 	items := []string{"Read", "Write", "Exec"}
 	isDis := func(s string) bool { return s == "Exec" }
 	sel := focus.NewSelectionModel(focus.SelectionMultiple, "Read")
@@ -378,6 +383,7 @@ func TestCheckboxGroupAndGroupCheckState(t *testing.T) {
 }
 
 func TestRadioGroupRovingSkipDisabledReadOnlyAndSegmented(t *testing.T) {
+	t.Parallel()
 	items := []string{"Day", "Week", "Month", "Year"}
 	active := ui.NewState("Day")
 	rootBuilds := 0
@@ -455,6 +461,7 @@ func TestRadioGroupRovingSkipDisabledReadOnlyAndSegmented(t *testing.T) {
 }
 
 func TestRadioGroupReadOnlyMovesFocusWithoutMutating(t *testing.T) {
+	t.Parallel()
 	items := []string{"A", "B", "C"}
 	active := ui.NewState("A")
 	var keys [3]ui.NodeKey
@@ -485,6 +492,7 @@ func TestRadioGroupReadOnlyMovesFocusWithoutMutating(t *testing.T) {
 }
 
 func TestProgressAndMeterAndClassifyMeter(t *testing.T) {
+	t.Parallel()
 	// ClassifyMeter unit checks covering all HTML <meter> regions
 	// 1. Optimum in low region (< Low)
 	lowOpt := control.MeterOpts{Min: 0, Max: 100, Low: 30, High: 70, Optimum: 15, HasLow: true, HasHigh: true, HasOptimum: true}
@@ -574,6 +582,7 @@ func TestProgressAndMeterAndClassifyMeter(t *testing.T) {
 }
 
 func TestFlexGroupControlsLayoutSpacingAndPreservedStyles(t *testing.T) {
+	t.Parallel()
 	activeNav := ui.NewState(0)
 	activeSeg := ui.NewState(0)
 	chkSel := focus.NewSelectionModel[string](focus.SelectionMultiple, "A")

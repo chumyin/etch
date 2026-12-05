@@ -11,6 +11,7 @@ import (
 )
 
 func TestRepresentationsAndSnapshots(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	input := []byte("plain")
 	d := New(NewItem(Bytes(Text, input), Lazy(HTML, func() ([]byte, error) {
@@ -51,6 +52,7 @@ func TestRepresentationsAndSnapshots(t *testing.T) {
 }
 
 func TestMaterializeAndProviderFailure(t *testing.T) {
+	t.Parallel()
 	boom := errors.New("encode failed")
 	n := 0
 	d := New(NewItem(Bytes(Text, []byte("ok")), Lazy(HTML, func() ([]byte, error) { n++; return nil, boom })))
@@ -76,6 +78,7 @@ func TestMaterializeAndProviderFailure(t *testing.T) {
 }
 
 func TestFileAndURLRepresentations(t *testing.T) {
+	t.Parallel()
 	paths := []string{filepath.Join(t.TempDir(), "a #%.txt"), filepath.Join(t.TempDir(), "日本語.txt")}
 	d, err := FileData(paths...)
 	if err != nil {
@@ -108,6 +111,7 @@ func TestFileAndURLRepresentations(t *testing.T) {
 }
 
 func TestMultipleItemsCoalesceAndKeepAlternatives(t *testing.T) {
+	t.Parallel()
 	custom := Format("application/vnd.etch.test")
 	d := New(NewItem(Bytes(Text, []byte("a")), Bytes(custom, []byte{0, 1})), NewItem(Bytes(Text, []byte("b")), Bytes(custom, []byte{2, 3})))
 	b, _ := d.Read(Text)
@@ -125,6 +129,7 @@ func TestMultipleItemsCoalesceAndKeepAlternatives(t *testing.T) {
 }
 
 func TestOperationNegotiation(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct{ source, destination, suggested, want Operation }{
 		{Copy | Move, 0, Move, Copy}, {Copy | Move, Copy | Move, Move, Move},
 		{Move, Copy, Move, None}, {Copy, Move, Copy, None},
@@ -138,6 +143,7 @@ func TestOperationNegotiation(t *testing.T) {
 }
 
 func TestProviderPanicIsCachedAndNegotiationIsLazy(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	d := New(NewItem(Lazy(HTML, func() ([]byte, error) { calls.Add(1); panic("codec failed") }), Bytes(Text, []byte("fallback"))))
 	if f, ok := d.Preferred(PNG, Text, HTML); !ok || f != Text || calls.Load() != 0 {

@@ -178,6 +178,7 @@ func (p *spyGenPinner) PageGen(kind AtlasKind, page atlas.PageID) uint64 {
 }
 
 func TestSlabAutoAtlasPinningAndRepackEpochSafety(t *testing.T) {
+	t.Parallel()
 	gp := &spyGenPinner{
 		gens: map[AtlasKind]map[atlas.PageID]uint64{
 			AtlasMask:  {0: 1, 1: 1},
@@ -220,6 +221,7 @@ func TestSlabAutoAtlasPinningAndRepackEpochSafety(t *testing.T) {
 }
 
 func TestSlabDirtySlotsClearDirty(t *testing.T) {
+	t.Parallel()
 	s := NewSlab(nil)
 	q := RectPrimitive(0, 0, 0, 10, 10, [4]float32{}, 0, 1, 0)
 	c1 := s.AllocChunk(0, 0, []Primitive{q})
@@ -281,6 +283,7 @@ func TestSlabDirtySlotsClearDirty(t *testing.T) {
 }
 
 func TestSlabRePinsRepackedSamePageMaskOnInPlaceUpdate(t *testing.T) {
+	t.Parallel()
 	gp := &spyGenPinner{
 		gens: map[AtlasKind]map[atlas.PageID]uint64{
 			AtlasMask: {0: 1},
@@ -306,6 +309,7 @@ func TestSlabRePinsRepackedSamePageMaskOnInPlaceUpdate(t *testing.T) {
 }
 
 func TestSlabPreRepackChunkInPlaceUpdateAfterNewPinAndSetPinner(t *testing.T) {
+	t.Parallel()
 	gp := &spyGenPinner{
 		gens: map[AtlasKind]map[atlas.PageID]uint64{
 			AtlasMask: {0: 1},
@@ -355,6 +359,7 @@ func TestSlabPreRepackChunkInPlaceUpdateAfterNewPinAndSetPinner(t *testing.T) {
 }
 
 func TestSlabLayerChunkListsAndReset(t *testing.T) {
+	t.Parallel()
 	s := NewSlab(nil)
 	q := func(l LayerID, x float32) Primitive {
 		return InlineRectPrimitive(l, x, 0, 10, 10, [4]float32{}, 0, PackRGBA8(1, 2, 3, 255))

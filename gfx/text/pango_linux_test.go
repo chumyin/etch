@@ -20,6 +20,7 @@ import (
 // family the language picks before the generic families (#595), and
 // nothing else does.
 func TestHanPunctRuns(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		text  string
 		style Style
@@ -41,6 +42,7 @@ func TestHanPunctRuns(t *testing.T) {
 }
 
 func TestPangoFamilyBeforeGeneric(t *testing.T) {
+	t.Parallel()
 	before := func(generic string) string { return "CJK " + generic }
 	for _, c := range []struct{ list, want string }{
 		{"", "CJK system-ui,UI,system-ui,sans-serif"},
@@ -58,6 +60,7 @@ func TestPangoFamilyBeforeGeneric(t *testing.T) {
 }
 
 func TestFcHanLang(t *testing.T) {
+	t.Parallel()
 	for tag, want := range map[string]string{
 		"zh": "zh-cn", "zh-Hans": "zh-cn", "zh-CN": "zh-cn", "zh_CN": "zh-cn", "zh-Hans-SG": "zh-sg", "zh-SG": "zh-sg",
 		"zh-Hant": "zh-tw", "zh-TW": "zh-tw", "zh-Hant-HK": "zh-hk", "zh-HK": "zh-hk", "zh-MO": "zh-mo", "zh-Hans-HK": "zh-cn",
@@ -72,6 +75,7 @@ func TestFcHanLang(t *testing.T) {
 // With the system's fonts, an ideographic comma between Latin words in
 // Chinese is drawn with the font fontconfig picks for Chinese (#595).
 func TestPangoHanPunctBetweenLatin(t *testing.T) {
+	t.Parallel()
 	e, err := newPango()
 	if err != nil {
 		t.Skip(err)
@@ -92,6 +96,7 @@ func TestPangoHanPunctBetweenLatin(t *testing.T) {
 // A flex item may give text exactly the width of its unconstrained
 // layout. Kerning in strings such as "11" must not make Pango wrap it.
 func TestPangoLayoutAtMeasuredWidth(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	for _, family := range []string{"sans-serif", "serif", "monospace"} {
 		for _, size := range []float32{10, 12, 14, 16} {
@@ -116,6 +121,7 @@ func TestPangoLayoutAtMeasuredWidth(t *testing.T) {
 // item may lay it out at a width a thousandth of a dip short of its own
 // measurement. Truncating the scaled width must not wrap it.
 func TestPangoLayoutAtMeasuredWidthWithLetterSpacing(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	for _, spacing := range []float32{0.1, 0.25, 0.5, 1, 1.5} {
 		for _, value := range []string{"System", "Settings", "Favorites", "Home", "Now Playing"} {
@@ -290,6 +296,7 @@ func TestPangoRegisterLeavesEditedFacesAlone(t *testing.T) {
 // fontconfig names no filter, as cairo 1.17 and later do by default, and
 // keeps a filter fontconfig names (#1025).
 func TestLCDFilterRule(t *testing.T) {
+	t.Parallel()
 	if _, err := newPango(); err != nil {
 		t.Skip(err)
 	}
@@ -353,6 +360,7 @@ func TestLCDFilterRule(t *testing.T) {
 // subpixels, which made them color glyphs, white whatever the text's
 // color (#1426).
 func TestGrayGlyphsWhereFontconfigAsksForSubpixels(t *testing.T) {
+	t.Parallel()
 	if _, err := newPango(); err != nil {
 		t.Skip(err)
 	}
@@ -395,6 +403,7 @@ func TestGrayGlyphsWhereFontconfigAsksForSubpixels(t *testing.T) {
 }
 
 func TestGrayscaleFontPreservesColorGlyphs(t *testing.T) {
+	t.Parallel()
 	e, err := newPango()
 	if err != nil {
 		t.Skip(err)
@@ -429,6 +438,7 @@ func TestGrayscaleFontPreservesColorGlyphs(t *testing.T) {
 }
 
 func TestPangoShapePreservesPriorScratch(t *testing.T) {
+	t.Parallel()
 	e, err := newPango()
 	if err != nil {
 		t.Skip(err)
@@ -451,6 +461,7 @@ func TestPangoShapePreservesPriorScratch(t *testing.T) {
 }
 
 func TestPangoPreservesFractionalGlyphPositions(t *testing.T) {
+	t.Parallel()
 	e, err := newPango()
 	if err != nil {
 		t.Skip(err)

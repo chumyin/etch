@@ -8,6 +8,7 @@ import (
 )
 
 func TestManagerSnapshotCountsAndActivePriority(t *testing.T) {
+	t.Parallel()
 	var nilMgr *Manager
 	if got := nilMgr.Snapshot(10); got.ActiveCount != 0 || len(got.Tracks) != 0 {
 		t.Fatalf("nil Snapshot = %+v, want zero", got)

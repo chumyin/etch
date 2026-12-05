@@ -369,6 +369,7 @@ func TestLiveHostClientPipelineInputAndPersistentWindowReload(t *testing.T) {
 }
 
 func TestLiveHostStartupCompileErrorResilience(t *testing.T) {
+	t.Parallel()
 	mockB := mock.New()
 	dir := t.TempDir()
 	h, err := New(Config{
@@ -526,6 +527,7 @@ func runGlyphReloadParityCheck(t *testing.T, r gpu.Renderer) {
 }
 
 func TestLiveHostGlyphAtlasReloadParitySoftware(t *testing.T) {
+	t.Parallel()
 	sw := software.NewRenderer(128, 128, 1)
 	defer sw.Destroy()
 	runGlyphReloadParityCheck(t, sw)
@@ -621,6 +623,7 @@ func runOverlayOverEarlyZSceneCheck(t *testing.T, r gpu.Renderer) {
 }
 
 func TestLiveHostOverlayOverEarlyZSoftware(t *testing.T) {
+	t.Parallel()
 	sw := software.NewRenderer(640, 320, 1)
 	defer sw.Destroy()
 	runOverlayOverEarlyZSceneCheck(t, sw)

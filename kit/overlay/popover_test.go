@@ -14,6 +14,7 @@ import (
 )
 
 func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
+	t.Parallel()
 	open := ui.NewState(false)
 	rootBuilds := 0
 	var reasons []focus.DismissReason
@@ -160,6 +161,7 @@ func TestPopoverTriggerToggleScopeIsolationAndAccess(t *testing.T) {
 }
 
 func TestPopoverAnchorFlipAndModalFocusTrap(t *testing.T) {
+	t.Parallel()
 	open := ui.NewState(true)
 	bgClicks := 0
 	var b1, b2 ui.NodeKey
@@ -236,6 +238,7 @@ func TestPopoverAnchorFlipAndModalFocusTrap(t *testing.T) {
 }
 
 func TestPopoverStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
+	t.Parallel()
 	open := ui.NewState(false)
 
 	tv, err := uitest.NewTestView(func(c *ui.Ctx) {

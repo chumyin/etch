@@ -38,6 +38,7 @@ func typeHasGoPointers(rt reflect.Type) bool {
 }
 
 func TestExprSlotNoScanAndPointerFreeTypes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		typ  reflect.Type
@@ -53,6 +54,7 @@ func TestExprSlotNoScanAndPointerFreeTypes(t *testing.T) {
 }
 
 func TestExprAllOpsAndSources(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	mot := motion.NewManager()
 	tbl := NewTable()
@@ -70,13 +72,13 @@ func TestExprAllOpsAndSources(t *testing.T) {
 	eLook := tbl.AddExpr(ExprSpec{Op: ExprLook, Look: look, Channel: ChannelHover})
 	eLookBadCh := tbl.AddExpr(ExprSpec{Op: ExprLook, Look: look, Channel: LookChannel(99)})
 
-	eAdd := tbl.AddExpr(ExprSpec{Op: ExprAdd, A: eConst, B: eScalar})                  // 4 + 3 = 7
-	eSub := tbl.AddExpr(ExprSpec{Op: ExprSub, A: eAdd, Const0: 2})                    // 7 - 2 = 5
-	eSubInv := tbl.AddExpr(ExprSpec{Op: ExprSub, B: eLook, Const0: 1})                // 1 - 1 = 0
-	eMul := tbl.AddExpr(ExprSpec{Op: ExprMul, A: eMotion, B: eScalar})                // mot * 3
-	eClamp := tbl.AddExpr(ExprSpec{Op: ExprClamp, A: eMul, Const0: 2, Const1: 12})    // clamp(mot*3, 2, 12)
+	eAdd := tbl.AddExpr(ExprSpec{Op: ExprAdd, A: eConst, B: eScalar})              // 4 + 3 = 7
+	eSub := tbl.AddExpr(ExprSpec{Op: ExprSub, A: eAdd, Const0: 2})                 // 7 - 2 = 5
+	eSubInv := tbl.AddExpr(ExprSpec{Op: ExprSub, B: eLook, Const0: 1})             // 1 - 1 = 0
+	eMul := tbl.AddExpr(ExprSpec{Op: ExprMul, A: eMotion, B: eScalar})             // mot * 3
+	eClamp := tbl.AddExpr(ExprSpec{Op: ExprClamp, A: eMul, Const0: 2, Const1: 12}) // clamp(mot*3, 2, 12)
 	eRemap := tbl.AddExpr(ExprSpec{Op: ExprRemap, A: eMotion, Const0: 0, Const1: 10, Const2: 100, Const3: 200})
-	eLerp := tbl.AddExpr(ExprSpec{Op: ExprLerp, A: eConst, B: eAdd, C: eLook})        // lerp(4, 7, look)
+	eLerp := tbl.AddExpr(ExprSpec{Op: ExprLerp, A: eConst, B: eAdd, C: eLook}) // lerp(4, 7, look)
 	eLerpConst := tbl.AddExpr(ExprSpec{Op: ExprLerp, C: eLook, Const0: 10, Const1: 20})
 	eSmooth := tbl.AddExpr(ExprSpec{Op: ExprSmoothstep, A: eMotion, Const0: 0, Const1: 10})
 	eStepLow := tbl.AddExpr(ExprSpec{Op: ExprStep, A: eMotion, Const0: 5})
@@ -145,6 +147,7 @@ func TestExprAllOpsAndSources(t *testing.T) {
 }
 
 func TestExprDiamondDAGTopologicalOrder(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	mot := motion.NewManager()
 	tbl := NewTable()
@@ -187,6 +190,7 @@ func TestExprDiamondDAGTopologicalOrder(t *testing.T) {
 }
 
 func TestExprMixExprOklabAndLinkLayerTargets(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	mot := motion.NewManager()
 	tbl := NewTable()
@@ -283,6 +287,7 @@ func TestExprMixExprOklabAndLinkLayerTargets(t *testing.T) {
 }
 
 func TestExprRemovalGenerationReuseAndCycleSafety(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	mot := motion.NewManager()
 	tbl := NewTable()

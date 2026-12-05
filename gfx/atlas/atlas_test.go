@@ -8,6 +8,7 @@ import (
 )
 
 func TestPagedAtlasZonesAndTransient(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{BPP: 1, InitialSize: 128, MaxPageSize: 128, MaxPages: 1})
 	first, ok := pa.Alloc(10, 10, 1)
 	if !ok || first.Page != 0 || first.X != 0 || first.Y != 0 {
@@ -49,6 +50,7 @@ func TestPagedAtlasZonesAndTransient(t *testing.T) {
 }
 
 func TestPagedAtlasPutClearsPadding(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{BPP: 1, InitialSize: 16, MaxPageSize: 16, MaxPages: 1})
 	p := pa.Page(0)
 	s1, ok := pa.AllocTransient(3, 3)
@@ -81,6 +83,7 @@ func TestPagedAtlasPutClearsPadding(t *testing.T) {
 }
 
 func TestPagedAtlasShrinkReleasesColdPages(t *testing.T) {
+	t.Parallel()
 	pa := NewPaged(Options{BPP: 1, InitialSize: 256, MaxPageSize: 1024, MaxPages: 8})
 	// Fill pages until we have >= 4 pages.
 	for i := range 80 {
@@ -274,6 +277,7 @@ func BenchmarkAtlasPagedGrow(b *testing.B) {
 }
 
 func TestPagedAtlasPageGenLockFree(t *testing.T) {
+	t.Parallel()
 	checkParity := func(pa *PagedAtlas, phase string) {
 		t.Helper()
 		for i := range pa.PageCount() {

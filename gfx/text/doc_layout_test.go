@@ -11,6 +11,7 @@ import (
 )
 
 func TestSourceEditsASCIIAndUTF16Coalescing(t *testing.T) {
+	t.Parallel()
 	initial := "hello world\n你好世界\nemoji 😀🎉 test\nlast line"
 	src := NewSource(initial)
 	if src.ParagraphCount() != 4 {
@@ -65,6 +66,7 @@ func TestSourceEditsASCIIAndUTF16Coalescing(t *testing.T) {
 }
 
 func TestSourceRandomizedAgainstReference(t *testing.T) {
+	t.Parallel()
 	rng := rand.New(rand.NewPCG(42, 99))
 	tokens := []string{"alpha ", "beta", "\n", "汉字", "😀", "line\nbreak", " ", "xyz"}
 	var initB strings.Builder
@@ -191,6 +193,7 @@ func utf16LenString(s string) int {
 }
 
 func TestDocLayoutFenwickAndScrollJump(t *testing.T) {
+	t.Parallel()
 	sys := newSystem()
 	defer sys.CloseEngine()
 
@@ -290,6 +293,7 @@ func TestDocLayoutFenwickAndScrollJump(t *testing.T) {
 }
 
 func TestDocLayoutMaterializeParityWithLayout(t *testing.T) {
+	t.Parallel()
 	sys := newSystem()
 	defer sys.CloseEngine()
 
@@ -404,6 +408,7 @@ func BenchmarkDocLayout1MEdit(b *testing.B) {
 }
 
 func TestDocLayoutApplyStringDiffUTF8AndNewlines(t *testing.T) {
+	t.Parallel()
 	sys := newSystem()
 	defer sys.CloseEngine()
 
@@ -454,6 +459,7 @@ func TestDocLayoutApplyStringDiffUTF8AndNewlines(t *testing.T) {
 }
 
 func TestDocLayoutParagraphStylerAndDelta(t *testing.T) {
+	t.Parallel()
 	sys := newSystem()
 	defer sys.CloseEngine()
 

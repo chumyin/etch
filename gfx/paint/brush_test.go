@@ -7,6 +7,7 @@ import (
 )
 
 func TestCompiledPathHashAndBounds(t *testing.T) {
+	t.Parallel()
 	var pb paint.PathBuilder
 	pb.RoundedRect(10, 20, 40, 30, [4]float32{4, 4, 4, 4})
 	p := paint.NewPath(pb.Commands())
@@ -29,6 +30,7 @@ func TestCompiledPathHashAndBounds(t *testing.T) {
 }
 
 func TestPainterBrushRecorder(t *testing.T) {
+	t.Parallel()
 	rec := paint.NewRecorder(paint.RecorderOptions{})
 	p := paint.NewPainter(rec)
 

@@ -28,6 +28,7 @@ func makeStackedSamples(n int) []control.BarSample {
 }
 
 func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
+	t.Parallel()
 	samples := makeStackedSamples(120)
 	samplesState := ui.NewState(samples)
 	rootBuilds := 0
@@ -197,6 +198,7 @@ func TestStackedBarChart120BarsHoverSelectAndThreshold(t *testing.T) {
 }
 
 func TestStackedBarChartAutoMaxValue(t *testing.T) {
+	t.Parallel()
 	samples := []control.BarSample{
 		{ID: 1, Segments: []control.BarSegment{{Value: 4, Color: ui.Hex(0x00FF00)}, {Value: 6, Color: ui.Hex(0x0000FF)}}},
 		{ID: 2, Segments: []control.BarSegment{{Value: 12, Color: ui.Hex(0xFF0000)}}},

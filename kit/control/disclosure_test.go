@@ -13,6 +13,7 @@ import (
 )
 
 func TestDisclosurePresenceControlsAndActions(t *testing.T) {
+	t.Parallel()
 	open := ui.NewState(false)
 	rootBuilds := 0
 	contentBuilds := 0
@@ -105,6 +106,7 @@ func TestDisclosurePresenceControlsAndActions(t *testing.T) {
 }
 
 func TestDisclosureKeepMountedPreservesState(t *testing.T) {
+	t.Parallel()
 	open := ui.NewState(true)
 	var innerState *ui.State[int]
 
@@ -147,6 +149,7 @@ func TestDisclosureKeepMountedPreservesState(t *testing.T) {
 }
 
 func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
+	t.Parallel()
 	sections := []string{"General", "Security", "Billing", "Danger"}
 	openSingle := ui.NewState([]string{"General"})
 	var headerKeys [4]ui.NodeKey
@@ -220,6 +223,7 @@ func TestAccordionSingleCollapsibleMultipleAndRovingHeaders(t *testing.T) {
 }
 
 func TestAccordionMultipleOpenAndClose(t *testing.T) {
+	t.Parallel()
 	sections := []string{"One", "Two", "Three"}
 	openMulti := ui.NewState([]string{"One"})
 	var headerKeys [3]ui.NodeKey

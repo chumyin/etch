@@ -27,6 +27,7 @@ func assertNear(t *testing.T, label string, got, want float32) {
 }
 
 func TestSolverBorderBoxPctAspectAndFreezeLoop(t *testing.T) {
+	t.Parallel()
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(400), Px(300)).Body(func() {
 			// Border-box with thick asymmetric border + padding on fixed container.
@@ -155,6 +156,7 @@ func TestSolverBaselineNestedAndMeasureCacheDepth20(t *testing.T) {
 }
 
 func TestSolverRelayoutBoundaryIsolationAndRTLFlip(t *testing.T) {
+	t.Parallel()
 	label := NewState("init")
 	tv, err := NewTestView(func(c *Ctx) {
 		Row(c).Size(Px(400), Px(200)).Body(func() {
@@ -239,6 +241,7 @@ func TestSolverRelayoutBoundaryIsolationAndRTLFlip(t *testing.T) {
 }
 
 func TestSolverInlineShrinkZeroColdAllocAndWeights(t *testing.T) {
+	t.Parallel()
 	tv, err := NewTestView(func(c *Ctx) {
 		Row(c).Size(Px(100), Px(40)).Body(func() {
 			Box(c).Size(Px(60), Px(20)).Shrink(1)
@@ -281,6 +284,7 @@ func TestSolverInlineShrinkZeroColdAllocAndWeights(t *testing.T) {
 }
 
 func TestSolverMeasureCacheIndependenceLRUGuards(t *testing.T) {
+	t.Parallel()
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(300), Px(400)).Body(func() {
 			// Wrapped text inside Hug container must re-wrap when availW shrinks below measured width.
@@ -347,6 +351,7 @@ func TestSolverMeasureCacheIndependenceLRUGuards(t *testing.T) {
 }
 
 func TestSolverHugLinearFastPathAndPass3SkipParity(t *testing.T) {
+	t.Parallel()
 	tv, err := NewTestView(func(c *Ctx) {
 		Col(c).Size(Px(400), Px(400)).Gap(4).Body(func() {
 			// 1. layoutLinearHugMain fast path (AlignStart + AlignStretch) with Min/Max/Aspect.
@@ -423,6 +428,7 @@ func TestSolverHugLinearFastPathAndPass3SkipParity(t *testing.T) {
 }
 
 func TestSolverTaffyArchetypesParity(t *testing.T) {
+	t.Parallel()
 	// Representative Taffy-style seeded trees exercising nested fixed, wide random,
 	// deep Fill+pad, deep Pure Auto, and SuperDeep chains must pass AuditParity(0).
 	buildCase := func(kind string) func(*Ctx) {
@@ -480,7 +486,9 @@ func TestSolverTaffyArchetypesParity(t *testing.T) {
 	}
 
 	for _, name := range []string{"HugeNested", "DeepAuto", "DeepAutoPure", "SuperDeepPureAuto", "WideRandom"} {
+		name := name
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			tv, err := NewTestView(buildCase(name), TestViewOptions{Width: 800, Height: 600, Scale: 1, Backend: "software"})
 			if err != nil {
 				t.Fatalf("NewTestView(%s): %v", name, err)
@@ -495,6 +503,7 @@ func TestSolverTaffyArchetypesParity(t *testing.T) {
 }
 
 func TestSolverFirstFrameLazyColdMemoAndImplicitBoundary(t *testing.T) {
+	t.Parallel()
 	// 1. Frame-1 plain containers omit coldLayout, while Scope/Text/RelayoutBoundary/Baseline allocate it.
 	tv, err := NewTestView(func(c *Ctx) {
 		Row(c).Size(Px(400), Px(200)).Body(func() {

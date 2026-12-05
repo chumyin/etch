@@ -11,6 +11,7 @@ import (
 )
 
 func TestUISVGRenderSizingAccessibilityAndDarkMode(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20">
 		<style>
 			.bg { fill: #2563eb; }

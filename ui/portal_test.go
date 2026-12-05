@@ -8,6 +8,7 @@ import (
 )
 
 func TestPortalEscapesClipModalBlocksAndDismissesNested(t *testing.T) {
+	t.Parallel()
 	showP1 := NewState(true)
 	showP2 := NewState(true)
 	bgClicks := 0
@@ -134,6 +135,7 @@ func cKeyStr(v *View, s string) NodeKey {
 }
 
 func TestPortalFlyoutMeasureFitContentAndOnFit(t *testing.T) {
+	t.Parallel()
 	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	defer rt.Close()
 

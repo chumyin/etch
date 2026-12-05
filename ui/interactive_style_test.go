@@ -27,6 +27,7 @@ func approxChannel(got, want uint8, tol int) bool {
 }
 
 func TestInteractiveStylePrecedenceAndDisabled(t *testing.T) {
+	t.Parallel()
 	cBase := RGBA(0.2, 0.2, 0.2, 1)
 	cHover := RGBA(0.2, 0.8, 0.2, 1)
 	cFocus := RGBA(0.2, 0.4, 0.9, 1)
@@ -120,6 +121,7 @@ func TestInteractiveStylePrecedenceAndDisabled(t *testing.T) {
 }
 
 func TestInteractiveStyleFocusVisibleAndTextInput(t *testing.T) {
+	t.Parallel()
 	cBase := RGBA(0.1, 0.1, 0.1, 1)
 	cFocus := RGBA(0.9, 0.7, 0.1, 1)
 	cBorder := RGBA(0.1, 0.8, 0.9, 1)
@@ -179,6 +181,7 @@ func TestInteractiveStyleFocusVisibleAndTextInput(t *testing.T) {
 }
 
 func TestInteractiveStyleShorthandsAndMerging(t *testing.T) {
+	t.Parallel()
 	cBase := RGBA(0.1, 0.1, 0.1, 1)
 	cHoverBg := RGBA(0.8, 0.2, 0.2, 1)
 	cHoverBdr := RGBA(0.2, 0.2, 0.9, 1)
@@ -212,6 +215,7 @@ func TestInteractiveStyleShorthandsAndMerging(t *testing.T) {
 }
 
 func TestInteractiveStyleFgAndOpacity(t *testing.T) {
+	t.Parallel()
 	builds := 0
 	tv, err := NewTestView(func(c *Ctx) {
 		builds++
@@ -273,6 +277,7 @@ func TestInteractiveStyleFgAndOpacity(t *testing.T) {
 }
 
 func TestInteractiveStyleRebuildStability(t *testing.T) {
+	t.Parallel()
 	label := NewState("v1")
 	tv, err := NewTestView(func(c *Ctx) {
 		Row(c.KeyStr("btn")).
@@ -361,6 +366,7 @@ func TestInteractiveStyle3000RowsZeroLookAndZeroAlloc(t *testing.T) {
 }
 
 func TestInteractiveStyleLazyLookTransitionLifecycle(t *testing.T) {
+	t.Parallel()
 	builds := 0
 	cBase := RGBA(0, 0, 0, 1)
 	cHover := RGBA(1, 0, 0, 1)
@@ -421,6 +427,7 @@ func TestInteractiveStyleLazyLookTransitionLifecycle(t *testing.T) {
 }
 
 func TestInteractiveStyleVariadicLookTransitionDefault(t *testing.T) {
+	t.Parallel()
 	cBase := RGBA(0, 0, 0, 1)
 	cHover := RGBA(0, 1, 0, 1)
 

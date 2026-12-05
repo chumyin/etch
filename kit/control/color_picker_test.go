@@ -12,6 +12,7 @@ import (
 )
 
 func TestColorPickerHSVHelpers(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		col  ui.Color
@@ -58,6 +59,7 @@ func TestColorPickerHSVHelpers(t *testing.T) {
 }
 
 func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
+	t.Parallel()
 	colState := ui.NewState(ui.Hex(0xFF0000))
 	disabled := ui.NewState(false)
 	rootBuilds := 0
@@ -227,6 +229,7 @@ func TestColorPickerPointerDragClickStabilityAndExternalSync(t *testing.T) {
 }
 
 func TestColorPickerWithoutAlpha(t *testing.T) {
+	t.Parallel()
 	colState := ui.NewState(ui.Hex(0x336699))
 	var partsOut control.ColorPickerParts
 

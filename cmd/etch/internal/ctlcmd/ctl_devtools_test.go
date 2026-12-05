@@ -371,6 +371,7 @@ func runCLIForTest(addr string, args ...string) (int, string, string) {
 }
 
 func TestDevToolsCLIJSONAndFormattedOutput(t *testing.T) {
+	t.Parallel()
 	h := newDevToolsTestHarness(t)
 	addr := h.host.Addr()
 	colorSt := term.Styler{Enabled: true}
@@ -591,6 +592,7 @@ func TestDevToolsCLIJSONAndFormattedOutput(t *testing.T) {
 }
 
 func TestDevToolsCLIValidationAndHelp(t *testing.T) {
+	t.Parallel()
 	var out, errBuf bytes.Buffer
 	code := runWithIO([]string{"--help"}, strings.NewReader(""), &out, &errBuf)
 	if code != 0 {
@@ -644,6 +646,7 @@ func TestDevToolsCLIValidationAndHelp(t *testing.T) {
 }
 
 func TestDevToolsFormattersEdgeCases(t *testing.T) {
+	t.Parallel()
 	plain := term.Styler{Enabled: false}
 
 	if out := formatAuditLayoutHuman(json.RawMessage(`{"node_count":15,"issues":[]}`), plain, 20); !strings.Contains(out, "no layout issues detected") {
@@ -667,6 +670,7 @@ func TestDevToolsFormattersEdgeCases(t *testing.T) {
 }
 
 func TestDevToolsCLIConcurrentRace(t *testing.T) {
+	t.Parallel()
 	h := newDevToolsTestHarness(t)
 	addr := h.host.Addr()
 

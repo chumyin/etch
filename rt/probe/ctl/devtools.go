@@ -148,14 +148,14 @@ type PixelPrimHit struct {
 
 // ExplainPixelResult is returned by CmdExplainPixel.
 type ExplainPixelResult struct {
-	X          int            `json:"x"`
-	Y          int            `json:"y"`
-	RGBA       [4]uint8       `json:"rgba"`
-	Hex        string         `json:"hex"`
-	Primitives []PixelPrimHit `json:"primitives"`
-	L2HitIDs   []uint64       `json:"l2_hit_ids,omitempty"`
-	L2TopTestID string        `json:"l2_top_test_id,omitempty"`
-	L2TopLabel  string        `json:"l2_top_label,omitempty"`
+	X           int            `json:"x"`
+	Y           int            `json:"y"`
+	RGBA        [4]uint8       `json:"rgba"`
+	Hex         string         `json:"hex"`
+	Primitives  []PixelPrimHit `json:"primitives"`
+	L2HitIDs    []uint64       `json:"l2_hit_ids,omitempty"`
+	L2TopTestID string         `json:"l2_top_test_id,omitempty"`
+	L2TopLabel  string         `json:"l2_top_label,omitempty"`
 }
 
 // LayerSummary describes one scene layer inside a captured L0 FramePlan.

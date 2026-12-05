@@ -43,6 +43,7 @@ func (d *diagonalSplitLayout) Arrange(lc *ui.LayoutCtx, final ui.Size2D) {
 }
 
 func TestCustomLayoutFoldOneFrameAndOscillationGuard(t *testing.T) {
+	t.Parallel()
 	red := ui.RGBA(1, 0, 0, 1)
 	green := ui.RGBA(0, 1, 0, 1)
 	blue := ui.RGBA(0, 0, 1, 1)

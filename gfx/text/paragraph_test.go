@@ -90,6 +90,7 @@ func glyphsOf(line Line, r int) []Glyph {
 // and nothing elsewhere, and breaks a line again where its hyphen would
 // not fit, which all engines but Pango leave no room for.
 func TestSoftHyphens(t *testing.T) {
+	t.Parallel()
 	for _, shy := range []float32{0, 5} {
 		s := breakSystem(shy)
 		// Whole, the soft hyphens take no room.
@@ -335,6 +336,7 @@ func TestJustify(t *testing.T) {
 // TestJustifyCJK widens the room after Han characters and kana, but the
 // last, in lines without spaces.
 func TestJustifyCJK(t *testing.T) {
+	t.Parallel()
 	runes := []rune("日本語です")
 	line := Line{Start: 0, End: len(runes), Width: 50}
 	for i := range runes {
@@ -397,6 +399,7 @@ func TestBaselineShift(t *testing.T) {
 // narrowest width that keeps them as many, aligned within the width: no
 // word alone on the last line.
 func TestBalance(t *testing.T) {
+	t.Parallel()
 	s := breakSystem(0)
 	p := Params{Text: "aaa bbb ccc ddd e", Style: Style{Size: 10}, Width: 160}
 	if l := s.Layout(p); len(l.Lines) != 2 || lineText(l, 1) != "e" {

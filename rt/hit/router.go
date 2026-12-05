@@ -54,22 +54,22 @@ type RouterPolicy struct {
 // Router manages Hover, Press, Pointer Capture, Drag Slop, Cursor, Focus, and
 // Modal barriers directly against binding.Table and motion.Manager with 0 allocations.
 type Router struct {
-	hoverChain     [maxHoverChain]hoverEntry
-	hoverLen       int
-	modals         [maxModalStack]ModalScope
-	modalLen       int
-	pressedNode    uint64
-	pressedLook    binding.LookID
+	hoverChain   [maxHoverChain]hoverEntry
+	hoverLen     int
+	modals       [maxModalStack]ModalScope
+	modalLen     int
+	pressedNode  uint64
+	pressedLook  binding.LookID
 	capturedNode uint64
 	scrollNode   uint64
 	momentumNode uint64
 	focusedNode  uint64
-	focusedLook    binding.LookID
-	downX, downY   float64
-	dragSlop       bool
-	cursor         input.Cursor
-	policy         RouterPolicy
-	hitsBuf        []Region
+	focusedLook  binding.LookID
+	downX, downY float64
+	dragSlop     bool
+	cursor       input.Cursor
+	policy       RouterPolicy
+	hitsBuf      []Region
 }
 
 // NewRouter constructs a clean pointer/focus Router.

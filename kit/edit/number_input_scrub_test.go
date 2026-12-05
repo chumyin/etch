@@ -12,6 +12,7 @@ import (
 )
 
 func TestNumberInputScrubUpDownShiftAltClampAndLiveSync(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState(50.0)
 	var partsSnap edit.NumberInputParts
 	var changes []float64
@@ -146,6 +147,7 @@ func TestNumberInputScrubUpDownShiftAltClampAndLiveSync(t *testing.T) {
 }
 
 func TestNumberInputScrubDisabledReadOnlyAndAllowScrubFalse(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState(10.0)
 	readOnly := ui.NewState(true)
 	var partsSnap edit.NumberInputParts

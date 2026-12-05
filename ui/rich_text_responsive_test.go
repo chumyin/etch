@@ -29,6 +29,7 @@ func typeHasPointers(t reflect.Type) bool {
 }
 
 func TestHotNodeSizeAndPointersAndColdTextSize(t *testing.T) {
+	t.Parallel()
 	if sz := unsafe.Sizeof(hotNode{}); sz != 96 {
 		t.Fatalf("hotNode size = %d, want 96", sz)
 	}
@@ -41,6 +42,7 @@ func TestHotNodeSizeAndPointersAndColdTextSize(t *testing.T) {
 }
 
 func TestRichTextSpansAndTruncateEnd(t *testing.T) {
+	t.Parallel()
 	widthSt := NewState(float32(400))
 	var rtNode NodeID
 
@@ -154,6 +156,7 @@ func TestRichTextSpansAndTruncateEnd(t *testing.T) {
 }
 
 func TestResponsiveAndResponsiveClass(t *testing.T) {
+	t.Parallel()
 	if got := ClassifyWidth(0); got != SizeCompact {
 		t.Fatalf("ClassifyWidth(0) = %v, want SizeCompact", got)
 	}
@@ -298,6 +301,7 @@ func TestResponsiveAndResponsiveClass(t *testing.T) {
 }
 
 func TestFlexRowShrinkTruncatedTextNextToBadge(t *testing.T) {
+	t.Parallel()
 	rowW := NewState(float32(400))
 	bump := NewState(0)
 	var richID, textID, badge1ID, badge2ID NodeID

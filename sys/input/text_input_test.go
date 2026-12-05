@@ -54,6 +54,7 @@ func replaceString(r *TextRange, s string) string {
 }
 
 func TestUTF16Offsets(t *testing.T) {
+	t.Parallel()
 	// 𝕏 takes two units, the rest of "ab你好𝕏" one each.
 	if n := UTF16Len("ab你好𝕏"); n != 6 {
 		t.Errorf("UTF16Len = %d, want 6", n)
@@ -107,6 +108,7 @@ func TestUTF16Offsets(t *testing.T) {
 }
 
 func TestTextSelectionCaret(t *testing.T) {
+	t.Parallel()
 	if got := (TextSelection{Range: TextRange{Start: 2, End: 5}}).Caret(); got != 5 {
 		t.Errorf("the caret of a selection made left to right = %d, want 5", got)
 	}
@@ -120,6 +122,7 @@ func TestTextSelectionCaret(t *testing.T) {
 // replacement without a range, and one that gives up takes its marked text
 // with it.
 func TestInputComposition(t *testing.T) {
+	t.Parallel()
 	d := newTextDoc("abcdef")
 	d.mark, d.marked = TextRange{Start: 2, End: 5}, true
 	c := &InputComposition{}
@@ -176,6 +179,7 @@ func TestInputComposition(t *testing.T) {
 // method sees: whole when it is small, around the caret when the document
 // is huge, and with the marked text taken out.
 func TestClientTextContext(t *testing.T) {
+	t.Parallel()
 	d := newTextDoc("hello world")
 	d.sel = TextSelection{Range: TextRange{Start: 3, End: 7}}
 	c := ClientTextContext(d)
@@ -212,6 +216,7 @@ func TestClientTextContext(t *testing.T) {
 // document's: a collapsed position at the composition stays there, and one
 // past it skips the text the composition holds.
 func TestTextContextRange(t *testing.T) {
+	t.Parallel()
 	d := newTextDoc("abcpredef")
 	d.mark, d.marked = TextRange{Start: 3, End: 6}, true
 	d.sel = TextSelection{Range: TextRange{Start: 6, End: 6}}
@@ -248,6 +253,7 @@ func TestTextContextRange(t *testing.T) {
 // in characters around the caret, which stays characters of the document
 // however wide the window the answer needs was.
 func TestTextContextDeleteRange(t *testing.T) {
+	t.Parallel()
 	d := newTextDoc("0123456789")
 	d.sel = TextSelection{Range: TextRange{Start: 5, End: 5}}
 	// Two characters before the caret, to the caret: "34".

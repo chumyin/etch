@@ -12,6 +12,7 @@ import (
 )
 
 func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState("alpha beta\nhi\nalpha gamma")
 	var submitted string
 	var editorKey, expectedKey ui.NodeKey
@@ -107,6 +108,7 @@ func TestTextAreaMultilineEnterUpDownTabAndZeroParentRebuild(t *testing.T) {
 }
 
 func TestTextAreaPointerTripleClickLineSelectAndScroll(t *testing.T) {
+	t.Parallel()
 	val := ui.NewState("line zero\nline one\nline two\nline three\nline four\nline five\nline six")
 	sc := ui.NewScrollState()
 	var editorKey ui.NodeKey

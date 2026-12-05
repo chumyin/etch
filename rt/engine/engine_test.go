@@ -26,6 +26,7 @@ import (
 )
 
 func TestSurfaceScopedDirtyAndPacingLifecycle(t *testing.T) {
+	t.Parallel()
 	rec := probe.NewRecorder(true)
 	var builds, commits, readyCount int
 	var p colorPair = colorPair{
@@ -114,6 +115,7 @@ type colorPair struct {
 }
 
 func TestSurfaceResidencyAndRuntimeMemoryWarningFanout(t *testing.T) {
+	t.Parallel()
 	rt := engine.NewRuntime(engine.RuntimeOptions{
 		Backend: "software",
 	})
@@ -180,6 +182,7 @@ func (f *failingOnceRenderer) Render(plan *scene.FramePlan, res gpu.Resources) (
 }
 
 func TestSurfaceDeviceLostAutoRecovery(t *testing.T) {
+	t.Parallel()
 	baseR := software.NewRenderer(48, 48, 1)
 	wrapped := &failingOnceRenderer{Renderer: baseR}
 	wrapped.failRender.Store(true)
@@ -385,6 +388,7 @@ func (p *paddedReadbackRenderer) Readback(dst []byte) (int, int, int, bool) {
 }
 
 func TestSurfaceSkippedFramePreservesDirtyAndSurfaceRenew(t *testing.T) {
+	t.Parallel()
 	base := software.NewRenderer(48, 48, 1)
 	sk := &skipOnceRenderer{Renderer: base}
 	sk.skip.Store(true)
@@ -436,6 +440,7 @@ func TestSurfaceSkippedFramePreservesDirtyAndSurfaceRenew(t *testing.T) {
 }
 
 func TestSurfaceConcurrentMarkDirtyAndPaddedCapture(t *testing.T) {
+	t.Parallel()
 	// Test Capture stride handling + SnapshotPlan non-destruction.
 	padded := &paddedReadbackRenderer{
 		Renderer: software.NewRenderer(32, 32, 1),
@@ -523,6 +528,7 @@ func TestSurfaceResidencyTimerZeroAllocAndDetach(t *testing.T) {
 }
 
 func TestSurfaceResidencyTimerStaleFireRace(t *testing.T) {
+	t.Parallel()
 	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	defer rt.Close()
 
@@ -586,6 +592,7 @@ func TestSurfaceResidencyTimerStaleFireRace(t *testing.T) {
 }
 
 func TestSurfaceAttachClosedRuntimeCleansConnAndDetachIsIdempotent(t *testing.T) {
+	t.Parallel()
 	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	rt.Close()
 
@@ -862,6 +869,7 @@ func BenchmarkSurface100SpringsFrame(b *testing.B) {
 }
 
 func TestProbeMemoryAndPhaseSplitTelemetry(t *testing.T) {
+	t.Parallel()
 	recOff := probe.NewRecorder(false)
 	hOff, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:   64,
@@ -1188,6 +1196,7 @@ func TestProbeIncrementAJankInputMemorySpansAndIsolation(t *testing.T) {
 }
 
 func TestProbeA2TimelineMemCadenceAndRuntimeSnapshot(t *testing.T) {
+	t.Parallel()
 	rec := probe.NewRecorderMask(probe.MaskAll)
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:    96,
@@ -1253,6 +1262,7 @@ func TestProbeA2TimelineMemCadenceAndRuntimeSnapshot(t *testing.T) {
 }
 
 func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
+	t.Parallel()
 	var syncCalls int
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:  200,
@@ -1326,6 +1336,7 @@ func TestSurfaceDirtyMaskSingleSourceAndColdResumeDedup(t *testing.T) {
 }
 
 func TestSurfaceEventClockIsolatedFromFutureTargetPresent(t *testing.T) {
+	t.Parallel()
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 160, Height: 120})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
@@ -1356,6 +1367,7 @@ func TestSurfaceEventClockIsolatedFromFutureTargetPresent(t *testing.T) {
 }
 
 func TestSurfaceHoverLeaveReachesL2AndPendingSettleDrains(t *testing.T) {
+	t.Parallel()
 	var events []driver.SurfaceEvent
 	var immediateSettled bool
 	var h *enginetest.Harness
@@ -1406,6 +1418,7 @@ func TestSurfaceHoverLeaveReachesL2AndPendingSettleDrains(t *testing.T) {
 }
 
 func TestSurfaceDrivesTextLifecycleAndEnvSync(t *testing.T) {
+	t.Parallel()
 	var tb *canvas.TextBlock
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width: 240, Height: 120,
@@ -1459,6 +1472,7 @@ func TestSurfaceDrivesTextLifecycleAndEnvSync(t *testing.T) {
 }
 
 func TestSurfaceInFrameMarkDirtyNoDoubleFrameReadyBlankConnRaceAndHooks(t *testing.T) {
+	t.Parallel()
 	// 1. In-frame MarkDirty during OnBuild/OnLayout/OnCommit must NOT queue a redundant second frame,
 	//    and OnLayout!=nil with dirty==0 must NOT fire Ready() prematurely on a blank frame.
 	var builds, layouts, commits, readyCount, fitCalls, detachCalls int
@@ -1545,6 +1559,7 @@ func TestSurfaceInFrameMarkDirtyNoDoubleFrameReadyBlankConnRaceAndHooks(t *testi
 }
 
 func TestAccessSyncOffDropsNotificationsRemoveCompactsAndUpsertClones(t *testing.T) {
+	t.Parallel()
 	acc := engine.NewAccessSync()
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{
 		Width:  200,
@@ -1685,6 +1700,7 @@ func (s *standaloneInputStub) Send(ev driver.SurfaceEvent) driver.EventOutcome {
 func (s *standaloneInputStub) Clock() time.Duration { return 0 }
 
 func TestSurfaceTargetStandaloneWithoutConnOrWindow(t *testing.T) {
+	t.Parallel()
 	rt := engine.NewRuntime(engine.RuntimeOptions{Backend: "software"})
 	defer rt.Close()
 

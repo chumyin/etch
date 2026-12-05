@@ -3,6 +3,7 @@ package pacing
 import "testing"
 
 func TestSetting(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		v    string
 		want bool

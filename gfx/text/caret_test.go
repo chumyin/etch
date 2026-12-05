@@ -21,6 +21,7 @@ func mixedLayout() *Layout {
 }
 
 func TestVisualCaretAffinityAndNavigation(t *testing.T) {
+	t.Parallel()
 	l := mixedLayout()
 	a, _, _ := l.CaretAt(CaretPosition{4, Upstream})
 	b, _, _ := l.CaretAt(CaretPosition{4, Downstream})
@@ -43,6 +44,7 @@ func TestVisualCaretAffinityAndNavigation(t *testing.T) {
 }
 
 func TestVisualSelectionKeepsBidiGaps(t *testing.T) {
+	t.Parallel()
 	l := mixedLayout()
 	ranges := l.SelectionRanges(CaretPosition{6, Downstream}, CaretPosition{8, Upstream})
 	if !slices.Equal(ranges, []Range{{4, 6}, {7, 8}}) {
@@ -58,6 +60,7 @@ func TestVisualSelectionKeepsBidiGaps(t *testing.T) {
 }
 
 func TestVisualCaretFractionalRunEdges(t *testing.T) {
+	t.Parallel()
 	l := mixedLayout()
 	l.Lines[0].Glyphs[4].Advance += 0.00001
 	p := l.MoveCaret(CaretPosition{Index: 5}, 1)
@@ -67,6 +70,7 @@ func TestVisualCaretFractionalRunEdges(t *testing.T) {
 }
 
 func TestVisualCaretWrapAndGraphemes(t *testing.T) {
+	t.Parallel()
 	l := &Layout{Runes: []rune("é😀x"), Lines: []Line{
 		{Start: 0, End: 3, Width: 20, Height: 20, Glyphs: []Glyph{{Advance: 10, Cluster: 0, Runes: 2}, {X: 10, Advance: 10, Cluster: 2, Runes: 1}}},
 		{Start: 3, End: 4, Y: 20, Width: 10, Height: 20, Glyphs: []Glyph{{Advance: 10, Cluster: 3, Runes: 1}}},
@@ -93,6 +97,7 @@ func TestVisualCaretWrapAndGraphemes(t *testing.T) {
 // A trimmed wrap space shares the last visible glyph's edge. Choosing the
 // later offset on a tie would copy whitespace the pointer never crossed.
 func TestVisualCaretHitBeforeTrimmedWrapSpace(t *testing.T) {
+	t.Parallel()
 	l := &Layout{Runes: []rune("ab cd"), Lines: []Line{
 		{Start: 0, End: 3, Width: 20, Height: 20, Glyphs: []Glyph{{Advance: 10, Cluster: 0, Runes: 1}, {X: 10, Advance: 10, Cluster: 1, Runes: 1}}},
 		{Start: 3, End: 5, Y: 20, Width: 20, Height: 20, Glyphs: []Glyph{{Advance: 10, Cluster: 3, Runes: 1}, {X: 10, Advance: 10, Cluster: 4, Runes: 1}}},
@@ -106,6 +111,7 @@ func TestVisualCaretHitBeforeTrimmedWrapSpace(t *testing.T) {
 // Compare the line filter with the original glyph-by-glyph scan. Fixed geometry
 // covers every boundary without depending on platform fonts or shaping engines.
 func TestSelectionVisualLineSkipMatchesFullScan(t *testing.T) {
+	t.Parallel()
 	wrapped := &Layout{Runes: []rune("aaaa bbbb\ncccc dddd")}
 	for _, span := range [][2]int{{0, 5}, {5, 9}, {10, 19}} {
 		line := Line{Start: span[0], End: span[1], Width: float32((span[1] - span[0]) * 10), Height: 20, Y: float32(len(wrapped.Lines) * 20)}
@@ -230,6 +236,7 @@ func selectionVisualFullScan(l *Layout, start, end int, on bool) []Rect {
 // line's range. Fixed geometry covers every boundary without depending on
 // platform fonts or shaping engines.
 func TestVisualStopsMatchesFullScan(t *testing.T) {
+	t.Parallel()
 	var long strings.Builder
 	for i := 0; i < 4096; i++ {
 		long.WriteRune('a')
@@ -383,6 +390,7 @@ func visualStopsFullScan(l *Layout, li int) []caretStop {
 }
 
 func TestNextAndPrevGraphemeBoundaries(t *testing.T) {
+	t.Parallel()
 	zwjFamily := "\U0001F469\u200D\U0001F469\u200D\U0001F467"
 	samples := []string{
 		"",

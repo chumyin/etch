@@ -9,6 +9,7 @@ import (
 )
 
 func TestTransform3DProjectUnprojectRoundTrip(t *testing.T) {
+	t.Parallel()
 	// Pivot around (100, 80) with perspective(600) and rotateY(35deg) * rotateX(-15deg).
 	m := Translate3DMat4(100, 80, 0)
 	m = MulMat4(m, PerspectiveMat4(600))
@@ -37,6 +38,7 @@ func TestTransform3DProjectUnprojectRoundTrip(t *testing.T) {
 }
 
 func TestTransform3DProjectRectNearPlaneClipping(t *testing.T) {
+	t.Parallel()
 	// Strong perspective rotated so left edge sits in front of near plane and right edge crosses behind w=0.
 	m := Translate3DMat4(200, 150, 0)
 	m = MulMat4(m, PerspectiveMat4(100))

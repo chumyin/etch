@@ -15,6 +15,7 @@ import (
 )
 
 func TestCanvasSinkDrawsAndOverlays(t *testing.T) {
+	t.Parallel()
 	var cv *canvas.Canvas
 	var sink canvas.CanvasSink
 	var painter paint.Painter
@@ -99,6 +100,7 @@ func TestCanvasSinkDrawsAndOverlays(t *testing.T) {
 }
 
 func TestCanvasSinkImageAndClipCull(t *testing.T) {
+	t.Parallel()
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 48, Height: 48})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)
@@ -181,6 +183,7 @@ func BenchmarkCanvasSinkZeroAlloc(b *testing.B) {
 }
 
 func TestCanvasSinkPathGradientsAndBrushLeakFree(t *testing.T) {
+	t.Parallel()
 	var cv *canvas.Canvas
 	var sink canvas.CanvasSink
 	var painter paint.Painter
@@ -288,6 +291,7 @@ func TestCanvasSinkPathGradientsAndBrushLeakFree(t *testing.T) {
 }
 
 func TestCanvasSinkTwoStopSpreadRepeatWithSubOffsets(t *testing.T) {
+	t.Parallel()
 	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 96, Height: 32})
 	if err != nil {
 		t.Fatalf("NewHarness: %v", err)

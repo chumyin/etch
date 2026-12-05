@@ -16,6 +16,7 @@ func pixelAt(pix []byte, w, x, y int) [4]byte {
 }
 
 func TestSVGE2EPixelReadbackFeatures(t *testing.T) {
+	t.Parallel()
 	// 1. EvenOdd donut hole vs NonZero, Butt vs Square cap, Dashed gap transparency.
 	raw := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
 		<!-- EvenOdd concentric donut on top-left [4..44]x[4..44]: ring red, center empty -->
@@ -82,6 +83,7 @@ func TestSVGE2EPixelReadbackFeatures(t *testing.T) {
 }
 
 func TestSVGE2EDarkSchemeCurrentColorTextAndCurveReuse(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
 		<style>
 			.bg { fill: #ff0000; }
@@ -232,7 +234,6 @@ func BenchmarkSVGCanvasSinkGradientZeroAlloc(b *testing.B) {
 	}
 }
 
-
 func renderSVGToPixels(t *testing.T, w, h int, doc *svg.Doc, opts svg.DrawOptions) []byte {
 	t.Helper()
 	hr, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: w, Height: h})
@@ -261,6 +262,7 @@ func renderSVGToPixels(t *testing.T, w, h int, doc *svg.Doc, opts svg.DrawOption
 }
 
 func TestSVGE2ELeftTurnJoinsClosedDashesUserSpaceUseFallbackAndTextScale(t *testing.T) {
+	t.Parallel()
 	// 1. S-curve polyline with BOTH CCW left turn (40,30) and CW right turn (40,10) across miter, round, bevel.
 	for _, join := range []string{"miter", "round", "bevel"} {
 		doc := svg.MustParse([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 50">

@@ -37,6 +37,7 @@ func (u *recordingUploader) ReleasePage(kind scene.AtlasKind, page atlas.PageID)
 }
 
 func TestImageCacheBudgetPinAndResidency(t *testing.T) {
+	t.Parallel()
 	cache := NewImageCache(1024) // 1 KiB budget
 	var evictedIDs []uint16
 	cache.SetOnEvict(func(id uint16, gen uint64) {
@@ -100,6 +101,7 @@ func TestImageCacheBudgetPinAndResidency(t *testing.T) {
 }
 
 func TestAtlasSyncIncrementalAndSwap(t *testing.T) {
+	t.Parallel()
 	// 1. Backing-page incremental dirty sync.
 	pa := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
 	slot, ok := pa.Alloc(12, 10, 1)
@@ -166,6 +168,7 @@ func TestAtlasSyncZeroAllocs(t *testing.T) {
 }
 
 func TestImageCacheConcurrentGetPut(t *testing.T) {
+	t.Parallel()
 	cache := NewImageCache(1 << 20)
 	pix := make([]byte, 8*8*4)
 	for id := uint16(1); id <= 32; id++ {
@@ -191,6 +194,7 @@ func TestImageCacheConcurrentGetPut(t *testing.T) {
 }
 
 func TestImageCacheHandlesAndGenerationGuard(t *testing.T) {
+	t.Parallel()
 	c := NewImageCache(1 << 20)
 	pix := make([]byte, 4*4*4)
 	h1, ok := c.AllocHandle(4, 4, 16, FormatRGBA8Premul, pix)
@@ -251,6 +255,7 @@ func (s *stubDriverRenderer) Render(plan *scene.FramePlan, _ Resources) (FrameSt
 }
 
 func TestSurfaceDriverFrameSkipAndDeviceLostRecovery(t *testing.T) {
+	t.Parallel()
 	sc := scene.NewScene(nil)
 	sc.AllocChunk(0, 0, []scene.Primitive{
 		scene.InlineRectPrimitive(0, 0, 0, 20, 20, [4]float32{}, 0, scene.PackRGBA8(1, 2, 3, 255)),
@@ -291,6 +296,7 @@ func TestSurfaceDriverFrameSkipAndDeviceLostRecovery(t *testing.T) {
 }
 
 func TestAtlasSyncWithAtlasLockerConcurrentRace(t *testing.T) {
+	t.Parallel()
 	pa := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 128, MaxPages: 4})
 	var rw sync.RWMutex
 	res := Resources{MaskAtlas: pa, AtlasLocker: rw.RLocker()}
@@ -319,6 +325,7 @@ func TestAtlasSyncWithAtlasLockerConcurrentRace(t *testing.T) {
 }
 
 func TestImageCacheUnifiedClockAndAtomicPinned(t *testing.T) {
+	t.Parallel()
 	cache := NewImageCache(1024)
 	pix := make([]byte, 15*10*4) // 600 B (> 50% of 1024 B budget)
 	pix[0] = 0x7F
@@ -363,6 +370,7 @@ func TestImageCacheUnifiedClockAndAtomicPinned(t *testing.T) {
 }
 
 func TestImageCacheWriteEpochForEachAndPutSnapshot(t *testing.T) {
+	t.Parallel()
 	src := NewImageCache(64 * 1024)
 	if src.WriteEpoch() != 0 {
 		t.Fatalf("initial WriteEpoch = %d, want 0", src.WriteEpoch())

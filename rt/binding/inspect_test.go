@@ -9,6 +9,7 @@ import (
 )
 
 func TestTableSnapshotCountsAndNonDestructiveScopes(t *testing.T) {
+	t.Parallel()
 	var nilTbl *Table
 	if got := nilTbl.Snapshot(10); got.Epoch != 0 || got.PendingScopeCount != 0 {
 		t.Fatalf("nil Snapshot = %+v, want zero", got)

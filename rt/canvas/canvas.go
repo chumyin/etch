@@ -17,26 +17,26 @@ type subChunkEntry struct {
 // exposing direct access to retained ChunkIDs, LayerIDs, TextBlocks, PathCache,
 // pinned GPU ImageHandles, and spatial hit Regions without widget-tree overhead.
 type Canvas struct {
-	surf             *engine.Surface
-	layer            scene.LayerID
-	zOrder           int32
-	chunk            scene.ChunkID
-	prims            []scene.Primitive
-	pinned           []gpu.ImageHandle
-	hitOwner         uint32
-	persistHitOwner  uint32
-	hasTransientHits bool
-	hasPersistHits   bool
-	drawFn           func(c *Canvas)
-	overFn           func(c *Canvas)
-	overZ            int32
-	overID           scene.ChunkID
-	overBuf          []scene.Primitive
-	subChunks        []subChunkEntry
-	paths            *PathCache
-	baseBrushes      []scene.BrushID
-	overBrushes      []scene.BrushID
-	stageBrushes     []scene.BrushID
+	surf                *engine.Surface
+	layer               scene.LayerID
+	zOrder              int32
+	chunk               scene.ChunkID
+	prims               []scene.Primitive
+	pinned              []gpu.ImageHandle
+	hitOwner            uint32
+	persistHitOwner     uint32
+	hasTransientHits    bool
+	hasPersistHits      bool
+	drawFn              func(c *Canvas)
+	overFn              func(c *Canvas)
+	overZ               int32
+	overID              scene.ChunkID
+	overBuf             []scene.Primitive
+	subChunks           []subChunkEntry
+	paths               *PathCache
+	baseBrushes         []scene.BrushID
+	overBrushes         []scene.BrushID
+	stageBrushes        []scene.BrushID
 	reuseBrushes        []scene.BrushID
 	reuseCursor         int
 	baseBrushPassActive bool

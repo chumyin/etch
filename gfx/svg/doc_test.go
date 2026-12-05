@@ -11,6 +11,7 @@ import (
 )
 
 func TestParseAndBasicRecorder(t *testing.T) {
+	t.Parallel()
 	iconSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>`)
 	doc, err := svg.ParseBasic(iconSVG)
 	if err != nil {
@@ -53,6 +54,7 @@ func TestParseAndBasicRecorder(t *testing.T) {
 }
 
 func TestTextSystemShaperAndUnsupportedReport(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40">
 		<defs><filter id="f"/><pattern id="pat"/></defs>
 		<rect width="120" height="40" fill="#111" filter="url(#f)"/>

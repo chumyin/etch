@@ -15,6 +15,7 @@ import (
 )
 
 func TestVirtualList1MRecyclingSelectionAndAccessProvider(t *testing.T) {
+	t.Parallel()
 	const count = 1_000_000
 	const itemH = float32(40)
 	var scroll ui.ScrollState
@@ -135,6 +136,7 @@ func TestVirtualList1MRecyclingSelectionAndAccessProvider(t *testing.T) {
 }
 
 func TestVirtualListAccessProvider10KAndAccessAction(t *testing.T) {
+	t.Parallel()
 	const count = 10_000
 	scroll := ui.NewScrollState()
 	sel := focus.NewSelectionModel(focus.SelectionSingle, 0)
@@ -211,6 +213,7 @@ func TestVirtualListAccessProvider10KAndAccessAction(t *testing.T) {
 }
 
 func TestVirtualListRenderSlotAndSteadyHoverZeroRebuild(t *testing.T) {
+	t.Parallel()
 	var scroll ui.ScrollState
 	totalRenders := 0
 	hovers := 0
@@ -259,6 +262,7 @@ func TestVirtualListRenderSlotAndSteadyHoverZeroRebuild(t *testing.T) {
 }
 
 func TestVirtualGrid2DRecyclingAndAccess(t *testing.T) {
+	t.Parallel()
 	var scroll ui.ScrollState
 	cellRenders := 0
 	rendered := make(map[[2]int]geom.RectF)

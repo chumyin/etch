@@ -7,6 +7,7 @@ import (
 )
 
 func TestMirrorSnapshotAndDeltaRoundTrip(t *testing.T) {
+	t.Parallel()
 	src := NewPaged(Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 4})
 	slot, ok := src.Alloc(8, 6, 1)
 	if !ok {
@@ -70,6 +71,7 @@ func TestMirrorSnapshotAndDeltaRoundTrip(t *testing.T) {
 }
 
 func TestPageAppendChangesVersionRegressionReturnsFull(t *testing.T) {
+	t.Parallel()
 	dst := NewPaged(Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: MaxPages, LazyFirstPage: true})
 	p := dst.EnsurePageSnapshot(0, 64, 64, 1, 1)
 	if p == nil {

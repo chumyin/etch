@@ -61,6 +61,7 @@ func anyPixelChanged(tv *uitest.TestView, x0, y0, x1, y1 int, bg [4]byte) bool {
 }
 
 func TestAuditStaticAndReactiveLayerTransforms(t *testing.T) {
+	t.Parallel()
 	rx := ui.NewState(float32(0))
 	ry := ui.NewState(float32(0))
 	sy := ui.NewState(float32(1))
@@ -141,6 +142,7 @@ func TestAuditStaticAndReactiveLayerTransforms(t *testing.T) {
 }
 
 func TestAuditSettledSpringPersistsAcrossSiblingRebuild(t *testing.T) {
+	t.Parallel()
 	trigger := ui.NewState(false)
 	label := ui.NewState("before")
 
@@ -181,6 +183,7 @@ func TestAuditSettledSpringPersistsAcrossSiblingRebuild(t *testing.T) {
 }
 
 func TestAuditConcurrentStateChurnAndABASafety(t *testing.T) {
+	t.Parallel()
 	show := ui.NewState(true)
 	col := ui.NewState(ui.Hex(0x11aa22))
 	sc := ui.NewState(float32(1))
@@ -229,6 +232,7 @@ func TestAuditConcurrentStateChurnAndABASafety(t *testing.T) {
 }
 
 func TestAuditReconcileKeysMixedKindsAndTextColorReset(t *testing.T) {
+	t.Parallel()
 	flip := ui.NewState(false)
 	tv := mustTestView(t, 160, 80, uitest.TestViewOptions{}, func(c *ui.Ctx) {
 		ui.Row(c).Size(ui.Fill, ui.Fill).PadAll(4).Gap(4).Bg(ui.Hex(0x101010)).Body(func() {
@@ -268,6 +272,7 @@ var ctxSliceKey = ui.NewContext([]int(nil))
 var ctxFuncKey = ui.NewContext((func() int)(nil))
 
 func TestAuditNonComparableContextRootAndChildScopes(t *testing.T) {
+	t.Parallel()
 	items := ui.NewState([]int{1, 2})
 	mult := ui.NewState(2)
 	rootTick := ui.NewState(0)
@@ -339,6 +344,7 @@ func TestAuditNonComparableContextRootAndChildScopes(t *testing.T) {
 }
 
 func TestAuditColorCompositionFluentOrderAndBindings(t *testing.T) {
+	t.Parallel()
 	base := ui.NewState(ui.Hex(0xff0000))
 	mix := ui.NewState(ui.Hex(0x0000ff))
 	tSt := ui.NewState(float32(0.5))
@@ -381,6 +387,7 @@ func TestAuditColorCompositionFluentOrderAndBindings(t *testing.T) {
 }
 
 func TestAuditShadowsLayersZOrderAndTextPaint(t *testing.T) {
+	t.Parallel()
 	layered := ui.NewState(true)
 	msg := ui.NewState("hi")
 
@@ -450,6 +457,7 @@ func TestAuditShadowsLayersZOrderAndTextPaint(t *testing.T) {
 }
 
 func TestAuditLayoutBasicStyleFluentAndTestViewHelpers(t *testing.T) {
+	t.Parallel()
 	rm := true
 	card := ui.Style{}.Radius(6).Bg(ui.Hex(0x223344)).Merge(ui.Style{}.Bg(ui.Hex(0x336699)))
 
@@ -478,6 +486,7 @@ func TestAuditLayoutBasicStyleFluentAndTestViewHelpers(t *testing.T) {
 }
 
 func TestClippedOuterShadowTracksTransformAndOpacity(t *testing.T) {
+	t.Parallel()
 	tx := ui.NewState(float32(0))
 	sc := ui.NewState(float32(1))
 	op := ui.NewState(float32(1))
@@ -558,6 +567,7 @@ func TestClippedOuterShadowTracksTransformAndOpacity(t *testing.T) {
 }
 
 func TestZOrderContainerPaintsChildrenAboveOwnBackground(t *testing.T) {
+	t.Parallel()
 	tv := mustTestView(t, 200, 120, uitest.TestViewOptions{Backend: "software"}, func(c *ui.Ctx) {
 		ui.ZStack(c.KeyStr("root")).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x111111)).Body(func() {
 			// Sibling underneath at ZOrder(5).
@@ -594,6 +604,7 @@ func TestZOrderContainerPaintsChildrenAboveOwnBackground(t *testing.T) {
 }
 
 func TestBorderedClipRoundedClipsChildrenToInnerPaddingBox(t *testing.T) {
+	t.Parallel()
 	tv := mustTestView(t, 140, 100, uitest.TestViewOptions{Backend: "software"}, func(c *ui.Ctx) {
 		ui.Box(c.KeyStr("bg")).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0x101014)).Body(func() {
 			ui.Col(c.KeyStr("card")).

@@ -693,6 +693,7 @@ func TestWorkbenchShellTabsLensHoverSelectBoxScrubLiveEditAndControls(t *testing
 }
 
 func TestWorkbenchSelfAuditLayoutAndIdleZeroIssues(t *testing.T) {
+	t.Parallel()
 	cli := newMockWorkbenchClient()
 	cli.nodes = cli.nodes[:2]
 	cli.auditLayout = ctl.AuditLayoutResult{NodeCount: 2}
@@ -736,6 +737,7 @@ func TestWorkbenchSelfAuditLayoutAndIdleZeroIssues(t *testing.T) {
 }
 
 func TestWorkbenchResponsiveZeroAuditIssues(t *testing.T) {
+	t.Parallel()
 	sizes := []struct {
 		name string
 		w, h int
@@ -748,6 +750,7 @@ func TestWorkbenchResponsiveZeroAuditIssues(t *testing.T) {
 
 	for _, sz := range sizes {
 		t.Run(sz.name, func(t *testing.T) {
+			t.Parallel()
 			cli := newMockWorkbenchClient()
 			cli.auditLayout = ctl.AuditLayoutResult{NodeCount: 3}
 			cli.auditIdle = ctl.AuditIdleResult{Idle: true}
@@ -807,6 +810,7 @@ func TestWorkbenchResponsiveZeroAuditIssues(t *testing.T) {
 }
 
 func TestElementsTreeVirtualized2000Nodes(t *testing.T) {
+	t.Parallel()
 	cli := newMockWorkbenchClient()
 	nodes := make([]ui.DevNodeInfo, 0, 2000)
 	nodes = append(nodes, ui.DevNodeInfo{
@@ -879,6 +883,7 @@ func TestElementsTreeVirtualized2000Nodes(t *testing.T) {
 }
 
 func TestElementsTreeUpdatesOnAsyncRevBumpInsideResponsive(t *testing.T) {
+	t.Parallel()
 	cli := newMockWorkbenchClient()
 	populatedNodes := append([]ui.DevNodeInfo(nil), cli.nodes...)
 	cli.nodes = nil
@@ -981,6 +986,7 @@ func approxRGB(r, g, b uint8, col ui.Color) bool {
 }
 
 func TestButtonGroupHoverDoesNotLeakToSiblings(t *testing.T) {
+	t.Parallel()
 	cli := newMockWorkbenchClient()
 	cli.auditLayout = ctl.AuditLayoutResult{NodeCount: 3}
 	cli.auditIdle = ctl.AuditIdleResult{Idle: true}
@@ -1095,6 +1101,7 @@ func TestButtonGroupHoverDoesNotLeakToSiblings(t *testing.T) {
 }
 
 func TestFlexBadgeTogglePinsOverlayAndAuditOutlinesToggle(t *testing.T) {
+	t.Parallel()
 	cli := newMockWorkbenchClient()
 	st := NewStore(cli)
 	if err := st.RefreshTreeSync(); err != nil {

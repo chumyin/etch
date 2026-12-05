@@ -7,6 +7,7 @@ import (
 )
 
 func TestIntrinsicWidths(t *testing.T) {
+	t.Parallel()
 	sys := text.New()
 	defer sys.CloseEngine()
 

@@ -7,6 +7,7 @@ import (
 )
 
 func TestBrushTableSetMultiStopNoOpSkipsDirty(t *testing.T) {
+	t.Parallel()
 	bt := scene.NewBrushTable()
 	stops := []scene.GradientStopGPU{
 		{Offset: 0, Color: [4]float32{1, 0, 0, 1}},
@@ -23,11 +24,11 @@ func TestBrushTableSetMultiStopNoOpSkipsDirty(t *testing.T) {
 
 	// Repeating exact same descriptor + stops must not bump Version or mark dirty.
 	b := scene.BrushGPU{
-		Kind:   scene.BrushLinearGradient,
-		Flags:  scene.BrushSpreadClamp,
-		P0:     [2]float32{0, 0},
-		P1:     [2]float32{100, 0},
-		Stops:  [2]float32{0, 1},
+		Kind:  scene.BrushLinearGradient,
+		Flags: scene.BrushSpreadClamp,
+		P0:    [2]float32{0, 0},
+		P1:    [2]float32{100, 0},
+		Stops: [2]float32{0, 1},
 	}
 	if !bt.SetMultiStop(id, b, stops) {
 		t.Fatal("SetMultiStop failed")

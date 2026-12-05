@@ -13,6 +13,7 @@ import (
 )
 
 func TestDeferredRelayoutBoundaryScrollAndForParity(t *testing.T) {
+	t.Parallel()
 	const count = 240
 	baseIDs := make([]int, count)
 	for i := range count {

@@ -9,6 +9,7 @@ import (
 )
 
 func TestStateVaultBudgetAccountingAndIsolation(t *testing.T) {
+	t.Parallel()
 	v := NewStateVault(16, 24)
 
 	if err := v.Put("", []byte("x")); !errors.Is(err, ErrVaultKeyEmpty) {
@@ -78,6 +79,7 @@ func TestStateVaultBudgetAccountingAndIsolation(t *testing.T) {
 }
 
 func TestStateVaultConcurrentRace(t *testing.T) {
+	t.Parallel()
 	v := NewStateVault(1024, 1024*1024)
 	var wg sync.WaitGroup
 	for g := range 8 {

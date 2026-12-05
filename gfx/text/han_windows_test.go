@@ -60,6 +60,7 @@ func faceWeightAxis(face uintptr) (float32, bool) {
 // Japanese font where it has the characters and a Chinese one where it
 // lacks them, which draws one label in two weights (#1454).
 func TestDWriteUserHanLanguage(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -125,6 +126,7 @@ func TestDWriteUserHanLanguage(t *testing.T) {
 // (#1479), and the languages of the user's profile read as Windows lists
 // them.
 func TestDWriteUserHanLazy(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -162,6 +164,7 @@ func TestDWriteUserHanLazy(t *testing.T) {
 // #2137). Windows has variable fonts of its own (Bahnschrift from Windows
 // 10, Segoe UI Variable from Windows 11).
 func TestDWriteVariableWeight(t *testing.T) {
+	t.Parallel()
 	s := newSystem()
 	s.mu.Lock()
 	defer s.mu.Unlock()

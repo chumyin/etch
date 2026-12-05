@@ -53,12 +53,12 @@ func newRemoteRenderer(w *remoteWindow) *remoteRenderer {
 
 func (r *remoteRenderer) Caps() gpu.Caps {
 	return gpu.Caps{
-		Backend:       gpu.BackendVulkan, // indicates hardware-backed compositor destination
-		PartialDamage: true,
-		SubpixelText:  true,
-		BackdropBlur:  true,
+		Backend:        gpu.BackendVulkan, // indicates hardware-backed compositor destination
+		PartialDamage:  true,
+		SubpixelText:   true,
+		BackdropBlur:   true,
 		MaxTextureSize: 8192,
-		MaxInFlight:   2,
+		MaxInFlight:    2,
 	}
 }
 

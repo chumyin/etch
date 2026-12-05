@@ -231,6 +231,7 @@ func TestMenuBadge(t *testing.T) {
 }
 
 func TestMenuKeepOpen(t *testing.T) {
+	t.Parallel()
 	menu := NewMenu([]*MenuItem{{ID: "node", Label: "Node", KeepOpen: true}})
 	if !menu.snapshot().Items[0].KeepOpen {
 		t.Error("KeepOpen lost in the snapshot")

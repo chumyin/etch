@@ -20,6 +20,7 @@ import (
 )
 
 func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.T) {
+	t.Parallel()
 	items := []string{"Overview", "Billing", "Security", "Audit"}
 	active := ui.NewState("Overview")
 	rootBuilds := 0
@@ -163,6 +164,7 @@ func TestTabsHorizontalAutomaticSkipDisabledARIAAndZeroParentRebuild(t *testing.
 }
 
 func TestTabsVerticalManualActivationAndClick(t *testing.T) {
+	t.Parallel()
 	items := []string{"First", "Second", "Third"}
 	active := ui.NewState("First")
 	var tabKeys [3]ui.NodeKey
@@ -248,6 +250,7 @@ func TestTabsVerticalManualActivationAndClick(t *testing.T) {
 }
 
 func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
+	t.Parallel()
 	// Part 1: KeepMounted preserves inner panel state across tab switches.
 	items := []string{"A", "B"}
 	activeKM := ui.NewState("A")
@@ -363,6 +366,7 @@ func TestTabsKeepMountedAndPresenceTransition(t *testing.T) {
 }
 
 func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
+	t.Parallel()
 	boldClicks := 0
 	customClicks := 0
 	var kBold, kItalic, kCustom, kRoot, kExpectedRoot, kSibling ui.NodeKey
@@ -506,6 +510,7 @@ func TestToolbarHeterogeneousRovingAndSeparatorARIA(t *testing.T) {
 }
 
 func TestBreadcrumbCurrentPageSeparatorsNavigationAndZeroRootLeak(t *testing.T) {
+	t.Parallel()
 	crumbs := []string{"Home", "Projects", "Etch"}
 	sepCalls := 0
 	var navCalls []string

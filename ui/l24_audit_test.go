@@ -15,6 +15,7 @@ import (
 )
 
 func TestDrawUnlayeredBgBorderAndSiblingZOrder(t *testing.T) {
+	t.Parallel()
 	leafDrawCalls := 0
 	contDrawCalls := 0
 	contOverCalls := 0
@@ -97,6 +98,7 @@ func TestDrawUnlayeredBgBorderAndSiblingZOrder(t *testing.T) {
 }
 
 func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
+	t.Parallel()
 	hideAnchor := NewState(false)
 	showDecoyLayer := NewState(false)
 	boxW := NewState(float32(160))
@@ -248,9 +250,11 @@ func TestAnchorCustomHitRegionNoPanicAndHideLayerSafety(t *testing.T) {
 }
 
 func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
+	t.Parallel()
 	// Subtest A: exiting Presence immediately deactivates modal Portal, Escape/outside interception,
 	// nested clean Scope hit regions, active hover, and pending drag; mid-exit reversal restores cleanly.
 	t.Run("ExitingInteractionAndPortal", func(t *testing.T) {
+		t.Parallel()
 		showModal := NewState(true)
 		modalDismiss := 0
 		bgClicks := 0
@@ -369,6 +373,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 
 	// Subtest B: ReducedMotion / Instant exit has 0 ghost frames + stale childScope reuse safety.
 	t.Run("InstantZeroGhostAndStaleScopeReuse", func(t *testing.T) {
+		t.Parallel()
 		showInst := NewState(true)
 		showOther := NewState(false)
 		sawExiting := 0
@@ -417,6 +422,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 
 	// Subtest C: PresenceCustom duplicate WaitFor on same track + mid-exit parent rebuild.
 	t.Run("CustomWaitForDedupAndMidExitRebuild", func(t *testing.T) {
+		t.Parallel()
 		showCustom := NewState(true)
 		parentBump := NewState(0)
 		exitDraws := 0
@@ -474,6 +480,7 @@ func TestPresenceModalPortalNestedScopeDragHoverAndCustomWaitFor(t *testing.T) {
 }
 
 func TestColorPaintConversionRoundTrip(t *testing.T) {
+	t.Parallel()
 	opaque := Hex(0x38BDF8)
 	p := opaque.Paint()
 	gotOpaque := FromPaint(p)
@@ -575,6 +582,7 @@ func BenchmarkDrawHoisted120Hz(b *testing.B) {
 }
 
 func TestAnchorScaleAndAtlasEpochInvalidation(t *testing.T) {
+	t.Parallel()
 	calls := 0
 	var lastScale float32
 	var lastEpoch uint64
@@ -623,6 +631,7 @@ func TestAnchorScaleAndAtlasEpochInvalidation(t *testing.T) {
 }
 
 func TestUnlayeredContainerDynamicBgAndSiblingReorderPaintOrder(t *testing.T) {
+	t.Parallel()
 	active := NewState(false)
 	flipped := NewState(false)
 
@@ -698,6 +707,7 @@ func TestUnlayeredContainerDynamicBgAndSiblingReorderPaintOrder(t *testing.T) {
 }
 
 func TestRecycledLayerIDAndReorderedLayeredSiblingsPaintOrder(t *testing.T) {
+	t.Parallel()
 	tab := NewState(0)
 	flipped := NewState(false)
 	var scrollSt ScrollState

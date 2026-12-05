@@ -100,6 +100,7 @@ func main() {}
 `
 
 func TestTier0OverlayInstrumentBuildAndDiff(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping Tier 0 overlay go build test in -short mode")
 	}

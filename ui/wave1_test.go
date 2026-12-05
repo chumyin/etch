@@ -11,6 +11,7 @@ import (
 )
 
 func TestTextDocumentLazy1MEdit(t *testing.T) {
+	t.Parallel()
 	seed := stage35LongDocSeed(1024 * 1024)
 	src := ui.NewTextSource(seed)
 	scrollSt := ui.NewScrollState()
@@ -58,6 +59,7 @@ func TestTextDocumentLazy1MEdit(t *testing.T) {
 }
 
 func TestScrollChoreographyExprDAGAndCleanup(t *testing.T) {
+	t.Parallel()
 	scrollSt := ui.NewScrollState()
 	showHeader := ui.NewState(true)
 	rootBuilds := 0
@@ -127,6 +129,7 @@ func TestScrollChoreographyExprDAGAndCleanup(t *testing.T) {
 }
 
 func TestTextModeSwitchingDetachesSources(t *testing.T) {
+	t.Parallel()
 	src := ui.NewTextSource("from source")
 	st := ui.NewState("from state")
 	mode := ui.NewState(0)

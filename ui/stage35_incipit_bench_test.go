@@ -1317,13 +1317,21 @@ func (s *stage35StallIsolationScenario) step(i int) {
 // ---------------------------------------------------------------------------
 
 func TestStage35IncipitFairnessAndParity(t *testing.T) {
+	t.Parallel()
 	backends := enginetest.AvailableBackends()
 	if len(backends) == 0 {
 		t.Fatal("expected at least software backend")
 	}
 	for _, bk := range backends {
+		bk := bk
 		t.Run(bk, func(t *testing.T) {
+			if bk == "software" {
+				t.Parallel()
+			}
 			t.Run("long-doc-edit", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35LongDocScenario(t, bk, probe.NewRecorder(true), 64)
 				defer s.tv.Close()
 				w, h, before := s.tv.Readback()
@@ -1339,6 +1347,9 @@ func TestStage35IncipitFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("theme-morph", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35ThemeMorphScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -1355,6 +1366,9 @@ func TestStage35IncipitFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("desk-page-zoom", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35DeskPageScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -1367,6 +1381,9 @@ func TestStage35IncipitFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("progressive-glass-scroll", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35ProgressiveGlassScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -1385,6 +1402,9 @@ func TestStage35IncipitFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("math-formula-canvas", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35MathFormulaScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -1400,6 +1420,9 @@ func TestStage35IncipitFairnessAndParity(t *testing.T) {
 			})
 
 			t.Run("cjk-atlas-scroll", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35CJKAtlasScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -1418,13 +1441,21 @@ func TestStage35IncipitFairnessAndParity(t *testing.T) {
 }
 
 func TestStage35Wave1ScenariosSmoke(t *testing.T) {
+	t.Parallel()
 	backends := enginetest.AvailableBackends()
 	if len(backends) == 0 {
 		t.Fatal("expected at least software backend")
 	}
 	for _, bk := range backends {
+		bk := bk
 		t.Run(bk, func(t *testing.T) {
+			if bk == "software" {
+				t.Parallel()
+			}
 			t.Run("long-doc-1m", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35LongDocScenario(t, bk, probe.NewRecorder(true), 1024)
 				defer s.tv.Close()
 				w, h, before := s.tv.Readback()
@@ -1440,6 +1471,9 @@ func TestStage35Wave1ScenariosSmoke(t *testing.T) {
 			})
 
 			t.Run("long-doc-1m-source", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35LongDocSourceScenario(t, bk, probe.NewRecorder(true), 1024)
 				defer s.tv.Close()
 				w, h, before := s.tv.Readback()
@@ -1455,6 +1489,9 @@ func TestStage35Wave1ScenariosSmoke(t *testing.T) {
 			})
 
 			t.Run("canvas-glass-pan", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35CanvasPanScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -1470,6 +1507,9 @@ func TestStage35Wave1ScenariosSmoke(t *testing.T) {
 			})
 
 			t.Run("scroll-choreography", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35ScrollChoreoScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -1488,13 +1528,21 @@ func TestStage35Wave1ScenariosSmoke(t *testing.T) {
 }
 
 func TestStage35Wave3ScenariosSmoke(t *testing.T) {
+	t.Parallel()
 	backends := enginetest.AvailableBackends()
 	if len(backends) == 0 {
 		t.Fatal("expected at least software backend")
 	}
 	for _, bk := range backends {
+		bk := bk
 		t.Run(bk, func(t *testing.T) {
+			if bk == "software" {
+				t.Parallel()
+			}
 			t.Run("vector-zoom-curves", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35VectorZoomScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -1510,6 +1558,9 @@ func TestStage35Wave3ScenariosSmoke(t *testing.T) {
 			})
 
 			t.Run("zoom-rotate-glyph-canvas", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35ZoomGlyphScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -1525,6 +1576,9 @@ func TestStage35Wave3ScenariosSmoke(t *testing.T) {
 			})
 
 			t.Run("parallel-grid-reflow", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35GridReflowScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -1540,6 +1594,9 @@ func TestStage35Wave3ScenariosSmoke(t *testing.T) {
 			})
 
 			t.Run("stall-motion-isolation", func(t *testing.T) {
+				if bk == "software" {
+					t.Parallel()
+				}
 				s := newStage35StallIsolationScenario(t, bk, probe.NewRecorder(true))
 				defer s.tv.Close()
 				w, h, f0 := s.tv.Readback()
@@ -1919,8 +1976,13 @@ func (s *stage35CustomEditorScenario) step(i int) {
 }
 
 func TestStage35CustomEditorSmoke(t *testing.T) {
+	t.Parallel()
 	for _, bk := range enginetest.AvailableBackends() {
+		bk := bk
 		t.Run(bk, func(t *testing.T) {
+			if bk == "software" {
+				t.Parallel()
+			}
 			s := newStage35CustomEditorScenario(t, bk, probe.NewRecorder(true))
 			w, h, before := s.tv.Readback()
 			stage3AssertNonBlank(t, "customEditor-before", w, h, before)

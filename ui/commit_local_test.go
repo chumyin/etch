@@ -12,6 +12,7 @@ import (
 )
 
 func TestCommitLocalScopeAndLeafTextParity(t *testing.T) {
+	t.Parallel()
 	query := ui.NewState("")
 	filter := ui.NewState("all")
 

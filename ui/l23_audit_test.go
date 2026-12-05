@@ -11,6 +11,7 @@ import (
 )
 
 func TestPortalChildClickNestedModalAndViewportInset(t *testing.T) {
+	t.Parallel()
 	p1BtnClicks := 0
 	p2ChildClicks := 0
 	bgClicks := 0
@@ -105,6 +106,7 @@ func TestPortalChildClickNestedModalAndViewportInset(t *testing.T) {
 }
 
 func TestInputOnScrollWithoutScrollFacetAndPortalScrollContainment(t *testing.T) {
+	t.Parallel()
 	sc := NewScrollState()
 	wheelEvents := 0
 	var lastDY float32
@@ -148,6 +150,7 @@ func TestInputOnScrollWithoutScrollFacetAndPortalScrollContainment(t *testing.T)
 }
 
 func TestInputReentrancyHoverReleaseAndHitOrderIntegrity(t *testing.T) {
+	t.Parallel()
 	hovers := []string{}
 	downCount := 0
 	showSecond := NewState(true)
@@ -214,6 +217,7 @@ func TestInputReentrancyHoverReleaseAndHitOrderIntegrity(t *testing.T) {
 }
 
 func TestInputCustomHitNodeLocalAndChainingOrder(t *testing.T) {
+	t.Parallel()
 	underClicks := 0
 	topKeyDown := 0
 	var customLocalX, customLocalY float32 = -1, -1
@@ -254,6 +258,7 @@ func TestInputCustomHitNodeLocalAndChainingOrder(t *testing.T) {
 }
 
 func TestDnDEscapeBlurCancelOcclusionAndNoneReject(t *testing.T) {
+	t.Parallel()
 	leaves := 0
 	drops := 0
 	var endRes []transfer.Result
@@ -317,6 +322,7 @@ func TestDnDEscapeBlurCancelOcclusionAndNoneReject(t *testing.T) {
 }
 
 func TestFocusModalContainmentDisabledShortcutsAndBlurReentrancy(t *testing.T) {
+	t.Parallel()
 	var keyA, keyRedirect NodeKey
 	var blurred int
 
@@ -373,6 +379,7 @@ func TestFocusModalContainmentDisabledShortcutsAndBlurReentrancy(t *testing.T) {
 }
 
 func TestIMEAutoFocusableEmojiCompositionCancelAndSuppressReset(t *testing.T) {
+	t.Parallel()
 	client := newTestUTF16TextClient("hi", 2)
 	var fieldKey NodeKey
 
@@ -435,6 +442,7 @@ func (f *focusedVirtList) AccessFocusedChild() (int, bool) {
 }
 
 func TestAccessibilityOffOnResetScrollOffsetVirtualFocusAndOOB(t *testing.T) {
+	t.Parallel()
 	fv := &focusedVirtList{
 		mockVirtualListProvider: mockVirtualListProvider{totalRows: 100, clickedRow: -1},
 		focusedIdx:              12,

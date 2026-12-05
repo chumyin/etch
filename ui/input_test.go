@@ -7,6 +7,7 @@ import (
 )
 
 func TestInputCaptureTargetBubbleAndStopPropagation(t *testing.T) {
+	t.Parallel()
 	var events []string
 	stopOnCapture := false
 	stopOnTarget := false
@@ -89,6 +90,7 @@ func TestInputCaptureTargetBubbleAndStopPropagation(t *testing.T) {
 }
 
 func TestInputPointerCaptureAndCursor(t *testing.T) {
+	t.Parallel()
 	var moves [][2]float32
 	ups := 0
 	clicks := 0
@@ -139,6 +141,7 @@ func TestInputPointerCaptureAndCursor(t *testing.T) {
 }
 
 func TestInputHoverSeparationAndGPUScrollDispatch(t *testing.T) {
+	t.Parallel()
 	sc := NewScrollState()
 	builds := 0
 	var ptrEvents []string
@@ -212,6 +215,7 @@ func TestInputHoverSeparationAndGPUScrollDispatch(t *testing.T) {
 }
 
 func TestInputPreEditKeyPriorityAndHideCleanup(t *testing.T) {
+	t.Parallel()
 	var textLog []string
 	blockSpace := true
 	hideBtn := NewState(false)
@@ -374,6 +378,7 @@ func TestStationaryRepeatedClicksSpatialGridAndScrolledScope(t *testing.T) {
 }
 
 func TestClickReliabilityMovementChildrenAndDropTarget(t *testing.T) {
+	t.Parallel()
 	var pillClicks, dragSrcClicks, dropTgtClicks int
 	var hoverCardClicks int
 	var interactiveCardClicks, interactiveChildBtnClicks, interactiveSliderMoves int

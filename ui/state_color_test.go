@@ -11,6 +11,7 @@ import (
 )
 
 func TestColorWithAlpha(t *testing.T) {
+	t.Parallel()
 	base := ui.Hex(0x804020)
 	half := base.WithAlpha(0.5)
 	if math.Abs(float64(half.A-0.5)) > 1e-5 ||

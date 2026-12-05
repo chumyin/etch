@@ -13,6 +13,7 @@ import (
 )
 
 func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
+	t.Parallel()
 	store := overlay.NewToastStore()
 	dismissedCount := 0
 	spec := motion.TransitionSpec{Duration: 60 * time.Millisecond}
@@ -100,6 +101,7 @@ func TestToasterVirtualClockPauseOnHoverFocusAndPresence(t *testing.T) {
 }
 
 func TestToasterAlertPersistentMaxVisibleAndPauseOnFocus(t *testing.T) {
+	t.Parallel()
 	store := overlay.NewToastStore()
 	var dismissFn func()
 	var firstToastID uint64

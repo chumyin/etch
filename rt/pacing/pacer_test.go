@@ -8,6 +8,7 @@ import (
 )
 
 func TestPacerColdWakeAndContinuousMotion(t *testing.T) {
+	t.Parallel()
 	const refresh = time.Second / 120 // 8.333ms
 	p := NewPacer(Config{RefreshPeriod: refresh})
 
@@ -85,6 +86,7 @@ func TestPacerRollingP95AndJITStart(t *testing.T) {
 }
 
 func TestResidencyTierTransitions(t *testing.T) {
+	t.Parallel()
 	r := NewResidency(ResidencyConfig{
 		Tier1ADelay: 2500 * time.Millisecond,
 		Tier1BDelay: 20 * time.Second,
@@ -153,6 +155,7 @@ func TestResidencyTierTransitions(t *testing.T) {
 }
 
 func TestPacerMotionActiveAndSampleTimeMonotonicity(t *testing.T) {
+	t.Parallel()
 	const refresh = time.Second / 120
 	p := NewPacer(Config{RefreshPeriod: refresh})
 	t0 := 100 * time.Millisecond
