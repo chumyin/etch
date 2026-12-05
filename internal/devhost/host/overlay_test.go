@@ -185,32 +185,33 @@ func TestOverlayPersistentPillExpandShrinkAndVerticalMorph(t *testing.T) {
 		}
 	}
 
-	// 1. Idle frame settles immediately as a compact bottom-center horizontal capsule.
+	// 1. Idle frame settles immediately as a compact bottom-center horizontal capsule with 36px rail height.
 	_, _, active, animateMore := ov.BuildPlan(&plan, vp, 1, now)
 	if !active || animateMore {
 		t.Fatalf("expected active settled idle pill on frame 1, active=%v animateMore=%v", active, animateMore)
 	}
+	initialNodeCount := len(ov.view.DevTreeSnapshot())
 	idleB := pillBounds()
-	if !(idleB.W > idleB.H && idleB.H <= 28 && idleB.Y > 540) {
+	if !(idleB.W > idleB.H && idleB.H == 36 && idleB.Y > 540) {
 		t.Fatalf("unexpected initial idle pill bounds: %+v", idleB)
 	}
 
-	// 2. Enter Building -> pill smoothly expands horizontally and grows to H=34.
+	// 2. Enter Building -> pill smoothly expands horizontally while keeping constant 36px rail height.
 	ov.SetBuilding("Rebuilding dashboard.go")
 	stepFrames(3)
 	midExpand := pillBounds()
-	if !(midExpand.W > idleB.W) {
-		t.Fatalf("expected expanding width during Building > idle (%+v vs idle %+v)", midExpand, idleB)
+	if !(midExpand.W > idleB.W) || midExpand.H != 36 {
+		t.Fatalf("expected expanding width with constant 36px height during Building: %+v (idle %+v)", midExpand, idleB)
 	}
 	now = now.Add(600 * time.Millisecond)
 	_, _, _, _ = ov.BuildPlan(&plan, vp, 1, now)
 	settleOverlay()
 	buildB := pillBounds()
-	if buildB.H != 34 || !(buildB.W > idleB.W+20) {
+	if buildB.H != 36 || !(buildB.W > idleB.W+20) {
 		t.Fatalf("unexpected settled Building pill bounds: %+v (idle %+v)", buildB, idleB)
 	}
 
-	// 3. Complete Synced -> after syncedDisplayTTL, pill smoothly shrinks back to compact idle bounds and stops animating.
+	// 3. Complete Synced -> after syncedDisplayTTL, pill smoothly shrinks back to exact idle bounds & node count.
 	ov.SetSynced(42 * time.Millisecond)
 	_, _, _, _ = ov.BuildPlan(&plan, vp, 1, now)
 	now = now.Add(syncedDisplayTTL + 20*time.Millisecond)
@@ -220,12 +221,15 @@ func TestOverlayPersistentPillExpandShrinkAndVerticalMorph(t *testing.T) {
 	if shrunkB != idleB {
 		t.Fatalf("expected shrunk idle pill bounds %+v to match initial idle %+v", shrunkB, idleB)
 	}
+	if gotNodes := len(ov.view.DevTreeSnapshot()); gotNodes != initialNodeCount {
+		t.Fatalf("expected zero stale child nodes after refresh cycle: got %d nodes, want %d", gotNodes, initialNodeCount)
+	}
 	_, _, _, idleMore := ov.BuildPlan(&plan, vp, 1, now.Add(50*time.Millisecond))
 	if idleMore {
 		t.Fatal("expected animateMore=false once persistent idle pill has settled")
 	}
 
-	// 4. Drag pill near left boundary -> morphs live to Vertical and settles docked on DockLeft.
+	// 4. Drag pill near left boundary -> morphs live to Vertical with constant 36px rail width.
 	startCX := float64(shrunkB.X + shrunkB.W*0.5)
 	startCY := float64(shrunkB.Y + shrunkB.H*0.5)
 	ov.HandleEvent(driver.SurfaceEvent{Kind: driver.PointerDown, X: startCX, Y: startCY, Button: 0, Clicks: 1, Timestamp: ov.nowDur()})
@@ -239,11 +243,27 @@ func TestOverlayPersistentPillExpandShrinkAndVerticalMorph(t *testing.T) {
 		t.Fatalf("expected DockLeft after left-edge drag, got %+v", got)
 	}
 	leftB := pillBounds()
-	if !(leftB.X == 18 && leftB.H > leftB.W && leftB.W <= 30) {
-		t.Fatalf("expected vertical left-docked pill bounds, got %+v", leftB)
+	if !(leftB.X == 18 && leftB.W == 36 && leftB.H >= leftB.W) {
+		t.Fatalf("expected vertical left-docked 36px rail pill bounds, got %+v", leftB)
 	}
 
-	// 5. Drag pill near top boundary -> morphs back to Horizontal on DockTop.
+	// Entering Building while docked Left extends vertical length without changing the 36px rail width.
+	ov.SetBuilding("Rebuilding dashboard.go")
+	now = now.Add(600 * time.Millisecond)
+	_, _, _, _ = ov.BuildPlan(&plan, vp, 1, now)
+	settleOverlay()
+	buildLeftB := pillBounds()
+	if buildLeftB.W != 36 || !(buildLeftB.H > leftB.H) {
+		t.Fatalf("expected vertical Building pill to extend height with constant 36px width: %+v (idle %+v)", buildLeftB, leftB)
+	}
+	ov.SetSynced(25 * time.Millisecond)
+	_, _, _, _ = ov.BuildPlan(&plan, vp, 1, now)
+	now = now.Add(syncedDisplayTTL + 20*time.Millisecond)
+	_, _, _, _ = ov.BuildPlan(&plan, vp, 1, now)
+	settleOverlay()
+	leftB = pillBounds()
+
+	// 5. Drag pill near top boundary -> morphs back to Horizontal (H=36) on DockTop.
 	ov.HandleEvent(driver.SurfaceEvent{Kind: driver.PointerDown, X: float64(leftB.X + leftB.W*0.5), Y: float64(leftB.Y + leftB.H*0.5), Button: 0, Clicks: 1, Timestamp: ov.nowDur()})
 	now = now.Add(200 * time.Millisecond)
 	ov.HandleEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: 400, Y: 24, Timestamp: ov.nowDur()})
@@ -255,8 +275,8 @@ func TestOverlayPersistentPillExpandShrinkAndVerticalMorph(t *testing.T) {
 		t.Fatalf("expected DockTop after top-edge drag, got %+v", got)
 	}
 	topB := pillBounds()
-	if !(topB.Y == 18 && topB.W > topB.H) {
-		t.Fatalf("expected horizontal top-docked pill bounds, got %+v", topB)
+	if !(topB.Y == 18 && topB.H == 36 && topB.W > topB.H) {
+		t.Fatalf("expected horizontal top-docked 36px pill bounds, got %+v", topB)
 	}
 }
 
