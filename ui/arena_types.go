@@ -527,16 +527,17 @@ type textStyleEntry struct {
 
 type coldText struct {
 	str                string
+	spans              []canvas.TextColorSpan
 	st                 *State[string]
 	src                *TextSource
-	styleIdx           uint32
-	color              Color
-	colorRes           uint32
 	block              *canvas.TextBlock
+	lastSrcVer         uint64
+	color              Color
+	styleIdx           uint32
+	colorRes           uint32
 	node               NodeID
 	scrollAnc          NodeID
 	gen                uint32
-	lastSrcVer         uint64
 	lastMaxW           float32
 	lastMeasAvailW     float32
 	lastMeasW          float32

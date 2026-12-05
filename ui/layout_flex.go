@@ -241,6 +241,13 @@ func (v *View) layoutLinear(parent NodeID, horizontal, rtl bool, insets Edge, in
 		} else {
 			v.layoutNodeAt(it.id, startCross, pos, innerW, it.mainSize, crossFill, true, !needPass3, rtl)
 		}
+		if cn := &v.nodes[it.id]; cn.kind == nodeText && cn.coldText != 0 && (horizontal || crossFill) {
+			var cInsets Edge
+			if cn.coldLayout != 0 || cn.coldPaint != 0 {
+				cInsets = v.nodeContentInsets(it.id, v.resolveRTL(it.id, rtl))
+			}
+			v.coldTexts[cn.coldText].lastMaxW = max(cn.rect[2]-cInsets.Left-cInsets.Right, 0)
+		}
 
 		cr := v.nodes[it.id].rect
 		rawBase := v.nodeBaseline(it.id)
@@ -479,6 +486,13 @@ func (v *View) layoutLinearHugMain(parent NodeID, horizontal, rtl bool, insets E
 			} else {
 				v.layoutNodeAt(ch, childX, childY, innerW, innerH, crossFill, false, !needFixup, rtl)
 			}
+		}
+		if cn := &v.nodes[ch]; cn.kind == nodeText && cn.coldText != 0 && ((horizontal && (mainAxis.Kind != SizeAuto || hasExtra)) || (!horizontal && crossFill)) {
+			var cInsets Edge
+			if cn.coldLayout != 0 || cn.coldPaint != 0 {
+				cInsets = v.nodeContentInsets(ch, v.resolveRTL(ch, rtl))
+			}
+			v.coldTexts[cn.coldText].lastMaxW = max(cn.rect[2]-cInsets.Left-cInsets.Right, 0)
 		}
 
 		cr := v.nodes[ch].rect

@@ -556,9 +556,15 @@ func (b *TextBlock) SetLayer(layer scene.LayerID) {
 	b.markPaintDirty()
 }
 
-// SetFgSpans replaces per-rune foreground color spans for b.
+// SetFgSpans replaces per-rune foreground color spans for b, skipping work if unchanged.
 func (b *TextBlock) SetFgSpans(spans []TextColorSpan) {
+	if b == nil {
+		return
+	}
 	if len(b.fgSpans) == 0 && len(spans) == 0 {
+		return
+	}
+	if slices.Equal(b.fgSpans, spans) {
 		return
 	}
 	b.fgSpans = append(b.fgSpans[:0], spans...)
@@ -572,6 +578,11 @@ func (b *TextBlock) SetFgSpans(spans []TextColorSpan) {
 	}
 	b.chunkDirty = true
 	b.markPaintDirty()
+}
+
+// SetColorSpans replaces per-rune foreground color spans for b.
+func (b *TextBlock) SetColorSpans(spans []TextColorSpan) {
+	b.SetFgSpans(spans)
 }
 
 // SetBgSpans replaces per-rune background highlight spans for b (emitted before selection rects).
