@@ -452,3 +452,45 @@ func TestDevHighlightAndLayoutOverlayPremulColors(t *testing.T) {
 	tv.View.DevClearHighlight()
 	tv.StepFrame(32 * time.Millisecond)
 }
+
+func TestAuditLayoutSkipsDeferredOffscreenRelayoutBoundary(t *testing.T) {
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "")
+
+	scroll := ui.NewScrollState()
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c).
+			Size(ui.Fill, ui.Fill).
+			Clip(ui.ClipRect).
+			ScrollState(scroll, ui.ScrollOpts{Axes: ui.ScrollVertical}).
+			Body(func() {
+				ui.Col(c).Size(ui.Fill, ui.Hug).Gap(4).Body(func() {
+					for i := range 240 {
+						ui.Row(c).
+							Size(ui.Fill, ui.Px(40)).
+							RelayoutBoundary().
+							Body(func() {
+								ui.Box(c).Size(ui.Px(16), ui.Px(16))
+								ui.Box(c).Size(ui.Px(80), ui.Px(20))
+							})
+						_ = i
+					}
+				})
+			})
+	}, uitest.TestViewOptions{Width: 420, Height: 320, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	audit := tv.View.DevAuditLayout()
+	for _, iss := range audit.Issues {
+		if iss.Kind == "zero_size" {
+			t.Fatalf("unexpected zero_size warning inside deferred offscreen RelayoutBoundary subtree: %+v", iss)
+		}
+	}
+	if len(audit.Issues) != 0 {
+		t.Fatalf("expected 0 layout warnings for deferred offscreen rows, got %d (%+v)", len(audit.Issues), audit.Issues)
+	}
+}
