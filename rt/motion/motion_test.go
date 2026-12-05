@@ -642,26 +642,34 @@ func TestScrollOSMomentumNoDoubleIntegrationAndNaturalDeceleration(t *testing.T)
 	m := NewManager()
 	sc := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 5000, ViewportSize: 400}, 0)
 
-	// 1. Direct finger drag followed by OS-driven momentum deltas:
-	// Step must NOT double-integrate synthetic momentum while OS is streaming Momentum=true deltas.
+	// 1. Direct finger drag ending inside bounds must NOT trigger phantom decay scroll on Step,
+	// nor double-integrate OS-driven Momentum=true deltas.
 	m.ApplyScrollMomentum(sc, 100, input.ScrollPhaseBegan, true, false, 0.016, nil)
 	m.ApplyScrollMomentum(sc, 80, input.ScrollPhaseChanged, true, false, 0.016, nil)
 	m.ApplyScrollMomentum(sc, 20, input.ScrollPhaseEnded, true, false, 0.016, nil)
 	beforeMom, _ := m.Value(sc)
+	if beforeMom != 200 {
+		t.Fatalf("expected 1:1 finger total 200, got %.2f", beforeMom)
+	}
+	actPre, chgPre := m.Step(16*time.Millisecond, false)
+	afterPre, _ := m.Value(sc)
+	if actPre != 0 || chgPre || afterPre != beforeMom {
+		t.Fatalf("expected zero phantom decay scroll after finger end: act=%d chg=%v off=%.2f -> %.2f", actPre, chgPre, beforeMom, afterPre)
+	}
 
 	m.ApplyScrollMomentum(sc, 30, input.ScrollPhaseBegan, true, true, 0.016, nil)
 	afterMom1, _ := m.Value(sc)
 	if math.Abs(float64(afterMom1-(beforeMom+30))) > 0.01 {
 		t.Fatalf("expected 1:1 OS momentum delta +30, got %.2f -> %.2f", beforeMom, afterMom1)
 	}
-	act, chg := m.Step(16*time.Millisecond, false)
+	act, chg := m.Step(32*time.Millisecond, false)
 	afterStep, _ := m.Value(sc)
 	if act != 0 || chg || math.Abs(float64(afterStep-afterMom1)) > 0.001 {
 		t.Fatalf("Step double-integrated OS momentum: act=%d chg=%v off=%.2f -> %.2f", act, chg, afterMom1, afterStep)
 	}
 
 	m.ApplyScrollMomentum(sc, 15, input.ScrollPhaseChanged, true, true, 0.016, nil)
-	m.Step(32*time.Millisecond, false)
+	m.Step(48*time.Millisecond, false)
 	afterMom2, _ := m.Value(sc)
 	if math.Abs(float64(afterMom2-(afterMom1+15))) > 0.01 {
 		t.Fatalf("expected 1:1 OS momentum delta +15 without drift, got %.2f -> %.2f", afterMom1, afterMom2)
@@ -669,36 +677,279 @@ func TestScrollOSMomentumNoDoubleIntegrationAndNaturalDeceleration(t *testing.T)
 
 	// Ending OS momentum settles cleanly at 0 residual velocity.
 	m.ApplyScrollMomentum(sc, 0, input.ScrollPhaseEnded, true, true, 0.016, nil)
-	act, chg = m.Step(48*time.Millisecond, false)
+	act, chg = m.Step(64*time.Millisecond, false)
 	if act != 0 || chg {
 		t.Fatalf("expected immediate idle settle on OS momentum end, act=%d chg=%v", act, chg)
 	}
 
-	// 2. Discrete wheel notch coasts smoothly with tightened Friction (7.5/s, 1.1x scale) and settles within 1s (95% within 400ms).
+	// 2. Unphased precise delta moves 1:1 with zero trailing decay scroll.
+	scU := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 5000, ViewportSize: 400}, 10)
+	m.ApplyScrollMomentum(scU, 40, input.ScrollPhaseNone, true, false, 0.016, nil)
+	vU, _ := m.Value(scU)
+	actU, chgU := m.Step(80*time.Millisecond, false)
+	vUAfter, _ := m.Value(scU)
+	if vU != 50 || actU != 0 || chgU || vUAfter != 50 {
+		t.Fatalf("expected unphased precise delta to settle 1:1 at 50 without drift, v=%.2f act=%d chg=%v after=%.2f", vU, actU, chgU, vUAfter)
+	}
+
+	// 3. Discrete wheel notch converges smoothly to exact 1.0x target (40 DIP) without overshoot or tail drift.
 	scW := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 5000, ViewportSize: 400}, 0)
 	m.ApplyScrollMomentum(scW, 40, input.ScrollPhaseNone, false, false, 0.016, nil)
-	now := 48 * time.Millisecond
+	now := 80 * time.Millisecond
 	steps := 0
-	var at400ms float32
-	for steps < 70 {
+	var at300ms float32
+	for steps < 45 {
 		now += 16 * time.Millisecond
 		steps++
 		act, _ = m.Step(now, false)
-		if steps == 25 {
-			at400ms, _ = m.Value(scW)
+		if steps == 19 { // ~304ms
+			at300ms, _ = m.Value(scW)
 		}
 		if act == 0 {
 			break
 		}
 	}
 	settledW, _ := m.Value(scW)
-	if settledW < 41 || settledW > 52 {
-		t.Fatalf("expected controlled discrete notch coast (~44 DIP), got %.2f in %d steps", settledW, steps)
+	if math.Abs(float64(settledW-40)) > 0.01 {
+		t.Fatalf("expected exact 1.0x discrete wheel distance (40.0), got %.4f in %d steps", settledW, steps)
 	}
-	if at400ms < settledW*0.93 {
-		t.Fatalf("expected >=93%% of wheel coast within 400ms: at400ms=%.2f settled=%.2f", at400ms, settledW)
+	if at300ms < 37.0 {
+		t.Fatalf("expected >=92.5%% of discrete wheel coast within ~300ms: at300ms=%.2f settled=%.2f", at300ms, settledW)
 	}
-	if steps >= 65 {
-		t.Fatalf("expected discrete wheel coast to settle promptly (< 65 frames), took %d", steps)
+	if steps >= 35 {
+		t.Fatalf("expected discrete wheel convergence within < 35 frames, took %d", steps)
 	}
+}
+
+func TestScrollOverscrollBoundedAndLongDistanceMomentumBounce(t *testing.T) {
+	m := NewManager()
+	sc := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 600}, 1000)
+
+	// 1. Extreme direct overscroll drag past boundary must stay bounded (< 30% of viewport = 180px)
+	// and never push content out of the window.
+	prev := float32(1000)
+	for range 20 {
+		m.ApplyScrollMomentum(sc, 500, input.ScrollPhaseChanged, true, false, 0.016, nil)
+		cur, _ := m.Value(sc)
+		if cur <= prev {
+			t.Fatalf("expected monotonic overscroll drag beyond %.2f, got %.2f", prev, cur)
+		}
+		if cur-1000 >= 180 {
+			t.Fatalf("overscroll drag escaped 30%% viewport limit (180px): offset=%.2f (over=%.2f)", cur, cur-1000)
+		}
+		prev = cur
+	}
+	if !m.HasActiveScrollGesture() {
+		t.Fatal("expected HasActiveScrollGesture=true during finger drag")
+	}
+	m.ApplyScrollMomentum(sc, 0, input.ScrollPhaseEnded, true, false, 0.016, nil)
+	if m.HasActiveScrollGesture() {
+		t.Fatal("expected HasActiveScrollGesture=false after finger ScrollPhaseEnded")
+	}
+	now := time.Duration(0)
+	for range 120 {
+		now += 16 * time.Millisecond
+		if act, _ := m.Step(now, false); act == 0 {
+			break
+		}
+	}
+	if endOff, _ := m.Value(sc); math.Abs(float64(endOff-1000)) > 0.25 {
+		t.Fatalf("expected rubber band bounce return to 1000, got %.2f", endOff)
+	}
+
+	// 2. Long-distance momentum crossing boundary from afar must cap overshoot (<= 48px),
+	// immediately arm the return spring, and ignore remaining outward OS momentum deltas.
+	scFar := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 600}, 500)
+	m.ApplyScrollMomentum(scFar, 200, input.ScrollPhaseBegan, true, false, 0.016, nil)
+	if !m.HasActiveScrollGesture() || m.ActiveCount() != 0 {
+		t.Fatalf("expected in-bounds finger drag HasActiveScrollGesture=true ActiveCount=0, got gesture=%v act=%d", m.HasActiveScrollGesture(), m.ActiveCount())
+	}
+	m.ApplyScrollMomentum(scFar, 0, input.ScrollPhaseEnded, true, false, 0.016, nil)
+	if m.HasActiveScrollGesture() {
+		t.Fatal("expected HasActiveScrollGesture=false after in-bounds finger Ended")
+	}
+
+	// OS momentum in bounds: keeps gesture active for pacing, ActiveCount remains 0.
+	m.ApplyScrollMomentum(scFar, 150, input.ScrollPhaseBegan, true, true, 0.016, nil)
+	if !m.HasActiveScrollGesture() || m.ActiveCount() != 0 {
+		t.Fatalf("expected in-bounds OS momentum HasActiveScrollGesture=true ActiveCount=0, got gesture=%v act=%d", m.HasActiveScrollGesture(), m.ActiveCount())
+	}
+
+	// Strong OS momentum crosses maxO=1000 by +400 -> damped cap <= 48px and immediate bounce spring!
+	m.ApplyScrollMomentum(scFar, 400, input.ScrollPhaseChanged, true, true, 0.016, nil)
+	hitOff, _ := m.Value(scFar)
+	if hitOff <= 1000 || hitOff-1000 > 48 {
+		t.Fatalf("expected bounded boundary impact overshoot within (0, 48], got %.2f (over=%.2f)", hitOff, hitOff-1000)
+	}
+	if !m.IsActive(scFar) {
+		t.Fatal("expected boundary impact from OS momentum to immediately engage bounce spring")
+	}
+
+	// Subsequent outward momentum deltas must not push further past boundary while returning.
+	m.ApplyScrollMomentum(scFar, 300, input.ScrollPhaseChanged, true, true, 0.016, nil)
+	afterOutward, _ := m.Value(scFar)
+	if afterOutward > hitOff {
+		t.Fatalf("outward OS momentum tail pushed past capped impact bounce: %.2f -> %.2f", hitOff, afterOutward)
+	}
+
+	for range 120 {
+		now += 16 * time.Millisecond
+		if act, _ := m.Step(now, false); act == 0 {
+			break
+		}
+	}
+	if settled, _ := m.Value(scFar); math.Abs(float64(settled-1000)) > 0.25 {
+		t.Fatalf("expected long-distance momentum bounce to settle at 1000, got %.2f", settled)
+	}
+}
+
+func TestScrollOSMomentumBoundarySingleBounceNoRepeatShake(t *testing.T) {
+	m := NewManager()
+
+	// 1. Long-distance flick crossing maxO followed by 65 frames (~1040ms) of decaying outward
+	// Momentum=true events produces strictly 1 out-of-bounds excursion and 0 repeat shakes.
+	scMax := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 600}, 920)
+	now := time.Duration(0)
+	excursions := 0
+	inOOB := false
+	settledOnce := false
+	for frame := range 65 {
+		now += 16 * time.Millisecond
+		delta := float32(110 * math.Pow(0.92, float64(frame)))
+		phase := input.ScrollPhaseChanged
+		if frame == 0 {
+			phase = input.ScrollPhaseBegan
+		}
+		m.ApplyScrollMomentum(scMax, delta, phase, true, true, 0.016, nil)
+		act, _ := m.Step(now, false)
+		off, _ := m.Value(scMax)
+		oob := off > 1000.01
+		if oob && !inOOB {
+			excursions++
+			inOOB = true
+		} else if !oob {
+			inOOB = false
+		}
+		if settledOnce {
+			if off != 1000 || act != 0 || m.IsActive(scMax) {
+				t.Fatalf("frame %d: repeat shake after settling at maxO: off=%.4f act=%d trackActive=%v", frame, off, act, m.IsActive(scMax))
+			}
+		} else if excursions == 1 && !m.IsActive(scMax) && off == 1000 {
+			settledOnce = true
+		}
+	}
+	if excursions != 1 || !settledOnce {
+		off, _ := m.Value(scMax)
+		t.Fatalf("expected strictly 1 excursion and early settle before momentum stream ended: excursions=%d settled=%v off=%.4f", excursions, settledOnce, off)
+	}
+	m.ApplyScrollMomentum(scMax, 0, input.ScrollPhaseEnded, true, true, 0.016, nil)
+
+	// 2. Same single-excursion invariant at minO (top boundary) with negative OS momentum.
+	scMin := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 600}, 80)
+	excursions = 0
+	inOOB = false
+	settledOnce = false
+	for frame := range 65 {
+		now += 16 * time.Millisecond
+		delta := float32(-110 * math.Pow(0.92, float64(frame)))
+		phase := input.ScrollPhaseChanged
+		if frame == 0 {
+			phase = input.ScrollPhaseBegan
+		}
+		m.ApplyScrollMomentum(scMin, delta, phase, true, true, 0.016, nil)
+		act, _ := m.Step(now, false)
+		off, _ := m.Value(scMin)
+		oob := off < -0.01
+		if oob && !inOOB {
+			excursions++
+			inOOB = true
+		} else if !oob {
+			inOOB = false
+		}
+		if settledOnce {
+			if off != 0 || act != 0 || m.IsActive(scMin) {
+				t.Fatalf("frame %d: repeat shake after settling at minO: off=%.4f act=%d trackActive=%v", frame, off, act, m.IsActive(scMin))
+			}
+		} else if excursions == 1 && !m.IsActive(scMin) && off == 0 {
+			settledOnce = true
+		}
+	}
+	if excursions != 1 || !settledOnce {
+		off, _ := m.Value(scMin)
+		t.Fatalf("expected strictly 1 excursion at minO and early settle: excursions=%d settled=%v off=%.4f", excursions, settledOnce, off)
+	}
+	m.ApplyScrollMomentum(scMin, 0, input.ScrollPhaseEnded, true, true, 0.016, nil)
+
+	// 3. Finger overscroll release followed by 65 frames of outward OS momentum settles once with 0 secondary shakes.
+	scFinger := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 600}, 990)
+	m.ApplyScrollMomentum(scFinger, 100, input.ScrollPhaseBegan, true, false, 0.016, nil)
+	m.ApplyScrollMomentum(scFinger, 0, input.ScrollPhaseEnded, true, false, 0.016, nil)
+	if !m.IsActive(scFinger) {
+		t.Fatal("expected finger overscroll release to arm bounce spring")
+	}
+	settledOnce = false
+	for frame := range 65 {
+		now += 16 * time.Millisecond
+		delta := float32(60 * math.Pow(0.92, float64(frame)))
+		phase := input.ScrollPhaseChanged
+		if frame == 0 {
+			phase = input.ScrollPhaseBegan
+		}
+		m.ApplyScrollMomentum(scFinger, delta, phase, true, true, 0.016, nil)
+		act, _ := m.Step(now, false)
+		off, _ := m.Value(scFinger)
+		if settledOnce {
+			if off != 1000 || act != 0 || m.IsActive(scFinger) {
+				t.Fatalf("frame %d: secondary shake after finger overscroll settled: off=%.4f act=%d trackActive=%v", frame, off, act, m.IsActive(scFinger))
+			}
+		} else if !m.IsActive(scFinger) && off == 1000 {
+			settledOnce = true
+		}
+	}
+	if !settledOnce {
+		t.Fatal("expected finger overscroll bounce to settle at 1000 during momentum tail")
+	}
+
+	// 4. Momentum ScrollPhaseEnded arriving mid-bounce must not stall/zero the active bounce return spring.
+	scMid := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 600}, 950)
+	m.ApplyScrollMomentum(scMid, 150, input.ScrollPhaseBegan, true, true, 0.016, nil)
+	now += 16 * time.Millisecond
+	m.Step(now, false)
+	mid1, _ := m.Value(scMid)
+	m.ApplyScrollMomentum(scMid, 0, input.ScrollPhaseEnded, true, true, 0.016, nil)
+	if !m.IsActive(scMid) {
+		t.Fatal("expected active bounce spring to remain active when OS momentum ends mid-bounce")
+	}
+	now += 16 * time.Millisecond
+	m.Step(now, false)
+	mid2, _ := m.Value(scMid)
+	if mid2 >= mid1 {
+		t.Fatalf("expected bounce spring to continue returning smoothly after Momentum Ended mid-bounce: %.2f -> %.2f", mid1, mid2)
+	}
+	for range 80 {
+		now += 16 * time.Millisecond
+		if act, _ := m.Step(now, false); act == 0 {
+			break
+		}
+	}
+	if settledMid, _ := m.Value(scMid); math.Abs(float64(settledMid-1000)) > 0.25 {
+		t.Fatalf("expected mid-bounce momentum end to settle at 1000, got %.2f", settledMid)
+	}
+
+	// 5. Fresh finger gesture after blocked momentum clears the latch and tracks normally (inward or outward).
+	m.ApplyScrollMomentum(scMax, 0, input.ScrollPhaseEnded, true, true, 0.016, nil)
+	// Also test starting a new finger gesture directly even without an explicit Momentum Ended event.
+	scReuse := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 600}, 980)
+	m.ApplyScrollMomentum(scReuse, 80, input.ScrollPhaseBegan, true, true, 0.016, nil)
+	for range 80 {
+		now += 16 * time.Millisecond
+		if act, _ := m.Step(now, false); act == 0 {
+			break
+		}
+	}
+	m.ApplyScrollMomentum(scReuse, -120, input.ScrollPhaseBegan, true, false, 0.016, nil)
+	if vReuse, _ := m.Value(scReuse); vReuse != 880 {
+		t.Fatalf("expected fresh finger gesture to clear latch and track 1:1 to 880, got %.2f", vReuse)
+	}
+	m.ApplyScrollMomentum(scReuse, 0, input.ScrollPhaseEnded, true, false, 0.016, nil)
 }

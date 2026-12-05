@@ -36,6 +36,7 @@ func (r *Router) applyHoverFromHits(hits []Region, tbl *binding.Table, mot *moti
 }
 
 func (r *Router) handlePointerMove(ev input.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+	r.momentumNode = 0
 	if r.capturedNode != 0 && idx != nil {
 		slop := r.policy.DragSlop
 		if slop <= 0 {
@@ -65,6 +66,7 @@ func (r *Router) handlePointerMove(ev input.SurfaceEvent, idx *Index, plan *scen
 }
 
 func (r *Router) handlePointerDown(ev input.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, tbl *binding.Table, mot *motion.Manager, res *RouterResult) {
+	r.momentumNode = 0
 	if ev.Button != 0 && r.capturedNode != 0 && idx != nil {
 		if capReg, ok := idx.Find(r.capturedNode); ok && r.regionAllowed(&capReg, plan) {
 			res.Hit = capReg
@@ -186,47 +188,51 @@ func (r *Router) handlePointerUp(ev input.SurfaceEvent, idx *Index, plan *scene.
 }
 
 func (r *Router) handlePointerScroll(ev input.SurfaceEvent, idx *Index, plan *scene.FramePlan, viewport geom.RectF, mot *motion.Manager, res *RouterResult) {
-	dtSec := 1.0 / 60.0
-	rawDtSec := dtSec
-	if ev.Timestamp > 0 {
-		if r.lastScrollTime > 0 && ev.Timestamp > r.lastScrollTime {
-			raw := (ev.Timestamp - r.lastScrollTime).Seconds()
-			if raw < 0.001 {
-				raw = 0.001
-			}
-			rawDtSec = raw
-			dtSec = min(raw, 0.05)
-		}
-		r.lastScrollTime = ev.Timestamp
-	}
-	applyDt := dtSec
-	if ev.ScrollPhase == input.ScrollPhaseEnded {
-		applyDt = rawDtSec
-	}
 	if idx == nil {
 		return
 	}
 	var target Region
 	found := false
-	if r.scrollNode != 0 && (ev.ScrollPhase == input.ScrollPhaseChanged ||
-		ev.ScrollPhase == input.ScrollPhaseEnded ||
-		ev.ScrollPhase == input.ScrollPhaseCancelled) {
-		if lockReg, ok := idx.Find(r.scrollNode); ok && r.regionAllowed(&lockReg, plan) {
-			target = lockReg
-			found = true
-		} else {
-			r.scrollNode = 0
+	if !ev.Momentum {
+		if r.scrollNode != 0 && (ev.ScrollPhase == input.ScrollPhaseChanged ||
+			ev.ScrollPhase == input.ScrollPhaseEnded ||
+			ev.ScrollPhase == input.ScrollPhaseCancelled) {
+			if lockReg, ok := idx.Find(r.scrollNode); ok && r.regionAllowed(&lockReg, plan) {
+				target = lockReg
+				found = true
+			} else {
+				r.scrollNode = 0
+			}
+		}
+	} else {
+		r.scrollNode = 0
+		if r.momentumNode != 0 && (ev.ScrollPhase == input.ScrollPhaseBegan ||
+			ev.ScrollPhase == input.ScrollPhaseChanged ||
+			ev.ScrollPhase == input.ScrollPhaseEnded ||
+			ev.ScrollPhase == input.ScrollPhaseCancelled) {
+			if lockReg, ok := idx.Find(r.momentumNode); ok && r.regionAllowed(&lockReg, plan) {
+				target = lockReg
+				found = true
+			} else {
+				r.momentumNode = 0
+			}
 		}
 	}
+
 	if !found {
 		r.hitsBuf = r.filterModalHits(idx.HitTestScroll(r.hitsBuf[:0], plan, viewport, float32(ev.X), float32(ev.Y)), plan)
 		hits := r.hitsBuf
 		for i := range hits {
 			h := &hits[i]
+			if h.Flags&FlagScrollHandler != 0 {
+				target = *h
+				found = true
+				break
+			}
 			if h.Flags&FlagScrollable == 0 && !h.ScrollX.IsValid() && !h.ScrollY.IsValid() {
 				continue
 			}
-			if h.HasHandler {
+			if h.HasHandler && !h.ScrollX.IsValid() && !h.ScrollY.IsValid() {
 				target = *h
 				found = true
 				break
@@ -240,32 +246,56 @@ func (r *Router) handlePointerScroll(ev input.SurfaceEvent, idx *Index, plan *sc
 			}
 		}
 	}
-	if (ev.ScrollPhase == input.ScrollPhaseMayBegin || ev.ScrollPhase == input.ScrollPhaseBegan ||
-		(ev.ScrollPhase == input.ScrollPhaseChanged && r.scrollNode == 0)) &&
-		found && (ev.DX != 0 || ev.DY != 0 || target.HasHandler) {
-		r.scrollNode = target.NodeID
-	} else if ev.ScrollPhase == input.ScrollPhaseEnded || ev.ScrollPhase == input.ScrollPhaseCancelled {
-		r.scrollNode = 0
+
+	needsL2 := found && (target.Flags&FlagScrollHandler != 0 || (target.HasHandler && !target.ScrollX.IsValid() && !target.ScrollY.IsValid()))
+
+	if !ev.Momentum {
+		if ev.ScrollPhase == input.ScrollPhaseMayBegin || ev.ScrollPhase == input.ScrollPhaseBegan {
+			r.momentumNode = 0
+		}
+		if found && (ev.ScrollPhase == input.ScrollPhaseMayBegin ||
+			ev.ScrollPhase == input.ScrollPhaseBegan ||
+			(ev.ScrollPhase == input.ScrollPhaseChanged && r.scrollNode == 0)) &&
+			(ev.DX != 0 || ev.DY != 0 || needsL2) {
+			r.scrollNode = target.NodeID
+		} else if ev.ScrollPhase == input.ScrollPhaseEnded {
+			if r.scrollNode != 0 {
+				r.momentumNode = r.scrollNode
+			} else if found && (ev.DX != 0 || ev.DY != 0 || needsL2) {
+				r.momentumNode = target.NodeID
+			}
+			r.scrollNode = 0
+		} else if ev.ScrollPhase == input.ScrollPhaseCancelled {
+			r.scrollNode = 0
+			r.momentumNode = 0
+		}
+	} else {
+		if ev.ScrollPhase == input.ScrollPhaseEnded || ev.ScrollPhase == input.ScrollPhaseCancelled {
+			r.momentumNode = 0
+		} else if found && r.momentumNode == 0 {
+			r.momentumNode = target.NodeID
+		}
 	}
+
 	if !found {
 		return
 	}
 	res.Hit = target
 	res.HasHit = true
 	res.ScrollTarget = target.NodeID
-	if target.HasHandler {
+	if needsL2 {
 		res.NeedsL2 = true
 		return
 	}
 	if mot != nil {
 		applied := false
 		if target.ScrollX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
-			if mot.ApplyScrollMomentum(target.ScrollX, float32(ev.DX), ev.ScrollPhase, ev.Precise, ev.Momentum, applyDt, nil) {
+			if mot.ApplyScrollMomentum(target.ScrollX, float32(ev.DX), ev.ScrollPhase, ev.Precise, ev.Momentum, 0, nil) {
 				applied = true
 			}
 		}
 		if target.ScrollY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
-			if mot.ApplyScrollMomentum(target.ScrollY, float32(ev.DY), ev.ScrollPhase, ev.Precise, ev.Momentum, applyDt, nil) {
+			if mot.ApplyScrollMomentum(target.ScrollY, float32(ev.DY), ev.ScrollPhase, ev.Precise, ev.Momentum, 0, nil) {
 				applied = true
 			}
 		}

@@ -187,15 +187,35 @@ func TestSurfaceZeroL2ScrollRouting(t *testing.T) {
 		t.Fatalf("expected scrollTrack offset >= 80 after drag, got %v ok=%v", offAfterDrag, ok)
 	}
 
-	// Coasting steps animate motion without calling L2 OnEvent.
+	// Stepping frames after a phased trackpad drag produces 0 phantom decay and 0 L2 wakeups.
 	h.StepFrame(8 * time.Millisecond)
 	h.StepFrame(8 * time.Millisecond)
 	if onEventCalls != 0 {
-		t.Fatalf("expected 0 L2 OnEvent callbacks during scroll coast, got %d", onEventCalls)
+		t.Fatalf("expected 0 L2 OnEvent callbacks after trackpad scroll end, got %d", onEventCalls)
 	}
-	offAfterCoast, _ := h.Surface.Motion().Value(scrollTrack)
-	if offAfterCoast <= offAfterDrag {
-		t.Fatalf("expected momentum coast beyond %v, got %v", offAfterDrag, offAfterCoast)
+	offAfterStep, _ := h.Surface.Motion().Value(scrollTrack)
+	if offAfterStep != offAfterDrag {
+		t.Fatalf("expected zero phantom decay beyond %v after trackpad ScrollPhaseEnded, got %v", offAfterDrag, offAfterStep)
+	}
+
+	// Discrete wheel notch animates smoothly in L1 across frames with 0 L2 OnEvent calls.
+	h.SendEvent(driver.SurfaceEvent{
+		Kind:        driver.PointerScroll,
+		X:           80,
+		Y:           80,
+		DY:          40,
+		Precise:     false,
+		ScrollPhase: driver.ScrollPhaseNone,
+		Timestamp:   64 * time.Millisecond,
+	})
+	h.StepFrame(8 * time.Millisecond)
+	h.StepFrame(8 * time.Millisecond)
+	if onEventCalls != 0 {
+		t.Fatalf("expected 0 L2 OnEvent callbacks during discrete wheel smoothing, got %d", onEventCalls)
+	}
+	offAfterWheel, _ := h.Surface.Motion().Value(scrollTrack)
+	if offAfterWheel <= offAfterDrag {
+		t.Fatalf("expected L1 wheel animation beyond %v, got %v", offAfterDrag, offAfterWheel)
 	}
 }
 

@@ -161,7 +161,10 @@ func (v *View) syncNodeHitRegion(id NodeID, layer scene.LayerID, lx, ly, w, h fl
 			flags |= hit.FlagDropTarget
 		}
 		if in.input.OnScroll != nil {
-			flags |= hit.FlagScrollable
+			flags |= hit.FlagScrollable | hit.FlagScrollHandler
+		}
+		if in.input.OnCapture != nil {
+			flags |= hit.FlagScrollHandler
 		}
 		if in.hasHitSlop {
 			slop = [4]float32{in.hitSlop.Top, in.hitSlop.Right, in.hitSlop.Bottom, in.hitSlop.Left}

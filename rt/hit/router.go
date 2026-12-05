@@ -6,7 +6,6 @@ import (
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/sys/input"
-	"time"
 )
 
 // RouterResult summarizes L1 state changes produced by handling one SurfaceEvent.
@@ -61,10 +60,10 @@ type Router struct {
 	modalLen       int
 	pressedNode    uint64
 	pressedLook    binding.LookID
-	capturedNode   uint64
-	scrollNode     uint64
-	lastScrollTime time.Duration
-	focusedNode    uint64
+	capturedNode uint64
+	scrollNode   uint64
+	momentumNode uint64
+	focusedNode  uint64
 	focusedLook    binding.LookID
 	downX, downY   float64
 	dragSlop       bool
@@ -181,6 +180,7 @@ func (r *Router) PushModal(scope ModalScope, tbl *binding.Table, mot *motion.Man
 	r.clearPress(tbl, mot, &dummy)
 	r.capturedNode = 0
 	r.scrollNode = 0
+	r.momentumNode = 0
 	r.dragSlop = false
 	if !r.policy.NoAutoFocusClear {
 		r.SetFocus(0, 0, tbl, mot)
@@ -236,6 +236,9 @@ func (r *Router) InvalidateNode(nodeID uint64, tbl *binding.Table, mot *motion.M
 	}
 	if r.scrollNode == nodeID {
 		r.scrollNode = 0
+	}
+	if r.momentumNode == nodeID {
+		r.momentumNode = 0
 	}
 	if r.pressedNode == nodeID {
 		r.clearPress(tbl, mot, &dummy)
@@ -295,6 +298,7 @@ func (r *Router) HandleEvent(ev input.SurfaceEvent, idx *Index, plan *scene.Fram
 		r.clearPress(tbl, mot, &res)
 		r.capturedNode = 0
 		r.scrollNode = 0
+		r.momentumNode = 0
 		r.dragSlop = false
 		res.NeedsL2 = true
 
@@ -306,6 +310,7 @@ func (r *Router) HandleEvent(ev input.SurfaceEvent, idx *Index, plan *scene.Fram
 		r.setHoverChain(nil, tbl, mot, &res)
 		r.capturedNode = 0
 		r.scrollNode = 0
+		r.momentumNode = 0
 		r.dragSlop = false
 		if !r.policy.NoAutoFocusClear && r.SetFocus(0, 0, tbl, mot) {
 			res.FocusChanged = true

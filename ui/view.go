@@ -114,7 +114,6 @@ type View struct {
 	lastPointerX          float32
 	lastPointerY          float32
 	hasPointerPos         bool
-	lastScrollTS          time.Duration
 	suppressNextTextInput bool
 	imeActive             bool
 	imeNode               NodeID

@@ -454,6 +454,9 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 		}
 
 	case input.PointerScroll:
+		if lh.ScrollHandled {
+			return input.OutcomeHandled
+		}
 		target := v.hitTargetNode(lh.Hit)
 		if !lh.HasHit || target == 0 {
 			return input.OutcomeIgnored
@@ -464,7 +467,11 @@ func (v *View) onEvent(s *engine.Surface, ev input.SurfaceEvent) input.EventOutc
 			}
 		})
 		if !prevented {
-			if v.applyScrollFallback(target, ev) {
+			fallbackStart := target
+			if lh.ScrollTarget != 0 && int(lh.ScrollTarget) < len(v.nodes) && v.nodes[lh.ScrollTarget].isAlive() {
+				fallbackStart = NodeID(lh.ScrollTarget)
+			}
+			if v.applyScrollFallback(fallbackStart, ev) {
 				return input.OutcomeHandled
 			}
 		}
@@ -594,16 +601,6 @@ func (v *View) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
 	if mot == nil {
 		return false
 	}
-	dtSec := float64(1.0 / 120.0)
-	if ev.RefreshPeriod > 0 {
-		dtSec = ev.RefreshPeriod.Seconds()
-	}
-	if ev.Timestamp > 0 {
-		if v.lastScrollTS > 0 && ev.Timestamp > v.lastScrollTS {
-			dtSec = min(max((ev.Timestamp-v.lastScrollTS).Seconds(), 0.002), 0.05)
-		}
-		v.lastScrollTS = ev.Timestamp
-	}
 	for cur := start; cur != 0 && int(cur) < len(v.nodes) && v.nodes[cur].isAlive(); cur = v.nodes[cur].parent {
 		n := &v.nodes[cur]
 		if n.layoutFlags&layoutFlagScroll != 0 && n.coldLayout != 0 {
@@ -611,12 +608,12 @@ func (v *View) applyScrollFallback(start NodeID, ev input.SurfaceEvent) bool {
 				cs := &v.coldScrolls[scIdx]
 				applied := false
 				if cs.trackX.IsValid() && (ev.DX != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
-					if mot.ApplyScrollMomentum(cs.trackX, float32(ev.DX), ev.ScrollPhase, ev.Precise, ev.Momentum, dtSec, nil) {
+					if mot.ApplyScrollMomentum(cs.trackX, float32(ev.DX), ev.ScrollPhase, ev.Precise, ev.Momentum, 0, nil) {
 						applied = true
 					}
 				}
 				if cs.trackY.IsValid() && (ev.DY != 0 || ev.ScrollPhase != input.ScrollPhaseNone) {
-					if mot.ApplyScrollMomentum(cs.trackY, float32(ev.DY), ev.ScrollPhase, ev.Precise, ev.Momentum, dtSec, nil) {
+					if mot.ApplyScrollMomentum(cs.trackY, float32(ev.DY), ev.ScrollPhase, ev.Precise, ev.Momentum, 0, nil) {
 						applied = true
 					}
 				}

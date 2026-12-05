@@ -1563,3 +1563,80 @@ func TestRouterClickDragSlopAndOverlaySemantics(t *testing.T) {
 		t.Fatalf("expected stale press/capture cleared on empty PointerDown, got pressed=%d captured=%d", r.Pressed(), r.Captured())
 	}
 }
+
+func TestRouterScrollHandlerFlagAndMomentumNodeLock(t *testing.T) {
+	sc := scene.NewScene(nil)
+	plan := sc.Compile(image.Rect(0, 0, 400, 400), 1, 0)
+	vp := geom.RectF{X: 0, Y: 0, W: 400, H: 400}
+
+	mot := motion.NewManager()
+	scrollA := mot.AddScroll(motion.ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 200}, 0)
+	scrollB := mot.AddScroll(motion.ScrollSpec{MinOffset: 0, MaxOffset: 1000, ViewportSize: 200}, 0)
+
+	idx := NewIndex()
+	// 1. Scroll container WITH non-scroll pointer handlers (HasHandler=true) but NO FlagScrollHandler stays in L1.
+	idx.Add(Region{
+		NodeID:     10,
+		Bounds:     geom.RectF{X: 0, Y: 0, W: 200, H: 400},
+		ScrollY:    scrollA,
+		Flags:      FlagScrollable | FlagHoverable | FlagPressable,
+		HasHandler: true,
+	})
+	// 2. Scroll container WITH FlagScrollHandler routes to L2.
+	idx.Add(Region{
+		NodeID:     20,
+		Bounds:     geom.RectF{X: 200, Y: 0, W: 200, H: 400},
+		ScrollY:    scrollB,
+		Flags:      FlagScrollable | FlagScrollHandler,
+		HasHandler: true,
+	})
+	idx.Prepare(plan, vp)
+
+	r := NewRouter()
+	allocs := testing.AllocsPerRun(50, func() {
+		res := r.HandleEvent(input.SurfaceEvent{
+			Kind:        input.PointerScroll,
+			X:           80,
+			Y:           100,
+			DY:          5,
+			Precise:     true,
+			ScrollPhase: input.ScrollPhaseChanged,
+			Timestamp:   16 * time.Millisecond,
+		}, idx, plan, vp, nil, mot)
+		if !res.ScrollHandled || res.NeedsL2 || res.ScrollTarget != 10 {
+			t.Fatalf("expected L1 scroll handling on FlagScrollable without FlagScrollHandler, got %+v", res)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs/op on L1 scroll with HasHandler=true, got %v", allocs)
+	}
+
+	// FlagScrollHandler region (NodeID 20) wakes L2.
+	resH := r.HandleEvent(input.SurfaceEvent{
+		Kind:        input.PointerScroll,
+		X:           280,
+		Y:           100,
+		DY:          10,
+		Precise:     true,
+		ScrollPhase: input.ScrollPhaseBegan,
+	}, idx, plan, vp, nil, mot)
+	if !resH.NeedsL2 || resH.ScrollHandled || resH.ScrollTarget != 20 {
+		t.Fatalf("expected FlagScrollHandler node 20 to wake L2, got %+v", resH)
+	}
+	// Release node 20 lock cleanly.
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 280, Y: 100, ScrollPhase: input.ScrollPhaseCancelled, Precise: true}, idx, plan, vp, nil, mot)
+
+	// Finger gesture on NodeID 10 ends -> OS Momentum=true continuation stays locked to 10 even if cursor sits over NodeID 20.
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 80, Y: 100, DY: 20, Precise: true, ScrollPhase: input.ScrollPhaseBegan}, idx, plan, vp, nil, mot)
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 80, Y: 100, DY: 0, Precise: true, ScrollPhase: input.ScrollPhaseEnded}, idx, plan, vp, nil, mot)
+	resMom := r.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 280, Y: 100, DY: 12, Precise: true, Momentum: true, ScrollPhase: input.ScrollPhaseChanged}, idx, plan, vp, nil, mot)
+	if !resMom.ScrollHandled || resMom.ScrollTarget != 10 {
+		t.Fatalf("expected OS momentum to stay locked to node 10, got %+v", resMom)
+	}
+	// Ending momentum clears lock.
+	r.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 280, Y: 100, ScrollPhase: input.ScrollPhaseEnded, Precise: true, Momentum: true}, idx, plan, vp, nil, mot)
+	resNext := r.HandleEvent(input.SurfaceEvent{Kind: input.PointerScroll, X: 280, Y: 100, DY: 10, Precise: true, ScrollPhase: input.ScrollPhaseBegan}, idx, plan, vp, nil, mot)
+	if resNext.ScrollTarget != 20 {
+		t.Fatalf("expected lock released after momentum end, hitting node 20, got %+v", resNext)
+	}
+}

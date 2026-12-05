@@ -35,6 +35,8 @@ const (
 	FlagPreserveFocus
 	// FlagDropTarget marks a Region as a drag-and-drop target without making it draggable.
 	FlagDropTarget
+	// FlagScrollHandler marks a Region with explicit scroll/capture L2 JS/Go handlers (e.g. OnScroll).
+	FlagScrollHandler
 )
 
 // Region describes one retained interactive hit region bound to a scene LayerID.
