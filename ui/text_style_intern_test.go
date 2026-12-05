@@ -52,3 +52,84 @@ func TestTextStyleInterningDeduplicationAndInvalidation(t *testing.T) {
 		t.Fatalf("interned textStyles count after mutation = %d, want 7", got)
 	}
 }
+
+func TestTextLayoutCommitParamsParityAndCacheReuse(t *testing.T) {
+	t.Parallel()
+	const (
+		leftStr  = "left-nowrap-cache-parity"
+		truncStr = "truncated-nowrap-cache-parity-exceeds-80px"
+		rightStr = "right-nowrap-cache-parity"
+	)
+
+	tv, err := NewTestView(func(c *Ctx) {
+		st := text.Style{Family: "system-ui", Size: 13}
+		var nest func(depth int)
+		nest = func(depth int) {
+			if depth == 0 {
+				Col(c.KeyStr("leaf")).W(Px(160)).H(Hug).Gap(4).Body(func() {
+					Text(c, leftStr, st).W(Px(160)).NoWrap(true)
+					Text(c, truncStr, st).W(Px(80)).NoWrap(true).Truncate(TruncateEnd)
+					Text(c, rightStr, st).W(Px(160)).NoWrap(true).TextAlign(text.End)
+				})
+				return
+			}
+			Col(c.KeyStr(fmt.Sprintf("nest-%d", depth))).W(Fill).H(Hug).Body(func() {
+				nest(depth - 1)
+			})
+		}
+		Col(c.KeyStr("root")).Size(Px(480), Px(320)).Body(func() {
+			nest(10)
+		})
+	}, TestViewOptions{Width: 480, Height: 320, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+
+	tv.StepFrame(0)
+	madeAfterFirst := tv.View.rt.Text.LayoutsMade()
+	if madeAfterFirst != 3 {
+		t.Fatalf("LayoutsMade after first frame = %d, want 3 (prelayout/layout/commit should share cached params)", madeAfterFirst)
+	}
+
+	var seenLeft, seenTrunc, seenRight bool
+	for idx := range tv.View.nodes {
+		id := NodeID(idx)
+		n := &tv.View.nodes[id]
+		if !n.isAlive() || n.coldText == 0 {
+			continue
+		}
+		ct := &tv.View.coldTexts[n.coldText]
+		if ct.block == nil {
+			t.Fatalf("node %d (%q) missing materialized text block", id, ct.str)
+		}
+		lp := tv.View.textParamsFor(id, ct, ct.lastMaxW)
+		cp := tv.View.textParamsForCommit(id, ct, ct.lastMaxW)
+		if lp != cp {
+			t.Fatalf("textParamsFor != textParamsForCommit for %q:\n  layout=%+v\n  commit=%+v", ct.str, lp, cp)
+		}
+		if got := ct.block.Params(); got != lp {
+			t.Fatalf("block.Params() != textParamsFor for %q:\n  block=%+v\n  layout=%+v", ct.str, got, lp)
+		}
+		switch ct.str {
+		case leftStr:
+			seenLeft = true
+			if lp.Width != 0 {
+				t.Fatalf("left-aligned NoWrap text expected normalized Width=0, got %v", lp.Width)
+			}
+		case truncStr:
+			seenTrunc = true
+			if lp.MaxLines != 1 {
+				t.Fatalf("NoWrap+TruncateEnd text expected normalized MaxLines=1, got %d", lp.MaxLines)
+			}
+		case rightStr:
+			seenRight = true
+			if lp.Width <= 0 {
+				t.Fatalf("right-aligned NoWrap text expected Width>0, got %v", lp.Width)
+			}
+		}
+	}
+	if !seenLeft || !seenTrunc || !seenRight {
+		t.Fatalf("missing expected text nodes: left=%v trunc=%v right=%v", seenLeft, seenTrunc, seenRight)
+	}
+}

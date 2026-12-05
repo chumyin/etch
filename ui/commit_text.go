@@ -127,11 +127,7 @@ func (v *View) syncTextNode(id NodeID, layer scene.LayerID, ox, oy float32, sctx
 }
 
 func (v *View) textParamsForCommit(id NodeID, ct *coldText, maxW float32) text.Params {
-	params := v.textParamsFor(id, ct, maxW)
-	if params.MaxLines <= 0 && params.NoWrap && v.textStyleEntry(ct).opts.Truncate != TruncateNone {
-		params.MaxLines = 1
-	}
-	return params
+	return v.textParamsFor(id, ct, maxW)
 }
 
 func (v *View) materializeTextBlock(id NodeID, ct *coldText, layer scene.LayerID, zOrder int32, ox, oy, maxW float32, fgParam scene.ParamID, fgLit uint32, outlineCurves bool) {

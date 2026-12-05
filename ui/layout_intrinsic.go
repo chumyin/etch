@@ -443,11 +443,19 @@ func (v *View) textParamsForRTL(ct *coldText, maxW float32, rtl bool) text.Param
 		str = ""
 	}
 	se := v.textStyleEntry(ct)
+	maxLines := se.opts.MaxLines
+	if maxLines <= 0 && se.opts.NoWrap && se.opts.Truncate != TruncateNone {
+		maxLines = 1
+	}
+	if se.opts.NoWrap && se.opts.Truncate == TruncateNone &&
+		((!rtl && se.opts.Align == text.Start) || se.opts.Align == text.Left) {
+		maxW = 0
+	}
 	return text.Params{
 		Text:           str,
 		Style:          se.style,
 		Width:          maxW,
-		MaxLines:       se.opts.MaxLines,
+		MaxLines:       maxLines,
 		Ellipsis:       se.opts.Ellipsis,
 		TruncateMiddle: se.opts.Truncate == TruncateMiddle,
 		TruncateStart:  se.opts.Truncate == TruncateStart,

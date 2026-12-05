@@ -5,7 +5,10 @@ import (
 	"slices"
 )
 
-const uiPreLayoutMinChildren = 24
+const (
+	uiPreLayoutMinChildren = 24
+	uiPreLayoutMaxDepth    = 12
+)
 
 func (v *View) canPreLayoutText() bool {
 	return v != nil && v.rt != nil && v.rt.Text != nil && v.rt.Text.ConcurrentShaping()
@@ -92,7 +95,7 @@ func (v *View) preLayoutGridItems(items []gridItemState, cols []gridTrackState, 
 }
 
 func (v *View) collectNodeTexts(id NodeID, availW float32, parentRTL bool, depth int) {
-	if depth > 6 {
+	if depth > uiPreLayoutMaxDepth {
 		return
 	}
 	n := &v.nodes[id]
