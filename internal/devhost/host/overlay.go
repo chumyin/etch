@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/internal/os/driver"
+	kitoverlay "github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -46,9 +48,11 @@ type Overlay struct {
 	started  time.Time
 	buildDur time.Duration
 
-	diffEnabled bool
-	diffRects   []image.Rectangle
-	diffStarted time.Time
+	diffEnabled    bool
+	diffRects      []image.Rectangle
+	diffStarted    time.Time
+	alwaysShowPill bool
+	forceStep      bool
 
 	copiedUntil time.Time
 	onCopy      func(string)
@@ -66,25 +70,45 @@ type Overlay struct {
 	view         *ui.View
 	capR         *overlayCaptureRenderer
 	errScroll    *ui.ScrollState
+	dockState    *ui.State[kitoverlay.DockState]
 	uiW, uiH     float64
 	uiScale      float32
 	lastErrKey   string
 	snap         overlayRenderSnap
+	lastSnap     overlayRenderSnap
+	hasLastSnap  bool
 	copyFeedback bool
 }
 
 type overlayRenderSnap struct {
-	mode        OverlayMode
-	title       string
-	detail      string
-	elapsed     time.Duration
-	buildDur    time.Duration
-	alpha       float32
-	copied      bool
-	diffActive  bool
-	diffAlpha   float32
-	diffRects   []image.Rectangle
-	vpW, vpH    float32
+	mode           OverlayMode
+	alwaysShowPill bool
+	title          string
+	detail         string
+	elapsed        time.Duration
+	buildDur       time.Duration
+	alpha          float32
+	copied         bool
+	diffActive     bool
+	diffAlpha      float32
+	diffRects      []image.Rectangle
+	vpW, vpH       float32
+}
+
+func overlaySnapEqual(a, b overlayRenderSnap) bool {
+	return a.mode == b.mode &&
+		a.alwaysShowPill == b.alwaysShowPill &&
+		a.title == b.title &&
+		a.detail == b.detail &&
+		a.elapsed == b.elapsed &&
+		a.buildDur == b.buildDur &&
+		a.alpha == b.alpha &&
+		a.copied == b.copied &&
+		a.diffActive == b.diffActive &&
+		a.diffAlpha == b.diffAlpha &&
+		a.vpW == b.vpW &&
+		a.vpH == b.vpH &&
+		slices.Equal(a.diffRects, b.diffRects)
 }
 
 // NewOverlay initializes lightweight overlay state; the underlying L2/L3 UI runtime
@@ -215,11 +239,63 @@ func (o *Overlay) SetDiffRects(rects []image.Rectangle) {
 	o.mu.Unlock()
 }
 
+// SetAlwaysShowPill enables or disables keeping the compact reload indicator
+// pill visible at all times when no transient build/error state is active.
+func (o *Overlay) SetAlwaysShowPill(enabled bool) {
+	o.mu.Lock()
+	o.alwaysShowPill = enabled
+	o.forceStep = true
+	o.mu.Unlock()
+}
+
+// AlwaysShowPill reports whether the persistent idle reload pill is enabled.
+func (o *Overlay) AlwaysShowPill() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.alwaysShowPill
+}
+
+// DockState returns the current edge dock anchor of the status pill.
+func (o *Overlay) DockState() kitoverlay.DockState {
+	o.mu.Lock()
+	ds := o.dockState
+	o.mu.Unlock()
+	if ds == nil {
+		return kitoverlay.DockState{Edge: kitoverlay.DockBottom, Offset: 0.5}
+	}
+	return ds.Peek()
+}
+
+// IsCapturingPointer reports whether an overlay widget (such as a dragged pill)
+// currently holds pointer capture.
+func (o *Overlay) IsCapturingPointer() bool {
+	o.mu.Lock()
+	surf := o.surf
+	o.mu.Unlock()
+	return surf != nil && surf.Router() != nil && surf.Router().Captured() != 0
+}
+
+// ContainsPoint reports whether viewport coordinates (x, y) in DIPs hit an
+// opaque interactive region of the overlay (such as the pill or error card).
+func (o *Overlay) ContainsPoint(x, y float64) bool {
+	o.mu.Lock()
+	surf := o.surf
+	capR := o.capR
+	w := o.uiW
+	h := o.uiH
+	o.mu.Unlock()
+	if surf == nil || capR == nil || capR.plan == nil || w <= 0 || h <= 0 {
+		return false
+	}
+	_, ok := surf.Hit().HitTest(capR.plan, geom.RectF{X: 0, Y: 0, W: w, H: h}, float32(x), float32(y))
+	return ok
+}
+
 // IsActive reports whether any overlay pill, error card, or diff flash needs compositing.
 func (o *Overlay) IsActive(now time.Time) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.mode != OverlayHidden {
+	if o.alwaysShowPill || o.mode != OverlayHidden {
 		return true
 	}
 	return o.diffEnabled && len(o.diffRects) > 0 && now.Sub(o.diffStarted) < diffDisplayTTL
@@ -277,23 +353,33 @@ func (o *Overlay) triggerDismiss() {
 }
 
 // HandleEvent routes OS surface input into the L2/L3 overlay UI when OverlayError
-// is active. Non-error modes are display-only and pass events through unchanged.
+// or an interactive pill is active.
 func (o *Overlay) HandleEvent(ev driver.SurfaceEvent) (outcome driver.EventOutcome, needRepaint bool) {
 	o.mu.Lock()
 	mode := o.mode
+	always := o.alwaysShowPill
 	surf := o.surf
 	o.mu.Unlock()
 
-	if mode != OverlayError || surf == nil {
+	if surf == nil || (mode != OverlayError && !always && mode != OverlayBuilding && mode != OverlaySynced) {
 		return driver.OutcomeIgnored, false
 	}
 
 	outcome = surf.DispatchEvent(ev)
 	switch ev.Kind {
-	case driver.PointerDown, driver.PointerUp, driver.PointerScroll:
+	case driver.PointerDown, driver.PointerUp, driver.PointerCancel, driver.PointerScroll, driver.PointerLeave:
 		needRepaint = true
+	case driver.PointerMove:
+		capturing := surf.Router() != nil && surf.Router().Captured() != 0
+		pendingScopes := surf.Bindings() != nil && surf.Bindings().Scopes.Count() > 0
+		needRepaint = outcome == driver.OutcomeHandled || capturing || pendingScopes
 	case driver.KeyPressed:
 		needRepaint = outcome == driver.OutcomeHandled
+	}
+	if needRepaint {
+		o.mu.Lock()
+		o.forceStep = true
+		o.mu.Unlock()
 	}
 	return outcome, needRepaint
 }
@@ -354,6 +440,7 @@ func (o *Overlay) ensureUI(vpW, vpH float64, scale float32) bool {
 	})
 
 	errScroll := ui.NewScrollState()
+	dockState := ui.NewState(kitoverlay.DockState{Edge: kitoverlay.DockBottom, Offset: 0.5})
 	o.mu.Lock()
 	if o.closed {
 		o.mu.Unlock()
@@ -374,6 +461,7 @@ func (o *Overlay) ensureUI(vpW, vpH float64, scale float32) bool {
 	o.view = v
 	o.capR = capR
 	o.errScroll = errScroll
+	o.dockState = dockState
 	o.uiW = vpW
 	o.uiH = vpH
 	o.uiScale = scale
@@ -395,12 +483,15 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 
 	o.mu.Lock()
 	mode := o.mode
+	alwaysShowPill := o.alwaysShowPill
 	title := o.title
 	detail := o.detail
 	started := o.started
 	buildDur := o.buildDur
 	copiedUntil := o.copiedUntil
 	prevRectPx = o.prevOverlayRectPx
+	forceStep := o.forceStep
+	o.forceStep = false
 
 	if mode == OverlaySynced && now.Sub(started) >= syncedDisplayTTL {
 		o.mode = OverlayHidden
@@ -418,11 +509,12 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 			o.diffRects = nil
 		}
 	}
-	active = mode != OverlayHidden || diffActive
+	active = mode != OverlayHidden || diffActive || alwaysShowPill
 	o.lastMode = mode
 	o.lastActive = active
 	if !active {
 		o.prevOverlayRectPx = image.Rectangle{}
+		o.hasLastSnap = false
 		o.mu.Unlock()
 		return gpu.Resources{}, prevRectPx, false, false
 	}
@@ -436,14 +528,15 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 	vpH := float32(viewport.Dy()) / scale
 
 	snap := overlayRenderSnap{
-		mode:       mode,
-		title:      title,
-		detail:     detail,
-		buildDur:   buildDur,
-		diffActive: diffActive,
-		diffRects:  diffRects,
-		vpW:        vpW,
-		vpH:        vpH,
+		mode:           mode,
+		alwaysShowPill: alwaysShowPill,
+		title:          title,
+		detail:         detail,
+		buildDur:       buildDur,
+		diffActive:     diffActive,
+		diffRects:      diffRects,
+		vpW:            vpW,
+		vpH:            vpH,
 	}
 
 	if diffActive {
@@ -456,22 +549,28 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 	}
 
 	switch mode {
+	case OverlayHidden:
+		snap.alpha = 1
 	case OverlayBuilding:
 		snap.elapsed = max(now.Sub(started), 0)
 		snap.alpha = 1
 		animateMore = true
 	case OverlaySynced:
 		snap.elapsed = max(now.Sub(started), 0)
-		prog := float32(snap.elapsed) / float32(syncedDisplayTTL)
-		alpha := float32(1)
-		if prog > 0.55 {
-			fade := (prog - 0.55) / 0.45
-			alpha = 1 - fade*fade
+		if alwaysShowPill {
+			snap.alpha = 1
+		} else {
+			prog := float32(snap.elapsed) / float32(syncedDisplayTTL)
+			alpha := float32(1)
+			if prog > 0.55 {
+				fade := (prog - 0.55) / 0.45
+				alpha = 1 - fade*fade
+			}
+			if alpha < 0 {
+				alpha = 0
+			}
+			snap.alpha = alpha
 		}
-		if alpha < 0 {
-			alpha = 0
-		}
-		snap.alpha = alpha
 		if buildDur > 0 {
 			snap.detail = formatMS(buildDur)
 		}
@@ -489,7 +588,8 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 	if !o.ensureUI(float64(vpW), float64(vpH), scale) {
 		return gpu.Resources{}, prevRectPx, false, false
 	}
-	if o.uiW != float64(vpW) || o.uiH != float64(vpH) || o.uiScale != scale {
+	resized := o.uiW != float64(vpW) || o.uiH != float64(vpH) || o.uiScale != scale
+	if resized {
 		o.surf.Resize(float64(vpW), float64(vpH), scale)
 		o.uiW = float64(vpW)
 		o.uiH = float64(vpH)
@@ -508,14 +608,29 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 		o.lastErrKey = ""
 	}
 
-	o.snap = snap
-	o.surf.MarkScopeDirty(1)
-	o.surf.MarkDirty(input.DirtyTree | input.DirtyLayout | input.DirtyPaint)
-	o.surf.StepFrame(input.SurfaceEvent{
-		Kind:      input.SurfaceFrame,
-		Timestamp: o.nowDur(),
-		Paced:     false,
-	})
+	snapChanged := !o.hasLastSnap || !overlaySnapEqual(o.lastSnap, snap)
+	if snapChanged {
+		o.snap = snap
+		o.lastSnap = snap
+		o.hasLastSnap = true
+		o.surf.MarkScopeDirty(1)
+		o.surf.MarkDirty(input.DirtyTree | input.DirtyLayout | input.DirtyPaint)
+	}
+	hasActiveMotion := o.surf.Motion() != nil && (o.surf.Motion().ActiveCount() > 0 || o.surf.Motion().PendingSettleCount() > 0)
+	hasPendingScopes := o.surf.Bindings() != nil && o.surf.Bindings().Scopes.Count() > 0
+	if o.capR.plan == nil || snapChanged || resized || hasActiveMotion || hasPendingScopes || forceStep {
+		o.surf.StepFrame(input.SurfaceEvent{
+			Kind:      input.SurfaceFrame,
+			Timestamp: o.nowDur(),
+			Paced:     false,
+		})
+	}
+	if mot := o.surf.Motion(); mot != nil && (mot.ActiveCount() > 0 || mot.PendingSettleCount() > 0) {
+		animateMore = true
+	}
+	if bnd := o.surf.Bindings(); bnd != nil && bnd.Scopes.Count() > 0 {
+		animateMore = true
+	}
 
 	if o.capR == nil || o.capR.plan == nil {
 		return gpu.Resources{}, prevRectPx, false, false

@@ -29,14 +29,15 @@ const (
 
 // Config configures Process A's persistent Scene Host.
 type Config struct {
-	Backend  driver.Backend
-	Addr     string
-	SHMDir   string
-	GPUPref  string
-	AppName  string
-	ShowDiff bool
-	NowFn    func() time.Time
-	OnQuit   func()
+	Backend        driver.Backend
+	Addr           string
+	SHMDir         string
+	GPUPref        string
+	AppName        string
+	ShowDiff       bool
+	AlwaysShowPill bool
+	NowFn          func() time.Time
+	OnQuit         func()
 }
 
 type windowStyleKey struct {
@@ -174,8 +175,9 @@ type Host struct {
 	shmPath      string
 	shmSlotSize  int
 
-	overlay       *Overlay
-	vault         *StateVault
+	overlay         *Overlay
+	overlayHovering bool
+	vault           *StateVault
 	reader        gpu.StreamReader
 	appRes        gpu.Resources
 	appPlan       scene.FramePlan
@@ -240,6 +242,7 @@ func New(cfg Config) (*Host, error) {
 		},
 	}
 	h.overlay.SetDiffEnabled(cfg.ShowDiff)
+	h.overlay.SetAlwaysShowPill(cfg.AlwaysShowPill)
 	h.overlay.SetCallbacks(
 		func(text string) {
 			if h.b != nil {
@@ -1582,6 +1585,60 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 				h.renderCompositeOnMain()
 			}
 			return out
+		}
+		if h.overlay.IsActive(h.nowFn()) {
+			switch ev.Kind {
+			case driver.PointerDown:
+				if h.overlay.ContainsPoint(ev.X, ev.Y) {
+					_, repaint := h.overlay.HandleEvent(ev)
+					if repaint {
+						h.renderCompositeOnMain()
+					}
+					return driver.OutcomeHandled
+				}
+			case driver.PointerMove:
+				if h.overlay.IsCapturingPointer() {
+					_, repaint := h.overlay.HandleEvent(ev)
+					if repaint {
+						h.renderCompositeOnMain()
+					}
+					return driver.OutcomeHandled
+				}
+				if h.overlay.ContainsPoint(ev.X, ev.Y) {
+					h.overlayHovering = true
+					_, repaint := h.overlay.HandleEvent(ev)
+					if repaint {
+						h.renderCompositeOnMain()
+					}
+					return driver.OutcomeHandled
+				}
+				if h.overlayHovering {
+					h.overlayHovering = false
+					_, repaint := h.overlay.HandleEvent(driver.SurfaceEvent{
+						Kind:      driver.PointerLeave,
+						Timestamp: ev.Timestamp,
+					})
+					if repaint {
+						h.renderCompositeOnMain()
+					}
+				}
+			case driver.PointerUp, driver.PointerCancel:
+				if h.overlay.IsCapturingPointer() {
+					_, repaint := h.overlay.HandleEvent(ev)
+					if repaint {
+						h.renderCompositeOnMain()
+					}
+					return driver.OutcomeHandled
+				}
+			case driver.PointerLeave:
+				if h.overlayHovering || h.overlay.IsCapturingPointer() {
+					h.overlayHovering = false
+					_, repaint := h.overlay.HandleEvent(ev)
+					if repaint {
+						h.renderCompositeOnMain()
+					}
+				}
+			}
 		}
 		if sess != nil {
 			_ = sess.writeSurfaceEvent(proto.SurfaceEventMsg{

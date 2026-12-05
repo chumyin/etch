@@ -36,11 +36,12 @@ func runLiveDevCmd(ctx context.Context, stop context.CancelFunc, cfg supervisorC
 	defer runCancel()
 
 	liveHost, err := host.New(host.Config{
-		Backend:  bootstrap.NewBackend(),
-		Addr:     sockAddr,
-		SHMDir:   shmDir,
-		AppName:  appName,
-		ShowDiff: cfg.LiveDiff,
+		Backend:        bootstrap.NewBackend(),
+		Addr:           sockAddr,
+		SHMDir:         shmDir,
+		AppName:        appName,
+		ShowDiff:       cfg.LiveDiff,
+		AlwaysShowPill: true,
 		OnQuit: func() {
 			runCancel()
 			if stop != nil {

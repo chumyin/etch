@@ -6,16 +6,17 @@ import (
 
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/control"
+	kitoverlay "github.com/ekesti/etch/kit/overlay"
 	"github.com/ekesti/etch/ui"
 )
 
 func (o *Overlay) renderRoot(c *ui.Ctx) {
 	snap := o.snap
 
-	// Transparent root container so pill/diff overlay damage bounds remain tight
-	// over live application content and only emit primitives when visible.
+	// Transparent pass-through root container so only the pill, error card, or
+	// interactive regions intercept input while keeping overlay damage tight.
 	c.Key("overlay-root")
-	ui.Box(c).Fill().Body(func() {
+	ui.Box(c).Fill().PassThrough().Body(func() {
 		if snap.diffActive {
 			for i, r := range snap.diffRects {
 				if r.Empty() {
@@ -29,6 +30,7 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 				c.Key(fmt.Sprintf("diff-halo-%d", i))
 				ui.Box(c).
 					Float().
+					PassThrough().
 					Pos(x-1, y-1).
 					Size(ui.Px(w+2), ui.Px(h+2)).
 					Radius(6).
@@ -40,6 +42,7 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 				c.Key(fmt.Sprintf("diff-box-%d", i))
 				ui.Box(c).
 					Float().
+					PassThrough().
 					Pos(x, y).
 					Size(ui.Px(w), ui.Px(h)).
 					Radius(5).
@@ -52,12 +55,14 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 		}
 
 		switch snap.mode {
-		case OverlayBuilding:
+		case OverlayHidden:
+			if snap.alwaysShowPill {
+				c.Key("status-pill")
+				o.renderStatusPill(c, snap)
+			}
+		case OverlayBuilding, OverlaySynced:
 			c.Key("status-pill")
-			o.renderStatusPill(c, snap, false)
-		case OverlaySynced:
-			c.Key("status-pill")
-			o.renderStatusPill(c, snap, true)
+			o.renderStatusPill(c, snap)
 		case OverlayError:
 			c.Key("error-card")
 			o.renderErrorCard(c, snap)
@@ -65,101 +70,222 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 	})
 }
 
-func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap, synced bool) {
+func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
+	isBuilding := snap.mode == OverlayBuilding
+	isSynced := snap.mode == OverlaySynced
+	isIdle := !isBuilding && !isSynced
+
 	label := snap.title
-	if snap.detail != "" {
-		label += " · " + snap.detail
-	} else if !synced {
-		label += "…"
-	}
-	if !synced && snap.elapsed >= 150e6 { // 150ms
-		label += fmt.Sprintf("  %.1fs", snap.elapsed.Seconds())
+	if isIdle {
+		label = "Live"
+	} else {
+		if snap.detail != "" {
+			label += " · " + snap.detail
+		} else if isBuilding {
+			label += "…"
+		}
+		if isBuilding && snap.elapsed >= 150e6 { // 150ms
+			label += fmt.Sprintf("  %.1fs", snap.elapsed.Seconds())
+		}
 	}
 
-	alpha := snap.alpha
-	bottomMargin := float32(18)
+	edgeMargin := float32(18)
 	if snap.vpH < 80 {
-		bottomMargin = 4
+		edgeMargin = 4
 	}
-	maxPillW := max(snap.vpW-16, 112)
+	maxPillW := max(snap.vpW-edgeMargin*2, 112)
+	alpha := snap.alpha
 
-	ui.Col(c).
-		Fill().
-		Align(ui.AlignEnd, ui.AlignCenter).
-		Pad(ui.Edge{Bottom: bottomMargin}).
-		Body(func() {
-			progressVal := 1.0
-			if !synced {
-				progressVal = 0
+	kitoverlay.EdgeDock(c, o.dockState, func(c *ui.Ctx, d kitoverlay.EdgeDockParts) {
+		radius := float32(17)
+		if isIdle {
+			radius = 13
+			if d.Vertical {
+				radius = 14
 			}
-			ui.Row(c).
-				MinW(ui.Px(112)).
-				MaxW(ui.Px(maxPillW)).
-				H(ui.Px(34)).
-				Radius(17).
-				Align(ui.AlignStart, ui.AlignCenter).
-				Pad(ui.PadTRBL(0, 15, 0, 12)).
-				Gap(9).
-				Bg(ui.RGBA(22.0/255.0, 22.0/255.0, 26.0/255.0, 0.95*alpha)).
-				Border(ui.Border{
-					Width: 1,
-					Color: ui.RGBA(1, 1, 1, 0.15*alpha),
-				}).
-				Shadow(ui.Shadow{
-					Blur:    14,
-					OffsetY: 4,
-					Color:   ui.RGBA(0, 0, 0, 0.30*alpha),
-				}).
-				Body(func() {
-					control.Progress(c, progressVal, control.ProgressOpts{
-						Indeterminate: !synced,
-						Label:         label,
-					}).
-						Size(ui.Px(12), ui.Px(12)).
-						Align(ui.AlignCenter, ui.AlignCenter).
-						Body(func() {
-							if synced {
-								ui.Box(c).
-									Size(ui.Px(10), ui.Px(10)).
-									Radius(5).
-									Bg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, 0.18*alpha)).
-									Align(ui.AlignCenter, ui.AlignCenter).
-									Body(func() {
-										ui.Box(c).
-											Size(ui.Px(5), ui.Px(5)).
-											Radius(2.5).
-											Bg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, 0.96*alpha))
-									})
-								return
-							}
-							phase := snap.elapsed.Seconds() * 2.1 * 2 * math.Pi
-							const dots = 6
-							const orbitR = 4.5
-							for i := range dots {
-								ang := phase + float64(i)*(2*math.Pi/dots)
-								dx := float32(math.Cos(ang)) * orbitR
-								dy := float32(math.Sin(ang)) * orbitR
-								w := float32(i+1) / dots
-								dotA := float32(0.18+0.77*w) * alpha
-								r := float32(1.1 + 0.28*w)
-								ui.Box(c).
-									Float().
-									Pos(6+dx-r, 6+dy-r).
-									Size(ui.Px(r*2), ui.Px(r*2)).
-									Radius(r).
-									Bg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, dotA))
-							}
-						})
+		}
+		bg := ui.RGBA(22.0/255.0, 22.0/255.0, 26.0/255.0, 0.95*alpha)
+		if d.Dragging {
+			bg = ui.RGBA(30.0/255.0, 30.0/255.0, 36.0/255.0, 0.98*alpha)
+		} else if d.Hovering {
+			bg = ui.RGBA(27.0/255.0, 27.0/255.0, 32.0/255.0, 0.96*alpha)
+		}
+		borderA := float32(0.15)
+		if d.Dragging || d.Hovering {
+			borderA = 0.28
+		}
+		sh := ui.Shadow{
+			Blur:    14,
+			OffsetY: 4,
+			Color:   ui.RGBA(0, 0, 0, 0.30*alpha),
+		}
+		if d.Dragging {
+			sh = ui.Shadow{
+				Blur:    20,
+				OffsetY: 8,
+				Color:   ui.RGBA(0, 0, 0, 0.40*alpha),
+			}
+		}
 
-					ui.Text(c, label, text.Style{
-						Family: "system-ui",
-						Size:   12,
-						Weight: 500,
-					}).
-						Fg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, 0.99*alpha)).
-						NoWrap(true).
-						Truncate(ui.TruncateEnd)
+		d.Handle.
+			Radius(radius).
+			Bg(bg).
+			Border(ui.Border{
+				Width: 1,
+				Color: ui.RGBA(1, 1, 1, borderA*alpha),
+			}).
+			Shadow(sh).
+			Body(func() {
+				d.Content(func() {
+					if d.Vertical {
+						w := float32(34)
+						padV := float32(10)
+						gap := float32(7)
+						if isIdle {
+							w = 28
+							padV = 9
+							gap = 6
+						}
+						compactTxt := "OK"
+						if isIdle {
+							compactTxt = "DEV"
+						} else if isBuilding {
+							compactTxt = "…"
+							if snap.elapsed >= 150e6 {
+								compactTxt = fmt.Sprintf("%.1fs", snap.elapsed.Seconds())
+							}
+						} else if snap.detail != "" {
+							compactTxt = snap.detail
+						}
+						ui.Col(c).
+							W(ui.Px(w)).
+							Align(ui.AlignCenter, ui.AlignCenter).
+							Pad(ui.PadTRBL(padV, 0, padV, 0)).
+							Gap(gap).
+							Body(func() {
+								renderPillGrip(c, true, alpha, d.Dragging || d.Hovering)
+								renderPillStatusDot(c, snap, label, isBuilding, isSynced, alpha)
+								ui.Text(c, compactTxt, text.Style{
+									Family: "system-ui",
+									Size:   9.5,
+									Weight: 500,
+								}).
+									Fg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, 0.84*alpha)).
+									NoWrap(true)
+							})
+						return
+					}
+
+					if isIdle {
+						ui.Row(c).
+							H(ui.Px(26)).
+							Align(ui.AlignCenter, ui.AlignCenter).
+							Pad(ui.PadTRBL(0, 10, 0, 9)).
+							Gap(6).
+							Body(func() {
+								renderPillGrip(c, false, alpha, d.Dragging || d.Hovering)
+								renderPillStatusDot(c, snap, label, false, false, alpha)
+								ui.Text(c, label, text.Style{
+									Family: "system-ui",
+									Size:   11,
+									Weight: 500,
+								}).
+									Fg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, 0.86*alpha)).
+									NoWrap(true)
+							})
+						return
+					}
+
+					ui.Row(c).
+						MinW(ui.Px(112)).
+						MaxW(ui.Px(maxPillW)).
+						H(ui.Px(34)).
+						Align(ui.AlignStart, ui.AlignCenter).
+						Pad(ui.PadTRBL(0, 15, 0, 12)).
+						Gap(9).
+						Body(func() {
+							renderPillStatusDot(c, snap, label, isBuilding, isSynced, alpha)
+							ui.Text(c, label, text.Style{
+								Family: "system-ui",
+								Size:   12,
+								Weight: 500,
+							}).
+								Fg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, 0.99*alpha)).
+								NoWrap(true).
+								Truncate(ui.TruncateEnd)
+						})
 				})
+			})
+	}, kitoverlay.EdgeDockOpts{
+		Margin:   edgeMargin,
+		DragSlop: 4,
+		Label:    label,
+		TestID:   "dev-reload-pill",
+	})
+}
+
+func renderPillGrip(c *ui.Ctx, vertical bool, alpha float32, active bool) {
+	a := float32(0.28)
+	if active {
+		a = 0.52
+	}
+	col := ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, a*alpha)
+	if vertical {
+		ui.Box(c).Size(ui.Px(12), ui.Px(2.5)).Radius(1.25).Bg(col)
+		return
+	}
+	ui.Box(c).Size(ui.Px(2.5), ui.Px(10)).Radius(1.25).Bg(col)
+}
+
+func renderPillStatusDot(c *ui.Ctx, snap overlayRenderSnap, label string, isBuilding, isSynced bool, alpha float32) {
+	progressVal := 1.0
+	if isBuilding {
+		progressVal = 0
+	}
+	control.Progress(c, progressVal, control.ProgressOpts{
+		Indeterminate: isBuilding,
+		Label:         label,
+	}).
+		Size(ui.Px(12), ui.Px(12)).
+		Align(ui.AlignCenter, ui.AlignCenter).
+		Body(func() {
+			if !isBuilding {
+				haloA := float32(0.14)
+				coreA := float32(0.72)
+				if isSynced {
+					haloA = 0.18
+					coreA = 0.96
+				}
+				ui.Box(c).
+					Size(ui.Px(10), ui.Px(10)).
+					Radius(5).
+					Bg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, haloA*alpha)).
+					Align(ui.AlignCenter, ui.AlignCenter).
+					Body(func() {
+						ui.Box(c).
+							Size(ui.Px(5), ui.Px(5)).
+							Radius(2.5).
+							Bg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, coreA*alpha))
+					})
+				return
+			}
+			phase := snap.elapsed.Seconds() * 2.1 * 2 * math.Pi
+			const dots = 6
+			const orbitR = 4.5
+			for i := range dots {
+				ang := phase + float64(i)*(2*math.Pi/dots)
+				dx := float32(math.Cos(ang)) * orbitR
+				dy := float32(math.Sin(ang)) * orbitR
+				w := float32(i+1) / dots
+				dotA := float32(0.18+0.77*w) * alpha
+				r := float32(1.1 + 0.28*w)
+				ui.Box(c).
+					Float().
+					Pos(6+dx-r, 6+dy-r).
+					Size(ui.Px(r*2), ui.Px(r*2)).
+					Radius(r).
+					Bg(ui.RGBA(244.0/255.0, 244.0/255.0, 245.0/255.0, dotA))
+			}
 		})
 }
 
