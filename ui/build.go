@@ -251,6 +251,9 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 		v.scopeLocalDirty = true
 	}
 	v.surf.NoteScopeRebuilt(uint32(scID), probe.ReasonDirtyScope)
+	if v.dev != nil {
+		v.devRecordScopeRebuild(scID)
+	}
 }
 
 func (v *View) onLayout(s *engine.Surface, dirty input.DirtyScope) {
