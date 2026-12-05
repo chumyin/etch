@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ekesti/etch/kit/control"
+	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -112,18 +113,35 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							MinW(ui.Px(0))
 						ui.Row(c.KeyStr("diff-acts")).Gap(4).Shrink(0).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
 							copyLbl := "Copy Go"
-							copyFg := ColIce
+							copyIco := icon.Copy
+							copyAccent := ColIce
 							if isCopied {
 								copyLbl = "Copied"
-								copyFg = ColEmerald
+								copyIco = icon.Check
+								copyAccent = ColEmerald
 							}
-							devPillButton(c.KeyStr("copy-btn"), copyLbl, copyFg, ColWell, false, "devtools-snippet-copy", func() {
+							DevButton(c.KeyStr("copy-btn"), copyLbl, BtnToggle, DevButtonOpts{
+								Icon:      copyIco,
+								HasIcon:   true,
+								Compact:   true,
+								Active:    true,
+								Accent:    copyAccent,
+								Fill:      ColWell,
+								TestID:    "devtools-snippet-copy",
+								AriaLabel: "Copy Go override snippet",
+							}, func() {
 								if strings.TrimSpace(overrides.GoSnippet) != "" {
 									devCopyClipboard(overrides.GoSnippet)
 									copiedFlag.Set(true)
 								}
 							})
-							devPillButton(c.KeyStr("reset-all-btn"), "Reset", ColCoral, ColWell, false, "devtools-snippet-reset", func() {
+							DevButton(c.KeyStr("reset-all-btn"), "Reset", BtnDanger, DevButtonOpts{
+								Icon:      icon.RotateCcw,
+								HasIcon:   true,
+								Compact:   true,
+								TestID:    "devtools-snippet-reset",
+								AriaLabel: "Reset all node overrides",
+							}, func() {
 								copiedFlag.Set(false)
 								_ = st.ClearNodeOverride(0)
 							})
@@ -337,7 +355,11 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 						}
 						ui.Row(c.KeyStr("pk-hdr")).W(ui.Fill).Align(ui.AlignSpaceBetween, ui.AlignCenter).Body(func() {
 							ui.Text(c, targetLbl, StyleMonoSmall()).Fg(ColIce).NoWrap(true).Shrink(1).MinW(ui.Px(0))
-							devPillButton(c.KeyStr("pk-close"), "Close", ColTextMuted, ColChrome, false, "devtools-bg-picker-close", func() {
+							DevIconButton(c.KeyStr("pk-close"), icon.Close, BtnQuiet, DevButtonOpts{
+								Compact:   true,
+								TestID:    "devtools-bg-picker-close",
+								AriaLabel: "Close color picker",
+							}, func() {
 								pickerOpen.Set(false)
 							}).Shrink(0)
 						})
@@ -379,7 +401,14 @@ func renderStylesSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 							for i, cname := range tokens.Colors {
 								name := cname
 								activeTok := curTokenTarget == name
-								devPillButton(c.KeyInt(2000+i), "◆ "+name, ColIce, ColWell, activeTok, "devtools-token-color-"+name, func() {
+								DevButton(c.KeyInt(2000+i), cname, BtnToggle, DevButtonOpts{
+									Compact:   true,
+									Active:    activeTok,
+									Accent:    ColIce,
+									Fill:      ColIceFill,
+									TestID:    "devtools-token-color-" + name,
+									AriaLabel: "Edit color token " + name,
+								}, func() {
 									tokenTarget.Set(name)
 									pickerOpen.Set(true)
 								})

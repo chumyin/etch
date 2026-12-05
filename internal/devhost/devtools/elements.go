@@ -8,6 +8,7 @@ import (
 	"github.com/ekesti/etch/kit/collection"
 	"github.com/ekesti/etch/kit/edit"
 	"github.com/ekesti/etch/kit/focus"
+	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/kit/pane"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
@@ -44,6 +45,7 @@ type inspSubTabID string
 const (
 	inspSubStyles   inspSubTabID = "styles"
 	inspSubComputed inspSubTabID = "computed"
+	inspSubL1       inspSubTabID = "l1"
 	inspSubProps    inspSubTabID = "props"
 	inspSubL0       inspSubTabID = "l0"
 )
@@ -55,6 +57,7 @@ var inspSubTabs = []struct {
 }{
 	{inspSubStyles, "Styles", "devtools-insp-tab-styles"},
 	{inspSubComputed, "Computed", "devtools-insp-tab-computed"},
+	{inspSubL1, "L1", "devtools-insp-tab-l1"},
 	{inspSubProps, "Props", "devtools-insp-tab-props"},
 	{inspSubL0, "L0", "devtools-insp-tab-l0"},
 }
@@ -147,17 +150,17 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 	}
 
 	ui.Col(c.KeyStr("left-pane")).Fill().Bg(ColPlate).Body(func() {
-		// 26px compact toolbar: L2 | L0 toggle, slim 20px filter, node count, !N warning jump.
+		// 30px toolbar: L2 | L1 | L0 lens toggle, slim filter, node count, !N warning jump.
 		ui.Row(c.KeyStr("left-toolbar")).
 			W(ui.Fill).
-			H(ui.Px(26)).
-			Pad(ui.PadTRBL(0, 6, 0, 6)).
-			Gap(5).
+			H(ui.Px(SubbarH)).
+			Pad(ui.PadTRBL(0, 8, 0, 8)).
+			Gap(6).
 			Align(ui.AlignStart, ui.AlignCenter).
 			Bg(ColChrome).
 			Clip(ui.ClipRect).
 			Body(func() {
-				renderLensToggle(c.KeyStr("lens"), st.ActiveLens, lens).Shrink(0)
+				renderLensToggle(c.KeyStr("lens"), st, st.ActiveLens, lens).Shrink(0)
 
 				edit.TextInput(c.KeyStr("tree-filter"), st.TreeFilter, edit.TextInputOpts{
 					Purpose:          input.TextPurposeSearch,
@@ -171,9 +174,9 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 					W(ui.Flex(1)).
 					Shrink(1).
 					MinW(ui.Px(0)).
-					H(ui.Px(20)).
-					Pad(ui.PadTRBL(0, 6, 0, 6)).
-					Radius(3).
+					H(ui.Px(22)).
+					Pad(ui.PadTRBL(0, 7, 0, 7)).
+					Radius(CtrlRadius - 1).
 					Bg(ColWell).
 					Border(ui.Border{Width: 1, Color: ColHairline}).
 					Align(ui.AlignStart, ui.AlignCenter).
@@ -182,6 +185,8 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 				countLbl := fmt.Sprintf("%d", len(nodes))
 				if lens == LensL0 {
 					countLbl = fmt.Sprintf("%dL/%dB", len(activeCap.Layers), len(activeCap.Batches))
+				} else if lens == LensL1 {
+					countLbl = "L1"
 				}
 				ui.Text(c, countLbl, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true).Shrink(0)
 
@@ -226,6 +231,10 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 
 		HairlineH(c.KeyStr("left-sep"))
 
+		if lens == LensL1 {
+			renderL1LensList(c, st)
+			return
+		}
 		if lens == LensL0 {
 			renderL0LayersAndBatches(c, st, activeCap, selectedLayer)
 			return
@@ -289,7 +298,13 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 					}
 					ui.Text(c, msg, StyleMuted()).Fg(ColTextMuted)
 					if query == "" {
-						devPillButton(c.KeyStr("tree-sync-btn"), "Sync Tree", ColIce, ColIceFill, false, "devtools-tree-sync", func() {
+						DevButton(c.KeyStr("tree-sync-btn"), "Sync Tree", BtnSecondary, DevButtonOpts{
+							Icon:      icon.Refresh,
+							HasIcon:   true,
+							Compact:   true,
+							TestID:    "devtools-tree-sync",
+							AriaLabel: "Sync L2 element tree",
+						}, func() {
 							st.RefreshAll()
 						})
 					}
@@ -420,10 +435,12 @@ func renderElementsLeftPane(c *ui.Ctx, st *Store) {
 	})
 }
 
-func renderLensToggle(c *ui.Ctx, active *ui.State[TreeLens], cur TreeLens) ui.Handle {
+func renderLensToggle(c *ui.Ctx, st *Store, active *ui.State[TreeLens], cur TreeLens) ui.Handle {
 	return ui.Row(c).
-		H(ui.Px(20)).
-		Radius(3).
+		H(ui.Px(22)).
+		Pad(ui.PadAll(2)).
+		Gap(1).
+		Radius(CtrlRadius).
 		Bg(ColWell).
 		Border(ui.Border{Width: 1, Color: ColHairline}).
 		Align(ui.AlignStart, ui.AlignCenter).
@@ -439,25 +456,34 @@ func renderLensToggle(c *ui.Ctx, active *ui.State[TreeLens], cur TreeLens) ui.Ha
 				testID string
 			}{
 				{LensL2, "L2", "devtools-lens-l2"},
+				{LensL1, "L1", "devtools-lens-l1"},
 				{LensL0, "L0", "devtools-lens-l0"},
 			} {
 				it := item
 				sel := cur == it.lens
 				fg := ColTextMuted
-				bg := ColWell
+				bg := ui.Color{}
 				if sel {
-					fg = ColIce
+					fg = ColTextStrong
 					bg = ColActive
 				}
-				ui.Row(c.KeyStr(it.label)).
-					H(ui.Px(18)).
+				btn := ui.Row(c.KeyStr(it.label)).
+					H(ui.Px(16)).
 					Pad(ui.PadTRBL(0, 6, 0, 6)).
-					Radius(2).
-					Bg(bg).
+					Radius(CtrlRadius - 2).
 					Align(ui.AlignCenter, ui.AlignCenter).
-					Cursor(input.CursorPointer).
+					Cursor(input.CursorPointer)
+				if bg.A > 0 {
+					btn = btn.Bg(bg)
+				} else {
+					btn = btn.HoverBg(ColHover)
+				}
+				btn.
 					OnClick(func(*ui.InputEvent) {
 						active.Set(it.lens)
+						if it.lens == LensL1 && st != nil && st.L1State.TimestampNS == 0 {
+							_ = st.RefreshL1()
+						}
 					}).
 					Access(ui.Access{
 						Role:    input.RoleButton,
@@ -467,6 +493,9 @@ func renderLensToggle(c *ui.Ctx, active *ui.State[TreeLens], cur TreeLens) ui.Ha
 						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 							if kind == input.AccessPress {
 								active.Set(it.lens)
+								if it.lens == LensL1 && st != nil && st.L1State.TimestampNS == 0 {
+									_ = st.RefreshL1()
+								}
 								return true
 							}
 							return false
@@ -488,13 +517,13 @@ func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeE
 		Align(ui.AlignStart, ui.AlignCenter).
 		Body(func() {
 			if row.hasKids {
-				glyph := "▸"
+				chevIco := icon.ChevronRight
 				if row.expanded {
-					glyph = "▾"
+					chevIco = icon.ChevronDown
 				}
 				rowID := row.id
 				ui.Box(c.KeyStr("chev")).
-					Size(ui.Px(12), ui.Px(16)).
+					Size(ui.Px(14), ui.Px(16)).
 					Align(ui.AlignCenter, ui.AlignCenter).
 					Cursor(input.CursorPointer).
 					Input(ui.Input{
@@ -513,10 +542,13 @@ func renderTreeRowLeft(c *ui.Ctx, nd ui.DevNodeInfo, row flatElemRow, mem *treeE
 						},
 					}).
 					Body(func() {
-						ui.Text(c, glyph, StyleMonoSmall()).Fg(ColTextMuted).NoWrap(true)
+						icon.Icon(c.KeyStr("ico"), chevIco, icon.IconOpts{
+							Size:  11,
+							Color: ColTextMuted,
+						})
 					})
 			} else {
-				ui.Spacer(c.KeyStr("leaf-sp")).Size(ui.Px(12), ui.Px(16))
+				ui.Spacer(c.KeyStr("leaf-sp")).Size(ui.Px(14), ui.Px(16))
 			}
 
 			var spans [7]ui.TextSpan
@@ -909,16 +941,28 @@ func renderL0LayersAndBatches(c *ui.Ctx, st *Store, capSum ctl.FrameCaptureSumma
 					Shrink(1).
 					MinW(ui.Px(0))
 
-				ui.Row(c.KeyStr("l0-cap-acts")).Gap(4).Shrink(0).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
-					devPillButton(c.KeyStr("cap-now"), "Capture", ColIce, ColIceFill, false, "devtools-l0-capture", func() {
+				ToolbarGroup(c.KeyStr("l0-cap-acts"), func() {
+					DevButton(c.KeyStr("cap-now"), "Capture", BtnPrimary, DevButtonOpts{
+						Icon:      icon.Camera,
+						HasIcon:   true,
+						Compact:   true,
+						TestID:    "devtools-l0-capture",
+						AriaLabel: "Capture L0 FramePlan",
+					}, func() {
 						_ = st.CaptureFrameNow()
 					})
 					if capSum.CaptureID != 0 {
-						devPillButton(c.KeyStr("open-xray"), "X-Ray →", ColEmerald, ColEmeraldFill, false, "devtools-l0-jump-capture", func() {
+						DevButton(c.KeyStr("open-xray"), "X-Ray", BtnSecondary, DevButtonOpts{
+							Icon:      icon.ArrowRight,
+							HasIcon:   true,
+							Compact:   true,
+							TestID:    "devtools-l0-jump-capture",
+							AriaLabel: "Open capture in X-Ray Scrubber",
+						}, func() {
 							st.JumpToCapture(capSum.CaptureID)
 						})
 					}
-				})
+				}).Shrink(0)
 			})
 		HairlineH(c.KeyStr("l0-cap-sep"))
 
@@ -1034,10 +1078,10 @@ func renderElementsRightPane(c *ui.Ctx, st *Store) {
 	activeSub := subTab.Get(c)
 
 	ui.Col(c.KeyStr("right-pane")).Fill().Bg(ColPlate).Body(func() {
-		// 26px underline sub-tab bar (Styles | Computed | Props | L0).
+		// 30px underline sub-tab bar (Styles | Computed | L1 | Props | L0).
 		ui.Row(c.KeyStr("insp-subtabs")).
 			W(ui.Fill).
-			H(ui.Px(26)).
+			H(ui.Px(SubbarH)).
 			Pad(ui.PadTRBL(0, 6, 0, 6)).
 			Gap(2).
 			Align(ui.AlignStart, ui.AlignCenter).
@@ -1049,6 +1093,9 @@ func renderElementsRightPane(c *ui.Ctx, st *Store) {
 					isActive := activeSub == item.id
 					onSelect := func() {
 						subTab.Set(item.id)
+						if item.id == inspSubL1 && st != nil && st.L1State.TimestampNS == 0 {
+							_ = st.RefreshL1()
+						}
 					}
 					states := input.AccessFocusable | input.AccessSelectable
 					if isActive {
@@ -1087,11 +1134,23 @@ func renderElementsRightPane(c *ui.Ctx, st *Store) {
 					ui.Row(c.KeyStr("empty-acts")).Gap(6).Align(ui.AlignCenter, ui.AlignCenter).Body(func() {
 						if len(roots) > 0 {
 							firstRoot := roots[0]
-							devPillButton(c.KeyStr("sel-root"), fmt.Sprintf("Inspect #%d", firstRoot), ColIce, ColIceFill, false, "devtools-select-root", func() {
+							DevButton(c.KeyStr("sel-root"), fmt.Sprintf("Inspect #%d", firstRoot), BtnPrimary, DevButtonOpts{
+								Icon:      icon.Target,
+								HasIcon:   true,
+								Compact:   true,
+								TestID:    "devtools-select-root",
+								AriaLabel: fmt.Sprintf("Inspect root node #%d", firstRoot),
+							}, func() {
 								st.SelectNode(firstRoot)
 							})
 						}
-						devPillButton(c.KeyStr("sync-all"), "Refresh", ColTextMuted, ColWell, false, "devtools-insp-refresh", func() {
+						DevButton(c.KeyStr("sync-all"), "Refresh", BtnSecondary, DevButtonOpts{
+							Icon:      icon.Refresh,
+							HasIcon:   true,
+							Compact:   true,
+							TestID:    "devtools-insp-refresh",
+							AriaLabel: "Refresh Elements tree",
+						}, func() {
 							_ = st.RefreshForTab(TabElements)
 						})
 					})
@@ -1106,12 +1165,14 @@ func renderElementsRightPane(c *ui.Ctx, st *Store) {
 		pane.ScrollArea(c.KeyStr("insp-scroll-area"), inspScroll, func(c *ui.Ctx) {
 			ui.Col(c.KeyStr("insp-content")).
 				W(ui.Fill).
-				Pad(ui.PadAll(6)).
-				Gap(4).
+				Pad(ui.PadAll(8)).
+				Gap(8).
 				Body(func() {
 					switch activeSub {
 					case inspSubComputed:
 						renderComputedSubTab(c, st, node)
+					case inspSubL1:
+						renderNodeL1SubTab(c, st, node)
 					case inspSubProps:
 						renderPropsSubTab(c, st, node)
 					case inspSubL0:

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ekesti/etch/kit/edit"
+	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
 	"github.com/ekesti/etch/ui"
@@ -223,7 +224,13 @@ func renderPropsSubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 
 			if dirty {
 				ui.Row(c.KeyStr("props-act")).W(ui.Fill).Align(ui.AlignEnd, ui.AlignCenter).Body(func() {
-					devPillButton(c.KeyStr("reset-node"), "Reset Node Overrides", ColAmber, ColAmberFill, false, "devtools-reset-node", func() {
+					DevButton(c.KeyStr("reset-node"), "Reset Node Overrides", BtnDanger, DevButtonOpts{
+						Icon:      icon.RotateCcw,
+						HasIcon:   true,
+						Compact:   true,
+						TestID:    "devtools-reset-node",
+						AriaLabel: "Reset node overrides",
+					}, func() {
 						_ = st.ClearNodeOverride(nodeID)
 					})
 				})
@@ -295,18 +302,42 @@ func renderL0SubTab(c *ui.Ctx, st *Store, node ui.DevNodeInfo) {
 					}
 				})
 
-			ui.Row(c.KeyStr("l0-acts")).
+			ui.Wrap(c.KeyStr("l0-acts")).
 				W(ui.Fill).
 				Gap(6).
 				Align(ui.AlignStart, ui.AlignCenter).
 				Body(func() {
-					devPillButton(c.KeyStr("open-perf"), "Open in Perf X-Ray →", ColIce, ColIceFill, false, "devtools-l0-open-perf", func() {
+					DevButton(c.KeyStr("open-perf"), "Perf X-Ray", BtnPrimary, DevButtonOpts{
+						Icon:      icon.Activity,
+						HasIcon:   true,
+						Compact:   true,
+						TestID:    "devtools-l0-open-perf",
+						AriaLabel: "Open in Perf X-Ray",
+					}, func() {
 						st.ActiveTab.Set(TabPerf)
 						_ = st.RefreshForTab(TabPerf)
 					})
+					DevButton(c.KeyStr("open-l1"), "L1 Runtime", BtnSecondary, DevButtonOpts{
+						Icon:      icon.Cpu,
+						HasIcon:   true,
+						Compact:   true,
+						TestID:    "devtools-l0-open-l1",
+						AriaLabel: "Open L1 Runtime tab",
+					}, func() {
+						st.JumpToL1()
+					})
 					if node.LayerID != 0 {
 						lid := node.LayerID
-						devPillButton(c.KeyStr("view-layer"), fmt.Sprintf("Filter L%d", lid), ColOrange, ColAmberFill, false, "devtools-insp-layer-btn", func() {
+						DevButton(c.KeyStr("view-layer"), fmt.Sprintf("Filter L%d", lid), BtnToggle, DevButtonOpts{
+							Icon:      icon.Layers,
+							HasIcon:   true,
+							Compact:   true,
+							Active:    true,
+							Accent:    ColOrange,
+							Fill:      ColAmberFill,
+							TestID:    "devtools-insp-layer-btn",
+							AriaLabel: fmt.Sprintf("Filter Layer L%d", lid),
+						}, func() {
 							st.JumpToLayer(lid)
 						})
 					}
