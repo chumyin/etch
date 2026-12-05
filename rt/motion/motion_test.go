@@ -637,3 +637,68 @@ func BenchmarkMotionTransitionStepZeroAlloc(b *testing.B) {
 		}
 	}
 }
+
+func TestScrollOSMomentumNoDoubleIntegrationAndNaturalDeceleration(t *testing.T) {
+	m := NewManager()
+	sc := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 5000, ViewportSize: 400}, 0)
+
+	// 1. Direct finger drag followed by OS-driven momentum deltas:
+	// Step must NOT double-integrate synthetic momentum while OS is streaming Momentum=true deltas.
+	m.ApplyScrollMomentum(sc, 100, input.ScrollPhaseBegan, true, false, 0.016, nil)
+	m.ApplyScrollMomentum(sc, 80, input.ScrollPhaseChanged, true, false, 0.016, nil)
+	m.ApplyScrollMomentum(sc, 20, input.ScrollPhaseEnded, true, false, 0.016, nil)
+	beforeMom, _ := m.Value(sc)
+
+	m.ApplyScrollMomentum(sc, 30, input.ScrollPhaseBegan, true, true, 0.016, nil)
+	afterMom1, _ := m.Value(sc)
+	if math.Abs(float64(afterMom1-(beforeMom+30))) > 0.01 {
+		t.Fatalf("expected 1:1 OS momentum delta +30, got %.2f -> %.2f", beforeMom, afterMom1)
+	}
+	act, chg := m.Step(16*time.Millisecond, false)
+	afterStep, _ := m.Value(sc)
+	if act != 0 || chg || math.Abs(float64(afterStep-afterMom1)) > 0.001 {
+		t.Fatalf("Step double-integrated OS momentum: act=%d chg=%v off=%.2f -> %.2f", act, chg, afterMom1, afterStep)
+	}
+
+	m.ApplyScrollMomentum(sc, 15, input.ScrollPhaseChanged, true, true, 0.016, nil)
+	m.Step(32*time.Millisecond, false)
+	afterMom2, _ := m.Value(sc)
+	if math.Abs(float64(afterMom2-(afterMom1+15))) > 0.01 {
+		t.Fatalf("expected 1:1 OS momentum delta +15 without drift, got %.2f -> %.2f", afterMom1, afterMom2)
+	}
+
+	// Ending OS momentum settles cleanly at 0 residual velocity.
+	m.ApplyScrollMomentum(sc, 0, input.ScrollPhaseEnded, true, true, 0.016, nil)
+	act, chg = m.Step(48*time.Millisecond, false)
+	if act != 0 || chg {
+		t.Fatalf("expected immediate idle settle on OS momentum end, act=%d chg=%v", act, chg)
+	}
+
+	// 2. Discrete wheel notch coasts smoothly with tightened Friction (7.5/s, 1.1x scale) and settles within 1s (95% within 400ms).
+	scW := m.AddScroll(ScrollSpec{MinOffset: 0, MaxOffset: 5000, ViewportSize: 400}, 0)
+	m.ApplyScrollMomentum(scW, 40, input.ScrollPhaseNone, false, false, 0.016, nil)
+	now := 48 * time.Millisecond
+	steps := 0
+	var at400ms float32
+	for steps < 70 {
+		now += 16 * time.Millisecond
+		steps++
+		act, _ = m.Step(now, false)
+		if steps == 25 {
+			at400ms, _ = m.Value(scW)
+		}
+		if act == 0 {
+			break
+		}
+	}
+	settledW, _ := m.Value(scW)
+	if settledW < 41 || settledW > 52 {
+		t.Fatalf("expected controlled discrete notch coast (~44 DIP), got %.2f in %d steps", settledW, steps)
+	}
+	if at400ms < settledW*0.93 {
+		t.Fatalf("expected >=93%% of wheel coast within 400ms: at400ms=%.2f settled=%.2f", at400ms, settledW)
+	}
+	if steps >= 65 {
+		t.Fatalf("expected discrete wheel coast to settle promptly (< 65 frames), took %d", steps)
+	}
+}

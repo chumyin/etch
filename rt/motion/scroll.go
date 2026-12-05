@@ -11,7 +11,7 @@ type ScrollSpec struct {
 	MinOffset       float32
 	MaxOffset       float32
 	ViewportSize    float32
-	Friction        float64 // exponential momentum decay rate (per second, default 4.5)
+	Friction        float64 // exponential momentum decay rate (per second, default 7.5)
 	BounceStiffness float64 // overscroll return spring stiffness (default 280)
 	BounceDamping   float64 // overscroll return spring damping (default 34)
 	SnapInterval    float32
@@ -30,7 +30,7 @@ func resolveScrollSpec(s ScrollSpec) ScrollSpec {
 	}
 	s.Friction = sanitizeFloat64(s.Friction)
 	if !(s.Friction > 0) {
-		s.Friction = 4.5
+		s.Friction = 7.5
 	}
 	s.BounceStiffness = sanitizeFloat64(s.BounceStiffness)
 	if !(s.BounceStiffness > 0) {
@@ -48,17 +48,18 @@ func resolveScrollSpec(s ScrollSpec) ScrollSpec {
 }
 
 type scrollSlot struct {
-	alive    bool
-	active   bool
-	dragging bool
-	bouncing bool
-	gen      uint16
-	spec     ScrollSpec
-	offset   float64
-	velocity float64
-	target   float64
-	hasSnap  bool
-	onSettle func()
+	alive      bool
+	active     bool
+	dragging   bool
+	bouncing   bool
+	osMomentum bool
+	gen        uint16
+	spec       ScrollSpec
+	offset     float64
+	velocity   float64
+	target     float64
+	hasSnap    bool
+	onSettle   func()
 }
 
 // AddScroll creates a single-axis scroll physics track initialized at initialOffset.
@@ -133,6 +134,9 @@ func (m *Manager) SetScrollBounds(id TrackID, minOff, maxOff, viewportSize float
 		}
 		sc.active = true
 	}
+	if sc.osMomentum && !sc.bouncing && sc.inBounds(sc.offset) {
+		sc.active = false
+	}
 	if sc.active != wasActive {
 		if sc.active {
 			m.activeCount++
@@ -171,9 +175,15 @@ func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase input.Scr
 
 	if !precise && phase == input.ScrollPhaseNone {
 		// Discrete wheel notch: launch momentum coast immediately (respecting snap points).
+		sc.osMomentum = false
 		sc.dragging = false
 		sc.bouncing = false
-		sc.velocity += d * sc.spec.Friction * 2.2
+		sc.velocity += d * sc.spec.Friction * 1.1
+		if sc.velocity > 9000 {
+			sc.velocity = 9000
+		} else if sc.velocity < -9000 {
+			sc.velocity = -9000
+		}
 		if !sc.inBounds(sc.offset) {
 			sc.offset = min(max(sc.offset, float64(sc.spec.MinOffset)), float64(sc.spec.MaxOffset))
 		}
@@ -183,6 +193,7 @@ func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase input.Scr
 		pushesOutward := (sc.offset < minO && d < 0) || (sc.offset > maxO && d > 0)
 		switch phase {
 		case input.ScrollPhaseMayBegin:
+			sc.osMomentum = false
 			sc.dragging = true
 			if sc.inBounds(sc.offset) {
 				sc.bouncing = false
@@ -191,6 +202,7 @@ func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase input.Scr
 			sc.hasSnap = false
 		case input.ScrollPhaseBegan:
 			if momentum {
+				sc.osMomentum = true
 				if !(sc.bouncing && !sc.inBounds(sc.offset) && (d == 0 || pushesOutward)) {
 					sc.dragging = false
 					sc.bouncing = false
@@ -199,6 +211,7 @@ func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase input.Scr
 					sc.applyDirectDelta(d, dtSec)
 				}
 			} else {
+				sc.osMomentum = false
 				sc.dragging = true
 				sc.bouncing = false
 				sc.velocity = 0
@@ -206,6 +219,11 @@ func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase input.Scr
 				sc.applyDirectDelta(d, dtSec)
 			}
 		case input.ScrollPhaseChanged:
+			if momentum {
+				sc.osMomentum = true
+			} else {
+				sc.osMomentum = false
+			}
 			if momentum && sc.bouncing && !sc.inBounds(sc.offset) && (d == 0 || pushesOutward) {
 				// Preserve active bounds bounce instead of fighting it with OS momentum tails.
 				break
@@ -217,23 +235,34 @@ func (m *Manager) ApplyScrollMomentum(id TrackID, delta float32, phase input.Scr
 		case input.ScrollPhaseEnded:
 			sc.dragging = false
 			sc.bouncing = false
-			if d == 0 && (dtSec <= 0 || dtSec > 0.05) {
+			if momentum {
+				sc.osMomentum = false
 				sc.velocity = 0
 			} else {
-				sc.applyDirectDelta(d, dtSec)
+				sc.osMomentum = false
+				if d == 0 && (dtSec <= 0 || dtSec > 0.05) {
+					sc.velocity = 0
+				} else {
+					sc.applyDirectDelta(d, dtSec)
+				}
 			}
 			sc.armCoastOrBounce()
 		case input.ScrollPhaseCancelled:
+			sc.osMomentum = false
 			sc.dragging = false
 			sc.bouncing = false
 			sc.velocity = 0
 			sc.armCoastOrBounce()
 		default:
+			sc.osMomentum = false
 			sc.dragging = false
 			sc.bouncing = false
 			sc.applyDirectDelta(d, dtSec)
 			sc.armCoastOrBounce()
 		}
+	}
+	if sc.osMomentum && !sc.bouncing && sc.inBounds(sc.offset) {
+		sc.active = false
 	}
 	if sc.active != wasActive {
 		if sc.active {
@@ -276,6 +305,7 @@ func (m *Manager) AnimateScrollTo(id TrackID, target float32, onSettle func()) b
 	}
 	wasActive := sc.active
 	sc.target = targ
+	sc.osMomentum = false
 	sc.dragging = false
 	sc.bouncing = true
 	sc.hasSnap = true
@@ -303,7 +333,7 @@ func (m *Manager) SetScrollOffset(id TrackID, offset float32) bool {
 		m.activeCount--
 	}
 	off := min(max(sanitizeFloat64(float64(offset)), float64(sc.spec.MinOffset)), float64(sc.spec.MaxOffset))
-	sc.offset, sc.target, sc.velocity, sc.dragging, sc.bouncing, sc.hasSnap, sc.active, sc.onSettle = off, off, 0, false, false, false, false, nil
+	sc.offset, sc.target, sc.velocity, sc.dragging, sc.bouncing, sc.osMomentum, sc.hasSnap, sc.active, sc.onSettle = off, off, 0, false, false, false, false, false, nil
 	m.mutateSeq++
 	m.snapSeq++
 	return true
@@ -436,6 +466,9 @@ func (sc *scrollSlot) nearestSnap(pos float64) (float64, bool) {
 func (sc *scrollSlot) step(dt float64, reducedMotion bool) bool {
 	if sc.dragging {
 		// While finger is down in 1:1 tracking, ApplyScroll drives offset directly.
+		return false
+	}
+	if sc.osMomentum && !sc.bouncing && sc.inBounds(sc.offset) {
 		return false
 	}
 	minO, maxO := float64(sc.spec.MinOffset), float64(sc.spec.MaxOffset)
