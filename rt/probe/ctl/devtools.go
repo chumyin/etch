@@ -179,17 +179,21 @@ type BatchSummary struct {
 
 // FrameCaptureSummary is returned by CmdFrameCapture.
 type FrameCaptureSummary struct {
-	CaptureID   uint64         `json:"capture_id"`
-	TimestampNS int64          `json:"ts_ns"`
-	Viewport    [2]int         `json:"viewport"`
-	Scale       float32        `json:"scale"`
-	PrimCount   int            `json:"prim_count"`
-	BatchCount  int            `json:"batch_count"`
-	LayerCount  int            `json:"layer_count"`
-	EarlyZPrims int            `json:"early_z_prims"`
-	DamageRects []Rect         `json:"damage_rects,omitempty"`
-	Layers      []LayerSummary `json:"layers,omitempty"`
-	Batches     []BatchSummary `json:"batches,omitempty"`
+	CaptureID          uint64         `json:"capture_id"`
+	TimestampNS        int64          `json:"ts_ns"`
+	Viewport           [2]int         `json:"viewport"`
+	Scale              float32        `json:"scale"`
+	PrimCount          int            `json:"prim_count"`
+	BatchCount         int            `json:"batch_count"`
+	LayerCount         int            `json:"layer_count"`
+	EarlyZPrims        int            `json:"early_z_prims"`
+	EarlyZActive       bool           `json:"early_z_active,omitempty"`
+	IndirectActive     bool           `json:"indirect_active,omitempty"`
+	IndirectGroups     int            `json:"indirect_groups,omitempty"`
+	IndirectSkipReason string         `json:"indirect_skip_reason,omitempty"`
+	DamageRects        []Rect         `json:"damage_rects,omitempty"`
+	Layers             []LayerSummary `json:"layers,omitempty"`
+	Batches            []BatchSummary `json:"batches,omitempty"`
 }
 
 // FrameCaptureDump exports detailed primitive, layer, batch, and damage state for one L0 capture.

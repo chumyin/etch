@@ -62,11 +62,16 @@ type metalIndirectSlot struct {
 	epoch      uint64
 	totalPrims int
 	groupCount int
+
+	directEpoch      uint64
+	directTotalPrims int
+	directGroupCount int
 }
 
 type metalIndirectState struct {
 	slots        [maxInFlight]metalIndirectSlot
 	epoch        uint64
+	directEpoch  uint64
 	totalBlocks  uint32
 	groupScratch []cullGroupGPU
 	metaScratch  []cullBlockMetaGPU
@@ -88,8 +93,12 @@ func (s *metalIndirectState) destroy() {
 		sl.epoch = 0
 		sl.totalPrims = 0
 		sl.groupCount = 0
+		sl.directEpoch = 0
+		sl.directTotalPrims = 0
+		sl.directGroupCount = 0
 	}
 	s.epoch = 0
+	s.directEpoch = 0
 }
 
 func (d *Device) ensureComputeCulling() error {
@@ -270,6 +279,36 @@ func indexedPSOKind(g scene.IndirectGroup, needDepth bool) psoKind {
 	}
 }
 
+// uploadDirectIndexed uploads PrimIndices and PrimDepths for mid-size scenes so
+// coalesced IndirectGroups can draw directly via drawPrimitives:baseInstance: without compute culling.
+func (r *Renderer) uploadDirectIndexed(slotIdx int, plan *scene.FramePlan) {
+	ind := &r.indirect
+	sl := &ind.slots[slotIdx]
+	nPrims := len(plan.PrimIndices)
+	nGroups := len(plan.IndirectGroups)
+	if nPrims == 0 || nGroups == 0 {
+		return
+	}
+	if plan.IndirectDirty || ind.directEpoch == 0 {
+		ind.directEpoch++
+	}
+	if sl.directEpoch != ind.directEpoch || sl.directTotalPrims != nPrims || sl.directGroupCount != nGroups {
+		sl.inIndices.ensure(r.dev.mtlDev, uint64(nPrims)*4)
+		copy(unsafe.Slice((*uint32)(sl.inIndices.ptr), nPrims), plan.PrimIndices)
+		sl.inDepths.ensure(r.dev.mtlDev, uint64(nPrims)*4)
+		depthsDst := unsafe.Slice((*float32)(sl.inDepths.ptr), nPrims)
+		if len(plan.PrimDepths) >= nPrims {
+			copy(depthsDst, plan.PrimDepths[:nPrims])
+		} else {
+			nCopy := copy(depthsDst, plan.PrimDepths)
+			clear(depthsDst[nCopy:])
+		}
+		sl.directEpoch = ind.directEpoch
+		sl.directTotalPrims = nPrims
+		sl.directGroupCount = nGroups
+	}
+}
+
 func (r *Renderer) encodeIndirectGroups(
 	enc id,
 	t mtlTargetInfo,
@@ -278,6 +317,7 @@ func (r *Renderer) encodeIndirectGroups(
 	res gpu.Resources,
 	scale float32,
 	stats *gpu.FrameStats,
+	direct bool,
 ) error {
 	slotIdx := r.curSlot
 	sl := &r.indirect.slots[slotIdx]
@@ -369,8 +409,13 @@ func (r *Renderer) encodeIndirectGroups(
 			r.fu.flags = hasClipMask
 			r.fu.depthStep = t.depthStep
 			r.bindFrameBuffers(enc, slotIdx, &r.slabs)
-			r.binds.vbufs[0] = uintptr(sl.outIndices.buf)
-			r.binds.vbufs[1] = uintptr(sl.outDepths.buf)
+			if direct {
+				r.binds.vbufs[0] = uintptr(sl.inIndices.buf)
+				r.binds.vbufs[1] = uintptr(sl.inDepths.buf)
+			} else {
+				r.binds.vbufs[0] = uintptr(sl.outIndices.buf)
+				r.binds.vbufs[1] = uintptr(sl.outDepths.buf)
+			}
 			r.binds.voffs[0], r.binds.voffs[1] = 0, 0
 			r.binds.setVertexBuffers(enc, 5, 2)
 			st.buffersBound = true
@@ -427,7 +472,16 @@ func (r *Renderer) encodeIndirectGroups(
 				continue
 			}
 			st.setScissorRect(enc, area)
-			msg3(enc, selDrawPrimitivesIndirect, uintptr(mtlPrimitiveTypeTriangleStrip), uintptr(sl.drawArgs.buf), argOff)
+			if direct {
+				msg5(enc, selDrawPrimitivesInstanced,
+					uintptr(mtlPrimitiveTypeTriangleStrip),
+					0, 4,
+					uintptr(g.Count),
+					uintptr(g.Start),
+				)
+			} else {
+				msg3(enc, selDrawPrimitivesIndirect, uintptr(mtlPrimitiveTypeTriangleStrip), uintptr(sl.drawArgs.buf), argOff)
+			}
 			stats.Draws++
 			stats.Instances += g.Count
 		}

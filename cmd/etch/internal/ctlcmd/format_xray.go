@@ -298,12 +298,19 @@ func formatFrameCaptureHuman(data json.RawMessage, st term.Styler, limit int) st
 	fmt.Fprintf(&b, "  %-12s %dx%d @ %.2gx\n",
 		st.Gray("viewport:"), capSummary.Viewport[0], capSummary.Viewport[1], capSummary.Scale,
 	)
-	fmt.Fprintf(&b, "  %-12s prims=%s  batches=%s  layers=%d  early_z=%d  damage=%d",
+	indirectSummary := "off"
+	if capSummary.IndirectActive {
+		indirectSummary = fmt.Sprintf("on(%d)", capSummary.IndirectGroups)
+	} else if capSummary.IndirectSkipReason != "" {
+		indirectSummary = fmt.Sprintf("off(%s)", capSummary.IndirectSkipReason)
+	}
+	fmt.Fprintf(&b, "  %-12s prims=%s  batches=%s  layers=%d  early_z=%d  indirect=%s  damage=%d",
 		st.Gray("counts:"),
 		st.Bold(fmt.Sprintf("%d", capSummary.PrimCount)),
 		st.Bold(fmt.Sprintf("%d", capSummary.BatchCount)),
 		capSummary.LayerCount,
 		capSummary.EarlyZPrims,
+		indirectSummary,
 		len(capSummary.DamageRects),
 	)
 	if len(capSummary.DamageRects) > 0 {

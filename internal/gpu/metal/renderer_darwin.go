@@ -748,6 +748,14 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 			orders = plan.EarlyZOrders
 			depthStep = 0.5 / float32(plan.EarlyZTotalPrims+2)
 		}
+		useDirectIndexed := !useTileCache && !useIndirect && plan.Flags&scene.PlanHasIndirect != 0 &&
+			len(plan.IndirectGroups) > 0 && len(plan.PrimIndices) >= 64 &&
+			len(plan.IndirectGroups) < len(batches) &&
+			(fullDamage || fullArea == 0 || dirtyArea*3 >= fullArea) &&
+			(plan.Flags&scene.PlanHasOpaqueEarlyZ == 0 || needDepth)
+		if useDirectIndexed {
+			r.uploadDirectIndexed(slotIdx, plan)
+		}
 		t := mtlTargetInfo{
 			tex:         targetTex,
 			stencilTex:  stencilTex,
@@ -763,8 +771,8 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 		var err error
 		if useTileCache {
 			enc, err = r.encodeMainWithTileCache(cmd, enc, t, &st, plan, res, scale, frame, &stats)
-		} else if useIndirect {
-			err = r.encodeIndirectGroups(enc, t, &st, plan, res, scale, &stats)
+		} else if useIndirect || useDirectIndexed {
+			err = r.encodeIndirectGroups(enc, t, &st, plan, res, scale, &stats, useDirectIndexed)
 		} else {
 			enc, err = r.encodeBatches(cmd, enc, t, &st, batches, plan, res, scale, frame, &stats)
 		}

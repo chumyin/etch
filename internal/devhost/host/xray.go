@@ -301,6 +301,12 @@ func buildFrameCaptureSummary(id uint64, tsNS int64, p *scene.FramePlan) ctl.Fra
 			sum.EarlyZPrims += int(eb.Range.Count)
 		}
 	}
+	sum.EarlyZActive = p.Flags&scene.PlanHasOpaqueEarlyZ != 0
+	sum.IndirectGroups = len(p.IndirectGroups)
+	sum.IndirectActive = p.Flags&scene.PlanHasIndirect != 0 && sum.IndirectGroups > 0
+	if !sum.IndirectActive {
+		sum.IndirectSkipReason = indirectSkipReason(p)
+	}
 
 	if len(p.DamageRects) > 0 {
 		sum.DamageRects = make([]ctl.Rect, 0, len(p.DamageRects))
@@ -385,6 +391,31 @@ func resolveBatchBlends(p *scene.FramePlan) []scene.BlendMode {
 	return blends
 }
 
+func indirectSkipReason(p *scene.FramePlan) string {
+	if p.Flags&scene.PlanHasPasses != 0 || len(p.Passes) > 0 {
+		return "passes_active"
+	}
+	src := p.Batches
+	if p.Flags&scene.PlanHasOpaqueEarlyZ != 0 && len(p.EarlyZBatches) > 0 && p.EarlyZTotalPrims > 0 {
+		src = p.EarlyZBatches
+	}
+	if len(src) < 16 {
+		return "too_few_batches"
+	}
+	for _, b := range src {
+		if b.Range.Count == 0 {
+			continue
+		}
+		if b.Shader == scene.ShaderBackdropBlur || b.Shader == scene.ShaderClipMask ||
+			b.Shader == scene.ShaderGlyphSubpixel || b.Clip == scene.ClipStencil ||
+			b.Flags&scene.BatchFlag3D != 0 ||
+			((b.Shader == scene.ShaderImage || b.Shader == scene.ShaderGlyphMask || b.Shader == scene.ShaderGlyphColor) && b.AtlasPage >= 64) {
+			return "unsupported_shader_or_clip"
+		}
+	}
+	return "insufficient_reduction"
+}
+
 func batchBreakReason(prev, cur scene.DrawBatch, prevBlend, curBlend scene.BlendMode) string {
 	if curBlend != prevBlend {
 		return "blend_change"
@@ -392,13 +423,25 @@ func batchBreakReason(prev, cur scene.DrawBatch, prevBlend, curBlend scene.Blend
 	if cur.Clip != prev.Clip {
 		return "clip_change"
 	}
-	if cur.Shader != prev.Shader || cur.AtlasKind != prev.AtlasKind || cur.AtlasPage != prev.AtlasPage {
+	if cur.Shader != prev.Shader {
 		return "kind_change"
 	}
-	if cur.LayerID != prev.LayerID || (cur.Flags&^scene.BatchFlagUnbounded) != (prev.Flags&^scene.BatchFlagUnbounded) {
+	if cur.AtlasKind != prev.AtlasKind {
+		return "atlas_kind_change"
+	}
+	if cur.AtlasPage != prev.AtlasPage {
+		return "atlas_page_change"
+	}
+	if cur.LayerID != prev.LayerID {
 		return "layer_change"
 	}
-	return "kind_change"
+	if (cur.Flags &^ scene.BatchFlagUnbounded) != (prev.Flags &^ scene.BatchFlagUnbounded) {
+		return "flags_change"
+	}
+	if cur.Range.Start != prev.Range.Start+prev.Range.Count {
+		return "slab_non_contiguous"
+	}
+	return "order_change"
 }
 
 func rectToCtlRect(r image.Rectangle) ctl.Rect {

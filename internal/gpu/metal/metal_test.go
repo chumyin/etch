@@ -2139,6 +2139,95 @@ func TestMetalSmallPartialDamageSkipsIndirectAndEarlyZParity(t *testing.T) {
 	}
 }
 
+func TestMetalDirectIndexedMidSizeScene(t *testing.T) {
+	const w, h = 256, 256
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	at := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 4})
+	slot0, _ := at.Alloc(16, 16, 1)
+	slot1, _ := at.Alloc(16, 16, 1)
+	px := make([]byte, 16*16)
+	for i := range px {
+		px[i] = 200
+	}
+	at.Put(slot0, px, 16)
+	at.Put(slot1, px, 16)
+
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.95, 0.95, 1, 1}})
+	pBg, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.08, 0.12, 0.22, 1}})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.RectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, pBg, 0),
+	})
+	for i := range 80 {
+		y := float32((i % 20) * 12)
+		x := float32((i / 20) * 60)
+		sl := slot0
+		if i%2 == 1 {
+			sl = slot1
+		}
+		sc.AllocChunk(0, int32(i+1), []scene.Primitive{
+			scene.InlineRectPrimitive(0, x+2, y+2, 20, 8, [4]float32{}, 0, scene.PackRGBA8(60, 140, 220, 255)),
+			scene.GlyphPrimitive(0, scene.AtlasMask, uint16(sl.Page), x+24, y+2, 8, 8, float32(sl.X), float32(sl.Y), 8, 8, 0, pInk),
+		})
+	}
+
+	res := gpu.Resources{MaskAtlas: at}
+	plan := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if plan.Flags&scene.PlanHasIndirect == 0 {
+		t.Fatalf("expected PlanHasIndirect set, flags=%v", plan.Flags)
+	}
+	if len(plan.PrimIndices) < 64 || len(plan.PrimIndices) >= 2048 {
+		t.Fatalf("expected mid-size PrimIndices in [64, 2048), got %d", len(plan.PrimIndices))
+	}
+
+	rDirect, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rDirect.Destroy()
+	statsDirect, err := rDirect.Render(plan, res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rDirect.indirect.epoch != 0 {
+		t.Fatalf("expected direct indexed path to skip compute cull (epoch=0), got %d", rDirect.indirect.epoch)
+	}
+	if rDirect.indirect.directEpoch != 1 {
+		t.Fatalf("expected directEpoch=1, got %d", rDirect.indirect.directEpoch)
+	}
+	if statsDirect.Draws != uint32(len(plan.IndirectGroups)) {
+		t.Fatalf("direct Draws = %d, want len(IndirectGroups)=%d (batches=%d)", statsDirect.Draws, len(plan.IndirectGroups), len(plan.Batches))
+	}
+	if statsDirect.Draws >= uint32(len(plan.Batches)) {
+		t.Fatalf("expected collapsed draws < batches (%d < %d)", statsDirect.Draws, len(plan.Batches))
+	}
+
+	rRef, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rRef.Destroy()
+	planRef := *plan
+	planRef.Flags &^= scene.PlanHasIndirect
+	if _, err := rRef.Render(&planRef, res); err != nil {
+		t.Fatal(err)
+	}
+
+	pixGot := make([]byte, w*h*4)
+	pixWant := make([]byte, w*h*4)
+	rDirect.Readback(pixGot)
+	rRef.Readback(pixWant)
+	if !bytes.Equal(pixGot, pixWant) {
+		t.Fatal("direct indexed mid-size frame pixel mismatch vs batch reference")
+	}
+}
+
 func TestMetalResetSessionReuploadsCollidingAtlasGen(t *testing.T) {
 	const w, h = 64, 64
 	dev, err := NewDevice()

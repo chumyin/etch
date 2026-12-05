@@ -141,10 +141,10 @@ func TestBuildFrameCaptureSummaryBreakReasonsAndLayers(t *testing.T) {
 		},
 		Batches: []scene.DrawBatch{
 			{Range: scene.SlabRange{Start: 0, Count: 2}, LayerID: 0, Shader: scene.ShaderSDF, Clip: scene.ClipNone},
-			{Range: scene.SlabRange{Start: 2, Count: 1}, LayerID: 0, Shader: scene.ShaderGlyphMask, Clip: scene.ClipNone},
-			{Range: scene.SlabRange{Start: 3, Count: 1}, LayerID: 1, Shader: scene.ShaderSDF, Clip: scene.ClipScissor},
-			{Range: scene.SlabRange{Start: 4, Count: 1}, LayerID: 2, Shader: scene.ShaderSDF, Clip: scene.ClipScissor},
-			{Range: scene.SlabRange{Start: 5, Count: 1}, LayerID: 3, Shader: scene.ShaderSDF, Clip: scene.ClipNone},
+			{Range: scene.SlabRange{Start: 2, Count: 1}, LayerID: 0, Shader: scene.ShaderGlyphMask, Clip: scene.ClipNone, AtlasKind: scene.AtlasMask, AtlasPage: 0},
+			{Range: scene.SlabRange{Start: 3, Count: 1}, LayerID: 1, Shader: scene.ShaderGlyphMask, Clip: scene.ClipScissor, AtlasKind: scene.AtlasMask, AtlasPage: 0},
+			{Range: scene.SlabRange{Start: 4, Count: 1}, LayerID: 2, Shader: scene.ShaderGlyphMask, Clip: scene.ClipScissor, AtlasKind: scene.AtlasMask, AtlasPage: 0},
+			{Range: scene.SlabRange{Start: 5, Count: 1}, LayerID: 3, Shader: scene.ShaderGlyphMask, Clip: scene.ClipScissor, AtlasKind: scene.AtlasMask, AtlasPage: 0},
 		},
 		Passes: []scene.PassNode{
 			{Kind: scene.PassIsolate, LayerID: 3, Blend: scene.BlendMultiply, OpStart: 0, OpCount: 1},
@@ -169,11 +169,38 @@ func TestBuildFrameCaptureSummaryBreakReasonsAndLayers(t *testing.T) {
 	if sum.Layers[0].PrimCount != 3 || sum.Layers[1].Clip != "scissor" || !sum.Layers[0].Visible {
 		t.Fatalf("unexpected layer summaries: %+v", sum.Layers)
 	}
+	if sum.IndirectSkipReason != "passes_active" {
+		t.Fatalf("expected IndirectSkipReason=passes_active, got %q", sum.IndirectSkipReason)
+	}
 
 	wantReasons := []string{"initial", "kind_change", "clip_change", "layer_change", "blend_change"}
 	for i, want := range wantReasons {
 		if sum.Batches[i].BreakReason != want {
 			t.Fatalf("batch[%d].BreakReason = %q, want %q", i, sum.Batches[i].BreakReason, want)
+		}
+	}
+
+	// Verify finer-grained break reasons (atlas_page_change, flags_change, slab_non_contiguous) and IndirectActive summary.
+	planDetailed := &scene.FramePlan{
+		Flags: scene.PlanHasIndirect | scene.PlanHasOpaqueEarlyZ,
+		IndirectGroups: []scene.IndirectGroup{
+			{Shader: scene.ShaderGlyphMask, Count: 4},
+		},
+		Batches: []scene.DrawBatch{
+			{Range: scene.SlabRange{Start: 0, Count: 2}, LayerID: 0, Shader: scene.ShaderGlyphMask, AtlasKind: scene.AtlasMask, AtlasPage: 0},
+			{Range: scene.SlabRange{Start: 2, Count: 1}, LayerID: 0, Shader: scene.ShaderGlyphMask, AtlasKind: scene.AtlasMask, AtlasPage: 1},
+			{Range: scene.SlabRange{Start: 3, Count: 1}, LayerID: 0, Shader: scene.ShaderGlyphMask, AtlasKind: scene.AtlasMask, AtlasPage: 1, Flags: scene.BatchFlagOpaque},
+			{Range: scene.SlabRange{Start: 10, Count: 1}, LayerID: 0, Shader: scene.ShaderGlyphMask, AtlasKind: scene.AtlasMask, AtlasPage: 1, Flags: scene.BatchFlagOpaque},
+		},
+	}
+	sumDet := buildFrameCaptureSummary(8, 10000, planDetailed)
+	if !sumDet.EarlyZActive || !sumDet.IndirectActive || sumDet.IndirectGroups != 1 || sumDet.IndirectSkipReason != "" {
+		t.Fatalf("unexpected EarlyZ/Indirect flags: %+v", sumDet)
+	}
+	wantDet := []string{"initial", "atlas_page_change", "flags_change", "slab_non_contiguous"}
+	for i, want := range wantDet {
+		if sumDet.Batches[i].BreakReason != want {
+			t.Fatalf("detailed batch[%d].BreakReason = %q, want %q", i, sumDet.Batches[i].BreakReason, want)
 		}
 	}
 }

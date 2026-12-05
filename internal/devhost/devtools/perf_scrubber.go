@@ -497,6 +497,16 @@ func shortBreakLabel(reason string) string {
 		return "kind"
 	case "blend_change":
 		return "blend"
+	case "atlas_kind_change":
+		return "atlas"
+	case "atlas_page_change":
+		return "page"
+	case "flags_change":
+		return "flags"
+	case "slab_non_contiguous":
+		return "slab"
+	case "order_change":
+		return "order"
 	default:
 		return strings.TrimSpace(reason)
 	}
@@ -515,7 +525,7 @@ func breakReasonColor(reason string) ui.Color {
 		return ColOrange
 	case "clip_change":
 		return ColAmber
-	case "kind_change":
+	case "kind_change", "atlas_kind_change", "atlas_page_change":
 		return ColViolet
 	case "blend_change":
 		return ColCoral
