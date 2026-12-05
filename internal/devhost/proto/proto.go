@@ -27,6 +27,10 @@ const (
 	// DefaultSHMSlotBytes is the size of each half of the double-buffered SHM ring.
 	DefaultSHMSlotBytes = 8 * 1024 * 1024
 
+	// DefaultMaxVaultValueBytes and DefaultMaxVaultTotalBytes cap Session State Vault entries.
+	DefaultMaxVaultValueBytes = 16 * 1024 * 1024
+	DefaultMaxVaultTotalBytes = 64 * 1024 * 1024
+
 	frameMagic      uint32 = 0x45544448 // "ETDH"
 	maxPayloadBytes        = 64 * 1024 * 1024
 )
@@ -55,6 +59,10 @@ const (
 	MsgSyncReply
 	MsgDragDone
 	MsgQuit
+	MsgStatePut
+	MsgStateGet
+	MsgStateReply
+	MsgStateClear
 )
 
 // Listen opens a local IPC listener for addr (Unix socket path on Unix, TCP on Windows or tcp://).
@@ -985,6 +993,158 @@ func DecodeSyncReply(src []byte) (SyncReply, error) {
 		DragOp:  transfer.Operation(binary.LittleEndian.Uint32(src[9:13])),
 		Bool:    src[13] != 0,
 	}, nil
+}
+
+// StateEntry is a single key/value record stored in the host Session State Vault.
+type StateEntry struct {
+	Key   string
+	Value []byte
+}
+
+// StatePut upserts or deletes a Session State Vault key from Process B -> Process A.
+type StatePut struct {
+	Key    string
+	Value  []byte
+	Delete bool
+}
+
+// StateGet queries one key or all keys (All == true) from the Session State Vault.
+type StateGet struct {
+	ReqID uint64
+	All   bool
+	Key   string
+}
+
+// StateReply returns matching entries from the host Session State Vault.
+type StateReply struct {
+	ReqID   uint64
+	Found   bool
+	Entries []StateEntry
+}
+
+func AppendStatePut(dst []byte, p StatePut) []byte {
+	dst = append(dst, boolToByte(p.Delete))
+	dst = appendStr(dst, p.Key)
+	return appendBytes(dst, p.Value)
+}
+
+func EncodeStatePut(p StatePut) []byte {
+	return AppendStatePut(make([]byte, 0, 9+len(p.Key)+len(p.Value)), p)
+}
+
+func DecodeStatePut(src []byte) (StatePut, error) {
+	if len(src) < 9 {
+		return StatePut{}, ErrBadPayload
+	}
+	del := src[0] != 0
+	off := 1
+	key, ok := readStr(src, &off)
+	if !ok {
+		return StatePut{}, ErrBadPayload
+	}
+	val, ok := readBytesCopy(src, &off)
+	if !ok || off != len(src) {
+		return StatePut{}, ErrBadPayload
+	}
+	return StatePut{Key: key, Value: val, Delete: del}, nil
+}
+
+func AppendStateGet(dst []byte, g StateGet) []byte {
+	dst = binary.LittleEndian.AppendUint64(dst, g.ReqID)
+	dst = append(dst, boolToByte(g.All))
+	return appendStr(dst, g.Key)
+}
+
+func EncodeStateGet(g StateGet) []byte {
+	return AppendStateGet(make([]byte, 0, 13+len(g.Key)), g)
+}
+
+func DecodeStateGet(src []byte) (StateGet, error) {
+	if len(src) < 13 {
+		return StateGet{}, ErrBadPayload
+	}
+	reqID := binary.LittleEndian.Uint64(src[0:8])
+	all := src[8] != 0
+	off := 9
+	key, ok := readStr(src, &off)
+	if !ok || off != len(src) {
+		return StateGet{}, ErrBadPayload
+	}
+	return StateGet{ReqID: reqID, All: all, Key: key}, nil
+}
+
+func AppendStateReply(dst []byte, r StateReply) []byte {
+	dst = binary.LittleEndian.AppendUint64(dst, r.ReqID)
+	dst = append(dst, boolToByte(r.Found))
+	dst = binary.LittleEndian.AppendUint32(dst, uint32(len(r.Entries)))
+	for i := range r.Entries {
+		dst = appendStr(dst, r.Entries[i].Key)
+		dst = appendBytes(dst, r.Entries[i].Value)
+	}
+	return dst
+}
+
+func EncodeStateReply(r StateReply) []byte {
+	n := 13
+	for i := range r.Entries {
+		n += 8 + len(r.Entries[i].Key) + len(r.Entries[i].Value)
+	}
+	return AppendStateReply(make([]byte, 0, n), r)
+}
+
+func DecodeStateReply(src []byte) (StateReply, error) {
+	if len(src) < 13 {
+		return StateReply{}, ErrBadPayload
+	}
+	reqID := binary.LittleEndian.Uint64(src[0:8])
+	found := src[8] != 0
+	cnt := int(binary.LittleEndian.Uint32(src[9:13]))
+	off := 13
+	if cnt < 0 || off+cnt*8 > len(src) {
+		return StateReply{}, ErrBadPayload
+	}
+	var entries []StateEntry
+	if cnt > 0 {
+		entries = make([]StateEntry, cnt)
+		for i := range entries {
+			k, ok := readStr(src, &off)
+			if !ok {
+				return StateReply{}, ErrBadPayload
+			}
+			v, ok := readBytesCopy(src, &off)
+			if !ok {
+				return StateReply{}, ErrBadPayload
+			}
+			entries[i] = StateEntry{Key: k, Value: v}
+		}
+	}
+	if off != len(src) {
+		return StateReply{}, ErrBadPayload
+	}
+	return StateReply{ReqID: reqID, Found: found, Entries: entries}, nil
+}
+
+func appendBytes(dst, b []byte) []byte {
+	dst = binary.LittleEndian.AppendUint32(dst, uint32(len(b)))
+	return append(dst, b...)
+}
+
+func readBytesCopy(src []byte, off *int) ([]byte, bool) {
+	if *off+4 > len(src) {
+		return nil, false
+	}
+	n := int(binary.LittleEndian.Uint32(src[*off : *off+4]))
+	*off += 4
+	if n < 0 || n > maxPayloadBytes || *off+n > len(src) {
+		return nil, false
+	}
+	if n == 0 {
+		return nil, true
+	}
+	cp := make([]byte, n)
+	copy(cp, src[*off:*off+n])
+	*off += n
+	return cp, true
 }
 
 func appendStr(dst []byte, s string) []byte {

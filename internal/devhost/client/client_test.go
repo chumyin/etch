@@ -87,6 +87,8 @@ type mockHost struct {
 	dstRes   gpu.Resources
 	lastSlot int32
 	lastFull bool
+	vaultMu  sync.Mutex
+	vault    map[string][]byte
 	errCh    chan error
 }
 
@@ -120,6 +122,7 @@ func startMockHost(tb testing.TB, shmSlotSize int) *mockHost {
 			ShapeAtlas: atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 64, MaxPageSize: 256, MaxPages: 8, LazyFirstPage: true}),
 			ColorAtlas: atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 64, MaxPageSize: 256, MaxPages: 8, LazyFirstPage: true}),
 		},
+		vault: make(map[string][]byte),
 		errCh: make(chan error, 1),
 	}
 
@@ -225,6 +228,44 @@ func (h *mockHost) serve() {
 				h.errCh <- werr
 				return
 			}
+		case proto.MsgStatePut:
+			sp, err := proto.DecodeStatePut(payload)
+			if err == nil {
+				h.vaultMu.Lock()
+				if sp.Delete {
+					delete(h.vault, sp.Key)
+				} else {
+					h.vault[sp.Key] = append([]byte(nil), sp.Value...)
+				}
+				h.vaultMu.Unlock()
+			}
+		case proto.MsgStateGet:
+			sg, err := proto.DecodeStateGet(payload)
+			if err == nil {
+				rep := proto.StateReply{ReqID: sg.ReqID}
+				h.vaultMu.Lock()
+				if sg.All {
+					rep.Found = len(h.vault) > 0
+					for k, v := range h.vault {
+						rep.Entries = append(rep.Entries, proto.StateEntry{Key: k, Value: append([]byte(nil), v...)})
+					}
+				} else if v, ok := h.vault[sg.Key]; ok {
+					rep.Found = true
+					rep.Entries = []proto.StateEntry{{Key: sg.Key, Value: append([]byte(nil), v...)}}
+				}
+				h.vaultMu.Unlock()
+				h.fwMu.Lock()
+				werr := h.fw.WriteFrame(proto.MsgStateReply, proto.EncodeStateReply(rep))
+				h.fwMu.Unlock()
+				if werr != nil {
+					h.errCh <- werr
+					return
+				}
+			}
+		case proto.MsgStateClear:
+			h.vaultMu.Lock()
+			clear(h.vault)
+			h.vaultMu.Unlock()
 		case proto.MsgQuit:
 			h.errCh <- nil
 			return
@@ -430,4 +471,56 @@ func TestClientSurfaceEventSyncReplyAndConcurrentQuit(t *testing.T) {
 		}
 	}
 	t.Fatal("timed out waiting for SurfaceEvent -> SyncReply round-trip")
+}
+
+func TestClientStateVaultRoundTrip(t *testing.T) {
+	h := startMockHost(t, 4096)
+	b := NewBackend(h.addr)
+	if err := b.Init(&testAppHandler{}, driver.AppOptions{Name: "vault-client"}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if ActiveBackend() != b {
+		t.Fatalf("expected ActiveBackend() == b, got %v", ActiveBackend())
+	}
+	defer func() {
+		b.Quit()
+		if ActiveBackend() != nil {
+			t.Fatalf("expected ActiveBackend() == nil after Quit")
+		}
+	}()
+
+	if err := b.StatePut("tab", []byte(`"billing"`)); err != nil {
+		t.Fatalf("StatePut tab: %v", err)
+	}
+	if err := b.StatePut("scroll", []byte{1, 2, 3, 4}); err != nil {
+		t.Fatalf("StatePut scroll: %v", err)
+	}
+
+	got, found, err := b.StateGet("tab")
+	if err != nil || !found || string(got) != `"billing"` {
+		t.Fatalf("StateGet tab: got=%q found=%v err=%v", got, found, err)
+	}
+	if _, found, err := b.StateGet("missing"); err != nil || found {
+		t.Fatalf("StateGet missing: found=%v err=%v", found, err)
+	}
+
+	if err := b.StatePut("tab", []byte(`"security"`)); err != nil {
+		t.Fatalf("StatePut overwrite: %v", err)
+	}
+	if err := b.StateDelete("scroll"); err != nil {
+		t.Fatalf("StateDelete scroll: %v", err)
+	}
+
+	all, err := b.StateGetAll()
+	if err != nil || len(all) != 1 || string(all["tab"]) != `"security"` {
+		t.Fatalf("StateGetAll: got=%v err=%v", all, err)
+	}
+
+	if err := b.StateClear(); err != nil {
+		t.Fatalf("StateClear: %v", err)
+	}
+	allAfter, err := b.StateGetAll()
+	if err != nil || len(allAfter) != 0 {
+		t.Fatalf("expected empty vault after clear, got=%v err=%v", allAfter, err)
+	}
 }

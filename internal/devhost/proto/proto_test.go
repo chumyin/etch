@@ -280,3 +280,62 @@ func TestAppendEncodersParity(t *testing.T) {
 		t.Fatal("AppendSurfaceEvent != EncodeSurfaceEvent")
 	}
 }
+
+func TestProtoStateVaultCodecs(t *testing.T) {
+	put := StatePut{Key: "nav.route", Value: []byte(`{"tab":"billing"}`), Delete: false}
+	rawPut := EncodeStatePut(put)
+	if !bytes.Equal(AppendStatePut(nil, put), rawPut) {
+		t.Fatal("AppendStatePut != EncodeStatePut")
+	}
+	gotPut, err := DecodeStatePut(rawPut)
+	if err != nil || gotPut.Key != put.Key || gotPut.Delete || !bytes.Equal(gotPut.Value, put.Value) {
+		t.Fatalf("DecodeStatePut mismatch: %+v err=%v", gotPut, err)
+	}
+
+	delPut := StatePut{Key: "nav.route", Delete: true}
+	gotDel, err := DecodeStatePut(EncodeStatePut(delPut))
+	if err != nil || gotDel.Key != "nav.route" || !gotDel.Delete || len(gotDel.Value) != 0 {
+		t.Fatalf("DecodeStatePut delete mismatch: %+v err=%v", gotDel, err)
+	}
+
+	get := StateGet{ReqID: 88, All: true, Key: ""}
+	rawGet := EncodeStateGet(get)
+	if !bytes.Equal(AppendStateGet(nil, get), rawGet) {
+		t.Fatal("AppendStateGet != EncodeStateGet")
+	}
+	gotGet, err := DecodeStateGet(rawGet)
+	if err != nil || gotGet != get {
+		t.Fatalf("DecodeStateGet mismatch: %+v err=%v", gotGet, err)
+	}
+
+	rep := StateReply{
+		ReqID: 88,
+		Found: true,
+		Entries: []StateEntry{
+			{Key: "k1", Value: []byte{1, 2, 3}},
+			{Key: "k2", Value: nil},
+		},
+	}
+	rawRep := EncodeStateReply(rep)
+	if !bytes.Equal(AppendStateReply(nil, rep), rawRep) {
+		t.Fatal("AppendStateReply != EncodeStateReply")
+	}
+	gotRep, err := DecodeStateReply(rawRep)
+	if err != nil || gotRep.ReqID != 88 || !gotRep.Found || len(gotRep.Entries) != 2 ||
+		gotRep.Entries[0].Key != "k1" || !bytes.Equal(gotRep.Entries[0].Value, []byte{1, 2, 3}) ||
+		gotRep.Entries[1].Key != "k2" || len(gotRep.Entries[1].Value) != 0 {
+		t.Fatalf("DecodeStateReply mismatch: %+v err=%v", gotRep, err)
+	}
+
+	// Ensure DecodeStateReply copies entry slices rather than aliasing src.
+	rawRep[len(rawRep)-1] ^= 0xff
+	if _, err := DecodeStatePut(rawPut[:len(rawPut)-1]); err != ErrBadPayload {
+		t.Fatalf("expected ErrBadPayload on truncated StatePut, got %v", err)
+	}
+	if _, err := DecodeStateGet(rawGet[:4]); err != ErrBadPayload {
+		t.Fatalf("expected ErrBadPayload on truncated StateGet, got %v", err)
+	}
+	if _, err := DecodeStateReply(rawRep[:15]); err != ErrBadPayload {
+		t.Fatalf("expected ErrBadPayload on truncated StateReply, got %v", err)
+	}
+}

@@ -16,7 +16,15 @@ import (
 	"github.com/ekesti/etch/internal/os/stub"
 )
 
-var errClosed = errors.New("devhost/client: connection closed")
+var (
+	errClosed    = errors.New("devhost/client: connection closed")
+	activeClient atomic.Pointer[Backend]
+)
+
+// ActiveBackend returns the currently initialized live-host client backend, if any.
+func ActiveBackend() *Backend {
+	return activeClient.Load()
+}
 
 type rpcResult struct {
 	kind    proto.MsgKind
@@ -50,10 +58,13 @@ type Backend struct {
 
 	initMu      sync.Mutex
 	pendingWait map[proto.MsgKind]chan rpcResult
-	ackWaitMu   sync.Mutex
-	fastAckSeq  uint64
-	fastAckCh   chan proto.FrameAck
-	frameWait   map[uint64]chan proto.FrameAck
+	ackWaitMu    sync.Mutex
+	fastAckSeq   uint64
+	fastAckCh    chan proto.FrameAck
+	frameWait    map[uint64]chan proto.FrameAck
+	stateMu      sync.Mutex
+	nextStateReq uint64
+	stateWait    map[uint64]chan proto.StateReply
 
 	signalCh chan struct{}
 	wakeCh   chan struct{}
@@ -76,6 +87,7 @@ func NewBackend(addr string) *Backend {
 		wins:        make(map[uint32]*remoteWindow),
 		pendingWait: make(map[proto.MsgKind]chan rpcResult),
 		frameWait:   make(map[uint64]chan proto.FrameAck),
+		stateWait:   make(map[uint64]chan proto.StateReply),
 		signalCh:    make(chan struct{}, 1),
 		wakeCh:      make(chan struct{}, 1),
 		evCh:        make(chan incomingMsg, 256),
@@ -134,6 +146,7 @@ func (b *Backend) Init(h driver.AppHandler, opts driver.AppOptions) error {
 			b.shmMu.Unlock()
 		}
 	}
+	activeClient.Store(b)
 	return nil
 }
 
@@ -216,6 +229,7 @@ func (b *Backend) closeConn() {
 	if b.closed.Swap(true) {
 		return
 	}
+	activeClient.CompareAndSwap(b, nil)
 	if b.conn != nil {
 		_ = b.conn.Close()
 	}
@@ -269,6 +283,128 @@ func (b *Backend) writeSyncReply(sr proto.SyncReply) error {
 	return b.writer.WriteFrame(proto.MsgSyncReply, b.writeScratch)
 }
 
+// StatePut stores val under key in Process A's persistent Session State Vault.
+func (b *Backend) StatePut(key string, val []byte) error {
+	if key == "" {
+		return errors.New("devhost/client: empty state vault key")
+	}
+	if b == nil || b.closed.Load() {
+		return errClosed
+	}
+	b.sendMu.Lock()
+	defer b.sendMu.Unlock()
+	if b.writer == nil {
+		return errClosed
+	}
+	b.writeScratch = proto.AppendStatePut(b.writeScratch[:0], proto.StatePut{Key: key, Value: val})
+	return b.writer.WriteFrame(proto.MsgStatePut, b.writeScratch)
+}
+
+// StateDelete removes key from Process A's persistent Session State Vault.
+func (b *Backend) StateDelete(key string) error {
+	if key == "" {
+		return nil
+	}
+	if b == nil || b.closed.Load() {
+		return errClosed
+	}
+	b.sendMu.Lock()
+	defer b.sendMu.Unlock()
+	if b.writer == nil {
+		return errClosed
+	}
+	b.writeScratch = proto.AppendStatePut(b.writeScratch[:0], proto.StatePut{Key: key, Delete: true})
+	return b.writer.WriteFrame(proto.MsgStatePut, b.writeScratch)
+}
+
+// StateClear empties Process A's persistent Session State Vault.
+func (b *Backend) StateClear() error {
+	if b == nil {
+		return errClosed
+	}
+	return b.writeMsg(proto.MsgStateClear, nil)
+}
+
+// StateGet fetches key from Process A's persistent Session State Vault.
+func (b *Backend) StateGet(key string) ([]byte, bool, error) {
+	if key == "" {
+		return nil, false, nil
+	}
+	rep, err := b.queryStateVault(false, key)
+	if err != nil {
+		return nil, false, err
+	}
+	if !rep.Found || len(rep.Entries) == 0 {
+		return nil, false, nil
+	}
+	return rep.Entries[0].Value, true, nil
+}
+
+// StateGetAll fetches all entries stored in Process A's persistent Session State Vault.
+func (b *Backend) StateGetAll() (map[string][]byte, error) {
+	rep, err := b.queryStateVault(true, "")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]byte, len(rep.Entries))
+	for _, e := range rep.Entries {
+		out[e.Key] = e.Value
+	}
+	return out, nil
+}
+
+func (b *Backend) queryStateVault(all bool, key string) (proto.StateReply, error) {
+	if b == nil || b.closed.Load() {
+		return proto.StateReply{}, errClosed
+	}
+	ch := make(chan proto.StateReply, 1)
+	b.stateMu.Lock()
+	b.nextStateReq++
+	reqID := b.nextStateReq
+	b.stateWait[reqID] = ch
+	b.stateMu.Unlock()
+
+	b.sendMu.Lock()
+	var werr error
+	if b.writer == nil {
+		werr = errClosed
+	} else {
+		b.writeScratch = proto.AppendStateGet(b.writeScratch[:0], proto.StateGet{
+			ReqID: reqID,
+			All:   all,
+			Key:   key,
+		})
+		werr = b.writer.WriteFrame(proto.MsgStateGet, b.writeScratch)
+	}
+	b.sendMu.Unlock()
+	if werr != nil {
+		b.stateMu.Lock()
+		delete(b.stateWait, reqID)
+		b.stateMu.Unlock()
+		return proto.StateReply{}, werr
+	}
+
+	t := time.NewTimer(2 * time.Second)
+	defer t.Stop()
+	select {
+	case rep, ok := <-ch:
+		if !ok {
+			return proto.StateReply{}, errClosed
+		}
+		return rep, nil
+	case <-b.quitCh:
+		b.stateMu.Lock()
+		delete(b.stateWait, reqID)
+		b.stateMu.Unlock()
+		return proto.StateReply{}, errClosed
+	case <-t.C:
+		b.stateMu.Lock()
+		delete(b.stateWait, reqID)
+		b.stateMu.Unlock()
+		return proto.StateReply{}, errors.New("devhost/client: state vault query timed out")
+	}
+}
+
 func (b *Backend) writeJSON(kind proto.MsgKind, v any) error {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -313,6 +449,13 @@ func (b *Backend) readLoop() {
 		b.fastAckCh = nil
 		clear(b.frameWait)
 		b.ackWaitMu.Unlock()
+
+		b.stateMu.Lock()
+		for id, ch := range b.stateWait {
+			delete(b.stateWait, id)
+			close(ch)
+		}
+		b.stateMu.Unlock()
 
 		b.quitOnce.Do(func() {
 			close(b.quitCh)
@@ -361,6 +504,16 @@ func (b *Backend) readLoop() {
 				case b.evCh <- incomingMsg{kind: proto.MsgSurfaceEvent, surface: ev}:
 				case <-b.quitCh:
 					return
+				}
+			}
+		case proto.MsgStateReply:
+			if rep, err := proto.DecodeStateReply(payload); err == nil {
+				b.stateMu.Lock()
+				ch := b.stateWait[rep.ReqID]
+				delete(b.stateWait, rep.ReqID)
+				b.stateMu.Unlock()
+				if ch != nil {
+					ch <- rep
 				}
 			}
 		case proto.MsgQuit:
