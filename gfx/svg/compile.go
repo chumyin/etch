@@ -531,7 +531,11 @@ func (c *compiler) compileShape(n *xmlNode, vp geom.RectF, fontPx float64, overr
 
 	var expandedStrokePath paint.Path
 	hasStroke := (strokePaint.hasColor || strokePaint.hasGrad) && strokeStyle.Width > 0
-	if hasStroke && NeedsStrokeExpansion(strokeStyle) {
+	useExpanded := hasStroke && NeedsStrokeExpansion(strokeStyle)
+	if useExpanded && strokeStyle.Cap == CapRound && len(normalizeDashArray(strokeStyle.DashArray)) == 0 && !pathHasJoins(cmds) {
+		useExpanded = false
+	}
+	if useExpanded {
 		exp := ExpandStroke(cmds, strokeStyle)
 		if len(exp) == 0 {
 			hasStroke = false
@@ -1298,6 +1302,26 @@ func parseTextAnchor(s string) textAnchor {
 	default:
 		return anchorStart
 	}
+}
+
+func pathHasJoins(cmds []paint.PathCmd) bool {
+	segsInSubpath := 0
+	for _, c := range cmds {
+		switch c.Op {
+		case paint.PathMove:
+			segsInSubpath = 0
+		case paint.PathLine, paint.PathQuad, paint.PathCubic:
+			segsInSubpath++
+			if segsInSubpath > 1 {
+				return true
+			}
+		case paint.PathClose:
+			if segsInSubpath > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func parsePaintOrder(s string) [3]string {
