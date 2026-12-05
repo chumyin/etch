@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/collection"
 	"github.com/ekesti/etch/kit/focus"
@@ -344,5 +345,79 @@ func TestSelectStationaryRepeatedToggleWithFrameBetweenDownAndUp(t *testing.T) {
 	clickHold(50, 22, 1)
 	if !isSelectOpen() {
 		t.Fatal("expected Select to open on next click after drag-off release")
+	}
+}
+
+func TestListboxCallerRootPropsPreservedAcrossPointerDownAndSelection(t *testing.T) {
+	items := []string{
+		"Short Title",
+		"Very Long Unwrapped Article Title That Must Wrap Inside Fill Width",
+		"Third Item",
+	}
+	active := ui.NewState(items[0])
+	var bounds [3]geom.RectF
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Col(c).Size(ui.Px(260), ui.Px(300)).Body(func() {
+			collection.Listbox(c.KeyStr("list"), active, items, func(c *ui.Ctx, h ui.Handle, item string, st collection.ListboxItemState[string]) {
+				idx := st.Index
+				h.Size(ui.Fill, ui.Hug).Pad(ui.PadAll(8)).
+					OnLayout(func(b, _ geom.RectF) { bounds[idx] = b }).
+					Body(func() {
+						ui.Text(c, item, text.Style{Size: 13})
+					})
+			}, collection.ListboxOpts[string]{
+				Orientation:   focus.Vertical,
+				SelectionMode: focus.SelectionSingle,
+			}).Size(ui.Fill, ui.Hug).Pad(ui.Edge{Left: 10, Right: 12, Top: 10, Bottom: 10}).Gap(6)
+		})
+	}, uitest.TestViewOptions{Width: 260, Height: 300, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	checkLayout := func(step string) {
+		t.Helper()
+		if bounds[0].X != 10 || bounds[0].W != 238 {
+			t.Fatalf("%s: item0 bounds=%+v, want X=10 W=238 (caller Pad/Fill lost)", step, bounds[0])
+		}
+		if bounds[1].X != 10 || bounds[1].W != 238 {
+			t.Fatalf("%s: item1 bounds=%+v, want X=10 W=238 (caller Pad/Fill lost)", step, bounds[1])
+		}
+		gap := bounds[1].Y - (bounds[0].Y + bounds[0].H)
+		if gap < 5.5 || gap > 6.5 {
+			t.Fatalf("%s: gap between item0 and item1 = %.2f, want 6 (caller Gap lost)", step, gap)
+		}
+	}
+
+	checkLayout("initial")
+
+	// PointerDown triggers OnFocus -> focusedIdx.Set() without rebuilding parent scope.
+	// Caller-chained Size/Pad/Gap on Listbox root must remain intact on this frame.
+	tv.SendEvent(input.SurfaceEvent{
+		Kind:    input.PointerDown,
+		X:       bounds[1].X + 20,
+		Y:       bounds[1].Y + 10,
+		Button:  0,
+		Buttons: 1,
+		Clicks:  1,
+	})
+	tv.StepFrame(16 * time.Millisecond)
+	checkLayout("after PointerDown")
+
+	tv.SendEvent(input.SurfaceEvent{
+		Kind:    input.PointerUp,
+		X:       bounds[1].X + 20,
+		Y:       bounds[1].Y + 10,
+		Button:  0,
+		Buttons: 0,
+		Clicks:  1,
+	})
+	tv.StepFrame(32 * time.Millisecond)
+	checkLayout("after PointerUp")
+	if active.Peek() != items[1] {
+		t.Fatalf("active after click = %q, want %q", active.Peek(), items[1])
 	}
 }
