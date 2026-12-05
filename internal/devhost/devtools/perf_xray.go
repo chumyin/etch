@@ -1408,7 +1408,7 @@ func renderJankWaterfallDetailCard(c *ui.Ctx, st *Store, subView *ui.State[perfS
 		Pad(ui.PadXY(10, 9)).
 		Gap(7).
 		Radius(CtrlRadius).
-		Border(ui.Border{Sides: [4]float32{2, 1, 1, 1}, Color: ColCoral.WithAlpha(0.75)}).
+		Border(ui.Border{Width: 1, Color: ColCoral.WithAlpha(0.75)}).
 		Access(ui.Access{
 			Role:   input.RoleGroup,
 			Label:  fmt.Sprintf("Jank Waterfall Frame %d", entry.Seq),
