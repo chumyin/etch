@@ -9,10 +9,16 @@ import (
 	"sync"
 	"time"
 
-	_ "github.com/ekesti/etch/internal/devhost/client"
+	devclient "github.com/ekesti/etch/internal/devhost/client"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
+)
+
+const (
+	vaultStatePrefix  = "etch.state."
+	vaultWindowPrefix = "etch.win."
+	devRestoreTTL     = 3 * time.Second
 )
 
 type devReloadSnapshot struct {
@@ -21,10 +27,11 @@ type devReloadSnapshot struct {
 }
 
 type reloadHookEntry struct {
-	id      uint64
-	key     string
-	save    func() ([]byte, error)
-	restore func([]byte) error
+	id       uint64
+	key      string
+	save     func() ([]byte, error)
+	restore  func([]byte) error
+	hydrated bool
 }
 
 type devWindowInfo struct {
@@ -41,16 +48,23 @@ type devWindowInfo struct {
 }
 
 var (
-	devMu         sync.Mutex
-	devNextHookID uint64
-	devHooks      []reloadHookEntry
-	devLoaded     bool
-	devPending    devReloadSnapshot
-	devCtlUnsubs  []func()
+	devNowFn = time.Now
+
+	devMu              sync.Mutex
+	devNextHookID      uint64
+	devHooks           []reloadHookEntry
+	devLoadedStatePath string
+	devPendingAt       time.Time
+	devPendingState    map[string][]byte
+	devPendingWindows  map[string]WindowState
+	devVaultHydrated   bool
+	devClaimedKeys     map[string]struct{}
+	devClaimedWindows  map[string]struct{}
+	devCtlUnsubs       []func()
 )
 
 // IsDev reports whether the process is running under an Etch dev session
-// (ETCH_DEV=1, ETCH_DEV_CTL non-empty, or ETCH_DEV_STATE non-empty).
+// (ETCH_DEV=1, ETCH_DEV_CTL non-empty, ETCH_DEV_STATE non-empty, or ETCH_DEV_HOST non-empty).
 func IsDev() bool {
 	if os.Getenv("ETCH_DEV") == "1" {
 		return true
@@ -61,43 +75,43 @@ func IsDev() bool {
 	if strings.TrimSpace(os.Getenv("ETCH_DEV_STATE")) != "" {
 		return true
 	}
+	if strings.TrimSpace(os.Getenv("ETCH_DEV_HOST")) != "" {
+		return true
+	}
 	return false
 }
 
 // OnReload registers state save/restore callbacks keyed by key for dev-mode
-// state-handover restarts. If saved state for key was provided via
-// ETCH_DEV_STATE at startup, restore is called once immediately.
+// state-handover restarts. If saved state for key is pending from ETCH_DEV_STATE
+// or the live Host State Vault (and has not yet been claimed or expired), restore
+// is invoked once immediately.
 // Outside dev mode (IsDev() == false), OnReload is a cheap registration with zero
 // timers, goroutines, or background I/O. Returns an idempotent unregister func.
 func OnReload(key string, save func() ([]byte, error), restore func([]byte) error) func() {
 	if key == "" {
 		return func() {}
 	}
-	var initialRaw json.RawMessage
+	var (
+		initialRaw []byte
+		claimed    bool
+	)
 	if IsDev() {
-		ensureDevStateLoaded()
-		devMu.Lock()
-		if len(devPending.State) > 0 {
-			if raw, ok := devPending.State[key]; ok {
-				initialRaw = raw
-				delete(devPending.State, key)
-			}
-		}
-		devMu.Unlock()
+		initialRaw, claimed = claimDevStatePayload(key)
 	}
 
 	devMu.Lock()
 	devNextHookID++
 	id := devNextHookID
 	devHooks = append(devHooks, reloadHookEntry{
-		id:      id,
-		key:     key,
-		save:    save,
-		restore: restore,
+		id:       id,
+		key:      key,
+		save:     save,
+		restore:  restore,
+		hydrated: claimed,
 	})
 	devMu.Unlock()
 
-	if len(initialRaw) > 0 && restore != nil {
+	if claimed && len(initialRaw) > 0 && restore != nil {
 		_ = restore(initialRaw)
 	}
 
@@ -116,27 +130,189 @@ func OnReload(key string, save func() ([]byte, error), restore func([]byte) erro
 	}
 }
 
-func ensureDevStateLoaded() {
-	devMu.Lock()
-	if devLoaded {
-		devMu.Unlock()
+func expireDevPendingLocked(now time.Time) {
+	if devPendingAt.IsZero() || now.Sub(devPendingAt) <= devRestoreTTL {
 		return
 	}
-	devLoaded = true
+	devPendingState = nil
+	devPendingWindows = nil
+	devPendingAt = time.Time{}
+}
+
+func ensureDevStateLoaded() {
 	statePath := strings.TrimSpace(os.Getenv("ETCH_DEV_STATE"))
 	if statePath == "" {
+		return
+	}
+	devMu.Lock()
+	if statePath == devLoadedStatePath {
 		devMu.Unlock()
 		return
 	}
+	devLoadedStatePath = statePath
 	data, err := os.ReadFile(statePath)
 	_ = os.Remove(statePath)
 	if err == nil && len(data) > 0 {
 		var snap devReloadSnapshot
 		if json.Unmarshal(data, &snap) == nil {
-			devPending = snap
+			if len(snap.State) > 0 {
+				if devPendingState == nil {
+					devPendingState = make(map[string][]byte, len(snap.State))
+				}
+				for k, raw := range snap.State {
+					if _, already := devClaimedKeys[k]; already {
+						continue
+					}
+					devPendingState[k] = append([]byte(nil), raw...)
+				}
+			}
+			if len(snap.Windows) > 0 {
+				if devPendingWindows == nil {
+					devPendingWindows = make(map[string]WindowState, len(snap.Windows))
+				}
+				for k, ws := range snap.Windows {
+					if _, already := devClaimedWindows[k]; already {
+						continue
+					}
+					devPendingWindows[k] = ws
+				}
+			}
+			if len(snap.State) > 0 || len(snap.Windows) > 0 {
+				devPendingAt = devNowFn()
+			}
 		}
 	}
 	devMu.Unlock()
+}
+
+func hydrateDevHooksFromVault() {
+	b := devclient.ActiveBackend()
+	if b == nil {
+		return
+	}
+	devMu.Lock()
+	if devVaultHydrated {
+		devMu.Unlock()
+		return
+	}
+	devMu.Unlock()
+
+	all, err := b.StateGetAll()
+	if err != nil {
+		return
+	}
+
+	type pendingInvoke struct {
+		restore func([]byte) error
+		raw     []byte
+	}
+	var toInvoke []pendingInvoke
+
+	devMu.Lock()
+	devVaultHydrated = true
+	loadedAny := false
+	for k, raw := range all {
+		if len(raw) == 0 {
+			continue
+		}
+		if restKey, ok := strings.CutPrefix(k, vaultStatePrefix); ok && restKey != "" {
+			if _, claimed := devClaimedKeys[restKey]; claimed {
+				continue
+			}
+			if _, exists := devPendingState[restKey]; !exists {
+				if devPendingState == nil {
+					devPendingState = make(map[string][]byte, len(all))
+				}
+				devPendingState[restKey] = append([]byte(nil), raw...)
+				loadedAny = true
+			}
+			continue
+		}
+		if winKey, ok := strings.CutPrefix(k, vaultWindowPrefix); ok && winKey != "" {
+			if _, claimed := devClaimedWindows[winKey]; claimed {
+				continue
+			}
+			if _, exists := devPendingWindows[winKey]; !exists {
+				var ws WindowState
+				if json.Unmarshal(raw, &ws) == nil && ws.Width > 0 && ws.Height > 0 {
+					if devPendingWindows == nil {
+						devPendingWindows = make(map[string]WindowState, 4)
+					}
+					devPendingWindows[winKey] = ws
+					loadedAny = true
+				}
+			}
+		}
+	}
+	if loadedAny {
+		devPendingAt = devNowFn()
+	}
+
+	expireDevPendingLocked(devNowFn())
+	for i := range devHooks {
+		h := &devHooks[i]
+		if h.hydrated || h.restore == nil {
+			continue
+		}
+		if _, claimed := devClaimedKeys[h.key]; claimed {
+			continue
+		}
+		if raw, ok := devPendingState[h.key]; ok {
+			delete(devPendingState, h.key)
+			if devClaimedKeys == nil {
+				devClaimedKeys = make(map[string]struct{}, 8)
+			}
+			devClaimedKeys[h.key] = struct{}{}
+			h.hydrated = true
+			toInvoke = append(toInvoke, pendingInvoke{restore: h.restore, raw: raw})
+		}
+	}
+	devMu.Unlock()
+
+	for _, item := range toInvoke {
+		_ = item.restore(item.raw)
+	}
+}
+
+func claimDevStatePayload(key string) ([]byte, bool) {
+	ensureDevStateLoaded()
+
+	devMu.Lock()
+	expireDevPendingLocked(devNowFn())
+	if _, claimed := devClaimedKeys[key]; claimed {
+		devMu.Unlock()
+		return nil, false
+	}
+	if raw, ok := devPendingState[key]; ok {
+		delete(devPendingState, key)
+		if devClaimedKeys == nil {
+			devClaimedKeys = make(map[string]struct{}, 8)
+		}
+		devClaimedKeys[key] = struct{}{}
+		devMu.Unlock()
+		return raw, true
+	}
+	needDirectVault := !devVaultHydrated
+	devMu.Unlock()
+
+	if needDirectVault {
+		if b := devclient.ActiveBackend(); b != nil {
+			if raw, found, err := b.StateGet(vaultStatePrefix + key); err == nil && found && len(raw) > 0 {
+				devMu.Lock()
+				if _, claimed := devClaimedKeys[key]; claimed {
+					devMu.Unlock()
+					return nil, false
+				}
+				if devClaimedKeys == nil {
+					devClaimedKeys = make(map[string]struct{}, 8)
+				}
+				devClaimedKeys[key] = struct{}{}
+				devMu.Unlock()
+				return append([]byte(nil), raw...), true
+			}
+		}
+	}
+	return nil, false
 }
 
 func restoreDevWindowState(key string, p *driver.WindowOptions) {
@@ -144,16 +320,68 @@ func restoreDevWindowState(key string, p *driver.WindowOptions) {
 		return
 	}
 	ensureDevStateLoaded()
+
 	devMu.Lock()
-	st, ok := devPending.Windows[key]
-	if ok {
-		delete(devPending.Windows, key)
+	expireDevPendingLocked(devNowFn())
+	if _, claimed := devClaimedWindows[key]; claimed {
+		devMu.Unlock()
+		return
 	}
+	st, ok := devPendingWindows[key]
+	if ok {
+		delete(devPendingWindows, key)
+		if devClaimedWindows == nil {
+			devClaimedWindows = make(map[string]struct{}, 4)
+		}
+		devClaimedWindows[key] = struct{}{}
+	}
+	needDirectVault := !ok && !devVaultHydrated
 	devMu.Unlock()
+
+	if !ok && needDirectVault {
+		if b := devclient.ActiveBackend(); b != nil {
+			if raw, found, err := b.StateGet(vaultWindowPrefix + key); err == nil && found && len(raw) > 0 {
+				var ws WindowState
+				if json.Unmarshal(raw, &ws) == nil && ws.Width > 0 && ws.Height > 0 {
+					devMu.Lock()
+					if _, claimed := devClaimedWindows[key]; !claimed {
+						if devClaimedWindows == nil {
+							devClaimedWindows = make(map[string]struct{}, 4)
+						}
+						devClaimedWindows[key] = struct{}{}
+						st = ws
+						ok = true
+					}
+					devMu.Unlock()
+				}
+			}
+		}
+	}
 	if !ok || st.Width <= 0 || st.Height <= 0 {
 		return
 	}
 	restoreWindowStateFrom(st, p, backend())
+}
+
+// ClearReloadState discards any pending/claimed dev reload handover state in this
+// process and clears the live Host State Vault if connected.
+func ClearReloadState() {
+	devMu.Lock()
+	devLoadedStatePath = ""
+	devPendingAt = time.Time{}
+	devPendingState = nil
+	devPendingWindows = nil
+	devVaultHydrated = false
+	devClaimedKeys = nil
+	devClaimedWindows = nil
+	for i := range devHooks {
+		devHooks[i].hydrated = false
+	}
+	devMu.Unlock()
+
+	if b := devclient.ActiveBackend(); b != nil {
+		_ = b.StateClear()
+	}
 }
 
 func devWindowKey(w *Window) string {
@@ -168,6 +396,8 @@ func captureDevReloadSnapshot() devReloadSnapshot {
 		Windows: make(map[string]WindowState),
 		State:   make(map[string]json.RawMessage),
 	}
+	vaultBackend := devclient.ActiveBackend()
+
 	withWindowsSnapshot(func(list []*Window) {
 		for _, w := range list {
 			if w == nil || w.native == nil || w.flyout != nil {
@@ -177,6 +407,11 @@ func captureDevReloadSnapshot() devReloadSnapshot {
 			st := captureWindowState(WindowState{}, w.native)
 			if st.Width > 0 && st.Height > 0 {
 				snap.Windows[key] = st
+				if vaultBackend != nil {
+					if winJSON, merr := json.Marshal(st); merr == nil {
+						_ = vaultBackend.StatePut(vaultWindowPrefix+key, winJSON)
+					}
+				}
 			}
 		}
 	})
@@ -191,6 +426,9 @@ func captureDevReloadSnapshot() devReloadSnapshot {
 		b, err := h.save()
 		if err != nil || len(b) == 0 {
 			continue
+		}
+		if vaultBackend != nil {
+			_ = vaultBackend.StatePut(vaultStatePrefix+h.key, b)
 		}
 		if json.Valid(b) {
 			snap.State[h.key] = json.RawMessage(append([]byte(nil), b...))
@@ -210,6 +448,7 @@ func captureDevReloadSnapshot() devReloadSnapshot {
 func startDevControl() {
 	if IsDev() {
 		ensureDevStateLoaded()
+		hydrateDevHooksFromVault()
 	}
 	if ctl.EnvAddr() == "" {
 		return
@@ -266,6 +505,10 @@ func startDevControl() {
 				})
 			}
 			return snap, nil
+		}),
+		ctl.RegisterCommand("reload_clear", func(_ []string) (any, error) {
+			ClearReloadState()
+			return map[string]bool{"cleared": true}, nil
 		}),
 		ctl.RegisterCommand("app_quit", func(_ []string) (any, error) {
 			time.AfterFunc(10*time.Millisecond, func() {
