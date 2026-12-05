@@ -1656,3 +1656,101 @@ func TestBindlessMultiRunAndMultiPassParity(t *testing.T) {
 		}
 	}
 }
+
+func TestEarlyZDynamicOpaqueHoverBetweenContiguousGlyphsParity(t *testing.T) {
+	vp := image.Rect(0, 0, 160, 120)
+	maskAt := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 2})
+	gSlot, ok := maskAt.Alloc(12, 12, 1)
+	if !ok {
+		t.Fatal("Alloc mask glyph failed")
+	}
+	gPix := make([]byte, 12*12)
+	for i := range gPix {
+		gPix[i] = 255
+	}
+	maskAt.Put(gSlot, gPix, 12)
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	pTab1, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.85, 0.85, 0.88, 1}})
+	pTab2, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{240.0 / 255.0, 220.0 / 255.0, 160.0 / 255.0, 1}})
+
+	glyph := func(x, y float32, param scene.ParamID) scene.Primitive {
+		return scene.GlyphPrimitive(0, scene.AtlasMask, uint16(gSlot.Page),
+			x, y, 12, 12, float32(gSlot.X), float32(gSlot.Y), 12, 12, scene.PrimFlagSnapText, param)
+	}
+
+	// Background (z=0), then two slab-contiguous glyph chunks (z=10 and z=20),
+	// then a dynamically inserted sharp opaque hover rect (z=15) beneath chunk z=20.
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 0, 0, 160, 120, [4]float32{}, 0, scene.PackRGBA8(27, 27, 25, 255)),
+	})
+	sc.AllocChunk(0, 10, []scene.Primitive{
+		glyph(10, 20, pTab1), glyph(24, 20, pTab1), glyph(38, 20, pTab1), glyph(52, 20, pTab1),
+	})
+	sc.AllocChunk(0, 20, []scene.Primitive{
+		glyph(10, 60, pTab2), glyph(24, 60, pTab2), glyph(38, 60, pTab2), glyph(52, 60, pTab2),
+	})
+	// 80x24 = 1920 px >= 4% of 19200 px so Early-Z activates.
+	sc.AllocChunk(0, 15, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 6, 54, 80, 24, [4]float32{}, 0, scene.PackRGBA8(40, 40, 38, 255)),
+	})
+
+	plan := sc.Compile(vp, 1, 0)
+	if plan.Flags&scene.PlanHasOpaqueEarlyZ == 0 {
+		t.Fatalf("expected PlanHasOpaqueEarlyZ active, flags=%v", plan.Flags)
+	}
+	res := gpu.Resources{MaskAtlas: maskAt}
+	swPix := renderParityOffscreen(t, "software", plan, res, vp)
+
+	// Center of glyph 0 in z=20 chunk is at (16, 66); must show cream ink, not hover bg (40,40,38).
+	assertGlyph0Visible := func(name string, pix []byte) {
+		t.Helper()
+		off := (66*vp.Dx() + 16) * 4
+		r, g, b, a := pix[off], pix[off+1], pix[off+2], pix[off+3]
+		if r < 210 || g < 190 || b < 130 || a < 245 {
+			t.Fatalf("%s: first glyph at (16,66) culled/corrupted: got RGBA(%d,%d,%d,%d), want ~(240,220,160,255)",
+				name, r, g, b, a)
+		}
+	}
+	assertGlyph0Visible("software", swPix)
+
+	var candidates []string
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = []string{"metal", "vulkan"}
+	case "linux":
+		candidates = []string{"vulkan"}
+	case "windows":
+		candidates = []string{"d3d11"}
+	}
+	tested := make(map[string][]byte, len(candidates))
+	for _, pref := range candidates {
+		r, err := OpenOffscreen(pref, vp.Dx(), vp.Dy(), 1)
+		if err != nil {
+			t.Logf("skipping %s backend: %v", pref, err)
+			continue
+		}
+		_, rerr := r.Render(plan, res)
+		pix := make([]byte, vp.Dx()*vp.Dy()*4)
+		_, _, _, ok := r.(gpu.ReadbackRenderer).Readback(pix)
+		r.Destroy()
+		if rerr != nil {
+			t.Fatalf("Render(%s): %v", pref, rerr)
+		}
+		if !ok {
+			t.Fatalf("Readback(%s) failed", pref)
+		}
+		assertGlyph0Visible(pref, pix)
+		assertParityMaxDiff(t, "EarlyZDynamicOpaqueHoverBetweenContiguousGlyphs", pref, "software", pix, swPix, vp, 2)
+		tested[pref] = pix
+	}
+	if len(tested) == 0 {
+		t.Skip("no hardware GPU backend available")
+	}
+	if mtl, okM := tested["metal"]; okM {
+		if vk, okV := tested["vulkan"]; okV {
+			assertParityMaxDiff(t, "EarlyZDynamicOpaqueHoverBetweenContiguousGlyphs", "metal", "vulkan", mtl, vk, vp, 2)
+		}
+	}
+}

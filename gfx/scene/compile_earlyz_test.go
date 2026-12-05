@@ -98,3 +98,158 @@ func TestEarlyZGatesOutNonOverlappingAndSlivers(t *testing.T) {
 		t.Fatalf("expected tiny <4%% opaque dividers over background to skip Early-Z")
 	}
 }
+
+func TestEarlyZDoesNotMergeAcrossPaintOrderGap(t *testing.T) {
+	vp := image.Rect(0, 0, 200, 200)
+
+	t.Run("translucent_across_intervening_opaque", func(t *testing.T) {
+		sc := NewScene(nil)
+		sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+		pInk, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{0.9, 0.9, 0.9, 1}})
+
+		// Background at zOrder=0.
+		sc.AllocChunk(0, 0, []Primitive{
+			InlineRectPrimitive(0, 0, 0, 200, 200, [4]float32{}, 0, PackRGBA8(27, 27, 25, 255)),
+		})
+		// Two slab-contiguous glyph chunks (e.g. "Computed" then "Props").
+		glyph := func(x, y float32) Primitive {
+			return GlyphPrimitive(0, AtlasMask, 0, x, y, 8, 12, 0, 0, 8, 12, PrimFlagSnapText, pInk)
+		}
+		sc.AllocChunk(0, 10, []Primitive{glyph(10, 10), glyph(20, 10), glyph(30, 10), glyph(40, 10)})
+		propsChunk := sc.AllocChunk(0, 20, []Primitive{glyph(10, 40), glyph(20, 40), glyph(30, 40), glyph(40, 40)})
+		// Dynamically allocated sharp opaque hover rect inserted between zOrder 10 and 20 (>=4% vp area = 1600px).
+		sc.AllocChunk(0, 15, []Primitive{
+			InlineRectPrimitive(0, 8, 36, 80, 24, [4]float32{}, 0, PackRGBA8(40, 40, 38, 255)),
+		})
+
+		plan := sc.Compile(vp, 1, 0)
+		if plan.Flags&PlanHasOpaqueEarlyZ == 0 {
+			t.Fatalf("expected PlanHasOpaqueEarlyZ set, flags=%v", plan.Flags)
+		}
+		propsStart := sc.slab.slotFor(propsChunk).start
+
+		var hoverOrd uint32
+		foundHover := false
+		var propsOrd uint32
+		foundProps := false
+		for bi, b := range plan.EarlyZBatches {
+			if b.Flags&BatchFlagOpaque != 0 && b.Range.Count == 1 && plan.EarlyZOrders[bi] == 5 {
+				hoverOrd = plan.EarlyZOrders[bi]
+				foundHover = true
+			}
+			if b.Shader == ShaderGlyphMask && b.Range.Start == propsStart && b.Range.Count == 4 {
+				propsOrd = plan.EarlyZOrders[bi]
+				foundProps = true
+			}
+		}
+		if !foundHover {
+			t.Fatalf("expected opaque hover batch at order 5 in EarlyZBatches=%+v orders=%v", plan.EarlyZBatches, plan.EarlyZOrders)
+		}
+		if !foundProps {
+			t.Fatalf("expected Props glyph chunk at slab start %d count 4 not to merge across paint-order gap; batches=%+v orders=%v",
+				propsStart, plan.EarlyZBatches, plan.EarlyZOrders)
+		}
+		if propsOrd <= hoverOrd {
+			t.Fatalf("Props glyph Early-Z order=%d must be strictly > hover rect order=%d", propsOrd, hoverOrd)
+		}
+	})
+
+	t.Run("opaque_across_intervening_translucent", func(t *testing.T) {
+		sc := NewScene(nil)
+		sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+
+		// Background at zOrder=0.
+		sc.AllocChunk(0, 0, []Primitive{
+			InlineRectPrimitive(0, 0, 0, 200, 200, [4]float32{}, 0, PackRGBA8(20, 20, 24, 255)),
+		})
+		// Two slab-contiguous opaque chunks.
+		sc.AllocChunk(0, 10, []Primitive{
+			InlineRectPrimitive(0, 10, 10, 60, 40, [4]float32{}, 0, PackRGBA8(100, 40, 40, 255)),
+		})
+		c2 := sc.AllocChunk(0, 20, []Primitive{
+			InlineRectPrimitive(0, 20, 20, 60, 40, [4]float32{}, 0, PackRGBA8(40, 100, 40, 255)),
+		})
+		// Dynamically allocated rounded (translucent) rect between zOrder 10 and 20.
+		sc.AllocChunk(0, 15, []Primitive{
+			InlineRectPrimitive(0, 15, 15, 60, 40, [4]float32{6, 6, 6, 6}, 0, PackRGBA8(40, 40, 180, 255)),
+		})
+
+		plan := sc.Compile(vp, 1, 0)
+		if plan.Flags&PlanHasOpaqueEarlyZ == 0 {
+			t.Fatalf("expected PlanHasOpaqueEarlyZ set, flags=%v", plan.Flags)
+		}
+		c2Start := sc.slab.slotFor(c2).start
+
+		opaqueCount := 0
+		var c2Ord uint32
+		foundC2 := false
+		for bi, b := range plan.EarlyZBatches {
+			if b.Flags&BatchFlagOpaque != 0 {
+				opaqueCount++
+				if b.Range.Start == c2Start && b.Range.Count == 1 {
+					c2Ord = plan.EarlyZOrders[bi]
+					foundC2 = true
+				}
+			}
+		}
+		if opaqueCount < 3 || !foundC2 || c2Ord != 3 {
+			t.Fatalf("expected 3 separate opaque batches with zOrder=20 at order 3, got count=%d foundC2=%v ord=%d batches=%+v orders=%v",
+				opaqueCount, foundC2, c2Ord, plan.EarlyZBatches, plan.EarlyZOrders)
+		}
+	})
+}
+
+func TestEarlyZPassGraphNonUsefulSegmentPreservesPainterOrder(t *testing.T) {
+	vp := image.Rect(0, 0, 200, 200) // 40,000 px (4% = 1,600 px)
+	sc := NewScene(nil)
+	sc.Layers().Set(0, LayerDesc{Transform: IdentityTransform(), Opacity: 1, Flags: LayerVisible})
+	lPass, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Transform: IdentityTransform(), Opacity: 0.6, ZOrder: 5, Flags: LayerVisible})
+	sc.Layers().SetBlend(lPass, BlendMultiply)
+	lTop, _ := sc.Layers().Alloc(LayerDesc{Parent: 0, Transform: IdentityTransform(), Opacity: 1, ZOrder: 10, Flags: LayerVisible})
+	pInk, _ := sc.Params().Alloc(ParamEntry{Color: [4]float32{1, 1, 1, 1}})
+
+	// Op 0 (layer 0, ZOrder 0): large overlapping opaque rects (>= 4%) -> usefulOpaque=true.
+	sc.AllocChunk(0, 0, []Primitive{
+		InlineRectPrimitive(0, 0, 0, 200, 200, [4]float32{}, 0, PackRGBA8(16, 16, 20, 255)),
+		InlineRectPrimitive(0, 10, 10, 120, 100, [4]float32{}, 0, PackRGBA8(40, 60, 90, 255)),
+	})
+	// Child pass (ZOrder 5) splits root pass into Op0 (draw) -> Op1 (composite) -> Op2 (draw).
+	sc.AllocChunk(lPass, 5, []Primitive{
+		InlineRectPrimitive(lPass, 140, 10, 40, 40, [4]float32{}, 0, PackRGBA8(90, 40, 60, 255)),
+	})
+	// Op 2 (lTop, ZOrder 10): tiny (<4% viewport) rects + glyph -> !usefulOpaque with alwaysEmit=true.
+	// Must keep original ascending painter order (10 -> 11 -> 12), NOT reversed.
+	sc.AllocChunk(lTop, 10, []Primitive{
+		InlineRectPrimitive(lTop, 10, 150, 20, 20, [4]float32{}, 0, PackRGBA8(200, 50, 50, 255)),
+	})
+	sc.AllocChunk(lTop, 11, []Primitive{
+		GlyphPrimitive(lTop, AtlasMask, 0, 12, 152, 8, 12, 0, 0, 8, 12, PrimFlagSnapText, pInk),
+	})
+	sc.AllocChunk(lTop, 12, []Primitive{
+		InlineRectPrimitive(lTop, 10, 150, 20, 20, [4]float32{}, 0, PackRGBA8(50, 50, 200, 255)),
+	})
+
+	plan := sc.Compile(vp, 1, 0)
+	if plan.Flags&PlanHasOpaqueEarlyZ == 0 || plan.Flags&PlanHasPasses == 0 {
+		t.Fatalf("expected PlanHasOpaqueEarlyZ and PlanHasPasses set, flags=%v", plan.Flags)
+	}
+	rootPass := plan.Passes[len(plan.Passes)-1]
+	ops := rootPass.Ops(plan)
+	if len(ops) < 3 {
+		t.Fatalf("expected >= 3 ops in root pass (draw, composite, draw), got %d", len(ops))
+	}
+	op2 := ops[len(ops)-1]
+	if op2.EarlyZCount < 3 {
+		t.Fatalf("expected >= 3 EarlyZ batches in op2, got %d", op2.EarlyZCount)
+	}
+	seg := plan.EarlyZBatches[op2.EarlyZStart : op2.EarlyZStart+op2.EarlyZCount]
+	segOrd := plan.EarlyZOrders[op2.EarlyZStart : op2.EarlyZStart+op2.EarlyZCount]
+	for i := range seg {
+		if seg[i].Flags&BatchFlagOpaque != 0 {
+			t.Fatalf("expected non-useful segment batch %d to have BatchFlagOpaque cleared, got %+v", i, seg[i])
+		}
+		if i > 0 && segOrd[i] <= segOrd[i-1] {
+			t.Fatalf("expected non-useful segment to preserve ascending painter order, got orders=%v batches=%+v", segOrd, seg)
+		}
+	}
+}

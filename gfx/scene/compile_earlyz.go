@@ -175,8 +175,10 @@ func (s *Scene) earlyZOutOrders() []uint32 {
 func appendEarlyZOpaqueMerged(dst []DrawBatch, dstBounds []geom.RectF, dstOrd []uint32, b DrawBatch, bBounds geom.RectF, ord uint32) ([]DrawBatch, []geom.RectF, []uint32) {
 	if n := len(dst); n > 0 {
 		prev := &dst[n-1]
-		// In front-to-back reverse order, earlier-in-painter batch ends where prev begins.
+		// In front-to-back reverse order, earlier-in-painter batch must immediately precede prev
+		// in both primitive slab order and Early-Z paint order so linear depth stays exact.
 		if b.Range.Start+b.Range.Count == prev.Range.Start &&
+			ord+b.Range.Count == dstOrd[n-1] &&
 			(prev.Flags&^BatchFlagUnbounded) == (b.Flags&^BatchFlagUnbounded) &&
 			prev.Clip == ClipNone && b.Clip == ClipNone {
 			prev.Range.Start = b.Range.Start
@@ -199,6 +201,7 @@ func appendEarlyZTransMerged(dst []DrawBatch, dstBounds []geom.RectF, dstOrd []u
 	if n := len(dst); n > 0 && b.Shader != ShaderBackdropBlur {
 		prev := &dst[n-1]
 		if prev.Range.Start+prev.Range.Count == b.Range.Start &&
+			dstOrd[n-1]+prev.Range.Count == ord &&
 			prev.Shader == b.Shader &&
 			prev.Clip == b.Clip &&
 			prev.AtlasKind == b.AtlasKind &&
@@ -268,6 +271,7 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, srcBounds []geom.
 	}
 
 	outStart := len(s.earlyZBatches)
+	segStartCursor := *paintCursor
 	var cachedLayerID LayerID
 	var cachedLayerOK, hasCachedLayer bool
 	flushSubSegment := func() {
@@ -394,19 +398,38 @@ func (s *Scene) partitionEarlyZSegment(srcBatches []DrawBatch, srcBounds []geom.
 
 	usefulOpaque := hasOpaque && opaquePrimCount >= 2 && opaqueOverlapsEarlier &&
 		(viewportArea <= 0 || occludingOpaqueAreaPx >= 0.04*viewportArea)
-	if !usefulOpaque && !alwaysEmit {
+	if !usefulOpaque {
 		s.earlyZBatches = s.earlyZBatches[:outStart]
 		s.earlyZBatchBounds = s.earlyZBatchBounds[:outStart]
 		s.earlyZOrders = s.earlyZOrders[:outStart]
-		return 0, false
-	}
-	if !usefulOpaque {
-		hasOpaque = false
-		for i := range s.earlyZOpaque {
-			b := s.earlyZOpaque[i]
-			b.Flags &^= BatchFlagOpaque
-			s.earlyZOpaque[i] = b
+		s.earlyZOpaque = s.earlyZOpaque[:0]
+		s.earlyZOpaqueBounds = s.earlyZOpaqueBounds[:0]
+		s.earlyZOpaqueOrders = s.earlyZOpaqueOrders[:0]
+		s.earlyZTrans = s.earlyZTrans[:0]
+		s.earlyZTransBounds = s.earlyZTransBounds[:0]
+		s.earlyZTransOrders = s.earlyZTransOrders[:0]
+		if !alwaysEmit {
+			return 0, false
 		}
+		cur := segStartCursor
+		for bi := range srcBatches {
+			b := srcBatches[bi]
+			var bBounds geom.RectF
+			if bi < len(srcBounds) {
+				bBounds = srcBounds[bi]
+			} else {
+				b.Flags |= BatchFlagUnbounded
+			}
+			if b.Range.Count == 0 || int(b.LayerID) >= len(layers) {
+				continue
+			}
+			b.Flags &^= BatchFlagOpaque
+			s.earlyZBatches = append(s.earlyZBatches, b)
+			s.earlyZBatchBounds = append(s.earlyZBatchBounds, bBounds)
+			s.earlyZOrders = append(s.earlyZOrders, cur)
+			cur += b.Range.Count
+		}
+		return uint32(len(s.earlyZBatches) - outStart), false
 	}
 
 	flushSubSegment()
