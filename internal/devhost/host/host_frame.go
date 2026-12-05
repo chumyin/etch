@@ -74,6 +74,7 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 			h.resetAppStateForNewClient()
 		}
 
+		unrenderedPrev := h.appPlanFresh
 		var err error
 		if ready.Slot >= 0 {
 			h.shmMu.RLock()
@@ -104,14 +105,13 @@ func (h *Host) handleFrameReady(sess *clientSession, payload []byte) {
 				h.overlay.SetDiffRects(rects)
 			}
 		}
-		if wasReset {
-			// Newly restarted app frames carry initial slab versions; force clean full-surface damage.
-			h.appPlan.FullDamage = true
-			h.appPlan.SlabReallocated = true
-			h.appPlan.LayersDirty = true
-			if !h.appPlan.Viewport.Empty() {
-				h.appPlan.DamageRects = append(h.appPlan.DamageRects[:0], h.appPlan.Viewport)
-				h.appPlan.DamageUnion = h.appPlan.Viewport
+		if wasReset || unrenderedPrev {
+			// Newly restarted app frames or overwritten unrendered delta frames require
+			// full GPU sync so previously deferred SlabDirty/ParamDirty/IndirectDirty spans are never lost.
+			markFullSyncPlan(&h.appPlan)
+			if unrenderedPrev && !wasReset {
+				h.unrenderedOverwrites.Add(1)
+				h.slabSyncRecoveries.Add(1)
 			}
 		}
 		h.appPlanFresh = true
@@ -159,6 +159,7 @@ func (h *Host) renderCompositeOnMain() {
 	}
 	if fw, ok := h.renderer.(gpu.FrameWaiter); ok && h.firstSent {
 		if !fw.Ready(h.wakeDrawableOnMain) {
+			h.drawableDeferrals.Add(1)
 			h.needPresentOnShow = true
 			return
 		}
@@ -266,7 +267,10 @@ func (h *Host) renderCompositeOnMain() {
 		h.appPlan.FullDamage = savedFull
 		h.appPlan.DamageRects = savedRects
 		h.appPlan.DamageUnion = savedUnion
-		if h.appPlanFresh {
+		if err != nil {
+			h.renderErrors.Add(1)
+			h.needPresentOnShow = true
+		} else if h.appPlanFresh {
 			clearAppPlanDirtyFlags(&h.appPlan)
 			h.appPlanFresh = false
 		}
@@ -290,6 +294,32 @@ func (h *Host) renderCompositeOnMain() {
 	h.lastPresentNS = (driver.MonotonicNow() - p0).Nanoseconds()
 	if animateMore {
 		h.surf.RequestFrame(driver.FramePaced)
+	}
+}
+
+func markFullSyncPlan(p *scene.FramePlan) {
+	if p == nil {
+		return
+	}
+	p.FullDamage = true
+	p.BufferAge = 0
+	p.SlabReallocated = true
+	p.LayersDirty = true
+	p.LayerDirty = nil
+	p.ClipsDirty = true
+	p.StopsDirty = true
+	p.CurvesDirty = true
+	p.Transforms3DDirty = true
+	p.IndirectDirty = true
+	if len(p.Params) > 0 {
+		p.ParamDirty = append(p.ParamDirty[:0], scene.ParamRange{Start: 0, Count: uint32(len(p.Params))})
+	}
+	if len(p.Brushes) > 0 {
+		p.BrushDirty = append(p.BrushDirty[:0], scene.ParamRange{Start: 0, Count: uint32(len(p.Brushes))})
+	}
+	if !p.Viewport.Empty() {
+		p.DamageRects = append(p.DamageRects[:0], p.Viewport)
+		p.DamageUnion = p.Viewport
 	}
 }
 

@@ -234,6 +234,10 @@ type Host struct {
 	clientRequestedFrame atomic.Bool
 	hasPendingReload     atomic.Bool
 	drawableWaitPosted   atomic.Bool
+	unrenderedOverwrites atomic.Uint64
+	drawableDeferrals    atomic.Uint64
+	renderErrors         atomic.Uint64
+	slabSyncRecoveries   atomic.Uint64
 	pendingSyncDur       atomic.Int64
 	pendingDiffUntilNS   atomic.Int64
 

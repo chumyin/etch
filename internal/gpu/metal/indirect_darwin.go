@@ -145,7 +145,7 @@ func (r *Renderer) encodeComputeCull(cmd id, slotIdx int, plan *scene.FramePlan,
 	nPrims := len(plan.PrimIndices)
 	nGroups := len(plan.IndirectGroups)
 
-	if plan.IndirectDirty || ind.epoch == 0 {
+	if ind.epoch == 0 {
 		ind.epoch++
 	}
 
@@ -289,7 +289,7 @@ func (r *Renderer) uploadDirectIndexed(slotIdx int, plan *scene.FramePlan) {
 	if nPrims == 0 || nGroups == 0 {
 		return
 	}
-	if plan.IndirectDirty || ind.directEpoch == 0 {
+	if ind.directEpoch == 0 {
 		ind.directEpoch++
 	}
 	if sl.directEpoch != ind.directEpoch || sl.directTotalPrims != nPrims || sl.directGroupCount != nGroups {

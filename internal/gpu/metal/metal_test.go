@@ -2500,3 +2500,110 @@ func TestDrawableFetcherDiscardAsyncNonBlocking(t *testing.T) {
 		t.Fatalf("f.drawable = %#x after cached discardAsync, want 0", gotDrawable)
 	}
 }
+
+func TestMetalDirectIndexedEpochInvalidatedAcrossPartialDamage(t *testing.T) {
+	const w, h = 256, 256
+	dev, err := NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	at := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 32, MaxPages: 4})
+	slot0, _ := at.Alloc(16, 16, 1)
+	slot1, _ := at.Alloc(16, 16, 1)
+	px := make([]byte, 16*16)
+	for i := range px {
+		px[i] = 200
+	}
+	at.Put(slot0, px, 16)
+	at.Put(slot1, px, 16)
+
+	pInk, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.95, 0.95, 1, 1}})
+	pBg, _ := sc.Params().Alloc(scene.ParamEntry{Color: [4]float32{0.08, 0.12, 0.22, 1}})
+	sc.AllocChunk(0, 0, []scene.Primitive{
+		scene.RectPrimitive(0, 0, 0, w, h, [4]float32{}, 0, pBg, 0),
+	})
+	var chunks [80]scene.ChunkID
+	for i := range 80 {
+		y := float32((i % 20) * 12)
+		x := float32((i / 20) * 60)
+		sl := slot0
+		if i%2 == 1 {
+			sl = slot1
+		}
+		chunks[i] = sc.AllocChunk(0, int32(i+1), []scene.Primitive{
+			scene.InlineRectPrimitive(0, x+2, y+2, 20, 8, [4]float32{}, 0, scene.PackRGBA8(60, 140, 220, 255)),
+			scene.GlyphPrimitive(0, scene.AtlasMask, uint16(sl.Page), x+24, y+2, 8, 8, float32(sl.X), float32(sl.Y), 8, 8, 0, pInk),
+		})
+	}
+
+	res := gpu.Resources{MaskAtlas: at}
+	r, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Destroy()
+
+	// Frame 1: full damage mid-size scene runs direct indexed (directEpoch=1).
+	plan1 := sc.Compile(image.Rect(0, 0, w, h), 1, 0)
+	if _, err := r.Render(plan1, res); err != nil {
+		t.Fatal(err)
+	}
+	if r.indirect.directEpoch != 1 {
+		t.Fatalf("Frame 1 directEpoch = %d, want 1", r.indirect.directEpoch)
+	}
+
+	// Frame 2: swap two chunks' primitives via tiny partial damage (<1/4 area) -> encodeBatches runs,
+	// bypassing uploadDirectIndexed, yet r.indirect.directEpoch must advance (1 -> 2).
+	sc.FreeChunk(chunks[5])
+	chunks[5] = sc.AllocChunk(0, 1005, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 2, 62, 20, 8, [4]float32{}, 0, scene.PackRGBA8(240, 80, 40, 255)),
+		scene.GlyphPrimitive(0, scene.AtlasMask, uint16(slot0.Page), 24, 62, 8, 8, float32(slot0.X), float32(slot0.Y), 8, 8, 0, pInk),
+	})
+	plan2 := sc.Compile(image.Rect(0, 0, w, h), 1, 1)
+	if !plan2.IndirectDirty {
+		t.Fatalf("expected Frame 2 IndirectDirty=true after FreeChunk+AllocChunk")
+	}
+	// Force partial tiny damage so Frame 2 takes encodeBatches instead of useDirectIndexed.
+	plan2Part := *plan2
+	plan2Part.FullDamage = false
+	plan2Part.DamageRects = []image.Rectangle{image.Rect(0, 60, 40, 74)}
+	plan2Part.DamageUnion = image.Rect(0, 60, 40, 74)
+	if _, err := r.Render(&plan2Part, res); err != nil {
+		t.Fatal(err)
+	}
+	if r.indirect.directEpoch != 2 {
+		t.Fatalf("Frame 2 partial-damage render must advance directEpoch to 2, got %d", r.indirect.directEpoch)
+	}
+
+	// Frame 3: full damage with IndirectDirty=false must see directEpoch=2, re-upload indices, and match reference.
+	plan3 := *plan2
+	plan3.FullDamage = true
+	plan3.IndirectDirty = false
+	plan3.BufferAge = 0
+	if _, err := r.Render(&plan3, res); err != nil {
+		t.Fatal(err)
+	}
+
+	rRef, err := NewOffscreenRenderer(dev, w, h, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rRef.Destroy()
+	planRef := plan3
+	planRef.Flags &^= scene.PlanHasIndirect
+	if _, err := rRef.Render(&planRef, res); err != nil {
+		t.Fatal(err)
+	}
+
+	pixGot := make([]byte, w*h*4)
+	pixWant := make([]byte, w*h*4)
+	r.Readback(pixGot)
+	rRef.Readback(pixWant)
+	if !bytes.Equal(pixGot, pixWant) {
+		t.Fatal("stale indirect index epoch after partial damage caused pixel mismatch vs reference")
+	}
+}

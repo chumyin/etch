@@ -535,6 +535,16 @@ func (r *Renderer) Render(plan *scene.FramePlan, res gpu.Resources) (gpu.FrameSt
 	// Always flush pending UMA slabs (Primitives/Layers/Clips/Params/Brushes) and
 	// staged atlas/image texture updates even when DamageRects is empty so zero mutations are lost.
 	r.slabs.syncSlot(slotIdx, plan)
+	if plan.IndirectDirty {
+		// Advance active index-buffer epochs even on partial-damage frames that take encodeBatches,
+		// so subsequent full-damage indirect/direct-indexed draws never read stale indices.
+		if r.indirect.epoch > 0 {
+			r.indirect.epoch++
+		}
+		if r.indirect.directEpoch > 0 {
+			r.indirect.directEpoch++
+		}
+	}
 
 	if !fullDamage && len(r.dirtyRects) == 0 {
 		r.syncTextures(0, plan, res, frame)

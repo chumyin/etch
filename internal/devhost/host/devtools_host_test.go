@@ -932,12 +932,16 @@ func TestFocusAndSurfaceShownRecoverStrandedClientFrameAndPickerWake(t *testing.
 }
 
 type waiterSpyRenderer struct {
-	mu        sync.Mutex
-	ready     bool
-	wakeFn    func()
-	renders   atomic.Int32
-	presents  atomic.Int32
-	residency []driver.ResidencyTier
+	mu              sync.Mutex
+	ready           bool
+	wakeFn          func()
+	renders         atomic.Int32
+	presents        atomic.Int32
+	residency       []driver.ResidencyTier
+	lastSlabRealloc bool
+	lastFullDamage  bool
+	lastLayersDirty bool
+	lastIndirectDir bool
 }
 
 func (r *waiterSpyRenderer) Caps() gpu.Caps {
@@ -961,7 +965,15 @@ func (r *waiterSpyRenderer) Ready(wake func()) bool {
 	r.wakeFn = wake
 	return false
 }
-func (r *waiterSpyRenderer) Render(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
+func (r *waiterSpyRenderer) Render(plan *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
+	r.mu.Lock()
+	if plan != nil {
+		r.lastSlabRealloc = plan.SlabReallocated
+		r.lastFullDamage = plan.FullDamage
+		r.lastLayersDirty = plan.LayersDirty
+		r.lastIndirectDir = plan.IndirectDirty
+	}
+	r.mu.Unlock()
 	r.renders.Add(1)
 	return gpu.FrameStats{}, nil
 }
@@ -1053,5 +1065,108 @@ func TestHostDrawableReadinessResidencyAndBadFrameAck(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for FrameAck after DecodeFrame failure")
+	}
+}
+
+func TestHostUnrenderedFrameOverwritePromotesFullSync(t *testing.T) {
+	t.Parallel()
+	h, _, mw := newTestHostWithWindow(t, Config{
+		AppName:        "UnrenderedOverwrite",
+		AlwaysShowPill: true,
+	}, proto.CreateWindow{Title: "Sync", Width: 640, Height: 480})
+
+	spy := &waiterSpyRenderer{ready: false}
+	h.onMainSync(func() {
+		if h.renderer != nil {
+			h.renderer.Destroy()
+		}
+		h.renderer = spy
+		h.firstSent = true
+	})
+
+	sess, cConn := attachMockClientPipe(t, h)
+	ackCh := make(chan uint64, 4)
+	go func() {
+		fr := proto.NewFrameReader(cConn)
+		for {
+			kind, raw, err := fr.ReadFrame()
+			if err != nil {
+				return
+			}
+			if kind == proto.MsgFrameAck {
+				if ack, err := proto.DecodeFrameAck(raw); err == nil {
+					ackCh <- ack.FrameSeq
+				}
+			}
+		}
+	}()
+
+	var sw gpu.StreamWriter
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	ch := sc.AllocChunk(0, 1, []scene.Primitive{
+		scene.InlineRectPrimitive(0, 10, 10, 40, 40, [4]float32{}, 0, scene.PackRGBA8(10, 200, 10, 255)),
+	})
+	plan1 := sc.Compile(image.Rect(0, 0, 640, 480), 1, 0)
+	pkt1, err := sw.EncodeFrame(nil, plan1, gpu.Resources{}, false)
+	if err != nil {
+		t.Fatalf("EncodeFrame 1: %v", err)
+	}
+	// Frame 1: FrameWaiter not ready -> renderCompositeOnMain defers, leaving appPlanFresh=true.
+	h.handleFrameReady(sess, proto.EncodeFrameReady(proto.FrameReady{
+		WinID:    1,
+		FrameSeq: 1,
+		Slot:     -1,
+		ByteLen:  uint32(len(pkt1)),
+		Payload:  pkt1,
+	}))
+	if seq := <-ackCh; seq != 1 {
+		t.Fatalf("ack1 = %d, want 1", seq)
+	}
+	h.onMainSync(func() {})
+	if h.drawableDeferrals.Load() != 1 || !h.appPlanFresh {
+		t.Fatalf("expected Frame 1 deferred cleanly: deferrals=%d appPlanFresh=%v", h.drawableDeferrals.Load(), h.appPlanFresh)
+	}
+
+	// Frame 2: partial delta arrives before Frame 1 was rendered -> must promote full sync.
+	sc.PatchPrimitive(ch, 0, scene.InlineRectPrimitive(0, 20, 20, 40, 40, [4]float32{}, 0, scene.PackRGBA8(220, 20, 20, 255)))
+	plan2 := sc.Compile(image.Rect(0, 0, 640, 480), 1, 1)
+	pkt2, err := sw.EncodeFrame(nil, plan2, gpu.Resources{}, false)
+	if err != nil {
+		t.Fatalf("EncodeFrame 2: %v", err)
+	}
+	h.handleFrameReady(sess, proto.EncodeFrameReady(proto.FrameReady{
+		WinID:    1,
+		FrameSeq: 2,
+		Slot:     -1,
+		ByteLen:  uint32(len(pkt2)),
+		Payload:  pkt2,
+	}))
+	if seq := <-ackCh; seq != 2 {
+		t.Fatalf("ack2 = %d, want 2", seq)
+	}
+	h.onMainSync(func() {})
+	if h.unrenderedOverwrites.Load() != 1 || h.slabSyncRecoveries.Load() != 1 {
+		t.Fatalf("expected overwrite+recovery counters == 1, got overwrites=%d recoveries=%d",
+			h.unrenderedOverwrites.Load(), h.slabSyncRecoveries.Load())
+	}
+
+	// Unblock drawable and render once: must deliver full-sync flags to Render.
+	spy.mu.Lock()
+	spy.ready = true
+	wake := spy.wakeFn
+	spy.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+	h.onMainSync(func() {
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
+	})
+	spy.mu.Lock()
+	gotRealloc, gotFull, gotLayers, gotInd := spy.lastSlabRealloc, spy.lastFullDamage, spy.lastLayersDirty, spy.lastIndirectDir
+	spy.mu.Unlock()
+	if !gotRealloc || !gotFull || !gotLayers || !gotInd {
+		t.Fatalf("expected promoted full sync flags on Render, got realloc=%v full=%v layers=%v indirect=%v",
+			gotRealloc, gotFull, gotLayers, gotInd)
 	}
 }
