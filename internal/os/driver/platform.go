@@ -140,6 +140,14 @@ type InputRegionWindow interface {
 	SetInputRegion(region []Rect)
 }
 
+// AttachedPanelBackend is optionally implemented by backends that support
+// non-activating companion panels mounted outside a parent window's frame
+// (currently macOS via AppKit NSPanel; other backends fall back to in-window
+// or detached window mounts).
+type AttachedPanelBackend interface {
+	SupportsAttachedPanel() bool
+}
+
 // ThumbButton is a button of a thumbnail toolbar (ThumbBarWindow): the core
 // resolves the buttons of the public SetThumbBar into these, in the order
 // the shell reports a click by (the button's index). Icon is always the
@@ -441,6 +449,13 @@ type WindowOptions struct {
 	// ones included, out of the taskbar and the app switcher, and on macOS
 	// takes the keyboard without activating the app.
 	Panel bool
+	// AttachedPanel, when true together with Panel and Parent, creates a
+	// non-activating companion panel scoped to Parent's Space (not globally across
+	// all apps' Spaces), hiding when the app deactivates and becoming key only
+	// when an explicit text input requests focus (macOS NSPanel
+	// becomesKeyOnlyIfNeeded=true). Ignored when the backend does not support
+	// AttachedPanelBackend.
+	AttachedPanel bool
 
 	// Surface creates the window with a Surface, which content Etch draws
 	// itself fills: Window.Surface returns it.

@@ -675,3 +675,9 @@ func (a appController) ClearRecentDocuments() error {
 }
 
 func (appController) SetJumpList(driver.JumpList) error { return nil }
+
+var _ driver.AttachedPanelBackend = (*Backend)(nil)
+
+// SupportsAttachedPanel reports true on macOS where non-activating AppKit NSPanel
+// companion windows can attach to parent windows without stealing active focus.
+func (b *Backend) SupportsAttachedPanel() bool { return true }

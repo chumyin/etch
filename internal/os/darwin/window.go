@@ -225,15 +225,24 @@ func (w *window) create() {
 		behavior = collectionFullScreenNone
 	}
 	if o.Panel {
-		// On the Space the user is on, full-screen ones included, as they
-		// switch, and out of Mission Control and the window cycle.
-		behavior = collectionCanJoinAllSpaces | collectionFullScreenAuxiliary | collectionIgnoresCycle | collectionTransient
-		// A panel stays as the app is deactivated: the app hides it.
-		send(w.win, "setHidesOnDeactivate:", 0)
-		// NSPanel becomes key only when a view needs it (the default). A
-		// hidden page has no first responder yet: Show would order the
-		// panel front without the keyboard while another app is active.
-		send(w.win, "setBecomesKeyOnlyIfNeeded:", 0)
+		if o.AttachedPanel && o.Parent != nil {
+			// Parent-scoped companion inspector: stays on Parent's Space, hides with
+			// the app when deactivated, and only becomes key when an explicit text
+			// control (search/filter/value field) requests focus.
+			behavior = collectionFullScreenAuxiliary | collectionTransient | collectionIgnoresCycle
+			send(w.win, "setHidesOnDeactivate:", 1)
+			send(w.win, "setBecomesKeyOnlyIfNeeded:", 1)
+		} else {
+			// On the Space the user is on, full-screen ones included, as they
+			// switch, and out of Mission Control and the window cycle.
+			behavior = collectionCanJoinAllSpaces | collectionFullScreenAuxiliary | collectionIgnoresCycle | collectionTransient
+			// A panel stays as the app is deactivated: the app hides it.
+			send(w.win, "setHidesOnDeactivate:", 0)
+			// NSPanel becomes key only when a view needs it (the default). A
+			// hidden page has no first responder yet: Show would order the
+			// panel front without the keyboard while another app is active.
+			send(w.win, "setBecomesKeyOnlyIfNeeded:", 0)
+		}
 	} else if w.modalToFlyout() {
 		// Where its flyout is, over another app in full screen too.
 		behavior = collectionFullScreenAuxiliary | collectionTransient

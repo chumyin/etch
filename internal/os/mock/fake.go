@@ -97,6 +97,8 @@ type Backend struct {
 	DockMenu *driver.Menu
 	// Active is what App.IsActive answers; SetActive changes it.
 	Active bool
+	// AttachedPanelSupported controls SupportsAttachedPanel on this fake backend.
+	AttachedPanelSupported bool
 	// FramesOnShow makes a window draw the frame its content asked for as
 	// it shows, as AppKit may display a window it orders in. Main thread
 	// only.
@@ -173,6 +175,11 @@ func goroutineID() uint64 {
 }
 
 func (b *Backend) Name() string { return "fake" }
+
+var _ driver.AttachedPanelBackend = (*Backend)(nil)
+
+// SupportsAttachedPanel reports b.AttachedPanelSupported for deterministic cross-platform tests.
+func (b *Backend) SupportsAttachedPanel() bool { return b.AttachedPanelSupported }
 
 func (b *Backend) Init(h driver.AppHandler, _ driver.AppOptions) error {
 	b.h = h
