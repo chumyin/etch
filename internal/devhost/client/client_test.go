@@ -962,3 +962,33 @@ func TestClientRequestFrameNeverLatched(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteWindowSuppressesNoOpAccessibilityOn(t *testing.T) {
+	t.Parallel()
+	var got []driver.SurfaceEventKind
+	w := &remoteWindow{
+		h: &testWinHandler{
+			onEvent: func(ev driver.SurfaceEvent) driver.EventOutcome {
+				got = append(got, ev.Kind)
+				return driver.OutcomeHandled
+			},
+		},
+	}
+
+	w.handleSurfaceEvent(proto.SurfaceEventMsg{
+		WinID: 1,
+		Event: driver.SurfaceEvent{Kind: driver.AccessibilityOn},
+	})
+	w.handleSurfaceEvent(proto.SurfaceEventMsg{
+		WinID: 1,
+		Event: driver.SurfaceEvent{Kind: driver.AccessibilityOff},
+	})
+	w.handleSurfaceEvent(proto.SurfaceEventMsg{
+		WinID: 1,
+		Event: driver.SurfaceEvent{Kind: driver.SurfaceFrame},
+	})
+
+	if len(got) != 2 || got[0] != driver.AccessibilityOff || got[1] != driver.SurfaceFrame {
+		t.Fatalf("delivered SurfaceEvents = %v, want [AccessibilityOff SurfaceFrame] (suppressing AccessibilityOn)", got)
+	}
+}
