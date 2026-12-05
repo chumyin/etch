@@ -9,15 +9,21 @@ import (
 
 const qosUserInteractive = 0x21
 
+type fetchReq struct {
+	layer id
+	gen   uint64
+}
+
 // drawableFetcher prefetches CAMetalLayer drawables on a dedicated OS thread
 // after Present() so the main thread does not block waiting for WindowServer
 // during Render().
 type drawableFetcher struct {
 	mu       sync.Mutex
 	cond     sync.Cond
-	fetchCh  chan id
+	fetchCh  chan fetchReq
 	doneCh   chan struct{}
 	drawable id
+	gen      uint64
 	fetching bool
 	started  bool
 	stopped  bool
@@ -93,26 +99,35 @@ func (f *drawableFetcher) start(layer id) {
 	}
 	if !f.started {
 		f.started = true
-		f.fetchCh = make(chan id, 1)
+		f.fetchCh = make(chan fetchReq, 1)
 		f.doneCh = make(chan struct{})
 		go f.run(f.fetchCh, f.doneCh)
 	}
 	f.fetching = true
+	req := fetchReq{layer: layer, gen: f.gen}
 	ch := f.fetchCh
 	f.mu.Unlock()
-	ch <- layer
+	ch <- req
 }
 
-func (f *drawableFetcher) run(ch <-chan id, done chan<- struct{}) {
+func (f *drawableFetcher) run(ch <-chan fetchReq, done chan<- struct{}) {
 	runtime.LockOSThread()
 	defer func() {
 		close(done)
 		runtime.UnlockOSThread()
 	}()
 	pthreadSetQoS(qosUserInteractive, 0)
-	for layer := range ch {
-		d := f.fetchRetained(layer)
+	for req := range ch {
+		d := f.fetchRetained(req.layer)
 		f.mu.Lock()
+		if f.gen != req.gen || f.stopped {
+			f.fetching = false
+			f.wake = nil
+			f.cond.Broadcast()
+			f.mu.Unlock()
+			f.releaseDrawable(d)
+			continue
+		}
 		f.drawable = d
 		f.fetching = false
 		cb := f.wake
@@ -152,6 +167,22 @@ func (f *drawableFetcher) drain() {
 	f.releaseDrawable(d)
 }
 
+// discardAsync invalidates any in-flight fetch and releases any held drawable
+// without waiting for WindowServer's nextDrawable call to return.
+func (f *drawableFetcher) discardAsync() {
+	f.mu.Lock()
+	f.ensureInitLocked()
+	f.gen++
+	f.wake = nil
+	d := f.drawable
+	f.drawable = 0
+	f.cond.Broadcast()
+	f.mu.Unlock()
+	if d != 0 {
+		f.releaseDrawable(d)
+	}
+}
+
 // stop drains any held drawable and shuts down the background thread cleanly.
 func (f *drawableFetcher) stop() {
 	f.mu.Lock()
@@ -169,7 +200,7 @@ func (f *drawableFetcher) stop() {
 		return
 	}
 	f.stopped = true
-	var ch chan id
+	var ch chan fetchReq
 	var done chan struct{}
 	if f.started {
 		ch = f.fetchCh

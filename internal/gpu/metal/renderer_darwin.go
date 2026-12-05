@@ -341,7 +341,7 @@ func (r *Renderer) SetResidency(tier driver.ResidencyTier) {
 	r.residency = tier
 	if tier != driver.ResidencyActive {
 		if !r.isOffscreen {
-			r.fetcher.drain()
+			r.fetcher.discardAsync()
 		}
 		r.waitAllInFlight()
 	}
