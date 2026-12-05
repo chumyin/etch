@@ -1,9 +1,12 @@
 package ctlcmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,6 +23,7 @@ type ctlCLIOpts struct {
 	jsonOut     bool
 	noColor     bool
 	limit       int
+	limitSet    bool
 	maxDepth    int
 	maxChildren int
 	filter      string
@@ -102,6 +106,7 @@ func parseCtlArgs(args []string) (ctlCLIOpts, []string, error) {
 				return opts, nil, fmt.Errorf("invalid --limit %q", v)
 			}
 			opts.limit = n
+			opts.limitSet = true
 		case "depth":
 			v, err := nextVal()
 			if err != nil {
@@ -135,34 +140,57 @@ func parseCtlArgs(args []string) (ctlCLIOpts, []string, error) {
 }
 
 func Run(args []string) int {
+	return runWithIO(args, os.Stdin, os.Stdout, os.Stderr)
+}
+
+func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	opts, rest, err := parseCtlArgs(args)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "etch ctl: %v\n", err)
+		fmt.Fprintf(stderr, "etch ctl: %v\n", err)
 		return 2
 	}
 	if opts.help || len(rest) == 0 {
-		printCtlUsage()
+		printCtlUsage(stdout)
 		if opts.help {
 			return 0
 		}
 		return 2
 	}
 
+	sub := strings.ToLower(rest[0])
+	if sub == "raw" && len(rest) < 2 {
+		fmt.Fprintln(stderr, "usage: etch ctl raw <command...>")
+		return 2
+	}
+
+	var cmdLine string
+	if sub != "stream" {
+		var uerr error
+		cmdLine, uerr = buildCtlCommand(sub, rest, opts)
+		if uerr != nil {
+			fmt.Fprintf(stderr, "etch ctl: %v\n", uerr)
+			return 2
+		}
+	}
+
 	addr := resolveCtlAddr(opts.addr)
 	if addr == "" {
-		fmt.Fprintln(os.Stderr, "etch ctl: no active dev/probe session found (set --addr, ETCH_DEV_CTL, or start 'etch dev')")
+		fmt.Fprintln(stderr, "etch ctl: no active dev/probe session found (set --addr, ETCH_DEV_CTL, or start 'etch dev')")
 		return 1
 	}
 
 	cl, err := ctl.Dial(addr)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "etch ctl: dial %s: %v\n", addr, err)
+		fmt.Fprintf(stderr, "etch ctl: dial %s: %v\n", addr, err)
 		return 1
 	}
 	defer cl.Close()
 
-	st := term.NewStyler(os.Stdout, opts.noColor)
-	width, _ := term.Size(int(os.Stdout.Fd()))
+	st := term.NewStyler(stdout, opts.noColor)
+	width := 0
+	if outFile, ok := stdout.(*os.File); ok {
+		width, _ = term.Size(int(outFile.Fd()))
+	}
 	formatOpts := ctlFormatOpts{
 		Limit:       opts.limit,
 		MaxDepth:    opts.maxDepth,
@@ -170,60 +198,44 @@ func Run(args []string) int {
 		Filter:      opts.filter,
 		Width:       width,
 	}
-
-	sub := strings.ToLower(rest[0])
-	if sub == "stream" {
-		return runCtlStream(cl, rest[1:], opts.jsonOut, st)
+	if (sub == ctl.CmdExplainInput || sub == ctl.CmdJankBundle) && len(rest) == 2 && !opts.limitSet {
+		if n, perr := strconv.Atoi(rest[1]); perr == nil && n >= 0 {
+			formatOpts.Limit = n
+		}
 	}
 
-	var cmdLine string
-	switch sub {
-	case "reload":
-		if len(rest) > 1 {
-			cmdLine = "reload_prepare " + strings.Join(rest[1:], " ")
-		} else {
-			cmdLine = "reload_prepare"
-		}
-	case "quit":
-		cmdLine = "app_quit"
-	case "raw":
-		if len(rest) < 2 {
-			fmt.Fprintln(os.Stderr, "usage: etch ctl raw <command...>")
-			return 2
-		}
-		cmdLine = strings.Join(rest[1:], " ")
-	default:
-		cmdLine = strings.Join(rest, " ")
+	if sub == "stream" {
+		return runCtlStream(cl, rest[1:], opts.jsonOut, st, stdout, stderr)
 	}
 
 	resp, err := cl.Command(cmdLine)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "etch ctl: %v\n", err)
+		fmt.Fprintf(stderr, "etch ctl: %v\n", err)
 		return 1
 	}
 	if !resp.OK {
 		if opts.jsonOut {
-			b, _ := json.Marshal(resp)
-			fmt.Fprintln(os.Stderr, string(b))
+			fmt.Fprintln(stderr, marshalJSONLine(resp))
 		} else {
-			fmt.Fprintf(os.Stderr, "%s %s\n", st.BoldRed("etch ctl:"), resp.Error)
+			fmt.Fprintf(stderr, "%s %s\n", st.BoldRed("etch ctl:"), resp.Error)
 		}
 		return 1
 	}
 
 	if opts.jsonOut {
-		b, _ := json.Marshal(resp)
-		fmt.Println(string(b))
+		fmt.Fprintln(stdout, marshalJSONLine(resp))
 		return 0
 	}
 
 	if sub == "tree" {
 		var nodes []ctlTreeNode
 		if err := json.Unmarshal(resp.Data, &nodes); err == nil {
-			tty := term.IsTerminal(os.Stdin) && term.IsTerminal(os.Stdout)
+			inFile, okIn := stdin.(*os.File)
+			outFile, okOut := stdout.(*os.File)
+			tty := okIn && okOut && term.IsTerminal(inFile) && term.IsTerminal(outFile)
 			enterInteractive := opts.interactive || (!opts.flat && tty && len(nodes) > 25)
 			if enterInteractive && !tty {
-				fmt.Fprintln(os.Stderr, "etch ctl: -i requested without TTY, falling back to formatted tree")
+				fmt.Fprintln(stderr, "etch ctl: -i requested without TTY, falling back to formatted tree")
 				enterInteractive = false
 			}
 			if enterInteractive {
@@ -250,13 +262,179 @@ func Run(args []string) int {
 				}
 				return runInteractiveTree(nodes, st, opts.filter, highlightFn, refreshFn)
 			}
-			fmt.Println(formatTreeHuman(nodes, st, formatOpts))
+			fmt.Fprintln(stdout, formatTreeHuman(nodes, st, formatOpts))
 			return 0
 		}
 	}
 
-	fmt.Println(formatCtlResponse(sub, resp.Data, st, formatOpts))
+	fmt.Fprintln(stdout, formatCtlResponse(sub, resp.Data, st, formatOpts))
 	return 0
+}
+
+func buildCtlCommand(sub string, rest []string, opts ctlCLIOpts) (string, error) {
+	switch sub {
+	case "reload":
+		if len(rest) > 1 {
+			return "reload_prepare " + strings.Join(rest[1:], " "), nil
+		}
+		return "reload_prepare", nil
+	case "quit":
+		return "app_quit", nil
+	case "raw":
+		return strings.Join(rest[1:], " "), nil
+	case ctl.CmdCapabilities:
+		if len(rest) > 1 {
+			return "", errors.New("usage: etch ctl capabilities")
+		}
+		return ctl.CmdCapabilities, nil
+	case ctl.CmdAuditLayout:
+		if len(rest) > 1 {
+			return "", errors.New("usage: etch ctl audit-layout")
+		}
+		return ctl.CmdAuditLayout, nil
+	case ctl.CmdAuditIdle:
+		if len(rest) > 1 {
+			return "", errors.New("usage: etch ctl audit-idle")
+		}
+		return ctl.CmdAuditIdle, nil
+	case ctl.CmdExplainInput:
+		return buildLimitCommand(ctl.CmdExplainInput, rest, opts)
+	case ctl.CmdExplainPixel:
+		if len(rest) != 3 {
+			return "", errors.New("usage: etch ctl explain-pixel <x> <y>")
+		}
+		if !isFiniteNumber(rest[1]) || !isFiniteNumber(rest[2]) {
+			return "", fmt.Errorf("invalid coordinates %q %q (usage: etch ctl explain-pixel <x> <y>)", rest[1], rest[2])
+		}
+		return fmt.Sprintf("%s %s %s", ctl.CmdExplainPixel, rest[1], rest[2]), nil
+	case ctl.CmdFrameCapture:
+		if len(rest) > 2 {
+			return "", errors.New("usage: etch ctl frame-capture [now|last|list|clear]")
+		}
+		if len(rest) == 2 {
+			op := strings.ToLower(rest[1])
+			switch op {
+			case "now", "last", "list", "clear":
+				return ctl.CmdFrameCapture + " " + op, nil
+			default:
+				return "", fmt.Errorf("unknown frame-capture op %q (usage: etch ctl frame-capture [now|last|list|clear])", rest[1])
+			}
+		}
+		return ctl.CmdFrameCapture, nil
+	case ctl.CmdJankBundle:
+		return buildLimitCommand(ctl.CmdJankBundle, rest, opts)
+	case ctl.CmdNodeOverride:
+		if len(rest) == 1 {
+			return ctl.CmdNodeOverride, nil
+		}
+		op := strings.ToLower(rest[1])
+		switch op {
+		case "get":
+			if len(rest) > 2 {
+				return "", errors.New("usage: etch ctl node-override [get|set <json>|clear [id]]")
+			}
+			return ctl.CmdNodeOverride + " get", nil
+		case "set":
+			if len(rest) < 3 {
+				return "", errors.New("usage: etch ctl node-override set <json>")
+			}
+			compacted, err := compactJSONArg(strings.Join(rest[2:], " "))
+			if err != nil {
+				return "", fmt.Errorf("node-override set: %w", err)
+			}
+			return ctl.CmdNodeOverride + " set " + compacted, nil
+		case "clear":
+			if len(rest) == 2 {
+				return ctl.CmdNodeOverride + " clear", nil
+			}
+			if len(rest) == 3 {
+				return ctl.CmdNodeOverride + " clear " + rest[2], nil
+			}
+			return "", errors.New("usage: etch ctl node-override clear [id]")
+		default:
+			return "", fmt.Errorf("unknown node-override op %q (usage: etch ctl node-override [get|set <json>|clear [id]])", rest[1])
+		}
+	case ctl.CmdVault:
+		if len(rest) > 2 {
+			return "", errors.New("usage: etch ctl vault [list|clear]")
+		}
+		if len(rest) == 2 {
+			op := strings.ToLower(rest[1])
+			switch op {
+			case "list", "clear":
+				return ctl.CmdVault + " " + op, nil
+			default:
+				return "", fmt.Errorf("unknown vault op %q (usage: etch ctl vault [list|clear])", rest[1])
+			}
+		}
+		return ctl.CmdVault, nil
+	case ctl.CmdDevMount:
+		if len(rest) == 1 {
+			return ctl.CmdDevMount, nil
+		}
+		op := strings.ToLower(rest[1])
+		switch op {
+		case "get":
+			if len(rest) > 2 {
+				return "", errors.New("usage: etch ctl dev-mount [get|set <json>]")
+			}
+			return ctl.CmdDevMount + " get", nil
+		case "set":
+			if len(rest) < 3 {
+				return "", errors.New("usage: etch ctl dev-mount set <json>")
+			}
+			compacted, err := compactJSONArg(strings.Join(rest[2:], " "))
+			if err != nil {
+				return "", fmt.Errorf("dev-mount set: %w", err)
+			}
+			return ctl.CmdDevMount + " set " + compacted, nil
+		default:
+			return "", fmt.Errorf("unknown dev-mount op %q (usage: etch ctl dev-mount [get|set <json>])", rest[1])
+		}
+	default:
+		return strings.Join(rest, " "), nil
+	}
+}
+
+func buildLimitCommand(name string, rest []string, opts ctlCLIOpts) (string, error) {
+	if len(rest) > 2 {
+		return "", fmt.Errorf("usage: etch ctl %s [limit]", name)
+	}
+	if len(rest) == 2 {
+		n, err := strconv.Atoi(rest[1])
+		if err != nil || n < 0 {
+			return "", fmt.Errorf("invalid limit %q (usage: etch ctl %s [limit])", rest[1], name)
+		}
+		return fmt.Sprintf("%s %d", name, n), nil
+	}
+	if opts.limitSet {
+		return fmt.Sprintf("%s %d", name, opts.limit), nil
+	}
+	return name, nil
+}
+
+func isFiniteNumber(s string) bool {
+	v, err := strconv.ParseFloat(s, 64)
+	return err == nil && !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func compactJSONArg(raw string) (string, error) {
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, []byte(strings.TrimSpace(raw))); err != nil {
+		return "", fmt.Errorf("invalid JSON payload: %w", err)
+	}
+	return buf.String(), nil
+}
+
+func marshalJSONLine(v any) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	return strings.TrimRight(buf.String(), "\n")
 }
 
 type ctlStreamTick struct {
@@ -265,7 +443,7 @@ type ctlStreamTick struct {
 	Summary ctlSummaryPayload `json:"summary"`
 }
 
-func runCtlStream(cl *ctl.Client, args []string, jsonOut bool, st term.Styler) int {
+func runCtlStream(cl *ctl.Client, args []string, jsonOut bool, st term.Styler, stdout, stderr io.Writer) int {
 	intervalMs := 250
 	var sinceSeq uint64
 	if len(args) > 0 {
@@ -275,7 +453,7 @@ func runCtlStream(cl *ctl.Client, args []string, jsonOut bool, st term.Styler) i
 		_, _ = fmt.Sscanf(args[1], "%d", &sinceSeq)
 	}
 	if err := cl.StartStream(intervalMs, sinceSeq); err != nil {
-		fmt.Fprintf(os.Stderr, "etch ctl: stream: %v\n", err)
+		fmt.Fprintf(stderr, "etch ctl: stream: %v\n", err)
 		return 1
 	}
 	for {
@@ -284,23 +462,23 @@ func runCtlStream(cl *ctl.Client, args []string, jsonOut bool, st term.Styler) i
 			return 0
 		}
 		if !resp.OK {
-			fmt.Fprintf(os.Stderr, "etch ctl: %s\n", resp.Error)
+			fmt.Fprintf(stderr, "etch ctl: %s\n", resp.Error)
 			return 1
 		}
 		if jsonOut {
-			fmt.Println(string(resp.Data))
+			fmt.Fprintln(stdout, string(resp.Data))
 			continue
 		}
 		var tick ctlStreamTick
 		if err := json.Unmarshal(resp.Data, &tick); err != nil {
-			fmt.Println(string(resp.Data))
+			fmt.Fprintln(stdout, string(resp.Data))
 			continue
 		}
 		jankStr := st.Green(fmt.Sprintf("%d", tick.Summary.JankCount))
 		if tick.Summary.JankCount > 0 {
 			jankStr = st.BoldRed(fmt.Sprintf("%d", tick.Summary.JankCount))
 		}
-		fmt.Printf("%s epoch=%d seq=%d frames=%d wakeups=%d p50=%s p95=%s max=%s jank=%s\n",
+		fmt.Fprintf(stdout, "%s epoch=%d seq=%d frames=%d wakeups=%d p50=%s p95=%s max=%s jank=%s\n",
 			st.Dim(time.Now().Format("15:04:05")),
 			tick.Epoch,
 			tick.LastSeq,
@@ -336,8 +514,8 @@ func resolveCtlAddr(flagAddr string) string {
 	return ""
 }
 
-func printCtlUsage() {
-	fmt.Print(`Usage: etch ctl [flags] <command> [args...]
+func printCtlUsage(w io.Writer) {
+	fmt.Fprint(w, `Usage: etch ctl [flags] <command> [args...]
 
 Flags:
   --addr <addr>         Control server address (auto-discovers from env/.etch-dev.addr)
@@ -353,10 +531,12 @@ Flags:
 Commands:
   ping                              Check control connection
   commands                          List all supported server commands
+  capabilities                      Show supported DevTools host capabilities & commands
   status                            Show probe, trigger, capture, and runtime status
   summary [reset]                   Show P50/P95/max phase breakdown
   frames [sinceSeq]                 Dump recent frame records
   jank [sinceSeq]                   Dump recorded jank outlier frames
+  jank-bundle [limit]               Show slow-frame phase breakdown and capture links
   scopes [sinceSeq]                 Dump scope rebuild attributions
   memory [gc]                       Snapshot atlas/image/GPU/Go heap memory
   overlay <off|damage|clips|rebuilds|layout|hits|all>
@@ -366,6 +546,16 @@ Commands:
   tree                              Inspect live ui.View node tree & bounds (auto TUI if >25 nodes)
   pick <x> <y>                      Hit-pick and highlight UI element at (x, y)
   highlight <nodeID|off>            Highlight node bounds in live overlay
+  audit-layout                      Audit live view tree for layout, clipping, and visibility issues
+  audit-idle                        Check whether motions and dirty scopes have settled
+  explain-input [limit]             Show recent pointer/key dispatch & hit-stack attribution
+  explain-pixel <x> <y>             Inspect L0 primitives, color, and L2 hits at pixel (x, y)
+  frame-capture [now|last|list|clear]
+                                    Capture or inspect L0 FramePlan layers, batches, and damage
+  node-override [get|set <json>|clear [id]]
+                                    Inspect, apply, or clear non-destructive live node overrides
+  vault [list|clear]                List or clear preserved dev StateVault entries
+  dev-mount [get|set <json>]        Inspect or configure DevTools workbench mount placement
   token <list|set <k> <v>|apply <json>>
   trace <start|stop|status|replay>  Record or replay deterministic input traces
   windows                           List open Etch windows & geometry

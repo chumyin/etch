@@ -1,0 +1,701 @@
+package ctlcmd
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/ekesti/etch/cmd/etch/internal/term"
+	"github.com/ekesti/etch/rt/probe"
+	"github.com/ekesti/etch/rt/probe/ctl"
+)
+
+type devtoolsTestHarness struct {
+	upstream *ctl.Server
+	host     *ctl.Server
+
+	mu         sync.Mutex
+	mountCfg   ctl.MountConfig
+	overrides  []ctl.NodeOverridePatch
+	vaultItems map[string]any
+	clearedCap bool
+}
+
+func newDevToolsTestHarness(t *testing.T) *devtoolsTestHarness {
+	t.Helper()
+	gap := float32(12)
+	bg := "#18181B"
+	h := &devtoolsTestHarness{
+		mountCfg: ctl.MountConfig{
+			Mode:   ctl.MountAttachedPanel,
+			Edge:   "right",
+			Open:   true,
+			Width:  360,
+			Height: 640,
+		},
+		overrides: []ctl.NodeOverridePatch{
+			{NodeID: 7, TestID: "card", Gap: &gap, Bg: &bg},
+		},
+		vaultItems: map[string]any{
+			"counter":   42,
+			"activeTab": "overview",
+		},
+	}
+
+	// Upstream Process B server with DisableGlobals: true and view/probe commands.
+	upRec := probe.NewRecorder(true)
+	upSrv, err := ctl.ListenWithOptions("127.0.0.1:0", upRec, ctl.ServerOptions{
+		DisableGlobals: true,
+		Commands: map[string]ctl.RawCommandHandler{
+			ctl.CmdAuditLayout: func(args []string, _ string) (any, error) {
+				return ctl.AuditLayoutResult{
+					NodeCount: 42,
+					Issues: []ctl.LayoutIssue{
+						{
+							Kind:         "zero_size",
+							NodeID:       9,
+							TestID:       "empty-pill",
+							Detail:       "visible node laid out at 0x20",
+							Bounds:       ctl.Rect{X: 10, Y: 20, W: 0, H: 20},
+							ParentBounds: ctl.Rect{X: 0, Y: 0, W: 400, H: 200},
+						},
+						{
+							Kind:   "overflow_x",
+							NodeID: 14,
+							Label:  "Long Title",
+							Detail: "exceeds parent width by 24px",
+							Bounds: ctl.Rect{X: 0, Y: 40, W: 424, H: 24},
+						},
+					},
+				}, nil
+			},
+			ctl.CmdAuditIdle: func(args []string, _ string) (any, error) {
+				return ctl.AuditIdleResult{
+					Idle:          false,
+					ActiveMotions: 1,
+					PendingScopes: 2,
+					Blockers: []ctl.IdleBlocker{
+						{Kind: "motion", ID: "dock-x", Detail: "v=12.4"},
+						{Kind: "scope", ID: "sidebar.list"},
+					},
+				}, nil
+			},
+			ctl.CmdExplainInput: func(args []string, _ string) (any, error) {
+				events := []ctl.InputEventRecord{
+					{
+						Seq:          1,
+						TimestampNS:  1000,
+						Kind:         "PointerMove",
+						X:            50,
+						Y:            60,
+						Outcome:      "Ignored",
+						TargetNodeID: 2,
+					},
+					{
+						Seq:          2,
+						TimestampNS:  2000,
+						Kind:         "PointerDown",
+						X:            100,
+						Y:            200,
+						Outcome:      "Handled",
+						TargetNodeID: 7,
+						TargetTestID: "submit-btn",
+						HitStack:     []uint64{1, 3, 7},
+						CapturedBy:   7,
+					},
+					{
+						Seq:         3,
+						TimestampNS: 3000,
+						Kind:        "KeyDown",
+						Key:         "Enter",
+						Outcome:     "Blocked",
+						BlockedBy:   "modal-scrim",
+					},
+				}
+				if len(args) > 0 {
+					var lim int
+					if _, serr := fmt.Sscanf(args[0], "%d", &lim); serr == nil && lim > 0 && lim < len(events) {
+						events = events[len(events)-lim:]
+					}
+				}
+				return ctl.ExplainInputResult{Events: events}, nil
+			},
+			ctl.CmdNodeOverride: func(args []string, rawArgs string) (any, error) {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				op := "get"
+				if len(args) > 0 {
+					op = strings.ToLower(args[0])
+				}
+				switch op {
+				case "get":
+					cp := slices.Clone(h.overrides)
+					return ctl.NodeOverrideResult{
+						Active:    cp,
+						GoSnippet: `.Gap(12).Bg(ui.Hex(0x18181B))`,
+					}, nil
+				case "set":
+					payload := strings.TrimSpace(strings.TrimPrefix(rawArgs, args[0]))
+					var patch ctl.NodeOverridePatch
+					if err := json.Unmarshal([]byte(payload), &patch); err != nil {
+						return nil, err
+					}
+					replaced := false
+					for i := range h.overrides {
+						if h.overrides[i].NodeID == patch.NodeID {
+							h.overrides[i] = patch
+							replaced = true
+							break
+						}
+					}
+					if !replaced {
+						h.overrides = append(h.overrides, patch)
+					}
+					return ctl.NodeOverrideResult{
+						Active:    slices.Clone(h.overrides),
+						GoSnippet: fmt.Sprintf(`// node #%d updated`, patch.NodeID),
+					}, nil
+				case "clear":
+					if len(args) >= 2 {
+						var id uint64
+						if _, serr := fmt.Sscanf(args[1], "%d", &id); serr == nil {
+							var kept []ctl.NodeOverridePatch
+							for _, o := range h.overrides {
+								if o.NodeID != id {
+									kept = append(kept, o)
+								}
+							}
+							h.overrides = kept
+						}
+					} else {
+						h.overrides = nil
+					}
+					return ctl.NodeOverrideResult{Active: slices.Clone(h.overrides)}, nil
+				default:
+					return nil, fmt.Errorf("unknown op %q", op)
+				}
+			},
+			ctl.CmdJankBundle: func(args []string, _ string) (any, error) {
+				frames := []ctl.JankFrameEntry{
+					{
+						Seq:         11,
+						TimestampNS: 1000,
+						TotalNS:     19_500_000,
+						BuildNS:     3_000_000,
+						LayoutNS:    6_000_000,
+						CommitNS:    1_500_000,
+						CompileNS:   4_000_000,
+						RenderNS:    5_000_000,
+						DirtyScopes: []string{"sidebar.tree"},
+						PrimCount:   120,
+						BatchCount:  4,
+						CaptureID:   2,
+					},
+					{
+						Seq:         12,
+						TimestampNS: 2000,
+						TotalNS:     24_000_000,
+						BuildNS:     4_000_000,
+						LayoutNS:    8_000_000,
+						CommitNS:    2_000_000,
+						CompileNS:   5_000_000,
+						RenderNS:    5_000_000,
+						DirtyScopes: []string{"dashboard.root", "chart.grid"},
+						PrimCount:   240,
+						BatchCount:  8,
+						CaptureID:   3,
+					},
+				}
+				if len(args) > 0 {
+					var lim int
+					if _, serr := fmt.Sscanf(args[0], "%d", &lim); serr == nil && lim > 0 && lim < len(frames) {
+						frames = frames[len(frames)-lim:]
+					}
+				}
+				return ctl.JankBundleResult{
+					ThresholdMS: 16.6,
+					Frames:      frames,
+				}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ListenWithOptions upstream: %v", err)
+	}
+	t.Cleanup(func() { _ = upSrv.Close() })
+	h.upstream = upSrv
+
+	// Process A aggregator server proxying unknown commands to upstream.
+	hostSrv, err := ctl.ListenWithOptions("127.0.0.1:0", nil, ctl.ServerOptions{
+		DisableGlobals: true,
+		Capabilities: func() ctl.Capabilities {
+			return ctl.Capabilities{
+				LiveHost:      true,
+				AttachedPanel: true,
+				FrameCapture:  true,
+				ExplainPixel:  true,
+				StateVault:    true,
+			}
+		},
+		Commands: map[string]ctl.RawCommandHandler{
+			ctl.CmdExplainPixel: func(args []string, _ string) (any, error) {
+				var x, y int
+				if len(args) >= 2 {
+					_, _ = fmt.Sscanf(args[0], "%d", &x)
+					_, _ = fmt.Sscanf(args[1], "%d", &y)
+				}
+				return ctl.ExplainPixelResult{
+					X:    x,
+					Y:    y,
+					RGBA: [4]uint8{22, 22, 26, 242},
+					Hex:  "#16161AF2",
+					Primitives: []ctl.PixelPrimHit{
+						{
+							Index:    2,
+							Kind:     "rect",
+							LayerID:  1,
+							Bounds:   ctl.Rect{X: 0, Y: 0, W: 100, H: 100},
+							Opacity:  1.0,
+							EarlyZ:   true,
+							ColorHex: "#16161AF2",
+						},
+					},
+					L2HitIDs:    []uint64{1, 7},
+					L2TopTestID: "card",
+					L2TopLabel:  "Summary Card",
+				}, nil
+			},
+			ctl.CmdFrameCapture: func(args []string, _ string) (any, error) {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				op := "now"
+				if len(args) > 0 {
+					op = strings.ToLower(args[0])
+				}
+				summary := ctl.FrameCaptureSummary{
+					CaptureID:   3,
+					TimestampNS: 5000,
+					Viewport:    [2]int{960, 640},
+					Scale:       2,
+					PrimCount:   180,
+					BatchCount:  6,
+					LayerCount:  3,
+					EarlyZPrims: 90,
+					DamageRects: []ctl.Rect{{X: 0, Y: 0, W: 960, H: 640}},
+					Layers:      []ctl.LayerSummary{{ID: 0, Opacity: 1, PrimCount: 150, Visible: true}},
+					Batches:     []ctl.BatchSummary{{Index: 0, Kind: "rect", LayerID: 0, PrimCount: 90, BreakReason: "layer_change"}},
+				}
+				switch op {
+				case "list":
+					if h.clearedCap {
+						return []ctl.FrameCaptureSummary{}, nil
+					}
+					return []ctl.FrameCaptureSummary{
+						{CaptureID: 2, Viewport: [2]int{960, 640}, Scale: 2, PrimCount: 120, BatchCount: 4, LayerCount: 2, EarlyZPrims: 40},
+						summary,
+					}, nil
+				case "clear":
+					h.clearedCap = true
+					return map[string]any{"cleared": true, "removed": 2}, nil
+				default:
+					h.clearedCap = false
+					return summary, nil
+				}
+			},
+			ctl.CmdVault: func(args []string, _ string) (any, error) {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				op := "list"
+				if len(args) > 0 {
+					op = strings.ToLower(args[0])
+				}
+				if op == "clear" {
+					n := len(h.vaultItems)
+					h.vaultItems = map[string]any{}
+					return map[string]any{"cleared": true, "removed": n}, nil
+				}
+				entries := make([]map[string]any, 0, len(h.vaultItems))
+				for k, v := range h.vaultItems {
+					entries = append(entries, map[string]any{
+						"key":   k,
+						"type":  fmt.Sprintf("%T", v),
+						"value": v,
+					})
+				}
+				return map[string]any{"entries": entries, "count": len(entries)}, nil
+			},
+			ctl.CmdDevMount: func(args []string, rawArgs string) (any, error) {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				if len(args) > 0 && strings.EqualFold(args[0], "set") {
+					payload := strings.TrimSpace(strings.TrimPrefix(rawArgs, args[0]))
+					var next ctl.MountConfig
+					if err := json.Unmarshal([]byte(payload), &next); err != nil {
+						return nil, err
+					}
+					h.mountCfg = next
+				}
+				return h.mountCfg, nil
+			},
+		},
+		Fallback: func(rawLine string) (ctl.Response, bool, error) {
+			cl, derr := ctl.Dial(upSrv.Addr())
+			if derr != nil {
+				return ctl.Response{}, false, derr
+			}
+			defer cl.Close()
+			resp, cerr := cl.Command(rawLine)
+			if cerr != nil {
+				return ctl.Response{}, false, cerr
+			}
+			return resp, true, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("ListenWithOptions host: %v", err)
+	}
+	t.Cleanup(func() { _ = hostSrv.Close() })
+	h.host = hostSrv
+	return h
+}
+
+func runCLIForTest(addr string, args ...string) (int, string, string) {
+	var out, errBuf bytes.Buffer
+	full := append([]string{"--addr", addr}, args...)
+	code := runWithIO(full, strings.NewReader(""), &out, &errBuf)
+	return code, out.String(), errBuf.String()
+}
+
+func TestDevToolsCLIJSONAndFormattedOutput(t *testing.T) {
+	h := newDevToolsTestHarness(t)
+	addr := h.host.Addr()
+	colorSt := term.Styler{Enabled: true}
+	plainSt := term.Styler{Enabled: false}
+
+	// 1. capabilities (--json + formatted TTY/plain)
+	code, out, errOut := runCLIForTest(addr, "--json", "capabilities")
+	if code != 0 || errOut != "" {
+		t.Fatalf("capabilities --json failed (%d): %s", code, errOut)
+	}
+	var capResp struct {
+		OK   bool             `json:"ok"`
+		Data ctl.Capabilities `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &capResp); err != nil || !capResp.OK || !capResp.Data.LiveHost || !capResp.Data.ExplainPixel {
+		t.Fatalf("unexpected capabilities JSON: err=%v out=%s", err, out)
+	}
+	code, humanCap, _ := runCLIForTest(addr, "capabilities")
+	if code != 0 || !strings.Contains(humanCap, "Capabilities") || !strings.Contains(humanCap, "live_host=yes") {
+		t.Fatalf("unexpected capabilities human output: code=%d out=%s", code, humanCap)
+	}
+
+	// 2. audit-layout
+	code, out, errOut = runCLIForTest(addr, "--json", "audit-layout")
+	if code != 0 || errOut != "" {
+		t.Fatalf("audit-layout --json failed (%d): %s", code, errOut)
+	}
+	var layoutResp struct {
+		OK   bool                  `json:"ok"`
+		Data ctl.AuditLayoutResult `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &layoutResp); err != nil || !layoutResp.OK || layoutResp.Data.NodeCount != 42 || len(layoutResp.Data.Issues) != 2 {
+		t.Fatalf("unexpected audit-layout JSON: err=%v out=%s", err, out)
+	}
+	code, humanLayout, _ := runCLIForTest(addr, "audit-layout")
+	if code != 0 || !strings.Contains(humanLayout, "empty-pill") || !strings.Contains(humanLayout, "overflow_x") {
+		t.Fatalf("unexpected audit-layout human output: %s", humanLayout)
+	}
+
+	// 3. audit-idle
+	code, out, _ = runCLIForTest(addr, "--json", "audit-idle")
+	if code != 0 {
+		t.Fatalf("audit-idle --json failed: %d", code)
+	}
+	var idleResp struct {
+		OK   bool                `json:"ok"`
+		Data ctl.AuditIdleResult `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &idleResp); err != nil || idleResp.Data.Idle || idleResp.Data.ActiveMotions != 1 {
+		t.Fatalf("unexpected audit-idle JSON: %s", out)
+	}
+	code, humanIdle, _ := runCLIForTest(addr, "audit-idle")
+	if code != 0 || !strings.Contains(humanIdle, "BUSY") || !strings.Contains(humanIdle, "dock-x") {
+		t.Fatalf("unexpected audit-idle human output: %s", humanIdle)
+	}
+
+	// 4. explain-input [limit]
+	code, out, _ = runCLIForTest(addr, "--json", "explain-input", "2")
+	if code != 0 {
+		t.Fatalf("explain-input 2 --json failed: %d", code)
+	}
+	var inputResp struct {
+		OK   bool                   `json:"ok"`
+		Data ctl.ExplainInputResult `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &inputResp); err != nil || len(inputResp.Data.Events) != 2 {
+		t.Fatalf("expected 2 events from explain-input 2, got err=%v out=%s", err, out)
+	}
+	code, humanInput, _ := runCLIForTest(addr, "explain-input")
+	if code != 0 || !strings.Contains(humanInput, "submit-btn") || !strings.Contains(humanInput, "modal-scrim") {
+		t.Fatalf("unexpected explain-input human output: %s", humanInput)
+	}
+
+	// 5. explain-pixel <x> <y>
+	code, out, _ = runCLIForTest(addr, "--json", "explain-pixel", "120", "240")
+	if code != 0 {
+		t.Fatalf("explain-pixel --json failed: %d", code)
+	}
+	var pxResp struct {
+		OK   bool                   `json:"ok"`
+		Data ctl.ExplainPixelResult `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &pxResp); err != nil || pxResp.Data.Hex != "#16161AF2" || pxResp.Data.X != 120 || pxResp.Data.Y != 240 {
+		t.Fatalf("unexpected explain-pixel JSON: %s", out)
+	}
+	code, humanPx, _ := runCLIForTest(addr, "explain-pixel", "120", "240")
+	if code != 0 || !strings.Contains(humanPx, "#16161AF2") || !strings.Contains(humanPx, "Summary Card") {
+		t.Fatalf("unexpected explain-pixel human output: %s", humanPx)
+	}
+
+	// 6. frame-capture [now|last|list|clear]
+	for _, subOp := range []string{"now", "last", "list", "clear"} {
+		code, out, errOut = runCLIForTest(addr, "--json", "frame-capture", subOp)
+		if code != 0 || errOut != "" {
+			t.Fatalf("frame-capture %s --json failed (%d): %s", subOp, code, errOut)
+		}
+		code, humanCapOut, errOut := runCLIForTest(addr, "frame-capture", subOp)
+		if code != 0 || errOut != "" || humanCapOut == "" {
+			t.Fatalf("frame-capture %s human failed (%d): %s", subOp, code, errOut)
+		}
+	}
+	// Restore capture state and verify list & single summary formatting.
+	_, _, _ = runCLIForTest(addr, "frame-capture", "now")
+	code, listHuman, _ := runCLIForTest(addr, "frame-capture", "list")
+	if code != 0 || !strings.Contains(listHuman, "Frame Captures") || !strings.Contains(listHuman, "#3") {
+		t.Fatalf("unexpected frame-capture list output: %s", listHuman)
+	}
+
+	// 7. jank-bundle [limit]
+	code, out, _ = runCLIForTest(addr, "--json", "jank-bundle", "1")
+	if code != 0 {
+		t.Fatalf("jank-bundle 1 --json failed: %d", code)
+	}
+	var jankResp struct {
+		OK   bool                 `json:"ok"`
+		Data ctl.JankBundleResult `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &jankResp); err != nil || len(jankResp.Data.Frames) != 1 || jankResp.Data.Frames[0].Seq != 12 {
+		t.Fatalf("unexpected jank-bundle JSON: %s", out)
+	}
+	code, humanJank, _ := runCLIForTest(addr, "jank-bundle")
+	if code != 0 || !strings.Contains(humanJank, "dashboard.root") || !strings.Contains(humanJank, "24.00ms") {
+		t.Fatalf("unexpected jank-bundle human output: %s", humanJank)
+	}
+
+	// 8. node-override [get|set <json>|clear [id]]
+	code, humanOverride, _ := runCLIForTest(addr, "node-override", "get")
+	if code != 0 || !strings.Contains(humanOverride, "#7") || !strings.Contains(humanOverride, ".Gap(12)") {
+		t.Fatalf("unexpected node-override get output: %s", humanOverride)
+	}
+	code, out, errOut = runCLIForTest(addr, "--json", "node-override", "set", "{\n  \"node_id\": 19,\n  \"gap\": 8\n}")
+	if code != 0 || errOut != "" {
+		t.Fatalf("node-override set --json failed (%d): %s", code, errOut)
+	}
+	var ovResp struct {
+		OK   bool                   `json:"ok"`
+		Data ctl.NodeOverrideResult `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &ovResp); err != nil || len(ovResp.Data.Active) != 2 {
+		t.Fatalf("unexpected node-override set JSON: %s", out)
+	}
+	code, _, _ = runCLIForTest(addr, "node-override", "clear", "19")
+	if code != 0 {
+		t.Fatalf("node-override clear 19 failed: %d", code)
+	}
+	code, out, _ = runCLIForTest(addr, "--json", "node-override", "clear")
+	if code != 0 {
+		t.Fatalf("node-override clear failed: %d", code)
+	}
+	if err := json.Unmarshal([]byte(out), &ovResp); err != nil || len(ovResp.Data.Active) != 0 {
+		t.Fatalf("expected empty active overrides after clear, got: %s", out)
+	}
+
+	// 9. vault [list|clear]
+	code, humanVault, _ := runCLIForTest(addr, "vault", "list")
+	if code != 0 || !strings.Contains(humanVault, "State Vault") || !strings.Contains(humanVault, "counter") {
+		t.Fatalf("unexpected vault list output: %s", humanVault)
+	}
+	code, out, _ = runCLIForTest(addr, "--json", "vault", "clear")
+	if code != 0 || !strings.Contains(out, `"cleared":true`) {
+		t.Fatalf("unexpected vault clear JSON: code=%d out=%s", code, out)
+	}
+
+	// 10. dev-mount [get|set <json>]
+	code, humanMount, _ := runCLIForTest(addr, "dev-mount", "get")
+	if code != 0 || !strings.Contains(humanMount, "attached_panel") || !strings.Contains(humanMount, "360x640") {
+		t.Fatalf("unexpected dev-mount get output: %s", humanMount)
+	}
+	code, out, errOut = runCLIForTest(addr, "--json", "dev-mount", "set", `{"mode":"detached_window","open":true,"width":480,"height":720}`)
+	if code != 0 || errOut != "" {
+		t.Fatalf("dev-mount set --json failed (%d): %s", code, errOut)
+	}
+	var mountResp struct {
+		OK   bool            `json:"ok"`
+		Data ctl.MountConfig `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &mountResp); err != nil || mountResp.Data.Mode != ctl.MountDetachedWindow || mountResp.Data.Width != 480 {
+		t.Fatalf("unexpected dev-mount set JSON: %s", out)
+	}
+
+	// Verify TTY ANSI colorized formatting vs plain formatting on live server responses.
+	cl, err := ctl.Dial(addr)
+	if err != nil {
+		t.Fatalf("Dial host: %v", err)
+	}
+	defer cl.Close()
+
+	liveChecks := []struct {
+		cmdLine string
+		sub     string
+		want    string
+	}{
+		{"capabilities", ctl.CmdCapabilities, "Capabilities"},
+		{"audit-layout", ctl.CmdAuditLayout, "Layout Audit"},
+		{"audit-idle", ctl.CmdAuditIdle, "Idle Audit"},
+		{"explain-input", ctl.CmdExplainInput, "Input Attribution"},
+		{"explain-pixel 120 240", ctl.CmdExplainPixel, "Explain Pixel"},
+		{"frame-capture now", ctl.CmdFrameCapture, "Frame Capture"},
+		{"jank-bundle", ctl.CmdJankBundle, "Jank Bundle"},
+		{"node-override get", ctl.CmdNodeOverride, "Node Overrides"},
+		{"vault list", ctl.CmdVault, "State Vault"},
+		{"dev-mount get", ctl.CmdDevMount, "DevTools Mount"},
+	}
+	for _, tc := range liveChecks {
+		resp, cerr := cl.Command(tc.cmdLine)
+		if cerr != nil || !resp.OK {
+			t.Fatalf("command %q failed: err=%v resp=%+v", tc.cmdLine, cerr, resp)
+		}
+		colored := formatCtlResponse(tc.sub, resp.Data, colorSt, ctlFormatOpts{Limit: 20})
+		if !strings.Contains(colored, "\x1b[") || !strings.Contains(colored, tc.want) {
+			t.Fatalf("expected ANSI-colored %q output for %q, got:\n%q", tc.want, tc.cmdLine, colored)
+		}
+		plain := formatCtlResponse(tc.sub, resp.Data, plainSt, ctlFormatOpts{Limit: 20})
+		if strings.Contains(plain, "\x1b[") || !strings.Contains(plain, tc.want) {
+			t.Fatalf("expected plain %q output without ANSI escapes for %q, got:\n%q", tc.want, tc.cmdLine, plain)
+		}
+	}
+}
+
+func TestDevToolsCLIValidationAndHelp(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	code := runWithIO([]string{"--help"}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected --help exit 0, got %d", code)
+	}
+	help := out.String()
+	for _, cmd := range []string{
+		ctl.CmdCapabilities,
+		ctl.CmdAuditLayout,
+		ctl.CmdAuditIdle,
+		ctl.CmdExplainInput,
+		ctl.CmdExplainPixel,
+		ctl.CmdFrameCapture,
+		ctl.CmdJankBundle,
+		ctl.CmdNodeOverride,
+		ctl.CmdVault,
+		ctl.CmdDevMount,
+	} {
+		if !strings.Contains(help, cmd) {
+			t.Fatalf("expected help text to include %q, got:\n%s", cmd, help)
+		}
+	}
+
+	badCases := [][]string{
+		{"capabilities", "extra"},
+		{"audit-layout", "extra"},
+		{"audit-idle", "extra"},
+		{"explain-input", "-1"},
+		{"explain-input", "abc"},
+		{"explain-pixel", "10"},
+		{"explain-pixel", "x", "20"},
+		{"explain-pixel", "NaN", "20"},
+		{"frame-capture", "bogus"},
+		{"jank-bundle", "-5"},
+		{"node-override", "set"},
+		{"node-override", "set", "{not-json"},
+		{"node-override", "clear", "1", "2"},
+		{"node-override", "bogus"},
+		{"vault", "bogus"},
+		{"dev-mount", "set"},
+		{"dev-mount", "set", "{not-json"},
+		{"dev-mount", "bogus"},
+	}
+	for _, args := range badCases {
+		var o, e bytes.Buffer
+		c := runWithIO(args, strings.NewReader(""), &o, &e)
+		if c != 2 {
+			t.Fatalf("expected exit code 2 for %v, got %d (err=%q)", args, c, e.String())
+		}
+	}
+}
+
+func TestDevToolsFormattersEdgeCases(t *testing.T) {
+	plain := term.Styler{Enabled: false}
+
+	if out := formatAuditLayoutHuman(json.RawMessage(`{"node_count":15,"issues":[]}`), plain, 20); !strings.Contains(out, "no layout issues detected") {
+		t.Fatalf("unexpected empty audit-layout output: %s", out)
+	}
+	if out := formatAuditIdleHuman(json.RawMessage(`{"idle":true,"active_motions":0,"pending_scopes":0}`), plain); !strings.Contains(out, "IDLE") {
+		t.Fatalf("unexpected idle audit-idle output: %s", out)
+	}
+	if out := formatExplainInputHuman(json.RawMessage(`{"events":[]}`), plain, 20); !strings.Contains(out, "no input events recorded") {
+		t.Fatalf("unexpected empty explain-input output: %s", out)
+	}
+	if out := formatExplainPixelHuman(json.RawMessage(`{"x":1,"y":2,"rgba":[0,0,0,0],"hex":"#00000000","primitives":[]}`), plain); !strings.Contains(out, "(none)") {
+		t.Fatalf("unexpected empty explain-pixel output: %s", out)
+	}
+	if out := formatJankBundleHuman(json.RawMessage(`{"threshold_ms":16.6,"frames":[]}`), plain, 20); !strings.Contains(out, "no jank frames recorded") {
+		t.Fatalf("unexpected empty jank-bundle output: %s", out)
+	}
+	if out := formatVaultHuman(json.RawMessage(`["alpha","beta","gamma"]`), plain, 2); !strings.Contains(out, "showing 2 of 3") {
+		t.Fatalf("unexpected sliced vault string-list output: %s", out)
+	}
+}
+
+func TestDevToolsCLIConcurrentRace(t *testing.T) {
+	h := newDevToolsTestHarness(t)
+	addr := h.host.Addr()
+
+	cmds := [][]string{
+		{"--json", "capabilities"},
+		{"audit-layout"},
+		{"audit-idle"},
+		{"explain-input", "2"},
+		{"explain-pixel", "40", "80"},
+		{"frame-capture", "now"},
+		{"jank-bundle", "1"},
+		{"node-override", "get"},
+		{"vault", "list"},
+		{"dev-mount", "get"},
+	}
+
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := 0; i < len(cmds); i++ {
+				args := cmds[(worker+i)%len(cmds)]
+				code, out, errOut := runCLIForTest(addr, args...)
+				if code != 0 || strings.TrimSpace(out) == "" || errOut != "" {
+					t.Errorf("concurrent cmd %v failed: code=%d out=%q err=%q", args, code, out, errOut)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
