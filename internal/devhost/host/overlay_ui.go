@@ -473,7 +473,7 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 						renderPillStatusDot(c, snap, label, isBuilding, isSynced, alpha)
 					})
 
-				// 2. Messages (elastic capsule, clickable when jank/warning indicator active).
+				// 2. Messages (elastic capsule, clickable button when jank/warning indicator active).
 				hasDiag := isIdle && (snap.jankCount > 0 || snap.warnCount > 0)
 				msgText := label
 				msgFg := devtools.ColText.WithAlpha(0.90 * alpha)
@@ -481,39 +481,59 @@ func (o *Overlay) renderStatusPill(c *ui.Ctx, snap overlayRenderSnap) {
 					msgFg = devtools.ColText.WithAlpha(0.99 * alpha)
 				}
 				if hasDiag {
-					total := snap.jankCount + snap.warnCount
-					if snap.jankCount > 0 {
+					switch {
+					case snap.jankCount > 0 && snap.warnCount > 0:
+						msgText = fmt.Sprintf("Jank %d · !%d", snap.jankCount, snap.warnCount)
+						msgFg = devtools.ColCoral
+					case snap.jankCount > 0:
 						msgText = fmt.Sprintf("Jank %d", snap.jankCount)
 						msgFg = devtools.ColCoral
-					} else {
-						msgText = fmt.Sprintf("Warn %d", total)
+					default:
+						msgText = fmt.Sprintf("Warn %d", snap.warnCount)
 						msgFg = devtools.ColAmber
 					}
 				}
-				c.Key("pill-messages")
-				msgBox := ui.Row(c).
-					H(ui.Px(24)).
-					Pad(ui.PadXY(4, 0)).
-					Align(ui.AlignStart, ui.AlignCenter).
-					Shrink(1)
-				if hasDiag {
-					msgBox = msgBox.
-						Radius(10).
-						Bg(devtools.ColAmberFill).
-						Cursor(input.CursorPointer).
-						OnClick(func(*ui.InputEvent) {
-							if !d.Dragging {
-								o.triggerOpenWarn()
-							}
-						})
-				}
-				msgBox.Body(func() {
+				msgBody := func() {
 					c.Key("pill-label")
 					ui.Text(c, msgText, devtools.StyleLabel()).
 						Fg(msgFg).
 						NoWrap(true).
 						Truncate(ui.TruncateEnd)
-				})
+				}
+				if hasDiag {
+					diagBg := devtools.ColAmberFill
+					diagBorder := devtools.ColAmber.WithAlpha(0.45)
+					if snap.jankCount > 0 {
+						diagBg = devtools.ColCoralFill
+						diagBorder = devtools.ColCoral.WithAlpha(0.55)
+					}
+					c.Key("pill-messages-diag")
+					control.Button(c, func() {
+						if !d.Dragging {
+							o.triggerOpenWarn()
+						}
+					}, control.ButtonOpts{
+						Label:         "Open diagnostics",
+						TestID:        "dev-pill-diag-btn",
+						PreserveFocus: true,
+					}).
+						Shrink(1).
+						H(ui.Px(24)).
+						Pad(ui.PadXY(6, 0)).
+						Radius(10).
+						Bg(diagBg).
+						Border(ui.Border{Width: 1, Color: diagBorder}).
+						Align(ui.AlignStart, ui.AlignCenter).
+						Body(msgBody)
+				} else {
+					c.Key("pill-messages")
+					ui.Row(c).
+						H(ui.Px(24)).
+						Pad(ui.PadXY(4, 0)).
+						Align(ui.AlignStart, ui.AlignCenter).
+						Shrink(1).
+						Body(msgBody)
+				}
 
 				// 3. Picker Toggle (crisp 14x14 pure-geometry vector crosshair reticle).
 				pickBg := devtools.ColChrome

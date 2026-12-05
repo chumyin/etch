@@ -1,6 +1,7 @@
 package host
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ekesti/etch/gfx/geom"
+	"github.com/ekesti/etch/gfx/gpu"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/internal/devhost/devtools"
 	"github.com/ekesti/etch/internal/devhost/proto"
@@ -1157,4 +1159,491 @@ func TestInWindowSashResizesDrawerSmoothlyWithoutUpstreamRPC(t *testing.T) {
 		t.Fatalf("expected 0 upstream RPCs during in-window sash drag, got %d", upCalls.Load())
 	}
 	_ = fmt.Sprintf("verified sash drag height=%d", gotH)
+}
+
+type renderCountRenderer struct {
+	renders atomic.Int32
+	presents atomic.Int32
+	bufAge   int
+}
+
+func (r *renderCountRenderer) Caps() gpu.Caps { return gpu.Caps{Backend: gpu.BackendSoftware, MaxInFlight: 1} }
+func (r *renderCountRenderer) BufferAge() int        { return r.bufAge }
+func (r *renderCountRenderer) Resize(_, _ int, _ float32) error { return nil }
+func (r *renderCountRenderer) SetResidency(driver.ResidencyTier) {}
+func (r *renderCountRenderer) Destroy()              {}
+func (r *renderCountRenderer) Render(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
+	r.renders.Add(1)
+	return gpu.FrameStats{}, nil
+}
+func (r *renderCountRenderer) Present() error {
+	r.presents.Add(1)
+	return nil
+}
+
+func TestSurfaceFrameSinglePresentAndStationaryPillNeedsRender(t *testing.T) {
+	mockB := mock.New()
+	now := time.Unix(1700000000, 0)
+	h, err := New(Config{
+		Backend:        mockB,
+		Addr:           "127.0.0.1:0",
+		SHMDir:         t.TempDir(),
+		GPUPref:        "software",
+		AppName:        "SinglePresentTest",
+		AlwaysShowPill: true,
+		NowFn:          func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	spyR := &renderCountRenderer{bufAge: 1}
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "SinglePresent", Width: 640, Height: 480}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		h.renderer.Destroy()
+		h.renderer = spyR
+		h.appPlan = scene.FramePlan{Viewport: image.Rect(0, 0, 640, 480), Scale: 1}
+		h.hasAppFrame.Store(true)
+		h.renderCompositeOnMain()
+	})
+	mw := mockB.Windows()[0]
+
+	if spyR.presents.Load() != 1 {
+		t.Fatalf("expected 1 initial present, got %d", spyR.presents.Load())
+	}
+	if h.overlay.NeedsRender(now) {
+		t.Fatal("expected stationary persistent idle pill NeedsRender=false")
+	}
+
+	// Stationary pill + !needClient -> SurfaceFrame skips redundant render/present.
+	h.onMainSync(func() {
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
+	})
+	if spyR.presents.Load() != 1 {
+		t.Fatalf("expected stationary SurfaceFrame to skip present (still 1), got %d", spyR.presents.Load())
+	}
+
+	// Attach client session and arm clientRequestedFrame -> SurfaceFrame forwards to client WITHOUT double-rendering stale appPlan!
+	cConn, sConn := net.Pipe()
+	t.Cleanup(func() { _ = cConn.Close() })
+	sess := &clientSession{
+		h:        h,
+		conn:     sConn,
+		writer:   proto.NewFrameWriter(sConn),
+		syncWait: make(map[uint64]chan proto.SyncReply),
+	}
+	h.sessMu.Lock()
+	h.nextSessID++
+	sess.id = h.nextSessID
+	h.activeSess = sess
+	h.sessMu.Unlock()
+	t.Cleanup(sess.close)
+
+	gotFrame := make(chan driver.SurfaceEvent, 8)
+	go func() {
+		fr := proto.NewFrameReader(cConn)
+		for {
+			kind, raw, err := fr.ReadFrame()
+			if err != nil {
+				return
+			}
+			if kind == proto.MsgSurfaceEvent {
+				if msg, err := proto.DecodeSurfaceEvent(raw); err == nil && msg.Event.Kind == driver.SurfaceFrame {
+					gotFrame <- msg.Event
+				}
+			}
+		}
+	}()
+
+	h.onMainSync(func() {
+		h.clientRequestedFrame.Store(true)
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true})
+	})
+	select {
+	case <-gotFrame:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for forwarded SurfaceFrame")
+	}
+	if spyR.presents.Load() != 1 || spyR.renders.Load() != 1 {
+		t.Fatalf("expected 0 extra renders/presents on SurfaceFrame with needClient=true, got renders=%d presents=%d",
+			spyR.renders.Load(), spyR.presents.Load())
+	}
+
+	// Occlusion guard: when occluded after firstSent, renderCompositeOnMain skips Present and arms needPresentOnShow;
+	// SurfaceShown clears needPresentOnShow and presents once.
+	h.onMainSync(func() {
+		mw.Surface().(*mock.Surface).SetOccluded(true)
+		h.renderCompositeOnMain()
+	})
+	if !h.needPresentOnShow || spyR.presents.Load() != 1 {
+		t.Fatalf("expected needPresentOnShow=true and presents=1 while occluded, got needPresent=%v presents=%d",
+			h.needPresentOnShow, spyR.presents.Load())
+	}
+	h.onMainSync(func() {
+		mw.Surface().(*mock.Surface).SetOccluded(false)
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.SurfaceShown})
+	})
+	if h.needPresentOnShow || spyR.presents.Load() != 2 {
+		t.Fatalf("expected SurfaceShown to clear needPresentOnShow and present once (2), got needPresent=%v presents=%d",
+			h.needPresentOnShow, spyR.presents.Load())
+	}
+}
+
+func TestChromeInspectorSelectedDoesNotMaskAndScrollClearsHover(t *testing.T) {
+	// 1. Verify renderCanvasInspector emits 0 primitives when devToolsOpen && !pickerActive && hoveredID == 0 && selectedID != 0,
+	// and emits overlay primitives when hoveredID != 0.
+	var upCmds []string
+	var upMu sync.Mutex
+	cli := &testStubDevClient{onCmd: func(line string) {
+		upMu.Lock()
+		upCmds = append(upCmds, line)
+		upMu.Unlock()
+	}}
+	st := devtools.NewStore(cli)
+	n1 := ui.DevNodeInfo{ID: 1, Kind: "Box", Bounds: geom.RectF{X: 20, Y: 20, W: 160, H: 80}, Visible: true}
+	st.Nodes = []ui.DevNodeInfo{n1}
+	st.NodeByID = map[uint64]ui.DevNodeInfo{1: n1}
+	st.SelectNode(1)
+
+	upMu.Lock()
+	for _, c := range upCmds {
+		if strings.HasPrefix(c, "highlight") {
+			t.Fatalf("SelectNode must not dispatch upstream highlight command, got %q", c)
+		}
+	}
+	upMu.Unlock()
+
+	tvSel, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Fill().PassThrough().Body(func() {
+			renderCanvasInspector(c, st, 400, 300, false, true)
+		})
+	}, uitest.TestViewOptions{Width: 400, Height: 300, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView selected-only: %v", err)
+	}
+	tvSel.StepFrame(0)
+	selPlan := tvSel.Harness.Surface.Scene().Compile(image.Rect(0, 0, 400, 300), 1, 0)
+	if len(selPlan.Primitives) != 0 {
+		t.Fatalf("expected 0 primitives when selectedID!=0 but hoveredID==0 and picker off, got %d", len(selPlan.Primitives))
+	}
+	tvSel.Close()
+
+	st.HoverNode(1)
+	tvHover, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Fill().PassThrough().Body(func() {
+			renderCanvasInspector(c, st, 400, 300, false, true)
+		})
+	}, uitest.TestViewOptions{Width: 400, Height: 300, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView hovered: %v", err)
+	}
+	tvHover.StepFrame(0)
+	hoverPlan := tvHover.Harness.Surface.Scene().Compile(image.Rect(0, 0, 400, 300), 1, 0)
+	if len(hoverPlan.Primitives) == 0 {
+		t.Fatal("expected inspector overlay primitives when devToolsOpen && hoveredID != 0")
+	}
+	tvHover.Close()
+
+	// 2. Verify PointerScroll passing through to app clears HoveredNodeID.
+	mockB := mock.New()
+	h, err := New(Config{
+		Backend:        mockB,
+		Addr:           "127.0.0.1:0",
+		CtlAddr:        "127.0.0.1:0",
+		SHMDir:         t.TempDir(),
+		GPUPref:        "software",
+		AppName:        "ScrollHoverClearTest",
+		AlwaysShowPill: true,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "ScrollTest", Width: 640, Height: 480}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		hst := h.Store()
+		hst.Nodes = []ui.DevNodeInfo{n1}
+		hst.NodeByID = map[uint64]ui.DevNodeInfo{1: n1}
+		hst.HoverNode(1)
+		h.renderCompositeOnMain()
+	})
+	if h.Store().HoveredNodeID.Peek() != 1 {
+		t.Fatalf("expected HoveredNodeID=1 before scroll, got %d", h.Store().HoveredNodeID.Peek())
+	}
+	mw := mockB.Windows()[0]
+	h.onMainSync(func() {
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerScroll, X: 100, Y: 100, DY: -20})
+	})
+	if h.Store().HoveredNodeID.Peek() != 0 {
+		t.Fatalf("expected PointerScroll to clear HoveredNodeID to 0, got %d", h.Store().HoveredNodeID.Peek())
+	}
+}
+
+func TestPillDiagButtonOpensControlsAndWakesExternalDevSurf(t *testing.T) {
+	mockB := mock.New()
+	mockB.AttachedPanelSupported = true
+	h, err := New(Config{
+		Backend:        mockB,
+		Addr:           "127.0.0.1:0",
+		CtlAddr:        "127.0.0.1:0",
+		SHMDir:         t.TempDir(),
+		GPUPref:        "software",
+		AppName:        "DiagBtnWakeTest",
+		AlwaysShowPill: true,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "Main", Width: 800, Height: 600}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		h.win.Show()
+	})
+
+	// Seed AuditLayout warning without jank -> pill shows clickable dev-pill-diag-btn ("Warn 1").
+	st := h.Store()
+	h.onMainSync(func() {
+		st.AuditLayout = ctl.AuditLayoutResult{
+			NodeCount: 1,
+			Issues:    []ctl.LayoutIssue{{Kind: "overflow", NodeID: 1}},
+		}
+		h.syncOverlayFromMount()
+		h.renderCompositeOnMain()
+	})
+
+	var diagB geom.RectF
+	var diagLabel string
+	h.onMainSync(func() {
+		for _, n := range h.overlay.view.DevTreeSnapshot() {
+			if n.TestID == "dev-pill-diag-btn" {
+				diagB = n.Bounds
+				diagLabel = n.Label
+				break
+			}
+		}
+	})
+	if diagB.W <= 0 || diagLabel != "Open diagnostics" {
+		t.Fatalf("expected visible dev-pill-diag-btn, got bounds=%+v label=%q", diagB, diagLabel)
+	}
+
+	// Click dev-pill-diag-btn -> opens DevTools on TabControls (where Audit Issues lives) and opens external wing!
+	mw := mockB.Windows()[0]
+	h.onMainSync(func() {
+		cx := diagB.X + diagB.W*0.5
+		cy := diagB.Y + diagB.H*0.5
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: cx, Y: cy, Timestamp: h.overlay.nowDur()})
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerDown, X: cx, Y: cy, Button: 0, Clicks: 1, Timestamp: h.overlay.nowDur()})
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerUp, X: cx, Y: cy, Button: 0, Clicks: 1, Timestamp: h.overlay.nowDur()})
+	})
+	if !h.mount.isOpen() || st.ActiveTab.Peek() != devtools.TabControls {
+		t.Fatalf("expected clicking dev-pill-diag-btn to open TabControls, got open=%v tab=%v", h.mount.isOpen(), st.ActiveTab.Peek())
+	}
+
+	// Verify external devSurf requested an immediate frame on open, then wakes on postRefreshDone.
+	if len(mockB.Windows()) < 2 {
+		t.Fatalf("expected external DevTools wing window, got %d windows", len(mockB.Windows()))
+	}
+	devMockSurf := mockB.Windows()[1].Surface().(*mock.Surface)
+	var openedWithFrame bool
+	h.onMainSync(func() {
+		openedWithFrame = devMockSurf.Frame()
+	})
+	if !openedWithFrame {
+		t.Fatal("expected openExternalWindowOnMain to request an immediate frame on devSurf")
+	}
+
+	prevRev := st.Rev.Peek()
+	h.mount.postRefreshDone(nil, true)
+	wakeDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(wakeDeadline) && st.Rev.Peek() == prevRev {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if st.Rev.Peek() == prevRev {
+		t.Fatal("expected postRefreshDone to bump store rev")
+	}
+	var wokeOnRefresh bool
+	h.onMainSync(func() {
+		wokeOnRefresh = devMockSurf.Frame()
+	})
+	if !wokeOnRefresh {
+		t.Fatal("expected postRefreshDone to wake external devSurf via RequestFrame(probe.WakeDirty)")
+	}
+}
+
+func TestEarlyFrameAckBeforePresentAndRefreshRate(t *testing.T) {
+	mockB := mock.New()
+	h, err := New(Config{
+		Backend: mockB,
+		Addr:    "127.0.0.1:0",
+		SHMDir:  t.TempDir(),
+		GPUPref: "software",
+		AppName: "EarlyAckTest",
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-hostDone
+	})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	ackBeforePresent := make(chan bool, 1)
+	presentGate := make(chan struct{})
+	presentEntered := make(chan struct{})
+	r := &blockingPresentRenderer{
+		entered: presentEntered,
+		gate:    presentGate,
+	}
+
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "EarlyAck", Width: 200, Height: 120}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		mockSurf := mockB.Windows()[0].Surface().(*mock.Surface)
+		mockSurf.SetRefreshRate(120)
+		if hz := h.detectRefreshRate(); hz != 120 {
+			t.Fatalf("detectRefreshRate = %v, want 120", hz)
+		}
+		if m := h.captureMetricsOnMain(); m.RefreshRate != 120 {
+			t.Fatalf("captureMetricsOnMain.RefreshRate = %v, want 120", m.RefreshRate)
+		}
+		h.renderer.Destroy()
+		h.renderer = r
+		h.lastPresentNS = 123456
+	})
+
+	cConn, err := proto.Dial(h.Addr())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer cConn.Close()
+	fw := proto.NewFrameWriter(cConn)
+	fr := proto.NewFrameReader(cConn)
+	helloPayload, _ := json.Marshal(proto.Hello{Version: proto.ProtocolVersion, PID: 1, AppName: "t"})
+	if err := fw.WriteFrame(proto.MsgHello, helloPayload); err != nil {
+		t.Fatalf("WriteFrame Hello: %v", err)
+	}
+	kind, raw, err := fr.ReadFrame()
+	if err != nil || kind != proto.MsgHelloAck {
+		t.Fatalf("ReadFrame HelloAck: kind=%v err=%v", kind, err)
+	}
+	ack, err := proto.DecodeJSON[proto.HelloAck](raw)
+	if err != nil {
+		t.Fatalf("Decode HelloAck: %v", err)
+	}
+	if ack.HostMonoNS <= 0 {
+		t.Fatalf("expected positive HostMonoNS in HelloAck, got %d", ack.HostMonoNS)
+	}
+	if ack.RefreshRate != 120 {
+		t.Fatalf("expected HelloAck.RefreshRate=120 from surface, got %v", ack.RefreshRate)
+	}
+
+	// Build an inline frame payload and send MsgFrameReady while Present() blocks on presentGate.
+	sc := scene.NewScene(nil)
+	sc.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+	plan := sc.Compile(image.Rect(0, 0, 200, 120), 1, 0)
+	var sw gpu.StreamWriter
+	frameBytes, encErr := sw.EncodeFrame(nil, plan, gpu.Resources{}, true)
+	if encErr != nil {
+		t.Fatalf("EncodeFrame: %v", encErr)
+	}
+	readyBytes := proto.EncodeFrameReady(proto.FrameReady{
+		WinID:    1,
+		FrameSeq: 1,
+		Slot:     -1,
+		ByteLen:  uint32(len(frameBytes)),
+		Width:    200,
+		Height:   120,
+		Scale:    1,
+		Full:     true,
+		Payload:  frameBytes,
+	})
+	go func() {
+		kind, ackRaw, err := fr.ReadFrame()
+		if err != nil || kind != proto.MsgFrameAck {
+			ackBeforePresent <- false
+			return
+		}
+		fAck, err := proto.DecodeFrameAck(ackRaw)
+		ackBeforePresent <- (err == nil && fAck.FrameSeq == 1 && fAck.PresentNS == 123456)
+	}()
+
+	if err := fw.WriteFrame(proto.MsgFrameReady, readyBytes); err != nil {
+		t.Fatalf("WriteFrame FrameReady: %v", err)
+	}
+	<-presentEntered
+	select {
+	case ok := <-ackBeforePresent:
+		if !ok {
+			t.Fatal("FrameAck had unexpected payload")
+		}
+	case <-time.After(time.Second):
+		close(presentGate)
+		t.Fatal("FrameAck did not arrive BEFORE blocking Present() completed")
+	}
+	close(presentGate)
+}
+
+type blockingPresentRenderer struct {
+	entered     chan struct{}
+	enteredOnce sync.Once
+	gate        chan struct{}
+}
+
+func (r *blockingPresentRenderer) Caps() gpu.Caps { return gpu.Caps{Backend: gpu.BackendSoftware, MaxInFlight: 1} }
+func (r *blockingPresentRenderer) BufferAge() int                    { return 1 }
+func (r *blockingPresentRenderer) Resize(_, _ int, _ float32) error  { return nil }
+func (r *blockingPresentRenderer) SetResidency(driver.ResidencyTier) {}
+func (r *blockingPresentRenderer) Destroy()                          {}
+func (r *blockingPresentRenderer) Render(_ *scene.FramePlan, _ gpu.Resources) (gpu.FrameStats, error) {
+	return gpu.FrameStats{}, nil
+}
+func (r *blockingPresentRenderer) Present() error {
+	r.enteredOnce.Do(func() { close(r.entered) })
+	<-r.gate
+	return nil
 }

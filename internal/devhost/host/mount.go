@@ -188,10 +188,15 @@ func (m *mountManager) OpenOverrideTab() {
 	st := m.ensureStore()
 	if st.ScrubMaxPrim.Peek() >= 0 || st.ScrubMaxBatch.Peek() >= 0 {
 		st.ActiveTab.Set(devtools.TabPerf)
+		m.scheduleRefresh(devtools.RefreshMaskPerf)
 	} else {
 		st.ActiveTab.Set(devtools.TabControls)
+		m.scheduleRefresh(devtools.RefreshMaskControls)
 	}
 	_ = m.Open()
+	if m.h != nil && m.h.ready.Load() {
+		m.h.runOnMainSafe(m.wakeDevSurfaceOnMain)
+	}
 	m.h.syncOverlayFromMount()
 	m.h.requestOrRenderOverlay()
 }
@@ -201,10 +206,15 @@ func (m *mountManager) OpenDiagnosticsTab() {
 	_, _, warnCount, jankCount := isOverrideActive(st)
 	if jankCount > 0 {
 		st.ActiveTab.Set(devtools.TabPerf)
+		m.scheduleRefresh(devtools.RefreshMaskPerf)
 	} else if warnCount > 0 {
-		st.ActiveTab.Set(devtools.TabElements)
+		st.ActiveTab.Set(devtools.TabControls)
+		m.scheduleRefresh(devtools.RefreshMaskControls)
 	}
 	_ = m.Open()
+	if m.h != nil && m.h.ready.Load() {
+		m.h.runOnMainSafe(m.wakeDevSurfaceOnMain)
+	}
 	m.h.syncOverlayFromMount()
 	m.h.requestOrRenderOverlay()
 }
@@ -450,6 +460,10 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 	if scale <= 0 {
 		scale = 1
 	}
+	refreshPeriod := time.Second / 60
+	if hz := h.detectRefreshRate(); hz > 0 {
+		refreshPeriod = time.Duration(float64(time.Second) / hz)
+	}
 	conn := &content.Conn{
 		Surface:   sHost,
 		Host:      sHost,
@@ -457,7 +471,7 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 		Env: content.Env{
 			Dark:          true,
 			Scale:         scale,
-			RefreshPeriod: time.Second / 60,
+			RefreshPeriod: refreshPeriod,
 			Focused:       !attached,
 		},
 		Post: func(fn func()) {
@@ -489,6 +503,10 @@ func (m *mountManager) openExternalWindowOnMain(eff ctl.MountConfig, attached bo
 		m.tracker = nil
 		win.Show()
 	}
+	if view.Surface() != nil {
+		view.Surface().MarkDirty(content.DirtyTree)
+	}
+	sHost.RequestFrame(driver.FrameImmediate)
 	return nil
 }
 
@@ -608,10 +626,21 @@ func (m *mountManager) Close() {
 }
 
 func (m *mountManager) getStore() *devtools.Store {
+	if m == nil {
+		return nil
+	}
 	m.mu.Lock()
 	st := m.st
 	m.mu.Unlock()
 	return st
+}
+
+func (m *mountManager) wakeDevSurfaceOnMain() {
+	if m == nil || m.devSurf == nil {
+		return
+	}
+	m.devSurf.MarkDirty(content.DirtyTree)
+	m.devSurf.RequestFrame(probe.WakeDirty)
 }
 
 func (m *mountManager) refreshAtlasStatsOnMain() {
@@ -762,6 +791,7 @@ func (m *mountManager) postRefreshDone(onDone func(), bump bool) {
 				st.Bump()
 			}
 		}
+		m.wakeDevSurfaceOnMain()
 		m.h.syncOverlayFromMount()
 		m.h.renderCompositeOnMain()
 	})

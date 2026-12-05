@@ -202,6 +202,8 @@ type Host struct {
 	hasAppFrame       atomic.Bool
 	needReset         bool
 	firstSent         bool
+	needPresentOnShow bool
+	lastPresentNS     int64
 
 	win       driver.Window
 	surf      driver.Surface
@@ -770,6 +772,7 @@ func (h *Host) serveClient(conn net.Conn) {
 	ack.Version = proto.ProtocolVersion
 	ack.SHMPath = h.shmPath
 	ack.SHMSlotSize = h.shmSlotSize
+	ack.HostMonoNS = driver.MonotonicNow().Nanoseconds()
 
 	sess := &clientSession{
 		h:        h,
@@ -937,16 +940,17 @@ func (h *Host) serveClient(conn net.Conn) {
 				if h.hasPendingReload.Swap(false) || h.overlay.Mode() == OverlayError {
 					h.overlay.SetSynced(time.Duration(h.pendingSyncDur.Swap(0)))
 				}
-				p0 := time.Now()
-				h.renderCompositeOnMain()
-				presentNS := time.Since(p0).Nanoseconds()
+				if h.xray != nil && h.xray.armed.Load() {
+					h.xray.maybeCaptureOnMain(&h.appPlan, h.nowFn().UnixNano())
+				}
 				age := int32(h.renderer.BufferAge())
 				_ = sess.writeFrameAck(proto.FrameAck{
 					WinID:     ready.WinID,
 					FrameSeq:  ready.FrameSeq,
 					BufferAge: age,
-					PresentNS: presentNS,
+					PresentNS: h.lastPresentNS,
 				})
+				h.renderCompositeOnMain()
 			})
 
 		case proto.MsgSyncReply:
@@ -1060,6 +1064,11 @@ func (h *Host) createWindowOnMain(req proto.CreateWindow, standby bool) error {
 	h.isStandby = standby
 	h.winStyle = makeWindowStyleKey(req)
 	h.lastVib = req.Vibrancy
+	if hz := h.detectRefreshRate(); hz > 0 {
+		h.cacheMu.Lock()
+		h.helloMeta.RefreshRate = hz
+		h.cacheMu.Unlock()
+	}
 	dw, dh, ds := h.currentSurfaceSize()
 	_ = h.renderer.Resize(max(int(math.Round(dw*ds)), 1), max(int(math.Round(dh*ds)), 1), float32(ds))
 	return nil
@@ -1108,6 +1117,7 @@ func (h *Host) recreateWindowOnMain(sess *clientSession, req proto.CreateWindow)
 	h.overlay.ResetPrevRect()
 	h.needReset = true
 	h.firstSent = false
+	h.needPresentOnShow = false
 	h.hasAppFrame.Store(false)
 	h.appPlanFresh = false
 
@@ -1353,6 +1363,11 @@ func (h *Host) renderCompositeOnMain() {
 	if h.renderer == nil || h.surf == nil {
 		return
 	}
+	if h.surf.Occluded() && h.firstSent {
+		h.needPresentOnShow = true
+		return
+	}
+	p0 := driver.MonotonicNow()
 	dw, dh, ds := h.currentSurfaceSize()
 	vp := image.Rect(0, 0, max(int(math.Round(dw*ds)), 1), max(int(math.Round(dh*ds)), 1))
 	scale := float32(ds)
@@ -1428,11 +1443,13 @@ func (h *Host) renderCompositeOnMain() {
 	}
 	if err == nil {
 		_ = h.renderer.Present()
+		h.needPresentOnShow = false
 		if !h.firstSent {
 			h.firstSent = true
 			h.surf.FirstFrame()
 		}
 	}
+	h.lastPresentNS = (driver.MonotonicNow() - p0).Nanoseconds()
 	if animateMore {
 		h.surf.RequestFrame(driver.FramePaced)
 	}
@@ -1470,11 +1487,24 @@ func (h *Host) currentSurfaceSize() (w, ht, s float64) {
 	return w, ht, s
 }
 
+func (h *Host) detectRefreshRate() float64 {
+	if h != nil && h.surf != nil {
+		if hz := h.surf.RefreshRate(); hz > 0 {
+			return hz
+		}
+	}
+	return 60
+}
+
 func (h *Host) captureMetricsOnMain() proto.WindowMetrics {
 	if h.win == nil || h.surf == nil {
 		return proto.WindowMetrics{Scale: 1, SurfWidth: defaultWidth, SurfHeight: defaultHeight, RefreshRate: 60}
 	}
 	sw, sh, sc := h.surf.Size()
+	hz := h.detectRefreshRate()
+	h.cacheMu.Lock()
+	h.helloMeta.RefreshRate = hz
+	h.cacheMu.Unlock()
 	return proto.WindowMetrics{
 		Bounds:        h.win.Bounds(),
 		ContentBounds: h.win.ContentBounds(),
@@ -1483,7 +1513,7 @@ func (h *Host) captureMetricsOnMain() proto.WindowMetrics {
 		SurfWidth:     sw,
 		SurfHeight:    sh,
 		Scale:         sc,
-		RefreshRate:   h.surf.RefreshRate(),
+		RefreshRate:   hz,
 		Caps:          h.surf.Caps(),
 		Visible:       h.win.IsVisible(),
 		Focused:       h.win.IsFocused(),
@@ -1572,7 +1602,7 @@ func (a hostAppHandler) Ready() {
 	if ack.Scale <= 0 {
 		ack.Scale = 2
 	}
-	ack.RefreshRate = 60
+	ack.RefreshRate = h.detectRefreshRate()
 	h.cacheMu.Lock()
 	h.helloMeta = ack
 	h.cacheMu.Unlock()
@@ -1719,9 +1749,33 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 				WinID: 1,
 				Event: ev,
 			})
+			return driver.OutcomeHandled
 		}
-		if h.overlay.IsActive(h.nowFn()) || h.overlay.hasPrevRect() {
+		now := h.nowFn()
+		if h.overlay.NeedsRender(now) || (h.overlay.hasPrevRect() && !h.overlay.IsActive(now)) || !h.hasAppFrame.Load() {
 			h.renderCompositeOnMain()
+		}
+		return driver.OutcomeHandled
+
+	case driver.SurfaceShown:
+		if h.needPresentOnShow && h.hasAppFrame.Load() {
+			h.appPlan.FullDamage = true
+			h.appPlan.SlabReallocated = true
+			h.appPlan.LayersDirty = true
+			h.renderCompositeOnMain()
+		}
+		if !h.hasAppFrame.Load() && sess != nil {
+			h.clientRequestedFrame.Store(false)
+			_ = sess.writeSurfaceEvent(proto.SurfaceEventMsg{
+				WinID: 1,
+				Event: driver.SurfaceEvent{Kind: driver.SurfaceFrame, Paced: true},
+			})
+		}
+		if sess != nil {
+			_ = sess.writeSurfaceEvent(proto.SurfaceEventMsg{
+				WinID: 1,
+				Event: ev,
+			})
 		}
 		return driver.OutcomeHandled
 
@@ -1891,6 +1945,11 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 						h.renderCompositeOnMain()
 					}
 				}
+			}
+		}
+		if ev.Kind == driver.PointerScroll && h.mount != nil {
+			if st := h.mount.getStore(); st != nil && st.HoveredNodeID.Peek() != 0 {
+				st.HoverNode(0)
 			}
 		}
 		if sess != nil {

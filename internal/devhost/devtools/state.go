@@ -327,7 +327,8 @@ func (s *Store) getClient() ctl.DevClient {
 	return c
 }
 
-// SelectNode marks nodeID active across Tree, Box Model, Live Edit, and highlight overlay.
+// SelectNode marks nodeID active across Tree, Box Model, and Live Edit without
+// mutating Process B's scene with upstream highlight overlays.
 func (s *Store) SelectNode(nodeID uint64) {
 	s.SelectedNodeID.Set(nodeID)
 	var copyNode *ui.DevNodeInfo
@@ -340,15 +341,6 @@ func (s *Store) SelectNode(nodeID uint64) {
 	if s.OnSelectNodeChange != nil {
 		s.OnSelectNodeChange(copyNode)
 	}
-	s.Dispatch(func() {
-		if cli := s.getClient(); cli != nil {
-			if nodeID == 0 {
-				_, _ = cli.Command("highlight off")
-			} else {
-				_, _ = cli.Command(fmt.Sprintf("highlight %d", nodeID))
-			}
-		}
-	}, nil)
 }
 
 // HoverNode updates the hovered canvas inspection target (driving the Chrome-grade box mask).

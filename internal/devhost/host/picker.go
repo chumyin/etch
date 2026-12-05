@@ -39,11 +39,7 @@ func renderCanvasInspector(c *ui.Ctx, st *devtools.Store, vpW, vpH float32, pick
 		return
 	}
 	hoveredID := st.HoveredNodeID.Peek()
-	selectedID := st.SelectedNodeID.Peek()
 	targetID := hoveredID
-	if targetID == 0 {
-		targetID = selectedID
-	}
 	if !pickerActive && (!devToolsOpen || targetID == 0) {
 		return
 	}

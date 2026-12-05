@@ -415,11 +415,83 @@ func (o *Overlay) IsActive(now time.Time) bool {
 		if o.store.PickerActive.Peek() {
 			return true
 		}
-		if o.devToolsOpen && (o.store.HoveredNodeID.Peek() != 0 || o.store.SelectedNodeID.Peek() != 0) {
+		if o.devToolsOpen && o.store.HoveredNodeID.Peek() != 0 {
 			return true
 		}
 	}
 	return o.diffEnabled && len(o.diffRects) > 0 && now.Sub(o.diffStarted) < diffDisplayTTL
+}
+
+// NeedsRender reports whether the overlay needs a fresh step or repaint at now.
+// Unlike IsActive, it returns false when a persistent idle pill is stationary.
+func (o *Overlay) NeedsRender(now time.Time) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	if o.closed {
+		return false
+	}
+	if o.forceStep {
+		return true
+	}
+	if o.mode == OverlayBuilding || o.mode == OverlaySynced {
+		return true
+	}
+	if len(o.diffRects) > 0 {
+		return true
+	}
+
+	var pickerActive bool
+	var hoveredNodeID, selectedNodeID, storeRev uint64
+	if o.store != nil {
+		pickerActive = o.store.PickerActive.Peek()
+		hoveredNodeID = o.store.HoveredNodeID.Peek()
+		selectedNodeID = o.store.SelectedNodeID.Peek()
+		storeRev = o.store.Rev.Peek()
+	}
+	inspectorActive := pickerActive || (o.devToolsOpen && hoveredNodeID != 0)
+	active := o.mode != OverlayHidden || o.alwaysShowPill || o.inWindowOpen || inspectorActive
+	if !active {
+		return false
+	}
+
+	if o.capR == nil || o.capR.plan == nil {
+		return true
+	}
+	if o.surf != nil {
+		if mot := o.surf.Motion(); mot != nil && (mot.ActiveCount() > 0 || mot.PendingSettleCount() > 0) {
+			return true
+		}
+		if bnd := o.surf.Bindings(); bnd != nil && bnd.Scopes.Count() > 0 {
+			return true
+		}
+	}
+	if !o.hasLastSnap {
+		return true
+	}
+	if o.lastSnap.mode != o.mode ||
+		o.lastSnap.alwaysShowPill != o.alwaysShowPill ||
+		o.lastSnap.title != o.title ||
+		o.lastSnap.detail != o.detail ||
+		o.lastSnap.devToolsOpen != o.devToolsOpen ||
+		o.lastSnap.inWindowOpen != o.inWindowOpen ||
+		o.lastSnap.inWindowEdge != o.inWindowCfg.Edge ||
+		o.lastSnap.inWindowW != o.inWindowCfg.Width ||
+		o.lastSnap.inWindowH != o.inWindowCfg.Height ||
+		o.lastSnap.overrideActive != o.overrideActive ||
+		o.lastSnap.scrubActive != o.scrubActive ||
+		o.lastSnap.warnCount != o.warnCount ||
+		o.lastSnap.jankCount != o.jankCount ||
+		o.lastSnap.pickerActive != pickerActive ||
+		o.lastSnap.hoveredNodeID != hoveredNodeID ||
+		o.lastSnap.selectedNodeID != selectedNodeID ||
+		o.lastSnap.storeRev != storeRev {
+		return true
+	}
+	if o.mode == OverlayError && (o.lastSnap.copied || (!o.copiedUntil.IsZero() && now.Before(o.copiedUntil))) {
+		return true
+	}
+	return false
 }
 
 // ResetPrevRect clears cached previous overlay damage tracking (e.g., on Tier 2 window recreate).
@@ -692,7 +764,7 @@ func (o *Overlay) BuildPlan(dst *scene.FramePlan, viewport image.Rectangle, scal
 			o.diffRects = nil
 		}
 	}
-	inspectorActive := pickerActive || (devToolsOpen && (hoveredNodeID != 0 || selectedNodeID != 0))
+	inspectorActive := pickerActive || (devToolsOpen && hoveredNodeID != 0)
 	active = mode != OverlayHidden || diffActive || alwaysShowPill || inWindowOpen || inspectorActive
 	o.lastMode = mode
 	o.lastActive = active
