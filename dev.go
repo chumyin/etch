@@ -379,6 +379,7 @@ func ClearReloadState() {
 	}
 	devMu.Unlock()
 
+	ResetDevParams()
 	if b := devclient.ActiveBackend(); b != nil {
 		_ = b.StateClear()
 	}
@@ -510,6 +511,7 @@ func startDevControl() {
 			ClearReloadState()
 			return map[string]bool{"cleared": true}, nil
 		}),
+		ctl.RegisterRawCommand("devparam", handleCtlDevParam),
 		ctl.RegisterCommand("app_quit", func(_ []string) (any, error) {
 			time.AfterFunc(10*time.Millisecond, func() {
 				App.Quit()

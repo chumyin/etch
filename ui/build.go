@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/scene"
 	"github.com/ekesti/etch/rt/binding"
 	"github.com/ekesti/etch/rt/engine"
@@ -50,8 +51,9 @@ func (v *View) onBuild(s *engine.Surface, dirty input.DirtyScope) {
 		return
 	}
 
-	if v.scopes[1].dirty {
-		v.runScopeBuild(&v.ctx, 1, false)
+	forceAll := v.dev != nil && v.dev.forceFullRebuild.Swap(false)
+	if forceAll || v.scopes[1].dirty {
+		v.runScopeBuild(&v.ctx, 1, forceAll)
 	}
 
 	// Collect still-dirty descendant scopes from v.dirtyScopes and sort by depth ascending so parent
@@ -128,7 +130,13 @@ func (v *View) runScopeBuild(c *Ctx, scID ScopeID, force bool) {
 	c.forceRebuild = force
 
 	v.pushParent(c, ss.node)
-	ss.fn(c)
+	if v.dev != nil {
+		etch.DevParamEnterBuild()
+		ss.fn(c)
+		etch.DevParamExitBuild()
+	} else {
+		ss.fn(c)
+	}
 	c.hasNextKey = false
 	v.popParent(c)
 

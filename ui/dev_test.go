@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"unsafe"
 
 	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/gfx/geom"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
@@ -495,5 +497,71 @@ func BenchmarkUIPersistDevInactive(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		unsub := PersistDev("bench.key", st)
 		unsub()
+	}
+}
+
+func TestUIDevParamLiveRebuildAndUseInitStaleGuard(t *testing.T) {
+	etch.ClearReloadState()
+	t.Cleanup(etch.ClearReloadState)
+
+	t.Setenv("ETCH_DEV", "1")
+	t.Setenv("ETCH_DEV_CTL", "")
+	t.Setenv("ETCH_DEV_HOST", "")
+	t.Setenv("ETCH_DEV_STATE", "")
+
+	useInits := 0
+	var gotLabel string
+	var gotWidth float64
+
+	tv, err := NewTestView(func(c *Ctx) {
+		counter := Use(c, func() *State[int] {
+			useInits++
+			// Initializer literal runs with DevParam build depth suspended -> cannot hot-patch cleanly!
+			return NewState(etch.DevParam[int](1, 100))
+		})
+		Scope(c, func(c *Ctx) {
+			w := etch.DevParam[float32](2, 120)
+			lbl := etch.DevParam[string](3, "Hello")
+			gotLabel = lbl
+			Box(c).Size(Px(w), Px(40)).OnLayout(func(bounds, _ geom.RectF) {
+				gotWidth = bounds.W
+			}).Body(func() {
+				Text(c, fmt.Sprintf("%s:%d", lbl, counter.Get(c)), text.Style{Size: 14})
+			})
+		})
+	}, TestViewOptions{Width: 400, Height: 120, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	if useInits != 1 || gotLabel != "Hello" || gotWidth != 120 {
+		t.Fatalf("initial build mismatch: useInits=%d label=%q width=%v", useInits, gotLabel, gotWidth)
+	}
+
+	// Patching render-path slots 2 & 3 rebuilds cleanly without recreating Use slot!
+	applied, stale, reason := etch.ApplyDevParamPatches([]etch.DevParamPatch{
+		{ID: 2, Kind: "float", Value: "260"},
+		{ID: 3, Kind: "string", Value: "Patched"},
+	})
+	if stale || applied != 2 || reason != "" {
+		t.Fatalf("ApplyDevParamPatches failed: applied=%d stale=%v reason=%q", applied, stale, reason)
+	}
+	tv.StepFrame(16 * time.Millisecond)
+
+	if useInits != 1 {
+		t.Fatalf("expected Use slot preserved across Tier 0 rebuild (useInits=%d)", useInits)
+	}
+	if gotLabel != "Patched" || gotWidth != 260 {
+		t.Fatalf("after Tier 0 patch: label=%q width=%v, want Patched / 260", gotLabel, gotWidth)
+	}
+
+	// Patching slot 1 (from Use init) must report stale=true so supervisor promotes to Tier 1.
+	applied, stale, _ = etch.ApplyDevParamPatches([]etch.DevParamPatch{
+		{ID: 1, Kind: "int", Value: "999"},
+	})
+	if !stale || applied != 0 {
+		t.Fatalf("expected Use init slot 1 to report stale=true, got applied=%d stale=%v", applied, stale)
 	}
 }

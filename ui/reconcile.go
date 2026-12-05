@@ -3,6 +3,8 @@ package ui
 import (
 	"fmt"
 	"reflect"
+
+	"github.com/ekesti/etch"
 )
 
 // Scope isolates reactive rebuilds at the current position in parent's child list.
@@ -119,18 +121,12 @@ func Use[T any](c *Ctx, init func() T) T {
 		if u.dispose != nil {
 			u.dispose()
 		}
-		var val T
-		if init != nil {
-			val = init()
-		}
+		val := callUseInit(c.v, init)
 		u.val = val
 		u.dispose = extractDisposer(val)
 		return val
 	}
-	var val T
-	if init != nil {
-		val = init()
-	}
+	val := callUseInit(c.v, init)
 	newIdx := len(ss.uses)
 	ss.uses = append(ss.uses, useSlot{
 		key:     nk,
@@ -148,6 +144,20 @@ func Use[T any](c *Ctx, init func() T) T {
 		}
 	}
 	return val
+}
+
+func callUseInit[T any](v *View, init func() T) T {
+	if init == nil {
+		var zero T
+		return zero
+	}
+	if v != nil && v.dev != nil {
+		prev := etch.DevParamSuspendBuild()
+		val := init()
+		etch.DevParamRestoreBuild(prev)
+		return val
+	}
+	return init()
 }
 
 func extractDisposer(v any) func() {

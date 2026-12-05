@@ -72,6 +72,7 @@ type viewDevState struct {
 	pendingRestore    devViewSnapshot
 	restoreDeadline   time.Time
 	restorePasses     int
+	forceFullRebuild  atomic.Bool
 }
 
 type devStateSlot[T any] struct {
@@ -298,7 +299,17 @@ func (v *View) attachDev() {
 				return nil
 			},
 		)
-		d.unsubs = append(d.unsubs, unregReload)
+		d.unsubs = append(d.unsubs, unregReload, etch.OnDevParamChange(func() {
+			d.forceFullRebuild.Store(true)
+			if v.surf != nil && !v.detached.Load() {
+				v.surf.Post(func() {
+					if !v.detached.Load() {
+						v.surf.MarkScopeDirty(1)
+						v.surf.MarkDirty(input.DirtyTree | input.DirtyLayout | input.DirtyPaint)
+					}
+				})
+			}
+		}))
 	}
 
 	if hasCtl {
