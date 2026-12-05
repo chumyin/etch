@@ -73,11 +73,25 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 		clickHandler = onClick
 	}
 
-	b := control.Button(c, clickHandler, control.ButtonOpts{
+	btnOnClick := clickHandler
+	var a11yAction func(input.AccessActionKind)
+	if opts.StopProp {
+		btnOnClick = nil
+		if clickHandler != nil {
+			a11yAction = func(kind input.AccessActionKind) {
+				if kind == input.AccessPress {
+					clickHandler()
+				}
+			}
+		}
+	}
+
+	b := control.Button(c, btnOnClick, control.ButtonOpts{
 		Label:         opts.AriaLabel,
 		TestID:        opts.TestID,
 		Disabled:      opts.Disabled,
 		PreserveFocus: opts.PreserveFocus,
+		OnAction:      a11yAction,
 	}).
 		H(ui.Px(hPx)).
 		Radius(CtrlRadius).
@@ -106,13 +120,20 @@ func DevButton(c *ui.Ctx, label string, variant ButtonVariant, opts DevButtonOpt
 			OnPointerDown: func(ev *ui.InputEvent) {
 				ev.StopPropagation()
 			},
-			OnClick: func(ev *ui.InputEvent) {
-				ev.StopPropagation()
-				if clickHandler != nil {
+		})
+		if clickHandler != nil {
+			b = b.OnClick(func(ev *ui.InputEvent) {
+				if ev != nil {
+					ev.StopPropagation()
+				}
+				clickHandler()
+			}).OnKeyDown(func(ev *ui.InputEvent) {
+				if ev != nil && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+					ev.StopPropagation()
 					clickHandler()
 				}
-			},
-		})
+			})
+		}
 	}
 
 	lblStyle := StyleLabel()

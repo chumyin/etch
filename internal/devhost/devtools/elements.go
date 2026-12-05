@@ -481,7 +481,7 @@ func renderLensToggle(c *ui.Ctx, st *Store, active *ui.State[TreeLens], cur Tree
 				btn.
 					OnClick(func(*ui.InputEvent) {
 						active.Set(it.lens)
-						if it.lens == LensL1 && st != nil && st.L1State.TimestampNS == 0 {
+						if it.lens == LensL1 && st != nil && !st.HasL1State() {
 							_ = st.RefreshL1()
 						}
 					}).
@@ -493,7 +493,7 @@ func renderLensToggle(c *ui.Ctx, st *Store, active *ui.State[TreeLens], cur Tree
 						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 							if kind == input.AccessPress {
 								active.Set(it.lens)
-								if it.lens == LensL1 && st != nil && st.L1State.TimestampNS == 0 {
+								if it.lens == LensL1 && st != nil && !st.HasL1State() {
 									_ = st.RefreshL1()
 								}
 								return true
@@ -1093,7 +1093,7 @@ func renderElementsRightPane(c *ui.Ctx, st *Store) {
 					isActive := activeSub == item.id
 					onSelect := func() {
 						subTab.Set(item.id)
-						if item.id == inspSubL1 && st != nil && st.L1State.TimestampNS == 0 {
+						if item.id == inspSubL1 && st != nil && !st.HasL1State() {
 							_ = st.RefreshL1()
 						}
 					}

@@ -279,18 +279,23 @@ func renderMotionClockSection(c *ui.Ctx, st *Store, mot engine.MotionClockState,
 
 		// Compact idle / blocker status line(s).
 		if auditIdle.Idle && len(auditIdle.Blockers) == 0 {
-			ui.Row(c.KeyStr("idle-ok")).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+			ui.Row(c.KeyStr("idle-ok")).W(ui.Fill).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
 				icon.Icon(c.KeyStr("ico"), icon.Check, icon.IconOpts{Size: 12, Color: ColEmerald}).Shrink(0)
 				ui.Text(c, "Surface idle (0 tracks, 0 pending scopes)", StyleMonoSmall()).
 					Fg(ColEmerald).
 					NoWrap(true).
-					Truncate(ui.TruncateEnd)
+					Truncate(ui.TruncateEnd).
+					Shrink(1).
+					MinW(ui.Px(0))
 			})
 		} else if len(auditIdle.Blockers) == 0 {
 			ui.Text(c, fmt.Sprintf("Ticking: %d motion(s), %d pending scope(s)", auditIdle.ActiveMotions, auditIdle.PendingScopes), StyleMonoSmall()).
+				W(ui.Fill).
 				Fg(ColAmber).
 				NoWrap(true).
-				Truncate(ui.TruncateEnd)
+				Truncate(ui.TruncateEnd).
+				Shrink(1).
+				MinW(ui.Px(0))
 		} else {
 			limit := min(len(auditIdle.Blockers), 3)
 			for i := 0; i < limit; i++ {
@@ -398,9 +403,10 @@ func renderAuditIssuesSection(c *ui.Ctx, st *Store, audit ctl.AuditLayoutResult)
 		})
 	}, func() {
 		if len(audit.Issues) == 0 {
-			ui.Row(c.KeyStr("iss-ok")).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
+			ui.Row(c.KeyStr("iss-ok")).W(ui.Fill).Gap(6).Align(ui.AlignStart, ui.AlignCenter).Body(func() {
 				icon.Icon(c.KeyStr("ico"), icon.Check, icon.IconOpts{Size: 12, Color: ColEmerald}).Shrink(0)
-				ui.Text(c, "0 layout issues detected across tree", StyleMonoSmall()).Fg(ColEmerald).NoWrap(true)
+				ui.Text(c, "0 layout issues detected across tree", StyleMonoSmall()).
+					Fg(ColEmerald).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 			})
 			return
 		}
@@ -461,7 +467,8 @@ func renderInputAttributionSection(c *ui.Ctx, st *Store, events []ctl.InputEvent
 		})
 	}, func() {
 		if len(events) == 0 {
-			ui.Text(c, "No recent pointer or keyboard events recorded.", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+			ui.Text(c, "No recent pointer or keyboard events.", StyleMonoSmall()).
+				W(ui.Fill).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 			return
 		}
 		limit := min(len(events), 4)
@@ -581,7 +588,8 @@ func renderVaultTab(c *ui.Ctx, st *Store) {
 					})
 				}, func() {
 					if len(keys) == 0 {
-						ui.Text(c, "No persisted StateVault entries active.", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+						ui.Text(c, "No persisted StateVault entries active.", StyleMonoSmall()).
+							W(ui.Fill).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 						return
 					}
 					ui.Wrap(c.KeyStr("vt-pills")).W(ui.Fill).Gap(6).Body(func() {

@@ -226,10 +226,10 @@ func renderWorkbenchHeader(
 				st.mu.RUnlock()
 
 				ultraCompact := w < 380
-				compact := w < 480
-				showPickLabel := w >= 600
-				showRTL := w >= 500
-				showTabIcons := w >= 480
+				compact := w < 540
+				showPickLabel := w >= 620
+				showRTL := w >= 520
+				showTabIcons := w >= 540
 				issueCount := len(auditLayout.Issues)
 
 				hdrPadX := float32(8)

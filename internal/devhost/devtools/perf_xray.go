@@ -376,7 +376,7 @@ func renderTimelineSubView(c *ui.Ctx, st *Store, subView *ui.State[perfSubView],
 	})
 	hoveredAllIdx := hoveredHistIdx.Get(c)
 
-	renderPerfProfilerToolbar(c, st, subView, totalFrames, zoomWin, panOff, clamped)
+	renderPerfProfilerToolbar(c, st, subView, totalFrames, zoomWin, panOff, clamped, snap.activeCap.CaptureID)
 	HairlineH(c.KeyStr("prof-tb-sep"))
 	renderTimelineKPIStrip(c, snap, window, start, end, totalFrames)
 	HairlineH(c.KeyStr("kpi-sep"))
@@ -385,7 +385,7 @@ func renderTimelineSubView(c *ui.Ctx, st *Store, subView *ui.State[perfSubView],
 	renderTimelineBreakdownAndJank(c, st, subView, snap, hoveredAllIdx, selFrameIdx)
 }
 
-func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], totalFrames, zoomWin, panOff int, vp control.TimelineViewport) {
+func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubView], totalFrames, zoomWin, panOff int, vp control.TimelineViewport, activeCapID uint64) {
 	perfRec := st.PerfRecording == nil || st.PerfRecording.Peek()
 	perfLive := st.PerfLive != nil && st.PerfLive.Peek()
 
@@ -573,8 +573,8 @@ func renderPerfProfilerToolbar(c *ui.Ctx, st *Store, subView *ui.State[perfSubVi
 							st.SyncTimelineViewport(next)
 						})
 					}
-					if subView != nil && st.ActiveCapture.CaptureID != 0 {
-						DevButton(c.KeyStr("cap-chip"), fmt.Sprintf("Cap #%d", st.ActiveCapture.CaptureID), BtnSecondary, DevButtonOpts{
+					if subView != nil && activeCapID != 0 {
+						DevButton(c.KeyStr("cap-chip"), fmt.Sprintf("Cap #%d", activeCapID), BtnSecondary, DevButtonOpts{
 							Icon:      icon.Film,
 							HasIcon:   true,
 							Compact:   true,

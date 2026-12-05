@@ -2305,3 +2305,82 @@ func TestPerfLiveStreamThrottledOnFrameReadyAndSilentWhenIdleOrPaused(t *testing
 		t.Fatalf("expected paused profiler not to stream, got frameCmds=%d", frameCmds.Load())
 	}
 }
+
+func TestPillJankBadgeOpensPerfWithInlineWaterfallSelected(t *testing.T) {
+	upSrv, err := ctl.Listen("127.0.0.1:0", nil, ctl.Hooks{})
+	if err != nil {
+		t.Fatalf("upstream ctl listen: %v", err)
+	}
+	defer upSrv.Close()
+
+	mockB := mock.New()
+	h, err := New(Config{
+		Backend:         mockB,
+		Addr:            "127.0.0.1:0",
+		CtlAddr:         "127.0.0.1:0",
+		UpstreamCtlAddr: upSrv.Addr(),
+		SHMDir:          t.TempDir(),
+		GPUPref:         "software",
+		AppName:         "PillJankTest",
+		AlwaysShowPill:  true,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-done
+	})
+
+	dl := time.Now().Add(2 * time.Second)
+	for time.Now().Before(dl) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "Main", Width: 800, Height: 600}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		h.win.Show()
+	})
+
+	st := h.Store()
+	h.onMainSync(func() {
+		st.JankBundle = ctl.JankBundleResult{
+			ThresholdMS: 16.6,
+			Frames: []ctl.JankFrameEntry{
+				{Seq: 404, TimestampNS: 1_000_000_000, TotalNS: 28_000_000, LayoutNS: 18_000_000},
+			},
+		}
+		h.syncOverlayFromMount()
+		h.renderCompositeOnMain()
+	})
+
+	var diagB geom.RectF
+	h.onMainSync(func() {
+		for _, n := range h.overlay.view.DevTreeSnapshot() {
+			if n.TestID == "dev-pill-diag-btn" {
+				diagB = n.Bounds
+				break
+			}
+		}
+	})
+	if diagB.W <= 0 {
+		t.Fatalf("expected clickable dev-pill-diag-btn for Jank, got %+v", diagB)
+	}
+
+	mw := mockB.Windows()[0]
+	h.onMainSync(func() {
+		cx := diagB.X + diagB.W*0.5
+		cy := diagB.Y + diagB.H*0.5
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerMove, X: cx, Y: cy, Timestamp: h.overlay.nowDur()})
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerDown, X: cx, Y: cy, Button: 0, Clicks: 1, Timestamp: h.overlay.nowDur()})
+		mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerUp, X: cx, Y: cy, Button: 0, Clicks: 1, Timestamp: h.overlay.nowDur()})
+	})
+
+	if !h.mount.isOpen() || st.ActiveTab.Peek() != devtools.TabPerf || st.SelectedJankSeq.Peek() != 404 {
+		t.Fatalf("expected Jank pill click to open TabPerf with SelectedJankSeq=404, got open=%v tab=%v seq=%d",
+			h.mount.isOpen(), st.ActiveTab.Peek(), st.SelectedJankSeq.Peek())
+	}
+}

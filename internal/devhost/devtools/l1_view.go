@@ -260,7 +260,8 @@ func renderL1HitRouterCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult) {
 		}
 
 		if len(h.RecentInput) == 0 {
-			ui.Text(c, "No recent L1 input dispatch records.", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+			ui.Text(c, "No recent L1 input dispatch records.", StyleMonoSmall()).
+				W(ui.Fill).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 			return
 		}
 		limit := min(len(h.RecentInput), 6)
@@ -376,7 +377,8 @@ func renderL1MotionCard(c *ui.Ctx, st *Store, l1 ctl.L1StateResult) {
 		})
 
 		if len(m.Tracks) == 0 {
-			ui.Text(c, "All motion tracks settled (0 active animations or coasting scrolls).", StyleMonoSmall()).Fg(ColTextDim).NoWrap(true)
+			ui.Text(c, "All motion tracks settled (0 active animations).", StyleMonoSmall()).
+				W(ui.Fill).Fg(ColTextDim).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 			return
 		}
 		limit := min(len(m.Tracks), 12)

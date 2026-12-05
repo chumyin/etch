@@ -999,6 +999,17 @@ func (s *Store) RefreshPerfSync() error {
 	return err
 }
 
+// HasL1State reports safely whether L1State has been populated at least once.
+func (s *Store) HasL1State() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	has := s.L1State.TimestampNS != 0 || s.L1State.Surface.FrameSeq != 0
+	s.mu.RUnlock()
+	return has
+}
+
 // RefreshL1 pulls the live L1 Surface/Pacer/Motion/Bindings/Hit/Probe/Scene state snapshot.
 func (s *Store) RefreshL1() error {
 	var rpcErr error
