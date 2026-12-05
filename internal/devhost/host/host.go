@@ -201,6 +201,9 @@ type Host struct {
 	overlayPlan       scene.FramePlan
 	backdropPlan      scene.FramePlan
 	scrubPlan         scene.FramePlan
+	scrubFrozenPlan   scene.FramePlan
+	scrubFrozenID     uint64
+	scrubCaptureID    atomic.Uint64
 	scrubBatchScratch []scene.DrawBatch
 	scrubBoundScratch []geom.RectF
 	scrubOpScratch    []scene.PassOp
@@ -294,6 +297,15 @@ func New(cfg Config) (*Host, error) {
 			func() { h.mount.OpenOverrideTab() },
 			func() { h.mount.OpenDiagnosticsTab() },
 		)
+		h.overlay.SetExitScrubHook(func() {
+			if st := h.mount.getStore(); st != nil {
+				st.SetScrubLimit(-1, -1)
+			} else {
+				h.setScrubLimits(0, -1, -1)
+			}
+			h.syncOverlayFromMount()
+			h.requestOrRenderOverlay()
+		})
 	}
 
 	ln, resolved, err := proto.Listen(cfg.Addr)
@@ -382,12 +394,48 @@ func (h *Host) ApplyMount(cfg ctl.MountConfig) (ctl.MountConfig, error) {
 	return h.mount.ApplyConfig(cfg)
 }
 
-func (h *Host) setScrubLimits(maxPrim, maxBatch int) {
+func (h *Host) isScrubActive() bool {
+	return h != nil && (h.scrubMaxPrim.Load() >= 0 || h.scrubMaxBatch.Load() >= 0)
+}
+
+func (h *Host) exitScrubOnMain() {
+	if h == nil || !h.isScrubActive() {
+		return
+	}
+	if h.mount != nil {
+		if st := h.mount.getStore(); st != nil {
+			st.SetScrubLimit(-1, -1)
+			h.syncOverlayFromMount()
+			h.renderCompositeOnMain()
+			return
+		}
+	}
+	h.setScrubLimits(0, -1, -1)
+	h.syncOverlayFromMount()
+	h.renderCompositeOnMain()
+}
+
+func (h *Host) setScrubLimits(capID uint64, maxPrim, maxBatch int) {
 	if h == nil {
 		return
 	}
+	wasScrub := h.isScrubActive()
+	nowScrub := maxPrim >= 0 || maxBatch >= 0
 	h.scrubMaxPrim.Store(int64(maxPrim))
 	h.scrubMaxBatch.Store(int64(maxBatch))
+	if !nowScrub {
+		h.scrubCaptureID.Store(0)
+		if wasScrub && h.ready.Load() {
+			h.runOnMainSafe(func() {
+				h.scrubFrozenID = 0
+				if h.hasAppFrame.Load() {
+					h.appPlan.FullDamage = true
+				}
+			})
+		}
+		return
+	}
+	h.scrubCaptureID.Store(capID)
 }
 
 // Addr returns the dialable host socket address.
@@ -1467,9 +1515,30 @@ func (h *Host) renderCompositeOnMain() {
 		maxPrim := int(h.scrubMaxPrim.Load())
 		maxBatch := int(h.scrubMaxBatch.Load())
 		if maxPrim < 0 && maxBatch < 0 {
+			h.scrubFrozenID = 0
 			_, err = h.renderer.Render(&h.appPlan, h.appRes)
 		} else {
-			scrubbed := clampDrawOrderPlan(&h.scrubPlan, &h.appPlan, &h.scrubBatchScratch, &h.scrubBoundScratch, &h.scrubOpScratch, maxPrim, maxBatch)
+			srcPlan := &h.appPlan
+			if capID := h.scrubCaptureID.Load(); capID != 0 && h.xray != nil {
+				if h.scrubFrozenID != capID {
+					if h.xray.snapshotPlanByID(capID, &h.scrubFrozenPlan) {
+						h.scrubFrozenID = capID
+					} else {
+						h.scrubFrozenID = 0
+					}
+				}
+				if h.scrubFrozenID == capID {
+					srcPlan = &h.scrubFrozenPlan
+				}
+			} else {
+				h.scrubFrozenID = 0
+			}
+			scrubbed := clampDrawOrderPlan(&h.scrubPlan, srcPlan, &h.scrubBatchScratch, &h.scrubBoundScratch, &h.scrubOpScratch, maxPrim, maxBatch)
+			if !vp.Empty() {
+				scrubbed.FullDamage = true
+				scrubbed.DamageRects = append(h.damageScratch[:0], vp)
+				scrubbed.DamageUnion = vp
+			}
 			_, err = h.renderer.Render(scrubbed, h.appRes)
 		}
 
@@ -1909,6 +1978,10 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 		if h.isPickerActive() && ev.Key == driver.KeyEscape {
 			return h.handlePickerEvent(ev)
 		}
+		if h.isScrubActive() && ev.Key == driver.KeyEscape {
+			h.exitScrubOnMain()
+			return driver.OutcomeHandled
+		}
 		if h.overlay.HasFocus() && h.overlay.IsActive(h.nowFn()) {
 			out, repaint := h.overlay.HandleEvent(ev)
 			if repaint {
@@ -2049,6 +2122,17 @@ func (w hostWinHandler) SurfaceEvent(ev driver.SurfaceEvent) driver.EventOutcome
 					if repaint {
 						h.renderCompositeOnMain()
 					}
+				}
+			}
+		}
+		if h.isScrubActive() {
+			if ev.Kind == driver.PointerScroll {
+				return driver.OutcomeHandled
+			}
+			if h.scrubCaptureID.Load() != 0 {
+				switch ev.Kind {
+				case driver.PointerDown, driver.PointerUp, driver.PointerMove:
+					return driver.OutcomeHandled
 				}
 			}
 		}

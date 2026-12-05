@@ -152,8 +152,8 @@ func (m *mountManager) ensureStore() *devtools.Store {
 	st.OnMountRequest = func(req ctl.MountConfig) {
 		_, _ = m.ApplyConfig(req)
 	}
-	st.OnScrubChange = func(_ uint64, maxPrim, maxBatch int) {
-		m.h.setScrubLimits(maxPrim, maxBatch)
+	st.OnScrubChange = func(capID uint64, maxPrim, maxBatch int) {
+		m.h.setScrubLimits(capID, maxPrim, maxBatch)
 		m.h.syncOverlayFromMount()
 		m.h.requestOrRenderOverlay()
 	}
@@ -184,6 +184,11 @@ func (m *mountManager) Open() error {
 }
 
 func (m *mountManager) CloseDevTools() {
+	if st := m.getStore(); st != nil {
+		if st.ScrubMaxPrim.Peek() >= 0 || st.ScrubMaxBatch.Peek() >= 0 {
+			st.SetScrubLimit(-1, -1)
+		}
+	}
 	m.mu.Lock()
 	cur := m.cfg
 	m.mu.Unlock()
@@ -935,6 +940,9 @@ func (w *devToolsWinHandler) Closed() {
 	cfg := m.cfg
 	st := m.st
 	m.mu.Unlock()
+	if st != nil && (st.ScrubMaxPrim.Peek() >= 0 || st.ScrubMaxBatch.Peek() >= 0) {
+		st.SetScrubLimit(-1, -1)
+	}
 	if st != nil && st.Mount.Peek() != cfg {
 		st.Mount.Set(cfg)
 	}

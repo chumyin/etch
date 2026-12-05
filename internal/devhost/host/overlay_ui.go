@@ -66,6 +66,12 @@ func (o *Overlay) renderRoot(c *ui.Ctx) {
 			renderCanvasInspector(c, o.store, o.renderLayers, snap.vpW, snap.vpH, snap.pickerActive, snap.devToolsOpen)
 		}
 
+		// On-canvas Scrub indicator banner so user can always exit scrub mode cleanly.
+		if snap.scrubActive && snap.mode != OverlayError {
+			c.Key("scrub-canvas-banner")
+			o.renderScrubCanvasBanner(c, snap)
+		}
+
 		// In-window DevTools split drawer (MountInWindow).
 		if snap.inWindowOpen && o.store != nil && snap.mode != OverlayError {
 			c.Key("inwindow-drawer")
@@ -918,5 +924,39 @@ func renderPickerReticle(c *ui.Ctx, col paint.Color) {
 			p.Line(paint.PtF{X: float32(b.X) + 0.5, Y: cy}, paint.PtF{X: cx - 2.8, Y: cy}, 1.25, col)
 			p.Line(paint.PtF{X: cx + 2.8, Y: cy}, paint.PtF{X: float32(b.X+b.W) - 0.5, Y: cy}, 1.25, col)
 			p.Circle(paint.PtF{X: cx, Y: cy}, 1.1, col)
+		})
+}
+
+func (o *Overlay) renderScrubCanvasBanner(c *ui.Ctx, snap overlayRenderSnap) {
+	w := min(float32(280), max(snap.vpW-24, 140))
+	x := max((snap.vpW-w)*0.5, 8)
+	y := float32(10)
+	if snap.inWindowOpen && strings.EqualFold(snap.inWindowEdge, "top") {
+		y = float32(snap.inWindowH) + 10
+	}
+	c.Key("scrub-banner-btn")
+	control.Button(c, func() {
+		o.triggerExitScrub()
+	}, control.ButtonOpts{
+		Label:         "Exit Scrub Mode",
+		TestID:        "dev-scrub-canvas-banner",
+		PreserveFocus: true,
+	}).
+		Float().
+		ZOrder(12).
+		Pos(x, y).
+		W(ui.Px(w)).
+		H(ui.Px(26)).
+		Pad(ui.PadXY(10, 0)).
+		Gap(6).
+		Radius(13).
+		Bg(devtools.ColChrome.WithAlpha(0.95)).
+		HoverBg(devtools.ColActive).
+		Border(ui.Border{Width: 1, Color: devtools.ColAmber.WithAlpha(0.85)}).
+		Align(ui.AlignCenter, ui.AlignCenter).
+		Body(func() {
+			ui.Box(c.KeyStr("dot")).Size(ui.Px(7), ui.Px(7)).Radius(3.5).Bg(devtools.ColAmber)
+			ui.Text(c, "FROZEN SCRUB · Click or Esc to Exit", devtools.StyleMonoSmall()).
+				Fg(devtools.ColAmber).NoWrap(true).Truncate(ui.TruncateEnd).Shrink(1).MinW(ui.Px(0))
 		})
 }

@@ -344,8 +344,23 @@ func (b *ctlBridge) handleFrameCapture(args []string, _ string) (any, error) {
 		b.h.xray.armCapture()
 		return map[string]any{"armed": true}, nil
 
+	case "dump":
+		var id uint64
+		if len(args) > 1 {
+			parsed, err := strconv.ParseUint(args[1], 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("invalid capture id %q", args[1])
+			}
+			id = parsed
+		}
+		dump, ok := b.h.xray.dumpByID(id)
+		if !ok {
+			return nil, errors.New("frame-capture: no matching capture found")
+		}
+		return dump, nil
+
 	default:
-		return nil, fmt.Errorf("unknown frame-capture subcommand %q (expected now|last|list|clear)", sub)
+		return nil, fmt.Errorf("unknown frame-capture subcommand %q (expected now|last|list|dump|clear)", sub)
 	}
 }
 

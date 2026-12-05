@@ -74,6 +74,7 @@ type Overlay struct {
 	onTogglePicker   func()
 	onOpenOverride   func()
 	onOpenWarn       func()
+	onExitScrub      func()
 
 	prevOverlayRectPx image.Rectangle
 	lastMode          OverlayMode
@@ -199,6 +200,13 @@ func (o *Overlay) SetDevToolsHooks(onToggleDevTools, onTogglePicker, onOpenOverr
 	o.onTogglePicker = onTogglePicker
 	o.onOpenOverride = onOpenOverride
 	o.onOpenWarn = onOpenWarn
+	o.mu.Unlock()
+}
+
+// SetExitScrubHook wires the callback invoked when clicking the on-canvas Scrub exit banner.
+func (o *Overlay) SetExitScrubHook(fn func()) {
+	o.mu.Lock()
+	o.onExitScrub = fn
 	o.mu.Unlock()
 }
 
@@ -644,6 +652,15 @@ func (o *Overlay) triggerOpenOverride() {
 func (o *Overlay) triggerOpenWarn() {
 	o.mu.Lock()
 	cb := o.onOpenWarn
+	o.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (o *Overlay) triggerExitScrub() {
+	o.mu.Lock()
+	cb := o.onExitScrub
 	o.mu.Unlock()
 	if cb != nil {
 		cb()

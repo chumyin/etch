@@ -192,6 +192,15 @@ type FrameCaptureSummary struct {
 	Batches     []BatchSummary `json:"batches,omitempty"`
 }
 
+// FrameCaptureDump exports detailed primitive, layer, batch, and damage state for one L0 capture.
+type FrameCaptureDump struct {
+	Summary     FrameCaptureSummary `json:"summary"`
+	Primitives  []PixelPrimHit      `json:"primitives"`
+	Layers      []LayerSummary      `json:"layers,omitempty"`
+	Batches     []BatchSummary      `json:"batches,omitempty"`
+	DamageRects []Rect              `json:"damage_rects,omitempty"`
+}
+
 // JankFrameEntry summarizes one captured slow frame for Tier 0 triage and Tier 0.5 replay.
 type JankFrameEntry struct {
 	Seq           uint64    `json:"seq"`

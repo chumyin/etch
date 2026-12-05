@@ -139,17 +139,62 @@ func (x *xrayStore) clear() {
 }
 
 func (x *xrayStore) snapshotLatestPlan(dst *scene.FramePlan) bool {
+	return x.snapshotPlanByID(0, dst)
+}
+
+func (x *xrayStore) findIndexLocked(id uint64) (int, bool) {
+	if x.count == 0 {
+		return -1, false
+	}
+	if id == 0 {
+		return (x.head - 1 + xrayRingCap) % xrayRingCap, true
+	}
+	start := (x.head - x.count + xrayRingCap) % xrayRingCap
+	for i := 0; i < x.count; i++ {
+		idx := (start + i) % xrayRingCap
+		if x.ring[idx].id == id {
+			return idx, true
+		}
+	}
+	return -1, false
+}
+
+func (x *xrayStore) snapshotPlanByID(id uint64, dst *scene.FramePlan) bool {
 	if x == nil || dst == nil {
 		return false
 	}
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	if x.count == 0 {
+	idx, ok := x.findIndexLocked(id)
+	if !ok {
 		return false
 	}
-	idx := (x.head - 1 + xrayRingCap) % xrayRingCap
 	deepCopyFramePlan(dst, &x.ring[idx].plan)
 	return true
+}
+
+func (x *xrayStore) dumpByID(id uint64) (ctl.FrameCaptureDump, bool) {
+	if x == nil {
+		return ctl.FrameCaptureDump{}, false
+	}
+	x.mu.RLock()
+	idx, ok := x.findIndexLocked(id)
+	if !ok {
+		x.mu.RUnlock()
+		return ctl.FrameCaptureDump{}, false
+	}
+	sum := cloneFrameCaptureSummary(x.ring[idx].summary)
+	var planCopy scene.FramePlan
+	deepCopyFramePlan(&planCopy, &x.ring[idx].plan)
+	x.mu.RUnlock()
+
+	return ctl.FrameCaptureDump{
+		Summary:     sum,
+		Primitives:  extractPlanPrimitives(&planCopy),
+		Layers:      sum.Layers,
+		Batches:     sum.Batches,
+		DamageRects: sum.DamageRects,
+	}, true
 }
 
 func cloneFrameCaptureSummary(s ctl.FrameCaptureSummary) ctl.FrameCaptureSummary {
@@ -428,6 +473,73 @@ func primKindName(k scene.PrimitiveKind) string {
 	}
 }
 
+func buildEarlyZSet(p *scene.FramePlan) map[uint32]bool {
+	if p == nil || len(p.EarlyZBatches) == 0 {
+		return nil
+	}
+	earlyZSet := make(map[uint32]bool, len(p.EarlyZBatches)*4)
+	for _, eb := range p.EarlyZBatches {
+		end := min(eb.Range.Start+eb.Range.Count, uint32(len(p.Primitives)))
+		for idx := eb.Range.Start; idx < end; idx++ {
+			earlyZSet[idx] = true
+		}
+	}
+	return earlyZSet
+}
+
+func extractPlanPrimitives(p *scene.FramePlan) []ctl.PixelPrimHit {
+	if p == nil || len(p.Primitives) == 0 {
+		return []ctl.PixelPrimHit{}
+	}
+	earlyZSet := buildEarlyZSet(p)
+	out := make([]ctl.PixelPrimHit, 0, min(len(p.Primitives), 4096))
+	visit := func(idx int) {
+		if idx < 0 || idx >= len(p.Primitives) {
+			return
+		}
+		pr := p.Primitives[idx]
+		layer := scene.LayerGPU{
+			Transform: scene.IdentityTransform(),
+			Opacity:   1,
+			Flags:     scene.LayerGPUFlagVisible,
+		}
+		if int(pr.LayerID) < len(p.Layers) {
+			layer = p.Layers[pr.LayerID]
+		}
+		lb := pr.LocalBounds()
+		wb := scene.TransformRect(layer.Transform, lb)
+		out = append(out, ctl.PixelPrimHit{
+			Index:   idx,
+			Kind:    primKindName(pr.Kind),
+			LayerID: uint32(pr.LayerID),
+			Bounds: ctl.Rect{
+				X: float32(wb.X),
+				Y: float32(wb.Y),
+				W: float32(wb.W),
+				H: float32(wb.H),
+			},
+			Opacity:  layer.Opacity,
+			EarlyZ:   earlyZSet[uint32(idx)],
+			Clipped:  layer.ClipTier() != scene.ClipNone || layer.HasClipChain(),
+			ColorHex: primColorHex(pr, p),
+		})
+	}
+	if len(p.Batches) > 0 {
+		for _, b := range p.Batches {
+			start := int(b.Range.Start)
+			end := min(start+int(b.Range.Count), len(p.Primitives))
+			for idx := max(start, 0); idx < end; idx++ {
+				visit(idx)
+			}
+		}
+	} else {
+		for idx := range p.Primitives {
+			visit(idx)
+		}
+	}
+	return out
+}
+
 func explainPixel(x, y int, p *scene.FramePlan, pix []byte, stride, w, h int, scale float32) ctl.ExplainPixelResult {
 	if scale <= 0 {
 		if p != nil && p.Scale > 0 {
@@ -461,16 +573,7 @@ func explainPixel(x, y int, p *scene.FramePlan, pix []byte, stride, w, h int, sc
 	fx := float64(x)
 	fy := float64(y)
 
-	var earlyZSet map[uint32]bool
-	if len(p.EarlyZBatches) > 0 {
-		earlyZSet = make(map[uint32]bool, len(p.EarlyZBatches)*4)
-		for _, eb := range p.EarlyZBatches {
-			end := min(eb.Range.Start+eb.Range.Count, uint32(len(p.Primitives)))
-			for idx := eb.Range.Start; idx < end; idx++ {
-				earlyZSet[idx] = true
-			}
-		}
-	}
+	earlyZSet := buildEarlyZSet(p)
 
 	visitPrim := func(idx int) {
 		if idx < 0 || idx >= len(p.Primitives) {

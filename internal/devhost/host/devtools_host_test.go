@@ -2466,3 +2466,124 @@ func TestPillJankBadgeOpensPerfWithInlineWaterfallSelected(t *testing.T) {
 			h.mount.isOpen(), st.ActiveTab.Peek(), st.SelectedJankSeq.Peek())
 	}
 }
+
+func TestScrubReplaysFrozenCaptureIDBlocksLiveScrollAndExitsOnEsc(t *testing.T) {
+	mockB := mock.New()
+	h, err := New(Config{
+		Backend:        mockB,
+		Addr:           "127.0.0.1:0",
+		CtlAddr:        "127.0.0.1:0",
+		SHMDir:         t.TempDir(),
+		GPUPref:        "software",
+		AppName:        "FrozenScrubTest",
+		AlwaysShowPill: true,
+	})
+	if err != nil {
+		t.Fatalf("host.New: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- h.Run() }()
+	t.Cleanup(func() {
+		h.Quit()
+		<-done
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !h.ready.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	const W, H = 200, 120
+	var cap1ID uint64
+	h.onMainSync(func() {
+		if err := h.createWindowOnMain(proto.CreateWindow{Title: "Frozen", Width: W, Height: H}, false); err != nil {
+			t.Fatalf("createWindowOnMain: %v", err)
+		}
+		// Frame 1 (captured as Cap #1): dark bg + RED square at (30..90, 30..90).
+		sc1 := scene.NewScene(nil)
+		sc1.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+		sc1.AllocChunk(0, 1, []scene.Primitive{
+			scene.InlineRectPrimitive(0, 0, 0, W, H, [4]float32{}, 0, scene.PackRGBA8(15, 20, 30, 255)),
+			scene.InlineRectPrimitive(0, 30, 30, 60, 60, [4]float32{}, 0, scene.PackRGBA8(220, 50, 50, 255)),
+		})
+		p1 := sc1.Compile(image.Rect(0, 0, W, H), 1, 0)
+		sum1 := h.xray.capture(p1, 1000)
+		cap1ID = sum1.CaptureID
+
+		// Frame 2 (live h.appPlan): BLUE square at (30..90, 30..90).
+		sc2 := scene.NewScene(nil)
+		sc2.Layers().Set(0, scene.LayerDesc{Transform: scene.IdentityTransform(), Opacity: 1, Flags: scene.LayerVisible})
+		sc2.AllocChunk(0, 2, []scene.Primitive{
+			scene.InlineRectPrimitive(0, 0, 0, W, H, [4]float32{}, 0, scene.PackRGBA8(15, 20, 30, 255)),
+			scene.InlineRectPrimitive(0, 30, 30, 60, 60, [4]float32{}, 0, scene.PackRGBA8(40, 110, 230, 255)),
+		})
+		p2 := sc2.Compile(image.Rect(0, 0, W, H), 1, 0)
+		h.appPlan = *p2
+		h.appPlan.FullDamage = true
+		h.hasAppFrame.Store(true)
+		h.renderCompositeOnMain()
+	})
+	waitForPixel(t, h, 50, 50, [4]byte{40, 110, 230, 255})
+
+	// Test frame-capture dump RPC for Cap #1.
+	var dump ctl.FrameCaptureDump
+	cli, err := ctl.Dial(h.CtlAddr())
+	if err != nil {
+		t.Fatalf("ctl.Dial: %v", err)
+	}
+	defer cli.Close()
+	if err := cli.DoJSON(fmt.Sprintf("frame-capture dump %d", cap1ID), &dump); err != nil {
+		t.Fatalf("frame-capture dump %d failed: %v", cap1ID, err)
+	}
+	if dump.Summary.CaptureID != cap1ID || len(dump.Primitives) != 2 {
+		t.Fatalf("unexpected capture dump: %+v", dump)
+	}
+
+	// Scrubbing Cap #1 (JumpToCapture + SetScrubLimit(2, -1)) MUST replay Cap #1 (RED), NOT live Frame 2 (BLUE)!
+	st := h.Store()
+	if err := st.RefreshPerfSync(); err != nil {
+		t.Fatalf("RefreshPerfSync: %v", err)
+	}
+	h.onMainSync(func() {
+		st.JumpToCapture(cap1ID)
+		st.SetScrubLimit(2, -1)
+		h.syncOverlayFromMount()
+		h.renderCompositeOnMain()
+	})
+	waitForPixel(t, h, 50, 50, [4]byte{220, 50, 50, 255})
+
+	// While frozen-scrub is active, app canvas PointerScroll is guarded & swallowed (OutcomeHandled).
+	mw := mockB.Windows()[0]
+	var scrollOutcome driver.EventOutcome
+	h.onMainSync(func() {
+		scrollOutcome = mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.PointerScroll, X: 50, Y: 50, DY: 40, Timestamp: 16 * time.Millisecond})
+	})
+	if scrollOutcome != driver.OutcomeHandled {
+		t.Fatalf("expected app canvas PointerScroll during Scrub to be blocked (OutcomeHandled), got %v", scrollOutcome)
+	}
+
+	// Verify top-center canvas Scrub banner exists.
+	var hasBanner bool
+	h.onMainSync(func() {
+		for _, n := range h.overlay.view.DevTreeSnapshot() {
+			if n.TestID == "dev-scrub-canvas-banner" {
+				hasBanner = true
+				break
+			}
+		}
+	})
+	if !hasBanner {
+		t.Fatal("expected dev-scrub-canvas-banner visible during scrub")
+	}
+
+	// Pressing KeyEscape exits scrub mode and restores live Frame 2 (BLUE)!
+	h.onMainSync(func() {
+		out := mw.H.SurfaceEvent(driver.SurfaceEvent{Kind: driver.KeyPressed, Key: driver.KeyEscape, Timestamp: 32 * time.Millisecond})
+		if out != driver.OutcomeHandled {
+			t.Fatalf("expected Esc during scrub to return OutcomeHandled, got %v", out)
+		}
+	})
+	if st.ScrubMaxPrim.Peek() != -1 || st.ScrubMaxBatch.Peek() != -1 {
+		t.Fatalf("expected Esc to exit scrub (-1, -1), got (%d, %d)", st.ScrubMaxPrim.Peek(), st.ScrubMaxBatch.Peek())
+	}
+	waitForPixel(t, h, 50, 50, [4]byte{40, 110, 230, 255})
+}
