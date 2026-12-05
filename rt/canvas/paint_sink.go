@@ -378,15 +378,19 @@ func (s *CanvasSink) resolveBrush(st *paint.DrawState, brush paint.Brush) (scene
 		return 0, 0, false
 	}
 
+	useMulti := len(stops) > 2 ||
+		stops[0].Offset >= stops[1].Offset ||
+		(brush.Spread != paint.SpreadPad && (stops[0].Offset > 0 || stops[1].Offset < 1))
+
 	bgpu.Color0 = stops[0].Color
 	bgpu.Color1 = stops[len(stops)-1].Color
 	bgpu.Stops = [2]float32{stops[0].Offset, stops[len(stops)-1].Offset}
-	if len(stops) > 2 || bgpu.Stops[0] > bgpu.Stops[1] {
+	if useMulti {
 		bgpu.Stops = [2]float32{0, 1}
 	}
 
 	var passStops []scene.GradientStopGPU
-	if len(stops) > 2 || stops[0].Offset > stops[1].Offset {
+	if useMulti {
 		passStops = stops
 	}
 	id, ok := s.canvas.AllocOrReuseBrush(bgpu, passStops)

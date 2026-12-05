@@ -184,7 +184,7 @@ func (c *Canvas) AllocOrReuseBrush(b scene.BrushGPU, stops []scene.GradientStopG
 	if bt == nil {
 		return 0, false
 	}
-	multi := len(stops) > 2
+	multi := len(stops) > 0
 	for c.reuseCursor < len(c.reuseBrushes) {
 		id := c.reuseBrushes[c.reuseCursor]
 		c.reuseCursor++

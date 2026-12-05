@@ -160,6 +160,22 @@ func (t *BrushTable) SetMultiStop(id BrushID, b BrushGPU, stops []GradientStopGP
 	b.Color0 = stops[0].Color
 	b.Color1 = stops[n-1].Color
 	curSpan := t.stopSpans[id]
+	if curSpan.count == uint16(n) && int(curSpan.offset)+n <= len(t.stops) {
+		sorted := true
+		for i := 1; i < n; i++ {
+			if stops[i].Offset < stops[i-1].Offset {
+				sorted = false
+				break
+			}
+		}
+		if sorted {
+			cand := b
+			cand.Flags = PackMultiStopBrushFlags(cand.Flags, uint16(curSpan.offset), uint8(n))
+			if t.entries[id] == cand && slices.Equal(t.stops[curSpan.offset:curSpan.offset+uint32(n)], stops[:n]) {
+				return true
+			}
+		}
+	}
 	var off uint32
 	if n <= int(curSpan.cap) {
 		off = curSpan.offset

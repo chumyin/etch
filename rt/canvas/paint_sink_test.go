@@ -265,9 +265,10 @@ func TestCanvasSinkPathGradientsAndBrushLeakFree(t *testing.T) {
 		t.Fatalf("expected bright center on radial gradient, got RGBA=%v", pix[offC:offC+4])
 	}
 
-	// Second build reuses exact BrushTable slots in place (no BrushTable growth).
+	// Second build reuses exact BrushTable slots in place (no BrushTable growth and no Version churn).
 	frameIdx = 1
 	entriesAfter1 := len(h.Surface.Scene().Brushes().Entries())
+	verAfter1 := h.Surface.Scene().Brushes().Version()
 	h.Surface.MarkDirty(content.DirtyTree)
 	if !h.StepFrame(16 * 1e6) {
 		t.Fatal("frame 1 did not execute")
@@ -275,12 +276,63 @@ func TestCanvasSinkPathGradientsAndBrushLeakFree(t *testing.T) {
 	if got := len(h.Surface.Scene().Brushes().Entries()); got != entriesAfter1 {
 		t.Fatalf("expected in-place Brush reuse without table growth: got %d, want %d (base=%d)", got, entriesAfter1, baseDirty)
 	}
+	if gotVer := h.Surface.Scene().Brushes().Version(); gotVer != verAfter1 {
+		t.Fatalf("expected unchanged BrushTable.Version on steady-state multi-stop redraw: got %d, want %d", gotVer, verAfter1)
+	}
 
 	// Drawing empty stream + Free() releases all allocated brush slots cleanly (still reusable).
 	frameIdx = 2
 	h.Surface.MarkDirty(content.DirtyTree)
 	h.StepFrame(16 * 1e6)
 	cv.Free()
+}
+
+func TestCanvasSinkTwoStopSpreadRepeatWithSubOffsets(t *testing.T) {
+	h, err := enginetest.NewHarness(enginetest.HarnessOptions{Width: 96, Height: 32})
+	if err != nil {
+		t.Fatalf("NewHarness: %v", err)
+	}
+	defer h.Close()
+
+	cv := canvas.NewCanvas(h.Surface, 0, 0)
+	defer cv.Free()
+
+	var pb paint.PathBuilder
+	pb.Rect(0, 0, 80, 32)
+	rect := paint.NewPath(pb.Commands())
+	brush := paint.LinearGradientBrush(
+		paint.PtF{X: 0, Y: 0},
+		paint.PtF{X: 40, Y: 0},
+		[]paint.GradientStop{
+			{Offset: 0.25, Color: paint.Hex(0xff0000)},
+			{Offset: 0.75, Color: paint.Hex(0x0000ff)},
+		},
+	)
+	brush.Spread = paint.SpreadRepeat
+
+	var sink canvas.CanvasSink
+	var p paint.Painter
+	sink.Reset(cv, false)
+	p.Reset(&sink)
+	p.FillCompiledPathBrush(rect, paint.FillNonZero, brush)
+	cv.CommitBase()
+	if !h.StepFrame(0) {
+		t.Fatal("StepFrame failed")
+	}
+	w, _, pix := h.Readback()
+	// Period is 40px [0..1]; at x=5 (u=0.125 < 0.25) -> clamped to red; x=35 (u=0.875 > 0.75) -> blue; x=45 wraps to u=0.125 -> red!
+	c5 := (16*w + 5) * 4
+	c35 := (16*w + 35) * 4
+	c45 := (16*w + 45) * 4
+	if pix[c5] < 200 || pix[c5+2] > 20 {
+		t.Fatalf("expected red plateau at x=5 (u=0.125), got RGBA=%v", pix[c5:c5+4])
+	}
+	if pix[c35+2] < 200 || pix[c35] > 20 {
+		t.Fatalf("expected blue plateau at x=35 (u=0.875), got RGBA=%v", pix[c35:c35+4])
+	}
+	if pix[c45] < 200 || pix[c45+2] > 20 {
+		t.Fatalf("expected wrapped red plateau at x=45 (u=1.125), got RGBA=%v", pix[c45:c45+4])
+	}
 }
 
 func BenchmarkCanvasSinkCompiledPathGradientZeroAlloc(b *testing.B) {
