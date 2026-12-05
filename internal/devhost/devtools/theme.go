@@ -1,8 +1,6 @@
 package devtools
 
 import (
-	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/gfx/paint"
 	"github.com/ekesti/etch/gfx/text"
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/sys/input"
@@ -239,13 +237,20 @@ func RenderUnderlineTabWithIcon(
 			},
 		})
 	if !active {
-		h = h.HoverBg(ColHover)
+		h = h.
+			Hover(ui.Style{}.Bg(ColHover)).
+			Press(ui.Style{}.Bg(ColActive)).
+			FocusBorder(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.75)}).
+			LookTransition()
+	} else {
+		h = h.FocusBorder(ui.Border{Width: 1, Color: ColIce.WithAlpha(0.75)})
 	}
+	indTarget := float32(0)
 	if active {
-		h = h.DrawOver(func(p *paint.Painter, bounds geom.RectF) {
-			p.FillRect(geom.RectF{X: bounds.X, Y: bounds.Y + bounds.H - 2, W: bounds.W, H: 2}, accent.Paint())
-		})
+		indTarget = 1
 	}
+	indProg := ui.Spring(c.KeyStr("tab-ind"), indTarget, ui.SpringSnappy)
+
 	return h.Body(func() {
 		if hasIcon {
 			icoCol := ColTextMuted
@@ -269,6 +274,17 @@ func RenderUnderlineTabWithIcon(
 					ui.Text(c, countBadge, StyleMonoSmall()).Fg(ColCoral).NoWrap(true)
 				})
 		}
+		ui.Box(c.KeyStr("ind")).
+			Float().
+			InsetLeft(4).
+			InsetRight(4).
+			InsetBottom(0).
+			H(ui.Px(2)).
+			Radius(1).
+			Bg(accent).
+			TransformOrigin(0.5, 1.0).
+			ScaleXY(indProg, ui.F(1)).
+			Opacity(indProg)
 	})
 }
 

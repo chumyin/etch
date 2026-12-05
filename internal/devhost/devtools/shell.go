@@ -2,10 +2,12 @@ package devtools
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/ekesti/etch/kit/icon"
 	"github.com/ekesti/etch/kit/nav"
 	"github.com/ekesti/etch/kit/pane"
+	"github.com/ekesti/etch/rt/motion"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/clipboard"
 	"github.com/ekesti/etch/sys/input"
@@ -203,95 +205,142 @@ func renderShell(c *ui.Ctx, st *Store) {
 			renderWorkbenchHeader(c, st, activeTab, pickerOn, curMount, caps, auditLayout, env)
 			HairlineH(c.KeyStr("hdr-sep"))
 
+			bannerSpec := motion.TransitionSpec{
+				Duration: 140 * time.Millisecond,
+				Bezier:   [4]float32{0.22, 1, 0.36, 1},
+			}
+			hasJumpBanner := jumpFocus.SourceLabel != "" && jumpFocus.TargetKey != "" && jumpFocus.BackTab != ""
+			var scrubMsg string
 			if scrubActive {
-				var msg string
-				switch {
-				case scrubBatch >= 0:
-					msg = fmt.Sprintf("SCRUBBING Cap #%d · Batch #%d (Frozen)", activeCap.CaptureID, scrubBatch)
-				default:
-					msg = fmt.Sprintf("SCRUBBING Cap #%d · Prim 0..%d (Frozen)", activeCap.CaptureID, scrubPrim)
+				if scrubBatch >= 0 {
+					scrubMsg = fmt.Sprintf("SCRUBBING Cap #%d · Batch #%d (Frozen)", activeCap.CaptureID, scrubBatch)
+				} else {
+					scrubMsg = fmt.Sprintf("SCRUBBING Cap #%d · Prim 0..%d (Frozen)", activeCap.CaptureID, scrubPrim)
 				}
-				DevStatusBanner(
-					c.KeyStr("scrub-banner"),
-					icon.Film,
-					msg,
-					ColAmber,
-					ColAmberFill,
-					"devtools-scrub-banner",
-					"Exit to Live",
-					"devtools-scrub-exit-banner",
-					func() {
-						st.ExitScrub()
-					},
-					"", "", nil,
-				)
-				HairlineH(c.KeyStr("scrub-banner-sep"))
 			}
 
-			if jumpFocus.SourceLabel != "" && jumpFocus.TargetKey != "" && jumpFocus.BackTab != "" {
-				DevStatusBanner(
-					c.KeyStr("jump-banner"),
-					icon.RotateCcw,
-					"From "+jumpFocus.SourceLabel,
-					ColIce,
-					ColIceFill.WithAlpha(0.75),
-					"devtools-jump-banner",
-					"Back",
-					"devtools-jump-back",
-					func() {
-						st.JumpBack()
-					},
-					"Dismiss jump context",
-					"devtools-jump-dismiss",
-					func() {
-						st.ClearJumpFocus()
-					},
-				)
-				HairlineH(c.KeyStr("jump-banner-sep"))
-			}
-
-			if toastMsg != "" {
-				DevStatusBanner(
-					c.KeyStr("toast-banner"),
-					icon.Check,
-					toastMsg,
-					ColEmerald,
-					ColEmeraldFill,
-					"devtools-toast-banner",
-					"", "", nil,
-					"Dismiss notification",
-					"devtools-toast-dismiss",
-					func() {
-						st.ClearToast()
-					},
-				)
-				HairlineH(c.KeyStr("toast-banner-sep"))
-			}
-
-			if lastErr != "" {
-				renderErrorStrip(c, st, lastErr)
-			}
-
-			ui.Box(c.KeyStr("tab-viewport")).
+			ui.ZStack(c.KeyStr("viewport-stack")).
 				W(ui.Fill).
 				H(ui.Flex(1)).
-				Bg(ColPlate).
 				Clip(ui.ClipRect).
 				Body(func() {
-					switch activeTab {
-					case TabElements:
-						renderElementsTab(c, st)
-					case TabL1:
-						RenderL1Tab(c, st)
-					case TabPerf:
-						RenderPerfTab(c, st)
-					case TabControls:
-						renderControlsTab(c, st)
-					case TabVault:
-						renderVaultTab(c, st)
-					default:
-						renderElementsTab(c, st)
-					}
+					ui.Box(c.KeyStr("tab-viewport")).
+						Fill().
+						Bg(ColPlate).
+						Clip(ui.ClipRect).
+						Body(func() {
+							switch activeTab {
+							case TabElements:
+								renderElementsTab(c, st)
+							case TabL1:
+								RenderL1Tab(c, st)
+							case TabPerf:
+								RenderPerfTab(c, st)
+							case TabControls:
+								renderControlsTab(c, st)
+							case TabVault:
+								renderVaultTab(c, st)
+							default:
+								renderElementsTab(c, st)
+							}
+						})
+
+					// Floating banner dock at bottom-center: animated Presence pills never shift viewport layout.
+					ui.Col(c.KeyStr("floating-banners")).
+						Fill().
+						ZOrder(25).
+						PassThrough().
+						Align(ui.AlignEnd, ui.AlignCenter).
+						Pad(ui.PadXY(10, 10)).
+						Gap(6).
+						Body(func() {
+							ui.Presence(c.KeyStr("pres-err"), lastErr != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+								DevStatusBanner(
+									c.KeyStr("err-banner"),
+									icon.AlertTriangle,
+									lastErr,
+									ColCoral,
+									ColCoralFill.WithAlpha(0.95),
+									"devtools-error-banner",
+									"", "", nil,
+									"Dismiss error",
+									"devtools-dismiss-err",
+									func() {
+										st.mu.Lock()
+										st.LastError = ""
+										st.mu.Unlock()
+										st.bump()
+									},
+								).
+									MaxW(ui.Px(460)).
+									TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+									Opacity(ps.Progress)
+							})
+
+							ui.Presence(c.KeyStr("pres-toast"), toastMsg != "", bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+								DevStatusBanner(
+									c.KeyStr("toast-banner"),
+									icon.Check,
+									toastMsg,
+									ColEmerald,
+									ColEmeraldFill.WithAlpha(0.95),
+									"devtools-toast-banner",
+									"", "", nil,
+									"Dismiss notification",
+									"devtools-toast-dismiss",
+									func() {
+										st.ClearToast()
+									},
+								).
+									MaxW(ui.Px(460)).
+									TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+									Opacity(ps.Progress)
+							})
+
+							ui.Presence(c.KeyStr("pres-jump"), hasJumpBanner, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+								DevStatusBanner(
+									c.KeyStr("jump-banner"),
+									icon.RotateCcw,
+									"From "+jumpFocus.SourceLabel,
+									ColIce,
+									ColIceFill.WithAlpha(0.95),
+									"devtools-jump-banner",
+									"Back",
+									"devtools-jump-back",
+									func() {
+										st.JumpBack()
+									},
+									"Dismiss jump context",
+									"devtools-jump-dismiss",
+									func() {
+										st.ClearJumpFocus()
+									},
+								).
+									MaxW(ui.Px(460)).
+									TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+									Opacity(ps.Progress)
+							})
+
+							ui.Presence(c.KeyStr("pres-scrub"), scrubActive, bannerSpec, func(c *ui.Ctx, ps ui.PresenceState) {
+								DevStatusBanner(
+									c.KeyStr("scrub-banner"),
+									icon.Film,
+									scrubMsg,
+									ColAmber,
+									ColAmberFill.WithAlpha(0.95),
+									"devtools-scrub-banner",
+									"Exit to Live",
+									"devtools-scrub-exit-banner",
+									func() {
+										st.ExitScrub()
+									},
+									"", "", nil,
+								).
+									MaxW(ui.Px(460)).
+									TranslateY(ui.Lerp(c, 12, 0, ps.Progress)).
+									Opacity(ps.Progress)
+							})
+						})
 				})
 		})
 }
@@ -564,31 +613,6 @@ func devToolbarButton(
 	return h.Body(func() {
 		ui.Text(c, label, StyleMonoSmall()).Fg(fg).NoWrap(true)
 	})
-}
-
-func renderErrorStrip(c *ui.Ctx, st *Store, errMsg string) {
-	ui.Row(c.KeyStr("err-strip")).
-		W(ui.Fill).
-		H(ui.Px(22)).
-		Pad(ui.PadTRBL(0, 8, 0, 8)).
-		Gap(6).
-		Align(ui.AlignSpaceBetween, ui.AlignCenter).
-		Bg(ColCoralFill).
-		Body(func() {
-			ui.Text(c, errMsg, StyleMonoSmall()).
-				Fg(ColCoral).
-				MaxLines(1).
-				Truncate(ui.TruncateEnd).
-				NoWrap(true).
-				Shrink(1).
-				MinW(ui.Px(0))
-			devPillButton(c.KeyStr("dismiss-err"), "Dismiss", ColCoral, ColWell, false, "devtools-dismiss-err", func() {
-				st.mu.Lock()
-				st.LastError = ""
-				st.mu.Unlock()
-				st.bump()
-			}).Shrink(0)
-		})
 }
 
 func renderSegmented[T comparable](

@@ -441,6 +441,7 @@ func TestPerfTimelineRangeSelectionAndExportJSON(t *testing.T) {
 
 	// Clear selection and verify clean layout + idle audit.
 	xrayClickTestID(t, tv, "perf-sel-clear")
+	tv.Settle(90)
 	if st.TimelineSelection.Peek().Active {
 		t.Fatalf("expected TimelineSelection.Active=false after perf-sel-clear, got %+v", st.TimelineSelection.Peek())
 	}
@@ -485,6 +486,7 @@ func TestCrossPaneJumpFocusSpotlightAndBackNavigation(t *testing.T) {
 	// Check L1 section nav buttons keep layout clean and idle.
 	xrayClickTestID(t, tv, "devtools-l1-nav-l1-pacer")
 	xrayClickTestID(t, tv, "devtools-l1-nav-l1-motion")
+	tv.Settle(90)
 	if issues := tv.View.DevAuditLayout().Issues; len(issues) > 0 {
 		t.Fatalf("DevAuditLayout issues on L1 nav: %+v", issues)
 	}
@@ -494,6 +496,7 @@ func TestCrossPaneJumpFocusSpotlightAndBackNavigation(t *testing.T) {
 
 	// Jump back to Perf tab and verify JumpFocus cleared.
 	xrayClickTestID(t, tv, "devtools-jump-back")
+	tv.Settle(30)
 	if st.ActiveTab.Peek() != TabPerf {
 		t.Fatalf("expected devtools-jump-back to return to TabPerf, got %v", st.ActiveTab.Peek())
 	}
@@ -562,6 +565,7 @@ func TestScrubberExitBannerAndEnlargedSlider(t *testing.T) {
 
 	// Exit scrub via banner button and verify state + banner cleared.
 	xrayClickTestID(t, tv, "devtools-scrub-exit-banner")
+	tv.Settle(90)
 	if st.ScrubMaxPrim.Peek() != -1 || st.ScrubMaxBatch.Peek() != -1 {
 		t.Fatalf("expected scrub reset to (-1, -1), got (%d, %d)", st.ScrubMaxPrim.Peek(), st.ScrubMaxBatch.Peek())
 	}
