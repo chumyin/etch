@@ -68,3 +68,21 @@ func TestMirrorSnapshotAndDeltaRoundTrip(t *testing.T) {
 		t.Fatalf("AppendChanges mismatch: rects=%v full=%v", outRects, outFull)
 	}
 }
+
+func TestPageAppendChangesVersionRegressionReturnsFull(t *testing.T) {
+	dst := NewPaged(Options{BPP: 1, InitialSize: 64, MaxPageSize: 64, MaxPages: MaxPages, LazyFirstPage: true})
+	p := dst.EnsurePageSnapshot(0, 64, 64, 1, 1)
+	if p == nil {
+		t.Fatal("EnsurePageSnapshot returned nil")
+	}
+	if !dst.ApplyRect(0, 1, image.Rect(0, 0, 8, 8), make([]byte, 8*8), 8) {
+		t.Fatal("ApplyRect failed")
+	}
+	if p.Generation() != 1 || p.Version() != 1 {
+		t.Fatalf("unexpected page state: gen=%d ver=%d", p.Generation(), p.Version())
+	}
+	rects, nextGen, nextVer, full := p.AppendChanges(nil, nil, 1, 10)
+	if !full || len(rects) != 0 || nextGen != 1 || nextVer != 1 {
+		t.Fatalf("AppendChanges with higher caller version returned full=%v rects=%v gen=%d ver=%d; want full=true, nextGen=1, nextVer=1", full, rects, nextGen, nextVer)
+	}
+}

@@ -3,6 +3,7 @@ package gpu
 import (
 	"bytes"
 	"image"
+	"reflect"
 	"testing"
 
 	"github.com/ekesti/etch/gfx/atlas"
@@ -181,4 +182,192 @@ func TestStreamWriterReaderIncrementalAndResources(t *testing.T) {
 	if dstRes.MaskAtlas.Page(hiSlot) != nil {
 		t.Fatal("restricted StreamReader allowed reserved host page slot")
 	}
+}
+
+type recordingAtlasUploader struct {
+	ensured  []uint64
+	uploaded [][]byte
+}
+
+func (u *recordingAtlasUploader) EnsurePage(_ scene.AtlasKind, _ atlas.PageID, _, _, _ int, gen uint64) {
+	u.ensured = append(u.ensured, gen)
+}
+
+func (u *recordingAtlasUploader) UploadRect(_ scene.AtlasKind, _ atlas.PageID, _ image.Rectangle, pix []byte, _ int) {
+	cp := append([]byte(nil), pix...)
+	u.uploaded = append(u.uploaded, cp)
+}
+
+func (u *recordingAtlasUploader) ReleasePage(_ scene.AtlasKind, _ atlas.PageID) {}
+
+func TestStreamReaderGenOffsetForcesPersistentAtlasResync(t *testing.T) {
+	dstRes := Resources{
+		MaskAtlas:  atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
+		ShapeAtlas: atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
+		ColorAtlas: atlas.NewPaged(atlas.Options{BPP: 4, InitialSize: 32, MaxPageSize: 64, MaxPages: atlas.MaxPages, LazyFirstPage: true}),
+		Images:     NewImageCache(64 * 1024),
+	}
+
+	var reader StreamReader
+	var dstPlan scene.FramePlan
+	var persistSync AtlasSync
+	var up recordingAtlasUploader
+
+	// Producer #1: page 0 with gen=1 and 3 incremental Puts (version == 3, pixel == 0x41).
+	mask1 := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 4})
+	for i := range 3 {
+		slot, ok := mask1.Alloc(4, 4, 1)
+		if !ok {
+			t.Fatalf("mask1.Alloc %d failed", i)
+		}
+		pix := make([]byte, 4*4)
+		for j := range pix {
+			pix[j] = 0x41
+		}
+		mask1.Put(slot, pix, 4)
+	}
+	sc1 := scene.NewScene(nil)
+	plan1 := sc1.Compile(image.Rect(0, 0, 32, 32), 1, 0)
+	var w1 StreamWriter
+	pkt1, err := w1.EncodeFrame(nil, plan1, Resources{MaskAtlas: mask1}, true)
+	if err != nil {
+		t.Fatalf("EncodeFrame 1: %v", err)
+	}
+	if _, err := reader.DecodeFrame(pkt1, &dstPlan, dstRes); err != nil {
+		t.Fatalf("DecodeFrame 1: %v", err)
+	}
+	persistSync.Sync(dstRes, &up)
+	if len(up.ensured) != 1 || len(up.uploaded) == 0 {
+		t.Fatalf("producer 1 sync unexpected: ensured=%v uploads=%d", up.ensured, len(up.uploaded))
+	}
+
+	// Simulate Process B reload: release pages and bump GenOffset.
+	dstRes.MaskAtlas.ReleasePageSnapshot(0)
+	reader.GenOffset += 1 << 32
+	up.ensured = nil
+	up.uploaded = nil
+
+	// Producer #2: fresh PagedAtlas also starting at gen=1 with 1 Put (version == 1 < 3, pixel == 0xEE).
+	mask2 := atlas.NewPaged(atlas.Options{BPP: 1, InitialSize: 32, MaxPageSize: 64, MaxPages: 4})
+	slot2, ok := mask2.Alloc(4, 4, 1)
+	if !ok {
+		t.Fatal("mask2.Alloc failed")
+	}
+	pix2 := make([]byte, 4*4)
+	for j := range pix2 {
+		pix2[j] = 0xEE
+	}
+	mask2.Put(slot2, pix2, 4)
+	sc2 := scene.NewScene(nil)
+	plan2 := sc2.Compile(image.Rect(0, 0, 32, 32), 1, 0)
+	var w2 StreamWriter
+	pkt2, err := w2.EncodeFrame(nil, plan2, Resources{MaskAtlas: mask2}, true)
+	if err != nil {
+		t.Fatalf("EncodeFrame 2: %v", err)
+	}
+	if _, err := reader.DecodeFrame(pkt2, &dstPlan, dstRes); err != nil {
+		t.Fatalf("DecodeFrame 2: %v", err)
+	}
+	persistSync.Sync(dstRes, &up)
+
+	wantGen := uint64(1) + (uint64(1) << 32)
+	if len(up.ensured) != 1 || up.ensured[0] != wantGen {
+		t.Fatalf("producer 2 EnsurePage gens = %v, want [%d]", up.ensured, wantGen)
+	}
+	foundEE := false
+	for _, buf := range up.uploaded {
+		if bytes.Contains(buf, []byte{0xEE, 0xEE, 0xEE, 0xEE}) {
+			foundEE = true
+			break
+		}
+	}
+	if !foundEE {
+		t.Fatalf("persistent AtlasSync did not re-upload producer 2 pixel bytes after GenOffset reload (uploads=%d)", len(up.uploaded))
+	}
+}
+
+func checkStructFieldCoverage(t *testing.T, structType reflect.Type, expected map[string]bool) {
+	t.Helper()
+	seen := make(map[string]bool, structType.NumField())
+	for i := range structType.NumField() {
+		f := structType.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		seen[f.Name] = true
+		if _, ok := expected[f.Name]; !ok {
+			t.Errorf("%s.%s is missing from stream codec coverage list; update gfx/gpu/stream.go and this test", structType.Name(), f.Name)
+		}
+	}
+	for name := range expected {
+		if !seen[name] {
+			t.Errorf("expected field %s.%s no longer exists on struct; update coverage list", structType.Name(), name)
+		}
+	}
+}
+
+func TestStreamCoversAllFramePlanFields(t *testing.T) {
+	framePlanFields := map[string]bool{
+		"Viewport":          true,
+		"Scale":             true,
+		"BufferAge":         true,
+		"LayersVersion":     true,
+		"LayersResolveSeq":  true,
+		"LayerOrderSeq":     true,
+		"Flags":             true,
+		"Primitives":        true,
+		"Layers":            true,
+		"LayerPaintRank":    true,
+		"Clips":             true,
+		"Params":            true,
+		"Brushes":           true,
+		"GradientStops":     true,
+		"CurveShapes":       true,
+		"CurveSegs":         true,
+		"CurveBands":        true,
+		"CurveIndices":      true,
+		"CurvesDirty":       true,
+		"SlabDirty":         true,
+		"ParamDirty":        true,
+		"BrushDirty":        true,
+		"LayerDirty":        true,
+		"LayersDirty":       true,
+		"ClipsDirty":        true,
+		"StopsDirty":        true,
+		"SlabReallocated":   true,
+		"Batches":           true,
+		"BatchBounds":       true,
+		"EarlyZBatches":     true,
+		"EarlyZBatchBounds": true,
+		"EarlyZOrders":      true,
+		"EarlyZTotalPrims":  true,
+		"IndirectGroups":    true,
+		"PrimIndices":       true,
+		"PrimDepths":        true,
+		"IndirectDirty":     true,
+		"Transforms3D":      true,
+		"Transforms3DDirty": true,
+		"Passes":            true,
+		"PassOps":           true,
+		"CachedLayers":      true,
+		"CompositorLayers":  true,
+		"DamageRects":       true,
+		"DamageUnion":       true,
+		"FullDamage":        true,
+		"Stats":             true,
+	}
+	compileStatsFields := map[string]bool{
+		"LiveChunks":      true,
+		"LivePrimitives":  true,
+		"VisibleChunks":   true,
+		"BatchCount":      true,
+		"PromotedLayers":  true,
+		"DirtyPrimitives": true,
+		"DirtyParams":     true,
+		"DamageRectCount": true,
+		"ClipTiers":       true,
+	}
+
+	checkStructFieldCoverage(t, reflect.TypeOf(scene.FramePlan{}), framePlanFields)
+	checkStructFieldCoverage(t, reflect.TypeOf(scene.CompileStats{}), compileStatsFields)
 }

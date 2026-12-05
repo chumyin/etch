@@ -962,6 +962,19 @@ type StreamReader struct {
 	// (0 allows all pages up to atlas.MaxPages). Useful when a host reserves the
 	// highest atlas page slot for its own overlays.
 	MaxAllowedPage atlas.PageID
+
+	// GenOffset is added to decoded atlas page and image generations so a
+	// persistent downstream GPU renderer never observes generation collisions
+	// when a new upstream producer restarts its generation counters at 1.
+	GenOffset uint64
+}
+
+func (r *StreamReader) remapGen(gen uint64) uint64 {
+	eff := gen + r.GenOffset
+	if eff == 0 {
+		eff = 1
+	}
+	return eff
 }
 
 // DecodeFrame applies an encoded frame packet onto dstPlan and dstRes.
@@ -1285,7 +1298,7 @@ func (r *StreamReader) DecodeFrame(src []byte, dstPlan *scene.FramePlan, dstRes 
 				gen := binary.LittleEndian.Uint64(src[off+12 : off+20])
 				off += 20
 				if allowed && pa != nil {
-					pa.EnsurePageSnapshot(pageID, w, h, bpp, gen)
+					pa.EnsurePageSnapshot(pageID, w, h, bpp, r.remapGen(gen))
 				}
 			case atlasOpUpload:
 				if off+8 > len(src) {
@@ -1318,7 +1331,7 @@ func (r *StreamReader) DecodeFrame(src []byte, dstPlan *scene.FramePlan, dstRes 
 					if kind == scene.AtlasColor {
 						bpp = 4
 					}
-					pa.ApplyRect(pageID, gen, rect, pix, rect.Dx()*bpp)
+					pa.ApplyRect(pageID, r.remapGen(gen), rect, pix, rect.Dx()*bpp)
 				}
 			case atlasOpRelease:
 				if allowed && pa != nil {
@@ -1370,7 +1383,7 @@ func (r *StreamReader) DecodeFrame(src []byte, dstPlan *scene.FramePlan, dstRes 
 				pix := src[off : off+nbytes]
 				off += nbytes
 				if dstRes.Images != nil {
-					dstRes.Images.PutSnapshot(id, gen, w, h, stride, format, pix)
+					dstRes.Images.PutSnapshot(id, r.remapGen(gen), w, h, stride, format, pix)
 				}
 			case imageOpDel:
 				if off+2 > len(src) {

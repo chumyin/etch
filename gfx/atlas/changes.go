@@ -33,7 +33,7 @@ func (p *Page) AppendChanges(dst []image.Rectangle, scratch *ChangeScratch, gen,
 	if version == p.version {
 		return dst, p.gen, p.version, false
 	}
-	if len(p.log) == 0 || version < p.logMinVer {
+	if len(p.log) == 0 || version < p.logMinVer || version > p.version {
 		return dst, p.gen, p.version, true
 	}
 	start := len(p.log)
