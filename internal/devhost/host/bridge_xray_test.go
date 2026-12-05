@@ -995,4 +995,17 @@ func TestCheckFramePlanIntegrityAndAuditParity(t *testing.T) {
 	if !res.OK || !res.PixelChecked || res.MaxDelta != 0 || res.TotalPixels != 160*120 {
 		t.Fatalf("unexpected audit-parity result: %+v", res)
 	}
+
+	// 3. Normal frame-capture when upstream has 0 janks must NOT synthesize fake 0ms jank-bundle entries.
+	var capSum ctl.FrameCaptureSummary
+	if err := cli.DoJSON("frame-capture now", &capSum); err != nil {
+		t.Fatalf("frame-capture now: %v", err)
+	}
+	var jb ctl.JankBundleResult
+	if err := cli.DoJSON("jank-bundle", &jb); err != nil {
+		t.Fatalf("jank-bundle: %v", err)
+	}
+	if len(jb.Frames) != 0 {
+		t.Fatalf("expected 0 jank-bundle frames when only normal captures exist, got %+v", jb.Frames)
+	}
 }

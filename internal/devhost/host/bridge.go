@@ -493,7 +493,7 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 		}
 	}
 
-	frames := make([]ctl.JankFrameEntry, 0, max(len(recs), len(captures)))
+	frames := make([]ctl.JankFrameEntry, 0, len(recs))
 	if len(recs) > 0 {
 		for _, r := range recs {
 			var wakeStr string
@@ -539,16 +539,6 @@ func (b *ctlBridge) handleJankBundle(args []string, _ string) (any, error) {
 			}
 			entry.Cause = synthesizeJankCause(r, entry.PrimCount)
 			frames = append(frames, entry)
-		}
-	} else if len(captures) > 0 {
-		for _, c := range captures {
-			frames = append(frames, ctl.JankFrameEntry{
-				Seq:         c.CaptureID,
-				TimestampNS: c.TimestampNS,
-				PrimCount:   c.PrimCount,
-				BatchCount:  c.BatchCount,
-				CaptureID:   c.CaptureID,
-			})
 		}
 	}
 
