@@ -64,13 +64,13 @@ var (
 	ColMoonveilSurface = ui.Hex(0x2e2d29) // --moonveil-surface
 
 	// Semantic & X-Ray spectrum aliases mapped cleanly onto Cosmofi Starfield.
-	ColIce     = ColHalo        // Selection, picker reticle, L2 Build
-	ColEmerald = ColLife        // Live/healthy, padding box, L0 GPU
-	ColAmber   = ColRegolith    // Building, warning, clip mask, L1 Compile
-	ColCoral   = ColAfterglow   // Error, jank, overflow/zero-size audit
-	ColViolet  = ColRemnant     // Flex/Gap, L2 Layout
-	ColBlue    = ColHaloStrong  // L2 Commit, batch boundary
-	ColOrange  = ColUnripe      // Layer promotion / scroll / portal
+	ColIce     = ColHalo       // Selection, picker reticle, L2 Build
+	ColEmerald = ColLife       // Live/healthy, padding box, L0 GPU
+	ColAmber   = ColRegolith   // Building, warning, clip mask, L1 Compile
+	ColCoral   = ColAfterglow  // Error, jank, overflow/zero-size audit
+	ColViolet  = ColRemnant    // Flex/Gap, L2 Layout
+	ColBlue    = ColHaloStrong // L2 Commit, batch boundary
+	ColOrange  = ColUnripe     // Layer promotion / scroll / portal
 
 	// Syntax-token colors for Markup & Styles panes.
 	ColTag     = ColTextStrong

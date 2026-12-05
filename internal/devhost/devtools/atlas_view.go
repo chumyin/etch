@@ -116,59 +116,59 @@ func renderAtlasPanel(c *ui.Ctx, st *Store) {
 				}
 			})
 
-				ui.Row(c.KeyStr("mem-bar")).W(ui.Fill).H(ui.Px(8)).
-					Radius(3).
-					Bg(ColWell).
-					Border(ui.Border{Width: 1, Color: ColHairline}).
-					Clip(ui.ClipRounded).
-					Access(ui.Access{
-						Role:   input.RoleGroup,
-						Label:  "Atlas Memory Distribution",
-						TestID: "atlas-memory-bar",
-					}).
-					Body(func() {
-						hasAny := false
-						for _, s := range slices {
-							if s.bytes == 0 {
-								continue
-							}
-							hasAny = true
-							ui.Box(c.KeyStr(s.key)).
-								W(ui.Flex(float32(s.bytes))).
-								H(ui.Fill).
-								Bg(s.color)
+			ui.Row(c.KeyStr("mem-bar")).W(ui.Fill).H(ui.Px(8)).
+				Radius(3).
+				Bg(ColWell).
+				Border(ui.Border{Width: 1, Color: ColHairline}).
+				Clip(ui.ClipRounded).
+				Access(ui.Access{
+					Role:   input.RoleGroup,
+					Label:  "Atlas Memory Distribution",
+					TestID: "atlas-memory-bar",
+				}).
+				Body(func() {
+					hasAny := false
+					for _, s := range slices {
+						if s.bytes == 0 {
+							continue
 						}
-						if !hasAny {
-							ui.Box(c.KeyStr("empty")).W(ui.Fill).H(ui.Fill).Bg(ColTrackBg)
-						}
-					})
-			})
-			HairlineH(c)
-
-			SectionHeader(c.KeyStr("tiers-hdr"), "ATLAS TIERS", func() {
-				ui.Text(c, fmt.Sprintf("%d tiers · %d pages", len(atlas.Kinds), totalPages), StyleMonoSmall()).
-					Fg(ColTextDim).NoWrap(true).Shrink(0)
-			})
-			HairlineH(c)
-
-			if len(atlas.Kinds) == 0 {
-				ui.Row(c.KeyStr("empty-tiers")).W(ui.Fill).H(ui.Hug).
-					Pad(ui.PadXY(8, 10)).
-					Align(ui.AlignStart, ui.AlignCenter).
-					Body(func() {
-						ui.Text(c, "Zero allocation / Idle — no GPU atlas pages allocated.", StyleMonoSmall()).
-							Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
-					})
-				return
-			}
-
-			for i, k := range atlas.Kinds {
-				renderAtlasTierRow(c.KeyInt(i), k)
-				if i+1 < len(atlas.Kinds) {
-					HairlineH(c.KeyStr("sep-" + k.Kind))
-				}
-			}
+						hasAny = true
+						ui.Box(c.KeyStr(s.key)).
+							W(ui.Flex(float32(s.bytes))).
+							H(ui.Fill).
+							Bg(s.color)
+					}
+					if !hasAny {
+						ui.Box(c.KeyStr("empty")).W(ui.Fill).H(ui.Fill).Bg(ColTrackBg)
+					}
+				})
 		})
+		HairlineH(c)
+
+		SectionHeader(c.KeyStr("tiers-hdr"), "ATLAS TIERS", func() {
+			ui.Text(c, fmt.Sprintf("%d tiers · %d pages", len(atlas.Kinds), totalPages), StyleMonoSmall()).
+				Fg(ColTextDim).NoWrap(true).Shrink(0)
+		})
+		HairlineH(c)
+
+		if len(atlas.Kinds) == 0 {
+			ui.Row(c.KeyStr("empty-tiers")).W(ui.Fill).H(ui.Hug).
+				Pad(ui.PadXY(8, 10)).
+				Align(ui.AlignStart, ui.AlignCenter).
+				Body(func() {
+					ui.Text(c, "Zero allocation / Idle — no GPU atlas pages allocated.", StyleMonoSmall()).
+						Fg(ColTextDim).Shrink(1).MinW(ui.Px(0))
+				})
+			return
+		}
+
+		for i, k := range atlas.Kinds {
+			renderAtlasTierRow(c.KeyInt(i), k)
+			if i+1 < len(atlas.Kinds) {
+				HairlineH(c.KeyStr("sep-" + k.Kind))
+			}
+		}
+	})
 }
 
 func renderAtlasTierRow(c *ui.Ctx, k AtlasKindStats) {

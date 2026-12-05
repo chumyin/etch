@@ -255,7 +255,7 @@ func DevSegmented[T comparable](
 			H(ui.Px(rootH)).
 			PadAll(2).
 			Gap(2).
-			Radius(CtrlRadius + 1).
+			Radius(CtrlRadius+1).
 			Bg(ColWell).
 			Border(ui.Border{Width: 1, Color: ColHairline}).
 			Align(ui.AlignStart, ui.AlignCenter)
@@ -291,16 +291,16 @@ func DevSegmented[T comparable](
 				H(ui.Px(itemH)).
 				Pad(ui.PadTRBL(0, padX, 0, padX)).
 				Gap(4).
-				Radius(CtrlRadius - 1).
+				Radius(CtrlRadius-1).
 				Align(ui.AlignCenter, ui.AlignCenter).
 				Access(ui.Access{
-					Role:        input.RoleRadio,
-					Label:       lbl,
-					TestID:      itemTID,
-					States:      states,
-					Actions:     input.ActionPress,
-					PosInSet:    st.Index + 1,
-					SetSize:     st.Count,
+					Role:     input.RoleRadio,
+					Label:    lbl,
+					TestID:   itemTID,
+					States:   states,
+					Actions:  input.ActionPress,
+					PosInSet: st.Index + 1,
+					SetSize:  st.Count,
 					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
 						if st.Disabled || kind != input.AccessPress {
 							return false
