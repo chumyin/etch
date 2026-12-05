@@ -14,6 +14,22 @@ import (
 	"github.com/ekesti/etch/ui"
 )
 
+// perfTabRenderer is wired by perf_xray.go so Elements/Shell and Perf/X-Ray modules
+// compile and test independently without tight file coupling.
+var perfTabRenderer func(c *ui.Ctx, st *Store)
+
+// RegisterPerfTab registers the full-stack Perf & X-Ray tab renderer.
+func RegisterPerfTab(fn func(c *ui.Ctx, st *Store)) {
+	perfTabRenderer = fn
+}
+
+// RenderPerfTab invokes the registered Perf & X-Ray renderer when present.
+func RenderPerfTab(c *ui.Ctx, st *Store) {
+	if perfTabRenderer != nil {
+		perfTabRenderer(c, st)
+	}
+}
+
 // TabID identifies the active DevTools workbench section.
 type TabID string
 
