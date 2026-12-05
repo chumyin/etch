@@ -29,7 +29,6 @@ type runDelegateWidth func(metrics *[3]float64) float64
 var ctRunDelegateCreate func(callbacks *runDelegateCallbacks, refCon *[3]float64) uintptr
 
 // runDelegateCallbacks is a CTRunDelegateCallbacks, version 1.
-//
 type runDelegateCallbacks struct {
 	_                               structs.HostLayout
 	version                         int

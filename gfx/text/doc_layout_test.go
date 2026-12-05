@@ -215,7 +215,7 @@ func TestDocLayoutFenwickAndScrollJump(t *testing.T) {
 	if totalH <= 0 {
 		t.Fatalf("expected positive TotalHeight, got %v", totalH)
 	}
-	for _, idx := range []int{0, 1, 17, 500, dl.ParagraphCount()/2, dl.ParagraphCount() - 1} {
+	for _, idx := range []int{0, 1, 17, 500, dl.ParagraphCount() / 2, dl.ParagraphCount() - 1} {
 		py := dl.ParagraphY(idx)
 		got := dl.ParagraphAtY(py + 0.1)
 		if got != idx {

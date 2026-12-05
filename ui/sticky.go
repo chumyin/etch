@@ -193,11 +193,11 @@ func (v *View) syncStickyLinks(id NodeID, sx, sy float32) {
 		if stickEnd > stickStart+1e-4 {
 			hasY = true
 			specY = binding.LinkSpec{
-				Motion:     cs.trackY,
-				TargetKind: binding.LinkLayerDY,
-				LayerBind:  targetBind,
-				InMin:      stickStart,
-				InMax:      stickEnd,
+				Motion:      cs.trackY,
+				TargetKind:  binding.LinkLayerDY,
+				LayerBind:   targetBind,
+				InMin:       stickStart,
+				InMax:       stickEnd,
 				OutMin:      0,
 				OutMax:      stickEnd - stickStart,
 				Clamp:       true,
@@ -242,11 +242,11 @@ func (v *View) syncStickyLinks(id NodeID, sx, sy float32) {
 		if stickEnd > stickStart+1e-4 {
 			hasX = true
 			specX = binding.LinkSpec{
-				Motion:     cs.trackX,
-				TargetKind: binding.LinkLayerDX,
-				LayerBind:  targetBind,
-				InMin:      stickStart,
-				InMax:      stickEnd,
+				Motion:      cs.trackX,
+				TargetKind:  binding.LinkLayerDX,
+				LayerBind:   targetBind,
+				InMin:       stickStart,
+				InMax:       stickEnd,
 				OutMin:      0,
 				OutMax:      stickEnd - stickStart,
 				Clamp:       true,

@@ -1,0 +1,511 @@
+package text
+
+import (
+	"slices"
+	"unicode/utf8"
+
+	"github.com/ekesti/etch/gfx/scene"
+)
+
+// InvalidateParagraphs marks [startPara, endPara) dirty so those paragraphs re-shape
+// lazily on their next visible window or query without touching Fenwick estimates.
+func (d *DocLayout) InvalidateParagraphs(startPara, endPara int) {
+	if d == nil || len(d.paras) == 0 {
+		return
+	}
+	startPara = max(startPara, 0)
+	endPara = min(endPara, len(d.paras))
+	if startPara >= endPara {
+		return
+	}
+	for p := startPara; p < endPara; p++ {
+		pl := &d.paras[p]
+		if pl.shaped {
+			d.shapedCount--
+			pl.shaped = false
+		}
+		pl.dirty = true
+		pl.editLayout = nil
+	}
+	d.materialized = nil
+}
+
+func diffUTF8Strings(oldText, newText string) (byteOff, delLen int, insert string, changed bool) {
+	if oldText == newText {
+		return 0, 0, "", false
+	}
+	nOld, nNew := len(oldText), len(newText)
+	limit := min(nOld, nNew)
+	pref := 0
+	const chunk = 4096
+	for pref+chunk <= limit && oldText[pref:pref+chunk] == newText[pref:pref+chunk] {
+		pref += chunk
+	}
+	for pref < limit && oldText[pref] == newText[pref] {
+		pref++
+	}
+	for pref > 0 && ((pref < nOld && !utf8.RuneStart(oldText[pref])) || (pref < nNew && !utf8.RuneStart(newText[pref]))) {
+		pref--
+	}
+
+	maxSuff := min(nOld-pref, nNew-pref)
+	suff := 0
+	for suff+chunk <= maxSuff && oldText[nOld-suff-chunk:nOld-suff] == newText[nNew-suff-chunk:nNew-suff] {
+		suff += chunk
+	}
+	for suff < maxSuff && oldText[nOld-1-suff] == newText[nNew-1-suff] {
+		suff++
+	}
+	for suff > 0 && (!utf8.RuneStart(oldText[nOld-suff]) || !utf8.RuneStart(newText[nNew-suff])) {
+		suff--
+	}
+
+	return pref, nOld - pref - suff, newText[pref : nNew-suff], true
+}
+
+// ApplyStringDiff incrementally updates an owned Source from oldText to newText
+// via a UTF-8 safe prefix-suffix diff so single-paragraph edits avoid rebuilding
+// the entire DocLayout, Fenwick index, or unaffected shaped paragraphs.
+func (d *DocLayout) ApplyStringDiff(oldText, newText string) bool {
+	if d == nil || !d.ownsSource {
+		return false
+	}
+	if d.src == nil || d.src.ByteLen() != len(oldText) {
+		d.src = NewSource(newText)
+		d.materialized = nil
+		d.initFromSource()
+		return true
+	}
+	off, delLen, ins, changed := diffUTF8Strings(oldText, newText)
+	if !changed {
+		return false
+	}
+	d.src.Edit(off, delLen, ins)
+	d.SyncSource()
+	return true
+}
+
+// SyncSourceDelta consumes any pending dirty paragraph range from Source, updates
+// estimates and the Fenwick tree in O(delta + log P) for same-paragraph-count edits
+// (or splices on splits/merges), and returns the affected paragraph range.
+func (d *DocLayout) SyncSourceDelta() (startPara, oldEndPara, newEndPara int, changed bool) {
+	if d == nil || d.src == nil {
+		return 0, 0, 0, false
+	}
+	if d.sys != nil && d.sys.Generation() != d.gen {
+		oldLen := len(d.paras)
+		d.refreshMetrics()
+		d.reestimateAll()
+		d.src.ConsumeDirtyRange()
+		d.materialized = nil
+		return 0, oldLen, len(d.paras), true
+	}
+	startPara, oldEndPara, newEndPara, ok := d.src.ConsumeDirtyRange()
+	if !ok {
+		if d.srcVersion != d.src.Version() {
+			oldLen := len(d.paras)
+			d.materialized = nil
+			d.initFromSource()
+			return 0, oldLen, len(d.paras), true
+		}
+		return 0, 0, 0, false
+	}
+	d.srcVersion = d.src.Version()
+	d.materialized = nil
+
+	oldCount := oldEndPara - startPara
+	newCount := newEndPara - startPara
+	if startPara < 0 || oldEndPara > len(d.paras) || newEndPara > d.src.ParagraphCount() {
+		oldLen := len(d.paras)
+		d.initFromSource()
+		return 0, oldLen, len(d.paras), true
+	}
+
+	if oldCount == newCount {
+		for p := startPara; p < newEndPara; p++ {
+			pl := &d.paras[p]
+			if pl.shaped {
+				d.shapedCount--
+			}
+			estLines, estH, rLen := d.estimateParagraph(p)
+			d.totalLineEst += estLines - pl.lineEst
+			deltaH := estH - pl.height
+			*pl = paraLayout{
+				height:  estH,
+				lineEst: estLines,
+				runeLen: rLen,
+				dirty:   true,
+			}
+			if deltaH != 0 {
+				d.fenwickAdd(p, deltaH)
+			}
+		}
+		return startPara, oldEndPara, newEndPara, true
+	}
+
+	for p := startPara; p < oldEndPara; p++ {
+		if d.paras[p].shaped {
+			d.shapedCount--
+		}
+		d.totalLineEst -= d.paras[p].lineEst
+	}
+	rep := make([]paraLayout, newCount)
+	for i := 0; i < newCount; i++ {
+		estLines, estH, rLen := d.estimateParagraph(startPara + i)
+		rep[i] = paraLayout{
+			height:  estH,
+			lineEst: estLines,
+			runeLen: rLen,
+			dirty:   true,
+		}
+		d.totalLineEst += estLines
+	}
+	d.paras = slices.Replace(d.paras, startPara, oldEndPara, rep...)
+	d.rebuildFenwick()
+	return startPara, oldEndPara, newEndPara, true
+}
+
+// SyncSource consumes any pending dirty paragraph range from Source, updates
+// estimates and the Fenwick tree in O(delta + log P), and leaves offscreen
+// paragraphs unshaped.
+func (d *DocLayout) SyncSource() bool {
+	_, _, _, changed := d.SyncSourceDelta()
+	return changed
+}
+
+func (d *DocLayout) paraShim(paraIdx int) *Layout {
+	pl := &d.paras[paraIdx]
+	if pl.editLayout != nil && pl.editLayout.gen == d.gen {
+		return pl.editLayout
+	}
+	paraText := d.src.Paragraph(paraIdx)
+	var p Params
+	if d.styler != nil {
+		ps := d.styler(paraIdx, paraText)
+		defaultLang := ""
+		if d.sys != nil {
+			defaultLang = d.sys.lang
+		}
+		p, _ = applyParagraphStyle(d.params, paraIdx, ps, defaultLang)
+		if ps.Spans != nil {
+			p.Spans = EncodeSpans(ps.Spans)
+		} else if len(d.spans) > 0 {
+			rStart, rEnd := d.src.ParagraphRuneRange(paraIdx)
+			if localSpans := spansIn(d.spans, rStart, rEnd); len(localSpans) > 0 {
+				p.Spans = EncodeSpans(localSpans)
+			}
+		}
+	} else {
+		p = d.params
+		if paraIdx > 0 {
+			p.Indent = 0
+		}
+		if len(d.spans) > 0 {
+			rStart, rEnd := d.src.ParagraphRuneRange(paraIdx)
+			localSpans := spansIn(d.spans, rStart, rEnd)
+			if len(localSpans) > 0 {
+				p.Spans = EncodeSpans(localSpans)
+			} else {
+				p.Spans = ""
+			}
+		} else {
+			p.Spans = ""
+		}
+	}
+	p.Text = paraText
+	pl.editLayout = &Layout{
+		Params:    p,
+		Runes:     []rune(paraText),
+		Lines:     pl.lines,
+		Width:     pl.width,
+		Height:    float32(pl.height),
+		gen:       d.gen,
+		validUTF8: utf8.ValidString(paraText),
+	}
+	return pl.editLayout
+}
+
+// LineAt returns the (paraIdx, lineIdx) holding document rune index runeIdx.
+func (d *DocLayout) LineAt(runeIdx int) (paraIdx, lineIdx int) {
+	if d == nil || d.src == nil || len(d.paras) == 0 {
+		return -1, -1
+	}
+	runeIdx = max(0, min(runeIdx, d.src.RuneLen()))
+	paraIdx = d.src.ParagraphAtRune(runeIdx)
+	d.ensurePara(paraIdx)
+	rStart, _ := d.src.ParagraphRuneRange(paraIdx)
+	shim := d.paraShim(paraIdx)
+	return paraIdx, shim.LineAt(runeIdx - rStart)
+}
+
+// CaretAt computes caret geometry (x, y, h) in document-local DIPs while shaping
+// only the single paragraph containing pos.Index.
+func (d *DocLayout) CaretAt(pos CaretPosition) (x, y, h float32) {
+	if d == nil || d.src == nil || len(d.paras) == 0 {
+		return 0, 0, 0
+	}
+	pos.Index = max(0, min(pos.Index, d.src.RuneLen()))
+	paraIdx := d.src.ParagraphAtRune(pos.Index)
+	d.ensurePara(paraIdx)
+	d.maybeRealignPara(paraIdx)
+	rStart, _ := d.src.ParagraphRuneRange(paraIdx)
+	shim := d.paraShim(paraIdx)
+	cx, cy, ch := shim.CaretAt(CaretPosition{Index: pos.Index - rStart, Affinity: pos.Affinity})
+	return cx, d.ParagraphY(paraIdx) + cy, ch
+}
+
+// PositionAt hit-tests document coordinates (x, y) while shaping only the hit paragraph.
+func (d *DocLayout) PositionAt(x, y float32) CaretPosition {
+	if d == nil || d.src == nil || len(d.paras) == 0 {
+		return CaretPosition{}
+	}
+	paraIdx := d.ParagraphAtY(y)
+	d.ensurePara(paraIdx)
+	d.maybeRealignPara(paraIdx)
+	paraY := d.ParagraphY(paraIdx)
+	shim := d.paraShim(paraIdx)
+	localPos := shim.PositionAt(x, y-paraY)
+	rStart, _ := d.src.ParagraphRuneRange(paraIdx)
+	return CaretPosition{Index: rStart + localPos.Index, Affinity: localPos.Affinity}
+}
+
+// AppendLinePrimitives appends retained glyph primitives for (paraIdx, lineIdx)
+// shifted by paraY in DIPs and using document rune offsets for ColorSpan resolution.
+func (d *DocLayout) AppendLinePrimitives(dst []scene.Primitive, paraIdx, lineIdx int, paraY float32, layerID scene.LayerID, defaultParam scene.ParamID, defaultRGBA uint32, spans []ColorSpan, scale float32, shade Shade, opaque bool) []scene.Primitive {
+	if d == nil || d.sys == nil || d.src == nil || paraIdx < 0 || paraIdx >= len(d.paras) {
+		return dst
+	}
+	pl := &d.paras[paraIdx]
+	if lineIdx < 0 || lineIdx >= len(pl.lines) {
+		return dst
+	}
+	runeOff := 0
+	if len(spans) > 0 {
+		runeOff, _ = d.src.ParagraphRuneRange(paraIdx)
+	}
+	return d.sys.appendLinePrimitivesSpanned(dst, &pl.lines[lineIdx], runeOff, 0, paraY, layerID, defaultParam, defaultRGBA, spans, scale, shade, opaque)
+}
+
+// AppendParagraphPrimitives ensures paraIdx is shaped and appends retained glyph
+// primitives for all lines in paraIdx at origin (ox, oy) using paragraph-local
+// rune offsets for localSpans.
+func (d *DocLayout) AppendParagraphPrimitives(dst []scene.Primitive, paraIdx int, ox, oy float32, layerID scene.LayerID, defaultParam scene.ParamID, defaultRGBA uint32, localSpans []ColorSpan, scale float32, shade Shade, opaque bool) []scene.Primitive {
+	if d == nil || d.sys == nil || d.src == nil || paraIdx < 0 || paraIdx >= len(d.paras) {
+		return dst
+	}
+	d.ensurePara(paraIdx)
+	d.maybeRealignPara(paraIdx)
+	pl := &d.paras[paraIdx]
+	for li := range pl.lines {
+		dst = d.sys.appendLinePrimitivesSpanned(dst, &pl.lines[li], 0, ox, oy, layerID, defaultParam, defaultRGBA, localSpans, scale, shade, opaque)
+	}
+	return dst
+}
+
+// AppendDecorations appends retained decoration primitives for glyph range [i, j)
+// of (paraIdx, lineIdx) shifted by paraY in DIPs.
+func (d *DocLayout) AppendDecorations(dst []scene.Primitive, paraIdx, lineIdx int, paraY float32, i, j int, layerID scene.LayerID, colorParam scene.ParamID, inlineRGBA uint32, scale float32, dec Decoration, ls LineStyle) []scene.Primitive {
+	if d == nil || d.sys == nil || d.src == nil || paraIdx < 0 || paraIdx >= len(d.paras) {
+		return dst
+	}
+	pl := &d.paras[paraIdx]
+	if lineIdx < 0 || lineIdx >= len(pl.lines) {
+		return dst
+	}
+	shim := d.paraShim(paraIdx)
+	prev := len(dst)
+	dst = d.sys.AppendDecorations(dst, shim, lineIdx, i, j, layerID, colorParam, inlineRGBA, scale, dec, ls)
+	if paraY != 0 {
+		for k := prev; k < len(dst); k++ {
+			dst[k].Bounds[1] += paraY
+		}
+	}
+	return dst
+}
+
+// AppendLineRangeRects appends visual highlight rectangles for document rune range
+// [start, end) on (paraIdx, lineIdx), shifted by paraY in DIPs.
+func (d *DocLayout) AppendLineRangeRects(dst []Rect, paraIdx, lineIdx int, paraY float32, start, end int) []Rect {
+	if d == nil || d.src == nil || paraIdx < 0 || paraIdx >= len(d.paras) {
+		return dst
+	}
+	pl := &d.paras[paraIdx]
+	if lineIdx < 0 || lineIdx >= len(pl.lines) {
+		return dst
+	}
+	rStart, _ := d.src.ParagraphRuneRange(paraIdx)
+	shim := d.paraShim(paraIdx)
+	prev := len(dst)
+	dst = shim.AppendLineRangeRects(dst, lineIdx, start-rStart, end-rStart)
+	if paraY != 0 {
+		for k := prev; k < len(dst); k++ {
+			dst[k].Y += paraY
+		}
+	}
+	return dst
+}
+
+// AppendSelection appends visual selection rectangles for document rune range [start, end)
+// restricted to paragraphs intersecting [y0, y1) (or all selected paragraphs when y1 <= y0).
+func (d *DocLayout) AppendSelection(dst []Rect, start, end int, y0, y1 float32) []Rect {
+	if d == nil || d.src == nil || len(d.paras) == 0 {
+		return dst
+	}
+	if start > end {
+		start, end = end, start
+	}
+	if start == end {
+		return dst
+	}
+	pStart := d.src.ParagraphAtRune(start)
+	pEnd := d.src.ParagraphAtRune(end)
+	if y1 > y0 {
+		d.EnsureWindow(y0, y1)
+		wy0 := d.ParagraphAtY(y0)
+		wy1 := d.ParagraphAtY(y1)
+		pStart = max(pStart, wy0)
+		pEnd = min(pEnd, wy1)
+	}
+	if pStart > pEnd {
+		return dst
+	}
+	curY := d.fenwickSum(pStart)
+	for p := pStart; p <= pEnd; p++ {
+		paraY := float32(curY)
+		if y1 > y0 && paraY >= y1 {
+			break
+		}
+		d.ensurePara(p)
+		d.maybeRealignPara(p)
+		pl := &d.paras[p]
+		if y1 <= y0 || curY+pl.height > float64(y0) {
+			rStart, rEnd := d.src.ParagraphRuneRange(p)
+			localStart := max(start-rStart, 0)
+			localEnd := min(end-rStart, rEnd-rStart)
+			on := p < len(d.paras)-1 && end > rEnd
+			shim := d.paraShim(p)
+			prev := len(dst)
+			dst = shim.AppendSelection(dst, localStart, localEnd, on)
+			if paraY != 0 {
+				for k := prev; k < len(dst); k++ {
+					dst[k].Y += paraY
+				}
+			}
+		}
+		curY += pl.height
+	}
+	return dst
+}
+
+// MaterializeLayout builds and returns a full *Layout containing all Runes and Lines
+// for legacy callers requiring whole-document Layout slices.
+func (d *DocLayout) MaterializeLayout() *Layout {
+	if d == nil || d.src == nil {
+		return nil
+	}
+	if d.src.Version() != d.srcVersion || d.src.hasDirty {
+		d.SyncSource()
+	}
+	curGen := uint64(0)
+	if d.sys != nil {
+		curGen = d.sys.Generation()
+	}
+	if d.materialized != nil && d.matVersion == d.srcVersion && d.matGen == curGen {
+		return d.materialized
+	}
+
+	fullP := d.params
+	fullP.Text = d.src.String()
+
+	if d.sys == nil {
+		runes := []rune(fullP.Text)
+		d.materialized = &Layout{
+			Params:    fullP,
+			Runes:     runes,
+			validUTF8: utf8.ValidString(fullP.Text),
+		}
+		d.matVersion = d.srcVersion
+		d.matGen = curGen
+		return d.materialized
+	}
+	if d.params.MaxLines > 0 {
+		d.materialized = d.sys.Layout(fullP)
+		d.matVersion = d.srcVersion
+		d.matGen = d.sys.Generation()
+		return d.materialized
+	}
+
+	// Ensure every paragraph is shaped (reusing already-shaped paragraphs).
+	if d.shapedCount < len(d.paras) || d.sys.Generation() != d.gen {
+		if d.sys.Generation() != d.gen {
+			d.refreshMetrics()
+			d.reestimateAll()
+		}
+		d.sys.mu.Lock()
+		d.sys.takeAppFonts()
+		d.sys.engine().resetScratch()
+		for p := range d.paras {
+			if !d.paras[p].shaped || d.paras[p].dirty {
+				d.shapeParaLocked(p)
+			}
+		}
+		d.sys.mu.Unlock()
+	}
+
+	totalRunes := d.src.RuneLen()
+	runes := make([]rune, 0, totalRunes)
+	totalLines := 0
+	for p := range d.paras {
+		totalLines += len(d.paras[p].lines)
+	}
+	lines := make([]Line, 0, totalLines)
+
+	var y float64
+	var maxW float32
+	var fonts []*Font
+	for p := range d.paras {
+		d.maybeRealignPara(p)
+		pl := &d.paras[p]
+		rStart := len(runes)
+		if p > 0 {
+			runes = append(runes, '\n')
+			rStart = len(runes)
+		}
+		paraText := d.src.Paragraph(p)
+		for _, r := range paraText {
+			runes = append(runes, r)
+		}
+		paraY := float32(y)
+		for i := range pl.lines {
+			ln := pl.lines[i]
+			ln.edit = nil
+			ln.Start += rStart
+			ln.End += rStart
+			ln.Y += paraY
+			ln.Baseline += paraY
+			ln.GlyphYOffset += paraY
+			ln.GlyphClusterOffset += rStart
+			lines = append(lines, ln)
+		}
+		if pl.width > maxW {
+			maxW = pl.width
+		}
+		y += pl.height
+		fonts = appendLineFonts(fonts, pl.lines)
+	}
+
+	l := &Layout{
+		Params:    fullP,
+		Runes:     runes,
+		Lines:     lines,
+		Width:     maxW,
+		Height:    float32(y),
+		gen:       d.gen,
+		validUTF8: utf8.ValidString(fullP.Text),
+		fonts:     fonts,
+	}
+	d.materialized = l
+	d.matVersion = d.srcVersion
+	d.matGen = d.gen
+	return l
+}

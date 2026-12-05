@@ -22,8 +22,8 @@ type spyRenderer struct {
 	calls        int
 }
 
-func (s *spyRenderer) Caps() Caps                                          { return s.caps }
-func (s *spyRenderer) BufferAge() int                                      { return s.bufferAge }
+func (s *spyRenderer) Caps() Caps     { return s.caps }
+func (s *spyRenderer) BufferAge() int { return s.bufferAge }
 func (s *spyRenderer) Render(*scene.FramePlan, Resources) (FrameStats, error) {
 	s.calls++
 	return FrameStats{Instances: 3}, nil
@@ -39,7 +39,7 @@ func (s *spyRenderer) Readback(dst []byte) (int, int, int, bool) {
 	return 4, 1, 1, true
 }
 func (s *spyRenderer) Ready(func()) bool { return true }
-func (s *spyRenderer) ResetSession()   { s.sessionReset = true }
+func (s *spyRenderer) ResetSession()     { s.sessionReset = true }
 func (s *spyRenderer) RenderOverlay(*scene.FramePlan, Resources) (FrameStats, error) {
 	s.overlayCalls++
 	return FrameStats{Instances: 2}, nil

@@ -12,34 +12,34 @@ import (
 
 // NumberInputOpts configures a pure headless edit.NumberInput stepper/field.
 type NumberInputOpts struct {
-	Min           float64
-	Max           float64
-	HasMin        bool
-	HasMax        bool
-	Step          float64 // defaults to 1 when <= 0
-	LargeStep     float64 // defaults to 10*Step when <= 0
-	Precision     int     // <= 0 auto unless HasPrecision is true; > 0 fixed decimal places
-	HasPrecision  bool
-	Disabled      bool
-	ReadOnly      bool
-	Invalid       bool
-	ClampOnBlur   *bool // nil defaults to true
-	NoClampOnBlur bool
+	Min              float64
+	Max              float64
+	HasMin           bool
+	HasMax           bool
+	Step             float64 // defaults to 1 when <= 0
+	LargeStep        float64 // defaults to 10*Step when <= 0
+	Precision        int     // <= 0 auto unless HasPrecision is true; > 0 fixed decimal places
+	HasPrecision     bool
+	Disabled         bool
+	ReadOnly         bool
+	Invalid          bool
+	ClampOnBlur      *bool // nil defaults to true
+	NoClampOnBlur    bool
 	AllowWheel       bool
 	AllowScrub       bool
 	ScrubSensitivity float64 // DIPs per Step when scrubbing; defaults to 4 when <= 0
 	Style            text.Style
-	TextColor     *ui.Color
-	Placeholder   string
-	Label         string
-	Description   string
-	TestID        string
-	DescribedBy   []ui.NodeKey
-	ErrorMessage  []ui.NodeKey
-	ValueText     func(float64) string
-	Format        func(float64) string
-	Parse         func(string) (float64, bool)
-	OnChange      func(float64)
+	TextColor        *ui.Color
+	Placeholder      string
+	Label            string
+	Description      string
+	TestID           string
+	DescribedBy      []ui.NodeKey
+	ErrorMessage     []ui.NodeKey
+	ValueText        func(float64) string
+	Format           func(float64) string
+	Parse            func(string) (float64, bool)
+	OnChange         func(float64)
 }
 
 // NumberInputParts exposes the live headless handles and state of a NumberInput
@@ -186,29 +186,137 @@ func NumberInput(
 			return newNumberInputCtrl(formatVal(initVal), initVal)
 		})
 
-	valState := value
-	if valState == nil {
-		valState = ctrl.localVal
-	}
-
-	currentVal := func() float64 {
-		return valState.Peek()
-	}
-
-	setNumericValue := func(next float64, clamp bool, syncText bool) {
-		if clamp {
-			next = clampVal(next)
-		} else if fixedPrec {
-			next = roundToDecimals(next, prec)
+		valState := value
+		if valState == nil {
+			valState = ctrl.localVal
 		}
-		if next == 0 {
-			next = 0
+
+		currentVal := func() float64 {
+			return valState.Peek()
 		}
-		prev := currentVal()
-		ctrl.lastVal = next
-		valState.Set(next)
-		if syncText {
-			formatted := formatVal(next)
+
+		setNumericValue := func(next float64, clamp bool, syncText bool) {
+			if clamp {
+				next = clampVal(next)
+			} else if fixedPrec {
+				next = roundToDecimals(next, prec)
+			}
+			if next == 0 {
+				next = 0
+			}
+			prev := currentVal()
+			ctrl.lastVal = next
+			valState.Set(next)
+			if syncText {
+				formatted := formatVal(next)
+				if ctrl.text.Peek() != formatted {
+					ctrl.text.Set(formatted)
+				}
+				if ctrl.buf != nil && ctrl.buf.Text() != formatted {
+					ctrl.buf.SetText(formatted)
+				}
+			}
+			if next != prev && o.OnChange != nil {
+				o.OnChange(next)
+			}
+		}
+
+		commitText := func(clamp bool) {
+			if o.Disabled || o.ReadOnly {
+				return
+			}
+			raw := ctrl.text.Peek()
+			if parsed, ok := parseVal(raw); ok {
+				setNumericValue(parsed, clamp, true)
+				return
+			}
+			// Revert invalid/incomplete text back to current numeric value.
+			formatted := formatVal(currentVal())
+			if ctrl.text.Peek() != formatted {
+				ctrl.text.Set(formatted)
+			}
+		}
+
+		stepBy := func(delta float64) {
+			if o.Disabled || o.ReadOnly {
+				return
+			}
+			base := currentVal()
+			if parsed, ok := parseVal(ctrl.text.Peek()); ok {
+				base = parsed
+			}
+			next := base + delta
+			if fixedPrec {
+				next = roundToDecimals(next, prec)
+			} else {
+				decs := min(max(decimalPlaces(base), decimalPlaces(delta)), 10)
+				next = roundToDecimals(next, decs)
+			}
+			setNumericValue(next, true, true)
+		}
+
+		buildStepperAccess := func(val float64) ui.Access {
+			var states input.AccessStates
+			if o.Disabled {
+				states |= input.AccessDisabled
+			}
+			if o.ReadOnly {
+				states |= input.AccessReadOnly
+			}
+			if o.Invalid {
+				states |= input.AccessInvalid
+			}
+			var actions input.AccessActions
+			if !o.Disabled && !o.ReadOnly {
+				actions |= input.ActionIncrement | input.ActionDecrement | input.ActionSetValue
+			}
+			valStr := formatVal(val)
+			if o.ValueText != nil {
+				valStr = o.ValueText(val)
+			}
+			return ui.Access{
+				Role:         input.RoleStepper,
+				Label:        o.Label,
+				Value:        valStr,
+				Description:  o.Description,
+				TestID:       o.TestID,
+				States:       states,
+				Actions:      actions,
+				Min:          o.Min,
+				Max:          o.Max,
+				Now:          val,
+				Step:         step,
+				DescribedBy:  o.DescribedBy,
+				ErrorMessage: o.ErrorMessage,
+				OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
+					if o.Disabled || o.ReadOnly {
+						return false
+					}
+					switch kind {
+					case input.AccessIncrement:
+						stepBy(step)
+						return true
+					case input.AccessDecrement:
+						stepBy(-step)
+						return true
+					case input.AccessSetValue:
+						if parsed, ok := parseVal(ev.Text); ok {
+							setNumericValue(parsed, true, true)
+							return true
+						}
+						return false
+					}
+					return false
+				},
+			}
+		}
+
+		cur := valState.Get(c)
+		scrubbing := ctrl.scrubbing.Get(c)
+		if !ctrl.hasSynced || cur != ctrl.lastVal {
+			ctrl.lastVal = cur
+			ctrl.hasSynced = true
+			formatted := formatVal(cur)
 			if ctrl.text.Peek() != formatted {
 				ctrl.text.Set(formatted)
 			}
@@ -216,370 +324,262 @@ func NumberInput(
 				ctrl.buf.SetText(formatted)
 			}
 		}
-		if next != prev && o.OnChange != nil {
-			o.OnChange(next)
-		}
-	}
 
-	commitText := func(clamp bool) {
-		if o.Disabled || o.ReadOnly {
-			return
-		}
-		raw := ctrl.text.Peek()
-		if parsed, ok := parseVal(raw); ok {
-			setNumericValue(parsed, clamp, true)
-			return
-		}
-		// Revert invalid/incomplete text back to current numeric value.
-		formatted := formatVal(currentVal())
-		if ctrl.text.Peek() != formatted {
-			ctrl.text.Set(formatted)
-		}
-	}
-
-	stepBy := func(delta float64) {
-		if o.Disabled || o.ReadOnly {
-			return
-		}
-		base := currentVal()
-		if parsed, ok := parseVal(ctrl.text.Peek()); ok {
-			base = parsed
-		}
-		next := base + delta
-		if fixedPrec {
-			next = roundToDecimals(next, prec)
-		} else {
-			decs := min(max(decimalPlaces(base), decimalPlaces(delta)), 10)
-			next = roundToDecimals(next, decs)
-		}
-		setNumericValue(next, true, true)
-	}
-
-	buildStepperAccess := func(val float64) ui.Access {
-		var states input.AccessStates
-		if o.Disabled {
-			states |= input.AccessDisabled
-		}
-		if o.ReadOnly {
-			states |= input.AccessReadOnly
-		}
-		if o.Invalid {
-			states |= input.AccessInvalid
-		}
-		var actions input.AccessActions
-		if !o.Disabled && !o.ReadOnly {
-			actions |= input.ActionIncrement | input.ActionDecrement | input.ActionSetValue
-		}
-		valStr := formatVal(val)
-		if o.ValueText != nil {
-			valStr = o.ValueText(val)
-		}
-		return ui.Access{
-			Role:         input.RoleStepper,
-			Label:        o.Label,
-			Value:        valStr,
-			Description:  o.Description,
-			TestID:       o.TestID,
-			States:       states,
-			Actions:      actions,
-			Min:          o.Min,
-			Max:          o.Max,
-			Now:          val,
-			Step:         step,
-			DescribedBy:  o.DescribedBy,
-			ErrorMessage: o.ErrorMessage,
-			OnAction: func(kind input.AccessActionKind, ev input.SurfaceEvent) bool {
-				if o.Disabled || o.ReadOnly {
-					return false
-				}
-				switch kind {
-				case input.AccessIncrement:
-					stepBy(step)
-					return true
-				case input.AccessDecrement:
-					stepBy(-step)
-					return true
-				case input.AccessSetValue:
-					if parsed, ok := parseVal(ev.Text); ok {
-						setNumericValue(parsed, true, true)
-						return true
+		root = ui.Row(c.KeyStr("root"))
+		rootKey := root.Key()
+		root = root.
+			Disabled(o.Disabled).
+			Input(ui.Input{
+				OnScroll: func(ev *ui.InputEvent) {
+					if !o.AllowWheel || o.Disabled || o.ReadOnly || ev.DY == 0 {
+						return
 					}
-					return false
-				}
-				return false
-			},
-		}
-	}
-
-	cur := valState.Get(c)
-	scrubbing := ctrl.scrubbing.Get(c)
-	if !ctrl.hasSynced || cur != ctrl.lastVal {
-		ctrl.lastVal = cur
-		ctrl.hasSynced = true
-		formatted := formatVal(cur)
-		if ctrl.text.Peek() != formatted {
-			ctrl.text.Set(formatted)
-		}
-		if ctrl.buf != nil && ctrl.buf.Text() != formatted {
-			ctrl.buf.SetText(formatted)
-		}
-	}
-
-	root = ui.Row(c.KeyStr("root"))
-	rootKey := root.Key()
-	root = root.
-		Disabled(o.Disabled).
-		Input(ui.Input{
-			OnScroll: func(ev *ui.InputEvent) {
-				if !o.AllowWheel || o.Disabled || o.ReadOnly || ev.DY == 0 {
-					return
-				}
-				focused := (ctrl.inputKey != 0 && c.IsFocused(ctrl.inputKey)) ||
-					(rootKey != 0 && c.IsFocused(rootKey))
-				if !focused {
-					return
-				}
-				if ev.DY < 0 {
-					stepBy(step)
-				} else {
-					stepBy(-step)
-				}
-				ev.PreventDefault()
-				ev.StopPropagation()
-			},
-		}).
-		Access(buildStepperAccess(cur)).
-		Body(func() {
-			canIncNow := func(v float64) bool {
-				return !o.Disabled && !o.ReadOnly && (!o.HasMax || v < o.Max)
-			}
-			canDecNow := func(v float64) bool {
-				return !o.Disabled && !o.ReadOnly && (!o.HasMin || v > o.Min)
-			}
-			canInc := canIncNow(cur)
-			canDec := canDecNow(cur)
-
-			var decBtn, inp, incBtn ui.Handle
-			syncParts := func(v float64) {
-				ci := canIncNow(v)
-				cd := canDecNow(v)
-				root.Access(buildStepperAccess(v))
-				var decStates, incStates input.AccessStates
-				if !cd {
-					decStates |= input.AccessDisabled
-				} else {
-					decStates |= input.AccessFocusable
-				}
-				if !ci {
-					incStates |= input.AccessDisabled
-				} else {
-					incStates |= input.AccessFocusable
-				}
-				decBtn.Disabled(!cd).Access(ui.Access{
-					Role:    input.RoleButton,
-					Label:   "Decrement",
-					States:  decStates,
-					Actions: input.ActionPress,
-					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-						if canDecNow(currentVal()) && kind == input.AccessPress {
-							stepBy(-step)
-							return true
-						}
-						return false
-					},
-				})
-				incBtn.Disabled(!ci).Access(ui.Access{
-					Role:    input.RoleButton,
-					Label:   "Increment",
-					States:  incStates,
-					Actions: input.ActionPress,
-					OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
-						if canIncNow(currentVal()) && kind == input.AccessPress {
-							stepBy(step)
-							return true
-						}
-						return false
-					},
-				})
-			}
-
-			decBtn = ui.Row(c.KeyStr("dec")).
-				Focusable().
-				OnClick(func(*ui.InputEvent) {
-					if canDecNow(currentVal()) {
+					focused := (ctrl.inputKey != 0 && c.IsFocused(ctrl.inputKey)) ||
+						(rootKey != 0 && c.IsFocused(rootKey))
+					if !focused {
+						return
+					}
+					if ev.DY < 0 {
+						stepBy(step)
+					} else {
 						stepBy(-step)
 					}
-				}).
-				OnKeyDown(func(ev *ui.InputEvent) {
-					if canDecNow(currentVal()) && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
-						stepBy(-step)
-						ev.StopPropagation()
-					}
-				})
-			if canDec {
-				decBtn = decBtn.Cursor(input.CursorPointer)
-			}
-
-			inp = TextInput(c.KeyStr("input"), ctrl.text, TextInputOpts{
-				Buffer:      ctrl.buf,
-				Purpose:     input.TextPurposeNumber,
-				Placeholder: o.Placeholder,
-				Style:       o.Style,
-				TextColor:   o.TextColor,
-				Disabled:    o.Disabled,
-				ReadOnly:    o.ReadOnly,
-				Invalid:     o.Invalid,
-				Label:       o.Label,
-				Description: o.Description,
-				OnBlur: func() {
-					commitText(clampOnBlur)
+					ev.PreventDefault()
+					ev.StopPropagation()
 				},
-			}).OnKeyDown(func(ev *ui.InputEvent) {
-				if o.Disabled {
-					return
+			}).
+			Access(buildStepperAccess(cur)).
+			Body(func() {
+				canIncNow := func(v float64) bool {
+					return !o.Disabled && !o.ReadOnly && (!o.HasMax || v < o.Max)
 				}
-				switch ev.Key {
-				case input.KeyUp:
-					stepBy(step)
-					ev.StopPropagation()
-				case input.KeyDown:
-					stepBy(-step)
-					ev.StopPropagation()
-				case input.KeyPageUp:
-					stepBy(largeStep)
-					ev.StopPropagation()
-				case input.KeyPageDown:
-					stepBy(-largeStep)
-					ev.StopPropagation()
-				case input.KeyHome:
-					if o.HasMin && !o.ReadOnly {
-						setNumericValue(o.Min, true, true)
-						ev.StopPropagation()
-					}
-				case input.KeyEnd:
-					if o.HasMax && !o.ReadOnly {
-						setNumericValue(o.Max, true, true)
-						ev.StopPropagation()
-					}
-				case input.KeyEnter:
-					commitText(true)
-					ev.StopPropagation()
+				canDecNow := func(v float64) bool {
+					return !o.Disabled && !o.ReadOnly && (!o.HasMin || v > o.Min)
 				}
-			})
-			ctrl.inputKey = inp.Key()
+				canInc := canIncNow(cur)
+				canDec := canDecNow(cur)
 
-			incBtn = ui.Row(c.KeyStr("inc")).
-				Focusable().
-				OnClick(func(*ui.InputEvent) {
-					if canIncNow(currentVal()) {
-						stepBy(step)
+				var decBtn, inp, incBtn ui.Handle
+				syncParts := func(v float64) {
+					ci := canIncNow(v)
+					cd := canDecNow(v)
+					root.Access(buildStepperAccess(v))
+					var decStates, incStates input.AccessStates
+					if !cd {
+						decStates |= input.AccessDisabled
+					} else {
+						decStates |= input.AccessFocusable
 					}
-				}).
-				OnKeyDown(func(ev *ui.InputEvent) {
-					if canIncNow(currentVal()) && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+					if !ci {
+						incStates |= input.AccessDisabled
+					} else {
+						incStates |= input.AccessFocusable
+					}
+					decBtn.Disabled(!cd).Access(ui.Access{
+						Role:    input.RoleButton,
+						Label:   "Decrement",
+						States:  decStates,
+						Actions: input.ActionPress,
+						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+							if canDecNow(currentVal()) && kind == input.AccessPress {
+								stepBy(-step)
+								return true
+							}
+							return false
+						},
+					})
+					incBtn.Disabled(!ci).Access(ui.Access{
+						Role:    input.RoleButton,
+						Label:   "Increment",
+						States:  incStates,
+						Actions: input.ActionPress,
+						OnAction: func(kind input.AccessActionKind, _ input.SurfaceEvent) bool {
+							if canIncNow(currentVal()) && kind == input.AccessPress {
+								stepBy(step)
+								return true
+							}
+							return false
+						},
+					})
+				}
+
+				decBtn = ui.Row(c.KeyStr("dec")).
+					Focusable().
+					OnClick(func(*ui.InputEvent) {
+						if canDecNow(currentVal()) {
+							stepBy(-step)
+						}
+					}).
+					OnKeyDown(func(ev *ui.InputEvent) {
+						if canDecNow(currentVal()) && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+							stepBy(-step)
+							ev.StopPropagation()
+						}
+					})
+				if canDec {
+					decBtn = decBtn.Cursor(input.CursorPointer)
+				}
+
+				inp = TextInput(c.KeyStr("input"), ctrl.text, TextInputOpts{
+					Buffer:      ctrl.buf,
+					Purpose:     input.TextPurposeNumber,
+					Placeholder: o.Placeholder,
+					Style:       o.Style,
+					TextColor:   o.TextColor,
+					Disabled:    o.Disabled,
+					ReadOnly:    o.ReadOnly,
+					Invalid:     o.Invalid,
+					Label:       o.Label,
+					Description: o.Description,
+					OnBlur: func() {
+						commitText(clampOnBlur)
+					},
+				}).OnKeyDown(func(ev *ui.InputEvent) {
+					if o.Disabled {
+						return
+					}
+					switch ev.Key {
+					case input.KeyUp:
 						stepBy(step)
+						ev.StopPropagation()
+					case input.KeyDown:
+						stepBy(-step)
+						ev.StopPropagation()
+					case input.KeyPageUp:
+						stepBy(largeStep)
+						ev.StopPropagation()
+					case input.KeyPageDown:
+						stepBy(-largeStep)
+						ev.StopPropagation()
+					case input.KeyHome:
+						if o.HasMin && !o.ReadOnly {
+							setNumericValue(o.Min, true, true)
+							ev.StopPropagation()
+						}
+					case input.KeyEnd:
+						if o.HasMax && !o.ReadOnly {
+							setNumericValue(o.Max, true, true)
+							ev.StopPropagation()
+						}
+					case input.KeyEnter:
+						commitText(true)
 						ev.StopPropagation()
 					}
 				})
-			if canInc {
-				incBtn = incBtn.Cursor(input.CursorPointer)
-			}
+				ctrl.inputKey = inp.Key()
 
-			scrubHandle := ui.Box(c.KeyStr("scrub"))
-			if o.AllowScrub {
-				sensitivity := o.ScrubSensitivity
-				if sensitivity <= 0 {
-					sensitivity = 4
+				incBtn = ui.Row(c.KeyStr("inc")).
+					Focusable().
+					OnClick(func(*ui.InputEvent) {
+						if canIncNow(currentVal()) {
+							stepBy(step)
+						}
+					}).
+					OnKeyDown(func(ev *ui.InputEvent) {
+						if canIncNow(currentVal()) && (ev.Key == input.KeyEnter || ev.Key == input.KeySpace) {
+							stepBy(step)
+							ev.StopPropagation()
+						}
+					})
+				if canInc {
+					incBtn = incBtn.Cursor(input.CursorPointer)
 				}
-				applyScrubDelta := func(deltaX float64, mods input.Modifiers) {
-					if o.Disabled || o.ReadOnly || deltaX == 0 {
-						return
+
+				scrubHandle := ui.Box(c.KeyStr("scrub"))
+				if o.AllowScrub {
+					sensitivity := o.ScrubSensitivity
+					if sensitivity <= 0 {
+						sensitivity = 4
 					}
-					ctrl.scrubAccum += deltaX / sensitivity
-					wholeSteps := math.Trunc(ctrl.scrubAccum)
-					if wholeSteps == 0 {
-						return
-					}
-					ctrl.scrubAccum -= wholeSteps
-					unit := step
-					if mods&input.ModShift != 0 {
-						unit = largeStep
-					} else if mods&input.ModAlt != 0 {
-						unit = roundToDecimals(0.1*step, min(decimalPlaces(step)+1, 10))
-					}
-					stepDelta := roundToDecimals(wholeSteps*unit, min(decimalPlaces(unit), 10))
-					if stepDelta != 0 {
-						stepBy(stepDelta)
-					}
-				}
-				scrubHandle = scrubHandle.OnPan(ui.PanOpts{
-					Disabled:   o.Disabled || o.ReadOnly,
-					Cursor:     input.CursorResizeEW,
-					DragCursor: input.CursorResizeEW,
-					OnPan: func(ev *ui.PanEvent) {
-						if ev == nil {
+					applyScrubDelta := func(deltaX float64, mods input.Modifiers) {
+						if o.Disabled || o.ReadOnly || deltaX == 0 {
 							return
 						}
-						switch ev.Phase {
-						case ui.PanStart:
-							if o.Disabled || o.ReadOnly {
+						ctrl.scrubAccum += deltaX / sensitivity
+						wholeSteps := math.Trunc(ctrl.scrubAccum)
+						if wholeSteps == 0 {
+							return
+						}
+						ctrl.scrubAccum -= wholeSteps
+						unit := step
+						if mods&input.ModShift != 0 {
+							unit = largeStep
+						} else if mods&input.ModAlt != 0 {
+							unit = roundToDecimals(0.1*step, min(decimalPlaces(step)+1, 10))
+						}
+						stepDelta := roundToDecimals(wholeSteps*unit, min(decimalPlaces(unit), 10))
+						if stepDelta != 0 {
+							stepBy(stepDelta)
+						}
+					}
+					scrubHandle = scrubHandle.OnPan(ui.PanOpts{
+						Disabled:   o.Disabled || o.ReadOnly,
+						Cursor:     input.CursorResizeEW,
+						DragCursor: input.CursorResizeEW,
+						OnPan: func(ev *ui.PanEvent) {
+							if ev == nil {
 								return
 							}
-							ctrl.scrubbing.Set(true)
-							ctrl.scrubAccum = 0
-							ctrl.scrubLastX = ev.StartX
-						case ui.PanMove:
-							if o.Disabled || o.ReadOnly {
-								return
-							}
-							deltaX := float64(ev.WindowX - ctrl.scrubLastX)
-							ctrl.scrubLastX = ev.WindowX
-							applyScrubDelta(deltaX, ev.Mods)
-							syncParts(currentVal())
-						case ui.PanEnd:
-							if !o.Disabled && !o.ReadOnly {
+							switch ev.Phase {
+							case ui.PanStart:
+								if o.Disabled || o.ReadOnly {
+									return
+								}
+								ctrl.scrubbing.Set(true)
+								ctrl.scrubAccum = 0
+								ctrl.scrubLastX = ev.StartX
+							case ui.PanMove:
+								if o.Disabled || o.ReadOnly {
+									return
+								}
 								deltaX := float64(ev.WindowX - ctrl.scrubLastX)
 								ctrl.scrubLastX = ev.WindowX
 								applyScrubDelta(deltaX, ev.Mods)
 								syncParts(currentVal())
+							case ui.PanEnd:
+								if !o.Disabled && !o.ReadOnly {
+									deltaX := float64(ev.WindowX - ctrl.scrubLastX)
+									ctrl.scrubLastX = ev.WindowX
+									applyScrubDelta(deltaX, ev.Mods)
+									syncParts(currentVal())
+								}
+								ctrl.scrubbing.Set(false)
+								ctrl.scrubAccum = 0
+							case ui.PanCancel:
+								ctrl.scrubbing.Set(false)
+								ctrl.scrubAccum = 0
 							}
-							ctrl.scrubbing.Set(false)
-							ctrl.scrubAccum = 0
-						case ui.PanCancel:
-							ctrl.scrubbing.Set(false)
-							ctrl.scrubAccum = 0
-						}
-					},
-				})
-			} else {
-				scrubHandle = scrubHandle.Collapsed()
-			}
+						},
+					})
+				} else {
+					scrubHandle = scrubHandle.Collapsed()
+				}
 
-			syncParts(cur)
+				syncParts(cur)
 
-			if render != nil {
-				render(c, NumberInputParts{
-					Root:         root,
-					Input:        inp,
-					IncrementBtn: incBtn,
-					DecrementBtn: decBtn,
-					ScrubHandle:  scrubHandle,
-					Text:         ctrl.text,
-					Value:        cur,
-					CanIncrement: canInc,
-					CanDecrement: canDec,
-					Scrubbing:    scrubbing,
-				})
-			} else {
-				scrubHandle.Collapsed()
-				decBtn.Body(func() {
-					ui.Text(c, "-", o.Style)
-				})
-				incBtn.Body(func() {
-					ui.Text(c, "+", o.Style)
-				})
-			}
-		})
+				if render != nil {
+					render(c, NumberInputParts{
+						Root:         root,
+						Input:        inp,
+						IncrementBtn: incBtn,
+						DecrementBtn: decBtn,
+						ScrubHandle:  scrubHandle,
+						Text:         ctrl.text,
+						Value:        cur,
+						CanIncrement: canInc,
+						CanDecrement: canDec,
+						Scrubbing:    scrubbing,
+					})
+				} else {
+					scrubHandle.Collapsed()
+					decBtn.Body(func() {
+						ui.Text(c, "-", o.Style)
+					})
+					incBtn.Body(func() {
+						ui.Text(c, "+", o.Style)
+					})
+				}
+			})
 	})
 
 	return root

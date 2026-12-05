@@ -23,23 +23,23 @@ type devOnLayoutTrack struct {
 }
 
 type devNodeOrig struct {
-	sizeW          Size
-	sizeH          Size
-	pad            Edge
-	gap            [2]float32
-	hasBg          bool
-	bgRGBA         uint32
-	bgHandle       uint32
-	hadBgRes       bool
-	radius         float32
-	radii          [4]float32
-	hadCorners     bool
-	opacity        float32
-	op             Float
-	hiddenFlags    uint8
-	hadColdLayout  bool
-	hadColdLayer   bool
-	hadColdPaint   bool
+	sizeW         Size
+	sizeH         Size
+	pad           Edge
+	gap           [2]float32
+	hasBg         bool
+	bgRGBA        uint32
+	bgHandle      uint32
+	hadBgRes      bool
+	radius        float32
+	radii         [4]float32
+	hadCorners    bool
+	opacity       float32
+	op            Float
+	hiddenFlags   uint8
+	hadColdLayout bool
+	hadColdLayer  bool
+	hadColdPaint  bool
 }
 
 type devNodeOverride struct {

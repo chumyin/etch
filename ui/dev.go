@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/ekesti/etch"
 	"github.com/ekesti/etch/gfx/geom"
-	"github.com/ekesti/etch/rt/engine"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
 	"github.com/ekesti/etch/sys/input"
@@ -22,40 +20,40 @@ import (
 
 // DevNodeInfo describes a retained UI node in dev-mode inspector snapshots and picks.
 type DevNodeInfo struct {
-	ID           NodeID     `json:"id"`
-	Parent       NodeID     `json:"parent,omitempty"`
-	Key          uint64     `json:"key,omitempty"`
-	Kind         string     `json:"kind"`
-	Bounds       geom.RectF `json:"bounds"`
-	VisibleRect  geom.RectF `json:"visible_rect,omitempty"`
+	ID            NodeID     `json:"id"`
+	Parent        NodeID     `json:"parent,omitempty"`
+	Key           uint64     `json:"key,omitempty"`
+	Kind          string     `json:"kind"`
+	Bounds        geom.RectF `json:"bounds"`
+	VisibleRect   geom.RectF `json:"visible_rect,omitempty"`
 	LayerID       uint32     `json:"layer_id,omitempty"`
 	ScrollLayerID uint32     `json:"scroll_layer_id,omitempty"`
 	Portal        bool       `json:"portal,omitempty"`
 	ChunkID       uint32     `json:"chunk_id,omitempty"`
-	ScopeID      uint32     `json:"scope_id,omitempty"`
-	Focused      bool       `json:"focused,omitempty"`
-	Hovered      bool       `json:"hovered,omitempty"`
-	Pressed      bool       `json:"pressed,omitempty"`
-	Visible      bool       `json:"visible"`
-	Text         string     `json:"text,omitempty"`
-	Role         string     `json:"role,omitempty"`
-	TestID       string     `json:"test_id,omitempty"`
-	Label        string     `json:"label,omitempty"`
-	Pad          [4]float32 `json:"pad,omitempty"`
-	Gap          float32    `json:"gap,omitempty"`
-	FlexDir      string     `json:"flex_dir,omitempty"`
-	MainAlign    string     `json:"main_align,omitempty"`
-	CrossAlign   string     `json:"cross_align,omitempty"`
-	Clip         string     `json:"clip,omitempty"`
-	BgHex        string     `json:"bg_hex,omitempty"`
-	Radius       [4]float32 `json:"radius,omitempty"`
-	Opacity      float32    `json:"opacity,omitempty"`
-	ScrollX      float32    `json:"scroll_x,omitempty"`
-	ScrollY      float32    `json:"scroll_y,omitempty"`
-	ContentW     float32    `json:"content_w,omitempty"`
-	ContentH     float32    `json:"content_h,omitempty"`
-	ChildCount   int        `json:"child_count,omitempty"`
-	RebuildCount uint64     `json:"rebuild_count,omitempty"`
+	ScopeID       uint32     `json:"scope_id,omitempty"`
+	Focused       bool       `json:"focused,omitempty"`
+	Hovered       bool       `json:"hovered,omitempty"`
+	Pressed       bool       `json:"pressed,omitempty"`
+	Visible       bool       `json:"visible"`
+	Text          string     `json:"text,omitempty"`
+	Role          string     `json:"role,omitempty"`
+	TestID        string     `json:"test_id,omitempty"`
+	Label         string     `json:"label,omitempty"`
+	Pad           [4]float32 `json:"pad,omitempty"`
+	Gap           float32    `json:"gap,omitempty"`
+	FlexDir       string     `json:"flex_dir,omitempty"`
+	MainAlign     string     `json:"main_align,omitempty"`
+	CrossAlign    string     `json:"cross_align,omitempty"`
+	Clip          string     `json:"clip,omitempty"`
+	BgHex         string     `json:"bg_hex,omitempty"`
+	Radius        [4]float32 `json:"radius,omitempty"`
+	Opacity       float32    `json:"opacity,omitempty"`
+	ScrollX       float32    `json:"scroll_x,omitempty"`
+	ScrollY       float32    `json:"scroll_y,omitempty"`
+	ContentW      float32    `json:"content_w,omitempty"`
+	ContentH      float32    `json:"content_h,omitempty"`
+	ChildCount    int        `json:"child_count,omitempty"`
+	RebuildCount  uint64     `json:"rebuild_count,omitempty"`
 }
 
 type devScrollEntry struct {
@@ -609,437 +607,4 @@ func (v *View) applyDevRestorePass(rest *devViewSnapshot, finalPass bool) {
 			rest.FocusedKey = 0
 		}
 	}
-}
-
-// DevTreeSnapshot returns a depth-first inspector snapshot of all live UI nodes in v.
-func (v *View) DevTreeSnapshot() []DevNodeInfo {
-	if v == nil || v.detached.Load() || v.rootNode == 0 {
-		return nil
-	}
-	out := make([]DevNodeInfo, 0, min(v.liveNodes, 128))
-	v.appendDevTreeDFS(v.rootNode, &out)
-	return out
-}
-
-func (v *View) appendDevTreeDFS(id NodeID, out *[]DevNodeInfo) {
-	if id == 0 || int(id) >= len(v.nodes) {
-		return
-	}
-	n := &v.nodes[id]
-	if !n.isAlive() {
-		return
-	}
-	*out = append(*out, v.buildDevNodeInfo(id))
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		v.appendDevTreeDFS(ch, out)
-	}
-}
-
-func (v *View) devRecordScopeRebuild(scID ScopeID) {
-	if v == nil || v.dev == nil || scID == 0 {
-		return
-	}
-	if v.dev.scopeRebuilds == nil {
-		v.dev.scopeRebuilds = make(map[ScopeID]uint64, 8)
-	}
-	v.dev.scopeRebuilds[scID]++
-}
-
-func (v *View) buildDevNodeInfo(id NodeID) DevNodeInfo {
-	n := &v.nodes[id]
-	b, vis := v.nodeBoundsAndVisible(id)
-	info := DevNodeInfo{
-		ID:          id,
-		Parent:      n.parent,
-		Key:         uint64(n.key),
-		Kind:        devNodeKindName(n.kind),
-		Bounds:      b,
-		VisibleRect: vis,
-		LayerID:     uint32(n.layer),
-		Portal:      v.isPortalNode(id),
-		ChunkID:     uint32(n.chunk),
-		ScopeID:     uint32(n.scope),
-		Focused:     v.focusedNode == id,
-		Hovered:     slices.Contains(v.hoverChain, id),
-		Pressed:     slices.Contains(v.pressedChain, id),
-		Visible:     v.isNodeVisibleInTree(id) && !n.isCollapsed(),
-		Radius:      v.nodeRadii(n),
-	}
-	switch n.kind {
-	case nodeRow:
-		info.FlexDir = "row"
-		info.MainAlign = devAlignName(n.mainAlign())
-		info.CrossAlign = devAlignName(n.crossAlign())
-	case nodeCol:
-		info.FlexDir = "col"
-		info.MainAlign = devAlignName(n.mainAlign())
-		info.CrossAlign = devAlignName(n.crossAlign())
-	case nodeZStack:
-		info.FlexDir = "stack"
-		info.MainAlign = devAlignName(n.mainAlign())
-		info.CrossAlign = devAlignName(n.crossAlign())
-	case nodeWrap, nodeGrid:
-		info.MainAlign = devAlignName(n.mainAlign())
-		info.CrossAlign = devAlignName(n.crossAlign())
-	case nodeBox:
-		if n.align != 0 {
-			info.MainAlign = devAlignName(n.mainAlign())
-			info.CrossAlign = devAlignName(n.crossAlign())
-		}
-	}
-	if n.coldLayout != 0 && int(n.coldLayout) < len(v.coldLayouts) {
-		cl := &v.coldLayouts[n.coldLayout]
-		info.Pad = [4]float32{cl.pad.Top, cl.pad.Right, cl.pad.Bottom, cl.pad.Left}
-		if n.kind == nodeRow {
-			info.Gap = cl.gap[0]
-		} else if n.kind == nodeCol {
-			info.Gap = cl.gap[1]
-		} else if cl.gap[0] != 0 {
-			info.Gap = cl.gap[0]
-		} else {
-			info.Gap = cl.gap[1]
-		}
-		if n.layoutFlags&layoutFlagScroll != 0 && cl.scrollIdx != 0 && int(cl.scrollIdx) < len(v.coldScrolls) {
-			if v.surf != nil {
-				info.ScrollX, info.ScrollY = v.nodeScrollOffset(id)
-			}
-			cs := &v.coldScrolls[cl.scrollIdx]
-			info.ScrollLayerID = uint32(cs.contentLayer)
-			info.ContentW = cs.contentW
-			info.ContentH = cs.contentH
-		}
-	}
-	if n.coldLayer != 0 && int(n.coldLayer) < len(v.coldLayers) {
-		clay := &v.coldLayers[n.coldLayer]
-		switch clay.clip {
-		case ClipRect:
-			info.Clip = "rect"
-		case ClipRounded:
-			info.Clip = "rounded"
-		case ClipSquircle:
-			info.Clip = "squircle"
-		}
-		op := clay.opacity
-		if clay.op.handle != 0 && n.layer != 0 && v.surf != nil && v.surf.Scene() != nil {
-			if desc, ok := v.surf.Scene().Layers().Get(n.layer); ok {
-				op = desc.Opacity
-			}
-		}
-		if op < 1 {
-			info.Opacity = op
-		}
-	}
-	if n.flags&nodeFlagHasBg != 0 {
-		var premul [4]float32
-		gotLive := false
-		if n.coldPaint != 0 && int(n.coldPaint) < len(v.coldPaints) {
-			bgRes := v.coldPaints[n.coldPaint].bgRes
-			if bgRes != 0 && int(bgRes) < len(v.colorBinds) {
-				if param := v.colorBinds[bgRes].param; param != 0 && v.surf != nil && v.surf.Scene() != nil {
-					if entry, ok := v.surf.Scene().Params().Get(param); ok {
-						premul = entry.Color
-						gotLive = true
-					}
-				}
-			}
-		}
-		if !gotLive {
-			premul = unpackRGBA8Premul(n.bgRGBA)
-		}
-		info.BgHex = formatPremulHexRGBA(premul)
-	}
-	for ch := n.firstChild; ch != 0; ch = v.nodes[ch].nextSibling {
-		if int(ch) < len(v.nodes) && v.nodes[ch].isAlive() {
-			info.ChildCount++
-		}
-	}
-	if v.dev != nil && v.dev.scopeRebuilds != nil {
-		sc := n.scope
-		if n.ownedScope != 0 {
-			sc = n.ownedScope
-		}
-		info.RebuildCount = v.dev.scopeRebuilds[sc]
-	}
-	if n.coldText != 0 && int(n.coldText) < len(v.coldTexts) {
-		ct := &v.coldTexts[n.coldText]
-		if ct.st != nil {
-			info.Text = ct.st.Peek()
-		} else {
-			info.Text = ct.str
-		}
-	}
-	if in := v.nodeInteractIf(id); in != nil && in.accessIdx != 0 && int(in.accessIdx) < len(v.accessNodes) {
-		acc := &v.accessNodes[in.accessIdx].access
-		if acc.Role != 0 {
-			info.Role = fmt.Sprintf("role(%d)", acc.Role)
-		}
-		info.TestID = acc.TestID
-		info.Label = acc.Label
-	}
-	return info
-}
-
-func devAlignName(a Align) string {
-	switch a {
-	case AlignStart:
-		return "start"
-	case AlignCenter:
-		return "center"
-	case AlignEnd:
-		return "end"
-	case AlignStretch:
-		return "stretch"
-	case AlignBaseline:
-		return "baseline"
-	case AlignSpaceBetween:
-		return "space-between"
-	case AlignSpaceAround:
-		return "space-around"
-	case AlignSpaceEvenly:
-		return "space-evenly"
-	default:
-		return ""
-	}
-}
-
-func formatPremulHexRGBA(premul [4]float32) string {
-	a := clamp01(premul[3])
-	if a <= 0 {
-		return "#00000000"
-	}
-	r, g, b := clamp01(premul[0]), clamp01(premul[1]), clamp01(premul[2])
-	if a < 1 {
-		invA := 1.0 / a
-		r = clamp01(r * invA)
-		g = clamp01(g * invA)
-		b = clamp01(b * invA)
-	}
-	return fmt.Sprintf("#%02x%02x%02x%02x",
-		uint8(math.Round(float64(r*255))),
-		uint8(math.Round(float64(g*255))),
-		uint8(math.Round(float64(b*255))),
-		uint8(math.Round(float64(a*255))),
-	)
-}
-
-func devNodeKindName(k nodeKind) string {
-	switch k {
-	case nodeBox:
-		return "Box"
-	case nodeRow:
-		return "Row"
-	case nodeCol:
-		return "Col"
-	case nodeWrap:
-		return "Wrap"
-	case nodeGrid:
-		return "Grid"
-	case nodeZStack:
-		return "ZStack"
-	case nodeSpacer:
-		return "Spacer"
-	case nodeText:
-		return "Text"
-	case nodeScope:
-		return "Scope"
-	default:
-		return "None"
-	}
-}
-
-// DevPick returns visible nodes intersecting DIP coordinate (x, y), ordered from
-// deepest (topmost) node to root, and highlights the topmost match on the surface.
-func (v *View) DevPick(x, y float32) []DevNodeInfo {
-	if v == nil || v.detached.Load() || v.rootNode == 0 {
-		return nil
-	}
-	var all []DevNodeInfo
-	v.appendDevTreeDFS(v.rootNode, &all)
-	var hits []DevNodeInfo
-	for i := len(all) - 1; i >= 0; i-- {
-		nd := all[i]
-		if !nd.Visible || nd.Kind == "Scope" {
-			continue
-		}
-		b := nd.Bounds
-		if b.W <= 0 || b.H <= 0 {
-			continue
-		}
-		if float64(x) >= b.X && float64(x) <= b.X+b.W && float64(y) >= b.Y && float64(y) <= b.Y+b.H {
-			hits = append(hits, nd)
-		}
-	}
-	if len(hits) > 0 {
-		v.DevHighlight(hits[0].ID)
-	} else {
-		v.DevClearHighlight()
-	}
-	return hits
-}
-
-// DevHighlight highlights id's resolved DIP bounds on the backing surface debug overlay.
-func (v *View) DevHighlight(id NodeID) {
-	if v == nil || v.detached.Load() || v.surf == nil {
-		return
-	}
-	if v.dev == nil {
-		v.dev = &viewDevState{}
-	}
-	if id == 0 || int(id) >= len(v.nodes) || !v.nodes[id].isAlive() {
-		v.DevClearHighlight()
-		return
-	}
-	v.dev.highlightID = id
-	mode := probe.Default().Overlay()
-	v.syncDevDebugOverlay(mode == probe.OverlayLayout || mode == probe.OverlayAll)
-}
-
-// DevClearHighlight clears any dev highlight rectangle set via DevHighlight or DevPick.
-func (v *View) DevClearHighlight() {
-	if v == nil || v.detached.Load() || v.surf == nil || v.dev == nil {
-		return
-	}
-	v.dev.highlightID = 0
-	mode := probe.Default().Overlay()
-	v.syncDevDebugOverlay(mode == probe.OverlayLayout || mode == probe.OverlayAll)
-}
-
-func (v *View) syncDevDebugOverlay(includeLayout bool) {
-	if v == nil || v.surf == nil {
-		return
-	}
-	var rects []engine.DebugRect
-	if includeLayout && v.rootNode != 0 {
-		for i := 1; i < len(v.nodes); i++ {
-			n := &v.nodes[i]
-			if !n.isAlive() || n.kind == nodeScope || !v.isNodeVisibleInTree(NodeID(i)) || n.isCollapsed() {
-				continue
-			}
-			b, vis := v.nodeBoundsAndVisible(NodeID(i))
-			if vis.W <= 0 || vis.H <= 0 {
-				continue
-			}
-			rects = append(rects, engine.DebugRect{
-				Rect:      b,
-				Color:     HexA(0x6366F1A0).PackRGBA8(), // calm 1px indigo hairline, no fill wash on scroll
-				FillColor: 0,
-				Stroke:    1,
-			})
-		}
-	}
-	if v.dev != nil && v.dev.highlightID != 0 {
-		id := v.dev.highlightID
-		if int(id) < len(v.nodes) && v.nodes[id].isAlive() {
-			b, _ := v.nodeBoundsAndVisible(id)
-			if b.W > 0 && b.H > 0 {
-				rects = append(rects, engine.DebugRect{
-					Rect:      b,
-					Color:     HexA(0x38BDF8E6).PackRGBA8(),
-					FillColor: HexA(0x38BDF824).PackRGBA8(),
-					Stroke:    1.5,
-				})
-			}
-		}
-	}
-	v.surf.SetDebugRects(rects)
-}
-
-func handleCtlToken(args []string, rawArgs string) (any, error) {
-	sub := "list"
-	if len(args) > 0 {
-		sub = strings.ToLower(args[0])
-	}
-	switch sub {
-	case "list", "get":
-		devTokenMu.RLock()
-		colors := make([]string, 0, len(devColorTokens))
-		for k := range devColorTokens {
-			colors = append(colors, k)
-		}
-		floats := make([]string, 0, len(devFloatTokens))
-		for k := range devFloatTokens {
-			floats = append(floats, k)
-		}
-		devTokenMu.RUnlock()
-		slices.Sort(colors)
-		slices.Sort(floats)
-		return map[string]any{"colors": colors, "floats": floats}, nil
-
-	case "set":
-		if len(args) < 3 {
-			return nil, errors.New("usage: token set <name> <hex-color|float>")
-		}
-		applied, err := applySingleDevToken(args[1], args[2])
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"applied": applied}, nil
-
-	case "apply":
-		payload := rawArgs
-		if idx := strings.IndexAny(payload, " \t"); idx >= 0 {
-			payload = strings.TrimSpace(payload[idx+1:])
-		} else {
-			payload = ""
-		}
-		if payload == "" {
-			return nil, errors.New("usage: token apply <json-object>")
-		}
-		var m map[string]any
-		if err := json.Unmarshal([]byte(payload), &m); err != nil {
-			return nil, fmt.Errorf("invalid token JSON: %w", err)
-		}
-		total := 0
-		for k, val := range m {
-			switch tv := val.(type) {
-			case string:
-				n, err := applySingleDevToken(k, tv)
-				if err == nil {
-					total += n
-				}
-			case float64:
-				if !math.IsNaN(tv) && !math.IsInf(tv, 0) {
-					total += applyFloatDevToken(k, float32(tv))
-				}
-			}
-		}
-		return map[string]any{"applied": total}, nil
-
-	default:
-		return nil, fmt.Errorf("unknown token subcommand %q", sub)
-	}
-}
-
-func applySingleDevToken(name, val string) (int, error) {
-	devTokenMu.RLock()
-	hasColor := len(devColorTokens[name]) > 0
-	hasFloat := len(devFloatTokens[name]) > 0
-	devTokenMu.RUnlock()
-
-	if c, ok := ParseHexColor(val); ok && hasColor {
-		devTokenMu.RLock()
-		list := append([]devTokenEntry(nil), devColorTokens[name]...)
-		devTokenMu.RUnlock()
-		for _, e := range list {
-			e.colorState.Set(c)
-		}
-		return len(list), nil
-	}
-	if f, err := strconv.ParseFloat(val, 32); err == nil && hasFloat {
-		return applyFloatDevToken(name, float32(f)), nil
-	}
-	if !hasColor && !hasFloat {
-		return 0, fmt.Errorf("unknown dev token %q", name)
-	}
-	return 0, fmt.Errorf("invalid value %q for token %q", val, name)
-}
-
-func applyFloatDevToken(name string, val float32) int {
-	devTokenMu.RLock()
-	list := append([]devTokenEntry(nil), devFloatTokens[name]...)
-	devTokenMu.RUnlock()
-	for _, e := range list {
-		e.floatState.Set(val)
-	}
-	return len(list)
 }

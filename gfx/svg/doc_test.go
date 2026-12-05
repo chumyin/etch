@@ -92,19 +92,19 @@ func TestTextSystemShaperAndUnsupportedReport(t *testing.T) {
 
 type noopDrawSink struct{}
 
-func (noopDrawSink) FillRect(*paint.DrawState, geom.RectF, [4]float32, paint.Color) {}
-func (noopDrawSink) Border(*paint.DrawState, geom.RectF, paint.BorderStyle)         {}
-func (noopDrawSink) Shadow(*paint.DrawState, geom.RectF, paint.ShadowStyle)         {}
+func (noopDrawSink) FillRect(*paint.DrawState, geom.RectF, [4]float32, paint.Color)          {}
+func (noopDrawSink) Border(*paint.DrawState, geom.RectF, paint.BorderStyle)                  {}
+func (noopDrawSink) Shadow(*paint.DrawState, geom.RectF, paint.ShadowStyle)                  {}
 func (noopDrawSink) FillPath(*paint.DrawState, []paint.PathCmd, paint.FillRule, paint.Color) {}
-func (noopDrawSink) StrokePath(*paint.DrawState, []paint.PathCmd, float32, paint.Color)        {}
+func (noopDrawSink) StrokePath(*paint.DrawState, []paint.PathCmd, float32, paint.Color)      {}
 func (noopDrawSink) FillPathBrush(*paint.DrawState, []paint.PathCmd, uint64, paint.FillRule, paint.Brush) {
 }
 func (noopDrawSink) StrokePathBrush(*paint.DrawState, []paint.PathCmd, uint64, float32, paint.Brush) {
 }
 func (noopDrawSink) Image(*paint.DrawState, geom.RectF, [4]float32, gpu.ImageHandle, geom.RectF, paint.Color) {
 }
-func (noopDrawSink) Text(*paint.DrawState, paint.PtF, *text.Layout, paint.Color)           {}
-func (noopDrawSink) OverlayFill(*paint.DrawState, geom.RectF, [4]float32, paint.Color)     {}
+func (noopDrawSink) Text(*paint.DrawState, paint.PtF, *text.Layout, paint.Color)       {}
+func (noopDrawSink) OverlayFill(*paint.DrawState, geom.RectF, [4]float32, paint.Color) {}
 
 // BenchmarkDocDrawGradientZeroAlloc checks zero-allocation emission of a dynamic
 // currentColor + gradient SVG through paint.Painter.

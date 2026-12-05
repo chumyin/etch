@@ -45,6 +45,11 @@ func TestSemanticTierImportDAG(t *testing.T) {
 				}
 				relImp := strings.TrimPrefix(impPath, modulePrefix)
 
+				isCoreTier := tier != "internal" || hasPkgPrefix(relPkg, "internal/os") || hasPkgPrefix(relPkg, "internal/gpu")
+				if isCoreTier && (hasPkgPrefix(relImp, "internal/devhost") || hasPkgPrefix(relImp, "cmd")) {
+					t.Errorf("%s (%s): core tier must not import %s", p, relPkg, impPath)
+				}
+
 				switch {
 				case relPkg == "gfx/geom":
 					t.Errorf("%s (%s): gfx/geom must not import any module package (%s)", p, relPkg, impPath)
@@ -79,6 +84,35 @@ func TestSemanticTierImportDAG(t *testing.T) {
 					if hasPkgPrefix(relImp, "rt") || hasPkgPrefix(relImp, "ui") ||
 						hasPkgPrefix(relImp, "kit") || hasPkgPrefix(relImp, "native") {
 						t.Errorf("%s (%s): internal/os package must not import %s", p, relPkg, impPath)
+					}
+				case tier == "internal" && hasPkgPrefix(relPkg, "internal/gpu"):
+					// internal/gpu backends legitimately depend on internal/os/driver for surface/window types.
+					if hasPkgPrefix(relImp, "rt") || hasPkgPrefix(relImp, "ui") ||
+						hasPkgPrefix(relImp, "kit") || hasPkgPrefix(relImp, "native") ||
+						hasPkgPrefix(relImp, "internal/devhost") ||
+						(hasPkgPrefix(relImp, "internal/os") && relImp != "internal/os/driver") {
+						t.Errorf("%s (%s): internal/gpu package must not import %s", p, relPkg, impPath)
+					}
+				case hasPkgPrefix(relPkg, "internal/devhost/proto"):
+					if hasPkgPrefix(relImp, "ui") || hasPkgPrefix(relImp, "kit") ||
+						hasPkgPrefix(relImp, "rt") || hasPkgPrefix(relImp, "internal/gpu") ||
+						hasPkgPrefix(relImp, "internal/devhost/host") ||
+						hasPkgPrefix(relImp, "internal/devhost/devtools") ||
+						hasPkgPrefix(relImp, "internal/devhost/client") {
+						t.Errorf("%s (%s): internal/devhost/proto must not import %s", p, relPkg, impPath)
+					}
+				case hasPkgPrefix(relPkg, "internal/devhost/client"):
+					if hasPkgPrefix(relImp, "ui") || hasPkgPrefix(relImp, "kit") ||
+						hasPkgPrefix(relImp, "internal/devhost/host") ||
+						hasPkgPrefix(relImp, "internal/devhost/devtools") {
+						t.Errorf("%s (%s): internal/devhost/client must not import %s", p, relPkg, impPath)
+					}
+				case hasPkgPrefix(relPkg, "internal/devhost/devtools"):
+					if hasPkgPrefix(relImp, "internal/devhost/host") ||
+						hasPkgPrefix(relImp, "internal/devhost/client") ||
+						hasPkgPrefix(relImp, "internal/gpu") ||
+						hasPkgPrefix(relImp, "internal/os") {
+						t.Errorf("%s (%s): internal/devhost/devtools must not import %s", p, relPkg, impPath)
 					}
 				}
 			}

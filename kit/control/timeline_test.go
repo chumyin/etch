@@ -129,15 +129,15 @@ func TestTimelineChartScrollZoomDragPanClickSelectAndMinimap(t *testing.T) {
 			lastParts = parts
 			parts.Canvas.Size(ui.Px(400), ui.Px(140)).Pos(20, 10)
 		}, control.TimelineChartOpts{
-			MaxValue:      20,
-			MinSpan:       8,
-			BarGap:        1,
-			Radius:        2,
-			SelectedIndex: -1,
-			SelectedColor: ui.RGBA(1, 1, 1, 0.35),
-			HoverColor:    ui.RGBA(0, 1, 0, 0.25),
+			MaxValue:       20,
+			MinSpan:        8,
+			BarGap:         1,
+			Radius:         2,
+			SelectedIndex:  -1,
+			SelectedColor:  ui.RGBA(1, 1, 1, 0.35),
+			HoverColor:     ui.RGBA(0, 1, 0, 0.25),
 			CrosshairColor: ui.Hex(0xFFFFFF),
-			AccentColor:   ui.Hex(0x38BDF8),
+			AccentColor:    ui.Hex(0x38BDF8),
 			Thresholds: []control.ThresholdLine{
 				{Value: 10, Color: ui.Hex(0xFF0000), Label: "Budget"},
 			},

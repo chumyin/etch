@@ -97,16 +97,16 @@ type compiledPaint struct {
 	isCurrent bool
 	color     paint.Color
 
-	hasGrad   bool
-	gradKind  paint.BrushKind
-	spread    paint.SpreadMethod
-	interp    paint.ColorInterp
-	userSpace bool
-	p0        paint.PtF
-	p1        paint.PtF
-	center    paint.PtF
-	innerR    float32
-	radius    float32
+	hasGrad        bool
+	gradKind       paint.BrushKind
+	spread         paint.SpreadMethod
+	interp         paint.ColorInterp
+	userSpace      bool
+	p0             paint.PtF
+	p1             paint.PtF
+	center         paint.PtF
+	innerR         float32
+	radius         float32
 	gradMat        paint.Mat2D
 	stops          []gradStop
 	staticStops    []paint.GradientStop
