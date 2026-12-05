@@ -294,3 +294,74 @@ func TestTextAreaScrollHitTestAndOriginStayStable(t *testing.T) {
 		t.Fatalf("after scrolling back to 0, click at line 0 landed at CaretRect.Y=%.2f (want < 8; origin corrupted by prior scroll)", lastRender.CaretRect.Y)
 	}
 }
+
+func TestTextAreaAutoScrollsCaretOnTypingAndNoWrapHorizontal(t *testing.T) {
+	// 1. Vertical auto-scroll when typing via IME ReplaceText beyond viewport height,
+	//    while manual scroll-up is preserved across unrelated parent rebuilds.
+	scV := ui.NewScrollState()
+	valV := ui.NewState("line0")
+	bump := ui.NewState(0)
+	var keyV ui.NodeKey
+
+	tvV, err := uitest.NewTestView(func(c *ui.Ctx) {
+		_ = bump.Get(c)
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			keyV = edit.TextArea(c.KeyStr("edV"), valV, edit.TextAreaOpts{
+				Style:  text.Style{Size: 12, LineHeight: 1.5},
+				Scroll: scV,
+			}).Size(ui.Px(180), ui.Px(60)).PadXY(8, 6).Key()
+		})
+	}, uitest.TestViewOptions{Width: 200, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView vertical: %v", err)
+	}
+	defer tvV.Close()
+	tvV.StepFrame(0)
+
+	tvV.View.Focus(keyV)
+	clV := tvV.Harness.TextInputState().Client
+	clV.ReplaceText(nil, "\nline1\nline2\nline3\nline4\nline5\nline6")
+	tvV.StepFrame(16 * time.Millisecond)
+	_, sy := scV.Offset()
+	if sy <= 0 {
+		t.Fatalf("expected vertical auto-scroll after IME multiline insert, got scrollY=%.2f", sy)
+	}
+
+	// Manual scroll back up must not snap back on unrelated parent rebuild.
+	scV.ScrollTo(0, 0)
+	bump.Set(1)
+	tvV.StepFrame(16 * time.Millisecond)
+	_, syAfter := scV.Offset()
+	if syAfter != 0 {
+		t.Fatalf("unrelated parent rebuild snapped manual scroll back to %.2f, want 0", syAfter)
+	}
+
+	// 2. Horizontal auto-scroll in NoWrap: true mode.
+	scH := ui.NewScrollState()
+	valH := ui.NewState("start")
+	var keyH ui.NodeKey
+
+	tvH, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Body(func() {
+			keyH = edit.TextArea(c.KeyStr("edH"), valH, edit.TextAreaOpts{
+				Style:  text.Style{Size: 12, LineHeight: 1.5},
+				NoWrap: true,
+				Scroll: scH,
+			}).Size(ui.Px(120), ui.Px(60)).PadXY(8, 6).Key()
+		})
+	}, uitest.TestViewOptions{Width: 160, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView horizontal: %v", err)
+	}
+	defer tvH.Close()
+	tvH.StepFrame(0)
+
+	tvH.View.Focus(keyH)
+	clH := tvH.Harness.TextInputState().Client
+	clH.ReplaceText(nil, "_very_long_unwrapped_code_identifier_past_right_edge")
+	tvH.StepFrame(16 * time.Millisecond)
+	sx, _ := scH.Offset()
+	if sx <= 0 {
+		t.Fatalf("expected horizontal auto-scroll in NoWrap TextArea, got scrollX=%.2f", sx)
+	}
+}

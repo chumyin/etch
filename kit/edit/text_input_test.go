@@ -311,3 +311,50 @@ func TestTextInputPasswordAndAccessActions(t *testing.T) {
 		t.Fatalf("AccessSelectText+AccessInsertText -> %q, want pw2", val.Peek())
 	}
 }
+
+func TestTextInputHorizontalScrollClipsInsidePaddingAndKeepsCaretVisible(t *testing.T) {
+	val := ui.NewState("Alex Zhou")
+	tc := ui.Hex(0x000000)
+	cc := ui.Hex(0xFF0000)
+	var fieldKey ui.NodeKey
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0xFFFFFF)).Body(func() {
+			fieldKey = edit.TextInput(c.KeyStr("author"), val, edit.TextInputOpts{
+				Style:      text.Style{Size: 13},
+				TextColor:  &tc,
+				CaretColor: &cc,
+			}).Size(ui.Px(140), ui.Px(34)).Pad(ui.Edge{Left: 10, Right: 10}).Bg(ui.Hex(0xFFFFFF)).Key()
+		})
+	}, uitest.TestViewOptions{Width: 160, Height: 48, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.View.Focus(fieldKey)
+	cl := tv.Harness.TextInputState().Client
+	cl.ReplaceText(nil, "asdfsdfs事实上是事实再多打一点文字")
+	tv.StepFrame(16 * time.Millisecond)
+
+	// Verify the red caret is rendered inside the padded content area [10, 130]
+	// and dark text pixels do not bleed into the left/right 10px padding [0..8] / [132..139].
+	w, h, pix := tv.Readback()
+	foundCaret := false
+	for y := 0; y < h; y++ {
+		for x := 0; x < 140; x++ {
+			off := (y*w + x) * 4
+			r, g, b := pix[off], pix[off+1], pix[off+2]
+			if r > 200 && g < 60 && b < 60 && x >= 10 && x <= 130 {
+				foundCaret = true
+			}
+			if (x < 9 || x >= 131) && (r < 240 || g < 240 || b < 240) {
+				t.Fatalf("text/caret bled into horizontal padding at (%d,%d): rgb=(%d,%d,%d)", x, y, r, g, b)
+			}
+		}
+	}
+	if !foundCaret {
+		t.Fatal("expected caret to remain visible inside padded viewport after long horizontal text input")
+	}
+}

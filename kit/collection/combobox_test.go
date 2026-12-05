@@ -134,3 +134,61 @@ func TestComboboxFilterArrowEnterEscapeAndAccess(t *testing.T) {
 		t.Fatalf("expected OnChange & OnInputChange calls, got changes=%v input=%v", changes, inputChanges)
 	}
 }
+
+func TestComboboxInputHorizontalScrollAndCaretVisible(t *testing.T) {
+	val := ui.NewState("")
+	query := ui.NewState("")
+	tc := ui.Hex(0xFF0000)
+
+	tv, err := uitest.NewTestView(func(c *ui.Ctx) {
+		ui.Box(c).Size(ui.Fill, ui.Fill).Bg(ui.Hex(0xFFFFFF)).Body(func() {
+			collection.Combobox(c.KeyStr("combo"), val, query, []string{"Alpha", "Beta"},
+				func(c *ui.Ctx, h ui.Handle, item string, _, _, _ bool) {
+					h.Size(ui.Px(140), ui.Px(24)).Body(func() {
+						ui.Text(c, item, text.Style{Size: 12})
+					})
+				},
+				collection.ComboboxOpts[string]{
+					Label:     "Search",
+					Style:     text.Style{Size: 13},
+					TextColor: &tc,
+				},
+			).Size(ui.Px(140), ui.Px(34)).Pad(ui.Edge{Left: 10, Right: 10}).Bg(ui.Hex(0xFFFFFF))
+		})
+	}, uitest.TestViewOptions{Width: 160, Height: 80, Scale: 1, Backend: "software"})
+	if err != nil {
+		t.Fatalf("NewTestView: %v", err)
+	}
+	defer tv.Close()
+	tv.StepFrame(0)
+
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerDown, X: 40, Y: 16, Button: 0, Clicks: 1})
+	tv.SendEvent(input.SurfaceEvent{Kind: input.PointerUp, X: 40, Y: 16, Button: 0})
+	tv.StepFrame(16 * time.Millisecond)
+
+	st := tv.Harness.TextInputState()
+	if !st.Active || st.Client == nil {
+		t.Fatal("expected Combobox TextInput focused")
+	}
+	st.Client.ReplaceText(nil, "Alex Zhouasdfsdfs事实上是事实再多打一点文字")
+	tv.StepFrame(16 * time.Millisecond)
+
+	// Text/caret must stay clipped inside the padded area [10..130] and never bleed into padding.
+	w, _, pix := tv.Readback()
+	foundRed := false
+	for y := 0; y < 34; y++ {
+		for x := 0; x < 140; x++ {
+			off := (y*w + x) * 4
+			r, g, b := pix[off], pix[off+1], pix[off+2]
+			if r > 180 && g < 100 && b < 100 && x >= 10 && x <= 130 {
+				foundRed = true
+			}
+			if (x < 9 || x >= 131) && (r < 240 || g < 240 || b < 240) {
+				t.Fatalf("Combobox input bled into horizontal padding at (%d,%d): rgb=(%d,%d,%d)", x, y, r, g, b)
+			}
+		}
+	}
+	if !foundRed {
+		t.Fatal("expected visible Combobox text/caret pixels inside padded viewport")
+	}
+}

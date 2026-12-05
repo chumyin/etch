@@ -76,27 +76,44 @@ func (fc *textFieldCtrl) wrapWidth(noWrap bool) float32 {
 	return max(float32(fc.rootBounds.W)-ox*2, 0)
 }
 
-func ensureTextAreaCaretVisible(buf *TextBuffer, scroll *ui.ScrollState, vpH float32) {
-	if scroll == nil || vpH <= 0 {
-		return
+func ensureTextAreaCaretVisible(buf *TextBuffer, scroll *ui.ScrollState, vpW, vpH float32, horiz bool) bool {
+	if scroll == nil || (vpH <= 0 && (!horiz || vpW <= 0)) {
+		return false
 	}
 	sx, sy := scroll.Offset()
 	buf.scrollX = sx
 	buf.scrollY = sy
 	cr := buf.CaretRect()
-	// cr.Y is relative to viewport (layoutY - sy); convert back to layoutY.
-	layY := float32(cr.Y) + sy
-	layBottom := layY + float32(cr.H)
-	nextSY := sy
-	if layY < sy {
-		nextSY = max(layY, 0)
-	} else if layBottom > sy+vpH {
-		nextSY = layBottom - vpH
+	nextSX, nextSY := sx, sy
+	if vpH > 0 {
+		// cr.Y is relative to viewport (layoutY - sy); convert back to layoutY.
+		layY := float32(cr.Y) + sy
+		layBottom := layY + float32(cr.H)
+		if layY < sy {
+			nextSY = max(layY, 0)
+		} else if layBottom > sy+vpH {
+			nextSY = layBottom - vpH
+		}
 	}
-	if nextSY != sy {
-		scroll.ScrollTo(sx, nextSY)
-		buf.scrollY = nextSY
+	if horiz && vpW > 0 {
+		layX := float32(cr.X) + sx
+		if layX < sx {
+			nextSX = max(layX-8, 0)
+		} else if layX+2 > sx+vpW {
+			nextSX = layX + 2 - vpW
+		}
+		if nextSX < 0 {
+			nextSX = 0
+		}
 	}
+	if nextSX != sx || nextSY != sy {
+		scroll.ScrollTo(nextSX, nextSY)
+		gotX, gotY := scroll.Offset()
+		buf.scrollX = gotX
+		buf.scrollY = gotY
+		return (horiz && gotX != nextSX) || gotY != nextSY
+	}
+	return false
 }
 
 // TextArea creates a pure headless, focusable, IME-aware multi-line text area
@@ -303,7 +320,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					}
 					if !o.ReadOnly {
 						buf.ReplaceText(nil, "\n")
-						ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportHeight())
+						ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportWidth(o.NoWrap), ctrl.viewportHeight(), o.NoWrap)
 						syncIME()
 					}
 					ev.StopPropagation()
@@ -311,7 +328,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				case input.KeyTab:
 					if o.AcceptTab && !o.ReadOnly {
 						buf.ReplaceText(nil, "\t")
-						ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportHeight())
+						ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportWidth(o.NoWrap), ctrl.viewportHeight(), o.NoWrap)
 						syncIME()
 						ev.StopPropagation()
 						return
@@ -323,7 +340,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					} else {
 						buf.MoveUp(shift)
 					}
-					ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportHeight())
+					ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportWidth(o.NoWrap), ctrl.viewportHeight(), o.NoWrap)
 					syncIME()
 					ev.StopPropagation()
 					return
@@ -333,27 +350,27 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					} else {
 						buf.MoveDown(shift)
 					}
-					ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportHeight())
+					ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportWidth(o.NoWrap), ctrl.viewportHeight(), o.NoWrap)
 					syncIME()
 					ev.StopPropagation()
 					return
 				case input.KeyPageUp:
 					lines := max(1, int(ctrl.viewportHeight()/buf.effectiveLineHeight()))
 					buf.MoveLines(-lines, shift)
-					ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportHeight())
+					ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportWidth(o.NoWrap), ctrl.viewportHeight(), o.NoWrap)
 					syncIME()
 					ev.StopPropagation()
 					return
 				case input.KeyPageDown:
 					lines := max(1, int(ctrl.viewportHeight()/buf.effectiveLineHeight()))
 					buf.MoveLines(lines, shift)
-					ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportHeight())
+					ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportWidth(o.NoWrap), ctrl.viewportHeight(), o.NoWrap)
 					syncIME()
 					ev.StopPropagation()
 					return
 				}
 				if handleCommonEditKeyDown(ev, buf, o.ReadOnly, false, readClip, writeClip, o.OnCancel) {
-					ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportHeight())
+					ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportWidth(o.NoWrap), ctrl.viewportHeight(), o.NoWrap)
 					syncIME()
 				}
 			},
@@ -365,7 +382,7 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				if value != nil {
 					_ = value.Get(c)
 				}
-				_ = ctrl.rev.Get(c)
+				curRev := ctrl.rev.Get(c)
 				buf.SyncFromState(o.Placeholder)
 				if shaper != nil {
 					sx, sy := scrollOffset()
@@ -376,6 +393,14 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 				disp := buf.DisplayText()
 				empty := buf.RuneCount() == 0
 				focused := fieldKey != 0 && c.IsFocused(fieldKey)
+				if curRev != ctrl.lastCaretRev {
+					ctrl.lastCaretRev = curRev
+					if focused {
+						ctrl.pendingCaretScroll = ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportWidth(o.NoWrap), ctrl.viewportHeight(), o.NoWrap)
+					} else {
+						ctrl.pendingCaretScroll = false
+					}
+				}
 
 				sx, sy := scrollOffset()
 				if o.Scroll != nil {
@@ -383,7 +408,11 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 					buf.scrollY = sy
 				}
 
-				ui.Box(c.KeyStr("_content")).Size(ui.Fill, ui.Hug).
+				contentW := ui.Fill
+				if o.NoWrap {
+					contentW = ui.Hug
+				}
+				ui.Box(c.KeyStr("_content")).Size(contentW, ui.Hug).
 					OnLayout(func(bounds, _ geom.RectF) {
 						// nodeBoundsAndVisible subtracts TextArea's own scroll offset from
 						// child bounds; add it back so textBounds stays in the same
@@ -395,6 +424,10 @@ func TextArea(c *ui.Ctx, value *ui.State[string], opts ...TextAreaOpts) ui.Handl
 						ctrl.hasTextBounds = true
 						ctrl.updateOrigin()
 						updateWrapLayout()
+						if ctrl.pendingCaretScroll {
+							ctrl.pendingCaretScroll = false
+							ensureTextAreaCaretVisible(buf, o.Scroll, ctrl.viewportWidth(o.NoWrap), ctrl.viewportHeight(), o.NoWrap)
+						}
 					}).
 					Body(func() {
 						if o.Render != nil {

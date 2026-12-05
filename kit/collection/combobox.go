@@ -332,15 +332,50 @@ func Combobox[T comparable](
 					Render: func(c *ui.Ctx, st edit.TextInputRenderState) {
 						openNow := ctrl.open.Get(c)
 						st.Handle.Access(buildComboAccess(st, openNow))
+						showCaret := st.Focused && !st.Disabled
+						if showCaret && len(st.SelectionRects) > 0 {
+							selCol := ui.RGBA(37.0/255.0, 99.0/255.0, 235.0/255.0, 0.22)
+							for i, sr := range st.SelectionRects {
+								sh := float32(sr.H)
+								if sh <= 0 {
+									sh = max(o.Style.Size*1.2, 14)
+								}
+								ui.Box(c.KeyInt(i)).Float().
+									Pos(float32(sr.X), float32(sr.Y)).
+									Size(ui.Px(float32(sr.W)), ui.Px(sh)).
+									Bg(selCol).Radius(2)
+							}
+						}
 						shown := st.DisplayText
 						if st.Empty {
 							shown = st.Placeholder
 						}
 						th := ui.Text(c, shown, o.Style).NoWrap(true)
+						if st.ScrollX != 0 {
+							th = th.TranslateX(ui.F(-st.ScrollX))
+						}
 						if st.Empty && o.PlaceholderColor != nil {
 							th = th.Fg(*o.PlaceholderColor)
 						} else if o.TextColor != nil {
 							th = th.Fg(*o.TextColor)
+						}
+						if showCaret {
+							cx := float32(st.CaretRect.X)
+							if st.Empty || cx < 0 {
+								cx = 0
+							}
+							ch := float32(st.CaretRect.H)
+							if ch < 12 {
+								ch = max(o.Style.Size*1.2, 14)
+							}
+							caretCol := ui.Hex(0x0F172A)
+							if o.TextColor != nil {
+								caretCol = *o.TextColor
+							}
+							ui.Box(c.KeyStr("_caret")).Float().
+								Pos(cx, 1).
+								Size(ui.Px(1.5), ui.Px(max(ch-2, 12))).
+								Bg(caretCol).Radius(0.75)
 						}
 					},
 				}).

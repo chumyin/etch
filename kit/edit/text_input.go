@@ -21,6 +21,7 @@ type TextInputRenderState struct {
 	RuneSelection  [2]int
 	CaretRect      geom.RectF
 	SelectionRects []geom.RectF
+	ScrollX        float32
 	MarkedRange    input.TextRange
 	HasMarked      bool
 	Disabled       bool
@@ -71,17 +72,19 @@ const (
 )
 
 type textFieldCtrl struct {
-	buf            *TextBuffer
-	rev            *ui.State[uint64]
-	rootBounds     geom.RectF
-	hasRootBounds  bool
-	textBounds     geom.RectF
-	hasTextBounds  bool
-	dragActive     bool
-	dragMode       dragSelectMode
-	dragAnchorOrig input.TextRange
-	lastWrapW      float32
-	onLayoutChange func()
+	buf                *TextBuffer
+	rev                *ui.State[uint64]
+	rootBounds         geom.RectF
+	hasRootBounds      bool
+	textBounds         geom.RectF
+	hasTextBounds      bool
+	dragActive         bool
+	dragMode           dragSelectMode
+	dragAnchorOrig     input.TextRange
+	lastWrapW          float32
+	lastCaretRev       uint64
+	pendingCaretScroll bool
+	onLayoutChange     func()
 }
 
 func newTextFieldCtrl(initial string) *textFieldCtrl {
@@ -100,9 +103,12 @@ func (fc *textFieldCtrl) updateOrigin() {
 	}
 }
 
-func (fc *textFieldCtrl) viewportWidth() float32 {
+func (fc *textFieldCtrl) viewportWidth(noWrap bool) float32 {
 	if !fc.hasRootBounds {
 		return 0
+	}
+	if !noWrap && fc.hasTextBounds && fc.textBounds.W > 0 {
+		return float32(fc.textBounds.W)
 	}
 	ox := float32(0)
 	if fc.hasTextBounds {
@@ -123,7 +129,7 @@ func (fc *textFieldCtrl) viewportHeight() float32 {
 }
 
 func (fc *textFieldCtrl) ensureSingleLineCaretVisible() {
-	vpW := fc.viewportWidth()
+	vpW := fc.viewportWidth(false)
 	if vpW <= 0 {
 		fc.buf.scrollX = 0
 		return
@@ -680,37 +686,38 @@ func TextInput(c *ui.Ctx, value *ui.State[string], opts ...TextInputOpts) ui.Han
 				empty := buf.RuneCount() == 0
 				focused := fieldKey != 0 && c.IsFocused(fieldKey)
 
-				if o.Render != nil {
-					marked, hasMarked := buf.MarkedRange()
-					o.Render(c, TextInputRenderState{
-						Handle:         h,
-						Text:           buf.Text(),
-						DisplayText:    disp,
-						Placeholder:    o.Placeholder,
-						Empty:          empty,
-						Focused:        focused,
-						Selection:      buf.Selection().Range,
-						RuneSelection:  buf.RuneSelection(),
-						CaretRect:      buf.CaretRect(),
-						SelectionRects: buf.SelectionRects(),
-						MarkedRange:    marked,
-						HasMarked:      hasMarked,
-						Disabled:       o.Disabled,
-						ReadOnly:       o.ReadOnly,
-						Invalid:        o.Invalid,
-						Buffer:         buf,
-					})
-					return
-				}
-
-				showCaret := focused && !o.Disabled
-				ui.Box(c.KeyStr("_content")).Size(ui.Fill, ui.Hug).
+				ui.Box(c.KeyStr("_content")).Size(ui.Fill, ui.Hug).Clip(ui.ClipRect).
 					OnLayout(func(bounds, _ geom.RectF) {
 						ctrl.textBounds = bounds
 						ctrl.hasTextBounds = true
 						ctrl.updateOrigin()
 					}).
 					Body(func() {
+						if o.Render != nil {
+							marked, hasMarked := buf.MarkedRange()
+							o.Render(c, TextInputRenderState{
+								Handle:         h,
+								Text:           buf.Text(),
+								DisplayText:    disp,
+								Placeholder:    o.Placeholder,
+								Empty:          empty,
+								Focused:        focused,
+								Selection:      buf.Selection().Range,
+								RuneSelection:  buf.RuneSelection(),
+								CaretRect:      buf.CaretRect(),
+								SelectionRects: buf.SelectionRects(),
+								ScrollX:        buf.scrollX,
+								MarkedRange:    marked,
+								HasMarked:      hasMarked,
+								Disabled:       o.Disabled,
+								ReadOnly:       o.ReadOnly,
+								Invalid:        o.Invalid,
+								Buffer:         buf,
+							})
+							return
+						}
+
+						showCaret := focused && !o.Disabled
 						if showCaret && buf.HasSelection() {
 							selCol := resolveSelectionColor(o.SelectionColor)
 							lh := buf.effectiveLineHeight()
