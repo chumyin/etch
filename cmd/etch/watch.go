@@ -14,7 +14,8 @@ type changeKind uint8
 const (
 	changeNone  changeKind = 0
 	changeGo    changeKind = 1 << iota
-	changeToken changeKind = 1 << iota
+	changeToken
+	changeNative
 )
 
 type fileSig struct {
@@ -23,9 +24,10 @@ type fileSig struct {
 }
 
 type watchEvent struct {
-	Kind       changeKind
-	GoFiles    []string
-	TokenFiles []string
+	Kind        changeKind
+	GoFiles     []string
+	TokenFiles  []string
+	NativeFiles []string
 }
 
 type watcherConfig struct {
@@ -106,6 +108,7 @@ func (w *watcher) run(ctx context.Context, out chan<- watchEvent) {
 	var pendingKind changeKind
 	goSeen := make(map[string]struct{})
 	tokSeen := make(map[string]struct{})
+	natSeen := make(map[string]struct{})
 	var debounceTimer *time.Timer
 	var debounceC <-chan time.Time
 
@@ -134,9 +137,13 @@ func (w *watcher) run(ctx context.Context, out chan<- watchEvent) {
 		for p := range tokSeen {
 			ev.TokenFiles = append(ev.TokenFiles, p)
 		}
+		for p := range natSeen {
+			ev.NativeFiles = append(ev.NativeFiles, p)
+		}
 		pendingKind = changeNone
 		clear(goSeen)
 		clear(tokSeen)
+		clear(natSeen)
 		debounceTimer = nil
 		debounceC = nil
 		select {
@@ -162,6 +169,9 @@ func (w *watcher) run(ctx context.Context, out chan<- watchEvent) {
 			}
 			for _, p := range ev.TokenFiles {
 				tokSeen[p] = struct{}{}
+			}
+			for _, p := range ev.NativeFiles {
+				natSeen[p] = struct{}{}
 			}
 			if debounceTimer == nil {
 				debounceTimer = time.NewTimer(w.cfg.Debounce)
@@ -255,6 +265,10 @@ func (w *watcher) addEventFile(ev *watchEvent, path string) {
 		ev.Kind |= changeGo
 		ev.GoFiles = append(ev.GoFiles, path)
 	}
+	if k&changeNative != 0 {
+		ev.Kind |= changeNative
+		ev.NativeFiles = append(ev.NativeFiles, path)
+	}
 }
 
 func (w *watcher) classify(cleanPath string) changeKind {
@@ -267,6 +281,10 @@ func (w *watcher) classify(cleanPath string) changeKind {
 	}
 	if strings.HasSuffix(base, ".go") && !strings.HasSuffix(base, "_test.go") {
 		return changeGo
+	}
+	switch strings.ToLower(filepath.Ext(base)) {
+	case ".m", ".mm", ".c", ".h", ".metal", ".wgsl", ".hlsl":
+		return changeNative
 	}
 	return changeNone
 }

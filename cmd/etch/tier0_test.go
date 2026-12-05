@@ -1,0 +1,238 @@
+package main
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeTier0TestApp(t testing.TB, dir, repoRoot, src string) string {
+	t.Helper()
+	goMod := `module tier0testapp
+
+go 1.27.3
+
+require (
+	github.com/ekesti/etch v0.0.0
+	github.com/ebitengine/purego v0.11.1
+	github.com/ekesti/c0 v0.0.0-20261204153020-a69716da5f2c
+	github.com/go-text/typesetting v0.3.5
+	golang.org/x/image v0.46.0
+	golang.org/x/sys v0.48.0
+	golang.org/x/text v0.43.0
+)
+
+replace github.com/ekesti/etch => ` + repoRoot + "\n"
+
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if sumBytes, err := os.ReadFile(filepath.Join(repoRoot, "go.sum")); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, "go.sum"), sumBytes, 0o644)
+	}
+	mainPath := filepath.Join(dir, "main.go")
+	if err := os.WriteFile(mainPath, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return mainPath
+}
+
+const sampleTier0Source = `package main
+
+import (
+	"time"
+
+	"github.com/ekesti/etch"
+	"github.com/ekesti/etch/gfx/text"
+	"github.com/ekesti/etch/ui"
+)
+
+const buildConst = "v1"
+
+type CustomSize float32
+
+func customWidget(c *ui.Ctx, title string, w CustomSize, pad float32, weight int, dur time.Duration, active bool) {
+	_ = dur
+	ui.Box(c).Size(ui.Px(float32(w)), ui.Px(40)).PadAll(pad).Bg(ui.Hex(0x1E5AD2)).Body(func() {
+		ui.Box(c).Size(ui.Px(20), ui.Px(20)).Bg(ui.RGBA(0.1, 0.2, 0.3, 0.25))
+		if active {
+			ui.Text(c, title, text.Style{Size: 16, Weight: weight})
+		}
+	})
+}
+
+func renderScreen(c *ui.Ctx) {
+	const localConst = 99
+	var arr [4]byte
+	_ = arr[0]
+	_ = 1 << 3
+	true := 1
+	_ = true
+	m := map[int]string{1: "one"}
+	_ = m
+	switch localConst {
+	case 99:
+		_ = 2 + 3
+	}
+	type tagged struct {
+		X int ` + "`json:\"x\"`" + `
+	}
+	_ = tagged{X: -8}
+	customWidget(c, "Hello", 240, 12.5, 600, 150*time.Millisecond, len(buildConst) > 0)
+	_ = etch.IsDev()
+}
+
+func main() {}
+`
+
+func TestTier0OverlayInstrumentBuildAndDiff(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping Tier 0 overlay go build test in -short mode")
+	}
+	repoRoot := repoRootDir(t)
+	appDir := t.TempDir()
+	ovDir := filepath.Join(t.TempDir(), "overlay")
+	mainPath := writeTier0TestApp(t, appDir, repoRoot, sampleTier0Source)
+
+	eng := newTier0Engine(appDir, ".", "", ovDir)
+	ovJSON, slots, err := eng.PrepareOverlay(context.Background())
+	if err != nil {
+		t.Fatalf("PrepareOverlay: %v", err)
+	}
+	if ovJSON == "" || slots < 8 {
+		t.Fatalf("expected non-empty overlay with >=8 slots, got json=%q slots=%d", ovJSON, slots)
+	}
+
+	// Verify 1:1 line count preservation in the instrumented overlay file.
+	origLines := strings.Count(sampleTier0Source, "\n")
+	entries, err := os.ReadDir(ovDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var instContent string
+	for _, ent := range entries {
+		if strings.HasSuffix(ent.Name(), "_main.go") {
+			b, rerr := os.ReadFile(filepath.Join(ovDir, ent.Name()))
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			instContent = string(b)
+			break
+		}
+	}
+	if instContent == "" {
+		t.Fatal("instrumented main.go overlay not found")
+	}
+	if gotLines := strings.Count(instContent, "\n"); gotLines != origLines {
+		t.Fatalf("overlay altered line count: orig=%d inst=%d", origLines, gotLines)
+	}
+
+	// Verify generated -overlay file compiles cleanly via `go build -overlay`.
+	outBin := filepath.Join(t.TempDir(), "tier0app")
+	buildCmd := exec.Command("go", "build", "-overlay", ovJSON, "-o", outBin, ".")
+	buildCmd.Dir = appDir
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build -overlay failed: %v\n%s\n--- instrumented source ---\n%s", err, out, instContent)
+	}
+
+	// 1. Comment & whitespace-only edit -> tier 0 no-op (0 patches).
+	commentEdit := strings.Replace(sampleTier0Source, `func renderScreen(c *ui.Ctx) {`, "// updated header comment\nfunc renderScreen(c *ui.Ctx) {\n", 1)
+	if err := os.WriteFile(mainPath, []byte(commentEdit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	patches, canTier0, reason := eng.DiffFiles([]string{mainPath})
+	if !canTier0 || len(patches) != 0 {
+		t.Fatalf("expected comment edit to be Tier 0 no-op, got patches=%d canTier0=%v reason=%q", len(patches), canTier0, reason)
+	}
+
+	// 2. Edit multiple typed literals (negative float/int, hex uint, CustomSize int->float, string, weight, duration).
+	litEdit := sampleTier0Source
+	litEdit = strings.Replace(litEdit, `Bg(ui.Hex(0x1E5AD2))`, `Bg(ui.Hex(0xFF4400))`, 1)
+	litEdit = strings.Replace(litEdit, `Bg(ui.RGBA(0.1, 0.2, 0.3, 0.25))`, `Bg(ui.RGBA(0.1, 0.2, 0.3, 0.75))`, 1)
+	litEdit = strings.Replace(litEdit, `Size: 16, Weight: weight`, `Size: 22.5, Weight: weight`, 1)
+	litEdit = strings.Replace(litEdit, `"Hello", 240, 12.5, 600, 150*time.Millisecond`, `"World", 310.5, 20, 700, 250*time.Millisecond`, 1)
+	litEdit = strings.Replace(litEdit, `_ = tagged{X: -8}`, `_ = tagged{X: 16}`, 1)
+	if err := os.WriteFile(mainPath, []byte(litEdit), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	patches, canTier0, reason = eng.DiffFiles([]string{mainPath})
+	if !canTier0 || len(patches) != 9 {
+		t.Fatalf("expected 9 Tier 0 literal patches, got %+v canTier0=%v reason=%q", patches, canTier0, reason)
+	}
+	eng.CommitPatches(patches)
+
+	// Re-diffing without further changes returns 0 patches.
+	patches2, canTier0, _ := eng.DiffFiles([]string{mainPath})
+	if !canTier0 || len(patches2) != 0 {
+		t.Fatalf("expected 0 patches after CommitPatches, got %+v canTier0=%v", patches2, canTier0)
+	}
+
+	// Reverting back to original source produces exact reverse patches.
+	if err := os.WriteFile(mainPath, []byte(sampleTier0Source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	revPatches, canTier0, reason := eng.DiffFiles([]string{mainPath})
+	if !canTier0 || len(revPatches) != 9 {
+		t.Fatalf("expected 9 reverse patches on revert, got %+v canTier0=%v reason=%q", revPatches, canTier0, reason)
+	}
+	eng.CommitPatches(revPatches)
+
+	// 3. Structural / excluded edits promote cleanly to Tier 1.
+	badCases := []struct {
+		name string
+		old  string
+		new  string
+	}{
+		{name: "const_edit", old: `const buildConst = "v1"`, new: `const buildConst = "v2"`},
+		{name: "local_const_edit", old: `const localConst = 99`, new: `const localConst = 100`},
+		{name: "shift_literal_edit", old: `_ = 1 << 3`, new: `_ = 1 << 4`},
+		{name: "untyped_const_add_edit", old: `_ = 2 + 3`, new: `_ = 2 + 4`},
+		{name: "kind_mismatch", old: `"Hello", 240`, new: `123, 240`},
+		{name: "structural_stmt", old: `_ = etch.IsDev()`, new: `_ = etch.IsDev(); _ = c`},
+		{name: "syntax_error", old: `func main() {}`, new: `func main( {}`},
+	}
+	for _, bc := range badCases {
+		t.Run(bc.name, func(t *testing.T) {
+			edited := strings.Replace(sampleTier0Source, bc.old, bc.new, 1)
+			if err := os.WriteFile(mainPath, []byte(edited), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, ok, r := eng.DiffFiles([]string{mainPath})
+			if ok || r == "" {
+				t.Fatalf("%s: expected Tier 1 promotion (canTier0=false), got ok=%v reason=%q", bc.name, ok, r)
+			}
+		})
+	}
+}
+
+func BenchmarkTier0DiffFiles(b *testing.B) {
+	ovDir := filepath.Join(b.TempDir(), "overlay")
+	appDir := b.TempDir()
+
+	wd, err := os.Getwd()
+	if err != nil {
+		b.Fatal(err)
+	}
+	repoRoot := filepath.Clean(filepath.Join(wd, "..", ".."))
+	eng := newTier0Engine(appDir, ".", "", ovDir)
+	mainPath := writeTier0TestApp(b, appDir, repoRoot, sampleTier0Source)
+	if _, _, err := eng.PrepareOverlay(context.Background()); err != nil {
+		b.Fatalf("PrepareOverlay: %v", err)
+	}
+	edited := strings.Replace(sampleTier0Source, `0x1E5AD2`, `0xFF4400`, 1)
+	if err := os.WriteFile(mainPath, []byte(edited), 0o644); err != nil {
+		b.Fatal(err)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		patches, ok, _ := eng.DiffFiles([]string{mainPath})
+		if !ok || len(patches) != 1 {
+			b.Fatalf("unexpected diff result: ok=%v len=%d", ok, len(patches))
+		}
+	}
+}
