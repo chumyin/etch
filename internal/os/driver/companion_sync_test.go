@@ -349,3 +349,108 @@ func TestCompanionTrackerTextFocusAndConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+type boundsSpyWindow struct {
+	driver.Window
+	mu       sync.Mutex
+	bounds   driver.Rect
+	setCalls atomic.Int32
+}
+
+func newBoundsSpyWindow(w driver.Window) *boundsSpyWindow {
+	return &boundsSpyWindow{Window: w, bounds: w.Bounds()}
+}
+
+func (s *boundsSpyWindow) Bounds() driver.Rect {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.bounds
+}
+
+func (s *boundsSpyWindow) SetBounds(r driver.Rect) {
+	s.setCalls.Add(1)
+	s.mu.Lock()
+	s.bounds = r
+	s.mu.Unlock()
+	s.Window.SetBounds(r)
+}
+
+func (s *boundsSpyWindow) translateNative(dx, dy int) {
+	s.mu.Lock()
+	s.bounds.X += dx
+	s.bounds.Y += dy
+	s.mu.Unlock()
+}
+
+func TestCompanionTrackerSkipsRedundantSetBoundsAndDefaultGap(t *testing.T) {
+	setTestDisplays(t, []driver.Display{
+		{
+			ID:       1,
+			Primary:  true,
+			Bounds:   driver.Rect{X: 0, Y: 0, Width: 1440, Height: 900},
+			WorkArea: driver.Rect{X: 0, Y: 25, Width: 1440, Height: 875},
+		},
+	})
+
+	b, parent, comp, _, _ := newCompanionPair(t, true, driver.Rect{X: 400, Y: 100, Width: 600, Height: 400})
+	spy := newBoundsSpyWindow(comp)
+
+	// Negative gap sentinel defaults to DefaultCompanionGap (2 DIPs).
+	tr := driver.NewCompanionTracker(b, parent, spy, driver.CompanionRight, driver.Size{Width: 320}, -1)
+	wantInit := driver.Rect{X: 1002, Y: 100, Width: 320, Height: 400}
+	if tr.Bounds() != wantInit || spy.Bounds() != wantInit {
+		t.Fatalf("initial flush placement = (%+v, spy=%+v), want %+v", tr.Bounds(), spy.Bounds(), wantInit)
+	}
+	if got := spy.setCalls.Load(); got != 1 {
+		t.Fatalf("initial SetBounds calls = %d, want 1", got)
+	}
+
+	// Redundant Sync without movement skips SetBounds.
+	tr.Sync()
+	if got := spy.setCalls.Load(); got != 1 {
+		t.Fatalf("redundant Sync SetBounds calls = %d, want 1", got)
+	}
+
+	// Parent-only drag where native child window already translated in lockstep -> skips SetBounds.
+	parent.SetBounds(driver.Rect{X: 430, Y: 120, Width: 600, Height: 400})
+	spy.translateNative(30, 20)
+	tr.Sync()
+	wantDragged := driver.Rect{X: 1032, Y: 120, Width: 320, Height: 400}
+	if tr.ActiveEdge() != driver.CompanionRight || tr.Bounds() != wantDragged || spy.Bounds() != wantDragged {
+		t.Fatalf("dragged placement = (%+v, %v, spy=%+v), want (%+v, right)", tr.Bounds(), tr.ActiveEdge(), spy.Bounds(), wantDragged)
+	}
+	if got := spy.setCalls.Load(); got != 1 {
+		t.Fatalf("lockstep drag SetBounds calls = %d, want 1 (skipped)", got)
+	}
+
+	// Drag near right edge -> flips Right -> Left and calls SetBounds with Gap: 2.
+	parent.SetBounds(driver.Rect{X: 900, Y: 120, Width: 500, Height: 400})
+	spy.translateNative(470, 0)
+	tr.Sync()
+	wantFlipped := driver.Rect{X: 578, Y: 120, Width: 320, Height: 400}
+	if tr.ActiveEdge() != driver.CompanionLeft || tr.Bounds() != wantFlipped || spy.Bounds() != wantFlipped {
+		t.Fatalf("flipped placement = (%+v, %v, spy=%+v), want (%+v, left)", tr.Bounds(), tr.ActiveEdge(), spy.Bounds(), wantFlipped)
+	}
+	if got := spy.setCalls.Load(); got != 2 {
+		t.Fatalf("edge-flip SetBounds calls = %d, want 2", got)
+	}
+
+	// Resize parent -> updates companion height and calls SetBounds.
+	parent.SetBounds(driver.Rect{X: 300, Y: 150, Width: 500, Height: 520})
+	tr.Sync()
+	wantResized := driver.Rect{X: 802, Y: 150, Width: 320, Height: 520}
+	if tr.ActiveEdge() != driver.CompanionRight || tr.Bounds() != wantResized || spy.Bounds() != wantResized {
+		t.Fatalf("resized placement = (%+v, %v, spy=%+v), want (%+v, right)", tr.Bounds(), tr.ActiveEdge(), spy.Bounds(), wantResized)
+	}
+	if got := spy.setCalls.Load(); got != 3 {
+		t.Fatalf("resize SetBounds calls = %d, want 3", got)
+	}
+
+	// Explicit 0 gap is preserved verbatim (not overridden to 2).
+	_, parent0, comp0, _, _ := newCompanionPair(t, true, driver.Rect{X: 400, Y: 100, Width: 600, Height: 400})
+	tr0 := driver.NewCompanionTracker(b, parent0, comp0, driver.CompanionRight, driver.Size{Width: 320}, 0)
+	wantZero := driver.Rect{X: 1000, Y: 100, Width: 320, Height: 400}
+	if tr0.Bounds() != wantZero || comp0.Bounds() != wantZero {
+		t.Fatalf("explicit zero-gap placement = (%+v, comp=%+v), want %+v", tr0.Bounds(), comp0.Bounds(), wantZero)
+	}
+}

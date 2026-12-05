@@ -29,8 +29,13 @@ type CompanionTracker struct {
 }
 
 // NewCompanionTracker creates a tracker for parent and companion and computes the
-// initial companion placement when both windows are non-nil.
+// initial companion placement when both windows are non-nil. Negative gap
+// values default to DefaultCompanionGap (2 DIPs), while 0 or positive values
+// are preserved verbatim.
 func NewCompanionTracker(b Backend, parent, companion Window, edge CompanionEdge, size Size, gap int) *CompanionTracker {
+	if gap < 0 {
+		gap = DefaultCompanionGap
+	}
 	t := &CompanionTracker{
 		b:          b,
 		parent:     parent,
@@ -72,13 +77,16 @@ func (t *CompanionTracker) Sync() {
 	parentBounds := parent.Bounds()
 	workArea := workAreaForParent(b, parentBounds)
 	r, actualEdge := PlaceCompanion(parentBounds, edge, size, gap, workArea)
+	curBounds := companion.Bounds()
 
 	t.mu.Lock()
 	t.bounds = r
 	t.activeEdge = actualEdge
 	t.mu.Unlock()
 
-	companion.SetBounds(r)
+	if curBounds != r {
+		companion.SetBounds(r)
+	}
 }
 
 // SetEdge sets the preferred companion edge and re-syncs bounds.

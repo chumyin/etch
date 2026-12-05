@@ -41,6 +41,8 @@ func (w *window) focusAttachedPanel() {
 		w.showAboveParent(true)
 	} else {
 		send(w.win, "orderFront:", 0)
+		w.attach()
+		w.orderChildrenLater()
 	}
 	w.takeKeyWithoutActivating()
 }

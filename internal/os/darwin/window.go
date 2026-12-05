@@ -151,13 +151,7 @@ func (b *Backend) NewWindow(o *driver.WindowOptions, h driver.WindowHandler) (dr
 	return w, nil
 }
 
-func (w *window) create() {
-	o := w.opts
-
-	if o.Flyout != nil {
-		w.createFlyout()
-		return
-	}
+func windowStyleMask(o *driver.WindowOptions) uint {
 	style := uint(styleTitled)
 	if o.Closable {
 		style |= styleClosable
@@ -168,24 +162,37 @@ func (w *window) create() {
 	if o.Resizable {
 		style |= styleResizable
 	}
-	hiddenTitleBar := o.Frameless || o.TitleBarStyle == "hidden" || o.TitleBarStyle == "hiddenInset"
-	if hiddenTitleBar {
+	if o.Frameless || o.TitleBarStyle == "hidden" || o.TitleBarStyle == "hiddenInset" {
 		style |= styleFullSizeContentView
 	}
-
-	size := NSRect{Size: NSSize{float64(o.Width), float64(o.Height)}}
-	content := size
-	if !o.UseContentSize {
-		content = msgRectForRect(class("NSWindow"), sel("contentRectForFrameRect:styleMask:"), size, style)
-		content.Origin = NSPoint{}
-	}
-	cls := "EtchWindow"
 	if o.Panel {
 		// The nonactivating style must be there from the start: the window
 		// server only learns that the window never activates its app from
 		// the style it is created with.
-		cls = "EtchPanel"
 		style |= styleNonactivatingPanel
+	}
+	return style
+}
+
+func (w *window) create() {
+	o := w.opts
+
+	if o.Flyout != nil {
+		w.createFlyout()
+		return
+	}
+	hiddenTitleBar := o.Frameless || o.TitleBarStyle == "hidden" || o.TitleBarStyle == "hiddenInset"
+	style := windowStyleMask(o)
+
+	size := NSRect{Size: NSSize{float64(o.Width), float64(o.Height)}}
+	content := size
+	if !o.UseContentSize {
+		content = msgRectForRect(class("NSWindow"), sel("contentRectForFrameRect:styleMask:"), size, style&^styleNonactivatingPanel)
+		content.Origin = NSPoint{}
+	}
+	cls := "EtchWindow"
+	if o.Panel {
+		cls = "EtchPanel"
 	}
 	w.win = msgInitWindow(send(class(cls), "alloc"), sel("initWithContentRect:styleMask:backing:defer:"),
 		content, style, nsBackingStoreBuffered, false)
@@ -528,6 +535,8 @@ func (w *window) orderOutClosing() {
 	send(w.win, "setDelegate:", 0)
 	if w.modalToFlyout() {
 		w.leaveFlyout()
+	} else if w.attached {
+		w.detach()
 	} else if w.parent != nil && !w.parent.closed {
 		send(w.parent.win, "removeChildWindow:", uintptr(w.win))
 	}
@@ -987,8 +996,10 @@ func (w *window) Hide() {
 	}
 	w.hiddenWithParent = false
 	w.hidMiniaturized = w.IsMinimized()
-	// Attached, AppKit would show it again with its parent.
-	w.detach()
+	// Attached, AppKit would show it again with its parent or hide its parent.
+	if w.attached {
+		w.detach()
+	}
 	send(w.win, "orderOut:", 0)
 	w.hideChildren()
 }
@@ -1440,6 +1451,9 @@ func (w *window) Close() {
 	}
 	if w.opts.Flyout != nil {
 		w.hideFlyout()
+	}
+	if w.attached {
+		w.detach()
 	}
 	send(w.win, "close")
 }

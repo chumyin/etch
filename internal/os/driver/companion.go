@@ -1,5 +1,9 @@
 package driver
 
+// DefaultCompanionGap is the default separation in DIPs between a parent
+// window and its attached companion panel when no explicit gap is specified.
+const DefaultCompanionGap = 2
+
 // CompanionEdge identifies the outer boundary of a parent window where an
 // attached companion panel is placed.
 type CompanionEdge uint8

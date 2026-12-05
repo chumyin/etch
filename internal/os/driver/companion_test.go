@@ -44,4 +44,17 @@ func TestPlaceCompanionEdgesFlipAndClamp(t *testing.T) {
 	if b.X != 10 || b.Width != 400 || b.Y+b.Height > tightWork.Y+tightWork.Height {
 		t.Fatalf("expected workArea clamp, got %+v", b)
 	}
+
+	// 7. Explicit zero gap and DefaultCompanionGap (2 DIPs) both work cleanly.
+	if DefaultCompanionGap != 2 {
+		t.Fatalf("DefaultCompanionGap = %d, want 2", DefaultCompanionGap)
+	}
+	b, edge = PlaceCompanion(parent, CompanionRight, Size{Width: 320}, 0, work)
+	if edge != CompanionRight || b != (Rect{X: 1000, Y: 100, Width: 320, Height: 400}) {
+		t.Fatalf("zero-gap placement = (%+v, %v)", b, edge)
+	}
+	b, edge = PlaceCompanion(parent, CompanionRight, Size{Width: 320}, DefaultCompanionGap, work)
+	if edge != CompanionRight || b != (Rect{X: 1002, Y: 100, Width: 320, Height: 400}) {
+		t.Fatalf("default-gap placement = (%+v, %v)", b, edge)
+	}
 }

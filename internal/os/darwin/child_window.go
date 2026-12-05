@@ -263,12 +263,20 @@ func (w *window) applyLevel() {
 	}
 }
 
+// shouldAttach reports whether w is eligible to attach as an AppKit child
+// window of its parent: when its parent is in full screen, attached itself,
+// or w is a parent-scoped attached companion panel.
+func (w *window) shouldAttach() bool {
+	return !w.attached && w.isChild() &&
+		(w.parent.childrenAttached || w.parent.attached || w.isAttachedPanel())
+}
+
 // attach makes w an AppKit child window of its parent while the parent is
-// in full screen, or attached itself, so that it goes to the parent's
-// Space; then its own child windows.
+// in full screen, or attached itself, or w is an attached companion panel,
+// so that it goes to the parent's Space and moves in lockstep; then its own
+// child windows.
 func (w *window) attach() {
-	if w.attached || !w.isChild() || (!w.parent.childrenAttached && !w.parent.attached) ||
-		!w.onScreen() || !w.parent.onScreen() {
+	if !w.shouldAttach() || !w.onScreen() || !w.parent.onScreen() {
 		return
 	}
 	// AppKit orders w above its parent, which orders nothing more.
@@ -309,6 +317,9 @@ func (w *window) detach() {
 func (w *window) detachChildren() {
 	for _, c := range w.b.byNSWindow {
 		if c.parent == w && c.attached {
+			if c.isAttachedPanel() && c.onScreen() {
+				continue
+			}
 			c.detach()
 		}
 	}
