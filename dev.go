@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	_ "github.com/ekesti/etch/internal/devhost/client"
 	"github.com/ekesti/etch/internal/os/driver"
 	"github.com/ekesti/etch/rt/probe"
 	"github.com/ekesti/etch/rt/probe/ctl"
